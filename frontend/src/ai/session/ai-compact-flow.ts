@@ -107,6 +107,8 @@ export type CompactStreamsPort = {
 export type CompactRequestCfgPort = {
     forProfile: (profile: any, entry: any) => any;
     currentTokens: (session: any) => any;
+    /** 辅助任务模型（设置 → AI → 辅助任务模型）目标；null / 缺省 = 用会话模型。 */
+    helperTarget?: () => any;
 };
 
 export type AICompactFlowDeps = {
@@ -246,14 +248,24 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
         const triggerThreshold = compactThresholdOf(deps.getConfig());
         const triggerEstimate = deps.requestCfg.currentTokens(session).tokens;
         const triggerEntry = resolveSessionModelRef(session, deps.getConfig()).entry;
+        // 辅助任务模型（设置 → AI → 辅助任务模型）：摘要请求改用它；未设 / 失效时用会话模型。
+        // 保留预算仍按会话模型算——压缩后的上下文要装回主对话，不能按辅助模型的窗口裁。
+        const helperTarget = typeof deps.requestCfg.helperTarget === 'function' ? deps.requestCfg.helperTarget() : null;
+        const useHelper = !!(helperTarget && helperTarget.account && helperTarget.entry);
+        const summaryAccount = useHelper ? helperTarget.account : profile;
+        const summaryEntry = useHelper ? helperTarget.entry : triggerEntry;
+        // 摘要请求自己的窗口：辅助模型条目声明了上下文窗口就按它算截断预算，
+        // 否则沿用会话窗口。弱模型窗口更小的话，不按它会直接超窗让压缩死在自己身上。
+        const summaryWindow = useHelper && Number(helperTarget.entry.contextWindow) > 0
+            ? Number(helperTarget.entry.contextWindow) : triggerWindow;
         // 超窗兜底（对齐 codex 的 token-budget 思路）：摘要请求本身发不出去，压缩这条路就死在
         // 自己身上。所以不再一律拒绝——把喂给摘要器的转录按窗口比例截断，保证它一定发得出去。
         // 截断只影响「摘要能看到多少」，归档原文与保留下来的消息都不动，用户可在归档里翻全文。
         let transcriptCap = 0; // 0 = 用模块默认上限（120 K 字符）
-        if (triggerWindow > 0 && triggerEstimate >= triggerWindow) {
+        if (summaryWindow > 0 && triggerEstimate >= summaryWindow) {
             // 1 token ≈ 3.2 字符，取窗口的 40% 作为转录预算（余量留给摘要输出与系统提示）。
             // 只有真的会截断（预算低于默认上限）才提示；auto 压缩不是错误，用普通提示级。
-            transcriptCap = Math.max(8000, Math.floor(triggerWindow * 0.4 * 3.2));
+            transcriptCap = Math.max(8000, Math.floor(summaryWindow * 0.4 * 3.2));
             if (transcriptCap < 120000 && !(options && options.force)) {
                 notify(auto
                     ? '上下文已超过模型上限：本次自动压缩只喂入最近的部分转录，摘要会略粗。'
@@ -313,7 +325,7 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
             deps.ui.notify({type: 'streaming-ui', on: true});
             deps.ui.notify({type: 'send-state-dirty'});
             const messages = buildCompactMessages(session, AI_COMPACT_SYSTEM_PROMPT, instruction, transcriptCap);
-            Promise.resolve(deps.backend.AISendChat(id, deps.requestCfg.forProfile(profile, resolveSessionModelRef(session, deps.getConfig()).entry), messages, [], deps.getConfig().retryMax)).catch((e) => {
+            Promise.resolve(deps.backend.AISendChat(id, deps.requestCfg.forProfile(summaryAccount, summaryEntry), messages, [], deps.getConfig().retryMax)).catch((e) => {
                 if (!compactRun() || compactRun().id !== id) return;
                 const message = ((e as any) && (e as any).message) || String(e);
                 const failed = compactRun();

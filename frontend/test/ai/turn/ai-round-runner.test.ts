@@ -47,6 +47,9 @@ function makeWorld(overrides: any = {}) {
             hasInterject: () => false, itemsForSession: () => [], clearInterject: () => {},
             currentItems: () => [], flush: (id) => calls.flushed.push(id), flushNotices: () => {},
             render: () => {},
+            // 停止后暂停态（sync from composer / finishStream 的 shouldFlush 判定）
+            isPaused: () => false,
+            pause: () => {},
         },
         compact: {
             maybeAuto: (sess) => { calls.compact = sess.id; }, clearLoopCounts: () => {},
@@ -195,11 +198,11 @@ test('startRound：后端 reject → 走 finishStreamError 统一收尾', async 
     assert.deepEqual(w.calls.released, ['s1'], '错误路径同样要释放租约');
 });
 
-test('finishStream：停止 → 丢弃 steer；自然结束 → 降级排队', () => {
+test('finishStream：停止 → steer 降级排队（不丢用户说过的话）；自然结束同样降级', () => {
     const stopped = makeWorld();
     stopped.s.stopped = true;
     stopped.runner.finishStream(stopped.s);
-    assert.deepEqual(stopped.calls.steered, ['clear:s1']);
+    assert.deepEqual(stopped.calls.steered, ['fallback:s1']);
 
     const natural = makeWorld();
     natural.runner.finishStream(natural.s);

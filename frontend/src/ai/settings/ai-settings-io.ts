@@ -118,6 +118,8 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             autoCompactThreshold: getConfig().autoCompactThreshold,
             autoCompact: getConfig().autoCompact,
             autoTitle: getConfig().autoTitle !== false,
+            suggestNext: getConfig().suggestNext !== false,
+            helperModel: getConfig().helperModel || '',
             autoClassifier: getConfig().autoClassifier === true,
             autoClassifierModel: getConfig().autoClassifierModel || '',
             outputLanguage: getConfig().outputLanguage || 'zh',
@@ -240,6 +242,8 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             }
             if (typeof data.autoCompact === 'boolean') getConfig().autoCompact = data.autoCompact;
             if (typeof data.autoTitle === 'boolean') getConfig().autoTitle = data.autoTitle;
+            if (typeof data.suggestNext === 'boolean') getConfig().suggestNext = data.suggestNext;
+            getConfig().helperModel = resolveModelRef(aiTextOf(data.helperModel), getConfig().profiles);
             if (typeof data.autoClassifier === 'boolean') getConfig().autoClassifier = data.autoClassifier;
             getConfig().autoClassifierModel = resolveModelRef(
                 aiTextOf(data.autoClassifierModel), getConfig().profiles);

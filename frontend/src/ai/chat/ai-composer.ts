@@ -73,6 +73,7 @@ export function renderAttachmentChips(container: any, items: any, handlers: any)
                 remove.type = 'button';
                 remove.className = 'ai-chip-remove';
                 remove.textContent = '×';
+                remove.setAttribute('aria-label', '移除引用附件');
                 remove.addEventListener('click', (event: any) => {
                     event.preventDefault();
                     event.stopPropagation();
@@ -121,6 +122,7 @@ export function renderAttachmentChips(container: any, items: any, handlers: any)
             remove.type = 'button';
             remove.className = 'ai-chip-remove';
             remove.textContent = '×';
+            remove.setAttribute('aria-label', '移除附件');
             remove.addEventListener('click', (event: any) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -286,8 +288,20 @@ export type AIComposerDeps = {
     stopGeneration: (stream?: unknown, byUser?: boolean) => unknown;
     /** 把输入区正文提交成一轮（拼 quote / 附件后走 host 的发送链）。 */
     submitText: (text: string) => Promise<unknown>;
+    /** 停止后暂停态判定：true 时 composer 直发绕过队列（用户预期：停止后输入即发）。 */
+    isQueuePaused: (sessionId: string) => boolean;
+    /** 直发成功起轮后解除暂停（否则该会话排队/插话手势永久失效）。 */
+    clearPause: (sessionId: string) => void;
     /** 当前查看会话的流镜像（忙探针按 sessionId 比对，避免误判别的会话）。 */
     syncStreamView: () => {sessionId?: string} | null;
+    /**
+     * 预测下一句（可选）：adopt 是 Tab 采纳的终检入口（返回 null = 不采纳、走正常 Tab 导航）；
+     * invalidate 在输入 / 附件 / 发送等变化时作废预览与在途请求。未注入时整条链路不生效。
+     */
+    suggestion?: {
+        adopt: () => string | null;
+        invalidate: (reason?: string) => void;
+    } | null;
 };
 
 export function createAIComposer(ctx: AIComposerDeps) {
@@ -338,6 +352,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
     const queue = ctx.queue;
     const slashState = ctx.slashState;
     const submitText = ctx.submitText;
+    const isQueuePaused = typeof ctx.isQueuePaused === 'function' ? ctx.isQueuePaused : () => false;
+    const clearPause = typeof ctx.clearPause === 'function' ? ctx.clearPause : () => {};
     const nextAttachSeq = ctx.nextAttachSeq;
     // 引用卡片点击开全文：复用主窗的只读虚拟文档标签（未注入时卡片只展示摘要、不可点）。
     const openVirtualDoc = ctx.openVirtualDoc;
@@ -347,6 +363,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
     // 排队/插话/抢占消费输入内容后作废会话草稿（草稿槽在 ai-panel.js）：不drop的话，切走再
     // 切回会从草稿复活出已排队的文本（排队消息回流输入框实测）。未注入时跳过。
     const dropComposerDraft = typeof ctx.dropComposerDraft === 'function' ? ctx.dropComposerDraft : null;
+    const suggestion = ctx.suggestion || null;
     const escDoubleTap = createShiftDoubleTap({key: 'Escape'});
 
     // —— 随域迁入的输入区状态（原 ai-panel.js 闭包级）——
@@ -454,6 +471,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
         renderAttachmentChips(el.attach, attachments, {
             onRemove: (item: any) => {
                 attachments = attachments.filter((current: any) => current.id !== item.id);
+                if (suggestion) suggestion.invalidate('attachment-remove');
                 renderAttachments();
                 ctx.ui.updateContextCount();
             },
@@ -471,6 +489,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
     }
 
     function addAttachment(item: any) {
+        if (suggestion) suggestion.invalidate('attachment');
         if (!item) return false;
         if (item.kind === 'image') {
             // 模型条目未勾选图像输入时拒绝附加（粘贴 / 拖拽 / 文件对话框统一走这里）
@@ -1049,6 +1068,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
     async function sendComposerMessage(text: any, ev?: any) {
         if (!el.input) return false;
         const sessionId = composerSessionId();
+        // 发送开始时建议就该消失：空输入框上的预览不能跟着这条消息一起发出去。
+        if (suggestion) suggestion.invalidate('send');
         // 超长兜底：正文超过单条消息上限（手打过长）时整段转附件，正文换成一句占位。
         // 放在排队分派之前，排队路径也不会带着超长正文入队。
         const absorbed = await absorbOverflowText(text);
@@ -1060,7 +1081,10 @@ export function createAIComposer(ctx: AIComposerDeps) {
             ctx.ui.updateSendState();
         }
         // 只有本会话在生成 / 压缩时才并入排队；别的会话在跑不影响本会话直接发送。
-        if (isSessionBusy((currentSession() || {}).id)) {
+        // 停止后暂停态例外：队列停着等用户点【继续】，用户在 composer 里输入的消息直接发出
+        // （绕过队列，对齐 ZCode 的 held 队列语义——停止后新输入不静默入队）。
+        const busySession = currentSession();
+        if (isSessionBusy((busySession || {}).id) && !isQueuePaused(String((busySession || {}).id))) {
             const ctrl = !!(ev && (ev.ctrlKey || ev.metaKey));
             if (ctrl && ev.shiftKey) {
                 preemptComposerMessage({plain: true});
@@ -1073,7 +1097,11 @@ export function createAIComposer(ctx: AIComposerDeps) {
         }
         // 返回 Promise：submitFromComposer 的防重入锁要等这次异步提交落定（起轮并清空输入区）
         // 才放行下一次提交，否则同一次 Enter 的双事件仍能在 await 窗口里各起一轮。
-        return await submitText(text);
+        const sent = await submitText(text);
+        // 直发成功起轮 = 用户已用新输入接管会话，解除停止后暂停态（否则该会话的排队/插话
+        // 手势会永久失效——isQueuePaused 恒 true 会让生成中新输入永远直发）。
+        if (sent) clearPause(String((busySession || {}).id));
+        return sent;
     }
 
     function handleComposerKey(e: any) {
@@ -1117,6 +1145,24 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 return;
             }
         }
+        // 预测下一句：无修饰 Tab 采纳。只在输入框为空、无附件、且协调器终检通过时拦截；
+        // 采纳失败（已失效 / 过期 / 会话被切走）不 preventDefault，保留正常 Tab 焦点导航。
+        if (e.key === 'Tab' && suggestion && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
+            el.input && !String(el.input.value || '').trim() && !attachments.length) {
+            const text = suggestion.adopt();
+            if (text) {
+                e.preventDefault();
+                el.input.value = text;
+                const end = text.length;
+                el.input.setSelectionRange(end, end);
+                resizeInput();
+                ctx.ui.updateSendState();
+                ctx.ui.updateContextCount();
+                ctx.ui.updateSlash();
+                el.input.focus();
+                return;
+            }
+        }
         // Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z 走 textarea 自己的撤销栈（原生行为，不 preventDefault）。
         // 只挡冒泡：main.js 的全局快捷键会把这三个键抢去做编辑器 undo/redo。
         if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key &&
@@ -1130,7 +1176,9 @@ export function createAIComposer(ctx: AIComposerDeps) {
         if (e.repeat) return;
         // 生成中三手势（方案 §4.1）：Enter 排队 / Ctrl+Enter 插话（不打断）/
         // Ctrl+Shift+Enter 抢占（停掉重来）；Shift+Enter 与 Alt+Enter 保持换行（现状）。
-        if (isSessionBusy((currentSession() || {}).id)) {
+        // 停止后暂停态例外：队列停着等用户点【继续】，新输入直接发出（绕过队列）。
+        const busySession = currentSession();
+        if (isSessionBusy((busySession || {}).id) && !isQueuePaused(String((busySession || {}).id))) {
             if (e.altKey) return;
             const ctrl = e.ctrlKey || e.metaKey;
             if (!ctrl && e.shiftKey) return;   // Shift+Enter 换行
@@ -1166,6 +1214,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
 
     function captureComposerMessage() {
         if (!el.input) return null;
+        if (suggestion) suggestion.invalidate('capture');
         const text = String(el.input.value || '').trim();
         const items = attachments.slice();
         if (!text && !items.length) return null;
@@ -1190,6 +1239,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
 
     function editQueuedMessage(item: any) {
         if (!item || !el.input) return;
+        if (suggestion) suggestion.invalidate('edit-queued');
         const index = queue.indexOfItem(item);
         if (index < 0) return;
         const session = currentSession();
@@ -1326,6 +1376,9 @@ export function createAIComposer(ctx: AIComposerDeps) {
         pickAttachmentFiles,
         showAIEditMenu,
         getAttachments: () => attachments,
-        setAttachments: (value: any) => { attachments = value; },
+        setAttachments: (value: any) => {
+            if (suggestion) suggestion.invalidate('set-attachments');
+            attachments = value;
+        },
     };
 }

@@ -582,8 +582,8 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
 
 // ===== 子代理模型选项 =====
     // 子代理模型下拉：跟随当前模型（默认）+ 所有账号下的模型条目；自选模型的三个候选
-    // 共用同一份条目，只是首项是「（不使用）」。refreshChatSettings 打开设置时就会跑，
-    // 用签名比对避免重建下拉打断交互。
+    // 共用同一份条目，只是首项是「（不使用）」。同一份条目也填「辅助任务模型」下拉。
+    // refreshChatSettings 打开设置时就会跑，用签名比对避免重建下拉打断交互。
     function renderSubAgentModelOptions() {
         // 契约里 profiles 是 unknown[]（normalizeProfile 返回 any，元素形状待收紧），
         // 本模块把它当账号表用，故就地断言到本域声明的读写面；真源仍是 normalizeProfile。
@@ -613,6 +613,13 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             fill(opt.subAgentModel, '跟随当前模型（默认）');
             const wanted = resolveModelRef(getConfig().subAgentModel, profiles);
             if (opt.subAgentModel.value !== wanted) opt.subAgentModel.value = wanted;
+        }
+        // 辅助任务模型（标题 / 摘要等后台小任务）：同一份账号条目，首项 = 跟随当前会话模型；
+        // 引用失效时归一化已经把配置清空，这里跟着回到首项（失效回退默认）
+        if (opt.helperModel) {
+            fill(opt.helperModel, '跟随当前会话模型（默认）');
+            const wanted = resolveModelRef(getConfig().helperModel, profiles);
+            if (opt.helperModel.value !== wanted) opt.helperModel.value = wanted;
         }
         const choices = subAgentModelChoicesFrom(getConfig().subAgentModelChoices, profiles);
         [opt.subAgentChoice1, opt.subAgentChoice2, opt.subAgentChoice3].forEach((select: any, index: any) => {
@@ -660,6 +667,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.autoCollapseEditor) opt.autoCollapseEditor.checked = settings.aiAutoCollapseEditor === true;
         if (opt.expandEditorOnTab) opt.expandEditorOnTab.checked = settings.editorExpandOnNewTab !== false;
         if (opt.autoTitle) opt.autoTitle.checked = getConfig().autoTitle !== false;
+        if (opt.suggestNext) opt.suggestNext.checked = getConfig().suggestNext !== false;
         if (opt.defaultScope) opt.defaultScope.value = normalizeDefaultScope(getConfig().defaultScope);
         // 新会话默认桌面控制：未安装（MCP 快照里没有 windows 工具）时该项不可选
         if (opt.defaultDesktop) {
@@ -1105,6 +1113,11 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             getConfig().autoTitle = !!opt.autoTitle.checked;
             saveAIConfig();
         });
+        if (opt.suggestNext) opt.suggestNext.addEventListener('change', () => {
+            getConfig().suggestNext = !!opt.suggestNext.checked;
+            saveAIConfig();
+            setSettingsStatus('预测下一句：' + (opt.suggestNext.checked ? '已开启' : '已关闭'), 'ok');
+        });
         if (opt.logEnabled) opt.logEnabled.addEventListener('change', () => {
             getConfig().logEnabled = !!opt.logEnabled.checked;
             saveAIConfig();
@@ -1250,6 +1263,15 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             const target = resolveModelRefTarget(wanted, getConfig().profiles);
             const label = target ? (modelRefLabel(target.account, target.entry) || wanted) : '当前模型';
             setSettingsStatus('子代理模型：' + label, 'ok');
+        });
+        if (opt.helperModel) opt.helperModel.addEventListener('change', () => {
+            const wanted = resolveModelRef(opt.helperModel.value, getConfig().profiles);
+            opt.helperModel.value = wanted;
+            getConfig().helperModel = wanted;
+            saveAIConfig();
+            const target = resolveModelRefTarget(wanted, getConfig().profiles);
+            const label = target ? (modelRefLabel(target.account, target.entry) || wanted) : '跟随当前会话模型';
+            setSettingsStatus('辅助任务模型：' + label, 'ok');
         });
         // 自选模型候选（最多 3 个）：勾了就允许主代理在 spawn_agent 里点名，全空 = 关闭。
         // 去重后重画——两个下拉选同一条时后一个会被清空，不能留下「看起来选中但没生效」。

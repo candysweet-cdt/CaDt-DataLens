@@ -46,7 +46,9 @@ const BASELINES = {
     // 23 → 24（S4 收尾）：+getFormatSettings。「实时瘦身」读的是 settings 的
     // aiContextSlim（core/format-settings），不是 ai-config 的键——原来读 getConfig() 上不存在的
     // 键，恒报「开」。这一键是**修缺陷**加的读口，不是把闭包搬进 deps。
-    'session/ai-session-insight.ts': {keys: 24, render: 0, sibling: 0},
+    // 23 → 23（compact-queue 收尾）：删掉 `streamOf`——「生成中直接拒绝」分支改成排队后它已无调用点，
+    // 留着就是一个会让后来者误以为「这里还看流」的死端口。
+    'session/ai-session-insight.ts': {keys: 23, render: 0, sibling: 0},
     'chat/ai-slash.ts': {keys: 22, render: 0, sibling: 0},
     'gen/ai-gen-jobs.ts': {keys: 4, render: 0, sibling: 0},
     'chat/ai-changes-ui.ts': {keys: 11, render: 0, sibling: 0},
@@ -90,7 +92,8 @@ const BASELINES = {
     // 自动审批分类器的状态簇（job/queue/cache/inflight 自持）：8 必需 + 2 可选
     'security/ai-auto-classifier.ts': {keys: 10, render: 0, sibling: 0},
     // 自动会话标题的生成队列（titleJobs/titleAttempts/pending 自持）：8 必需 + 2 可选
-    'session/ai-auto-title.ts': {keys: 10, render: 0, sibling: 0},
+    // + helperModelRef（可选，A 类读数口）：设置 → AI → 辅助任务模型，未设置 / 失效时回退会话模型
+    'session/ai-auto-title.ts': {keys: 11, render: 0, sibling: 0},
     // 生图/视频执行体（无状态，全是接线）：18 键，其中 jobs 是 3 方法的窄端口
     'gen/ai-gen-tool.ts': {keys: 18, render: 0, sibling: 0},
     // 会话 / 工作区三个只读查询（无状态）：9 键，全是事实来源，无写口
@@ -242,7 +245,12 @@ const BASELINES = {
     'settings/ai-manage-dialogs.ts': {keys: 33, render: 2, sibling: 0},
     'chat/ai-message-queue.ts': {keys: 28, render: 2, sibling: 0},
     'settings/ai-timer.ts': {keys: 13, render: 0, sibling: 0},
-    'chat/ai-composer.ts': {keys: 35, render: 0, sibling: 0},
+    // 33 → 35（停止后暂停态：isQueuePaused / clearPause）→ 38（预测下一句：suggestion，
+    // 含 adopt / invalidate 两个动作，是 D 类之外的宿主能力口）。
+    'chat/ai-composer.ts': {keys: 38, render: 0, sibling: 0},
+    // 预测下一句协调器：18 个键里一半是读口（配置 / 会话 / 输入 / 上下文 / 估算），
+    // 其余是发送、取消、辅助模型与 UI/时钟注入。不持 DOM，也不借其他域对象。
+    'chat/ai-next-suggestion.ts': {keys: 18, render: 0, sibling: 0},
     // 30 → 31（B21）：补声明 draftOf——提问草稿已归窗口提问服务，接管模块要把它
     // 转给提问卡。此前这类键靠 `ctx as any` 蒙混，补声明是收口不是新增依赖。
     'chat/ai-takeover.ts': {keys: 31, render: 4, sibling: 0},
@@ -272,7 +280,8 @@ const BASELINES = {
     'tools/bundles/todo-bundle.ts': {keys: 3, render: 1, sibling: 1},
     // R1 66 → 56，R2 56 → 39（D 类收成 ui.notify），R3 39 → 35（入口必带流 + 常量改 import），
     // R4 35 → 20（E 类收成 5 个窄契约 + 流表/作用域合成端口）。render 与 sibling 均已归零——这就是本方案的两条不变量。
-    'turn/ai-round-runner.ts': {keys: 20, render: 0, sibling: 0},
+    // 20 → 21（预测下一句：nextSuggestion 可选端口，未注入时行为不变）。
+    'turn/ai-round-runner.ts': {keys: 21, render: 0, sibling: 0},
     // R7：31 → 17（UI 7 事件 + 6 个端口 + 3 个纯函数改 import；getConfig 是新加的 B 类，
     // 模型解析需要它——键数没降到底是因为工具批次本来就读得少）。
     'turn/ai-tool-round.ts': {keys: 16, render: 0, sibling: 0},

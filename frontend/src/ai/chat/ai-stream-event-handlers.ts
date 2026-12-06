@@ -131,6 +131,10 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         // 结束原因随消息落盘：没有它，「被截断」与「模型写完了」事后完全无法区分
         // （排查 hy4-flash-free 停在 SVG 围栏前时的直接障碍）。
         current.assistant.finishReason = aiTextOf(payload.finishReason) || 'stop';
+        // Go 给出的权威终态标记：predict 检查点只认自然完成 + 来源可复用，
+        // 不拿归一化后的 finishReason 反推（缺省值就是 stop）。
+        current.naturalEnd = payload.naturalEnd === true;
+        current.sourceReusable = payload.sourceReusable === true;
         if (payload.thinkingSignature) current.assistant.thinkingSignature = payload.thinkingSignature;
         if (payload.usage) {
             current.assistant.usage = payload.usage;

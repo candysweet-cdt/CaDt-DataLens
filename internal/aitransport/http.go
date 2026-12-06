@@ -22,6 +22,11 @@ import (
 
 // ===== 流式响应处理 =====
 func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCauseFunc, id string, cfg Config, messages []Message, tools []ToolDef, emit Emitter, retryMax int) error {
+	// 预测下一句走独立的单次发送路径（predict.go）：不排队、不重试、不跟随重定向、
+	// 8 秒总期限。主请求路径一个字都不受影响，PredictNext 恒为 false。
+	if cfg.PredictNext {
+		return t.streamPredict(ctx, cancel, id, cfg, messages, tools, emit)
+	}
 	idleTimeout := resolveIdleTimeout(cfg.IdleTimeoutSec)
 	timeoutErr := &idleTimeoutError{seconds: int(idleTimeout / time.Second)}
 	watchdog := time.AfterFunc(idleTimeout, func() { cancel(timeoutErr) })
@@ -182,6 +187,13 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 		// 高频 think/content 经 30ms 微批合并；done/error 先 flush 再发出，toolcall 立即透传。
 		batcher := newAIChunkBatcher(id, emit)
 		defer batcher.flushNow()
+		// 来源可复用：任何兼容降级、消息清洗、插件补丁改写或重定向都会让实际发出的请求
+		// 与前端快照对不齐。不把「猜的」当同源——拿错上下文生成建议比没有建议更糟。
+		reusable := func() bool {
+			return !cfg.PredictSourceFragile && !maxTokensAdjusted && !streamUsageDropped &&
+				!thinkingParamDropped && !cacheControlDropped && !predictRedirected(req, resp.Request) &&
+				predictPatchIssue(cfg.ExtraBody) == ""
+		}
 		wrapped := func(event string, payload any) {
 			switch event {
 			case EventThink, EventChunk:
@@ -196,6 +208,7 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 					// 请求日志要显示状态码：成功流的响应码只有这一层拿得到，补进 done 载荷。
 					if p, ok := payload.(DonePayload); ok {
 						p.StatusCode = resp.StatusCode
+						p.SourceReusable = reusable()
 						payload = p
 					}
 				}
@@ -372,6 +385,12 @@ func (t *Transport) buildChatRequest(ctx context.Context, cfg Config, messages [
 	}
 	// 插件 provider 的每轮请求体补丁统一在这里合并；stream 恒为 true，SSE 解码依赖流式响应。
 	aiApplyBodyPatch(payload, cfg.ExtraBody)
+	// 预测请求在补丁之后落最终约束并回读校验：补丁不能覆盖工具开关、输出预算与缓存策略。
+	if cfg.PredictNext {
+		if err := predictFinalize(payload, provider, tools, cfg.ExtraBody); err != nil {
+			return nil, err
+		}
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err

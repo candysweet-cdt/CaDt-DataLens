@@ -28,6 +28,11 @@ func streamOpenAISSE(body io.Reader, id string, emit Emitter, touch func()) erro
 	finishReason := "stop"
 	finishSeen := false
 	doneSent := false
+	// 自然结束的原始信号（不经过 aiFinishReason 归一化）：归一会把未知原因兜成 stop，
+	// 拿它反推会把截断/拒答误判成自然完成。
+	sawTool := false
+	sawRefusal := false
+	textLen := 0
 	var usage aiUsage
 	var timings *aiChatTimings
 	emitDone := func() {
@@ -36,7 +41,11 @@ func streamOpenAISSE(body io.Reader, id string, emit Emitter, touch func()) erro
 		}
 		doneSent = true
 		aiMergeTimings(&usage, timings)
-		payload := DonePayload{Id: id, FinishReason: finishReason}
+		payload := DonePayload{
+			Id:           id,
+			FinishReason: finishReason,
+			NaturalEnd:   finishSeen && finishReason == "stop" && !sawTool && !sawRefusal && textLen > 0,
+		}
 		if usage.TotalTokens > 0 || usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.CachedTokens > 0 || usage.CacheWriteTokens > 0 {
 			payload.Usage = &usage
 		}
@@ -97,6 +106,7 @@ func streamOpenAISSE(body io.Reader, id string, emit Emitter, touch func()) erro
 				emit(EventThink, ChunkPayload{Id: id, Delta: think})
 			}
 			for _, call := range delta.ToolCalls {
+				sawTool = true
 				emit(EventToolCall, ToolCallPayload{
 					Id:        id,
 					Index:     call.Index,
@@ -105,7 +115,11 @@ func streamOpenAISSE(body io.Reader, id string, emit Emitter, touch func()) erro
 					ArgsDelta: call.argumentsText(),
 				})
 			}
+			if delta.Refusal != "" {
+				sawRefusal = true
+			}
 			if delta.Content != "" {
+				textLen += len(delta.Content)
 				emit(EventChunk, ChunkPayload{Id: id, Delta: delta.Content})
 			}
 			if choice.FinishReason != nil && *choice.FinishReason != "" {
@@ -176,6 +190,12 @@ func streamResponsesSSE(body io.Reader, id string, emit Emitter, touch func()) e
 
 	finishReason := "stop"
 	doneSent := false
+	// 自然结束：response.completed、没有 function_call、没有拒答、正文非空。
+	// incomplete（Max output tokens 等）与只收到 [DONE] 的流都不算检查点。
+	completed := false
+	sawFunctionCall := false
+	sawRefusal := false
+	textLen := 0
 	var usage aiUsage
 	toolIndex := 0
 	emitDone := func() {
@@ -183,7 +203,11 @@ func streamResponsesSSE(body io.Reader, id string, emit Emitter, touch func()) e
 			return
 		}
 		doneSent = true
-		payload := DonePayload{Id: id, FinishReason: finishReason}
+		payload := DonePayload{
+			Id:           id,
+			FinishReason: finishReason,
+			NaturalEnd:   completed && !sawFunctionCall && !sawRefusal && textLen > 0,
+		}
 		if usage.TotalTokens > 0 || usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.CachedTokens > 0 {
 			payload.Usage = &usage
 		}
@@ -212,8 +236,15 @@ func streamResponsesSSE(body io.Reader, id string, emit Emitter, touch func()) e
 			return errors.New(message)
 		}
 		switch ev.Type {
-		case "response.output_text.delta", "response.refusal.delta":
+		case "response.output_text.delta":
 			if ev.Delta != "" {
+				textLen += len(ev.Delta)
+				emit(EventChunk, ChunkPayload{Id: id, Delta: ev.Delta})
+			}
+		case "response.refusal.delta":
+			if ev.Delta != "" {
+				sawRefusal = true
+				textLen += len(ev.Delta)
 				emit(EventChunk, ChunkPayload{Id: id, Delta: ev.Delta})
 			}
 		case "response.reasoning_text.delta":
@@ -225,6 +256,7 @@ func streamResponsesSSE(body io.Reader, id string, emit Emitter, touch func()) e
 			if item == nil || item.Type != "function_call" {
 				continue
 			}
+			sawFunctionCall = true
 			callId := item.CallId
 			if callId == "" {
 				callId = fmt.Sprintf("responses-call-%d", toolIndex)
@@ -234,6 +266,7 @@ func streamResponsesSSE(body io.Reader, id string, emit Emitter, touch func()) e
 			})
 			toolIndex++
 		case "response.completed", "response.incomplete":
+			completed = ev.Type == "response.completed"
 			if ev.Response != nil && ev.Response.Usage != nil {
 				u := ev.Response.Usage
 				usage.PromptTokens = u.InputTokens
@@ -275,6 +308,11 @@ func streamAnthropicSSE(body io.Reader, id string, emit Emitter, touch func()) e
 	var dataLines []string
 	finishReason := "stop"
 	doneSent := false
+	// 自然结束按原始 stop_reason 判定：end_turn 才是模型写完了；
+	// max_tokens / tool_use / refusal 都不能算检查点。
+	rawStopReason := ""
+	sawToolUse := false
+	textLen := 0
 	var usage aiUsage
 	signature := strings.Builder{}
 
@@ -287,6 +325,7 @@ func streamAnthropicSSE(body io.Reader, id string, emit Emitter, touch func()) e
 			Id:                id,
 			FinishReason:      finishReason,
 			ThinkingSignature: signature.String(),
+			NaturalEnd:        rawStopReason == "end_turn" && !sawToolUse && textLen > 0,
 		}
 		if usage.TotalTokens > 0 || usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.CachedTokens > 0 || usage.CacheWriteTokens > 0 {
 			payload.Usage = &usage
@@ -318,6 +357,7 @@ func streamAnthropicSSE(body io.Reader, id string, emit Emitter, touch func()) e
 				switch block.Type {
 				case "text":
 					if block.Text != "" {
+						textLen += len(block.Text)
 						emit(EventChunk, ChunkPayload{Id: id, Delta: block.Text})
 					}
 				case "thinking":
@@ -328,6 +368,7 @@ func streamAnthropicSSE(body io.Reader, id string, emit Emitter, touch func()) e
 						signature.WriteString(block.Signature)
 					}
 				case "tool_use":
+					sawToolUse = true
 					emit(EventToolCall, ToolCallPayload{
 						Id:     id,
 						Index:  envelope.Index,
@@ -339,6 +380,7 @@ func streamAnthropicSSE(body io.Reader, id string, emit Emitter, touch func()) e
 		case "content_block_delta":
 			if delta := envelope.Delta; delta != nil {
 				if delta.Text != "" {
+					textLen += len(delta.Text)
 					emit(EventChunk, ChunkPayload{Id: id, Delta: delta.Text})
 				}
 				if delta.Thinking != "" {
@@ -348,6 +390,7 @@ func streamAnthropicSSE(body io.Reader, id string, emit Emitter, touch func()) e
 					signature.WriteString(delta.Signature)
 				}
 				if delta.PartialJson != "" {
+					sawToolUse = true
 					emit(EventToolCall, ToolCallPayload{
 						Id:        id,
 						Index:     envelope.Index,
@@ -357,6 +400,7 @@ func streamAnthropicSSE(body io.Reader, id string, emit Emitter, touch func()) e
 			}
 		case "message_delta":
 			if delta := envelope.Delta; delta != nil && delta.StopReason != "" {
+				rawStopReason = delta.StopReason
 				finishReason = aiFinishReason(delta.StopReason)
 			}
 			if envelope.Usage != nil {
@@ -751,6 +795,7 @@ type openAIStreamChunk struct {
 	Choices []struct {
 		Delta struct {
 			Content          string                `json:"content"`
+			Refusal          string                `json:"refusal"`
 			ReasoningContent string                `json:"reasoning_content"`
 			Reasoning        string                `json:"reasoning"`
 			ToolCalls        []openAIToolCallDelta `json:"tool_calls"`

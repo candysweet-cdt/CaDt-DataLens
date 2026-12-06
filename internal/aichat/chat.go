@@ -51,6 +51,11 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 	if sessionId == "" {
 		return errors.New("会话标识为空")
 	}
+	// 预测下一句：独立的一次发送（不重试、不排队、8 秒总期限），失败只静默收尾，
+	// 绝不向主会话报错或写用量。走同一个绑定方法，不扩展 Wails 方法集。
+	if cfg.PredictNext || strings.HasPrefix(sessionId, aitransport.PredictIDPrefix) {
+		return c.sendPredict(sessionId, cfg, messages, tools)
+	}
 	if retryMax < 0 {
 		retryMax = 0
 	}
@@ -62,6 +67,7 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 	}
 	if fixed := aitransport.SanitizeMessages(messages); fixed > 0 {
 		// 兜底：前端已在工具轮把错误作为工具结果回给模型；这里防止旧会话/其他路径的坏参数整轮拒收。
+		cfg.PredictSourceFragile = true // 实际发出的内容已被改写：来源不可用于预测
 		c.logf("warn", "AI 请求包含 %d 个非法工具参数，已按 {} 兜底发送", fixed)
 	}
 	if err := aitransport.ValidateMessages(messages); err != nil {
@@ -127,6 +133,83 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 		default:
 			c.logf("info", "AI 请求结束（%s）", time.Since(started).Round(time.Millisecond))
 		}
+	}()
+	return nil
+}
+
+// sendPredict 是一次「预测下一句」请求：复用 StreamResponse 的 predict 分支，
+// 但生命周期独立——8 秒总期限、不占回合租约、不写用量，失败只发一条静默 error 供前端清理。
+// 校验失败直接返回错误（前端把它当「没有建议」，不展示文案）。
+func (c *Chat) sendPredict(sessionId string, cfg aitransport.Config, messages []aitransport.Message, tools []aitransport.ToolDef) error {
+	if !strings.HasPrefix(sessionId, aitransport.PredictIDPrefix) {
+		return errors.New("预测请求 ID 前缀无效")
+	}
+	cfg.PredictNext = true
+	if cfg.MaxTokens <= 0 || cfg.MaxTokens > aitransport.PredictMaxTokens {
+		cfg.MaxTokens = aitransport.PredictMaxTokens
+	}
+	// 能力登记在绑定时就先判一次：未登记端点连请求都不发。
+	if err := aitransport.CheckPredictSupported(cfg); err != nil {
+		return err
+	}
+	if err := aitransport.ValidateConfig(cfg); err != nil {
+		return err
+	}
+	if fixed := aitransport.SanitizeMessages(messages); fixed > 0 {
+		c.logf("warn", "预测请求包含 %d 个非法工具参数，已按 {} 兜底发送", fixed)
+	}
+	if err := aitransport.ValidateMessages(messages); err != nil {
+		return err
+	}
+	if err := aitransport.ValidateTools(tools); err != nil {
+		return err
+	}
+
+	base, cancelCause := context.WithCancelCause(context.Background())
+	ctx, cancelTimeout := context.WithTimeoutCause(base, aitransport.PredictTimeout, aitransport.ErrPredictTimeout)
+	// StreamResponse 需要 CancelCauseFunc：把取消原因同时传给父 ctx 并停掉超时计时器。
+	cancel := context.CancelCauseFunc(func(err error) {
+		cancelCause(err)
+		cancelTimeout()
+	})
+	entry := &aiStreamEntry{cancel: cancel}
+
+	aiStreams.Lock()
+	if old := aiStreams.entries[sessionId]; old != nil {
+		old.cancel(context.Canceled)
+	}
+	aiStreams.entries[sessionId] = entry
+	aiStreams.Unlock()
+
+	go func() {
+		started := time.Now()
+		defer func() {
+			aiStreams.Lock()
+			if aiStreams.entries[sessionId] == entry {
+				delete(aiStreams.entries, sessionId)
+			}
+			aiStreams.Unlock()
+			cancel(context.Canceled)
+		}()
+		defer c.recoverStream(sessionId)
+		emit := func(event string, payload any) {
+			c.emit(sessionId, event, payload)
+		}
+		err := c.deps.Transport.StreamResponse(ctx, cancel, sessionId, cfg, messages, tools, emit, 0)
+		// 预测失败不进主会话：只发一条带 ID 的 error 让发起窗口清理缓冲，
+		// 用户界面上既没有提示条也没有未读；成功流由 SSE 的 done 收尾。
+		if err != nil {
+			message := "预测请求未完成"
+			if errors.Is(context.Cause(ctx), aitransport.ErrPredictTimeout) {
+				message = "预测请求超时"
+			} else if !errors.Is(context.Cause(ctx), context.Canceled) {
+				message = err.Error()
+			}
+			c.emit(sessionId, aitransport.EventError, aitransport.ErrorPayload{Id: sessionId, Message: message})
+			c.logf("info", "AI 预测未完成（%s）：%v", time.Since(started).Round(time.Millisecond), err)
+			return
+		}
+		c.logf("info", "AI 预测完成（%s）", time.Since(started).Round(time.Millisecond))
 	}()
 	return nil
 }

@@ -228,6 +228,29 @@ test('同步抛（后端桩缺失）：按请求异常处理，不冒到起轮�
     assert.equal(mod.snapshot().inflight, 0);
 });
 
+// ---------- 辅助任务模型 ----------
+
+test('辅助任务模型：设置有效时用它，缺失 / 失效时回退会话模型', () => {
+    const configForProfile = (account: any, entry: any) => ({model: account.id + ':' + entry.id});
+    // 有效：标题请求走辅助任务模型（账号 + 条目一起换）
+    let helper: any = {account: {id: 'aux'}, entry: {id: 'm9'}};
+    const on = makeDeps({configForProfile, helperModelRef: () => helper});
+    const mod = createAIAutoTitle(on.deps);
+    assert.equal(mod.maybeAutoTitle(put(on.sessions, makeSession())), true);
+    assert.equal(on.calls.sent[0].cfg.model, 'aux:m9');
+
+    // 未设置 / 引用失效（resolveModelRefTarget 返回 null）：回退会话自己的模型
+    helper = null;
+    const off = makeDeps({configForProfile, helperModelRef: () => helper});
+    assert.equal(createAIAutoTitle(off.deps).maybeAutoTitle(put(off.sessions, makeSession())), true);
+    assert.equal(off.calls.sent[0].cfg.model, 'acc:m1', '失效时回退默认会话模型');
+
+    // 老上下文没有 helperModelRef：同样走会话模型（向后兼容）
+    const legacy = makeDeps({configForProfile});
+    assert.equal(createAIAutoTitle(legacy.deps).maybeAutoTitle(put(legacy.sessions, makeSession())), true);
+    assert.equal(legacy.calls.sent[0].cfg.model, 'acc:m1');
+});
+
 // ---------- 后端契约 ----------
 
 test('AIStop 仍按「会话id#」前缀取消：本模块 id 命名依据', () => {

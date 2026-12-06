@@ -147,6 +147,10 @@ export interface AIAppConfig {
     autoCompactThreshold: number;
     autoCompact: boolean;
     autoTitle: boolean;
+    /** 预测下一句：空闲输入框给出可编辑建议（符合条件时会多发一次模型请求）；默认开 */
+    suggestNext: boolean;
+    /** 辅助任务模型：'账号id|模型id'；空串 = 跟随当前会话模型（标题 / 摘要等后台小任务用） */
+    helperModel: string;
     outputLanguage: 'zh' | 'en' | 'auto';
     logEnabled: boolean;
     worklogEnabled: boolean;

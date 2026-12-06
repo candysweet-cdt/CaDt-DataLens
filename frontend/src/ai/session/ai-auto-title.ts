@@ -31,6 +31,11 @@ export type AIAutoTitleDeps = {
     /** 会话的模型引用 {profile, entry} 与它的完整连接配置。 */
     sessionModelRef: (session: any) => any;
     configForProfile: (account: any, entry: any) => any;
+    /**
+     * 辅助任务模型（设置 → AI → 辅助任务模型）：返回 {account, entry}；
+     * null / 缺省 / 引用已失效 = 跟随会话自己的模型（失效回退默认）。
+     */
+    helperModelRef?: () => any;
     /** 落标题后的两件后续：落盘 / 写对话日志（界面重绘走 ui 端口）。 */
     persistSessions: () => void;
     queueLogSave: (session: any) => void;
@@ -126,7 +131,12 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
             {role: 'user', content: 'Generate the session title from this JSON array of human messages:\n'
                 + JSON.stringify([text.slice(0, 4000)])},
         ];
-        const titleConfig = Object.assign(deps.configForProfile(profile, ref.entry), {
+        // 辅助任务模型（设置 → AI → 辅助任务模型）有效时用它，否则跟随会话自己的模型；
+        // 引用失效由 resolveModelRefTarget 归一为 null，这里自动回退默认。
+        const helper = typeof deps.helperModelRef === 'function' ? deps.helperModelRef() : null;
+        const requestAccount = helper && helper.account && helper.entry ? helper.account : profile;
+        const requestEntry = helper && helper.account && helper.entry ? helper.entry : ref.entry;
+        const titleConfig = Object.assign(deps.configForProfile(requestAccount, requestEntry), {
             maxTokens: AI_TITLE_MAX_TOKENS,
             temperature: 0.3,
             thinking: false,

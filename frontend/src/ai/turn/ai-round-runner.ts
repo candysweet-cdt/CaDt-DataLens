@@ -71,7 +71,6 @@ export type RoundQueuePort = {
     hasSteer: (sessionId: string) => boolean;
     drainSteer: (sessionId: string) => any[];
     restoreItems: (items: any, kind?: string) => void;
-    clearSteer: (sessionId: string) => void;
     fallbackSteerToQueue: (sessionId: string) => void;
     hasInterject: (sessionId: string) => boolean;
     itemsForSession: (sessionId: string) => any[];
@@ -80,6 +79,10 @@ export type RoundQueuePort = {
     flush: (sessionId: string) => any;
     flushNotices: (sessionId: string) => any;
     render: () => void;
+    /** 停止后暂停态：true 时不自动冲刷排队消息。 */
+    isPaused: (sessionId: string) => boolean;
+    /** 置暂停（用户主动停止时调用）。 */
+    pause: (sessionId: string) => void;
 };
 
 // 压缩域：轮末自动压缩、连击计数清零、AI 登记的压缩、上下文溢出后的「压缩 + 重发」。
@@ -114,13 +117,21 @@ export type RoundOrchestrationPort = {
     onTurnFinished?: (session: any, info: any) => void;
 };
 
+// 预测下一句（主动推荐）：来源快照 / 轮末检查点 / 新轮作废。三者都是可选端口——
+// 未注入时本模块行为与改动前完全一致（开发 mock 与测试可直接省略）。
+export type RoundNextSuggestionPort = {
+    remember: (snapshot: any) => void;
+    complete: (meta: any) => void;
+    invalidate: (reason: string) => void;
+};
+
 // 请求组装：anchor 是 buildApiMessages 写下的实测 usage 侧信道，两者必须来自同一个实例。
 export type RoundBuildPort = {
     messages: (session: any, endIndex: any, systemText: any) => any[];
     anchor: () => any;
 };
 
-// 依赖形状的归并口径见 docs/unfinished-plans/ai-module-dependency-inversion.md §2：
+// 依赖形状的归并口径见 docs/finished-plans/ai-module-dependency-inversion.md §2：
 //   A 真端口（模块无法自己实现的能力）｜B 状态读口（读宿主闭包状态）｜
 //   D UI 通知（宿主渲染点）｜E 兄弟域句柄（别的域的编排入口）。
 // C 类纯函数不在此列——它们已下沉成 L0 模块，本文件直接 import（R1）。
@@ -149,6 +160,7 @@ export type AIRoundRunnerDeps = {
     maybeAutoTitle: (...args: any[]) => any;     // E 标题域
     usage: RoundUsagePort;                       // E 账号用量（仅轮末补查）
     orchestration: RoundOrchestrationPort | null; // E 编排宿主（仅 onTurnFinished）
+    nextSuggestion?: RoundNextSuggestionPort | null; // E 预测下一句（可选）
 };
 
 export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
@@ -184,6 +196,11 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         }
         s.roundNo += 1;
         s.roundId = session.id + '#' + s.baseRound + '-' + s.roundNo;
+        // 新一轮开始：上一轮的来源快照与在途预测立即作废（工具续轮也算新请求）。
+        if (deps.nextSuggestion) deps.nextSuggestion.invalidate('new-round');
+        // 本轮是否自然完成 / 来源是否可复用：由 Go 在 done 载荷上给出，下一轮开始时重置。
+        s.naturalEnd = false;
+        s.sourceReusable = false;
         // 新一轮开始：上一轮若异常收尾没走权威清除事件，重试/排队提示会挂在 stream 上残留。
         // roundId 已更新，重绘时按 roundId 校验即可丢弃旧提示；这里主动清掉更彻底。
         s.retryNote = null;
@@ -320,6 +337,20 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                 if (deps.isOpen() && deps.currentSession() === session) deps.ui.notify({type: 'messages-dirty'});
             }
         }
+        // 来源快照必须在最后一次组装之后、真正发送之前提交：插件的 agent/request 改写与
+        // 插话体积回退都已经落定，之后 apiMessages 不会再变。预测只对设置开启的普通单聊建立候选。
+        if (deps.nextSuggestion) {
+            // 忽略原因：快照只是可选增强，提交失败不影响这一轮请求。
+            try {
+                deps.nextSuggestion.remember({
+                    sessionId: s.sessionId,
+                    roundId: s.roundId,
+                    messages: apiMessages,
+                    tools: s.tools,
+                    profileCfg: s.profileCfg,
+                });
+            } catch (e) { /* 忽略原因：快照只是可选增强，提交失败不影响这一轮请求。 */ }
+        }
         try {
             const result = deps.backend.AISendChat(s.roundId, s.profileCfg, apiMessages, s.tools, deps.getConfig().retryMax);
             if (result && typeof result.then === 'function') {
@@ -399,12 +430,20 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         deps.audit.usageFact(current.sessionId, current.assistant);
         // 计划模式的最终计划不在这里落盘：未批准不落盘（对话区入口卡 + 虚拟只读预览），
         // 用户点「执行计划」时才写 <工作区>/.cadt/plan/plan-<会话id>.md（见 acceptPlan 包装）。
-        // 轮已结束：steer 窗口关闭。停止 / 抢占 → 丢弃 pending steer（用户放弃当前任务）；
-        // 自然结束 → 降级为排队，由下面的 shouldFlush 冲刷（不丢消息，也不需要额外续轮路径）。
-        if (current.stopped) deps.queue.clearSteer(current.sessionId);
-        else deps.queue.fallbackSteerToQueue(current.sessionId);
-        const shouldFlush = deps.queue.hasInterject(current.sessionId) ||
-            deps.queue.itemsForSession(current.sessionId).length > 0;
+        // 轮已结束：steer 窗口关闭。停止 / 抢占 → steer 降级为排队保留（插话是用户说过的话，
+        // 随停止消失是 bug——stopGeneration 已先行降级，这里是兜底，两条路径统一口径）；
+        // 自然结束同样降级，由下面的 shouldFlush 冲刷（不丢消息，也不需要额外续轮路径）。
+        deps.queue.fallbackSteerToQueue(current.sessionId);
+        // 停止后暂停态（用户点停止时置 pauseOnce）：排队消息不再自动冲刷，等用户点【继续】。
+        // pauseOnce 是「只暂停这一轮」的标记：resume 后起的新轮不该再暂停（否则剩余排队消息
+        // 要逐条点【继续】），抢占停掉的轮也不该暂停（抢占语义 = 立即发出 + 后续自动冲刷）。
+        if (current.stopped && current.pauseOnce) {
+            current.pauseOnce = false;
+            deps.queue.pause(current.sessionId);
+        }
+        const shouldFlush = !deps.queue.isPaused(current.sessionId) &&
+            (deps.queue.hasInterject(current.sessionId) ||
+                deps.queue.itemsForSession(current.sessionId).length > 0);
         deps.queue.clearInterject(current.sessionId);
         deps.streams.detach(current);
         if (!deps.streams.anyLive()) {
@@ -502,6 +541,25 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
                     // 尽力而为的后台补查：查询管线本身不抛，这里兜住意外并静默忽略
                 });
             }
+        }
+        // 预测下一句的检查点放在最后：发送 / 通知冲刷 / 压缩调度都已获得启动机会，
+        // 再用它们的「准备中 / 在途」状态判定（见 ai/chat/ai-next-suggestion.ts 的 canSuggest）。
+        // 延后一个 tick，让同步调度里的压缩准备与排队起轮先落地；任何新轮都会让候选失效。
+        if (deps.nextSuggestion && session && wasViewed && deps.isOpen()) {
+            const meta = {
+                sessionId: current.sessionId,
+                roundId: current.roundId,
+                stopped: !!current.stopped,
+                status: current.assistant && current.assistant.status,
+                finishReason: current.assistant && current.assistant.finishReason,
+                naturalEnd: !!current.naturalEnd,
+                sourceReusable: !!current.sourceReusable,
+                assistant: current.assistant,
+            };
+            setTimeout(() => {
+                // 忽略原因：预测失败没有任何用户可见后果，协调器内部也会吞错。
+                try { deps.nextSuggestion!.complete(meta); } catch (e) {}
+            }, 0);
         }
     }
 

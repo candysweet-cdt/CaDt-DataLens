@@ -1,0 +1,399 @@
+// predict_test.go：预测下一句的准入、最终请求约束与单次发送。
+// 锁住四件事：三协议的请求体（工具开关 / 小预算 / 缓存断点）、自然终态标记、
+// 一次发送（不重试、不冻结、不跟随重定向）、限流留名额。
+package aitransport
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func runPredictForTest(cfg Config, messages []Message, tools []ToolDef) ([]aiEventRecord, error) {
+	cfg.PredictNext = true
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(context.Canceled)
+	var events []aiEventRecord
+	emit := func(name string, payload any) {
+		events = append(events, aiEventRecord{Name: name, Payload: payload})
+	}
+	err := testTransport().StreamResponse(ctx, cancel, PredictIDPrefix+"test-1", cfg, messages, tools, emit, 0)
+	return events, err
+}
+
+func predictMessages() []Message {
+	return []Message{
+		{Role: "system", Content: "系统守则"},
+		{Role: "user", Content: "帮我看下这个函数"},
+		{Role: "assistant", Content: "它少了一个返回值"},
+		{Role: "user", Content: "接下来我该做什么？"},
+	}
+}
+
+func predictTools() []ToolDef {
+	return []ToolDef{{Name: "read_file"}, {Name: "web_fetch"}}
+}
+
+func lastDone(t *testing.T, events []aiEventRecord) DonePayload {
+	t.Helper()
+	dones := aiEventsNamed(events, EventDone)
+	if len(dones) != 1 {
+		t.Fatalf("done 事件数 = %d，期望 1", len(dones))
+	}
+	payload, ok := dones[0].(DonePayload)
+	if !ok {
+		t.Fatalf("done 载荷类型 %T", dones[0])
+	}
+	return payload
+}
+
+// Chat Completions：工具定义原顺序保留、tool_choice=none、小预算、自然结束。
+func TestPredictOpenAIChatBodyAndNaturalEnd(t *testing.T) {
+	resetRateLimiter()
+	var captured map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&captured); err != nil {
+			t.Errorf("解析请求体失败：%v", err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+			"delta": map[string]any{"content": "建议先"}, "finish_reason": nil,
+		}}})
+		writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+			"delta": map[string]any{"content": "补上返回值"}, "finish_reason": "stop",
+		}}})
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	cfg := Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: "gpt-test", MaxTokens: 4096, Proxy: "direct"}
+	events, err := runPredictForTest(cfg, predictMessages(), predictTools())
+	if err != nil {
+		t.Fatalf("预测请求失败：%v", err)
+	}
+	if captured["tool_choice"] != "none" {
+		t.Fatalf("tool_choice = %v，期望 none", captured["tool_choice"])
+	}
+	if got, _ := captured["max_tokens"].(float64); int(got) != PredictMaxTokens {
+		t.Fatalf("max_tokens = %v，期望 %d", captured["max_tokens"], PredictMaxTokens)
+	}
+	if captured["stream"] != true {
+		t.Fatal("预测请求必须流式")
+	}
+	defs, _ := captured["tools"].([]any)
+	if len(defs) != 2 {
+		t.Fatalf("工具定义数 = %d，期望 2（顺序保留）", len(defs))
+	}
+	first, _ := defs[0].(map[string]any)
+	fn, _ := first["function"].(map[string]any)
+	if fn["name"] != "read_file" {
+		t.Fatalf("工具顺序被改写：%v", fn["name"])
+	}
+	if got := aiJoinedDelta(events, EventChunk); got != "建议先补上返回值" {
+		t.Fatalf("正文 = %q", got)
+	}
+	done := lastDone(t, events)
+	if !done.NaturalEnd {
+		t.Fatal("正常 stop + 有正文应标记自然结束")
+	}
+	if done.StatusCode != http.StatusOK {
+		t.Fatalf("statusCode = %d", done.StatusCode)
+	}
+}
+
+// 主请求的自然成功：NaturalEnd 与 SourceReusable 都要为 true（预测检查点的前提）。
+func TestMainRequestDoneMarksNaturalAndReusable(t *testing.T) {
+	resetRateLimiter()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+			"delta": map[string]any{"content": "写完了"}, "finish_reason": "stop",
+		}}})
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	cfg := Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: "m", Proxy: "direct"}
+	events, err := runAIStreamForTest(cfg, predictMessages(), nil)
+	if err != nil {
+		t.Fatalf("主请求失败：%v", err)
+	}
+	done := lastDone(t, events)
+	if !done.NaturalEnd || !done.SourceReusable {
+		t.Fatalf("natural=%v reusable=%v，期望都为 true", done.NaturalEnd, done.SourceReusable)
+	}
+}
+
+// Anthropic：所有层级缓存断点必须清空；tool_choice 用对象形态。
+func TestPredictAnthropicStripsCacheControl(t *testing.T) {
+	resetRateLimiter()
+	var captured map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&captured); err != nil {
+			t.Errorf("解析请求体失败：%v", err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeAnthropicSSE(w, "message_start", map[string]any{"type": "message_start", "message": map[string]any{"usage": map[string]any{"input_tokens": 10}}})
+		writeAnthropicSSE(w, "content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text", "text": "建议"}})
+		writeAnthropicSSE(w, "content_block_delta", map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": "补上返回值"}})
+		writeAnthropicSSE(w, "message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": "end_turn"}, "usage": map[string]any{"output_tokens": 8}})
+		writeAnthropicSSE(w, "message_stop", map[string]any{"type": "message_stop"})
+	}))
+	defer server.Close()
+
+	cfg := Config{Provider: "anthropic", BaseURL: server.URL + "/v1", Model: "claude-test", MaxTokens: 4096, Proxy: "direct"}
+	events, err := runPredictForTest(cfg, predictMessages(), predictTools())
+	if err != nil {
+		t.Fatalf("预测请求失败：%v", err)
+	}
+	if n := countCacheControl(captured); n != 0 {
+		t.Fatalf("预测请求仍有 %d 个缓存断点", n)
+	}
+	choice, _ := captured["tool_choice"].(map[string]any)
+	if choice["type"] != "none" {
+		t.Fatalf("Anthropic tool_choice = %v", captured["tool_choice"])
+	}
+	if got, _ := captured["max_tokens"].(float64); int(got) != PredictMaxTokens {
+		t.Fatalf("max_tokens = %v", captured["max_tokens"])
+	}
+	done := lastDone(t, events)
+	if !done.NaturalEnd {
+		t.Fatal("end_turn + 有正文应标记自然结束")
+	}
+}
+
+// 工具 Schema 里恰好有名为 cache_control 的属性时不能被误删（缓存清理只作用于协议位置）。
+func TestPredictCacheStripKeepsToolSchemaProperties(t *testing.T) {
+	resetRateLimiter()
+	var captured map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&captured); err != nil {
+			t.Errorf("解析请求体失败：%v", err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeAnthropicSSE(w, "content_block_start", map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "text", "text": "好"}})
+		writeAnthropicSSE(w, "message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": "end_turn"}})
+		writeAnthropicSSE(w, "message_stop", map[string]any{"type": "message_stop"})
+	}))
+	defer server.Close()
+
+	tools := []ToolDef{{Name: "update_settings", Parameters: json.RawMessage(
+		`{"type":"object","properties":{"cache_control":{"type":"string"}}}`)}}
+	cfg := Config{Provider: "anthropic", BaseURL: server.URL + "/v1", Model: "claude-test", Proxy: "direct"}
+	if _, err := runPredictForTest(cfg, predictMessages(), tools); err != nil {
+		t.Fatalf("预测请求失败：%v", err)
+	}
+	defs, _ := captured["tools"].([]any)
+	first, _ := defs[0].(map[string]any)
+	schema, _ := first["input_schema"].(map[string]any)
+	props, _ := schema["properties"].(map[string]any)
+	if _, has := props["cache_control"]; !has {
+		t.Fatal("工具 Schema 的 cache_control 属性被误删了")
+	}
+	if n := predictCacheControlCount(captured); n != 0 {
+		t.Fatalf("协议位置不应有断点，实际 %d 个", n)
+	}
+}
+
+// Responses：max_output_tokens 小预算、response.completed 才算自然结束。
+func TestPredictResponsesNaturalEnd(t *testing.T) {
+	resetRateLimiter()
+	var captured map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&captured); err != nil {
+			t.Errorf("解析请求体失败：%v", err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSEJSON(w, map[string]any{"type": "response.output_text.delta", "delta": "建议先"})
+		writeSSEJSON(w, map[string]any{"type": "response.output_text.delta", "delta": "补上返回值"})
+		writeSSEJSON(w, map[string]any{"type": "response.completed", "response": map[string]any{"status": "completed", "usage": map[string]any{"input_tokens": 8, "output_tokens": 6}}})
+	}))
+	defer server.Close()
+
+	cfg := Config{Provider: "responses", BaseURL: server.URL + "/v1", Model: "gpt-test", MaxTokens: 4096, Proxy: "direct"}
+	events, err := runPredictForTest(cfg, predictMessages(), predictTools())
+	if err != nil {
+		t.Fatalf("预测请求失败：%v", err)
+	}
+	if got, _ := captured["max_output_tokens"].(float64); int(got) != PredictMaxTokens {
+		t.Fatalf("max_output_tokens = %v", captured["max_output_tokens"])
+	}
+	if captured["tool_choice"] != "none" {
+		t.Fatalf("tool_choice = %v", captured["tool_choice"])
+	}
+	if done := lastDone(t, events); !done.NaturalEnd {
+		t.Fatal("response.completed 应标记自然结束")
+	}
+}
+
+// 截断（只有 [DONE] 没有 finish_reason）不算自然结束。
+func TestPredictTruncatedNotNatural(t *testing.T) {
+	resetRateLimiter()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+			"delta": map[string]any{"content": "半句"}, "finish_reason": nil,
+		}}})
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	cfg := Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: "m", Proxy: "direct"}
+	events, err := runPredictForTest(cfg, predictMessages(), nil)
+	if err != nil {
+		t.Fatalf("预测请求失败：%v", err)
+	}
+	if done := lastDone(t, events); done.NaturalEnd {
+		t.Fatal("没有 finish_reason 的终止帧不能算自然结束")
+	}
+}
+
+// 服务端仍返回工具调用：立即取消并整条丢弃。
+func TestPredictToolCallDiscarded(t *testing.T) {
+	resetRateLimiter()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+			"delta": map[string]any{"tool_calls": []any{map[string]any{
+				"index": 0, "id": "call_1", "type": "function",
+				"function": map[string]any{"name": "read_file", "arguments": `{"path":"a"}`},
+			}}},
+			"finish_reason": "tool_calls",
+		}}})
+	}))
+	defer server.Close()
+
+	cfg := Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: "m", Proxy: "direct"}
+	_, err := runPredictForTest(cfg, predictMessages(), predictTools())
+	if !errors.Is(err, errPredictToolCall) {
+		t.Fatalf("err = %v，期望 errPredictToolCall", err)
+	}
+}
+
+// 未登记端点：连请求都不发。
+func TestPredictUnregisteredEndpointRejected(t *testing.T) {
+	resetRateLimiter()
+	cfg := Config{Provider: "openai", BaseURL: "https://gateway.example.com/v1", Model: "m"}
+	_, err := runPredictForTest(cfg, predictMessages(), nil)
+	if err == nil || !strings.Contains(err.Error(), "未登记") {
+		t.Fatalf("err = %v，期望未登记拒绝", err)
+	}
+}
+
+// 启用了思考：小输出预算不可用，直接跳过。
+func TestPredictThinkingRejected(t *testing.T) {
+	cfg := Config{Provider: "openai", BaseURL: "https://api.openai.com/v1", Model: "m", Thinking: true, PredictNext: true}
+	if err := CheckPredictSupported(cfg); err == nil {
+		t.Fatal("启用思考的来源不该放行预测")
+	}
+}
+
+// 插件补丁改写受保护字段：整次预测拒绝，请求数为 0。
+func TestPredictProtectedPatchRejected(t *testing.T) {
+	resetRateLimiter()
+	var hits int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+	}))
+	defer server.Close()
+
+	cfg := Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: "m", Proxy: "direct",
+		ExtraBody: map[string]any{"messages": []any{}}}
+	_, err := runPredictForTest(cfg, predictMessages(), predictTools())
+	if err == nil || !strings.Contains(err.Error(), "不可变字段") {
+		t.Fatalf("err = %v，期望补丁拒绝", err)
+	}
+	if atomic.LoadInt32(&hits) != 0 {
+		t.Fatalf("被拒绝的预测仍发出了 %d 个请求", hits)
+	}
+}
+
+// 一次发送：5xx 不重试，也不回灌冻结。
+func TestPredictSingleShotNoRetry(t *testing.T) {
+	resetRateLimiter()
+	var hits int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	cfg := Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: "m", Proxy: "direct"}
+	events, err := runPredictForTest(cfg, predictMessages(), nil)
+	if err == nil {
+		t.Fatal("500 应返回错误")
+	}
+	if len(events) != 0 {
+		t.Fatalf("预测失败不该发事件，实际 %d 条", len(events))
+	}
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		t.Fatalf("请求次数 = %d，期望 1（不重试）", got)
+	}
+	gate := aiRateLimiter.gates[rateKey(cfg)]
+	if gate == nil || !gate.frozenUntil.IsZero() {
+		t.Fatal("预测的 429/5xx 不该回灌共享冻结")
+	}
+	if gate != nil && gate.predictInFlight {
+		t.Fatal("终态必须释放在途标记")
+	}
+}
+
+// 限流准入：同键只允许一次预测，且必须给普通请求留一个名额。
+func TestPredictRateLimitReservesSlot(t *testing.T) {
+	resetRateLimiter()
+	key := "https://api.test|m"
+	if _, ok, _ := aiRateLimiter.tryAcquire(key, 2); !ok {
+		t.Fatal("预置普通请求应放行")
+	}
+	if aiRateLimiter.tryAcquirePredict(key, 2) {
+		t.Fatal("只剩一个名额时预测必须让路")
+	}
+	resetRateLimiter()
+	if !aiRateLimiter.tryAcquirePredict(key, 2) {
+		t.Fatal("空窗口应放行预测")
+	}
+	if aiRateLimiter.tryAcquirePredict(key, 2) {
+		t.Fatal("同键只能有一个预测在途")
+	}
+	aiRateLimiter.releasePredict(key)
+	if aiRateLimiter.tryAcquirePredict(key, 2) {
+		t.Fatal("释放后窗口只剩一个名额，预测仍应让路")
+	}
+	// rpm=0（不限速）仍按「同键一个在途」约束。
+	resetRateLimiter()
+	if !aiRateLimiter.tryAcquirePredict(key, 0) {
+		t.Fatal("不限速时应放行预测")
+	}
+	aiRateLimiter.releasePredict(key)
+}
+
+// 来源清洗/降级：done 载荷必须如实标记不可复用。
+func TestPredictSourceReusableFalseOnFragile(t *testing.T) {
+	resetRateLimiter()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+			"delta": map[string]any{"content": "好"}, "finish_reason": "stop",
+		}}})
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	cfg := Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: "m", Proxy: "direct", PredictSourceFragile: true}
+	events, err := runAIStreamForTest(cfg, predictMessages(), nil)
+	if err != nil {
+		t.Fatalf("主请求失败：%v", err)
+	}
+	if done := lastDone(t, events); done.SourceReusable {
+		t.Fatal("来源被清洗过时不该标记可复用")
+	}
+	if done := lastDone(t, events); !done.NaturalEnd {
+		t.Fatal("自然结束与来源可复用是两件事，前者仍应为 true")
+	}
+}

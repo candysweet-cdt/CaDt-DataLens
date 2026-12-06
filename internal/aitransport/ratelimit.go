@@ -42,6 +42,9 @@ type rateGate struct {
 	stamps []time.Time
 	// frozenUntil 是 429 回灌的冻结到期时刻。
 	frozenUntil time.Time
+	// predictInFlight 表示同一限流键已有一次预测在途：预测不排队，直接放弃。
+	// 与 stamps 在同一临界区读写（见 tryAcquirePredict）。
+	predictInFlight bool
 }
 
 type rateLimiter struct {
@@ -90,8 +93,54 @@ func (l *rateLimiter) tryAcquire(key string, rpm int) (time.Duration, bool, stri
 	return 0, true, ""
 }
 
-// freezeUntil 由 429 分支回灌：把该 key 的窗口冻结到服务端要求的时刻。
-// 只延后不提前（多次 429 取最晚的那个）。
+// tryAcquirePredict 是预测请求的**非排队**准入：不给名额就直接放弃，绝不排队等。
+//
+// 三条与普通请求不同的规则（在同一临界区里与冻结、普通请求计数一起判定）：
+//   - 冻结期 / 同键已有预测在途：拒绝；
+//   - 启用 RPM 时，窗口里必须**还剩至少两个名额**才计入一个——预测只是锦上添花，
+//     不能把随后到达的普通请求挤到排队；
+//   - 放行时按实际请求记账（rpm > 0 才留账，与 tryAcquire 同口径）。
+func (l *rateLimiter) tryAcquirePredict(key string, rpm int) bool {
+	now := time.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	gate := l.gates[key]
+	if gate == nil {
+		gate = &rateGate{}
+		l.gates[key] = gate
+	}
+	if now.Before(gate.frozenUntil) || gate.predictInFlight {
+		return false
+	}
+	if rpm > 0 {
+		cutoff := now.Add(-rateWindow)
+		kept := gate.stamps[:0]
+		for _, at := range gate.stamps {
+			if at.After(cutoff) {
+				kept = append(kept, at)
+			}
+		}
+		gate.stamps = kept
+		// 留一个名额给普通请求：rpm=1 时预测永远不放行。
+		if len(gate.stamps) >= rpm-1 {
+			return false
+		}
+		gate.stamps = append(gate.stamps, now)
+	}
+	gate.predictInFlight = true
+	return true
+}
+
+// releasePredict 释放同键的预测在途标记（终态、取消、失败都要调用）。
+func (l *rateLimiter) releasePredict(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if gate := l.gates[key]; gate != nil {
+		gate.predictInFlight = false
+	}
+}
+
+// freezeUntil 由 429 分支回灌：把该 key 的窗口冻结到服务端要求的时刻。// 只延后不提前（多次 429 取最晚的那个）。
 func (l *rateLimiter) freezeUntil(key string, until time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

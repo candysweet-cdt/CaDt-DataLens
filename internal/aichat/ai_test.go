@@ -51,6 +51,24 @@ func TestAIListModelsOpenAI(t *testing.T) {
 	}
 }
 
+func TestAISendChatPredictRequiresPrefix(t *testing.T) {
+	cfg := aitransport.Config{Provider: "openai", BaseURL: "https://api.openai.com/v1", Model: "m", PredictNext: true}
+	err := newTestChat(Deps{}).AISendChat("s1#1-1", cfg,
+		[]aitransport.Message{{Role: "user", Content: "x"}}, nil, 0)
+	if err == nil || !strings.Contains(err.Error(), "前缀") {
+		t.Fatalf("error = %v，期望前缀校验失败", err)
+	}
+}
+
+func TestAISendChatPredictRejectsUnregisteredEndpoint(t *testing.T) {
+	cfg := aitransport.Config{Provider: "openai", BaseURL: "https://gateway.example.com/v1", Model: "m"}
+	err := newTestChat(Deps{}).AISendChat(aitransport.PredictIDPrefix+"t1", cfg,
+		[]aitransport.Message{{Role: "user", Content: "x"}}, nil, 0)
+	if err == nil || !strings.Contains(err.Error(), "未登记") {
+		t.Fatalf("error = %v，期望未登记拒绝", err)
+	}
+}
+
 func TestAIListModelsAnthropicRefused(t *testing.T) {
 	cfg := aitransport.Config{Provider: "anthropic", BaseURL: "https://api.anthropic.com", Proxy: "direct"}
 	if _, err := newTestChat(Deps{}).AIListModels(cfg); err == nil || !strings.Contains(err.Error(), "手动填写") {

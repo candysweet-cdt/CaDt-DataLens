@@ -246,6 +246,33 @@ test('收尾：请求失败（reject）→ 自动压缩走 flash、手动走面�
     assert.equal(compactRun(), null, '两次失败都不能把槽留在原地');
 });
 
+test('辅助任务模型：摘要请求走设置里的模型；未设 / 失效时回退会话模型', async () => {
+    resetModuleState();
+    const {flow, calls, deps} = makeFlow(makeSession('s1'));
+    deps.requestCfg = {
+        forProfile: (profile: any, entry: any) => ({who: profile.id + ':' + entry.id}),
+        currentTokens: () => ({tokens: 1000}),
+        helperTarget: () => ({account: {id: 'aux'}, entry: {id: 'm9', contextWindow: 32000}}),
+    };
+    assert.equal(flow.startCompact(), true);
+    await tick();
+    assert.equal(calls.sent[0].cfg.who, 'aux:m9', '摘要请求用辅助任务模型');
+    assert.equal(compactRun().trigger.model, 'm1', '触发快照仍记会话模型（窗口 / 阈值按它算）');
+    flow.finishCompact({});
+
+    resetModuleState();
+    const fallback = makeFlow(makeSession('s1'));
+    fallback.deps.requestCfg = {
+        forProfile: (profile: any, entry: any) => ({who: profile.id + ':' + entry.id}),
+        currentTokens: () => ({tokens: 1000}),
+        helperTarget: () => null,
+    };
+    assert.equal(fallback.flow.startCompact(), true);
+    await tick();
+    assert.equal(fallback.calls.sent[0].cfg.who, 'pa:ma', '未设置 / 失效时回退会话模型');
+    fallback.flow.finishCompact({});
+});
+
 test('cancelOneShot：无任务时退化为取消准备闸；有任务时停流并结算', async () => {
     resetModuleState();
     const {flow, calls} = makeFlow(makeSession('s1'));

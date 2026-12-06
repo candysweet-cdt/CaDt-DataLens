@@ -44,7 +44,21 @@ const (
 	aiMaxVideoBase64      = 24 << 20
 	// aiChunkBatchWindow 合并 ai-think/ai-chunk 的时间窗：DeepSeek reasoning 每秒可达上百个小块，逐块 EventsEmit 会造成 WebView2 IPC 洪泛、渲染进程主线程被压到流结束才消化完（思考内容表现为「全部输出完才出现」）。窗口内的同类文本合并一次发出。
 	aiChunkBatchWindow = 30 * time.Millisecond
+
+	// PredictIDPrefix 是「预测下一句」请求 ID 的前缀（docs/finished-plans/ai-next-suggestion.md）：
+	// 前端用它区分预测流与主对话流（Go 广播给所有窗口，各窗口只认自己登记的完整 ID），
+	// 绑定层也用它拒绝非法来源。不要改成带会话 id 的形式——AIStop(会话 id) 会按前缀误杀预测。
+	PredictIDPrefix = "ai-predict-"
+	// PredictMaxTokens 是预测请求的输出预算上限：只够一句祈使句。
+	// 思考链会把它吃光，因此启用思考的来源在能力判定阶段直接跳过，而不是发出去后截断。
+	PredictMaxTokens = 96
+	// PredictTimeout 是预测请求的总期限（含准入与传输）：用户看不到结果就等于没有建议，
+	// 不能让一个后台请求长期占着连接与配额。
+	PredictTimeout = 8 * time.Second
 )
+
+// ErrPredictTimeout 是预测请求超过总期限的哨兵（绑定层据此静默收尾，不向主会话报错）。
+var ErrPredictTimeout = errors.New("预测请求超时")
 
 const (
 	EventChunk    = "ai-chunk"
@@ -137,6 +151,13 @@ type Config struct {
 	// cache_control（标准字段，但实现未必跟上），400 时去掉全部缓存断点再试一次。
 	// 不缓存只是贵一点，不该让对话跑不通。不进 JSON。
 	noPromptCache bool
+	// PredictNext 标记这是一次「预测下一句」请求（前端 ai-next-suggestion 发起）。
+	// 传输层据此启用单次发送、禁用工具、清除缓存断点与小输出预算；请求 ID 必须以
+	// PredictIDPrefix 开头。普通请求恒为 false，行为与改动前完全一致。
+	PredictNext bool `json:"predictNext,omitempty"`
+	// PredictSourceFragile 由绑定层在来源请求发生清洗/改写时置位：来源内容已与实际发出的
+	// 请求不一致，本次主请求的完成事件不携带 SourceReusable。只用于主请求，不进 JSON。
+	PredictSourceFragile bool `json:"-"`
 }
 
 // Message 是前端与 Go 之间的会话消息（规范化中间格式）。
@@ -200,6 +221,14 @@ type DonePayload struct {
 	Usage             *aiUsage `json:"usage,omitempty"`
 	// StatusCode 是这条成功流对应的 HTTP 状态码（请求日志展示用；重试后记最终成功的响应）。
 	StatusCode int `json:"statusCode,omitempty"`
+	// NaturalEnd 表示**协议层明确的自然结束**：有终止信号、未被截断、没有拒答、
+	// 没有未结清的工具调用、正文非空。它从归一化之前的原始事件判定——现有
+	// finishReason 缺省或兜底成 stop，拿它反推会把截断与中止误判成自然完成。
+	// 预测下一句只在 NaturalEnd 的检查点上生成候选。
+	NaturalEnd bool `json:"naturalEnd,omitempty"`
+	// SourceReusable 表示本次主请求实际发出的内容仍与来源快照可对齐（Go 没清洗消息、
+	// 没走兼容降级、插件没改写受保护字段、请求没被重定向）。false 时来源不可用于预测。
+	SourceReusable bool `json:"sourceReusable,omitempty"`
 }
 
 type ErrorPayload struct {

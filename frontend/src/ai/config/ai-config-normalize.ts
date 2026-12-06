@@ -98,6 +98,11 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
         autoCompactThreshold: aiClamp(Number(stored.autoCompactThreshold) || 0.8, 0.5, 0.95),
         autoCompact: stored.autoCompact !== false,
         autoTitle: stored.autoTitle !== false,
+        // 预测下一句（主动推荐）：默认开启；关闭时协调器立即取消在途预测并清预览
+        suggestNext: stored.suggestNext !== false,
+        // 辅助任务模型（设置 → AI → 辅助任务模型）：'账号id|模型id'；空串 = 跟随当前会话模型。
+        // 用于自动标题、上下文摘要等后台小任务；失效引用在归一化末尾按账号表回收为空（回退默认）
+        helperModel: aiTextOf(stored.helperModel),
         outputLanguage: ['zh', 'en', 'auto'].includes(stored.outputLanguage) ? stored.outputLanguage : 'zh',
         logEnabled: stored.logEnabled !== false,
         // AI 工作日志（write_worklog 工具，写入工作区 .cadt/logs/）；默认开启
@@ -266,6 +271,8 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
     out.autoClassifierModel = resolveModelRef(out.autoClassifierModel, out.profiles);
     // 子代理指定的模型同理：被删除 / 导入半程时回退为跟随派出方，旧格式升级为双 id
     out.subAgentModel = resolveModelRef(out.subAgentModel, out.profiles);
+    // 辅助任务模型：失效（账号或条目被删）时清空为空串 = 回退到默认（会话自己的模型）
+    out.helperModel = resolveModelRef(out.helperModel, out.profiles);
     // 自选候选白名单：逐条校验，失效的（账号或条目已删）直接剔掉并压回 ≤3
     out.subAgentModelChoices = subAgentModelChoicesFrom(out.subAgentModelChoices, out.profiles)
         .map((choice: any) => choice.ref)

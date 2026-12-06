@@ -1,0 +1,456 @@
+// ai-next-suggestion.ts：预测下一句（主动推荐）的协调器。
+//
+// 方案：docs/finished-plans/ai-next-suggestion.md。本模块只做「一次预测」的生命周期：
+// 来源快照 → 轮末检查点 → 一次受约束的请求 → 清洗 → 输入框预览 → Tab 采纳。
+// 请求构造与最终约束在 Go（internal/aitransport/predict.go）：前端不拼 tool_choice /
+// 预算 / 缓存策略，只声明 predictNext 并复用来源的账号、端点与工具定义。
+//
+// 四条不变量（事故都是从这里跑的）：
+//  ① 身份独立：请求 ID 用 ai-predict- 前缀，不带会话 id——AIStop(会话 id) 按前缀取消，
+//     带上会把预测和主对话一起误杀；各窗口只认自己登记的完整 ID，其余静默吞掉。
+//  ② 同轮一次：同一 sessionId+roundId 最多发起一次，重复完成事件不再发。
+//  ③ 代次失效：任何输入 / 会话 / 面板 / 模型 / 压缩 / 排队变化都 bump 代次并取消在途；
+//     发布与采纳前都重读状态与代次，迟到的 done 无法复活旧建议。
+//  ④ 只给候选：发布只是覆盖层文本，采纳后才写进 textarea；未采纳内容不进草稿、不落盘。
+import type {AIAppConfig} from '../core/ai-contract-types.ts';
+
+/** 覆盖层文本上限：一句祈使句，超过 80 字的输出直接丢弃（多半是模型答话而不是建议）。 */
+export const AI_SUGGEST_MAX_CHARS = 80;
+/** 建议有效期：到期立即隐藏，避免用户看到上一轮的建议再按 Tab。 */
+export const AI_SUGGEST_TTL_MS = 60_000;
+/** 请求总期限：与 Go 侧 PredictTimeout 同口径，前端到点停止展示并按完整 ID 取消。 */
+export const AI_SUGGEST_TIMEOUT_MS = 8_000;
+/** 请求 ID 前缀（与 aitransport.PredictIDPrefix 一致）。 */
+export const AI_SUGGEST_ID_PREFIX = 'ai-predict-';
+/** 输出预算：与 Go 侧 PredictMaxTokens 一致。 */
+export const AI_SUGGEST_MAX_TOKENS = 96;
+/** 缓冲上限：只够一句建议，多出来的内容没有采纳价值。 */
+const BUFFER_LIMIT = 2000;
+/** 同轮去重表的容量上限（只保留最近若干轮）。 */
+const SENT_KEY_LIMIT = 32;
+
+/**
+ * 预测指令：只要求依据刚收到的答复给一句中文祈使句。
+ * 不复述问题、不解释、不输出 Markdown——覆盖层只有一行纯文本的位置。
+ */
+export const AI_SUGGEST_PROMPT = '根据上面这条回复，用一句中文祈使句写出用户接下来最可能想做的事。'
+    + '只输出这一句话，不超过 40 字，不要引号、编号、解释或任何前后缀。';
+
+export type AINextSuggestionSnapshot = {
+    sessionId: string;
+    roundId: string;
+    messages: any[];
+    tools: any[];
+    profileCfg: any;
+};
+
+/** 来源身份签名：账号 / 条目 / 条目模型 / 端点的变化都会作废候选。 */
+type SourceSignature = {accountId: string; entryId: string; entryModel: string; baseURL: string};
+
+export type AINextSuggestionDeps = {
+    /** 实时读 AI 配置（只看 suggestNext；config 会被整体替换，必须活引用）。 */
+    getConfig: () => AIAppConfig;
+    /** 发一轮聊天（真实现是 backend.AISendChat，第五参固定 0：预测不重试）。 */
+    sendChat: (id: string, cfg: any, messages: any[], tools: any[], retryMax: number) => any;
+    /** 按完整 ID 取消（AIStop）。 */
+    cancelChat: (id: string) => any;
+    /** 辅助任务模型（设置 → AI → 辅助任务模型）；null = 回退来源模型。 */
+    helperModelTarget: () => {account: any; entry: any} | null;
+    /** 按账号 + 条目组装请求配置（含插件每轮补丁）。 */
+    configForProfile: (account: any, entry: any) => any;
+    sessionById: (id: string) => any;
+    currentSession: () => any;
+    isOpen: () => boolean;
+    /** 会话当前生效的模型引用（{account, entry}）。 */
+    sourceModelRef: (session: any) => {account?: any; entry?: any; profile?: any} | null;
+    /** 输入区状态：空、附件数、输入法组字中。 */
+    inputState: () => {empty: boolean; attachments: number; composing: boolean};
+    /**
+     * 轮末空闲判定（宿主提供，读的都是宿主闭包里的活状态）：
+     * 没有在途/准备中的回合、排队/插话、压缩、待处理 ask、工具/计划审批、
+     * 待投递通知，且面板正查看该会话、会话未归档未拒载。
+     */
+    canSuggest: (sessionId: string, roundId: string) => boolean;
+    /** 目标模型的上下文窗口（0 = 未知，跳过容量判断）。 */
+    contextWindowOf: (target: {account: any; entry: any}) => number;
+    /** 估算追加后请求的 token 数（宿主复用现有的消息 + 工具估算）。 */
+    estimateTokens: (messages: any[], tools: any[]) => number;
+    /** 覆盖层显示 / 清除（宿主负责 placeholder 与 DOM）。 */
+    ui: {show: (text: string) => void; clear: () => void};
+    /** 诊断日志（失败留痕；预测失败不打扰用户）。 */
+    warn?: (text: string) => void;
+    now?: () => number;
+    schedule?: (fn: () => void, ms: number) => any;
+    cancelTimer?: (id: any) => void;
+};
+
+export function createAINextSuggestion(deps: AINextSuggestionDeps) {
+    const warn = deps.warn || ((text: string) => console.warn(text));
+    const now = deps.now || (() => Date.now());
+    const schedule = deps.schedule || ((fn: () => void, ms: number) => setTimeout(fn, ms));
+    const cancelTimer = deps.cancelTimer || ((id: any) => clearTimeout(id));
+
+    // 来源快照：只保留一份（同一面板同一时刻只有一个「下一轮可预测」的来源）。
+    let candidate: (AINextSuggestionSnapshot & {source: SourceSignature}) | null = null;
+    // 在途预测。
+    let job: {
+        id: string;
+        sessionId: string;
+        roundId: string;
+        source: SourceSignature;
+        buffer: string;
+        gen: number;
+        timer: any;
+    } | null = null;
+    // 当前展示的建议。
+    let shown: {text: string; sessionId: string; roundId: string; gen: number; expiresAt: number; timer: any} | null = null;
+    // 输入 / 会话 / 面板 / 模型的修订代次：任何失效动作都 +1。
+    let gen = 0;
+    // 已发起过的 sessionId+roundId：重复完成事件不再发请求。
+    const sent = new Set<string>();
+
+    function enabled() {
+        const config = deps.getConfig() || ({} as AIAppConfig);
+        return config.suggestNext !== false;
+    }
+
+    function sourceSignature(session: any): SourceSignature {
+        const ref = deps.sourceModelRef(session) || {};
+        const account = ref.account || ref.profile || {};
+        const entry = ref.entry || {};
+        return {
+            accountId: String(account.id || ''),
+            entryId: String(entry.id || ''),
+            entryModel: String(entry.model || ''),
+            baseURL: String(account.baseURL || ''),
+        };
+    }
+
+    function sameSignature(a: SourceSignature, b: SourceSignature) {
+        return a.accountId === b.accountId && a.entryId === b.entryId &&
+            a.entryModel === b.entryModel && a.baseURL === b.baseURL;
+    }
+
+    function cloneMessages(list: any[]) {
+        return (Array.isArray(list) ? list : []).map((message: any) => {
+            if (!message || typeof message !== 'object') return message;
+            const out = {...message};
+            if (Array.isArray(message.images)) out.images = message.images.map((item: any) => ({...item}));
+            if (Array.isArray(message.videos)) out.videos = message.videos.map((item: any) => ({...item}));
+            if (Array.isArray(message.toolCalls)) out.toolCalls = message.toolCalls.map((item: any) => ({...item}));
+            return out;
+        });
+    }
+
+    function cloneTools(list: any[]) {
+        return (Array.isArray(list) ? list : []).map((tool: any) => (tool && typeof tool === 'object' ? {...tool} : tool));
+    }
+
+    function newId() {
+        const cryptoApi = (globalThis as any).crypto;
+        if (cryptoApi && typeof cryptoApi.randomUUID === 'function') return AI_SUGGEST_ID_PREFIX + cryptoApi.randomUUID();
+        return AI_SUGGEST_ID_PREFIX + now().toString(36) + '-' + Math.random().toString(36).slice(2);
+    }
+
+    function cancelTimerOf(handle: any) {
+        if (handle) cancelTimer(handle);
+    }
+
+    function clearShown() {
+        if (!shown) return;
+        cancelTimerOf(shown.timer);
+        shown = null;
+        // 忽略原因：覆盖层清理失败只影响展示，不能阻断建议生命周期。
+        try { deps.ui.clear(); } catch (e) {}
+    }
+
+    function clearJob(cancel: boolean) {
+        if (!job) return;
+        const id = job.id;
+        cancelTimerOf(job.timer);
+        job = null;
+        if (cancel) {
+            // 忽略原因：取消失败只会让请求多跑一会儿，8 秒期限会兜住。
+            try { deps.cancelChat(id); } catch (e) {}
+        }
+    }
+
+    /** 任何会让来源 / 输入 / 视图失效的变化都走这里：bump 代次、清预览、取消在途。 */
+    function invalidate(_reason?: string) {
+        gen += 1;
+        clearShown();
+        clearJob(true);
+        candidate = null;
+    }
+
+    /**
+     * 主轮在 AISendChat 之前提交来源快照。只对设置开启且有实际请求的轮保留候选；
+     * 新一轮开始时旧的候选必须已被 invalidate 释放。
+     */
+    function remember(snapshot: AINextSuggestionSnapshot) {
+        candidate = null;
+        if (!enabled()) return;
+        if (!snapshot || !snapshot.sessionId || !snapshot.roundId) return;
+        const session = deps.sessionById(snapshot.sessionId);
+        if (!session) return;
+        candidate = {
+            sessionId: String(snapshot.sessionId),
+            roundId: String(snapshot.roundId),
+            messages: cloneMessages(snapshot.messages),
+            tools: cloneTools(snapshot.tools),
+            profileCfg: {...(snapshot.profileCfg || {})},
+            source: sourceSignature(session),
+        };
+    }
+
+    /** 清洗模型输出：只留第一行，去引号 / 「建议」前缀，压空白；标签与 JSON 残片丢弃。 */
+    function cleanSuggestion(raw: string) {
+        let text = String(raw == null ? '' : raw).replace(/\r/g, '');
+        const firstLine = text.split('\n').map((line) => line.trim()).find((line) => !!line) || '';
+        text = firstLine
+            .replace(/^[\s"'“”‘’「」『』]+/, '')
+            .replace(/[\s"'“”‘’「」『』。]+$/, '')
+            .replace(/^(?:建议(?:回复|回答|下一步)?|下一步|你可以|您可以|您可以回复)[：:]\s*/, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        if (!text) return '';
+        if (text.length > AI_SUGGEST_MAX_CHARS) return '';
+        // 标签 / JSON 残片 / 代码围栏：覆盖层展示这些只会误导用户。
+        if (/^[[{]/.test(text) || /<\/?[a-z][^>]*>/i.test(text) || /^```/.test(text)) return '';
+        return text;
+    }
+
+    /** 发起前的来源与容量检查。返回 null 表示可以发，否则返回原因。 */
+    function blockReason(snapshot: AINextSuggestionSnapshot & {source: SourceSignature}, assistant: any) {
+        if (!enabled()) return 'disabled';
+        if (!deps.isOpen()) return 'panel-closed';
+        const session = deps.sessionById(snapshot.sessionId);
+        if (!session) return 'session-gone';
+        const viewing = deps.currentSession();
+        if (!viewing || String(viewing.id) !== snapshot.sessionId) return 'not-viewing';
+        if (!sameSignature(snapshot.source, sourceSignature(session))) return 'source-changed';
+        if (!deps.canSuggest(snapshot.sessionId, snapshot.roundId)) return 'busy';
+        const input = deps.inputState();
+        if (!input.empty || input.attachments > 0 || input.composing) return 'composer-busy';
+        if (!String((assistant && assistant.content) || '').trim()) return 'empty-reply';
+        return '';
+    }
+
+    /**
+     * 主轮自然结束的检查点（由回合执行器在 finishStream 末尾调用）。
+     * 只在「自然完成 + 来源可复用 + 会话空闲」时发一次预测；其余情况静默丢弃。
+     */
+    function complete(meta: any) {
+        const snapshot = candidate;
+        if (!snapshot || !meta) return;
+        // 先比对再消费：finishStream 的 complete 是延后一 tick 的，期间队列冲刷可能已经
+        // 开始新一轮并 remember 了新候选。旧轮的迟到 meta 不许把新候选清掉。
+        if (String(meta.sessionId || '') !== snapshot.sessionId || String(meta.roundId || '') !== snapshot.roundId) return;
+        candidate = null;
+        if (meta.stopped || meta.status !== 'done' || meta.finishReason !== 'stop') return;
+        if (meta.naturalEnd !== true || meta.sourceReusable !== true) return;
+        const assistant = meta.assistant || {};
+        const key = snapshot.sessionId + '|' + snapshot.roundId;
+        if (job || sent.has(key)) return;
+        const reason = blockReason(snapshot, assistant);
+        if (reason) return;
+        const session = deps.sessionById(snapshot.sessionId);
+        const ref = deps.sourceModelRef(session) || {};
+        const helper = deps.helperModelTarget();
+        const target = helper && helper.account && helper.entry ? helper : {account: ref.account || ref.profile, entry: ref.entry};
+        if (!target.account || !target.entry) return;
+        // 没有辅助模型时直接复用来源快照的 profileCfg：它就是要发的那份配置（含插件每轮
+        // 补丁与请求头）。重新 configForProfile 会再跑一次插件 prepare，预测的 ExtraBody
+        // 可能与来源实际发出的不是同一份，来源同源就只剩 Go 白名单兜底了。
+        // 有辅助模型时才按辅助账号/条目重新解析。
+        let cfg: any;
+        try {
+            cfg = helper && helper.account && helper.entry
+                ? deps.configForProfile(helper.account, helper.entry)
+                : {...snapshot.profileCfg};
+            cfg = Object.assign(cfg, {predictNext: true, maxTokens: AI_SUGGEST_MAX_TOKENS});
+        } catch (e) {
+            return;
+        }
+        const messages = snapshot.messages
+            .map((message: any) => ({...message}))
+            .concat([
+                {
+                    role: 'assistant',
+                    content: String(assistant.content || ''),
+                    ...(assistant.reasoning ? {thinking: String(assistant.reasoning)} : {}),
+                    ...(assistant.thinkingSignature ? {thinkingSignature: String(assistant.thinkingSignature)} : {}),
+                },
+                {role: 'user', content: AI_SUGGEST_PROMPT},
+            ]);
+        const windowSize = Number(deps.contextWindowOf(target));
+        if (windowSize > 0) {
+            const estimate = Number(deps.estimateTokens(messages, snapshot.tools)) + AI_SUGGEST_MAX_TOKENS;
+            if (!Number.isFinite(estimate) || estimate > windowSize) return;
+        }
+
+        const id = newId();
+        const at = gen;
+        sent.add(key);
+        while (sent.size > SENT_KEY_LIMIT) {
+            const oldest = sent.values().next().value;
+            if (oldest === undefined) break;
+            sent.delete(oldest);
+        }
+        job = {
+            id,
+            sessionId: snapshot.sessionId,
+            roundId: snapshot.roundId,
+            source: snapshot.source,
+            buffer: '',
+            gen: at,
+            timer: schedule(() => {
+                if (!job || job.id !== id) return;
+                clearJob(true);
+            }, AI_SUGGEST_TIMEOUT_MS),
+        };
+        try {
+            const result = deps.sendChat(id, cfg, messages, snapshot.tools, 0);
+            if (result && typeof result.then === 'function') {
+                result.then(() => {
+                    // 绑定层登记流与 Promise 决议之间有窗口：用户在决议前打字/切会话会把
+                    // job 清掉，此刻再补一次取消，避免 Go 侧孤儿请求占满 8 秒与预测名额。
+                    if (job && job.id === id) return;
+                    try { deps.cancelChat(id); } catch (e) { /* 忽略原因：请求已经结束，补取消失败无副作用。 */ }
+                }).catch((e: any) => {
+                    if (!job || job.id !== id) return;
+                    // 端点未登记 / 能力不足时绑定层会拒绝：这是预期的「没有建议」，不打扰用户，
+                    // 也不刷控制台；Go 侧已经按终态留了诊断日志。
+                    clearJob(false);
+                });
+            }
+        } catch (e: any) {
+            clearJob(false);
+            warn('[AI 预测] 请求异常：' + ((e && e.message) || e));
+        }
+    }
+
+    /** 发布前的最终复核：代次、来源会话、来源签名、状态都重读一遍。 */
+    function canPublish(pending: any) {
+        if (pending.gen !== gen) return false;
+        if (!enabled() || !deps.isOpen()) return false;
+        const session = deps.currentSession();
+        if (!session || !session.id) return false;
+        // 预设在 A 会话发起，done 到达时用户可能已切到 B：不能把 A 的建议贴到 B。
+        // （切会话的失效已挂在 setActiveSessionId，这里再按 sessionId 硬校验一次。）
+        if (String(session.id) !== pending.sessionId) return false;
+        if (!sameSignature(pending.source, sourceSignature(session))) return false;
+        const input = deps.inputState();
+        if (!input.empty || input.attachments > 0 || input.composing) return false;
+        return true;
+    }
+
+    function publish(pending: any) {
+        const text = cleanSuggestion(pending.buffer);
+        const roundId = String(pending.roundId || '');
+        clearJob(false);
+        if (!text || !canPublish(pending)) return;
+        const session = deps.currentSession();
+        if (!session) return;
+        if (!deps.canSuggest(String(session.id), roundId)) return;
+        gen += 1;
+        const record: any = {
+            text,
+            sessionId: String(session.id),
+            roundId,
+            source: pending.source,
+            gen,
+            expiresAt: now() + AI_SUGGEST_TTL_MS,
+            timer: 0,
+        };
+        record.timer = schedule(() => {
+            if (shown !== record) return;
+            clearShown();
+        }, AI_SUGGEST_TTL_MS);
+        shown = record;
+        try { deps.ui.show(text); } catch (e) { /* 忽略原因：覆盖层写入失败不影响建议生命周期。 */ }
+    }
+
+    /**
+     * 流式事件认领：命中本窗口的预测返回 true；别窗口的预测同样返回 true（静默吞掉，
+     * 不能让它落进主对话的提示分支）；非预测事件返回 false。
+     */
+    function handleStreamEvent(name: string, payload: any) {
+        const id = payload && payload.id;
+        if (typeof id !== 'string' || !id.startsWith(AI_SUGGEST_ID_PREFIX)) return false;
+        if (!job || job.id !== id) return true;
+        switch (name) {
+            case 'ai-chunk':
+                if (payload.delta) job.buffer = (job.buffer + String(payload.delta)).slice(0, BUFFER_LIMIT);
+                return true;
+            case 'ai-think':
+                return true;
+            case 'ai-toolcall':
+                // 服务端无视 tool_choice：整条建议不可信。
+                clearJob(true);
+                return true;
+            case 'ai-done':
+                if (payload.naturalEnd !== true) {
+                    clearJob(false);
+                    return true;
+                }
+                publish(job);
+                return true;
+            case 'ai-error':
+                clearJob(false);
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    /** Tab 采纳：终检全部通过才返回文本；失败保留正常 Tab 导航。 */
+    function adopt() {
+        if (!shown) return null;
+        const record: any = shown;
+        if (record.gen !== gen || now() >= record.expiresAt) {
+            clearShown();
+            return null;
+        }
+        if (!enabled() || !deps.isOpen()) {
+            clearShown();
+            return null;
+        }
+        const session = deps.currentSession();
+        if (!session || String(session.id) !== record.sessionId) {
+            clearShown();
+            return null;
+        }
+        // 浮窗改配置只重读磁盘、不会触发面板保存；采纳前再核一次来源签名，
+        // 防止模型/端点已经变了还把旧建议填进去。
+        if (record.source && !sameSignature(record.source, sourceSignature(session))) {
+            clearShown();
+            return null;
+        }
+        const input = deps.inputState();
+        if (!input.empty || input.attachments > 0 || input.composing) {
+            clearShown();
+            return null;
+        }
+        if (!deps.canSuggest(record.sessionId, record.roundId)) {
+            clearShown();
+            return null;
+        }
+        const text = record.text;
+        clearShown();
+        return text;
+    }
+
+    /** 只读快照（测试与诊断用）。 */
+    function snapshot() {
+        return {
+            hasCandidate: !!candidate,
+            inflight: !!job,
+            showing: shown ? shown.text : '',
+            generation: gen,
+            sentKeys: sent.size,
+        };
+    }
+
+    return {remember, complete, invalidate, handleStreamEvent, adopt, snapshot};
+}
