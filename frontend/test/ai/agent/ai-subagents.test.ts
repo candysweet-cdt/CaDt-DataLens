@@ -488,7 +488,8 @@ test('reviveSubAgent：冷唤醒一律按 background 结算，否则父代理收
     assert.doesNotMatch(revive, /mode: record\.mode/, '不许再沿用 record.mode');
     assert.match(revive, /subSystemPromptFor\(record\.depth, 'background'/,
         '系统提示词也要按 background 生成，否则措辞仍按「有人在阻塞等你」写');
-    // 结算闸门本身不变（阻塞模式的结论确实已作为工具结果交出）：两条要一起成立
-    assert.match(src, /if \(sub\.mode === 'background' && \(state === 'done' \|\| state === 'error'\)\) \{/,
+    // 结算闸门仍在 background 内（阻塞模式的结论确实已作为工具结果交出）；
+    // stopped 的 autoStop 例外是思考循环自停专用，不改变「复活必须后台」的前提。
+    assert.match(src, /if \(sub\.mode === 'background' && \(state === 'done' \|\| state === 'error' \|\| \(state === 'stopped' && autoStop\)\)\) \{/,
         '结算通知仍只发给后台模式——所以复活必须是后台模式');
 });

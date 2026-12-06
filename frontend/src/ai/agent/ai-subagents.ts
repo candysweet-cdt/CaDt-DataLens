@@ -1924,9 +1924,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         }
         if (state === 'error' && !summary) summary = '子代理执行失败';
         if (!summary && s.wrapUp) summary = subDigestOf(sub);
+        const autoStop = !!(options && options.autoStop);
         if (state === 'stopped') {
             // 守卫触发的自停不能冒充「用户停止」，否则主代理会误以为人拍板过。
-            const autoStop = !!(options && options.autoStop);
             summary = summary
                 ? (autoStop ? '' : '（用户停止）') + summary
                 : (autoStop ? '已自动停止' : '（用户停止）');
@@ -1997,8 +1997,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             flash('子代理「' + sub.name + '」已结束，' + adopted.count + ' 个运行中的下级改由「' + targetName + '」接管');
         }
         // 结算通知（原语 5 / 7）：后台模式专属——阻塞模式的结论已经作为工具结果交给主代理，
-        // 再注入一份就是重复上下文。stopped 由发起方（用户 / agent_stop）自己知道，不发通知。
-        if (sub.mode === 'background' && (state === 'done' || state === 'error')) {
+        // 再注入一份就是重复上下文。stopped 默认不发（用户 / agent_stop 发起方自己知道），
+        // 但思考循环自停是例外：既非用户拍板也非主代理指令，不投信箱主会话就完全不知情。
+        if (sub.mode === 'background' && (state === 'done' || state === 'error' || (state === 'stopped' && autoStop))) {
             // 嵌套时父是子代理：投它的收件箱，由它下一轮边界消费（deliverToParent 判）。
             const delivered = deliverToParent(sub, buildSettlementNotice({
                 name: sub.name, agentId: sub.id, state, summary, note,
@@ -2016,7 +2017,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             flash('子代理「' + sub.name + '」失败：' + detail, true);
             // A 级：子代理在后台失败，用户没盯着状态栏就会漏掉。
             notifyFailure('子代理失败', '「' + sub.name + '」：' + detail, {key: 'sub-error', kind: 'error'});
-        } else if (state === 'stopped') flash('子代理「' + sub.name + '」已停止');
+        } else if (state === 'stopped') flash('子代理「' + sub.name + '」已停止' + (note ? '：' + note : ''));
     }
 
     // 停止时未消费的收件箱条数（阶段 C 起会非零；结算文案与工具回执都要标出来）。

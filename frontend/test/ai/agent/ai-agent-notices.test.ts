@@ -100,6 +100,14 @@ test('buildSettlementNotice：失败与停止的文案各自成句', () => {
     assert.ok(stopped.content.includes('2 条未消费消息'));
 });
 
+test('buildSettlementNotice：循环自停必须带出原因，且不重复进度摘要', () => {
+    const reason = '检测到思考循环，已自动停止';
+    const notice = buildSettlementNotice({name: '扫描', agentId: 'sub-9', state: 'stopped', summary: reason, note: reason});
+    assert.ok(notice.content.startsWith('［子代理通知 · 扫描］'), '首行前缀不动，归口径不变');
+    assert.ok(notice.content.includes('停止原因：' + reason), '自停原因必须让发起方看到');
+    assert.equal(notice.content.split('停止时的进度').length, 1, '摘要与原因同一句时不重复展示');
+});
+
 test('buildAskNotice：提问通知带 askId 与作答方式，问题与选项都在', () => {
     const notice = buildAskNotice({
         name: '依赖调查',

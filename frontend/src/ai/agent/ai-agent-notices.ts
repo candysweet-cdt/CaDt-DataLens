@@ -39,11 +39,15 @@ export function buildSettlementNotice(info: any) {
         };
     }
     if (state === 'stopped') {
+        // 自停原因（如思考循环）必须让发起方看到：它与「用户停止」不同，父代理无从得知。
+        // 首行前缀不动，detectAppMessage 的归类口径保持一致。
+        const reason = note ? '\n停止原因：' + note : '';
+        const progress = summary && summary !== note ? '\n停止时的进度：' + summary : '';
         return {
             kind: 'subagent',
             label: '子代理通知 · ' + name,
             content: '［子代理通知 · ' + name + '］后台子代理「' + name + '」已停止' + idBit + '。' +
-                (summary ? '\n停止时的进度：' + summary : '') +
+                reason + progress +
                 (data.unconsumed ? '\n停止时仍有 ' + data.unconsumed + ' 条未消费消息。' : ''),
         };
     }
