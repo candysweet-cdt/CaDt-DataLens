@@ -114,6 +114,8 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
             changes: [],
             approvedPaths: [],
             browserScriptAllow: [],
+            // 新会话不继承任何浏览器后台授权：首次在 AI 自己标签页上操作时按档弹一次授权卡
+            browserBackgroundGrant: false,
             readRoots: [],
             sideOf: '',
             // 编排归属（Worker / 审查者 / 仲裁者）；票据只存内存，不落盘。

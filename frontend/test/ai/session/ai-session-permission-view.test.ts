@@ -96,21 +96,19 @@ test('权限胶囊：read 档不点亮、不标红', () => {
     assert.equal(nodes.permission.replaced[1].textContent, '只读访问');
 });
 
-test('计划开关：文案 / aria-pressed / 胶囊圆点三处同步', () => {
+test('计划开启时给胶囊设置 active 和 aria-pressed', () => {
     const {view, nodes} = makeEnv({session: {id: 's1', scope: 'read', planMode: true}});
     view.refresh();
-    assert.equal(nodes.plan.textContent, '计划 · 开');
+    assert.equal(nodes.plan.classList.contains('active'), true);
     assert.equal(nodes.plan.attrs['aria-pressed'], 'true');
     assert.match(nodes.plan.dataset.tip, /只读探索并给出计划/);
-    assert.equal(nodes.permission.classList.contains('plan-on'), true, '窄档收起 pill 时靠圆点显示已开');
 });
 
-test('计划关闭：文案回落、圆点消失、tip 说明用途', () => {
+test('计划关闭时移除胶囊的 active 状态', () => {
     const {view, nodes} = makeEnv({session: {id: 's1', scope: 'read', planMode: false}});
     view.refresh();
-    assert.equal(nodes.plan.textContent, '计划');
+    assert.equal(nodes.plan.classList.contains('active'), false);
     assert.equal(nodes.plan.attrs['aria-pressed'], 'false');
-    assert.equal(nodes.permission.classList.contains('plan-on'), false);
     assert.match(nodes.plan.dataset.tip, /先只读探索并给出计划/);
 });
 

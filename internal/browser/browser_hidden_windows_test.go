@@ -119,6 +119,7 @@ func hiddenResetPoolForTest() {
 	hiddenMu.Lock()
 	hiddenLive = map[string]*hiddenSlot{}
 	hiddenHeld = map[*hiddenSlot]struct{}{}
+	hiddenReads = map[string][]*hiddenReadToken{}
 	hiddenHost = nil
 	hiddenFailures = 0
 	hiddenCooldownUntil = time.Time{}
@@ -335,6 +336,99 @@ func TestHiddenWinReadAndReuse(t *testing.T) {
 	if n := env.countLog("硬杀"); n != 0 {
 		t.Fatalf("正常关闭不应硬杀，实际 %d 次（日志：\n%s）", n, strings.Join(env.snapshotLogs(), "\n"))
 	}
+}
+
+// TestHiddenWinStatusAndStop：状态查询能反映存活实例与最近一次读取；用户停止按标准善后
+// 回收实例（进程组归零、profile 删除、名额归还），重复停止幂等。
+func TestHiddenWinStatusAndStop(t *testing.T) {
+	env := newHiddenTestEnv(t)
+	dir := t.TempDir()
+	page := `<!doctype html><html><head><meta charset="utf-8"><title>Status Page</title></head>` +
+		`<body><p>STATUS-BODY</p></body></html>`
+	url := hiddenTestFileURL(t, dir, "status.html", page)
+
+	// 没有实例时也要给出明确答案（面板每次打开弹层都会问一次）
+	st, err := env.h.BrowserHiddenStatus("sess-status")
+	if err != nil || st["live"] != false {
+		t.Fatalf("无实例时状态应为 live=false：%#v err=%v", st, err)
+	}
+
+	res, err := env.h.BrowserReadHidden(context.Background(), "sess-status", url, 3000, 2000)
+	if err != nil {
+		t.Fatalf("BrowserReadHidden: %v（日志：\n%s）", err, strings.Join(env.snapshotLogs(), "\n"))
+	}
+	st, err = env.h.BrowserHiddenStatus("sess-status")
+	if err != nil {
+		t.Fatalf("BrowserHiddenStatus: %v", err)
+	}
+	if st["live"] != true || st["reading"] != false || st["ready"] != true {
+		t.Fatalf("读完后状态应是「存活、空闲、已就绪」：%#v", st)
+	}
+	if st["title"] != "Status Page" {
+		t.Fatalf("标题应来自最近一次读取：%#v", st)
+	}
+	if got, _ := st["url"].(string); got != res["url"] {
+		t.Fatalf("状态里的地址应与读取结果一致：status=%q result=%q", got, res["url"])
+	}
+	if idle, _ := st["idleMs"].(int64); idle < 0 {
+		t.Fatalf("idleMs 不应为负：%#v", st)
+	}
+
+	// 用户停止：实例、进程组、profile 目录全部回收（与会话删除走同一条善后）
+	inst := hiddenTestInstance("sess-status")
+	if inst == nil {
+		t.Fatal("读取后应有存活实例")
+	}
+	profileDir := inst.profileDir
+	if err := env.h.BrowserHiddenStop("sess-status"); err != nil {
+		t.Fatalf("BrowserHiddenStop: %v", err)
+	}
+	hiddenTestWait(t, 15*time.Second, "停止后名额归还", func() bool { return hiddenTestSessionGone("sess-status") })
+	if _, err := os.Stat(profileDir); !os.IsNotExist(err) {
+		t.Fatalf("停止后 profile 目录应被删除（err=%v）", err)
+	}
+	if n := env.h.deps.CountProfileProcesses(profileDir); n != 0 {
+		t.Fatalf("停止后进程组应归零，实际 %d", n)
+	}
+	if st, err := env.h.BrowserHiddenStatus("sess-status"); err != nil || st["live"] != false {
+		t.Fatalf("停止后状态应为 live=false：%#v err=%v", st, err)
+	}
+	if err := env.h.BrowserHiddenStop("sess-status"); err != nil {
+		t.Fatalf("重复停止应幂等：%v", err)
+	}
+}
+
+// TestHiddenWinStopCancelsRead：读取卡在导航 / 就绪阶段时，用户停止要能打断等待，
+// 让工具调用在预算内拿到「已被用户停止」，而不是干等到 60s 就绪窗口用完。
+func TestHiddenWinStopCancelsRead(t *testing.T) {
+	env := newHiddenTestEnv(t)
+	dir := t.TempDir()
+	// 解析期死循环：readyState 永远到不了 complete，导航 / 就绪都不会自己结束
+	page := `<!doctype html><html><head><meta charset="utf-8"></head><body><script>for(;;){}</script></body></html>`
+	url := hiddenTestFileURL(t, dir, "loop.html", page)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := env.h.BrowserReadHidden(context.Background(), "sess-stop", url, 60000, 1000)
+		done <- err
+	}()
+	hiddenTestWait(t, 10*time.Second, "读取进入进行中", func() bool {
+		st, err := env.h.BrowserHiddenStatus("sess-stop")
+		return err == nil && st["live"] == true && st["reading"] == true
+	})
+	if err := env.h.BrowserHiddenStop("sess-stop"); err != nil {
+		t.Fatalf("BrowserHiddenStop: %v", err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, errHiddenStopped) {
+			t.Fatalf("读取应报「已被用户停止」，实际 err=%v", err)
+		}
+	case <-time.After(25 * time.Second):
+		t.Fatal("停止后读取没有在 25s 内返回（取消没有生效）")
+	}
+	// 停止会顺手回收已存在的名额；等它确认消失，避免把进程留给后续用例
+	hiddenTestWait(t, 20*time.Second, "停止后名额归还", func() bool { return hiddenTestSessionGone("sess-stop") })
 }
 
 // TestHiddenWinSSRF：端到端——回环地址被预检拒绝；绕过预检后靶机仍然零命中。

@@ -199,6 +199,13 @@ export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingR
                 deps.aiAddUnique(entry.session.browserActAllowOrigins, approval.rememberPayload);
                 deps.persistSessions();
                 approval.remember = 'session';
+            } else if (approved && remember === 'session' && approval.actionName === 'browser_background_access'
+                && entry.session) {
+                // 「本会话允许后台浏览器全部操作（含页面脚本）」：只覆盖 AI 自己创建的标签页。
+                // 接管 / 用户标签页永不继承这个开关（闸门按 browserTabAdopted 判定）。
+                entry.session.browserBackgroundGrant = true;
+                deps.persistSessions();
+                approval.remember = 'session';
             }
         } else if (approval.kind === 'delete') {
             // 删除不提供「记住」：授权写 ≠ 授权删，风险合成之外的删除每次必问。

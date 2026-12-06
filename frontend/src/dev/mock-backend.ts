@@ -2799,6 +2799,9 @@ const mockBackend: any = {
         if (window.__mockBrowserTabs.size >= 4) throw new Error('浏览器标签页最多同时 4 个');
         const title = (url && url !== 'about:blank') ? '[mock] ' + url.replace(/^https?:\/\//, '') : '[mock] 新标签页';
         window.__mockBrowserTabs.set(id, {id, url: url || 'about:blank', title});
+        // 与 Go 侧一致：创建后即离屏停靠（Show 但不在内容区），后台也能操作
+        if (!window.__mockBrowserPlace) window.__mockBrowserPlace = new Map();
+        window.__mockBrowserPlace.set(id, {place: 'stowed', visible: true});
         return {id, url: url || 'about:blank', title};
     },
     async BrowserNavigate(id: any, url: any) {
@@ -2815,7 +2818,8 @@ const mockBackend: any = {
     async BrowserState(id: any) {
         const tab = window.__mockBrowserTabs && window.__mockBrowserTabs.get(id);
         if (!tab) throw new Error('浏览器标签页不存在');
-        return {id, url: tab.url, title: tab.title, canGoBack: false, canGoForward: false, loading: false};
+        const placeInfo = (window.__mockBrowserPlace && window.__mockBrowserPlace.get(id)) || {place: 'detached', visible: false};
+        return {id, url: tab.url, title: tab.title, canGoBack: false, canGoForward: false, loading: false, ...placeInfo};
     },
     async BrowserEval(id: any, script: any) {
         const s = String(script);
@@ -2842,15 +2846,38 @@ const mockBackend: any = {
     async BrowserSetBounds(id: any, x: any, y: any, w: any, h: any, viewportWidth: any, viewportHeight: any) {
         if (!window.__mockBrowserBounds) window.__mockBrowserBounds = new Map();
         window.__mockBrowserBounds.set(id, {x, y, w, h, viewportWidth, viewportHeight});
+        if (!window.__mockBrowserVisible) window.__mockBrowserVisible = new Map();
+        if (!window.__mockBrowserPlace) window.__mockBrowserPlace = new Map();
         if (w > 0 && h > 0) {
-            if (!window.__mockBrowserVisible) window.__mockBrowserVisible = new Map();
             window.__mockBrowserVisible.set(id, true);
+            window.__mockBrowserPlace.set(id, {place: 'attached', visible: true});
+        } else {
+            // 内容区没有矩形：停靠到离屏继续渲染（与 Go 侧一致）
+            window.__mockBrowserPlace.set(id, {place: 'stowed', visible: true});
         }
         return null;
     },
     async BrowserSetVisible(id: any, visible: any) {
         if (!window.__mockBrowserVisible) window.__mockBrowserVisible = new Map();
+        if (!window.__mockBrowserPlace) window.__mockBrowserPlace = new Map();
         window.__mockBrowserVisible.set(id, !!visible);
+        window.__mockBrowserPlace.set(id, visible ? {place: 'stowed', visible: true} : {place: 'detached', visible: false});
+        return null;
+    },
+    // 停靠到客户区之外（Show，页面继续渲染）：标签页不在前台时编辑器走这里
+    async BrowserStow(id: any, viewportWidth: any, viewportHeight: any) {
+        if (!window.__mockBrowserPlace) window.__mockBrowserPlace = new Map();
+        window.__mockBrowserPlace.set(id, {place: 'stowed', visible: true});
+        if (viewportWidth > 0 && viewportHeight > 0) {
+            if (!window.__mockBrowserViewport) window.__mockBrowserViewport = new Map();
+            window.__mockBrowserViewport.set(id, {width: viewportWidth, height: viewportHeight});
+        }
+        return null;
+    },
+    // 后台标签页（还没有编辑器 DOM）的页面视口：Go 侧按视口换算物理尺寸并重放缩放
+    async BrowserSetViewport(id: any, width: any, height: any) {
+        if (!window.__mockBrowserViewport) window.__mockBrowserViewport = new Map();
+        window.__mockBrowserViewport.set(id, {width, height});
         return null;
     },
     async BrowserFocus(id: any) { return null; },
@@ -2860,11 +2887,28 @@ const mockBackend: any = {
     },
     // 后台隐藏式只读浏览器（AI 的 hidden_browser_read）：dev mock 不拉浏览器，返回一页假正文
     async BrowserReadHidden(sessionID: any, url: any, waitMs: any, maxChars: any) {
+        // 模拟一个「读完后空闲保留」的实例，让「终端」弹层里的后台浏览器行在 dev 也能看到
+        window.__mockHiddenBrowser = {url: String(url || ''), title: 'mock 页面', reading: true, startedAt: Date.now()};
+        setTimeout(() => {
+            if (window.__mockHiddenBrowser) window.__mockHiddenBrowser.reading = false;
+        }, 1500);
         return {
             title: 'mock 页面', url: String(url || ''), settled: true, truncated: false, elapsedMs: 12,
             text: '这是 dev mock 的后台浏览器正文（脚本已渲染）。'.repeat(3),
             links: ['https://example.com/'],
         };
+    },
+    async BrowserHiddenStatus(sessionID: any) {
+        const st = window.__mockHiddenBrowser;
+        if (!st) return {live: false};
+        return {
+            live: true, reading: !!st.reading, ready: true, url: st.url, title: st.title,
+            ageMs: Date.now() - st.startedAt, idleMs: st.reading ? 0 : 1200,
+        };
+    },
+    async BrowserHiddenStop(sessionID: any) {
+        window.__mockHiddenBrowser = null;
+        return null;
     },
     async BrowserHiddenRelease(sessionID: any) { return null; },
     async GitWorktreeList(dir: any) {

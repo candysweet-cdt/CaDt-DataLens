@@ -401,6 +401,7 @@ export type ToolsFunctionsDomain = {
     readVideoFile: (...args: any[]) => Promise<any>;
     resolveScanRoot: (...args: any[]) => Promise<any>;
     gateWebTarget: (...args: any[]) => Promise<any>;
+    gateWebRule: (...args: any[]) => Promise<any>;
     mcpLogActivity: (...args: any[]) => void;
     fileNameOf: (...args: any[]) => any;
     stringList: (...args: any[]) => any;
@@ -531,17 +532,11 @@ export function createToolsFunctionsDomain(ports: ToolsFunctionsPorts): ToolsFun
         return resolveReadPathWithApproval(ctx, toolName, start, {scanRoot: true});
     }
 
-    // gateWebTarget 联网工具共用的目标闸门：联网开关 → 项目域名规则（deny 直接拒绝、ask 弹审批）。
-    // 返回 null 表示放行，返回字符串表示本次调用要原样回给模型的说明。内网 / 保留地址不在这里判，
-    // 由 Go 侧 webValidateURL 兜底（两处入口都过它）。
-    async function gateWebTarget(target: any, ctx: any, toolName: string) {
+    // gateWebRule 只判项目域名规则（deny 直接拒绝、ask 弹审批）：联网工具与内嵌浏览器导航共用。
+    // 返回 null 表示放行，返回字符串表示本次调用要原样回给模型的说明。
+    async function gateWebRule(target: any, ctx: any, toolName: string) {
         const isImage = toolName === 'read_image';
         const subject = isImage ? '读取网络图片' : '网页抓取';
-        if (externalModeOf('fetch') === 'off') {
-            throw new Error(isImage
-                ? '读取网络图片已被用户关闭（应用页面 → 外部工具：「网页抓取」为关闭时网图一并停用）'
-                : subject + '已被用户关闭（应用页面 → 外部工具）');
-        }
         const hostSubject = webRuleSubject(target);
         if (!hostSubject) return null;
         const rules = await ensureProjectRules(false);
@@ -575,6 +570,20 @@ export function createToolsFunctionsDomain(ports: ToolsFunctionsPorts): ToolsFun
             }
         }
         return null;
+    }
+
+    // gateWebTarget 联网工具（web_fetch / 网图 / 隐藏读取）的目标闸门：
+    // 「网页抓取」来源开关 → 项目域名规则。内嵌浏览器（browser_navigate）只走 gateWebRule：
+    // 它不依赖外部抓取服务，不应被「网页抓取来源=关闭」一起停用。
+    // 内网 / 保留地址不在这里判，由 Go 侧 webValidateURL 兜底（两处入口都过它）。
+    async function gateWebTarget(target: any, ctx: any, toolName: string) {
+        const isImage = toolName === 'read_image';
+        if (externalModeOf('fetch') === 'off') {
+            throw new Error(isImage
+                ? '读取网络图片已被用户关闭（应用页面 → 外部工具：「网页抓取」为关闭时网图一并停用）'
+                : '网页抓取已被用户关闭（应用页面 → 外部工具）');
+        }
+        return gateWebRule(target, ctx, toolName);
     }
 
     // MCP 工具调用的活动审计（FNV-1a 8 位 hex 只用于比对「是不是同一个调用」，不接触原文）。
@@ -629,6 +638,7 @@ export function createToolsFunctionsDomain(ports: ToolsFunctionsPorts): ToolsFun
         readVideoFile,
         resolveScanRoot,
         gateWebTarget,
+        gateWebRule,
         mcpLogActivity,
         fileNameOf,
         stringList,

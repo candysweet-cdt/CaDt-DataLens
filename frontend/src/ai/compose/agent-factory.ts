@@ -104,6 +104,16 @@ export type AgentPorts = {
         subAgentModelPick: (...args: any[]) => any;
         subAgentModelChoices: (...args: any[]) => any;
         openTermTab: ((...args: any[]) => any) | null;
+        /** 可见浏览器标签页入口（HUD「终端」弹层里点后台浏览器行用；悬浮窗里为 null）。 */
+        openBrowserTab: ((url: string) => unknown) | null;
+        /** 把会话绑定的浏览器标签页切到内容区（悬浮窗里为 null）。 */
+        activateBrowserTab: ((tabId: string) => unknown) | null;
+        /** 关闭会话绑定的浏览器标签页（悬浮窗里为 null）。 */
+        closeBrowserTab: ((tabId: string) => unknown) | null;
+        /** 撤销会话的浏览器后台授权（宿主落盘）。 */
+        revokeBrowserGrant: ((sessionId: string) => Promise<unknown> | unknown) | null;
+        /** HUD 关闭标签页后清会话绑定（避免对失效 id 反复查状态）。 */
+        forgetBrowserTab: ((sessionId: string) => Promise<unknown> | unknown) | null;
         executeTool: (...args: any[]) => any;
         flushToolImages: (...args: any[]) => any;
         buildApiMessages: (...args: any[]) => any;
@@ -225,6 +235,11 @@ export function createAgentDomain(ports: AgentPorts): AgentDomain {
         flash: ports.flash,
         notifyFailure: tree.notifyFailure,
         openTermTab: spawn.openTermTab,
+        openBrowserTab: spawn.openBrowserTab,
+        activateBrowserTab: spawn.activateBrowserTab,
+        closeBrowserTab: spawn.closeBrowserTab,
+        revokeBrowserGrant: spawn.revokeBrowserGrant,
+        forgetBrowserTab: spawn.forgetBrowserTab,
         getScopeRoot: spawn.getScopeRoot,
         requestActionApproval: spawn.requestActionApproval,
         cognitionOn: tools.cognitionOn,

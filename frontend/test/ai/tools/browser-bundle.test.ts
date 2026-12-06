@@ -14,7 +14,7 @@ import {createBrowserToolHandlers} from '../../../src/ai/tools/bundles/browser-b
 
 /** 造宿主：记录每个外部调用，便于断言「调了没调、什么顺序」。 */
 function makeDeps(over = {}) {
-    const calls = {eval: [], gate: [], approval: [], persist: 0, hostAction: [], navigate: [], webTarget: []};
+    const calls = {eval: [], gate: [], background: [], approval: [], persist: 0, hostAction: [], navigate: [], webRule: [], webTarget: []};
     const deps = {
         backend: {
             BrowserNavigate: async (id, url) => { calls.navigate.push({id, url}); },
@@ -39,7 +39,15 @@ function makeDeps(over = {}) {
                 calls.gate.push(toolName);
                 return '';   // 空 = 放行
             },
+            backgroundAccess: async (ctx, toolName) => {
+                calls.background.push(toolName);
+                return '';   // 空 = 放行
+            },
             scopeOf: () => 'full',
+            webRule: async (target, ctx, toolName) => {
+                calls.webRule.push({target, toolName});
+                return '';   // 空 = 放行
+            },
             webTarget: async (target, ctx, toolName) => {
                 calls.webTarget.push({target, toolName});
                 return '';   // 空 = 放行
@@ -109,10 +117,11 @@ test('evaluate：只读档直接拒绝，不弹卡也不执行', async () => {
     assert.deepEqual(calls.eval, []);
 });
 
-test('evaluate：写档弹卡，卡里带**脚本文本与指纹**（用户要能逐字核对）', async () => {
-    const {deps, calls} = makeDeps({gate: {act: async () => '', scopeOf: () => 'edit'}});
+test('evaluate：接管标签页写档弹卡，卡里带**脚本文本与指纹**（用户要能逐字核对）', async () => {
+    const {deps, calls} = makeDeps({gate: {act: async () => '', backgroundAccess: async () => '', scopeOf: () => 'edit'}});
     const h = createBrowserToolHandlers(deps);
-    await h.browser_evaluate({script: 'document.title'}, {session: {}, toolMessage: {}});
+    await h.browser_evaluate({script: 'document.title'}, {session: {browserTabAdopted: true}, toolMessage: {}});
+    assert.equal(calls.background.length, 0, '接管标签不走会话级后台授权');
     assert.equal(calls.approval.length, 1);
     const spec = calls.approval[0];
     assert.ok(JSON.stringify(spec).includes('document.title'), '审批卡必须能看到脚本全文');
@@ -120,43 +129,94 @@ test('evaluate：写档弹卡，卡里带**脚本文本与指纹**（用户要�
 
 test('evaluate：用户拒绝时返回文案且不执行', async () => {
     const {deps, calls} = makeDeps({
-        gate: {act: async () => '', scopeOf: () => 'edit'},
+        gate: {act: async () => '', backgroundAccess: async () => '', scopeOf: () => 'edit'},
         approval: {request: async () => ({approved: false}), readPath: async () => ({ok: true})},
     });
     const h = createBrowserToolHandlers(deps);
-    const text = await h.browser_evaluate({script: 'x()'}, {session: {}, toolMessage: {}});
+    const text = await h.browser_evaluate({script: 'x()'}, {session: {browserTabAdopted: true}, toolMessage: {}});
     assert.match(text, /用户拒绝/);
     assert.deepEqual(calls.eval, []);
 });
 
 test('evaluate：用户停止生成时文案与「拒绝」区分开', async () => {
     const {deps} = makeDeps({
-        gate: {act: async () => '', scopeOf: () => 'edit'},
+        gate: {act: async () => '', backgroundAccess: async () => '', scopeOf: () => 'edit'},
         approval: {request: async () => ({approved: false, cancelled: true}), readPath: async () => ({ok: true})},
     });
     const h = createBrowserToolHandlers(deps);
-    const text = await h.browser_evaluate({script: 'x()'}, {session: {}, toolMessage: {}});
+    const text = await h.browser_evaluate({script: 'x()'}, {session: {browserTabAdopted: true}, toolMessage: {}});
     assert.match(text, /已停止生成/);
 });
 
+test('evaluate：AI 自己的标签页首次脚本走会话级后台授权卡（含脚本），不再逐段弹脚本卡', async () => {
+    const {deps, calls} = makeDeps();
+    deps.gate.scopeOf = () => 'auto';
+    const h = createBrowserToolHandlers(deps);
+    await h.browser_evaluate({script: 'x()'}, {session: {browserTabId: 'tab-1', browserTabAdopted: false}, toolMessage: {}});
+    assert.deepEqual(calls.background, ['browser_evaluate'], '自己的标签页走一次会话级授权');
+    assert.deepEqual(calls.approval, [], '授权卡覆盖脚本，不再逐段弹脚本卡');
+    assert.equal(calls.eval.length, 1);
+});
+
+test('evaluate：会话后台授权已生效时脚本直通（不弹任何卡）', async () => {
+    const {deps, calls} = makeDeps();
+    deps.gate.scopeOf = () => 'auto';
+    const h = createBrowserToolHandlers(deps);
+    await h.browser_evaluate({script: 'x()'}, {session: {browserTabId: 'tab-1', browserBackgroundGrant: true}, toolMessage: {}});
+    assert.deepEqual(calls.background, [], '已授权不该再问');
+    assert.deepEqual(calls.approval, []);
+    assert.equal(calls.eval.length, 1);
+});
+
 test('evaluate：完全权限直通，不弹卡', async () => {
-    const {deps, calls} = makeDeps({gate: {act: async () => '', scopeOf: () => 'full'}});
+    const {deps, calls} = makeDeps({gate: {act: async () => '', backgroundAccess: async () => '', scopeOf: () => 'full'}});
     const h = createBrowserToolHandlers(deps);
     await h.browser_evaluate({script: '1+1'}, {session: {}});
     assert.deepEqual(calls.approval, []);
     assert.equal(calls.eval.length, 1);
 });
 
-test('evaluate：本会话已允许相同脚本（指纹命中）时免重复弹卡', async () => {
+test('evaluate：接管标签本会话已允许相同脚本（指纹命中）时免重复弹卡', async () => {
     // 先算一次指纹：借完全权限跑一遍，再从审批卡里取指纹不现实，
     // 所以这里直接依赖模块自己的指纹函数结果做断言。
     const {browserScriptFingerprint} = await import('../../../src/ai/security/ai-app-approval.ts');
     const fp = browserScriptFingerprint('1+1');
-    const {deps, calls} = makeDeps({gate: {act: async () => '', scopeOf: () => 'auto'}});
+    const {deps, calls} = makeDeps({gate: {act: async () => '', backgroundAccess: async () => '', scopeOf: () => 'auto'}});
     const h = createBrowserToolHandlers(deps);
-    await h.browser_evaluate({script: '1+1'}, {session: {browserScriptAllow: [fp]}, toolMessage: {}});
+    await h.browser_evaluate({script: '1+1'}, {session: {browserTabAdopted: true, browserScriptAllow: [fp]}, toolMessage: {}});
     assert.deepEqual(calls.approval, [], '同指纹脚本在本会话已批准过，不该再问');
     assert.equal(calls.eval.length, 1);
+});
+
+// ---------- 导航：项目 Web 规则同样生效 ----------
+
+test('navigate：http(s) 目标先过项目 Web 规则；被拦就停下不导航', async () => {
+    const {deps, calls} = makeDeps();
+    deps.gate.webRule = async (target, ctx, toolName) => {
+        calls.webRule.push({target, toolName});
+        return '项目规则禁止访问该域名';
+    };
+    const h = createBrowserToolHandlers(deps);
+    const text = await h.browser_navigate({url: 'https://blocked.example/'}, {session: {}});
+    assert.equal(text, '项目规则禁止访问该域名');
+    assert.deepEqual(calls.navigate, [], '被规则拦住就不该发起导航');
+});
+
+test('navigate：只走项目 Web 规则，不被「网页抓取来源」开关一起停用', async () => {
+    const {deps, calls} = makeDeps();
+    const h = createBrowserToolHandlers(deps);
+    await h.browser_navigate({url: 'https://ok.example/'}, {session: {}});
+    assert.deepEqual(calls.webRule.map((c) => c.toolName), ['browser_navigate']);
+    assert.deepEqual(calls.webTarget, [], '内嵌浏览器导航不该走联网来源开关（gateWebTarget）');
+});
+
+test('navigate：about:blank / file:// 不走项目 Web 规则', async () => {
+    const {deps, calls} = makeDeps();
+    deps.approval.readPath = async (ctx, tool, path) => ({ok: true, path, url: 'file:///tmp/a.html'});
+    const h = createBrowserToolHandlers(deps);
+    await h.browser_navigate({url: 'about:blank'}, {session: {}});
+    assert.deepEqual(calls.webRule, []);
+    assert.deepEqual(calls.webTarget, []);
 });
 
 test('evaluate：空脚本抛错', async () => {
@@ -458,4 +518,16 @@ test('hidden_browser_read：后台通道不可用（旧后端 / 非 Windows）�
     await assert.rejects(
         () => createBrowserToolHandlers(deps).hidden_browser_read({url: 'https://e.com/'}, {session: {id: 's1'}}),
         /后台浏览器不可用/);
+});
+
+test('hidden_browser_read：读取前后通知 HUD；中途抛错也要补发 end', async () => {
+    const phases: string[] = [];
+    const {deps} = makeDeps({
+        onHiddenBrowserActivity: (phase: string) => phases.push(phase),
+        backend: {BrowserReadHidden: async () => { throw new Error('boom'); }},
+    });
+    await assert.rejects(
+        () => createBrowserToolHandlers(deps).hidden_browser_read({url: 'https://e.com/'}, {session: {id: 's1'}}),
+        /boom/);
+    assert.deepEqual(phases, ['start', 'end'], 'start / end 必须成对，失败也要收掉「读取中」');
 });

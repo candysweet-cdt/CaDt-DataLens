@@ -455,6 +455,16 @@ export type AISubagentsDeps = {
     openAgentTeamTab?: ((spec: {sessionId: string; title: string}) => unknown) | null;
     /** 后台终端标签页入口（悬浮窗为 null）。 */
     openTermTab?: ((spec: {jobId?: string; command?: string; cwd?: string; state?: string}) => unknown) | null;
+    /** 可见浏览器标签页入口（HUD「终端」弹层里点后台浏览器行用；悬浮窗为 null）。 */
+    openBrowserTab?: ((url: string) => unknown) | null;
+    /** 把会话绑定的浏览器标签页切到内容区（HUD「终端」弹层 AI 浏览器行；悬浮窗为 null）。 */
+    activateBrowserTab?: ((tabId: string) => unknown) | null;
+    /** 关闭会话绑定的浏览器标签页（宿主侧 close_browser_tab 守卫接管标签；悬浮窗为 null）。 */
+    closeBrowserTab?: ((tabId: string) => unknown) | null;
+    /** 撤销会话的浏览器后台授权（宿主落盘；缺省 = 不提供入口）。 */
+    revokeBrowserGrant?: ((sessionId: string) => Promise<unknown> | unknown) | null;
+    /** HUD 关闭标签页后清会话绑定（避免对失效 id 反复查状态）。 */
+    forgetBrowserTab?: ((sessionId: string) => Promise<unknown> | unknown) | null;
     panel: HTMLElement;
     persistSessions: () => void;
     /** 插件工具面（按快照只读性裁剪；无授权返回空表）。 */
@@ -503,6 +513,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     const flash = ctx.flash;
     const notifyFailure = typeof ctx.notifyFailure === 'function' ? ctx.notifyFailure : () => {};
     const openTermTab = ctx.openTermTab;
+    const openBrowserTab = typeof ctx.openBrowserTab === 'function' ? ctx.openBrowserTab : null;
     // 能力确认卡（§6.3）与隔离 worktree 的工作区根：**必须从工厂 deps ctx 解构**——startSubAgent(ctx, input)
     // 的形参 ctx 是工具 ctx（只有 session/toolMessage/stream），会遮蔽工厂 ctx；曾因直接读
     // ctx.requestActionApproval / ctx.getScopeRoot 导致确认卡永不弹、worktree 派单恒抛「没有工作区范围」。
@@ -675,6 +686,24 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     const hudMod = createAIHeadHud({
         ui: ctx.ui, agentRegistry, bgJobEntries: bgJobs.entries, currentSession, el, flash, getChipsPopKind,
         getSessions, openAgentTeamTab: ctx.openAgentTeamTab, openTermTab, panel, reconcileBgJobs: () => bgJobs.reconcile(), sessionById, setChipsPopKind,
+        // 后台浏览器（hidden_browser_read）在「终端」弹层里的状态与停止入口：真源是 Go 侧两个绑定。
+        // 旧后端没有这两个方法时状态恒为「没有实例」，行自然不出现（不阻断旧宿主）。
+        hiddenBrowserStatus: (sessionId: string) => (typeof backend.BrowserHiddenStatus === 'function'
+            ? backend.BrowserHiddenStatus(sessionId)
+            : Promise.resolve({live: false})),
+        hiddenBrowserStop: (sessionId: string) => (typeof backend.BrowserHiddenStop === 'function'
+            ? backend.BrowserHiddenStop(sessionId)
+            : Promise.reject(new Error('当前后端没有 BrowserHiddenStop 绑定，请重新构建或更新应用'))),
+        openBrowserUrl: openBrowserTab ? (url: string) => openBrowserTab(url) : null,
+        // 会话自己的浏览器标签页（browser_* 工具操作的那张）：状态 / 切前台 / 关闭 / 撤销授权。
+        // 悬浮窗没有内容区时宿主注入 null，行内对应入口按可用性隐藏或提示降级。
+        browserState: (tabId: string) => (typeof backend.BrowserState === 'function'
+            ? backend.BrowserState(tabId) as Promise<any>
+            : Promise.resolve({})),
+        activateBrowserTab: typeof ctx.activateBrowserTab === 'function' ? ctx.activateBrowserTab : null,
+        closeBrowserTab: typeof ctx.closeBrowserTab === 'function' ? ctx.closeBrowserTab : null,
+        revokeBrowserGrant: typeof ctx.revokeBrowserGrant === 'function' ? ctx.revokeBrowserGrant : null,
+        forgetBrowserTab: typeof ctx.forgetBrowserTab === 'function' ? ctx.forgetBrowserTab : null,
     }, {
         subAgents, subAgentRecords,
         unseenInboxCount,
@@ -699,6 +728,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     const notifyBackgroundActivity = hudMod.notifyBackgroundActivity;
     const refreshHeadChips = hudMod.refreshHeadChips;
     const updateHeadHud = hudMod.updateHeadHud;
+    const noteHiddenBrowserActivity = hudMod.noteHiddenBrowserActivity;
     const hideChipsPop = hudMod.hideChipsPop;
     const positionChipsPop = hudMod.positionChipsPop;
     // 惰性转发 hudMod 的徽标工厂：viewMod 创建时 hudMod 尚未就绪（见 agentStateBadgeLazy）。
@@ -2915,7 +2945,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         sessionTitleOf, sessionTitleById, updateHeadIdentity,
         bgJobStateOf, rootSessionIdOf, hudSessionId, bgEntryOwnerId, isBgEntryOfHud, hudBgEntries,
         sessionHasLiveBgJob, runningBgCount, listAgentsForHud, setChipCount,
-        notifyBackgroundActivity, refreshHeadChips, updateHeadHud,
+        notifyBackgroundActivity, refreshHeadChips, updateHeadHud, noteHiddenBrowserActivity,
         hideChipsPop, positionChipsPop, agentStateBadge, agentStatusIcon, bgJobFirstLine, taskSnippet,
         openBgTermInContent, renderChipsPop, toggleChipsPop,
         // 详情视图：openAgentView 由面板内部（chips 弹层）调用；mount/unmount 给内容区标签页用

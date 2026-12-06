@@ -53,7 +53,8 @@ test('轮次折叠：key 只到轮，段号不进折叠状态', () => {
 
 test('轮次折叠：折叠头只在首个可渲染段创建', () => {
     const mod = blocks();
-    assert.match(mod, /const foldHeadIndex = segments\.findIndex\(\(seg, idx\) => !seg\.steer && segRenderable\(seg, idx\)\)/);
+    assert.match(mod, /const foldHeadIndex = segments\.findIndex\(\(seg, idx\) => !seg\.steer && !seg\.note && segRenderable\(seg, idx\)\)/,
+        '留痕段（模型切换 / 应急收缩）与插话段一样不参与折叠头归属');
     // head 的创建必须在 isFoldHead 分支里，续段只挂 body
     const headBlock = mod.match(/if \(isFoldHead\) \{[\s\S]*?fold\.appendChild\(head\);\s*\}/);
     assert.ok(headBlock, '折叠头应当被 isFoldHead 包住');

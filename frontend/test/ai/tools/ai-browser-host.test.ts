@@ -40,8 +40,8 @@ function makeDeps(overrides = {}) {
             scopeOf: () => 'full',
         },
         approval: {
-            request: async () => {
-                calls.approval.push(true);
+            request: async (session, toolMessage, spec) => {
+                calls.approval.push(spec);
                 return {approved: true};
             },
         },
@@ -237,4 +237,93 @@ test('动作闸：没有会话或标签页时不拦（返回空串）', async ()
     assert.equal(await host.browserActGate({}, 'browser_click', {}, {id: 'tab'}), '');
     assert.equal(await host.browserActGate({session: {}}, 'browser_click', {}, null), '');
     assert.equal(calls.approval.length, 0);
+});
+
+// ---------- 会话后台浏览器授权（AI 自己的标签页）----------
+
+test('动作闸：AI 自己的标签页在 ask 档首次操作弹会话级授权卡（含脚本）', async () => {
+    const {deps, calls} = makeDeps({currentScopeOf: () => 'edit'});
+    const session = {id: 's1', title: '查资料', browserTabId: 'tab-own'};
+    const denied = await createBrowserHost(deps).browserActGate({session, toolMessage: {}}, 'browser_click', {}, {id: 'tab-own'});
+    assert.equal(denied, '');
+    assert.equal(calls.approval.length, 1);
+    assert.equal(calls.approval[0].action, 'browser_background_access');
+    assert.match(JSON.stringify(calls.approval[0]), /查资料/);
+});
+
+test('动作闸：会话已有后台授权时 AI 自己的标签页直接放行', async () => {
+    const {deps, calls} = makeDeps({currentScopeOf: () => 'edit'});
+    const session = {id: 's1', browserTabId: 'tab-own', browserBackgroundGrant: true};
+    const denied = await createBrowserHost(deps).browserActGate({session, toolMessage: {}}, 'browser_click', {}, {id: 'tab-own'});
+    assert.equal(denied, '');
+    assert.equal(calls.approval.length, 0);
+});
+
+test('动作闸：接管标签不享受会话后台授权，仍走同站点卡', async () => {
+    const {deps, calls} = makeDeps({currentScopeOf: () => 'edit'});
+    const session = {id: 's1', browserTabId: 'tab-user', browserTabAdopted: true, browserBackgroundGrant: true};
+    const denied = await createBrowserHost(deps).browserActGate({session, toolMessage: {}}, 'browser_click', {}, {id: 'tab-user'});
+    assert.equal(denied, '');
+    assert.equal(calls.approval.length, 1);
+    assert.equal(calls.approval[0].action, 'browser_act', '接管标签仍按站点授权');
+});
+
+test('动作闸：计划模式直接拒绝页面操作（旧轮工具表也要兜住）', async () => {
+    const {deps, calls} = makeDeps({currentScopeOf: () => 'full'});
+    const denied = await createBrowserHost(deps).browserActGate(
+        {session: {id: 's1', planMode: true, browserTabId: 'tab-own'}, toolMessage: {}},
+        'browser_click', {}, {id: 'tab-own'});
+    assert.match(denied, /计划模式不允许操作浏览器页面/);
+    assert.equal(calls.approval.length, 0);
+});
+
+test('browserBackgroundAccess：接管标签返回明确拒绝，而不是静默放行', async () => {
+    const {deps, calls} = makeDeps({currentScopeOf: () => 'edit'});
+    const text = await createBrowserHost(deps).browserBackgroundAccess(
+        {session: {id: 's1', browserTabAdopted: true}, toolMessage: {}}, 'browser_click');
+    assert.match(text, /接管的浏览器标签页/);
+    assert.equal(calls.approval.length, 0, '接管标签不能弹会话级后台授权');
+});
+
+// ---------- 首次创建是否切前台（只判定一次）----------
+
+function autoShowDeps(auto, over = {}) {
+    return makeDeps({
+        backend: {BrowserState: async () => null},
+        autoShow: auto,
+        ...over,
+    });
+}
+
+test('首次创建：判定通过（内容区空 + 面板在本会话）→ activate=true，并带上 AI 会话归属', async () => {
+    const seen: string[] = [];
+    const {deps, calls} = autoShowDeps({
+        shouldShow: (id) => { seen.push(String(id)); return true; },
+    });
+    const session = {id: 's1', title: '会话一'};
+    await createBrowserHost(deps).ensureBrowserTab(session);
+    const params = calls.openTab[0].params;
+    assert.deepEqual(seen, ['s1'], '判定要拿到发起工具的会话 id');
+    assert.equal(params.activate, true);
+    assert.equal(params.aiSessionId, 's1');
+    assert.equal(params.aiSessionTitle, '会话一');
+});
+
+test('首次创建：判定不通过（内容区有用户文档 / 面板不在本会话）→ 后台创建，不抢焦点', async () => {
+    const {deps, calls} = autoShowDeps({shouldShow: () => false});
+    await createBrowserHost(deps).ensureBrowserTab({id: 's1'});
+    assert.equal(calls.openTab[0].params.activate, false);
+});
+
+test('已有标签页：不再重新判定、不再调用自动前台判定', async () => {
+    let decided = 0;
+    const {deps, calls} = makeDeps({
+        autoShow: {
+            shouldShow: () => { decided++; return true; },
+        },
+    });
+    const session = {id: 's1', browserTabId: 'tab-old'};
+    await createBrowserHost(deps).ensureBrowserTab(session);
+    assert.deepEqual(calls.openTab, []);
+    assert.equal(decided, 0, '已有标签页不能重新判定（否则会从用户手里抢回焦点）');
 });

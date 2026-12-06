@@ -687,6 +687,8 @@ export function buildSessionMeta(session: any) {
         browserTabId: textOf(session && session.browserTabId),
         // 用户交给 AI 的标签（禁止 AI 关闭）：与 browserTabId 一起持久化
         browserTabAdopted: (session && session.browserTabAdopted) === true,
+        // 本会话「AI 自己的浏览器标签页全部操作已授权」（含页面脚本）：随会话持久化
+        browserBackgroundGrant: (session && session.browserBackgroundGrant) === true,
         round: Number(session && session.round) || 0,
         archivedAt: Number(session && session.archivedAt) || 0,
         pinned: !!(session && session.pinned),

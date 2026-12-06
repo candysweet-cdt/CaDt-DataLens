@@ -24,7 +24,8 @@ const SRC = fileURLToPath(new URL('../../src/ai/', import.meta.url));
 // 文件（相对 src/ai）→ {keys 键数上限, render 渲染回调上限, sibling 兄弟域对象上限}
 const BASELINES = {
     'config/ai-config-writer.ts': {keys: 6, render: 0, sibling: 0},
-    'security/ai-permission-settings.ts': {keys: 19, render: 0, sibling: 0},
+    // 2026-12-06：+persistSessions（撤销会话级后台浏览器授权后落盘）。19 → 20。
+    'security/ai-permission-settings.ts': {keys: 20, render: 0, sibling: 0},
     'agent/ai-agent-view.ts': {keys: 10, render: 0, sibling: 0},
     'gen/ai-gen-settings.ts': {keys: 9, render: 0, sibling: 0},
     'gen/ai-gen-model.ts': {keys: 1, render: 0, sibling: 0},
@@ -32,7 +33,11 @@ const BASELINES = {
     // B25：后台作业的四张表与全部写口。4 键全是「外部能给它什么」的最小面：
     // 后端命令桥、单卡刷新、徽标刷新、退出唤醒。表本身不外传。
     'agent/ai-bg-jobs.ts': {keys: 4, render: 0, sibling: 0},
-    'agent/ai-head-hud.ts': {keys: 14, render: 1, sibling: 0},
+    // 2026-12-06：HUD「终端」弹层增加后台浏览器行 —— 状态查询 / 停止 / 在可见标签页打开，
+    // 三个都是函数直传（A/D 类接口），不是渲染回调；14 → 17。
+    // 同日再加会话自己的浏览器标签页行（后台运行 / 你正在查看）：状态查询 / 切前台 / 关闭 /
+    // 撤销授权 / 清会话绑定五个函数口，17 → 22。
+    'agent/ai-head-hud.ts': {keys: 22, render: 1, sibling: 0},
     // 提问适配器（B21）：状态在 state/ai-user-questions-service.ts，这里只剩 AI 域语义——
     // 三个视图收敛口（接管区 / 会话列表 / 倒计时）是必需的，其余是持久化 / 通知 / 停流。
     'approval/ai-user-questions.ts': {keys: 11, render: 3, sibling: 0},
@@ -258,7 +263,9 @@ const BASELINES = {
     'settings/ai-schedule.ts': {keys: 37, render: 0, sibling: 0},
     'settings/ai-settings-dialog.ts': {keys: 74, render: 4, sibling: 2},
     'session/ai-session-list.ts': {keys: 51, render: 3, sibling: 1},
-    'agent/ai-subagents.ts': {keys: 51, render: 1, sibling: 0},
+    // 2026-12-06：+activateBrowserTab / closeBrowserTab / revokeBrowserGrant / forgetBrowserTab
+    // （HUD「终端」弹层的 AI 浏览器行操作，宿主能力直传）。51 → 55。
+    'agent/ai-subagents.ts': {keys: 55, render: 1, sibling: 0},
     'core/ai-system-context.ts': {keys: 24, render: 0, sibling: 0},
     'session/ai-archive-notice.ts': {keys: 2, render: 0, sibling: 0},
     // R6：38 → 14（5 个纯函数改 import + 5 个渲染回调收成 ui.notify + 8 个同域端口）。
@@ -266,10 +273,12 @@ const BASELINES = {
     'session/ai-compact-flow.ts': {keys: 14, render: 0, sibling: 0},
     'session/ai-session-lease.ts': {keys: 3, render: 0, sibling: 0},
     'skills/ai-skill-scan.ts': {keys: 6, render: 0, sibling: 1},
-    'tools/ai-browser-host.ts': {keys: 5, render: 0, sibling: 0},
+    // 2026-12-06：+autoShow（首次创建标签页是否切前台：内容区空 + 面板在本会话），5 → 6。
+    'tools/ai-browser-host.ts': {keys: 6, render: 0, sibling: 0},
     'tools/ai-external-tool-exec.ts': {keys: 7, render: 0, sibling: 3},
     'tools/bundles/app-bundle.ts': {keys: 9, render: 0, sibling: 0},
-    'tools/bundles/browser-bundle.ts': {keys: 6, render: 0, sibling: 0},
+    // 2026-12-06：hidden_browser_read 起止通知（HUD 即时刷新「读取中」行）→ 6 → 7。
+    'tools/bundles/browser-bundle.ts': {keys: 7, render: 0, sibling: 0},
     'tools/bundles/cognition-bundle.ts': {keys: 5, render: 0, sibling: 1},
     'tools/bundles/command-bundle.ts': {keys: 8, render: 0, sibling: 0},
     'tools/bundles/env-bundle.ts': {keys: 3, render: 0, sibling: 0},

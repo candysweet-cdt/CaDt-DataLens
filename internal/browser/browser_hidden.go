@@ -98,6 +98,8 @@ var (
 	errHiddenPageFault = errors.New("页面没有响应：读取正文没有成功")
 	// 创建后的身份自检没过：进程组认不出来，之后的硬杀与名额归还都会落空
 	errHiddenIdentity = errors.New("后台浏览器创建失败：识别不到新实例的进程组（身份核验对不上），为避免留下无法回收的实例已拒用")
+	// errHiddenStopped：用户在面板「终端」胶囊里点了停止，读取已被取消、实例正在回收。
+	errHiddenStopped = errors.New("后台浏览器已被用户停止")
 )
 
 // hiddenInstanceID 由会话 id 推导实例 id；命名只有这一处真源。

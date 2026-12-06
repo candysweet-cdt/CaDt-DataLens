@@ -238,6 +238,22 @@ func browserHostRunWith(limit time.Duration, task func()) error {
 
 // ---- 实例管理 ----
 
+// 控件呈现状态（宿主线程读写）。内容区标签是否在前台与实例是否在渲染是两件事：
+// 不在前台的标签停靠到父窗口客户区之外并保持 Show，页面照常渲染（定时器/动画不暂停），
+// AI 的导航 / 求值 / 截图都直接作用在这个常驻实例上；只有用户激活标签时才挂回内容区。
+const (
+	browserPlaceDetached = "detached" // 控件隐藏（异常路径 / 显式 Hide）
+	browserPlaceStowed   = "stowed"   // 离屏停靠：Show 但整块在客户区之外
+	browserPlaceAttached = "attached" // 挂进内容区（编辑器 BrowserSetBounds 摆位）
+)
+
+// 离屏停靠时的默认页面尺寸（CSS px，按窗口 DPI 换成物理尺寸）。
+// 已有编辑器摆位历史时沿用那次物理尺寸；固定视口则按视口换算。
+const (
+	browserStowViewportW = 1280
+	browserStowViewportH = 800
+)
+
 type browserInstance struct {
 	deps       Deps
 	id         string
@@ -252,7 +268,8 @@ type browserInstance struct {
 	canGoBack  bool
 	canGoFwd   bool
 	loading    bool
-	visible    bool
+	visible    bool   // 控件当前是否 Show（离屏停靠也是 true）
+	place      string // browserPlaceDetached / Stowed / Attached
 	// 固定视口（与页面缩放）运行态，均只在宿主线程读写：vpWidth/vpHeight 为页面 CSS 视口，0 表示自适应；physWidth/physHeight 是最近一次摆位的物理尺寸，导航后要按它重放缩放；zoom 是当前生效的 ZoomFactor（0 表示还没设过——页面缩放恒 > 0，用它当哨兵即可）。
 	vpWidth    int
 	vpHeight   int
@@ -319,7 +336,9 @@ func browserRaiseControl(inst *browserInstance) {
 func (h *Host) BrowserEnsureZ(id string) error {
 	jobErr := browserHostRun(func() {
 		inst := browserGet(id)
-		if inst == nil || inst.hwndCtl == 0 || !inst.visible {
+		// 停靠态（离屏）不需要也不应该提顶：控件整块在客户区之外，提顶没有意义；
+		// 只有挂在内容区时才存在「被主 WebView 抢回 z 顶」的问题。
+		if inst == nil || inst.hwndCtl == 0 || !inst.visible || inst.place != browserPlaceAttached {
 			return
 		}
 		// 沿 GW_HWNDPREV 往 z 序**上方**找：上方还有可见兄弟（主 WebView 抢回了 z 顶）才提顶。方向必须是 PREV——GW_HWNDNEXT 是往下方走，控件被压到最底时 GetWindow 立刻返回 0，上一版据此判成「已在最顶」，自愈其实一次都没提过顶（复查：症状复发即此故）。
@@ -488,6 +507,14 @@ func browserCreateOnHost(inst *browserInstance, hwnd uintptr) error {
 		})
 	}
 	inst.chromium = c
+	// 常驻实例在标签切到后台后仍要出帧（页面定时器 / 截图）：关掉 Chromium 的后台节流。
+	// 与隐藏读取实例同一组参数（那边另有代理 / 静音等专属参数）；不加的话主窗口最小化
+	// 或被完全遮挡时渲染进程会被降级，截图 / 定时器在后台不再可靠。
+	c.AdditionalBrowserArgs = []string{
+		"--disable-background-timer-throttling",
+		"--disable-backgrounding-occluded-windows",
+		"--disable-renderer-backgrounding",
+	}
 	before := browserWebviewChildren(hwnd)
 	if !c.Embed(hwnd) {
 		// EmbedErr 是本地补丁：具体失败原因（超时 / 运行时缺失 / 用户数据目录建不出来）以前只进日志
@@ -518,12 +545,11 @@ func browserCreateOnHost(inst *browserInstance, hwnd uintptr) error {
 	if err := wvInitScript(wv, browserNewWindowGuardScript); err != nil {
 		return err
 	}
-	// 创建即隐藏：Embed 到前端首次 SetBounds 之间，控件以库默认矩形
-	// 裸露——最大化首开时用户看到整块黑屏（页面其实已在加载，状态栏有 URL）。
-	// 先 Hide，前端第一次 BrowserSetBounds 自带 Show（w/h>0 → Resize+Show），
-	// 控件直接以正确矩形出现，黑屏窗口变成标签页背景色的一瞬。
-	inst.visible = false
-	_ = c.Hide()
+	// 创建即离屏停靠（而不是隐藏）：控件从第一帧起保持 Show 且整块落在客户区之外，
+	// 页面持续渲染——标签页不在前台、AI 也能直接导航 / 求值 / 截图。编辑器第一次
+	// BrowserSetBounds 再把控件挂回内容区。相比旧「先 Hide、首次 SetBounds 再 Show」，
+	// 这里也不会有库默认矩形裸露的黑屏窗口。
+	browserStowControl(inst, 0, 0)
 	if inst.url != "" && inst.url != "about:blank" {
 		if err := wvNavigate(wv, inst.url); err != nil {
 			return err
@@ -724,6 +750,9 @@ func (h *Host) BrowserState(id string) (map[string]interface{}, error) {
 		state = map[string]interface{}{
 			"id": inst.id, "url": inst.url, "title": inst.title,
 			"canGoBack": inst.canGoBack, "canGoForward": inst.canGoFwd, "loading": inst.loading,
+			// 呈现状态：attached=挂在当前内容区 / stowed=后台离屏渲染 / detached=隐藏。
+			// HUD「终端」弹层据此显示「后台运行 / 你正在查看」。
+			"place": inst.place, "visible": inst.visible,
 		}
 	})
 	if jobErr != nil {
@@ -766,9 +795,9 @@ func (h *Host) BrowserCallCDP(id string, method string, paramsJSON string) (stri
 
 // BrowserCaptureScreenshot 抓取当前页面为 PNG，返回 base64。
 //
-// 隐藏态的 WebView2 会暂停渲染，CapturePreview 的完成回调永远不来（实测卡满 30s 超时）——
-// 而 browser_screenshot 恰好最常发生在「用户切到 AI 面板」之后，这时标签页正是隐藏的。
-// 所以抓图前临时 Show 一下（不 Focus、不 Raise、不改边界），抓完立即还原 Hide。
+// 标签页不在前台时控件处于「离屏停靠」态（Show 但整块在客户区之外），页面持续渲染，
+// 直接 CapturePreview 即可——不再像旧实现那样临时 Show 到内容区（会盖住当前前台标签）。
+// 只有控件确实被隐藏（异常路径 / 旧绑定 Hide）时才先停靠再等一帧，绝不挂进内容区。
 func (h *Host) BrowserCaptureScreenshot(id string) (string, error) {
 	var result string
 	var taskErr error
@@ -778,10 +807,10 @@ func (h *Host) BrowserCaptureScreenshot(id string) (string, error) {
 			taskErr = browserWrapErr(id, nil)
 			return
 		}
-		wasVisible := inst.visible
-		if !wasVisible && inst.chromium != nil {
-			_ = inst.chromium.Show()
-			defer func() { _ = inst.chromium.Hide() }()
+		wasHidden := !inst.visible
+		if wasHidden {
+			// 保留当前固定视口，只把控件挪到屏外并 Show
+			browserStowControl(inst, inst.vpWidth, inst.vpHeight)
 			// Show() 之后的第一帧还没提交，此时抓图会拿到整幅白图——先等它合成一帧再抓
 			wvWaitForPaint(inst.webview, browserCapturePaintTimeout)
 		}
@@ -789,8 +818,8 @@ func (h *Host) BrowserCaptureScreenshot(id string) (string, error) {
 			func() (string, error) { return wvCaptureScreenshot(inst.webview, browserCDPTimeout) },
 			func() { wvWaitForPaint(inst.webview, browserCapturePaintTimeout) },
 			browserCaptureAttempts)
-		if taskErr != nil && !wasVisible {
-			taskErr = fmt.Errorf("%w（抓图前该标签页为隐藏态，已临时显示后重试；标签页=%s）", taskErr, id)
+		if taskErr != nil && wasHidden {
+			taskErr = fmt.Errorf("%w（抓图前该标签页为隐藏态，已停靠到后台后重试；标签页=%s）", taskErr, id)
 		}
 	})
 	if jobErr != nil {
@@ -805,13 +834,14 @@ const browserSnapshotTimeout = 300 * time.Millisecond
 
 // BrowserSnapshot 抓当前可见网页的一帧（PNG base64），供浮层遮挡时的定格占位图使用。
 // 与 BrowserCaptureScreenshot（AI 的 browser_screenshot 工具）的区别：
-//   - 只在控件可见时抓；隐藏态直接返回空串，不临时 Show（否则原生控件会在弹层上闪一下）；
+//   - 只在控件挂在内容区时抓；离屏停靠 / 隐藏态直接返回空串（定格帧是给用户看的，
+//     后台标签没有「被浮层盖住」的问题，也不需要为它额外花宿主线程时间）；
 //   - 单次尝试、短超时、不等帧、不重试，失败或空白帧一律返回空串（前端沿用上一张或留白）。
 func (h *Host) BrowserSnapshot(id string) (string, error) {
 	var result string
 	jobErr := browserHostRun(func() {
 		inst := browserGet(id)
-		if inst == nil || inst.webview == nil || !inst.visible {
+		if inst == nil || inst.webview == nil || !inst.visible || inst.place != browserPlaceAttached {
 			return
 		}
 		shot, err := wvCaptureScreenshot(inst.webview, browserSnapshotTimeout)
@@ -848,20 +878,195 @@ func (*Host) BrowserSetBounds(id string, x int, y int, w int, h int, viewportWid
 			return
 		}
 		if w <= 0 || h <= 0 {
-			if inst.visible {
-				_ = inst.chromium.Hide()
-				inst.visible = false
-			}
+			// 内容区没有可用矩形：停靠到客户区外继续渲染（旧实现直接 Hide，
+			// 页面的定时器/动画会一起暂停——后台标签页必须保持可用）。视口保持不变。
+			browserStowControl(inst, inst.vpWidth, inst.vpHeight)
 			return
 		}
-		bounds := edge.Rect{Left: int32(x), Top: int32(y), Right: int32(x + w), Bottom: int32(y + h)}
-		inst.chromium.ResizeWithBounds(&bounds)
-		browserApplyViewportZoom(inst, w, h, viewportWidth, viewportHeight)
-		if !inst.visible {
-			_ = inst.chromium.Show()
-			inst.visible = true
+		browserAttachControl(inst, x, y, w, h, viewportWidth, viewportHeight)
+	})
+	if jobErr != nil {
+		return jobErr
+	}
+	return taskErr
+}
+
+// browserPlaceOffscreen 把嵌入式 WebView2 控件摆到父窗口客户区之外（Left=-w、Right=0），
+// 并把 z 序压到 zAnchor 之下。可见浏览器与隐藏读取浏览器共用这一层停靠原语；
+// 调用方负责 Show/Hide（隐藏读取只在读取期间 Show，可见标签停靠态保持 Show）。
+func browserPlaceOffscreen(chromium *edge.Chromium, hwndCtl uintptr, zAnchor uintptr, physicalWidth int, physicalHeight int) {
+	if chromium == nil || physicalWidth <= 0 || physicalHeight <= 0 {
+		return
+	}
+	// 左边界取 -宽、右边界取 0：整块落在客户区左侧之外，一条像素都不进屏
+	chromium.ResizeWithBounds(&edge.Rect{
+		Left: int32(-physicalWidth), Top: 0, Right: 0, Bottom: int32(physicalHeight),
+	})
+	if hwndCtl != 0 && zAnchor != 0 {
+		// hWndInsertAfter = 主 WebView：控件排在它之下
+		procBrowserSetWindowPos.Call(hwndCtl, zAnchor, 0, 0, 0, 0,
+			browserSwpNoMove|browserSwpNoSize|browserSwpNoActivate)
+	}
+}
+
+// browserPickZAnchor 给停靠挑一个 z 序锚点：父窗口下除本控件以外的第一个 WebView2 控件。
+// 必须排除其它可见标签页 / 隐藏读取实例的控件——Embed 之前枚举到的「既有子窗口」里，
+// 主 WebView 只是其中一个，map 顺序随机；拿别的实例当锚点会在它关闭后留下失效句柄。
+// 找不到（测试窗口 / 主 WebView 还没建）就返回 0，此时只摆位、不调 z 序。
+func browserPickZAnchor(inst *browserInstance) uintptr {
+	if inst == nil || inst.ownerHWND == 0 {
+		return 0
+	}
+	known := map[uintptr]bool{}
+	browserMu.Lock()
+	for _, other := range browserInstances {
+		if other != nil && other.hwndCtl != 0 {
+			known[other.hwndCtl] = true
 		}
-		browserRaiseControl(inst)
+	}
+	browserMu.Unlock()
+	// 隐藏读取实例也登记在独立表里：先快照名额，再逐个读实例（不在 hiddenMu 内等 slot.mu）。
+	hiddenMu.Lock()
+	slots := make([]*hiddenSlot, 0, len(hiddenLive))
+	for _, slot := range hiddenLive {
+		slots = append(slots, slot)
+	}
+	hiddenMu.Unlock()
+	for _, slot := range slots {
+		slot.mu.Lock()
+		hiddenCtl := uintptr(0)
+		if slot.inst != nil {
+			hiddenCtl = slot.inst.hwndCtl
+		}
+		slot.mu.Unlock()
+		if hiddenCtl != 0 {
+			known[hiddenCtl] = true
+		}
+	}
+	// 只遍历**直接子窗口**（GW_CHILD → GW_HWNDNEXT）：EnumChildWindows 会递归到别的实例
+	// 控件内部的嵌套窗口，那些不是本控件的兄弟，拿来做 hWndInsertAfter 无效。
+	child, _, _ := procBrowserGetWindow.Call(inst.ownerHWND, 5) // GW_CHILD
+	for ; child != 0; child, _, _ = procBrowserGetWindow.Call(child, 2) {
+		if child == inst.hwndCtl || known[child] {
+			continue
+		}
+		var buf [64]uint16
+		n, _, _ := procBrowserGetClassNameW.Call(child, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+		if n > 0 && syscall.UTF16ToString(buf[:n]) == "Chrome_WidgetWin_0" {
+			return child
+		}
+	}
+	return 0
+}
+
+// browserStowControl 停靠一个可见浏览器控件（宿主线程调用）：计算离屏物理尺寸、
+// 重放页面缩放、摆到客户区外并 Show。viewportWidth/Height > 0 时把页面 CSS 视口
+// 固定为该尺寸；传 0 / 负数表示自适应（清除固定视口，ZoomFactor 复位为 1），
+// 物理尺寸沿用最近一次摆位，没有历史尺寸时用默认 1280×800。
+func browserStowControl(inst *browserInstance, viewportWidth int, viewportHeight int) {
+	if inst == nil || inst.chromium == nil || inst.controller == nil {
+		return
+	}
+	scale := browserWindowDpiScale(inst)
+	vpW, vpH := 0, 0
+	if viewportWidth > 0 && viewportHeight > 0 {
+		vpW, vpH = viewportWidth, viewportHeight
+	}
+	physW, physH := inst.physWidth, inst.physHeight
+	if vpW > 0 && vpH > 0 {
+		// 固定视口：物理尺寸按视口换算，离屏页面的 CSS 视口与前台完全一致
+		physW = int(math.Round(float64(vpW) * scale))
+		physH = int(math.Round(float64(vpH) * scale))
+	}
+	if physW <= 0 || physH <= 0 {
+		physW = int(math.Round(float64(browserStowViewportW) * scale))
+		physH = int(math.Round(float64(browserStowViewportH) * scale))
+	}
+	browserApplyViewportZoom(inst, physW, physH, vpW, vpH)
+	// 每次停靠重新挑锚点：控件窗口会随标签关闭 / 主 WebView 重建而失效，缓存句柄不可靠。
+	browserPlaceOffscreen(inst.chromium, inst.hwndCtl, browserPickZAnchor(inst), physW, physH)
+	if !inst.visible {
+		_ = inst.chromium.Show()
+		inst.visible = true
+	}
+	inst.place = browserPlaceStowed
+}
+
+// browserAttachControl 把控件挂进内容区（宿主线程调用）。
+func browserAttachControl(inst *browserInstance, x int, y int, w int, h int, viewportWidth int, viewportHeight int) {
+	bounds := edge.Rect{Left: int32(x), Top: int32(y), Right: int32(x + w), Bottom: int32(y + h)}
+	inst.chromium.ResizeWithBounds(&bounds)
+	browserApplyViewportZoom(inst, w, h, viewportWidth, viewportHeight)
+	if !inst.visible {
+		_ = inst.chromium.Show()
+		inst.visible = true
+	}
+	inst.place = browserPlaceAttached
+	browserRaiseControl(inst)
+}
+
+// browserDetachControl 显式隐藏控件（异常路径 / 兼容旧 BrowserSetVisible 绑定）。
+// 后台标签不走这里——它们停在客户区外继续渲染。
+func browserDetachControl(inst *browserInstance) {
+	if inst == nil || inst.chromium == nil {
+		return
+	}
+	if inst.visible {
+		_ = inst.chromium.Hide()
+		inst.visible = false
+	}
+	inst.place = browserPlaceDetached
+}
+
+// BrowserStow 把标签页的原生控件停靠到父窗口客户区之外并保持 Show（页面继续渲染）。
+// 标签页不在前台、或 AI 在后台操作时走这里；挂回内容区仍由 BrowserSetBounds 负责。
+// viewportWidth/viewportHeight > 0 时同时把页面 CSS 视口固定为该尺寸；传 0 表示自适应
+// （清除固定视口），供后台标签页切回「自适应容器」。
+func (h *Host) BrowserStow(id string, viewportWidth int, viewportHeight int) error {
+	var taskErr error
+	jobErr := browserHostRun(func() {
+		inst := browserGet(id)
+		if inst == nil {
+			taskErr = fmt.Errorf("浏览器标签页不存在或未就绪：%s", id)
+			return
+		}
+		if inst.chromium == nil {
+			taskErr = browserWrapErr(id, nil)
+			return
+		}
+		browserStowControl(inst, viewportWidth, viewportHeight)
+	})
+	if jobErr != nil {
+		return jobErr
+	}
+	return taskErr
+}
+
+// BrowserSetViewport 调整后台标签页（还没有编辑器 DOM）的页面视口：固定视口时控件物理
+// 尺寸直接按「视口×DPI」换算，media query / innerWidth 看到的就是该分辨率。挂在前台时
+// 物理尺寸仍由编辑器 BrowserSetBounds 决定，这里只重放页面缩放。传 0 / 负数表示恢复自适应。
+func (h *Host) BrowserSetViewport(id string, width int, height int) error {
+	var taskErr error
+	jobErr := browserHostRun(func() {
+		inst := browserGet(id)
+		if inst == nil || inst.controller == nil {
+			taskErr = browserWrapErr(id, nil)
+			return
+		}
+		if width <= 0 || height <= 0 {
+			// 恢复自适应：固定视口清空、ZoomFactor 复位；挂载态只改缩放，停靠态重新摆位
+			if inst.place == browserPlaceAttached && inst.visible {
+				browserApplyViewportZoom(inst, inst.physWidth, inst.physHeight, 0, 0)
+				return
+			}
+			browserStowControl(inst, 0, 0)
+			return
+		}
+		if inst.place == browserPlaceAttached && inst.visible {
+			browserApplyViewportZoom(inst, inst.physWidth, inst.physHeight, width, height)
+			return
+		}
+		browserStowControl(inst, width, height)
 	})
 	if jobErr != nil {
 		return jobErr
@@ -905,13 +1110,15 @@ func browserApplyViewportZoom(inst *browserInstance, physicalWidth int, physical
 	inst.zoom = scale
 }
 
-// browserWindowDpiScale 取控件所在窗口的 DPI 比例（96 DPI = 1）。
+// browserWindowDpiScale 取控件所属内容区的 DPI 比例（96 DPI = 1）。
 // WebView2 的 CSS 像素即 DIP，视口宽 = 物理宽 /(DPI 比例 × ZoomFactor)，所以
 // 缩放公式必须带上它，否则 125%/150% 缩放的屏幕上分辨率会整体偏小一圈。
+// 优先宿主父窗口：停靠会把控件移到客户区之外（可能落到另一块显示器），控件窗口的
+// DPI 不再代表内容区；物理尺寸与缩放必须始终按主窗口 / 内容区的 DPI 计算。
 func browserWindowDpiScale(inst *browserInstance) float64 {
-	hwnd := inst.hwndCtl
+	hwnd := inst.ownerHWND
 	if hwnd == 0 {
-		hwnd = inst.ownerHWND
+		hwnd = inst.hwndCtl
 	}
 	return browserHwndDpiScale(hwnd)
 }
@@ -941,13 +1148,11 @@ func (h *Host) BrowserSetVisible(id string, visible bool) error {
 			return
 		}
 		if visible {
-			_ = inst.chromium.Show()
-			inst.chromium.Focus()
-			browserRaiseControl(inst)
+			// 不知道正确矩形时就停靠（后台渲染），别把控件 Show 在库默认矩形上；视口保持不变
+			browserStowControl(inst, inst.vpWidth, inst.vpHeight)
 		} else {
-			_ = inst.chromium.Hide()
+			browserDetachControl(inst)
 		}
-		inst.visible = visible
 	})
 	if jobErr != nil {
 		return jobErr

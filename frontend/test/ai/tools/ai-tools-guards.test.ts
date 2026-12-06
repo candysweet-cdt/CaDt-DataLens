@@ -149,6 +149,25 @@ test('gateWebTarget：项目 Web ask 规则 × 用户批准 → 放行', async (
     assert.equal(await gateWebTarget('https://ask.example/page', {session: {id: 's1'}, toolMessage: {}}, 'web_fetch'), null);
 });
 
+test('gateWebRule：不受「网页抓取来源」开关影响，只判项目 Web 规则（内嵌浏览器导航用）', async () => {
+    // 抓取来源关闭：联网工具（web_fetch）应被拦，内嵌浏览器导航不应被同一开关停用
+    const off = basePorts({externalConfig: {capabilities: {fetch: {mode: 'off'}}}});
+    const domainOff = createToolsFunctionsDomain(off.ports);
+    await assert.rejects(() => domainOff.gateWebTarget('https://e.example/', {session: {id: 's1'}, toolMessage: {}}, 'web_fetch'),
+        /已被用户关闭/);
+    assert.equal(await domainOff.gateWebRule('https://e.example/', {session: {id: 's1'}, toolMessage: {}}, 'browser_navigate'), null);
+
+    // 项目 Web deny 规则对内嵌浏览器导航仍然生效
+    const denied = basePorts({
+        externalConfig: {capabilities: {fetch: {mode: 'off'}}},
+        rules: {web: {deny: ['domain:blocked.example'], ask: [], allow: []}},
+        scope: 'auto',
+    });
+    await assert.rejects(() => createToolsFunctionsDomain(denied.ports)
+        .gateWebRule('https://blocked.example/page', {session: {id: 's1'}, toolMessage: {}}, 'browser_navigate'),
+        /项目权限规则禁止访问该域名/);
+});
+
 test('gateWebTarget：无规则 full 档 → 放行且记审计', async () => {
     const {ports, calls} = basePorts({scope: 'full', externalConfig: {capabilities: {fetch: {mode: 'builtin'}}}});
     const {gateWebTarget} = createToolsFunctionsDomain(ports);

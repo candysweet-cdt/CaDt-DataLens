@@ -103,6 +103,11 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
         }
     }
     browserSeq += 1;
+    const aiSessionId = opts && opts.aiSessionId ? String(opts.aiSessionId) : '';
+    const aiSessionTitle = opts && opts.aiSessionTitle ? String(opts.aiSessionTitle) : '';
+    // activate === false：AI 在自己标签页里后台操作——照常建标签页但不抢内容区焦点。
+    // 是否首次就切前台由调用方（AI 宿主）按「内容区空 && 面板正看着本会话」判断一次。
+    const activate = !opts || opts.activate !== false;
     const doc = createVirtualTabDoc({
         id: personal ? PERSONAL_BROWSER_ID : 'browser-' + Date.now().toString(36) + '-' + browserSeq,
         name: personal ? '我的浏览器' : (target !== 'about:blank' ? target : '新标签页'),
@@ -115,11 +120,21 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
             browserPersist: personal,
             browserUrl: target,
             browserProfile: personal ? 'user' : (profileKey || ''),
+            // 绑定的 AI 会话（地址栏【AI】胶囊点击跳回；空串 = 用户自己开的普通标签页）
+            aiSessionId,
+            aiSessionTitle,
+            // 前台还是后台的判定只在创建时做一次（运行期标记）：后续 AI 导航 / 点击不再抢焦点
+            aiAutoShowDecided: !!opts && typeof opts.activate === 'boolean',
         },
     });
     deps.docs.push(doc);
     deps.addDocToFocusedGroup(doc);
-    deps.activateDoc(doc);
+    if (activate) deps.activateDoc(doc);
+    else if (typeof deps.renderTabs === 'function') {
+        // 后台创建不走 activateDoc（不抢焦点），但标签条必须立刻出现——否则用户以为
+        // AI 没有建标签，只能从终端胶囊里找到。标题随后的 browser-nav 事件再更新。
+        deps.renderTabs();
+    }
     // 注意：建标签这里不通知恢复模块——写权要等实例确认打开成功（onOpened）再置位，
     // 打开失败回滚（closeDocNow）才不会把（可能是别的窗口写下的）存档抹掉。
     if (!deps.backend.BrowserOpen) {
@@ -136,6 +151,12 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
         if (doc.browserEmpty) {
             doc.browserEmpty.remove();
             doc.browserEmpty = null;
+        }
+        // Go 侧创建后已离屏停靠；这里再显式停靠一次，保证「后台创建」语义不依赖后端版本。
+        // 激活的标签页会由 syncBrowserTab 的 SetBounds 立即挂回内容区。
+        if (!activate && deps.backend.BrowserStow) {
+            // 忽略原因：停靠失败不影响创建成功，后续 syncBrowserTab 会在激活时重新挂载
+            Promise.resolve(deps.backend.BrowserStow(doc.id, 0, 0)).catch(() => {});
         }
         deps.syncBrowserTab(doc);
         // 实例确认打开成功：个人浏览器标签落恢复列表（普通临时标签不参与恢复，

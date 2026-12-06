@@ -151,7 +151,7 @@ test('decide：读授权分别落会话读根 / 全局读根 / 项目规则', as
     assert.ok(project.calls.some((c) => c.startsWith('projectRule:read:')));
 });
 
-test('decide：动作记住只在本会话有效（脚本指纹 / 压缩 / 站点）', async () => {
+test('decide：动作记住只在本会话有效（脚本指纹 / 压缩 / 站点 / 后台浏览器）', async () => {
     const script = makeEnv();
     const s1 = makeSession();
     const t1 = makeTool();
@@ -172,6 +172,15 @@ test('decide：动作记住只在本会话有效（脚本指纹 / 压缩 / 站�
     await holdNow(site.registry, s3, t3, {kind: 'action', actionName: 'browser_act', rememberPayload: 'https://x'});
     site.registry.decide(t3, true, 'session');
     assert.deepEqual(s3.browserActAllowOrigins, ['https://x']);
+
+    // 会话级后台浏览器授权：只覆盖 AI 自己的标签页（接管判定在闸门侧，见 ai-browser-host 测试）
+    const background = makeEnv();
+    const s4 = makeSession();
+    const t4 = makeTool({toolCallId: 't4'});
+    await holdNow(background.registry, s4, t4, {kind: 'action', actionName: 'browser_background_access'});
+    background.registry.decide(t4, true, 'session');
+    assert.equal(s4.browserBackgroundGrant, true);
+    assert.ok(background.calls.includes('persistSessions'), '会话授权要落盘');
 });
 
 test('decide：删除不提供「记住」，但保留卡上勾选的彻底删除', async () => {

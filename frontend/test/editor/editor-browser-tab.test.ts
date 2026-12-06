@@ -579,6 +579,173 @@ test('createBrowserView：工具栏按钮写入 data-tip（全局 tooltip，非�
     }
 });
 
+// ---- 地址栏【AI】会话胶囊 ----
+
+function makePillDom() {
+    const mkEl = () => {
+        const classes = new Set();
+        const el: any = {
+            className: '', dataset: {}, style: {}, children: [], listeners: {}, textContent: '',
+            classList: {
+                add(n) { classes.add(n); },
+                remove(n) { classes.delete(n); },
+                toggle(n, on) { if (on === undefined ? !classes.has(n) : on) classes.add(n); else classes.delete(n); },
+                contains(n) { return classes.has(n); },
+            },
+            appendChild(n) { this.children.push(n); n.parentNode = this; return n; },
+            append(...ns) { for (const n of ns) { this.children.push(n); n.parentNode = this; } },
+            addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+            click() { for (const fn of this.listeners.click || []) fn({preventDefault() {}, stopPropagation() {}}); },
+            setAttribute() {},
+            focus() {},
+            getBoundingClientRect: () => rect(0, 0, 800, 600),
+            getClientRects: () => [rect(0, 0, 800, 600)],
+            isConnected: true,
+        };
+        return el;
+    };
+    return {
+        document: {
+            createElement: mkEl,
+            getElementById: () => ({style: {display: 'none'}}),
+            querySelectorAll: () => [],
+            elementsFromPoint: () => [],
+        },
+    };
+}
+
+async function withPillEnv(fn: () => Promise<void>) {
+    const prevDocument = g.document;
+    const prevWindow = g.window;
+    try {
+        const dom = makePillDom();
+        g.document = dom.document;
+        g.window = {devicePixelRatio: 1};
+        await fn();
+    } finally {
+        if (prevDocument === undefined) delete g.document;
+        else g.document = prevDocument;
+        if (prevWindow === undefined) delete g.window;
+        else g.window = prevWindow;
+    }
+}
+
+test('AI 胶囊：AI 创建的标签页显示胶囊，提示带会话标题，点击跳回该会话', async () => {
+    await withPillEnv(async () => {
+        const focused: string[] = [];
+        const doc: any = {
+            id: 'b-ai', browser: true, browserUrl: 'https://a.com',
+            aiSessionId: 'sess-42', aiSessionTitle: '查资料',
+        };
+        const backend = {
+            BrowserSetBounds: async () => {},
+            BrowserStow: async () => {},
+            BrowserSnapshot: async () => '',
+        };
+        const mod = moduleFor(doc, {backend, focusAISession: (id: string) => { focused.push(id); }});
+        mod.createBrowserView(doc);
+        await nextTick();
+
+        assert.ok(doc.browserAIPill, '应创建【AI】胶囊');
+        assert.equal(doc.browserAIPill.textContent, 'AI');
+        assert.equal(doc.browserAIPill.classList.contains('hidden'), false);
+        assert.match(doc.browserAIPill.dataset.tip, /查资料/);
+        assert.match(doc.browserAIPill.dataset.tip, /点击打开该会话/);
+        assert.equal(doc.browserAIPill.dataset.tipPlacement, 'top');
+
+        doc.browserAIPill.click();
+        assert.deepEqual(focused, ['sess-42']);
+    });
+});
+
+test('AI 胶囊：用户自己打开的普通标签页不显示', async () => {
+    await withPillEnv(async () => {
+        const doc: any = {id: 'b-user', browser: true, browserUrl: 'https://a.com', browserProfile: 'tab-x'};
+        const backend = {BrowserSetBounds: async () => {}, BrowserStow: async () => {}, BrowserSnapshot: async () => ''};
+        const mod = moduleFor(doc, {backend});
+        mod.createBrowserView(doc);
+        await nextTick();
+        assert.ok(doc.browserAIPill);
+        assert.equal(doc.browserAIPill.classList.contains('hidden'), true, '普通标签不显示胶囊');
+    });
+});
+
+test('AI 胶囊：旧标签页没有 aiSessionId 时从 browserProfile（sess-<id>）回退识别', async () => {
+    await withPillEnv(async () => {
+        const focused: string[] = [];
+        const doc: any = {id: 'b-old', browser: true, browserUrl: 'https://a.com', browserProfile: 'sess-legacy-7'};
+        const backend = {BrowserSetBounds: async () => {}, BrowserStow: async () => {}, BrowserSnapshot: async () => ''};
+        const mod = moduleFor(doc, {backend, focusAISession: (id: string) => { focused.push(id); }});
+        mod.createBrowserView(doc);
+        await nextTick();
+        assert.equal(doc.browserAIPill.classList.contains('hidden'), false);
+        doc.browserAIPill.click();
+        assert.deepEqual(focused, ['legacy-7']);
+    });
+});
+
+test('AI 胶囊：视图创建后才被 AI 接管（adopt）的标签页，下一次同步会把胶囊亮出来', async () => {
+    await withPillEnv(async () => {
+        const focused: string[] = [];
+        const doc: any = {id: 'b-late', browser: true, browserUrl: 'https://a.com', browserProfile: 'tab-x'};
+        const backend = {BrowserSetBounds: async () => {}, BrowserStow: async () => {}, BrowserSnapshot: async () => ''};
+        const mod = moduleFor(doc, {backend, focusAISession: (id: string) => { focused.push(id); }});
+        mod.createBrowserView(doc);
+        await nextTick();
+        assert.equal(doc.browserAIPill.classList.contains('hidden'), true);
+
+        // adopt_browser_tab 在视图创建之后写入归属
+        doc.aiSessionId = 'sess-late';
+        doc.aiSessionTitle = '接管会话';
+        mod.syncBrowserTab(doc);
+        await nextTick();
+        assert.equal(doc.browserAIPill.classList.contains('hidden'), false);
+        assert.match(doc.browserAIPill.dataset.tip, /接管会话/);
+        doc.browserAIPill.click();
+        assert.deepEqual(focused, ['sess-late']);
+    });
+});
+
+// ---- 后台 resize：固定视口必须随停靠一起下发 ----
+
+test('非活动浏览器标签停靠时带上 doc 的固定视口（后台 resize 真正生效）', async () => {
+    const prevDocument = g.document;
+    const prevWindow = g.window;
+    try {
+        const calls = [];
+        const dom = fakeDom({popups: []});
+        g.document = dom;
+        g.window = {devicePixelRatio: 1};
+        const docA: any = {id: 'a', browser: true, browserEl: dom.surface, browserUrl: 'https://a.com'};
+        const docB: any = {
+            id: 'b', browser: true, browserEl: dom.surface, browserUrl: 'https://b.com',
+            browserViewport: {mode: 'fixed', width: 800, height: 600},
+        };
+        const backend = {
+            BrowserSetBounds: async () => {},
+            BrowserStow: async (...args) => { calls.push(args); },
+            BrowserEnsureZ: async () => {},
+            BrowserSnapshot: async () => '',
+        };
+        const mod = createEditorBrowserTab({file: docA, docs: [docA, docB], backend});
+        mod.syncAllBrowserTabs();
+        await nextTick();
+        assert.deepEqual(calls.at(-1), ['b', 800, 600], '后台固定视口必须下发，不能只改前端 doc');
+
+        // 切回自适应：下一次停靠要传 0,0（Go 侧清除固定视口）
+        docB.browserViewport = {mode: 'fit'};
+        docB.browserApplied = null;
+        mod.syncBrowserTab(docB);
+        await nextTick();
+        assert.deepEqual(calls.at(-1), ['b', 0, 0]);
+    } finally {
+        if (prevDocument === undefined) delete g.document;
+        else g.document = prevDocument;
+        if (prevWindow === undefined) delete g.window;
+        else g.window = prevWindow;
+    }
+});
+
 // ---- 后台刷新非活动标签：只刷元信息，不 Show 隐藏控件 ----
 
 test('后台刷新默认关：syncAllBrowserTabs 不调 BrowserState', async () => {

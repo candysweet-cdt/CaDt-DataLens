@@ -42,7 +42,13 @@ func (h *Host) BrowserSetBounds(id string, x int, y int, w int, height int, view
 	return browserUnsupported()
 }
 
-func (h *Host) BrowserSetVisible(id string, visible bool) error    { return browserUnsupported() }
+func (h *Host) BrowserSetVisible(id string, visible bool) error { return browserUnsupported() }
+func (h *Host) BrowserStow(id string, viewportWidth int, viewportHeight int) error {
+	return browserUnsupported()
+}
+func (h *Host) BrowserSetViewport(id string, width int, height int) error {
+	return browserUnsupported()
+}
 func (h *Host) BrowserCaptureScreenshot(id string) (string, error) { return "", browserUnsupported() }
 func (h *Host) BrowserSnapshot(id string) (string, error)          { return "", browserUnsupported() }
 
@@ -50,11 +56,16 @@ func browserUnsupported() error {
 	return fmt.Errorf("当前平台不支持内嵌浏览器")
 }
 
-// BrowserReadHidden / BrowserHiddenRelease：隐藏式只读浏览器仅 Windows 可用。
+// BrowserReadHidden / BrowserHiddenRelease / BrowserHiddenStatus / BrowserHiddenStop：
+// 隐藏式只读浏览器仅 Windows 可用。
 func (h *Host) BrowserReadHidden(ctx context.Context, sessionID, url string, waitMs, maxChars int) (map[string]interface{}, error) {
 	return nil, browserUnsupported()
 }
 func (h *Host) BrowserHiddenRelease(sessionID string) error { return browserUnsupported() }
+func (h *Host) BrowserHiddenStatus(sessionID string) (map[string]interface{}, error) {
+	return nil, browserUnsupported()
+}
+func (h *Host) BrowserHiddenStop(sessionID string) error { return browserUnsupported() }
 
 // ActiveProfileDirs 非 Windows 没有内嵌浏览器，没有在用配置目录需要跳过。
 func ActiveProfileDirs() map[string]bool { return map[string]bool{} }

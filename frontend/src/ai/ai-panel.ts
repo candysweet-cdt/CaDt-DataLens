@@ -506,6 +506,9 @@ export function createAIPanel(options: AIPanelOptions) {
     // 内容视图变化通知（main.js 转给侧栏，高亮当前打开的群）
     const onViewChange = typeof opts.onViewChange === 'function' ? opts.onViewChange : null;
     const browserHost = opts.browserHost || null;
+    // AI 浏览器标签页首次创建时是否切前台的判定（main.ts 经 ai-panel-deps 注入：
+    // 内容区为空 + AI 面板正开着发起工具的会话）。缺失时一律后台创建。
+    const browserAutoShow = opts.browserAutoShow && typeof opts.browserAutoShow === 'object' ? opts.browserAutoShow : null;
     // 可视化卡片里的外链交给系统浏览器（main.js 注入，走 BrowserOpenURL）
     const openExternal = typeof opts.openExternal === 'function'
         ? opts.openExternal
@@ -2585,7 +2588,7 @@ export function createAIPanel(options: AIPanelOptions) {
         return outlineMod.jumpTo(index);
     }
 
-    // 滑轨刷新：重绘刻度 + 按「设置开关 && 面板宽度」显隐。
+    // 滑轨按会话轮次、设置开关和面板宽度决定是否显示。
     // 宿主在设置变更（applyPanelSettings）、形态切换、拖宽、窗口缩放、会话切换时调用。
     function refreshSessionRail() {
         if (!railMod) return;
@@ -3285,8 +3288,10 @@ export function createAIPanel(options: AIPanelOptions) {
         approval: {
             request: (...args: Parameters<typeof requestActionApproval>) => requestActionApproval(...args),
         },
+        autoShow: browserAutoShow,
     });
     const browserActGate = (...args: Parameters<typeof browserHostMod.browserActGate>) => browserHostMod.browserActGate(...args);
+    const browserBackgroundAccess = (...args: Parameters<typeof browserHostMod.browserBackgroundAccess>) => browserHostMod.browserBackgroundAccess(...args);
     const ensureBrowserTab = (...args: Parameters<typeof browserHostMod.ensureBrowserTab>) => browserHostMod.ensureBrowserTab(...args);
 
     // 环境变量（AI 视角）：只取名称/描述/启用状态，值永远不出现在 AI 可见文本里
@@ -6103,6 +6108,11 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
                 session.messages = [];
                 commandApprovalRules.delete(session.id);
                 modelNotes.discard(session.id);
+                // 清空会话 = 这轮对话换来的临时授权一起作废：后台浏览器 / 站点 / 脚本指纹
+                // 全部恢复逐次询问（否则 /clear 后同一脚本仍会静默执行）。
+                session.browserBackgroundGrant = false;
+                session.browserScriptAllow = [];
+                session.browserActAllowOrigins = [];
                 session.summary = null;
                 session.archived = [];
                 // 清空会话也要抹掉压缩累计用量，否则统计行残留旧 token（审查 M1）
@@ -7137,6 +7147,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             bgLiveAppend: (...args: Parameters<typeof bgLiveAppend>) => bgLiveAppend(...args),
             bgLiveFinish: (...args: Parameters<typeof bgLiveFinish>) => bgLiveFinish(...args),
             notifyBackgroundActivity: () => notifyBackgroundActivity(),
+            // 后台浏览器读取起止 → HUD「终端」联动（subagentsMod 在本块之后构造，运行时才求值）
+            notifyHiddenBrowserActivity: (phase: 'start' | 'end') => subagentsMod.noteHiddenBrowserActivity(phase),
             commandOutput,
             commandCwdOf: (...args: Parameters<typeof commandCwdOf>) => commandCwdOf(...args),
             subSandboxPolicy: (...args: Parameters<typeof subSandboxPolicy>) => subSandboxPolicy(...args),
@@ -7150,6 +7162,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             queueSessionImage: (...args: Parameters<typeof queueSessionImage>) => queueSessionImage(...args),
             ensureBrowserTab: (...args: Parameters<typeof ensureBrowserTab>) => ensureBrowserTab(...args),
             browserActGate: (...args: Parameters<typeof browserActGate>) => browserActGate(...args),
+            browserBackgroundAccess: (...args: Parameters<typeof browserBackgroundAccess>) => browserBackgroundAccess(...args),
             cognitionToolGate: () => cognitionToolGate() as any,
             cognitionWorkspace: () => cognitionWorkspace(),
             cognitionCall: (...args: Parameters<typeof cognitionCall>) => cognitionCall(...args),
@@ -7171,6 +7184,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             formatOutlineText: (...args: Parameters<typeof formatOutlineText>) => formatOutlineText(...args),
             redactToolText: (...args: Parameters<typeof redactToolText>) => redactToolText(...args),
             gateWebTarget: toolsFunctions.gateWebTarget,
+            gateWebRule: toolsFunctions.gateWebRule,
             videoCapableOf: (...args: Parameters<typeof videoCapableOf>) => videoCapableOf(...args),
             imageLimits: (...args: Parameters<typeof imageLimits>) => imageLimits(...args),
             fileNameOf: toolsFunctions.fileNameOf,
@@ -7241,6 +7255,29 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             getScopeRoot, requestActionApproval, openTermTab, executeTool, flushToolImages, buildApiMessages,
             newAssistantMessage, configForProfile, subAgentConfigFor, subAgentModelTarget, subAgentModelPick,
             subAgentModelChoices,
+            // 后台浏览器行点击 → 在内容区可见标签页打开地址（悬浮窗没有内容区，注入 null 后点击提示降级）
+            openBrowserTab: !openBrowserTab || window.__aiFloatWindow ? null : (url: string) => openBrowserTab(url),
+            // 会话自己的浏览器标签页：切到内容区查看 / 关闭 / 撤销后台授权。
+            // 切前台与关闭都走 app_control 既有动作（activate_tab / close_browser_tab，后者带接管守卫）；
+            // 撤销授权直接改会话字段并落盘（只有会话归属方知道正确对象）。
+            activateBrowserTab: window.__aiFloatWindow ? null : (tabId: string) => runHostAppAction('activate_tab', {id: tabId}),
+            closeBrowserTab: window.__aiFloatWindow ? null : (tabId: string) => runHostAppAction('close_browser_tab', {id: tabId}),
+            revokeBrowserGrant: (sessionId: string) => {
+                const target = sessionById(String(sessionId || ''));
+                if (!target) return Promise.reject(new Error('会话不存在或已删除'));
+                target.browserBackgroundGrant = false;
+                persistSessions();
+                return Promise.resolve();
+            },
+            // HUD 关闭会话标签页后清掉绑定：否则每 3s 会拿失效 id 反复查 BrowserState
+            forgetBrowserTab: (sessionId: string) => {
+                const target = sessionById(String(sessionId || ''));
+                if (!target) return Promise.resolve();
+                target.browserTabId = '';
+                target.browserTabAdopted = false;
+                persistSessions();
+                return Promise.resolve();
+            },
             // 详情开内容区标签页；悬浮窗没有内容区 → null，调用方退回面板内覆盖层
             openAgentTab: !openAgentTab || window.__aiFloatWindow ? null : (spec: any) => openAgentTab(spec),
             // 团队详情同样只在有内容区时开标签页（HUD 弹层「智能体团队 → 查看详情」）

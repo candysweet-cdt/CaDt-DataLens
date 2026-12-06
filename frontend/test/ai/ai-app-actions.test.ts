@@ -151,6 +151,10 @@ const registryKeys = new Set(
                 openBrowserTab: () => ({}), appActionFindBrowserDoc: () => ({}), buildActionApprovalSpec: () => ({}),
                 memoListResultOf: () => ({}), memoListFilterOf: () => ({}), closeDocNow: () => {},
                 memoApi: () => ({}), docs: () => [],
+                // 接管标签时写【AI】胶囊的会话标题快照（查不到就空串）
+                sessionTitleOf: () => '',
+                // AI 首次创建标签是否切前台（main.ts 的 browserShouldAutoShow）
+                shouldAutoShowBrowser: () => false,
             }))
             : [])
         .concat(appActionRegistryBlock.includes('createAppViewActions(')
@@ -383,4 +387,56 @@ test('书签 / 便签动作的 deps 必须传 getter，不能直传对象', () =
         'bookmarkActions 必须以 `() => bookmarkActions` 传入：直传对象时 deps.bookmarkActions() 会 TypeError');
     assert.match(block, /memoApi:\s*\(\)\s*=>\s*memoApi\b/,
         'memoApi 必须以 `() => memoApi` 传入：直传对象时 deps.memoApi() 会 TypeError');
+});
+
+// AI 建浏览器标签页的前台策略：AI 调用（有 callerSessionId）走与 browser_* 相同的
+// 「内容区空 + 面板在本会话」判定；显式 activate 优先；非 AI 调用默认前台。
+// 背景：旧 openBrowserTab 无条件 activateDoc，AI 每次用浏览器都把用户正在看的标签页顶掉。
+test('open_browser_tab：AI 调用走首次创建判定，显式 activate 优先，非 AI 默认前台', async () => {
+    const calls: any[] = [];
+    const decisions: string[] = [];
+    const oldDoc: any = {browser: true, aiSessionId: 's1', aiSessionTitle: '旧标签'};
+    const deps = {
+        openBrowserTab: (url, profile, opts) => {
+            calls.push({url, profile, opts});
+            return {id: 'b' + calls.length, name: 'x', browserUrl: url, browserOpenPromise: Promise.resolve()};
+        },
+        appActionFindBrowserDoc: () => ({}),
+        buildActionApprovalSpec: () => ({}),
+        memoListResultOf: () => ({}), memoListFilterOf: () => ({}), closeDocNow: () => {},
+        sessionTitleOf: () => '',
+        memoApi: () => ({}), docs: () => [oldDoc],
+        shouldAutoShowBrowser: (sessionId) => { decisions.push(String(sessionId)); return false; },
+    } as any;
+    const actions = createAppBrowserMemoActions(deps);
+
+    await actions.open_browser_tab({url: 'https://example.com'}, {callerSessionId: 's1'});
+    assert.deepEqual(decisions, ['s1'], 'AI 调用要经过首次创建判定');
+    assert.equal(calls[0].opts.activate, false, '判定不通过 → 后台');
+    assert.equal(calls[0].opts.aiSessionId, 's1', '写入会话归属（地址栏【AI】胶囊）');
+    assert.equal(oldDoc.aiSessionId, '', '会话改绑新标签后旧标签的 AI 归属要撤掉');
+
+    await actions.open_browser_tab({url: 'https://example.com', activate: true}, {callerSessionId: 's1'});
+    assert.equal(calls[1].opts.activate, true, '显式 activate=true 优先');
+    assert.deepEqual(decisions, ['s1'], '显式指定时不再做判定');
+
+    // 判定通过（内容区空 + 面板在本会话）→ 首次创建切前台
+    deps.shouldAutoShowBrowser = () => true;
+    await actions.open_browser_tab({url: 'https://example.com'}, {callerSessionId: 's1'});
+    assert.equal(calls[2].opts.activate, true);
+
+    const plain = createAppBrowserMemoActions({
+        openBrowserTab: (url, profile, opts) => {
+            calls.push({url, profile, opts});
+            return {id: 'b4', name: 'y', browserUrl: url, browserOpenPromise: Promise.resolve()};
+        },
+        appActionFindBrowserDoc: () => ({}),
+        buildActionApprovalSpec: () => ({}),
+        memoListResultOf: () => ({}), memoListFilterOf: () => ({}), closeDocNow: () => {},
+        sessionTitleOf: () => '',
+        memoApi: () => ({}), docs: () => [],
+        shouldAutoShowBrowser: () => false,
+    } as any);
+    await plain.open_browser_tab({url: 'https://example.com'}, {});
+    assert.equal(calls[3].opts.activate, true, '非 AI 调用（无 callerSessionId）默认前台');
 });

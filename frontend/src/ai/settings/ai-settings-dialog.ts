@@ -1323,18 +1323,20 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         });
         if (opt.openLogs) opt.openLogs.addEventListener('click', openAILogDir);
         if (opt.approvedClear) opt.approvedClear.addEventListener('click', () => {
-            // 「总是允许」有三个作用域：全局写路径 / 全局读根（工作区外读）/ 会话级压缩授权。
-            // 判据与清空都走 pane 的同一组纯函数——读根曾经只写不撤，别让新增一类授权再漏一处。
+            // 「总是允许」有四个作用域：全局写路径 / 全局读根（工作区外读）/ 会话级压缩授权 /
+            // 会话级后台浏览器授权。判据与清空都走 pane 的同一组纯函数——读根曾经只写不撤，
+            // 别让新增一类授权再漏一处。
             if (!permMod.hasApprovedGrants(getConfig(), getSessions())) return;
-            askConfirm('清除全部「总是允许」的授权（文件写操作 / 工作区外读取 / AI 主动压缩）？清除后恢复逐次审批。', () => {
+            askConfirm('清除全部「总是允许」的授权（文件写操作 / 工作区外读取 / AI 主动压缩 / AI 后台浏览器）？清除后恢复逐次审批。', () => {
                 const cleared = permMod.clearApprovedGrants(getConfig(), getSessions());
                 saveAIConfig();
-                if (cleared.compact) persistSessions();
+                if (cleared.compact || cleared.browser) persistSessions();
                 permMod.renderApprovedSettings();
                 const parts = [];
                 if (cleared.writePaths) parts.push('写路径 ' + cleared.writePaths);
                 if (cleared.readRoots) parts.push('读根 ' + cleared.readRoots);
                 if (cleared.compact) parts.push('压缩授权 ' + cleared.compact + ' 个会话');
+                if (cleared.browser) parts.push('浏览器后台授权 ' + cleared.browser + ' 个会话');
                 flash('已清除授权：' + parts.join('、'));
             }, '清除', '清除授权');
         });

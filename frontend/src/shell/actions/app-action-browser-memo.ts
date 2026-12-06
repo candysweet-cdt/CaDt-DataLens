@@ -6,6 +6,13 @@ type AnyFn = (...args: any[]) => any;
 type AppBrowserMemoDeps = {
     openBrowserTab: AnyFn; appActionFindBrowserDoc: AnyFn; buildActionApprovalSpec: AnyFn;
     memoListResultOf: AnyFn; memoListFilterOf: AnyFn; closeDocNow: AnyFn;
+    /** 会话标题查询（接管时写进【AI】胶囊 tooltip；查不到就留空，点击仍按 id 跳转）。 */
+    sessionTitleOf: AnyFn;
+    /**
+     * AI 首次创建标签页是否切前台（main.ts 的 browserShouldAutoShow：内容区空 + 面板在本会话）。
+     * browser_* 的 ensureBrowserTab 用同一判定；app_control 直接建标签也走它。
+     */
+    shouldAutoShowBrowser: AnyFn;
     // getter 活引用（main.ts 传 `() => memoApi`）：写成对象直传时五个便签动作只在调用那一刻才炸
     memoApi: () => any; docs: () => any[];
 };
@@ -17,7 +24,27 @@ export function createAppBrowserMemoActions(deps: AppBrowserMemoDeps): Record<st
     }
     return {
         open_browser_tab: async (p, ctx) => {
-            const doc = deps.openBrowserTab(p.url || 'about:blank', p.profileKey || '');
+            // activate=false：AI 默认在后台使用本会话的标签页，不抢内容区焦点。
+            // 显式传 activate 时按它（browser_* 宿主已按「内容区空 + 面板在本会话」判定一次）；
+            // AI 直接用 app_control 建标签时也走同一判定（与 browser_* 一致），非 AI 调用默认前台。
+            const activate = typeof p.activate === 'boolean'
+                ? p.activate
+                : (ctx.callerSessionId ? !!deps.shouldAutoShowBrowser(ctx.callerSessionId) : true);
+            const doc = deps.openBrowserTab(p.url || 'about:blank', p.profileKey || '', {
+                activate,
+                aiSessionId: p.aiSessionId || ctx.callerSessionId || '',
+                aiSessionTitle: p.aiSessionTitle || '',
+            });
+            // 一个会话只绑定一张标签：新标签取代旧绑定后，旧标签的【AI】胶囊要撤掉，
+            // 否则它仍显示「由 AI 会话使用」，点过去却发现 AI 已不在操作它。
+            if (ctx.callerSessionId) {
+                for (const other of deps.docs()) {
+                    if (other === doc || !other.browser) continue;
+                    if (String(other.aiSessionId || '') !== String(ctx.callerSessionId)) continue;
+                    other.aiSessionId = '';
+                    other.aiSessionTitle = '';
+                }
+            }
             // 必须等 Go 侧 WebView2 创建完成再返回：否则 AI 拿到 id 立刻 BrowserNavigate，
             // 两个绑定调用在 Go 侧并发排队，导航先到就报「浏览器标签页不存在或未就绪」，
             // 模型只能重试一次，白烧一轮工具调用。失败会原样抛出。
@@ -40,6 +67,21 @@ export function createAppBrowserMemoActions(deps: AppBrowserMemoDeps): Record<st
             if (answer.error) throw new Error('接管浏览器标签审批失败：' + answer.error);
             if (!answer.approved) {
                 return {adopted: false, message: answer.cancelled ? '用户已停止生成，未接管浏览器标签。' : '用户拒绝了接管请求：未接管浏览器标签。'};
+            }
+            // 接管后标签页归属调用方会话：地址栏【AI】胶囊据此显示并支持点回会话。
+            // 会话标题只是 tooltip 快照，查不到就留空（点击仍按 id 跳转）。
+            if (ctx.callerSessionId) {
+                doc.aiSessionId = String(ctx.callerSessionId);
+                let title = '';
+                try { title = String(deps.sessionTitleOf(doc.aiSessionId) || ''); } catch (e) { title = ''; }
+                doc.aiSessionTitle = title;
+                // 会话只绑定一张标签：接管新标签后，旧标签的胶囊一并撤掉
+                for (const other of deps.docs()) {
+                    if (other === doc || !other.browser) continue;
+                    if (String(other.aiSessionId || '') !== String(ctx.callerSessionId)) continue;
+                    other.aiSessionId = '';
+                    other.aiSessionTitle = '';
+                }
             }
             return {adopted: true, browserTab: {id: doc.id, name: doc.name, url}};
         },

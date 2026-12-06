@@ -28,15 +28,17 @@ type RuleKind = 'command' | 'write' | 'delete' | 'web' | 'read';
 type RuleBehavior = 'allow' | 'ask' | 'deny';
 type RulesTable = ReturnType<typeof normalizePermissionRules>;
 
-// 「总是允许」的授权清单横跨三个作用域：全局写路径（config.approvedPaths）、全局读根
+// 「总是允许」的授权清单横跨四个作用域：全局写路径（config.approvedPaths）、全局读根
 // （config.approvedReadRoots，审批卡点「总是允许此目录」记住的，凭它放行工作区外读取）、
-// 会话级压缩授权（session.compactAllowAlways）。清单渲染、清除按钮和按钮可用态都读这一组
-// 函数——读根此前只写不撤：用户点过「总是」之后，设置页既看不到它、也没有删除路径，
-// 只能手改 ai-config.json。以后再加一类授权也走这里，别让某一处再漏。
+// 会话级压缩授权（session.compactAllowAlways）、会话级后台浏览器授权
+// （session.browserBackgroundGrant，覆盖 AI 自己标签页的全部操作含页面脚本）。
+// 清单渲染、清除按钮和按钮可用态都读这一组函数——读根此前只写不撤：用户点过「总是」之后，
+// 设置页既看不到它、也没有删除路径，只能手改 ai-config.json。以后再加一类授权也走这里。
 type ApprovedGrants = {
     writePaths: any[];
     readRoots: any[];
     compactSessions: any[];
+    browserSessions: any[];
 };
 
 export function approvedGrantsOf(config: any, sessions: any[] | null | undefined): ApprovedGrants {
@@ -45,12 +47,13 @@ export function approvedGrantsOf(config: any, sessions: any[] | null | undefined
         writePaths: Array.isArray(cfg.approvedPaths) ? cfg.approvedPaths : [],
         readRoots: Array.isArray(cfg.approvedReadRoots) ? cfg.approvedReadRoots : [],
         compactSessions: (Array.isArray(sessions) ? sessions : []).filter((session: any) => session && session.compactAllowAlways === true),
+        browserSessions: (Array.isArray(sessions) ? sessions : []).filter((session: any) => session && session.browserBackgroundGrant === true),
     };
 }
 
 export function hasApprovedGrants(config: any, sessions: any[] | null | undefined): boolean {
     const grants = approvedGrantsOf(config, sessions);
-    return !!(grants.writePaths.length || grants.readRoots.length || grants.compactSessions.length);
+    return !!(grants.writePaths.length || grants.readRoots.length || grants.compactSessions.length || grants.browserSessions.length);
 }
 
 // 三处一次清空并回报各清掉多少：调用方据此决定要不要 persistSessions、提示怎么写。
@@ -61,7 +64,13 @@ export function clearApprovedGrants(config: any, sessions: any[] | null | undefi
         config.approvedReadRoots = [];
     }
     for (const session of grants.compactSessions) session.compactAllowAlways = false;
-    return {writePaths: grants.writePaths.length, readRoots: grants.readRoots.length, compact: grants.compactSessions.length};
+    for (const session of grants.browserSessions) session.browserBackgroundGrant = false;
+    return {
+        writePaths: grants.writePaths.length,
+        readRoots: grants.readRoots.length,
+        compact: grants.compactSessions.length,
+        browser: grants.browserSessions.length,
+    };
 }
 
 // 沙箱授权残留的可读描述来自 ai-sandbox-grant.js（纯模块：本文件顶层挂了 window 监听，
@@ -93,6 +102,8 @@ export type AIPermissionSettingsDeps = {
     opt: any;
     readTextFile: (...args: any[]) => any;
     saveAIConfig: (...args: any[]) => any;
+    /** 会话授权（后台浏览器等）撤销后落盘；缺省 = 只改内存。 */
+    persistSessions?: (...args: any[]) => any;
 };
 
 export function createAIPermissionSettings(ctx: AIPermissionSettingsDeps, extras: any) {
@@ -114,6 +125,7 @@ export function createAIPermissionSettings(ctx: AIPermissionSettingsDeps, extras
     const getPluginCommandClassifiers = ctx.getPluginCommandClassifiers;
     const getPluginLoadErrors = typeof ctx.getPluginLoadErrors === 'function' ? ctx.getPluginLoadErrors : null;
     const getPermissionAudit = ctx.getPermissionAudit;
+    const persistSessions = typeof ctx.persistSessions === 'function' ? ctx.persistSessions : () => {};
 
 // 插件注册表可能在异步加载中变化（启动加载 / 市场装完 / 刷新）：loadPlugins 完成时广播
 // cadt-plugins-loaded，端侧模型位与状态行原位刷新——避免「装了插件下拉里没有、要手动刷新」
@@ -153,7 +165,7 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
                 },
             },
         ];
-        if (!grants.writePaths.length && !grants.readRoots.length) {
+        if (!grants.writePaths.length && !grants.readRoots.length && !grants.browserSessions.length) {
             appendApprovedNote('（无，所有写操作与工作区外读取每次询问）');
         }
         for (const group of groups) {
@@ -174,6 +186,31 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
                     saveAIConfig();
                     renderApprovedSettings();
                     flash(group.removedLabel + path);
+                });
+                row.append(text, remove);
+                opt.approved.appendChild(row);
+            }
+        }
+        // 会话级后台浏览器授权：只对 AI 自己创建的标签页生效；这里逐条撤销（接管标签从来不受它影响）
+        if (grants.browserSessions.length) {
+            appendApprovedNote('AI 浏览器后台授权', 'ai-approved-group');
+            for (const session of grants.browserSessions) {
+                const label = String(session.title || session.id || '未命名会话');
+                const row = document.createElement('div');
+                row.className = 'ai-approved-row';
+                const text = document.createElement('span');
+                text.className = 'ai-approved-path';
+                text.textContent = label + ' · 全部浏览器操作（含页面脚本）';
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'ai-approved-remove';
+                remove.textContent = '×';
+                remove.dataset.tip = '撤销后该会话的浏览器操作恢复逐次询问';
+                remove.addEventListener('click', () => {
+                    session.browserBackgroundGrant = false;
+                    persistSessions();
+                    renderApprovedSettings();
+                    flash('已撤销浏览器后台授权：' + label);
                 });
                 row.append(text, remove);
                 opt.approved.appendChild(row);

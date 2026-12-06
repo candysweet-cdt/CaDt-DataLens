@@ -56,8 +56,18 @@ export type BrowserBundleDeps = {
     gate: {
         /** 站点授权 + 接管态判定，返回拒绝文案或空。 */
         act: (ctx: any, toolName: string, input: any, tab: any) => Promise<string | null | undefined>;
+        /**
+         * 本会话「后台浏览器全部操作（含页面脚本）」授权卡：只在 AI 自己的标签页上弹，
+         * 接管 / 用户标签页返回空串（由调用方继续走站点卡 / 逐脚本卡）。
+         */
+        backgroundAccess: (ctx: any, toolName: string) => Promise<string | null | undefined>;
         /** 当前会话权限档（browser_evaluate 的审批路由用）。 */
         scopeOf: (session: any) => any;
+        /**
+         * 项目域名规则闸门（browser_navigate 用）：deny 直接拒绝、ask 弹审批。
+         * 与联网工具的 webTarget 分开——内嵌浏览器不依赖外部抓取服务，不受「网页抓取来源」开关影响。
+         */
+        webRule: (target: string, ctx: any, toolName: string) => Promise<string>;
         /**
          * 联网目标闸门（hidden_browser_read 用）：联网来源开关 + 项目域名规则（deny 直接拒绝、
          * ask 弹审批），与 web_fetch / read_image 的网图通道同源。返回非空文本即本次不读。
@@ -75,6 +85,11 @@ export type BrowserBundleDeps = {
     persistSessions: () => void;
     /** 宿主 app_control 动作（close 走 close_browser_tab，带宿主侧 protectedId 守卫）。 */
     runHostAppAction: ((action: string, params: any) => Promise<any>) | null;
+    /**
+     * 后台浏览器读取的起止通知（HUD「终端」弹层据此立刻显示 / 收掉「后台浏览器」行；
+     * 真源仍是 Go 侧 BrowserHiddenStatus，这里只负责让界面不用等下一轮轮询）。
+     */
+    onHiddenBrowserActivity?: ((phase: 'start' | 'end') => void) | null;
 };
 
 /**
@@ -82,6 +97,9 @@ export type BrowserBundleDeps = {
  */
 export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
     const {backend, tabs, gate, approval, persistSessions, runHostAppAction} = deps;
+    const onHiddenBrowserActivity = typeof deps.onHiddenBrowserActivity === 'function'
+        ? deps.onHiddenBrowserActivity
+        : null;
 
     return {
         browser_navigate: async (input: any, ctx: any) => {
@@ -100,6 +118,13 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
                 url = local.url;
             } else if (!/^(https?|about|data):/i.test(url)) {
                 throw new Error('URL 无效（需以 http/https/about/data 开头；本地文件用 file://）');
+            }
+            // 项目域名规则对 AI 导航同样生效（与 web_fetch / hidden_browser_read 同源）：
+            // Web(deny) 直接拒绝、Web(ask) 弹审批。后台浏览器授权卡里「项目规则仍生效」就靠这里。
+            // 注意只用 webRule：内嵌浏览器不依赖外部抓取服务，不应被「网页抓取来源」开关停用。
+            if (/^https?:/i.test(url)) {
+                const blocked = await gate.webRule(url, ctx, 'browser_navigate');
+                if (blocked) return blocked;
             }
             const tab = await tabs.ensure(ctx.session);
             await backend.BrowserNavigate(tab.id, url);
@@ -283,8 +308,8 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
         browser_evaluate: async (input: any, ctx: any) => {
             const script = aiTextOf(input.script);
             if (!script.trim()) throw new Error('script 为空');
-            // 页面脚本审批闸：完全权限直通；写权限档（edit / auto）弹动作审批卡展示脚本全文，
-            // 用户勾「本会话允许相同脚本」后同指纹脚本在本会话免重复确认。
+            // 页面脚本审批闸：完全权限直通；AI 自己的标签页在「本会话后台浏览器授权」生效后
+            // 也直通（授权卡已覆盖脚本）；接管 / 用户标签页保持逐脚本确认。
             const scope = gate.scopeOf(ctx.session);
             // 先过一致性守卫：超长脚本无法逐字核对，直接拒绝（杜绝「看到前 2000 字符、
             // 执行全文」的越权面）；指纹对完整脚本计算，与展示的 scriptText 是同一段。
@@ -295,16 +320,25 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             const route = browserScriptRoute(scope, alreadyAllowed);
             if (route === 'deny') throw new Error('只读档不允许执行页面脚本');
             if (route === 'approve') {
-                if (!guard.ok) throw new Error('页面脚本未执行：' + guard.reason);
-                const answer = await approval.request(ctx.session, ctx.toolMessage, buildActionApprovalSpec('browser_evaluate', {
-                    scriptLength: script.length,
-                    // 全文与指纹经 passThrough 原样透传（不经 target 截断）
-                    scriptHash: fingerprint,
-                    scriptText: guard.text,
-                }));
-                if (answer.error) throw new Error('页面脚本审批失败：' + answer.error);
-                if (!answer.approved) {
-                    return answer.cancelled ? '用户已停止生成，页面脚本未执行。' : '用户拒绝了页面脚本：未执行。';
+                const adopted = !!(ctx.session && ctx.session.browserTabAdopted);
+                if (!adopted && !(ctx.session && ctx.session.browserBackgroundGrant === true)) {
+                    // 首次在 AI 自己的标签页上执行脚本：弹一次会话级后台浏览器授权卡（含脚本），
+                    // 勾选「本会话允许」后后续脚本不再逐段询问。
+                    const denied = await gate.backgroundAccess(ctx, 'browser_evaluate');
+                    if (denied) return denied;
+                } else if (adopted) {
+                    // 接管 / 用户标签页：展示脚本全文 + 指纹，勾选后同指纹免重复确认
+                    if (!guard.ok) throw new Error('页面脚本未执行：' + guard.reason);
+                    const answer = await approval.request(ctx.session, ctx.toolMessage, buildActionApprovalSpec('browser_evaluate', {
+                        scriptLength: script.length,
+                        // 全文与指纹经 passThrough 原样透传（不经 target 截断）
+                        scriptHash: fingerprint,
+                        scriptText: guard.text,
+                    }));
+                    if (answer.error) throw new Error('页面脚本审批失败：' + answer.error);
+                    if (!answer.approved) {
+                        return answer.cancelled ? '用户已停止生成，页面脚本未执行。' : '用户拒绝了页面脚本：未执行。';
+                    }
                 }
             }
             const tab = await tabs.ensure(ctx.session);
@@ -385,7 +419,14 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             const maxChars = Math.round(Number(input.maxChars));
             const askWait = Number.isFinite(waitMs) && waitMs > 0 ? waitMs : 0;
             const askChars = Number.isFinite(maxChars) && maxChars > 0 ? maxChars : 0;
-            const page = await backend.BrowserReadHidden(sessionId, url, askWait, askChars);
+            // 通知 HUD 立刻催一次状态查询（实例可能还在排队 / 创建，HUD 会按节奏跟踪到出现）
+            if (onHiddenBrowserActivity) onHiddenBrowserActivity('start');
+            let page;
+            try {
+                page = await backend.BrowserReadHidden(sessionId, url, askWait, askChars);
+            } finally {
+                if (onHiddenBrowserActivity) onHiddenBrowserActivity('end');
+            }
             return formatHiddenRead(page, url, {waitMs: askWait, maxChars: askChars});
         },
     };

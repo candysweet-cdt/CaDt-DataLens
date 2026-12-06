@@ -89,9 +89,11 @@ test('接管态随会话持久化：加载归一 + 落盘归一', () => {
 
 test('ensureBrowserTab 惰性重建时清除接管态', () => {
     // 实现已随 AP-16b 迁到 tools/ai-browser-host.ts：断言关心「重建后清接管态在不在」。
+    // 2026-12-06：函数里新增「首次创建是否切前台」判定（内容区空 + 面板在本会话），
+    // 定位窗口从 1000 放宽到 1600（仍在同一函数体内，不影响断言本意）。
     const start = browserHost.indexOf('async function ensureBrowserTab(session: any)');
     assert.ok(start > 0, '找不到 ensureBrowserTab');
-    assert.ok(browserHost.slice(start, start + 1000).includes('session.browserTabAdopted = false'));
+    assert.ok(browserHost.slice(start, start + 1600).includes('session.browserTabAdopted = false'));
 });
 
 test('get_state 的浏览器标签暴露精确定位字段', () => {

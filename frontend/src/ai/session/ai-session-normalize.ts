@@ -71,6 +71,9 @@ export function normalizeSession(raw: any, index: any) {
         browserTabId: aiTextOf(raw.browserTabId),
         // 用户交给 AI 的标签（禁止 AI 关闭）：与 browserTabId 一起落盘，重启后仍守住
         browserTabAdopted: raw.browserTabAdopted === true,
+        // 本会话「AI 自己的浏览器标签页全部操作已授权」（含页面脚本）：审批卡勾选后置真。
+        // 只对 AI 自建标签生效；接管/用户标签页不走这个开关。随会话持久化，删会话即失效。
+        browserBackgroundGrant: raw.browserBackgroundGrant === true,
         round: Number(raw.round) || 0,
         logFile: aiTextOf(raw.logFile),
         logSavedAt: Number(raw.logSavedAt) || 0,

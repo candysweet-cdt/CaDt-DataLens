@@ -36,6 +36,32 @@ function browserAddressOf(doc?: any) {
     return current && current !== 'about:blank' ? current : '';
 }
 
+// 标签页绑定的 AI 会话 id：新标签写 doc.aiSessionId；旧数据回退解析 browserProfile（sess-<id>）。
+// 空串 = 用户自己开的普通标签页（不显示【AI】胶囊）。
+function browserAISessionId(doc?: any) {
+    const explicit = String(doc.aiSessionId || '').trim();
+    if (explicit) return explicit;
+    const profile = String(doc.browserProfile || '');
+    return profile.startsWith('sess-') ? profile.slice(5) : '';
+}
+
+// 刷新【AI】胶囊的显隐与提示（创建视图时渲染一次；adopt_browser_tab 接管后同步刷新）
+function refreshBrowserAIPill(doc?: any) {
+    const pill = doc.browserAIPill;
+    if (!pill) return;
+    const sessionId = browserAISessionId(doc);
+    pill.classList.toggle('hidden', !sessionId);
+    if (!sessionId) return;
+    const title = String(doc.aiSessionTitle || '').trim();
+    const tip = title
+        ? '由 AI 会话「' + title + '」使用 · 点击打开该会话'
+        : '由 AI 会话使用 · 点击打开该会话';
+    if (pill.dataset.tip !== tip) {
+        pill.dataset.tip = tip;
+        pill.setAttribute('aria-label', tip);
+    }
+}
+
 function openBrowserExternally(doc?: any) {
     const target = browserAddressOf(doc);
     if (!target) {
@@ -48,6 +74,24 @@ function openBrowserExternally(doc?: any) {
     else window.open(url, '_blank', 'noopener');
 }
 
+// 停靠时随控件下发的固定视口：后台标签页改了视口（browser_resize 或用户菜单）时，
+// 不能只改前端 doc——必须让 Go 侧离屏控件按新视口重排，否则页面 innerWidth / media query
+// 还是旧值。自适应视口传 0（沿用当前尺寸）。
+function browserStowViewport(doc?: any) {
+    const vp = doc && doc.browserViewport;
+    const fixed = !!(vp && vp.mode === 'fixed' && vp.width > 0 && vp.height > 0);
+    return fixed ? {w: Math.round(vp.width), h: Math.round(vp.height)} : {w: 0, h: 0};
+}
+
+// 把控件停靠到客户区之外（后台继续渲染）；旧后端回退到 Hide。
+function browserStowCall(doc?: any) {
+    if (!doc || !doc.id) return Promise.resolve();
+    const vp = browserStowViewport(doc);
+    return deps.backend.BrowserStow
+        ? Promise.resolve(deps.backend.BrowserStow(doc.id, vp.w, vp.h))
+        : Promise.resolve(deps.backend.BrowserSetVisible(doc.id, false));
+}
+
 // 菜单弹出前先把原生控件藏起来并**等它真正隐藏**，再显示菜单：WebView2 是独立
 // HWND，恒盖在主 WebView 之上——在它隐藏前，菜单和定格帧这些 DOM 都盖不住它。
 // 旧逻辑先显示菜单、再靠 syncBrowserTab 的 setTimeout(0) 异步隐藏，中间隔了一帧，
@@ -55,7 +99,7 @@ function openBrowserExternally(doc?: any) {
 // 跨进程隐藏有上限，超时后照常弹菜单，绝不让它卡住。
 const BROWSER_MENU_HIDE_TIMEOUT = 150;
 function hideBrowserBeforeMenu(doc?: any) {
-    if (!doc.browser || !deps.backend.BrowserSetVisible) return Promise.resolve();
+    if (!doc.browser || (!deps.backend.BrowserStow && !deps.backend.BrowserSetVisible)) return Promise.resolve();
     // 等待隐藏期间菜单还没进 DOM，轮询的 syncBrowserTab 会误判「可见」把控件重新
     // Show 出来——用 doc 标志堵住这个窗口，菜单进 DOM 后再放行。
     doc.browserMenuOpening = true;
@@ -66,7 +110,10 @@ function hideBrowserBeforeMenu(doc?: any) {
         return Promise.resolve();
     }
     doc.browserApplied = null;
-    const hide = Promise.resolve(deps.backend.BrowserSetVisible(doc.id, false)).catch(() => {});
+    // 停靠到客户区之外（仍离屏渲染），而不是 Hide：菜单关闭后 syncBrowserTab 会重新挂回内容区。
+    // 旧版用 BrowserSetVisible(false) 会让页面完全停摆。
+    // 忽略原因：菜单立即弹出优先；隐藏失败由随后的 syncBrowserTab 重试
+    const hide = browserStowCall(doc).catch(() => {});
     // 宿主忙时不能让菜单卡住弹不出来：最多等 150ms，之后无条件放行
     const timeout = new Promise((resolve?: any) => setTimeout(resolve, BROWSER_MENU_HIDE_TIMEOUT));
     return Promise.race([hide, timeout]);
@@ -356,13 +403,24 @@ function createBrowserView(doc?: any) {
         doc.browserUrl = url;
         deps.backend.BrowserNavigate(doc.id, url).catch((err?: any) => deps.flash('导航失败：' + err, true));
     });
+    // 地址栏右侧【AI】胶囊：AI 创建 / 接管的标签页标明归属会话，点击打开该会话。
+    // 用户自己打开的普通标签不显示（refreshBrowserAIPill 按 doc.aiSessionId 判显隐）。
+    const aiPill = document.createElement('button');
+    aiPill.type = 'button';
+    aiPill.className = 'browser-ai-pill';
+    aiPill.textContent = 'AI';
+    aiPill.dataset.tipPlacement = 'top';
+    aiPill.addEventListener('click', () => {
+        const sessionId = browserAISessionId(doc);
+        if (sessionId && typeof deps.focusAISession === 'function') deps.focusAISession(sessionId);
+    });
     // 视口尺寸按钮：预设（桌面/手机/平板）+ 自定义宽高；AI browser_resize 走同一入口
     const viewportBtn = document.createElement('button');
     viewportBtn.type = 'button';
     viewportBtn.className = 'browser-btn browser-viewport-btn';
     viewportBtn.dataset.tipPlacement = 'top';
     viewportBtn.addEventListener('click', () => showBrowserViewportMenu(doc, viewportBtn));
-    toolbar.append(backBtn, fwdBtn, reloadBtn, externalBtn, addr, viewportBtn, bgRefresh.element, moreBtn);
+    toolbar.append(backBtn, fwdBtn, reloadBtn, externalBtn, addr, aiPill, viewportBtn, bgRefresh.element, moreBtn);
     const surface = document.createElement('div');
     surface.className = 'browser-surface';
     const empty = document.createElement('div');
@@ -378,9 +436,11 @@ function createBrowserView(doc?: any) {
     doc.browserBackBtn = backBtn;
     doc.browserFwdBtn = fwdBtn;
     doc.browserViewportBtn = viewportBtn;
+    doc.browserAIPill = aiPill;
     if (!doc.browserViewport) doc.browserViewport = {mode: 'fit'};
     if (!doc.browserZoom) doc.browserZoom = 'fit';
     updateBrowserViewportBtn(doc);
+    refreshBrowserAIPill(doc);
     if (typeof ResizeObserver === 'function') {
         doc.browserRO = new ResizeObserver(() => syncBrowserTab(doc));
         doc.browserRO.observe(surface);
@@ -613,6 +673,8 @@ function syncBrowserTab(doc?: any) {
     setTimeout(() => {
         browserSyncPending.delete(doc);
         if (!deps.docs.includes(doc) || !doc.browserEl) return;
+        // adopt_browser_tab 可能在视图创建之后才写入 aiSessionId：胶囊每次同步都刷新一下
+        refreshBrowserAIPill(doc);
         // 窗口/分栏尺寸变了：固定视口先按新可用区重算 contain 缩放，再取矩形
         layoutFixedViewport(doc);
         const rect = browserSurfaceRect(doc);
@@ -623,7 +685,9 @@ function syncBrowserTab(doc?: any) {
         const last = doc.browserApplied;
         // 轮询同步会反复进来：状态没变就别再跨进程调后端
         if (!visible) {
-            // 隐藏标签：若开了后台刷新，按节流刷新网址/标题（不 Show 控件、不碰冻结帧）
+            // 非活动 / 被浮层遮挡 / 菜单弹出中：把控件停靠到客户区之外继续渲染
+            // （离屏 Show，定时器与动画不暂停）；旧实现 Hide 会把页面整个冻住。
+            // 若开了后台刷新，按节流刷新网址/标题（不碰冻结帧）。
             browserBgRefreshMeta(doc);
             if (last && !last.visible) return;
             const hidden = {visible: false};
@@ -631,7 +695,8 @@ function syncBrowserTab(doc?: any) {
             const shot = doc.browserSnapshot;
             // 只展示与当前地址一致的帧，避免导航后露出上一页的内容
             if (shot && shot.url === (doc.browserUrl || '')) showBrowserSnapshot(doc, shot.src);
-            deps.backend.BrowserSetVisible(doc.id, false).catch(() => {
+            // 停靠时带上 doc 的固定视口：后台 resize 必须真的下发到 Go 侧离屏控件
+            browserStowCall(doc).catch(() => {
                 // 后端失败也照样记成「已隐藏」的话就再无重试路径（原生窗口会一直压在
                 // 弹层/菜单上面）。撤回状态，下一轮 250ms 轮询重试。
                 if (doc.browserApplied === hidden) doc.browserApplied = null;

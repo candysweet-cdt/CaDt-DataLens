@@ -7,7 +7,9 @@ import {isPlanModeDeniedTool} from '../../../src/ai/tools/ai-plan-mode-guard.ts'
 
 test('点名清单内的工具一律拒绝', () => {
     for (const name of ['write_file', 'edit_file', 'delete_path', 'run_command', 'background_command',
-        'worktree_manage', 'terminal', 'browser_click', 'browser_evaluate', 'todo_write', 'cognition_edit']) {
+        'worktree_manage', 'terminal', 'browser_click', 'browser_type', 'browser_press_key',
+        'browser_evaluate', 'browser_hover', 'browser_select', 'browser_resize',
+        'todo_write', 'cognition_edit']) {
         assert.equal(isPlanModeDeniedTool(name), true, name + ' 应当被计划模式拦下');
     }
 });

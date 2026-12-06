@@ -37,6 +37,15 @@ export type BrowserHostDeps = {
     approval: {
         request: (session: any, toolMessage: any, spec: any) => Promise<any>;
     };
+    /**
+     * AI 标签页「首次创建是否切前台」判定（auto/edit/full 都适用）：
+     * 内容区为空且 AI 面板正开着发起工具的会话才切前台，否则后台创建。
+     * 只在标签页首次创建时调用一次；已存在的标签页永不重新判定（不抢焦点）。
+     * `shouldShow(sessionId)` 由宿主提供（browser_* 与 app_control open_browser_tab 共用同一判定）。
+     */
+    autoShow?: {
+        shouldShow: (sessionId: any) => boolean;
+    } | null;
 };
 
 /**
@@ -105,13 +114,56 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     // （契约名词撞业务局部变量是依赖倒置的老坑，见 ai-module-dependency-inversion.md §9.3。）
     const {backend, view, appActions, approval, session: sessionPort} = deps;
 
+    // AI 自己的标签页 = 会话绑定的标签且不是用户接管来的。浏览器工具都只作用于这张标签，
+    // 所以「自己的标签」等价于「没被接管」；接管标签永远走用户的站点/脚本审批卡。
+    function isOwnBrowserTab(session: any, tab: any) {
+        if (!session || !tab || session.browserTabAdopted) return false;
+        const tabId = String(tab.id || '');
+        const bound = String(session.browserTabId || '');
+        return !!bound && tabId === bound;
+    }
+
+    // 「本会话允许后台浏览器全部操作（含页面脚本）」授权卡：只在 AI 自己的标签页上弹，
+    // 授权后本会话的浏览器操作全部直接执行。接管 / 用户标签页不适用——返回明确的拒绝文案，
+    // 防止将来调用方简化判断时把授权错发到接管标签上（调用方仍应继续走站点卡 / 逐脚本卡）。
+    async function browserBackgroundAccess(ctx: any, toolName: string, tab?: any) {
+        const session = ctx && ctx.session;
+        if (!session) return '';
+        if (session.browserTabAdopted) {
+            return '这是用户接管的浏览器标签页，不能使用会话级后台授权；请按站点 / 脚本审批逐次确认。';
+        }
+        if (session.browserBackgroundGrant === true) return '';
+        const targetTab = tab || (session.browserTabId ? {id: session.browserTabId} : null);
+        const origin = targetTab
+            ? await browserOriginOf(targetTab, backend.BrowserState ? (id: string) => backend.BrowserState(id) : null)
+            : '';
+        const answer = await approval.request(session, ctx.toolMessage, buildActionApprovalSpec('browser_background_access', {
+            sessionTitle: session.title || '',
+            target: origin || '',
+            toolName,
+        }));
+        if (answer.error) return '后台浏览器授权失败：' + answer.error;
+        if (answer.approved) return '';
+        return answer.cancelled ? '用户已停止生成，页面操作未执行。' : '用户拒绝了本会话的后台浏览器操作授权，未执行。';
+    }
+
     async function browserActGate(ctx: any, toolName: string, input: any, tab: any) {
         const session = ctx && ctx.session;
         if (!session || !tab) return '';
+        // 计划模式：页面交互是执行阶段的副作用，即使旧轮的工具表还攥在模型手里也要拒绝
+        if (session.planMode) {
+            return '计划模式不允许操作浏览器页面（' + toolName + '），请先提交计划并等用户批准。';
+        }
         const scope = sessionPort.scopeOf(session);
         const denied = policyDenyText(toolName, 'web_act', scope);
         if (denied) return denied;
         if (resolveScopePolicy('web_act', scope) !== 'ask') return '';
+        // AI 自己的标签页：auto/edit 首次操作弹一次「本会话后台浏览器全部操作」授权卡
+        // （覆盖导航/点击/输入/页面脚本/截图）。勾选记住后本会话不再逐次询问；
+        // 接管 / 用户标签页不享受这个授权，继续走下面的同站点卡。
+        if (isOwnBrowserTab(session, tab)) {
+            return browserBackgroundAccess(ctx, toolName, tab);
+        }
         const origin = await browserOriginOf(tab, backend.BrowserState ? (id: string) => backend.BrowserState(id) : null);
         const allowed = Array.isArray(session.browserActAllowOrigins) ? session.browserActAllowOrigins : [];
         if (origin && allowed.includes(origin)) return '';
@@ -134,9 +186,19 @@ export function createBrowserHost(deps: BrowserHostDeps) {
             } catch (e) { /* 标签页可能已被用户手动关闭：下面重建 */ }
             session.browserTabId = '';
         }
+        // 只在**新建标签页**时判定一次是否切前台；已有标签页只校验状态、不抢焦点。
+        // 判定失败一律按后台处理（宁可少抢一次焦点，也不要在用户正看文件时突然跳走）。
+        let activate = false;
+        try {
+            activate = !!(deps.autoShow && deps.autoShow.shouldShow(session.id));
+        } catch (e) { activate = false; }
         const opened = await appActions.run('open_browser_tab', {
             url: 'about:blank',
             profileKey: 'sess-' + session.id,
+            // 后台标签页不出现在内容区，但实例常驻离屏渲染：浏览器工具继续在它上面操作
+            activate,
+            aiSessionId: session.id,
+            aiSessionTitle: session.title || '',
         });
         session.browserTabId = opened && opened.browserTab ? opened.browserTab.id : '';
         if (!session.browserTabId) throw new Error('浏览器标签页创建失败');
@@ -147,5 +209,5 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     }
 
 
-    return {browserActGate, ensureBrowserTab, browserEvalObject, browserSnapshotText};
+    return {browserActGate, browserBackgroundAccess, ensureBrowserTab, browserEvalObject, browserSnapshotText};
 }

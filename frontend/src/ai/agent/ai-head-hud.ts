@@ -29,6 +29,33 @@ type BgJobEntry = {
  */
 type AgentRegistryMeta = Record<string, any>;
 
+/**
+ * 后台隐藏式浏览器的运行态（Go 侧 BrowserHiddenStatus 的返回形）。
+ * live=false 表示没有可用实例；reading=正在执行一次读取；ready=实例已创建完成。
+ */
+export type HiddenBrowserStatus = {
+    live?: boolean;
+    reading?: boolean;
+    ready?: boolean;
+    url?: string;
+    title?: string;
+    ageMs?: number;
+    idleMs?: number;
+};
+
+/**
+ * 会话可见浏览器标签页的运行态（Go 侧 BrowserState 的返回形）。
+ * place：attached=挂在前台内容区 / stowed=后台离屏渲染 / detached=隐藏。
+ */
+export type AIBrowserStatus = {
+    id?: string;
+    url?: string;
+    title?: string;
+    loading?: boolean;
+    place?: string;
+    visible?: boolean;
+};
+
 // 子代理 HUD 条目的双维度判重器：key（agent-*）与 toolCallId（模型 call.id）任一命中即视为同一条。为什么两个维度：
 // 正常数据两者都有；历史会话的 spawn_agent meta 被旧版 normalizeMessage 剥掉了 agent.key，兜底源只能回退到 toolCallId
 // ——若只按 key 去重就会与运行期 Map 的 agent-* 判为不同、同一个已完成子代理显示两次（5 → 10）。两个维度都登记，
@@ -67,6 +94,22 @@ export type AIHeadHudDeps = {
     openAgentTeamTab?: ((spec: {sessionId: string; title: string}) => unknown) | null;
     /** 后台终端标签页入口（悬浮窗为 null，调用方提示降级）。 */
     openTermTab?: ((spec: {jobId?: string; command?: string; cwd?: string; state?: string}) => unknown) | null;
+    /** 后台隐藏式浏览器的运行态查询（Go 侧 BrowserHiddenStatus；旧宿主 / 悬浮窗缺省 null）。 */
+    hiddenBrowserStatus?: ((sessionId: string) => Promise<HiddenBrowserStatus> | HiddenBrowserStatus) | null;
+    /** 停止 / 释放后台隐藏式浏览器（Go 侧 BrowserHiddenStop）。 */
+    hiddenBrowserStop?: ((sessionId: string) => Promise<unknown>) | null;
+    /** 在内容区可见浏览器标签页打开地址（悬浮窗没有内容区时宿主注入 null）。 */
+    openBrowserUrl?: ((url: string) => unknown) | null;
+    /** 会话绑定的可见浏览器标签页状态查询（Go 侧 BrowserState）。 */
+    browserState?: ((tabId: string) => Promise<AIBrowserStatus> | AIBrowserStatus) | null;
+    /** 把内容区切到该浏览器标签页（悬浮窗没有内容区时注入 null）。 */
+    activateBrowserTab?: ((tabId: string) => unknown) | null;
+    /** 关闭该浏览器标签页（接管标签由宿主侧守卫拒绝；前端按 adopted 不渲染按钮）。 */
+    closeBrowserTab?: ((tabId: string) => unknown) | null;
+    /** 撤销本会话的「后台浏览器全部操作」授权（宿主落盘）。 */
+    revokeBrowserGrant?: ((sessionId: string) => Promise<unknown> | unknown) | null;
+    /** 标签页已被 HUD 关闭：清掉会话里的 browserTabId，避免后续反复查询已失效 id。 */
+    forgetBrowserTab?: ((sessionId: string) => Promise<unknown> | unknown) | null;
     panel: HTMLElement;
     /** 后台作业对账（弹层打开时补齐错过的 cmd-exit）。 */
     reconcileBgJobs: () => Promise<unknown>;
@@ -85,6 +128,14 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
     const bgJobEntries = ctx.bgJobEntries;
     const agentRegistry = ctx.agentRegistry;
     const openTermTab = ctx.openTermTab;
+    const hiddenBrowserStatus = typeof ctx.hiddenBrowserStatus === 'function' ? ctx.hiddenBrowserStatus : null;
+    const hiddenBrowserStop = typeof ctx.hiddenBrowserStop === 'function' ? ctx.hiddenBrowserStop : null;
+    const openBrowserUrl = typeof ctx.openBrowserUrl === 'function' ? ctx.openBrowserUrl : null;
+    const browserState = typeof ctx.browserState === 'function' ? ctx.browserState : null;
+    const activateBrowserTab = typeof ctx.activateBrowserTab === 'function' ? ctx.activateBrowserTab : null;
+    const closeBrowserTab = typeof ctx.closeBrowserTab === 'function' ? ctx.closeBrowserTab : null;
+    const revokeBrowserGrant = typeof ctx.revokeBrowserGrant === 'function' ? ctx.revokeBrowserGrant : null;
+    const forgetBrowserTab = typeof ctx.forgetBrowserTab === 'function' ? ctx.forgetBrowserTab : null;
     const reconcileBgJobs = ctx.reconcileBgJobs;
     const getChipsPopKind = ctx.getChipsPopKind;
     const setChipsPopKind = ctx.setChipsPopKind;
@@ -99,6 +150,18 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
 
     let hudReady = false;             // HUD 块执行完才置真，之前的 ctx.ui.renderSessionList 调用跳过
     const AGENT_STATE_LABEL: Record<string, any> = {running: '运行中', done: '已完成', error: '失败', stopped: '已停止'};
+
+    // ---- 后台浏览器（hidden_browser_read）在「终端」弹层里的运行态 ----
+    // 真源在 Go（BrowserHiddenStatus）：读取中 / 空闲保留 / 已回收都以后端为准。
+    // 前端只做两件事：读取起止时主动催一次查询；存活期间按节奏跟踪，回收后自动停。
+    // 空闲实例会保留约 2 分钟（hiddenIdleTimeout），回收循环每 30 秒巡一次。
+    const HIDDEN_IDLE_LIMIT_MS = 2 * 60 * 1000;
+    let hiddenStatus: HiddenBrowserStatus | null = null;
+    let hiddenStatusOwner = '';        // 缓存归属的会话：切会话立即作废
+    let hiddenStatusSeq = 0;           // 丢弃过期的异步结果
+    let hiddenStatusTimer: ReturnType<typeof setTimeout> | 0 = 0;
+    let hiddenReadActive = 0;          // 在途读取计数（bundle 起止通知）
+    let termsPopRefreshTimer: ReturnType<typeof setTimeout> | 0 = 0;
     // 智能体团队弹层的折叠态：按 agent.key 记，弹层重渲染（开关 / 切 chip / 实时刷新）后保留。
     const agentCollapsed = new Set();
     const agentRowKey = (agent?: any) => (agent && (agent.key || agent.toolCallId || agent.subId)) || '';
@@ -258,6 +321,270 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
         ctx.ui.renderSessionList();
     }
 
+    // ---- 后台浏览器状态跟踪 ----
+
+    function scheduleHiddenStatus(delay: number) {
+        if (hiddenStatusTimer) return;
+        // Node 侧测试里保持循环存活会把 --test 进程拖住；浏览器环境没有 unref，按存在性调用。
+        const timer: any = setTimeout(() => {
+            hiddenStatusTimer = 0;
+            fetchHiddenStatus();
+        }, delay);
+        if (timer && typeof timer.unref === 'function') timer.unref();
+        hiddenStatusTimer = timer;
+    }
+
+    // 查询本会话的后台浏览器状态。结果回来时按序号与当前会话双重校验，
+    // 丢弃切会话前发出的过期结果；有实例就继续跟踪（读取中 1s / 空闲 5s），没有就停。
+    function fetchHiddenStatus() {
+        const sessionId = hudSessionId();
+        if (!sessionId || !hiddenBrowserStatus) {
+            hiddenStatus = null;
+            hiddenStatusOwner = sessionId;
+            refreshHeadChips();
+            return;
+        }
+        const seq = ++hiddenStatusSeq;
+        let pending;
+        try {
+            pending = hiddenBrowserStatus(sessionId);
+        } catch (error) {
+            pending = Promise.reject(error);
+        }
+        Promise.resolve(pending).then((res: any) => {
+            if (seq !== hiddenStatusSeq || sessionId !== hudSessionId()) return;
+            hiddenStatus = res && res.live ? res : null;
+            hiddenStatusOwner = sessionId;
+            refreshHeadChips();
+            if (hiddenStatus) {
+                const reading = !!hiddenStatus.reading || hiddenReadActive > 0;
+                scheduleHiddenStatus(reading ? 1000 : 5000);
+            } else if (hiddenReadActive > 0) {
+                // 读取刚起步、实例还没登记上：稍后再查，直到它出现或读取结束
+                scheduleHiddenStatus(700);
+            }
+        }).catch(() => {
+            if (seq !== hiddenStatusSeq) return;
+            // 查询失败保留旧缓存（避免行闪没），存活期间稍后重试
+            if (hiddenStatus || hiddenReadActive > 0) scheduleHiddenStatus(5000);
+        });
+    }
+
+    // hidden_browser_read 执行体的起止通知：读取开始 / 结束都催一次查询。
+    // 起止之间保持较密的轮询（实例创建、排队等名额都在这个窗口里）。
+    function noteHiddenBrowserActivity(phase?: any) {
+        if (phase === 'start') hiddenReadActive++;
+        else hiddenReadActive = Math.max(0, hiddenReadActive - 1);
+        fetchHiddenStatus();
+    }
+
+    // 当前会话的后台浏览器状态（缓存归属不符时视为没有）
+    function hiddenForHud() {
+        return hiddenStatusOwner === hudSessionId() ? hiddenStatus : null;
+    }
+
+    function hiddenBrowserStateText(st?: HiddenBrowserStatus | null) {
+        if (!st) return '';
+        if (st.reading) return st.ready === false ? '启动中' : '读取中';
+        return '空闲';
+    }
+
+    function hiddenBrowserSubText(st?: HiddenBrowserStatus | null) {
+        if (!st) return '';
+        const url = String(st.url || '');
+        const title = String(st.title || '');
+        if (!url) return st.reading ? '正在准备后台浏览器…' : '';
+        const base = title ? title + ' · ' + url : url;
+        if (st.reading || !st.ready) return base;
+        const idleMs = Number(st.idleMs);
+        const idleSec = Number.isFinite(idleMs) ? Math.max(0, Math.floor(idleMs / 1000)) : 0;
+        const remainSec = Number.isFinite(idleMs) ? Math.max(0, Math.ceil((HIDDEN_IDLE_LIMIT_MS - idleMs) / 1000)) : 0;
+        return base + ' · 已闲置 ' + idleSec + 's（约 ' + remainSec + 's 后自动回收）';
+    }
+
+    // ---- 会话可见浏览器（browser_* 工具操作的常驻标签页）在「终端」弹层里的运行态 ----
+    // 与隐藏读取实例是两套东西：这里是会话自己的标签页（可能有登录态、可被用户查看），
+    // Go 侧创建后即离屏渲染，所以「后台运行 / 你正在查看」由 BrowserState.place 判定。
+    let aiBrowserStatus: AIBrowserStatus | null = null;
+    let aiBrowserStatusTab = '';       // 缓存归属的标签页 id：会话切换 / 标签重建立即作废
+    let aiBrowserStatusSeq = 0;        // 丢弃过期的异步结果
+    let aiBrowserStatusTimer: ReturnType<typeof setTimeout> | 0 = 0;
+    let aiBrowserLastFetchAt = 0;
+
+    function aiBrowserTabIdNow() {
+        const session = currentSession();
+        return session ? String(session.browserTabId || '') : '';
+    }
+
+    function scheduleAIBrowserStatus(delay: number) {
+        if (aiBrowserStatusTimer) return;
+        const timer: any = setTimeout(() => {
+            aiBrowserStatusTimer = 0;
+            fetchAIBrowserStatus();
+        }, delay);
+        if (timer && typeof timer.unref === 'function') timer.unref();
+        aiBrowserStatusTimer = timer;
+    }
+
+    function fetchAIBrowserStatus() {
+        const tabId = aiBrowserTabIdNow();
+        const sessionId = hudSessionId();
+        if (!tabId || !browserState) {
+            aiBrowserStatus = null;
+            aiBrowserStatusTab = '';
+            aiBrowserStatusSeq++;
+            return;
+        }
+        if (tabId !== aiBrowserStatusTab) {
+            aiBrowserStatus = null;
+            aiBrowserStatusTab = tabId;
+        }
+        aiBrowserLastFetchAt = Date.now();
+        const seq = ++aiBrowserStatusSeq;
+        let pending;
+        try {
+            pending = browserState(tabId);
+        } catch (error) {
+            pending = Promise.reject(error);
+        }
+        Promise.resolve(pending).then((st: any) => {
+            if (seq !== aiBrowserStatusSeq || sessionId !== hudSessionId() || tabId !== aiBrowserTabIdNow()) return;
+            aiBrowserStatus = st && st.id ? st : null;
+            if (!aiBrowserStatus) aiBrowserStatusTab = '';
+            refreshHeadChips();
+            // 存活期间按 5s 跟踪（导航状态 / 是否被用户切到前台）；关闭后自动停
+            if (aiBrowserStatus) scheduleAIBrowserStatus(5000);
+        }).catch(() => {
+            if (seq !== aiBrowserStatusSeq) return;
+            // 标签页可能已被用户关闭：保留 statusTab = 这个失效 id，停止 maybeFetch 的 3s 重试
+            // （显式打开「终端」弹层仍会查一次；AI 下次重建标签会换成新 id 再开始跟踪）。
+            aiBrowserStatus = null;
+            refreshHeadChips();
+        });
+    }
+
+    // 节流补查：会话刷新时若发现标签页 id 变了（AI 新建 / 关闭后重建），最多 3s 查一次
+    function maybeFetchAIBrowserStatus() {
+        const tabId = aiBrowserTabIdNow();
+        if (!tabId || tabId === aiBrowserStatusTab) return;
+        if (Date.now() - aiBrowserLastFetchAt < 3000) return;
+        fetchAIBrowserStatus();
+    }
+
+    function aiBrowserForHud() {
+        const tabId = aiBrowserTabIdNow();
+        return tabId && aiBrowserStatusTab === tabId ? aiBrowserStatus : null;
+    }
+
+    function aiBrowserStateText(st?: AIBrowserStatus | null) {
+        if (!st) return '';
+        if (st.place === 'attached' && st.visible !== false) return '你正在查看';
+        if (st.place === 'stowed') return '后台运行';
+        return '已隐藏';
+    }
+
+    function aiBrowserSubText(st?: AIBrowserStatus | null) {
+        if (!st) return '';
+        const title = String(st.title || '');
+        const url = String(st.url || '');
+        if (!title && !url) return '（空白页）';
+        return title ? title + ' · ' + url : url;
+    }
+
+    function aiBrowserGranted() {
+        const session = currentSession();
+        return !!(session && session.browserTabAdopted !== true && session.browserBackgroundGrant === true);
+    }
+
+    function closeAiBrowserTab() {
+        const tabId = aiBrowserTabIdNow();
+        if (!tabId || !closeBrowserTab) {
+            flash('当前宿主不支持关闭浏览器标签页', true);
+            return;
+        }
+        const session = currentSession();
+        if (session && session.browserTabAdopted) {
+            flash('这是你手动打开并交给 AI 的标签页，请手动关闭', true);
+            return;
+        }
+        Promise.resolve(closeBrowserTab(tabId)).then(() => {
+            // 宿主关闭标签页后清掉会话绑定：否则 updateHeadHud 会拿失效 id 反复查 BrowserState
+            if (forgetBrowserTab && session && session.id) {
+                try { Promise.resolve(forgetBrowserTab(String(session.id))).catch(() => {}); } catch (e) { /* 落盘尽力而为 */ }
+            }
+            // 乐观清行：Go 侧销毁完成后会话里的 browserTabId 才会被下一次工具调用清掉
+            aiBrowserStatus = null;
+            aiBrowserStatusTab = '';
+            aiBrowserStatusSeq++;
+            refreshHeadChips();
+            flash('已关闭浏览器标签页');
+        }).catch((error: any) => {
+            flash('关闭浏览器标签页失败：' + ((error && error.message) || String(error)), true);
+        });
+    }
+
+    function revokeAiBrowserGrant() {
+        const session = currentSession();
+        if (!session || !revokeBrowserGrant) {
+            flash('当前宿主不支持撤销浏览器授权', true);
+            return;
+        }
+        Promise.resolve(revokeBrowserGrant(String(session.id || ''))).then(() => {
+            flash('已撤销本会话的浏览器后台授权，后续操作恢复逐次询问');
+            refreshHeadChips();
+            scheduleTermsPopRefresh();
+        }).catch((error: any) => {
+            flash('撤销浏览器授权失败：' + ((error && error.message) || String(error)), true);
+        });
+    }
+
+
+    function stopHiddenBrowser() {
+        const sessionId = hudSessionId();
+        if (!sessionId || !hiddenBrowserStop) {
+            flash('当前宿主不支持停止后台浏览器', true);
+            return;
+        }
+        const wasReading = !!(hiddenStatus && hiddenStatus.reading);
+        // 乐观清掉这一行：Go 侧取消 / 回收完成后再查询对齐（避免按钮点了没反应）。
+        // 序号自增丢弃在途查询——否则它晚一步回来会把刚清掉的行又画上去。
+        hiddenStatus = null;
+        hiddenStatusOwner = sessionId;
+        hiddenStatusSeq++;
+        refreshHeadChips();
+        Promise.resolve(hiddenBrowserStop(sessionId)).then(() => {
+            flash(wasReading ? '已停止后台浏览器读取' : '已释放后台浏览器');
+            const timer: any = setTimeout(() => {
+                if (hudSessionId() === sessionId) fetchHiddenStatus();
+            }, 700);
+            if (timer && typeof timer.unref === 'function') timer.unref();
+        }).catch((error: any) => {
+            flash('停止后台浏览器失败：' + ((error && error.message) || String(error)), true);
+            fetchHiddenStatus();
+        });
+    }
+
+    // 弹层开着时的实时刷新：只重建内容，保留滚动位置与当前焦点（按 data-row-key 找回）。
+    // 与 agents 弹层同一思路：节流 150ms，连续状态变化合并成一次。
+    function scheduleTermsPopRefresh() {
+        if (termsPopRefreshTimer) return;
+        const timer: any = setTimeout(() => {
+            termsPopRefreshTimer = 0;
+            if (getChipsPopKind() !== 'terms' || !el.chipsPop) return;
+            const scrollTop = el.chipsPop.scrollTop;
+            const active = document.activeElement as HTMLElement | null;
+            const focusKey = active && el.chipsPop.contains(active) ? (active.dataset.rowKey || '') : '';
+            renderChipsPop('terms');
+            el.chipsPop.scrollTop = scrollTop;
+            if (focusKey) {
+                const next = el.chipsPop.querySelector('[data-row-key="' + focusKey.replace(/["\\]/g, '') + '"]');
+                if (next) (next as HTMLElement).focus({preventScroll: true});
+            }
+        }, 150);
+        if (timer && typeof timer.unref === 'function') timer.unref();
+        termsPopRefreshTimer = timer;
+    }
+
     // 弹层开着时的实时刷新：状态变化只重绘弹层内容，不丢折叠态 / 滚动位置 / 键盘焦点。
     // 节流 120ms，连续事件（多代理同时跑到轮边界）合并成一次重建。
     let agentsPopRefreshTimer: ReturnType<typeof setTimeout> | 0 = 0;
@@ -282,10 +609,17 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
         const agents = listAgentsForHud();
         const runningAgents = agents.filter((a?: any) => a.state === 'running').length;
         const jobs = hudBgEntries();
+        // 后台浏览器（隐藏读取 + 会话自己的可见标签页）也是本会话的后台资源：
+        // 存活实例计入总数，读取中 / 导航中的计入「运行中」。
+        const hidden = hiddenForHud();
+        const aiBrowser = aiBrowserForHud();
         setChipCount(el.chipAgents, agents.length, runningAgents);
-        setChipCount(el.chipTerms, jobs.length, runningBgCount());
+        setChipCount(el.chipTerms,
+            jobs.length + (hidden ? 1 : 0) + (aiBrowser ? 1 : 0),
+            runningBgCount() + (hidden && hidden.reading ? 1 : 0) + (aiBrowser && aiBrowser.loading ? 1 : 0));
         // 弹层开着时把新状态同步进去（关闭 / 切到后台终端时不做事）
         if (getChipsPopKind() === 'agents') scheduleAgentsPopRefresh();
+        if (getChipsPopKind() === 'terms') scheduleTermsPopRefresh();
         // 团队详情标签页同样跟随状态变化（未打开时只是空遍历）
         if (typeof extras.onAgentsChanged === 'function') extras.onAgentsChanged();
     }
@@ -293,6 +627,20 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
     function updateHeadHud() {
         if (!hudReady) return;
         updateHeadIdentity();
+        // 切会话：作废上一个会话的后台浏览器缓存，立即查新会话（丢弃在途的旧结果）
+        const sessionId = hudSessionId();
+        if (sessionId !== hiddenStatusOwner) {
+            hiddenStatusOwner = sessionId;
+            hiddenStatus = null;
+            hiddenStatusSeq++;
+            aiBrowserStatus = null;
+            aiBrowserStatusTab = '';
+            aiBrowserStatusSeq++;
+            fetchHiddenStatus();
+            fetchAIBrowserStatus();
+        }
+        // AI 新建 / 关闭后重建标签页时 browserTabId 会变：节流补查一次（不等下一轮工具事件）
+        maybeFetchAIBrowserStatus();
         refreshHeadChips();
     }
 
@@ -503,6 +851,159 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 el.chipsPop.appendChild(row);
             }
         } else {
+            // 会话自己的可见浏览器标签页（browser_* 工具操作的常驻实例）：后台离屏渲染，
+            // 行里显示「后台运行 / 你正在查看」与授权徽标；点击切到内容区查看，
+            // 行尾按钮关闭标签页 / 撤销后台授权（接管标签不提供关闭与撤销）。
+            const aiBrowser = aiBrowserForHud();
+            const sessionNow = currentSession();
+            if (aiBrowser) {
+                rows++;
+                const granted = aiBrowserGranted();
+                const adopted = !!(sessionNow && sessionNow.browserTabAdopted);
+                const row = document.createElement('div');
+                row.className = 'ai-chips-row ai-chips-browser-row';
+                const mainBtn = document.createElement('button');
+                mainBtn.type = 'button';
+                mainBtn.className = 'ai-chips-row-main';
+                mainBtn.dataset.rowKey = 'ai-browser';
+                const icon = document.createElement('span');
+                icon.className = 'ai-chips-status ' + (aiBrowser.place === 'attached' ? 'ai-status-browser' : 'ai-status-idle');
+                icon.innerHTML = iconSvg('browser', 12);
+                mainBtn.appendChild(icon);
+                const main = document.createElement('span');
+                main.className = 'ai-chips-main';
+                const name = document.createElement('span');
+                name.className = 'ai-chips-name';
+                name.textContent = 'AI 浏览器 · ' + aiBrowserStateText(aiBrowser) + (granted ? ' · 已授权' : '');
+                const sub = document.createElement('span');
+                sub.className = 'ai-chips-sub';
+                sub.textContent = aiBrowserSubText(aiBrowser);
+                main.append(name, sub);
+                mainBtn.appendChild(main);
+                mainBtn.title = adopted
+                    ? '这是你交给 AI 的浏览器标签页 · 点击切到该标签页'
+                    : '点击切到该浏览器标签页查看';
+                const go = document.createElement('span');
+                go.className = 'ai-chips-go';
+                go.innerHTML = iconSvg('chevron-right', 12);
+                mainBtn.appendChild(go);
+                mainBtn.addEventListener('click', () => {
+                    const tabId = String(aiBrowser.id || '');
+                    if (!tabId) return;
+                    if (!activateBrowserTab) {
+                        flash('当前宿主不支持切换到内容区标签页', true);
+                        return;
+                    }
+                    hideChipsPop();
+                    Promise.resolve(activateBrowserTab(tabId)).catch((error: any) => {
+                        flash('切换浏览器标签页失败：' + ((error && error.message) || String(error)), true);
+                    });
+                });
+                row.appendChild(mainBtn);
+                if (granted && !adopted) {
+                    const revoke = document.createElement('button');
+                    revoke.type = 'button';
+                    revoke.className = 'ai-chips-stop';
+                    revoke.dataset.rowKey = 'ai-browser-revoke';
+                    revoke.title = '撤销本会话的浏览器后台授权（恢复逐次询问）';
+                    revoke.setAttribute('aria-label', revoke.title);
+                    revoke.innerHTML = iconSvg('lock', 12);
+                    revoke.addEventListener('click', (e?: any) => {
+                        if (e) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                        }
+                        revokeAiBrowserGrant();
+                    });
+                    row.appendChild(revoke);
+                }
+                if (!adopted) {
+                    const close = document.createElement('button');
+                    close.type = 'button';
+                    close.className = 'ai-chips-stop';
+                    close.dataset.rowKey = 'ai-browser-close';
+                    close.title = '关闭浏览器标签页';
+                    close.setAttribute('aria-label', close.title);
+                    close.innerHTML = iconSvg('close', 12);
+                    close.addEventListener('click', (e?: any) => {
+                        if (e) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                        }
+                        closeAiBrowserTab();
+                    });
+                    row.appendChild(close);
+                }
+                el.chipsPop.appendChild(row);
+            }
+            // 后台浏览器（hidden_browser_read）：读取中显示进度与停止入口；读完后空闲保留
+            // 期间显示「空闲 + 自动回收时间」，用户可点行在可见标签页打开、或行内释放实例。
+            const hidden = hiddenForHud();
+            if (hidden) {
+                rows++;
+                const row = document.createElement('div');
+                row.className = 'ai-chips-row ai-chips-browser-row';
+                const mainBtn = document.createElement('button');
+                mainBtn.type = 'button';
+                mainBtn.className = 'ai-chips-row-main';
+                mainBtn.dataset.rowKey = 'hidden-browser';
+                const icon = document.createElement('span');
+                icon.className = 'ai-chips-status ' + (hidden.reading ? 'ai-status-browser' : 'ai-status-idle');
+                icon.innerHTML = iconSvg('browser', 12);
+                mainBtn.appendChild(icon);
+                const main = document.createElement('span');
+                main.className = 'ai-chips-main';
+                const name = document.createElement('span');
+                name.className = 'ai-chips-name';
+                name.textContent = '后台浏览器 · ' + hiddenBrowserStateText(hidden);
+                const sub = document.createElement('span');
+                sub.className = 'ai-chips-sub';
+                sub.textContent = hiddenBrowserSubText(hidden);
+                main.append(name, sub);
+                mainBtn.appendChild(main);
+                if (hidden.url) {
+                    mainBtn.title = '在浏览器标签页中打开 ' + hidden.url;
+                    const go = document.createElement('span');
+                    go.className = 'ai-chips-go';
+                    go.innerHTML = iconSvg('chevron-right', 12);
+                    mainBtn.appendChild(go);
+                } else {
+                    mainBtn.title = '后台浏览器正在准备';
+                }
+                mainBtn.addEventListener('click', () => {
+                    if (!hidden.url) {
+                        flash('后台浏览器还没有可打开的地址', true);
+                        return;
+                    }
+                    if (!openBrowserUrl) {
+                        flash('当前宿主不支持内容区标签页', true);
+                        return;
+                    }
+                    hideChipsPop();
+                    try {
+                        openBrowserUrl(hidden.url);
+                    } catch (error: any) {
+                        flash('打开地址失败：' + ((error && error.message) || String(error)), true);
+                    }
+                });
+                row.appendChild(mainBtn);
+                const stop = document.createElement('button');
+                stop.type = 'button';
+                stop.className = 'ai-chips-stop';
+                stop.dataset.rowKey = 'hidden-browser-stop';
+                stop.title = hidden.reading ? '停止本次读取' : '释放后台浏览器';
+                stop.setAttribute('aria-label', stop.title);
+                stop.innerHTML = iconSvg('stop', 12);
+                stop.addEventListener('click', (e?: any) => {
+                    if (e) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                    }
+                    stopHiddenBrowser();
+                });
+                row.appendChild(stop);
+                el.chipsPop.appendChild(row);
+            }
             const jobs = hudBgEntries().sort((a?: any, b?: any) => (b.startedAt || 0) - (a.startedAt || 0));
             for (const entry of jobs) {
                 rows++;
@@ -513,6 +1014,8 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 const row = document.createElement('button');
                 row.type = 'button';
                 row.className = 'ai-chips-row';
+                const jobId = String((entry.message && entry.message.bg && entry.message.bg.jobId) || '');
+                if (jobId) row.dataset.rowKey = 'job:' + jobId;
                 const icon = document.createElement('span');
                 icon.className = 'ai-chips-status ai-status-' + (failedExit ? 'failed' : state);
                 icon.innerHTML = agentStatusIcon(state, code);
@@ -549,6 +1052,11 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
             return;
         }
         setChipsPopKind(kind);
+        // 打开「终端」弹层时查一次后台浏览器状态（角标可能是几秒前的缓存）
+        if (kind === 'terms') {
+            fetchHiddenStatus();
+            fetchAIBrowserStatus();
+        }
         renderChipsPop(kind);
         el.chipsPop.classList.remove('hidden');
         positionChipsPop(chip);
@@ -603,6 +1111,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
         bgJobStateOf, rootSessionIdOf, hudSessionId, bgEntryOwnerId, isBgEntryOfHud, hudBgEntries,
         sessionHasLiveBgJob, runningBgCount, listAgentsForHud, setChipCount,
         notifyBackgroundActivity, refreshHeadChips, updateHeadHud,
+        noteHiddenBrowserActivity, fetchHiddenStatus, fetchAIBrowserStatus,
         hideChipsPop, positionChipsPop, agentStateBadge, agentStatusIcon, bgJobFirstLine, taskSnippet,
         openBgTermInContent, renderChipsPop, toggleChipsPop,
         initHud,

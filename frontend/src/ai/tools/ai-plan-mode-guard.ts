@@ -13,6 +13,9 @@ const PLAN_MODE_DENIED_TOOLS = new Set([
     'write_file', 'edit_file', 'delete_path', 'run_command', 'background_command',
     'generate_image', 'generate_video', 'worktree_manage', 'terminal',
     'browser_click', 'browser_type', 'browser_press_key', 'browser_evaluate',
+    // 悬停 / 下拉选择 / 视口调整都是有副作用的页面动作（悬停可能触发菜单与网络请求，
+    // 选择会改表单值，resize 改变页面布局）：计划模式「零副作用」契约同样拦。
+    'browser_hover', 'browser_select', 'browser_resize',
     // 任务清单属于执行阶段：计划未批准就建 todo 会让模型误以为已进入执行（实测
     // submit_plan 成功后紧接着建了 8 项任务，还宣称「用户已批准计划」）。
     'todo_write',

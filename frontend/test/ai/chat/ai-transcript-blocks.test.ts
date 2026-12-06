@@ -234,6 +234,42 @@ test('最终回答有正文才单独渲染；纯工具调用的 done 不算终�
     assert.equal(msgs.includes('msg:1:assistant'), true, '未完成时 assistant 留在过程时间线里');
 }));
 
+// ---------- ⑥ 留痕分隔线在折叠区外（实测回归：切换模型后提示消失） ----------
+
+test('模型切换留痕整条渲染在折叠区外，不被「已停止」折叠条藏起来', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    // 实测事故形态：轮内唯一过程项就是切换留痕，终项是 stopped assistant——
+    // 修复前留痕落进收起的折叠体，用户看到「切换模型的提示消失了」。
+    const g = group([
+        {message: assistantMsg({status: 'stopped', content: ''}), index: 1},
+        {message: userMsg({systemNote: true, kind: 'model-switch', content: '模型已从 X 更改为 Y'}), index: 2},
+    ], userMsg());
+    mod.renderTurn(g, {id: 's1', messages: []}, false, host);
+    assert.ok(env.calls.includes('msg:2:user'), '留痕整条直接渲染，不进折叠体');
+    assert.ok(env.calls.includes('msg:1:assistant'), '最终回答仍单独渲染');
+    const folds = host.children.filter((c) => c.className && c.className.includes('ai-process'));
+    assert.equal(folds.length, 0, '留痕被抽走后不再出只装留痕的折叠条');
+}));
+
+test('留痕夹在工具中间时按序切段，工具折叠条照常渲染', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    const g = group([
+        {message: toolMsg({status: 'done'}), index: 1},
+        {message: userMsg({systemNote: true, kind: 'slim-note', content: '上下文应急瘦身已介入'}), index: 2},
+        {message: toolMsg({status: 'done'}), index: 3},
+    ], userMsg());
+    mod.renderTurn(g, {id: 's1', messages: []}, true, host);
+    assert.ok(env.calls.includes('msg:2:user'), '留痕整条渲染在折叠区外');
+    const folds = host.children.filter((c) => c.className && c.className.includes('ai-process'));
+    assert.equal(folds.length, 2, '留痕前后的工具各一段折叠');
+    const heads = folds.filter((f) => f.children.some((c) => c.className === 'ai-process-head'));
+    assert.equal(heads.length, 1, '折叠头仍只出一次');
+}));
+
 // ---------- ⑤ 压缩摘要卡 ----------
 
 test('压缩卡：无归档、无侧车、无摘要时什么都不画', withDom(async () => {

@@ -13,7 +13,9 @@
 //   ① 折叠头**一轮只出一个**（落在第一个真正渲染出来的 items 段上），续段只出无头 body；段号不进 key——否则一轮会被切成好几个开关；
 //   ② 轮次结束后丢弃「处理中点过折叠条」的记忆，回到完成后的默认值；
 //   ③ 折叠开合要**锚定**：量锚点在视口的位置，开合后把滚动位置补偿回去（否则正在看的那行被顶走）；量不到布局（后台宿主 display:none）就跳过，不许乱跳；
-//   ④ 已答的提问卡**不切段**（切段会把一条折叠流劈成「body｜卡｜body」，展开时过程被打断，作者裁定）；只有插话（steer）切段——它是用户说过的话，不能被过程折叠藏起来。
+//   ④ 已答的提问卡**不切段**（切段会把一条折叠流劈成「body｜卡｜body」，展开时过程被打断，作者裁定）；只有插话（steer）与
+//      留痕分隔线（模型切换 / 应急收缩）切段——它们是给用户看的轮间标志，被过程折叠藏起来就表现为「提示消失」
+//      （实测：切换模型后留痕落在上一轮的折叠体里，「已停止」横幅一收，提示就看不见了）。
 import {aiFormatDuration} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {turnDurationMs} from '../panel/pure-imports.ts';
@@ -155,23 +157,30 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
             : turnDurationMs(group, finalItem, false);
         // 已答（含超时/跳过/取消）提问卡不再切段，直接留在过程流里按时间序渲染：切段会把一条折叠流劈成「body｜卡｜body」，
         // 展开时过程被打断（作者裁定）。卡片随过程一起开合、默认收起——宁可点开看问答，也不要长轮次一直铺开。
-        // 只剩插话（steer）切段：它是用户说过的话，整条渲染在折叠区外，不能被过程折叠藏起来。
+        // 只剩插话（steer）与留痕分隔线（model-switch / slim-note）切段：都是用户要看的内容，
+        // 整条渲染在折叠区外，不能被过程折叠藏起来。
         // **折叠状态与折叠头仍是轮级唯一的**，续段只出无头 body 容器。
-        const segments: Array<{items?: ItemLike[]; steer?: ItemLike}> = [];
+        const segments: Array<{items?: ItemLike[]; steer?: ItemLike; note?: ItemLike}> = [];
         {
             let cur: ItemLike[] = [];
+            const flushCur = () => {
+                if (cur.length) {
+                    segments.push({items: cur});
+                    cur = [];
+                }
+            };
             for (const item of processAll) {
                 if (item.message.steer) {
-                    if (cur.length) {
-                        segments.push({items: cur});
-                        cur = [];
-                    }
+                    flushCur();
                     segments.push({steer: item});
+                } else if (item.message.kind === 'model-switch' || item.message.kind === 'slim-note') {
+                    flushCur();
+                    segments.push({note: item});
                 } else {
                     cur.push(item);
                 }
             }
-            if (cur.length) segments.push({items: cur});
+            flushCur();
         }
         if (!segments.length) segments.push({items: []});
         // 注入卡（计时器到点 / 定时任务 / 会话投递）本身就是本轮轮首 user 消息，直接渲染全宽卡。
@@ -181,23 +190,29 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         // 完成后默认收起；但最终回答没有正文时（如工具轮收尾、以工具调用结束），
         // 过程行是唯一信息载体，默认展开以免「全部折叠」看起来没有任何输出。
         // 最终回答的思考链跟随「最后一个 items 段」的折叠体（与完成后收起的设计一致）。
-        const lastItemsIndex = segments.reduce((acc: number, seg, idx) => (seg.steer ? acc : idx), -1);
+        const lastItemsIndex = segments.reduce((acc: number, seg, idx) => (seg.steer || seg.note ? acc : idx), -1);
         // 折叠状态的 key 只到轮：段号不进 key，否则每段一个开关、一轮被切成好几条。
         const turnFoldKey = session.id + ':' + (group.user ? 'u' + group.user.ts : 'g' + group.startIndex);
-        // 段是否有可展示内容（仅末段可能只挂最终回答的思考链）；插话段不进折叠体。
-        const segHasBody = (seg: any, segIndex: number) => !seg.steer && (seg.items.length > 0 ||
+        // 段是否有可展示内容（仅末段可能只挂最终回答的思考链）；插话 / 留痕段不进折叠体。
+        const segHasBody = (seg: any, segIndex: number) => !seg.steer && !seg.note && (seg.items.length > 0 ||
             (segIndex === lastItemsIndex && !!finalReasoning));
         // 只有「收尾但无正文、也无可展开内容」的那一条退化过程条才允许空 body。
-        const segRenderable = (seg: any, segIndex: number) => !seg.steer && (segHasBody(seg, segIndex) ||
+        const segRenderable = (seg: any, segIndex: number) => !seg.steer && !seg.note && (segHasBody(seg, segIndex) ||
             (segments.length === 1 && !!finalItem && !!duration));
         // 折叠头只出一次：落在第一个真正渲染出来的 items 段上（前面的空段会被跳过）。
-        const foldHeadIndex = segments.findIndex((seg, idx) => !seg.steer && segRenderable(seg, idx));
+        const foldHeadIndex = segments.findIndex((seg, idx) => !seg.steer && !seg.note && segRenderable(seg, idx));
         // 展开/收起时要把同一轮所有段的 body 建起来（每段的 ensureBody 是各自闭包）。
         const segEnsureBody: Array<() => any> = [];
         segments.forEach((seg, segIndex) => {
             if (seg.steer) {
                 // 插话始终整条渲染：用户需要确认自己说的话模型看到了。
                 deps.blocks.message(seg.steer.message, seg.steer.index, session, host, turnOptions);
+                return;
+            }
+            if (seg.note) {
+                // 留痕分隔线（模型切换 / 应急收缩）始终整条渲染：它的价值就是「轮次之间看得见」，
+                // 藏进过程折叠体等于没有（实测：切换模型后提示消失）。
+                deps.blocks.message(seg.note.message, seg.note.index, session, host, turnOptions);
                 return;
             }
             const processItems = seg.items || [];

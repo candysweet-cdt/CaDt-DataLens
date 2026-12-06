@@ -53,6 +53,9 @@ export interface AIPanelHost {
     fitActiveTerm: any;
     flash: any;
     getPanel: any;
+    isEditorCollapsed: any;
+    /** AI 浏览器首次创建是否切前台（main.ts 的 browserShouldAutoShow：内容区空 + 面板在本会话）。 */
+    browserShouldAutoShow: any;
     getPluginCommandClassifiers: any;
     getPluginHookBus: any;
     getPluginLoadErrors: any;
@@ -255,10 +258,49 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
             },
             applyViewport: (id: any, viewport: any) => {
                 const doc = host.docSvc.docs.find((d: any) => d.id === id && d.browser);
-                if (!doc || !doc.browserEl) return {applied: false};
+                if (!doc) return {applied: false};
+                // 后台标签还没建编辑器视图（doc.browserEl 为空）：直接调后端改离屏视口，
+                // 并记下意图供用户之后打开标签时沿用（createBrowserView 会读 doc.browserViewport）。
+                if (!doc.browserEl) {
+                    const fixed = !!(viewport && viewport.mode === 'fixed' && viewport.width > 0 && viewport.height > 0);
+                    doc.browserViewport = fixed
+                        ? {mode: 'fixed', width: Math.round(viewport.width), height: Math.round(viewport.height)}
+                        : {mode: 'fit'};
+                    if (host.backend.BrowserSetViewport) {
+                        // 固定视口传宽高；自适应传 0（Go 侧清除固定视口、ZoomFactor 复位）
+                        const vw = fixed ? Math.round(viewport.width) : 0;
+                        const vh = fixed ? Math.round(viewport.height) : 0;
+                        return Promise.resolve(host.backend.BrowserSetViewport(id, vw, vh))
+                            .then(() => ({applied: true, viewport: fixed ? vw + '×' + vh : '自适应'}));
+                    }
+                    // 旧后端没有该绑定：只能记下意图，等用户打开标签时再由 SetBounds 应用
+                    return {applied: true, viewport: fixed ? Math.round(viewport.width) + '×' + Math.round(viewport.height) : '自适应'};
+                }
+                // 有编辑器视图但标签不在前台：不能只靠异步 syncBrowserTab（工具返回时后端可能还没变），
+                // 直接下发 BrowserSetViewport 并等它完成；doc.browserViewport 同步记下，
+                // 用户之后再打开标签时 createBrowserView 会沿用同一视口。
+                if (host.docSvc.file !== doc) {
+                    const fixed = !!(viewport && viewport.mode === 'fixed' && viewport.width > 0 && viewport.height > 0);
+                    doc.browserViewport = fixed
+                        ? {mode: 'fixed', width: Math.round(viewport.width), height: Math.round(viewport.height)}
+                        : {mode: 'fit'};
+                    if (!host.backend.BrowserSetViewport) return {applied: false};
+                    const vw = fixed ? Math.round(viewport.width) : 0;
+                    const vh = fixed ? Math.round(viewport.height) : 0;
+                    return Promise.resolve(host.backend.BrowserSetViewport(id, vw, vh))
+                        .then(() => ({applied: true, viewport: fixed ? vw + '×' + vh : '自适应'}));
+                }
                 const ok = host.setBrowserViewport(doc, viewport);
                 return {applied: ok, viewport: host.browserViewportLabel(doc)};
             },
+        },
+        // AI 浏览器标签页「首次创建时是否切前台」判定（auto/edit/full 都适用）：
+        // 内容区为空（无用户正在看的文档 / 编辑区已收起）且 AI 面板正开着发起工具的会话 → 前台一次。
+        // 与 app_control open_browser_tab 共用 main.ts 的同一判定；之后 AI 的后续操作不再重新判定。
+        browserAutoShow: {
+            shouldShow: (sessionId: any) => (typeof host.browserShouldAutoShow === 'function'
+                ? !!host.browserShouldAutoShow(sessionId)
+                : false),
         },
         flash: host.flash,
         copyText: host.copyText,

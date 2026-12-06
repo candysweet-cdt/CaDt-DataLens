@@ -127,14 +127,11 @@ export function createAISessionPermissionView(deps: AISessionPermissionViewDeps)
             nodes.permission.classList.toggle('active', scope === 'auto' || scope === 'full');
             // 完全权限是高危档：胶囊用警告红（而非 accent 蓝），与权限菜单里的 danger 项一致
             nodes.permission.classList.toggle('danger', scope === 'full');
-            // 窄档「计划」pill 会被收起：用圆点让「计划已开」仍可见（宽档不显示，见 CSS）
-            nodes.permission.classList.toggle('plan-on', !!(session && session.planMode));
         }
         if (nodes.plan) {
             const plan = !!(session && session.planMode);
             nodes.plan.classList.toggle('active', plan);
             nodes.plan.setAttribute('aria-pressed', String(plan));
-            nodes.plan.textContent = plan ? '计划 · 开' : '计划';
             nodes.plan.dataset.tip = plan
                 ? '计划模式已开启：AI 只读探索并给出计划，批准后再执行'
                 : '计划模式：先只读探索并给出计划，批准后执行';

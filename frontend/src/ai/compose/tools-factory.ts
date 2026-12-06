@@ -328,6 +328,8 @@ export type ToolsPorts = {
         bgLiveAppend: (...args: any[]) => void;
         bgLiveFinish: (...args: any[]) => void;
         notifyBackgroundActivity: () => void;
+        /** 后台浏览器读取起止 → HUD「终端」弹层的即时刷新（真源是 BrowserHiddenStatus）。 */
+        notifyHiddenBrowserActivity: (phase: 'start' | 'end') => void;
         commandOutput: any;
         commandCwdOf: (...args: any[]) => string;
         subSandboxPolicy: (...args: any[]) => any;
@@ -341,6 +343,8 @@ export type ToolsPorts = {
         queueSessionImage: (...args: any[]) => void;
         ensureBrowserTab: (...args: any[]) => any;
         browserActGate: (...args: any[]) => any;
+        /** 「本会话后台浏览器全部操作」授权卡（AI 自己的标签页；接管标签返回空串）。 */
+        browserBackgroundAccess: (...args: any[]) => any;
         cognitionToolGate: () => boolean;
         cognitionWorkspace: () => any;
         cognitionCall: (...args: any[]) => any;
@@ -359,6 +363,8 @@ export type ToolsPorts = {
         formatOutlineText: (...args: any[]) => string;
         redactToolText: (...args: any[]) => string;
         gateWebTarget: (...args: any[]) => any;
+        /** 只判项目 Web 规则（内嵌浏览器导航用；不受「网页抓取来源」开关影响）。 */
+        gateWebRule: (...args: any[]) => any;
         videoCapableOf: (...args: any[]) => boolean;
         // imageLimits 是 function（返回策略对象）：箭头保活，宿主侧常量替换后仍读最新
         imageLimits: (...args: any[]) => any;
@@ -440,14 +446,14 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
         resolveDeleteEntry, sessionTitleById, stringList, aiNowId, syncRemindersUI,
         toolHalted, persistApprovalMutation, listSkillsRaw, runSessionHistoryQuery,
         listEnvVarsForAI, rootSessionIdOf, syncBgCardState, bgLiveAppend, bgLiveFinish,
-        notifyBackgroundActivity, commandOutput, commandCwdOf, subSandboxPolicy, nextShellRunSeq,
+        notifyBackgroundActivity, notifyHiddenBrowserActivity, commandOutput, commandCwdOf, subSandboxPolicy, nextShellRunSeq,
         terminalHostOf, setPlanMode, releaseDesktopControl, desktopInputGuard,
         refreshDesktopAvailability, prepareImagePayload, queueSessionImage, ensureBrowserTab,
-        browserActGate, cognitionToolGate, cognitionWorkspace, cognitionCall, agentToolHandler,
+        browserActGate, browserBackgroundAccess, cognitionToolGate, cognitionWorkspace, cognitionCall, agentToolHandler,
         prefsList, prefsWorklogEnabled, prefsMutate, addMessage,
     } = host;
     const {resolveMemoryDir, resolveScanRoot, formatOutlineText, redactToolText, gateWebTarget,
-        videoCapableOf, imageLimits, fileNameOf} = fs;
+        gateWebRule, videoCapableOf, imageLimits, fileNameOf} = fs;
     const {ensureProjectRules, approveCommandForRun, requestActionApproval,
         requestEnvCreation, runAskQuestion} = approval;
     const {runHostAppAction, hostAppActions, appControlOn, runRequestDesktopControl,
@@ -554,8 +560,10 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
             },
             gate: {
                 act: (...args: any[]) => browserActGate(...args),
+                backgroundAccess: (...args: any[]) => browserBackgroundAccess(...args),
                 scopeOf: (...args: any[]) => currentScopeOf(...args),
                 webTarget: (...args: any[]) => gateWebTarget(...args),
+                webRule: (...args: any[]) => gateWebRule(...args),
             },
             approval: {
                 request: (...args: any[]) => requestActionApproval(...args),
@@ -563,6 +571,9 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
             },
             persistSessions: () => persistSessions(),
             runHostAppAction: runHostAppAction,
+            // 类型已在 BrowserBundleDeps 上约束；这里不写字符串字面量联合——工具注册表守卫会把
+            // 构造块里的单引号串当注册键（'start' / 'end' 会变成幽灵键）。
+            onHiddenBrowserActivity: (phase: any) => notifyHiddenBrowserActivity(phase),
         }),
         // 计时器与定时任务 7 个工具（AP-15d）：执行体在 tools/bundles/timer-bundle.ts。
         // 正计时停止的抑制表由 createCountupStopSuppressor() 持有，与 handleTimerEvent 共享同一实例

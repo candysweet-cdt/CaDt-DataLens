@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"path/filepath"
@@ -93,9 +94,23 @@ type hiddenSlot struct {
 	inst       *hiddenInstance
 	createDone chan struct{} // 本次创建任务真正跑完时关闭（含迟到执行）
 
+	// 最近一次读取的目标与标题（hiddenMu 保护）：实例读完后会空闲保留一段时间，
+	// 面板「终端」胶囊据此展示「空闲 · 上次读取」并允许用户点开可见标签页 / 释放实例。
+	lastURL   string
+	lastTitle string
+
 	lastUsed time.Time // hiddenMu 保护
 	closing  atomic.Bool
 	release  sync.Once
+}
+
+// hiddenReadToken 是一次在途读取的登记项。登记发生在取名额之前——预检、排队等名额
+// （最长 hiddenBusyWait）同样要能被用户从面板里停止，而那时还没有名额。
+type hiddenReadToken struct {
+	url       string // 预检通过后的目标；预检前为空
+	startedAt time.Time
+	cancel    context.CancelFunc
+	stopped   atomic.Bool // 用户点过停止：读取返回时把错误换成明确的「已被用户停止」
 }
 
 // 名额池。live 是可接调用的名额，held 是关闭中 / 尚未确认消失的名额——两者都占名额。
@@ -104,7 +119,8 @@ var (
 	hiddenMu            sync.Mutex
 	hiddenLive          = map[string]*hiddenSlot{}
 	hiddenHeld          = map[*hiddenSlot]struct{}{}
-	hiddenHost          *Host // 名额池属于首个使用它的宿主（生产只有一个）：回收循环用它做善后
+	hiddenReads         = map[string][]*hiddenReadToken{} // 在途读取（含还没拿到名额的）
+	hiddenHost          *Host                             // 名额池属于首个使用它的宿主（生产只有一个）：回收循环用它做善后
 	hiddenReaperOnce    sync.Once
 	hiddenSweepOnce     sync.Once
 	hiddenFailures      int
@@ -130,25 +146,73 @@ func (h *Host) BrowserReadHidden(ctx context.Context, sessionID, url string, wai
 		h.deps.CountProfileProcesses == nil || h.deps.KillProfileProcesses == nil {
 		return nil, errHiddenNoDeps
 	}
+
+	// 在途读取登记（先于预检与取名额）：面板「终端」胶囊据此显示「读取中」，用户点停止
+	// 时用它打断预检 / 排队 / 创建 / 导航中的任意一段。取消只作用于本次调用（readCtx）。
+	readCtx, cancel := context.WithCancel(ctx)
+	token := &hiddenReadToken{startedAt: time.Now(), cancel: cancel}
+	hiddenMu.Lock()
+	hiddenReads[session] = append(hiddenReads[session], token)
+	hiddenMu.Unlock()
+	defer func() {
+		cancel()
+		hiddenMu.Lock()
+		list := hiddenReads[session]
+		for i, item := range list {
+			if item == token {
+				list = append(list[:i], list[i+1:]...)
+				break
+			}
+		}
+		if len(list) == 0 {
+			delete(hiddenReads, session)
+		} else {
+			hiddenReads[session] = list
+		}
+		hiddenMu.Unlock()
+	}()
+
 	// 预检（含域名解析）放在取名额之前：不合法的地址不值得占一次名额。预检返回规范化后的地址，
 	// 后面只导航它——校验的和导航的必须是同一个串，否则「修剪空白、换一种拼写」就能绕开校验
-	target, err := hiddenCheckURL(h.deps, ctx, url)
+	target, err := hiddenCheckURL(h.deps, readCtx, url)
 	if err != nil {
-		return nil, err
+		return nil, hiddenReadError(token, err)
 	}
+	hiddenMu.Lock()
+	token.url = target
+	hiddenMu.Unlock()
 	// 上次运行遗留的 hidden-* 目录在任何隐藏实例创建之前清扫一次（进程内一次就够）
 	hiddenSweepOnce.Do(h.hiddenSweepStale)
 
-	slot, err := h.hiddenAcquire(ctx, session)
+	slot, err := h.hiddenAcquire(readCtx, session)
 	if err != nil {
-		return nil, err
+		return nil, hiddenReadError(token, err)
 	}
 	defer func() { <-slot.gate }()
-	inst, err := h.hiddenEnsure(ctx, slot)
+	hiddenMu.Lock()
+	slot.lastURL = target
+	slot.lastTitle = ""
+	hiddenMu.Unlock()
+
+	inst, err := h.hiddenEnsure(readCtx, slot)
 	if err != nil {
-		return nil, err
+		return nil, hiddenReadError(token, err)
 	}
-	return h.hiddenRead(ctx, slot, inst, hiddenReadReq{target: target, waitMs: waitMs, maxChars: maxChars})
+	res, err := h.hiddenRead(readCtx, slot, inst, hiddenReadReq{target: target, waitMs: waitMs, maxChars: maxChars})
+	return res, hiddenReadError(token, err)
+}
+
+// hiddenReadError 把「用户停止」从取消链路的通用错误里辨认出来：停止后等待原语返回的
+// context.Canceled / 实例回收错误对模型没有意义，统一换成可读文案。token.stopped 只由
+// BrowserHiddenStop 置真；读取自然结束（成功或页面自身失败）时原样返回。
+func hiddenReadError(token *hiddenReadToken, err error) error {
+	if err == nil {
+		return nil
+	}
+	if token.stopped.Load() {
+		return errHiddenStopped
+	}
+	return err
 }
 
 // BrowserHiddenRelease 释放某个会话的隐藏实例并删除它的 profile。幂等；没有实例时也返回 nil。
@@ -163,6 +227,83 @@ func (h *Host) BrowserHiddenRelease(sessionID string) error {
 	hiddenMu.Unlock()
 	if slot != nil {
 		go h.hiddenReleaseSlot(slot, "会话已删除")
+	}
+	return nil
+}
+
+// BrowserHiddenStatus 返回本会话隐藏实例的运行态，供面板「终端」胶囊展示与用户停止。
+// live=false 表示没有可用的实例（从未创建 / 已回收）；其余字段只在 live 时有意义：
+//   - reading：正在执行一次读取（此时点停止会取消这次读取）
+//   - ready：实例已创建完成（false 时还在创建）
+//   - url / title：最近一次读取的目标与标题（标题要等读取完成才更新）
+//   - idleMs：距上次使用（创建或读取完成）的毫秒数，空闲超时的实例由回收循环回收
+func (h *Host) BrowserHiddenStatus(sessionID string) (map[string]any, error) {
+	session, err := hiddenSessionID(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	hiddenMu.Lock()
+	defer hiddenMu.Unlock()
+	tokens := hiddenReads[session]
+	slot := hiddenLive[session]
+	if slot != nil && slot.closing.Load() {
+		slot = nil
+	}
+	if len(tokens) == 0 && slot == nil {
+		return map[string]any{"live": false}, nil
+	}
+	out := map[string]any{
+		"live":    true,
+		"reading": len(tokens) > 0,
+		"ready":   false,
+		"url":     "",
+		"title":   "",
+		"ageMs":   int64(0),
+		"idleMs":  int64(0),
+	}
+	if len(tokens) > 0 {
+		// 同会话正常只有一个；万一有重复调用，第一个是已经拿到调用闸的那个
+		token := tokens[0]
+		out["url"] = token.url
+		out["ageMs"] = time.Since(token.startedAt).Milliseconds()
+	}
+	if slot != nil {
+		slot.mu.Lock()
+		out["ready"] = slot.inst != nil
+		slot.mu.Unlock()
+		if out["url"] == "" {
+			out["url"] = slot.lastURL
+		}
+		out["title"] = slot.lastTitle
+		out["idleMs"] = time.Since(slot.lastUsed).Milliseconds()
+		if len(tokens) == 0 {
+			out["ageMs"] = out["idleMs"]
+		}
+	}
+	return out, nil
+}
+
+// BrowserHiddenStop 停止本会话的后台浏览器：取消在途读取（预检 / 排队 / 创建 / 导航任意一段），
+// 并按标准善后「关 → 核实进程组 → 归还名额」回收已经存在的实例。幂等；什么都没在跑时也返回 nil。
+func (h *Host) BrowserHiddenStop(sessionID string) error {
+	session, err := hiddenSessionID(sessionID)
+	if err != nil {
+		return err
+	}
+	hiddenMu.Lock()
+	// 复制一份 token 切片：读取结束路径会在锁内原地压缩 hiddenReads 的底层数组，
+	// 锁外直接遍历共享底层数组是数据竞争（即便当前后果只是重复 cancel）。
+	tokens := append([]*hiddenReadToken(nil), hiddenReads[session]...)
+	for _, token := range tokens {
+		token.stopped.Store(true)
+	}
+	slot := hiddenLive[session]
+	hiddenMu.Unlock()
+	for _, token := range tokens {
+		token.cancel()
+	}
+	if slot != nil {
+		go h.hiddenReleaseSlot(slot, "用户已停止")
 	}
 	return nil
 }
@@ -326,6 +467,12 @@ func (h *Host) hiddenTakeSlotLocked(session string) (slot, victim *hiddenSlot, e
 	if hiddenHeldForLocked(session) {
 		return nil, nil, nil
 	}
+	// 池里有正在淘汰 / 善后的名额：等它确认消失再决定。held 不计入 hiddenLive 的
+	// closing 扫描，若不在这里挡一下，一次取名额会在 250ms 重试里连续挑第二个受害者，
+	// 把其它会话的空闲实例也一起杀掉（旧同步实现只淘汰一个）。
+	if len(hiddenHeld) > 0 {
+		return nil, nil, nil
+	}
 	if len(hiddenLive)+len(hiddenHeld) < hiddenMaxInstances {
 		slot = &hiddenSlot{
 			session:    session,
@@ -335,6 +482,12 @@ func (h *Host) hiddenTakeSlotLocked(session string) (slot, victim *hiddenSlot, e
 		}
 		hiddenLive[session] = slot
 		return slot, nil, nil
+	}
+	// 已经有名额在关闭（上一轮淘汰 / 用户停止）：等它归还再决定，避免一次取名额连挑多个受害者。
+	for _, other := range hiddenLive {
+		if other.closing.Load() {
+			return nil, nil, nil
+		}
 	}
 	// 满员：淘汰最久未用的空闲实例。都在忙就等一等（别的调用有自己的预算，总会结束）
 	return nil, hiddenPickVictimLocked(), nil
@@ -358,7 +511,10 @@ func (h *Host) hiddenAcquire(ctx context.Context, session string) (*hiddenSlot, 
 			return nil, err
 		}
 		if victim != nil {
-			h.hiddenReleaseSlot(victim, "名额已满，淘汰最久未用的实例")
+			// 淘汰放到后台：释放流程要等受害者的调用让路（最长 hiddenBusyWait），同步跑会把
+			// 当前调用一起卡住——用户点停止后取消要能立刻生效。受害者被移出 hiddenLive 后
+			// 下一轮自然看到「满员」，由 hiddenPause 的 250ms 节流等待它归还。
+			go h.hiddenReleaseSlot(victim, "名额已满，淘汰最久未用的实例")
 			continue
 		}
 		if slot != nil && hiddenTakeGate(ctx, slot.gate, deadline) {
@@ -824,23 +980,21 @@ func (inst *hiddenInstance) hiddenLockBlocks(uri string) bool {
 
 // hiddenPlaceControl 把控件摆到宿主窗口客户区之外，并把 z 序压到主 WebView 之下。
 // before 是 Embed 之前宿主窗口下已有的 WebView2 子窗口（即主 WebView），拿它当 z 序锚点。
+// 摆位原语与可见浏览器共用 browserPlaceOffscreen（browser_windows.go），只是尺寸固定为
+// 隐藏读取的默认视口。
 func hiddenPlaceControl(inst *hiddenInstance, before map[uintptr]bool) {
 	scale := browserHwndDpiScale(inst.hwndCtl)
 	if inst.hwndCtl == 0 {
 		scale = browserHwndDpiScale(inst.ownerHWND)
 	}
-	w := int32(float64(hiddenViewportW) * scale)
-	h := int32(float64(hiddenViewportH) * scale)
-	// 左边界取 -宽、右边界取 0：整块落在客户区左侧之外，一条像素都不进屏
-	inst.chromium.ResizeWithBounds(&edge.Rect{Left: -w, Top: 0, Right: 0, Bottom: h})
-	if inst.hwndCtl != 0 {
-		for anchor := range before {
-			// hWndInsertAfter = 主 WebView：控件排在它之下
-			procBrowserSetWindowPos.Call(inst.hwndCtl, anchor, 0, 0, 0, 0,
-				browserSwpNoMove|browserSwpNoSize|browserSwpNoActivate)
-			break
-		}
+	var anchor uintptr
+	for h := range before {
+		anchor = h
+		break
 	}
+	browserPlaceOffscreen(inst.chromium, inst.hwndCtl, anchor,
+		int(math.Round(float64(hiddenViewportW)*scale)),
+		int(math.Round(float64(hiddenViewportH)*scale)))
 }
 
 // hiddenOnRequest 是辅层防线（宿主线程回调）：对每个 http(s) 请求做公网预检，不合法就地合成拒绝。
@@ -1019,6 +1173,11 @@ func (h *Host) hiddenRead(ctx context.Context, slot *hiddenSlot, inst *hiddenIns
 		}
 		return nil, errors.New("后台浏览器无法连接该地址（域名解析不了或源站不可达）")
 	}
+	// 状态查询用：下一次打开「终端」弹层时能显示刚才读到的标题。放在全部检查之后，
+	// 被文件锁 / 代理拒掉的页面不留下标题。
+	hiddenMu.Lock()
+	slot.lastTitle = page.Title
+	hiddenMu.Unlock()
 	hiddenNoteSuccess()
 	inst.logf("INFO", "hidden-browser %s：读取完成（%dms，正文 %d 字符，就绪=%v）", inst.id, time.Since(started).Milliseconds(), len([]rune(page.Text)), settled)
 	return hiddenResult(page, settled, time.Since(started)), nil
