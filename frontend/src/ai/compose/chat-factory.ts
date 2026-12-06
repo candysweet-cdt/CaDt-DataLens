@@ -842,6 +842,9 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         think.classList.toggle('collapsed', collapsed);
         const key = think.dataset.thinkKey;
         if (key) ports.thinkingFold.set(key, collapsed);
+        // 可访问性：卡头是原生 button，展开态同步给 aria-expanded（主消息区与过程思考块共用本函数）。
+        const head = think.querySelector('.ai-think-head');
+        if (head) head.setAttribute('aria-expanded', String(!collapsed));
         // 流式展开：回到最新内容并恢复跟随；已结束的展开保持从头看。
         if (!collapsed && think.classList.contains('thinking')) {
             const body = think.querySelector('.ai-think-body');
@@ -877,6 +880,9 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         label.textContent = aiThinkLabel(message, false);
         label.classList.toggle('ai-think-guard', !!loopGuardLabel(message));
         head.append(chev, label);
+        // 可访问性：卡头是原生 button（Enter/Space 自带），初始 aria-expanded 与折叠态一致；
+        // 点击后由 toggleThink 同步。
+        head.setAttribute('aria-expanded', String(!collapsed));
         head.addEventListener('click', () => toggleThink(think));
         const body = document.createElement('div');
         body.className = 'ai-think-body';

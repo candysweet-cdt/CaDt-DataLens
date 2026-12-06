@@ -4,58 +4,23 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"os"
 	"strings"
 	"testing"
 )
 
-func TestWebIsPublicIP(t *testing.T) {
-	tests := []struct {
-		ip   string
-		want bool
-	}{
-		{"8.8.8.8", true},
-		{"1.1.1.1", true},
-		{"172.32.0.1", true},
-		{"100.128.1.1", true},
-		{"2606:4700:4700::1111", true},
-		{"127.0.0.1", false},
-		{"10.1.2.3", false},
-		{"172.16.0.1", false},
-		{"192.168.1.1", false},
-		{"169.254.1.1", false},
-		{"100.64.1.1", false},
-		{"198.18.0.1", false},
-		{"203.0.113.1", false},
-		{"240.0.0.1", false},
-		{"0.0.0.0", false},
-		{"::1", false},
-		{"fc00::1", false},
-		{"2001:db8::1", false},
-	}
-	for _, tt := range tests {
-		ip := net.ParseIP(tt.ip)
-		if got := webIsPublicIP(ip); got != tt.want {
-			t.Fatalf("webIsPublicIP(%s) = %v, want %v", tt.ip, got, tt.want)
-		}
-	}
-}
-
-func TestWebValidateURL(t *testing.T) {
+// 公网地址判定与 URL 预检的完整放行 / 拒绝表已随判定逻辑迁到 netguard
+// （TestIsPublicIP / TestValidatePublicURL）。这里只钉住「联网工具确实走的是那一份」。
+func TestWebValidateURLDelegatesToNetguard(t *testing.T) {
 	tests := []struct {
 		raw     string
 		wantErr bool
 	}{
 		{"https://8.8.8.8/x", false},
-		{"http://1.1.1.1/", false},
 		{"http://127.0.0.1/", true},
 		{"http://localhost:8080/", true},
-		{"http://foo.local/", true},
 		{"https://[::1]/", true},
 		{"ftp://8.8.8.8/", true},
-		{"file:///C:/Windows/win.ini", true},
-		{"https://user:pass@8.8.8.8/", true},
 		{"", true},
 	}
 	for _, tt := range tests {

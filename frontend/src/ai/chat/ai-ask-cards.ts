@@ -222,6 +222,7 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
         collapse.type = 'button';
         collapse.className = 'ai-takeover-collapse';
         collapse.innerHTML = AI_CHEVRON_SVG;
+        collapse.setAttribute('aria-label', '收起提问卡');
         collapse.addEventListener('click', () => {
             draft.collapsed = true;
             updateComposerTakeover(true);
@@ -256,6 +257,7 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
             prev.type = 'button';
             prev.className = 'ai-ask-page-btn';
             prev.innerHTML = iconSvg('chevron-left');
+            prev.setAttribute('aria-label', '上一个问题');
             prev.disabled = qi <= 0;
             prev.addEventListener('click', () => {
                 draft.idx = Math.max(0, draft.idx - 1);
@@ -268,6 +270,7 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
             next.type = 'button';
             next.className = 'ai-ask-page-btn';
             next.innerHTML = iconSvg('chevron-right');
+            next.setAttribute('aria-label', '下一个问题');
             next.disabled = qi >= ask.questions.length - 1;
             next.addEventListener('click', () => {
                 draft.idx = Math.min(ask.questions.length - 1, draft.idx + 1);

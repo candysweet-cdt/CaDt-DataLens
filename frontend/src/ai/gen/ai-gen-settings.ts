@@ -44,8 +44,6 @@ export type AIGenSettingsDeps = {
     closeAIDialog: () => void;
     /** 弹窗按钮工厂（真实现 dialogsMod.dialogButton）。 */
     dialogButton: (label: string, className?: string, onClick?: () => void) => HTMLButtonElement;
-    /** 行式下拉增强（原生 select 会露出系统下拉；未提供时跳过增强）。 */
-    enhanceSelect: (select: HTMLSelectElement) => void;
     /** 实时读配置（只读写 genModels）。 */
     getConfig: () => AIAppConfig;
     /** 打开 AI 弹窗（编辑器三件套：标题 / 正文 / 底栏）。 */
@@ -436,11 +434,6 @@ export function createAIGenSettings(ctx: AIGenSettingsDeps, extras: Dict) {
         ctx.openAIDialog((genEditorState!.editingId ? '编辑生成条目' : '新建生成条目') +
             (genEditorState!.entry && genEditorState.entry.name ? ' · ' + genEditorState.entry.name : ''),
             [body], [testBtn, statusLine, cancelBtn, saveBtn], {top: true, wide: true});
-        // 弹窗里的三个下拉同样走设置页的行式下拉（enhanceSelect）：原生 select 会露出系统下拉，
-        // 跟自绘触发器混在一起像两套控件。必须在 openAIDialog 之后增强——wrap 要插进已入 DOM 的节点。
-        if (typeof ctx.enhanceSelect === 'function') {
-            for (const ctl of [kindCtl, proxyCtl, resultTypeCtl, editFormatCtl]) ctx.enhanceSelect(ctl.control);
-        }
     }
 
     function isProxyURL(value: unknown): boolean {

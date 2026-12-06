@@ -131,7 +131,7 @@ export function createAIAppMessageRender(deps: AIAppMessageRenderDeps) {
         toggle.className = 'ai-app-msg-toggle' + (expanded ? ' expanded' : '');
         const chev = document.createElement('span');
         chev.className = 'ai-app-msg-chev';
-        chev.innerHTML = iconSvg('chevron-down', 11);
+        chev.innerHTML = iconSvg('chevron-down', 12);
         const toggleText = document.createElement('span');
         toggleText.textContent = expanded ? '收起指令' : '查看指令';
         toggle.append(chev, toggleText);

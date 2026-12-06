@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"datalens/internal/aitransport"
+	"datalens/internal/netguard"
 )
 
 const (
@@ -623,10 +624,10 @@ func providerValidateFetchURL(raw string) (string, error) {
 		return "", errors.New("URL 缺少主机名")
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		if !webIsPublicIP(ip) {
+		if !netguard.IsPublicIP(ip) {
 			return "", errors.New("只允许访问公网地址")
 		}
-	} else if webBlockedHost(host) {
+	} else if netguard.BlockedHost(host) {
 		return "", errors.New("只允许访问公网地址")
 	}
 	return u.String(), nil

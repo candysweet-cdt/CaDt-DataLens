@@ -12,7 +12,6 @@ import (
 	"html"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -413,65 +412,11 @@ func webRequest(rawURL string, maxBytes int64, accept string) (*webResponse, err
 	}, nil
 }
 
+// webValidateURL 是联网工具的公网预检：判定逻辑已下沉到 netguard（与隐藏浏览器共用同一份，
+// 见 docs/finished-plans/ai-hidden-webview.md §3.2），这里只留一个包内名字。
 func webValidateURL(ctx context.Context, raw string) (*url.URL, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil, errors.New("URL 为空")
-	}
-	if len(raw) > 4096 {
-		return nil, errors.New("URL 过长")
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return nil, fmt.Errorf("URL 无效：%w", err)
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return nil, errors.New("只支持 http/https 地址")
-	}
-	if u.User != nil {
-		return nil, errors.New("URL 不能包含账号密码")
-	}
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	if host == "" {
-		return nil, errors.New("URL 缺少主机名")
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		if !webIsPublicIP(ip) {
-			return nil, errors.New("只允许访问公网地址")
-		}
-		return u, nil
-	}
-	if webBlockedHost(host) {
-		return nil, errors.New("只允许访问公网地址")
-	}
-	lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	ips, err := net.DefaultResolver.LookupIP(lookupCtx, "ip", host)
-	if err != nil {
-		return nil, fmt.Errorf("域名解析失败：%w", err)
-	}
-	if len(ips) == 0 {
-		return nil, errors.New("域名没有可用地址")
-	}
-	for _, ip := range ips {
-		if !netguard.IsPublicIP(ip) {
-			return nil, fmt.Errorf("只允许访问公网地址（%s 解析到内网或保留地址）", host)
-		}
-	}
-	return u, nil
+	return netguard.ValidatePublicURL(ctx, raw)
 }
-
-func webBlockedHost(host string) bool {
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	return host == "localhost" ||
-		host == "metadata.google.internal" ||
-		strings.HasSuffix(host, ".localhost") ||
-		strings.HasSuffix(host, ".local") ||
-		strings.HasSuffix(host, ".internal")
-}
-
-// webIsPublicIP 委托 netguard.IsPublicIP：判定逻辑集中一处，webtools / aigen 共用。
-func webIsPublicIP(ip net.IP) bool { return netguard.IsPublicIP(ip) }
 
 func webParseBingRSS(raw []byte, limit int) ([]map[string]string, error) {
 	var feed struct {

@@ -541,9 +541,11 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
             addMessage: (...args: any[]) => addMessage(...args),
             memoryNoRootText: memoryNoRootText,
         } as any),
-        // 内置浏览器族 16 个工具（AP-15c）：执行体在 tools/bundles/browser-bundle.ts。
-        // 页面动作闸（站点授权 / 接管态）与 browser_evaluate 的审批链原样保留，模块只编排；
-        // ctx.session 的标签页身份与截图追加是工具语义（改传入的 ctx，不是宿主闭包）。
+        // 内置浏览器族 16 个工具 + 后台隐藏式只读浏览器（hidden_browser_read，AP-15c）：
+        // 执行体在 tools/bundles/browser-bundle.ts。页面动作闸（站点授权 / 接管态）与
+        // browser_evaluate 的审批链原样保留，模块只编排；ctx.session 的标签页身份与截图追加是
+        // 工具语义（改传入的 ctx，不是宿主闭包）。hidden_browser_read 的目标域名闸与 web_fetch
+        // 同源（项目规则 deny 照样拦住，ask 照样弹审批）。
         createBrowserToolHandlers({
             backend: backend,
             tabs: {
@@ -553,6 +555,7 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
             gate: {
                 act: (...args: any[]) => browserActGate(...args),
                 scopeOf: (...args: any[]) => currentScopeOf(...args),
+                webTarget: (...args: any[]) => gateWebTarget(...args),
             },
             approval: {
                 request: (...args: any[]) => requestActionApproval(...args),

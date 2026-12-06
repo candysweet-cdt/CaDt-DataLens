@@ -346,8 +346,6 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         openAIDialog: ports.dialogs.open,
         closeAIDialog: ports.dialogs.close,
         dialogButton: ports.dialogs.button,
-        // 定时任务弹窗挂在 body（不在 .apppage-root 里），表单里的原生 select 需手动增强成自绘浮层
-        enhanceSelect: typeof ports.ui.enhanceSelect === 'function' ? ports.ui.enhanceSelect : null,
         sessionTitleById: ports.sessions.sessionTitleById,
         sessionActivity: ports.sessions.sessionActivity,
         currentSession: ports.sessions.currentSession,
@@ -419,8 +417,6 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         closeDialog: ports.dialogs.close,
         dialogNode: ports.dialogs.node,
         dialogButton: ports.dialogs.button,
-        // 弹层里的下拉走设置页同款自绘下拉（原生 select 会露出系统菜单，与周边控件两套观感）
-        enhanceSelect: typeof ports.ui.enhanceSelect === 'function' ? ports.ui.enhanceSelect : null,
         // 弹层复用 chips-pop 机制（kind=timers），内容经 renderChipsPopExtra 钩子由本域提供
         togglePop: (chip: any) => ports.cross.toggleChipsPop('timers', chip),
         onTimersChanged: () => {

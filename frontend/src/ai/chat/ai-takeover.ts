@@ -401,7 +401,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
             bar.className = 'ai-takeover-bar';
             const barIcon = document.createElement('span');
             barIcon.className = 'ai-takeover-icon';
-            barIcon.innerHTML = iconSvg('diff', 13);
+            barIcon.innerHTML = iconSvg('diff', 14);
             const barText = document.createElement('span');
             barText.className = 'ai-takeover-bar-text';
             barText.textContent = isCommand
@@ -437,7 +437,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         const meta = toolMeta(toolMessage.name, approval);
         const icon = document.createElement('span');
         icon.className = 'ai-takeover-icon';
-        icon.innerHTML = iconSvg(meta.icon, 13);
+        icon.innerHTML = iconSvg(meta.icon, 14);
         const verb = document.createElement('span');
         verb.className = 'ai-takeover-title';
         verb.textContent = meta.verb;
@@ -477,6 +477,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         collapse.type = 'button';
         collapse.className = 'ai-takeover-collapse';
         collapse.innerHTML = AI_CHEVRON_SVG;
+        collapse.setAttribute('aria-label', '收起审批卡');
         collapse.addEventListener('click', () => {
             setApprovalTakeoverCollapsed(true);
             updateComposerTakeover(true);
@@ -748,7 +749,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
             bar.className = 'ai-takeover-bar';
             const barIcon = document.createElement('span');
             barIcon.className = 'ai-takeover-icon';
-            barIcon.innerHTML = iconSvg(discard ? 'trash' : 'folder', 13);
+            barIcon.innerHTML = iconSvg(discard ? 'trash' : 'folder', 14);
             const barText = document.createElement('span');
             barText.className = 'ai-takeover-bar-text';
             barText.textContent = '隔离工作区待审批 · ' + titleText + (approval.name ? ' ' + approval.name : '');
@@ -769,7 +770,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         head.className = 'ai-takeover-head';
         const icon = document.createElement('span');
         icon.className = 'ai-takeover-icon';
-        icon.innerHTML = iconSvg(discard ? 'trash' : 'folder', 13);
+        icon.innerHTML = iconSvg(discard ? 'trash' : 'folder', 14);
         const title = document.createElement('span');
         title.className = 'ai-takeover-title';
         title.textContent = titleText;
@@ -777,6 +778,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         collapse.type = 'button';
         collapse.className = 'ai-takeover-collapse';
         collapse.innerHTML = AI_CHEVRON_SVG;
+        collapse.setAttribute('aria-label', '收起隔离工作区审批卡');
         collapse.addEventListener('click', () => {
             setApprovalTakeoverCollapsed(true);
             updateComposerTakeover(true);
@@ -889,7 +891,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
             bar.className = 'ai-takeover-bar';
             const barIcon = document.createElement('span');
             barIcon.className = 'ai-takeover-icon';
-            barIcon.innerHTML = iconSvg('branch', 13);
+            barIcon.innerHTML = iconSvg('branch', 14);
             const barText = document.createElement('span');
             barText.className = 'ai-takeover-bar-text';
             barText.textContent = (record.pendingText || '编排计划待批准') + (record.subtitle ? ' · ' + record.subtitle : '');
@@ -910,7 +912,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         head.className = 'ai-takeover-head';
         const icon = document.createElement('span');
         icon.className = 'ai-takeover-icon';
-        icon.innerHTML = iconSvg('branch', 13);
+        icon.innerHTML = iconSvg('branch', 14);
         const title = document.createElement('span');
         title.className = 'ai-takeover-title';
         title.textContent = record.title || '编排计划审批';
@@ -918,6 +920,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         collapse.type = 'button';
         collapse.className = 'ai-takeover-collapse';
         collapse.innerHTML = AI_CHEVRON_SVG;
+        collapse.setAttribute('aria-label', '收起编排计划审批卡');
         collapse.addEventListener('click', () => {
             orchestrationTakeoverCollapsed = true;
             updateComposerTakeover(true);
@@ -997,7 +1000,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         head.className = 'ai-takeover-head';
         const icon = document.createElement('span');
         icon.className = 'ai-takeover-icon';
-        icon.innerHTML = iconSvg('shield', 13);
+        icon.innerHTML = iconSvg('shield', 14);
         const title = document.createElement('span');
         title.className = 'ai-takeover-title';
         title.textContent = spec.title || '需要确认';
@@ -1096,6 +1099,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         collapse.type = 'button';
         collapse.className = 'ai-takeover-collapse';
         collapse.innerHTML = AI_CHEVRON_SVG;
+        collapse.setAttribute('aria-label', '收起计划审批卡');
         collapse.addEventListener('click', () => {
             planTakeoverCollapsed = true;
             updateComposerTakeover(true);

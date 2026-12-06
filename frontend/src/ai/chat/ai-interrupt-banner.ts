@@ -53,7 +53,7 @@ export function createAIInterruptBanner(deps: AIInterruptBannerDeps) {
         bar.className = 'ai-interrupt-bar';
         const icon = document.createElement('span');
         icon.className = 'ai-interrupt-icon';
-        icon.innerHTML = iconSvg('warn', 13);
+        icon.innerHTML = iconSvg('warn', 14);
         const text = document.createElement('span');
         text.className = 'ai-interrupt-text';
         text.textContent = '上次应用被强制关闭，这个会话的回合中断在这里。';

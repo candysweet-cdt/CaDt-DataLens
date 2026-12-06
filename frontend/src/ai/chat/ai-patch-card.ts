@@ -116,7 +116,7 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
             bar.className = 'ai-takeover-bar';
             const barIcon = document.createElement('span');
             barIcon.className = 'ai-takeover-icon';
-            barIcon.innerHTML = iconSvg('diff', 13);
+            barIcon.innerHTML = iconSvg('diff', 14);
             const barText = document.createElement('span');
             barText.className = 'ai-takeover-bar-text';
             barText.textContent = '补丁待审批 · ' + (approval.summary || '未命名');
@@ -140,7 +140,7 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
         head.className = 'ai-takeover-head';
         const icon = document.createElement('span');
         icon.className = 'ai-takeover-icon';
-        icon.innerHTML = iconSvg('diff', 13);
+        icon.innerHTML = iconSvg('diff', 14);
         const title = document.createElement('span');
         title.className = 'ai-takeover-title';
         title.textContent = '补丁审批 · ' + (approval.summary || '未命名');
@@ -156,6 +156,7 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
         collapse.type = 'button';
         collapse.className = 'ai-takeover-collapse';
         collapse.innerHTML = AI_CHEVRON_SVG;
+        collapse.setAttribute('aria-label', '收起补丁审批卡');
         collapse.addEventListener('click', () => {
             setApprovalTakeoverCollapsed(true);
             updateComposerTakeover(true);

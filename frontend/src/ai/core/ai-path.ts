@@ -5,7 +5,7 @@
 // memory-bundle、ai-personalization-ui、ai-permission-settings、ai-manage-dialogs
 // 等六七个模块——每个模块都拿到同样的三行纯逻辑，却都通过依赖传递。
 //
-// 判据来自 docs/unfinished-plans/ai-module-dependency-inversion.md §2 的 C 类：
+// 判据来自 docs/finished-plans/ai-module-dependency-inversion.md §2 的 C 类：
 // **无副作用、不读宿主状态、不写 DOM → 它从来就不该是依赖**。
 //
 // 语义原样保留（含 Windows 反斜杠与 mock:// 特例），逐字搬迁自 ai-panel.js。
