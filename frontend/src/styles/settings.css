@@ -2381,17 +2381,14 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 .set-control input.ai-font-size-num { width: 64px; }
 
 /* ============ core/form-controls.js 的 fc- 工厂控件：数字步进 / 滑杆 / 路径输入 ============ */
-/* 输入类控件统一规格（方案 §4「输入 / 下拉」，P2）：高度 --ctl-h-md、圆角 --r-sm、描边 --line-strong、
-   字号 --fs-13；focus 只换边框色，焦点环交文件末尾的 --focus-ring 规格（避免外圈 outline + 内圈
-   box-shadow 叠成双环）。**结构与 TS 实现不归本期**（并行会话在改 core/form-controls.ts /
-   core/select-dropdown.ts / settings/controls/settings-select.ts），这里只统一视觉规格。 */
+/* 输入类控件统一规格：高度 --ctl-h-md、圆角 --r-sm、描边 --line-strong、字号 --fs-13。 */
 /* 数字步进：[- 输入 +] 一体框，unit 挂框外右侧 */
 .fc-number { display: inline-flex; align-items: center; flex: none; }
 .fc-number-box {
     display: inline-flex; align-items: stretch; min-height: var(--ctl-h-md);
     background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--r-sm); overflow: hidden;
 }
-.fc-number:focus-within .fc-number-box { border-color: var(--accent); }
+.fc-number-box:has(.fc-number-input:focus) { border-color: var(--accent); }
 .fc-number-btn {
     width: 26px; border: none; background: transparent; color: var(--muted);
     cursor: default; display: inline-flex; align-items: center; justify-content: center; padding: 0;
@@ -2405,6 +2402,8 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
     background: transparent; color: var(--text);
     font: inherit; font-size: var(--fs-13); padding: 3px 0; outline: none;
 }
+.settings-content .fc-number-input { line-height: 1.5; }
+.settings-content .fc-number-input:disabled { opacity: .4; cursor: not-allowed; }
 .fc-number-unit { flex: none; margin-left: 7px; font-size: var(--fs-11); color: var(--muted); }
 /* 滑杆：原生 range + accent-color（.opt-range），可选右侧读数与分段档位点 */
 .fc-slider { display: inline-flex; flex-direction: column; min-width: 0; }
@@ -2493,11 +2492,9 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
     line-height: 1.35; text-align: left; cursor: default;
     transition: border-color var(--dur-1) ease, background-color var(--dur-1) ease;
 }
-.set-select-btn:hover:not(:disabled) { border-color: color-mix(in srgb, var(--muted) 60%, var(--border)); background: color-mix(in srgb, var(--panel2) 88%, var(--hover)); }
-/* 焦点环走文件末尾的 --focus-ring 规格；展开态只换边框色——原先那圈 3px 半透明 box-shadow
-   与统一 outline 焦点环并存会出双环（方案 §4「输入 / 下拉」明确要求去掉）。 */
-.set-select-btn:focus-visible { border-color: var(--accent); }
-.set-select.open .set-select-btn { border-color: var(--accent); }
+.set-select-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--panel2) 88%, var(--hover)); }
+.set-select-btn:hover:not(:disabled, :focus-visible) { border-color: color-mix(in srgb, var(--muted) 60%, var(--border)); }
+.set-select.open .set-select-btn:not(:focus-visible) { border-color: var(--accent); }
 .set-select-btn:active:not(:disabled) { background: var(--surface-pressed); }
 .set-select-btn:disabled { opacity: .4; cursor: not-allowed; }
 .set-select.is-disabled .ss-chev { opacity: .6; }
@@ -2656,8 +2653,8 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
    （5px 圆角 / 6px 9px 内边距 / width:100% / user-select:text），靠本文件后导入赢层叠——
    两份并存时改任何一处都可能只改到「输的那份」，静默不生效。合并后 app.css 只留注释指向这里。
    规格：高度 --ctl-h-md、圆角 --r-sm、描边 --line-strong、字号 --fs-13、占位符 --text-3；
-   focus 只换边框色 + 极淡底色，焦点环交文件末尾的 --focus-ring（不再自绘 3px box-shadow）。 */
-.settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])),
+   聚焦改单层焦点环，单行输入保留极淡底色。 */
+.settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input)),
 .settings-content textarea,
 .dlg-input {
     box-sizing: border-box;
@@ -2675,45 +2672,29 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 }
 /* app.css 那份定义里的两条布局属性跟着搬过来（否则合并后对话框里的输入框会塌成默认宽度） */
 .dlg-input { width: 100%; user-select: text; }
-/* 步进框内层输入是 .fc-number-box 的一部分（无边框、无圆角、左右只留分隔线）。
-   上面通用规则的选择器 `.settings-content :is(input…)` 特异度是 (0,2,1)，单靠 `.fc-number-input`
-   (0,1,0) 抢不回来——设置页里的数字步进会变成「外框 + 内框」双层描边，min-height 也会把
-   overflow:hidden 的步进框撑破。这里按 (0,2,0) 显式接管。 */
-.settings-content .fc-number-input {
-    min-height: 0;
-    padding: 3px 0;
-    border: none;
-    border-left: 1px solid var(--line-strong);
-    border-right: 1px solid var(--line-strong);
-    border-radius: 0;
-    background-color: transparent;
-    line-height: 1.5;
-}
-.settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):hover:not(:disabled),
-.settings-content textarea:hover:not(:disabled),
-.dlg-input:hover:not(:disabled) { border-color: color-mix(in srgb, var(--muted) 60%, var(--border)); }
-.settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):focus,
+.settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input)):hover:not(:disabled, :focus-visible),
+.settings-content textarea:hover:not(:disabled, :focus-visible),
+.dlg-input:hover:not(:disabled, :focus-visible) { border-color: color-mix(in srgb, var(--muted) 60%, var(--border)); }
+.settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input)):focus,
 .dlg-input:focus {
     border-color: var(--accent);
     /* 聚焦底色只染一层极淡的主题色作提示：此前整块铺 --field-focus-bg（= --hover），
        深色主题下 --hover 比 --bg 亮一大截，聚焦瞬间整个框像被点亮（2026-11-16 用户反馈）。
-       聚焦反馈主体仍是边框色 + 焦点环，底色不参与明度跳变。
-       焦点环统一走文件末尾的 --focus-ring 规格（此前这里是 3px 半透明 box-shadow，与
-       全站其它 4 种规格并存）。 */
+       焦点环统一走文件末尾的 --focus-ring 规格。 */
     background-color: color-mix(in srgb, var(--accent) 7%, var(--bg));
 }
 /* 多行文本框聚焦连淡染底色也不要：单行一行字的那点提示搬到 120px 高的系统提示词
-   编辑框就是一整片染色，视觉压迫感强。背景保持常态，聚焦反馈只交给边框色 + 焦点环。
+   编辑框就是一整片染色，视觉压迫感强。背景保持常态，聚焦反馈交给焦点环。
    放在通用规则之后覆盖它。 */
 .settings-content textarea:focus,
 textarea.dlg-input:focus {
     border-color: var(--accent);
     background-color: var(--bg);
 }
-.settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type]))::placeholder,
+.settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input))::placeholder,
 .settings-content textarea::placeholder,
 .dlg-input::placeholder { color: var(--text-3); }
-.settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):disabled,
+.settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input)):disabled,
 .settings-content textarea:disabled,
 .dlg-input:disabled { opacity: .4; cursor: not-allowed; }
 .settings-content textarea, textarea.dlg-input { display: block; resize: vertical; min-height: 72px; }
@@ -2781,17 +2762,26 @@ textarea.dlg-input:focus {
    1px/offset 1px、2px/offset 2px、3px box-shadow 三种规格。
    .set-select-pop 是浮层容器（不接收键盘焦点），不加环。 */
 .dlg-icon-btn:focus-visible,
-.ai-agv-input:focus-visible,
 .memo-jump-row:focus-visible,
 .app-tip-link:focus-visible,
 .ai-stop-options-btn:focus-visible,
-.fc-number-input:focus-visible,
-.set-select-btn:focus-visible,
 .patch-mode-opt:focus-visible,
 .set-switch input:focus-visible ~ .set-switch-track,
-:where(select:not([class])):focus-visible,
-.dlg-input:focus-visible,
 :where(input[type="checkbox"]:not(:is(.set-switch input)), input[type="radio"]):focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+}
+
+/* 输入框由外圈指示焦点；步进控件的焦点环画在整组控件外。 */
+.ai-agv-input:focus-visible,
+.fc-number-box:has(.fc-number-input:focus-visible),
+.set-select-btn:focus-visible,
+:where(select:not([class])):focus-visible,
+.settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input)):focus-visible,
+.settings-content textarea:focus-visible,
+textarea.dlg-input:focus-visible,
+.dlg-input:focus-visible {
+    border-color: transparent;
     outline: 2px solid var(--focus-ring);
     outline-offset: 1px;
 }

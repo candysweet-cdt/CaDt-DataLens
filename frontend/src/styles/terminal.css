@@ -286,11 +286,11 @@ input[type="password"]::-ms-clear { display: none; }
     font: inherit;
     font-size: var(--fs-13);
     outline: none;
-    transition: border-color .12s ease, box-shadow .12s ease;
+    transition: border-color .12s ease;
 }
 .mcfg-input::placeholder { color: var(--placeholder); }
 .mcfg-input:hover { border-color: color-mix(in srgb, var(--border) 45%, var(--muted)); }
-.mcfg-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-weak); }
+.mcfg-input:focus:not(:focus-visible) { border-color: var(--accent); }
 .mcfg-input:disabled { opacity: .4; }
 .mcfg-line > .mcfg-input { flex: 1 1 120px; width: auto; }
 .mcfg-input-sm { flex: none; width: 108px; }
@@ -325,10 +325,10 @@ input[type="password"]::-ms-clear { display: none; }
     appearance: none;
     -webkit-appearance: none;
     cursor: pointer;
-    transition: border-color .12s ease, box-shadow .12s ease;
+    transition: border-color .12s ease;
 }
 .mcfg-select:hover { border-color: color-mix(in srgb, var(--border) 45%, var(--muted)); }
-.mcfg-select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-weak); }
+.mcfg-select:focus:not(:focus-visible) { border-color: var(--accent); }
 
 /* 打开模型编辑器时这三个下拉经 enhanceSelect 增强成浮层触发器（原生展开会露出系统菜单）：
    wrap 继承 .mcfg-select 的宽度约束，触发器按 .mcfg-input 的 30px 高度与底色对齐 */
@@ -737,3 +737,4 @@ input[type="password"]::-ms-clear { display: none; }
     outline: 2px solid var(--focus-ring);
     outline-offset: 1px;
 }
+:is(.mcfg-input, .mcfg-select, .sql-query):focus-visible { border-color: transparent; }

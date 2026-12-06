@@ -1206,15 +1206,19 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         const wtText = document.createElement('span');
         wtText.className = 'ai-plan-worktree-label';
         wtText.textContent = '在隔离区中执行';
-        const wtSwitch = createSwitch({
-            checked: false,
-            title: '开启后先创建一个隔离 git worktree，计划的所有改动只落在隔离区，完成后经补丁审阅回灌主根',
-        });
+        const wtSwitch = createSwitch({checked: false});
+        // 说明文案挂在开关左侧的 ⓘ 上，不再让整个开关都变 tooltip 锚点（误触面积太大）。
+        const wtInfo = document.createElement('span');
+        wtInfo.className = 'ai-plan-worktree-info';
+        wtInfo.innerHTML = iconSvg('info', 12);
+        wtInfo.setAttribute('aria-label', '隔离区执行说明');
+        wtInfo.dataset.tip = '开启后先创建一个隔离 git worktree，计划的所有改动只落在隔离区，完成后经补丁审阅回灌主根';
+        wtInfo.dataset.tipDelay = '0';
         if (readOnly) {
             wtSwitch.control.disabled = true;
             wtRow.dataset.tip = '只读访问档不能隔离开发：先切换到「每次询问」或更高权限';
         }
-        wtRow.append(wtText, wtSwitch.element);
+        wtRow.append(wtText, wtInfo, wtSwitch.element);
         if (readOnly) {
             const permission = document.createElement('button');
             permission.type = 'button';

@@ -67,6 +67,7 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - **次要文本**：`--placeholder`（深 3.46 / 浅 2.64 → 4.54 / 4.98）、`--faint`（1.98 / 1.93 → 3.66 / 3.21）、浅色 `--ace-gutter`（2.85 → 3.43）。深色 UI 主题自身的 `--syn-comment` / `--py-*` / `--ace-gutter` 同步达标。
 - **焦点环全站统一**：`base.css` 新增 `--focus-ring`，原先 5 种规格与 59 处 `outline: none` 收敛为一种（AI 头部图标按钮优先）；`:active` 按下态从 9 处补到 38 处；disabled 统一 `opacity: .4` + `cursor: not-allowed`，`.set-switch` 补上缺失的禁用态。
 - **动态 DOM 的可访问名**：`frontend/src/ai/` 下 icon-only 控件补 `aria-label`（AskQuestion 分页与收起、接管条、补丁卡、审批卡、附件移除）；可折叠卡头（工具卡 / 思考链）补 `aria-expanded` 并在展开收起时同步。
+- **输入控件焦点**：统一问答、搜索、设置、数据库与终端等界面的输入框和下拉控件，只显示一层焦点高亮。
 - **减少动态效果**：`base.css` 加全局 `@media (prefers-reduced-motion: reduce)` 兜底（此前只有 AI 局部补丁）。
 
 ### 变更（设计令牌体系）

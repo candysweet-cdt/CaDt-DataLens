@@ -331,7 +331,6 @@ select,
 /* 插件编辑器装饰（registerEditorDecoration）：整行高亮，cssClass 由插件声明，默认 plugin-deco */
 .ace_marker-layer .plugin-deco {
     position: absolute;
-    z-index: 3;
     background: var(--plugin-deco-bg, color-mix(in srgb, var(--accent) 12%, transparent));
 }
 .find-text-layer {
@@ -3295,7 +3294,7 @@ html[data-theme="dark"] .sb-row.selected:not(.drop-target)::before {
     flex: none;
     margin-left: 4px;
     padding: 0 4px;
-    border-radius: 3px;
+    border-radius: var(--r-xs);
     background: var(--accent-weak);
     color: var(--accent);
     font-size: var(--fs-11);
@@ -5759,11 +5758,23 @@ div.jsoneditor-tree textarea { user-select: text; }
 .status-update-pill:focus-visible,
 .st-zoom:focus-visible,
 .status-lock:focus-visible,
-.find-input:focus-visible,
 .quick-switch-item:focus-visible,
+.env-browse:focus-visible,
+.ai-session-item:focus-visible,
+.ai-session-group-head:focus-visible,
+.ai-session-subgroup-head:focus-visible,
+.jsoneditor-tree input[type="checkbox"]:focus-visible,
+.jsoneditor-modal input:where([type="button"], [type="submit"]):focus-visible,
+div.jsoneditor-tree button.jsoneditor-button:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+}
+
+/* 表单焦点只画外圈，默认描边在聚焦时透明占位。 */
+.find-input:focus-visible,
+#gs-input:focus-visible,
 .gs-search .dlg-input:focus-visible,
 .gb-search:focus-visible,
-.dlg-input:focus-visible,
 .csv-table-filter input:focus-visible,
 .sb-filter-input:focus-visible,
 .browser-addr:focus-visible,
@@ -5775,19 +5786,20 @@ div.jsoneditor-tree textarea { user-select: text; }
 .settings-search:focus-visible,
 .env-select:focus-visible,
 .env-override:focus-visible,
-.env-browse:focus-visible,
 .pkg-filter:focus-visible,
 .opt-select:focus-visible,
 .settings-content select:focus-visible,
-.ai-session-item:focus-visible,
-.ai-session-group-head:focus-visible,
-.ai-session-subgroup-head:focus-visible,
-.jsoneditor-tree input[type="checkbox"]:focus-visible,
-.jsoneditor-tree div[contenteditable="true"]:focus-visible,
-.jsoneditor-modal input:focus-visible,
-.jsoneditor-modal textarea:focus-visible,
-.jsoneditor-modal select:focus-visible,
-div.jsoneditor-tree button.jsoneditor-button:focus-visible {
+.jsoneditor-tree div[contenteditable="true"]:focus-visible {
+    border-color: transparent;
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+}
+
+/* JSONEditor 的输入框在聚焦时会继承弹窗阴影。 */
+.jsoneditor-modal :is(input:not([type="button"], [type="submit"]), textarea, select):focus-visible,
+.jsoneditor-modal #query:focus-visible {
+    border-color: transparent;
+    box-shadow: none;
     outline: 2px solid var(--focus-ring);
     outline-offset: 1px;
 }

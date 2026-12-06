@@ -4071,6 +4071,9 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
 /* 计划批准卡底部「在隔离区中执行」开关：占据原提示文案的伸缩位，把按钮推到右侧。 */
 .ai-plan-worktree-row { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; color: var(--muted); font-size: var(--fs-11); }
 .ai-plan-worktree-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 说明文案挂在 label 与开关之间的 ⓘ 上：只有图标是 tooltip 锚点，不再整只开关误触。 */
+.ai-plan-worktree-info { flex: 0 0 auto; display: inline-flex; align-items: center; color: var(--faint); cursor: help; }
+.ai-plan-worktree-info:hover { color: var(--text); }
 .ai-plan-worktree-row .set-switch { transform: scale(0.9); transform-origin: left center; }
 /* 设置 → AI → 用户偏好：列表视图（工具栏 + 表头 + 列对齐的数据行）。
    列宽用变量统一表头与数据行；内容列 minmax(0,1fr) 吸收剩余宽度，其余固定。 */
@@ -4823,7 +4826,7 @@ html[data-theme="dark"] .ai-composer-bottom > .ai-plus-btn {
     min-width: 0;
     margin: 0;
 }
-/* 搜索框：内嵌放大镜图标，focus-within 统一描边 */
+/* 搜索框的焦点环包住输入文字和放大镜。 */
 .ai-model-picker-searchwrap {
     display: flex;
     align-items: center;
@@ -4833,7 +4836,6 @@ html[data-theme="dark"] .ai-composer-bottom > .ai-plus-btn {
     border-radius: var(--r-md);
     background: var(--bg);
 }
-.ai-model-picker-searchwrap:focus-within { border-color: var(--accent); }
 .ai-model-picker-searchico { flex: none; display: grid; place-items: center; color: var(--muted); }
 .ai-model-picker-search {
     flex: 1;
@@ -5595,15 +5597,17 @@ body.ai-float-window.ai-float-collapsed .ai-popover { display: none !important; 
 #tb-run:focus-visible,
 #editor-collapse-strip:focus-visible,
 .ai-icon-btn:focus-visible,
-.ai-profile-select:focus-visible,
-.ai-settings-input:focus-visible,
-.ai-edit-input:focus-visible,
-.ai-ask-input:focus-visible,
-.ai-model-picker-search:focus-visible,
 .ai-ask-option:focus-visible,
 .ai-mgr-group:focus-visible,
 .ai-ctx-slider-range:focus-visible,
 .ai-interrupt-bar .ai-interrupt-resume:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+}
+/* 外层焦点环接管高亮，原边框透明占位。 */
+:is(.ai-profile-select, .ai-settings-input, .ai-edit-input, .ai-ask-input):focus-visible,
+.ai-model-picker-searchwrap:focus-within {
+    border-color: transparent;
     outline: 2px solid var(--focus-ring);
     outline-offset: 1px;
 }

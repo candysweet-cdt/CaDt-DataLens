@@ -53,6 +53,10 @@ test('接管卡：左下角静态提示已换成开关，默认关，勾选随 a
     assert.doesNotMatch(render, /'批准后开始执行'/, '静态提示必须删掉');
     assert.match(render, /textContent = '在隔离区中执行'/);
     assert.match(render, /createSwitch\(\{[\s\S]*?checked: false/, '默认不勾选');
+    // tooltip 已从开关挪到左侧 ⓘ：开关上不许再有 title，图标须带文案且排在开关前面
+    assert.doesNotMatch(render, /createSwitch\(\{[\s\S]*?title:/, 'tooltip 不能再挂在开关上');
+    assert.match(render, /wtInfo\.dataset\.tip = '开启后先创建一个隔离 git worktree/);
+    assert.match(render, /wtRow\.append\(wtText, wtInfo, wtSwitch\.element\)/);
     assert.match(render, /inWorktree: wtSwitch\.control\.checked/);
     assert.match(render, /acceptPlan\(session, Array\.from\(selectedGrants\.values\(\)\), \{/);
 });

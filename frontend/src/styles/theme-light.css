@@ -142,6 +142,7 @@ html[data-theme="light"] .ai-composer .ai-pill:disabled:hover {
 .csv-mask-custom { flex: 1 1 auto; display: flex; gap: 4px; }
 .csv-mask-custom .dlg-input { flex: 1 1 auto; min-width: 0; font-size: var(--fs-11); }
 .csv-mask-custom.invalid .dlg-input:first-child { border-color: var(--red); }
+.csv-mask-custom.invalid .dlg-input:first-child:focus-visible { border-color: transparent; outline-color: var(--red); }
 .csv-mask-preview {
     border: 1px solid var(--border); border-radius: var(--r-sm);
     padding: 6px 8px; max-height: 26vh; overflow: auto; font-size: var(--fs-12); background: var(--bg);

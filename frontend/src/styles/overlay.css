@@ -395,7 +395,6 @@
     border: 1px solid var(--border);
     border-radius: var(--r-lg);
 }
-.gc-input-wrap:focus-within { border-color: var(--accent); }
 .gc-composer .gc-input {
     position: relative;
     z-index: 1;
@@ -686,8 +685,7 @@
     border: 1px solid var(--border); border-radius: var(--r-xs);
     background: transparent; color: var(--muted); font-size: var(--fs-11);
 }
-.gg-filter-select .set-select-btn:focus,
-.gg-filter-select.set-select.open .set-select-btn { border-color: var(--accent); }
+.gg-filter-select .set-select-btn:focus:not(:focus-visible) { border-color: var(--accent); }
 .gg-col-actions { display: flex; gap: 2px; margin-left: auto; flex: none; }
 .gg-btn {
     display: inline-flex; align-items: center; justify-content: center;
@@ -1131,6 +1129,19 @@
 .us-model-tokens { font-variant-numeric: tabular-nums; color: var(--text); }
 .us-model-share { width: 46px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 .us-empty { padding: 20px 0; text-align: center; color: var(--muted); font-size: var(--fs-12); line-height: 1.6; }
+
+/* 单模型趋势：选择器 + 紧凑总量网格 + 面积折线 */
+.us-model-picker { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.us-model-select { min-width: 180px; max-width: 320px; font-size: var(--fs-12); }
+.us-mtotals { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.us-mtotal { flex: 1 1 calc(25% - 6px); background: var(--panel2); border-radius: var(--r-sm); padding: 8px 10px; min-width: 0; }
+@media (min-width: 1100px) {
+    .us-mtotal { flex-basis: calc(14.285% - 7px); }
+}
+.us-mtotal-label { font-size: var(--fs-11); color: var(--muted); }
+.us-mtotal-value { font-size: var(--fs-16); font-weight: 600; color: var(--text); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.us-mtotal-sub { font-size: var(--fs-11); color: var(--muted); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.us-model-trend { height: 220px; min-width: 0; }
 
 /* 请求日志：12 列在设置内容区放不下，横向滚动只发生在表格容器内 */
 .us-log-scroll { overflow-x: auto; margin: 0 -4px; }
@@ -1655,7 +1666,8 @@ body.preview-only #enc-popover { display: none !important; }
 .db-cell-editing { padding: 0 !important; }
 .db-cell-editing .dlg-input { height: 100%; min-height: 0; padding: 2px 7px; border: 1px solid var(--accent);
     border-radius: 0; background: var(--bg); font-size: var(--fs-12); min-width: 0; }
-.db-cell-editing .dlg-input:focus { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+/* 单元格裁剪外圈，焦点由编辑框内的实线边框承载。 */
+.db-cell-editing .dlg-input:focus { border-color: var(--focus-ring); outline: none; }
 .db-preview-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.42); display: flex; align-items: center; justify-content: center; }
 .db-preview { background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md); min-width: 420px; max-width: 720px;
     max-height: 78vh; display: flex; flex-direction: column; box-shadow: var(--elev-3); }
@@ -1875,10 +1887,12 @@ aside[data-sidebar-view="maven"] #maven-panel { display: flex; flex: 1; min-heig
 
 /* ===== 焦点环：全站唯一规格（--focus-ring 定义在 base.css 的 :root）=====
    放在文件末尾覆盖本文件内所有 `outline: none` 的可聚焦元素。 */
-.gc-composer .gc-input:focus-visible,
+.gc-input-wrap:focus-within,
 .gg-filter:focus-visible,
 .gg-filter-select:focus-visible,
+.gg-filter-select .set-select-btn:focus-visible,
 .db-tab-query-input:focus-visible {
+    border-color: transparent;
     outline: 2px solid var(--focus-ring);
     outline-offset: 1px;
 }
