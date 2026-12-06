@@ -2,6 +2,10 @@
 
 CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与 Gitee Release 的 tag 对应。
 
+## v1.4.0 — 2026-12-06
+
+- 版本号升级（`appVersion` v1.3.6 → v1.4.0），同步 `wails.json` / `build/windows/info.json` / `wails_tools.nsh` / `build/config.yml`。本条仅版本号变更，功能变更见下方 v1.3.6 条目。
+
 ## v1.3.6 — 2026-12-06
 
 ### 交互（切换模型留痕加说明点 · 定时任务可暂停 / 继续 / 立即执行一次）
