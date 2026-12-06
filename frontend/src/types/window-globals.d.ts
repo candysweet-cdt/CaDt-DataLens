@@ -3,6 +3,8 @@ interface Window {
     runtime?: Record<string, any>;
     // Wails v3 runtime 的全局门面（窗口控制 flags 等）。真实运行时注入，只读不改。
     wails?: Record<string, any>;
+    // Wails v3 runtime 内部门面：setResizable 切 JS 侧边缘检测开关（不动系统 WS_THICKFRAME）。
+    _wails?: Record<string, any>;
     __auxWindowMode?: string;
     __aiFloatWindow?: boolean;
     __consoleWindowMode?: boolean;

@@ -22,9 +22,11 @@ function installControls(mode = 'native') {
     const timers = [];
     let maximised = false;
     const flags = {enableResize: true};
+    const resizableCalls: boolean[] = [];
     const window = {
         ...eventTarget(),
         wails: {flags},
+        _wails: {setResizable: (value: boolean) => resizableCalls.push(value)},
         setTimeout: (callback, delay) => timers.push({callback, delay}),
     };
     const rt = mode === 'browser' ? null : {
@@ -36,7 +38,7 @@ function installControls(mode = 'native') {
     };
     // document 桩只有 getElementById（真实 Document 还有 258 项），故断言到 any 上
     installTitlebarWindowControls({rt, window, document: {getElementById: (id) => elements.get(id)} as any});
-    return {elements, calls, timers, flags, window};
+    return {elements, calls, timers, flags, resizableCalls, window};
 }
 
 test('浏览器直开时隐藏原生窗口按钮', () => {
@@ -56,12 +58,13 @@ test('最小化和关闭调用窗口级方法，旧运行时缺少关窗方法�
 });
 
 test('最大化和系统还原同步图标、提示及边缘缩放', async () => {
-    const {elements, calls, timers, flags, window} = installControls();
+    const {elements, calls, timers, flags, resizableCalls, window} = installControls();
     const maxButton = elements.get('wc-max');
     await Promise.resolve();
     assert.equal(maxButton.dataset.tip, '最大化');
     assert.equal(maxButton.innerHTML, iconSvg('maximize', 12));
     assert.equal(flags.enableResize, true);
+    assert.deepEqual(resizableCalls, [true]);
 
     maxButton.dispatch('click');
     assert.deepEqual(calls, ['toggle']);
@@ -71,6 +74,7 @@ test('最大化和系统还原同步图标、提示及边缘缩放', async () =>
     assert.equal(maxButton.dataset.tip, '还原');
     assert.equal(maxButton.innerHTML, iconSvg('restore', 12));
     assert.equal(flags.enableResize, false);
+    assert.deepEqual(resizableCalls, [true, false]);
 
     const toolbar = elements.get('toolbar');
     toolbar.dispatch('dblclick', {target: {closest: () => ({})}});
@@ -83,4 +87,23 @@ test('最大化和系统还原同步图标、提示及边缘缩放', async () =>
     await window.dispatch('resize');
     assert.equal(maxButton.dataset.tip, '最大化');
     assert.equal(flags.enableResize, true);
+    assert.deepEqual(resizableCalls, [true, false, true]);
+});
+
+test('runtime 缺少 setResizable 门面时安全降级', async () => {
+    const {elements, timers, window} = installControls();
+    (window as any)._wails = {}; // 模拟老 runtime / 门面缺失
+    const maxButton = elements.get('wc-max');
+    const warns: any[] = [];
+    const prevWarn = console.warn;
+    console.warn = (...args) => warns.push(args);
+    try {
+        await Promise.resolve();
+        maxButton.dispatch('click');
+        await timers.shift().callback();
+    } finally {
+        console.warn = prevWarn;
+    }
+    assert.equal(maxButton.dataset.tip, '还原');
+    assert.deepEqual(warns, []);
 });

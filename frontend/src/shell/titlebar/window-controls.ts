@@ -32,6 +32,14 @@ export function installTitlebarWindowControls(deps: TitlebarWindowControlsDeps) 
         try {
             const flags = window.wails?.flags;
             if (flags) flags.enableResize = !maximised;
+            // Wails runtime 的边缘 resize 由它自己的 resizable 闭包变量控制，
+            // 只看 flags.enableResize 没用：最大化时必须把 runtime 的开关一起关掉，
+            // 否则鼠标移到窗口四周仍会写 -resize 光标并发 resize 指令。
+            // 这里只动 JS 侧开关，不碰 Go 侧会改 WS_THICKFRAME 的 SetResizable。
+            const internal = window._wails;
+            if (internal && typeof internal.setResizable === 'function') {
+                internal.setResizable(!maximised);
+            }
         } catch (error) {
             console.warn('同步窗口边缘缩放状态失败', error);
         }
