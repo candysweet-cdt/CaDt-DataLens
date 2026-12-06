@@ -507,7 +507,6 @@ export function createAIWorktree(deps: WorktreeDeps) {
             const on = !!wt;
             toggle.classList.toggle('active', on);
             toggle.setAttribute('aria-pressed', String(on));
-            toggle.textContent = on ? '隔离 · 开' : '隔离';
             toggle.dataset.tip = on
                 ? '隔离区已开启：改动只落在 ' + worktreeRelPath(wt.name) + '/（点击关闭 = 丢弃隔离区）'
                 : '隔离工作区：在 git worktree 里开发，改动只落在 .cadt/worktree/<slug>/，完成后经补丁审阅回灌';

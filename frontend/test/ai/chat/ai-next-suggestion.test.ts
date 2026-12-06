@@ -69,7 +69,7 @@ function makeHarness(over: any = {}) {
         roundId: 's1#1-1',
         messages: [{role: 'user', content: '帮我看看这个函数'}],
         tools: [{name: 'read_file'}],
-        profileCfg: {model: 'm1', baseURL: 'https://api.openai.com/v1'},
+        profileCfg: {model: 'm1', baseURL: 'https://api.openai.com/v1', temperature: 0.2},
     });
     const meta = (patch: any = {}) => ({
         sessionId: 's1',

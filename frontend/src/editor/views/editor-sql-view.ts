@@ -103,7 +103,7 @@ function createSqlView(doc: SqlDoc): void {
         value: 500,
         className: 'sql-limit',
         variant: 'compact',
-        title: '结果行数上限',
+        attrs: {'aria-label': '结果行数上限'},
     });
     const reimport = document.createElement('button');
     reimport.type = 'button';

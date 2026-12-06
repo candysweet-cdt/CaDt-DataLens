@@ -503,7 +503,7 @@ function mount(host?: any) {
         id: 'activity-page-size',
         options: ACTIVITY_PAGE_SIZES.map((n?: any) => ({value: String(n), label: n + ' 条/页'})),
         value: String(activityView.pageSize),
-        title: '每页条数',
+        attrs: {'aria-label': '每页条数'},
     }).control;
     // 增强后 wrap 继承这个类（settings-select.js 的 wrap.className 拷贝原 select 的布局类）：
     // .set-select-btn 默认 30px 高，要压到与 24px 分页按钮齐平

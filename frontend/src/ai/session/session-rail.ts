@@ -2,7 +2,7 @@
 // 面板左缘一条可滚动的短横线列表，每项对应一轮用户消息（数据来自 session-outline 的 snapshot）。
 // hover 立即出两段式气泡（标题=用户消息，描述=助手回复预览），点击/键盘定位到该消息。
 // 数据筛选、当前位置判定、跳转全部复用 createSessionOutlineController，本模块只做呈现与交互。
-// 显隐由宿主按「设置开关 && 面板宽度」判定后调 syncVisibility，本模块不读 window/布局。
+// 显隐同时考虑设置开关、面板宽度和当前会话轮次。
 import {el} from '../../core/dom.ts';
 
 // 正文理想宽度：低于这个宽度时，贴着左缘的滑轨会盖到正文上（滑轨是 absolute 浮层，
@@ -17,9 +17,16 @@ export const RAIL_RESERVED_WIDTH = 50;
 export const RAIL_MIN_WIDTH = RAIL_TEXT_WIDTH + RAIL_RESERVED_WIDTH;
 const TICK_GAP_PX = 8; // 短横线之间的固定间距；超出可视高度时由滑轨自身滚动浏览
 
-// 显隐判定（纯函数，配 session-rail.test.ts）：开关开启且面板够宽才显示。
-export function shouldShowRail(enabled?: any, panelWidth?: any, minWidth: any = RAIL_MIN_WIDTH) {
-    return enabled === true && Number(panelWidth) >= minWidth;
+// 单轮及轮内插话无需滑轨，保留多轮会话中可用的定位入口。
+export function shouldShowRail(
+    enabled: unknown,
+    panelWidth: unknown,
+    snapshot: {items?: ReadonlyArray<{round: number}>} | null,
+    minWidth = RAIL_MIN_WIDTH,
+) {
+    const items = snapshot?.items ?? [];
+    return enabled === true && Number(panelWidth) >= minWidth && items.length > 1
+        && items.some((item) => item.round > 1);
 }
 
 // 把 snapshot.items 映射成要渲染的刻度：每轮一条短横线，不抽稀、不压缩。
@@ -244,7 +251,7 @@ export function createSessionRail(ctx: SessionRailDeps) {
 
     function syncVisibility(enabled?: any, panelWidth?: any) {
         if (disposed) return;
-        root.classList.toggle('hidden', !shouldShowRail(enabled, panelWidth));
+        root.classList.toggle('hidden', !shouldShowRail(enabled, panelWidth, currentSnapshot));
         if (!root.classList.contains('hidden')) {
             reflow();
             ensureActiveVisible(false);

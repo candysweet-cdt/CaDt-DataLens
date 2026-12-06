@@ -2849,7 +2849,7 @@
                             <span class="ai-chip-label">智能体团队</span>
                             <span class="ai-chip-count hidden"></span>
                         </button>
-                        <button type="button" id="ai-chip-terms" class="ai-chip" aria-label="后台终端（AI 启动的后台命令）" aria-haspopup="true">
+                        <button type="button" id="ai-chip-terms" class="ai-chip" aria-label="后台终端（AI 启动的后台命令与后台浏览器）" aria-haspopup="true">
                             <span class="ai-chip-icon"></span>
                             <span class="ai-chip-label">终端</span>
                             <span class="ai-chip-count hidden"></span>
@@ -2948,8 +2948,14 @@
                 <div class="ai-composer-bottom">
                     <button type="button" id="ai-attach-btn" class="ai-plus-btn" data-tip="添加附件或指令" aria-label="添加附件或指令">+</button>
                     <button type="button" id="ai-permission" class="ai-pill" aria-label="权限：只读访问">只读访问</button>
-                    <button type="button" id="ai-plan" class="ai-pill" data-tip="计划模式：先只读探索并给出计划，批准后执行" aria-label="计划模式：先只读探索并给出计划，批准后执行" aria-pressed="false">计划</button>
-                    <button type="button" id="ai-worktree" class="ai-pill" data-tip="隔离工作区：在 git worktree 里开发，改动只落在 .cadt/worktree/&lt;slug&gt;/，完成后经补丁审阅回灌" aria-label="隔离工作区：在 git worktree 里开发" aria-pressed="false">隔离</button>
+                    <button type="button" id="ai-plan" class="ai-pill ai-mode-pill" aria-label="计划模式" aria-pressed="false">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M10.6 5.4l-1.6 3.7-3.7 1.6 1.6-3.7 3.7-1.6z"/></svg>
+                        <span>计划</span>
+                    </button>
+                    <button type="button" id="ai-worktree" class="ai-pill ai-mode-pill" aria-label="隔离工作区" aria-pressed="false">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 4.4c0-.6.5-1.1 1.1-1.1h2.9l1.5 1.7h4.9c.6 0 1.1.5 1.1 1.1v5.9c0 .6-.5 1.1-1.1 1.1H3.3c-.6 0-1.1-.5-1.1-1.1V4.4z"/></svg>
+                        <span>隔离</span>
+                    </button>
                     <span id="ai-hint" class="ai-hint"></span>
                     <button type="button" id="ai-model-chip" class="ai-pill ai-model-pill">选择模型</button>
                     <button type="button" id="ai-stop" class="ai-send-btn ai-stop hidden" data-tip="停止生成" aria-label="停止生成">
@@ -3076,7 +3082,7 @@
                 <div class="run-head">
                     <span class="run-title">运行</span>
                     <div class="run-tabs" id="run-tabs"></div>
-                    <select id="run-profile-select" data-app-select class="run-profile-select" aria-label="运行配置" data-tip="载入已保存的运行配置（参数与命令模板）"></select>
+                    <select id="run-profile-select" data-app-select class="run-profile-select" aria-label="运行配置"></select>
                     <input id="run-args-input" class="run-args" type="text" spellcheck="false" autocomplete="off" placeholder="运行参数（可选）" data-tip="传给程序的参数，空格分隔；含空格的用引号包起来" aria-label="传给程序的参数，空格分隔；含空格的用引号包起来">
                     <div class="run-actions">
                         <button type="button" id="run-clear" class="term-btn" data-tip="清空当前输出" aria-label="清空当前输出">

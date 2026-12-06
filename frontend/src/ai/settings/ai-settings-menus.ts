@@ -181,8 +181,7 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
         const desktopAvail = deps.permission.availability();
         // 会话运行中：与两个 pill 同源的纯 UI 防误触（底层 AI 工具路径仍可 force/allowRunning 进入）。
         const running = !!(session && deps.permission.isSessionBusy(session.id));
-        // 会话模式两行（对齐 ZCode 的权限弹窗）：窄宽度时「计划」「隔离」两个 pill 会被容器
-        // 查询收掉，这里是它们的唯一入口——所以**任何宽度都保留**，宽档 pill 与菜单并存。
+        // 权限菜单始终提供开启计划和隔离的入口，底栏只显示已开启的模式。
         const modeItems: any[] = [
             {
                 label: '计划模式',

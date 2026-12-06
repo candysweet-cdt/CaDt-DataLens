@@ -660,7 +660,7 @@ input[type="password"]::-ms-clear { display: none; }
 .sql-btn:hover:not(:disabled) { background: var(--hover); border-color: var(--accent); }
 .sql-btn:active:not(:disabled) { background: var(--surface-pressed); }
 .sql-btn.primary { border-color: var(--accent-fill); background: var(--accent-fill); color: var(--on-accent-fill); }
-.sql-btn.primary:hover:not(:disabled) { background: var(--accent-fill); filter: brightness(1.08); }
+.sql-btn.primary:hover:not(:disabled) { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
 .sql-btn.primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent-fill) 86%, #000); }
 .sql-btn:disabled { opacity: .4; cursor: not-allowed; }
 .sql-query-wrap {

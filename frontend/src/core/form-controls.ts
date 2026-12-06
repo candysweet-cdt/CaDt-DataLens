@@ -120,7 +120,17 @@ function selectOptionNode(option: SelectOption) {
 export function createSelect(o: Record<string, any> = {}) {
     const control = document.createElement('select');
     control.append(...(o.options || []).map(selectOptionNode));
-    applyCommon(control, {...o, className: ['opt-select', o.variant === 'compact' && 'set-select-compact', o.className].filter(Boolean).join(' ')});
+    // 原则：select 不携带 tooltip。title 只作无障碍标签（aria-label），不落到 dataset.tip；
+    // 显式传 data-tip 也剥离。存量调用点写 title 的，语义自动变成 aria-label。
+    const opts: Record<string, any> = {...o};
+    const attrs: Record<string, any> = {...(opts.attrs || {})};
+    if (opts.title != null) {
+        if (attrs['aria-label'] == null) attrs['aria-label'] = String(opts.title);
+        delete opts.title;
+    }
+    delete attrs['data-tip'];
+    if (Object.keys(attrs).length) opts.attrs = attrs;
+    applyCommon(control, {...opts, className: ['opt-select', o.variant === 'compact' && 'set-select-compact', o.className].filter(Boolean).join(' ')});
     const element = document.createElement('div');
     element.appendChild(control);
     const setValue = (value: string | number) => { control.value = String(value); };

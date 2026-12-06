@@ -1506,10 +1506,10 @@ body.preview-only #enc-popover { display: none !important; }
 .db-btn:active:not(:disabled) { background: var(--surface-pressed); }
 .db-btn:disabled { opacity: .4; cursor: not-allowed; }
 .db-btn.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent-fill); }
-.db-btn.primary:hover:not(:disabled) { border-color: var(--accent-fill); filter: brightness(1.08); }
+.db-btn.primary:hover:not(:disabled) { border-color: var(--accent-fill-hover); background: var(--accent-fill-hover); }
 .db-btn.primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent-fill) 86%, #000); }
 .db-btn.danger { background: var(--danger-fill); border-color: var(--danger-fill); color: var(--on-danger-fill); }
-.db-btn.danger:hover:not(:disabled) { border-color: var(--danger-fill); filter: brightness(1.08); }
+.db-btn.danger:hover:not(:disabled) { background: var(--danger-fill-hover); border-color: var(--danger-fill-hover); }
 .db-btn.danger:active:not(:disabled) { background: color-mix(in srgb, var(--danger-fill) 86%, #000); }
 .db-btn.active { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); }
 .db-tree { flex: 1; overflow: auto; padding: 6px 4px; }

@@ -223,7 +223,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
         const session = currentSession();
         if (!session) return;
         const status = dialogNode('div', 'ai-dialog-hint', '注入状态：统计中…');
-        const {element: templateDropdown, control: select} = createSelect({title: '模板'});
+        const {element: templateDropdown, control: select} = createSelect({attrs: {'aria-label': '模板'}});
         const currentOption = document.createElement('option');
         currentOption.value = '';
         currentOption.textContent = '（当前生效值）';

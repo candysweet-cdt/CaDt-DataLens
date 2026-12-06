@@ -201,7 +201,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
                     {value: 'hex', label: 'HEX'},
                     {value: 'binary', label: 'Binary (Base64)'},
                 ],
-                title: '查看格式',
+                attrs: {'aria-label': '查看格式'},
             });
             strFormatSel.control.value = v.isBinary ? 'hex' : 'text';
             strFormatSel.control.addEventListener('change', renderStrBody);

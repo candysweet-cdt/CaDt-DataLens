@@ -526,8 +526,9 @@ export function attachSelectDropdown(sel: HTMLSelectElement, wrap: HTMLElement) 
     btn.addEventListener('keydown', onBtnKeydown(inst));
     const syncBtnTip = () => {
         if (btn.getAttribute('aria-expanded') === 'true') { btn.removeAttribute('data-tip'); return; }
+        // select 原则：不挂描述性 tooltip。只保留 syncTipFromSpans 的「截断文字补全文」气泡，
+        // 不再把 sel.dataset.tip / title 复制成触发按钮的气泡（aria-label 仍照常用于无障碍）。
         syncTipFromSpans(btn, ['.ss-label']);
-        if (!btn.dataset.tip && sel.dataset.tip) btn.dataset.tip = sel.dataset.tip;
     };
     btn.addEventListener('mouseover', syncBtnTip);
     btn.addEventListener('focus', syncBtnTip);

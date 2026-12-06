@@ -544,6 +544,26 @@
 .ai-status-stopped, .ai-status-notfound { color: var(--muted); }
 .ai-chips-go { flex: none; display: grid; place-items: center; color: var(--muted); }
 .ai-chips-go svg { width: 12px; height: 12px; display: block; }
+/* 后台浏览器行（kind=terms 的第一行）：行本身是 div（「打开」主按钮 + 行尾「停止」按钮
+   不能互相嵌套），布局沿用 .ai-chips-row。读取中图标用强调色，空闲回到中性色。 */
+.ai-chips-browser-row { cursor: default; }
+.ai-chips-stop {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: var(--r-xs);
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+}
+.ai-chips-stop:hover { color: var(--red); background: var(--hover); }
+.ai-chips-stop svg { width: 12px; height: 12px; display: block; }
+.ai-status-browser { color: var(--accent); }
+.ai-status-idle { color: var(--muted); }
 /* 队列弹层行（kind=queue）：会话名徽标 + 摘要 + 跳转箭头 + 行尾移除 */
 .ai-queue-pop-badge {
     flex: none;

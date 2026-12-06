@@ -7,12 +7,21 @@ import {shouldShowRail, railTicks, nextRailScroll, RAIL_MIN_WIDTH, RAIL_TEXT_WID
 
 // 会话消息导航滑轨：显隐条件、短横线布局、滚轮步进与视觉契约。
 
-test('shouldShowRail：开关开启且面板够宽才显示', () => {
-    assert.equal(shouldShowRail(true, RAIL_MIN_WIDTH), true);
-    assert.equal(shouldShowRail(true, RAIL_MIN_WIDTH + 100), true);
-    assert.equal(shouldShowRail(true, RAIL_MIN_WIDTH - 1), false); // 分屏太窄
-    assert.equal(shouldShowRail(false, 2000), false); // 开关关闭
-    assert.equal(shouldShowRail('true', 2000), false); // 非布尔 true 不算开启
+const twoRounds = {items: [{round: 1}, {round: 2}]};
+
+test('shouldShowRail：多轮会话仍受开关和面板宽度约束', () => {
+    assert.equal(shouldShowRail(true, RAIL_MIN_WIDTH, twoRounds), true);
+    assert.equal(shouldShowRail(true, RAIL_MIN_WIDTH + 100, twoRounds), true);
+    assert.equal(shouldShowRail(true, RAIL_MIN_WIDTH - 1, twoRounds), false);
+    assert.equal(shouldShowRail(false, 2000, twoRounds), false);
+    assert.equal(shouldShowRail('true', 2000, twoRounds), false);
+});
+
+test('shouldShowRail：空会话、单轮及单轮插话都隐藏滑轨', () => {
+    assert.equal(shouldShowRail(true, 2000, null), false);
+    assert.equal(shouldShowRail(true, 2000, {items: []}), false);
+    assert.equal(shouldShowRail(true, 2000, {items: [{round: 1}]}), false);
+    assert.equal(shouldShowRail(true, 2000, {items: [{round: 1}, {round: 1}]}), false);
 });
 
 test('阈值构成：正文理想宽 920 + 滑轨/滚动条/padding 占位', () => {
@@ -22,14 +31,14 @@ test('阈值构成：正文理想宽 920 + 滑轨/滚动条/padding 占位', () 
     assert.equal(RAIL_MIN_WIDTH, RAIL_TEXT_WIDTH + RAIL_RESERVED_WIDTH, '阈值 = 正文宽 + 占位');
     // 常见分屏（380 / 720 / 900）都不该出滑轨：那些宽度下它会盖到正文上
     for (const w of [380, 720, 900, 969]) {
-        assert.equal(shouldShowRail(true, w), false, w + 'px 时滑轨会挤占正文');
+        assert.equal(shouldShowRail(true, w, twoRounds), false, w + 'px 时滑轨会挤占正文');
     }
-    assert.equal(shouldShowRail(true, 970), true);
+    assert.equal(shouldShowRail(true, 970, twoRounds), true);
 });
 
 test('shouldShowRail：支持自定义阈值', () => {
-    assert.equal(shouldShowRail(true, 480, 480), true);
-    assert.equal(shouldShowRail(true, 479, 480), false);
+    assert.equal(shouldShowRail(true, 480, twoRounds, 480), true);
+    assert.equal(shouldShowRail(true, 479, twoRounds, 480), false);
 });
 
 test('railTicks：每轮一条短横线，按固定像素间距排列', () => {

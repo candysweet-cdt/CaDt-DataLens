@@ -211,7 +211,7 @@ export function renderDetail(container: HTMLElement, data: Dict): void {
     const level = createSelect({
         options: [{value: '', label: '自动'}, ...['1', '2', '3'].map((value) => ({value, label: 'h' + value}))],
         value: data.chapterLevel ? String(data.chapterLevel) : '',
-        title: '章级标题',
+        attrs: {'aria-label': '章级标题'},
         variant: 'compact',
         onChange: (event: Event) => {
             const value = (event.target as HTMLSelectElement).value;
@@ -442,7 +442,7 @@ export function renderSettingsPopover(popover: HTMLElement, data: Dict): void {
         const select = createSelect({
             options: options.map(([value, label]) => ({value, label})),
             value: String(settings[key]),
-            title: label,
+            attrs: {'aria-label': label},
             variant: 'compact',
             onChange: (event: Event) => data.onChange(key, (event.target as HTMLSelectElement).value),
         });

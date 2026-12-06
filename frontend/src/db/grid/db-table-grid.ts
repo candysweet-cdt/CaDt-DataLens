@@ -311,7 +311,7 @@ const ROW_HEIGHT_STEPS = [
 ];
 const rowHeightSel = createSelect({
     options: ROW_HEIGHT_STEPS.map((s: any) => ({value: s.value, label: '行高：' + s.label, selected: s.h === 26})),
-    title: '行高',
+    attrs: {'aria-label': '行高'},
 });
 rowHeightSel.element.classList.add('db-limit-select');
 rowHeightSel.control.addEventListener('change', () => {
@@ -330,7 +330,7 @@ const pageSizeSel = createSelect({
         {value: String(DB_ROW_MAX), label: '所有（' + DB_ROW_MAX + ' 上限）'},
         {value: 'custom', label: '自定义…'},
     ],
-    title: '每页行数',
+    attrs: {'aria-label': '每页行数'},
 });
 pageSizeSel.element.addEventListener('change', () => {
     let v = pageSizeSel.control.value;

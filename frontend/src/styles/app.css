@@ -328,6 +328,12 @@ select,
     z-index: 4;
     background: var(--find-match-bg);
 }
+/* 插件编辑器装饰（registerEditorDecoration）：整行高亮，cssClass 由插件声明，默认 plugin-deco */
+.ace_marker-layer .plugin-deco {
+    position: absolute;
+    z-index: 3;
+    background: var(--plugin-deco-bg, color-mix(in srgb, var(--accent) 12%, transparent));
+}
 .find-text-layer {
     position: absolute;
     z-index: 3;
@@ -1315,6 +1321,7 @@ select,
 .tb-btn:hover:not(:disabled) { border-color: var(--accent); }
 .tb-btn:active:not(:disabled) { background: var(--surface-pressed); }
 .tb-btn.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent-fill); }
+.tb-btn.primary:hover:not(:disabled) { background: var(--accent-fill-hover); }
 .tb-btn.primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent-fill) 86%, #000); }
 .tb-btn:disabled { opacity: .4; cursor: not-allowed; }
 .tb-btn.icon-btn { padding: 4px 8px; display: inline-flex; align-items: center; }
@@ -1539,11 +1546,12 @@ html.about-night .about-banner-img.is-dark { display: block; }
 .dlg-btn:hover:not(:disabled) { border-color: var(--accent); }
 .dlg-btn:active:not(:disabled) { background: var(--surface-pressed); }
 .dlg-btn.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent-fill); box-shadow: var(--btn-primary-shadow); }
+.dlg-btn.primary:hover:not(:disabled) { background: var(--accent-fill-hover); }
 .dlg-btn.primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent-fill) 86%, #000); }
 /* 主按钮禁用必须看得出来：只改 cursor 的话，蓝底按钮看着照样能点（投递面板内容为空时就会这样） */
 .dlg-btn.primary:disabled { opacity: .4; }
 .dlg-btn.danger { background: var(--danger-fill); border-color: var(--danger-fill); color: var(--on-danger-fill); }
-.dlg-btn.danger:hover { border-color: var(--danger-fill); filter: brightness(1.06); }
+.dlg-btn.danger:hover:not(:disabled) { background: var(--danger-fill-hover); border-color: var(--danger-fill-hover); }
 .dlg-btn.danger:active:not(:disabled) { background: color-mix(in srgb, var(--danger-fill) 86%, #000); }
 .dlg-btn:disabled { opacity: .4; cursor: not-allowed; }
 .dialog-name { width: 460px; }
@@ -3247,9 +3255,8 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
 html[data-theme="dark"] .sb-row.selected:not(.drop-target)::before {
     background: color-mix(in srgb, var(--accent) 13%, var(--panel));
 }
-html:is([data-theme="light"], [data-theme="dark"]) .sb-row:focus-visible::before {
-    box-shadow: inset 2px 0 var(--accent);
-}
+/* 文件树行不画焦点专属反馈：选中灰底（.sb-row.selected::before）已随键盘导航移动，
+   再叠左侧指示条与外框只会形成双重高亮。 */
 .sb-row.cut { opacity: 0.55; }
 .sb-row.dragging { opacity: 0.5; }
 .sb-row.drop-target::before {
@@ -3283,6 +3290,18 @@ html:is([data-theme="light"], [data-theme="dark"]) .sb-row:focus-visible::before
 }
 .sb-icon svg { width: 14px; height: 14px; }
 .sb-name { flex: none; white-space: nowrap; }
+/* 插件文件树装饰徽标（registerFileDecorator）：行尾小徽标，不占文件名空间 */
+.sb-deco-badge {
+    flex: none;
+    margin-left: 4px;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: var(--accent-weak);
+    color: var(--accent);
+    font-size: var(--fs-11);
+    line-height: 1.4;
+    font-weight: 500;
+}
 .sb-children { margin-left: 14px; }
 html.tree-guides .sb-children { border-left: 1px solid var(--border); }
 .sb-status { color: var(--muted); }
@@ -3428,7 +3447,7 @@ html.tree-guides .sb-children { border-left: 1px solid var(--border); }
     cursor: pointer;
 }
 .status-update-pill svg { width: 12px; height: 12px; }
-.status-update-pill:hover { filter: brightness(1.08); }
+.status-update-pill:hover { background: var(--accent-fill-hover); }
 .status-update-pill:focus { outline: none; }
 .status-update-pill.hidden { display: none; }
     @media (max-width: 900px) { #sidebar { width: 220px; } }
@@ -4580,13 +4599,10 @@ a.jsoneditor-poweredBy { display: none !important; }
     cursor: default;
 }
 .snav-item:hover { background: var(--hover); }
-/* 选中态统一为「表面阶 + 左侧 accent 指示条」，深浅不再语义相反（方案 §3.4 第 4 条）。
-   文字用 --text 而非 --accent：accent 在 --surface-3 上只有 3.59:1（深）/ 4.66:1（浅），
-   深色达不到 §3.0 的正文 4.5:1；指示条按非文本 3:1 达标。 */
+/* 选中项与主按钮共用实心填充色和白字，对比度由 contrast 测试校验。 */
 .snav-item.active {
-    background: var(--surface-3);
-    color: var(--text);
-    box-shadow: inset 2px 0 0 var(--accent);
+    background: var(--accent-fill);
+    color: var(--on-accent-fill);
 }
 .snav-group { display: flex; flex-direction: column; gap: 2px; }
 .snav-parent { position: relative; }
@@ -4806,6 +4822,23 @@ a.jsoneditor-poweredBy { display: none !important; }
     outline: none;
 }
 .browser-addr:focus { border-color: var(--accent); }
+/* 【AI】会话胶囊：标明这个浏览器标签页由哪个 AI 会话创建 / 接管；点击跳回该会话 */
+.browser-ai-pill {
+    flex: none;
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    border-radius: var(--r-full);
+    background: var(--accent-weak);
+    color: var(--accent);
+    font-size: var(--fs-11);
+    font-weight: 600;
+    letter-spacing: .02em;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.browser-ai-pill:hover { border-color: var(--accent); filter: brightness(1.06); }
+.browser-ai-pill.hidden { display: none; }
 .browser-surface {
     flex: 1;
     min-height: 0;
@@ -5723,7 +5756,6 @@ div.jsoneditor-tree textarea { user-select: text; }
 .sb-tool:focus-visible,
 .sb-toggle:focus-visible,
 .sb-empty-btn:focus-visible,
-.sb-row:focus-visible,
 .status-update-pill:focus-visible,
 .st-zoom:focus-visible,
 .status-lock:focus-visible,

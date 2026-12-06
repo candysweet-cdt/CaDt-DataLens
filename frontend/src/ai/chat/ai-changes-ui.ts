@@ -7,6 +7,7 @@ import {iconSvg} from '../../core/icons.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import type {Backend} from '../../types/backend.d.ts';
+import type {ConfirmDialogFn} from '../../types/dialogs.d.ts';
 
 // 审阅 diff 块归一：GitDiffFor 的输出**不能整串 trim**——git 的空上下文行是「单个空格」的行，hunk 恰好以空上下文行结尾时
 // （markdown 等文档极常见），整串 trim 会把它连同换行整行吃掉，hunk 实际行数便与 @@ 头对不上（PatchParseText 报 PATCH_PARSE：
@@ -52,7 +53,7 @@ type GitDiffLike = {diff?: string};
  */
 export type AIChangesUIDeps = {
     /** 二次确认（真实现是宿主的 askConfirm）；未注入时直接执行。 */
-    askConfirm: ((message: string, onOk: () => void) => void) | null;
+    askConfirm: ConfirmDialogFn | null;
     /** Wails 绑定面（本模块只用 GitStatusFor / GitDiffFor 两个口）。 */
     backend: Backend;
     /** 面板当前会话（改动汇总按会话算）。 */
@@ -120,7 +121,7 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         // 旧包装箭头只声明两个形参时它被静默丢弃 → 回落旧行为，不会错位。
         const run = () => Promise.resolve(rollbackGitPaths(paths, untracked, root)).catch(() => {});
         if (askConfirm) {
-            askConfirm((detail ? detail + '：' : '回滚 ') + target + '？', run);
+            askConfirm((detail ? detail + '：' : '回滚 ') + target + '？', run, '确认撤销', '撤销改动', 'danger');
         } else {
             run();
         }
@@ -278,21 +279,24 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         del.className = 'del';
         del.textContent = '−' + totalRemoved;
         stat.append(add, del);
+        const actions = document.createElement('div');
+        actions.className = 'ai-changes-card-actions';
         const reviewBtn = document.createElement('button');
         reviewBtn.type = 'button';
-        reviewBtn.className = 'dlg-btn ai-changes-card-review';
+        reviewBtn.className = 'dlg-btn primary ai-changes-card-review';
         reviewBtn.textContent = '审阅';
         reviewBtn.addEventListener('click', () => reviewChangesSummary(changes));
-        head.append(icon, title, stat, reviewBtn);
+        actions.appendChild(reviewBtn);
         // 全部撤销：整轮回滚到 HEAD（新建文件删除；已跟踪 checkout）
         if (rollbackGitPaths) {
             const rollbackAllBtn = document.createElement('button');
             rollbackAllBtn.type = 'button';
-            rollbackAllBtn.className = 'dlg-btn ai-changes-card-review';
+            rollbackAllBtn.className = 'ai-changes-card-rollback';
             rollbackAllBtn.textContent = '全部撤销';
             rollbackAllBtn.addEventListener('click', () => rollbackChangeFiles(changes));
-            head.appendChild(rollbackAllBtn);
+            actions.appendChild(rollbackAllBtn);
         }
+        head.append(icon, title, stat, actions);
         card.appendChild(head);
         // 超过 3 个文件默认折叠，靠「再显示 N 个文件」展开
         // 折叠状态按会话隔离：不同会话的汇总卡可能共用同一个消息序号

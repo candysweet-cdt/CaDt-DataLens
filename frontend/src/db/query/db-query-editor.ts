@@ -86,7 +86,7 @@ const limitSel = createSelect({
         {value: '2000', label: '2000 行'},
         {value: String(DB_ROW_MAX), label: DB_ROW_MAX + ' 行'},
     ],
-    title: '结果行数上限',
+    attrs: {'aria-label': '结果行数上限'},
 });
 limitSel.element.classList.add('db-limit-select');
 toolbar.append(runBtn, cancelBtn, limitSel.element);

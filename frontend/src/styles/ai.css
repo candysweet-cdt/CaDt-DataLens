@@ -37,6 +37,9 @@
  * 状态类特异性更高，仍照旧覆盖这里的底色与描边。
  * 卡内嵌块（代码体 / diff / read_file 片段 / 卡内输入）统一 --r-sm，
  * 卡内内联 chip / 标签统一 --r-xs（见各自规则）。
+ * 圆角不在这里统一：2026-12-06 作者反馈「运行中卡片圆角太圆」，要求恢复改前各卡原值
+ * （think 5 / plan 6 / code 7 / widget 7 / tool 8 / app-msg 8 / archived 8 / takeover 8 /
+ * todos 9 / ask-option 7），故各卡在自己的规则块里声明 border-radius。
  * P3b：底色 / 描边改走 L2 组件令牌（--ai-card-bg / --ai-card-line），深浅两套各一个值，
  * 现状与 --surface-2 / --line-subtle 相同——先声明出来，便于将来单独调某一侧的卡片而不动全站表面阶。 */
 .ai-card,
@@ -51,7 +54,6 @@
 .ai-widget,
 .ai-ask-option {
     border: 1px solid var(--ai-card-line);
-    border-radius: var(--r-lg);
     background: var(--ai-card-bg);
 }
 
@@ -565,13 +567,16 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     /* 聚光灯渐变：hover 项与上下相邻项的长度变化全靠这条 transition 平滑过渡 */
     transition: width var(--dur-1) var(--ease-out), opacity var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
 }
-/* hover / 键盘聚焦 / 当前轮：同一档突出（16px、text 色），hover 项不比当前轮更粗 */
+/* 当前轮靠长度和不透明度区分，悬停或键盘聚焦时再提高颜色对比。 */
 .ai-rail-tick:hover::before,
 .ai-rail-tick:focus-visible::before,
 .ai-rail-tick-active::before {
     width: 16px;
-    background: var(--text);
     opacity: 1;
+}
+.ai-rail-tick:hover::before,
+.ai-rail-tick:focus-visible::before {
+    background: var(--text);
 }
 .ai-rail-tick:focus-visible { outline: none; }
 /* 鼠标浏览滑轨时当前轮高亮让位给 hover 聚光灯；hover/focus 到当前轮本身时仍突出 */
@@ -676,7 +681,8 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     flex: 0 1 auto;
     min-height: 0;
     margin: 0 10px 8px;
-    /* 描边 / 圆角 / 底色来自 .ai-card 基类 */
+    /* 描边 / 底色来自 .ai-card 基类；圆角回改前 9px */
+    border-radius: var(--r-md);
     overflow: hidden;
 }
 #ai-todos.hidden { display: none; }
@@ -725,7 +731,8 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     display: flex;
     flex-direction: column;
     gap: 0;
-    /* 描边 / 圆角 / 底色来自 .ai-card 基类 */
+    /* 描边 / 底色来自 .ai-card 基类；圆角回改前 8px */
+    border-radius: var(--r-md);
     overflow: hidden;
 }
 .ai-archived-head {
@@ -922,7 +929,8 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     align-items: stretch;
 }
 .ai-app-msg-card {
-    /* 描边 / 圆角 / 底色来自 .ai-card 基类 */
+    /* 描边 / 底色来自 .ai-card 基类；圆角回改前 8px */
+    border-radius: var(--r-md);
     padding: 7px 10px;
     font-size: var(--ai-chat-font);
 }
@@ -1060,7 +1068,8 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 
 .ai-think {
     margin: 2px 0 7px;
-    /* 描边 / 圆角 / 底色来自 .ai-card 基类 */
+    /* 描边 / 底色来自 .ai-card 基类；圆角回改前 5px */
+    border-radius: var(--r-xs);
     overflow: hidden;
 }
 .ai-think-head {
@@ -1357,7 +1366,8 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 .ai-code-card {
     margin: 7px 0;
     overflow: hidden;
-    /* 描边 / 圆角 / 底色来自 .ai-card 基类 */
+    /* 描边 / 底色来自 .ai-card 基类；圆角回改前 7px */
+    border-radius: var(--r-sm);
 }
 .ai-code-bar {
     display: flex;
@@ -1436,7 +1446,8 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 /* AI 回答里的 SVG / HTML 可视化卡片（widget.js：内容在 Shadow DOM 内，样式不外泄） */
 .ai-widget {
     margin: 8px 0;
-    /* 描边 / 圆角 / 底色来自 .ai-card 基类 */
+    /* 描边 / 底色来自 .ai-card 基类；圆角回改前 7px */
+    border-radius: var(--r-sm);
     overflow: hidden;
 }
 .ai-widget:not([data-widget-ready]) {
@@ -1924,10 +1935,7 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
     margin: 0 var(--ai-sbw, 12px) 10px 10px;
     padding: 8px 10px 10px;
     max-height: min(66%, 620px);
-    /* P3b：底色 / 描边 / 投影全部走 L2 组件令牌，深浅各一套值（深色 #24262b + #707682 无投影；
-       浅色白底 + #8a9099 + 极淡投影）。原来的 `html[data-theme="dark"] .ai-composer` 硬编码
-       块与浅色补丁已删除——换主题不再靠选择器覆盖。
-       边界色与输入框底及外侧面板都 ≥3:1（WCAG 1.4.11 非文本边界），由 contrast 护栏钉住。 */
+    /* 常态描边负责收边，聚焦时由下方的强调色描边提供状态提示。 */
     border: 1px solid var(--ai-composer-line);
     /* 圆角单一来源 --r-lg（P3c：原 --ai-composer-radius 深 12 / 浅 14 是「几何随主题变」，
        违反方案 §3.4；几何归 tokens.css，主题不改几何，故两套统一到 --r-lg = 12px，
@@ -1978,7 +1986,8 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-composer:focus-within {
     gap: 7px;
     width: 100%;
     padding: 6px 9px;
-    /* 描边 / 圆角 / 底色来自 .ai-card 基类 */
+    /* 描边 / 底色来自 .ai-card 基类；圆角回改前 8px */
+    border-radius: var(--r-md);
     color: var(--muted);
     font: inherit;
     font-size: var(--fs-12);
@@ -2516,7 +2525,8 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-composer:focus-within {
 .ai-plan-file-open:hover { background: var(--accent-weak); }
 /* 消息区的计划卡：标题 + 文件 + 在标签页打开（计划正文不在这里重复） */
 .ai-plan-card {
-    /* 描边 / 圆角 / 底色来自 .ai-card 基类 */
+    /* 描边 / 底色来自 .ai-card 基类；圆角回改前 6px */
+    border-radius: var(--r-sm);
     overflow: hidden;
 }
 .ai-plan-card-head {
@@ -3203,7 +3213,7 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     background: var(--accent-fill);
     color: var(--on-accent-fill);
 }
-.ai-edit-btn.primary:hover { filter: brightness(1.06); }
+.ai-edit-btn.primary:hover:not(:disabled) { background: var(--accent-fill-hover); }
 .ai-edit-btn:disabled { opacity: .6; cursor: default; }
 .ai-user-images {
     display: flex;
@@ -3400,7 +3410,8 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
 /* AI：工具调用卡片 */
 .ai-msg.tool { align-self: stretch; }
 .ai-tool-card {
-    /* 描边 / 圆角 / 底色来自 .ai-card 基类 */
+    /* 描边 / 底色来自 .ai-card 基类；圆角回改前 8px */
+    border-radius: var(--r-md);
     overflow: hidden;
 }
 .ai-tool-card + .ai-tool-card { margin-top: 4px; }
@@ -3711,7 +3722,8 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     width: 100%;
     padding: 6px 9px 6px 31px;
     text-indent: -22px;
-    /* 描边 / 圆角 / 底色来自 .ai-card 基类（选项按卡片语言统一，hover / selected 在下面覆盖底色） */
+    /* 描边 / 底色来自 .ai-card 基类（hover / selected 在下面覆盖底色）；圆角回改前 7px */
+    border-radius: var(--r-sm);
     color: var(--text);
     font: inherit;
     font-size: var(--fs-12);
@@ -4654,9 +4666,7 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
 
 /* ---------- AI 改版：精简发送区 / 全屏 / 独立悬浮窗 ---------- */
 .ai-composer-bottom { justify-content: flex-start; gap: 6px; }
-/* P3b：底栏控件（+ / pill / 模型 chip / 发送键）全部走 L2 组件令牌，深浅各一套值——
-   深色是有框有底的 chip，浅色是无框文字入口；两套的差异只落在 themes.json 的令牌值上，
-   不再由 theme-light.css 打选择器补丁。 */
+/* 底栏胶囊常态为无框文字入口，状态配色由主题令牌决定。 */
 .ai-plus-btn {
     flex: none;
     width: var(--ctl-h-md);
@@ -4673,6 +4683,10 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     cursor: pointer;
 }
 .ai-plus-btn:hover { color: var(--text); border-color: var(--accent); }
+html[data-theme="dark"] .ai-composer-bottom > .ai-plus-btn {
+    background: transparent;
+    border-color: transparent;
+}
 .ai-pill {
     flex: none;
     max-width: 168px;
@@ -4684,7 +4698,7 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     background: var(--ai-pill-bg);
     color: var(--ai-pill-fg);
     font: inherit;
-    font-size: var(--fs-11);
+    font-size: var(--fs-12);
     text-overflow: ellipsis;
     white-space: nowrap;
     cursor: pointer;
@@ -4700,6 +4714,14 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     border-color: var(--ai-pill-active-line);
 }
 .ai-pill.active:hover { background: var(--ai-pill-active-hover-bg); }
+.ai-mode-pill { display: none; }
+.ai-mode-pill.active {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--sp-2);
+}
+.ai-mode-pill > svg { flex: none; width: 12px; height: 12px; }
 /* 权限胶囊是选择器（点开菜单）：文字 + 下拉箭头，和「计划」这种点亮式开关区分开 */
 #ai-permission.ai-pill {
     display: inline-flex;
@@ -4743,11 +4765,10 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     overflow: hidden;
     color: var(--text);
     font-weight: 600;
-    font-size: var(--fs-11);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.ai-model-effort { flex: none; color: var(--muted); font-size: var(--fs-11); }
+.ai-model-effort { flex: none; color: var(--muted); }
 /* 本次会话上下文上限生效中的档位徽标（renderModelChip 挂在推理等级旁） */
 .ai-model-cap {
     flex: none;
@@ -4755,8 +4776,7 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
     border-radius: var(--r-sm);
     color: var(--accent);
-    font-size: var(--fs-11);
-    line-height: 13px;
+    line-height: 1.25;
 }
 .ai-chip-chev { flex: none; display: grid; place-items: center; color: var(--muted); }
 .ai-chip-chev svg { width: 12px; height: 12px; }
@@ -5263,6 +5283,7 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
 }
 .ai-changes-card-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 7px;
     padding: 7px 10px;
@@ -5273,7 +5294,31 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
 .ai-changes-card-stat { flex: 1; display: inline-flex; gap: 7px; justify-content: flex-end; font-variant-numeric: tabular-nums; font-size: var(--fs-11); }
 .ai-changes-card-stat .add { color: var(--green); }
 .ai-changes-card-stat .del { color: var(--red); }
-.ai-changes-card-review { flex: none; font-size: var(--fs-11); padding: 2px 10px; }
+.ai-changes-card-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--sp-2);
+    margin-left: auto;
+}
+.ai-changes-card-review,
+.ai-changes-card-rollback {
+    min-width: 0;
+    min-height: var(--ctl-h-sm);
+    padding: var(--sp-1) var(--sp-4);
+    font-size: var(--fs-12);
+    white-space: nowrap;
+}
+.ai-changes-card-rollback {
+    border: none;
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--muted);
+    font-family: inherit;
+    cursor: pointer;
+}
+.ai-changes-card-rollback:hover { background: var(--hover); color: var(--text); }
+.ai-changes-card-actions > button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .ai-changes-card-list { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
 .ai-changes-card-row {
     display: flex;
@@ -5332,9 +5377,7 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     white-space: nowrap;
 }
 .ai-hint:empty { display: none; }
-/* P3b：发送键走 --ai-send-* 组件令牌（深色 = accent 实心键，浅色 = 墨色键），
-   hover 不再用 filter: brightness()（那是深色专用手段，浅色侧得写 filter: none 抵消），
-   改为各自主题给一个 hover 底色；停止态沿用 --danger-fill / --on-danger-fill。 */
+/* 发送键使用组件配色，停止键与危险按钮共用红底和白色前景。 */
 .ai-send-btn {
     flex: none;
     width: var(--ctl-h-md);
@@ -5355,13 +5398,10 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
 .ai-send-btn.hidden { display: none; }
 .ai-send-btn svg { width: 15px; height: 15px; display: block; }
 .ai-send-btn.ai-stop { background: var(--danger-fill); color: var(--on-danger-fill); }
-.ai-send-btn.ai-stop:hover { background: var(--ai-send-stop-hover-bg); }
+.ai-send-btn.ai-stop:hover:not(:disabled) { background: var(--danger-fill-hover); }
+.ai-send-btn.ai-stop:active:not(:disabled) { background: color-mix(in srgb, var(--danger-fill) 86%, #000); }
 
-/* composer 底栏窄宽度降级（2026-11-17，对齐 ZCode 权限弹窗）：
-   发送/停止永远可见，分两级降级、每级内都不出省略号：
-   ① 内容宽 ≤400px：模型 chip 收成单图标（名字/推理等级/上限/箭头全部隐藏，模型名在 tooltip 里）；
-   ② 内容宽 ≤330px：「计划」「隔离」两个 pill 收起（入口移进权限弹窗的会话模式两行，
-      见 ai-panel.js 的 showPermissionMenu），计划已开用权限胶囊上的圆点提示。 */
+/* 窄面板收起模型文字并压缩底栏间距，给已开启的模式与发送键留位置。 */
 .ai-composer-bottom { min-width: 0; flex-wrap: nowrap; }
 .ai-pill { flex: 0 1 auto; min-width: 40px; }
 #ai-model-chip.ai-model-pill { flex: 0 1 auto; min-width: 30px; }
@@ -5372,19 +5412,10 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     #ai-model-chip.ai-model-pill { padding: 0 6px; }
     #ai-model-chip .ai-chip-chev { display: none; }
 }
-/* ② 计划 / 隔离 pill 收进权限弹窗；计划已开用权限胶囊上的圆点提示 */
 @container (max-width: 330px) {
-    #ai-plan, #ai-worktree { display: none; }
-    #ai-permission { padding: 0 6px; }
-    #ai-permission.plan-on::after {
-        content: '';
-        flex: none;
-        width: 5px;
-        height: 5px;
-        margin-left: 1px;
-        border-radius: 50%;
-        background: var(--accent);
-    }
+    .ai-composer-bottom { gap: var(--sp-2); }
+    .ai-mode-pill { padding-inline: var(--sp-2); }
+    #ai-permission { min-width: 0; padding: 0 var(--sp-3); }
 }
 
 /* ===== 面板级窄宽降级（P3c，方案 §5 第 5 项）=====
@@ -5444,6 +5475,37 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     box-shadow: none;
 }
 #ai-panel.ai-fullscreen .ai-resize { display: none; }
+
+/* 铺满工作区时，顶边与两侧留出框架底色，圆角面板的底边贴住下方栏位。 */
+#top-row:is(.ai-dock-fill, .ai-editor-collapsed) {
+    background: var(--surface-1);
+}
+/* 全屏 AI 覆在编辑器上，露出的窄边需要铺框架底色，以免透出编辑器内容。 */
+#main-pane:has(> #ai-panel.ai-fullscreen:not(.hidden))::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: calc(var(--ai-z-rail) - 1);
+    background: var(--surface-1);
+}
+#main-pane > #ai-panel.ai-fullscreen,
+#top-row:is(.ai-dock-fill, .ai-editor-collapsed) > #ai-panel.ai-dock {
+    margin: var(--sp-2) var(--sp-2) 0;
+    border: 1px solid var(--line-subtle);
+    border-radius: var(--r-xl);
+}
+/* 圆角面板的外沿已区分侧栏与内容区，保留侧栏边框的占位以免切换时跳动。 */
+#top-row:has(> #main-pane > #ai-panel.ai-fullscreen:not(.hidden)) > #sidebar,
+#top-row:is(.ai-dock-fill, .ai-editor-collapsed):has(> #ai-panel.ai-dock:not(.hidden)) > #sidebar {
+    border-right-color: transparent;
+}
+#main-pane > #ai-panel.ai-fullscreen > .ai-head,
+#top-row:is(.ai-dock-fill, .ai-editor-collapsed) > #ai-panel.ai-dock > .ai-head {
+    padding-inline: var(--sp-5);
+    background: var(--chat-bg);
+    border-bottom-color: transparent;
+}
+
 #ai-panel.ai-dock .ai-messages,
 #ai-panel.ai-fullscreen .ai-messages {
     padding-left: max(11px, calc((100% - var(--ai-fullscreen-width, 100%)) / 2));

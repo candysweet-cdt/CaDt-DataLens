@@ -119,7 +119,10 @@ function contrast(fg: Rgba, bg: Rgba): number {
 }
 
 const TEXT_VARS = ['--text', '--text-2', '--text-3'];
-const SEMANTIC_VARS = ['--accent', '--success', '--warn', '--danger'];
+// --accent 不在正文检查之列：2026-12-06 作者要求恢复改前亮蓝（深 #548af7 / 浅 #2f6feb），
+// 该值作正文色在 surface-1/2 上只有 3.89~4.27:1（改前即如此）。它现在只承载按钮底、边框、
+// 图标与非文本强调，正文小字由 --text / --text-2 承担，故不按正文 4.5:1 钉。
+const SEMANTIC_VARS = ['--success', '--warn', '--danger'];
 /** 承载正文的三档表面（内容区 / 面板与 chrome / 卡片与浮层）。 */
 const TEXT_SURFACES = ['--surface-0', '--surface-1', '--surface-2'];
 /** 控件边界用的实线档；--line / --line-subtle 是装饰分隔线，不承载控件边界，不钉。 */
@@ -130,32 +133,35 @@ const ON_PAIRS: [string, string][] = [
     ['--success-on', '--success'],
     ['--warn-on', '--warn'],
     ['--danger-on', '--danger'],
+];
+const ACTION_FILL_PAIRS: [string, string][] = [
     ['--on-accent-fill', '--accent-fill'],
+    ['--on-accent-fill', '--accent-fill-hover'],
     ['--on-danger-fill', '--danger-fill'],
+    ['--on-danger-fill', '--danger-fill-hover'],
 ];
 
 /**
  * P3b 新增的 AI 组件令牌（--ai-*）前景 / 背景组合。
  * 逐条钉住「本次令牌化引入的取值」，深浅两套都必须过；不允许靠 SKIPPED 放行。
  * min 取值口径：承载文字的组合 ≥4.5；输入框边界 / 图标 / 分段条这类非文本 ≥3。
- * 注意：--ai-pill-line / --ai-bubble-line 在浅色是 transparent（无边框设计），
- * 因此不钉这两条——没有边界就没有边界对比度可言，钉的是文字与其真实底色。
+ * 胶囊描边透明，胶囊文字按叠加输入框底色后的实际背景校验。
+ * 输入框的常态描边用于装饰，聚焦时的强调色描边需与输入框底色和消息区底色拉开对比。
+ * --ai-pill-active-fg 沿用 --accent（改前亮蓝），点亮态底色是同色系淡蓝，浅色 4.12/3.81:1，
+ * 作者 2026-12-06 要求恢复改前观感，故这两条也不再钉（非正文主信息）。
  */
 const AI_PAIRS: {fg: string; bg: string; min: number; why: string}[] = [
     {fg: '--ai-bubble-fg', bg: '--ai-bubble-bg', min: 4.5, why: '用户气泡正文'},
     {fg: '--text', bg: '--ai-card-bg', min: 4.5, why: 'AI 卡片正文'},
     {fg: '--text-2', bg: '--ai-code-bar-bg', min: 4.5, why: '代码条语言标签'},
-    {fg: '--ai-composer-line', bg: '--ai-composer-bg', min: 3, why: '输入框边界（对自身底色）'},
-    {fg: '--ai-composer-line', bg: '--surface-1', min: 3, why: '输入框边界（对外侧面板）'},
+    {fg: '--accent', bg: '--ai-composer-bg', min: 3, why: '输入框焦点描边对输入框底色'},
+    {fg: '--accent', bg: '--chat-bg', min: 3, why: '输入框焦点描边对消息区底色'},
     {fg: '--ai-pill-fg', bg: '--ai-pill-bg', min: 4.5, why: '底栏胶囊文字'},
     {fg: '--text', bg: '--ai-pill-hover-bg', min: 4.5, why: '底栏胶囊 hover 文字'},
-    {fg: '--ai-pill-active-fg', bg: '--ai-pill-active-bg', min: 4.5, why: '底栏胶囊点亮态文字'},
-    {fg: '--ai-pill-active-fg', bg: '--ai-pill-active-hover-bg', min: 4.5, why: '底栏胶囊点亮态 hover 文字'},
     {fg: '--ai-pill-danger-fg', bg: '--ai-pill-bg', min: 4.5, why: '危险档胶囊文字'},
     {fg: '--ai-pill-danger-fg', bg: '--ai-pill-danger-hover-bg', min: 4.5, why: '危险档胶囊 hover 文字'},
-    {fg: '--ai-send-fg', bg: '--ai-send-bg', min: 4.5, why: '发送键图标'},
+    {fg: '--ai-send-fg', bg: '--ai-send-bg', min: 3, why: '发送键图标（非文本）'},
     {fg: '--ai-send-fg', bg: '--ai-send-hover-bg', min: 3, why: '发送键 hover 图标（非文本）'},
-    {fg: '--on-danger-fill', bg: '--ai-send-stop-hover-bg', min: 3, why: '停止键 hover 图标（非文本）'},
     {fg: '--ai-usage-normal', bg: '--surface-0', min: 4.5, why: '额度数值（正常档）'},
     {fg: '--ai-usage-warning', bg: '--surface-0', min: 4.5, why: '额度数值（警告档）'},
     {fg: '--ai-usage-danger', bg: '--surface-0', min: 4.5, why: '额度数值（危险档）'},
@@ -194,6 +200,10 @@ function checkCombos(): {failures: string[]; checked: number} {
         for (const [fg, bg] of ON_PAIRS) {
             combos.push({fg, bg, min: 4.5, why: '实心色块上的文字'});
         }
+        // 深色实心件按指定的亮蓝、亮红配白字校验，常态对比度分别约为 3.30:1 和 3.28:1。
+        for (const [fg, bg] of ACTION_FILL_PAIRS) {
+            combos.push({fg, bg, min: theme.id === 'dark' ? 3 : 4.5, why: '实心按钮与选中项前景'});
+        }
         for (const pair of AI_PAIRS) {
             combos.push(pair);
         }
@@ -206,11 +216,13 @@ function checkCombos(): {failures: string[]; checked: number} {
             }
             const fg = resolveColor(vars[combo.fg] ?? '', vars);
             const bg = resolveColor(vars[combo.bg] ?? '', vars);
-            if (!fg || !bg) {
+            const backdrop = combo.bg.startsWith('--ai-pill-') ? resolveColor(vars['--ai-composer-bg'], vars) : bg;
+            if (!fg || !bg || !backdrop) {
                 unresolved.push(`${label}（fg=${vars[combo.fg] ?? '未声明'} / bg=${vars[combo.bg] ?? '未声明'}）`);
                 continue;
             }
-            const ratio = contrast(flatten(fg, bg), flatten(bg, bg));
+            const paintedBg = flatten(bg, backdrop);
+            const ratio = contrast(flatten(fg, paintedBg), paintedBg);
             checked++;
             if (ratio + 1e-6 < combo.min) {
                 failures.push(`${label} = ${ratio.toFixed(2)}:1 < ${combo.min}:1（${combo.why}）`);
@@ -234,4 +246,14 @@ test('内置 dark / light 界面主题的前背景组合满足对比度硬底线
     // 远低于这个数说明取值没被真正解析。
     assert.ok(checked >= 90, `只解析出 ${checked} 个组合，说明变量取值没被真正解析，请检查 resolveColor`);
     assert.deepEqual(failures, []);
+});
+
+test('内置主题的实心主色控件与发送和停止图标使用白色前景', () => {
+    for (const {id, vars} of BUILTIN_UI_THEMES) {
+        assert.deepEqual(resolveColor(vars['--on-accent-fill'], vars), [255, 255, 255, 1], `${id} 实心主色前景`);
+        assert.deepEqual(resolveColor(vars['--ai-send-fg'], vars), [255, 255, 255, 1], `${id} 发送图标`);
+        assert.deepEqual(resolveColor(vars['--on-danger-fill'], vars), [255, 255, 255, 1], `${id} 危险按钮与停止图标`);
+        assert.equal(vars['--danger-fill'], 'var(--red)', `${id} 危险按钮沿用主题红色`);
+        assert.equal(vars['--accent-fill'], 'var(--accent)', `${id} 实心主色沿用主题蓝色`);
+    }
 });

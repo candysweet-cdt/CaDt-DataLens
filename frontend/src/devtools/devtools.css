@@ -75,9 +75,9 @@
     color: var(--on-accent-fill, var(--bg));
     font-weight: 600;
     cursor: pointer;
-    transition: filter .12s, transform .06s;
+    transition: background-color .12s, border-color .12s, filter .12s, transform .06s;
 }
-.devtools-http-send:hover { filter: brightness(1.12); }
+.devtools-http-send:hover:not(:disabled, .is-stop) { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
 .devtools-http-send:active { transform: translateY(1px); }
 .devtools-http-send:disabled { opacity: .4; cursor: not-allowed; filter: none; }
 .devtools-http-send.is-stop {
@@ -85,6 +85,7 @@
     background: color-mix(in srgb, var(--red) 16%, transparent);
     color: var(--red);
 }
+.devtools-http-send.is-stop:hover:not(:disabled) { filter: brightness(1.12); }
 
 /* 工具按钮（历史 / cURL / 存为收藏 / 环境…）：统一胶囊观感 */
 .devtools-http-mini-btn {
@@ -466,8 +467,8 @@
     background: var(--accent-fill);
     font-weight: 600;
 }
-.devtools-dialog-ok:hover { filter: brightness(1.12); color: var(--on-accent-fill, var(--bg)); }
-.devtools-dialog-ok:disabled { opacity: .4; cursor: not-allowed; filter: none; }
+.devtools-dialog-ok:hover:not(:disabled) { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); color: var(--on-accent-fill, var(--bg)); }
+.devtools-dialog-ok:disabled { opacity: .4; cursor: not-allowed; }
 .devtools-dialog-form { display: flex; flex-direction: column; gap: 8px; }
 .devtools-dialog-label {
     flex: none;

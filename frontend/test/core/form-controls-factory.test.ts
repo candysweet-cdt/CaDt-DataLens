@@ -118,6 +118,32 @@ test('createSelect 默认自绘，回填值和替换选项立即同步触发器�
     assert.equal(changes, 0);
 });
 
+test('select 不携带 tooltip：title 转 aria-label，且不落 data-tip', () => {
+    const {control}: any = createSelect({
+        title: '按分支查看历史',
+        options: [{value: '', label: '分支'}],
+    });
+    assert.equal(control.dataset.tip, undefined);
+    assert.equal(control.getAttribute('aria-label'), '按分支查看历史');
+    // 显式传 data-tip 同样剥离，但其它 attrs 原样保留
+    const other: any = createSelect({
+        attrs: {'data-tip': '不该出现', 'aria-label': '保留', 'data-x': 'ok'},
+        options: [{value: '', label: 'A'}],
+    });
+    assert.equal(other.control.dataset.tip, undefined);
+    assert.equal(other.control.getAttribute('aria-label'), '保留');
+    assert.equal(other.control.getAttribute('data-x'), 'ok');
+});
+
+test('源码守卫：select 组件层不得挂描述性 tooltip', () => {
+    const dropdown = readFileSync(join(FRONTEND, 'src/core/controls/select-dropdown.ts'), 'utf8');
+    const html = readFileSync(join(FRONTEND, 'index.html'), 'utf8');
+    // 触发按钮不再从 sel.dataset.tip 复制气泡
+    assert.doesNotMatch(dropdown, /btn\.dataset\.tip\s*=\s*sel\.dataset\.tip/);
+    // 静态声明的 select 不许带 data-tip / title
+    assert.doesNotMatch(html, /<select[^>]*\b(data-tip|title)=/);
+});
+
 test('createInput / createTextarea 带封装 class 且透传常用属性与事件', () => {
     const onChange = () => {};
     const input: any = createInput({

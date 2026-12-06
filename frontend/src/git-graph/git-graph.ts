@@ -538,7 +538,7 @@ export function createGitGraph(ctx: GitGraphCtx) {
             className: 'gg-filter-select',
             variant: 'compact',
             options: [{value: '', label: '分支'}],
-            title: '按分支查看历史',
+            attrs: {'aria-label': '按分支查看历史'},
             onChange:  ((e) => {
                 const ref = ( (e.target) as (HTMLSelectElement)).value;
                 loadCommits(ref);
@@ -548,7 +548,7 @@ export function createGitGraph(ctx: GitGraphCtx) {
             className: 'gg-filter-select',
             variant: 'compact',
             options: [{value: '', label: '用户'}],
-            title: '按作者筛选',
+            attrs: {'aria-label': '按作者筛选'},
             onChange:  ((e) => {
                 state.userFilter = ( (e.target) as (HTMLSelectElement)).value;
                 filteredCache = null; renderCommitList(true);
@@ -564,7 +564,7 @@ export function createGitGraph(ctx: GitGraphCtx) {
                 {value: '30d', label: '最近 30 天'},
                 {value: '1y', label: '最近一年'},
             ],
-            title: '按日期筛选',
+            attrs: {'aria-label': '按日期筛选'},
             onChange:  ((e) => {
                 state.dateFilter = ( (e.target) as (HTMLSelectElement)).value;
                 filteredCache = null; renderCommitList(true);

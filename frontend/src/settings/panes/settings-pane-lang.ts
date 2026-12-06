@@ -164,7 +164,7 @@ function renderLangPane(id: string): void {
                 })),
                 value: eff?.path && list.some((e) => e.path === eff.path) ? eff.path : undefined,
                 disabled: !!env.pathOverride,
-                title: env.pathOverride ? '手动指定路径时忽略此选择' : tool.name,
+                attrs: {'aria-label': env.pathOverride ? '手动指定路径时忽略此选择' : tool.name},
             });
             const sel = select.control;
             sel.addEventListener('change', () => {
@@ -545,8 +545,8 @@ function formatSelect(options: Array<[string, string]>, value: string, onChange:
     return createSelect({
         options: options.map(([value, label]) => ({value, label})),
         value,
-        title,
-        onChange: (event: Event) => onChange((event.target as HTMLSelectElement).value),
+    attrs: {'aria-label': title},
+    onChange: (event: Event) => onChange((event.target as HTMLSelectElement).value),
     });
 }
 

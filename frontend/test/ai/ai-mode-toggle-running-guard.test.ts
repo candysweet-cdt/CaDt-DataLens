@@ -20,6 +20,20 @@ const worktree = read('../../src/ai/tools/ai-worktree.ts');
 // B39：setPlanMode 的函数体搬进 session/ai-session-permission-actions.ts（主文件只剩转发）
 const permissionActions = read('../../src/ai/session/ai-session-permission-actions.ts');
 const css = readAllStyles();
+const html = read('../../index.html');
+
+test('底栏仅显示开启的会话模式，按钮使用固定图标和短名称', () => {
+    for (const [id, label] of [['ai-plan', '计划'], ['ai-worktree', '隔离']]) {
+        const button = html.match(new RegExp(`id="${id}"[^>]*>[\\s\\S]*?</button>`))?.[0];
+        assert.ok(button, `找不到 ${id}`);
+        assert.match(button, /class="ai-pill ai-mode-pill"/);
+        assert.match(button, /<svg[^>]*aria-hidden="true"/);
+        assert.match(button, new RegExp(`<span>${label}</span>`));
+    }
+    assert.match(css, /\.ai-mode-pill \{ display: none; \}/);
+    assert.match(css, /\.ai-mode-pill\.active \{\s*display: inline-flex;/);
+    assert.match(worktree, /toggle\.classList\.toggle\('active', on\)/);
+});
 
 function sliceFunction(source, marker) {
     const start = source.indexOf(marker);
