@@ -133,7 +133,7 @@ const text = await cadt.readTextAsset('skills/webnovel-write/SKILL.md');
 
 以下接口都遵循 §5 契约（声明式、返回撤销函数、owner 整体撤销、上限校验、ctx 基座）。
 
-> **实现状态**：`registerContextProvider` / `onWorkspaceEvent` / `registerPage` / `registerFileAction` 与命令写回已接宿主消费点，可直接使用。下表后四项（`registerFileDecorator` / `registerEditorDecoration` / `registerInlineSuggestProvider` / 任务与作业类）**注册表已就绪，但宿主消费点待 P2 立项**——现在注册不会报错、也不会产生可见效果，等真实插件需求再接 UI（见 catalog §6）。
+> **实现状态（2026-12-06）**：本表所有接口均已接宿主消费点，可直接使用。消费层集中在 `frontend/src/plugin/plugin-consumers.ts`（求值 + ctx 基座）与 `plugin-task-runtime.ts`（任务 / 作业 / 工作流调度），注册表在 `registries/`。插件重载时统一清空并按 owner 撤销；后台作业随 `cadt-plugins-loaded` 事件重排。方案见 `docs/finished-plans/plugin-platform-extension-catalog.md`。
 
 | API | 声明 | 作用 |
 | --- | --- | --- |
@@ -141,13 +141,14 @@ const text = await cadt.readTextAsset('skills/webnovel-write/SKILL.md');
 | `onWorkspaceEvent(name, fn)` | `name` ∈ `changed` / `opened` | 订阅工作区文件变化 / 打开切换；映射到钩子总线，返回解绑函数 |
 | `registerPage({id, label?, icon?, group?, desc?, mount(root, workspace), perWorkspace?})` | 应用页面标签页 | 插件声明独立功能页，进「应用页面」入口与标签页；id 自动加插件前缀；`perWorkspace` 页按工作区开多份 |
 | `registerFileAction({id, label?, extensions?, contexts?, run(ctx)})` | 文件树右键动作 | 按路径/扩展名出现在右键菜单（已接入） |
-| `registerFileDecorator({id, extensions?, decorate(ctx)})` | 文件树装饰（P2，待接 UI） | `decorate` 返回 `{badge?, icon?}` 等附加信息，不改文件本体；抛错跳过 |
-| `registerEditorDecoration({id, formats?, provide(ctx)})` | 编辑器装饰（P2，待接 UI） | `provide` 返回 marker 数组，宿主消费点待立项 |
-| `registerInlineSuggestProvider({id, formats?, debounceMs?, suggest(ctx)})` | 行内建议（P2，待接 UI） | `suggest` 异步返回建议文本，幽灵文本与采纳由宿主消费点待立项 |
-| `registerTaskProvider({id, label?, start(ctx), status?, cancel?})` | 任务提供者（P2，待接 UI） | 长耗时分析/批处理，调度与进度展示待立项 |
-| `registerProgressReporter({id, label?, progress(ctx)})` | 进度报告器（P2，待接 UI） | 流水线步骤进度，展示待立项 |
-| `registerBackgroundJob({id, label?, run(ctx), cron? / intervalMs?})` | 后台作业（P2，待接调度） | 需声明 `cron` 或 `intervalMs`；调度待立项 |
-| `registerWorkspaceInitializer({id, label?, initialize(ctx), when?})` | 工作区初始化器（P2，待接 UI） | 新建/打开工作区时的脚手架动作，触发点待立项 |
+| `registerFileDecorator({id, extensions?, decorate(ctx)})` | 文件树装饰 | `decorate` 返回 `{badge?}` 等附加信息，按路径/扩展名求值渲染成行尾徽标，不改文件本体；抛错跳过 |
+| `registerEditorDecoration({id, formats?, provide(ctx)})` | 编辑器装饰 | `provide` 返回 marker 数组（`{row, column, length?, cssClass?}`），宿主转成 Ace marker，生命周期随文档 |
+| `registerInlineSuggestProvider({id, formats?, debounceMs?, suggest(ctx)})` | 行内建议 | `suggest` 异步返回建议文本，作为 Ace 补全候选接入补全链（采纳走宿主补全插入，无原生幽灵文本） |
+| `registerTaskProvider({id, label?, start(ctx), status?, cancel?})` | 任务提供者 | 长耗时分析/批处理，经运行时 `startTask` / `taskStatus` / `cancelTask` 调度 |
+| `registerProgressReporter({id, label?, progress(ctx)})` | 进度报告器 | 流水线步骤进度，经运行时 `reportProgress` 求值 |
+| `registerBackgroundJob({id, label?, run(ctx), cron? / intervalMs?})` | 后台作业 | 需声明 `cron` 或 `intervalMs`；运行时按 `cadt-plugins-loaded` 重排，重载/退出时清定时器 |
+| `registerWorkspaceInitializer({id, label?, initialize(ctx), when?})` | 工作区初始化器 | 打开工作区后触发（`when` 可选判定），单条失败不阻断打开流程 |
+| `registerWorkflow({id, label?, steps: [{id, dependsOn?, run(ctx, outputs)}]})` | 工作流 | 多步骤流水线，宿主按拓扑序调度；单步失败中止后续并留痕 |
 
 `addCommand` 的 `run(env)` 现在可返回写回意图，由宿主走编辑器既有通道（脏标记 / undo / 只读判定都在宿主手里）：
 
