@@ -1,6 +1,6 @@
 <div align="center">
   <h1>CaDt-DataLens</h1>
-  <p><b>面向 Windows 的轻量多格式数据查看与编辑器，也是一个能直接读写你项目文件的 AI Agent 宿主</b></p>
+  <p><b>轻量多格式数据查看与编辑器 · 全功能 AI Agent 宿主</b></p>
   <p>单文件 · 零依赖 · 全本地</p>
   <p><a href="https://gitee.com/candysweet-cdt/CaDt-DataLens"><img src="https://img.shields.io/badge/repo-Gitee-C71D23" alt="Gitee"></a> <a href="https://github.com/candysweet-cdt/CaDt-DataLens"><img src="https://img.shields.io/badge/mirror-GitHub-181717?logo=github" alt="GitHub"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a> <a href="https://gitee.com/candysweet-cdt/CaDt-DataLens/releases"><img src="https://img.shields.io/badge/download-Gitee_Releases-C71D23" alt="Download"></a> <a href="#系统要求"><img src="https://img.shields.io/badge/platform-Windows-0078D6?logo=windows" alt="Platform"></a> <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go" alt="Go"></a> <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-22.18%2B-339933?logo=nodedotjs" alt="Node.js"></a></p>
   <p>简体中文 | <a href="README.en.md">English</a> · <a href="CHANGELOG.md">更新日志</a></p>
