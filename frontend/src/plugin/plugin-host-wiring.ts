@@ -13,6 +13,7 @@ import {registerTaskProvider as regTaskProvider, registerProgressReporter as reg
     registerBackgroundJob as regBackgroundJob, registerWorkspaceInitializer as regWorkspaceInitializer,
     clearTaskProviders, clearProgressReporters, clearBackgroundJobs, clearWorkspaceInitializers,
     removeTaskExtensionsByOwner} from './registries/plugin-task-providers.ts';
+import {registerWorkflow, clearWorkflows, removeWorkflowsByOwner} from './registries/plugin-workflows.ts';
 import {emitWorkspaceEvent as emitEvent} from './context/plugin-workspace-events.ts';
 
 /**
@@ -34,6 +35,7 @@ export function platformApiFor(plugin: any, wrapError: any) {
         registerProgressReporter: (spec: any) => wrap(() => regProgressReporter(id, name, spec)),
         registerBackgroundJob: (spec: any) => wrap(() => regBackgroundJob(id, name, spec)),
         registerWorkspaceInitializer: (spec: any) => wrap(() => regWorkspaceInitializer(id, name, spec)),
+        registerWorkflow: (spec: any) => wrap(() => registerWorkflow(id, name, spec)),
     };
 }
 
@@ -49,6 +51,7 @@ export function clearAllPlatformExtensions() {
     clearProgressReporters();
     clearBackgroundJobs();
     clearWorkspaceInitializers();
+    clearWorkflows();
 }
 
 /** 文件树动作 + 各自的 ctx 基座（供 explorer 消费，explorer 域不 import shell）。 */
@@ -75,6 +78,7 @@ export function revokePlatformOwner(pluginId: any) {
     removeFileExtensionsByOwner(id);
     removeEditorExtensionsByOwner(id);
     removeTaskExtensionsByOwner(id);
+    removeWorkflowsByOwner(id);
 }
 
 export {pluginPageMounters, actionsFor, emitEvent};

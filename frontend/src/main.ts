@@ -1264,6 +1264,10 @@ const editorGroupsMod = createEditorGroups({
     get mdPreviewWidthLabel() { return mdPreviewWidthLabel; },
     get normalizeLegacySqlMode() { return normalizeLegacySqlMode; },
     get openBrowserTab() { return openBrowserTab; },
+    // 浏览器标签页地址栏【AI】胶囊：点击跳回绑定会话（定义在本文件后段，getter 惰性求值避开 TDZ）
+    get focusAISession() { return focusAISession; },
+    // AI 浏览器「首次创建是否切前台」判定用的内容区状态（编辑稿收起也算内容区为空）
+    get isEditorCollapsed() { return isEditorCollapsed; },
     get openConfirmDialog() { return openConfirmDialog; },
     get openDiffDialog() { return openDiffDialog; },
     get openInNewWindows() { return openInNewWindows; },
@@ -1957,6 +1961,23 @@ function ensureOrchestrationHost() {
     return orchestrationHost;
 }
 
+// AI 浏览器标签页「首次创建是否切前台」的唯一判定：内容区为空（没有当前文档 / 编辑区收起）
+// 且 AI 面板正开着发起工具的会话。browser_*（ensureBrowserTab）与 app_control open_browser_tab
+// 共用它；只在新建标签页时调用一次，之后 AI 操作不再抢焦点。
+function browserShouldAutoShow(sessionId: any): boolean {
+    if (window.__aiFloatWindow) return false;
+    try {
+        if (docSvc.file && !isEditorCollapsed()) return false;
+        const panel = aiPanel;
+        if (!panel || typeof panel.isOpen !== 'function' || !panel.isOpen()) return false;
+        const list = typeof panel.bridgeListSessions === 'function' ? panel.bridgeListSessions() : [];
+        const active = Array.isArray(list) ? list.find((s: any) => s && s.active) : null;
+        return !!active && String(active.id) === String(sessionId);
+    } catch (e) {
+        return false;
+    }
+}
+
 function initAIPanel() {
     if (aiPanel) return;
     const panelEl = els.aiPanel || document.getElementById('ai-panel');
@@ -1964,6 +1985,9 @@ function initAIPanel() {
     const deps = buildAIPanelDeps({
         get els() { return els; },
         getPanel: () => aiPanel,
+        get isEditorCollapsed() { return isEditorCollapsed; },
+        // AI 浏览器首次创建是否切前台（browser_* 与 app_control 共用同一判定）
+        get browserShouldAutoShow() { return browserShouldAutoShow; },
         get aiGroupRuntime() { return aiGroupRuntime; },
         get aiGroupSidebar() { return aiGroupSidebar; },
         get aiGroupView() { return aiGroupView; },
@@ -2124,6 +2148,8 @@ function initExplorer() {
         treeBtn: els.sbModeTree,
         readDir: (path: any, limit: any) => backend.ReadDir(path, limit),
         dirMtime: (path: any) => (typeof backend.DirMtime === 'function' ? backend.DirMtime(path) : Promise.resolve(0)),
+        // 插件文件树装饰（registerFileDecorator）：徽标按路径求值，宿主只渲染非空徽标
+        decoratorsFor: (path: any, ctx: any) => pluginHostWiring.fileDecoratorsFor(path, currentRoot() || ''),
         // 文件树的「临时草稿」固定节点（JetBrains Scratches 同款）：.cadt 从树里隐藏，
         // 草稿单独挂一个根级节点，路径就是 <ws>/.cadt/scratch
         scratchRoot: () => scratchDir(currentRoot()),
@@ -3653,6 +3679,16 @@ const appActionRegistry = createAIToolRegistry([
         openBrowserTab, appActionFindBrowserDoc, buildActionApprovalSpec,
         memoListResultOf, memoListFilterOf, closeDocNow,
         memoApi: () => memoApi, docs: () => docSvc.docs,
+        // AI 直接经 app_control 建标签时与 browser_* 共用「首次创建是否切前台」判定
+        shouldAutoShowBrowser: (sessionId: any) => browserShouldAutoShow(sessionId),
+        // 接管标签时写【AI】胶囊的会话标题快照（面板列表是唯一真源；面板未建 / 会话已删返回空串）
+        sessionTitleOf: (id: any) => {
+            try {
+                const list = aiPanel && aiPanel.bridgeListSessions ? aiPanel.bridgeListSessions() : [];
+                const hit = Array.isArray(list) ? list.find((s: any) => s && String(s.id) === String(id)) : null;
+                return hit ? String(hit.title || '') : '';
+            } catch (e) { return ''; }
+        },
     }),
     // 面板/主题/设置十一动作（MB7e）：bundle 落 shell/app-action-settings.ts
     createAppSettingsActions({

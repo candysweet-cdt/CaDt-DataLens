@@ -207,6 +207,9 @@ export function createExplorer(options: any) {
         readDir, dirMtime, openPath, openFolder, openFileDialog, isSupported,
         onModeChange, onContextMenu, onMove, canDrag,
         scratchRoot,
+        // 插件文件树装饰（registerFileDecorator）：按路径求值 decorate(ctx) → {badge?, icon?}，
+        // 宿主只把非空的徽标渲染进行尾徽标区，不改文件本体
+        decoratorsFor: decoratorsForPath = () => [],
         readLimit = 1000, listReadLimit = 5000,
     } = options;
     // 列表扫描上限三常量随列表引擎迁入 explorer-list.js；忽略表与文件系统通知共用，留宿主
@@ -579,6 +582,16 @@ export function createExplorer(options: any) {
         }
         const name = el('span', 'sb-name', node.name);
         row.append(chev, icon, name);
+        // 插件文件树装饰（registerFileDecorator）：徽标按路径求值，抛错 / 非对象跳过；
+        // decorate 返回 {badge?, icon?}——徽标渲染成行尾小徽标，icon 覆盖文件图标
+        try {
+            const hits = decoratorsForPath(node.path, {workspace: String(treeRootPath() || ''), origin: 'command'});
+            for (const hit of hits) {
+                if (hit && hit.badge != null && String(hit.badge)) {
+                    row.appendChild(el('span', 'sb-deco-badge', String(hit.badge)));
+                }
+            }
+        } catch (e) {}
         row.addEventListener('click', (e: any) => {
             row.focus({preventScroll: true});
             const onChevron = node.isDir && e.target && e.target.closest ? e.target.closest('.sb-chev') : null;

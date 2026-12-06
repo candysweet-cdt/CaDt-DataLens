@@ -19,6 +19,7 @@ import {createEditorDocExtras} from './engine/editor-doc-extras.ts';
 import {createEditorExportMenus} from './menus/editor-export-menus.ts';
 import {createEditorPluginView} from './views/editor-plugin-view.ts';
 import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../plugin/registries/plugin-viewers.ts';
+import {editorDecorationsForDoc as editorDecorationsForDocOf} from '../plugin/plugin-consumers.ts';
 import {createFileIcon, fileIconSpec} from '../core/fileicons.ts';
 import {formats, detectFormat, defaultMediaMode, isKnownCodeFileName} from '../core/formats.ts';
 
@@ -65,10 +66,14 @@ interface EditorGroupsDeps {
     createSideChatView: (...args: any[]) => any;
     findDocByPath: (...args: any[]) => any;
     flash: (...args: any[]) => any;
+    /** 浏览器标签页【AI】胶囊点击：打开 AI 面板并切到绑定会话（main.ts 后段定义，getter 注入）。 */
+    focusAISession?: (...args: any[]) => any;
     fmtSize: (...args: any[]) => any;
     formatDisplayName: (...args: any[]) => any;
     getFormatSettings: (...args: any[]) => any;
     installReadOnlyGuards: (...args: any[]) => any;
+    /** 编辑区是否收起（AI 浏览器首次创建时「内容区为空」判定用）。 */
+    isEditorCollapsed?: (...args: any[]) => any;
     isHtmlDoc: (...args: any[]) => any;
     isSvgDoc: (...args: any[]) => any;
     mdPreviewWidthLabel: (...args: any[]) => any;
@@ -1578,6 +1583,9 @@ function createDocEditor(doc: any) {
         hookCodeFoldRanges(ed.aceEditor);
         hookMultiCursor(ed.aceEditor);
         hookAceSmoothScroll(ed.aceEditor);
+        // 插件编辑器装饰（registerEditorDecoration）：provide(ctx) → marker 数组，
+        // 宿主归一化成 Ace marker（生命周期跟文档走，closeDocNow 清理）
+        try { applyPluginDecorations(ed.aceEditor, doc); } catch (e) {}
         // 编辑器内键位随快捷键风格联动（复制行 / 删除行 / 多选…）；必须在 Ace 建好 commands 后调用
         if (typeof deps.applyEditorKeybindings === 'function') deps.applyEditorKeybindings(ed.aceEditor);
         ed.aceEditor.on('changeSelection', deps.scheduleWordCount);
@@ -1637,6 +1645,42 @@ function createDocEditor(doc: any) {
     doc.loading = false;
     if (fmt.patch) refreshPatchMarkers(doc);
     scheduleGitGutter(doc, 200);
+}
+
+// 插件编辑器装饰（registerEditorDecoration）：provide(ctx) → marker 数组，宿主归一化成
+// Ace marker（生命周期跟文档走，closeDocNow 清理）。marker 形状 {row, column, length?, cssClass?}
+// ——row/column 必填，cssClass 缺省 'plugin-deco'；长度按行尾到行尾（整行高亮）。
+function applyPluginDecorations(ace: any, doc: any) {
+    if (!ace || !ace.session) return;
+    if (doc._pluginDecorationIds) {
+        for (const id of doc._pluginDecorationIds) {
+            try { ace.session.removeMarker(id); } catch (e) {}
+        }
+        doc._pluginDecorationIds = [];
+    }
+    const fmtId = (doc.format && doc.format.id) || '';
+    const hits = editorDecorationsForDocOf(
+        fmtId, doc, String((deps.workspaceFolder || '')), String((doc.sessionId || '')));
+    if (!hits.length) return;
+    const Range = ace.Range;
+    if (!Range) return;
+    const ids: any[] = [];
+    for (const hit of hits) {
+        for (const m of (hit.markers || [])) {
+            if (!m || typeof m !== 'object') continue;
+            const row = Number(m.row);
+            const column = Number(m.column);
+            if (!Number.isFinite(row) || !Number.isFinite(column)) continue;
+            const start = new Range(row, column, row, column);
+            const endRow = Number.isFinite(Number(m.length)) && Number(m.length) > 0
+                ? row + Math.floor(Number(m.length) - 1) : row;
+            const end = new Range(endRow, column, endRow, column);
+            try {
+                ids.push(ace.session.addMarker(end, String(m.cssClass || 'plugin-deco'), 'fullLine'));
+            } catch (e) {}
+        }
+    }
+    doc._pluginDecorationIds = ids;
 }
 
 
@@ -1930,6 +1974,13 @@ function closeDocNow(doc: any, remember: any = true) {
     deps.docs.splice(idx, 1);
     if (doc.editor) {
         if (doc.editor.aceEditor) unhookAceSmoothScroll(doc.editor.aceEditor);
+        // 插件编辑器装饰（Ace marker）随文档销毁一起清，避免跨文档残留
+        if (doc._pluginDecorationIds) {
+            for (const id of doc._pluginDecorationIds) {
+                try { doc.editor.aceEditor.session.removeMarker(id); } catch (e) {}
+            }
+            doc._pluginDecorationIds = [];
+        }
         doc.editor.destroy();
         doc.editor = null;
     }
