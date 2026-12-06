@@ -4,8 +4,11 @@ import {
     HEATMAP_WEEKS,
     buildHeatmapModel,
     buildHeatmapWeeks,
+    buildSingleModelTotals,
+    buildSingleModelTrend,
     buildTrendModel,
     dayKeyOf,
+    emptySingleModelTotals,
     emptySnapshot,
     filledRows,
     formatChatDuration,
@@ -218,6 +221,57 @@ test('emptySnapshot 结构完整', () => {
     assert.deepEqual(snap.heatmap.days, []);
     assert.deepEqual(snap.dailyModelUsage, []);
     assert.deepEqual(snap.models, []);
+});
+
+test('buildSingleModelTrend 逐日取数、缺日补 0、窗口裁剪', () => {
+    const daily = [
+        {date: '2026-11-18', models: [{model: 'a', tokens: 10}]},
+        {date: '2026-11-19', models: [{model: 'b', tokens: 20}, {model: 'a', tokens: 5}]},
+    ];
+    const trend = buildSingleModelTrend(daily, 'a', 2);
+    assert.deepEqual(trend.dates, ['2026-11-18', '2026-11-19']);
+    assert.deepEqual(trend.data, [10, 5]);
+    // 缺日补 0
+    assert.deepEqual(buildSingleModelTrend(daily, 'c', 2).data, [0, 0]);
+    // 窗口裁剪：取最近 N 天
+    const long = Array.from({length: 30}, (_, i) => ({
+        date: '2026-11-' + String(i + 1).padStart(2, '0'),
+        models: [{model: 'a', tokens: i + 1}],
+    }));
+    const seven = buildSingleModelTrend(long, 'a', 7);
+    assert.equal(seven.dates.length, 7);
+    assert.deepEqual(seven.data, [24, 25, 26, 27, 28, 29, 30]);
+});
+
+test('buildSingleModelTotals 聚合字段与日均峰值', () => {
+    const models = [
+        {model: 'a', tokens: 140, inputTokens: 100, outputTokens: 40, requests: 7, share: 0.7},
+        {model: 'b', tokens: 60, inputTokens: 40, outputTokens: 20, requests: 3, share: 0.3},
+    ];
+    const daily = [
+        {date: '2026-11-18', models: [{model: 'a', tokens: 100}]},
+        {date: '2026-11-19', models: [{model: 'a', tokens: 40}]},
+    ];
+    const totals = buildSingleModelTotals(models, daily, 'a', 2);
+    assert.equal(totals.found, true);
+    assert.equal(totals.tokens, 140);
+    assert.equal(totals.inputTokens, 100);
+    assert.equal(totals.outputTokens, 40);
+    assert.equal(totals.requests, 7);
+    assert.equal(totals.share, 0.7);
+    assert.equal(totals.avgPerDay, 70);
+    assert.equal(totals.peakDayTokens, 100);
+    assert.equal(totals.peakDay, '2026-11-18');
+});
+
+test('buildSingleModelTotals 查无此模型返回兜底', () => {
+    const totals = buildSingleModelTotals([{model: 'a', tokens: 10}], [], 'b', 7);
+    assert.equal(totals.found, false);
+    assert.equal(totals.model, 'b');
+    assert.equal(totals.tokens, 0);
+    const empty = emptySingleModelTotals();
+    assert.equal(empty.found, false);
+    assert.equal(empty.model, '');
 });
 
 test('请求日志：新增输入与缓存命中率', () => {

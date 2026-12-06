@@ -6,8 +6,11 @@ import {createSelect} from '../../core/form-controls.ts';
 import {escapeHtml} from '../../core/escape.ts';
 import {
     buildHeatmapModel,
+    buildSingleModelTotals,
+    buildSingleModelTrend,
     buildTrendModel,
     dayKeyOf,
+    emptySingleModelTotals,
     emptySnapshot,
     formatChatDuration,
     formatHitRate,
@@ -58,6 +61,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
     const state: Record<string, any> = {
         range: '30d',
         heatmapMode: 'daily',
+        selectedModel: '',
         snapshot: null,
         loading: false,
         seq: 0,
@@ -73,10 +77,11 @@ export function createSettingsPaneUsageStats(deps?: any) {
     };
     let trendChart: any = null;
     let donutChart: any = null;
+    let modelTrendChart: any = null;
     let resizeTimer = 0;
     let chartResizeObserver: any = null;
 
-    // 图表容器尺寸变化时 resize 两个 ECharts 实例（debounce）。
+    // 图表容器尺寸变化时 resize 三个 ECharts 实例（debounce）。
     // 只靠 window.resize 覆盖不到「窗口没变但容器变窄」的场景——侧栏展开/收起、
     // 编辑器分栏拖动、标签页宽度变化都不派发 window.resize，图表会保持旧宽度。
     // 这里用 ResizeObserver 盯容器本身，window.resize 仅作宿主不派发 RO 时的兜底。
@@ -85,6 +90,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
         resizeTimer = setTimeout(() => {
             if (trendChart && trendChart.getDom() && trendChart.getDom().getClientRects().length) trendChart.resize();
             if (donutChart && donutChart.getDom() && donutChart.getDom().getClientRects().length) donutChart.resize();
+            if (modelTrendChart && modelTrendChart.getDom() && modelTrendChart.getDom().getClientRects().length) modelTrendChart.resize();
         }, 120);
     }
 
@@ -146,6 +152,14 @@ export function createSettingsPaneUsageStats(deps?: any) {
     <div class="us-model-list" id="us-model-list"></div>
   </div>
 </section>
+<section class="us-card">
+  <div class="us-card-head">
+    <div class="us-card-title">单模型趋势</div>
+    <div class="us-model-picker" id="us-model-picker"></div>
+  </div>
+  <div class="us-mtotals" id="us-model-totals"></div>
+  <div class="us-model-trend" id="us-model-trend"></div>
+</section>
 <section class="us-card us-log-card">
   <div class="us-card-head">
     <div class="us-card-title">请求日志</div>
@@ -193,10 +207,12 @@ export function createSettingsPaneUsageStats(deps?: any) {
             // 容器级观察：覆盖所有「窗口没变但图表变窄」的宽度变化（侧栏/分栏/标签页）。
             const trendEl = node('us-trend');
             const donutEl = node('us-donut');
+            const modelTrendEl = node('us-model-trend');
             if (typeof ResizeObserver === 'function' && trendEl && donutEl) {
                 chartResizeObserver = new ResizeObserver(scheduleChartResize);
                 chartResizeObserver.observe(trendEl);
                 chartResizeObserver.observe(donutEl);
+                if (modelTrendEl) chartResizeObserver.observe(modelTrendEl);
             }
             // window.resize 兜底：部分宿主（IAB 节流渲染帧）不派发 RO 回调，
             // 两者共用同一 debounce，重复触发只会合并成一次 resize。
@@ -322,6 +338,8 @@ export function createSettingsPaneUsageStats(deps?: any) {
         renderMetrics(snap);
         renderHeatmap(snap);
         renderModels(snap);
+        renderModelPicker(snap);
+        renderModelTrendSection(snap);
         renderLog();
         const sub = node('us-sub');
         if (sub) {
@@ -333,6 +351,96 @@ export function createSettingsPaneUsageStats(deps?: any) {
                         + (snap.generatedAt ? ' · 更新于 ' + timeText(snap.generatedAt) : ''));
         }
         void renderCharts(snap);
+    }
+
+    // ---------- 单模型趋势 ----------
+
+    // singleModelNames 范围内按 token 降序的模型名（与模型用量列表同序）。
+    function singleModelNames(snap?: any): string[] {
+        return (snap.models || []).map((item?: any) => item.model).filter(Boolean);
+    }
+
+    // ensureSelectedModel 保证选中项落在范围内；默认取 token 最多的模型。
+    function ensureSelectedModel(snap?: any) {
+        const names = singleModelNames(snap);
+        if (names.includes(state.selectedModel)) return;
+        state.selectedModel = names[0] || '';
+    }
+
+    function renderModelPicker(snap?: any) {
+        const host = node('us-model-picker');
+        if (!host) return;
+        ensureSelectedModel(snap);
+        const names = singleModelNames(snap);
+        host.replaceChildren();
+        if (!names.length) {
+            const empty = document.createElement('span');
+            empty.className = 'us-empty';
+            empty.textContent = '所选范围暂无模型';
+            host.appendChild(empty);
+            return;
+        }
+        const {element} = createSelect({
+            options: names.map((name?: any) => ({value: String(name), label: String(name)})),
+            value: String(state.selectedModel || names[0]),
+            onChange: (event?: any) => {
+                const next = String(event.target.value || '');
+                if (next === state.selectedModel) return;
+                state.selectedModel = next;
+                renderModelTrendSection(state.snapshot || emptySnapshot(state.range));
+                void renderCharts(state.snapshot || emptySnapshot(state.range));
+            },
+        });
+        element.classList.add('us-model-select');
+        element.setAttribute('aria-label', '选择模型');
+        host.appendChild(element);
+    }
+
+    // renderModelTrendSection 总量信息卡（同步重绘，数据已在前端）。
+    function renderModelTrendSection(snap?: any) {
+        const host = node('us-model-totals');
+        if (!host) return;
+        ensureSelectedModel(snap);
+        const days = state.range === '7d' ? 7 : 30;
+        const totals = state.selectedModel
+            ? buildSingleModelTotals(snap.models || [], snap.dailyModelUsage || [], state.selectedModel, days)
+            : emptySingleModelTotals();
+        host.replaceChildren();
+        if (!totals.found) {
+            const empty = document.createElement('div');
+            empty.className = 'us-empty';
+            empty.textContent = '所选范围暂无该模型用量';
+            host.appendChild(empty);
+            return;
+        }
+        const cards = [
+            {label: '总 Token', value: formatTokenCount(totals.tokens), sub: formatTokenExact(totals.tokens) + ' tokens'},
+            {label: '输入', value: formatTokenCount(totals.inputTokens), sub: formatTokenExact(totals.inputTokens) + ' tokens'},
+            {label: '输出', value: formatTokenCount(totals.outputTokens), sub: formatTokenExact(totals.outputTokens) + ' tokens'},
+            {label: '请求数', value: formatTokenExact(totals.requests), sub: '次请求'},
+            {label: '日均', value: formatTokenCount(totals.avgPerDay), sub: 'tokens / 天'},
+            {
+                label: '峰值日',
+                value: formatTokenCount(totals.peakDayTokens),
+                sub: totals.peakDay ? totals.peakDay : '暂无数据',
+            },
+            {label: '占比', value: formatSharePercent(totals.share), sub: '范围内模型用量占比'},
+        ];
+        for (const card of cards) {
+            const box = document.createElement('div');
+            box.className = 'us-mtotal';
+            const label = document.createElement('div');
+            label.className = 'us-mtotal-label';
+            label.textContent = card.label;
+            const value = document.createElement('div');
+            value.className = 'us-mtotal-value';
+            value.textContent = card.value;
+            const sub = document.createElement('div');
+            sub.className = 'us-mtotal-sub';
+            sub.textContent = card.sub;
+            box.append(label, value, sub);
+            host.appendChild(box);
+        }
     }
 
     function renderMetrics(snap?: any) {
@@ -638,6 +746,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
     async function renderCharts(snap?: any) {
         const trendEl = node('us-trend');
         const donutEl = node('us-donut');
+        const modelTrendEl = node('us-model-trend');
         if (!trendEl || !donutEl || trendEl.getClientRects().length === 0) return;
         let echarts: any = null;
         let colors = {};
@@ -652,6 +761,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
         } catch (e: any) {
             showChartFallback(trendEl, '图表库加载失败');
             showChartFallback(donutEl, '');
+            showChartFallback(modelTrendEl, '');
             return;
         }
         // await 期间用户可能切走：隐藏容器上 init 会得到 0 尺寸，等下次进入再画
@@ -670,6 +780,14 @@ export function createSettingsPaneUsageStats(deps?: any) {
         if (!donutChart) donutChart = echarts.init(donutEl);
         else donutChart.resize();
         donutChart.setOption(buildDonutOption(snap, colors), true);
+        if (!modelTrendEl || modelTrendEl.getClientRects().length === 0) return;
+        if (modelTrendChart && modelTrendChart.getDom() !== modelTrendEl) {
+            modelTrendChart.dispose();
+            modelTrendChart = null;
+        }
+        if (!modelTrendChart) modelTrendChart = echarts.init(modelTrendEl);
+        else modelTrendChart.resize();
+        modelTrendChart.setOption(buildSingleModelTrendOption(snap, colors), true);
     }
 
     function showChartFallback(host?: any, text?: any) {
@@ -787,6 +905,57 @@ export function createSettingsPaneUsageStats(deps?: any) {
         };
     }
 
+    // buildSingleModelTrendOption 单模型每日 token 面积折线（视觉口径对齐 buildTrendOption）。
+    function buildSingleModelTrendOption(snap?: any, colors?: any) {
+        const days = state.range === '7d' ? 7 : 30;
+        ensureSelectedModel(snap);
+        const trend = buildSingleModelTrend(snap.dailyModelUsage || [], state.selectedModel, days);
+        const name = state.selectedModel || '未知模型';
+        return {
+            animation: false,
+            color: [SERIES_COLORS[0]],
+            grid: {left: 56, right: 18, top: 20, bottom: 30},
+            tooltip: {
+                trigger: 'axis',
+                appendToBody: true,
+                backgroundColor: colors.panel2,
+                borderColor: colors.border,
+                textStyle: {color: colors.text, fontSize: 12},
+                formatter: (params?: any) => {
+                    const item = Array.isArray(params) ? params[0] : params;
+                    if (!item) return '';
+                    const title = escapeHtml(item.axisValueLabel || item.axisValue || '');
+                    return '<div style="font-size:12px;line-height:1.7">' + title + '<br/>'
+                        + escapeHtml(name) + '：' + escapeHtml(formatTokenExact(item.value)) + ' tokens</div>';
+                },
+            },
+            xAxis: {
+                type: 'category',
+                boundaryGap: false,
+                data: trend.dates.map((date?: any) => String(date).slice(5)),
+                axisLine: {lineStyle: {color: colors.border}},
+                axisTick: {show: false},
+                axisLabel: {color: colors.muted, fontSize: 11, fontFamily: CHART_FONT},
+            },
+            yAxis: {
+                type: 'value',
+                splitLine: {lineStyle: {color: colors.border, opacity: 0.5}},
+                axisLabel: {color: colors.muted, fontSize: 11, fontFamily: CHART_FONT, formatter: (value?: any) => formatTokenCount(value)},
+            },
+            series: [{
+                name,
+                type: 'line',
+                smooth: true,
+                showSymbol: false,
+                symbolSize: 4,
+                lineStyle: {width: 2},
+                areaStyle: {opacity: 0.18},
+                emphasis: {focus: 'series'},
+                data: trend.data,
+            }],
+        };
+    }
+
     function disposeCharts() {
         if (trendChart) {
             trendChart.dispose();
@@ -795,6 +964,10 @@ export function createSettingsPaneUsageStats(deps?: any) {
         if (donutChart) {
             donutChart.dispose();
             donutChart = null;
+        }
+        if (modelTrendChart) {
+            modelTrendChart.dispose();
+            modelTrendChart = null;
         }
     }
 

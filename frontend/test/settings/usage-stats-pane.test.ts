@@ -109,3 +109,35 @@ test('热力图整体居中（safe center，溢出仍可靠左滚动）', () => 
         '热力图须用 align-items: safe center 居中：空间够时居中，溢出时靠左不裁切首列（普通 center 会裁掉左侧且滚不到）');
 });
 
+test('骨架含单模型趋势板块与第三个图表容器', () => {
+    const body = sliceFunction(paneSrc, 'function mountSkeleton(host?: any)');
+    assert.ok(body.includes('id="us-model-picker"'), '骨架必须有单模型选择器容器 us-model-picker');
+    assert.ok(body.includes('id="us-model-totals"'), '骨架必须有单模型总量信息容器 us-model-totals');
+    assert.ok(body.includes('id="us-model-trend"'), '骨架必须有单模型趋势图容器 us-model-trend');
+    // 板块顺序：单模型趋势在模型用量之后、请求日志之前
+    const modelIdx = body.indexOf('id="us-model-list"');
+    const singleIdx = body.indexOf('id="us-model-trend"');
+    const logIdx = body.indexOf('id="us-log-body"');
+    assert.ok(modelIdx > 0 && singleIdx > modelIdx && logIdx > singleIdx,
+        '单模型趋势板块须位于「模型用量」与「请求日志」之间');
+});
+
+test('单模型趋势图纳入 ResizeObserver 观察', () => {
+    const body = sliceFunction(paneSrc, 'function mountSkeleton(host?: any)');
+    assert.ok(/\.observe\(modelTrendEl\)/.test(body),
+        'ResizeObserver 必须观察单模型趋势容器 us-model-trend');
+});
+
+test('disposeCharts 释放三个 ECharts 实例', () => {
+    const body = sliceFunction(paneSrc, 'function disposeCharts()');
+    assert.ok(/modelTrendChart\.dispose\(\)/.test(body),
+        'disposeCharts 必须释放单模型趋势图实例，否则关标签后实例泄漏');
+});
+
+test('单模型趋势图随所选模型与范围重绘', () => {
+    const body = sliceFunction(paneSrc, 'function buildSingleModelTrendOption(snap?: any, colors?: any)');
+    assert.ok(/buildSingleModelTrend\(/.test(body), '选项必须用 buildSingleModelTrend 取逐日序列');
+    assert.ok(/state\.range === '7d' \? 7 : 30/.test(body), '窗口天数必须跟随范围切换');
+    assert.ok(/areaStyle/.test(body), '单模型趋势须是面积折线');
+});
+

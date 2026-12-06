@@ -343,6 +343,99 @@ export function splitModelSlices(models: unknown, limit: number = MODEL_SLICE_LI
     };
 }
 
+// ---------- 单模型趋势与总量 ----------
+
+// SingleModelTrend 指定模型在窗口内的逐日 token 序列。
+export interface SingleModelTrend {
+    dates: string[];
+    data: number[];
+}
+
+// buildSingleModelTrend 从 dailyModelUsage 抽取指定模型的逐日 token（缺日补 0）。
+// daily 是 Go 返回的 dailyModelUsage（窗口可能更长），days 是要展示的天数。
+export function buildSingleModelTrend(daily: unknown, model: string, days: number): SingleModelTrend {
+    const rows = sliceDailyModels(daily, days) as Array<{date?: unknown, models?: unknown}>;
+    return {
+        dates: rows.map((row) => String((row && row.date) || '')),
+        data: rows.map((row) => {
+            const models = (row && Array.isArray(row.models) ? row.models : []) as Array<{model?: unknown, tokens?: unknown}>;
+            const hit = models.find((item) => item && item.model === model);
+            return hit ? Number(hit.tokens) || 0 : 0;
+        }),
+    };
+}
+
+// SingleModelTotals 指定模型在查询范围内的聚合信息。
+export interface SingleModelTotals {
+    found: boolean;
+    model: string;
+    tokens: number;
+    inputTokens: number;
+    outputTokens: number;
+    requests: number;
+    share: number;
+    avgPerDay: number;
+    peakDayTokens: number;
+    peakDay: string;
+}
+
+// emptySingleModelTotals 查无此模型时的兜底结构。
+export function emptySingleModelTotals(model: string = ''): SingleModelTotals {
+    return {
+        found: false,
+        model,
+        tokens: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        requests: 0,
+        share: 0,
+        avgPerDay: 0,
+        peakDayTokens: 0,
+        peakDay: '',
+    };
+}
+
+// buildSingleModelTotals 从 models[] + dailyModelUsage 组合出总量信息。
+// models 提供聚合字段（tokens / input / output / requests / share），
+// daily 提供日均与峰值日（models[] 里没有逐日数据）。
+export function buildSingleModelTotals(
+    models: unknown,
+    daily: unknown,
+    model: string,
+    days: number,
+): SingleModelTotals {
+    const list = (Array.isArray(models) ? models : []) as Array<{
+        model?: unknown, tokens?: unknown, inputTokens?: unknown,
+        outputTokens?: unknown, requests?: unknown, share?: unknown,
+    }>;
+    const agg = list.find((item) => item && item.model === model);
+    if (!agg) return emptySingleModelTotals(model);
+    const trend = buildSingleModelTrend(daily, model, days);
+    let peakTokens = 0;
+    let peakDay = '';
+    for (let i = 0; i < trend.data.length; i++) {
+        const value = trend.data[i];
+        const date = trend.dates[i];
+        if (value > peakTokens || (value === peakTokens && peakDay !== '' && date < peakDay)) {
+            peakTokens = value;
+            peakDay = date;
+        }
+    }
+    const tokens = Number(agg.tokens) || 0;
+    return {
+        found: true,
+        model,
+        tokens,
+        inputTokens: Number(agg.inputTokens) || 0,
+        outputTokens: Number(agg.outputTokens) || 0,
+        requests: Number(agg.requests) || 0,
+        share: Number(agg.share) || 0,
+        avgPerDay: days > 0 ? Math.round(tokens / days) : 0,
+        peakDayTokens: peakTokens,
+        peakDay,
+    };
+}
+
 // emptySnapshot 查询失败/无数据时的兜底结构，避免渲染层到处判空。
 export function emptySnapshot(range: string = '30d') {
     return {
