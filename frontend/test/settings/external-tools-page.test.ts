@@ -28,7 +28,6 @@ const dirPaneSrc = read('src/settings/panes/settings-pane-app-pages.ts');
 // 应用页面宿主已搬 shell/app-pages-host.ts（P2）
 const mainSrc = read('src/main.ts') + read('src/shell/app-pages-host.ts');
 const uiSrc = read('src/settings/settings-ui.ts');
-const selectSrc = read('src/settings/controls/settings-select.ts');
 const cssSrc = readAllStyles();
 
 test('APP_PAGES 注册 external-tools，图标已在注册表', () => {
@@ -126,9 +125,12 @@ test('settings-pane-app-pages.js：目录行打开页面后关设置弹层', () 
         '按钮与整行两条点击路径都要走 openPage（只改按钮会漏整行点击）');
 });
 
-test('settings-select.js：行式下拉增强覆盖应用页面宿主', () => {
-    assert.ok(/\.settings-pane select,\s*\.apppage-root select/.test(selectSrc),
-        'enhanceSetSelects 必须扫 .apppage-root select（外部工具的 opt-select 已不在 .settings-pane 里）');
+test('外部工具页使用统一下拉，静态工具选择声明应用挂载', () => {
+    assert.match(htmlSrc, /<select id="plugin-path-mode" data-app-select\b/);
+    for (const name of ['modeSelect', 'bindingSelect']) {
+        assert.ok(paneSrc.includes('const ' + name + ' = createSelect('));
+        assert.ok(paneSrc.includes(name + '.element'));
+    }
 });
 
 test('style.css：外部工具页纵向节奏 + 目录行 hover 圆角内收', () => {

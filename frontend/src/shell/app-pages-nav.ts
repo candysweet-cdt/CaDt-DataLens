@@ -76,7 +76,7 @@ export function createAppPagesNav(deps: { settings: () => object; actions: () =>
         btn.dataset.pageId = item.id || '';
         btn.dataset.tip = item.hint || item.desc || '';
         const ic = el('span', 'ap-ic');
-        ic.innerHTML = iconSvg(item.icon || '', 13);
+        ic.innerHTML = iconSvg(item.icon || '', 14);
         const label = el('span', 'ap-label', item.label || '');
         btn.append(ic, label);
         btn.addEventListener('click', onClick);

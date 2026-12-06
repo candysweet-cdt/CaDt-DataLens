@@ -18,7 +18,6 @@ interface ConnectionDeps {
     backend: Dict; flash(msg: unknown, isError?: boolean): void;
     syncWorkspaceRef(id: string, inWorkspace: boolean, name: string, kind?: string): unknown;
     listWorkspaceRefs(): Dict[]; workspaceFolder?(): string;
-    enhanceSelect?(el: HTMLSelectElement): void;
     openConfirmDialog(msg: string, onOk: () => void, okLabel: string, title: string, tone: string): void;
 }
 
@@ -151,7 +150,6 @@ export function openConnectionsManager(deps: ConnectionDeps, opts: {initialSelec
         const passInput = createInput({type: 'password', value: '', placeholder: '密码'});
         passInput.control.autocomplete = 'new-password';
         const dbInput = createInput({value: '', placeholder: '默认库（可留空，连接后也可在对象树切换）'});
-        if (typeof deps.enhanceSelect === 'function') deps.enhanceSelect(protocolSelect.element);
         const editSwitch = createSwitch({checked: false});
         const wsSwitch = createSwitch({checked: false});
         const urlLine = document.createElement('div');

@@ -700,7 +700,7 @@ function openSettings(pane: string = 'general', preset?: string) {
         ( (document.querySelectorAll('.snav-ic[data-icon]')) as (NodeListOf<HTMLElement>)).forEach((el) => {
             if (!el.dataset.done) {
                 // 选择器已保证 data-icon 存在，按 string 取值
-                el.innerHTML = deps.ui.iconSvg( (el.dataset.icon) as (string), 13);
+                el.innerHTML = deps.ui.iconSvg( (el.dataset.icon) as (string),14);
                 el.dataset.done = '1';
             }
         });
@@ -746,7 +746,7 @@ const dlgMod = createSettingsDialogs(dlgDeps);
 // settings-select 只用到图标工厂；deps 已按服务分组，这里传收窄后的依赖。
 // 必须包一层箭头：iconSvg 是 UiShellService 的方法（内部读 this.host），
 // 直接传方法引用会丢 this，调用时抛「Cannot read properties of undefined」。
-const selMod = createSettingsSelect({iconSvg: (icon: string, size?: number) => deps.ui.iconSvg(icon, size)});
+const selMod = createSettingsSelect();
 
 const searchDeps = Object.create(deps);
 searchDeps.selectSettingsPane = selectSettingsPane;

@@ -72,7 +72,7 @@ function renderSchemaErrors(errors: any) {
         const badge = document.createElement('span');
         badge.className = 'js-ok-badge';
         const check = document.createElement('span');
-        check.innerHTML = iconSvg('circle-check', 15);
+        check.innerHTML = iconSvg('circle-check', 16);
         badge.append(check, document.createTextNode('校验通过，没有发现不符合 Schema 的数据。'));
         ok.appendChild(badge);
         list.appendChild(ok);

@@ -28,7 +28,6 @@ interface SidebarDialog {
     close?: () => void;
     node?: (tag: string, className?: any, text?: any) => any;
     button?: (label: string, className: string, onClick: () => void) => any;
-    enhanceSelect?: (control: HTMLSelectElement) => void;
 }
 interface SidebarDeps {
     runtime: any;
@@ -64,7 +63,6 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         btn.addEventListener('click', onClick);
         return btn;
     });
-    const enhanceSelect = dialog.enhanceSelect || null;
     // 弹窗左下角齿轮：直达 应用页面 → 智能体（宿主注入 openAppPageTab）
     const openAppPageTab = typeof deps.openAppPageTab === 'function' ? deps.openAppPageTab : null;
 
@@ -285,7 +283,7 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
             head.dataset.group = part.group;
             head.dataset.tip = collapsed ? '展开「' + part.group + '」组的成员' : '折叠「' + part.group + '」组的成员';
             const chevron = node('span', 'gc-group-chevron');
-            chevron.innerHTML = iconSvg('chevron-down', 10);
+            chevron.innerHTML = iconSvg('chevron-down', 12);
             head.appendChild(chevron);
             head.appendChild(node('span', 'gc-group-name', part.group));
             head.appendChild(node('span', 'gc-group-count', String(part.agents.length)));
@@ -487,14 +485,6 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
             [body],
             [settingsBtn, estLine, statusLine, cancelBtn, createBtn],
             {top: true, wide: true});
-        if (typeof enhanceSelect === 'function') {
-            // 与设置页/面板弹窗同一套行式下拉（原生 select 会露出系统下拉，和自绘控件混成两套）
-            const enhances = [goalCtl, modeCtl, presetCtl, chairKindCtl, chairAgentCtl, policyCtl, roundsCtl, timeoutCtl];
-            if (filterCtl) enhances.push(filterCtl);
-            for (const ctl of enhances) {
-                enhanceSelect(ctl.control);
-            }
-        }
     }
 
     function wrapRow(labelText: any, control: any, className?: any) {
@@ -732,10 +722,6 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         }
 
         openDialog('群设置 · ' + (meta.title || '未命名群聊'), [body, statusLine], [cancelBtn, saveBtn], {top: true});
-        if (typeof enhanceSelect === 'function') {
-            enhanceSelect(goalCtl.control);
-            enhanceSelect(roundsCtl.control);
-        }
     }
 
     return {bindSidebar, renderGroupList, openCreateDialog, setActiveGroup, openGroupSettingsDialog};

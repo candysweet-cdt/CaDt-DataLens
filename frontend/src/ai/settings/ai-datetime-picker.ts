@@ -148,12 +148,12 @@ export function createDateTimePicker(options: { fields?: string[]; range?: boole
         hd.className = 'dtp-hd';
         const prev = document.createElement('button');
         prev.type = 'button'; prev.className = 'dtp-nav'; prev.setAttribute('aria-label', '上一页');
-        prev.innerHTML = iconSvg('chevron-left', 13);
+        prev.innerHTML = iconSvg('chevron-left', 14);
         const title = document.createElement('button');
         title.type = 'button'; title.className = 'dtp-title';
         const next = document.createElement('button');
         next.type = 'button'; next.className = 'dtp-nav'; next.setAttribute('aria-label', '下一页');
-        next.innerHTML = iconSvg('chevron-right', 13);
+        next.innerHTML = iconSvg('chevron-right', 14);
         hd.append(prev, title, next);
         if (hasDate) pop.appendChild(hd);
 

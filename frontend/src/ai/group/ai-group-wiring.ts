@@ -96,7 +96,6 @@ export function createAIGroupWiring(deps: AIGroupWiringDeps): AIGroupWiring {
                 close: () => panelApi().closeDialog(),
                 node: (...args: any[]) => panelApi().node(...args),
                 button: (...args: any[]) => panelApi().button(...args),
-                enhanceSelect: panelApi().enhanceSelect,
             }
             : {},
     });

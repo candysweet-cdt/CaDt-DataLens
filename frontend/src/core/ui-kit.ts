@@ -11,6 +11,7 @@
 // - 颜色只用主题变量（--panel2/--border/--text/--muted/--accent/--on-accent/--green/--red/--warn）。
 
 import {createInput} from './form-controls.ts';
+import {createBadge} from './badge.ts';
 import {copyTextToClipboard} from './clipboard.ts';
 import {randomIdSuffix} from './id.ts';
 import {iconSvg} from './icons.ts';
@@ -47,17 +48,35 @@ export function pageHeader(o: { title?: string; desc?: string; actions?: HTMLEle
 }
 
 /**
+ * 状态徽标的类名串（供「只换档位不重建节点」的就地改写用，见 settings-pane-external-tools 的
+ * setSaveState）。与 statusBadge() 同一套类，避免就地改写时漏掉 .mi-badge 那一半。
+ * @param {string} [tone]
+ * @returns {string}
+ */
+export function statusBadgeClass(tone: string = 'neutral'): string {
+    const safeTone = ['success', 'warn', 'danger', 'neutral'].includes(tone) ? tone : 'neutral';
+    // neutral 档在 createBadge 里叫 muted；.ap-badge-* 是旧类名别名（app.css 两组选择器并列）
+    return 'mi-badge ' + (safeTone === 'neutral' ? 'muted' : safeTone) + ' ap-badge ap-badge-' + safeTone;
+}
+
+/**
  * 状态徽标。tone ∈ success | warn | danger | neutral。
+ *
+ * 薄封装 core/badge.ts 的 createBadge —— 两个工厂产出**同一组类**，视觉只维护 app.css 的
+ * `.mi-badge` 段一份（方案 §4「徽标」，P2 收口）。保留 `.ap-badge` / `.ap-badge-*` 兼容类：
+ * ai.css 有 `:not(.ap-badge)` 的选择器依赖它，且仍有 DOM 直写点在用旧类名。
  * @param {string} text
  * @param {string} [tone]
  * @returns {HTMLElement}
  */
 export function statusBadge(text: string, tone: string = 'neutral'): HTMLElement {
-    const el = document.createElement('span');
     const safeTone = ['success', 'warn', 'danger', 'neutral'].includes(tone) ? tone : 'neutral';
-    el.className = 'ap-badge ap-badge-' + safeTone;
-    el.textContent = String(text == null ? '' : text);
-    return el;
+    const badge = createBadge({
+        text,
+        tone: safeTone === 'neutral' ? 'muted' : safeTone as 'success' | 'warn' | 'danger',
+    });
+    badge.className = statusBadgeClass(safeTone);
+    return badge;
 }
 
 /**
@@ -231,7 +250,7 @@ export function copyButton(getText: () => string, o: { flash?: (msg: string, isE
     btn.className = 'dlg-icon-btn ap-copy-btn';
     btn.dataset.tip = String(o.tip || '复制');
     btn.setAttribute('aria-label', String(o.tip || '复制'));
-    btn.insertAdjacentHTML('afterbegin', iconSvg('copy', 13));
+    btn.insertAdjacentHTML('afterbegin', iconSvg('copy', 14));
     if (o.label) btn.appendChild(document.createTextNode(' ' + String(o.label)));
     btn.addEventListener('click', async () => {
         const text = typeof getText === 'function' ? String(getText() || '') : '';

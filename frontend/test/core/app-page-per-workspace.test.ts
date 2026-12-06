@@ -16,6 +16,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
 import {APP_PAGES, appPageOf, appPageTabTitle} from '../../src/core/app-pages.ts';
+import {createAppPagesHost} from '../../src/shell/app-pages-host.ts';
 import {readAllStyles} from '../_helpers/css.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -104,4 +105,36 @@ test('全局页不受影响：仍然是单例', () => {
     // 全局页 wantRoot 恒为空 → sameRoot('' , '') 命中 → 复用同一个标签页
     assert.match(src, /const wantRoot = page\.perWorkspace[\s\S]{0,120}?: '';/,
         '全局页的 wantRoot 必须恒为空串，才能保持单例语义');
+});
+
+test('perWorkspace 页工厂收到 backend 对象而非 getter 函数（能力检测不能恒假）', () => {
+    // 回归：组合根传 backend: () => backend（getter），宿主曾把 getter 原样透传，
+    // 页面里的 typeof deps.backend.CognitionRead === 'function' 恒假 → 认知索引
+    // 显示「当前版本不支持认知索引」、补丁库显示「当前版本不支持补丁库」。
+    const backend = {CognitionRead: async () => '{}', PatchList: async () => '[]'};
+    const seen: any[] = [];
+    const host = createAppPagesHost({
+        nav: () => ({render() {}}),
+        getDocs: () => [],
+        elSidebar: () => null,
+        toggleSidebarView: () => {},
+        currentRoot: () => '/ws',
+        backend: () => backend,
+        settings: () => ({}),
+        flash: () => {},
+        openConfirmDialog: () => {},
+        openPath: () => {},
+        openSettingsAtRow: () => {},
+        createPatchesPane: (d: any) => { seen.push(d); return {}; },
+        createCognitionPage: (d: any) => { seen.push(d); return {}; },
+        externalToolsPane: () => ({}),
+    });
+    host.makePatchesPane('/ws');
+    host.makeCognitionPage('/ws');
+    assert.equal(seen.length, 2, '两个 perWorkspace 页工厂都应被调用');
+    for (const deps of seen) {
+        assert.equal(typeof deps.backend, 'object', '页面工厂必须拿到 backend 对象，不是 getter 函数');
+        assert.equal(deps.backend, backend, 'backend 必须解包到组合根提供的同一实例');
+        assert.equal(typeof deps.backend.CognitionRead, 'function');
+    }
 });

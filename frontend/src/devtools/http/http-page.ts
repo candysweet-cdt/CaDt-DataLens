@@ -435,7 +435,7 @@ export function createHttpPage(deps: Record<string, any>) {
             const tab = el('button', 'devtools-http-tab'
                 + (state.activeReqTab === key ? ' is-active' : ''));
             (tab as HTMLButtonElement).type = 'button';
-            tab.innerHTML = iconSvg(iconName, 13);
+            tab.innerHTML = iconSvg(iconName, 14);
             tab.append(el('span', '', label));
             const count = el('span', 'devtools-http-tab-cnt');
             count.hidden = true;

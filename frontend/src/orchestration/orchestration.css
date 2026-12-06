@@ -18,8 +18,8 @@
     background: var(--panel, #fff);
     color: var(--text, #222);
     border: 1px solid var(--border, #d0d0d0);
-    border-radius: 10px;
-    box-shadow: 0 22px 60px rgba(0, 0, 0, .35);
+    border-radius: var(--r-lg);
+    box-shadow: var(--elev-3);
     overflow: hidden;
 }
 
@@ -32,7 +32,7 @@
 }
 
 .orch-dialog-title {
-    font-size: 14px;
+    font-size: var(--fs-14);
     font-weight: 600;
     flex: 1;
 }
@@ -62,11 +62,11 @@
     gap: 5px;
     padding: 5px 10px;
     border: 1px solid var(--border, #d0d0d0);
-    border-radius: 6px;
+    border-radius: var(--r-sm);
     background: var(--bg-button, transparent);
     color: var(--text, #222);
     font: inherit;
-    font-size: 12px;
+    font-size: var(--fs-12);
     cursor: pointer;
     white-space: nowrap;
 }
@@ -76,7 +76,7 @@
 .orch-btn.orch-btn-ghost { border-color: transparent; background: transparent; }
 .orch-btn-icon { display: inline-flex; align-items: center; }
 .orch-icon-btn { padding: 4px 6px; }
-.orch-btn:disabled { opacity: .5; cursor: default; }
+.orch-btn:disabled { opacity: .4; cursor: not-allowed; }
 
 /* ---------- composer 接管卡（编排计划审批） ---------- */
 /* 审批内容比普通命令/写文件长：让小面板也尽量把编辑区撑开，底部动作永远可见。 */
@@ -95,14 +95,14 @@
 .orch-plan-editor .orch-error { min-height: 0; }
 
 .orch-control-approval { display: flex; flex-direction: column; gap: 7px; }
-.orch-control-action { color: var(--text); font-size: 14px; font-weight: 650; line-height: 1.4; }
-.orch-control-text { color: var(--muted); font-size: 12px; line-height: 1.65; white-space: pre-wrap; }
+.orch-control-action { color: var(--text); font-size: var(--fs-14); font-weight: 650; line-height: 1.4; }
+.orch-control-text { color: var(--muted); font-size: var(--fs-12); line-height: 1.65; white-space: pre-wrap; }
 
 .orch-intro { display: flex; flex-direction: column; gap: 4px; }
-.orch-title { font-size: 16px; font-weight: 650; line-height: 1.35; }
-.orch-goal { color: var(--muted, #888); font-size: 12px; line-height: 1.55; }
-.orch-muted { color: var(--muted, #888); font-size: 12px; line-height: 1.5; }
-.orch-confirm-text { white-space: pre-wrap; font-size: 13px; line-height: 1.6; }
+.orch-title { font-size: var(--fs-16); font-weight: 650; line-height: 1.35; }
+.orch-goal { color: var(--muted, #888); font-size: var(--fs-12); line-height: 1.55; }
+.orch-muted { color: var(--muted, #888); font-size: var(--fs-12); line-height: 1.5; }
+.orch-confirm-text { white-space: pre-wrap; font-size: var(--fs-13); line-height: 1.6; }
 
 /* 审批选项 + 高级设置是同一张卡：结构参数只读，展开栏粘在滚动区顶部。 */
 .orch-policy-card {
@@ -111,7 +111,7 @@
     gap: 9px;
     padding: 10px 12px;
     border: 1px solid var(--border, #d0d0d0);
-    border-radius: 9px;
+    border-radius: var(--r-md);
     background: var(--bg-subtle, rgba(127, 127, 127, .04));
 }
 .orch-policy-chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -120,10 +120,10 @@
     align-items: baseline;
     gap: 4px;
     padding: 3px 8px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: color-mix(in srgb, var(--text) 7%, transparent);
     color: var(--text, #222);
-    font-size: 11px;
+    font-size: var(--fs-11);
     line-height: 1.4;
 }
 .orch-chip b { color: var(--muted, #888); font-weight: 500; }
@@ -136,7 +136,7 @@
 }
 .orch-final-count-row { flex: 0 0 110px; width: 110px; }
 .orch-final-count-row .opt-input { width: 100%; }
-.orch-plan-note { color: var(--muted, #888); font-size: 11px; line-height: 1.5; margin-top: -2px; }
+.orch-plan-note { color: var(--muted, #888); font-size: var(--fs-11); line-height: 1.5; margin-top: -2px; }
 
 .orch-advanced { border: 0; border-radius: 0; padding: 0; background: transparent; }
 .orch-advanced-summary {
@@ -145,7 +145,7 @@
     gap: 8px;
     padding: 8px 0;
     color: var(--text, #222);
-    font-size: 12px;
+    font-size: var(--fs-12);
     cursor: pointer;
     user-select: none;
     list-style: none;
@@ -156,7 +156,7 @@
     min-width: 0;
     overflow: hidden;
     color: var(--muted, #888);
-    font-size: 11px;
+    font-size: var(--fs-11);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -188,17 +188,17 @@
 .orch-plan-editor .opt-input[disabled],
 .orch-plan-editor .opt-textarea[disabled] { opacity: .55; }
 
-.orch-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.orch-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-12); }
 .orch-field-label { color: var(--muted, #888); }
 .orch-field .opt-input,
 .orch-field .opt-textarea { width: 100%; }
 .orch-read-value {
     padding: 7px 9px;
     border: 1px solid var(--border, #d0d0d0);
-    border-radius: 6px;
+    border-radius: var(--r-sm);
     background: color-mix(in srgb, var(--text) 7%, transparent);
     color: var(--text, #222);
-    font-size: 12px;
+    font-size: var(--fs-12);
     line-height: 1.5;
     white-space: pre-wrap;
     word-break: break-word;
@@ -207,18 +207,18 @@
 }
 .orch-read-mono {
     font-family: var(--editor-font-family, Consolas, monospace);
-    font-size: 11px;
+    font-size: var(--fs-11);
 }
 
 /* 执行顺序：波次列 = 可并行，实线 = dependsOn，虚线 = 终审门。 */
 .orch-graph-card {
     padding: 10px 11px 9px;
     border: 1px solid var(--border, #d0d0d0);
-    border-radius: 8px;
+    border-radius: var(--r-md);
     background: var(--bg-subtle, rgba(127, 127, 127, .04));
 }
 .orch-graph-head { display: flex; align-items: center; gap: 8px; }
-.orch-graph-title { color: var(--text, #222); font-size: 12px; font-weight: 600; }
+.orch-graph-title { color: var(--text, #222); font-size: var(--fs-12); font-weight: 600; }
 .orch-graph-legend {
     display: flex;
     align-items: center;
@@ -226,7 +226,7 @@
     gap: 4px 10px;
     margin-left: auto;
     color: var(--muted, #888);
-    font-size: 10px;
+    font-size: var(--fs-11);
 }
 .orch-legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .orch-legend-item i { display: inline-block; }
@@ -253,10 +253,10 @@
     gap: 4px;
     border: 0;
     padding: 2px 6px;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     background: transparent;
     color: var(--muted, #888);
-    font-size: 10.5px;
+    font-size: var(--fs-11);
     cursor: pointer;
 }
 .orch-link-btn:hover { color: var(--text, #222); background: var(--hover, rgba(127, 127, 127, .12)); }
@@ -287,11 +287,11 @@
 }
 .orch-graph-node .orch-graph-node-id {
     fill: var(--accent, #3b82f6);
-    font-size: 10px;
+    font-size: var(--fs-11);
     font-weight: 700;
     font-family: var(--editor-font-family, monospace);
 }
-.orch-graph-node .orch-graph-node-title { fill: var(--text, #222); font-size: 10px; }
+.orch-graph-node .orch-graph-node-title { fill: var(--text, #222); font-size: var(--fs-11); }
 .orch-graph-node.review rect { fill: var(--panel2, var(--panel, #fff)); stroke-dasharray: 4 3; }
 .orch-graph-node.review .orch-graph-node-id { fill: var(--muted, #888); }
 .orch-graph-node.barrier rect { fill: transparent; stroke-dasharray: 3 3; }
@@ -305,21 +305,21 @@
 .orch-graph-edge.review { stroke-dasharray: 4 3; stroke: var(--muted, #888); }
 .orch-graph-wave-label {
     fill: var(--muted, #888);
-    font-size: 9.5px;
+    font-size: var(--fs-11);
     font-weight: 600;
     letter-spacing: .03em;
 }
 .orch-graph-wave-count {
     fill: var(--accent, #3b82f6);
-    font-size: 9px;
+    font-size: var(--fs-11);
     font-family: var(--editor-font-family, monospace);
 }
-.orch-graph-error { color: var(--danger, #d9534f); font-size: 11px; line-height: 1.5; white-space: pre-wrap; }
+.orch-graph-error { color: var(--danger, #d9534f); font-size: var(--fs-11); line-height: 1.5; white-space: pre-wrap; }
 .orch-graph-error[hidden] { display: none; }
 .orch-graph-note {
     margin-top: 5px;
     color: var(--muted, #888);
-    font-size: 10.5px;
+    font-size: var(--fs-11);
     line-height: 1.5;
     white-space: pre-wrap;
 }
@@ -331,7 +331,7 @@
     gap: 8px;
     padding: 10px 12px;
     border: 1px solid var(--border, #d0d0d0);
-    border-radius: 8px;
+    border-radius: var(--r-md);
     background: var(--bg-subtle, rgba(127, 127, 127, .04));
 }
 .orch-batch-head { display: flex; align-items: flex-start; gap: 8px; }
@@ -339,17 +339,17 @@
     flex: 1;
     min-width: 0;
     color: var(--text, #222);
-    font-size: 13px;
+    font-size: var(--fs-13);
     font-weight: 600;
     line-height: 1.45;
     word-break: break-word;
 }
 .orch-batch-spec {
     padding: 8px 10px;
-    border-radius: 7px;
+    border-radius: var(--r-sm);
     background: color-mix(in srgb, var(--text) 7%, transparent);
     color: var(--text, #222);
-    font-size: 12px;
+    font-size: var(--fs-12);
     line-height: 1.6;
     white-space: pre-wrap;
     word-break: break-word;
@@ -368,13 +368,13 @@
     padding: 0;
     background: transparent;
     color: var(--accent, #3b82f6);
-    font-size: 10.5px;
+    font-size: var(--fs-11);
     cursor: pointer;
 }
 .orch-desc-toggle:hover { text-decoration: underline; }
 .orch-batch-meta {
     color: var(--muted, #888);
-    font-size: 11px;
+    font-size: var(--fs-11);
     line-height: 1.5;
     word-break: break-word;
 }
@@ -383,7 +383,7 @@
     min-width: 0;
     overflow: hidden;
     color: var(--muted, #888);
-    font-size: 10.5px;
+    font-size: var(--fs-11);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -393,10 +393,10 @@
     align-items: center;
     margin-top: 1px;
     padding: 1px 7px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: rgba(59, 130, 246, .14);
     color: #3b82f6;
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 600;
 }
 
@@ -407,10 +407,10 @@
     gap: 8px 14px;
     padding: 10px;
     border: 1px solid var(--border, #d0d0d0);
-    border-radius: 8px;
+    border-radius: var(--r-md);
 }
 
-.orch-error { color: #d9534f; font-size: 12px; white-space: pre-wrap; min-height: 1em; }
+.orch-error { color: #d9534f; font-size: var(--fs-12); white-space: pre-wrap; min-height: 1em; }
 .orch-preview {
     margin: 0;
     min-height: 64px;
@@ -418,8 +418,8 @@
     overflow: auto;
     padding: 9px 10px;
     background: color-mix(in srgb, var(--text) 7%, transparent);
-    border-radius: 6px;
-    font-size: 12px;
+    border-radius: var(--r-sm);
+    font-size: var(--fs-12);
     white-space: pre-wrap;
 }
 
@@ -434,7 +434,7 @@
     border-bottom: 1px solid var(--border);
     background: var(--panel);
 }
-.orch-board-title { font-weight: 650; font-size: 13px; letter-spacing: .01em; }
+.orch-board-title { font-weight: 650; font-size: var(--fs-13); letter-spacing: .01em; }
 .orch-board-dir-toggle {
     flex: none;
     display: grid;
@@ -443,7 +443,7 @@
     height: 26px;
     padding: 0;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-sm);
     background: transparent;
     color: var(--muted);
     cursor: pointer;
@@ -471,7 +471,7 @@
     gap: 5px;
     padding: 9px 11px;
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--r-md);
     background: var(--panel2);
     color: var(--text);
     text-align: left;
@@ -484,30 +484,30 @@
     background: color-mix(in srgb, var(--accent) 11%, var(--panel2));
 }
 .orch-list-row.attention .orch-row-title { color: var(--red, #d9534f); }
-.orch-row-title { font-size: 12.5px; font-weight: 600; line-height: 1.45; word-break: break-word; }
-.orch-row-meta { font-size: 10.5px; color: var(--muted); line-height: 1.4; }
-.orch-empty { padding: 16px 10px; color: var(--muted); font-size: 11.5px; line-height: 1.6; }
+.orch-row-title { font-size: var(--fs-13); font-weight: 600; line-height: 1.45; word-break: break-word; }
+.orch-row-meta { font-size: var(--fs-11); color: var(--muted); line-height: 1.4; }
+.orch-empty { padding: 16px 10px; color: var(--muted); font-size: var(--fs-12); line-height: 1.6; }
 
 .orch-detail-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.orch-detail-title { font-size: 18px; font-weight: 650; line-height: 1.35; }
-.orch-detail-goal { margin-top: 6px; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.orch-detail-title { font-size: var(--fs-16); font-weight: 650; line-height: 1.35; }
+.orch-detail-goal { margin-top: 6px; color: var(--muted); font-size: var(--fs-13); line-height: 1.6; }
 .orch-stats {
     display: inline-block;
     margin: 10px 0 2px;
     padding: 5px 9px;
     border: 1px solid var(--border);
-    border-radius: 7px;
+    border-radius: var(--r-sm);
     background: var(--panel2);
     color: var(--muted);
-    font-size: 10.5px;
+    font-size: var(--fs-11);
     line-height: 1.5;
 }
 .orch-state {
     padding: 2px 8px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: color-mix(in srgb, var(--muted) 14%, transparent);
     color: var(--muted);
-    font-size: 10.5px;
+    font-size: var(--fs-11);
     line-height: 1.5;
 }
 .orch-state-running { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
@@ -525,7 +525,7 @@
 .orch-batch-row {
     padding: 10px 12px;
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--r-md);
     background: var(--panel2);
 }
 .orch-batch-row.review {
@@ -537,16 +537,16 @@
 .orch-batch-row.attention-blocked { border-color: color-mix(in srgb, var(--red) 55%, var(--border)); }
 .orch-batch-row.attention-running { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 .orch-batch-row-top { display: flex; align-items: flex-start; gap: 8px; }
-.orch-batch-title { font-size: 12.5px; font-weight: 600; flex: 1; min-width: 0; line-height: 1.45; }
-.orch-batch-state { flex: none; font-size: 10.5px; color: var(--muted); line-height: 1.5; }
-.orch-batch-meta { margin-top: 4px; font-size: 10.5px; color: var(--muted); line-height: 1.5; word-break: break-word; }
+.orch-batch-title { font-size: var(--fs-13); font-weight: 600; flex: 1; min-width: 0; line-height: 1.45; }
+.orch-batch-state { flex: none; font-size: var(--fs-11); color: var(--muted); line-height: 1.5; }
+.orch-batch-meta { margin-top: 4px; font-size: var(--fs-11); color: var(--muted); line-height: 1.5; word-break: break-word; }
 .orch-batch-actions { display: flex; gap: 4px; margin-top: 7px; flex-wrap: wrap; }
 .orch-board-graph { margin: 10px 0 4px; }
 
-.orch-events { margin-top: 14px; font-size: 12px; }
+.orch-events { margin-top: 14px; font-size: var(--fs-12); }
 .orch-events summary { cursor: pointer; color: var(--muted, #888); }
 .orch-event-list { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
-.orch-event { font-family: var(--font-mono, monospace); font-size: 11px; color: var(--muted, #888); }
+.orch-event { font-family: var(--font-mono, monospace); font-size: var(--fs-11); color: var(--muted, #888); }
 
 @container (max-width: 1000px) {
     .orch-board-main { flex-direction: column; }
@@ -583,15 +583,15 @@
     .orch-board-detail { flex: 1 1 auto; }
 }
 .orch-section { margin-top: 14px; }
-.orch-section-title { font-size: 12px; font-weight: 650; margin-bottom: 6px; }
+.orch-section-title { font-size: var(--fs-12); font-weight: 650; margin-bottom: 6px; }
 .orch-session-row,
 .orch-agent-row {
     display: flex;
     align-items: center;
     gap: 8px;
     padding: 5px 8px;
-    border-radius: 6px;
-    font-size: 11px;
+    border-radius: var(--r-sm);
+    font-size: var(--fs-11);
     color: var(--muted, #888);
 }
 .orch-session-row:nth-child(odd),

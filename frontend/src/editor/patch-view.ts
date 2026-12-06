@@ -290,7 +290,6 @@ function render(doc: any, ctx: any) {
         ro.element.classList.add('patch-readonly-toggle');
         actions.appendChild(ro.element);
     }
-    let modeSelectEl: HTMLElement | null = null;
     if (plan && !plain) {
         const modeWrap = el('label', 'patch-mode');
         modeWrap.appendChild(el('span', 'patch-mode-label', '应用模式'));
@@ -307,7 +306,6 @@ function render(doc: any, ctx: any) {
         });
         modeWrap.appendChild(mode.element);
         actions.appendChild(modeWrap);
-        modeSelectEl = mode.control;
 
         const revertable = !!plan.patchId && !plan.external;
         const btnRevert = el('button', 'dlg-btn', '撤销');
@@ -337,7 +335,6 @@ function render(doc: any, ctx: any) {
     host.appendChild(head);
     // 去掉浏览器原生下拉外观：设置页同款触发器 + 浮层（原生 select 仍是值真源）。
     // 必须在 append 进 DOM 之后调，增强器要读布局算浮层位置。
-    if (modeSelectEl && typeof ctx.enhanceSelect === 'function') ctx.enhanceSelect(modeSelectEl);
 
     if (plan && !plain) {
         const toolbar = el('div', 'patch-subbar');

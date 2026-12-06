@@ -108,7 +108,6 @@ plugin/plugins.ts 2
 plugin/registries/plugin-file-actions.ts 1
 plugin/registries/plugin-services.ts 1
 reading/reading.ts 3
-settings/controls/settings-select.ts 4
 settings/controls/settings-theme.ts 1
 settings/panes/settings-pane-external-tools.ts 4
 settings/panes/settings-pane-plugins.ts 2

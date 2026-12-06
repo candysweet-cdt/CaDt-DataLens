@@ -7,7 +7,7 @@
 // 配置读写走 Go（WebToolsConfigGet / Save / ClearKey）。
 import {createInput, createSelect, createSwitch} from '../../core/form-controls.ts';
 import {copyTextToClipboard} from '../../core/clipboard.ts';
-import {pageHeader, statusBadge, stateBlock} from '../../core/ui-kit.ts';
+import {pageHeader, statusBadge, statusBadgeClass, stateBlock} from '../../core/ui-kit.ts';
 import {
     DEFAULT_PROVIDER_BASE_URL,
     EXTERNAL_CAPABILITIES,
@@ -155,7 +155,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     function setSaveState(text: any, tone: any) {
         saveState = {text, tone};
         if (headBadge) {
-            headBadge.className = 'ap-badge ap-badge-' + tone;
+            headBadge.className = statusBadgeClass(tone);
             headBadge.textContent = text;
         }
     }

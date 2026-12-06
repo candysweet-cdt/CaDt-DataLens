@@ -13,6 +13,7 @@ class FakeNode {
     parentNode: any;
     dataset: Record<string, any>;
     _classes: Set<string>;
+    attributes = new Map<string, string>();
     _listeners: Record<string, any>;
     constructor(tag) {
         this.tagName = String(tag || '').toLowerCase();
@@ -36,6 +37,10 @@ class FakeNode {
         this.children = [];
         for (const node of nodes) this.appendChild(node);
     }
+    get options() { return this.children; }
+    get selectedIndex() { return this.options.findIndex((option) => option.selected); }
+    setAttribute(name, value) { this.attributes.set(name, value); }
+    getAttribute(name) { return this.attributes.get(name) ?? null; }
     addEventListener(type, fn) { this._listeners[type] = fn; }
     removeChild(node) {
         this.children = this.children.filter((child) => child !== node);
@@ -61,6 +66,8 @@ function installDom() {
     // document 桩：只实现 createElement/createTextNode 两个被测入口，
     // 没有完整 lib.dom 接口，故经 any 别名写入 globalThis。
     const g: any = globalThis;
+    g.HTMLSelectElement = FakeNode;
+    g.MutationObserver = class { observe() {} };
     g.document = {
         createElement: (tag) => new FakeNode(tag),
         createTextNode: (text) => ({textContent: text, children: []}),

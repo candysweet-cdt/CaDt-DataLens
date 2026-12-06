@@ -28,7 +28,6 @@ type LifecyclePaneDeps = {
     applySettings: () => void;
     flash: (msg: string, error?: boolean) => void;
     confirmAction: ConfirmDialogFn;
-    enhanceSelect?: (el: HTMLSelectElement) => void;
     analyzeDangerousCommand?: (cmd: string) => { dangerous?: boolean; label?: string; segment?: string } | null;
     getWorkspace: () => string;
     sessionPathKey: (ws: string) => string;
@@ -331,10 +330,6 @@ function openHookEditor(entry: any) {
         matchRow,
         editorRow('超时（秒）', timeoutIn.element, '1–600 秒，到点强制停止').row,
     );
-    // 弹窗挂在 body，enhanceSetSelects 扫不到——挂载后手动走设置页的行式下拉增强
-    // （gen-settings 先例），原生 select 露系统外观是被表单硬规范禁的场景；
-    // 增强器选完派发原生 change，匹配器行的显隐联动不受影响
-    if (typeof deps.enhanceSelect === 'function') deps.enhanceSelect(eventSel.control);
     const footBox = modal.querySelector('.lifecycle-modal-foot') as HTMLElement;
     footBox.textContent = '';
     footBox.append(

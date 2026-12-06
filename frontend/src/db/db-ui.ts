@@ -52,7 +52,6 @@ type DbUiDeps = {
     logActivity: (kind: string, key: string, detail?: Record<string, unknown>) => void;
     copyText: (text: string) => void;
     ctxMenu: DbUiCtxMenu;
-    enhanceSelect?: (el: HTMLSelectElement) => void;
     openConfirmDialog: (msg: string, action: () => void, okLabel?: string, title?: string, variant?: string) => void;
     openDbConsoleTab: (entry: unknown) => void;
     openDbRedisKeyTab: (entry: unknown, db: unknown, key: unknown) => void;
@@ -209,7 +208,6 @@ function dsDeps() {
         get backend() { return deps.backend; },
         get flash() { return deps.flash; },
         get openConfirmDialog() { return deps.openConfirmDialog; },
-        get enhanceSelect() { return deps.enhanceSelect; },
         listWorkspaceRefs: () => listForWorkspace()
             .filter((e: any) => e.kind === 'mysql' || e.kind === 'mariadb')
             .map((e: any) => ({connectionId: e.connectionId, kind: e.kind})),
@@ -751,7 +749,7 @@ function renderSidebar() {
     const addBtn = document.createElement('button');
     addBtn.type = 'button';
     addBtn.className = 'db-btn primary';
-    addBtn.innerHTML = iconSvg('plus', 11) + '<span>新建连接</span>';
+    addBtn.innerHTML = iconSvg('plus', 12) + '<span>新建连接</span>';
     addBtn.addEventListener('click', () => {
         const rect = addBtn.getBoundingClientRect();
         openCreateMenu({left: rect.left, bottom: rect.bottom});

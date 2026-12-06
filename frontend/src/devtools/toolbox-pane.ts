@@ -136,15 +136,7 @@ export function createToolboxPane(deps: ToolboxDeps) {
 
     function renderOptionSelect(): void {
         els.optionSel.element.style.display = state.converter.options ? '' : 'none';
-        els.optionSel.element.textContent = '';
-        if (!state.converter.options) return;
-        for (const opt of state.converter.options) {
-            const item = el('option');
-            (item as HTMLOptionElement).value = opt.value;
-            item.textContent = opt.label;
-            if (opt.value === state.option) (item as HTMLOptionElement).selected = true;
-            els.optionSel.element.append(item);
-        }
+        els.optionSel.setOptions(state.converter.options ?? [], state.option);
     }
 
     function buildGrid(page: HTMLElement): void {

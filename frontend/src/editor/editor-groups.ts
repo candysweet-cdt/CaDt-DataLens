@@ -63,7 +63,6 @@ interface EditorGroupsDeps {
     createMemoView: (...args: any[]) => any;
     createOrchestrationView: (...args: any[]) => any;
     createSideChatView: (...args: any[]) => any;
-    enhanceSelect: (...args: any[]) => any;
     findDocByPath: (...args: any[]) => any;
     flash: (...args: any[]) => any;
     fmtSize: (...args: any[]) => any;
@@ -1459,7 +1458,6 @@ function patchViewContext() {
         // 补丁视图的「只读」开关：改标签只读锁（与右键菜单同一状态），锁变化会触发本视图重渲染
         setDocReadOnly: (doc: any, locked: any) => deps.setDocReadOnly(doc, locked),
         // 原生 select 的浮层增强（设置页同款），用于去掉「应用模式」的浏览器原生下拉外观
-        enhanceSelect: (sel: any) => deps.enhanceSelect(sel),
         openConfirmDialog: (message: any, action: any, okLabel: any, title: any, variant: any, options: any) => deps.openConfirmDialog(message, action, okLabel, title, variant, options),
     };
     return patchViewHostCtx;

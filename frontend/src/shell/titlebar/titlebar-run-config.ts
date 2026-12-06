@@ -25,8 +25,8 @@ interface RunDeps {
 
 // 局部键 → 注册表键（原散落 SVG 已收编 core/icons.js）
 const RUN_POP_ICONS = {
-    doc: iconSvg('file', 15),
-    edit: iconSvg('rename', 15),
+    doc: iconSvg('file', 16),
+    edit: iconSvg('rename', 16),
 };
 
 // 「所有配置」组默认折叠（JetBrains 同款），展开状态只活在本模块内存里

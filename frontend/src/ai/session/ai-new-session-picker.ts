@@ -38,7 +38,7 @@ function basename(dir: any) {
 function addRow(menu: any, {icon, label, tip, onClick}: any) {
     const row = el('button', 'ai-new-session-pop-item') as HTMLButtonElement;
     row.type = 'button';
-    row.innerHTML = iconSvg(icon, 13);
+    row.innerHTML = iconSvg(icon, 14);
     const text = el('span', '', label);
     row.appendChild(text);
     if (tip) row.dataset.tip = tip;

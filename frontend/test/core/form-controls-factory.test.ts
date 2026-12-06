@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import {join, dirname, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import ts from 'typescript';
 import {
     createSwitch,
     createSelect,
@@ -33,6 +34,8 @@ function fakeEl(tag) {
     return {
         tag,
         className: '',
+        textContent: '',
+        get text() { return this.textContent; },
         children: [],
         attrs: {},
         dataset: {},
@@ -41,6 +44,9 @@ function fakeEl(tag) {
         placeholder: '',
         append(...nodes) { this.children.push(...nodes); },
         appendChild(node) { this.children.push(node); return node; },
+        replaceChildren(...nodes) { this.children = nodes; },
+        getAttribute(key) { return this.attrs[key] ?? null; },
+        classList: {add() {}, toggle() {}},
         setAttribute(key, value) { this.attrs[key] = String(value); },
         addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
         dispatchEvent(evt) { for (const fn of this.listeners[evt.type] || []) fn(evt); return true; },
@@ -53,8 +59,22 @@ function fakeEl(tag) {
     // 桩只需要 type 一个字段，这里就地放宽，行为不变（仍是构造时赋一个 type）。
     constructor(type) { (this as any).type = type; }
 };
+class FakeSelect {
+    children: any[];
+    constructor() {
+        const {value, ...node} = fakeEl('select');
+        Object.assign(this, node);
+    }
+    get options() { return this.children; }
+    get selectedIndex() { return this.options.findIndex((option) => option.selected); }
+    set selectedIndex(index) { this.options.forEach((option, i) => { option.selected = index === i; }); }
+    get value() { return this.options[this.selectedIndex]?.value ?? ''; }
+    set value(value) { this.selectedIndex = this.options.findIndex((option) => option.value === value); }
+}
+(globalThis as any).HTMLSelectElement = FakeSelect;
+(globalThis as any).MutationObserver = class { observe() {} };
 (globalThis as any).document = {
-    createElement: (tag) => fakeEl(tag),
+    createElement: (tag) => tag === 'select' ? new FakeSelect() : fakeEl(tag),
     createTextNode: (text) => ({textContent: String(text)}),
 };
 
@@ -74,18 +94,28 @@ test('createSwitch 生成 .set-switch 三段结构，control 是值真源', () =
         ['set-switch-track', 'set-switch-thumb']);
 });
 
-test('createSelect 带 .opt-select 且生成 option', () => {
-    const {element, control}: any = createSelect({
+test('createSelect 默认自绘，回填值和替换选项立即同步触发器且保持静默', () => {
+    let changes = 0;
+    const {element, control, setValue, setOptions}: any = createSelect({
         id: 'foo-scope',
+        className: 'toolbar-control',
+        variant: 'compact',
         options: [{value: 'a', label: 'A'}, {value: 'b', label: 'B', selected: true}],
+        onChange: () => changes++,
     });
-    assert.equal(element, control);
-    assert.equal(control.className, 'opt-select');
+    const [source, button] = element.children;
+    const label = button.children[0];
+    assert.equal(source, control);
+    assert.equal(element.className, 'set-select opt-select set-select-compact toolbar-control');
     assert.equal(control.id, 'foo-scope');
-    assert.equal(control.children.length, 2);
-    assert.equal(control.children[1].value, 'b');
-    assert.equal(control.children[1].textContent, 'B');
-    assert.equal(control.children[1].selected, true);
+    assert.equal(button.attrs.role, 'combobox');
+    assert.equal(label.textContent, 'B');
+    setValue('a');
+    assert.equal(label.textContent, 'A');
+    setOptions([{value: 'c', label: 'C'}], 'c');
+    assert.equal(label.textContent, 'C');
+    assert.equal(control.value, 'c');
+    assert.equal(changes, 0);
 });
 
 test('createInput / createTextarea 带封装 class 且透传常用属性与事件', () => {
@@ -324,7 +354,7 @@ test('createPathInput：dlg-input + 浏览按钮，onBrowse 收到 control；无
 
 // 存量快照。迁移一处就把对应数字减一；新增一处会让测试失败。
 const BASELINE = {
-    'index.html': 19, // palette-input 已改用 .dlg-input 封装
+    'index.html': 16,
     'src/ai/settings/ai-manage-dialogs.ts': 1,
     'src/ai/tools/ai-mcp-settings.ts': 2,
     // phase3 A2 把 ai-takeover 的补丁卡 / ask 卡拆成兄弟模块：4 处裸控件随域迁移
@@ -349,12 +379,12 @@ const BASELINE = {
     'src/ai/tools/ai-tool-cards.ts': 2,
     'src/editor/views/editor-browser-tab.ts': 1,
     'src/editor/views/editor-csv-view.ts': 1,
-    'src/editor/views/editor-sql-view.ts': 2,
+    'src/editor/views/editor-sql-view.ts': 1,
     'src/editor/menus/foot-menus.ts': 1,
     'src/editor/patch-view.ts': 4,
     'src/reading/reading.ts': 1,
     'src/settings/panes/settings-pane-envvars.ts': 1,
-    'src/settings/panes/settings-pane-lang.ts': 3,
+    'src/settings/panes/settings-pane-lang.ts': 2,
     'src/settings/panes/settings-pane-plugins.ts': 1,
     'src/terminal/terminal-ui.ts': 2,
 };
@@ -406,7 +436,7 @@ function countRawControls(text) {
     );
     let count = 0;
     for (const m of cleaned.matchAll(/<(?:input|select|textarea)\b[^>]*>/gi)) {
-        if (hasWrappedClass(m[0])) continue; // 带白名单封装 class 的静态写法才合规
+        if (isStaticSelect(m[0]) || hasWrappedClass(m[0])) continue; // 带白名单封装 class 的静态写法才合规
         count++;
     }
     for (const _m of cleaned.matchAll(/createElement\(\s*['"](?:input|select|textarea)['"]\s*\)/gi)) {
@@ -414,6 +444,72 @@ function countRawControls(text) {
     }
     return count;
 }
+
+function isStaticSelect(tag: string) {
+    if (!/^<select\b/i.test(tag)) return false;
+    const attributes = tag.replace(/"[^"]*"|'[^']*'/g, '""');
+    return /\sdata-app-select(?=\s|=|>)/i.test(attributes) &&
+        !/\s(?:multiple|size)(?=\s|=|>)/i.test(attributes);
+}
+
+function findRawSourceSelects(file: string, source: string) {
+    const candidates = /select\b|attachSelectDropdown/i.test(source);
+    if (!candidates) return [];
+    const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+    const problems: string[] = [];
+    const flag = (node: ts.Node) => problems.push(
+        file + ':' + (ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1),
+    );
+    function visit(node: ts.Node) {
+        if ((ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) && /<select\b/i.test(node.text)) {
+            flag(node);
+        }
+        if (ts.isCallExpression(node)) {
+            const called = node.expression;
+            const name = ts.isPropertyAccessExpression(called) ? called.name.text
+                : ts.isElementAccessExpression(called) && ts.isStringLiteralLike(called.argumentExpression)
+                    ? called.argumentExpression.text : called.getText(ast);
+            const argument = node.arguments[name === 'createElementNS' ? 1 : 0];
+            if (/^(?:createElement(?:NS)?|el|node|dialogNode)$/.test(name) &&
+                argument && ts.isStringLiteralLike(argument) && /^select$/i.test(argument.text)) flag(node);
+            if (name === 'attachSelectDropdown' && file !== 'src/core/controls/select-dropdown.ts') flag(node);
+        }
+        ts.forEachChild(node, visit);
+    }
+    visit(ast);
+    return problems;
+}
+
+test('统一下拉门禁识别原生 DOM 创建、模板和伪装成样式的静态下拉', () => {
+    for (const source of [
+        "document.createElement('select')",
+        'document["createElement"](' + '\u0060' + 'SELECT' + '\u0060' + ')',
+        'host.innerHTML = "<select class=\"opt-select\"></select>"',
+        'el("select")',
+        'attachSelectDropdown(sel, wrap)',
+    ]) assert.deepEqual(findRawSourceSelects('src/example.ts', source), ['src/example.ts:1']);
+    assert.deepEqual(findRawSourceSelects('src/example.ts', "// <select>\ncreateSelect()"), []);
+    assert.equal(isStaticSelect('<select class="opt-select">'), false);
+    assert.equal(isStaticSelect('<select class="data-app-select">'), false);
+    assert.equal(isStaticSelect('<select id="bound" data-app-select>'), true);
+    assert.equal(isStaticSelect('<select data-app-select multiple>'), false);
+});
+
+test('只从 createSelect 或已声明的静态 HTML 挂载应用下拉', () => {
+    const problems = [];
+    for (const file of sourceFiles()) {
+        const source = readFileSync(file, 'utf8');
+        const name = relative(FRONTEND, file).replace(/\\/g, '/');
+        if (name === 'index.html') {
+            for (const tag of source.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<select\b[^>]*>/gi)) {
+                if (!isStaticSelect(tag[0])) problems.push(name + ' ' + tag[0]);
+            }
+        } else {
+            problems.push(...findRawSourceSelects(name, source));
+        }
+    }
+    assert.deepEqual(problems, [], '动态单选用 createSelect()，静态单选声明 data-app-select');
+});
 
 function scan() {
     const counts = {};

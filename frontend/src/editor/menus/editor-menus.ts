@@ -38,6 +38,7 @@ interface EditorMenusDeps {
     jumpToPosition: any;
     newDocument: any;
     openBookmarkList: any;
+    openBrowserTab: any;
     openDialog: any;
     openFindBar: any;
     openFolderDialog: any;
@@ -375,6 +376,8 @@ function initContextMenus() {
                     }, 250);
                 }
             },
+            // 阅读正文里的 http(s) 链接走内置浏览器标签页（与编辑器预览同口径）
+            openBrowserTab: (url: any) => deps.openBrowserTab(url, ''),
             showFlash: (msg: any) => deps.flash(msg),
             chooseDirectory: async () => {
                 try {

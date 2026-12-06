@@ -406,7 +406,7 @@ export function createMavenPanel(deps: any) {
             const gate = document.createElement('div');
             gate.className = 'mv-gate';
             const icon = document.createElement('div');
-            icon.innerHTML = iconSvg('maven', 30);
+            icon.innerHTML = iconSvg('maven', 32);
             const text = document.createElement('div');
             text.textContent = trigger.reason || '这里还没有可显示的 Maven 项目。';
             gate.append(icon, text);
@@ -472,7 +472,7 @@ export function createMavenPanel(deps: any) {
         headMain.className = 'dialog-head-main';
         const headIcon = document.createElement('span');
         headIcon.className = 'dialog-icon';
-        headIcon.innerHTML = iconSvg('maven', 15);
+        headIcon.innerHTML = iconSvg('maven', 16);
         headMain.append(headIcon, Object.assign(document.createElement('span'), {
             className: 'dialog-title', textContent: '执行 Maven 目标',
         }));
@@ -480,7 +480,7 @@ export function createMavenPanel(deps: any) {
         headClose.type = 'button';
         headClose.className = 'dialog-close';
         headClose.setAttribute('aria-label', '关闭');
-        headClose.innerHTML = iconSvg('close', 10);
+        headClose.innerHTML = iconSvg('close', 12);
         headClose.addEventListener('click', () => close());
         head.append(headMain, headClose);
         box.appendChild(head);

@@ -51,6 +51,14 @@
     --scrollbar-size: calc(var(--sb-unit) * 4);       /* 语义：常规滚动区（8px） */
     --scrollbar-size-sm: calc(var(--sb-unit) * 3);    /* 语义：小控件/浮层（6px） */
     --scrollbar-thumb-radius: calc(var(--sb-unit) * 2);/* 语义：滑块圆角（4px，胶囊） */
+
+    /* 焦点环（全站唯一规格，方案见 docs/unfinished-plans/ui-modernization.md §2.5）。
+       用法固定为 `outline: 2px solid var(--focus-ring); outline-offset: 1px;`：
+       ① 实心 --accent 与深浅两套相邻表面都 ≥3:1（P1 调色后：深 surface-1 5.15 / surface-2 4.79 /
+          surface-0 6.14，浅 白底 5.61 / surface-1 5.24），半透明环达不到这个数，故不用 color-mix；
+       ② offset 1px 让环画在边框盒之外，不遮挡内容（内侧环会盖住 11px 小字）；
+       ③ 只挂在 :focus-visible 上，鼠标点击不显示环。 */
+    --focus-ring: var(--accent);
 }
 ::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); cursor: default; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -64,12 +72,27 @@ html, body {
     background: var(--bg);
     color: var(--text);
     font-family: var(--ui-font);
-    font-size: 13px;
+    font-size: var(--fs-13);
     overflow: hidden;
     user-select: none;
     -webkit-user-select: none;
     /* 外部拖放：落点区域由各自的 data-file-drop-target 标注（shell/file-drop-router.js）。
        这里只给全局的「可放置」光标语义，落点高亮见 .file-drop-target-active 段。 */
     --wails-drop-target: drop;
+}
+
+/* 减少动态效果：全站兜底。系统开启「减少动态效果」后关掉全部动画与过渡
+   （含 app.css / settings.css / overlay.css 的弹层弹入、tab 过渡与无限旋转 spinner）。
+   ai.css 里既有的 5 块局部 @media 规则保留不动——它们给个别元素做专门降级，
+   与本条并存不冲突（同为 !important 时按层叠顺序，后导入的 ai.css 局部规则优先）。 */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: .001ms !important;
+        animation-delay: 0s !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .001ms !important;
+        transition-delay: 0s !important;
+        scroll-behavior: auto !important;
+    }
 }
 

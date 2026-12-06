@@ -1,6 +1,6 @@
 # 前端表单控件规范（硬要求）
 
-> 2026-11-15 定。适用 `frontend/index.html` 与 `frontend/src/**/*.js`。
+> 2026-11-15 定。适用 `frontend/index.html` 与 `frontend/src/` 的应用代码。
 > 起因：项目长期混用自绘控件与浏览器原生控件，深色主题下「新增变量」等对话框冒出系统蓝勾选框、原生下拉；只改某一处样式会不断复发。
 
 ## 1. 硬规则
@@ -11,20 +11,20 @@
 | --- | --- | --- |
 | 开关 | `createSwitch()` | `label.set-switch` 三段结构 |
 | 紧凑行内复选框（文字在 label 内） | `createCheckbox()` | `label.set-check` 内含原生 checkbox + 文字 |
-| 下拉 | `createSelect()`；设置页行式下拉用 `createSettingsSelect()` | `select.opt-select`（设置页内自动自绘） |
+| 单选下拉 | `createSelect()`，返回完整触发器与选项浮层 | `<select data-app-select>`，应用启动时挂载 |
 | 单行输入 | `createInput()` | `input.dlg-input` / `input.ai-settings-input` |
 | 多行输入 | `createTextarea()` | `textarea.dlg-input` / `textarea.ai-settings-input.ai-settings-textarea` |
 
-工厂在 `frontend/src/core/form-controls.js`，返回 `{element, control}`：`element` 是要 append 进 DOM 的节点，`control` 是值真源（读 `.value` / `.checked` 用它）。沿用 `settings-select.js` 的惯例——原生控件仍是值真源，只是不再由业务代码手写。
+工厂在 `frontend/src/core/form-controls.ts`，返回 `{element, control}`：`element` 是要 append 进 DOM 的节点，`control` 是值真源（读 `.value` / `.checked` 用它）。下拉的 `control` 保留原生值与事件，页面挂载 `element`。
 
-**例外只有一个**：工厂实现（`core/form-controls.js`）自身创建原生 DOM，这是封装的内部实现，不算违规。
+动态原生下拉节点由 `core/form-controls.ts` 内部构造。
 
 ## 2. 标准写法
 
 ### 动态创建
 
 ```js
-import {createSwitch, createCheckbox, createSelect, createInput, createTextarea} from '../core/form-controls.js';
+import {createSwitch, createCheckbox, createSelect, createInput, createTextarea} from '../core/form-controls.ts';
 
 const enabled = createSwitch({id: 'foo-enabled', checked: true, onChange: save});
 row.appendChild(enabled.element);          // 读值：enabled.control.checked
@@ -38,6 +38,8 @@ const scope = createSelect({
     onChange: save,
 });
 row.appendChild(scope.element);
+scope.setValue('a'); // 同步标签，程序回填保持静默
+scope.setOptions([{value: 'c', label: 'C'}], 'c');
 
 const name = createInput({id: 'foo-name', placeholder: 'MY_API_KEY', spellcheck: false, autocomplete: 'off'});
 const prompt = createTextarea({id: 'foo-prompt', rows: 5, spellcheck: false});
@@ -49,7 +51,7 @@ const prompt = createTextarea({id: 'foo-prompt', rows: 5, spellcheck: false});
 <!-- 开关：三段结构固定；标签文字放行内的 .set-title，不要塞进 label（会挤坏 track） -->
 <label class="set-switch"><input type="checkbox" id="opt-foo"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
 
-<select id="opt-bar" class="opt-select"></select>
+<select id="opt-bar" data-app-select class="opt-select"></select>
 <input id="opt-baz" class="dlg-input" type="text" spellcheck="false" autocomplete="off">
 <textarea id="opt-qux" class="dlg-input ai-settings-textarea" rows="5" spellcheck="false"></textarea>
 ```
@@ -58,7 +60,7 @@ const prompt = createTextarea({id: 'foo-prompt', rows: 5, spellcheck: false});
 
 - `.set-switch`：隐藏原生 checkbox，用 `.set-switch-track` / `.set-switch-thumb` 自绘（`style.css` 约 9643 行）。
 - `.set-check`：紧凑行内复选框，label 内放原生 checkbox + 文字，外观沿用下方 `:where()` 全局兜底（不与 34×20 的开关混用）。
-- `.settings-content select` / `.opt-select`：`appearance:none` + SVG 箭头；设置页行式下拉由 `settings/settings-select.js` 增强成触发器 + 浮层，被增强的原生 select 加 `.set-select-native` 后隐藏。
+- 下拉由 `core/controls/select-dropdown.ts` 提供触发器和全局选项浮层。选择会更新原生值源并派发 `input` / `change`，Esc 由弹层栈处理。动态下拉可传 `variant: 'compact'`，业务类追加到布局容器。
 - `.dlg-input` / `.ai-settings-input`：统一边框、圆角、常态与聚焦背景、外发光。
 - `.ai-settings-textarea`：多行编辑器的字体、行高、最小高度；聚焦保持常态背景，不整块铺色。
 - `--field-focus-bg` 统一取 `var(--hover)`（中性、随主题协调），11 个主题不许再各写硬编码色值。
@@ -66,8 +68,9 @@ const prompt = createTextarea({id: 'foo-prompt', rows: 5, spellcheck: false});
 
 ## 4. 存量与执行
 
-- 存量裸控件允许保留，按文件登记在 `frontend/test/core/form-controls-factory.test.ts` 的 `BASELINE` 里。
-- 该测试扫描 `index.html` 与 `src/**/*.js`，任何新增裸用法都会让计数超过基线而失败。**BASELINE 只允许调小（迁移存量后），绝不允许调大。** 新增文件里出现裸用法同样失败。
+- 遗留的输入框、复选框和文本域按文件登记在 `frontend/test/core/form-controls-factory.test.ts` 的 `BASELINE` 中，迁移时只减不增。
+- 下拉门禁独立检查原生 DOM 创建与模板标签。静态 HTML 的下拉必须标记 `data-app-select`，仅写 `opt-select` 会失败。
+- Git 图谱三个筛选器的分支回填、选中、Esc 与焦点恢复由 `npm run test:smoke` 在真实浏览器中验证。
 - 新增 UI 与提交前都跑 `npm test`（见 `AGENTS.md`「验证与提交」）。
 - 迁移存量优先从动态创建点下手：`ai/ai-panel.js`、`ai/ai-takeover.js`、`ai/ai-tool-cards.js`、`editor/patch-view.js`、`explorer/global-search.js`、`settings/settings-pane-envvars.js`、`settings/settings-pane-plugins.js`、`terminal/terminal-ui.js` 等；每迁一处把对应基线数字减一。
 - **首轮已迁移（2026-11-15）**：`ai/ai-manage-dialogs.js`（1 个 select、1 个 textarea、3 个 input）与 `explorer/global-search.js`（1 个 select）改用工厂，基线相应从 6→1、3→2。迁移时给 `createInput` 传 `className` 覆盖默认 `.dlg-input`，保持各域原有外观零变化。
@@ -76,11 +79,11 @@ const prompt = createTextarea({id: 'foo-prompt', rows: 5, spellcheck: false});
 
 ## 5. 易错点
 
-- **`className` 是整段覆盖，不是追加**：`applyCommon` 里 `control.className = o.className`。只传域内类（如 `ai-settings-input`）会丢掉 `.dlg-input` 的圆角 / 字号 / hover 边框 / focus 外发光，肉眼像「没用封装」（2026-11-22 定时任务对话框反馈）。要「封装外观 + 域内布局」就并列写 `'dlg-input ai-settings-input'`。
+- 对输入框等沿用 `applyCommon` 的工厂，`className` 会覆盖默认类。只传域内类（如 `ai-settings-input`）会丢掉 `.dlg-input` 的圆角 / 字号 / hover 边框 / focus 外发光，肉眼像「没用封装」（2026-11-22 定时任务对话框反馈）。要「封装外观 + 域内布局」就并列写 `'dlg-input ai-settings-input'`。
 - 不要给 `.set-switch` 的 label 里塞文字，也不要只写 `<input type="checkbox">` 配 `accent-color`——那仍是原生组件。
 - 不要在域模块里 `import main.js` 的绑定来造控件；`core/form-controls.js` 无 deps、不依赖声明顺序，可直接 import。
 - 不要手写 `innerHTML` 拼表单控件再事后补 class：字符串里的标签同样会被静态扫描抓到。
-- 设置页之外的下拉若需要浮层增强，走 `createSettingsSelect` 的接线，不要复制浮层 DOM：工厂返回的 `enhanceSelect(sel)` 对单个 select 幂等增强（main.js 经 deps getter 注入到需要的域，如 `explorer/global-search.js` 的 AI 会话范围下拉）；增强后 wrap 继承原 select 的布局类，触发器外观由各域自己的样式适配（紧凑行在注入样式里覆盖 `.set-select-btn`）。已增强的 select 再调一次不会重复包装，只重新同步触发器文本——程序化改 `select.value` 不派发 change，面板刷新后可补一次调用。
+- 下拉的 `className` 追加到容器。程序回填优先用 `setValue()` 或 `setOptions()`，用户选择通过 `change` 通知业务。
 - **主副标题选项**：给 `<option>` 加 `data-subtitle`，`option.text` 写主标题（同时是触发器显示值），`settings-select.js` 会渲染成两行（`.ss-opt-rich` + `.ss-main` / `.ss-sub`）。没有该属性的选项保持单行，完全向后兼容；不要把「名字 · 描述」再拼进一个字符串里让它被截断。
 
 ## 6. fc- 组合控件（2026-11-28 起）

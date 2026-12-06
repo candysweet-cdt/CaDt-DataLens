@@ -411,7 +411,6 @@ langDeps.LANG_DEFS = LANG_DEFS;
 langDeps.ENCODINGS = ENCODINGS;
 langDeps.INDENTS = INDENTS;
 langDeps.EOLS = EOLS;
-langDeps.makeSelect = fmMod.makeSelect;
 const langMod = createSettingsPaneLang(langDeps);
 // 这两份 pane 在初始化时就要建好交互（原文件里是紧跟函数定义执行的顶层调用）
 langMod.setupFormatSettings();

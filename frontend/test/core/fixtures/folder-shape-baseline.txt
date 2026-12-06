@@ -24,7 +24,7 @@ reading            7
 settings           1                   panes,controls,runtime
 shell              14                  actions,titlebar,palette,sessions,update,windows,drop,workspace
 state              7                   # 6 → 7（2026-12-04）：+ai-user-questions-service.ts——B21 窗口提问服务（在途请求/计时器/草稿的唯一所有者）
-styles             8
+styles             9                   # 8 → 9（2026-12-06 P1）：+tokens.css——L0 几何令牌层（主题无关），ui-modernization §3.1 要求几何令牌独立成文件、不得进 themes.json；样式域仍是单一层级，无对应子目录可放
 terminal           7
 types              6                   # 5 → 6（2026-12）：+explorer-handle.d.ts——文件树能力面的跨域类型契约，state 不能 import 业务域类型故落 tier 0
 writing            0

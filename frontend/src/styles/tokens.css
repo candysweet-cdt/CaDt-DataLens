@@ -1,0 +1,100 @@
+/* tokens.css
+ * L0 几何令牌（主题无关，挂 :root）。方案见 docs/unfinished-plans/ui-modernization.md §3.1 / §3.0。
+ *
+ * **为什么在 :root 而不在 themes.json**：尺寸与主题无关——同一组件在深浅两套外观下几何必须一致，
+ * 主题只管颜色（护栏 test/core/theme-symmetry.test.ts 禁止 --r-* / --sp-* / --fs-* / --ctl-h-* /
+ * --dur-* / --z-* 出现在 themes.json）。与 base.css 的滚动条令牌同理（--sb-unit 体系保持独立不动）。
+ *
+ * **层叠位置**：main.ts 里紧跟 base.css 之后 import；base.css 的 --focus-ring / --sb-* 不在此重定义。
+ *
+ * 每个令牌的用途与允许的使用位置（写在各组注释里）：
+ *   间距 / 圆角 / 字号 / 控件高度 / 动效 / z 档位 —— 组件 CSS 一律引用令牌，
+ *   禁止再写裸 px（护栏 test/core/style-token-guard.test.ts 按文件基线只减不增）。
+ */
+
+:root {
+    /* ---- 间距 --sp-1..--sp-8（2/4/6/8/12/16/20/24）----
+       用途：组件内边距、元素间隙、列表行距。
+       允许位置：padding / margin / gap / inset 偏移。
+       禁止：拿它当控件高度或字号用（那两组有各自令牌）。 */
+    --sp-1: 2px;
+    --sp-2: 4px;
+    --sp-3: 6px;
+    --sp-4: 8px;
+    --sp-5: 12px;
+    --sp-6: 16px;
+    --sp-7: 20px;
+    --sp-8: 24px;
+
+    /* ---- 圆角 --r-xs..--r-full（收敛 20+ 档 → 6 档）----
+       统一取值规定（P1 口径）：
+         --r-xs   内联 chip（徽标、卡内标签）
+         --r-sm   标签 / 输入 / 按钮 / 列表行
+         --r-md   菜单 / popover / tooltip / 代码卡
+         --r-lg   对话框 / 设置卡片 / AI 卡片
+         --r-xl   大型浮层（灯箱、整页级面板）
+         --r-full 胶囊（pill、头像、进度条）
+       允许位置：border-radius 及其四个角简写。 */
+    --r-xs: 4px;
+    --r-sm: 6px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --r-xl: 16px;
+    --r-full: 999px;
+
+    /* ---- 字号 --fs-11..--fs-20（收敛 21 档 → 6 档）----
+       硬底线：最小 11px（§3.0），废 9 / 9.5 / 10 / 10.5 / 11.5 / 12.5 半像素档。
+       用途：正文 13（默认）/ 14（阅读态）/ 16（标题）/ 20（大标题），
+             元信息与徽标 11 / 12。允许位置：font-size。 */
+    --fs-11: 11px;
+    --fs-12: 12px;
+    --fs-13: 13px;
+    --fs-14: 14px;
+    --fs-16: 16px;
+    --fs-20: 20px;
+
+    /* ---- 控件高度 --ctl-h-xs..--ctl-h-lg（§3.0 尺寸档位）----
+         --ctl-h-xs  仅卡内内联 chip（代码复制、工具标签）——最小值，不得更小
+         --ctl-h-sm  次要控件、图标按钮
+         --ctl-h-md  默认控件高度（桌面默认 28×28）
+         --ctl-h-lg  主操作 / 大按钮
+       允许位置：height / min-height（配 line-height 时保持垂直居中）。 */
+    --ctl-h-xs: 20px;
+    --ctl-h-sm: 24px;
+    --ctl-h-md: 28px;
+    --ctl-h-lg: 32px;
+
+    /* ---- 动效 --dur-1..--dur-3 + --ease-out ----
+       用途：--dur-1 悬停/按下等微交互；--dur-2 浮层弹入、面板展开；
+             --dur-3 大面积位移（阅读模式切换）。
+       允许位置：transition-duration / animation-duration；缓动一律用 --ease-out。
+       减少动态效果由 base.css 的全局 @media (prefers-reduced-motion) 兜底。 */
+    --dur-1: 120ms;
+    --dur-2: 180ms;
+    --dur-3: 240ms;
+    --ease-out: cubic-bezier(.2, .7, .3, 1);
+
+    /* ---- z 档位 --z-*（从 core/overlay-stack.ts 的 OVERLAY_TIERS 档位表导出）----
+       档位表（低→高）：bar 100 < lightbox 1100 < dialog 2100 < modal 3100 < popover 4100 < menu 5100；
+       同档内按栈序自然后开在上（TIER_STEP_CAP 899，不越档）。
+       不进栈的常驻层：tooltip 9999、.app-toasts 6000，其余非栈层压在 1000 以下。
+       **允许位置**：只在「不进弹层栈的常驻层」与「栈外固定层」的 CSS 里用 var(--z-*)；
+       进栈的浮层一律由 overlayStack.open() 写内联 z-index，**不要**在 CSS 里再写档位。 */
+    --z-bar: 100;
+    --z-lightbox: 1100;
+    --z-dialog: 2100;
+    --z-modal: 3100;
+    --z-popover: 4100;
+    --z-menu: 5100;
+    --z-toast: 6000;
+    --z-tooltip: 9999;
+
+    /* ---- 按下态表面 --surface-pressed（方案 §4「状态态」，P2 补）----
+       用途：按钮 / 图标按钮 / 菜单项 / 列表行的 :active 态。
+       「表面阶下沉一档」：hover 抬到 --surface-3，按下再往黑压 12%——深浅两套都变暗，
+       **不用 transform 缩放**（按压反馈靠明度下沉，尺寸不变、不触发重排、不抖布局）。
+       为什么往黑压而不是往 --text / --bg 压：深色主题的 --text 是浅灰、浅色主题的 --bg 是纯白，
+       往它们混会一个变亮一个变暗，两个主题的按压语义就相反了；黑色是唯一在两套里都「下沉」的方向。
+       允许位置：background / background-color。 */
+    --surface-pressed: color-mix(in srgb, var(--surface-3) 88%, #000);
+}

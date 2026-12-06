@@ -23,7 +23,8 @@ export type AppPagesHostDeps = {
     toggleSidebarView: (view: string) => void;
     /** 工作区根（perWorkspace 页绑定的根优先，缺省回落当前根）。 */
     currentRoot: () => string;
-    backend: any;
+    /** 后端绑定面惰性取：组合根传的是 getter；当值透传会让页面的能力检测恒假（认知索引显示「当前版本不支持」）。 */
+    backend: () => any;
     settings: () => any;
     flash: (message: string, isError?: boolean) => void;
     openConfirmDialog: (...args: any[]) => void;
@@ -44,7 +45,7 @@ export function createAppPagesHost(deps: AppPagesHostDeps) {
     // 补丁库（应用页面，perWorkspace）：最近补丁列表 + 删除（Go 侧 PatchDelete 负责回收文件与摘索引）。
     function makePatchesPane(workspaceRoot: string) {
         return deps.createPatchesPane({
-            get backend() { return deps.backend; },
+            get backend() { return deps.backend(); },
             get flash() { return deps.flash; },
             get openConfirmDialog() { return deps.openConfirmDialog; },
             // 绑定的根优先：该标签页看哪个仓库由它决定，不随「当前根」漂移
@@ -60,7 +61,7 @@ export function createAppPagesHost(deps: AppPagesHostDeps) {
     function makeCognitionPage(workspaceRoot: string) {
         return deps.createCognitionPage({
             get settings() { return deps.settings(); },
-            get backend() { return deps.backend; },
+            get backend() { return deps.backend(); },
             get flash() { return deps.flash; },
             // 绑定的根优先：该标签页看哪个仓库由它决定
             get getWorkspace() { return () => String(workspaceRoot || '') || deps.currentRoot() || ''; },

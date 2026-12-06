@@ -13,7 +13,7 @@
 //   · 本模块**不持有状态**，全部事实经 deps 取（活引用，调用时求值）；
 //   · 不做排序以外的加工：字段就是对外契约，`shell/*.ts` 与 `get_state` 依赖它的形状；
 //   · 新建 / 重命名 / 删除会话属于「会话命令」，另一批迁（见
-//     docs/unfinished-plans/ai-module-dependency-inversion.md）。
+//     docs/finished-plans/ai-module-dependency-inversion.md）。
 import {aiTextOf} from '../core/ai-constants.ts';
 import {aiWorkspaceName} from '../panel/pure-imports.ts';
 import {workspaceKey} from './ai-session-scope.ts';

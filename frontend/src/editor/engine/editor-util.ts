@@ -160,7 +160,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     function virtualTabIcon(name: any) {
     const span = document.createElement('span');
     span.className = 'tab-icon';
-    span.innerHTML = iconSvg(name, 13);
+    span.innerHTML = iconSvg(name, 14);
     return span;
     }
 
@@ -203,7 +203,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
         if (i > 0) {
             const sep = document.createElement('span');
             sep.className = 'crumb-sep';
-            sep.innerHTML = iconSvg('chevron-right', 10);
+            sep.innerHTML = iconSvg('chevron-right', 12);
             deps.els.breadcrumb.appendChild(sep);
         }
         const s = document.createElement('span');

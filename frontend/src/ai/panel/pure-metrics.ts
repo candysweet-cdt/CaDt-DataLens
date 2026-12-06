@@ -154,7 +154,7 @@ export function paintRetryNote(bar: any, note: any) {
         item.className = 'ai-retry-note';
         const icon = document.createElement('span');
         icon.className = 'ai-retry-icon';
-        icon.innerHTML = iconSvg('refresh', 11);
+        icon.innerHTML = iconSvg('refresh', 12);
         item.append(icon);
         const timer = bar.querySelector('.ai-process-timer');
         bar.insertBefore(item, timer || null);

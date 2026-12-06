@@ -51,7 +51,7 @@ export function createPalette(options: any) {
             if (group.group) {
                 const head = document.createElement('div');
                 head.className = 'palette-group-head';
-                head.innerHTML = iconSvg(group.icon, 13);
+                head.innerHTML = iconSvg(group.icon, 14);
                 const title = document.createElement('span');
                 title.textContent = group.group;
                 head.appendChild(title);

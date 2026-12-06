@@ -23,7 +23,7 @@ const POP_ICONS = {
     plus: iconSvg('plus', 16),
     tag: iconSvg('tag', 16),
     check: iconSvg('circle-check', 16),
-    chevron: iconSvg('chevron-down', 10),
+    chevron: iconSvg('chevron-down', 12),
 };
 
 /** @param {HTMLElement | null} [pop] @returns {boolean} */

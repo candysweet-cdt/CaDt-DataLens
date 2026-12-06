@@ -471,7 +471,7 @@ function openCsvMaskDialog(doc: any) {
     headClose.type = 'button';
     headClose.className = 'dialog-close';
     headClose.setAttribute('aria-label', '关闭');
-    headClose.innerHTML = iconSvg('close', 10);
+    headClose.innerHTML = iconSvg('close', 12);
     headClose.addEventListener('click', () => closeDialog());
     head.append(headMain, headClose);
     root.appendChild(head);

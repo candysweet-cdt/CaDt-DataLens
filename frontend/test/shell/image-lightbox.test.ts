@@ -45,3 +45,13 @@ test('缩放锚点基于图片实际渲染框（getBoundingClientRect），不�
     assert.ok(/stage!\.scrollLeft\s*\+=/.test(zoom[0]) && /stage!\.scrollTop\s*\+=/.test(zoom[0]),
         '应把缩放后的锚点位移补进 scroll，而不是旧式 scrollLeft = contentX * ratio 覆盖');
 });
+
+test('宿主整段重建后灯箱能重搭 DOM，且全局监听不重复注册', () => {
+    const built = SRC.match(/function ensureBuilt\([\s\S]*?\n    \}/);
+    assert.ok(built, '应存在 ensureBuilt');
+    assert.ok(/root!?\.isConnected/.test(built[0]),
+        '应按 isConnected 判活：宿主 textContent=\'\' 重建后旧引用仍在、但节点已脱离文档');
+    assert.ok(/root\s*=\s*null/.test(built[0]), '失联时应丢弃旧 root 引用以便重搭 DOM');
+    assert.ok(!/addEventListener\('resize'/.test(built[0]) && !/MutationObserver/.test(built[0]),
+        '全局监听不得放在 ensureBuilt 内，否则每次重建都会重复注册');
+});

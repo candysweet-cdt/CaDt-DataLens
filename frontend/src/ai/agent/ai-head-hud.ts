@@ -564,12 +564,12 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
 
     if (el.chipAgents) {
         const iconEl = el.chipAgents.querySelector('.ai-chip-icon');
-        if (iconEl) iconEl.innerHTML = iconSvg('agents', 13);
+        if (iconEl) iconEl.innerHTML = iconSvg('agents', 14);
         el.chipAgents.addEventListener('click', () => toggleChipsPop('agents', el.chipAgents));
     }
     if (el.chipTerms) {
         const iconEl = el.chipTerms.querySelector('.ai-chip-icon');
-        if (iconEl) iconEl.innerHTML = iconSvg('terminal', 13);
+        if (iconEl) iconEl.innerHTML = iconSvg('terminal', 14);
         el.chipTerms.addEventListener('click', () => toggleChipsPop('terms', el.chipTerms));
     }
     // 点面板其他位置关闭 chips 弹层。chips pop 挂在面板内（.ai-popover 档），不进全局弹层栈，

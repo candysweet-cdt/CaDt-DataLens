@@ -53,7 +53,6 @@ type GlobalSearchDeps = {
     workspaceFolder: string;
     file: { path?: string; } | null;
     backend: import('../types/backend').Backend;
-    enhanceSelect?: ((sel: HTMLSelectElement) => void) | null | undefined;
     focusFindEditor: () => void;
     flash: (msg: string, isErr?: boolean) => void;
     openPaths: (paths: string[]) => unknown;
@@ -147,7 +146,7 @@ function ensureAISearchControls() {
             scheduleGlobalSearch();
         },
     });
-    const {control: modeSel} = createSelect({id: 'gs-ai-mode', className: 'gs-ai-mode'});
+    const {element: modeDropdown, control: modeSel} = createSelect({id: 'gs-ai-mode', className: 'gs-ai-mode'});
     modeSel.disabled = !globalSearch.aiEnabled;
     for (const [value, text] of [['brief', '简要（用户消息 + 每轮总结）'], ['full', '详细（全部消息）']]) {
         const option = document.createElement('option');
@@ -160,12 +159,9 @@ function ensureAISearchControls() {
         globalSearch.aiMode = modeSel.value === 'full' ? 'full' : 'brief';
         scheduleGlobalSearch();
     });
-    row.append(files.element, fuzzy.element, ai.element, modeSel);
+    row.append(files.element, fuzzy.element, ai.element, modeDropdown);
     // searchRow 恒在 DOM 内，parentElement 非空（类型面上 HTMLElement|null，cast 收窄）
     ( (searchRow.parentElement) as (HTMLElement)).insertBefore(row, searchRow.nextSibling);
-    // 浮层增强（设置页同款触发器 + Portal 浮层，弹出不再走浏览器原生样式）；
-    // 增强器幂等，原生 select 仍是值真源，deps 缺省（未接线）时保留原生外观兜底
-    if (typeof deps.enhanceSelect === 'function') deps.enhanceSelect(modeSel);
     globalSearch.aiControlsBound = true;
 }
 

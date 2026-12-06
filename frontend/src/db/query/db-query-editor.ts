@@ -45,7 +45,6 @@ interface QueryEditorDeps {
         DBCancel: (sid: string, qid: string) => Promise<unknown>;
     };
     flash: (msg: string, isError?: boolean) => void;
-    enhanceSelect?: (el: HTMLSelectElement) => void;
     logActivity?: (action: string, target: string, meta: Dict) => void;
     sessionLost?: () => Promise<boolean>;
     sessionRecovered?: () => void;
@@ -89,8 +88,6 @@ const limitSel = createSelect({
     ],
     title: '结果行数上限',
 });
-// 走设置页同款浮层增强（原生 select 仍是值真源）；db-limit-select 只管宽度
-if (typeof deps.enhanceSelect === 'function') deps.enhanceSelect(limitSel.element);
 limitSel.element.classList.add('db-limit-select');
 toolbar.append(runBtn, cancelBtn, limitSel.element);
 

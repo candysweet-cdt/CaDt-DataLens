@@ -39,7 +39,7 @@ export function createMessageCenter(ctx: any) {
         info: 'info',
     };
     // toast 图标 18px（.app-toast-icon 无 svg 尺寸规则，显式尺寸保持撑满）；面板行 CSS 统一 13px 覆盖
-    const kindIcon = (kind: any) => iconSvg((KIND_ICONS as Record<string, string>)[kind] || (KIND_ICONS as Record<string, string>).info, 18);
+    const kindIcon = (kind: any) => iconSvg((KIND_ICONS as Record<string, string>)[kind] || (KIND_ICONS as Record<string, string>).info,20);
 
     // 历史遗留：早期每轮结束都记一条「AI 任务完成」（标题固定），一轮一条会把列表刷成流水账。
     // 口径已改（完成不进消息中心，见 ai/core/ai-notify-policy.js），读取时把这类旧条目一次性剔掉，

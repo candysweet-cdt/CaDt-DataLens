@@ -63,7 +63,7 @@ function setupPluginSettingsNav() {
         parent.setAttribute('aria-expanded', 'true');
         // 与静态分组（snav-ai/snav-formats）同构：chev 折叠箭头 + 图标；
         // 图标直接内联填充——data-icon 注水只在设置弹窗打开时跑一次，动态节点晚于它就永远空白
-        parent.innerHTML = '<span class="snav-chev" aria-hidden="true"></span><span class="snav-ic">' + iconSvg('puzzle', 13) + '</span><span>插件设置</span>';
+        parent.innerHTML = '<span class="snav-chev" aria-hidden="true"></span><span class="snav-ic">' + iconSvg('puzzle', 14) + '</span><span>插件设置</span>';
         const children = document.createElement('div');
         children.className = 'snav-children';
         group.append(parent, children);
@@ -720,7 +720,7 @@ function renderPluginMarketList(listEl?: any, items?: any) {
         if (m.stars > 0) {
             const stars = document.createElement('span');
             stars.className = 'market-stars';
-            stars.innerHTML = iconSvg('star', 11) + '<span>' + m.stars + '</span>';
+            stars.innerHTML = iconSvg('star', 12) + '<span>' + m.stars + '</span>';
             meta.appendChild(stars);
         }
         if (!m.manifestOk) {

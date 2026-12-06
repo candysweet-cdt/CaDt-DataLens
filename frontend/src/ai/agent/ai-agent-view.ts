@@ -154,7 +154,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
         const verb = row.querySelector('.ai-agv-tool-verb');
         const label = row.querySelector('.ai-agv-tool-name');
         const meta = toolMeta ? toolMeta(block.name || 'tool', null) : null;
-        if (icon) icon.innerHTML = meta && meta.icon ? iconSvg(meta.icon, 13) : '';
+        if (icon) icon.innerHTML = meta && meta.icon ? iconSvg(meta.icon, 14) : '';
         if (verb) verb.textContent = meta && meta.verb ? meta.verb : '';
         if (label) {
             const suffix = failed ? ' · 失败' : '';
@@ -273,13 +273,17 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
         head.className = 'ai-think-head';
         const chev = document.createElement('span');
         chev.className = 'ai-think-chev';
-        chev.innerHTML = iconSvg('chevron-down', 10);
+        chev.innerHTML = iconSvg('chevron-down', 12);
         const label = document.createElement('span');
         label.className = 'ai-think-label';
         label.textContent = '已深度思考';
         head.append(chev, label);
+        // 可访问性：卡头是原生 button（Enter/Space 自带），初始折叠 → aria-expanded="false"，
+        // 点击开合时同步（块按 key 复用，节点与 class 跨刷新保持，不会弹回）。
+        head.setAttribute('aria-expanded', 'false');
         head.addEventListener('click', () => {
             const nowCollapsed = wrap.classList.toggle('collapsed');
+            head.setAttribute('aria-expanded', String(!nowCollapsed));
             if (!nowCollapsed) refollowAfterToolToggle(toolRowOwner.get(wrap));
         });
         const body = document.createElement('div');
@@ -628,7 +632,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
             compactBtn.type = 'button';
             compactBtn.className = 'ai-icon-btn ai-agv-compact';
             compactBtn.setAttribute('aria-label', '压缩上下文');
-            compactBtn.innerHTML = iconSvg('eraser', 13);
+            compactBtn.innerHTML = iconSvg('eraser', 14);
             compactBtn.addEventListener('click', () => {
                 liveSub.compactRequested = true;
                 flash('已请求压缩：当前工具轮结束后执行');
@@ -643,7 +647,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
                 compactBtn.type = 'button';
                 compactBtn.className = 'ai-icon-btn ai-agv-compact';
                 compactBtn.setAttribute('aria-label', '压缩上下文');
-                compactBtn.innerHTML = iconSvg('eraser', 13);
+                compactBtn.innerHTML = iconSvg('eraser', 14);
                 compactBtn.addEventListener('click', () => {
                     startSubCompact(record, {auto: false});
                     flash('已发起压缩：完成后唤醒将以精简上下文继续');
@@ -658,7 +662,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
             stopBtn.type = 'button';
             stopBtn.className = 'ai-icon-btn ai-agv-stop';
             stopBtn.setAttribute('aria-label', '停止子代理');
-            stopBtn.innerHTML = iconSvg('stop', 13);
+            stopBtn.innerHTML = iconSvg('stop', 14);
             stopBtn.addEventListener('click', () => {
                 // 手动停止 = 连同它派出的子代理 / 孙代理递归停掉，避免留下没人收结论的孤儿任务
                 stopSubAgentDeep(liveSub, '用户在详情视图停止');

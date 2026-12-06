@@ -7,6 +7,7 @@ import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readAllStyles} from '../_helpers/css.ts';
 import {panelSource} from './_helpers/panel-source.ts';
+import {BUILTIN_UI_THEMES} from '../../src/core/theme-model.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 // 纯函数已随瘦身搬进 panel/pure-*：拼成一份断言（export 剥掉，锚点仍是 `function xxx(`）。
@@ -42,9 +43,17 @@ test('权限图标有显式尺寸，主题只改颜色不改显示', () => {
     assert.match(css, /#ai-permission \.ai-permission-label \{[^}]*text-overflow:\s*ellipsis;/s);
 });
 
-test('浅色下权限胶囊有可见的 hover：danger 不再强制透明', () => {
-    assert.match(css, /html\[data-theme="light"\] \.ai-composer \.ai-pill:hover \{[^}]*background:\s*var\(--hover\)/s);
-    assert.match(css, /html\[data-theme="light"\] \.ai-composer \.ai-pill\.active:hover \{[^}]*background:\s*color-mix\(/s);
-    assert.match(css, /html\[data-theme="light"\] #ai-permission\.ai-pill\.danger:hover \{[^}]*background:\s*color-mix\(/s);
-    assert.doesNotMatch(css, /html\[data-theme="light"\] #ai-permission\.ai-pill\.danger:hover \{[^}]*background:\s*transparent;/s);
+test('权限胶囊 hover 态走 --ai-pill-* 令牌；浅色三档 hover 底色都可见（danger 不再强制透明）', () => {
+    // 浅色差异已令牌化（方案 §3.3 / §5.4）：规则只写一遍，主题差异落在 themes.json 的令牌值上。
+    assert.match(css, /\.ai-pill:hover \{[^}]*background:\s*var\(--ai-pill-hover-bg\)/s);
+    assert.match(css, /\.ai-pill\.active:hover \{[^}]*background:\s*var\(--ai-pill-active-hover-bg\)/s);
+    assert.match(css, /#ai-permission\.ai-pill\.danger:hover \{[^}]*background:\s*var\(--ai-pill-danger-hover-bg\)/s);
+    // 浅色下三档 hover 底色必须真的可见：transparent 等于「hover 没反馈」。
+    const light = BUILTIN_UI_THEMES.find((theme) => theme.id === 'light');
+    assert.ok(light, '缺少内置浅色主题');
+    for (const token of ['--ai-pill-hover-bg', '--ai-pill-active-hover-bg', '--ai-pill-danger-hover-bg']) {
+        const value = String(light.vars[token] || '').trim();
+        assert.ok(value, `浅色主题必须声明 ${token}`);
+        assert.notEqual(value, 'transparent', `浅色 ${token} 不得为 transparent（hover 会没反馈）`);
+    }
 });

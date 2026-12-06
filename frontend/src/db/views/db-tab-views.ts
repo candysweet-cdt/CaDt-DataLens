@@ -67,7 +67,7 @@ function mountWithSession(deps?: any, doc?: any, build?: any) {
         gate.className = 'db-tab-gate';
         const ic = document.createElement('div');
         ic.className = 'db-gate-icon';
-        ic.innerHTML = iconSvg('database', 22);
+        ic.innerHTML = iconSvg('database', 20);
         const msg = document.createElement('div');
         msg.className = 'db-gate-title';
         gate.append(ic, msg);
@@ -571,7 +571,6 @@ export function createDbTableTabView(deps?: any, doc?: any) {
                 flash: deps.flash,
                 settings: deps.settings,
                 logActivity: deps.logActivity,
-                get enhanceSelect() { return deps.enhanceSelect; },
                 get ctxMenu() { return deps.ctxMenu; },
                 get copyText() { return deps.copyText; },
                 get sessionLost() { return hooks.sessionLost; },
@@ -617,7 +616,6 @@ export function createDbRedisKeyTabView(deps?: any, doc?: any) {
                 get backend() { const st = getSessionState(t.entryId); return st ? (st.api || deps.backend) : deps.backend; },
                 flash: deps.flash,
                 get logActivity() { return deps.logActivity; },
-                get enhanceSelect() { return deps.enhanceSelect; },
                 get ctxMenu() { return deps.ctxMenu; },
                 get copyText() { return deps.copyText; },
                 get openConfirmDialog() { return deps.openConfirmDialog; },
@@ -641,7 +639,7 @@ export function createDbConsoleTabView(deps?: any, doc?: any) {
     const head = document.createElement('div');
     head.className = 'db-console-head';
     const headIc = document.createElement('span');
-    headIc.innerHTML = iconSvg('terminal', 13);
+    headIc.innerHTML = iconSvg('terminal', 14);
     const headName = document.createElement('span');
     headName.className = 'db-console-name';
     const headMeta = document.createElement('span');
@@ -649,7 +647,7 @@ export function createDbConsoleTabView(deps?: any, doc?: any) {
     const disconnectBtn = document.createElement('button');
     disconnectBtn.type = 'button';
     disconnectBtn.className = 'db-btn';
-    disconnectBtn.innerHTML = iconSvg('close', 11) + '<span>断开连接</span>';
+    disconnectBtn.innerHTML = iconSvg('close', 12) + '<span>断开连接</span>';
     disconnectBtn.addEventListener('click', () => {
         disconnectSession(c.entryId);
     });
@@ -678,7 +676,6 @@ export function createDbConsoleTabView(deps?: any, doc?: any) {
             flash: deps.flash,
             logActivity: deps.logActivity,
             settings: deps.settings,
-            get enhanceSelect() { return deps.enhanceSelect; },
             get sessionLost() { return hooks.sessionLost; },
             get sessionRecovered() { return hooks.sessionRecovered; },
         });

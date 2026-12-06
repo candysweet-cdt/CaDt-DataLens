@@ -38,7 +38,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
 
     // 展开箭头走 icons.js 注册表（图标规范：不手写文字符号），open 态由 CSS 旋转 90°
     function arrowGlyph() {
-        return iconSvg('chevron-right', 10);
+        return iconSvg('chevron-right', 12);
     }
 
     // entryId → 展开与清单缓存；会话重连/断开时整条清空（db/servoer 清单随会话失效）
@@ -367,7 +367,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
         if (icon) {
             const ic = document.createElement('span');
             ic.className = 'db-tree-ic';
-            ic.innerHTML = iconSvg(icon, 13);
+            ic.innerHTML = iconSvg(icon, 14);
             row.appendChild(ic);
         }
         return row;

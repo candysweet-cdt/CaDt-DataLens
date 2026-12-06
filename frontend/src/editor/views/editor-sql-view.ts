@@ -3,6 +3,7 @@
 //
 // deps 经 Object.create 委托继承 editor-groups 的 getter 集，另接
 // updateStatus（核心）与 exitSplitView（分屏预览域）的转发箭头。
+import {createSelect} from '../../core/form-controls.ts';
 
 // 边界动态数据（doc / SQL 结果 / 导入信息）按读写字段收窄。
 type Dict = Record<string, any>;
@@ -97,20 +98,18 @@ function createSqlView(doc: SqlDoc): void {
     const hint = document.createElement('span');
     hint.className = 'sql-hint';
     hint.textContent = '查询临时副本，不会修改原文件';
-    const limit = document.createElement('select');
-    limit.className = 'sql-limit opt-select';
-    for (const n of [100, 500, 1000, 5000]) {
-        const option = document.createElement('option');
-        option.value = String(n);
-        option.textContent = '最多 ' + n + ' 行';
-        limit.appendChild(option);
-    }
-    limit.value = '500';
+    const limit = createSelect({
+        options: [100, 500, 1000, 5000].map((value) => ({value, label: '最多 ' + value + ' 行'})),
+        value: 500,
+        className: 'sql-limit',
+        variant: 'compact',
+        title: '结果行数上限',
+    });
     const reimport = document.createElement('button');
     reimport.type = 'button';
     reimport.className = 'sql-btn';
     reimport.textContent = '重新导入';
-    bar.append(meta, hint, limit, reimport);
+    bar.append(meta, hint, limit.element, reimport);
     const queryWrap = document.createElement('div');
     queryWrap.className = 'sql-query-wrap';
     const input = document.createElement('textarea');
@@ -129,7 +128,7 @@ function createSqlView(doc: SqlDoc): void {
     result.className = 'sql-result-wrap';
     wrap.append(bar, queryWrap, status, result);
     doc.pane.appendChild(wrap);
-    doc.sqlEl = {wrap, meta, input, run, status, result, limit, reimport};
+    doc.sqlEl = {wrap, meta, input, run, status, result, limit: limit.control, reimport};
     run.addEventListener('click', () => runSqlQuery(doc));
     reimport.addEventListener('click', () => importSqlDoc(doc, true));
     input.addEventListener('keydown', (e) => {
@@ -138,7 +137,7 @@ function createSqlView(doc: SqlDoc): void {
             runSqlQuery(doc);
         }
     });
-    limit.addEventListener('change', () => {
+    limit.control.addEventListener('change', () => {
         if (doc.sqlInfo) runSqlQuery(doc);
     });
 }

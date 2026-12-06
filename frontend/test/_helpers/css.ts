@@ -13,8 +13,8 @@ import {fileURLToPath} from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const STYLE_DIR = join(HERE, '..', '..', 'src', 'styles');
 
-// 与 main.js 的 import 顺序一致（base 最先、theme-light 最后）。
-const ORDER = ['base', 'app', 'ai', 'terminal', 'writing', 'settings', 'overlay', 'theme-light'];
+// 与 main.js 的 import 顺序一致（base 最先、tokens 紧随、theme-light 最后）。
+const ORDER = ['base', 'tokens', 'app', 'ai', 'terminal', 'writing', 'settings', 'overlay', 'theme-light'];
 
 /** 合并后的全局样式文本（按原 style.css 的行序）。 */
 export function readAllStyles() {

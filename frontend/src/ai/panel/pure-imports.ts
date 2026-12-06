@@ -144,7 +144,7 @@ export function paintQueueNote(bar: any, note: any) {
         item.className = 'ai-queue-note';
         const icon = document.createElement('span');
         icon.className = 'ai-queue-icon';
-        icon.innerHTML = iconSvg('refresh', 11);
+        icon.innerHTML = iconSvg('refresh', 12);
         item.append(icon);
         const timer = bar.querySelector('.ai-process-timer');
         bar.insertBefore(item, timer || null);

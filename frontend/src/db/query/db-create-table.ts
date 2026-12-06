@@ -93,7 +93,7 @@ export function openCreateTableForm({backend, info, logActivity, onCreated}: For
     const addColBtn = document.createElement('button');
     addColBtn.type = 'button';
     addColBtn.className = 'db-btn';
-    addColBtn.innerHTML = iconSvg('plus', 11) + '<span>加一列</span>';
+    addColBtn.innerHTML = iconSvg('plus', 12) + '<span>加一列</span>';
     addColBtn.addEventListener('click', () => addColumnRow());
     form.appendChild(addColBtn);
 
@@ -131,7 +131,7 @@ export function openCreateTableForm({backend, info, logActivity, onCreated}: For
         rm.type = 'button';
         rm.className = 'db-tree-act';
         rm.title = '删除此列';
-        rm.innerHTML = iconSvg('close', 11);
+        rm.innerHTML = iconSvg('close', 12);
         const refs: ColRefs = {row, name, type, pk, notNull};
         colRefs.push(refs);
         rm.addEventListener('click', () => {

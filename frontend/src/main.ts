@@ -30,6 +30,7 @@ import {APP_SETTING_RULES} from './core/setting-rules.ts';
 // **顺序不能改**：CSS 靠后出现的同名规则优先级更高，顺序一变层叠就会变。
 // 生产环境仍是单个 bundle（Vite 打包），拆分只影响源码定位，不影响运行时。
 import './styles/base.css';         // @font-face + :root 变量（必须最先）
+import './styles/tokens.css';       // L0 几何令牌（主题无关，紧跟 base 之后）
 import './styles/app.css';          // 主应用布局
 import './styles/ai.css';           // AI 助手面板全族
 import './styles/terminal.css';     // 终端独立窗口
@@ -76,6 +77,7 @@ import {devtoolsPageMounters} from './devtools/mounters.ts';
 import {configureDbSessions} from './db/model/db-sessions.ts';
 import {createDbAppActions} from './db/views/db-app-actions.ts';
 import {iconSvg, renderMenuIcon} from './core/icons.ts';
+import {mountStaticSelects} from './core/controls/select-dropdown.ts';
 import {createPalette} from './shell/palette/palette.ts';
 import {createPaletteActions} from './shell/palette/palette-actions.ts';
 import {createAIPanel} from './ai/ai-panel.ts';
@@ -221,6 +223,7 @@ configureMultiProbe(() => !!window.__harnessWindow);
 // 全局弹层栈的 Esc 分发监听必须先于一切弹层工厂注册（window 捕获阶段按注册顺序执行，
 // 只有装得最早才能用 stopImmediatePropagation 可靠抢占各域散落的旧 Esc 监听）。
 overlayStack.install(window);
+mountStaticSelects();
 
 // 对话框头部拖动（从 writing-mode.js 抽出）：事件委托覆盖静态 .dialog 族与动态创建的 AI 弹窗。
 // .dialog 靠 translate(-50%,-50%) 居中，按下时需清 transform；AI 弹窗卡片靠 flex 居中，无需清。
@@ -1223,8 +1226,6 @@ const editorGroupsMod = createEditorGroups({
     get closeDialogs() { return closeDialogs; },
     get closedTabs() { return docSvc.closedTabs; },
     get closeFootPopover() { return closeFootPopover; },
-    // 原生 select 的浮层增强（设置页同款触发器 + Portal 浮层），补丁视图的「应用模式」用它去掉浏览器原生外观
-    get enhanceSelect() { return settingsUI.enhanceSelect; },
     get copyText() { return copyText; },
     get createAgentView() { return createAgentView; },
     get createAgentTeamView() { return createAgentTeamView; },
@@ -1517,6 +1518,7 @@ const editorMenus = createEditorMenus({
     get jumpToPosition() { return jumpToPosition; },
     get newDocument() { return newDocument; },
     get openDialog() { return openDialog; },
+    get openBrowserTab() { return openBrowserTab; },
     get openFindBar() { return openFindBar; },
     get openFolderDialog() { return openFolderDialog; },
     get openPath() { return openPath; },
@@ -2283,8 +2285,6 @@ const {renderActivityPane} = activityPane;
 const settingsPaneUsageStats = createSettingsPaneUsageStats({
     get backend() { return backend; },
     get flash() { return flash; },
-    // 请求日志「每页条数」下拉走设置页同款浮层增强，去掉浏览器原生外观（应用页面不走 settings-ui 扫描）
-    get enhanceSelect() { return settingsUI.enhanceSelect; },
 });
 
 // 应用页面标签页的挂载器（键 = core/app-pages.js 的 id，值 = mount(root) → 卸载函数）。
@@ -2426,8 +2426,6 @@ const settingsPaneLifecycle = createSettingsPaneLifecycle({
     get getWorkspace() { return () => currentRoot() || ''; },
     get runOnce() { return () => lifecycleHooksCtl.runForWorkspace(currentRoot() || ''); },
     get runOnceEntry() { return (entryId: any) => lifecycleHooksCtl.runOnceForEntry(entryId, currentRoot() || ''); },
-    // 弹窗挂在 body（不在 .settings-pane 里），enhanceSetSelects 扫不到——打开后手动增强
-    get enhanceSelect() { return settingsUI.enhanceSelect; },
 });
 // 设置 → 数据（缓存 / 数据条目）：设置页里最重的一个 pane，单独成模块。
 // 2026-12 补：工厂 import 了但创建语句漏了，导致 settings 页的「数据」pane
@@ -2578,8 +2576,6 @@ const globalSearch = createGlobalSearch({
     // 命中定位转调主漏斗（nav-history 埋点随之生效），不再自带近重复实现；
     // activateDoc/currentMode/editor/switchMode/waitUntil 随收敛移除（审查 P2 死接线）
     get selectLineInDoc() { return selectLineInDoc; },
-    // 行式下拉的浮层增强器（settings-select）：AI 会话范围下拉弹出统一 Portal 浮层，不落原生样式
-    get enhanceSelect() { return settingsUI.enhanceSelect; },
     get file() { return docSvc.file; },
     get findDocByPath() { return findDocByPath; },
     get flash() { return flash; },
@@ -3404,7 +3400,6 @@ const bridgeUI = createBridgeUI({
                 get flash() { return flash; },
                 get settings() { return settings; },
                 get logActivity() { return activityLog.log; },
-                get enhanceSelect() { return settingsUI.enhanceSelect; },
                 get ctxMenu() { return ctxMenu; },
                 get copyText() { return copyText; },
                 get openConfirmDialog() { return openConfirmDialog; },
@@ -3555,7 +3550,6 @@ const dbUi = createDbUi({
     get workspaceFolder() { return currentRoot(); },
     get ctxMenu() { return ctxMenu; },
     get openConfirmDialog() { return openConfirmDialog; },
-    get enhanceSelect() { return settingsUI.enhanceSelect; },
     get openDbTableTab(): any { return openDbTableTab; },
     get openDbConsoleTab(): any { return openDbConsoleTab; },
     get openDbRedisKeyTab(): any { return openDbRedisKeyTab; },

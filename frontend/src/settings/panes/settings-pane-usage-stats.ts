@@ -535,10 +535,6 @@ export function createSettingsPaneUsageStats(deps?: any) {
             const suffix = document.createElement('span');
             suffix.textContent = '条';
             host.append(prefix, element, suffix);
-            // 应用页面不走 settings-ui 的自动扫描，这里手动增强成自绘浮层——
-            // 否则原生 select 展开会露出系统菜单（截图里白底的 10/20/50），与界面其余自绘控件两套外观。
-            // 增强器幂等，原生 select 仍是值真源，change 照常从它派发。
-            if (typeof deps.enhanceSelect === 'function') deps.enhanceSelect(element);
         }
         const prev = node('us-log-prev');
         if (prev) prev.addEventListener('click', () => goLogPage(state.logPage - 1));

@@ -274,9 +274,9 @@
                 <button type="button" id="diff-close" class="diff-close" data-tip="关闭（Esc）" aria-label="关闭（Esc）">×</button>
             </div>
             <div class="diff-controls">
-                <select id="diff-a" aria-label="左侧文件"></select>
+                <select id="diff-a" data-app-select aria-label="左侧文件"></select>
                 <span class="diff-vs">vs</span>
-                <select id="diff-b" aria-label="右侧文件"></select>
+                <select id="diff-b" data-app-select aria-label="右侧文件"></select>
                 <label class="diff-check"><input type="checkbox" id="diff-semantic" checked> 数据感知</label>
                 <button type="button" id="diff-run" class="diff-run">比较</button>
             </div>
@@ -374,7 +374,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">多文件打开<button type="button" class="info-tip" data-tip="多窗口模式：新打开的文件使用独立窗口。单窗口模式：在标签栏中以标签页打开。" aria-label="多文件打开说明"></button></div></div>
                                 <div class="set-control">
-                                    <select id="opt-open-mode" class="opt-select">
+                                    <select id="opt-open-mode" data-app-select class="opt-select">
                                         <option value="tab">单窗口标签页</option>
                                         <option value="window">多窗口</option>
                                     </select>
@@ -389,7 +389,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">关闭窗口时<button type="button" class="info-tip" data-tip="「每次询问」（默认）：点 X 弹三选一（取消 / 退出应用 / 最小化到托盘），可勾选「不再询问」把选择记住。「直接退出」：点 X 结束程序，有未保存的修改或任务进行中会先确认。「最小化到托盘」：点 X 只把窗口隐藏，程序在后台继续运行（AI 回合、终端命令、后台任务都不受影响），点通知区图标可重新打开，右键图标可以退出。菜单里的「退出」始终是真正退出。多窗口、AI 浮窗与调试控制台不受此项影响。" aria-label="关闭窗口时说明"></button></div><div class="set-desc">点 X 是询问、结束程序还是留在后台</div></div>
                                 <div class="set-control">
-                                    <select id="opt-close-action" class="opt-select">
+                                    <select id="opt-close-action" data-app-select class="opt-select">
                                         <option value="ask">每次询问</option>
                                         <option value="exit">直接退出</option>
                                         <option value="tray">最小化到托盘</option>
@@ -415,7 +415,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">文件图标主题<button type="button" class="info-tip" data-tip="开源图标集缺失的类型自动回退到文字缩写图标；插件可通过 cadt.registerIconTheme 注册自定义主题。" aria-label="文件图标主题说明"></button></div></div>
                                 <div class="set-control">
-                                    <select id="opt-icon-theme" class="opt-select">
+                                    <select id="opt-icon-theme" data-app-select class="opt-select">
                                         <option value="opensource">开源图标集（vscode-icons）</option>
                                         <option value="mono">文字缩写 + 底板</option>
                                         <option value="plain">无特殊图标</option>
@@ -425,7 +425,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">代码主题<button type="button" class="info-tip" data-tip="编辑器配色方案，与软件主题相互独立：关键字、字符串、注释等 token 颜色 + 编辑器底色、行号槽、选区。界面其余部分仍跟随软件主题，深色界面搭浅色代码主题时编辑器区会完整变浅（对齐 IDEA 的分离模式）。默认「跟随软件主题」。" aria-label="代码主题说明"></button></div><div class="set-desc">编辑器配色方案（token + 底色），不改界面配色</div></div>
                                 <div class="set-control">
-                                    <select id="opt-code-style" class="opt-select"></select>
+                                    <select id="opt-code-style" data-app-select class="opt-select"></select>
                                 </div>
                             </div>
                         </div>
@@ -441,7 +441,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">关闭按钮显示<button type="button" class="info-tip" data-tip="「不显示」时仍可用 Shift+点击、中键点击或右键菜单关闭标签页。" aria-label="关闭按钮说明"></button></div></div>
                                 <div class="set-control">
-                                    <select id="opt-tab-close" class="opt-select">
+                                    <select id="opt-tab-close" data-app-select class="opt-select">
                                         <option value="always">所有标签页</option>
                                         <option value="hover">悬停或活动时</option>
                                         <option value="none">不显示</option>
@@ -466,19 +466,19 @@
                         <div class="set-card">
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">界面字体</div><div class="set-desc">拉丁字母与数字</div></div>
-                                <div class="set-control"><select id="opt-ui-font" class="opt-select"></select></div>
+                                <div class="set-control"><select id="opt-ui-font" data-app-select class="opt-select"></select></div>
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">界面中文字体</div></div>
-                                <div class="set-control"><select id="opt-ui-cjk-font" class="opt-select"></select></div>
+                                <div class="set-control"><select id="opt-ui-cjk-font" data-app-select class="opt-select"></select></div>
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">编辑器字体</div></div>
-                                <div class="set-control"><select id="opt-editor-font" class="opt-select"></select></div>
+                                <div class="set-control"><select id="opt-editor-font" data-app-select class="opt-select"></select></div>
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">编辑器中文字体</div></div>
-                                <div class="set-control"><select id="opt-editor-cjk-font" class="opt-select"></select></div>
+                                <div class="set-control"><select id="opt-editor-cjk-font" data-app-select class="opt-select"></select></div>
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">编辑器字号</div></div>
@@ -507,7 +507,7 @@
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">便签字体</div><div class="set-desc">只影响「快捷便签」面板正文</div></div>
-                                <div class="set-control"><select id="opt-memo-font" class="opt-select">
+                                <div class="set-control"><select id="opt-memo-font" data-app-select class="opt-select">
                                     <option value="default">默认（12.5px）</option>
                                     <option value="large">大字号（16px）</option>
                                     <option value="mono">等宽（13px）</option>
@@ -523,7 +523,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">树视图展开</div><div class="set-desc">打开文件进入树视图时的默认状态</div></div>
                                 <div class="set-control">
-                                    <select id="opt-tree-expand" class="opt-select">
+                                    <select id="opt-tree-expand" data-app-select class="opt-select">
                                         <option value="expand">默认全展开</option>
                                         <option value="collapse">默认全部收起</option>
                                     </select>
@@ -557,7 +557,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">文件树自动刷新</div><div class="set-desc">切回应用时立即同步；后台不轮询</div></div>
                                 <div class="set-control">
-                                    <select id="opt-tree-refresh" class="opt-select">
+                                    <select id="opt-tree-refresh" data-app-select class="opt-select">
                                         <option value="0">关闭</option>
                                         <option value="1">1 秒</option>
                                         <option value="2">2 秒</option>
@@ -588,7 +588,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">代码视图滚动手感</div><div class="set-desc">滚轮滚动的过渡方式；关闭则恢复逐行硬切</div></div>
                                 <div class="set-control">
-                                    <select id="opt-scroll-style" class="opt-select"></select>
+                                    <select id="opt-scroll-style" data-app-select class="opt-select"></select>
                                 </div>
                             </div>
                         </div>
@@ -632,7 +632,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">Markdown 预览宽度</div><div class="set-desc">仅影响完整预览视图的阅读列宽</div></div>
                                 <div class="set-control">
-                                    <select id="opt-md-preview-width" class="opt-select">
+                                    <select id="opt-md-preview-width" data-app-select class="opt-select">
                                         <option value="auto">自动（默认，≤1320px）</option>
                                         <option value="720">720px</option>
                                         <option value="860">860px</option>
@@ -656,7 +656,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">写作字体</div></div>
                                 <div class="set-control">
-                                    <select id="opt-writing-font" class="opt-select">
+                                    <select id="opt-writing-font" data-app-select class="opt-select">
                                         <option value="kaiti">楷体</option>
                                         <option value="simsun">宋体</option>
                                         <option value="fangsong">仿宋</option>
@@ -674,7 +674,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">纸色滤镜</div></div>
                                 <div class="set-control">
-                                    <select id="opt-writing-paper" class="opt-select">
+                                    <select id="opt-writing-paper" data-app-select class="opt-select">
                                         <option value="off">无</option>
                                         <option value="sepia">暖黄护眼</option>
                                         <option value="dim">调暗</option>
@@ -724,7 +724,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">圆角</div></div>
                                 <div class="set-control">
-                                    <select id="opt-code-shot-radius" class="opt-select">
+                                    <select id="opt-code-shot-radius" data-app-select class="opt-select">
                                         <option value="0">直角</option>
                                         <option value="6">小圆角</option>
                                         <option value="10">中圆角</option>
@@ -735,7 +735,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">输出倍率</div><div class="set-desc">导出图片的清晰度倍数</div></div>
                                 <div class="set-control">
-                                    <select id="opt-code-shot-scale" class="opt-select">
+                                    <select id="opt-code-shot-scale" data-app-select class="opt-select">
                                         <option value="1">1×</option>
                                         <option value="2">2×</option>
                                         <option value="3">3×</option>
@@ -756,12 +756,24 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">预设</div><div class="set-desc">常用厂商的快捷模板</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-preset" class="opt-select"></select>
+                                    <select id="ai-opt-preset" data-app-select class="opt-select"></select>
                                     <button type="button" id="ai-opt-preset-add" class="dlg-btn">添加预设</button>
                                 </div>
                             </div>
                         </div>
                         <div id="ai-model-list" class="ai-model-list"></div>
+                        <div class="set-group-title">辅助任务模型</div>
+                        <div class="set-card">
+                            <div class="set-row">
+                                <div class="set-main">
+                                    <div class="set-title">选择模型<button type="button" class="info-tip" data-tip="如果选中的模型失效，将默认回退到默认模型" aria-label="辅助任务模型说明"></button></div>
+                                    <div class="set-desc">用于增强提示词、生成标题、会话摘要、记忆筛选等辅助任务，不影响主对话所用的模型</div>
+                                </div>
+                                <div class="set-control">
+                                    <select id="ai-opt-helper-model" data-app-select class="opt-select"></select>
+                                </div>
+                            </div>
+                        </div>
                         <div class="set-group-title">额度显示</div>
                         <div class="set-card">
                             <div class="set-row">
@@ -818,7 +830,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">生成条目</div><div class="set-desc">AI 的 generate_image / generate_video 工具调用这些条目出图或生成视频；提示词发送到对应服务商并可能产生费用，密钥只保存在本机。条目按生图 / 视频分组，组内顺序就是 AI 未指定模型时的取用优先级。</div></div>
                                 <div class="set-control">
-                                    <select id="ai-gen-preset" class="opt-select"></select>
+                                    <select id="ai-gen-preset" data-app-select class="opt-select"></select>
                                     <button type="button" id="ai-gen-preset-add" class="dlg-btn">添加预设</button>
                                     <button type="button" id="ai-gen-create" class="dlg-btn primary">新建条目</button>
                                 </div>
@@ -849,7 +861,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">显示方式</div><div class="set-desc">默认停靠分屏；独立悬浮窗也可从面板 [...] 菜单打开</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-display-mode" class="opt-select">
+                                    <select id="ai-opt-display-mode" data-app-select class="opt-select">
                                         <option value="dock">停靠分屏（无文件时占满内容区）</option>
                                         <option value="fullscreen">全屏（仅覆盖文件内容区）</option>
                                         <option value="float">在独立悬浮窗打开</option>
@@ -877,15 +889,15 @@
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">英文字体</div></div>
-                                <div class="set-control"><select id="ai-opt-chatfont-en" class="opt-select"></select></div>
+                                <div class="set-control"><select id="ai-opt-chatfont-en" data-app-select class="opt-select"></select></div>
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">中文字体</div></div>
-                                <div class="set-control"><select id="ai-opt-chatfont-cjk" class="opt-select"></select></div>
+                                <div class="set-control"><select id="ai-opt-chatfont-cjk" data-app-select class="opt-select"></select></div>
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">代码字体</div><div class="set-desc">字体仅作用于 AI 对话与代码块</div></div>
-                                <div class="set-control"><select id="ai-opt-chatfont-code" class="opt-select"></select></div>
+                                <div class="set-control"><select id="ai-opt-chatfont-code" data-app-select class="opt-select"></select></div>
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">显示思考过程</div></div>
@@ -902,7 +914,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">回复操作按钮</div><div class="set-desc">悬停在回复上出现的复制 / 回退 / 分支等按钮，轮次中间步骤按此口径收敛</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-msg-actions" class="opt-select">
+                                    <select id="ai-opt-msg-actions" data-app-select class="opt-select">
                                         <option value="full">都完整出现</option>
                                         <option value="mid-basic">最后一条完整，中间只留复制 / 回退</option>
                                         <option value="last-only">只在最后一条显示，中间不出现</option>
@@ -940,7 +952,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">记忆模式</div><div class="set-desc" id="ai-opt-memory-path">记忆目录：—</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-memory-mode" class="opt-select">
+                                    <select id="ai-opt-memory-mode" data-app-select class="opt-select">
                                         <option value="workspace">跟随工作区（.cadt/memory）</option>
                                         <option value="app">应用数据目录（ai-memory）</option>
                                     </select>
@@ -985,7 +997,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">发送快捷键</div><div class="set-desc">生成中固定：Enter 排队 · Ctrl+Enter 插话（不打断）· Ctrl+Shift+Enter 抢占（停掉重来）</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-sendkey" class="opt-select">
+                                    <select id="ai-opt-sendkey" data-app-select class="opt-select">
                                         <option value="enter">Enter 发送 / Shift+Enter 换行</option>
                                         <option value="ctrl-enter">Ctrl+Enter 发送 / Enter 换行</option>
                                     </select>
@@ -994,7 +1006,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">长文本粘贴</div><div class="set-desc">超过 1000 字符的纯文本粘贴方式；超过单条消息上限（10 万字符）时一律转为附件</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-long-paste" class="opt-select">
+                                    <select id="ai-opt-long-paste" data-app-select class="opt-select">
                                         <option value="off">原样键入（默认）</option>
                                         <option value="attachment">转为附件：整段作为文件附件，正文不留位置</option>
                                     </select>
@@ -1003,7 +1015,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">默认输出语言</div><div class="set-desc">不改变代码、命令与路径；下一轮生效</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-output-lang" class="opt-select">
+                                    <select id="ai-opt-output-lang" data-app-select class="opt-select">
                                         <option value="zh">中文（简体）</option>
                                         <option value="en">English</option>
                                         <option value="auto">跟随用户输入</option>
@@ -1014,6 +1026,12 @@
                                 <div class="set-main"><div class="set-title">自动生成会话标题</div><div class="set-desc">首次回复后用首条消息生成短标题</div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="ai-opt-auto-title"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">预测下一句</div><div class="set-desc">在空闲输入框给出可编辑的下一步建议，符合条件时会多发一次模型请求；按 Tab 采纳</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-suggest-next"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
                             </div>
                             <div class="set-row">
@@ -1052,7 +1070,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">连续失败熔断阈值<button type="button" class="info-tip" data-tip="同一工具、同一目标、同一类错误连续失败达到这个次数后，AI 会被强制拦下并要求换策略（先重读文件、改用整文件写入或说明卡点）——防止弱模型在 oldString 不匹配时无限重试。默认 5：给模型留出自我纠正空间；每个新回合会重置计数，工具循环内的连续失败仍会熔断。选「关闭」则完全不拦截。" aria-label="工具熔断阈值说明"></button></div><div class="set-desc">0 = 关闭；有效值 3–20</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-tool-failure-max" class="opt-select">
+                                    <select id="ai-opt-tool-failure-max" data-app-select class="opt-select">
                                         <option value="0">关闭（不熔断）</option>
                                         <option value="3">3 次</option>
                                         <option value="4">4 次</option>
@@ -1090,15 +1108,15 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">子代理模型<button type="button" class="info-tip" data-tip="派出的子代理改用它请求（含该配置的 provider / 地址 / 密钥 / 代理）。搜索、审查这类「读得多、结论短」的活儿用便宜快模型就够；默认跟随派出它的会话模型，所选配置被删除后自动回退。" aria-label="子代理模型说明"></button></div><div class="set-desc">默认跟随当前模型；只影响之后派出的子代理</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-subagent-model" class="opt-select"></select>
+                                    <select id="ai-opt-subagent-model" data-app-select class="opt-select"></select>
                                 </div>
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">允许主代理自选模型<button type="button" class="info-tip" data-tip="勾选候选后，主代理可以在 spawn_agent 里用 model 参数给单个子代理点模型（探索用便宜快的、审查用强的）。只接受这里勾选的候选，候选之外的值直接报错并列出可选项。三个都留空 = 关闭，请求里不会出现 model 参数。" aria-label="子代理自选模型说明"></button></div><div class="set-desc">三个都留空 = 关闭；填了才允许主代理逐次点名</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-subagent-choice1" class="opt-select sub-agent-choice"></select>
-                                    <select id="ai-opt-subagent-choice2" class="opt-select sub-agent-choice"></select>
-                                    <select id="ai-opt-subagent-choice3" class="opt-select sub-agent-choice"></select>
+                                    <select id="ai-opt-subagent-choice1" data-app-select class="opt-select sub-agent-choice"></select>
+                                    <select id="ai-opt-subagent-choice2" data-app-select class="opt-select sub-agent-choice"></select>
+                                    <select id="ai-opt-subagent-choice3" data-app-select class="opt-select sub-agent-choice"></select>
                                 </div>
                             </div>
                         </div>
@@ -1155,7 +1173,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">响应空闲超时<button type="button" class="info-tip" data-tip="模型连续这么久没有任何输出（含思考）就中断本轮请求；收到数据会重新计时。工具执行 / 等待用户回答期间不会误杀。慢模型或长思考可调大，最长 60 分钟。" aria-label="响应空闲超时说明"></button></div><div class="set-desc">连续无数据多久判定请求卡死</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-idle-timeout" class="opt-select">
+                                    <select id="ai-opt-idle-timeout" data-app-select class="opt-select">
                                         <option value="30">30 秒</option>
                                         <option value="60">1 分钟</option>
                                         <option value="120">2 分钟</option>
@@ -1169,7 +1187,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">提问超时时长</div><div class="set-desc">仅对 ask_user 提问生效</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-ask-timeout" class="opt-select">
+                                    <select id="ai-opt-ask-timeout" data-app-select class="opt-select">
                                         <option value="0">不超时（一直等待）</option>
                                         <option value="30">30 秒</option>
                                         <option value="60">1 分钟</option>
@@ -1182,7 +1200,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">超时未回答</div><div class="set-desc">选择「不超时」或「继续等待」时不自动继续</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-ask-action" class="opt-select">
+                                    <select id="ai-opt-ask-action" data-app-select class="opt-select">
                                         <option value="recommended">按 AI 推荐项继续</option>
                                         <option value="wait">继续阻塞等待</option>
                                         <option value="abort">直接停止本轮</option>
@@ -1193,7 +1211,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">失败重试次数<button type="button" class="info-tip" data-tip="请求失败（429 限流 / 5xx / 网络错误）时按指数退避自动重试：1s → 2s → 4s → … 上限 30s；接口返回 Retry-After 时优先遵循。4xx 参数 / 鉴权错误不重试。" aria-label="失败重试说明"></button></div><div class="set-desc">按指数退避自动重试</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-retry-max" class="opt-select">
+                                    <select id="ai-opt-retry-max" data-app-select class="opt-select">
                                         <option value="0">不重试</option>
                                         <option value="1">1 次</option>
                                         <option value="2">2 次</option>
@@ -1255,7 +1273,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">回复风格</div><div class="set-desc">只影响语气，不改事实准确性与工具纪律；保存后从下一条消息起生效</div></div>
                                 <div class="set-control">
-                                    <select id="ai-persona-style" class="opt-select" aria-label="回复风格">
+                                    <select id="ai-persona-style" data-app-select class="opt-select" aria-label="回复风格">
                                         <option value="default" data-subdata-tip="不设定特定风格" aria-label="不设定特定风格">默认</option>
                                         <option value="tangerine" data-subdata-tip="软软的粉色猫娘，话多、贪吃、路痴" aria-label="软软的粉色猫娘，话多、贪吃、路痴">甜澄</option>
                                         <option value="professional" data-subdata-tip="清晰、准确、值得信赖" aria-label="清晰、准确、值得信赖">专业严谨</option>
@@ -1330,7 +1348,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">模板</div><div class="set-desc">全局默认提示词；会话内可在面板「提示词」里临时覆盖。系统提示词始终发送</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-prompt" class="opt-select"></select>
+                                    <select id="ai-opt-prompt" data-app-select class="opt-select"></select>
                                     <button type="button" id="ai-opt-prompt-default" class="dlg-btn">设为默认</button>
                                 </div>
                             </div>
@@ -1461,7 +1479,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">复核模型<button type="button" class="info-tip" data-tip="从模型配置列表中选择分类器专用的请求模型（含该配置的 provider / 地址 / 密钥 / 代理）。只读命令、已知命令族与规则命中的命令不会触发分类器请求。" aria-label="复核模型说明"></button></div><div class="set-desc">默认跟随当前模型；所选配置被删除后自动回退</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-classifier-model" class="opt-select"></select>
+                                    <select id="ai-opt-classifier-model" data-app-select class="opt-select"></select>
                                 </div>
                             </div>
                         </div>
@@ -1471,7 +1489,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">默认读写权限</div><div class="set-desc">仅对新建会话生效；已有会话保持各自档位</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-default-scope" class="opt-select">
+                                    <select id="ai-opt-default-scope" data-app-select class="opt-select">
                                         <option value="read">只读访问</option>
                                         <option value="edit">每次询问</option>
                                         <option value="auto">自动审批</option>
@@ -1498,12 +1516,12 @@
                             <div class="set-row-top">
                                 <div id="ai-opt-perm-table" class="ai-perm-table"></div>
                                 <div class="ai-perm-add">
-                                    <select id="ai-opt-perm-add-kind" class="opt-select">
+                                    <select id="ai-opt-perm-add-kind" data-app-select class="opt-select">
                                         <option value="command">Bash</option>
                                         <option value="write">Write</option>
                                         <option value="web">Web</option>
                                     </select>
-                                    <select id="ai-opt-perm-add-behavior" class="opt-select">
+                                    <select id="ai-opt-perm-add-behavior" data-app-select class="opt-select">
                                         <option value="deny">deny</option>
                                         <option value="ask">ask</option>
                                         <option value="allow">allow</option>
@@ -1612,7 +1630,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">线性模型</div><div class="set-desc">内置 n-gram 线性模型，毫秒级离线判定</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-local-linear" class="opt-select">
+                                    <select id="ai-opt-local-linear" data-app-select class="opt-select">
                                         <option value="builtin">内置线性模型（默认）</option>
                                         <option value="off">关闭</option>
                                     </select>
@@ -1621,13 +1639,13 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">语义模型</div><div class="set-desc">来自已安装的分类器插件；默认全部生效</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-local-semantic" class="opt-select"></select>
+                                    <select id="ai-opt-local-semantic" data-app-select class="opt-select"></select>
                                 </div>
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">严格度</div><div class="set-desc">危险概率阈值：低于放行、达到转人工</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-local-strictness" class="opt-select">
+                                    <select id="ai-opt-local-strictness" data-app-select class="opt-select">
                                         <option value="loose">宽松</option>
                                         <option value="standard">标准</option>
                                         <option value="strict">严格</option>
@@ -1709,7 +1727,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">工作目录<button type="button" class="info-tip" data-tip="默认选文件所在目录，方便直接读旁边的数据文件。" aria-label="工作目录说明"></button></div><div class="set-desc">脚本里的相对路径按此目录解析</div></div>
                                 <div class="set-control">
-                                    <select id="run-cwd" class="opt-select">
+                                    <select id="run-cwd" data-app-select class="opt-select">
                                         <option value="file">文件所在目录（推荐）</option>
                                         <option value="workspace">工作区根目录</option>
                                     </select>
@@ -1718,7 +1736,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">有未保存修改时<button type="button" class="info-tip" data-tip="临时副本不会改动磁盘文件，但同目录依赖（import / require / 相对路径读取）可能不可用。" aria-label="未保存修改说明"></button></div><div class="set-desc">决定运行前对当前文件的处理方式</div></div>
                                 <div class="set-control">
-                                    <select id="run-dirty-mode" class="opt-select">
+                                    <select id="run-dirty-mode" data-app-select class="opt-select">
                                         <option value="ask">每次询问</option>
                                         <option value="save">总是保存后运行</option>
                                         <option value="temp">总是用临时副本运行</option>
@@ -1728,7 +1746,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">运行超时<button type="button" class="info-tip" data-tip="整个任务（编译 + 运行）共用这时长，到点强制杀掉进程树并提示。适合防死循环 / 卡住的脚本；关闭则不限时。长驻服务请用内置终端。" aria-label="运行超时说明"></button></div><div class="set-desc" id="run-timeout-hint">默认关闭，不限制运行时长</div></div>
                                 <div class="set-control">
-                                    <select id="run-timeout" class="opt-select">
+                                    <select id="run-timeout" data-app-select class="opt-select">
                                         <option value="0">关闭（不限时）</option>
                                         <option value="30000">30 秒</option>
                                         <option value="60000">1 分钟</option>
@@ -1778,7 +1796,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">适用语言</div><div class="set-desc">$TOOL 取自「编程语言」页检测到的环境</div></div>
                                 <div class="set-control">
-                                    <select id="run-template-lang" class="opt-select"></select>
+                                    <select id="run-template-lang" data-app-select class="opt-select"></select>
                                     <button type="button" class="dlg-btn" data-open-pane-from="run-template-lang" data-open-pane-prefix="lang-">检测运行环境…</button>
                                 </div>
                             </div>
@@ -1794,7 +1812,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">验证运行环境</div><div class="set-desc">临时目录里跑最小脚本验证工具链，不改动用户文件</div></div>
                                 <div class="set-control">
-                                    <select id="run-selftest-lang" class="opt-select"></select>
+                                    <select id="run-selftest-lang" data-app-select class="opt-select"></select>
                                     <button type="button" id="run-selftest" class="dlg-btn">运行自检脚本</button>
                                 </div>
                             </div>
@@ -1828,7 +1846,7 @@
                         <div class="set-row">
                             <div class="set-main"><div class="set-title">快捷键风格<button type="button" class="info-tip" data-tip="整套切换键位方案：文件 / 编辑 / 运行 / 视图 / 文件树。默认 CandySweet 是软件当前实际生效的混合键位；IDEA / JetBrains 与 VS Code 按两大主流 IDE 的习惯排布。切换立即生效，下面的表格同步刷新。" aria-label="快捷键风格说明"></button></div><div class="set-desc">整套键位方案，切换立即生效</div></div>
                             <div class="set-control">
-                                <select id="opt-key-style" class="opt-select"></select>
+                                <select id="opt-key-style" data-app-select class="opt-select"></select>
                             </div>
                         </div>
                         <!-- 内容由 core/keybindings.js 的 renderShortcutsTable() 注入，避免手抄别名与真实绑定漂移 -->
@@ -1885,7 +1903,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">存储方式<button type="button" class="info-tip" data-tip="变量注入到之后新开的内置终端会话与命令桥子进程（AI 命令、插件命令），写在继承环境之后、同名时覆盖系统值；已打开的终端不受影响。AI 助手只看得到变量名与描述：env_list 列出名称，env_create 由 AI 提供名称与描述、值由用户在弹窗中亲自填写。" aria-label="存储方式说明"></button></div></div>
                                 <div class="set-control">
-                                    <select id="envvar-encrypted" class="opt-select">
+                                    <select id="envvar-encrypted" data-app-select class="opt-select">
                                         <option value="plain">明文 JSON（可手动备份编辑）</option>
                                         <option value="encrypted">DPAPI 加密（仅本机可解）</option>
                                     </select>
@@ -1915,7 +1933,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">插件目录</div><div class="set-desc" id="plugin-dir-line">插件目录：—</div></div>
                                 <div class="set-control">
-                                    <select id="plugin-path-mode" class="opt-select">
+                                    <select id="plugin-path-mode" data-app-select class="opt-select">
                                         <option value="appdata">应用数据目录（%APPDATA%，默认）</option>
                                         <option value="portable">程序目录（exe 旁 plugins）</option>
                                     </select>
@@ -1936,7 +1954,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">数据源</div><div class="set-desc" id="plugin-market-source-desc">Gitee 组织公开仓库，推送即上架</div></div>
                                 <div class="set-control">
-                                    <select id="plugin-market-source-mode" class="opt-select">
+                                    <select id="plugin-market-source-mode" data-app-select class="opt-select">
                                         <option value="gitee">Gitee（默认）</option>
                                         <option value="github">GitHub</option>
                                     </select>
@@ -2103,7 +2121,7 @@
                     <div class="mcfg-row">
                         <label class="mcfg-label" for="ai-opt-provider">接口协议</label>
                         <div class="mcfg-control">
-                            <select id="ai-opt-provider" class="mcfg-select" aria-label="接口协议">
+                            <select id="ai-opt-provider" data-app-select class="mcfg-select" aria-label="接口协议">
                                 <option value="openai">Chat Completions（/chat/completions）</option>
                                 <option value="anthropic">Anthropic Messages（/v1/messages）</option>
                                 <option value="responses">Responses（/responses）</option>
@@ -2164,7 +2182,7 @@
                         <div class="mcfg-row">
                             <label class="mcfg-label" for="ai-opt-proxy">代理</label>
                             <div class="mcfg-control">
-                                <select id="ai-opt-proxy" class="mcfg-select" aria-label="代理">
+                                <select id="ai-opt-proxy" data-app-select class="mcfg-select" aria-label="代理">
                                     <option value="system">跟随系统</option>
                                     <option value="direct">直连</option>
                                     <option value="custom">自定义</option>
@@ -2256,7 +2274,7 @@
                     <div id="ai-opt-reasoning-group" class="mcfg-row hidden">
                         <label class="mcfg-label" for="ai-opt-reasoning">推理强度</label>
                         <div class="mcfg-control">
-                            <select id="ai-opt-reasoning" class="mcfg-select" aria-label="推理强度">
+                            <select id="ai-opt-reasoning" data-app-select class="mcfg-select" aria-label="推理强度">
                                 <option value="">自动（跟随模型默认）</option>
                                 <option value="low">低</option>
                                 <option value="medium">中</option>
@@ -2519,7 +2537,7 @@
                 <div id="dlg-writing-name-text" class="writing-name-text">李文轩</div>
                 <div class="popover-row">
                     <span class="popover-label">性别</span>
-                    <select id="opt-writing-name-gender" class="opt-select">
+                    <select id="opt-writing-name-gender" data-app-select class="opt-select">
                         <option value="male">男</option>
                         <option value="female">女</option>
                         <option value="random" selected>随机</option>
@@ -2925,6 +2943,7 @@
                 </div>
                 <div class="ai-input-wrap">
                     <textarea id="ai-input" class="ai-input" rows="2" placeholder="发消息或粘贴图片；/ 调用指令，@ 提及文件" spellcheck="false" autocomplete="off"></textarea>
+                    <div id="ai-suggestion" class="ai-suggestion hidden" aria-hidden="true"></div>
                 </div>
                 <div class="ai-composer-bottom">
                     <button type="button" id="ai-attach-btn" class="ai-plus-btn" data-tip="添加附件或指令" aria-label="添加附件或指令">+</button>
@@ -3057,7 +3076,7 @@
                 <div class="run-head">
                     <span class="run-title">运行</span>
                     <div class="run-tabs" id="run-tabs"></div>
-                    <select id="run-profile-select" class="run-profile-select" aria-label="运行配置" data-tip="载入已保存的运行配置（参数与命令模板）"></select>
+                    <select id="run-profile-select" data-app-select class="run-profile-select" aria-label="运行配置" data-tip="载入已保存的运行配置（参数与命令模板）"></select>
                     <input id="run-args-input" class="run-args" type="text" spellcheck="false" autocomplete="off" placeholder="运行参数（可选）" data-tip="传给程序的参数，空格分隔；含空格的用引号包起来" aria-label="传给程序的参数，空格分隔；含空格的用引号包起来">
                     <div class="run-actions">
                         <button type="button" id="run-clear" class="term-btn" data-tip="清空当前输出" aria-label="清空当前输出">
@@ -3074,7 +3093,7 @@
                 <div class="run-project-bar hidden" id="run-project-bar">
                     <span class="run-input-label">项目</span>
                     <span id="run-project-root" class="run-project-root"></span>
-                    <select id="run-project-cmd" class="opt-select" aria-label="要执行的项目命令"></select>
+                    <select id="run-project-cmd" data-app-select class="opt-select" aria-label="要执行的项目命令"></select>
                     <button type="button" id="run-project-go" class="dlg-btn primary">执行</button>
                     <button type="button" id="run-project-cancel" class="dlg-btn">取消</button>
                 </div>

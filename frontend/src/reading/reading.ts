@@ -2,6 +2,7 @@
 // 打开/关闭、扫描→模型→章流、渲染管线、导航、进度记忆、书签、统计、
 // 章内/全书查找、朗读、专注模式、快捷键。只读：不调用任何写接口。
 
+import {overlayStack} from '../core/overlay-stack.ts';
 import {
     buildBookModel, flattenChapters, locateUnit, computeProgress,
     normalizeBookKey, flattenTreePreorder,
@@ -14,6 +15,7 @@ import {createReadingSearch} from './reading-search.ts';
 import {createReadingTts} from './reading-tts.ts';
 import {whenAppEvents} from '../core/app-events.ts';
 import {escapeHtml} from '../core/escape.ts';
+import {classifyMarkdownLink, resolveMarkdownLocalPath} from '../core/markdown.ts';
 import {
     buildSkeleton, renderBookshelf, renderDetail, renderToc, scrollTocToActive,
     renderBookmarks, renderSearchResults, renderSettingsPopover, renderStats,
@@ -38,6 +40,8 @@ type ReadingModeDeps = {
     onActiveChanged?: (active: boolean) => void;
     backend?: { RegisterEventOwner?: (kind: string, id: unknown) => Promise<unknown>; UnregisterEventOwner?: (kind: string, id: unknown) => Promise<unknown> };
     openInEditor: (path: string, line?: number) => void;
+    /** 内置浏览器标签页（main.js 注入 openBrowserTab）；未注入时退回系统浏览器 */
+    openBrowserTab?: (url: string) => void;
     showFlash: (msg: string) => void;
     chooseDirectory: () => Promise<string>;
     showInFolder: (path: string) => Promise<unknown>;
@@ -132,7 +136,7 @@ export function createReadingMode(deps: ReadingModeDeps) {
     let lastInteraction = Date.now();
     let detailVisible = false;
     let searchBusy = false;
-    let popover: any = null;
+    let popover: {element: HTMLElement; layer: ReturnType<typeof overlayStack.open>} | null = null;
     let tocCap = 300;
     let streamState: any = null;   // 连续滚动状态（§12.1）
     let pageState: any = null;     // 分页状态（§12.2）
@@ -214,6 +218,7 @@ export function createReadingMode(deps: ReadingModeDeps) {
 
     function close() {
         if (!active) return;
+        closeSettingsPopover();
         stopTts();
         saveProgress(true);
         stateStore.flush();
@@ -1161,13 +1166,13 @@ export function createReadingMode(deps: ReadingModeDeps) {
             closeSettingsPopover();
             return;
         }
-        popover = document.createElement('div');
-        popover.className = 'rd-popover';
+        const element = document.createElement('div');
+        element.className = 'rd-popover';
         const settings = {};
         for (const key of Object.keys(READING_SETTINGS_DEFAULTS)) {
             (settings as Record<string, any>)[key] = deps.getSetting(key, (READING_SETTINGS_DEFAULTS as Record<string, any>)[key]);
         }
-        renderSettingsPopover(popover, {
+        renderSettingsPopover(element, {
             settings,
             onChange: (key: any, value: any) => {
                 let v = value;
@@ -1181,24 +1186,19 @@ export function createReadingMode(deps: ReadingModeDeps) {
                 }
             },
         });
-        els.topbar.appendChild(popover);
-        setTimeout(() => {
-            document.addEventListener('pointerdown', onPopoverOutside);
-        }, 0);
-    }
-
-    function onPopoverOutside(e: any) {
-        if (popover && !popover.contains(e.target) && e.target !== els.btnAa) {
-            closeSettingsPopover();
-        }
+        els.topbar.appendChild(element);
+        const layer = overlayStack.open({
+            id: 'reading-settings', kind: 'popover', el: element, anchor: els.btnAa,
+            closeOnOutsideClick: true, onClose: closeSettingsPopover,
+        });
+        popover = {element, layer};
     }
 
     function closeSettingsPopover() {
-        if (popover) {
-            popover.remove();
-            popover = null;
-            document.removeEventListener('pointerdown', onPopoverOutside);
-        }
+        if (!popover) return;
+        popover.layer.dispose();
+        popover.element.remove();
+        popover = null;
     }
 
     function openStatsDialog() {
@@ -1495,7 +1495,7 @@ export function createReadingMode(deps: ReadingModeDeps) {
         if (!focusMode) return;
         container.classList.toggle('rd-focus-reveal', e.clientY <= 24);
     });
-    // 阅读区点击委托：图片灯箱 + EPUB 锚链接（§6.2/§10.5）
+    // 阅读区点击委托：图片灯箱 + EPUB 锚链接（§6.2/§10.5）+ Markdown 文档链接
     els.reader.addEventListener('click', (e: any) => {
         const anchor = e.target.closest('a[data-epub-anchor]');
         if (anchor) {
@@ -1503,10 +1503,46 @@ export function createReadingMode(deps: ReadingModeDeps) {
             handleEpubAnchor(anchor.dataset.epubAnchor || '');
             return;
         }
+        // Markdown 正文里的链接：外链走内置浏览器标签页，相对路径按当前章所在目录
+        // 解析成本地绝对路径后交给编辑器（与编辑器预览同一套判定，见 core/markdown.ts）。
+        const link = e.target.closest('a');
+        if (link) {
+            // 本地文件链接的 href 已被剥掉（避免被解析成 wails.localhost 假 URL），原值在 data-md-href
+            const href = link.getAttribute('data-md-href') || link.getAttribute('href') || '';
+            const target = classifyMarkdownLink(href);
+            if (target.kind === 'external' || target.kind === 'mailto') {
+                e.preventDefault();
+                if (target.kind === 'external' && typeof deps.openBrowserTab === 'function') deps.openBrowserTab(target.value);
+                else if (window.runtime && window.runtime.BrowserOpenURL) window.runtime.BrowserOpenURL(target.value);
+                return;
+            }
+            if (target.kind === 'local') {
+                e.preventDefault();
+                const unitRel = currentUnit ? String(currentUnit.rel || '') : '';
+                const unitPath = book && book.root && unitRel
+                    ? String(book.root).replace(/[\\/]+$/, '') + '/' + unitRel
+                    : '';
+                const abs = resolveMarkdownLocalPath(unitPath, target.value);
+                if (!abs) {
+                    deps.showFlash('无法解析相对链接：' + target.value);
+                    return;
+                }
+                deps.openInEditor(abs, 0);
+            }
+        }
         const img = e.target.closest('img');
         if (img && img.src && img.src.startsWith('/__local/')) {
             openLightbox(img.src, img.alt);
         }
+    });
+    // 本地链接的 href 已被剥掉（防 wails.localhost 假 URL），浏览器不再补「回车即点击」，
+    // 这里给带 role=link/tabindex 的本地链接补上键盘激活。
+    els.reader.addEventListener('keydown', (e: any) => {
+        if (e.key !== 'Enter') return;
+        const a = e.target.closest && e.target.closest('a[data-md-href]');
+        if (!a) return;
+        e.preventDefault();
+        a.click();
     });
     // 阅读区右键菜单（§9）：复制 / 全选 / 添加书签 / 在编辑器中打开
     els.reader.addEventListener('contextmenu', (e: any) => {

@@ -25,7 +25,6 @@ type DbTablePaneDeps = {
     backend: { [key: string]: (...args: any[]) => Promise<any> };
     copyText: (text: string) => void;
     ctxMenu: { open: (items: unknown[], x: number, y: number, opts?: unknown) => void };
-    enhanceSelect?: (el: HTMLSelectElement) => void;
     flash: (msg: string, error?: boolean) => void;
     logActivity: (kind: string, key: string, detail?: Record<string, unknown>) => void;
     sessionLost?: () => Promise<any>;
@@ -84,7 +83,7 @@ const titleWrap = document.createElement('div');
 titleWrap.className = 'db-table-title';
 const titleIcon = document.createElement('span');
 titleIcon.className = 'db-table-ic';
-titleIcon.innerHTML = iconSvg('view-table', 13);
+titleIcon.innerHTML = iconSvg('view-table', 14);
 const titleName = document.createElement('span');
 titleName.className = 'db-table-name';
 titleName.textContent = (db && db !== 'main' ? db + '.' : '') + table;
@@ -109,7 +108,7 @@ const dropBtn = mkBtn('undo', '放弃');
 const submitBtn = document.createElement('button');
 submitBtn.type = 'button';
 submitBtn.className = 'db-btn';
-submitBtn.innerHTML = iconSvg('check', 13);
+submitBtn.innerHTML = iconSvg('check', 14);
 submitBtn.dataset.tip = '提交（点击出预览 · Ctrl+Enter 直接提交）';
 const pendingLabel = document.createElement('span');
 pendingLabel.className = 'db-table-pending';
@@ -135,7 +134,7 @@ filterList.className = 'db-table-filter-list';
 const addFilterBtn = document.createElement('button');
 addFilterBtn.type = 'button';
 addFilterBtn.className = 'db-btn';
-addFilterBtn.innerHTML = iconSvg('plus', 11) + '<span>加条件</span>';
+addFilterBtn.innerHTML = iconSvg('plus', 12) + '<span>加条件</span>';
 const orderLabel = document.createElement('div');
 orderLabel.className = 'db-filter-label hidden'; // 无排序列时隐藏（加行时移除）
 orderLabel.textContent = 'ORDER BY';
@@ -144,7 +143,7 @@ orderList.className = 'db-table-filter-list';
 const addOrderBtn = document.createElement('button');
 addOrderBtn.type = 'button';
 addOrderBtn.className = 'db-btn';
-addOrderBtn.innerHTML = iconSvg('plus', 11) + '<span>加排序列</span>';
+addOrderBtn.innerHTML = iconSvg('plus', 12) + '<span>加排序列</span>';
 filterArea.append(whereLabel, filterList, addFilterBtn, orderLabel, orderList, addOrderBtn);
 
 // 网格 + 状态条
@@ -297,17 +296,10 @@ function renderStatus() {
     }
     const hint = editableReason();
     if (hint) parts.push(hint);
-    // 只更新文本 span，不清空整个 statusBar——两个档位下拉经 enhanceSelect 增强后，
-    // 包装层（.set-select）是 select 的兄弟节点，textContent='' 会把它一起清掉。
+    // 避免重建状态栏中的下拉。
     statusText.textContent = parts.join(' · ');
     if (!statusBar.firstChild) {
         statusBar.append(statusText, rowHeightSel.element, pageSizeSel.element);
-        // 入 DOM 后增强（enhanceSelect 的 sel.after(wrap) 要求 select 已在 DOM 里）；
-        // 幂等，重复挂载只会同步触发器文本。原生 select 仍是值真源，change 照常派发。
-        if (typeof deps.enhanceSelect === 'function') {
-            deps.enhanceSelect(rowHeightSel.control);
-            deps.enhanceSelect(pageSizeSel.control);
-        }
     }
 }
 
@@ -422,7 +414,7 @@ function addOrderRow(initial?: any) {
     const rm = document.createElement('button');
     rm.type = 'button';
     rm.className = 'db-btn';
-    rm.innerHTML = iconSvg('close', 11);
+    rm.innerHTML = iconSvg('close', 12);
     colSel.control.addEventListener('change', () => { cond.column = colSel.control.value; loadPage(); });
     dirSel.control.addEventListener('change', () => { cond.desc = dirSel.control.value === 'desc'; loadPage(); });
     rm.addEventListener('click', () => {
@@ -432,14 +424,9 @@ function addOrderRow(initial?: any) {
         if (!orderCols.length) orderLabel.classList.add('hidden');
         loadPage();
     });
-    // 先入行再增强（同 addFilterRow：sel.after(wrap) 要求 select 已在 DOM）
     row.append(colSel.element, dirSel.element, rm);
     orderList.appendChild(row);
     orderLabel.classList.remove('hidden');
-    if (typeof deps.enhanceSelect === 'function') {
-        deps.enhanceSelect(colSel.element);
-        deps.enhanceSelect(dirSel.element);
-    }
 }
 
 // ---------- 自动刷新（图8：档位菜单；编辑中/有 dirty 时自动暂停） ----------
@@ -784,7 +771,7 @@ function addFilterRow(initial?: any) {
     const rm = document.createElement('button');
     rm.type = 'button';
     rm.className = 'db-btn';
-    rm.innerHTML = iconSvg('close', 11);
+    rm.innerHTML = iconSvg('close', 12);
     const syncValue = () => {
         valInput.element.hidden = !filterOpNeedsValue(opSel.control.value);
     };
@@ -799,13 +786,8 @@ function addFilterRow(initial?: any) {
         applyFilters();
     });
     syncValue();
-    // 先入行再增强：enhanceSelect 的 sel.after(wrap) 要求 select 已在 DOM 里
     row.append(colSel.element, opSel.element, valInput.element, rm);
     filterList.appendChild(row);
-    if (typeof deps.enhanceSelect === 'function') {
-        deps.enhanceSelect(colSel.element);
-        deps.enhanceSelect(opSel.element);
-    }
 }
 
 function applyFilters() {

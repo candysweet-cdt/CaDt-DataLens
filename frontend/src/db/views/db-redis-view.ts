@@ -44,7 +44,6 @@ type RedisKeyPaneDeps = {
     backend: { [key: string]: (...args: any[]) => Promise<any> };
     copyText?: (text: string) => void;
     ctxMenu?: { open: (...args: any[]) => void };
-    enhanceSelect?: (el: HTMLSelectElement) => void;
     flash: (msg: string, error?: boolean) => void;
     logActivity: (kind: string, key: string, detail?: Record<string, unknown>) => void;
     onKeyDeleted?: () => void;
@@ -204,7 +203,6 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
                 ],
                 title: '查看格式',
             });
-            if (typeof deps.enhanceSelect === 'function') deps.enhanceSelect(strFormatSel.element);
             strFormatSel.control.value = v.isBinary ? 'hex' : 'text';
             strFormatSel.control.addEventListener('change', renderStrBody);
             const editBtn = document.createElement('button');
@@ -219,7 +217,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
             toolbar.append(strFormatSel.element, editBtn);
             strWrap.appendChild(toolbar);
         }
-        strFormatSel.control.style.display = '';
+        strFormatSel.element.style.display = '';
         renderStrBody();
     }
 

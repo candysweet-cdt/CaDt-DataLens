@@ -45,14 +45,14 @@ export function createNamedSessionUI(depsInput: any) {
         headMain.className = 'dialog-head-main';
         const headIcon = document.createElement('span');
         headIcon.className = 'dialog-icon';
-        headIcon.innerHTML = iconSvg('bookmark', 15);
+        headIcon.innerHTML = iconSvg('bookmark', 16);
         headMain.append(headIcon, Object.assign(document.createElement('span'), {
             className: 'dialog-title', textContent: '命名会话',
         }));
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
         closeBtn.className = 'dialog-close';
-        closeBtn.innerHTML = iconSvg('close', 10);
+        closeBtn.innerHTML = iconSvg('close', 12);
         closeBtn.setAttribute('aria-label', '关闭');
         closeBtn.addEventListener('click', close);
         head.append(headMain, closeBtn);
@@ -96,7 +96,7 @@ export function createNamedSessionUI(depsInput: any) {
             const renameBtn = document.createElement('button');
             renameBtn.type = 'button';
             renameBtn.className = 'named-session-icon-btn';
-            renameBtn.innerHTML = iconSvg('rename', 13);
+            renameBtn.innerHTML = iconSvg('rename', 14);
             renameBtn.setAttribute('aria-label', '重命名');
             renameBtn.addEventListener('click', () => {
                 if (typeof deps.openNameDialog !== 'function') return;
@@ -115,7 +115,7 @@ export function createNamedSessionUI(depsInput: any) {
             const delBtn = document.createElement('button');
             delBtn.type = 'button';
             delBtn.className = 'named-session-icon-btn danger';
-            delBtn.innerHTML = iconSvg('trash', 13);
+            delBtn.innerHTML = iconSvg('trash', 14);
             delBtn.setAttribute('aria-label', '删除');
             delBtn.addEventListener('click', () => {
                 if (typeof deps.openConfirmDialog === 'function') {

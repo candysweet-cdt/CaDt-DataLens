@@ -4,7 +4,7 @@
 // 搬的不是函数而是**状态簇**：classifierJob / classifierQueue / classifierCache /
 // classifierInflight 四个容器连同它们的方法一起进本模块，**状态归模块自持**——
 // 宿主不再持有这些表，只经由 classify / cancelSession / handleStreamEvent 三个入口使用。
-// 判据见 frontend/arch-policy.mjs 与 docs/unfinished-plans/ai-module-dependency-inversion.md §12.7。
+// 判据见 frontend/arch-policy.mjs 与 docs/finished-plans/ai-module-dependency-inversion.md §12.7。
 //
 // 三条既有语义，搬动时一律原样保留（改动会在 code review 里以「行为变化」论处）：
 //   ① **串行**：同一时间只跑一个模型请求，后来者排队等待，而不是返回「分类器正忙」；

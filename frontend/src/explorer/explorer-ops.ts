@@ -1148,7 +1148,7 @@ function showFileHashDialog(path: any) {
     const headClose = el('button', 'dialog-close');
     (headClose as HTMLButtonElement).type = 'button';
     headClose.setAttribute('aria-label', '关闭');
-    headClose.innerHTML = iconSvg('close', 10);
+    headClose.innerHTML = iconSvg('close', 12);
     headClose.addEventListener('click', () => closeDialog());
     head.append(headMain, headClose);
     root.appendChild(head);

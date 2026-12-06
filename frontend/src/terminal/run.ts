@@ -992,7 +992,7 @@ export function createRunController(deps: RunControllerDeps) {
         label.dataset.tip = title;
         const close = document.createElement('span');
         close.className = 'run-tab-close';
-        close.innerHTML = iconSvg('close', 11);
+        close.innerHTML = iconSvg('close', 12);
         close.dataset.tip = '关闭';
         tab.append(label, close);
         tab.addEventListener('click', (e: any) => {
@@ -1377,7 +1377,7 @@ export function createRunController(deps: RunControllerDeps) {
             const stopBtn = document.createElement('button');
             stopBtn.type = 'button';
             stopBtn.className = 'run-btn run-btn-stop';
-            stopBtn.innerHTML = iconSvg('close', 11) + '<span>停止</span>';
+            stopBtn.innerHTML = iconSvg('close', 12) + '<span>停止</span>';
             stopBtn.addEventListener('click', stop);
             els.status.appendChild(stopBtn);
         }

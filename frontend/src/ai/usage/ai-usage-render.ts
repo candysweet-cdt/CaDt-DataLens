@@ -105,7 +105,7 @@ export function paintUsageBody(body: HTMLElement, snapshot: UsageQuotaSnapshot |
             inner.textContent = Math.round(visual.pct) + '%';
             ring.appendChild(inner);
         } else {
-            ring.innerHTML = iconSvg('database', 15);
+            ring.innerHTML = iconSvg('database', 16);
         }
         const main = document.createElement('div');
         main.className = 'ai-usage-pop-main';

@@ -1,5 +1,6 @@
 // 设置 → 格式与语言：格式表、语言/工具链扫描与包管理、fmtSize 等格式化助手。
-// 从 writing-ui.js 拆出；视图模型（deps.LANG_DEFS/deps.ENCODINGS/deps.INDENTS/deps.EOLS/viewOptionsFor）与 makeSelect 由宿主注入。
+// 从 writing-ui.js 拆出；视图模型（deps.LANG_DEFS/deps.ENCODINGS/deps.INDENTS/deps.EOLS/viewOptionsFor）由宿主注入。
+import {createSelect} from '../../core/form-controls.ts';
 import {formats} from '../../core/formats.ts';
 
 // 宿主注入面极宽（getter 活引用），按 Dict 收窄逐字段访问。
@@ -155,26 +156,24 @@ function renderLangPane(id: string): void {
 
         // 多环境选择框：扫描出多个时默认选第一个，可手动切换
         if (list.length) {
-            const sel = document.createElement('select');
-            sel.className = 'env-select';
-            for (const e of list) {
-                const opt = document.createElement('option');
-                opt.value = e.path || '';
-                opt.textContent = (e.version ? e.version + ' ｜ ' : '') + (e.path || '');
-                sel.appendChild(opt);
-            }
-            if (eff && eff.path && list.some((e) => e.path === eff.path)) sel.value = eff.path;
-            if (env.pathOverride) {
-                sel.disabled = true;
-                sel.dataset.tip = '手动指定路径时忽略此选择';
-            }
+            const select = createSelect({
+                className: 'env-select',
+                options: list.map((e) => ({
+                    value: e.path || '',
+                    label: (e.version ? e.version + ' ｜ ' : '') + (e.path || ''),
+                })),
+                value: eff?.path && list.some((e) => e.path === eff.path) ? eff.path : undefined,
+                disabled: !!env.pathOverride,
+                title: env.pathOverride ? '手动指定路径时忽略此选择' : tool.name,
+            });
+            const sel = select.control;
             sel.addEventListener('change', () => {
                 env.selectedPath = sel.value;
                 deps.applySettings();
                 if (id === 'python') resetLangPkgs(id);
                 renderLangPane(id);
             });
-            sec.appendChild(sel);
+            sec.appendChild(select.element);
         }
 
         const body = document.createElement('div');
@@ -542,6 +541,15 @@ async function scanLanguagePkgs(id: string, scope: Dict | string): Promise<void>
     renderLangPane(id);
 }
 
+function formatSelect(options: Array<[string, string]>, value: string, onChange: (value: string) => void, title: string) {
+    return createSelect({
+        options: options.map(([value, label]) => ({value, label})),
+        value,
+        title,
+        onChange: (event: Event) => onChange((event.target as HTMLSelectElement).value),
+    });
+}
+
 function renderFormatPane(id: string): void {
     const f = deps.allFormatDefs().find((item: Dict) => item.id === id);
     const pane = document.querySelector(`.settings-pane[data-pane="fmt-${id}"]`);
@@ -568,16 +576,16 @@ function renderFormatPane(id: string): void {
         row.append(text, control);
         pane.appendChild(row);
     };
-    addRow('编码', deps.makeSelect(deps.ENCODINGS, fs.encoding, update('encoding')));
-    addRow('缩进', deps.makeSelect(deps.INDENTS, fs.indent, update('indent')));
-    addRow('保存换行', deps.makeSelect(deps.EOLS, fs.eol, update('eol')));
-    const viewSel = deps.makeSelect(deps.viewOptionsFor(f), fs.view, (value: unknown) => {
+    addRow('编码', formatSelect(deps.ENCODINGS, fs.encoding, update('encoding'), '编码').element);
+    addRow('缩进', formatSelect(deps.INDENTS, fs.indent, update('indent'), '缩进').element);
+    addRow('保存换行', formatSelect(deps.EOLS, fs.eol, update('eol'), '保存换行').element);
+    const viewSel = formatSelect(deps.viewOptionsFor(f), fs.view, (value: unknown) => {
         deps.settings.formatSettings[id].view = value;
         deps.applySettings();
         if (deps.file && deps.file.format.id === id) deps.switchMode(value);
-    });
-    if (id === 'text') viewSel.disabled = true;
-    addRow('默认视图', viewSel);
+    }, '默认视图');
+    if (id === 'text') viewSel.control.disabled = true;
+    addRow('默认视图', viewSel.element);
     const hint = document.createElement('div');
     hint.className = 'fmt-hint';
     hint.textContent = '编码 / 缩进 / 保存换行对之后打开或保存的文件生效；默认视图对当前同类文件立即生效。';
@@ -608,23 +616,18 @@ function renderFmtTable(): void {
             deps.settings.formatSettings[f.id][key] = value;
             deps.applySettings();
         };
-        // 挂 opt-select 布局类：增强后 wrap 会继承它，宽度与设置页其它下拉一致；
-        // aria-label 会传给自绘触发器，让每一列都读得出含义。
-        const decorate = (sel: HTMLSelectElement, label: string) => {
-            sel.classList.add('opt-select');
-            sel.setAttribute('aria-label', f.name + ' · ' + label);
-            return sel;
-        };
-        row.appendChild(decorate(deps.makeSelect(deps.ENCODINGS, fs.encoding, update('encoding')), '编码'));
-        row.appendChild(decorate(deps.makeSelect(deps.INDENTS, fs.indent, update('indent')), '缩进'));
-        row.appendChild(decorate(deps.makeSelect(deps.EOLS, fs.eol, update('eol')), '保存换行'));
-        const viewSel = deps.makeSelect(deps.viewOptionsFor(f), fs.view, (value: unknown) => {
+        row.append(
+            formatSelect(deps.ENCODINGS, fs.encoding, update('encoding'), f.name + ' · 编码').element,
+            formatSelect(deps.INDENTS, fs.indent, update('indent'), f.name + ' · 缩进').element,
+            formatSelect(deps.EOLS, fs.eol, update('eol'), f.name + ' · 保存换行').element,
+        );
+        const viewSel = formatSelect(deps.viewOptionsFor(f), fs.view, (value: unknown) => {
             deps.settings.formatSettings[f.id].view = value;
             deps.applySettings();
             if (deps.file && deps.file.format.id === f.id) deps.switchMode(value);
-        });
-        if (f.id === 'text') viewSel.disabled = true;
-        row.appendChild(decorate(viewSel, '默认视图'));
+        }, f.name + ' · 默认视图');
+        if (f.id === 'text') viewSel.control.disabled = true;
+        row.appendChild(viewSel.element);
         table.appendChild(row);
     }
 }

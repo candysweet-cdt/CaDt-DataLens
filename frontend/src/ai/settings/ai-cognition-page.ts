@@ -78,7 +78,7 @@ export function createAICognitionPage(deps: AICognitionPageDeps) {
         const isDir = !!item.dir || String(item.path || '').endsWith('/');
         const ic = document.createElement('span');
         ic.className = 'cog-row-ic';
-        ic.innerHTML = iconSvg(isDir ? 'folder' : 'doc', 13);
+        ic.innerHTML = iconSvg(isDir ? 'folder' : 'doc', 14);
         const main = document.createElement('div');
         main.className = 'cog-row-main';
         const path = document.createElement('div');

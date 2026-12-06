@@ -25,7 +25,6 @@ export type AIAgentSettingsDeps = {
     askConfirm: (...args: any[]) => any;
     closeAIDialog: (...args: any[]) => any;
     dialogButton: (...args: any[]) => any;
-    enhanceSelect: (...args: any[]) => any;
     flash: (...args: any[]) => any;
     getConfig: (...args: any[]) => any;
     openAIDialog: (...args: any[]) => any;
@@ -87,7 +86,6 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
     const openAIDialog = ctx.openAIDialog;
     const closeAIDialog = ctx.closeAIDialog;
     const dialogButton = ctx.dialogButton;
-    const enhanceSelect = ctx.enhanceSelect;
     // 保存 / 删除反馈走全局 flash（原写设置窗状态条，迁为标签页后设置窗多半没开）
     const flash = typeof ctx.flash === 'function' ? ctx.flash : () => {};
     const listEl = document.getElementById('agents-list');
@@ -166,7 +164,7 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
         const head = node('div', 'agent-group-head' + (collapsed ? ' collapsed' : ''));
         head.dataset.tip = collapsed ? '展开「' + group + '」组的成员' : '折叠「' + group + '」组的成员';
         const chevron = node('span', 'agent-group-chevron');
-        chevron.innerHTML = iconSvg('chevron-down', 11);
+        chevron.innerHTML = iconSvg('chevron-down', 12);
         head.appendChild(chevron);
         head.appendChild(node('span', 'agent-group-name', group));
         head.appendChild(node('span', 'agent-group-count', String(count)));
@@ -359,10 +357,6 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
 
         openAIDialog((editing ? '编辑智能体' : '新建智能体') + (editing && agent.name ? ' · ' + agent.name : ''),
             [wrap], [statusLine, cancelBtn, saveBtn], {top: true, wide: true});
-        // 与生成条目编辑器同款：下拉在入 DOM 后再增强，否则露原生外观（分组已换输入框，不在此列）
-        if (typeof enhanceSelect === 'function') {
-            for (const ctl of [modelCtl, styleCtl, colorCtl]) enhanceSelect(ctl.control);
-        }
     }
 
     function fieldLabel(text: any) {

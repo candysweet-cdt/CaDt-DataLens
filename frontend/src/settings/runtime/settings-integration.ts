@@ -77,7 +77,7 @@ export function createSettingsIntegration(deps: SettingsIntegrationDeps) {
                     els.skillDirs.innerHTML = skill.targets.map((t) => {
                         const raw = home && t.dir.startsWith(home) ? '~' + t.dir.slice(home.length) : t.dir;
                         const dir = raw.replace(/\\/g, '/');
-                        const mark = iconSvg(t.registered ? 'check' : 'circle', 11);
+                        const mark = iconSvg(t.registered ? 'check' : 'circle', 12);
                         return '<span class="skill-dir-state">' + mark + dir + '</span>';
                     }).join('');
                 }

@@ -67,6 +67,135 @@ function headingTextOf(tokens: any, idx: any) {
     return inline.content || '';
 }
 
+// ---- 渲染结果里的链接语义：href 归类 + 本地相对路径解析 ----
+// 渲染器只负责生成 target / id，「点了干什么」在点击侧定：http(s) 走内置浏览器标签页、
+// 相对路径按当前文档所在目录解析成本地绝对路径、`#锚点` 留在容器内滚动。
+// 放在本模块是因为编辑器预览与阅读模式共用同一套 Markdown 语义，各写一套正则必然漂移。
+
+/** 链接归类：anchor=文内锚点，external=http(s)，mailto=邮件，local=本地路径，unsupported=不处理。 */
+export type MarkdownLinkKind = 'anchor' | 'external' | 'mailto' | 'local' | 'unsupported' | 'empty';
+
+export interface MarkdownLinkTarget {
+    kind: MarkdownLinkKind;
+    /** anchor=锚点 id（已解码）；external / mailto=可打开地址；local=原始引用（未解析）；其余为空 */
+    value: string;
+}
+
+// Windows 盘符（C:\ / C:/）也符合「scheme:」形状，判定 scheme 前必须先把它挑出去。
+const WINDOWS_DRIVE_RE = /^[a-zA-Z]:[\\/]/;
+const SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
+
+/**
+ * 归类一个 Markdown 链接 href（纯函数，无副作用）。
+ * @param {unknown} href 渲染后 a 元素的 href 属性
+ * @returns {MarkdownLinkTarget} 归类结果
+ */
+export function classifyMarkdownLink(href: unknown): MarkdownLinkTarget {
+    const raw = String(href == null ? '' : href).trim();
+    if (!raw) return {kind: 'empty', value: ''};
+    if (raw.startsWith('#')) {
+        let id = raw.slice(1);
+        try { id = decodeURIComponent(id); } catch { /* 非法百分号编码：按原文当锚点 id */ }
+        return {kind: 'anchor', value: id};
+    }
+    // 预览资源通道（图片 / 视频的 /__local/<token>/…）不是用户文件，点了也不该开标签。
+    if (raw.startsWith('/__local/')) return {kind: 'unsupported', value: raw};
+    if (WINDOWS_DRIVE_RE.test(raw)) return {kind: 'local', value: raw};
+    const scheme = SCHEME_RE.exec(raw);
+    if (scheme) {
+        const name = scheme[1].toLowerCase();
+        if (name === 'http' || name === 'https') return {kind: 'external', value: raw};
+        if (name === 'mailto') return {kind: 'mailto', value: raw};
+        if (name === 'file') return {kind: 'local', value: raw};
+        // javascript: / data: / 插件自定义协议：交给默认导航只会失败，统一不处理
+        return {kind: 'unsupported', value: raw};
+    }
+    return {kind: 'local', value: raw};
+}
+
+// 归一化：'/'-分隔、去空段与 '.'、解析 '..'，保留盘符与 UNC 的 '//' 前缀。
+function normalizePosix(path: string): string {
+    const unc = path.startsWith('//');
+    const hasDrive = /^[a-zA-Z]:(\/|$)/.test(path);
+    const out: string[] = [];
+    for (const seg of path.split('/')) {
+        if (!seg || seg === '.') continue;
+        if (seg === '..') {
+            // 盘符 / UNC 根不允许被 '..' 吃穿，否则会得到 C: 或 '//' 这种半截路径
+            if (out.length > 1) out.pop();
+            continue;
+        }
+        out.push(seg);
+    }
+    const joined = out.join('/');
+    if (hasDrive) return joined;
+    return (unc ? '//' : '/') + joined;
+}
+
+// 回写文档使用的分隔符：Windows 文档路径出来的仍用 '\'，与后端 ReadImageAsDataURL / OpenFile 口径一致。
+function restoreSeparator(path: string, docPath: string): string {
+    return docPath.includes('\\') ? path.replace(/\//g, '\\') : path;
+}
+
+/**
+ * 把本地相对引用解析成绝对路径（纯函数）：按文档所在目录拼接，解析 `.` / `..`，
+ * 去掉 `?query` 与 `#fragment`，并对 `%20` 这类百分号编码解码。
+ * @param {unknown} docPath 引用所在文档的绝对路径（可为空：此时相对引用无法解析）
+ * @param {unknown} ref 链接里的本地引用（可含 file: 前缀、百分号编码、#锚点）
+ * @returns {string} 绝对路径；无文档路径又给出相对引用时返回空串
+ */
+export function resolveMarkdownLocalPath(docPath: unknown, ref: unknown): string {
+    let raw = String(ref == null ? '' : ref).trim();
+    if (!raw) return '';
+    raw = raw.replace(/[?#].*$/, '');
+    if (/^file:/i.test(raw)) raw = raw.replace(/^file:\/*/i, '');
+    try { raw = decodeURIComponent(raw); } catch { /* 非法百分号编码：按原样拼路径 */ }
+    const doc = String(docPath == null ? '' : docPath).replace(/\\/g, '/');
+    const posix = raw.replace(/\\/g, '/');
+    const absolute = /^[a-zA-Z]:\//.test(posix) || posix.startsWith('//');
+    if (absolute) return restoreSeparator(normalizePosix(posix), String(docPath == null ? '' : docPath));
+    const dir = doc.replace(/\/[^/]*$/, '');
+    if (!dir) return '';
+    // 前导 '/' 的写法（/docs/a.md）在本地文档语境里按「文档目录下的 docs/a.md」理解：
+    // 本地没有 site root 概念，拼到盘符根反而更容易指错文件。
+    return restoreSeparator(normalizePosix(dir + '/' + posix.replace(/^\/+/, '')), String(docPath));
+}
+
+// 链接元素 / 容器的最小 DOM 面：只用到这三个属性方法与一次查询，
+// 单测可以用假节点验证「href 搬成 data-md-href」而不必引入 DOM 环境。
+interface LinkLike {
+    getAttribute(name: string): string | null;
+    setAttribute(name: string, value: string): void;
+    removeAttribute(name: string): void;
+}
+interface LinkRoot {
+    querySelectorAll(selector: string): ArrayLike<LinkLike>;
+}
+
+/**
+ * 把渲染结果里的**本地文件链接**改成「非 URL」形态：`href` 搬到 `data-md-href`，
+ * 再删掉 `href`，并补 `role="link"` / `tabindex="0"` 保持可聚焦。
+ *
+ * 为什么必须动属性而不是只拦点击：WebView2 会拿相对 `href` 去解析页面源，
+ * 悬停状态栏、右键「复制链接地址」、中键 / 原生菜单打开看到的都是
+ * `http://wails.localhost/docs/...` 这种假 URL（README 头部的原始 HTML
+ * `<a href="README.en.md">` 也走这条）。删掉 href 后浏览器不再把它当导航目标，
+ * 点击语义由 `data-md-href` 交给宿主按文档目录解析成本地路径。
+ * @param {LinkRoot} root 渲染容器（预览 body / 阅读模式片段）
+ */
+export function neutralizeLocalLinkTargets(root: LinkRoot): void {
+    const links = root.querySelectorAll('a[href]');
+    for (let i = 0; i < links.length; i++) {
+        const a = links[i];
+        const href = a.getAttribute('href') || '';
+        if (classifyMarkdownLink(href).kind !== 'local') continue;
+        a.setAttribute('data-md-href', href);
+        a.setAttribute('role', 'link');
+        a.setAttribute('tabindex', '0');
+        a.removeAttribute('href');
+    }
+}
+
 /**
  * 创建共享 Markdown 渲染器（阅读模式与主界面 md 预览共用同一实例与 sanitize 规则）。
  * @param {object} [deps] 依赖注入

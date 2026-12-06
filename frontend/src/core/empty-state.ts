@@ -16,7 +16,7 @@ export function renderEmptyState(o: { icon?: string; title?: string; hint?: stri
     const root = el('div', 'empty-state');
     if (o.icon) {
         const icon = el('span', 'empty-state-icon');
-        icon.innerHTML = iconSvg(String(o.icon), 18);
+        icon.innerHTML = iconSvg(String(o.icon),20);
         root.append(icon);
     }
     if (o.title) root.append(el('div', 'empty-state-title', String(o.title)));

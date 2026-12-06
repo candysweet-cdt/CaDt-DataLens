@@ -29,7 +29,18 @@ export function createImageLightbox(host: any, options: any = {}) {
     let downTarget: EventTarget | null = null;
 
     function ensureBuilt() {
-        if (root) return;
+        // 宿主容器可能被整段重建（editor-groups 的 renderEditorLayout 会 textContent=''），
+        // 那时灯箱 root 会脱离文档，单例仍持有旧引用：open 只在游离节点上摘 hidden，
+        // 屏幕毫无反应。按 isConnected 判活，失联就丢掉旧引用重搭一套 DOM。
+        if (root && root.isConnected) return;
+        if (root) {
+            root = null;
+            stage = null;
+            canvas = null;
+            img = null;
+            titleNode = null;
+            zoomNode = null;
+        }
         root = document.createElement('div');
         root!.className = 'img-lightbox hidden';
         root!.setAttribute('role', 'dialog');
@@ -137,18 +148,20 @@ export function createImageLightbox(host: any, options: any = {}) {
         stage!.addEventListener('pointercancel', endDrag);
         // 查看层的 Esc 已归全局弹层栈（open/close 注册）：栈按层序退，右键菜单等
         // 更晚打开的层自然排在栈顶，不再需要 defaultPrevented / DOM 反查让路特判。
-        window.addEventListener('resize', () => {
-            if (!opened || !naturalW) return;
-            if (Math.abs(scale - fitScale) < 0.01) computeFit();
-        });
-        // 主题切换：查看层里的图是打开那一刻的快照（可视化卡片是静态 SVG data URL），
-        // 不会随主题重渲染——继续开着就是「浅色遮罩上的深色图」。关掉让用户重开一次，
-        // 比在查看层里复制一套 SSR 重渲染管线简单且不会与 widget 的主题逻辑漂移。
-        if (typeof MutationObserver !== 'undefined') {
-            new MutationObserver(() => {
-                if (opened) close();
-            }).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
-        }
+    }
+
+    // 全局监听只装一次：ensureBuilt 会因宿主重建而多次执行，放在里面会重复注册。
+    window.addEventListener('resize', () => {
+        if (!opened || !naturalW || !root || !root.isConnected) return;
+        if (Math.abs(scale - fitScale) < 0.01) computeFit();
+    });
+    // 主题切换：查看层里的图是打开那一刻的快照（可视化卡片是静态 SVG data URL），
+    // 不会随主题重渲染——继续开着就是「浅色遮罩上的深色图」。关掉让用户重开一次，
+    // 比在查看层里复制一套 SSR 重渲染管线简单且不会与 widget 的主题逻辑漂移。
+    if (typeof MutationObserver !== 'undefined') {
+        new MutationObserver(() => {
+            if (opened) close();
+        }).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
     }
 
     function applyScale() {

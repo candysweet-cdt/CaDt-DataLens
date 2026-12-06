@@ -578,7 +578,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             if (session.pinned && !archived) {
                 const pin = document.createElement('span');
                 pin.className = 'ai-session-pin';
-                pin.innerHTML = iconSvg('pin', 11);
+                pin.innerHTML = iconSvg('pin', 12);
                 titleRow.appendChild(pin);
             }
             const title = document.createElement('div');
@@ -599,7 +599,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 const badge = document.createElement('button');
                 badge.type = 'button';
                 badge.className = 'ai-session-badge sched';
-                badge.innerHTML = iconSvg('clock', 11) + '<span>' + (schedTasks.length > 1 ? '定时 ' + schedTasks.length : '定时') + '</span>';
+                badge.innerHTML = iconSvg('clock', 12) + '<span>' + (schedTasks.length > 1 ? '定时 ' + schedTasks.length : '定时') + '</span>';
                 const tip = sessionScheduleTip(schedTasks);
                 badge.dataset.tip = tip;
                 badge.setAttribute('aria-label', tip.replace(/\n/g, '，'));
@@ -714,7 +714,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                     spinner.className = 'ai-session-status-spin';
                     badge.appendChild(spinner);
                 } else if (statusKind === 'pending') {
-                    badge.innerHTML = iconSvg('info', 13);
+                    badge.innerHTML = iconSvg('info', 14);
                 } else {
                     const dot = document.createElement('span');
                     dot.className = 'ai-session-status-dot';
@@ -745,7 +745,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             more.type = 'button';
             more.className = 'ai-session-more';
             more.dataset.tip = '会话操作';
-            more.innerHTML = iconSvg('more', 13);
+            more.innerHTML = iconSvg('more', 14);
             more.addEventListener('click', (e: any) => {
                 e.stopPropagation();
                 const rect = more.getBoundingClientRect();
@@ -960,10 +960,10 @@ export function createAISessionList(ctx: AISessionListDeps) {
                         subHead.setAttribute('aria-expanded', String(!folded));
                         const chev = document.createElement('span');
                         chev.className = 'ai-session-subgroup-chev';
-                        chev.innerHTML = iconSvg('chevron-right', 11);
+                        chev.innerHTML = iconSvg('chevron-right', 12);
                         const subIcon = document.createElement('span');
                         subIcon.className = 'ai-session-subgroup-icon';
-                        subIcon.innerHTML = iconSvg(sub.name ? 'tag' : 'circle', 11);
+                        subIcon.innerHTML = iconSvg(sub.name ? 'tag' : 'circle', 12);
                         const subName = document.createElement('span');
                         subName.className = 'ai-session-subgroup-name';
                         subName.textContent = sub.name || '未分组';
@@ -1014,7 +1014,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             const pinHead = document.createElement('div');
             pinHead.className = 'ai-session-pin-head';
             const pinIcon = document.createElement('span');
-            pinIcon.innerHTML = iconSvg('pin', 11);
+            pinIcon.innerHTML = iconSvg('pin', 12);
             const pinLabel = document.createElement('span');
             pinLabel.textContent = '置顶 ' + pinnedList.length;
             pinHead.append(pinIcon, pinLabel);

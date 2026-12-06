@@ -3,7 +3,7 @@
 // docx 块 → HTML；epub 经 DOMParser 清洗后套用阅读排版。LRU 缓存。
 
 import DOMPurify from 'dompurify';
-import {createMarkdownRenderer} from '../core/markdown.ts';
+import {createMarkdownRenderer, neutralizeLocalLinkTargets} from '../core/markdown.ts';
 import {joinSoftLines, stripFrontMatter, unitIdOf} from './reading-model.ts';
 import {escapeHtml} from '../core/escape.ts';
 
@@ -132,6 +132,9 @@ export function createReadingRender(deps: ReadingRenderDeps) {
             table.replaceWith(wrap);
             wrap.appendChild(table);
         }
+        // 本地文件链接去掉 href（否则 WebView2 会把它解析成 http://wails.localhost/…，
+        // 悬停状态栏 / 右键复制 / 中键都当成网页地址）；点击语义交给 data-md-href。
+        neutralizeLocalLinkTargets(container);
         for (const a of container.querySelectorAll<HTMLAnchorElement>('a[href]')) {
             const href = a.getAttribute('href') || '';
             if (/^https?:/i.test(href)) {

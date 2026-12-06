@@ -50,11 +50,6 @@ export type AIScheduleDeps = {
     dialogButton: (label: string, className?: string, onClick?: (...args: any[]) => void) => HTMLButtonElement;
     /** 面板 DOM 引用表（本模块只用 el.dialog 判「弹窗基建是否就绪」）。 */
     el: AIDomRefs;
-    /**
-     * 自绘下拉增强器：弹窗挂在 body 上，扫描器扫不到，得逐个调（幂等）。
-     * 宿主没注入时为 null，调用点已有 `if (enhanceSelect)` 守卫。
-     */
-    enhanceSelect: ((node: unknown) => void) | null;
     /** 状态条 / 提示出口（第二参 true = 错误态）。 */
     flash: AIFlash;
     /** 全量 AI 配置（本模块只读 defaultScope，但走同一个 getter，见 ai-contract-types 的口径）。 */
@@ -126,7 +121,6 @@ export function createAISchedule(ctx: AIScheduleDeps) {
     const openAIDialog = ctx.openAIDialog;
     const closeAIDialog = ctx.closeAIDialog;
     const dialogButton = ctx.dialogButton;
-    const enhanceSelect = typeof ctx.enhanceSelect === 'function' ? ctx.enhanceSelect : null;
     const sessionTitleById = ctx.sessionTitleById;
     const sessionActivity = ctx.sessionActivity;
     const currentSession = ctx.currentSession;
@@ -291,7 +285,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
         toggle.className = 'dlg-icon-btn';
         toggle.dataset.tip = s.enabled ? '暂停任务' : '启用任务';
         toggle.setAttribute('aria-label', toggle.dataset.tip);
-        toggle.innerHTML = iconSvg(s.enabled ? 'pause' : 'play', 13);
+        toggle.innerHTML = iconSvg(s.enabled ? 'pause' : 'play', 14);
         toggle.addEventListener('click', () => {
             Promise.resolve(backend.AIScheduleToggle(s.id, !s.enabled)).then(() => {
                 renderScheduleSettings();
@@ -303,7 +297,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
         runNow.className = 'dlg-icon-btn';
         runNow.dataset.tip = '立即执行一次（不改下次触发时间）';
         runNow.setAttribute('aria-label', runNow.dataset.tip);
-        runNow.innerHTML = iconSvg('zap', 13);
+        runNow.innerHTML = iconSvg('zap', 14);
         runNow.addEventListener('click', () => {
             // runScheduledTurn 内部已 try/catch 并把失败 flash + 送消息中心，这里不会再拒；
             // 用 void 明确「不等结果」，也不写空的 .catch 掩盖可能的意外。
@@ -314,14 +308,14 @@ export function createAISchedule(ctx: AIScheduleDeps) {
         edit.className = 'dlg-icon-btn';
         edit.dataset.tip = '编辑任务';
         edit.setAttribute('aria-label', '编辑任务');
-        edit.innerHTML = iconSvg('rename', 13);
+        edit.innerHTML = iconSvg('rename', 14);
         edit.addEventListener('click', () => openScheduleEditor(s));
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'dlg-icon-btn ap-icon-btn-danger';
         remove.dataset.tip = '删除任务';
         remove.setAttribute('aria-label', '删除任务');
-        remove.innerHTML = iconSvg('trash', 13);
+        remove.innerHTML = iconSvg('trash', 14);
         remove.addEventListener('click', () => {
             askConfirm('删除定时任务「' + s.name + '」？', () => {
                 Promise.resolve(backend.AIScheduleDelete(s.id)).then(() => {
@@ -684,7 +678,6 @@ export function createAISchedule(ctx: AIScheduleDeps) {
         // 表单控件一律走 core/form-controls.js（修复存量裸控件违规）。
         // 两栏布局：左「做什么」（名称/指令），右「何时·以什么身份·对谁」（时间/权限/会话/模型）。
         const nameCtl = createInput({className: 'dlg-input ai-settings-input', placeholder: '省略则取指令前 30 字'});
-        // 会被 enhanceSelect 增强的下拉不要传外观类（否则 wrap 套两层边框，见 ai-schedule-page 守卫）。
         const kindCtl = createSelect({
             options: [
                 {value: 'once', label: '单次'},
@@ -925,10 +918,6 @@ export function createAISchedule(ctx: AIScheduleDeps) {
         body.append(left, right);
         openAIDialog(isEdit ? '编辑定时任务' : '新建定时任务', [body], [cancelBtn, save],
             {wide: true, top: !!(opts && opts.top)});
-        // 弹窗挂 body，手动增强被扫描器漏掉的下拉（幂等，原生 select 仍是值真源）。
-        if (enhanceSelect) {
-            for (const ctl of [kindCtl, scopeCtl, targetCtl, onceModeCtl, modelCtl]) enhanceSelect(ctl.control);
-        }
     }
     // ---- 定时任务触发（sched-fire）----
     // 多窗口去重：广播会被所有窗口收到。指定目标会话的任务只由持有该会话的窗口执行，

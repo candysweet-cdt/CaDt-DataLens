@@ -7,12 +7,12 @@
 //
 // 每个工厂返回 {element, control}：element 是要 append 进 DOM 的节点，
 // control 是值真源（原生控件）——沿用 settings-select「原生控件仍是值真源」的惯例。
-// 本模块刻意不依赖任何 deps/ctx，属于 core 层的纯 DOM 构造函数（icons.js 除外，同为 core 纯函数层）。
+// 下拉由 core 的共享浮层接管，业务只挂 element、通过 control 读取值和接收事件。
 
 import {iconSvg} from './icons.ts';
+import {attachSelectDropdown, refreshSelect} from './controls/select-dropdown.ts';
 
 const CONTROL_CLASS = {
-    select: 'opt-select',
     input: 'dlg-input',
     textarea: 'dlg-input ai-settings-textarea',
 };
@@ -98,26 +98,39 @@ export function createCheckbox(o: any = {}) {
     return {element, control};
 }
 
-/**
- * 下拉选择框（.opt-select）。options 每项 {value, label, selected}。
- * 值真源是返回的 control（原生 select）；需要行式设置项下拉时用 createSettingsSelect。
- * element 与 control 是同一个节点（select 自身即容器），故两者都标 HTMLSelectElement——
- * 声明成 HTMLElement 会让 enhanceSelect（要求 HTMLSelectElement）在调用点判不兼容。
- * @param {object} [o] 选项：options / id / value / className / onChange / attrs…
- * @returns {{element: HTMLSelectElement, control: HTMLSelectElement}} 元素与原生控件
- */
-export function createSelect(o: Record<string, any> = {}): { element: HTMLSelectElement; control: HTMLSelectElement; } {
+type SelectOption = {
+    value: string | number;
+    label?: string;
+    selected?: boolean;
+    disabled?: boolean;
+    subtitle?: string;
+};
+
+function selectOptionNode(option: SelectOption) {
+    const item = document.createElement('option');
+    item.value = String(option.value ?? '');
+    item.textContent = String(option.label ?? item.value);
+    item.selected = !!option.selected;
+    item.disabled = !!option.disabled;
+    if (option.subtitle) item.dataset.subtitle = option.subtitle;
+    return item;
+}
+
+/** 单选下拉。element 包含触发器与值真源，程序化更新保持静默。 */
+export function createSelect(o: Record<string, any> = {}) {
     const control = document.createElement('select');
-    control.className = CONTROL_CLASS.select;
-    for (const option of o.options || []) {
-        const item = document.createElement('option');
-        item.value = String(option.value == null ? '' : option.value);
-        item.textContent = String(option.label == null ? item.value : option.label);
-        if (option.selected) item.selected = true;
-        control.appendChild(item);
-    }
-    applyCommon(control, o);
-    return {element: control, control};
+    control.append(...(o.options || []).map(selectOptionNode));
+    applyCommon(control, {...o, className: ['opt-select', o.variant === 'compact' && 'set-select-compact', o.className].filter(Boolean).join(' ')});
+    const element = document.createElement('div');
+    element.appendChild(control);
+    const setValue = (value: string | number) => { control.value = String(value); };
+    const setOptions = (options: readonly SelectOption[], value?: string | number) => {
+        control.replaceChildren(...options.map(selectOptionNode));
+        if (value != null) setValue(value);
+        else refreshSelect(control);
+    };
+    attachSelectDropdown(control, element);
+    return {element, control, setValue, setOptions};
 }
 
 export function createInput(o: any = {}) {

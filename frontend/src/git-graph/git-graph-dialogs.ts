@@ -43,7 +43,7 @@ export function createGitGraphDialogs(ctx: GitGraphDialogsCtx) {
         headMain.className = 'dialog-head-main';
         const headIcon = document.createElement('span');
         headIcon.className = 'dialog-icon';
-        headIcon.innerHTML = iconSvg('git-commit', 15);
+        headIcon.innerHTML = iconSvg('git-commit', 16);
         headMain.append(headIcon, Object.assign(document.createElement('span'), {
             className: 'dialog-title', textContent: title,
         }));
@@ -51,7 +51,7 @@ export function createGitGraphDialogs(ctx: GitGraphDialogsCtx) {
         headClose.type = 'button';
         headClose.className = 'dialog-close';
         headClose.setAttribute('aria-label', '关闭');
-        headClose.innerHTML = iconSvg('close', 10);
+        headClose.innerHTML = iconSvg('close', 12);
         headClose.addEventListener('click', close);
         head.append(headMain, headClose);
         card.appendChild(head);

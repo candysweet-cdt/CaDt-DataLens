@@ -31,6 +31,9 @@ function makeEl(tag = 'div'): any {
             contains() { return false; },
         },
         setAttribute() {},
+        getAttribute() { return null; },
+        get options() { return children; },
+        get selectedIndex() { return children.findIndex((option) => option.selected); },
         scrollIntoView() {},
         focus() {},
         select() {},
@@ -76,7 +79,10 @@ function makeEl(tag = 'div'): any {
 function installDom() {
     // document 桩只实现被测逻辑用到的子集（缺 URL/anchors 等 253 项），
     // 与完整 Document 形状刻意不同，故经 any 落到全局上。
-    (globalThis as any).document = {
+    const g = globalThis as any;
+    g.HTMLSelectElement = class {};
+    g.MutationObserver = class { observe() {} };
+    g.document = {
         createElement: (tag) => makeEl(tag),
         createDocumentFragment: () => makeEl('fragment'),
         // 文本节点桩只有 textContent（真实 Text 有 wholeText/splitText 等），断言到 any 上

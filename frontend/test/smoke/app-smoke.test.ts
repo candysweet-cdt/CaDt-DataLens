@@ -298,3 +298,52 @@ test('便签浮窗：启动作用域与本地偏好不同时仍显示已加载�
         await init.dispose();
     }
 });
+
+test('Git 图谱：三个筛选器共用浮层，分支回填静默，选中和 Esc 生效', async () => {
+    const page = state.page;
+    await page.navigate(state.server.url + '?wsdir&gitmock');
+    await page.waitFor('!document.documentElement.classList.contains("app-booting")');
+    assert.equal(await page.evaluate(
+        '[...document.querySelectorAll("select[data-app-select]")].every(el => el.classList.contains("set-select-native"))',
+    ), true);
+    await page.click('#ab-git-graph');
+
+    const branch = '[role="combobox"][aria-label="按分支查看历史"]';
+    const author = '[role="combobox"][aria-label="按作者筛选"]';
+    const date = '[role="combobox"][aria-label="按日期筛选"]';
+    const portal = '#set-select-pop';
+    await page.waitFor('!!document.querySelector(".gg-row")');
+    assert.equal(await page.evaluate('document.querySelectorAll(".gg-filter-bar .set-select-btn").length'), 3);
+    assert.equal(await page.evaluate('document.querySelector(".gg-filter-bar .set-select-btn").getBoundingClientRect().height'), 22);
+    assert.equal(await page.evaluate(
+        '[...document.querySelectorAll(".gg-filter-bar select")].every(el => getComputedStyle(el).display === "none")',
+    ), true);
+
+    // 点左侧引用触发加载。下拉回填标签，但不能再通过 change 启动第二次加载。
+    await page.evaluate('window.graphBranchChanges = 0; document.querySelector(".gg-filter-bar select").addEventListener("change", () => window.graphBranchChanges++)');
+    await page.evaluate('[...document.querySelectorAll(".gg-ref-row")].find(row => row.querySelector(".gg-ref-name")?.textContent === "mock/feature").click()');
+    await page.waitFor('document.querySelector(' + JSON.stringify(branch + ' .ss-label') + ').textContent === "mock/feature"');
+    assert.equal(await page.evaluate('window.graphBranchChanges'), 0);
+
+    await page.click(branch);
+    await page.waitFor('!!document.querySelector("#set-select-pop.open")');
+    await page.evaluate('[...document.querySelectorAll("#set-select-pop .ss-opt")].find(option => option.textContent.trim() === "mock/main").click()');
+    await page.waitFor('document.querySelector(' + JSON.stringify(branch + ' .ss-label') + ').textContent === "mock/main"');
+    assert.equal(await page.evaluate('window.graphBranchChanges'), 1);
+
+    await page.click(author);
+    await page.waitFor('!!document.querySelector("#set-select-pop.open")');
+    await page.click(portal + ' .ss-opt:nth-of-type(2)');
+    assert.equal(await page.textOf(author + ' .ss-label'), 'CandySweet');
+
+    await page.click(date);
+    await page.waitFor('!!document.querySelector("#set-select-pop.open")');
+    await page.pressKey('Escape', {code: 'Escape', virtualKeyCode: 27});
+    assert.equal(await page.evaluate('!!document.querySelector("#set-select-pop.open")'), false);
+    assert.equal(await page.evaluate('document.activeElement.matches(' + JSON.stringify(date) + ')'), true);
+    assert.equal(await page.textOf(date + ' .ss-label'), '日期');
+    await page.click(date);
+    await page.click(portal + ' .ss-opt:nth-of-type(3)');
+    assert.equal(await page.textOf(date + ' .ss-label'), '最近 7 天');
+    assert.equal(await page.evaluate('!!document.querySelector("#set-select-pop.open")'), false);
+});

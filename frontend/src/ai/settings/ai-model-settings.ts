@@ -244,7 +244,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             const row = document.createElement('button');
             row.type = 'button';
             row.className = 'ai-model-card-menu-item' + (item.danger ? ' danger' : '');
-            row.innerHTML = iconSvg(item.icon, 13);
+            row.innerHTML = iconSvg(item.icon, 14);
             const text = document.createElement('span');
             text.textContent = item.label;
             row.appendChild(text);
@@ -299,7 +299,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
                 if (part.countdown) {
                     const clock = document.createElement('span');
                     clock.className = 'ai-usage-clock';
-                    clock.innerHTML = iconSvg('clock', 11);
+                    clock.innerHTML = iconSvg('clock', 12);
                     const countdown = document.createElement('span');
                     countdown.className = 'ai-usage-countdown';
                     countdown.textContent = part.countdown;

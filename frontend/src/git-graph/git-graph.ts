@@ -95,9 +95,9 @@ type GitGraphEls = {
     hint: HTMLElement;
     filterInput: HTMLInputElement;
     branchFilter: HTMLInputElement;
-    branchSel: HTMLSelectElement;
-    userSel: HTMLSelectElement;
-    dateSel: HTMLSelectElement;
+    branchSel: ReturnType<typeof createSelect>;
+    userSel: ReturnType<typeof createSelect>;
+    dateSel: ReturnType<typeof createSelect>;
     skeleton: HTMLElement;
 };
 // 图谱模块内状态（get state 暴露给测试；dialogs 只读当前分支名）。
@@ -536,24 +536,27 @@ export function createGitGraph(ctx: GitGraphCtx) {
         // 分支选项由 loadRefs 填充；用户选项由 loadCommits 填充；日期是固定预设。
         const branchSel = createSelect({
             className: 'gg-filter-select',
+            variant: 'compact',
             options: [{value: '', label: '分支'}],
             title: '按分支查看历史',
             onChange:  ((e) => {
                 const ref = ( (e.target) as (HTMLSelectElement)).value;
                 loadCommits(ref);
             }) as ((e: Event) => void),
-        }).element;
+        });
         const userSel = createSelect({
             className: 'gg-filter-select',
+            variant: 'compact',
             options: [{value: '', label: '用户'}],
             title: '按作者筛选',
             onChange:  ((e) => {
                 state.userFilter = ( (e.target) as (HTMLSelectElement)).value;
                 filteredCache = null; renderCommitList(true);
             }) as ((e: Event) => void),
-        }).element;
+        });
         const dateSel = createSelect({
             className: 'gg-filter-select',
+            variant: 'compact',
             options: [
                 {value: '', label: '日期'},
                 {value: 'today', label: '今天'},
@@ -566,10 +569,10 @@ export function createGitGraph(ctx: GitGraphCtx) {
                 state.dateFilter = ( (e.target) as (HTMLSelectElement)).value;
                 filteredCache = null; renderCommitList(true);
             }) as ((e: Event) => void),
-        }).element;
+        });
         const filterBar = document.createElement('div');
         filterBar.className = 'gg-filter-bar';
-        filterBar.append(branchSel, userSel, dateSel);
+        filterBar.append(branchSel.element, userSel.element, dateSel.element);
 
         const headActions = document.createElement('div');
         headActions.className = 'gg-col-actions';
@@ -613,8 +616,7 @@ export function createGitGraph(ctx: GitGraphCtx) {
 
         commitWrap.addEventListener('scroll', onScroll);
 
-        // 三个下拉的推断源类型塌成 HTMLElement（form-controls 未开检查），此处按契约收窄
-        els = {root, body, refsCol, refTree, rightCol, rightHead: commitsHead, commitWrap, laneCol, commitList: listCol, detail, hint, filterInput, branchFilter, branchSel:  (branchSel) as (HTMLSelectElement), userSel:  (userSel) as (HTMLSelectElement), dateSel:  (dateSel) as (HTMLSelectElement), skeleton};
+        els = {root, body, refsCol, refTree, rightCol, rightHead: commitsHead, commitWrap, laneCol, commitList: listCol, detail, hint, filterInput, branchFilter, branchSel, userSel, dateSel, skeleton};
         loadPaneWidths();
         applyPaneWidths();
         watchPanelResize();
@@ -757,38 +759,16 @@ export function createGitGraph(ctx: GitGraphCtx) {
         for (const r of (refs.local || [])) if (r.name) names.push(r.name);
         for (const r of (refs.remote || [])) if (r.name) names.push(r.name);
         const cur = state.currentRef || '';
-        els.branchSel.innerHTML = '';
-        const first = document.createElement('option');
-        first.value = '';
-        first.textContent = '分支';
-        els.branchSel.appendChild(first);
-        for (const name of names) {
-            const opt = document.createElement('option');
-            opt.value = name;
-            opt.textContent = name;
-            els.branchSel.appendChild(opt);
-        }
-        els.branchSel.value = cur;
+        els.branchSel.setOptions([{value: '', label: '分支'}, ...names.map((value) => ({value}))], cur);
     }
 
     // fillUserSelect 用当前提交列表里的作者去重填充「用户」下拉。
     function fillUserSelect() {
-        if (!els || !els.userSel) return;
+        if (!els) return;
         const names = [...new Set(state.commits.map((c) => c.author).filter(Boolean))].sort();
         const cur = state.userFilter || '';
-        els.userSel.innerHTML = '';
-        const first = document.createElement('option');
-        first.value = '';
-        first.textContent = '用户';
-        els.userSel.appendChild(first);
-        for (const name of names) {
-            const opt = document.createElement('option');
-            opt.value = name;
-            opt.textContent = name;
-            els.userSel.appendChild(opt);
-        }
-        els.userSel.value = names.includes(cur) ? cur : '';
-        if (els.userSel.value !== cur) { state.userFilter = ''; filteredCache = null; }
+        els.userSel.setOptions([{value: '', label: '用户'}, ...names.map((value) => ({value}))], names.includes(cur) ? cur : '');
+        if (els.userSel.control.value !== cur) { state.userFilter = ''; filteredCache = null; }
     }
 
     async function loadRefs() {
@@ -851,7 +831,7 @@ export function createGitGraph(ctx: GitGraphCtx) {
             dirRetry = 0; // 成功加载后清零重试计数（下次目录失效可重新拿到重试额度）
             filteredCache = null; // 数据变了，清过滤缓存
             fillUserSelect();
-            if (els && els.branchSel) els.branchSel.value = state.currentRef || '';
+            els?.branchSel.setValue(state.currentRef || '');
             renderCommitList(true);
         } catch (e) {
             showHint('读取提交历史失败：' + e);
@@ -1444,7 +1424,7 @@ export function createGitGraph(ctx: GitGraphCtx) {
                 row.style.paddingLeft = (4 + depth * 14) + 'px';
                 const chev = document.createElement('span');
                 chev.className = 'gg-file-chev';
-                chev.innerHTML = iconSvg(state.fileCollapse.has(n.path) ? 'chevron-right' : 'chevron-down', 10);
+                chev.innerHTML = iconSvg(state.fileCollapse.has(n.path) ? 'chevron-right' : 'chevron-down',12);
                 const ico = document.createElement('span');
                 ico.className = 'gg-file-ico gg-dir-ico';
                 ico.innerHTML = FOLDER_SVG;

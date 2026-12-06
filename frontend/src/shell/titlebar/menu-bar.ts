@@ -216,7 +216,7 @@ function renderDropdown(menuEl: any) {
         if (it.submenu) {
             const arrow = document.createElement('span');
             arrow.className = 'ctx-arrow';
-            arrow.innerHTML = iconSvg('chevron-right', 10);
+            arrow.innerHTML = iconSvg('chevron-right', 12);
             row.appendChild(arrow);
             row.addEventListener('mouseenter', () => {
                 if (!it.disabled) openDropdownSubmenu(row, it.submenu);

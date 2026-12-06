@@ -8,6 +8,7 @@
 import {iconSvg} from '../../core/icons.ts';
 import {imagePickPoint, formatColorHex, formatColorRgb} from '../../core/image-pick.ts';
 import {formatBytes} from '../../core/humanize.ts';
+import {classifyMarkdownLink, neutralizeLocalLinkTargets, resolveMarkdownLocalPath} from '../../core/markdown.ts';
 
 // 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。
 interface SplitPreviewDeps {
@@ -18,6 +19,8 @@ interface SplitPreviewDeps {
     currentMode: any;
     file: any;
     flash: any;
+    openBrowserTab: any;
+    openPath: any;
     parentFolderOf: any;
     patchMarkdownPreview: any;
     pathWithinValue: any;
@@ -62,7 +65,8 @@ function createMarkdownPreview(doc: any) {
     wrap.addEventListener('click', (e: any) => {
         const a = e.target.closest('a');
         if (!a) return;
-        const href = a.getAttribute('href') || '';
+        // 本地文件链接已被 neutralizeLocalLinkTargets 去掉 href，原值在 data-md-href
+        const href = (a.getAttribute('data-md-href') || a.getAttribute('href') || '').trim();
         if (!href) return;
         // 一律 preventDefault：否则 Ctrl/中键点击会让 WebView2 把相对 URL（如 #锚点）
         // 解析成 wails.localhost/#... 交给系统浏览器，报 ERR_CONNECTION_REFUSED。
@@ -71,12 +75,12 @@ function createMarkdownPreview(doc: any) {
             // 文内锚点：在预览滚动容器内自行定位，不走浏览器 hash 导航。
             let id = href.slice(1);
             try { id = decodeURIComponent(id); } catch (_) {}
-            let target: any = null;
+            let hit: any = null;
             try {
-                target = doc.previewBody.querySelector('[id="' + id.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"]');
+                hit = doc.previewBody.querySelector('[id="' + id.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"]');
             } catch (_) {}
-            if (target && doc.previewScroll) {
-                const top = target.getBoundingClientRect().top
+            if (hit && doc.previewScroll) {
+                const top = hit.getBoundingClientRect().top
                     - doc.previewScroll.getBoundingClientRect().top
                     + doc.previewScroll.scrollTop;
                 doc.previewScroll.scrollTop = top;
@@ -84,9 +88,36 @@ function createMarkdownPreview(doc: any) {
             }
             return;
         }
-        if (!/^(https?:|mailto:)/i.test(href)) return;
-        if (deps.rt && deps.rt.BrowserOpenURL) deps.rt.BrowserOpenURL(href);
-        else window.open(href, '_blank', 'noopener');
+        const target = classifyMarkdownLink(href);
+        // http(s) 默认用内置浏览器标签页打开；宿主没注入（辅助窗口 / 旧宿主）时退回系统浏览器，
+        // 不让链接变成死链。mailto 没有内嵌邮件客户端，只能交给系统默认程序。
+        if (target.kind === 'external' && typeof deps.openBrowserTab === 'function') {
+            deps.openBrowserTab(target.value, '');
+            return;
+        }
+        if (target.kind === 'external' || target.kind === 'mailto') {
+            if (deps.rt && deps.rt.BrowserOpenURL) deps.rt.BrowserOpenURL(target.value);
+            else window.open(target.value, '_blank', 'noopener');
+            return;
+        }
+        if (target.kind !== 'local') return;
+        // 相对链接（README.en.md / docs/a.md / 图片）：按本文档所在目录解析成本地绝对路径，
+        // 再用打开族的同一入口开标签（图片会落到图片视图，目录会落到工作区）。
+        const abs = resolveMarkdownLocalPath(doc.path || '', target.value);
+        if (!abs) {
+            deps.flash('当前文档尚未保存到磁盘，无法解析相对链接', true);
+            return;
+        }
+        if (typeof deps.openPath === 'function') deps.openPath(abs);
+    });
+    // 本地链接已被剥掉 href，浏览器不会再为它补「回车即点击」；带 role=link/tabindex 进入
+    // Tab 序列后由这里补上激活，键盘可达性与普通链接一致。
+    wrap.addEventListener('keydown', (e: any) => {
+        if (e.key !== 'Enter') return;
+        const a = e.target.closest && e.target.closest('a[data-md-href]');
+        if (!a) return;
+        e.preventDefault();
+        a.click();
     });
 }
 
@@ -98,6 +129,9 @@ function renderMarkdownPreview(doc: any, opts: any = {}) {
     try {
         const patched = !!(opts.incremental && deps.patchMarkdownPreview(doc));
         if (!patched) doc.previewBody.innerHTML = deps.renderMarkdownBlocksHtml(doc.editor.getText());
+        // 本地文件链接去掉 href（否则 WebView2 把相对地址解析成 http://wails.localhost/…，
+        // 悬停 / 右键复制 / 中键都当成网页地址）：原值存 data-md-href，点击时按文档目录解析。
+        neutralizeLocalLinkTargets(doc.previewBody);
         deps.resolveMarkdownImages(doc);
     } catch (e) {
         doc.previewBody.textContent = 'Markdown 渲染失败：' + (e as Error).message;

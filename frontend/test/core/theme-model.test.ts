@@ -39,7 +39,11 @@ test('浅色主题保持 harness 视觉基线：灰框架、白内容、轻描�
     assert.equal(light.vars['--panel'], '#f7f7f8');
     assert.equal(light.vars['--border'], '#e6e7eb');
     assert.equal(light.vars['--text'], '#1f2328');
-    assert.equal(light.vars['--ai-composer-radius'], '14px');
+    // P3c（方案 §3.4「几何不再随主题变」）：--ai-composer-radius（深 12px / 浅 14px）已从
+    // themes.json 删除，composer 圆角统一吃 tokens.css 的 --r-lg（12px）。主题不得再声明几何。
+    assert.ok(!('--ai-composer-radius' in light.vars), '--ai-composer-radius 是几何令牌，不得出现在 themes.json');
+    assert.ok(!('--ai-composer-radius' in BUILTIN_UI_THEMES.find((theme) => theme.id === 'dark')!.vars),
+        '深色同样不得声明 --ai-composer-radius');
 });
 
 test('所有内置代码主题具备 25 项代码变量', () => {

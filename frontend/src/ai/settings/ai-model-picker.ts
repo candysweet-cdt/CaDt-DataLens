@@ -99,7 +99,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         searchWrap.className = 'ai-model-picker-searchwrap';
         const searchIco = document.createElement('span');
         searchIco.className = 'ai-model-picker-searchico';
-        searchIco.innerHTML = iconSvg('search', 13);
+        searchIco.innerHTML = iconSvg('search', 14);
         const search = createInput({
             className: 'ai-model-picker-search',
             placeholder: '搜索模型…',
@@ -202,7 +202,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                     win.textContent = formatTokenAmount(entry.contextWindow || 128000);
                     const check = document.createElement('span');
                     check.className = 'ai-model-picker-check';
-                    check.innerHTML = isActive ? iconSvg('check', 13) : '';
+                    check.innerHTML = isActive ? iconSvg('check', 14) : '';
                     item.append(name, effort, win, check);
                     item.addEventListener('click', () => {
                         closeModelPicker();

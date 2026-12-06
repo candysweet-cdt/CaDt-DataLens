@@ -1,0 +1,27 @@
+# 几何裸值存量基线（方案 §7 第 1 条护栏，2026-12-06 P1 立）。
+#
+# 口径：`border-radius` / `font-size` / `box-shadow` / `z-index` 四个属性的声明中，
+#       「完全不含 var(--…) 且数字不在白名单（0 / 50% / 999px）」的声明数，按文件记。
+# 规则：**只许减不许增**——某文件超基线即红；基线未登记的新文件必须为 0；
+#       存量由 P2 / P3 / P4 逐类收敛，迁移完把对应数字调小，永远不要调大。
+# 重新打印：`PRINT_TOKEN_BASELINE=1 node --test test/core/style-token-guard.test.ts`（输出在 stderr）。
+# 格式：<相对 frontend/ 的路径>\t<裸值数>
+#
+# 2026-12-06 P4b 收敛后同步（总量 1204 → 87）。剩余存量的口径：
+#   - 圆角 1 / 1.5 / 2 / 2.5px：低于最小档 --r-xs(4px)，是有意的发丝圆角，不映射。
+#   - 字号 8.5 / 6.8px：`.st-icon` / `.msg-badge` 这类图标式微徽标（15px 圆点里的字母），
+#     不是可读文本，映射到 11px 会撑破容器；34px 是展示型字号（无对应档）。
+#   - `em` 相对字号（`.ai-md h4` 等）：换成固定 px 会破坏「相对父级缩放」语义。
+#   - 个别 `z-index` / `box-shadow` 字面值：被测试契约或 JS 读取钉死，保留。
+src/devtools/devtools.css	0
+src/orchestration/orchestration.css	1
+src/reading.css	21
+src/styles/ai.css	7
+src/styles/app.css	31
+src/styles/base.css	0
+src/styles/overlay.css	16
+src/styles/settings.css	4
+src/styles/terminal.css	3
+src/styles/theme-light.css	3
+src/styles/tokens.css	0
+src/styles/writing.css	1

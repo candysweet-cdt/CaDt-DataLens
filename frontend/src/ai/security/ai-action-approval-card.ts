@@ -52,7 +52,7 @@ export function createAIActionApprovalCard(ctx: AIActionApprovalCardDeps, extras
             bar.className = 'ai-takeover-bar';
             const barIcon = document.createElement('span');
             barIcon.className = 'ai-takeover-icon';
-            barIcon.innerHTML = iconSvg('shield', 13);
+            barIcon.innerHTML = iconSvg('shield', 14);
             const barText = document.createElement('span');
             barText.className = 'ai-takeover-bar-text';
             barText.textContent = '动作待审批 · ' + titleText;
@@ -73,7 +73,7 @@ export function createAIActionApprovalCard(ctx: AIActionApprovalCardDeps, extras
         head.className = 'ai-takeover-head';
         const icon = document.createElement('span');
         icon.className = 'ai-takeover-icon';
-        icon.innerHTML = iconSvg('shield', 13);
+        icon.innerHTML = iconSvg('shield', 14);
         const title = document.createElement('span');
         title.className = 'ai-takeover-title';
         title.textContent = titleText;
@@ -84,6 +84,7 @@ export function createAIActionApprovalCard(ctx: AIActionApprovalCardDeps, extras
         collapse.type = 'button';
         collapse.className = 'ai-takeover-collapse';
         collapse.innerHTML = AI_CHEVRON_SVG;
+        collapse.setAttribute('aria-label', '收起审批卡');
         collapse.addEventListener('click', () => {
             setApprovalTakeoverCollapsed(true);
             updateComposerTakeover(true);

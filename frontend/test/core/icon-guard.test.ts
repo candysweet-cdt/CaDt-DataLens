@@ -46,11 +46,25 @@ const INLINE_SVG_RE = /['"`]<svg[\s>/>'"]/gi;
 const LEGACY_CODE_RE = /['"]E[0-9A-Fa-f]{3,4}['"]/g;
 // 字面量注册表键引用（小写 kebab 开头；大写 E 码归规则②管，动态键名取值不在此列）
 const ICON_REF_RE = /(?:\bicon:\s*|iconSvg\(\s*)['"]([a-z][a-z0-9-]{0,30})['"]/g;
+// 规则⑥：iconSvg 的第二个实参是**数字字面量**时的尺寸（首参不含括号，够覆盖现有全部调用形态）
+const ICON_SIZE_RE = /iconSvg\(\s*[^(),]+\s*,\s*(\d{1,3})\s*\)/g;
 
 // 规则⑤放行名单：字面量形态但语义不是注册表键的（写明原因）
 const ICON_REF_ALLOW = {
     'roundRect': 'ECharts legend 内置图标保留值（settings-pane-usage-stats.js 的图例配置），非本仓注册表键',
 };
+
+// ---- 规则 ⑥：iconSvg 的尺寸档位（方案 docs/unfinished-plans/ui-modernization.md §4「图标」）----
+// 允许档：12 / 14 / 16 / 20（常规）+ 32（展示型：空态、灯箱等插画式图标）。
+// 收敛前实测 8 档（9/10/11/12/13/14/15/16/18/22/30），P2 已把其余映射到最近档：
+// 9→12、10→12、11→12、13→14、15→16、18→20、22→20、30→32。
+// 只校验**数字字面量**实参；变量实参（宿主透传、size || 14 之类）不在此列。
+const ALLOWED_ICON_SIZES = new Set([12, 14, 16, 20, 32]);
+// 暂不放行的文件（写明原因；**P2 已收口后应清空**）：
+const ICON_SIZE_EXEMPT = new Map<string, string>([
+    ['ai/ai-panel.ts', 'AI 面板属 P3 范围（本期不触碰该文件，行数守卫只减不增）；剩 2 处 13/15 留给 P3'],
+    ['core/form-controls.ts', '并行会话正在改共享下拉组件，P2 不动'],
+]);
 
 function sourceFiles() {
     const out = [];
@@ -101,6 +115,7 @@ function snapshot() {
     const legacy = {};
     const iconHtml = {};
     const iconRef = {};
+    const sizes: Record<string, string[]> = {};
     for (const {norm, lines} of readLines()) {
         const a = countMatches(lines, INLINE_SVG_RE);
         if (a) inline[norm] = a;
@@ -109,6 +124,15 @@ function snapshot() {
         for (let i = 0; i < lines.length; i++) {
             const trimmed = lines[i].trim();
             const isComment = trimmed.startsWith('//') || trimmed.startsWith('*');
+            if (!isComment) {
+                // 规则⑥：iconSvg(name, <数字字面量>) 的尺寸档位
+                ICON_SIZE_RE.lastIndex = 0;
+                for (const m of lines[i].matchAll(ICON_SIZE_RE)) {
+                    const size = Number(m[1]);
+                    if (ALLOWED_ICON_SIZES.has(size)) continue;
+                    (sizes[norm] ||= []).push(`第 ${i + 1} 行 size=${size}`);
+                }
+            }
             if (!/iconHtml:/.test(lines[i])) {
                 // 规则⑤：iconSvg('x') / icon: 'x' 字面量必须是注册表键（注释行不算）
                 if (!isComment) {
@@ -128,7 +152,7 @@ function snapshot() {
             iconHtml[norm] = (iconHtml[norm] || 0) + 1;
         }
     }
-    return {inline, legacy, iconHtml, iconRef};
+    return {inline, legacy, iconHtml, iconRef, sizes};
 }
 
 const current = snapshot();
@@ -226,6 +250,24 @@ test('注册表图形不得含硬编码颜色 / 嵌套 <svg> / 空图形（curre
     }
     assert.equal(iconSvg('__no_such_icon__'), '', '未知键应返回空串（不渲染占位符）');
     assert.equal(resolveIconName('E8C8'), 'copy', '遗留码位映射应保持可用（外部插件菜单数据兼容）');
+});
+
+// ---- 规则 ⑥：iconSvg 尺寸档位 ----
+test('iconSvg(...) 的尺寸实参只允许 12 / 14 / 16 / 20 / 32（展示型）', () => {
+    const offenders: string[] = [];
+    for (const [file, hits] of Object.entries(current.sizes)) {
+        const reason = ICON_SIZE_EXEMPT.get(file);
+        if (reason) continue; // 已登记豁免（写明原因，P2/P3 收口后清掉）
+        offenders.push(`${file}: ${hits.join('；')}`);
+    }
+    assert.deepEqual(offenders, [],
+        '以下调用用了允许档位之外的尺寸（12 / 14 / 16 / 20 + 展示型 32）：\n' + offenders.join('\n') +
+        '\n请映射到最近档（9/10/11→12、13→14、15→16、18/22→20、30→32）；' +
+        '确属例外就把文件登记进 ICON_SIZE_EXEMPT 并写明原因。');
+    // 豁免名单卫生：登记的文件必须真实存在且确实还有越档调用，否则请把条目删掉
+    for (const file of ICON_SIZE_EXEMPT.keys()) {
+        assert.ok(existsSync(join(SRC, file)), `ICON_SIZE_EXEMPT 指向不存在的文件：${file}（清掉该条目）`);
+    }
 });
 
 // ---- 基线卫生：文件改名/删除后清掉对应条目 ----

@@ -165,8 +165,6 @@ export type AITimerDeps = {
     dialogButton: (label: string, className?: string, onClick?: (...args: any[]) => void) => HTMLButtonElement;
     /** 弹窗节点工厂（tag + 类名 + 文本）。 */
     dialogNode: (tag: string, className?: string, text?: string) => HTMLElement;
-    /** 自绘下拉增强器（弹层里的原生 select 逐个增强）；未注入时为 null。 */
-    enhanceSelect: ((node: unknown) => void) | null;
     /** 状态条 / 提示出口（第二参 true = 错误态）。 */
     flash: AIFlash;
     /** 取后端代理（延迟取值：Go 绑定在面板构造后才就绪）。 */
@@ -193,8 +191,6 @@ export type AITimerDeps = {
 export function createAITimer(ctx: AITimerDeps) {
     const timers = new Map();   // id → AITimerInfo
     const sessions = new Map(); // id → 启动时的会话 id（Go 侧不感知会话）
-    // 弹窗里的下拉交给设置页同款自绘增强器（原生 select 展开是系统菜单，与周边控件两套观感）
-    const enhanceSelect = typeof ctx.enhanceSelect === 'function' ? ctx.enhanceSelect : null;
     let styleInjected = false;
     let tickTimer: ReturnType<typeof setTimeout> | 0 = 0;
     let detailId = '';          // 弹层当前展示的详情计时器 id（空 = 列表视图）
@@ -234,7 +230,7 @@ export function createAITimer(ctx: AITimerDeps) {
             '.ai-timer-mode-switch { display: inline-flex; align-self: flex-start; padding: 2px; gap: 2px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel); margin-bottom: 6px; }',
             '.ai-timer-mode-btn { border: none; border-radius: 5px; background: none; color: var(--muted); font: inherit; font-size: 12px; padding: 5px 18px; cursor: pointer; }',
             '.ai-timer-mode-btn:hover { color: var(--text); background: var(--hover); }',
-            '.ai-timer-mode-btn.active { background: var(--accent); color: var(--on-accent); }',
+            '.ai-timer-mode-btn.active { background: var(--accent-fill); color: var(--on-accent-fill); }',
             '.ai-timer-section { display: flex; flex-direction: column; gap: 2px; }',
             '.ai-timer-section.hidden { display: none; }',
             '.ai-timer-editor .ai-sched-field > label { width: 72px; }',
@@ -600,10 +596,6 @@ export function createAITimer(ctx: AITimerDeps) {
         const close = () => closeCreateDialog();
         const submitBtn = ctx.dialogButton('启动', 'dlg-btn primary', () => { submit().catch(() => {}); });
         ctx.openDialog('新建计时器', [editor], [ctx.dialogButton('取消', 'dlg-btn', close), submitBtn], {wide: true});
-        // 弹窗挂到 DOM 之后再增强下拉：原生 select 展开是系统菜单，与旁边的自绘输入框两套观感
-        if (enhanceSelect) {
-            for (const ctl of [waySelect, presetSelect]) enhanceSelect(ctl.control);
-        }
 
         function syncUI() {
             const isCd = mode === 'countdown';

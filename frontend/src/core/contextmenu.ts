@@ -219,7 +219,7 @@ export function createContextMenu() {
     function renderBadge(item: any) {
         if (!item.badge && !item.badgeIcon) return null;
         const badge = el('span', 'mi-badge');
-        badge.innerHTML = iconSvg(item.badgeIcon || 'sparkles', 9);
+        badge.innerHTML = iconSvg(item.badgeIcon || 'sparkles', 12);
         if (item.badge) badge.appendChild(el('span', 'mi-badge-text', String(item.badge)));
         return badge;
     }
@@ -266,7 +266,7 @@ export function createContextMenu() {
             }
             if (item.submenu && item.submenu.length) {
                 const arrow = el('span', 'ctx-arrow');
-                arrow.innerHTML = iconSvg('chevron-right', 10);
+                arrow.innerHTML = iconSvg('chevron-right', 12);
                 row.appendChild(arrow);
                 row.addEventListener('mouseenter', () => {
                     if (!item.disabled) openSubmenu(row, item.submenu, depth);

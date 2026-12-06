@@ -13,6 +13,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolveTipDelay, parseTipActions, resolveScrollAction, tipPosition, SHOW_DELAY_MS, RESHOW_DELAY_MS } from '../../src/core/tooltip.ts';
+import {BUILTIN_UI_THEMES} from '../../src/core/theme-model.ts';
 import {readAllStyles} from '../_helpers/css.ts';
 
 const css = readAllStyles();
@@ -150,11 +151,15 @@ test('滚动处置优先级：用户手势 > 气泡在屏 > 锚点连通/指针�
     assert.notEqual(resolveScrollAction({userGesture: false, bubbleVisible: false, anchorConnected: true, pointerOverAnchor: true}), 'follow');
 });
 
-test('浅色 tooltip 用白底 + 轻描边，不再与文字色混成灰块', () => {
-    const block = css.match(/html\[data-theme="light"\] \.app-tip \{([^}]*)\}/s);
-    assert.ok(block, '缺少浅色 .app-tip 覆盖');
-    assert.match(block[1], /background:\s*#ffffff;/, '浅色 tooltip 必须是白底');
-    assert.match(block[1], /border-color:\s*var\(--light-panel-line\);/, '描边要走浅色面板线');
-    assert.match(block[1], /box-shadow:/, '需要柔和投影与背景拉开层次');
-    assert.doesNotMatch(block[1], /color-mix\([^)]*var\(--text\)/, '不得再与文字色混色');
+test('tooltip 走 --tip-* 组件令牌；浅色为白底 + 轻描边，不再有选择器补丁', () => {
+    const block = css.match(/\.app-tip \{([^}]*)\}/s);
+    assert.ok(block, '缺少 .app-tip 基础规则');
+    assert.match(block[1], /background:\s*var\(--tip-bg\);/, '底色必须走 --tip-bg 令牌');
+    assert.match(block[1], /border:\s*1px solid var\(--tip-line\);/, '描边必须走 --tip-line 令牌');
+    assert.match(block[1], /box-shadow:\s*var\(--tip-shadow\);/, '投影必须走 --tip-shadow 令牌');
+    assert.match(block[1], /border-radius:\s*var\(--r-md\);/, '圆角必须走 --r-md（几何不随主题变）');
+    assert.doesNotMatch(css, /html\[data-theme="light"\] \.app-tip \{/, '浅色不应再有 .app-tip 选择器补丁');
+    const light = BUILTIN_UI_THEMES.find((theme) => theme.id === 'light');
+    assert.equal(light.vars['--tip-bg'], '#ffffff', '浅色 tooltip 必须是白底');
+    assert.equal(light.vars['--tip-line'], '#e4e6ea', '浅色描边走 --line 档');
 });

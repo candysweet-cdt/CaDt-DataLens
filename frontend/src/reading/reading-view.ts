@@ -2,6 +2,7 @@
 // 全部结构由 JS 构建进 #reading-view 容器，index.html 只放空容器。
 // 样式见 reading.css（.rd- 前缀）。
 
+import {createSelect} from '../core/form-controls.ts';
 import {minutesFor} from './reading-model.ts';
 import {el} from '../core/dom.ts';
 import {iconSvg} from '../core/icons.ts';
@@ -206,17 +207,18 @@ export function renderDetail(container: HTMLElement, data: Dict): void {
     // 结构设置（§4.3 用户覆盖）
     const struct = el('div', 'rd-detail-struct');
     struct.appendChild(el('h3', '', '结构设置'));
-    const row1 = el('label', 'rd-struct-row');
-    row1.append(el('span', '', '章级标题'));
-    const levelSel = el('select');
-    for (const [v, label] of [['', '自动'], ['1', 'h1'], ['2', 'h2'], ['3', 'h3']]) {
-        const opt = el('option', '', label);
-        (opt as HTMLOptionElement).value = v;
-        levelSel.appendChild(opt);
-    }
-    (levelSel as HTMLSelectElement).value = data.chapterLevel ? String(data.chapterLevel) : '';
-    levelSel.addEventListener('change', () => data.onChapterLevel((levelSel as HTMLSelectElement).value ? parseInt((levelSel as HTMLSelectElement).value, 10) : null));
-    row1.appendChild(levelSel);
+    const row1 = el('div', 'rd-struct-row');
+    const level = createSelect({
+        options: [{value: '', label: '自动'}, ...['1', '2', '3'].map((value) => ({value, label: 'h' + value}))],
+        value: data.chapterLevel ? String(data.chapterLevel) : '',
+        title: '章级标题',
+        variant: 'compact',
+        onChange: (event: Event) => {
+            const value = (event.target as HTMLSelectElement).value;
+            data.onChapterLevel(value ? Number(value) : null);
+        },
+    });
+    row1.append(el('span', '', '章级标题'), level.element);
     struct.appendChild(row1);
     const row2 = el('label', 'rd-struct-row');
     row2.append(el('span', '', '文档树默认'));
@@ -435,20 +437,17 @@ export function renderSettingsPopover(popover: HTMLElement, data: Dict): void {
     const settings = data.settings;
     const rows: HTMLElement[] = [];
 
-    const addSelect = (label: string, key: string, options: Array<[string, string]>): HTMLElement => {
-        const row = el('label', 'rd-aa-row');
-        row.append(el('span', '', label));
-        const sel = el('select');
-        for (const [v, text] of options) {
-            const opt = el('option', '', text);
-            (opt as HTMLOptionElement).value = v;
-            sel.appendChild(opt);
-        }
-        (sel as HTMLSelectElement).value = String(settings[key]);
-        sel.addEventListener('change', () => data.onChange(key, (sel as HTMLSelectElement).value));
-        row.appendChild(sel);
+    const addSelect = (label: string, key: string, options: Array<[string, string]>): void => {
+        const row = el('div', 'rd-aa-row');
+        const select = createSelect({
+            options: options.map(([value, label]) => ({value, label})),
+            value: String(settings[key]),
+            title: label,
+            variant: 'compact',
+            onChange: (event: Event) => data.onChange(key, (event.target as HTMLSelectElement).value),
+        });
+        row.append(el('span', '', label), select.element);
         rows.push(row);
-        return sel;
     };
     const addRange = (label: string, key: string, min: number, max: number, step: number, unit?: string): void => {
         const row = el('label', 'rd-aa-row');

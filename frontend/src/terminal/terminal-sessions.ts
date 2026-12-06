@@ -290,7 +290,7 @@ function attachTermSession(id: any, usedShell: any, opts: any = {}) {
     label.dataset.tip = deps.TERM_SHELL_LABELS[usedShell] || usedShell;
     const tabClose = document.createElement('span');
     tabClose.className = 'term-tab-close';
-    tabClose.innerHTML = iconSvg('close', 11);
+    tabClose.innerHTML = iconSvg('close', 12);
     tabClose.dataset.tip = '关闭终端';
     tab.append(label, tabClose);
     tab.addEventListener('click', (e: any) => {

@@ -1,183 +1,41 @@
 /* theme-light.css
  * 浅色主题覆盖（harness 观感）
  *
- * 从 style.css 拆出（2026-12 P4）。**层叠顺序由 main.js 的 import 顺序决定**：
- * 这里的文件按原文件的行序依次导入，改动顺序会改变同名规则的优先级。
+ * P1（docs/unfinished-plans/ui-modernization.md §3.4）之后，本文件**只剩 AI 面板**的浅色覆盖：
+ * chrome / 标签 / 侧栏 / 菜单 / 对话框 / 设置卡片 / tooltip 的差异已全部翻译成
+ * core/themes.json 的 light 变量与组件令牌（--surface-* / --line-* / --tab-* / --seg-* /
+ * --row-selected-bg / --tip-* / --dialog-* / --settings-nav-bg / --card-bg /
+ * --btn-primary-shadow）；几何（圆角 / 内边距）差异一律删除——几何归 styles/tokens.css，
+ * 主题不改几何。4 个体系外私有变量（--light-chrome-line / --light-panel-line /
+ * --light-selected / --light-soft）已删除。
+ *
+ * P3b（AI 面板深浅令牌化）之后，AI 侧 35 条覆盖降到 7 条：
+ *   · 气泡 / 卡片 / 代码条 / composer / pill / 发送键 / usage 三色 / ctx 两色的深浅差异
+ *     全部落进 themes.json 的 --ai-* 组件令牌，ai.css 里只剩一套主题中立规则；
+ *   · 几何（消息区 padding / gap / 首尾 margin、气泡内边距与圆角、正文行高）两套统一，
+ *     浅色补丁删除；
+ * P3c（剩余接线）再降到 2 条：
+ *   · 会话列表选中行（基线在 app.css）与会话/群聊分段控件（基线在 overlay.css）改成直接吃
+ *     --ai-row-selected-* / --ai-seg-* 令牌，对应的 5 条浅色补丁删除；
+ *   · 剩下 2 条是**状态机差异**（底栏胶囊禁用态），不是颜色差异，必须留（见下）。
+ * 护栏见 test/core/theme-symmetry.test.ts（AI_LIGHT_BASELINE 只许减）。
  */
 
 /* ===== 浅色主题：WorkBuddy / Qoder 式 harness 观感（2026-11-25） =====
    参照两家的浅色界面：浅灰框架 + 纯白内容 + 极淡描边 + 中性选中 + 更大留白。
    只作用于 light；深色主题与代码主题（默认 JetBrains Light）不受影响。 */
-html[data-theme="light"] {
-    --light-chrome-line: #eceef1;
-    --light-panel-line: #e4e6ea;
-    --light-selected: #e8eaee;
-    --light-soft: #f0f1f3;
-}
 
-/* 框架：工具栏 / 标签栏 / 状态栏 / 侧栏统一浅灰，内容区保持纯白。 */
-html[data-theme="light"] #toolbar,
-html[data-theme="light"] #tabbar,
-html[data-theme="light"] .etabs,
-html[data-theme="light"] #statusbar,
-html[data-theme="light"] #activity-bar,
-html[data-theme="light"] #sidebar,
-html[data-theme="light"] .ai-head {
-    border-color: var(--light-chrome-line);
-}
-html[data-theme="light"] #toolbar { padding-left: 14px; padding-right: 14px; }
-html[data-theme="light"] .tb-tools { background: var(--panel); }
-
-/* 标签页：激活态是与内容区连成一体的白色卡片，未激活只保留文字。 */
-html[data-theme="light"] .tab { border-radius: 8px; }
-html[data-theme="light"] .tab:hover { background: #eef0f2; color: var(--text); }
-html[data-theme="light"] .tab.active {
-    background: #ffffff;
-    color: var(--text);
-    box-shadow: inset 0 0 0 1px var(--light-panel-line), 0 1px 2px rgba(15, 23, 42, 0.04);
-}
-
-/* 选中态去蓝色化：导航 / 文件树 / 会话列表 / 分段控件统一中性灰。 */
-html[data-theme="light"] .tb-view.active,
-html[data-theme="light"] .st-zoom.active,
-html[data-theme="light"] #st-mode.active,
-html[data-theme="light"] #st-eol.active,
-html[data-theme="light"] #st-enc.active {
-    color: var(--text);
-    background: var(--light-selected);
-}
-html[data-theme="light"] .sb-row:hover::before { background: var(--light-soft); }
-/* 侧边栏图标选中态保留原来的浅蓝：这是「当前位置」的主指示，不参与去蓝化；
-   文件树 / 会话行仍用中性灰，避免整块大面积蓝底。 */
-html[data-theme="light"] #activity-bar .ab-btn.active,
-html[data-theme="light"] #sidebar .sb-tool.active,
-html[data-theme="light"] #sidebar .sb-toggle.active {
-    color: var(--accent);
-    background: var(--accent-weak);
-}
-html[data-theme="light"] .sb-row.selected::before,
-html[data-theme="light"] .sb-row.selected.sel-first::before,
-html[data-theme="light"] .sb-row.selected.sel-last::before { background: var(--light-selected); }
-html[data-theme="light"] .ai-session-item:hover { background: var(--light-soft); }
-html[data-theme="light"] .ai-session-item.active {
-    background: var(--light-selected);
-    border-color: transparent;
-}
-html[data-theme="light"] .ai-session-item.active .ai-session-title { color: var(--text); }
-html[data-theme="light"] .ai-list-segment { background: #eeeef1; }
-html[data-theme="light"] .ai-list-segment-thumb {
-    background: #ffffff;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-}
-html[data-theme="light"] .ai-list-segment button.active { color: var(--text); }
-
-/* AI 消息区：白底 + 更宽的行距与留白；用户气泡用中性浅灰而不是蓝底。 */
-html[data-theme="light"] #ai-panel { --ai-chat-font: 14.5px; }
-html[data-theme="light"] .ai-head { background: var(--panel); }
-html[data-theme="light"] .ai-messages { padding: 0 14px; gap: 12px; }
-html[data-theme="light"] .ai-messages > :first-child { margin-top: 14px; }
-html[data-theme="light"] .ai-messages > :last-child { margin-bottom: 18px; }
-html[data-theme="light"] .ai-md { line-height: 1.68; }
-html[data-theme="light"] .ai-user-bubble {
-    padding: 8px 12px;
-    border-color: transparent;
-    border-radius: 12px;
-    background: #f2f3f4;
-}
-html[data-theme="light"] .ai-md pre,
-html[data-theme="light"] .ai-code-card,
-html[data-theme="light"] .ai-think { border-color: #e9eaee; }
-html[data-theme="light"] .ai-code-bar { background: #f8f8f9; }
-
-/* 输入区：白色悬浮卡片 + 极淡投影；底栏入口收成无边框文字，发送键用深墨色。 */
-html[data-theme="light"] .ai-composer {
-    background: #ffffff;
-    border-color: #e2e4e8;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.045);
-}
-html[data-theme="light"] .ai-composer .ai-pill {
-    border-color: transparent;
-    background: transparent;
-    color: var(--muted);
-}
-html[data-theme="light"] .ai-composer .ai-pill:hover {
-    border-color: transparent;
-    background: var(--hover);
-    color: var(--text);
-}
-html[data-theme="light"] .ai-composer .ai-pill.active {
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
-}
-html[data-theme="light"] .ai-composer .ai-pill.active:hover {
-    background: color-mix(in srgb, var(--accent) 16%, transparent);
-}
-/* 禁用态不灰显、也不吃 hover 反馈（保留 disabled 语义，见暗色主题说明） */
+/* ---- 保留组（2 条）：底栏胶囊禁用态 ----
+   必须保留：这是**状态机差异**而不是颜色差异——浅色要求 disabled 的 pill 不吃 hover 反馈
+   （深色刻意保留「看起来仍可用」的 hover 反馈，见 ai.css .ai-pill:disabled 的注释），
+   没法用令牌表达。令牌化之后常态值与 --ai-pill-* 基线一致，这里只需把 hover 反馈复位。 */
 html[data-theme="light"] .ai-composer .ai-pill:disabled,
 html[data-theme="light"] .ai-composer .ai-pill:disabled:hover {
-    color: var(--muted);
-    background: transparent;
-    border-color: transparent;
+    color: var(--ai-pill-fg);
+    background: var(--ai-pill-bg);
+    border-color: var(--ai-pill-line);
     cursor: not-allowed;
 }
-html[data-theme="light"] #ai-permission.ai-pill.danger {
-    color: var(--red);
-    border-color: transparent;
-    background: transparent;
-}
-html[data-theme="light"] #ai-permission.ai-pill.danger:hover {
-    color: var(--red);
-    border-color: transparent;
-    background: color-mix(in srgb, var(--red) 12%, transparent);
-}
-html[data-theme="light"] #ai-model-chip.ai-model-pill {
-    background: transparent;
-    border-color: transparent;
-}
-html[data-theme="light"] #ai-model-chip.ai-model-pill:hover { background: var(--light-soft); }
-html[data-theme="light"] .ai-plus-btn { border-color: var(--light-panel-line); }
-html[data-theme="light"] .ai-send-btn { background: #1f2328; color: #ffffff; }
-html[data-theme="light"] .ai-send-btn:hover { background: #111418; filter: none; }
-html[data-theme="light"] .ai-send-btn.ai-stop { background: var(--red); }
-html[data-theme="light"] .ai-send-btn.ai-stop:hover { background: color-mix(in srgb, var(--red) 88%, #000); }
-
-/* 弹层 / 对话框 / 设置：白色主体，浅灰导航；卡片不再和页面同色。 */
-html[data-theme="light"] .app-tip {
-    background: #ffffff;
-    border-color: var(--light-panel-line);
-    border-radius: 10px;
-    padding: 9px 12px;
-    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
-}
-html[data-theme="light"] .app-tip-actions { border-top-color: #eef0f2; }
-html[data-theme="light"] .dropdown,
-html[data-theme="light"] .ctx-menu,
-html[data-theme="light"] .tb-pop,
-html[data-theme="light"] .quick-switch,
-html[data-theme="light"] .ai-popover { border-color: var(--light-panel-line); }
-html[data-theme="light"] .dropdown,
-html[data-theme="light"] .ctx-menu { border-radius: 10px; padding: 5px; }
-html[data-theme="light"] .menu-item { border-radius: 6px; }
-html[data-theme="light"] .dialog {
-    background: #ffffff;
-    border-color: var(--light-panel-line);
-    box-shadow: 0 24px 80px rgba(15, 23, 42, 0.16);
-}
-html[data-theme="light"] .dialog-head {
-    background: #fafafa;
-    border-color: var(--light-chrome-line);
-}
-html[data-theme="light"] .dialog-settings .settings-content { background: #ffffff; }
-html[data-theme="light"] .settings-nav { background: var(--panel); }
-html[data-theme="light"] .snav-item.active { background: var(--light-selected); color: var(--text); }
-html[data-theme="light"] .set-card {
-    background: #ffffff;
-    border-color: #e7e8ec;
-    border-radius: 12px;
-}
-html[data-theme="light"] .set-row + .set-row,
-html[data-theme="light"] .set-row-top + .set-row-top { border-color: #eff0f2; }
-html[data-theme="light"] .dlg-btn.primary { box-shadow: 0 1px 2px rgba(15, 23, 42, 0.10); }
 
 /* 文件哈希弹层（explorer-ops.js，候选功能路线图 §4.5）：标准 .dialog 外壳 + 算法行 + 复制。
    外壳（定位 / 居中 / 背景 / 边框 / 阴影 / 头部拖动）全部继承 .dialog（style.css:1342），
@@ -185,51 +43,60 @@ html[data-theme="light"] .dlg-btn.primary { box-shadow: 0 1px 2px rgba(15, 23, 4
 .explorer-hash-dlg { width: min(560px, 92vw); }
 .explorer-hash-dlg .dialog-body { gap: 8px; }
 .explorer-hash-file {
-    border: 1px solid var(--border); border-radius: 6px;
+    border: 1px solid var(--border); border-radius: var(--r-sm);
     padding: 9px 12px; background: var(--bg);
 }
-.explorer-hash-fname { font-size: 12.5px; font-weight: 600; color: var(--text); user-select: text; word-break: break-all; }
-.explorer-hash-meta { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+.explorer-hash-fname { font-size: var(--fs-13); font-weight: 600; color: var(--text); user-select: text; word-break: break-all; }
+.explorer-hash-meta { font-size: var(--fs-12); color: var(--muted); margin-top: 4px; }
 .explorer-hash-meta.explorer-hash-error { color: var(--red); }
 .explorer-hash-row {
     display: flex; gap: 10px; align-items: center;
-    padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
+    padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-sm);
 }
 .explorer-hash-row.rec { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
-.explorer-hash-name { flex: 0 0 92px; font-size: 12px; font-weight: 600; color: var(--text); }
+.explorer-hash-name { flex: 0 0 92px; font-size: var(--fs-12); font-weight: 600; color: var(--text); }
+/* 「推荐」胶囊并入全站唯一一套徽标视觉（方案 §4「徽标」，P2）：--fs-11 / --r-full /
+   语义色 16% 混色底 + 语义色字。伪元素没法挂类，所以规格直接写在 ::after 上。 */
 .explorer-hash-row.rec .explorer-hash-name::after {
-    content: '推荐'; margin-left: 6px; padding: 0 5px; border-radius: 4px;
-    font-size: 10px; font-weight: 600; background: var(--accent); color: var(--on-accent); vertical-align: 1px;
+    content: '推荐'; margin-left: 6px; padding: 1px 7px; border-radius: var(--r-full);
+    font-size: var(--fs-11); font-weight: 600; line-height: 1.5; letter-spacing: .4px;
+    color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); vertical-align: 1px;
 }
 .explorer-hash-value {
-    flex: 1 1 auto; font-family: Consolas, monospace; font-size: 11.5px;
+    flex: 1 1 auto; font-family: Consolas, monospace; font-size: var(--fs-12);
     color: var(--muted); word-break: break-all; user-select: text;
 }
 .explorer-hash-row.rec .explorer-hash-value { color: var(--text); }
-.explorer-hash-copy.dlg-btn { flex: none; min-width: 0; padding: 4px 12px; font-size: 11.5px; }
-.explorer-hash-copy:disabled { opacity: .45; cursor: default; }
+.explorer-hash-copy.dlg-btn { flex: none; min-width: 0; padding: 4px 12px; font-size: var(--fs-12); }
+.explorer-hash-copy:disabled { opacity: .4; cursor: not-allowed; }
 
 /* 图片工具条 + 信息面板 + 取色放大镜（editor-split-preview.js，路线图 §4.6 / image-tools.md） */
 .image-preview-toolbar { display: flex; gap: 6px; align-items: center; padding: 6px 10px; flex: none; }
+/* 图标按钮统一规格（方案 §4「按钮」，P2）：图标按钮走 --ctl-h-sm（密集工具条）、圆角 --r-sm、
+   描边 --line-strong（控件边界 ≥3:1）；26px → 24px 就近映射，不做整体放大。 */
 .image-tool-btn {
-    display: inline-flex; align-items: center; justify-content: center;
-    width: 26px; height: 26px; border: 1px solid var(--border, #ccc);
-    background: transparent; color: inherit; border-radius: 6px; cursor: pointer; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+    width: var(--ctl-h-sm); height: var(--ctl-h-sm); border: 1px solid var(--line-strong);
+    background: transparent; color: inherit; border-radius: var(--r-sm); cursor: pointer; padding: 0;
+    font: inherit;
+    transition: border-color var(--dur-1) ease, background-color var(--dur-1) ease, color var(--dur-1) ease;
 }
 .image-tool-btn:hover { border-color: var(--accent, #4a7); color: var(--accent, #4a7); }
+.image-tool-btn:active:not(:disabled) { background: var(--surface-pressed); }
+.image-tool-btn:disabled { opacity: .4; cursor: not-allowed; }
 .image-tool-btn.active { border-color: var(--accent, #4a7); color: var(--accent, #4a7); background: color-mix(in srgb, var(--accent, #4a7) 12%, transparent); }
 .image-info-panel {
     flex: none; max-height: 40%; overflow: auto; margin: 0 10px 8px;
-    border: 1px solid var(--border, #ccc); border-radius: 8px; padding: 8px 10px;
+    border: 1px solid var(--border, #ccc); border-radius: var(--r-md); padding: 8px 10px;
     background: color-mix(in srgb, var(--bg, #fff) 92%, transparent);
 }
-.image-info-row { display: flex; gap: 10px; padding: 2px 0; font-size: 12px; }
+.image-info-row { display: flex; gap: 10px; padding: 2px 0; font-size: var(--fs-12); }
 .image-info-name { flex: 0 0 70px; color: var(--text-secondary, #888); }
 .image-info-value { flex: 1 1 auto; word-break: break-all; user-select: text; }
 .image-preview-scroll.image-picking { cursor: crosshair; }
 .image-pick-lens {
     position: absolute; z-index: 5; width: 148px; padding: 4px;
-    border: 1px solid var(--border, #ccc); border-radius: 8px;
+    border: 1px solid var(--border, #ccc); border-radius: var(--r-md);
     background: var(--bg, #fff); box-shadow: 0 6px 20px rgba(0, 0, 0, .25);
     display: flex; flex-direction: column; gap: 4px; align-items: center;
     pointer-events: none; outline: none;
@@ -246,8 +113,8 @@ html[data-theme="light"] .dlg-btn.primary { box-shadow: 0 1px 2px rgba(15, 23, 4
     pointer-events: none;
 }
 .image-pick-chip {
-    max-width: 140px; font-size: 11px; font-family: Consolas, monospace;
-    padding: 2px 6px; border-radius: 5px; text-align: center; user-select: text;
+    max-width: 140px; font-size: var(--fs-11); font-family: Consolas, monospace;
+    padding: 2px 6px; border-radius: var(--r-sm); text-align: center; user-select: text;
     color: #111; text-shadow: 0 0 3px rgba(255, 255, 255, .8);
 }
 
@@ -257,14 +124,14 @@ html[data-theme="light"] .dlg-btn.primary { box-shadow: 0 1px 2px rgba(15, 23, 4
 .csv-mask-dlg { width: min(700px, 94vw); }
 .csv-mask-dlg .dialog-body { gap: 11px; }
 .csv-mask-hint {
-    font-size: 11.5px; color: var(--text);
-    padding: 7px 10px; border-radius: 6px;
+    font-size: var(--fs-12); color: var(--text);
+    padding: 7px 10px; border-radius: var(--r-sm);
     background: color-mix(in srgb, var(--accent) 9%, transparent);
 }
 .csv-mask-cols { display: flex; flex-direction: column; gap: 5px; max-height: 34vh; overflow: auto; }
 .csv-mask-col { display: flex; gap: 8px; align-items: center; }
 .csv-mask-col-name {
-    flex: 0 0 130px; font-size: 12px; color: var(--text);
+    flex: 0 0 130px; font-size: var(--fs-12); color: var(--text);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .csv-mask-col-name::before {
@@ -273,11 +140,11 @@ html[data-theme="light"] .dlg-btn.primary { box-shadow: 0 1px 2px rgba(15, 23, 4
 }
 .csv-mask-col .opt-select { flex: 0 0 170px; }
 .csv-mask-custom { flex: 1 1 auto; display: flex; gap: 4px; }
-.csv-mask-custom .dlg-input { flex: 1 1 auto; min-width: 0; font-size: 11.5px; }
+.csv-mask-custom .dlg-input { flex: 1 1 auto; min-width: 0; font-size: var(--fs-11); }
 .csv-mask-custom.invalid .dlg-input:first-child { border-color: var(--red); }
 .csv-mask-preview {
-    border: 1px solid var(--border); border-radius: 6px;
-    padding: 6px 8px; max-height: 26vh; overflow: auto; font-size: 11.5px; background: var(--bg);
+    border: 1px solid var(--border); border-radius: var(--r-sm);
+    padding: 6px 8px; max-height: 26vh; overflow: auto; font-size: var(--fs-12); background: var(--bg);
 }
 .csv-mask-preview-row { display: flex; gap: 8px; padding: 2px 0; }
 .csv-mask-preview-row.head { font-weight: 600; color: var(--muted); }
@@ -290,31 +157,36 @@ html[data-theme="light"] .dlg-btn.primary { box-shadow: 0 1px 2px rgba(15, 23, 4
    外壳继承 .dialog；头部 .dialog-head 可拖动；下拉/开关走 createSelect/createSwitch 工厂。 */
 .batch-convert-dlg { width: min(720px, 94vw); }
 .batch-convert-dlg .dialog-body { gap: 10px; }
-.batch-convert-sec { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: .3px; }
+.batch-convert-sec { font-size: var(--fs-11); color: var(--muted); font-weight: 600; letter-spacing: .3px; }
 .batch-convert-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.batch-convert-row .set-switch { font-size: 11.5px; }
+.batch-convert-row .set-switch { font-size: var(--fs-12); }
 .batch-convert-row .opt-select { flex: 0 0 120px; }
-.batch-convert-label { font-size: 12px; color: var(--muted); }
+.batch-convert-label { font-size: var(--fs-12); color: var(--muted); }
 .batch-convert-count {
-    margin-left: auto; font-size: 11px; color: var(--accent);
+    margin-left: auto; font-size: var(--fs-11); color: var(--accent);
     background: color-mix(in srgb, var(--accent) 12%, transparent);
-    padding: 2px 9px; border-radius: 20px; white-space: nowrap;
+    padding: 2px 9px; border-radius: var(--r-xl); white-space: nowrap;
 }
 .batch-convert-progress-row { display: flex; gap: 10px; align-items: center; }
-.batch-convert-progress { flex: 1 1 auto; height: 6px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.batch-convert-progress { flex: 1 1 auto; height: 6px; border-radius: var(--r-xs); background: var(--border); overflow: hidden; }
 .batch-convert-progress-inner { height: 100%; background: var(--accent); transition: width .15s ease; }
 .batch-convert-list {
-    border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
-    padding: 4px 8px; min-height: 60px; max-height: 34vh; overflow: auto; font-size: 11.5px;
+    border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg);
+    padding: 4px 8px; min-height: 60px; max-height: 34vh; overflow: auto; font-size: var(--fs-12);
 }
 .batch-convert-item { display: flex; gap: 10px; padding: 3px 0; align-items: baseline; }
 .batch-convert-item-name { flex: 1 1 auto; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 状态胶囊并入全站唯一一套徽标视觉（方案 §4「徽标」，P2）：--fs-11 / --r-full / 语义色 16% 混色；
+   存量 --green / --red / --muted 换成语义令牌 --success / --danger / --text-2（深色下 --red 与
+   --danger 原本就不同色，这里统一到 danger 档）。 */
 .batch-convert-item-status {
     flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    color: var(--muted); font-size: 11px; padding: 1px 8px; border-radius: 20px;
+    color: var(--text-2); font-size: var(--fs-11); font-weight: 600; line-height: 1.5;
+    padding: 1px 7px; border-radius: var(--r-full);
+    background: color-mix(in srgb, var(--text-2) 16%, transparent);
 }
-.batch-convert-item.status-ok .batch-convert-item-status { color: var(--green); background: color-mix(in srgb, var(--green) 15%, transparent); }
-.batch-convert-item.status-error .batch-convert-item-status { color: var(--red); background: color-mix(in srgb, var(--red) 15%, transparent); }
-.batch-convert-item.status-skipped .batch-convert-item-status { color: var(--muted); background: color-mix(in srgb, var(--muted) 15%, transparent); }
+.batch-convert-item.status-ok .batch-convert-item-status { color: var(--success); background: color-mix(in srgb, var(--success) 16%, transparent); }
+.batch-convert-item.status-error .batch-convert-item-status { color: var(--danger); background: color-mix(in srgb, var(--danger) 16%, transparent); }
+.batch-convert-item.status-skipped .batch-convert-item-status { color: var(--text-2); background: color-mix(in srgb, var(--text-2) 16%, transparent); }
 .batch-convert-foot { margin-top: 0; }
 

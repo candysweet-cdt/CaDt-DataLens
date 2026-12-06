@@ -30,19 +30,6 @@ interface FootMenusDeps {
 
 export function createFootMenus(deps: FootMenusDeps) {
 
-function makeSelect(options: any, value: any, onChange: any) {
-    const sel = document.createElement('select');
-    for (const [v, label] of options) {
-        const opt = document.createElement('option');
-        opt.value = v;
-        opt.textContent = label;
-        if (v === value) opt.selected = true;
-        sel.appendChild(opt);
-    }
-    sel.addEventListener('change', () => onChange(sel.value));
-    return sel;
-}
-
 const footPopover = document.getElementById('enc-popover')!;
 const FOOT_WIDGETS = {encoding: deps.els.stEnc, view: deps.els.stMode, eol: deps.els.stEol, zoom: deps.els.stZoom, mdWidth: deps.els.stMdWidth, aiWidth: deps.els.stAiWidth};
 let footPopoverKind: any = null;
@@ -364,5 +351,5 @@ document.addEventListener('click', (e: any) => {
 window.addEventListener('blur', () => closeFootPopover());
 
 
-return {closeFootPopover, makeSelect, mdPreviewWidthLabel, openFootPopover, toggleFootPopover, updateAiWidthWidget};
+return {closeFootPopover, mdPreviewWidthLabel, openFootPopover, toggleFootPopover, updateAiWidthWidget};
 }
