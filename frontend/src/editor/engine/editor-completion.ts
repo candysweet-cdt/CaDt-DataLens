@@ -193,14 +193,16 @@ export function decoratePopupRows(popup: any, doc: any = typeof document !== 'un
 
 // 幂等挂载：applyAceMode / activateDoc 反复调用无害。早期 return 不置标记，
 // 后续重入（如全局只读锁解除后重新激活标签页）可再次尝试挂载。
-export function setupEditorCompletion(aceEditor: any, doc: any, settings: any) {
+// extraCompleters：宿主注入的额外异步 completer（如插件行内建议），core 不 import 插件域。
+export function setupEditorCompletion(aceEditor: any, doc: any, settings: any, extraCompleters?: any[]) {
     if (!aceEditor || aceEditor._cadtCompletionSetup) return false;
     const c = normalizeCompletionSettings(settings);
     if (!c.files) return false;
     if (!shouldEnableFileCompletion(settings, doc)) return false;
     // node 测试环境无 window；浏览器里 window.ace 由 jsoneditor.min.js 提供
     if (!isAceCompletionCapable(typeof window !== 'undefined' ? window.ace : null)) return false;
-    const ok = enableAceCompletion(aceEditor, [createFileCompleter()], c.live);
+    const completers = [createFileCompleter(), ...(Array.isArray(extraCompleters) ? extraCompleters : [])];
+    const ok = enableAceCompletion(aceEditor, completers, c.live);
     if (!ok) return false;
     aceEditor._cadtCompletionSetup = true;
     // 词表脏标记：session 内容变更后下次触发重建（缓存挂在 session 上，随 session 存亡）

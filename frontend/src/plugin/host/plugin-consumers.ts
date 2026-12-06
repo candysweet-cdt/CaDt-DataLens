@@ -5,18 +5,18 @@
 //
 // 形状约定（与 §5.2 统一 ctx 一致）：每个消费函数接收「该入口的运行时 ctx 基座」，
 // 注册表按记录重建基座回调插件（插件拿到的 ctx.plugin 恒是自己的身份）。
-import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './context/plugin-ctx.ts';
+import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../context/plugin-ctx.ts';
 import {
     getFileDecorators, decoratorsFor as decoratorsForPath,
-} from './registries/plugin-file-actions.ts';
+} from '../registries/plugin-file-actions.ts';
 import {
     getEditorDecorations, decorationsForFormat as decorationsForFmt,
     getInlineSuggestProviders, suggestProvidersForFormat,
-} from './registries/plugin-editor-extensions.ts';
+} from '../registries/plugin-editor-extensions.ts';
 import {
     getTaskProviders, getProgressReporters, getBackgroundJobs, getWorkspaceInitializers,
-} from './registries/plugin-task-providers.ts';
-import {getWorkflows} from './registries/plugin-workflows.ts';
+} from '../registries/plugin-task-providers.ts';
+import {getWorkflows} from '../registries/plugin-workflows.ts';
 
 /** 文件树某行（路径）的装饰求值：decorate(ctx) 抛错 / 非对象跳过，返回 [{pluginId, ...}]。 */
 export function fileDecoratorsForPath(path: string, workspace: string): Array<Record<string, any>> {
@@ -57,6 +57,55 @@ export function inlineSuggestProvidersForDoc(
             origin: PLUGIN_CTX_ORIGINS.editor,
         }), {path: String((doc && doc.path) || '')}),
     }));
+}
+
+/**
+ * 行内建议的宿主消费点：把插件 suggest(ctx) 包成 Ace 异步 completer。
+ * Vendored Ace 没有 ghost-text API，采纳/拒绝走宿主补全弹层（插入即采纳），
+ * 不另造幽灵文本 DOM。debounce 交给 Ace 的 live 补全节流；单条抛错跳过不影响其他。
+ * @param {() => {formatId: string, path?: string, workspace?: string, sessionId?: string}} getCtx
+ */
+export function createPluginSuggestCompleter(getCtx: () => Record<string, any>): any {
+    return {
+        id: 'cadtPluginSuggest',
+        getCompletions(_editor: any, _session: any, _pos: any, prefix: any, callback: any) {
+            let ctx: Record<string, any>;
+            try { ctx = getCtx() || {}; } catch (e) { callback(null, []); return; }
+            const providers = inlineSuggestProvidersForDoc(
+                String(ctx.formatId || ''),
+                {path: String(ctx.path || '')},
+                String(ctx.workspace || ''),
+                String(ctx.sessionId || ''),
+            );
+            if (!providers.length) { callback(null, []); return; }
+            Promise.all(providers.map((p) => Promise.resolve()
+                .then(() => p.suggest(p.ctx))
+                .then((v: any) => (typeof v === 'string' ? v : ''))
+                .catch(() => '')))
+                .then((values: string[]) => {
+                    const items: Array<Record<string, any>> = [];
+                    for (const text of values) {
+                        if (!text || !text.trim()) continue;
+                        items.push({
+                            caption: text.length > 60 ? text.slice(0, 60) + '…' : text.replace(/\n/g, ' '),
+                            value: text,
+                            meta: '插件建议',
+                            score: 100,
+                        });
+                    }
+                    callback(null, matchPrefix(String(prefix || ''), items));
+                })
+                .catch(() => callback(null, []));
+        },
+    };
+}
+
+/** 补全前缀过滤（与 prefix 开头匹配的排前，其余保留——插件建议数量少，不过度筛掉）。 */
+function matchPrefix(prefix: string, items: Array<Record<string, any>>): Array<Record<string, any>> {
+    if (!prefix) return items;
+    const p = prefix.toLowerCase();
+    const hit = items.filter((it) => String(it.value || '').toLowerCase().startsWith(p));
+    return hit.length ? hit : items;
 }
 
 /** 任务提供者注册表快照（任务面板的展示与启动入口消费）。 */

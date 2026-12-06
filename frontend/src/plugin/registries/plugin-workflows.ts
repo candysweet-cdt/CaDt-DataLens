@@ -20,6 +20,8 @@ type WorkflowSpec = {
 
 type Rec = Record<string, any>;
 
+const workflows: Map<string, Rec> = new Map();
+
 function bad(message: string): never { throw new Error('[registerWorkflow] ' + message); }
 function obj(v: unknown): boolean {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
@@ -37,8 +39,9 @@ export function normalizeWorkflow(pluginId: string, pluginName: string, spec: Wo
     const steps = Array.isArray(spec.steps) ? spec.steps : [];
     if (!steps.length) bad(`工作流 ${id} 至少需要一个步骤`);
     if (steps.length > MAX_STEPS_TOTAL) bad(`工作流 ${id} 步骤数超过上限 ${MAX_STEPS_TOTAL}`);
-    const normalizedSteps = steps.map((step: unknown, index: number) => {
-        if (!obj(step)) bad(`工作流 ${id} 第 ${index + 1} 步不是对象`);
+    const normalizedSteps = steps.map((raw: unknown, index: number) => {
+        if (!obj(raw)) bad(`工作流 ${id} 第 ${index + 1} 步不是对象`);
+        const step = raw as Record<string, unknown>;
         const stepId = String(step.id || '').trim();
         if (!ID_RULE.test(stepId)) bad(`工作流 ${id} 第 ${index + 1} 步 id 无效：${JSON.stringify(step.id)}`);
         if (typeof step.run !== 'function') bad(`工作流 ${id} 第 ${index + 1} 步（${stepId}）缺少 run 函数`);

@@ -101,7 +101,8 @@ function applyAceMode(force?: any) {
         deps.editor.aceEditor.setHighlightIndentGuides(!!deps.settings.codeGuides);
         // 补全挂载（幂等）：必须在 applyEditorKeybindings 之前——键位表里的 startAutocomplete
         // 条目要等 language_tools 把命令挂上 commands 才能被 execFor 找到
-        setupEditorCompletion(deps.editor.aceEditor, deps.file, deps.settings);
+        setupEditorCompletion(deps.editor.aceEditor, deps.file, deps.settings,
+            typeof deps.pluginSuggestCompleters === 'function' ? deps.pluginSuggestCompleters(deps.file) : undefined);
         hookCodeFoldRanges(deps.editor.aceEditor);
         hookMultiCursor(deps.editor.aceEditor);
         // 模式切换后重绑滚轮平滑滚动（幂等；若 jsoneditor 重建了 Ace 实例可恢复绑定）

@@ -43,6 +43,7 @@ type WorkspaceOpenDeps = {
   normalizeWsKey: AnyFn;
   pluginHostWiring: any;
   getPluginHookBus: AnyFn;
+  runWorkspaceInitializers?: (dir: string) => Promise<void>;
   workspaceHiddenCtl: any;
   toggleSidebarFilter: AnyFn;
   renderAppPagesNav: AnyFn;
@@ -146,6 +147,12 @@ function openFolderWorkspace(dir: string) {
     workspaceMarkOpened(dir)
         .then((first) => (first ? deps.lifecycleHooksCtl.runForWorkspace(dir) : null))
         .catch((e: any) => console.error('lifecycle: 执行失败', e));
+    // 插件工作区初始化器（registerWorkspaceInitializer）：打开工作区后跑脚手架动作，
+    // fire-and-forget，单条失败在运行时内消化，不阻断打开流程
+    if (typeof deps.runWorkspaceInitializers === 'function') {
+        Promise.resolve(deps.runWorkspaceInitializers(dir))
+            .catch((e: any) => console.error('plugin initializer: 执行失败', e));
+    }
 }
 
 // 一目录一窗口：本窗口已有工作区目录时，新目录另开窗口；

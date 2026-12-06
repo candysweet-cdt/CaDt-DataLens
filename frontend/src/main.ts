@@ -96,6 +96,7 @@ import {commandAppliesTo, evalCommandWhen, matchCommandShortcut} from './plugin/
 import * as pluginToolsMod from './plugin/registries/plugin-tools.ts';
 import {createServiceWriteAttribution} from './plugin/registries/plugin-services.ts';
 import * as pluginHostWiring from './plugin/plugin-host-wiring.ts';
+import {fileDecoratorsForPath} from './plugin/host/plugin-consumers.ts';
 import {createPluginImporter} from './plugin/plugin-importer.ts';
 import {createPluginCommandHost} from './plugin/commands/plugin-command-host.ts';
 import {createMarkdownRenderer} from './core/markdown.ts';
@@ -149,6 +150,7 @@ import {refreshCompletionSettings} from './editor/engine/editor-completion.ts';
 import {createApplyCompletionSettingsToAllDocs} from './editor/tools/format-completion.ts';
 import {createMessageCenter} from './shell/message-center.ts';
 import {createFailureNotifier} from './shell/failure-notifier.ts';
+import {createPluginTaskRuntime} from './plugin/host/plugin-task-runtime.ts';
 import {createFindBar} from './editor/find-bar.ts';
 import {createActivityPane} from './settings/panes/activity-pane.ts';
 import {createSettingsPanePatches} from './settings/panes/settings-pane-patches.ts';
@@ -1776,6 +1778,7 @@ const workspaceOpen = createWorkspaceOpen({
   renderWorkspaceCrumbs, updateWindowTitle, flash, applySettings, activityLog,
   baseNameOf, isMultiWorkspace, pathKey, normalizeWsKey,
   pluginHostWiring, getPluginHookBus, workspaceHiddenCtl,
+  get runWorkspaceInitializers() { return (dir: string) => pluginTaskRuntime.runWorkspaceInitializers(dir); },
   get toggleSidebarFilter() { return sidebarFilterUi.toggle; },
   get renderAppPagesNav() { return renderAppPagesNav; },
   get currentSidebarView() { return currentSidebarView; },
@@ -1878,6 +1881,17 @@ const failureNotifier = createFailureNotifier({
     addMessage: (msg: any, opts: any) => messageCenter.add(msg, opts),
 });
 window.__lens.failureNotifier = failureNotifier;
+
+// 插件任务运行时（P2）：任务/进度/后台作业/工作区初始化器/工作流的宿主调度器。
+// 工作区打开触发初始化器、插件加载后调度后台作业；定时器随运行时实例持有，退出时 dispose。
+const pluginTaskRuntime = createPluginTaskRuntime({
+    flash: (msg: any, err?: any) => flash(msg, err),
+    notify: (msg: any) => messageCenter.add(msg, {}),
+    workspace: () => currentRoot() || '',
+});
+window.__lens.pluginTaskRuntime = pluginTaskRuntime;
+// 订阅插件重载事件：每次 loadPlugins 完成后重排后台作业（首次也排一次）
+pluginTaskRuntime.install();
 
 // 存储自动清理驱动器（设置 → 存储与清理）：启动后 2 分钟 + 每 6 小时各检查一次，
 // 开关关闭或浮窗/调试控制台窗口内不做任何事。判定与范围纯函数在 settings-pane-storage.js。
@@ -2149,7 +2163,7 @@ function initExplorer() {
         readDir: (path: any, limit: any) => backend.ReadDir(path, limit),
         dirMtime: (path: any) => (typeof backend.DirMtime === 'function' ? backend.DirMtime(path) : Promise.resolve(0)),
         // 插件文件树装饰（registerFileDecorator）：徽标按路径求值，宿主只渲染非空徽标
-        decoratorsFor: (path: any, ctx: any) => pluginHostWiring.fileDecoratorsFor(path, currentRoot() || ''),
+        decoratorsFor: (path: any) => fileDecoratorsForPath(path, currentRoot() || ''),
         // 文件树的「临时草稿」固定节点（JetBrains Scratches 同款）：.cadt 从树里隐藏，
         // 草稿单独挂一个根级节点，路径就是 <ws>/.cadt/scratch
         scratchRoot: () => scratchDir(currentRoot()),

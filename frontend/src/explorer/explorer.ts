@@ -591,6 +591,7 @@ export function createExplorer(options: any) {
                     row.appendChild(el('span', 'sb-deco-badge', String(hit.badge)));
                 }
             }
+            // 装饰求值失败（插件 decorate 抛错）已在消费层跳过，这里兜宿主侧意外；装饰是纯视觉增强
         } catch (e) {}
         row.addEventListener('click', (e: any) => {
             row.focus({preventScroll: true});

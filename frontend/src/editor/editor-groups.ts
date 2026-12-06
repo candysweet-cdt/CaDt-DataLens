@@ -19,7 +19,7 @@ import {createEditorDocExtras} from './engine/editor-doc-extras.ts';
 import {createEditorExportMenus} from './menus/editor-export-menus.ts';
 import {createEditorPluginView} from './views/editor-plugin-view.ts';
 import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMode} from '../plugin/registries/plugin-viewers.ts';
-import {editorDecorationsForDoc as editorDecorationsForDocOf} from '../plugin/plugin-consumers.ts';
+import {editorDecorationsForDoc as editorDecorationsForDocOf, createPluginSuggestCompleter} from '../plugin/host/plugin-consumers.ts';
 import {createFileIcon, fileIconSpec} from '../core/fileicons.ts';
 import {formats, detectFormat, defaultMediaMode, isKnownCodeFileName} from '../core/formats.ts';
 
@@ -244,6 +244,14 @@ const unhookAceSmoothScroll = (...a: Parameters<typeof smoothScroll.unhookAce>) 
 // 派生 deps 注入平滑滚动转发箭头（延迟求值）：applyAceMode 在 setMode 换 session 后要重挂滚轮。
 const aceDeps = Object.create(deps);
 aceDeps.hookAceSmoothScroll = (...a: Parameters<typeof hookAceSmoothScroll>) => hookAceSmoothScroll(...a);
+// 插件行内建议（registerInlineSuggestProvider）：把 suggest 包成 Ace 异步 completer 注入补全链。
+// 按当前文档现算 ctx（格式 / 路径 / 工作区 / 会话），采纳走宿主补全插入，不造幽灵文本 DOM。
+aceDeps.pluginSuggestCompleters = (doc: any) => [createPluginSuggestCompleter(() => ({
+    formatId: (doc && doc.format && doc.format.id) || '',
+    path: String((doc && doc.path) || ''),
+    workspace: String((deps.workspaceFolder || '')),
+    sessionId: String((doc && doc.sessionId) || ''),
+}))];
 const aceHooks = createEditorAceHooks(aceDeps);
 const applyAceMode = (...a: Parameters<typeof aceHooks.applyAceMode>) => aceHooks.applyAceMode(...a);
 const hookCodeFoldRanges = (...a: Parameters<typeof aceHooks.hookCodeFoldRanges>) => aceHooks.hookCodeFoldRanges(...a);
@@ -1585,6 +1593,7 @@ function createDocEditor(doc: any) {
         hookAceSmoothScroll(ed.aceEditor);
         // 插件编辑器装饰（registerEditorDecoration）：provide(ctx) → marker 数组，
         // 宿主归一化成 Ace marker（生命周期跟文档走，closeDocNow 清理）
+        // 装饰求值失败（插件 provide 抛错）已在消费层吞掉，这里只兜宿主侧意外；装饰是纯视觉增强
         try { applyPluginDecorations(ed.aceEditor, doc); } catch (e) {}
         // 编辑器内键位随快捷键风格联动（复制行 / 删除行 / 多选…）；必须在 Ace 建好 commands 后调用
         if (typeof deps.applyEditorKeybindings === 'function') deps.applyEditorKeybindings(ed.aceEditor);
@@ -1654,6 +1663,7 @@ function applyPluginDecorations(ace: any, doc: any) {
     if (!ace || !ace.session) return;
     if (doc._pluginDecorationIds) {
         for (const id of doc._pluginDecorationIds) {
+            // 重建装饰时旧 marker 可能已被 Ace 随 session 换掉，删不掉无所谓
             try { ace.session.removeMarker(id); } catch (e) {}
         }
         doc._pluginDecorationIds = [];
@@ -1677,6 +1687,7 @@ function applyPluginDecorations(ace: any, doc: any) {
             const end = new Range(endRow, column, endRow, column);
             try {
                 ids.push(ace.session.addMarker(end, String(m.cssClass || 'plugin-deco'), 'fullLine'));
+                // 单个 marker 越界 / class 非法只跳过这一条，其余装饰照常渲染
             } catch (e) {}
         }
     }
@@ -1977,6 +1988,7 @@ function closeDocNow(doc: any, remember: any = true) {
         // 插件编辑器装饰（Ace marker）随文档销毁一起清，避免跨文档残留
         if (doc._pluginDecorationIds) {
             for (const id of doc._pluginDecorationIds) {
+                // 关标签时文档正在销毁，marker 可能已随 session 释放，删不掉无所谓
                 try { doc.editor.aceEditor.session.removeMarker(id); } catch (e) {}
             }
             doc._pluginDecorationIds = [];

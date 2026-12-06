@@ -67,6 +67,7 @@ const initializers = new Map<string, Rec>();
 export function registerTaskProvider(pluginId: unknown, pluginName: unknown, spec: ProviderSpec): () => void {
     const b = add(taskProviders, '任务提供者', pluginId, pluginName, spec, ['start']);
     return finish(taskProviders, b, {
+        start: spec.start,
         status: typeof spec.status === 'function' ? spec.status : null,
         cancel: typeof spec.cancel === 'function' ? spec.cancel : null,
     });
@@ -74,7 +75,7 @@ export function registerTaskProvider(pluginId: unknown, pluginName: unknown, spe
 
 export function registerProgressReporter(pluginId: unknown, pluginName: unknown, spec: ProviderSpec): () => void {
     const b = add(progressReporters, '进度报告器', pluginId, pluginName, spec, ['progress']);
-    return finish(progressReporters, b, {});
+    return finish(progressReporters, b, {progress: spec.progress});
 }
 
 export function registerBackgroundJob(pluginId: unknown, pluginName: unknown, spec: ProviderSpec): () => void {
@@ -85,6 +86,7 @@ export function registerBackgroundJob(pluginId: unknown, pluginName: unknown, sp
         throw new Error('[plugin-tasks] 后台作业需声明 cron 或 intervalMs');
     }
     return finish(backgroundJobs, b, {
+        run: spec.run,
         cron,
         intervalMs: Number.isFinite(intervalMs) && intervalMs > 0 ? Math.floor(intervalMs) : 0,
     });
@@ -93,6 +95,7 @@ export function registerBackgroundJob(pluginId: unknown, pluginName: unknown, sp
 export function registerWorkspaceInitializer(pluginId: unknown, pluginName: unknown, spec: ProviderSpec): () => void {
     const b = add(initializers, '工作区初始化器', pluginId, pluginName, spec, ['initialize']);
     return finish(initializers, b, {
+        initialize: spec.initialize,
         when: typeof spec.when === 'function' ? spec.when : null,
     });
 }
