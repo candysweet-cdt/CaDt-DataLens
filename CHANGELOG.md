@@ -2,11 +2,77 @@
 
 CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与 Gitee Release 的 tag 对应。
 
-## v1.4.0 — 2026-12-06
+## 未发布 — 后台隐藏式浏览器：AI 可直接读 JS 渲染页
 
-- 版本号升级（`appVersion` v1.3.6 → v1.4.0），同步 `wails.json` / `build/windows/info.json` / `wails_tools.nsh` / `build/config.yml`。本条仅版本号变更，功能变更见下方 v1.3.6 条目。
+> 方案与阶段 0 实测结论见 `docs/finished-plans/ai-hidden-webview.md`。
+
+### 新能力
+
+- **新工具 `hidden_browser_read`**：AI 在后台的隐藏浏览器里打开一个公开网页，等脚本渲染完再读标题、最终地址、正文与链接。全程不起可见标签页、不占用户自己打开的浏览器标签；跟随「网页抓取来源」开关下发。适合 `web_fetch` 只能拿到空壳的单页应用；读到的正文很少时会提示改用可见的浏览器标签。
+- **`file://` 与 `read_file` 同一条读授权链**：工作区内直开；工作区外与应用数据目录都按权限档分流（read 档拒绝，edit / auto 档弹审批卡，full 档放行），与 `read_file` 一致。授权的只是起始的这一个文件，页面自己跳到别的本地文件会被拦截。
+
+### 修复
+
+- **内嵌浏览器创建失败不再永久卡死**：WebView2 环境 / 控制器创建失败时（用户数据目录被占、运行时缺失），以前会无限等待并拖住宿主线程，现在会在上限内返回带原因的明确错误并释放半成品；超时之后才到的创建回调也会就地收尾，不会留下关不掉的控件（第三方 WebView2 封装的本地补丁，清单见 `third_party/go-webview2/LOCAL-PATCHES.md`）。
+
+### 安全
+
+- 隐藏浏览器只允许访问公网 http(s) 与本机 `file://`：本地回环代理负责拨号期 IP 校验（开着系统代理时串系统代理出网，与 `web_fetch` 同口径）；`file://` 只认 `file:///盘符/路径` 一种写法，网络共享地址在预检、子框架、子资源三处都被拦；权限请求一律拒绝、下载一律取消、外部协议导航一律拦截、WebRTC 摘除、打印与弹窗禁用、页面静音；实例按会话绑定，空闲回收，进程组可核验硬杀。
+
+## 未发布 — AI 上下文压缩：生成中排队
+
+> 方案见 `docs/finished-plans/compact-queue.md`（2026-12-02 批准，2026-12-06 实施）。
+
+### 交互（生成中不再要求先停止）
+
+- **生成中点「压缩上下文」改为排队**：按钮不再灰掉，而是登记一条压缩意图（每会话单个待办，重复请求覆盖合并），本轮结束、会话空闲时自动执行；按钮随即变成「已排队 · 点击取消」，再点一次即撤销。上下文提醒条与用量弹层里的两个按钮同一套语义，提醒条也显示排队态。
+- **模型在生成中调用 `compact_session` 同样排队**（以前直接回「请在生成结束后再请求」），审批卡语义不变；排队期间用户仍可在上下文弹层取消。
+- **压缩来源不再混淆**：排队项带触发来源（手动 / AI），轮末执行按它决定压缩记录的来源标签；手动压缩不会再被记成「AI 请求」（旧数据没有该字段时仍按 AI 处理）。
+- 主对话与支线标签页的 `/compact` 同口径：生成中登记排队；已排队时覆盖合并（命令要的是「压」，不因重复执行而取消）。
+
+## 未发布 — 界面现代化（深色 / 浅色 · AI 面板 · 通用组件）
+
+> 方案见 `docs/unfinished-plans/ui-modernization.md`。P0–P4 全部实施完成；下列均为**用户可见**的观感与可达性变化。
+
+### 修复（对比度 · 焦点环 · 可访问名 · 动效）
+
+- **浅色 + 代码主题 `auto`（默认组合）下 XML / HTML 语法色不可读**：`--syn-tag` / `--syn-attr` / `--syn-attr-value` 原为深色方案残留值（白底 1.74 / 1.94 / 2.00:1），现为 5.76 / 6.39 / 5.08:1；`--syn-comment`、`--py-doc` 一并达标；纯黑四项（`--editor-text` / `--ace-punct` / `--syn-operator` / `--syn-heading`）统一为 `#1f2328`。9 套代码主题色板未动。
+- **深色主按钮与危险按钮白字不达 4.5:1**：新增 `--accent-fill` / `--on-accent-fill` / `--danger-fill` / `--on-danger-fill`（实心填充专用），深色由 3.30 / 3.28 提到 4.72 / 4.73；`--accent` 本身不变，面板内强调文字不受影响。
+- **次要文本**：`--placeholder`（深 3.46 / 浅 2.64 → 4.54 / 4.98）、`--faint`（1.98 / 1.93 → 3.66 / 3.21）、浅色 `--ace-gutter`（2.85 → 3.43）；AI composer 边界（深 1.76 / 浅 1.27 → 3.32 / 3.22）。深色 UI 主题自身的 `--syn-comment` / `--py-*` / `--ace-gutter` 同步达标。
+- **焦点环全站统一**：`base.css` 新增 `--focus-ring`，原先 5 种规格与 59 处 `outline: none` 收敛为一种（AI 头部图标按钮优先）；`:active` 按下态从 9 处补到 38 处；disabled 统一 `opacity: .4` + `cursor: not-allowed`，`.set-switch` 补上缺失的禁用态。
+- **动态 DOM 的可访问名**：`frontend/src/ai/` 下 icon-only 控件补 `aria-label`（AskQuestion 分页与收起、接管条、补丁卡、审批卡、附件移除）；可折叠卡头（工具卡 / 思考链）补 `aria-expanded` 并在展开收起时同步。
+- **减少动态效果**：`base.css` 加全局 `@media (prefers-reduced-motion: reduce)` 兜底（此前只有 AI 局部补丁）。
+
+### 变更（设计令牌体系）
+
+- **新增几何令牌层** `frontend/src/styles/tokens.css`（主题无关）：间距 `--sp-1..8`、圆角 `--r-xs/sm/md/lg/xl/full`、字号 `--fs-11..20`、控件高度 `--ctl-h-xs/sm/md/lg`、动效 `--dur-1/2/3` + `--ease-out`、z 档位 `--z-*`（与 `core/overlay-stack.ts` 对账）。`themes.json` 扩展语义色（表面阶 `--surface-0..3`、描边 `--line-*`、文本 `--text-2/3/disabled`、语义色 `-weak`/`-on`、elevation `--elev-1..3`）与 AI 组件令牌 `--ai-*`（36 个）。
+- **几何不再随主题变**：`.tab`（7/8px）、`.dropdown` / `.ctx-menu`（6/10px）、`.set-card`（10/12px）、AI composer（12/14px）统一到令牌档；浅色补丁从 77 条降到 2 条（AI 侧 35 → 2），4 个体系外私有变量 `--light-*` 删除。
+- **深色 chrome 收编**：`#toolbar` / `#statusbar` / `#activity-bar` / `#sidebar` 的硬编码灰（`#27292d` / `#292b30`）统一到 `--surface-1`。
+- **设置页导航选中态深浅语义统一**（原深色实心蓝、浅色中性灰）：改为表面阶 + 左侧指示条。
+
+### 变更（通用组件）
+
+- 按钮收敛为 3 变体 × 4 高度档；输入 / 下拉类统一高度、圆角、边框（`--line-strong`）与焦点环，`.dlg-input` 的双份定义合并为一处；徽标 `.mi-badge` / `.ap-badge` 合并为同一套视觉（5 档语义、同一混色比例），第三套 `.ai-mcp-badge` 并入；菜单 / 右键 / tooltip 外壳统一圆角、阴影、内边距与入场动画；图标尺寸收敛到 12 / 14 / 16 / 20（+ 展示型 32）。
+
+### 变更（AI 面板）
+
+- 工具卡 / 计划卡 / 思考链 / 代码卡 / 审批卡等统一到 `.ai-card` 基类（1px `--line-subtle` + `--surface-2` + `--r-lg`），卡内嵌块 `--r-sm`、内联 chip `--r-xs`；圆角由 6 套收敛为 1 套，按钮高度由 8 档收敛为 3 档，字号由 21 档收敛为 6 档（最小 11px），阴影全部走 `--elev-*`，面板内 z 走本地 `--ai-z-*`。
+- 深浅差异全部令牌化：用户气泡、代码条、composer、pill、发送键、会话行、分段控件、usage 与上下文分段色各有深浅两套令牌值。
+- 窄宽降级从 composer 底栏两级扩到面板级（≤360px / ≤320px）：头部胶囊转图标态、工具卡与审批卡隐藏次要元信息、动作行可换行。
+- 动效收敛到 4 个基元（pop-in / fade / shimmer / spin），一次性的进出场全部走 `--dur-*`。
+
+### 内部（护栏）
+
+- 新增 3 条护栏并登记 `npm test`：`style-token-guard`（几何裸值按文件基线只减不增，收敛后总量 1204 → 87）、`theme-symmetry`（浅色补丁条数、深浅变量键集对称、几何令牌不得进 themes.json）、`contrast`（119 组前景/背景组合钉死 4.5:1 / 3:1）。`icon-guard` 增加图标尺寸档位断言。
 
 ## v1.3.6 — 2026-12-06
+
+### 交互（新增「辅助任务模型」设置）
+
+- **设置 → AI → 模型 → 辅助任务模型**（`frontend/index.html` + `frontend/src/ai/settings/ai-settings-dialog.ts`）：用于自动会话标题、上下文压缩摘要这类后台小任务，不影响主对话所用的模型。下拉列出全部账号下的模型条目，首项「跟随当前会话模型（默认）」；选中项存 `ai-config.json` 的 `helperModel`（`账号id|模型id`），**账号或条目被删除后归一为空串、自动回退默认**——即 ⓘ 里写的「如果选中的模型失效，将默认回退到默认模型」。
+- 接线：`ai/session/ai-auto-title.ts` 的标题请求与 `ai/session/ai-compact-flow.ts` 的摘要请求优先用该模型（压缩请求的转录截断预算按辅助模型自己的上下文窗口算；压缩后的保留预算仍按主对话模型算）。AI 配置导入导出一并带上该字段。
+- 方案 `docs/unfinished-plans/ai-next-suggestion.md`（预测下一句）已同步：预测请求也走这一个设置，未设置或失效时回退来源模型。
+- 测试：`frontend/test/ai/config/ai-config-helper-model.test.ts`（有效保留 / 失效回退 / 旧格式升级 / 脏值），`ai-auto-title.test.ts` 与 `ai-compact-flow.test.ts` 各补一条「辅助任务模型生效与回退」用例；`ai-config-shape.test.ts` 键集合守卫自动覆盖新字段。
 
 ### 交互（切换模型留痕加说明点 · 定时任务可暂停 / 继续 / 立即执行一次）
 
