@@ -101,7 +101,7 @@ test('spinner 相位接线：CSS 周期与 JS 常量一致，且接受 --ai-spin
     const css = readAllStyles();
     const rule = css.match(/\.ai-tool-spinner::before\s*\{[^}]*\}/);
     assert.ok(rule, '找不到 .ai-tool-spinner::before 规则');
-    assert.match(rule[0], /animation:\s*ai-todo-spin\s+0\.9s/, '周期须与 AI_SPIN_MS = 900 同步');
+    assert.match(rule[0], /animation:\s*ai-spin\s+0\.9s/, '周期须与 AI_SPIN_MS = 900 同步');
     assert.match(rule[0], /animation-delay:\s*var\(--ai-spin-phase/, '负 delay 变量不能丢，否则重建仍会回弹');
 });
 
@@ -110,14 +110,16 @@ test('可视化 loading 相位接线：三条动画周期与 JS 常量一致，�
     // toolMeta / renderReadLinesInto 已搬 ai-tool-card-parts.ts（P2）
     const cards = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8')
         + readFileSync(new URL('../../../src/ai/tools/ai-tool-card-parts.ts', import.meta.url), 'utf8');
-    // 三条动画各自的周期（扫光 1.9s / 转环 0.9s / 呼吸 1.7s）与负 delay 变量必须接线
+    // 三条动画各自的周期（扫光 1.9s / 转环 0.9s / 呼吸 1.7s）与负 delay 变量必须接线。
+    // P3c 只把 keyframes 名字收敛（ai-todo-spin → ai-spin、ai-widget-sweep → ai-shimmer），
+    // **周期一个字都没动**——它们与 JS 的 WIDGET_*_MS 常量严格对齐，改了负 delay 相位就会回弹。
     const before = css.match(/\.ai-widget:not\(\[data-widget-ready\]\):not\(\.ai-widget-oversize\)::before\s*\{[^}]*\}/);
     const after = css.match(/\.ai-widget:not\(\[data-widget-ready\]\):not\(\.ai-widget-oversize\)::after\s*\{[^}]*\}/);
     const base = css.match(/\.ai-widget:not\(\[data-widget-ready\]\):not\(\.ai-widget-oversize\)\s*\{[^}]*\}/);
     assert.ok(before && after && base, '找不到 widget loading 的三条 CSS 规则');
-    assert.match(before[0], /animation:\s*ai-todo-spin\s+\.9s/, '转环周期须与 WIDGET_SPIN_MS = 900 同步');
+    assert.match(before[0], /animation:\s*ai-spin\s+\.9s/, '转环周期须与 WIDGET_SPIN_MS = 900 同步');
     assert.match(before[0], /animation-delay:\s*var\(--ai-widget-spin-phase/, '转环负 delay 不能丢');
-    assert.match(base[0], /animation:\s*ai-widget-sweep\s+1\.9s/, '扫光周期须与 WIDGET_SWEEP_MS = 1900 同步');
+    assert.match(base[0], /animation:\s*ai-shimmer\s+1\.9s/, '扫光周期须与 WIDGET_SWEEP_MS = 1900 同步');
     assert.match(base[0], /animation-delay:\s*var\(--ai-widget-sweep-phase/);
     assert.match(after[0], /animation:\s*ai-widget-breathe\s+1\.7s/, '呼吸周期须与 WIDGET_BREATHE_MS = 1700 同步');
     assert.match(after[0], /animation-delay:\s*var\(--ai-widget-breathe-phase/);
@@ -377,7 +379,8 @@ test('读取展开区用 diff 同款背景框结构，行号独立成列', () =>
     const css = readAllStyles();
     const box = css.slice(css.indexOf('.ai-read-body {'), css.indexOf('.ai-read-line'));
     assert.match(box, /border: 1px solid var\(--border\)/, '读取框必须有边框');
-    assert.match(box, /border-radius: 4px/, '读取框必须有圆角');
+    // P3c：契约从字面 4px 换成 --r-xs 令牌（值仍是 4px），护栏改成断言令牌。
+    assert.match(box, /border-radius: var\(--r-xs\)/, '读取框必须有圆角');
     assert.match(box, /background: var\(--bg\)/, '读取框底色须与 diff 一致用 --bg（不是贴近卡片的 --panel2）');
     const no = css.slice(css.indexOf('.ai-read-no {'), css.indexOf('.ai-read-text'));
     assert.match(no, /white-space: nowrap/, '行号列禁止折行');

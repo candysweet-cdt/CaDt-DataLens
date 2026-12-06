@@ -326,6 +326,7 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
             case 'browser_resize': return {verb: '调整视口', icon: 'maximize'};
             case 'browser_evaluate': return {verb: '执行脚本', icon: 'code'};
             case 'browser_close': return {verb: '关闭页面', icon: 'close'};
+            case 'hidden_browser_read': return {verb: '后台读页', icon: 'eye'};
             default: return {verb: name || '工具', icon: 'doc'};
         }
     }
@@ -375,6 +376,8 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
             case 'check_gen':
                 return {primary: aiTextOf(args.jobId).trim() || '—', dir: ''};
             case 'browser_navigate':
+                return {primary: aiTextOf(args.url).trim() || '—', dir: ''};
+            case 'hidden_browser_read':
                 return {primary: aiTextOf(args.url).trim() || '—', dir: ''};
             case 'browser_click': case 'browser_type':
                 return {primary: aiTextOf(args.selector).trim() || (aiTextOf(args.text).trim() ? '「' + aiTextOf(args.text).trim().slice(0, 40) + '」' : '—'), dir: ''};

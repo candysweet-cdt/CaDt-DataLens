@@ -566,6 +566,12 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         const head = document.createElement('button');
         head.type = 'button';
         head.className = 'ai-tool-head';
+        // 可访问性：只有真正可折叠的卡头才带 aria-expanded（无正文的卡头不是开关，不加）。
+        // 初值在下方折叠规则跑完后统一同步一次，用户点击开合时再同步一次。
+        const syncHeadAria = () => {
+            if ((isRead && !isReadLines) || isBuiltinSkill || statusOnlyBody) return;
+            head.setAttribute('aria-expanded', String(!card.classList.contains('collapsed')));
+        };
         const chev = document.createElement('span');
         chev.className = 'ai-tool-chev';
         chev.innerHTML = iconSvg('chevron-down');
@@ -574,7 +580,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         const info = toolPrimary(message);
         const icon = document.createElement('span');
         icon.className = 'ai-tool-icon';
-        icon.innerHTML = iconSvg(meta.icon, 13);
+        icon.innerHTML = iconSvg(meta.icon, 14);
         const verb = document.createElement('span');
         verb.className = 'ai-tool-verb';
         verb.textContent = meta.verb;
@@ -695,6 +701,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 card.dataset.userToggled = '1';
                 card.classList.toggle('collapsed');
                 if (message.toolCallId) toolFoldState.set(message.toolCallId, card.classList.contains('collapsed'));
+                syncHeadAria();
             });
         }
         const body = document.createElement('div');
@@ -960,7 +967,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         }
         if ((isRead && !isReadLines) || isBuiltinSkill || statusOnlyBody) card.appendChild(head);
         else card.append(head, body);
-        if ((approval && approval.state === 'pending') || (envAsk && envAsk.state === 'pending')) return;
+        if ((approval && approval.state === 'pending') || (envAsk && envAsk.state === 'pending')) { syncHeadAria(); return; }
         // 终端命令默认只显示一行摘要（命令 + 状态），点击展开完整输出。
         if (isCommand) {
             card.classList.add('collapsed');
@@ -983,6 +990,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             if (storedFold !== undefined) card.classList.toggle('collapsed', storedFold);
         }
         if (statusOnlyBody) chev.remove(); // 无正文：折叠箭头不出现（与读取卡同一口径）
+        syncHeadAria();
     }
 
 // ===== 回答正文与代码块增强 =====
@@ -1036,7 +1044,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 button.className = 'ai-code-copy';
                 button.dataset.tip = '复制代码';
                 button.setAttribute('aria-label', '复制代码');
-                button.innerHTML = iconSvg('copy', 13);
+                button.innerHTML = iconSvg('copy', 14);
                 button.addEventListener('click', (e: any) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -1044,11 +1052,11 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                         if (ok === false || button.dataset.copied) return;
                         // 图标按钮没有文字反馈，短暂换成勾号（1s 后由重渲染或定时器复原）
                         button.dataset.copied = '1';
-                        button.innerHTML = iconSvg('check', 13);
+                        button.innerHTML = iconSvg('check', 14);
                         setTimeout(() => {
                             if (!button.isConnected) return;
                             delete button.dataset.copied;
-                            button.innerHTML = iconSvg('copy', 13);
+                            button.innerHTML = iconSvg('copy', 14);
                         }, 1000);
                     }).catch(() => {});
                 });
@@ -1125,7 +1133,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         const spinner = makeToolSpinner(spinReg, String(call.key));
         const icon = document.createElement('span');
         icon.className = 'ai-tool-icon';
-        icon.innerHTML = iconSvg(meta.icon || 'gear', 13);
+        icon.innerHTML = iconSvg(meta.icon || 'gear', 14);
         const verb = document.createElement('span');
         verb.className = 'ai-tool-verb';
         verb.textContent = meta.verb || call.name;
@@ -1312,6 +1320,10 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             if (storedThink !== undefined) think.classList.toggle('collapsed', storedThink);
             else think.classList.toggle('collapsed',
                 answerThinkingDefaultCollapsed(!!streaming, expandThinking, settings.aiAlwaysCollapse === true));
+            // 可访问性：卡头是原生 button（Enter/Space 自带），补 aria-expanded 并与折叠态保持同步
+            //（点击路径由 chat-factory 的 toggleThink 统一同步，这里覆盖初始态与每帧重渲染）。
+            const thinkHead = think.querySelector('.ai-think-head');
+            if (thinkHead) thinkHead.setAttribute('aria-expanded', String(!think.classList.contains('collapsed')));
             // 思考卡头部不给 tooltip：标签 + 箭头已经把「点一下展开 / 收起点思考」说清楚了
         } else if (think) {
             think.remove();

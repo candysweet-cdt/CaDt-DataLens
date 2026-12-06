@@ -1,6 +1,7 @@
 // browser-bundle.ts：内置浏览器族的工具执行体（AP-15c 自 ai-panel.js 的 executeToolInner switch 抽出）——
 // navigate / back / forward / reload / snapshot / screenshot / click / type / press_key / wait /
-// scroll / hover / select / evaluate / resize / close 共 16 个工具。
+// scroll / hover / select / evaluate / resize / close 共 16 个工具，外加后台隐藏式只读的
+// hidden_browser_read（Go 侧 BrowserReadHidden，不建可见标签）。
 //
 // 为什么这一族能搬（2026-12 实测）：按「case 区间内引用的闭包顶层标识符」量依赖面，本例
 // 依赖 9 个宿主符号（确保标签页、动作闸、视口、落盘、读授权、审批、宿主动作与两个读取辅助），
@@ -29,6 +30,7 @@ import {
     clampWaitTimeout,
     describeKeyCombo,
     describeWait,
+    formatHiddenRead,
     WAIT_POLL_MS,
 } from '../ai-browser-tools.ts';
 import {normalizeFileUrlTarget} from '../ai-file-tools.ts';
@@ -56,6 +58,11 @@ export type BrowserBundleDeps = {
         act: (ctx: any, toolName: string, input: any, tab: any) => Promise<string | null | undefined>;
         /** 当前会话权限档（browser_evaluate 的审批路由用）。 */
         scopeOf: (session: any) => any;
+        /**
+         * 联网目标闸门（hidden_browser_read 用）：联网来源开关 + 项目域名规则（deny 直接拒绝、
+         * ask 弹审批），与 web_fetch / read_image 的网图通道同源。返回非空文本即本次不读。
+         */
+        webTarget: (target: string, ctx: any, toolName: string) => Promise<string>;
     };
     /** 审批链。 */
     approval: {
@@ -339,6 +346,47 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             ctx.session.browserTabAdopted = false;
             persistSessions();
             return '已关闭浏览器标签页。';
+        },
+
+        hidden_browser_read: async (input: any, ctx: any) => {
+            // 后台隐藏式只读浏览器（Go 侧 BrowserReadHidden）：实例与 profile 名由会话 id 在 Go 侧推导。
+            // 不走 tabs.ensure——那是本会话的可见标签，profile 与登录态都不相通。
+            if (typeof backend.BrowserReadHidden !== 'function') {
+                // 先于审批判可用性（纯读、无副作用）：别让用户批准完才被告知用不了
+                throw new Error('后台浏览器不可用（当前后端没有 BrowserReadHidden 绑定，请重新构建或更新应用）');
+            }
+            let url = aiTextOf(input.url).trim();
+            if (/^file:/i.test(url)) {
+                // 本地文件与 browser_navigate 逐字同口径（与 read_file 同一条读授权链）：
+                // 工作区内直开；工作区外与按档分流的应用数据目录都交给授权链裁决。Go 侧信任这条链、
+                // 不做二次路径判断，但读取期间把顶层文档锁在这个文件上（页面自跳转到别的本地文件会被拦截）。
+                const local = normalizeFileUrlTarget(url) as
+                    {ok: true; path: string; url: string} | {ok: false; reason: string};
+                if (!local.ok) throw new Error(local.reason);
+                // 网络共享（file://主机/共享）会走 SMB 去连别的机器：Go 侧会拒，这里提前拒掉，不让它先进审批链
+                if (local.path.startsWith('//')) {
+                    throw new Error('file:// 只接受本机路径（不接受网络共享地址）');
+                }
+                const resolved = await approval.readPath(ctx, 'hidden_browser_read', local.path);
+                if (!resolved.ok) throw new Error(resolved.message);
+                url = local.url;
+            } else if (!/^https?:/i.test(url)) {
+                throw new Error('URL 无效（需以 http:// 或 https:// 开头；本地文件用 file://）');
+            }
+            // 目标域名闸与 web_fetch 同源：项目规则 deny 直接拒绝、ask 弹审批
+            if (/^https?:/i.test(url)) {
+                const blocked = await gate.webTarget(url, ctx, 'hidden_browser_read');
+                if (blocked) return blocked;
+            }
+            const sessionId = aiTextOf(ctx.session && ctx.session.id).trim();
+            if (!sessionId) throw new Error('会话未就绪，无法使用后台浏览器');
+            // 0 = 让 Go 侧取默认值；上限与夹取也在 Go 侧（绑定是唯一真源）
+            const waitMs = Math.round(Number(input.waitMs));
+            const maxChars = Math.round(Number(input.maxChars));
+            const askWait = Number.isFinite(waitMs) && waitMs > 0 ? waitMs : 0;
+            const askChars = Number.isFinite(maxChars) && maxChars > 0 ? maxChars : 0;
+            const page = await backend.BrowserReadHidden(sessionId, url, askWait, askChars);
+            return formatHiddenRead(page, url, {waitMs: askWait, maxChars: askChars});
         },
     };
 }

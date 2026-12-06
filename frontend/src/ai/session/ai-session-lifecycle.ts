@@ -4,8 +4,8 @@
 // 六个动作共享同一批「删改之前必须问的事」：
 //   · 忙判 —— 生成中 / 起轮登记 / 压缩准备中不许动会话（归档与删除的文案按压缩与否分叉）；
 //   · 落盘 —— persistSessions 是唯一写盘口，配置另走 saveConfig；
-//   · 删会话的连带清理有九项（审批规则 / 留痕 / 草稿 / 提示词 / 子代理 / 子代理记录 /
-//     桌面控制 / 队列 / 信箱），漏一项就是内存残留——收口成 cleanup 一个端口组。
+//   · 删会话的连带清理有十项（审批规则 / 留痕 / 草稿 / 提示词 / 子代理 / 子代理记录 /
+//     桌面控制 / 队列 / 信箱 / 后台浏览器），漏一项就是内存残留——收口成 cleanup 一个端口组。
 //
 // 候选池 / 排序 / 切换本体不在本模块：切换走 navigation（唯一写入口），本模块只决定
 // 「要不要动这个会话」与「动完之后回到哪个会话」。
@@ -55,7 +55,7 @@ export type AISessionLifecycleDeps = {
         saveConfig: () => void;
         queueLog: (session: SessionLike) => void;
     };
-    /** 删会话的连带清理——九项窄动作口，一项都不能少。 */
+    /** 删会话的连带清理——十项窄动作口，一项都不能少。 */
     cleanup: {
         approvalRules: (id: string) => void;
         modelNotes: (id: string) => void;
@@ -66,6 +66,9 @@ export type AISessionLifecycleDeps = {
         desktop: (session: SessionLike) => void;
         queue: (id: string) => void;
         mailbox: (id: string) => void;
+        /** 释放该会话的后台隐藏浏览器实例（进程组 + 会话 profile）。经 deps 注入，session 域不直接调浏览器；
+         *  返回值可以是 Promise，拒绝由本模块兜住（不挡删除流程）。 */
+        hiddenBrowser: (id: string) => unknown;
     };
     ui: {
         flash: AIFlash;
@@ -235,6 +238,11 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
             deps.cleanup.queue(session.id);
             deps.cleanup.mailbox(session.id);
             deps.cleanup.subAgentRecords(session.id);
+            // 会话没了，它的后台浏览器实例（7 个 WebView2 进程）也没有保留的理由。
+            // 尽力而为：释放失败不挡后面的落盘与重绘（Go 侧空闲 2 分钟回收兜底），只记一条日志。
+            void Promise.resolve(deps.cleanup.hiddenBrowser(session.id)).catch((error: unknown) => {
+                deps.log('ai.session', session.id, {op: 'delete', releaseHiddenError: String(error)}, {actor: 'user', source: 'user'});
+            });
             deps.log('ai.session', session.id, {op: 'delete', title: session.title || ''}, {actor: 'user', source: 'user'});
             // 删除的是当前会话：跳到**新建的空白会话**——此前 fallback 到 sessions[0]（数组头 =
             // 最旧的会话，列表里看着像「跳到了最后一个对话」）；删对话的意图通常是「从这里开新的」。

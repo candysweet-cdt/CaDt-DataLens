@@ -84,7 +84,7 @@
 - `internal/patchcli/`：CLI 的 `--check-patch` / `--apply-patch` / `--revert-patch`（不启动窗口），与界面共用 `internal/patch`；sidecar 与补丁文本读取在 patch 包
 - `patch_review.go`：只读审阅的 Wails 入口（`PatchParseText` 转发 + 与预检共用的行号组装在包内）；AI 汇总卡「审阅」走它，`patch-view.js` 的 `doc.patchReview` 分支只渲染、不预检不应用
 - `internal/storage/`（`Bindings` 经 `app_core.go` 服务化嵌入，无根壳绑定文件）：设置 → 存储与清理的引擎（`BeforeClear` 注入门闩：`memo` / `ws-memo` / `ai-sessions` 正在被另一窗口使用时拒绝清理；位置映射与 `storageService` 的 Deps 在 `host.go`）。
-- `browser_app*.go` + `internal/browser/`：内嵌浏览器（WebView2 宿主、标签页、CDP 桥；引擎与集成测试在包内）；`devtools_*.go`：开发者工具（Wails 内部反射，平台 glue）
+- `browser_app*.go` + `internal/browser/`：内嵌浏览器（WebView2 宿主、标签页、CDP 桥；引擎与集成测试在包内；`browser_hidden*.go` 是 AI 的后台隐藏式只读浏览器 `hidden_browser_read`，回收面在 `browser_hidden_reap_windows.go`，配套的回环代理在 `internal/netguard`、进程组核验在 `internal/winutil`）；`devtools_*.go`：开发者工具（Wails 内部反射，平台 glue）
 - 工作区检索 / glob：已下沉 `internal/search/`（`SearchWorkspace` / `SearchWorkspaceFiltered` / `FindFiles`；rg 两趟实现与产物档表在包内；目录树与搜索共用导出的 `SkipDir` 忽略表）
 - `structuredir_app.go` + `internal/structuredir/`：目录结构树生成与导出（遍历与 ├── 渲染在包内，保存对话框与写盘留根）
 - `internal/plugins/` + `internal/skills/`：插件与市场、内置技能（根壳 `skills.go` 只保留 `//go:embed all:docs/skills` 并把 `embed.FS` 注入包内；物化与注册在包内）

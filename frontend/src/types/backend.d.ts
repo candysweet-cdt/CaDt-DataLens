@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，469 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，471 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 294 / 含 unknown 175 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 295 / 含 unknown 176 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -209,8 +209,11 @@ export interface Backend {
     BrowserFocus(id: string): Promise<void>;
     BrowserGoBack(id: string): Promise<void>;
     BrowserGoForward(id: string): Promise<void>;
+    BrowserHiddenRelease(sessionID: string): Promise<void>;
     BrowserNavigate(id: string, url: string): Promise<void>;
     BrowserOpen(id: string, url: string, profileKey: string): Promise<Record<string, string>>;
+    /** @go BrowserReadHidden(ctx context.Context, sessionID string, url string, waitMs int, maxChars int) → (map[string]any, error) */
+    BrowserReadHidden(sessionID: string, url: string, waitMs: number, maxChars: number): Promise<Record<string, unknown>>;
     BrowserReload(id: string): Promise<void>;
     BrowserSetBounds(id: string, x: number, y: number, w: number, h: number, viewportWidth: number, viewportHeight: number): Promise<void>;
     BrowserSetVisible(id: string, visible: boolean): Promise<void>;

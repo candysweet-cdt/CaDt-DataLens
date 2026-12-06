@@ -34,6 +34,6 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-// go-webview2 本地补丁：开出 Chromium 参数注入点（禁用 WebView2 原生迷你菜单）。
-// 相对上游 v1.0.22 只新增 webviewloader/app_browser_args.go + 三处调用点；升级依赖需重新套用。
+// go-webview2 本地补丁：相对上游 v1.0.22 的全部改动列在 third_party/go-webview2/LOCAL-PATCHES.md
+// （Chromium 参数注入点、回调不退进程、空指针防护、Embed 等待上限与迟到回调收尾）；升级依赖时按清单重新套用。
 replace github.com/wailsapp/go-webview2 => ./third_party/go-webview2

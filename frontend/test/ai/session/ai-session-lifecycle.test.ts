@@ -1,6 +1,6 @@
 // ai-session-lifecycle.test.ts：会话生命周期动作（B33）。
 //
-// 这批的核心是「删会话的九项连带清理一项都不能少」+「忙判的文案按压缩与否分叉」。
+// 这批的核心是「删会话的十项连带清理一项都不能少」+「忙判的文案按压缩与否分叉」。
 // 每条用例都盯两件事：状态写对没有、清理清单有没有漏。
 
 import test from 'node:test';
@@ -16,7 +16,7 @@ function makeEnv(over: any = {}) {
         renderList: 0, syncUi: 0, updateComposer: 0, save: 0, persist: 0, queueLog: [],
         flash: [], confirm: [], nameDialog: [], prompt: [],
         add: [], removeById: [], activityRules: [], modelNotes: [], draft: [], promptForget: [],
-        subAgents: [], subRecords: [], desktop: [], queue: [], mailbox: [],
+        subAgents: [], subRecords: [], desktop: [], queue: [], mailbox: [], hiddenBrowser: [],
         log: [], set: [], invalidate: 0, clearEdit: 0, remove: [], flush: [], storeFlush: 0,
         fork: [], forkSettings: [], makeWithRoot: 0, createData: [],
         saveDraft: [], loadDraft: [], discardVirgin: [], switch: [],
@@ -63,6 +63,7 @@ function makeEnv(over: any = {}) {
             desktop: (s) => calls.desktop.push(s.id),
             queue: (id) => calls.queue.push(id),
             mailbox: (id) => calls.mailbox.push(id),
+            hiddenBrowser: (id) => calls.hiddenBrowser.push(id),
         },
         ui: {
             flash: (message, isError) => calls.flash.push({message, isError: !!isError}),
@@ -208,7 +209,7 @@ test('归档非当前会话：不切换，只落盘 + 刷列表 + 刷 composer',
 
 // ── deleteSession ──────────────────────────────────────────────────────────
 
-test('删除：九项连带清理一项不少', () => {
+test('删除：十项连带清理一项不少', () => {
     const s = session('s1');
     const env = makeEnv({sessions: [s], current: s, activeId: 's1'});
     env.lifecycle.deleteSession(s);
@@ -225,6 +226,7 @@ test('删除：九项连带清理一项不少', () => {
     assert.deepEqual(env.calls.queue, ['s1'], '排队消息与插话标记');
     assert.deepEqual(env.calls.mailbox, ['s1'], '信箱');
     assert.deepEqual(env.calls.subRecords, ['s1'], '子代理记录');
+    assert.deepEqual(env.calls.hiddenBrowser, ['s1'], '后台隐藏浏览器实例（进程组 + 会话 profile）');
     assert.deepEqual(env.calls.remove, ['s1'], '磁盘正文');
 });
 
@@ -351,15 +353,15 @@ test('分支：多工作区下非无根会话不回落窗口工作区（绑错�
 
 // ── 接线守卫（B33）─────────────────────────────────────────────────────────
 
-test('B33 接线：六个生命周期动作只许委托，九项清理在装配里可数', async () => {
+test('B33 接线：六个生命周期动作只许委托，十项清理在装配里可数', async () => {
     const {readFileSync} = await import('node:fs');
     const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     assert.match(panel, /createAISessionLifecycle\(\{/, '面板必须装配生命周期模块');
     for (const fn of ['renameSession', 'toggleSessionPin', 'archiveSession', 'deleteSession', 'newSessionInGroup', 'branchSessionAt']) {
         assert.ok(!new RegExp('function ' + fn + '\\(').test(panel), fn + ' 的实现已迁出，宿主不许再定义');
     }
-    // 九项连带清理：一项都不能少（漏一项就是内存残留）
-    for (const key of ['approvalRules', 'modelNotes', 'composerDraft', 'prompt', 'subAgents', 'subAgentRecords', 'desktop', 'queue', 'mailbox']) {
+    // 十项连带清理：一项都不能少（漏一项就是内存残留）
+    for (const key of ['approvalRules', 'modelNotes', 'composerDraft', 'prompt', 'subAgents', 'subAgentRecords', 'desktop', 'queue', 'mailbox', 'hiddenBrowser']) {
         assert.match(panel, new RegExp(key + ': \\('), 'cleanup.' + key + ' 缺接线');
     }
     // 忙判三件套 + 压缩专属文案

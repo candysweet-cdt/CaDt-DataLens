@@ -38,6 +38,8 @@ const (
 	wvSlotCapturePreview   = 30
 	// ICoreWebView2Controller：IUnknown 3 + IDL 字段 21（Close 是第 22 个）
 	wvControllerSlotClose = 24
+	// ICoreWebView2::get_BrowserProcessId：隐藏实例记下浏览器主进程 PID 用
+	wvSlotGetBrowserProcessID = 37
 )
 
 var (

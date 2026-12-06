@@ -2858,6 +2858,15 @@ const mockBackend: any = {
         if (window.__mockBrowserTabs) window.__mockBrowserTabs.delete(id);
         return null;
     },
+    // 后台隐藏式只读浏览器（AI 的 hidden_browser_read）：dev mock 不拉浏览器，返回一页假正文
+    async BrowserReadHidden(sessionID: any, url: any, waitMs: any, maxChars: any) {
+        return {
+            title: 'mock 页面', url: String(url || ''), settled: true, truncated: false, elapsedMs: 12,
+            text: '这是 dev mock 的后台浏览器正文（脚本已渲染）。'.repeat(3),
+            links: ['https://example.com/'],
+        };
+    },
+    async BrowserHiddenRelease(sessionID: any) { return null; },
     async GitWorktreeList(dir: any) {
         const items = (window.__mockWorktrees || []).map((w: any) => ({
             path: dir + '\\.cadt\\worktree\\' + w.name,
@@ -3825,8 +3834,39 @@ const mockBackend: any = {
         window.__mockAiRuns.set(sessionId, run);
         const emit = (name: any, payload: any) => {
             if (typeof window.__mockAiEmit !== 'function') return;
+            // 普通成功的 mock 完成事件也携带权威终态：预测检查点只认这两个标记。
+            if (name === 'ai-done' && payload && payload.finishReason === 'stop') {
+                payload = {...payload, naturalEnd: true, sourceReusable: true};
+            }
             try { window.__mockAiEmit(name, payload); } catch (e) {}
         };
+        // 预测下一句：独立分支，先于普通场景分发与断言记录（不污染 __mockAiLast*）。
+        // 默认成功；?aipredicterr 只让预测失败，主请求仍走正常成功路径。
+        if (String(sessionId || '').startsWith('ai-predict-')) {
+            const map = window.__mockAiRuns || new Map();
+            if (mockScenario.has('aipredicterr')) {
+                run.timers.push(setTimeout(() => {
+                    if (run.stopped) return;
+                    emit('ai-error', {id: sessionId, message: '模拟预测失败（地址栏加 ?aipredicterr）'});
+                    map.delete(sessionId);
+                }, 120));
+                return null;
+            }
+            const text = '继续完善这个函数，并补上测试。';
+            const chunks = text.match(/.{1,6}/g) || [];
+            chunks.forEach((chunk: any, i: any) => {
+                run.timers.push(setTimeout(() => {
+                    if (run.stopped) return;
+                    emit('ai-chunk', {id: sessionId, delta: chunk});
+                }, 40 + i * 24));
+            });
+            run.timers.push(setTimeout(() => {
+                if (run.stopped) return;
+                emit('ai-done', {id: sessionId, finishReason: 'stop', naturalEnd: true, sourceReusable: true});
+                map.delete(sessionId);
+            }, 60 + chunks.length * 24));
+            return null;
+        }
         const last = (messages || []).filter((m: any) => m.role === 'user').pop();
         const prompt = last ? String(last.content || '') : '';
         window.__mockAiLastCfg = cfg;

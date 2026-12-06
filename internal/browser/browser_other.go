@@ -50,5 +50,11 @@ func browserUnsupported() error {
 	return fmt.Errorf("当前平台不支持内嵌浏览器")
 }
 
+// BrowserReadHidden / BrowserHiddenRelease：隐藏式只读浏览器仅 Windows 可用。
+func (h *Host) BrowserReadHidden(ctx context.Context, sessionID, url string, waitMs, maxChars int) (map[string]interface{}, error) {
+	return nil, browserUnsupported()
+}
+func (h *Host) BrowserHiddenRelease(sessionID string) error { return browserUnsupported() }
+
 // ActiveProfileDirs 非 Windows 没有内嵌浏览器，没有在用配置目录需要跳过。
 func ActiveProfileDirs() map[string]bool { return map[string]bool{} }

@@ -284,6 +284,37 @@ test('browser_evaluate：写权限档下发、read 档不下发、计划模式�
     }
 });
 
+test('hidden_browser_read：跟随网页抓取来源开关；计划模式可用；子代理与编排角色不可见', () => {
+    const make = (externalOn) => createAIToolDefs({
+        appControlOn: () => true,
+        externalToolsOn: externalOn,
+        genModelsOn: () => true,
+        desktopInstalledOn: () => false,
+        orchestrationInfoOf: (session) => (session && session.orchestration) || null,
+    });
+    const on = make(() => true);
+    const off = make(() => false);
+    const names = (api, scope, plan, session) => api.toolsForScope(scope, plan, session).map((t) => t.name);
+    // 来源开关为 on：与 web_fetch 同一句下发（read 档起就有），计划模式也有（只读、无工作区写效应）
+    assert.ok(names(on, 'read', false, undefined).includes('hidden_browser_read'));
+    assert.ok(names(on, 'read', false, undefined).includes('web_fetch'));
+    assert.ok(names(on, 'read', true, undefined).includes('hidden_browser_read'), '计划模式应可用');
+    // 来源开关为 off：两者一起消失
+    assert.ok(!names(off, 'read', false, undefined).includes('hidden_browser_read'));
+    assert.ok(!names(off, 'read', false, undefined).includes('web_fetch'));
+    // 编排 Worker / 审查者是 allow 名单制：不在名单里
+    for (const session of [
+        {id: 'w', scope: 'edit', orchestration: {role: 'work', owns: ['src/**']}},
+        {id: 'r', scope: 'read', orchestration: {role: 'review', owns: []}},
+    ]) {
+        assert.ok(!names(on, 'edit', false, session).includes('hidden_browser_read'), '编排角色不该拿到后台浏览器');
+    }
+    // 子代理：allow 名单制，未登记即不可见。只看代码不看注释（注释里提到工具名不该误红）
+    const subs = readFileSync(new URL('../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map((line) => line.replace(/\/\/.*$/, '')).join('\n');
+    assert.ok(!subs.includes('hidden_browser_read'), '子代理批量、无人值守，不该拿到后台浏览器');
+});
+
 test('每个工具至少在一个权限档下发（四档 × 计划模式取并集）', () => {
     const api = createAIToolDefs({
         appControlOn: () => true,
@@ -493,13 +524,14 @@ test('执行分支不得读取未声明的参数', () => {
                 'preference_list', 'preference_write', 'preference_remove', 'skill_use', 'skill_list',
                 'query_app_action', 'session_history', 'session_search', 'session_read'],
         },
-        // AP-15c：内置浏览器族 16 个工具。
+        // AP-15c：内置浏览器族 16 个工具 + 后台隐藏式只读浏览器（hidden_browser_read）。
         {
             file: 'ai/tools/bundles/browser-bundle.ts',
             keys: ['browser_navigate', 'browser_back', 'browser_forward', 'browser_reload',
                 'browser_snapshot', 'browser_screenshot', 'browser_click', 'browser_type',
                 'browser_press_key', 'browser_wait', 'browser_scroll', 'browser_hover',
-                'browser_select', 'browser_evaluate', 'browser_resize', 'browser_close'],
+                'browser_select', 'browser_evaluate', 'browser_resize', 'browser_close',
+                'hidden_browser_read'],
         },
         // AP-15d：计时器与定时任务 7 个工具。
         {

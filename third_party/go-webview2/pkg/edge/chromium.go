@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -56,9 +57,13 @@ type Chromium struct {
 		Bottom int32
 	}
 
-	controller                       *ICoreWebView2Controller
-	webview                          *ICoreWebView2
-	inited                           uintptr
+	controller *ICoreWebView2Controller
+	webview    *ICoreWebView2
+	inited     uintptr
+	// 本地补丁（2026-12-06）：创建期的放弃标志与失败原因，见 Embed。
+	createFailed                     uint32 // 创建期已有失败（原子）：Embed 的等待循环据此立即返回
+	embedAborted                     uint32 // Embed 已放弃返回（原子）：迟到的完成回调据此收尾，不再往下建控制器
+	embedErr                         error  // 最近一次创建期失败的原因（只在 Embed 所在线程读写）
 	envCompleted                     *iCoreWebView2CreateCoreWebView2EnvironmentCompletedHandler
 	controllerCompleted              *iCoreWebView2CreateCoreWebView2ControllerCompletedHandler
 	webMessageReceived               *iCoreWebView2WebMessageReceivedEventHandler
@@ -77,6 +82,9 @@ type Chromium struct {
 	DataPath              string
 	BrowserPath           string
 	AdditionalBrowserArgs []string
+	// EmbedTimeout 是 Embed 等环境 / 控制器创建完成的上限（0 = embedDefaultTimeout）。
+	// 本地补丁（2026-12-06）：上游的等待没有上限，见 Embed。
+	EmbedTimeout time.Duration
 
 	// permissions
 	permissions      map[CoreWebView2PermissionKind]CoreWebView2PermissionState
@@ -192,39 +200,156 @@ func (e *Chromium) Embed(hwnd uintptr) bool {
 
 	if e.BrowserPath != "" {
 		if _, err = os.Stat(e.BrowserPath); errors.Is(err, os.ErrNotExist) {
-			e.errorCallback(fmt.Errorf("browser path '%s' does not exist", e.BrowserPath))
+			// 本地补丁（2026-12-06）：路径不存在就到此为止——上游记下失败后仍然继续建环境
+			e.embedFail(fmt.Errorf("browser path '%s' does not exist", e.BrowserPath))
+			return false
 		}
 	}
 
 	browserArgs := strings.Join(e.AdditionalBrowserArgs, " ")
+	// 本地补丁（2026-12-06）：创建在途期间把 e 登记保活——原生侧握着 e.controllerCompleted 的裸指针，
+	// Embed 超时返回、调用方放手之后它不能被 GC 回收（否则迟到的回调就是释放后使用）
+	embedKeepAlive(e, true)
 	if err := createCoreWebView2EnvironmentWithOptions(e.BrowserPath, dataPath, e.envCompleted, browserArgs); err != nil {
-		e.errorCallback(fmt.Errorf("error calling Webview2Loader: %s", err.Error()))
+		e.embedFail(fmt.Errorf("error calling Webview2Loader: %s", err.Error()))
+		embedKeepAlive(e, false)
+		return false
 	}
 
-	e.webview2RuntimeVersion, err = webviewloader.GetAvailableCoreWebView2BrowserVersionString(e.BrowserPath)
-	if err != nil {
-		e.errorCallback(fmt.Errorf("error getting Webview2 runtime version: %s", err.Error()))
+	if e.webview2RuntimeVersion, err = webviewloader.GetAvailableCoreWebView2BrowserVersionString(e.BrowserPath); err != nil {
+		e.embedFail(fmt.Errorf("error getting Webview2 runtime version: %s", err.Error()))
+		// 环境创建已经发出去了：置「已放弃」并留在登记表里，迟到的环境回调自己收尾后撤登记
+		atomic.StoreUint32(&e.embedAborted, 1)
+		e.releasePartial()
+		return false
 	}
 
+	// 本地补丁（2026-12-06）：等待加上限。上游在 GetMessageW 里无界等待完成回调；环境或
+	// 控制器创建失败时 inited 永不置位，Embed 永不返回，调用线程从此卡在这个循环里
+	// （故障注入实测：DataPath 建不出来 / BrowserPath 不存在，30s 后仍未返回）。本仓把
+	// WebView2 跑在唯一的宿主线程上，卡死一次就没有第二次。现在：创建期的失败立即结束
+	// 等待，超过 EmbedTimeout 也结束并报超时，两条路都释放半成品引用后返回 false。
+	// 等待改成 MsgWaitForMultipleObjects + PeekMessage 轮询（与宿主线程同一个泵形态）。
+	waitLimit := e.EmbedTimeout
+	if waitLimit <= 0 {
+		waitLimit = embedDefaultTimeout
+	}
+	deadline := time.Now().Add(waitLimit)
 	var msg w32.Msg
-	for {
-		if atomic.LoadUintptr(&e.inited) != 0 {
-			break
+	for atomic.LoadUintptr(&e.inited) == 0 {
+		if atomic.LoadUint32(&e.createFailed) != 0 {
+			// 失败是从完成回调里报出来的：不会再有迟到的回调，登记可以撤
+			e.releasePartial()
+			embedKeepAlive(e, false)
+			return false
 		}
-		r, _, _ := w32.User32GetMessageW.Call(
-			uintptr(unsafe.Pointer(&msg)),
-			0,
-			0,
-			0,
-		)
-		if r == 0 {
-			break
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			err := fmt.Errorf("WebView2 创建超时（%.0fs 内环境 / 控制器未就绪）", waitLimit.Seconds())
+			e.embedErr = err
+			e.errorCallback(err)
+			// 置「已放弃」：迟到的完成回调自己收尾（不建控制器 / 关掉迟到的控制器），到齐后撤登记
+			atomic.StoreUint32(&e.embedAborted, 1)
+			e.releasePartial()
+			return false
 		}
-		w32.User32TranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
-		w32.User32DispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
+		if remaining > embedPollInterval {
+			remaining = embedPollInterval
+		}
+		user32MsgWaitForMultipleObjects.Call(0, 0, 0, uintptr(remaining.Milliseconds()), qsAllInput)
+		for {
+			r, _, _ := user32PeekMessageW.Call(
+				uintptr(unsafe.Pointer(&msg)),
+				0,
+				0,
+				0,
+				1, // PM_REMOVE
+			)
+			if r == 0 {
+				break
+			}
+			w32.User32TranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
+			w32.User32DispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
+		}
 	}
+	embedKeepAlive(e, false)
 	e.Init("window.external={invoke:s=>window.chrome.webview.postMessage(s)}")
 	return true
+}
+
+const (
+	// embedDefaultTimeout 是 Embed 等待创建完成的默认上限（本地补丁 2026-12-06）。实测创建最长约 20s
+	// （首启 / 慢盘），留三倍余量；超时意味着运行时已经出了问题，再等也不会好。
+	embedDefaultTimeout = 60 * time.Second
+	// embedPollInterval 是等待循环的单次阻塞时长：回调经窗口消息到达，轮询只为兜超时。
+	embedPollInterval = 50 * time.Millisecond
+	// wvControllerSlotClose 是 ICoreWebView2Controller::Close 的 vtable 槽位（IUnknown 3 个之后的方法里排第 21，从 0 数）。
+	wvControllerSlotClose = 24
+	// qsAllInput = QS_ALLINPUT：任何输入消息（含已投递的消息）都唤醒等待。
+	qsAllInput = 0x04FF
+)
+
+// 本地补丁（2026-12-06）：创建在途的 Chromium 对象登记表。原生侧握着完成回调对象的裸指针，
+// 调用方（Embed 的调用者）可能已经放手，这里留一份引用直到迟到的回调到齐。
+var (
+	embedPendingMu sync.Mutex
+	embedPending   = map[*Chromium]struct{}{}
+)
+
+var (
+	user32Embed                     = windows.NewLazySystemDLL("user32.dll")
+	user32MsgWaitForMultipleObjects = user32Embed.NewProc("MsgWaitForMultipleObjects")
+	user32PeekMessageW              = user32Embed.NewProc("PeekMessageW")
+)
+
+func embedKeepAlive(e *Chromium, add bool) {
+	embedPendingMu.Lock()
+	defer embedPendingMu.Unlock()
+	if add {
+		embedPending[e] = struct{}{}
+		return
+	}
+	delete(embedPending, e)
+}
+
+// EmbedErr 返回最近一次 Embed 失败的原因（没有失败过返回 nil）。本地补丁（2026-12-06）：
+// Embed 只返回 bool，具体原因以前只进 errorCallback 的日志，调用方没法把它报给用户。
+func (e *Chromium) EmbedErr() error { return e.embedErr }
+
+// embedFail 记下「创建期的失败」并通知调用方：Embed 的等待循环据此立即返回。
+// 创建期跑在调用线程自己的泵上，这里的读写与等待循环同线程，不需要额外同步。
+// 本地补丁（2026-12-06）。
+func (e *Chromium) embedFail(err error) {
+	atomic.StoreUint32(&e.createFailed, 1)
+	e.embedErr = err
+	e.errorCallback(err)
+}
+
+// closeController 调 ICoreWebView2Controller::Close。库没导出 Close（vtable 镜像只到
+// NotifyParentWindowPositionChanged）：按 COM IDL 顺序直调第 24 槽。本地补丁（2026-12-06）。
+func (e *Chromium) closeController(controller *ICoreWebView2Controller) {
+	syscall.SyscallN(unsafe.Slice((*uintptr)(unsafe.Pointer(controller.vtbl)), 32)[wvControllerSlotClose],
+		uintptr(unsafe.Pointer(controller)))
+}
+
+// releasePartial 释放创建半途留下的引用：环境已建、控制器没建成时，不还掉环境的引用，
+// 浏览器进程会按这个用户数据目录常驻（锁目录、占内存）。成品的关闭走调用方的 Close，不在这里。
+// 本地补丁（2026-12-06）。
+func (e *Chromium) releasePartial() {
+	if e.webview != nil {
+		e.webview.Release()
+		e.webview = nil
+	}
+	if e.controller != nil {
+		e.closeController(e.controller)
+		e.controller.Release()
+		e.controller = nil
+	}
+	if e.environment != nil {
+		e.environment.vtbl.Release.Call(uintptr(unsafe.Pointer(e.environment)))
+		e.environment = nil
+	}
+	atomic.StoreUint32(&e.createFailed, 0)
 }
 
 func (e *Chromium) SetPadding(padding Rect) {
@@ -322,11 +447,17 @@ func (e *Chromium) Release() uintptr {
 
 func (e *Chromium) EnvironmentCompleted(res uintptr, env *ICoreWebView2Environment) uintptr {
 	e.guardCallback("EnvironmentCompleted", func() {
+		// 本地补丁（2026-12-06）：Embed 已经放弃（超时返回）——这次回调的引用由装载层在返回后放掉，
+		// 这里不接管、不建控制器，撤掉保活登记就结束。往下建的话，控制器没人持有引用、关不掉。
+		if atomic.LoadUint32(&e.embedAborted) != 0 {
+			embedKeepAlive(e, false)
+			return
+		}
 		if env == nil {
 			err := syscall.Errno(res)
 			log.Printf("[WebView2] Environment creation failed with error code %v: %v\n", res, err)
 			if e.globalErrorCallback != nil {
-				e.globalErrorCallback(fmt.Errorf("failed to create WebView2 environment: %w", err))
+				e.embedFail(fmt.Errorf("failed to create WebView2 environment: %w", err))
 			}
 			return
 		}
@@ -338,7 +469,7 @@ func (e *Chromium) EnvironmentCompleted(res uintptr, env *ICoreWebView2Environme
 
 		err := env.CreateCoreWebView2Controller(e.hwnd, e.controllerCompleted)
 		if err != nil {
-			e.errorCallback(err)
+			e.embedFail(err)
 		}
 	})
 	return 0
@@ -352,14 +483,23 @@ func (e *Chromium) CreateCoreWebView2ControllerCompleted(res uintptr, controller
 }
 
 func (e *Chromium) createControllerCompleted(res uintptr, controller *ICoreWebView2Controller) {
+	// 本地补丁（2026-12-06）：迟到的控制器——Embed 已经超时返回，调用方那边再没有人会持有它。
+	// 就地关掉并放掉这次回调给的引用，否则它连同整组浏览器进程留在那个用户数据目录上。
+	if atomic.LoadUint32(&e.embedAborted) != 0 {
+		if controller != nil && int32(res) >= 0 {
+			e.closeController(controller)
+		}
+		embedKeepAlive(e, false)
+		return
+	}
 	if int32(res) < 0 {
-		e.errorCallback(fmt.Errorf("error creating controller with %08x: %s", res, syscall.Errno(res)))
+		e.embedFail(fmt.Errorf("error creating controller with %08x: %s", res, syscall.Errno(res)))
 		return
 	}
 	// 本地补丁（2026-11-17）：上游在失败后继续 controller.vtbl.AddRef，nil 解引用发生在
 	// COM 回调帧里，panic 穿不过原生栈 → 整个应用瞬间消失（无日志）。这里直接放弃初始化。
 	if controller == nil {
-		e.errorCallback(errors.New("WebView2 controller 为空"))
+		e.embedFail(errors.New("WebView2 controller 为空"))
 		return
 	}
 
@@ -386,7 +526,7 @@ func (e *Chromium) createControllerCompleted(res uintptr, controller *ICoreWebVi
 		if err == nil {
 			err = errors.New("WebView2 内核为空")
 		}
-		e.errorCallback(err)
+		e.embedFail(err)
 		return
 	}
 

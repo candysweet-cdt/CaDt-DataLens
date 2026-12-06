@@ -7,6 +7,7 @@ package browser
 import (
 	"context"
 	"regexp"
+	"time"
 )
 
 // Deps 是宿主注入的引擎依赖。
@@ -21,6 +22,32 @@ type Deps struct {
 	// FindParent 兜底宿主父窗口（根 platform_windows.go 的 findWailsWindow）：
 	// 拿不到调用方窗口时使用（测试 / 非绑定路径）。
 	FindParent func() uintptr
+
+	// ---- 隐藏式只读浏览器（BrowserReadHidden）的依赖。缺任何一项隐藏读取都拒绝执行（fail-closed）。
+	// 走注入而不是 import：internal/browser 不背网络策略与进程身份核验，测试也能换上假的。----
+	// ValidateURL 是 http/https 地址的公网预检（根壳注入 netguard.ValidatePublicURL）。
+	ValidateURL func(ctx context.Context, rawURL string) error
+	// NewGuardProxy 新建一个只放行公网地址的回环代理（根壳注入 netguard.NewProxy）。
+	NewGuardProxy func() (GuardProxy, error)
+	// CountProfileProcesses 返回命令行归属 profileDir 的 WebView2 进程数（根壳注入 winutil）。
+	CountProfileProcesses func(profileDir string) int
+	// KillProfileProcesses 按身份核验终止这些进程并返回终止数（根壳注入 winutil；核验不过的不杀）。
+	KillProfileProcesses func(profileDir string) (int, error)
+	// HiddenProfileRoot 隐藏实例 profile 的父目录；空 = <应用数据根>/ProfileRoot。只给测试换临时目录用。
+	HiddenProfileRoot string
+	// HiddenCloseBudget 隐藏实例关闭任务的上限；0 = 默认 3 秒。只给测试注入「宿主线程卡住」用。
+	HiddenCloseBudget time.Duration
+}
+
+// GuardProxy 是隐藏实例专用的回环代理（宿主注入 netguard.Proxy）：浏览器侧只需要地址、拒绝计数与关闭。
+type GuardProxy interface {
+	Addr() string
+	// Refusals 返回代理至今拒绝了多少个「目标不是公网地址」的请求（403）。
+	Refusals() int64
+	// RefusalsFor 是其中目标主机为 host（小写主机名）的那部分。拒绝要按目标主机归因：
+	// 页面里指向内网的子资源被拒，不该把主文档的失败算成「被拒」。
+	RefusalsFor(host string) int64
+	Close() error
 }
 
 // Host 内嵌浏览器引擎。Windows 下持有 WebView2 宿主线程；其余平台为 stub。

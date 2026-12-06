@@ -70,6 +70,8 @@ export const TOOL_CAPABILITY_OVERRIDES = {
     browser_wait: 'web_read',
     browser_scroll: 'web_read',
     browser_close: 'web_read',
+    // 后台隐藏式只读浏览器：只读、无页面副作用，与 web_fetch 同档（显式登记，不依赖分组回退）
+    hidden_browser_read: 'web_read',
     browser_click: 'web_act',
     browser_type: 'web_act',
     browser_press_key: 'web_act',

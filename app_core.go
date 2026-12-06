@@ -49,6 +49,7 @@ import (
 	"datalens/internal/mcp"
 	"datalens/internal/mcpsamples"
 	"datalens/internal/memo"
+	"datalens/internal/netguard"
 	"datalens/internal/notify"
 	"datalens/internal/oauthquota"
 	"datalens/internal/orchestration"
@@ -199,16 +200,16 @@ type App struct {
 	winReg                 *windowreg.Registry[*application.WebviewWindow] // 进程内窗口集合
 	geom                   *windowGeometryManager                          // 窗口几何采集/落盘（随 App 走）
 
-	notifyDeps      notify.Deps            // 系统通知依赖（启动登记在 startup 用）
-	resources       *watch.ResourceWatcher // 资源目录监听（memo / ai-session 共用）
-	storage         *storage.Service       // 存储与清理引擎（组合根装配，Bindings 只做转发）
-	wipeGuard       *wipeguard.Service     // 工作区破坏防护引擎（同上）
+	notifyDeps notify.Deps            // 系统通知依赖（启动登记在 startup 用）
+	resources  *watch.ResourceWatcher // 资源目录监听（memo / ai-session 共用）
+	storage    *storage.Service       // 存储与清理引擎（组合根装配，Bindings 只做转发）
+	wipeGuard  *wipeguard.Service     // 工作区破坏防护引擎（同上）
 	// memoDeps 是便签的构造期依赖：包级 API（RootPath / LockForClear）要用同一份，
 	// 内部能力因此不必挂到 *Service 上（挂上去就等于新增前端可调绑定）。
 	memoDeps        memo.Deps
-	sessionStore    *sessionstore.Store    // 会话存储实例（Service 与 sessionindex 共用）
-	sessionIndex    *sessionindex.Index    // 派生搜索索引（SQLite 句柄随实例走）
-	*aiTimerService                        // AI 计时器（internal/aitimer）
+	sessionStore    *sessionstore.Store // 会话存储实例（Service 与 sessionindex 共用）
+	sessionIndex    *sessionindex.Index // 派生搜索索引（SQLite 句柄随实例走）
+	*aiTimerService                     // AI 计时器（internal/aitimer）
 	ctx             context.Context
 	convert         *convertcli.Options
 	convertExitCode int
@@ -247,11 +248,26 @@ func NewApp() *App {
 		},
 	}
 	// 内嵌浏览器：事件 / 日志 / 窗口解析全部随 Deps 注入（不再是 init 钩子）。
+	// 后四项是隐藏式只读浏览器（BrowserReadHidden）的依赖：地址预检、回环代理、进程身份核验。
+	// 走注入而不让 browser 直接 import：不新增引擎之间的跨域边（TestGoArchPolicy 基线不动）。
 	browserDeps := browser.Deps{
 		Emit:          func(event string, data any) { routeOwnedEvent(winReg, "browser", event, data) },
 		Logf:          writeAppLog,
 		ParentForCall: parentForCall,
 		FindParent:    findWailsWindow,
+		ValidateURL: func(ctx context.Context, rawURL string) error {
+			_, err := netguard.ValidatePublicURL(ctx, rawURL)
+			return err
+		},
+		NewGuardProxy: func() (browser.GuardProxy, error) {
+			// 回环代理串系统代理出网（与 web_fetch 同口径；非公网目标仍在本地被拒）
+			return netguard.NewProxy(netguard.ProxyOptions{Upstream: aitransport.SystemProxy()})
+		},
+		CountProfileProcesses: func(dir string) int { return len(winutil.WebView2ProcessesByProfile(dir)) },
+		KillProfileProcesses: func(dir string) (int, error) {
+			killed, _, err := winutil.TerminateWebView2GroupByProfile(dir)
+			return killed, err
+		},
 	}
 	// 内置 MCP 示例的依赖：字面量里就要用（Samples 与 mcp.Deps.PrepareServer 共用一份）。
 	sampleDeps := mcpsamples.Deps{Logf: writeAppLog, Version: appVersion}

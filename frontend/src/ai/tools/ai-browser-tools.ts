@@ -29,6 +29,65 @@ export function describeWait(cond: unknown): string {
     return parts.join('，且');
 }
 
+// 「读到空壳」的判据：正文压平空白后不足这么多字符。后台浏览器只读不滚，空壳多半意味着
+// 需要滚动加载、登录态或人机验证——这时该升级到可见的标签浏览器，而不是让模型反复重试。
+export const HIDDEN_READ_SHELL_CHARS = 80;
+// 链接最多列这么多条（与 web_fetch 同口径）、单条只留前 300 字符：Go 侧最多返回 50 条且不限单条长度，
+// 全列出来会让结果远超 maxChars 声明的上限。
+export const HIDDEN_READ_LINKS_MAX = 20;
+const HIDDEN_READ_LINK_CHARS = 300;
+// maxChars 的上限（与 Go 侧 hiddenCharsMax 对齐，两份常量，改一处看另一处）。
+const HIDDEN_READ_CHARS_MAX = 60000;
+
+// formatHiddenRead 把后台浏览器（hidden_browser_read）的结果排成给模型看的文本，并在读到空壳 /
+// 没等到稳定时附上指引。page 是 Go 侧 BrowserReadHidden 的返回值：
+// {title, url, text, links, truncated, settled, elapsedMs}（缺字段一律按空处理）。
+// limits 是本次传给绑定的 waitMs / maxChars（0 = Go 侧默认）：已到上限的不再建议「加大重试」。
+// 标题与正文是页面可控的不可信内容：标题压平空白、正文用分隔线包住，
+// 页面里伪造的「提示：」「链接：」行混不进工具自己的框架行。
+export function formatHiddenRead(page: unknown, requestedUrl: string, limits?: {waitMs?: number; maxChars?: number}): string {
+    const p = (page || {}) as Dict;
+    const title = String(p.title || '').replace(/\s+/g, ' ').trim();
+    const url = String(p.url || '').replace(/\s+/g, ' ').trim() || requestedUrl;
+    const text = String(p.text || '');
+    const allLinks: string[] = Array.isArray(p.links) ? p.links.map((x: unknown) => String(x)) : [];
+    const links = allLinks.slice(0, HIDDEN_READ_LINKS_MAX)
+        .map((link) => (link.length > HIDDEN_READ_LINK_CHARS ? link.slice(0, HIDDEN_READ_LINK_CHARS) + '…' : link));
+    const local = /^file:/i.test(url);
+    const chars = text.replace(/\s+/g, '').length;
+    const waitCapped = Number(limits && limits.waitMs) >= WAIT_MAX_MS;
+    const charsCapped = Number(limits && limits.maxChars) >= HIDDEN_READ_CHARS_MAX;
+    const lines: string[] = ['页面：' + (title || '（无标题）') + ' — ' + url];
+    if (p.truncated) {
+        lines.push(charsCapped ? '正文（已截断，maxChars 已是上限 60000）：' : '正文（已截断；可提高 maxChars 后重试，最大 60000）：');
+    } else {
+        lines.push('正文：');
+    }
+    lines.push('---', text || '（空）', '---');
+    if (links.length) {
+        lines.push('链接：');
+        for (const link of links) lines.push('- ' + link);
+        if (allLinks.length > links.length) lines.push('（共 ' + allLinks.length + ' 条，仅列前 ' + links.length + ' 条）');
+    }
+    if (!chars) {
+        // 正文自始至终为空：Go 侧会等满 waitMs 才返回（settled=false），但这不是「还在变」——加大 waitMs 没用
+        lines.push(local
+            ? '提示：页面没有可读文本（图片等非文本文件请用对应工具，文本文件用 read_file）。'
+            : '提示：页面没有渲染出可读文本，可能是图片 / PDF / 下载 / 空页，或需要登录态、人机验证——加大 waitMs 没有用；需要登录态请改用 browser_navigate + browser_snapshot。');
+        return lines.join('\n');
+    }
+    if (p.settled === false) {
+        lines.push('提示：等到 waitMs 上限页面文本仍在变化，可能还没渲染完——' +
+            (waitCapped ? 'waitMs 已是上限（60000），以上为现状。' : '可加大 waitMs 重试一次（最大 60000）。'));
+    }
+    if (chars < HIDDEN_READ_SHELL_CHARS) {
+        lines.push(local
+            ? '提示：正文很少。文本 / 代码文件请直接用 read_file 读原文。'
+            : '提示：读到的正文很少，可能是空壳、需要滚动加载、登录态或人机验证——请改用 browser_navigate + browser_snapshot；页面靠滚动加载时先 browser_scroll 再 browser_snapshot。');
+    }
+    return lines.join('\n');
+}
+
 // 轮询用探针脚本：返回 JSON 字符串 {"ok":true|false}，条件之间是「与」关系。
 export function buildWaitProbe(cond: unknown): string {
     const {selector, text, url} = (cond || {}) as Dict;

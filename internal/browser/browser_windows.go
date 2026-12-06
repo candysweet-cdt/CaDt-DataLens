@@ -8,6 +8,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -178,7 +179,15 @@ func browserHostLoop() {
 
 // browserHostRun 在宿主线程上执行任务并等待完成；任务内错误经闭包变量传递。
 // 带看门狗：宿主线程卡死（如 WebView2 controller 创建失败时库的内联泵不会解除阻塞）时返回超时错误，不拖死调用方。
-func browserHostRun(task func()) error {
+// errBrowserHostStuck 是「宿主线程没有在消费任务」的哨兵：调用方据此判定实例失联
+// （隐藏浏览器的回收流程靠它区分「页面慢」与「宿主卡住」）。文案与以前完全一致。
+var errBrowserHostStuck = errors.New("宿主线程可能已卡住")
+
+func browserHostRun(task func()) error { return browserHostRunWith(browserJobTimeout, task) }
+
+// browserHostRunWith 是 browserHostRun 的带超时版本：看门狗上限由调用方给。
+// 隐藏浏览器的每一步（创建 / 导航 / 探针 / 关闭）各有自己的预算，到期就走回收流程。
+func browserHostRunWith(limit time.Duration, task func()) error {
 	browserHostOnce.Do(func() {
 		browserHostTasks = make(chan func(), 64)
 		browserHostReady = make(chan struct{})
@@ -212,8 +221,8 @@ func browserHostRun(task func()) error {
 		default:
 		}
 	}:
-	case <-time.After(browserJobTimeout):
-		return fmt.Errorf("浏览器宿主任务队列已满（%.0fs 未出队），宿主线程可能已卡住", browserJobTimeout.Seconds())
+	case <-time.After(limit):
+		return fmt.Errorf("浏览器宿主任务队列已满（%.0fs 未出队），%w", limit.Seconds(), errBrowserHostStuck)
 	}
 	r, _, _ := procBrowserPostMessageW.Call(browserHostHWND, browserDispatchMsg, 0, 0)
 	if r == 0 {
@@ -222,8 +231,8 @@ func browserHostRun(task func()) error {
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(browserJobTimeout):
-		return fmt.Errorf("浏览器任务超时（%.0fs），宿主线程可能已卡住", browserJobTimeout.Seconds())
+	case <-time.After(limit):
+		return fmt.Errorf("浏览器任务超时（%.0fs），%w", limit.Seconds(), errBrowserHostStuck)
 	}
 }
 
@@ -378,6 +387,16 @@ func ActiveProfileDirs() map[string]bool {
 		}
 		out[sanitizeBrowserProfileKey(inst.id+"_"+inst.profileKey)] = true
 	}
+	// 隐藏实例的 profile 也在同一个根目录下：存活期间同样不能被清。按名额登记，关闭中（held）与
+	// 创建中的名额一起算——名额一旦建出来，它的目录就迟早会被进程占住，删了会让创建当场失败
+	hiddenMu.Lock()
+	for _, slot := range hiddenLive {
+		out[filepath.Base(slot.profileDir)] = true
+	}
+	for slot := range hiddenHeld {
+		out[filepath.Base(slot.profileDir)] = true
+	}
+	hiddenMu.Unlock()
 	return out
 }
 
@@ -471,7 +490,8 @@ func browserCreateOnHost(inst *browserInstance, hwnd uintptr) error {
 	inst.chromium = c
 	before := browserWebviewChildren(hwnd)
 	if !c.Embed(hwnd) {
-		return fmt.Errorf("创建浏览器控件失败")
+		// EmbedErr 是本地补丁：具体失败原因（超时 / 运行时缺失 / 用户数据目录建不出来）以前只进日志
+		return fmt.Errorf("创建浏览器控件失败：%w", c.EmbedErr())
 	}
 	inst.logf("INFO", "browser-%s：实例已创建（profile=%s）", inst.id, inst.profileKey)
 	// Embed 会新建一个 Chrome_WidgetWin_0 子窗口；找出来记住，后面调 z 序用
@@ -526,6 +546,11 @@ func (h *Host) BrowserOpen(ctx context.Context, id, url, profileKey string) (map
 	}
 	if strings.TrimSpace(url) == "" {
 		url = "about:blank"
+	}
+	// hidden- 前缀保留给隐藏式只读浏览器：可见标签页不得使用（两套实例表互不可达，前缀也不许撞）。
+	// 不分大小写：Windows 目录不分，HIDDEN-x_h 与隐藏会话 x 的 profile 目录是同一个，回收时会互相误杀
+	if strings.HasPrefix(strings.ToLower(id), hiddenIDPrefix) {
+		return nil, fmt.Errorf("实例 id 前缀 %s 保留给后台浏览器", hiddenIDPrefix)
 	}
 	browserMu.Lock()
 	if len(browserInstances) >= browserMaxInstances {
@@ -888,6 +913,11 @@ func browserWindowDpiScale(inst *browserInstance) float64 {
 	if hwnd == 0 {
 		hwnd = inst.ownerHWND
 	}
+	return browserHwndDpiScale(hwnd)
+}
+
+// browserHwndDpiScale 取窗口的 DPI 比例（96 DPI = 1）；句柄无效或读出离谱的值时按 1。
+func browserHwndDpiScale(hwnd uintptr) float64 {
 	if hwnd == 0 {
 		return 1
 	}
@@ -953,7 +983,10 @@ func browserDestroyOnHost(inst *browserInstance) {
 	}
 	if inst.chromium != nil {
 		inst.chromium.ShuttingDown()
-		_ = inst.chromium.Hide()
+		// Embed 就没成功的实例没有控制器（库里已置空），库的 Hide() 会对它空指针
+		if inst.chromium.GetController() != nil {
+			_ = inst.chromium.Hide()
+		}
 	}
 	if inst.controller != nil {
 		if err := wvControllerClose(inst.controller); err != nil {
@@ -993,6 +1026,9 @@ func (h *Host) BrowserCloseByOwner(hwnd uintptr) int {
 		}
 	}
 	browserMu.Unlock()
+	// 该窗口名下的隐藏式只读浏览器一并回收（在后台进行，不拖关窗）。放在「没有可见标签」的提前返回
+	// 之前：窗口没开浏览器标签是最常见的情形，放在后面的话这种情形反而回收不到
+	h.hiddenReleaseByOwner(hwnd)
 	if len(ids) == 0 {
 		return 0
 	}

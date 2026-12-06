@@ -81,6 +81,10 @@ test('跨档工具映射：页面交互三档分裂、删除归 delete、插件�
     assert.equal(capabilityOfTool('browser_click', 'browser'), 'web_act');
     assert.equal(capabilityOfTool('browser_type', 'browser'), 'web_act');
     assert.equal(capabilityOfTool('browser_evaluate', 'browser'), 'web_script');
+    // 后台隐藏式只读浏览器：只读、无页面副作用，必须与 web_fetch / browser_snapshot 同档——
+    // 归到 web_act 会让 read 档丢掉它，归到 web_script 则没有对应的档位语义
+    assert.equal(capabilityOfTool('hidden_browser_read', 'browser'), 'web_read');
+    assert.equal(capabilityOfTool('web_fetch', 'web'), capabilityOfTool('hidden_browser_read', 'browser'));
     assert.equal(capabilityOfTool('delete_path', 'write'), 'fs_delete');
     assert.equal(capabilityOfTool('write_file', 'write'), 'fs_write');
 });

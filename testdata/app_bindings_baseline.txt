@@ -117,8 +117,10 @@ BrowserEval
 BrowserFocus
 BrowserGoBack
 BrowserGoForward
+BrowserHiddenRelease
 BrowserNavigate
 BrowserOpen
+BrowserReadHidden
 BrowserReload
 BrowserSetBounds
 BrowserSetVisible
