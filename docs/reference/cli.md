@@ -100,6 +100,43 @@ CaDt-DataLens.exe --revert-patch <补丁id> [--dir/-d D:\repo] --yes/-y
 
 退出码：`0` 成功、`1` 有文件未应用、`2` 参数 / 路径错误、`3` 内部错误、`4` 缺少 `--yes`、`5` 回滚失败。
 
+## headless：AI 无头执行 `agent`
+
+独立隐藏实例跑一轮回合，跑完直接退出——不建可见窗口、不注册单实例、不参与转发，也不复用正式实例的 WebView2 用户数据目录。
+
+```bat
+CaDt-DataLens.exe agent "<prompt>" [--cwd D:\repo] [--timeout 120] [--json]
+CaDt-DataLens.exe agent --stdin [--profile <账号id>] [--model <模型id>] [--json]
+CaDt-DataLens.exe agent --list-models
+CaDt-DataLens.exe agent --show-config [--json]
+CaDt-DataLens.exe agent "<prompt>" --resume <会话id|latest> [--fork-session]
+```
+
+| 开关 | 说明 |
+| --- | --- |
+| `prompt` / `--stdin` | 二选一。位置参数按一条 prompt 解析；`--stdin` 从标准输入读到 EOF（UTF-8）。都为空或同时给出视为参数错误 |
+| `--cwd <dir>` | 会话作用域根，必须是已存在的目录；缺省为当前目录。路径工具一律按该根判越界 |
+| `--profile <账号id>` | 指定 AI 配置账号；省略 = 用设置里的默认账号 |
+| `--model <模型id>` | 指定模型；也可写完整引用 `"账号\|模型"`（此时不要再给 `--profile`）。**管道符必须引号包住**，否则 cmd / PowerShell 会把它当管道 |
+| `--list-models` | 列出可用模型引用后退出（不建窗口、不建私有目录）。文本模式一行一个，可直接喂给 `--model` |
+| `--permission-mode read\|auto\|full` | 缺省 `read`（只读三工具）。`edit` **在无头形态被拒收**：该档位每次写入都弹审批卡，没人点就会干等到超时；要写用 `auto`。`auto` / `full` 必须 `--yes`，`full` 另需环境变量 `CADT_AGENT_ALLOW_FULL=1` |
+| `--yes` | 写档的显式确认（缺 → 退出码 4） |
+| `--allow-commands` | `auto` 档是否开放 `run_command` 的独立开关（写与跑命令分开确认） |
+| `--timeout <秒>` | 1..86400，缺省 120；**stdin 等待、启动与回合共用这一个墙钟期限** |
+| `--show-config` | 打印配置来源诊断后退出（不建窗口、不跑回合）。每个来源给路径 / 是否存在 / 解析错误 / 优先级 / 生效键 / 被谁盖掉；**只列键名与条目名，值与凭据一律不输出**；一条配置坏了不影响其余来源照算 |
+| `--resume <会话id\|latest>` | 在**既有持久会话**上追加一轮：`latest` = 本工作区最近更新的那条。运行结束**不删除**该会话（这是用户的记录）。只能续跑属于 `--cwd` 工作区的会话；档位不得比该会话已有档位更宽；会话正被别的窗口 / 运行持有时返回 `session_busy`（退出码 6），不抢租约 |
+| `--fork-session` | 必须是 `--resume` 的修饰：先把命中的会话分叉（消息 / 授权路径 / 读写根 / 分组都继承），再在分叉上跑；源会话一字不动，分叉保留 |
+| `--json` / `--output-format text\|json` | 缺省 `text`（成功只写最终答复，失败 stdout 为空）；`json` 写一个终态对象 |
+
+- 终态对象带 `model_ref` 与 `permission`，脚本可断言「这次到底用了什么配置」；取不到时字段整条消失，不写空串。
+- 工具面按档位收口且**两道**：`read` = `list_dir` / `read_file` / `search_text`；`auto` / `full` 另加 `write_file` / `edit_file`，`--allow-commands` 再加 `run_command`。执行入口还会复查工具名与路径越界（越界返回拒绝文案而不是静默）。
+- **无头写档：唯一受控出口是 `--resume`**。全新运行仍固定只读；`--resume` 指向一条**会话档位本身就是 `auto` / `full`** 的持久会话时，无头请求的档位只要不比它更宽就放行——写权限来自用户此前在面板里对该会话的授权动作，命令行自己升不上去（编排的「不能比发起会话更宽」防线原样生效）。
+- **配置诊断**（`--show-config`）的信封形如 `{"version":1,"type":"config","repo_root":"…","workspace":"…","sources":[{id,path,exists,readable,bytes,parseError?,precedence_rank,wins_for_keys,shadowed_keys,contributes,encrypted?}],"memory_files":[{path,source,scope_path,exists,entries,outside_project}],"warnings":[...]}`；JSON 字段名是脚本契约，改名要用例先行。
+- **命令通道仍受 Git 守卫**：`--allow-commands` 放进去的 `run_command` / `background_command` 与 GUI 面板走同一条链——若命令工作目录或会话根命中 `config.json` 的 `gitGuard.roots`，起进程前会先跑 `tools/hooks/git-guard.mjs`，拦截或守卫不可用都表现为「工具返回拒绝文案、进程没起」。无头形态没有第二套豁免，也不提供从命令行关掉它的开关（见 `docs/collaboration/git-workflow.md` §7.1）。
+- JSON 终态对象：`{"version":1,"type":"result","run_id":"…","status":"ok","exit_code":0,"elapsed_ms":7457,"model_ref":"账号|模型","permission":"read","answer":"…"}`；失败时以脱敏限长的 `message` 取代 `answer`。诊断只写 stderr，不进协议字段。
+- 退出码：`0` 成功、`1` 回合失败、`2` 参数错误、`3` 启动/配置/内部错误、`4` 档位未显式确认、`5` 超时或被中断、`6` 越权、需要人工输入或会话被占用（`session_busy`）。
+- 每次运行在 `<应用数据>/cli-runs/cadt-agent-<run_id>/` 建私有目录（含本次的 WebView2 数据）。退出时的删除会因 WebView2 子进程未散而失败，因此**下次启动回收** mtime 超过 1 小时的旧目录——单次运行留一次残留是预期行为。一次性会话本身用 `AISessionDelete` 删除，实测不留副本；`--resume` / `--fork-session` 落到的会话**不走这条删除路径**。
+
 ## headless：系统集成 `--integrate` / `--unintegrate`
 
 由安装包调用，与程序内「设置 → 系统集成」共用同一套逻辑。

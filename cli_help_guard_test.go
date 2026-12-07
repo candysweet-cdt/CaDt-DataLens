@@ -25,6 +25,7 @@ var cliGuardSourceDirs = []string{
 	"internal/convertcli",
 	"internal/patchcli",
 	"internal/installercli",
+	"internal/agentcli",
 }
 
 // cliGuardRootFiles 根包里 CLI 开关的消费分支所在文件。
