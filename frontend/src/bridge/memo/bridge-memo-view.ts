@@ -818,7 +818,7 @@ function buildItem(view: any, block: any, item: any, derived: any, fontTier: any
     const addTag = document.createElement('button');
     addTag.type = 'button';
     addTag.className = 'memo-tag-add';
-    addTag.textContent = '＋';
+    addTag.innerHTML = iconSvg('plus', 12);
     addTag.setAttribute('data-tip', '添加标签');
     onButton(addTag, (x: any, y: any) => openTagMenu(view, item.id, x, y));
     tagWrap.appendChild(addTag);

@@ -1,0 +1,16 @@
+# 动效裸值基线（test/core/motion-token-guard.test.ts），只许减不许增。
+# 计数口径：transition* / animation* 声明里 <400ms 且 >1ms 的裸时长，以及裸写的
+# ease / ease-in / ease-out / ease-in-out / cubic-bezier(...)。
+# 豁免（不计入）：≥400ms 的环境类循环与一次性高亮（节奏属效果自身设计值）、
+# ≤1ms 的 reduced-motion 哨兵、var(--dur-*) 引用、linear 关键字。
+# 2026-12-08 收敛后全仓为 0；重打快照：PRINT_MOTION_BASELINE=1 node --test test/core/motion-token-guard.test.ts
+src/devtools/devtools.css	0
+src/orchestration/orchestration.css	0
+src/reading.css	0
+src/styles/ai.css	0
+src/styles/app.css	0
+src/styles/overlay.css	0
+src/styles/settings.css	0
+src/styles/terminal.css	0
+src/styles/theme-light.css	0
+src/styles/writing.css	0

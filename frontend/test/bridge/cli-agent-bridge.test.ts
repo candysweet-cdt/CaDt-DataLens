@@ -104,9 +104,12 @@ test('起轮前失败按配置错误分型（调用方要能区分「没模型�
 test('载荷缺 run_id 时回报内部错误，不去建会话', async () => {
     const h = harness({task: {prompt: 'x'}});
     assert.equal(await h.agent.maybeRunAgentJob(), true);
-    await settle(h);
+    // 缺 run_id 时模块同步回报后直接返回（不走 400ms 轮询链）；这里只需确认它没有
+    // 在后台建会话——给两个轮询周期（> 模块的 400ms tick）观察窗即可，不能死等 finish。
+    await settle(h, () => h.calls.created.length > 0 || h.calls.started.length > 0);
     assert.equal(h.calls.finish.length, 0);
     assert.equal(h.calls.started.length, 0);
+    assert.equal(h.calls.created.length, 0);
 });
 
 test('面板未提供无头入口时明确报内部错误', async () => {
@@ -141,12 +144,13 @@ test("full 档：root_bounded=false 原样传给执行入口复查", async () =>
     assert.equal(h.calls.created[0].scope, "full");
 });
 
-// settle 等桥接模块自己的异步链跑完（轮询 400ms，给两拍余量）。
-async function settle(h: any): Promise<void> {
-    for (let i = 0; i < 40 && h.calls.finish.length === 0; i += 1) {
+// settle 等桥接模块自己的异步链跑完：默认等 finish 回报出现，有界轮询、成立即返回。
+// 不再无条件多睡 150ms——finish 写入即收口，余量只会白占测试时长。
+// 预算 3s：正常路径要跨模块 400ms 轮询的 2~3 拍（约 1.2s），留足余量但不陪跑满程。
+async function settle(h: any, done: () => boolean = () => h.calls.finish.length > 0): Promise<void> {
+    for (let i = 0; i < 30 && !done(); i += 1) {
         await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    await new Promise((resolve) => setTimeout(resolve, 150));
 }
 
 // ---- P3 · --resume / --fork-session ----

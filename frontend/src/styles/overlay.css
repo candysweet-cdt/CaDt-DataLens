@@ -20,7 +20,7 @@
 .agent-group-head { display: flex; align-items: center; gap: 6px; margin: 4px 0 6px; padding: 2px 4px; cursor: pointer; user-select: none; border-radius: var(--r-sm); }
 .agent-group-head:hover { background: var(--hover); }
 .agent-group-head:first-child { margin-top: 0; }
-.agent-group-chevron { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--muted); transition: transform 140ms ease; }
+.agent-group-chevron { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--muted); transition: transform var(--dur-1) var(--ease-out); }
 .agent-group-head.collapsed .agent-group-chevron { transform: rotate(-90deg); }
 @media (prefers-reduced-motion: reduce) { .agent-group-chevron { transition: none; } }
 .agent-group-name { font-size: var(--fs-12); font-weight: 600; color: var(--accent); }
@@ -69,9 +69,9 @@
    「--border 45% 混 --surface-1」（略实），指示块从「accent 16% 混透明」变成
    「accent 16% 混底槽」，激活文字从 accent 蓝变成 --text（浅色观感不变）。 */
 .ai-list-segment { position: relative; display: flex; gap: 2px; margin: 7px 10px 2px; padding: 2px; border: none; border-radius: var(--r-sm); background: var(--ai-seg-bg); }
-.ai-list-segment-thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 3px); border-radius: var(--r-sm); background: var(--ai-seg-thumb-bg); box-shadow: var(--ai-seg-thumb-shadow); pointer-events: none; transition: transform 180ms cubic-bezier(.2, .7, .3, 1); }
+.ai-list-segment-thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 3px); border-radius: var(--r-sm); background: var(--ai-seg-thumb-bg); box-shadow: var(--ai-seg-thumb-shadow); pointer-events: none; transition: transform var(--dur-2) var(--ease-out); }
 .ai-list-segment[data-mode="groups"] .ai-list-segment-thumb { transform: translateX(calc(100% + 2px)); }
-.ai-list-segment button { position: relative; z-index: 1; flex: 1; padding: 2px 0; font-size: var(--fs-12); line-height: 18px; border: none; border-radius: var(--r-sm); background: transparent; color: var(--muted); cursor: pointer; transition: color 140ms ease; }
+.ai-list-segment button { position: relative; z-index: 1; flex: 1; padding: 2px 0; font-size: var(--fs-12); line-height: 18px; border: none; border-radius: var(--r-sm); background: transparent; color: var(--muted); cursor: pointer; transition: color var(--dur-1) var(--ease-out); }
 .ai-list-segment button:hover { color: var(--text); }
 .ai-list-segment button.active { color: var(--ai-seg-active-fg); background: transparent; }
 @media (prefers-reduced-motion: reduce) {
@@ -89,7 +89,7 @@
 .gc-list-avatars .gc-avatar-sm { width: 16px; height: 16px; font-size: var(--fs-11); cursor: default; }
 .gc-list-meta { font-size: var(--fs-11); color: var(--muted); flex: none; }
 /* 运行中脉冲点（讨论进行 / 成员发言） */
-.gc-list-pulse { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: gc-pulse 1.6s ease-in-out infinite; }
+.gc-list-pulse { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: gc-pulse 1.6s var(--ease-in-out) infinite; }
 @keyframes gc-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .gc-list-pulse { animation: none; } }
 .gc-list-del { flex: none; border: none; background: none; color: var(--muted); font-size: var(--fs-11); cursor: pointer; padding: 0 2px; visibility: hidden; }
@@ -111,7 +111,7 @@
 .gc-group-head { display: flex; align-items: baseline; gap: 6px; margin: 4px 0 -2px; padding: 2px 4px; cursor: pointer; user-select: none; border-radius: var(--r-sm); }
 .gc-group-head:hover { background: var(--hover); }
 .gc-group-head:first-child { margin-top: 0; }
-.gc-group-chevron { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; color: var(--muted); align-self: center; transition: transform 140ms ease; }
+.gc-group-chevron { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; color: var(--muted); align-self: center; transition: transform var(--dur-1) var(--ease-out); }
 .gc-group-head.collapsed .gc-group-chevron { transform: rotate(-90deg); }
 @media (prefers-reduced-motion: reduce) { .gc-group-chevron { transition: none; } }
 .gc-group-name { font-size: var(--fs-11); font-weight: 600; color: var(--accent); }
@@ -178,7 +178,7 @@
     color: var(--muted);
     cursor: pointer;
     font: inherit;
-    transition: background-color var(--dur-1) ease, color var(--dur-1) ease;
+    transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .gc-icon-btn:hover { background: var(--hover); color: var(--text); }
 .gc-icon-btn:active:not(:disabled) { background: var(--surface-pressed); }
@@ -196,7 +196,7 @@
     font: inherit;
     font-size: var(--fs-12);
     cursor: pointer;
-    transition: border-color var(--dur-1) ease, background-color var(--dur-1) ease;
+    transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
 }
 .gc-btn:hover { border-color: var(--accent); }
 .gc-btn:active:not(.disabled) { background: var(--surface-pressed); }
@@ -330,7 +330,7 @@
 .gc-bubble-streaming.typing::after {
     content: '…';
     color: var(--muted);
-    animation: gc-typing 1.2s ease-in-out infinite;
+    animation: gc-typing 1.2s var(--ease-in-out) infinite;
 }
 @keyframes gc-typing { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 .gc-msg-typing { font-size: var(--fs-11); color: var(--accent); }
@@ -618,13 +618,13 @@
     to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 }
 
-#dialog-mask:not(.hidden) { animation: ui-fade-in 120ms ease-out; }
-.dialog:not(.hidden) { animation: ui-dialog-in 170ms cubic-bezier(.2, .8, .3, 1); }
-.img-lightbox:not(.hidden) { animation: ui-fade-in 140ms ease-out; }
-.ctx-menu:not(.hidden) { animation: ui-pop-in 110ms ease-out; }
-.quick-switch-mask:not(.hidden) { animation: ui-fade-in 120ms ease-out; }
-.quick-switch-mask:not(.hidden) .quick-switch { animation: ui-pop-in 150ms cubic-bezier(.2, .8, .3, 1); }
-.tb-pop:not(.hidden) { animation: ui-pop-in 120ms ease-out; }
+#dialog-mask:not(.hidden) { animation: ui-fade-in var(--dur-1) var(--ease-out); }
+.dialog:not(.hidden) { animation: ui-dialog-in var(--dur-2) var(--ease-out); }
+.img-lightbox:not(.hidden) { animation: ui-fade-in var(--dur-1) var(--ease-out); }
+.ctx-menu:not(.hidden) { animation: ui-pop-in var(--dur-1) var(--ease-out); }
+.quick-switch-mask:not(.hidden) { animation: ui-fade-in var(--dur-1) var(--ease-out); }
+.quick-switch-mask:not(.hidden) .quick-switch { animation: ui-pop-in var(--dur-1) var(--ease-out); }
+.tb-pop:not(.hidden) { animation: ui-pop-in var(--dur-1) var(--ease-out); }
 
 /* 无障碍兜底：只关掉这里新加的入场动画，不影响功能性 spinner / 进度指示 */
 @media (prefers-reduced-motion: reduce) {
@@ -766,7 +766,7 @@
     content: ''; position: absolute; top: 0; bottom: 0;
     right: calc(var(--gg-detail-w, 280px) + 1px);
     width: 1px; background: var(--border);
-    transition: background .12s ease;
+    transition: background var(--dur-1) var(--ease-out);
 }
 /* hover/拖动「提交列 | 详情」分割条时头部静态线同步高亮，整条竖线颜色一致不中断 */
 .gg-right-head.gg-head-line-active::after { background: var(--accent); }
@@ -1019,8 +1019,14 @@
     display: flex; overflow: hidden;
     background: var(--panel);
     z-index: 2;
+    /* 骨架屏 ↔ 内容 的交接：hideSkeleton() 加 .hidden 即 display:none，内容会「突然蹦出来」。
+       让 display 参与过渡（allow-discrete）把摘除推迟到淡出结束，@starting-style 补首帧透明做淡入。
+       两者都是 Chromium 117+ 特性，旧内核不认 → 整条 transition 被忽略，退化成原来的瞬切，功能不受影响。 */
+    opacity: 1;
+    transition: opacity var(--dur-2) var(--ease-out), display var(--dur-2) allow-discrete;
 }
-.gg-skeleton.hidden { display: none; }
+.gg-skeleton.hidden { display: none; opacity: 0; }
+@starting-style { .gg-skeleton { opacity: 0; } }
 .gg-sk-refs, .gg-sk-commits, .gg-sk-detail { overflow: hidden; padding: 6px 8px; }
 .gg-sk-refs { flex: 0 0 var(--gg-refs-w, 180px); }
 .gg-sk-commits { flex: 1; min-width: 0; }
@@ -1028,7 +1034,7 @@
 .gg-sk-line, .gg-sk-bar, .gg-sk-block, .gg-sk-dot {
     background: linear-gradient(90deg, var(--panel2) 25%, var(--border) 50%, var(--panel2) 75%);
     background-size: 200% 100%;
-    animation: gg-sk-shimmer 1.3s ease-in-out infinite;
+    animation: gg-sk-shimmer 1.3s var(--ease-in-out) infinite;
     border-radius: var(--r-xs);
 }
 .gg-sk-line { height: 9px; margin-bottom: 10px; }
@@ -1072,7 +1078,7 @@
 .wg-list { display: flex; flex-direction: column; }
 .wg-risk { margin: 8px 0 0; padding: 6px 8px; border-radius: var(--r-xs); background: var(--warn-bg, rgba(255, 170, 0, .08)); color: var(--text); font-size: var(--fs-12); line-height: 1.5; }
 /* 工作区防护区块：通知点击直达时的高亮（1.6s 后移除） */
-.wg-flash { animation: wg-flash-fade 1.6s ease-out; }
+.wg-flash { animation: wg-flash-fade 1.6s var(--ease-out); }
 @keyframes wg-flash-fade {
     0%, 40% { outline: 2px solid var(--accent, #4f8cff); outline-offset: 4px; border-radius: var(--r-sm); }
     100% { outline: 2px solid transparent; outline-offset: 4px; }
@@ -1290,7 +1296,7 @@ body.memo-only .aux-window-body { overflow: hidden; }
     font-size: var(--fs-12);
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.18s ease, transform 0.18s ease;
+    transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out);
     z-index: 6000;
 }
 #aux-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
@@ -1514,7 +1520,7 @@ body.preview-only #enc-popover { display: none !important; }
 .db-btn { display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; min-height: var(--ctl-h-sm);
     border: 1px solid var(--line-strong); background: var(--panel2);
     color: var(--text); border-radius: var(--r-sm); padding: 3px 9px; font-size: var(--fs-12); cursor: pointer; white-space: nowrap;
-    transition: border-color var(--dur-1) ease, background-color var(--dur-1) ease, color var(--dur-1) ease; }
+    transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out); }
 .db-btn[hidden] { display: none !important; } /* hidden 属性会被 display:inline-flex 覆盖（编辑簇显隐靠它） */
 .db-btn:hover:not(:disabled) { border-color: var(--accent); }
 .db-btn:active:not(:disabled) { background: var(--surface-pressed); }
@@ -1533,7 +1539,7 @@ body.preview-only #enc-popover { display: none !important; }
 .db-tree-row.active { background: var(--accent-weak); }
 .db-tree-ic { display: inline-flex; color: var(--muted); }
 .db-tree-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.db-tree-arrow { color: var(--muted); font-size: var(--fs-11); width: 12px; transition: transform 0.12s; }
+.db-tree-arrow { color: var(--muted); font-size: var(--fs-11); width: 12px; transition: transform var(--dur-1) var(--ease-out); }
 .db-tree-arrow.open { transform: rotate(90deg); }
 .db-tree-obj { padding-left: 68px; } /* 表/视图节点：与「表」分组行（52px）拉开一级 */
 .db-tree-act { border: none; background: none; color: var(--muted); cursor: pointer; padding: 1px; border-radius: var(--r-xs); display: inline-flex; }
@@ -1876,7 +1882,7 @@ aside[data-sidebar-view="maven"] #maven-panel { display: flex; flex: 1; min-heig
    percent 是阶段估算（uv 下载拿不到字节进度），所以条只是进度感，不宣称精确。 */
 .extcap-desktop-progress { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 2px; }
 .extcap-desktop-progress-bar { height: 6px; border-radius: var(--r-xs); background: var(--panel2); overflow: hidden; }
-.extcap-desktop-progress-fill { height: 100%; background: var(--accent); border-radius: var(--r-xs); transition: width .2s ease; }
+.extcap-desktop-progress-fill { height: 100%; background: var(--accent); border-radius: var(--r-xs); transition: width var(--dur-2) var(--ease-out); }
 .extcap-desktop-progress-text { font-size: var(--fs-12); color: var(--muted); word-break: break-all; }
 .extcap-desktop-progress-text.is-error { color: var(--red); }
 

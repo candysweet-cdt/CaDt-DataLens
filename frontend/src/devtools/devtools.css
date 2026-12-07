@@ -69,7 +69,7 @@
     color: var(--on-accent-fill, var(--bg));
     font-weight: 600;
     cursor: pointer;
-    transition: background-color .12s, border-color .12s, filter .12s, transform .06s;
+    transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), filter var(--dur-1) var(--ease-out), transform var(--dur-0) var(--ease-out);
 }
 .devtools-http-send:hover:not(:disabled, .is-stop) { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
 .devtools-http-send:active { transform: translateY(1px); }
@@ -93,7 +93,7 @@
     gap: 5px;
     align-items: center;
     color: color-mix(in srgb, var(--text, currentColor) 82%, transparent);
-    transition: border-color .12s, color .12s, background .12s;
+    transition: border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
 }
 .devtools-http-mini-btn:hover {
     border-color: var(--accent);
@@ -121,7 +121,7 @@
 .devtools-http.compose-collapsed .devtools-http-compose { display: none; }
 
 /* 折叠按钮：箭头随状态翻转 */
-.devtools-http-compose-toggle svg { transition: transform .12s; }
+.devtools-http-compose-toggle svg { transition: transform var(--dur-1) var(--ease-out); }
 .devtools-http.compose-collapsed .devtools-http-compose-toggle svg { transform: rotate(-90deg); }
 
 /* 响应区（下半区整宽）：作为 page 的直接子元素占满剩余高度 */
@@ -163,7 +163,7 @@
     padding: 2px 4px;
     margin: 0 -4px;
     border-radius: var(--r-sm);
-    transition: background .1s;
+    transition: background var(--dur-0) var(--ease-out);
 }
 .devtools-http-kv-row:hover { background: color-mix(in srgb, var(--hover, var(--accent)) 35%, transparent); }
 .devtools-http-kv-row .dlg-input { min-width: 0; }
@@ -179,7 +179,7 @@
     display: inline-flex;
     padding: 2px;
     opacity: 0;
-    transition: opacity .12s, color .12s;
+    transition: opacity var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .devtools-http-kv-row:hover .devtools-http-kv-del { opacity: 1; }
 .devtools-http-kv-del:hover { color: var(--red); opacity: 1; }
@@ -192,7 +192,7 @@
     font-size: var(--fs-12);
     cursor: pointer;
     color: color-mix(in srgb, var(--text, currentColor) 55%, transparent);
-    transition: color .12s, border-color .12s;
+    transition: color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
 }
 .devtools-http-kv-add:hover { color: var(--accent); border-color: var(--accent); }
 
@@ -245,7 +245,7 @@
     border-radius: var(--r-sm);
     cursor: pointer;
     min-width: 0;
-    transition: background .1s;
+    transition: background var(--dur-0) var(--ease-out);
 }
 .devtools-http-hist-row:hover { background: color-mix(in srgb, var(--hover, var(--accent)) 45%, transparent); }
 .devtools-http-hist-row.is-active {
@@ -285,7 +285,7 @@
     padding: 1px;
     display: inline-flex;
     opacity: 0;
-    transition: opacity .12s, color .12s;
+    transition: opacity var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .devtools-http-hist-row:hover .devtools-http-hist-pin { opacity: 1; }
 .devtools-http-hist-row.is-pinned .devtools-http-hist-pin { color: var(--accent); opacity: 1; }
@@ -326,7 +326,7 @@
     cursor: pointer;
     white-space: nowrap;
     color: color-mix(in srgb, var(--text, currentColor) 62%, transparent);
-    transition: color .12s, border-color .12s;
+    transition: color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
 }
 .devtools-http-tab:hover { color: var(--text, currentColor); }
 .devtools-http-tab.is-active {
@@ -427,7 +427,7 @@
     display: flex;
     flex-direction: column;
     max-height: 84vh;
-    animation: devtools-dialog-in .16s ease-out;
+    animation: devtools-dialog-in var(--dur-2) var(--ease-out);
 }
 @keyframes devtools-dialog-in {
     from { opacity: 0; transform: translateY(-8px) scale(.985); }

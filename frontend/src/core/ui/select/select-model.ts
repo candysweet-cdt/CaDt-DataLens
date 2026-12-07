@@ -22,7 +22,8 @@ export type SelectGroup = { group: string; items: SelectOption[]; };
 
 /**
  * 归一单个选项：字符串简写转对象，value 一律 String()，label 缺省补 value。
- * 缺 value 的输入直接丢弃（返回 null）——没有键的选项无法参与选中集合。
+ * 缺 value（null / undefined）的输入直接丢弃——没有键的选项无法参与选中集合；
+ * 但空字符串是合法键（「自动 / 默认 / 全部」这类占位选项），必须保留，否则会被丢成空下拉。
  */
 export function normalizeOption(input: SelectOptionInput): SelectOption | null {
     if (input == null) return null;
@@ -31,7 +32,7 @@ export function normalizeOption(input: SelectOptionInput): SelectOption | null {
         return {value, label: value};
     }
     if (typeof input !== 'object') return null;
-    if (input.value == null || String(input.value) === '') return null;
+    if (input.value == null) return null;
     const value = String(input.value);
     const out: SelectOption = {value};
     if (input.label != null) out.label = String(input.label);

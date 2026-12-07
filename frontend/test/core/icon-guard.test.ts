@@ -48,6 +48,12 @@ const LEGACY_CODE_RE = /['"]E[0-9A-Fa-f]{3,4}['"]/g;
 const ICON_REF_RE = /(?:\bicon:\s*|iconSvg\(\s*)['"]([a-z][a-z0-9-]{0,30})['"]/g;
 // 规则⑥：iconSvg 的第二个实参是**数字字面量**时的尺寸（首参不含括号，够覆盖现有全部调用形态）
 const ICON_SIZE_RE = /iconSvg\(\s*[^(),]+\s*,\s*(\d{1,3})\s*\)/g;
+// 规则⑦：把「单个符号字符」直接当图标写进 textContent（↑ ↓ ▾ ⋯ ＋ ✓ …）。
+// 只认「整个字符串就是这个符号、且后面没有拼接」——带文字的是文案（'↑ 上方还有 3 条'、
+// '＋ 添加'），'↑' + count 这类是计数前缀，都放行。
+// 这类写法绕过其余规则（不是 <svg>、不是码位、不经过 iconSvg），所以单独拦：
+// 注册表里本来就有对应图标（chevron-up / more / plus / check …），没有就该先登记。
+const SYMBOL_ICON_RE = /textContent\s*=\s*['"]([↑↓←→▾▸▴◂⌃⌄⋯＋✓✔✕✖◈⠿▤⌫⇒⇐±•])['"]\s*;/g;
 
 // 规则⑤放行名单：字面量形态但语义不是注册表键的（写明原因）
 const ICON_REF_ALLOW = {
@@ -110,11 +116,20 @@ const ICON_HTML_BASELINE = {};
 // 规则⑤键引用基线：空表 = 未注册键字面量一出现即红。
 const ICON_REF_BASELINE = {};
 
+// 规则⑦「单个符号字符当图标」基线：存量按文件计数，只许减不许增（新文件一律 0）。
+// 命中性质确实是图标（不是文案前缀）的才算；带文字的（'↑ 上方还有 N 条'、'＋ 添加'）正则不匹配。
+const SYMBOL_ICON_BASELINE: Record<string, number> = {};
+
+function symbolCountOf(file: string): number {
+    return current.symbolIcon[file];
+}
+
 function snapshot() {
     const inline = {};
     const legacy = {};
     const iconHtml = {};
     const iconRef = {};
+    const symbolIcon = {};
     const sizes: Record<string, string[]> = {};
     for (const {norm, lines} of readLines()) {
         const a = countMatches(lines, INLINE_SVG_RE);
@@ -125,6 +140,11 @@ function snapshot() {
             const trimmed = lines[i].trim();
             const isComment = trimmed.startsWith('//') || trimmed.startsWith('*');
             if (!isComment) {
+                // 规则⑦：单个符号字符当图标（应改用 iconSvg 的注册图标）
+                SYMBOL_ICON_RE.lastIndex = 0;
+                for (const _m of lines[i].matchAll(SYMBOL_ICON_RE)) {
+                    symbolIcon[norm] = (symbolIcon[norm] || 0) + 1;
+                }
                 // 规则⑥：iconSvg(name, <数字字面量>) 的尺寸档位
                 ICON_SIZE_RE.lastIndex = 0;
                 for (const m of lines[i].matchAll(ICON_SIZE_RE)) {
@@ -152,7 +172,7 @@ function snapshot() {
             iconHtml[norm] = (iconHtml[norm] || 0) + 1;
         }
     }
-    return {inline, legacy, iconHtml, iconRef, sizes};
+    return {inline, legacy, iconHtml, iconRef, symbolIcon, sizes};
 }
 
 const current = snapshot();
@@ -213,6 +233,19 @@ test('菜单数据禁止遗留 MDL2 码位（一律写命名图标，基线只�
             `新文件 ${file} 出现 ${count} 处遗留码位；请改用命名图标（见 core/icons.js 的 ICONS）`);
         assert.ok(count <= base,
             `${file} 的遗留码位从 ${base} 增到 ${count}；请改为命名图标（迁移存量后把基线调小）`);
+    }
+});
+
+// ---- 规则 ⑦：单个符号字符当图标 ----
+test('禁止把单个符号字符当图标写进 textContent（应改用 iconSvg 的注册图标）', () => {
+    for (const file of Object.keys(current.symbolIcon)) {
+        const count = symbolCountOf(file);
+        const base = SYMBOL_ICON_BASELINE[file];
+        assert.ok(base !== undefined,
+            `新文件 ${file} 把符号字符当图标用了 ${count} 处；注册表里已有对应图标（chevron-up / chevron-down / plus / more / check…），` +
+            '先查 core/icons.js 再用 iconSvg()，缺的键先登记');
+        assert.ok(count <= base,
+            `${file} 的符号字符图标从 ${base} 增到 ${count}；一律改用 iconSvg()（迁移存量后把基线调小）`);
     }
 });
 

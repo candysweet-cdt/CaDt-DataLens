@@ -62,7 +62,7 @@ html[data-writing="on"][data-writing-paper="dim"] .jsoneditor textarea.jsonedito
     height: 100%;
     border-radius: var(--r-xs);
     background: var(--accent);
-    transition: width 0.2s;
+    transition: width var(--dur-2) var(--ease-out);
 }
 .writing-goal-row { margin-top: 8px; }
 .writing-goal-input { width: 110px; flex: none; }

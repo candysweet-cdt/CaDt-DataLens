@@ -76,15 +76,25 @@
     --ctl-w-md: 190px;
     --ctl-w-lg: 320px;
 
-    /* ---- 动效 --dur-1..--dur-3 + --ease-out ----
-       用途：--dur-1 悬停/按下等微交互；--dur-2 浮层弹入、面板展开；
-             --dur-3 大面积位移（阅读模式切换）。
-       允许位置：transition-duration / animation-duration；缓动一律用 --ease-out。
+    /* ---- 动效 --dur-0..--dur-3 + --ease-* ----
+       档位（快→慢）：
+         --dur-0   按压回弹、图标旋转等微位移（原 .06 / .1s 一族）
+         --dur-1   默认过渡：颜色 / 边框 / 透明度 / hover（原 .12s 一族，占大头）
+         --dur-2   面板与浮层：入场、内容切换、弹层展开（原 .13–.18s 混用）
+         --dur-3   大面积位移：阅读模式、进度条、整块布局（原 .2–.3s）
+       缓动：交互一律 --ease-out（快起慢停，跟手又不拖沓）；往复/呼吸类循环用 --ease-in-out；
+             匀速类（进度条、spinner 扫光）保留关键字 linear——它没有「起止」语义，不该套曲线。
+       **未令牌化的例外**：animation 里 ≥400ms 且 infinite 的环境循环（脉冲 / 流光 / 浮动）
+             节奏是那个效果自身的设计值，不同效果刻意不同，不进交互动效档；
+             由护栏 test/core/motion-token-guard.test.ts 按文件基线放行（只减不增）。
+       允许位置：transition-duration / transition-delay / animation-duration / animation-delay。
        减少动态效果由 base.css 的全局 @media (prefers-reduced-motion) 兜底。 */
+    --dur-0: 90ms;
     --dur-1: 120ms;
     --dur-2: 180ms;
     --dur-3: 240ms;
     --ease-out: cubic-bezier(.2, .7, .3, 1);
+    --ease-in-out: cubic-bezier(.4, 0, .2, 1);
 
     /* ---- z 档位 --z-*（从 core/overlay-stack.ts 的 OVERLAY_TIERS 档位表导出）----
        档位表（低→高）：bar 100 < lightbox 1100 < dialog 2100 < modal 3100 < popover 4100 < menu 5100；

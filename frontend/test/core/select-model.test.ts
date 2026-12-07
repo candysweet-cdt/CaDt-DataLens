@@ -17,13 +17,20 @@ const items = [
     {value: 'p3|m1', label: 'no-group-model'},
 ];
 
-test('normalizeItems：字符串简写、label 缺省补 value、重复值只留首次、缺 value 丢弃', () => {
+test('normalizeItems：字符串简写、label 缺省补 value、重复值只留首次、缺 value 丢弃、空值保留', () => {
     const out = normalizeItems(['a', {value: 'b'}, {value: 'a', label: '重复'}, {value: ''} as any, {label: '无键'} as any]);
-    assert.deepEqual(out.map((o) => o.value), ['a', 'b']);
+    // 空字符串是合法键（「自动 / 默认」这类占位选项），保留；真正缺 value 的丢弃
+    assert.deepEqual(out.map((o) => o.value), ['a', 'b', '']);
     assert.equal(out[0].label, 'a');
     assert.equal(out[1].label, 'b');
     assert.deepEqual(normalizeItems(null), []);
     assert.deepEqual(normalizeItems(undefined), []);
+});
+
+test('normalizeItems：空值占位选项（如「自动」）带 label 保留，不丢成空下拉', () => {
+    const out = normalizeItems([{value: '', label: '自动（跟随模型默认）'}, {value: 'low', label: '低'}]);
+    assert.deepEqual(out.map((o) => o.value), ['', 'low']);
+    assert.equal(out[0].label, '自动（跟随模型默认）');
 });
 
 test('normalizeItems：desc / group / icon / badge / keywords / data 原样保留', () => {

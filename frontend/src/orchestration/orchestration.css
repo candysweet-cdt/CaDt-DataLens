@@ -165,7 +165,7 @@
     display: inline-flex;
     margin-left: auto;
     color: var(--muted, #888);
-    transition: transform .15s;
+    transition: transform var(--dur-1) var(--ease-out);
 }
 .orch-advanced[open] .orch-advanced-chevron { transform: rotate(90deg); }
 .orch-plan-advanced {
@@ -279,7 +279,7 @@
     fill: var(--panel2, var(--panel, #fff));
     stroke: var(--border, #d0d0d0);
     stroke-width: 1;
-    transition: stroke .15s, fill .15s;
+    transition: stroke var(--dur-1) var(--ease-out), fill var(--dur-1) var(--ease-out);
 }
 .orch-graph-node:hover rect {
     stroke: var(--accent, #3b82f6);
@@ -476,7 +476,7 @@
     color: var(--text);
     text-align: left;
     cursor: pointer;
-    transition: border-color .15s, background .15s;
+    transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
 }
 .orch-list-row:hover { border-color: var(--accent); background: var(--panel2); }
 .orch-list-row.active {

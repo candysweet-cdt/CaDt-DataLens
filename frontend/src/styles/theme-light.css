@@ -79,7 +79,7 @@ html[data-theme="light"] .ai-composer .ai-pill:disabled:hover {
     width: var(--ctl-h-sm); height: var(--ctl-h-sm); border: 1px solid var(--line-strong);
     background: transparent; color: inherit; border-radius: var(--r-sm); cursor: pointer; padding: 0;
     font: inherit;
-    transition: border-color var(--dur-1) ease, background-color var(--dur-1) ease, color var(--dur-1) ease;
+    transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .image-tool-btn:hover { border-color: var(--accent, #4a7); color: var(--accent, #4a7); }
 .image-tool-btn:active:not(:disabled) { background: var(--surface-pressed); }
@@ -170,7 +170,7 @@ html[data-theme="light"] .ai-composer .ai-pill:disabled:hover {
 }
 .batch-convert-progress-row { display: flex; gap: 10px; align-items: center; }
 .batch-convert-progress { flex: 1 1 auto; height: 6px; border-radius: var(--r-xs); background: var(--border); overflow: hidden; }
-.batch-convert-progress-inner { height: 100%; background: var(--accent); transition: width .15s ease; }
+.batch-convert-progress-inner { height: 100%; background: var(--accent); transition: width var(--dur-1) var(--ease-out); }
 .batch-convert-list {
     border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg);
     padding: 4px 8px; min-height: 60px; max-height: 34vh; overflow: auto; font-size: var(--fs-12);

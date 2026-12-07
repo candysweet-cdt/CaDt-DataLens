@@ -380,7 +380,7 @@ test('createPathInput：dlg-input + 浏览按钮，onBrowse 收到 control；无
 
 // 存量快照。迁移一处就把对应数字减一；新增一处会让测试失败。
 const BASELINE = {
-    'index.html': 16,
+    'index.html': 15,
     // 统一下拉核心需要为动态创建的下拉建影子 select（P2 起 select-dropdown 降为壳）
     'src/core/ui/select/select.ts': 1,
     // 统一核心的搜索框自建 <input>：若改走 createInput 会与 form-controls 形成循环依赖
@@ -414,7 +414,6 @@ const BASELINE = {
     'src/editor/menus/foot-menus.ts': 1,
     'src/editor/patch-view.ts': 4,
     'src/reading/reading.ts': 1,
-    'src/settings/panes/settings-pane-envvars.ts': 1,
     'src/settings/panes/settings-pane-lang.ts': 2,
     'src/settings/panes/settings-pane-plugins.ts': 1,
     'src/terminal/terminal-ui.ts': 2,
