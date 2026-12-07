@@ -5,7 +5,7 @@ import {quoteMarkupFromAttachments, groupAttachmentsForTurn} from './ai-quote.ts
 
 // 快照里允许的附件种类：只收「文本类」附件。图片 / 视频继续走 message.images / videos
 // （落盘时已外置成文件引用），引用块继续从 content 前缀解析（旧消息也认），都不进快照。
-export const INLINE_EDIT_SNAPSHOT_KINDS = ['file', 'skill', 'reference', 'selection', 'selection_reference'];
+export const INLINE_EDIT_SNAPSHOT_KINDS = ['file', 'skill', 'reference', 'selection', 'selection_reference', 'element'];
 export const INLINE_EDIT_MAX_ITEMS = 40;
 export const INLINE_EDIT_LABEL_MAX = 200;
 export const INLINE_EDIT_CONTENT_MAX = 64 << 10;

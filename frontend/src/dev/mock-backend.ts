@@ -2845,6 +2845,15 @@ const mockBackend: any = {
     async BrowserCallCDP(id: any, method: any, paramsJSON: any) {
         throw new Error('CDP 通道暂不可用（' + method + '）');
     },
+    // 页面元素拾取（真实实现注入 WebView2；dev 无原生控件，桩只保证调用链不崩）
+    async BrowserStartPick(id: any, script: any) {
+        if (window.__mockBrowserPick) window.__mockBrowserPick.set(id, String(script || ''));
+        return null;
+    },
+    async BrowserStopPick(id: any) {
+        if (window.__mockBrowserPick) window.__mockBrowserPick.delete(id);
+        return null;
+    },
     async BrowserCaptureScreenshot(id: any) {
         const tab = window.__mockBrowserTabs && window.__mockBrowserTabs.get(id);
         window.__mockShotUrl = tab ? tab.url : id;

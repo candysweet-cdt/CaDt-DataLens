@@ -104,6 +104,8 @@ export const KEY_BINDINGS: KeyBinding[] = [
 
     // —— AI 助手 ——
     {id: 'ai.togglePanel', group: 'AI 助手', label: '打开 / 关闭 AI 面板', kind: 'key', keys: {candysweet: ['Alt+9'], jetbrains: ['Alt+9'], vscode: ['Alt+9']}},
+    // 指向内置浏览器里的网页元素提问：只在当前标签是浏览器时生效（焦点在网页内时用工具栏按钮）
+    {id: 'ai.pickBrowserElement', group: 'AI 助手', label: '指向网页元素提问', kind: 'key', keys: {candysweet: ['Ctrl+Shift+.'], jetbrains: ['Ctrl+Shift+.'], vscode: ['Ctrl+Shift+.']}},
     {id: 'ai.send', group: 'AI 助手', label: '发送 / 换行', kind: 'text', keys: {candysweet: ['Enter / Shift+Enter'], jetbrains: ['Enter / Shift+Enter'], vscode: ['Enter / Shift+Enter']}},
     // 双击 Esc 停止生成：与全局搜索的双击 Shift 同一判定器（core/shift-double-tap.js），
     // 手势固定不随风格变（对齐 JetBrains 双击手势惯例），故 kind: 'text'。

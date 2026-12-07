@@ -63,6 +63,7 @@ function makeHarness(overrides = {}) {
         toggleDockView: call('dockView'),
         toggleSidebarView: call('sidebarView'),
         toggleAIPanel: call('aiPanel'),
+        pickBrowserElement: call('pickBrowserElement'),
         openInNewWindows: call('newWindows'),
         jumpBookmark: call('jumpBookmark'),
         openBookmarkList: call('bookmarkList'),

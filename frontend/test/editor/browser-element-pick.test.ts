@@ -1,0 +1,205 @@
+// browser-element-pick.test.ts：拾取会话的通道优先级 / 轮询兜底 / 超时 / 收尾分支。
+//
+// 全部用假 backend 与缩短的窗口（liveGraceMs / pollIntervalMs / nullGiveupMs），
+// 不依赖 WebView2；Go 侧的 MessageCallback 见 internal/browser/browser_pick_test.go。
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+    decodePoll,
+    normalizeShotDataUrl,
+    startBrowserElementPick,
+} from '../../src/editor/views/browser-element-pick.ts';
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+type FakeBackend = {
+    calls: {start: number; stop: number; eval: number};
+    BrowserStartPick: () => Promise<void>;
+    BrowserStopPick: () => Promise<void>;
+    BrowserEval: () => Promise<string>;
+};
+
+function fakeBackend(evalResult: (index: number) => string): FakeBackend {
+    const calls = {start: 0, stop: 0, eval: 0};
+    return {
+        calls,
+        async BrowserStartPick() {
+            calls.start += 1;
+        },
+        async BrowserStopPick() {
+            calls.stop += 1;
+        },
+        async BrowserEval() {
+            calls.eval += 1;
+            return evalResult(calls.eval);
+        },
+    };
+}
+
+const windowOpts = {liveGraceMs: 5, pollIntervalMs: 5, timeoutMs: 200};
+
+test('实时消息优先：宽限期内交付且不再轮询', async () => {
+    const backend = fakeBackend(() => 'null');
+    let picked: any = null;
+    let cancelled = '';
+    const session = startBrowserElementPick({
+        docId: 'd1',
+        backend,
+        ...windowOpts,
+        liveGraceMs: 30,
+        onPicked: (payload) => {
+            picked = payload;
+        },
+        onCancelled: (reason) => {
+            cancelled = reason;
+        },
+    });
+    await wait(5);
+    assert.equal(session.deliverLive({picks: [{selector: '#a'}]}), true);
+    await wait(10);
+    assert.equal(cancelled, '');
+    assert.equal(picked && picked.picks.length, 1);
+    assert.equal(backend.calls.stop, 1, '收尾必须调用 BrowserStopPick');
+    assert.equal(backend.calls.eval, 0, '实时已到达，不应再轮询');
+});
+
+test('轮询兜底：宽限期内没有实时消息时读到结果', async () => {
+    const backend = fakeBackend(() => JSON.stringify({picks: [{selector: '#b'}], done: true}));
+    let picked: any = null;
+    startBrowserElementPick({
+        docId: 'd2',
+        backend,
+        ...windowOpts,
+        onPicked: (payload) => {
+            picked = payload;
+        },
+        onCancelled: () => {},
+    });
+    await wait(60);
+    assert.ok(picked, '轮询应交付结果');
+    assert.equal(backend.calls.eval > 0, true);
+    assert.equal(backend.calls.stop, 1);
+});
+
+test('取消：页面里按 Esc 后轮询读到 cancelled', async () => {
+    const backend = fakeBackend(() => JSON.stringify({cancelled: true, picks: []}));
+    let cancelled = '';
+    startBrowserElementPick({
+        docId: 'd3',
+        backend,
+        ...windowOpts,
+        onPicked: () => {
+            throw new Error('不应交付');
+        },
+        onCancelled: (reason) => {
+            cancelled = reason;
+        },
+    });
+    await wait(60);
+    assert.equal(cancelled, 'cancelled');
+    assert.equal(backend.calls.stop, 1);
+});
+
+test('页面刷新：连续 null 超过窗口判定为 lost', async () => {
+    const backend = fakeBackend(() => 'null');
+    let cancelled = '';
+    startBrowserElementPick({
+        docId: 'd4',
+        backend,
+        liveGraceMs: 1,
+        pollIntervalMs: 5,
+        nullGiveupMs: 20,
+        timeoutMs: 500,
+        onPicked: () => {
+            throw new Error('不应交付');
+        },
+        onCancelled: (reason) => {
+            cancelled = reason;
+        },
+    });
+    await wait(120);
+    assert.equal(cancelled, 'lost');
+    assert.equal(backend.calls.stop, 1);
+});
+
+test('超时：一直没选中也不取消', async () => {
+    const backend = fakeBackend(() => JSON.stringify({picks: [], cancelled: false}));
+    let cancelled = '';
+    startBrowserElementPick({
+        docId: 'd5',
+        backend,
+        liveGraceMs: 5,
+        pollIntervalMs: 10,
+        timeoutMs: 40,
+        onPicked: () => {
+            throw new Error('不应交付');
+        },
+        onCancelled: (reason) => {
+            cancelled = reason;
+        },
+    });
+    await wait(120);
+    assert.equal(cancelled, 'timeout');
+    assert.equal(backend.calls.stop, 1);
+});
+
+test('注入失败：BrowserStartPick 抛错时走 error 并清理', async () => {
+    let cancelled = '';
+    const backend: any = {
+        async BrowserStartPick() {
+            throw new Error('nope');
+        },
+        async BrowserStopPick() {},
+        async BrowserEval() {
+            return 'null';
+        },
+    };
+    startBrowserElementPick({
+        docId: 'd6',
+        backend,
+        onPicked: () => {},
+        onCancelled: (reason) => {
+            cancelled = reason;
+        },
+    });
+    await wait(10);
+    assert.equal(cancelled, 'error');
+});
+
+test('stop 幂等：重复调用只发一次 BrowserStopPick', async () => {
+    const backend = fakeBackend(() => 'null');
+    const session = startBrowserElementPick({
+        docId: 'd7',
+        backend,
+        ...windowOpts,
+        onPicked: () => {},
+        onCancelled: () => {},
+    });
+    await wait(2);
+    session.stop();
+    session.stop();
+    assert.equal(backend.calls.stop, 1);
+});
+
+test('decodePoll：双层编码 / 空值 / 非法输入', () => {
+    assert.equal(decodePoll(null), null);
+    assert.equal(decodePoll(''), null);
+    assert.equal(decodePoll('null'), null, '脚本不存在时返回 JSON null');
+    const once = decodePoll(JSON.stringify({picks: [{selector: '#a'}]}));
+    assert.equal(once && once.picks.length, 1);
+    const twice = decodePoll(JSON.stringify(JSON.stringify({picks: [{selector: '#b'}], cancelled: true})));
+    assert.equal(twice && twice.cancelled, true);
+    assert.equal(twice && twice.picks.length, 1);
+    assert.equal(decodePoll('{oops}'), null);
+    const bad = decodePoll(JSON.stringify({picks: 'x'}));
+    assert.equal(bad && bad.picks.length, 0, 'picks 不是数组时归一为空数组，不抛错');
+    const obj = decodePoll({picks: [{selector: '#c'}]});
+    assert.equal(obj && obj.picks.length, 1);
+});
+
+test('normalizeShotDataUrl：纯 base64 补前缀，dataURL 原样', () => {
+    assert.equal(normalizeShotDataUrl('AAA'), 'data:image/png;base64,AAA');
+    assert.equal(normalizeShotDataUrl('data:image/png;base64,BBB'), 'data:image/png;base64,BBB');
+    assert.equal(normalizeShotDataUrl(null), '');
+});

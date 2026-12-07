@@ -32,6 +32,10 @@ func (h *Host) BrowserEval(id string, script string) (string, error) {
 	return "", browserUnsupported()
 }
 
+// BrowserStartPick / BrowserStopPick：页面元素拾取仅 Windows 可用。
+func (h *Host) BrowserStartPick(id string, script string) error { return browserUnsupported() }
+func (h *Host) BrowserStopPick(id string) error                { return browserUnsupported() }
+
 func (h *Host) BrowserCallCDP(id string, method string, paramsJSON string) (string, error) {
 	return "", browserUnsupported()
 }

@@ -5,6 +5,7 @@ type AnyFn = (...args: any[]) => any;
 type MenuItemsDeps = {
     currentMode: () => string; file: () => any; docs: () => any[]; workspaceFolder: () => string | null;
     closedTabs: () => any[]; settings: () => Record<string, any>; terminalUI: () => any;
+    pickBrowserElement: AnyFn;
     developerMode: () => boolean; rtFullscreen: () => boolean; aiPanel: () => any; editor: () => any;
     palette: () => any; keymap: () => any; themeRegistry: () => any; runController: () => any;
     batchConvert: () => any; readingMode: () => any; namedSessionUI: () => any;
@@ -89,7 +90,6 @@ type MenuItemsDeps = {
     openExternalUrl: AnyFn;
     showTerms: AnyFn;
     showPrivacy: AnyFn;
-    openDevTools: AnyFn;
 };
 
 export function createMenuItems(deps: MenuItemsDeps) {
@@ -232,6 +232,12 @@ function menuItems(kind: string) {
                     action: () => deps.toggleAIPanel(),
                 },
                 {
+                    label: '指向网页元素…',
+                    shortcut: deps.getShortcut('ai.pickBrowserElement', deps.keymap().style),
+                    icon: 'scan',
+                    action: () => deps.pickBrowserElement(),
+                },
+                {
                     label: 'AI 面板显示方式',
                     submenu: [
                         {label: '停靠（无文件时占满，打开后分屏）', checked: deps.settings().aiFloatMode === 'dock', action: () => deps.setAIPanelMode('dock')},
@@ -371,10 +377,12 @@ function menuItems(kind: string) {
                 {label: '隐私协议', icon: 'shield', action: deps.showPrivacy},
                 {sep: true},
                 {label: '命令面板', shortcut: 'Ctrl+Shift+P', icon: 'search', action: () => deps.palette() && deps.palette().toggle()},
-                {label: '快捷键', action: () => deps.openSettings('shortcuts')},
+                {label: '快捷键', icon: 'keyboard', action: () => deps.openSettings('shortcuts')},
             ];
-            if (deps.developerMode()) items.push({label: '开发者工具', icon: 'terminal', action: deps.openDevTools});
-            items.push({label: '关于 CaDt-DataLens', action: () => deps.openSettings('about')});
+            // 开发者工具（WebView2 DevTools）不在帮助菜单：调试控制台工具栏右侧的图标按钮
+            // （terminal/debugconsole.ts 的 devtools 按钮）才是入口——它只在开发者模式下
+            // 可见，且生产构建未带 devtools 标签时 Go 侧会明确报错而不是静默无反应。
+            items.push({label: '关于 CaDt-DataLens', icon: 'info', action: () => deps.openSettings('about')});
             return items;
         }
         default:

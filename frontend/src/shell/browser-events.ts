@@ -16,6 +16,8 @@ export interface BrowserEventsDeps {
     syncAllBrowserTabs: () => void;
     getActiveElement: () => any;
     window: any;
+    /** 页面元素拾取回传（browser-pick）：doc 是本窗口的浏览器标签，payload 是页面载荷。 */
+    onBrowserPick?: (doc: any, payload: any) => void;
     /** 定时器默认走全局；测试注入假实现以断言注册/清理。 */
     setInterval?: (fn: () => void, ms: number) => any;
     clearInterval?: (id: any) => void;
@@ -59,6 +61,13 @@ export function subscribeBrowserEvents(deps: BrowserEventsDeps): () => void {
     deps.appEvents.onWindowOrBroadcast('browser-error', (data: any) => {
         const doc = findDoc(data);
         if (doc) deps.flash('浏览器进程异常，标签页可能需要重新打开', true);
+    });
+
+    // 页面元素拾取回传（Go 的 MessageCallback → browser-pick）：只把本窗口标签页的载荷交给会话。
+    deps.appEvents.onWindowOrBroadcast('browser-pick', (data: any) => {
+        const doc = findDoc(data);
+        if (!doc) return;
+        if (typeof deps.onBrowserPick === 'function') deps.onBrowserPick(doc, data && data.payload);
     });
 
     // ===== 浏览器标签显隐同步（resize + 定时兜底，防 WebView2 HWND 永久盖住其他视图）=====

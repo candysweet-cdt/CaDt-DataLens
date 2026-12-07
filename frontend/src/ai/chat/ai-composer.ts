@@ -24,12 +24,14 @@ import {openEditMenu} from '../../core/ui/edit-menu.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {sessionImageBytes} from '../panel/pure-metrics.ts';
+import {ELEMENT_MAX_ATTACHMENTS, elementDedupKeys} from './ai-element-attachment.ts';
 
 function attachmentChipPrefix(item: any) {
     if (item.kind === 'skill') return '技能 · ';
     if (item.kind === 'selection') return '选中 · ';
     if (item.kind === 'selection_reference') return '引用选区 · ';
     if (item.kind === 'reference') return '引用 · ';
+    if (item.kind === 'element') return '元素 · ';
     if (item.kind === 'video') return '视频 · ';
     return '文件 · ';
 }
@@ -306,6 +308,11 @@ export type AIComposerDeps = {
         adopt: () => string | null;
         invalidate: (reason?: string) => void;
     } | null;
+    /**
+     * 展开编辑标签页出口（可选）：在内容区打开当前会话的大编辑面，与输入区双向同步。
+     * 未注入（浮窗 / dev mock）时右上角入口与 + 菜单项不生效。
+     */
+    openComposerExpandTab?: (spec: {sessionId: string; title?: string}) => unknown;
 };
 
 export function createAIComposer(ctx: AIComposerDeps) {
@@ -371,6 +378,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
     // 切回会从草稿复活出已排队的文本（排队消息回流输入框实测）。未注入时跳过。
     const dropComposerDraft = typeof ctx.dropComposerDraft === 'function' ? ctx.dropComposerDraft : null;
     const suggestion = ctx.suggestion || null;
+    // 展开编辑出口（未注入时右上角入口与 + 菜单项不生效）
+    const openComposerExpandTab = typeof ctx.openComposerExpandTab === 'function' ? ctx.openComposerExpandTab : null;
     const escDoubleTap = createShiftDoubleTap({key: 'Escape'});
 
     // —— 随域迁入的输入区状态（原 ai-panel.js 闭包级）——
@@ -498,6 +507,28 @@ export function createAIComposer(ctx: AIComposerDeps) {
     function addAttachment(item: any) {
         if (suggestion) suggestion.invalidate('attachment');
         if (!item) return false;
+        if (item.kind === 'element') {
+            // 内置浏览器拾取到的元素：正文自解释（选择器/尺寸/样式/组件），没有本地源码 path。
+            const picks = Array.isArray(item.picks) ? item.picks : [];
+            if (!picks.length) return false;
+            const existing = attachments
+                .filter((current: any) => current.kind === 'element')
+                .reduce((keys: string[], current: any) => keys.concat(elementDedupKeys(current)), [] as string[]);
+            const keys = elementDedupKeys(item);
+            if (keys.length && keys.every((key: string) => existing.includes(key))) {
+                flash('该元素已在输入区');
+                return false;
+            }
+            if (attachments.filter((current: any) => current.kind === 'element').length >= ELEMENT_MAX_ATTACHMENTS) {
+                flash('每条消息最多附加 ' + ELEMENT_MAX_ATTACHMENTS + ' 组页面元素，请先移除一些', true);
+                return false;
+            }
+            item.id = 'att-' + (nextAttachSeq());
+            attachments.push(item);
+            renderAttachments();
+            el.input && el.input.focus();
+            return true;
+        }
         if (item.kind === 'image') {
             // 模型条目未勾选图像输入时拒绝附加（粘贴 / 拖拽 / 文件对话框统一走这里）
             const entry = entryOf(currentSession());
@@ -800,6 +831,36 @@ export function createAIComposer(ctx: AIComposerDeps) {
         }
     }
 
+    // 内置浏览器元素拾取：附件对象由 ai-element-attachment.ts 构造（picks + 自解释正文）。
+    function attachElement(item: any) {
+        return addAttachment(item);
+    }
+
+    // 元素截图：后端/注入通道给的是 dataURL（mock 与新路径）或纯 base64（旧路径），
+    // 统一成 dataURL 后走与粘贴图片同一条降采样 + 预算链。
+    async function attachImageDataUrl(name: any, dataUrl: any) {
+        const sessionId = composerSessionId();
+        try {
+            let text = String(dataUrl == null ? '' : dataUrl);
+            if (!text) return false;
+            if (!text.startsWith('data:')) text = 'data:image/png;base64,' + text;
+            if (!text.startsWith('data:image/')) throw new Error('不是图片数据');
+            const file = dataUrlToFile(text, String(name || '元素截图.png'));
+            if (!file) throw new Error('图片数据无法解析');
+            const limits = imageLimits() || FALLBACK_IMAGE_LIMITS;
+            const current = attachments.filter((item: any) => item.kind === 'image');
+            const sourceCheck = checkSourceBatch(limits, current, [file]);
+            if (!sourceCheck.ok) throw new Error(sourceCheck.reason!);
+            const prepared = await prepareImageAttachment(file);
+            prepared.kind = 'image';
+            prepared.label = prepared.name;
+            return sameComposerSession(sessionId) && addAttachment(prepared);
+        } catch (e: any) {
+            flash('附加元素截图失败：' + ((e && e.message) || e), true);
+            return false;
+        }
+    }
+
     async function attachCurrentFile() {
         const context = getWorkspaceContext() || {};
         const path = context.activeFile && context.activeFile.path;
@@ -1033,6 +1094,33 @@ export function createAIComposer(ctx: AIComposerDeps) {
         const line = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 13) * 1.5;
         const max = Math.round(line * 8 + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0));
         el.input.style.height = Math.min(max, Math.max(44, el.input.scrollHeight)) + 'px';
+        updateExpandButton(line);
+    }
+
+    // 展开编辑入口显隐：视觉行数超过 4 行才出现（长行折行也算行数，按 scrollHeight / 行高估）。
+    // 浮窗没有内容区标签页，入口恒隐藏（与支线出口置 null 同口径）。
+    function updateExpandButton(lineHeight: number) {
+        const btn = (el as any).expandBtn as HTMLElement | null | undefined;
+        if (!btn || !el.input) return;
+        if (typeof window !== 'undefined' && (window as any).__aiFloatWindow) {
+            btn.classList.add('hidden');
+            return;
+        }
+        const text = String(el.input.value || '');
+        if (!text.trim()) {
+            btn.classList.add('hidden');
+            return;
+        }
+        const lines = Math.max(1, Math.round(el.input.scrollHeight / Math.max(1, lineHeight)));
+        btn.classList.toggle('hidden', lines <= 4);
+    }
+
+    // 打开当前会话的展开编辑标签页（经宿主出口；浮窗/未注入时静默无操作）。
+    function openExpandEditor() {
+        const sessionId = composerSessionId();
+        if (!sessionId || typeof openComposerExpandTab !== 'function') return;
+        const session = currentSession();
+        openComposerExpandTab({ sessionId, title: session && session.title ? String(session.title) : undefined });
     }
 
     // 提交防重入锁：一次轻按 Enter 可能派发两次 keydown（键盘重复 / 中文输入法确认候选词的双事件），而 submitText →
@@ -1375,6 +1463,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
         prepareVideoAttachment,
         attachPath,
         attachImagePath,
+        attachImageDataUrl,
+        attachElement,
         attachVideoPath,
         attachSelection,
         referencePath,
@@ -1397,6 +1487,21 @@ export function createAIComposer(ctx: AIComposerDeps) {
         attachCurrentFile,
         pickAttachmentFiles,
         showAIEditMenu,
+        openExpandEditor,
+        removeAttachmentById: (id: unknown) => {
+            attachments = attachments.filter((current: any) => current.id !== id);
+            if (suggestion) suggestion.invalidate('attachment-remove');
+            renderAttachments();
+            ctx.ui.updateContextCount();
+        },
+        renderAttachmentsInto: (container: HTMLElement, handlers: {
+            onRemove: (item: unknown) => void;
+            onImageClick: (item: unknown) => void;
+            onQuoteClick: (item: unknown) => void;
+            onFileClick: (item: unknown) => void;
+        }) => {
+            renderAttachmentChips(container, attachments, handlers);
+        },
         getAttachments: () => attachments,
         setAttachments: (value: any) => {
             if (suggestion) suggestion.invalidate('set-attachments');

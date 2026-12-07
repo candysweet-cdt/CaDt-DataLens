@@ -128,8 +128,10 @@ BrowserSetBounds
 BrowserSetViewport
 BrowserSetVisible
 BrowserSnapshot
+BrowserStartPick
 BrowserState
 BrowserStop
+BrowserStopPick
 BrowserStow
 CancelReadingSearch
 CancelUpdateDownload

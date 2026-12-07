@@ -52,6 +52,8 @@ export interface AIPanelHost {
     findDocByPath: any;
     fitActiveTerm: any;
     flash: any;
+    /** 内置浏览器元素拾取：当前激活浏览器标签页 → 进入拾取态（main.ts 的 pickBrowserElement）。 */
+    pickBrowserElement: any;
     getPanel: any;
     isEditorCollapsed: any;
     /** AI 浏览器首次创建是否切前台（main.ts 的 browserShouldAutoShow：内容区空 + 面板在本会话）。 */
@@ -89,6 +91,7 @@ export interface AIPanelHost {
     openPath: any;
     openSettings: any;
     openSideChatTab: any;
+    openComposerExpandTab: any;
     openTargets: any;
     openVirtualDoc: any;
     parentDirOf: any;
@@ -216,6 +219,8 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
         openAgentTeamTab: (...args: any[]) => host.openAgentTeamTab(...args),
         // 支线对话标签页：完整会话渲染在内容区，面板继续显示主对话
         openSideChatTab: (...args: any[]) => host.openSideChatTab(...args),
+        // 输入区展开编辑标签页：长文大编辑面，与输入区双向同步
+        openComposerExpandTab: (...args: any[]) => host.openComposerExpandTab(...args),
         // G6 面板化：群聊视图挂载与群切换枢纽。host.aiGroupView 在本函数后段才创建，
         // 用惰性闭包取最新值；groupHub 供面板更多菜单与群聊视图切换弹层共用。
         mountGroupChatView: (spec: any, host: any) => (host.aiGroupView ? host.aiGroupView.mountPanel(spec, host) : null),
@@ -522,6 +527,7 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
             baseName: (path: any) => host.baseNameOf(path),
             recent: () => host.readRecentOpen().filter((entry: any) => entry && entry.isDir && entry.path),
         },
+        pickBrowserElement: () => host.pickBrowserElement(),
         getSelection: () => {
             const text = host.selectedText();
             if (!host.docSvc.file || !text) return null;

@@ -22,6 +22,8 @@ export type AiPanelHostDeps = {
     getSelectedText: () => string;
     /** 文档光标位置（判断选区是否真的有范围）。 */
     docCaret: (doc: any) => any;
+    /** 页面元素拾取结果 → composer 附件（归一化在组合根注入，shell 不 import ai 域）。 */
+    toAttachment: (payload: any) => any;
 };
 
 export function createAiPanelHost(deps: AiPanelHostDeps) {
@@ -128,6 +130,42 @@ export function createAiPanelHost(deps: AiPanelHostDeps) {
         if (panel) panel.setMode(mode);
     }
 
+    // 内置浏览器元素拾取结果 → AI 输入区：附件（选择器/尺寸/样式/组件源文件）+ 带高亮框的截图，
+    // 输入区为空时预填一句。浮窗态不跨窗口投递（主文档取不到 #ai-panel 时直接提示停靠）。
+    function attachBrowserElement(payload: any, shot: string | null, name?: string): boolean {
+        const panel = ensure();
+        const inThisWindow = typeof document !== 'undefined' && !!document.getElementById('ai-panel');
+        if (!panel || !inThisWindow || typeof panel.attachElement !== 'function') {
+            deps.flash('AI 面板不可用（悬浮窗口模式请先把面板停靠回主窗口）', true);
+            return false;
+        }
+        const item = deps.toAttachment(payload);
+        if (!item) {
+            deps.flash('没有识别到可附加的元素', true);
+            return false;
+        }
+        panel.open(true);
+        if (panel.attachElement(item) === false) return false;
+        if (shot) {
+            try {
+                if (typeof panel.attachImageDataUrl === 'function') {
+                    void panel.attachImageDataUrl(name || '元素截图', shot);
+                }
+            } catch (e) {
+                // 忽略原因：截图附加失败不影响元素文本上下文（画像预算 / 模型未开图像输入都会走到这里）
+                console.warn('[pick] 附加元素截图失败', e);
+            }
+        }
+        try {
+            const draft = typeof panel.getDraft === 'function' ? panel.getDraft() : '';
+            if (!draft) panel.bridgeSetDraft('请修改网页上的这个元素：');
+        } catch (e) {
+            // 忽略原因：预填失败不影响已附加的附件，用户自己写提示词即可
+            console.warn('[pick] 预填提示失败', e);
+        }
+        return true;
+    }
+
     return {
         aiEditorReferenceMenuItems,
         aiReferenceFileMenuItems,
@@ -136,5 +174,6 @@ export function createAiPanelHost(deps: AiPanelHostDeps) {
         openAIPanelWithDraft,
         setAIPanelMode,
         toggleAIPanel,
+        attachBrowserElement,
     };
 }

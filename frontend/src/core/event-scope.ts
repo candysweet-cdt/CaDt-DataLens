@@ -89,6 +89,7 @@ export const EVENT_SCOPES = Object.freeze({
     'run-out': 'owned',
     'run-exit': 'owned',
     'browser-nav': 'owned',
+    'browser-pick': 'owned',
     'browser-title': 'owned',
     'browser-error': 'owned',
     'reading-search-progress': 'owned',

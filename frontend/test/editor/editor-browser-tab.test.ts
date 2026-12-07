@@ -883,3 +883,165 @@ test('切回可见时强制抓新帧：从隐藏态恢复的那一帧 force=true
         else g.window = prevWindow;
     }
 });
+
+// ---- 视口形态自愈：doc 与 surface 不一致时，同步前先收敛 ----
+// 事故背景：其它入口（后台 AI 改视口 / 视图重建）只更新了 doc 与后端、没碰 DOM，
+// 于是 doc 已是「自适应」而 surface 还留着固定视口的类与 1280px 内联宽度——
+// 页面继续按 1280 布局，右边被裁、底部多一条横向滚动条，按钮上却写着「自适应」。
+
+// 带真实 classList 的 surface 桩（fakeSurfaceIn 的 classList 是空壳，验不了类名）
+function surfaceWithClasses(viewRect, toolbarH) {
+    const el = fakeEl(null);
+    const classes = new Set();
+    el.classList = {
+        add(n) { classes.add(n); },
+        remove(n) { classes.delete(n); },
+        toggle(n, on) { if (on === undefined ? !classes.has(n) : on) classes.add(n); else classes.delete(n); },
+        contains(n) { return classes.has(n); },
+    };
+    el.parentElement = {
+        isConnected: true,
+        getBoundingClientRect: () => viewRect,
+        querySelector: (sel) => (sel === '.browser-toolbar'
+            ? {getBoundingClientRect: () => rect(0, 0, viewRect.width, toolbarH)}
+            : null),
+    };
+    el.getBoundingClientRect = () => {
+        const availW = viewRect.width;
+        const availH = viewRect.height - toolbarH;
+        const w = el.style.width ? parseFloat(el.style.width) : availW;
+        const h = el.style.height ? parseFloat(el.style.height) : availH;
+        const left = (availW - w) / 2;
+        const top = toolbarH + (availH - h) / 2;
+        return rect(left, top, left + w, top + h);
+    };
+    el.getClientRects = () => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 ? [r] : [];
+    };
+    return el;
+}
+
+test('视口自愈：doc 是自适应时清掉 surface 残留的固定视口类与内联宽高，按容器尺寸上报', async () => {
+    const prevDocument = g.document;
+    const prevWindow = g.window;
+    try {
+        const calls = [];
+        const dom = fakeDom({popups: []});
+        g.document = dom;
+        g.window = {devicePixelRatio: 1};
+        const surface = surfaceWithClasses(rect(0, 0, 900, 600), 36);
+        dom.elementsFromPoint = () => [surface];
+        // 残留态：类 + 1280×800 内联尺寸（旧固定视口留下的），doc 却说自适应
+        surface.classList.add('browser-surface-fixed');
+        surface.style.width = '1280px';
+        surface.style.height = '800px';
+        surface.style.flex = 'none';
+        surface.style.margin = 'auto';
+        const doc: any = {id: 'b1', browser: true, browserEl: surface, browserUrl: 'https://example.com', browserViewport: {mode: 'fit'}};
+        const backend = {
+            BrowserSetBounds: async (...args) => { calls.push(args); },
+            BrowserSetVisible: async () => {},
+            BrowserSnapshot: async () => '',
+        };
+        const mod = moduleFor(doc, {backend});
+        mod.syncBrowserTab(doc);
+        await nextTick();
+
+        assert.equal(surface.classList.contains('browser-surface-fixed'), false, '固定视口类必须撤掉');
+        assert.equal(surface.style.width, '', '内联宽度归零，surface 回到 flex 填充');
+        assert.equal(surface.style.height, '');
+        assert.equal(surface.style.flex, '');
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0][3], 900, '上报的是当前容器宽，不是残留的 1280');
+        assert.equal(calls[0][5], 0, '自适应传 0 视口');
+        assert.equal(doc.browserApplied.vpW, 0);
+    } finally {
+        if (prevDocument === undefined) delete g.document;
+        else g.document = prevDocument;
+        if (prevWindow === undefined) delete g.window;
+        else g.window = prevWindow;
+    }
+});
+
+test('视口自愈：doc 是固定视口而 surface 还是自适应形态时，补上固定尺寸并带视口上报', async () => {
+    const prevDocument = g.document;
+    const prevWindow = g.window;
+    try {
+        const calls = [];
+        const dom = fakeDom({popups: []});
+        g.document = dom;
+        g.window = {devicePixelRatio: 1};
+        const surface = surfaceWithClasses(rect(0, 0, 900, 600), 36);
+        dom.elementsFromPoint = () => [surface];
+        // 视图创建前 doc 已被（AI 后台）设成固定视口：surface 还是自适应形态
+        const doc: any = {
+            id: 'b1', browser: true, browserEl: surface, browserUrl: 'https://example.com',
+            browserViewport: {mode: 'fixed', width: 1280, height: 720},
+        };
+        const backend = {
+            BrowserSetBounds: async (...args) => { calls.push(args); },
+            BrowserSetVisible: async () => {},
+            BrowserSnapshot: async () => '',
+        };
+        const mod = moduleFor(doc, {backend});
+        mod.syncBrowserTab(doc);
+        await nextTick();
+
+        assert.equal(surface.classList.contains('browser-surface-fixed'), true, '必须补上固定视口类');
+        assert.equal(surface.style.width, '900px', '固定视口按容器 contain 缩放');
+        assert.equal(surface.style.height, '506px');
+        assert.equal(calls[0][3], 900);
+        assert.equal(calls[0][5], 1280, '逻辑视口原样交给后端');
+        assert.equal(doc.browserApplied.vpH, 720);
+    } finally {
+        if (prevDocument === undefined) delete g.document;
+        else g.document = prevDocument;
+        if (prevWindow === undefined) delete g.window;
+        else g.window = prevWindow;
+    }
+});
+
+test('自定义视口尺寸：弹窗用两个字段（宽 / 高），提交值按「宽×高」解析', async () => {
+    const prevDocument = g.document;
+    const prevWindow = g.window;
+    try {
+        const dom = fakeDom({popups: []});
+        g.document = dom;
+        g.window = {devicePixelRatio: 1};
+        const surface = fakeSurfaceIn(rect(0, 0, 900, 600), 36);
+        dom.elementsFromPoint = () => [surface];
+        const doc: any = {
+            id: 'b1', browser: true, browserEl: surface, browserUrl: 'https://example.com',
+            browserViewport: {mode: 'fixed', width: 1024, height: 768},
+        };
+        const backend = {
+            BrowserSetBounds: async () => {},
+            BrowserSetVisible: async () => {},
+            BrowserSnapshot: async () => '',
+        };
+        let captured: any = null;
+        const mod = moduleFor(doc, {backend, openNameDialog: (opts: any) => { captured = opts; }});
+        mod.showBrowserViewportDialog(doc);
+
+        assert.ok(captured, '应打开命名对话框');
+        assert.equal(captured.title, '自定义视口尺寸');
+        assert.equal(captured.fields.length, 2, '宽、高各一个输入框，不再是一个「1280×800」文本框');
+        assert.deepEqual(captured.fields.map((f: any) => f.label), ['宽（像素）', '高（像素）']);
+        assert.deepEqual(captured.fields.map((f: any) => f.value), ['1024', '768']);
+        assert.equal('value' in captured, false, '不再走单框的 value/placeholder');
+
+        await captured.onSubmit('1280×800');
+        assert.equal(doc.browserViewport.mode, 'fixed');
+        assert.equal(doc.browserViewport.width, 1280);
+        assert.equal(doc.browserViewport.height, 800);
+        await nextTick(); // 等提交触发的同步回调跑完，别在测试结束后访问桩
+
+        await assert.rejects(async () => captured.onSubmit('9999×100'), /200–8000/);
+    } finally {
+        if (prevDocument === undefined) delete g.document;
+        else g.document = prevDocument;
+        if (prevWindow === undefined) delete g.window;
+        else g.window = prevWindow;
+    }
+});

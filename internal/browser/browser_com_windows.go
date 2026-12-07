@@ -300,6 +300,43 @@ func wvInitScript(wv *edge.ICoreWebView2, script string) error {
 	return nil
 }
 
+// wvSlotRemoveInitScript 是 ICoreWebView2::RemoveScriptToExecuteOnDocumentCreated
+// （与 wvSlotInitScript=27 相邻，库内 iCoreWebView2Vtbl 字段顺序：Add/Remove 成对）。
+const wvSlotRemoveInitScript = 28
+
+// wvAddInitScriptToken 注册「每个新文档创建时执行」的脚本并取回 token。
+// 与 wvInitScript 的差别只在 token 出参：常驻守卫脚本不需要撤销，拾取脚本必须能按 token 撤掉，
+// 否则一次拾取结束后脚本还会跟着之后每个新文档（含跨域 iframe）执行。
+// 注意：AddScriptToExecuteOnDocumentCreated 的作用域是所有帧（含跨域子帧），
+// 这正是跨域 iframe 拾取不需要另建 Frame 接口的原因。
+func wvAddInitScriptToken(wv *edge.ICoreWebView2, script string) (int64, error) {
+	scriptPtr, err := windows.UTF16PtrFromString(script)
+	if err != nil {
+		return 0, err
+	}
+	var token int64
+	hr, _, _ := syscall.SyscallN(wvProc(wv, wvSlotInitScript),
+		uintptr(unsafe.Pointer(wv)), uintptr(unsafe.Pointer(scriptPtr)), uintptr(unsafe.Pointer(&token)))
+	if int32(hr) < 0 {
+		return 0, fmt.Errorf("AddScriptToExecuteOnDocumentCreated 0x%08x", uint32(hr))
+	}
+	return token, nil
+}
+
+// wvRemoveInitScript 撤销一次初始化脚本注册。失败只记录，不影响调用方收尾：
+// 实例关闭 / 导航后注册自然失效，残留最多让脚本在新文档里再装一次（install 幂等，见拾取脚本）。
+func wvRemoveInitScript(wv *edge.ICoreWebView2, token int64) error {
+	if wv == nil || token == 0 {
+		return nil
+	}
+	hr, _, _ := syscall.SyscallN(wvProc(wv, wvSlotRemoveInitScript),
+		uintptr(unsafe.Pointer(wv)), uintptr(token))
+	if int32(hr) < 0 {
+		return fmt.Errorf("RemoveScriptToExecuteOnDocumentCreated 0x%08x", uint32(hr))
+	}
+	return nil
+}
+
 // wvCallExecScriptStart 在宿主线程发起 ExecuteScript（handler 拿 JSON 结果，等待在调用方）。
 func wvCallExecScriptStart(wv *edge.ICoreWebView2, script string) (*browserCDPHandler, error) {
 	scriptPtr, err := windows.UTF16PtrFromString(script)

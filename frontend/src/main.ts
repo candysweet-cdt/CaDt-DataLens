@@ -26,6 +26,7 @@ import {installWindowCloseHandlers} from './shell/windows/window-close.ts';
 import {createQuickSwitchEntries} from './shell/palette/quick-switch-entries.ts';
 import {els} from './shell/windows/dom-refs.ts';
 import {APP_SETTING_RULES} from './core/setting-rules.ts';
+import './core/range-fill.ts'; // 滑杆自绘的填充比例同步（--slider-fill，见 core/range-fill.ts 头注）
 // 全局样式按原 style.css 的行序拆成 8 个文件（2026-12 P4）。
 // **顺序不能改**：CSS 靠后出现的同名规则优先级更高，顺序一变层叠就会变。
 // 生产环境仍是单个 bundle（Vite 打包），拆分只影响源码定位，不影响运行时。
@@ -176,6 +177,8 @@ import {createShortcutRouter} from './shell/palette/shortcut-router.ts';
 import {createGlobalKeydown} from './shell/global-keydown.ts';
 import {subscribeTerminalEvents} from './shell/terminal-events.ts';
 import {subscribeBrowserEvents} from './shell/browser-events.ts';
+import {createBrowserElementPickController} from './editor/views/browser-element-pick-controller.ts';
+import {elementAttachmentOf, normalizeElementPayload} from './ai/chat/ai-element-attachment.ts';
 import {subscribeAIPanelEvents} from './shell/ai-panel-events.ts';
 import {createBookmarkUi} from './editor/bookmarks/bookmark-ui.ts';
 import {createWindowModes} from './shell/windows/window-modes.ts';
@@ -377,6 +380,12 @@ const debugConsole = createDebugConsole({
         } catch (e) {}
     },
     onExport: (name: any, text: any) => exportDebugConsoleLog(name, text),
+    // 工具栏最右侧「开发者工具」图标：openDevTools 在下方 appLinks 解构（约 2904 行），
+    // 这里只包一层箭头延迟求值，点击时它早已初始化；失败提示由 app-links 内部处理。
+    onDevTools: () => {
+        // 忽略原因：openDevTools 内部已 flash + logFrontend，同步抛出只会是 TDZ 未初始化
+        try { (openDevTools as any)(); } catch (e) { /* 忽略原因：见上 */ }
+    },
 });
 
 // 导出调试控制台日志：弹出保存对话框并写文件；取消时静默
@@ -545,7 +554,7 @@ async function refreshLogPath() {
 
 // DOM 元素引用表（MB12）：shell/dom-refs.ts
 
-// 服务容器（core/container.ts）：状态的所有者按依赖顺序装配、反向销毁。
+// 服务容器（core/ui/container.ts）：状态的所有者按依赖顺序装配、反向销毁。
 // 每完成一个域的服务化，就在这里注册一行；服务间依赖写在 deps 上。
 // 服务 id → 实例类型：只有真正注册到容器的服务才能登记；settings / notify / ui 三个服务由
 // createSettingsUI 手工装配、不经容器，登记它们会让 get('settings') 类型通过而运行时报「未注册」。
@@ -571,7 +580,7 @@ services.register({id: 'workspace', create: () => new WorkspaceService()});
 const wsSvc = services.get('workspace');
 // 窗口级提问服务（拆分工作单 B21）：AI 向用户提问的在途请求 / resolve / 计时器 / 暂停剩余 /
 // 未提交草稿 / 终态归它所有（state/ai-user-questions-service.ts）。懒创建，面板构造时经
-// buildAIPanelDeps 注入**同一实例**；容器销毁时 dispose 会把未结算请求按「窗口已关闭」归还。
+// buildAIPanelDeps 注入**同一实例**；dispose 会把未结算请求按「窗口已关闭」归还（组合根暂未接退出路径）。
 services.register({
     id: 'ai-user-questions',
     create: () => new AIUserQuestionsService(),
@@ -871,11 +880,29 @@ const aiPanelHost = createAiPanelHost({
     getFile: () => docSvc.file,
     getSelectedText: () => selectedText(),
     docCaret: (doc: any) => appActionDocCaret(doc),
+    // 页面元素拾取载荷 → 附件（白名单重建在 ai/chat/ai-element-attachment.ts，shell 不直接 import ai 域）
+    toAttachment: (payload: any) => {
+        const normalized = normalizeElementPayload(payload);
+        return normalized ? elementAttachmentOf(normalized) : null;
+    },
 });
 const {
     aiEditorReferenceMenuItems, aiReferenceFileMenuItems, aiReferencePath,
     attachPathsToAI, openAIPanelWithDraft, setAIPanelMode, toggleAIPanel,
+    attachBrowserElement,
 } = aiPanelHost;
+
+// 内置浏览器元素拾取：editor 域的会话 controller → 宿主桥（attachBrowserElement）。
+// controller 在编辑器初始化之后创建（见 subscribeBrowserEvents 前），这里先留好转发入口。
+let browserElementPickCtl: any = null;
+function pickBrowserElement(doc?: any) {
+    const target = doc || docSvc.file;
+    if (!browserElementPickCtl) {
+        flash('页面元素拾取尚未就绪', true);
+        return;
+    }
+    browserElementPickCtl.pickBrowserElement(target);
+}
 
 const editorCollapse = createEditorCollapse({
     ensurePanel: () => { if (!aiPanel) initAIPanel(); return aiPanel; },
@@ -1199,6 +1226,8 @@ const {
 // 「已有未保存修改」的文档不触发保存（两条路径接到不同实现）。
 docSvc.bindAutoSave(scheduleAutoSave, cancelAutoSave);
 const editorGroupsMod = createEditorGroups({
+    // 浏览器工具栏的准星按钮（editor 域）→ 组合根的拾取入口
+    pickBrowserElement: (doc: any) => pickBrowserElement(doc),
     set currentMode(v) { docSvc.currentMode = v; },
     set dirty(v) { docSvc.dirty = v; },
     set file(v) { docSvc.file = v; },
@@ -1230,6 +1259,7 @@ const editorGroupsMod = createEditorGroups({
     get createAgentView() { return createAgentView; },
     get createAgentTeamView() { return createAgentTeamView; },
     get createSideChatView() { return createSideChatView; },
+    get createComposerExpandView() { return createComposerExpandView; },
     get createGroupMemberView() { return createGroupMemberView; },
     get createOrchestrationView() { return createOrchestrationView; },
     get createBgTermView() { return createBgTermView; },
@@ -1999,6 +2029,7 @@ function initAIPanel() {
     if (!panelEl) return;
     const deps = buildAIPanelDeps({
         get els() { return els; },
+        get pickBrowserElement() { return pickBrowserElement; },
         getPanel: () => aiPanel,
         get isEditorCollapsed() { return isEditorCollapsed; },
         // AI 浏览器首次创建是否切前台（browser_* 与 app_control 共用同一判定）
@@ -2079,6 +2110,7 @@ function initAIPanel() {
         get openPath() { return openPath; },
         get openSettings() { return openSettings; },
         get openSideChatTab() { return openSideChatTab; },
+        get openComposerExpandTab() { return openComposerExpandTab; },
         get openVirtualDoc() { return openVirtualDoc; },
         get pluginHostWiring() { return pluginHostWiring; },
         get pluginToolsMod() { return pluginToolsMod; },
@@ -2820,6 +2852,7 @@ const namedSessions = createNamedSessions(() => ({
         openAgentTab,
         openAgentTeamTab,
         openSideChatTab,
+        openComposerExpandTab,
         openGroupMemberTab,
         openOrchestrationTab,
         openDbTableTab,
@@ -2953,6 +2986,7 @@ const paletteActions = createPaletteActions({
 // 菜单条各下拉的菜单项清单（MB8）：shell/menu-items.ts。
 // 全部 deps 延迟求值：本文件的创建点早于多数被调用符号的定义，裸引用会在模块求值期 TDZ 崩溃。
 const menuItems = createMenuItems({
+    pickBrowserElement: () => pickBrowserElement(),
     currentMode: () => docSvc.currentMode, file: () => docSvc.file, docs: () => docSvc.docs, workspaceFolder: () => wsSvc.folder,
     closedTabs: () => docSvc.closedTabs, settings: () => settings, terminalUI: () => terminalUI, developerMode: () => developerMode,
     rtFullscreen: () => rtFullscreen, aiPanel: () => aiPanel, editor: () => docSvc.editor, palette: () => palette,
@@ -2978,7 +3012,6 @@ const menuItems = createMenuItems({
     openAppPageTab: (...a: any[]) => (openAppPageTab as any)(...a), getPluginCommands: (...a: any[]) => (getPluginCommands as any)(...a), commandAppliesTo: (...a: any[]) => (commandAppliesTo as any)(...a), pluginCommandEnv: (...a: any[]) => (pluginCommandEnv as any)(...a),
     evalCommandWhen: (...a: any[]) => (evalCommandWhen as any)(...a), runPluginCommand: (...a: any[]) => (runPluginCommand as any)(...a), checkForUpdates: (...a: any[]) => (checkForUpdates as any)(...a), showChangelog: (...a: any[]) => (showChangelog as any)(...a),
     showTutorial: (...a: any[]) => (showTutorial as any)(...a), openExternalUrl: (...a: any[]) => (openExternalUrl as any)(...a), showTerms: (...a: any[]) => (showTerms as any)(...a), showPrivacy: (...a: any[]) => (showPrivacy as any)(...a),
-    openDevTools: (...a: any[]) => (openDevTools as any)(...a),
 });
 
 // ===== 资源管理器快捷键（复制 / 剪切 / 粘贴 / 撤销 / 全局 keydown）=====
@@ -3002,6 +3035,7 @@ document.addEventListener('cut', (e: any) => {
 // 全局快捷键分发：实现搬 shell/global-keydown.ts（原 333 行内联回调，超单函数红线）。
 // 这里只做依赖装配；动作链顺序与三态语义（consumed / matched / none）见该模块文件头。
 const handleGlobalKeydown = createGlobalKeydown({
+    pickBrowserElement: () => pickBrowserElement(),
     isGlobalSearchOpen: () => isGlobalSearchOpen(),
     shiftDoubleTap: {onKeyDown: (e: any) => shiftDoubleTap.onKeyDown(e)},
     keymap,
@@ -3250,6 +3284,13 @@ installWindowCloseHandlers({
     }, 800);
     // 浏览器标签事件与显隐兜底（shell/browser-events.ts）：返回值是卸载函数，
     // 卸载会移除 resize 监听并清 250ms 定时器（组合根当前不主动卸载）。
+    browserElementPickCtl = createBrowserElementPickController({
+        backend,
+        flash: (msg: any, isErr?: boolean) => flash(msg, isErr),
+        onPicked: (doc: any, payload: any, shot: string | null) => {
+            attachBrowserElement(payload, shot);
+        },
+    });
     subscribeBrowserEvents({
         appEvents,
         getDocs: () => docSvc.docs,
@@ -3259,6 +3300,9 @@ installWindowCloseHandlers({
         syncAllBrowserTabs: () => syncAllBrowserTabs(),
         getActiveElement: () => document.activeElement,
         window,
+        onBrowserPick: (doc: any, payload: any) => {
+            if (browserElementPickCtl) browserElementPickCtl.deliverLive(doc.id, payload);
+        },
     });
     // 终端事件（shell/terminal-events.ts）：输出缓冲/回放、退出标记、独立窗口交还。
     subscribeTerminalEvents({
@@ -3548,6 +3592,7 @@ const {
     createAgentView,
     createAgentTeamView,
     createSideChatView,
+    createComposerExpandView,
     createGroupMemberView,
     openGroupMemberTab,
     createOrchestrationView,
@@ -3563,6 +3608,7 @@ const {
     openAgentTab,
     openAgentTeamTab,
     openSideChatTab,
+    openComposerExpandTab,
     openBgTermTab,
     openBrowserTab,
     materializeBrowserTab,

@@ -50,6 +50,7 @@ export interface GlobalKeydownDeps {
     // ── 域动作 ──
     toggleSidebarView: (view: string) => void;
     toggleAIPanel: () => void;
+    pickBrowserElement: () => void;
     openInNewWindows: (paths: string[]) => void;
     jumpBookmark: (delta: number) => void;
     openBookmarkList: () => void;
@@ -214,6 +215,7 @@ export function createGlobalKeydown(deps: GlobalKeydownDeps): (e: any) => void {
         if (deps.keymap.is(kb, 'view.structure')) toggleSidebarViewAndStop(e, 'structure');
         else if (deps.keymap.is(kb, 'view.chats')) toggleSidebarViewAndStop(e, 'chats');
         else if (deps.keymap.is(kb, 'ai.togglePanel')) { stop(e); deps.toggleAIPanel(); }
+        else if (deps.keymap.is(kb, 'ai.pickBrowserElement')) { stop(e); deps.pickBrowserElement(); }
         else if (deps.keymap.is(kb, 'file.openInNewWindow')) {
             stop(e);
             const file = deps.getFile();

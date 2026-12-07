@@ -277,7 +277,11 @@ type browserInstance struct {
 	physHeight int
 	zoom       float64
 	dead       atomic.Bool // 内核错误后隔离：该实例不再接受操作，只等关闭
-	emit       func(event string, data interface{})
+	// 页面元素拾取态（宿主线程读写）：picking 为真时页面发来的 cadt-pick: 消息才会上报；
+	// pickToken 是 AddScriptToExecuteOnDocumentCreated 的注册 token，收尾时必须撤掉。
+	picking   bool
+	pickToken int64
+	emit      func(event string, data interface{})
 }
 
 func (i *browserInstance) logf(level, format string, args ...any) {
@@ -504,6 +508,14 @@ func browserCreateOnHost(inst *browserInstance, hwnd uintptr) error {
 			if inst.emit != nil {
 				inst.emit("browser-error", map[string]interface{}{"id": inst.id})
 			}
+		})
+	}
+	// 页面 → 宿主的实时通道：拾取脚本与 iframe 子帧都用 chrome.webview.postMessage 回传。
+	// 库会把每条消息原样回显给页面（chromium.go 的 MessageReceived 末尾 PostWebMessageAsString），
+	// 因此这里必须自己按前缀 + 拾取态过滤，页面普通 postMessage 一律丢弃。
+	c.MessageCallback = func(message string, _ *edge.ICoreWebView2, _ *edge.ICoreWebView2WebMessageReceivedEventArgs) {
+		browserCallbackGuard(inst, "MessageReceived", func() {
+			browserPageMessage(inst, message)
 		})
 	}
 	inst.chromium = c

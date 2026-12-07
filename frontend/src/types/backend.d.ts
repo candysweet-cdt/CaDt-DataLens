@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，479 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，481 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 301 / 含 unknown 178 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 303 / 含 unknown 178 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -222,9 +222,11 @@ export interface Backend {
     BrowserSetViewport(id: string, width: number, height: number): Promise<void>;
     BrowserSetVisible(id: string, visible: boolean): Promise<void>;
     BrowserSnapshot(id: string): Promise<string>;
+    BrowserStartPick(id: string, script: string): Promise<void>;
     /** @go BrowserState(id string) → (map[string]interface{}, error) */
     BrowserState(id: string): Promise<Record<string, unknown>>;
     BrowserStop(id: string): Promise<void>;
+    BrowserStopPick(id: string): Promise<void>;
     BrowserStow(id: string, viewportWidth: number, viewportHeight: number): Promise<void>;
     CancelReadingSearch(requestID: string): Promise<void>;
     /** @go CancelUpdateDownload() → (UpdateDownloadState) // 待补: UpdateDownloadState */

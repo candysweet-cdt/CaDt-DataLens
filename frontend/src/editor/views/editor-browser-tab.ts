@@ -224,23 +224,48 @@ function parseBrowserViewportText(text?: any) {
     return {mode: 'fixed', width, height};
 }
 
-function applyBrowserViewport(doc?: any) {
+// surface 形态的两个小工具：真实 DOM 走 classList，测试桩（没有完整 classList）退回
+// className 字符串——sync 每次都会碰这块，不能让桩少一个方法就把整条同步链打断。
+const BROWSER_SURFACE_FIXED = 'browser-surface-fixed';
+
+function surfaceToggleClass(surface?: any, name?: any, on?: any) {
+    const list = surface && surface.classList;
+    if (list && typeof list.toggle === 'function') {
+        list.toggle(name, !!on);
+        return;
+    }
+    const names = String((surface && surface.className) || '').split(/\s+/).filter((n) => n && n !== name);
+    if (on) names.push(name);
+    if (surface) surface.className = names.join(' ');
+}
+
+// 只把 surface 的形态收敛到 doc.browserViewport（幂等，不触发同步）。
+// 抽出来的原因：**别的入口只更新了 doc 与后端、没碰 DOM**——AI 在后台调 browser_resize、
+// 视图重建后沿用旧 doc 等。残留的固定视口类与内联宽高会让页面继续按旧尺寸布局：右侧被
+// 裁掉、底部多一条横向滚动条，而按钮上写着「自适应」。所以每次 sync 都先自愈一遍。
+function applyBrowserSurface(doc?: any) {
     if (!doc || !doc.browserEl) return;
     const surface = doc.browserEl;
     const vp = doc.browserViewport;
-    if (!vp || vp.mode !== 'fixed' || !(vp.width > 0) || !(vp.height > 0)) {
-        surface.classList.remove('browser-surface-fixed');
-        surface.style.width = '';
-        surface.style.height = '';
-        surface.style.flex = '';
-        surface.style.margin = '';
+    const fixed = !!(vp && vp.mode === 'fixed' && vp.width > 0 && vp.height > 0);
+    surfaceToggleClass(surface, BROWSER_SURFACE_FIXED, fixed);
+    if (!fixed) {
+        if (surface.style.width) surface.style.width = '';
+        if (surface.style.height) surface.style.height = '';
+        if (surface.style.flex) surface.style.flex = '';
+        if (surface.style.margin) surface.style.margin = '';
     } else {
-        surface.classList.add('browser-surface-fixed');
-        surface.style.flex = 'none';
-        surface.style.margin = 'auto';
+        if (surface.style.flex !== 'none') surface.style.flex = 'none';
+        if (surface.style.margin !== 'auto') surface.style.margin = 'auto';
         layoutFixedViewport(doc);
     }
+    // 按钮文字是 doc 状态的投影：后台改过视口时也要跟上，别出现「写着自适应、实际固定 1280」
     updateBrowserViewportBtn(doc);
+}
+
+function applyBrowserViewport(doc?: any) {
+    if (!doc || !doc.browserEl) return;
+    applyBrowserSurface(doc);
     syncBrowserTab(doc);
 }
 
@@ -321,16 +346,19 @@ async function showBrowserViewportMenu(doc?: any, anchor?: any) {
 
 function showBrowserViewportDialog(doc?: any) {
     const vp = doc.browserViewport && doc.browserViewport.mode === 'fixed' ? doc.browserViewport : {width: 1280, height: 800};
+    // 宽、高各一个输入框：原来那个「1280×800」单框要用户自己记分隔符，也看不出哪边是宽。
+    // 提交值仍是「宽×高」（两值以 × 连接），解析沿用 parseBrowserViewportText。
     deps.openNameDialog({
         title: '自定义视口尺寸',
-        label: '宽 × 高（像素，如 1280×800）',
-        value: Math.round(vp.width) + '×' + Math.round(vp.height),
-        placeholder: '1280×800',
+        fields: [
+            {label: '宽（像素）', value: String(Math.round(vp.width)), placeholder: '1280'},
+            {label: '高（像素）', value: String(Math.round(vp.height)), placeholder: '800'},
+        ],
         okLabel: '应用',
         onSubmit: async (value?: any) => {
             const parsed = parseBrowserViewportText(value);
             if (!parsed) {
-                throw new Error('格式应为「宽×高」，宽高各 200–8000 像素');
+                throw new Error('宽高各需 200–8000 像素');
             }
             setBrowserViewport(doc, parsed);
             deps.flash('浏览器视口已设为 ' + parsed.width + '×' + parsed.height);
@@ -365,6 +393,15 @@ function createBrowserView(doc?: any) {
     const reloadBtn = mkBtn('refresh', '刷新', () => deps.backend.BrowserReload(doc.id).catch(() => {}));
     // 左侧浏览器图标：交给系统默认浏览器打开当前地址/文件；右侧「更多」：复制地址、新标签页、刷新等
     const externalBtn = mkBtn('browser', '用默认浏览器打开', () => openBrowserExternally(doc));
+    // 指向网页元素提问（对齐 Codex 的准星按钮）：进入拾取态后在网页里点一下，
+    // 元素上下文与截图会作为附件进入 AI 输入区。
+    const pickBtn = mkBtn('scan', '指向网页元素提问（Ctrl+Shift+.）', () => {
+        if (typeof deps.pickBrowserElement !== 'function') {
+            deps.flash('当前版本不支持页面元素拾取', true);
+            return;
+        }
+        deps.pickBrowserElement(doc);
+    });
     const moreBtn = mkBtn('more', '更多操作', () => showBrowserMoreMenu(doc, moreBtn));
     // 后台刷新开关（默认关，行为偏好全局同步）：只刷新隐藏标签的网址/标题元信息，
     // 绝不 Show 隐藏的 WebView2（HWND 会遮挡菜单/浮层，是既有硬约束）。
@@ -420,7 +457,7 @@ function createBrowserView(doc?: any) {
     viewportBtn.className = 'browser-btn browser-viewport-btn';
     viewportBtn.dataset.tipPlacement = 'top';
     viewportBtn.addEventListener('click', () => showBrowserViewportMenu(doc, viewportBtn));
-    toolbar.append(backBtn, fwdBtn, reloadBtn, externalBtn, addr, aiPill, viewportBtn, bgRefresh.element, moreBtn);
+    toolbar.append(backBtn, fwdBtn, reloadBtn, externalBtn, addr, pickBtn, aiPill, viewportBtn, bgRefresh.element, moreBtn);
     const surface = document.createElement('div');
     surface.className = 'browser-surface';
     const empty = document.createElement('div');
@@ -439,7 +476,9 @@ function createBrowserView(doc?: any) {
     doc.browserAIPill = aiPill;
     if (!doc.browserViewport) doc.browserViewport = {mode: 'fit'};
     if (!doc.browserZoom) doc.browserZoom = 'fit';
-    updateBrowserViewportBtn(doc);
+    // 视图可能是为「已有视口设置」的标签（后台被 AI 改过尺寸）新建的：这里必须把
+    // doc 的视口落到 DOM 上，否则固定视口只剩按钮文字、自适应则可能继承旧尺寸。
+    applyBrowserSurface(doc);
     refreshBrowserAIPill(doc);
     if (typeof ResizeObserver === 'function') {
         doc.browserRO = new ResizeObserver(() => syncBrowserTab(doc));
@@ -675,8 +714,9 @@ function syncBrowserTab(doc?: any) {
         if (!deps.docs.includes(doc) || !doc.browserEl) return;
         // adopt_browser_tab 可能在视图创建之后才写入 aiSessionId：胶囊每次同步都刷新一下
         refreshBrowserAIPill(doc);
-        // 窗口/分栏尺寸变了：固定视口先按新可用区重算 contain 缩放，再取矩形
-        layoutFixedViewport(doc);
+        // 窗口/分栏尺寸变了：先把 surface 形态收敛到 doc 的视口设置（固定视口按新可用区
+        // 重算 contain 缩放；自适应则清掉固定视口遗留的类与内联宽高），再取矩形。
+        applyBrowserSurface(doc);
         const rect = browserSurfaceRect(doc);
         const cssRect = browserSurfaceCssRect(doc);
         // 菜单弹出等待隐藏期间：一律按「不可见」处理，绝不能把原生控件 Show 回来
@@ -775,6 +815,8 @@ function updateBrowserTitle(doc?: any, title?: any) {
         setBrowserViewport,
         setBrowserZoom,
         browserViewportLabel,
+        // 自定义尺寸弹窗（宽/高两个输入框）：单独导出供单测核对弹窗选项与提交值
+        showBrowserViewportDialog,
         createBrowserView,
         browserVisibleFor,
         syncBrowserTab,

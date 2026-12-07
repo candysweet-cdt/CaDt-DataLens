@@ -74,7 +74,8 @@ export function createAIMessageAttachments(deps: AIMessageAttachmentsDeps) {
             const detail = item.kind === 'reference' || item.kind === 'selection_reference'
                 ? '引用'
                 : (item.kind === 'skill' ? '技能'
-                    : (chars > 0 ? '文本 ' + chars + ' 字符' : '文件'));
+                    : (item.kind === 'element' ? '元素'
+                        : (chars > 0 ? '文本 ' + chars + ' 字符' : '文件')));
             const icon = createFileIcon(name, 'ai-user-attach-icon');
             const meta = document.createElement('div');
             meta.className = 'ai-user-attach-meta';
