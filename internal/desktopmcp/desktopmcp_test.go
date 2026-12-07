@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"unicode/utf8"
 
 	"datalens/internal/mcp"
 )
@@ -78,6 +79,95 @@ func TestServerConfigDefaults(t *testing.T) {
 	}
 	if cfg.Notes == "" {
 		t.Fatal("notes 不能为空（模型唯一的使用约定来源）")
+	}
+}
+
+// mcpNotesLimitRunes 与 internal/mcp 的 mcpNotesMaxChars 同值（那边未导出，这里照抄）：
+// 默认使用约定原样进系统提示词，超限则 MCPWriteConfig 拒写——「启用桌面控制」开关会存不进去。
+const mcpNotesLimitRunes = 1000
+
+func TestServerNotesWithinMcpLimit(t *testing.T) {
+	notes := serverNotes()
+	if n := utf8.RuneCountInString(notes); n > mcpNotesLimitRunes {
+		t.Fatalf("默认使用约定 %d 字，超过 mcp 的上限 %d 字", n, mcpNotesLimitRunes)
+	}
+	// 按任务选观察方式的几条都要在：只写 Snapshot，模型就只会先做全桌面快照再操作。
+	for _, want := range []string{
+		"Find(window=", `action="list"`, "Snapshot(window=", "Screenshot",
+		`WaitFor(condition="active_window"`, "windows_control_mode",
+	} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("默认使用约定缺少 %q", want)
+		}
+	}
+}
+
+// +p4 的约定写「元素带编号，传 label=编号」，而编号其实只画在带标注的截图上：真实模型照着文本树猜
+// 编号，label=0 落在标题栏的关闭按钮上。这句话不能再出现在当前默认文案里。
+func TestServerNotesSayWhereLabelsComeFrom(t *testing.T) {
+	notes := serverNotes()
+	if strings.Contains(notes, "元素带编号") {
+		t.Error("默认使用约定不能再写「元素带编号」：编号只画在带标注的截图上，这句话会让模型猜编号")
+	}
+	for _, want := range []string{"Snapshot(window=…, use_vision=True)", "自动附进对话", "不必再调 read_image"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("默认使用约定缺少 %q", want)
+		}
+	}
+	// +p4 的文案要原样留在清单里：停在那一版的用户点「更新配置」时，靠它把旧约定换成新的
+	// （+p3 的文案里也有「元素带编号」那一句，靠有没有 Find 区分）。
+	kept := 0
+	for _, item := range builtinNotes {
+		if strings.Contains(item, "元素带编号，Click/Type/Scroll 传 label=编号 比坐标稳") && strings.Contains(item, "Find(") {
+			kept++
+		}
+	}
+	if kept != 1 {
+		t.Fatalf("内置约定清单应保留且只保留一条 +p4 文案，实际 %d 条", kept)
+	}
+}
+
+func TestBuiltinNotesEndWithCurrentAndKeepPrevious(t *testing.T) {
+	plan := BuildPlan()
+	if plan.Notes != serverNotes() {
+		t.Fatal("plan.notes 应是当前默认使用约定")
+	}
+	if len(plan.BuiltinNotes) == 0 || plan.BuiltinNotes[len(plan.BuiltinNotes)-1] != serverNotes() {
+		t.Fatalf("内置约定清单的末条应是当前默认文案，实际 %d 条", len(plan.BuiltinNotes))
+	}
+	// 调用方改 plan 里的切片不能污染包级清单（BuildPlan 每次给副本）。
+	first := plan.BuiltinNotes[0]
+	plan.BuiltinNotes[0] = "被调用方改写"
+	if builtinNotes[0] != first {
+		t.Fatal("BuildPlan 返回的 builtinNotes 必须是副本")
+	}
+
+	seen := map[string]bool{}
+	for i, notes := range builtinNotes {
+		if notes == "" {
+			t.Errorf("第 %d 条内置约定是空的", i)
+		}
+		if seen[notes] {
+			t.Errorf("第 %d 条内置约定与前面的重复", i)
+		}
+		seen[notes] = true
+		if n := utf8.RuneCountInString(notes); n > mcpNotesLimitRunes {
+			t.Errorf("第 %d 条内置约定 %d 字，超过 mcp 的上限", i, n)
+		}
+	}
+	// +p3 及之前的默认文案（按「先 Snapshot 再操作」写的，没有 Find / WaitFor 的用法）要留在
+	// 清单里：停在那一版的用户点「更新配置」时，靠它把旧约定换成新的。
+	var previous string
+	for notes := range seen {
+		if strings.Contains(notes, "想知道屏幕上是什么：Screenshot") {
+			previous = notes
+		}
+	}
+	if previous == "" {
+		t.Fatal("内置约定清单缺少 +p3 及之前的默认文案")
+	}
+	if strings.Contains(previous, "Find(") {
+		t.Fatal("认错了旧文案：+p3 及之前的默认约定里没有 Find")
 	}
 }
 

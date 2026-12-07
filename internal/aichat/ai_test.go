@@ -60,12 +60,19 @@ func TestAISendChatPredictRequiresPrefix(t *testing.T) {
 	}
 }
 
-func TestAISendChatPredictRejectsUnregisteredEndpoint(t *testing.T) {
-	cfg := aitransport.Config{Provider: "openai", BaseURL: "https://gateway.example.com/v1", Model: "m"}
+func TestAISendChatPredictAllowsThirdPartyGateway(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"好\"},\"finish_reason\":\"stop\"}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	cfg := aitransport.Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: "m", APIKey: "test-key"}
 	err := newTestChat(Deps{}).AISendChat(aitransport.PredictIDPrefix+"t1", cfg,
 		[]aitransport.Message{{Role: "user", Content: "x"}}, nil, 0)
-	if err == nil || !strings.Contains(err.Error(), "未登记") {
-		t.Fatalf("error = %v，期望未登记拒绝", err)
+	if err != nil {
+		t.Fatalf("error = %v，期望第三方网关的预测请求被接受", err)
 	}
 }
 

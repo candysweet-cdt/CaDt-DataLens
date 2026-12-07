@@ -19,6 +19,7 @@ import (
 	"datalens/internal/patch"
 )
 
+// ===== Options 与参数解析（Options / ParseArgs） =====
 type Options struct {
 	// Deps 是补丁引擎的宿主依赖（日志 + 写前备份）。由根 main 在 CLI 分支构造并注入：
 	// CLI 不建 App，但补丁写入仍应留可恢复备份（与图形界面同一条路径）。
@@ -129,6 +130,7 @@ const Usage = `补丁命令行（不启动窗口、不依赖 AI，处理完直�
 
 退出码：0 成功；1 有文件未应用；2 参数/路径错误；3 内部错误；4 缺少 --yes；5 回滚失败。`
 
+// ===== 杂项（patchWriter / pout / Run / boolToCode / patchCLIExit / statusLabel / patchHintFor） =====
 // patchWriter 选一个真正能写的输出：GUI 子系统下 stdout 有时是坏句柄，
 // 这时退回 stderr，保证命令行不会"静默无输出"。
 func patchWriter() io.Writer {
@@ -177,6 +179,7 @@ type patchCLIFileOut struct {
 	Hint    string `json:"hint,omitempty"`
 }
 
+// ===== patch 应用 / 回滚 / 报告（patchCLIApply / patchCLIRevert / printPatchReport / printPatchResult / patchErrorText） =====
 func patchCLIApply(opts *Options) int {
 	root := strings.TrimSpace(opts.Dir)
 	if root == "" {

@@ -44,6 +44,7 @@ var (
 	activityFileRegex = regexp.MustCompile(`^(\d{4})-(\d{2})(?:-(\d{1,3}))?\.jsonl$`)
 )
 
+// ===== Entry 结构与归一化（activityEntry / activityAppendPayload / normalizeActivityEntry / validActivityActor） =====
 // activityEntry 单条操作记录（JSONL 一行一个）。
 type activityEntry struct {
 	V      int             `json:"v"`
@@ -62,6 +63,7 @@ type activityAppendPayload struct {
 	RetentionMonths int             `json:"retentionMonths"`
 }
 
+// ===== 查询与匹配（activityQuery / activityReadResult / activityActionMatch / activityMatchKeyword） =====
 // activityQuery ActivityRead 的过滤条件：从新到旧命中 limit 即停。
 // BeforeTs + BeforeSeq 组成复合游标（ts+seq），消除同一毫秒多条时的重复/漏读；
 // BeforeSeq 缺省（0）时退化为旧的单时间戳游标，保持老前端与 AI 的 get_activity 兼容。
@@ -146,6 +148,7 @@ func normalizeActivityEntry(e activityEntry) (activityEntry, bool) {
 	return e, true
 }
 
+// ===== 段列表与排序（activitySegment / listActivitySegments / sortSegmentsNewestFirst / activityActiveSegment） =====
 // activitySegment 是一个日志文件：月份 + 分段号（0 表示 YYYY-MM.jsonl 本体）。
 type activitySegment struct {
 	name   string
@@ -218,6 +221,7 @@ func activityActiveSegment(dir string) (activitySegment, error) {
 	return active, nil
 }
 
+// ===== 写入与清理（appendActivityEntries / pruneActivityFiles） =====
 // appendActivityEntries 追加一批已校验的记录：跨进程文件锁串行，修残行、O_APPEND 写、fsync。
 // 失败回滚到追加前长度，避免半批记录留在日志里。
 func appendActivityEntries(dir string, entries []activityEntry) error {
@@ -361,6 +365,7 @@ func parseActivityInt(s string) (int, error) {
 
 // ---------- 包级入口（App 壳与测试共用） ----------
 
+// ===== 包级入口（Append / Read / Clear / Path） =====
 // Append 追加一批已校验记录：entriesJSON 是前端攒批的请求体
 // （entries + retentionMonths）；非法条目丢弃，整批无效时报错。
 // Append 追加一批已校验记录（App 壳与测试共用）。非法条目丢弃、整批无效时报错；

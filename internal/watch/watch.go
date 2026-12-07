@@ -23,6 +23,7 @@ var (
 	quietUntil atomic.Int64
 )
 
+// ===== 静默期与事件结构（BeginQuiet / EndQuiet / quietActive / skipWorktreeEvent / watchEvent） =====
 // BeginQuiet 开始一段「应用自身的批量目录操作」静默期：插件安装 / 更新 / 卸载这类
 // 整目录删除再复制的动作由应用主动发起，不该被 wipe-guard 当成工作区破坏。
 // 静默期内 workspace-changed 事件照常推送（UI 仍需刷新），只是 removed / present
@@ -69,6 +70,7 @@ type watchEvent struct {
 	Removed bool
 }
 
+// ===== 工作区监听（WatchWorkspaceFor / validateWorkspaceRoot / startWorkspaceWatch / UnwatchWorkspaceFor / UnwatchAll） =====
 // WatchWorkspaceFor 递归监听 owner 的工作区，变化时通过 workspace-changed 事件推
 // 给前端；监听失败时前端仍保留轮询兜底。root 为空 = 停掉该归属者的监听。
 // 同归属者重复调用 = 换根（替换自己的槽）；不同归属者互不影响。

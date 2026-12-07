@@ -21,6 +21,7 @@ const (
 	marketSourceGithub = "github"
 )
 
+// ===== 市场源归一化与元数据（NormalizeMarketSource / marketSourceLabel / marketSiteHost / marketReposPageURL / marketManifestURL） =====
 // NormalizeMarketSource 只认 gitee/github 两个值（大小写与空格不敏感），其余一律归一为默认的 gitee。
 func NormalizeMarketSource(source string) string {
 	return normalizeMarketSource(source)
@@ -60,6 +61,7 @@ func otherMarketSource(source string) string {
 	return marketSourceGithub
 }
 
+// ===== 结构与数据源（marketHTTPError / MarketPlugin / marketRepo / marketManifest / GetPluginMarket / GetDataSource / SetDataSource） =====
 // marketHTTPError 携带状态码，供限流回退判断；Error() 是给用户看的文案。
 type marketHTTPError struct {
 	source string
@@ -200,6 +202,7 @@ func (pm *Manager) GetPluginMarket() ([]*MarketPlugin, error) {
 	return items, nil
 }
 
+// ===== 远程抓取（fetchMarketRepos / fetchMarketReposWithFallback / fetchMarketManifest / applyMarketManifest / markMarketInstalled） =====
 func fetchMarketRepos(ctx context.Context, source string) ([]marketRepo, error) {
 	label := marketSourceLabel(source)
 	var repos []marketRepo
@@ -326,6 +329,7 @@ func markMarketInstalled(item *MarketPlugin, installed map[string]string) {
 	}
 }
 
+// ===== 仓库 URL 与校验（marketRepoURL / marketRepoURLFor / marketRepoName / validMarketRepo / validMarketBranch） =====
 // marketRepoURL 当前数据源下的仓库主页地址。
 func (pm *Manager) marketRepoURL(fullName string) string {
 	return marketRepoURLFor(pm.currentMarketSource(), fullName)

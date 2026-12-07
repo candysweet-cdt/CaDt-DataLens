@@ -48,6 +48,7 @@ func Path() string {
 	return filepath.Join(root, "ai-config.json")
 }
 
+// ===== 编解码与读写（Decode / Encode / ReadFile / WriteFile / Read / Write） =====
 // Decode 把磁盘上的原始文本还原成明文配置：密文解密，明文原样返回。
 // 供读盘路径与测试共用；解不开时返回 ErrSealed。
 func Decode(raw string) (string, error) {
@@ -151,6 +152,7 @@ func Read() (string, error) { return ReadFile(Path()) }
 // Write 写入默认配置路径。
 func Write(data string) error { return WriteFile(Path(), data) }
 
+// ===== 条件写与备份（WriteResult / WriteIfUnchanged / WriteIfUnchangedForBase / BackupSealed） =====
 // WriteResult 是 WriteIfUnchanged 的结果。Written=false 时 Current 是磁盘上的最新明文，
 // 调用方拿它做三方合并后可以重试（base 换成 Current）。
 type WriteResult struct {
@@ -223,6 +225,7 @@ func BackupSealed() (string, error) {
 	return backup, nil
 }
 
+// ===== Store 对外绑定（Store / AIConfigRead / AIConfigWrite / AIConfigWriteIfUnchanged / AIConfigBackupSealed） =====
 // Store 暴露给 App 的绑定服务。
 type Store struct{}
 

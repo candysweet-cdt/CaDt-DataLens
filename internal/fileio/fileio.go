@@ -17,6 +17,7 @@ import (
 	"time"
 )
 
+// ===== 文件打开与类型判定（Files / FileData / OpenFile / isImageFile / isVideoFile / isAudioFile） =====
 // Files 文件读写引擎（无状态）。
 type Files struct{}
 
@@ -231,6 +232,7 @@ func isAudioFile(path string, raw []byte) bool {
 
 const imageHexLimit = 1 << 20
 
+// ===== 图片与视频读取（imageHexDump / ReadImageAsDataURL / imageMimeByExtension / ReadVideoAsDataURL） =====
 func imageHexDump(raw []byte) string {
 	shown := len(raw)
 	if shown > imageHexLimit {
@@ -363,6 +365,7 @@ func (f *Files) ReadVideoAsDataURL(path string) (string, error) {
 	return "data:video/mp4;base64," + base64.StdEncoding.EncodeToString(raw), nil
 }
 
+// ===== 保存与统计（SaveFile / SaveFileAtomic / FileStatInfo / GetFileStat / SaveFileResult / SaveFileChecked / CheckEncoding） =====
 func (f *Files) SaveFile(path, content, eol string, hasBom bool, enc string) error {
 	if path == "" {
 		return fmt.Errorf("没有目标文件")

@@ -26,6 +26,7 @@ func (g *GroupStore) ownerKey(ctx context.Context) string {
 	return strings.TrimSpace(g.deps.OwnerForCall(ctx))
 }
 
+// ===== 租约结构与路径（GroupLeaseStatus / groupLeaseEntry / ownerKey / GroupGatePath / GroupLeasePath） =====
 // GroupLeaseStatus 群聊讨论租约的获取/探测结果。
 type GroupLeaseStatus struct {
 	Acquired bool                `json:"acquired"`
@@ -61,6 +62,7 @@ func (s *Store) GroupLeasePath(id string) (string, error) {
 	return filepath.Join(s.root, ".locks", id+".turn.lease"), nil
 }
 
+// ===== 租约获取与释放（GroupLeaseAcquire / GroupLeaseRelease / GroupLeaseStatus / GroupLeaseReleaseByOwner / pendingRelease） =====
 // GroupLeaseAcquire 取群讨论租约（根门闩共享 + 群独占，非阻塞）。
 // 同窗口重入计数；跨窗口（或跨进程）Busy。
 func (g *GroupStore) GroupLeaseAcquire(ctx context.Context, id, label string) (GroupLeaseStatus, error) {

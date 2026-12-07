@@ -59,6 +59,7 @@ const (
 	LocEnvVars         = "env-vars"
 )
 
+// ===== Deps 与 Service 构造（Deps / Service / New） =====
 // Deps 由宿主注入。除 Location 外都可以为空，空值按「没有这个能力」处理。
 type Deps struct {
 	// Location 返回应用真正写数据的位置，见上面的 Loc* 常量。
@@ -94,6 +95,7 @@ func New(deps Deps) *Service {
 	return &Service{deps: deps}
 }
 
+// ===== 路径解析纯函数（location / appRoot / scratchDir / webviewRoot / pendingPath / appDirName / appSubPath / workspaceCadtRoot / work =====
 // location 取宿主给的位置；未登记的名字或宿主返回空串都当「没有这个位置」。
 func (s *Service) location(name string) string {
 	if s.deps.Location == nil {
@@ -133,6 +135,7 @@ func (s *Service) workspaceSubPath(workspaceRoot, name string) string {
 	return filepath.Join(root, name)
 }
 
+// ===== 过滤器（blockedBrowserProfiles / registeredWorktreeNames / orphanWorktreeFilter） =====
 func (s *Service) blockedBrowserProfiles() map[string]bool {
 	if s.deps.ActiveBrowserProfiles == nil {
 		return map[string]bool{}

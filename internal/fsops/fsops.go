@@ -15,6 +15,7 @@ import (
 	"datalens/internal/search"
 )
 
+// ===== 目录读取与递归树（FS / DirEntry / DirListing / ReadDir / DirTreeNode / ReadDirTree / walkDirTree） =====
 // FS 目录与条目操作引擎（无状态）。
 type FS struct{}
 
@@ -193,6 +194,7 @@ func walkDirTree(dir string, rel string, remainingDepth int, budget *int, ignore
 	return node, truncated
 }
 
+// ===== 树排序与校验（joinRelPath / sortDirTreeEntries / validateEntryName） =====
 // joinRelPath 拼接遍历根相对路径（正斜杠）；根为空串时返回 name 自身。
 func joinRelPath(rel, name string) string {
 	if rel == "" {
@@ -250,6 +252,7 @@ func validateEntryName(name string) (string, error) {
 	return trimmed, nil
 }
 
+// ===== 条目创建 / 重命名 / 粘贴目标（CreateEntry / RenameEntry / EntryExists / pathIsWithin / SuggestCopyName / resolvePasteTarget） =====
 func (f *FS) CreateEntry(dir, name string, isDir bool) (string, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
@@ -404,6 +407,7 @@ func resolvePasteTarget(src, destDir, newName string) (string, os.FileInfo, erro
 	return dest, srcInfo, nil
 }
 
+// ===== 复制 / 移动 / 保存（CopyTree / CopyEntry / MoveEntry / SaveDataURL / CopyFileTo） =====
 // CopyTree 复制文件或目录树（保留权限位，文件用 O_EXCL 防覆盖）。
 // 包级导出供同层域包（插件安装/替换）复用，避免各包自留一份逐字相同的副本；
 // 包级函数不会成为 Wails 绑定（与 CopyEntry 方法的粘贴语义不同，互不替代）。

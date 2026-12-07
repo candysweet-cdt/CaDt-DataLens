@@ -24,13 +24,15 @@ import (
 )
 
 const (
-	// Version 内嵌的 windows-mcp 版本（写进释放目录名）。+p1 是本仓库的本地补丁版本：
-	// 在 0.8.9 基础上加了 Snapshot 的 window 过滤、Type 的无坐标输入与 Find 工具（见 docs/mcp-desktop/NOTICE.md）。
-	Version = "0.8.9+p3"
+	// Version 内嵌的 windows-mcp 版本（写进释放目录名）。+pN 是本仓库的本地补丁版本：
+	// 在 0.8.9 基础上加了 Snapshot 的 window 过滤、Type 的无坐标输入与 Find 工具（+p1–p3），
+	// +p4 起 Find 匹配不唯一时不点击、WaitFor(active_window) 不再每轮建树，
+	// +p5 起没下发过编号的 label= 被拒、Find 带 window= 时先按原生标题筛窗口（见 docs/mcp-desktop/NOTICE.md）。
+	Version = "0.8.9+p5"
 	// ServerName 桌面服务器在 mcp.json 里的名字（前端 DESKTOP_MCP_SERVER 必须一致）。
 	ServerName = "windows"
 	// WheelName 内嵌 wheel 的文件名（tools/pack-desktop-wheel.py 的产物）。
-	WheelName = "windows_mcp-0.8.9+p3-py3-none-any.whl"
+	WheelName = "windows_mcp-0.8.9+p5-py3-none-any.whl"
 	// wheelEmbedPath 是它在 embed.FS 里的路径（相对仓库根）。
 	wheelEmbedPath = "docs/mcp-desktop/" + WheelName
 	// startupTimeoutMs 首次启动容得下 uv 下载解释器；缓存命中后大值无害。
@@ -166,9 +168,34 @@ func defaultEnv() map[string]string {
 	}
 }
 
-// serverNotes 注入系统提示词的 <mcp_server_notes>：写清边界与首次启动耗时。
+// serverNotes 注入系统提示词的 <mcp_server_notes>：写清边界、默认使用约定与首次启动耗时。
+// 「怎么观察」这一段与 wheel 里的工具描述、系统提示词的桌面工具链（ai-tool-defs.ts）说的是
+// 同一套约定，三处要一起改——只改工具描述会被系统提示词里的旧工具链抵消。
+// 改这里的文案时，把旧文案登记进 builtinNotes，否则老配置里的旧约定会被当成用户手写的而留下。
 func serverNotes() string {
 	return strings.Join([]string{
+		"桌面控制（Computer Use）：第三方原生窗口的 GUI 自动化，工具在用户开启会话授权并进入控制模式后才可用。",
+		"目标窗口和控件名称明确时直接 Find(window=…, query=…, exact=true, action=\"click\")，不必先 Snapshot；",
+		"要看布局或控件坐标用 Snapshot(window=…)，只对目标窗口建树，文本里列出控件名称和屏幕坐标（Click/Type 用 loc=[x,y]）。",
+		"label=编号 只在 Snapshot(window=…, use_vision=True) 返回带标注截图之后才可用——编号画在那张图上，文本树里没有；没见过截图就传的编号会被拒绝，不会执行；",
+		"只看画面用 Screenshot（可用 display=[0] 选显示器、region=[left,top,right,bottom] 只截一块）。Screenshot / Snapshot 返回的画面会自动附进对话，直接看图作答，不必再调 read_image；",
+		"带 save_path 的调用只存文件不附图，需要看时再用 read_image 打开文本里给出的路径。",
+		"等某个窗口切到前台用 WaitFor(condition=\"active_window\", window_name=…)，不要循环 Snapshot。",
+		"删除、发送、确认这类不可逆的按钮，先 Find(action=\"list\") 确认只有一个匹配再点。",
+		"页面内容用 Scrape(use_dom=True) 取正文。",
+		"首次启动 uv 会下载 Python 3.14 解释器与依赖（约 100–190 MB，耗时数分钟，启动超时已放宽到 10 分钟）。",
+		"凡是可执行命令或改系统的工具（PowerShell / FileSystem / Registry / Process / App）默认由用户按需勾选；",
+		"只操作用户明确要求的目标窗口，一次任务结束就停，并调 windows_control_mode 退出交还控制权。",
+	}, "")
+}
+
+// builtinNotes 是内置默认使用约定的历次全文（旧 → 新，末条是当前版本）。
+// MCPDesktopPlan 把它交给前端的「更新配置」：只有仍等于其中某一条的 notes 才换成当前默认，
+// 用户自己写过、或在默认文案上改过的 notes 一律保留。新文案只往末尾追加，旧条目不要删——
+// 删了，停在那一版上没更新过配置的用户，升级时旧约定就会被当成手写的而一直留着。
+var builtinNotes = []string{
+	// +p3 及之前：按「先 Snapshot 再操作」写的，没有 Find / WaitFor 的用法。
+	strings.Join([]string{
 		"桌面控制（Computer Use）：第三方原生窗口的 GUI 自动化，工具在用户开启会话授权并进入控制模式后才可用。",
 		"想知道屏幕上是什么：Screenshot（纯截图，可用 display=[0] 选显示器、region=[left,top,right,bottom] 只截一块）",
 		"或 Snapshot(use_vision=True)（连可交互元素一起给，元素带编号，Click/Type/Scroll 传 label=编号 比坐标稳）。",
@@ -176,7 +203,22 @@ func serverNotes() string {
 		"首次启动 uv 会下载 Python 3.14 解释器与依赖（约 100–190 MB，耗时数分钟，启动超时已放宽到 10 分钟）。",
 		"凡是可执行命令或改系统的工具（PowerShell / FileSystem / Registry / Process / App）默认由用户按需勾选；",
 		"只操作用户明确要求的目标窗口，一次任务结束就停，并调 windows_control_mode 退出交还控制权。",
-	}, "")
+	}, ""),
+	// +p4：一期的约定。以为文本快照里的元素带编号（编号其实只画在带标注的截图上，模型照这句话
+	// 猜编号，label=0 落在标题栏的关闭按钮上），并且要模型再调 read_image 才能看到画面。
+	strings.Join([]string{
+		"桌面控制（Computer Use）：第三方原生窗口的 GUI 自动化，工具在用户开启会话授权并进入控制模式后才可用。",
+		"目标窗口和控件名称明确时直接 Find(window=…, query=…, exact=true, action=\"click\")，不必先 Snapshot；",
+		"需要控件编号或看布局时用 Snapshot(window=…)，只对目标窗口建树（元素带编号，Click/Type/Scroll 传 label=编号 比坐标稳）；",
+		"只看画面用 Screenshot（可用 display=[0] 选显示器、region=[left,top,right,bottom] 只截一块）。",
+		"等某个窗口切到前台用 WaitFor(condition=\"active_window\", window_name=…)，不要循环 Snapshot。",
+		"删除、发送、确认这类不可逆的按钮，先 Find(action=\"list\") 确认只有一个匹配再点。",
+		"页面内容用 Scrape(use_dom=True) 取正文。宿主会把返回的图片存成 PNG 并在文本里给出绝对路径，用 read_image 打开即可看到画面。",
+		"首次启动 uv 会下载 Python 3.14 解释器与依赖（约 100–190 MB，耗时数分钟，启动超时已放宽到 10 分钟）。",
+		"凡是可执行命令或改系统的工具（PowerShell / FileSystem / Registry / Process / App）默认由用户按需勾选；",
+		"只操作用户明确要求的目标窗口，一次任务结束就停，并调 windows_control_mode 退出交还控制权。",
+	}, ""),
+	serverNotes(),
 }
 
 // Plan 给设置页与诊断用的只读快照（配置行、工具清单、wheel 状态）。
@@ -190,6 +232,7 @@ type Plan struct {
 	EnabledTools     []string   `json:"enabledTools"`
 	StartupTimeoutMs int        `json:"startupTimeoutMs"`
 	Notes            string     `json:"notes"`
+	BuiltinNotes     []string   `json:"builtinNotes"`
 	Tools            []ToolInfo `json:"tools"`
 }
 
@@ -215,6 +258,7 @@ func BuildPlan() Plan {
 		EnabledTools:     cfg.EnabledTools,
 		StartupTimeoutMs: cfg.StartupTimeoutMs,
 		Notes:            cfg.Notes,
+		BuiltinNotes:     append([]string(nil), builtinNotes...),
 		Tools:            tools,
 	}
 }

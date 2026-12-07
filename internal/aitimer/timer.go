@@ -21,6 +21,7 @@ const (
 	aiTimerMarkNoteMaxRunes = 200          // 单条标记备注的字符上限
 )
 
+// ===== 结构与注册表（Mark / Info / aiTimerEntry / StartResult / StopResult / Registry / NewRegistry） =====
 // Mark 运行期间打的时刻标记：攒在注册表里，停止 / 到点时随事件一次性投递给绑定会话
 // （打标是轻量动作，可能连打多针，逐针唤醒 AI 既贵又吵——攒批后给完整时间线）。
 type Mark struct {
@@ -96,6 +97,7 @@ func (r *Registry) listLocked() []Info {
 	return list
 }
 
+// ===== 启停与触发（Start / Stop / List / fire / autoStop / Mark / randomAITimerId / listLocked） =====
 // start 启动一个计时器，返回启动后的全量列表与新计时器。
 func (r *Registry) Start(mode string, seconds int, label string) (StartResult, error) {
 	empty := StartResult{}

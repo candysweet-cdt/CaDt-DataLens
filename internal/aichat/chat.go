@@ -19,6 +19,7 @@ import (
 	"datalens/internal/appdata"
 )
 
+// ===== Chat 结构与构造（Deps / Chat / New / logf） =====
 // Deps 是宿主注入的引擎依赖。
 type Deps struct {
 	// Transport 是协议与 SSE 引擎（根壳构造一次，本包只调用）。
@@ -43,6 +44,7 @@ func (c *Chat) logf(level, format string, args ...any) {
 	}
 }
 
+// ===== 聊天主链路（AISendChat / sendPredict / AIStop / AITouchStream） =====
 // AISendChat 启动一轮流式对话。立即返回后由 goroutine 通过 ai-* 事件推送：
 // ai-chunk / ai-think / ai-toolcall / ai-done / ai-error。同一 sessionId 的新请求
 // 会先取消旧请求；AIStop 按 sessionId 前缀取消（前端传 session.id#round）。
@@ -142,28 +144,36 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 // 校验失败直接返回错误（前端把它当「没有建议」，不展示文案）。
 func (c *Chat) sendPredict(sessionId string, cfg aitransport.Config, messages []aitransport.Message, tools []aitransport.ToolDef) error {
 	if !strings.HasPrefix(sessionId, aitransport.PredictIDPrefix) {
+		c.logf("warn", "AI 预测跳过：请求 ID 缺少前缀（%s）", sessionId)
 		return errors.New("预测请求 ID 前缀无效")
 	}
 	cfg.PredictNext = true
 	if cfg.MaxTokens <= 0 || cfg.MaxTokens > aitransport.PredictMaxTokens {
 		cfg.MaxTokens = aitransport.PredictMaxTokens
 	}
-	// 能力登记在绑定时就先判一次：未登记端点连请求都不发。
+	// 能力判定在绑定时先做一次：不通过连请求都不发。这里与下面几条校验失败都留日志——
+	// 「用户从来看不到建议」与「根本没发请求」在界面上无法区分，诊断只能靠这条线。
 	if err := aitransport.CheckPredictSupported(cfg); err != nil {
+		c.logf("info", "AI 预测跳过（model=%s host=%s）：%v", cfg.Model, aitransport.BaseHost(cfg.BaseURL), err)
 		return err
 	}
 	if err := aitransport.ValidateConfig(cfg); err != nil {
+		c.logf("info", "AI 预测跳过（model=%s）：配置无效：%v", cfg.Model, err)
 		return err
 	}
 	if fixed := aitransport.SanitizeMessages(messages); fixed > 0 {
 		c.logf("warn", "预测请求包含 %d 个非法工具参数，已按 {} 兜底发送", fixed)
 	}
 	if err := aitransport.ValidateMessages(messages); err != nil {
+		c.logf("info", "AI 预测跳过（model=%s）：消息无效：%v", cfg.Model, err)
 		return err
 	}
 	if err := aitransport.ValidateTools(tools); err != nil {
+		c.logf("info", "AI 预测跳过（model=%s）：工具定义无效：%v", cfg.Model, err)
 		return err
 	}
+	c.logf("info", "AI 预测请求：provider=%s host=%s model=%s messages=%d tools=%d",
+		aitransport.ProviderName(cfg), aitransport.BaseHost(cfg.BaseURL), cfg.Model, len(messages), len(tools))
 
 	base, cancelCause := context.WithCancelCause(context.Background())
 	ctx, cancelTimeout := context.WithTimeoutCause(base, aitransport.PredictTimeout, aitransport.ErrPredictTimeout)
@@ -259,6 +269,7 @@ func (c *Chat) AITouchStream(sessionId string) {
 // 而不是让前端界面永久停在「测试中…」。
 const aiTestTimeout = 20 * time.Second
 
+// ===== 连接测试与路径（AITestConnection / AIListModels / AIAppDir / AIHomeDir / AIExePath / AIEnsureDir） =====
 // AITestConnection 验证当前 Profile 的地址/密钥/模型是否可用。
 func (c *Chat) AITestConnection(cfg aitransport.Config) (string, error) {
 	if err := aitransport.ValidateEndpoint(cfg); err != nil {

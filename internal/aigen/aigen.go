@@ -41,6 +41,7 @@ const (
 	aiGenMaxItems       = 16
 )
 
+// ===== Spec 与请求结构体（HTTPSpec / HTTPResult / ProductItem / SaveSpec / SavedFile / SaveResult） =====
 // HTTPSpec 是前端渲染好的单次请求规格（URL/头/体已含占位符替换结果）。
 // BodyBase64 给二进制请求体（multipart/form-data 的编辑端点）：JSON 字符串传不了原始字节，
 // 前端把整个 multipart body base64 后放这里，Go 侧解码成 []byte 发送；非空时忽略 Body。
@@ -101,6 +102,7 @@ type SaveResult struct {
 	Error string      `json:"error,omitempty"`
 }
 
+// ===== HTTP 请求与产品保存（HTTPRequest / SaveProducts） =====
 // (a *App) AIGenHTTPRequest 是 Wails 绑定入口：按规格发一次同步 HTTP。
 func HTTPRequest(specJSON, version string) HTTPResult {
 	var spec HTTPSpec
@@ -241,6 +243,7 @@ func SaveProducts(specJSON, version string) SaveResult {
 	return SaveResult{Files: files}
 }
 
+// ===== 目录 / base64 / URL 校验（aiGenResolveDir / aiGenDecodeB64 / aiGenCheckProductURL / aiGenHardenedClient / aiGenDownloadURL） =====
 // aiGenResolveDir 解析产物目录：缺省 <workspace>/.cadt/gen/{kind}/YYYY-MM/，
 // outputPath（工作区相对）覆盖；绝对路径 / .. 逃逸 / 越出工作区一律拒绝。
 func aiGenResolveDir(workspace, outputPath, kind string) (string, error) {
@@ -399,6 +402,7 @@ func aiGenDownloadURL(client *http.Client, item ProductItem, endpoint string, ti
 	return raw, productMIME, nil
 }
 
+// ===== 杂项纯函数（aiGenNormalizeMIME / aiGenExtFor / aiGenItemLimit / aiGenClampTimeout / aiGenSnippet / aiGenRedactError） =====
 // aiGenNormalizeMIME 去掉参数段（image/png; charset=... → image/png），小写归一。
 func aiGenNormalizeMIME(raw string) string {
 	parsed, _, err := mime.ParseMediaType(strings.TrimSpace(raw))
