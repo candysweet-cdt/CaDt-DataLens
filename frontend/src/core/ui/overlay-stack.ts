@@ -5,8 +5,12 @@
 // 同档内按栈序自然后开在上。不进栈的常驻层：tooltip 9999、.app-toasts 6000，其余非栈层压在 1000 以下。
 // 元素级 Esc 语义 ≠「关所在层」的输入框（如设置搜索框清词不关窗）打 data-esc-local 标记让路；
 // Shift+Escape 仍归 view.closeDockPanel，栈不接管。
+// open() 时收起 tooltip：tooltip z-index 9999 恒压弹层，残留气泡会盖在新弹层上（点击路径由
+// tooltip 自己的点击压制兜住，键盘/程序触发打开的弹层靠这里收口）。
 
 // 档位基准：间距 1000，容纳同档多层（栈位上限 899 不越档）。
+
+import {hideTooltip} from './tooltip.ts';
 
 const OVERLAY_TIERS: Record<string, number> = Object.freeze({
     bar: 100,        // 非模态工具条（查找条），须低于一切遮罩
@@ -179,6 +183,8 @@ function createOverlayStack() {
             if (!desc || typeof desc.onClose !== 'function') {
                 throw new Error('[overlay-stack] open 需要 onClose 回调');
             }
+            // 新弹层打开：收起残留 tooltip（z 9999 会盖在弹层上）；hideTooltip 不开热窗口、不压制锚点
+            hideTooltip();
             const rawKind = desc.kind || 'popover';
             const kind = OVERLAY_TIERS[rawKind] !== undefined ? rawKind : 'popover';
             

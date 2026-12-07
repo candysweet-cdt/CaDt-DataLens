@@ -1,5 +1,7 @@
 import {el} from '../dom.ts';
 import {iconSvg, renderMenuIcon} from '../icons.ts';
+import {kvGet, kvSet} from '../kv-store.ts';
+import {menuDefaultSubKey} from '../storage-keys.ts';
 import {overlayStack} from './overlay-stack.ts';
 
 // 菜单左上角定位（纯函数，便于单测）：anchorAbove 有值时菜单底边贴锚点顶边（留 gap），
@@ -47,6 +49,39 @@ export function inSubmenuCone(px: any, py: any, anchorRect: any, subRect: any) {
         {x: nearX, y: subRect.top},
         {x: nearX, y: subRect.bottom},
         {x: farX, y: anchorRect.bottom});
+}
+
+// —— 主从菜单默认子项（split-button 式「点主项直达上次选择」）——
+// 父项声明 defaultSubKey（稳定 id，如 'md-preview-copy'）并给子项标 subId 后：
+// 点击父项直接执行默认子项（上次在子菜单里选过的那项，存 localStorage 跨重启）；
+// 悬停仍照常展开子菜单换一项。没声明 defaultSubKey 的父项行为不变（点击只展开）。
+// defaultSub 可给声明时的初始默认子项 id：用户从没选过时点主项就执行它，
+// 选过一次后以记住的为准（初始默认不再覆盖用户选择）。
+export function resolveDefaultSub(parent: any, store?: {get: (key: string) => string | null}) {
+    const subs = parent && parent.submenu;
+    if (!parent || !Array.isArray(subs) || !subs.length) return null;
+    const enabled = subs.filter((s: any) => s && !s.sep && !s.heading && !s.disabled && typeof s.action === 'function');
+    if (!enabled.length) return null;
+    const byId = (id: any) => enabled.find((s: any) => s.subId != null && String(s.subId) === String(id)) || null;
+    if (parent.defaultSubKey) {
+        const read = store && typeof store.get === 'function' ? store.get : kvGet;
+        const remembered = byId(read(menuDefaultSubKey(parent.defaultSubKey)));
+        if (remembered) return remembered;
+    }
+    return byId(parent.defaultSub) || enabled[0];
+}
+
+// 在子菜单里选了哪项就记住哪项（仅当父项声明了 defaultSubKey 且子项标了 subId）。
+// 写不进存储（配额/隐私模式）时静默放弃：本次会话仍按声明的初始默认走。
+export function rememberDefaultSub(parent: any, child: any, store?: {set: (key: string, value: string) => unknown}) {
+    if (!parent || !parent.defaultSubKey || !child || child.subId == null) return false;
+    const write = store && typeof store.set === 'function' ? store.set : kvSet;
+    try {
+        write(menuDefaultSubKey(parent.defaultSubKey), String(child.subId));
+        return true;
+    } catch (e) {
+        return false;
+    }
 }
 
 type CtxOpenOptions = {
@@ -177,7 +212,7 @@ export function createContextMenu() {
         panel.style.top = top + 'px';
     }
 
-    function openSubmenu(anchor: any, items: any, depth: any) {
+    function openSubmenu(anchor: any, items: any, depth: any, parentItem?: any) {
         closeDeeper(depth);
         const panel = el('div', 'ctx-menu ctx-sub');
         // 子菜单压在本实例菜单之上逐层 +1（基准由弹层栈在 open 时分配）
@@ -185,7 +220,7 @@ export function createContextMenu() {
         panels.push(panel);
         (subOpen as Record<number, any>)[depth] = {anchor, panel};
         document.body.appendChild(panel);
-        render(panel, items, depth + 1);
+        render(panel, items, depth + 1, parentItem);
         placeSubmenu(panel, anchor);
         // 进入子菜单面板：取消该层挂起的延迟收起
         panel.addEventListener('mouseenter', () => cancelPendingClose(depth));
@@ -224,7 +259,8 @@ export function createContextMenu() {
         return badge;
     }
 
-    function render(panel: any, items: any, depth: any) {
+    // parentItem：本层是某父项的子菜单时传父项（供子项点击时记住上次选择）；顶层为 null。
+    function render(panel: any, items: any, depth: any, parentItem?: any) {
         for (const item of items || []) {
             if (item.sep) {
                 panel.appendChild(el('div', 'menu-sep'));
@@ -268,18 +304,35 @@ export function createContextMenu() {
                 const arrow = el('span', 'ctx-arrow');
                 arrow.innerHTML = iconSvg('chevron-right', 12);
                 row.appendChild(arrow);
+                // 默认子项提示：主项行上显示当前默认子项的标签（如「复制 · markdown文本」），
+                // 让「点主项直达哪项」在点之前就看得见；无默认子项时只显示主标签。
+                const defSub = resolveDefaultSub(item);
+                if (defSub && defSub.label && String(defSub.label) !== String(item.label)) {
+                    const hint = el('span', 'mi-default-hint', '· ' + defSub.label);
+                    row.insertBefore(hint, key);
+                }
                 row.addEventListener('mouseenter', () => {
-                    if (!item.disabled) openSubmenu(row, item.submenu, depth);
+                    if (!item.disabled) openSubmenu(row, item.submenu, depth, item);
                 });
                 row.addEventListener('click', (e: any) => {
                     e.stopPropagation();
-                    if (!item.disabled) openSubmenu(row, item.submenu, depth);
+                    if (item.disabled) return;
+                    // 有默认子项：点击直达执行，不再展开子菜单；悬停展开换一项的路不变。
+                    const target = resolveDefaultSub(item);
+                    if (target) {
+                        close();
+                        target.action();
+                        return;
+                    }
+                    openSubmenu(row, item.submenu, depth, item);
                 });
             } else {
                 row.addEventListener('mouseenter', (e: any) => maybeCloseDeeper(depth, e));
                 row.addEventListener('click', (e: any) => {
                     e.stopPropagation();
                     if (item.disabled) return;
+                    // 在子菜单里选了哪项就记成父项的默认子项（下次点主项直达它）
+                    rememberDefaultSub(parentItem, item);
                     close();
                     item.action();
                 });

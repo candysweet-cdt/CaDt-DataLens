@@ -142,13 +142,15 @@ function showMdPreviewMenu(doc: Dict, x: number, y: number): void {
     const selText = String(window.getSelection ? window.getSelection()?.toString() || '' : '');
     const widthOptions: Array<[string, string]> = MD_PREVIEW_WIDTH_OPTIONS;
     const items: Dict[] = [
-        {label: '复制', shortcut: 'Ctrl+C', icon: 'copy', disabled: !selText, submenu: [
-            {label: '纯文本', action: () => deps.copyText(selText, '所选文本')},
-            {label: '富文本', action: async () => {
+        // 主从菜单默认子项：点「复制」直达上次选过的格式（首次默认 markdown文本），
+        // 悬停展开子菜单可换一项；选过即记住（defaultSubKey 跨重启）。
+        {label: '复制', shortcut: 'Ctrl+C', icon: 'copy', disabled: !selText, defaultSubKey: 'md-preview-copy', defaultSub: 'markdown', submenu: [
+            {label: '纯文本', subId: 'plain', action: () => deps.copyText(selText, '所选文本')},
+            {label: '富文本', subId: 'rich', action: async () => {
                 const ok = await copySelectionRich();
                 if (!ok) deps.flash('复制失败', true);
             }},
-            {label: 'markdown文本', action: async () => {
+            {label: 'markdown文本', subId: 'markdown', action: async () => {
                 const ok = await copySelectedMarkdown(doc);
                 if (!ok) deps.flash('无法定位所选内容对应的源码', true);
             }},

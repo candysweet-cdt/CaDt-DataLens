@@ -60,7 +60,7 @@ export function createImageLightbox(host: any, options: any = {}) {
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
         closeBtn.className = 'img-lightbox-close';
-        closeBtn.dataset.tip = '关闭 (Esc)';
+        closeBtn.setAttribute('aria-label', '关闭');
         closeBtn.innerHTML = iconSvg('close', 14);
         head.append(titleNode, hint, zoomNode, closeBtn);
 

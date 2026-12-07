@@ -964,10 +964,10 @@ function copyPathMenuItems(targets: any) {
     const relative = relativeParts.every(Boolean) ? relativeParts.join('\r\n') : '';
     const names = list.map((item: any) => item.name).join('\r\n');
     return [
-        {label: '绝对路径', disabled: !absolute, action: () => deps.copyText(absolute, '绝对路径')},
-        {label: '相对路径', disabled: !relative, action: () => deps.copyText(relative, '相对路径')},
+        {label: '绝对路径', subId: 'absolute', disabled: !absolute, action: () => deps.copyText(absolute, '绝对路径')},
+        {label: '相对路径', subId: 'relative', disabled: !relative, action: () => deps.copyText(relative, '相对路径')},
         {sep: true},
-        {label: '文件名', disabled: !names, action: () => deps.copyText(names, '文件名')},
+        {label: '文件名', subId: 'name', disabled: !names, action: () => deps.copyText(names, '文件名')},
     ];
 }
 
@@ -1009,6 +1009,8 @@ function showExplorerMenu(info: any, x: any, y: any) {
     const rootPath = deps.explorer && deps.explorer.getRoot ? deps.explorer.getRoot() : '';
     const deletable = targets.filter((item: any) => !(rootPath && samePathValue(rootPath, item.path)));
     const items: any[] = [];
+    // 低频项收进菜单最底部的「更多…」二级菜单（文件菜单瘦身）：在新窗口打开 / 独立窗口查看 / 阅读此文件 / 计算哈希。
+    const moreItems: any[] = [];
     if (isDir) {
         items.push({
             label: '新建',
@@ -1022,15 +1024,15 @@ function showExplorerMenu(info: any, x: any, y: any) {
         items.push({label: '打开', icon: 'open-folder', action: () => deps.openPath(info.path)});
         items.push({label: '以只读打开', icon: 'open-folder', action: () => deps.openPath(info.path, {readOnly: true})});
         items.push({label: '用默认应用打开', icon: 'open-folder', action: () => deps.openWithDefaultApp(info.path)});
-        items.push({label: '在新窗口中打开', icon: 'new-window', action: () => deps.openInNewWindows([info.path])});
+        moreItems.push({label: '在新窗口中打开', icon: 'new-window', action: () => deps.openInNewWindows([info.path])});
         // 轻量查看窗（辅助窗第二批）：只读、不占工作区归属，双击即看的正路
         if (deps.backend && deps.backend.OpenLightView) {
-            items.push({label: '在独立窗口查看（轻量）', icon: 'new-window', action: () => {
+            moreItems.push({label: '在独立窗口查看（轻量）', icon: 'new-window', action: () => {
                 deps.backend.OpenLightView(info.path).catch((e: any) => deps.flash && deps.flash('打开轻量查看窗失败：' + (((e as Error)?.message) || e), true));
             }});
         }
         if (deps.readingMode && /\.(md|markdown|mdx|txt|docx|epub)$/i.test(info.name || '')) {
-            items.push({label: '阅读此文件', icon: 'doc', action: () => deps.readingMode.openSingleFile(info.path)});
+            moreItems.push({label: '阅读此文件', icon: 'doc', action: () => deps.readingMode.openSingleFile(info.path)});
         }
         items.push(...deps.aiReferenceFileMenuItems({path: info.path, name: info.name}));
         if (deps.gitStateCache.map.get(info.path.replace(/\\/g, '/'))) {
@@ -1105,16 +1107,21 @@ function showExplorerMenu(info: any, x: any, y: any) {
         disabled: !!deps.settings.readOnlyMode || !deletable.length,
         action: () => deleteExplorerEntries(targets),
     });
-    items.push({label: '复制路径', icon: 'copy', submenu: copyPathMenuItems(targets)});
+    // 主从菜单默认子项：点「复制路径」直达上次选过的形式（首次默认绝对路径），悬停展开可换。
+    items.push({label: '复制路径', icon: 'copy', defaultSubKey: 'explorer-copy-path', defaultSub: 'absolute', submenu: copyPathMenuItems(targets)});
     items.push({label: '在文件管理器中显示', icon: 'folder', action: () => deps.showPathInFolder(info.path)});
     // 计算哈希（候选功能路线图 §4.5）：单文件动作，一次读盘四算法（下载校验 / 文件比对）
     if (!isDir && targets.length === 1 && deps.backend && typeof deps.backend.ComputeFileHash === 'function') {
-        items.push({label: '计算哈希…', icon: 'shield', action: () => showFileHashDialog(info.path)});
+        moreItems.push({label: '计算哈希…', icon: 'shield', action: () => showFileHashDialog(info.path)});
     }
     items.push({sep: true});
-    items.push({label: '刷新', icon: 'refresh', action: () => deps.explorer && deps.explorer.refresh()});
-    items.push({sep: true});
     items.push({label: '属性…', icon: 'info', action: () => deps.showFileProperties(info.path)});
+    // 「更多…」收纳低频项，放在菜单最底部；没有可收纳项时不渲染空菜单。
+    // 注：文件树右键不再提供「刷新」——外部变更已由文件系统通知差量刷新，工具栏刷新按钮仍是显式全量重建入口。
+    if (moreItems.length) {
+        items.push({sep: true});
+        items.push({label: '更多…', icon: 'more', submenu: moreItems});
+    }
     deps.ctxMenu.open(items, x, y);
 }
 

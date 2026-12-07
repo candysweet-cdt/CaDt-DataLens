@@ -5,6 +5,7 @@
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 
 import {iconSvg, renderMenuIcon} from '../../core/icons.ts';
+import {resolveDefaultSub} from '../../core/ui/contextmenu.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 
 // Ace 编辑器实例的最小面（仅格式化整段替换用到）。
@@ -218,12 +219,28 @@ function renderDropdown(menuEl: any) {
             arrow.className = 'ctx-arrow';
             arrow.innerHTML = iconSvg('chevron-right', 12);
             row.appendChild(arrow);
+            // 默认子项提示（与右键菜单同口径）：显示当前默认子项标签，点主项直达它。
+            const defSub = resolveDefaultSub(it);
+            if (defSub && defSub.label && String(defSub.label) !== String(it.label)) {
+                const hint = document.createElement('span');
+                hint.className = 'mi-default-hint';
+                hint.textContent = '· ' + defSub.label;
+                row.insertBefore(hint, key);
+            }
             row.addEventListener('mouseenter', () => {
                 if (!it.disabled) openDropdownSubmenu(row, it.submenu);
             });
             row.addEventListener('click', (e) => {
                 e.stopPropagation();
-                if (!it.disabled) openDropdownSubmenu(row, it.submenu);
+                if (it.disabled) return;
+                // 有默认子项：点击直达执行（与 core/ui/contextmenu 同口径），悬停展开换一项不变。
+                const target = resolveDefaultSub(it);
+                if (target) {
+                    hideMenuBar();
+                    target.action();
+                    return;
+                }
+                openDropdownSubmenu(row, it.submenu);
             });
         } else {
             row.addEventListener('mouseenter', (e) => {

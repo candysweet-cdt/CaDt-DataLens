@@ -1,5 +1,7 @@
 // core/tooltip.js：全局 tooltip 运行时（data-tip 属性驱动），替代原生 title。
 // 单例气泡挂在 body 上：mouseover/focusin 显示（带停留判定），mouseout/focusout/滚动（仅用户手势）/点击/Esc 隐藏；
+// 点击隐藏带压制（hideNow 的 suppress）：同一次点击让按钮获焦的 focusin 不许把气泡复活——
+// 否则点开弹层后气泡立刻盖在弹层上；指针/焦点离开时解除，Tab 走开再回来照常立即出。
 // 位置优先在锚点下方，越界翻转到上方并做视口钳制。
 //
 // 显示时机（别改回「悬停即弹」——扫过一排按钮时满屏乱冒，很打扰人）。
@@ -58,6 +60,7 @@ let hideTimer: ReturnType<typeof setTimeout> | 0 = 0;
 let lastHiddenAt = 0; // 上一枚气泡真正消失的时刻（热窗口起点）
 let lastPointer: any = null; // 最近一次指针位置：滚动/重渲染后用 elementFromPoint 判断锚点是否还压在指针下
 let lastUserScrollGestureAt = 0; // 最近一次用户滚动手势（wheel/touchmove/翻页键）
+let suppressedAnchor: any = null; // 点击压制的锚点：同次点击的获焦 focusin 不许复活气泡（见文件头）
 let installed = false;
 
 // ===== 气泡管理 =====
@@ -80,7 +83,10 @@ function bubbleVisible() {
 // warm=true 表示这次隐藏是「指针/焦点离开」，可开热窗口；滚动、点击、Esc、窗口失焦不算
 // （那是用户在干别的事，不该让下一个 tooltip 提前冒出来）。
 // 例外：程序滚动把内容顶走算「指针被顶离锚点」，也开热窗口——内容动了，不是用户在干别的事。
-function hideNow(warm?: any) {
+// suppress=true（点击路径）：把当前锚点记入压制集——同一次点击紧随其后的获焦 focusin
+// 不许把气泡复活（点按钮弹层时气泡会盖在弹层上）；mouseout/focusout 时解除，
+// Tab 走开再回来照常立即出。压制只挡 focusin 立即显示，悬停停留路径不受影响。
+function hideNow(warm?: any, suppress?: any) {
     clearTimeout(showTimer);
     clearTimeout(hideTimer);
     showTimer = 0;
@@ -88,6 +94,7 @@ function hideNow(warm?: any) {
     showTimerTarget = null;
     // 真的显示过才记热窗口：没露过面的待显示被撤销，不该让下一次秒出
     if (warm === true && bubbleVisible()) lastHiddenAt = Date.now();
+    if (suppress === true) suppressedAnchor = anchor || showTimerTarget;
     if (anchor) {
         if (anchor.getAttribute('aria-describedby') === BUBBLE_ID) anchor.removeAttribute('aria-describedby');
         anchor = null;
@@ -98,6 +105,14 @@ function hideNow(warm?: any) {
     if (bubble && active && bubble.contains(active) && active.blur) {
         active.blur();
     }
+}
+
+// 供弹层栈等外部调用方主动收起气泡（overlay open 时压掉盖在弹层上的残留 tooltip）。
+// 不开热窗口、不压制锚点：只是「别盖住我」，不改变 tooltip 自己的时机语义。
+// 无 DOM 环境（node:test 纯逻辑测试）直接返回，别让 document 未定义炸掉调用方。
+export function hideTooltip() {
+    if (typeof document === 'undefined') return;
+    hideNow(false);
 }
 
 function scheduleHide(delayMs: any) {
@@ -278,6 +293,17 @@ export function resolveScrollAction({
     return 'hide';
 }
 
+// 点击压制判定（纯函数，tooltip.test.ts 有护栏）：只有「刚点过、焦点还没离开过」的
+// 同一锚点才压制——点按钮弹层时 pointerdown 已藏气泡，紧随的获焦 focusin 不许复活；
+// 锚点不同、或压制已被 mouseout/focusout 解除（leftSinceSuppress）则放行。
+export function resolveFocusSuppressed({
+    suppressed = false,
+    sameAnchor = false,
+    leftSinceSuppress = false,
+}: any = {}) {
+    return !!(suppressed && sameAnchor && !leftSinceSuppress);
+}
+
 // data-tip-actions 解析（纯函数，tooltip.test.ts 有护栏）：JSON 数组 [{label, action}]，
 // label/action 均非空才收；形状不对整段丢弃——显示链路不为坏数据中断，也不 console 噪音。
 export function parseTipActions(raw: any, {maxActions = 3, maxLabelLength = 24}: any = {}) {
@@ -400,6 +426,11 @@ export function installTooltip() {
     });
 
     document.addEventListener('mouseout', (e: any) => {
+        // 指针离开被压制锚点：解除压制（之后 Tab 回来照常立即出）
+        if (suppressedAnchor && e.target && suppressedAnchor.contains && suppressedAnchor.contains(e.target)) {
+            const related = e.relatedTarget;
+            if (!related || !suppressedAnchor.contains(related)) suppressedAnchor = null;
+        }
         if (!anchor) return;
         const related = e.relatedTarget;
         // 在锚点子树内移动（含移动到锚点的另一子元素）不隐藏
@@ -427,6 +458,10 @@ export function installTooltip() {
         }
         const target = closestTip(e.target);
         if (!target) return;
+        // 点击压制：刚点过这个锚点、焦点还没离开过——不许同次点击的获焦把气泡弹回来
+        if (resolveFocusSuppressed({suppressed: !!suppressedAnchor, sameAnchor: target === suppressedAnchor})) {
+            return;
+        }
         clearTimeout(hideTimer);
         clearTimeout(showTimer);
         showTimer = 0;
@@ -435,7 +470,14 @@ export function installTooltip() {
         showFor(target);
     });
 
-    document.addEventListener('focusout', () => scheduleHide(HIDE_DELAY_MS));
+    document.addEventListener('focusout', (e: any) => {
+        // 焦点离开被压制锚点：解除压制（Tab 走开再回来照常立即出）
+        if (suppressedAnchor && e.target && suppressedAnchor.contains && suppressedAnchor.contains(e.target)) {
+            const related = e.relatedTarget;
+            if (!related || !suppressedAnchor.contains(related)) suppressedAnchor = null;
+        }
+        scheduleHide(HIDE_DELAY_MS);
+    });
 
     // 滚动处置见 resolveScrollAction：用户滚动照旧立即隐藏（气泡不跟手滚动）；
     // 程序滚动（AI 流式贴底、布局补偿）不掐 tooltip——跟随重摆 / 原地换锚 / 挪出指针下才隐藏。
@@ -475,7 +517,7 @@ export function installTooltip() {
         const coarse = window.matchMedia && window.matchMedia(COARSE_POINTER).matches;
         if (coarse && target && target.classList.contains('info-tip')) {
             if (target === anchor) {
-                hideNow();
+                hideNow(false, true);
             } else {
                 clearTimeout(hideTimer);
                 clearTimeout(showTimer);
@@ -485,7 +527,8 @@ export function installTooltip() {
             }
             return;
         }
-        hideNow();
+        // 点击隐藏带压制：同次点击的获焦 focusin 不许把气泡复活（点按钮弹层盖层问题）
+        hideNow(false, true);
     }, true);
     document.addEventListener('keydown', (e: any) => {
         if (e.key === 'Escape') {

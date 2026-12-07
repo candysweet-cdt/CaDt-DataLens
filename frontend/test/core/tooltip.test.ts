@@ -12,7 +12,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { resolveTipDelay, parseTipActions, resolveScrollAction, tipPosition, SHOW_DELAY_MS, RESHOW_DELAY_MS } from '../../src/core/ui/tooltip.ts';
+import { resolveTipDelay, parseTipActions, resolveScrollAction, resolveFocusSuppressed, tipPosition, SHOW_DELAY_MS, RESHOW_DELAY_MS } from '../../src/core/ui/tooltip.ts';
 import {BUILTIN_UI_THEMES} from '../../src/core/theme/theme-model.ts';
 import {readAllStyles} from '../_helpers/css.ts';
 
@@ -142,6 +142,25 @@ test('程序滚动把锚点挪出指针下才隐藏（此时进热窗口，指�
 test('气泡不在屏上时滚动不许取消待显示——流式每帧贴底会把它永远摁到不了点', () => {
     assert.equal(resolveScrollAction({userGesture: false, bubbleVisible: false, anchorConnected: true, pointerOverAnchor: true}), 'keep-pending');
     assert.equal(resolveScrollAction({userGesture: false, bubbleVisible: false, anchorConnected: false, pointerOverAnchor: false}), 'keep-pending');
+});
+
+// ---- 点击压制（点按钮弹层时气泡盖层回归护栏） ----
+
+test('点击压制：刚点过且焦点未离开的同一锚点，获焦 focusin 不许复活气泡', () => {
+    assert.equal(resolveFocusSuppressed({ suppressed: true, sameAnchor: true }), true);
+});
+
+test('点击压制只认同一锚点：别的锚点获焦照常立即出', () => {
+    assert.equal(resolveFocusSuppressed({ suppressed: true, sameAnchor: false }), false);
+});
+
+test('点击压制在指针/焦点离开后解除：Tab 走开再回来照常立即出', () => {
+    assert.equal(resolveFocusSuppressed({ suppressed: true, sameAnchor: true, leftSinceSuppress: true }), false);
+});
+
+test('无压制时 focusin 判定恒放行（默认参数）', () => {
+    assert.equal(resolveFocusSuppressed({}), false);
+    assert.equal(resolveFocusSuppressed({ suppressed: false, sameAnchor: true }), false);
 });
 
 test('滚动处置优先级：用户手势 > 气泡在屏 > 锚点连通/指针压锚', () => {

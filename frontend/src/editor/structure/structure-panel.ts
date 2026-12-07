@@ -181,21 +181,22 @@ function showStructureExportMenu() {
     if (!deps.ctxMenu) return;
     const has = !!structureTreeText();
     const copyItems = [
-        {label: '树形结构', action: () => deps.copyStructureTree('tree')},
-        {label: '缩进列表', action: () => deps.copyStructureTree('indent')},
-        {label: 'Markdown 列表', action: () => deps.copyStructureTree('markdown')},
-        {label: 'Mermaid 大纲', action: () => deps.copyStructureTree('mermaid')},
+        {label: '树形结构', subId: 'tree', action: () => deps.copyStructureTree('tree')},
+        {label: '缩进列表', subId: 'indent', action: () => deps.copyStructureTree('indent')},
+        {label: 'Markdown 列表', subId: 'markdown', action: () => deps.copyStructureTree('markdown')},
+        {label: 'Mermaid 大纲', subId: 'mermaid', action: () => deps.copyStructureTree('mermaid')},
     ];
     const exportItems = [
-        {label: '树形结构', action: () => deps.exportStructureTree('tree')},
-        {label: '缩进列表', action: () => deps.exportStructureTree('indent')},
-        {label: 'Markdown 列表', action: () => deps.exportStructureTree('markdown')},
-        {label: 'Mermaid 大纲', action: () => deps.exportStructureTree('mermaid')},
+        {label: '树形结构', subId: 'tree', action: () => deps.exportStructureTree('tree')},
+        {label: '缩进列表', subId: 'indent', action: () => deps.exportStructureTree('indent')},
+        {label: 'Markdown 列表', subId: 'markdown', action: () => deps.exportStructureTree('markdown')},
+        {label: 'Mermaid 大纲', subId: 'mermaid', action: () => deps.exportStructureTree('mermaid')},
     ];
     const r = deps.els.structureExport.getBoundingClientRect();
     deps.ctxMenu.open([
-        {label: '复制为', icon: 'copy', disabled: !has, submenu: copyItems},
-        {label: '导出为…', icon: 'save', disabled: !has, submenu: exportItems},
+        // 主从菜单默认子项：点「复制为」直达上次选过的格式（首次默认树形结构），悬停展开可换。
+        {label: '复制为', icon: 'copy', disabled: !has, defaultSubKey: 'structure-copy', defaultSub: 'tree', submenu: copyItems},
+        {label: '导出为…', icon: 'save', disabled: !has, defaultSubKey: 'structure-export', defaultSub: 'tree', submenu: exportItems},
         {sep: true},
         {label: '附带行号', checked: deps.settings.structureExportLineNums, action: toggleStructureExportLineNums},
     ], r.left, r.bottom + 4);

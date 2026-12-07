@@ -69,6 +69,12 @@ export const RECENT_FILES_KEY = 'datalens-recent';
 // 已经自动弹过更新对话框的版本号（每个版本只自动弹一次，避免每次启动都打断用户）。
 export const UPDATE_PROMPT_VERSION_KEY = 'cadt.update.promptedVersion.v1';
 
+// ---------------- 菜单默认子项 ----------------
+// 主从菜单的「上次选择」：父项声明 defaultSubKey（稳定 id）后，引擎按此键前缀
+// 拼出完整键（前缀 + 编码后的菜单 id），值是被记住的子项 id。完整键按
+// 前缀枚举清理即可，不必逐个登记（同 AI_DRAFT_KEY_PREFIX 的口径）。
+export const MENU_DEFAULT_SUB_KEY_PREFIX = 'cadt.menu.defaultSub.';
+
 // ---------------- 各视图的局部状态 ----------------
 // 便签面板的 scope 选择（工作区 / 全局）。
 export const MEMO_SCOPE_KEY = 'cadt-memo-scope';
@@ -104,6 +110,7 @@ export const DYNAMIC_KEY_PREFIXES: readonly string[] = Object.freeze([
     // 拼接与摘要逻辑在 ai/agent/ai-agent-preset-registry.js 的 grantKey（构造器不进本文件：
     // 它认识业务形状，超出这里的「键名字面量 + 纯拼接」边界）
     AI_AGENT_PRESET_GRANT_KEY_PREFIX,
+    MENU_DEFAULT_SUB_KEY_PREFIX,
 ]);
 
 // ---------------- 接口调试 ----------------
@@ -116,6 +123,12 @@ export const HTTP_HISTORY_KEY = 'cadt.http.history.v1';
 /** @param {unknown} value */
 function keyPart(value: unknown) {
     return value == null ? '' : String(value);
+}
+
+// 主从菜单「上次选择」的完整键：前缀 + 编码后的菜单 id（id 里带 : / 空格时不串台）。
+/** @param {string} menuId */
+export function menuDefaultSubKey(menuId: string) {
+    return MENU_DEFAULT_SUB_KEY_PREFIX + encodeURIComponent(keyPart(menuId));
 }
 
 // 某个会话的输入草稿键。

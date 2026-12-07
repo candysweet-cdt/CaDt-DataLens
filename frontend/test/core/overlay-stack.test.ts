@@ -4,6 +4,7 @@
 // consumesEsc false / 死层自愈 / onClose 异常按消费处理）、共享遮罩的 z 保留。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createOverlayStack, OVERLAY_TIERS } from '../../src/core/ui/overlay-stack.ts';
 
 // 手写 DOM 桩：只提供栈模块用到的面（isConnected / classList / style / contains / closest）。
@@ -268,6 +269,14 @@ test('dispatchOutsideClick：选择器 anchors 动态判定（锚点重渲染后
     // 点别处 → 关闭
     assert.equal(stack.dispatchOutsideClick(fakeEvent({ target: fakeEl() })), true);
     assert.equal(stack.size(), 0);
+});
+
+test('open：新弹层打开时收起残留 tooltip（源码接线护栏）', () => {
+    // tooltip 的 hideTooltip 是模块级单例状态，node:test 无 DOM 环境里无法真跑；
+    // 这里钉住接线：open() 里必须调 hideTooltip()，防兜底层被误删。
+    const src = readFileSync(new URL('../../src/core/ui/overlay-stack.ts', import.meta.url), 'utf8');
+    assert.match(src, /import \{hideTooltip\} from '\.\/tooltip\.ts';/, 'overlay-stack 必须从 tooltip 引入 hideTooltip');
+    assert.match(src, /hideTooltip\(\);/, 'open() 必须调用 hideTooltip() 收起残留气泡');
 });
 
 test('dispatchOutsideClick：未启用该选项的层不响应', () => {
