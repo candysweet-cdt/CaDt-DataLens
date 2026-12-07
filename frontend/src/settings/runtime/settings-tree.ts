@@ -54,7 +54,18 @@ export const SETTINGS_RISK_LABELS: Record<SettingsRisk, string> = {low: '低', m
 // 布局形态只能由用户手动切换（用户硬规则）：树里可见，但永远不可由 AI 写。
 // ai-opt-cognition：启停走 app_control 的 cognition_toggle（无条件审批卡）——树里可见，
 // 但 set_setting_row 不得成为绕开那张审批卡的第二条写路径。
-export const PROTECTED_SETTING_IDS = new Set(['ai-opt-display-mode', 'ai-opt-cognition']);
+//
+// 动作参数型控件：值在「点按钮那一刻」才被读取（导出选项 / 添加预设 / 搜索框 / 自测输入），
+// 本身不是持久化设置。AI 写它们不会落盘、重绘即复原，却会以为改到了配置——统一标不可写，
+// 掐掉这类「写成功但不持久」的假成功（2026-12-07 设置写入审计）。
+// opt-path-cmd：从未实现的占位开关（后端没有 SetPathCmd），控件已从设置页移除，留条目防止重新冒出来。
+export const PROTECTED_SETTING_IDS = new Set([
+    'ai-opt-display-mode', 'ai-opt-cognition',
+    'ai-opt-export-keys', 'ai-opt-export-persona', 'ai-opt-preset', 'ai-opt-local-test',
+    'ai-gen-preset', 'ai-gen-export-keys', 'ai-gen-import-replace',
+    'run-template-lang', 'run-selftest-lang', 'plugin-market-search',
+    'opt-path-cmd',
+]);
 
 // 高风险：安全姿态 / 执行权限 / 第三方代码 / 系统级注册。
 const HIGH_RISK_IDS = new Set([
