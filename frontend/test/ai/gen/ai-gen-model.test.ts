@@ -22,7 +22,7 @@ import {
     isAsyncGenModel,
     mergeGenConfigImport,
     mergeGenModelEntry,
-    moveGenModelWithinKind,
+    moveGenModelTo,
     normalizeGenHeaders,
     normalizeGenModel,
     normalizeGenModels,
@@ -137,7 +137,7 @@ test('defaultGenModelOf / genModelByRef：id 或名称精确匹配、类型与�
     assert.equal(genModelByRef(list, 'image', '').id, 'g1', '空 ref 回缺省');
 });
 
-test('moveGenModelWithinKind：只在同类型槽位内换人，跨类型位置不动，边界原样返回', () => {
+test('moveGenModelTo：同类型内任意移动，另一组槽位不动，无效/无变化返回原引用', () => {
     const list = [
         {id: 'a', kind: 'image'},
         {id: 'v1', kind: 'video'},
@@ -145,33 +145,37 @@ test('moveGenModelWithinKind：只在同类型槽位内换人，跨类型位置�
         {id: 'v2', kind: 'video'},
         {id: 'c', kind: 'image'},
     ];
-    // a 下移：与 b 交换槽位，v1 仍在原位（夹在中间不动）
-    const down = moveGenModelWithinKind(list, 'a', 1);
-    assert.deepEqual(down.map((e) => e.id), ['b', 'v1', 'a', 'v2', 'c']);
-    // c 上移一位：与 b 交换，v2 不动
-    assert.deepEqual(moveGenModelWithinKind(list, 'c', -1).map((e) => e.id), ['a', 'v1', 'c', 'v2', 'b']);
-    // 视频组内独立排序：v2 上移到 v1 之前，生图条目位置全不变
-    assert.deepEqual(moveGenModelWithinKind(list, 'v2', -1).map((e) => e.id), ['a', 'v2', 'b', 'v1', 'c']);
-    // 边界 / 无效输入：返回原引用（调用方据此跳过落盘）
-    assert.equal(moveGenModelWithinKind(list, 'a', -1), list, '组首上移');
-    assert.equal(moveGenModelWithinKind(list, 'c', 1), list, '组尾下移');
-    assert.equal(moveGenModelWithinKind(list, 'nope', 1), list, '找不到条目');
-    assert.equal(moveGenModelWithinKind(list, 'a', 0), list, 'delta 为 0');
+    // a 拖到 c 之后：生图组内重排为 [b, c, a]，视频 v1 / v2 原位不动
+    assert.deepEqual(moveGenModelTo(list, 'a', 'c', false).map((e) => e.id), ['b', 'v1', 'c', 'v2', 'a']);
+    // c 拖到 a 之前：[c, a, b]
+    assert.deepEqual(moveGenModelTo(list, 'c', 'a', true).map((e) => e.id), ['c', 'v1', 'a', 'v2', 'b']);
+    // 视频组内独立：v2 拖到 v1 之前，生图条目位置全不变
+    assert.deepEqual(moveGenModelTo(list, 'v2', 'v1', true).map((e) => e.id), ['a', 'v2', 'b', 'v1', 'c']);
+    // 跨类型拒绝：组内排序不能把一个视频条目挪进生图组
+    assert.equal(moveGenModelTo(list, 'a', 'v1', false), list);
+    // 落点与现状相同：返回原引用（调用方据此跳过落盘）
+    assert.equal(moveGenModelTo(list, 'a', 'b', true), list, '已在 b 之前');
+    assert.equal(moveGenModelTo(list, 'c', 'b', false), list, '已在 b 之后');
+    assert.equal(moveGenModelTo(list, 'v2', 'v1', false), list, '视频已在 v1 之后');
+    // 无效输入
+    assert.equal(moveGenModelTo(list, 'nope', 'a', true), list, '找不到拖动项');
+    assert.equal(moveGenModelTo(list, 'a', 'a', true), list, '目标是自己');
+    assert.equal(moveGenModelTo(list, 'a', 'nope', true), list, '找不到目标');
     const empty = [];
-    assert.equal(moveGenModelWithinKind(empty, 'a', 1), empty);
-    assert.deepEqual(moveGenModelWithinKind(null, 'a', 1), []);
+    assert.equal(moveGenModelTo(empty, 'a', 'b', true), empty);
+    assert.deepEqual(moveGenModelTo(null, 'a', 'b', true), []);
     // 不修改入参
     assert.deepEqual(list.map((e) => e.id), ['a', 'v1', 'b', 'v2', 'c']);
 });
 
-test('moveGenModelWithinKind + defaultGenModelOf：组内顺序即缺省优先级', () => {
+test('moveGenModelTo + defaultGenModelOf：组内顺序即缺省优先级', () => {
     const list = [
         {id: 'a', kind: 'image', enabled: false},
         {id: 'b', kind: 'image', enabled: true},
         {id: 'v', kind: 'video', enabled: true},
     ];
     assert.equal(defaultGenModelOf(list, 'image').id, 'b', '停用条目不占优先级，取第一个启用的');
-    const moved = moveGenModelWithinKind(list, 'b', -1);
+    const moved = moveGenModelTo(list, 'b', 'a', true);
     assert.deepEqual(moved.map((e) => e.id), ['b', 'a', 'v']);
     assert.equal(defaultGenModelOf(moved, 'image').id, 'b');
 });

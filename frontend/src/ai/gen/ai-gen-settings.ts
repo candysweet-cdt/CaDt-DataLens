@@ -4,8 +4,9 @@
 //
 // 列表按类型分成「生图 / 视频」两组渲染，组内顺序即优先级顺序（ai-gen-model 的
 // defaultGenModelOf 取同类型第一个启用的条目）——数据仍是同一个 genModels[]，
-// 上移/下移只在同类型的槽位之间交换（moveGenModelWithinKind），不会打乱另一组。
+// 组内拖动排序只在同类型的槽位之间重排（moveGenModelTo），不会打乱另一组。
 import {iconSvg} from '../../core/icons.ts';
+import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
 import {aiNowId} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
@@ -22,7 +23,7 @@ import {
     genJoinURL,
     isAsyncGenModel,
     mergeGenConfigImport,
-    moveGenModelWithinKind,
+    moveGenModelTo,
     normalizeGenModel,
     parseGenConfigImport,
     renderGenJson,
@@ -75,6 +76,36 @@ export function createAIGenSettings(ctx: AIGenSettingsDeps, extras: Dict) {
 
     // ---------- 列表 ----------
 
+    // 拖动排序：每组一个内核（容器 = 该组卡片区），组内天然同类型，跨组不接收。
+    // 重绘会换掉全部卡片 DOM：先销毁旧实例，再按新列表重建。
+    let genReorders: Array<ReturnType<typeof createDragReorder>> = [];
+
+    function disposeGenReorders(): void {
+        for (const handle of genReorders) handle.destroy();
+        genReorders = [];
+    }
+
+    function mountGenReorder(groupEl: HTMLElement): void {
+        genReorders.push(createDragReorder({
+            container: groupEl,
+            itemSelector: '.set-card[data-gen-id]',
+            handleSelector: '.gen-grip',
+            axis: 'y',
+            idOf: (el: HTMLElement) => el.dataset.genId || '',
+            onDrop: (draggedId: string, targetId: string, before: boolean) => {
+                const list = entries();
+                const next = moveGenModelTo(list, draggedId, targetId, before);
+                if (next === list) return;
+                // 重绘会销毁当前内核：先让内核收尾，再落盘 + 重绘
+                queueMicrotask(() => {
+                    getConfig().genModels = next;
+                    saveAIConfig();
+                    renderGenList();
+                });
+            },
+        }));
+    }
+
     // 按类型分组的渲染顺序固定为 GEN_KINDS（生图在前、视频在后），与数据里的穿插顺序无关。
     function kindGroupOf(list: Dict[], kind: string): Dict[] {
         return list.filter((entry: Dict) => entry && entry.kind === kind);
@@ -82,6 +113,7 @@ export function createAIGenSettings(ctx: AIGenSettingsDeps, extras: Dict) {
 
     function renderGenList(): void {
         if (!listEl) return;
+        disposeGenReorders();
         listEl.innerHTML = '';
         const list = entries();
         if (!list.length) {
@@ -105,16 +137,21 @@ export function createAIGenSettings(ctx: AIGenSettingsDeps, extras: Dict) {
         }
         for (const kind of GEN_KINDS) {
             const group = kindGroupOf(list, kind);
-            listEl.appendChild(buildKindHead(kind, group.length));
+            const groupEl = document.createElement('div');
+            groupEl.className = 'gen-group';
+            groupEl.appendChild(buildKindHead(kind, group.length));
             if (!group.length) {
-                listEl.appendChild(buildKindEmpty(kind));
+                groupEl.appendChild(buildKindEmpty(kind));
+                listEl.appendChild(groupEl);
                 continue;
             }
-            for (const entry of group) listEl.appendChild(buildRow(entry, group));
+            for (const entry of group) groupEl.appendChild(buildRow(entry, group));
+            listEl.appendChild(groupEl);
+            mountGenReorder(groupEl);
         }
     }
 
-    // 组头只报类型与条数：优先级这件事由条目的 #n / 缺省徽标与上移下移按钮的提示自己说明，
+    // 组头只报类型与条数：优先级由条目的 #n / 缺省徽标与拖动顺序自己说明，
     // 每组再挂一句重复的说明只是噪声（顶部说明已经交代过「组内顺序即优先级」）。
     function buildKindHead(kind: string, count: number): HTMLElement {
         const head = document.createElement('div');
@@ -141,28 +178,6 @@ export function createAIGenSettings(ctx: AIGenSettingsDeps, extras: Dict) {
         return card;
     }
 
-    // 组内上移 / 下移：只改同类型的槽位顺序，另一组的相对顺序与所有条目的绝对位置都不受影响。
-    function moveEntry(entry: Dict, delta: number): void {
-        const list = getConfig().genModels || [];
-        const next = moveGenModelWithinKind(list, entry.id, delta);
-        if (next === list) return;
-        getConfig().genModels = next;
-        saveAIConfig();
-        renderGenList();
-    }
-
-    function moveButton(label: string, icon: string, disabled: boolean, onClick: () => void): HTMLButtonElement {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'dlg-btn gen-move';
-        btn.dataset.tip = label;
-        btn.setAttribute('aria-label', label);
-        btn.innerHTML = iconSvg(icon, 12);
-        btn.disabled = !!disabled;
-        if (!disabled) btn.addEventListener('click', onClick);
-        return btn;
-    }
-
     function buildRow(entry: Dict, group: Dict[]): HTMLElement {
         const pos = group.indexOf(entry);
         const enabledEntries = group.filter((item: Dict) => item.enabled !== false);
@@ -170,8 +185,15 @@ export function createAIGenSettings(ctx: AIGenSettingsDeps, extras: Dict) {
 
         const card = document.createElement('div');
         card.className = 'set-card';
+        card.dataset.genId = entry.id;
         const row = document.createElement('div');
         row.className = 'set-row';
+        // 拖动手柄：只让手柄可拖，行内开关 / 按钮仍可正常点击（draggable 由内核统一设置）
+        const grip = document.createElement('span');
+        grip.className = 'gen-grip';
+        grip.dataset.tip = '拖动排序：组内顺序即优先级';
+        grip.setAttribute('aria-label', '拖动排序');
+        grip.innerHTML = iconSvg('grip', 14);
         const main = document.createElement('div');
         main.className = 'set-main';
         const title = document.createElement('div');
@@ -190,10 +212,6 @@ export function createAIGenSettings(ctx: AIGenSettingsDeps, extras: Dict) {
         main.append(title, desc);
         const control = document.createElement('div');
         control.className = 'set-control';
-        control.append(
-            moveButton('上移一位（提高优先级）', 'chevron-up', pos <= 0, () => moveEntry(entry, -1)),
-            moveButton('下移一位（降低优先级）', 'chevron-down', pos >= group.length - 1, () => moveEntry(entry, 1)),
-        );
         const enabledSwitch = createSwitch({
             checked: entry.enabled !== false,
             title: '启用 / 停用（停用的条目不参与缺省解析，AI 工具不再选中它）',
@@ -238,7 +256,7 @@ export function createAIGenSettings(ctx: AIGenSettingsDeps, extras: Dict) {
             }, '删除', '删除条目');
         });
         control.append(editBtn, copyBtn, delBtn);
-        row.append(main, control);
+        row.append(grip, main, control);
         card.appendChild(row);
         return card;
     }

@@ -60,7 +60,7 @@ export interface DragReorderHandle {
 
 function defaultIdOf(el: HTMLElement): string {
     const d = el.dataset;
-    return d.dragId || d.id || d.docId || d.queueId || d.profileId || d.nfmId || '';
+    return d.dragId || d.id || d.docId || d.queueId || d.profileId || d.nfmId || d.genId || '';
 }
 
 function measureGap(rects: readonly DragAxisRect[], index: number): number {
@@ -321,6 +321,7 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         target = null;
         rects = [];
         container.removeAttribute('data-drag-axis');
+        container.removeAttribute('data-drag-mode');
         if (id) onDragEnd?.(id, wasDropped);
     }
 
@@ -337,11 +338,13 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         dropped = false;
         clearShifts();
         container.setAttribute('data-drag-axis', axis);
+        container.setAttribute('data-drag-mode', mode);
         measure();
         if (!rects.some((rect) => rect.id === id)) {
             draggingId = '';
             draggedEl = null;
             container.removeAttribute('data-drag-axis');
+            container.removeAttribute('data-drag-mode');
             return;
         }
         if (event.dataTransfer) {
@@ -369,12 +372,15 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
     function handleDragOver(event: DragEvent): void {
         if (destroyed || !draggingId) return;
         const next = computeDropTarget(rects, draggingId, contentPointer(event.clientX, event.clientY));
-        const accepted = !!next && (!options.canDrop || options.canDrop(draggingId, next.targetId, next.before));
-        if (accepted) {
+        const rejected = !!(next && options.canDrop && !options.canDrop(draggingId, next.targetId, next.before));
+        if (rejected) {
+            // 明确不允许的落点（如跨车道）：保留禁止光标，这是有意义的反馈
+            if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+        } else {
+            // 有落点、或容器空白 / 单项列表（没有落点）：都保持 move，
+            // 否则光标会在「无落点」处闪成禁止 / 默认，拖动体验抖动。
             event.preventDefault();
             if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-        } else if (event.dataTransfer) {
-            event.dataTransfer.dropEffect = 'none';
         }
         updateTarget(event.clientX, event.clientY);
         if (autoScroll) {
@@ -383,6 +389,15 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
             else cancelScroll();
         }
         onDragOver?.(event, target);
+    }
+
+    // 拖动期间指针离开容器时也保持 move 光标：HTML5 DnD 的 cursor 由 dropEffect 决定，
+    // 不兜底就会按下方元素在 move / 默认 / 禁止之间闪变。
+    function handleDocumentDragOver(event: DragEvent): void {
+        if (destroyed || !draggingId) return;
+        if (event.target instanceof Node && container.contains(event.target)) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
     }
 
     function handleDrop(event: DragEvent): void {
@@ -436,6 +451,7 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
     container.addEventListener('dragover', handleDragOver);
     container.addEventListener('drop', handleDrop);
     container.addEventListener('dragleave', handleDragLeave);
+    document.addEventListener('dragover', handleDocumentDragOver, true);
     document.addEventListener('dragend', handleDocumentDragEnd, true);
 
     return {
@@ -450,6 +466,7 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
             container.removeEventListener('dragover', handleDragOver);
             container.removeEventListener('drop', handleDrop);
             container.removeEventListener('dragleave', handleDragLeave);
+            document.removeEventListener('dragover', handleDocumentDragOver, true);
             document.removeEventListener('dragend', handleDocumentDragEnd, true);
         },
     };

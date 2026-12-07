@@ -123,26 +123,29 @@ export function defaultGenModelOf(list?: any, kind?: any) {
 }
 
 // 列表里的优先级顺序 = 同类型条目在 genModels[] 里的先后（defaultGenModelOf 取第一个启用的）。
-// 设置页把生图/视频分两组展示，组内的「上移 / 下移」因此只能交换**同类型的槽位**：
-// 若整体重排，把一个视频条目挪到两条生图之间会悄悄改掉视频组的顺序，用户看不见。
-// 返回新数组；找不到条目、delta 为 0 或已到组边界时原样返回同一个引用（调用方据此跳过落盘）。
-export function moveGenModelWithinKind(list?: any, id?: any, delta?: any) {
+// 设置页按类型分两组展示，拖动排序只能重排**同类型的槽位**：若整体重排，把一个视频条目
+// 挪到两条生图之间会悄悄改掉视频组的顺序，用户看不见。
+// 把 draggedId 挪到 targetId 之前 / 之后（同类型内），只在这几个槽位里换人，另一组绝对位置不动。
+// 返回新数组；找不到条目、跨类型、或落点与现状相同（没有实际移动）时原样返回同一个引用。
+export function moveGenModelTo(list?: any, draggedId?: any, targetId?: any, before?: any) {
     const arr = Array.isArray(list) ? list : [];
-    const step = Math.sign(Number(delta) || 0);
-    const index = arr.findIndex((entry?: any) => entry && entry.id === id);
-    if (index < 0 || !step) return arr;
-    const kind = arr[index].kind;
+    if (!draggedId || !targetId || draggedId === targetId) return arr;
+    const from = arr.findIndex((entry?: any) => entry && entry.id === draggedId);
+    const target = arr.findIndex((entry?: any) => entry && entry.id === targetId);
+    if (from < 0 || target < 0) return arr;
+    const kind = arr[from].kind;
+    if (arr[target].kind !== kind) return arr;
     const slots: any[] = [];
     arr.forEach((entry?: any, i?: any) => { if (entry && entry.kind === kind) slots.push(i); });
-    const pos = slots.indexOf(index);
-    const next = pos + step;
-    if (pos < 0 || next < 0 || next >= slots.length) return arr;
-    // slots 是「同类型条目占用的数组槽位」，order 是槽位的新排布：只在这几个槽位里换人。
-    const order = slots.slice();
-    order.splice(pos, 1);
-    order.splice(next, 0, index);
+    const items = slots.map((slot: any) => arr[slot]);
+    const pos = slots.indexOf(from);
+    const moved = items.splice(pos, 1)[0];
+    const at = items.findIndex((entry: any) => entry.id === targetId);
+    if (at < 0) return arr;
+    items.splice(before ? at : at + 1, 0, moved);
+    if (items.every((entry: any, i: number) => entry === arr[slots[i]])) return arr;
     const out = arr.slice();
-    slots.forEach((slot?: any, i?: any) => { out[slot] = arr[order[i]]; });
+    slots.forEach((slot: any, i: number) => { out[slot] = items[i]; });
     return out;
 }
 

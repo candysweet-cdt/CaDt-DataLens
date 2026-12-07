@@ -5,7 +5,11 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {computeDropTarget, computeShifts} from '../../src/core/ui/drag-reorder.ts';
+
+const src = readFileSync(fileURLToPath(new URL('../../src/core/ui/drag-reorder.ts', import.meta.url)), 'utf8');
 
 const row = (id: string, start: number, size = 10) => ({id, start, size});
 
@@ -82,4 +86,23 @@ test('横向（标签页）：start/size 按左/宽解释，语义与纵向一�
     assert.deepEqual(computeShifts(tabs, 't1', {targetId: 't3', before: true}), [
         {id: 't2', delta: -100},
     ]);
+});
+
+test('拖动期间光标稳定：容器空白 / 单项列表不设禁止，容器外也兜底保持 move', () => {
+    const dragover = src.slice(src.indexOf('function handleDragOver'), src.indexOf('function handleDocumentDragOver'));
+    assert.ok(dragover.includes("dropEffect = 'none'"), '只有明确拒绝的落点（canDrop=false）才显示禁止光标');
+    assert.ok(dragover.includes('rejected') && dragover.includes("dropEffect = 'move'"),
+        '其余情况（含无落点 / 单项列表）都保持 move，不闪禁止');
+    assert.equal(/if \(accepted\)/.test(dragover), false, '不再以「有落点」为保持 move 的条件');
+    assert.ok(src.includes('function handleDocumentDragOver'), '指针离开容器要有 document 兜底');
+    assert.ok(src.includes("document.addEventListener('dragover', handleDocumentDragOver, true)"),
+        '兜底监听要挂在 document capture 阶段');
+    assert.ok(src.includes("document.removeEventListener('dragover', handleDocumentDragOver, true)"),
+        'destroy 要摘掉兜底监听');
+});
+
+test('让位/插入线两种模式各自暴露给样式：data-drag-mode 只活到拖动结束', () => {
+    assert.ok(src.includes("container.setAttribute('data-drag-mode', mode)"), '起拖时把模式挂到容器上供 CSS 区分');
+    assert.ok(src.includes("container.removeAttribute('data-drag-mode')"), '收尾要清掉，避免下一次拖动沿用旧模式');
+    assert.ok(src.includes('mode = \'shift\''), '默认让位模式：拖动项隐藏、后面的项平移补位');
 });

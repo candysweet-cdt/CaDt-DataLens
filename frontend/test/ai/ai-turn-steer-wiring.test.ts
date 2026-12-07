@@ -214,6 +214,8 @@ test('队列行拖动排序：3×3 手柄 + 内核意图消费（同车道限制
     // 视觉契约：让位走 transform，不再用 margin 插槽
     const css = readAllStyles();
     assert.match(css, /\.ai-queue-row \{ transition: transform/);
+    assert.match(css, /\.drag-reorder-src \{ opacity: 0; \}/);
+    assert.match(css, /\[data-drag-mode="line"\] \.drag-reorder-src \{ opacity: 0\.35; \}/);
     assert.equal(/drop-gap/.test(css), false);
 });
 

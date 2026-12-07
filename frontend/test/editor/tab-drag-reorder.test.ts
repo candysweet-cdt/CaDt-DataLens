@@ -49,7 +49,7 @@ test('组内排序接 core/drag-reorder：容器是标签条，横向、起拖�
     assert.ok(mount.includes('container: strip'), '内核容器是每组的标签条');
     assert.ok(mount.includes("itemSelector: '.tab[data-doc-id]'"), '落点项限定为标签页');
     assert.ok(mount.includes("axis: 'x'"), '标签条是横向排序');
-    assert.ok(mount.includes("mode: 'line'"), '标签宽度不一，用插入线而不是平移让位');
+    assert.ok(mount.includes("mode: 'shift'"), '标签页用让位（位移 = 拖动标签宽度 + 间距，宽度不一时也精确）');
     assert.ok(mount.includes('onDragStart'), '起拖时记录 dragTabId / dragTabGroupId，供分栏落区复用');
 });
 

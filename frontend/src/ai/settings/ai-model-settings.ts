@@ -167,8 +167,6 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             itemSelector: '.ai-model-card[data-profile-id]',
             handleSelector: '.ai-model-grip',
             axis: 'y',
-            // 卡片高度不一（有无余额行）：用插入线，平移会重叠
-            mode: 'line',
             onDrop: (draggedId: string, targetId: string, before: boolean) => {
                 // 只改数组；落盘与重绘留到 dragend（拖动中不能动 DOM）
                 reorderProfiles(draggedId, targetId, before);
@@ -331,7 +329,6 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             head.className = 'ai-model-card-head';
             const grip = document.createElement('span');
             grip.className = 'ai-model-grip';
-            grip.dataset.tip = '拖动调整顺序';
             grip.innerHTML = iconSvg('grip', 14);
             head.appendChild(grip);
             const iconSlot = document.createElement('span');
