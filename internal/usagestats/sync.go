@@ -148,6 +148,7 @@ type logEvent struct {
 		ModelMs      int64       `json:"modelMs"`
 		FirstTokenMs int64       `json:"firstTokenMs"`
 		StatusCode   int         `json:"statusCode"`
+		Reasoning    string      `json:"reasoning"`
 		Usage        *UsageField `json:"usage"`
 	} `json:"m"`
 }
@@ -273,6 +274,7 @@ func parseGroupLogLine(sessionID string, line []byte) (Event, bool) {
 		TotalTokens:      clampTokens(raw.Usage.TotalTokens),
 		CachedTokens:     clampTokens(raw.Usage.CachedTokens),
 		CacheWriteTokens: clampTokens(raw.Usage.CacheWriteTokens),
+		ReasoningTokens:  clampTokens(raw.Usage.ReasoningTokens),
 		StatusCode:       clampStatusCode(raw.StatusCode),
 	}
 	if raw.Timing != nil {
@@ -310,6 +312,11 @@ func parseSessionLogLine(sessionID string, line []byte) (Event, bool) {
 		model = unknownModelName
 	}
 	usage := raw.M.Usage
+	// 库里只存「隐藏推理」量：消息带可见思考文本时推理耗时在生成窗口内、速度不扣（与前端上报同口径）。
+	hiddenReasoning := clampTokens(usage.ReasoningTokens)
+	if strings.TrimSpace(raw.M.Reasoning) != "" {
+		hiddenReasoning = 0
+	}
 	ev := Event{
 		ID:               sessionID + ":" + strconv.FormatInt(ts, 10),
 		SessionID:        sessionID,
@@ -321,6 +328,7 @@ func parseSessionLogLine(sessionID string, line []byte) (Event, bool) {
 		TotalTokens:      clampTokens(usage.TotalTokens),
 		CachedTokens:     clampTokens(usage.CachedTokens),
 		CacheWriteTokens: clampTokens(usage.CacheWriteTokens),
+		ReasoningTokens:  hiddenReasoning,
 		TurnMs:           clampTokens(raw.M.TurnMs),
 		ModelMs:          clampTokens(raw.M.ModelMs),
 		TtftMs:           clampTokens(raw.M.FirstTokenMs),

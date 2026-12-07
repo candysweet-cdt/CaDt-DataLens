@@ -90,6 +90,9 @@ func streamOpenAISSE(body io.Reader, id string, emit Emitter, touch func()) erro
 			if details := chunk.Usage.PromptTokensDetails; details != nil && details.CachedTokens > usage.CachedTokens {
 				usage.CachedTokens = details.CachedTokens
 			}
+			if details := chunk.Usage.CompletionTokensDetails; details != nil {
+				usage.ReasoningTokens = details.ReasoningTokens
+			}
 		}
 		if chunk.Timings != nil {
 			timings = chunk.Timings
@@ -164,6 +167,9 @@ type responsesStreamEvent struct {
 			InputDetails *struct {
 				CachedTokens int `json:"cached_tokens"`
 			} `json:"input_tokens_details"`
+			OutputDetails *struct {
+				ReasoningTokens int `json:"reasoning_tokens"`
+			} `json:"output_tokens_details"`
 		} `json:"usage"`
 	} `json:"response"`
 	Error *struct {
@@ -277,6 +283,9 @@ func streamResponsesSSE(body io.Reader, id string, emit Emitter, touch func()) e
 				}
 				if u.InputDetails != nil {
 					usage.CachedTokens = u.InputDetails.CachedTokens
+				}
+				if u.OutputDetails != nil {
+					usage.ReasoningTokens = u.OutputDetails.ReasoningTokens
 				}
 			}
 			if ev.Type == "response.incomplete" {
@@ -810,6 +819,9 @@ type openAIStreamChunk struct {
 		PromptTokensDetails  *struct {
 			CachedTokens int `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
+		CompletionTokensDetails *struct {
+			ReasoningTokens int `json:"reasoning_tokens"`
+		} `json:"completion_tokens_details"`
 	} `json:"usage"`
 	Timings *aiChatTimings `json:"timings"`
 	Error   *struct {

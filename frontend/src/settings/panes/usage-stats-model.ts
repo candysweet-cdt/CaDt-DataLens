@@ -14,6 +14,7 @@ interface UsageRow {
     promptTokens?: unknown;
     cachedTokens?: unknown;
     cacheWriteTokens?: unknown;
+    reasoningTokens?: unknown;
     completionTokens?: unknown;
     modelMs?: unknown;
     ttftMs?: unknown;
@@ -112,8 +113,11 @@ export function formatHitRate(row: UsageRow | null | undefined): string {
 }
 
 // 速度 = 输出 token ÷（请求总耗时 - 首字延迟）；只算输出 ≥100 token 且窗口 ≥200ms 的请求。
+// 分子要扣掉隐藏推理 token：思考链不可见时推理耗时全在 TTFT 里（分母已减），
+// completionTokens 却含推理 token，不扣会虚高（与会话统计 accumulateUsage 同口径）。
+// 库里 reasoningTokens 存的已是「隐藏推理」量（上报/扫描侧按思考文本是否可见调整过），这里直接扣。
 export function formatRequestSpeed(row: UsageRow | null | undefined): string {
-    const output = Number(row && row.completionTokens) || 0;
+    const output = Math.max(0, (Number(row && row.completionTokens) || 0) - (Number(row && row.reasoningTokens) || 0));
     const modelMs = Number(row && row.modelMs) || 0;
     const ttft = Math.max(0, Number(row && row.ttftMs) || 0);
     if (output < MIN_SPEED_OUTPUT_TOKENS || modelMs <= 0 || ttft <= 0) return '—';

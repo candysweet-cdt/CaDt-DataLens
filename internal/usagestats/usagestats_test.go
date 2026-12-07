@@ -98,7 +98,7 @@ func TestEventFromInput(t *testing.T) {
 }
 
 func TestParseSessionLogLine(t *testing.T) {
-	line := []byte(`{"v":1,"t":"msg","mid":"m1","m":{"role":"assistant","ts":1700000000000,"model":"claude-sonnet","modelAccount":"acct","modelMs":2500,"firstTokenMs":800,"statusCode":200,"usage":{"promptTokens":120,"completionTokens":80,"totalTokens":200,"cachedTokens":10,"cacheWriteTokens":5}}}` + "\n")
+	line := []byte(`{"v":1,"t":"msg","mid":"m1","m":{"role":"assistant","ts":1700000000000,"model":"claude-sonnet","modelAccount":"acct","modelMs":2500,"firstTokenMs":800,"statusCode":200,"usage":{"promptTokens":120,"completionTokens":80,"totalTokens":200,"cachedTokens":10,"cacheWriteTokens":5,"reasoningTokens":30}}}` + "\n")
 	ev, ok := parseSessionLogLine("sess", line)
 	if !ok {
 		t.Fatal("正常的 assistant 用量行应解析成功")
@@ -106,11 +106,17 @@ func TestParseSessionLogLine(t *testing.T) {
 	if ev.ID != "sess:1700000000000" || ev.Model != "claude-sonnet" || ev.ModelAccount != "acct" {
 		t.Fatalf("字段不对：%+v", ev)
 	}
-	if ev.TotalTokens != 200 || ev.CachedTokens != 10 || ev.CacheWriteTokens != 5 {
+	if ev.TotalTokens != 200 || ev.CachedTokens != 10 || ev.CacheWriteTokens != 5 || ev.ReasoningTokens != 30 {
 		t.Fatalf("token 不对：%+v", ev)
 	}
 	if ev.ModelMs != 2500 || ev.TtftMs != 800 || ev.StatusCode != 200 {
 		t.Fatalf("请求日志字段不对：%+v", ev)
+	}
+	// 思考文本可见时推理耗时在生成窗口内：隐藏推理量清零（速度不扣）。
+	visible := []byte(`{"v":1,"t":"msg","m":{"role":"assistant","ts":1700000002000,"reasoning":"想了一会儿","usage":{"promptTokens":10,"completionTokens":40,"reasoningTokens":25}}}` + "\n")
+	ev, ok = parseSessionLogLine("sess", visible)
+	if !ok || ev.ReasoningTokens != 0 {
+		t.Fatalf("可见思考应清零隐藏推理：ok=%v %+v", ok, ev)
 	}
 	// 用户消息 / 无 usage / 无 ts 都跳过
 	for _, raw := range []string{
@@ -174,8 +180,8 @@ func TestLoadRequests(t *testing.T) {
 	})
 	base := time.Now().UnixMilli()
 	for i := 0; i < 3; i++ {
-		payload := fmt.Sprintf(`{"sessionId":"s%d","ts":%d,"model":"m%d","modelAccount":"acct-%d","modelMs":%d,"ttftMs":%d,"statusCode":200,"usage":{"promptTokens":%d,"completionTokens":%d,"cachedTokens":5,"cacheWriteTokens":2}}`,
-			i, base+int64(i), i, i, 1000+i, 100+i, 100+i, 50+i)
+		payload := fmt.Sprintf(`{"sessionId":"s%d","ts":%d,"model":"m%d","modelAccount":"acct-%d","modelMs":%d,"ttftMs":%d,"statusCode":200,"usage":{"promptTokens":%d,"completionTokens":%d,"cachedTokens":5,"cacheWriteTokens":2,"reasoningTokens":%d}}`,
+			i, base+int64(i), i, i, 1000+i, 100+i, 100+i, 50+i, 7+i)
 		if err := Record(payload); err != nil {
 			t.Fatal(err)
 		}
@@ -187,7 +193,7 @@ func TestLoadRequests(t *testing.T) {
 	if page.Total != 3 || len(page.Items) != 2 {
 		t.Fatalf("第一页：%+v", page)
 	}
-	if page.Items[0].Ts != base+2 || page.Items[0].ModelAccount != "acct-2" || page.Items[0].ModelMs != 1002 || page.Items[0].TtftMs != 102 || page.Items[0].StatusCode != 200 {
+	if page.Items[0].Ts != base+2 || page.Items[0].ModelAccount != "acct-2" || page.Items[0].ModelMs != 1002 || page.Items[0].TtftMs != 102 || page.Items[0].StatusCode != 200 || page.Items[0].ReasoningTokens != 9 {
 		t.Fatalf("倒序/字段：%+v", page.Items[0])
 	}
 	if page.Items[1].Ts != base+1 {
@@ -282,7 +288,7 @@ VALUES ('s1', 10, 20, 30, 'abc', 1);
 	if err := rows.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"model_ms", "ttft_ms", "status_code"} {
+	for _, name := range []string{"model_ms", "ttft_ms", "status_code", "reasoning_tokens"} {
 		if !columns[name] {
 			t.Fatalf("迁移后缺列 %s：%+v", name, columns)
 		}

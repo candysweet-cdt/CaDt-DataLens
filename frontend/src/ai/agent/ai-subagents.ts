@@ -1611,6 +1611,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     totalTokens: Number(usage.totalTokens) || 0,
                     cachedTokens: Number(usage.cachedTokens) || 0,
                     cacheWriteTokens: Number(usage.cacheWriteTokens) || 0,
+                    // 库里只存「隐藏推理」：思考文本可见时不扣（与主会话 recordUsageFact 同口径）。
+                    reasoningTokens: assistant && typeof assistant.reasoning === 'string' && assistant.reasoning
+                        ? 0
+                        : Number(usage.reasoningTokens) || 0,
                 },
             });
         } catch (e) {

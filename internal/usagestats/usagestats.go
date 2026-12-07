@@ -57,6 +57,9 @@ type Event struct {
 	TotalTokens      int64  `json:"totalTokens"`
 	CachedTokens     int64  `json:"cachedTokens"`
 	CacheWriteTokens int64  `json:"cacheWriteTokens"`
+	// ReasoningTokens 存的是「隐藏推理」量：completionTokens 里 provider 报告的推理子集，
+	// 但思考文本可见时已在写入侧清零（其耗时在生成窗口内、不该从速度分子扣）。
+	ReasoningTokens  int64  `json:"reasoningTokens"`
 	TurnMs           int64  `json:"turnMs"`  // 单轮耗时（assistant 消息的 turnMs，可为 0）
 	ModelMs          int64  `json:"modelMs"` // 单次模型请求耗时（含首字等待）
 	TtftMs           int64  `json:"ttftMs"`  // 首字延迟（请求发出 → 第一个 token）
@@ -84,6 +87,7 @@ type UsageField struct {
 	TotalTokens      int64 `json:"totalTokens"`
 	CachedTokens     int64 `json:"cachedTokens"`
 	CacheWriteTokens int64 `json:"cacheWriteTokens"`
+	ReasoningTokens  int64 `json:"reasoningTokens"`
 }
 
 // Summary 顶部指标卡（全历史口径，与热力图同一份数据）。
@@ -160,6 +164,7 @@ type RequestRow struct {
 	CompletionTokens int64  `json:"completionTokens"`
 	CachedTokens     int64  `json:"cachedTokens"`
 	CacheWriteTokens int64  `json:"cacheWriteTokens"`
+	ReasoningTokens  int64  `json:"reasoningTokens"`
 	ModelMs          int64  `json:"modelMs"`
 	TtftMs           int64  `json:"ttftMs"`
 	StatusCode       int    `json:"statusCode"`
@@ -314,6 +319,7 @@ func eventFromInput(in RecordInput) (Event, error) {
 		TotalTokens:      clampTokens(in.Usage.TotalTokens),
 		CachedTokens:     clampTokens(in.Usage.CachedTokens),
 		CacheWriteTokens: clampTokens(in.Usage.CacheWriteTokens),
+		ReasoningTokens:  clampTokens(in.Usage.ReasoningTokens),
 		TurnMs:           clampTokens(in.TurnMs),
 		ModelMs:          clampTokens(in.ModelMs),
 		TtftMs:           clampTokens(in.TtftMs),

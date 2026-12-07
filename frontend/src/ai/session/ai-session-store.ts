@@ -181,14 +181,23 @@ export function accumulateUsage(acc: any, message: any) {
         acc.ttftCount += 1;
     }
     // TPS 分子分母同源：分母只用 modelMs − TTFT；短窗口退化为端到端吞吐计权。
+    // 隐藏推理要同步扣分子：思考链不可见的模型（o 系等）completionTokens 里含推理 token，
+    // 而推理耗时全在 TTFT 里已被分母减掉——分子不扣就会虚高（实测 503 tok/s）。
+    // 可见思考链不扣：reasoning 文本的耗时在窗口内，分子分母同源。
     if (usage && messageCompletion > 0 && messageModelMs > 0) {
-        const windowMs = Math.max(0, messageModelMs - firstTokenMs);
-        if (windowMs >= USAGE_TPS_MIN_WINDOW_MS) {
-            acc.genMs += windowMs;
-            acc.genCompletion += messageCompletion;
-        } else {
-            acc.e2eMs += messageModelMs;
-            acc.e2eCompletion += messageCompletion;
+        const hiddenReasoning = typeof message.reasoning === 'string' && message.reasoning
+            ? 0
+            : Math.min(messageCompletion, Math.max(0, Number(usage.reasoningTokens) || 0));
+        const visibleCompletion = messageCompletion - hiddenReasoning;
+        if (visibleCompletion > 0) {
+            const windowMs = Math.max(0, messageModelMs - firstTokenMs);
+            if (windowMs >= USAGE_TPS_MIN_WINDOW_MS) {
+                acc.genMs += windowMs;
+                acc.genCompletion += visibleCompletion;
+            } else {
+                acc.e2eMs += messageModelMs;
+                acc.e2eCompletion += visibleCompletion;
+            }
         }
     }
     return acc;

@@ -132,6 +132,7 @@ func TestAIStreamOpenAI(t *testing.T) {
 			"usage": map[string]any{
 				"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15,
 				"prompt_cache_hit_tokens": 6,
+				"completion_tokens_details": map[string]any{"reasoning_tokens": 2},
 			},
 		})
 		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
@@ -202,7 +203,7 @@ func TestAIStreamOpenAI(t *testing.T) {
 	if donePayload.StatusCode != 200 {
 		t.Fatalf("done statusCode = %d", donePayload.StatusCode)
 	}
-	if donePayload.Usage == nil || donePayload.Usage.TotalTokens != 15 || donePayload.Usage.PromptTokens != 10 || donePayload.Usage.CachedTokens != 6 {
+	if donePayload.Usage == nil || donePayload.Usage.TotalTokens != 15 || donePayload.Usage.PromptTokens != 10 || donePayload.Usage.CachedTokens != 6 || donePayload.Usage.ReasoningTokens != 2 {
 		t.Fatalf("usage = %#v", donePayload.Usage)
 	}
 }

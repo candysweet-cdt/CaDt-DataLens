@@ -435,6 +435,7 @@ export function normalizeMessage(raw: any) {
                 totalTokens: Number(raw.usage.totalTokens) || 0,
                 cachedTokens: Number(raw.usage.cachedTokens) || 0,
                 cacheWriteTokens: Number(raw.usage.cacheWriteTokens) || 0,
+                reasoningTokens: Number(raw.usage.reasoningTokens) || 0,
             }
             : null;
         // 每轮结束的文件改动汇总卡：随 JSONL 持久化，重放后照常渲染

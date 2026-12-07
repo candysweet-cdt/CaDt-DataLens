@@ -708,11 +708,12 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
             if (payload && payload.usage) {
                 const usage = payload.usage;
                 const acc = stream.usageFields
-                    || (stream.usageFields = {promptTokens: 0, completionTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, totalTokens: 0});
+                    || (stream.usageFields = {promptTokens: 0, completionTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, totalTokens: 0});
                 acc.promptTokens += Number(usage.promptTokens) || 0;
                 acc.completionTokens += Number(usage.completionTokens) || 0;
                 acc.cachedTokens += Number(usage.cachedTokens) || 0;
                 acc.cacheWriteTokens += Number(usage.cacheWriteTokens) || 0;
+                acc.reasoningTokens += Number(usage.reasoningTokens) || 0;
                 acc.totalTokens += Number(usage.totalTokens)
                     || ((Number(usage.promptTokens) || 0) + (Number(usage.completionTokens) || 0));
                 stream.usageAcc = acc.totalTokens;

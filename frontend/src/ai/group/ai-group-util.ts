@@ -106,6 +106,8 @@ export function reportStreamUsage(backend: any, stream: any, gid: any, finishedA
                 totalTokens: Number(usage.totalTokens) || 0,
                 cachedTokens: Number(usage.cachedTokens) || 0,
                 cacheWriteTokens: Number(usage.cacheWriteTokens) || 0,
+                // 库里只存「隐藏推理」：本轮流出过思考文本则推理耗时在窗口内，不扣。
+                reasoningTokens: stream.thinking ? 0 : Number(usage.reasoningTokens) || 0,
             },
         });
     } catch (e) {

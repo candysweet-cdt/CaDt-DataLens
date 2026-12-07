@@ -68,6 +68,29 @@ test('sessionUsageTotals：轮 / 步 / tokens / 缓存聚合', () => {
     assert.ok(Math.abs(totals.ttftAvg - 95) < 1e-6);
 });
 
+test('sessionUsageTotals：隐藏推理 token 从生成速度分子扣除（503 tok/s 事故口径）', () => {
+    // 思考链不可见：reasoningTokens 全在 completionTokens 里、耗时全在 TTFT 里——不扣则虚高。
+    const hidden = {messages: [
+        {role: 'assistant', reasoning: '', usage: {promptTokens: 100, completionTokens: 1000, reasoningTokens: 800}, modelMs: 10000, firstTokenMs: 8000},
+    ]};
+    const s1 = sessionUsageTotals(hidden);
+    assert.equal(s1.speedKind, 'gen');
+    assert.equal(s1.speed, 100, '只算可见输出 200 tok ÷ 2s 窗口');
+    // 思考文本可见：推理耗时在窗口内，分子不扣。
+    const visible = {messages: [
+        {role: 'assistant', reasoning: '想了一会儿', usage: {promptTokens: 100, completionTokens: 1000, reasoningTokens: 800}, modelMs: 10000, firstTokenMs: 100},
+    ]};
+    const s2 = sessionUsageTotals(visible);
+    assert.equal(s2.speed, Math.round(1000 / 9.9), '可见思考不扣推理 token');
+    // 可见输出为零（纯推理步）：不进 gen 采样，避免 0 分子污染窗口。
+    const pureThink = {messages: [
+        {role: 'assistant', reasoning: '', usage: {promptTokens: 10, completionTokens: 50, reasoningTokens: 50}, modelMs: 5000, firstTokenMs: 4000},
+    ]};
+    const s3 = sessionUsageTotals(pureThink);
+    assert.equal(s3.speed, 0);
+    assert.equal(s3.speedKind, '');
+});
+
 test('sessionUsageTotals：轮次口径与回合边界同源（steer / 信箱 notice 不计轮）', () => {
     const session = {messages: [
         {role: 'user', ts: 1, turnStartedAt: 1},

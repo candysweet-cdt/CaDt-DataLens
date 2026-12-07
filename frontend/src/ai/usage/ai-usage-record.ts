@@ -28,6 +28,10 @@ export function recordUsageFact(backend: any, sessionId: any, assistant: any): v
                 totalTokens: Number(usage.totalTokens) || 0,
                 cachedTokens: Number(usage.cachedTokens) || 0,
                 cacheWriteTokens: Number(usage.cacheWriteTokens) || 0,
+                // 库里只存「隐藏推理」：思考文本可见时推理耗时在生成窗口内，不扣（与 accumulateUsage 同口径）。
+                reasoningTokens: typeof assistant.reasoning === 'string' && assistant.reasoning
+                    ? 0
+                    : Number(usage.reasoningTokens) || 0,
             },
         });
     } catch (e) {

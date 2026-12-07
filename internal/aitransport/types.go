@@ -214,6 +214,11 @@ type aiUsage struct {
 	// CacheWriteTokens 只对 Anthropic 有值（cache_creation_input_tokens）：写进提示缓存的量，
 	// 与「缓存读取」分开统计，前端每轮用量浮层会单独列一行。
 	CacheWriteTokens int `json:"cacheWriteTokens,omitempty"`
+	// ReasoningTokens 是 completionTokens 里 provider 报告的推理 token 子集（OpenAI 系
+	// completion_tokens_details.reasoning_tokens / Responses output_tokens_details）。
+	// 思考链被隐藏的模型（如 o 系、部分中转）不回推理文本、只回这个计数：前端算生成速度
+	// 时要把它从分子扣掉——它的耗时已包含在首 token 延迟里（分母已减），分子再算上就虚高。
+	ReasoningTokens int `json:"reasoningTokens,omitempty"`
 }
 
 type DonePayload struct {

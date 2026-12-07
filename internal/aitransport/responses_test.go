@@ -128,7 +128,7 @@ func TestStreamResponsesSSE(t *testing.T) {
 		`data: {"type":"response.reasoning_text.delta","delta":"想一想"}`,
 		`data: {"type":"response.output_text.delta","delta":"你好"}`,
 		`data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"c1","name":"read","arguments":"{\"path\":\"a\"}"}}`,
-		`data: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15,"input_tokens_details":{"cached_tokens":3}}}}`,
+		`data: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15,"input_tokens_details":{"cached_tokens":3},"output_tokens_details":{"reasoning_tokens":2}}}}`,
 		``,
 	}, "\n")
 
@@ -163,7 +163,7 @@ func TestStreamResponsesSSE(t *testing.T) {
 		t.Fatalf("事件归一不对：text=%q think=%q tool=%q", text, think, toolName)
 	}
 	if done == nil || done.FinishReason != "stop" || done.Usage == nil ||
-		done.Usage.TotalTokens != 15 || done.Usage.CachedTokens != 3 {
+		done.Usage.TotalTokens != 15 || done.Usage.CachedTokens != 3 || done.Usage.ReasoningTokens != 2 {
 		t.Fatalf("done / usage 不对：%+v", done)
 	}
 }
