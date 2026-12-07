@@ -56,6 +56,7 @@ export function createShortcutRouter(deps: ShortcutRouterDeps) {
         const active = document.activeElement as HTMLElement | null;
         if (!active) return false;
         if (active.closest && active.closest('.ace_editor')) return false;
+        if (active.closest('.md-live')) return false;
         if (active.matches && active.matches('textarea.jsoneditor-text')) return false;
         return true;
     }

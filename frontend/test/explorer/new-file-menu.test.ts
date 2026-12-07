@@ -167,5 +167,7 @@ test('接线：拖拽排序走通用内核（手柄 + 意图消费），上下�
     assert.match(pane, /moveMenuItem\(config, row\.id, 1\)/);
     const css = readAllStyles();
     assert.match(css, /\.set-row\.nfm-row \{ transition: transform/);
+    assert.match(css, /\.drag-reorder-src \{ opacity: 0; \}/);
+    assert.match(css, /\[data-drag-mode="line"\] \.drag-reorder-src \{ opacity: 0\.35; \}/);
     assert.equal(/drop-gap/.test(css), false);
 });

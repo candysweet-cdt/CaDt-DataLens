@@ -68,7 +68,7 @@ type ModeSwitchDeps = {
     hideAudioView: (doc: ModeSwitchDoc) => void;
     enterBinaryView: (doc: ModeSwitchDoc) => void;
     enterTextView: (doc: ModeSwitchDoc) => void;
-    enterMarkdownPreview: (doc: ModeSwitchDoc) => void;
+    enterMarkdownPreview: (doc: ModeSwitchDoc, mode?: 'preview' | 'md-live') => void;
     enterHtmlPreview: (doc: ModeSwitchDoc) => void;
     leaveHtmlPreview: (doc: ModeSwitchDoc, mode: string) => void;
     leaveMarkdownPreview: (doc: ModeSwitchDoc, mode: string) => void;
@@ -175,7 +175,7 @@ function captureSwitchScroll(doc: ModeSwitchDoc | null | undefined, fromMode: st
         if (snap) return snap;
         return elScrollSnap(findTextarea(doc));
     }
-    if (fromMode === 'preview') {
+    if (fromMode === 'preview' || fromMode === 'md-live') {
         // HTML iframe 预览不映射（正文在 iframe 里，同源可读但内容坐标无对应关系）
         if (deps.isHtmlDoc(doc)) return null;
         return elScrollSnap(doc.previewScroll || null);
@@ -215,7 +215,7 @@ function restoreSwitchScroll(doc: ModeSwitchDoc | null | undefined, snap: Switch
         }
         return;
     }
-    if (targetMode === 'preview') {
+    if (targetMode === 'preview' || targetMode === 'md-live') {
         if (deps.isHtmlDoc(doc)) return;
         const scroll = doc.previewScroll;
         if (!scroll) return;
@@ -260,6 +260,11 @@ function switchMode(mode: string) {
 function applySwitchMode(mode: string) {
     if (!deps.editor) return;
     const doc = deps.file;
+    if (doc && deps.currentMode === 'md-live') {
+        if (mode === 'md-live') return;
+        deps.leaveMarkdownPreview(doc, mode === 'text' ? 'text' : 'code');
+        if (mode === 'code' || mode === 'text') return;
+    }
     if (mode === 'split') {
         if (doc) deps.enterSplitView(doc);
         return;
@@ -307,6 +312,10 @@ function applySwitchMode(mode: string) {
         // 'preview' 对两种文档复用：Markdown 渲染预览 / HTML iframe 预览
         if (doc && doc.format.preview) deps.enterMarkdownPreview(doc);
         else if (doc && deps.isHtmlDoc(doc)) deps.enterHtmlPreview(doc);
+        return;
+    }
+    if (mode === 'md-live') {
+        if (doc?.format.id === 'markdown') deps.enterMarkdownPreview(doc, 'md-live');
         return;
     }
     if (mode === 'render') {
