@@ -2240,14 +2240,14 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 .set-row-top + .set-row-top { border-top: none; }
 .set-row-top .set-main { margin-bottom: 8px; }
 .set-control { flex: none; display: flex; align-items: center; gap: 8px; max-width: 55%; }
-.set-control .opt-select { width: 190px; }
+.set-control .opt-select { width: var(--ctl-w-md); }
 /* 子代理自选模型的三个候选并排：窄一些才塞得进一行（.set-control 会 wrap） */
-.set-control .sub-agent-choice { width: 148px; }
+.set-control .sub-agent-choice { width: var(--ctl-w-xs); }
 .set-control .ai-settings-input { width: 210px; }
 .set-control .extcap-key-input { width: 260px; }
-.set-control .extcap-base-url { width: 320px; }
+.set-control .extcap-base-url { width: var(--ctl-w-lg); }
 /* 配置表同步地址是 URL，210px 放不下一整条地址 */
-#ai-catalog-url { width: 320px; }
+#ai-catalog-url { width: var(--ctl-w-lg); }
 .set-control .popover-value { min-width: 40px; text-align: right; }
 
 /* 生图与视频条目列表（ai-gen-settings.js）：生图 / 视频分成两组，组内顺序即优先级顺序。
@@ -2273,11 +2273,8 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
     padding: 0;
 }
 .set-control .gen-move:disabled { opacity: .4; }
-/* 新建菜单设置行的拖动排序：与排队消息同一套手柄 + 让位插槽（JetBrains 式，不画插入线） */
-.set-row.nfm-row { transition: margin-top 0.13s ease, margin-bottom 0.13s ease; }
-.set-row.nfm-row.dragging { opacity: 0.45; }
-.set-row.nfm-row.drop-gap-before { margin-top: 30px; }
-.set-row.nfm-row.drop-gap-after { margin-bottom: 30px; }
+/* 新建菜单设置行的拖动排序：手柄 + 内核 transform 让位（不碰布局） */
+.set-row.nfm-row { transition: transform 0.13s ease; }
 .nfm-drag {
     flex: none;
     display: inline-flex;
@@ -2425,7 +2422,7 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 .fc-slider-value {
     flex: none; min-width: 34px; text-align: right;
     font-family: Consolas, monospace; font-size: var(--fs-12); font-variant-numeric: tabular-nums;
-    color: var(--accent);
+    color: var(--switch-on-bg); /* 跟滑杆 on 色同源（浅色薄荷绿 / 深色主题蓝） */
 }
 .fc-slider-dots { display: flex; justify-content: space-between; padding: 0 7px; margin-top: 1px; }
 .fc-slider-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--faint); }
@@ -2469,39 +2466,10 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 .fc-combo-sub { display: block; font-size: var(--fs-11); color: var(--muted); margin-top: 1px; }
 .fc-combo-empty { display: block; padding: 14px; color: var(--muted); font-size: var(--fs-12); text-align: center; }
 
-/* 多选弹层：触发器复用 .set-select-btn（单选下拉同款外观），面板与 .fc-combo-panel 同规格 */
+/* 多选面板与行结构已并入统一核心的 .ss-*（见 core/ui/select/），
+   这里只留设置页的宽度别名（multi-select 兼容外壳仍带 fc-multi 类），一版后删除。 */
 .fc-multi { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
-.fc-multi .fc-multi-btn { width: 100%; }
-.fc-multi.is-open .fc-multi-btn { border-color: var(--accent); }
-.fc-multi.is-open .fc-multi-caret { transform: rotate(180deg); }
-.fc-multi-caret { transition: transform var(--dur-1) ease; }
-.fc-multi-panel {
-    position: fixed; min-width: 220px; max-height: 340px; box-sizing: border-box;
-    display: flex; flex-direction: column;
-    background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r-md);
-    padding: var(--sp-2); box-shadow: var(--elev-2);
-}
-.fc-multi-panel.hidden { display: none; }
-.fc-multi-search { flex: none; width: 100%; box-sizing: border-box; margin-bottom: var(--sp-2); }
-.fc-multi-list { overflow-y: auto; min-height: 0; }
-.fc-multi-group {
-    display: block; font-size: var(--fs-11); font-weight: 600; color: var(--muted);
-    padding: 6px 6px 2px;
-}
-.fc-multi-item { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: var(--r-sm); font-size: var(--fs-13); color: var(--text); cursor: default; }
-.fc-multi-item:hover { background: var(--surface-3); }
-.fc-multi-item:active { background: var(--surface-pressed); }
-.fc-multi-empty { display: block; padding: 14px; color: var(--muted); font-size: var(--fs-12); text-align: center; }
-.fc-multi-foot {
-    flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    border-top: 1px solid var(--line); margin-top: var(--sp-2); padding: var(--sp-2) 2px 0;
-}
-.fc-multi-count { font-size: var(--fs-11); color: var(--muted); }
-.fc-multi-clear {
-    flex: none; padding: 2px 10px; border: 1px solid var(--border); border-radius: var(--r-sm);
-    background: var(--panel); color: var(--text); font-size: var(--fs-11); cursor: default;
-}
-.fc-multi-clear:hover { border-color: var(--accent); color: var(--accent); }
+.set-control .fc-multi { width: var(--ctl-w-md); }
 
 /* ============ core/empty-state.js：空状态占位（icon 圈 + 标题 + 提示 + 可选动作） ============ */
 .empty-state { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 24px 16px; text-align: center; }
@@ -2560,10 +2528,31 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
     background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r-md);
     box-shadow: var(--elev-2);
     padding: var(--sp-2); display: none; outline: none;
+    flex-direction: column;
     /* z-index 由全局弹层栈分配（popover 档，压过 dialog/modal） */
     overscroll-behavior: contain; --wails-draggable: no-drag;
 }
-.set-select-pop.open { display: block; }
+.set-select-pop.open { display: flex; }
+/* 面板内部三段：搜索框（常驻）/ 列表（唯一滚动区）/ 脚注（多选）。 */
+.ss-search {
+    flex: none; width: 100%; box-sizing: border-box; margin-bottom: var(--sp-2);
+    padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--r-sm);
+    background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-12);
+}
+.ss-search:focus { outline: none; border-color: var(--accent); }
+.ss-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.ss-list::-webkit-scrollbar { width: var(--scrollbar-size-sm); height: var(--scrollbar-size-sm); }
+.ss-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--scrollbar-size-sm); }
+.ss-foot {
+    flex: none; display: flex; align-items: center; gap: 8px;
+    border-top: 1px solid var(--line); margin-top: var(--sp-2); padding: var(--sp-2) 2px 0;
+}
+.ss-count { flex: 1 1 auto; min-width: 0; font-size: var(--fs-11); color: var(--muted); }
+.ss-clear, .ss-all {
+    flex: none; padding: 2px 10px; border: 1px solid var(--border); border-radius: var(--r-sm);
+    background: var(--panel); color: var(--text); font-size: var(--fs-11); cursor: default;
+}
+.ss-clear:hover, .ss-all:hover { border-color: var(--accent); color: var(--accent); }
 .set-select-pop::-webkit-scrollbar { width: var(--scrollbar-size-sm); height: var(--scrollbar-size-sm); }
 .set-select-pop::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--scrollbar-size-sm); }
 .ss-opt {
@@ -2586,6 +2575,22 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 .ss-opt.selected { font-weight: 600; background: var(--row-selected-bg); }
 .ss-opt .ss-check { display: none; margin-left: auto; color: var(--accent); flex: none; }
 .ss-opt.selected .ss-check { display: inline-flex; }
+/* 多选：勾位是常驻方框，order:-1 提到行首；选中时填充 accent + 白勾。
+   单选仍是行尾勾号、仅选中显示——两态共用同一个 .ss-check 节点，差异全在 CSS。 */
+.ss-opt-multi .ss-check {
+    order: -1; display: inline-flex; align-items: center; justify-content: center;
+    width: 13px; height: 13px; margin-left: 0; margin-right: 8px;
+    border: 1px solid var(--border); border-radius: var(--r-xs); color: transparent;
+    background: var(--panel);
+}
+.ss-opt-multi.selected .ss-check { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ss-opt-multi .ss-check svg { width: 10px; height: 10px; }
+/* 行首图标 / 行尾角标 */
+.ss-icon { display: inline-flex; flex: none; color: var(--muted); }
+.ss-badge {
+    flex: none; margin-left: 6px; padding: 0 5px; border-radius: var(--r-sm);
+    background: var(--chip-bg); color: var(--muted); font-size: var(--fs-11); line-height: 16px;
+}
 /* 主副标题两行选项：option.text 是主标题，data-subtitle 是副标题。
    没有 data-subtitle 的选项仍走上面的单行样式，完全向后兼容。 */
 .ss-opt-rich { padding: 8px 10px; }
@@ -2863,6 +2868,7 @@ textarea.dlg-input:focus-visible,
 }
 .dialog-settings .settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input)),
 .dialog-settings .settings-content select,
+.dialog-settings .settings-content textarea,
 .dialog-settings .opt-select,
 .dialog-settings .dlg-btn:not(.primary) {
     border-color: var(--border);

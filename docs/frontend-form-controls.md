@@ -63,6 +63,7 @@ const prompt = createTextarea({id: 'foo-prompt', rows: 5, spellcheck: false});
 - 下拉由 `core/ui/controls/select-dropdown.ts` 提供触发器和全局选项浮层。选择会更新原生值源并派发 `input` / `change`，Esc 由弹层栈处理。动态下拉可传 `variant: 'compact'`，业务类追加到布局容器。
 - **浮层宽度策略**：默认与触发器同宽，超长选项单行省略号 + 悬停补全（旧行为）。需要让浮层比触发器宽（触发器窄、选项是长句）时显式开启：动态 `createSelect({popWiden: true, popWidenMax: 1.5})`（`popWiden` 直接传数字即倍数），静态 `<select data-app-select data-pop-widen data-pop-widen-max="1.5" class="opt-select">`。开启后浮层按选项内容量宽，上限为触发器宽度 × 倍数（默认 1.5），超出部分改为**多行显示**而不是省略号截断；最终宽度仍受视口边界约束。
 - `.dlg-input` / `.ai-settings-input`：统一边框、圆角、常态与聚焦背景、外发光。
+- 设置页等固定宽度表单区的控件宽度走 `--ctl-w-*` 令牌（`tokens.css`：`--ctl-w-xs` 148 / `--ctl-w-md` 190 默认 / `--ctl-w-lg` 320 长地址）。单选下拉与多选触发器在 `.set-control` 下统一 `--ctl-w-md` 等宽对齐，不再按内容收缩或写裸 px；表格列、工具栏等自适应宽度不套令牌。
 - `.ai-settings-textarea`：多行编辑器的字体、行高、最小高度；聚焦保持常态背景，不整块铺色。
 - `--field-focus-bg` 统一取 `var(--hover)`（中性、随主题协调），11 个主题不许再各写硬编码色值。
 - `style.css` 的「全局原生表单控件兜底」用 `:where()` 零特异性给遗留裸控件兜底。**它是兜底，不是许可**：不能因为兜底后好看了就继续写原生控件。

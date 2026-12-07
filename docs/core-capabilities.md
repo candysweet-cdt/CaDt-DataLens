@@ -15,6 +15,7 @@
 | 弹层注册 | `core/overlay-stack.js` `overlayStack.open` | 对话框/模态/popover/菜单/灯箱 | 自挂全局 Esc 监听（`overlay-esc-guard` 拦）；自挂 document 外点关闭监听（`outside-click-guard` 拦） |
 | 浮层定位 | `core/popover-position.js` `placePopover` | 锚点浮层的视口钳制/翻转 | 局部手写 `Math.max(8, Math.min(rect.left, ...))` |
 | 对话框拖动 | `core/dialog-drag.js` `createDialogDrag` | 对话框头部拖动 | 埋在某个业务模块里的 `startDialogDrag` |
+| 拖拽排序 | `core/ui/drag-reorder.ts` `createDragReorder` | 列表 / 标签条的拖动重排（起拖快照几何、drop 消费意图、边缘自动滚动；同尺寸用 shift 让位，尺寸不一的用 line 插入线） | 各域手写 dragstart/dragover/drop + margin 让位 + 用实时 `getBoundingClientRect()` 判定落点（让位动画会把目标从指针下推开，造成抖动与错位） |
 | DOM 工厂 | `core/dom.js` `el` / `btn` | 建元素+类名+文本 | 局部 `function el(tag, cls, text)` |
 | 短 id | `core/id.js` `newId` / `randomIdSuffix` | 会话/书签/抽屉等短 id | `Date.now().toString(36) + Math.random()...` 手拼 |
 | JSON 容错解析 | `core/json-safe.js` `parseJson` | 读 localStorage/磁盘 JSON，失败回 fallback | `try { JSON.parse(x \|\| '[]') } catch {}` 内联 |

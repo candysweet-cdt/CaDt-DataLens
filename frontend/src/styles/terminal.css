@@ -200,10 +200,7 @@ body.terminal-only #terminal-panel > .term-head { display: none !important; }
 }
 .ai-model-card:hover .ai-model-grip { opacity: 1; }
 .ai-model-grip:active { cursor: grabbing; }
-.ai-model-card.dragging { opacity: .45; }
-.ai-model-card { transition: margin-top .13s ease, margin-bottom .13s ease; }
-.ai-model-card.drop-before { margin-top: 24px; }
-.ai-model-card.drop-after { margin-bottom: 24px; }
+.ai-model-card { transition: transform .13s ease; }
 .ai-model-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .ai-model-toolbar-label { color: var(--muted); font-size: var(--fs-12); }
 .ai-model-editor {
@@ -374,7 +371,7 @@ input[type="password"]::-ms-clear { display: none; }
     min-width: 0;
     height: 18px;
     margin: 0;
-    accent-color: var(--accent);
+    accent-color: var(--switch-on-bg);
     background: transparent;
     cursor: pointer;
 }

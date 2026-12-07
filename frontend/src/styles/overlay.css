@@ -1058,7 +1058,11 @@
 .gc-settings-btn { flex: none; margin-right: auto; width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
 .gc-settings-btn:hover { color: var(--text); }
 
-/* wipe-guard（工作区破坏防护）设置区：行结构复用 stg-*，这里只补区块自身的间距与强调 */
+/* wipe-guard（工作区破坏防护）设置区：行结构复用 stg-*，这里只补区块自身的间距与强调。
+   区块现为 .set-card（padding 只有 4px），标题直接挂在卡片下会贴住上沿；
+   storage 其它卡片的标题包在 .set-row-top（padding-top 15px）里，距上沿共 4+15=19px，
+   故这里把上内边距补到 19px 对齐（只补顶部，不动标题到首行的间距）。 */
+#wipe-guard-section { padding-top: 19px; }
 .wg-section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
 .wg-title { margin: 0 0 6px; font-size: var(--fs-13); color: var(--text); }
 .wg-section .stg-row { padding: 6px 0; }

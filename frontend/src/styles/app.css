@@ -1390,7 +1390,7 @@ select,
     border-radius: var(--r-xs);
     cursor: pointer;
 }
-.dialog-close svg { width: 10px; height: 10px; display: block; margin: auto; }
+.dialog-close svg { width: 14px; height: 14px; display: block; margin: auto; }
 .dialog-close:hover { background: #e81123; color: #fff; }
 .dialog-body {
     display: flex;
@@ -1613,10 +1613,13 @@ html.about-night .about-banner-img.is-dark { display: block; }
     white-space: nowrap;
 }
 .settings-pane .popover-row > input[type="range"] { margin: 0; }
-.popover-label input[type="checkbox"] { accent-color: var(--accent); }
-#opt-key-width { flex: 1; accent-color: var(--accent); }
+/* 原生控件的 on 态填充统一吃 --switch-on-bg：浅色跟设置页开关同款薄荷绿，深色 = var(--accent) 不变。
+   2026-12-07：此前写死 var(--accent)，浅色下开关绿、滑杆/勾选框蓝，同屏两套 on 色不协调。
+   范围取 settings-pane 内全部裸 range（编辑器字号/文件树字号/键列宽度都没有 opt-range 类）+ .opt-range。 */
+.popover-label input[type="checkbox"] { accent-color: var(--switch-on-bg); }
+.settings-pane input[type="range"], .opt-range { accent-color: var(--switch-on-bg); }
+#opt-key-width { flex: 1; }
 #opt-key-width:disabled { opacity: .4; }
-.opt-range { accent-color: var(--accent); }
 .popover-value { color: var(--muted); min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
 .popover-shortcuts {
     display: flex;
@@ -1714,11 +1717,24 @@ html.about-night .about-banner-img.is-dark { display: block; }
     color: var(--text);
     box-shadow: inset 0 0 0 1px var(--tab-active-line), 0 1px 2px var(--tab-active-shadow);
 }
-.tab.dragging { opacity: 0.45; }
-/* 拖动排序：目标标签让位形成插槽（JetBrains 式），而非描边指示 */
-.tab { transition: margin-left 0.13s ease, margin-right 0.13s ease; }
-.tab.drop-gap-before { margin-left: 88px; }
-.tab.drop-gap-after { margin-right: 88px; }
+/* 拖动排序：拖动标签隐藏原位置，让位由 core/ui/drag-reorder 用 transform 平移（不碰布局） */
+.tab { transition: transform 0.13s ease; }
+/* 通用拖拽排序：拖动项隐藏原槽位；让位项由内核内联 transform 平移 */
+.drag-reorder-src { opacity: 0; }
+.drag-reorder-shift { will-change: transform; }
+/* 插入线模式（尺寸不一的列表）：不平移任何项，只在落点画 2px 指示线 */
+.drag-reorder-before, .drag-reorder-after { position: relative; }
+.drag-reorder-before::before, .drag-reorder-after::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    background: var(--accent);
+    border-radius: 1px;
+}
+.drag-reorder-before::before { left: 0; right: 0; top: -1px; height: 2px; }
+.drag-reorder-after::after { left: 0; right: 0; bottom: -1px; height: 2px; }
+[data-drag-axis="x"] .drag-reorder-before::before { top: 0; bottom: 0; left: -1px; right: auto; width: 2px; height: auto; }
+[data-drag-axis="x"] .drag-reorder-after::after { top: 0; bottom: 0; right: -1px; left: auto; width: 2px; height: auto; }
 .tab-icon { flex: none; width: 15px; height: 15px; display: grid; place-items: center; opacity: 0.82; }
 .tab-icon svg { width: 14px; height: 14px; }
 .tab:hover .tab-icon, .tab.active .tab-icon { opacity: 1; }
