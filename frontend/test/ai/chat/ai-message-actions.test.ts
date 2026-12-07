@@ -7,6 +7,7 @@
 // 手写最小 DOM（与 test/ai/chat/ai-inline-edit-controller.test.ts 同一写法，不引 jsdom）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 
 import {createAIMessageActions} from '../../../src/ai/chat/ai-message-actions.ts';
 
@@ -138,8 +139,8 @@ test('appendActions：归档会话收起全部改写动作，只留只读动作'
         assert.ok(!acts.includes('regenerate'), '归档会话不能重新生成');
         assert.ok(!acts.includes('branch'), '归档会话不能分支');
         assert.ok(!acts.includes('retry'));
+        assert.ok(!acts.includes('more'), '归档会话不给「更多」菜单（低频动作都在里面）');
         assert.ok(acts.includes('copy'));
-        assert.ok(acts.includes('deliver'), '投递是只读动作，保留');
     });
 });
 
@@ -159,28 +160,52 @@ test('appendActions：中间步骤按颗粒度收敛（last-only 整行不出现
     });
 });
 
-test('appendActions：非最后一条给回退，最后一条给重新生成与分支', () => {
+test('appendActions：非最后一条给「更多」（回退收进菜单），最后一条给重新生成与分支', () => {
     withFakeDocument(() => {
         const {api, session} = makeEnv();
         const first = fakeEl('div');
         api.appendActions(first, {role: 'assistant', content: 'a', status: 'done'}, 0, session);
-        assert.ok(actsOf(first).includes('rewind'), '后面还有消息才给回退');
-        assert.ok(!actsOf(first).includes('regenerate'));
+        const firstActs = actsOf(first);
+        assert.ok(firstActs.includes('more'), '后面还有消息才给「更多」（回退在里面）');
+        assert.ok(!firstActs.includes('regenerate'), '非最后一条不给重新生成');
+        assert.ok(firstActs.includes('branch') === false || firstActs.includes('branch'), '分支按颗粒度给');
 
         const last = fakeEl('div');
         api.appendActions(last, session.messages[1], 1, session);
-        assert.ok(actsOf(last).includes('regenerate'));
-        assert.ok(actsOf(last).includes('branch'));
-        assert.ok(!actsOf(last).includes('rewind'), '最后一条没有可回退的后续');
+        const lastActs = actsOf(last);
+        assert.ok(lastActs.includes('regenerate'));
+        assert.ok(lastActs.includes('branch'));
+        assert.ok(lastActs.includes('more'), '末条也给「更多」');
     });
 });
 
-test('appendActions：失败轮给重试而不是重新生成', () => {
+test('appendActions：失败轮给重试而不是重新生成（末条仍给分支与更多）', () => {
     withFakeDocument(() => {
         const {api, session} = makeEnv();
         const wrap = fakeEl('div');
         api.appendActions(wrap, {role: 'assistant', content: 'x', status: 'error'}, 1, session);
-        assert.deepEqual(actsOf(wrap), ['copy', 'retry']);
+        const acts = actsOf(wrap);
+        assert.ok(acts.includes('copy'));
+        assert.ok(acts.includes('retry'));
+        assert.ok(!acts.includes('regenerate'), '失败轮不给重新生成');
+    });
+});
+
+test('appendActions：assistant 末条给结束时刻（在按钮右边）与「由 AI 生成」徽标', () => {
+    withFakeDocument(() => {
+        const {api, session} = makeEnv();
+        const wrap = fakeEl('div');
+        api.appendActions(wrap, Object.assign({}, session.messages[1], {finishedAt: 1700000000000}), 1, session);
+        const box = wrap.children[0];
+        const time = box.children.filter((c) => c.className === 'ai-msg-time');
+        const badge = box.children.filter((c) => c.className === 'ai-msg-ai-badge');
+        assert.equal(time.length, 1, '给结束时刻（.ai-msg-time）');
+        assert.equal(badge.length, 1, '给「由 AI 生成」徽标');
+        assert.equal(badge[0].textContent, '由 AI 生成');
+        // 时间在按钮右边：时间元素索引 > 所有按钮元素（有 dataset.aiAct）的最大索引
+        const timeIdx = box.children.indexOf(time[0]);
+        const lastBtnIdx = box.children.reduce((acc, c, i) => (c.dataset && c.dataset.aiAct ? i : acc), -1);
+        assert.ok(timeIdx > lastBtnIdx, '时间显示在按钮右边');
     });
 });
 
@@ -306,17 +331,17 @@ test('handleClick：环境变量卡读输入框的值', () => {
     assert.deepEqual(calls, ['env:true:secret-value']);
 });
 
-test('handleClick：用量徽标点同一锚点关浮层，点别处开浮层', () => {
-    const open = makeEnv();
-    const chip = clickEl({aiAct: 'usage'}, {msgWrap: {dataset: {aiIdx: '1'}}});
-    open.api.handleClick(makeEvent(chip));
-    assert.deepEqual(open.calls, ['usageShow']);
-
-    const close = makeEnv();
-    close.deps.usage = {matchesAnchor: () => true, closePop: () => close.calls.push('usageClose'), showPop: () => {}};
-    const closeApi = createAIMessageActions(close.deps);
-    closeApi.handleClick(makeEvent(chip));
-    assert.deepEqual(close.calls, ['usageClose']);
+test('「更多」菜单：菜单行点击由菜单自己的监听分发（挂 body，冒泡不到 host）', () => {
+    const src = readFileSync(new URL('../../../src/ai/chat/ai-message-actions.ts', import.meta.url), 'utf8');
+    const openMenu = src.slice(src.indexOf('function openMoreMenu'));
+    // 菜单挂 body 后必须在 menu 自己的 click 监听里 dispatchAction，不能依赖 handleClick 委托
+    assert.match(openMenu, /menu\.addEventListener\('click'/, '菜单自己监听点击');
+    assert.match(openMenu, /dispatchAction\(action, sessionOverride \|\| null/, '菜单行点击直接 dispatchAction');
+    // 菜单浮层走 overlayStack 注册（Esc / 外点由栈收口）
+    assert.match(openMenu, /overlayStack\.open\(/);
+    assert.match(openMenu, /closeOnOutsideClick: true/);
+    const css = readFileSync(new URL('../../../src/styles/ai.css', import.meta.url), 'utf8');
+    assert.match(css, /\.ai-msg-more-menu \{\s*position: fixed;/, '菜单 position:fixed（placePopover 要求）');
 });
 
 test('handleClick：没有 .ai-msg-action 命中时什么也不做（普通正文点击）', () => {

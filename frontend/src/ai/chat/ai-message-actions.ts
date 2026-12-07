@@ -1,9 +1,14 @@
-// ai-message-actions.ts：消息区操作按钮（渲染 + 点击分发）。
+// ai-message-actions.ts：消息区操作按钮（渲染 + 点击分发 + 「更多」菜单）。
 //
 // 架构评估提交 8（原 ai-panel.js 的 appendActions 92 行 + handleMessageClick 83 行）。
 // 两者必须成对存在：`appendActions` 决定每个 `.ai-msg` 上挂哪些 `data-ai-act` 按钮，
 // `handleClick` 就是这些按钮（外加审批卡 / 环境变量卡 / 用量徽标 / 正文外链）的唯一事件出口。
 // 分开搬会让「画按钮」与「认按钮」漂移——按钮改名而点击分支没跟，表现为点了没反应。
+//
+// 2026-12-07 收敛（作者反馈「按钮太多」）：assistant 末条只常驻【复制 / 重新生成 / 分支 / 更多】，
+// 【重试 / 回退 / 支线 / 带回 / 投递 / 用量】收进「更多」菜单（overlayStack 注册，Esc 与外点由栈收口）。
+// 右侧耗时改成该轮结束时刻（耗时已在回复头 aiThinkLabel 里显示过，不重复）；
+// assistant 行最右追加浅色小字「由 AI 生成」，只在 hover 时出现（与按钮行同一 opacity 通道）。
 //
 // 三个容易踩的点，逐字保留原语义：
 //   ① 归档消息（`data-ai-archived`）与系统注记（`systemNote`）没有可信的 messages 索引，
@@ -12,6 +17,9 @@
 //   ③ 正文里的 http(s) 链接必须 preventDefault 后交 openLink（markdown 渲染给了
 //      target="_blank"，不拦就会弹一个裸 WebView2 窗口）。
 import {iconSvg} from '../../core/icons.ts';
+import {aiFormatDateTime} from '../core/ai-constants.ts';
+import {overlayStack} from '../../core/overlay-stack.ts';
+import {placePopover} from '../../core/popover-position.ts';
 
 type SessionLike = any;
 type MessageLike = any;
@@ -27,9 +35,10 @@ export type AIMessageActionsDeps = {
     canInlineEdit: (message: MessageLike, session: SessionLike | null) => boolean;
     isSessionBusy: (sessionId: string) => boolean;
     turnUsageTotal: (message: MessageLike) => number;
-    /** 回合用量胶囊节点（直接 append 进操作行）。 */
+    /** 回合用量胶囊节点（「更多」菜单里作为一项插入）。 */
     turnUsageChip: (message: MessageLike, icons: Record<string, string>) => Node;
-    turnClockLabel: (message: MessageLike, session: SessionLike | null, index: number) => string;
+    /** 「更多」菜单宿主（浮层挂载点；未注入时降级到 document.body）。 */
+    menuHost?: () => HTMLElement | null;
     stepMode: (setting: string | undefined, isLast: boolean) => 'none' | 'basic' | 'full';
     sessionSend: {openDeliver: (message: MessageLike, session: SessionLike) => void};
     usage: {matchesAnchor: (el: unknown) => boolean; closePop: () => void; showPop: (el: unknown, message: MessageLike) => void};
@@ -38,7 +47,7 @@ export type AIMessageActionsDeps = {
     /** 审批卡 / 环境变量卡的裁定出口。 */
     decideApproval: (message: MessageLike, approved: boolean, remember: string) => void;
     decideEnvCreation: (message: MessageLike, create: boolean, value: string) => void;
-    /** 八个消息动作的出口；`rewind` 仍留在宿主（涉及写权与磁盘截断，单独一批）。 */
+    /** 九个消息动作的出口；`rewind` 仍留在宿主（涉及写权与磁盘截断，单独一批）。 */
     actions: {
         copy: (message: MessageLike) => void;
         edit: (wrap: unknown, session: SessionLike, index: number) => void;
@@ -58,6 +67,17 @@ export type AIMessageActions = {
 };
 
 export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageActions {
+    // 「更多」菜单的浮层句柄：同一时刻只开一份，再点更多或点别处都先收旧的。
+    let moreMenuHandle: {dispose: Function} | null = null;
+
+    function closeMoreMenu(): void {
+        if (moreMenuHandle) {
+            const handle = moreMenuHandle;
+            moreMenuHandle = null;
+            handle.dispose();
+        }
+    }
+
     function appendActions(wrap: any, message: MessageLike, index: number, session: SessionLike | null, target?: any): void {
         // 归档消息只读：没有可信的 messages 索引，任何操作都会指错条目。
         if (wrap && wrap.dataset.aiArchived === '1') return;
@@ -95,6 +115,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
             sidechat: iconSvg('sidechat'),
             bringback: iconSvg('bringback'),
             deliver: iconSvg('deliver'),
+            more: iconSvg('more'),
         };
         const add = (act: string, label: string, disabled?: boolean) => {
             const button = document.createElement('button');
@@ -109,46 +130,122 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
             button.disabled = !!disabled;
             actions.appendChild(button);
         };
+        // 该轮结束时刻（assistant）/ 发送时刻（user）：带具体日期，画在按钮右边。耗时已在回复头显示过，不重复。
+        const timeAt = Number(message && (message.finishedAt || message.ts)) || 0;
+        const addTime = () => {
+            if (timeAt <= 0) return;
+            const time = document.createElement('span');
+            time.className = 'ai-msg-time';
+            time.textContent = aiFormatDateTime(timeAt);
+            actions.appendChild(time);
+        };
         if (message.role === 'user') {
             add('copy', '复制');
             // 原地编辑：任意一条「用户亲手键入」的消息都能改（注入类消息截断重发会砍掉
             // 注入语义，按黑名单排除）；生成中 / 归档会话不给入口。
             if (!sessionBusy && deps.canInlineEdit(message, sessionNow)) add('edit', '编辑');
+            addTime();
         } else {
-            // 中间步骤按颗粒度收敛：'basic' 只留复制 + 回退（回合收尾信息也只属于最后一条）
+            // 中间步骤按颗粒度收敛：'basic' 只留复制 + 更多（回合收尾信息也只属于最后一条）
             const stepMode = deps.stepMode(settings.aiMsgActions, index === lastAssistant);
             const isLast = index === lastAssistant;
             add('copy', '复制');
             if (message.status === 'error') {
+                // 失败轮：重试是主操作，直接常驻（不进「更多」），归档 / 生成中不给
                 if (!sessionBusy && !archived && (isLast || stepMode === 'full')) add('retry', '重试');
             } else if (isLast && !sessionBusy && !archived) {
                 add('regenerate', '重新生成');
             }
-            if (!sessionBusy && !archived && !deps.isSessionBusy(sessionNow.id) && index < sessionNow.messages.length - 1) {
-                add('rewind', '回退到此轮（丢弃之后的消息）');
-            }
-            // 回合收尾信息：分支 / 本轮用量 / 耗时。生成中与失败轮不显示（还没得看、也没意义）
-            const finished = message.status !== 'streaming' && message.status !== 'error';
-            if (finished && (isLast || stepMode === 'full')) {
+            if (isLast || stepMode === 'full') {
                 if (!sessionBusy && !archived) add('branch', '在新对话中分支');
-                // 支线对话（旁路追问）：轻关联，不复制历史，只把这条消息作为引用带入新会话
-                if (!sessionBusy) add('sidechat', '新建支线对话（带这条引用追问）');
-                // 这条消息在支线会话里：一键把结论送回母会话的信箱
-                if (sessionNow && sessionNow.sideOf) add('bringback', '把这条结论带回主对话');
-                // 会话间投递（§4.12.3）：把这条消息作为「挂号信」发给另一个会话
-                add('deliver', '投递到会话…');
-                if (settings.aiShowUsage !== false && deps.turnUsageTotal(message) > 0) {
-                    actions.appendChild(deps.turnUsageChip(message, icons));
-                }
-                const clock = deps.turnClockLabel(message, sessionNow, index);
-                if (clock) {
-                    const duration = document.createElement('span');
-                    duration.className = 'ai-msg-duration';
-                    duration.textContent = clock;
-                    actions.appendChild(duration);
-                }
             }
+            // 更多：把低频动作（回退 / 支线 / 带回 / 投递 / 用量）收进一个菜单
+            if (!sessionBusy && !archived) add('more', '更多操作');
+            // 结束时刻画在所有按钮右边（badge 用 margin-left:auto 推到最右）
+            addTime();
+            // 浅色小字「由 AI 生成」：与按钮行同一 opacity 通道，只在 hover 时出现
+            const badge = document.createElement('span');
+            badge.className = 'ai-msg-ai-badge';
+            badge.textContent = '由 AI 生成';
+            actions.appendChild(badge);
         }
+    }
+
+    // 「更多」菜单：低频动作的统一收口。所有关闭路径（Esc / 外点 / 再点更多）走 overlayStack。
+    // 注意：菜单挂在 body（menuHost 缺省），点击冒泡不到消息区 host 的委托监听，
+    // 所以菜单行的动作必须在 menu 自己的 click 监听里直接分发，不能依赖 handleClick。
+    function openMoreMenu(button: any, wrap: any, session: SessionLike, index: number, message: MessageLike, sessionOverride?: SessionLike | null): void {
+        closeMoreMenu();
+        const menu = document.createElement('div');
+        menu.className = 'ai-msg-more-menu';
+        const icons: Record<string, string> = {
+            rewind: iconSvg('rewind'),
+            sidechat: iconSvg('sidechat'),
+            bringback: iconSvg('bringback'),
+            deliver: iconSvg('deliver'),
+            usage: iconSvg('database'),
+        };
+        const sessionBusy = !!(session && deps.streamOf(session.id));
+        const archived = !!(session && session.archivedAt);
+        const canRewind = !sessionBusy && !archived && !deps.isSessionBusy(session.id)
+            && index < session.messages.length - 1;
+        const items: Array<{act: string; label: string; icon: string; disabled?: boolean}> = [
+            {act: 'rewind', label: '回退到此轮（丢弃之后的消息）', icon: 'rewind', disabled: !canRewind},
+            {act: 'sidechat', label: '新建支线对话（带这条引用追问）', icon: 'sidechat', disabled: !!sessionBusy},
+        ];
+        if (session && session.sideOf) {
+            items.push({act: 'bringback', label: '把这条结论带回主对话', icon: 'bringback', disabled: !!sessionBusy});
+        }
+        items.push({act: 'deliver', label: '投递到会话…', icon: 'deliver'});
+        if (deps.settings().aiShowUsage !== false && deps.turnUsageTotal(message) > 0) {
+            items.push({act: 'usage', label: '本轮用量', icon: 'database'});
+        }
+        for (const item of items) {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'ai-msg-more-item';
+            row.dataset.aiAct = item.act;
+            row.disabled = !!item.disabled;
+            const glyph = document.createElement('span');
+            glyph.className = 'ai-msg-more-icon';
+            glyph.innerHTML = icons[item.icon] || '';
+            const text = document.createElement('span');
+            text.textContent = item.label;
+            row.append(glyph, text);
+            menu.appendChild(row);
+        }
+        const hostEl = (typeof deps.menuHost === 'function' && deps.menuHost()) || document.body;
+        hostEl.appendChild(menu);
+        placePopover(menu, button, {gap: 4});
+        moreMenuHandle = overlayStack.open({
+            id: 'ai-msg-more',
+            kind: 'menu',
+            el: menu,
+            anchors: [button, menu],
+            closeOnOutsideClick: true,
+            onClose: () => {
+                if (menu.parentNode) menu.parentNode.removeChild(menu);
+                moreMenuHandle = null;
+            },
+        });
+        // 菜单行点击：直接在这里分发（菜单挂 body，冒泡不到 host 委托）。先取上下文、关菜单，再派动作。
+        menu.addEventListener('click', (e: Event) => {
+            const target = e.target as HTMLElement | null;
+            const row = target && target.closest ? (target.closest('.ai-msg-more-item') as HTMLElement | null) : null;
+            if (!row) return;
+            e.preventDefault();
+            e.stopPropagation();
+            closeMoreMenu();
+            const action = row.dataset.aiAct;
+            if (!action) return;
+            if (action === 'usage') {
+                deps.usage.showPop(row, message);
+                return;
+            }
+            dispatchAction(action, sessionOverride || null, session, index, message, row);
+        });
+        // 把 wrap / index / session / message 暂存到 menu 上，handleClick 取用时不再回溯 DOM。
+        (menu as any)._aiMoreCtx = {wrap, index, session, message};
     }
 
     function handleClick(e: any, sessionOverride?: SessionLike | null): void {
@@ -197,19 +294,19 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
             e.stopPropagation();
             return;
         }
-        // 本轮用量徽标：开关浮层（不算 .ai-msg-action，单独处理）
-        const usageChip = e.target.closest('[data-ai-act="usage"]');
-        if (usageChip) {
+        // 「更多」菜单里的行由菜单自己的 click 监听分发（挂 body，冒泡不到 host），这里不处理。
+        // 「更多」按钮：开菜单（再点同一按钮先关后开，由 openMoreMenu 顶部 closeMoreMenu 收口）
+        const moreBtn = e.target.closest('.ai-msg-action[data-ai-act="more"]');
+        if (moreBtn) {
             e.preventDefault();
             e.stopPropagation();
-            const usageWrap = usageChip.closest('.ai-msg');
-            const usageIndex = usageWrap ? Number(usageWrap.dataset.aiIdx) : -1;
-            const usageSession = sessionOverride || deps.currentSession();
-            const usageMessage = usageSession && usageIndex >= 0 ? usageSession.messages[usageIndex] : null;
-            if (usageMessage) {
-                if (deps.usage.matchesAnchor(usageChip)) deps.usage.closePop();
-                else deps.usage.showPop(usageChip, usageMessage);
-            }
+            const wrap = moreBtn.closest('.ai-msg');
+            if (!wrap) return;
+            const index = Number(wrap.dataset.aiIdx);
+            const session = sessionOverride || deps.currentSession();
+            const message = session && session.messages[index];
+            if (!message) return;
+            openMoreMenu(moreBtn, wrap, session, index, message, sessionOverride);
             return;
         }
         const button = e.target.closest('.ai-msg-action');
@@ -220,13 +317,19 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         const session = sessionOverride || deps.currentSession();
         const message = session && session.messages[index];
         if (!message) return;
-        const action = button.dataset.aiAct;
+        dispatchAction(button.dataset.aiAct, sessionOverride || null, session, index, message, button);
+    }
+
+    // 主按钮与「更多」菜单行共用的动作分发（copy/edit/regenerate/retry/rewind/branch/sidechat/bringback/deliver）。
+    // 用量与「更多」在 handleClick 里提前 return，不进这里。
+    // sessionOverride：标签页路径传非空（edit 跳过、regenerate/retry 落到该会话），面板路径传 null。
+    function dispatchAction(action: string, sessionOverride: SessionLike | null, session: SessionLike, index: number, message: MessageLike, button: unknown): void {
         if (action === 'copy') deps.actions.copy(message);
         // 编辑：面板里就地编辑这条消息；标签页路径由 sideChatClick 返回预填文本，这里跳过
         else if (action === 'edit') {
-            if (!sessionOverride) deps.actions.edit(wrap, session, index);
-        } else if (action === 'regenerate') deps.actions.regenerate(sessionOverride || null);
-        else if (action === 'retry') deps.actions.retry(sessionOverride || null);
+            if (!sessionOverride) deps.actions.edit(button && (button as any).closest ? (button as any).closest('.ai-msg') : null, session, index);
+        } else if (action === 'regenerate') deps.actions.regenerate(sessionOverride);
+        else if (action === 'retry') deps.actions.retry(sessionOverride);
         else if (action === 'rewind') deps.actions.rewind(session, index);
         else if (action === 'branch') deps.actions.branch(session, index);
         else if (action === 'sidechat') deps.actions.openSideChat({session, quote: message.content});

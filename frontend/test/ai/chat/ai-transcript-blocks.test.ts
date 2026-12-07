@@ -249,8 +249,38 @@ test('模型切换留痕整条渲染在折叠区外，不被「已停止」折�
     mod.renderTurn(g, {id: 's1', messages: []}, false, host);
     assert.ok(env.calls.includes('msg:2:user'), '留痕整条直接渲染，不进折叠体');
     assert.ok(env.calls.includes('msg:1:assistant'), '最终回答仍单独渲染');
+    assert.ok(env.calls.indexOf('msg:2:user') > env.calls.indexOf('msg:1:assistant'),
+        '留痕排在最终回答之后：切换发生在这一轮结束之后，不能插到用户消息与旧模型回答中间');
     const folds = host.children.filter((c) => c.className && c.className.includes('ai-process'));
     assert.equal(folds.length, 0, '留痕被抽走后不再出只装留痕的折叠条');
+}));
+
+test('轮内先留痕再回答时，顺序保持留痕在前、回答在后', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    const g = group([
+        {message: userMsg({systemNote: true, kind: 'slim-note', content: '上下文应急瘦身已介入'}), index: 1},
+        {message: assistantMsg({status: 'done', content: '答'}), index: 2},
+    ], userMsg());
+    mod.renderTurn(g, {id: 's1', messages: []}, false, host);
+    assert.ok(env.calls.indexOf('msg:1:user') < env.calls.indexOf('msg:2:assistant'),
+        '轮中留痕仍在最终回答之前，不被轮末延后逻辑误伤');
+}));
+
+test('轮末留痕排在改动汇总卡之后', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    const g = group([
+        {message: assistantMsg({status: 'done', content: '答'}), index: 1},
+        {message: assistantMsg({kind: 'changes-summary'}), index: 2},
+        {message: userMsg({systemNote: true, kind: 'model-switch', content: '模型已从 X 更改为 Y'}), index: 3},
+    ], userMsg());
+    mod.renderTurn(g, {id: 's1', messages: []}, false, host);
+    const summaryAt = env.calls.indexOf('changesSummary');
+    const noteAt = env.calls.indexOf('msg:3:user');
+    assert.ok(summaryAt >= 0 && noteAt > summaryAt, '留痕落盘在汇总卡之后，渲染顺序也应一致');
 }));
 
 test('留痕夹在工具中间时按序切段，工具折叠条照常渲染', withDom(async () => {

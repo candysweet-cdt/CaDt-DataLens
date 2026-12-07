@@ -430,6 +430,14 @@ export function aiFormatTime(ts: any) {
     return pad(date.getHours()) + ':' + pad(date.getMinutes());
 }
 
+// 消息行的结束时刻：带具体日期（YYYY-MM-DD HH:MM）。耗时已在回复头显示过，这里只给「什么时候结束」。
+export function aiFormatDateTime(ts: any) {
+    const date = new Date(ts || Date.now());
+    const pad = (n: any) => String(n).padStart(2, '0');
+    return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+        + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+}
+
 // 定时任务描述：类型 + 下一次触发（本地时间）
 export function aiFormatLocalMs(ms: any) {
     if (!ms) return '—';

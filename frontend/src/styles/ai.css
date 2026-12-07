@@ -267,7 +267,7 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     /* 面板级裁剪兜底：贴底堆叠区（任务卡 / 输入区 / 统计行）在面板被压得极矮时也绝不能
        画出面板外盖住标题栏 / 标签栏（z-index 20 比标题栏高，逃出去就是「输入框比标题栏
        层级还高」的观感）。统计气泡（.ai-ctx-pop）向上弹通常仍在面板内不受影响；
-       拖拽手柄已收回面板内（见 .ai-resize-*），不再依赖负偏移 */
+       停靠分屏的手柄位于面板外的留白中（见 #ai-dock-resize） */
     overflow: hidden;
     background: var(--chat-bg);
     color: var(--text);
@@ -417,17 +417,13 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     min-width: 280px;
     /* 宽度上限由 JS clamp 唯一管（视口 60%，至少 640）：此处不得再写 max-width 硬顶，
        否则拖拽/设置改宽后内联 width 被渲染层压回，表现为「拖不动」 */
-    border-left: 1px solid var(--border);
 }
 /* 停靠分屏左右互换：文件树侧边栏始终在最左，面板停靠左侧时位于侧边栏与内容区之间 */
 #top-row.ai-left #ai-panel.ai-dock {
     order: 1;
-    border-left: none;
-    border-right: 1px solid var(--border);
 }
-#top-row.ai-left #main-pane { order: 2; }
-#top-row.ai-left #ai-panel.ai-dock .ai-resize-l { display: none; }
-#top-row.ai-left #ai-panel.ai-dock .ai-resize-r { display: block; }
+#top-row.ai-left > #ai-dock-resize { order: 2; }
+#top-row.ai-left #main-pane { order: 3; }
 /* 停靠模式自适应：内容区没有打开文件时，面板占满内容区 */
 #top-row.ai-dock-fill #main-pane { display: none; }
 #top-row.ai-dock-fill #ai-panel.ai-dock {
@@ -436,8 +432,6 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     min-width: 0;
     max-width: none;
 }
-#top-row.ai-dock-fill #ai-panel.ai-dock .ai-resize-l { display: none; }
-#top-row.ai-dock-fill.ai-left #ai-panel.ai-dock .ai-resize-r { display: none; }
 
 /* 标题栏编辑区收起按钮（运行与 AI 入口之间）：把内容区位置让给 AI 助手（标签页保留），点击切换收起/展开 */
 #editor-collapse-strip {
@@ -467,8 +461,6 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     min-width: 0;
     max-width: none;
 }
-#top-row.ai-editor-collapsed #ai-panel.ai-dock .ai-resize-l { display: none; }
-#top-row.ai-editor-collapsed.ai-left #ai-panel.ai-dock .ai-resize-r { display: none; }
 #ai-panel.ai-snap,
 #ai-panel.ai-float {
     position: absolute;
@@ -597,11 +589,18 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
 .ai-rail-tick-steer:focus-visible::before,
 .ai-rail-tick-steer.ai-rail-tick-active::before { width: 16px; }
 
-/* 缩放手柄：停靠=左缘；吸附=左缘+顶缘；悬浮=八向 */
-/* z-index 高于 .ai-bottom-stack(25)：手柄贯穿面板全高，底部输入区的同色铺底
-   不能把它的下半段（composer 那段高度）盖掉，否则 hover 时蓝色竖条只剩上半截 */
+/* 停靠分屏手柄占据两块面板间的留白，描边与侧栏手柄共用样式。 */
+#ai-dock-resize {
+    display: none;
+    position: relative;
+    flex: 0 0 var(--sp-2);
+    margin-top: var(--sp-2);
+    cursor: ew-resize;
+    touch-action: none;
+}
+
+/* 吸附和浮动态的手柄留在面板内。 */
 .ai-resize { position: absolute; z-index: var(--ai-z-rail-hover); display: none; }
-#ai-panel.ai-dock .ai-resize-l { display: block; }
 #ai-panel.ai-snap .ai-resize-l,
 #ai-panel.ai-snap .ai-resize-t { display: block; }
 #ai-panel.ai-float .ai-resize { display: block; }
@@ -626,10 +625,8 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     flex-direction: column;
     gap: 5px;
     padding: 5px 7px 7px;
-    /* P3b：描边与底色深浅统一走同一组令牌（chrome 那六条已统一 --line-subtle / --surface-1），
-       不再由浅色侧单独打补丁。 */
     border-bottom: 1px solid var(--line-subtle);
-    background: var(--surface-1);
+    background: color-mix(in srgb, var(--chat-bg) 65%, var(--surface-1));
     user-select: none;
     cursor: default;
     /* 桌面控制跑马灯的定位锚：它挂在标题栏下沿正中悬浮（见 .ai-marquee） */
@@ -919,8 +916,7 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     transition: opacity var(--dur-1) var(--ease-out);
 }
 .ai-msg.user:hover .ai-user-foot { opacity: 1; }
-.ai-user-foot .ai-msg-meta { margin: 0; }
-.ai-user-foot .ai-msg-actions { margin-top: 0; opacity: 1; }
+.ai-user-foot .ai-msg-actions { margin-top: 0; }
 .ai-msg.user .ai-msg-meta { justify-content: flex-end; }
 /* AI：应用注入消息（Git 快捷操作 / 定时任务）——全宽卡片，不是用户胶囊 */
 .ai-msg.user.ai-app-msg {
@@ -1062,7 +1058,7 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     font-variant-numeric: tabular-nums;
 }
 .ai-msg-meta .ai-model { color: var(--faint); }
-html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .ai-app-msg-time, .ai-msg-duration) {
+html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .ai-app-msg-time, .ai-msg-time) {
     color: var(--muted);
 }
 
@@ -1638,8 +1634,9 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 
 .ai-msg-actions {
     display: flex;
+    align-items: center;
     gap: 3px;
-    justify-content: flex-end;
+    justify-content: flex-start;
     margin-top: 4px;
     opacity: 0;
     transition: opacity var(--dur-1) var(--ease-out);
@@ -1664,7 +1661,60 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 .ai-msg-action svg { width: 13px; height: 13px; display: block; }
 .ai-msg-action[data-ai-act="retry"] { color: var(--red); }
 
-/* 每轮操作行的附加信息：用量徽标（可点开明细）+ 本轮耗时 */
+/* 该轮结束时刻（assistant）/ 发送时刻（user）：浅色小字，紧贴按钮行左侧 */
+.ai-msg-time {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 4px;
+    color: var(--faint);
+    font-size: var(--fs-11);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* assistant 消息右端浅色小字「由 AI 生成」：与按钮行同一 opacity 通道，hover 才可见 */
+.ai-msg-ai-badge {
+    margin-left: auto;
+    color: var(--faint);
+    font-size: var(--fs-11);
+    white-space: nowrap;
+    user-select: none;
+}
+
+/* 「更多」操作菜单（回退 / 支线 / 带回 / 投递 / 用量） */
+.ai-msg-more-menu {
+    position: fixed;
+    display: flex;
+    flex-direction: column;
+    min-width: 200px;
+    padding: 4px 0;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--panel);
+    box-shadow: var(--elev-2);
+    z-index: var(--ai-z-float);
+}
+.ai-msg-more-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 12px;
+    border: none;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--fs-12);
+    text-align: left;
+    cursor: pointer;
+}
+.ai-msg-more-item:hover { background: var(--hover); }
+.ai-msg-more-item:disabled { color: var(--faint); cursor: default; }
+.ai-msg-more-item:disabled:hover { background: none; }
+.ai-msg-more-icon { display: inline-flex; flex: none; width: 16px; }
+.ai-msg-more-icon svg { width: 14px; height: 14px; display: block; }
+
+/* 每轮操作行的附加信息：用量徽标（可点开明细） */
 .ai-msg-usage {
     display: inline-flex;
     align-items: center;
@@ -1684,15 +1734,6 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 .ai-msg-usage:hover { background: var(--hover); color: var(--text); }
 .ai-msg-usage-icon { display: inline-flex; }
 .ai-msg-usage-icon svg { width: 12px; height: 12px; display: block; }
-.ai-msg-duration {
-    display: inline-flex;
-    align-items: center;
-    padding: 0 3px;
-    color: var(--faint);
-    font-size: var(--fs-11);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
 
 /* 本轮用量浮层 */
 .ai-turn-usage {
@@ -4669,7 +4710,7 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
 
 /* ---------- AI 改版：精简发送区 / 全屏 / 独立悬浮窗 ---------- */
 .ai-composer-bottom { justify-content: flex-start; gap: 6px; }
-/* 底栏胶囊常态为无框文字入口，状态配色由主题令牌决定。 */
+/* 底栏胶囊与 + 常态都是无框文字入口，状态配色由主题令牌决定；hover 才给反馈。 */
 .ai-plus-btn {
     flex: none;
     width: var(--ctl-h-md);
@@ -4677,19 +4718,15 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     display: grid;
     place-items: center;
     padding: 0;
-    border: 1px solid var(--line);
+    border: 1px solid transparent;
     border-radius: var(--r-full);
-    background: var(--bg);
+    background: transparent;
     color: var(--muted);
     font-size: var(--fs-16);
     line-height: 1;
     cursor: pointer;
 }
 .ai-plus-btn:hover { color: var(--text); border-color: var(--accent); }
-html[data-theme="dark"] .ai-composer-bottom > .ai-plus-btn {
-    background: transparent;
-    border-color: transparent;
-}
 .ai-pill {
     flex: none;
     max-width: 168px;
@@ -4733,14 +4770,18 @@ html[data-theme="dark"] .ai-composer-bottom > .ai-plus-btn {
     padding: 0 6px 0 9px;
 }
 /* 完全权限是高危档：胶囊用警告红而非 accent 蓝，与权限菜单里的 danger 项同色（主题变量自动适配亮/暗）。
-   常态底色沿用 .ai-pill 基线（--ai-pill-bg），只有 hover 才换 --ai-pill-danger-hover-bg，
-   与令牌化之前深/浅两套行为一致（浅色常态无底、hover 才泛红）。 */
+   常态无底色 / 无描边（同 .ai-pill 基线）；hover 反馈按主题分工：浅色泛红底，深色提亮红字
+   （深色底上叠红底会把红字对比度压到 4.5:1 以下，故只换前景）。 */
 #ai-permission.ai-pill.danger {
     color: var(--ai-pill-danger-fg);
     border-color: var(--ai-pill-danger-line);
 }
-#ai-permission.ai-pill.danger:hover { background: var(--ai-pill-danger-hover-bg); }
-#ai-permission.ai-pill.danger .ai-chip-chev { color: var(--ai-pill-danger-fg); }
+#ai-permission.ai-pill.danger:hover {
+    color: var(--ai-pill-danger-hover-fg);
+    background: var(--ai-pill-danger-hover-bg);
+}
+/* 箭头跟随胶囊文字色：hover 提亮时一并提亮，不留在暗红。 */
+#ai-permission.ai-pill.danger .ai-chip-chev { color: currentColor; }
 /* 会话运行中禁用「计划 / 隔离」入口（见 ai-panel.js syncModeTogglesRunning）。
    保留 disabled 语义（鼠标 / 键盘 / 读屏都拦），但覆盖灰显外观——用户嫌灰显和「生成中」
    挤在一起难看。只改 cursor，颜色 / 边框 / 透明度维持正常态，看起来仍是可用的 pill。
@@ -4892,6 +4933,16 @@ html[data-theme="dark"] .ai-composer-bottom > .ai-plus-btn {
 .ai-model-picker-item:hover, .ai-model-picker-item.nav { background: var(--accent-weak); }
 .ai-model-picker-item.active { color: var(--accent); background: var(--accent-weak); }
 .ai-model-picker-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 用户备注小字（有备注才渲染）：模型名右侧的轻量记号，截断显示、悬浮看全量 */
+.ai-model-picker-note {
+    flex: none;
+    max-width: 9em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: var(--fs-11);
+}
 /* 思考等级徽标（每模型行内，分色取 --ai-lv-*；自动/关不着色走 muted） */
 .ai-model-picker-effort {
     flex: none;
@@ -5021,6 +5072,8 @@ html[data-theme="dark"] .ai-composer-bottom > .ai-plus-btn {
     border-top: 1px solid var(--border);
 }
 .ai-model-list-pop-count { color: var(--muted); font-size: var(--fs-11); }
+.ai-model-list-pop-search { padding: 7px 8px 0; }
+.ai-model-list-pop-search input { width: 100%; }
 
 /* 用量查询弹层 */
 /* 用量详情弹层（账号卡余额行 / composer 胶囊共用）：标题栏 + 每档行卡（圆环 + 进度条 + 倒计时）+ 底部栏 */
@@ -5292,8 +5345,9 @@ html[data-theme="dark"] .ai-composer-bottom > .ai-plus-btn {
 }
 .ai-changes-card-icon { flex: none; display: grid; place-items: center; color: var(--muted); }
 .ai-changes-card-icon svg { width: 15px; height: 15px; }
-.ai-changes-card-title { flex: none; color: var(--text); font-size: var(--fs-12); font-weight: 600; }
-.ai-changes-card-stat { flex: 1; display: inline-flex; gap: 7px; justify-content: flex-end; font-variant-numeric: tabular-nums; font-size: var(--fs-11); }
+.ai-changes-card-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ai-changes-card-title { color: var(--text); font-size: var(--fs-12); font-weight: 600; }
+.ai-changes-card-stat { display: inline-flex; gap: 7px; font-variant-numeric: tabular-nums; font-size: var(--fs-11); }
 .ai-changes-card-stat .add { color: var(--green); }
 .ai-changes-card-stat .del { color: var(--red); }
 .ai-changes-card-actions {
@@ -5312,6 +5366,9 @@ html[data-theme="dark"] .ai-composer-bottom > .ai-plus-btn {
     white-space: nowrap;
 }
 .ai-changes-card-rollback {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     border: none;
     border-radius: var(--r-sm);
     background: none;
@@ -5319,6 +5376,7 @@ html[data-theme="dark"] .ai-composer-bottom > .ai-plus-btn {
     font-family: inherit;
     cursor: pointer;
 }
+.ai-changes-card-rollback svg { flex: none; display: block; }
 .ai-changes-card-rollback:hover { background: var(--hover); color: var(--text); }
 .ai-changes-card-actions > button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .ai-changes-card-list { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
@@ -5337,7 +5395,6 @@ html[data-theme="dark"] .ai-composer-bottom > .ai-plus-btn {
     cursor: pointer;
 }
 .ai-changes-card-row:hover { background: var(--accent-weak); }
-.ai-changes-card-row + .ai-changes-card-row { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
 .ai-changes-card-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-changes-card-nums { flex: none; display: inline-flex; gap: 7px; font-variant-numeric: tabular-nums; font-size: var(--fs-11); }
 .ai-changes-card-nums .add { color: var(--green); }
@@ -5478,9 +5535,12 @@ html[data-theme="dark"] .ai-composer-bottom > .ai-plus-btn {
 }
 #ai-panel.ai-fullscreen .ai-resize { display: none; }
 
-/* 铺满工作区时，顶边与两侧留出框架底色，圆角面板的底边贴住下方栏位。 */
-#top-row:is(.ai-dock-fill, .ai-editor-collapsed) {
-    background: var(--surface-1);
+/* 全屏时由 AI 面板提供外框，编辑器容器充当覆盖层的定位区域。 */
+#main-pane:has(> #ai-panel.ai-fullscreen:not(.hidden)) {
+    --workspace-panel-inner-radius: initial;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
 }
 /* 全屏 AI 覆在编辑器上，露出的窄边需要铺框架底色，以免透出编辑器内容。 */
 #main-pane:has(> #ai-panel.ai-fullscreen:not(.hidden))::before {
@@ -5490,21 +5550,25 @@ html[data-theme="dark"] .ai-composer-bottom > .ai-plus-btn {
     z-index: calc(var(--ai-z-rail) - 1);
     background: var(--surface-1);
 }
-#main-pane > #ai-panel.ai-fullscreen,
-#top-row:is(.ai-dock-fill, .ai-editor-collapsed) > #ai-panel.ai-dock {
-    margin: var(--sp-2) var(--sp-2) 0;
-    border: 1px solid var(--line-subtle);
-    border-radius: var(--r-xl);
+/* 仅在编辑区可见时，由手柄取代 AI 面板靠内侧的外边距。 */
+#top-row:not(.ai-dock-fill, .ai-editor-collapsed):has(> #ai-panel.ai-dock:not(.hidden)) > #ai-dock-resize {
+    display: block;
 }
-/* 圆角面板的外沿已区分侧栏与内容区，保留侧栏边框的占位以免切换时跳动。 */
-#top-row:has(> #main-pane > #ai-panel.ai-fullscreen:not(.hidden)) > #sidebar,
-#top-row:is(.ai-dock-fill, .ai-editor-collapsed):has(> #ai-panel.ai-dock:not(.hidden)) > #sidebar {
-    border-right-color: transparent;
+#top-row:not(.ai-dock-fill, .ai-editor-collapsed) > #ai-panel.ai-dock {
+    margin-inline-start: 0;
+}
+#top-row.ai-left:not(.ai-dock-fill, .ai-editor-collapsed) > #ai-panel.ai-dock {
+    margin-inline: var(--workspace-frame-start) 0;
+}
+#top-row:has(> #ai-panel.ai-dock:not(.hidden)) > #main-pane {
+    margin-inline-end: 0;
+}
+#top-row.ai-left:has(> #ai-panel.ai-dock:not(.hidden)) > #main-pane {
+    margin-inline: 0 var(--sp-2);
 }
 #main-pane > #ai-panel.ai-fullscreen > .ai-head,
-#top-row:is(.ai-dock-fill, .ai-editor-collapsed) > #ai-panel.ai-dock > .ai-head {
+#top-row > #ai-panel.ai-dock > .ai-head {
     padding-inline: var(--sp-5);
-    background: var(--chat-bg);
     border-bottom-color: transparent;
 }
 
