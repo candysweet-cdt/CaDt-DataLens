@@ -100,6 +100,7 @@ import * as pluginHostWiring from './plugin/plugin-host-wiring.ts';
 import {fileDecoratorsForPath} from './plugin/host/plugin-consumers.ts';
 import {createPluginImporter} from './plugin/plugin-importer.ts';
 import {createPluginCommandHost} from './plugin/commands/plugin-command-host.ts';
+import {createPluginUpdateCheck} from './plugin/update/plugin-update-check.ts';
 import {createMarkdownRenderer} from './core/render/markdown.ts';
 import {
     showPatchView, hidePatchView, disposePatchView, refreshPatchView,
@@ -217,6 +218,7 @@ import {createWipeguardRoots} from './shell/workspace/wipeguard-roots.ts';
 import {createAppActionContext, APP_ACTIONS, createAppStateActions} from './shell/actions/app-action-context.ts';
 import {createAIToolRegistry, forwardEntries} from './ai/tools/ai-tool-registry.ts';
 import {createGenModelAppActions} from './ai/gen/ai-gen-model.ts';
+import {createAccountGroupAppActions} from './ai/config/ai-account-group-bridge.ts';
 import {createSessionAppActions} from './ai/session/ai-session-app-actions.ts';
 
 // 「当前是否多工作区窗口」的唯一判定注入点（core/root-scope.js 消费）。
@@ -1092,6 +1094,8 @@ const writingUI = createWritingUI({
     get activityLog() { return activityLog; },
     get syncRunConfigWidget() { return syncRunConfigWidget; },
     get addMessage() { return (...args: any[]) => (messageCenter.add as any)(...args); },
+    // 设置页插件面板拿到市场列表时同步给插件更新检查（角标 + 已提示记录；创建期 TDZ 由 getter 避开）
+    get onPluginMarket() { return (items: any) => pluginUpdateCheck.syncFromMarket(items); },
     get allFormatDefs() { return allFormatDefs; },
     get applyCsvTableZoom() { return applyCsvTableZoom; },
     get applyImageZoom() { return applyImageZoom; },
@@ -1888,6 +1892,14 @@ const messageCenter = createMessageCenter({
         if (actionId === 'open-update-dialog') {
             // 重新检查并打开更新对话框（结果比消息里的快照新鲜）
             if (updateCheck) updateCheck.checkForUpdates();
+        }
+        if (actionId === 'open-plugin-market') {
+            // 直达 设置 → 插件（市场列表在页面下半部，滚过去让「更新」按钮直接可见）
+            openSettings('plugins');
+            setTimeout(() => {
+                const list = document.getElementById('plugin-market-list');
+                if (list) list.scrollIntoView({behavior: 'smooth', block: 'center'});
+            }, 150);
         }
         if (actionId === 'open-wipeguard-settings') {
             // 直达 设置 → 存储与清理 → 工作区防护：openSettings 内部会 selectSettingsPane('storage')
@@ -2927,6 +2939,16 @@ const updateCheck = createUpdateCheck({
     get addMessage() { return (...args: any[]) => (messageCenter.add as any)(...args); },
 });
 const {autoCheckUpdateOnStart, checkForUpdates} = updateCheck;
+// 插件更新的主动提示（plugin/update/plugin-update-check.ts）：启动时最多 24h 检查一次市场，
+// 有可更新插件时设置入口亮橙点并进消息中心；设置页插件面板拉到市场列表时经
+// onPluginMarket（下方 writingUI deps）同步同一份结果，避免重复请求。
+const pluginUpdateCheck = createPluginUpdateCheck({
+    get backend() { return backend; },
+    get settings() { return settings; },
+    get addMessage() { return (...args: any[]) => (messageCenter.add as any)(...args); },
+    logFrontend,
+});
+const {maybeCheckOnStartup: autoCheckPluginUpdatesOnStart} = pluginUpdateCheck;
 const formatConvert = createFormatConvert({
     get backend() { return backend; },
     get baseNameOf() { return baseNameOf; },
@@ -3526,6 +3548,8 @@ const bridgeUI = createBridgeUI({
     get getAIConfig() { return () => (aiPanel && aiPanel.aiGroupApi ? aiPanel.aiGroupApi.getConfig() : null); },
     get applySettings() { return applySettings; },
     get autoCheckUpdateOnStart() { return autoCheckUpdateOnStart; },
+    // 插件更新提示：启动时 24h 一次检查市场（bridge-ui 在启动编排末尾延迟调用）
+    get autoCheckPluginUpdatesOnStart() { return autoCheckPluginUpdatesOnStart; },
     // 个人浏览器标签保存与启动恢复（shell/browser-tab-restore.js）：openBrowserTab 建个人标签
     // 时通知、启动编排末尾调 restoreOnStartup
     get browserTabRestore() { return browserTabRestore; },
@@ -3785,6 +3809,8 @@ const appActionRegistry = createAIToolRegistry([
     // 会让 deps.aiPanel 直接是面板对象，「对象当函数调」→ TypeError（见 app-action-context.js 文件头踩坑）。
     // AI 生成模型管理（tool-action-registry P3 首批）：bundle 工厂落 ai/gen 域模块
     createGenModelAppActions({aiPanel: () => aiPanel}),
+    // AI 账号分组管理（自动轮换域，与群聊分组无关）：bundle 工厂落 ai/config 域模块
+    createAccountGroupAppActions({aiPanel: () => aiPanel}),
     // AI 会话管理四动作（tool-action-registry P3 批2）：bundle 工厂落 ai/session 域模块
     createSessionAppActions({aiPanel: () => aiPanel}),
     // 应用状态只读快照五动作（tool-action-registry P3 批3）：bundle 落 shell/app-action-context.js

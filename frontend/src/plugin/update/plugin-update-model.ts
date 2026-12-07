@@ -1,7 +1,7 @@
-// plugin/plugin-update-model.ts：插件更新提示的纯逻辑（无 DOM / 无网络 / 不读 localStorage）。
+// plugin/update/plugin-update-model.ts：插件更新提示的纯逻辑（无 DOM / 无网络 / 不读 localStorage）。
 // 市场条目 → 可更新列表；notified 记录「已提示过的 (插件 id, 市场版本)」，同一版本只提示一次。
 
-import {compareVersion} from '../core/version-compare.ts';
+import {compareVersion} from '../../core/version-compare.ts';
 
 export type PluginUpdateItem = {
     id: string;

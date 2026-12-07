@@ -68,6 +68,9 @@ export const MESSAGE_CENTER_KEY = 'datalens-message-center';
 export const RECENT_FILES_KEY = 'datalens-recent';
 // 已经自动弹过更新对话框的版本号（每个版本只自动弹一次，避免每次启动都打断用户）。
 export const UPDATE_PROMPT_VERSION_KEY = 'cadt.update.promptedVersion.v1';
+// 插件市场的可更新列表缓存（24h 一次启动检查 + 设置入口角标 + 已提示过的 (插件, 版本)）。
+// 只存 id / name / version / installedVersion，不存市场整表。
+export const PLUGIN_UPDATE_CHECK_KEY = 'cadt.plugin-update-check.v1';
 
 // ---------------- 菜单默认子项 ----------------
 // 主从菜单的「上次选择」：父项声明 defaultSubKey（稳定 id）后，引擎按此键前缀

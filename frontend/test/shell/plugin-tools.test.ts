@@ -9,7 +9,7 @@ import {
     authorizedPluginToolDefs, clearPluginTools, getPluginTool, getPluginTools,
     isPluginToolName, normalizePluginTool, parsePluginToolName, pluginToolFullName,
     pluginToolsByPlugin, registerPluginTool, setPluginToolsAuth, countAuthorizedPluginTools,
-    toolAuthState, toolIsAvailable,
+    setPluginToolsBulkOn, toolAuthState, toolIsAvailable,
 } from '../../src/plugin/registries/plugin-tools.ts';
 
 // 桩声明：多数用例只覆盖 name / description / execute 三项，其余字段按需补
@@ -214,6 +214,43 @@ test('setPluginToolsAuth：全部取消关 on + readOnlyOk；可只作用于单�
     assert.equal(onlyP1.plugins.p2.allow, true);
     assert.equal(onlyP1.plugins.p2.tools.b.on, true);
     assert.equal(onlyP1.plugins.p2.tools.b.readOnlyOk, true);
+});
+
+test('setPluginToolsBulkOn：只切该插件工具 on，不碰 allow；关时连 readOnlyOk 一起清', () => {
+    reset();
+    registerPluginTool('p1', 'P1', plain({name: 'a'}));
+    registerPluginTool('p1', 'P1', plain({name: 'b', readOnly: true}));
+    registerPluginTool('p2', 'P2', plain({name: 'c'}));
+    const groups = pluginToolsByPlugin();
+    const before = {
+        enabled: true,
+        plugins: {
+            p1: {allow: true, tools: {a: {on: false, readOnlyOk: false}, b: {on: false, readOnlyOk: true}}},
+            p2: {allow: false, tools: {c: {on: true, readOnlyOk: false}}},
+        },
+    };
+    const snapshot = JSON.stringify(before);
+
+    // 开启 p1：allow 不变，工具 on 全开，readOnlyOk 不动
+    const onP1 = setPluginToolsBulkOn(before, groups, 'p1', true);
+    assert.equal(JSON.stringify(before), snapshot, '不改写入参');
+    assert.equal(onP1.plugins.p1.allow, true, 'allow 不变');
+    assert.equal(onP1.plugins.p1.tools.a.on, true);
+    assert.equal(onP1.plugins.p1.tools.b.on, true);
+    assert.equal(onP1.plugins.p1.tools.b.readOnlyOk, true, '开启不动 readOnlyOk');
+    // p2 原样
+    assert.equal(onP1.plugins.p2.allow, false);
+    assert.equal(onP1.plugins.p2.tools.c.on, true);
+
+    // 关闭 p1：allow 不变，工具 on 全关，readOnlyOk 一并清
+    const offP1 = setPluginToolsBulkOn(onP1, groups, 'p1', false);
+    assert.equal(offP1.plugins.p1.allow, true, 'allow 不变');
+    assert.equal(offP1.plugins.p1.tools.a.on, false);
+    assert.equal(offP1.plugins.p1.tools.b.on, false);
+    assert.equal(offP1.plugins.p1.tools.b.readOnlyOk, false, '关闭时 readOnlyOk 一并清');
+    // p2 原样
+    assert.equal(offP1.plugins.p2.allow, false);
+    assert.equal(offP1.plugins.p2.tools.c.on, true);
 });
 
 test('setPluginToolsAuth：保留范围外插件条目与未知字段', () => {

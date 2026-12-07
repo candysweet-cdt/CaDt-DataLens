@@ -1,6 +1,7 @@
 // 设置 → 插件：插件列表与错误、加载/卸载、插件市场（TTL 缓存与列表）。
 // 从 writing-ui.js 拆出；deps.flash / openConfirmDialog / setupFormatSettings / setupLanguageSettings 由宿主注入。
 import {iconSvg} from '../../core/icons.ts';
+import {compareVersion, versionAtLeast} from '../../core/version-compare.ts';
 
 import {formats} from '../../core/formats.ts';
 import {initPluginRuntime, loadPlugins} from '../../plugin/plugins.ts';
@@ -324,27 +325,6 @@ function appVersionValue() {
     return cachedAppVersion;
 }
 
-function versionAtLeast(current?: any, required?: any) {
-    const parse = (v?: any) => String(v || '').replace(/^v/, '').split('.').map((n?: any) => parseInt(n, 10) || 0);
-    const [c1 = 0, c2 = 0, c3 = 0] = parse(current);
-    const [r1 = 0, r2 = 0, r3 = 0] = parse(required);
-    if (c1 !== r1) return c1 > r1;
-    if (c2 !== r2) return c2 > r2;
-    return c3 >= r3;
-}
-
-function compareVersion(a?: any, b?: any) {
-    const parse = (v?: any) => String(v || '').replace(/^v/, '').split('.').map((n?: any) => parseInt(n, 10) || 0);
-    const ap = parse(a);
-    const bp = parse(b);
-    for (let i = 0; i < 3; i += 1) {
-        const av = ap[i] || 0;
-        const bv = bp[i] || 0;
-        if (av !== bv) return av > bv ? 1 : -1;
-    }
-    return 0;
-}
-
 async function renderPluginsPane() {
     const listEl = document.getElementById('plugin-list');
     if (!listEl) return;
@@ -571,6 +551,17 @@ async function refreshMarketSource() {
     applyMarketSourceUi();
 }
 
+// 市场列表同步给插件更新检查（角标 + 已提示记录）：面板拿到的列表与启动检查同源，
+// 这里同步一次能让用户更新完插件后角标立即熄灭，也避免启动时再发一次网络请求。
+function notifyMarketItems(items?: any) {
+    if (typeof deps.onPluginMarket !== 'function') return;
+    try {
+        deps.onPluginMarket(items);
+    } catch (e: any) {
+        deps.logFrontend('warn', '插件更新状态同步失败：' + e);
+    }
+}
+
 async function renderPluginMarket(force?: any) {
     const listEl = document.getElementById('plugin-market-list');
     if (!listEl) return;
@@ -585,6 +576,7 @@ async function renderPluginMarket(force?: any) {
     }
     if (!force && pluginMarketCache && Date.now() - pluginMarketCache.at < PLUGIN_MARKET_TTL) {
         renderPluginMarketList(listEl, pluginMarketCache.items);
+        notifyMarketItems(pluginMarketCache.items);
         return;
     }
     listEl.textContent = '';
@@ -597,6 +589,7 @@ async function renderPluginMarket(force?: any) {
         const items = (await deps.backend.GetPluginMarket()) || [];
         pluginMarketCache = {at: Date.now(), items};
         renderPluginMarketList(listEl, items);
+        notifyMarketItems(items);
     } catch (e: any) {
         listEl.textContent = '';
         const err = document.createElement('div');

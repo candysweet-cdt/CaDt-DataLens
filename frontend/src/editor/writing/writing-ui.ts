@@ -71,6 +71,8 @@ type WritingUIDeps = {
     applyCsvTableZoom?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
     allFormatDefs?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
     addMessage?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
+    // 设置页插件面板拿到市场列表时同步给宿主（插件更新角标 + 已提示记录）
+    onPluginMarket?: any;
     syncRunConfigWidget?: any; // 宿主实际传入，接口原先漏声明（2026-12 补）
     // 透传给 createWritingMode / createMarkdownMermaid（Object.create 原型链注入）
     currentMode: string;

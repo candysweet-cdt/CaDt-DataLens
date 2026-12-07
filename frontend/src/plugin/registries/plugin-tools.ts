@@ -184,6 +184,29 @@ export function setPluginToolsAuth(auth: any, groups: any, enabled: any, onlyPlu
     return {...src, plugins};
 }
 
+// 单插件批量开关（授权 UI 的「全选此插件 / 取消此插件」）：只批量切该插件下工具的 on，
+// 不碰插件级 allow——allow 是「允许该插件提供工具」的总闸，语义独立，批量按钮不该动它。
+// 安全口径与 setPluginToolsAuth 一致：开启时不动 readOnlyOk（仍须逐个勾选），关闭时一并关掉。
+export function setPluginToolsBulkOn(auth: any, groups: any, pluginId: any, enabled: any) {
+    const src = isPlainObject(auth) ? auth : {};
+    const plugins = {...(isPlainObject(src.plugins) ? src.plugins : {})};
+    for (const group of (Array.isArray(groups) ? groups : [])) {
+        if (group.pluginId !== pluginId) continue;
+        const cur = isPlainObject(plugins[group.pluginId]) ? plugins[group.pluginId] : {};
+        const toolEntries = {...(isPlainObject(cur.tools) ? cur.tools : {})};
+        for (const tool of (Array.isArray(group.tools) ? group.tools : [])) {
+            const old = isPlainObject(toolEntries[tool.name]) ? toolEntries[tool.name] : {};
+            toolEntries[tool.name] = {
+                ...old,
+                on: enabled,
+                readOnlyOk: enabled ? old.readOnlyOk === true : false,
+            };
+        }
+        plugins[group.pluginId] = {...cur, tools: toolEntries};
+    }
+    return {...src, plugins};
+}
+
 // 统计已授权的工具数（授权 UI 摘要行用）：只数插件级 allow + 工具级 on 都开的，
 // 不含全局总闸（总闸单独一行）。返回 {enabled, total}。
 export function countAuthorizedPluginTools(auth: any, groups: any) {

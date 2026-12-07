@@ -10,7 +10,7 @@
 ai                 2
 app-pages          0
 bridge             1                   memo,views
-core               44                  ui,json,theme,render  # 2026-12：4 簇下沉 76→47，再归还 4 个伪跨域 47→43；+1 = core/range-fill.ts（滑杆自绘的 --slider-fill 同步，已由 main.ts 接线，下次收敛时并入 core/ui/）
+core               45                  ui,json,theme,render  # 2026-12：4 簇下沉 76→47，再归还 4 个伪跨域 47→43；+1 = core/range-fill.ts（滑杆自绘的 --slider-fill 同步）；+1 = core/version-compare.ts（e9aef249 插件市场的版本比较唯一实现）；两者下次收敛时并入 core/ui/ 与 core/plugin/
 db                 1                   model,grid,views,query
 dev                1
 devtools           6                   # 4 → 6（2026-12）：+codec.ts +regex-test.ts——工具箱的编解码/正则引擎从 core 归还
@@ -19,7 +19,7 @@ explorer           7                   # 6 → 7（2026-12）：+sidebar-filter.
 git-graph          2
 maven              2
 orchestration      4
-plugin             6                   commands,context,registries,host
+plugin             6                   commands,context,registries,host,update  # 2026-12：插件更新提示成簇（update/plugin-update-{model,check}.ts），根文件数不变
 reading            7
 settings           1                   panes,controls,runtime
 shell              14                  actions,titlebar,palette,sessions,update,windows,drop,workspace
