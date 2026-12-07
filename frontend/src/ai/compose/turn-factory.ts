@@ -830,11 +830,48 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
 
     // ---------- 起轮编排的 UI 路径（TE4） ----------
 
+    // 提交瞬间清空输入区正文与本次要发的那批附件（Enter 即消失）。
+    // 附件按 id 摘除而不是整表清空：起轮是异步的，这段窗口里用户新加的附件不能被吞。
+    function clearComposerOnSubmit(sessionId: any, snapshot: any[]): void {
+        if (el.input) {
+            el.input.value = '';
+            resizeInput();
+        }
+        hideSlash();
+        // 草稿立刻作废：否则起轮窗口里切走再切回，会把已发出的原文从草稿复活回输入区。
+        if (sessionId) dropComposerDraft(sessionId);
+        if (snapshot.length) {
+            const sentIds = new Set(snapshot.map((item: any) => item && item.id).filter(Boolean));
+            setAttachments((getAttachments() || []).filter((item: any) => !item || !sentIds.has(item.id)));
+        }
+        // 无条件重画：没有附件时也要刷新发送按钮 / 上下文占用（输入区已空）。
+        renderAttachments();
+    }
+
+    // 起轮没成：把提交时摘走的正文与附件还回输入区（旧实现是「成功才清」，失败本来就不动输入区）。
+    // 只在用户没动过输入区时还原——仍空、没有新附件、还在同一会话；绝不覆盖新写的内容。
+    function restoreComposerAfterFailure(sessionId: any, text: string, snapshot: any[]): void {
+        if (!sessionId || String((currentSession() || {}).id || '') !== String(sessionId)) return;
+        if (el.input && String(el.input.value || '') !== '') return;
+        if ((getAttachments() || []).length) return;
+        if (el.input && text) {
+            el.input.value = text;
+            resizeInput();
+            try { el.input.setSelectionRange(text.length, text.length); } catch (e) { /* 尽力而为：光标定位失败不影响回填 */ }
+        }
+        if (snapshot.length) setAttachments(snapshot.slice());
+        renderAttachments();
+    }
+
     // UI 路径：读输入区（正文 + 附件）→ 交内核起轮 → 清空输入区并刷新当前视图。
     // 会话 / 预算 / 后端校验全在内核里，这里只把失败原因翻成用户提示。
+    // extra.composerSubmit = 本次提交来自输入区（Enter / 发送按钮）：正文与附件**当场**清空，
+    // 起轮失败再按快照回填（见上面两个函数）；其他来源（计划卡 / 编辑重发 / 排队冲刷 / 后台唤醒）
+    // 不动输入区，只有非输入区来源沿用「落盘后清输入区」的旧口径。
     async function submitText(text: any, truncateAt?: any, extra?: any): Promise<boolean> {
         let value = String(text == null ? '' : text).trim();
-        const attached = getAttachments();
+        // 数组本身先复制：早清会整体替换 composer 的附件容器，后续分组必须用提交时的快照。
+        const attached = (getAttachments() || []).slice();
         // 对话引用拼进 user content 前缀：随消息落盘、压缩不丢，且不重复注入 <attachments>。
         const quoteMarkup = quoteMarkupFromAttachments(attached);
         if (quoteMarkup) value = value ? quoteMarkup + '\n\n' + value : quoteMarkup;
@@ -849,32 +886,52 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         }
         const session = currentSession();
         const sessionId = session && session.id;
+        const fromComposer = !!(extra && extra.composerSubmit);
+        const attachedSnapshot = fromComposer ? attached.slice() : [];
         const inputSnapshot = el.input ? String(el.input.value || '') : '';
         const attachmentSeq = ports.editState.attachSeq();
+        // 「输入区还停在提交那一刻」的判定：会话没切、正文没被改、附件序号没动。
         const canClearComposer = () => !!sessionId && String((currentSession() || {}).id || '') === String(sessionId) &&
             (!el.input || String(el.input.value || '') === inputSnapshot) && ports.editState.attachSeq() === attachmentSeq;
-        const result = await startSessionTurn(session, value, {
-            truncateAt,
-            allowPendingEdit: true,
-            app: extra && extra.app,
-            // 排队消息轮末冲刷等代发路径：用户可能正上翻阅读，不抢滚动位置（贴底态照常跟随）
-            preserveScroll: !!(extra && extra.preserveScroll),
-            // 附件分组与排队冲刷 / 原地编辑共用 ai-quote.js 的 groupAttachmentsForTurn
-            attachments: groupAttachmentsForTurn(attached),
-            // 起轮成功、落盘之后立刻清输入区（与原实现同一时点）；附件要等系统提示组装完再清，
-            // 因为 assembleSystemContext 会读它们。
-            onStarted: () => {
-                // 只清理提交时的会话与输入快照；异步起轮期间用户切会话或继续输入时不能误清。
-                if (!canClearComposer()) return;
-                if (el.input) {
-                    el.input.value = '';
-                    resizeInput();
-                }
-                hideSlash();
-                if (sessionId) dropComposerDraft(sessionId);
-            },
-        });
+        // 输入区提交：正文与附件在这里同步清空，不再等 onStarted。onStarted 排在整段起轮前置
+        // （上下文组装 / 写盘排空 / 租约 / 钩子）与一次全量消息区重绘之后，用户看到的是
+        // 「按了回车没反应」；附件原先还要再等第二次上下文组装，于是两者消失时间还对不上。
+        if (fromComposer) clearComposerOnSubmit(sessionId, attachedSnapshot);
+        let result: any;
+        try {
+            result = await startSessionTurn(session, value, {
+                truncateAt,
+                allowPendingEdit: true,
+                app: extra && extra.app,
+                // 排队消息轮末冲刷等代发路径：用户可能正上翻阅读，不抢滚动位置（贴底态照常跟随）
+                preserveScroll: !!(extra && extra.preserveScroll),
+                // 附件分组与排队冲刷 / 原地编辑共用 ai-quote.js 的 groupAttachmentsForTurn
+                attachments: groupAttachmentsForTurn(attached),
+                // 落盘之后：输入区提交只作废草稿（正文已在提交时清空，防切会话时草稿复活）；
+                // 非输入区来源沿用旧口径，在这里清输入区。
+                onStarted: () => {
+                    if (fromComposer) {
+                        if (sessionId) dropComposerDraft(sessionId);
+                        return;
+                    }
+                    // 只清理提交时的会话与输入快照；异步起轮期间用户切会话或继续输入时不能误清。
+                    if (!canClearComposer()) return;
+                    if (el.input) {
+                        el.input.value = '';
+                        resizeInput();
+                    }
+                    hideSlash();
+                    if (sessionId) dropComposerDraft(sessionId);
+                },
+            });
+        } catch (e) {
+            // 起轮抛错（内核已尽力清租约）：输入区同样要还原，否则正文白丢。
+            if (fromComposer) restoreComposerAfterFailure(sessionId, inputSnapshot, attachedSnapshot);
+            throw e;
+        }
         if (!result.ok) {
+            // 早清发生在任何落盘之前，所以失败路径把内容原样还回去。
+            if (fromComposer) restoreComposerAfterFailure(sessionId, inputSnapshot, attachedSnapshot);
             // 文案与副作用分开：文案统一走 turnStartFailureText（与排队冲刷同一份表），
             // 这里只保留必须就地发生的一次性动作（补丁重绘 / 触发兜底压缩）。
             if (result.reason === 'no_backend') {
@@ -889,7 +946,8 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             }
             return false;
         }
-        if (String((currentSession() || {}).id || '') === String(sessionId || '') && ports.editState.attachSeq() === attachmentSeq) {
+        // 输入区提交的附件已经在 clearComposerOnSubmit 里摘走，这里只剩非输入区来源的旧口径。
+        if (!fromComposer && String((currentSession() || {}).id || '') === String(sessionId || '') && ports.editState.attachSeq() === attachmentSeq) {
             setAttachments([]);
             ports.editState.setAttachSeq(0);
             renderAttachments();

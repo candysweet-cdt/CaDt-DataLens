@@ -1600,6 +1600,10 @@ func TestAIStreamDropsStreamOptionsWhenRejected(t *testing.T) {
 	if retries := aiEventsNamed(events, EventRetry); len(retries) != 0 {
 		t.Fatalf("兼容性降级不应产生退避重试事件，实际 %d 个", len(retries))
 	}
+	// 降级只改请求形状、不改上下文：来源仍可用于预测（预测请求自己不带 stream_options）。
+	if done := lastDone(t, events); !done.SourceReusable {
+		t.Fatalf("stream_options 降级不该让来源不可复用：%#v", done)
+	}
 }
 
 // 关思考参数被网关拒收（同一模型在不同网关方言不同）：摘掉该字段重发一次。

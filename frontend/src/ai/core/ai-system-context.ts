@@ -18,6 +18,7 @@ import {readRootCovers} from '../security/ai-read-roots.ts';
 import {contextDigest, headerEquals, createContextWarmCache} from './ai-context-dedup.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {aiJoinPath} from './ai-path.ts';
+import {clampBudgetKb, collectAgentsDocs} from './ai-project-docs.ts';
 import {skillSourceLabel} from '../skills/ai-skill-scan.ts';
 
 
@@ -26,10 +27,8 @@ import {skillSourceLabel} from '../skills/ai-skill-scan.ts';
 const AI_MEMORY_PLACEHOLDER_TEXT = '（记忆区暂为空）你拥有跨会话持久记忆：值得跨会话保留的事实、结论与决定，' +
     '用 memory_write 写成 .md 文件并同步创建/更新 MEMORY.md 作为索引；索引内容会随本块每轮自动注入。';
 
-// 项目规则文档的候选顺序：AGENTS.md 是跨 harness 的通用约定，CLAUDE.md 是 Claude Code 的
-// 老约定。只认 AGENTS.md 会让「只有 CLAUDE.md 的仓库」完全不注入项目规则（实测踩到）。
-// 顺序即优先级：AGENTS.md 存在就用它，不再读 CLAUDE.md（不做合并，避免两份规则打架）。
-const AGENT_DOC_NAMES = ['AGENTS.md', 'CLAUDE.md'];
+// 项目规则文档的候选顺序（AGENT_DOC_NAMES）与「仓库根钳制 + 注入预算」都在
+// core/ai-project-docs.ts：AGENTS.md 优先、存在时不读 CLAUDE.md（不合并，避免两份规则打架）。
 
 // worktree 隔离开发的场景句（P1-2 单一来源）：非计划模式与 planModeBlock 共用同一触发条件，
 // 各自只追加本模式的执行差异（立即创建 / 写进计划），避免三份措辞漂移。
@@ -80,6 +79,8 @@ export type AISystemContextDeps = {
     planApprovalCardVisible: any;
     pluginContextText: any;
     readTextFile: (...args: any[]) => any;
+    /** 仓库根探测（`.git` 标记上溯，internal/gitinfo）；缺省 = 项目约定文件只看作用域根。 */
+    repoRootOf?: (dir: string) => string | Promise<string>;
     resolveMemoryDir: (...args: any[]) => any;
     scopeRootOf: any;
     sessionById: any;
@@ -116,7 +117,8 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
             isUnboundSession(session), isTransientSession(session), isNoWorkspaceSession(session),
             sessionRoot(session),
         ]);
-        return contextDigest([base, flags, personaSig, sessionSig, aiTextOf(catalog)].join('\u0001'));
+        // 预算是数值项（上面的 flags 只映射布尔开关），必须单列进 digest：调大 / 调小时稳定区要重算。
+        return contextDigest([base, flags, clampBudgetKb(settings.aiAgentsBudgetKb), personaSig, sessionSig, aiTextOf(catalog)].join('\u0001'));
     }
 
     // 会话根（AI 作用域的唯一取根入口）：有面板注入的 ctx.scopeRootOf(session) 时**完全信任它**
@@ -582,28 +584,21 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
             //（aiProjectRoot 批次 E 起接受可选 session；旧宿主零参签名忽略多余实参 = 旧行为）
             const project = ctx.aiProjectRoot(session);
             if (project) {
-                // 依次探测：AGENTS.md 是跨 harness 的通用约定，CLAUDE.md 是 Claude Code 的
-                // 老约定。很多仓库只有后者（实测「日记星辰」就只放 CLAUDE.md），只认 AGENTS.md
-                // 会让那些仓库的项目规则完全不注入——AI 不知道写作规范、记忆在哪。
-                // AGENTS.md 存在时行为完全不变；这里只是补一个回退，不合并两份。
-                let picked = '';
-                let lastPath = '';
-                for (const name of AGENT_DOC_NAMES) {
-                    const path = aiJoinPath(project, name);
-                    lastPath = path;
-                    try {
-                        const read = await ctx.readTextFile(path, 64 << 10);
-                        picked = name;
-                        const attr = ' path="' + ctx.aiDisplayPath(path, sessionRoot(session)).replace(/"/g, '&quot;')
-                            + '" file="' + name + '"';
-                        parts.push('<agents_md' + attr + '>\n' + read.text + '\n</agents_md>');
-                        meta.agents = {loaded: true, chars: read.text.length, path, file: name};
-                        break;
-                    } catch (e) {
-                        // 该文件不存在（或读不到）：继续试下一个候选，全部落空才算没注入
-                    }
-                }
-                if (!picked) meta.agents.path = lastPath;
+                // 仓库根 → 作用域根逐层收集（一层一份，AGENTS.md 优先、不合并 CLAUDE.md），
+                // 总量受预算约束；被裁掉的部分以 <agents_md_note> 明确告知模型，而不是静默截断
+                // ——静默截断是模型「以为自己看过」的根源（方案 cli-harness.md §6.1）。
+                const budgetChars = clampBudgetKb(ctx.settings.aiAgentsBudgetKb) * 1024;
+                const docs = await collectAgentsDocs({
+                    projectRoot: project,
+                    budgetChars,
+                    repoRootOf: typeof ctx.repoRootOf === 'function' ? ctx.repoRootOf : undefined,
+                    readText: (path: string, maxChars: number) => ctx.readTextFile(path, maxChars),
+                    displayPath: (path: string) => ctx.aiDisplayPath(path, sessionRoot(session)),
+                    samePath: (a: string, b: string) => String(ctx.aiNormalizePath(a) || '').toLowerCase()
+                        === String(ctx.aiNormalizePath(b) || '').toLowerCase(),
+                });
+                for (const block of docs.blocks) parts.push(block);
+                meta.agents = docs.meta;
             }
         }
 

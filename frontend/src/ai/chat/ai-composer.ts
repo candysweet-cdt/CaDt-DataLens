@@ -286,8 +286,8 @@ export type AIComposerDeps = {
     slashState: ComposerSlashStateRef;
     /** 停当前流的生成（byUser = 用户手动停，压缩中则取消一次性压缩）。 */
     stopGeneration: (stream?: unknown, byUser?: boolean) => unknown;
-    /** 把输入区正文提交成一轮（拼 quote / 附件后走 host 的发送链）。 */
-    submitText: (text: string) => Promise<unknown>;
+    /** 把输入区正文提交成一轮（拼 quote / 附件后走 host 的发送链）；extra.composerSubmit 标记输入区来源。 */
+    submitText: (text: string, truncateAt?: number | null, extra?: unknown) => Promise<unknown>;
     /** 停止后暂停态判定：true 时 composer 直发绕过队列（用户预期：停止后输入即发）。 */
     isQueuePaused: (sessionId: string) => boolean;
     /** 直发成功起轮后解除暂停（否则该会话排队/插话手势永久失效）。 */
@@ -1030,16 +1030,23 @@ export function createAIComposer(ctx: AIComposerDeps) {
 
     // 提交防重入锁：一次轻按 Enter 可能派发两次 keydown（键盘重复 / 中文输入法确认候选词的双事件），而 submitText →
     // startSessionTurn 从入口忙检查到 attachStream 注册流之间有一串 await（whenIdle / 回合租约 / 上下文组装），窗口内流还没
-    // 注册、输入框也还没清空（清空在 onStarted）。不锁的话第二次会读到同样的文本再起一轮，两个 startSessionTurn 抢注册流
+    // 注册、这一轮的落盘也还没发生。不锁的话第二次会读到同样的文本再起一轮，两个 startSessionTurn 抢注册流
     // ——落败方在 ai-panel.js 的守卫处把占位 assistant 标成 stopped，用户看到「一次回车发出两条，前一条已停止生成」。
     // 锁必须覆盖异步提交全程，不能只挡同步重入。
+    // （输入区正文与附件已在提交瞬间同步清空，锁挡的是「文本被重新填回来 / 输入法重复事件」这类第二次提交。）
     let submitInFlight = false;
+    // 锁在飞期间用户又写了新内容并回车：不能静默丢掉——记一笔，等这次提交落定后补发。
+    // 早清之后输入区看起来随时可用，静默吞掉一次回车比多发一条更难被发现。
+    let submitQueued = false;
 
     // ev：点击事件可带 Ctrl/Meta——生成中点发送按钮 = 排队，按住 Ctrl 点 = 插话（与 Ctrl+Enter 同路），
     // Ctrl+Shift 点 = 抢占（停掉当前轮，与 Ctrl+Shift+Enter 同路）。
     function submitFromComposer(ev?: any) {
         if (!el.input) return;
-        if (submitInFlight) return;
+        if (submitInFlight) {
+            if (String(el.input.value || '').trim() || attachments.length) submitQueued = true;
+            return;
+        }
         const text = el.input.value;
         const trimmed = text.trim();
         if (!trimmed && !attachments.length) return;
@@ -1058,6 +1065,11 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 // 提交失败已由 submitText 内部 flash 提示；这里只需保证锁被释放
             } finally {
                 submitInFlight = false;
+                if (submitQueued) {
+                    submitQueued = false;
+                    // 只有本次收尾后输入区确实还有内容才补发（失败回填的原文也算，用户按过回车就是要发）。
+                    if (String(el.input.value || '').trim() || attachments.length) submitFromComposer(ev);
+                }
             }
         })();
     }
@@ -1097,7 +1109,9 @@ export function createAIComposer(ctx: AIComposerDeps) {
         }
         // 返回 Promise：submitFromComposer 的防重入锁要等这次异步提交落定（起轮并清空输入区）
         // 才放行下一次提交，否则同一次 Enter 的双事件仍能在 await 窗口里各起一轮。
-        const sent = await submitText(text);
+        // composerSubmit：这是输入区提交，submitText 会在发起起轮**之前**同步清空正文与附件
+        // （Enter 即消失），起轮失败再按快照回填。其他来源（计划卡 / 编辑重发 / 排队冲刷）不传。
+        const sent = await submitText(text, null, {composerSubmit: true});
         // 直发成功起轮 = 用户已用新输入接管会话，解除停止后暂停态（否则该会话的排队/插话
         // 手势会永久失效——isQueuePaused 恒 true 会让生成中新输入永远直发）。
         if (sent) clearPause(String((busySession || {}).id));

@@ -276,13 +276,11 @@ func TestPredictToolCallDiscarded(t *testing.T) {
 	}
 }
 
-// 未登记端点：连请求都不发。
-func TestPredictUnregisteredEndpointRejected(t *testing.T) {
-	resetRateLimiter()
-	cfg := Config{Provider: "openai", BaseURL: "https://gateway.example.com/v1", Model: "m"}
-	_, err := runPredictForTest(cfg, predictMessages(), nil)
-	if err == nil || !strings.Contains(err.Error(), "未登记") {
-		t.Fatalf("err = %v，期望未登记拒绝", err)
+// 第三方兼容网关同样放行：端点不再登记，兼容性交给最终约束与回读校验。
+func TestPredictThirdPartyGatewayAllowed(t *testing.T) {
+	cfg := Config{Provider: "openai", BaseURL: "https://gateway.example.com/v1", Model: "m", PredictNext: true}
+	if err := CheckPredictSupported(cfg); err != nil {
+		t.Fatalf("err = %v，期望第三方网关放行", err)
 	}
 }
 

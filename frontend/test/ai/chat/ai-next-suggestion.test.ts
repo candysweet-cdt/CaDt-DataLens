@@ -25,6 +25,7 @@ function makeHarness(over: any = {}) {
     const sent: any[] = [];
     const cancelled: string[] = [];
     const shown: string[] = [];
+    const warns: string[] = [];
     const deps: any = {
         getConfig: () => config,
         sendChat: (id: string, cfg: any, messages: any[], tools: any[], retryMax: number) => {
@@ -47,7 +48,7 @@ function makeHarness(over: any = {}) {
         contextWindowOf: () => state.window,
         estimateTokens: () => 500,
         ui: {show: (text: string) => shown.push(text), clear: () => shown.push('')},
-        warn: () => {},
+        warn: (text: string) => warns.push(text),
         now: () => state.nowMs,
         schedule: (fn: () => void, ms: number) => {
             state.seq += 1;
@@ -82,7 +83,7 @@ function makeHarness(over: any = {}) {
         assistant: {content: '函数少了一个返回值'},
         ...patch,
     });
-    return {suggestion, deps, config, state, sent, cancelled, shown, snapshot, meta, fireTimers};
+    return {suggestion, deps, config, state, sent, cancelled, shown, warns, snapshot, meta, fireTimers};
 }
 
 function sendOnce(h: Harness) {
@@ -121,6 +122,17 @@ test('非自然终态 / 来源不可复用 / 停止 / 出错：一律不发', ()
     }
 });
 
+test('跳过原因写进警告日志（诊断不再静默）', () => {
+    const noNatural = makeHarness();
+    noNatural.suggestion.remember(noNatural.snapshot());
+    noNatural.suggestion.complete(noNatural.meta({naturalEnd: false}));
+    assert.ok(noNatural.warns.some((line) => line.includes('来源不可复用')), noNatural.warns.join('\n'));
+
+    const noSnapshot = makeHarness();
+    noSnapshot.suggestion.complete(noSnapshot.meta());
+    assert.ok(noSnapshot.warns.some((line) => line.includes('没有来源快照')), noSnapshot.warns.join('\n'));
+});
+
 test('同轮只发一次：重复完成事件不去重失败', () => {
     const h = makeHarness();
     h.suggestion.remember(h.snapshot());
@@ -145,6 +157,35 @@ test('输入非空 / 附件 / 组字 / 忙 / 面板关闭 / 来源变更：不�
         h.suggestion.complete(h.meta());
         assert.equal(h.sent.length, 0, '不该发预测：' + JSON.stringify(over));
     }
+});
+
+test('轮末短暂忙：800ms 后重试，忙结束就发', () => {
+    const h = makeHarness({idle: false});
+    h.suggestion.remember(h.snapshot());
+    h.suggestion.complete(h.meta());
+    assert.equal(h.sent.length, 0, '忙的时候先不发');
+    h.state.idle = true;
+    h.fireTimers();
+    assert.equal(h.sent.length, 1, '忙结束后重试应发出预测');
+});
+
+test('重试期间失效（打字 / 切会话）：取消重试', () => {
+    const h = makeHarness({idle: false});
+    h.suggestion.remember(h.snapshot());
+    h.suggestion.complete(h.meta());
+    h.suggestion.invalidate('input');
+    h.state.idle = true;
+    h.fireTimers();
+    assert.equal(h.sent.length, 0);
+});
+
+test('重试上限：一直忙就放弃并记跳过原因', () => {
+    const h = makeHarness({idle: false});
+    h.suggestion.remember(h.snapshot());
+    h.suggestion.complete(h.meta());
+    for (let i = 0; i < 6; i += 1) h.fireTimers();
+    assert.equal(h.sent.length, 0);
+    assert.ok(h.warns.some((line) => line.includes('会话仍在忙')), h.warns.join('\n'));
 });
 
 test('remember 之后切换来源（账号 / 条目 / 端点）：不发', () => {

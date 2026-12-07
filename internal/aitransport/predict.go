@@ -3,8 +3,10 @@ package aitransport
 // predict.go：「预测下一句」（主动推荐）请求的准入、约束与单次发送。
 //
 // 与普通请求的三点差异，全部收在本文件里：
-//  1. 能力登记：只对已核验的端点 + 协议组合放行（官方三端点与本机回环）。
-//     未登记的网关即使协议同名也不猜——工具开关、缓存语义、补丁行为都可能不同。
+//  1. 能力判定：所有端点都允许发预测（2026-12-07 放开登记表；真实用户大量使用第三方
+//     兼容网关，逐一登记既追不上也拦掉了主场景）。能机械判定的只有「思考配置会让 96
+//     token 预算失效」这一条，其余靠下面的最终约束 + 回读校验兜底：网关忽略 tool_choice、
+//     拒绝小预算或返回非 SSE 都按「没有建议」结束，并留诊断日志。
 //  2. 最终约束：插件补丁合并之后、序列化之前统一落 tool_choice=none、小输出预算、
 //     清除全部缓存断点，并回读校验。补丁改写了受保护字段时整次预测拒绝，不静默改源。
 //  3. 一次发送：不排队、不重试、不跟随重定向、不回灌 429 冻结；总期限由绑定层控制。
@@ -17,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 )
@@ -52,40 +53,14 @@ var predictProtectedPatchKeys = map[string]bool{
 	"cache_control":         true,
 }
 
-// hostOnly 去掉端口，只留主机名（BaseHost 返回的是 url.Host，可能带端口）。
-func hostOnly(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if host, _, err := net.SplitHostPort(raw); err == nil {
-		return host
-	}
-	return raw
-}
-
-// isLoopbackHost：本机端点（localhost / 127.0.0.0/8 / ::1）。
-// 本机模型与开发 mock 不产生云端计费与提示词缓存写入，按已登记处理；它同时是
-// Go 单测使用 httptest 的唯一入口（测试不可能真的打官方端点）。
-func isLoopbackHost(host string) bool {
-	host = strings.ToLower(strings.Trim(hostOnly(host), "[]"))
-	if host == "localhost" {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback()
-	}
-	return false
-}
-
 // CheckPredictSupported 判定「这个来源组合能不能发预测请求」，并给出人话原因。
 // 绑定层在起请求前先调一次（失败直接结束，不发 HTTP）；buildChatRequest 再调一次
 // 作为最终准入（防止调用方绕过）。
 //
-// 首批登记（docs/finished-plans/ai-next-suggestion.md §4.2）：
-//   - Anthropic Messages：api.anthropic.com
-//   - OpenAI Chat Completions / Responses：api.openai.com
-//   - DeepSeek Chat Completions：api.deepseek.com
-//   - 本机回环（localhost / 127.0.0.1 / ::1）
-//
-// 其他兼容网关、插件 provider 一律跳过：只匹配协议名不足以判定兼容。
+// 端点不再登记（2026-12-07 放开）：第三方兼容网关是主场景，只匹配协议名虽然判不出
+// 兼容性，但拦掉它们等于功能对多数用户不存在。请求层面的不确定交给最终约束与回读
+// 校验（predictFinalize）——网关忽略 tool_choice 时整条建议丢弃，拒绝参数时按一次
+// 失败结束并留日志，都不会污染主对话。
 func CheckPredictSupported(cfg Config) error {
 	if !cfg.PredictNext {
 		return nil
@@ -95,25 +70,7 @@ func CheckPredictSupported(cfg Config) error {
 	if cfg.Thinking || strings.TrimSpace(cfg.ReasoningEffort) != "" {
 		return errors.New("来源启用了思考，预测的小输出预算不可用")
 	}
-	host := strings.ToLower(hostOnly(BaseHost(cfg.BaseURL)))
-	if isLoopbackHost(host) {
-		return nil
-	}
-	switch ProviderOf(cfg) {
-	case ProviderAnthropic:
-		if host == "api.anthropic.com" {
-			return nil
-		}
-	case ProviderResponses:
-		if host == "api.openai.com" {
-			return nil
-		}
-	default:
-		if host == "api.openai.com" || host == "api.deepseek.com" {
-			return nil
-		}
-	}
-	return fmt.Errorf("端点 %s 未登记预测能力", host)
+	return nil
 }
 
 // predictPatchIssue 返回第一个不该出现在预测请求里的插件补丁键；空串表示通过。
@@ -280,6 +237,11 @@ func (t *Transport) streamPredict(ctx context.Context, cancel context.CancelCaus
 	if err := CheckPredictSupported(cfg); err != nil {
 		return err
 	}
+	// 预测不统计流式 usage，也拿不到「参数被网关拒收后重发」的那次机会（预测只有一次发送）：
+	// 直接按最保守的形状发，避开主请求撞过的两类兼容降级（stream_options / 按模型名猜的
+	// 关思考参数）。缓存断点另由 predictFinalize 统一清除。
+	cfg.noStreamUsage = true
+	cfg.noThinkingParam = true
 	req, err := t.buildChatRequest(ctx, cfg, messages, tools)
 	if err != nil {
 		return err

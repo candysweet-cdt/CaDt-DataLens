@@ -187,11 +187,12 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 		// 高频 think/content 经 30ms 微批合并；done/error 先 flush 再发出，toolcall 立即透传。
 		batcher := newAIChunkBatcher(id, emit)
 		defer batcher.flushNow()
-		// 来源可复用：任何兼容降级、消息清洗、插件补丁改写或重定向都会让实际发出的请求
-		// 与前端快照对不齐。不把「猜的」当同源——拿错上下文生成建议比没有建议更糟。
+		// 来源可复用只看「消息内容是否还是快照那一份」：传输层降级（stream_options /
+		// 关思考参数 / 输出上限降档 / cache_control）只改请求形状、不改上下文，不该因此
+		// 吞掉建议；预测请求自己按最保守的形状发（见 streamPredict），不会重复撞同一个 400。
+		// 重定向与插件改写受保护字段仍判不可复用——那两种会改变实际生效的来源。
 		reusable := func() bool {
-			return !cfg.PredictSourceFragile && !maxTokensAdjusted && !streamUsageDropped &&
-				!thinkingParamDropped && !cacheControlDropped && !predictRedirected(req, resp.Request) &&
+			return !cfg.PredictSourceFragile && !predictRedirected(req, resp.Request) &&
 				predictPatchIssue(cfg.ExtraBody) == ""
 		}
 		wrapped := func(event string, payload any) {
