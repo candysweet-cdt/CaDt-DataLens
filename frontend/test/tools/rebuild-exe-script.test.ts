@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const script = readFileSync(join(root, 'tools', 'rebuild-exe.ps1'), 'utf8');
+const devCmd = readFileSync(join(root, 'tools', 'rebuild-exe-dev.cmd'), 'utf8');
 
 test('rebuild-exe 校验 syso 非空，避免无图标资源静默构建', () => {
     assert.ok(script.includes('Test-Path -LiteralPath $syso'));
@@ -28,6 +29,13 @@ test('rebuild-exe 通知 Shell 删除旧项并刷新新项图标缓存', () => {
     assert.ok(script.includes('Notify-ShellFile $Path 0x00000000'));
     assert.ok(script.includes('Notify-ShellFile $Path 0x00002000'));
     assert.ok(script.includes('Notify-ShellFile $Path 0x00000002'));
+});
+
+test('rebuild-exe-dev.cmd 是 -Devtools 构建的双击入口', () => {
+    // devtools 标签决定 Wails 是否保留 WebView2 开发者工具；这个入口必须
+    // 显式传 -Devtools，否则产物与普通 rebuild-exe.cmd 无异、按钮点了没反应。
+    assert.ok(devCmd.includes('rebuild-exe.ps1" -Devtools'), 'dev 入口应调用 rebuild-exe.ps1 -Devtools');
+    assert.ok(!devCmd.includes('rebuild-exe.ps1" %*'), 'dev 入口不应是无参数透传的普通入口');
 });
 
 test('rebuild-exe 的测试步骤经 Invoke-Logged 归一化，不把 stderr 渲染成 NativeCommandError 噪声', () => {

@@ -292,6 +292,9 @@ test('请求日志：速度只算输出 ≥100 且窗口 ≥200ms', () => {
     assert.equal(formatRequestSpeed({completionTokens: 99, modelMs: 5000, ttftMs: 1000}), '—');
     assert.equal(formatRequestSpeed({completionTokens: 500, modelMs: 1100, ttftMs: 1000}), '—');
     assert.equal(formatRequestSpeed({completionTokens: 169, modelMs: 5000, ttftMs: 1000}), '42.3 tok/s');
+    // 库里 reasoningTokens 是「隐藏推理」量：从分子扣除（思考不可见、耗时在 TTFT 里）。
+    assert.equal(formatRequestSpeed({completionTokens: 1000, reasoningTokens: 800, modelMs: 10000, ttftMs: 8000}), '100 tok/s');
+    assert.equal(formatRequestSpeed({completionTokens: 500, reasoningTokens: 450, modelMs: 5000, ttftMs: 1000}), '—');
     assert.equal(formatRequestSpeed({completionTokens: 500, modelMs: 0, ttftMs: 0}), '—');
 });
 

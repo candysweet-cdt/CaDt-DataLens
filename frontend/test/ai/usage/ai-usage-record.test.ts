@@ -41,7 +41,7 @@ test('完整一轮：字段按契约打包，缺的可选字段补 0', () => {
         modelMs: 3100,
         ttftMs: 800,
         statusCode: 200,
-        usage: {promptTokens: 1200, completionTokens: 300, totalTokens: 1500, cachedTokens: 200, cacheWriteTokens: 50},
+        usage: {promptTokens: 1200, completionTokens: 300, totalTokens: 1500, cachedTokens: 200, cacheWriteTokens: 50, reasoningTokens: 0},
     });
     assert.ok(before <= Date.now());
 });
@@ -55,8 +55,17 @@ test('缺字段：ts 回退当前时间，其余补 0，不产生 undefined', ()
     assert.equal(payload.turnMs, 0);
     assert.equal(payload.ttftMs, 0);
     assert.deepEqual(payload.usage, {
-        promptTokens: 10, completionTokens: 0, totalTokens: 0, cachedTokens: 0, cacheWriteTokens: 0,
+        promptTokens: 10, completionTokens: 0, totalTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0,
     });
+});
+
+test('推理 token：隐藏的按原值入库，思考文本可见时写 0（与 accumulateUsage 同口径）', () => {
+    const {backend, calls} = makeBackend();
+    recordUsageFact(backend, 's1', {usage: usage({reasoningTokens: 800}), ts: 1700000000000});
+    recordUsageFact(backend, 's1', {usage: usage({reasoningTokens: 800}), reasoning: '想了一会儿', ts: 1700000000001});
+    assert.equal(calls.length, 2);
+    assert.equal(JSON.parse(calls[0]).usage.reasoningTokens, 800, '思考不可见：推理量要留下，否则统计侧无从扣除');
+    assert.equal(JSON.parse(calls[1]).usage.reasoningTokens, 0, '思考可见：耗时已在生成窗口内，再扣会重复');
 });
 
 test('没有用量 / 没有助手消息 / 没有会话 id：一律不调后端', () => {
