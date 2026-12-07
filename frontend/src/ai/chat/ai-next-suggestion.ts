@@ -38,10 +38,16 @@ const SENT_KEY_LIMIT = 32;
 const CANDIDATE_LIMIT = 4;
 
 /**
- * 预测指令：只要求依据刚收到的答复给一句中文祈使句。
- * 不复述问题、不解释、不输出 Markdown——覆盖层只有一行纯文本的位置。
+ * 预测指令：要求「用户接下来会发的那句话」——一句中文祈使句，第一人称意图。
+ *
+ * 2026-12-08 实测的坏输出：助手结尾问「需要我按这个方案实现吗？」，模型把它原样抄成建议，
+ * 输入框里就出现一句问用户的疑问句（那是助手自己的话，不是用户要发的）。所以这里显式
+ * 禁止复述 / 改写回复里的句子、禁止疑问句与「需要我…」「要不要…」这类助手口吻，
+ * 并要求「回复以提问结束时，给出用户会怎么回答」。
  */
-export const AI_SUGGEST_PROMPT = '根据上面这条回复，用一句中文祈使句写出用户接下来最可能想做的事。'
+export const AI_SUGGEST_PROMPT = '根据上面这条回复，用一句中文祈使句写出用户接下来最可能输入的内容（用户口吻的指令，例如「按这个方案实现」「再跑一遍测试」）。'
+    + '不要复述、引用或改写回复里的原句；如果回复以提问结束（例如「需要我……吗？」），给出用户会怎么回答（例如「按这个方案实现」），不要重复那个问题。'
+    + '不要用「需要我」「要不要」「是否」这类助手口吻，不要疑问句、不要问号，也不要「建议」二字。'
     + '只输出这一句话，不超过 40 字，不要引号、编号、解释或任何前后缀。';
 
 export type AINextSuggestionSnapshot = {
@@ -424,7 +430,18 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         }
     }
 
-    /** 清洗模型输出：只留第一行，去引号 / 「建议」前缀，压空白；标签与 JSON 残片丢弃。 */
+    /**
+     * 清洗模型输出：只留第一行，去引号 / 「建议」前缀，压空白；标签与 JSON 残片丢弃。
+     *
+     * 另加两道「用户口吻」闸（2026-12-08 实测：助手结尾问「需要我按这个方案实现吗？」，
+     * 模型把这句话抄成建议，输入框里就出现一句问用户的疑问句）：
+     *  ① 带问号 → 整条丢弃（建议是用户要发的话，不该是提问）；
+     *  ② 以「吗 / 呢」结尾、或以「需要我 / 要不要 / 是否 / 能不能 / 请问」开头 → 丢弃
+     *     （那是助手在征询用户，不是用户的下一步动作）。
+     * 只丢这一条建议、不打扰用户，原因写进 `[AI 预测]` 日志。
+     * **不做「与回复文本相似就丢」**：好建议常常正是对回复里提问的回答（「按这个方案实现」
+     * 是「需要我按这个方案实现吗？」的子串），按相似度判会误杀。
+     */
     function cleanSuggestion(raw: string) {
         let text = String(raw == null ? '' : raw).replace(/\r/g, '');
         const firstLine = text.split('\n').map((line) => line.trim()).find((line) => !!line) || '';
@@ -438,16 +455,19 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         if (text.length > AI_SUGGEST_MAX_CHARS) return '';
         // 标签 / JSON 残片 / 代码围栏：覆盖层展示这些只会误导用户。
         if (/^[[{]/.test(text) || /<\/?[a-z][^>]*>/i.test(text) || /^```/.test(text)) return '';
+        if (/[？?]\s*$/.test(text)) return '';
+        if (/^(?:需要我|要我|是否需要|是否要|要不要|能不能|可不可以|需不需要|请问)/.test(text)) return '';
+        if (/(?:吗|呢)$/.test(text)) return '';
         return text;
     }
 
 // ===== 发布与流式事件（publish / handleStreamEvent） =====
     /** 收尾一次预测：清洗 → 存进该会话的常驻槽位 → 按当前视图重画。 */
     function publish(job: any) {
-        const text = cleanSuggestion(job.buffer);
+        const text = cleanSuggestion(job.buffer, job.assistantText);
         endJob(job, false);
         if (!text) {
-            skip('模型输出无法作为建议', '原始 ' + String(job.buffer || '').length + ' 字（含标签 / JSON / 超长）');
+            skip('模型输出无法作为建议', '原始 ' + String(job.buffer || '').length + ' 字（含标签 / JSON / 超长 / 疑问句 / 复述回复）');
             return;
         }
         const session = deps.sessionById(job.sessionId);
