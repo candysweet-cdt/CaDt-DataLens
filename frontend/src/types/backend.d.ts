@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，475 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，479 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 298 / 含 unknown 177 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 301 / 含 unknown 178 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -118,13 +118,13 @@ export interface Backend {
     AIRunShellCommand(command: string, cwd: string, timeoutMs: number, runId: string, shell: string): Promise<unknown>;
     /** @go AIRunShellCommandConfined(command string, cwd string, timeoutMs int, runId string, mode string, workspaceRoot string, shell string) → (*AIShellCommandResult, error) // 待补: AIShellCommandResult */
     AIRunShellCommandConfined(command: string, cwd: string, timeoutMs: number, runId: string, mode: string, workspaceRoot: string, shell: string): Promise<unknown>;
-    /** @go AIScheduleCreate(input aischedule.AIScheduleInput) → (*aischedule.AISchedule, error) // 待补: AIScheduleInput */
+    /** @go AIScheduleCreate(input AIScheduleInput) → (*AISchedule, error) // 待补: AIScheduleInput */
     AIScheduleCreate(input: unknown): Promise<AISchedule | null>;
     AIScheduleDelete(id: string): Promise<void>;
     AIScheduleList(): Promise<(AISchedule | null)[]>;
     AIScheduleSetResult(id: string, ok: boolean, note: string): Promise<void>;
     AIScheduleToggle(id: string, enabled: boolean): Promise<AISchedule | null>;
-    /** @go AIScheduleUpdate(id string, input aischedule.AIScheduleInput) → (*aischedule.AISchedule, error) // 待补: AIScheduleInput */
+    /** @go AIScheduleUpdate(id string, input AIScheduleInput) → (*AISchedule, error) // 待补: AIScheduleInput */
     AIScheduleUpdate(id: string, input: unknown): Promise<AISchedule | null>;
     /** @go AISendChat(sessionId string, cfg aitransport.Config, messages []aitransport.Message, tools []aitransport.ToolDef, retryMax int) → (error) // 待补: Config, Message, ToolDef */
     AISendChat(sessionId: string, cfg: unknown, messages: unknown[], tools: unknown[], retryMax: number): Promise<void>;
@@ -320,9 +320,11 @@ export interface Backend {
     ExternalTTS(workspace: string, text: string, voice: string): Promise<Record<string, unknown>>;
     /** @go FindFiles(root string, pattern string, maxResults int) → (*FindFilesResult, error) // 待补: FindFilesResult */
     FindFiles(root: string, pattern: string, maxResults: number): Promise<unknown>;
+    FinishAgentRun(payload: string): Promise<void>;
     FinishConvert(payload: string): Promise<void>;
     ForceClose(): Promise<void>;
     ForceQuitAll(): Promise<void>;
+    GetAgentRequest(): Promise<string>;
     /** @go GetAgentSkillStatus() → (*AgentSkillStatus, error) // 待补: AgentSkillStatus */
     GetAgentSkillStatus(): Promise<unknown>;
     GetAppVersion(): Promise<string>;
@@ -393,12 +395,15 @@ export interface Backend {
     /** @go GitGraphRefs(dir string) → (*GitGraphRefsResult, error) // 待补: GitGraphRefsResult */
     GitGraphRefs(dir: string): Promise<unknown>;
     GitGraphReset(dir: string, sha: string, mode: string): Promise<GitOperationResult | null>;
+    /** @go GitGuardCheck(cwd string, sessionRoot string, toolName string, command string) → (*Verdict, error) // 待补: Verdict */
+    GitGuardCheck(cwd: string, sessionRoot: string, toolName: string, command: string): Promise<unknown>;
     /** @go GitLineMarksFor(dir string, path string, content string) → (*GitLineMarks, error) // 待补: GitLineMarks */
     GitLineMarksFor(dir: string, path: string, content: string): Promise<unknown>;
     GitPatchID(diffText: string): Promise<string>;
     GitPullFor(dir: string): Promise<GitOperationResult | null>;
     GitPushFor(dir: string): Promise<GitOperationResult | null>;
     GitRecentLogFor(dir: string, limit: number): Promise<string>;
+    GitRepoRootFor(dir: string): Promise<string>;
     GitRollbackFor(dir: string, paths: string[], untracked: string[]): Promise<void>;
     /** @go GitStatusFor(dir string) → (*GitTreeStatus, error) // 待补: GitTreeStatus */
     GitStatusFor(dir: string): Promise<unknown>;
@@ -557,7 +562,7 @@ export interface Backend {
     PrepareRun(spec: unknown): Promise<unknown>;
     QuitApp(): Promise<void>;
     ReadAudioDataURL(path: string): Promise<string>;
-    /** @go ReadClipboardFiles() → (clipboard.ClipboardFiles, error) // 待补: ClipboardFiles */
+    /** @go ReadClipboardFiles() → (ClipboardFiles, error) // 待补: ClipboardFiles */
     ReadClipboardFiles(): Promise<unknown>;
     /** @go ReadDir(path string, limit int) → (*DirListing, error) // 待补: DirListing */
     ReadDir(path: string, limit: number): Promise<unknown>;

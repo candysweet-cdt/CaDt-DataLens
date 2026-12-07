@@ -1759,6 +1759,18 @@ const mockBackend: any = {
     async UnwatchWorkspace() { return null; },
     async GetConvertRequest() { return null; },
     async FinishConvert() { return null; },
+    // agent 无头运行（datalens agent）：dev 模式没有 CLI 引导，返回 null 让桥接模块直接让路。
+    async GetAgentRequest() { return null; },
+    async FinishAgentRun() { return null; },
+    // Git 守卫（run_command / background_command 起进程前）：dev 模式没有内嵌脚本与本机配置，
+    // 返回 null = 「本宿主没有这道闸」，命令照旧走审批链（真机上由 config.json 的 gitGuard.roots 启用）。
+    async GitGuardCheck() { return null; },
+    // 仓库根探测（AGENTS.md 分层发现的钳制边界）：dev 模式按「去掉最后一段」近似一个父目录，
+    // 够上下文面板与注入链路冒烟；真机上由 internal/gitinfo 的 .git 标记上溯给出。
+    async GitRepoRootFor(dir: any) {
+        const text = String(dir || '').replace(/[\\/]+$/, '');  // 反斜杠与正斜杠都要剥（Windows 路径）
+        return text ? text.replace(/[\\/][^\\/]*$/, '') : '';
+    },
     // 接口调试（应用页面 http-client）：dev 模式返回固定样例响应，页面链路可完整演示
     async SendHttpRequest(requestJson: any) {
         let id = '';
@@ -3836,6 +3848,7 @@ const mockBackend: any = {
             enabledTools: tools.map((tool) => tool.name),
             startupTimeoutMs: 600000,
             notes: '桌面控制（Computer Use）：mock 环境的使用约定。',
+            builtinNotes: ['桌面控制（Computer Use）：mock 环境的使用约定。'],
             tools,
         };
     },
@@ -5032,7 +5045,8 @@ const mockBackend: any = {
     },
     // ---- MCP：接真实服务器的通道一律显式报错，其余给可信空壳 ----
     async MCPCallTool(publicName: any, args: any) {
-        return {text: '(mock) ' + String(publicName) + ' 已收到调用参数：' + String(args || '{}')};
+        // 形状同 Go 的 mcp.CallResult（text / isError / image）：mock 不产生结果图。
+        return {text: '(mock) ' + String(publicName) + ' 已收到调用参数：' + String(args || '{}'), isError: false, image: null};
     },
     async MCPListServerTools(name: any) { return []; },
     async MCPProbeServer(name: any, cfg: any) {
