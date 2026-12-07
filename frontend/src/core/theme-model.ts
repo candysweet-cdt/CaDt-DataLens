@@ -23,6 +23,11 @@ export const CODE_STYLE_AUTO = 'auto';
 export const CODE_TOKEN_VARS = [
     '--syn-keyword', '--syn-operator', '--syn-comment', '--syn-tag', '--syn-attr',
     '--syn-attr-value', '--syn-yaml-key', '--syn-json-key', '--syn-function', '--syn-heading',
+    // Go 语义色（GoLand / JetBrains 官方 Go 配色）：包名限定、类型引用、函数调用、结构体字段、文档注释。
+    // 消费方是 editor/engine/editor-go-highlight.ts 改写出的 go.* token，见 app.css 的同名映射。
+    '--syn-go-package', '--syn-go-type', '--syn-go-call', '--syn-property', '--syn-doc-comment',
+    // 字符串转义序列（DEFAULT_STRING_ESCAPE）：压在字符串色之上，各语言共用
+    '--syn-escape',
     '--py-builtin', '--py-doc', '--py-self',
     '--code-val-key', '--code-val-string', '--code-val-number', '--code-val-bool', '--code-val-null',
 ];

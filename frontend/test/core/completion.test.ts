@@ -1,6 +1,7 @@
 // completion.test.ts —— 补全纯函数层（frontend/src/core/completion.js）。
 // 覆盖：打分排序（前缀 > CamelHumps > 子串 > fuzzy）、matchFilter 稳定截断、
-// 词表提取（限量/窗口）、JSON/YAML/INI/XML 提取、设置归一化、Ace 能力探测与挂载助手。
+// 词表提取（限量/窗口）、JSON/YAML/INI/XML 提取、设置归一化、Ace 能力探测与挂载助手、
+// 注释上下文守卫（写注释时不弹补全）。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,6 +12,7 @@ import {
     extractIniSections, extractIniKeys, extractXmlTags, extractXmlAttrs,
     normalizeCompletionSettings,
     isAceCompletionCapable, enableAceCompletion,
+    isCommentToken, isCommentAt, editorInComment, guardAutocompleteInComments,
 } from '../../src/core/completion.ts';
 
 // ── 打分 ──
@@ -166,4 +168,134 @@ test('enableAceCompletion：成功挂上两个选项；抛错时静默返回 fal
     const bad = {setOption() { throw new Error('no language_tools'); }};
     assert.equal(enableAceCompletion(bad, [], false), false, '尽力而为路径：静默降级不抛');
     assert.equal(enableAceCompletion(null, [], false), false);
+});
+
+// ── 注释上下文守卫（写注释时不弹补全）──
+
+test('isCommentToken：token 类型带 comment 即注释（含 mode 后缀 / 文档注释 / 分隔符 token）', () => {
+    assert.equal(isCommentToken({type: 'comment'}), true);
+    assert.equal(isCommentToken({type: 'comment.doc.tag'}), true);
+    assert.equal(isCommentToken({type: 'comment.line.semicolon.ini'}), true);
+    assert.equal(isCommentToken({type: 'comment.toml'}), true);
+    assert.equal(isCommentToken({type: 'punctuation.definition.comment.ini'}), true, '光标压在注释符上也算');
+    assert.equal(isCommentToken({type: 'string'}), false, '字符串里的 // 不是注释');
+    assert.equal(isCommentToken({type: 'identifier'}), false);
+    assert.equal(isCommentToken({type: 'text'}), false);
+    assert.equal(isCommentToken(null), false);
+    assert.equal(isCommentToken({}), false);
+});
+
+test('isCommentAt：只看光标所在 token；缺 getTokenAt / 非法位置 / 分词异常均不判注释', () => {
+    const session = {
+        getTokenAt: (row, col) => (row === 0 && col >= 2 ? {type: 'comment'} : {type: 'identifier'}),
+    };
+    assert.equal(isCommentAt(session, {row: 0, column: 5}), true);
+    assert.equal(isCommentAt(session, {row: 0, column: 0}), false);
+    assert.equal(isCommentAt({}, {row: 0, column: 5}), false, '桩 session 无 getTokenAt：放行');
+    assert.equal(isCommentAt(session, null), false);
+    assert.equal(isCommentAt(session, {row: NaN, column: 1}), false);
+    assert.equal(isCommentAt(session, {row: 0, column: Infinity}), false);
+    const boom = {getTokenAt() { throw new Error('tokenizer down'); }};
+    assert.equal(isCommentAt(boom, {row: 0, column: 0}), false, '分词异常按非注释：补全不被误伤');
+});
+
+test('editorInComment：取编辑器光标位置判定，编辑器未就绪放行', () => {
+    const inComment = {
+        session: {getTokenAt: () => ({type: 'comment'})},
+        getCursorPosition: () => ({row: 3, column: 8}),
+    };
+    const inCode = {
+        session: {getTokenAt: () => ({type: 'identifier'})},
+        getCursorPosition: () => ({row: 3, column: 2}),
+    };
+    assert.equal(editorInComment(inComment), true);
+    assert.equal(editorInComment(inCode), false);
+    assert.equal(editorInComment(null), false);
+    assert.equal(editorInComment({}), false, '无 getCursorPosition');
+    const boom = {
+        session: {},
+        getCursorPosition() { throw new Error('not ready'); },
+    };
+    assert.equal(editorInComment(boom), false);
+});
+
+// 假 ace：require('ace/autocomplete') 给出可被包装的 Autocomplete 原型。
+function fakeAceWithAutocomplete() {
+    const calls: any[] = [];
+    function Autocomplete() {}
+    Autocomplete.prototype.updateCompletions = function (keepPopupPosition) {
+        calls.push(keepPopupPosition);
+    };
+    const ace = {
+        require(id) {
+            if (id !== 'ace/autocomplete') throw new Error('unexpected module: ' + id);
+            return {Autocomplete};
+        },
+    };
+    return {ace, calls};
+}
+
+function fakeCompleter(editor) {
+    return {
+        editor,
+        detached: false,
+        detach() { this.detached = true; },
+    };
+}
+
+test('guardAutocompleteInComments：注释里收起弹层且不取候选，代码里原样放行，重复安装幂等', () => {
+    const {ace, calls} = fakeAceWithAutocomplete();
+    assert.equal(guardAutocompleteInComments(ace), true);
+    const wrapper = ace.require('ace/autocomplete').Autocomplete.prototype.updateCompletions;
+    assert.equal(guardAutocompleteInComments(ace), true, '幂等：已装过直接成功');
+    assert.equal(ace.require('ace/autocomplete').Autocomplete.prototype.updateCompletions, wrapper, '不再包第二层');
+
+    // 注释里：先 detach（弹层收起），不进入原逻辑（不取候选）
+    const inComment = fakeCompleter({
+        session: {getTokenAt: () => ({type: 'comment'})},
+        getCursorPosition: () => ({row: 1, column: 9}),
+    });
+    wrapper.call(inComment, true);
+    assert.equal(inComment.detached, true);
+    assert.deepEqual(calls, [], '注释里不发起候选收集');
+
+    // 代码里：原样放行（keepPopupPosition 原值透传）
+    const inCode = fakeCompleter({
+        session: {getTokenAt: () => ({type: 'identifier'})},
+        getCursorPosition: () => ({row: 1, column: 4}),
+    });
+    wrapper.call(inCode, false);
+    assert.equal(inCode.detached, false, '代码里不打扰弹层');
+    assert.deepEqual(calls, [false]);
+});
+
+test('guardAutocompleteInComments：非 Ace 运行时 / 结构不符 / 抛错一律静默返回 false', () => {
+    assert.equal(guardAutocompleteInComments(null), false);
+    assert.equal(guardAutocompleteInComments({}), false);
+    const throwing = {require() { throw new Error('missing module'); }};
+    assert.equal(guardAutocompleteInComments(throwing), false);
+    assert.equal(guardAutocompleteInComments({require: () => ({})}), false, '无可包装模块');
+    assert.equal(guardAutocompleteInComments({require: () => ({Autocomplete: {}})}), false, '无原型');
+    assert.equal(
+        guardAutocompleteInComments({require: () => ({Autocomplete: function A() {}})}),
+        false,
+        '原型无 updateCompletions',
+    );
+});
+
+test('enableAceCompletion：挂载补全时同期安装注释守卫（幂等，装一次全编辑器生效）', () => {
+    const {ace} = fakeAceWithAutocomplete();
+    const g: any = globalThis as any;
+    const prev = g.window;
+    g.window = {...(prev || {}), ace};
+    try {
+        const set: any = {};
+        const ed = {setOption(k, v) { set[k] = v; }};
+        assert.equal(enableAceCompletion(ed, [{getCompletions() {}}], false), true);
+        const proto = ace.require('ace/autocomplete').Autocomplete.prototype;
+        assert.equal((proto.updateCompletions as any).__cadtCommentGuard, true, '守卫已装到 Autocomplete 原型');
+    } finally {
+        if (prev === undefined) delete g.window;
+        else g.window = prev;
+    }
 });

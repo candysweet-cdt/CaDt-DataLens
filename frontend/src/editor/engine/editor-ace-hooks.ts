@@ -7,6 +7,9 @@ import hljs from 'highlight.js/lib/common';
 import {aceModeFor} from '../../core/formats.ts';
 import {isDocReadOnly} from '../../core/readonly.ts';
 import {setupEditorCompletion} from './editor-completion.ts';
+import {hookGoSemanticTokens} from './editor-go-highlight.ts';
+import {hookCallVsDeclTokens} from './editor-call-vs-decl.ts';
+import {hookSlashDocComments} from './editor-doc-comments.ts';
 
 // ===== 折叠范围调整 =====
 // 折叠范围调整：Go 的 import ( ) 块把圆括号本体折进去，折叠后才显示 import ...。
@@ -110,6 +113,9 @@ function applyAceMode(force?: any) {
         // 模式切换后重绑编辑器内键位（幂等；若 jsoneditor 重建了 Ace 实例可恢复绑定）
         if (typeof deps.applyEditorKeybindings === 'function') deps.applyEditorKeybindings(deps.editor.aceEditor);
         hookPythonTokenClasses(deps.editor.aceEditor);
+        hookGoSemanticTokens(deps.editor.aceEditor);
+        hookCallVsDeclTokens(deps.editor.aceEditor);
+        hookSlashDocComments(deps.editor.aceEditor);
         hookCursorTracking(deps.editor.aceEditor);
     } catch (e: any) {
         console.warn('ace mode switch failed', e);
@@ -295,7 +301,10 @@ function hookCursorTracking(ace?: any) {
     ace._cursorTracked = true;
     const update = () => {
         if (deps.file && deps.currentMode === 'code' && deps.file.editor && deps.file.editor.aceEditor === ace) {
-            deps.updateCursorPosition();
+            // 行列 + 选中统计走 300ms 防抖（JetBrains 口径：停顿后才重算，打字过程不抖）；
+            // 结构面板高亮、导航 dwell 仍即时跟随（它们是视图反馈，不是统计）。
+            if (typeof deps.scheduleCursorStat === 'function') deps.scheduleCursorStat();
+            else deps.updateCursorPosition();
             // 导航历史 dwell 锚点（editor/nav-history.js）：光标移动喂 2s 停留计时（deps 未接线时跳过）
             if (typeof deps.noteNavCursorActivity === 'function') deps.noteNavCursorActivity();
             if (deps.structurePanel) deps.structurePanel.setCursor(ace.getCursorPosition().row + 1);

@@ -195,6 +195,69 @@ export function normalizeCompletionSettings(raw: any) {
     };
 }
 
+// ── 注释上下文（写注释时不弹补全）──
+// 判定走 Ace 自己的分词结果：token 类型里带 comment（comment / comment.doc /
+// comment.line.semicolon.ini / comment.toml …）。这是唯一不维护「各语言注释符表」的做法——
+// 40+ mode、多行块注释、字符串里的 // 与 # 都由各自的 mode 规则负责判定，字符串内不算注释。
+//
+// 拦截点选 Autocomplete.prototype.updateCompletions：手动 Ctrl+Space、live 输入即弹、弹层已
+// 开后的按键按旧候选集重过滤（changeTimer 路径）全部经过它，一处拦住即全部拦住。之所以不在
+// completer 里返回空候选：弹层候选是**所有** completer（插件行内建议、jsoneditor schema 建议）
+// 的合并结果，单个 completer 返回空拦不住别的来源。
+
+export function isCommentToken(token: any) {
+    const type = token && token.type;
+    return typeof type === 'string' && type.indexOf('comment') >= 0;
+}
+
+// 会话内某光标位置是否落在注释 token 上；缺 getTokenAt（桩 / 降级形态）按「不是注释」处理。
+export function isCommentAt(session: any, pos: any) {
+    if (!session || typeof session.getTokenAt !== 'function') return false;
+    const row = pos && pos.row;
+    const column = pos && pos.column;
+    if (!Number.isFinite(row) || !Number.isFinite(column)) return false;
+    try {
+        return isCommentToken(session.getTokenAt(row, column));
+    } catch (e) {
+        return false; // 分词器异常按「不是注释」：补全照常，只是注释里仍可能弹
+    }
+}
+
+export function editorInComment(editor: any) {
+    if (!editor || typeof editor.getCursorPosition !== 'function') return false;
+    try {
+        return isCommentAt(editor.session, editor.getCursorPosition());
+    } catch (e) {
+        return false; // 编辑器未就绪（detach 阶段）按「不在注释」放行
+    }
+}
+
+// 安装注释守卫（幂等，进程内一次）：返回是否已生效。ace 缺省取 window.ace（由
+// jsoneditor.min.js 挂全局）；bundle 结构变动时返回 false——补全照常，只是注释里仍会弹。
+export function guardAutocompleteInComments(ace?: any) {
+    const lib = ace === undefined ? (typeof window !== 'undefined' ? window.ace : null) : ace;
+    try {
+        if (!lib || typeof lib.require !== 'function') return false;
+        const mod = lib.require('ace/autocomplete');
+        const proto = mod && mod.Autocomplete && mod.Autocomplete.prototype;
+        if (!proto || typeof proto.updateCompletions !== 'function') return false;
+        if ((proto.updateCompletions as any).__cadtCommentGuard) return true;
+        const orig = proto.updateCompletions;
+        const updateCompletions = function (this: any, ...args: any[]) {
+            if (editorInComment(this.editor)) {
+                try { this.detach(); } catch (e) {} // 失败也无妨：下一次按键仍会回到这里
+                return;
+            }
+            return orig.apply(this, args);
+        };
+        (updateCompletions as any).__cadtCommentGuard = true;
+        proto.updateCompletions = updateCompletions;
+        return true;
+    } catch (e) {
+        return false; // bundle 改形：尽力而为路径，补全功能本身不受影响
+    }
+}
+
 // ── Ace 挂载助手（editor / db 两域共用）──
 
 // vendored Ace（jsoneditor.min.js 内置）是否带补全引擎：能力探测，失败即静默降级。
@@ -208,7 +271,9 @@ export function isAceCompletionCapable(ace: any) {
 
 // 为一个 Ace 编辑器实例挂补全：completers 数组会替换默认 completer 集，live 为输入即弹。
 // 尽力而为路径：bundle 结构变化时静默放弃（无补全，不报错不打扰用户）。
+// 注释守卫同期安装：两个域（文件编辑器 / SQL 控制台）都从这里挂载，全局只装一次。
 export function enableAceCompletion(aceEditor: any, completers: any, live: any) {
+    guardAutocompleteInComments();
     try {
         aceEditor.setOption('enableBasicAutocompletion', completers);
         aceEditor.setOption('enableLiveAutocompletion', !!live);

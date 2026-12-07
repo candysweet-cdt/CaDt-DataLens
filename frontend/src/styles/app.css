@@ -39,6 +39,14 @@
     pointer-events: none;
 }
 
+#ai-panel.file-drop-target-active::after {
+    border-radius: var(--workspace-panel-inner-radius, inherit);
+}
+#editor-area.file-drop-target-active::after {
+    border-radius: var(--editor-drop-top-radius, var(--r-sm)) var(--editor-drop-top-radius, var(--r-sm))
+        var(--workspace-panel-inner-radius, var(--r-sm)) var(--workspace-panel-inner-radius, var(--r-sm));
+}
+
 /* 界面文字默认不可选中；正文内容与输入控件保留选区，方便复制。 */
 input,
 textarea,
@@ -884,7 +892,7 @@ select,
 #fileinfo {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 10px;
     /* 窄窗口下允许收缩，否则固定的内容宽度会把右侧按钮挤出状态栏（横向溢出） */
     flex: 0 1 auto;
     margin-left: auto;
@@ -892,6 +900,21 @@ select,
     min-width: 0;
     overflow: hidden;
 }
+
+/* 编辑区收起（把内容区让给 AI）时，文件 / 标签页专属信息不再有对应视图，
+   留着上一个文件的「Go · 代码视图 / 1.9 KB / LF / UTF-8」只会误导。
+   光标位置（含选中统计）与 AI 宽度是全局信息，保留；消息中心 / 只读锁也保留。
+   statusbar 是 #top-row 的兄弟节点，收起态标记由 editor-collapse.ts 直接挂在它自己身上。 */
+#statusbar.editor-collapsed #breadcrumb,
+#statusbar.editor-collapsed #st-path,
+#statusbar.editor-collapsed #st-count,
+#statusbar.editor-collapsed #st-writing,
+#statusbar.editor-collapsed #st-md-width,
+#statusbar.editor-collapsed #st-zoom,
+#statusbar.editor-collapsed #st-mode,
+#statusbar.editor-collapsed #st-size,
+#statusbar.editor-collapsed #st-eol,
+#statusbar.editor-collapsed #st-enc { display: none !important; }
 
 /* 提示文字（flash 的 info / error 文案）可能很长：单行、可收缩、超出显示省略号 */
 #statusbar #st-message {
@@ -1351,6 +1374,8 @@ select,
     align-items: center;
     justify-content: space-between;
     padding: 7px 8px 7px 14px;
+    /* 头部有背景色，需自带顶部圆角，否则方形背景盖住 .dialog 的顶部圆角（底部无背景故正常） */
+    border-radius: calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px) 0 0;
     background: var(--dialog-head-bg);
     border-bottom: 1px solid var(--line);
     user-select: none;
@@ -1649,6 +1674,9 @@ html.about-night .about-banner-img.is-dark { display: block; }
 .banner-close:hover { background: rgba(0, 0, 0, 0.16); opacity: 1; }
 .banner-close:focus { outline: none; }
 
+#tabbar,
+.etabs,
+.tb-tools { background: var(--workspace-bar-bg, var(--surface-1)); }
 #tabbar {
     display: flex;
     align-items: stretch;
@@ -1657,7 +1685,6 @@ html.about-night .about-banner-img.is-dark { display: block; }
     flex-shrink: 0;
     gap: 4px;
     padding: 3px 8px 0;
-    background: var(--surface-1);
     border-bottom: 1px solid var(--line-subtle);
     overflow-x: auto;
     overflow-y: hidden;
@@ -1732,8 +1759,25 @@ html.about-night .about-banner-img.is-dark { display: block; }
 .tab.tab-readonly.active .tab-lock { color: var(--accent); opacity: 1; }
 
 #editor-wrap { flex: 1; position: relative; min-height: 0; display: flex; }
-#main-pane { flex: 1; position: relative; min-width: 0; display: flex; flex-direction: column; }
-#editor-area { position: relative; flex: 1; min-height: 0; }
+#main-pane { flex: 1; position: relative; min-width: 0; display: flex; flex-direction: column; overflow: clip; }
+/* 编辑区和 AI 面板共用外框，底边贴住状态栏或下方区域。 */
+#main-pane,
+#top-row > #ai-panel.ai-dock,
+#main-pane > #ai-panel.ai-fullscreen {
+    --workspace-panel-border-width: 1px;
+    --workspace-panel-inner-radius: calc(var(--r-xl) - var(--workspace-panel-border-width));
+    margin: var(--sp-2) var(--sp-2) 0;
+    margin-inline-start: var(--workspace-frame-start);
+    border: var(--workspace-panel-border-width) solid var(--line-subtle);
+    border-radius: var(--r-xl);
+}
+#editor-area {
+    --editor-drop-top-radius: var(--workspace-panel-inner-radius);
+    position: relative;
+    flex: 1;
+    min-height: 0;
+}
+#banner:not(.hidden) + #editor-area { --editor-drop-top-radius: initial; }
 #editor { position: absolute; inset: 0; display: flex; }
 #editor > .esplit, #editor > .egroup { flex: 1; min-width: 0; min-height: 0; }
 /* 编辑器分栏（编辑器组 + 分割树） */
@@ -1744,17 +1788,17 @@ html.about-night .about-banner-img.is-dark { display: block; }
 .esplit-child:first-child { flex: 0 0 auto; }
 .esplit-child:last-child { flex: 1 1 0; }
 .esplit-child > .esplit, .esplit-child > .egroup { flex: 1; min-width: 0; min-height: 0; }
-.esplit-divider { flex: none; position: relative; z-index: 5; background: var(--border); }
+.esplit-divider { flex: none; position: relative; z-index: 5; background: var(--line-subtle); }
 .esplit-col > .esplit-divider { width: 1px; cursor: col-resize; }
 .esplit-row > .esplit-divider { height: 1px; cursor: row-resize; }
 /* 拖动时整窗光标（后端拿不到系统光标时回落系统关键字） */
 body.cursor-ew { cursor: ew-resize; }
 body.cursor-ns { cursor: ns-resize; }
 /* 视觉 1px 线 + 加宽的隐形抓取区（::before 属于元素命中范围） */
-.esplit-divider::before { content: ''; position: absolute; background: transparent; transition: background 0.12s ease; }
+.esplit-divider::before { content: ''; position: absolute; }
 .esplit-col > .esplit-divider::before { top: 0; bottom: 0; left: -3px; right: -3px; }
 .esplit-row > .esplit-divider::before { left: 0; right: 0; top: -3px; bottom: -3px; }
-.esplit-divider:hover::before, .esplit-divider:active::before { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+.esplit-divider:hover, .esplit-divider:active { background: var(--accent); }
 .egroup { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--bg); position: relative; }
 /* 标签条右侧工具区（视图切换 + 标签页操作，IDEA 式覆盖层，每个分栏组独立） */
 .tb-tools {
@@ -1766,7 +1810,6 @@ body.cursor-ns { cursor: ns-resize; }
     align-items: center;
     gap: 2px;
     padding: 0 6px 0 8px;
-    background: var(--panel);
     z-index: 4;
     user-select: none;
 }
@@ -1802,7 +1845,6 @@ html[data-tab-close="none"] .tab .tab-close { visibility: hidden; }
     flex-shrink: 0;
     gap: 4px;
     padding: 3px 8px 0;
-    background: var(--surface-1);
     border-bottom: 1px solid var(--line-subtle);
     overflow-x: auto;
     overflow-y: hidden;
@@ -1817,7 +1859,8 @@ html[data-tab-close="none"] .tab .tab-close { visibility: hidden; }
     position: absolute;
     display: none;
     background: rgba(0, 0, 0, 0.3);
-    border: 1px solid var(--accent);
+    /* 内描边保留小数像素覆盖，减少缩放时细线在圆角接缝处变淡。 */
+    box-shadow: inset 0 0 0 1.5px var(--accent);
     border-radius: var(--r-xs);
     pointer-events: none;
     z-index: 40;
@@ -2813,7 +2856,7 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     color: var(--muted);
     cursor: pointer;
 }
-.ai-session-orch-toggle:hover { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--fg); }
+.ai-session-orch-toggle:hover { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--text); }
 .ai-session-orch-open {
     flex: none;
     display: grid;
@@ -3054,7 +3097,7 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     border-radius: 50%;
     border: 1.5px solid color-mix(in srgb, var(--accent) 26%, transparent);
     border-top-color: var(--accent);
-    animation: ai-todo-spin 0.9s linear infinite;
+    animation: ai-spin 0.9s linear infinite;
 }
 .ai-session-item:hover .ai-session-status,
 .ai-session-item:focus-within .ai-session-status { opacity: 0; }
@@ -3137,17 +3180,17 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
 .ai-session-arch-head.expanded .ai-session-arch-chev { transform: rotate(90deg); }
 .ai-session-item.archived { opacity: 0.7; }
 .ai-session-item.archived:hover { opacity: 1; }
+/* 分屏手柄的蓝线居中，保留两侧各 1px 的扩展命中区。 */
+:where(.sidebar-resize, #ai-dock-resize) { z-index: var(--ai-z-rail-hover); }
+:where(.sidebar-resize, #ai-dock-resize)::before { content: ''; position: absolute; inset: 0 -1px; }
+:where(.sidebar-resize, #ai-dock-resize)::after { content: ''; position: absolute; inset: 0 1px; pointer-events: none; }
+:where(.sidebar-resize, #ai-dock-resize):is(:hover, :active)::after { background: var(--accent); }
 .sidebar-resize {
     position: absolute;
-    top: 0;
-    right: -3px;
-    width: 6px;
-    height: 100%;
+    inset-block: var(--sp-2) 0;
+    inset-inline-start: 100%;
+    width: var(--sp-2);
     cursor: col-resize;
-    z-index: 5;
-}
-.sidebar-resize:hover, .sidebar-resize:active {
-    background: var(--accent-weak);
 }
 #sidebar {
     position: relative;
@@ -3157,8 +3200,8 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     display: flex;
     flex-direction: column;
     min-height: 0;
+    margin-inline-end: var(--sp-2);
     background: var(--surface-1);
-    border-right: 1px solid var(--line-subtle);
     user-select: none;
 }
 #sidebar.hidden { display: none; }
@@ -3505,7 +3548,7 @@ html.tree-guides .sb-children { border-left: 1px solid var(--border); }
 #statusbar {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 10px;
     padding: 4px 12px;
     background: var(--surface-1);
     border-top: 1px solid var(--line-subtle);
@@ -3535,11 +3578,10 @@ html.tree-guides .sb-children { border-left: 1px solid var(--border); }
 .st-zoom:focus { outline: none; }
 .st-zoom.active { background: var(--seg-active-bg); color: var(--seg-active-fg); }
 .st-zoom:empty { display: none; }
-/* 光标位置（行:列）定宽右对齐：预留到 9999:9999，行列位数增减（1:1 ↔ 125:45）不再推挤左侧信息 */
-#st-pos {
-    min-width: 10ch;
-    text-align: right;
-}
+/* 光标位置（行:列 + 选中统计）：放 fileinfo 最前、内容左对齐、宽度随内容伸缩。
+   左侧紧挨弹性空白，数字位数变化只在自己与空白之间滑动，既不留空档也不推挤后面的稳定项。
+   更窄的 gap（10px）见 #statusbar / #fileinfo，整体比旧的 14px 紧凑一档。 */
+#st-pos:empty { display: none; }
 /* 光标处 JSON 路径（jsonPathAt 状态栏常显）：fileinfo 最前的可变项，
    宽度随路径变化只滑动自己；超长省略号截断（完整路径右键 / Alt+Shift+P 复制） */
 #st-path {
@@ -4327,20 +4369,28 @@ div.jsoneditor-tree div.jsoneditor-show-more a:hover {
 .jsoneditor [contenteditable="true"] { caret-color: var(--text); }
 /* Ace token 同样走代码风格通道；--ace-* 框架色与 --val-* 的 UI 消费不动。 */
 .jsoneditor .ace_string { color: var(--code-val-string, var(--val-string)); }
-.jsoneditor .ace_variable { color: var(--text); }
+.jsoneditor .ace_variable { color: var(--editor-text, var(--text)); }
 .jsoneditor .ace-mode-json .ace_variable,
 .jsoneditor .ace-mode-json5 .ace_variable { color: var(--syn-json-key, var(--code-val-key, var(--val-key))); }
 .jsoneditor .ace_constant.ace_numeric { color: var(--code-val-number, var(--val-number)); }
 .jsoneditor .ace_constant.ace_language.ace_boolean { color: var(--code-val-bool, var(--val-bool)); }
 .jsoneditor .ace_constant.ace_language.ace_null { color: var(--code-val-null, var(--val-null)); }
 .jsoneditor .ace_paren, .jsoneditor .ace_punctuation { color: var(--ace-punct); }
-.jsoneditor .ace_text-layer { color: var(--text); }
+.jsoneditor .ace_text-layer { color: var(--editor-text, var(--text)); }
 .jsoneditor .ace_keyword { color: var(--syn-keyword, var(--accent)); }
 .jsoneditor .ace_keyword.ace_operator { color: var(--syn-operator, var(--ace-punct)); }
 .jsoneditor .ace_meta.ace_tag,
 .jsoneditor .ace_entity.ace_name.ace_tag,
 .jsoneditor .ace_meta.ace_tag.ace_tag-name { color: var(--syn-tag, var(--code-val-key, var(--val-key))); }
-.jsoneditor .ace_entity { color: var(--code-val-key, var(--val-key)); }
+/* 类型 / 类名：JetBrains 的 DEFAULT_CLASS_NAME 就是正文色（深 #bcbec4 / 浅 #000000），
+   不像旧实现那样上品红。类名、接口名、内置类型（String / Vec<T> / 自定义类引用）同一档。 */
+.jsoneditor .ace_entity,
+.jsoneditor .ace_entity.ace_name.ace_class,
+.jsoneditor .ace_entity.ace_name.ace_type,
+.jsoneditor .ace_entity.ace_name.ace_interface,
+.jsoneditor .ace_entity.ace_other.ace_inherited-class,
+.jsoneditor .ace_support.ace_class,
+.jsoneditor .ace_support.ace_type { color: var(--editor-text, var(--text)); }
 .jsoneditor .ace_entity.ace_other.ace_attribute-name,
 .jsoneditor .ace_entity.ace_name.ace_attribute-name { color: var(--syn-attr, var(--orange)); }
 .jsoneditor .ace_constant { color: var(--code-val-number, var(--val-number)); }
@@ -4349,14 +4399,34 @@ div.jsoneditor-tree div.jsoneditor-show-more a:hover {
 .jsoneditor .ace_comment { color: var(--syn-comment, var(--muted)); font-style: italic; }
 .jsoneditor .ace_markup.ace_heading,
 .jsoneditor .ace_heading { color: var(--syn-heading, var(--accent)); font-weight: 600; }
-.jsoneditor .ace_list { color: var(--text); }
+.jsoneditor .ace_list { color: var(--editor-text, var(--text)); }
 .jsoneditor .ace_markup.ace_list { color: var(--accent); }
 .jsoneditor .ace_markup.ace_underline { color: var(--accent); text-decoration: underline; }
 .jsoneditor .ace_bold { font-weight: 600; }
 .jsoneditor .ace_italic { font-style: italic; }
-.jsoneditor .ace_function,
-.jsoneditor .ace_support.ace_function,
+/* 函数：JetBrains 只给**声明**上蓝（DEFAULT_FUNCTION_DECLARATION），**调用**是正文色
+   （DEFAULT_FUNCTION_CALL）。Ace 各模式里声明落在 entity.name.function、调用落在
+   support.function，正好对应。Go 例外（调用是土黄），由 go.* 语义层接管。
+   故意不收裸类名 `.ace_function`：`variable.parameter.function.kotlin` 这类复合 token 会带上它，
+   把参数整片染蓝。 */
 .jsoneditor .ace_entity.ace_name.ace_function { color: var(--syn-function, var(--accent)); }
+.jsoneditor .ace_support.ace_function { color: var(--editor-text, var(--text)); }
+/* 文档注释：JetBrains 的 DEFAULT_DOC_COMMENT（深 #5f826b 墨绿 / 浅 #8c8c8c 灰），
+   与普通注释分开；`@param` 这类标签同档色。斜体沿用注释的明暗规则（浅斜深正）。 */
+.jsoneditor .ace_comment.ace_doc,
+.jsoneditor .ace_comment.ace_doc.ace_tag,
+.jsoneditor .ace_comment.ace_doc.ace_tag.ace_storage.ace_type {
+    color: var(--syn-doc-comment, var(--syn-comment, var(--muted)));
+}
+/* 转义序列：JetBrains 的 DEFAULT_STRING_ESCAPE（深 #cf8e6d / 浅 #0037a6），压在字符串色上 */
+.jsoneditor .ace_constant.ace_language.ace_escape,
+.jsoneditor .ace_constant.ace_character.ace_escape { color: var(--syn-escape, var(--code-val-string, var(--val-string))); }
+/* this / self / super 一类：JetBrains 归关键字色 */
+.jsoneditor .ace_variable.ace_language { color: var(--syn-keyword, var(--accent)); }
+/* PHP：PhpStorm 给变量与函数调用单独上色（变量 #c77dbb / #871094，调用同函数蓝），
+   与 Language Defaults 不同，故按模式限定。 */
+.ace-mode-php .ace_variable { color: var(--syn-property, var(--code-val-key, var(--val-key))); }
+.ace-mode-php .ace_support.ace_function { color: var(--syn-function, var(--accent)); }
 /* Python：对齐 PyCharm 官方配色
    PY.BUILTIN_NAME=#8888c6（内置名/类型名/双下划线）· 方法调用=默认文字色 ·
    关键字参数=关键字色 · 文档字符串=#5f826b 斜体（expUI DEFAULT_DOC_COMMENT）· self=#94558d */
@@ -4374,10 +4444,28 @@ div.jsoneditor-tree div.jsoneditor-show-more a:hover {
 .jsoneditor .ace-mode-python .py-doc { color: var(--py-doc, #5f826b); font-style: italic; }
 /* yaml / xml / html 的 mode 特有 token 原先只在 idea / darcula 系主题对齐，
    现改为无条件：这些映射只是「token 该读哪个变量」的修正，对所有配色方案都成立。 */
-.ace-mode-yaml .ace_meta.ace_tag { color: var(--syn-yaml-key); }
+.jsoneditor .ace-mode-yaml .ace_meta.ace_tag { color: var(--syn-yaml-key, var(--syn-json-key)); }
+/* include / import 路径（`#include <vector>`、`require "x"`）与字符常量：按字符串色看 */
+.jsoneditor .ace_constant.ace_other { color: var(--code-val-string, var(--val-string)); }
 .ace-mode-xml .ace_string { color: var(--syn-attr-value); }
 .ace-mode-html .ace_attribute-value { color: var(--syn-attr-value); }
 html[data-theme="dark"] .jsoneditor .ace_comment { font-style: normal; }
+/* Go 语义 token（editor-go-highlight.ts 打标）：对齐 GoLand / JetBrains 官方 Go 配色。
+   `pkg.Type` 的 pkg 是橄榄绿、Type 是青色、调用是土黄——Ace 的 golang 模式只到词法层，
+   这四类语义色由会话 token 改写补上。变量在主题里定义，其它配色方案按各自的调子取值。 */
+/* 函数「声明 / 调用」二分（editor-call-vs-decl.ts 打标）：Ace 有的模式把调用也标成函数名，
+   有的模式干脆不标声明。声明走函数蓝，调用回落正文色，与 JetBrains Language Defaults 一致。 */
+.ace_fn.ace_decl { color: var(--syn-function, var(--accent)); }
+.ace_fn.ace_call { color: var(--editor-text, var(--text)); }
+.ace_go.ace_pkg { color: var(--syn-go-package, var(--syn-keyword, var(--accent))); }
+.ace_go.ace_typ { color: var(--syn-go-type, var(--syn-function, var(--accent))); }
+.ace_go.ace_fcall { color: var(--syn-go-call, var(--syn-function, var(--accent))); }
+.ace_go.ace_fdecl { color: var(--syn-function, var(--accent)); }
+.ace_go.ace_field { color: var(--syn-property, var(--syn-json-key, var(--code-val-key, var(--val-key)))); }
+.ace_go.ace_builtin { color: var(--syn-keyword, var(--code-val-null, var(--val-null))); }
+.ace_go.ace_doc,
+.jsoneditor .ace_go.ace_doc { color: var(--syn-doc-comment, var(--syn-comment)); font-style: italic; }
+html[data-theme="dark"] .jsoneditor .ace_go.ace_doc { font-style: normal; }
 .jsoneditor .ace_indent-guide {
     background: linear-gradient(to right, transparent 0, transparent calc(100% - 1px), var(--ace-indent) calc(100% - 1px), var(--ace-indent) 100%) !important;
 }
@@ -4564,24 +4652,37 @@ a.jsoneditor-poweredBy { display: none !important; }
 .jsoneditor .jsoneditor-text-errors tr.jump-to-line:hover td { background: var(--hover) !important; }
 .jsoneditor .jsoneditor-text-errors tr.jump-to-line:hover td pre { color: var(--accent); }
 
-/* settings dialog layout */
+/* settings dialog layout —— 2026-12-07 观感对齐 WorkBuddy 设置页：
+   头部 + 左栏 + 内容区共用同一层浅灰底（--settings-content-bg），白色卡片浮在上面；
+   左栏与内容区之间不再画分隔线，层级靠「留白 + 选中胶囊」表达。 */
 .dialog-settings {
-    width: min(1060px, calc(100vw - 60px));
-    height: min(680px, calc(100vh - 60px));
+    width: min(1080px, calc(100vw - 60px));
+    height: min(720px, calc(100vh - 60px));
     max-height: calc(100vh - 40px);
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    background: var(--settings-content-bg);
 }
-.dialog-settings .dialog-head { flex: none; }
+/* 头部并入页面底色：标题就是左上角一行字，不画下边框（WorkBuddy 的「设置」没有头部条） */
+.dialog-settings .dialog-head {
+    flex: none;
+    background: transparent;
+    border-bottom: none;
+    padding: 14px 12px 2px 20px;
+}
+.dialog-settings .dialog-title { font-size: var(--fs-14); font-weight: 600; }
 .settings-layout { display: flex; flex: 1; min-height: 0; }
 .dialog-settings .settings-layout { min-height: 0; }
 .settings-nav {
-    width: 232px;
+    /* 236 → 200（2026-12-07 作者反馈「左栏太宽」）：最长的项是 5 个汉字（上下文注入 / 存储与清理），
+       加上图标与内边距约 110px，原宽度有 120px 是空白。用 clamp 而不是定值——窗口收窄时对话框
+       宽度跟着缩（min(1080px, 100vw - 60px)），左栏跟着收一档才不会占比越来越大。 */
+    width: clamp(184px, 18.5%, 208px);
     flex: none;
-    padding: 10px 8px;
+    padding: 2px 10px 16px;
     background: var(--settings-nav-bg);
-    border-right: 1px solid var(--border);
+    border-right: none;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -4589,19 +4690,23 @@ a.jsoneditor-poweredBy { display: none !important; }
 }
 .snav-item {
     text-align: left;
-    padding: 6px 10px;
+    padding: 0 10px;
+    min-height: 34px;
     border: none;
     background: none;
     color: var(--text);
-    border-radius: var(--r-xs);
+    border-radius: var(--r-md);
     font: inherit;
+    font-size: var(--fs-13);
     cursor: default;
 }
 .snav-item:hover { background: var(--hover); }
-/* 选中项与主按钮共用实心填充色和白字，对比度由 contrast 测试校验。 */
+/* 选中项走中性浅灰胶囊 + 正文色文字（WorkBuddy 式），不再用实心主色填充：
+   选中语义靠「底色抬一档 + 字重」表达，蓝色留给按钮与焦点环。 */
 .snav-item.active {
-    background: var(--accent-fill);
-    color: var(--on-accent-fill);
+    background: var(--surface-3);
+    color: var(--text);
+    font-weight: 600;
 }
 .snav-group { display: flex; flex-direction: column; gap: 2px; }
 .snav-parent { position: relative; }
@@ -4639,7 +4744,7 @@ a.jsoneditor-poweredBy { display: none !important; }
 .fmt-pane-title { font-size: var(--fs-13); font-weight: 600; color: var(--text); }
 .settings-section-title { font-size: var(--fs-13); font-weight: 600; color: var(--text); margin-top: 4px; }
 .fmt-pane-sub { color: var(--muted); font-size: var(--fs-11); margin-top: -6px; }
-.settings-content { flex: 1; min-width: 0; padding: 14px 16px; overflow: auto; background: var(--settings-content-bg); }
+.settings-content { flex: 1; min-width: 0; padding: 20px 26px 32px; overflow: auto; background: var(--settings-content-bg); }
 .settings-pane { display: flex; flex-direction: column; gap: 12px; }
 .settings-pane.hidden { display: none; }
 .fmt-table { display: flex; flex-direction: column; gap: 6px; }
@@ -4663,37 +4768,41 @@ a.jsoneditor-poweredBy { display: none !important; }
     font: inherit;
 }
 .fmt-row select:disabled { opacity: .4; }
-/* 下拉统一规格（方案 §4「输入 / 下拉」，P2）：高度 --ctl-h-sm（现状 ~25px 就近映射）、
-   圆角 --r-sm、描边 --line-strong、focus 走文件末尾的 --focus-ring。
-   **结构与 TS 实现不归本期**（并行会话在改 core/select-dropdown.ts），这里只统一视觉规格。 */
+/* 下拉统一规格（方案 §4「输入 / 下拉」，P2）：高度 / 圆角取 tokens.css 的控件高度与圆角令牌
+   （当前 --ctl-h-lg / --r-md，对齐参考图的下拉规格）、focus 走文件末尾的 --focus-ring。
+   **结构与 TS 实现不归本期**（并行会话在改 core/select-dropdown.ts），这里只统一视觉规格。
+   **描边 2026-12-07 由 --line-strong 降为 --border**：作者要求下拉贴近参考图的浅灰描边，
+   与早就用 --border 的 .env-select / .mcfg-select 归到同一档（浅色 #e6e7eb）。代价是常态
+   对比度低于 3:1，控件边界不再单靠实体描边识别——可发现性由 hover 加深描边、聚焦 / 展开
+   走 --accent 描边与 --focus-ring 承担；--line-strong 仍是按钮 / 输入框的边界档。 */
 .opt-select {
     flex: 1;
     min-width: 0;
     max-width: 320px;
-    min-height: var(--ctl-h-sm);
+    min-height: var(--ctl-h-lg);
     background: var(--bg);
     color: var(--text);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-sm);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
     padding: 3px 6px;
     font: inherit;
 }
 .opt-select:focus { border-color: var(--accent); outline: none; }
 .opt-select:disabled { opacity: .4; cursor: not-allowed; }
-/* 设置页所有下拉框统一为自绘样式，去掉系统原生外观 */
+/* 设置页所有下拉框统一为自绘样式，去掉系统原生外观（高 32 / 圆角 --r-md 对齐参考图的下拉规格） */
 .settings-content select {
     appearance: none;
     -webkit-appearance: none;
     box-sizing: border-box;
-    min-height: var(--ctl-h-sm);
+    min-height: var(--ctl-h-lg);
     background-color: var(--bg);
     background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='10' viewBox='0 0 8 10'%3E%3Cpath d='M1.5 3.5 4 6l2.5-2.5' fill='none' stroke='%238a8a8a' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
-    background-position: right 7px center;
+    background-position: right 10px center;
     color: var(--text);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-sm);
-    padding: 3px 22px 3px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    padding: 3px 30px 3px 10px;
     font: inherit;
 }
 .settings-content select:focus { border-color: var(--accent); outline: none; }
@@ -4900,8 +5009,9 @@ a.jsoneditor-poweredBy { display: none !important; }
 .envvar-enabled { flex: none; white-space: nowrap; }
 .envvar-del { flex: none; }
 .envvar-empty { color: var(--muted); font-size: var(--fs-12); padding: 12px 6px; line-height: 1.7; }
-/* 内置终端面板：活动栏右侧整个宽度的下层横条（上层=侧边栏+内容区，左右侧边栏夹着它） */
+/* 底部面板：活动栏右侧的下层横条，上方是侧栏与内容区。 */
 #body-col {
+    --workspace-bar-bg: color-mix(in srgb, var(--bg) 65%, var(--surface-1));
     flex: 1;
     min-width: 0;
     min-height: 0;
@@ -4909,11 +5019,17 @@ a.jsoneditor-poweredBy { display: none !important; }
     flex-direction: column;
 }
 #top-row {
+    --workspace-frame-start: var(--sp-2);
     flex: 1;
     min-height: 0;
     display: flex;
+    background: var(--surface-1);
+}
+#top-row:has(> #sidebar:not(.hidden)) {
+    --workspace-frame-start: 0px;
 }
 #terminal-panel {
+    --dock-divider: var(--line-subtle);
     flex: none;
     height: 240px;
     min-height: 120px;
@@ -4926,8 +5042,39 @@ a.jsoneditor-poweredBy { display: none !important; }
     background: var(--bg);
 }
 #terminal-panel.hidden { display: none; }
-.term-resize { height: 4px; cursor: row-resize; background: transparent; flex: none; }
-.term-resize:hover { background: var(--accent-weak); }
+/* 底部面板和上方内容区沿用同一套间距，底边贴住状态栏。 */
+body:not(.terminal-only) #body-col:has(> #terminal-panel:not(.hidden)) { background: var(--surface-1); }
+body:not(.terminal-only) #terminal-panel {
+    margin-inline: var(--sp-2);
+    border: 1px solid var(--dock-divider);
+    border-radius: var(--r-xl);
+    overflow: clip;
+}
+/* 终端、运行、调试控制台与 Git 图谱共用底部面板的标题栏色和细分隔线。 */
+#terminal-panel :is(.term-head, .run-head, .dbg-head, .gg-col-head, .run-project-bar) {
+    background: var(--workspace-bar-bg);
+    border-bottom: 1px solid var(--dock-divider);
+}
+#terminal-panel :is(.term-tab, .run-tab).active {
+    background: var(--seg-active-bg);
+    color: var(--seg-active-fg);
+}
+/* 手柄本身占据上方留白，悬停线居中且远离面板的圆角裁切。 */
+.term-resize {
+    display: none;
+    position: relative;
+    flex: 0 0 var(--sp-2);
+    margin-inline: var(--sp-2);
+    cursor: row-resize;
+}
+body:not(.terminal-only, .ai-float-window) .term-resize:has(+ #terminal-panel:not(.hidden)) { display: block; }
+.term-resize:is(:hover, :active)::after {
+    content: '';
+    position: absolute;
+    inset: 1px 0;
+    background: var(--accent);
+    pointer-events: none;
+}
 .ab-btn { position: relative; }
 .ab-btn .ab-dot {
     display: none;
@@ -4949,7 +5096,6 @@ a.jsoneditor-poweredBy { display: none !important; }
     align-items: center;
     gap: 6px;
     padding: 3px 8px;
-    border-bottom: 1px solid var(--border);
 }
 .term-title {
     color: var(--text);
@@ -4976,7 +5122,6 @@ a.jsoneditor-poweredBy { display: none !important; }
     cursor: pointer;
     white-space: nowrap;
 }
-.term-tab.active { background: var(--hover); color: var(--text); }
 .term-tab-close { opacity: 0.6; display: inline-flex; align-items: center; }
 .term-tab-close:hover { opacity: 1; color: #e81123; }
 .term-actions { display: flex; gap: 4px; flex-shrink: 0; }
@@ -5003,7 +5148,6 @@ a.jsoneditor-poweredBy { display: none !important; }
     align-items: center;
     gap: 6px;
     padding: 3px 8px;
-    border-bottom: 1px solid var(--border);
     flex: none;
 }
 .run-title {
@@ -5214,7 +5358,6 @@ a.jsoneditor-poweredBy { display: none !important; }
     max-width: 190px;
 }
 .run-tab:hover { color: var(--text); }
-.run-tab.active { background: var(--hover); color: var(--text); }
 .run-tab-label { overflow: hidden; text-overflow: ellipsis; }
 .run-tab-close { opacity: 0.6; display: inline-flex; align-items: center; flex: none; }
 .run-tab-close:hover { opacity: 1; color: #e81123; }
@@ -5274,7 +5417,6 @@ a.jsoneditor-poweredBy { display: none !important; }
     align-items: center;
     gap: 6px;
     padding: 4px 10px;
-    border-bottom: 1px solid var(--border);
     flex: none;
 }
 .run-project-bar.hidden, .run-project-note.hidden { display: none; }
@@ -5297,12 +5439,16 @@ a.jsoneditor-poweredBy { display: none !important; }
     line-height: 1.5;
     flex: none;
 }
+.run-input-bar,
+.run-status {
+    background: var(--workspace-bar-bg);
+    border-top: 1px solid var(--dock-divider);
+}
 .run-input-bar {
     display: flex;
     align-items: center;
     gap: 6px;
     padding: 4px 10px;
-    border-top: 1px solid var(--border);
     flex: none;
 }
 .run-input-bar.hidden { display: none; }
@@ -5334,7 +5480,6 @@ a.jsoneditor-poweredBy { display: none !important; }
     align-items: center;
     gap: 8px;
     padding: 3px 10px;
-    border-top: 1px solid var(--border);
     font-size: var(--fs-11);
     color: var(--muted);
     flex: none;
@@ -5568,21 +5713,37 @@ div.jsoneditor-tree textarea { user-select: text; }
 
 .dlg-btn:disabled { cursor: not-allowed; }
 
-/* 设置搜索：左栏顶部搜索框 + 跨面板结果下拉 */
-.settings-search-wrap { position: relative; margin: 0 2px 8px; }
+/* 设置搜索：左栏顶部搜索框 + 跨面板结果下拉。
+   2026-12-07 对齐 WorkBuddy：无描边的浅灰填充框（--surface-3）、圆角 --r-md、高 32，
+   放大镜图标用 mask 画在包裹层上（跟随 --muted 变色，深浅两套都不用换 SVG）。 */
+.settings-search-wrap { position: relative; margin: 0 0 10px; }
+.settings-search-wrap::before {
+    content: "";
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    width: 14px;
+    height: 14px;
+    margin-top: -7px;
+    background-color: var(--muted);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='7' cy='7' r='4.6' fill='none' stroke='black' stroke-width='1.6'/%3E%3Cpath d='M10.6 10.6 14 14' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='7' cy='7' r='4.6' fill='none' stroke='black' stroke-width='1.6'/%3E%3Cpath d='M10.6 10.6 14 14' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    pointer-events: none;
+}
 .settings-search {
     width: 100%;
     box-sizing: border-box;
-    padding: 5px 8px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-xs);
-    background: var(--bg);
+    min-height: var(--ctl-h-lg);
+    padding: 0 10px 0 30px;
+    border: 1px solid transparent;
+    border-radius: var(--r-md);
+    background: var(--surface-3);
     color: var(--text);
     font: inherit;
-    font-size: var(--fs-12);
+    font-size: var(--fs-13);
 }
 .settings-search::placeholder { color: var(--muted); }
-.settings-search:focus { outline: none; border-color: var(--accent); }
+.settings-search:focus { outline: none; background: var(--card-bg); border-color: var(--accent); }
 .settings-search-results {
     position: absolute;
     top: calc(100% + 4px);
@@ -5590,9 +5751,9 @@ div.jsoneditor-tree textarea { user-select: text; }
     right: 0;
     max-height: 320px;
     overflow: auto;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
+    background: var(--card-bg);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
     box-shadow: var(--elev-2);
     z-index: 30;
     padding: 4px;

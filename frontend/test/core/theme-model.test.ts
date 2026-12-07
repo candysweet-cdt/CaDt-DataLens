@@ -46,7 +46,7 @@ test('浅色主题保持 harness 视觉基线：灰框架、白内容、轻描�
         '深色同样不得声明 --ai-composer-radius');
 });
 
-test('所有内置代码主题具备 25 项代码变量', () => {
+test('所有内置代码主题具备 31 项代码变量', () => {
     for (const theme of BUILTIN_CODE_THEMES) {
         for (const key of [...CODE_TOKEN_VARS, ...EDITOR_CHROME_VARS]) {
             assert.ok(theme.vars[key], theme.id + ' 缺少 ' + key);
@@ -75,7 +75,8 @@ test('代码主题继承补齐变量并拒绝覆盖界面变量', () => {
         vars: {'--editor-bg': '#241f31', '--syn-keyword': '#c58af9'},
     });
     const [resolved] = resolveThemeCatalog([...definitions.codeThemes, spec], 'code').filter((theme) => theme.id === spec.id);
-    assert.equal(Object.keys(resolved.vars).length, 25);
+    // 31 = 24 项 token + 7 项编辑器观感；2026-12-06 加了 5 项 Go 语义色（包 / 类型 / 调用 / 字段 / 文档注释）与 1 项转义色
+    assert.equal(Object.keys(resolved.vars).length, 31);
     assert.equal(resolved.vars['--syn-string'], BUILTIN_CODE_THEMES[0].vars['--syn-string']);
     assert.throws(() => normalizeCodeTheme({
         id: 'bad-code', name: '坏主题', extends: 'jetbrains-dark', vars: {'--bg': '#000000'},
