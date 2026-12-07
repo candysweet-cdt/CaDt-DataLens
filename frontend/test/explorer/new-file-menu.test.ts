@@ -154,16 +154,18 @@ test('接线：设置页有独立「菜单管理」页、容器与渲染入口�
     assert.doesNotMatch(pane, /document\.createElement\('input'\)/);
 });
 
-test('接线：拖拽排序用排队消息同款手柄 + 让位插槽，上下移保留', () => {
+test('接线：拖拽排序走通用内核（手柄 + 意图消费），上下移保留', () => {
     const pane = src('settings/panes/settings-pane-new-file-menu.ts');
     assert.match(pane, /iconSvg\('grip', 12\)/);
-    assert.match(pane, /handle\.draggable = true/);
-    assert.match(pane, /drop-gap-before/);
-    assert.match(pane, /drop-gap-after/);
-    assert.match(pane, /reorderMenuItem\(config, id, line\.dataset\.nfmId, !before\)/);
+    assert.doesNotMatch(pane, /handle\.draggable = true/, 'draggable 由 core/drag-reorder 统一设置');
+    assert.match(pane, /createDragReorder\(/);
+    assert.match(pane, /itemSelector: '\.nfm-row\[data-nfm-id\]'/);
+    assert.match(pane, /handleSelector: '\.nfm-drag'/);
+    assert.match(pane, /reorderMenuItem\(currentConfig\(\), draggedId, targetId, !before\)/);
+    assert.match(pane, /mountReorder\(card\)/);
     assert.match(pane, /moveMenuItem\(config, row\.id, -1\)/);
     assert.match(pane, /moveMenuItem\(config, row\.id, 1\)/);
     const css = readAllStyles();
-    assert.match(css, /\.set-row\.nfm-row\.drop-gap-before \{ margin-top/);
-    assert.match(css, /\.set-row\.nfm-row\.drop-gap-after \{ margin-bottom/);
+    assert.match(css, /\.set-row\.nfm-row \{ transition: transform/);
+    assert.equal(/drop-gap/.test(css), false);
 });

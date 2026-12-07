@@ -50,7 +50,7 @@ const makeShell = () => (createAIMessageQueue as any)({el: {}});
 
 test('生成中手势：Enter 排队 / Ctrl+Enter 插话 / Ctrl+Shift+Enter 抢占 / Shift+Enter 换行', () => {
     const handler = sliceBetween(composer, 'function handleComposerKey(e: any) {', 'function currentQueueItems()');
-    const branchStart = handler.indexOf('if (isSessionBusy(');
+    const branchStart = handler.indexOf('if (isTurnBlocked(');
     assert.notEqual(branchStart, -1, '找不到生成中分支');
     const branch = handler.slice(branchStart);
     assert.match(branch, /if \(!ctrl && e\.shiftKey\) return;/);
@@ -189,26 +189,32 @@ test('队列行提供点击抢占（⚡ 图标，仅当前轮活着时显示）'
     assert.match(preemptItem, /dismissPendingPlanCard\(sessionOf\(sessionId\)\)/);
 });
 
-test('队列行拖动排序：3×3 点阵手柄 + 标签页式让位插槽', () => {
+test('队列行拖动排序：3×3 手柄 + 内核意图消费（同车道限制）', () => {
     const row = sliceBetween(queue, "const handle = document.createElement('span')", 'const steering = item.delivery');
     assert.match(row, /iconSvg\('grip'/);
-    assert.match(row, /handle\.draggable = true/);
-    assert.match(row, /draggingQueueId = item\.id/);
-    // 让位插槽（margin 过渡），不是描边 / 插入线
-    assert.match(row, /clearQueueDropGaps\(\)/);
-    assert.match(row, /drop-gap-before/);
-    assert.match(row, /drop-gap-after/);
-    assert.match(row, /reorderQueueItem\(draggedId, row\.dataset\.queueId, !before\)/);
+    assert.doesNotMatch(row, /addEventListener\('dragstart'/, '拖拽事件归 core/drag-reorder，行内不再手写');
+    assert.match(row, /row\.dataset\.queueId = item\.id/);
+    const mount = sliceBetween(queue, 'function mountQueueReorder', 'function reorderQueueItem');
+    assert.match(mount, /createDragReorder\(/);
+    assert.match(mount, /container: el\.queue/);
+    assert.match(mount, /itemSelector: '\.ai-queue-row\[data-queue-id\]'/);
+    assert.match(mount, /handleSelector: '\.ai-queue-drag'/);
+    assert.match(mount, /sameQueueLane/);
+    assert.match(mount, /reorderQueueItem\(draggedId, targetId, !before\)/);
+    // 排序语义：只重排目标会话、按「先移除再 indexOf」插入
     const reorder = sliceBetween(queue, 'function reorderQueueItem(draggedId: any, targetId: any, after: any) {', 'function renderMessageQueue() {');
     assert.match(reorder, /model\.reorderSession\(session\.id, ids\)/);
     assert.match(queue, /reorderSession: \(sessionId: any, ids: any\) => model\.reorderSession\(sessionId, ids\)/);
     // 手柄必须在行首（最左边）
     assert.match(queue, /row\.append\(handle, badge, text, edit, interject, preempt, remove\)/);
-    // 视觉契约：插槽是 margin，不是 border / box-shadow 线
+    // 拖动中不重绘：行 DOM 被换掉会让拖拽卡死
+    const render = sliceBetween(queue, 'function renderMessageQueue() {', 'const items = currentQueueItems()');
+    assert.match(render, /isDragging\(\)/);
+    assert.match(render, /queueRenderPending = true/);
+    // 视觉契约：让位走 transform，不再用 margin 插槽
     const css = readAllStyles();
-    assert.match(css, /\.ai-queue-row\.drop-gap-before \{ margin-top: 26px; \}/);
-    assert.match(css, /\.ai-queue-row\.drop-gap-after \{ margin-bottom: 26px; \}/);
-    assert.equal(/\.ai-queue-row\.drop-before\b/.test(css), false);
+    assert.match(css, /\.ai-queue-row \{ transition: transform/);
+    assert.equal(/drop-gap/.test(css), false);
 });
 
 test('startRound：第 2 次及以后请求前 drain，且先落盘再组装请求', () => {
@@ -381,7 +387,7 @@ test('上下文弹层「压缩上下文」按钮：生成中改为排队态，�
     assert.match(css, /\.ai-ctx-banner-btn\.is-queued/);
 });
 
-test('停止后暂停队列：横幅 + 【继续】按钮 + composer 直发绕过队列', () => {
+test('停止后暂停队列：横幅 + 【继续】按钮 + 用户主动提交解除暂停', () => {
     // 队列渲染：暂停态横幅（已停止 badge + 继续按钮），点击解除暂停并冲刷
     const render = sliceBetween(queue, 'function renderMessageQueue() {', 'function enqueueComposerMessage(opts: any) {');
     assert.match(render, /queuePaused\.has\(session\.id\)/);
@@ -403,16 +409,20 @@ test('停止后暂停队列：横幅 + 【继续】按钮 + composer 直发绕�
     // 抢占绕过暂停：清 pauseOnce + 清暂停态（抢占 = 立即发出 + 后续自动冲刷）
     assert.match(queue, /preemptStream\.pauseOnce = false;/);
     assert.match(queue, /queuePaused\.delete\(session\.id\);/);
-    // composer 直发成功后解除暂停（否则该会话排队/插话手势永久失效）
+    // composer 直发成功后解除暂停（否则该会话排队消息一直停着，等不到自动冲刷）
     assert.match(composer, /if \(sent\) clearPause\(String\(\(busySession \|\| \{\}\)\.id\)\);/);
     assert.match(composer, /clearPause: \(sessionId: string\) => void;/);
-    // composer：忙 + 暂停态 → 直发（绕过排队 / 插话 / 抢占三手势）
+    // composer：生成中一律走三手势（**暂停态不再降级成直发**——那样必撞内核忙闸）
     const send = sliceFunction(composer, 'async function sendComposerMessage(text: any, ev?: any) {');
-    assert.match(send, /isSessionBusy\(\(busySession \|\| \{\}\)\.id\) && !isQueuePaused\(String\(\(busySession \|\| \{\}\)\.id\)\)/);
+    assert.match(send, /if \(isTurnBlocked\(String\(\(busySession \|\| \{\}\)\.id\)\)\) \{/);
     const key = sliceBetween(composer, 'function handleComposerKey(e: any) {', 'function currentQueueItems()');
-    assert.match(key, /isSessionBusy\(\(busySession \|\| \{\}\)\.id\) && !isQueuePaused\(String\(\(busySession \|\| \{\}\)\.id\)\)/);
-    // composer deps 契约带 isQueuePaused
-    assert.match(composer, /isQueuePaused: \(sessionId: string\) => boolean;/);
+    assert.match(key, /if \(isTurnBlocked\(String\(\(busySession \|\| \{\}\)\.id\)\)\) \{/);
+    // 门禁必须与起轮内核同源（忙 / 压缩准备 / 重读），否则「composer 以为空闲 → 直发 → 内核 busy」
+    assert.match(composer, /isTurnBlocked\?: \(sessionId: string\) => boolean;/);
+    assert.match(panel, /isTurnBlocked: \(id\) => \{[\s\S]{0,160}includeCompactStarting: true[\s\S]{0,160}isSessionReloading\(key\)/);
+    // 用户主动提交（排队 / 插话）解除遗留的暂停态，否则条目进去也不会被冲刷
+    assert.match(queue, /releasePauseForSubmit\(session && session\.id\);/);
+    assert.match(queue, /releasePauseForSubmit\(session\.id\);/);
 });
 
 test('接线：composer 拿到 preempt，队列壳导出 steer 车道与手势 API', () => {

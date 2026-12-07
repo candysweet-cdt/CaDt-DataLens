@@ -1,0 +1,456 @@
+// core/ui/drag-reorder.ts：通用拖拽排序内核（HTML5 DnD）。
+// 起拖时一次性快照各项几何，拖动中只按指针位置算落点、drop 消费记录的意图；
+// 让位用 transform 平移、不参与判定——避免「让位动画把目标从指针下推开」造成的抖动与错位。
+
+export type DragAxis = 'x' | 'y';
+
+/** 一项在滚动内容坐标系里的区间（start = 起点，size = 尺寸；横轴按左/宽，纵轴按上/高）。 */
+export interface DragAxisRect {
+    id: string;
+    start: number;
+    size: number;
+}
+
+export interface DragDropTarget {
+    targetId: string;
+    before: boolean;
+}
+
+export interface DragShift {
+    id: string;
+    delta: number;
+}
+
+export interface DragReorderOptions {
+    /** 列表容器：拖拽事件在这里委托，测量范围也限定在它内部。 */
+    container: HTMLElement;
+    /** 列表项选择器（只作为落点的项）。 */
+    itemSelector: string;
+    /** 拖动手柄选择器；缺省 = 整项可拖。 */
+    handleSelector?: string;
+    axis?: DragAxis;
+    /** 让位呈现：shift = 平移中间项腾出槽位（同尺寸列表）；line = 只在目标位置画插入线（尺寸不一时更准）。 */
+    mode?: 'shift' | 'line';
+    /** 从元素取稳定 id；缺省按 dataset.dragId / id / docId / queueId / profileId / nfmId 依次取。 */
+    idOf?: (el: HTMLElement) => string;
+    canDrag?: (el: HTMLElement, id: string) => boolean;
+    /** 返回 false 的落点不显示让位、也不接受 drop（例如跨车道不允许排序）。 */
+    canDrop?: (draggedId: string, targetId: string, before: boolean) => boolean;
+    onDrop: (draggedId: string, targetId: string, before: boolean) => void;
+    onDragStart?: (id: string, el: HTMLElement, event: DragEvent) => void;
+    /** 每次 dragover（含自动滚动的重算）后回调；宿主可在这里 stopPropagation 挡住外层落区。 */
+    onDragOver?: (event: DragEvent, target: DragDropTarget | null) => void;
+    onDragEnd?: (id: string, dropped: boolean) => void;
+    draggingClass?: string;
+    shiftClass?: string;
+    /** 拖到容器（或最近滚动容器）边缘时自动滚动，默认开启。 */
+    autoScroll?: boolean;
+    /** 边缘触发宽度（px），默认 28。 */
+    scrollEdge?: number;
+    /** dragstart 写入的 MIME，默认 application/x-cadt-reorder（不用 text/plain，避免拖到编辑器插入文本）。 */
+    mime?: string;
+}
+
+export interface DragReorderHandle {
+    isDragging: () => boolean;
+    /** 重建 DOM 后补一次 draggable 属性（内核也有 MutationObserver，通常不需要手动调）。 */
+    refresh: () => void;
+    destroy: () => void;
+}
+
+function defaultIdOf(el: HTMLElement): string {
+    const d = el.dataset;
+    return d.dragId || d.id || d.docId || d.queueId || d.profileId || d.nfmId || '';
+}
+
+function measureGap(rects: readonly DragAxisRect[], index: number): number {
+    const next = rects[index + 1];
+    if (next) {
+        const gap = next.start - (rects[index].start + rects[index].size);
+        if (gap > 0) return gap;
+    }
+    const prev = rects[index - 1];
+    if (prev) {
+        const gap = rects[index].start - (prev.start + prev.size);
+        if (gap > 0) return gap;
+    }
+    return 0;
+}
+
+/**
+ * 指针落点 → 插到哪一项之前/之后。
+ * rects 必须按 start 升序，且包含拖动项（函数内部会把它排除）。
+ * 判定用起拖时的快照中线，与当前布局/动画无关；指针越过线才换目标，不会来回跳。
+ */
+export function computeDropTarget(
+    rects: readonly DragAxisRect[],
+    draggedId: string,
+    pointer: number,
+): DragDropTarget | null {
+    const rest = rects.filter((rect) => rect.id !== draggedId);
+    if (!rest.length) return null;
+    for (const rect of rest) {
+        if (pointer < rect.start + rect.size / 2) return {targetId: rect.id, before: true};
+    }
+    return {targetId: rest[rest.length - 1].id, before: false};
+}
+
+/**
+ * 让位方案：把「拖动项移走后、插入点之前/之后」的那一段项整体平移一个槽位。
+ * 返回需要平移的项与位移（不含拖动项本身）；空数组 = 位置没变，不用动。
+ */
+export function computeShifts(
+    rects: readonly DragAxisRect[],
+    draggedId: string,
+    target: DragDropTarget,
+): DragShift[] {
+    const from = rects.findIndex((rect) => rect.id === draggedId);
+    if (from < 0 || target.targetId === draggedId) return [];
+    const rest = rects.filter((_, index) => index !== from);
+    let insert = rest.findIndex((rect) => rect.id === target.targetId);
+    if (insert < 0) return [];
+    if (!target.before) insert += 1;
+    // 移除自身后，插入到 from 这个下标 = 原地不动。
+    if (insert === from) return [];
+    const shift = rects[from].size + measureGap(rects, from);
+    const out: DragShift[] = [];
+    if (insert > from) {
+        for (let i = from; i < insert && i < rest.length; i += 1) out.push({id: rest[i].id, delta: -shift});
+    } else {
+        for (let i = insert; i < from; i += 1) out.push({id: rest[i].id, delta: shift});
+    }
+    return out;
+}
+
+export function createDragReorder(options: DragReorderOptions): DragReorderHandle {
+    const {
+        container,
+        itemSelector,
+        handleSelector = '',
+        axis = 'y',
+        mode = 'shift',
+        onDrop,
+        onDragStart,
+        onDragOver,
+        onDragEnd,
+        autoScroll = true,
+        scrollEdge = 28,
+    } = options;
+    const idOf = options.idOf || defaultIdOf;
+    const draggingClass = options.draggingClass || 'drag-reorder-src';
+    const shiftClass = options.shiftClass || 'drag-reorder-shift';
+    const mime = options.mime || 'application/x-cadt-reorder';
+
+    let draggingId = '';
+    let draggedEl: HTMLElement | null = null;
+    let rects: DragAxisRect[] = [];
+    let target: DragDropTarget | null = null;
+    let dropped = false;
+    let lastX = 0;
+    let lastY = 0;
+    let scrollDir = 0;
+    let scrollRaf = 0;
+    let scroller: HTMLElement = container;
+    const shifted = new Set<HTMLElement>();
+    let indicatedEl: HTMLElement | null = null;
+    let destroyed = false;
+
+    function itemOf(node: EventTarget | null): HTMLElement | null {
+        if (!(node instanceof Element)) return null;
+        const item = node.closest(itemSelector);
+        return item && item instanceof HTMLElement && container.contains(item) ? item : null;
+    }
+
+    function handleOf(node: EventTarget | null): Element | null {
+        if (!handleSelector) return null;
+        return node instanceof Element ? node.closest(handleSelector) : null;
+    }
+
+    function collectItems(): Array<[HTMLElement, string]> {
+        const out: Array<[HTMLElement, string]> = [];
+        for (const node of container.querySelectorAll(itemSelector)) {
+            if (!(node instanceof HTMLElement)) continue;
+            const id = idOf(node);
+            if (id) out.push([node, id]);
+        }
+        return out;
+    }
+
+    function resolveScroller(): HTMLElement {
+        let node: HTMLElement | null = container;
+        while (node && node !== document.body) {
+            const style = getComputedStyle(node);
+            const overflow = axis === 'x' ? style.overflowX : style.overflowY;
+            const scrollable = axis === 'x' ? node.scrollWidth > node.clientWidth : node.scrollHeight > node.clientHeight;
+            if ((overflow === 'auto' || overflow === 'scroll') && scrollable) return node;
+            node = node.parentElement;
+        }
+        return container;
+    }
+
+    function contentPointer(clientX: number, clientY: number): number {
+        const box = scroller.getBoundingClientRect();
+        const scroll = axis === 'x' ? scroller.scrollLeft : scroller.scrollTop;
+        return (axis === 'x' ? clientX - box.left : clientY - box.top) + scroll;
+    }
+
+    function measure(): void {
+        scroller = resolveScroller();
+        const box = scroller.getBoundingClientRect();
+        const scroll = axis === 'x' ? scroller.scrollLeft : scroller.scrollTop;
+        const base = axis === 'x' ? box.left : box.top;
+        rects = collectItems().map(([el, id]) => {
+            const rect = el.getBoundingClientRect();
+            return {
+                id,
+                start: (axis === 'x' ? rect.left : rect.top) - base + scroll,
+                size: axis === 'x' ? rect.width : rect.height,
+            };
+        }).sort((a, b) => a.start - b.start);
+    }
+
+    function clearShifts(): void {
+        for (const el of shifted) {
+            el.style.transform = '';
+            el.classList.remove(shiftClass);
+        }
+        shifted.clear();
+        if (indicatedEl) {
+            indicatedEl.classList.remove('drag-reorder-before', 'drag-reorder-after');
+            indicatedEl = null;
+        }
+    }
+
+    function renderShifts(): void {
+        if (mode === 'line') {
+            const wanted = target ? target.targetId : '';
+            const hit = wanted ? collectItems().find(([, id]) => id === wanted) : undefined;
+            const el = hit ? hit[0] : null;
+            if (indicatedEl && indicatedEl !== el) {
+                indicatedEl.classList.remove('drag-reorder-before', 'drag-reorder-after');
+                indicatedEl = null;
+            }
+            if (el && target) {
+                el.classList.toggle('drag-reorder-before', target.before);
+                el.classList.toggle('drag-reorder-after', !target.before);
+                indicatedEl = el;
+            }
+            return;
+        }
+        const desired = target ? computeShifts(rects, draggingId, target) : [];
+        const byId = new Map(desired.map((item) => [item.id, item.delta]));
+        for (const [el, id] of collectItems()) {
+            const delta = byId.get(id);
+            if (delta) {
+                if (!shifted.has(el)) {
+                    el.classList.add(shiftClass);
+                    shifted.add(el);
+                }
+                el.style.transform = axis === 'x' ? `translateX(${delta}px)` : `translateY(${delta}px)`;
+            } else if (shifted.has(el)) {
+                el.style.transform = '';
+                el.classList.remove(shiftClass);
+                shifted.delete(el);
+            }
+        }
+    }
+
+    function setTarget(next: DragDropTarget | null): void {
+        if (next && draggingId && next.targetId === draggingId) next = null;
+        const same = (!next && !target) || (!!next && !!target &&
+            next.targetId === target.targetId && next.before === target.before);
+        if (same) return;
+        target = next;
+        renderShifts();
+    }
+
+    function updateTarget(clientX: number, clientY: number): void {
+        lastX = clientX;
+        lastY = clientY;
+        const next = computeDropTarget(rects, draggingId, contentPointer(clientX, clientY));
+        if (next && options.canDrop && !options.canDrop(draggingId, next.targetId, next.before)) {
+            setTarget(null);
+            return;
+        }
+        setTarget(next);
+    }
+
+    function edgeSpeed(client: number): number {
+        const box = scroller.getBoundingClientRect();
+        const lead = (axis === 'x' ? client - box.left : client - box.top);
+        const trail = (axis === 'x' ? box.right - client : box.bottom - client);
+        if (lead < scrollEdge) return -Math.min(18, Math.ceil((scrollEdge - lead) / 2));
+        if (trail < scrollEdge) return Math.min(18, Math.ceil((scrollEdge - trail) / 2));
+        return 0;
+    }
+
+    function cancelScroll(): void {
+        if (scrollRaf) {
+            cancelAnimationFrame(scrollRaf);
+            scrollRaf = 0;
+        }
+        scrollDir = 0;
+    }
+
+    function scrollTick(): void {
+        scrollRaf = 0;
+        if (destroyed || !draggingId || !scrollDir) return;
+        const before = axis === 'x' ? scroller.scrollLeft : scroller.scrollTop;
+        if (axis === 'x') scroller.scrollLeft = before + scrollDir;
+        else scroller.scrollTop = before + scrollDir;
+        const after = axis === 'x' ? scroller.scrollLeft : scroller.scrollTop;
+        if (after !== before) updateTarget(lastX, lastY);
+        if (scrollDir) scrollRaf = requestAnimationFrame(scrollTick);
+    }
+
+    function ensureScroll(): void {
+        if (!scrollRaf && scrollDir) scrollRaf = requestAnimationFrame(scrollTick);
+    }
+
+    function cleanup(): void {
+        const id = draggingId;
+        const wasDropped = dropped;
+        draggingId = '';
+        dropped = false;
+        cancelScroll();
+        clearShifts();
+        if (draggedEl) {
+            draggedEl.classList.remove(draggingClass);
+            draggedEl = null;
+        }
+        target = null;
+        rects = [];
+        container.removeAttribute('data-drag-axis');
+        if (id) onDragEnd?.(id, wasDropped);
+    }
+
+    function handleDragStart(event: DragEvent): void {
+        if (destroyed || draggingId) return;
+        const item = itemOf(event.target);
+        if (!item) return;
+        if (handleSelector && !handleOf(event.target)) return;
+        const id = idOf(item);
+        if (!id) return;
+        if (options.canDrag && !options.canDrag(item, id)) return;
+        draggingId = id;
+        draggedEl = item;
+        dropped = false;
+        clearShifts();
+        container.setAttribute('data-drag-axis', axis);
+        measure();
+        if (!rects.some((rect) => rect.id === id)) {
+            draggingId = '';
+            draggedEl = null;
+            container.removeAttribute('data-drag-axis');
+            return;
+        }
+        if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = 'move';
+            try {
+                event.dataTransfer.setData(mime, id);
+            } catch (err) {
+                // 浏览器拒绝自定义 MIME 时仍可拖（拖拽靠内存里的 draggingId），不阻断排序
+            }
+            const box = item.getBoundingClientRect();
+            try {
+                event.dataTransfer.setDragImage(
+                    item,
+                    Math.max(0, Math.min(box.width, event.clientX - box.left)),
+                    Math.max(0, Math.min(box.height, event.clientY - box.top)),
+                );
+            } catch (err) {
+                // 拖动预览不是排序必需：生成失败时退回浏览器默认拖影
+            }
+        }
+        item.classList.add(draggingClass);
+        onDragStart?.(id, item, event);
+    }
+
+    function handleDragOver(event: DragEvent): void {
+        if (destroyed || !draggingId) return;
+        const next = computeDropTarget(rects, draggingId, contentPointer(event.clientX, event.clientY));
+        const accepted = !!next && (!options.canDrop || options.canDrop(draggingId, next.targetId, next.before));
+        if (accepted) {
+            event.preventDefault();
+            if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        } else if (event.dataTransfer) {
+            event.dataTransfer.dropEffect = 'none';
+        }
+        updateTarget(event.clientX, event.clientY);
+        if (autoScroll) {
+            scrollDir = edgeSpeed(axis === 'x' ? event.clientX : event.clientY);
+            if (scrollDir) ensureScroll();
+            else cancelScroll();
+        }
+        onDragOver?.(event, target);
+    }
+
+    function handleDrop(event: DragEvent): void {
+        if (destroyed || !draggingId) return;
+        const id = draggingId;
+        let hit = target;
+        if (!hit) {
+            // 没经过 dragover 的兜底：仍用起拖快照算，不读当前（可能已被动画推开的）布局
+            hit = computeDropTarget(rects, id, contentPointer(event.clientX, event.clientY));
+            if (hit && options.canDrop && !options.canDrop(id, hit.targetId, hit.before)) hit = null;
+        }
+        if (hit && hit.targetId !== id) {
+            event.preventDefault();
+            dropped = true;
+            try {
+                onDrop(id, hit.targetId, hit.before);
+            } catch (err) {
+                console.warn('drag-reorder: onDrop 回调失败', err);
+            }
+        }
+        cleanup();
+    }
+
+    function handleDragLeave(event: DragEvent): void {
+        if (!draggingId) return;
+        if (event.relatedTarget instanceof Node && container.contains(event.relatedTarget)) return;
+        cancelScroll();
+    }
+
+    const handleDocumentDragEnd = (): void => {
+        // dragstart 的源被重绘换掉时容器上的 dragend 会丢：document 兜底清理，避免状态卡死
+        if (!destroyed && draggingId) cleanup();
+    };
+
+    function syncDraggable(): void {
+        if (destroyed) return;
+        const selector = handleSelector || itemSelector;
+        for (const node of container.querySelectorAll(selector)) {
+            if (node instanceof HTMLElement && !node.draggable) node.draggable = true;
+        }
+    }
+
+    let observer: MutationObserver | null = null;
+    if (typeof MutationObserver === 'function') {
+        observer = new MutationObserver(() => syncDraggable());
+        observer.observe(container, {childList: true, subtree: true});
+    }
+    syncDraggable();
+
+    container.addEventListener('dragstart', handleDragStart);
+    container.addEventListener('dragover', handleDragOver);
+    container.addEventListener('drop', handleDrop);
+    container.addEventListener('dragleave', handleDragLeave);
+    document.addEventListener('dragend', handleDocumentDragEnd, true);
+
+    return {
+        isDragging: () => !!draggingId,
+        refresh: syncDraggable,
+        destroy() {
+            if (destroyed) return;
+            destroyed = true;
+            cleanup();
+            if (observer) observer.disconnect();
+            container.removeEventListener('dragstart', handleDragStart);
+            container.removeEventListener('dragover', handleDragOver);
+            container.removeEventListener('drop', handleDrop);
+            container.removeEventListener('dragleave', handleDragLeave);
+            document.removeEventListener('dragend', handleDocumentDragEnd, true);
+        },
+    };
+}

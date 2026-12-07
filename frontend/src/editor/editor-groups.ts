@@ -7,6 +7,8 @@ import {createEditorUtil, splitMaskBorderRadius} from './engine/editor-util.ts';
 import {bindDocComposition} from './engine/doc-auto-save.ts';
 import DOMPurify from 'dompurify';
 import {iconSvg} from '../core/icons.ts';
+import {createDragReorder} from '../core/ui/drag-reorder.ts';
+import type {DragReorderHandle} from '../core/ui/drag-reorder.ts';
 import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
 import {isBlankDraftText} from '../core/scratch.ts';
 import {createEditorAceHooks} from './engine/editor-ace-hooks.ts';
@@ -174,7 +176,6 @@ export function createEditorGroups(deps: EditorGroupsDeps) {
         capturePreviewScroll: (doc: any) => splitPreview.capturePreviewScroll(doc),
     }));
     const {
-        clearTabDropGaps,
         groupDocs,
         leafDepth,
         splitReplaceLeaf,
@@ -214,22 +215,49 @@ let groupSeq = 0;
 let dragTabId: any = null;
 let dragTabGroupId: any = null;
 let dropZone: any = null;
-// 标签组内拖动排序的待提交意图：dragover 时记下「插到哪个标签前/后」，drop 时消费。
-// 必须独立于落点元素保存——让位动画（.drop-gap 的 margin）会把目标标签从鼠标底下
-// 推开，drop 因此落在让位出来的 .etabs 空白区而非标签上；若只信落点元素就换不了序。
-let pendingTabDrop: any = null; // {gid, targetId, before}
+// 每个标签条一个排序内核实例；renderEditorLayout 重建 DOM 时统一销毁（旧实例挂在脱离节点上会泄漏）。
+let tabReorders: DragReorderHandle[] = [];
 
+function disposeTabReorders() {
+    for (const handle of tabReorders) handle.destroy();
+    tabReorders = [];
+}
 
-// 提交组内排序：drop 落在标签或标签条空白区都走这里，消费同一份意图。
-function commitTabDrop(gid: any) {
-    const pending = pendingTabDrop;
-    pendingTabDrop = null;
-    const srcId = dragTabId;
-    dragTabId = null;
-    dragTabGroupId = null;
-    clearTabDropGaps();
-    if (!pending || pending.gid !== gid || !srcId || pending.targetId === srcId) return;
-    moveTabInGroup(gid, srcId, pending.targetId, pending.before);
+// 组内排序：内核起拖时快照标签几何，drop 只消费记录的意图，不再读被让位动画推开的实时 rect。
+// 指针离开标签条进入内容区后 strip 不再收到 dragover，分栏落区由 wireHostDnd 接管。
+function mountTabReorder(strip: any, gid: any, g: any) {
+    if (!g) return;
+    const docIdOf = (rawId: string) => {
+        const found = deps.docs.find((doc: any) => String(doc.id) === rawId);
+        return found ? found.id : rawId;
+    };
+    tabReorders.push(createDragReorder({
+        container: strip,
+        itemSelector: '.tab[data-doc-id]',
+        axis: 'x',
+        // 标签宽度不一：统一平移会让相邻标签重叠，用插入线更准（VS Code 同款）
+        mode: 'line',
+        onDragStart: (rawId: string) => {
+            dragTabId = docIdOf(rawId);
+            dragTabGroupId = gid;
+            hideSplitMask();
+            dropZone = null;
+        },
+        onDragOver: (event: DragEvent) => {
+            // 标签条上的拖动只排序：挡住 host 的分栏落区，避免同时闪出分栏遮罩
+            event.stopPropagation();
+        },
+        onDrop: (draggedId: string, targetId: string, before: boolean) => {
+            // 内核先收尾再重建标签条：moveTabInGroup → renderTabs 会销毁当前实例
+            queueMicrotask(() => moveTabInGroup(gid, docIdOf(draggedId), docIdOf(targetId), before));
+        },
+        onDragEnd: () => {
+            dragTabId = null;
+            dragTabGroupId = null;
+            hideSplitMask();
+            dropZone = null;
+        },
+    }));
 }
 const SPLIT_MAX_DEPTH = 3;
 const SPLIT_MIN_W = 240;
@@ -616,6 +644,7 @@ function renderEditorLayout() {
     // 预览滚动位置存进 doc：整段重建会把 pane 摘除插回、DOM scrollTop 归零。
     // 只对活动 doc capture——非活动 doc 的 pane 隐藏，DOM scrollTop 已归零，读了会覆盖持久值。
     if (deps.file) capturePreviewScroll(deps.file);
+    disposeTabReorders();
     deps.els.editor.textContent = '';
     const root = splitRoot || (focusedGroupId || (editorGroups[0] && editorGroups[0].id));
     if (!root || !editorGroups.length) return;
@@ -717,26 +746,13 @@ function buildGroup(parent: any, gid: any) {
     wrap.dataset.gid = gid;
     const strip = document.createElement('div');
     strip.className = 'etabs';
-    // 组内拖动排序兜底：让位动画会把目标标签从鼠标底下滑开，drop 常落在让位出来的
-    // .etabs 空白区。这里在标签条层 preventDefault 让 drop 生效，并提交 dragover 时
-    // 已记录的意图（dragTabId 非空 = 本组标签在拖，避免接住外部文件拖放）。
-    strip.addEventListener('dragover', (e: any) => {
-        if (dragTabId === null || dragTabGroupId !== gid) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-    });
-    strip.addEventListener('drop', (e: any) => {
-        if (dragTabId === null || dragTabGroupId !== gid) return;
-        e.preventDefault();
-        e.stopPropagation();
-        commitTabDrop(gid);
-    });
     const single = editorGroups.length === 1 && !splitRoot;
     const hide = !g || !g.docIds.length || (deps.settings.openMode === 'window' && g.docIds.length === 1 && single);
     if (hide) strip.classList.add('hidden');
     const host = document.createElement('div');
     host.className = 'ehost';
     if (g) for (const d of groupDocs(g)) strip.appendChild(buildGroupTab(g, d, strip));
+    mountTabReorder(strip, gid, g);
     wrap.append(strip, host);
     wireHostDnd(host, gid);
     host.addEventListener('mousedown', () => {
@@ -1001,52 +1017,8 @@ function buildGroupTab(g: any, doc: any, strip: any) {
             requestCloseDoc(doc);
         }
     });
-    // 拖动：组内排序 + 跨区拖出分栏
-    tab.draggable = true;
-    tab.addEventListener('dragstart', (e: any) => {
-        dragTabId = doc.id;
-        dragTabGroupId = g.id;
-        pendingTabDrop = null;
-        tab.classList.add('dragging');
-        e.dataTransfer.effectAllowed = 'move';
-        // 用自定义 MIME 而非 text/plain：后者会让拖到 Ace 编辑器松手时把 doc.id 当文本
-        // 插入正文（用户实测出现孤立数字）。应用内拖拽靠 dragTabId 变量传递，这里只是
-        // 满足部分浏览器「不 setData 就不允许拖动」的要求（同 core/drop-mime.js 的理由）。
-        try { e.dataTransfer.setData('application/x-cadt-tab', String(doc.id)); } catch (err) {}
-    });
-    tab.addEventListener('dragend', () => {
-        dragTabId = null;
-        dragTabGroupId = null;
-        pendingTabDrop = null;
-        tab.classList.remove('dragging');
-        clearTabDropGaps(strip);
-        hideSplitMask();
-        dropZone = null;
-    });
-    // dragover 只记录意图 + 画让位，不在这里决定排序：让位动画会把目标从鼠标底下滑走，
-    // 真正落点可能是让位出来的空白区；排序统一在 drop（标签或标签条兜底）时提交。
-    tab.addEventListener('dragover', (e: any) => {
-        if (dragTabId === null || dragTabGroupId !== g.id || dragTabId === doc.id) return;
-        e.preventDefault();
-        e.stopPropagation();
-        e.dataTransfer.dropEffect = 'move';
-        const r = tab.getBoundingClientRect();
-        const before = e.clientX < r.x + r.width / 2;
-        pendingTabDrop = {gid: g.id, targetId: doc.id, before};
-        clearTabDropGaps(strip);
-        if (before) tab.classList.add('drop-gap-before');
-        else {
-            const next = tab.nextElementSibling;
-            if (next && next.classList.contains('tab')) next.classList.add('drop-gap-before');
-            else tab.classList.add('drop-gap-after');
-        }
-    });
-    tab.addEventListener('drop', (e: any) => {
-        if (dragTabId === null || dragTabGroupId !== g.id) return;
-        e.preventDefault();
-        e.stopPropagation();
-        commitTabDrop(g.id);
-    });
+    // 拖动：组内排序交给 mountTabReorder 的内核（快照几何 + 意图消费）；
+    // 跨区拖出分栏由 wireHostDnd 在内容区接管（指针离开标签条后 strip 不再收 dragover）。
     return tab;
 }
 
@@ -1206,7 +1178,7 @@ function performDrop(dz: any, srcId: any) {
         return;
     }
     // center 落点：跨组 = 把该标签移动到目标组（合回去，源组空了由 moveDocToGroup 收缩 splitRoot）；
-    // 同组 = 只激活。同组排序由 tab/strip 的 commitTabDrop 消费 pendingTabDrop，不进这里。
+    // 同组 = 只激活。同组排序由标签条内核（mountTabReorder）在 drop 时直接提交，不进这里。
     if (dz.zone === 'center') {
         if (dz.gid !== srcG.id) moveDocToGroup(doc.id, dz.gid);
         else { activateDoc(doc); renderTabs(); }

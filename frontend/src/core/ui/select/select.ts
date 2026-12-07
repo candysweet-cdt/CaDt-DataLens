@@ -1,0 +1,695 @@
+// select.ts：统一下拉的控制器——持有状态、开合、键盘、搜索与定位。
+// 面板是全局单例（#set-select-pop），同一时刻只有一个实例打开；打开时按模式重建内部子树
+// （搜索框 / 列表 / 脚注），关闭时清空。收口走 overlayStack（Esc 栈序 + 外点关闭），
+// 定位走 select-model 的纯函数（与旧 select-dropdown 的几何逐值一致，align 默认 auto）。
+//
+// 值真源是内部 selected 集合。原生 select 只是影子：单选劫持 value/selectedIndex 的 setter
+// 承接旧调用方的直接赋值，多选逐 option.selected 回写；用户提交时写影子并派发一次
+// input/change，程序化写入静默（不回调 onChange，见设计稿 §8 的事件矩阵）。
+
+import {overlayStack} from '../overlay-stack.ts';
+import {createSearchInput, createTrigger, renderFoot, renderOptions, syncTipFromSpans, syncTrigger} from './select-dom.ts';
+import type {TriggerParts} from './select-dom.ts';
+import {
+    buildChange, computePanelGeometry, computePanelWidth, countSelectable, edgeEnabledIndex,
+    filterItems, groupItems, nextEnabledIndex, normalizeItems, orderedItems, orderedValues,
+    resolveSearchable, resolveTriggerText, widenRatioFromOptions, widenRatioOf,
+} from './select-model.ts';
+import type {SelectGroup} from './select-model.ts';
+import type {
+    SelectChange, SelectControl, SelectOption, SelectOptions, SelectValue, SelectWidthOptions,
+} from './select-types.ts';
+import {SELECT_ICON_SIZE, SELECT_LIMITS, SELECT_WIDEN_DEFAULT} from './select-types.ts';
+
+const PANEL_ID = 'set-select-pop';
+
+type PanelParts = {
+    search: HTMLInputElement | null;
+    list: HTMLElement;
+    foot: HTMLElement | null;
+};
+
+type Instance = {
+    o: SelectOptions;
+    dom: TriggerParts;
+    native: HTMLSelectElement | null;
+    items: SelectOption[];
+    selected: Set<SelectValue>;
+    groups: SelectGroup[];
+    flat: SelectOption[];
+    disabled: boolean;
+    searchInput: HTMLInputElement | null;
+    activeIndex: number;
+    typeahead: string;
+    typeaheadTimer: ReturnType<typeof setTimeout> | 0;
+    handle: { dispose: Function; } | null;
+    bindings: Array<() => void>;
+};
+
+let panelEl: HTMLElement | null = null;
+let parts: PanelParts | null = null;
+let active: Instance | null = null;
+let stackHandle: { dispose: Function; } | null = null;
+let anchorObserver: MutationObserver | null = null;
+let rafId = 0;
+
+/** 影子 select → 实例，供 refreshSelect 等旧入口找回核心。 */
+const byNative = new WeakMap<HTMLSelectElement, Instance>();
+/** 实例 → 控制对象，供 destroy 后清理。 */
+const controls = new WeakMap<Instance, SelectControl>();
+
+// ---- 面板（全局单例） ----
+
+function ensurePanel(): HTMLElement {
+    if (panelEl && panelEl.isConnected) return panelEl;
+    panelEl = document.createElement('div');
+    panelEl.id = PANEL_ID;
+    panelEl.className = 'set-select-pop';
+    panelEl.setAttribute('role', 'listbox');
+    panelEl.setAttribute('aria-label', '选项');
+    panelEl.tabIndex = -1;
+    panelEl.addEventListener('keydown', onPanelKeydown);
+    document.body.appendChild(panelEl);
+    return panelEl;
+}
+
+/** 按当前模式重建面板内部结构；单选不建搜索与脚注。 */
+function buildPanel(inst: Instance): PanelParts {
+    const panel = ensurePanel();
+    panel.innerHTML = '';
+    panel.classList.toggle('ss-wrap', widenRatioFromOptions(inst.o) > 1 || inst.o.panelWidth === 'content');
+    panel.setAttribute('aria-multiselectable', inst.o.multiple ? 'true' : 'false');
+
+    const searchable = resolveSearchable(inst.o, inst.items.length);
+    let search: HTMLInputElement | null = null;
+    if (searchable) {
+        search = createSearchInput(inst.o);
+        search.value = '';
+        search.addEventListener('input', () => {
+            renderList(inst);
+            positionActive();
+        });
+        search.addEventListener('keydown', onSearchKeydown);
+        search.addEventListener('compositionstart', () => {
+            inst.typeahead = '\u0000';
+        });
+        search.addEventListener('compositionend', () => {
+            inst.typeahead = '';
+            renderList(inst);
+            positionActive();
+        });
+        panel.append(search);
+    }
+    inst.searchInput = search;
+
+    const list = document.createElement('div');
+    list.className = 'ss-list';
+    panel.append(list);
+
+    let foot: HTMLElement | null = null;
+    if (inst.o.multiple) {
+        foot = document.createElement('div');
+        foot.className = 'ss-foot';
+        panel.append(foot);
+    }
+    parts = {search, list, foot};
+    return parts;
+}
+
+// ---- 渲染 ----
+
+function renderList(inst: Instance): void {
+    if (!parts) return;
+    const query = inst.searchInput ? inst.searchInput.value : '';
+    inst.groups = filterItems(inst.items, query, {
+        search: inst.o.search,
+        scope: inst.o.searchScope,
+        groupBy: inst.o.groupBy,
+    });
+    const prevValue = inst.flat[inst.activeIndex] ? inst.flat[inst.activeIndex].value : '';
+    inst.flat = renderOptions(parts.list, inst.groups, {
+        multiple: !!inst.o.multiple,
+        selected: inst.selected,
+        iconSize: inst.o.iconSize == null ? SELECT_ICON_SIZE : inst.o.iconSize,
+        onPick: (value) => pick(inst, value),
+        onHover: (index) => setActiveIndex(inst, index, false),
+    }, inst.o.emptyText == null ? (inst.o.multiple ? '无匹配项' : '无可用选项') : String(inst.o.emptyText));
+    // 重绘后按值找回高亮（多选勾选后面板不关，键盘位置不该丢）
+    const keep = prevValue ? inst.flat.findIndex((it) => it.value === prevValue) : -1;
+    if (keep >= 0) setActiveIndex(inst, keep, false);
+    else inst.activeIndex = -1;
+    renderFootIfNeeded(inst);
+}
+
+function renderFootIfNeeded(inst: Instance): void {
+    if (!parts || !parts.foot) return;
+    const total = countSelectable(inst.groups);
+    renderFoot(parts.foot, {
+        count: inst.selected.size,
+        total,
+        selectAll: !!inst.o.selectAll,
+    }, {
+        onClear: () => {
+            if (!inst.selected.size) return;
+            const removed = orderedValues(inst.items, inst.selected)[0];
+            inst.selected.clear();
+            commit(inst, {removed, source: 'user'}, false);
+        },
+        onSelectAll: () => {
+            const values = inst.groups.flatMap((g) => g.items.filter((it) => !it.disabled).map((it) => it.value));
+            const max = inst.o.maxSelected;
+            for (const v of values) {
+                if (max != null && inst.selected.size >= max) break;
+                inst.selected.add(v);
+            }
+            commit(inst, {source: 'user'}, false);
+        },
+    });
+}
+
+/** 同步触发器文案与开合态。 */
+function syncTriggerText(inst: Instance): void {
+    const picked = orderedItems(inst.items, inst.selected);
+    syncTrigger(inst.dom, resolveTriggerText(picked, inst.o), {open: active === inst, disabled: inst.disabled});
+}
+
+// ---- 影子 select ----
+
+/** 新建影子 select（无 optgroup，扁平映射 items）。 */
+function buildNative(inst: Instance): HTMLSelectElement {
+    const sel = document.createElement('select');
+    sel.className = 'set-select-native';
+    if (inst.o.multiple) sel.multiple = true;
+    if (inst.o.id) sel.id = inst.o.id + '-native';
+    sel.tabIndex = -1;
+    sel.setAttribute('aria-hidden', 'true');
+    inst.dom.element.append(sel);
+    return sel;
+}
+
+/** 把 items/selected 写回影子；emit=true 时派发 input+change（用户提交路径）。 */
+function syncNative(inst: Instance, emit: boolean): void {
+    const sel = inst.native;
+    if (!sel) return;
+    // 接管的原生 select 是调用方的数据源（可能带 optgroup / data-subtitle，也可能被外部遍历），
+    // 结构与 items 一致时只同步 selected，不重建；只有 setItems 换了候选才重建。
+    const same = sel.options.length === inst.items.length
+        && [...sel.options].every((node, i) => node.value === inst.items[i].value);
+    if (!same) {
+        sel.innerHTML = '';
+        for (const opt of inst.items) {
+            const node = document.createElement('option');
+            node.value = opt.value;
+            node.textContent = opt.label == null ? opt.value : opt.label;
+            node.selected = inst.selected.has(opt.value);
+            if (opt.disabled) node.disabled = true;
+            sel.append(node);
+        }
+    } else {
+        [...sel.options].forEach((node) => { node.selected = inst.selected.has(node.value); });
+    }
+    if (emit) {
+        sel.dispatchEvent(new Event('input', {bubbles: true}));
+        sel.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+}
+
+/** 单选影子：劫持 value/selectedIndex，让旧调用方的直接赋值同步到核心。 */
+function bindNativeAccessors(inst: Instance): void {
+    const sel = inst.native;
+    if (!sel || inst.o.multiple) return;
+    for (const key of ['value', 'selectedIndex'] as const) {
+        const descriptor = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, key);
+        if (!descriptor?.get || !descriptor.set) continue;
+        const {get, set} = descriptor;
+        Object.defineProperty(sel, key, {
+            configurable: true,
+            get(this: HTMLSelectElement) { return get.call(this); },
+            set(this: HTMLSelectElement, value: any) {
+                set.call(this, value);
+                // 旧调用方会先 replaceChildren 换 options 再赋值（form-controls 的 setOptions），
+                // 所以这里必须按当前 DOM 重建候选，而不是只改选中集合。
+                refreshFromNative(this);
+            },
+        });
+    }
+}
+
+// ---- 提交 ----
+
+function commit(inst: Instance, delta: { added?: SelectValue; removed?: SelectValue; source: 'user' | 'api'; }, emit: boolean): void {
+    syncNative(inst, emit);
+    syncTriggerText(inst);
+    if (active === inst) renderList(inst);
+    const change = buildChange(inst.items, inst.selected, delta.source, delta);
+    if (delta.source === 'user' && typeof inst.o.onChange === 'function') inst.o.onChange(change);
+}
+
+/** 用户点击/键盘选中一行。 */
+function pick(inst: Instance, value: SelectValue): void {
+    const opt = inst.items.find((it) => it.value === value);
+    if (!opt || opt.disabled) return;
+    if (inst.o.multiple) {
+        const had = inst.selected.has(value);
+        if (!had && inst.o.maxSelected != null && inst.selected.size >= inst.o.maxSelected) return;
+        if (had && inst.o.minSelected != null && inst.selected.size <= inst.o.minSelected) return;
+        if (had) inst.selected.delete(value);
+        else inst.selected.add(value);
+        commit(inst, had ? {removed: value, source: 'user'} : {added: value, source: 'user'}, true);
+        return;
+    }
+    if (inst.selected.size === 1 && inst.selected.has(value)) {
+        closeActive();
+        return;
+    }
+    inst.selected.clear();
+    inst.selected.add(value);
+    commit(inst, {added: value, source: 'user'}, true);
+    if (inst.o.closeOnPick !== false) closeActive();
+}
+
+// ---- 键盘 ----
+
+function setActiveIndex(inst: Instance, index: number, scroll: boolean = true): void {
+    if (!parts) return;
+    const rows = [...parts.list.querySelectorAll<HTMLButtonElement>('.ss-opt')];
+    if (!rows.length) return;
+    const next = Math.max(0, Math.min(rows.length - 1, index));
+    inst.activeIndex = next;
+    rows.forEach((row, i) => row.classList.toggle('ss-focus', i === next));
+    const node = rows[next];
+    if (panelEl) panelEl.setAttribute('aria-activedescendant', node.id || (node.id = 'ss-opt-' + next));
+    if (scroll && parts.list) {
+        const top = node.offsetTop;
+        const bottom = top + node.offsetHeight;
+        if (top < parts.list.scrollTop) parts.list.scrollTop = top - 4;
+        else if (bottom > parts.list.scrollTop + parts.list.clientHeight) {
+            parts.list.scrollTop = bottom - parts.list.clientHeight + 4;
+        }
+    }
+}
+
+function moveActive(inst: Instance, delta: number): void {
+    const idx = nextEnabledIndex(inst.flat, inst.activeIndex, delta);
+    if (idx >= 0) setActiveIndex(inst, idx);
+}
+
+function onPanelKeydown(e: KeyboardEvent): void {
+    const inst = active;
+    if (!inst) return;
+    switch (e.key) {
+        case 'ArrowDown': e.preventDefault(); moveActive(inst, 1); break;
+        case 'ArrowUp': e.preventDefault(); moveActive(inst, -1); break;
+        case 'Home': {
+            e.preventDefault();
+            const idx = edgeEnabledIndex(inst.flat, true);
+            if (idx >= 0) setActiveIndex(inst, idx);
+            break;
+        }
+        case 'End': {
+            e.preventDefault();
+            const idx = edgeEnabledIndex(inst.flat, false);
+            if (idx >= 0) setActiveIndex(inst, idx);
+            break;
+        }
+        case 'Enter':
+        case ' ': {
+            if (inst.o.multiple && inst.searchInput && document.activeElement === inst.searchInput) return;
+            e.preventDefault();
+            const node = inst.flat[inst.activeIndex];
+            if (node) pick(inst, node.value);
+            break;
+        }
+        case 'Tab': {
+            e.preventDefault();
+            const trigger = inst.dom.trigger;
+            closeActive();
+            if (trigger.isConnected) trigger.focus({preventScroll: true});
+            break;
+        }
+        case 'Escape':
+            break; // 归 overlay-stack 按层序退
+        default: {
+            if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return;
+            // 多选且带搜索框：把首字符送进搜索框（用户想搜时不必先点一下）
+            if (inst.searchInput && inst.o.multiple) {
+                e.preventDefault();
+                inst.searchInput.focus({preventScroll: true});
+                inst.searchInput.value = e.key;
+                renderList(inst);
+                positionActive();
+                return;
+            }
+            if (inst.searchInput) return;
+            e.preventDefault();
+            typeaheadTo(inst, e.key);
+        }
+    }
+}
+
+function onSearchKeydown(e: KeyboardEvent): void {
+    const inst = active;
+    if (!inst) return;
+    if (e.key === 'Escape') return; // 归 overlay-stack
+    if (e.key === 'Tab') {
+        closeActive();
+        return;
+    }
+    if (e.key === 'ArrowDown') { e.preventDefault(); moveActive(inst, 1); return; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); moveActive(inst, -1); return; }
+    if (e.key === 'Enter') {
+        const node = inst.flat[inst.activeIndex];
+        if (node) { e.preventDefault(); pick(inst, node.value); }
+    }
+}
+
+function typeaheadTo(inst: Instance, ch: string): void {
+    clearTimeout(inst.typeaheadTimer);
+    inst.typeahead += ch.toLowerCase();
+    inst.typeaheadTimer = setTimeout(() => { inst.typeahead = ''; }, 600);
+    const hit = inst.flat.findIndex((it) => !it.disabled
+        && String(it.label == null ? it.value : it.label).trim().toLowerCase().startsWith(inst.typeahead));
+    if (hit >= 0) setActiveIndex(inst, hit);
+}
+
+// ---- 定位 ----
+
+function positionActive(): void {
+    const inst = active;
+    if (!inst || !panelEl) return;
+    const viewport = {width: window.innerWidth, height: window.innerHeight};
+    const rect = inst.dom.trigger.getBoundingClientRect();
+    const ratio = widenRatioFromOptions(inst.o);
+    const widthOptions: SelectWidthOptions = {widenRatio: ratio, align: inst.o.align || 'auto'};
+    const scroll = panelEl.scrollTop;
+    panelEl.style.maxHeight = 'none';
+    panelEl.style.overflowY = 'hidden';
+    if (ratio > 1) {
+        const capByTrigger = Math.max(rect.width * ratio, SELECT_LIMITS.minWidth);
+        panelEl.style.width = 'max-content';
+        panelEl.style.maxWidth = Math.min(capByTrigger, Math.max(0, viewport.width - SELECT_LIMITS.edge * 2)) + 'px';
+        widthOptions.contentWidth = panelEl.offsetWidth;
+        panelEl.style.maxWidth = '';
+    }
+    panelEl.style.width = computePanelWidth(rect, viewport, SELECT_LIMITS, widthOptions) + 'px';
+    const natural = panelEl.offsetHeight;
+    const geo = computePanelGeometry(rect, viewport, natural, SELECT_LIMITS, widthOptions);
+    panelEl.style.width = geo.width + 'px';
+    panelEl.style.left = geo.left + 'px';
+    panelEl.style.top = geo.top + 'px';
+    panelEl.style.maxHeight = geo.height + 'px';
+    panelEl.style.overflowY = 'hidden'; // 滚动交给 .ss-list，面板本身不滚
+    panelEl.scrollTop = scroll;
+    panelEl.classList.toggle('up', geo.up);
+    if (parts) {
+        [...parts.list.querySelectorAll<HTMLElement>('.ss-opt')].forEach((row) => syncTipFromSpans(row, ['.ss-main, .ss-sub', '.ss-label']));
+    }
+}
+
+function scheduleReposition(): void {
+    if (rafId) return;
+    rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (active) positionActive();
+    });
+}
+
+function onViewportChange(e: Event): void {
+    const inst = active;
+    if (!inst) return;
+    if (e && e.target === panelEl) return;
+    if (!inst.dom.trigger.isConnected) { closeActive(); return; }
+    const r = inst.dom.trigger.getBoundingClientRect();
+    if (!r.width || r.bottom <= SELECT_LIMITS.edge || r.top >= window.innerHeight - SELECT_LIMITS.edge) {
+        closeActive();
+        return;
+    }
+    scheduleReposition();
+}
+
+// ---- 开合 ----
+
+function openInstance(inst: Instance): void {
+    if (inst.disabled || active === inst) return;
+    const r = inst.dom.trigger.getBoundingClientRect();
+    if (!r.width || r.bottom <= SELECT_LIMITS.edge || r.top >= window.innerHeight - SELECT_LIMITS.edge) return;
+    closeActive();
+    active = inst;
+    inst.activeIndex = -1;
+    inst.typeahead = '';
+    buildPanel(inst);
+    renderList(inst);
+    syncTriggerText(inst);
+    const panel = ensurePanel();
+    panel.classList.add('open');
+    panel.style.visibility = 'hidden';
+    positionActive();
+    panel.style.visibility = '';
+    setActiveIndex(inst, Math.max(0, inst.selected.size ? inst.flat.findIndex((it) => inst.selected.has(it.value)) : -1), false);
+    document.addEventListener('scroll', onViewportChange, true);
+    window.addEventListener('resize', onViewportChange);
+    panel.focus({preventScroll: true});
+    anchorObserver = new MutationObserver((records) => {
+        if (!inst.dom.trigger.isConnected || records.some(({target, type}) =>
+            type === 'attributes' && target !== panel && target.contains(inst.dom.element) && !inst.dom.trigger.getClientRects().length)) {
+            closeActive();
+        }
+    });
+    anchorObserver.observe(document.body, {
+        childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'],
+    });
+    stackHandle = overlayStack.open({
+        id: PANEL_ID, kind: 'popover', el: panel, anchor: inst.dom.element, closeOnOutsideClick: true,
+        onClose: () => {
+            const trigger = active && active.dom.trigger;
+            const restore = !!panelEl && document.activeElement === panelEl;
+            closeActive();
+            if (restore && trigger?.isConnected) trigger.focus({preventScroll: true});
+            return true;
+        },
+    });
+    if (typeof inst.o.onOpen === 'function') inst.o.onOpen();
+}
+
+function closeActive(): void {
+    const inst = active;
+    if (stackHandle) { stackHandle.dispose(); stackHandle = null; }
+    anchorObserver?.disconnect();
+    anchorObserver = null;
+    if (panelEl) {
+        panelEl.classList.remove('open', 'up');
+        panelEl.removeAttribute('aria-activedescendant');
+        panelEl.innerHTML = '';
+    }
+    document.removeEventListener('scroll', onViewportChange, true);
+    window.removeEventListener('resize', onViewportChange);
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    parts = null;
+    active = null;
+    if (inst) {
+        inst.searchInput = null;
+        syncTriggerText(inst);
+        if (typeof inst.o.onClose === 'function') inst.o.onClose();
+    }
+}
+
+// ---- 构造 ----
+
+function createCore(o: SelectOptions, native: HTMLSelectElement | null, wrapClass: string, existingWrap?: HTMLElement): SelectControl {
+    const dom = createTrigger(o, wrapClass, existingWrap);
+    const items = normalizeItems(o.items);
+    const selected = new Set<SelectValue>();
+    const wanted = Array.isArray(o.values) ? o.values : (o.value != null ? [o.value] : []);
+    for (const v of wanted) {
+        const key = String(v);
+        if (items.some((it) => it.value === key)) selected.add(key);
+    }
+
+    const inst: Instance = {
+        o, dom, native: null, items, selected,
+        groups: groupItems(items, o.groupBy),
+        flat: items,
+        disabled: !!o.disabled,
+        searchInput: null,
+        activeIndex: -1,
+        typeahead: '',
+        typeaheadTimer: 0,
+        handle: null,
+        bindings: [],
+    };
+
+    if (native) {
+        inst.native = native;
+        native.classList.add('set-select-native');
+        if (o.id) native.id = o.id;
+        dom.element.append(native);
+    } else {
+        inst.native = buildNative(inst);
+    }
+    byNative.set(inst.native, inst);
+    bindNativeAccessors(inst);
+    syncNative(inst, false);
+    syncTriggerText(inst);
+
+    const onTriggerClick = () => { if (active === inst) closeActive(); else openInstance(inst); };
+    const onTriggerKeydown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') { closeActive(); return; }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (!active) {
+                openInstance(inst);
+                return;
+            }
+            moveActive(inst, e.key === 'ArrowDown' ? 1 : -1);
+        }
+    };
+    dom.trigger.addEventListener('click', onTriggerClick);
+    dom.trigger.addEventListener('keydown', onTriggerKeydown);
+    inst.bindings.push(() => dom.trigger.removeEventListener('click', onTriggerClick));
+    inst.bindings.push(() => dom.trigger.removeEventListener('keydown', onTriggerKeydown));
+
+    const syncTip = () => {
+        if (dom.trigger.getAttribute('aria-expanded') === 'true') { dom.trigger.removeAttribute('data-tip'); return; }
+        syncTipFromSpans(dom.trigger, ['.ss-label']);
+    };
+    dom.trigger.addEventListener('mouseover', syncTip);
+    dom.trigger.addEventListener('focus', syncTip);
+
+    const control: SelectControl = {
+        element: dom.element,
+        get control() { return inst.native as HTMLSelectElement; },
+        get value() {
+            const picked = orderedValues(inst.items, inst.selected);
+            return picked.length ? picked[0] : null;
+        },
+        get values() { return orderedValues(inst.items, inst.selected); },
+        get selectedItems() { return orderedItems(inst.items, inst.selected); },
+        setValue(v: SelectValue | null) {
+            inst.selected.clear();
+            if (v != null && inst.items.some((it) => it.value === String(v))) inst.selected.add(String(v));
+            syncNative(inst, false);
+            syncTriggerText(inst);
+            if (active === inst) renderList(inst);
+        },
+        setValues(vs: SelectValue[]) {
+            inst.selected.clear();
+            for (const v of Array.isArray(vs) ? vs : []) {
+                const key = String(v);
+                if (inst.items.some((it) => it.value === key)) inst.selected.add(key);
+            }
+            syncNative(inst, false);
+            syncTriggerText(inst);
+            if (active === inst) renderList(inst);
+        },
+        setItems(next: SelectOptions['items']) {
+            inst.items = normalizeItems(next);
+            inst.groups = groupItems(inst.items, o.groupBy);
+            const known = new Set(inst.items.map((it) => it.value));
+            for (const v of [...inst.selected]) if (!known.has(v)) inst.selected.delete(v);
+            syncNative(inst, false);
+            syncTriggerText(inst);
+            if (active === inst) { buildPanel(inst); renderList(inst); positionActive(); }
+        },
+        setDisabled(next: boolean) {
+            inst.disabled = !!next;
+            dom.trigger.disabled = inst.disabled;
+            dom.element.classList.toggle('is-disabled', inst.disabled);
+            if (inst.disabled && active === inst) closeActive();
+        },
+        open() { openInstance(inst); },
+        close() { if (active === inst) closeActive(); },
+        destroy() {
+            if (active === inst) closeActive();
+            for (const off of inst.bindings) off();
+            inst.bindings = [];
+            if (inst.native) byNative.delete(inst.native);
+            dom.element.remove();
+        },
+    };
+    controls.set(inst, control);
+    return control;
+}
+
+/** 新建下拉（影子 select 由核心创建）。 */
+export function createSelect(o: SelectOptions = {}): SelectControl {
+    return createCore(o, null, 'set-select' + (o.className ? ' ' + o.className : ''));
+}
+
+/**
+ * 接管一个已存在的原生 select：保留其节点与 options 结构（调用方可能遍历 sel.options），
+ * 只把它降为隐藏影子。静态声明与旧 createSelect 都走这条路径。
+ */
+export function adoptNativeSelect(sel: HTMLSelectElement, wrap: HTMLElement): SelectControl {
+    const items: SelectOption[] = [];
+    let selectedValues: SelectValue[] = [];
+    for (const opt of [...sel.options]) {
+        const group = opt.parentElement && opt.parentElement.tagName === 'OPTGROUP'
+            ? ((opt.parentElement as HTMLOptGroupElement).label || '')
+            : '';
+        const desc = opt.dataset && opt.dataset.subtitle ? String(opt.dataset.subtitle) : '';
+        items.push({
+            value: String(opt.value),
+            label: String(opt.text || opt.value),
+            ...(desc ? {desc} : {}),
+            ...(group ? {group} : {}),
+            ...(opt.disabled ? {disabled: true} : {}),
+        });
+        if (opt.selected) selectedValues.push(String(opt.value));
+    }
+    const multiple = sel.multiple || sel.size > 1;
+    const widen = widenRatioOf(sel);
+    const o: SelectOptions = {
+        items,
+        multiple,
+        ...(multiple ? {values: selectedValues} : {value: selectedValues[0]}),
+        disabled: sel.disabled,
+        id: sel.id || undefined,
+        className: sel.className,
+        title: sel.getAttribute('aria-label') || sel.title || undefined,
+        ...(widen > 1 ? {widen} : {}),
+    };
+    wrap.className = 'set-select' + (sel.className ? ' ' + sel.className : '');
+    return createCore(o, sel, wrap.className, wrap);
+}
+
+/** 按影子 select 找回控制对象（旧 refreshSelect 用）。 */
+export function instanceOfNative(sel: HTMLSelectElement): { control: SelectControl; inst: Instance; } | null {
+    const inst = byNative.get(sel);
+    const control = inst && controls.get(inst);
+    return inst && control ? {control, inst} : null;
+}
+
+/** 用原生 select 当前的 options 重建核心候选（外部直接改 DOM 后调用）。 */
+export function refreshFromNative(sel: HTMLSelectElement): void {
+    const found = instanceOfNative(sel);
+    if (!found) return;
+    const {inst, control} = found;
+    const items: SelectOption[] = [];
+    const selectedValues: SelectValue[] = [];
+    for (const opt of [...sel.options]) {
+        const group = opt.parentElement && opt.parentElement.tagName === 'OPTGROUP'
+            ? ((opt.parentElement as HTMLOptGroupElement).label || '')
+            : '';
+        const desc = opt.dataset && opt.dataset.subtitle ? String(opt.dataset.subtitle) : '';
+        items.push({
+            value: String(opt.value),
+            label: String(opt.text || opt.value),
+            ...(desc ? {desc} : {}),
+            ...(group ? {group} : {}),
+            ...(opt.disabled ? {disabled: true} : {}),
+        });
+        if (opt.selected) selectedValues.push(String(opt.value));
+    }
+    inst.items = items;
+    inst.groups = groupItems(items, inst.o.groupBy);
+    inst.selected.clear();
+    for (const v of selectedValues) inst.selected.add(v);
+    syncTriggerText(inst);
+    if (active === inst) { renderList(inst); positionActive(); }
+    void control;
+}
+
+/** 关闭当前打开的下拉（外点/切页等场景）。 */
+export function closeActiveSelect(): void {
+    closeActive();
+}

@@ -15,6 +15,7 @@ import {
     aiNowId,
 } from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
+import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
 import {usageCompactLine} from '../usage/ai-usage-quota.ts';
@@ -123,78 +124,64 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             : (profile && profile.provider === 'responses' ? '/responses' : '/chat/completions');
     }
 
-    // 手动排序：数组顺序即持久化顺序（saveAIConfig 存整个 profiles），拖拽与上移/下移都走这里。
-    // 返回是否真的移动了（首/末张往边界移是 no-op）。
-    function moveProfile(id?: any, toIndex?: any) {
+    // 手动排序：数组顺序即持久化顺序（saveAIConfig 存整个 profiles）。
+    // 统一用「先移除再按 id 定位」的语义（与队列 / 新建菜单一致），避免从前往后移时的下标偏移。
+    function reorderProfiles(draggedId?: any, targetId?: any, before?: any) {
         const profiles = getConfig().profiles;
-        const from = profiles.findIndex((item?: any) => item.id === id);
-        if (from < 0) return false;
-        const target = Math.max(0, Math.min(profiles.length - 1, Math.round(Number(toIndex))));
-        if (target === from) return false;
+        const from = profiles.findIndex((item?: any) => item.id === draggedId);
+        if (from < 0 || draggedId === targetId) return false;
         const [moved] = profiles.splice(from, 1);
-        profiles.splice(target, 0, moved);
+        const to = profiles.findIndex((item?: any) => item.id === targetId);
+        if (to < 0) {
+            profiles.splice(from, 0, moved);
+            return false;
+        }
+        profiles.splice(before ? to : to + 1, 0, moved);
+        return true;
+    }
+
+    function commitProfileOrder() {
         saveAIConfig();
         extras.refreshSettingsPane();
         ctx.ui.renderProfileSelect();
         renderModelList();
-        return true;
     }
 
-    // 拖拽排序：dragover 按指针在目标卡的上/下半决定插到它前还是后，让位提示用 CSS 类。
-    function setupCardDrag(card?: any, profile?: any) {
-        card.draggable = true;
-        card.dataset.profileId = profile.id;
-        card.addEventListener('dragstart', (event?: any) => {
-            dragProfileId = profile.id;
-            if (event.dataTransfer) {
-                event.dataTransfer.effectAllowed = 'move';
-                try { event.dataTransfer.setData('text/plain', profile.id); } catch (_: any) { /* IE 兼容，忽略 */ }
-            }
-            card.classList.add('dragging');
-        });
-        card.addEventListener('dragend', () => {
-            dragProfileId = '';
-            card.classList.remove('dragging');
-            for (const node of opt.modelList.querySelectorAll('.drop-before, .drop-after')) {
-                node.classList.remove('drop-before', 'drop-after');
-            }
-        });
-        card.addEventListener('dragover', (event?: any) => {
-            if (!dragProfileId || dragProfileId === profile.id) return;
-            event.preventDefault();
-            if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-            const rect = card.getBoundingClientRect();
-            const offset = event.clientY - rect.top - rect.height / 2;
-            const after = offset > 0;
-            // 滞回：让位 margin 会移动下一次的中线，指针停在中线附近会在两态间来回跳。
-            // 已处于某态时，指针要越过中线 8px 才切换。
-            const hysteresis = 8;
-            if (card.classList.contains('drop-before') && offset > -hysteresis) return;
-            if (card.classList.contains('drop-after') && offset < hysteresis) return;
-            card.classList.toggle('drop-after', after);
-            card.classList.toggle('drop-before', !after);
-        });
-        card.addEventListener('dragleave', (event?: any) => {
-            if (card.contains(event.relatedTarget)) return;
-            card.classList.remove('drop-before', 'drop-after');
-        });
-        card.addEventListener('drop', (event?: any) => {
-            event.preventDefault();
-            const after = card.classList.contains('drop-after');
-            card.classList.remove('drop-before', 'drop-after');
-            if (!dragProfileId || dragProfileId === profile.id) return;
-            // 契约里 profiles 是 unknown[]（normalizeProfile 返回 any），这里按本域账号投影断言
-            const profiles = getConfig().profiles as AISettingsProfile[];
-            const from = profiles.findIndex((item?: any) => item.id === dragProfileId);
-            const to = profiles.findIndex((item?: any) => item.id === profile.id);
-            dragProfileId = '';
-            if (from < 0 || to < 0) return;
-            // 从前往后移时删掉原位后目标下标会左移一位，按 after 补回
-            moveProfile(profiles[from].id, to + (after ? 1 : 0));
+    // 账号卡拖拽排序：内核起拖时快照卡片几何，手柄限定为左侧 grip；
+    // 拖动中别处触发的重绘（表单变更 / 额度刷新）推迟到 dragend，避免卡片节点被换掉。
+    let cardReorder: ReturnType<typeof createDragReorder> | null = null;
+    let cardReorderRoot: HTMLElement | null = null;
+    let cardRenderPending = false;
+
+    function mountCardReorder() {
+        if (!opt.modelList) return;
+        // 容器被设置页整块重绘换掉时，旧内核绑在脱离节点上：按容器身份重挂一次
+        if (cardReorder && cardReorderRoot === opt.modelList) return;
+        if (cardReorder) {
+            cardReorder.destroy();
+            cardReorder = null;
+        }
+        cardReorderRoot = opt.modelList;
+        cardReorder = createDragReorder({
+            container: opt.modelList,
+            itemSelector: '.ai-model-card[data-profile-id]',
+            handleSelector: '.ai-model-grip',
+            axis: 'y',
+            // 卡片高度不一（有无余额行）：用插入线，平移会重叠
+            mode: 'line',
+            onDrop: (draggedId: string, targetId: string, before: boolean) => {
+                // 只改数组；落盘与重绘留到 dragend（拖动中不能动 DOM）
+                reorderProfiles(draggedId, targetId, before);
+            },
+            onDragEnd: (_id: string, dropped: boolean) => {
+                if (dropped) commitProfileOrder();
+                else if (cardRenderPending) {
+                    cardRenderPending = false;
+                    renderModelList();
+                }
+            },
         });
     }
-
-    let dragProfileId = '';
 
     // 账号卡右侧图标按钮（编辑 / 用量查询 / 更多）：替代原来一整行文字按钮。
     // 更多菜单含复制 / 测试连接 / 删除，走全局弹层栈（popover），Esc 与外点由栈处理。
@@ -318,9 +305,13 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
     }
 
     function renderModelList() {
-        // 拖拽中若被别处触发重渲染（表单变更 / refreshSettings），原 card 节点销毁会让 dragend
-        // 永不触发——残留的 dragProfileId 与让位类会卡住下一个拖拽，重建前一并清掉。
-        dragProfileId = '';
+        mountCardReorder();
+        // 拖动中别处触发的重绘（表单变更 / 额度刷新）推迟到 dragend：
+        // 重建卡片会让拖动源节点销毁、dragend 丢失，拖拽卡在半路。
+        if (cardReorder && cardReorder.isDragging()) {
+            cardRenderPending = true;
+            return;
+        }
         if (!opt.modelList) return;
         opt.modelList.innerHTML = '';
         if (!getConfig().profiles.length) {
@@ -335,6 +326,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             const entry = modelEntryOf(profile, profile.id === getConfig().activeProfileId ? getConfig().activeModelId : profile.lastModelId);
             const card = document.createElement('div');
             card.className = 'ai-model-card' + (profile.id === getConfig().activeProfileId ? ' active' : '');
+            card.dataset.profileId = profile.id;
             const head = document.createElement('div');
             head.className = 'ai-model-card-head';
             const grip = document.createElement('span');
@@ -385,7 +377,6 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             const usageLine = buildUsageLine(profile);
             if (usageLine) body.appendChild(usageLine);
             card.append(body, actions);
-            setupCardDrag(card, profile);
             opt.modelList.appendChild(card);
         });
         // 自动刷新：开启查询的账号按 autoIntervalMin 节流补查（0 = 只手动），
@@ -707,7 +698,6 @@ return {
         deleteModel,
         duplicateModel,
         editorEntryOf,
-        moveProfile,
         openModelEditor,
         providerLabelFor,
         renderModelEntries,

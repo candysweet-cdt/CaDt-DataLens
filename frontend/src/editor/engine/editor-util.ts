@@ -64,12 +64,6 @@ export function splitMaskBorderRadius(
 
 export function createEditorUtil(deps: EditorUtilDeps) {
     const notifyFailure = (...args: any[]) => (typeof deps.notifyFailure === 'function' ? deps.notifyFailure(...args) : undefined);
-    function clearTabDropGaps(strip?: any) {
-    const root = strip || document;
-    root.querySelectorAll('.tab.drop-gap-before, .tab.drop-gap-after').forEach((t: any) => {
-        t.classList.remove('drop-gap-before', 'drop-gap-after');
-    });
-    }
 
     function groupDocs(g: any) { return (g ? g.docIds.map((id: any) => deps.docs.find((d: any) => d.id === id)).filter(Boolean) : []); }
 
@@ -473,7 +467,6 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     }
 
     return {
-        clearTabDropGaps,
         groupDocs,
         leafDepth,
         splitReplaceLeaf,

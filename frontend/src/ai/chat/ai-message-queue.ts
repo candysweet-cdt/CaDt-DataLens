@@ -3,6 +3,7 @@
 // 方案见 docs/finished-plans/ai-turn-steering.md。
 import {iconSvg} from '../../core/icons.ts';
 import {kvGetJson, kvRemove, kvSet} from '../../core/kv-store.ts';
+import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 import {AI_MSG_QUEUE_KEY} from '../../core/storage-keys.ts';
 import {createSessionBusyProbe, canStartTurn} from '../session/ai-session-scope.ts';
 import {AI_QUOTE_KIND, quoteMarkupFromAttachments, groupAttachmentsForTurn} from './ai-quote.ts';
@@ -401,7 +402,9 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     // （对齐 ZCode：stop 保留队列 + autoDrain=false + pauseReason=stopped + 显式 resume）。
     const queuePaused = new Set();      // sessionId：该会话的队列处于「停止后暂停」态
     const flushingSessions = new Set();  // sessionId：该会话正在冲刷，重入直接返回，避免并发取队首
-    let draggingQueueId = '';            // 队列行拖动排序中的 item id（仅本模块内使用）
+    // 拖动排序：内核在起拖时快照行几何，拖动中不重绘队列（重绘会换掉行 DOM、打断拖拽）。
+    let queueReorder: ReturnType<typeof createDragReorder> | null = null;
+    let queueRenderPending = false;
     let queueHeightAnim: any = null;          // 当前队列高度补间动画：新渲染先 cancel 旧的，避免状态竞态
     const streams = ctx.streams;
     const flash = ctx.flash;
@@ -455,13 +458,37 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         return live;
     }
 
-    // 拖动排序：对齐标签页的 JetBrains 式让位——目标位置让出一条插槽（margin 过渡），
-    // 不画描边 / 插入线。
-    function clearQueueDropGaps() {
-        if (!el.queue) return;
-        for (const row of el.queue.querySelectorAll('.drop-gap-before, .drop-gap-after')) {
-            row.classList.remove('drop-gap-before', 'drop-gap-after');
-        }
+    // 拖动排序：内核在起拖时快照行几何，让位用 transform（见 core/ui/drag-reorder.ts）。
+    // 队列行分「排队 / 插话」两条车道：插话由 drainSteer 一次性先取，跨车道拖动不会改变
+    // 实际发送时机，所以 canDrop 直接禁掉——避免「拖了但没反应」的错觉。
+    function sameQueueLane(draggedId: any, targetId: any): boolean {
+        const list = currentQueueItems();
+        const a = list.find((item: any) => item.id === draggedId);
+        const b = list.find((item: any) => item.id === targetId);
+        return !!(a && b && a.delivery === b.delivery);
+    }
+
+    function mountQueueReorder() {
+        if (queueReorder || !el.queue) return;
+        queueReorder = createDragReorder({
+            container: el.queue,
+            itemSelector: '.ai-queue-row[data-queue-id]',
+            handleSelector: '.ai-queue-drag',
+            axis: 'y',
+            canDrop: (draggedId: string, targetId: string) => sameQueueLane(draggedId, targetId),
+            onDrop: (draggedId: string, targetId: string, before: boolean) => {
+                if (!sameQueueLane(draggedId, targetId)) {
+                    flash('排队与插话是两条车道：跨车道拖动不会改变发送顺序', true);
+                    return;
+                }
+                reorderQueueItem(draggedId, targetId, !before);
+            },
+            onDragEnd: () => {
+                if (!queueRenderPending) return;
+                queueRenderPending = false;
+                renderMessageQueue();
+            },
+        });
     }
 
     // 把拖动项放到目标项之前 / 之后（只重排当前会话，其它会话槽位不动）。
@@ -511,8 +538,12 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
 
     function renderMessageQueue() {
         if (!el.queue) return;
-        // 重绘会换掉行 DOM：进行中的拖动直接作废，避免 dragend 丢失后留下过期的拖动 id。
-        draggingQueueId = '';
+        mountQueueReorder();
+        // 重绘会换掉行 DOM：拖动中把渲染推迟到 dragend，否则拖到一半行节点被销毁、排序作废。
+        if (queueReorder && queueReorder.isDragging()) {
+            queueRenderPending = true;
+            return;
+        }
         syncStreamView();
         const items = currentQueueItems();
         const session = currentSession();
@@ -582,53 +613,11 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
             // 拖动排序手柄（3×3 点阵）：只让手柄可拖，行内按钮仍可正常点击。
             const handle = document.createElement('span');
             handle.className = 'ai-queue-drag';
-            handle.draggable = true;
             handle.dataset.tip = '拖动排序：调整排队消息的发送顺序';
             handle.setAttribute('aria-label', '拖动排序');
             handle.innerHTML = iconSvg('grip', 12);
-            handle.addEventListener('dragstart', (e: any) => {
-                if (!e.dataTransfer) return;
-                draggingQueueId = item.id;
-                e.dataTransfer.effectAllowed = 'move';
-                e.dataTransfer.setData('text/plain', item.id);
-                try { e.dataTransfer.setDragImage(row, 12, 12); } catch (err) { /* 拖动预览失败不影响排序 */ }
-                row.classList.add('dragging');
-            });
-            handle.addEventListener('dragend', () => {
-                draggingQueueId = '';
-                row.classList.remove('dragging');
-                clearQueueDropGaps();
-            });
+            // draggable 由 core/ui/drag-reorder 统一设置：只认这个手柄，行内按钮不会误拖。
             row.dataset.queueId = item.id;
-            row.addEventListener('dragover', (e: any) => {
-                if (!draggingQueueId || row.dataset.queueId === draggingQueueId) return;
-                e.preventDefault();
-                if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-                const rect = row.getBoundingClientRect();
-                const before = e.clientY < rect.top + rect.height / 2;
-                clearQueueDropGaps();
-                if (before) {
-                    row.classList.add('drop-gap-before');
-                } else {
-                    const next = row.nextElementSibling;
-                    // 向下拖时让下一行让位，插槽始终出现在「将要插入的位置」
-                    if (next && next.classList.contains('ai-queue-row') && (next as HTMLElement).dataset.queueId) {
-                        next.classList.add('drop-gap-before');
-                    } else {
-                        row.classList.add('drop-gap-after');
-                    }
-                }
-            });
-            row.addEventListener('drop', (e: any) => {
-                if (!draggingQueueId) return;
-                e.preventDefault();
-                const rect = row.getBoundingClientRect();
-                const before = e.clientY < rect.top + rect.height / 2;
-                const draggedId = draggingQueueId;
-                draggingQueueId = '';
-                clearQueueDropGaps();
-                if (draggedId !== row.dataset.queueId) reorderQueueItem(draggedId, row.dataset.queueId, !before);
-            });
             const steering = item.delivery === 'steer';
             const badge = document.createElement('span');
             badge.className = 'ai-queue-badge';
@@ -776,6 +765,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         // 停止收尾窗口（流还登记着但已 stopped/finished）：本轮收尾的 shouldFlush 只认
         // interjectPending，不登记的话这条排队消息会滞留到下次切换会话才有机会发出。
         const session = currentSession();
+        releasePauseForSubmit(session && session.id);
         if (session && !liveSteerableStream(session.id)) interjectPending.add(session.id);
         const item = model.enqueue(payload);
         renderMessageQueue();
@@ -795,6 +785,8 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         }
         const payload = captureComposerMessage();
         if (!payload) return;
+        // 用户主动插话 = 明确「继续」：遗留的停止后暂停态一并解除，否则降级入队的条目不会冲刷。
+        releasePauseForSubmit(session.id);
         if (compactOf(session.id)) {
             model.enqueue(payload);
             renderMessageQueue();
@@ -1116,6 +1108,12 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
 
     // 停止后暂停态：panel stopGeneration 置位，队列渲染出【继续】横幅，
     // takeQueuedItem 在暂停态一律不取队首（队列停着）。resumeQueue 解除并立即冲刷。
+    // 用户主动提交（排队 / 插话）也是明确的「继续」：解除暂停，否则新条目进去也不会被冲刷，
+    // 而 composer 又已不再把生成中的提交降级成直发——不解除就成了「点了发送没反应」。
+    function releasePauseForSubmit(sessionId: any) {
+        if (!sessionId || !queuePaused.has(sessionId)) return;
+        queuePaused.delete(sessionId);
+    }
     function pauseQueue(sessionId: any) {
         if (!sessionId) return;
         queuePaused.add(sessionId);

@@ -7,6 +7,7 @@
 
 import {createInput, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
 import {iconSvg} from '../../core/icons.ts';
+import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 import {
     BUILTIN_FILE_TYPES, MAX_CUSTOM, SPECIAL_IDS, SPECIAL_LABELS,
     defaultNewFileMenu, moveMenuItem, normalizeNewFileMenu, promoteMenuItem,
@@ -22,16 +23,22 @@ export function createSettingsPaneNewFileMenu(deps: NewFileMenuDeps) {
 
 let formOpen = false;
 let editingId: any = null;
-let draggingId = '';   // 正在拖拽的条目 id（仅本模块内使用，对齐排队消息的 draggingQueueId）
+// 拖动排序：内核起拖时快照行几何，让位用 transform；每次重绘（行 DOM 全换）重建实例。
+let paneReorder: ReturnType<typeof createDragReorder> | null = null;
 
-// 拖动排序：与排队消息同一套「目标位置让出一条插槽」的 JetBrains 式让位，
-// 不画描边 / 插入线；重绘会换掉行 DOM，届时 draggingId 一并作废。
-function clearDropGaps() {
-    const card = document.querySelector('#new-file-menu-settings .nfm-list');
-    if (!card) return;
-    for (const row of card.querySelectorAll('.drop-gap-before, .drop-gap-after')) {
-        row.classList.remove('drop-gap-before', 'drop-gap-after');
-    }
+function mountReorder(card: HTMLElement) {
+    if (paneReorder) { paneReorder.destroy(); paneReorder = null; }
+    paneReorder = createDragReorder({
+        container: card,
+        itemSelector: '.nfm-row[data-nfm-id]',
+        handleSelector: '.nfm-drag',
+        axis: 'y',
+        onDrop: (draggedId: string, targetId: string, before: boolean) => {
+            const next = reorderMenuItem(currentConfig(), draggedId, targetId, !before);
+            // 内核先收尾再重绘：save 会整页重建行 DOM（含销毁本实例）
+            queueMicrotask(() => save(next, '已调整顺序'));
+        },
+    });
 }
 
 function currentConfig() {
@@ -89,56 +96,12 @@ function buildRow(row: any, config: any) {
     line.dataset.nfmId = row.id;
 
     // 拖动手柄：只让手柄可拖，行内开关 / 上下移 / 编辑 / 删除仍可正常点击。
+    // draggable 与事件由 core/ui/drag-reorder 统一接管（见 mountReorder）。
     const handle = document.createElement('span');
     handle.className = 'nfm-drag';
-    handle.draggable = true;
     handle.dataset.tip = '拖动排序：调整菜单条目顺序';
     handle.setAttribute('aria-label', '拖动排序');
     handle.innerHTML = iconSvg('grip', 12);
-    handle.addEventListener('dragstart', (e: any) => {
-        if (!e.dataTransfer) return;
-        draggingId = row.id;
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', row.id);
-        try { e.dataTransfer.setDragImage(line, 12, 12); } catch (err) { /* 预览失败不影响排序 */ }
-        line.classList.add('dragging');
-    });
-    handle.addEventListener('dragend', () => {
-        draggingId = '';
-        line.classList.remove('dragging');
-        clearDropGaps();
-    });
-    line.addEventListener('dragover', (e: any) => {
-        if (!draggingId || line.dataset.nfmId === draggingId) return;
-        e.preventDefault();
-        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-        const rect = line.getBoundingClientRect();
-        const before = e.clientY < rect.top + rect.height / 2;
-        clearDropGaps();
-        if (before) {
-            line.classList.add('drop-gap-before');
-        } else {
-            const next = line.nextElementSibling as HTMLElement | null;
-            // 向下拖时让下一行让位，插槽始终出现在「将要插入的位置」
-            if (next && next.classList.contains('nfm-row') && next.dataset.nfmId) {
-                next.classList.add('drop-gap-before');
-            } else {
-                line.classList.add('drop-gap-after');
-            }
-        }
-    });
-    line.addEventListener('drop', (e: any) => {
-        if (!draggingId) return;
-        e.preventDefault();
-        const rect = line.getBoundingClientRect();
-        const before = e.clientY < rect.top + rect.height / 2;
-        const id = draggingId;
-        draggingId = '';
-        clearDropGaps();
-        if (id !== line.dataset.nfmId) {
-            save(reorderMenuItem(config, id, line.dataset.nfmId, !before), '已调整顺序：' + row.label);
-        }
-    });
 
     const main = document.createElement('div');
     main.className = 'set-main';
@@ -233,8 +196,11 @@ function buildForm(config: any) {
 function renderNewFileMenuPane() {
     const root = document.getElementById('new-file-menu-settings');
     if (!root) return;
-    // 重绘会换掉全部行 DOM：进行中的拖动作废，避免 dragend 丢失后留下过期 draggingId。
-    draggingId = '';
+    // 重绘会换掉全部行 DOM：先销毁旧内核，末尾按新列表重建
+    if (paneReorder) {
+        paneReorder.destroy();
+        paneReorder = null;
+    }
     root.textContent = '';
     const config = currentConfig();
 
@@ -274,6 +240,7 @@ function renderNewFileMenuPane() {
     card.className = 'set-card nfm-list';
     for (const row of allRows(config)) card.appendChild(buildRow(row, config));
     root.appendChild(card);
+    mountReorder(card);
 }
 
 return {renderNewFileMenuPane};

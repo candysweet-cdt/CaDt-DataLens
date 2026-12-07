@@ -381,6 +381,11 @@ test('createPathInput：dlg-input + 浏览按钮，onBrowse 收到 control；无
 // 存量快照。迁移一处就把对应数字减一；新增一处会让测试失败。
 const BASELINE = {
     'index.html': 16,
+    // 统一下拉核心需要为动态创建的下拉建影子 select（P2 起 select-dropdown 降为壳）
+    'src/core/ui/select/select.ts': 1,
+    // 统一核心的搜索框自建 <input>：若改走 createInput 会与 form-controls 形成循环依赖
+    // （form-controls → select-dropdown → select-native → select → select-dom → form-controls）。
+    'src/core/ui/select/select-dom.ts': 1,
     'src/ai/settings/ai-manage-dialogs.ts': 1,
     'src/ai/tools/ai-mcp-settings.ts': 2,
     // phase3 A2 把 ai-takeover 的补丁卡 / ask 卡拆成兄弟模块：4 处裸控件随域迁移
@@ -478,6 +483,9 @@ function isStaticSelect(tag: string) {
         !/\s(?:multiple|size)(?=\s|=|>)/i.test(attributes);
 }
 
+/** 统一下拉的实现层：允许直接创建原生 select 与调用 attachSelectDropdown；业务层仍禁用。 */
+const SELECT_IMPL_FILE = /^src\/core\/ui\/(?:controls\/select-dropdown\.ts$|select\/)/;
+
 function findRawSourceSelects(file: string, source: string) {
     const candidates = /select\b|attachSelectDropdown/i.test(source);
     if (!candidates) return [];
@@ -487,7 +495,8 @@ function findRawSourceSelects(file: string, source: string) {
         file + ':' + (ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1),
     );
     function visit(node: ts.Node) {
-        if ((ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) && /<select\b/i.test(node.text)) {
+        if (!SELECT_IMPL_FILE.test(file)
+            && (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) && /<select\b/i.test(node.text)) {
             flag(node);
         }
         if (ts.isCallExpression(node)) {
@@ -496,9 +505,10 @@ function findRawSourceSelects(file: string, source: string) {
                 : ts.isElementAccessExpression(called) && ts.isStringLiteralLike(called.argumentExpression)
                     ? called.argumentExpression.text : called.getText(ast);
             const argument = node.arguments[name === 'createElementNS' ? 1 : 0];
-            if (/^(?:createElement(?:NS)?|el|node|dialogNode)$/.test(name) &&
-                argument && ts.isStringLiteralLike(argument) && /^select$/i.test(argument.text)) flag(node);
-            if (name === 'attachSelectDropdown' && file !== 'src/core/ui/controls/select-dropdown.ts') flag(node);
+            if (!SELECT_IMPL_FILE.test(file)
+                && /^(?:createElement(?:NS)?|el|node|dialogNode)$/.test(name)
+                && argument && ts.isStringLiteralLike(argument) && /^select$/i.test(argument.text)) flag(node);
+            if (name === 'attachSelectDropdown' && !SELECT_IMPL_FILE.test(file)) flag(node);
         }
         ts.forEachChild(node, visit);
     }

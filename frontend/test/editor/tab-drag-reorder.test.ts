@@ -1,12 +1,10 @@
 // tab-drag-reorder.test.ts —— 标签拖动排序的接线守卫。
 //
-// 背景（用户实测「拖动能拖但换不了」）：让位动画 .drop-gap { margin-left:88px } 在 dragover
-// 时把目标标签从鼠标底下推开，drop 落在让位出来的 .etabs 空白区而非标签上；旧实现只在
-// 标签自身监听 drop，落点不是标签就没人 preventDefault / 提交排序 → 松手毫无反应。
-// 修复：dragover 记录「插到谁前/后」的意图，drop 在标签或标签条兜底处消费同一份意图。
+// 历史（用户实测「拖动能拖但换不了」）：让位动画在 dragover 时把目标标签从鼠标底下推开，
+// 按实时 rect 判定的落点会抖动/错位。现在统一走 core/drag-reorder：
+// 起拖快照几何 → dragover 只记录意图 → drop 消费意图；让位用 transform 平移，不参与判定。
 //
-// 这些是纯 DOM 事件接线，单测无 WebView2 实拖，走源码守卫；真实拖动已在 dev mock 里
-// 用合成 DragEvent 验证（让位动画后落点变 .etabs 仍能正确换序）。
+// 这些是纯 DOM 事件接线，单测无 WebView2 实拖，走源码守卫；真实拖动在 dev mock 里验证。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -45,38 +43,48 @@ function between(startMark, endMark) {
     return src.slice(a, b);
 }
 
-test('dragover 记录独立意图 pendingTabDrop，不依赖 drop 落点元素', () => {
-    const block = between('tab.addEventListener(\'dragover\'', 'tab.addEventListener(\'drop\'');
-    assert.ok(block.includes('pendingTabDrop = {'),
-        'dragover 必须把「插到哪个标签前/后」记入 pendingTabDrop，让位动画后落点变化时仍能排序');
-    assert.ok(block.includes('targetId: doc.id') && block.includes('before'),
-        '意图要含目标标签 id 与 before 方向');
-    assert.ok(block.includes('e.preventDefault()') && block.includes('e.dataTransfer.dropEffect = \'move\''),
-        'dragover 仍需 preventDefault 并把 dropEffect 设为 move');
+test('组内排序接 core/drag-reorder：容器是标签条，横向、起拖快照几何', () => {
+    const mount = between('function mountTabReorder', 'const SPLIT_MAX_DEPTH');
+    assert.ok(mount.includes('createDragReorder('), '标签条排序必须走通用内核，不再手写 dragover 判定');
+    assert.ok(mount.includes('container: strip'), '内核容器是每组的标签条');
+    assert.ok(mount.includes("itemSelector: '.tab[data-doc-id]'"), '落点项限定为标签页');
+    assert.ok(mount.includes("axis: 'x'"), '标签条是横向排序');
+    assert.ok(mount.includes("mode: 'line'"), '标签宽度不一，用插入线而不是平移让位');
+    assert.ok(mount.includes('onDragStart'), '起拖时记录 dragTabId / dragTabGroupId，供分栏落区复用');
 });
 
-test('drop 提交意图，标签与标签条兜底都调用 commitTabDrop', () => {
-    const commit = between('function commitTabDrop(gid: any)', '// ---- app_control 分组动作');
-    assert.ok(commit.includes('moveTabInGroup(gid, srcId, pending.targetId, pending.before)'),
-        'commitTabDrop 必须用记录的意图调用 moveTabInGroup');
-    assert.ok(commit.includes('pendingTabDrop = null') && commit.includes('dragTabId = null'),
-        '提交后要清空意图与拖动状态，避免下一次拖放复用旧值');
-    // 标签自身 drop + 标签条兜底 drop 两处都要提交
-    const tabDrop = between('tab.addEventListener(\'drop\'', 'return tab;');
-    assert.ok(tabDrop.includes('commitTabDrop(g.id)'), '标签自身 drop 要提交意图');
-    const stripBlock = between('strip.className = \'etabs\'', 'const single =');
-    assert.ok(stripBlock.includes("strip.addEventListener('drop'") && stripBlock.includes('commitTabDrop(gid)'),
-        '标签条要有 drop 兜底，接住让位动画后落在空白区的 drop');
-    assert.ok(stripBlock.includes("strip.addEventListener('dragover'") && stripBlock.includes('e.preventDefault()'),
-        '标签条 dragover 兜底要 preventDefault，否则落在空白区的 drop 根本不触发');
+test('drop 消费内核记录的意图；旧的 pendingTabDrop / 让位类已移除', () => {
+    const mount = between('function mountTabReorder', 'const SPLIT_MAX_DEPTH');
+    assert.ok(mount.includes('moveTabInGroup(gid, docIdOf(draggedId), docIdOf(targetId), before)'),
+        'drop 必须直接用内核给的 target/before 调 moveTabInGroup');
+    assert.equal(src.includes('pendingTabDrop'), false, '不允许再引入第二套 pending 意图');
+    assert.equal(src.includes('drop-gap'), false, '让位不再是 margin 插槽（改由内核 transform 平移）');
 });
 
-test('标签条兜底只在内部标签拖动时生效，不干扰外部文件拖放', () => {
-    const stripBlock = between('strip.className = \'etabs\'', 'const single =');
-    // 两处兜底监听都要先判 dragTabId / dragTabGroupId
-    const guards = stripBlock.match(/if \(dragTabId === null \|\| dragTabGroupId !== gid\) return;/g) || [];
-    assert.ok(guards.length >= 2,
-        '标签条 dragover/drop 兜底都必须先判「本组标签在拖」，否则会误拦外部文件拖放');
+test('拖动中挡住 host 的分栏落区，结束统一清理分栏状态', () => {
+    const mount = between('function mountTabReorder', 'const SPLIT_MAX_DEPTH');
+    assert.ok(mount.includes('event.stopPropagation()'),
+        '标签条上的 dragover 必须挡住 host，否则排序与分栏遮罩同时触发');
+    assert.ok(mount.includes('dragTabId = null') && mount.includes('hideSplitMask()'),
+        'dragend 要清掉拖动状态与分栏遮罩');
+});
+
+test('每个标签条挂内核，重建 DOM 前统一销毁旧实例', () => {
+    const build = between('function buildGroup(', 'function refreshTabStripSpacers');
+    assert.ok(build.includes('mountTabReorder(strip, gid, g)'), 'buildGroup 必须给标签条挂排序内核');
+    const layout = between('function renderEditorLayout()', 'function buildSplitNode');
+    assert.ok(layout.indexOf('disposeTabReorders()') >= 0 &&
+        layout.indexOf('disposeTabReorders()') < layout.indexOf("deps.els.editor.textContent = ''"),
+        '重建前必须先销毁内核（旧实例挂在脱离节点上会泄漏 document 监听）');
+});
+
+test('跨区拖出分栏仍由 wireHostDnd 接管，不依赖标签自身的 drop', () => {
+    const host = between('function wireHostDnd', 'function showSplitMask');
+    assert.ok(host.includes("host.addEventListener('dragover'") && host.includes('dragTabId === null'),
+        '内容区分栏必须在 dragTabId 非空时判定落区');
+    const tab = between('function buildGroupTab', '// 标签条横滚定位');
+    assert.equal(/addEventListener\('dragover'/.test(tab), false, '标签自身不再手写 dragover（排序归内核）');
+    assert.equal(/addEventListener\('drop'/.test(tab), false, '标签自身不再手写 drop（排序归内核）');
 });
 
 test('performDrop center 落点：跨组移动合回、同组只激活，不与组内排序冲突', () => {
@@ -89,7 +97,7 @@ test('performDrop center 落点：跨组移动合回、同组只激活，不与�
     assert.ok(center.includes("dz.gid !== srcG.id") && center.includes('moveDocToGroup(doc.id, dz.gid)'),
         'center 落点跨组必须调用 moveDocToGroup 把标签移入目标组');
     assert.ok(center.includes('activateDoc(doc)') && center.includes('renderTabs()'),
-        'center 落点同组仍只 activate + renderTabs，组内排序交给 commitTabDrop');
+        'center 落点同组仍只 activate + renderTabs，组内排序交给标签条内核');
     assert.ok(!center.includes('splitReplaceLeaf') && !center.includes('createGroup'),
         'center 合回不能新建分组或替换分割树叶，splitRoot 收缩由 moveDocToGroup 统一处理');
 });
