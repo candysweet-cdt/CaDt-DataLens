@@ -10,7 +10,7 @@ import {
     compileRegex,
     collectMatches,
     runRegexJob,
-} from '../../src/core/regex-test.ts';
+} from '../../src/devtools/regex-test.ts';
 import {handleRegexJob} from '../../src/devtools/regex-worker.ts';
 
 // ── flags ────────────────────────────────────────────────────────────────

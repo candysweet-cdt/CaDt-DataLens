@@ -1,7 +1,7 @@
 // virtual-tab-doc.test.ts —— 虚拟标签页 doc 工厂的字段契约。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createVirtualTabDoc} from '../../src/core/virtual-tab-doc.ts';
+import {createVirtualTabDoc} from '../../src/bridge/views/virtual-tab-doc.ts';
 
 const FMT = {id: 'memo', name: '快捷便签', extensions: [], aceMode: 'text', rawOnly: true};
 

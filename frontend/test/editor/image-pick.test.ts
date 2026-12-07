@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
-import {imagePickPoint, formatColorHex, formatColorRgb} from '../../src/core/image-pick.ts';
+import {imagePickPoint, formatColorHex, formatColorRgb} from '../../src/editor/tools/image-pick.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(here, '../..', rel), 'utf8');

@@ -14,7 +14,7 @@ import {
     unicodeEscape,
     unicodeUnescape,
     decodeJwt,
-} from '../../src/core/codec.ts';
+} from '../../src/devtools/codec.ts';
 import {formatIso8601} from '../../src/core/humanize.ts';
 
 // ── 时间戳：行批量 ───────────────────────────────────────────────────────
