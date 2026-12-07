@@ -38,16 +38,19 @@ const SENT_KEY_LIMIT = 32;
 const CANDIDATE_LIMIT = 4;
 
 /**
- * 预测指令：要求「用户接下来会发的那句话」——一句中文祈使句，第一人称意图。
+ * 预测指令：要求「用户接下来会发的那句话」——用户口吻。
  *
  * 2026-12-08 实测的坏输出：助手结尾问「需要我按这个方案实现吗？」，模型把它原样抄成建议，
  * 输入框里就出现一句问用户的疑问句（那是助手自己的话，不是用户要发的）。所以这里显式
- * 禁止复述 / 改写回复里的句子、禁止疑问句与「需要我…」「要不要…」这类助手口吻，
- * 并要求「回复以提问结束时，给出用户会怎么回答」。
+ * 禁止复述回复里的原句、禁止「需要我…」这类助手征询口吻，并要求「回复以提问结束时，
+ * 给出用户会怎么回答」。
+ *
+ * 但**用户自己的追问是允许的**：用户经常接着问「这个方案有什么风险？」「为什么不能直接改配置」，
+ * 这类问句正是用户会发的内容，不能一并禁掉。
  */
-export const AI_SUGGEST_PROMPT = '根据上面这条回复，用一句中文祈使句写出用户接下来最可能输入的内容（用户口吻的指令，例如「按这个方案实现」「再跑一遍测试」）。'
-    + '不要复述、引用或改写回复里的原句；如果回复以提问结束（例如「需要我……吗？」），给出用户会怎么回答（例如「按这个方案实现」），不要重复那个问题。'
-    + '不要用「需要我」「要不要」「是否」这类助手口吻，不要疑问句、不要问号，也不要「建议」二字。'
+export const AI_SUGGEST_PROMPT = '根据上面这条回复，用一句中文写出用户接下来最可能输入的内容（用户自己的口吻）：通常是祈使句，例如「按这个方案实现」「再跑一遍测试」；也可以是用户接着向助手追问的问题，例如「这个方案有什么风险？」。'
+    + '如果回复以提问结束（例如「需要我……吗？」），给出用户会怎么回答（例如「按这个方案实现」），不要重复或改写那个问题。'
+    + '不要用「需要我」「要不要我」这类助手征询用户的口吻，不要复述回复里的句子，也不要「建议」二字。'
     + '只输出这一句话，不超过 40 字，不要引号、编号、解释或任何前后缀。';
 
 export type AINextSuggestionSnapshot = {
@@ -400,6 +403,8 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             roundId: snapshot.roundId,
             source: snapshot.source,
             buffer: '',
+            // 来源回复正文：清洗时用来判「抄了回复最后一句」这种复述。
+            assistantText: String(assistant.content || ''),
             timer: 0,
         };
         job.timer = schedule(() => {
@@ -433,16 +438,16 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
     /**
      * 清洗模型输出：只留第一行，去引号 / 「建议」前缀，压空白；标签与 JSON 残片丢弃。
      *
-     * 另加两道「用户口吻」闸（2026-12-08 实测：助手结尾问「需要我按这个方案实现吗？」，
+     * 「用户口吻」只做**两道精确的**闸（2026-12-08 实测：助手结尾问「需要我按这个方案实现吗？」，
      * 模型把这句话抄成建议，输入框里就出现一句问用户的疑问句）：
-     *  ① 带问号 → 整条丢弃（建议是用户要发的话，不该是提问）；
-     *  ② 以「吗 / 呢」结尾、或以「需要我 / 要不要 / 是否 / 能不能 / 请问」开头 → 丢弃
-     *     （那是助手在征询用户，不是用户的下一步动作）。
-     * 只丢这一条建议、不打扰用户，原因写进 `[AI 预测]` 日志。
-     * **不做「与回复文本相似就丢」**：好建议常常正是对回复里提问的回答（「按这个方案实现」
-     * 是「需要我按这个方案实现吗？」的子串），按相似度判会误杀。
+     *  ① 以助手征询口吻开头（需要我 / 要我 / 要不要我 / 我可以 / 我来…）→ 丢弃；
+     *  ② 与来源回复**最后一句**（忽略标点空白）完全相同 → 丢弃（那是助手自己的话）。
+     *
+     * **问号、以及「吗 / 呢」结尾一律放行**：用户经常接着追问「这个方案有什么风险？」
+     * 「能加个快捷键吗」，那是用户真会发出去的内容。也**不做「与回复相似就丢」**——
+     * 「按这个方案实现」正是「需要我按这个方案实现吗？」的子串，按相似度判会误杀正确答案。
      */
-    function cleanSuggestion(raw: string) {
+    function cleanSuggestion(raw: string, assistantText?: string) {
         let text = String(raw == null ? '' : raw).replace(/\r/g, '');
         const firstLine = text.split('\n').map((line) => line.trim()).find((line) => !!line) || '';
         text = firstLine
@@ -455,19 +460,22 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         if (text.length > AI_SUGGEST_MAX_CHARS) return '';
         // 标签 / JSON 残片 / 代码围栏：覆盖层展示这些只会误导用户。
         if (/^[[{]/.test(text) || /<\/?[a-z][^>]*>/i.test(text) || /^```/.test(text)) return '';
-        if (/[？?]\s*$/.test(text)) return '';
-        if (/^(?:需要我|要我|是否需要|是否要|要不要|能不能|可不可以|需不需要|请问)/.test(text)) return '';
-        if (/(?:吗|呢)$/.test(text)) return '';
+        // ① 助手在征询「要不要我做…」：主语是「我」的提议，不是用户要发的话。
+        if (/^(?:需要我|要我|要不要我|是否要我|需不需要我|我可以|我来|我继续)/.test(text)) return '';
+        // ② 复述：整体等于来源回复的最后一句（且那句是问句时才可能命中，普通句子不会）。
+        const flat = (value: any) => String(value || '').replace(/[\s"'“”‘’「」『』。，、；：？！?!.,;:]/g, '');
+        const tail = String(assistantText || '').split(/[。！？!?\n]+/).map((part) => part.trim()).filter(Boolean).pop() || '';
+        if (tail && flat(text) === flat(tail)) return '';
         return text;
     }
 
 // ===== 发布与流式事件（publish / handleStreamEvent） =====
     /** 收尾一次预测：清洗 → 存进该会话的常驻槽位 → 按当前视图重画。 */
     function publish(job: any) {
-        const text = cleanSuggestion(job.buffer);
+        const text = cleanSuggestion(job.buffer, job.assistantText);
         endJob(job, false);
         if (!text) {
-            skip('模型输出无法作为建议', '原始 ' + String(job.buffer || '').length + ' 字（含标签 / JSON / 超长 / 疑问句）');
+            skip('模型输出无法作为建议', '原始 ' + String(job.buffer || '').length + ' 字（含标签 / JSON / 超长 / 助手口吻 / 复述回复）');
             return;
         }
         const session = deps.sessionById(job.sessionId);

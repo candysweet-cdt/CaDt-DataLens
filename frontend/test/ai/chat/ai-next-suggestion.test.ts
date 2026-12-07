@@ -113,7 +113,8 @@ test('自然完成 + 来源可复用：发一次预测，参数受约束', () =>
     assert.equal(req.tools.length, 1);
     const last = req.messages[req.messages.length - 1];
     assert.equal(last.role, 'user');
-    assert.match(last.content, /一句中文祈使句/);
+    assert.match(last.content, /用户自己的口吻/);
+    assert.match(last.content, /追问/, '用户自己的问句必须被允许（不能只许祈使句）');
     assert.equal(req.messages[req.messages.length - 2].role, 'assistant');
     assert.equal(req.messages[req.messages.length - 2].content, '函数少了一个返回值');
 });
@@ -342,27 +343,51 @@ test('清洗拒绝：超长 / JSON / 标签 / 空', () => {
     }
 });
 
-test('用户口吻：问句 / 助手征询一律丢弃，「按这个方案实现」这类回答保留', () => {
+test('用户口吻：只丢「助手征询」与「原样复述」，用户的追问照常保留', () => {
     // 实测坏输出：助手结尾问「需要我按这个方案实现吗？」，模型把它抄成建议，
     // 输入框里出现一句问用户的疑问句（2026-12-08 截图）。
     for (const bad of [
         '需要我按这个方案实现吗？',
         '需要我按这个方案实现吗',
-        '要不要按这个方案改',
-        '是否需要按这个方案实现',
-        '请问下一步做什么',
-        '能顺便跑下测试吗',
+        '要不要我按这个方案改',
+        '我可以直接改吗',
+        '我来改这段代码',
     ]) {
         const h = makeHarness();
         publishOnce(h, bad);
         assert.equal(h.suggestion.snapshot().showing, '', '应丢弃：' + bad);
     }
-    // 但「对提问的回答」必须留下——它就是用户会发的那句话
-    for (const good of ['按这个方案实现', '按这个方案实现吧', '跑一遍测试', '看看日志']) {
+    // 用户自己的追问必须留下（用户就是会接着问），祈使句当然也留
+    for (const good of [
+        '按这个方案实现',
+        '按这个方案实现吧',
+        '这个方案有什么风险？',
+        '为什么不能直接改配置',
+        '能加个快捷键吗',
+        '跑一遍测试',
+    ]) {
         const h = makeHarness();
         publishOnce(h, good);
         assert.equal(h.suggestion.snapshot().showing, good, '应保留：' + good);
     }
+});
+
+test('原样复述回复的最后一句：丢弃（但只认整句相同）', () => {
+    const h = makeHarness();
+    h.suggestion.remember(h.snapshot());
+    h.suggestion.complete(h.meta({assistant: {content: '方案写在这里。需要我按这个方案实现吗？'}}));
+    const id = h.sent[0].id;
+    h.suggestion.handleStreamEvent('ai-chunk', {id, delta: '需要我按这个方案实现吗？'});
+    h.suggestion.handleStreamEvent('ai-done', {id, naturalEnd: true});
+    assert.equal(h.suggestion.snapshot().showing, '');
+
+    const h2 = makeHarness();
+    h2.suggestion.remember(h2.snapshot());
+    h2.suggestion.complete(h2.meta({assistant: {content: '需要我按这个方案实现吗？'}}));
+    const id2 = h2.sent[0].id;
+    h2.suggestion.handleStreamEvent('ai-chunk', {id: id2, delta: '按这个方案实现'});
+    h2.suggestion.handleStreamEvent('ai-done', {id: id2, naturalEnd: true});
+    assert.equal(h2.suggestion.snapshot().showing, '按这个方案实现', '对提问的回答是整句不同的子串，必须保留');
 });
 
 test('非自然 done / ai-error：清理，不发布', () => {
