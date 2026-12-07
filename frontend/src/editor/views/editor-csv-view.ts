@@ -400,7 +400,7 @@ function createCsvVirtualRow(doc: any, editable: any, headerCount: any) {
             td.dataset.col = String(col);
             td.addEventListener('focus', () => { doc.csvActiveCol = col; });
             td.addEventListener('keydown', (e: any) => onCsvCellKeyDown(doc, e));
-            td.addEventListener('input', () => markCsvCellTyping(doc));
+            td.addEventListener('input', () => markCsvCellTyping(doc, td));
             td.addEventListener('blur', () => commitCsvCell(doc, td));
         }
         tr.appendChild(td);
@@ -938,7 +938,7 @@ function renderCsvTableView(doc: any, opts: any = {}) {
                     td.dataset.vpos = String(viewRow);
                     td.addEventListener('focus', () => { doc.csvActiveCol = col; });
                     td.addEventListener('keydown', (e: any) => onCsvCellKeyDown(doc, e));
-                    td.addEventListener('input', () => markCsvCellTyping(doc));
+                    td.addEventListener('input', () => markCsvCellTyping(doc, td));
                     td.addEventListener('blur', () => commitCsvCell(doc, td));
                 }
                 tr.appendChild(td);
@@ -1052,6 +1052,7 @@ function startCsvColumnResize(doc: any, colIndex: any, e: any) {
 
 // ===== 单元格编辑与序列化 =====
 function onCsvCellKeyDown(doc: any, e: any) {
+    if (doc.composing || e.isComposing || e.keyCode === 229) return;
     const td = e.currentTarget;
     if (e.key === 'Escape') {
         e.preventDefault();
@@ -1116,8 +1117,9 @@ function csvCellText(td: any) {
     return String(td.innerText || '').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
 }
 
-function markCsvCellTyping(doc: any) {
-    if (!doc || doc.dirty) return;
+function markCsvCellTyping(doc: any, cell: HTMLElement) {
+    doc.csvPendingCell = cell;
+    if (doc.dirty) return;
     if (deps.file === doc) {
         deps.setDirty(true, {noAutoSave: true});
     } else {
@@ -1127,10 +1129,11 @@ function markCsvCellTyping(doc: any) {
     }
 }
 
-function flushCsvCellEditor() {
-    if (deps.currentMode !== 'table') return;
-    const active = document.activeElement;
-    if (active && (active as HTMLElement).classList && (active as HTMLElement).classList.contains('csv-cell')) (active as HTMLElement).blur();
+function flushCsvCellEditor(doc = deps.file) {
+    if (doc?.mode !== 'table') return;
+    const active = document.activeElement as HTMLElement | null;
+    if (active?.classList.contains('csv-cell') && doc.pane?.contains(active)) active.blur();
+    if (doc.csvPendingCell) commitCsvCell(doc, doc.csvPendingCell);
 }
 
 function serializeCsvTable(doc: any) {
@@ -1144,7 +1147,6 @@ function applyCsvTableText(doc: any, text: any) {
     doc.loading = true;
     try {
         doc.editor.setText(text);
-        doc.text = text;
     } finally {
         doc.loading = loading;
     }
@@ -1152,13 +1154,14 @@ function applyCsvTableText(doc: any, text: any) {
 }
 
 function commitCsvCell(doc: any, td: any) {
-    if (!doc || doc !== deps.file || isDocReadOnly(doc, deps.settings) || !doc.tableRows || !doc.tableHeaders || !td) return;
+    if (!doc?.editor || doc.mode !== 'table' || isDocReadOnly(doc, deps.settings) || !doc.tableRows || !doc.tableHeaders || !td) return;
     const rowIndex = Number(td.dataset.row);
     const colIndex = Number(td.dataset.col);
     const row = doc.tableRows[rowIndex];
     if (!row) return;
     const value = csvCellText(td);
     const before = row[colIndex] == null ? '' : String(row[colIndex]);
+    if (doc.csvPendingCell === td) doc.csvPendingCell = null;
     td.textContent = value;
     td.dataset.tip = value;
     if (value === before) {
@@ -1249,6 +1252,7 @@ function enterCsvTable(doc: any) {
 
 function leaveCsvTable(doc: any, mode: any) {
     if (!doc || !doc.editor) return;
+    flushCsvCellEditor(doc);
     if (mode === 'text') {
         hideCsvTableView(doc);
         doc.mode = 'text';

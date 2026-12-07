@@ -3,7 +3,8 @@
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
-import {createEditorUtil} from './engine/editor-util.ts';
+import {createEditorUtil, splitMaskBorderRadius} from './engine/editor-util.ts';
+import {bindDocComposition} from './engine/doc-auto-save.ts';
 import DOMPurify from 'dompurify';
 import {iconSvg} from '../core/icons.ts';
 import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
@@ -87,8 +88,10 @@ interface EditorGroupsDeps {
     openSettings: (...args: any[]) => any;
     reloadActive: (...args: any[]) => any;
     save: (...args: any[]) => any;
+    scheduleAutoSave: (...args: any[]) => any;
     saveSessionNow: (...args: any[]) => any;
     scheduleCursorPosition: (...args: any[]) => any;
+    scheduleCursorStat: (...args: any[]) => any;
     scheduleSessionSave: (...args: any[]) => any;
     scheduleStructureRefresh: (...args: any[]) => any;
     scheduleWordCount: (...args: any[]) => any;
@@ -593,14 +596,14 @@ function renderEditorLayout() {
     // 提示条先移出布局区，避免被整体清空
     if (deps.els.banner && deps.els.banner.parentElement === deps.els.editor) deps.els.editorArea.appendChild(deps.els.banner);
     // 整段重建会把标签条横向滚动位置清零，先按组记下来，重建完原样恢复。
-    // 否则任何后台重绘（外部修改标记 / AI 写已打开的文件 / 保存脏标）都会把用户
+    // 否则重绘会把用户
     // 手动滚到一半的标签条弹回激活标签的定位点，标签多时表现为「怎么都滚不到末尾」。
     const prevStripScroll = new Map();
     for (const stripEl of deps.els.editor.querySelectorAll('.egroup[data-gid] > .etabs')) {
         prevStripScroll.set(stripEl.parentElement.dataset.gid, stripEl.scrollLeft);
     }
     // 记录焦点：整段 textContent='' 再插回会把子树内的焦点丢掉（Ace 的隐藏 textarea 失焦），
-    // 自动保存等后台重绘会打断用户打字。重建后若焦点所属 pane 仍是激活则恢复（见函数末尾）。
+    // 重建后若焦点所属 pane 仍是激活则恢复（见函数末尾）。
     const prevActive = document.activeElement as HTMLElement | null;
     const prevActivePane = prevActive && prevActive.closest ? prevActive.closest('.jsoneditor-pane') : null;
     const hadFocusInEditor = !!(prevActive && deps.els.editor.contains(prevActive));
@@ -611,7 +614,6 @@ function renderEditorLayout() {
         : null;
     const completionWasOpen = rebuildAce ? beforeEditorRebuild(rebuildAce) : false;
     // 预览滚动位置存进 doc：整段重建会把 pane 摘除插回、DOM scrollTop 归零。
-    // 自动保存等后台重绘也会触发本函数，别让用户正在看的预览跳回顶部。
     // 只对活动 doc capture——非活动 doc 的 pane 隐藏，DOM scrollTop 已归零，读了会覆盖持久值。
     if (deps.file) capturePreviewScroll(deps.file);
     deps.els.editor.textContent = '';
@@ -671,8 +673,7 @@ function renderEditorLayout() {
     }
     if (freshGids.size) scheduleRevealActiveTabs(freshGids);
     // 恢复焦点：重建前焦点在编辑器内、且所属 pane 重建后仍是激活文档时，把它还回去。
-    // 自动保存 / 外部修改标记 / AI 写已打开文件等后台重绘不能打断用户打字；
-    // 标签切换（activateDoc 移走旧 pane）不会命中，不会抢新标签的焦点。
+    // 标签切换移走旧 pane 时，焦点留给新标签。
     if (hadFocusInEditor && prevActivePane) {
         const activePane = deps.els.editor.querySelector('.jsoneditor-pane.active');
         if (activePane && activePane.contains(prevActivePane)) {
@@ -900,6 +901,20 @@ function tabTooltip(doc: any) {
     return (doc.path || doc.name) + (doc.staleOnDisk ? '\n（已在外部修改）' : '') + lockTip;
 }
 
+function syncSavedTab(doc: any, identityChanged = false) {
+    const tab = (deps.els.editor as HTMLElement).querySelector<HTMLElement>('.etabs .tab[data-doc-id="' + doc.id + '"]');
+    if (!tab) return;
+    tab.classList.toggle('dirty', !!doc.dirty);
+    tab.classList.toggle('stale', !!doc.staleOnDisk);
+    tab.dataset.tip = tabTooltip(doc);
+    if (identityChanged) {
+        const name = tab.querySelector('.tab-name');
+        if (name) name.textContent = doc.name;
+        tab.querySelector('.tab-icon')?.replaceWith(createFileIcon(doc.name, 'tab-icon'));
+        refreshTabStripSpacers();
+        if (deps.file === doc) deps.syncRunButtonState();
+    }
+}
 
 
 // 切换标签页只读锁后同步角标，不必重建整条标签栏。
@@ -1167,11 +1182,14 @@ function showSplitMask() {
     if (dropZone.zone === 'right') mx = r.x + r.w / 2;
     if (dropZone.zone === 'top' || dropZone.zone === 'bottom') mh = r.h / 2;
     if (dropZone.zone === 'bottom') my = r.y + r.h / 2;
+    const left = mx - area.x;
+    const top = my - area.y;
     const m = ensureSplitMask();
-    m.style.left = Math.round(mx - area.x) + 'px';
-    m.style.top = Math.round(my - area.y) + 'px';
-    m.style.width = Math.round(mw) + 'px';
-    m.style.height = Math.round(mh) + 'px';
+    m.style.left = left + 'px';
+    m.style.top = top + 'px';
+    m.style.width = mw + 'px';
+    m.style.height = mh + 'px';
+    m.style.borderRadius = splitMaskBorderRadius({left, top, width: mw, height: mh}, area);
     m.style.display = 'block';
 }
 
@@ -1383,6 +1401,7 @@ function updateStatus() {
 function markDocDirty(doc: any) {
     if (!doc || !doc.editor) return;
     const text = doc.editor.getText();
+    doc.editRevision = (doc.editRevision || 0) + 1;
     doc.text = text;
     // 插件视图挂着的文档：把新文本推给视图（ctx.onChange），视图自己决定重绘
     if (typeof doc.pluginViewNotify === 'function') {
@@ -1401,13 +1420,14 @@ function markDocDirty(doc: any) {
         }
     }
     const base = doc.bases[doc.mode];
-    const next = doc.untitled ? true : (base == null ? true : text !== base);
+    const next = !!(doc.untitled || doc.csvPendingCell || base == null || text !== base);
     if (deps.file === doc) {
         deps.setDirty(next);
     } else {
         doc.dirty = next;
         deps.updateTabDirty(doc);
         deps.updateBackendDirty();
+        deps.scheduleAutoSave(doc);
     }
     if (typeof deps.scheduleStructureRefresh === 'function') {
         doc.structureRev = (doc.structureRev || 0) + 1;
@@ -1587,6 +1607,8 @@ function createDocEditor(doc: any) {
     });
     doc.editor = ed;
     doc.pane = pane;
+    doc.composing = false;
+    bindDocComposition(pane, doc, deps);
     if (ed.aceEditor) {
         hookCodeFoldRanges(ed.aceEditor);
         hookMultiCursor(ed.aceEditor);
@@ -1598,7 +1620,9 @@ function createDocEditor(doc: any) {
         // 编辑器内键位随快捷键风格联动（复制行 / 删除行 / 多选…）；必须在 Ace 建好 commands 后调用
         if (typeof deps.applyEditorKeybindings === 'function') deps.applyEditorKeybindings(ed.aceEditor);
         ed.aceEditor.on('changeSelection', deps.scheduleWordCount);
+        ed.aceEditor.on('changeSelection', deps.scheduleCursorStat);
         ed.aceEditor.on('input', deps.scheduleWordCount);
+        ed.aceEditor.on('input', deps.scheduleCursorStat);
         // 写作模式：光标变化驱动打字机滚动与段落聚焦（内部自判生效条件）
         ed.aceEditor.on('changeSelection', () => deps.scheduleWritingCaret(ed.aceEditor));
         ed.aceEditor.on('input', () => deps.scheduleWritingCaret(ed.aceEditor));
@@ -1798,6 +1822,7 @@ async function activateDoc(doc: any) {
     // 切标签前先把上一个文件的改动落盘。临时草稿（doc.draft）不依赖 autoSave 开关：
     // 草稿的预期是「随手写、不用管」，切走再切回来不能丢那一次输入。
     const prev = deps.file;
+    if (prev?.csvPendingCell) flushCsvCellEditor();
     if ((deps.settings.autoSave || (prev && prev.draft)) &&
         prev && deps.dirty && prev.path && !prev.large) {
         await deps.save({auto: true});
@@ -1847,8 +1872,7 @@ async function activateDoc(doc: any) {
         deps.activityLog.log('tab.switch', doc.name, {});
     }
     if (doc.staleOnDisk && !doc.dirty) {
-        doc.staleOnDisk = false;
-        deps.reloadActive({quiet: true});
+        deps.reloadActive({quiet: true, external: true});
     }
 }
 
@@ -1887,22 +1911,26 @@ async function checkDocExternalChange(doc: any) {
     if (!doc.diskMtime) return;
     let st: any = null;
     try {
-        st = await deps.backend.GetFileStat(doc.path);
+        await doc.saveInFlight;
+        if (!deps.docs.includes(doc)) return;
+        const {path, diskMtime} = doc;
+        st = await deps.backend.GetFileStat(path);
+        if (path !== doc.path || diskMtime !== doc.diskMtime || !deps.docs.includes(doc)) return;
     } catch (e) {
         return;
     }
     if (!st || !st.exists || st.mtime === doc.diskMtime) return;
-    if (doc.dirty) {
+    if (doc.dirty || doc.composing || doc.saveInFlight) {
         doc.staleOnDisk = true;
-        renderTabs();
+        syncSavedTab(doc);
         return;
     }
     if (doc === deps.file) {
-        await deps.reloadActive({quiet: true});
-        deps.flash('文件已在外部修改，已自动重新加载 ' + doc.name);
+        const ok = await deps.reloadActive({quiet: true, external: true});
+        if (ok) deps.flash('文件已在外部修改，已自动重新加载 ' + doc.name);
     } else {
         doc.staleOnDisk = true;
-        renderTabs();
+        syncSavedTab(doc);
     }
 }
 
@@ -1928,6 +1956,7 @@ function requestCloseDoc(doc: any) {
 function closeDocNow(doc: any, remember: any = true) {
     const idx = deps.docs.indexOf(doc);
     if (idx < 0) return;
+    deps.cancelAutoSave(doc);
     // 空白草稿关标签 = 回收站删掉，不弹确认、不留关闭栈（方案 §7.3 第 2 条）
     const blankDraft = isBlankDraft(doc);
     // 操作留痕：脏标签关闭 = 放弃修改（保存后的关闭到这里 dirty 已清零）。
@@ -2059,5 +2088,5 @@ function closeDocsWithConfirm(list: any, message?: any) {
     function setFocusedGroupId(v: any) { focusedGroupId = v; }
     function setSplitRoot(v: any) { splitRoot = v; }
 
-    return {activateDoc, setFocusedGroupId, setSplitRoot, addDocToFocusedGroup, get editorGroups() { return editorGroups; }, applyAceMode, applyCsvTableZoom, applyImageZoom, browserViewportLabel, closeDocNow, closeDocsWithConfirm, closeSqlView, createDoc, createDocEditor, createGroup, dismissBanner, doRedo, doUndo, enterAudioView, enterBinaryView, enterCsvTable, enterHtmlPreview, enterImageView, enterMarkdownPreview, enterPluginView, enterSplitView, enterSqlView, enterSvgRender, enterTextView, enterVideoView, exitSplitView, expandAllWithGuard, flushCsvCellEditor, get focusedGroupId() { return focusedGroupId; }, groupDocs, groupOfDoc, groupSnapshot, focusEditorGroup, moveDocToGroup, splitDocToGroup, mergeEditorGroup, handleAIWorkspaceFileChanged, handleExternalDocChanges, hideAudioView, hideBanner, hideHtmlPreview, hidePluginView, hideSvgRender, hideVideoView, hookCodeFoldRanges, hookMultiCursor, hookAceSmoothScroll, unhookAceSmoothScroll, humanizeCounts, initCodeFoldHover, jumpBookmark, addBookmarkAt, removeBookmarkAt, clearDocBookmarks, leaveCsvTable, leaveHtmlPreview, leaveMarkdownPreview, markDocDirty, mdSyncScrollFromAce, moveTabInGroup, openWithDefaultApp, patchViewContext, refreshPatchMarkers, rememberDocView, renderBookmarks, renderBreadcrumb, renderCsvTableView, renderEditorLayout, renderMarkdownPreview, renderTabs, refreshTabStripSpacers, reopenClosedTab, revealTabById, releaseAudio, releaseImage, releaseVideo, requestCloseDoc, revertDocToSaved, scheduleGitGutter, setBrowserViewport, setFilename, showBanner, showHtmlPreview, showImageMenu, toggleImageInfo, showMdPreviewMenu, showPathInFolder, showSvgMenu, get splitRoot() { return splitRoot; }, syncAllBrowserTabs, syncBrowserTab, syncTabReadOnly, textArea, toggleBookmark, toggleFocusedNode, updateBrowserTitle, updateDocChrome, updateStatus, zoomCsvTable, zoomImageBy, zoomSvgRenderBy};
+    return {activateDoc, setFocusedGroupId, setSplitRoot, addDocToFocusedGroup, get editorGroups() { return editorGroups; }, applyAceMode, applyCsvTableZoom, applyImageZoom, browserViewportLabel, closeDocNow, closeDocsWithConfirm, closeSqlView, createDoc, createDocEditor, createGroup, dismissBanner, doRedo, doUndo, enterAudioView, enterBinaryView, enterCsvTable, enterHtmlPreview, enterImageView, enterMarkdownPreview, enterPluginView, enterSplitView, enterSqlView, enterSvgRender, enterTextView, enterVideoView, exitSplitView, expandAllWithGuard, flushCsvCellEditor, get focusedGroupId() { return focusedGroupId; }, groupDocs, groupOfDoc, groupSnapshot, focusEditorGroup, moveDocToGroup, splitDocToGroup, mergeEditorGroup, handleAIWorkspaceFileChanged, handleExternalDocChanges, hideAudioView, hideBanner, hideHtmlPreview, hidePluginView, hideSvgRender, hideVideoView, hookCodeFoldRanges, hookMultiCursor, hookAceSmoothScroll, unhookAceSmoothScroll, humanizeCounts, initCodeFoldHover, jumpBookmark, addBookmarkAt, removeBookmarkAt, clearDocBookmarks, leaveCsvTable, leaveHtmlPreview, leaveMarkdownPreview, markDocDirty, mdSyncScrollFromAce, moveTabInGroup, openWithDefaultApp, patchViewContext, refreshPatchMarkers, rememberDocView, renderBookmarks, renderBreadcrumb, renderCsvTableView, renderEditorLayout, renderMarkdownPreview, renderTabs, refreshTabStripSpacers, reopenClosedTab, revealTabById, releaseAudio, releaseImage, releaseVideo, requestCloseDoc, revertDocToSaved, scheduleGitGutter, setBrowserViewport, setFilename, showBanner, showHtmlPreview, showImageMenu, toggleImageInfo, showMdPreviewMenu, showPathInFolder, showSvgMenu, get splitRoot() { return splitRoot; }, syncAllBrowserTabs, syncBrowserTab, syncSavedTab, syncTabReadOnly, textArea, toggleBookmark, toggleFocusedNode, updateBrowserTitle, updateDocChrome, updateStatus, zoomCsvTable, zoomImageBy, zoomSvgRenderBy};
 }

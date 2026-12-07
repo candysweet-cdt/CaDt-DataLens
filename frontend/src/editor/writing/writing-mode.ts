@@ -45,6 +45,9 @@ let writingPrevFamily = '';
 let writingSwitchWasOn = !!deps.settings.writingMode; // 跟踪总开关本身；视图/文档临时切换不重置「本次」基线
 let writingCaretRaf = 0;
 let writingCaretTimer = 0;
+// 光标位置 / 选中统计的防抖计时器：Ace 的 changeCursor 在打字、选择、滚动时高频触发，
+// 统计（选区字符数 + 行数）只在停顿 ~300ms 后落一次，与 JetBrains 的「完成后才重算」一致。
+let cursorStatTimer: ReturnType<typeof setTimeout> | 0 = 0;
 // 通用确认框当前绑定的触发键（openConfirmDialog 的 options.keys）；框关闭后由可见性判定兜底失效
 let confirmKeys: any[] = [];
 // 关窗三选一确认框本次的回调（取消 / 退出应用 / 最小化到托盘），由 openCloseConfirmDialog 注入
@@ -442,17 +445,39 @@ function insertSceneSeparator() {
     if (!insertTextAtCursor(SCENE_SEPARATOR)) deps.flash('当前视图不支持插入，请切换到源码或纯文本视图', true);
 }
 
+// JetBrains 风格选中统计：有选区时在「行:列」后拼「(N 字符, M 行)」。
+// 字符数按 Unicode 码点计且不含换行符，行数 = 换行符数 + 1（与 IDEA 状态栏一致）。
+// code 视图走 Ace、text 视图走 textarea；两者都不拉全文，只读当前选区。
+function selectionSummaryForDoc(): string {
+    const file: any = deps.file;
+    if (!file || !file.editor) return '';
+    const ace = file.editor.aceEditor;
+    let selected = '';
+    if (deps.currentMode === 'code' && ace) {
+        if (ace.selection && !ace.selection.isEmpty()) selected = String(ace.getSelectedText() || '');
+    } else if (deps.currentMode === 'text' && file.pane) {
+        const ta = file.pane.querySelector('textarea.jsoneditor-text') as HTMLTextAreaElement | null;
+        if (ta && ta.selectionStart != null && ta.selectionEnd > ta.selectionStart) {
+            selected = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+        }
+    }
+    if (!selected) return '';
+    const parts = selected.split(/\r\n|\r|\n/);
+    const chars = Array.from(parts.join('')).length;
+    return ' (' + chars + ' 字符, ' + parts.length + ' 行)';
+}
+
 function updateCursorPosition() {
     if (!deps.els.stPos) return;
     const pos = deps.cursorPositionForDoc();
     // JSON / JSONL 文档显示光标处 JSONPath（≤5MB + (docId,行,列) 记忆；
     // 编排全在 editor/json-path-copy.js，deps 未接线时跳过）。
-    // 路径放 #st-path 独立格子（fileinfo 最前的可变项）：宽度随路径变化只滑动自己，
-    // 不拼进行:列里推挤右侧稳定信息；st-path 不进 main.js 的 els（超线组合根只减不增），同 st-count 先例直接取
+    // 路径放 #st-path 独立格子：宽度随路径变化只滑动自己，不拼进行:列里推挤稳定信息；
+    // st-path 不进 main.js 的 els（超线组合根只减不增），同 st-count 先例直接取
     const path = pos && typeof deps.cursorPathForDoc === 'function' ? String(deps.cursorPathForDoc() || '') : '';
-    const posText = pos ? pos.line + ':' + pos.column : '';
+    const posText = pos ? pos.line + ':' + pos.column + selectionSummaryForDoc() : '';
     if (deps.els.stPos.textContent !== posText) deps.els.stPos.textContent = posText;
-    deps.els.stPos.dataset.tip = posText ? '当前光标位置（点击或 Ctrl+G 跳转）' : '';
+    deps.els.stPos.dataset.tip = posText ? '当前光标位置（点击或 Ctrl+G 跳转）；括号内为选中字符数与行数' : '';
     const stPath = document.getElementById('st-path');
     if (stPath) {
         if (stPath.textContent !== path) stPath.textContent = path;
@@ -460,6 +485,17 @@ function updateCursorPosition() {
     }
 }
 
+// 编辑器内的高频事件（打字 / 光标移动 / 选区变化）走防抖：停顿后才重算统计，
+// 与 JetBrains「完成后几百 ms 再统计」一致；打字过程中数字不抖动。
+function scheduleCursorStat() {
+    if (cursorStatTimer) clearTimeout(cursorStatTimer);
+    cursorStatTimer = setTimeout(() => {
+        cursorStatTimer = 0;
+        updateCursorPosition();
+    }, 300);
+}
+
+// 切文档 / 切视图的即时刷新（非高频）：立刻更新 + 下一 tick 补一次，保持原有语义。
 function scheduleCursorPosition() {
     updateCursorPosition();
     setTimeout(updateCursorPosition, 0);
@@ -584,7 +620,8 @@ deps.elsDialogs.writingGoalInput.addEventListener('keydown', (e: any) => {
 for (const type of ['keyup', 'click', 'input', 'focusin']) {
     deps.els.editor.addEventListener(type, (e: any) => {
         if (!e.target || !e.target.matches || !e.target.matches('textarea.jsoneditor-text')) return;
-        updateCursorPosition();
+        // textarea 与 Ace 同走 300ms 防抖：打字 / 选中停顿后才重算行列 + 选中统计
+        scheduleCursorStat();
         // 文本视图是 textarea：字数与码字统计要和 Ace 走同一条防抖管线，否则打字时数字冻结
         if (type === 'input') deps.scheduleWordCount();
     });
@@ -592,7 +629,7 @@ for (const type of ['keyup', 'click', 'input', 'focusin']) {
 document.addEventListener('selectionchange', () => {
     if (deps.currentMode !== 'text') return;
     const textarea = deps.file && deps.file.pane && deps.file.pane.querySelector('textarea.jsoneditor-text');
-    if (textarea && document.activeElement === textarea) updateCursorPosition();
+    if (textarea && document.activeElement === textarea) scheduleCursorStat();
 });
 
 // 签名与 types/dialogs.d.ts 的 ConfirmDialogFn 一致（注解在函数类型上，改实现忘了改契约会在这里报红）。
@@ -697,6 +734,6 @@ document.querySelector('.settings-nav')!.addEventListener('click', (e: any) => {
 // 常用编程语言：独立于数据格式，每个语言单独配置环境信息（为后续辅助运行代码预留）
 
 return {applyWritingFormat, applyWritingMode, insertSceneSeparator, jumpToPosition, openConfirmDialog,
-        openCloseConfirmDialog, openGotoDialog, openWritingNameDialog, scheduleCursorPosition, scheduleWritingCaret,
+        openCloseConfirmDialog, openGotoDialog, openWritingNameDialog, scheduleCursorPosition, scheduleCursorStat, scheduleWritingCaret,
         toggleWritingMode, updateCursorPosition, updateWritingStats, writingFormatable};
 }

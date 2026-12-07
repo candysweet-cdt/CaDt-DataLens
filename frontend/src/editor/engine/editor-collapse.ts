@@ -63,6 +63,10 @@ export function createEditorCollapse(deps: EditorCollapseDeps) {
         }
         const topRow = document.getElementById('top-row');
         if (topRow) topRow.classList.toggle('ai-editor-collapsed', target);
+        // 状态栏是 top-row 的兄弟节点（同在 #body-col 下），收起态要隐藏文件/标签信息
+        // 必须把标记也挂到它自己身上，见 app.css 的 #statusbar.editor-collapsed 规则。
+        const statusbar = document.getElementById('statusbar');
+        if (statusbar) statusbar.classList.toggle('editor-collapsed', target);
         // 展开瞬间（收起→展开的真实过渡）重量标签条 spacer 并按需补发激活标签定位：
         // 收起期间 #main-pane display:none，期间打开文件 / 重建标签条（AI 面板点文件链接）
         // 量不到右侧工具区宽度，spacer 被记成 0，展开后末尾标签被工具区盖住滚不出来。

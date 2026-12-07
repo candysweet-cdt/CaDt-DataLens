@@ -36,9 +36,9 @@ type DocSaveDeps = {
   updateStatus: AnyFn;
   setFilename: AnyFn;
   renderBreadcrumb: AnyFn;
-  renderTabs: AnyFn;
-  updateWindowTitle: AnyFn;
-  updateTabDirty: AnyFn;
+  scheduleAutoSave: AnyFn;
+  scheduleSessionSave: AnyFn;
+  syncSavedTab: AnyFn;
   updateBackendDirty: AnyFn;
   parentFolderOf: AnyFn;
   syncExplorerActive: AnyFn;
@@ -60,8 +60,16 @@ const requestReload = async () => {
 const reloadActive = async (opts: any = {}) => {
     const doc = deps.file;
     if (!doc || !doc.path) return false;
+    const {path, editor, editRevision, diskMtime} = doc;
     try {
-        const data = await deps.backend.OpenFile(doc.path, deps.getFormatSettings(doc.format.id).encoding);
+        const data = await deps.backend.OpenFile(path, deps.getFormatSettings(doc.format.id).encoding);
+        if (doc.path !== path || doc.editor !== editor || !deps.docs.includes(doc)) return false;
+        if (opts.external && doc.diskMtime !== diskMtime) return false;
+        if (deps.file !== doc || (opts.external && (doc.dirty || doc.composing || doc.saveInFlight || doc.editRevision !== editRevision))) {
+            doc.staleOnDisk = true;
+            deps.syncSavedTab(doc);
+            return false;
+        }
         const fresh = deps.createDoc(data);
         const keepMode = doc.mode;
         const wasSplit = !!doc.splitActive;
@@ -110,7 +118,8 @@ const reloadActive = async (opts: any = {}) => {
         doc.audioReleased = false;
         doc.loading = false;
         doc.bannerDismissed = false;
-        Object.assign(doc, fresh, {id: doc.id, dirty: false, untitled: false, text: null, content: data.content, bookmarks: doc.bookmarks || new Set()});
+        Object.assign(doc, fresh, {id: doc.id, dirty: false, staleOnDisk: false, csvPendingCell: null,
+            untitled: false, text: null, content: data.content, bookmarks: doc.bookmarks || new Set()});
         let nextMode = keepMode;
         if (doc.binary) {
             nextMode = doc.video && keepMode === 'video' ? 'video'
@@ -145,19 +154,22 @@ const reloadActive = async (opts: any = {}) => {
     }
 }
 
-const saveDoc = async (doc: any, opts: any = {}) => {
+const writeDoc = async (doc: any, opts: any) => {
     if (!doc || doc.browser || doc.large || doc.binary || !doc.editor) return false;
+    if (doc.composing || (opts.auto && (!doc.dirty || (opts.shouldSave && !opts.shouldSave())))) return false;
     if (deps.isDocReadOnly(doc, deps.settings)) {
         if (!opts.auto && !opts.silent) {
             deps.flash(deps.isTabReadOnlyLocked(doc) ? '本标签已只读锁定，解除后才能保存' : '只读锁定中，解锁后才能保存', true);
         }
         return false;
     }
-    if (doc === deps.file) deps.flushCsvCellEditor();
+    if (!opts.auto && doc.mode === 'table') deps.flushCsvCellEditor(doc);
     const fmt = doc.format;
     const fs = deps.getFormatSettings(fmt.id);
     const savedMode = doc.mode;
-    const snapshot = doc.editor.getText();
+    const {editor, editRevision, eol: originalEol, enc: originalEnc, hasBom} = doc;
+    const snapshot = editor.getText(); // CSV 的编辑器缓冲区只包含已提交的单元格。
+    if (opts.auto && doc.csvPendingCell && snapshot === doc.bases[savedMode]) return false;
     let text;
     if (!doc.dirty && doc.rawText != null) {
         text = doc.rawText;
@@ -165,11 +177,11 @@ const saveDoc = async (doc: any, opts: any = {}) => {
         // 原文路径：是否保存交给用户——解析失败不再拦截，按原文落盘（手动保存时给非阻断提示；
         // 表格模式的序列化内容由应用生成，失败静默）。tree 模式（下方分支）是真实数据路径，校验保留。
         text = snapshot;
-        if (!fmt.rawOnly && savedMode !== 'table') {
+        if (!opts.auto && !fmt.rawOnly && savedMode !== 'table') {
             try {
                 fmt.parse(text);
             } catch (e: any) {
-                if (!opts.auto) deps.flash(fmt.name + ' 无效，已按原文保存：' + e.message);
+                deps.flash(fmt.name + ' 无效，已按原文保存：' + e.message);
             }
         }
     } else {
@@ -191,24 +203,24 @@ const saveDoc = async (doc: any, opts: any = {}) => {
         if (!path) return false;
     }
     try {
-        const eol = fs.eol === 'follow' ? doc.eol : fs.eol;
-        const enc = fs.encoding === 'auto' ? (doc.enc || 'utf-8') : fs.encoding;
+        const eol = fs.eol === 'follow' ? originalEol : fs.eol;
+        const enc = fs.encoding === 'auto' ? (originalEnc || 'utf-8') : fs.encoding;
         // 写前冲突检测：磁盘 mtime 与打开 / 上次保存时不一致时不静默覆盖外部修改
         const tracked = !opts.saveAs && hadPath && !doc.untitled && !!doc.diskMtime && !!deps.backend.SaveFileChecked;
         let saveMtime = 0;
         if (tracked) {
-            let result = await deps.backend.SaveFileChecked(path, text, eol, doc.hasBom, enc, doc.diskMtime);
+            let result = await deps.backend.SaveFileChecked(path, text, eol, hasBom, enc, doc.diskMtime);
             if (result && result.conflict) {
-                if (!doc.dirty) {
+                if (opts.auto) {
+                    doc.staleOnDisk = true;
+                    deps.syncSavedTab(doc);
+                    deps.flash('文件已在外部修改，已跳过自动保存：' + doc.name, true);
+                    return false;
+                }
+                if (!doc.dirty && !doc.composing && doc.editRevision === editRevision) {
                     await discardDocAndReload(doc);
                     deps.flash('文件已在外部修改，已重新加载 ' + doc.name);
                     return true;
-                }
-                if (opts.auto) {
-                    doc.staleOnDisk = true;
-                    deps.renderTabs();
-                    deps.flash('文件已在外部修改，已跳过自动保存：' + doc.name, true);
-                    return false;
                 }
                 const choice = await deps.openSaveConflictDialog(doc, result.deleted);
                 if (choice === 'cancel') return false;
@@ -217,12 +229,12 @@ const saveDoc = async (doc: any, opts: any = {}) => {
                     deps.flash('已重新加载 ' + doc.name);
                     return false;
                 }
-                result = await deps.backend.SaveFileChecked(path, text, eol, doc.hasBom, enc, '');
+                result = await deps.backend.SaveFileChecked(path, text, eol, hasBom, enc, '');
                 if (!result || result.conflict) return false;
             }
             saveMtime = (result && result.mtime) || 0;
         } else {
-            await deps.backend.SaveFile(path, text, eol, doc.hasBom, enc);
+            await deps.backend.SaveFile(path, text, eol, hasBom, enc);
         }
         if (!saveMtime && deps.backend.GetFileStat) {
             try {
@@ -230,16 +242,6 @@ const saveDoc = async (doc: any, opts: any = {}) => {
                 if (st && st.exists) saveMtime = st.mtime || 0;
             } catch (e: any) {}
         }
-        doc.diskMtime = saveMtime || '';
-        doc.staleOnDisk = false;
-        doc.enc = enc;
-        doc.path = path;
-        doc.name = path.split(/[\\/]/).pop();
-        doc.untitled = false;
-        // 落点决定草稿身份：另存为到草稿目录 → 变成草稿；存到别处 → 不再是草稿
-        // （关标签时的「空草稿自动删」只认这个标记，普通文件绝不能被误删）
-        doc.draft = deps.isScratchPath(deps.currentRoot(), path);
-        doc.mode = savedMode;
         // 操作留痕：另存为 / 首次落盘（新建）/ 普通保存三类；自动保存不记。
         if (opts.saveAs) {
             deps.activityLog.log('file.saveAs', path, {from: deps.actRel(origPath), bytes: text.length});
@@ -248,31 +250,10 @@ const saveDoc = async (doc: any, opts: any = {}) => {
         } else if (!opts.auto) {
             deps.activityLog.log('file.save', path, {bytes: text.length, mode: 'save'});
         }
-        doc.text = snapshot;
-        doc.bases[savedMode] = snapshot;
-        doc.savedText = snapshot;
-        if (doc.treeAvailable) doc.rawText = text;
-        if (doc.parseError) {
-            doc.parseError = null;
-            if (deps.file === doc) deps.els.banner.classList.add('hidden');
-        }
-        if (deps.file === doc) {
-            const now = doc.editor ? doc.editor.getText() : snapshot;
-            if (now !== snapshot) {
-                doc.text = now;
-                doc.mode = deps.currentMode;
-            }
-            deps.updateStatus();
-            deps.setFilename(doc.name, doc.path);
-            deps.renderBreadcrumb(doc.path);
-            deps.renderTabs();
-            deps.setDirty(now !== snapshot);
-            deps.updateWindowTitle();
-        } else {
-            doc.dirty = false;
-            deps.updateTabDirty(doc);
-            deps.renderTabs();
-            deps.updateBackendDirty();
+        // 重载或关闭已经换掉缓冲区，旧回执不再修改它的状态。
+        if (doc.editor === editor && (doc.path || '') === origPath) {
+            applySaveResult(doc, {path, snapshot, text, enc, savedMode, saveMtime, editRevision,
+                originalEol, originalEnc, hasBom});
         }
         if (!opts.auto && !opts.silent) deps.flash('已保存 ' + doc.name);
         return true;
@@ -284,11 +265,83 @@ const saveDoc = async (doc: any, opts: any = {}) => {
             /no such deps.file|not exist|系统找不到|不存在/i.test(msg)) {
             try {
                 await deps.backend.AIEnsureDir(deps.parentFolderOf(doc.path));
-                return await saveDoc(doc, {...opts, reenoentRetry: true});
+                return await writeDoc(doc, {...opts, reenoentRetry: true});
             } catch (e2) {}
         }
         deps.flash((opts.auto ? '自动保存失败：' : '保存失败：') + e, true);
         return false;
+    }
+}
+
+type SavedDocument = {
+    path: string;
+    snapshot: string;
+    text: string;
+    enc: string;
+    savedMode: string;
+    saveMtime: string | number;
+    editRevision?: number;
+    originalEol?: string;
+    originalEnc?: string;
+    hasBom?: boolean;
+};
+
+function applySaveResult(doc: any, result: SavedDocument) {
+    const {path, snapshot, text, enc, savedMode, saveMtime, editRevision, originalEol, originalEnc, hasBom} = result;
+    const identityChanged = doc.path !== path || !!doc.untitled;
+    const wasDirty = doc.dirty;
+    const currentText = doc.editor.getText();
+    // 同一视图直接比较文本（包括撤销回已保存状态）。切过视图时用文档版本，
+    // 避免把同一份数据的树/文本表示差异当成编辑，也不让旧回执把视图切回去。
+    const textChanged = doc.mode === savedMode ? currentText !== snapshot : doc.editRevision !== editRevision;
+    const metadataChanged = doc.eol !== originalEol || doc.enc !== originalEnc || doc.hasBom !== hasBom;
+    const dirty = !!(textChanged || metadataChanged || doc.csvPendingCell);
+    const encodingChanged = doc.enc === originalEnc && doc.enc !== enc;
+
+    doc.diskMtime = saveMtime || '';
+    doc.staleOnDisk = false;
+    if (encodingChanged) doc.enc = enc;
+    if (identityChanged) {
+        doc.path = path;
+        doc.name = path.split(/[\\/]/).pop();
+        doc.untitled = false;
+        doc.draft = deps.isScratchPath(deps.currentRoot(), path);
+        deps.scheduleSessionSave();
+    }
+    doc.text = currentText;
+    doc.bases[savedMode] = snapshot;
+    doc.savedText = snapshot;
+    if (doc.treeAvailable) doc.rawText = text;
+    if (!dirty) doc.bases[doc.mode] = currentText;
+    doc.dirty = dirty;
+    if (!dirty && doc.parseError) {
+        doc.parseError = null;
+        if (deps.file === doc) deps.els.banner.classList.add('hidden');
+    }
+    if (deps.file === doc) {
+        deps.setDirty(dirty, {keepAutoSave: true});
+        if (identityChanged) {
+            deps.setFilename(doc.name, doc.path);
+            deps.renderBreadcrumb(doc.path);
+        }
+        if (identityChanged || encodingChanged) deps.updateStatus();
+    } else {
+        deps.updateBackendDirty();
+    }
+    deps.syncSavedTab(doc, identityChanged);
+    // 写盘中撤销回旧基线会取消计时器，回执推进基线后要补排一次。
+    if (!wasDirty && dirty && !doc.csvPendingCell) deps.scheduleAutoSave(doc);
+}
+
+const saveDoc = async (doc: any, opts: any = {}) => {
+    if (!doc) return false;
+    const write = () => writeDoc(doc, opts);
+    const pending = (doc.saveInFlight ?? Promise.resolve()).then(write, write);
+    doc.saveInFlight = pending;
+    try {
+        return await pending;
+    } finally {
+        if (doc.saveInFlight === pending) doc.saveInFlight = null;
     }
 }
 
@@ -304,8 +357,7 @@ const discardDocAndReload = async (doc: any) => {
         return;
     }
     doc.staleOnDisk = true;
-    deps.updateTabDirty(doc);
-    deps.renderTabs();
+    deps.syncSavedTab(doc);
 }
 
 const saveAs = async () => {

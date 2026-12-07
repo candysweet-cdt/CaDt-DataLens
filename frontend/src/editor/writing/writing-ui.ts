@@ -5,7 +5,6 @@
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import DOMPurify from 'dompurify';
 import {WRITING_FONTS, formatWritingText, genName, SCENE_SEPARATOR} from '../../core/writing.ts';
-import {isDocReadOnly} from '../../core/readonly.ts';
 import {suppressesViewOptions} from '../../core/tab-kinds.ts';
 import {initPluginRuntime, loadPlugins} from '../../plugin/plugins.ts';
 import {isPluginViewMode, pluginViewLabel, pluginViewOptions, pluginViewUnavailable} from '../../plugin/registries/plugin-viewers.ts';
@@ -16,6 +15,7 @@ import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '
 import {createWritingMode} from './writing-mode.ts';
 import {createMarkdownMermaid} from '../markdown-mermaid.ts';
 import {createFootMenus} from '../menus/foot-menus.ts';
+import {createDocAutoSave} from '../engine/doc-auto-save.ts';
 import {createSettingsPaneRun} from '../../settings/panes/settings-pane-run.ts';
 import {createSettingsPanePlugins} from '../../settings/panes/settings-pane-plugins.ts';
 import {createSettingsPaneEnvvars} from '../../settings/panes/settings-pane-envvars.ts';
@@ -76,7 +76,6 @@ type WritingUIDeps = {
     currentMode: string;
     currentTheme: () => { id: string };
     renderMarkdownPreview: (doc: unknown) => void;
-    autoSaveTimer: number;
     backend: { [key: string]: (...args: any[]) => Promise<any> };
     baseNameOf: (path: string) => string;
     // 调用点传入、本模块当前未读取（透传键）：漏声明会让调用方转 .ts 后报 TS2353
@@ -93,7 +92,7 @@ type WritingUIDeps = {
     nextCmdSeq?: any;
     openSettings: (...args: any[]) => void;
     rt: Record<string, any>;
-    save: (...args: any[]) => any;
+    saveDoc: (...args: any[]) => Promise<boolean>;
     settings: Record<string, any>;
     workspaceFolder: string;
 };
@@ -346,35 +345,17 @@ function setDirty(flag: any, opts: any = {}) {
     deps.els.filename.classList.toggle('dirty', flag);
     if (deps.file) updateTabDirty(deps.file);
     updateWindowTitle();
+    if (opts.keepAutoSave) return;
     if (flag && !opts.noAutoSave) scheduleAutoSave();
     else cancelAutoSave();
 }
 
-const autoSaveDelay = 1000;
-
-function cancelAutoSave() {
-    if (deps.autoSaveTimer) {
-        clearTimeout(deps.autoSaveTimer);
-        deps.autoSaveTimer = 0;
-    }
-}
-
-// 自动保存的适用文档：全局开了自动保存，或者这是临时草稿（doc.draft）。
-// 草稿「随手写、不用管」只靠这一条门兑现，普通文档的保存语义一点不动
-// （docs/finished-plans/scratch-file.md §2 第 3 条）。
-function autoSaveApplies(doc: any) {
-    return !!doc && (!!deps.settings.autoSave || !!doc.draft);
-}
-
-function scheduleAutoSave() {
-    cancelAutoSave();
-    if (!autoSaveApplies(deps.file) || isDocReadOnly(deps.file, deps.settings) ||
-        !deps.dirty || !deps.file.path || !deps.editor) return;
-    deps.autoSaveTimer = setTimeout(() => {
-        deps.autoSaveTimer = 0;
-        if (deps.dirty && autoSaveApplies(deps.file)) deps.save({auto: true});
-    }, autoSaveDelay);
-}
+const {scheduleAutoSave, cancelAutoSave} = createDocAutoSave({
+    getActiveDoc: () => deps.file,
+    getSettings: () => deps.settings,
+    save: (doc, request) => deps.saveDoc(doc, request),
+    onError: error => flash('自动保存失败：' + error, true),
+});
 
 function updateTabDirty(doc: any) {
     const el = document.querySelector('.etabs .tab[data-doc-id="' + doc.id + '"]');
