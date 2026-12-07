@@ -304,33 +304,113 @@ func wvInitScript(wv *edge.ICoreWebView2, script string) error {
 // （与 wvSlotInitScript=27 相邻，库内 iCoreWebView2Vtbl 字段顺序：Add/Remove 成对）。
 const wvSlotRemoveInitScript = 28
 
-// wvAddInitScriptToken 注册「每个新文档创建时执行」的脚本并取回 token。
-// 与 wvInitScript 的差别只在 token 出参：常驻守卫脚本不需要撤销，拾取脚本必须能按 token 撤掉，
-// 否则一次拾取结束后脚本还会跟着之后每个新文档（含跨域 iframe）执行。
-// 注意：AddScriptToExecuteOnDocumentCreated 的作用域是所有帧（含跨域子帧），
-// 这正是跨域 iframe 拾取不需要另建 Frame 接口的原因。
-func wvAddInitScriptToken(wv *edge.ICoreWebView2, script string) (int64, error) {
-	scriptPtr, err := windows.UTF16PtrFromString(script)
-	if err != nil {
-		return 0, err
-	}
-	var token int64
-	hr, _, _ := syscall.SyscallN(wvProc(wv, wvSlotInitScript),
-		uintptr(unsafe.Pointer(wv)), uintptr(unsafe.Pointer(scriptPtr)), uintptr(unsafe.Pointer(&token)))
-	if int32(hr) < 0 {
-		return 0, fmt.Errorf("AddScriptToExecuteOnDocumentCreated 0x%08x", uint32(hr))
-	}
-	return token, nil
+// browserScriptRegisterTimeout 注册初始化脚本的等待上限：完成回调是异步的，
+// 正常几毫秒就到；超时只记日志，注册本身可能已经生效。
+const browserScriptRegisterTimeout = 3 * time.Second
+
+// ---- AddScriptToExecuteOnDocumentCreated 完成回调 ----
+//
+// 签名是 AddScriptToExecuteOnDocumentCreated(LPCWSTR javaScript, handler)，**没有 token 出参**：
+// 脚本 id 由 handler 的 Invoke(errorCode, LPCWSTR result) 送回，撤销时把 id 原样交给
+// RemoveScriptToExecuteOnDocumentCreated(LPCWSTR)。早先按「第三个参数是 token 出参」直调槽位，
+// 传进去的 int64 指针被 WebView2 当成 COM 接口调 AddRef → 访问违例 → 整个进程静默退出
+// （点「指向网页元素提问」必崩的根因）。
+
+type browserScriptHandlerVtbl struct {
+	queryInterface uintptr
+	addRef         uintptr
+	release        uintptr
+	invoke         uintptr
 }
 
-// wvRemoveInitScript 撤销一次初始化脚本注册。失败只记录，不影响调用方收尾：
+type browserScriptResult struct {
+	errCode uintptr
+	id      string
+}
+
+type browserScriptHandler struct {
+	vtbl     *browserScriptHandlerVtbl
+	resultCh chan browserScriptResult
+	done     uint32
+}
+
+var browserScriptHandlerVtblStatic = browserScriptHandlerVtbl{
+	queryInterface: windows.NewCallback(browserHandlerQueryInterface),
+	addRef:         windows.NewCallback(browserHandlerAddRef),
+	release:        windows.NewCallback(browserHandlerRelease),
+	invoke:         windows.NewCallback(browserScriptInvoke),
+}
+
+func newBrowserScriptHandler() *browserScriptHandler {
+	h := &browserScriptHandler{vtbl: &browserScriptHandlerVtblStatic, resultCh: make(chan browserScriptResult, 1)}
+	browserHandlerRegister(h, uintptr(unsafe.Pointer(h)))
+	return h
+}
+
+// browserScriptInvoke：Invoke(errorCode, LPCWSTR result)，result 是撤销用的脚本 id。
+func browserScriptInvoke(this, errorCode, result uintptr) uintptr {
+	handler := (*browserScriptHandler)(unsafe.Pointer(this))
+	var id string
+	if result != 0 {
+		n, _, _ := procBrowserLstrlenW.Call(result)
+		if int(n) > 0 {
+			id = syscall.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(result)), int(n)))
+		}
+	}
+	select {
+	case handler.resultCh <- browserScriptResult{errCode: errorCode, id: id}:
+	default: // 重复派发：只留第一份结果
+	}
+	atomic.StoreUint32(&handler.done, 1)
+	return 0
+}
+
+// wvAddInitScript 注册「每个新文档创建时执行」的脚本，返回撤销用的脚本 id。
+// 注意：AddScriptToExecuteOnDocumentCreated 的作用域是所有帧（含跨域子帧），
+// 这正是跨域 iframe 拾取不需要另建 Frame 接口的原因。
+func wvAddInitScript(wv *edge.ICoreWebView2, script string) (string, error) {
+	scriptPtr, err := windows.UTF16PtrFromString(script)
+	if err != nil {
+		return "", err
+	}
+	handler := newBrowserScriptHandler()
+	hr, _, _ := syscall.SyscallN(wvProc(wv, wvSlotInitScript),
+		uintptr(unsafe.Pointer(wv)),
+		uintptr(unsafe.Pointer(scriptPtr)),
+		uintptr(unsafe.Pointer(handler)))
+	// 提交结束后，WebView2 为异步操作保留的引用由它归还。
+	browserHandlerRelease(uintptr(unsafe.Pointer(handler)))
+	if int32(hr) < 0 {
+		return "", fmt.Errorf("AddScriptToExecuteOnDocumentCreated 0x%08x", uint32(hr))
+	}
+	return handler.waitPump(browserScriptRegisterTimeout)
+}
+
+// waitPump 泵宿主线程消息，等完成回调送回脚本 id。
+func (h *browserScriptHandler) waitPump(timeout time.Duration) (string, error) {
+	defer runtime.KeepAlive(h)
+	if !browserPumpUntil(&h.done, timeout) {
+		return "", fmt.Errorf("AddScriptToExecuteOnDocumentCreated 未回调（%.0fs）", timeout.Seconds())
+	}
+	result := <-h.resultCh
+	if result.errCode != 0 {
+		return "", fmt.Errorf("AddScriptToExecuteOnDocumentCreated 失败 0x%08x", uint32(result.errCode))
+	}
+	return result.id, nil
+}
+
+// wvRemoveInitScript 按脚本 id 撤销一次初始化脚本注册。失败只记录，不影响调用方收尾：
 // 实例关闭 / 导航后注册自然失效，残留最多让脚本在新文档里再装一次（install 幂等，见拾取脚本）。
-func wvRemoveInitScript(wv *edge.ICoreWebView2, token int64) error {
-	if wv == nil || token == 0 {
+func wvRemoveInitScript(wv *edge.ICoreWebView2, id string) error {
+	if wv == nil || id == "" {
 		return nil
 	}
+	idPtr, err := windows.UTF16PtrFromString(id)
+	if err != nil {
+		return err
+	}
 	hr, _, _ := syscall.SyscallN(wvProc(wv, wvSlotRemoveInitScript),
-		uintptr(unsafe.Pointer(wv)), uintptr(token))
+		uintptr(unsafe.Pointer(wv)), uintptr(unsafe.Pointer(idPtr)))
 	if int32(hr) < 0 {
 		return fmt.Errorf("RemoveScriptToExecuteOnDocumentCreated 0x%08x", uint32(hr))
 	}
@@ -356,10 +436,9 @@ func wvCallExecScriptStart(wv *edge.ICoreWebView2, script string) (*browserCDPHa
 	return handler, nil
 }
 
-// waitPump 在宿主任务内泵消息并等待完成（WebView2 回调依赖宿主线程泵，同步语义走这里）。
-func (h *browserCDPHandler) waitPump(timeout time.Duration) (string, error) {
-	// handler 的地址已交给原生 COM 对象；等待期间必须让 GC 认为它还活着
-	defer runtime.KeepAlive(h)
+// browserPumpUntil 在宿主任务内泵消息，直到 *done 被回调置位或超时（WebView2 回调依赖
+// 宿主线程泵，同步语义都走这里）。返回 true 表示完成标志已置位。
+func browserPumpUntil(done *uint32, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	var msg browserMsg
 	for time.Now().Before(deadline) {
@@ -372,16 +451,26 @@ func (h *browserCDPHandler) waitPump(timeout time.Duration) (string, error) {
 			syscall.SyscallN(procBrowserTranslateMsg.Addr(), uintptr(unsafe.Pointer(&msg)))
 			syscall.SyscallN(procBrowserDispatchMsg.Addr(), uintptr(unsafe.Pointer(&msg)))
 		}
-		if atomic.LoadUint32(&h.done) != 0 {
-			result := <-h.resultCh
-			if result.errCode != 0 {
-				return "", fmt.Errorf("CDP 失败 0x%08x：%s", result.errCode, result.json)
-			}
-			return result.json, nil
+		if atomic.LoadUint32(done) != 0 {
+			return true
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return "", fmt.Errorf("CDP 调用超时（%.0fs）", timeout.Seconds())
+	return false
+}
+
+// waitPump 在宿主任务内泵消息并等待完成（WebView2 回调依赖宿主线程泵，同步语义走这里）。
+func (h *browserCDPHandler) waitPump(timeout time.Duration) (string, error) {
+	// handler 的地址已交给原生 COM 对象；等待期间必须让 GC 认为它还活着
+	defer runtime.KeepAlive(h)
+	if !browserPumpUntil(&h.done, timeout) {
+		return "", fmt.Errorf("CDP 调用超时（%.0fs）", timeout.Seconds())
+	}
+	result := <-h.resultCh
+	if result.errCode != 0 {
+		return "", fmt.Errorf("CDP 失败 0x%08x：%s", result.errCode, result.json)
+	}
+	return result.json, nil
 }
 
 // wvCallExecScript 用 ExecuteScript 槽位（29）跑脚本并拿 JSON 结果（诊断用，与 CDP 同样的 handler 形态）。

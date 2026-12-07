@@ -4,7 +4,6 @@
 //
 // deps 经 Object.create 委托继承 editor-groups 的 getter 集。
 import {iconSvg} from '../../core/icons.ts';
-import {createSwitch} from '../../core/ui/form-controls.ts';
 
 // 纯函数：两个矩形是否真正相交。pad 用来忽略「边缘刚好相切」的 1px 误差，
 // 避免菜单贴着网页区域右边界就被判成遮挡。放在模块顶层供单测直接导入。
@@ -138,6 +137,18 @@ async function showBrowserMoreMenu(doc?: any, anchor?: any) {
         {sep: true},
         {label: '刷新页面', icon: 'refresh', action: () => deps.backend.BrowserReload(doc.id).catch(() => {})},
         {label: '停止加载', icon: 'close', disabled: !doc.loading, action: () => deps.backend.BrowserStop(doc.id).catch(() => {})},
+        {sep: true},
+        // 后台刷新（行为偏好，全局同步）：勾选态即当前设置，点一下切换
+        {
+            label: '后台刷新非活动标签',
+            checked: !!(deps.settings && deps.settings.browserBgRefresh),
+            action: () => {
+                const on = !(deps.settings && deps.settings.browserBgRefresh);
+                if (deps.settings) deps.settings.browserBgRefresh = on;
+                if (deps.persistSettingsLight) deps.persistSettingsLight();
+                if (on) browserBgRefreshTick(true);
+            },
+        },
     ], rect.left, rect.bottom + 4, {onClose: () => syncBrowserTab(doc)});
     afterBrowserMenuOpen(doc);
 }
@@ -402,28 +413,8 @@ function createBrowserView(doc?: any) {
         }
         deps.pickBrowserElement(doc);
     });
+    doc.browserPickBtn = pickBtn;
     const moreBtn = mkBtn('more', '更多操作', () => showBrowserMoreMenu(doc, moreBtn));
-    // 后台刷新开关（默认关，行为偏好全局同步）：只刷新隐藏标签的网址/标题元信息，
-    // 绝不 Show 隐藏的 WebView2（HWND 会遮挡菜单/浮层，是既有硬约束）。
-    const bgRefresh = createSwitch({
-        id: 'browser-bg-refresh-' + doc.id,
-        checked: !!(deps.settings && deps.settings.browserBgRefresh),
-        title: '后台刷新非活动浏览器标签的网址与标题（不显示隐藏的网页控件）',
-        onChange: (e?: any) => {
-            const on = !!(e.target && e.target.checked);
-            if (deps.settings) deps.settings.browserBgRefresh = on;
-            // 走设置同步的轻量出口：只落盘 + 广播，不做全量重绘（行为偏好全局同步）
-            if (deps.persistSettingsLight) deps.persistSettingsLight();
-            // 同窗口其他浏览器标签的同款开关跟着更新（设置是全局的）
-            for (const d of deps.docs) {
-                if (d !== doc && d.browser && d.browserBgRefreshEl) d.browserBgRefreshEl.checked = on;
-            }
-            if (on) browserBgRefreshTick(true);
-        },
-    });
-    bgRefresh.element.classList.add('browser-bg-refresh');
-    bgRefresh.element.dataset.tipPlacement = 'top';
-    doc.browserBgRefreshEl = bgRefresh.control;
     const addr = document.createElement('input');
     addr.className = 'browser-addr';
     addr.type = 'text';
@@ -457,7 +448,7 @@ function createBrowserView(doc?: any) {
     viewportBtn.className = 'browser-btn browser-viewport-btn';
     viewportBtn.dataset.tipPlacement = 'top';
     viewportBtn.addEventListener('click', () => showBrowserViewportMenu(doc, viewportBtn));
-    toolbar.append(backBtn, fwdBtn, reloadBtn, externalBtn, addr, pickBtn, aiPill, viewportBtn, bgRefresh.element, moreBtn);
+    toolbar.append(backBtn, fwdBtn, reloadBtn, externalBtn, addr, pickBtn, aiPill, viewportBtn, moreBtn);
     const surface = document.createElement('div');
     surface.className = 'browser-surface';
     const empty = document.createElement('div');
@@ -618,14 +609,7 @@ const BROWSER_SNAPSHOT_GAP = 2000; // ms，正常浏览时约 2s 刷一帧，不
 // 因此全局同步、不进每窗独立列表。
 const BROWSER_BG_META_GAP = 5000; // ms，隐藏标签元信息刷新节流，别每 250ms 都跨进程
 
-function browserBgSyncSwitchDom(doc?: any) {
-    if (!doc.browserBgRefreshEl || !deps.settings) return;
-    const want = !!deps.settings.browserBgRefresh;
-    if (doc.browserBgRefreshEl.checked !== want) doc.browserBgRefreshEl.checked = want;
-}
-
 function browserBgRefreshMeta(doc?: any) {
-    browserBgSyncSwitchDom(doc); // 别的窗口广播改了设置后，本窗口开关 DOM 跟着更新
     if (!deps.settings || !deps.settings.browserBgRefresh) return Promise.resolve();
     if (!deps.backend.BrowserState || !deps.docs.includes(doc)) return Promise.resolve();
     const now = Date.now();
@@ -776,8 +760,6 @@ function syncBrowserTab(doc?: any) {
 // 只处理「非活动」标签——活动标签本来就在实时渲染，无需跨进程读状态。
 function browserBgRefreshTick(force?: any) {
     if (!deps.settings) return;
-    // 先同步开关 DOM（别的窗口广播改了设置后本窗口也要跟着反映），再决定是否刷新
-    for (const d of deps.docs) if (d.browser) browserBgSyncSwitchDom(d);
     if (!deps.settings.browserBgRefresh) return;
     for (const d of deps.docs) {
         if (!d.browser || d === deps.file) continue;
@@ -822,7 +804,6 @@ function updateBrowserTitle(doc?: any, title?: any) {
         syncBrowserTab,
         syncAllBrowserTabs,
         browserBgRefreshTick,
-        browserBgSyncSwitchDom,
         updateBrowserTitle,
     };
 }

@@ -17,6 +17,7 @@ import (
 const (
 	foDelete          = 0x0003
 	fofAllowUndo      = 0x0040 // 移到回收站
+	fofSilent         = 0x0004 // 不显示 Shell 自己的「正在删除」进度对话框
 	fofNoConfirmation = 0x0010
 	fofNoErrorUI      = 0x0400
 )
@@ -50,7 +51,10 @@ func Move(path string) error {
 	op := shFileOpStructW{
 		funcCode: foDelete,
 		from:     &from[0],
-		flags:    fofAllowUndo | fofNoConfirmation | fofNoErrorUI,
+		// fofSilent：删除目录 / 大量文件时 Shell 会自己弹「正在删除」进度框（无 owner 窗口，
+		// 可能被主窗挡住），AI 工具逐条删除时尤其突兀。关掉它；代价是删除大目录期间调用
+		// 同步阻塞、界面无进度反馈，属预期。
+		flags: fofAllowUndo | fofSilent | fofNoConfirmation | fofNoErrorUI,
 	}
 	ret, _, _ := shFileOperationW.Call(uintptr(unsafe.Pointer(&op)))
 	if ret != 0 {

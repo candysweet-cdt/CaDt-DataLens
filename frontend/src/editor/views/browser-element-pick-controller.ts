@@ -13,7 +13,7 @@ export type BrowserPickControllerDeps = {
     onPicked: (doc: any, payload: any, shot: string | null) => void;
 };
 
-type ActivePick = {docId: string; session: PickSession; pill: HTMLElement | null};
+type ActivePick = {docId: string; session: PickSession; btn: HTMLElement | null};
 
 export function createBrowserElementPickController(deps: BrowserPickControllerDeps) {
     let active: ActivePick | null = null;
@@ -22,42 +22,33 @@ export function createBrowserElementPickController(deps: BrowserPickControllerDe
         return !!active && active.docId === String(docId || '');
     }
 
-    function makePill(doc: any): HTMLElement | null {
-        const toolbar = doc && doc.pane && typeof doc.pane.querySelector === 'function'
-            ? doc.pane.querySelector('.browser-toolbar')
-            : null;
-        if (!toolbar) return null;
-        const pill = document.createElement('button');
-        pill.type = 'button';
-        pill.className = 'browser-pick-pill';
-        pill.dataset.tip = '在网页中点选元素 · Esc 取消';
-        pill.dataset.tipPlacement = 'top';
-        pill.textContent = '正在进入拾取…';
-        pill.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            cancel();
-        });
-        toolbar.appendChild(pill);
-        doc.browserPickPill = pill;
-        return pill;
+    // 拾取态用工具栏拾取按钮自身的选中态表达，不再额外生成右侧胶囊——按钮亮起即「正在拾取」，
+    // 再点一下（或 Esc）取消。避免工具栏多出一条提示条。
+    function pickBtnOf(doc: any): HTMLElement | null {
+        return (doc && doc.browserPickBtn) || null;
     }
 
-    function setPillText(text: string): void {
-        if (active && active.pill) active.pill.textContent = text;
+    function setBtnSelected(doc: any, on: boolean): void {
+        const btn = pickBtnOf(doc);
+        if (!btn) return;
+        if (on) btn.classList.add('selected');
+        else btn.classList.remove('selected');
+        // armed 后提示切到「正在网页中点选」，按钮仍是选中态
+        btn.dataset.tip = on ? '正在网页中点选元素 · 再点或 Esc 取消' : '指向网页元素提问（Ctrl+Shift+.）';
     }
 
-    function removePill(doc?: any): void {
-        const pill = (doc && doc.browserPickPill) || (active && active.pill);
-        if (pill && pill.parentElement) pill.remove();
-        if (doc) doc.browserPickPill = null;
-        if (active) active.pill = null;
+    function clearBtn(doc?: any): void {
+        const btn = (doc && pickBtnOf(doc)) || (active && active.btn);
+        if (btn) btn.classList.remove('selected');
+        if (doc) setBtnSelected(doc, false);
+        if (active) active.btn = null;
     }
 
     function cancel(): void {
         if (!active) return;
         const session = active.session;
-        removePill();
+        const doc = active.docId;
+        clearBtn();
         active = null;
         try {
             session.stop();
@@ -76,15 +67,14 @@ export function createBrowserElementPickController(deps: BrowserPickControllerDe
             return;
         }
         cancel();
-        const pill = makePill(doc);
+        setBtnSelected(doc, true);
         active = {
             docId: String(doc.id),
             session: startBrowserElementPick({
                 docId: String(doc.id),
                 backend: deps.backend,
                 onState: (state) => {
-                    if (state === 'arming') setPillText('正在进入拾取…');
-                    else if (state === 'armed') setPillText('在网页中点选元素 · Esc 取消');
+                    if (state === 'arming' || state === 'armed') setBtnSelected(doc, true);
                 },
                 onPicked: async (payload: any) => {
                     let shot: string | null = null;
@@ -103,19 +93,19 @@ export function createBrowserElementPickController(deps: BrowserPickControllerDe
                     try {
                         deps.onPicked(doc, payload, shot);
                     } finally {
-                        removePill(doc);
+                        clearBtn(doc);
                         active = null;
                     }
                 },
                 onCancelled: (reason) => {
-                    removePill(doc);
+                    clearBtn(doc);
                     active = null;
                     if (reason === 'timeout') deps.flash('拾取超时：请重新点击工具栏的拾取按钮', true);
                     else if (reason === 'lost') deps.flash('页面已刷新或标签页已关闭，请重新拾取', true);
                     else if (reason === 'error') deps.flash('拾取失败：当前标签页可能不支持脚本注入', true);
                 },
             }),
-            pill,
+            btn: pickBtnOf(doc),
         };
     }
 

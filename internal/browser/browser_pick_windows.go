@@ -7,7 +7,7 @@ package browser
 // 职责三件：
 //  1. BrowserStartPick / BrowserStopPick：把前端生成的拾取脚本注册成「每个新文档创建时执行」
 //     的初始化脚本（AddScriptToExecuteOnDocumentCreated 的作用域是**所有帧，含跨域 iframe**），
-//     并对已存在的顶层文档立即注入一次；收尾时按 token 撤销，避免脚本跟着之后每个新文档跑。
+//     并对已存在的顶层文档立即注入一次；收尾时按脚本 id 撤销，避免脚本跟着之后每个新文档跑。
 //  2. MessageCallback 入口（browserPageMessage）：只接受 cadt-pick: 前缀、只在拾取态、
 //     只接受结构合法的 JSON —— 页面的普通 postMessage 一律丢弃（库会把消息原样回显给页面，
 //     站点自己也可能乱发，过滤必须严格）。
@@ -55,18 +55,18 @@ func (h *Host) BrowserStartPick(id string, script string) error {
 			taskErr = browserWrapErr(id, nil)
 			return
 		}
-		if inst.pickToken != 0 {
-			if err := wvRemoveInitScript(inst.webview, inst.pickToken); err != nil {
+		if inst.pickScriptID != "" {
+			if err := wvRemoveInitScript(inst.webview, inst.pickScriptID); err != nil {
 				inst.logf("WARN", "browser-%s：撤销旧拾取脚本失败（%v）", inst.id, err)
 			}
-			inst.pickToken = 0
+			inst.pickScriptID = ""
 		}
-		token, err := wvAddInitScriptToken(inst.webview, script)
+		scriptID, err := wvAddInitScript(inst.webview, script)
 		if err != nil {
 			taskErr = fmt.Errorf("注册拾取脚本失败：%w", err)
 			return
 		}
-		inst.pickToken = token
+		inst.pickScriptID = scriptID
 		inst.picking = true
 		// 已存在的顶层文档不会触发 document created：立刻注入一次。
 		// 先置 picking 再执行——脚本可能马上回传（例如页面已经有点击在途）。
@@ -94,11 +94,11 @@ func (h *Host) BrowserStopPick(id string) error {
 			return
 		}
 		inst.picking = false
-		if inst.pickToken != 0 {
-			if err := wvRemoveInitScript(inst.webview, inst.pickToken); err != nil {
+		if inst.pickScriptID != "" {
+			if err := wvRemoveInitScript(inst.webview, inst.pickScriptID); err != nil {
 				inst.logf("WARN", "browser-%s：撤销拾取脚本失败（%v）", inst.id, err)
 			}
-			inst.pickToken = 0
+			inst.pickScriptID = ""
 		}
 		handler, err := wvCallExecScriptStart(inst.webview, browserPickCleanupScript)
 		if err != nil {

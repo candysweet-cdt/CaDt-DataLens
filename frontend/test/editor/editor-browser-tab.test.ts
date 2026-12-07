@@ -565,12 +565,7 @@ test('createBrowserView：工具栏按钮写入 data-tip（全局 tooltip，非�
         assert.equal(doc.browserBackBtn.dataset.tipPlacement, 'top');
         assert.equal(doc.browserFwdBtn.dataset.tipPlacement, 'top');
         assert.equal(doc.browserViewportBtn.dataset.tipPlacement, 'top');
-        // 后台刷新开关：form-controls 的 set-switch，默认关，id 带 doc.id
-        assert.ok(doc.browserBgRefreshEl, '应创建后台刷新开关');
-        assert.equal(doc.browserBgRefreshEl.type, 'checkbox');
-        assert.equal(doc.browserBgRefreshEl.id, 'browser-bg-refresh-b1');
-        assert.equal(doc.browserBgRefreshEl.checked, false, '默认关');
-        assert.equal(doc.browserBgRefreshEl.parentNode.dataset.tipPlacement, 'top');
+        // 后台刷新开关已收进「更多操作」菜单，不再占工具栏；此处只核对工具栏按钮的 tooltip。
     } finally {
         if (prevDocument === undefined) delete g.document;
         else g.document = prevDocument;

@@ -755,7 +755,20 @@ function buildGroup(parent: any, gid: any) {
     if (hide) strip.classList.add('hidden');
     const host = document.createElement('div');
     host.className = 'ehost';
-    if (g) for (const d of groupDocs(g)) strip.appendChild(buildGroupTab(g, d, strip));
+    // 新标签淡入：标签条整段重建，光靠 CSS 的常驻 animation 会让每次切标签都全体重播，
+    // 故在分组对象上记下上次的 docId，只给集合里没有的那颗挂 .tab-enter（样式见 app.css 的 .tab.tab-enter）。
+    // 状态挂分组而不是宿主模块顶层（R5 守卫），且不进 groupSnapshot()，随分组解散一起消失。
+    // 首次渲染（prevIds 为 undefined）不标记：启动阶段整窗都在出现，再让标签淡入只是噪声。
+    const prevIds = g ? g.lastTabIds : null;
+    const nowIds = new Set<string>();
+    if (g) for (const d of groupDocs(g)) {
+        const el = buildGroupTab(g, d, strip);
+        const id = String(d.id);
+        nowIds.add(id);
+        if (prevIds && !prevIds.has(id)) el.classList.add('tab-enter');
+        strip.appendChild(el);
+    }
+    if (g) g.lastTabIds = nowIds;
     mountTabReorder(strip, gid, g);
     wrap.append(strip, host);
     wireHostDnd(host, gid);

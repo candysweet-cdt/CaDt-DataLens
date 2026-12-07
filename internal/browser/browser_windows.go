@@ -278,10 +278,11 @@ type browserInstance struct {
 	zoom       float64
 	dead       atomic.Bool // 内核错误后隔离：该实例不再接受操作，只等关闭
 	// 页面元素拾取态（宿主线程读写）：picking 为真时页面发来的 cadt-pick: 消息才会上报；
-	// pickToken 是 AddScriptToExecuteOnDocumentCreated 的注册 token，收尾时必须撤掉。
-	picking   bool
-	pickToken int64
-	emit      func(event string, data interface{})
+	// pickScriptID 是 AddScriptToExecuteOnDocumentCreated 完成回调送回的脚本 id
+	//（撤销时原样交给 RemoveScriptToExecuteOnDocumentCreated），收尾时必须撤掉。
+	picking      bool
+	pickScriptID string
+	emit         func(event string, data interface{})
 }
 
 func (i *browserInstance) logf(level, format string, args ...any) {
