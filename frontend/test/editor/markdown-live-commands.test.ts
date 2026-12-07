@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {applyLiveCommand, liveCommandLineRange} from '../../src/editor/views/markdown-live-commands.ts';
+import {applyLiveCommand, insertParagraphAround, liveCommandLineRange} from '../../src/editor/views/markdown-live-commands.ts';
 import {parseMarkdownFence, parseMathBlock} from '../../src/editor/views/markdown-live-fence.ts';
 
 const run = (command: string, source: string, start: number, end: number, args?: any) =>
@@ -85,6 +85,30 @@ test('行内插入：链接与图像的占位符和光标落点', () => {
     assert.deepEqual(run('link', '正文', 2, 2), {start: 2, end: 2, insert: '[标题](目标地址)', caret: 6});
     assert.deepEqual(run('image', '正文', 0, 2), {start: 0, end: 2, insert: '![正文](目标地址)', caret: 6});
     assert.deepEqual(run('image', '正文', 2, 2), {start: 2, end: 2, insert: '![图片](目标地址)', caret: 7});
+});
+
+test('链接引用：正文与定义行一次替换完成，光标落在定义目标上', () => {
+    const patch = applied(run('link-ref', '正文', 0, 2));
+    assert.equal(patch.start, 0);
+    assert.equal(patch.end, 2);
+    assert.equal(patch.insert, '[正文][引用]\n\n[引用]: 目标地址');
+    assert.equal(patch.caret, patch.insert.indexOf('目标地址'));
+    // 无选区用占位标题，光标落在定义目标上（caret 为全文坐标 = 插入点 + 目标偏移）
+    const collapsed = applied(run('link-ref', '正文', 2, 2));
+    assert.equal(collapsed.insert, '[标题][引用]\n\n[引用]: 目标地址');
+    assert.equal(collapsed.caret, collapsed.start + collapsed.insert.indexOf('目标地址'));
+    // 文末已有内容时原样保留在定义之前
+    const tail = applied(run('link-ref', '甲乙\n\n尾段', 2, 2));
+    assert.equal(tail.insert, '[标题][引用]\n\n尾段\n\n[引用]: 目标地址');
+});
+
+test('上方 / 下方段落：块边界插入空行，光标落在新空行上', () => {
+    // 上方：在块首前插换行，光标 = 插入点（新空行行首）
+    assert.deepEqual(insertParagraphAround('甲\n乙', {start: 2, end: 3}, 'above'), {start: 2, end: 2, insert: '\n', caret: 2});
+    // 下方：在块尾后插换行，光标 = 插入点 + 1（新空行行首）
+    assert.deepEqual(insertParagraphAround('甲\n乙', {start: 0, end: 1}, 'below'), {start: 1, end: 1, insert: '\n', caret: 2});
+    // 文档开头的块上方也成立
+    assert.deepEqual(insertParagraphAround('甲', {start: 0, end: 1}, 'above'), {start: 0, end: 0, insert: '\n', caret: 0});
 });
 
 test('块级插入：前后自动补空行，光标落在占位符内', () => {

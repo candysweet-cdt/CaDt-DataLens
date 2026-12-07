@@ -271,6 +271,30 @@ export function createContextMenu() {
                 panel.appendChild(el('div', 'menu-heading', item.heading));
                 continue;
             }
+            if (item.row) {
+                // 紧凑按钮行（markdown-live-edit-handoff.md §3）：一行并排的高频操作小按钮。
+                // 按钮是原生 button，可读标签 + 原生 Tab 焦点；键位提示进 title 悬停提示。
+                const line = el('div', 'menu-btn-row');
+                for (const btn of item.row) {
+                    if (!btn || btn.sep) continue;
+                    const b = el('button', 'menu-item menu-btn' + (btn.disabled ? ' disabled' : ''));
+                    (b as HTMLButtonElement).type = 'button';
+                    const icon = el('span', 'mi-icon');
+                    renderMenuIcon(icon, btn);
+                    b.append(icon, el('span', 'mi-label', btn.label));
+                    if (btn.shortcut) b.appendChild(el('span', 'mi-key', btn.shortcut));
+                    b.title = btn.shortcut ? btn.label + '（' + btn.shortcut + '）' : btn.label;
+                    b.addEventListener('click', (e: any) => {
+                        e.stopPropagation();
+                        if (btn.disabled) return;
+                        close();
+                        btn.action();
+                    });
+                    line.appendChild(b);
+                }
+                if (line.childNodes.length) panel.appendChild(line);
+                continue;
+            }
             const rich = !!item.description;
             const badge = renderBadge(item);
             const row = el('button', 'menu-item ctx-item' + (rich ? ' ctx-rich' : '') +

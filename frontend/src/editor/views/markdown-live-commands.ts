@@ -155,6 +155,18 @@ function withCaret(template: string): {text: string; caret: number} {
     return {text: template.replace(CARET, ''), caret: at < 0 ? template.length : at};
 }
 
+/**
+ * 在块边界上方 / 下方加一个空段落行（「上方段落 / 下方段落」）。
+ * 插入点是块的首尾，光标落在新空行上；由视图用块边界调用并走整篇重绘。
+ */
+export function insertParagraphAround(source: string, bounds: SourceSpan, where: 'above' | 'below'):
+    {start: number; end: number; insert: string; caret: number} {
+    const start = Math.max(0, Math.min(source.length, bounds.start));
+    const end = Math.max(start, Math.min(source.length, bounds.end));
+    const pos = where === 'above' ? start : end;
+    return {start: pos, end: pos, insert: '\n', caret: where === 'above' ? pos : pos + 1};
+}
+
 const TABLE_TEMPLATE = [
     '| 列 1 | 列 2 | 列 3 |',
     '| --- | --- | --- |',
@@ -187,6 +199,19 @@ export function applyLiveCommand(command: string, source: string, span: SourceSp
             const selected = source.slice(span.start, span.end);
             if (selected) return {start: span.start, end: span.end, insert: '[' + selected + '](目标地址)', caret: start + selected.length + 3};
             return {start, end: span.end, insert: '[标题](目标地址)', caret: start + 4};
+        }
+        case 'link-ref': {
+            // 引用式链接：正文处放 [文字][引用]，定义行追加到文末；
+            // 正文与定义一次替换完成（单次撤销），光标落在定义的目标地址上
+            const selected = source.slice(span.start, span.end);
+            const inline = '[' + (selected || '标题') + '][引用]';
+            const def = '\n\n[引用]: 目标地址';
+            const rest = source.slice(span.end);
+            return {
+                start: span.start, end: source.length,
+                insert: inline + rest + def,
+                caret: span.start + inline.length + rest.length + def.indexOf('目标地址'),
+            };
         }
         case 'image': {
             const start = span.start;

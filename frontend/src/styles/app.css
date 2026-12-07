@@ -203,6 +203,11 @@ select,
 .menu-item:hover .ctx-arrow { color: var(--text); }
 .menu-sep { height: 1px; background: var(--border); margin: 4px 6px; }
 .menu-heading { padding: 4px 9px 2px; color: var(--muted); font-size: var(--fs-11); font-weight: 600; user-select: none; cursor: default; }
+/* 紧凑按钮行（contextmenu item.row）：一行并排的高频操作小按钮，键位提示收进 title */
+.menu-btn-row { display: flex; gap: 2px; padding: 3px 6px; }
+.menu-btn { width: auto; flex: 1 1 0; justify-content: center; padding: 3px 6px; white-space: nowrap; }
+.menu-btn .mi-label { flex: none; }
+.menu-btn .mi-key { display: none; }
 
 .ctx-menu {
     position: fixed;

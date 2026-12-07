@@ -5,7 +5,7 @@ import {projectMarkdownLiveBlock, projectMarkdownLiveCell, type ParseLiveMarkdow
 import {buildMarkdownLiveDom, markdownLiveCaretPoint, markdownLiveDomOffset, revealMarkdownLiveCaret, revealMarkdownLiveSyntax, type LiveCaretPoint} from './markdown-live-dom.ts';
 import {markdownTableCellChange} from './markdown-live-table-source.ts';
 import {mapMarkdownLiveTable, updateMarkdownLiveTable, type MarkdownLiveCell} from './markdown-live-table.ts';
-import {applyLiveCommand} from './markdown-live-commands.ts';
+import {applyLiveCommand, insertParagraphAround} from './markdown-live-commands.ts';
 import {parseMarkdownFence, parseMathBlock, type MarkdownFence, type MathBlock} from './markdown-live-fence.ts';
 
 type LiveBlock = SourceSpan & {
@@ -51,6 +51,9 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     let active: LiveBlock | undefined;
     let activeCell: {cell: MarkdownLiveCell; preview: Node[]; changed: boolean} | undefined;
     let activeFence: ActiveFence | undefined;
+    // 右键菜单打开时会抢走编辑焦点（focusout → deactivate），上方/下方段落等
+    // 需要块边界的命令改用 focusAt 时保存的范围，不依赖活动块存活
+    let focusedBounds: SourceSpan | undefined;
     let composing: {span: SourceSpan; caret: number} | undefined;
     let placedCaret: (LiveCaretPoint & {source: number}) | undefined;
     let dragStart: LiveBlock | undefined;
@@ -741,6 +744,16 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     function runCommand(command: string, args?: any, spanOverride?: SourceSpan): boolean {
         if (ace.getReadOnly() || composing) return false;
         if (source !== lf(session.getValue())) render();
+        // 上方 / 下方段落：按块边界插入空行（键盘用活动块，菜单用 focusAt 保存的边界），
+        // 走整篇重绘让新空行成为可编辑的间隙块
+        if (command === 'paragraph-above' || command === 'paragraph-below') {
+            const bounds = active ? {start: active.start, end: active.end} : focusedBounds;
+            if (!bounds || bounds.start > source.length || bounds.end > source.length) return false;
+            const patch = insertParagraphAround(source, bounds, command === 'paragraph-above' ? 'above' : 'below');
+            writeSource({start: patch.start, end: patch.end}, patch.insert);
+            render(patch.caret);
+            return true;
+        }
         const span = spanOverride ?? currentSpan();
         if (!span || span.start < 0 || span.end > source.length || span.start > span.end) return false;
         const patch = applyLiveCommand(command, source, span, args);
@@ -765,6 +778,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         if (!node) return currentSpan();
         const block = blockOf(node);
         if (!block) return currentSpan();
+        focusedBounds = {start: block.start, end: block.end};
         if (block.table) {
             const target = node instanceof Element ? node : node.parentElement;
             const element = target?.closest('td,th');

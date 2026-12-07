@@ -22,7 +22,19 @@ function open(doc: any, x: number, y: number) {
     const hasSel = !!span && span.start < span.end;
     const cmd = (command: string, args?: any) => () => view.runCommand(command, args, span);
     const heading = (level: number) => ({label: level ? level + ' 级标题' : '普通段落', shortcut: 'Ctrl+' + level, action: cmd('heading', {level})});
+    // 高频格式走紧凑按钮行（交接文档 §3：动作全部可用后给高频项加紧凑按钮行）
+    const quickRow: any[] = [{
+        row: [
+            {label: '加粗', shortcut: 'Ctrl+B', action: cmd('bold')},
+            {label: '斜体', shortcut: 'Ctrl+I', action: cmd('italic')},
+            {label: '行内代码', shortcut: 'Ctrl+Shift+`', action: cmd('inline-code')},
+            {label: '链接', shortcut: 'Ctrl+K', action: cmd('link')},
+            {label: '引用', shortcut: 'Ctrl+Shift+Q', action: cmd('blockquote')},
+        ].map((btn: any) => readonly ? {...btn, disabled: true} : btn),
+    }];
     const items: any[] = [
+        ...quickRow,
+        {sep: true},
         {label: '剪切', shortcut: 'Ctrl+X', icon: 'cut', disabled: !hasSel || readonly, action: () => cut(view, span)},
         {label: '复制', shortcut: 'Ctrl+C', icon: 'copy', disabled: !hasSel, action: () => copy(view, span)},
         {label: '粘贴', shortcut: 'Ctrl+V', icon: 'paste', disabled: readonly, action: () => paste(view, span)},
@@ -40,7 +52,6 @@ function open(doc: any, x: number, y: number) {
                 {label: '引用', shortcut: 'Ctrl+Shift+Q', action: cmd('blockquote')},
                 {label: '无序列表', shortcut: 'Ctrl+Shift+[', action: cmd('bullet-list')},
                 {label: '有序列表', shortcut: 'Ctrl+Shift+]', action: cmd('ordered-list')},
-                {label: '任务列表', action: cmd('task-list')},
                 {sep: true},
                 {label: '减少缩进', action: cmd('outdent')},
                 {label: '增加缩进', action: cmd('indent')},
@@ -57,11 +68,15 @@ function open(doc: any, x: number, y: number) {
             submenu: [
                 {label: '图像…', icon: 'image', action: cmd('image')},
                 {label: '链接…', shortcut: 'Ctrl+K', action: cmd('link')},
+                {label: '链接引用…', action: cmd('link-ref')},
                 {label: '水平分割线', action: cmd('horizontal-rule')},
                 {sep: true},
                 {label: '表格', shortcut: 'Ctrl+T', action: cmd('table')},
                 {label: '代码块', icon: 'code', shortcut: 'Ctrl+Shift+K', action: cmd('code-block')},
                 {label: '公式块', shortcut: 'Ctrl+Shift+M', action: cmd('math-block')},
+                {sep: true},
+                {label: '上方段落', action: cmd('paragraph-above')},
+                {label: '下方段落', action: cmd('paragraph-below')},
             ],
         },
     ];
