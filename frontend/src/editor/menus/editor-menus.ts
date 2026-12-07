@@ -56,6 +56,7 @@ interface EditorMenusDeps {
     showImageMenu: any;
     showInFolder: any;
     showMdPreviewMenu: any;
+    showMdLiveMenu?: any;
     showSvgMenu: any;
     textArea: any;
     toggleBookmark: any;
@@ -401,7 +402,13 @@ function initContextMenus() {
         // Markdown 预览区（完整预览或分屏右栏）：专用右键菜单
         const paneEl = e.target.closest && e.target.closest('.jsoneditor-pane');
         const pd = paneEl ? deps.docs.find((d: any) => d.pane === paneEl) : null;
-        if (pd?.markdownLive && e.target.closest('.md-live')) return;
+        // Markdown 即时编辑区：专用右键菜单（剪贴板 / 常用格式 / 段落 / 插入，见 markdown-live-menu.ts）
+        if (pd?.markdownLive && e.target.closest('.md-live')) {
+            e.preventDefault();
+            e.stopPropagation();
+            deps.showMdLiveMenu?.(pd, e.clientX, e.clientY);
+            return;
+        }
         if (pd && pd.previewBody && e.target.closest && e.target.closest('.md-preview-view')) {
             e.preventDefault();
             e.stopPropagation();
@@ -436,6 +443,8 @@ function initContextMenus() {
         ctxSelectAll,
         ctxFind,
         ctxFold,
+        // 即时编辑右键菜单复用同一 ctxMenu 实例（markdown-live-menu.ts 经此拿到弹层栈）
+        getCtxMenu: () => deps.ctxMenu,
         showEditorMenu,
         showBlankMenu,
         initContextMenus,

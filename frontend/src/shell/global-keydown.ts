@@ -22,6 +22,9 @@ export interface GlobalKeydownDeps {
     isPlainTextEntryTarget: () => boolean;
     isPlainTextUndoTarget: () => boolean;
 
+    // ── Markdown 即时编辑局部命令（可选）：焦点在 .md-live 内时的 Ctrl+B / Ctrl+0–6 等走这里 ──
+    markdownLiveCommand?: {dispatch: (e: any) => 'consumed' | 'none'};
+
     // ── 弹层与菜单 ──
     quickSwitch: {open: boolean};
     handleQuickSwitchKey: (e: any) => boolean;
@@ -159,6 +162,10 @@ export function createGlobalKeydown(deps: GlobalKeydownDeps): (e: any) => void {
             deps.openGlobalSearch();
             return 'consumed';
         }
+        // Markdown 即时编辑的局部命令（Ctrl+B / Ctrl+I / Ctrl+0–6 / 引用列表等）：
+        // 保留弹层与全局搜索的优先级，在侧栏、Git 及其他全局动作之前结算
+        // （交接文档 §2；.md-live 冒泡阶段监听抢不过 window 捕获阶段的全局路由）。
+        if (deps.markdownLiveCommand?.dispatch(e) === 'consumed') return 'consumed';
         if (deps.keymap.is(kb, 'view.sidebar')) {
             stop(e);
             deps.toggleSidebar();

@@ -1,0 +1,215 @@
+// Markdown 即时编辑命令：加粗、标题级别、引用、列表与插入项的纯源码改写。
+// 键盘与右键菜单共用同一套动作；每条命令返回一次可撤销的源码替换
+// （start/end 为被替换的原文范围，insert 为新文本，caret 为替换后的源码偏移）。
+// 撤销语义由调用方的 Ace 事务保证：一条命令只产生一次 writeSource。
+
+export type SourceSpan = {start: number; end: number};
+export type LiveCommandPatch = {start: number; end: number; insert: string; caret: number} | undefined;
+
+// 标题标记：# 后必须跟空白或行尾（与 CommonMark 一致），避免把 `#标签` 这类正文剥坏。
+const HEADING_RE = /^ {0,3}#{1,6}(?:[ \t]+|[ \t]*$)/;
+// 列表标记：无序 [-+*] 或有序数字 + . / )，后跟空白或行尾。
+const LIST_RE = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|[ \t]*$)/;
+// 任务列表复选框：紧跟列表标记之后的 [ ] / [x]。
+const TASK_RE = /^[ \t]*\[[ xX]\][ \t]+/;
+
+/** 把 span 展开到完整行（含首尾行），返回该范围的偏移。 */
+export function liveCommandLineRange(source: string, span: SourceSpan): {lineStart: number; lineEnd: number} {
+    const start = Math.max(0, Math.min(source.length, span.start));
+    const end = Math.max(start, Math.min(source.length, span.end));
+    // 向前找行首：start 紧跟换行符时，行首就是 start 本身
+    const lineStart = start > 0 ? source.lastIndexOf('\n', start - 1) + 1 : 0;
+    // 选区恰好以换行结尾时不吞掉下一行
+    const tail = end > start && source[end - 1] === '\n' ? end - 1 : end;
+    let lineEnd = source.indexOf('\n', tail);
+    if (lineEnd < 0) lineEnd = source.length;
+    if (lineEnd < lineStart) lineEnd = lineStart;
+    return {lineStart, lineEnd};
+}
+
+function commonPrefixLength(a: string, b: string): number {
+    let i = 0;
+    while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    return i;
+}
+
+type LineRewriter = (line: string, index: number) => string;
+
+/** 整组行改写：fn 一次拿到全部行（引用 / 列表要按整组状态判定补标记还是去标记）。 */
+function rewriteAllLines(source: string, span: SourceSpan, fn: (lines: string[]) => string[]): LiveCommandPatch {
+    const {lineStart, lineEnd} = liveCommandLineRange(source, span);
+    const text = source.slice(lineStart, lineEnd);
+    const next = fn(text.split('\n')).join('\n');
+    if (next === text) return;
+    const anchor = Math.min(Math.max(span.end, lineStart), lineEnd) - lineStart;
+    const lcp = commonPrefixLength(text, next);
+    const newPos = anchor <= lcp ? anchor : next.length - (text.length - anchor);
+    const caret = lineStart + Math.max(0, Math.min(next.length, newPos));
+    return {start: lineStart, end: lineEnd, insert: next, caret};
+}
+
+/**
+ * 对 span 覆盖的整行范围逐行改写。光标锚点（span.end 钳制到行范围）按
+ * 「公共前缀内不变、前缀改动后保持到行尾的距离」映射到新文本，保证一次撤销。
+ */
+function rewriteLines(source: string, span: SourceSpan, fn: LineRewriter): LiveCommandPatch {
+    const {lineStart, lineEnd} = liveCommandLineRange(source, span);
+    const text = source.slice(lineStart, lineEnd);
+    const lines = text.split('\n');
+    const nextLines = lines.map(fn);
+    if (nextLines.every((line, i) => line === lines[i])) return;
+    const anchor = Math.min(Math.max(span.end, lineStart), lineEnd) - lineStart;
+    let caret = lineStart;
+    let offset = 0;
+    for (const [index, line] of lines.entries()) {
+        const nextLine = nextLines[index];
+        if (anchor <= offset + line.length) {
+            const pos = anchor - offset;
+            const lcp = commonPrefixLength(line, nextLine);
+            const newPos = pos <= lcp ? pos : nextLine.length - (line.length - pos);
+            caret = lineStart + offset + Math.max(0, Math.min(nextLine.length, newPos));
+            break;
+        }
+        offset += line.length + 1;
+    }
+    return {start: lineStart, end: lineEnd, insert: nextLines.join('\n'), caret};
+}
+
+/** 行内标记（加粗 / 斜体 / 行内代码）：有选区包裹、已在标记对内摘除、无选区插入标记对。 */
+function inlineMarkPatch(source: string, span: SourceSpan, mark: string): LiveCommandPatch {
+    const start = Math.max(0, Math.min(source.length, span.start));
+    const end = Math.max(start, Math.min(source.length, span.end));
+    const selected = source.slice(start, end);
+    if (selected.length >= mark.length * 2 && selected.startsWith(mark) && selected.endsWith(mark)) {
+        const inner = selected.slice(mark.length, selected.length - mark.length);
+        return {start, end, insert: inner, caret: start + inner.length};
+    }
+    if (source.slice(start - mark.length, start) === mark && source.slice(end, end + mark.length) === mark) {
+        // 光标/选区恰好在标记对内：整体去掉标记，光标退到摘除点
+        return {start: start - mark.length, end: end + mark.length, insert: selected, caret: start - mark.length + selected.length};
+    }
+    if (start !== end) {
+        return {start, end, insert: mark + selected + mark, caret: end + mark.length * 2};
+    }
+    return {start, end, insert: mark + mark, caret: start + mark.length};
+}
+
+function headingLine(line: string, level: number): string {
+    const stripped = line.replace(HEADING_RE, '');
+    if (level <= 0) return stripped;
+    return '#'.repeat(Math.min(6, level)) + ' ' + stripped;
+}
+
+function listKindOf(line: string): 'blank' | 'other' | 'bullet' | 'ordered' | 'task' {
+    if (!line.trim()) return 'blank';
+    const marker = LIST_RE.exec(line)?.[0];
+    if (!marker) return 'other';
+    const rest = line.slice(marker.length);
+    if (TASK_RE.test(rest)) return 'task';
+    return /^\d/.test(marker.trimStart().replace(/^ {0,3}/, '')) ? 'ordered' : 'bullet';
+}
+
+function stripListMarker(line: string): string {
+    return line.replace(LIST_RE, '').replace(TASK_RE, '');
+}
+
+function listLines(lines: string[], kind: 'bullet' | 'ordered' | 'task'): string[] {
+    const stripped = lines.map(stripListMarker);
+    // 全部非空行都已是目标类型 → 去掉标记；否则补上标记
+    const allTarget = lines.every(line => {
+        const kindOf = listKindOf(line);
+        return kindOf === kind || kindOf === 'blank';
+    });
+    return stripped.map((line, index) => {
+        if (allTarget) return line;
+        const marker = kind === 'bullet' ? '- ' : kind === 'task' ? '- [ ] ' : (index + 1) + '. ';
+        return marker + line;
+    });
+}
+
+function blockquoteLines(lines: string[]): string[] {
+    const quoted = lines.every(line => !line.trim() || /^ {0,3}>/.test(line));
+    return lines.map(line => quoted ? line.replace(/^ {0,3}>[ \t]?/, '') : (line.trim() ? '> ' + line : '>'));
+}
+
+/** 在 span 处插入整块内容，前后自动补齐空行；caretOffset 为块内光标落点。 */
+function insertBlockPatch(source: string, span: SourceSpan, block: string, caretOffset: number): LiveCommandPatch {
+    const start = Math.max(0, Math.min(source.length, span.start));
+    const end = Math.max(start, Math.min(source.length, span.end));
+    const before = source.slice(0, start);
+    const after = source.slice(end);
+    const padBefore = before && !before.endsWith('\n\n') ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
+    const padAfter = after && !after.startsWith('\n\n') ? (after.startsWith('\n') ? '\n' : '\n\n') : '';
+    return {
+        start, end,
+        insert: padBefore + block + padAfter,
+        caret: start + padBefore.length + caretOffset,
+    };
+}
+
+const CARET = '\u0000';
+
+/** 模板里的 \u0000 是光标落点标记，返回剥掉标记的模板与落点偏移。 */
+function withCaret(template: string): {text: string; caret: number} {
+    const at = template.indexOf(CARET);
+    return {text: template.replace(CARET, ''), caret: at < 0 ? template.length : at};
+}
+
+const TABLE_TEMPLATE = [
+    '| 列 1 | 列 2 | 列 3 |',
+    '| --- | --- | --- |',
+    '| ' + CARET + '内容 | 内容 | 内容 |',
+].join('\n');
+
+const CODE_TEMPLATE = ['```text', CARET + '代码', '```'].join('\n');
+
+const MATH_TEMPLATE = ['$$', CARET + '公式', '$$'].join('\n');
+
+/**
+ * 即时编辑命令分派。command 与右键菜单 / 快捷键共用命名；
+ * 返回 undefined 表示命令在该上下文不可用（调用方保持原状并继续全局处理）。
+ */
+export function applyLiveCommand(command: string, source: string, span: SourceSpan, args?: any): LiveCommandPatch {
+    switch (command) {
+        case 'bold': return inlineMarkPatch(source, span, '**');
+        case 'italic': return inlineMarkPatch(source, span, '*');
+        case 'inline-code': return inlineMarkPatch(source, span, '`');
+        case 'heading': return rewriteLines(source, span, line => headingLine(line, Number(args?.level ?? 0)));
+        case 'blockquote': return rewriteAllLines(source, span, blockquoteLines);
+        case 'bullet-list': return rewriteAllLines(source, span, lines => listLines(lines, 'bullet'));
+        case 'ordered-list': return rewriteAllLines(source, span, lines => listLines(lines, 'ordered'));
+        case 'task-list': return rewriteAllLines(source, span, lines => listLines(lines, 'task'));
+        case 'indent': return rewriteLines(source, span, line => (line.trim() ? '  ' + line : line));
+        case 'outdent': return rewriteLines(source, span, line => line.replace(/^(?: {1,2}|\t)/, ''));
+        case 'horizontal-rule': return insertBlockPatch(source, span, '---', 3);
+        case 'link': {
+            const start = span.start;
+            const selected = source.slice(span.start, span.end);
+            if (selected) return {start: span.start, end: span.end, insert: '[' + selected + '](目标地址)', caret: start + selected.length + 3};
+            return {start, end: span.end, insert: '[标题](目标地址)', caret: start + 4};
+        }
+        case 'image': {
+            const start = span.start;
+            const selected = source.slice(span.start, span.end);
+            if (selected) return {start: span.start, end: span.end, insert: '![' + selected + '](目标地址)', caret: start + selected.length + 4};
+            return {start, end: span.end, insert: '![图片](目标地址)', caret: start + 5};
+        }
+        case 'table': {
+            const made = withCaret(TABLE_TEMPLATE);
+            return insertBlockPatch(source, span, made.text, made.caret);
+        }
+        case 'code-block': {
+            const made = withCaret(CODE_TEMPLATE);
+            return insertBlockPatch(source, span, made.text, made.caret);
+        }
+        case 'math-block': {
+            const made = withCaret(MATH_TEMPLATE);
+            return insertBlockPatch(source, span, made.text, made.caret);
+        }
+        case 'insert': {
+            const insert = String(args ?? '');
+            return {start: span.start, end: span.end, insert, caret: span.start + insert.length};
+        }
+        default: return;
+    }
+}

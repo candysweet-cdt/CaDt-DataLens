@@ -5,12 +5,28 @@ import {projectMarkdownLiveBlock, projectMarkdownLiveCell, type ParseLiveMarkdow
 import {buildMarkdownLiveDom, markdownLiveCaretPoint, markdownLiveDomOffset, revealMarkdownLiveCaret, revealMarkdownLiveSyntax, type LiveCaretPoint} from './markdown-live-dom.ts';
 import {markdownTableCellChange} from './markdown-live-table-source.ts';
 import {mapMarkdownLiveTable, updateMarkdownLiveTable, type MarkdownLiveCell} from './markdown-live-table.ts';
+import {applyLiveCommand} from './markdown-live-commands.ts';
+import {parseMarkdownFence, parseMathBlock, type MarkdownFence, type MathBlock} from './markdown-live-fence.ts';
 
 type LiveBlock = SourceSpan & {
     element: HTMLElement;
     kind?: string;
     table?: MarkdownLiveCell[][];
     preview?: {raw: string; children: Node[]};
+    fence?: MarkdownFence;
+    math?: MathBlock;
+};
+// 代码围栏 / 公式块的专用编辑区：code 为可编辑正文，lang 为语言信息串（仅围栏），
+// preview 为公式块的 KaTeX 独立预览区（不参与光标与选区映射）。
+type ActiveFence = {
+    zone: 'code' | 'lang';
+    kind: 'fence' | 'math';
+    block: LiveBlock;
+    code: HTMLElement;
+    lang?: HTMLElement;
+    preview?: HTMLElement;
+    body: SourceSpan;
+    info?: SourceSpan;
 };
 type LiveOptions = {
     body: HTMLElement;
@@ -34,6 +50,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     let blocks: LiveBlock[] = [];
     let active: LiveBlock | undefined;
     let activeCell: {cell: MarkdownLiveCell; preview: Node[]; changed: boolean} | undefined;
+    let activeFence: ActiveFence | undefined;
     let composing: {span: SourceSpan; caret: number} | undefined;
     let placedCaret: (LiveCaretPoint & {source: number}) | undefined;
     let dragStart: LiveBlock | undefined;
@@ -51,6 +68,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         const scrollTop = scroller?.scrollTop;
         active = undefined;
         activeCell = undefined;
+        activeFence = undefined;
         placedCaret = undefined;
         source = lf(session.getValue());
         const template = owner.createElement('template');
@@ -76,6 +94,12 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
             if (table) element.classList.add('md-live-table');
             if (table && parse(source.slice(start, end))[0]?.type === 'table_open') {
                 entry.table = mapMarkdownLiveTable(table, source.slice(start, end), start);
+            }
+            if (!entry.table) {
+                // 代码围栏与公式块非活动时沿用预览（高亮 / KaTeX），进入后再挂专用编辑区
+                const raw = source.slice(start, end);
+                entry.fence = parseMarkdownFence(raw, start);
+                if (!entry.fence) entry.math = parseMathBlock(raw, start);
             }
             if (!entry.table) formatBlock(entry, true);
             return entry;
@@ -111,6 +135,8 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     }
 
     function paintActive(block: LiveBlock) {
+        if (block.fence) return paintFence(block, block.fence);
+        if (block.math) return paintMath(block, block.math);
         if (formatBlock(block)) return;
         const raw = source.slice(block.start, block.end);
         block.kind = undefined;
@@ -125,6 +151,100 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         }
         block.element.classList.add('md-live-source');
         block.element.replaceChildren(owner.createTextNode(raw));
+    }
+
+    // —— 代码围栏与公式块的专用编辑区（交接文档 §1）：语言单独改，正文整块编辑 ——
+    function paintFence(block: LiveBlock, fence: MarkdownFence) {
+        const wrap = owner.createElement('div');
+        wrap.className = 'md-live-fence';
+        const bar = owner.createElement('div');
+        bar.className = 'md-live-fence-bar';
+        const lang = owner.createElement('span');
+        lang.className = 'md-live-fence-lang';
+        lang.contentEditable = ace.getReadOnly() ? 'false' : 'plaintext-only';
+        lang.spellcheck = false;
+        lang.setAttribute('aria-label', '代码语言');
+        lang.textContent = source.slice(fence.infoStart, fence.infoEnd);
+        const code = owner.createElement('pre');
+        code.className = 'md-live-fence-code';
+        code.contentEditable = ace.getReadOnly() ? 'false' : 'plaintext-only';
+        code.spellcheck = false;
+        code.textContent = source.slice(fence.bodyStart, fence.bodyEnd);
+        bar.append(lang);
+        wrap.append(bar, code);
+        block.element.classList.remove('md-live-source');
+        block.element.replaceChildren(wrap);
+        activeFence = {
+            zone: 'code', kind: 'fence', block, code, lang,
+            body: {start: fence.bodyStart, end: fence.bodyEnd},
+            info: {start: fence.infoStart, end: fence.infoEnd},
+        };
+    }
+
+    function paintMath(block: LiveBlock, math: MathBlock) {
+        const wrap = owner.createElement('div');
+        wrap.className = 'md-live-math';
+        const code = owner.createElement('pre');
+        code.className = 'md-live-math-code';
+        code.contentEditable = ace.getReadOnly() ? 'false' : 'plaintext-only';
+        code.spellcheck = false;
+        code.textContent = source.slice(math.bodyStart, math.bodyEnd);
+        const preview = owner.createElement('div');
+        preview.className = 'md-live-math-preview';
+        // 预览走共享渲染净化链；KaTeX 输出不参与光标与复制范围计算
+        preview.innerHTML = renderHtml(source.slice(block.start, block.end));
+        wrap.append(code, preview);
+        block.element.classList.remove('md-live-source');
+        block.element.replaceChildren(wrap);
+        activeFence = {
+            zone: 'code', kind: 'math', block, code, preview,
+            body: {start: math.bodyStart, end: math.bodyEnd},
+        };
+    }
+
+    /** 源码在快速路径内变化后，只刷新专用编辑区的文本与预览，不重建 DOM（保持组字与焦点稳定）。 */
+    function repaintActive(block: LiveBlock) {
+        if (block.fence) {
+            const fence = parseMarkdownFence(source.slice(block.start, block.end), block.start);
+            if (fence) {
+                block.fence = fence;
+                if (activeFence) {
+                    activeFence.body = {start: fence.bodyStart, end: fence.bodyEnd};
+                    activeFence.info = {start: fence.infoStart, end: fence.infoEnd};
+                    if (activeFence.code) activeFence.code.textContent = source.slice(fence.bodyStart, fence.bodyEnd);
+                    if (activeFence.lang) activeFence.lang.textContent = source.slice(fence.infoStart, fence.infoEnd);
+                }
+                return;
+            }
+            block.fence = undefined;
+            paintActive(block);
+            return;
+        }
+        if (block.math) {
+            const math = parseMathBlock(source.slice(block.start, block.end), block.start);
+            if (math) {
+                block.math = math;
+                if (activeFence) {
+                    activeFence.body = {start: math.bodyStart, end: math.bodyEnd};
+                    if (activeFence.code) activeFence.code.textContent = source.slice(math.bodyStart, math.bodyEnd);
+                    if (activeFence.preview) activeFence.preview.innerHTML = renderHtml(source.slice(block.start, block.end));
+                }
+                return;
+            }
+            block.math = undefined;
+            paintActive(block);
+            return;
+        }
+        paintActive(block);
+    }
+
+    /** 输入事件按目标决定围栏编辑区当前作用域（正文或语言信息串）。 */
+    function fenceZoneFor(target: Node | null) {
+        if (!activeFence) return;
+        const el = target instanceof Element ? target : target?.parentElement;
+        if (!el) return;
+        if (activeFence.lang && (el === activeFence.lang || activeFence.lang.contains(el))) activeFence.zone = 'lang';
+        else if (el === activeFence.code || activeFence.code.contains(el)) activeFence.zone = 'code';
     }
 
     function activate(block: LiveBlock, caret: number, scrollTop = scroller?.scrollTop) {
@@ -190,6 +310,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         const block = active;
         if (!block) return true;
         active = undefined;
+        activeFence = undefined;
         placedCaret = undefined;
         block.element.contentEditable = 'false';
         block.element.classList.remove('md-live-active', 'md-live-source');
@@ -229,6 +350,12 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     }
 
     function editRegion() {
+        if (activeFence) {
+            const useLang = activeFence.zone === 'lang' && activeFence.lang;
+            const span = useLang ? activeFence.info! : activeFence.body;
+            const element = useLang ? activeFence.lang! : activeFence.code;
+            return {...span, element};
+        }
         const cell = activeCell?.cell;
         return cell ? {...cell.source, element: cell.element} : active;
     }
@@ -327,7 +454,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         syncAceCaret(change.caret);
     }
 
-    function replace({start, end}: SourceSpan, insert: string, focus = true) {
+    function replace({start, end}: SourceSpan, insert: string, focus = true, caretOverride?: number) {
         if (ace.getReadOnly()) return;
         if (source !== lf(session.getValue())) {
             render();
@@ -339,14 +466,15 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
             replaceCell(active, {start, end}, insert, focus);
             return;
         }
-        const caret = start + insert.length;
+        const caret = caretOverride ?? start + insert.length;
         writeSource({start, end}, insert);
         if (active && !activeCell && !insert.includes('\n\n') && start >= active.start && end <= active.end &&
             !(insert.trim() && active.element.classList.contains('md-live-gap'))) {
             const scrollTop = scroller?.scrollTop;
             source = lf(session.getValue());
             shiftBlockOffsets(active, caret - end);
-            paintActive(active);
+            // 专用编辑区（围栏 / 公式）只刷新文本与预览；其余重投影整块
+            repaintActive(active);
             if (focus) selectCaret(caret, scrollTop);
             syncAceCaret(caret);
         } else {
@@ -367,6 +495,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
 
     function beforeInput(event: InputEvent) {
         if (event.isComposing && composing && !ace.getReadOnly()) return;
+        fenceZoneFor(event.target as Node | null);
         event.preventDefault();
         if (composing || ace.getReadOnly()) return;
         if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
@@ -569,18 +698,91 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     }, options);
     body.addEventListener('keydown', event => {
         if (event.isComposing || composing) return;
+        fenceZoneFor(event.target as Node | null);
         if (/^(Arrow|Home|End)/.test(event.key)) placedCaret = undefined;
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
             event.preventDefault();
-            owner.getSelection()?.selectAllChildren(activeCell?.cell.element ?? body);
+            const fenceEl = activeFence ? (activeFence.zone === 'lang' && activeFence.lang ? activeFence.lang : activeFence.code) : undefined;
+            owner.getSelection()?.selectAllChildren(fenceEl ?? activeCell?.cell.element ?? body);
         }
-        if (event.key === 'Tab' && !ace.getReadOnly() && moveCell(event.shiftKey ? 'previous' : 'next')) event.preventDefault();
+        if (event.key === 'Tab' && !ace.getReadOnly() && !moveCell(event.shiftKey ? 'previous' : 'next')) {
+            if (activeFence && activeFence.zone === 'code') {
+                // 围栏正文里的 Tab 插入缩进，不把焦点移出代码区
+                const span = selected();
+                if (span) {
+                    event.preventDefault();
+                    replace(span, '  ');
+                }
+            }
+        }
         if (event.key === 'Enter') enter(event);
     }, options);
+    body.addEventListener('focusin', event => fenceZoneFor(event.target as Node | null), options);
     for (const type of ['copy', 'cut', 'paste'] as const) body.addEventListener(type, clipboard, options);
     render();
 
-    return {refresh, dispose() {
+    // —— 命令入口：局部快捷键与右键菜单共用（键盘与右键调用同一套 Markdown 动作） ——
+
+    /** 当前可操作的源码范围：选区优先，其次活动单元格，再次活动块内光标。 */
+    function currentSpan(): SourceSpan | undefined {
+        const span = selected();
+        if (span) return span;
+        if (activeCell) return {...activeCell.cell.source};
+        if (activeFence) return {...(activeFence.zone === 'lang' && activeFence.info ? activeFence.info : activeFence.body)};
+        if (active) {
+            const cursor = ace.getCursorPosition();
+            const caret = Math.min(Math.max(markdownSourceOffset(source, cursor.row, cursor.column), active.start), active.end);
+            return {start: caret, end: caret};
+        }
+        return undefined;
+    }
+
+    /** 执行一条 Markdown 命令；spanOverride 供右键菜单传打开菜单时保存的范围。 */
+    function runCommand(command: string, args?: any, spanOverride?: SourceSpan): boolean {
+        if (ace.getReadOnly() || composing) return false;
+        if (source !== lf(session.getValue())) render();
+        const span = spanOverride ?? currentSpan();
+        if (!span || span.start < 0 || span.end > source.length || span.start > span.end) return false;
+        const patch = applyLiveCommand(command, source, span, args);
+        if (!patch) return false;
+        replace({start: patch.start, end: patch.end}, patch.insert, true, patch.caret);
+        return true;
+    }
+
+    /** 读取源码范围文本（剪贴板动作使用；范围按当前源码钳制）。 */
+    function readSpan(span: SourceSpan | undefined): string {
+        if (!span) return '';
+        const start = Math.max(0, Math.min(source.length, span.start));
+        const end = Math.max(start, Math.min(source.length, span.end));
+        return source.slice(start, end);
+    }
+
+    /** 右键菜单入口：激活命中点所在块 / 单元格并返回可操作范围（交接文档 §3）。 */
+    function focusAt(x: number, y: number): SourceSpan | undefined {
+        if (composing) return currentSpan();
+        const hit = owner.caretRangeFromPoint?.(x, y);
+        const node = hit?.startContainer ?? null;
+        if (!node) return currentSpan();
+        const block = blockOf(node);
+        if (!block) return currentSpan();
+        if (block.table) {
+            const target = node instanceof Element ? node : node.parentElement;
+            const element = target?.closest('td,th');
+            const cell = block.table.flat().find(cell => cell.element === element) ?? block.table[0][0];
+            if (active !== block || activeCell?.cell !== cell) {
+                if (!deactivate()) render();
+                activateCell(block, cell, cell.source.start);
+            }
+            return currentSpan();
+        }
+        if (active !== block) {
+            if (!deactivate()) render();
+            activate(block, clickOffset(block, {clientX: x, clientY: y} as MouseEvent));
+        }
+        return currentSpan();
+    }
+
+    return {refresh, runCommand, currentSpan, focusAt, readSpan, dispose() {
         finishComposition(false);
         events.abort();
         session.off('change', changed);

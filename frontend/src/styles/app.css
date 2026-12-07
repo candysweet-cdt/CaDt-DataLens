@@ -2239,6 +2239,58 @@ body.csv-col-resizing .csv-table * {
     background: var(--surface-1);
 }
 .app-readonly .md-live { cursor: default; }
+/* 代码围栏专用编辑区（markdown-live-edit-handoff.md §1）：语言单独改，正文整块编辑 */
+.md-live .md-live-fence {
+    border: 1px solid var(--border, var(--accent));
+    border-radius: var(--r-sm);
+    overflow: hidden;
+    background: var(--surface-1);
+}
+.md-live .md-live-fence-bar {
+    display: flex;
+    align-items: center;
+    gap: .4em;
+    padding: .25em .55em;
+    border-bottom: 1px solid var(--border, var(--accent));
+    background: var(--surface-2, var(--surface-1));
+    color: var(--muted);
+}
+.md-live .md-live-fence-lang {
+    min-width: 5em;
+    outline: none;
+    white-space: pre;
+    font-family: var(--editor-font-family, monospace);
+    color: var(--text, inherit);
+}
+.md-live .md-live-fence-lang:empty::before { content: '语言'; color: var(--muted); }
+.md-live .md-live-fence-code {
+    margin: 0;
+    padding: .55em .7em;
+    outline: none;
+    white-space: pre;
+    overflow-x: auto;
+    tab-size: 4;
+    font-family: var(--editor-font-family, monospace);
+    min-height: 1.6em;
+}
+/* 公式块专用编辑区：TeX 文本可编辑，KaTeX 输出放独立预览区，不参与光标映射 */
+.md-live .md-live-math {
+    border: 1px solid var(--border, var(--accent));
+    border-radius: var(--r-sm);
+    overflow: hidden;
+    background: var(--surface-1);
+}
+.md-live .md-live-math-code {
+    margin: 0;
+    padding: .55em .7em;
+    outline: none;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    border-bottom: 1px dashed var(--border, var(--accent));
+    font-family: var(--editor-font-family, monospace);
+    min-height: 1.6em;
+}
+.md-live .md-live-math-preview { padding: .55em .7em; overflow-x: auto; }
 /* 单标签页分屏：左源码 / 右预览，中间分隔条可拖动 */
 .vp-split-divider {
     position: absolute;

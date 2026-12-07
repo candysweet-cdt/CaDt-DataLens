@@ -107,6 +107,37 @@ test('即时编辑和预览一样用 br 显示硬换行，软换行保留为文�
     ]);
 });
 
+test('多行引用保留每行 > 标记、缩进与软硬换行', () => {
+    const cases = [
+        '> 第一行\n> 第二行',
+        '>第一行\n>第二行',
+        '> 第一行  \n> 第二行',
+        '> 第一行\n>\n> 第二段',
+    ];
+    for (const source of cases) {
+        const tree = project(source);
+        assert.ok(tree && typeof tree !== 'string', source);
+        assert.equal(tree.tag, 'blockquote', source);
+        assert.equal(sourceText(tree), source, source);
+        // 每行的 `>` 标记都在 syntax 节点里，正文都在 p 里
+        const ps = tree.children.filter((child): child is LiveMarkdownNode & {tag: string} =>
+            typeof child !== 'string' && child.tag === 'p');
+        assert.ok(ps.length >= 1, source);
+    }
+    // 段间空行的标记以原文切片进 syntax
+    const two = project('> 甲\n>\n> 乙');
+    assert.ok(two && typeof two !== 'string');
+    assert.equal(sourceText(two), '> 甲\n>\n> 乙');
+    assert.equal(two.children.filter(c => typeof c !== 'string' && c.tag === 'p').length, 2);
+});
+
+test('复杂引用结构交回源码编辑', () => {
+    // 标记后的额外缩进会被 markdown-it 剥掉，无法逐字符对齐，同样交回源码
+    for (const source of ['> 引用\n> - 列表', '> > 嵌套引用', '> 引用\n续写行', '>  缩进正文\n> 续行']) {
+        assert.equal(project(source), undefined, source);
+    }
+});
+
 test('不能无损对齐的块交回原文编辑', () => {
     for (const source of ['```js\nfn()\n```', '<div>正文</div>', '文字 &amp; 符号', '第一段\n\n第二段', '- 清单\n  - 嵌套清单']) {
         assert.equal(project(source), undefined, source);
