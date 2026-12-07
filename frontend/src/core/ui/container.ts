@@ -1,4 +1,4 @@
-// core/container.ts：服务容器 —— 注册、依赖解析、懒实例化、反向销毁。
+// core/ui/container.ts：服务容器 —— 注册、依赖解析、懒实例化、反向销毁。
 //
 // 为什么需要：main.js 顶层散着 51 个可变状态，每个消费者都要自己包一层 getter
 // （`file: () => file`）。参照 deepseek-harness 的「Give shared state an owner」，

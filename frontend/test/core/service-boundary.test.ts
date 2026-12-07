@@ -13,8 +13,8 @@
 // 3. 服务容器 `.get(` 只许在 src/main.ts —— 域模块拿服务一律走 deps 注入（构造参数），
 // 不经容器反查。反查是运行期依赖，静态图上看不见，环与初始化顺序都失控。
 //
-// 判定「服务容器」的口径：文件 import 了 core/container 才纳入第 3 条检查。
-// plugin/plugin-container.ts 有自己的一张 services 表（未 import core/container），
+// 判定「服务容器」的口径：文件 import 了 core/ui/container 才纳入第 3 条检查。
+// plugin/plugin-container.ts 有自己的一张 services 表（未 import core/ui/container），
 // 属于插件隔离域，天然豁免——不靠白名单，靠 import 关系，避免白名单腐化。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -74,7 +74,7 @@ export function badServiceInstantiations(rel, src) {
 /** R6-3：返回该文件里「域模块反查服务容器」的位置列表。 */
 export function badContainerLookups(rel, src) {
     if (rel === SERVICE_CONSTRUCTOR_FILE) return [];
-    // 只检查真正用了 core/container 的文件：插件容器有自己的 services 表，不算
+    // 只检查真正用了 core/ui/container 的文件：插件容器有自己的 services 表，不算
     if (!/from\s+['"][^'"]*core\/ui\/container(\.ts)?['"]/.test(src)) return [];
     const out = [];
     for (const m of src.matchAll(/\b(?:services|container|this\.container|ctx\.container)\.get\s*\(/g)) {
@@ -126,7 +126,7 @@ test('R6-3 服务容器只能由组合根反查，域模块走构造注入', () 
         }
     }
     assert.deepEqual(problems, [], 'R6-3 违规：\n' + problems.join('\n'));
-    assert.ok(checked >= 1, '没有任何文件 import core/container：R6-3 的判定口径失效了'
+    assert.ok(checked >= 1, '没有任何文件 import core/ui/container：R6-3 的判定口径失效了'
         + '（容器路径改了？），修扫描而不是删规则。');
 });
 
@@ -144,7 +144,7 @@ test('R6 判定谓词自检：合法服务写法全过，三类违规全报', ()
         '}',
     ].join('\n');
     const ctorFile = [
-        "import {Container} from './core/container.ts';",
+        "import {Container} from './core/ui/container.ts';",
         "import {AIConfigService} from './state/ai-config-service.ts';",
         'const services = new Container();',
         "services.register({id: 'ai-config', create: (c) => new AIConfigService(c.container)});",
@@ -173,7 +173,7 @@ test('R6 判定谓词自检：合法服务写法全过，三类违规全报', ()
     // 违规 3：域模块反查容器
     const badDomainGet = domainFile + "\nconst svc = services.get('ai-config');\n";
     assert.equal(badContainerLookups('ai/tools/command-bundle.ts', badDomainGet).length, 1);
-    // 不算违规：没 import core/container 的文件（插件容器有自己的表）
+    // 不算违规：没 import core/ui/container 的文件（插件容器有自己的表）
     const pluginCtor = "const services = new Map();\nconst x = services.get('a');\n";
     assert.deepEqual(badContainerLookups('plugin/plugin-container.ts', pluginCtor), []);
 });

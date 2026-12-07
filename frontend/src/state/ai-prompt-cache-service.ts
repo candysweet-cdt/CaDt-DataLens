@@ -11,7 +11,7 @@
 //  - 缺失时的兜底提示词由宿主注入（AI_DEFAULT_SYSTEM_PROMPT 在 ai/core/ai-constants.ts），
 //    服务自己不 import 常量——它是 state/ 层的纯状态所有者，不认识 AI 文案。
 //
-// 与 core/container.ts 的关系：本类由组合根（main.ts）装配，不进 deps 传给域模块，
+// 与 core/ui/container.ts 的关系：本类由组合根（main.ts）装配，不进 deps 传给域模块，
 // 域模块拿到的是实例本身（R6：服务只能 state/ 声明、只能组合根 new）。
 import type {Service} from '../core/service.ts';
 

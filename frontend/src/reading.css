@@ -389,8 +389,6 @@ mark.rd-mark-cur { background: color-mix(in srgb, #e2703a 75%, transparent); col
 }
 .rd-aa-row > span:first-child { width: 88px; flex: none; color: var(--rd-muted); }
 .rd-aa-row .set-select, .rd-aa-row input[type='range'] { flex: 1; min-width: 0; }
-/* 滑杆 on 色与全站开关同源（浅色薄荷绿 / 深色主题蓝），不要浏览器默认蓝 */
-.rd-aa-row input[type='range'] { accent-color: var(--switch-on-bg); }
 .rd-aa-row .set-select-btn {
     background: var(--rd-bg);
     color: var(--rd-fg);

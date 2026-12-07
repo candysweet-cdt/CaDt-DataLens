@@ -106,7 +106,7 @@ test('R5 宿主顶层可变状态只减不增', () => {
         checked += 1;
         if (actual > t.mutable) {
             problems.push(t.file + '：宿主顶层可变状态 ' + actual + ' 个，超过登记值 ' + t.mutable + '。\n'
-                + '    新增状态请放进 state/ 的服务（core/container.ts 装配），不要把 let 加回宿主。\n'
+                + '    新增状态请放进 state/ 的服务（core/ui/container.ts 装配），不要把 let 加回宿主。\n'
                 + '    确属合理的上调，改 arch-policy.mjs 的 SERVICE_TARGETS 并在提交信息里说明。');
         }
     }

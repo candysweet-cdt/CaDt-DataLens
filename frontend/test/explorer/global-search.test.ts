@@ -6,6 +6,9 @@
 // 这里用最小 DOM 桩锁住「打开时重新解析根目录」和实际发起后端搜索。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {createGlobalSearch} from '../../src/explorer/global-search.ts';
 
 // 手写 DOM 桩：只实现被测逻辑用到的子集（createElement/appendChild/classList/事件），
@@ -288,3 +291,37 @@ function findDeep(node, predicate) {
     }
     return null;
 }
+
+// 搜索栏输入框是无边框设计（边框由 .gs-panel 容器承担），聚焦时不画外圈。
+// 2026-12 的「统一输入控件焦点」把 #gs-input / .gs-search .dlg-input 加进
+// app.css 尾部的表单焦点环名单，聚焦就多出一格蓝色方框（用户截图反馈）。
+// 这里锁住三件事：① 尾部统一外圈名单里不再出现搜索栏选择器；
+// ② .gs-search 内的输入框有显式 outline:none 豁免（压过 settings.css 的
+// .dlg-input:focus-visible，命令面板同样适用）；③ 三个搜索框（全局搜索 /
+// JSONPath / 命令面板）都在 .gs-search 内且共用无边框外观规则。
+test('搜索栏输入框无边框且不画焦点外圈', () => {
+    const frontendRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const appCss = readFileSync(join(frontendRoot, 'src', 'styles', 'app.css'), 'utf8');
+    const settingsCss = readFileSync(join(frontendRoot, 'src', 'styles', 'settings.css'), 'utf8');
+    const indexHtml = readFileSync(join(frontendRoot, 'index.html'), 'utf8');
+
+    // ① 尾部「表单焦点只画外圈」名单不得再包含搜索栏选择器
+    const formFocusBlock = appCss.slice(appCss.indexOf('表单焦点只画外圈'));
+    const formFocusList = formFocusBlock.slice(0, formFocusBlock.indexOf('{'));
+    assert.doesNotMatch(formFocusList, /#gs-input:focus-visible/, '全局搜索框不应进统一焦点环名单');
+    assert.doesNotMatch(formFocusList, /\.gs-search[^\n]*:focus-visible/, '搜索栏输入框不应进统一焦点环名单');
+
+    // ② 豁免规则存在且压过 settings.css 的 .dlg-input:focus-visible（命令面板封装）
+    assert.match(appCss, /\.gs-search input:focus-visible,\s*\.gs-search \.dlg-input:focus-visible\s*\{\s*outline:\s*none;\s*\}/,
+        '应有 .gs-search 输入框焦点环豁免');
+    assert.match(settingsCss, /\.dlg-input:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\)/,
+        '前置条件：settings.css 仍有 .dlg-input:focus-visible 外圈（豁免必须能压过它）');
+
+    // ③ 三个搜索框共用无边框外观：都在 .gs-search 内，且外观规则覆盖裸控件与封装
+    for (const id of ['gs-input', 'jp-input', 'palette-input']) {
+        assert.match(indexHtml, new RegExp(`<div class="gs-search">[\\s\\S]{0,600}?id="${id}"`),
+            `#${id} 应位于 .gs-search 内`);
+    }
+    assert.match(appCss, /\.gs-search input,\s*\.gs-search \.dlg-input\s*\{[^}]*border:\s*none;/,
+        '搜索栏输入框应共用无边框外观规则');
+});

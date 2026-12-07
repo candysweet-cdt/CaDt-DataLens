@@ -38,6 +38,9 @@ export const TAB_KINDS: readonly TabKind[] = [
     {marker: 'agentView', kind: 'agent', icon: 'agents', label: '子代理详情'},
     {marker: 'agentTeam', kind: 'team', icon: 'agents', label: '智能体团队'},
     {marker: 'sideChat', kind: 'sidechat', icon: 'sidechat', label: '支线对话'},
+    // 输入区展开编辑：composer 长文的大编辑面，与输入区双向同步（真源仍在 composer）。
+    // marker 值 = sessionId（每会话至多一个展开页，去重靠它）；视图工厂在 bridge 域。
+    {marker: 'composerExpand', kind: 'composerExpand', icon: 'expand-diagonal', label: '展开编辑'},
     {marker: 'groupMember', kind: 'groupmember', icon: 'group', label: '群聊成员'},
     // 编排看板的独立标签页（也作为应用页面入口存在）：doc.orchestrationSpec 指定聚焦的编排。
     {marker: 'orchestration', kind: 'orchestration', icon: 'branch', label: '编排',

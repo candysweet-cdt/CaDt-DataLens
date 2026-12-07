@@ -156,6 +156,8 @@ select,
     box-sizing: border-box;
 }
 .mi-label { flex: 1; white-space: nowrap; }
+/* 主从菜单默认子项提示（「复制 · markdown文本」）：弱化显示，让点主项直达哪项在点之前可见 */
+.mi-default-hint { flex: none; color: var(--muted); white-space: nowrap; }
 .mi-key { color: var(--muted); font-size: var(--fs-11); font-family: Consolas, monospace; }
 /* 胶囊徽标（菜单项名称旁的小标记，如「自动审批 AI」）：sparkles 图标 + 短文本 */
 .mi-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -543,9 +545,10 @@ select,
     color: var(--muted);
 }
 .gs-search-icon svg { width: 12px; height: 12px; }
-/* 搜索栏内的输入框沿用 .dlg-input 封装，但外观保持无边框/透明（覆盖封装的边框与底色）；
-   #gs-input 是尚未迁移的存量裸控件，共用同一组外观规则 */
-#gs-input,
+/* 搜索栏内的输入框保持无边框/透明（覆盖 .dlg-input 封装的边框与底色）：
+   全局搜索 #gs-input、JSONPath #jp-input 是裸控件，命令面板是 .dlg-input 封装，
+   三者都落在 .gs-search 内，统一用 .gs-search input 覆盖，避免裸控件漏样式。 */
+.gs-search input,
 .gs-search .dlg-input {
     flex: 1;
     min-width: 0;
@@ -559,14 +562,14 @@ select,
     font-size: var(--fs-16);
     font-family: var(--ui-font);
 }
-#gs-input:hover:not(:disabled), #gs-input:focus,
+.gs-search input:hover:not(:disabled), .gs-search input:focus,
 .gs-search .dlg-input:hover:not(:disabled),
 .gs-search .dlg-input:focus {
     border: none;
     background: none;
     box-shadow: none;
 }
-#gs-input::placeholder,
+.gs-search input::placeholder,
 .gs-search .dlg-input::placeholder { color: var(--placeholder); }
 .gs-count { flex: none; color: var(--muted); font-size: var(--fs-12); white-space: nowrap; }
 .gs-list { flex: 1; min-height: 90px; overflow: auto; padding: 4px; }
@@ -1566,8 +1569,10 @@ html.about-night .about-banner-img.is-dark { display: block; }
     font: inherit;
     font-size: var(--fs-13);
     cursor: pointer;
+    transition: background-color var(--dur-1) ease, border-color var(--dur-1) ease;
 }
-.dlg-btn:hover:not(:disabled) { border-color: var(--accent); }
+/* 悬停要能看出来：只改描边的话，浅色/深色下都像「没反应」——底色同时抬一档。 */
+.dlg-btn:hover:not(:disabled) { background: var(--surface-3); border-color: var(--accent); }
 .dlg-btn:active:not(:disabled) { background: var(--surface-pressed); }
 .dlg-btn.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent-fill); box-shadow: var(--btn-primary-shadow); }
 .dlg-btn.primary:hover:not(:disabled) { background: var(--accent-fill-hover); }
@@ -1579,6 +1584,12 @@ html.about-night .about-banner-img.is-dark { display: block; }
 .dlg-btn.danger:active:not(:disabled) { background: color-mix(in srgb, var(--danger-fill) 86%, #000); }
 .dlg-btn:disabled { opacity: .4; cursor: not-allowed; }
 .dialog-name { width: 460px; }
+/* 命名对话框的多字段模式（浏览器视口的宽 / 高这类两个数值）：并排等宽；单字段模式下隐藏 */
+.dlg-name-fields { display: flex; gap: 10px; }
+.dlg-name-fields.hidden { display: none; }
+.dlg-name-field { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.dlg-name-field-label { color: var(--muted); font-size: var(--fs-12); }
+.dlg-name-field .dlg-input { width: 100%; }
 .dialog-goto { width: 420px; }
 .dialog-head-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dialog-icon { width: 16px; height: 16px; border-radius: var(--r-xs); flex: none; }
@@ -1614,12 +1625,37 @@ html.about-night .about-banner-img.is-dark { display: block; }
 }
 .settings-pane .popover-row > input[type="range"] { margin: 0; }
 /* 原生控件的 on 态填充统一吃 --switch-on-bg：浅色跟设置页开关同款薄荷绿，深色 = var(--accent) 不变。
-   2026-12-07：此前写死 var(--accent)，浅色下开关绿、滑杆/勾选框蓝，同屏两套 on 色不协调。
-   范围取 settings-pane 内全部裸 range（编辑器字号/文件树字号/键列宽度都没有 opt-range 类）+ .opt-range。 */
+   2026-12-07：此前写死 var(--accent)，浅色下开关绿、滑杆/勾选框蓝，同屏两套 on 色不协调。 */
 .popover-label input[type="checkbox"] { accent-color: var(--switch-on-bg); }
-.settings-pane input[type="range"], .opt-range { accent-color: var(--switch-on-bg); }
 #opt-key-width { flex: 1; }
 #opt-key-width:disabled { opacity: .4; }
+/* 滑杆全自绘（2026-12-07）：新版 Chromium 原生 range 的未填充轨道固定深灰（浅色主题下也是
+   #3b3b3b），跟薄荷绿填充段同框刺眼；且覆盖 ::-webkit-slider-runnable-track 背景会把 accent
+   填充一并抹掉（填充就是 UA 画在轨道背景里的）、color-scheme 也不影响轨道——只能 appearance:none
+   全自绘。填充比例 --slider-fill 由 core/range-fill.ts 同步（初始扫 + input 委托 + MutationObserver）；
+   未填充轨道与表单描边同一档（--line），填充段与 thumb 走 on 色（浅色薄荷绿 / 深色主题蓝）。 */
+input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 18px;
+    background: transparent;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: var(--r-full);
+    background: linear-gradient(to right, var(--switch-on-bg) var(--slider-fill, 0%), var(--line) var(--slider-fill, 0%));
+}
+input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: var(--r-full);
+    background: var(--switch-on-bg);
+    margin-top: -5px;
+    box-shadow: none;
+}
+input[type="range"]:disabled { opacity: .4; cursor: not-allowed; }
 .popover-value { color: var(--muted); min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
 .popover-shortcuts {
     display: flex;
@@ -1717,10 +1753,12 @@ html.about-night .about-banner-img.is-dark { display: block; }
     color: var(--text);
     box-shadow: inset 0 0 0 1px var(--tab-active-line), 0 1px 2px var(--tab-active-shadow);
 }
-/* 拖动排序：拖动标签隐藏原位置，让位由 core/ui/drag-reorder 用 transform 平移（不碰布局） */
+/* 拖动排序：拖动标签淡出，让位项由内核平移补位（位移 = 拖动标签宽度 + 间距） */
 .tab { transition: transform 0.13s ease; }
-/* 通用拖拽排序：拖动项隐藏原槽位；让位项由内核内联 transform 平移 */
+/* 通用拖拽排序：让位模式（shift）下拖动项直接隐藏——让位项会补上原槽位，不留空洞；
+   line 模式（只画插入线、原位不动）才半透明，让用户还能看见被拖项 */
 .drag-reorder-src { opacity: 0; }
+[data-drag-mode="line"] .drag-reorder-src { opacity: 0.35; }
 .drag-reorder-shift { will-change: transform; }
 /* 插入线模式（尺寸不一的列表）：不平移任何项，只在落点画 2px 指示线 */
 .drag-reorder-before, .drag-reorder-after { position: relative; }
@@ -2163,6 +2201,30 @@ body.csv-col-resizing .csv-table * {
 .md-preview-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
 /* 顶层块包裹层（复制 md 源码用的行号映射）：布局透明，不参与渲染盒模型 */
 .md-preview .md-block { display: contents; }
+.md-live { cursor: text; outline: none; white-space: normal; }
+/* plaintext-only 容器默认保留软换行，渲染块沿用预览的空白折叠。 */
+.md-live :is(.md-live-formatted, .md-live-table) { white-space: normal; }
+.md-live .md-live-formatted a { cursor: text; }
+.md-live .md-live-active > :is(p, h1, h2, h3, h4, h5, h6) { min-height: 1em; }
+.md-live .md-live-syntax { display: none; color: var(--muted); font-weight: 400; }
+.md-live .md-live-syntax.md-live-reveal,
+.md-live .md-live-inline.md-live-reveal > .md-live-syntax { display: inline; }
+/* 源码空行留作编辑位置，非活动时沿用预览的块间距和外边距折叠。 */
+.md-live .md-live-gap { display: none; }
+.md-live .md-live-gap:is(.md-live-active, :only-child) { display: block; min-height: 1.5em; }
+.md-live .md-live-source, .md-live .md-live-raw {
+    display: block;
+    min-height: 1.5em;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: var(--editor-font-family, monospace);
+}
+.md-live .md-live-source {
+    padding: .2em .45em;
+    border-inline-start: 2px solid var(--accent);
+    background: var(--surface-1);
+}
+.app-readonly .md-live { cursor: default; }
 /* 单标签页分屏：左源码 / 右预览，中间分隔条可拖动 */
 .vp-split-divider {
     position: absolute;
@@ -5650,6 +5712,26 @@ body:not(.terminal-only, .ai-float-window) .term-resize:has(+ #terminal-panel:no
 }
 .font-preview .fp-ui { font-family: var(--ui-font); color: var(--text); }
 .font-preview .fp-editor { font-family: var(--editor-font-family); color: var(--val-key); }
+/* 工作区上下文注入预览（设置 → AI → 上下文注入，与 font-preview 同款深色内嵌框）：
+   内容是真实组装路径产出的 <workspace_context> / <time_context> 原文，逐行等宽渲染。 */
+.inject-preview {
+    white-space: pre-wrap;
+    word-break: break-word;
+    padding: 8px 10px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    color: var(--muted);
+    font-family: var(--editor-font-family);
+    font-size: var(--fs-12);
+    line-height: 1.55;
+    max-height: 220px;
+    overflow-y: auto;
+}
+.inject-preview:empty { display: none; }
+/* AGENTS.md 占位文件链接：点击在编辑区打开原文件（全文不进预览框） */
+.inject-preview-file { color: var(--accent); text-decoration: none; cursor: pointer; }
+.inject-preview-file:hover { text-decoration: underline; }
 .fmt-hint { color: var(--muted); font-size: var(--fs-11); line-height: 1.6; }
 .fmt-hint.hint-indent { padding-left: 22px; }
 
@@ -5947,10 +6029,10 @@ div.jsoneditor-tree button.jsoneditor-button:focus-visible {
     outline-offset: 1px;
 }
 
-/* 表单焦点只画外圈，默认描边在聚焦时透明占位。 */
+/* 表单焦点只画外圈，默认描边在聚焦时透明占位。
+   例外：.gs-search 内的搜索框（全局搜索 / JSONPath / 命令面板）本身无边框，
+   焦点靠光标与整行容器提示，不画输入框外圈——加了会变成一格蓝色方框。 */
 .find-input:focus-visible,
-#gs-input:focus-visible,
-.gs-search .dlg-input:focus-visible,
 .gb-search:focus-visible,
 .csv-table-filter input:focus-visible,
 .sb-filter-input:focus-visible,
@@ -5970,6 +6052,14 @@ div.jsoneditor-tree button.jsoneditor-button:focus-visible {
     border-color: transparent;
     outline: 2px solid var(--focus-ring);
     outline-offset: 1px;
+}
+
+/* .gs-search 内的搜索框无边框（见上方 .gs-search input 规则），焦点环豁免：
+   app.css 尾部的统一外圈与 settings.css 尾部的 .dlg-input:focus-visible
+   （命令面板的封装）都可能把它画成方框，这里以更高特异性收口。 */
+.gs-search input:focus-visible,
+.gs-search .dlg-input:focus-visible {
+    outline: none;
 }
 
 /* JSONEditor 的输入框在聚焦时会继承弹窗阴影。 */

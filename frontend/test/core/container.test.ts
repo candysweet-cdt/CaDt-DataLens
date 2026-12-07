@@ -1,4 +1,4 @@
-// test/core/container.test.ts：服务容器（core/container.ts）的行为契约。
+// test/core/container.test.ts：服务容器（core/ui/container.ts）的行为契约。
 //
 // 钉住的是「装配正确性」：依赖先于消费者、懒创建、循环/缺失的报错可读、
 // 销毁按反向顺序。扩展点（作用域/拦截/热重载/异步）当前未实现，不做断言。

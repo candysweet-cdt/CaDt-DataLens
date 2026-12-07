@@ -10,7 +10,7 @@
 ai                 2
 app-pages          0
 bridge             1                   memo,views
-core               43                  ui,json,theme,render  # 2026-12：4 簇下沉 76→47，再归还 4 个伪跨域 47→43
+core               44                  ui,json,theme,render  # 2026-12：4 簇下沉 76→47，再归还 4 个伪跨域 47→43；+1 = core/range-fill.ts（滑杆自绘的 --slider-fill 同步，已由 main.ts 接线，下次收敛时并入 core/ui/）
 db                 1                   model,grid,views,query
 dev                1
 devtools           6                   # 4 → 6（2026-12）：+codec.ts +regex-test.ts——工具箱的编解码/正则引擎从 core 归还

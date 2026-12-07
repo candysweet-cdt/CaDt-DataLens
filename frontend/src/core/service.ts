@@ -10,7 +10,7 @@
 //           单例对象槽位（explorer，一个变量换成服务的一个字段，只多一层间接）、
 //           创建依赖很重的模块（搬 deps = 转移耦合）
 //
-// 与 core/container.ts 的关系：Container 负责「按依赖顺序创建 + 反向销毁」，
+// 与 core/ui/container.ts 的关系：Container 负责「按依赖顺序创建 + 反向销毁」，
 // 本文件只定义服务长什么样、以及服务集合的类型形态。
 
 /** 所有服务的基类契约。 */
@@ -23,7 +23,7 @@ export interface Service {
 
 /**
  * 服务集合的形态：id → 实例。
- * 具体有哪些服务由 `shell/services.ts` 的 `Services` 类型声明（那边是组合根侧）。
+ * 具体有哪些服务由 `main.ts` 的 `AppServiceMap` 声明（那边是组合根侧）。
  */
 export type ServiceRegistry = Record<string, Service>;
 

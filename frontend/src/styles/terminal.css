@@ -365,13 +365,12 @@ input[type="password"]::-ms-clear { display: none; }
 .mcfg-inline-btn[aria-pressed="true"] .mcfg-eye-on { display: none; }
 .mcfg-inline-btn[aria-pressed="true"] .mcfg-eye-off { display: block; }
 
-/* 温度滑杆：用 accent-color 让轨道自带已选进度，省掉自绘 track 的失同步问题 */
+/* 温度滑杆：accent 填充方案已由 app.css 的全站自绘滑杆接管（2026-12-07） */
 .mcfg-range {
     flex: 1 1 auto;
     min-width: 0;
     height: 18px;
     margin: 0;
-    accent-color: var(--switch-on-bg);
     background: transparent;
     cursor: pointer;
 }
