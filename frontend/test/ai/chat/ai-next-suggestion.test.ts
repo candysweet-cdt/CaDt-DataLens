@@ -342,6 +342,29 @@ test('清洗拒绝：超长 / JSON / 标签 / 空', () => {
     }
 });
 
+test('用户口吻：问句 / 助手征询一律丢弃，「按这个方案实现」这类回答保留', () => {
+    // 实测坏输出：助手结尾问「需要我按这个方案实现吗？」，模型把它抄成建议，
+    // 输入框里出现一句问用户的疑问句（2026-12-08 截图）。
+    for (const bad of [
+        '需要我按这个方案实现吗？',
+        '需要我按这个方案实现吗',
+        '要不要按这个方案改',
+        '是否需要按这个方案实现',
+        '请问下一步做什么',
+        '能顺便跑下测试吗',
+    ]) {
+        const h = makeHarness();
+        publishOnce(h, bad);
+        assert.equal(h.suggestion.snapshot().showing, '', '应丢弃：' + bad);
+    }
+    // 但「对提问的回答」必须留下——它就是用户会发的那句话
+    for (const good of ['按这个方案实现', '按这个方案实现吧', '跑一遍测试', '看看日志']) {
+        const h = makeHarness();
+        publishOnce(h, good);
+        assert.equal(h.suggestion.snapshot().showing, good, '应保留：' + good);
+    }
+});
+
 test('非自然 done / ai-error：清理，不发布', () => {
     for (const closing of [
         ['ai-done', {naturalEnd: false}],

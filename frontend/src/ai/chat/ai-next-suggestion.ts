@@ -464,10 +464,10 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
 // ===== 发布与流式事件（publish / handleStreamEvent） =====
     /** 收尾一次预测：清洗 → 存进该会话的常驻槽位 → 按当前视图重画。 */
     function publish(job: any) {
-        const text = cleanSuggestion(job.buffer, job.assistantText);
+        const text = cleanSuggestion(job.buffer);
         endJob(job, false);
         if (!text) {
-            skip('模型输出无法作为建议', '原始 ' + String(job.buffer || '').length + ' 字（含标签 / JSON / 超长 / 疑问句 / 复述回复）');
+            skip('模型输出无法作为建议', '原始 ' + String(job.buffer || '').length + ' 字（含标签 / JSON / 超长 / 疑问句）');
             return;
         }
         const session = deps.sessionById(job.sessionId);
