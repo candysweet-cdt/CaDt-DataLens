@@ -89,6 +89,7 @@ interface TestSnapshot {
 // 打开中的编辑态。
 interface DialogState {profileId: string; draft: UsageDraft}
 
+// ===== 对话框构建基建（createAIUsageConfigDialog：dialogNode / section / fieldRow / chipsRow 等 DOM 工厂） =====
 export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDialogExtras) {
     const getConfig = ctx.getConfig;
     const saveAIConfig = ctx.saveAIConfig;
@@ -214,6 +215,7 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
         }
     }
 
+// ===== OAuth 登录框与模板字段（buildOAuthLoginBox / buildTemplateFields） =====
     // OAuth 登录框：provider 选择后显示登录状态 + 用户名/密码 + 登录/登出。
     // 密码只在点登录时经绑定传给 Go 引擎（JWE 加密后发），不进配置、不落盘。
     function buildOAuthLoginBox(providerID: unknown): HTMLElement {
@@ -407,6 +409,7 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
         }
         return {fields: box};
     }
+// ===== 对话框装配与打开（buildDialogNodes / openDialog / openUsageConfigDialog） =====
     function buildDialogNodes(): {body: HTMLElement, footer: HTMLButtonElement[]} {
         const draft = state!.draft;
         const profile = getConfig().profiles.find((item) => item.id === state!.profileId);

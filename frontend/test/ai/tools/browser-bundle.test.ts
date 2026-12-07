@@ -14,7 +14,7 @@ import {createBrowserToolHandlers} from '../../../src/ai/tools/bundles/browser-b
 
 /** 造宿主：记录每个外部调用，便于断言「调了没调、什么顺序」。 */
 function makeDeps(over = {}) {
-    const calls = {eval: [], gate: [], background: [], approval: [], persist: 0, hostAction: [], navigate: [], webRule: [], webTarget: []};
+    const calls = {eval: [], gate: [], background: [], approval: [], persist: 0, hostAction: [], navigate: [], webRule: [], webTarget: [], close: []};
     const deps = {
         backend: {
             BrowserNavigate: async (id, url) => { calls.navigate.push({id, url}); },
@@ -29,6 +29,7 @@ function makeDeps(over = {}) {
             },
             BrowserState: async () => ({title: 'T', url: 'https://e.com'}),
             BrowserCaptureScreenshot: async () => 'x'.repeat(100),
+            BrowserClose: async (id) => { calls.close.push(id); },
         },
         tabs: {
             ensure: async (session) => ({id: 'tab-' + (session && session.id || 'x')}),
@@ -210,6 +211,15 @@ test('navigate：只走项目 Web 规则，不被「网页抓取来源」开关�
     assert.deepEqual(calls.webTarget, [], '内嵌浏览器导航不该走联网来源开关（gateWebTarget）');
 });
 
+test('navigate：mode=background 透传给标签页创建（无标签后台实例）', async () => {
+    const {deps} = makeDeps();
+    let seen: any = null;
+    (deps.tabs as any).ensure = async (session, options) => { seen = options; return {id: 'tab-bg'}; };
+    const h = createBrowserToolHandlers(deps);
+    await h.browser_navigate({url: 'about:blank', mode: 'background'}, {session: {}});
+    assert.deepEqual(seen, {mode: 'background'});
+});
+
 test('navigate：about:blank / file:// 不走项目 Web 规则', async () => {
     const {deps, calls} = makeDeps();
     deps.approval.readPath = async (ctx, tool, path) => ({ok: true, path, url: 'file:///tmp/a.html'});
@@ -246,6 +256,20 @@ test('关闭：自建标签走宿主动作并清身份 + 落盘', async () => {
     await h.browser_close({}, {session});
 
     assert.deepEqual(calls.hostAction, [{action: 'close_browser_tab', params: {id: 'tab-1'}}]);
+    assert.equal(session.browserTabId, '');
+    assert.equal(calls.persist, 1);
+});
+
+test('关闭：无 doc 的后台实例宿主找不到标签页时回退 Go 绑定关闭', async () => {
+    const {deps, calls} = makeDeps({
+        runHostAppAction: async () => { throw new Error('未找到浏览器标签页'); },
+    });
+    const h = createBrowserToolHandlers(deps);
+    const session = {browserTabId: 'bg-1', browserTabAdopted: false};
+
+    await h.browser_close({}, {session});
+
+    assert.deepEqual(calls.close, ['bg-1'], 'mode=background 实例没有 doc，必须回退 BrowserClose');
     assert.equal(session.browserTabId, '');
     assert.equal(calls.persist, 1);
 });

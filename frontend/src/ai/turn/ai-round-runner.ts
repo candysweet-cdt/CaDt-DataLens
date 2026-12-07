@@ -163,6 +163,7 @@ export type AIRoundRunnerDeps = {
     nextSuggestion?: RoundNextSuggestionPort | null; // E 预测下一句（可选）
 };
 
+// ===== 回合运行器（createAIRoundRunner：startRound 起轮 → finishStream 收尾 / finishStreamError 错误收尾） =====
 export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
     // 三个入口都必带「要处理的那条流」：模块没有「当前流」这个概念，也就不会拿错别人的流。
     function startRound(target: any) {

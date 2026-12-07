@@ -24,6 +24,7 @@ import {createAISessionQueries} from '../session/ai-session-queries.ts';
 import {createAISessionCommands} from '../session/ai-session-commands.ts';
 import {createAISessionCreateCommand} from '../session/ai-session-create-command.ts';
 import {createAIOrchestrationSessions} from '../session/ai-orchestration-sessions.ts';
+import {createCLISessionTarget} from '../session/ai-cli-session-target.ts';
 
 export type SessionActionsPorts = {
     /** 后端绑定（Wails 方法面）：导出 / 诊断 / 用量账本 / 版本号都从它现取。 */
@@ -179,6 +180,15 @@ export type SessionActionsPorts = {
     };
     /** 编排信息归一（session.orchestration 的形状，纯函数）。 */
     normalizeOrchestration: (value: unknown) => any;
+    /** 无头续跑（--resume / --fork-session）需要的宿主能力：忙判定、跨窗租约、新会话骨架。 */
+    cliTarget: {
+        /** 本窗口是否在生成 / 压缩（不抢在飞的写入）。 */
+        isBusy: (id: string) => boolean;
+        /** 跨窗口 / 跨进程租约是否被他人持有；探测失败由目标模块按「未占用」继续。 */
+        leaseBusy: (id: string) => Promise<boolean>;
+        /** 新会话骨架（标题 + 默认字段），分叉时由 forkSettings 覆盖继承项。 */
+        createData: (title: string) => any;
+    };
     /** 工具卡 ask 的 Markdown 渲染（与自动对话日志共用一份实现）。 */
     appendAskMarkdown: (lines: string[], ask: any) => void;
 };
@@ -200,8 +210,11 @@ export type SessionActionsDomain = {
     createCommand: any;
     /** 编排执行会话的建 / 挂 / 弃 / 起轮 / 批量停。 */
     orchestration: any;
+    /** 无头运行的会话落点解析（--resume <id|latest> / --fork-session）。 */
+    cliSessionTarget: any;
 };
 
+// ===== 会话动作域组合根（createSessionActionsDomain：版本 / 用量 / 活动日志 / 模型引用等依赖装配） =====
 export function createSessionActionsDomain(ports: SessionActionsPorts): SessionActionsDomain {
     // 后端能力探测（原主文件里逐字复制了两份）：缺绑定就交回空值，由模块给「不可用」文案。
     const appVersion = () => (ports.backend && typeof ports.backend.GetAppVersion === 'function'
@@ -402,5 +415,21 @@ export function createSessionActionsDomain(ports: SessionActionsPorts): SessionA
         stopGeneration: (stream: any) => ports.turn.stop(stream),
     });
 
-    return {sessionExport, diagnostics, insight, health, queries, commands, createCommand, orchestration};
+    // 无头续跑的落点解析（P3）：归属、档位宽窄、占用、读盘、分叉五道判定都在模块里，
+    // 这里只注入宿主能力；判定表由 test/ai/session/ai-cli-session-target.test.ts 钉住。
+    const cliSessionTarget = createCLISessionTarget({
+        sessionList: () => ports.sessions.list(),
+        sessionById: (id: string) => ports.sessions.byId(id),
+        loadSession: (session: any) => ports.sessions.load(session),
+        createSessionData: (title: string) => ports.cliTarget.createData(title),
+        addSession: (session: any) => ports.registry.add(session),
+        persistSessions: () => ports.persist.sessions(),
+        isBusy: (id: string) => ports.cliTarget.isBusy(id),
+        leaseBusy: (id: string) => ports.cliTarget.leaseBusy(id),
+        workspaceKeyOf: (session: any) => ports.scope.workspaceKey(session),
+        scopeOf: (session: any) => ports.scope.of(session),
+        now: () => Date.now(),
+    });
+
+    return {sessionExport, diagnostics, insight, health, queries, commands, createCommand, orchestration, cliSessionTarget};
 }

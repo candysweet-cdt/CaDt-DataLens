@@ -44,7 +44,7 @@ function makeWorld(overrides = {}) {
         messageKit: {
             newAssistant: () => ({role: 'assistant', content: '', status: 'streaming'}),
             normalizeApp: (x) => x, snapshotAttachments: () => [], foldNotices: () => {},
-            modelSwitchNote: () => {}, changesSnapshot: () => null,
+            modelSwitchNote: () => false, changesSnapshot: () => null,
             titleFromText: () => {}, autoTitle: () => {},
         },
         persist: {sessions: () => { calls.persisted += 1; }, logSave: () => {}},
@@ -58,6 +58,8 @@ function makeWorld(overrides = {}) {
         prompt: {
             assemble: async () => ({text: 'SYS', meta: null, turnBlock: ''}),
             turnBundle: () => ({text: ''}), remember: () => {}, prefetch: async () => {},
+            // 预检不再完整组装系统提示词，只用这个同步缓存正文估算 token。
+            cachedText: () => 'SYS',
         },
         view: {open: () => true, session: () => session},
         // R5-2：8 个渲染回调收成一个事件出口，测试只记事件序列。
@@ -159,6 +161,30 @@ test('成功路径：先落用户消息 + 占位，再注册流，最后发首�
     assert.equal(w.session.messages[0].content, '你好');
     assert.equal(w.session.round, 1, '回合号自增');
     assert.equal(w.calls.pinned, true, '非回落值要把模型 pin 到会话');
+});
+
+test('后台唤醒轮把 profile/entry 与 autonomous 标记传给留痕端口', async () => {
+    const seen: any[] = [];
+    const w = makeWorld();
+    w.deps.messageKit.modelSwitchNote = (...args: any[]) => {
+        seen.push(args);
+        return false;
+    };
+    w.deps.streams.get = () => w.stream;
+    // app 注入是信箱 / 计时器 / 后台终端唤醒的统一标记（foldNotices 也认它）
+    const r = await w.turnStart.startSessionTurnInner(w.session, '[计时器到点 · 继续]', {app: {kind: 'app'}}, 'tok-1');
+    assert.equal(r.ok, true);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0][0], w.session, '传的是当前会话对象');
+    assert.equal(seen[0][1].id, 'pa', '传本轮解析到的账号');
+    assert.equal(seen[0][2].id, 'ma', '传本轮解析到的模型条目');
+    assert.equal(seen[0][3], true, '标记自主唤醒，宿主据此补漏记的切换留痕');
+
+    const manual = makeWorld();
+    manual.deps.messageKit.modelSwitchNote = (...args: any[]) => { seen.push(args); return false; };
+    manual.deps.streams.get = () => manual.stream;
+    await manual.turnStart.startSessionTurnInner(manual.session, '你好', {}, 'tok-1');
+    assert.equal(seen[1][3], false, '用户手动发送不按唤醒口径补记');
 });
 
 test('onStarted 在发请求之前回调（清输入框早于「已发出」）', async () => {

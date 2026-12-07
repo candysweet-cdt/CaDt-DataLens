@@ -231,6 +231,7 @@ export type SettingsDomain = {
     estimateCurrentTokens: any;
 };
 
+// ===== 设置域组合根（createSettingsDomain：装配 AI 设置各子模块） =====
 export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
     const el = ports.el;
 

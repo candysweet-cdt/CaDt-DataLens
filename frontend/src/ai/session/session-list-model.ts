@@ -26,6 +26,7 @@ import {isWorkspaceHidden} from './hidden-workspaces.ts';
 // 只统计当前工作区的非归档会话，按 error > pending > done 取最高优先级的一个；
 // running / '' 不产生点。当前工作区键为空时一律不显示（未打开工作区）。
 
+// ===== 会话排序与徽章（aggregateSessionBadge / orderSessionsWithSides / orderSessionsWithOrchestration） =====
 export function aggregateSessionBadge(sessions: any, env: any) {
     const list = Array.isArray(sessions) ? sessions : [];
     const statusOf = typeof env.sessionStatus === 'function' ? env.sessionStatus : () => '';
@@ -127,6 +128,7 @@ export function orderSessionsWithOrchestration(list: any) {
     return out;
 }
 
+// ===== 过滤与分组（sessionFilterHit / buildWorkspaceSubgroups / subgroupPageKey） =====
 // 会话过滤命中（纯函数，配 ai-session-list.test.ts）：按标题或会话 ID 子串匹配，
 // 大小写不敏感、去首尾空白；空串 = 不过滤（全命中）。标题取列表里实际显示的文案
 //（无标题会话显示「新会话」，输入「新」也要能命中它们）。
@@ -224,6 +226,7 @@ export function sessionOverLimitTip(session: any) {
 // 磁盘存储 + 正文 ≥16 MB 才有「瘦身归档」（vacuum 提前回收空间，方案 §5.1 S1 触发方式 ②）。
 export const AI_ARCHIVE_VACUUM_MIN_BYTES = 16 * 1024 * 1024;
 
+// ===== 菜单构建（buildSessionMenuItems / buildWorkspaceMenuItems / buildSubgroupMenuItems） =====
 export function buildSessionMenuItems(session: any, env: any) {
     const pending = Math.max(0, Number(env.pendingNoticeCount(session.id)) || 0);
     const archived = !!session.archivedAt;
@@ -324,6 +327,7 @@ export function buildSubgroupMenuItems(sub: any, env: any) {
     return items;
 }
 
+// ===== 展示辅助（subgroupFolded / sessionMetaText / sessionScheduleTasksOf） =====
 // 子分组折叠判定（纯函数，配 ai-session-list.test.ts）：默认展开；只有用户显式折叠过
 //（folded.has(key)）才收起。过滤时渲染层强制展开，不经过这里。
 export function subgroupFolded(key: any, env: any) {

@@ -102,8 +102,8 @@ export type AIHeadHudDeps = {
     openBrowserUrl?: ((url: string) => unknown) | null;
     /** 会话绑定的可见浏览器标签页状态查询（Go 侧 BrowserState）。 */
     browserState?: ((tabId: string) => Promise<AIBrowserStatus> | AIBrowserStatus) | null;
-    /** 把内容区切到该浏览器标签页（悬浮窗没有内容区时注入 null）。 */
-    activateBrowserTab?: ((tabId: string) => unknown) | null;
+    /** 把内容区切到该浏览器标签页；没有 doc 的后台实例由宿主挂成可见标签页（悬浮窗为 null）。 */
+    activateBrowserTab?: ((tabId: string, info?: {url?: string; title?: string; aiSessionId?: string; aiSessionTitle?: string}) => unknown) | null;
     /** 关闭该浏览器标签页（接管标签由宿主侧守卫拒绝；前端按 adopted 不渲染按钮）。 */
     closeBrowserTab?: ((tabId: string) => unknown) | null;
     /** 撤销本会话的「后台浏览器全部操作」授权（宿主落盘）。 */
@@ -882,7 +882,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 mainBtn.appendChild(main);
                 mainBtn.title = adopted
                     ? '这是你交给 AI 的浏览器标签页 · 点击切到该标签页'
-                    : '点击切到该浏览器标签页查看';
+                    : '点击在标签页中打开查看（后台实例不会自动出现标签页）';
                 const go = document.createElement('span');
                 go.className = 'ai-chips-go';
                 go.innerHTML = iconSvg('chevron-right', 12);
@@ -895,7 +895,13 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                         return;
                     }
                     hideChipsPop();
-                    Promise.resolve(activateBrowserTab(tabId)).catch((error: any) => {
+                    const sessionInfo: any = currentSession() || {};
+                    Promise.resolve(activateBrowserTab(tabId, {
+                        url: aiBrowser.url,
+                        title: aiBrowser.title,
+                        aiSessionId: String(sessionInfo.id || ''),
+                        aiSessionTitle: String(sessionInfo.title || ''),
+                    })).catch((error: any) => {
                         flash('切换浏览器标签页失败：' + ((error && error.message) || String(error)), true);
                     });
                 });

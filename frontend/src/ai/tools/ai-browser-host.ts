@@ -177,7 +177,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
         return answer.cancelled ? '用户已停止生成，页面操作未执行。' : '用户拒绝了本次页面操作，未执行。';
     }
 
-    async function ensureBrowserTab(session: any) {
+    async function ensureBrowserTab(session: any, options?: {mode?: 'tab' | 'background'}) {
         if (!view) throw new Error('浏览器宿主不可用');
         if (session.browserTabId) {
             try {
@@ -192,11 +192,14 @@ export function createBrowserHost(deps: BrowserHostDeps) {
         try {
             activate = !!(deps.autoShow && deps.autoShow.shouldShow(session.id));
         } catch (e) { activate = false; }
+        const mode = options && options.mode === 'background' ? 'background' : 'tab';
         const opened = await appActions.run('open_browser_tab', {
             url: 'about:blank',
             profileKey: 'sess-' + session.id,
             // 后台标签页不出现在内容区，但实例常驻离屏渲染：浏览器工具继续在它上面操作
             activate,
+            // background = 连标签页都不建（不进标签栏），仍会出现在 AI 面板「终端」胶囊
+            mode,
             aiSessionId: session.id,
             aiSessionTitle: session.title || '',
         });

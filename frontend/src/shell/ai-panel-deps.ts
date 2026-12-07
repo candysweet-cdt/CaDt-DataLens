@@ -56,6 +56,10 @@ export interface AIPanelHost {
     isEditorCollapsed: any;
     /** AI 浏览器首次创建是否切前台（main.ts 的 browserShouldAutoShow：内容区空 + 面板在本会话）。 */
     browserShouldAutoShow: any;
+    /** 终端胶囊点击浏览器行：有 doc 切过去 / 无 doc 的后台实例挂成可见标签页。 */
+    showBrowserTab: any;
+    /** 终端胶囊关闭浏览器行：有 doc 走统一关闭 / 无 doc 直接关 Go 实例。 */
+    closeBrowserTab: any;
     getPluginCommandClassifiers: any;
     getPluginHookBus: any;
     getPluginLoadErrors: any;
@@ -114,6 +118,7 @@ export interface AIPanelHost {
     workspaceHiddenCtl: any;
     wsSvc: any;
 }
+// ===== AI 面板 deps 装配（buildAIPanelDeps：组合根把宿主状态组装成 AIPanelDeps） =====
 /**
  * 构造 ai-panel 的装配参数。
  * @param host 宿主能力（main.js 顶层状态 / 服务 / UI 动作）
@@ -257,8 +262,16 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
                 return {closed: true};
             },
             applyViewport: (id: any, viewport: any) => {
+                const fixed = !!(viewport && viewport.mode === 'fixed' && viewport.width > 0 && viewport.height > 0);
+                const vw = fixed ? Math.round(viewport.width) : 0;
+                const vh = fixed ? Math.round(viewport.height) : 0;
                 const doc = host.docSvc.docs.find((d: any) => d.id === id && d.browser);
-                if (!doc) return {applied: false};
+                if (!doc) {
+                    // mode=background 的无标签实例：没有 doc 可记视口，直接下发 Go 侧离屏控件
+                    if (!host.backend.BrowserSetViewport) return {applied: false};
+                    return Promise.resolve(host.backend.BrowserSetViewport(id, vw, vh))
+                        .then(() => ({applied: true, viewport: fixed ? vw + '×' + vh : '自适应'}));
+                }
                 // 后台标签还没建编辑器视图（doc.browserEl 为空）：直接调后端改离屏视口，
                 // 并记下意图供用户之后打开标签时沿用（createBrowserView 会读 doc.browserViewport）。
                 if (!doc.browserEl) {
@@ -316,6 +329,9 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
         // AI 回答正文里的 http(s) 链接用内置浏览器标签页打开（而非 target=_blank 弹裸 WebView2 窗口）。
         // 箭头函数延迟求值：host.openBrowserTab 在 bridgeUI 解构（约 7342 行）后才可用，直接传会 TDZ。
         openBrowserTab: (url: any) => host.openBrowserTab(url, ''),
+        // 终端胶囊「AI 浏览器」行的查看 / 关闭（mode=background 实例没有 doc，必须走宿主适配）
+        showBrowserTab: host.showBrowserTab,
+        closeBrowserTab: host.closeBrowserTab,
         confirm: host.openConfirmDialog,
         nameDialog: host.openNameDialog,
         openSettings: (pane: any, preset: any) => {

@@ -6,6 +6,7 @@
 import {loadPlugins} from '../plugin/plugins.ts';
 import {createVirtualTabDoc} from '../core/virtual-tab-doc.ts';
 import {createBridgeCliConvert} from './views/bridge-cli-convert.ts';
+import {createBridgeCliAgent} from './views/bridge-cli-agent.ts';
 import {createBridgeGit} from './views/bridge-git.ts';
 import {createBridgeTerminalView} from './views/bridge-terminal-view.ts';
 import {createBridgeAgentView} from './views/bridge-agent-view.ts';
@@ -40,6 +41,8 @@ const gitDeps = Object.create(deps);
 gitDeps.openVirtualDoc = openVirtualDoc;
 const gitMod = createBridgeGit(gitDeps);
 const cliMod = createBridgeCliConvert(deps);
+// CLI 无头运行（datalens agent）：领任务后异步推进，不接管启动流程（面板必须先装配完）。
+const cliAgentMod = createBridgeCliAgent(deps);
 // 启动后的沙箱残留自检：依赖全走 deps 惰性 getter，域模块自治，不往 main.js 回填逻辑。
 const sandboxStartupCheck = createSandboxStartupCheck(deps);
 
@@ -188,6 +191,7 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
 
 (async () => {
     if (await cliMod.maybeRunConvertJob()) return;
+    await cliAgentMod.maybeRunAgentJob();
     // 独立调试控制台窗口：只渲染控制台面板，跳过正常的应用启动流程
     if (await deps.consoleWindowMode) {
         deps.startConsoleWindowMode();
@@ -433,8 +437,50 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
 })();
 
 
+// 把已存在的后台实例挂成一个可见标签页（mode=background 创建后，用户从「终端」胶囊点开查看）。
+// 不调用 BrowserOpen——实例已在 Go 侧常驻；这里只补 doc 并激活，编辑器 SetBounds 会把它挂进内容区。
+function materializeBrowserTab(tabId: any, info: any = undefined) {
+    const id = String(tabId || '').trim();
+    if (!id) return null;
+    const opened = deps.docs.find((d: any) => d.browser && d.id === id);
+    if (opened) {
+        deps.activateDoc(opened);
+        return opened;
+    }
+    const url = String((info && info.url) || '').trim() || 'about:blank';
+    const title = String((info && info.title) || '').trim();
+    const sessionId = String((info && info.aiSessionId) || '').trim();
+    const sessionTitle = String((info && info.aiSessionTitle) || '').trim();
+    const doc = createVirtualTabDoc({
+        id,
+        name: title || (url !== 'about:blank' ? url : '后台浏览器'),
+        format: {id: 'browser', name: '网页', extensions: [], aceMode: 'text', rawOnly: true},
+        mode: 'browser',
+        marker: 'browser',
+        key: true,
+        extra: {
+            browserPersist: false,
+            browserUrl: url,
+            browserProfile: sessionId ? 'sess-' + sessionId : '',
+            aiSessionId: sessionId,
+            aiSessionTitle: sessionTitle,
+            aiAutoShowDecided: true,
+        },
+    });
+    deps.docs.push(doc);
+    deps.addDocToFocusedGroup(doc);
+    // 实例已存在：把后续 browser-nav / title / error 事件定向回本窗口
+    if (deps.backend && deps.backend.RegisterEventOwner) {
+        // 忽略原因：事件归属登记失败不影响标签页打开，后续事件仍走默认投递
+        Promise.resolve(deps.backend.RegisterEventOwner('browser', id)).catch(() => {});
+    }
+    deps.activateDoc(doc);
+    return doc;
+}
+
+
     return {
         ...termMod, ...agentMod, ...teamMod, ...sideChatMod, ...groupMemberMod, ...memoMod, ...appPageMod, ...databaseMod, ...orchestrationMod, ...gitMod, ...cliMod,
-        openBrowserTab, openVirtualDoc,
+        openBrowserTab, materializeBrowserTab, openVirtualDoc,
     };
 }

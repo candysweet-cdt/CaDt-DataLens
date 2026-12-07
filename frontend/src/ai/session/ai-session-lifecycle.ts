@@ -116,6 +116,7 @@ function pick(deps: AISessionLifecycleDeps, target: any): any {
     return target && target.id ? target : deps.sessions.current();
 }
 
+// ===== 会话生命周期工厂与重命名 / 置顶（createAISessionLifecycle / renameSession / toggleSessionPin） =====
 export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
     function renameSession(target?: any): void {
         const session = pick(deps, target);
@@ -159,6 +160,7 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
         deps.ui.flash((session.pinned ? '已置顶会话：' : '已取消置顶：') + (session.title || '新会话'));
     }
 
+// ===== 归档与删除（archiveSession / deleteSession） =====
     /**
      * 归档 / 取消归档。生成中 / 压缩中都不许归档（归档会清队列、改指当前会话）；
      * compactStarting 不算——它是目标会话的准备窗口，归档不写会话正文。
@@ -263,6 +265,7 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
         }, '删除', '删除会话');
     }
 
+// ===== 新建 / 分支（newSessionInGroup / branchSessionAt） =====
     /**
      * 分组头「⋯」→ 在此分组新建会话：建在分组所属工作区，并直接归入该分组。跨工作区分组走
      * 软切换（对齐 newSessionInWorkspace）：落盘前不写 activeSessionId，免得把外区会话登记到

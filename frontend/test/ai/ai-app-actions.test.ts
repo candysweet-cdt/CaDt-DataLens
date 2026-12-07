@@ -155,6 +155,8 @@ const registryKeys = new Set(
                 sessionTitleOf: () => '',
                 // AI 首次创建标签是否切前台（main.ts 的 browserShouldAutoShow）
                 shouldAutoShowBrowser: () => false,
+                openBackgroundBrowser: () => ({}),
+                releaseBackgroundBrowser: () => Promise.resolve(),
             }))
             : [])
         .concat(appActionRegistryBlock.includes('createAppViewActions(')
@@ -407,6 +409,8 @@ test('open_browser_tab：AI 调用走首次创建判定，显式 activate 优先
         sessionTitleOf: () => '',
         memoApi: () => ({}), docs: () => [oldDoc],
         shouldAutoShowBrowser: (sessionId) => { decisions.push(String(sessionId)); return false; },
+        openBackgroundBrowser: () => ({}),
+        releaseBackgroundBrowser: () => Promise.resolve(),
     } as any;
     const actions = createAppBrowserMemoActions(deps);
 
@@ -439,4 +443,28 @@ test('open_browser_tab：AI 调用走首次创建判定，显式 activate 优先
     } as any);
     await plain.open_browser_tab({url: 'https://example.com'}, {});
     assert.equal(calls[3].opts.activate, true, '非 AI 调用（无 callerSessionId）默认前台');
+});
+
+// mode=background：不建 doc / 不进标签栏，只开 Go 侧无标签后台实例；会话改绑前回收旧实例。
+test('open_browser_tab mode=background：走无标签后台实例，不创建标签页', async () => {
+    const calls = {tab: 0, bg: [] as any[], released: [] as string[]};
+    const actions = createAppBrowserMemoActions({
+        openBrowserTab: () => { calls.tab += 1; return {id: 'doc1', name: 'tab', browserUrl: 'about:blank', browserOpenPromise: Promise.resolve()}; },
+        appActionFindBrowserDoc: () => ({}),
+        buildActionApprovalSpec: () => ({}),
+        memoListResultOf: () => ({}), memoListFilterOf: () => ({}), closeDocNow: () => {},
+        sessionTitleOf: () => '',
+        memoApi: () => ({}), docs: () => [],
+        shouldAutoShowBrowser: () => true,
+        openBackgroundBrowser: (url, profileKey) => {
+            calls.bg.push({url, profileKey});
+            return {id: 'bg1', name: '后台', browserUrl: url, browserOpenPromise: Promise.resolve()};
+        },
+        releaseBackgroundBrowser: (sessionId) => { calls.released.push(String(sessionId)); return Promise.resolve(); },
+    } as any);
+    const result = await actions.open_browser_tab({mode: 'background', profileKey: 'sess-s1'}, {callerSessionId: 's1'});
+    assert.equal(result.browserTab.id, 'bg1');
+    assert.deepEqual(calls.bg, [{url: 'about:blank', profileKey: 'sess-s1'}]);
+    assert.equal(calls.tab, 0, 'background 模式不得创建标签页 doc');
+    assert.deepEqual(calls.released, ['s1'], '开新实例前回收同会话旧的无标签实例');
 });

@@ -7,7 +7,7 @@
 // 本模块只构造 DOM、不持有状态；渲染目标会话一律由参数传入（不取 currentSession），
 // 支线标签页借用同一套渲染时不会误伤面板当前会话。
 import {iconSvg} from '../../core/icons.ts';
-import {aiTextOf, aiFormatTime} from '../core/ai-constants.ts';
+import {aiTextOf} from '../core/ai-constants.ts';
 // 用户超长消息折叠：判定与 UI 在 chat/ai-user-fold.ts（B48），不再经宿主端口转手。
 import {AI_USER_FOLD_PX, attachUserFold, isLongUserMessage} from './ai-user-fold.ts';
 import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
@@ -256,12 +256,9 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
             }
             wrap.appendChild(bubble);
             // 时间和操作仿 dsh：平时隐藏，hover 用户消息时显示在胶囊下方。
+            // 时间由 appendActions 统一画进 .ai-msg-actions（.ai-msg-time），这里不再单独放 meta。
             const foot = document.createElement('div');
             foot.className = 'ai-user-foot';
-            const meta = document.createElement('div');
-            meta.className = 'ai-msg-meta';
-            meta.textContent = aiFormatTime(message.ts);
-            foot.appendChild(meta);
             wrap.appendChild(foot);
             deps.appendActions(wrap, message, index, session, foot);
         }

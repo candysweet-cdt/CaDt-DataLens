@@ -371,6 +371,9 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
             });
             input.addEventListener('keydown', (e: any) => {
                 if (e.key !== 'Enter') return;
+                // Ctrl/Cmd+Enter 让给卡片级 handler（等同点主按钮：继续 / 提交回答），
+                // 不走输入框自己的「切下一题 / 提交」分支。
+                if (e.ctrlKey || e.metaKey) return;
                 e.preventDefault();
                 if (qi < ask.questions.length - 1) {
                     draft.idx = qi + 1;
@@ -388,28 +391,39 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
         const hint = document.createElement('span');
         hint.className = 'ai-takeover-hint';
         hint.textContent = multi
-            ? '上下键选择，回车或空格选中；左右方向键切换问题'
-            : '上下键选择，回车或空格选中；不确定可点「跳过」，超时按设置处理';
+            ? '上下键选择，回车或空格选中；左右方向键切换问题；Ctrl+Enter 继续 / 提交'
+            : '上下键选择，回车或空格选中；Ctrl+Enter 提交；不确定可点「跳过」，超时按设置处理';
         const skip = document.createElement('button');
         skip.type = 'button';
         skip.className = 'dlg-btn';
         skip.textContent = '跳过';
         skip.addEventListener('click', () => skipAsk(entry));
+        // 主按钮动作提成具名函数：Ctrl/Cmd+Enter 在卡片级触发同一动作（等同点主按钮）。
+        // 多题未到末题时是「继续」，末题 / 单题时是「提交回答」。
+        const primaryAction = () => {
+            if (multi && qi < ask.questions.length - 1) {
+                draft.idx = qi + 1;
+                renderAskTakeover(entry);
+            } else {
+                submitAskAnswers(entry, draft.answers);
+            }
+        };
         const main = document.createElement('button');
         main.type = 'button';
         main.className = 'dlg-btn primary';
-        if (multi && qi < ask.questions.length - 1) {
-            main.textContent = '继续';
-            main.addEventListener('click', () => {
-                draft.idx = qi + 1;
-                renderAskTakeover(entry);
-            });
-        } else {
-            main.textContent = '提交回答';
-            main.addEventListener('click', () => submitAskAnswers(entry, draft.answers));
-        }
+        main.textContent = (multi && qi < ask.questions.length - 1) ? '继续' : '提交回答';
+        main.addEventListener('click', primaryAction);
         foot.append(hint, skip, main);
         card.append(head, body, foot);
+        // Ctrl/Cmd+Enter 等同点主按钮（继续 / 提交回答）。独立挂载，不依赖 navCount：
+        // 即使无选项也无自填框（navCount === 0），快捷键依然生效。
+        card.addEventListener('keydown', (e: any) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                e.stopPropagation();
+                primaryAction();
+            }
+        });
         if (navCount) {
             card.addEventListener('keydown', (e: any) => {
                 const tag = e.target && e.target.tagName;

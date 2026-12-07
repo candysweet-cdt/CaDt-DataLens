@@ -47,8 +47,8 @@ export type BrowserBundleDeps = {
     backend: any;
     /** 标签页生命周期。 */
     tabs: {
-        /** 取（或惰性创建）本会话的浏览器标签页。 */
-        ensure: (session: any) => Promise<{id: string}>;
+        /** 取（或惰性创建）本会话的浏览器标签页；mode=background 时创建无标签页的后台实例。 */
+        ensure: (session: any, options?: {mode?: 'tab' | 'background'}) => Promise<{id: string}>;
         /** 宿主浏览器视图（调整视口用；可能为 null）。 */
         host: any;
     };
@@ -92,6 +92,7 @@ export type BrowserBundleDeps = {
     onHiddenBrowserActivity?: ((phase: 'start' | 'end') => void) | null;
 };
 
+// ===== 浏览器工具执行体（createBrowserToolHandlers：browser_navigate / snapshot / screenshot / click / type 等） =====
 /**
  * deps：标签页生命周期、页面动作闸与审批链。模块内零写宿主闭包状态。
  */
@@ -126,7 +127,9 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
                 const blocked = await gate.webRule(url, ctx, 'browser_navigate');
                 if (blocked) return blocked;
             }
-            const tab = await tabs.ensure(ctx.session);
+            const tab = await tabs.ensure(ctx.session, {
+                mode: aiTextOf(input.mode).trim().toLowerCase() === 'background' ? 'background' : 'tab',
+            });
             await backend.BrowserNavigate(tab.id, url);
             await new Promise((resolve) => setTimeout(resolve, 400));
             let st = null;
@@ -373,9 +376,18 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             if (ctx.session.browserTabAdopted) {
                 return '这是你手动打开并交给我的浏览器标签页，我不能关闭它，请手动关闭。';
             }
+            // 有 doc 的标签页走 app_control 统一关闭；mode=background 创建的无标签实例
+            // 在 docs 里找不到，回退到 Go 绑定直接关闭。
+            let closedByHost = false;
             if (runHostAppAction) {
-                await runHostAppAction('close_browser_tab', {id: tabId});
+                try {
+                    await runHostAppAction('close_browser_tab', {id: tabId});
+                    closedByHost = true;
+                } catch (e) {
+                    if (!backend.BrowserClose) throw e;
+                }
             }
+            if (!closedByHost && backend.BrowserClose) await backend.BrowserClose(tabId);
             ctx.session.browserTabId = '';
             ctx.session.browserTabAdopted = false;
             persistSessions();

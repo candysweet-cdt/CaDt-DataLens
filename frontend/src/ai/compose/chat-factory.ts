@@ -394,7 +394,6 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         isSessionBusy: ports.session.isSessionBusy,
         turnUsageTotal: ports.usage.turnUsageTotal,
         turnUsageChip: ports.usage.turnUsageChip,
-        turnClockLabel: ports.usage.turnClockLabel,
         stepMode: ports.msg.stepMode,
         sessionSend: {openDeliver: ports.actions.openDeliver},
         usage: {

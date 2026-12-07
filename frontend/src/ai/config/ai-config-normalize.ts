@@ -122,12 +122,11 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
         subAgentRounds: aiClampInt(stored.subAgentRounds, 3, 200, 200),
         // 子代理请求模型：'账号id|模型id'；空串 = 跟随派出它的会话（与分类器模型同款引用）
         subAgentModel: aiTextOf(stored.subAgentModel),
-        // 子代理自选模型的候选白名单（最多 3 条，同款引用）：非空才让主代理在 spawn_agent
+        // 子代理自选模型的候选白名单（同款引用，个数不限）：非空才让主代理在 spawn_agent
         // 里点名模型；失效引用在归一化末尾按账号表回收（空数组 = 未启用自选）
         subAgentModelChoices: (Array.isArray(stored.subAgentModelChoices) ? stored.subAgentModelChoices : [])
             .map((ref: any) => aiTextOf(ref))
-            .filter(Boolean)
-            .slice(0, 3),
+            .filter(Boolean),
         autoClassifier: stored.autoClassifier === true,
         // 自动审批分类器的请求模型：'账号id|模型id'；空串 = 跟随当前模型
         autoClassifierModel: aiTextOf(stored.autoClassifierModel),
@@ -273,9 +272,8 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
     out.subAgentModel = resolveModelRef(out.subAgentModel, out.profiles);
     // 辅助任务模型：失效（账号或条目被删）时清空为空串 = 回退到默认（会话自己的模型）
     out.helperModel = resolveModelRef(out.helperModel, out.profiles);
-    // 自选候选白名单：逐条校验，失效的（账号或条目已删）直接剔掉并压回 ≤3
+    // 自选候选白名单：逐条校验，失效的（账号或条目已删）直接剔掉
     out.subAgentModelChoices = subAgentModelChoicesFrom(out.subAgentModelChoices, out.profiles)
-        .map((choice: any) => choice.ref)
-        .slice(0, 3);
+        .map((choice: any) => choice.ref);
     return out;
 }

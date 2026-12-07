@@ -315,6 +315,12 @@ test('首次创建：判定不通过（内容区有用户文档 / 面板不在�
     assert.equal(calls.openTab[0].params.activate, false);
 });
 
+test('首次创建：mode=background 透传（建无标签后台实例，不进标签栏）', async () => {
+    const {deps, calls} = autoShowDeps({shouldShow: () => false});
+    await createBrowserHost(deps).ensureBrowserTab({id: 's1'}, {mode: 'background'});
+    assert.equal(calls.openTab[0].params.mode, 'background');
+});
+
 test('已有标签页：不再重新判定、不再调用自动前台判定', async () => {
     let decided = 0;
     const {deps, calls} = makeDeps({

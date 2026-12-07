@@ -29,6 +29,7 @@ type ReadRootsSessionLike = {
     messages?: ReadRootsMessageLike[];
 };
 
+// ===== 读根归一化与覆盖判定（normalizeReadRoot(s) / readRootCovers / addReadRoot） =====
 // 单条路径归一：反斜杠→正斜杠、去尾分隔符。与 aiPathKey 的比较口径一致。
 // value 是边界数据（session / config 里存的可能是任意 JSON 值），防御式归一。
 export function normalizeReadRoot(value: unknown): string {
@@ -75,6 +76,7 @@ export function addReadRoot(list: string[] | null | undefined, rootDir: string):
     return normalizeReadRoots(merged);
 }
 
+// ===== 路径归属判定（isGenuineUserMessage / artifactRootOf / backingRootOf / isArtifactPath / isBackingPath） =====
 // 真用户消息判定：composer 输入的 user 消息。带 app 元数据（应用消息卡片）、
 // notice 标记（子代理收件箱消费的注入消息）、from:'agent'（模型派单 task）都不算。
 function isGenuineUserMessage(message: ReadRootsMessageLike | null | undefined): boolean {
@@ -130,6 +132,7 @@ export function isBackingPath(path: string, appDir: string): boolean {
     return !!backing && readRootCovers(backing, path);
 }
 
+// ===== 拒绝原因判定（sensitive / scanRoot / hardRead / sensitiveWrite / appDataAccess） =====
 // 应用数据目录硬拒：path 在 appDir 下时返回拒绝文案，否则返回 null。
 // 两处例外（都是「AI 自己的落盘区」，不含密钥也不含会话正文）：
 //   · 产物子树 ai-artifacts（工具结果全文 / 子代理转录）；

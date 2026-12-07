@@ -114,6 +114,13 @@ test('normalizeModelEntry：字段 clamp 与回退', () => {
     assert.equal(fallback.outputWindow, 65536, '读不到配置表时兜底 64K 输出');
 });
 
+test('normalizeModelEntry：note 备注归一（trim + 缺字段空串）', () => {
+    assert.equal(normalizeModelEntry({model: 'm', note: '  便宜  '}, undefined).note, '便宜');
+    assert.equal(normalizeModelEntry({model: 'm'}, undefined).note, '', '缺字段 = 空串，零迁移');
+    assert.equal(normalizeModelEntry({model: 'm', note: null}, undefined).note, '');
+    assert.equal(normalizeModelEntry({model: 'm', note: '   '}, undefined).note, '', '纯空白归空串');
+});
+
 test('migrateAccountModels：旧版单模型 profile 迁移为首条目并镜像旧字段', () => {
     const account = {
         id: 'p1',
@@ -287,6 +294,15 @@ test('subAgentModelChoicesFrom：解析候选、去重、失效剔除，标签�
     assert.deepEqual(subAgentModelChoicesFrom([], profiles), []);
     assert.deepEqual(subAgentModelChoicesFrom(null, profiles), []);
     assert.deepEqual(subAgentModelChoicesFrom(['p1|m1'], null), []);
+});
+
+test('subAgentModelChoicesFrom：候选个数不限（超过 3 个不截断）', () => {
+    const profiles = [{
+        id: 'p1', name: '主账号',
+        models: ['m1', 'm2', 'm3', 'm4', 'm5'].map((id) => ({id, model: id})),
+    }];
+    const refs = ['p1|m1', 'p1|m2', 'p1|m3', 'p1|m4', 'p1|m5'];
+    assert.deepEqual(subAgentModelChoicesFrom(refs, profiles).map((c) => c.ref), refs);
 });
 
 test('matchSubAgentModelChoice：ref 精确、模型名/标签唯一命中，歧义与未命中回 null', () => {

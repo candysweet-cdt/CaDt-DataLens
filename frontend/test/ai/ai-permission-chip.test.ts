@@ -43,17 +43,46 @@ test('权限图标有显式尺寸，主题只改颜色不改显示', () => {
     assert.match(css, /#ai-permission \.ai-permission-label \{[^}]*text-overflow:\s*ellipsis;/s);
 });
 
-test('权限胶囊 hover 态走 --ai-pill-* 令牌；浅色三档 hover 底色都可见（danger 不再强制透明）', () => {
+test('权限胶囊 hover 态走 --ai-pill-* 令牌；深浅两主题三档都有可见 hover 反馈', () => {
     // 浅色差异已令牌化（方案 §3.3 / §5.4）：规则只写一遍，主题差异落在 themes.json 的令牌值上。
     assert.match(css, /\.ai-pill:hover \{[^}]*background:\s*var\(--ai-pill-hover-bg\)/s);
     assert.match(css, /\.ai-pill\.active:hover \{[^}]*background:\s*var\(--ai-pill-active-hover-bg\)/s);
     assert.match(css, /#ai-permission\.ai-pill\.danger:hover \{[^}]*background:\s*var\(--ai-pill-danger-hover-bg\)/s);
-    // 浅色下三档 hover 底色必须真的可见：transparent 等于「hover 没反馈」。
-    const light = BUILTIN_UI_THEMES.find((theme) => theme.id === 'light');
-    assert.ok(light, '缺少内置浅色主题');
-    for (const token of ['--ai-pill-hover-bg', '--ai-pill-active-hover-bg', '--ai-pill-danger-hover-bg']) {
-        const value = String(light.vars[token] || '').trim();
-        assert.ok(value, `浅色主题必须声明 ${token}`);
-        assert.notEqual(value, 'transparent', `浅色 ${token} 不得为 transparent（hover 会没反馈）`);
+    assert.match(css, /#ai-permission\.ai-pill\.danger:hover \{[^}]*color:\s*var\(--ai-pill-danger-hover-fg\)/s);
+
+    for (const id of ['dark', 'light']) {
+        const theme = BUILTIN_UI_THEMES.find((item) => item.id === id);
+        assert.ok(theme, `缺少内置${id === 'dark' ? '深色' : '浅色'}主题`);
+        // 普通态 / 点亮态 hover 底色必须真的可见：transparent 等于「hover 没反馈」。
+        for (const token of ['--ai-pill-hover-bg', '--ai-pill-active-hover-bg']) {
+            const value = String(theme.vars[token] || '').trim();
+            assert.ok(value, `${id} 主题必须声明 ${token}`);
+            assert.notEqual(value, 'transparent', `${id} ${token} 不得为 transparent（hover 会没反馈）`);
+        }
+        // 高危档两主题反馈方式不同但都必须可见：浅色泛红底，深色提亮红字
+        // （红字压在浅红底上对比度会跌破 4.5:1，所以深色不叠底色）。
+        const dangerBg = String(theme.vars['--ai-pill-danger-hover-bg'] || '').trim();
+        const dangerFg = String(theme.vars['--ai-pill-danger-hover-fg'] || '').trim();
+        assert.ok(dangerBg && dangerFg, `${id} 主题必须声明危险档 hover 前景与背景`);
+        if (id === 'dark') {
+            assert.equal(dangerBg, 'transparent');
+            assert.notEqual(dangerFg, theme.vars['--ai-pill-danger-fg']);
+        } else {
+            assert.notEqual(dangerBg, 'transparent');
+        }
     }
+});
+
+test('composer 底栏：常态无底色 / 无圆形边框（+ 与胶囊一致），发送/停止键不受影响', () => {
+    const plus = css.match(/\.ai-plus-btn \{[^}]*\}/s);
+    assert.ok(plus, '找不到 .ai-plus-btn 规则');
+    assert.match(plus[0], /border:\s*1px solid transparent/);
+    assert.match(plus[0], /background:\s*transparent/);
+    assert.doesNotMatch(css, /html\[data-theme="dark"\] \.ai-composer-bottom > \.ai-plus-btn/);
+    // 自动审批 / 完全权限 / 计划 / 隔离 的点亮态都不得有底色（两主题同口径）。
+    for (const id of ['dark', 'light']) {
+        const theme = BUILTIN_UI_THEMES.find((item) => item.id === id);
+        assert.equal(theme?.vars['--ai-pill-active-bg'], 'transparent', `${id} 点亮态胶囊不得有底色`);
+    }
+    assert.match(css, /\.ai-send-btn \{[^}]*background:\s*var\(--ai-send-bg\)/s);
 });

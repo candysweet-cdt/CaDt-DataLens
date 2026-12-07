@@ -472,6 +472,9 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
             e.preventDefault();
         });
         if (el.scrollBtn) el.scrollBtn.addEventListener('click', () => ports.transcript.scrollToBottom(true));
+        geom.dockParent?.querySelector('#ai-dock-resize')?.addEventListener('pointerdown', (e: PointerEvent) => {
+            resizePort.start(e, panelSide() === 'left' ? 'r' : 'l');
+        });
         ports.panel.querySelectorAll('.ai-resize').forEach((handle: any) => {
             handle.addEventListener('pointerdown', (e: any) => resizePort.start(e, handle.dataset.aiResize));
         });

@@ -11,6 +11,7 @@ export const AI_SUSPECT_LINE_LIMIT = 256;
 
 // —— read_file ——
 
+// ===== 读窗口与目录树（normalizeReadWindow / readWindowOf / renderDirTreeText） =====
 // 归一化读取窗口参数：字符模式（offset/limit）与行号模式（startLine/endLine）互斥。
 // 不变量不满足时 throw，错误消息会作为工具结果回给模型。
 // 例外（均为静默/半静默兜底，不写进工具描述以防模型滥用）：
@@ -200,6 +201,7 @@ export function renderDirTreeText(nodes?: any) {
 
 // —— search_text ——
 
+// ===== 路径匹配与规范化（globMatchPath / attachmentPathHint / normalizeLocalFilePath / normalizeFileUrlTarget） =====
 // 文件名/相对路径通配：* 任意串、** 跨目录、? 单字符（都不跨 /，** 除外）；
 // **/ 可匹配「零个目录段」（src/**/*.js 命中 src/a.js）；模式含 / 时匹配相对路径，
 // 否则匹配文件名；大小写不敏感（Windows 语义）。Go 侧 globMatchPath 与本函数同规则。
@@ -326,6 +328,7 @@ export function normalizeFileUrlTarget(raw?: any) {
 
 // —— 群成员只读工具的路径边界（ai-group-tools 执行链用） ——
 
+// ===== 根内解析与删除目标（resolveWithinRoot / collectDeleteTargets） =====
 // 把模型给的 rel（相对工作区根，或恰好落在根内的绝对路径）解析为根内的绝对路径。
 // 越界（.. 逃逸 / 根外绝对路径 / 空根）一律拒绝；返回 {ok:true, path} 或 {ok:false, error}。
 // 斜杠风格归一为 /（Windows 的 Go 绑定两种都接受）；盘符 / UNC / mock:// 这类带 // 的

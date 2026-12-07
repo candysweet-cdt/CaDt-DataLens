@@ -83,9 +83,11 @@ export type AIPendingRegistry = {
     values: () => IterableIterator<AIPendingApprovalEntry>;
 };
 
+// ===== 待决注册表（createAIPendingRegistry：hold 挂起 / decide 裁决 / cancel 取消） =====
 export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingRegistry {
     const table = new Map<string, AIPendingApprovalEntry>();
 
+// ===== 记忆动作应用（applyRememberActions：总是允许授权落账） =====
     function applyRememberActions(session: SessionLike, actions: any[]): void {
         for (const action of actions) {
             if (action.target !== 'command') continue;

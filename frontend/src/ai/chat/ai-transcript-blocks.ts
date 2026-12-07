@@ -161,6 +161,10 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         // 整条渲染在折叠区外，不能被过程折叠藏起来。
         // **折叠状态与折叠头仍是轮级唯一的**，续段只出无头 body 容器。
         const segments: Array<{items?: ItemLike[]; steer?: ItemLike; note?: ItemLike}> = [];
+        // 轮末留痕（模型切换在下一条用户消息起轮时才落盘，落在上一轮 items 的末尾）：
+        // 最终回答被抽到折叠区外单独渲染，若留痕排在它之后，就不能跟其他留痕一起提前画，
+        // 否则会插在「本轮用户消息」与「用旧模型生成的回答」之间（实测位置错乱）。
+        const trailingNotes: ItemLike[] = [];
         {
             let cur: ItemLike[] = [];
             const flushCur = () => {
@@ -175,7 +179,8 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     segments.push({steer: item});
                 } else if (item.message.kind === 'model-switch' || item.message.kind === 'slim-note') {
                     flushCur();
-                    segments.push({note: item});
+                    if (finalItem && item.index > finalItem.index) trailingNotes.push(item);
+                    else segments.push({note: item});
                 } else {
                     cur.push(item);
                 }
@@ -309,6 +314,11 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         }
         if (summaryItem && (!turnRunning || !live || live.assistant !== summaryItem.message)) {
             host.appendChild(deps.blocks.changesSummary(summaryItem.message, session));
+        }
+        // 轮末留痕是「上一轮结束、下一轮还没开始」的界标：排在最终回答（及汇总卡）之后画，
+        // 才是它落盘时与消息的真实相对位置。
+        for (const note of trailingNotes) {
+            deps.blocks.message(note.message, note.index, session, host, turnOptions);
         }
     }
 

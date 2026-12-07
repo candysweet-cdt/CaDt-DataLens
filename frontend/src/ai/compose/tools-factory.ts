@@ -16,6 +16,7 @@ import {createAIMcp} from '../tools/ai-mcp.ts';
 import {createAIWorktree} from '../tools/ai-worktree.ts';
 import {createAIMcpSettings} from '../tools/ai-mcp-settings.ts';
 import {createExternalToolExec} from '../tools/ai-external-tool-exec.ts';
+import {createDesktopScreenshotAttach} from '../tools/ai-desktop-screenshot.ts';
 import {createAIGitUi} from '../tools/ai-git-ui.ts';
 import {createAIToolCards} from '../tools/ai-tool-cards.ts';
 import {createAIToolRegistry, forwardEntries} from '../tools/ai-tool-registry.ts';
@@ -54,6 +55,7 @@ export type McpPorts = {
     flash: (text: string, error?: boolean) => void;
 };
 
+// ===== MCP 与 worktree 模块工厂 =====
 export function createMcpModule(ports: McpPorts) {
     const {backend, flash} = ports;
     // 原装配来自 ai-panel.js（checkJs:false）：flash 一直是多传的键，TS 契约未声明它；
@@ -217,12 +219,17 @@ export type ExternalToolPorts = {
         providerHost: (...args: any[]) => any;
     };
     plugin: {toolsMod: any; auth: (...args: any[]) => any};
-    desktop: {mod: any};
+    desktop: {
+        mod: any;
+        /** 截图直达模型（desktop-mcp-performance 三期）：外部工具执行链的 desktop.attachScreenshot，可选。 */
+        attachScreenshot?: (...args: any[]) => any;
+    };
     deliverAgentNotice: (...args: any[]) => any;
     sessionScopeRoot: (...args: any[]) => string;
     aiPathKey: (...args: any[]) => string;
 };
 
+// ===== 外部工具 / Git UI 模块工厂 =====
 export function createExternalToolModule(ports: ExternalToolPorts) {
     const {permissions, mcp, plugin, desktop, deliverAgentNotice, sessionScopeRoot, aiPathKey} = ports;
     return createExternalToolExec({
@@ -433,8 +440,14 @@ export type ToolsDomain = {
     resolveReadPathWithApproval: (...args: any[]) => Promise<any>;
     /** MCP 配置动作分发（app_control 代配；app-bundle 经注册表消费，主文件不再直连）。rest 形态同 McpConfigRunner。 */
     runMcpConfigAction: (...args: any[]) => Promise<any>;
+    /**
+     * 截图直达模型（desktop-mcp-performance 三期）：内置桌面 Screenshot / Snapshot 结果里的图
+     * 附进对话，返回最终给模型的文本。主文件把它交给外部工具执行链的 desktop.attachScreenshot。
+     */
+    attachDesktopScreenshot: (...args: any[]) => Promise<string>;
 };
 
+// ===== 工具域组合根（createToolsDomain：装配各工具 bundle 进 toolRegistry） =====
 export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
     // 逐字透传的宿主别名：bundles 数组下方保持搬迁前的原文（注册顺序一字不动）。
     const {backend, uiPort, ui, host, fs, approval, actions, functions, mods, values} = ports;
@@ -465,6 +478,18 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
     // ai-panel.js 经 `functions` 端口传入（工厂之间零 import）；下方 bundle 接线的
     // resolveReadPathWithApproval / runMcpConfigAction 同名绑定不变。
     const {resolveReadPathWithApproval, runMcpConfigAction} = functions;
+
+    // 截图直达模型（desktop-mcp-performance 三期）：内置桌面 Screenshot / Snapshot 的结果图走
+    // read_image 同一条授权与归一化链附进对话。用的都是本域已有的宿主端口，不新增端口键。
+    const attachDesktopScreenshot = createDesktopScreenshotAttach({
+        entryOf: (...args: any[]) => entryOf(...args),
+        readPathWithApproval: (...args: any[]) => resolveReadPathWithApproval(...args),
+        backend: backend,
+        imageLimits: () => imageLimits(),
+        prepareImagePayload: (...args: any[]) => prepareImagePayload(...args),
+        queueSessionImage: (...args: any[]) => queueSessionImage(...args),
+        toolHalted: (...args: any[]) => toolHalted(...args),
+    }).attachScreenshot;
 
     // 工具执行注册表（tool-action-registry P1）：薄分发工具查表直达，case 热区停止生长。
     // 新工具默认落域模块 bundle 后并入此处数组；switch case 仅用于存量工具。
@@ -773,7 +798,7 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
     ]);
     // B11：读授权链与 MCP 配置动作随域返回——主文件的存量调用点（resolveScanRoot / ocr /
     // 转写等）经解构引用同名符号，无需改动。
-    return {toolRegistry, resolveReadPathWithApproval, runMcpConfigAction};
+    return {toolRegistry, resolveReadPathWithApproval, runMcpConfigAction, attachDesktopScreenshot};
 }
 
 // ── 工具卡 / 审批卡渲染 ────────────────────────────────────────────────────────
@@ -829,6 +854,7 @@ export type ToolCardsPorts = {
     };
 };
 
+// ===== 工具卡模块工厂（createToolCardsModule） =====
 export function createToolCardsModule(ports: ToolCardsPorts) {
     const {uiPort, backend, mod, host} = ports;
     const {

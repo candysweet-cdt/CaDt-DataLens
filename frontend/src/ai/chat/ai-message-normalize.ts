@@ -33,6 +33,7 @@ import {normalizeChangesSummary, normalizeEnvAsk, normalizeGuard} from '../panel
 import {normalizeGenSnapshot} from '../gen/ai-gen-model.ts';
 import {safeToolArguments} from '../tools/ai-tool-args.ts';
 
+// ===== 审批与询问归一化（inferApprovalActor / normalizeApproval / normalizeAsk / parseAskQuestions） =====
 function inferApprovalActor(raw: any, state: any) {
     if (state !== 'approved') return '';
     if (raw.autoRule === 'auto') return 'auto';
@@ -238,6 +239,7 @@ export function normalizeAsk(raw: any) {
     };
 }
 
+// ===== 消息归一化主体（normalizeMessage：分类信息并入 + 询问卡片解析） =====
 export function normalizeMessage(raw: any) {
     if (!raw || typeof raw !== 'object') return null;
     const role = ['user', 'assistant', 'tool'].includes(raw.role) ? raw.role : '';

@@ -75,6 +75,7 @@ export type AISessionQueryDeps = {
     };
 };
 
+// ===== 查询工厂与会话列表（createAISessionQueries / stateOf / listSessions / listSessionsBrief） =====
 export function createAISessionQueries(deps: AISessionQueryDeps) {
     /**
      * 会话运行状态：`streaming` / `compacting` / `idle`。
@@ -154,6 +155,7 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
         }));
     }
 
+// ===== 工作区与用量查询（listWorkspaces / sessionModelRef / sessionUsage / getState） =====
     /**
      * `get_state` 专用工作区聚合：让模型知道「有哪些根可用」而不必背下整张会话表。
      *

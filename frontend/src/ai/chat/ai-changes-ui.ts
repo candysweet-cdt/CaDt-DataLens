@@ -267,6 +267,8 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         const icon = document.createElement('span');
         icon.className = 'ai-changes-card-icon';
         icon.innerHTML = iconSvg('doc');
+        const heading = document.createElement('div');
+        heading.className = 'ai-changes-card-heading';
         const title = document.createElement('span');
         title.className = 'ai-changes-card-title';
         title.textContent = '已编辑 ' + changes.length + ' 个文件';
@@ -279,24 +281,25 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         del.className = 'del';
         del.textContent = '−' + totalRemoved;
         stat.append(add, del);
+        heading.append(title, stat);
         const actions = document.createElement('div');
         actions.className = 'ai-changes-card-actions';
+        // 撤销：整轮回滚到 HEAD（新建文件删除；已跟踪 checkout），排在「审阅」之前
+        if (rollbackGitPaths) {
+            const rollbackAllBtn = document.createElement('button');
+            rollbackAllBtn.type = 'button';
+            rollbackAllBtn.className = 'ai-changes-card-rollback';
+            rollbackAllBtn.innerHTML = iconSvg('undo', 12) + '<span>撤销</span>';
+            rollbackAllBtn.addEventListener('click', () => rollbackChangeFiles(changes));
+            actions.appendChild(rollbackAllBtn);
+        }
         const reviewBtn = document.createElement('button');
         reviewBtn.type = 'button';
         reviewBtn.className = 'dlg-btn primary ai-changes-card-review';
         reviewBtn.textContent = '审阅';
         reviewBtn.addEventListener('click', () => reviewChangesSummary(changes));
         actions.appendChild(reviewBtn);
-        // 全部撤销：整轮回滚到 HEAD（新建文件删除；已跟踪 checkout）
-        if (rollbackGitPaths) {
-            const rollbackAllBtn = document.createElement('button');
-            rollbackAllBtn.type = 'button';
-            rollbackAllBtn.className = 'ai-changes-card-rollback';
-            rollbackAllBtn.textContent = '全部撤销';
-            rollbackAllBtn.addEventListener('click', () => rollbackChangeFiles(changes));
-            actions.appendChild(rollbackAllBtn);
-        }
-        head.append(icon, title, stat, actions);
+        head.append(icon, heading, actions);
         card.appendChild(head);
         // 超过 3 个文件默认折叠，靠「再显示 N 个文件」展开
         // 折叠状态按会话隔离：不同会话的汇总卡可能共用同一个消息序号

@@ -99,7 +99,7 @@ export type TurnStartMessageKitPort = {
     normalizeApp: (app: any) => any;
     snapshotAttachments: (texts: any) => any;
     foldNotices: (session: any) => void;
-    modelSwitchNote: (session: any) => void;
+    modelSwitchNote: (session: any, profile: any, entry: any, autonomous: boolean) => boolean;
     changesSnapshot: (session: any) => any;
     titleFromText: (session: any, text: string) => void;
     autoTitle: (session: any) => void;
@@ -141,6 +141,11 @@ export type TurnStartPromptPort = {
     turnBundle: (session: any, attachments: any[]) => any;
     remember: (sessionId: any, bundle: any) => void;
     prefetch: (session: any) => any;
+    /**
+     * 上一轮记住的系统提示词正文（缺省回落兜底提示词）。**同步、不碰后端**——预检估算用它，
+     * 不要为了估算再调一次 assemble（那条链会读 AGENTS.md / 记忆 / 技能索引 / 环境变量）。
+     */
+    cachedText: (sessionId: any) => string;
 };
 
 // 「用户在不在看、看的是哪个会话」——同一个判断的两半。
@@ -179,6 +184,7 @@ export type AITurnStartDeps = {
     orchestration: any;
 };
 
+// ===== 起轮主体（createAITurnStart / startSessionTurnInner：起轮门禁 → 编排 → 回合执行器） =====
 export function createAITurnStart(deps: AITurnStartDeps) {
     async function startSessionTurnInner(session: any, text: any, options: any, turnToken: any) {
         const opts = options || {};
@@ -277,18 +283,20 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         }
         const windowSize = sessionContextWindow(session, deps.getConfig());
         try {
-            const previewBundle = await deps.prompt.assemble(session, textAttachments);
-            if (isCancelled()) return cancelledResult();
-            const previewMessages = deps.build.messages(session, cut != null && cut >= 0 ? cut : null, previewBundle.text);
+            // 预算预检**不在这里完整组装系统提示词**：那是一条昂贵的 IPC 链（AGENTS.md / 记忆 /
+            // 技能索引 / 环境变量 / worktree），每条消息跑一遍会把「回车到清空输入区」拖慢几百毫秒。
+            // 改用上一轮记住的提示词正文（promptSvc 缓存，缺省回落兜底提示词）+ 本轮动态块估算，
+            // 两者都同步、不碰后端；真到上限附近时才在下面的兜底组装里精确核算。
+            const previewMessages = deps.build.messages(session, cut != null && cut >= 0 ? cut : null,
+                deps.prompt.cachedText(session.id));
             // 上下文占用用实测 usage 锚点 + 增量估算（与提醒条、auto-compact 同口径）
             let previewTokens = estimateApiMessagesContext(previewMessages, deps.build.anchor()).tokens +
                 aiEstimateTokens(value);
             for (const item of imageAttachments) previewTokens += aiEstimateImageTokens(item);
             for (const item of videoAttachments) previewTokens += aiEstimateVideoTokens();
-            // 文本附件已包含在 <system-reminder> 环境块里（随用户消息落盘），不再单独累加；
-            // 块生成失败（turnBlock 为空）时按旧口径单独计附件。
-            if (previewBundle.turnBlock) previewTokens += aiEstimateTokens(previewBundle.turnBlock);
-            else for (const item of textAttachments) previewTokens += aiEstimateTokens(aiTextOf(item.content));
+            // 文本附件已包含在 <system-reminder> 环境块里（随用户消息落盘），不再单独累加。
+            const turnBlock = deps.prompt.turnBundle(session, textAttachments).text;
+            previewTokens += aiEstimateTokens(aiTextOf(turnBlock));
             previewTokens += deps.scope.toolsTokens(session);
             if (windowSize > 0 && previewTokens > windowSize * AI_CTX_SEND_BLOCK_RATIO) {
                 deps.ui.notify({type: 'context-banner-dirty'});
@@ -432,8 +440,10 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         try {
         if (cut != null && cut >= 0) session.messages = session.messages.slice(0, cut);
         if (opts.allowPendingEdit) deps.editState.clear();
-        // 上一次切换的模型从这条消息开始生效：先把切换记录落到本条消息之前
-        deps.messageKit.modelSwitchNote(session);
+        // 上一次切换的模型从这条消息开始生效：先把切换记录落到本条消息之前。
+        // app 注入 = 后台唤醒轮（计时器 / 终端退出 / 信箱投递），这类轮次没有用户按发送，
+        // 宿主会在 pending 漏记时按上一轮实际模型补留痕（跨轮自主换模型不能静默）。
+        deps.messageKit.modelSwitchNote(session, profile, entry, !!opts.app);
 
         const turnStartedAt = Date.now();
         // 上一轮清单已全部完成：新轮开工即收走（dsh 的 turn/start 语义）——
@@ -562,6 +572,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         // 会话也不会只剩一个空壳（定时任务/后台注入尤其明显）。
         deps.persist.sessions();
         // UI 侧同点动作（清输入框、收起斜杠菜单）：由 submitText 传入，内核不碰 DOM 输入区。
+        // 输入区提交已在起轮前同步清空正文与附件，这里通常只剩「非输入区来源」的清空与草稿作废。
         if (typeof opts.onStarted === 'function') opts.onStarted();
 
         let bundle = {text: AI_DEFAULT_SYSTEM_PROMPT, meta: null};

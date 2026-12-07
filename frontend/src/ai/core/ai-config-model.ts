@@ -164,6 +164,9 @@ export function normalizeModelEntry(raw: any, idGen: any) {
         // 每分钟请求数上限（0 = 不限）：超出在 Go 侧排队，避免并发把接口打到 429。
         // 这是**偏好**不是能力，所以不进 model-catalog（那张表只管事实）。
         rpm: clampNumber(source.rpm, 0, 6000, 0),
+        // 用户给这条模型写的备注（模型选择器行内小字 / 设置编辑器末行）：纯偏好，
+        // 不进 model-catalog，也不参与请求。缺字段 = 空串，零迁移。
+        note: String(source.note == null ? '' : source.note).trim(),
         // 窗口/能力是否还归模型配置表管（model-catalog.js）：用户手改过任一被回填字段就置 false，
         // 之后再换模型 ID 也不覆盖。存量条目视为手填，不会被配置表改动。
         autoFilled: source.autoFilled === true,

@@ -81,6 +81,7 @@ import {createAITurnStart} from './turn/ai-turn-start.ts';
 import {createAISkillScan} from './skills/ai-skill-scan.ts';
 import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady} from './session/ai-session-list-state.ts';
 import {buildGuardNotice, WIPEGUARD_AI_ACTIVE_MS} from './security/ai-wipeguard.ts';
+import {registerAgentRun, unregisterAgentRun, agentRunDenial, agentRunTurnState, agentTurnBaseline} from './session/ai-agent-run-guard.ts';
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, isNoWorkspaceSession, isUnboundSession, AI_TEMP_SESSION_TITLE, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn} from './session/ai-session-scope.ts';
 
 import {createAIContextEstimate} from './chat/ai-context-estimate.ts';
@@ -509,6 +510,10 @@ export function createAIPanel(options: AIPanelOptions) {
     // AI 浏览器标签页首次创建时是否切前台的判定（main.ts 经 ai-panel-deps 注入：
     // 内容区为空 + AI 面板正开着发起工具的会话）。缺失时一律后台创建。
     const browserAutoShow = opts.browserAutoShow && typeof opts.browserAutoShow === 'object' ? opts.browserAutoShow : null;
+    // 终端胶囊「AI 浏览器」行：查看 / 关闭。mode=background 的实例没有 doc，
+    // 通用 activate_tab / close_browser_tab 找不到它，必须由宿主适配（main.ts）。
+    const showBrowserTab = typeof opts.showBrowserTab === 'function' ? opts.showBrowserTab : null;
+    const closeBrowserTab = typeof opts.closeBrowserTab === 'function' ? opts.closeBrowserTab : null;
     // 可视化卡片里的外链交给系统浏览器（main.js 注入，走 BrowserOpenURL）
     const openExternal = typeof opts.openExternal === 'function'
         ? opts.openExternal
@@ -1621,7 +1626,7 @@ export function createAIPanel(options: AIPanelOptions) {
         return resolveModelRefTarget(config.helperModel, config.profiles);
     }
 
-    // 自选模型候选清单（设置里的白名单，最多 3 条）：spawn_agent 的 def 与孙代理共用同一份。
+    // 自选模型候选清单（设置里的白名单）：spawn_agent 的 def 与孙代理共用同一份。
     function subAgentModelChoices() {
         return subAgentModelChoicesFrom(config.subAgentModelChoices, config.profiles);
     }
@@ -3231,6 +3236,9 @@ export function createAIPanel(options: AIPanelOptions) {
         get effectiveSystemPrompt() { return effectiveSystemPrompt; },
         get aiProjectRoot() { return aiProjectRoot; },
         get readTextFile() { return readTextFile; },
+        // 仓库根探测（项目约定文件分层发现的上界）：走 internal/gitinfo 的 .git 标记上溯，
+        // 不跑 git 进程。绑定缺失（旧宿主）时返回空串 → 集合函数退化为「只看作用域根」= 搬家前行为。
+        get repoRootOf() { return (dir: string) => (backend.GitRepoRootFor ? backend.GitRepoRootFor(dir) : ''); },
         get resolveMemoryDir() { return resolveMemoryDir; },
         get aiDisplayPath() { return aiDisplayPath; },
         get aiDisplayRootLabel() { return aiDisplayRootLabel; },
@@ -3967,7 +3975,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             providerHost: (...args: Parameters<typeof toolsFunctions.externalProviderHost>) => toolsFunctions.externalProviderHost(...args),
         },
         plugin: {toolsMod: pluginToolsMod, auth: (...args: Parameters<typeof pluginToolAuth>) => pluginToolAuth(...args)},
-        desktop: {mod: desktopMod},
+        desktop: {mod: desktopMod, attachScreenshot: (...args: Parameters<typeof attachDesktopScreenshot>) => attachDesktopScreenshot(...args)},
         deliverAgentNotice: (...args: Parameters<typeof deliverAgentNotice>) => deliverAgentNotice(...args),
         sessionScopeRoot: (...args: Parameters<typeof sessionScopeRoot>) => sessionScopeRoot(...args),
         aiPathKey: (...args: Parameters<typeof aiPathKey>) => aiPathKey(...args),
@@ -4088,6 +4096,9 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
      */
     async function executeTool(name: any, args: any, ctx: any) {
         assertRequiredToolParams(name, args);
+        // CLI 无头运行（datalens agent）第二道闸：下发过滤之外，执行入口再复查一次白名单与根边界。
+        const agentDenial = agentRunDenial(ctx && ctx.session, name, args);
+        if (agentDenial) return agentDenial;
         const sessionId = ctx && ctx.session && ctx.session.id;
         // 熔断命中：不再执行工具，直接把强提示作为「成功结果」回给模型，引导换策略。
         // 不 throw——throw 会被调用方记成工具失败，模型更容易照着错误再试一次。
@@ -4335,7 +4346,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     const turnStartMessageKit = {
         newAssistant: (p: any, e: any) => newAssistantMessage(p, e), normalizeApp: (a: any) => normalizeAppMessage(a),
         snapshotAttachments: (t: any) => snapshotFromAttachments(t), foldNotices: (x: any) => foldNoticesBeforeTurn(x),
-        modelSwitchNote: (x: any) => flushModelSwitchNote(x), changesSnapshot: (x: any) => changesSnapshot(x),
+        modelSwitchNote: (x: any, p: any, e: any, auto: any) => flushModelSwitchNote(x, p, e, auto), changesSnapshot: (x: any) => changesSnapshot(x),
         titleFromText: (x: any, t: any) => updateSessionTitleFromText(x, t), autoTitle: (x: any) => maybeAutoTitle(x),
     };
     const turnStartPersist = {sessions: () => persistSessions(), logSave: (x: any) => queueLogSave(x)};
@@ -4346,6 +4357,9 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     const turnStartPrompt = {
         assemble: (x: any, a: any) => assembleSystemContext(x, a), turnBundle: (x: any, a: any) => systemCtxMod.turnContextBundle(x, a),
         remember: (id: any, b: any) => promptSvc.remember(id, b), prefetch: (x: any) => cognitionMod.prefetchTurnCache(x),
+        // 预算预检只需一个数量级正确的提示词正文：用最近一次组装缓存（缺省兜底提示词），
+        // 别为了估算再跑一遍完整的 assembleSystemContext。
+        cachedText: (id: any) => promptSvc.textOf(id),
     };
     const turnStartView = {open: () => isOpen(), session: () => currentSession()};
 
@@ -5161,8 +5175,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     function applyCtxLimit(value: any) {
         return modelActions.applyCtxLimit(value);
     }
-    function flushModelSwitchNote(session: any) {
-        return modelNotes.flush(session);
+    function flushModelSwitchNote(session: any, profile?: any, entry?: any, autonomous?: boolean) {
+        return modelNotes.flush(session, profile ? {profile, entry, autonomous: !!autonomous} : undefined);
     }
 
     // ---------- 双层级模型选择器（搜索 + 按账号分组 + 推理等级） ----------
@@ -5859,6 +5873,16 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         runtime: {panelOpen: () => isOpen(), mode: () => mode, appControlOn: () => appControlOn(),
             queueItems: () => currentQueueItems(), pendingCount: () => pendingRegistry.size()},
         normalizeOrchestration: (value: any) => normalizeSessionOrchestration(value),
+        // 无头续跑（--resume / --fork-session）需要的三个宿主能力：忙判定、跨窗租约、新会话骨架。
+        cliTarget: {
+            isBusy: (id: any) => isSessionBusy(String(id || '')),
+            leaseBusy: async (id: any) => {
+                if (!backend.AISessionLeaseStatus) return false;
+                const st: any = await backend.AISessionLeaseStatus(String(id || ''));
+                return !!(st && st.busy);
+            },
+            createData: (title: any) => createSessionData(String(title || ''), {}),
+        },
         // 放在 conversationLog 之后：appendAskMarkdown 是 ask 文案的宿主实现，随日志工厂可见
         appendAskMarkdown: (...args: Parameters<typeof conversationLog.appendAskMarkdown>) => conversationLog.appendAskMarkdown(...args),
     });
@@ -5866,7 +5890,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     const {
         sessionExport: sessionExportMod, diagnostics: sessionDiagnostics, insight: insightMod,
         health: healthReportMod, queries: sessionQueries, commands: sessionCommands,
-        createCommand, orchestration: orchestrationSessions,
+        createCommand, orchestration: orchestrationSessions, cliSessionTarget,
     } = sessionActionsDomain;
 
     // 函数声明（hoisted）：sessionListMod 构造期就把 queueLogSave 当依赖传进来， 用 const 箭头会在「构造先于本行执行」时命中 TDZ。
@@ -7105,7 +7129,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     });
     // 工具执行注册表（tool-action-registry P1）：bundles 与注册顺序在 compose/tools-factory.ts（B7），
     // executeToolInner 的五段插桩顺序不动；这里只把宿主能力交给工厂。
-    const {toolRegistry, resolveReadPathWithApproval} = createToolsDomain({
+    const {toolRegistry, resolveReadPathWithApproval, attachDesktopScreenshot} = createToolsDomain({
         backend,
         uiPort: aiUiPort,
         ui: {
@@ -7258,10 +7282,13 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             // 后台浏览器行点击 → 在内容区可见标签页打开地址（悬浮窗没有内容区，注入 null 后点击提示降级）
             openBrowserTab: !openBrowserTab || window.__aiFloatWindow ? null : (url: string) => openBrowserTab(url),
             // 会话自己的浏览器标签页：切到内容区查看 / 关闭 / 撤销后台授权。
-            // 切前台与关闭都走 app_control 既有动作（activate_tab / close_browser_tab，后者带接管守卫）；
-            // 撤销授权直接改会话字段并落盘（只有会话归属方知道正确对象）。
-            activateBrowserTab: window.__aiFloatWindow ? null : (tabId: string) => runHostAppAction('activate_tab', {id: tabId}),
-            closeBrowserTab: window.__aiFloatWindow ? null : (tabId: string) => runHostAppAction('close_browser_tab', {id: tabId}),
+            // 有 doc 的标签页直接切过去；mode=background 的实例没有 doc，由宿主适配成可见标签页。
+            activateBrowserTab: window.__aiFloatWindow ? null : (showBrowserTab
+                ? (tabId: string, info?: any) => showBrowserTab(tabId, info)
+                : (tabId: string) => runHostAppAction('activate_tab', {id: tabId})),
+            closeBrowserTab: window.__aiFloatWindow ? null : (closeBrowserTab
+                ? (tabId: string) => closeBrowserTab(tabId)
+                : (tabId: string) => runHostAppAction('close_browser_tab', {id: tabId})),
             revokeBrowserGrant: (sessionId: string) => {
                 const target = sessionById(String(sessionId || ''));
                 if (!target) return Promise.reject(new Error('会话不存在或已删除'));
@@ -7671,6 +7698,15 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         bridgeRequestOrchestrationControlApproval: (session: any, toolMessage: any, editor: any) =>
             requestOrchestrationApproval(session, toolMessage, editor, 'control'),
         bridgeOrchestrationStartTurn: (sessionId: any, prompt: any) => orchestrationSessions.startTurnOn(sessionId, prompt),
+        // CLI 无头运行：白名单登记 / 收口与回合读数（实现在 session/ai-agent-run-guard.ts，这里只接线）。
+        bridgeAgentRun: {
+            register: (spec: any) => registerAgentRun(spec),
+            unregister: (sessionId: any) => unregisterAgentRun(sessionId),
+            // 基线与读数都基于「会话里的消息事实」：短回合的 busy 窗口可能落在两次轮询之间，
+            // 只看忙闲边沿会把已经收口的回合等成超时（实测 fork 回合 837ms 就落了盘）。
+            turnBaseline: (sessionId: any) => agentTurnBaseline(sessionById(sessionId)),
+            turnState: (sessionId: any, baseline?: any) => agentRunTurnState(sessionById(sessionId), isSessionBusy(sessionId), baseline),
+        },
         bridgeOrchestrationTokenOf: (sessionId: any) => {
             const session = sessionById(String(sessionId || ''));
             return session ? String(session._orchestrationToken || '') : '';
@@ -7728,6 +7764,12 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             }
         },
         bridgeSessionModelRef: (sessionId: any) => sessionQueries.sessionModelRef(sessionId),
+        // 无头运行的会话落点解析（P3）：归属 / 档位宽窄 / 占用 / 读盘 / 分叉五道判定都在模块里。
+        // 工作区键在宿主侧算（aiWorkspaceKey 是唯一实现），桥接层只传原始 cwd。
+        bridgeCliSessionTarget: (req: any) => cliSessionTarget.resolve({
+            ...(req || {}),
+            workspaceKey: aiWorkspaceKey(String((req && req.workspace) || '')),
+        }),
         // 编排 L2 事件：进信箱并唤醒当前仲裁者；正文自带批次上下文与可执行动作。
         bridgeDeliverOrchestrationEvent: (sessionId: any, text: any, eventId: any) => {
             const session = sessionById(String(sessionId || ''));

@@ -104,6 +104,7 @@ export type AISessionPermissionActions = {
     handlePlanCommand: (arg: string) => void;
 };
 
+// ===== 权限动作工厂与 shell / scope（createAISessionPermissionActions / shell / applyScope） =====
 export function createAISessionPermissionActions(deps: AISessionPermissionActionsDeps): AISessionPermissionActions {
     // 提示只弹一次（按会话 + 档位记）。自持状态：宿主换人后不必重新解释「这条提示弹过没」。
     const hintShown = new Set<string>();
@@ -137,6 +138,7 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
         }
     }
 
+// ===== 全权限确认（confirmFullPermission） =====
     // 完全权限确认框：会话级切换与设置页「新会话默认权限」共用同一份文案与外观。
     // options.title / intro / note 可覆盖文案（设置页用自己的措辞），top=true 挂 body 盖在设置窗之上。
     function confirmFullPermission(onConfirm: () => void, options?: any): void {
@@ -173,6 +175,7 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
         shell(title);
     }
 
+// ===== 桌面控制开关（confirm / release / set / toggleDesktopControl） =====
     // 桌面控制确认框：与完全权限同一套外观（同一批 .ai-perm-* 类），内容按桌面能力重写。
     function confirmDesktopControl(onConfirm: () => void, options?: any): void {
         const o = options || {};
@@ -277,6 +280,7 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
         setDesktopControlEnabled(session, !deps.desktop.enabledOn(session));
     }
 
+// ===== 作用域与计划模式（setScope / setPlanMode / togglePlanMode / handlePlanCommand） =====
     function setScope(scope: string): void {
         if (!AI_SCOPES.includes(scope)) return;
         const session = deps.sessions.current();

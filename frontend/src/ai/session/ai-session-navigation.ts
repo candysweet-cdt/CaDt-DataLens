@@ -106,6 +106,7 @@ type HydrateOutcome =
     | {missing: true}
     | {failed: true; reason: string};
 
+// ===== 导航工厂与切换意图（createAISessionNavigation / hydrateIntent） =====
 export function createAISessionNavigation(deps: AISessionNavigationDeps): AISessionNavigation {
     /**
      * 补一次正文，并在每次 await 后重取对象。
@@ -144,6 +145,7 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
         return {session: current};
     }
 
+// ===== 前台会话切换（runSwitch / switchTo） =====
     /** 一次切换意图的实际执行体；支线重定向复用同一个 seq，避免重定向晚到时盖掉更新的请求。 */
     async function runSwitch(id: string, origin: string | undefined, seq: number): Promise<AISessionSwitchResult> {
         let target = deps.sessions.list().find((s) => s.id === id);

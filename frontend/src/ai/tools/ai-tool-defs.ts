@@ -533,7 +533,7 @@ export const AI_TOOL_DEFS = {
     },
     run_command: {
         name: 'run_command',
-        description: "Run one command in the terminal and return the exit code, stdout, and stderr. Default shell priority: Git Bash → PowerShell 7 → Windows PowerShell → cmd; pass shell to force one. Use it for tests, builds, git inspection; interactive or long-running programs belong in background_command, and waits belong in start_timer countdown (never sleep or ping). Each command runs in its own process with cwd as its working directory (default the scope root; an isolated session defaults inside its isolation area — pass . for the main root); cd does not carry over, so pass cwd instead of probing with cd / pwd / echo. Output is captured already — do not redirect logs into files and read them back (a compound command cannot be analyzed statically and goes to manual approval). Approval: read-only commands and known low-risk command families run directly, dangerous ones (rm -rf, git reset --hard) ask once, the rest follow the project rules per command; a command with an explicit shell is treated as a script (destructive traits ask once, read-only scripts go to the classifier). Full access asks nothing.",
+        description: "Run one command in the terminal and return the exit code, stdout, and stderr. Default shell priority: Git Bash → PowerShell 7 → Windows PowerShell → cmd; pass shell to force one. Use it for tests, builds, git inspection; interactive or long-running programs belong in background_command, and waits belong in start_timer countdown (never sleep or ping). Each command runs in its own process with cwd as its working directory (default the scope root; an isolated session defaults inside its isolation area — pass . for the main root); cd does not carry over, so pass cwd instead of probing with cd / pwd / echo. Output is captured already — do not redirect logs into files and read them back (a compound command cannot be analyzed statically and goes to manual approval). Approval: read-only commands and known low-risk command families run directly, dangerous ones (rm -rf, git reset --hard) ask once, the rest follow the project rules per command; a command with an explicit shell is treated as a script (destructive traits ask once, read-only scripts go to the classifier). Full access asks nothing. Git guard: in repositories the user registered in config.json gitGuard.roots, whole-file revert commands (any `git checkout`, `git restore` without --staged) are refused before a process starts — approval does not override it, and if the guard itself cannot run the command is refused too; reach for git switch / git stash -u / git show HEAD:<path> / git restore --staged instead.",
         parameters: {
             type: 'object',
             properties: {
@@ -547,7 +547,7 @@ export const AI_TOOL_DEFS = {
     },
     background_command: {
         name: 'background_command',
-        description: 'Start a long-running or time-consuming command in the background (builds, watch, local servers, long tests) and return a jobId immediately without blocking the conversation. When the job ends a background notification wakes this session with the exit code; then read the final output with check_command and report it to the user, and you may also poll check_command for progress. Use stop_command to end it early. Short commands that finish quickly belong in run_command; programs that need interaction (REPL, ssh) or should be visible to the user belong in terminal. The working directory comes from cwd (default the scope root; an isolated session defaults to its isolation area — pass cwd=\'\' for the main root), and cd does not carry over; to change directory pass cwd and skip a cd <dir> && prefix. Default shell priority matches run_command (Git Bash first) and shell forces one; for a PowerShell script pass shell=\'pwsh\' and write statements directly instead of wrapping powershell -Command "…" (the default Git Bash would expand the double-quoted $variables first). Approval matches run_command (once at start; status checks and stopping ask nothing).',
+        description: 'Start a long-running or time-consuming command in the background (builds, watch, local servers, long tests) and return a jobId immediately without blocking the conversation. When the job ends a background notification wakes this session with the exit code; then read the final output with check_command and report it to the user, and you may also poll check_command for progress. Use stop_command to end it early. Short commands that finish quickly belong in run_command; programs that need interaction (REPL, ssh) or should be visible to the user belong in terminal. The working directory comes from cwd (default the scope root; an isolated session defaults to its isolation area — pass cwd=\'\' for the main root), and cd does not carry over; to change directory pass cwd and skip a cd <dir> && prefix. Default shell priority matches run_command (Git Bash first) and shell forces one; for a PowerShell script pass shell=\'pwsh\' and write statements directly instead of wrapping powershell -Command "…" (the default Git Bash would expand the double-quoted $variables first). Approval matches run_command (once at start; status checks and stopping ask nothing). The Git guard applies here too: in a guarded repository a blocked command — or a guard that cannot run — means the job never starts, with no bypass through approval.',
         parameters: {
             type: 'object',
             properties: {
@@ -817,10 +817,17 @@ export const AI_TOOL_DEFS = {
     },
     browser_navigate: {
         name: 'browser_navigate',
-        description: 'Open a URL in this session\'s browser tab. The tab runs in the background by default: the page keeps rendering (timers and animations do not pause) so navigation, clicks, scripts, and screenshots work even while the user is not looking at it. It is only moved into the content area on first creation when the content area is empty and the AI panel is showing this session, and it never steals focus afterwards; the user can open it from the tab bar or the 【AI】 pill next to the address bar. All browser_* tools operate on this tab whether or not it is on screen. Supports http/https/about:blank/data: and local files (file://, under read permission: files inside the workspace open directly, while outside paths follow the same authorization chain as read_file). Returns the page title and status. For a one-off read of a JS-rendered page, prefer hidden_browser_read when it is available: it opens no tab.',
+        description: 'Open a URL in this session\'s browser. By default it creates a normal tab that runs in the background: the page keeps rendering (timers and animations do not pause) so navigation, clicks, scripts, and screenshots work even while the user is not looking at it. It is only moved into the content area on first creation when the content area is empty and the AI panel is showing this session, and it never steals focus afterwards. Set mode=background to create a tab-less background browser instead: it never appears in the tab bar, is not visible by default, but is listed in the AI panel\'s terminal chip, where the user can open it as a tab or close it. mode only applies when this session\'s browser is first created; an existing browser is reused. Supports http/https/about:blank/data: and local files (file://, under read permission: files inside the workspace open directly, while outside paths follow the same authorization chain as read_file). Returns the page title and status. For a one-off read of a JS-rendered page, prefer hidden_browser_read when it is available: it opens no browser.',
         parameters: {
             type: 'object',
-            properties: {url: {type: 'string', description: 'Full URL (including https://); for local files use file:///D:/..., and paths outside the workspace go through read-permission approval'}},
+            properties: {
+                url: {type: 'string', description: 'Full URL (including https://); for local files use file:///D:/..., and paths outside the workspace go through read-permission approval'},
+                mode: {
+                    type: 'string',
+                    enum: ['tab', 'background'],
+                    description: 'tab (default): normal browser tab. background: tab-less background browser — not in the tab bar, not visible by default, still listed in the AI panel terminal chip. Only applies on first creation; an existing session browser is reused.',
+                },
+            },
             required: ['url'],
         },
     },
@@ -1286,6 +1293,7 @@ export const AI_TOOL_DEFS = {
         },
     },
 };
+// ===== spawn_agent 动态 def（模型候选 + 轮次预算） =====
 // spawn_agent 的 per-call 模型档：候选非空时才把 model 参数与候选清单拼进 def。
 // AI_TOOL_DEFS 是模块级常量（工具表原样发给 API），必须 clone——就地改会让「一个会话开了
 // 自选」污染其它会话与测试。候选为空直接返回同一个常量对象（零分配，请求载荷也不变）。
@@ -1430,7 +1438,7 @@ export const AI_TOOL_GROUPS = [
     {key: 'web', title: 'Web resources (external data, extract facts only)', note: 'Static pages: web_fetch. A JS-rendered page you only need to read once: hidden_browser_read (invisible, read-only). The embedded browser tab (browser_*) is for clicks, login state, or pages the user should see; it runs in the background and does not steal focus. Cite the URL.'},
     {key: 'gen', title: 'Image and video generation (user-configured external services)', note: 'The prompt goes to the configured provider and may cost money; output lands in the workspace .cadt/gen/. Unavailable when no entry is enabled.'},
     {key: 'media', title: 'Speech and recognition (external services)', note: 'The source is set in 应用页面 → 外部工具 (off / local MCP / service provider); a provider upload costs money and the file leaves this machine.'},
-    {key: 'browser', title: 'Embedded browser (real page interaction)', note: 'Each session has one tab with its own login state. It is created in the background and keeps rendering off-screen, so these tools work even when the user is not watching; it only moves to the foreground on first creation when the content area is empty and the panel is showing this session. The address bar shows an 【AI】 pill that jumps back to the session. For pure reference fetching do not use the tab: use web_fetch, then hidden_browser_read. hidden_browser_read shares nothing with that tab (no login state).'},
+    {key: 'browser', title: 'Embedded browser (real page interaction)', note: 'Each session has one browser with its own login state, created on first use. browser_navigate mode=background creates a tab-less background browser: not in the tab bar, not visible by default, but listed in the AI panel terminal chip for the user to open or close. The default tab also runs in the background and only moves to the foreground on first creation when the content area is empty and the panel is showing this session. For pure reference fetching do not use the browser: use web_fetch, then hidden_browser_read (no login state).'},
     {key: 'desktop', title: 'Desktop control (third-party native windows)', note: 'The user must enable desktop control for this session first; windows_control_mode then enters control mode and the desktop tools appear. Exit when the task ends. Never simulate mouse or keyboard through run_command.'},
     {key: 'app', title: 'App UI (current window)', note: 'For operating the app itself, not for reading files.'},
     {key: 'memory', title: 'Memory, preferences, and skills'},
@@ -1476,6 +1484,7 @@ export type AIToolDefsDeps = {
     videoCapableOf?: (session: SessionLike) => boolean;
 };
 
+// ===== def 组装与权限档下发（toolsForScope / filterByScopePolicy / toolCatalogText） =====
 export function createAIToolDefs(ctx: AIToolDefsDeps) {
     const appControlOn = ctx.appControlOn;
     // 子代理默认轮次（设置项）：拼进 spawn_agent 的描述，缺省 0 表示「用内置默认」。
@@ -1754,7 +1763,7 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
             {need: ['app_control'], text: 'App UI: app_control get_state → screenshot to inspect → change views/settings → get_state to confirm'},
             {need: ['app_control'], text: 'Configure an MCP server: skill_use cadt-mcp-config → app_control get_mcp_servers → set_mcp_server (the user confirms the local command) → remind the user to tick tools and fill environment variables'},
             {need: ['app_control'], text: 'Missing local TTS / OCR / ASR: skill_use cadt-mcp-samples → list_mcp_samples → install_mcp_sample (user confirms) → remind the user to bind the capability and fill environment variables'},
-            {need: ['windows_control_mode'], text: 'Operate a third-party native window: windows_control_mode to enter → Snapshot for the accessibility tree → Click / Type / Scroll → Snapshot to confirm → windows_control_mode to exit'},
+            {need: ['windows_control_mode'], text: 'Operate a third-party native window: windows_control_mode to enter → Find by name when the control is known, else Snapshot of that window (its text lists control names and coordinates; use_vision=True adds a numbered screenshot that label= refers to) → Click / Type / Scroll → Screenshot or Snapshot to confirm → windows_control_mode to exit'},
             {need: ['spawn_agent'], text: 'Parallel investigation: spawn_agent(mode=background) for several directions → keep working → wait_agent for reports (it waits on your own inbox)'},
         ].filter((chain: any) => hasAll(chain.need));
         if (chains.length) {

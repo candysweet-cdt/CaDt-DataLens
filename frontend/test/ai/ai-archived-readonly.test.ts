@@ -48,14 +48,14 @@ test('入口：归档会话的编辑动作收起，改写动作（重试/重新�
     const actions = sliceFunction(actionsSrc, 'function appendActions(wrap: any, message: MessageLike, index: number, session: SessionLike | null, target?: any): void {');
     assert.match(actions, /const archived = !!\((sessionNow && sessionNow\.archivedAt)\)|const archived = !!\((sessionNow && sessionNow\.archivedAt)\)/);
     assert.match(actions, /deps\.canInlineEdit\(message, sessionNow\)/);
-    // 四条改写动作都带 !archived
+    // 四条改写动作都带 !archived：重试 / 重新生成常驻，回退 / 支线 / 带回 / 投递收进「更多」菜单
     assert.match(actions, /!sessionBusy && !archived && \(isLast \|\| stepMode === 'full'\)\) add\('retry'/);
     assert.match(actions, /isLast && !sessionBusy && !archived\) \{\s*add\('regenerate'/);
-    assert.match(actions, /!sessionBusy && !archived && !deps\.isSessionBusy\(sessionNow\.id\)/);
     assert.match(actions, /!sessionBusy && !archived\) add\('branch'/);
-    // 只读动作保留：复制、投递
+    // isSessionBusy 判定移进 openMoreMenu（canRewind），appendActions 里不再直接出现
+    assert.match(actions, /!sessionBusy && !archived\) add\('more'/);
+    // 只读动作保留：复制常驻；投递 / 支线 / 带回 / 用量收进「更多」菜单（openMoreMenu）
     assert.match(actions, /add\('copy', '复制'\)/);
-    assert.match(actions, /add\('deliver', '投递到会话…'\)/);
 });
 
 test('入口：canInlineEdit 与保存路径都挡住归档会话', () => {

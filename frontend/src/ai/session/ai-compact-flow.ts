@@ -50,6 +50,7 @@ const compactRun = (): any => compactSlot();
 // ai-session-list-state.ts 相同——一个 JS 上下文只有一个面板。
 let startingSessionId = '';
 
+// ===== 压缩准备状态（compactPreparationSessionId / compactStartingOf / cancel / isCurrent / clear） =====
 /** 正有会话在准备压缩时返回它的 id（宿主忙判定 / 会话列表登记用）。 */
 export function compactPreparationSessionId(): string {
     return startingSessionId;
@@ -128,6 +129,7 @@ export type AICompactFlowDeps = {
     isOpen: () => any;
 };
 
+// ===== 压缩流程工厂（createAICompactFlow：准备结算 / 恢复通知） =====
 export function createAICompactFlow(deps: AICompactFlowDeps) {
     function cancelCompactPreparation(sessionId: any): boolean {
         if (startingSessionId !== sessionId) return false;
@@ -192,6 +194,7 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
         resumeAgentNoticesAfterCompact(sessionId);
     }
 
+// ===== 压缩启动与收尾（startCompact / finishCompact / cancelOneShot） =====
     // options.auto = true：自动压缩。不弹窗打断、用状态栏提示，且不要求用户在当前会话。
     function startCompact(options?: any): boolean {
         const auto = !!(options && options.auto);
