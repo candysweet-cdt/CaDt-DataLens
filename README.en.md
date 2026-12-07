@@ -178,7 +178,7 @@ powershell -ExecutionPolicy Bypass -File tools/rebuild-exe.ps1
 
 ```text
 CaDt-DataLens/
-├── main.go  app_core.go  app_window.go  app_infra.go  app_dialogs.go  crashrecovery_app.go
+├── main.go  app_core.go  app_window.go  app_infra.go  app_dialogs.go
 │                       application core and lifecycle (version source of truth: appVersion in app_core.go)
 ├── host.go  embed_assets.go
 │                       host wiring: Wails runtime compatibility layer, engine dependency injection, three go:embed entries
