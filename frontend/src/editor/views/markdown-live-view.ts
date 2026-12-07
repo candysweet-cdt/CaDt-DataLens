@@ -39,6 +39,8 @@ type LiveOptions = {
 
 const graphemes = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
 const lf = (text: string) => text.replace(/\r\n?/g, '\n');
+// 按整行范围改写的命令：作用域必须是普通文本块（非单元格 / 围栏语言区）
+const LINE_LEVEL_COMMANDS = new Set(['heading', 'blockquote', 'bullet-list', 'ordered-list', 'task-list', 'indent', 'outdent']);
 
 export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline, afterRender}: LiveOptions) {
     const owner = body.ownerDocument;
@@ -52,8 +54,12 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     let activeCell: {cell: MarkdownLiveCell; preview: Node[]; changed: boolean} | undefined;
     let activeFence: ActiveFence | undefined;
     // 右键菜单打开时会抢走编辑焦点（focusout → deactivate），上方/下方段落等
-    // 需要块边界的命令改用 focusAt 时保存的范围，不依赖活动块存活
+    // 需要块边界的命令改用 focusAt 时保存的范围，不依赖活动块存活；
+    // render() 会重排块偏移，一并失效（外部改源后宁可不动作，不插错位置）
     let focusedBounds: SourceSpan | undefined;
+    // focusAt 命中的编辑作用域：行级命令（标题/引用/列表/缩进）在表格单元格或
+    // 围栏语言区内必须拒判——整行改写会破坏表格行与围栏标记（审查 🔴2）
+    let focusedScope: 'text' | 'cell' | 'lang' = 'text';
     let composing: {span: SourceSpan; caret: number} | undefined;
     let placedCaret: (LiveCaretPoint & {source: number}) | undefined;
     let dragStart: LiveBlock | undefined;
@@ -72,6 +78,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         active = undefined;
         activeCell = undefined;
         activeFence = undefined;
+        focusedBounds = undefined;
         placedCaret = undefined;
         source = lf(session.getValue());
         const template = owner.createElement('template');
@@ -220,6 +227,9 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
                 return;
             }
             block.fence = undefined;
+            // 专用编辑区已被 replaceChildren 移除：必须同步清引用，
+            // 否则 editRegion 会返回 detach 元素与陈旧范围，后续击键错位或被吞
+            activeFence = undefined;
             paintActive(block);
             return;
         }
@@ -235,6 +245,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
                 return;
             }
             block.math = undefined;
+            activeFence = undefined;
             paintActive(block);
             return;
         }
@@ -754,6 +765,14 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
             render(patch.caret);
             return true;
         }
+        // 行级命令按整行改写：在表格单元格、围栏语言区或代码正文里会把表格行 /
+        // 围栏与代码内容一起改坏，必须拒判（返回 false 放行全局键位，审查 🔴2）
+        if (LINE_LEVEL_COMMANDS.has(command)) {
+            const scope = activeCell ? 'cell'
+                : activeFence ? (activeFence.zone === 'lang' ? 'lang' : 'code')
+                : (active ? 'text' : focusedScope);
+            if (scope !== 'text') return false;
+        }
         const span = spanOverride ?? currentSpan();
         if (!span || span.start < 0 || span.end > source.length || span.start > span.end) return false;
         const patch = applyLiveCommand(command, source, span, args);
@@ -783,15 +802,21 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
             const target = node instanceof Element ? node : node.parentElement;
             const element = target?.closest('td,th');
             const cell = block.table.flat().find(cell => cell.element === element) ?? block.table[0][0];
-            if (active !== block || activeCell?.cell !== cell) {
-                if (!deactivate()) render();
-                activateCell(block, cell, cell.source.start);
+            focusedScope = 'cell';
+            if (cell && cell !== activeCell?.cell) {
+                const caret = clickOffset({...cell.source, element: cell.element}, {clientX: x, clientY: y} as MouseEvent);
+                // 与 click() 同一兜底：deactivate 失败说明活动块有未恢复的编辑，
+                // 整篇重绘后按 blockStart 重新激活，不操作 detach 的旧块元素（审查 🟡3）
+                if (deactivate()) activateCell(block, cell, caret);
+                else render(caret, block.start);
             }
             return currentSpan();
         }
+        focusedScope = activeFence?.zone === 'lang' ? 'lang' : 'text';
         if (active !== block) {
-            if (!deactivate()) render();
-            activate(block, clickOffset(block, {clientX: x, clientY: y} as MouseEvent));
+            const caret = clickOffset(block, {clientX: x, clientY: y} as MouseEvent);
+            if (deactivate()) activate(block, caret);
+            else render(caret, block.start);
         }
         return currentSpan();
     }

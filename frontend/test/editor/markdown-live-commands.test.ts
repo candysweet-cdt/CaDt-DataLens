@@ -100,6 +100,12 @@ test('链接引用：正文与定义行一次替换完成，光标落在定义�
     // 文末已有内容时原样保留在定义之前
     const tail = applied(run('link-ref', '甲乙\n\n尾段', 2, 2));
     assert.equal(tail.insert, '[标题][引用]\n\n尾段\n\n[引用]: 目标地址');
+    // 文档已有同名定义时自动换名，避免定义撞车；补丁范围之前的原定义保留
+    const dup = applied(run('link-ref', '[引用]: 旧\n\n正文', 9, 9));
+    assert.equal(dup.start, 9);
+    assert.equal(dup.insert, '[标题][引用2]正文\n\n[引用2]: 目标地址');
+    const rebuilt = '[引用]: 旧\n\n' + dup.insert;
+    assert.ok(rebuilt.includes('[引用]: 旧') && rebuilt.includes('[引用2]: 目标地址'));
 });
 
 test('上方 / 下方段落：块边界插入空行，光标落在新空行上', () => {

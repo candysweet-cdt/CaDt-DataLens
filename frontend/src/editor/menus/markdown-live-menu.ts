@@ -20,7 +20,13 @@ function open(doc: any, x: number, y: number) {
     const span = view.focusAt(x, y);
     const readonly = !!doc.editor?.aceEditor?.getReadOnly?.();
     const hasSel = !!span && span.start < span.end;
-    const cmd = (command: string, args?: any) => () => view.runCommand(command, args, span);
+    // 打开菜单时保存源码范围与其内容指纹：菜单存续期间源码若被并发改动
+    // （其他会话 / Ace 侧变更），动作直接放弃，不作用于错误范围（审查 🟡5）
+    const spanText = view.readSpan(span);
+    const cmd = (command: string, args?: any) => () => {
+        if (view.readSpan(span) !== spanText) return;
+        view.runCommand(command, args, span);
+    };
     const heading = (level: number) => ({label: level ? level + ' 级标题' : '普通段落', shortcut: 'Ctrl+' + level, action: cmd('heading', {level})});
     // 高频格式走紧凑按钮行（交接文档 §3：动作全部可用后给高频项加紧凑按钮行）
     const quickRow: any[] = [{

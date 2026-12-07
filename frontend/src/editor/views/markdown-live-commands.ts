@@ -201,11 +201,14 @@ export function applyLiveCommand(command: string, source: string, span: SourceSp
             return {start, end: span.end, insert: '[标题](目标地址)', caret: start + 4};
         }
         case 'link-ref': {
-            // 引用式链接：正文处放 [文字][引用]，定义行追加到文末；
-            // 正文与定义一次替换完成（单次撤销），光标落在定义的目标地址上
+            // 引用式链接：正文处放 [文字][标签]，定义行追加到文末；
+            // 正文与定义一次替换完成（单次撤销），光标落在定义的目标地址上。
+            // 文档已有同名定义时自动换名（引用2 / 引用3 …），避免定义撞车（审查 🟡6）
             const selected = source.slice(span.start, span.end);
-            const inline = '[' + (selected || '标题') + '][引用]';
-            const def = '\n\n[引用]: 目标地址';
+            let label = '引用';
+            for (let n = 2; source.includes('[' + label + ']:'); n++) label = '引用' + n;
+            const inline = '[' + (selected || '标题') + '][' + label + ']';
+            const def = '\n\n[' + label + ']: 目标地址';
             const rest = source.slice(span.end);
             return {
                 start: span.start, end: source.length,
