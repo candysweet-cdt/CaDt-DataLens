@@ -686,6 +686,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     const hudMod = createAIHeadHud({
         ui: ctx.ui, agentRegistry, bgJobEntries: bgJobs.entries, currentSession, el, flash, getChipsPopKind,
         getSessions, openAgentTeamTab: ctx.openAgentTeamTab, openTermTab, panel, reconcileBgJobs: () => bgJobs.reconcile(), sessionById, setChipsPopKind,
+        // 弹层行内「停止」入口：与工具侧 stop_command 同一写口（bgJobs 的 stop），
+        // 设游标 + 回写卡片状态一次完成，弹层随 notifyBackgroundActivity 自动重绘。
+        stopBgJob: (jobId: string) => bgJobs.stop(jobId),
         // 后台浏览器（hidden_browser_read）在「终端」弹层里的状态与停止入口：真源是 Go 侧两个绑定。
         // 旧后端没有这两个方法时状态恒为「没有实例」，行自然不出现（不阻断旧宿主）。
         hiddenBrowserStatus: (sessionId: string) => (typeof backend.BrowserHiddenStatus === 'function'

@@ -33,6 +33,8 @@ export const APP_MESSAGE_ICONS: Record<string, string> = {
     plan: 'compass',
     // 工作区防护告警：预警图标（应用在检测到大批文件消失时插队投递给运行中的会话）
     wipeguard: 'warn',
+    // 中断回合续跑（进程被强杀后点「继续回合」）：应用代发起的续跑指令，不显示成用户胶囊
+    interrupted: 'refresh',
     // 完全权限子代理警告：预警图标（显式派 full 档子代理时提醒主代理）
     'scope-warning': 'warn',
 };
@@ -62,6 +64,11 @@ export function detectAppMessage(content: unknown): { kind: string; label: strin
     // 排队重发路径（dispatchQueuedItem）不透传 app 元数据，也要靠它认回。
     if (/^计划已批准，请立即按/.test(text)) {
         return {kind: 'plan', label: '计划已批准', icon: ''};
+    }
+    // 中断回合续跑（进程被强杀后点「继续回合」）：应用代发的续跑指令，旧会话没有 app 元数据，
+    // 按定稿文案前缀认回，否则历史里继续显示成用户胶囊。
+    if (/^（上一回合因应用被强制退出而中断/.test(text)) {
+        return {kind: 'interrupted', label: '中断续跑', icon: ''};
     }
     const git = text.match(/^［Git 快捷操作 · ([^］]+)］/);
     if (git) return {kind: 'git', label: 'Git 快捷操作 · ' + git[1].trim(), icon: ''};

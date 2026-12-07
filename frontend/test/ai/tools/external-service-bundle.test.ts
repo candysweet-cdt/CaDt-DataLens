@@ -140,7 +140,9 @@ test('web_fetch：mcp 抓取失败回退内置并注明；provider 失败回退�
 
 test('ocr：读路径被拒直接返回；provider 审批被拒不调后端；缺通道报错', async () => {
     const deniedRead = make({unreadable: true});
-    assert.equal(await deniedRead.handlers.ocr({path: 'D:/x/a.png'}, {}), '用户拒绝读取');
+    const deniedText = await deniedRead.handlers.ocr({path: 'D:/x/a.png'}, {});
+    assert.match(deniedText, /^【tool:error】code=DENY /, '拒绝类失败必须有前缀');
+    assert.ok(deniedText.endsWith('用户拒绝读取'), '拒绝理由原文照搬');
 
     const deniedUpload = make({modes: {ocr: 'provider'}, uploadDenied: '用户取消了上传'});
     assert.equal(await deniedUpload.handlers.ocr({path: 'D:/w/a.png'}, {}), '用户取消了上传');

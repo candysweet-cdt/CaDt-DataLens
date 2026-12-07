@@ -108,23 +108,15 @@ test('显式 dry_run 与计划模式等价，预检失败按 PATCH_PARSE 回报'
     assert.match(out, /补丁无法解析或路径不合法/);
 });
 
-test('连续 3 次可重试失败后熔断，第 4 次不再调用后端', async () => {
-    const {mod, ctx, calls} = makeEnv({saveError: 'PATCH_APPLY_BUSY: 忙'});
-    for (let i = 0; i < 3; i += 1) await mod.execute({patch: PATCH_TEXT}, ctx);
-    const saveCalls = calls.filter((c) => c.op === 'save').length;
-    assert.equal(saveCalls, 3);
-    const out = await mod.execute({patch: PATCH_TEXT}, ctx);
-    assert.match(out, /code=PATCH_GIVEUP/);
-    assert.equal(calls.filter((c) => c.op === 'save').length, 3, '熔断后不许再碰后端');
-});
-
-test('确定性失败（retryable=no）不计入熔断计数', async () => {
+test('确定性失败（retryable=no）不在本模块停手（计数归 guard）', async () => {
+    // 熔断表已退休：本模块只产出可判定的失败文本，连续调用必须每次都真的碰后端，
+    // 「失败 5 次停手」由 ai-tool-failure-guard 统一判定（见该模块测试）。
     const {mod, ctx, calls} = makeEnv({saveError: 'PATCH_PARSE: 坏补丁'});
     for (let i = 0; i < 5; i += 1) {
         const out = await mod.execute({patch: PATCH_TEXT}, ctx);
         assert.match(out, /code=PATCH_PARSE/);
     }
-    assert.equal(calls.filter((c) => c.op === 'save').length, 5, '确定性失败不该停手');
+    assert.equal(calls.filter((c) => c.op === 'save').length, 5);
 });
 
 test('补丁已保存但无可应用文件：PATCH_HUNK_CONFLICT 且计一次失败', async () => {

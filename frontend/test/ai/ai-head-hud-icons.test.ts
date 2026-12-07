@@ -28,6 +28,30 @@ test('非 0 退出的行挂 failed 类，样式表用红色', () => {
     assert.match(css, /\.ai-status-failed \{ color: var\(--red\); \}/);
 });
 
+test('运行中的后台作业行有行内停止入口，位置在「›」左侧', () => {
+    // 行必须是 div：停止按钮不能嵌在主按钮（button）里。
+    assert.match(hud, /row\.className = 'ai-chips-row ai-chips-job-row'/);
+    assert.match(hud, /className = 'ai-chips-row-main';/);
+    // 只在运行中渲染（终态没有可停的东西），且依赖宿主注入的 stopBgJob
+    assert.match(hud, /if \(jobId && state === 'running' && stopBgJob\) \{/);
+    assert.match(hud, /className = 'ai-chips-stop ai-chips-job-stop';/);
+    // 顺序：停止按钮先 append，箭头后 append —— 视觉上停止在「›」左边
+    assert.match(hud, /row\.appendChild\(stop\);\s*\}\s*const go = document\.createElement\('span'\);/);
+    // 点停止按钮不能冒泡到行（否则会把标签页打开）
+    assert.match(hud, /stop\.addEventListener\('click', \(e\?: any\) => \{[\s\S]{0,200}?e\.stopPropagation\(\);/);
+});
+
+test('行内停止按钮平时隐藏，hover / 键盘聚焦才显形', () => {
+    assert.match(css, /\.ai-chips-job-stop \{ opacity: 0; pointer-events: none; \}/);
+    assert.match(css, /\.ai-chips-row:hover \.ai-chips-job-stop,\s*\n\.ai-chips-job-stop:focus-visible \{ opacity: 1; pointer-events: auto; \}/);
+    assert.doesNotMatch(css, /\.ai-chips-job-stop \{[^}]*display: none/s, 'display:none 会让键盘用户永远 Tab 不到');
+});
+
+test('停止入口接在后台作业的唯一写口上（bgJobs.stop）', () => {
+    const subagents = readFileSync(new URL('../../src/ai/agent/ai-subagents.ts', import.meta.url), 'utf8');
+    assert.match(subagents, /stopBgJob: \(jobId: string\) => bgJobs\.stop\(jobId\)/);
+});
+
 test('窄宽度先收「变更」徽标：中等宽度档隐藏它，徽标本身不折行', () => {
     // 用户实测：420–560px 区间「变更 11」被挤成「变 / 更 11」两行。修法是两道：
     // ① .ai-chip-btn 加 white-space:nowrap 永不折行；

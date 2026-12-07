@@ -1,25 +1,44 @@
-// ai-tool-failure-guard.test.ts：工具连续失败熔断的纯函数测试。
-// 覆盖：错误签名归一化抹掉数字/路径/引号、同类失败累加、异类失败重置、
-// 会话/路径隔离、成功清零、阈值拦截与提示文本。
+// ai-tool-failure-guard.test.ts：工具失败熔断 + 循环检测的纯函数测试。
+// 覆盖：错误签名归一、失败桶（同类累加 / 换参数绕不过 / 成功清零 / 会话隔离 / 阈值开关）、
+// 环境码桶（忽略 scope）、结果签名与归一、参数语义归一、探测放行节奏、观察类与参数兜底、
+// 被拦计数（blockedCount）与文案。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    ENV_ERROR_CODES,
+    IDENTICAL_CALL_EXEMPT,
+    OBSERVE_TOOLS,
     TOOL_FAILURE_GUARD_DEFAULTS,
+    TOOL_PARAM_DEFAULTS,
+    TOOL_PARAM_REGISTERED,
+    canonicalizeToolArgs,
     createToolFailureGuard,
+    envFailureCode,
     normalizeToolError,
+    normalizeToolResult,
+    paramKeyOf,
     resolveToolFailureMax,
     toolCallFingerprint,
+    toolCallSignature,
+    toolErrorText,
     toolFailureGiveupText,
     toolFailureNotice,
     toolFailureScope,
     toolFailureToastText,
     toolFailureToolResultText,
-    toolIdenticalCallText,
-    toolIdenticalNotice,
+    toolProbeNotice,
+    toolRepeatResultNotice,
+    toolRepeatResultText,
     toolResultFailure,
 } from '../../../src/ai/chat/ai-tool-failure-guard.ts';
+import {AI_TOOL_DEFS} from '../../../src/ai/tools/ai-tool-defs.ts';
+import {AI_READ_MAX_CHARS} from '../../../src/ai/tools/ai-file-tools.ts';
+import {SEARCH_DEFAULT_LIMIT} from '../../../src/ai/tools/ai-search-advanced.ts';
 
 const EDIT_ERR = '未找到 oldString，请先 read_file 并逐字复制（注意缩进与换行）';
+const MAX = TOOL_FAILURE_GUARD_DEFAULTS.maxAttempts;
+const REPEAT = TOOL_FAILURE_GUARD_DEFAULTS.maxRepeatResultCalls;
+const PARAM_CAP = TOOL_FAILURE_GUARD_DEFAULTS.maxRepeatParamCalls;
 
 // —— normalizeToolError ——
 
@@ -52,152 +71,119 @@ test('toolFailureScope: 按工具 + 路径分桶，命令工具按命令分桶',
     assert.equal(toolFailureScope('list_dir', {}), 'list_dir');
 });
 
-// —— 状态机 ——
-
-test('同类失败累加到阈值后 shouldBlock 命中', () => {
-    const guard = createToolFailureGuard();
-    const args = {path: 'frontend/src/core/ui/tooltip.ts', oldString: 'a', newString: 'b'};
-    assert.equal(guard.shouldBlock('edit_file', args, 's1'), null);
-    for (let i = 1; i < TOOL_FAILURE_GUARD_DEFAULTS.maxAttempts; i += 1) {
-        assert.equal(guard.recordFailure('edit_file', args, EDIT_ERR, 's1'), i);
-        assert.equal(guard.shouldBlock('edit_file', args, 's1'), null);
-    }
-    const last = guard.recordFailure('edit_file', args, EDIT_ERR, 's1');
-    assert.equal(last, TOOL_FAILURE_GUARD_DEFAULTS.maxAttempts);
-    assert.ok(guard.shouldBlock('edit_file', args, 's1'));
+test('toolFailureScope: propose_patch 按补丁内容分桶（否则所有补丁共用一个桶）', () => {
+    const a = toolFailureScope('propose_patch', {patch: '*** Begin Patch\nA'});
+    const b = toolFailureScope('propose_patch', {patch: '*** Begin Patch\nB'});
+    assert.match(a, /^propose_patch\|h:[0-9a-f]{8}$/);
+    assert.notEqual(a, b);
+    assert.equal(toolFailureScope('propose_patch', {}), 'propose_patch');
 });
 
-test('换 oldString 但错误同类仍累加（模型微调参数绕不过计数）', () => {
-    const guard = createToolFailureGuard({maxAttempts: 3});
-    guard.recordFailure('edit_file', {path: 'a.js', oldString: 'x = 1'}, EDIT_ERR, 's1');
-    guard.recordFailure('edit_file', {path: 'a.js', oldString: 'x = 2'}, EDIT_ERR, 's1');
-    assert.equal(guard.shouldBlock('edit_file', {path: 'a.js', oldString: 'x = 3'}, 's1'), null);
-    guard.recordFailure('edit_file', {path: 'a.js', oldString: 'x = 3'}, EDIT_ERR, 's1');
-    assert.ok(guard.shouldBlock('edit_file', {path: 'a.js', oldString: 'x = 4'}, 's1'));
+// —— 失败桶状态机 ——
+
+test('同类失败累加到阈值后 checkCall 命中失败熔断', () => {
+    const guard = createToolFailureGuard();
+    // 每次换 oldString：循环桶各自独立，只有失败桶在累加（现有能力，不能被合并掉）
+    for (let i = 0; i < MAX - 1; i += 1) {
+        guard.recordCall('edit_file', {path: 'a.ts', oldString: 'x' + i}, null, new Error(EDIT_ERR), 's1');
+    }
+    assert.equal(guard.checkCall('edit_file', {path: 'a.ts', oldString: 'x9'}, 's1'), null);
+    guard.recordCall('edit_file', {path: 'a.ts', oldString: 'x9'}, null, new Error(EDIT_ERR), 's1');
+    const hit = guard.checkCall('edit_file', {path: 'a.ts', oldString: 'x10'}, 's1');
+    assert.ok(hit);
+    assert.equal(hit.kind, 'failure');
+    assert.equal(hit.count, MAX);
+    assert.equal(hit.blockedCount, 1);
+    assert.match(String(hit.lastSig), /oldstring/);
 });
 
 test('错误类型改变则重新计数', () => {
     const guard = createToolFailureGuard();
-    guard.recordFailure('edit_file', {path: 'a.js'}, EDIT_ERR, 's1');
-    guard.recordFailure('edit_file', {path: 'a.js'}, EDIT_ERR, 's1');
-    const count = guard.recordFailure('edit_file', {path: 'a.js'}, 'oldString 多处命中（3 处），请提供更长的唯一上下文', 's1');
-    assert.equal(count, 1);
-    assert.equal(guard.shouldBlock('edit_file', {path: 'a.js'}, 's1'), null);
+    guard.recordCall('edit_file', {path: 'a.js'}, null, new Error(EDIT_ERR), 's1');
+    guard.recordCall('edit_file', {path: 'a.js'}, null, new Error(EDIT_ERR), 's1');
+    guard.recordCall('edit_file', {path: 'a.js'}, null, new Error('oldString 多处命中（3 处），请提供更长的唯一上下文'), 's1');
+    assert.equal(guard.checkCall('edit_file', {path: 'a.js'}, 's1'), null);
 });
 
 test('不同路径 / 不同会话互不干扰', () => {
     const guard = createToolFailureGuard({maxAttempts: 3});
-    for (let i = 0; i < 3; i += 1) guard.recordFailure('edit_file', {path: 'a.js'}, EDIT_ERR, 's1');
-    assert.ok(guard.shouldBlock('edit_file', {path: 'a.js'}, 's1'));
-    assert.equal(guard.shouldBlock('edit_file', {path: 'b.js'}, 's1'), null);
-    assert.equal(guard.shouldBlock('edit_file', {path: 'a.js'}, 's2'), null);
+    for (let i = 0; i < 3; i += 1) guard.recordCall('edit_file', {path: 'a.js'}, null, new Error(EDIT_ERR), 's1');
+    assert.ok(guard.checkCall('edit_file', {path: 'a.js'}, 's1'));
+    assert.equal(guard.checkCall('edit_file', {path: 'b.js'}, 's1'), null);
+    assert.equal(guard.checkCall('edit_file', {path: 'a.js'}, 's2'), null);
 });
 
 test('成功后清零，可重新尝试', () => {
     const guard = createToolFailureGuard({maxAttempts: 3});
-    for (let i = 0; i < 3; i += 1) guard.recordFailure('edit_file', {path: 'a.js'}, EDIT_ERR, 's1');
-    assert.ok(guard.shouldBlock('edit_file', {path: 'a.js'}, 's1'));
-    guard.recordSuccess('edit_file', {path: 'a.js'}, 's1');
-    assert.equal(guard.shouldBlock('edit_file', {path: 'a.js'}, 's1'), null);
-    assert.equal(guard.recordFailure('edit_file', {path: 'a.js'}, EDIT_ERR, 's1'), 1);
+    for (let i = 0; i < 3; i += 1) guard.recordCall('edit_file', {path: 'a.js'}, null, new Error(EDIT_ERR), 's1');
+    assert.ok(guard.checkCall('edit_file', {path: 'a.js'}, 's1'));
+    guard.recordCall('edit_file', {path: 'a.js'}, '写入成功', null, 's1');
+    assert.equal(guard.checkCall('edit_file', {path: 'a.js'}, 's1'), null);
 });
 
 test('自定义阈值与 reset', () => {
     const guard = createToolFailureGuard({maxAttempts: 1});
-    guard.recordFailure('edit_file', {path: 'a.js'}, EDIT_ERR, 's1');
-    assert.ok(guard.shouldBlock('edit_file', {path: 'a.js'}, 's1'));
+    guard.recordCall('edit_file', {path: 'a.js'}, null, new Error(EDIT_ERR), 's1');
+    assert.ok(guard.checkCall('edit_file', {path: 'a.js'}, 's1'));
     guard.reset();
-    assert.equal(guard.shouldBlock('edit_file', {path: 'a.js'}, 's1'), null);
+    assert.equal(guard.checkCall('edit_file', {path: 'a.js'}, 's1'), null);
     assert.deepEqual(guard.stats(), []);
-});
-
-// —— 提示文本 ——
-
-test('toolFailureGiveupText: 含路径、次数、强制指令语气与换策略指引', () => {
-    const text = toolFailureGiveupText('edit_file', {path: 'frontend/src/core/ui/tooltip.ts'}, {count: 3, sig: '未找到 oldstring'});
-    assert.match(text, /frontend\/src\/core\/ui\/tooltip\.ts/);
-    assert.match(text, /连续失败 3 次/);
-    assert.match(text, /强制指令/);
-    assert.match(text, /禁止再用相同或相近的参数重试/);
-    assert.match(text, /read_file/);
-    assert.match(text, /write_file/);
-});
-
-test('toolFailureToolResultText: 极简，指向随后的应用消息，不重复完整指引', () => {
-    const text = toolFailureToolResultText();
-    assert.match(text, /不要重试/);
-    assert.match(text, /应用消息/);
-    assert.ok(text.length < 100, 'tool 结果应极简，避免与应用消息重复占上下文');
-    assert.doesNotMatch(text, /read_file|write_file/, '换策略指引只在应用消息里给一次');
-});
-
-test('toolFailureNotice: urgent 应用消息 payload，content 是完整强提示', () => {
-    const state = {count: 3, sig: '未找到 oldstring'};
-    const notice = toolFailureNotice('edit_file', {path: 'frontend/src/core/ui/tooltip.ts'}, state);
-    assert.equal(notice.kind, 'tool-failure');
-    assert.equal(notice.label, '工具熔断 · edit_file');
-    assert.equal(notice.urgent, true);
-    assert.equal(notice.content, toolFailureGiveupText('edit_file', {path: 'frontend/src/core/ui/tooltip.ts'}, state));
-});
-
-test('toolFailureToastText: 简短告知用户熔断与换策略', () => {
-    // 熔断状态只给被测字段 count → 桩放宽成 any
-    const text = toolFailureToastText('edit_file', {path: 'frontend/src/core/ui/tooltip.ts'}, {count: 3} as any);
-    assert.match(text, /frontend\/src\/core\/ui\/tooltip\.ts/);
-    assert.match(text, /连续失败 3 次/);
-    assert.match(text, /换策略/);
-    assert.ok(text.length < 120, 'toast 文案应简短');
-});
-
-// —— 阈值配置（0 = 关闭，有效最小 3）与动态 getter ——
-
-test('resolveToolFailureMax: 缺省回落 5，0 关闭，有效值钳到 3–20', () => {
-    assert.equal(resolveToolFailureMax(undefined), 5, '缺省 = 默认 5');
-    assert.equal(resolveToolFailureMax(null), 5);
-    assert.equal(resolveToolFailureMax(''), 5);
-    assert.equal(resolveToolFailureMax('abc'), 5, '非法值回落默认');
-    assert.equal(resolveToolFailureMax(0), 0, '显式 0 = 关闭');
-    assert.equal(resolveToolFailureMax('0'), 0);
-    assert.equal(resolveToolFailureMax(3), 3, '有效最小 3');
-    assert.equal(resolveToolFailureMax(2), 3, '低于最小钳到 3');
-    assert.equal(resolveToolFailureMax(5), 5);
-    assert.equal(resolveToolFailureMax('8'), 8, '数字字符串照常解析');
-    assert.equal(resolveToolFailureMax(999), 20, '高于上限钳到 20');
+    assert.deepEqual(guard.loopStats(), []);
 });
 
 test('阈值 0（关闭）时不记账、不拦截', () => {
     const guard = createToolFailureGuard({maxAttempts: 0});
     const args = {path: 'a.js'};
-    for (let i = 0; i < 10; i += 1) {
-        assert.equal(guard.recordFailure('edit_file', args, EDIT_ERR, 's1'), 0);
-    }
-    assert.equal(guard.shouldBlock('edit_file', args, 's1'), null);
+    for (let i = 0; i < 10; i += 1) guard.recordCall('edit_file', args, null, new Error(EDIT_ERR), 's1');
+    assert.equal(guard.checkCall('edit_file', args, 's1'), null);
     assert.deepEqual(guard.stats(), []);
+    assert.deepEqual(guard.loopStats(), []);
 });
 
 test('maxAttempts 传 getter：实时读配置，改阈值立即生效', () => {
     let configured = 5;
     const guard = createToolFailureGuard({maxAttempts: () => configured});
-    const args = {path: 'a.js'};
-    for (let i = 0; i < 3; i += 1) guard.recordFailure('edit_file', args, EDIT_ERR, 's1');
-    assert.equal(guard.shouldBlock('edit_file', args, 's1'), null, '阈值 5 时 3 次不拦');
+    // 每次换 oldString：只让失败桶累加，避免循环桶的探测先一步命中
+    for (let i = 0; i < 3; i += 1) {
+        guard.recordCall('edit_file', {path: 'a.js', oldString: 'x' + i}, null, new Error(EDIT_ERR), 's1');
+    }
+    assert.equal(guard.checkCall('edit_file', {path: 'a.js', oldString: 'z'}, 's1'), null, '阈值 5 时 3 次不拦');
     configured = 3;
-    assert.ok(guard.shouldBlock('edit_file', args, 's1'), '改成 3 后立即拦截');
+    const hit = guard.checkCall('edit_file', {path: 'a.js', oldString: 'z'}, 's1');
+    assert.ok(hit, '改成 3 后立即拦截');
+    assert.equal(hit.kind, 'failure');
     configured = 0;
-    assert.equal(guard.shouldBlock('edit_file', args, 's1'), null, '关掉后立即放行');
+    assert.equal(guard.checkCall('edit_file', {path: 'a.js', oldString: 'z'}, 's1'), null, '关掉后立即放行');
 });
 
-test('reset 清空全部计数（回合首轮调用，避免跨回合旧账累积）', () => {
+test('reset 清三态：失败桶 / 循环桶 / 被拦计数', () => {
     const guard = createToolFailureGuard({maxAttempts: 3});
     const args = {path: 'a.js'};
-    guard.recordFailure('edit_file', args, EDIT_ERR, 's1');
-    guard.recordFailure('edit_file', args, EDIT_ERR, 's1');
+    for (let i = 0; i < 3; i += 1) guard.recordCall('edit_file', args, null, new Error(EDIT_ERR), 's1');
+    assert.ok(guard.checkCall('edit_file', args, 's1'));
     guard.reset();
-    assert.equal(guard.recordFailure('edit_file', args, EDIT_ERR, 's1'), 1, '重置后重新从 1 计');
-    assert.equal(guard.shouldBlock('edit_file', args, 's1'), null);
+    assert.equal(guard.checkCall('edit_file', args, 's1'), null);
+    assert.deepEqual(guard.stats(), []);
+    assert.deepEqual(guard.loopStats(), []);
+    // 重置后第一次被拦必须是「第 1 次」，否则阶梯（1 通知 / 3 弹卡）会整体前移
+    for (let i = 0; i < 3; i += 1) guard.recordCall('edit_file', args, null, new Error(EDIT_ERR), 's1');
+    const hit = guard.checkCall('edit_file', args, 's1');
+    assert.equal(hit && hit.blockedCount, 1);
 });
 
-// —— 结果型失败：run_command 非零退出记账（ffmpeg 循环盲区） ——
+test('reset 带 sessionId 只清该会话（并行会话的账不能被别的会话起轮抹掉）', () => {
+    const guard = createToolFailureGuard({maxAttempts: 3});
+    const args = {path: 'a.js'};
+    for (let i = 0; i < 3; i += 1) guard.recordCall('edit_file', args, null, new Error(EDIT_ERR), 's1');
+    for (let i = 0; i < 3; i += 1) guard.recordCall('edit_file', args, null, new Error(EDIT_ERR), 's2');
+    assert.ok(guard.checkCall('edit_file', args, 's1'));
+    assert.ok(guard.checkCall('edit_file', args, 's2'));
+    guard.reset('s1');
+    assert.equal(guard.checkCall('edit_file', args, 's1'), null, 's1 的账已清');
+    assert.ok(guard.checkCall('edit_file', args, 's2'), 's2 正在跑的账必须保留');
+});
+
+// —— 结果型失败 ——
 
 const FFMPEG_RESULT = '命令：ffmpeg -i x.mp4\nShell：Git Bash · 退出码：127 · 用时：639 ms\nstderr：\n[mov @ 0x1] Invalid stream specifier: fg';
 
@@ -216,79 +202,414 @@ test('toolResultFailure: 同命令同类报错签名相同，不同报错签名�
     assert.notEqual(toolResultFailure('run_command', FFMPEG_RESULT), toolResultFailure('run_command', other));
     const sameTextOtherCode = FFMPEG_RESULT.replace('退出码：127', '退出码：1');
     assert.notEqual(toolResultFailure('run_command', FFMPEG_RESULT), toolResultFailure('run_command', sameTextOtherCode),
-        '退出码不同应视为不同类失败（127 参数错误 vs 1 通用错误），不能被数字归一合并');
+        '退出码不同应视为不同类失败（127 参数错误 vs 1 通用错误）');
+});
+
+test('toolResultFailure: 统一前缀与补丁形态', () => {
+    assert.equal(toolResultFailure('search_text', toolErrorText('DENY', '路径不在工作区范围')), 'code DENY');
+    assert.equal(toolResultFailure('ocr', toolErrorText('NO_BACKEND', '当前版本不支持')), 'code NO_BACKEND');
+    assert.equal(toolResultFailure('propose_patch', '【patch:error】code=PATCH_HUNK_CONFLICT retryable=yes\nx'),
+        'code PATCH_HUNK_CONFLICT');
+    assert.equal(toolResultFailure('propose_patch', '【patch:result】mode=atomic applied=0 skipped=0 added=0 removed=0'),
+        'patch no-apply');
+    assert.equal(toolResultFailure('propose_patch',
+        '【patch:result】mode=partial applied=0 skipped=0 added=0 removed=0 unselected=2'), null,
+    '用户取消勾选不算失败');
+    assert.equal(toolResultFailure('propose_patch',
+        '【patch:result】mode=partial applied=0 skipped=0 added=0 removed=0 unselected=2\n失败：x.js（写入失败）'),
+    'patch no-apply', '同时有文件真的失败时不能因为 unselected 就放过');
+    assert.equal(toolResultFailure('propose_patch',
+        '【patch:result】mode=atomic applied=1 skipped=0 added=1 removed=0\nPATCH_ROLLBACK_FAILED'), 'patch rollback-failed');
+    assert.equal(toolResultFailure('propose_patch', '【patch:preview】dry_run=yes files=2 applicable=2'), null);
+    assert.equal(toolResultFailure('propose_patch', '【patch:result】mode=atomic applied=2 skipped=0'), null);
+});
+
+test('toolErrorText: 前缀 + 原文照搬，retryable 只影响文案', () => {
+    const text = toolErrorText('DENY', '路径不在工作区范围');
+    assert.match(text, /^【tool:error】code=DENY retryable=no\n路径不在工作区范围$/);
+    assert.match(toolErrorText('PATCH_IO', 'x', true), /retryable=yes/);
 });
 
 test('结果型失败连续记录可达熔断阈值（修复 ffmpeg 循环盲区）', () => {
     const guard = createToolFailureGuard({maxAttempts: 3});
     const args = {command: 'ffmpeg -i x.mp4 out.mp4'};
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < 4; i += 1) {
         const sig = toolResultFailure('run_command', FFMPEG_RESULT);
         assert.ok(sig);
-        guard.recordFailure('run_command', args, sig, 's1');
+        guard.recordCall('run_command', args, FFMPEG_RESULT, null, 's1');
     }
-    assert.ok(guard.shouldBlock('run_command', args, 's1'), '非零退出连发应触发熔断');
+    const hit = guard.checkCall('run_command', args, 's1');
+    assert.ok(hit, '非零退出连发应触发熔断');
+    assert.equal(hit.kind, 'failure');
+    assert.ok(hit.count >= 3);
 });
 
-// —— 完全相同调用连发拦截 ——
+// —— 环境码桶：换参数撞同一堵墙 ——
 
-test('toolCallFingerprint: 同工具同参数同指纹，参数不同指纹不同', () => {
-    assert.equal(toolCallFingerprint('run_command', {command: 'ls'}), toolCallFingerprint('run_command', {command: 'ls'}));
-    assert.notEqual(toolCallFingerprint('run_command', {command: 'ls'}), toolCallFingerprint('run_command', {command: 'pwd'}));
-    assert.notEqual(toolCallFingerprint('run_command', {command: 'ls'}), toolCallFingerprint('read_file', {command: 'ls'}));
-});
-
-test('noteCall: 完全相同调用连发超上限返回指纹，参数变化即重置', () => {
+test('环境码失败忽略 scope：换 query / 换 path 仍累加到同一桶', () => {
+    assert.ok(ENV_ERROR_CODES.has('DENY'));
     const guard = createToolFailureGuard();
-    const args = {command: 'ffmpeg -i x.mp4 out.mp4'};
-    const limit = TOOL_FAILURE_GUARD_DEFAULTS.maxIdenticalCalls;
-    for (let i = 0; i < limit; i += 1) {
-        assert.equal(guard.noteCall('run_command', args, 's1'), null, '第 ' + (i + 1) + ' 次不应拦截');
+    for (let i = 0; i < MAX; i += 1) {
+        guard.recordCall('search_text', {path: 'p' + i, query: 'q' + i}, toolErrorText('DENY', '路径不在工作区范围'), null, 's1');
     }
-    assert.ok(guard.noteCall('run_command', args, 's1'), '超过上限应返回指纹拦截');
-    assert.equal(guard.noteCall('run_command', {command: 'ffmpeg -i y.mp4 out.mp4'}, 's1'), null, '参数变化重置计数');
+    const hit = guard.checkCall('search_text', {path: 'another', query: 'another'}, 's1');
+    assert.ok(hit, '换参数撞同一堵墙必须能熔断');
+    assert.equal(hit.kind, 'failure');
+    assert.equal(hit.count, MAX);
+    assert.match(String(hit.lastSig), /路径不在工作区范围/);
 });
 
-test('noteCall: 中间插别的工具即重置（只拦纯连发）', () => {
+test('环境码成功清零：A 拒 4 次 → B 成功 → C 再拒 1 次不熔断', () => {
+    const guard = createToolFailureGuard();
+    for (let i = 0; i < MAX - 1; i += 1) {
+        guard.recordCall('search_text', {path: 'a' + i}, toolErrorText('DENY', '路径不在工作区范围'), null, 's1');
+    }
+    guard.recordCall('search_text', {path: 'ok'}, '命中 3 处', null, 's1');
+    guard.recordCall('search_text', {path: 'c'}, toolErrorText('DENY', '路径不在工作区范围'), null, 's1');
+    assert.equal(guard.checkCall('search_text', {path: 'd'}, 's1'), null, '墙可能早就通了，不能拿旧账误熔断');
+});
+
+test('retryable=no 的确定性失败仍计数（只影响文案）', () => {
+    const guard = createToolFailureGuard();
+    for (let i = 0; i < MAX; i += 1) {
+        guard.recordCall('ocr', {path: 'p' + i}, toolErrorText('NO_BACKEND', '当前版本不支持', false), null, 's1');
+    }
+    assert.ok(guard.checkCall('ocr', {path: 'z'}, 's1'));
+});
+
+test('envFailureCode: 只认环境码', () => {
+    assert.equal(envFailureCode('code DENY'), 'DENY');
+    assert.equal(envFailureCode('code PATCH_HUNK_CONFLICT'), '');
+    assert.equal(envFailureCode('exit 127 fail'), '');
+    assert.equal(envFailureCode(''), '');
+});
+
+// —— 签名 ——
+
+test('toolCallSignature: 同输入同签名，键序不同同签名', () => {
+    const a = toolCallSignature('edit_file', {path: 'a.ts', oldString: 'x', newString: 'y'}, '', 'ok');
+    const b = toolCallSignature('edit_file', {newString: 'y', oldString: 'x', path: 'a.ts'}, '', 'ok');
+    assert.equal(a, b);
+    assert.match(a, /^[0-9a-f]{8}$/);
+});
+
+test('toolCallSignature: 仅耗时 / 内存地址不同 → 同签名；实质不同 → 异签名', () => {
+    const base = toolCallSignature('run_command', {command: 'npm test'}, '', '退出码：0 · 用时：12 ms\n[mov @ 0x1] ok');
+    const noisy = toolCallSignature('run_command', {command: 'npm test'}, '', '退出码：0 · 用时：785 ms\n[mov @ 0x2] ok');
+    assert.equal(base, noisy);
+    assert.notEqual(base, toolCallSignature('run_command', {command: 'npm test'}, '', '退出码：0\n全部通过 12 个用例'));
+    assert.notEqual(base, toolCallSignature('run_command', {command: 'npm test'}, 'exit 1', '退出码：0 · 用时：12 ms'));
+});
+
+test('toolCallSignature: 非字符串结果与循环引用都不抛错', () => {
+    assert.match(toolCallSignature('mcp__x', {q: 1}, '', {content: [{type: 'text', text: 'hi'}]}), /^[0-9a-f]{8}$/);
+    assert.match(toolCallSignature('mcp__x', {q: 1}, '', null), /^[0-9a-f]{8}$/);
+    const cyclic: any = {a: 1};
+    cyclic.self = cyclic;
+    assert.match(toolCallSignature('mcp__x', {q: 1}, '', cyclic), /^[0-9a-f]{8}$/);
+});
+
+test('normalizeToolResult: 不抹长十六进制串（git hash 是唯一区分项）', () => {
+    const sha = '3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c0d1e2f3a';
+    const a = normalizeToolResult('commit ' + sha + '\n作者：a');
+    const b = normalizeToolResult('commit 0000000000000000000000000000000000000000\n作者：a');
+    assert.ok(a.includes(sha), 'commit hash 必须保留');
+    assert.notEqual(a, b, '不同 commit 不能归一成同结果');
+});
+
+test('normalizeToolResult: 只抹地址形态的 0x，不抹颜色常量与时间戳', () => {
+    assert.equal(
+        normalizeToolResult('[mov @ 0x1] boom'),
+        normalizeToolResult('[mov @ 0x2] boom'),
+        '@ 0x… 是每次都会变的内存地址',
+    );
+    assert.notEqual(normalizeToolResult('color: 0xFF0000'), normalizeToolResult('color: 0x00FF00'),
+        '颜色常量是内容，抹掉会把改过的文件判成没变（误拦）');
+    assert.notEqual(normalizeToolResult('ts=2026-12-08T01:00:00Z ok'), normalizeToolResult('ts=2026-12-08T02:00:00Z ok'),
+        '时间戳变了说明内容变了：宁可漏检也不要误拦');
+});
+
+test('toolCallSignature: 前 64 KB 相同、之后不同 → 不同签名（大文件改动必须能感知）', () => {
+    const head = 'a'.repeat(70 * 1024);
+    const a = toolCallSignature('read_file', {path: 'big.ts'}, '', head + 'TAIL-1');
+    const b = toolCallSignature('read_file', {path: 'big.ts'}, '', head + 'TAIL-2');
+    assert.notEqual(a, b, '截断签名会把 4000 字之后的改动判成同结果（P0 误拦）');
+});
+
+// —— 参数语义归一 ——
+
+test('canonicalizeToolArgs: 默认值补齐让 {path} 与 {path, offset, limit} 同指纹', () => {
+    assert.equal(
+        canonicalizeToolArgs('read_file', {path: 'a.ts'}),
+        canonicalizeToolArgs('read_file', {path: 'a.ts', offset: 0, limit: 65536}),
+    );
+    assert.equal(
+        toolCallFingerprint('read_file', {path: 'a.ts'}),
+        toolCallFingerprint('read_file', {path: 'a.ts', offset: 0, limit: 65536}),
+    );
+});
+
+test('canonicalizeToolArgs: startLine+endLine 时 offset/limit 被忽略', () => {
+    assert.equal(
+        canonicalizeToolArgs('read_file', {path: 'a.ts', startLine: 1, endLine: 50}),
+        canonicalizeToolArgs('read_file', {path: 'a.ts', startLine: 1, endLine: 50, offset: 9, limit: 9}),
+    );
+});
+
+test('canonicalizeToolArgs: 路径归一（反斜杠 / ./ / 尾斜杠 / 盘符大小写）', () => {
+    const a = canonicalizeToolArgs('list_dir', {path: './frontend/src/'});
+    assert.equal(a, canonicalizeToolArgs('list_dir', {path: 'frontend/src'}));
+    assert.equal(
+        canonicalizeToolArgs('read_file', {path: 'D:\\repo\\a.ts'}),
+        canonicalizeToolArgs('read_file', {path: 'd:/repo/a.ts'}),
+    );
+});
+
+test('paramKeyOf: 超长指纹走全串哈希，尾部不同即不同桶键', () => {
+    const head = 'x'.repeat(2500);
+    const a = paramKeyOf(toolCallFingerprint('edit_file', {path: 'a.ts', oldString: head + 'AAA'}));
+    const b = paramKeyOf(toolCallFingerprint('edit_file', {path: 'a.ts', oldString: head + 'BBB'}));
+    assert.match(a, /^h:[0-9a-f]{8}$/);
+    assert.notEqual(a, b, '前 2000 字符相同、尾部不同不能被截断成同参数');
+});
+
+test('TOOL_PARAM_REGISTERED 覆盖 AI_TOOL_DEFS 全部带参工具（漏登记 = 静默漏检）', () => {
+    const defs: any = AI_TOOL_DEFS;
+    const withParams = Object.keys(defs).filter((name) => {
+        const params = defs[name] && defs[name].parameters;
+        return params && params.properties && Object.keys(params.properties).length > 0;
+    });
+    assert.ok(withParams.length > 50, '工具定义读取正常');
+    for (const name of withParams) {
+        assert.ok(TOOL_PARAM_REGISTERED.has(name),
+            '新增工具 ' + name + ' 必须在 TOOL_PARAM_REGISTERED 里登记（无默认值也要显式列出）');
+    }
+    // 反向：登记表里不许有拼错的工具名（否则守卫会以为某个真工具已登记）
+    for (const name of TOOL_PARAM_REGISTERED) {
+        assert.ok(defs[name], '登记表里的 ' + name + ' 不在 AI_TOOL_DEFS 中（拼写漂移？）');
+    }
+});
+
+test('TOOL_PARAM_DEFAULTS 的字面量必须等于执行体的真源常量（防止改值后静默漂移）', () => {
+    assert.equal((TOOL_PARAM_DEFAULTS.read_file as any).limit, AI_READ_MAX_CHARS,
+        'read_file 默认 limit 必须引用 AI_READ_MAX_CHARS 的值');
+    assert.equal((TOOL_PARAM_DEFAULTS.search_text as any).limit, SEARCH_DEFAULT_LIMIT,
+        'search_text 默认 limit 必须等于 SEARCH_DEFAULT_LIMIT');
+    assert.equal((TOOL_PARAM_DEFAULTS.search_text as any).outputMode, 'content',
+        '执行体默认 outputMode 是 content（normalizeSearchOptions）');
+});
+
+test('toolFailureScope: 只在 80 字符后才不同的深路径不能被并进同一个失败桶', () => {
+    const base = 'frontend/src/ai/' + 'very-long-directory/'.repeat(5);
+    const a = toolFailureScope('edit_file', {path: base + 'a.ts'});
+    const b = toolFailureScope('edit_file', {path: base + 'b.ts'});
+    assert.notEqual(a, b, '深路径并桶会让「改 5 个文件各错 1 次」被误熔断');
+    assert.equal(toolFailureScope('edit_file', {path: 'D:\\repo\\a.js'}), 'edit_file|D:/repo/a.js');
+});
+
+// —— 结果层：探测放行 ——
+
+test('结果重复：3 次同结果 → 第 4 次探测放行 → 第 5 次硬拦', () => {
+    const guard = createToolFailureGuard();
+    const args = {path: 'a.ts', offset: 0};
+    for (let i = 0; i < REPEAT; i += 1) guard.recordCall('read_file', args, '同样的正文', null, 's1');
+    const probe = guard.checkCall('read_file', args, 's1');
+    assert.ok(probe);
+    assert.equal(probe.kind, 'repeat-result');
+    assert.equal(probe.probe, true, '第 4 次必须是探测放行，不能直接拦');
+    assert.equal(probe.blockedCount, 0, '探测不计被拦次数');
+    guard.recordCall('read_file', args, '同样的正文', null, 's1');
+    const blocked = guard.checkCall('read_file', args, 's1');
+    assert.ok(blocked);
+    assert.equal(blocked.probe, undefined);
+    assert.equal(blocked.blockedCount, 1);
+});
+
+test('探测结果变化 → 结果计数与探测标记一起重置', () => {
+    const guard = createToolFailureGuard();
+    const args = {path: 'a.ts'};
+    for (let i = 0; i < REPEAT; i += 1) guard.recordCall('read_file', args, '旧正文', null, 's1');
+    assert.equal(guard.checkCall('read_file', args, 's1')!.probe, true);
+    guard.recordCall('read_file', args, '文件被别的会话改了', null, 's1');
+    assert.equal(guard.checkCall('read_file', args, 's1'), null, '世界变了就该放行');
+});
+
+test('写类工具成功后清该会话循环桶', () => {
+    const guard = createToolFailureGuard();
+    for (let i = 0; i < 3; i += 1) guard.recordCall('read_file', {path: 'a.ts'}, '正文', null, 's1');
+    guard.recordCall('edit_file', {path: 'a.ts', oldString: 'a', newString: 'b'}, '已修改', null, 's1');
+    assert.equal(guard.checkCall('read_file', {path: 'a.ts'}, 's1'), null);
+});
+
+test('别的工具插入不重置循环桶（带间隔的循环也要抓得住）', () => {
+    const guard = createToolFailureGuard();
+    const args = {query: 'foo', path: ''};
+    for (let i = 0; i < 3; i += 1) {
+        guard.recordCall('search_text', args, '同样的 N 条命中', null, 's1');
+        guard.recordCall('read_file', {path: 'x.ts'}, '正文', null, 's1');
+    }
+    const probe = guard.checkCall('search_text', args, 's1');
+    assert.ok(probe, '被 read_file 隔开也必须能检出（session-mxddwwej2tys9 的形态）');
+    assert.equal(probe.probe, true);
+});
+
+// —— 观察类与参数兜底 ——
+
+test('观察类工具同参数结果在变，不被参数兜底误杀（且 paramCount 真的被重置）', () => {
+    assert.ok(OBSERVE_TOOLS.has('read_file'));
+    const guard = createToolFailureGuard();
+    const args = {path: 'a.ts'};
+    for (let i = 0; i < PARAM_CAP + 4; i += 1) guard.recordCall('read_file', args, '第 ' + i + ' 版正文', null, 's1');
+    assert.equal(guard.checkCall('read_file', args, 's1'), null, 'git status 类观察不该被「同参数 8 次」拦');
+    // 只断言「不拦」会假绿（repeat-params 对观察类本来就不生效）——必须钉住计数确实归 1
+    assert.equal(guard.loopStats()[0].paramCount, 1, '结果变化必须把 paramCount 重置为 1');
+});
+
+test('非观察类同参数第 9 次命中参数兜底', () => {
     const guard = createToolFailureGuard();
     const args = {command: 'npm test'};
-    guard.noteCall('run_command', args, 's1');
-    guard.noteCall('run_command', args, 's1');
-    guard.noteCall('read_file', {path: 'a.js'}, 's1');
-    assert.equal(guard.noteCall('run_command', args, 's1'), null, '隔了一次别的工具应重新计数');
+    for (let i = 0; i < PARAM_CAP; i += 1) guard.recordCall('run_command', args, '进度 ' + i, null, 's1');
+    const hit = guard.checkCall('run_command', args, 's1');
+    assert.ok(hit);
+    assert.equal(hit.kind, 'repeat-params');
+    assert.equal(hit.count, PARAM_CAP);
 });
 
-test('noteCall: 轮询类工具豁免，阈值关闭时停用', () => {
-    const guard = createToolFailureGuard();
-    for (let i = 0; i < 10; i += 1) {
-        assert.equal(guard.noteCall('check_command', {jobId: 'bg-1'}, 's1'), null);
-        assert.equal(guard.noteCall('wait_agent', {}, 's1'), null);
+test('豁免名单只作用于循环桶，失败桶照常累加', () => {
+    assert.ok(IDENTICAL_CALL_EXEMPT.has('wait_agent'));
+    const guard = createToolFailureGuard({maxAttempts: 3});
+    for (let i = 0; i < 3; i += 1) {
+        guard.recordCall('wait_agent', {timeoutSec: 30}, '仍然在跑', null, 's1');
     }
-    const off = createToolFailureGuard({maxAttempts: 0});
-    for (let i = 0; i < 10; i += 1) {
-        assert.equal(off.noteCall('run_command', {command: 'ls'}, 's1'), null);
+    assert.equal(guard.checkCall('wait_agent', {timeoutSec: 30}, 's1'), null, '等待类重复调用不拦');
+    assert.deepEqual(guard.loopStats(), [], '豁免工具不进循环桶');
+    for (let i = 0; i < 3; i += 1) {
+        guard.recordCall('wait_agent', {timeoutSec: 30}, null, new Error('等待超时'), 's1');
     }
+    assert.equal(guard.checkCall('wait_agent', {timeoutSec: 30}, 's1')!.kind, 'failure');
 });
 
-test('noteCall: 按会话隔离，reset 一并清连发计数', () => {
+// —— 被拦计数（接管卡的触发依据） ——
+
+test('blockedCount 只在硬拦时递增', () => {
     const guard = createToolFailureGuard();
-    const args = {command: 'ls'};
-    const limit = TOOL_FAILURE_GUARD_DEFAULTS.maxIdenticalCalls;
-    for (let i = 0; i < limit; i += 1) guard.noteCall('run_command', args, 's1');
-    assert.equal(guard.noteCall('run_command', args, 's2'), null, '另一会话不受影响');
-    guard.reset();
-    assert.equal(guard.noteCall('run_command', args, 's1'), null, 'reset 后重新计数');
+    const args = {path: 'a.ts'};
+    for (let i = 0; i < 3; i += 1) guard.recordCall('read_file', args, '正文', null, 's1');
+    assert.equal(guard.checkCall('read_file', args, 's1')!.blockedCount, 0, '探测不计');
+    guard.recordCall('read_file', args, '正文', null, 's1');
+    assert.equal(guard.checkCall('read_file', args, 's1')!.blockedCount, 1);
+    assert.equal(guard.checkCall('read_file', args, 's1')!.blockedCount, 2);
+    assert.equal(guard.checkCall('read_file', args, 's1')!.blockedCount, 3);
 });
 
-test('toolIdenticalCallText / toolIdenticalNotice: 极简结果 + 强提示应用消息', () => {
-    const text = toolIdenticalCallText();
-    assert.match(text, /重复调用拦截/);
-    assert.match(text, /不要原样重试/);
-    assert.ok(text.length < 120, 'tool 结果应极简');
-    const notice = toolIdenticalNotice('run_command', 4);
-    assert.equal(notice.kind, 'tool-failure');
-    assert.equal(notice.label, '重复调用拦截 · run_command');
+test('DENY 换参数场景仍能累积到 3 次被拦（否则接管卡永不出现）', () => {
+    const guard = createToolFailureGuard();
+    for (let i = 0; i < MAX; i += 1) {
+        guard.recordCall('search_text', {query: 'q' + i}, toolErrorText('DENY', '路径不在工作区范围'), null, 's1');
+    }
+    assert.equal(guard.checkCall('search_text', {query: 'a'}, 's1')!.blockedCount, 1);
+    assert.equal(guard.checkCall('search_text', {query: 'b'}, 's1')!.blockedCount, 2);
+    assert.equal(guard.checkCall('search_text', {query: 'c'}, 's1')!.blockedCount, 3);
+});
+
+test('resetBlocked 只清该会话；无参清全部', () => {
+    const guard = createToolFailureGuard();
+    const args = {path: 'a.ts'};
+    for (let i = 0; i < 3; i += 1) guard.recordCall('read_file', args, '正文', null, 's1');
+    assert.equal(guard.checkCall('read_file', args, 's1')!.blockedCount, 0, '探测不算被拦');
+    guard.recordCall('read_file', args, '正文', null, 's1');
+    assert.equal(guard.checkCall('read_file', args, 's1')!.blockedCount, 1);
+    guard.resetBlocked('s2');
+    assert.equal(guard.checkCall('read_file', args, 's1')!.blockedCount, 2, '别的会话不受影响');
+    guard.resetBlocked('s1');
+    assert.equal(guard.checkCall('read_file', args, 's1')!.blockedCount, 1, '继续观察后重新从 1 计');
+    guard.resetBlocked();
+    assert.equal(guard.checkCall('read_file', args, 's1')!.blockedCount, 1);
+});
+
+// —— 文案 ——
+
+test('toolFailureGiveupText: 含路径、次数、强制指令语气与换策略指引', () => {
+    const text = toolFailureGiveupText('edit_file', {path: 'frontend/src/core/ui/tooltip.ts'}, {count: 3, sig: '未找到 oldstring'});
+    assert.match(text, /frontend\/src\/core\/ui\/tooltip\.ts/);
+    assert.match(text, /连续失败 3 次/);
+    assert.match(text, /强制指令/);
+    assert.match(text, /禁止再用相同或相近的参数重试/);
+    assert.match(text, /read_file/);
+    assert.match(text, /write_file/);
+});
+
+test('toolFailureGiveupText: propose_patch 分支保留「改用逐文件修改」的知识', () => {
+    const text = toolFailureGiveupText('propose_patch', {patch: 'x'}, {count: 5, sig: 'patch hunk_conflict'});
+    assert.match(text, /write_file \/ edit_file 逐文件修改/);
+    assert.match(text, /不要重复提交同一补丁/);
+});
+
+test('toolFailureToolResultText: 极简，指向随后的应用消息，不重复完整指引', () => {
+    const text = toolFailureToolResultText();
+    assert.match(text, /不要重试/);
+    assert.match(text, /应用消息/);
+    assert.ok(text.length < 100, 'tool 结果应极简，避免与应用消息重复占上下文');
+    assert.doesNotMatch(text, /read_file|write_file/, '换策略指引只在应用消息里给一次');
+});
+
+test('toolRepeatResultText: 结果型与参数型分开措辞，都极简', () => {
+    const resultText = toolRepeatResultText('repeat-result', 4);
+    assert.match(resultText, /已执行 4 次、结果完全相同/);
+    assert.match(resultText, /不要原样重试/);
+    const paramText = toolRepeatResultText('repeat-params', 8);
+    assert.match(paramText, /已调用 8 次/);
+    assert.ok(resultText.length < 160 && paramText.length < 160);
+});
+
+test('toolRepeatResultNotice: 失败态换成失败三件套，非失败态给换策略路径', () => {
+    const failed = toolRepeatResultNotice('edit_file', 4, true);
+    assert.equal(failed.kind, 'tool-failure');
+    assert.equal(failed.urgent, true);
+    assert.match(failed.content, /完全相同的参数调用 4 次/);
+    assert.match(failed.content, /重读该文件/);
+    assert.match(failed.content, /重新构造 oldString/);
+    const plain = toolRepeatResultNotice('read_file', 4, false);
+    assert.match(plain.content, /直接使用已有结果/);
+    assert.doesNotMatch(plain.content, /重新构造 oldString/);
+});
+
+test('toolProbeNotice: 说明已放行、下次会停，并给出换策略建议', () => {
+    const notice = toolProbeNotice('read_file', 3);
+    assert.match(notice.content, /本次已作为探测放行/);
+    assert.match(notice.content, /下一次调用将被停止执行/);
     assert.equal(notice.urgent, true);
-    assert.match(notice.content, /完全相同的参数连续调用 4 次/);
-    assert.match(notice.content, /禁止再用相同参数/);
+});
+
+test('toolFailureNotice: urgent 应用消息 payload，content 是完整强提示', () => {
+    const state = {count: 3, sig: '未找到 oldstring'};
+    const notice = toolFailureNotice('edit_file', {path: 'frontend/src/core/ui/tooltip.ts'}, state);
+    assert.equal(notice.kind, 'tool-failure');
+    assert.equal(notice.label, '工具熔断 · edit_file');
+    assert.equal(notice.urgent, true);
+    assert.equal(notice.content, toolFailureGiveupText('edit_file', {path: 'frontend/src/core/ui/tooltip.ts'}, state));
+});
+
+test('toolFailureToastText: 简短告知用户熔断与换策略', () => {
+    const text = toolFailureToastText('edit_file', {path: 'frontend/src/core/ui/tooltip.ts'}, {count: 3} as any);
+    assert.match(text, /frontend\/src\/core\/ui\/tooltip\.ts/);
+    assert.match(text, /连续失败 3 次/);
+    assert.match(text, /换策略/);
+    assert.ok(text.length < 120, 'toast 文案应简短');
+});
+
+// —— 阈值配置 ——
+
+test('resolveToolFailureMax: 缺省回落 5，0 关闭，有效值钳到 3–20', () => {
+    assert.equal(resolveToolFailureMax(undefined), 5, '缺省 = 默认 5');
+    assert.equal(resolveToolFailureMax(null), 5);
+    assert.equal(resolveToolFailureMax(''), 5);
+    assert.equal(resolveToolFailureMax('abc'), 5, '非法值回落默认');
+    assert.equal(resolveToolFailureMax(0), 0, '显式 0 = 关闭');
+    assert.equal(resolveToolFailureMax('0'), 0);
+    assert.equal(resolveToolFailureMax(3), 3, '有效最小 3');
+    assert.equal(resolveToolFailureMax(2), 3, '低于最小钳到 3');
+    assert.equal(resolveToolFailureMax(5), 5);
+    assert.equal(resolveToolFailureMax('8'), 8, '数字字符串照常解析');
+    assert.equal(resolveToolFailureMax(999), 20, '高于上限钳到 20');
 });

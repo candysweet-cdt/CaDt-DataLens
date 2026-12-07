@@ -49,8 +49,6 @@ type TurnStreamRef = {
     toolCalls: Map<string, {name?: string; arguments?: unknown}>;
     /** 本轮 id（思考循环守卫的接管 key 用它）。 */
     roundId?: string;
-    /** 思考循环守卫的静默截止时刻（守卫自己往流上挂）。 */
-    loopGuardDisarmedUntil?: number;
     /** 本轮实际生效的模型（提示行显示「生成中 · 模型名」）。 */
     profileCfg?: {model?: string} | null;
 };
@@ -266,9 +264,11 @@ export type TurnPorts = {
     round: {
         finishStream: (stream: unknown) => void;
         notifyDesktop: (options: {kind: string; title: string; body: string; sessionId?: string}) => void;
+        /** 失败标记：写 session.unread='error'（force 绕过「正在看该会话就不标」的抑制），列表红点 */
+        markSessionFailed: (session: SessionLike) => void;
     };
-    /** 思考循环守卫的两个常量（宿主 const 数值，构造期快照安全）。 */
-    guardCfg: {timeoutSec: number; recheckMs: number};
+    /** 思考循环卡的超时来源（getter：实时读「提问超时」设置；0 = 不限时 → 工厂侧兜底 120 s）。 */
+    guardCfg: {timeoutSec: () => number};
     /** 工具卡渲染与多宿主落点（宿主能力）。 */
     cards: {
         toolMessage: (host: Element, message: unknown, options: unknown, session: SessionLike) => void;
@@ -392,13 +392,20 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     const flash = ports.stop.flash;
     const regenerateLast = ports.actions.regenerateLast;
     const notifyDesktop = ports.round.notifyDesktop;
+    const markSessionFailed = ports.round.markSessionFailed;
     const finishStream = ports.round.finishStream;
     const hostContainer = ports.cards.hostOf;
     const hasHost = ports.cards.hasHost;
     const renderSideChatInto = ports.cards.sideChatInto;
     const renderToolMessage = ports.cards.toolMessage;
-    const LOOP_GUARD_TIMEOUT_SEC = ports.guardCfg.timeoutSec;
-    const LOOP_GUARD_RECHECK_MS = ports.guardCfg.recheckMs;
+    const LOOP_GUARD_FALLBACK_SEC = 120;
+    // 思考循环卡的超时跟设置里的「提问超时」走（构造期只存 getter，改设置立即生效）。
+    // 思考是流式、没有工具轮那样的天然阻塞点，所以 0（不限时）不能真的无限挂——
+    // 落一个明确兜底并写进卡面底注（同一个数，别在两处各写一份）。
+    function loopGuardTimeoutSec(): number {
+        const asked = Math.max(0, Number(ports.guardCfg.timeoutSec()) || 0);
+        return asked > 0 ? asked : LOOP_GUARD_FALLBACK_SEC;
+    }
 
     // ---------- 会话级查询（工单点名：搬走后主文件留同名薄转发） ----------
 
@@ -985,6 +992,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     // ---------- 思考循环守卫 ----------
 
     function requestLoopGuardTakeover(s: any, assistant: any, stats: any, onScreen: any): void {
+        const timeoutSec = loopGuardTimeoutSec();
         let request: any = null;
         try {
             request = systemTakeoverHost.request({
@@ -994,12 +1002,12 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
                 priority: 100,
                 title: '检测到思考循环',
                 detail: loopGuardStatsText(stats),
-                meta: LOOP_GUARD_TIMEOUT_SEC + ' 秒内未选择将停止本轮；继续观察后 2 分钟内仍重复也会自动停止。',
+                meta: timeoutSec + ' s后自动停止本轮',
                 actions: [
                     {value: 'stop', label: '停止本轮', default: true, tone: 'danger'},
-                    {value: 'continue', label: '继续观察'},
+                    {value: 'continue', label: '继续观察', tone: 'primary'},
                 ],
-                timeoutSec: LOOP_GUARD_TIMEOUT_SEC,
+                timeoutSec,
                 timeoutValue: 'stop',
             });
         } catch (e: any) {
@@ -1018,7 +1026,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
                 kind: 'error',
                 title: '检测到思考循环',
                 body: (session && session.title || '会话') + ' · ' + loopGuardStatsText(stats) +
-                    LOOP_GUARD_TIMEOUT_SEC + ' 秒未确认将停止本轮',
+                    timeoutSec + ' s后自动停止本轮',
                 sessionId: s.sessionId,
             });
         }
@@ -1042,15 +1050,16 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             return;
         }
         if (outcome.value === 'continue') {
+            // 「继续观察」= 关掉这张卡，没有定时器：同一条消息不再重挂卡（guard.state 挡住），
+            // 下一轮由新一轮的守卫重新判定。
             assistant.guard = Object.assign({}, guard, {
                 state: 'continued',
                 action: 'continue',
                 source: outcome.source,
                 answeredAt,
             });
-            s.loopGuardDisarmedUntil = answeredAt + LOOP_GUARD_RECHECK_MS;
             persistSessions();
-            noteForSession(s.sessionId, '已继续观察；2 分钟后仍在重复思考将自动停止本轮');
+            noteForSession(s.sessionId, '已继续观察；若仍陷入重复思考，可随时手动停止本轮');
             const curContinued = currentSession();
             if (isOpen() && curContinued && curContinued.id === s.sessionId) scheduleStreamRender(s);
             return;
@@ -1062,9 +1071,28 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             answeredAt,
         });
         persistSessions();
-        noteForSession(s.sessionId, outcome.source === 'timeout'
-            ? '思考循环：' + LOOP_GUARD_TIMEOUT_SEC + ' 秒未确认，已停止本轮'
-            : '思考循环：已停止本轮', true);
+        if (outcome.source === 'timeout') {
+            // 超时 = 没人处理，算失败：会话列表红点 + 桌面通知（用户主动点停的不标失败）
+            const session = sessionById(s.sessionId);
+            try {
+                if (session) markSessionFailed(session);
+            } catch {
+                // 失败标记写不进去也不能拦住停轮
+            }
+            try {
+                notifyDesktop({
+                    kind: 'error',
+                    title: '思考循环：超时已停止本轮',
+                    body: (session && session.title || '会话') + ' · 长时间未确认，已自动停止本轮',
+                    sessionId: s.sessionId,
+                });
+            } catch {
+                // 超时通知是尽力而为：发不出去仍要停轮
+            }
+            noteForSession(s.sessionId, '思考循环：等待超时，已停止本轮', true);
+        } else {
+            noteForSession(s.sessionId, '思考循环：已停止本轮', true);
+        }
         if (!s.finished) stopGeneration(s);
     }
 
@@ -1093,21 +1121,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             }
             return;
         }
-        if (guard && (guard.state === 'pending' || guard.state === 'stopped')) return;
-        if (guard && guard.state === 'continued') {
-            const until = Number(s.loopGuardDisarmedUntil) || 0;
-            if (Date.now() < until) return;
-            assistant.guard = Object.assign({}, guard, {
-                state: 'stopped',
-                action: 'stop',
-                source: 'recheck',
-                answeredAt: Date.now(),
-            });
-            persistSessions();
-            noteForSession(s.sessionId, '思考循环：继续观察后仍在重复，已自动停止本轮', true);
-            if (!s.finished) stopGeneration(s);
-            return;
-        }
+        if (guard && (guard.state === 'pending' || guard.state === 'stopped' || guard.state === 'continued')) return;
         requestLoopGuardTakeover(s, assistant, stats, onScreen);
     }
 

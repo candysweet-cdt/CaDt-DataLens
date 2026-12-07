@@ -1,62 +1,304 @@
-// ai-tool-failure-guard.ts：工具连续失败熔断（纯逻辑，无 DOM）。
-// 背景：主对话没有工具轮硬上限（AI_TOOL_ROUND_LIMIT 只是轻提醒），模型在 edit_file 的
-// oldString 不匹配时会反复重试同一处替换，直到用户手动介入才停（实测）。
-// 按「会话 + 工具名 + 目标路径」记失败，只有错误签名与上次相同才累加；达到阈值后
-// 直接返回强提示拦截（不再执行、不再 throw），成功或换路径自动清零。
-// 与 propose_patch 的 patchAttempts 同源思路，但覆盖所有工具而非只管补丁。
-// 另有两类补充（2026-12-07 ffmpeg 循环实测）：
-// ① 结果型失败——run_command 非零退出是正常返回的字符串而非抛错，只认抛错会漏记
-//    且被 recordSuccess 清零，见 toolResultFailure；
-// ② 完全相同调用连发——同工具同参数重复调用、结果不会变，见 noteCall；
-// ③ 通用 hash 循环检测（2026-12-07）：工具名 + 规范化参数 + 退出码 + 归一化结果
-//    算签名，窗口内同签名重复达阈值即拦截——成功路径的重复调用同样能检出
-//    （同参数搜索被 read_file 隔开反复调用实测）。
+// ai-tool-failure-guard.ts：工具失败熔断 + 通用循环检测（纯逻辑，无 DOM）。
+//
+// 三代能力叠在同一个 guard 里（方案见 docs/finished-plans/ai-tool-loop-hash-guard.md）：
+// ① 失败熔断——按「会话 + 工具 + 目标 scope + 错误签名」计数，阈值 toolFailureMax（默认 5，0 关闭）；
+//    结果型失败（run_command 非零退出、补丁不落盘、拒绝类 tool:error）与抛错同样记账；
+// ② 结果重复——同参数桶内结果签名不变达 3 次后，第 4 次「探测放行」（照常执行、只投提示），
+//    仍相同则第 5 次硬拦。探测是必需的：被拦的调用不执行就永远学不到「文件被别的会话改了」；
+// ③ 参数兜底——非观察类工具同参数累计 8 次硬拦（结果含进度条等噪声、结果层失效时的最后一道）。
+//
+// 双桶不合并是刻意的：失败桶按 scope 分（粗粒度，同路径换 oldString 仍累加，靠测试钉住），
+// 循环桶按参数指纹分（细粒度，参数全同才算重复）。合并的是接口、生命周期与开关。
+//
+// 失败表达统一：拒绝类失败以 `【tool:error】code=DENY …` 前缀返回（与补丁的 `【patch:error】` 同构），
+// 否则「权限拒绝」会被当成成功清零——模型换 query 反复撞同一堵墙时两套防线都看不见。
+//
+// 循环桶和失败桶都按 sessionId 隔离；拦截提示只投主会话信箱（子代理有自己的收件箱）。
 
 // 注入配置与工具参数的动态对象，逐字段在消费处收窄。
 type Dict = Record<string, any>;
-interface GuardState {sig: string, count: number}
+interface GuardState {sig: string, count: number, text?: string}
+interface LoopBucket {
+    paramCount: number;    // 同参数累计次数（观察类会被结果变化重置）
+    resultSig: string;     // 最近一次结果签名
+    resultCount: number;   // 连续同结果次数
+    probed: boolean;       // 已探测放行过（下一次同结果即硬拦）
+    failed: boolean;       // 最近一次结果是否失败（决定文案走失败指引）
+}
 interface GuardOptions {maxAttempts?: unknown | (() => unknown)}
+export interface GuardCallResult {
+    kind: 'failure' | 'repeat-result' | 'repeat-params';
+    count: number;
+    lastSig?: string;
+    failed?: boolean;
+    probe?: boolean;
+    blockedCount: number;
+}
 
 export const TOOL_FAILURE_GUARD_DEFAULTS = Object.freeze({
-    maxAttempts: 5,   // 默认阈值（设置缺省时）
-    minAttempts: 3,   // 有效最小值（设置项允许 0 = 关闭，非零时至少 3）
+    maxAttempts: 5,          // 默认失败阈值（设置缺省时）
+    minAttempts: 3,          // 有效最小值（设置项允许 0 = 关闭，非零时至少 3）
     maxAttemptsCap: 20,
-    // 完全相同调用连发上限：同一工具同一参数连续调用超过此数即拦截（与失败阈值同开关）。
-    maxIdenticalCalls: 3,
+    maxRepeatResultCalls: 3, // 同参数同结果达到此数 → 下一次探测放行、再下一次硬拦
+    maxRepeatParamCalls: 8,  // 非观察类工具的同参数兜底（观察类靠结果层，不靠它）
 });
 
-// 连发拦截豁免：轮询/等待类工具的重复调用是设计语义（等后台作业、等子代理），
-// 参数相同但每次结果都可能不同，拦了会把正常等待打断。
+// 循环检测豁免：轮询/等待类工具的重复调用是设计语义（等后台作业、等子代理），
+// 参数相同但每次结果都可能不同，拦了会把正常等待打断。只豁免循环桶，失败桶照常记账。
 export const IDENTICAL_CALL_EXEMPT = Object.freeze(new Set([
     'check_command', 'wait_agent', 'check_gen', 'timer_list', 'agent_tree',
 ]));
 
-// 完全相同调用的指纹：工具名 + 参数 JSON。参数键序由模型生成、同一调用文本稳定，
-// 不做键排序归一（避免为排序引入全量序列化开销）；超长参数截断防指纹膨胀。
-export function toolCallFingerprint(name: unknown, args: unknown): string {
-    let text = '';
-    try {
-        text = JSON.stringify(args == null ? null : args) || '';
-    } catch (e) {
-        text = String(args == null ? '' : args);
+// 观察类：结果在变就是每次都有新信息（git status、文件被外部改动），因此结果变化时
+// paramCount 一并重置——拿「同参数 8 次」硬拦它们是纯误杀。宁可漏检，不要误杀。
+export const OBSERVE_TOOLS = Object.freeze(new Set([
+    'read_file', 'list_dir', 'glob', 'search_text', 'code_outline',
+    'read_image', 'read_video', 'web_fetch', 'web_search',
+]));
+
+// 环境型失败码：换参数、换路径都没用（权限墙 / 没工作区 / 后端不支持），
+// 所以这类失败桶的 key 忽略 scope，让「换 query 撞同一堵墙」能累加。
+export const ENV_ERROR_CODES = Object.freeze(new Set([
+    'DENY', 'NO_WORKSPACE', 'NO_BACKEND', 'NO_SESSION',
+]));
+
+// 写类工具：成功后该会话的循环桶整体作废（世界变了，之前的结果不再可信）。
+// 这是优化而非兜底——兜底是结果层的「探测放行」，它覆盖得了「别人改」。
+export const WRITE_TOOLS = Object.freeze(new Set([
+    'write_file', 'edit_file', 'propose_patch', 'delete_path',
+]));
+
+// 参数里按路径语义归一的键（相对/绝对、正反斜杠、./ 与重复斜杠、尾斜杠）。
+const PATH_KEYS = Object.freeze(new Set([
+    'path', 'paths', 'filePath', 'file', 'cwd', 'root', 'outputPath', 'target',
+]));
+
+// 各工具「执行体真正使用的默认值」——只登记能对着实现/描述核实的，不凭工具描述猜。
+// 目的：让 {path} 与 {path, offset:0, limit:65536} 落到同一个参数桶（「重复读同一范围」漏检的根）。
+// 未登记的带参工具必须在 TOOL_PARAM_REGISTERED 里显式出现（= 确认过无需归一）。
+export const TOOL_PARAM_DEFAULTS: Record<string, Record<string, unknown> | null> = Object.freeze({
+    read_file: {offset: 0, limit: 65536},
+    list_dir: {depth: 1},
+    code_outline: {action: 'read', offset: 0, limit: 200, sectionsOnly: false},
+    search_text: {
+        offset: 0, limit: 50, regex: false, context: 0, caseSensitive: false, wholeWord: false,
+        outputMode: 'content', includeIgnored: false,
+    },
+});
+
+// 已登记「参数归一」判定的工具全集（有默认值的在上面，其余为确认无需归一）。
+// 守卫测试按 AI_TOOL_DEFS 双向核对：新增带参工具漏登记 = 静默漏检，编译期完全看不见。
+export const TOOL_PARAM_REGISTERED = Object.freeze(new Set([
+    'list_dir', 'read_file', 'code_outline', 'read_image', 'read_video', 'search_text', 'glob',
+    'memory_read', 'memory_write', 'query_app_action', 'preference_write', 'preference_remove',
+    'skill_use', 'session_history', 'session_search', 'session_read', 'notify_send',
+    'reminder_add', 'reminder_update', 'reminder_remove', 'start_timer', 'stop_timer',
+    'write_worklog', 'plan_mode', 'submit_plan', 'ask_user', 'app_control', 'propose_patch',
+    'worktree_manage', 'write_file', 'edit_file', 'delete_path', 'todo_write', 'run_command',
+    'background_command', 'check_command', 'stop_command', 'schedule_create', 'schedule_delete',
+    'schedule_toggle', 'spawn_agent', 'agent_send', 'agent_stop', 'session_list', 'session_send',
+    'agent_compact', 'wait_agent', 'web_search', 'web_fetch', 'generate_image', 'generate_video',
+    'check_gen', 'browser_navigate', 'browser_click', 'browser_type', 'browser_press_key',
+    'browser_wait', 'browser_scroll', 'browser_hover', 'browser_select', 'browser_evaluate',
+    'browser_resize', 'hidden_browser_read', 'env_create', 'ocr', 'text_to_speech',
+    'transcribe_audio', 'terminal', 'windows_control_mode', 'cognition_read', 'cognition_edit',
+    'cognition_status', 'orchestration_plan', 'orchestration_report', 'orchestration_status',
+    'orchestration_control',
+]));
+
+// FNV-1a 32 位（手写，体积预算 0）：签名与桶键都用它。
+export function fnv1a(text: unknown): string {
+    const s = String(text == null ? '' : text);
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i += 1) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619) >>> 0;
     }
-    return String(name) + '|' + text.slice(0, 500);
+    return h.toString(16).padStart(8, '0');
 }
 
-// 结果型失败判定：返回错误签名（非空字符串）表示这次工具结果应记为失败，null 表示成功。
-// 只覆盖 run_command：非零退出码是正常返回的字符串而非抛错（command-bundle.ts），
-// 只认抛错会漏记且被 recordSuccess 清零——ffmpeg 参数错误连发 100+ 次实测即此盲区。
-// 签名 = 退出码（原样保留在骨架里，127 与 1 是不同类）+ stderr 首行骨架：
-// 同一命令同类报错归一后相同，不同报错互不累加。
+/**
+ * 拒绝类失败的统一文本（与补丁的 `【patch:error】` 同构）。
+ * 只加前缀、不改 message 原文——这些文本同时进工具卡片与审批提示，内容不能变形。
+ * `retryable` 只影响文案，不影响记账：熔断是给「看到不可重试还要试」的模型兜底的。
+ */
+export function toolErrorText(code: string, message: unknown, retryable?: boolean): string {
+    return '【tool:error】code=' + String(code || 'UNKNOWN') + ' retryable=' + (retryable ? 'yes' : 'no')
+        + '\n' + String(message == null ? '' : message);
+}
+
+// 路径值归一：反斜杠→正斜杠、折叠重复斜杠、去 ./ 段与尾斜杠、盘符大写。
+// 不做 .. 解析（需要 root 才能正确解析，交给执行体）。
+function normalizePathValue(value: string): string {
+    const raw = value.replace(/\\/g, '/').replace(/\/{2,}/g, '/');
+    const drive = /^([a-zA-Z]):\//.exec(raw);
+    const absolute = !drive && raw.startsWith('/');
+    const rest = drive ? raw.slice(3) : (absolute ? raw.slice(1) : raw);
+    const joined = rest.split('/').filter((seg) => seg !== '' && seg !== '.').join('/');
+    if (drive) return drive[1].toUpperCase() + ':/' + joined;
+    if (absolute) return '/' + joined;
+    return joined;
+}
+
+// 递归排序键后序列化（键序无关，防模型换键序绕过参数桶）。
+function stableJson(value: unknown): string {
+    try {
+        return JSON.stringify(sortDeep(value)) || '';
+    } catch {
+        return String(value == null ? '' : value);
+    }
+}
+
+function sortDeep(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map((item) => sortDeep(item));
+    if (value && typeof value === 'object') {
+        const out: Dict = {};
+        for (const key of Object.keys(value as Dict).sort()) {
+            const item = (value as Dict)[key];
+            if (item === undefined) continue;
+            out[key] = sortDeep(item);
+        }
+        return out;
+    }
+    return value;
+}
+
+/**
+ * 参数语义归一（治「同一范围两种写法」）。
+ * 排序键 → 补执行体默认值 → 互斥规则（read_file 的 startLine/endLine 覆盖 offset/limit）
+ * → 路径归一 → 补丁全文哈希化（256 KB 不必整串序列化两次，也避掉截断碰撞）。
+ * 未登记工具走原样，不猜语义。
+ */
+export function canonicalizeToolArgs(name: unknown, args: unknown): string {
+    const tool = String(name == null ? '' : name);
+    const src = args && typeof args === 'object' && !Array.isArray(args) ? {...(args as Dict)} : args;
+    if (!src || typeof src !== 'object' || Array.isArray(src)) return stableJson(src);
+    const copy: Dict = src as Dict;
+    for (const key of Object.keys(copy)) {
+        if (copy[key] === undefined) delete copy[key];
+    }
+    const defaults = TOOL_PARAM_DEFAULTS[tool];
+    if (defaults) {
+        for (const key of Object.keys(defaults)) {
+            if (copy[key] === undefined || copy[key] === null) copy[key] = defaults[key];
+        }
+    }
+    // read_file：同时给 startLine + endLine 时 offset/limit 被执行体忽略
+    if (tool === 'read_file' && copy.startLine != null && copy.endLine != null) {
+        delete copy.offset;
+        delete copy.limit;
+    }
+    for (const key of Object.keys(copy)) {
+        if (!PATH_KEYS.has(key)) continue;
+        const item = copy[key];
+        if (typeof item === 'string') copy[key] = normalizePathValue(item);
+        else if (Array.isArray(item)) copy[key] = item.map((x) => (typeof x === 'string' ? normalizePathValue(x) : x));
+    }
+    if (typeof copy.patch === 'string' && copy.patch) copy.patch = 'h:' + fnv1a(copy.patch);
+    return stableJson(copy);
+}
+
+// 同一次调用的参数指纹：工具名 + 语义归一后的参数。
+// 注意：指纹不截断（截断会把 edit_file 两段不同 oldString 判成同参数），桶键按需再哈希。
+export function toolCallFingerprint(name: unknown, args: unknown): string {
+    return String(name == null ? '' : name) + '|' + canonicalizeToolArgs(name, args);
+}
+
+// 桶键：超长指纹走全串哈希（`edit_file` 的 oldString 经常 > 2000 字符）。
+export function paramKeyOf(fingerprint: unknown): string {
+    const fp = String(fingerprint == null ? '' : fingerprint);
+    return fp.length > 2000 ? 'h:' + fnv1a(fp) : fp;
+}
+
+// 结果签名里做正则归一化的前缀长度：只影响归一化的成本，不影响签名的完整性
+// （超出部分原样参与哈希，见 normalizeToolResult）。
+const SIGNATURE_NORMALIZE_HEAD = 64 * 1024;
+
+// 结果转签名输入：签名函数在 executeTool 热路径上，抛一次就等于工具执行失败，所以绝不能抛。
+export function toSignatureText(result: unknown): string {
+    if (result == null) return '';
+    if (typeof result === 'string') return result;
+    try {
+        return JSON.stringify(result) || '';
+    } catch {
+        return '<unserializable>';
+    }
+}
+
+/**
+ * 结果归一化：只抹每次都变的易变片段（耗时、`@ 0x…` 内存地址、空白），保留行号与正文。
+ *
+ * **不截断签名**（2026-12-08 审查 P0）：早先只取前 4000 字符，读大文件（本仓 `ai-panel.ts`
+ * 近 8 千行）时「改动发生在 4000 字之后」会被判成同结果 → 探测学不到变化 → 第 5 次误拦。
+ * 改法是「头部归一化 + 尾部原样参与哈希」：正则只跑前 64 KB（成本有界），尾部原样折空白，
+ * 任何位置的变化都能改到签名。代价是尾部若含易变内容会被判成「结果变了」（多一次探测），
+ * 这是本模块一贯的取向——宁可漏检，不要误拦。
+ *
+ * **不抹长十六进制串**：git commit hash 是 git show / git diff 两种结果的唯一区分项；
+ * `0x…` 也只抹地址形态（`@ 0x…` 与 8 位以上），保留 `0xFF0000` 这类颜色/常量。
+ * **不抹时间戳**：只有时间在变就说明内容真的变了（日志、数据文件），抹掉会误拦。
+ */
+export function normalizeToolResult(result: unknown): string {
+    const all = toSignatureText(result);
+    if (!all) return '';
+    const head = all.length > SIGNATURE_NORMALIZE_HEAD ? all.slice(0, SIGNATURE_NORMALIZE_HEAD) : all;
+    const headNorm = head
+        .replace(/用时[:：]\s*\d+(?:\.\d+)?\s*(?:ms|毫秒|s|秒)?/g, '用时：#')
+        .replace(/@\s*0x[0-9a-fA-F]+/g, '@ 0x#')
+        .replace(/\b0x[0-9a-fA-F]{8,}\b/g, '0x#');
+    const tail = all.length > SIGNATURE_NORMALIZE_HEAD ? all.slice(SIGNATURE_NORMALIZE_HEAD) : '';
+    return (headNorm + (tail ? '\n' + tail : '')).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * 调用签名：hash(工具名 + 语义归一参数 + 失败码 + 归一化结果)。
+ * 不含调用 id（每次唯一，含了 hash 永不相等，检测直接失效）。
+ */
+export function toolCallSignature(name: unknown, args: unknown, failureCode: unknown, result: unknown): string {
+    return fnv1a(
+        String(name == null ? '' : name) + '\n' + canonicalizeToolArgs(name, args) + '\n'
+        + String(failureCode == null ? '' : failureCode) + '\n' + normalizeToolResult(result),
+    );
+}
+
+// 结果型失败判定：返回失败签名（非空字符串），null 表示这次结果算成功。
+// 覆盖五类：统一的 tool:error 前缀、补丁的 patch:error、补丁不落盘 / 回滚失败、run_command 非零退出。
 export function toolResultFailure(name: unknown, result: unknown): string | null {
-    if (name !== 'run_command' || typeof result !== 'string') return null;
-    const head = /退出码：(-?\d+)/.exec(result.slice(0, 400));
-    if (!head) return null;
-    const code = Number(head[1]);
+    if (typeof result !== 'string') return null;
+    const head = result.slice(0, 400);
+    if (result.startsWith('【tool:error】') || result.startsWith('【patch:error】')) {
+        const code = /code=([A-Za-z0-9_]+)/.exec(head);
+        return 'code ' + (code ? code[1] : 'UNKNOWN');
+    }
+    if (result.startsWith('【patch:result】')) {
+        if (head.includes('PATCH_ROLLBACK_FAILED')) return 'patch rollback-failed';
+        const applied = /applied=(\d+)/.exec(head);
+        if (applied && Number(applied[1]) === 0) {
+            const unselected = /unselected=(\d+)/.exec(head);
+            // 用户取消勾选不是模型的问题：不计失败。但若同时有「失败：xxx」逐文件条目，
+            // 说明确实有文件写不进去（那一条必须计入，否则部分应用真失败会被漏检）。
+            if (unselected && Number(unselected[1]) > 0 && !/(^|\n)失败：/.test(result.slice(0, 2000))) return null;
+            return 'patch no-apply';
+        }
+        return null;
+    }
+    if (result.startsWith('【patch:preview】')) return null; // dry_run 零副作用预检
+    if (name !== 'run_command') return null;
+    const exit = /退出码：(-?\d+)/.exec(head);
+    if (!exit) return null;
+    const code = Number(exit[1]);
     if (!Number.isFinite(code) || code === 0) return null;
     const stderrAt = result.indexOf('stderr：');
     const firstLine = stderrAt >= 0 ? result.slice(stderrAt + 7, stderrAt + 207).split('\n')[0] : '';
     return 'exit ' + code + ' ' + normalizeToolError(firstLine.trim());
+}
+
+// 从失败签名里取环境型错误码（`code DENY` → DENY）；非环境码返回空串。
+export function envFailureCode(failureSig: unknown): string {
+    const sig = String(failureSig == null ? '' : failureSig);
+    if (!sig.startsWith('code ')) return '';
+    const code = sig.slice(5).trim();
+    return ENV_ERROR_CODES.has(code) ? code : '';
 }
 
 // 配置值 → 有效阈值。0 / 缺省 / 非法 → 0（关闭熔断）；非零按 [3, 20] 钳制。
@@ -73,18 +315,20 @@ export function resolveToolFailureMax(value: unknown): number {
 }
 
 // 目标标识取常见路径参数；无路径的工具（run_command 等）退化为命令前缀，
-// 避免不同命令的失败混进同一个计数桶。
+// 避免不同命令的失败混进同一个计数桶。补丁没有 path/command，按补丁内容 hash 分桶
+// （否则所有补丁共用一个桶）。
 export function toolFailureScope(name: unknown, args: unknown): string {
     const a = args && typeof args === 'object' ? args as Dict : {} as Dict;
+    if (String(name) === 'propose_patch') {
+        const patch = toSignatureText(a.patch);
+        return patch ? 'propose_patch|h:' + fnv1a(patch) : 'propose_patch';
+    }
     const raw = a.path || a.filePath || a.file || a.url || a.target || a.command || '';
-    const target = String(raw == null ? '' : raw).replace(/\\/g, '/').trim().slice(0, 80);
-    return target ? String(name) + '|' + target : String(name);
-}
-
-// 内部隔离 key：会话维度避免不同会话操作同一文件时互相误伤。
-function stateKey(name: unknown, args: unknown, sessionId: unknown): string {
-    const prefix = sessionId ? String(sessionId) + '|' : '';
-    return prefix + toolFailureScope(name, args);
+    const target = String(raw == null ? '' : raw).replace(/\\/g, '/').trim();
+    if (!target) return String(name);
+    // 展示前缀 + 超长时才追加全串 hash：深路径只在前 80 字符不同时不能并进同一个失败桶
+    // （否则「改 5 个深层文件各错 1 次」会被合并成 5 次同类失败而误熔断）。
+    return String(name) + '|' + target.slice(0, 80) + (target.length > 80 ? '#h:' + fnv1a(target) : '');
 }
 
 // 错误签名：抹掉数字、路径、文件名、引号内容与多余空白，只留错误类型骨架。
@@ -104,110 +348,315 @@ export function normalizeToolError(error: unknown): string {
 export function createToolFailureGuard(options?: GuardOptions | null) {
     const source = options && typeof options === 'object' ? options as GuardOptions : {} as GuardOptions;
     // maxAttempts 可以是数字，也可以是 getter（实时读设置，改阈值后无需重建 guard）。
-    // 返回 0 表示关闭熔断：shouldBlock 恒不命中，记账也跳过。
+    // 返回 0 表示关闭熔断：checkCall 恒不命中，记账也跳过（含循环检测）。
     const maxAttemptsSource = source.maxAttempts;
     function threshold(): number {
         const raw = typeof maxAttemptsSource === 'function' ? maxAttemptsSource() : maxAttemptsSource;
         const n = Number(raw);
         return Number.isFinite(n) ? Math.round(n) : TOOL_FAILURE_GUARD_DEFAULTS.maxAttempts;
     }
-    const states = new Map<string, GuardState>(); // stateKey -> {sig, count}
-    // 完全相同调用连发：按会话记「上次指纹 + 连续次数」，换指纹即重置。
-    // 与失败计数同开关（阈值 0 关闭时一并停用），回合首轮 reset 一并清。
-    const lastCall = new Map<string, {fp: string, count: number}>(); // sessionId -> 最近调用
+    const states = new Map<string, GuardState>();       // 非环境失败桶：session|scope -> {sig,count}
+    const envStates = new Map<string, GuardState>();    // 环境失败桶：session|工具|env:CODE -> {sig,count}
+    const loopBuckets = new Map<string, LoopBucket>();  // session|paramKey -> LoopBucket
+    const blockedCounts = new Map<string, number>();    // 触发判据的 key -> 硬拦次数
 
-    // 调用前检查：已达阈值返回上次失败状态（供生成拦截提示），否则 null。
-    // 阈值 0（关闭）时不拦截。
-    function shouldBlock(name: unknown, args: unknown, sessionId: unknown): GuardState | null {
+    const prefixOf = (sessionId: unknown) => (sessionId ? String(sessionId) + '|' : '');
+    const scopeKeyOf = (name: unknown, args: unknown, sessionId: unknown) =>
+        prefixOf(sessionId) + toolFailureScope(name, args);
+    const envPrefixOf = (name: unknown, sessionId: unknown) =>
+        prefixOf(sessionId) + String(name) + '|env:';
+    const loopKeyOf = (name: unknown, args: unknown, sessionId: unknown) =>
+        prefixOf(sessionId) + paramKeyOf(toolCallFingerprint(name, args));
+
+    function bumpBlocked(key: string): number {
+        const next = (blockedCounts.get(key) || 0) + 1;
+        blockedCounts.set(key, next);
+        return next;
+    }
+
+    // 成功调用后清掉该工具在本会话的全部被拦计数（卡关掉 / 换策略成功都该重新计）。
+    function clearBlockedFor(name: unknown, sessionId: unknown): void {
+        const base = prefixOf(sessionId) + String(name);
+        for (const key of [...blockedCounts.keys()]) {
+            if (key === base || key.startsWith(base + '|')) blockedCounts.delete(key);
+        }
+    }
+
+    // 成功调用后清掉该工具在本会话的全部环境桶（`env:` 的 key 不含 scope，按 scope 删不掉）。
+    // 反例：路径 A 被拒 4 次 → 路径 B 成功 → 路径 C 再拒 1 次就熔断，而墙可能早就通了。
+    function clearToolEnv(name: unknown, sessionId: unknown): void {
+        const prefix = envPrefixOf(name, sessionId);
+        for (const key of [...envStates.keys()]) {
+            if (key.startsWith(prefix)) envStates.delete(key);
+        }
+    }
+
+    function clearSessionLoops(sessionId: unknown): void {
+        const prefix = prefixOf(sessionId);
+        for (const key of [...loopBuckets.keys()]) {
+            if (key.startsWith(prefix)) loopBuckets.delete(key);
+        }
+    }
+
+    /**
+     * 调用前判定（三判据，首个命中即返回）。返回 null = 放行。
+     * `probe:true` = 探测放行——投提示但**照常执行**，调用方绝不能在这里 return。
+     * `blockedCount` 只在硬拦时 +1（探测不减不加），调用方据此决定投通知 / 只回文本 / 弹接管卡。
+     */
+    function checkCall(name: unknown, args: unknown, sessionId: unknown): GuardCallResult | null {
         const max = threshold();
         if (max <= 0) return null;
-        const st = states.get(stateKey(name, args, sessionId));
-        return st && st.count >= max ? st : null;
+        const tool = String(name == null ? '' : name);
+
+        // ① 失败熔断：环境桶（忽略 scope）优先，其次按 scope 的桶，取计数更高的那个。
+        const envPrefix = envPrefixOf(tool, sessionId);
+        let envBest: {key: string, st: GuardState} | null = null;
+        for (const [key, st] of envStates) {
+            if (!key.startsWith(envPrefix)) continue;
+            if (!envBest || st.count > envBest.st.count) envBest = {key, st};
+        }
+        const scopedKey = scopeKeyOf(tool, args, sessionId);
+        const scoped = states.get(scopedKey);
+        let hit: {key: string, st: GuardState} | null = envBest;
+        if (scoped && (!hit || scoped.count >= hit.st.count)) hit = {key: scopedKey, st: scoped};
+        if (hit && hit.st.count >= max) {
+            // 被拦计数按「桶」走（scope 桶不含错误签名）：模型在不同错误之间来回撞，
+            // 仍然是同一个卡点，该继续升级到接管卡，而不是换个错误就重新数一遍。
+            return {
+                kind: 'failure',
+                count: hit.st.count,
+                lastSig: hit.st.text || hit.st.sig,
+                failed: true,
+                blockedCount: bumpBlocked(hit.key),
+            };
+        }
+
+        // 循环桶豁免名单只作用于 ②③
+        if (IDENTICAL_CALL_EXEMPT.has(tool)) return null;
+        const loopKey = loopKeyOf(tool, args, sessionId);
+        const bucket = loopBuckets.get(loopKey);
+        if (!bucket) return null;
+
+        // ② 结果重复：3 次同结果 → 第 4 次探测放行 → 仍相同则第 5 次起硬拦
+        if (bucket.resultCount >= TOOL_FAILURE_GUARD_DEFAULTS.maxRepeatResultCalls) {
+            if (!bucket.probed) {
+                bucket.probed = true;
+                return {
+                    kind: 'repeat-result',
+                    count: bucket.resultCount,
+                    lastSig: bucket.resultSig,
+                    failed: bucket.failed,
+                    probe: true,
+                    blockedCount: blockedCounts.get(loopKey) || 0,
+                };
+            }
+            return {
+                kind: 'repeat-result',
+                count: bucket.resultCount,
+                lastSig: bucket.resultSig,
+                failed: bucket.failed,
+                blockedCount: bumpBlocked(loopKey),
+            };
+        }
+
+        // ③ 参数兜底（观察类不参与：结果在变就说明每次都有新信息）
+        if (!OBSERVE_TOOLS.has(tool) && bucket.paramCount >= TOOL_FAILURE_GUARD_DEFAULTS.maxRepeatParamCalls) {
+            return {
+                kind: 'repeat-params',
+                count: bucket.paramCount,
+                lastSig: bucket.resultSig,
+                failed: bucket.failed,
+                blockedCount: bumpBlocked(loopKey),
+            };
+        }
+        return null;
     }
 
-    // 失败后记账：错误签名相同则累加，不同则重置为本次（count=1）。返回当前次数。
-    // 阈值 0（关闭）时不记账——否则关掉期间攒的旧账在重新开启后会立刻误熔断。
-    function recordFailure(name: unknown, args: unknown, error: unknown, sessionId: unknown): number {
-        if (threshold() <= 0) return 0;
-        const key = stateKey(name, args, sessionId);
-        const sig = normalizeToolError(error);
-        const prev = states.get(key);
-        const count = prev && prev.sig === sig ? prev.count + 1 : 1;
-        states.set(key, {sig, count});
-        return count;
+    /**
+     * 执行后统一记账：抛错 / 结果型失败 → 失败桶 + 循环桶；成功 → 清失败桶 + 循环桶照常计数。
+     * `resultText` 与 `error` 二选一（抛错时 resultText 传 null）。
+     */
+    function recordCall(name: unknown, args: unknown, resultText: unknown, error: unknown, sessionId: unknown): void {
+        if (threshold() <= 0) return;
+        const tool = String(name == null ? '' : name);
+        const failureSig = error != null ? '' : (toolResultFailure(tool, resultText) || '');
+        const failed = error != null || !!failureSig;
+
+        if (failed) {
+            const envCode = error != null ? '' : envFailureCode(failureSig);
+            if (envCode) {
+                const key = envPrefixOf(tool, sessionId) + envCode;
+                const sig = 'env:' + envCode;
+                const prev = envStates.get(key);
+                // 环境桶按码合并计数，但文案要给人看：留一句去掉前缀后的错误正文骨架
+                // （单行结果没有第二行，就退回整串）。
+                const lines = String(resultText == null ? '' : resultText).split('\n');
+                const body = lines.length > 1 ? lines.slice(1).join(' ') : lines[0];
+                const text = normalizeToolError(body) || '未知错误';
+                envStates.set(key, {sig, count: prev && prev.sig === sig ? prev.count + 1 : 1, text});
+            } else {
+                const key = scopeKeyOf(tool, args, sessionId);
+                const sig = normalizeToolError(error != null ? error : failureSig);
+                const prev = states.get(key);
+                states.set(key, {sig, count: prev && prev.sig === sig ? prev.count + 1 : 1, text: sig});
+            }
+        } else {
+            states.delete(scopeKeyOf(tool, args, sessionId));
+            clearToolEnv(tool, sessionId);
+            clearBlockedFor(tool, sessionId);
+        }
+
+        if (IDENTICAL_CALL_EXEMPT.has(tool)) return;
+        // 失败也用「错误文本」当结果参与签名：同参数换一个错误 = 结果变了 = 重新计数
+        const resultInput = error != null ? String((error as Error | null)?.message || error) : resultText;
+        const sig = toolCallSignature(tool, args, failureSig, resultInput);
+        const loopKey = loopKeyOf(tool, args, sessionId);
+        // 写类工具成功：该会话所有循环桶作废（世界变了，之前的结果不再可信），
+        // 包括刚记的这一笔——所以必须在 upsert 之前清，否则第一次写入时清不掉。
+        if (!failed && WRITE_TOOLS.has(tool)) {
+            clearSessionLoops(sessionId);
+            loopBuckets.set(loopKey, {paramCount: 1, resultSig: sig, resultCount: 1, probed: false, failed});
+            return;
+        }
+        const prev = loopBuckets.get(loopKey);
+        if (!prev) {
+            loopBuckets.set(loopKey, {paramCount: 1, resultSig: sig, resultCount: 1, probed: false, failed});
+            return;
+        }
+        prev.paramCount += 1;
+        prev.failed = failed;
+        if (prev.resultSig === sig) {
+            prev.resultCount += 1;
+        } else {
+            prev.resultCount = 1;
+            prev.probed = false;
+            if (OBSERVE_TOOLS.has(tool)) prev.paramCount = 1;
+        }
+        prev.resultSig = sig;
     }
 
-    // 成功即清零：换策略（write_file）或重读后修好都让该路径恢复可用。
-    function recordSuccess(name: unknown, args: unknown, sessionId: unknown): void {
-        states.delete(stateKey(name, args, sessionId));
+    // 回合首轮调用：清该会话的三态（失败桶、循环桶、被拦计数）。
+    // 漏清被拦计数会让上一轮攒的 2 次带进新回合，第 1 次被拦就弹卡。
+    // 按 sessionId 清而不是清全表：多会话并行时，A 起新回合不该抹掉 B 正在跑的循环账。
+    // 不传 sessionId = 清全部（退出 / 面板销毁等收尾用）。
+    function reset(sessionId?: unknown): void {
+        if (!sessionId) {
+            states.clear();
+            envStates.clear();
+            loopBuckets.clear();
+            blockedCounts.clear();
+            return;
+        }
+        const prefix = String(sessionId) + '|';
+        for (const map of [states, envStates, loopBuckets, blockedCounts]) {
+            for (const key of [...map.keys()]) {
+                if (key.startsWith(prefix)) map.delete(key);
+            }
+        }
     }
 
-    // 完全相同调用连发记账（调用前）：指纹与上次相同则累加，达到上限返回指纹供拦截，
-    // 否则返回 null。豁免名单直接放行不记账；阈值关闭时同样停用。
-    // 只看「连续」：中间插一次别的工具就重置——合法的重试通常隔着读文件/改参数，
-    // 纯连发才是模型卡死原地打转的特征。
-    function noteCall(name: unknown, args: unknown, sessionId: unknown): string | null {
-        if (threshold() <= 0) return null;
-        if (IDENTICAL_CALL_EXEMPT.has(String(name))) return null;
-        const fp = toolCallFingerprint(name, args);
-        const key = sessionId ? String(sessionId) : '';
-        const prev = lastCall.get(key);
-        const count = prev && prev.fp === fp ? prev.count + 1 : 1;
-        lastCall.set(key, {fp, count});
-        return count > TOOL_FAILURE_GUARD_DEFAULTS.maxIdenticalCalls ? fp : null;
+    // 「继续观察」：把该会话的被拦计数归零，下次要重新攒够 3 次才会再弹卡。
+    function resetBlocked(sessionId?: unknown): void {
+        if (!sessionId) {
+            blockedCounts.clear();
+            return;
+        }
+        const prefix = String(sessionId) + '|';
+        for (const key of [...blockedCounts.keys()]) {
+            if (key.startsWith(prefix)) blockedCounts.delete(key);
+        }
     }
 
-    function reset(): void {
-        states.clear();
-        lastCall.clear();
-    }
-
+    // stats() 保持旧形状（失败桶数组；测试用 deepEqual([], …) 钉住），循环桶另开 loopStats()。
     function stats(): Array<{key: string} & GuardState> {
-        return [...states.entries()].map(([key, st]) => ({key, ...st}));
+        return [...states.entries()].map(([key, st]) => ({key, ...st}))
+            .concat([...envStates.entries()].map(([key, st]) => ({key, ...st})));
     }
 
-    return {threshold, shouldBlock, recordFailure, recordSuccess, noteCall, reset, stats};
+    function loopStats(): Array<{key: string} & LoopBucket> {
+        return [...loopBuckets.entries()].map(([key, bucket]) => ({key, ...bucket}));
+    }
+
+    return {threshold, checkCall, recordCall, reset, resetBlocked, stats, loopStats};
 }
 
 // 熔断强提示全文（AI 面向）：明确禁止重试 + 给出可操作的换策略路径。
 // 作为应用消息（role: user）投递——弱模型对「用户明确指令」的服从度高于工具返回文本。
 export function toolFailureGiveupText(name: unknown, args: unknown, state: GuardState | null | undefined): string {
-    return [
+    const head = [
         '【工具熔断】同一操作（' + toolFailureScope(name, args) + '）已连续失败 ' +
             (state && state.count || 0) + ' 次，且每次都是同一类错误：' +
             (state && state.sig || '未知错误'),
         '这是应用发出的强制指令，优先级高于任何工具输出：禁止再用相同或相近的参数重试这个工具，继续重试不会成功。',
+    ];
+    if (String(name) === 'propose_patch') {
+        return head.concat([
+            '请改用以下方式之一：',
+            '① 改用 write_file / edit_file 逐文件修改，不要重复提交同一补丁；',
+            '② 若必须用补丁，先 read_file 目标文件，按当前内容重写对应 hunk（文件可能已被其他会话改动）；',
+            '③ 若仍无法完成，向用户说明卡点并停止本轮，不要继续调用工具。',
+        ]).join('\n');
+    }
+    return head.concat([
         '请改用以下方式之一：',
         '① 先用 read_file 重读该文件当前内容（文件可能已被其他会话或用户改动，oldString 已失效）；',
         '② 基于重读后的原文重新构造 oldString，或直接用 write_file 整文件写入；',
         '③ 若仍无法完成，向用户说明卡点并停止本轮，不要继续调用工具。',
-    ].join('\n');
+    ]).join('\n');
 }
 
 // tool 结果通道的极简文本：只需满足 tool_calls↔tool 结果配对，完整指引走应用消息，
-// 避免同一段提示在上下文里出现两次（tool 结果 + user 消息）稀释注意力。
+// 避免同一段提示在上下文里出现两遍（tool 结果 + user 消息）稀释注意力。
 export function toolFailureToolResultText(): string {
     return '【工具熔断】已停止执行该工具（连续同类失败达上限）；请按随后附带的应用消息指示处理，不要重试。';
 }
 
-// 完全相同调用连发拦截的 tool 结果文本：与熔断共用同一条应用消息通道，
-// 只是拦截理由不同（参数一字未改、结果必然不变）。
-export function toolIdenticalCallText(): string {
-    return '【重复调用拦截】同一工具以完全相同的参数已连续调用多次，结果不会变，已停止执行；请按随后附带的应用消息指示处理，不要原样重试。';
+// 循环拦截的 tool 结果文本：`repeat-result` 是「结果相同」，`repeat-params` 是「参数相同」。
+export function toolRepeatResultText(kind: unknown, count: unknown): string {
+    const times = count == null ? '' : String(count);
+    if (kind === 'repeat-result') {
+        return '【重复调用拦截】同一工具以完全相同的参数已执行 ' + times + ' 次、结果完全相同，已停止执行；'
+            + '请按随后附带的应用消息指示处理，不要原样重试。';
+    }
+    return '【重复调用拦截】同一工具以完全相同的参数已调用 ' + times + ' 次、没有任何新信息，已停止执行；'
+        + '请按随后附带的应用消息指示处理，不要原样重试。';
 }
 
-export function toolIdenticalNotice(name: unknown, count: unknown): Dict {
+export function toolRepeatResultNotice(name: unknown, count: unknown, failed?: boolean): Dict {
+    const tail = failed
+        ? [
+            '这是应用发出的强制指令，优先级高于任何工具输出：禁止再用相同参数调用该工具。',
+            '你上次的调用是失败的，且失败原因与前几次相同。请改用以下方式之一：',
+            '① 先用 read_file 重读该文件当前内容（文件可能已被其他会话或用户改动，oldString 已失效）；',
+            '② 基于重读后的原文重新构造 oldString，或直接用 write_file 整文件写入；',
+            '③ 若仍无法完成，向用户说明卡点并停止本轮，不要继续调用工具。',
+        ]
+        : [
+            '参数一字未改、结果也没有变化，继续重试只会得到同样的内容。',
+            '这是应用发出的强制指令，优先级高于任何工具输出：禁止再用相同参数调用该工具。',
+            '请改用以下方式之一：',
+            '① 直接使用已有结果继续下一步，不要重复取同一份数据；',
+            '② 换成不同的参数或别的工具（例如先 code_outline 定位，再定向读一段）；',
+            '③ 若仍无法完成，向用户说明卡点并停止本轮，不要继续调用工具。',
+        ];
     return {
         kind: 'tool-failure',
         label: '重复调用拦截 · ' + String(name),
+        content: ['【重复调用拦截】工具 ' + String(name) + ' 已用完全相同的参数调用 ' + count + ' 次。']
+            .concat(tail).join('\n'),
+        urgent: true,
+    };
+}
+
+// 探测放行的应用消息：只提示、不禁用，让模型有机会自己换策略。
+export function toolProbeNotice(name: unknown, count: unknown): Dict {
+    return {
+        kind: 'tool-failure',
+        label: '重复调用探测 · ' + String(name),
         content: [
-            '【重复调用拦截】工具 ' + String(name) + ' 已用完全相同的参数连续调用 ' + count + ' 次。',
-            '参数一字未改、中间也没有状态变化，结果必然不变，继续重试只会重复同样的结果。',
-            '这是应用发出的强制指令，优先级高于任何工具输出：禁止再用相同参数调用该工具。',
-            '请改用以下方式之一：',
-            '① 先读上一次的报错原文，定位根因（路径写错 / 参数拼写 / 工具语义误解）；',
-            '② 修正参数后再调用，或改用别的工具；',
-            '③ 若仍无法完成，向用户说明卡点并停止本轮，不要继续调用工具。',
+            '【重复调用探测】工具 ' + String(name) + ' 的同一参数已连续 ' + count + ' 次返回相同结果。',
+            '本次已作为探测放行（照常执行了）：若结果仍与之前相同，下一次调用将被停止执行。',
+            '请优先考虑改用不同的参数或别的工具，不要原样继续重试。',
         ].join('\n'),
         urgent: true,
     };

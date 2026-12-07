@@ -491,7 +491,7 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
             if (line.t === '…') {
                 const gap = document.createElement('div');
                 gap.className = 'ai-diff-line gap';
-                gap.textContent = '⋯';
+                gap.innerHTML = iconSvg('more', 12);
                 diff.appendChild(gap);
                 continue;
             }

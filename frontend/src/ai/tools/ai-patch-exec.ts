@@ -1,4 +1,4 @@
-// ai-patch-exec.ts：`propose_patch` 的执行体（预检 → 保存 .patch → 审批 → 应用 → 熔断记账）。
+// ai-patch-exec.ts：`propose_patch` 的执行体（预检 → 保存 .patch → 审批 → 应用）。
 //
 // 从 ai-panel.js 的 `case 'propose_patch'` 整体迁出（157 行）。
 //
@@ -8,15 +8,17 @@
 //   ② 审批卡本身的登记与渲染（`approval/` 的 requestPatchApproval / renderPatchApprovalBody）。
 // 本模块只负责「一个补丁请求从参数到结果文本」的全流程，审批卡通过 deps 调用。
 //
-// 三条既有契约（改动按「行为变化」评审）：
+// 两条既有契约（改动按「行为变化」评审）：
 //   · **计划模式 / dry_run 零副作用**：只走 PatchPreviewText（内存计划 + 预检），不生成 .patch、
 //     不写 .cadt/patches、不弹审批卡——批准计划后才真正出补丁；
-//   · **根按会话取**（会话根优先于窗口根）：预检 / 保存 / 应用同根，换标签后不会落到别的仓库；
-//   · **熔断**：同一补丁（内容哈希）连续失败 3 次停手，确定性失败（PATCH_PARSE 等 retryable=no）
-//     不计入计数——否则模型会照着「可重试」白试一轮。
-// 熔断表随本模块自持（原宿主 `patchAttempts` Map），面板因此少一个跨域状态。
-import {aiTextOf, aiScopeOf, AI_PATCH_LIMIT, AI_PATCH_MAX_ATTEMPTS} from '../core/ai-constants.ts';
-import {patchErrorText, patchHashOf} from '../panel/pure-misc.ts';
+//   · **根按会话取**（会话根优先于窗口根）：预检 / 保存 / 应用同根，换标签后不会落到别的仓库。
+//
+// 熔断**不在这里**：本模块原有的 `attempts` 表（同一补丁失败 3 次停手）已退休，
+// 统一由 `chat/ai-tool-failure-guard.ts` 按「会话 + 工具 + 补丁内容 hash + 错误码」计数，
+// 阈值走设置里的 toolFailureMax。这里只负责产出**可判定的失败文本**
+// （`【patch:error】code=… retryable=…` / `【patch:result】… applied=0`），判定与计数在 guard。
+import {aiTextOf, aiScopeOf, AI_PATCH_LIMIT} from '../core/ai-constants.ts';
+import {patchErrorText} from '../panel/pure-misc.ts';
 import {patchErrorParts} from '../security/ai-patch-error.ts';
 import {patchAllowApply, lastUserTextOf} from '../security/ai-patch-policy.ts';
 import {normalizeWorktreeState} from './ai-worktree.ts';
@@ -94,9 +96,6 @@ export function patchResultText(res: any, extras?: {okTotal?: number | null; inW
 }
 
 export function createAIPatchExec(deps: AIPatchExecDeps): AIPatchExec {
-    // 熔断表：patchHash -> {count, lastCode}。随模块自持，别把 Map 交回宿主。
-    const attempts = new Map<string, {count: number; lastCode: string}>();
-
     async function execute(input: any, ctx: any): Promise<string> {
         if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('补丁工具缺少会话上下文');
         const patchText = aiTextOf(input.patch);
@@ -145,14 +144,6 @@ export function createAIPatchExec(deps: AIPatchExecDeps): AIPatchExec {
         }
         // 完全权限档不再拦补丁：补丁是可分享/可转交的交付物，与「直接改」并不冲突。
         // 默认仍优先 edit_file / write_file，但需要留一份可审阅、可分享的 patch 时随时可以出。
-        // 熔断：同一补丁连续失败 3 次就停手
-        const hash = patchHashOf(patchText);
-        const attempt = attempts.get(hash) || {count: 0, lastCode: ''};
-        if (attempt.count >= AI_PATCH_MAX_ATTEMPTS) {
-            return patchErrorText('PATCH_GIVEUP', '同一补丁已连续失败 ' + attempt.count + ' 次（最近：'
-                + (attempt.lastCode || '未知') + '），已停止自动重试',
-                '请向用户说明失败原因，并改用 write_file / edit_file 逐文件修改，不要重复提交同一补丁。', false);
-        }
         if (!deps.backend.PatchSave) {
             return patchErrorText('PATCH_BACKEND', '当前版本不支持补丁能力，请重启应用', '', false);
         }
@@ -164,9 +155,6 @@ export function createAIPatchExec(deps: AIPatchExecDeps): AIPatchExec {
             // 还原后端错误码：确定性失败（空补丁/越界/超限）标 retryable=no，
             // 也不计入「同一补丁连续失败」的熔断计数——否则模型会照着"可重试"白试一轮
             const info = patchErrorParts(msg);
-            attempt.lastCode = info.code;
-            if (info.retryable) attempt.count += 1;
-            attempts.set(hash, attempt);
             return patchErrorText(
                 info.code,
                 info.code === 'PATCH_PARSE' ? '补丁无法解析或路径不合法' : info.text,
@@ -182,9 +170,6 @@ export function createAIPatchExec(deps: AIPatchExecDeps): AIPatchExec {
             : '';
         if (!okFiles.length) {
             const first = (preview.files || []).find((f) => f.reason) || {};
-            attempt.count += 1;
-            attempt.lastCode = 'PATCH_HUNK_CONFLICT';
-            attempts.set(hash, attempt);
             return patchErrorText('PATCH_HUNK_CONFLICT',
                 '补丁已保存但没有任何文件可直接应用：' + (first.relPath || '') + (first.reason ? '（' + first.reason + '）' : ''),
                 '建议重新 read_file 目标文件后重写对应 hunk；' + (preview.patchPath ? '补丁文件：' + preview.patchPath : ''),
@@ -235,9 +220,6 @@ export function createAIPatchExec(deps: AIPatchExecDeps): AIPatchExec {
             result = await applyFn(approvalRef.planId, selected, null, mode);
         } catch (e) {
             const msg = String((e && (e as Error).message) || e);
-            attempt.count += 1;
-            attempt.lastCode = 'PATCH_APPLY_IO';
-            attempts.set(hash, attempt);
             return patchErrorText('PATCH_APPLY_IO', '写入失败', msg, false);
         }
         if (ctx.toolMessage.approval) {
@@ -256,17 +238,8 @@ export function createAIPatchExec(deps: AIPatchExecDeps): AIPatchExec {
                 deps.notifyFileChanged(deps.joinPath(root, f.relPath));
             }
         }
-        if (result.code === 'PATCH_ROLLBACK_FAILED') {
-            attempt.count += 1;
-            attempt.lastCode = result.code;
-            attempts.set(hash, attempt);
-        } else if (result.applied > 0) {
-            attempts.delete(hash);
-        } else {
-            attempt.count += 1;
-            attempt.lastCode = result.code || 'PATCH_HUNK_CONFLICT';
-            attempts.set(hash, attempt);
-        }
+        // 失败 / 成功的判定交给 guard（按 `【patch:result】` 里的 applied= 与 code=），
+        // 这里不再自持计数：同一补丁的失败累加、换错误码重置、跨回合清零都归它管。
         return (reusedNote ? reusedNote + '\n' : '') + patchResultText(result, {okTotal: okFiles.length});
     }
 

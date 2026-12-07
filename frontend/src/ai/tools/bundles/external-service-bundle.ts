@@ -19,6 +19,7 @@
 // 按时长计费的批量上传），text_to_speech 走 approveExternalWrite（产生新文件）。
 
 import {aiTextOf} from '../../core/ai-constants.ts';
+import {toolErrorText} from '../../chat/ai-tool-failure-guard.ts';
 import {
     defaultSearchCount,
     formatAsrOutput,
@@ -133,7 +134,7 @@ export function createExternalServiceToolHandlers(deps: ExternalServiceBundleDep
         ocr: async (input: any, ctx: any) => {
             await deps.loadConfig();
             const resolved = await deps.resolveReadPathWithApproval(ctx, 'ocr', input.path);
-            if (!resolved.ok) return resolved.message;
+            if (!resolved.ok) return toolErrorText('DENY', resolved.message);
             const path = resolved.path;
             const mode = deps.modeOf('ocr');
             if (mode === 'off') throw new Error('OCR 未启用（应用页面 → 外部工具）');
@@ -178,7 +179,7 @@ export function createExternalServiceToolHandlers(deps: ExternalServiceBundleDep
         transcribe_audio: async (input: any, ctx: any) => {
             await deps.loadConfig();
             const resolved = await deps.resolveReadPathWithApproval(ctx, 'transcribe_audio', input.path);
-            if (!resolved.ok) return resolved.message;
+            if (!resolved.ok) return toolErrorText('DENY', resolved.message);
             const path = resolved.path;
             const mode = deps.modeOf('asr');
             if (mode === 'off') throw new Error('语音识别未启用（应用页面 → 外部工具）');

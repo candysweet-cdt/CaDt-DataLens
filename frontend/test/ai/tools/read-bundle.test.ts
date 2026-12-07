@@ -113,9 +113,11 @@ test('list_dir 递归：授权按目录本身记（scanRoot），并用树形输
     assert.match(text, /递归 2 层/);
 });
 
-test('读授权被拒：原样把拒绝理由交给模型，不吞', async () => {
+test('读授权被拒：拒绝理由原文照搬 + DENY 前缀（否则会被当成成功清零）', async () => {
     const {handlers} = setup({denied: true});
-    assert.equal(await handlers.read_file({path: '../x'}, {session: {}}), '越界：../x');
+    const text = await handlers.read_file({path: '../x'}, {session: {}});
+    assert.match(text, /^【tool:error】code=DENY /, '拒绝类失败必须有前缀，熔断才看得见');
+    assert.ok(text.endsWith('越界：../x'), '拒绝理由原文不能被改写');
 });
 
 test('read_file：缺文件走 missingFileHint；成功时记录指纹并写回卡片跳转目标', async () => {

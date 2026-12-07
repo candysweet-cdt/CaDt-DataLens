@@ -113,6 +113,11 @@ export type AIHeadHudDeps = {
     panel: HTMLElement;
     /** 后台作业对账（弹层打开时补齐错过的 cmd-exit）。 */
     reconcileBgJobs: () => Promise<unknown>;
+    /**
+     * 停止一条后台作业（Go 侧 AICommandStop；宿主注入 bgJobs.stop 这个唯一写口）。
+     * 缺省 null 时弹层行里不渲染停止按钮（旧宿主 / 悬浮窗不至于报错）。
+     */
+    stopBgJob?: ((jobId: string) => Promise<unknown> | unknown) | null;
     sessionById: (id: string) => SessionLike | null;
     /** 头部弹层种类写口（'' 表示收起）。 */
     setChipsPopKind: (kind: string) => void;
@@ -137,6 +142,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
     const revokeBrowserGrant = typeof ctx.revokeBrowserGrant === 'function' ? ctx.revokeBrowserGrant : null;
     const forgetBrowserTab = typeof ctx.forgetBrowserTab === 'function' ? ctx.forgetBrowserTab : null;
     const reconcileBgJobs = ctx.reconcileBgJobs;
+    const stopBgJob = typeof ctx.stopBgJob === 'function' ? ctx.stopBgJob : null;
     const getChipsPopKind = ctx.getChipsPopKind;
     const setChipsPopKind = ctx.setChipsPopKind;
     // 运行态注册表（宿主构造块里的 const Map，稳定活引用）
@@ -478,7 +484,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
 
     function aiBrowserStateText(st?: AIBrowserStatus | null) {
         if (!st) return '';
-        if (st.place === 'attached' && st.visible !== false) return '你正在查看';
+        if (st.place === 'attached' && st.visible !== false) return '正在查看';
         if (st.place === 'stowed') return '后台运行';
         return '已隐藏';
     }
@@ -715,6 +721,17 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
             cwd: entry.cwd,
             state: bgJobStateOf(entry),
         });
+    }
+
+    // 弹层行内停止：不打开标签页也能掐掉后台命令。真源是 Go 的 AICommandStop——
+    // 宿主注入的 stopBgJob 即 bgJobs.stop（设游标 + 回写卡片状态），状态回写经
+    // notifyBackgroundActivity → refreshHeadChips → 弹层重绘，按钮随之消失，所以成功不另提示。
+    function stopBgTermJob(jobId: string) {
+        Promise.resolve()
+            .then(() => stopBgJob!(jobId))
+            .catch((error: any) => {
+                flash('停止后台命令失败：' + ((error && error.message) || String(error)), true);
+            });
     }
 
     function renderChipsPop(kind?: any) {
@@ -1017,19 +1034,43 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 const code = (entry.message && entry.message.bg && entry.message.bg.code);
                 // 非 0 退出是失败（不是「跑完了」）：图标与颜色都要与成功区分开
                 const failedExit = state === 'exited' && Number(code) !== 0;
-                const row = document.createElement('button');
-                row.type = 'button';
-                row.className = 'ai-chips-row';
+                // 行是 div 而不是 button：运行中要在「›」左侧放停止按钮，按钮不能嵌套按钮。
+                // 主按钮（打开标签页）与行本身都响应点击，点空白 / 箭头同样能进去。
+                const row = document.createElement('div');
+                row.className = 'ai-chips-row ai-chips-job-row';
                 const jobId = String((entry.message && entry.message.bg && entry.message.bg.jobId) || '');
-                if (jobId) row.dataset.rowKey = 'job:' + jobId;
+                const mainBtn = document.createElement('button');
+                mainBtn.type = 'button';
+                mainBtn.className = 'ai-chips-row-main';
+                // 实时刷新重建后按这个键找回焦点
+                if (jobId) mainBtn.dataset.rowKey = 'job:' + jobId;
                 const icon = document.createElement('span');
                 icon.className = 'ai-chips-status ai-status-' + (failedExit ? 'failed' : state);
                 icon.innerHTML = agentStatusIcon(state, code);
-                row.appendChild(icon);
+                mainBtn.appendChild(icon);
                 const main = document.createElement('span');
                 main.className = 'ai-chips-main';
                 main.textContent = bgJobFirstLine(entry.command);
-                row.appendChild(main);
+                mainBtn.appendChild(main);
+                row.appendChild(mainBtn);
+                // 停止入口：只有运行中才有，平时不显形（hover / 键盘聚焦才出现，见 .ai-chips-job-stop）
+                if (jobId && state === 'running' && stopBgJob) {
+                    const stop = document.createElement('button');
+                    stop.type = 'button';
+                    stop.className = 'ai-chips-stop ai-chips-job-stop';
+                    stop.dataset.rowKey = 'job-stop:' + jobId;
+                    stop.title = '停止这条后台命令';
+                    stop.setAttribute('aria-label', stop.title);
+                    stop.innerHTML = iconSvg('stop', 12);
+                    stop.addEventListener('click', (e?: any) => {
+                        if (e) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                        }
+                        stopBgTermJob(jobId);
+                    });
+                    row.appendChild(stop);
+                }
                 const go = document.createElement('span');
                 go.className = 'ai-chips-go';
                 go.innerHTML = iconSvg('chevron-right', 12);

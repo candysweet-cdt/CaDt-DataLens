@@ -35,6 +35,7 @@ import { planSectionComments } from '../../../core/code-outline.ts';
 import { prepareImagePayload } from '../ai-image-encode.ts';
 import { readWindowOf } from '../ai-file-tools.ts';
 import { recordRead } from '../../security/ai-write-guard.ts';
+import { toolErrorText } from '../../chat/ai-tool-failure-guard.ts';
 import { renderDirTreeText } from '../ai-file-tools.ts';
 import type {AIPathFn} from '../../core/ai-contract-types.ts';
 // backend.d.ts 是自动生成的绑定面；本模块只读路径，消费的多数方法返回仍是 unknown 档，
@@ -127,7 +128,7 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             const depth = Math.max(1, Math.min(8, Math.round(Number(input.depth) || 1)));
             // 递归时整个子树都在授权范围内：授权粒度记目录本身，与 search_text 的起点同语义
             const resolved = await resolveReadPathWithApproval(ctx, 'list_dir', rel, depth > 1 ? {scanRoot: true} : undefined);
-            if (!resolved.ok) return resolved.message;
+            if (!resolved.ok) return toolErrorText('DENY', resolved.message);
             const path = resolved.path;
             if (depth > 1) {
                 const tree = await backend.ReadDirTree(path, depth);
@@ -155,7 +156,7 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
         },
         read_file: async (input: any, ctx: any) => {
             const resolved = await resolveReadPathWithApproval(ctx, 'read_file', input.path);
-            if (!resolved.ok) return resolved.message;
+            if (!resolved.ok) return toolErrorText('DENY', resolved.message);
             const path = resolved.path;
             let read;
             try {
@@ -203,7 +204,7 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
                 appDataSensitive = resolved.appDataSensitive === true;
             } else {
                 const resolved = await resolveReadPathWithApproval(ctx, 'code_outline', input.path);
-                if (!resolved.ok) return resolved.message;
+                if (!resolved.ok) return toolErrorText('DENY', resolved.message);
                 path = resolved.path;
             }
             let read;
@@ -278,7 +279,7 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             } else {
                 // 与 read_file 同一条路径授权链（工作区外 read/edit 档弹卡、auto/full 直读、点名直读）
                 const resolved = await resolveReadPathWithApproval(ctx, 'read_image', input.path);
-                if (!resolved.ok) return resolved.message;
+                if (!resolved.ok) return toolErrorText('DENY', resolved.message);
                 path = resolved.path;
                 shown = redactToolText(input.path || path, session);
             }
@@ -343,13 +344,14 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
         read_video: async (input: any, ctx: any) => {
             const target = aiTextOf(input.path).trim();
             if (/^https?:\/\//i.test(target)) {
-                return 'read_video 不支持公网 URL：只读本地/工作区 mp4 文件（网页视频无法直链转存）。';
+                // 能力型拒绝：换多少个 URL 都撞同一堵墙，所以走可累计的 NO_BACKEND（不是成功）
+                return toolErrorText('NO_BACKEND', 'read_video 不支持公网 URL：只读本地/工作区 mp4 文件（网页视频无法直链转存）。');
             }
             const session = ctx && ctx.session;
             if (!session) throw new Error('当前没有会话，无法把视频附加到对话');
             // 与 read_file 同一条路径授权链（工作区外 read/edit 档弹卡、auto/full 直读、点名直读）
             const resolved = await resolveReadPathWithApproval(ctx, 'read_video', input.path);
-            if (!resolved.ok) return resolved.message;
+            if (!resolved.ok) return toolErrorText('DENY', resolved.message);
             const path = resolved.path;
             const shown = redactToolText(input.path || path, session);
             // 与下发/目录/起轮门禁同一判定（协议 + 模态位），杜绝「下发放行、执行另判」的双口径
@@ -380,7 +382,7 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             if (!query) throw new Error('搜索内容为空');
             const start = aiTextOf(input.path).trim();
             const resolvedRoot = await resolveScanRoot(ctx, 'search_text', start, {allowFile: true});
-            if (!resolvedRoot.ok) return resolvedRoot.message;
+            if (!resolvedRoot.ok) return toolErrorText('DENY', resolvedRoot.message);
             const root = resolvedRoot.path;
             const fileOnly = !!resolvedRoot.fileOnly;
             const onlyFile = fileOnly ? root : '';
@@ -412,7 +414,9 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
                 const advanced = opts.regex || opts.wholeWord || opts.excludePattern ||
                     opts.outputMode !== 'content' || opts.context > 0 || opts.includeIgnored;
                 if (advanced) {
-                    return '当前后端不支持高级搜索参数（regex / wholeWord / excludePattern / outputMode / context / includeIgnored），请更新应用后重试';
+                    // 同上：旧后端能力缺口，模型换参数也绕不过，按 NO_BACKEND 记账
+                    return toolErrorText('NO_BACKEND',
+                        '当前后端不支持高级搜索参数（regex / wholeWord / excludePattern / outputMode / context / includeIgnored），请更新应用后重试');
                 }
                 // 旧后端不支持分页：把扫描窗口放大到 offset+limit，前端过滤后再截。
                 const legacyCap = Math.min(1000, opts.offset + opts.limit);
@@ -442,7 +446,7 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             if (!backend.FindFiles) throw new Error('当前版本不支持文件发现（请重新构建或更新应用）');
             const start = aiTextOf(input.path).trim();
             const resolvedRoot = await resolveScanRoot(ctx, 'glob', start);
-            if (!resolvedRoot.ok) return resolvedRoot.message;
+            if (!resolvedRoot.ok) return toolErrorText('DENY', resolvedRoot.message);
             const root = resolvedRoot.path;
             const maxResults = aiClampInt(input.maxResults, 1, 1000, 300);
             const result = await backend.FindFiles(root, pattern, maxResults);

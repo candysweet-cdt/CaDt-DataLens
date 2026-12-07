@@ -463,10 +463,13 @@ export function createAISessionList(ctx: AISessionListDeps) {
     }
 
     // 后台结束的会话标一个「未查看」；落盘进 meta，重启后仍然保留。
-    function setSessionUnread(session: any, kind: any) {
+    // `force`：失败标记（如工具循环超时）要持久可见——即便用户正看着这个会话也落盘。
+    // 注意它只解决**写入侧**；渲染侧 sessionEntryStatus 仍会在「正看着该会话」时隐藏状态点，
+    // 所以红点保证的是「切走 / 切回、或从别的会话看时可见」（已与作者确认按此口径）。
+    function setSessionUnread(session: any, kind: any, opts?: {force?: boolean}) {
         if (!session || session.archivedAt) return;
         // 面板开着且正看着这个会话：用户当场就看到了结果，不该留未读标记。
-        if (isOpen() && currentSession() === session) {
+        if (!(opts && opts.force === true) && isOpen() && currentSession() === session) {
             if (session.unread) {
                 session.unread = '';
                 persistSessions();

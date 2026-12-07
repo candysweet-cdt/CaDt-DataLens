@@ -128,13 +128,14 @@ function makeEnv(opts: any = {}) {
             closed: [] as string[],
             revoked: [] as string[],
             forgotten: [] as string[],
+            jobStops: [] as string[],
             popKind: () => popKind,
         },
     };
     env.hud = createAIHeadHud({
         ui: {renderSessionList() {}},
         agentRegistry: new Map(),
-        bgJobEntries: () => [],
+        bgJobEntries: () => opts.bgJobs || [],
         currentSession: () => session,
         el: {headTitle, chipAgents, chipTerms, chipsPop: pop},
         flash: (text: string, error?: boolean) => env.state.flashes.push({text, error}),
@@ -170,6 +171,11 @@ function makeEnv(opts: any = {}) {
             env.state.forgotten.push(sessionId);
             session.browserTabId = '';
             return null;
+        },
+        // 弹层里后台作业行的行内停止入口（宿主注入的是 bgJobs.stop）
+        stopBgJob: opts.noJobStop ? null : async (jobId: string) => {
+            env.state.jobStops.push(jobId);
+            return {state: 'exited', code: -1};
         },
     } as any, {
         subAgents: new Map(),
@@ -325,7 +331,7 @@ test('AI 浏览器：后台运行时行显示「后台运行」与已授权徽�
     assert.match(env.state.flashes.at(-1).text, /已关闭浏览器标签页/);
 });
 
-test('AI 浏览器：用户正在查看时显示「你正在查看」，撤销授权走宿主并清掉徽标', async () => {
+test('AI 浏览器：用户正在查看时显示「正在查看」，撤销授权走宿主并清掉徽标', async () => {
     const env = makeEnv({
         session: {browserTabId: 'tab-2', browserBackgroundGrant: true},
         browserStatus: {id: 'tab-2', url: 'https://example.com/y', title: '页面Y', place: 'attached', visible: true},
@@ -334,7 +340,7 @@ test('AI 浏览器：用户正在查看时显示「你正在查看」，撤销�
     await tick();
     env.hud.toggleChipsPop('terms', env.chipTerms);
     const row = browserRow(env.pop);
-    assert.match(textOf(row), /AI 浏览器 · 你正在查看 · 已授权/);
+    assert.match(textOf(row), /AI 浏览器 · 正在查看 · 已授权/);
 
     const revoke = (row.children || []).find((c: any) => c.dataset && c.dataset.rowKey === 'ai-browser-revoke');
     assert.ok(revoke, '已授权的非接管标签应提供撤销授权按钮');
@@ -367,4 +373,68 @@ test('AI 浏览器：会话没有绑定标签页时不查状态也不渲染行',
     env.hud.toggleChipsPop('terms', env.chipTerms);
     assert.equal(browserRow(env.pop), null);
     assert.equal(env.termCount.classes.has('hidden'), true);
+});
+
+// ── 后台作业行（background_command）────────────────────────────────────────
+
+function bgJobEntry(state: string, code?: number) {
+    return {
+        rootSessionId: 's1',
+        session: {id: 's1', title: '会话一'},
+        message: {bg: {state, code, jobId: 'job-1'}},
+        command: 'npm run dev',
+        startedAt: 1,
+    };
+}
+
+function jobRow(pop: any) {
+    return (pop.children || []).find((child: any) => String(child.className || '').includes('ai-chips-job-row')) || null;
+}
+
+test('运行中的后台作业：行内停止按钮在「›」左侧，点了只停命令、不打开标签页', async () => {
+    const env = makeEnv({bgJobs: [bgJobEntry('running')]});
+    env.hud.initHud();
+    await tick();
+    env.hud.toggleChipsPop('terms', env.chipTerms);
+    const row = jobRow(env.pop);
+    assert.ok(row, '弹层里应出现后台作业行');
+    assert.match(textOf(row), /npm run dev/);
+
+    // 子节点顺序：主按钮 → 停止 → 箭头
+    const stop = (row.children || []).find((c: any) => String(c.className || '').includes('ai-chips-job-stop'));
+    assert.ok(stop, '运行中必须有行内停止入口');
+    assert.equal(row.children.indexOf(stop), row.children.length - 2, '停止按钮必须紧挨在「›」左侧');
+    assert.equal(stop.dataset.rowKey, 'job-stop:job-1');
+    assert.equal(stop.title, '停止这条后台命令');
+
+    stop.click();
+    await tick();
+    assert.deepEqual(env.state.jobStops, ['job-1'], '停止应指向该作业 id');
+    assert.equal(env.state.flashes.length, 0, '停止不能顺带触发「打开标签页」的降级提示');
+    assert.equal(env.pop.classes.has('hidden'), false, '点停止不应收起弹层');
+});
+
+test('非运行中的后台作业：不渲染停止入口，点击行照旧打开标签页', async () => {
+    const env = makeEnv({bgJobs: [bgJobEntry('exited', 0)]});
+    env.hud.initHud();
+    await tick();
+    env.hud.toggleChipsPop('terms', env.chipTerms);
+    const row = jobRow(env.pop);
+    assert.ok(row);
+    assert.equal((row.children || []).some((c: any) => String(c.className || '').includes('ai-chips-job-stop')), false);
+
+    // 桩里没有事件冒泡，所以直接点行本身（真机上点主按钮会冒泡到行，同一处理）
+    row.click();
+    assert.equal(env.pop.classes.has('hidden'), true, '点击行收起弹层');
+    assert.match(env.state.flashes.at(-1).text, /不支持内容区标签页/, '悬浮窗等无标签页宿主给出降级提示');
+});
+
+test('旧宿主没注入 stopBgJob：运行中的行也不画停止按钮（不报错）', async () => {
+    const env = makeEnv({bgJobs: [bgJobEntry('running')], noJobStop: true});
+    env.hud.initHud();
+    await tick();
+    env.hud.toggleChipsPop('terms', env.chipTerms);
+    const row = jobRow(env.pop);
+    assert.ok(row);
+    assert.equal((row.children || []).some((c: any) => String(c.className || '').includes('ai-chips-job-stop')), false);
 });

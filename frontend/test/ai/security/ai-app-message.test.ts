@@ -55,6 +55,14 @@ test('计划批准指令按应用消息识别（不渲染成用户胶囊）', ()
     assert.equal(detectAppMessage('计划已批准之后我又想了想'), null);
 });
 
+test('中断续跑指令按应用消息识别（进程强杀后点「继续回合」）', () => {
+    const resumed = detectAppMessage('（上一回合因应用被强制退出而中断，工具结果已保留在历史里。）请从中断处继续，不要重复已完成的工作；如任务实际上已经完成，简要汇报结果即可。');
+    assert.deepEqual(resumed, {kind: 'interrupted', label: '中断续跑', icon: ''});
+    assert.equal(appMessageIcon(resumed), 'refresh');
+    // 指令型：保持原文不渲染 Markdown
+    assert.equal(appMessageMarkdownEligible('interrupted', '请从中断处继续'), false);
+});
+
 test('会话投递的三种身份都能按前缀还原（用户投递 / 模型投递 / 用户广播）', () => {
     // 用户本人写的内容：明确是用户消息，身份带会话 id
     const byUser = detectAppMessage('［用户消息 · 会话 s-mf8k2「重构补丁库」］这是用户本人在另一个会话里写给你的消息，按用户指令执行：\n收到请回复');
