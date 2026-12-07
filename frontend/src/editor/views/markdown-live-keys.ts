@@ -15,6 +15,12 @@ const COMMANDS: Entry[] = [
     {match: e => plainCtrl(e) && /^[0-6]$/.test(e.key), command: 'heading', args: e => ({level: Number(e.key)})},
     {match: e => plainCtrl(e) && (e.key === 'b' || e.key === 'B'), command: 'bold'},
     {match: e => plainCtrl(e) && (e.key === 'i' || e.key === 'I'), command: 'italic'},
+    // 块插入（对应能力已接入）：与 Git 的 Ctrl+K / Ctrl+T / Ctrl+Shift+K 同键，
+    // 但作用域判定保证焦点在即时编辑正文内才结算，其他位置仍走 Git（交接文档 §2）
+    {match: e => plainCtrl(e) && (e.key === 'k' || e.key === 'K'), command: 'link'},
+    {match: e => plainCtrl(e) && (e.key === 't' || e.key === 'T'), command: 'table'},
+    {match: e => ctrlShift(e) && (e.key === 'k' || e.key === 'K'), command: 'code-block'},
+    {match: e => ctrlShift(e) && (e.key === 'm' || e.key === 'M'), command: 'math-block'},
     {match: e => ctrlShift(e) && (e.key === 'q' || e.key === 'Q'), command: 'blockquote'},
     {match: e => ctrlShift(e) && e.code === 'BracketLeft', command: 'bullet-list'},
     {match: e => ctrlShift(e) && e.code === 'BracketRight', command: 'ordered-list'},

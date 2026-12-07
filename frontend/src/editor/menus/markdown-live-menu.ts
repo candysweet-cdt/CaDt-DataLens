@@ -56,12 +56,12 @@ function open(doc: any, x: number, y: number) {
             icon: 'plus',
             submenu: [
                 {label: '图像…', icon: 'image', action: cmd('image')},
-                {label: '链接…', action: cmd('link')},
+                {label: '链接…', shortcut: 'Ctrl+K', action: cmd('link')},
                 {label: '水平分割线', action: cmd('horizontal-rule')},
                 {sep: true},
-                {label: '表格', action: cmd('table')},
-                {label: '代码块', icon: 'code', action: cmd('code-block')},
-                {label: '公式块', action: cmd('math-block')},
+                {label: '表格', shortcut: 'Ctrl+T', action: cmd('table')},
+                {label: '代码块', icon: 'code', shortcut: 'Ctrl+Shift+K', action: cmd('code-block')},
+                {label: '公式块', shortcut: 'Ctrl+Shift+M', action: cmd('math-block')},
             ],
         },
     ];
