@@ -8,11 +8,15 @@ import {
     createToolFailureGuard,
     normalizeToolError,
     resolveToolFailureMax,
+    toolCallFingerprint,
     toolFailureGiveupText,
     toolFailureNotice,
     toolFailureScope,
     toolFailureToastText,
     toolFailureToolResultText,
+    toolIdenticalCallText,
+    toolIdenticalNotice,
+    toolResultFailure,
 } from '../../../src/ai/chat/ai-tool-failure-guard.ts';
 
 const EDIT_ERR = '未找到 oldString，请先 read_file 并逐字复制（注意缩进与换行）';
@@ -191,4 +195,100 @@ test('reset 清空全部计数（回合首轮调用，避免跨回合旧账累�
     guard.reset();
     assert.equal(guard.recordFailure('edit_file', args, EDIT_ERR, 's1'), 1, '重置后重新从 1 计');
     assert.equal(guard.shouldBlock('edit_file', args, 's1'), null);
+});
+
+// —— 结果型失败：run_command 非零退出记账（ffmpeg 循环盲区） ——
+
+const FFMPEG_RESULT = '命令：ffmpeg -i x.mp4\nShell：Git Bash · 退出码：127 · 用时：639 ms\nstderr：\n[mov @ 0x1] Invalid stream specifier: fg';
+
+test('toolResultFailure: 非零退出码返回签名，零退出码与其他工具放行', () => {
+    assert.ok(toolResultFailure('run_command', FFMPEG_RESULT));
+    assert.equal(toolResultFailure('run_command', '命令：ls\nShell：Git Bash · 退出码：0 · 用时：12 ms\n（无输出）'), null);
+    assert.equal(toolResultFailure('read_file', FFMPEG_RESULT), null, '非 run_command 不看结果文本');
+    assert.equal(toolResultFailure('run_command', {code: 127}), null, '非字符串结果不判定');
+    assert.equal(toolResultFailure('run_command', '没有退出码的一段文本'), null);
+});
+
+test('toolResultFailure: 同命令同类报错签名相同，不同报错签名不同', () => {
+    const again = FFMPEG_RESULT.replace('0x1', '0x2').replace('639', '785');
+    assert.equal(toolResultFailure('run_command', FFMPEG_RESULT), toolResultFailure('run_command', again));
+    const other = '命令：ffmpeg\nShell：Git Bash · 退出码：1 · 用时：10 ms\nstderr：\nNo such file or directory';
+    assert.notEqual(toolResultFailure('run_command', FFMPEG_RESULT), toolResultFailure('run_command', other));
+    const sameTextOtherCode = FFMPEG_RESULT.replace('退出码：127', '退出码：1');
+    assert.notEqual(toolResultFailure('run_command', FFMPEG_RESULT), toolResultFailure('run_command', sameTextOtherCode),
+        '退出码不同应视为不同类失败（127 参数错误 vs 1 通用错误），不能被数字归一合并');
+});
+
+test('结果型失败连续记录可达熔断阈值（修复 ffmpeg 循环盲区）', () => {
+    const guard = createToolFailureGuard({maxAttempts: 3});
+    const args = {command: 'ffmpeg -i x.mp4 out.mp4'};
+    for (let i = 0; i < 3; i += 1) {
+        const sig = toolResultFailure('run_command', FFMPEG_RESULT);
+        assert.ok(sig);
+        guard.recordFailure('run_command', args, sig, 's1');
+    }
+    assert.ok(guard.shouldBlock('run_command', args, 's1'), '非零退出连发应触发熔断');
+});
+
+// —— 完全相同调用连发拦截 ——
+
+test('toolCallFingerprint: 同工具同参数同指纹，参数不同指纹不同', () => {
+    assert.equal(toolCallFingerprint('run_command', {command: 'ls'}), toolCallFingerprint('run_command', {command: 'ls'}));
+    assert.notEqual(toolCallFingerprint('run_command', {command: 'ls'}), toolCallFingerprint('run_command', {command: 'pwd'}));
+    assert.notEqual(toolCallFingerprint('run_command', {command: 'ls'}), toolCallFingerprint('read_file', {command: 'ls'}));
+});
+
+test('noteCall: 完全相同调用连发超上限返回指纹，参数变化即重置', () => {
+    const guard = createToolFailureGuard();
+    const args = {command: 'ffmpeg -i x.mp4 out.mp4'};
+    const limit = TOOL_FAILURE_GUARD_DEFAULTS.maxIdenticalCalls;
+    for (let i = 0; i < limit; i += 1) {
+        assert.equal(guard.noteCall('run_command', args, 's1'), null, '第 ' + (i + 1) + ' 次不应拦截');
+    }
+    assert.ok(guard.noteCall('run_command', args, 's1'), '超过上限应返回指纹拦截');
+    assert.equal(guard.noteCall('run_command', {command: 'ffmpeg -i y.mp4 out.mp4'}, 's1'), null, '参数变化重置计数');
+});
+
+test('noteCall: 中间插别的工具即重置（只拦纯连发）', () => {
+    const guard = createToolFailureGuard();
+    const args = {command: 'npm test'};
+    guard.noteCall('run_command', args, 's1');
+    guard.noteCall('run_command', args, 's1');
+    guard.noteCall('read_file', {path: 'a.js'}, 's1');
+    assert.equal(guard.noteCall('run_command', args, 's1'), null, '隔了一次别的工具应重新计数');
+});
+
+test('noteCall: 轮询类工具豁免，阈值关闭时停用', () => {
+    const guard = createToolFailureGuard();
+    for (let i = 0; i < 10; i += 1) {
+        assert.equal(guard.noteCall('check_command', {jobId: 'bg-1'}, 's1'), null);
+        assert.equal(guard.noteCall('wait_agent', {}, 's1'), null);
+    }
+    const off = createToolFailureGuard({maxAttempts: 0});
+    for (let i = 0; i < 10; i += 1) {
+        assert.equal(off.noteCall('run_command', {command: 'ls'}, 's1'), null);
+    }
+});
+
+test('noteCall: 按会话隔离，reset 一并清连发计数', () => {
+    const guard = createToolFailureGuard();
+    const args = {command: 'ls'};
+    const limit = TOOL_FAILURE_GUARD_DEFAULTS.maxIdenticalCalls;
+    for (let i = 0; i < limit; i += 1) guard.noteCall('run_command', args, 's1');
+    assert.equal(guard.noteCall('run_command', args, 's2'), null, '另一会话不受影响');
+    guard.reset();
+    assert.equal(guard.noteCall('run_command', args, 's1'), null, 'reset 后重新计数');
+});
+
+test('toolIdenticalCallText / toolIdenticalNotice: 极简结果 + 强提示应用消息', () => {
+    const text = toolIdenticalCallText();
+    assert.match(text, /重复调用拦截/);
+    assert.match(text, /不要原样重试/);
+    assert.ok(text.length < 120, 'tool 结果应极简');
+    const notice = toolIdenticalNotice('run_command', 4);
+    assert.equal(notice.kind, 'tool-failure');
+    assert.equal(notice.label, '重复调用拦截 · run_command');
+    assert.equal(notice.urgent, true);
+    assert.match(notice.content, /完全相同的参数连续调用 4 次/);
+    assert.match(notice.content, /禁止再用相同参数/);
 });

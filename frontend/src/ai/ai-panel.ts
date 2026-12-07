@@ -104,10 +104,14 @@ import {
 } from './tools/ai-search-advanced.ts';
 import {redactScopePaths} from './security/ai-scope-redact.ts';
 import {
+    TOOL_FAILURE_GUARD_DEFAULTS,
     createToolFailureGuard,
     toolFailureNotice,
     toolFailureToastText,
     toolFailureToolResultText,
+    toolIdenticalCallText,
+    toolIdenticalNotice,
+    toolResultFailure,
 } from './chat/ai-tool-failure-guard.ts';
 import {createImagePolicyStore} from './tools/ai-image-policy.ts';
 
@@ -305,6 +309,7 @@ import {createAITakeover} from './chat/ai-takeover.ts';
 import {createAIInterruptBanner, AI_INTERRUPT_RESUME_PROMPT} from './chat/ai-interrupt-banner.ts';
 import {createAIAppMessageRender} from './chat/ai-app-message-render.ts';
 import {createAISideChatBridge} from './chat/ai-sidechat-bridge.ts';
+import {createAIComposerExpandDomain} from './compose/composer-expand-factory.ts';
 import {createAIMessageRender} from './chat/ai-message-render.ts';
 import {createAIImagePreview} from './chat/ai-image-preview.ts';
 
@@ -436,6 +441,8 @@ export function createAIPanel(options: AIPanelOptions) {
     const workspaceMenu = typeof opts.workspaceMenu === 'object' && opts.workspaceMenu ? opts.workspaceMenu : {};
     const getScopeRoot = typeof opts.getScopeRoot === 'function' ? opts.getScopeRoot : () => '';
     const getSelection = typeof opts.getSelection === 'function' ? opts.getSelection : () => null;
+    // 内置浏览器元素拾取（main.js 注入）：当前激活的浏览器标签页 → 打开拾取态。
+    const pickBrowserElement = typeof opts.pickBrowserElement === 'function' ? opts.pickBrowserElement : null;
     const pickFiles = typeof opts.pickFiles === 'function' ? opts.pickFiles : null;
     const showContextMenu = typeof opts.showContextMenu === 'function' ? opts.showContextMenu : null;
     const openPath = typeof opts.openPath === 'function' ? opts.openPath : () => {};
@@ -488,6 +495,8 @@ export function createAIPanel(options: AIPanelOptions) {
     // 支线对话的宿主出口（main.js 的 openSideChatTab）：完整会话渲染在内容区标签页，
     // 面板继续显示主对话——这是「支线不切走」的实现基础
     const openSideChatTab = typeof opts.openSideChatTab === 'function' ? opts.openSideChatTab : null;
+    // 输入区展开编辑的宿主出口（main.js 的 openComposerExpandTab）：长文在大标签页里写，与输入区同步
+    const openComposerExpandTab = typeof opts.openComposerExpandTab === 'function' ? opts.openComposerExpandTab : null;
     // 「自动化」按钮的宿主出口（main.js 的 openAppPageTab）：定时任务应用页面标签页
     const openAppPageTab = typeof opts.openAppPageTab === 'function' ? opts.openAppPageTab : null;
     // 编排看板的专用标签页出口（会话列表父行「打开编排」用）；浮窗没有内容区，不提供。
@@ -550,6 +559,8 @@ export function createAIPanel(options: AIPanelOptions) {
     // 支线对话的标签页出口（createAISidechat 构造时才赋值）与会话切换订阅。
     // 两者都提前声明：switchSession 在初始化路径里也可能被调用，用 const 放在后面会踩 TDZ。
     let sideChatTabOutlet: any = null;
+    // 展开编辑标签页出口（构造时才赋值，浮窗置 null）；提前声明避开初始化路径的 TDZ
+    let openComposerExpandTabOutlet: any = null;
     const sessionSwitchListeners = new Set<any>();
     // 最近一次有效解析的当前会话 id（粘滞值）：ownKey 无条目时运行期读数回落到它，不吃全局 activeSessionId
     // ——全局值是多窗口共享的「最后写入者」状态，且窗口没绑工作区时 ownKey 跟着活动文件目录变，解析结果会随
@@ -709,10 +720,6 @@ export function createAIPanel(options: AIPanelOptions) {
     let nextSuggestion: any = null;
     // 输入法组字态：组字期间不能发预测，也不能按 Tab 采纳（候选词确认优先）。
     let inputComposing = false;
-    // 覆盖层显示前记下的 placeholder，清除时按原样恢复。
-    let suggestionPlaceholder = '';
-    // 是否正处于「建议覆盖层已显示」态：二次 show 不能把空 placeholder 当成原值再存一遍。
-    let suggestionVisible = false;
     let appDirPromise: any = null;
     // 上下文占用估算依赖「真正会发给模型的系统提示词」：面板重开 / 切换会话 / 注入开关变化后必须异步重建，
     // 否则会沿用旧值（显示偏小或带着旧工作区上下文）；缓存本体在 state/ai-prompt-cache-service.ts，必需项。
@@ -1150,8 +1157,8 @@ export function createAIPanel(options: AIPanelOptions) {
             // 同 id 重开不发布选择变化；视图仍可能需要重算，走已有显式刷新动作（不是订阅通知）
             notifySideChatHosts(id);
         }
-        // 切回某个会话时补发轮末挂起的预测（轮末用户可能在别的会话 / 面板关着 / 正在压缩）。
-        if (typeof nextSuggestion !== 'undefined' && nextSuggestion) nextSuggestion.resume();
+        // 切回某个会话：这条会话若已有建议就显示出来（记录常驻，显示只看当前会话 / 输入区）。
+        if (typeof nextSuggestion !== 'undefined' && nextSuggestion) nextSuggestion.sync();
     }
 
     // 支线标签页的会话切换通知（在位/失联重算）。所有改指入口都经 setActiveSessionId，
@@ -2127,6 +2134,8 @@ export function createAIPanel(options: AIPanelOptions) {
             buildApiMessages, effectiveSystemPrompt, contextWindowOf, toolsTokenEstimate,
             promptById, promptTextOf, injectionStatusText, setCtxGate,
             assembleSystemContext: (...args: Parameters<typeof assembleSystemContext>) => assembleSystemContext(...args),
+            workspaceContextPreview: (...args: Parameters<typeof workspaceContextPreview>) => workspaceContextPreview(...args),
+            injectionPreview: (...args: Parameters<typeof injectionPreview>) => injectionPreview(...args),
             getBuildAnchor: () => lastBuildAnchor,
         },
         cross: {
@@ -2374,6 +2383,9 @@ export function createAIPanel(options: AIPanelOptions) {
         contextSummaryText: (session: any) => contextSummaryText(session),
         flash: (message: any, isError: any) => flash(message, isError),
     });
+
+    // 输入区展开编辑桥（真源仍在 composer；桥与宿主表在 compose/composer-expand-factory.ts，本文件只装配）
+    const composerExpand = createAIComposerExpandDomain({currentSession: () => currentSession(), readComposerText: () => (el.input ? String(el.input.value || '') : ''), writeComposerText: (text: string) => { if (!el.input) return; el.input.value = text; resizeInput(); updateSendState(); updateContextCount(); }, getAttachments: () => composerMod.getAttachments(), addAttachment: (item: unknown) => composerMod.addAttachment(item), removeAttachmentById: (id: unknown) => composerMod.removeAttachmentById(id), attachmentsFromDataTransfer: (data: unknown) => composerMod.attachmentsFromDataTransfer(data), pickAttachmentFiles: (opts?: {currentImages?: unknown[]}) => composerMod.pickAttachmentFiles(opts), openAttachmentDoc: (item: unknown) => openAttachmentDoc(item), showImagePreview: (item: unknown) => showImagePreview(item as any), openVirtualDoc, renderAttachmentsInto: (container: HTMLElement, handlers: any) => composerMod.renderAttachmentsInto(container, handlers)});
 
     // ---------- 中断回合横幅（进程被外部强杀的善后） ----------
     // 重建脚本 / 任务管理器杀进程时，在飞的回合没有收尾路径：meta.turnInFlight 残留，JSONL 停在「工具已执行完 / 用户消息已落盘」。
@@ -3276,6 +3288,9 @@ export function createAIPanel(options: AIPanelOptions) {
         },
     });
     const assembleSystemContext = (session: any, attachmentList: any) => systemCtxMod.assembleSystemContext(session, attachmentList);
+    // 设置页注入预览（上下文注入卡下方）：与真实起轮共用 systemCtxMod 的组装路径，见 ai-system-context.ts
+    const workspaceContextPreview = (session: any) => systemCtxMod.workspaceContextPreview(session);
+    const injectionPreview = (session: any) => systemCtxMod.injectionPreview(session);
     // planModeBlock 已是 core/ai-system-context.ts 的模块级纯函数（R1 下沉），直接 import。
 
     // 记忆不可用（批次 E2）：无会话根时 resolveMemoryDir 返回空目录、不再回落到应用数据目录，
@@ -4102,6 +4117,31 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         const agentDenial = agentRunDenial(ctx && ctx.session, name, args);
         if (agentDenial) return agentDenial;
         const sessionId = ctx && ctx.session && ctx.session.id;
+        // 完全相同调用连发拦截（先于失败熔断）：同工具同参数连续重复、结果不会变，
+        // 直接拦下不执行（2026-12-07 ffmpeg 命令连发 100+ 次实测）。与熔断同通道：
+        // 子代理不投主会话信箱，只回极简 tool 结果。
+        const identicalCall = toolFailureGuard.noteCall(name, args, sessionId);
+        if (identicalCall) {
+            if (sessionId && !(Number(ctx && ctx.agentDepth) > 0)) {
+                if (typeof deliverAgentNotice === 'function') {
+                    try {
+                        deliverAgentNotice(ctx.session, toolIdenticalNotice(name, TOOL_FAILURE_GUARD_DEFAULTS.maxIdenticalCalls + 1));
+                    } catch {
+                        // 投递失败不影响拦截本身：tool 结果仍会返回，模型照样收到拦截信号。
+                    }
+                }
+                try {
+                    notifyDesktop({
+                        kind: 'error',
+                        title: '重复调用拦截 · ' + name,
+                        body: '同一工具以完全相同的参数已连续调用多次，结果不会变，已停止执行。',
+                        sessionId,
+                    });
+                } catch {
+                }
+            }
+            return toolIdenticalCallText();
+        }
         // 熔断命中：不再执行工具，直接把强提示作为「成功结果」回给模型，引导换策略。
         // 不 throw——throw 会被调用方记成工具失败，模型更容易照着错误再试一次。
         const blocked = toolFailureGuard.shouldBlock(name, args, sessionId);
@@ -4142,7 +4182,11 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             await runLifecycle('post-tool-use-failure', hookCtx);
             throw e;
         }
-        toolFailureGuard.recordSuccess(name, args, sessionId);
+        // 结果型失败（run_command 非零退出是正常返回而非抛错）：记失败账而非清零，
+        // 否则同命令同类报错连发永远攒不满熔断阈值（ffmpeg 循环实测）。
+        const resultFailure = toolResultFailure(name, result);
+        if (resultFailure) toolFailureGuard.recordFailure(name, args, resultFailure, sessionId);
+        else toolFailureGuard.recordSuccess(name, args, sessionId);
         await runLifecycle('post-tool-use', hookCtx);
         return result;
     }
@@ -4485,49 +4529,48 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
 
     // ---------- 预测下一句（主动推荐） ----------
     // 逻辑全在 ai/chat/ai-next-suggestion.ts；这里只提供宿主端口与输入框覆盖层。
-    // 判定读的都是宿主闭包里的活状态：任何一项准备中/在途都说明这一轮还没真正空闲。
+    // 「能不能发」只判：会话在且没被归档 / 兜底占位、本会话没有在跑的新一轮、没有压缩、
+    // 没有子代理在跑（有工具/子代理在途就先不抢网关）。
     function suggestionIdle(sessionId: any, _roundId: any) {
         const session: any = sessionById(sessionId);
         if (!session || session.archivedAt || session._loadError || session._stub) return false;
-        const viewing = currentSession();
-        if (!isOpen() || !viewing || String(viewing.id) !== String(sessionId)) return false;
+        // 不看面板开没开、是不是当前会话：后台会话照样发（切过去就能看到），也不因排队 /
+        // 通知 / 审批拦截——它们要么马上起新一轮（会作废这条建议），要么不影响建议价值。
         if (streamOf(sessionId) || startingTurns.has(sessionId) || startingTurnTokens.has(sessionId)) return false;
         if (compactRun() || compactPreparationSessionId()) return false;
-        if (queueMod.itemsForSession(sessionId).length || queueMod.hasInterject(sessionId)) return false;
-        if (askService.hasPending(String(sessionId))) return false;
-        for (const entry of pendingRegistry.values()) {
-            if (entry && entry.session && String(entry.session.id) === String(sessionId)) return false;
-        }
-        if (planApprovalMessage(session)) return false;
-        try {
-            const pending = noticesMod.listPending() || [];
-            if (pending.some((item: any) => item && String(item.sessionId) === String(sessionId))) return false;
-            // 忽略原因：信箱只是「是否还有待投递通知」的补充判据，读失败按无待投递处理。
-        } catch (e) {}
+        // 有子代理在跑（任意会话派生）：先不抢网关，等它们结束
+        if (subagentsMod.activeSubCount() > 0) return false;
         return true;
+    }
+
+    // 覆盖层显示时把原生 placeholder 藏掉：setStreamingUI / 归档横幅 / 压缩态都会随时重写
+    // `el.input.placeholder`，靠「先存原值、显示时清空、清除时还原」必然被写回来、和覆盖层
+    // 叠成两层字（实测截图）。改用样式屏蔽（.ai-input-wrap.suggestion-shown），谁写 placeholder
+    // 都不影响——属性照常存在，只是颜色透明。
+    function setSuggestionShown(on: boolean) {
+        if (!el.suggestion) return;
+        const wrap = el.suggestion.parentElement;
+        if (wrap) wrap.classList.toggle('suggestion-shown', on);
     }
 
     function showSuggestion(text: any) {
         if (!el.suggestion || !el.input) return;
-        el.suggestion.textContent = String(text || '');
+        // 只写文字节点：覆盖层里还挂着「Tab」胶囊，整体 textContent 会把它抹掉。
+        const textEl = el.suggestion.querySelector('.ai-suggestion-text');
+        if (textEl) textEl.textContent = String(text || '');
+        else el.suggestion.textContent = String(text || '');
         el.suggestion.classList.remove('hidden');
-        if (!suggestionVisible) {
-            suggestionPlaceholder = String(el.input.placeholder || '');
-            suggestionVisible = true;
-        }
-        if (suggestionPlaceholder) el.input.placeholder = '';
+        setSuggestionShown(true);
     }
 
     function clearSuggestion() {
         if (el.suggestion) {
-            el.suggestion.textContent = '';
+            const textEl = el.suggestion.querySelector('.ai-suggestion-text');
+            if (textEl) textEl.textContent = '';
+            else el.suggestion.textContent = '';
             el.suggestion.classList.add('hidden');
+            setSuggestionShown(false);
         }
-        if (suggestionVisible && el.input && suggestionPlaceholder && !el.input.placeholder) {
-            el.input.placeholder = suggestionPlaceholder;
-        }
-        suggestionPlaceholder = '';
-        suggestionVisible = false;
     }
 
     nextSuggestion = createAINextSuggestion({
@@ -5356,6 +5399,9 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             {label: '选中内容', icon: 'select-all', action: () => attachSelection()},
             {label: '附加文件…', icon: 'file', action: () => attachFilesDialog()},
             {label: '技能…', icon: 'sparkles', action: () => showSkillPicker()},
+            // 展开编辑：长文在大标签页里写，与输入区双向同步（浮窗无内容区，不显示）
+            (openComposerExpandTabOutlet ? {label: '展开编辑', icon: 'expand-diagonal', action: () => composerMod.openExpandEditor()} : null),
+            (pickBrowserElement ? {label: '指向网页元素…', icon: 'scan', action: () => pickBrowserElement()} : null),
             // 手动创建计时器：统一弹层（顶部分段切换倒计时/正计时），与 start_timer 同一条 Go 侧链路
             {label: '计时器…', icon: 'clock', action: () => timerMod.openCreateDialog()},
             {label: '任务提醒…', icon: 'bell', action: () => remindersMod.openCreateDialog()},
@@ -5405,8 +5451,9 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
 
 
 
-    // sessionOverride：支线标签页里的重试。面板路径走输入区附件条；标签页不碰面板
-    // composer——媒体附件随轮直接带给 startSessionTurn。
+    // sessionOverride：支线标签页里的重试。两条路径都不经输入区附件条——附件随轮直传
+    // （submitText 的 extra.attachments），否则重试时图片/文件会先在 composer 里闪一下、
+    // 起轮成功后再被清掉（用户可见的「闪一下就不见」）。
     function regenerateLast(sessionOverride: any) {
         const session = sessionOverride || currentSession();
         if (!session || isSessionBusy(session.id, {includeCompactStarting: true})) return;
@@ -5441,9 +5488,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             }).catch(() => {});
             return;
         }
-        setAttachments(media.concat(texts));
-        renderAttachments();
-        submitText(userText, userIndex, {app});
+        submitText(userText, userIndex, {app, attachments: media.concat(texts)});
     }
 
     // retryLast 已迁 compose/turn-factory.ts（B17）；chat-factory 的 actions 端口引用它，
@@ -5994,15 +6039,14 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         notifySideChatHosts,
     });
     const startCompact = (...args: Parameters<typeof compactFlow.startCompact>) => {
-        // 压缩一开始，空闲前提就没了：清预览并取消在途预测；候选保留，
-        // 轮末的完成检查点要挂起到压缩结束再补发（见 ai-next-suggestion 的 resume）。
+        // 压缩一开始：按当前状态重画预览（藏起来），记录保留——压缩不改变上一条回复的上下文。
         if (nextSuggestion) nextSuggestion.invalidate('compact');
         return compactFlow.startCompact(...args);
     };
     const finishCompact = (...args: Parameters<typeof compactFlow.finishCompact>) => {
         const result = compactFlow.finishCompact(...args);
-        // 压缩结束 = 会话重新空闲：轮末因为「正在压缩」挂起的预测在这里补一次。
-        if (nextSuggestion) nextSuggestion.resume();
+        // 压缩结束：若该会话已有建议且输入区空着，重新显示出来。
+        if (nextSuggestion) nextSuggestion.sync();
         return result;
     };
     const cancelOneShot = (...args: Parameters<typeof compactFlow.cancelOneShot>) => compactFlow.cancelOneShot(...args);
@@ -6342,8 +6386,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         updateContextCount();
         onLayout();
         notifyStructure();
-        // 面板重新打开时补发轮末挂起的预测（面板关着结束的那一轮）。
-        if (show && typeof nextSuggestion !== 'undefined' && nextSuggestion) nextSuggestion.resume();
+        // 面板重新打开：按当前状态重画预览（该会话有常驻建议、输入区空着就显示）。
+        if (show && typeof nextSuggestion !== 'undefined' && nextSuggestion) nextSuggestion.sync();
     }
 
     function toggle(force?: any) {
@@ -6418,6 +6462,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         menus: {
             showMoreMenu: () => showMoreMenu(),
             showAttachMenu: () => showAttachMenu(),
+            openExpandEditor: () => composerMod.openExpandEditor(),
             showPermissionMenu: () => showPermissionMenu(),
             toggleDesktopControl: () => toggleDesktopControlForCurrent(),
             togglePlanMode: () => togglePlanMode(),
@@ -6877,6 +6922,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         openAttachmentDoc,
         // 预测下一句：Tab 采纳走协调器终检；输入 / 附件 / 发送变化即作废
         suggestion: nextSuggestion,
+        // 展开编辑出口：浮窗无内容区时 outlet 为 null，composer 内部判空不打开
+        openComposerExpandTab: (spec: any) => (openComposerExpandTabOutlet ? openComposerExpandTabOutlet(spec) : null),
     });
     // 打字增行（composer 自动长高）不经过任何渲染路径：input 事件带一次刷新。defer 到本轮事件循环末尾——事件接线函数里的 resizeInput
     // 监听注册得更晚，同步调用会量到长高前的堆叠区；贴底时顺带把末条消息保持可见。
@@ -6892,6 +6939,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     const addAttachment = (...args: Parameters<typeof composerMod.addAttachment>) => composerMod.addAttachment(...args);
     const showAIEditMenu = (...args: Parameters<typeof composerMod.showAIEditMenu>) => composerMod.showAIEditMenu(...args);
     const attachPath = (...args: Parameters<typeof composerMod.attachPath>) => composerMod.attachPath(...args);
+    const attachElement = (...args: Parameters<typeof composerMod.attachElement>) => composerMod.attachElement(...args);
+    const attachImageDataUrl = (...args: Parameters<typeof composerMod.attachImageDataUrl>) => composerMod.attachImageDataUrl(...args);
     const attachSelection = (...args: Parameters<typeof composerMod.attachSelection>) => composerMod.attachSelection(...args);
     const referencePath = (...args: Parameters<typeof composerMod.referencePath>) => composerMod.referencePath(...args);
     const referenceSelection = (...args: Parameters<typeof composerMod.referenceSelection>) => composerMod.referenceSelection(...args);
@@ -7113,6 +7162,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     // 支线对话域（阶段 F：普通持久化会话 + sideOf 元数据；动作在 ai-sidechat.js，列表缩进/徽标与排序在 ai-session-list.js，
     // 结论带回走上面的信箱通道）。支线对话在内容区标签页打开；悬浮窗没有内容区，置 null 让调用方退回面板内切换（不动面板形态）。
     sideChatTabOutlet = !openSideChatTab || window.__aiFloatWindow ? null : (spec: any) => openSideChatTab(spec);
+    // 展开编辑出口：浮窗没有内容区，置 null（入口按钮与 + 菜单项都不显示）
+    openComposerExpandTabOutlet = !openComposerExpandTab || window.__aiFloatWindow ? null : (spec: any) => openComposerExpandTab(spec);
 
     const sidechatMod = createAISidechat({
         getSessions: () => sessionList(),
@@ -7692,6 +7743,10 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         referencePath,
         referenceSelection,
         addMessageQuote,
+        attachElement,
+        attachImageDataUrl,
+        // 元素拾取桥用：只在输入区为空时预填提示，避免覆盖用户已经写的内容
+        getDraft: () => (el.input ? String(el.input.value || '') : ''),
         paletteActions,
         getMode: () => mode,
         // 是否有会话正在生成/压缩（关窗二次确认依据，main.js 轮询后经 SetAIRunning 同步给 Go）
@@ -7783,6 +7838,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
                     // 归档不删除：历史仍可查（列表按 archivedAt 折进归档区）
                     session.archivedAt = now;
                     session._orchestrationSuperseded = true;
+                    // 忽略原因：清信箱失败不影响归档（会话已标记 archivedAt，后续进入归档区时不会再派发）
                     try { noticesMod.clearMailbox(id); } catch {}
                 }
             }
@@ -7889,6 +7945,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         // 统计行与 slash 子集（/compact /clear /context /help）——面板外壳命令不进支线
         bridgeSideChatStats: (id: any) => sideChatBridge.sideChatStatsOf(id),
         bridgeSideChatSlash: (id: any, name: any) => sideChatBridge.sideChatSlash(id, name),
+        // 输入区展开编辑标签页（转发表在 compose/composer-expand-factory.ts）
+        ...composerExpand.bridgeMethods,
         // 面板切换会话（支线标签页据此判定在位 / 失联）；返回取消订阅
         bridgeOnSessionSwitch: (cb: any) => {
             if (typeof cb !== 'function') return () => {};

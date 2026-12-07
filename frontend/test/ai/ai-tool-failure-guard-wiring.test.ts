@@ -39,6 +39,23 @@ test('executeTool 包装层：失败记账、成功清零', () => {
         '工具成功必须清零');
 });
 
+test('executeTool 包装层：结果型失败记账（run_command 非零退出不算成功）', () => {
+    assert.match(execBlock, /const resultFailure = toolResultFailure\(name, result\);[\s\S]*?if \(resultFailure\) toolFailureGuard\.recordFailure\(name, args, resultFailure, sessionId\);/,
+        '非零退出必须记失败账，否则同命令连发永远攒不满熔断阈值');
+    assert.match(execBlock, /else toolFailureGuard\.recordSuccess\(name, args, sessionId\)/,
+        '只有非失败结果才走清零');
+});
+
+test('executeTool 包装层：完全相同调用连发拦截在熔断之前', () => {
+    const noteAt = execBlock.indexOf('toolFailureGuard.noteCall(name, args, sessionId)');
+    const blockAt = execBlock.indexOf('toolFailureGuard.shouldBlock(name, args, sessionId)');
+    assert.ok(noteAt > 0 && blockAt > noteAt, '连发拦截必须在失败熔断之前判定');
+    assert.match(execBlock, /if \(identicalCall\) \{[\s\S]*?return toolIdenticalCallText\(\);/,
+        '连发命中必须返回极简 tool 结果（不 throw）');
+    assert.match(execBlock, /deliverAgentNotice\(ctx\.session, toolIdenticalNotice\(name,/,
+        '连发命中必须投 urgent 应用消息');
+});
+
 test('熔断投递：urgent 应用消息 + notifyDesktop，且只对主对话（子代理隔离）', () => {
     assert.match(execBlock, /!\(Number\(ctx && ctx\.agentDepth\) > 0\)/,
         '必须排除子代理，避免投进主会话信箱串台');
