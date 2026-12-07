@@ -652,7 +652,7 @@ function selectSettingsPane(pane: string) {
             if (parent) parent.setAttribute('aria-expanded', 'true');
         }
     }
-    // AI 分组已平铺到「AI」section 下（无 snav-ai 折叠组），无需展开逻辑。
+    // Agent Harness 分组（原「AI」）是平铺的 section，没有 snav-ai 折叠组，无需展开逻辑。
     if (pane === 'formats') deps.panes.fmtTable();
     else if (String(pane).startsWith('fmt-')) deps.panes.formatPane(pane.slice(4));
     else if (String(pane).startsWith('lang-')) deps.panes.langPane(pane.slice(5));

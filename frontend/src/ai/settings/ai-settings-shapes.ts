@@ -54,6 +54,8 @@ export interface AISettingsModelEntry {
     outputWindow: number;
     /** 每分钟请求上限，0 = 不限 */
     rpm: number;
+    /** 用户备注（模型选择器行内小字 / 设置编辑器末行）；纯偏好，不进 model-catalog */
+    note: string;
     /** 模态开关（键 = input[data-modality] 的 data 值） */
     modalities: Record<string, boolean>;
     /** 窗口 / 能力是否仍由配置表托管（false = 用户手改过，不再自动回填） */

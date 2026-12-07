@@ -7,7 +7,9 @@
 // 口径（沿用原注释）：
 //   · CJK 字符逐个计 + 拉丁单词计 1（IDEA 风格）
 //   · 缓存最近一次输入：updateWordCount 与写作统计同 tick 各调一次，大文本免二次正则
-//   · 防抖 150ms（编辑器每次按键都触发，不能每次都全量扫文本）
+//   · 防抖 300ms（编辑器每次按键都触发，不能每次都全量扫文本；与光标位置同一节奏）
+//   · 口径分工：本模块只报「全文 N 字」；选中统计（字符数/行数）并入状态栏行:列，
+//     由 writing-mode.ts 的 updateCursorPosition 渲染成 JetBrains 风格。
 
 export type WordCountDoc = {
     binary?: boolean;
@@ -73,17 +75,11 @@ export function createWordCount(deps: WordCountDeps) {
         const show = !!(file && file.editor && !file.binary && !file.large);
         stCount.style.display = show ? '' : 'none';
         if (!show || !file || !file.editor) return;
-        let sel = 0;
-        const ace = file.editor.aceEditor;
-        if (ace && !ace.selection.isEmpty()) {
-            sel = countWords(ace.getSelectedText());
-        } else if (deps.getMode() === 'preview') {
-            // getSelection 在部分上下文返回 null（原代码会 TypeError），补空值回退
-            sel = countWords(String(window.getSelection ? (window.getSelection()?.toString() || '') : ''));
-        }
+        // 选中统计已并入「行:列」（JetBrains 风格），这里只保留全文总字数，
+        // 两个数字分开落在不同格子，各自变化互不推挤。
         const total = countWords(file.editor.getText());
-        stCount.textContent = sel > 0 ? ('选中 ' + sel + ' · 全文 ' + total + ' 字') : ('全文 ' + total + ' 字');
-        stCount.dataset.tip = '字数统计（CJK 字符数 + 英文单词数）';
+        stCount.textContent = '全文 ' + total + ' 字';
+        stCount.dataset.tip = '全文总字数（CJK 字符数 + 英文单词数）；选中字符数见光标位置';
     }
 
     function scheduleWordCount() {
@@ -91,7 +87,7 @@ export function createWordCount(deps: WordCountDeps) {
         wordCountTimer = setTimeout(() => {
             updateWordCount();
             deps.updateWritingStats();
-        }, 150);
+        }, 300);
     }
 
     return {countWords, cursorPositionForDoc, scheduleWordCount, updateWordCount};

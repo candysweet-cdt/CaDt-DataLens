@@ -42,6 +42,7 @@ export type AIModelPickerDeps = {
     usageQuota: () => {peek: (accountId: string) => AIUsageSnapshotPort | null};
 };
 
+// ===== 模型选择器工厂与开关（createAIModelPicker / closeModelPicker / showModelPicker） =====
 export function createAIModelPicker(ctx: AIModelPickerDeps) {
     const el = ctx.el;
     const getConfig = ctx.getConfig;
@@ -137,7 +138,8 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             for (const account of getConfig().profiles as AISettingsProfile[]) {
                 const entries = (account.models || []).filter((entry: any) => {
                     if (!tokens.length) return true;
-                    const haystack = ((entry.model || '') + ' ' + (account.name || '')).toLowerCase();
+                    // 备注也进搜索：用户给模型写的记号（如「便宜」「长文专用」）能直接搜到
+                    const haystack = ((entry.model || '') + ' ' + (account.name || '') + ' ' + (entry.note || '')).toLowerCase();
                     return tokens.every((token: any) => haystack.includes(token));
                 });
                 if (!entries.length) continue;
@@ -185,6 +187,14 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                     const name = document.createElement('span');
                     name.className = 'ai-model-picker-name';
                     name.textContent = entry.model || '（未填写模型 ID）';
+                    // 用户备注小字（有备注才渲染）：模型名右侧的轻量记号，纯偏好不参与请求
+                    const noteText = String(entry.note || '').trim();
+                    let note: HTMLElement | null = null;
+                    if (noteText) {
+                        note = document.createElement('span');
+                        note.className = 'ai-model-picker-note';
+                        note.textContent = noteText;
+                    }
                     // 思考等级徽标：每个模型条目自己的等级（分色见 --ai-lv-*），
                     // 点击在行下展开档位条直接改该模型 —— 弹层不关，可连续配置多个
                     const info = reasoningLevelInfo(account, entry);
@@ -203,7 +213,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                     const check = document.createElement('span');
                     check.className = 'ai-model-picker-check';
                     check.innerHTML = isActive ? iconSvg('check', 14) : '';
-                    item.append(name, effort, win, check);
+                    item.append(...(note ? [name, note, effort, win, check] : [name, effort, win, check]));
                     item.addEventListener('click', () => {
                         closeModelPicker();
                         switchModel(account.id, entry.id);

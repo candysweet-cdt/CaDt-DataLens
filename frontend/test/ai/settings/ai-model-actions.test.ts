@@ -170,6 +170,51 @@ test('留痕：flush 恰好落一次，第二次返回 false（下一轮不重�
     assert.equal(flushed.length, 1);
 });
 
+test('留痕：自主唤醒轮按上一轮实际模型补记（pending 漏挂时）', () => {
+    const session = makeSession('s1', {messages: [
+        {role: 'user', content: '你好'},
+        {role: 'assistant', model: 'deepseek-chat'},
+    ]});
+    const {notes, flushed} = makeNotes({session});
+    const cfg = makeConfig();
+    const wake = {profile: cfg.profiles[0], entry: cfg.profiles[0].models[1], autonomous: true};
+    assert.equal(notes.flush(session, wake), true, '计时器 / 后台终端唤醒也要落一条');
+    assert.equal(flushed.length, 1);
+    assert.equal(flushed[0].note.from, 'deepseek-chat', '起点取上一轮 assistant 实际用的模型');
+    assert.equal(flushed[0].note.to, 'deepseek-reasoner');
+    assert.equal(notes.flush(session, wake), false, '不重复写');
+    assert.equal(flushed.length, 1);
+});
+
+test('留痕：唤醒轮模型没变、非唤醒轮都不补记', () => {
+    const cfg = makeConfig();
+    const same = makeSession('s1', {messages: [{role: 'assistant', model: 'deepseek-chat'}]});
+    const sameEnv = makeNotes({session: same});
+    assert.equal(sameEnv.notes.flush(same, {
+        profile: cfg.profiles[0], entry: cfg.profiles[0].models[0], autonomous: true,
+    }), false, '模型一致不制造噪音');
+    assert.equal(sameEnv.flushed.length, 0);
+
+    const manual = makeSession('s2', {messages: [{role: 'assistant', model: 'deepseek-chat'}]});
+    const manualEnv = makeNotes({session: manual});
+    assert.equal(manualEnv.notes.flush(manual, {
+        profile: cfg.profiles[0], entry: cfg.profiles[0].models[1], autonomous: false,
+    }), false, '用户手动发送仍走 pending，不在这里对账');
+    assert.equal(manualEnv.flushed.length, 0);
+});
+
+test('留痕：pending 优先于唤醒对账，同轮只落一条', () => {
+    const session = makeSession('s1', {messages: [{role: 'assistant', model: 'deepseek-chat'}]});
+    const {notes, flushed} = makeNotes({session});
+    const cfg = makeConfig();
+    notes.record(cfg.profiles[0], cfg.profiles[0].models[0], cfg.profiles[1], cfg.profiles[1].models[0]);
+    assert.equal(notes.flush(session, {
+        profile: cfg.profiles[1], entry: cfg.profiles[1].models[1], autonomous: true,
+    }), true);
+    assert.equal(flushed.length, 1);
+    assert.equal(flushed[0].note.to, 'claude-sonnet', '显式的「起点 → 终点」不被自动对账覆盖');
+});
+
 test('留痕：discard 丢掉挂起记录（丢空会话 / 删除 / 清空）', () => {
     const session = makeSession('s1');
     const {notes} = makeNotes({session});
@@ -325,11 +370,11 @@ test('B29 接线：面板不再持留痕表，五个入口全是薄转发', asyn
     assert.ok(!/function recordModelSwitch/.test(panel), 'record 实现已迁出');
     assert.match(panel, /createAIModelSwitchNotes\(\{/, '面板必须装配留痕工厂');
     assert.match(panel, /createAIModelActions\(\{/, '面板必须装配动作工厂');
-    assert.match(panel, /return modelNotes\.flush\(session\);/, '起轮 flush 走 notes');
+    assert.match(panel, /return modelNotes\.flush\(session, profile \?/, '起轮 flush 走 notes（唤醒轮带 profile/entry 对账）');
     assert.match(panel, /modelNotes\.discard\(session\.id\);/, '丢空会话 / 删除 / 清空走 discard');
     for (const fn of ['renderModelChip', 'switchProfile', 'switchModel', 'setReasoningLevelFor', 'applyCtxLimit']) {
         assert.match(panel, new RegExp('function ' + fn + '\\([^)]*\\) \\{\\s*\\n\\s*return modelActions\\.' + fn + '\\('),
             fn + ' 必须保留 hoisted 薄转发（更早的端口字面量按名取值）');
     }
-    assert.match(panel, /modelSwitchNote: \(x\) => flushModelSwitchNote\(x\)/, '起轮侧端口仍在');
+    assert.match(panel, /modelSwitchNote: \(x, p, e, auto\) => flushModelSwitchNote\(x, p, e, auto\)/, '起轮侧端口仍在，并传唤醒标记');
 });

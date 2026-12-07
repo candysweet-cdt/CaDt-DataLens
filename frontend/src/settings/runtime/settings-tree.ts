@@ -74,7 +74,7 @@ const MEDIUM_RISK_IDS = new Set([
     'ai-opt-tool-failure-max', 'ai-opt-subagent-rounds',
     'ai-opt-idle-timeout', 'ai-opt-retry-max', 'ai-opt-ask-timeout', 'ai-opt-ask-action',
     'ai-opt-log-enabled', 'ai-opt-log-path',
-    'ai-opt-skill-index-max', 'ai-opt-inject-agents', 'ai-opt-inject-memory', 'ai-opt-inject-envvars',
+    'ai-opt-skill-index-max', 'ai-opt-inject-agents', 'ai-opt-agents-budget', 'ai-opt-inject-memory', 'ai-opt-inject-envvars',
     'run-cwd', 'run-timeout', 'run-dirty-mode',
     'opt-activity-retention', 'opt-auto-update',
     'plugin-market-source-mode',
@@ -112,6 +112,7 @@ const RISK_REASONS: Record<string, string> = {
     'ai-opt-tool-failure-max': '工具熔断阈值，调高或关闭会让工具失败循环持续更久',
     'ai-opt-subagent-rounds': '子代理默认轮次，放宽会增加调用与耗时',
     'ai-opt-inject-agents': 'AGENTS.md 全文注入会增加每轮上下文与费用',
+    'ai-opt-agents-budget': 'AGENTS.md 注入预算（KiB）：超出部分不注入并回显缺口',
     'ai-opt-inject-memory': 'MEMORY.md 索引注入会增加每轮上下文',
     'ai-opt-inject-envvars': '环境变量名列表会发送给模型',
     'run-cwd': '脚本相对路径的执行目录',
@@ -133,7 +134,7 @@ export function classifySettingsRisk(id?: string): SettingsRisk {
     const key = String(id || '');
     if (HIGH_RISK_IDS.has(key)) return 'high';
     if (MEDIUM_RISK_IDS.has(key)) return 'medium';
-    if (/^ai-opt-subagent-choice\d+$/.test(key)) return 'high';
+    if (/^ai-opt-subagent-choice/.test(key)) return 'high';
     return 'low';
 }
 

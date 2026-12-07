@@ -316,11 +316,13 @@
                     <div id="settings-search-results" class="settings-search-results hidden"></div>
                 </div>
                 <div class="snav-section">界面与编辑</div>
-                <button type="button" class="snav-item active" data-pane="general"><span class="snav-ic" data-icon="gear"></span><span>通用设置</span></button>
-                <button type="button" class="snav-item" data-pane="editor-tabs"><span class="snav-ic" data-icon="doc"></span><span>编辑器与写作</span></button>
+                <button type="button" class="snav-item active" data-pane="general"><span class="snav-ic" data-icon="gear"></span><span>通用</span></button>
+                <button type="button" class="snav-item" data-pane="editor-tabs"><span class="snav-ic" data-icon="doc"></span><span>编辑器</span></button>
                 <button type="button" class="snav-item" data-pane="shortcuts"><span class="snav-ic" data-icon="keyboard"></span><span>快捷键</span></button>
-                <div id="snav-formats" class="snav-group expanded">
-                    <button type="button" class="snav-item snav-parent" aria-expanded="true">
+                <!-- 数据格式 / 编程语言默认收起（不加 .expanded）：子项由 JS 按格式清单与语言清单建，
+                     首屏全展开会把左栏撑成两屏。跳进子页时 selectSettingsPane 会自动展开对应组。 -->
+                <div id="snav-formats" class="snav-group">
+                    <button type="button" class="snav-item snav-parent" aria-expanded="false">
                         <span class="snav-chev" aria-hidden="true"></span>
                         <span class="snav-ic" data-icon="doc"></span>
                         <span>数据格式</span>
@@ -329,36 +331,36 @@
                         <button type="button" class="snav-item snav-child" data-pane="formats"><span>通用数据格式</span></button>
                     </div>
                 </div>
-                <div id="snav-langs" class="snav-group expanded">
-                    <button type="button" class="snav-item snav-parent" aria-expanded="true">
+                <div id="snav-langs" class="snav-group">
+                    <button type="button" class="snav-item snav-parent" aria-expanded="false">
                         <span class="snav-chev" aria-hidden="true"></span>
                         <span class="snav-ic" data-icon="code"></span>
                         <span>编程语言</span>
                     </button>
                     <div class="snav-children" id="snav-lang-children"></div>
                 </div>
-                <div class="snav-section">AI</div>
-                <button type="button" class="snav-item" data-pane="models"><span class="snav-ic" data-icon="zap"></span><span>模型</span></button>
-                <button type="button" class="snav-item" data-pane="gen-models"><span class="snav-ic" data-icon="image"></span><span>生图与视频</span></button>
+                <button type="button" class="snav-item" data-pane="app-pages"><span class="snav-ic" data-icon="apps"></span><span>应用页面</span></button>
+                <div class="snav-section">Agent Harness</div>
                 <button type="button" class="snav-item" data-pane="ai"><span class="snav-ic" data-icon="sparkles"></span><span>AI 助手</span></button>
-                <button type="button" class="snav-item" data-pane="orchestration"><span class="snav-ic" data-icon="branch"></span><span>编排</span></button>
+                <button type="button" class="snav-item" data-pane="models"><span class="snav-ic" data-icon="zap"></span><span>模型</span></button>
                 <button type="button" class="snav-item" data-pane="persona"><span class="snav-ic" data-icon="star"></span><span>个性化</span></button>
                 <button type="button" class="snav-item" data-pane="context"><span class="snav-ic" data-icon="paste"></span><span>上下文注入</span></button>
                 <button type="button" class="snav-item" data-pane="preferences"><span class="snav-ic" data-icon="list"></span><span>用户偏好</span></button>
+                <button type="button" class="snav-item" data-pane="gen-models"><span class="snav-ic" data-icon="image"></span><span>生图与视频</span></button>
+                <button type="button" class="snav-item" data-pane="orchestration"><span class="snav-ic" data-icon="branch"></span><span>编排</span></button>
                 <div class="snav-section">安全与权限</div>
                 <button type="button" class="snav-item" data-pane="permissions"><span class="snav-ic" data-icon="shield"></span><span>权限</span></button>
                 <button type="button" class="snav-item" data-pane="plugin-tools"><span class="snav-ic" data-icon="puzzle"></span><span>插件工具</span></button>
                 <div class="snav-section">集成与自动化</div>
-                <button type="button" class="snav-item" data-pane="new-file-menu"><span class="snav-ic" data-icon="list"></span><span>菜单管理</span></button>
-                <button type="button" class="snav-item" data-pane="run"><span class="snav-ic" data-icon="play"></span><span>运行</span></button>
-                <button type="button" class="snav-item" data-pane="lifecycle"><span class="snav-ic" data-icon="lifecycle"></span><span>生命周期</span></button>
                 <button type="button" class="snav-item" data-pane="plugins"><span class="snav-ic" data-icon="download"></span><span>插件</span></button>
-                <button type="button" class="snav-item" data-pane="integration"><span class="snav-ic" data-icon="export"></span><span>系统集成</span></button>
+                <button type="button" class="snav-item" data-pane="lifecycle"><span class="snav-ic" data-icon="lifecycle"></span><span>生命周期</span></button>
+                <button type="button" class="snav-item" data-pane="run"><span class="snav-ic" data-icon="play"></span><span>运行</span></button>
                 <button type="button" class="snav-item" data-pane="envvars"><span class="snav-ic" data-icon="code"></span><span>环境变量</span></button>
+                <button type="button" class="snav-item" data-pane="integration"><span class="snav-ic" data-icon="export"></span><span>系统集成</span></button>
+                <button type="button" class="snav-item" data-pane="new-file-menu"><span class="snav-ic" data-icon="list"></span><span>菜单管理</span></button>
                 <div class="snav-section">维护与诊断</div>
-                <button type="button" class="snav-item" data-pane="app-pages"><span class="snav-ic" data-icon="apps"></span><span>应用页面</span></button>
-                <button type="button" class="snav-item" data-pane="developer"><span class="snav-ic" data-icon="terminal"></span><span>开发者</span></button>
                 <button type="button" class="snav-item" data-pane="storage"><span class="snav-ic" data-icon="eraser"></span><span>存储与清理</span></button>
+                <button type="button" class="snav-item" data-pane="developer"><span class="snav-ic" data-icon="terminal"></span><span>开发者</span></button>
                 <button type="button" class="snav-item" data-pane="about"><span class="snav-ic" data-icon="info"></span><span>关于我们</span></button>
                 </div>
                 <div class="settings-content">
@@ -745,7 +747,9 @@
                         </div>
                     </div>
                     <div class="settings-pane hidden" data-pane="models">
-                        <div class="set-group-title">模型</div>
+                        <!-- 分组标题只给「多行卡片」用，且要说明这张卡是什么：原先这里写「模型」，
+                             与左侧导航同名、对卡里的「账号管理 / 预设」没有任何信息量 -->
+                        <div class="set-group-title">账号与预设</div>
                         <div class="set-card">
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">账号管理</div><div class="set-desc">每个账号（API Key）可配置多个模型；API Key 只保存在本机，不写入日志。</div></div>
@@ -762,20 +766,18 @@
                             </div>
                         </div>
                         <div id="ai-model-list" class="ai-model-list"></div>
-                        <div class="set-group-title">辅助任务模型</div>
+                        <!-- 零散的单项设置（辅助任务模型 / 额度胶囊）合成一张卡的两行：
+                             各自单开一张卡会变成「标题 + 一整张卡只装一行」的重复层级，视觉上碎且占高度 -->
                         <div class="set-card">
                             <div class="set-row">
                                 <div class="set-main">
-                                    <div class="set-title">选择模型<button type="button" class="info-tip" data-tip="如果选中的模型失效，将默认回退到默认模型" aria-label="辅助任务模型说明"></button></div>
+                                    <div class="set-title">辅助任务模型<button type="button" class="info-tip" data-tip="如果选中的模型失效，将默认回退到默认模型" aria-label="辅助任务模型说明"></button></div>
                                     <div class="set-desc">用于增强提示词、生成标题、会话摘要、记忆筛选等辅助任务，不影响主对话所用的模型</div>
                                 </div>
                                 <div class="set-control">
                                     <select id="ai-opt-helper-model" data-app-select class="opt-select"></select>
                                 </div>
                             </div>
-                        </div>
-                        <div class="set-group-title">额度显示</div>
-                        <div class="set-card">
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">显示额度胶囊</div><div class="set-desc">在输入框底部状态栏显示当前账号的额度；需先在上方的账号卡里启用用量查询（每个账号各自配置）</div></div>
                                 <div class="set-control">
@@ -813,10 +815,9 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="set-group-title">账号模型迁移</div>
                         <div class="set-card">
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">导入 / 导出账号模型</div><div class="set-desc">仅导出账号（含多模型条目）与生图/视频条目；导入按 id 合并，空密钥保留本机旧值</div></div>
+                                <div class="set-main"><div class="set-title">账号模型迁移</div><div class="set-desc">仅导出账号（含多模型条目）与生图/视频条目；导入按 id 合并，空密钥保留本机旧值</div></div>
                                 <div class="set-control">
                                     <button type="button" id="ai-model-export" class="dlg-btn">导出账号模型…</button>
                                     <button type="button" id="ai-model-import" class="dlg-btn">导入账号模型…</button>
@@ -1112,11 +1113,9 @@
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">允许主代理自选模型<button type="button" class="info-tip" data-tip="勾选候选后，主代理可以在 spawn_agent 里用 model 参数给单个子代理点模型（探索用便宜快的、审查用强的）。只接受这里勾选的候选，候选之外的值直接报错并列出可选项。三个都留空 = 关闭，请求里不会出现 model 参数。" aria-label="子代理自选模型说明"></button></div><div class="set-desc">三个都留空 = 关闭；填了才允许主代理逐次点名</div></div>
+                                <div class="set-main"><div class="set-title">允许主代理自选模型<button type="button" class="info-tip" data-tip="点开勾选候选后，主代理可以在 spawn_agent 里用 model 参数给单个子代理点模型（探索用便宜快的、审查用强的）。只接受这里勾选的候选，候选之外的值直接报错并列出可选项。一个都不勾 = 关闭，请求里不会出现 model 参数。" aria-label="子代理自选模型说明"></button></div><div class="set-desc">一个都不勾 = 关闭；勾了才允许主代理逐次点名</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-subagent-choice1" data-app-select class="opt-select sub-agent-choice"></select>
-                                    <select id="ai-opt-subagent-choice2" data-app-select class="opt-select sub-agent-choice"></select>
-                                    <select id="ai-opt-subagent-choice3" data-app-select class="opt-select sub-agent-choice"></select>
+                                    <span id="ai-opt-subagent-choices"></span>
                                 </div>
                             </div>
                         </div>
@@ -1274,15 +1273,15 @@
                                 <div class="set-main"><div class="set-title">回复风格</div><div class="set-desc">只影响语气，不改事实准确性与工具纪律；保存后从下一条消息起生效</div></div>
                                 <div class="set-control">
                                     <select id="ai-persona-style" data-app-select class="opt-select" aria-label="回复风格">
-                                        <option value="default" data-subdata-tip="不设定特定风格" aria-label="不设定特定风格">默认</option>
-                                        <option value="tangerine" data-subdata-tip="软软的粉色猫娘，话多、贪吃、路痴" aria-label="软软的粉色猫娘，话多、贪吃、路痴">甜澄</option>
-                                        <option value="professional" data-subdata-tip="清晰、准确、值得信赖" aria-label="清晰、准确、值得信赖">专业严谨</option>
-                                        <option value="friendly" data-subdata-tip="温暖、平易近人、鼓励支持" aria-label="温暖、平易近人、鼓励支持">亲和友善</option>
-                                        <option value="direct" data-subdata-tip="简明扼要、不废话、直击要点" aria-label="简明扼要、不废话、直击要点">直言不讳</option>
-                                        <option value="imaginative" data-subdata-tip="富有想象力、善用比喻类比" aria-label="富有想象力、善用比喻类比">天马行空</option>
-                                        <option value="efficient" data-subdata-tip="最少文字、最大信息量" aria-label="最少文字、最大信息量">高效务实</option>
-                                        <option value="snarky" data-subdata-tip="犀利吐槽、但绝不伤人" aria-label="犀利吐槽、但绝不伤人">毒舌吐槽</option>
-                                        <option value="socratic" data-subdata-tip="用提问引导思考、授人以渔" aria-label="用提问引导思考、授人以渔">启发引导</option>
+                                        <option value="default" data-subtitle="不设定特定风格" aria-label="不设定特定风格">默认</option>
+                                        <option value="tangerine" data-subtitle="软软的粉色猫娘，话多、贪吃、路痴" aria-label="软软的粉色猫娘，话多、贪吃、路痴">甜澄</option>
+                                        <option value="professional" data-subtitle="清晰、准确、值得信赖" aria-label="清晰、准确、值得信赖">专业严谨</option>
+                                        <option value="friendly" data-subtitle="温暖、平易近人、鼓励支持" aria-label="温暖、平易近人、鼓励支持">亲和友善</option>
+                                        <option value="direct" data-subtitle="简明扼要、不废话、直击要点" aria-label="简明扼要、不废话、直击要点">直言不讳</option>
+                                        <option value="imaginative" data-subtitle="富有想象力、善用比喻类比" aria-label="富有想象力、善用比喻类比">天马行空</option>
+                                        <option value="efficient" data-subtitle="最少文字、最大信息量" aria-label="最少文字、最大信息量">高效务实</option>
+                                        <option value="snarky" data-subtitle="犀利吐槽、但绝不伤人" aria-label="犀利吐槽、但绝不伤人">毒舌吐槽</option>
+                                        <option value="socratic" data-subtitle="用提问引导思考、授人以渔" aria-label="用提问引导思考、授人以渔">启发引导</option>
                                     </select>
                                 </div>
                             </div>
@@ -1395,8 +1394,14 @@
                         <div class="set-group-title">项目与记忆</div>
                         <div class="set-card">
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">AGENTS.md 全文</div><div class="set-desc">≤ 64KB</div></div>
+                                <div class="set-main"><div class="set-title">AGENTS.md 全文</div><div class="set-desc">从仓库根到工作区根逐层收集（一层一份，AGENTS.md 优先于 CLAUDE.md）</div></div>
                                 <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-agents"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">AGENTS.md 注入预算</div><div class="set-desc">KiB，8–512；超出的部分不注入并在提示词里说明缺口，可让 AI 用 read_file 自取</div></div>
+                                <div class="set-control">
+                                    <input type="number" id="ai-opt-agents-budget" class="ai-settings-input ai-font-size-num" min="8" max="512" step="1" value="64">
+                                </div>
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">MEMORY.md 索引</div><div class="set-desc">≤ 8KB</div></div>
@@ -1843,6 +1848,9 @@
                         </div>
                     </div>
                     <div class="settings-pane hidden" data-pane="shortcuts">
+                        <!-- 整页一张卡：设置页统一「浅灰底 + 白卡」之后，散在页面底上的行没有容器可依附，
+                             键位表本身就是一组内容，包进 .set-card 才能与其它面板同一层级 -->
+                        <div class="set-card">
                         <div class="set-row">
                             <div class="set-main"><div class="set-title">快捷键风格<button type="button" class="info-tip" data-tip="整套切换键位方案：文件 / 编辑 / 运行 / 视图 / 文件树。默认 CandySweet 是软件当前实际生效的混合键位；IDEA / JetBrains 与 VS Code 按两大主流 IDE 的习惯排布。切换立即生效，下面的表格同步刷新。" aria-label="快捷键风格说明"></button></div><div class="set-desc">整套键位方案，切换立即生效</div></div>
                             <div class="set-control">
@@ -1851,6 +1859,7 @@
                         </div>
                         <!-- 内容由 core/keybindings.js 的 renderShortcutsTable() 注入，避免手抄别名与真实绑定漂移 -->
                         <div class="popover-shortcuts" id="shortcuts-table"></div>
+                        </div>
                     </div>
                     <div class="settings-pane hidden" data-pane="integration">
                         <div class="set-group-title">系统集成</div>
@@ -2293,6 +2302,13 @@
                                 <span class="mcfg-unit">tokens</span>
                             </div>
                             <p class="mcfg-hint" id="ai-opt-thinking-hint">仅 Anthropic 原生可用；开启后请求省略 temperature，预算须小于最大输出，调整时会自动修正。</p>
+                        </div>
+                    </div>
+                    <div class="mcfg-row">
+                        <label class="mcfg-label" for="ai-opt-note">备注</label>
+                        <div class="mcfg-control">
+                            <input id="ai-opt-note" class="mcfg-input" type="text" spellcheck="false" autocomplete="off" placeholder="仅自己可见，会显示在模型选择器里">
+                            <p class="mcfg-hint">给这条模型写个记号（如「便宜」「长文专用」），选择器里以小字显示，也可用它搜索。</p>
                         </div>
                     </div>
                 </section>
@@ -2755,7 +2771,7 @@
                 </div>
                 <div id="ai-group-list" class="ai-session-list hidden"></div>
             </div>
-            <div id="sidebar-resize" class="sidebar-resize" data-tip="拖动调整宽度" aria-label="拖动调整宽度"></div>
+            <div id="sidebar-resize" class="sidebar-resize" role="separator" aria-orientation="vertical" data-tip="拖动调整宽度" aria-label="拖动调整侧栏宽度"></div>
         </aside>
         <div id="main-pane">
             <div id="banner" class="banner hidden">
@@ -2827,6 +2843,7 @@
                 <div id="reading-view" class="hidden"></div>
             </div>
         </div>
+        <div id="ai-dock-resize" role="separator" aria-orientation="vertical" aria-label="拖动调整 AI 面板宽度"></div>
         <aside id="ai-panel" class="hidden" aria-label="AI 助手" data-file-drop-target="ai" data-drop-hint="松开以添加为附件">
             <div class="ai-resize ai-resize-l" data-ai-resize="l" aria-label="拖动调整宽度"></div>
             <div class="ai-resize ai-resize-r" data-ai-resize="r"></div>
@@ -3054,8 +3071,8 @@
             </div>
         </aside>
         </div>
+        <div id="terminal-resize" class="term-resize" role="separator" aria-orientation="horizontal" data-tip="拖动调整高度" aria-label="拖动调整高度"></div>
         <div id="terminal-panel" class="hidden">
-            <div id="terminal-resize" class="term-resize" data-tip="拖动调整高度" aria-label="拖动调整高度"></div>
             <div class="term-head">
                 <span class="term-title">终端</span>
                 <div class="term-tabs-wrap">
@@ -3133,8 +3150,11 @@
         <span id="st-dirty"></span>
         <span id="st-message"></span>
         <!-- fileinfo 靠 margin-left:auto 右对齐，块的弹性空白在左侧：宽度会变的项放最前
-             （变宽只在自己与空白之间滑动，不推挤他人），模式/大小/EOL/编码/光标位置等稳定项放最后 -->
+             （变宽只在自己与空白之间滑动，不推挤他人），模式/大小/EOL/编码等稳定项放最后。
+             光标位置（含选中统计）放最前且不定宽：数字位数变化时只向右生长，中间不留空档，
+             与 JetBrains「位置在文件名信息之前」的排布一致。 -->
         <div id="fileinfo">
+            <button type="button" id="st-pos" class="st-zoom" data-tip="当前光标位置（点击或 Ctrl+G 跳转）" aria-label="当前光标位置（点击或 Ctrl+G 跳转）"></button>
             <span id="st-path"></span>
             <span id="st-count" class="st-count"></span>
             <button type="button" id="st-writing" class="st-zoom" data-tip="码字统计" aria-label="码字统计" style="display:none"></button>
@@ -3145,7 +3165,6 @@
             <span id="st-size"></span>
             <span id="st-eol"></span>
             <span id="st-enc"></span>
-            <button type="button" id="st-pos" class="st-zoom" data-tip="当前光标位置（点击或 Ctrl+G 跳转）" aria-label="当前光标位置（点击或 Ctrl+G 跳转）"></button>
         </div>
         <button type="button" id="btn-lock" class="status-lock" data-tip="只读锁定" aria-label="只读锁定" aria-pressed="false">
             <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.8" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6 7V5.6A2.4 2.4 0 0 1 10.8 4.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="10.4" r="1" fill="currentColor"/></svg>

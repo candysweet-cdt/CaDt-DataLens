@@ -450,6 +450,13 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             opt.keyToggle.dataset.tip = '显示密钥';
         }
         if (opt.modelEditorMask) opt.modelEditorMask.classList.remove('hidden');
+        // 连通性状态是上一账号的测试结果，换账号打开必须清回未测试——否则新建/切换账号
+        // 会看到上一次的「失败：…」或「连接成功」，误判成当前账号的结果。
+        // （setSettingsStatus 是宿主 ai-settings-dialog 的局部函数，这里直接操作同一元素。）
+        if (opt.status) {
+            opt.status.textContent = '未测试';
+            opt.status.classList.remove('ok', 'error');
+        }
         // 清掉拖拽残留的内联定位：createDialogDrag 拖头部会写 transform:none + left/top 像素值，
         // 不清的话 ui-dialog-in 动画结束后会回落到这些值，弹窗跳到上次拖到的位置（开合闪现）。
         // 与 settings-dialogs.js 的 openDialogEl 同款处理（该类注释也明确只有 openDialogEl 会清）。

@@ -12,7 +12,9 @@ import {createAIPermissionSettings} from '../security/ai-permission-settings.ts'
 import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.ts';
 import {createAIPreferenceSettings} from './ai-preference-settings.ts';
 import {relativeTime} from '../../core/humanize.ts';
+import {createMultiSelect} from '../../core/controls/multi-select.ts';
 import {createAISettingsIO} from './ai-settings-io.ts';
+import {clampBudgetKb} from '../core/ai-project-docs.ts';
 import {createAIPersonalizationSettings} from '../core/ai-personalization-ui.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import {
@@ -367,6 +369,11 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     // —— 随域迁入的设置编辑器状态（原 ai-panel.js 闭包级）——
     // （modelEditorState 已随模型编辑器归 ai-model-settings.js，此处只剩状态条计时器）
     let settingsStatusTimer = 0;
+    // 子代理自选模型多选控件（core/controls/multi-select）：懒建一次挂进 index.html 的挂载点，
+    // 之后 renderSubAgentModelOptions 只同步候选与勾选；subAgentChoicesItems 是上次同步的
+    // 候选快照，签名比对用来避免每次打开设置页都重建面板。
+    let subAgentChoicesControl: ReturnType<typeof createMultiSelect> | null = null;
+    let subAgentChoicesItems: {value: string; label: string; group: string}[] = [];
 
 // ===== 状态与表单禁用 =====
     function setSettingsStatus(text: any, kind?: any) {
@@ -448,6 +455,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.contextWindow) opt.contextWindow.value = formatTokenAmount(entry.contextWindow);
         if (opt.maxTokens) opt.maxTokens.value = formatTokenAmount(entry.outputWindow);
         if (opt.rpm) opt.rpm.value = Number(entry.rpm) > 0 ? String(entry.rpm) : '';
+        if (opt.note) opt.note.value = String(entry.note || '');
         if (opt.modalities) {
             for (const node of opt.modalities.querySelectorAll('input[data-modality]')) {
                 node.checked = entry.modalities[node.dataset.modality] !== false;
@@ -581,8 +589,8 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     }
 
 // ===== 子代理模型选项 =====
-    // 子代理模型下拉：跟随当前模型（默认）+ 所有账号下的模型条目；自选模型的三个候选
-    // 共用同一份条目，只是首项是「（不使用）」。同一份条目也填「辅助任务模型」下拉。
+    // 子代理模型下拉：跟随当前模型（默认）+ 所有账号下的模型条目；自选模型是同一份条目的
+    // 多选弹层（core/controls/multi-select）。同一份条目也填「辅助任务模型」下拉。
     // refreshChatSettings 打开设置时就会跑，用签名比对避免重建下拉打断交互。
     function renderSubAgentModelOptions() {
         // 契约里 profiles 是 unknown[]（normalizeProfile 返回 any，元素形状待收紧），
@@ -621,13 +629,43 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             const wanted = resolveModelRef(getConfig().helperModel, profiles);
             if (opt.helperModel.value !== wanted) opt.helperModel.value = wanted;
         }
-        const choices = subAgentModelChoicesFrom(getConfig().subAgentModelChoices, profiles);
-        [opt.subAgentChoice1, opt.subAgentChoice2, opt.subAgentChoice3].forEach((select: any, index: any) => {
-            if (!select) return;
-            fill(select, '（不使用）');
-            const wanted = choices[index] ? choices[index].ref : '';
-            if (select.value !== wanted) select.value = wanted;
-        });
+        // 自选模型多选：候选 = 全部账号条目（按账号分组），已勾选 = 配置里的白名单引用。
+        // 控件只建一次（挂载点在 index.html），这里只同步候选与勾选——签名没变就跳过，
+        // 避免打开设置页时重建面板打断正在勾选的交互（与 fill 的签名比对同口径）。
+        if (opt.subAgentChoices && typeof document !== 'undefined') {
+            if (!subAgentChoicesControl) {
+                subAgentChoicesControl = createMultiSelect({
+                    id: 'ai-opt-subagent-choices-btn',
+                    emptyLabel: '未启用',
+                    countLabel: (count: number) => '已勾选 ' + count + ' 个',
+                    emptyText: '无匹配模型',
+                    onChange: (values: string[]) => {
+                        getConfig().subAgentModelChoices = values.slice();
+                        saveAIConfig();
+                        setSettingsStatus(values.length
+                            ? '子代理自选模型：' + values.length + ' 个候选（主代理可在 spawn_agent 里点名）'
+                            : '子代理自选模型：关闭（请求里不带 model 参数）', 'ok');
+                    },
+                });
+                opt.subAgentChoices.appendChild(subAgentChoicesControl.element);
+            }
+            const items = profiles.flatMap((account: any) =>
+                (account.models || []).map((entry: any) => ({
+                    value: account.id + '|' + entry.id,
+                    label: modelRefLabel(account, entry) || (account.id + '|' + entry.id),
+                    group: account.name || account.id,
+                })));
+            const wanted = subAgentModelChoicesFrom(getConfig().subAgentModelChoices, profiles)
+                .map((choice: any) => choice.ref);
+            const current = subAgentChoicesControl.value;
+            const sameItems = JSON.stringify(items) === JSON.stringify(subAgentChoicesItems);
+            const sameValues = current.length === wanted.length && current.every((v: string, i: number) => v === wanted[i]);
+            if (!sameItems) {
+                subAgentChoicesItems = items;
+                subAgentChoicesControl.setItems(items);
+            }
+            if (!sameValues) subAgentChoicesControl.setSelected(wanted);
+        }
     }
 
 // ===== 聊天设置与记忆路径 =====
@@ -706,6 +744,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         for (const [optKey, settingKey] of Object.entries(AI_INJECT_OPTION_MAP)) {
             if (opt[optKey]) opt[optKey].checked = settings[settingKey] !== false;
         }
+        if (opt.agentsBudget) opt.agentsBudget.value = String(clampBudgetKb(settings.aiAgentsBudgetKb));
         if (opt.threshold) opt.threshold.value = String(aiClamp(Number(getConfig().autoCompactThreshold) || 0.8, 0.5, 0.95));
         if (opt.autoCompact) opt.autoCompact.checked = getConfig().autoCompact !== false;
         permMod.renderApprovedSettings();
@@ -820,6 +859,15 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             opt.rpm.value = entry.rpm > 0 ? String(entry.rpm) : '';
             saveAIConfig();
             setSettingsStatus(entry.rpm > 0 ? '频率上限：' + entry.rpm + ' 次 / 分钟' : '频率上限：不限', 'ok');
+        });
+        // 备注：纯偏好，写当前编辑条目；不碰 autoFilled（备注不是窗口/能力，不影响配置表托管）
+        if (opt.note) opt.note.addEventListener('input', () => {
+            const profile = activeProfile();
+            const entry = modelMod.editorEntryOf(profile);
+            if (!profile || !entry) return;
+            entry.note = String(opt.note.value || '').trim();
+            saveAIConfig();
+            ctx.ui.renderModelChip();
         });
         if (opt.reasoning) opt.reasoning.addEventListener('change', () => {
             const profile = activeProfile();
@@ -979,6 +1027,14 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 ctx.ui.updateContextCount();
             });
         }
+        // 注入预算是数值项：写回前先钳制再把钳后值回填进输入框（避免用户看到 9999 却按 512 生效）。
+        if (opt.agentsBudget) opt.agentsBudget.addEventListener('change', () => {
+            settings.aiAgentsBudgetKb = clampBudgetKb(opt.agentsBudget.value);
+            opt.agentsBudget.value = String(settings.aiAgentsBudgetKb);
+            saveSettings();
+            ctx.ui.updateContextCount();
+            setSettingsStatus('AGENTS.md 注入预算：' + settings.aiAgentsBudgetKb + ' KiB（下一轮生效）', 'ok');
+        });
         if (opt.prefAdd) opt.prefAdd.addEventListener('click', () => prefMod.addPreference());
         if (opt.scheduleAdd) opt.scheduleAdd.addEventListener('click', () => openScheduleEditor(null, {top: true}));
         if (opt.prefFilter) opt.prefFilter.addEventListener('input', () => prefMod.renderPreferenceSettings());
@@ -1273,25 +1329,8 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             const label = target ? (modelRefLabel(target.account, target.entry) || wanted) : '跟随当前会话模型';
             setSettingsStatus('辅助任务模型：' + label, 'ok');
         });
-        // 自选模型候选（最多 3 个）：勾了就允许主代理在 spawn_agent 里点名，全空 = 关闭。
-        // 去重后重画——两个下拉选同一条时后一个会被清空，不能留下「看起来选中但没生效」。
-        const subAgentChoiceChanged = () => {
-            const picked: any[] = [];
-            for (const select of [opt.subAgentChoice1, opt.subAgentChoice2, opt.subAgentChoice3]) {
-                if (!select) continue;
-                const ref = resolveModelRef(select.value, getConfig().profiles);
-                if (ref && !picked.includes(ref)) picked.push(ref);
-            }
-            getConfig().subAgentModelChoices = picked.slice(0, 3);
-            saveAIConfig();
-            renderSubAgentModelOptions();
-            setSettingsStatus(picked.length
-                ? '子代理自选模型：' + picked.length + ' 个候选（主代理可在 spawn_agent 里点名）'
-                : '子代理自选模型：关闭（请求里不带 model 参数）', 'ok');
-        };
-        for (const select of [opt.subAgentChoice1, opt.subAgentChoice2, opt.subAgentChoice3]) {
-            if (select) select.addEventListener('change', subAgentChoiceChanged);
-        }
+        // 自选模型候选的勾选变化在控件 onChange 里落盘（见 renderSubAgentModelOptions 建控件处）：
+        // 勾了就允许主代理在 spawn_agent 里点名，一个不勾 = 关闭。个数不限。
         if (opt.skillIndexMax) opt.skillIndexMax.addEventListener('change', () => {
             getConfig().skillIndexMaxUser = aiClampInt(opt.skillIndexMax.value, 1, 100, 100);
             opt.skillIndexMax.value = String(getConfig().skillIndexMaxUser);

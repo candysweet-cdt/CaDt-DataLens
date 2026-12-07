@@ -57,6 +57,7 @@ export type AISettingsIODeps = {
     saveAIConfig: () => void;
 };
 
+// ===== 设置导入导出工厂（createAISettingsIO：exportAIConfig / importAIConfig） =====
 export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
 
     const opt = ctx.opt;
@@ -259,8 +260,7 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             if (Array.isArray(data.subAgentModelChoices)) {
                 getConfig().subAgentModelChoices = data.subAgentModelChoices
                     .map((ref) => resolveModelRef(aiTextOf(ref), getConfig().profiles))
-                    .filter(Boolean)
-                    .slice(0, 3);
+                    .filter(Boolean);
             }
             // 7 个通知开关同族：键名写死成字面量数组（拼错即报错），写入处需一次索引断言
             // ——联合键的写入类型 TS 推不出来。
@@ -327,7 +327,7 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
                 getConfig().autoClassifierModel = resolveModelRef(getConfig().autoClassifierModel, getConfig().profiles);
                 getConfig().subAgentModel = resolveModelRef(getConfig().subAgentModel, getConfig().profiles);
                 getConfig().subAgentModelChoices = subAgentModelChoicesFrom(
-                    getConfig().subAgentModelChoices, getConfig().profiles).map((choice) => choice.ref).slice(0, 3);
+                    getConfig().subAgentModelChoices, getConfig().profiles).map((choice) => choice.ref);
                 invalidateSkillsCache();
                 extras.refreshSettingsPane();
                 extras.refreshChatSettings();

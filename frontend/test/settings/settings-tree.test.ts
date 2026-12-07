@@ -42,6 +42,7 @@ test('settingsRowId：控件 id 优先；无 id 时同页/组/标题稳定哈希
 
 test('危险分级：高（安全姿态）/ 中（资源保留）/ 低（观感）', () => {
     assert.equal(classifySettingsRisk('ai-opt-subagent-depth'), 'high');
+    assert.equal(classifySettingsRisk('ai-opt-subagent-choices'), 'high');
     assert.equal(classifySettingsRisk('ai-opt-subagent-choice1'), 'high');
     assert.equal(classifySettingsRisk('ai-opt-default-scope'), 'high');
     assert.equal(classifySettingsRisk('plugin-path-mode'), 'high');

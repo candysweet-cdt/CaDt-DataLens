@@ -207,6 +207,7 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     // 新标签页打开时自动展开编辑区（默认开；存量配置缺该键即视为开）
     s.editorExpandOnNewTab = s.editorExpandOnNewTab !== false;
     s.aiMaxSessions = Math.min(500, Math.max(2, Number(s.aiMaxSessions) || 50));
+    s.aiAgentsBudgetKb = Math.min(512, Math.max(8, Math.round(Number(s.aiAgentsBudgetKb) || 64)));
     s.aiInjectContext = s.aiInjectContext !== false;
     for (const key of ['aiInjectRoot', 'aiInjectActiveFile', 'aiInjectCaret', 'aiInjectViewport', 'aiInjectOpenFiles',
         'aiInjectAgentsMd', 'aiInjectMemory', 'aiInjectSkills', 'aiInjectPreferences', 'aiInjectEnvVars',

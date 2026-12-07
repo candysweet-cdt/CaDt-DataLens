@@ -43,6 +43,8 @@ export type AIModelSwitchNotesDeps = {
 export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
     /** sessionId -> {from, to, account, effort}：连续切换合并成「起点 → 最终选择」。 */
     const pendingModelSwitches = new Map<string, any>();
+    /** 唤醒对账已经补过的「会话 + 起点 → 终点」：同一次换模型不重复写（起轮失败重试也不写两遍）。 */
+    const reconciledWakes = new Set<string>();
 
     function record(fromProfile: AISettingsProfile | null, fromEntry: AISettingsModelEntry | null, toProfile: AISettingsProfile | null, toEntry: AISettingsModelEntry | null): void {
         const session = deps.current();
@@ -63,23 +65,65 @@ export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
         // 切回起点则不留记录（起点 → 起点没有信息量）。
         if (note.from === note.to) pendingModelSwitches.delete(String(session.id));
         else pendingModelSwitches.set(String(session.id), note);
+        // 新一轮显式切换：清掉旧的对账记忆，同模型名再次切换仍能留痕。
+        for (const key of Array.from(reconciledWakes)) {
+            if (key.startsWith(String(session.id) + '|')) reconciledWakes.delete(key);
+        }
     }
 
-    /** 发送下一条消息时把挂起的切换记录落进对话；返回是否真的落了。 */
-    function flush(session: any): boolean {
+    /** 上一轮实际用的模型（assistant 的 model 字段，与 switchLabel 同一口径）。 */
+    function lastAssistantModel(session: any): string {
+        const messages = (session && session.messages) || [];
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+            const message = messages[i];
+            if (!message || message.role !== 'assistant') continue;
+            const label = message.model || message.modelAccount || '';
+            if (label) return String(label);
+        }
+        return '';
+    }
+
+    /**
+     * 起轮时落留痕。常规路径落 pending；自主唤醒（计时器 / 后台终端 / 信箱投递）没有
+     * 用户按发送，pending 若因任何原因没挂上（改的是窗口默认、会话当时未载入、配置在
+     * 别处被改掉），就按上一轮实际模型与本轮解析到的模型对一次账，把缺的记录补上。
+     * 返回是否真的写了一条，落败方不会重复写。
+     */
+    function flush(session: any, wake?: {profile: AISettingsProfile | null; entry: AISettingsModelEntry | null; autonomous?: boolean}): boolean {
         if (!session) return false;
         const key = String(session.id);
         const note = pendingModelSwitches.get(key);
-        if (!note) return false;
-        pendingModelSwitches.delete(key);
-        deps.appendNote(session, note);
-        return true;
+        if (note) {
+            pendingModelSwitches.delete(key);
+            deps.appendNote(session, note);
+            return true;
+        }
+        if (wake && wake.autonomous) {
+            const from = lastAssistantModel(session);
+            const to = switchLabel(wake.profile, wake.entry);
+            if (from && to && from !== to) {
+                const wakeKey = key + '|' + from + '→' + to;
+                if (reconciledWakes.has(wakeKey)) return false;
+                reconciledWakes.add(wakeKey);
+                deps.appendNote(session, {
+                    from,
+                    to,
+                    account: (wake.profile && wake.profile.name) || '',
+                    effort: wake.profile ? effortLabel(wake.profile, wake.entry) : '',
+                });
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 丢空会话 / 删除 / 清空：挂起的留痕随会话一起丢，避免同 id 复用时弹旧记录。 */
     function discard(sessionId: any): void {
         const key = String(sessionId || '');
         if (key) pendingModelSwitches.delete(key);
+        for (const item of Array.from(reconciledWakes)) {
+            if (item.startsWith(key + '|')) reconciledWakes.delete(item);
+        }
     }
 
     return {record, flush, discard, label: switchLabel, pendingOf: (sessionId: any) => pendingModelSwitches.get(String(sessionId || '')) || null};

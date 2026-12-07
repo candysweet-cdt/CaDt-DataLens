@@ -25,9 +25,9 @@ function fakeEl(tag = 'div') {
         className: '',
         type: '',
         innerHTML: '',
-        textContent: '',
         disabled: false,
         checked: false,
+        hidden: false,
         value: '',
         style: fakeStyle(),
         offsetWidth: 320,
@@ -36,11 +36,20 @@ function fakeEl(tag = 'div') {
         attrs: {},
         listeners: {},
         removed: false,
+        // textContent 模拟真实浏览器语义：直接赋过值（无子节点）返回该值；有子节点时聚合
+        // 子节点文本。这样 label.textContent 能反映其内 span 的模型 ID（搜索过滤依赖它）。
+        _ownText: '',
+        get textContent() {
+            if (this.children.length) return this.children.map((c) => c.textContent).join('');
+            return this._ownText;
+        },
+        set textContent(v) { this._ownText = String(v); },
         setAttribute(k, v) { el.attrs[k] = v; },
         getAttribute(k) { return el.attrs[k] === undefined ? null : el.attrs[k]; },
         appendChild(child) { el.children.push(child); return child; },
         append(...nodes) { el.children.push(...nodes); },
         remove() { el.removed = true; },
+        focus() {},
         addEventListener(type, fn) { (el.listeners[type] = el.listeners[type] || []).push(fn); },
         getBoundingClientRect() { return {left: 100, top: 50, right: 220, bottom: 72, width: 120, height: 22}; },
         querySelector() { return null; },
@@ -63,7 +72,7 @@ function withFakeDom(fn) {
     // 补齐 lib.dom 的完整 Document / Window 与断言无关，故按 any 赋给全局。
     globalThis.document = {
         createElement: (tag) => fakeEl(tag),
-        createTextNode: (text) => ({nodeValue: text, textContent: text}),
+        createTextNode: (text) => ({nodeValue: text, textContent: text, children: []}),
         body,
     } as any;
     globalThis.window = {innerWidth: 1280, innerHeight: 800} as any;
@@ -331,6 +340,42 @@ test('模型列表多选：锚点缺失时静默不弹（设置页还没渲染�
         createAISettingsMenus(env.deps).showModelListPicker(env.profile, ['m-a']);
         assert.equal(body.children.length, 0);
         assert.equal(env.handles.listEl, null);
+    });
+});
+
+test('模型列表多选：长列表（>20）出搜索框，输入即过滤条目', () => {
+    const env = makeEnv();
+    withFakeDom(() => {
+        const mod = createAISettingsMenus(env.deps);
+        const list = Array.from({length: 25}, (_, i) => 'org/model-' + String(i).padStart(2, '0'));
+        mod.showModelListPicker(env.profile, list);
+        const pop = env.handles.listEl;
+        // 弹层结构：search → listBox → foot
+        const searchWrap = pop.children[0];
+        const listBox = pop.children[1];
+        assert.equal(listBox.children.length, 25, '全部条目都在');
+        const searchInput = searchWrap.children[0];
+        assert.equal(searchInput.tagName.toLowerCase(), 'input', '搜索框是输入控件');
+        // 输入过滤词：只保留匹配项，其余隐藏（不删，勾选状态不受影响）
+        searchInput.value = 'model-1';
+        searchInput.listeners.input[0]();
+        const visible = listBox.children.filter((label) => !label.hidden);
+        assert.equal(visible.length, 10, 'model-10..19 命中 10 条');
+        assert.ok(visible.every((label) => label.textContent.includes('model-1')));
+        // 清空恢复全部可见
+        searchInput.value = '';
+        searchInput.listeners.input[0]();
+        assert.equal(listBox.children.filter((label) => !label.hidden).length, 25);
+    });
+});
+
+test('模型列表多选：短列表（≤20）不出搜索框', () => {
+    const env = makeEnv();
+    withFakeDom(() => {
+        const mod = createAISettingsMenus(env.deps);
+        mod.showModelListPicker(env.profile, Array.from({length: 20}, (_, i) => 'm-' + i));
+        const pop = env.handles.listEl;
+        assert.equal(pop.children[0].className, 'ai-model-list-pop-items', '首个子元素直接是列表，无搜索框');
     });
 });
 

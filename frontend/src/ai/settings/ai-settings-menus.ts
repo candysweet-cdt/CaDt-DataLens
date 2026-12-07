@@ -16,6 +16,7 @@
 //   ⑤ 跨域对象（gitUiMod / sidechatMod / groupBridge）构造于本模块之后，一律惰性箭头。
 
 import {AI_SCOPES, aiNowId} from '../core/ai-constants.ts';
+import {createInput} from '../../core/form-controls.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {overlayStack} from '../../core/overlay-stack.ts';
 import {placePopover} from '../../core/popover-position.ts';
@@ -345,6 +346,7 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
         listBox.className = 'ai-model-list-pop-items';
         const existing = new Set((profile.models || []).map((entry: any) => entry.model).filter(Boolean));
         const boxes: any[] = [];
+        const labels: HTMLLabelElement[] = [];
         for (const id of list) {
             const label = document.createElement('label');
             label.className = 'ai-model-list-pop-item';
@@ -359,6 +361,25 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
             label.append(box, text);
             listBox.appendChild(label);
             boxes.push(box);
+            labels.push(label);
+        }
+        // 搜索过滤：模型列表动辄几百个（OpenRouter 400+），平铺没法看。大小写不敏感的
+        // 子串匹配，只隐藏不匹配的 label；勾选状态不受过滤影响，添加仍取全部勾选项。
+        // 条目少（≤20）时不加搜索框，避免给小列表添噪。
+        if (list.length > 20) {
+            const searchWrap = document.createElement('div');
+            searchWrap.className = 'ai-model-list-pop-search';
+            const search = createInput({placeholder: '搜索模型 ID…'});
+            searchWrap.appendChild(search.element);
+            search.control.addEventListener('input', () => {
+                const q = search.control.value.trim().toLowerCase();
+                for (const label of labels) {
+                    label.hidden = q !== '' && !label.textContent!.toLowerCase().includes(q);
+                }
+            });
+            pop.appendChild(searchWrap);
+            // 打开即聚焦，直接打字就能过滤
+            setTimeout(() => search.control.focus(), 0);
         }
         const foot = document.createElement('div');
         foot.className = 'ai-model-list-pop-foot';

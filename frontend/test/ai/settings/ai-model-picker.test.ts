@@ -22,3 +22,12 @@ test('齿轮按钮有独立描边尺寸，与搜索框视觉分层', () => {
     assert.match(block[1], /width:\s*32px/, '与搜索框同高的独立按钮');
     assert.match(css, /\.ai-model-picker-toprow \{[^}]*display:\s*flex/s, '搜索行是 flex 并排容器');
 });
+
+test('备注：进搜索 + 有备注才渲染行内小字节点', () => {
+    // 备注进搜索 haystack（用户可用记号搜模型）
+    assert.match(js, /entry\.note \|\| ''/, '搜索 haystack 要拼上 entry.note');
+    // 有备注才 append note 节点，没有就保持原四件套（name/effort/win/check）
+    assert.match(js, /note \? \[name, note, effort, win, check\] : \[name, effort, win, check\]/,
+        '有备注才在模型名后插 note 小字');
+    assert.match(css, /\.ai-model-picker-note \{[^}]*font-size:\s*var\(--fs-11\)/s, '备注是小字档');
+});
