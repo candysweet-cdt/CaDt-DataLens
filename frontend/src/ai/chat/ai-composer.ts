@@ -288,9 +288,13 @@ export type AIComposerDeps = {
     stopGeneration: (stream?: unknown, byUser?: boolean) => unknown;
     /** 把输入区正文提交成一轮（拼 quote / 附件后走 host 的发送链）；extra.composerSubmit 标记输入区来源。 */
     submitText: (text: string, truncateAt?: number | null, extra?: unknown) => Promise<unknown>;
-    /** 停止后暂停态判定：true 时 composer 直发绕过队列（用户预期：停止后输入即发）。 */
-    isQueuePaused: (sessionId: string) => boolean;
-    /** 直发成功起轮后解除暂停（否则该会话排队/插话手势永久失效）。 */
+    /**
+     * 与起轮内核同源的「此刻不能直接起轮」判定：忙 / 压缩准备中 / 正文重读中。
+     * 缺省回落本地忙探针（只看流与压缩任务）。**少判一维就会出现「composer 以为可直发 →
+     * 内核判 busy → 消息被顶回输入区并提示该会话正忙」**，所以前台提交一律先用它分流。
+     */
+    isTurnBlocked?: (sessionId: string) => boolean;
+    /** 直发成功起轮后解除暂停（否则该会话排队消息一直停着，等不到自动冲刷）。 */
     clearPause: (sessionId: string) => void;
     /** 当前查看会话的流镜像（忙探针按 sessionId 比对，避免误判别的会话）。 */
     syncStreamView: () => {sessionId?: string} | null;
@@ -321,6 +325,10 @@ export function createAIComposer(ctx: AIComposerDeps) {
         },
         compactOf,
     });
+    // 直发前的同源门禁（见 deps.isTurnBlocked）：优先宿主注入，未注入时退回本地忙探针。
+    const isTurnBlocked = typeof ctx.isTurnBlocked === 'function'
+        ? ctx.isTurnBlocked
+        : (sessionId: string) => isSessionBusy(sessionId);
     const currentSession = ctx.currentSession;
     const flash = ctx.flash;
     const getSelection = ctx.getSelection;
@@ -352,7 +360,6 @@ export function createAIComposer(ctx: AIComposerDeps) {
     const queue = ctx.queue;
     const slashState = ctx.slashState;
     const submitText = ctx.submitText;
-    const isQueuePaused = typeof ctx.isQueuePaused === 'function' ? ctx.isQueuePaused : () => false;
     const clearPause = typeof ctx.clearPause === 'function' ? ctx.clearPause : () => {};
     const nextAttachSeq = ctx.nextAttachSeq;
     // 引用卡片点击开全文：复用主窗的只读虚拟文档标签（未注入时卡片只展示摘要、不可点）。
@@ -1092,11 +1099,12 @@ export function createAIComposer(ctx: AIComposerDeps) {
             resizeInput();
             ctx.ui.updateSendState();
         }
-        // 只有本会话在生成 / 压缩时才并入排队；别的会话在跑不影响本会话直接发送。
-        // 停止后暂停态例外：队列停着等用户点【继续】，用户在 composer 里输入的消息直接发出
-        // （绕过队列，对齐 ZCode 的 held 队列语义——停止后新输入不静默入队）。
+        // 只有本会话在生成 / 压缩 / 正文重读时才并入排队；别的会话在跑不影响本会话直接发送。
+        // **停止后暂停态不在这里短路**：暂停只表示「队列不自动冲刷」，不代表可以直接发——
+        // 生成中直发必然被内核的忙闸拒掉（消息被顶回输入区 + 「该会话正忙」），而这条提示
+        // 会让用户连排队 / 插话都做不到。暂停态由队列侧在用户主动提交时解除（= 明确继续）。
         const busySession = currentSession();
-        if (isSessionBusy((busySession || {}).id) && !isQueuePaused(String((busySession || {}).id))) {
+        if (isTurnBlocked(String((busySession || {}).id))) {
             const ctrl = !!(ev && (ev.ctrlKey || ev.metaKey));
             if (ctrl && ev.shiftKey) {
                 preemptComposerMessage({plain: true});
@@ -1112,8 +1120,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
         // composerSubmit：这是输入区提交，submitText 会在发起起轮**之前**同步清空正文与附件
         // （Enter 即消失），起轮失败再按快照回填。其他来源（计划卡 / 编辑重发 / 排队冲刷）不传。
         const sent = await submitText(text, null, {composerSubmit: true});
-        // 直发成功起轮 = 用户已用新输入接管会话，解除停止后暂停态（否则该会话的排队/插话
-        // 手势会永久失效——isQueuePaused 恒 true 会让生成中新输入永远直发）。
+        // 直发成功起轮 = 用户已用新输入接管会话，解除停止后暂停态（否则该会话排队消息
+        // 会一直停着，等不到自动冲刷）。
         if (sent) clearPause(String((busySession || {}).id));
         return sent;
     }
@@ -1190,9 +1198,9 @@ export function createAIComposer(ctx: AIComposerDeps) {
         if (e.repeat) return;
         // 生成中三手势（方案 §4.1）：Enter 排队 / Ctrl+Enter 插话（不打断）/
         // Ctrl+Shift+Enter 抢占（停掉重来）；Shift+Enter 与 Alt+Enter 保持换行（现状）。
-        // 停止后暂停态例外：队列停着等用户点【继续】，新输入直接发出（绕过队列）。
+        // 停止后暂停态**不再**绕过三手势：暂停只关队列的自动冲刷，生成中直发必被内核拒绝。
         const busySession = currentSession();
-        if (isSessionBusy((busySession || {}).id) && !isQueuePaused(String((busySession || {}).id))) {
+        if (isTurnBlocked(String((busySession || {}).id))) {
             if (e.altKey) return;
             const ctrl = e.ctrlKey || e.metaKey;
             if (!ctrl && e.shiftKey) return;   // Shift+Enter 换行

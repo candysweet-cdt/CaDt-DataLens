@@ -4,7 +4,7 @@
 // ③ 迟到 / 失效 / 别窗口的事件不能发布或复活预览；④ 清洗与 Tab 终检。
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createAINextSuggestion, AI_SUGGEST_TTL_MS, AI_SUGGEST_TIMEOUT_MS} from '../../../src/ai/chat/ai-next-suggestion.ts';
+import {createAINextSuggestion, AI_SUGGEST_TTL_MS, AI_SUGGEST_TIMEOUT_MS, AI_SUGGEST_PARK_TTL_MS} from '../../../src/ai/chat/ai-next-suggestion.ts';
 
 type Harness = ReturnType<typeof makeHarness>;
 
@@ -282,7 +282,7 @@ test('别窗口的预测事件：认领并静默丢弃；普通事件不认领',
     assert.equal(h.suggestion.handleStreamEvent('ai-done', {id: 'ai-predict-', naturalEnd: true}), true);
 });
 
-test('8 秒总期限：取消请求并清理', () => {
+test('20 秒总期限：取消请求并清理', () => {
     const h = makeHarness();
     const req = sendOnce(h);
     h.fireTimers(h.state.nowMs + AI_SUGGEST_TIMEOUT_MS);
@@ -292,7 +292,7 @@ test('8 秒总期限：取消请求并清理', () => {
     assert.equal(h.suggestion.snapshot().showing, '');
 });
 
-test('60 秒有效期：到期立即隐藏', () => {
+test('180 秒有效期：到期立即隐藏', () => {
     const h = makeHarness();
     const req = sendOnce(h);
     h.suggestion.handleStreamEvent('ai-chunk', {id: req.id, delta: '补上测试'});
@@ -383,4 +383,97 @@ test('关闭设置：请求前不发，发布后不可采纳', () => {
     h2.suggestion.handleStreamEvent('ai-done', {id: req.id, naturalEnd: true});
     h2.config.suggestNext = false;
     assert.equal(h2.suggestion.adopt(), null);
+});
+
+// ===== 挂起与补发（轮末不在该会话 / 面板关着 / 正在压缩）=====
+test('轮末用户不在该会话：挂起，切回后补发一次', () => {
+    const h = makeHarness({current: {id: 's2'}});
+    h.suggestion.remember(h.snapshot());
+    h.suggestion.complete(h.meta());
+    assert.equal(h.sent.length, 0, '不在该会话时不该发');
+    assert.equal(h.suggestion.snapshot().parked, 1, '应转存为挂起');
+
+    h.state.current = {id: 's1'};
+    h.suggestion.resume();
+    assert.equal(h.sent.length, 1, '切回后应补发');
+    assert.equal(h.suggestion.snapshot().parked, 0, '补发后挂起表应清空');
+
+    h.suggestion.resume();
+    assert.equal(h.sent.length, 1, '同一轮只补发一次');
+});
+
+test('面板关着结束：重新打开后补发', () => {
+    const h = makeHarness({open: false});
+    h.suggestion.remember(h.snapshot());
+    h.suggestion.complete(h.meta());
+    assert.equal(h.sent.length, 0);
+
+    h.state.open = true;
+    h.suggestion.resume();
+    assert.equal(h.sent.length, 1);
+});
+
+test('挂起超过 10 分钟：丢弃并记原因', () => {
+    const h = makeHarness({current: {id: 's2'}});
+    h.suggestion.remember(h.snapshot());
+    h.suggestion.complete(h.meta());
+    h.state.current = {id: 's1'};
+    h.state.nowMs += AI_SUGGEST_PARK_TTL_MS + 1;
+    h.suggestion.resume();
+    assert.equal(h.sent.length, 0);
+    assert.equal(h.suggestion.snapshot().parked, 0);
+    assert.ok(h.warns.some((line) => line.includes('已过期')), h.warns.join('\n'));
+});
+
+test('该会话的新一轮清掉挂起：用户已经开始下一轮，旧建议作废', () => {
+    const h = makeHarness({current: {id: 's2'}});
+    h.suggestion.remember(h.snapshot());
+    h.suggestion.complete(h.meta());
+    h.suggestion.invalidate('new-round', 's1');
+    h.state.current = {id: 's1'};
+    h.suggestion.resume();
+    assert.equal(h.sent.length, 0);
+});
+
+test('别的会话的新一轮不清掉本会话的候选（主对话与子代理交错）', () => {
+    const h = makeHarness();
+    h.suggestion.remember(h.snapshot());
+    h.suggestion.invalidate('new-round', 'sub-1');
+    h.suggestion.complete(h.meta());
+    assert.equal(h.sent.length, 1);
+});
+
+test('压缩中结束：挂起，压缩结束后补发', () => {
+    const h = makeHarness({idle: false});
+    h.suggestion.remember(h.snapshot());
+    h.suggestion.complete(h.meta());
+    for (let i = 0; i < 6; i += 1) h.fireTimers();
+    assert.equal(h.sent.length, 0, '压缩期间不发');
+    assert.equal(h.suggestion.snapshot().parked, 1, '重试用完后应挂起');
+
+    h.state.idle = true;
+    h.suggestion.resume();
+    assert.equal(h.sent.length, 1);
+});
+
+test('输入框非空 / 来源变化：不挂起（这次真的不该给）', () => {
+    const busyBox = makeHarness({input: {empty: false, attachments: 0, composing: false}});
+    busyBox.suggestion.remember(busyBox.snapshot());
+    busyBox.suggestion.complete(busyBox.meta());
+    assert.equal(busyBox.suggestion.snapshot().parked, 0);
+
+    const changed = makeHarness();
+    changed.suggestion.remember(changed.snapshot());
+    changed.state.source = {account: {id: 'a9', baseURL: 'https://x.example/v1'}, entry: {id: 'e9', model: 'm9'}};
+    changed.suggestion.complete(changed.meta());
+    assert.equal(changed.suggestion.snapshot().parked, 0);
+});
+
+test('子代理会话（parentSessionId）：不建候选、也不挂起', () => {
+    const h = makeHarness({session: {id: 's1', messages: [], parentSessionId: 'p1'}});
+    h.suggestion.remember(h.snapshot());
+    assert.equal(h.suggestion.snapshot().hasCandidate, false);
+    h.suggestion.complete(h.meta());
+    assert.equal(h.sent.length, 0);
+    assert.equal(h.suggestion.snapshot().parked, 0);
 });

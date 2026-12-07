@@ -23,7 +23,7 @@ import (
 // ===== 流式响应处理 =====
 func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCauseFunc, id string, cfg Config, messages []Message, tools []ToolDef, emit Emitter, retryMax int) error {
 	// 预测下一句走独立的单次发送路径（predict.go）：不排队、不重试、不跟随重定向、
-	// 8 秒总期限。主请求路径一个字都不受影响，PredictNext 恒为 false。
+	// 20 秒总期限。主请求路径一个字都不受影响，PredictNext 恒为 false。
 	if cfg.PredictNext {
 		return t.streamPredict(ctx, cancel, id, cfg, messages, tools, emit)
 	}

@@ -1150,6 +1150,8 @@ export function createAIPanel(options: AIPanelOptions) {
             // 同 id 重开不发布选择变化；视图仍可能需要重算，走已有显式刷新动作（不是订阅通知）
             notifySideChatHosts(id);
         }
+        // 切回某个会话时补发轮末挂起的预测（轮末用户可能在别的会话 / 面板关着 / 正在压缩）。
+        if (typeof nextSuggestion !== 'undefined' && nextSuggestion) nextSuggestion.resume();
     }
 
     // 支线标签页的会话切换通知（在位/失联重算）。所有改指入口都经 setActiveSessionId，
@@ -4204,6 +4206,26 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     const startingTurns = startingTurnSessions();
     const startingTurnTokens = new Map(); // 令牌表仍随起轮流程（见 S3 说明）
 
+    // 起轮被 busy 拒绝时的现场快照（诊断，不打扰用户）：composer 的直发门禁已与内核同源
+    // （ai-composer 的 isTurnBlocked），这一行留给「还有第三个来源」的取证——用户复现一次后
+    // 从 debug-console.jsonl 就能看到是哪一维把这一轮挡住了。
+    function diagTurnStartFailure(result: any) {
+        if (!result || result.reason !== 'busy') return;
+        const id = String(((currentSession() as any) || {}).id || '');
+        if (!id) return;
+        console.warn('[ai-turn] busy 拒绝', {
+            sessionId: id,
+            inStreams: streams.has(id),
+            busy: isSessionBusy(id),
+            busyFull: isSessionBusy(id, {includeCompactStarting: true}),
+            compactRunning: !!compactOf(id),
+            compactStarting: compactStartingOf(id),
+            reloading: isSessionReloading(id),
+            starting: startingTurns.has(id),
+            queuePaused: queueMod.isQueuePaused(id),
+        });
+    }
+
     const turnDomain = createTurnDomain({
         el,
         mirror: {stream: () => stream},
@@ -4220,7 +4242,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             showNote: (t: any, e: any) => showNote(t, e),
             persist: () => persistSessions(),
             inner: (...a: Parameters<typeof turnStart.startSessionTurnInner>) => turnStart.startSessionTurnInner(...a),
-            flashTurnStartFailure: (r: any) => flashTurnStartFailure(r),
+            flashTurnStartFailure: (r: any) => { diagTurnStartFailure(r); flashTurnStartFailure(r); },
         },
         ui: {
             composerTakeover: (...a: Parameters<typeof updateComposerTakeover>) => updateComposerTakeover(...a),
@@ -5448,7 +5470,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         isSessionBusy: (sessionId: any) => isSessionBusy(sessionId),
         canStartTurn: (session: any, opts: any) => canStartTurn(session, opts),
         startSessionTurn: (session: any, text: any, opts: any) => startSessionTurn(session, text, opts),
-        flashTurnStartFailure: (result: any, opts: any) => flashTurnStartFailure(result, opts),
+        flashTurnStartFailure: (result: any, opts: any) => { diagTurnStartFailure(result); flashTurnStartFailure(result, opts); },
         msgHost: () => msgHost(),
         // 借用输入区的附件链与编辑器工具（一端口六项）
         composer: {
@@ -5972,11 +5994,17 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         notifySideChatHosts,
     });
     const startCompact = (...args: Parameters<typeof compactFlow.startCompact>) => {
-        // 压缩一开始，空闲前提就没了：清预览并取消在途预测
+        // 压缩一开始，空闲前提就没了：清预览并取消在途预测；候选保留，
+        // 轮末的完成检查点要挂起到压缩结束再补发（见 ai-next-suggestion 的 resume）。
         if (nextSuggestion) nextSuggestion.invalidate('compact');
         return compactFlow.startCompact(...args);
     };
-    const finishCompact = (...args: Parameters<typeof compactFlow.finishCompact>) => compactFlow.finishCompact(...args);
+    const finishCompact = (...args: Parameters<typeof compactFlow.finishCompact>) => {
+        const result = compactFlow.finishCompact(...args);
+        // 压缩结束 = 会话重新空闲：轮末因为「正在压缩」挂起的预测在这里补一次。
+        if (nextSuggestion) nextSuggestion.resume();
+        return result;
+    };
     const cancelOneShot = (...args: Parameters<typeof compactFlow.cancelOneShot>) => compactFlow.cancelOneShot(...args);
     const cancelCompactPreparation = (...args: Parameters<typeof compactFlow.cancelCompactPreparation>) => compactFlow.cancelCompactPreparation(...args);
     const settleCompact = (...args: Parameters<typeof compactFlow.settleCompact>) => compactFlow.settleCompact(...args);
@@ -6314,6 +6342,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         updateContextCount();
         onLayout();
         notifyStructure();
+        // 面板重新打开时补发轮末挂起的预测（面板关着结束的那一轮）。
+        if (show && typeof nextSuggestion !== 'undefined' && nextSuggestion) nextSuggestion.resume();
     }
 
     function toggle(force?: any) {
@@ -6806,6 +6836,12 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         showImagePreview: (item: any) => showImagePreview(item),
         showNote,
         syncStreamView,
+        // 与起轮内核同源的直发门禁：忙 / 压缩准备中 / 正文重读中。少判一维就会出现
+        // 「生成中按 Enter 被顶回输入区并提示该会话正忙」（见 ai-composer 的 isTurnBlocked）。
+        isTurnBlocked: (id: any) => {
+            const key = String(id || '');
+            return isSessionBusy(key, {includeCompactStarting: true}) || isSessionReloading(key);
+        },
         // 双击 Esc 停止生成（ai-composer.js）：惰性转发，与停止按钮同一条路径
         stopGeneration: (...args: Parameters<typeof stopGeneration>) => stopGeneration(...args),
         hideSlash,
@@ -6830,8 +6866,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         },
         slashState,
         submitText,
-        // 停止后暂停态判定（composer 直发绕过队列用）
-        isQueuePaused: (id: any) => queueMod.isQueuePaused(id),
+        // 停止后暂停态：直发成功起轮时解除（队列侧在用户主动排队 / 插话时也会解除）
         clearPause: (id: any) => queueMod.clearPause(id),
         nextAttachSeq: () => ++attachSeq,
         // 排队/插话/抢占消费输入后作废会话草稿（防切回会话时复活出已排队文本）

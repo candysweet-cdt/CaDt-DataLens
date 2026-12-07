@@ -122,7 +122,8 @@ export type RoundOrchestrationPort = {
 export type RoundNextSuggestionPort = {
     remember: (snapshot: any) => void;
     complete: (meta: any) => void;
-    invalidate: (reason: string) => void;
+    /** 第二个参数给会话 id 时只作废该会话的候选（别的会话 / 子代理的新一轮不该清掉本会话的）。 */
+    invalidate: (reason: string, sessionId?: string) => void;
 };
 
 // 请求组装：anchor 是 buildApiMessages 写下的实测 usage 侧信道，两者必须来自同一个实例。
@@ -198,7 +199,8 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         s.roundNo += 1;
         s.roundId = session.id + '#' + s.baseRound + '-' + s.roundNo;
         // 新一轮开始：上一轮的来源快照与在途预测立即作废（工具续轮也算新请求）。
-        if (deps.nextSuggestion) deps.nextSuggestion.invalidate('new-round');
+        // 只作废本会话的：同一窗口里并行会话 / 子代理的新一轮不该清掉别的会话刚提交的候选。
+        if (deps.nextSuggestion) deps.nextSuggestion.invalidate('new-round', s.sessionId);
         // 本轮是否自然完成 / 来源是否可复用：由 Go 在 done 载荷上给出，下一轮开始时重置。
         s.naturalEnd = false;
         s.sourceReusable = false;
@@ -546,7 +548,9 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         // 预测下一句的检查点放在最后：发送 / 通知冲刷 / 压缩调度都已获得启动机会，
         // 再用它们的「准备中 / 在途」状态判定（见 ai/chat/ai-next-suggestion.ts 的 canSuggest）。
         // 延后一个 tick，让同步调度里的压缩准备与排队起轮先落地；任何新轮都会让候选失效。
-        if (deps.nextSuggestion && session && wasViewed && deps.isOpen()) {
+        // **不在这里判「正看着 / 面板开着」**：那时用户往往已经切到别的会话，协调器会把这次完成
+        // 检查点挂起，切回该会话或压缩结束时再补发（resume）。
+        if (deps.nextSuggestion && session) {
             const meta = {
                 sessionId: current.sessionId,
                 roundId: current.roundId,

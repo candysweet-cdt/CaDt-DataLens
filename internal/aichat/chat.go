@@ -53,7 +53,7 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 	if sessionId == "" {
 		return errors.New("会话标识为空")
 	}
-	// 预测下一句：独立的一次发送（不重试、不排队、8 秒总期限），失败只静默收尾，
+	// 预测下一句：独立的一次发送（不重试、不排队、20 秒总期限），失败只静默收尾，
 	// 绝不向主会话报错或写用量。走同一个绑定方法，不扩展 Wails 方法集。
 	if cfg.PredictNext || strings.HasPrefix(sessionId, aitransport.PredictIDPrefix) {
 		return c.sendPredict(sessionId, cfg, messages, tools)
@@ -140,7 +140,7 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 }
 
 // sendPredict 是一次「预测下一句」请求：复用 StreamResponse 的 predict 分支，
-// 但生命周期独立——8 秒总期限、不占回合租约、不写用量，失败只发一条静默 error 供前端清理。
+// 但生命周期独立——20 秒总期限、不占回合租约、不写用量，失败只发一条静默 error 供前端清理。
 // 校验失败直接返回错误（前端把它当「没有建议」，不展示文案）。
 func (c *Chat) sendPredict(sessionId string, cfg aitransport.Config, messages []aitransport.Message, tools []aitransport.ToolDef) error {
 	if !strings.HasPrefix(sessionId, aitransport.PredictIDPrefix) {
