@@ -173,3 +173,30 @@ func TestOpenWithDefaultAppRejectsBadPaths(t *testing.T) {
 		t.Fatalf("错误文案应当说明路径不存在：%v", err)
 	}
 }
+
+// 零值 App 同样要能拒绝无效路径：插件的资源管理器定位回调（host.go 的
+// newPluginsBindings）用的就是 (&App{}).ShowInFolder。服务化嵌入时两个承载类型
+// 必须按值嵌入，否则零值 App 上的提升方法会在 nil 指针上 panic。
+func TestZeroValueAppRejectsBadShellPaths(t *testing.T) {
+	app := &App{}
+	missing := filepath.Join(t.TempDir(), "nope.txt")
+	if err := app.ShowInFolder("   "); err == nil {
+		t.Fatal("零值 App 的 ShowInFolder 应拒绝空白路径")
+	}
+	if err := app.ShowInFolder(missing); err == nil || !strings.Contains(err.Error(), "路径不存在") {
+		t.Fatalf("零值 App 的 ShowInFolder 应拒绝不存在的路径：%v", err)
+	}
+	if err := app.OpenWithDefaultApp("   "); err == nil {
+		t.Fatal("零值 App 的 OpenWithDefaultApp 应拒绝空白路径")
+	}
+	if err := app.OpenWithDefaultApp(missing); err == nil || !strings.Contains(err.Error(), "路径不存在") {
+		t.Fatalf("零值 App 的 OpenWithDefaultApp 应拒绝不存在的路径：%v", err)
+	}
+}
+
+func TestZeroValueAppReportsUninitializedScheduler(t *testing.T) {
+	items, err := (&App{}).AIScheduleList()
+	if items != nil || err == nil || err.Error() != "AI 定时任务调度器未初始化" {
+		t.Fatalf("零值 App 的 AIScheduleList = (%v, %v)，期望返回未初始化错误", items, err)
+	}
+}

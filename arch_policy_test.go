@@ -36,22 +36,23 @@ import (
 // goLeafPackages 是 L0 叶子包：纯函数/常量/路径拼接，允许被任何引擎使用。
 // 往里加包的判据只有一条——它不 import 任何其他 internal 包，也不持可变状态。
 var goLeafPackages = map[string]bool{
-	"appdata":   true, // 应用数据路径拼接
-	"atomfile":  true, // 原子替换 + 残行修复
-	"chardec":   true, // GBK/GB18030 编解码
-	"executil":  true, // 防黑窗 / 杀进程树
-	"pathkey":   true, // 路径比对键（windowreg / cognition 共用）
-	"procctl":   true, // 进程取消表
-	"redact":    true, // 敏感串脱敏
-	"recycle":   true, // 回收站
-	"shellpath": true, // Git Bash / pwsh 探测
-	"vercmp":    true, // 版本比较
+	"appdata":    true, // 应用数据路径拼接
+	"atomfile":   true, // 原子替换 + 残行修复
+	"chardec":    true, // GBK/GB18030 编解码
+	"configdiag": true, // 配置诊断报告与覆盖计算
+	"executil":   true, // 防黑窗 / 杀进程树
+	"pathkey":    true, // 路径比对键（windowreg / cognition 共用）
+	"procctl":    true, // 进程取消表
+	"redact":     true, // 敏感串脱敏
+	"recycle":    true, // 回收站
+	"shellpath":  true, // Git Bash / pwsh 探测
+	"vercmp":     true, // 版本比较
 }
 
 // goEnginePackages 是引擎包登记表：新增 internal 包必须在这里登记，
 // 逼一次「它属于哪一层」的判断，而不是让包自己悄悄长出来。
 var goEnginePackages = map[string]bool{
-	"activity": true, "aiartifact": true, "aibacking": true, "aicatalog": true,
+	"activity": true, "agentcli": true, "aiartifact": true, "aibacking": true, "aicatalog": true,
 	"aichat": true, "aiconfig": true, "aigen": true, "aigroups": true,
 	"aiimagepolicy": true, "aimemory": true, "aipermissions": true, "aischedule": true,
 	"aitimer": true, "aitransport": true, "aiusage": true, "aiworklog": true,
@@ -59,10 +60,10 @@ var goEnginePackages = map[string]bool{
 	"clipboard": true, "cmdbridge": true, "cognition": true, "convertcli": true,
 	"crashrecovery": true, "dbclient": true, "debugconsole": true, "desktopmcp": true,
 	"dpapi": true, "envvars": true, "eventowner": true, "filehash": true,
-	"fileio": true, "fsops": true, "gitinfo": true, "httpclient": true,
+	"fileio": true, "fsops": true, "gitguard": true, "gitinfo": true, "httpclient": true,
 	"imageinfo":    true,
 	"installercli": true, "integration": true, "launchargs": true, "mavenproject": true,
-	"mcp": true, "mcpsamples": true, "memo": true, "netguard": true,
+	"mcp": true, "mcpsamples": true, "mcpserver": true, "memo": true, "netguard": true,
 	"notify": true, "oauthquota": true, "orchestration": true, "patch": true,
 	"patchcli": true, "plugins": true, "previewassets": true, "reading": true,
 	"resourcelease": true, "run": true, "runproject": true, "sandbox": true,
@@ -438,6 +439,140 @@ func TestRootGlobalBudget(t *testing.T) {
 	}
 	assertNoNewEntries(t, "根壳包级可变状态", globals, baseline, goRootGlobalsBaselinePath)
 }
+
+// TestRootGoFileAllowlist 是「根目录不许随手加 Go 文件」的守卫。
+//
+// 背景：根包（package main）能 import 一切，internal 包却反过来不许认识它——
+// 一个塞在根的 xxx.go 等于给「随手写、随手下沉」开了个不经过分层判断的口子。
+// 判据按 AGENTS.md：根目录只留四类（应用核心与生命周期 / 宿主接线 / 窗口宿主 /
+// 平台 glue 成对文件），加上第五类守卫测试（只读静态扫的用例），其余一律分包
+// internal/<域>。
+//
+// 授权口径：确有必要新增根文件时，必须**先问用户**、**一个文件一次授权**，并在
+// testdata/go_root_files_baseline.txt 追加一行「文件名<TAB>类别 + 一句话职责」。
+//
+// 与另外三份基线刻意不同的两点：
+//   - **没有 UPDATE_* 全量重生成开关**：`ls *.go` 批量 dump 出来的清单等于零授权，
+//     而「理由为空」会直接红，所以只允许一行一行手工追加（每行都是那次人工判断的痕迹）；
+//   - **条目多出来也红**（其它基线只提示）：根文件被删掉后旧行还留着，等于给
+//     「删了再按原样建回来」预授权，而这正是要拦的那条路。
+//
+// 边界：这是绊线不是安全边界——理由栏挡不住有意绕过的人。它的价值在于把
+// 「往根目录加文件」变成必须先在对话里说清楚、再在 diff 里留痕的动作。
+func TestRootGoFileAllowlist(t *testing.T) {
+	actual := scanRootGoFiles(t)
+	raw, err := os.ReadFile(goRootFilesBaselinePath)
+	if err != nil {
+		t.Fatalf("读根文件白名单失败：%v\n（缺失时按存量生成一份，再逐行人工确认：见 %s 头部说明）", err, goRootFilesBaselinePath)
+	}
+	allowed := parseRootGoFilesBaseline(t, string(raw))
+	if len(allowed) == 0 {
+		t.Fatalf("%s 没有任何有效条目——白名单被清空了，根目录会重新变成无主之地", goRootFilesBaselinePath)
+	}
+
+	onDisk := make(map[string]bool, len(actual))
+	for _, name := range actual {
+		onDisk[name] = true
+	}
+
+	var added []string
+	for _, name := range actual {
+		if _, ok := allowed[name]; !ok {
+			added = append(added, name)
+		}
+	}
+	if len(added) > 0 {
+		t.Fatalf(`根目录出现 %d 个未授权的 .go 文件：
+  %s
+
+根目录不是放新代码的地方。按 AGENTS.md，只有这五类可以留在根：
+  ① 应用核心与生命周期   ② 宿主接线（embed/引擎 deps 注入）   ③ 窗口宿主
+  ④ 平台 glue（*_windows.go / *_other.go 成对，或同 build tag 合并）
+  ⑤ 守卫测试（只读静态扫的 *_guard_test.go 这类用例）
+其余一律分包到 internal/<域>：
+  · 纯引擎下沉 internal/<域>，外部动作经 Deps 钩子注入，根壳只留 *_app.go 的服务化薄壳
+  · 平台相关的 engine 侧代码同样进 internal（成对文件的 glue 才留根）
+
+确实必须新增根文件时，**先问用户**（说明它属于哪一类、为什么下沉不了），得到明确同意后
+才在 %s 追加**一行**（一个文件一次授权，别把整份清单重生成）：
+
+  %s<TAB>类别 + 为什么它能留在根
+`,
+			len(added), strings.Join(added, "\n  "),
+			goRootFilesBaselinePath, added[0])
+	}
+
+	var gone []string
+	for name := range allowed {
+		if !onDisk[name] {
+			gone = append(gone, name)
+		}
+	}
+	if len(gone) > 0 {
+		sort.Strings(gone)
+		t.Errorf("%s 里有 %d 条条目在磁盘上已不存在（根文件删掉后必须同步删行——留着旧行等于给「删了再建」预授权）：\n  %s",
+			goRootFilesBaselinePath, len(gone), strings.Join(gone, "\n  "))
+	}
+}
+
+// scanRootGoFiles 列出仓库根目录的全部 .go 文件（含 _test.go：新建根级守卫测试
+// 同样是一次根目录扩张，一样要授权）。
+func scanRootGoFiles(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatalf("列根目录 .go 文件失败：%v", err)
+	}
+	names := make([]string, 0, len(files))
+	for _, f := range files {
+		names = append(names, filepath.Base(f))
+	}
+	sort.Strings(names)
+	return names
+}
+
+// parseRootGoFilesBaseline 读授权表：每行「文件名<TAB>授权理由」（空格分隔也接受）。
+// 理由为空即红——这正是拦住「批量重生成整表」的那道坎。
+func parseRootGoFilesBaseline(t *testing.T, raw string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for i, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		name, reason := splitRootGoEntry(line)
+		if !strings.HasSuffix(name, ".go") {
+			t.Errorf("%s:%d 条目 %q 不是 .go 文件名", goRootFilesBaselinePath, i+1, name)
+			continue
+		}
+		if reason == "" {
+			t.Errorf("%s:%d 缺少授权理由：%s\n  每行必须是「文件名<TAB>类别 + 一句话职责」，一个文件一行、独立授权",
+				goRootFilesBaselinePath, i+1, name)
+			continue
+		}
+		if _, dup := out[name]; dup {
+			t.Errorf("%s:%d 重复条目：%s", goRootFilesBaselinePath, i+1, name)
+			continue
+		}
+		out[name] = reason
+	}
+	return out
+}
+
+// splitRootGoEntry 把一行拆成「文件名 / 理由」。文件名本身不含空白，所以在第一个
+// 空白处断开即可（Tab 优先，空格写法也接受）。
+func splitRootGoEntry(line string) (name string, reason string) {
+	if i := strings.IndexByte(line, '\t'); i >= 0 {
+		return strings.TrimSpace(line[:i]), strings.TrimSpace(line[i+1:])
+	}
+	if i := strings.IndexAny(line, " \t"); i >= 0 {
+		return line[:i], strings.TrimSpace(line[i:])
+	}
+	return line, ""
+}
+
+const goRootFilesBaselinePath = "testdata/go_root_files_baseline.txt"
 
 const goRootGlobalsBaselinePath = "testdata/go_root_globals_baseline.txt"
 

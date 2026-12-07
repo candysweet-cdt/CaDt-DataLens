@@ -58,3 +58,6 @@ func findWailsWindow() uintptr { return 0 }
 func (a *App) OpenDevTools(ctx context.Context) error {
 	return fmt.Errorf("当前平台不支持打开开发者工具")
 }
+
+// attachIMEFocusRepair 非 Windows 无 WebView2/TSF，无需修复。
+func attachIMEFocusRepair(*application.WebviewWindow) func() { return func() {} }

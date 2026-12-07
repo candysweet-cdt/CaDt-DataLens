@@ -9,11 +9,13 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"datalens/internal/agentcli"
 	"datalens/internal/applog"
 	"datalens/internal/convertcli"
 	"datalens/internal/crashrecovery"
 	"datalens/internal/installercli"
 	"datalens/internal/launchargs"
+	"datalens/internal/mcpserver"
 	"datalens/internal/patch"
 	"datalens/internal/patchcli"
 	"datalens/internal/previewassets"
@@ -58,7 +60,7 @@ func cdpDebugArgs() []string {
 // cliUsageText 顶层 --help 输出（不含末尾换行）：GUI 段 + headless 子命令段拼接。
 // main() 打印与 cli_help_guard_test.go 对账共用这一份，防两处漂移。
 func cliUsageText() string {
-	return launchargs.TopLevelUsage + "\n\n" + convertcli.Usage + "\n\n" + patchcli.Usage
+	return launchargs.TopLevelUsage + "\n\n" + convertcli.Usage + "\n\n" + patchcli.Usage + "\n\n" + agentcli.Usage
 }
 
 func main() {
@@ -112,18 +114,30 @@ func main() {
 	if exe, err := os.Executable(); err == nil {
 		writeAppLog("info", "程序路径：%s", exe)
 	}
-	writeAppLog("info", "启动参数：%q", os.Args[1:])
+	// agent 无头运行的 argv 里带着用户 prompt，不整体落日志（方案 §3.1 第 4 条：
+	// 诊断只记运行标识、阶段与错误类别）。
+	isAgent := agentcli.IsAgentMode(os.Args[1:])
+	if isAgent {
+		writeAppLog("info", "启动形态：agent 无头运行（参数与 prompt 不进日志）")
+	} else {
+		writeAppLog("info", "启动参数：%q", os.Args[1:])
+	}
 	// 上次在设置页里排的 WebView2 清理挪到 application.New 之后执行（见下方注释），
 	// 转发进程不再抢跑。MCP 变体（-tags mcp，tools/rebuild-exe.ps1 -IncludeMCP）：
 	// Run 内会自动启动 v3 内置 MCP server，这里先把令牌/端口准备好并写连接信息文件。
-	// 标准构建是空操作。
-	bootstrapMCPVariant()
+	// 标准构建是空操作。引导实现已下沉 internal/mcpserver，根只提供应用数据目录与日志出口。
+	mcpserver.Bootstrap(mcpserver.Deps{DataRoot: appDataRoot(), Logf: writeAppLog})
 
 	app := NewApp()
 	app.convert = convertOpts
+	if isAgent {
+		// agentcli.Begin 依次做：附着父控制台 → 解析参数（失败按协议写终态并退出 2）→
+		// 取运行标识与私有目录（WebView2 数据随之隔离）→ 武装墙钟期限 → 读 --stdin。
+		agentcli.Begin(app.agentService, os.Args[1:])
+	}
 
 	var singleInstance *application.SingleInstanceOptions
-	if !isConvert {
+	if !isConvert && !isAgent {
 		singleInstance = &application.SingleInstanceOptions{
 			UniqueID: uniqueIDForLaunch(),
 			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
@@ -182,11 +196,16 @@ func main() {
 		primary.Name = "debug"
 		primary.Mode = windowModeDebug
 	}
+	// agent 形态：不恢复工作区、不打开任何 argv 里的「文件」（那其实是 prompt 文本），
+	// 会话作用域根由 bridge-cli-agent 按 --cwd 写进它自己建的会话（Harness 语义）。
+	if isAgent {
+		primary = windowSpec{Name: "agent", Mode: windowModeMain, Harness: true}
+	}
 	// 崩溃自愈 + 会话存活标记：必须放在 application.New 之后——转发场景在 New 里就
 	// os.Exit，绝不能让转发进程抢走遗留标记去清理（运行中的主实例还占着这些缓存）。
 	// 自愈可能把 webview-cache 转成 pending，随即在 WebView2 起来前执行掉。
-	if !isConvert {
-		app.runCrashRecoveryAtStartup()
+	if !isConvert && !isAgent {
+		app.crashRecovery.RunAppSegment()
 		app.applyPendingStorageCleanup()
 		if err := crashrecovery.MarkAlive(string(primary.Mode), applog.FilePath()); err == nil {
 			defer crashrecovery.MarkExited()
@@ -212,6 +231,12 @@ func main() {
 	if err != nil {
 		writeAppLog("error", "wails.Run 已返回（错误）：%v", err)
 		// 启动期失败（如 MCP 变体端口被抢）不能静默 exit 0：调用方/启动器需要失败信号。
+		if isAgent {
+			// 无头形态下这就是 startup_error：给出协议对象与非零码，别让脚本只看到空输出。
+			agentcli.SettleLocal(app.agentService, agentcli.StatusStartupError, err.Error())
+			agentcli.Cleanup(app.agentService)
+			os.Exit(agentcli.StatusStartupError.ExitCode())
+		}
 		os.Exit(1)
 	}
 	writeAppLog("info", "wails.Run 已返回（正常）")
@@ -221,6 +246,10 @@ func main() {
 	if isConvert {
 		os.Exit(app.convertExitCode)
 	}
+	if isAgent {
+		// 消息循环正常返回却没有终态 = 窗口意外关闭（前端没跑完就被关掉）。
+		agentcli.EnsureSettled(app.agentService, "窗口已退出，但没有收到回合终态")
+		agentcli.Cleanup(app.agentService)
+		os.Exit(agentcli.ExitCode(app.agentService))
+	}
 }
-
-

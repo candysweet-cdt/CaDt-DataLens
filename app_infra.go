@@ -8,6 +8,7 @@ package main
 // internal/applog，这里只保留 main 包内的旧名与绑定壳。
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 	"datalens/internal/appconfig"
 	"datalens/internal/appdata"
 	"datalens/internal/applog"
+	"datalens/internal/crashrecovery"
+	"datalens/internal/storage"
 )
 
 // 应用数据统一存放在 %APPDATA%\CandySweet\CaDt-DataLens 下：
@@ -59,6 +62,44 @@ func ensureAppDataDir() {
 
 // writeAppLog 供各 internal 包的 Logf 钩子直接引用。
 var writeAppLog = applog.Write
+
+// ==================== 崩溃自愈的宿主侧能力（注入 internal/crashrecovery）====================
+
+// preserveCrashedLog 把上次崩溃会话的运行日志归档到 appdata/crash/ 并记录结果。
+// 源文件不存在属正常（上次会话没留日志 / 已被手动删掉），静默跳过；其他失败只记一条
+// 警告——自愈本身不受影响，且 app-logs 已不在清理范围内，现场仍在原位可人工取。
+// 经 crashrecovery.Deps.ArchiveCrashLog 注入（归档依赖 applog，属宿主能力）。
+func preserveCrashedLog(src string) {
+	if src == "" {
+		return
+	}
+	kept, err := applog.PreserveCrashedLog(src)
+	switch {
+	case err == nil:
+		writeAppLog("warn", "崩溃现场日志已归档：%s", kept)
+	case errors.Is(err, os.ErrNotExist):
+		writeAppLog("warn", "崩溃现场日志已不存在（%s），本次无法留下堆栈", src)
+	default:
+		writeAppLog("warn", "崩溃现场日志归档失败：%v（原文件仍在 %s，可人工取）", err, src)
+	}
+}
+
+// crashCleanReport 把 storage.ClearReport 折叠成 crashrecovery.CleanReport：
+// 窄依赖不新增引擎间跨域边（crashrecovery 不 import storage），清理回执由宿主翻译。
+func crashCleanReport(report storage.ClearReport) crashrecovery.CleanReport {
+	out := crashrecovery.CleanReport{
+		Freed:     report.Freed,
+		Succeeded: report.Succeeded,
+		Scheduled: len(report.Scheduled),
+		Failed:    report.Failed,
+	}
+	for _, r := range report.Results {
+		if r.Reason != "" {
+			out.Issues = append(out.Issues, crashrecovery.CleanIssue{Label: r.Label, Reason: r.Reason})
+		}
+	}
+	return out
+}
 
 // LogFrontend 接收前端日志；错误与警告始终记录，info/debug 仅在开发者模式下记录。
 func (a *App) LogFrontend(level, message string) {

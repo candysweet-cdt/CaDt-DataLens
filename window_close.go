@@ -10,6 +10,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"datalens/internal/agentcli"
 	"datalens/internal/appconfig"
 	"datalens/internal/cmdbridge"
 	"datalens/internal/tray"
@@ -59,7 +60,7 @@ func (a *App) SetCloseAction(action string) error {
 // 进程与 AI 回合、终端、后台命令全部照旧跑。只处理主窗口且有托盘能力的情形，
 // 其余（附属窗口 / 非 Windows）返回 false，前端据此可提示用户。
 func (a *App) MinimizeToTray(ctx context.Context) bool {
-	if a.convert != nil || !traySupported() {
+	if a.convert != nil || agentcli.Active(a.agentService) || !traySupported() {
 		return false
 	}
 	st := stateForCaller(a.winReg, ctx)
@@ -83,7 +84,7 @@ func (a *App) beforeCloseWindow(st *windowState) bool {
 	isMain := st.Startup().Mode == windowModeMain
 	// 设置里选了「最小化到托盘」：点 X 只是把窗口藏起来，进程与后台任务全部照旧跑。
 	// 主窗口共用托盘图标，恢复时一起找回。
-	if a.convert == nil && isMain && traySupported() &&
+	if a.convert == nil && !agentcli.Active(a.agentService) && isMain && traySupported() &&
 		shouldHideOnClose(a.closeAction, true, st.ForceClosed(), a.quitRequested.Load(), systemShuttingDown()) {
 		setMainWindow(st.Window())
 		a.hideToTray(st.Window())
@@ -92,7 +93,7 @@ func (a *App) beforeCloseWindow(st *windowState) bool {
 	// 设置里选了「每次询问」（默认值）：点 X 弹三选一确认框（取消 / 退出应用 / 最小化到托盘）。
 	// 仅主窗口参与；非 Windows 无托盘能力时回落下面的 exit 逻辑（避免「最小化到托盘」藏了找不回）。
 	// 系统关机 / 显式退出 / 强制关闭时不能弹框卡住，直接走下面的放行分支。
-	if a.convert == nil && isMain && traySupported() && a.closeAction == appconfig.CloseActionAsk &&
+	if a.convert == nil && !agentcli.Active(a.agentService) && isMain && traySupported() && a.closeAction == appconfig.CloseActionAsk &&
 		!st.ForceClosed() && !a.quitRequested.Load() && !systemShuttingDown() {
 		if w := st.Window(); w != nil {
 			// 风险快照按「退出应用」口径（弹窗的「退出应用」走 ForceQuitAll，带走全部窗口与进程级任务）。

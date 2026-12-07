@@ -13,6 +13,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
+	"datalens/internal/agentcli"
 	"datalens/internal/launchargs"
 	"datalens/internal/terminal"
 	"datalens/internal/windowgeom"
@@ -204,7 +205,8 @@ func windowOptionsFor(spec windowSpec, initialRect windowgeom.Rect, hasInitialRe
 
 // windowReady 在首屏导航完成后显示窗口（v2 OnDomReady 的等价时机）。
 func (a *App) windowReady(st *windowState) {
-	if a.convert != nil {
+	if a.convert != nil || agentcli.Active(a.agentService) {
+		// 无头形态（--convert / agent）：首屏就绪后不显示窗口。
 		return
 	}
 	win := st.Window()

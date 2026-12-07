@@ -2,9 +2,4 @@
 # 由 arch_policy_test.go 校验，不要手改：
 #   UPDATE_GO_ARCH_BASELINE=1 go test -run TestGoArchPolicy .
 # 只减不增：新域一律走「构造函数 Deps」；这些是待收编的存量。
-#
-# patch.PatchRecycle：补丁文件删除的回收钩子（var PatchRecycle = recycle.Move）。
-# 生产走回收站、测试替换成直接删除，是**测试接缝**而非宿主注入面；两个调用点都是
-# 包级自由函数（CLI 与界面共用），改成 Deps 字段要把 CLI 一起改签名，收益不抵风险。
-# 2026-12 判据已扩到「selector 初值」才把它照出来——旧判据下它是隐形的。
 patch.PatchRecycle

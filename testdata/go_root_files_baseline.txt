@@ -1,0 +1,46 @@
+# 根目录 .go 文件白名单（文件名<TAB>类别 + 一句话职责，一行一个，按文件名排序）。
+# 由 arch_policy_test.go 的 TestRootGoFileAllowlist 校验。
+#
+# 规则：新 Go 文件一律分包到 internal/<域>；根目录只留「① 应用核心与生命周期
+# ② 宿主接线 ③ 窗口宿主 ④ 平台 glue（成对或同 build tag 合并）⑤ 守卫测试」五类。
+# 确有必要新增根文件时，**先经用户明确同意**（一个文件一次授权），再加一行——
+# 没有批量重生成开关，理由为空直接红。
+# 根文件删掉后必须同步删行，否则守卫会红（留着旧行 = 给「删了再建」预授权）。
+app_bindings_guard_test.go	⑤守卫测试：Wails 绑定方法名基线
+app_core.go	①应用核心：App 类型、版本号真源与组装入口
+app_dialogs.go	①应用核心：文件对话框的 Wails 绑定
+app_dialogs_test.go	⑤守卫测试：对话框过滤器解析
+app_field_bindings.go	①应用核心：包装 App 嵌入字段的绑定壳与生命周期接线
+app_infra.go	①应用核心：应用数据目录约定 + 日志绑定
+app_infra_test.go	⑤守卫测试：应用数据目录与日志
+app_lifecycle.go	①应用核心：应用级服务启停表（启动/收口唯一真源）
+app_lifecycle_test.go	⑤守卫测试：启停表契约
+app_test.go	⑤守卫测试：打开模式等 App 层用例
+app_window.go	③窗口宿主：窗口状态、脏标记、应用配置与资源管理器定位
+arch_policy_test.go	⑤守卫测试：Go 分层 / 钩子 / 根全局 / 根文件白名单
+cli_help_guard_test.go	⑤守卫测试：CLI 开关与 --help 文本双向对账
+convert_cli.go	①应用核心：--convert 的隐藏窗口与前端回调
+crossplatform_guard_test.go	⑤守卫测试：平台无关文件里禁止出现 Windows 专属 API
+embed_assets.go	②宿主接线：`//go:embed` 只能留在根（路径以包目录为基准）
+envvars_integration_test.go	⑤守卫测试：环境变量注入命令桥子进程（App 层集成）
+event_owner_test.go	⑤守卫测试：事件归属识别
+git_app_test.go	⑤守卫测试：Git 回滚浅集成（临时仓库）
+host.go	②宿主接线：Wails 运行时兼容层 + 事件归属投递 + 各引擎 Deps 注入
+main.go	①应用核心：进程入口（埋点 / 第二实例转发 / CLI 分流）
+mcp_samples_test.go	⑤守卫测试：内置 MCP 示例自愈钩子接线
+patch_test.go	⑤守卫测试：补丁 App 层集成（参数整理与副作用）
+platform_other.go	④平台 glue：非 Windows 宿主桩，对应 platform_windows.go
+platform_windows.go	④平台 glue：依赖 Wails 窗口对象 / Win32 的宿主 glue
+plugins_app_test.go	⑤守卫测试：插件配置钩子 ↔ config.json 接线
+sandbox_workspace_guard_test.go	⑤守卫测试：沙箱不得把真实工作区当 workspace-write 写根
+sessionindex_bindings_test.go	⑤守卫测试：会话索引绑定闭环（写→标脏→搜索/统计/删除）
+window_aux.go	③窗口宿主：辅助窗 / 终端弹窗 / AI 浮窗 / 热键 / 调试控制台的打开动作
+window_aux_test.go	⑤守卫测试：辅助窗绑定里不建窗的参数校验路径
+window_close.go	③窗口宿主：窗口关闭、托盘与应用退出流程
+window_close_test.go	⑤守卫测试：托盘条件与单窗关闭时的收尾
+window_factory.go	③窗口宿主：一进程多窗口的建窗工厂与投递助手
+window_factory_test.go	⑤守卫测试：外部拖放载荷收敛
+window_geometry.go	③窗口宿主：窗口位置/尺寸记忆
+window_host.go	③窗口宿主：窗口注册表接线与跨窗口会话投递绑定
+window_ime_focus_windows_test.go	⑤守卫测试：激活后是否重送焦点的判定
+wipeguard_watch_test.go	⑤守卫测试：wipe-guard 多根监听与账本的绑定面

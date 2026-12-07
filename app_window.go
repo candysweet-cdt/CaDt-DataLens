@@ -1,20 +1,19 @@
 package main
 
-// 应用状态与窗口：脏标记、应用配置（open mode）、多窗口与资源管理器定位。
+// 应用状态与窗口：脏标记、应用配置（open mode）与多窗口。
+// 资源管理器定位 / 默认应用打开在 internal/shellexec，系统剪贴板图片与文件列表在
+// internal/clipboard；两者经未导出别名嵌入 App（见 app_core.go），绑定名不变。
 
 import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"datalens/internal/appconfig"
-	"datalens/internal/clipboard"
 	"datalens/internal/launchargs"
-	"datalens/internal/shellexec"
 )
 
 func (a *App) SetDirty(ctx context.Context, dirty bool) {
@@ -160,57 +159,12 @@ func validateWindowDir(dir string) (string, error) {
 	return dir, nil
 }
 
-func (a *App) ShowInFolder(path string) error {
-	if strings.TrimSpace(path) == "" {
-		return fmt.Errorf("没有文件路径")
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return fmt.Errorf("路径不存在：%s", path)
-	}
-	// 平台 glue（explorer.exe / 防黑窗 / 路径归一）全在 internal/shellexec，根壳只做参数校验。
-	return shellexec.RevealInFolder(path, info.IsDir())
-}
-
-// OpenWithDefaultApp 用系统默认关联程序打开文件或目录（右键「用默认应用打开」）。
-// 路径先校验存在性：ShellExecute 对不存在的路径只会给出含糊的错误码。
-func (a *App) OpenWithDefaultApp(path string) error {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return fmt.Errorf("没有文件路径")
-	}
-	if _, err := os.Stat(path); err != nil {
-		return fmt.Errorf("路径不存在：%s", path)
-	}
-	return shellexec.Open(filepath.Clean(path))
-}
-
 func (a *App) CopyText(text string) error {
 	return clipboardSetText(text)
 }
 
 func (a *App) GetClipboardText() (string, error) {
 	return clipboardGetText()
-}
-
-// GetClipboardImage 把剪贴板里的图片读成 PNG data URL（空串表示没有图片）。
-// 编辑器/AI 输入框的右键菜单「粘贴」拿不到 paste 事件，只能由后端回读系统剪贴板。
-func (a *App) GetClipboardImage() (string, error) {
-	return clipboard.ImageDataURL()
-}
-
-// CopyFilesToClipboard 把文件/目录列表写进系统剪贴板（CF_HDROP + Preferred DropEffect），
-// 资源管理器、微信、邮件客户端、IDE 等吃文件剪贴板的程序可以直接粘贴；
-// cut 为真时标记为移动（DROPEFFECT_MOVE），目标程序粘贴即移动、原位置消失。
-// 只写剪贴板不动文件：剪切语义延迟到目标处粘贴才生效。
-func (a *App) CopyFilesToClipboard(paths []string, cut bool) error {
-	return clipboard.SetFiles(paths, cut)
-}
-
-// ReadClipboardFiles 读系统剪贴板里当前的文件列表（资源管理器复制/剪切过来的），供文件树粘贴。
-// 没有文件时返回空列表且不报错；Missing 是列出但已不存在的条数（这些不进 Entries）。
-func (a *App) ReadClipboardFiles() (clipboard.ClipboardFiles, error) {
-	return clipboard.Files()
 }
 
 // OpenInNewWindows 兼容入口：原「一个文件一个窗口」在 v3 一进程多窗口下会造成

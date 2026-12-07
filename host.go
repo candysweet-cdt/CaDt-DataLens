@@ -7,6 +7,9 @@ package main
 //     P2 起多窗口共享一个 App 服务实例，窗口级状态经 window_host.go 的 windowState 归属。
 //   - host_wiring.go：各引擎包的 deps 注入（原本是每域一个 `*_app.go`）。
 //
+// 2026-12 又并入 event_owner.go（事件归属绑定 + 定向投递）：它本身就是「事件出口」的
+// 另一半，与 emitAppEvent / emitWindowEventTo 同一职责，拆两份文件反而要跨文件读。
+//
 // **init 顺序纪律**：Go 的 init 先按文件名字典序、同一文件内按声明顺序。
 // 本文件（h）晚于 `embed_assets.go`（e，desktop MCP 注入点）——那边注入的
 // mcp.PrepareServer 闭包读取 mcp.Logf，刻意写成转发闭包而不是取函数值，
@@ -17,16 +20,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"datalens/internal/activity"
+	"datalens/internal/agentcli"
 	"datalens/internal/aicatalog"
 	"datalens/internal/aiconfig"
 	"datalens/internal/aigroups"
+	"datalens/internal/aipermissions"
 	"datalens/internal/aischedule"
 	"datalens/internal/appconfig"
 	"datalens/internal/appdata"
@@ -34,13 +41,19 @@ import (
 	"datalens/internal/browser"
 	"datalens/internal/debugconsole"
 	"datalens/internal/envvars"
+	"datalens/internal/eventowner"
+	"datalens/internal/gitguard"
+	"datalens/internal/gitinfo"
 	"datalens/internal/mcp"
+	"datalens/internal/mcpsamples"
 	"datalens/internal/orchestration"
 	"datalens/internal/plugins"
 	"datalens/internal/run"
 	"datalens/internal/sessionstore"
+	"datalens/internal/skills"
 	"datalens/internal/storage"
 	"datalens/internal/usagestats"
+	"datalens/internal/windowreg"
 )
 
 // ---- Wails 运行时兼容层（原 host_wails.go）----
@@ -89,6 +102,40 @@ func emitWindowEventTo(w *application.WebviewWindow, name string, data ...any) {
 	w.EmitEvent(name, data...)
 }
 
+// ---- 事件归属绑定与定向投递（原 event_owner.go）----
+//
+// internal/eventowner 负责查归属、选择定向投递或广播，并清理结束的登记；
+// 这里只留 Wails 侧接线：绑定从调用上下文取窗口名，投递面读窗口注册表。
+
+// RegisterEventOwner 登记资源 id 属于调用方窗口。
+func (a *App) RegisterEventOwner(ctx context.Context, kind, id string) error {
+	eventowner.Register(callerWindowName(ctx), kind, id)
+	return nil
+}
+
+// UnregisterEventOwner 摘除登记（阅读搜索等一次性请求结束时调用）。
+func (a *App) UnregisterEventOwner(ctx context.Context, kind, id string) error {
+	eventowner.Unregister(kind, id)
+	return nil
+}
+
+// routeOwnedEvent 提供窗口级发射和应用级广播。
+func routeOwnedEvent(reg *windowreg.Registry[*application.WebviewWindow], kind, event string, data any) {
+	eventowner.DispatchOwnedEvent(kind, event, data, func(name, event string, data any) bool {
+		st := reg.Get(name)
+		if st == nil {
+			return false
+		}
+		w := st.Window()
+		if w == nil {
+			return false
+		}
+		// Wails 的返回值表示事件被钩子取消；回退只取决于窗口是否可用。
+		w.EmitEvent(event, data)
+		return true
+	}, emitAppEvent)
+}
+
 // showMainWindow 显示主窗口并把最小化的窗口恢复回来（托盘恢复 / 第二实例前置）。
 func showMainWindow() {
 	w := currentWindow()
@@ -127,62 +174,107 @@ func clipboardGetText() (string, error) {
 // 2026-12 起所有引擎依赖都走 New(Deps) 在 NewApp 里构造期注入，包级 init 注入已全部退场；
 // 下面这份清单保留为「某个域该在哪注入、以及为什么」的读法，不再是可执行代码。
 //
-	// ---- AI 传输与对话（internal/aitransport + internal/aichat）----
-	// 装配在 NewApp：Transport 与 Chat 随 Deps 注入（日志 / 版本 / 日志目录 / 看门狗）。
+// ---- AI 传输与对话（internal/aitransport + internal/aichat）----
+// 装配在 NewApp：Transport 与 Chat 随 Deps 注入（日志 / 版本 / 日志目录 / 看门狗）。
 
-	// ---- AI 定时任务（internal/aischedule）----
-	// 事件推送在 startup 拿到 ctx 后接线（见 app_core.go）。
+// ---- AI 定时任务（internal/aischedule）----
+// 事件推送在 startup 拿到 ctx 后接线（见 app_core.go）。
 
-	// ---- AI 群聊存储（internal/aigroups）----
-	// 根目录 <appdata>/ai-groups/，方案 docs/finished-plans/ai-group-chat.md §6.5。
-	// 群聊不进会话搜索索引（§16.8）、无派生索引钩子——共享对话 JSONL 是唯一真源；
-	// 绑定方法由 App 匿名嵌入 *aigroups.GroupStore 提升（app_core.go）。
+// ---- AI 群聊存储（internal/aigroups）----
+// 根目录 <appdata>/ai-groups/，方案 docs/finished-plans/ai-group-chat.md §6.5。
+// 群聊不进会话搜索索引（§16.8）、无派生索引钩子——共享对话 JSONL 是唯一真源；
+// 绑定方法由 App 匿名嵌入 *aigroups.GroupStore 提升（app_core.go）。
 
-	// ---- 系统通知（internal/notify）----
-	// 注入 OnToastActivation（startup）与 Logf：创建通知前的任何日志都走这里，
-	// 通知注册/激活失败的诊断不会静默丢弃。
+// ---- 系统通知（internal/notify）----
+// 注入 OnToastActivation（startup）与 Logf：创建通知前的任何日志都走这里，
+// 通知注册/激活失败的诊断不会静默丢弃。
 
-	// ---- 阅读模式（internal/reading）----
-	// 装配在 NewApp：事件出口 / 日志 / 调试开关随 Deps 注入。
+// ---- 阅读模式（internal/reading）----
+// 装配在 NewApp：事件出口 / 日志 / 调试开关随 Deps 注入。
 
-	// ---- 工作区认知索引（internal/cognition）----
-	// 写租约的归属窗口名：同进程多窗口下 refcount 会互相放行，按窗口分桶才拦得住
-	// 两个窗口同时写同一条卷（sessionstore / memo 同款，见 internal/cognition/lease.go）。
+// ---- 工作区认知索引（internal/cognition）----
+// 写租约的归属窗口名：同进程多窗口下 refcount 会互相放行，按窗口分桶才拦得住
+// 两个窗口同时写同一条卷（sessionstore / memo 同款，见 internal/cognition/lease.go）。
 
-	// ---- AI 会话磁盘存储（internal/sessionstore）----
-	// 装配在 NewApp：存储实例、归属窗口与派生索引标脏钩子都随 Deps 走。
+// ---- AI 会话磁盘存储（internal/sessionstore）----
+// 装配在 NewApp：存储实例、归属窗口与派生索引标脏钩子都随 Deps 走。
 
-	// ---- MCP 客户端（internal/mcp）----
-	// 装配在 NewApp：配置目录 / 日志 / 版本 / 自愈钩子都随 mcp.Deps 注入。
-	// 图片落地不注入——internal/mcp 自带 DefaultImageSaver（%TEMP%/CaDt-DataLens/mcp-images）。
+// ---- MCP 客户端（internal/mcp）----
+// 装配在 NewApp：配置目录 / 日志 / 版本 / 自愈钩子都随 mcp.Deps 注入。
+// 图片落地不注入——internal/mcp 自带 DefaultImageSaver（%TEMP%/CaDt-DataLens/mcp-images）。
 
-	// ---- 快捷便签 / 会话搜索索引 / 操作留痕 / 使用统计 ----
-	// 这四个域的绑定方法已随 Service 嵌入 App（见 app_core.go 的别名），
-	// 依赖在 NewApp 里经 New(Deps) 构造期注入；这里不再有 SetDeps 包级注入。
+// ---- 快捷便签 / 会话搜索索引 / 操作留痕 / 使用统计 ----
+// 这四个域的绑定方法已随 Service 嵌入 App（见 app_core.go 的别名），
+// 依赖在 NewApp 里经 New(Deps) 构造期注入；这里不再有 SetDeps 包级注入。
 
-	// ---- 接口调试（HTTP 请求发送）----
-	// 绑定方法随 Service 嵌入 App（app_core.go 别名）；这里只注入大响应落盘
-	// 根目录与诊断日志。注意：调试页要能打 localhost / 内网，刻意不带
-	// internal/webtools 的 SSRF 防护（语义相反，见 internal/httpclient 包注释）。
+// ---- 接口调试（HTTP 请求发送）----
+// 绑定方法随 Service 嵌入 App（app_core.go 别名）；这里只注入大响应落盘
+// 根目录与诊断日志。注意：调试页要能打 localhost / 内网，刻意不带
+// internal/webtools 的 SSRF 防护（语义相反，见 internal/httpclient 包注释）。
 
-	// ---- AI 侧的配置与日志注入（绑定方法已随 Service 嵌入 App）----
+// ---- AI 侧的配置与日志注入（绑定方法已随 Service 嵌入 App）----
 
-	// ---- 补丁库（internal/patch）----
-	// 绑定方法随 Service 嵌入 App（见 app_core.go 别名），这里只注入补丁库的
-	// appdata 兜底目录与诊断日志（引擎不 import main）。
+// ---- 补丁库（internal/patch）----
+// 绑定方法随 Service 嵌入 App（见 app_core.go 别名），这里只注入补丁库的
+// appdata 兜底目录与诊断日志（引擎不 import main）。
 
-	// ---- 插件（internal/plugins）----
-	// 绑定方法随 Bindings 嵌入 App（见 app_core.go 别名）；配置读写走 ConfigStore
-	// 窄接口（pluginsConfigStore），引擎不 import 本包的 appconfig。
+// ---- 插件（internal/plugins）----
+// 绑定方法随 Bindings 嵌入 App（见 app_core.go 别名）；配置读写走 ConfigStore
+// 窄接口（pluginsConfigStore），引擎不 import 本包的 appconfig。
 
-	// ---- 开发者工具的宿主注入 ----
-	// 目录结构导出的保存对话框与写盘是宿主动作（引擎不碰 Wails 与 App）：
-	// 对话框走 wailsApp（App 零值也能用，只要 wailsApp 已创建）；写盘走 fileio。
-	// 2026-12 起改为构造期注入（structuredir.New），装配在 NewApp——这里不再有包级 SetDeps。
+// ---- 开发者工具的宿主注入 ----
+// 目录结构导出的保存对话框与写盘是宿主动作（引擎不碰 Wails 与 App）：
+// 对话框走 wailsApp（App 零值也能用，只要 wailsApp 已创建）；写盘走 fileio。
+// 2026-12 起改为构造期注入（structuredir.New），装配在 NewApp——这里不再有包级 SetDeps。
 
 // mcpCloseAll 应用退出前全量关闭（总预算 8s）。beforeClose 与 ForceClose 都走这里。
 func (a *App) mcpCloseAll() {
 	mcp.CloseClient(a.Client)
+}
+
+// agentConfigSources 复用各域的配置路径和读入口，只把诊断所需的字段交给 CLI。
+func agentConfigSources() agentcli.ConfigSources {
+	return agentcli.ConfigSources{
+		AppPath:     appconfig.Path,
+		AppDefaults: func() any { return appconfig.Default() },
+		ReadGitGuard: func() *agentcli.ConfigGitGuard {
+			cfg := appconfig.Read().GitGuard
+			if cfg == nil {
+				return nil
+			}
+			return &agentcli.ConfigGitGuard{Roots: cfg.Roots, NodeExe: cfg.NodeExe}
+		},
+		GitGuardPath:     gitguard.ReleasePath,
+		GitGuardScript:   gitguard.EmbeddedScript,
+		AIPath:           aiconfig.Path,
+		ReadAI:           aiconfig.Read,
+		ModelCatalogPath: aicatalog.PathAt,
+		MCPServerNames: func(root string) ([]string, error) {
+			cfg, err := mcp.ReadConfigAt(root)
+			if err != nil {
+				return nil, err
+			}
+			return slices.Sorted(maps.Keys(cfg.MCPServers)), nil
+		},
+		MCPSampleNames:   mcpsamples.ServerNames,
+		ProjectRulesPath: aipermissions.Path,
+		EnvironmentPath:  envvars.Path,
+		ReadEnvironment: func() (*agentcli.ConfigEnvironment, error) {
+			snap, err := envvars.Get()
+			if err != nil || snap == nil {
+				return nil, err
+			}
+			meta := &agentcli.ConfigEnvironment{Encrypted: snap.Encrypted}
+			for _, item := range snap.Vars {
+				if item.Enabled {
+					meta.EnabledNames = append(meta.EnabledNames, item.Name)
+				}
+			}
+			return meta, nil
+		},
+		RepoRoot:       gitinfo.GitRepoRoot,
+		EmbeddedSkills: skills.Embedded,
+	}
 }
 
 // newPluginsBindings 组装插件绑定承载类型：两个安装对话框与本机定位都是宿主动作

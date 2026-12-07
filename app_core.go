@@ -8,8 +8,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"datalens/internal/activity"
+	"datalens/internal/agentcli"
 	"datalens/internal/aiartifact"
 	"datalens/internal/aibacking"
 	"datalens/internal/aicatalog"
@@ -30,9 +32,11 @@ import (
 	"datalens/internal/applog"
 	"datalens/internal/appservices"
 	"datalens/internal/browser"
+	"datalens/internal/clipboard"
 	"datalens/internal/cmdbridge"
 	"datalens/internal/cognition"
 	"datalens/internal/convertcli"
+	"datalens/internal/crashrecovery"
 	"datalens/internal/dbclient"
 	"datalens/internal/debugconsole"
 	"datalens/internal/desktopmcp"
@@ -40,6 +44,7 @@ import (
 	"datalens/internal/filehash"
 	"datalens/internal/fileio"
 	"datalens/internal/fsops"
+	"datalens/internal/gitguard"
 	"datalens/internal/gitinfo"
 	"datalens/internal/httpclient"
 	"datalens/internal/imageinfo"
@@ -65,6 +70,7 @@ import (
 	"datalens/internal/secondinstance"
 	"datalens/internal/sessionindex"
 	"datalens/internal/sessionstore"
+	"datalens/internal/shellexec"
 	"datalens/internal/skills"
 	"datalens/internal/sqlview"
 	"datalens/internal/storage"
@@ -98,6 +104,8 @@ type (
 	httpclientService    = httpclient.Service
 	filehashService      = filehash.Service
 	imageinfoService     = imageinfo.Service
+	shellexecService     = shellexec.Service
+	clipboardService     = clipboard.Service
 
 	aiArtifactService    = aiartifact.Service
 	aiBackingService     = aibacking.Service
@@ -129,6 +137,9 @@ type (
 	oauthQuotaService    = oauthquota.Service
 	storageBindings      = storage.Bindings
 	wipeguardBindings    = wipeguard.Bindings
+	aiScheduleBindings   = aischedule.Bindings
+	gitguardService      = gitguard.Service
+	agentService         = agentcli.Service
 	aiTimerService       = aitimer.Service
 )
 
@@ -138,7 +149,7 @@ type App struct {
 	*run.Runner                                                            // 运行代码引擎（internal/run）
 	*browser.Host                                                          // 内嵌浏览器引擎（internal/browser）
 	*search.Searcher                                                       // 工作区检索 / glob（internal/search）
-	scheduler              *aischedule.Scheduler                           // AI 定时任务调度器（internal/aischedule）；非导出：启停方法不提升为 Wails 绑定
+	scheduler              *aischedule.Scheduler                           // AI 定时任务调度器（internal/aischedule）；非导出：启停方法不提升为 Wails 绑定，绑定面在 *aiScheduleBindings
 	*cmdbridge.Bridge                                                      // 进程桥：插件 / AI 终端命令（internal/cmdbridge）
 	*terminal.Terminal                                                     // 内置终端后端（internal/terminal）
 	*toolchain.Toolchain                                                   // 语言环境检测（internal/toolchain）
@@ -166,6 +177,8 @@ type App struct {
 	*httpclientService                                                     // 接口调试 HTTP 请求发送（internal/httpclient）
 	*filehashService                                                       // 文件哈希（MD5/SHA-1/SHA-256/SHA-512，internal/filehash）
 	*imageinfoService                                                      // 图片元信息与有限 EXIF（internal/imageinfo）
+	shellexecService                                                       // 资源管理器定位 / 默认应用打开（internal/shellexec），提升方法即 ShowInFolder / OpenWithDefaultApp 绑定
+	clipboardService                                                       // 系统剪贴板图片与文件列表（internal/clipboard），提升方法即 GetClipboardImage / CopyFilesToClipboard / ReadClipboardFiles 绑定
 	*aiArtifactService                                                     // AI 工具结果大对象落盘区（internal/aiartifact）
 	*aiBackingService                                                      // 会话沙盒工作区（internal/aibacking）
 	*aiCatalogService                                                      // 模型配置表（internal/aicatalog）
@@ -195,20 +208,24 @@ type App struct {
 	*oauthQuotaService                                                     // 通用 OAuth 额度查询（internal/oauthquota）
 	*storageBindings                                                       // 存储与清理（internal/storage）
 	*wipeguardBindings                                                     // 工作区破坏防护（internal/wipeguard）
+	*aiScheduleBindings                                                    // AI 定时任务绑定面（internal/aischedule），提升方法即 AISchedule* 绑定
+	*gitguardService                                                       // AI 起进程前的 Git 守卫（internal/gitguard），提升方法即 GitGuardCheck 绑定
 	reuseSeq               atomic.Uint64                                   // 会话复用请求序号
 	reuseWaiters           sync.Map                                        // reqId -> chan string
 	winReg                 *windowreg.Registry[*application.WebviewWindow] // 进程内窗口集合
 	geom                   *windowGeometryManager                          // 窗口几何采集/落盘（随 App 走）
 
-	notifyDeps notify.Deps            // 系统通知依赖（启动登记在 startup 用）
-	resources  *watch.ResourceWatcher // 资源目录监听（memo / ai-session 共用）
-	storage    *storage.Service       // 存储与清理引擎（组合根装配，Bindings 只做转发）
-	wipeGuard  *wipeguard.Service     // 工作区破坏防护引擎（同上）
+	notifyDeps    notify.Deps             // 系统通知依赖（启动登记在 startup 用）
+	resources     *watch.ResourceWatcher  // 资源目录监听（memo / ai-session 共用）
+	storage       *storage.Service        // 存储与清理引擎（组合根装配，Bindings 只做转发）
+	wipeGuard     *wipeguard.Service      // 工作区破坏防护引擎（同上）
+	crashRecovery *crashrecovery.Recovery // 崩溃自愈两阶段流程（internal/crashrecovery；待清与工作区去重状态随实例走）
 	// memoDeps 是便签的构造期依赖：包级 API（RootPath / LockForClear）要用同一份，
 	// 内部能力因此不必挂到 *Service 上（挂上去就等于新增前端可调绑定）。
 	memoDeps        memo.Deps
 	sessionStore    *sessionstore.Store // 会话存储实例（Service 与 sessionindex 共用）
 	sessionIndex    *sessionindex.Index // 派生搜索索引（SQLite 句柄随实例走）
+	*agentService                       // `datalens agent` 隐藏宿主（internal/agentcli），提升方法即 GetAgentRequest / FinishAgentRun 绑定
 	*aiTimerService                     // AI 计时器（internal/aitimer）
 	ctx             context.Context
 	convert         *convertcli.Options
@@ -291,11 +308,14 @@ func NewApp() *App {
 	// 更新引擎的「请求退出」回环：Deps 必须在 App 字面量里构造，而退出方法挂在 App 上，
 	// 所以先声明闭包变量、等 a 建好再接线（运行期才调用，不是构造期依赖）。
 	var requestUpdateQuit func()
+	// 调度器实例只建一份：具名 scheduler 字段（启停 / 清理接线）与 aiScheduleBindings
+	// （6 个 AISchedule* 绑定）必须指向同一个 Scheduler。
+	aiScheduler := aischedule.NewScheduler(scheduleDeps)
 	a := &App{Reader: reading.NewReader(reading.Deps{
 		Emit:         func(event string, data any) { routeOwnedEvent(winReg, "reading", event, data) },
 		Logf:         writeAppLog,
 		DebugEnabled: applog.DevMode,
-	}), Runner: run.NewRunner(run.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "run", event, data) }}), Host: browser.NewHost(browserDeps), Searcher: &search.Searcher{}, scheduler: aischedule.NewScheduler(scheduleDeps), Bridge: cmdbridge.NewBridge(cmdbridge.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "cmd", event, data) }}), Terminal: terminal.NewTerminal(terminal.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "term", event, data) }}), Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
+	}), Runner: run.NewRunner(run.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "run", event, data) }}), Host: browser.NewHost(browserDeps), Searcher: &search.Searcher{}, scheduler: aiScheduler, aiScheduleBindings: aischedule.NewBindings(aiScheduler), Bridge: cmdbridge.NewBridge(cmdbridge.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "cmd", event, data) }}), Terminal: terminal.NewTerminal(terminal.Deps{Emit: func(event string, data any) { routeOwnedEvent(winReg, "term", event, data) }}), Toolchain: &toolchain.Toolchain{}, Store: &aiconfig.Store{}, Manager: plugins.NewManager(plugins.Deps{
 		Logf:   writeAppLog,
 		Config: pluginsConfigStore{},
 		// 整目录增删期间关掉 watcher 的破坏计数：删旧目录→复制新目录在 watcher
@@ -311,10 +331,12 @@ func NewApp() *App {
 		ConfigDir: appDataRoot,
 		Logf:      writeAppLog,
 		Version:   appVersion,
+		// 截图直达模型：内置桌面 server 的 Screenshot / Snapshot 结果图带结构化引用，前端附进对话。
+		ImageToModel: desktopmcp.ImageToModel,
 		PrepareServer: func(cfg mcp.MCPServerConfig) {
 			prepareMCPServers(cfg, sampleDeps, mcpDesktopDeps)
 		},
-	}), memoService: memoSvc, activityService: activity.NewService(activity.Deps{Logf: writeAppLog}), usagestatsService: usagestats.New(usagestats.Deps{Logf: writeAppLog}), previewassetsService: &previewassets.Service{}, httpclientService: httpclient.New(httpclient.Deps{AppDataDir: appDataRoot, Logf: writeAppLog}), filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: aicatalog.New(aicatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), aiGenService: aigen.New(aigen.Deps{Version: appVersion}), aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: aiusage.New(aiusage.Deps{Version: appVersion}), aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(cognition.Deps{
+	}), memoService: memoSvc, activityService: activity.NewService(activity.Deps{Logf: writeAppLog}), usagestatsService: usagestats.New(usagestats.Deps{Logf: writeAppLog}), previewassetsService: &previewassets.Service{}, httpclientService: httpclient.New(httpclient.Deps{AppDataDir: appDataRoot, Logf: writeAppLog}), filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, shellexecService: shellexec.Service{}, clipboardService: clipboard.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: aicatalog.New(aicatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), aiGenService: aigen.New(aigen.Deps{Version: appVersion}), aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: aiusage.New(aiusage.Deps{Version: appVersion}), aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(cognition.Deps{
 		Logf:         func(format string, args ...any) { applog.Write("info", "cognition: "+format, args...) },
 		OwnerForCall: callerWindowName,
 	}), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: update.New(update.Deps{Version: appVersion, DataDir: appDataRoot(), Emit: func(event string, data any) { emitAppEvent(event, data) }, Logf: writeAppLog, RequestQuit: func() {
@@ -340,6 +362,39 @@ func NewApp() *App {
 	// 再建 storage（它的 BeforeClear 里挂着指向 wipe-guard 的闭包），最后把
 	// 两个绑定承载类型接上——顺序是真实的依赖顺序，写在这里而不是靠 init 字典序。
 	a.wipeGuard = wipeguard.New(wipeguard.Deps{Root: appDataRoot, Logf: writeAppLog})
+	// Git 守卫（AI 起进程前的硬闸）：Config 每次现读 config.json——启用面是用户在文件里改的，
+	// 缓存会让「改完立刻试一条」看起来没生效。投影留在组合根而不是让 gitguard 反向 import
+	// appconfig：磁盘 schema 归 appconfig，守卫语义归 gitguard（同 plugins.ConfigStore 的分工）。
+	a.gitguardService = gitguard.New(gitguard.Deps{
+		Logf: writeAppLog,
+		Root: appDataRoot,
+		Config: func() gitguard.Config {
+			raw := appconfig.Read().GitGuard
+			if raw == nil {
+				return gitguard.Config{}
+			}
+			return gitguard.Config{NodeExe: raw.NodeExe, Roots: raw.Roots, TimeoutMs: raw.TimeoutMs}
+		},
+	})
+	// 无头运行宿主的三个退出动作都在这里收口：正常收口是关窗；期限 / 中断先关窗再兜底硬退；
+	// 消息循环尚未起来（application.New 之前）时没有可关的窗口，直接按终态码退出。
+	a.agentService = agentcli.NewService(agentcli.ServiceDeps{
+		Logf:          writeAppLog,
+		AppDataRoot:   appDataRoot,
+		Version:       appVersion,
+		ConfigSources: agentConfigSources(),
+		AttachConsole: winutil.AttachParentConsole,
+		StdoutUsable:  patch.PatchStdoutUsable,
+		Quit:          quitApp,
+		HardExit: func(after time.Duration, code int) {
+			if wailsApp != nil {
+				quitApp()
+				time.AfterFunc(after, func() { os.Exit(code) })
+				return
+			}
+			os.Exit(code)
+		},
+	})
 	a.memoDeps = memoDeps
 	a.storage = storage.New(storage.Deps{
 		Location:              a.storageLocation,
@@ -355,6 +410,18 @@ func NewApp() *App {
 			"ws-memo":       func(ws string) (func(), error) { return memo.LockForClear(memoDeps, "workspace", ws) },
 			"ws-cognition":  func(ws string) (func(), error) { return cognition.LockForClear(ws) },
 			"wipe-guard":    func(string) (func(), error) { return a.wipeGuard.PrepareClear() },
+		},
+	})
+	// 崩溃自愈实例：两阶段流程在 internal/crashrecovery，归档/清理/日志经窄依赖注入
+	//（不新增引擎之间的跨域边，crashrecovery 不 import storage/applog）；待清与
+	// 工作区去重状态随实例走，不再挂根包全局。
+	a.crashRecovery = crashrecovery.New(crashrecovery.Deps{
+		Logf:              writeAppLog,
+		ArchiveCrashLog:   preserveCrashedLog,
+		CacheIDs:          a.storage.CacheIDs,
+		WorkspaceCacheIDs: a.storage.WorkspaceCacheIDs,
+		Clear: func(ids []string, root string) crashrecovery.CleanReport {
+			return crashCleanReport(a.storage.Clear(ids, root))
 		},
 	})
 	// 会话存储：应用数据目录不可用时 Store 为 nil，各绑定返回 appdata.ErrNoRoot，
@@ -425,6 +492,11 @@ func (a *App) startup(ctx context.Context) {
 	a.closeAction = appconfig.CloseAction()
 	if a.convert != nil {
 		a.waitConvertTimeout()
+		return
+	}
+	// agent 无头运行与转换模式同理：系统通知、SQL 临时清理、工作区监听、定时任务、
+	// 插件后台服务、MCP 客户端等 GUI 附加流程一律不起，只留期限计时（见 internal/agentcli）。
+	if agentcli.Active(a.agentService) {
 		return
 	}
 	// 系统通知的应用标识必须在发出第一条 Toast 之前登记好，

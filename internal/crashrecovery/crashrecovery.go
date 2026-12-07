@@ -1,7 +1,7 @@
 // Package crashrecovery 崩溃检测标记：GUI 会话启动时写下「活着」标记，优雅退出摘除；
 // 异常退出（panic / 强杀 / 断电）时标记遗留，下次启动据此执行崩溃自愈清理。
-// 壳接线（清理动作）在仓库根 crashrecovery_app.go；背景事故见
-// docs/reports/incident-2026-11-23-search-panic-crash.md。
+// 两阶段自愈流程在本包 recovery.go，归档 / 清理 / 日志经 Deps 由宿主注入；
+// 背景事故见 docs/reports/incident-2026-11-23-search-panic-crash.md。
 //
 // 标记按会话一文件放在 appdata/session-alive/ 下：多实例（不同 exe 副本）与调试控制台等
 // 辅助进程各有各的文件，互不覆盖、互不误删。只做检测，不做清理——清理要动 storage 与

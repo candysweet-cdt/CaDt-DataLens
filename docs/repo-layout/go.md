@@ -9,7 +9,7 @@
 
 根目录从 **107 个 .go / 9149 行**（84 非测试 + 23 测试、285 个显式绑定方法）收敛到 **49 个 .go / 6923 行**（30 非测试 + 19 测试、非测试 4639 行）；2026-11-29 两轮收口（小文件合并 + 服务化收编 → 48，保守档 host 合并 / 插件服务化 / 测试归位 → **43 个 .go / 7339 行**（23 非测试 + 20 测试））。根目录只剩四类文件：
 
-1. **应用核心与生命周期**：`main.go` · `app_core.go`（App 结构 + 启动 + 第二实例执行）· `app_window.go` · `app_infra.go`（应用数据目录 + 日志；原 appdata.go + logging.go）· `app_dialogs.go`（文件对话框；含原 app_fs.go）· `crashrecovery_app.go`
+1. **应用核心与生命周期**：`main.go` · `app_core.go`（App 结构 + 启动 + 第二实例执行）· `app_window.go` · `app_infra.go`（应用数据目录 + 日志；原 appdata.go + logging.go）· `app_dialogs.go`（文件对话框；含原 app_fs.go）
 2. **宿主接线**：`host.go`（**Wails 运行时兼容层 + 各引擎 deps 注入唯一入口**：wailsApp/mainWin 指针、`emitAppEvent` / `emitWindowEventTo`、剪贴板、`quitApp`，以及 AI 传输/定时任务/浏览器/群聊/阅读/会话存储/MCP/便签/会话索引/操作留痕/使用统计/外部工具/数据库/Git/补丁/插件/存储清理/wipe-guard 的注入；原 host_wails.go + host_wiring.go）· `embed_assets.go`（`docs/skills` + `docs/mcp-samples` + `docs/mcp-desktop` 三份 `//go:embed`）
 3. **窗口宿主**：`window_host.go`（注册表别名 + `callerWindow`/`stateForCaller` + 跨窗会话复用）· `window_factory.go`（建窗，9 种形态；含外部拖放载荷收敛 `fileDropEventPayload`，原 window_drop.go）· `window_geometry.go`（几何记忆 + 显示器看护；key 规则在 `internal/windowgeom`）· `window_close.go`（关闭行为/托盘/优雅退出/收尾）· `window_aux.go`（终端弹出窗 + AI 浮窗 + 全局热键 + 便签/监控/对比/轻量查看/实时预览五类辅助窗 + 调试控制台窗）。第二实例文件投递的祖先链查询在 `internal/windowreg/route.go`。
 4. **平台 glue 与 CLI**：`platform_windows.go` / `platform_other.go`（5 对 Wails 平台 glue 合并而成：windowicon / devtools / screenshot / trayhost / browser；依赖 `findWailsWindow` / `appIconID` / Wails 内部结构，必须留根）· `convert_cli.go`（转换窗口与进程生命周期，参数及结果输出在 `internal/convertcli`）· `mcp_variant.go` / `mcp_variant_default.go`。另有 `app_field_bindings.go`（包装 App 嵌入字段的 appservices/resource_watch 绑定壳合并）。
@@ -21,6 +21,8 @@
 **新增 internal 包（二期）**：`windowreg`（窗口状态机/注册表/命名策略/辅助窗查找/路径归一，泛型 `State[W]` / `Registry[W]`，零 Wails 依赖）· `secondinstance`（第二实例转发计划 `Decide`，表驱动测试随包）· `eventowner`（流式事件资源归属表，FIFO 淘汰上限 8192）· `winutil`（纯平台能力：AttachParentConsole / HideWindowAsync / SetWebViewExtraBrowserArguments / SystemCursors，零 App/Wails 依赖，经 `Service` 嵌入提升 `GetSystemCursors` 绑定）。
 
 **绑定面守卫**：`app_bindings_guard_test.go` 反射枚举 `*App` 方法集（当前 **463** 条）与 `testdata/app_bindings_baseline.txt` 比对，多一个少一个都红；任何搬移/服务化后必跑。
+
+**根文件白名单守卫**：`arch_policy_test.go` 的 `TestRootGoFileAllowlist` 以 `testdata/go_root_files_baseline.txt` 为准双向对账（一行「文件名<TAB>类别 + 一句话职责」）——根目录出现未登记的 .go 文件即红；根文件删掉后条目还留着也红（否则「删了再建」等于预授权）。**新增根文件必须经用户单独授权，一个文件一次**，白名单没有批量重生成开关（理由为空直接红），改前先判断它是否真属于上面四类 + 守卫测试。
 
 **旧文件名对照（下方条目里的这些名字已不存在）**：
 
@@ -60,7 +62,7 @@
 - `window_close.go` 集中关窗确认、强制关闭、托盘与应用退出。关闭最后一个主窗口会带走附属窗口，普通关闭和强制关闭共用应用级服务收尾。
 - `window_app.go` + `windowmeta.go` / `window_factory.go` / `window_geometry.go`：**Wails v3 一进程多窗口**的窗口注册与会话复用——`windowmeta.go` 维护进程内窗口注册表（名字 / 形态 / 工作区 / 启动参数 / 每窗脏标记与 AI 状态），绑定方法经 `ctx.Value(application.WindowKey)` 归属调用方窗口（无上下文回退主窗口）；`window_factory.go` 创建主窗口（可多开 main/main-N）、AI 浮窗（float 单例）、调试控制台（debug 单例）、终端独立窗口（term/term-N，`PopOutTerminal` 弹出会话、关窗广播 `term-popout-closed` 交还），每窗独立 WindowClosing / 导航完成钩子；`window_geometry.go` + `internal/windowgeom/` 按窗口角色（main/float/debug/terminal）记忆位置/尺寸/最大化（`<应用数据>/window-state.json`，移动缩放 500ms 防抖、关窗同步 flush），还原时按 `Screen.PhysicalWorkArea` 收进可见区（拔屏/改分辨率不会落到屏幕外），额外主窗口从 main 级联 28px；`WindowRegister` / `WindowReuseForSession` 按工作区匹配存活窗口并直接投 `app-open-ai-session` 事件（v2 的文件注册表与信箱协议已在 P3 删除）；窗口切换（quick-switch「窗口」层 ↔ `WindowList` / `WindowFocusByName`）；显示器布局看护（`window_geometry.go` 的 `startScreenWatch`：布局变化后 `windowgeom.ClampVisible` 只平移收敛可见窗口）；复用决策纯函数仍在前端 `ai-session-scope.js` 的 `decideSessionOpen`
 - `global_hotkey.go` + `mcp_variant.go`：迁移后新增的 v3 能力壳——全局热键（v3 `GlobalShortcutManager`，`Ctrl+Alt+A` 呼 AI 浮窗 / `Ctrl+Alt+T` 主窗终端面板 / `Ctrl+Alt+D` 调试台，冲突只记日志）；MCP 变体（`-tags mcp` 构建开关 `tools/rebuild-exe.ps1 -IncludeMCP`：v3 内置 MCP server 在 Run 自动启动，这里引导随机令牌/端口探测并写 `<应用数据>/mcp-server.json`，标准构建零端点，见 `docs/finished-plans/app-mcp-server.md`）
-- `event_owner.go`：从 Wails 调用上下文获取窗口名，并提供窗口发射和应用广播。`internal/eventowner` 管理 term/cmd/run/browser/reading 的资源归属、FIFO 淘汰、广播回退和定向投递后的 `-exit` 摘除。
+- `host.go` 的事件段（原 `event_owner.go`，2026-12 合并）：从 Wails 调用上下文获取窗口名，并提供窗口发射和应用广播。`internal/eventowner` 管理 term/cmd/run/browser/reading 的资源归属、FIFO 淘汰、广播回退和定向投递后的 `-exit` 摘除。
 - `appdata.go` / `logging.go`：应用数据目录、日志（文件属性在 `internal/fsops` 的 `GetPathInfo`）
 - `internal/aichat/` + `internal/aitransport/`：AI 对话与传输——发消息/停止/流注册表/看门狗/连通性/目录（aichat）· OpenAI/Anthropic/Responses 三套请求构造 · SSE 解码 · 重试与空闲看门狗 · 参数校验与代理 · 事件契约（aitransport）；`ai_transport_app.go` 注入 Logf/Version/LogsDir/看门狗挂载点
 - `ai_gen_app.go` + `internal/aigen/`：生图/视频执行通道（哑通道两绑定：`AIGenHTTPRequest` 按前端渲染好的规格发同步 HTTP、`AIGenSaveProducts` 产物解码/下载 + 工作区路径校验落盘 `.cadt/gen/`；模板渲染/提取/轮询在前端 `ai-gen-model.js` / `ai-gen-jobs.js`，方案见 `docs/finished-plans/ai-gen-models.md`）
@@ -90,6 +92,9 @@
 - `internal/plugins/` + `internal/skills/`：插件与市场、内置技能（根壳 `skills.go` 只保留 `//go:embed all:docs/skills` 并把 `embed.FS` 注入包内；物化与注册在包内）
 - `update_app.go` + `internal/update/`：检查更新（Gitee Release）；版本比较在 `internal/vercmp`
 - `gitinfo_app.go` + `internal/gitinfo/`：Git 分支/提交面板后端（21 个查询/操作绑定，纯引擎；图谱布局交给 `git log --graph` 字形流，`graphglyph.go` 移植 Gitea 解析器上色、`graph.go` 压缩成 flow 路径，前端只渲染）
+- `internal/agentcli/`（`Service` 经 `app_core.go` 服务化嵌入，无根壳）：`datalens agent` 无头运行——参数契约 / 终态对象 / 单一终态仲裁 `Arbiter` / 退出码表 / 隐藏宿主生命周期（私有 WebView2 目录、墙钟期限、Ctrl+C、清理）全在包内；`Service` 上**只有** `GetAgentRequest` / `FinishAgentRun` 两个导出方法（绑定面），生命周期由包级函数 `Begin` / `SettleLocal` / `EnsureSettled` / `Cleanup` / `ExitCode` / `Active` 驱动（包级函数不进绑定面）。argv 含用户 prompt，**启动参数不进日志**；`--show-config` 的装配见 `internal/configdiag`。模型目录只读投影在 `internal/aiconfig/modelrefs.go`。方案与实测见 `docs/finished-plans/cli-harness.md` §16–§19
+- `internal/gitguard/`（`Service` 服务化嵌入，绑定 `GitGuardCheck`）：AI 起进程前的 Git 守卫。规则真源仍是 `tools/hooks/git-guard.mjs`——经根 `embed_assets.go` 的 `//go:embed` 内嵌，运行时释放在 `<appdata>/guards/`，**每次检查比对内容并按需重写**（被改坏就自愈，否则这道闸能被模型自己的写工具拆掉）；起 Node 走 argv + stdin 负载（命令原文不进 argv），只继承 `envvars.SanitizeChildEnv` 后的环境。引擎入口 `check` 是小写（只有 `GitGuardCheck` 进绑定面）。启用面是 `config.json` 的 `gitGuard`（`roots` / `nodeExe` / `timeoutMs`，语义归一化在包内，appconfig 只管磁盘形状），**没有任何写通道**：不设 Set 绑定、不给设置页开关。判定分四态 skipped / allow / blocked / unavailable，后两态一律不给起进程；回给模型的文案只含固定类别与清理过的首行诊断，不回显命令原文。覆盖矩阵与缺口见 `docs/collaboration/git-workflow.md` §7.1
+- `internal/configdiag/`：`agent --show-config` 的配置来源信封——纯函数（`Build` 按命名空间算 wins_for_keys / shadowed_keys、坏来源不认领键、`Text` 人读形态）在 `configdiag.go`，跨域落点探测（appconfig / aiconfig / aicatalog / mcp / aipermissions / envvars / skills / gitguard / gitinfo）在 `collect.go`。**只输出键名与条目名，值与凭据一律不出现**；记忆文件带 `outside_project`（应用数据模式的记忆换仓库仍读到同一份，过去完全隐形）。
 - `internal/terminal/`：内置终端 ConPTY 会话 + `TermCreate/Write/Resize/Close/Shells` 绑定与 AI 读取（64 KiB 环形缓冲 `TermRead` / `TermList`；`TermReadResult`/`TermInfo` 契约类型在共享 `terminal.go`，非 Windows 桩保持方法集完整），App 以服务嵌入；输出按 4 KiB 分块推 `term-out` 事件（块尾不完整 UTF-8 序列攒住与下一块拼回再清洗，`utf8IncompleteTail` 纯函数）
 - `internal/toolchain/`：语言环境检测（`DetectToolchain` / `ListLangPackages`），Windows 实现与包内 build tag
 - `installer_cli_windows.go`、`cursors*`、`windowicon*`：Windows 能力与安装器（回收站删除与文件属性在 `internal/fsops`，底层回收站动作在 `internal/recycle`；notify / screenshot / watch / integration 已下沉 `internal/`）

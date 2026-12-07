@@ -3,6 +3,7 @@
 #   UPDATE_GO_ARCH_BASELINE=1 go test -run TestGoArchPolicy .
 # 只减不增：新增跨域边必须先问「能不能走注入的窄接口，而不是 import 对方」。
 activity -> sessionlock
+agentcli -> aiconfig
 aibacking -> sessionstore
 aichat -> aitransport
 aiconfig -> dpapi
@@ -30,6 +31,7 @@ debugconsole -> launchargs
 desktopmcp -> mcp
 envvars -> dpapi
 fsops -> search
+gitguard -> envvars
 httpclient -> dpapi
 httpclient -> sessionlock
 installercli -> integration
