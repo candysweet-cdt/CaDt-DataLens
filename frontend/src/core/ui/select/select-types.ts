@@ -110,7 +110,11 @@ export interface SelectOptions {
     /** 对应 data-pop-widen / data-pop-widen-max：允许弹层比触发器宽。 */
     widen?: boolean | number;
     panelWidth?: 'trigger' | 'content' | number;
+    /** 弹层宽度 = 触发器宽度 × 该倍率（固定值，不按内容收缩）；优先于 widen。 */
+    widthRatio?: number;
     align?: SelectAlign;
+    /** 选项行被截断时是否挂 tooltip 补全全文；默认 false（弹层里悬停就冒气泡太吵）。 */
+    optionTip?: boolean;
     /** 选项图标边长，默认 12（与 .ss-check 一致）。 */
     iconSize?: number;
 
@@ -165,6 +169,8 @@ export interface SelectViewport {
 export interface SelectWidthOptions {
     contentWidth?: number;
     widenRatio?: number;
+    /** 固定宽度（像素）；给了就压过 widen 的「按内容、上限」语义。 */
+    fixedWidth?: number;
     align?: SelectAlign;
 }
 

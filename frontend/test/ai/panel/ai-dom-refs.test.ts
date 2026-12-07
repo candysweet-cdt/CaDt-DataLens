@@ -147,3 +147,36 @@ test('设置页节点表：查询范围仍是 document（浮窗里节点不在�
     assert.ok(!/panel\.querySelector/.test(body), '设置页节点不能用 panel.querySelector 查：浮窗宿主拿不到');
     assert.match(body, /document\.getElementById\('ai-opt-model'\)/, '抽查一个真实节点');
 });
+
+// ── 工作区上下文注入开关 + 预览接线 ─────────────────────────────────────────
+// 时间快照（aiInjectTimeContext）此前无条件注入、设置页也没有开关（用户反馈漏项），
+// 预览框则要求「开关行 ↔ AI_INJECT_OPTION_MAP ↔ DOM 表 ↔ index.html」四处对齐：
+// 少任何一处，开关点了没反应或预览恒为空，且都不报错。
+test('注入开关接线：时间快照开关行、映射、DOM 表与预览框四处对齐', () => {
+    const html = read('../../../index.html');
+    const constants = read('../../../src/ai/core/ai-constants.ts');
+    const dialog = read('../../../src/ai/settings/ai-settings-dialog.ts');
+    assert.match(html, /id="ai-opt-inject-time"/, 'index.html 缺时间快照开关行');
+    assert.match(html, /id="ai-opt-inject-preview"/, 'index.html 缺注入预览框');
+    assert.match(html, /时间快照/, '开关行标题应为「时间快照」');
+    assert.match(constants, /injectTimeContext:\s*'aiInjectTimeContext'/, 'AI_INJECT_OPTION_MAP 缺时间快照映射');
+    assert.match(REFS, /injectTimeContext:\s*document\.getElementById\('ai-opt-inject-time'\)/, 'DOM 表缺 injectTimeContext');
+    assert.match(REFS, /injectPreview:\s*document\.getElementById\('ai-opt-inject-preview'\)/, 'DOM 表缺 injectPreview');
+    assert.match(dialog, /refreshInjectPreview\(\)/, '设置页应有预览刷新入口');
+    assert.match(dialog, /workspaceContextPreview/, '设置页应经 workspaceContextPreview 取预览文本（真实组装路径）');
+});
+
+// 项目与记忆 / 个性化 / 环境变量三张卡的预览框：与工作区框同口径四处对齐，
+// 且 AGENTS.md 占位必须走真实组装的 injectionPreview（全文不进预览框）。
+test('注入预览接线：三张卡预览框、DOM 表与 injectionPreview 对齐', () => {
+    const html = read('../../../index.html');
+    const dialog = read('../../../src/ai/settings/ai-settings-dialog.ts');
+    for (const id of ['ai-opt-inject-preview-project', 'ai-opt-inject-preview-persona', 'ai-opt-inject-preview-env']) {
+        assert.match(html, new RegExp('id="' + id + '"'), 'index.html 缺预览框 ' + id);
+    }
+    assert.match(REFS, /injectPreviewProject:\s*document\.getElementById\('ai-opt-inject-preview-project'\)/, 'DOM 表缺 injectPreviewProject');
+    assert.match(REFS, /injectPreviewPersona:\s*document\.getElementById\('ai-opt-inject-preview-persona'\)/, 'DOM 表缺 injectPreviewPersona');
+    assert.match(REFS, /injectPreviewEnv:\s*document\.getElementById\('ai-opt-inject-preview-env'\)/, 'DOM 表缺 injectPreviewEnv');
+    assert.match(dialog, /injectionPreview/, '设置页应经 injectionPreview 取三组预览（真实组装路径）');
+    assert.match(dialog, /inject-preview-file/, 'AGENTS.md 占位应渲染成可点击打开的文件链接');
+});

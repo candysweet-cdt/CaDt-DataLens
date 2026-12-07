@@ -775,7 +775,7 @@
                                     <div class="set-desc">用于增强提示词、生成标题、会话摘要、记忆筛选等辅助任务，不影响主对话所用的模型</div>
                                 </div>
                                 <div class="set-control">
-                                    <select id="ai-opt-helper-model" data-app-select class="opt-select"></select>
+                                    <select id="ai-opt-helper-model" data-app-select data-pop-width="1.5" class="opt-select"></select>
                                 </div>
                             </div>
                             <div class="set-row">
@@ -1272,7 +1272,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">回复风格</div><div class="set-desc">只影响语气，不改事实准确性与工具纪律；保存后从下一条消息起生效</div></div>
                                 <div class="set-control">
-                                    <select id="ai-persona-style" data-app-select class="opt-select" aria-label="回复风格">
+                                    <select id="ai-persona-style" data-app-select data-pop-width="1.5" class="opt-select" aria-label="回复风格">
                                         <option value="default" data-subtitle="不设定特定风格" aria-label="不设定特定风格">默认</option>
                                         <option value="tangerine" data-subtitle="软软的粉色猫娘，话多、贪吃、路痴" aria-label="软软的粉色猫娘，话多、贪吃、路痴">甜澄</option>
                                         <option value="professional" data-subtitle="清晰、准确、值得信赖" aria-label="清晰、准确、值得信赖">专业严谨</option>
@@ -1387,6 +1387,13 @@
                                 <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-openfiles"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
                             </div>
                             <div class="set-row">
+                                <div class="set-main"><div class="set-title">时间快照</div><div class="set-desc">每轮起轮注入当前时间与距上一条消息的间隔（&lt;time_context&gt;）</div></div>
+                                <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-time"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
+                            </div>
+                            <div class="set-row-top">
+                                <div class="inject-preview" id="ai-opt-inject-preview" aria-live="polite"></div>
+                            </div>
+                            <div class="set-row">
                                 <div class="set-main"><div class="set-desc">以下注入项修改后下一轮对话生效；路径不发送用户名与盘符。</div></div>
                             </div>
                         </div>
@@ -1421,6 +1428,9 @@
                                 <div class="set-main"><div class="set-title">用户偏好</div><div class="set-desc">&lt;user_preferences&gt; 块</div></div>
                                 <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-prefs"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
                             </div>
+                            <div class="set-row-top">
+                                <div class="inject-preview" id="ai-opt-inject-preview-project" aria-live="polite"></div>
+                            </div>
                         </div>
 
                         <div class="set-group-title">个性化</div>
@@ -1429,6 +1439,9 @@
                                 <div class="set-main"><div class="set-title">注入个性化设定</div><div class="set-desc">称呼 / 助手名 / 回复风格 / 人设 / 长期指令共四段；关闭后四段全不注入（含助手名）。设定本身在「个性化」页</div></div>
                                 <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-persona"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
                             </div>
+                            <div class="set-row-top">
+                                <div class="inject-preview" id="ai-opt-inject-preview-persona" aria-live="polite"></div>
+                            </div>
                         </div>
 
                         <div class="set-group-title">环境变量</div>
@@ -1436,6 +1449,9 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">注入环境变量名列表</div><div class="set-desc">只发送名称与描述，变量值永远不会发送给模型</div></div>
                                 <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-envvars"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
+                            </div>
+                            <div class="set-row-top">
+                                <div class="inject-preview" id="ai-opt-inject-preview-env" aria-live="polite"></div>
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-desc">read_file / get_content 等工具返回的正文由 AI 主动调用产生，不走注入开关；能否调用由当前权限档决定。</div></div>
@@ -1484,7 +1500,7 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">复核模型<button type="button" class="info-tip" data-tip="从模型配置列表中选择分类器专用的请求模型（含该配置的 provider / 地址 / 密钥 / 代理）。只读命令、已知命令族与规则命中的命令不会触发分类器请求。" aria-label="复核模型说明"></button></div><div class="set-desc">默认跟随当前模型；所选配置被删除后自动回退</div></div>
                                 <div class="set-control">
-                                    <select id="ai-opt-classifier-model" data-app-select class="opt-select"></select>
+                                    <select id="ai-opt-classifier-model" data-app-select data-pop-width="1.5" class="opt-select"></select>
                                 </div>
                             </div>
                         </div>
@@ -2960,7 +2976,8 @@
                 </div>
                 <div class="ai-input-wrap">
                     <textarea id="ai-input" class="ai-input" rows="2" placeholder="发消息或粘贴图片；/ 调用指令，@ 提及文件" spellcheck="false" autocomplete="off"></textarea>
-                    <div id="ai-suggestion" class="ai-suggestion hidden" aria-hidden="true"></div>
+                    <div id="ai-suggestion" class="ai-suggestion hidden" aria-hidden="true"><span class="ai-suggestion-text"></span><kbd class="ai-suggestion-key">Tab</kbd></div>
+                    <button type="button" id="ai-expand-btn" class="ai-expand-btn hidden" data-tip="展开编辑" aria-label="展开编辑"></button>
                 </div>
                 <div class="ai-composer-bottom">
                     <button type="button" id="ai-attach-btn" class="ai-plus-btn" data-tip="添加附件或指令" aria-label="添加附件或指令">+</button>

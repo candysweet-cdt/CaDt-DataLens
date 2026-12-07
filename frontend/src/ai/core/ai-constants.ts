@@ -88,6 +88,8 @@ export const AI_INJECT_OPTION_MAP = {
     injectCaret: 'aiInjectCaret',
     injectViewport: 'aiInjectViewport',
     injectOpenFiles: 'aiInjectOpenFiles',
+    // 起轮时间快照（<time_context>，turnContextBundle 末尾）：此前无条件注入、设置页无开关
+    injectTimeContext: 'aiInjectTimeContext',
     injectAgents: 'aiInjectAgentsMd',
     injectMemory: 'aiInjectMemory',
     injectSkills: 'aiInjectSkills',

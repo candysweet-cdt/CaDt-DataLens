@@ -210,6 +210,7 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     s.aiAgentsBudgetKb = Math.min(512, Math.max(8, Math.round(Number(s.aiAgentsBudgetKb) || 64)));
     s.aiInjectContext = s.aiInjectContext !== false;
     for (const key of ['aiInjectRoot', 'aiInjectActiveFile', 'aiInjectCaret', 'aiInjectViewport', 'aiInjectOpenFiles',
+        'aiInjectTimeContext',
         'aiInjectAgentsMd', 'aiInjectMemory', 'aiInjectSkills', 'aiInjectPreferences', 'aiInjectEnvVars',
         // 个性化总开关：名字是身份信息不是上下文注入，故意不进上面的 fineInjectKeys 迁移语义
         'aiInjectPersona']) {

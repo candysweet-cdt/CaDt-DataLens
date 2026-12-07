@@ -17,6 +17,7 @@ function makeCtx(overrides: any = {}) {
         aiInjectCaret: false,
         aiInjectViewport: false,
         aiInjectOpenFiles: false,
+        aiInjectTimeContext: false,
         ...(overrides.settings || {}),
     };
     const config = {outputLanguage: 'zh', persona: {}, preferences: [], ...(overrides.config || {})};
@@ -675,10 +676,10 @@ test('范围根只在 workspace_rules 注入一次；aiInjectRoot 关闭时不�
 });
 
 test('无工作区 / 无清单 / 无提醒 / 无附件：环境块只剩时间快照（不再有全空形态）', async () => {
-    const mod = createAISystemContext(makeCtx());
+    const mod = createAISystemContext(makeCtx({settings: {aiInjectTimeContext: true}}));
     const {turnBlock, meta} = await mod.assembleSystemContext({todos: []}, []);
     const time = sectionOf(turnBlock, 'time_context');
-    assert.ok(time, '时间快照每轮必注（空会话首轮它是唯一子块）');
+    assert.ok(time, '时间快照开启时注入（空会话首轮它是唯一子块）');
     for (const tag of ['workspace_context', 'task_todos', 'task_reminders', 'attachments', 'plan_status']) {
         assert.equal(sectionOf(turnBlock, tag), null, tag + ' 不该注入：' + tag);
     }
@@ -691,7 +692,7 @@ test('无工作区 / 无清单 / 无提醒 / 无附件：环境块只剩时间�
 // 模型对「现在」一无所知：日期 / 时区 / 距上一条消息的间隔全部注入；历史旧快照不做
 // 请求侧折叠（实时搜身的账：折叠点在上一轮起轮处会击穿前缀缓存），靠「取代」语义兜底。
 test('time_context：绝对时刻可解析、带取代语义，间隔行按上一条真实消息算', () => {
-    const mod = createAISystemContext(makeCtx());
+    const mod = createAISystemContext(makeCtx({settings: {aiInjectTimeContext: true}}));
     const now = Date.now();
     const session = {todos: [], messages: [
         {role: 'user', ts: now - 3500e3},
@@ -708,7 +709,7 @@ test('time_context：绝对时刻可解析、带取代语义，间隔行按上�
 });
 
 test('time_context：历史全是可视注记 / 无 ts 时不出间隔行，不报错', () => {
-    const mod = createAISystemContext(makeCtx());
+    const mod = createAISystemContext(makeCtx({settings: {aiInjectTimeContext: true}}));
     const onlyNotes = mod.turnContextBundle({todos: [], messages: [{kind: 'slim-note', ts: Date.now() - 500}]}, []).text;
     assert.ok(sectionOf(onlyNotes, 'time_context'));
     assert.ok(!onlyNotes.includes('距上一条'), '没有真实锚点就不出间隔行');
@@ -717,6 +718,110 @@ test('time_context：历史全是可视注记 / 无 ts 时不出间隔行，不�
     assert.ok(!noTs.includes('距上一条'));
     const legacy = mod.turnContextBundle({todos: []}, []).text; // 旧宿主：session 没有 messages 字段
     assert.ok(sectionOf(legacy, 'time_context'));
+});
+
+// 时间快照开关（aiInjectTimeContext）：此前无条件注入、设置页也没有开关（用户反馈漏项）。
+// 关闭时整块消失且 meta 不留痕；旧配置无此键（undefined）按开处理，与其它注入开关同口径。
+test('time_context 开关：关闭时不注入且 meta 无痕，缺键按开', () => {
+    const off = createAISystemContext(makeCtx({settings: {aiInjectTimeContext: false}}));
+    const offTurn = off.turnContextBundle({todos: []}, []);
+    assert.equal(sectionOf(offTurn.text, 'time_context'), null, '关闭时不应注入时间快照');
+    assert.equal(offTurn.meta.time, undefined, '关闭时 meta.time 不应留痕');
+
+    const on = createAISystemContext(makeCtx({settings: {aiInjectTimeContext: true}}));
+    assert.ok(sectionOf(on.turnContextBundle({todos: []}, []).text, 'time_context'), '显式开时应注入');
+
+    // 旧配置没有这个键：makeCtx 默认已置 false，这里显式删掉模拟存量 localStorage
+    const legacyCtx = makeCtx({settings: {aiInjectTimeContext: true}});
+    delete legacyCtx.settings.aiInjectTimeContext;
+    const legacy = createAISystemContext(legacyCtx);
+    assert.ok(sectionOf(legacy.turnContextBundle({todos: []}, []).text, 'time_context'), '缺键（旧配置）应按开注入');
+});
+
+// 设置页注入预览：与真实起轮共用 turnContextBundle，只抽工作区 + 时间两块原文。
+// 关键契约：开关口径与真实注入一致（关活动文件 → 预览里也没有活动文件行）、
+// 范围根行随 aiInjectRoot 开关、任务清单等不在本卡范围的块不进预览。
+test('workspaceContextPreview：只含范围根 + 工作区块 + 时间块，开关与真实注入同口径', () => {
+    const baseCtx = {
+        getWorkspaceContext: () => ({
+            activeFile: {path: '/w/a.md', mode: 'code', cursor: {line: 3, column: 5}},
+            openFiles: ['/w/a.md', '/w/b.md'],
+        }),
+        getScopeRoot: () => '/w',
+        aiDisplayRootLabel: (root) => root,
+    };
+    const on = createAISystemContext(makeCtx({
+        settings: {aiInjectRoot: true, aiInjectActiveFile: true, aiInjectCaret: true, aiInjectOpenFiles: true, aiInjectTimeContext: true},
+        ctx: baseCtx,
+    }));
+    const session = {todos: [{content: '进行中项', status: 'in_progress'}], messages: [{role: 'user', ts: Date.now() - 60000}]};
+    const preview = on.workspaceContextPreview(session);
+    assert.ok(preview.startsWith('范围根：/w'), '首行应是范围根（稳定区唯一出处，预览补一行说明）：' + preview);
+    assert.ok(sectionOf(preview, 'workspace_context'), '应含工作区块');
+    assert.ok(preview.includes('当前活动文件：/w/a.md'), '活动文件行应与真实注入一致');
+    assert.ok(sectionOf(preview, 'time_context'), '时间开关开时应含时间块');
+    assert.ok(!preview.includes('task_todos'), '任务清单不在本卡开关范围内，不应进预览');
+    assert.ok(!preview.includes('<system-reminder>'), '预览不带起轮包装');
+
+    const off = createAISystemContext(makeCtx({
+        settings: {aiInjectRoot: false, aiInjectActiveFile: false, aiInjectTimeContext: false},
+        ctx: baseCtx,
+    }));
+    const offPreview = off.workspaceContextPreview(session);
+    assert.ok(!offPreview.includes('范围根：'), '范围根开关关时预览不显示范围根行');
+    assert.ok(!offPreview.includes('当前活动文件'), '活动文件开关关时预览不应出现活动文件行');
+    assert.equal(sectionOf(offPreview, 'time_context'), null, '时间开关关时预览不应含时间块');
+});
+
+// 三张注入卡预览（项目与记忆 / 个性化 / 环境变量）：复用真实 assembleSystemContext 按组抽取。
+// 关键契约：AGENTS.md 只回占位（路径 + 字符数），全文绝不进预览；其余块是真实注入原文；
+// 开关关时对应组为空。
+test('injectionPreview：AGENTS.md 只回占位，其余三组为真实注入原文，关时为空', async () => {
+    const readTextFile = async (path) => {
+        if (path.endsWith('AGENTS.md')) return {text: 'AGENTS全文不应出现在预览里'};
+        if (path.endsWith('MEMORY.md')) return {text: '# 记忆索引\n- 事实一'};
+        return {text: 'FILE-CONTENT'};
+    };
+    const on = createAISystemContext(makeCtx({
+        settings: {
+            aiInjectRoot: true,
+            aiInjectAgentsMd: true, aiInjectMemory: true, aiInjectSkills: true,
+            aiInjectPreferences: true, aiInjectPersona: true, aiInjectEnvVars: true,
+        },
+        config: {preferences: [{text: '偏好一'}]},
+        ctx: {
+            aiProjectRoot: () => '/repo',
+            getScopeRoot: () => '/repo',
+            readTextFile,
+        },
+    }));
+    const preview = await on.injectionPreview({todos: []});
+    assert.ok(preview.workspace.startsWith('范围根：/repo'), '工作区组应与 workspaceContextPreview 同口径：' + preview.workspace);
+
+    const agentsBlock = preview.project.find((b) => b.tag === 'agents_md');
+    assert.ok(agentsBlock, '应有 AGENTS.md 占位块');
+    assert.ok(!agentsBlock.text.includes('AGENTS全文不应出现在预览里'), 'AGENTS.md 全文绝不能进预览框');
+    assert.equal(agentsBlock.agents.length, 1);
+    assert.equal(agentsBlock.agents[0].path, '/repo/AGENTS.md');
+    assert.equal(agentsBlock.agents[0].chars, 'AGENTS全文不应出现在预览里'.length);
+
+    const memoryBlock = preview.project.find((b) => b.tag === 'memory');
+    assert.ok(memoryBlock && memoryBlock.text.includes('# 记忆索引'), 'MEMORY.md 索引应为真实注入原文');
+    const skillsBlock = preview.project.find((b) => b.tag === 'skills');
+    assert.ok(skillsBlock && skillsBlock.text.includes('demo-skill'), '技能索引应为真实注入原文');
+    const prefsBlock = preview.project.find((b) => b.tag === 'user_preferences');
+    assert.ok(prefsBlock && prefsBlock.text.includes('偏好一'), '用户偏好应为真实注入原文');
+
+    assert.ok(preview.persona.some((b) => b.tag === 'identity'), '个性化组应含 identity 段');
+    assert.ok(preview.env.some((b) => b.tag === 'env_vars' && b.text.includes('DEMO_VAR')), '环境变量组应含变量名列表');
+
+    const off = createAISystemContext(makeCtx({
+        ctx: {aiProjectRoot: () => '/repo', readTextFile},
+    }));
+    const offPreview = await off.injectionPreview({todos: []});
+    assert.deepEqual(offPreview.project, [], '项目与记忆开关全关时项目组应为空');
+    assert.deepEqual(offPreview.persona, [], '个性化开关关时个性化组应为空');
+    assert.deepEqual(offPreview.env, [], '环境变量开关关时环境组应为空');
 });
 
 test('turnContextBundle 可直接调用（起轮路径，同步产出 turnBlock）', () => {

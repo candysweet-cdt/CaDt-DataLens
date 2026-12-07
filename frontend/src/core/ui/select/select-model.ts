@@ -178,6 +178,8 @@ export function computePanelWidth(
     options: SelectWidthOptions = {},
 ): number {
     const maxByViewport = Math.max(0, viewport.width - limits.edge * 2);
+    const fixed = Number(options.fixedWidth);
+    if (Number.isFinite(fixed) && fixed > 0) return Math.min(fixed, maxByViewport);
     const base = Math.max(rect.width, limits.minWidth);
     const ratio = Number(options.widenRatio);
     if (!(ratio > 1)) return Math.min(base, maxByViewport);

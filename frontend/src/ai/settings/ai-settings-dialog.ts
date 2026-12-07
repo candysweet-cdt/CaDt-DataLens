@@ -26,6 +26,7 @@ import {
     configForModel, formatTokenAmount, modelEntryOf, modelRefLabel, resolveModelRef, resolveModelRefTarget,
     subAgentModelChoicesFrom, windowValue,
 } from '../core/ai-config-model.ts';
+import {fillModelSelect} from '../core/ai-model-options.ts';
 import {
     PERMISSION_VERSION, countPermissionRules, emptyPermissionRules, formatRuleLines,
     normalizeDefaultScope, normalizeLocalClassifierStrictness, normalizePermissionRules,
@@ -223,6 +224,22 @@ export type AISettingsDialogDeps = {
     // ---- 会话运行态（读 / 切 / 忙判定）----
     /** 当前会话（无会话时 null）。 */
     currentSession: () => SessionLike | null;
+    /** 诊断日志（可选）：注入预览组装失败时写一行，不打断用户。 */
+    logFrontend?: (message: string) => void;
+    /**
+     * 工作区上下文注入预览（可选）：按当前会话与注入开关产出将注入的
+     * <workspace_context> / <time_context> 原文（真实组装路径，见 ai-system-context 的
+     * workspaceContextPreview）。未注入（旧宿主 / 测试桩）时预览框不渲染内容。
+     */
+    workspaceContextPreview?: (session: unknown) => string;
+    /**
+     * 三张注入卡的预览（可选）：真实组装后按组抽取的块（见 ai-system-context 的
+     * injectionPreview）。AGENTS.md 只回占位信息，设置页渲染成可点击打开的文件链接。
+     * 未注入时仅工作区预览框走上面的同步路径，其余三框不渲染。
+     */
+    injectionPreview?: (session: unknown) => Promise<any>;
+    /** 在编辑区打开文件（预览框里 AGENTS.md 占位链接点击时用；宿主未注入则链接不可点）。 */
+    openPath?: (path: string) => void;
     /** 面板是否打开。 */
     isOpen: () => boolean;
     /** 打开面板（force = 无视当前状态）。 */
@@ -291,6 +308,9 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const readTextFile = ctx.readTextFile;
     const isOpen = ctx.isOpen;
     const currentSession = ctx.currentSession;
+    const workspaceContextPreview = typeof ctx.workspaceContextPreview === 'function' ? ctx.workspaceContextPreview : null;
+    const injectionPreview = typeof ctx.injectionPreview === 'function' ? ctx.injectionPreview : null;
+    const openPath = typeof ctx.openPath === 'function' ? ctx.openPath : null;
     const persistSessions = ctx.persistSessions;
     const saveAIConfig = ctx.saveAIConfig;
     const queueLogSave = ctx.queueLogSave;
@@ -434,6 +454,86 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     // 个性化页的刷新入口：子域在本文件末尾才构造，这里用可变引用避开 TDZ，
     // 也让 refreshSettingsPane 在「无模型账号提前返回」之前就能刷新该页。
     let refreshPersonaPane: any = null;
+
+    // 注入预览（设置 → AI → 上下文注入）：四张卡各一框，内容由真实组装路径产出
+    // （workspaceContextPreview 同步产工作区组；injectionPreview 异步产其余三组）。
+    // 无当前会话 / 宿主未注入预览函数 / 组装抛错时清空——预览是辅助信息，不该把设置页带崩；
+    // 失败原因写进调试日志（logFrontend 可选注入），不弹提示打断用户。
+    // AGENTS.md 全文不进预览：占位块渲染成「文件路径（字符数）」链接行，点击在编辑区打开原文件。
+    let injectPreviewSeq = 0;
+    function renderInjectBlocks(node: any, blocks: any) {
+        if (!node) return;
+        node.textContent = '';
+        if (!Array.isArray(blocks)) return;
+        blocks.forEach((block: any, index: number) => {
+            if (index > 0) node.appendChild(document.createTextNode('\n\n'));
+            if (block && Array.isArray(block.agents) && block.agents.length) {
+                const lines = String(block.text || '').split('\n');
+                lines.forEach((line: any, lineIndex: number) => {
+                    if (lineIndex > 0) node.appendChild(document.createTextNode('\n'));
+                    const file = block.agents.find((f: any) => line.includes(f.path) || line.includes(f.file));
+                    const label = line.replace(/^·\s*/, '');
+                    if (file && openPath) {
+                        const link = document.createElement('a');
+                        link.href = '#';
+                        link.className = 'inject-preview-file';
+                        link.textContent = label;
+                        link.addEventListener('click', (ev: any) => {
+                            ev.preventDefault();
+                            openPath(file.path);
+                        });
+                        node.appendChild(link);
+                    } else {
+                        node.appendChild(document.createTextNode(label));
+                    }
+                });
+            } else if (block && block.text) {
+                node.appendChild(document.createTextNode(String(block.text)));
+            }
+        });
+    }
+    function refreshInjectPreview() {
+        const seq = ++injectPreviewSeq;
+        const session = currentSession();
+        if (opt.injectPreview) {
+            let text = '';
+            try {
+                if (session && workspaceContextPreview) text = workspaceContextPreview(session) || '';
+            } catch (e) {
+                if (typeof ctx.logFrontend === 'function') {
+                    // 忽略原因：日志通道自身失败时静默，预览已清空，不再叠加处理
+                    try { ctx.logFrontend('[inject-preview] 预览组装失败：' + ((e as Error)?.message || e)); } catch (ignored) {}
+                }
+                text = '';
+            }
+            opt.injectPreview.textContent = text;
+        }
+        if (!injectionPreview) return;
+        if (!session) {
+            renderInjectBlocks(opt.injectPreviewProject, []);
+            renderInjectBlocks(opt.injectPreviewPersona, []);
+            renderInjectBlocks(opt.injectPreviewEnv, []);
+            return;
+        }
+        Promise.resolve(injectionPreview(session)).then((preview: any) => {
+            if (seq !== injectPreviewSeq) return;
+            if (opt.injectPreview && preview && typeof preview.workspace === 'string') {
+                opt.injectPreview.textContent = preview.workspace;
+            }
+            renderInjectBlocks(opt.injectPreviewProject, preview && preview.project);
+            renderInjectBlocks(opt.injectPreviewPersona, preview && preview.persona);
+            renderInjectBlocks(opt.injectPreviewEnv, preview && preview.env);
+        }).catch((e: any) => {
+            if (seq !== injectPreviewSeq) return;
+            if (typeof ctx.logFrontend === 'function') {
+                // 忽略原因：日志通道自身失败时静默，预览已清空，不再叠加处理
+                try { ctx.logFrontend('[inject-preview] 预览组装失败：' + ((e as Error)?.message || e)); } catch (ignored) {}
+            }
+            renderInjectBlocks(opt.injectPreviewProject, []);
+            renderInjectBlocks(opt.injectPreviewPersona, []);
+            renderInjectBlocks(opt.injectPreviewEnv, []);
+        });
+    }
 
 // ===== 窗口提示与目录状态 =====
     // 窗口字段的可读回显：输入框里是「256K」这类紧凑写法，右侧给出精确 token 数，
@@ -603,19 +703,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             if (!select) return;
             if (select.dataset.optionsSig === signature) return;
             select.dataset.optionsSig = signature;
-            select.innerHTML = '';
-            const follow = document.createElement('option');
-            follow.value = '';
-            follow.textContent = followLabel;
-            select.appendChild(follow);
-            for (const account of profiles) {
-                for (const entry of (account.models || [])) {
-                    const option = document.createElement('option');
-                    option.value = account.id + '|' + entry.id;
-                    option.textContent = modelRefLabel(account, entry) || (account.id + '|' + entry.id);
-                    select.appendChild(option);
-                }
-            }
+            fillModelSelect(select, followLabel, profiles);
         };
         if (opt.subAgentModel) {
             fill(opt.subAgentModel, '跟随当前模型（默认）');
@@ -652,7 +740,8 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             const items = profiles.flatMap((account: any) =>
                 (account.models || []).map((entry: any) => ({
                     value: account.id + '|' + entry.id,
-                    label: modelRefLabel(account, entry) || (account.id + '|' + entry.id),
+                    label: (entry && entry.model ? String(entry.model).trim() : '')
+                        || modelRefLabel(account, entry) || (account.id + '|' + entry.id),
                     group: account.name || account.id,
                 })));
             const wanted = subAgentModelChoicesFrom(getConfig().subAgentModelChoices, profiles)
@@ -744,6 +833,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         for (const [optKey, settingKey] of Object.entries(AI_INJECT_OPTION_MAP)) {
             if (opt[optKey]) opt[optKey].checked = settings[settingKey] !== false;
         }
+        refreshInjectPreview();
         if (opt.agentsBudget) opt.agentsBudget.value = String(clampBudgetKb(settings.aiAgentsBudgetKb));
         if (opt.threshold) opt.threshold.value = String(aiClamp(Number(getConfig().autoCompactThreshold) || 0.8, 0.5, 0.95));
         if (opt.autoCompact) opt.autoCompact.checked = getConfig().autoCompact !== false;
@@ -1025,6 +1115,8 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 settings[settingKey] = !!node.checked;
                 saveSettings();
                 ctx.ui.updateContextCount();
+                // 任一注入开关都直接决定对应卡预览框的内容，改完立即刷新（四框统一走 refreshInjectPreview）。
+                refreshInjectPreview();
             });
         }
         // 注入预算是数值项：写回前先钳制再把钳后值回填进输入框（避免用户看到 9999 却按 512 生效）。
@@ -1033,6 +1125,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             opt.agentsBudget.value = String(settings.aiAgentsBudgetKb);
             saveSettings();
             ctx.ui.updateContextCount();
+            refreshInjectPreview();
             setSettingsStatus('AGENTS.md 注入预算：' + settings.aiAgentsBudgetKb + ' KiB（下一轮生效）', 'ok');
         });
         if (opt.prefAdd) opt.prefAdd.addEventListener('click', () => prefMod.addPreference());
@@ -1336,6 +1429,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             opt.skillIndexMax.value = String(getConfig().skillIndexMaxUser);
             saveAIConfig();
             ctx.ui.updateContextCount();
+            refreshInjectPreview();
             setSettingsStatus('技能索引 · 用户技能上限：' + getConfig().skillIndexMaxUser + '（内置技能不受限，下一轮生效）', 'ok');
         });
         if (opt.askTimeout) opt.askTimeout.addEventListener('change', () => {

@@ -88,6 +88,13 @@ export function createAISettingsDomRefs() {
         injectCaret: document.getElementById('ai-opt-inject-caret'),
         injectViewport: document.getElementById('ai-opt-inject-viewport'),
         injectOpenFiles: document.getElementById('ai-opt-inject-openfiles'),
+        injectTimeContext: document.getElementById('ai-opt-inject-time'),
+        // 工作区上下文注入预览（设置 → AI → 上下文注入）：文本由真实组装路径产出，见 ai-settings-dialog 的 refreshInjectPreview
+        injectPreview: document.getElementById('ai-opt-inject-preview'),
+        // 项目与记忆 / 个性化 / 环境变量三张卡的注入预览框（同上，injectionPreview 异步产出）
+        injectPreviewProject: document.getElementById('ai-opt-inject-preview-project'),
+        injectPreviewPersona: document.getElementById('ai-opt-inject-preview-persona'),
+        injectPreviewEnv: document.getElementById('ai-opt-inject-preview-env'),
         injectAgents: document.getElementById('ai-opt-inject-agents'),
         agentsBudget: document.getElementById('ai-opt-agents-budget'),
         injectMemory: document.getElementById('ai-opt-inject-memory'),
@@ -260,6 +267,7 @@ export function createAIDomRefs(panel: any) {
         worktreeToggle: panel.querySelector('#ai-worktree'),
         modelChip: panel.querySelector('#ai-model-chip'),
         input: panel.querySelector('#ai-input'),
+        expandBtn: panel.querySelector('#ai-expand-btn'),
         // 预测下一句的纯文本覆盖层（与 textarea 的文字区对齐，鼠标透传）
         suggestion: panel.querySelector('#ai-suggestion'),
         hint: panel.querySelector('#ai-hint'),

@@ -96,10 +96,18 @@ test('细粒度注入开关：aiInjectContext=false 且无细粒度键时全部�
     const s = normalizeSettings(deps);
     assert.equal(s.aiInjectRoot, false);
     assert.equal(s.aiInjectActiveFile, false);
+    assert.equal(s.aiInjectTimeContext, true, '时间快照是后加的开关，不进旧总开关迁移：存量用户保持开启');
 
     // 用户已显式设置过细粒度键 → 不覆盖
     const {deps: d2} = makeDeps({stored: {aiInjectContext: false, aiInjectRoot: true}});
     assert.equal(normalizeSettings(d2).aiInjectRoot, true, '用户显式值不得被迁移覆盖');
+});
+
+test('时间快照注入开关：缺键补默认开，显式 false 保留', () => {
+    const {deps} = makeDeps({stored: {}});
+    assert.equal(normalizeSettings(deps).aiInjectTimeContext, true, '缺键时应补为开启（与其它注入开关同口径）');
+    const {deps: d2} = makeDeps({stored: {aiInjectTimeContext: false}});
+    assert.equal(normalizeSettings(d2).aiInjectTimeContext, false, '用户显式关闭必须保留');
 });
 
 test('formatSettings：保留用户自定义并补齐每个格式的默认键', () => {

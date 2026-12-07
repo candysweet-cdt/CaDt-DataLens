@@ -157,6 +157,8 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         aiInjectCaret: true,
         aiInjectViewport: true,
         aiInjectOpenFiles: true,
+        // 起轮时间快照（<time_context>）：此前无条件注入、设置页也没有开关（用户反馈漏项）
+        aiInjectTimeContext: true,
         aiInjectAgentsMd: true,
         aiAgentsBudgetKb: 64,
         aiInjectMemory: true,

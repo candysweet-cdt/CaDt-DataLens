@@ -207,6 +207,30 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
                 ' startLine="' + (Number(start.line) || 1) + '" startColumn="' + (Number(start.column) || 1) + '"' +
                 ' endLine="' + (Number(end.line) || 1) + '" endColumn="' + (Number(end.column) || 1) + '" />';
         }
+        if (item.kind === 'element') {
+            // 内置浏览器拾取：每题元素给一行结构化标签（模型按 selector / component.file 检索源码），
+            // 正文保留人类可读摘要（尺寸、颜色、字体、文本、HTML 片段）。
+            const picks = Array.isArray(item.picks) ? item.picks : [];
+            if (!picks.length) {
+                return '<attachment name="' + escAttr(item.label) + '">\n' + item.content + '\n</attachment>';
+            }
+            const refs = picks.map((pick: any) => {
+                const rect = pick && pick.rect ? pick.rect.w + 'x' + pick.rect.h : '';
+                const styles = (pick && pick.styles) || {};
+                const fw = (pick && pick.framework) || {};
+                const font = [styles.fontSize, styles.fontFamily].filter(Boolean).join(' ');
+                return '<element_reference url="' + escAttr(item.url) + '" selector="' + escAttr(pick && pick.selector) + '"' +
+                    (pick && pick.framePath ? ' frame="' + escAttr(pick.framePath) + '"' : '') +
+                    (rect ? ' rect="' + escAttr(rect) + '"' : '') +
+                    (styles.color ? ' color="' + escAttr(styles.color) + '"' : '') +
+                    (font ? ' font="' + escAttr(font) + '"' : '') +
+                    (fw.name ? ' component="' + escAttr(fw.name) + '"' : '') +
+                    (fw.file ? ' file="' + escAttr(fw.file) + '"' : '') +
+                    (fw.line ? ' line="' + (Number(fw.line) || 0) + '"' : '') +
+                    ' />';
+            }).join('\n');
+            return refs + '\n<attachment name="' + escAttr(item.label) + '">\n' + item.content + '\n</attachment>';
+        }
         const attrs = ' name="' + escAttr(item.label) + '"' +
             (item.path ? ' path="' + escAttr(item.path) + '"' : '');
         return '<attachment' + attrs + '>\n' + item.content + '\n</attachment>';
@@ -465,8 +489,9 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         // 定时任务」全靠猜。每轮起轮冻结一份：绝对时刻 + 本机时区 + 距上一条模型可见消息的间隔。
         // 历史旧快照**不做**请求侧折叠（见实时搜身的账：折叠点在上一轮起轮处，会击穿整段前缀
         // 缓存，省的字符远小于赔的缓存），靠首行「取代」语义保证只认最新；压缩裁掉历史块后
-        // 本块随起轮重注，自动恢复。
-        {
+        // 本块随起轮重注，自动恢复。受「注入时间快照」开关（aiInjectTimeContext）门控，
+        // 关闭时整块不注入——旧配置无此键按 !== false 视为开，与其它注入开关同口径。
+        if (ctx.settings.aiInjectTimeContext !== false) {
             const nowMs = Date.now();
             const tz = aiLocalTimeZone();
             const timeLines = [
@@ -759,9 +784,106 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         return {text: finalText, meta, turnBlock: turn.text};
     }
 
+    // 设置页「工作区上下文」注入预览：复用真实起轮组装（turnContextBundle）抽出
+    // <workspace_context> 与 <time_context> 两块原文——不另写一份渲染逻辑，开关口径、
+    // 路径脱敏、跨工作区分层都与真实注入同源，预览不会漂移成假样子。
+    // 只看这两块：任务清单 / 提醒 / 计划状态 / 附件 / 认知卷不在本卡的开关范围里，不展示。
+    // 范围根（aiInjectRoot）只在稳定区 <workspace_rules> 首行注入、不在本块内，预览里用一行注明。
+    function workspaceContextPreview(session: any) {
+        const turn = turnContextBundle(session, []);
+        const pick = (tag: string) => {
+            const match = turn.text.match(new RegExp('<' + tag + '[\\s\\S]*?</' + tag + '>'));
+            return match ? match[0] : '';
+        };
+        const parts: string[] = [];
+        if (ctx.settings.aiInjectRoot !== false) {
+            const root = sessionRoot(session) || '';
+            parts.push('范围根：' + (root ? ctx.aiDisplayRootLabel(root) + '（工具路径相对此根）' : '（未打开工作区）'));
+        }
+        const workspace = pick('workspace_context');
+        if (workspace) parts.push(workspace);
+        const time = pick('time_context');
+        if (time) parts.push(time);
+        return parts.join('\n\n');
+    }
+
+    // 设置页三张注入卡的预览（工作区上下文 / 项目与记忆 / 个性化 + 环境变量）：
+    // 复用真实组装抽取原文——工作区组走 turnContextBundle（同步），其余三组在稳定区里，
+    // 只能跑一次 assembleSystemContext（异步、含读盘）后按标签抽取。**只为预览跑组装**：
+    // 设置页打开 / 拨开关时触发，频率低；结果不缓存、不写会话状态（assemble 本身无副作用）。
+    // AGENTS.md 例外：全文动辄数万字且可达 512 KiB，只回占位信息（文件清单、注入字符数、
+    // 裁剪缺口），正文不进预览——设置页点占位链接直接打开原文件看全文。
+    // 返回 {workspace, project, persona, env}：workspace 为纯文本（现有预览框直接用），
+    // 其余三组为块数组 [{tag, text, agents?}]，agents 块的 text 是占位说明、agents 带文件清单。
+    async function injectionPreview(session: any) {
+        const turn = turnContextBundle(session, []);
+        const pickFrom = (source: string, tag: string) => {
+            const match = source.match(new RegExp('<' + tag + '[\\s\\S]*?</' + tag + '>'));
+            return match ? match[0] : '';
+        };
+        const pickAll = (source: string, tag: string) => {
+            const out: string[] = [];
+            const re = new RegExp('<' + tag + '[\\s\\S]*?</' + tag + '>', 'g');
+            let m: any;
+            while ((m = re.exec(source)) !== null) out.push(m[0]);
+            return out;
+        };
+        const workspaceParts: string[] = [];
+        if (ctx.settings.aiInjectRoot !== false) {
+            const root = sessionRoot(session) || '';
+            workspaceParts.push('范围根：' + (root ? ctx.aiDisplayRootLabel(root) + '（工具路径相对此根）' : '（未打开工作区）'));
+        }
+        const workspaceBlock = pickFrom(turn.text, 'workspace_context');
+        if (workspaceBlock) workspaceParts.push(workspaceBlock);
+        const timeBlock = pickFrom(turn.text, 'time_context');
+        if (timeBlock) workspaceParts.push(timeBlock);
+
+        const assembled = await assembleSystemContext(session, []);
+        const stable = assembled.text;
+        const meta: any = assembled.meta || {};
+        const project: any[] = [];
+        const agentsMeta = meta.agents || {};
+        if (agentsMeta.loaded) {
+            const files = (Array.isArray(agentsMeta.files) ? agentsMeta.files : []).map((f: any) => ({
+                path: f.path, file: f.file, chars: f.chars, clipped: f.clipped || 0,
+            }));
+            const lines = files.map((f: any) =>
+                '· ' + ctx.aiDisplayPath(f.path, sessionRoot(session)) + '（' + f.chars + ' 字符' +
+                (f.clipped ? '，尾部 ' + f.clipped + ' 字符因预算未注入' : '') + '）');
+            if (Array.isArray(agentsMeta.dropped) && agentsMeta.dropped.length) {
+                lines.push('· 以下文件因预算整份未注入：' + agentsMeta.dropped.join('、'));
+            }
+            project.push({
+                tag: 'agents_md',
+                text: 'AGENTS.md 全文不展开预览（共注入 ' + agentsMeta.chars + ' 字符），点下方文件打开看全文：\n' + lines.join('\n'),
+                agents: files,
+            });
+        }
+        const memoryBlock = pickFrom(stable, 'memory');
+        if (memoryBlock) project.push({tag: 'memory', text: memoryBlock});
+        const skillsBlock = pickFrom(stable, 'skills');
+        if (skillsBlock) project.push({tag: 'skills', text: skillsBlock});
+        const prefsBlock = pickFrom(stable, 'user_preferences');
+        if (prefsBlock) project.push({tag: 'user_preferences', text: prefsBlock});
+
+        const persona: any[] = [];
+        if (meta.persona && meta.persona.enabled) {
+            for (const tag of ['identity', 'persona', 'reply_style', 'user_instructions']) {
+                for (const text of pickAll(stable, tag)) persona.push({tag, text});
+            }
+        }
+        const env: any[] = [];
+        const envBlock = pickFrom(stable, 'env_vars');
+        if (envBlock) env.push({tag: 'env_vars', text: envBlock});
+
+        return {workspace: workspaceParts.join('\n\n'), project, persona, env};
+    }
+
     return {
         assembleSystemContext,
         turnContextBundle,
+        workspaceContextPreview,
+        injectionPreview,
         planModeBlock,
         // 诊断 / 失效入口：设置变更或工作区切换后可主动清 warm cache。
         invalidateStableCache: (key: any) => stableCache.invalidate(String(key == null ? '' : key)),

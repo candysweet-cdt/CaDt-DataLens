@@ -65,6 +65,8 @@ export function createMultiSelect(o: MultiSelectOptions = {}) {
         disabled: o.disabled,
         title: o.title,
         className: 'fc-multi' + (o.className ? ' ' + o.className : ''),
+        // 多选面板比触发器宽 1.5 倍：组头 + 勾位 + 模型名比单选更占宽度
+        widthRatio: 1.5,
         onChange: (ev) => {
             if (typeof o.onChange === 'function') o.onChange(ev.values);
         },

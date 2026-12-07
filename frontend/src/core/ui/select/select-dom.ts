@@ -180,27 +180,17 @@ export function createSearchInput(o: SelectOptions): HTMLInputElement {
     return input;
 }
 
-/** 脚注：计数 + 全选（可选）+ 清空。回调由控制器注入。 */
+/** 脚注：已选计数 + 清空。全选已上移到列表顶部的独立行（.ss-all-row）。 */
 export interface FootHandlers {
     onClear: () => void;
-    onSelectAll: () => void;
 }
 
-export function renderFoot(footEl: HTMLElement, state: { count: number; total: number; selectAll: boolean; }, handlers: FootHandlers): void {
+export function renderFoot(footEl: HTMLElement, state: { count: number; }, handlers: FootHandlers): void {
     footEl.innerHTML = '';
     const countEl = document.createElement('span');
     countEl.className = 'ss-count';
-    countEl.textContent = state.count ? `已选 ${state.count} 个 · 勾选即生效` : '勾选即生效';
+    countEl.textContent = state.count ? `已选 ${state.count} 个` : '未选择';
     footEl.append(countEl);
-
-    if (state.selectAll && state.total > 0) {
-        const allBtn = document.createElement('button');
-        allBtn.type = 'button';
-        allBtn.className = 'ss-all';
-        allBtn.textContent = `全选（${state.total}）`;
-        allBtn.addEventListener('click', handlers.onSelectAll);
-        footEl.append(allBtn);
-    }
     if (state.count) {
         const clearBtn = document.createElement('button');
         clearBtn.type = 'button';
@@ -209,6 +199,33 @@ export function renderFoot(footEl: HTMLElement, state: { count: number; total: n
         clearBtn.addEventListener('click', handlers.onClear);
         footEl.append(clearBtn);
     }
+}
+
+/** 全选行：列表顶部一条与选项同构的复选框行（role=checkbox，支持 mixed 半选态）。 */
+export function createAllRow(onToggle: () => void): HTMLButtonElement {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'ss-all-row';
+    row.setAttribute('role', 'checkbox');
+    row.setAttribute('aria-checked', 'false');
+    const check = document.createElement('span');
+    check.className = 'ss-check';
+    check.setAttribute('aria-hidden', 'true');
+    check.innerHTML = iconSvg('check', 12);
+    const label = document.createElement('span');
+    label.className = 'ss-all-label';
+    label.textContent = '全选';
+    row.append(check, label);
+    row.addEventListener('click', onToggle);
+    return row;
+}
+
+/** 同步全选行的三态（全选 / 半选 / 未选）与可用性。 */
+export function syncAllRow(row: HTMLButtonElement, state: { all: boolean; some: boolean; disabled: boolean; }): void {
+    row.classList.toggle('checked', state.all);
+    row.classList.toggle('mixed', state.some);
+    row.setAttribute('aria-checked', state.all ? 'true' : state.some ? 'mixed' : 'false');
+    row.disabled = state.disabled;
 }
 
 const TIP_TOLERANCE = 1;

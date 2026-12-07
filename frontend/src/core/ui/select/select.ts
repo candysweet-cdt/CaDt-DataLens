@@ -8,7 +8,7 @@
 // input/change，程序化写入静默（不回调 onChange，见设计稿 §8 的事件矩阵）。
 
 import {overlayStack} from '../overlay-stack.ts';
-import {createSearchInput, createTrigger, renderFoot, renderOptions, syncTipFromSpans, syncTrigger} from './select-dom.ts';
+import {createAllRow, createSearchInput, createTrigger, renderFoot, renderOptions, syncAllRow, syncTipFromSpans, syncTrigger} from './select-dom.ts';
 import type {TriggerParts} from './select-dom.ts';
 import {
     buildChange, computePanelGeometry, computePanelWidth, countSelectable, edgeEnabledIndex,
@@ -25,6 +25,7 @@ const PANEL_ID = 'set-select-pop';
 
 type PanelParts = {
     search: HTMLInputElement | null;
+    allRow: HTMLButtonElement | null;
     list: HTMLElement;
     foot: HTMLElement | null;
 };
@@ -44,6 +45,8 @@ type Instance = {
     typeaheadTimer: ReturnType<typeof setTimeout> | 0;
     handle: { dispose: Function; } | null;
     bindings: Array<() => void>;
+    /** 原生 options 的内容签名：外部改 DOM 时用来判断「真的变了」再重建，避免自写自读的循环。 */
+    nativeSig: string;
 };
 
 let panelEl: HTMLElement | null = null;
@@ -78,6 +81,9 @@ function buildPanel(inst: Instance): PanelParts {
     const panel = ensurePanel();
     panel.innerHTML = '';
     panel.classList.toggle('ss-wrap', widenRatioFromOptions(inst.o) > 1 || inst.o.panelWidth === 'content');
+    // 多选面板里还有搜索框与全选 checkbox，容器不能是 listbox（listbox 只允许 option/group），
+    // 改成 dialog，由内层 .ss-list 承担 listbox 语义。
+    panel.setAttribute('role', inst.o.multiple ? 'dialog' : 'listbox');
     panel.setAttribute('aria-multiselectable', inst.o.multiple ? 'true' : 'false');
 
     const searchable = resolveSearchable(inst.o, inst.items.length);
@@ -102,8 +108,22 @@ function buildPanel(inst: Instance): PanelParts {
     }
     inst.searchInput = search;
 
+    // 全选行：多选默认展示（selectAll 显式 false 才关），放在搜索框下、列表上，
+    // 不随列表滚动；点击作用于「当前筛选结果」。
+    const showAll = inst.o.selectAll == null ? !!inst.o.multiple : !!inst.o.selectAll;
+    let allRow: HTMLButtonElement | null = null;
+    if (showAll) {
+        allRow = createAllRow(() => toggleAll(inst));
+        panel.append(allRow);
+    }
+
     const list = document.createElement('div');
     list.className = 'ss-list';
+    if (inst.o.multiple) {
+        list.setAttribute('role', 'listbox');
+        list.setAttribute('aria-multiselectable', 'true');
+        list.setAttribute('aria-label', '选项');
+    }
     panel.append(list);
 
     let foot: HTMLElement | null = null;
@@ -112,7 +132,7 @@ function buildPanel(inst: Instance): PanelParts {
         foot.className = 'ss-foot';
         panel.append(foot);
     }
-    parts = {search, list, foot};
+    parts = {search, allRow, list, foot};
     return parts;
 }
 
@@ -138,33 +158,53 @@ function renderList(inst: Instance): void {
     const keep = prevValue ? inst.flat.findIndex((it) => it.value === prevValue) : -1;
     if (keep >= 0) setActiveIndex(inst, keep, false);
     else inst.activeIndex = -1;
+    syncAllRowIfNeeded(inst);
     renderFootIfNeeded(inst);
 }
 
 function renderFootIfNeeded(inst: Instance): void {
     if (!parts || !parts.foot) return;
-    const total = countSelectable(inst.groups);
-    renderFoot(parts.foot, {
-        count: inst.selected.size,
-        total,
-        selectAll: !!inst.o.selectAll,
-    }, {
+    renderFoot(parts.foot, {count: inst.selected.size}, {
         onClear: () => {
             if (!inst.selected.size) return;
             const removed = orderedValues(inst.items, inst.selected)[0];
             inst.selected.clear();
             commit(inst, {removed, source: 'user'}, false);
         },
-        onSelectAll: () => {
-            const values = inst.groups.flatMap((g) => g.items.filter((it) => !it.disabled).map((it) => it.value));
-            const max = inst.o.maxSelected;
-            for (const v of values) {
-                if (max != null && inst.selected.size >= max) break;
-                inst.selected.add(v);
-            }
-            commit(inst, {source: 'user'}, false);
-        },
     });
+}
+
+/** 当前筛选结果里可选中的项（全选的作用域）。 */
+function visibleSelectable(inst: Instance): SelectOption[] {
+    return inst.groups.flatMap((g) => g.items).filter((it) => !it.disabled);
+}
+
+function syncAllRowIfNeeded(inst: Instance): void {
+    if (!parts || !parts.allRow) return;
+    const visible = visibleSelectable(inst);
+    const picked = visible.filter((it) => inst.selected.has(it.value)).length;
+    syncAllRow(parts.allRow, {
+        all: visible.length > 0 && picked === visible.length,
+        some: picked > 0 && picked < visible.length,
+        disabled: visible.length === 0,
+    });
+}
+
+/** 全选 / 取消全选当前筛选结果（受 maxSelected 约束）。 */
+function toggleAll(inst: Instance): void {
+    const visible = visibleSelectable(inst);
+    if (!visible.length) return;
+    const allPicked = visible.every((it) => inst.selected.has(it.value));
+    if (allPicked) {
+        for (const it of visible) inst.selected.delete(it.value);
+    } else {
+        const max = inst.o.maxSelected;
+        for (const it of visible) {
+            if (max != null && inst.selected.size >= max) break;
+            inst.selected.add(it.value);
+        }
+    }
+    commit(inst, {source: 'user'}, false);
 }
 
 /** 同步触发器文案与开合态。 */
@@ -208,6 +248,7 @@ function syncNative(inst: Instance, emit: boolean): void {
     } else {
         [...sel.options].forEach((node) => { node.selected = inst.selected.has(node.value); });
     }
+    inst.nativeSig = nativeSignature(sel);
     if (emit) {
         sel.dispatchEvent(new Event('input', {bubbles: true}));
         sel.dispatchEvent(new Event('change', {bubbles: true}));
@@ -278,7 +319,8 @@ function setActiveIndex(inst: Instance, index: number, scroll: boolean = true): 
     inst.activeIndex = next;
     rows.forEach((row, i) => row.classList.toggle('ss-focus', i === next));
     const node = rows[next];
-    if (panelEl) panelEl.setAttribute('aria-activedescendant', node.id || (node.id = 'ss-opt-' + next));
+    const owner = (inst.o.multiple && parts.list) ? parts.list : panelEl;
+    if (owner) owner.setAttribute('aria-activedescendant', node.id || (node.id = 'ss-opt-' + next));
     if (scroll && parts.list) {
         const top = node.offsetTop;
         const bottom = top + node.offsetHeight;
@@ -380,11 +422,17 @@ function positionActive(): void {
     const viewport = {width: window.innerWidth, height: window.innerHeight};
     const rect = inst.dom.trigger.getBoundingClientRect();
     const ratio = widenRatioFromOptions(inst.o);
-    const widthOptions: SelectWidthOptions = {widenRatio: ratio, align: inst.o.align || 'auto'};
-    const scroll = panelEl.scrollTop;
+    const widthRatio = Number(inst.o.widthRatio);
+    const fixedWidth = Number.isFinite(widthRatio) && widthRatio > 0 ? rect.width * widthRatio : 0;
+    const widthOptions: SelectWidthOptions = {
+        widenRatio: ratio,
+        align: inst.o.align || 'auto',
+        ...(fixedWidth > 0 ? {fixedWidth} : {}),
+    };
+    const listScroll = parts ? parts.list.scrollTop : 0;
     panelEl.style.maxHeight = 'none';
     panelEl.style.overflowY = 'hidden';
-    if (ratio > 1) {
+    if (ratio > 1 && !fixedWidth) {
         const capByTrigger = Math.max(rect.width * ratio, SELECT_LIMITS.minWidth);
         panelEl.style.width = 'max-content';
         panelEl.style.maxWidth = Math.min(capByTrigger, Math.max(0, viewport.width - SELECT_LIMITS.edge * 2)) + 'px';
@@ -397,11 +445,17 @@ function positionActive(): void {
     panelEl.style.width = geo.width + 'px';
     panelEl.style.left = geo.left + 'px';
     panelEl.style.top = geo.top + 'px';
-    panelEl.style.maxHeight = geo.height + 'px';
+    // 未超限时不设 maxHeight：offsetHeight 是整数，而行高 1.35×13px = 17.55px 这类小数会累积，
+    // 一旦把 maxHeight 钉在取整后的高度，.ss-list 就比内容少零点几像素，两行也会冒出滚动条。
+    // 只有真的超出可用空间（clipped）才限高，让 .ss-list 去滚。
+    const clipped = natural > geo.height + 0.5;
+    panelEl.style.maxHeight = clipped ? geo.height + 'px' : 'none';
     panelEl.style.overflowY = 'hidden'; // 滚动交给 .ss-list，面板本身不滚
-    panelEl.scrollTop = scroll;
+    if (parts && listScroll) parts.list.scrollTop = listScroll;
     panelEl.classList.toggle('up', geo.up);
-    if (parts) {
+    // 选项行的「截断补全」气泡默认关闭：弹层里鼠标掠过一行就冒气泡太吵，
+    // 长文本靠加宽（widthRatio / widen）与断行解决。需要时传 optionTip: true。
+    if (parts && inst.o.optionTip) {
         [...parts.list.querySelectorAll<HTMLElement>('.ss-opt')].forEach((row) => syncTipFromSpans(row, ['.ss-main, .ss-sub', '.ss-label']));
     }
 }
@@ -417,7 +471,10 @@ function scheduleReposition(): void {
 function onViewportChange(e: Event): void {
     const inst = active;
     if (!inst) return;
-    if (e && e.target === panelEl) return;
+    // 面板内部滚动（.ss-list）不改位置：否则每次滚轮都会重定位，而重定位前要把 maxHeight
+    // 临时置 none 重新测量，列表高度一变就把 scrollTop 钳回 0——表现为「滚不动」。
+    const target = e ? (e.target as Node | null) : null;
+    if (target && panelEl && (target === panelEl || panelEl.contains(target))) return;
     if (!inst.dom.trigger.isConnected) { closeActive(); return; }
     const r = inst.dom.trigger.getBoundingClientRect();
     if (!r.width || r.bottom <= SELECT_LIMITS.edge || r.top >= window.innerHeight - SELECT_LIMITS.edge) {
@@ -516,6 +573,7 @@ function createCore(o: SelectOptions, native: HTMLSelectElement | null, wrapClas
         typeaheadTimer: 0,
         handle: null,
         bindings: [],
+        nativeSig: '',
     };
 
     if (native) {
@@ -530,6 +588,16 @@ function createCore(o: SelectOptions, native: HTMLSelectElement | null, wrapClas
     bindNativeAccessors(inst);
     syncNative(inst, false);
     syncTriggerText(inst);
+    // 运行时填充的静态 select（预设、模型列表…）接管时还是空的：监听原生 options 变化，
+    // 内容签名变了才重建候选。旧 select-dropdown 靠同一个 MutationObserver 兜住这类场景。
+    if (native) {
+        const observer = new MutationObserver(() => refreshFromNative(native));
+        observer.observe(native, {
+            childList: true, subtree: true, characterData: true,
+            attributes: true, attributeFilter: ['disabled', 'selected', 'value', 'label', 'data-subtitle'],
+        });
+        inst.bindings.push(() => observer.disconnect());
+    }
 
     const onTriggerClick = () => { if (active === inst) closeActive(); else openInstance(inst); };
     const onTriggerKeydown = (e: KeyboardEvent) => {
@@ -638,6 +706,7 @@ export function adoptNativeSelect(sel: HTMLSelectElement, wrap: HTMLElement): Se
     }
     const multiple = sel.multiple || sel.size > 1;
     const widen = widenRatioOf(sel);
+    const widthRatio = parseFloat(String(sel.getAttribute('data-pop-width') || ''));
     const o: SelectOptions = {
         items,
         multiple,
@@ -647,6 +716,8 @@ export function adoptNativeSelect(sel: HTMLSelectElement, wrap: HTMLElement): Se
         className: sel.className,
         title: sel.getAttribute('aria-label') || sel.title || undefined,
         ...(widen > 1 ? {widen} : {}),
+        ...(Number.isFinite(widthRatio) && widthRatio > 0 ? {widthRatio} : {}),
+        ...(sel.getAttribute('data-option-tip') != null ? {optionTip: true} : {}),
     };
     wrap.className = 'set-select' + (sel.className ? ' ' + sel.className : '');
     return createCore(o, sel, wrap.className, wrap);
@@ -660,10 +731,25 @@ export function instanceOfNative(sel: HTMLSelectElement): { control: SelectContr
 }
 
 /** 用原生 select 当前的 options 重建核心候选（外部直接改 DOM 后调用）。 */
+/** 原生 options 的内容签名（值 / 文本 / 选中 / 禁用 / 副标题），用于变更检测。 */
+function nativeSignature(sel: HTMLSelectElement): string {
+    const parts: string[] = [];
+    for (const opt of [...sel.options]) {
+        parts.push([
+            opt.value, opt.text, opt.selected ? '1' : '0', opt.disabled ? '1' : '0',
+            (opt.dataset && opt.dataset.subtitle) || '',
+        ].join('\u0000'));
+    }
+    return parts.join('\u0001');
+}
+
 export function refreshFromNative(sel: HTMLSelectElement): void {
     const found = instanceOfNative(sel);
     if (!found) return;
-    const {inst, control} = found;
+    const {inst} = found;
+    const sig = nativeSignature(sel);
+    if (sig === inst.nativeSig) return;
+    inst.nativeSig = sig;
     const items: SelectOption[] = [];
     const selectedValues: SelectValue[] = [];
     for (const opt of [...sel.options]) {
@@ -686,7 +772,6 @@ export function refreshFromNative(sel: HTMLSelectElement): void {
     for (const v of selectedValues) inst.selected.add(v);
     syncTriggerText(inst);
     if (active === inst) { renderList(inst); positionActive(); }
-    void control;
 }
 
 /** 关闭当前打开的下拉（外点/切页等场景）。 */

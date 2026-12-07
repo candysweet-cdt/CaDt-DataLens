@@ -7,6 +7,7 @@ import type {AIUiPort} from '../core/ai-ui-port.ts';
 import {
     modelRefLabel, resolveModelRef,
 } from '../core/ai-config-model.ts';
+import {fillModelSelect} from '../core/ai-model-options.ts';
 import {
     PERMISSION_VERSION, emptyPermissionRules, formatRuleLines,
     normalizeLocalClassifierStrictness, normalizePermissionRules, webRuleSubject,
@@ -521,19 +522,7 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
                 entry.id + ':' + (modelRefLabel(account, entry) || '')).join(',')).join('|');
         if (select.dataset.optionsSig !== signature) {
             select.dataset.optionsSig = signature;
-            select.innerHTML = '';
-            const follow = document.createElement('option');
-            follow.value = '';
-            follow.textContent = '跟随当前模型（默认）';
-            select.appendChild(follow);
-            for (const account of getConfig().profiles) {
-                for (const entry of (account.models || [])) {
-                    const option = document.createElement('option');
-                    option.value = account.id + '|' + entry.id;
-                    option.textContent = modelRefLabel(account, entry) || (account.id + '|' + entry.id);
-                    select.appendChild(option);
-                }
-            }
+            fillModelSelect(select, '跟随当前模型（默认）', getConfig().profiles);
         }
         const wanted = resolveModelRef(getConfig().autoClassifierModel, getConfig().profiles);
         if (select.value !== wanted) select.value = wanted;
