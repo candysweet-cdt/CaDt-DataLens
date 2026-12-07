@@ -1,7 +1,7 @@
 // core/format-settings.ts：格式默认值与默认设置数据（main.js 拆分 MB2）。
 // 纯数据 + 纯函数，无 DOM、无宿主闭包；newFileMenu 由宿主经 deps 注入，避免 core→explorer 反向依赖。
 import {pluginFormats} from './formats.ts';
-import {CODE_STYLE_AUTO} from './theme-model.ts';
+import {CODE_STYLE_AUTO} from './theme/theme-model.ts';
 import {DEFAULT_KEY_STYLE} from './keybindings.ts';
 
 export const formatDefs = [

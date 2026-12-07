@@ -9,7 +9,7 @@ import {CODE_SHOT_RADII, CODE_SHOT_SCALES} from '../../core/code-shot.ts';
 import {renderEditorShortcutsTable} from '../../core/editor-keybindings.ts';
 import {KEY_STYLES, renderShortcutsTable} from '../../core/keybindings.ts';
 import {keymap} from '../../core/keymap.ts';
-import {themeRegistry} from '../../core/theme-registry.ts';
+import {themeRegistry} from '../../core/theme/theme-registry.ts';
 import {CODE_STYLE_AUTO} from './code-styles.ts';
 import {elsSettings} from '../runtime/settings-els.ts';
 

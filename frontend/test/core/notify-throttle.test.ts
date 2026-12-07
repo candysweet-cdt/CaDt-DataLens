@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createNotifyThrottle} from '../../src/core/notify-throttle.ts';
+import {createNotifyThrottle} from '../../src/core/ui/notify-throttle.ts';
 
 test('同 key 在窗口内只放行第一次', () => {
     let t = 1000;

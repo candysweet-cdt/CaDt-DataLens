@@ -1,6 +1,6 @@
 // 设置 → 格式与语言：格式表、语言/工具链扫描与包管理、fmtSize 等格式化助手。
 // 从 writing-ui.js 拆出；视图模型（deps.LANG_DEFS/deps.ENCODINGS/deps.INDENTS/deps.EOLS/viewOptionsFor）由宿主注入。
-import {createSelect} from '../../core/form-controls.ts';
+import {createSelect} from '../../core/ui/form-controls.ts';
 import {formats} from '../../core/formats.ts';
 
 // 宿主注入面极宽（getter 活引用），按 Dict 收窄逐字段访问。

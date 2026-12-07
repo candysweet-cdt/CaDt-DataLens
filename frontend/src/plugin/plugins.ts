@@ -1,7 +1,7 @@
 // 插件运行时：加载插件 JS、提供 cadt.* API、管理格式/命令/主题的注册生命周期。
 // 与 main.js 通过 initPluginRuntime(hooks) 单向注入，避免循环依赖。
 import {registerPluginFormat, unregisterAllPluginFormats} from '../core/formats.ts';
-import {themeRegistry} from '../core/theme-registry.ts';
+import {themeRegistry} from '../core/theme/theme-registry.ts';
 import {createHookBus} from '../core/hook-bus.ts';
 import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from './context/plugin-ctx.ts';
 import {createPluginContainer} from './plugin-container.ts';

@@ -3,7 +3,7 @@
 // docx 块 → HTML；epub 经 DOMParser 清洗后套用阅读排版。LRU 缓存。
 
 import DOMPurify from 'dompurify';
-import {createMarkdownRenderer, neutralizeLocalLinkTargets} from '../core/markdown.ts';
+import {createMarkdownRenderer, neutralizeLocalLinkTargets} from '../core/render/markdown.ts';
 import {joinSoftLines, stripFrontMatter, unitIdOf} from './reading-model.ts';
 import {escapeHtml} from '../core/escape.ts';
 

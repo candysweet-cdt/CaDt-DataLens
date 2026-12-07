@@ -6,9 +6,9 @@
 // defaultGenModelOf 取同类型第一个启用的条目）——数据仍是同一个 genModels[]，
 // 上移/下移只在同类型的槽位之间交换（moveGenModelWithinKind），不会打乱另一组。
 import {iconSvg} from '../../core/icons.ts';
-import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/form-controls.ts';
+import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
 import {aiNowId} from '../core/ai-constants.ts';
-import {parseJson} from '../../core/json-safe.ts';
+import {parseJson} from '../../core/json/json-safe.ts';
 import type {AIAppConfig} from '../core/ai-contract-types.ts';
 import type {Backend} from '../../types/backend.d.ts';
 import {

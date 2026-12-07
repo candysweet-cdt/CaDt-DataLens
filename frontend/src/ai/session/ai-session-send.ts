@@ -8,7 +8,7 @@
 //      的会话，写一条通知投给它们全部。
 // 传输层不在这里：投递走 ai-agent-notices.js 的信箱（三态投递与逐目标回执都在那边），
 // 本模块只负责「选谁 + 写什么 + 回执怎么讲清楚」。
-import {createInput, createTextarea} from '../../core/form-controls.ts';
+import {createInput, createTextarea} from '../../core/ui/form-controls.ts';
 
 export const SESSION_PICK_MAX = 10;
 

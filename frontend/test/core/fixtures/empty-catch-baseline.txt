@@ -57,11 +57,11 @@ bridge/memo/memo-term.ts 1
 bridge/views/bridge-cli-convert.ts 1
 bridge/views/bridge-git.ts 2
 core/activity-log.ts 1
-core/contextmenu.ts 1
-core/edit-menu.ts 3
-core/jsonschema.ts 1
+core/ui/contextmenu.ts 1
+core/ui/edit-menu.ts 3
+core/json/jsonschema.ts 1
 core/keymap.ts 1
-core/markdown.ts 1
+core/render/markdown.ts 1
 db/model/db-sessions.ts 2
 db/query/db-completion.ts 4
 db/query/db-drop.ts 1

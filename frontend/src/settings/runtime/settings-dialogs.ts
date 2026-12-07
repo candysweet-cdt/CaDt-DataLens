@@ -1,6 +1,6 @@
 // 设置页对话框族：遮罩/栈式关闭、关于、保存冲突、命名对话框，以及 confirmAction 访问器。
 // 从 settings-ui.js 拆出；elsDialogs 与 openSettings 由宿主经 deps 注入。
-import {overlayStack} from '../../core/overlay-stack.ts';
+import {overlayStack} from '../../core/ui/overlay-stack.ts';
 
 // 对话框族静态元素表（index.html 静态节点；工厂创建时即挂监听的键必然存在，非空注解）。
 type SettingsDialogsEls = {
@@ -52,7 +52,7 @@ export function createSettingsDialogs(deps: SettingsDialogsDeps) {
 // 家族成员的弹层栈条目：每个可见对话框一条，遮罩作 underEl 钉 dialog 档地板。
 // Esc 归全局栈按层序退（子对话框先于设置窗）；这里的 parentSettings 伪栈只管家族内部。
 
-const familyHandles: Map<HTMLElement, ReturnType<typeof import('../../core/overlay-stack.ts').overlayStack.open>> = new Map();
+const familyHandles: Map<HTMLElement, ReturnType<typeof import('../../core/ui/overlay-stack.ts').overlayStack.open>> = new Map();
 function familyDlgList() {
     return [deps.elsDialogs.settings, deps.elsDialogs.confirm, deps.elsDialogs.closeConfirm, deps.elsDialogs.conflict, deps.elsDialogs.runDirty, deps.elsDialogs.runConfirm, deps.elsDialogs.name, deps.elsDialogs.goto, deps.elsDialogs.props, deps.elsDialogs.update, deps.elsDialogs.writing, deps.elsDialogs.writingName];
 }

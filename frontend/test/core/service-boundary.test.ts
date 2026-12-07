@@ -75,7 +75,7 @@ export function badServiceInstantiations(rel, src) {
 export function badContainerLookups(rel, src) {
     if (rel === SERVICE_CONSTRUCTOR_FILE) return [];
     // 只检查真正用了 core/container 的文件：插件容器有自己的 services 表，不算
-    if (!/from\s+['"][^'"]*core\/container(\.ts)?['"]/.test(src)) return [];
+    if (!/from\s+['"][^'"]*core\/ui\/container(\.ts)?['"]/.test(src)) return [];
     const out = [];
     for (const m of src.matchAll(/\b(?:services|container|this\.container|ctx\.container)\.get\s*\(/g)) {
         out.push({call: m[0].trim(), line: lineOf(src, m.index)});
@@ -119,7 +119,7 @@ test('R6-3 服务容器只能由组合根反查，域模块走构造注入', () 
     const problems = [];
     let checked = 0;
     for (const f of files) {
-        if (/from\s+['"][^'"]*core\/container(\.ts)?['"]/.test(f.src)) checked += 1;
+        if (/from\s+['"][^'"]*core\/ui\/container(\.ts)?['"]/.test(f.src)) checked += 1;
         for (const bad of badContainerLookups(f.rel, f.src)) {
             problems.push(f.rel + ':' + bad.line + ' 反查服务容器（' + bad.call + '）：'
                 + '域模块拿服务一律经 deps/构造参数注入，不经容器反查');
@@ -135,7 +135,7 @@ test('R6-3 服务容器只能由组合根反查，域模块走构造注入', () 
 // 说明规范要求的东西自相矛盾，必须当场改规则而不是改样本。
 test('R6 判定谓词自检：合法服务写法全过，三类违规全报', () => {
     const svcFile = [
-        "import {Container} from '../core/container.ts';",
+        "import {Container} from '../core/ui/container.ts';",
         'export class AIConfigService {',
         '    readonly id = "ai-config";',
         '    private readonly configs = new Map<string, unknown>();',
@@ -151,7 +151,7 @@ test('R6 判定谓词自检：合法服务写法全过，三类违规全报', ()
         "const aiCfg = services.get('ai-config');",
     ].join('\n');
     const domainFile = [
-        "import {Container} from '../core/container.ts';",
+        "import {Container} from '../core/ui/container.ts';",
         'export function createAITools(deps) {',
         '    const cfg = deps.aiConfig;',
         '    return {cfg};',

@@ -264,9 +264,10 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         const totalRemoved = changes.reduce((sum: any, file: any) => sum + file.removed, 0);
         const head = document.createElement('div');
         head.className = 'ai-changes-card-head';
+        // 图标带浅灰圆角底衬（造型见 core/icons.ts 的 doc-plus）
         const icon = document.createElement('span');
         icon.className = 'ai-changes-card-icon';
-        icon.innerHTML = iconSvg('doc');
+        icon.innerHTML = iconSvg('doc-plus', 20);
         const heading = document.createElement('div');
         heading.className = 'ai-changes-card-heading';
         const title = document.createElement('span');

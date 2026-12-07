@@ -3,7 +3,7 @@
 // 增量位移、左键限定、松开后停止、多规则（.dialog-head / .ai-dialog-head）、targetOf 自定义。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createDialogDrag} from '../../src/core/dialog-drag.ts';
+import {createDialogDrag} from '../../src/core/ui/dialog-drag.ts';
 
 // 手写 DOM 桩：只补被测逻辑真正读到的字段（style / 几何 / closest / parentElement），
 // 刻意偏离完整 HTMLElement 形状，故返回 any。

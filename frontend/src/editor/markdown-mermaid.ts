@@ -2,7 +2,7 @@
 // Markdown 渲染管线：共享渲染器实例、Mermaid 占位块渲染、图片路径解析。
 // 从 writing-ui.js 拆出（放 editor/ 与 markdown.js 同域）。
 
-import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '../core/markdown.ts';
+import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '../core/render/markdown.ts';
 
 // 活动文档的最小面（writing-ui 的 doc；本模块只用到预览容器与路径）。
 type MarkdownMermaidDocLike = {
@@ -56,7 +56,7 @@ async function renderMermaidBlocks(root: HTMLElement | null | undefined): Promis
         }
         if (!msrc.trim()) continue;
         try {
-            const {renderMermaidToSvg} = await import('../core/mermaid-render.ts');
+            const {renderMermaidToSvg} = await import('../core/render/mermaid-render.ts');
             if (block.dataset.rendered !== themeId || deps.currentTheme().id !== themeId) continue;
             const svg = await renderMermaidToSvg(msrc, themeId, false);
             if (block.dataset.rendered !== themeId) continue;

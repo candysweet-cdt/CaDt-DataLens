@@ -2573,6 +2573,13 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
     text-align: left; cursor: default;
 }
 .ss-opt .ss-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 允许弹层超宽（select 声明 data-pop-widen，JS 打开时给浮层挂 .ss-wrap）：
+   宽度已按内容量到上限，剩下的长文本断行——打开下拉就是为了看清选项，
+   不再用省略号把它截回去。未开启的 select 仍走上面的单行省略号。 */
+.set-select-pop.ss-wrap .ss-opt .ss-label {
+    white-space: normal; overflow: visible; text-overflow: clip;
+    overflow-wrap: anywhere;
+}
 .ss-opt:disabled { opacity: .4; cursor: not-allowed; }
 .ss-opt:hover:not(:disabled), .ss-opt.ss-focus { background: var(--surface-3); }
 .ss-opt:active:not(:disabled) { background: var(--surface-pressed); }

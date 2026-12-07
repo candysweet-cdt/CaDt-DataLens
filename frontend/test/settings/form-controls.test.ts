@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {compileBuiltInThemeCss} from '../../src/core/theme-model.ts';
+import {compileBuiltInThemeCss} from '../../src/core/theme/theme-model.ts';
 import {readAllStyles} from '../_helpers/css.ts';
 
 const css = readAllStyles();

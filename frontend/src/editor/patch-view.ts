@@ -5,7 +5,7 @@
 // 所有解析与写入都走 Go 侧（PatchParseText / PatchPreviewFile / PatchApply / PatchRevert），
 // 本模块只负责渲染与交互，不重复实现补丁逻辑。
 
-import {createCheckbox, createSelect} from '../core/form-controls.ts';
+import {createCheckbox, createSelect} from '../core/ui/form-controls.ts';
 import {el} from '../core/dom.ts';
 import {isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
 

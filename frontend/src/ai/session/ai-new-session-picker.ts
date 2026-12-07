@@ -9,7 +9,7 @@
 // 行的外观与「账号卡更多菜单」同一套。全程没有输入类控件——将来若要加输入框 / 下拉，
 // 必须走 core/form-controls.js 的 createInput / createSelect（仓库硬规范）。
 
-import {overlayStack} from '../../core/overlay-stack.ts';
+import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {el} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.ts';
 

@@ -3,7 +3,7 @@
 // 消费方：core/widget.js（SHADOW_STYLE 与限额）、ai/core/ai-constants.ts（技能文本拼装）、图表引擎
 // （resolveThemeColors 给 SSR 注入当前主题的具体色值——静态 SVG 里 CSS 变量不会被解析）。
 
-import {BUILTIN_UI_THEMES} from './theme-model.ts';
+import {BUILTIN_UI_THEMES} from '../theme/theme-model.ts';
 
 // 尺寸与数量预算：widget.js 的限额常量与提示词里的数字都从这里取，改一处两处生效。
 export const VISUAL_BUDGET = {

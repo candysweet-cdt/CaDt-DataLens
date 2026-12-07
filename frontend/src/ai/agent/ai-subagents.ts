@@ -11,7 +11,7 @@ import {createAITeamView} from '../group/ai-team-view.ts';
 import {agentTreeText} from '../group/ai-team-model.ts';
 import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
 import {aiClampInt, aiNowId, aiTextOf, AI_COMPACT_SYSTEM_PROMPT, AI_SCOPES} from '../core/ai-constants.ts';
-import {parseJson} from '../../core/json-safe.ts';
+import {parseJson} from '../../core/json/json-safe.ts';
 import {aiStreamRetryBudget, shouldAutoRetryStream} from '../chat/ai-stream-retry.ts';
 import {encodeAgentEvent} from '../session/ai-session-store.ts';
 import {encodeAgentRun, normalizeAgentRuns, resumePlanOf} from './ai-agent-resume.ts';

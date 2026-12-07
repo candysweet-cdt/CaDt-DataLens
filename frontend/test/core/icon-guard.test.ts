@@ -29,10 +29,10 @@ const EXEMPT_FILES = new Set([
     'core/icons.ts',           // 注册表本体（iconSvg 包壳所在；LEGACY_ICONS 的码位键形态也在豁免内）
     'core/fileicons.ts',       // 文件类型图标域
     'core/fileicons-os.ts',    // 文件类型图标域（OS 主题）
-    'core/visual-spec.ts',     // 可视化规范内嵌示例 SVG
-    'core/widget.ts',          // AI 可视化引擎（检测/补壳用户 SVG 产物）
-    'core/layout-render.ts',   // graph 关系图渲染（图表产物，非图标）
-    'core/wordcloud-render.ts',// 词云渲染（图表产物，非图标）
+    'core/render/visual-spec.ts',     // 可视化规范内嵌示例 SVG
+    'core/render/widget.ts',          // AI 可视化引擎（检测/补壳用户 SVG 产物）
+    'core/render/layout-render.ts',   // graph 关系图渲染（图表产物，非图标）
+    'core/render/wordcloud-render.ts',// 词云渲染（图表产物，非图标）
     'ai/core/ai-provider-icons.ts', // 供应商品牌图标域
     // 非图标命中（文件级豁免，写明原因）：
     'dev/mock-backend.ts',     // mock 的文件内容/插件图标数据，非 UI 图标
@@ -63,7 +63,7 @@ const ALLOWED_ICON_SIZES = new Set([12, 14, 16, 20, 32]);
 // 暂不放行的文件（写明原因；**P2 已收口后应清空**）：
 const ICON_SIZE_EXEMPT = new Map<string, string>([
     ['ai/ai-panel.ts', 'AI 面板属 P3 范围（本期不触碰该文件，行数守卫只减不增）；剩 2 处 13/15 留给 P3'],
-    ['core/form-controls.ts', '并行会话正在改共享下拉组件，P2 不动'],
+    ['core/ui/form-controls.ts', '并行会话正在改共享下拉组件，P2 不动'],
 ]);
 
 function sourceFiles() {

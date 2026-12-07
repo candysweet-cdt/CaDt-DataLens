@@ -3,7 +3,7 @@
 // style / classList / remove 后整条链路可走通：聚焦开面板 → 输入过滤 → 点候选选中关面板。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {filterComboItems, createComboSelect} from '../../src/core/combo-select.ts';
+import {filterComboItems, createComboSelect} from '../../src/core/ui/combo-select.ts';
 
 // 桩：轻量 DOM 节点，只实现 combo-select / placePopover 用到的成员（children / listeners /
 // style / classList / getBoundingClientRect…），对不上 HTMLElement 的完整形状（缺 300 个属性），

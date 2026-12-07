@@ -2,7 +2,7 @@
 // 从 ai-subagents.js 拆出（frontend-split-phase3 A4a，同域兄弟模块）；ctx 与宿主同源，
 // 块模型纯函数与运行态注册表（const Map 活引用）、运行时动作经 extras 注入。函数体逐字搬移。
 import {iconSvg} from '../../core/icons.ts';
-import {createTextarea} from '../../core/form-controls.ts';
+import {createTextarea} from '../../core/ui/form-controls.ts';
 import {agentLevelText} from '../group/ai-team-model.ts';
 import {createScrollGesture, createShrinkBurst, nextStickState} from '../chat/ai-scroll-follow.ts';
 import type {AIFlash} from '../core/ai-contract-types.ts';

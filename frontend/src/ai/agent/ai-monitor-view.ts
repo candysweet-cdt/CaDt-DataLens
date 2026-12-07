@@ -5,7 +5,7 @@
 
 import {replaySessionLog, textOf} from '../session/ai-session-store.ts';
 import {replayGroupLog} from '../group/ai-group-store.ts';
-import {createMarkdownRenderer} from '../../core/markdown.ts';
+import {createMarkdownRenderer} from '../../core/render/markdown.ts';
 import {iconSvg} from '../../core/icons.ts';
 
 // 尾随的流式事件集合（与 event-scope.js 的 'session' 档一致，按 sessionId 认领）。

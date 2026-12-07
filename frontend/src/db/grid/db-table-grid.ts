@@ -6,8 +6,8 @@
 // 主键列本身不可编辑（改主键 = 改行身份，不支持）。
 
 import {iconSvg} from '../../core/icons.ts';
-import {createInput, createSelect} from '../../core/form-controls.ts';
-import {overlayStack} from '../../core/overlay-stack.ts';
+import {createInput, createSelect} from '../../core/ui/form-controls.ts';
+import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {formats} from '../../core/formats.ts';
 import {createDbGrid} from './db-grid-core.ts';
 import {isSessionMissing} from '../model/db-sessions.ts';

@@ -4,7 +4,7 @@
 // 状态来自 mcpMod.getState()（Go 事件整代快照，本模块不自行维护连接态）。
 // readOnlyHint 是服务器自填的 hint，绝不作为安全判断——批量勾选只是省点击，授权动作是用户点按钮本身。
 import {aiEstimateTokens} from '../core/ai-constants.ts';
-import {createInput, createNumber, createTextarea} from '../../core/form-controls.ts';
+import {createInput, createNumber, createTextarea} from '../../core/ui/form-controls.ts';
 import {DESKTOP_MCP_SERVER} from './ai-desktop-control.ts';
 import {escapeHtml} from '../../core/escape.ts';
 

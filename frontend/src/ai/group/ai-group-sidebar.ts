@@ -2,7 +2,7 @@
 // 列表只读 meta（快照来自 runtime.subscribe）；创建弹窗用面板对话框三件套，
 // 表单控件一律走 core/form-controls.js（表单控件硬规范）。
 // 预检纯函数与内置主持人模板在 ai-group-model.js。
-import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/form-controls.ts';
+import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {relativeTime} from '../../core/humanize.ts';
 import {aiNowId} from '../core/ai-constants.ts';

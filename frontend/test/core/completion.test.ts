@@ -13,7 +13,7 @@ import {
     normalizeCompletionSettings,
     isAceCompletionCapable, enableAceCompletion,
     isCommentToken, isCommentAt, editorInComment, guardAutocompleteInComments,
-} from '../../src/core/completion.ts';
+} from '../../src/core/ui/completion.ts';
 
 // ── 打分 ──
 

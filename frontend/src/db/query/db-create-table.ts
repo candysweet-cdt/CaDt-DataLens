@@ -4,8 +4,8 @@
 // 弹层收口与 db-ui 的插件表单同款：close() 与 onClose 双路径自清理（dispose() 不触发 onClose）。
 
 import {iconSvg} from '../../core/icons.ts';
-import {createInput, createSelect, createSwitch} from '../../core/form-controls.ts';
-import {overlayStack} from '../../core/overlay-stack.ts';
+import {createInput, createSelect, createSwitch} from '../../core/ui/form-controls.ts';
+import {overlayStack} from '../../core/ui/overlay-stack.ts';
 
 type Dict = Record<string, any>;
 interface Column {name: string; type: string; pk?: boolean; notNull?: boolean}

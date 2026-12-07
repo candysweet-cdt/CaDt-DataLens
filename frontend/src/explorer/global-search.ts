@@ -3,9 +3,9 @@
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import {fileIconSpec} from '../core/fileicons.ts';
-import {createSelect, createCheckbox} from '../core/form-controls.ts';
-import {overlayStack} from '../core/overlay-stack.ts';
-import {renderEmptyState} from '../core/empty-state.ts';
+import {createSelect, createCheckbox} from '../core/ui/form-controls.ts';
+import {overlayStack} from '../core/ui/overlay-stack.ts';
+import {renderEmptyState} from '../core/ui/empty-state.ts';
 
 // 搜索命中（文件命中与会话命中的并集；会话命中带 aiSession 标记）。
 type GlobalSearchHit = {
@@ -67,7 +67,7 @@ export function createGlobalSearch(deps: GlobalSearchDeps) {
 
 // 全局搜索的弹层栈条目（modal 档，遮罩即容器）；Esc 由栈按层序退
 
-let gsStackHandle: ReturnType<typeof import('../core/overlay-stack.ts').overlayStack.open> | null = null;
+let gsStackHandle: ReturnType<typeof import('../core/ui/overlay-stack.ts').overlayStack.open> | null = null;
 
 
 const globalSearch: GlobalSearchState = {

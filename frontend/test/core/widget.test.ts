@@ -19,7 +19,7 @@ import {
     widgetCacheKey,
     widgetKindOf,
     widgetLangOf,
-} from '../../src/core/widget.ts';
+} from '../../src/core/render/widget.ts';
 
 test('widgetLangOf 只认 svg / html / htm / mermaid / echarts（chart 是 echarts 别名）', () => {
     assert.equal(widgetLangOf('svg'), 'svg');
@@ -168,7 +168,7 @@ test('tinySvgSize 跳过正常 viewBox、显式尺寸与非法输入', () => {
 });
 
 test('widget.js 在 fillShadow 里接上小 viewBox 兜底', () => {
-    const src = readFileSync(new URL('../../src/core/widget.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../src/core/render/widget.ts', import.meta.url), 'utf8');
     assert.match(src, /function fillShadow[\s\S]*?fitTinySvg\(shadow\)/, 'fillShadow 必须调用兜底');
     assert.match(src, /function fitTinySvg[\s\S]*?tinySvgSize\(/, '兜底必须用纯函数算尺寸');
     assert.match(src, /fitTinySvg\(shadow\);\s*\n\s*fitTallSvg\(shadow\)/, 'svg 卡同时调用长图兜底');
@@ -196,7 +196,7 @@ test('tallSvgNeedsUncap 识别竖向长图（高/宽 > 1.2），横向与正常�
 });
 
 test('widget.js 长图兜底只覆盖 max-height，不碰作者显式高度', () => {
-    const src = readFileSync(new URL('../../src/core/widget.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../src/core/render/widget.ts', import.meta.url), 'utf8');
     assert.match(src, /function fitTallSvg[\s\S]*?tallSvgNeedsUncap\(/, '兜底必须用纯函数判定');
     assert.match(src, /max-height', 'none'/, '取消 max-height 让图完整铺开');
     assert.match(src, /hasDeclaredSize\(inline\.height\) \|\| hasDeclaredSize\(inline\.maxHeight\)/,
@@ -219,7 +219,7 @@ test('svgToDataUrl 生成可独立加载的 data URL，裸片段补 xmlns', () =
 });
 
 test('全屏按钮只给 SVG 类卡片，且经 opts.openFullscreen 回调', () => {
-    const src = readFileSync(new URL('../../src/core/widget.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../src/core/render/widget.ts', import.meta.url), 'utf8');
     assert.match(src, /const isSvgLike = !!ASYNC_RENDERERS\[lang\] \|\| lang === 'svg'/,
         '仅 SVG / 异步引擎卡显示全屏按钮');
     assert.match(src, /isSvgLike && typeof opts\.openFullscreen === 'function'/, '有回调才显示');

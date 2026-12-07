@@ -16,7 +16,7 @@ import {
     normalizeCompletionSettings,
     isAceCompletionCapable,
     enableAceCompletion,
-} from '../../core/completion.ts';
+} from '../../core/ui/completion.ts';
 import {isDocReadOnly} from '../../core/readonly.ts';
 import {iconSvg} from '../../core/icons.ts';
 

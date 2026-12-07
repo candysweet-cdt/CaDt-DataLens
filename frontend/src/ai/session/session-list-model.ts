@@ -13,7 +13,7 @@
 // 由 test/core/packages-boundary.test.ts 强制。
 
 import {iconSvg} from '../../core/icons.ts';
-import {renderEmptyState} from '../../core/empty-state.ts';
+import {renderEmptyState} from '../../core/ui/empty-state.ts';
 import {aiTextOf, aiFormatSessionTime, aiFormatBytes, describeAISchedule, AI_SESSION_READ_LIMIT} from '../core/ai-constants.ts';
 import {sessionActivityTs} from './ai-session-store.ts';
 import {planAwaitingUserReply} from '../core/ai-plan-file.ts';

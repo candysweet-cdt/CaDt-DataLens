@@ -31,8 +31,8 @@ test('ai-stop-options.js：按钮点击只停主会话，透传 keepBackground:t
 });
 
 test('ai-stop-options.js：弹层注册进 overlay-stack，定位走 placePopover，关闭收口 dispose', () => {
-    assert.match(mod, /import \{overlayStack\} from '\.\.\/\.\.\/core\/overlay-stack\.ts';/);
-    assert.match(mod, /import \{placePopover\} from '\.\.\/\.\.\/core\/popover-position\.ts';/);
+    assert.match(mod, /import \{overlayStack\} from '\.\.\/\.\.\/core\/ui\/overlay-stack\.ts';/);
+    assert.match(mod, /import \{placePopover\} from '\.\.\/\.\.\/core\/ui\/popover-position\.ts';/);
     assert.match(mod, /overlayStack\.open\(\{/, '必须经全局弹层栈注册');
     assert.match(mod, /kind: 'popover'/, 'popover 档位');
     assert.match(mod, /closeOnOutsideClick: true/, '外点关闭走栈');

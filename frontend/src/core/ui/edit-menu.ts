@@ -6,7 +6,7 @@
 // options.paste 覆盖。bindEditableContextMenuFallback 是全局兜底：右键落在没有任何
 // 自定义菜单接管的输入面上时给应用编辑菜单——冒泡阶段监听，域处理器先跑，
 // preventDefault 过（已开自定义菜单）就不再兜底。
-import {iconSvg} from '../core/icons.ts';
+import {iconSvg} from '../icons.ts';
 
 // 接管口径（与 composer 一致）：input / textarea / contenteditable。本模块的兜底按
 // closest('input, textarea, [contenteditable="true"]') 判定（target 可能是可编辑元素的子节点）。
@@ -32,7 +32,7 @@ type EditMenuItem = {
 };
 type EditMenuOptions = {
     paste?: () => unknown; // 覆盖默认粘贴（composer 的图片 / 折叠分支）
-    backend?: import('../types/backend').Backend; // 供默认粘贴回读系统剪贴板
+    backend?: import('../../types/backend').Backend; // 供默认粘贴回读系统剪贴板
 };
 
 /** @param {EditableTarget} target @returns {boolean} */
@@ -56,8 +56,8 @@ export function execEditable(target: EditableTarget, command: string) {
 // 右键菜单的「粘贴」拿不到 paste 事件（菜单点击不会触发剪贴板事件），文字只能
 // 回读系统剪贴板（后端优先，navigator 兜底）再插入；图片粘贴属 composer 专属流程，
 // 由调用方用 options.paste 覆盖，这里不做。
-/** @param {EditableTarget} target @param {import('../types/backend').Backend | null | undefined} backend @returns {Promise<boolean>} */
-export async function pasteTextIntoEditable(target: EditableTarget, backend: import('../types/backend').Backend | null | undefined) {
+/** @param {EditableTarget} target @param {import('../../types/backend').Backend | null | undefined} backend @returns {Promise<boolean>} */
+export async function pasteTextIntoEditable(target: EditableTarget, backend: import('../../types/backend').Backend | null | undefined) {
     let text = '';
     try {
         if (backend && backend.GetClipboardText) text = String((await backend.GetClipboardText()) || '');

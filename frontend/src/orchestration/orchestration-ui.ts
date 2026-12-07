@@ -2,10 +2,10 @@
 //
 // 依赖全部经 deps 注入（AI 面板、事件、确认框、表单控件都由 main 接线），
 // 本模块不 import main.js，也不在模块顶层抓 DOM。真正判定都在 Go Router。
-import {createCheckbox, createInput, createTextarea} from '../core/form-controls.ts';
+import {createCheckbox, createInput, createTextarea} from '../core/ui/form-controls.ts';
 import {copyTextToClipboard} from '../core/clipboard.ts';
 import {iconSvg} from '../core/icons.ts';
-import {overlayStack} from '../core/overlay-stack.ts';
+import {overlayStack} from '../core/ui/overlay-stack.ts';
 import {isMultiWorkspace} from '../core/root-scope.ts';
 import {
     acceptsWorkspace, batchDoneRatio, batchStatusLabel, buildPlanRequest, computeAuditIdleMs, failureLabel,

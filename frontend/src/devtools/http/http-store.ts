@@ -2,7 +2,7 @@
 // 值在传输与内存里都是明文（密封只发生在 Go 落盘边界——DPAPI，见 store.go）；本模块不做脱敏。
 // 无模块级缓存：页面层持状态，这里只做信封解析与错误归一（坏数据不打死页面）。
 
-import {parseJson} from '../../core/json-safe.ts';
+import {parseJson} from '../../core/json/json-safe.ts';
 
 type CollectionItem = { id: string; name: string; group?: string; method: string; url: string; headers: Array<{ name: string; value: string; }>; body?: { kind?: string; text?: string; parts?: Array<object>; filePath?: string; }; timeoutMs?: number; followRedirects?: boolean; verifyTls?: boolean; ts?: number; };
 type EnvironmentItem = { id: string; name: string; vars: Array<{ key: string; value: string; }>; };

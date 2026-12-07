@@ -12,7 +12,7 @@ import {createAIPermissionSettings} from '../security/ai-permission-settings.ts'
 import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.ts';
 import {createAIPreferenceSettings} from './ai-preference-settings.ts';
 import {relativeTime} from '../../core/humanize.ts';
-import {createMultiSelect} from '../../core/controls/multi-select.ts';
+import {createMultiSelect} from '../../core/ui/controls/multi-select.ts';
 import {createAISettingsIO} from './ai-settings-io.ts';
 import {clampBudgetKb} from '../core/ai-project-docs.ts';
 import {createAIPersonalizationSettings} from '../core/ai-personalization-ui.ts';

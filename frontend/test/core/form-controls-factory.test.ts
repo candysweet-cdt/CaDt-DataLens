@@ -25,7 +25,7 @@ import {
     normalizeNumberInput,
     stepNumber,
     formatNumberValue,
-} from '../../src/core/form-controls.ts';
+} from '../../src/core/ui/form-controls.ts';
 
 const FRONTEND = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -136,7 +136,7 @@ test('select 不携带 tooltip：title 转 aria-label，且不落 data-tip', () 
 });
 
 test('源码守卫：select 组件层不得挂描述性 tooltip', () => {
-    const dropdown = readFileSync(join(FRONTEND, 'src/core/controls/select-dropdown.ts'), 'utf8');
+    const dropdown = readFileSync(join(FRONTEND, 'src/core/ui/controls/select-dropdown.ts'), 'utf8');
     const html = readFileSync(join(FRONTEND, 'index.html'), 'utf8');
     // 触发按钮不再从 sel.dataset.tip 复制气泡
     assert.doesNotMatch(dropdown, /btn\.dataset\.tip\s*=\s*sel\.dataset\.tip/);
@@ -421,7 +421,7 @@ function sourceFiles() {
     for (const rel of readdirSync(src, {recursive: true, encoding: 'utf8'})) {
         const norm = rel.replace(/\\/g, '/');
         if (!norm.endsWith('.js') && !norm.endsWith('.ts')) continue;
-        if (norm === 'core/form-controls.ts') continue; // 封装实现本身是唯一例外
+        if (norm === 'core/ui/form-controls.ts') continue; // 封装实现本身是唯一例外
         out.push(join(src, rel));
     }
     return out;
@@ -498,7 +498,7 @@ function findRawSourceSelects(file: string, source: string) {
             const argument = node.arguments[name === 'createElementNS' ? 1 : 0];
             if (/^(?:createElement(?:NS)?|el|node|dialogNode)$/.test(name) &&
                 argument && ts.isStringLiteralLike(argument) && /^select$/i.test(argument.text)) flag(node);
-            if (name === 'attachSelectDropdown' && file !== 'src/core/controls/select-dropdown.ts') flag(node);
+            if (name === 'attachSelectDropdown' && file !== 'src/core/ui/controls/select-dropdown.ts') flag(node);
         }
         ts.forEachChild(node, visit);
     }

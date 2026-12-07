@@ -1,13 +1,13 @@
 // 统一主题数据、继承、校验与 CSS 生成的纯逻辑护栏。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import definitions from '../../src/core/themes.json' with {type: 'json'};
+import definitions from '../../src/core/theme/themes.json' with {type: 'json'};
 import {
     BUILTIN_CODE_THEMES, BUILTIN_ICON_THEMES, BUILTIN_UI_THEMES,
     CODE_TOKEN_VARS, EDITOR_CHROME_VARS, UI_THEME_VARS,
     compileBuiltInThemeCss, compileThemeCss, legacyThemeMap,
     normalizeCodeTheme, normalizeIconTheme, normalizeUiTheme, resolveThemeCatalog,
-} from '../../src/core/theme-model.ts';
+} from '../../src/core/theme/theme-model.ts';
 
 test('内置主题数量与 ID 稳定', () => {
     assert.equal(BUILTIN_UI_THEMES.length, 2);

@@ -10,7 +10,7 @@
 ai                 2
 app-pages          0
 bridge             1                   memo,views
-core               76                  # 74 源文件 + ui-kit + scroll-styles（themes.json 不计）
+core               47                  ui,json,theme,render  # 2026-12 起 4 簇下沉：76 → 47（31 个 .ts 搬进子目录；themes.json 不计）
 db                 1                   model,grid,views,query
 dev                1
 devtools           4

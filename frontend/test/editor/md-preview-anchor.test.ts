@@ -14,7 +14,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const srcRoot = fileURLToPath(new URL('../../src/', import.meta.url));
-const mdSrc = readFileSync(join(srcRoot, 'core/markdown.ts'), 'utf8');
+const mdSrc = readFileSync(join(srcRoot, 'core/render/markdown.ts'), 'utf8');
 const splitSrc = readFileSync(join(srcRoot, 'editor/views/editor-split-preview.ts'), 'utf8');
 const exportSrc = readFileSync(join(srcRoot, 'editor/menus/editor-export-menus.ts'), 'utf8');
 

@@ -7,7 +7,7 @@
 // 输入控件走 form-controls 工厂（表单控件硬规范：禁新增裸 input）。
 import {aiTextOf, AI_REMINDER_LIMIT, AI_REMINDER_TITLE_MAX, AI_REMINDER_DETAIL_MAX} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {createInput} from '../../core/form-controls.ts';
+import {createInput} from '../../core/ui/form-controls.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
 // ---------- 纯函数（可单测） ----------

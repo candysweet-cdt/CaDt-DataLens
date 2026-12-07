@@ -17,7 +17,7 @@
 // · 退订只走 release/unwatch 两个出口，不要在别处 delete 登记表——否则后端 watcher 会
 //   继续盯着但前端不再认它，条目被下一次事件建回来，LRU 淘汰永远压不下去。
 
-import {createNotifyThrottle} from '../../core/notify-throttle.ts';
+import {createNotifyThrottle} from '../../core/ui/notify-throttle.ts';
 
 // 破坏防护控制器最小形状（真实控制器在 main.js 构造，本层只认这两个方法）。
 type WipeguardCtrlLike = {

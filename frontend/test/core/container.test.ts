@@ -4,7 +4,7 @@
 // 销毁按反向顺序。扩展点（作用域/拦截/热重载/异步）当前未实现，不做断言。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Container} from '../../src/core/container.ts';
+import {Container} from '../../src/core/ui/container.ts';
 
 const makeDoc = () => ({docs: [], file: null});
 

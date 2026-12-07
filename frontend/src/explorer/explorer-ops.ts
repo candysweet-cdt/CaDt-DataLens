@@ -10,7 +10,7 @@ import {normalizeScratchExt, scratchDraftName, scratchDir} from '../core/scratch
 import {iconSvg} from '../core/icons.ts';
 import {legacyPathKey} from '../core/path-key.ts';
 import {el} from '../core/dom.ts';
-import {overlayStack} from '../core/overlay-stack.ts';
+import {overlayStack} from '../core/ui/overlay-stack.ts';
 import {formatBytes} from '../core/humanize.ts';
 
 type ExplorerOpsDeps = {

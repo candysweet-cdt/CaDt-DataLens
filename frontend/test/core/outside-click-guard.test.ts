@@ -28,7 +28,7 @@ const OUTSIDE_CLICK_WHITELIST = {
     'ai/group/ai-group-view.ts': '群聊菜单/mention pop 在群聊视图 shell 层叠上下文内自管（非页面级浮层）',
     'ai/chat/ai-reminders.ts': '提醒浮层是面板内全局单监听（初始化挂一次、按 hidden 判断），非每开一次挂一个',
     'ai/panel/ai-panel-popover-bindings.ts': '统计/上下文/变更三个弹层活在面板层叠上下文内共用一次 pointerdown（非页面级浮层，走全局档位会盖过面板内对话框）',
-    'core/contextmenu.ts': '右键菜单需记录 lastPointerTarget 供动作判定，外点关闭只是其副作用之一',
+    'core/ui/contextmenu.ts': '右键菜单需记录 lastPointerTarget 供动作判定，外点关闭只是其副作用之一',
     'shell/titlebar/titlebar-git-branch.ts': '项目/Git分支/运行配置三个标题栏弹层共用一个 document 监听，含 pin 状态判定',
     'reading/reading.ts': '阅读模式是全屏视图状态机，设置浮层在其层叠上下文内自管',
 };

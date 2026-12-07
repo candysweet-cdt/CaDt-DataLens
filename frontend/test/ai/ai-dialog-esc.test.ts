@@ -63,7 +63,7 @@ test('旧跨层特判已退役：抢跑监听与 DOM 反查', () => {
     const envvars = read('settings/panes/settings-pane-envvars.ts');
     assert.ok(!/addEventListener\('keydown'[\s\S]{0,120}stopImmediatePropagation/.test(envvars),
         '环境变量编辑器的 window capture 抢跑监听应已删除（归栈）');
-    const lightbox = read('core/image-lightbox.ts');
+    const lightbox = read('core/ui/image-lightbox.ts');
     assert.ok(!lightbox.includes("querySelector('.ctx-menu"), '灯箱的右键菜单 DOM 反查应已删除（归栈）');
     const gitBranch = read('shell/titlebar/titlebar-git-branch.ts');
     assert.ok(!/isToolbarPopOpen\(deps\.els\.runConfigPop\) && e\.key === 'Escape'/.test(gitBranch),
@@ -71,7 +71,7 @@ test('旧跨层特判已退役：抢跑监听与 DOM 反查', () => {
 });
 
 test('栈模块契约：档位表与分发器存在', () => {
-    const stack = read('core/overlay-stack.ts');
+    const stack = read('core/ui/overlay-stack.ts');
     for (const tier of ['bar: 100', 'lightbox: 1100', 'dialog: 2100', 'modal: 3100', 'popover: 4100', 'menu: 5100']) {
         assert.ok(stack.includes(tier), `档位表缺 ${tier}`);
     }

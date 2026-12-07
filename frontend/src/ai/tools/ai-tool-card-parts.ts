@@ -2,9 +2,9 @@
 
 import {iconSvg} from '../../core/icons.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
-import {enhanceWidgets, parkWidgetsForRerender, restoreParkedWidgets} from '../../core/widget.ts';
+import {enhanceWidgets, parkWidgetsForRerender, restoreParkedWidgets} from '../../core/render/widget.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
-import {parseJson} from '../../core/json-safe.ts';
+import {parseJson} from '../../core/json/json-safe.ts';
 import {diffNoDigits} from '../chat/ai-diff-view.ts';
 import {agentLevelText} from '../group/ai-team-model.ts';
 import {formatCommandDuration} from './ai-terminal-tools.ts';

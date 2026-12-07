@@ -16,8 +16,8 @@ import {describeSandboxGrant, sandboxHasResidue} from './ai-sandbox-grant.ts';
 // 读根列表的比较口径（斜杠归一 + 去尾分隔 + 大小写不敏感）与判定侧同一实现，
 // 否则清单里删掉的那条与实际放行的那条可能不是同一个字符串。
 import {normalizeReadRoot} from './ai-read-roots.ts';
-import {createSwitch} from '../../core/form-controls.ts';
-import {parseJson} from '../../core/json-safe.ts';
+import {createSwitch} from '../../core/ui/form-controls.ts';
+import {parseJson} from '../../core/json/json-safe.ts';
 // 插件 AI 工具注册表（纯逻辑，无 DOM）：权限面板据此渲染三层授权开关 + 批量授权
 import * as pluginToolsMod from '../../plugin/registries/plugin-tools.ts';
 // 纯函数改 import（依赖倒置 R1）。

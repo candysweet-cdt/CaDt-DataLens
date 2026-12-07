@@ -11,7 +11,7 @@ import {CODE_STYLE_AUTO, currentCodeStyleName, isValidCodeStyleId} from './code-
 import {isValidKeyStyleId, keyStyleName} from '../../core/keybindings.ts';
 import {refreshFileIconElements, setFileIconTheme} from '../../core/fileicons.ts';
 import {keymap} from '../../core/keymap.ts';
-import {themeRegistry} from '../../core/theme-registry.ts';
+import {themeRegistry} from '../../core/theme/theme-registry.ts';
 
 export type SettingsThemeDeps = {
     settings: () => any;

@@ -6,7 +6,7 @@
 // 每次维护都击穿前缀缓存（§5.3 硬约束）。bundle 是同步组装，缓存由 prefetchTurnCache 在
 // 起轮前刷新（本地文件读 ≈1–2ms），bundle 只消费缓存。
 
-import {parseJson} from '../../core/json-safe.ts';
+import {parseJson} from '../../core/json/json-safe.ts';
 import {workspaceKey} from '../session/ai-session-scope.ts';
 
 // 注入正文预算（字符）：overview 注入总量 1–2K token ≈ 4–6K 字符，正文留 4500（§5.3）。

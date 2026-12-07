@@ -52,7 +52,7 @@ test('toolFailureScope: 按工具 + 路径分桶，命令工具按命令分桶',
 
 test('同类失败累加到阈值后 shouldBlock 命中', () => {
     const guard = createToolFailureGuard();
-    const args = {path: 'frontend/src/core/tooltip.ts', oldString: 'a', newString: 'b'};
+    const args = {path: 'frontend/src/core/ui/tooltip.ts', oldString: 'a', newString: 'b'};
     assert.equal(guard.shouldBlock('edit_file', args, 's1'), null);
     for (let i = 1; i < TOOL_FAILURE_GUARD_DEFAULTS.maxAttempts; i += 1) {
         assert.equal(guard.recordFailure('edit_file', args, EDIT_ERR, 's1'), i);
@@ -110,8 +110,8 @@ test('自定义阈值与 reset', () => {
 // —— 提示文本 ——
 
 test('toolFailureGiveupText: 含路径、次数、强制指令语气与换策略指引', () => {
-    const text = toolFailureGiveupText('edit_file', {path: 'frontend/src/core/tooltip.ts'}, {count: 3, sig: '未找到 oldstring'});
-    assert.match(text, /frontend\/src\/core\/tooltip\.ts/);
+    const text = toolFailureGiveupText('edit_file', {path: 'frontend/src/core/ui/tooltip.ts'}, {count: 3, sig: '未找到 oldstring'});
+    assert.match(text, /frontend\/src\/core\/ui\/tooltip\.ts/);
     assert.match(text, /连续失败 3 次/);
     assert.match(text, /强制指令/);
     assert.match(text, /禁止再用相同或相近的参数重试/);
@@ -129,17 +129,17 @@ test('toolFailureToolResultText: 极简，指向随后的应用消息，不重�
 
 test('toolFailureNotice: urgent 应用消息 payload，content 是完整强提示', () => {
     const state = {count: 3, sig: '未找到 oldstring'};
-    const notice = toolFailureNotice('edit_file', {path: 'frontend/src/core/tooltip.ts'}, state);
+    const notice = toolFailureNotice('edit_file', {path: 'frontend/src/core/ui/tooltip.ts'}, state);
     assert.equal(notice.kind, 'tool-failure');
     assert.equal(notice.label, '工具熔断 · edit_file');
     assert.equal(notice.urgent, true);
-    assert.equal(notice.content, toolFailureGiveupText('edit_file', {path: 'frontend/src/core/tooltip.ts'}, state));
+    assert.equal(notice.content, toolFailureGiveupText('edit_file', {path: 'frontend/src/core/ui/tooltip.ts'}, state));
 });
 
 test('toolFailureToastText: 简短告知用户熔断与换策略', () => {
     // 熔断状态只给被测字段 count → 桩放宽成 any
-    const text = toolFailureToastText('edit_file', {path: 'frontend/src/core/tooltip.ts'}, {count: 3} as any);
-    assert.match(text, /frontend\/src\/core\/tooltip\.ts/);
+    const text = toolFailureToastText('edit_file', {path: 'frontend/src/core/ui/tooltip.ts'}, {count: 3} as any);
+    assert.match(text, /frontend\/src\/core\/ui\/tooltip\.ts/);
     assert.match(text, /连续失败 3 次/);
     assert.match(text, /换策略/);
     assert.ok(text.length < 120, 'toast 文案应简短');

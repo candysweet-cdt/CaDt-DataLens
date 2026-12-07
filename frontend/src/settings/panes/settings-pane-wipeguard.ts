@@ -6,7 +6,7 @@
 // 由 main.js 组合根接线：storage pane 渲染完后追加渲染本区块（不互相 import）。
 // DOM 复用 storage pane 的 stg-row 系列类（同一张设置页，视觉一致）。
 
-import {createSwitch, createInput} from '../../core/form-controls.ts';
+import {createSwitch, createInput} from '../../core/ui/form-controls.ts';
 import {formatBytes} from '../../core/humanize.ts';
 import {el} from '../../core/dom.ts';
 import {legacyPathKey} from '../../core/path-key.ts';

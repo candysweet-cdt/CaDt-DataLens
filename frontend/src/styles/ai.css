@@ -5343,8 +5343,17 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     gap: 7px;
     padding: 7px 10px;
 }
-.ai-changes-card-icon { flex: none; display: grid; place-items: center; color: var(--muted); }
-.ai-changes-card-icon svg { width: 15px; height: 15px; }
+.ai-changes-card-icon {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: var(--r-md);
+    background: var(--hover);
+    color: var(--text);
+}
+.ai-changes-card-icon svg { width: 20px; height: 20px; }
 .ai-changes-card-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ai-changes-card-title { color: var(--text); font-size: var(--fs-12); font-weight: 600; }
 .ai-changes-card-stat { display: inline-flex; gap: 7px; font-variant-numeric: tabular-nums; font-size: var(--fs-11); }
@@ -5417,7 +5426,6 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
 .ai-changes-card-more {
     padding: 5px 12px;
     border: none;
-    border-top: 1px solid var(--border);
     background: none;
     color: var(--muted);
     font: inherit;

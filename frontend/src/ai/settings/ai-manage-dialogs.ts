@@ -4,8 +4,8 @@
 // 对话框基建（openAIDialog/closeAIDialog/dialogNode/dialogButton）也归本模块（方案 M4 搬入）；浮动窗折叠状态经 ctx 访问器读写。
 import {aiClamp, aiCtxBannerShow, aiCtxBannerState, aiEstimateTokens, aiEstimateImageTokens, aiEstimateVideoTokens, aiTextOf} from '../core/ai-constants.ts';
 import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateMessageTokens} from '../chat/ai-token-estimate.ts';
-import {createInput, createSelect, createSwitch, createTextarea} from '../../core/form-controls.ts';
-import {overlayStack} from '../../core/overlay-stack.ts';
+import {createInput, createSelect, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
+import {overlayStack} from '../../core/ui/overlay-stack.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
 import {skillSourceLabel} from '../skills/ai-skill-scan.ts';

@@ -11,8 +11,8 @@
 // 总开关 settings.dbToolsEnabled（默认关）：未启用时面板只显示启用门。
 
 import {iconSvg} from '../core/icons.ts';
-import {createInput, createSwitch} from '../core/form-controls.ts';
-import {overlayStack} from '../core/overlay-stack.ts';
+import {createInput, createSwitch} from '../core/ui/form-controls.ts';
+import {overlayStack} from '../core/ui/overlay-stack.ts';
 import {getPluginDbDrivers} from '../plugin/registries/plugin-db-drivers.ts';
 import {openConnectionsManager, confirmDeleteConnection} from './model/db-connections.ts';
 import {createDbDropHandler} from './query/db-drop.ts';

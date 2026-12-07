@@ -4,7 +4,7 @@
 // 纯函数拆出可单测。
 
 import DOMPurifyModule from 'dompurify';
-import {createMarkdownRenderer} from '../../core/markdown.ts';
+import {createMarkdownRenderer} from '../../core/render/markdown.ts';
 
 // 轮询间隔：磁盘 mtime 探测（毫秒）。跟随保存的延迟感与负载的折中。
 const PREVIEW_POLL_MS = 1500;

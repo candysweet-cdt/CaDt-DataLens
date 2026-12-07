@@ -1,6 +1,6 @@
 // select-dropdown.ts：共享单选下拉的触发器、选项和浮层生命周期。
 // 动态控件和静态 HTML 共用一个 Portal，原生 select 保存值与事件。
-import {iconSvg} from '../icons.ts';
+import {iconSvg} from '../../icons.ts';
 import {overlayStack} from '../overlay-stack.ts';
 
 // 浮层几何约束（间距 / 边距 / 高度与宽度下限）。
@@ -22,21 +22,33 @@ type SelectInstance = {
 // 截断检测的片段信息（scrollWidth 与 clientWidth 的差值超过容差即截断）。
 type SSSpanInfo = { text: string | null; truncated: boolean; };
 export const SS_POP_LIMITS: SSPopLimits = {gap: 6, edge: 8, maxHeight: 320, minWidth: 160};
+// 允许弹层超宽时的默认倍数（相对触发器宽度）；未开启时浮层与触发器同宽（旧行为）。
+export const SS_POP_WIDEN_DEFAULT = 1.5;
+// 浮层宽度可选参数：contentWidth = 量到的内容自然宽度；widenRatio = 允许超宽的倍数上限（≤1 视为不允许）。
+export type SSPopWidthOptions = { contentWidth?: number; widenRatio?: number };
 
-// 纯函数：浮层宽度 = max(最小宽度, 触发器/容器宽度)，并受视口边界约束（不溢出屏幕）。
-// 不再设固定上限：宽 select（如 JDK 路径）展开后应与触发器同宽，选项文本才不会被截断。
-/** @param {SSPopRect} rect @param {SSPopViewport} viewport @param {SSPopLimits} [limits] @returns {number} */
-export function computePopWidth(rect: SSPopRect, viewport: SSPopViewport, limits: SSPopLimits = SS_POP_LIMITS): number {
+// 纯函数：浮层宽度。
+// 默认 = max(最小宽度, 触发器宽度)：与触发器同宽，长选项靠省略号 + tooltip 补全。
+// 传 widenRatio > 1 时允许比触发器宽：按内容自然宽度取宽，上限为触发器宽度 × ratio；
+// 两种模式都受视口边界约束（不溢出屏幕）。
+/** @param {SSPopRect} rect @param {SSPopViewport} viewport @param {SSPopLimits} [limits] @param {SSPopWidthOptions} [options] @returns {number} */
+export function computePopWidth(rect: SSPopRect, viewport: SSPopViewport, limits: SSPopLimits = SS_POP_LIMITS, options: SSPopWidthOptions = {}): number {
     const maxByViewport = Math.max(0, viewport.width - limits.edge * 2);
-    return Math.min(Math.max(rect.width, limits.minWidth), maxByViewport);
+    const base = Math.max(rect.width, limits.minWidth);
+    const ratio = Number(options.widenRatio);
+    if (!(ratio > 1)) return Math.min(base, maxByViewport);
+    const cap = Math.min(Math.max(base, rect.width * ratio), maxByViewport);
+    const content = Number(options.contentWidth);
+    const wanted = Number.isFinite(content) ? Math.max(base, content) : base;
+    return Math.min(wanted, cap);
 }
 
 // 纯函数：给定触发器矩形 / 视口 / 浮层自然高度，算出浮层几何。
 // 规则：优先向下；下方放不下且上方更宽裕时向上；高度同时受 maxHeight 与可用空间约束。
-/** @param {SSPopRect} rect @param {SSPopViewport} viewport @param {number} naturalHeight @param {SSPopLimits} [limits] @returns {{width: number, height: number, left: number, top: number, up: boolean}} */
-export function computePopGeometry(rect: SSPopRect, viewport: SSPopViewport, naturalHeight: number, limits: SSPopLimits = SS_POP_LIMITS): { width: number; height: number; left: number; top: number; up: boolean; } {
+/** @param {SSPopRect} rect @param {SSPopViewport} viewport @param {number} naturalHeight @param {SSPopLimits} [limits] @param {SSPopWidthOptions} [options] @returns {{width: number, height: number, left: number, top: number, up: boolean}} */
+export function computePopGeometry(rect: SSPopRect, viewport: SSPopViewport, naturalHeight: number, limits: SSPopLimits = SS_POP_LIMITS, options: SSPopWidthOptions = {}): { width: number; height: number; left: number; top: number; up: boolean; } {
     const {gap, edge, maxHeight} = limits;
-    const width = computePopWidth(rect, viewport, limits);
+    const width = computePopWidth(rect, viewport, limits, options);
     const below = Math.max(0, viewport.height - rect.bottom - gap - edge);
     const above = Math.max(0, rect.top - gap - edge);
     const wanted = Math.min(Math.max(0, naturalHeight), maxHeight);
@@ -48,6 +60,17 @@ export function computePopGeometry(rect: SSPopRect, viewport: SSPopViewport, nat
         ? Math.max(edge, rect.top - gap - height)
         : Math.max(edge, Math.min(rect.bottom + gap, viewport.height - edge - height));
     return {width, height, left, top, up};
+}
+
+// 浮层超宽倍数：读 data-pop-widen / data-pop-widen-max（createSelect 的
+// popWiden / popWidenMax 也落到这两个属性，静态声明与动态创建共用一套读取）。
+// 未声明 / 'false' / '0' → 0（不超宽，保持旧行为）；倍数缺失或非法 → SS_POP_WIDEN_DEFAULT。
+/** @param {HTMLSelectElement} sel @returns {number} */
+export function widenRatioOf(sel: HTMLSelectElement): number {
+    const flag = sel.getAttribute('data-pop-widen');
+    if (flag == null || flag === 'false' || flag === '0') return 0;
+    const ratio = parseFloat(String(sel.getAttribute('data-pop-widen-max') || ''));
+    return Number.isFinite(ratio) && ratio > 1 ? ratio : SS_POP_WIDEN_DEFAULT;
 }
 
 // 选项文本拆分：option.text 是主标题（也是触发器显示值），
@@ -212,11 +235,24 @@ function positionActive() {
     if (!active || !popEl) return;
     const viewport = {width: window.innerWidth, height: window.innerHeight};
     const rect = active.btn.getBoundingClientRect();
+    const widenRatio = widenRatioOf(active.sel);
+    const widthOptions: SSPopWidthOptions = {widenRatio};
     const scroll = popEl.scrollTop;
     popEl.style.maxHeight = 'none';
-    popEl.style.width = computePopWidth(rect, viewport) + 'px';
+    popEl.style.overflowY = 'hidden';
+    popEl.classList.toggle('ss-wrap', widenRatio > 1);
+    // 允许超宽时先量内容自然宽度：width:max-content 让整行文本撑开、max-width 截住上限，
+    // 得到的宽度再交回纯函数（触发器宽度 × ratio 与视口双重约束）；多出的文本由 .ss-wrap 换行。
+    if (widenRatio > 1) {
+        const capByTrigger = Math.max(rect.width * widenRatio, SS_POP_LIMITS.minWidth);
+        popEl.style.width = 'max-content';
+        popEl.style.maxWidth = Math.min(capByTrigger, Math.max(0, viewport.width - SS_POP_LIMITS.edge * 2)) + 'px';
+        widthOptions.contentWidth = popEl.offsetWidth;
+        popEl.style.maxWidth = '';
+    }
+    popEl.style.width = computePopWidth(rect, viewport, SS_POP_LIMITS, widthOptions) + 'px';
     const natural = popEl.offsetHeight;
-    const geo = computePopGeometry(rect, viewport, natural);
+    const geo = computePopGeometry(rect, viewport, natural, SS_POP_LIMITS, widthOptions);
     popEl.style.width = geo.width + 'px';
     popEl.style.left = geo.left + 'px';
     popEl.style.top = geo.top + 'px';
@@ -535,7 +571,7 @@ export function attachSelectDropdown(sel: HTMLSelectElement, wrap: HTMLElement) 
     sel.addEventListener('change', () => refresh(inst));
     new MutationObserver(() => refreshOptions(inst)).observe(sel, {
         childList: true, subtree: true, characterData: true,
-        attributes: true, attributeFilter: ['disabled', 'selected', 'value', 'label', 'data-subtitle'],
+        attributes: true, attributeFilter: ['disabled', 'selected', 'value', 'label', 'data-subtitle', 'data-pop-widen', 'data-pop-widen-max'],
     });
     refresh(inst);
 }

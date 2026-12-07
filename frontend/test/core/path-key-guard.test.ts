@@ -125,7 +125,7 @@ test('同形不同义：这些实现必须留在原地（不能误合并）', ()
         // 安全边界：越界必须**拒绝**而非静默归一（`..` 语义与 legacyPathKey 相反）
         ['ai/tools/ai-file-tools.ts', /export function resolveWithinRoot/],
         // JSONPath 段转义（['a\\b']），与文件系统无关，只是形态像
-        ['core/jsonpath.ts', /export function jsonPathKey/],
+        ['core/json/jsonpath.ts', /export function jsonPathKey/],
     ];
     for (const [file, pattern] of mustStay) {
         const text = readFileSync(join(srcRoot, file), 'utf8');

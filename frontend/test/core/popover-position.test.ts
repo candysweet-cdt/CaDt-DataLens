@@ -1,7 +1,7 @@
 // popover-position.test.ts：锚点浮层定位的纯逻辑测试（node:test，手写桩，viewport 注入避免依赖 window）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {placePopover} from '../../src/core/popover-position.ts';
+import {placePopover} from '../../src/core/ui/popover-position.ts';
 
 // 极简 DOM 桩：只带 placePopover 会读的 style / offsetWidth / offsetHeight，按 any 返回
 function fakeEl(w, h): any {

@@ -7,7 +7,7 @@ import {createTitlebarGitBranch} from './titlebar-git-branch.ts';
 import {createTitlebarProject} from './titlebar-project.ts';
 import {createTitlebarRunConfig} from './titlebar-run-config.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {placePopover} from '../../core/popover-position.ts';
+import {placePopover} from '../../core/ui/popover-position.ts';
 
 /** @param {Record<string, unknown>} deps 标题栏弹层 deps（经 Object.create 委托给三兄弟模块，本文件只用其原型） */
 export function createTitlebarPopovers(deps: Record<string, unknown>) {

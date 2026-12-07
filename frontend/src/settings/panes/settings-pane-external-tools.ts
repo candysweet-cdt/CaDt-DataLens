@@ -5,7 +5,7 @@
 // mount/unmount 把停靠 DOM 搬进 / 搬出标签页容器——保持节点身份，启动时按 id 捕获的
 // 引用与事件绑定（本模块 els、ai-mcp-settings 的 el）跨开关标签页始终有效。
 // 配置读写走 Go（WebToolsConfigGet / Save / ClearKey）。
-import {createInput, createSelect, createSwitch} from '../../core/form-controls.ts';
+import {createInput, createSelect, createSwitch} from '../../core/ui/form-controls.ts';
 import {copyTextToClipboard} from '../../core/clipboard.ts';
 import {pageHeader, statusBadge, statusBadgeClass, stateBlock} from '../../core/ui-kit.ts';
 import {

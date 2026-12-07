@@ -2,12 +2,12 @@
 // 打开/关闭、扫描→模型→章流、渲染管线、导航、进度记忆、书签、统计、
 // 章内/全书查找、朗读、专注模式、快捷键。只读：不调用任何写接口。
 
-import {overlayStack} from '../core/overlay-stack.ts';
+import {overlayStack} from '../core/ui/overlay-stack.ts';
 import {
     buildBookModel, flattenChapters, locateUnit, computeProgress,
     normalizeBookKey, flattenTreePreorder,
 } from './reading-model.ts';
-import {createContextMenu} from '../core/contextmenu.ts';
+import {createContextMenu} from '../core/ui/contextmenu.ts';
 import {fsPathContains} from '../core/path-key.ts';
 import {createReadingState} from './reading-state.ts';
 import {createReadingRender, type RenderPayload} from './reading-render.ts';
@@ -15,7 +15,7 @@ import {createReadingSearch} from './reading-search.ts';
 import {createReadingTts} from './reading-tts.ts';
 import {whenAppEvents} from '../core/app-events.ts';
 import {escapeHtml} from '../core/escape.ts';
-import {classifyMarkdownLink, resolveMarkdownLocalPath} from '../core/markdown.ts';
+import {classifyMarkdownLink, resolveMarkdownLocalPath} from '../core/render/markdown.ts';
 import {
     buildSkeleton, renderBookshelf, renderDetail, renderToc, scrollTocToActive,
     renderBookmarks, renderSearchResults, renderSettingsPopover, renderStats,

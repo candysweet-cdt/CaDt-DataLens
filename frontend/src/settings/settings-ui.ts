@@ -10,7 +10,7 @@ import {mdPreviewWidthCss} from '../core/md-preview-width.ts';
 import {isDocReadOnly} from '../core/readonly.ts';
 import {CODE_SHOT_RADII, CODE_SHOT_SCALES} from '../core/code-shot.ts';
 import {refreshFileIconElements, setFileIconTheme} from '../core/fileicons.ts';
-import {themeRegistry} from '../core/theme-registry.ts';
+import {themeRegistry} from '../core/theme/theme-registry.ts';
 import {CODE_STYLE_AUTO, currentCodeStyleName, isValidCodeStyleId} from './controls/code-styles.ts';
 import {createSettingsDialogs} from './runtime/settings-dialogs.ts';
 import {createSettingsSearch} from './runtime/settings-search.ts';

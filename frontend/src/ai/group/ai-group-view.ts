@@ -3,10 +3,10 @@
 // 状态来自 runtime（subscribe + groupById / activeStreamOf / discussionSnapshot）；DOM 只做渲染。
 // 面板切换视图时 dispose（退订/清 timer/摘除文档级监听）；群讨论在 runtime 里继续跑。
 import {createGroupViewParts} from './ai-group-view-parts.ts';
-import {createInput, createTextarea} from '../../core/form-controls.ts';
+import {createInput, createTextarea} from '../../core/ui/form-controls.ts';
 import {el} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {renderEmptyState} from '../../core/empty-state.ts';
+import {renderEmptyState} from '../../core/ui/empty-state.ts';
 import {STANCE_LABELS, stripHandoffMarker} from './ai-group-model.ts';
 import {
     buildRichHtml,

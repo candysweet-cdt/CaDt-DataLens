@@ -60,7 +60,7 @@ test('CSS animation 引用的关键帧必须存在（未定义会静默停帧）
 
 test('CSS 变量引用必须有定义、fallback 或 JS 动态设置（未定义会静默失效）', () => {
     const css = readAllStyles().replace(/\/\*[\s\S]*?\*\//g, ' ');
-    const themes = readFileSync(join(FRONTEND, 'src', 'core', 'themes.json'), 'utf8');
+    const themes = readFileSync(join(FRONTEND, 'src', 'core', 'theme', 'themes.json'), 'utf8');
 
     // 定义来源：CSS 声明、themes.json 的主题变量、JS 里 setProperty / ['--x'] 动态写入。
     const defined = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));

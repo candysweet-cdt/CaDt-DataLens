@@ -151,7 +151,7 @@ test('tokens.css 定义齐全且自身零裸值', () => {
 });
 
 test('z 档位令牌与 core/overlay-stack.ts 的档位表一致', async () => {
-    const source = readFileSync(join(SRC, 'core', 'overlay-stack.ts'), 'utf8');
+    const source = readFileSync(join(SRC, 'core', 'ui', 'overlay-stack.ts'), 'utf8');
     const tiers: Record<string, string> = {};
     const block = source.match(/OVERLAY_TIERS[^=]*=\s*Object\.freeze\(\{([\s\S]*?)\}\)/);
     assert.ok(block, '读不到 OVERLAY_TIERS 档位表');

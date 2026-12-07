@@ -7,7 +7,7 @@ import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readAllStyles} from '../_helpers/css.ts';
 import {panelSource} from './_helpers/panel-source.ts';
-import {BUILTIN_UI_THEMES} from '../../src/core/theme-model.ts';
+import {BUILTIN_UI_THEMES} from '../../src/core/theme/theme-model.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 // 纯函数已随瘦身搬进 panel/pure-*：拼成一份断言（export 剥掉，锚点仍是 `function xxx(`）。

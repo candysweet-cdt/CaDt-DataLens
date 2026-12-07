@@ -55,7 +55,7 @@ test('右键菜单不放撤销/重做（2026-11-29 定：菜单只留操作，�
     // 菜单结构在 shell/edit-menu.js（全局输入面兜底共用同一份），composer 经
     // openEditMenu 委托并覆盖粘贴（图片 / 折叠分支）。
     // 撤销/重做已移出右键菜单：输入控件原生 Ctrl+Z/Y 照常可用（冒泡拦截断言见上一条）。
-    const src = read('core/edit-menu.ts');
+    const src = read('core/ui/edit-menu.ts');
     assert.doesNotMatch(src, /label: '撤销'/, '右键菜单不应有撤销');
     assert.doesNotMatch(src, /label: '重做'/, '右键菜单不应有重做');
     const composer = read('ai/chat/ai-composer.ts');

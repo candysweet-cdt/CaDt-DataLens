@@ -34,7 +34,7 @@
 //   挂了 actions 自动启用 sticky（读完了才点得中链接）。
 // 动作链接只用 createElement + textContent 渲染，绝不 innerHTML——原始 HTML 不执行是硬要求。
 
-import {parseJson} from './json-safe.ts';
+import {parseJson} from '../json/json-safe.ts';
 
 export const SHOW_DELAY_MS = 1000; // 首次悬停的「停留」窗口（对齐 macOS 的 1s；别往下调回 250 = 悬停即弹）
 export const RESHOW_DELAY_MS = 150; // 热窗口内的再次显示（Windows TTDT_RESHOW 约 initial/5）

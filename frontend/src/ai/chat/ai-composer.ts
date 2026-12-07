@@ -19,8 +19,8 @@ import {normalizePasteMode, decidePasteAction, pasteFileAttachmentText,
     PASTE_ATTACH_MAX_CHARS, PASTE_INLINE_MAX_CHARS} from './ai-paste.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {dataUrlToFile} from '../../core/image-clipboard.ts';
-import {createShiftDoubleTap} from '../../core/shift-double-tap.ts';
-import {openEditMenu} from '../../core/edit-menu.ts';
+import {createShiftDoubleTap} from '../../core/ui/shift-double-tap.ts';
+import {openEditMenu} from '../../core/ui/edit-menu.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {sessionImageBytes} from '../panel/pure-metrics.ts';

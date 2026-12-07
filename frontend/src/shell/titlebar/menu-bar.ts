@@ -5,7 +5,7 @@
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 
 import {iconSvg, renderMenuIcon} from '../../core/icons.ts';
-import {overlayStack} from '../../core/overlay-stack.ts';
+import {overlayStack} from '../../core/ui/overlay-stack.ts';
 
 // Ace 编辑器实例的最小面（仅格式化整段替换用到）。
 type MenuBarAceLike = {

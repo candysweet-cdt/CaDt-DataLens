@@ -1,8 +1,8 @@
 // ai/group/ai-group-view-parts.ts：群聊视图的纯渲染片段。\n//\n// 从 ai-group-view.ts 搬出（2026-12 P2）。这批函数的共同形态是 **state 当参数**\n// （renderDeleted(state, …) / renderBoard(state, g, …)），不读闭包里的任何东西——\n// 所以搬走零风险，也不需要在两处之间同步状态。
 
-import {createInput, createTextarea} from '../../core/form-controls.ts';
+import {createInput, createTextarea} from '../../core/ui/form-controls.ts';
 import {el} from '../../core/dom.ts';
-import {renderEmptyState} from '../../core/empty-state.ts';
+import {renderEmptyState} from '../../core/ui/empty-state.ts';
 import {createScrollGesture, createShrinkBurst, nextStickState} from '../chat/ai-scroll-follow.ts';
 import {STANCE_LABELS, stripHandoffMarker} from './ai-group-model.ts';
 import {buildRichHtml, memberColorHex, memberInitial} from './ai-group-ui-model.ts';

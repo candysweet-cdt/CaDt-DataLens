@@ -4,7 +4,7 @@
 // pollPath 到点取产物），完成后经 ctx.onJobDone 唤醒归属会话（ai-agent-notices 信箱）；
 // ctx.onJobUpdate 刷新工具卡。轮询不跨重启：normalizeMessage 恢复时运行中任务收敛为失败。
 import {aiNowId} from '../core/ai-constants.ts';
-import {parseJson} from '../../core/json-safe.ts';
+import {parseJson} from '../../core/json/json-safe.ts';
 import type {Backend} from '../../types/backend.d.ts';
 import {
     buildGenMultipart,

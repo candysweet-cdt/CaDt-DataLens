@@ -2,7 +2,7 @@
 // [配置名/文件名 + 展开箭头] + 运行 ▶）。从 titlebar-popovers.js 挂载的第三个弹层兄弟模块；
 // 配置模型纯函数（activeRunConfig / recentConfigs 等）在 terminal/run.js，此处只做 UI 与接线。
 import {activeRunConfig, configRowSubtitle, recentConfigs, resolveRunWidgetLabel} from '../../terminal/run.ts';
-import {overlayStack} from '../../core/overlay-stack.ts';
+import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {iconSvg} from '../../core/icons.ts';
 
 type Dict = Record<string, any>;

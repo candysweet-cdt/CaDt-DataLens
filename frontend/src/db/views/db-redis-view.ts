@@ -8,7 +8,7 @@
 // 弹层全部经 overlay-stack 注册（close/onClose 双路径清理，与 db-create-table.js 同款）。
 
 import {iconSvg} from '../../core/icons.ts';
-import {createInput, createNumber, createSelect, createTextarea} from '../../core/form-controls.ts';
+import {createInput, createNumber, createSelect, createTextarea} from '../../core/ui/form-controls.ts';
 import {createDbGrid} from '../grid/db-grid-core.ts';
 import {redisTTLLabel, redisTTLDraftAction} from '../model/db-model.ts';
 

@@ -15,7 +15,7 @@ import {
     aiNowId,
 } from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {overlayStack} from '../../core/overlay-stack.ts';
+import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
 import {usageCompactLine} from '../usage/ai-usage-quota.ts';
 

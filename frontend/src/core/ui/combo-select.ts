@@ -7,7 +7,7 @@
 // 重新聚焦全选文本、输入即过滤；↑↓ 换档、Enter 确认、Esc 归栈按层序退。
 
 import {createInput} from './form-controls.ts';
-import {iconSvg} from './icons.ts';
+import {iconSvg} from '../icons.ts';
 import {scoreMatch} from './completion.ts';
 import {placePopover} from './popover-position.ts';
 import {overlayStack} from './overlay-stack.ts';

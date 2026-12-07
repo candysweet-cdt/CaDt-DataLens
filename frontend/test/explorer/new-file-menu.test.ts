@@ -148,7 +148,7 @@ test('接线：设置页有独立「菜单管理」页、容器与渲染入口�
     const ui = src('settings/settings-ui.ts');
     assert.match(ui, /pane === 'new-file-menu' && deps\.host\.newFileMenuPane/);
     const pane = src('settings/panes/settings-pane-new-file-menu.ts');
-    assert.match(pane, /from '(?:\.\.\/)+core\/form-controls\.ts'/);
+    assert.match(pane, /from '(?:\.\.\/)+core\/ui\/form-controls\.ts'/);
     assert.match(pane, /createSwitch\(/);
     assert.match(pane, /createTextarea\(/);
     assert.doesNotMatch(pane, /document\.createElement\('input'\)/);

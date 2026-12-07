@@ -12,8 +12,8 @@
 // 历史迁移：审批 / 待填写曾被标成 error（红叉图标），语义上不是错误，统一改成 info。
 // 只按标题匹配（含 60 秒催办的「（仍在等待）」后缀），不动真正的「AI 任务失败」。
 // 就地修改并返回是否发生变化，供 load 决定是否写回 localStorage；抽成纯函数便于单测。
-import {overlayStack} from '../core/overlay-stack.ts';
-import {placePopover} from '../core/popover-position.ts';
+import {overlayStack} from '../core/ui/overlay-stack.ts';
+import {placePopover} from '../core/ui/popover-position.ts';
 import {iconSvg} from '../core/icons.ts';
 import {kvGetJson, kvSetJson} from '../core/kv-store.ts';
 import {MESSAGE_CENTER_KEY} from '../core/storage-keys.ts';

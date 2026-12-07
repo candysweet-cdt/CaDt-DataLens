@@ -6,7 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {classifyMarkdownLink, neutralizeLocalLinkTargets, resolveMarkdownLocalPath} from '../../src/core/markdown.ts';
+import {classifyMarkdownLink, neutralizeLocalLinkTargets, resolveMarkdownLocalPath} from '../../src/core/render/markdown.ts';
 
 test('外链 / 邮件 / 锚点 / 本地路径的归类', () => {
     assert.deepEqual(classifyMarkdownLink('https://gitee.com/candysweet-cdt/CaDt-DataLens'),

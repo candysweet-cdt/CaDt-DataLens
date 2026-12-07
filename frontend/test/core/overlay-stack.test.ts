@@ -4,7 +4,7 @@
 // consumesEsc false / 死层自愈 / onClose 异常按消费处理）、共享遮罩的 z 保留。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createOverlayStack, OVERLAY_TIERS } from '../../src/core/overlay-stack.ts';
+import { createOverlayStack, OVERLAY_TIERS } from '../../src/core/ui/overlay-stack.ts';
 
 // 手写 DOM 桩：只提供栈模块用到的面（isConnected / classList / style / contains / closest）。
 // opts 是 duck-typed 选项包（classes/isConnected/containsAll/closestResult/inlineZ），

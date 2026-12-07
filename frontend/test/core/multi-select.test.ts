@@ -6,7 +6,7 @@ import {
     filterMultiSelectItems,
     groupMultiSelectItems,
     toggleMultiSelectValue,
-} from '../../src/core/controls/multi-select.ts';
+} from '../../src/core/ui/controls/multi-select.ts';
 
 const items = [
     {value: 'p1|m1', label: 'deepseek-chat · 主账号', group: '主账号'},

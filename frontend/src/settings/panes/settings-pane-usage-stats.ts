@@ -2,7 +2,7 @@
 // 数据来自 Go 派生库快照（打开面板只查库，不扫会话文件）；ECharts 懒加载画趋势/环形图，
 // 热力图用 CSS Grid 手写（53 周 × 7 天，每日/每周/累计三种模式）。
 
-import {createSelect} from '../../core/form-controls.ts';
+import {createSelect} from '../../core/ui/form-controls.ts';
 import {escapeHtml} from '../../core/escape.ts';
 import {
     buildHeatmapModel,
@@ -753,8 +753,8 @@ export function createSettingsPaneUsageStats(deps?: any) {
         try {
             // 动态加载：ECharts 加载器与主题色工具都不进主 bundle（图表只在进本页时才需要）
             const [chartMod, visualMod] = await Promise.all([
-                import('../../core/chart-render.ts'),
-                import('../../core/visual-spec.ts'),
+                import('../../core/render/chart-render.ts'),
+                import('../../core/render/visual-spec.ts'),
             ]);
             colors = visualMod.resolveThemeColors();
             echarts = await chartMod.ensureEcharts();

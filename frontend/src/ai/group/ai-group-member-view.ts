@@ -2,7 +2,7 @@
 // 展示单个成员的实时流、上下文占用、私有过程（仅你可见）与发言记录，并提供
 // 请发言 / 静音 / 停止 / 打开群聊动作。挂载点由 bridge-group-member-view 提供（内容区标签页）。
 // 数据来自 runtime（subscribe + groupById / activeStreamOf / discussionSnapshot / store.privateRead）。
-import {createInput} from '../../core/form-controls.ts';
+import {createInput} from '../../core/ui/form-controls.ts';
 import {el} from '../../core/dom.ts';
 import {agentCapability} from '../agent/ai-agent-model.ts';
 import {STANCE_LABELS, stripHandoffMarker} from './ai-group-model.ts';

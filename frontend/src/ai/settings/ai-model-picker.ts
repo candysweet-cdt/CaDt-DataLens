@@ -3,8 +3,8 @@
 // 状态自持（弹层节点与文档监听器）；配置 / 会话 / 动作经 ctx 注入，档位与窗口计算
 // 直接复用 ai-config-model.js 的纯函数（单一来源）。
 import {iconSvg} from '../../core/icons.ts';
-import {overlayStack} from '../../core/overlay-stack.ts';
-import {createInput} from '../../core/form-controls.ts';
+import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {createInput} from '../../core/ui/form-controls.ts';
 import type {AIAppConfig, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AISettingsModelEntry, AISettingsProfile, AIUsageSnapshotPort} from './ai-settings-shapes.ts';

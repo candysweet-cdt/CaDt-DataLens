@@ -3,9 +3,9 @@
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
-import {validateJsonSchema} from '../../core/jsonschema.ts';
-import {buildJsonLineMap} from '../../core/jsonpath.ts';
-import {overlayStack} from '../../core/overlay-stack.ts';
+import {validateJsonSchema} from '../../core/json/jsonschema.ts';
+import {buildJsonLineMap} from '../../core/json/jsonpath.ts';
+import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {iconSvg} from '../../core/icons.ts';
 
 // 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。

@@ -15,16 +15,16 @@
 | 单行输入 | `createInput()` | `input.dlg-input` / `input.ai-settings-input` |
 | 多行输入 | `createTextarea()` | `textarea.dlg-input` / `textarea.ai-settings-input.ai-settings-textarea` |
 
-工厂在 `frontend/src/core/form-controls.ts`，返回 `{element, control}`：`element` 是要 append 进 DOM 的节点，`control` 是值真源（读 `.value` / `.checked` 用它）。下拉的 `control` 保留原生值与事件，页面挂载 `element`。
+工厂在 `frontend/src/core/ui/form-controls.ts`，返回 `{element, control}`：`element` 是要 append 进 DOM 的节点，`control` 是值真源（读 `.value` / `.checked` 用它）。下拉的 `control` 保留原生值与事件，页面挂载 `element`。
 
-动态原生下拉节点由 `core/form-controls.ts` 内部构造。
+动态原生下拉节点由 `core/ui/form-controls.ts` 内部构造。
 
 ## 2. 标准写法
 
 ### 动态创建
 
 ```js
-import {createSwitch, createCheckbox, createSelect, createInput, createTextarea} from '../core/form-controls.ts';
+import {createSwitch, createCheckbox, createSelect, createInput, createTextarea} from '../core/ui/form-controls.ts';
 
 const enabled = createSwitch({id: 'foo-enabled', checked: true, onChange: save});
 row.appendChild(enabled.element);          // 读值：enabled.control.checked
@@ -60,7 +60,8 @@ const prompt = createTextarea({id: 'foo-prompt', rows: 5, spellcheck: false});
 
 - `.set-switch`：隐藏原生 checkbox，用 `.set-switch-track` / `.set-switch-thumb` 自绘（`style.css` 约 9643 行）。
 - `.set-check`：紧凑行内复选框，label 内放原生 checkbox + 文字，外观沿用下方 `:where()` 全局兜底（不与 34×20 的开关混用）。
-- 下拉由 `core/controls/select-dropdown.ts` 提供触发器和全局选项浮层。选择会更新原生值源并派发 `input` / `change`，Esc 由弹层栈处理。动态下拉可传 `variant: 'compact'`，业务类追加到布局容器。
+- 下拉由 `core/ui/controls/select-dropdown.ts` 提供触发器和全局选项浮层。选择会更新原生值源并派发 `input` / `change`，Esc 由弹层栈处理。动态下拉可传 `variant: 'compact'`，业务类追加到布局容器。
+- **浮层宽度策略**：默认与触发器同宽，超长选项单行省略号 + 悬停补全（旧行为）。需要让浮层比触发器宽（触发器窄、选项是长句）时显式开启：动态 `createSelect({popWiden: true, popWidenMax: 1.5})`（`popWiden` 直接传数字即倍数），静态 `<select data-app-select data-pop-widen data-pop-widen-max="1.5" class="opt-select">`。开启后浮层按选项内容量宽，上限为触发器宽度 × 倍数（默认 1.5），超出部分改为**多行显示**而不是省略号截断；最终宽度仍受视口边界约束。
 - `.dlg-input` / `.ai-settings-input`：统一边框、圆角、常态与聚焦背景、外发光。
 - `.ai-settings-textarea`：多行编辑器的字体、行高、最小高度；聚焦保持常态背景，不整块铺色。
 - `--field-focus-bg` 统一取 `var(--hover)`（中性、随主题协调），11 个主题不许再各写硬编码色值。
@@ -81,7 +82,7 @@ const prompt = createTextarea({id: 'foo-prompt', rows: 5, spellcheck: false});
 
 - 对输入框等沿用 `applyCommon` 的工厂，`className` 会覆盖默认类。只传域内类（如 `ai-settings-input`）会丢掉 `.dlg-input` 的圆角 / 字号 / hover 边框 / focus 外发光，肉眼像「没用封装」（2026-11-22 定时任务对话框反馈）。要「封装外观 + 域内布局」就并列写 `'dlg-input ai-settings-input'`。
 - 不要给 `.set-switch` 的 label 里塞文字，也不要只写 `<input type="checkbox">` 配 `accent-color`——那仍是原生组件。
-- 不要在域模块里 `import main.js` 的绑定来造控件；`core/form-controls.js` 无 deps、不依赖声明顺序，可直接 import。
+- 不要在域模块里 `import main.js` 的绑定来造控件；`core/ui/form-controls.ts` 无 deps、不依赖声明顺序，可直接 import。
 - 不要手写 `innerHTML` 拼表单控件再事后补 class：字符串里的标签同样会被静态扫描抓到。
 - 下拉的 `className` 追加到容器。程序回填优先用 `setValue()` 或 `setOptions()`，用户选择通过 `change` 通知业务。
 - **主副标题选项**：给 `<option>` 加 `data-subtitle`，`option.text` 写主标题（同时是触发器显示值），`settings-select.js` 会渲染成两行（`.ss-opt-rich` + `.ss-main` / `.ss-sub`）。没有该属性的选项保持单行，完全向后兼容；不要把「名字 · 描述」再拼进一个字符串里让它被截断。

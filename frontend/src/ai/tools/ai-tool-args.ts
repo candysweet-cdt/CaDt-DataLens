@@ -1,9 +1,9 @@
 // 工具调用参数规范化：保证发给 API 的 arguments 一定是合法 JSON 对象。
 // 模型偶发在参数末尾多写一个 } 或截断，非法文本一旦进入会话历史，
 // 之后每一轮请求都会被后端校验拒收，所以存储与发送两端都要过这一层。
-import {repairJson} from '../../core/jsonrepair.ts';
-import {parseJson} from '../../core/json-safe.ts';
-import {WIDGET_LANGS} from '../../core/visual-spec.ts';
+import {repairJson} from '../../core/json/jsonrepair.ts';
+import {parseJson} from '../../core/json/json-safe.ts';
+import {WIDGET_LANGS} from '../../core/render/visual-spec.ts';
 
 // 识别「可视化围栏语言被误发成工具名」：模型偶尔把 ```svg / ```mermaid / ```graph
 // 等正文围栏标记当成 function_call 的名字发出去（截图里还见过 svg</arg_value:xxx> 这种

@@ -10,7 +10,7 @@ import {initPluginRuntime, loadPlugins} from '../../plugin/plugins.ts';
 import {isPluginViewMode, pluginViewLabel, pluginViewOptions, pluginViewUnavailable} from '../../plugin/registries/plugin-viewers.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {aceModeFor, formats} from '../../core/formats.ts';
-import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '../../core/markdown.ts';
+import {createMarkdownRenderer, decodeMermaidSource, encodeMermaidSource} from '../../core/render/markdown.ts';
 
 import {createWritingMode} from './writing-mode.ts';
 import {createMarkdownMermaid} from '../markdown-mermaid.ts';

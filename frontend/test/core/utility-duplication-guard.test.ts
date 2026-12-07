@@ -36,8 +36,8 @@ const RULES = [
             'ai/core/ai-persona.ts': 'escapeXmlText 是给模型看的 XML 转义（&<>，无引号），非 HTML innerHTML',
             'bridge/memo/memo-docx.ts': 'escapeXml 是 docx XML 转义（&<>），非 HTML',
             'plugin/context/plugin-context.ts': 'escapeAttr/escapeClosingTag 是插件上下文防注入转义，非 HTML',
-            'core/layout-render.ts': 'graph 关系图 SVG 文本转义，图表产物',
-            'core/wordcloud-render.ts': '词云 SVG 文本转义，图表产物',
+            'core/render/layout-render.ts': 'graph 关系图 SVG 文本转义，图表产物',
+            'core/render/wordcloud-render.ts': '词云 SVG 文本转义，图表产物',
         },
     },
     {

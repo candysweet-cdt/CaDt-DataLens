@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {readdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {AI_BUILTIN_SKILLS, aiCtxBannerShow, aiCtxBannerState, aiEstimateToolsTokens, aiFindAttachedImageByRef, aiFormatBytes, aiFormatDuration, aiFormatIsoOffset, aiFormatLiveDuration, aiImageExt, aiImageFromSrc, aiImageSrc, aiIsContextOverflowError, aiLocalTimeZone, aiMsgActionsStepMode, aiScopeOf, APPROVAL_LOST_TEXT, ASK_LOST_TEXT, ENV_ASK_LOST_TEXT, TOOL_INTERRUPTED_TEXT} from '../../../src/ai/core/ai-constants.ts';
-import {VISUAL_RULES} from '../../../src/core/visual-spec.ts';
+import {VISUAL_RULES} from '../../../src/core/render/visual-spec.ts';
 import {appActionSkillText} from '../../../src/ai/core/app-action-catalog.ts';
 
 test('aiImageFromSrc: 与 aiImageSrc 往返一致', () => {

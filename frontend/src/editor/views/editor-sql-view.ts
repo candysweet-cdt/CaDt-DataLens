@@ -3,7 +3,7 @@
 //
 // deps 经 Object.create 委托继承 editor-groups 的 getter 集，另接
 // updateStatus（核心）与 exitSplitView（分屏预览域）的转发箭头。
-import {createSelect} from '../../core/form-controls.ts';
+import {createSelect} from '../../core/ui/form-controls.ts';
 
 // 边界动态数据（doc / SQL 结果 / 导入信息）按读写字段收窄。
 type Dict = Record<string, any>;

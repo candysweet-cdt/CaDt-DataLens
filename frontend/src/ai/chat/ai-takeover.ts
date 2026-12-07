@@ -4,7 +4,7 @@
 // classifyVerdictRows/askNavAction 纯函数留守（ai-takeover.test.ts）；
 // approvalTakeoverKey/Collapsed、dismissedPlanApproval、stickBottom 经访问器读写（核心域他处亦写）。
 import {iconSvg} from '../../core/icons.ts';
-import {createSwitch, createCheckbox} from '../../core/form-controls.ts';
+import {createSwitch, createCheckbox} from '../../core/ui/form-controls.ts';
 import {humanSizeBytes} from '../tools/ai-file-tools.ts';
 import {AI_WRITE_SCOPES, AI_DELETE_BULK_WARN, AI_DELETE_SIZE_ASK} from '../core/ai-constants.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';

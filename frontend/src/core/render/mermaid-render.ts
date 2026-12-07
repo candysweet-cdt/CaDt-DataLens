@@ -3,7 +3,7 @@
 // 按需加载引擎，按当前界面配色生成静态 SVG，经 strict 模式和 DOMPurify 净化。
 
 import DOMPurify from 'dompurify';
-import {newId} from './id.ts';
+import {newId} from '../id.ts';
 import {resolveChartColors, svgSanitizeConfig} from './visual-spec.ts';
 import {createLruCache} from './render-cache.ts';
 

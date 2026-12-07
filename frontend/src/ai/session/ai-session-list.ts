@@ -10,7 +10,7 @@
 // 本文件继续转导出 model 的全部符号，既有 import 点零改动；后续可直接从 model 引入。
 
 import {iconSvg} from '../../core/icons.ts';
-import {renderEmptyState} from '../../core/empty-state.ts';
+import {renderEmptyState} from '../../core/ui/empty-state.ts';
 import {aiTextOf, aiFormatSessionTime, aiFormatBytes, describeAISchedule, AI_SESSION_READ_LIMIT} from '../core/ai-constants.ts';
 import {sessionActivityTs} from './ai-session-store.ts';
 import {isTransientSession} from './ai-session-scope.ts';

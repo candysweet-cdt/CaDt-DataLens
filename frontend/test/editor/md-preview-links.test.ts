@@ -19,7 +19,7 @@ const splitSrc = readFileSync(join(srcRoot, 'editor/views/editor-split-preview.t
 const readingSrc = readFileSync(join(srcRoot, 'reading/reading.ts'), 'utf8');
 const readingRenderSrc = readFileSync(join(srcRoot, 'reading/reading-render.ts'), 'utf8');
 const menusSrc = readFileSync(join(srcRoot, 'editor/menus/editor-menus.ts'), 'utf8');
-const mdSrc = readFileSync(join(srcRoot, 'core/markdown.ts'), 'utf8');
+const mdSrc = readFileSync(join(srcRoot, 'core/render/markdown.ts'), 'utf8');
 const appCss = readFileSync(join(srcRoot, 'styles/app.css'), 'utf8');
 const readingCss = readFileSync(join(srcRoot, 'reading.css'), 'utf8');
 
@@ -32,7 +32,7 @@ function slice(text: string, signature: string, nextSignature: string | null = n
 }
 
 test('编辑器预览：外链优先内置浏览器，本地相对链接走打开族', () => {
-    assert.ok(splitSrc.includes("classifyMarkdownLink, neutralizeLocalLinkTargets, resolveMarkdownLocalPath} from '../../core/markdown.ts'"),
+    assert.ok(splitSrc.includes("classifyMarkdownLink, neutralizeLocalLinkTargets, resolveMarkdownLocalPath} from '../../core/render/markdown.ts'"),
         '必须复用 core/markdown.ts 的链接判定');
     const clickBody = slice(splitSrc, "wrap.addEventListener('click', (e: any) => {", 'function renderMarkdownPreview');
     assert.ok(clickBody.includes('classifyMarkdownLink('), 'click 必须按归类结果分派');
@@ -63,7 +63,7 @@ test('渲染后剥掉本地链接的 href（不让 WebView2 解析成 wails.loca
 });
 
 test('阅读模式：同样把 Markdown 链接算进来', () => {
-    assert.ok(readingSrc.includes("from '../core/markdown.ts'"), '阅读模式必须复用同一套判定');
+    assert.ok(readingSrc.includes("from '../core/render/markdown.ts'"), '阅读模式必须复用同一套判定');
     const clickBody = slice(readingSrc, 'els.reader.addEventListener(\'click\', (e: any) => {', '// 阅读区右键菜单');
     assert.ok(clickBody.includes('classifyMarkdownLink('), '阅读区点击必须按归类结果分派');
     assert.ok(clickBody.includes("link.getAttribute('data-md-href')"), '本地链接的 href 已被搬走，click 必须读 data-md-href');

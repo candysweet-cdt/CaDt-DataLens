@@ -7,7 +7,7 @@ import {
     simpleLayeredLayout,
     validateGraphSpec,
     GRAPH_LIMITS,
-} from '../../src/core/layout-render.ts';
+} from '../../src/core/render/layout-render.ts';
 
 const COLORS = {
     text: '#1f2328', muted: '#6b7280', panel: '#f4f6f8', panel2: '#fff', bg: '#eef1f5',

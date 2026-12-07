@@ -10,12 +10,12 @@
 // - 页面级浮层（detailDrawer）经 overlay-stack 注册，Esc 由栈序分发，不自挂全局监听。
 // - 颜色只用主题变量（--panel2/--border/--text/--muted/--accent/--on-accent/--green/--red/--warn）。
 
-import {createInput} from './form-controls.ts';
-import {createBadge} from './badge.ts';
+import {createInput} from './ui/form-controls.ts';
+import {createBadge} from './ui/badge.ts';
 import {copyTextToClipboard} from './clipboard.ts';
 import {randomIdSuffix} from './id.ts';
 import {iconSvg} from './icons.ts';
-import {overlayStack} from './overlay-stack.ts';
+import {overlayStack} from './ui/overlay-stack.ts';
 
 /**
  * 页头：标题 + 一句话说明 + 右侧主操作区。

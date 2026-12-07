@@ -3,7 +3,7 @@
 // 会话经 db-sessions.js 共享：关标签页只关视图不断会话；会话失效/断开时面板给出重连入口。
 
 import {iconSvg} from '../../core/icons.ts';
-import {createTextarea} from '../../core/form-controls.ts';
+import {createTextarea} from '../../core/ui/form-controls.ts';
 import {createDbQueryEditor} from '../query/db-query-editor.ts';
 import {createDbTablePane} from '../grid/db-table-grid.ts';
 import {createDbRedisKeyPane} from './db-redis-view.ts';

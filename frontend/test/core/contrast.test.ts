@@ -9,7 +9,7 @@
 // 但必须登记进 SKIPPED 并写理由，否则直接红——不让「解析失败」变成静默放行。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {BUILTIN_UI_THEMES} from '../../src/core/theme-model.ts';
+import {BUILTIN_UI_THEMES} from '../../src/core/theme/theme-model.ts';
 
 type Rgba = [number, number, number, number]; // r,g,b ∈ 0..255；a ∈ 0..1
 

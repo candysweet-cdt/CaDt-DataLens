@@ -1,9 +1,9 @@
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {defineConfig} from 'vite';
-import {compileBuiltInThemeCss, legacyThemeMap} from './src/core/theme-model.js';
+import {compileBuiltInThemeCss, legacyThemeMap} from './src/core/theme/theme-model.js';
 
-const themeDefinitions = JSON.parse(readFileSync(new URL('./src/core/themes.json', import.meta.url), 'utf8'));
+const themeDefinitions = JSON.parse(readFileSync(new URL('./src/core/theme/themes.json', import.meta.url), 'utf8'));
 const builtInThemeCss = compileBuiltInThemeCss(themeDefinitions);
 const themeBootstrap = JSON.stringify({defaultTheme: 'dark', legacyThemes: legacyThemeMap(themeDefinitions)});
 

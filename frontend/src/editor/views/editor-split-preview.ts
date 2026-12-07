@@ -8,7 +8,7 @@
 import {iconSvg} from '../../core/icons.ts';
 import {imagePickPoint, formatColorHex, formatColorRgb} from '../../core/image-pick.ts';
 import {formatBytes} from '../../core/humanize.ts';
-import {classifyMarkdownLink, neutralizeLocalLinkTargets, resolveMarkdownLocalPath} from '../../core/markdown.ts';
+import {classifyMarkdownLink, neutralizeLocalLinkTargets, resolveMarkdownLocalPath} from '../../core/render/markdown.ts';
 
 // 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。
 interface SplitPreviewDeps {

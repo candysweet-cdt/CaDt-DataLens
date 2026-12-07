@@ -18,8 +18,8 @@
 //      target="_blank"，不拦就会弹一个裸 WebView2 窗口）。
 import {iconSvg} from '../../core/icons.ts';
 import {aiFormatDateTime} from '../core/ai-constants.ts';
-import {overlayStack} from '../../core/overlay-stack.ts';
-import {placePopover} from '../../core/popover-position.ts';
+import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {placePopover} from '../../core/ui/popover-position.ts';
 
 type SessionLike = any;
 type MessageLike = any;

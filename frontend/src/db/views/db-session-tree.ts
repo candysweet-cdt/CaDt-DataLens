@@ -7,7 +7,7 @@
 // 清单分组（按 kind）沿用 db-ui 原语义：内置类型固定序在前，插件按显示名排。
 
 import {iconSvg} from '../../core/icons.ts';
-import {createInput} from '../../core/form-controls.ts';
+import {createInput} from '../../core/ui/form-controls.ts';
 import {
     kindLabel, rowEstimateLabel, buildDDL,
     redisPrefixTree, redisGroupPrefix, redisKeyDisplayName, redisTTLLabel, REDIS_KEY_SEP,

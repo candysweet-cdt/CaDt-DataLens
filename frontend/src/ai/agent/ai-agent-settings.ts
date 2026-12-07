@@ -4,10 +4,10 @@
 // 仿生成条目编辑器），表单控件一律走 core/form-controls.js 工厂（表单控件硬规范）。数据层在 ai-agent-model.js；
 // agents[] 存 ai-config.json（panel 归一化后即真源，本模块就地改 + saveAIConfig）。
 
-import {createInput, createSelect, createSwitch, createTextarea} from '../../core/form-controls.ts';
+import {createInput, createSelect, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {overlayStack} from '../../core/overlay-stack.ts';
-import {placePopover} from '../../core/popover-position.ts';
+import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {placePopover} from '../../core/ui/popover-position.ts';
 import {aiNowId} from '../core/ai-constants.ts';
 import {modelRefLabel} from '../core/ai-config-model.ts';
 import {REPLY_STYLES} from '../core/ai-persona.ts';

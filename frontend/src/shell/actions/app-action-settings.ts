@@ -5,7 +5,7 @@
 // set_setting_row / cognition_toggle 的审批通道走 ctx.requestActionApproval（runAppAction 透传）。
 import {APP_PAGES} from '../../core/app-pages.ts';
 import {APP_SETTING_RULES} from '../../core/setting-rules.ts';
-import {themeRegistry} from '../../core/theme-registry.ts';
+import {themeRegistry} from '../../core/theme/theme-registry.ts';
 import {CODE_STYLE_AUTO} from '../../settings/controls/code-styles.ts';
 import {buildActionApprovalSpec} from '../../core/action-approval-spec.ts';
 type AnyFn = (...args: any[]) => any;

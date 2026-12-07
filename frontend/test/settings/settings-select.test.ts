@@ -1,7 +1,7 @@
 // settings-select 纯函数测试：浮层定位（向下 / 向上翻转、触底限高、视口边界）+ 截断 tooltip 文本组装。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {SS_POP_LIMITS, computePopWidth, computePopGeometry, optionLabelParts, tipTextFromSpans} from '../../src/core/controls/select-dropdown.ts';
+import {SS_POP_LIMITS, SS_POP_WIDEN_DEFAULT, computePopWidth, computePopGeometry, optionLabelParts, tipTextFromSpans, widenRatioOf} from '../../src/core/ui/controls/select-dropdown.ts';
 
 test('optionLabelParts：data-subtitle 决定两行，普通选项仍是单行', () => {
     // 选项桩只要 text / dataset，不是完整 HTMLOptionElement → 放宽实参
@@ -110,6 +110,47 @@ test('视口过窄时宽度受视口约束，不溢出屏幕', () => {
     const w = computePopWidth(rect(10, 10, 500), narrow);
     assert.equal(w, narrow.width - edge * 2);
     assert.ok(w <= narrow.width - edge * 2);
+});
+
+test('computePopWidth：默认不超宽；允许后按内容取宽，封顶触发器宽度 × 倍数', () => {
+    const r = rect(100, 10, 200);
+    // 默认即使量到更宽的内容也不放宽（旧行为保持不变）
+    assert.equal(computePopWidth(r, viewport, SS_POP_LIMITS, {contentWidth: 500}), 200);
+    // 允许 1.5 倍：内容 260 → 260；内容 500 → 封顶 300
+    assert.equal(computePopWidth(r, viewport, SS_POP_LIMITS, {contentWidth: 260, widenRatio: 1.5}), 260);
+    assert.equal(computePopWidth(r, viewport, SS_POP_LIMITS, {contentWidth: 500, widenRatio: 1.5}), 300);
+    // 内容比触发器窄：仍不窄于触发器；倍数 ≤1 视为关闭
+    assert.equal(computePopWidth(r, viewport, SS_POP_LIMITS, {contentWidth: 120, widenRatio: 1.5}), 200);
+    assert.equal(computePopWidth(r, viewport, SS_POP_LIMITS, {contentWidth: 500, widenRatio: 1}), 200);
+    // 没有量到内容宽度时退回触发器宽度
+    assert.equal(computePopWidth(r, viewport, SS_POP_LIMITS, {widenRatio: 1.5}), 200);
+});
+
+test('computePopWidth：超宽后仍受视口约束（窄触发器先落到 minWidth 下限）', () => {
+    const narrow = {width: 400, height: 600};
+    assert.equal(computePopWidth(rect(10, 10, 300), narrow, SS_POP_LIMITS, {contentWidth: 900, widenRatio: 1.5}),
+        narrow.width - edge * 2);
+    // 触发器 80px < minWidth 160：80 × 1.5 仍低于最小宽度，宽度就是 160（不会比最小宽度更窄）
+    assert.equal(computePopWidth(rect(10, 10, 80), viewport, SS_POP_LIMITS, {contentWidth: 900, widenRatio: 1.5}), 160);
+});
+
+test('computePopGeometry：超宽宽度参与左边界收敛，浮层不越出视口', () => {
+    const r = rect(1180, 300, 200);
+    const g = computePopGeometry(r, viewport, 300, SS_POP_LIMITS, {contentWidth: 280, widenRatio: 1.5});
+    assert.equal(g.width, 280);
+    assert.ok(g.left >= edge);
+    assert.ok(g.left + g.width <= viewport.width - edge);
+});
+
+test('widenRatioOf：只有声明 data-pop-widen 才开启，倍数非法回落默认值', () => {
+    const sel = (attrs: Record<string, string>) => ({getAttribute: (k: string) => attrs[k] ?? null});
+    assert.equal(widenRatioOf(sel({}) as any), 0);
+    assert.equal(widenRatioOf(sel({'data-pop-widen': 'false'}) as any), 0);
+    assert.equal(widenRatioOf(sel({'data-pop-widen': '0'}) as any), 0);
+    assert.equal(widenRatioOf(sel({'data-pop-widen': ''}) as any), SS_POP_WIDEN_DEFAULT);
+    assert.equal(widenRatioOf(sel({'data-pop-widen': '', 'data-pop-widen-max': '2.5'}) as any), 2.5);
+    assert.equal(widenRatioOf(sel({'data-pop-widen': '', 'data-pop-widen-max': 'abc'}) as any), SS_POP_WIDEN_DEFAULT);
+    assert.equal(widenRatioOf(sel({'data-pop-widen': '', 'data-pop-widen-max': '0.5'}) as any), SS_POP_WIDEN_DEFAULT);
 });
 
 test('几何结果在所有常规视口下都不越界', () => {

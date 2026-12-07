@@ -2,8 +2,8 @@
 // renderEchartsToSvg 依赖浏览器（window.echarts / SSR），由浏览器冒烟覆盖，不在 node --test 跑。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {applyThemeToOption, contrastRatio, enforceReadableText, validateEchartsOption} from '../../src/core/chart-render.ts';
-import {resolveChartColors} from '../../src/core/visual-spec.ts';
+import {applyThemeToOption, contrastRatio, enforceReadableText, validateEchartsOption} from '../../src/core/render/chart-render.ts';
+import {resolveChartColors} from '../../src/core/render/visual-spec.ts';
 
 const LIGHT_PALETTE = resolveChartColors(null, false);
 const DARK_PALETTE = resolveChartColors(null, true);

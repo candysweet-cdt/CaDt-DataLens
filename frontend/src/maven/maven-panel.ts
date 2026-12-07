@@ -4,8 +4,8 @@
 // MavenProjectInfo，数据命令经 MavenData（原始文本，前端解析）；执行走运行通道 runCommand。
 
 import {iconSvg} from '../core/icons.ts';
-import {createSwitch, createInput} from '../core/form-controls.ts';
-import {overlayStack} from '../core/overlay-stack.ts';
+import {createSwitch, createInput} from '../core/ui/form-controls.ts';
+import {overlayStack} from '../core/ui/overlay-stack.ts';
 import {
     MAVEN_LIFECYCLE,
     MAVEN_FLAG_DEFS,

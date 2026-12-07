@@ -7,7 +7,7 @@
 
 import {appPageGroups} from '../core/app-pages.ts';
 import {el} from '../core/dom.ts';
-import {renderEmptyState} from '../core/empty-state.ts';
+import {renderEmptyState} from '../core/ui/empty-state.ts';
 import {iconSvg} from '../core/icons.ts';
 
 type NavItem = { id?: string; label?: string; icon?: string; desc?: string; group?: string; hint?: string; run?: () => void; };

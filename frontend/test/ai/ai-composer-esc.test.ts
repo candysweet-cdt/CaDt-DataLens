@@ -14,7 +14,7 @@ const read = (rel) => readFileSync(join(SRC, rel), 'utf8');
 
 test('ai-composer.js：Escape 状态机实例 + keydown 登记先于 IME 早退', () => {
     const src = read('ai/chat/ai-composer.ts');
-    assert.match(src, /import \{createShiftDoubleTap\} from '\.\.\/\.\.\/core\/shift-double-tap\.ts';/,
+    assert.match(src, /import \{createShiftDoubleTap\} from '\.\.\/\.\.\/core\/ui\/shift-double-tap\.ts';/,
         '判定器单一来源，不复制状态机');
     assert.match(src, /createShiftDoubleTap\(\{key: 'Escape'\}\)/, '键位参数化成 Escape');
     const fn = src.match(/function handleComposerKey\(e: any\) \{[\s\S]*?\n    \}/);

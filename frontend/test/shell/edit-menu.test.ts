@@ -3,7 +3,7 @@
 // 出手时 preventDefault + 打开应用编辑菜单——WebView2 原生编辑菜单由此全局消失。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {openEditMenu, editableHasSelection, execEditable, pasteTextIntoEditable, bindEditableContextMenuFallback} from '../../src/core/edit-menu.ts';
+import {openEditMenu, editableHasSelection, execEditable, pasteTextIntoEditable, bindEditableContextMenuFallback} from '../../src/core/ui/edit-menu.ts';
 
 // 轻量 DOM 桩：模块只在 window 缺 select 能力时才摸 window.getSelection
 // lib.dom 的 window / document 是完整接口，桩只是 duck-typed 子集，故整块替换。

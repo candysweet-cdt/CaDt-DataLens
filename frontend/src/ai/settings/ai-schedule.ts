@@ -2,7 +2,7 @@
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移；
 // sessions 为重赋值 let 且模块内只读，经 getSessions() 访问。
 import {iconSvg} from '../../core/icons.ts';
-import {createInput, createSelect, createTextarea} from '../../core/form-controls.ts';
+import {createInput, createSelect, createTextarea} from '../../core/ui/form-controls.ts';
 import {pageHeader, commandBar, filterChips, statusBadge, stateBlock, relativeTime, copyButton} from '../../core/ui-kit.ts';
 import {describeAISchedule, aiFormatLocalMs, aiClampInt, aiTextOf} from '../core/ai-constants.ts';
 import {kvGet, kvSet} from '../../core/kv-store.ts';

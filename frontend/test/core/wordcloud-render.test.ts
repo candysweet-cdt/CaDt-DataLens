@@ -10,7 +10,7 @@ import {
     sizedWords,
     validateWordCloudSpec,
     WORDCLOUD_LIMITS,
-} from '../../src/core/wordcloud-render.ts';
+} from '../../src/core/render/wordcloud-render.ts';
 
 const COLORS = {
     text: '#1f2328', muted: '#6b7280', panel: '#f4f6f8', panel2: '#fff', bg: '#eef1f5',

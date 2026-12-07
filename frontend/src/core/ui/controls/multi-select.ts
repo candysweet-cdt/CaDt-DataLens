@@ -7,7 +7,7 @@
 // 值真源：内部 Set（value 串集合）；对外 get value 返回按 items 顺序排列的数组副本。
 
 import {createCheckbox, createInput} from '../form-controls.ts';
-import {iconSvg} from '../icons.ts';
+import {iconSvg} from '../../icons.ts';
 import {scoreMatch} from '../completion.ts';
 import {placePopover} from '../popover-position.ts';
 import {overlayStack} from '../overlay-stack.ts';

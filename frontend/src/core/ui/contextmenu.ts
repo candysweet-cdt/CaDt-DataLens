@@ -1,6 +1,6 @@
-import {el} from '../core/dom.ts';
-import {iconSvg, renderMenuIcon} from '../core/icons.ts';
-import {overlayStack} from '../core/overlay-stack.ts';
+import {el} from '../dom.ts';
+import {iconSvg, renderMenuIcon} from '../icons.ts';
+import {overlayStack} from './overlay-stack.ts';
 
 // 菜单左上角定位（纯函数，便于单测）：anchorAbove 有值时菜单底边贴锚点顶边（留 gap），
 // 否则用调用方给的 x / y；最后统一夹进视口（menus 比视口还大时靠 margin 兜底）。

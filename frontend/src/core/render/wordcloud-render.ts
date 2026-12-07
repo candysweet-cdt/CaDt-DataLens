@@ -6,7 +6,7 @@
 
 import {resolveThemeColors} from './visual-spec.ts';
 import {createLruCache} from './render-cache.ts';
-import {createLogger} from './logger.ts';
+import {createLogger} from '../logger.ts';
 
 const log = createLogger('wordcloud');
 

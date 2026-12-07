@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {computeMenuPosition} from '../../src/core/contextmenu.ts';
+import {computeMenuPosition} from '../../src/core/ui/contextmenu.ts';
 
 test('computeMenuPosition：上翻锚定贴锚点顶边，留 6px 间隙', () => {
     const pos = computeMenuPosition({

@@ -13,7 +13,7 @@
 //   arch-policy R2 禁止直接 import，只能由组合根注入。
 import {formatDefs, defaultFormatSettings} from '../../core/format-settings.ts';
 import {normalizeScratchExt} from '../../core/scratch.ts';
-import {migrateLegacyTheme} from '../../core/theme-model.ts';
+import {migrateLegacyTheme} from '../../core/theme/theme-model.ts';
 import {normalizeMdPreviewWidth} from '../../core/md-preview-width.ts';
 import {isValidKeyStyleId, DEFAULT_KEY_STYLE} from '../../core/keybindings.ts';
 import {WRITING_FONTS, WRITING_PAPERS} from '../../core/writing.ts';

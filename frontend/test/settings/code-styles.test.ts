@@ -9,7 +9,7 @@ import {
     CODE_STYLE_AUTO, CODE_STYLES, CODE_TOKEN_VARS, EDITOR_CHROME_VARS, LEGACY_THEMES,
     currentCodeStyleName, effectiveCodeStyleId, isValidCodeStyleId, migrateLegacyTheme,
 } from '../../src/settings/controls/code-styles.ts';
-import {compileBuiltInThemeCss} from '../../src/core/theme-model.ts';
+import {compileBuiltInThemeCss} from '../../src/core/theme/theme-model.ts';
 import {readAllStyles} from '../_helpers/css.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));

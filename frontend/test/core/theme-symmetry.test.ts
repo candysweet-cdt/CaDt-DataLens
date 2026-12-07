@@ -12,12 +12,12 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {BUILTIN_UI_THEMES} from '../../src/core/theme-model.ts';
+import {BUILTIN_UI_THEMES} from '../../src/core/theme/theme-model.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FRONTEND = join(HERE, '..', '..');
 const LIGHT_CSS = join(FRONTEND, 'src', 'styles', 'theme-light.css');
-const THEMES_JSON = join(FRONTEND, 'src', 'core', 'themes.json');
+const THEMES_JSON = join(FRONTEND, 'src', 'core', 'theme', 'themes.json');
 
 /** 非 AI 浅色选择器补丁上限（方案 §3.4 的验收口径）。 */
 const NON_AI_LIGHT_LIMIT = 10;

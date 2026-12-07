@@ -3,7 +3,7 @@
 // 发起会话、来源与危险度（低/中/高）一眼可核对；一次性授权，不提供「记住」。
 // ctx 与 ai-takeover 同源（el / decideApproval / takeover 访问器），分发器经 extras 惰性注入。
 import {iconSvg} from '../../core/icons.ts';
-import {createCheckbox} from '../../core/form-controls.ts';
+import {createCheckbox} from '../../core/ui/form-controls.ts';
 
 const RISK_LABELS = {low: '低风险', medium: '中风险', high: '高风险'};
 

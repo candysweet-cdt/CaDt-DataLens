@@ -7,7 +7,7 @@
 //
 // 与 bridge-cli-convert.ts 的区别：转换模式在启动早期直接 return（不需要面板），无头运行
 // 必须等 AI 面板就绪，所以它只「登记并异步推进」，不接管启动流程。
-import {parseJson} from '../../core/json-safe.ts';
+import {parseJson} from '../../core/json/json-safe.ts';
 
 type AgentRequest = {
     version?: number;

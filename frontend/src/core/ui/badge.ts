@@ -2,7 +2,7 @@
 // 基类与五档语义色的样式都在 style.css 的 .mi-badge 段（基类即 accent 档）；
 // 这里只负责按 tone 拼类名，不内置任何文案或图标。
 
-import {el} from './dom.ts';
+import {el} from '../dom.ts';
 
 /**
  * 胶囊徽标。tone：accent（默认，可省略）/ success / warn / danger / muted。

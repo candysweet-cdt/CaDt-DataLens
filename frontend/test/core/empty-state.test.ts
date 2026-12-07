@@ -1,7 +1,7 @@
 // empty-state.js：空状态占位工厂测试（轻量 DOM 桩，套路同 form-controls-factory）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {renderEmptyState} from '../../src/core/empty-state.ts';
+import {renderEmptyState} from '../../src/core/ui/empty-state.ts';
 
 function fakeEl(tag) {
     return {

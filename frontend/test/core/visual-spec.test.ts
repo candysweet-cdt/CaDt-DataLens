@@ -2,7 +2,7 @@
 // resolveThemeColors 依赖 DOM 的分支在 node --test 里走不到（无 document），正好覆盖兜底路径。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createMermaidConfig} from '../../src/core/mermaid-render.ts';
+import {createMermaidConfig} from '../../src/core/render/mermaid-render.ts';
 import {
     SHADOW_STYLE,
     VISUAL_BUDGET,
@@ -12,7 +12,7 @@ import {
     resolveChartColors,
     resolveThemeColors,
     svgSanitizeConfig,
-} from '../../src/core/visual-spec.ts';
+} from '../../src/core/render/visual-spec.ts';
 
 test('SHADOW_STYLE 与历史字符串逐字节一致（阶段 1 纯重构红线）', () => {
     assert.equal(SHADOW_STYLE, [

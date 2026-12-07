@@ -9,7 +9,7 @@
 // control 是值真源（原生控件）——沿用 settings-select「原生控件仍是值真源」的惯例。
 // 下拉由 core 的共享浮层接管，业务只挂 element、通过 control 读取值和接收事件。
 
-import {iconSvg} from './icons.ts';
+import {iconSvg} from '../icons.ts';
 import {attachSelectDropdown, refreshSelect} from './controls/select-dropdown.ts';
 
 const CONTROL_CLASS = {
@@ -131,6 +131,16 @@ export function createSelect(o: Record<string, any> = {}) {
     delete attrs['data-tip'];
     if (Object.keys(attrs).length) opts.attrs = attrs;
     applyCommon(control, {...opts, className: ['opt-select', o.variant === 'compact' && 'set-select-compact', o.className].filter(Boolean).join(' ')});
+    // 弹层宽度策略：popWiden（默认 false）允许浮层比触发器宽，popWidenMax 是倍数上限（默认 1.5）；
+    // popWiden 直接传数字时即倍数。开启后选项文本换行，不再用省略号截断。
+    // 落成 data 属性，和静态 HTML 的 data-pop-widen / data-pop-widen-max 共用一套读取逻辑。
+    if (o.popWiden === true || (typeof o.popWiden === 'number' && o.popWiden > 1)) {
+        const ratio = o.popWidenMax != null
+            ? Number(o.popWidenMax)
+            : (typeof o.popWiden === 'number' ? o.popWiden : 1.5);
+        control.setAttribute('data-pop-widen', '');
+        if (Number.isFinite(ratio) && ratio > 1) control.setAttribute('data-pop-widen-max', String(ratio));
+    }
     const element = document.createElement('div');
     element.appendChild(control);
     const setValue = (value: string | number) => { control.value = String(value); };

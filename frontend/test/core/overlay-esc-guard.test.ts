@@ -21,7 +21,7 @@ const ESCAPE_LOCAL_WHITELIST = {
     // 全局键链宿主：Esc 分支本身已是弹层栈分发 + 空栈守卫兜底，不是弹层自管监听
     'main.ts': '全局键链（分发器宿主 + Shift+Esc dock 关闭）',
     // 气泡不进弹层栈（跟随指针的转瞬浮层）：任何 Esc 顺手隐藏且不消费事件
-    'core/tooltip.ts': 'tooltip 非栈成员：任何 Esc 顺手藏气泡，不 preventDefault',
+    'core/ui/tooltip.ts': 'tooltip 非栈成员：任何 Esc 顺手藏气泡，不 preventDefault',
     // 面板层叠上下文内自管的小浮层（栈消费时被抢占、栈空时自关，见 AGENTS.md）
     // ：这个 Esc 监听随 bindPanelInteractions 后段搬进独立模块
     'ai/panel/ai-panel-popover-bindings.ts': '面板内 ctx/changes pop：面板层叠上下文内自管（共用一次 pointerdown/keydown）',

@@ -12,8 +12,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { resolveTipDelay, parseTipActions, resolveScrollAction, tipPosition, SHOW_DELAY_MS, RESHOW_DELAY_MS } from '../../src/core/tooltip.ts';
-import {BUILTIN_UI_THEMES} from '../../src/core/theme-model.ts';
+import { resolveTipDelay, parseTipActions, resolveScrollAction, tipPosition, SHOW_DELAY_MS, RESHOW_DELAY_MS } from '../../src/core/ui/tooltip.ts';
+import {BUILTIN_UI_THEMES} from '../../src/core/theme/theme-model.ts';
 import {readAllStyles} from '../_helpers/css.ts';
 
 const css = readAllStyles();
@@ -106,12 +106,12 @@ test('data-tip-actions 上限约束：最多 3 条，label 截断防溢出版面
 });
 
 test('气泡渲染绝不走 innerHTML——data-tip/data-tip-actions 是文本不是 HTML（硬要求）', () => {
-    const src = readFileSync(new URL('../../src/core/tooltip.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../src/core/ui/tooltip.ts', import.meta.url), 'utf8');
     assert.ok(!/\.innerHTML\s*=|insertAdjacentHTML|document\.write/.test(src), 'tooltip.js 里出现 HTML 写入会把 data-tip / actions 当 HTML 执行（注释里提「innerHTML」不算，只卡赋值/写入）');
 });
 
 test('两段式气泡（data-tip-title）标题与描述都经 textContent 写入', () => {
-    const src = readFileSync(new URL('../../src/core/tooltip.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../src/core/ui/tooltip.ts', import.meta.url), 'utf8');
     assert.match(src, /data-tip-title/, '缺少两段式气泡的标题读取');
     // renderTipContent 里标题/描述节点都必须走 textContent
     const block = src.match(/function renderTipContent\([\s\S]*?\n\}/);

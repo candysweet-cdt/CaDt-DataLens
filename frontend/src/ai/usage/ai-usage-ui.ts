@@ -7,7 +7,7 @@
 // 格式化三件套（K/M tok、千分位、时长）原本是面板本地函数，这里收编为唯一来源。
 
 import {accumulateUsage, emptyUsageAcc, normalizeArchivedUsage} from '../session/ai-session-store.ts';
-import {overlayStack} from '../../core/overlay-stack.ts';
+import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {iconSvg} from '../../core/icons.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 

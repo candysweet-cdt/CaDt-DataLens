@@ -6,7 +6,7 @@
 // 表单控件走 core/form-controls.js（禁裸 input），图标走 core/icons.js。
 
 import {iconSvg} from '../../core/icons.ts';
-import {overlayStack} from '../../core/overlay-stack.ts';
+import {overlayStack} from '../../core/ui/overlay-stack.ts';
 
 export function createNamedSessionUI(depsInput: any) {
     const deps = typeof depsInput === 'function'

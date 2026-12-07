@@ -8,7 +8,7 @@ import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SRC = readFileSync(join(ROOT, 'src', 'core', 'image-lightbox.ts'), 'utf8');
+const SRC = readFileSync(join(ROOT, 'src', 'core', 'ui', 'image-lightbox.ts'), 'utf8');
 
 test('单击不捕获指针：setPointerCapture 只在真正拖动后才调用', () => {
     const down = SRC.match(/stage!\.addEventListener\('pointerdown'[\s\S]*?\n        \}\);/);

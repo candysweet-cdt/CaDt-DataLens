@@ -11,7 +11,7 @@ const paneSrc = readFileSync(fileURLToPath(new URL('../../src/settings/panes/set
 // 导致打开补丁库标签页就抛 `createSelect is not defined`，整页空白。钉死 import 接线。
 test('补丁库 mount 用到的 createSelect 必须已 import（防 ReferenceError 整页空白）', () => {
     const usesCreateSelect = /createSelect\s*\(/.test(paneSrc);
-    const importsCreateSelect = /import\s*\{[^}]*\bcreateSelect\b[^}]*\}\s*from\s*['"](?:\.\.\/)+core\/form-controls\.ts['"]/.test(paneSrc);
+    const importsCreateSelect = /import\s*\{[^}]*\bcreateSelect\b[^}]*\}\s*from\s*['"](?:\.\.\/)+core\/ui\/form-controls\.ts['"]/.test(paneSrc);
     if (usesCreateSelect) {
         assert.ok(importsCreateSelect,
             'mount 用了 createSelect 就必须从 core/form-controls.js import，否则打开补丁库抛 ReferenceError');
