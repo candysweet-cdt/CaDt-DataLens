@@ -12,6 +12,7 @@ import {createBridgeTerminalView} from './views/bridge-terminal-view.ts';
 import {createBridgeAgentView} from './views/bridge-agent-view.ts';
 import {createBridgeTeamView} from './views/bridge-team-view.ts';
 import {createBridgeSideChat} from './views/bridge-sidechat-view.ts';
+import {createBridgeComposerExpand} from './views/bridge-composer-expand-view.ts';
 import {createBridgeGroupMemberView} from './views/bridge-group-member-view.ts';
 import {createBridgeMemoView} from './memo/bridge-memo-view.ts';
 import {createBridgeAppPageView} from './views/bridge-app-page-view.ts';
@@ -26,6 +27,8 @@ const agentMod = createBridgeAgentView(deps);
 // 智能体团队详情标签页：doc.agentTeam = 会话 id（正文渲染在面板 ai-team-view.ts）
 const teamMod = createBridgeTeamView(deps);
 const sideChatMod = createBridgeSideChat(deps);
+// 输入区展开编辑标签页：doc.composerExpand = sessionId（每会话至多一个），正文/附件同步归面板 composer
+const composerExpandMod = createBridgeComposerExpand(deps);
 // 群聊成员详情标签页：doc.groupMember = groupId:agentId；正文渲染在 ai/group/ai-group-member-view.js
 const groupMemberMod = createBridgeGroupMemberView(deps);
 // 快捷便签面板：虚拟标签页 + 数据 store（AI 经 app_control memo 动作走同一套变更通路）
@@ -480,7 +483,7 @@ function materializeBrowserTab(tabId: any, info: any = undefined) {
 
 
     return {
-        ...termMod, ...agentMod, ...teamMod, ...sideChatMod, ...groupMemberMod, ...memoMod, ...appPageMod, ...databaseMod, ...orchestrationMod, ...gitMod, ...cliMod,
+        ...termMod, ...agentMod, ...teamMod, ...sideChatMod, ...composerExpandMod, ...groupMemberMod, ...memoMod, ...appPageMod, ...databaseMod, ...orchestrationMod, ...gitMod, ...cliMod,
         openBrowserTab, materializeBrowserTab, openVirtualDoc,
     };
 }

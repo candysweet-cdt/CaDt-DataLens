@@ -2686,7 +2686,7 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-composer:focus-within {
 .ai-queue-drag:hover { color: var(--text); opacity: 1; }
 .ai-queue-drag:active { cursor: grabbing; }
 .ai-queue-drag svg { display: block; pointer-events: none; }
-/* 拖动排序：拖动行隐藏原位置，让位由 core/ui/drag-reorder 用 transform 平移（不碰布局） */
+/* 拖动排序：拖动行淡出，让位项由内核平移补位 */
 .ai-queue-row { transition: transform var(--dur-1) var(--ease-out); }
 .ai-composer-top { display: flex; align-items: center; gap: 8px; }
 .ai-profile-select {
@@ -2741,6 +2741,46 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     user-select: none;
 }
 .ai-suggestion.hidden { display: none; }
+/* 建议文字与「Tab」胶囊：胶囊跟在文字末尾，提示可以按 Tab 补全（覆盖层 pointer-events:none，
+   鼠标点不到它，纯提示）。胶囊与全文同理，用 kbd 的视觉语言但不抢眼。 */
+.ai-suggestion-text { white-space: pre-wrap; }
+.ai-suggestion-key {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 5px;
+    vertical-align: 1px;
+    color: var(--muted);
+    font-family: Consolas, monospace;
+    font-size: var(--fs-11);
+    line-height: 15px;
+    background: var(--hover);
+    border: 1px solid var(--border);
+    border-radius: var(--r-xs);
+    white-space: nowrap;
+}
+/* 覆盖层显示时屏蔽原生 placeholder：setStreamingUI / 归档横幅 / 压缩态会随时重写 placeholder
+   属性，只能在这里用样式盖掉，否则两层文字叠在一起。 */
+.ai-input-wrap.suggestion-shown .ai-input::placeholder { color: transparent; }
+/* 展开编辑入口：正文超过 4 行时出现在输入区右上角（显隐由 composer 的 resizeInput 控制）。
+   预测覆盖层是 pointer-events:none，不挡点击；按钮自身拦截 mousedown 防 textarea 失焦。 */
+.ai-expand-btn {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+}
+.ai-expand-btn:hover { color: var(--text); background: var(--hover); border-color: var(--border); }
+.ai-expand-btn.hidden { display: none; }
+.ai-expand-btn svg { width: 13px; height: 13px; display: block; }
 .ai-composer-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ai-hint {
     min-width: 0;
@@ -3405,7 +3445,7 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     color: var(--muted);
     cursor: pointer;
 }
-.img-lightbox-close:hover { background: var(--hover); color: var(--text); }
+.img-lightbox-close:hover { background: #e81123; color: #fff; }
 .img-lightbox-close svg { width: 14px; height: 14px; display: block; }
 .img-lightbox-stage {
     flex: 1;
@@ -5015,7 +5055,6 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     width: 100%;
     height: 18px;
     margin: 0;
-    accent-color: var(--switch-on-bg);
     background: transparent;
     cursor: pointer;
 }

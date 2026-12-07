@@ -225,8 +225,12 @@ const BASELINES = {
     // persist），渲染回调 0（工厂只把 ui 端口对象与惰性箭头原样传给子模块），兄弟域 0
     // （sidechat / notices / schedule 是能力取用函数，不是整域对象传参）
     'compose/session-factory.ts': {keys: 21, render: 0, sibling: 0},
-    // 头顶气片绑定：15 键。渲染回调 0，兄弟域 0（全是动作转调 + 一个会话查询）
-    'panel/ai-panel-chip-bindings.ts': {keys: 15, render: 0, sibling: 0},
+    // 展开编辑桥装配（2026-12-07）：12 键全是宿主能力直传（读/写输入区、附件增删、预览出口），
+    // renderAttachmentsInto 是把附件条画进展开页容器的真渲染口（实现仍在 composer 的唯一 renderAttachmentChips），
+    // 如实登记 1；兄弟域 0。
+    'compose/composer-expand-factory.ts': {keys: 12, render: 1, sibling: 0},
+    // 头顶气片绑定：15 → 16（+openExpandEditor，输入区展开编辑入口的动作转调）。渲染回调 0，兄弟域 0
+    'panel/ai-panel-chip-bindings.ts': {keys: 16, render: 0, sibling: 0},
     // 统计 / 上下文 / 额度弹层 + 两个 document 级监听：10 键。渲染回调 0
     // （quota / statsPop / ctxPop / changesPop 是四个窄口对象，名字不撞 Mod$|Guard$|Quota$|Store$）
     'panel/ai-panel-popover-bindings.ts': {keys: 10, render: 0, sibling: 0},
@@ -254,8 +258,8 @@ const BASELINES = {
     'chat/ai-message-queue.ts': {keys: 28, render: 2, sibling: 0},
     'settings/ai-timer.ts': {keys: 13, render: 0, sibling: 0},
     // 33 → 35（停止后暂停态：isQueuePaused / clearPause）→ 38（预测下一句：suggestion，
-    // 含 adopt / invalidate 两个动作，是 D 类之外的宿主能力口）。
-    'chat/ai-composer.ts': {keys: 38, render: 0, sibling: 0},
+    // 含 adopt / invalidate 两个动作，是 D 类之外的宿主能力口）→ 39（展开编辑出口 openComposerExpandTab）。
+    'chat/ai-composer.ts': {keys: 39, render: 0, sibling: 0},
     // 预测下一句协调器：18 个键里一半是读口（配置 / 会话 / 输入 / 上下文 / 估算），
     // 其余是发送、取消、辅助模型与 UI/时钟注入。不持 DOM，也不借其他域对象。
     'chat/ai-next-suggestion.ts': {keys: 18, render: 0, sibling: 0},
@@ -264,7 +268,11 @@ const BASELINES = {
     'chat/ai-takeover.ts': {keys: 31, render: 4, sibling: 0},
     // 36 → 37（B37）：+writeScope。定时任务改档后要通知面板收敛胶囊。
     'settings/ai-schedule.ts': {keys: 37, render: 0, sibling: 0},
-    'settings/ai-settings-dialog.ts': {keys: 74, render: 4, sibling: 2},
+    // 74 → 76（2026-12-07）：+workspaceContextPreview（上下文注入预览框：按当前会话产出将注入的
+    // 工作区/时间两块原文）+ logFrontend（预览组装失败时的诊断日志）。均为只读能力直传，不写宿主状态。
+    // 76 → 78（同日）：+injectionPreview（三张注入卡预览的真实组装抽取）+ openPath（预览框里
+    // AGENTS.md 占位链接点击打开原文件）。同为只读能力直传。
+    'settings/ai-settings-dialog.ts': {keys: 78, render: 4, sibling: 2},
     'session/ai-session-list.ts': {keys: 51, render: 3, sibling: 1},
     // 2026-12-06：+activateBrowserTab / closeBrowserTab / revokeBrowserGrant / forgetBrowserTab
     // （HUD「终端」弹层的 AI 浏览器行操作，宿主能力直传）。51 → 55。

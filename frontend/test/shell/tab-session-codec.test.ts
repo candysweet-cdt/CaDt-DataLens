@@ -31,6 +31,8 @@ test('serializeVirtual：覆盖 TAB_KINDS 每一项，未知类型返回 null �
         agent: baseVirtualDoc('agent', 'agentView', {agentViewSpec: {subId: 'sub-1', toolCallId: 'tc-1', sessionId: 's-1', name: '代理', parentSessionId: 'ps-1', agentArtifactDir: 'D:/x/.cadt/artifacts', parentLabel: '父', depth: 2, task: '做点事'}}),
         team: baseVirtualDoc('team', 'agentTeam', {agentTeamSpec: {sessionId: 's-2', title: '团队'}}),
         sidechat: baseVirtualDoc('sidechat', 'sideChat', {sideChatMeta: {ownerTitle: '主对话', snapAt: 12345}, sideChat: 's-3'}),
+        // 真实形状：doc.composerExpand 就是 sessionId（去重键即身份），正文不进快照（草稿层自带文本兜底）
+        composerExpand: baseVirtualDoc('composerExpand', 'composerExpand', {composerExpand: 's-4'}),
         // 真实形状：doc.groupMember 是复合键，agentId 在 groupMemberSpec 里
         groupmember: baseVirtualDoc('groupmember', 'groupMember', {groupMemberSpec: {groupId: 'g-1', agentId: 'a-1', name: '小明', groupTitle: '讨论组'}, groupMember: 'g-1:a-1'}),
         orchestration: baseVirtualDoc('orchestration', 'orchestration', {orchestrationSpec: {id: 'b-1', title: '编排', workspace: 'D:/x'}}),

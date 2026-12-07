@@ -1571,6 +1571,112 @@ button.agentteam-card:hover { border-color: var(--accent-weak); background: var(
 }
 .agentteam-card-summary { color: var(--text); opacity: .82; }
 
+/* 输入区展开编辑标签页（内容区）：标题条 + 大编辑区 + 底部附件条。
+   形态与支线标签页同族（标题条/横幅/底部行），这里只补外壳与编辑区。 */
+.composer-expand-pane { padding: 0; }
+.jsoneditor-pane.active.composer-expand-pane { display: flex; flex-direction: column; }
+.composer-expand-root {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--chat-bg, var(--bg));
+    color: var(--text);
+}
+.composer-expand-head {
+    flex: none;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 7px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+}
+.composer-expand-title { font-size: var(--fs-13); font-weight: 600; white-space: nowrap; }
+.composer-expand-note {
+    font-size: var(--fs-12);
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.composer-expand-banner {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 16px;
+    font-size: var(--fs-12);
+    color: var(--text);
+    background: var(--accent-weak);
+    border-bottom: 1px solid var(--border);
+}
+.composer-expand-banner.hidden { display: none; }
+.composer-expand-banner-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.composer-expand-banner-btn {
+    flex: none;
+    height: 22px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-xs);
+    background: var(--panel2, var(--bg));
+    color: var(--text);
+    font-size: var(--fs-12);
+    cursor: pointer;
+}
+.composer-expand-banner-btn:hover { background: var(--hover); }
+.composer-expand-input {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 12px 16px;
+    border: 0;
+    outline: none;
+    resize: none;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--ai-chat-font, var(--fs-13));
+    line-height: 1.6;
+}
+.composer-expand-input:disabled { opacity: .55; }
+.composer-expand-attach {
+    flex: none;
+    border-top: 1px solid var(--border);
+    background: var(--panel);
+    padding: 6px 16px 8px;
+}
+.composer-expand-attach.hidden { display: none; }
+.composer-expand-attach-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 2px;
+}
+.composer-expand-attach-btn {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--r-full);
+    background: var(--panel2, var(--bg));
+    color: var(--muted);
+    cursor: pointer;
+}
+.composer-expand-attach-btn:hover { color: var(--text); border-color: var(--accent); }
+.composer-expand-attach-btn:disabled { opacity: .4; cursor: not-allowed; }
+.composer-expand-hint { flex: none; font-size: var(--fs-11); color: var(--faint); }
+
 /* 支线对话标签页（内容区）：标题条 + 消息区。消息排版沿用 .ai-messages / .ai-msg
    全局类，这里只补外壳、滚动与标题条；内容区比面板宽，左右留白略放大。 */
 .sidechat-pane { padding: 0; }
@@ -2263,6 +2369,7 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
     letter-spacing: .01em;
 }
 .gen-prio.is-default { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+/* 行内紧凑图标钮（新建菜单的上下移，26×26） */
 .set-control .gen-move {
     display: inline-flex;
     align-items: center;
@@ -2273,7 +2380,25 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
     padding: 0;
 }
 .set-control .gen-move:disabled { opacity: .4; }
-/* 新建菜单设置行的拖动排序：手柄 + 内核 transform 让位（不碰布局） */
+/* 生图 / 视频条目的拖动排序：左侧手柄 + 内核平移让位 */
+.set-card[data-gen-id] { transition: transform .13s ease; }
+.gen-grip {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 18px;
+    margin-right: 4px;
+    color: var(--muted);
+    cursor: grab;
+    opacity: .7;
+    user-select: none;
+}
+.gen-grip:hover { color: var(--text); opacity: 1; }
+.gen-grip:active { cursor: grabbing; }
+.gen-grip svg { display: block; pointer-events: none; }
+/* 新建菜单设置行的拖动排序：手柄 + 内核平移让位（不再用 margin） */
 .set-row.nfm-row { transition: transform 0.13s ease; }
 .nfm-drag {
     flex: none;
@@ -2540,9 +2665,15 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
     background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-12);
 }
 .ss-search:focus { outline: none; border-color: var(--accent); }
+/* 滚动条视觉收窄并与内容留缝：轨道占 10px，thumb 只有 4px 居中，两侧各 3px 透明。
+   不用 padding-right 留缝——那会在「没有滚动条」时也留白，右侧 margin 看起来偏大。 */
 .ss-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-.ss-list::-webkit-scrollbar { width: var(--scrollbar-size-sm); height: var(--scrollbar-size-sm); }
-.ss-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--scrollbar-size-sm); }
+.ss-list::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); }
+.ss-list::-webkit-scrollbar-track { background: transparent; }
+.ss-list::-webkit-scrollbar-thumb {
+    background: var(--border); border-radius: var(--scrollbar-thumb-radius);
+    border: 2px solid transparent; background-clip: padding-box;
+}
 .ss-foot {
     flex: none; display: flex; align-items: center; gap: 8px;
     border-top: 1px solid var(--line); margin-top: var(--sp-2); padding: var(--sp-2) 2px 0;
@@ -2577,14 +2708,29 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 .ss-opt.selected .ss-check { display: inline-flex; }
 /* 多选：勾位是常驻方框，order:-1 提到行首；选中时填充 accent + 白勾。
    单选仍是行尾勾号、仅选中显示——两态共用同一个 .ss-check 节点，差异全在 CSS。 */
-.ss-opt-multi .ss-check {
+.ss-opt-multi .ss-check, .ss-all-row .ss-check {
     order: -1; display: inline-flex; align-items: center; justify-content: center;
     width: 13px; height: 13px; margin-left: 0; margin-right: 8px;
     border: 1px solid var(--border); border-radius: var(--r-xs); color: transparent;
     background: var(--panel);
 }
-.ss-opt-multi.selected .ss-check { background: var(--accent); border-color: var(--accent); color: #fff; }
-.ss-opt-multi .ss-check svg { width: 10px; height: 10px; }
+.ss-opt-multi.selected .ss-check,
+.ss-all-row.checked .ss-check,
+.ss-all-row.mixed .ss-check { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ss-opt-multi .ss-check svg, .ss-all-row .ss-check svg { width: 10px; height: 10px; }
+/* 全选行：与选项行同构，固定在列表上方（不随列表滚动）。 */
+.ss-all-row {
+    flex: none; display: flex; align-items: center; gap: 8px; width: 100%;
+    box-sizing: border-box; padding: 6px 10px; margin-bottom: 2px;
+    border: none; border-radius: var(--r-sm); background: none;
+    color: var(--text); font: inherit; font-size: var(--fs-13); text-align: left; cursor: default;
+}
+.ss-all-row:hover:not(:disabled) { background: var(--surface-3); }
+.ss-all-row:disabled { opacity: .4; cursor: not-allowed; }
+.ss-all-label { flex: 1; min-width: 0; }
+/* 半选态：勾号换成一条横线（不换 DOM，只切样式）。 */
+.ss-all-row.mixed .ss-check svg { display: none; }
+.ss-all-row.mixed .ss-check::after { content: ''; width: 7px; height: 2px; background: #fff; border-radius: var(--r-xs); }
 /* 行首图标 / 行尾角标 */
 .ss-icon { display: inline-flex; flex: none; color: var(--muted); }
 .ss-badge {
@@ -2891,7 +3037,7 @@ textarea.dlg-input:focus-visible,
     border-radius: var(--r-lg);
     padding: 20px 18px 22px;
 }
-/* 例外：行内紧凑图标钮（生图条目的上下移按钮 26×26）与操作记录分页（24px）保持原尺寸，
+/* 例外：行内紧凑图标钮（新建菜单的上下移按钮 26×26）与操作记录分页（24px）保持原尺寸，
    否则上面 32px 的 min-height 会把它们拉成细高条（min-height 优先于显式 height）。 */
 .dialog-settings .set-control .gen-move,
 .dialog-settings .act-pager > .dlg-btn {

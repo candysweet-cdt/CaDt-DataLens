@@ -91,6 +91,13 @@ export function serializeVirtual(doc: Record<string, any>, warn?: (msg: string) 
             spec.snapAt = Number(s.snapAt) || 0;
             break;
         }
+        case 'composerExpand': {
+            // 展开编辑：正文真源在 composer 草稿层（文本已落 localStorage），快照只记会话 id + 标题，
+            // 恢复时经 openComposerExpandTab 重建、内容由桥从当前会话输入区读回；附件不落盘同草稿口径。
+            spec.sessionId = doc.composerExpand || '';
+            spec.title = doc.name || '';
+            break;
+        }
         case 'groupmember': {
             // doc.groupMember 是 `${groupId}:${agentId}` 复合键，真正的 agentId 在 spec 里——
             // 存错字段会让恢复出的 key 变成 `gid:gid:aid`，成员视图整体失联。

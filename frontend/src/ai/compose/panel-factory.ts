@@ -85,7 +85,7 @@ export type PanelPorts = {
     /** 气片菜单出口。 */
     menus: Pick<AIPanelChipBindingsDeps, 'showMoreMenu' | 'showAttachMenu' | 'showPermissionMenu'
         | 'toggleDesktopControl' | 'togglePlanMode' | 'showModelPicker' | 'showSessionListMenu'
-        | 'startCompact' | 'dismissCtxBanner' | 'archiveSession'> & {showGitMenu: () => void; onHeadSearch?: () => void};
+        | 'startCompact' | 'dismissCtxBanner' | 'archiveSession'> & {showGitMenu: () => void; onHeadSearch?: () => void; openExpandEditor?: () => void};
     /** 额度 / 统计 / 上下文 / 变更弹层。 */
     popovers: Pick<AIPanelPopoverBindingsDeps, 'quota' | 'statsPop' | 'ctxPop' | 'changesPop' | 'closeDialog'>;
     sessionModelRef: (session: any) => any;
@@ -410,6 +410,7 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
         onHeadSearch: ports.menus.onHeadSearch,
         showMoreMenu: ports.menus.showMoreMenu,
         showAttachMenu: ports.menus.showAttachMenu,
+        openExpandEditor: ports.menus.openExpandEditor,
         showPermissionMenu: ports.menus.showPermissionMenu,
         toggleDesktopControl: ports.menus.toggleDesktopControl,
         togglePlanMode: ports.menus.togglePlanMode,

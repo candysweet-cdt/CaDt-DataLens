@@ -168,6 +168,9 @@ export function createNamedSessions(depsInput: any) {
                     if (typeof t.openSideChatTab === 'function') t.openSideChatTab({sessionId: spec.sessionId, title: spec.title,
                         ownerTitle: spec.ownerTitle, snapAt: spec.snapAt});
                     break;
+                case 'composerExpand':
+                    if (typeof t.openComposerExpandTab === 'function') t.openComposerExpandTab({sessionId: spec.sessionId, title: spec.title});
+                    break;
                 case 'groupmember':
                     if (typeof t.openGroupMemberTab === 'function') t.openGroupMemberTab({groupId: spec.groupId,
                         agentId: spec.agentId, name: spec.name, groupTitle: spec.groupTitle});

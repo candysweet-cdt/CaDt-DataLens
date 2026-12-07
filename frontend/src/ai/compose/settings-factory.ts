@@ -161,6 +161,10 @@ export type SettingsPorts = {
         /** 组装请求消息（endIndex 为 null = 到末尾） */
         buildApiMessages: (session: unknown, endIndex: number | null, systemText: string) => unknown;
         assembleSystemContext: (...args: any[]) => any;
+        /** 工作区上下文注入预览（设置页预览框）：按会话产出将注入的两块原文。 */
+        workspaceContextPreview: (session: any) => string;
+        /** 三张注入卡预览（项目与记忆 / 个性化 / 环境变量）：真实组装后按组抽取的块。 */
+        injectionPreview: (session: any) => Promise<any>;
         effectiveSystemPrompt: (session: any) => string;
         contextWindowOf: (session: any) => number;
         toolsTokenEstimate: (session: any) => number;
@@ -250,6 +254,9 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         modelCatalog: ports.modelCatalog,
         isOpen: ports.sessions.isOpen,
         currentSession: ports.sessions.currentSession,
+        workspaceContextPreview: (session: any) => ports.ctx.workspaceContextPreview(session),
+        injectionPreview: (session: any) => ports.ctx.injectionPreview(session),
+        openPath: ports.paths.openPath,
         persistSessions: ports.sessions.persistSessions,
         saveAIConfig: ports.persist.saveAIConfig,
         queueLogSave: ports.ui.queueLogSave,

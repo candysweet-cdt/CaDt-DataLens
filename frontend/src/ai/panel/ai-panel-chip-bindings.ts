@@ -24,6 +24,8 @@ export type AIPanelChipBindingsDeps = {
     onHeadSearch?: () => void;
     showMoreMenu: () => void;
     showAttachMenu: () => void;
+    /** 输入区展开编辑入口（右上角 ↙↗，未注入时按钮恒隐藏由 composer 控制）。 */
+    openExpandEditor?: () => void;
     showPermissionMenu: () => void;
     toggleDesktopControl: () => void;
     togglePlanMode: () => void;
@@ -48,6 +50,11 @@ export function createAIPanelChipBindings(deps: AIPanelChipBindingsDeps): AIPane
         });
         if (el.moreBtn) el.moreBtn.addEventListener('click', () => deps.showMoreMenu());
         if (el.attachBtn) el.attachBtn.addEventListener('click', () => deps.showAttachMenu());
+        if (el.expandBtn && typeof deps.openExpandEditor === 'function') {
+            // mousedown 先拦住，免得点按钮时 textarea 失焦（blur 会收起斜杠补全）
+            el.expandBtn.addEventListener('mousedown', (e: Event) => e.preventDefault());
+            el.expandBtn.addEventListener('click', () => deps.openExpandEditor!());
+        }
         if (el.permission) el.permission.addEventListener('click', () => deps.showPermissionMenu());
         // 桌面控制有两个入口（头部胶囊 + 输入区上方的跑马灯条），一起转调同一个开关。
         if (el.chipDesktop) el.chipDesktop.addEventListener('click', () => deps.toggleDesktopControl());

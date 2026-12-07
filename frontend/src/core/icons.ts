@@ -45,6 +45,8 @@ const rawIcons: Record<string, string> = {
     'panel-collapse': '<rect x="2.4" y="3" width="11.2" height="10" rx="1"/><path d="M6.2 3v10"/><path d="M11.2 5.8L9.4 8l1.8 2.2"/>',
     'panel-expand': '<rect x="2.4" y="3" width="11.2" height="10" rx="1"/><path d="M6.2 3v10"/><path d="M9.4 5.8L11.2 8l-1.8 2.2"/>',
     'layout-fullscreen': '<rect x="2.4" y="3" width="11.2" height="10" rx="1"/><path d="M6 6.2h1.4V4.8M10 6.2H8.6V4.8M6 9.8h1.4v1.4M10 9.8H8.6v1.4"/>',
+    // 输入区展开编辑（composer 超 4 行时右上角 ↙↗）：双向对角箭头，表「放大到标签页编辑」
+    'expand-diagonal': '<path d="M9.5 2.8h3.7v3.7"/><path d="M13.2 2.8L8.6 7.4"/><path d="M6.5 13.2H2.8V9.5"/><path d="M2.8 13.2l4.6-4.6"/>',
     'layout-float': '<rect x="2.4" y="3" width="8.4" height="7.4" rx="1"/><rect x="6.4" y="6.4" width="7.2" height="6.4" rx="1"/>',
     'swap-side': '<rect x="2.4" y="3" width="11.2" height="10" rx="1"/><path d="M6.2 3v10"/><path d="M9.6 6.6L11.4 8.4 9.6 10.2"/>',
     'search': '<circle cx="6.8" cy="6.8" r="3.9"/><path d="M9.7 9.7l3.4 3.4"/>',
@@ -113,8 +115,8 @@ const rawIcons: Record<string, string> = {
     'undo': '<path d="M12 12a4.7 4.7 0 0 0-3.8-7.6H3.8"/><path d="M6.4 1.8L3.5 4.4l2.9 2.6"/>',
     'file': '<path d="M4 2.4h4.6l2.6 2.6v8.2a.7.7 0 0 1-.7.7H4a.7.7 0 0 1-.7-.7V3.1c0-.4.3-.7.7-.7z"/><path d="M8.6 2.4V5h2.6"/>',
     'doc': '<path d="M4 2.4h4.6l2.6 2.6v8.2a.7.7 0 0 1-.7.7H4a.7.7 0 0 1-.7-.7V3.1c0-.4.3-.7.7-.7z"/><path d="M8.6 2.4V5h2.6"/><path d="M6 8.4h4M6 10.6h4"/>',
-    // 文件改动（AI 轮尾汇总卡）：文档 + 中央加号，表「本轮编辑产生的文件」
-    'doc-plus': '<path d="M4 2.4h4.6l2.6 2.6v8.2a.7.7 0 0 1-.7.7H4a.7.7 0 0 1-.7-.7V3.1c0-.4.3-.7.7-.7z"/><path d="M8.6 2.4V5h2.6"/><path d="M6.9 7.5v4M4.9 9.5h4"/>',
+    // 文件改动（AI 轮尾汇总卡）：文档 + 上加下减，表「本轮编辑的新增/删除」（内符号放大并细描边，避免小尺寸下糊成团）
+    'doc-diff': '<path d="M4 2.4h4.6l2.6 2.6v8.2a.7.7 0 0 1-.7.7H4a.7.7 0 0 1-.7-.7V3.1c0-.4.3-.7.7-.7z"/><path d="M8.6 2.4V5h2.6"/><path stroke-width="1.1" d="M7.6 6.6v2.6M5.8 7.9h3.6"/><path stroke-width="1.1" d="M5.8 11.1h3.6"/>',
     // 条目清单（设置导航「用户偏好」）：三个实心圆点 + 等长文本行
     'list': '<circle cx="3.6" cy="4.2" r=".9" fill="currentColor" stroke="none"/><circle cx="3.6" cy="8" r=".9" fill="currentColor" stroke="none"/><circle cx="3.6" cy="11.8" r=".9" fill="currentColor" stroke="none"/><path d="M6.4 4.2h7M6.4 8h7M6.4 11.8h7"/>',
     'book': '<rect x="3.2" y="2.6" width="9.6" height="10.8" rx="0.8"/><path d="M5.6 2.6v10.8"/><path d="M8.2 5.4h2.9M8.2 8h2.9"/>',
