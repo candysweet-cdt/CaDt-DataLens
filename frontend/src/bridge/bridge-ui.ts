@@ -375,6 +375,17 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
         if (deps.aiPanel) deps.aiPanel.open(true);
     } else {
         setTimeout(() => deps.autoCheckUpdateOnStart(), 2000);
+        // 插件更新检查：与应用更新错开（同一数据源域名，避免启动即并发两个请求），最多 24h 一次。
+        // 失败不打扰用户，只在调试日志留痕。
+        if (typeof deps.autoCheckPluginUpdatesOnStart === 'function') {
+            setTimeout(() => {
+                try {
+                    deps.autoCheckPluginUpdatesOnStart();
+                } catch (e: any) {
+                    deps.logFrontend('warn', '插件更新检查启动失败：' + ((e as Error)?.message || e));
+                }
+            }, 6000);
+        }
         // 沙箱残留自检：与自动更新同款延迟异步，
         // 不 await、不阻塞首屏；只读 Scan，发现残留由用户确认后才 Revoke。
         if (!harnessWindow) {

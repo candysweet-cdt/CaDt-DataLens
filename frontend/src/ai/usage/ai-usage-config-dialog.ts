@@ -62,12 +62,14 @@ interface OAuthStatus {
 interface OAuthResult {ok?: boolean; username?: string; error?: string}
 
 // extras 注入面。
+// OAuth 凭据按「provider + 账号」隔离（后端 profile.id 维度）：第二个参数是账号 id，
+// 同一 provider 的多个账号各持独立登录态，不再共用一份 token。
 interface UsageDialogExtras {
     oauth?: {
-        status: (id: unknown) => Promise<OAuthStatus>;
-        login: (id: unknown, user: string, pass: string) => Promise<OAuthResult>;
-        logout: (id: unknown) => Promise<string | null>;
-        setProxy?: (id: unknown, useProxy: boolean) => Promise<string>;
+        status: (id: unknown, accountId: unknown) => Promise<OAuthStatus>;
+        login: (id: unknown, accountId: unknown, user: string, pass: string) => Promise<OAuthResult>;
+        logout: (id: unknown, accountId: unknown) => Promise<string | null>;
+        setProxy?: (id: unknown, accountId: unknown, useProxy: boolean) => Promise<string>;
     };
     testUsageConfig: (profile: UsageProfile | undefined, draft: UsageDraft) => Promise<unknown>;
     refreshSettingsPane: () => void;
@@ -218,7 +220,8 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
 // ===== OAuth 登录框与模板字段（buildOAuthLoginBox / buildTemplateFields） =====
     // OAuth 登录框：provider 选择后显示登录状态 + 用户名/密码 + 登录/登出。
     // 密码只在点登录时经绑定传给 Go 引擎（JWE 加密后发），不进配置、不落盘。
-    function buildOAuthLoginBox(providerID: unknown): HTMLElement {
+    // accountId 是账号维度（profile.id）：同 provider 的多个账号各登录各的。
+    function buildOAuthLoginBox(providerID: unknown, accountId: unknown): HTMLElement {
         const box = section('控制台登录');
         const oauth = extras.oauth;
         if (!oauth) {
@@ -230,7 +233,7 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
         let lastStatus: OAuthStatus | null = null;
         const refreshStatus = async () => {
             try {
-                const status = await oauth.status(providerID);
+                const status = await oauth.status(providerID, accountId);
                 lastStatus = status;
                 statusLine.textContent = status.error
                     ? '状态读取失败：' + status.error
@@ -260,7 +263,7 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
                     const useProxy = proxySwitch!.control.checked;
                     proxySwitch!.control.disabled = true;
                     try {
-                        const err = await oauth.setProxy!(providerID, useProxy);
+                        const err = await oauth.setProxy!(providerID, accountId, useProxy);
                         if (err) {
                             flash('代理设置失败：' + err);
                             proxySwitch!.control.checked = !useProxy; // 回滚
@@ -290,7 +293,7 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
             loginBtn.disabled = true;
             loginBtn.textContent = '登录中…';
             try {
-                const result = await oauth.login(providerID, userCtl.control.value, passCtl.control.value);
+                const result = await oauth.login(providerID, accountId, userCtl.control.value, passCtl.control.value);
                 statusLine.textContent = result.ok
                     ? '登录成功' + (result.username ? '（' + result.username + '）' : '')
                     : '登录失败：' + (result.error || '未知错误');
@@ -304,7 +307,7 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
             }
         });
         const logoutBtn = dialogButton('登出', 'dlg-btn', async () => {
-            const err = await oauth.logout(providerID);
+            const err = await oauth.logout(providerID, accountId);
             statusLine.textContent = err ? '登出失败：' + err : '已登出';
         });
         const refreshBtn = dialogButton('刷新状态', 'dlg-btn', () => refreshStatus());
@@ -347,7 +350,7 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
                     openDialog(); // 重建字段区（登录状态按 provider 重新读）
                 },
             ));
-            box.appendChild(buildOAuthLoginBox(draft.planProvider));
+            box.appendChild(buildOAuthLoginBox(draft.planProvider, state!.profileId));
             // OAuth 模板不用账号的 apiKey / baseUrl，直接返回（不往下走通用覆盖字段）
             return {fields: box};
         }

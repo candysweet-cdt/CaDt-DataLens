@@ -1,6 +1,8 @@
 // 设置 → 环境变量：列表渲染、行编辑、批量保存（含加密状态）。
 // 从 writing-ui.js 拆出；deps.flash 由宿主注入。
+// 编辑器表单控件走 core/form-controls 工厂（禁裸控件），弹层壳仍是 settings 静态对话框 + 弹层栈。
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {createInput, createCheckbox} from '../../core/ui/form-controls.ts';
 
 type EnvVar = { name: string; value: string; description?: string; enabled?: boolean; };
 type EnvvarSnapshot = { encrypted: boolean; supported: boolean; vars: EnvVar[] };
@@ -20,6 +22,53 @@ const envVarState: { vars: EnvVar[]; encrypted: boolean; supported: boolean } = 
 let envEditorEditing = '';
 // 编辑器的弹层栈条目：盖在设置窗之上，Esc 由栈先退编辑器再退设置窗
 let envEditorStackHandle: ReturnType<typeof overlayStack.open> | null = null;
+
+// ── 编辑器表单控件（core/form-controls 工厂构建，模块级持有，值真源是各 control）──
+let envNameCtl: HTMLInputElement | null = null;
+let envDescCtl: HTMLInputElement | null = null;
+let envValueCtl: HTMLInputElement | null = null;
+let envEnabledCtl: HTMLInputElement | null = null;
+
+/** 把工厂控件挂进 index.html 预留的 slot；找不到 slot（异常 DOM）时静默跳过。 */
+function mountEnvEditorControls() {
+    const nameSlot = document.getElementById('env-opt-name-slot');
+    if (nameSlot && !envNameCtl) {
+        const input = createInput({
+            className: 'ai-settings-input', type: 'text',
+            spellcheck: false, autocomplete: 'off', placeholder: 'MY_API_KEY',
+            onInput: () => {
+                const warn = document.getElementById('env-opt-name-warn');
+                if (warn) warn.classList.toggle('hidden', input.control.value.trim().toUpperCase() !== 'PATH');
+            },
+        });
+        nameSlot.replaceChildren(input.element);
+        envNameCtl = input.control;
+    }
+    const descSlot = document.getElementById('env-opt-desc-slot');
+    if (descSlot && !envDescCtl) {
+        const input = createInput({
+            className: 'ai-settings-input', type: 'text',
+            spellcheck: false, autocomplete: 'off', placeholder: '这个变量是什么、用在哪里（AI 可见）',
+        });
+        descSlot.replaceChildren(input.element);
+        envDescCtl = input.control;
+    }
+    const valueSlot = document.getElementById('env-opt-value-slot');
+    if (valueSlot && !envValueCtl) {
+        const input = createInput({
+            className: 'ai-settings-input', type: 'password',
+            spellcheck: false, autocomplete: 'off', placeholder: '仅保存在本机，不进入 AI 对话',
+        });
+        valueSlot.replaceChildren(input.element);
+        envValueCtl = input.control;
+    }
+    const enabledSlot = document.getElementById('env-opt-enabled-slot');
+    if (enabledSlot && !envEnabledCtl) {
+        const cb = createCheckbox({label: '注入终端与命令', checked: true});
+        enabledSlot.replaceChildren(cb.element);
+        envEnabledCtl = cb.control;
+    }
+}
 
 async function renderEnvVarsPane() {
     const listEl = document.getElementById('envvar-list');
@@ -72,22 +121,23 @@ function buildEnvVarRow(v: any) {
     const descEl = document.createElement('span');
     descEl.className = 'envvar-desc';
     descEl.textContent = v.description || '（无描述）';
-    const enabledLabel = document.createElement('label');
-    enabledLabel.className = 'popover-label envvar-enabled';
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = !!v.enabled;
-    cb.addEventListener('change', async () => {
-        try {
-            await saveEnvVarsAll(envVarState.vars.map((item: any) => (
-                item.name === v.name ? {...item, enabled: cb.checked} : item
-            )));
-        } catch (e) {
-            deps.flash('切换失败：' + e, true);
-            renderEnvVarsPane();
-        }
+    // 行内「注入」勾选：走 createCheckbox 工厂（label.set-check 结构），仅追加间距 hook 类
+    const enabled = createCheckbox({
+        label: '注入',
+        checked: !!v.enabled,
+        onChange: async () => {
+            try {
+                await saveEnvVarsAll(envVarState.vars.map((item: any) => (
+                    item.name === v.name ? {...item, enabled: enabled.control.checked} : item
+                )));
+            } catch (e) {
+                deps.flash('切换失败：' + e, true);
+                renderEnvVarsPane();
+            }
+        },
     });
-    enabledLabel.append(cb, document.createTextNode('注入'));
+    const enabledLabel = enabled.element;
+    enabledLabel.classList.add('envvar-enabled');
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
     editBtn.className = 'dlg-btn';
@@ -147,9 +197,8 @@ function closeEnvVarEditor() {
     if (mask) mask.classList.add('hidden');
     envEditorEditing = '';
     showEnvEditorError('');
-    const input = document.getElementById('env-opt-value') as HTMLInputElement | null;
+    if (envValueCtl) envValueCtl.type = 'password';
     const toggle = document.getElementById('env-opt-value-toggle');
-    if (input) input.type = 'password';
     if (toggle) toggle.textContent = '显示';
 }
 
@@ -162,10 +211,11 @@ function openEnvVarEditor(name: any) {
         ? envVarState.vars.find((v: any) => v.name === envEditorEditing)
         : null;
     const title = document.getElementById('dlg-env-title');
-    const nameInput = document.getElementById('env-opt-name') as HTMLInputElement | null;
-    const descInput = document.getElementById('env-opt-desc') as HTMLInputElement | null;
-    const valueInput = document.getElementById('env-opt-value') as HTMLInputElement | null;
-    const enabledInput = document.getElementById('env-opt-enabled') as HTMLInputElement | null;
+    mountEnvEditorControls();
+    const nameInput = envNameCtl;
+    const descInput = envDescCtl;
+    const valueInput = envValueCtl;
+    const enabledInput = envEnabledCtl;
     const warn = document.getElementById('env-opt-name-warn');
     if (title) title.textContent = existing ? '编辑变量：' + existing.name : '新增变量';
     if (nameInput) nameInput.value = existing ? existing.name : '';
@@ -198,10 +248,10 @@ function openEnvVarEditor(name: any) {
 }
 
 async function saveEnvVarEditor() {
-    const nameInput = document.getElementById('env-opt-name') as HTMLInputElement | null;
-    const descInput = document.getElementById('env-opt-desc') as HTMLInputElement | null;
-    const valueInput = document.getElementById('env-opt-value') as HTMLInputElement | null;
-    const enabledInput = document.getElementById('env-opt-enabled') as HTMLInputElement | null;
+    const nameInput = envNameCtl;
+    const descInput = envDescCtl;
+    const valueInput = envValueCtl;
+    const enabledInput = envEnabledCtl;
     if (!nameInput || !valueInput) return;
     const name = String(nameInput.value || '').trim();
     if (!ENVVAR_NAME_RULE.test(name)) {
@@ -251,18 +301,11 @@ function setupEnvVarsSettings() {
     const valueToggle = document.getElementById('env-opt-value-toggle');
     if (valueToggle) {
         valueToggle.addEventListener('click', () => {
-            const input = document.getElementById('env-opt-value') as HTMLInputElement | null;
+            const input = envValueCtl;
             if (!input) return;
             const show = input.type === 'password';
             input.type = show ? 'text' : 'password';
             valueToggle.textContent = show ? '隐藏' : '显示';
-        });
-    }
-    const nameInput = document.getElementById('env-opt-name') as HTMLInputElement | null;
-    if (nameInput) {
-        nameInput.addEventListener('input', () => {
-            const warn = document.getElementById('env-opt-name-warn');
-            if (warn) warn.classList.toggle('hidden', nameInput.value.trim().toUpperCase() !== 'PATH');
         });
     }
     const sel = document.getElementById('envvar-encrypted') as HTMLSelectElement | null;

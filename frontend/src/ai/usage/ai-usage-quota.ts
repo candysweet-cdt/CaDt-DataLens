@@ -721,7 +721,7 @@ export function createAIUsageQuota(deps: UsageQuotaDeps) {
             const {request} = await workerPhase(worker, {type: 'run', code: rendered}, 'request', '脚本解析');
             if (!request) throw new Error('沙箱没有解析出请求');
             const result = isOAuth
-                ? await backendRef.AIOAuthQuotaFetch(usage.planProvider, String(request.url || ''))
+                ? await backendRef.AIOAuthQuotaFetch(usage.planProvider, String(profile.id || ''), String(request.url || ''))
                 : await backendRef.AIUsageHTTPRequest(JSON.stringify(buildUsageSpec(request, profile, usage)));
             if (!result || typeof result !== 'object') throw new Error('查询通道无返回');
             const resp = result as {error?: string; status?: number; body?: string};

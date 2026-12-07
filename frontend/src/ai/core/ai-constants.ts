@@ -62,7 +62,6 @@ export const AI_SHELL_TIMEOUT_MAX_MS = 600000;
 // 同一种失败提示的冷却：会话列表 / 配置 / 归档溢出 / 存储写入失败各自计时，但都按这个间隔
 // 去重（30 秒内不重复打扰）。四个计时器语义独立，值同源。
 export const AI_FAILURE_NOTICE_COOLDOWN_MS = 30000;
-export const AI_PATCH_MAX_ATTEMPTS = 3;
 export const AI_DIFF_MAX_LINES = 4000;
 export const AI_DIFF_PREVIEW_LIMIT = 40;
 // 后台命令卡片保留的实时输出上限（字符）。写侧截断在 ai-panel 的 bgLiveAppend，

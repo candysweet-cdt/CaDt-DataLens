@@ -310,37 +310,67 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
                 return entry;
             };
             const pluginState = ensurePlugin();
+            const allowed = pluginState.allow === true;
+
+            // 插件卡片：头（名称 + 工具数/已启用数 + 单插件批量 + 允许开关）+ 工具行；未允许时整卡降透明度
+            const card = document.createElement('div');
+            card.className = 'ai-pt-group' + (allowed ? '' : ' ai-pt-group-off');
+
+            const enabledCount = (group.tools || []).filter((t: any) => {
+                const st = mod.toolAuthState ? mod.toolAuthState(ensurePluginToolAuth(), pid, t.name) : null;
+                return allowed && st && st.toolOn;
+            }).length;
 
             const head = document.createElement('div');
-            head.className = 'ai-approved-row';
+            head.className = 'ai-pt-head';
             const nameEl = document.createElement('span');
-            nameEl.className = 'ai-approved-path';
-            nameEl.textContent = group.pluginName + '（' + group.tools.length + ' 个工具）';
+            nameEl.className = 'ai-pt-name';
+            nameEl.textContent = group.pluginName;
+            const subEl = document.createElement('span');
+            subEl.className = 'ai-pt-sub';
+            subEl.textContent = group.tools.length + ' 个工具 · 已启用 ' + enabledCount + '/' + group.tools.length;
+            const nameWrap = document.createElement('div');
+            nameWrap.className = 'ai-pt-name-wrap';
+            nameWrap.append(nameEl, subEl);
+
             const allowSwitch = createSwitch({
-                checked: pluginState.allow === true,
+                checked: allowed,
                 onChange() {
                     ensurePlugin().allow = (this as HTMLInputElement).checked === true;
                     saveAIConfig();
                     renderPluginToolSettings();
                 },
             });
-            // 单插件批量：一键把该插件下所有工具开/关（同样不动只读档子开关）
+            // 单插件批量：一键把该插件下所有工具开/关（只动工具 on，不碰插件 allow 总闸；
+            // 同样不动只读档子开关）。插件未允许时禁用——总闸关着，批量开工具无意义。
             const bulkBtn = document.createElement('button');
             bulkBtn.type = 'button';
             bulkBtn.className = 'ai-perm-mini ai-plugin-tools-bulk-one';
-            const allThisOn = (group.tools || []).length > 0
-                && group.tools.every((t: any) => {
-                    const st = mod.toolAuthState ? mod.toolAuthState(ensurePluginToolAuth(), pid, t.name) : null;
-                    return pluginState.allow === true && st && st.toolOn;
-                });
+            const allThisOn = (group.tools || []).length > 0 && enabledCount === group.tools.length;
             bulkBtn.textContent = allThisOn ? '取消此插件' : '全选此插件';
-            bulkBtn.dataset.tip = allThisOn
-                ? '关闭该插件下所有工具的授权'
-                : '一次开启该插件下所有工具的授权（只读档仍须逐个勾选）';
-            bulkBtn.addEventListener('click', () => bulkApply(!allThisOn, pid));
-            head.append(nameEl, bulkBtn, allowSwitch.element);
-            listEl.appendChild(head);
+            bulkBtn.dataset.tip = !allowed
+                ? '先允许该插件，再批量开关其工具'
+                : (allThisOn
+                    ? '关闭该插件下所有工具的授权'
+                    : '一次开启该插件下所有工具的授权（只读档仍须逐个勾选）');
+            bulkBtn.disabled = !allowed;
+            bulkBtn.addEventListener('click', () => {
+                if (typeof mod.setPluginToolsBulkOn !== 'function') return;
+                const store = ensurePluginToolAuth();
+                const next = mod.setPluginToolsBulkOn(store, groups, pid, !allThisOn);
+                store.plugins = next.plugins;
+                saveAIConfig();
+                renderPluginToolSettings();
+            });
 
+            const headRight = document.createElement('div');
+            headRight.className = 'ai-pt-head-right';
+            headRight.append(bulkBtn, allowSwitch.element);
+            head.append(nameWrap, headRight);
+            card.appendChild(head);
+
+            const body = document.createElement('div');
+            body.className = 'ai-pt-body';
             for (const tool of group.tools) {
                 const ensureTool = () => {
                     const plugin = ensurePlugin();
@@ -352,37 +382,55 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
                 const entry = ensureTool();
 
                 const row = document.createElement('div');
-                row.className = 'ai-approved-row';
-                row.style.paddingLeft = '18px';
+                row.className = 'ai-pt-tool';
                 const main = document.createElement('div');
-                main.className = 'set-main';
+                main.className = 'ai-pt-tool-main';
                 const title = document.createElement('div');
-                title.className = 'set-title';
-                title.textContent = tool.name + (tool.readOnly ? '（声明只读）' : '');
+                title.className = 'ai-pt-tool-name';
+                title.textContent = tool.name;
+                const badge = document.createElement('span');
+                badge.className = 'ai-pt-badge' + (tool.readOnly ? '' : ' ai-pt-badge-write');
+                badge.textContent = tool.readOnly ? '只读' : '写入';
+                title.appendChild(badge);
                 const desc = document.createElement('div');
-                desc.className = 'set-desc';
+                desc.className = 'ai-pt-tool-desc';
                 desc.textContent = tool.description.length > 80
                     ? tool.description.slice(0, 80) + '…'
                     : tool.description;
                 main.append(title, desc);
 
-                const ctrl = document.createElement('div');
-                ctrl.className = 'set-control';
+                const right = document.createElement('div');
+                right.className = 'ai-pt-tool-right';
+                const status = document.createElement('span');
+                status.className = 'ai-pt-status' + (allowed && entry.on === true ? ' ai-pt-status-on' : '');
+                status.textContent = !allowed ? '先允许该插件' : (entry.on === true ? '已授权' : '未授权');
                 const toolSwitch = createSwitch({
                     checked: entry.on === true,
-                    disabled: pluginState.allow !== true,
-                    title: pluginState.allow === true ? '' : '先允许该插件',
+                    disabled: !allowed,
+                    title: allowed ? '' : '先允许该插件',
                     onChange() {
                         ensureTool().on = (this as HTMLInputElement).checked === true;
                         saveAIConfig();
                         renderPluginToolSettings();
                     },
                 });
-                ctrl.appendChild(toolSwitch.element);
+                right.append(status, toolSwitch.element);
+                row.append(main, right);
+                body.appendChild(row);
+
+                // 只读档子开关：降级成带文字标签的二级行，不再和工具开关并排裸放
                 if (tool.readOnly) {
+                    const sub = document.createElement('div');
+                    sub.className = 'ai-pt-subrow';
+                    const subLabel = document.createElement('span');
+                    subLabel.className = 'ai-pt-sublabel';
+                    subLabel.textContent = '允许在只读档使用';
+                    const subHint = document.createElement('span');
+                    subHint.className = 'ai-pt-subhint';
+                    subHint.textContent = '默认关闭';
                     const roSwitch = createSwitch({
                         checked: entry.readOnlyOk === true,
-                        disabled: pluginState.allow !== true || entry.on !== true,
+                        disabled: !allowed || entry.on !== true,
                         title: '允许在只读档使用（默认关闭）',
                         onChange() {
                             ensureTool().readOnlyOk = (this as HTMLInputElement).checked === true;
@@ -390,11 +438,12 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
                             renderPluginToolSettings();
                         },
                     });
-                    ctrl.appendChild(roSwitch.element);
+                    sub.append(subLabel, subHint, roSwitch.element);
+                    body.appendChild(sub);
                 }
-                row.append(main, ctrl);
-                listEl.appendChild(row);
             }
+            card.appendChild(body);
+            listEl.appendChild(card);
         }
     }
 

@@ -1038,7 +1038,12 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         for (const action of actions) {
             const button = document.createElement('button');
             button.type = 'button';
-            button.className = 'dlg-btn' + (action.default ? ' primary' : '') + (action.tone === 'danger' ? ' danger' : '');
+            // tone 显式声明色调：primary（主题蓝）/ danger（危险填充）；未给 tone 时沿用
+            // default 作主按钮的旧语义。danger 独占，避免 primary + danger 两个类叠着抢样式。
+            const toneClass = action.tone === 'danger'
+                ? ' danger'
+                : (action.tone === 'primary' || action.default ? ' primary' : '');
+            button.className = 'dlg-btn' + toneClass;
             button.textContent = action.label || String(action.value);
             button.addEventListener('click', () => {
                 systemTakeoverHost.settle(entry.key, action.value, 'user', undefined);
