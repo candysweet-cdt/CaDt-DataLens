@@ -432,12 +432,18 @@ export function aiFormatTime(ts: any) {
     return pad(date.getHours()) + ':' + pad(date.getMinutes());
 }
 
-// 消息行的结束时刻：带具体日期（YYYY-MM-DD HH:MM）。耗时已在回复头显示过，这里只给「什么时候结束」。
+// 消息行的结束时刻：同天只显示 HH:MM，跨天才带日期（YYYY-MM-DD HH:MM）。
 export function aiFormatDateTime(ts: any) {
     const date = new Date(ts || Date.now());
     const pad = (n: any) => String(n).padStart(2, '0');
+    const time = pad(date.getHours()) + ':' + pad(date.getMinutes());
+    const now = new Date();
+    const sameDay = date.getFullYear() === now.getFullYear() &&
+        date.getMonth() === now.getMonth() &&
+        date.getDate() === now.getDate();
+    if (sameDay) return time;
     return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
-        + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+        + ' ' + time;
 }
 
 // 定时任务描述：类型 + 下一次触发（本地时间）
