@@ -11,8 +11,8 @@
 // 所有函数都是纯函数（无 DOM / 无状态）；非法输入返回 null 或 {error}，不 throw——
 // 工具箱「失败行不中断整批」依赖这个约定。
 
-import {formatFullTime, relativeTime, formatIso8601, formatRfc2822, parseTimestamp, parseDateTimeString} from './humanize.ts';
-import {parseJson} from './json/json-safe.ts';
+import {formatFullTime, relativeTime, formatIso8601, formatRfc2822, parseTimestamp, parseDateTimeString} from '../core/humanize.ts';
+import {parseJson} from '../core/json/json-safe.ts';
 
 /**
  * 时间戳行批量转换：每行一个 epoch（10 位=秒 / 13 位=毫秒 / 16 位=微秒，自动判位）。

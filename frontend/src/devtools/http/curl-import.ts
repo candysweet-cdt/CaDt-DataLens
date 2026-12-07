@@ -10,7 +10,7 @@
 // 会落进 URL 候选，最坏情况是 URL 取错词元而不是解析崩溃（取舍已测试锁定）。
 // 刻意不做：多 URL 循环（取第一个）、反斜杠转义完全体（只处理行尾续行）、$'...' 里的转义。
 
-import {base64EncodeUtf8} from '../../core/codec.ts';
+import {base64EncodeUtf8} from '../codec.ts';
 
 /**
  * 词法切分：处理行尾续行与单 / 双引号（双引号内 \" 转义）。返回 argv（不含引号壳）。

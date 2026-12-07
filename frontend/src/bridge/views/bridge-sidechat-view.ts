@@ -10,7 +10,7 @@
 // 流式允许跑完。
 import {createTextarea} from '../../core/ui/form-controls.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {createVirtualTabDoc} from '../../core/virtual-tab-doc.ts';
+import {createVirtualTabDoc} from './virtual-tab-doc.ts';
 
 // 支线对话 doc 子集（sideChat 族；sideChat 在本分派路径必然存在）。
 type SideChatDocLike = {

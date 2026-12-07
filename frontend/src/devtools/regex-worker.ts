@@ -4,7 +4,7 @@
 // 200ms 收不到回包就 terminate() 本文件实例并重建。匹配/收集/替换的真正实现全在
 // core/regex-test.js——这里只是消息壳，导出 handleRegexJob 供 Node 测试直接调用。
 
-import {runRegexJob} from '../core/regex-test.ts';
+import {runRegexJob} from './regex-test.ts';
 
 /**
  * Worker 消息处理体（独立导出：测试不需要真 Worker 就能锁行为）。

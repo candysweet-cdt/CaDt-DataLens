@@ -5,7 +5,7 @@
 import {iconSvg} from '../../core/icons.ts';
 import {copyImageUrlToClipboard, dataUrlToFile} from '../../core/image-clipboard.ts';
 import {createInput, createTextarea} from '../../core/ui/form-controls.ts';
-import {createVirtualTabDoc} from '../../core/virtual-tab-doc.ts';
+import {createVirtualTabDoc} from '../views/virtual-tab-doc.ts';
 import {escapeHtml} from '../../core/escape.ts';
 import {kvGet, kvSet} from '../../core/kv-store.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';

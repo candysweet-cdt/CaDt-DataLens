@@ -19,7 +19,7 @@ import {formatFullTime} from '../core/humanize.ts';
 import {formats} from '../core/formats.ts';
 import {parseJson} from '../core/json/json-safe.ts';
 import {parseCronSpec, cronNextTimes} from '../core/cron-next.ts';
-import {REGEX_FLAGS, DEFAULT_MATCH_LIMIT} from '../core/regex-test.ts';
+import {REGEX_FLAGS, DEFAULT_MATCH_LIMIT} from './regex-test.ts';
 import {
     timestampLinesToFormats,
     dateTimeLinesToEpoch,
@@ -32,7 +32,7 @@ import {
     unicodeEscape,
     unicodeUnescape,
     decodeJwt,
-} from '../core/codec.ts';
+} from './codec.ts';
 
 // 转换器清单（顺序即下拉顺序）。lineMode = 逐行批量；options = 输出选项。
 type Dict = Record<string, any>;

@@ -6,7 +6,7 @@
 // applyAceMode / updateStatus / showBanner / syncTabViewTools /
 // patchMarkdownPreview / renderMarkdownBlocksHtml 的转发箭头。
 import {iconSvg} from '../../core/icons.ts';
-import {imagePickPoint, formatColorHex, formatColorRgb} from '../../core/image-pick.ts';
+import {imagePickPoint, formatColorHex, formatColorRgb} from '../tools/image-pick.ts';
 import {formatBytes} from '../../core/humanize.ts';
 import {classifyMarkdownLink, neutralizeLocalLinkTargets, resolveMarkdownLocalPath} from '../../core/render/markdown.ts';
 

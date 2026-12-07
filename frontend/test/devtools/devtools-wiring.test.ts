@@ -126,10 +126,10 @@ test('测试清单已登记：package.json test:devtools 三个文件 + codec �
 test('正则测试器接线：转换器注册 + Worker 隔离 + 主线程禁跑用户正则（路线图 §4.2）', () => {
     const pane = read('src/devtools/toolbox-pane.ts');
     const worker = read('src/devtools/regex-worker.ts');
-    const core = read('src/core/regex-test.ts');
+    const core = read('src/devtools/regex-test.ts');
     // 转换器注册与引擎导入
     assert.match(pane, /id: 'regex', label: '正则测试', custom: 'regex'/);
-    assert.match(pane, /import \{REGEX_FLAGS, DEFAULT_MATCH_LIMIT\} from '\.\.\/core\/regex-test\.ts';/);
+    assert.match(pane, /import \{REGEX_FLAGS, DEFAULT_MATCH_LIMIT\} from '\.\/regex-test\.ts';/);
     // Worker 隔离：经 new Worker(URL) 执行 regex-worker.js，200ms 超时常量存在
     assert.match(pane, /new Worker\(new URL\('\.\/regex-worker\.ts', import\.meta\.url\), \{type: 'module'\}\)/);
     assert.match(pane, /REGEX_TIMEOUT_MS = 200/);
@@ -137,7 +137,7 @@ test('正则测试器接线：转换器注册 + Worker 隔离 + 主线程禁跑�
     // 主线程不 new RegExp（用户正则只在 Worker 里编译执行）
     assert.doesNotMatch(pane, /new RegExp\(/);
     // Worker 壳：实现收口在 core/regex-test.js，Node 测试走 handleRegexJob
-    assert.match(worker, /import \{runRegexJob\} from '\.\.\/core\/regex-test\.ts';/);
+    assert.match(worker, /import \{runRegexJob\} from '\.\/regex-test\.ts';/);
     assert.match(worker, /export function handleRegexJob\(/);
     assert.match(core, /export function runRegexJob\(/);
     // 专属样式已落 devtools.css

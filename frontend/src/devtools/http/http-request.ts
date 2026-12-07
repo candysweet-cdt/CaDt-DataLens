@@ -5,7 +5,7 @@
 // 纯函数、无 DOM；非法输入返回 {ok:false, error}，不 throw。
 
 import {newId} from '../../core/id.ts';
-import {base64EncodeUtf8} from '../../core/codec.ts';
+import {base64EncodeUtf8} from '../codec.ts';
 
 type NameValue = { name: string; value: string; };
 type BodySpec = { kind?: string; text?: string; parts?: Array<{ name?: string; value?: string; filePath?: string; }>; filePath?: string; };

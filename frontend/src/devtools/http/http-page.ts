@@ -18,7 +18,7 @@ import {renderEmptyState} from '../../core/ui/empty-state.ts';
 import {copyTextToClipboard} from '../../core/clipboard.ts';
 import {formatBytes, relativeTime} from '../../core/humanize.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
-import {base64DecodeUtf8} from '../../core/codec.ts';
+import {base64DecodeUtf8} from '../codec.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {unifiedDiff, semanticDiff, semanticEntryText} from '../../core/diff.ts';
 import {HTTP_METHODS, normalizeRequestConfig, splitUrlQuery, joinUrlQuery, responseMediaType, applyEnvironmentToConfig, isSensitiveHeader} from './http-request.ts';

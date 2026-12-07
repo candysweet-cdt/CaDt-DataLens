@@ -10,10 +10,10 @@
 ai                 2
 app-pages          0
 bridge             1                   memo,views
-core               47                  ui,json,theme,render  # 2026-12 起 4 簇下沉：76 → 47（31 个 .ts 搬进子目录；themes.json 不计）
+core               43                  ui,json,theme,render  # 2026-12：4 簇下沉 76→47，再归还 4 个伪跨域 47→43
 db                 1                   model,grid,views,query
 dev                1
-devtools           4
+devtools           6                   # 4 → 6（2026-12）：+codec.ts +regex-test.ts——工具箱的编解码/正则引擎从 core 归还
 editor             7                   views,structure,bookmarks,tools,menus,engine,writing
 explorer           7                   # 6 → 7（2026-12）：+sidebar-filter.ts——侧栏过滤框的显隐/聚焦/防抖/Escape 归文件树域
 git-graph          2
