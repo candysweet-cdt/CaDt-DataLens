@@ -159,6 +159,7 @@ function makeBg(opts) {
                 log.started.push({cmd, cwd, mode, root, shell});
                 return {jobId: 'bg-2', shell: 'bash', sandboxMode: mode, enforcement: 'partial'};
             }),
+            GitGuardCheck: o.gitGuard,
         },
         jobOwnerOf: () => undefined,
         readCursor: () => 0,
@@ -172,7 +173,7 @@ function makeBg(opts) {
         evaluatePermissionRules: (rules, kind, cmd) => (o.deny ? {decision: 'deny', rule: cmd} : {decision: 'pass'}),
         __denyCmd: 'rm -rf /',
         approveCommandForRun: async (...args) => { log.approved.push(args); return o.decision || {approved: true}; },
-        toolHalted: () => o.halted === true,
+        toolHalted: typeof o.halted === 'function' ? o.halted : () => o.halted === true,
         wipeguardRef: () => (o.noWipeguard ? null : {preCommand: async () => { log.wg = (log.wg || 0) + 1; }}),
         refreshToolWrap: () => { log.wraps += 1; },
         annotateSandboxError: () => {},
@@ -185,7 +186,7 @@ function makeBg(opts) {
     }));
     return {handlers, log};
 }
-const bctx = () => ({session: {id: 's1'}, toolMessage: {}});
+const bctx = (): any => ({session: {id: 's1'}, toolMessage: {}});
 
 test('background_command：主会话走审批；拒绝/停止各有文案且不拉起进程', async () => {
     const denied = makeBg({decision: {approved: false, denied: true, rule: 'R9'}});
@@ -241,6 +242,7 @@ function makeRun(opts) {
                 return {shell: 'bash', code: 0, sandboxMode: mode, enforcement: 'partial'};
             },
             TermList: async () => { log.termList.push(1); return [{id: 't1', shell: 'bash', exited: false}]; },
+            GitGuardCheck: o.gitGuard,
         },
         jobOwnerOf: () => undefined,
         readCursor: () => 0,
@@ -253,7 +255,7 @@ function makeRun(opts) {
         ensureProjectRules: async () => o.rules || [],
         evaluatePermissionRules: () => (o.deny ? {decision: 'deny', rule: 'x'} : {decision: 'pass'}),
         approveCommandForRun: async (...args) => { log.approved.push(args); return o.decision || {approved: true}; },
-        toolHalted: () => o.halted === true,
+        toolHalted: typeof o.halted === 'function' ? o.halted : () => o.halted === true,
         wipeguardRef: () => (o.noWipeguard ? null : {
             preCommand: async () => { log.wg += 1; return 'fp'; },
             postCommand: async () => { log.post += 1; },
@@ -352,4 +354,60 @@ test('terminal：缺 action / 缺 id / 未知 action 各有明确拒绝', async 
     await assert.rejects(() => handlers.terminal({action: 'nope', id: 't1'}, rctx()), /未知的 action：nope/);
     const noHost = makeRun({host: null});
     await assert.rejects(() => noHost.handlers.terminal({action: 'list'}, rctx()), /当前版本不支持终端操作/);
+});
+
+// ---- P1：起进程前的 Git 守卫闸（规则真源在 tools/hooks/git-guard.mjs，这里测接线）----
+const blockedVerdict = {allowed: false, action: 'blocked', category: 'blocked', message: 'Git 守卫拦截（命中规则：git checkout）'};
+const unavailableVerdict = {allowed: false, action: 'unavailable', category: 'node_missing', message: 'Git 守卫不可用（node_missing）'};
+
+test('run_command：守卫拦截 → 进程零启动、审批照旧发生过、留痕 guard-blocked', async () => {
+    const gated = makeRun({gitGuard: async () => blockedVerdict});
+    const c = rctx();
+    const out = await gated.handlers.run_command({command: 'git checkout -- a.txt'}, c);
+    assert.equal(gated.log.ran.length, 0, '守卫拦截后绝不再 AIRunShellCommand');
+    assert.equal(gated.log.wg, 0, '守卫拦截后连 wipe-guard 基线都不取（没写就没风险）');
+    assert.equal(c.toolMessage.activityStatus, 'guard-blocked');
+    assert.match(out, /命中规则：git checkout/);
+    assert.equal(gated.log.approved.length, 1, '闸在审批之后：用户点同意也拦，但不跳过原审批');
+});
+
+test('run_command：守卫不可用（缺 Node / 超时）同样零启动', async () => {
+    const gated = makeRun({gitGuard: async () => unavailableVerdict});
+    const c = rctx();
+    const out = await gated.handlers.run_command({command: 'git restore x'}, c);
+    assert.equal(gated.log.ran.length, 0);
+    assert.equal(c.toolMessage.activityStatus, 'guard-unavailable');
+    assert.match(out, /node_missing/);
+});
+
+test('run_command：守卫判定期间用户按停止 → 依然零启动', async () => {
+    let calls = 0;
+    const gated = makeRun({halted: () => (calls += 1) > 1, gitGuard: async () => ({allowed: true, action: 'skipped'})});
+    const out = await gated.handlers.run_command({command: 'npm test'}, rctx());
+    assert.match(out, /用户已停止生成，命令未执行/);
+    assert.equal(gated.log.ran.length, 0, '异步等待期间的停止也要拦住');
+});
+
+test('run_command：守卫放行才起进程，且命令原文按最终值送检', async () => {
+    const seen = [];
+    const gated = makeRun({gitGuard: async (...args) => { seen.push(args); return {allowed: true, action: 'allow'}; }});
+    await gated.handlers.run_command({command: 'npm test', cwd: 'sub'}, rctx());
+    assert.deepEqual(seen[0], ['/w', '/w', 'run_command', 'npm test'], '送检的是真正要执行的命令与工作目录');
+    assert.equal(gated.log.ran.length, 1);
+});
+
+test('background_command：守卫拦截 → 作业零启动且留痕', async () => {
+    const gated = makeBg({gitGuard: async () => blockedVerdict});
+    const c = bctx();
+    const out = await gated.handlers.background_command({command: 'git checkout -- a.txt'}, c);
+    assert.equal(gated.log.started.length, 0, '守卫拦截后不得 AICommandStart');
+    assert.equal(c.toolMessage.activityStatus, 'guard-blocked');
+    assert.match(out, /命中规则：git checkout/);
+});
+
+test('background_command：子代理沙箱档同样过守卫（沙箱不是免检）', async () => {
+    const gated = makeBg({sandbox: {mode: 'workspace-write', workspaceRoot: '/w'}, gitGuard: async () => blockedVerdict});
+    const out = await gated.handlers.background_command({command: 'git restore --worktree x'}, bctx());
+    assert.equal(gated.log.started.length, 0);
+    assert.match(out, /命中规则：git checkout/);
 });

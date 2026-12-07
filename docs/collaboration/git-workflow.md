@@ -1,4 +1,4 @@
-> 真源边界：本文负责「禁用命令 → 替代动作 → 当场验证」三列、备份与 `git stash` 口径、提交风格、`git show` 自检、四 harness 挂载矩阵；禁令的成因与红线原文见 `AGENTS.md` §禁止操作，门禁契约见 [gates.md](gates.md)，worktree 流程见 [parallel-sessions.md](parallel-sessions.md)（本文只单向链接过去，不重复其内容）。
+> 真源边界：本文负责「禁用命令 → 替代动作 → 当场验证」三列、备份与 `git stash` 口径、提交风格、`git show` 自检、harness 挂载矩阵（四份外部配置 + 本应用自身）；禁令的成因与红线原文见 `AGENTS.md` §禁止操作，门禁契约见 [gates.md](gates.md)，worktree 流程见 [parallel-sessions.md](parallel-sessions.md)（本文只单向链接过去，不重复其内容）。
 
 # git 纪律
 
@@ -92,9 +92,9 @@ const expectAllow = ['git restore --staged a.js', 'git switch -c cadt/wt/x-ab12'
 4. 三条都能用一句话对上提交信息里的摘要与正文要点 → 通过。
 5. 对不上就 `git commit --amend` 改描述，或拆成两个提交；**不要**用回退来「让 diff 变干净」。
 
-## 7. 四 harness 挂载矩阵（S9）
+## 7. harness 挂载矩阵（S9 + 本应用自身）
 
-四份配置挂的是**同一个守卫**（`tools/hooks/git-guard.mjs`），但防护层数不同。下表为当前实际状态，改任何一份都要回来同步这张表。
+四份外部配置挂的是**同一个守卫**（`tools/hooks/git-guard.mjs`），第五个消费者是本应用自己的 agent（命令执行链接同一个脚本）。各层防护层数不同。下表为当前实际状态，改任何一份都要回来同步这张表。
 
 | harness | 配置文件 | hook 层 | deny 层 | 结论 |
 |---|---|---|---|---|
@@ -102,11 +102,43 @@ const expectAllow = ['git restore --staged a.js', 'git switch -c cadt/wt/x-ab12'
 | **Claude Code** | `.claude/settings.json` | **有**：同上（与 `.workbuddy/settings.json` 当前**逐字节相同**） | **有**：同上 5 项（两份文件逐字节一致） | 双层；同上 |
 | **Cursor** | `.cursor/hooks.json` | **有**：`beforeShellExecution`，`failClosed: true`，读 stdout 的 JSON 决策（`{"permission":"deny"}` / `{"permission":"allow"}`） | **无**：该配置格式没有 `permissions.deny` 键位 | **仅单层防护**。不要在这里伪造 deny 键——写了等于给自己假安全感 |
 | **ZCode** | `zcode.json`（仓库根） | **有**：`hooks.enabled: true` + `PreToolUse`，`type: process`（`command: node` + `args` 数组，免 shell 引号问题），`"${ZCODE_PROJECT_DIR}"` 定位 | **无**：`process` 型 hook 没有 deny 层 | **仅单层防护**；另有已知行为：项目钩子要在 ZCode 客户端**信任工作区**后才注册，未信任时日志报 `config_project_hooks_pending_trust` 且**静默放行** |
+| **CaDt-DataLens（本应用 agent）** | 脚本随版本内嵌；启用面在**本机** `%APPDATA%\CandySweet\CaDt-DataLens\config.json` 的 `gitGuard` | **有**：`run_command` / `background_command` 起进程前调 `GitGuardCheck`（`internal/gitguard` + `frontend/src/ai/security/ai-git-guard.ts`），stdin 负载与外部 harness 同形状 | **无独立 deny 层**：拦截即「进程不启动」，没有第二套名单可绕过 | **仅单层防护，但位置更硬**：判定在审批**之后**，用户点了同意也拦；守卫跑不起来（缺 Node / 脚本坏 / 超时 / 异常退出）同样不启动。**默认不启用**，且没有前端写通道（见 §7.1） |
 
 两条读表纪律：
 
 1. **「仅单层防护」不是待修的缺陷**，是这两家的配置能力上限——如实写、不虚构键位。
 2. deny 与 hook 覆盖的**不是同一批符号**：deny 只匹配 `Bash(...)` 形态的工具名，PowerShell 类工具、脚本内起 shell 都不在 deny 覆盖面；反过来 hook 看穿 shell 包装。两者是并联，不是冗余。
+
+### 7.1 本应用挂载点：启用条件与覆盖缺口
+
+**启用条件**（默认全关，谁都不影响）。只有 `%APPDATA%\CandySweet\CaDt-DataLens\config.json` 里登记过的仓库根才会跑检查：
+
+```json
+{
+  "gitGuard": {
+    "roots": ["D:\\OraSkyC\\Project\\CandySweet\\CaDt-DataLens"],
+    "nodeExe": "",
+    "timeoutMs": 3000
+  }
+}
+```
+
+- `roots`：命令工作目录**或**会话作用域根命中其一时才检查（只按 cwd 判，把工作目录指到仓库外就能绕开启用面）。取**最深**命中，嵌套仓库各按自己的登记状态判。
+- `nodeExe`：留空按 PATH 找 `node`；填了就必须存在——静默回落会让「以为在用 A 实际在用 B」变成排障黑洞。
+- `timeoutMs`：守卫子进程预算，钳制在 300–15000 ms，默认 3000 ms。
+- **没有写通道是刻意的**：不设 `SetGitGuard` 绑定、不给设置页开关。这道闸要拦的就是模型执行的命令，若开关也能被页面 JS / 插件 / 模型拨动，它就等于没有。关掉它只能由用户本人改这个文件。
+- 脚本本体随版本内嵌，运行时释放在 `<appdata>/guards/git-guard.mjs`，**每次检查比对内容**，被改坏（含被 AI 自己的写工具改过）就自愈重写——否则「守卫规则文件」是一个可以悄悄改成永远 `exit 0` 的东西。
+
+**覆盖缺口**（与 §1 表格的判定口径无关，纯粹是执行口没接上）：
+
+| 缺口 | 现状 |
+|---|---|
+| 交互式 `terminal`（内置终端 `send` / 用户自己开的终端） | **不检查**。terminal 走同一审批链，但送进去的是任意输入文本、没有「一条完整命令」的边界 |
+| 脚本内部再起 shell（AI 写的 `.mjs` / `.py` / `.sh` 里 `execSync` / `subprocess`） | **不检查**——同 §2 的已知盲区，守卫只看送进 `run_command` 的命令文本 |
+| 其他执行口（插件命令 `RunCommandSync`、`StartCommand`、生命周期钩子、`--convert` 等 headless 子命令） | **不检查**。前两个是宿主/插件的信任面，与 agent 不同威胁模型 |
+| 用户直接在自己的终端里执行 | **不检查**，本来也不该由应用拦人 |
+
+判定细节（三条口径，测试见 `frontend/test/ai/security/ai-git-guard.test.ts` 与 `internal/gitguard/gitguard_test.go`）：退出码 0 = 只表示「本检查通过」，2 = 拒绝命令，其余（含 Node 缺失、脚本不可用、超时）在**已启用的根下**一律按拒绝处理并给出类别；回给模型的文案只含固定类别与清理过的首行诊断，**不回显命令原文、不转 stderr 全文**（原文里可能有令牌与整段内联脚本）。
 
 ## 8. 新增 harness / 改 `BLOCKED_SUBCOMMANDS` 的 4 步
 

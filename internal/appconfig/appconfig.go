@@ -23,6 +23,22 @@ type Config struct {
 	DisabledPlugins []string `json:"disabledPlugins,omitempty"`
 	DeveloperMode   bool     `json:"developerMode,omitempty"`
 	DataSource      string   `json:"dataSource,omitempty"`
+	// GitGuard 是「起进程前的 Git 守卫」的本机启用面（nil = 未启用）。三项语义、取值合法性
+	// 与钳制都由 internal/gitguard 自己判定：本包只管磁盘形状，不解释守卫规则。
+	//
+	// 刻意不提供写通道（没有 SetGitGuard 绑定）：这道闸要拦的就是 AI 执行的命令，
+	// 若开关也能被页面 JS / 插件 / 模型拨动，它就等于没有。启用只能由本机用户改这个文件。
+	GitGuard *GitGuard `json:"gitGuard,omitempty"`
+}
+
+// GitGuard 是 config.json 里 `gitGuard` 一项的原始形状。
+type GitGuard struct {
+	// NodeExe 显式指定 node 可执行文件绝对路径；空 = 按 PATH 找 node。
+	NodeExe string `json:"nodeExe,omitempty"`
+	// Roots 是已启用的仓库根（绝对路径）；命令工作目录或会话根命中其一时才跑检查。
+	Roots []string `json:"roots,omitempty"`
+	// TimeoutMs 守卫子进程时间预算；越界由守卫钳制。
+	TimeoutMs int `json:"timeoutMs,omitempty"`
 }
 
 // 点窗口关闭按钮（X）时的行为。
@@ -106,6 +122,9 @@ func Read() Config {
 	}
 	cfg.DeveloperMode = stored.DeveloperMode
 	cfg.DataSource = NormalizeMarketSource(stored.DataSource)
+	// 守卫配置原样透传（语义归 internal/gitguard 判）。不透传的话，设置页任何一次
+	// 「整份读回再写回」都会把用户手写的 gitGuard 静默抹掉。
+	cfg.GitGuard = stored.GitGuard
 	return cfg
 }
 

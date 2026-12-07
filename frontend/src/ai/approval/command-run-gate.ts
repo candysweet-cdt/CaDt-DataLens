@@ -61,6 +61,7 @@ export type AICommandGate = {
     ) => Promise<any>;
 };
 
+// ===== 命令运行闸（createAICommandGate / approve：命令执行前的审批判定） =====
 export function createAICommandGate(deps: AICommandGateDeps): AICommandGate {
     async function approve(session: SessionLike, toolMessage: ToolMessageLike, command: string, cwd: string, toolName: string, shell: string): Promise<any> {
         // 判定胶囊一律按会话归属投递：后台会话在跑命令时，别的会话不该冒出它的放行/转人工提示。

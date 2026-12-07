@@ -17,6 +17,7 @@ import {aiTextOf, aiClampInt} from '../../core/ai-constants.ts';
 // 判据：无副作用、不读宿主状态、不写 DOM —— 它们从来就不该是依赖。
 import {formatTerminalList, formatTerminalRead, terminalSendLabel} from '../ai-terminal-tools.ts';
 import {evaluatePermissionRules} from '../../security/ai-permissions.ts';
+import {checkGitGuard} from '../../security/ai-git-guard.ts';
 import type {AIUiPort} from '../../core/ai-ui-port.ts';
 
 // backend.d.ts 里命令族返回仍是 unknown 档（Go 结构体未解析）；按本模块实际消费字段覆盖签名
@@ -150,10 +151,13 @@ export type CommandBundleDeps = {
 };
 
 
+// ===== 命令工具执行体（createCommandToolHandlers：run_command / background_command / check_command / stop_command / terminal） =====
 /** 沙箱失败的错误文案（5.2 B）：排障信息在错误发生时返回，不预占子代理系统提示词。
  *  子代理与主会话共用这条命令路径，两处 catch 都走它。
  *  只有本模块用 → 随实现自持，不再经 deps 传递（依赖倒置 R1，语义逐字搬迁自
  *  ai-panel.js:6746）。 */
+// 命令工具执行体（createCommandToolHandlers：run_command / background_command / check_command / stop_command / terminal）
+// 沙箱错误标注（annotateSandboxError）：子代理与主会话共用这条命令路径，两处 catch 都走它。
 function annotateSandboxError(error: any, sandbox: any): any {
     if (!sandbox) return error;
     const raw = String((error && error.message) || error || '');
@@ -247,6 +251,18 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
                 }
             }
             // 同 run_command：停止之后不再拉起后台作业
+            if (deps.approval.halted(ctx.toolMessage)) return '用户已停止生成，命令未启动。';
+            // 起进程前的最后一道：随版本内嵌的 Git 守卫（规则真源 tools/hooks/git-guard.mjs）。
+            // 刻意放在审批**之后**——整文件回退是 AGENTS.md 的硬规则，用户点了同意也不放开；
+            // 守卫报「不可用」同样不启动（详见 security/ai-git-guard.ts 的三条口径）。
+            const bgGuard = await checkGitGuard(deps.backend, {
+                cwd, sessionRoot: deps.sandbox.scopeRoot(ctx.session), toolName: 'background_command', command,
+            });
+            if (!bgGuard.proceed) {
+                ctx.toolMessage.activityStatus = bgGuard.status;
+                return bgGuard.text;
+            }
+            // 守卫判定是异步的：等它期间用户按了停止，同样不许再拉起作业。
             if (deps.approval.halted(ctx.toolMessage)) return '用户已停止生成，命令未启动。';
             // wipe-guard 指纹保底：后台命令只取「前」基线（进程存活期间 / 结束后的变化由 watcher 覆盖）。
             // 根同 run_command：会话根（harness 下窗口根为空，传窗口根会让基线根本取不到）。
@@ -403,6 +419,18 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             }
             // 审批 / 分类器 await 期间用户可能已按停止：命令绝不能在停止之后才拉起进程。
             // 旧实现漏了这道闸，进程照跑而结算分支被 s.stopped 拦住 → 卡片永久「执行中」+ spinner。
+            if (deps.approval.halted(ctx.toolMessage)) return '用户已停止生成，命令未执行。';
+            // 起进程前的最后一道：随版本内嵌的 Git 守卫（规则真源 tools/hooks/git-guard.mjs）。
+            // 位置在审批之后：整文件回退是 AGENTS.md 的硬规则，用户点了同意也不放开；
+            // 守卫自身跑不起来同样不启动（三条口径见 security/ai-git-guard.ts）。
+            const guard = await checkGitGuard(deps.backend, {
+                cwd, sessionRoot: deps.sandbox.scopeRoot(ctx.session), toolName: 'run_command', command,
+            });
+            if (!guard.proceed) {
+                ctx.toolMessage.activityStatus = guard.status;
+                return guard.text;
+            }
+            // 守卫判定是异步的：等它期间用户按了停止，一样不能再拉起进程。
             if (deps.approval.halted(ctx.toolMessage)) return '用户已停止生成，命令未执行。';
             // wipe-guard 指纹保底（方案 §5.3）：命令前后各取一次，大范围消失立刻判 critical。
             // 判定单一来源在 Go（WipeGuardCompare）；主信号仍是 watcher（存活的子进程只有它看得见）。
