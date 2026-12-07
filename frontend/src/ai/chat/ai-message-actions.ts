@@ -67,15 +67,20 @@ export type AIMessageActions = {
 };
 
 export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageActions {
-    // 「更多」菜单的浮层句柄：同一时刻只开一份，再点更多或点别处都先收旧的。
+    // 「更多」菜单的浮层句柄与元素：同一时刻只开一份，再点更多或点别处都先收旧的。
     let moreMenuHandle: {dispose: Function} | null = null;
+    let moreMenuEl: HTMLElement | null = null;
 
+    // 关闭收口：**DOM 必须自己拆**。handle.dispose() 只出栈 + 还原内联 z-index，不回调 onClose
+    // （overlay-stack 的契约），菜单又挂在 body、CSS 自带 var(--ai-z-float)，于是它会原地留着、
+    // 而外点与 Esc 已经找不到它——表现为「这个菜单关不掉了」（同 ai-model-settings 的 closeCardMenu）。
     function closeMoreMenu(): void {
-        if (moreMenuHandle) {
-            const handle = moreMenuHandle;
-            moreMenuHandle = null;
-            handle.dispose();
-        }
+        const node = moreMenuEl;
+        const handle = moreMenuHandle;
+        moreMenuEl = null;
+        moreMenuHandle = null;
+        if (node && node.parentNode) node.parentNode.removeChild(node);
+        if (handle) handle.dispose();
     }
 
     function appendActions(wrap: any, message: MessageLike, index: number, session: SessionLike | null, target?: any): void {
@@ -215,6 +220,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
             menu.appendChild(row);
         }
         const hostEl = (typeof deps.menuHost === 'function' && deps.menuHost()) || document.body;
+        moreMenuEl = menu;
         hostEl.appendChild(menu);
         placePopover(menu, button, {gap: 4});
         moreMenuHandle = overlayStack.open({
@@ -224,8 +230,8 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
             anchors: [button, menu],
             closeOnOutsideClick: true,
             onClose: () => {
-                if (menu.parentNode) menu.parentNode.removeChild(menu);
-                moreMenuHandle = null;
+                // 外点 / Esc 与「再点更多」走同一条收口：拆 DOM + 出栈 + 清句柄
+                closeMoreMenu();
             },
         });
         // 菜单行点击：直接在这里分发（菜单挂 body，冒泡不到 host 委托）。先取上下文、关菜单，再派动作。

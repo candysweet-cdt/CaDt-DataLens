@@ -349,3 +349,16 @@ test('handleClick：没有 .ai-msg-action 命中时什么也不做（普通正�
     api.handleClick(makeEvent({closest: () => null}));
     assert.deepEqual(calls, []);
 });
+
+// 作者实测反馈「更多菜单怎么关不掉了」：菜单挂在 body 上，而 handle.dispose() 只出栈 + 还原
+// 内联 z-index、**不回调 onClose**（overlay-stack 契约），所以关闭路径里不自己拆 DOM 就会
+// 留下 CSS 兜底 z-index（var(--ai-z-float)）的僵尸菜单——外点与 Esc 都已出栈，谁都收不掉它。
+// 同款修复先例：ai-model-settings 的 closeCardMenu（「截图里叠了两份菜单」）、db-ui 的遮罩。
+test('「更多」菜单：关闭路径自己拆 DOM，外点 / Esc 与「再点更多」同一收口', () => {
+    const src = readFileSync(new URL('../../../src/ai/chat/ai-message-actions.ts', import.meta.url), 'utf8');
+    const closeFn = src.slice(src.indexOf('function closeMoreMenu'), src.indexOf('function appendActions'));
+    assert.match(closeFn, /moreMenuEl/, '关闭时手里要有菜单元素引用');
+    assert.match(closeFn, /removeChild\(node\)|node\.remove\(\)/, 'dispose 不移除 DOM，必须自己拆');
+    const openMenu = src.slice(src.indexOf('function openMoreMenu'));
+    assert.match(openMenu, /onClose:[\s\S]{0,200}closeMoreMenu\(\)/, '外点 / Esc 回调走同一条收口');
+});
