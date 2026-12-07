@@ -80,6 +80,15 @@ function inlineNodes(token: BlockToken, tableCell = false): LiveMarkdownNode[] |
             if (!code) return;
             push(code.value);
             offset += code.length;
+        } else if (type === 'math_inline') {
+            // 行内公式：$ 标记对之间编辑 TeX 原文，激活块的 DOM 不再内嵌 KaTeX
+            // 输出（与加粗等行内样式同一套语法标记原则），非活动沿用预览渲染
+            const mark = markup || '$';
+            if (!raw.startsWith(mark + content + mark, offset)) return;
+            push(syntax(mark));
+            push(content);
+            push(syntax(mark));
+            offset += mark.length * 2 + content.length;
         } else if (tableCell && type === 'html_inline' && /^<br\s*\/?>$/i.test(content) && raw.startsWith(content, offset)) {
             push(syntax(content));
             push(node('br', []));

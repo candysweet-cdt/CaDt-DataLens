@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import MarkdownIt from 'markdown-it';
+import markdownItKatex from '@vscode/markdown-it-katex';
 import {revealMarkdownLiveSyntax} from '../../src/editor/views/markdown-live-dom.ts';
 import {markdownSourceChange, markdownSourceOffset, markdownSourcePosition, markdownSourceSpans} from '../../src/editor/views/markdown-live-source.ts';
 import {projectMarkdownLiveBlock, projectMarkdownLiveCell, type LiveMarkdownNode} from '../../src/editor/views/markdown-live-format.ts';
 import {markdownTableCellChange, markdownTableCellRows} from '../../src/editor/views/markdown-live-table-source.ts';
 
-const parser = new MarkdownIt({html: true, linkify: true});
+// 与共享渲染器同一套插件面（core/render/markdown.ts）：行内/块公式投影依赖 math_inline token
+const katexPlugin: any = (markdownItKatex as any).default || markdownItKatex;
+const parser = new MarkdownIt({html: true, linkify: true}).use(katexPlugin, {throwOnError: false});
 const project = (source: string) => projectMarkdownLiveBlock(source, raw => parser.parse(raw, {}));
 const sourceText = (node: LiveMarkdownNode): string => typeof node === 'string' ? node : node.children.map(sourceText).join('');
 
@@ -129,6 +132,20 @@ test('多行引用保留每行 > 标记、缩进与软硬换行', () => {
     assert.ok(two && typeof two !== 'string');
     assert.equal(sourceText(two), '> 甲\n>\n> 乙');
     assert.equal(two.children.filter(c => typeof c !== 'string' && c.tag === 'p').length, 2);
+});
+
+test('行内公式按语法标记投影，激活时编辑 TeX 原文', () => {
+    const source = '行内 $x^2+1$ 公式';
+    const tree = project(source);
+    assert.ok(tree && typeof tree !== 'string');
+    assert.equal(sourceText(tree), source);
+    assert.deepEqual(tree.children, [
+        '行内 ', {tag: 'syntax', children: ['$']}, 'x^2+1', {tag: 'syntax', children: ['$']}, ' 公式',
+    ]);
+    // 单元格里的行内公式同一路径
+    const cell = projectMarkdownLiveCell('$a^2$', raw => parser.parseInline(raw, {}));
+    assert.ok(cell);
+    assert.equal(sourceText(cell), '$a^2$');
 });
 
 test('复杂引用结构交回源码编辑', () => {
