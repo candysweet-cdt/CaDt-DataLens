@@ -39,6 +39,7 @@ import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 import {nextCtxPopGeneration, isCurrentCtxPopGeneration} from '../core/ai-seq.ts';
 import {AI_RENDER_INITIAL_TOKENS, AI_RENDER_STEP_TOKENS} from '../panel/pure-misc.ts';
 import {iconSvg} from '../../core/icons.ts';
+import {classifyMarkdownLink, resolveMarkdownLocalPath} from '../../core/render/markdown.ts';
 
 export type ChatPorts = {
     /** 面板骨架（DOM 引用表与面板根节点）。 */
@@ -710,6 +711,28 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         }
         if (codeText.trim()) {
             items.push({label: '复制代码', icon: 'copy', action: () => ports.host.copyText(codeText, '代码')});
+        }
+        // 文件定位：右键落在文件引用芯片（绝对路径已由 enhanceAIFileRefs 校验并存进
+        // dataset.aiRefPath）或本地文件链接（按会话工作区根解析相对引用）时，
+        // 给一条「在文件资源管理器中打开」——后端没有 ShowInFolder 时不显示该项。
+        const refPath = codeEl && codeEl.dataset ? String(codeEl.dataset.aiRefPath || '') : '';
+        const linkEl = event.target && event.target.closest ? event.target.closest('.ai-md a[href]') : null;
+        const linkHref = linkEl && linkEl.getAttribute ? String(linkEl.getAttribute('href') || '') : '';
+        const linkTarget = linkHref ? classifyMarkdownLink(linkHref) : null;
+        // resolveMarkdownLocalPath 按「文档文件」取目录：传工作区根本身会被剥掉最后一段，
+        // 故拼一个根下虚拟基点文件，让相对引用按工作区根解析（绝对引用不受影响）。
+        const scopeRoot = ports.files.scopeRootOf(session) || '';
+        const scopeBase = scopeRoot ? scopeRoot.replace(/[\\/]+$/, '') + '/__ai_link_base__' : '';
+        const revealPath = refPath
+            || (linkTarget && linkTarget.kind === 'local' && scopeBase
+                ? resolveMarkdownLocalPath(scopeBase, linkTarget.value)
+                : '');
+        const backend = ports.files.backend;
+        if (revealPath && backend && typeof backend.ShowInFolder === 'function') {
+            items.push({label: '在文件资源管理器中打开', icon: 'folder', action: () => {
+                Promise.resolve(backend.ShowInFolder(revealPath))
+                    .catch((e: any) => ports.host.flash('打开文件位置失败：' + e, true));
+            }});
         }
         if (message) {
             const label = message.role === 'assistant' ? '复制整条回复' : (message.role === 'user' ? '复制这条消息' : '复制工具输出');

@@ -208,6 +208,64 @@ test('showAIMessageContextMenu：菜单项顺序固定为 复制所选 → 引�
     assert.deepEqual(calls.filter((c) => c.startsWith('quote:')), ['quote:selection']);
 });
 
+test('showAIMessageContextMenu：右键文件引用芯片时出现「在文件资源管理器中打开」，点击走 ShowInFolder', async () => {
+    const items = [];
+    const shown = [];
+    const {domain, el, viewing} = makeDomain({
+        showContextMenu: (list) => items.push(...list),
+        ports: {
+            currentSession: () => viewing,
+            files: {
+                openPath: noop, openVirtualDoc: noop, getScopeRoot: () => '',
+                scopeRootOf: () => 'D:\\work',
+                backend: {ShowInFolder: async (p) => { shown.push(p); }},
+                rollbackGitPaths: noop, openLink: noop,
+            },
+        },
+    });
+    viewing.messages = [{role: 'assistant', content: '见 `frame-transparent.png`'}];
+    globalThis.window.getSelection = () => ({toString: () => '', anchorNode: null}) as any;
+    const chip = {dataset: {aiRefPath: 'D:\\work\\out\\frame-transparent.png'}, textContent: 'frame-transparent.png'};
+    domain.showAIMessageContextMenu({
+        target: {closest: (sel) => (sel === '.ai-msg' ? {dataset: {aiIdx: '0'}} : sel.includes('code') ? chip : null)},
+        clientX: 1, clientY: 2,
+    });
+    assert.deepEqual(items.map((item) => item.label || (item.sep ? '--' : '?')),
+        ['复制代码', '在文件资源管理器中打开', '复制整条回复', '--', '全选对话']);
+    items[1].action();
+    await Promise.resolve();
+    assert.deepEqual(shown, ['D:\\work\\out\\frame-transparent.png']);
+});
+
+test('showAIMessageContextMenu：右键本地文件链接时按会话工作区根解析相对引用', async () => {
+    const items = [];
+    const shown = [];
+    const {domain, viewing} = makeDomain({
+        showContextMenu: (list) => items.push(...list),
+        ports: {
+            currentSession: () => viewing,
+            files: {
+                openPath: noop, openVirtualDoc: noop, getScopeRoot: () => '',
+                scopeRootOf: () => 'D:\\work',
+                backend: {ShowInFolder: async (p) => { shown.push(p); }},
+                rollbackGitPaths: noop, openLink: noop,
+            },
+        },
+    });
+    viewing.messages = [{role: 'assistant', content: '[整图](out/frame.png)'}];
+    globalThis.window.getSelection = () => ({toString: () => '', anchorNode: null}) as any;
+    const link = {getAttribute: (name) => (name === 'href' ? 'out/frame.png' : null)};
+    domain.showAIMessageContextMenu({
+        target: {closest: (sel) => (sel === '.ai-msg' ? {dataset: {aiIdx: '0'}} : sel === '.ai-md a[href]' ? link : null)},
+        clientX: 1, clientY: 2,
+    });
+    const reveal = items.find((item) => item.label === '在文件资源管理器中打开');
+    assert.ok(reveal, '本地链接应给出文件定位项');
+    reveal.action();
+    await Promise.resolve();
+    assert.deepEqual(shown, ['D:\\work\\out\\frame.png']);
+});
+
 test('showAIMessageContextMenu：宿主导出菜单出口缺失时静默返回（不抛、不开菜单）', () => {
     const {domain} = makeDomain({showContextMenu: null});
     assert.doesNotThrow(() => domain.showAIMessageContextMenu({target: {closest: () => null}, clientX: 0, clientY: 0}));

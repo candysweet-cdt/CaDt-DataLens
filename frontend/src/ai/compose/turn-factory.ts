@@ -870,8 +870,11 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     // 不动输入区，只有非输入区来源沿用「落盘后清输入区」的旧口径。
     async function submitText(text: any, truncateAt?: any, extra?: any): Promise<boolean> {
         let value = String(text == null ? '' : text).trim();
+        // extra.attachments（重试重发）：附件由调用方直传，不经输入区附件条——不读 composer 就
+        // 不能在收尾时清它，否则会把用户输入区里现有的附件一起吞掉（见下面的清理分支）。
+        const directAttachments = extra && Array.isArray(extra.attachments) ? extra.attachments.slice() : null;
         // 数组本身先复制：早清会整体替换 composer 的附件容器，后续分组必须用提交时的快照。
-        const attached = (getAttachments() || []).slice();
+        const attached = directAttachments || (getAttachments() || []).slice();
         // 对话引用拼进 user content 前缀：随消息落盘、压缩不丢，且不重复注入 <attachments>。
         const quoteMarkup = quoteMarkupFromAttachments(attached);
         if (quoteMarkup) value = value ? quoteMarkup + '\n\n' + value : quoteMarkup;
@@ -947,7 +950,8 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             return false;
         }
         // 输入区提交的附件已经在 clearComposerOnSubmit 里摘走，这里只剩非输入区来源的旧口径。
-        if (!fromComposer && String((currentSession() || {}).id || '') === String(sessionId || '') && ports.editState.attachSeq() === attachmentSeq) {
+        // 直传附件（directAttachments）一律跳过：那批附件从来没进过 composer，清空只会误伤用户。
+        if (!fromComposer && !directAttachments && String((currentSession() || {}).id || '') === String(sessionId || '') && ports.editState.attachSeq() === attachmentSeq) {
             setAttachments([]);
             ports.editState.setAttachSeq(0);
             renderAttachments();
