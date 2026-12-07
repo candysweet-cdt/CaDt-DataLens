@@ -54,6 +54,9 @@ export function createDebugConsole(opts: any = {}) {
     const onDetach = typeof opts.onDetach === 'function' ? opts.onDetach : null;
     const onClose = typeof opts.onClose === 'function' ? opts.onClose : null;
     const onExport = typeof opts.onExport === 'function' ? opts.onExport : null;
+    // WebView2 开发者工具入口（工具栏最右侧图标）：宿主注入才渲染按钮——独立窗口
+    // 模式（dev-window-modes）不传，停靠模式由 main.ts 注入 openDevTools。
+    const onDevTools = typeof opts.onDevTools === 'function' ? opts.onDevTools : null;
     // 右键菜单宿主（shell/contextmenu 的 open 包装）：缺省时日志区右键维持无菜单（旧构建 / 测试桩）
     const showContextMenu = typeof opts.showContextMenu === 'function' ? opts.showContextMenu : null;
     const entries: any[] = [];   // {level, text, time}
@@ -84,6 +87,8 @@ export function createDebugConsole(opts: any = {}) {
                 '<button type="button" class="dbg-btn" data-act="export" data-tip="导出日志">' + iconSvg('download', 12) + '</button>' +
                 '<button type="button" class="dbg-btn" data-act="copy" data-tip="复制全部日志">' + iconSvg('copy', 12) + '</button>' +
                 '<button type="button" class="dbg-btn" data-act="clear" data-tip="清空">' + iconSvg('eraser', 12) + '</button>' +
+                (onDevTools ?
+                    '<button type="button" class="dbg-btn" data-act="devtools" data-tip="开发者工具 (WebView2)">' + iconSvg('code', 12) + '</button>' : '') +
                 '<button type="button" class="dbg-btn" data-act="close" data-tip="' + (detached ? '关闭窗口 (F12)' : '关闭面板') + '">' +
                     iconSvg('close', 12) + '</button>' +
             '</div>' +
@@ -327,6 +332,8 @@ export function createDebugConsole(opts: any = {}) {
             clearAll();
         } else if (act === 'copy') {
             copyLogsToClipboard();
+        } else if (act === 'devtools') {
+            if (onDevTools) onDevTools();
         }
     });
 

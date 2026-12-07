@@ -1,6 +1,7 @@
 // 设置页对话框族：遮罩/栈式关闭、关于、保存冲突、命名对话框，以及 confirmAction 访问器。
 // 从 settings-ui.js 拆出；elsDialogs 与 openSettings 由宿主经 deps 注入。
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {createInput} from '../../core/ui/form-controls.ts';
 
 // 对话框族静态元素表（index.html 静态节点；工厂创建时即挂监听的键必然存在，非空注解）。
 type SettingsDialogsEls = {
@@ -28,6 +29,11 @@ type SettingsDialogsEls = {
     nameOk: HTMLButtonElement;
 };
 // 命名对话框选项。
+type NameDialogField = {
+    label?: string;
+    value?: string;
+    placeholder?: string;
+};
 type NameDialogOptions = {
     title?: string;
     label?: string;
@@ -36,6 +42,9 @@ type NameDialogOptions = {
     okLabel?: string;
     onSubmit?: (value: string) => unknown;
     selectStem?: boolean;
+    // 多字段模式（如浏览器视口的宽 / 高）：给了就按字段建多个输入框，
+    // 提交值以「×」连接成一个字符串，单字段模式下这些选项完全不用。
+    fields?: NameDialogField[];
 };
 // createSettingsDialogs 依赖（settings-ui 以 Object.create 委托原 deps）。
 // 按 2026-12 服务化后的分组取：跨域动作在 deps.host，AI 域在 deps.ai（不再是平权的 deps.aiPanel）。
@@ -199,13 +208,70 @@ deps.elsDialogs.conflictCancel.addEventListener('click', () => finishSaveConflic
 let nameSubmit: ((value: string) => unknown) | null = null;
 let nameBusy = false;
 
+// 多字段模式的两个字段控件：静态对话框只有一个输入框，而裸表单控件基线只许减不许增，
+// 所以字段在首次需要时用 createInput 建出来（class 与静态输入框同为 dlg-input）。
+let nameFieldsBox: HTMLElement | null = null;
+let nameFieldControls: HTMLInputElement[] = [];
+let nameFieldsActive = false;
+
+function ensureNameFieldsBox(): HTMLElement {
+    if (nameFieldsBox) return nameFieldsBox;
+    const box = document.createElement('div');
+    box.className = 'dlg-name-fields hidden';
+    // Enter 提交 / Esc 关闭：与静态输入框同一套语义（就地处理，不冒泡到弹层栈的全局 Esc）
+    box.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            submitNameDialog();
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            closeTopDialog();
+        }
+    });
+    deps.elsDialogs.nameInput.insertAdjacentElement('afterend', box);
+    nameFieldsBox = box;
+    return box;
+}
+
+function renderNameFields(fields: NameDialogField[]) {
+    const box = ensureNameFieldsBox();
+    box.replaceChildren();
+    nameFieldControls = fields.map((field) => {
+        const cell = document.createElement('label');
+        cell.className = 'dlg-name-field';
+        const caption = document.createElement('span');
+        caption.className = 'dlg-name-field-label';
+        caption.textContent = field.label || '';
+        const {control} = createInput({
+            value: field.value || '',
+            placeholder: field.placeholder || '',
+            spellcheck: false,
+        });
+        cell.append(caption, control);
+        box.append(cell);
+        return control as HTMLInputElement;
+    });
+}
+
 /** @param {NameDialogOptions | null} [options] */
 function openNameDialog(options?: NameDialogOptions | null) {
     const opts =  (options || {}) as (NameDialogOptions);
+    const fields = Array.isArray(opts.fields) ? opts.fields.filter(Boolean) : [];
+    nameFieldsActive = fields.length > 0;
     deps.elsDialogs.nameTitle.textContent = opts.title || '名称';
     deps.elsDialogs.nameLabel.textContent = opts.label || '名称';
+    deps.elsDialogs.nameLabel.classList.toggle('hidden', nameFieldsActive);
     deps.elsDialogs.nameInput.value = opts.value || '';
     deps.elsDialogs.nameInput.placeholder = opts.placeholder || '';
+    deps.elsDialogs.nameInput.classList.toggle('hidden', nameFieldsActive);
+    if (nameFieldsActive) {
+        renderNameFields(fields);
+        ensureNameFieldsBox().classList.remove('hidden');
+    } else if (nameFieldsBox) {
+        nameFieldsBox.classList.add('hidden');
+        nameFieldControls = [];
+    }
     deps.elsDialogs.nameError.textContent = '';
     deps.elsDialogs.nameError.classList.add('hidden');
     deps.elsDialogs.nameOk.textContent = opts.okLabel || '确定';
@@ -213,6 +279,14 @@ function openNameDialog(options?: NameDialogOptions | null) {
     nameBusy = false;
     openDialogEl(deps.elsDialogs.name, {keepSettings: true});
     setTimeout(() => {
+        if (nameFieldsActive) {
+            const first = nameFieldControls[0];
+            if (first) {
+                first.focus();
+                first.select();
+            }
+            return;
+        }
         const input = deps.elsDialogs.nameInput;
         input.focus();
         const dot = input.value.lastIndexOf('.');
@@ -229,7 +303,9 @@ function nameDialogError(message: unknown) {
 
 async function submitNameDialog() {
     if (!nameSubmit || nameBusy) return;
-    const value = deps.elsDialogs.nameInput.value;
+    const value = nameFieldsActive
+        ? nameFieldControls.map((input) => String(input.value || '').trim()).join('×')
+        : deps.elsDialogs.nameInput.value;
     nameBusy = true;
     deps.elsDialogs.nameOk.disabled = true;
     deps.elsDialogs.nameError.classList.add('hidden');

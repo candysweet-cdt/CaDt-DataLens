@@ -159,9 +159,9 @@
         "--dialog-bg": "var(--panel)",
         "--dialog-shadow": "0 16px 48px var(--shadow-strong)",
         "--dialog-head-bg": "transparent",
-        "--settings-nav-bg": "var(--bg)",
-        "--settings-content-bg": "var(--bg)",
-        "--card-bg": "var(--panel)",
+        "--settings-nav-bg": "var(--panel)",
+        "--settings-content-bg": "var(--panel)",
+        "--card-bg": "var(--panel2)",
         "--btn-primary-shadow": "none",
 
         "--ai-bubble-bg": "color-mix(in srgb, var(--accent) 22%, var(--surface-0) 78%)",
