@@ -76,6 +76,8 @@ export function createAIComposerExpandDomain(deps: ComposerExpandFactoryDeps) {
             deps.openVirtualDoc(doc.name, doc.content, { readOnlyFixed: true, viewKind: 'document' });
         },
         notifyExpandHosts: notifyHosts,
+        // 输入区正文变化：正文对账走宿主表（附件通知同一张表，语义不同只按 host 刷新）
+        onComposerTextChanged: notifyHosts,
         renderAttachmentsInto: deps.renderAttachmentsInto,
     });
 

@@ -28,8 +28,12 @@ export const AI_SUGGEST_MAX_CHARS = 80;
 export const AI_SUGGEST_TIMEOUT_MS = 20_000;
 /** 请求 ID 前缀（与 aitransport.PredictIDPrefix 一致）。 */
 export const AI_SUGGEST_ID_PREFIX = 'ai-predict-';
-/** 输出预算：与 Go 侧 PredictMaxTokens 一致。 */
-export const AI_SUGGEST_MAX_TOKENS = 96;
+/**
+ * 输出预算：与 Go 侧 PredictMaxTokens 一致。
+ * 不按「一句话」的体量算——不少模型默认走思考链（实测 sensenova-6.8-flash 用 96 token 时
+ * 思考就把预算吃光，finish_reason=length、正文为空）。建议正文仍由 cleanSuggestion 限 80 字。
+ */
+export const AI_SUGGEST_MAX_TOKENS = 512;
 /** 缓冲上限：只够一句建议，多出来的内容没有采纳价值。 */
 const BUFFER_LIMIT = 2000;
 /** 同轮去重表的容量上限（只保留最近若干轮）。 */
@@ -40,18 +44,18 @@ const CANDIDATE_LIMIT = 4;
 /**
  * 预测指令：要求「用户接下来会发的那句话」——用户口吻。
  *
- * 2026-12-08 实测的坏输出：助手结尾问「需要我按这个方案实现吗？」，模型把它原样抄成建议，
- * 输入框里就出现一句问用户的疑问句（那是助手自己的话，不是用户要发的）。所以这里显式
- * 禁止复述回复里的原句、禁止「需要我…」这类助手征询口吻，并要求「回复以提问结束时，
- * 给出用户会怎么回答」。
- *
- * 但**用户自己的追问是允许的**：用户经常接着问「这个方案有什么风险？」「为什么不能直接改配置」，
- * 这类问句正是用户会发的内容，不能一并禁掉。
+ * 2026-12-08 实测的坏输出两种，都是「模型在描述答案而不是给答案」：
+ *  ① 助手结尾问「需要我按这个方案实现吗？」，模型把这句问用户的疑问句原样抄成建议；
+ *  ② 模型写成旁白：「用户说「加吧」或「按这个方案实现」，这是在确认要添加联动功能」——
+ *     它在解释这条建议是什么，而不是直接给出用户会发的那句话。
+ * 所以指令要把「直接写那句话」讲死，并明确禁止旁白 / 解释 / 提到「用户」。
+ * 但**用户自己的追问仍然允许**：「这个方案有什么风险？」「为什么不能直接改配置」也是用户会发的内容。
  */
-export const AI_SUGGEST_PROMPT = '根据上面这条回复，用一句中文写出用户接下来最可能输入的内容（用户自己的口吻）：通常是祈使句，例如「按这个方案实现」「再跑一遍测试」；也可以是用户接着向助手追问的问题，例如「这个方案有什么风险？」。'
-    + '如果回复以提问结束（例如「需要我……吗？」），给出用户会怎么回答（例如「按这个方案实现」），不要重复或改写那个问题。'
-    + '不要用「需要我」「要不要我」这类助手征询用户的口吻，不要复述回复里的句子，也不要「建议」二字。'
-    + '只输出这一句话，不超过 40 字，不要引号、编号、解释或任何前后缀。';
+export const AI_SUGGEST_PROMPT = '根据上面这条回复，直接写出用户接下来最可能输入的那一句话（用户自己的口吻，就好像那句话已经在输入框里）：通常是祈使句，例如「按这个方案实现」「再跑一遍测试」；也可以是用户接着向助手追问的问题，例如「这个方案有什么风险？」。'
+    + '如果回复以提问结束（例如「需要我……吗？」），就写用户会怎么回答（例如「按这个方案实现」），不要重复或改写那个问题。'
+    + '**只写那句话本身**：不要写「用户会说……」「这是在确认……」「意思是……」这类旁白或解释，不要提到「用户」，也不要用「建议」「答案」开头。'
+    + '不要用「需要我」「要不要我」这类助手征询用户的口吻，不要复述回复里的句子。'
+    + '不超过 40 字，不要引号、编号、解释或任何前后缀。';
 
 export type AINextSuggestionSnapshot = {
     sessionId: string;
@@ -438,10 +442,12 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
     /**
      * 清洗模型输出：只留第一行，去引号 / 「建议」前缀，压空白；标签与 JSON 残片丢弃。
      *
-     * 「用户口吻」只做**两道精确的**闸（2026-12-08 实测：助手结尾问「需要我按这个方案实现吗？」，
-     * 模型把这句话抄成建议，输入框里就出现一句问用户的疑问句）：
-     *  ① 以助手征询口吻开头（需要我 / 要我 / 要不要我 / 我可以 / 我来…）→ 丢弃；
-     *  ② 与来源回复**最后一句**（忽略标点空白）完全相同 → 丢弃（那是助手自己的话）。
+     * 「用户口吻」的闸（都是实测踩过的）：
+     *  ① 以助手征询口吻开头（需要我 / 要我 / 要不要我 / 我可以 / 我来…）→ 丢弃
+     *     （2026-12-08：助手问「需要我按这个方案实现吗？」，模型抄成建议）；
+     *  ② 与来源回复**最后一句**（忽略标点空白）完全相同 → 丢弃（那是助手自己的话）；
+     *  ③ 旁白 / 元描述 → 丢弃（2026-12-08：「用户说「加吧」或「按这个方案实现」，
+     *     这是在确认要添加联动功能」——模型在解释这条建议是什么，而不是给出那句话）。
      *
      * **问号、以及「吗 / 呢」结尾一律放行**：用户经常接着追问「这个方案有什么风险？」
      * 「能加个快捷键吗」，那是用户真会发出去的内容。也**不做「与回复相似就丢」**——
@@ -462,6 +468,10 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         if (/^[[{]/.test(text) || /<\/?[a-z][^>]*>/i.test(text) || /^```/.test(text)) return '';
         // ① 助手在征询「要不要我做…」：主语是「我」的提议，不是用户要发的话。
         if (/^(?:需要我|要我|要不要我|是否要我|需不需要我|我可以|我来|我继续)/.test(text)) return '';
+        // ③ 旁白：解释「这句话是什么」而不是给出这句话。
+        if (/(?:^|[，,。；;])\s*这(?:是|就|正)在/.test(text)) return '';
+        if (/^(?:用户|对方|你)(?:说|会说|可能|接下来|想|应该)/.test(text)) return '';
+        if (/^(?:这句话|答案是|输出|回复|你可以说)[：:]?/.test(text)) return '';
         // ② 复述：整体等于来源回复的最后一句（且那句是问句时才可能命中，普通句子不会）。
         const flat = (value: any) => String(value || '').replace(/[\s"'“”‘’「」『』。，、；：？！?!.,;:]/g, '');
         const tail = String(assistantText || '').split(/[。！？!?\n]+/).map((part) => part.trim()).filter(Boolean).pop() || '';
@@ -470,25 +480,37 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
     }
 
 // ===== 发布与流式事件（publish / handleStreamEvent） =====
-    /** 收尾一次预测：清洗 → 存进该会话的常驻槽位 → 按当前视图重画。 */
-    function publish(job: any) {
+    /**
+     * 收尾一次预测：清洗 → 存进该会话的常驻槽位 → 按当前视图重画。
+     * `opts.truncated`（请求被 length 截断）时更保守：只接受以句末标点收尾的完整一句，
+     * 半句宁可不要。返回是否真的发布了（调用方据此决定日志）。
+     */
+    function publish(job: any, opts?: {truncated?: boolean}) {
         const text = cleanSuggestion(job.buffer, job.assistantText);
-        endJob(job, false);
+        if (!text) endJob(job, false);
         if (!text) {
             skip('模型输出无法作为建议', '原始 ' + String(job.buffer || '').length + ' 字（含标签 / JSON / 超长 / 助手口吻 / 复述回复）');
-            return;
+            return false;
+        }
+        // 截断判定看**原始首行**是否以句末标点收尾——cleanSuggestion 会去掉尾部句号，
+        // 用它判会把「完整一句」误判成半句。
+        const rawLine = String(job.buffer || '').split('\n').map((line) => line.trim()).find((line) => !!line) || '';
+        if (opts && opts.truncated && !/[。！？!?…～」』”’）)]$/.test(rawLine)) {
+            skip('模型输出无法作为建议', '被截断且没有句末标点（' + text.length + ' 字）');
+            return false;
         }
         const session = deps.sessionById(job.sessionId);
         if (!session) {
             skip('会话已不存在');
-            return;
+            return false;
         }
         if (!sameSignature(job.source, sourceSignature(session))) {
             skip('发布前来源已变化', '建议作废');
-            return;
+            return false;
         }
         records.set(job.sessionId, {text, roundId: job.roundId, source: job.source, at: now()});
         sync();
+        return true;
     }
 
     /**
@@ -516,7 +538,16 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
                 return true;
             case 'ai-done':
                 if (payload.naturalEnd !== true) {
-                    skip('预测以非自然终态结束', 'finishReason=' + String(payload.finishReason || ''));
+                    // 注意：这里说的是**预测请求自己**的终态，与主轮无关（主轮此时已自然结束，
+                    // 否则根本不会发起预测）。最常见的是 finishReason=length——输出预算被思考链
+                    // 或冗长输出吃光。正文已经是完整一句（以句末标点收尾）就照常发布，
+                    // 否则丢弃并说清原因，避免「闪一下就没有」的困惑。
+                    const reasonText = '预测请求本身被截断/非自然结束（finishReason=' + String(payload.finishReason || '') + '，正文 ' + String(job.buffer || '').length + ' 字）';
+                    if (payload.finishReason === 'length' && publish(job, {truncated: true})) {
+                        warn('[AI 预测] ' + reasonText + '，但正文已是完整一句，仍采用');
+                        return true;
+                    }
+                    skip('预测请求被截断（不是主轮的问题）', reasonText);
                     endJob(job, false);
                     return true;
                 }

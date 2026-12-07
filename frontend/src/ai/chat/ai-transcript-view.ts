@@ -15,6 +15,7 @@
 //   ③ 面板外壳单例只在 `forPanel` 时刷新；外部宿主自己管滚动与状态条。
 import {aiFormatLiveDuration} from '../core/ai-constants.ts';
 import {phrasesForPhase, mascotPhraseIndex, randomMascotSalt} from '../core/ai-mascot-phrases.ts';
+import {restoreThinkScrolls, snapshotThinkScrolls} from './ai-think-scroll.ts';
 
 type SessionLike = any;
 type HostLike = any;
@@ -176,6 +177,9 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         // 全量重建会把 scrollTop 钳到 0；keepScroll=true 时记录并在重建后恢复，
         // 否则像切换计划模式这类重渲染会把当前对话弹到顶部。
         const prevTop = host.scrollTop;
+        // 卡片内部的滚动条也会被 innerHTML='' 一起清掉：按 thinkKey 快照位置与跟随态，
+        // 重建后写回新节点（消息区自身的 scrollTop 由下面的 prevTop 负责）。
+        const thinkScrollSnap = snapshotThinkScrolls(host);
         // 清空退场动画未结束就被别的操作（切会话 / 新消息）触发重绘时撤掉淡出态，
         // 否则新消息会带着 opacity:0 画出来（190ms 后 doClear 才移除，中间会闪一下）
         host.classList.remove('ai-clearing');
@@ -234,6 +238,8 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         groups.forEach((group, groupIndex) => {
             deps.renderTurn(group, session, groupIndex === groups.length - 1);
         });
+        // 新卡片已建好：把历史思考卡的视口位置写回，别让正在读的那段被弹回顶部。
+        restoreThinkScrolls(host, thinkScrollSnap);
         const live = deps.streamOf(session.id);
         // 回合中断横幅（进程强杀残留的 turnInFlight）：只在无流时挂——流式中的会话
         // 是活回合，挂中断条反而自相矛盾

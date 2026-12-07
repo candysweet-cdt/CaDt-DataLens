@@ -39,16 +39,6 @@ export function attachmentsFromVideos(videos: any) {
     }));
 }
 
-export function patchHashOf(text: any) {
-    let h = 2166136261;
-    const s = String(text || '');
-    for (let i = 0; i < s.length; i += 1) {
-        h ^= s.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-    }
-    return (h >>> 0).toString(16) + '-' + s.length;
-}
-
 export function appToastPreview(text: any, max: any) {
     const clean = String(text || '')
         .replace(/```[\s\S]*?```/g, ' [代码] ')

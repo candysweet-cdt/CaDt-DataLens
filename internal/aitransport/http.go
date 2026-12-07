@@ -388,7 +388,7 @@ func (t *Transport) buildChatRequest(ctx context.Context, cfg Config, messages [
 	aiApplyBodyPatch(payload, cfg.ExtraBody)
 	// 预测请求在补丁之后落最终约束并回读校验：补丁不能覆盖工具开关、输出预算与缓存策略。
 	if cfg.PredictNext {
-		if err := predictFinalize(payload, provider, tools, cfg.ExtraBody); err != nil {
+		if err := predictFinalize(payload, provider, tools, cfg.ExtraBody, cfg); err != nil {
 			return nil, err
 		}
 	}
@@ -582,9 +582,22 @@ func (t *Transport) dumpRequestDiagnostics(cfg Config, messages []Message, tools
 	}
 	contentBytes := 0
 	imageParts := 0
-	for _, m := range messages {
+	toolOutputs := make([]map[string]any, 0, len(messages))
+	for i, m := range messages {
 		contentBytes += len(m.Content)
 		imageParts += len(m.Images) + len(m.Videos)
+		// 工具结果单独记一份长度 + 头部预览：Responses 的 function_call_output.output
+		// 校验（must be string/array/anyOf）是常见 400 来源，但通用 contentBytes 看不出
+		// 单条 output 的形态。只留预览不落全文，正文与图片 base64 仍不进诊断文件。
+		if strings.EqualFold(m.Role, "tool") {
+			preview := m.Content
+			if len(preview) > 200 {
+				preview = preview[:200]
+			}
+			toolOutputs = append(toolOutputs, map[string]any{
+				"index": i, "callId": m.ToolCallId, "len": len(m.Content), "preview": preview,
+			})
+		}
 	}
 	dump := map[string]any{
 		"at":           time.Now().Format(time.RFC3339),
@@ -596,6 +609,7 @@ func (t *Transport) dumpRequestDiagnostics(cfg Config, messages []Message, tools
 		"tools":        len(tools),
 		"contentBytes": contentBytes,
 		"imageParts":   imageParts,
+		"toolOutputs":  toolOutputs,
 		"errorSnippet": aiStatusErrorBodyText(status, errBody),
 	}
 	raw, err := json.MarshalIndent(dump, "", "  ")

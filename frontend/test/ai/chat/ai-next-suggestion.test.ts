@@ -5,7 +5,7 @@
 // ④ 迟到 / 别窗口的事件不能发布或复活预览；⑤ 清洗与 Tab 终检。
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createAINextSuggestion, AI_SUGGEST_TIMEOUT_MS} from '../../../src/ai/chat/ai-next-suggestion.ts';
+import {createAINextSuggestion, AI_SUGGEST_TIMEOUT_MS, AI_SUGGEST_MAX_TOKENS} from '../../../src/ai/chat/ai-next-suggestion.ts';
 
 type Harness = ReturnType<typeof makeHarness>;
 
@@ -109,7 +109,7 @@ test('自然完成 + 来源可复用：发一次预测，参数受约束', () =>
     assert.ok(req, '应发起预测');
     assert.equal(req.retryMax, 0);
     assert.equal(req.cfg.predictNext, true);
-    assert.equal(req.cfg.maxTokens, 96);
+    assert.equal(req.cfg.maxTokens, AI_SUGGEST_MAX_TOKENS);
     assert.equal(req.tools.length, 1);
     const last = req.messages[req.messages.length - 1];
     assert.equal(last.role, 'user');
@@ -388,6 +388,67 @@ test('原样复述回复的最后一句：丢弃（但只认整句相同）', ()
     h2.suggestion.handleStreamEvent('ai-chunk', {id: id2, delta: '按这个方案实现'});
     h2.suggestion.handleStreamEvent('ai-done', {id: id2, naturalEnd: true});
     assert.equal(h2.suggestion.snapshot().showing, '按这个方案实现', '对提问的回答是整句不同的子串，必须保留');
+});
+
+test('预测请求被 length 截断：完整一句采用，半句丢弃并说清是「预测请求自己的终态」', () => {
+    // 实测：sensenova-6.8-flash 默认走思考链，96 token 预算全被吃掉，finish_reason=length。
+    // 这里说的是**预测请求**的终态，主轮此时已经自然结束。
+    const full = makeHarness();
+    const req = sendOnce(full);
+    full.suggestion.handleStreamEvent('ai-chunk', {id: req.id, delta: '按这个方案实现。'});
+    full.suggestion.handleStreamEvent('ai-done', {id: req.id, naturalEnd: false, finishReason: 'length'});
+    assert.equal(full.suggestion.snapshot().showing, '按这个方案实现', '完整一句应当采用');
+
+    const half = makeHarness();
+    const req2 = sendOnce(half);
+    half.suggestion.handleStreamEvent('ai-chunk', {id: req2.id, delta: '按这个方案'});
+    half.suggestion.handleStreamEvent('ai-done', {id: req2.id, naturalEnd: false, finishReason: 'length'});
+    assert.equal(half.suggestion.snapshot().showing, '', '半句不要');
+    assert.ok(half.warns.some((line) => line.includes('预测请求被截断') && line.includes('不是主轮')), half.warns.join('\n'));
+
+    // 其它非自然终态（拒绝 / 未结清工具）依旧整条丢弃
+    const refused = makeHarness();
+    const req3 = sendOnce(refused);
+    refused.suggestion.handleStreamEvent('ai-chunk', {id: req3.id, delta: '按这个方案实现。'});
+    refused.suggestion.handleStreamEvent('ai-done', {id: req3.id, naturalEnd: false, finishReason: 'content_filter'});
+    assert.equal(refused.suggestion.snapshot().showing, '');
+});
+
+test('有引用 / 附件时隐藏：附件清掉又回来（与输入框非空同一套显示判定）', () => {
+    const h = makeHarness();
+    publishOnce(h);
+    assert.equal(h.suggestion.snapshot().showing, '补上测试');
+
+    h.state.input = {empty: true, attachments: 1, composing: false};
+    h.suggestion.invalidate('attachment');
+    assert.equal(h.suggestion.snapshot().showing, '', '有附件时不显示（引用也是一条附件）');
+    assert.equal(h.suggestion.snapshot().suggestions, 1);
+
+    h.state.input = {empty: true, attachments: 0, composing: false};
+    h.suggestion.invalidate('attachment-remove');
+    assert.equal(h.suggestion.snapshot().showing, '补上测试', '移除附件后回来');
+});
+
+test('旁白 / 元描述丢弃：只写那句话本身', () => {
+    // 实测（2026-12-08）：模型不写那句话，而是解释它是什​么——
+    // 「用户说「加吧」或「按这个方案实现」，这是在确认要添加联动功能」
+    for (const bad of [
+        '用户说「加吧」或「按这个方案实现」，这是在确认要添加联动功能',
+        '用户会说「加吧」来确认',
+        '这是在确认要添加联动功能',
+        '这句话是在同意实现方案',
+        '答案是「按这个方案实现」',
+    ]) {
+        const h = makeHarness();
+        publishOnce(h, bad);
+        assert.equal(h.suggestion.snapshot().showing, '', '应丢弃旁白：' + bad);
+    }
+    // 正常的一句话照旧放行
+    for (const good of ['按这个方案实现', '加吧', '这个方案有什么风险？']) {
+        const h = makeHarness();
+        publishOnce(h, good);
+        assert.equal(h.suggestion.snapshot().showing, good, '应保留：' + good);
+    }
 });
 
 test('非自然 done / ai-error：清理，不发布', () => {

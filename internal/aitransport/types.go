@@ -49,9 +49,11 @@ const (
 	// 前端用它区分预测流与主对话流（Go 广播给所有窗口，各窗口只认自己登记的完整 ID），
 	// 绑定层也用它拒绝非法来源。不要改成带会话 id 的形式——AIStop(会话 id) 会按前缀误杀预测。
 	PredictIDPrefix = "ai-predict-"
-	// PredictMaxTokens 是预测请求的输出预算上限：只够一句祈使句。
-	// 思考链会把它吃光，因此启用思考的来源在能力判定阶段直接跳过，而不是发出去后截断。
-	PredictMaxTokens = 96
+	// PredictMaxTokens 是预测请求的输出预算上限：一句建议本身很短，但**不少模型默认就走
+	// 思考链**（实测 sensenova-6.8-flash：主轮 reasoning=true，预测请求 5–10 秒后 finish_reason
+	// 直接是 length，96 token 全被思考吃掉，正文一个字都没有）。预算按「思考 + 一句话」留余量；
+	// 建议正文仍由前端清洗限制在 80 字以内，调大预算不会让建议变长。
+	PredictMaxTokens = 512
 	// PredictTimeout 是预测请求的总期限（含准入与传输）：用户看不到结果就等于没有建议，
 	// 但不能压到「必然超时」——预测请求要把整段上下文重发一遍（实测 166–528 条消息 +
 	// 91 个工具定义），第三方网关的首 token 就要 5–8 秒：当日唯一成功的一次 7.759s，
@@ -118,8 +120,8 @@ func resolveIdleTimeout(sec int) time.Duration {
 	return time.Duration(sec) * time.Second
 }
 
-// Config 由前端 Profile 组装；API Key 只存在于前端 localStorage 与请求头，
-// 不写入日志、不落盘。
+// Config 由前端 Profile 组装；API Key 只存在于前端内存与请求头（落盘走前端 DPAPI
+// 加密的 ai-config.json），Go 侧不写入日志、不落盘。
 type Config struct {
 	Provider     string            `json:"provider"`
 	BaseURL      string            `json:"baseURL"`
@@ -129,6 +131,10 @@ type Config struct {
 	MaxTokens    int               `json:"maxTokens"`
 	Proxy        string            `json:"proxy,omitempty"`
 	ExtraHeaders map[string]string `json:"extraHeaders,omitempty"`
+	// AccountID 是账号分组轮换（docs/unfinished-plans/ai-api-key-rotation.md）的限流分桶
+	// 标识：值 = 组内成员 profile id（非密钥）。同一 baseURL+model 的两个成员各算一份
+	// 配额（ratelimit.go 的 rateKey）；空值（无组单账号）退回旧口径，行为不变。
+	AccountID string `json:"accountId,omitempty"`
 	// ExtraBody 是插件 provider 每轮注入的请求体补丁；stream 由 aiApplyBodyPatch 强制保持 true，
 	// 否则 SSE 解码会拿不到流。字段上限与合法性在 ValidateEndpoint 里校验。
 	ExtraBody      map[string]any `json:"extraBody,omitempty"`

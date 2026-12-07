@@ -146,9 +146,43 @@ func predictCacheControlCount(payload map[string]any) int {
 	return n
 }
 
+// predictThinkingOffKeys 是预测请求用来「别思考」的字段名。字段名不是 OpenAI 规范的一部分，
+// 各家网关各认一套（见 aiThinkingDisableParam 的方言表），所以这里同时给出通用字段：
+// `reasoning_effort` 是 OpenAI 官方字段，Responses 用 `reasoning.effort`。网关不认时
+// 一起摘掉重发一次（predictRejectsThinkingOff 判定）。
+//
+// 为什么要关：建议只要一句正文，思考链会把小预算烧光。实测 sensenova-6.8-flash 默认思考，
+// 96/512 token 预算先被 reasoning 吃满，finish_reason=length、正文为空——5–10 秒只换来「没有建议」。
+// 同行（Zed 的 Zeta、Cursor 的 Fusion）都是为这个场景训练的**不思考**小模型，延迟以毫秒计。
+func predictThinkingOffFields(provider ProviderKind, model string) map[string]any {
+	switch provider {
+	case ProviderAnthropic:
+		// Anthropic 不显式下发 thinking 就不思考；显式开启的来源已在 CheckPredictSupported 挡掉。
+		return nil
+	case ProviderResponses:
+		return map[string]any{"reasoning": map[string]any{"effort": "none"}}
+	}
+	fields := map[string]any{"reasoning_effort": "none"}
+	if key, value := aiThinkingDisableParam(model); key != "" {
+		fields[key] = value
+	}
+	return fields
+}
+
+// predictRejectsThinkingOff：4xx 错误体点名 thinking / reasoning，说明网关不认识我们下发的
+// 关思考字段。命中后由调用方置位 cfg.noThinkingParam 摘掉这些字段重发一次（预测只有这一条
+// 兼容降级，不消耗 429/5xx 的重试预算）。
+func predictRejectsThinkingOff(code int, body []byte) bool {
+	if code != http.StatusBadRequest && code != http.StatusUnprocessableEntity {
+		return false
+	}
+	text := strings.ToLower(aiStatusErrorBodyText(code, body))
+	return strings.Contains(text, "thinking") || strings.Contains(text, "reasoning")
+}
+
 // predictFinalize 在 ExtraBody 补丁之后、序列化之前落下预测约束，并回读校验。
 // 顺序不能反：先打补丁再落约束，补丁就无法覆盖工具开关、输出预算与缓存策略。
-func predictFinalize(payload map[string]any, provider ProviderKind, tools []ToolDef, patch map[string]any) error {
+func predictFinalize(payload map[string]any, provider ProviderKind, tools []ToolDef, patch map[string]any, cfg Config) error {
 	if issue := predictPatchIssue(patch); issue != "" {
 		return fmt.Errorf("插件补丁改写了预测不可变字段：%s", issue)
 	}
@@ -172,7 +206,13 @@ func predictFinalize(payload map[string]any, provider ProviderKind, tools []Tool
 		payload["max_tokens"] = PredictMaxTokens
 	}
 	payload["stream"] = true
-	return validatePredictPayload(payload, provider, tools)
+	// 关思考字段放在最后落定：插件补丁若试图改写它们，predictPatchIssue 已直接拒绝整次预测。
+	if !cfg.noThinkingParam {
+		for key, value := range predictThinkingOffFields(provider, cfg.Model) {
+			payload[key] = value
+		}
+	}
+	return validatePredictPayload(payload, provider, tools, cfg)
 }
 
 // predictBudget 取输出预算：直接构造的 map 里是 int，JSON 往返后是 float64。
@@ -189,9 +229,24 @@ func predictBudget(value any) (int, bool) {
 }
 
 // validatePredictPayload 回读最终请求体：任何一项不符就不发（宁可没有建议）。
-func validatePredictPayload(payload map[string]any, provider ProviderKind, tools []ToolDef) error {
+func validatePredictPayload(payload map[string]any, provider ProviderKind, tools []ToolDef, cfg Config) error {
 	if stream, ok := payload["stream"].(bool); !ok || !stream {
 		return errors.New("预测请求必须流式")
+	}
+	// 关思考字段必须真的在请求体里（补丁或后续步骤把它覆盖/删掉就会命中这里）。
+	if !cfg.noThinkingParam {
+		switch provider {
+		case ProviderResponses:
+			if reasoning, ok := payload["reasoning"].(map[string]any); !ok || reasoning["effort"] != "none" {
+				return errors.New("预测请求必须关闭思考（reasoning.effort=none）")
+			}
+		case ProviderAnthropic:
+			// 不下发 thinking 就是不思考；显式开启的来源已在能力判定阶段挡掉。
+		default:
+			if payload["reasoning_effort"] != "none" {
+				return errors.New("预测请求必须关闭思考（reasoning_effort=none）")
+			}
+		}
 	}
 	limitKey := "max_tokens"
 	if provider == ProviderResponses {
@@ -237,11 +292,10 @@ func (t *Transport) streamPredict(ctx context.Context, cancel context.CancelCaus
 	if err := CheckPredictSupported(cfg); err != nil {
 		return err
 	}
-	// 预测不统计流式 usage，也拿不到「参数被网关拒收后重发」的那次机会（预测只有一次发送）：
-	// 直接按最保守的形状发，避开主请求撞过的两类兼容降级（stream_options / 按模型名猜的
-	// 关思考参数）。缓存断点另由 predictFinalize 统一清除。
+	// 预测不统计流式 usage（省一次参数兼容面）。**关思考**照发：建议只要一句正文，
+	// 思考链会把小预算烧光（实测 sensenova-6.8-flash 默认思考 → finish_reason=length、
+	// 正文为空）。方言由 predictThinkingOffFields 给出；网关不认时下面摘掉重发一次。
 	cfg.noStreamUsage = true
-	cfg.noThinkingParam = true
 	req, err := t.buildChatRequest(ctx, cfg, messages, tools)
 	if err != nil {
 		return err
@@ -266,7 +320,29 @@ func (t *Transport) streamPredict(ctx context.Context, cancel context.CancelCaus
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, aiErrorBodyLimit))
-		return errors.New(aiStatusErrorBodyText(resp.StatusCode, body))
+		// 兼容降级（不是重试）：网关不认识关思考字段时摘掉重发一次，思考回到服务端默认值——
+		// 最坏情况和「不发关思考字段」一样，最好情况能省掉整条思考链。不占 429/5xx 预算。
+		if !cfg.noThinkingParam && predictRejectsThinkingOff(resp.StatusCode, body) {
+			resp.Body.Close()
+			cfg.noThinkingParam = true
+			t.logf("warn", "预测请求：网关不接受关思考字段，已去掉后重发一次：%s",
+				aiStatusErrorBodyText(resp.StatusCode, body))
+			req, err = t.buildChatRequest(ctx, cfg, messages, tools)
+			if err != nil {
+				return err
+			}
+			resp, err = client.Do(req)
+			if err != nil {
+				return err
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				body, _ = io.ReadAll(io.LimitReader(resp.Body, aiErrorBodyLimit))
+				return errors.New(aiStatusErrorBodyText(resp.StatusCode, body))
+			}
+		} else {
+			return errors.New(aiStatusErrorBodyText(resp.StatusCode, body))
+		}
 	}
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
 	if contentType != "" && !strings.Contains(contentType, "text/event-stream") && !strings.Contains(contentType, "text/plain") {

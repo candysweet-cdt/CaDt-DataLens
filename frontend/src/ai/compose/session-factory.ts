@@ -306,7 +306,13 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         readComposer: () => ({text: el.input ? String(el.input.value || '') : '', attachments: composer().getAttachments()}),
         applyDraft: (draft: any) => {
             composer().setAttachments(draft ? draft.attachments.slice() : []);
-            if (el.input) el.input.value = draft ? draft.text : '';
+            if (el.input) {
+                el.input.value = draft ? draft.text : '';
+                // 程序化写值也要走一遍 input 事件：否则依赖「输入区有字/空」的视图（预测下一句
+                // 覆盖层、发送态、上下文估算）停在旧状态——实测切窗口回来草稿被恢复，覆盖层压在
+                // 已输入的文字上。发事件比逐个调更稳：宿主那边只有一个入口。
+                el.input.dispatchEvent(new Event('input', {bubbles: true}));
+            }
             composer().resizeInput();
             composer().renderAttachments();
             ports.composer.slash().hideSlash();

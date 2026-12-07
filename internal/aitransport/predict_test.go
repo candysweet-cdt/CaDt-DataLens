@@ -107,6 +107,113 @@ func TestPredictOpenAIChatBodyAndNaturalEnd(t *testing.T) {
 	}
 }
 
+// 关思考：预测请求必须带 reasoning_effort=none（OpenAI 兼容），模型方言（GLM/Qwen）一并带上。
+// 实测 sensenova-6.8-flash 默认思考，不关就会把预算烧在 reasoning 上（finish_reason=length、正文空）。
+func TestPredictDisablesThinking(t *testing.T) {
+	resetRateLimiter()
+	var captured map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&captured)
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+			"delta": map[string]any{"content": "补上返回值"}, "finish_reason": "stop",
+		}}})
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	cases := []struct {
+		model    string
+		extraKey string
+		extraVal any
+	}{
+		{model: "sensenova-6.8-flash"},
+		{model: "glm-5.3", extraKey: "thinking", extraVal: map[string]any{"type": "disabled"}},
+		{model: "qwen3-max", extraKey: "enable_thinking", extraVal: false},
+	}
+	for _, c := range cases {
+		captured = nil
+		cfg := Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: c.model, Proxy: "direct"}
+		if _, err := runPredictForTest(cfg, predictMessages(), nil); err != nil {
+			t.Fatalf("%s 预测失败：%v", c.model, err)
+		}
+		if captured["reasoning_effort"] != "none" {
+			t.Fatalf("%s：reasoning_effort = %v，期望 none", c.model, captured["reasoning_effort"])
+		}
+		if c.extraKey != "" {
+			if fmt.Sprint(captured[c.extraKey]) != fmt.Sprint(c.extraVal) {
+				t.Fatalf("%s：%s = %v，期望 %v", c.model, c.extraKey, captured[c.extraKey], c.extraVal)
+			}
+		}
+	}
+}
+
+// 网关不认关思考字段（400 点名 reasoning / thinking）：摘掉后重发一次，仍然拿到建议。
+func TestPredictThinkingOffDowngrade(t *testing.T) {
+	resetRateLimiter()
+	var bodies []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		if _, has := body["reasoning_effort"]; has {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprint(w, `{"error":{"message":"Unknown parameter: reasoning_effort"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+			"delta": map[string]any{"content": "补上返回值"}, "finish_reason": "stop",
+		}}})
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	cfg := Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: "sensenova-6.8-flash", Proxy: "direct"}
+	events, err := runPredictForTest(cfg, predictMessages(), nil)
+	if err != nil {
+		t.Fatalf("降级后应成功：%v", err)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("请求次数 = %d，期望 2（一次被拒 + 一次降级重发）", len(bodies))
+	}
+	if _, has := bodies[1]["reasoning_effort"]; has {
+		t.Fatal("降级后的请求不该再带 reasoning_effort")
+	}
+	if got := aiJoinedDelta(events, EventChunk); got != "补上返回值" {
+		t.Fatalf("正文 = %q", got)
+	}
+}
+
+// Responses 协议用 reasoning.effort=none；Anthropic 不下发 thinking 即不思考。
+func TestPredictThinkingOffOtherProviders(t *testing.T) {
+	resetRateLimiter()
+	var captured map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&captured)
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSEJSON(w, map[string]any{"type": "response.output_text.delta", "delta": "补上返回值"})
+		writeSSEJSON(w, map[string]any{"type": "response.completed", "response": map[string]any{"status": "completed"}})
+	}))
+	defer server.Close()
+
+	cfg := Config{Provider: "responses", BaseURL: server.URL + "/v1", Model: "gpt-test", Proxy: "direct"}
+	if _, err := runPredictForTest(cfg, predictMessages(), nil); err != nil {
+		t.Fatalf("Responses 预测失败：%v", err)
+	}
+	reasoning, ok := captured["reasoning"].(map[string]any)
+	if !ok || reasoning["effort"] != "none" {
+		t.Fatalf("reasoning = %v，期望 {effort: none}", captured["reasoning"])
+	}
+
+	captured = nil
+	cfg = Config{Provider: "anthropic", BaseURL: server.URL + "/v1", Model: "claude-test", Proxy: "direct"}
+	_, _ = runPredictForTest(cfg, predictMessages(), nil)
+	if _, has := captured["thinking"]; has {
+		t.Fatal("Anthropic 预测请求不该下发 thinking")
+	}
+}
+
 // 主请求的自然成功：NaturalEnd 与 SourceReusable 都要为 true（预测检查点的前提）。
 func TestMainRequestDoneMarksNaturalAndReusable(t *testing.T) {
 	resetRateLimiter()

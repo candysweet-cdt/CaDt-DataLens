@@ -156,13 +156,6 @@ export function createAiPanelHost(deps: AiPanelHostDeps) {
                 console.warn('[pick] 附加元素截图失败', e);
             }
         }
-        try {
-            const draft = typeof panel.getDraft === 'function' ? panel.getDraft() : '';
-            if (!draft) panel.bridgeSetDraft('请修改网页上的这个元素：');
-        } catch (e) {
-            // 忽略原因：预填失败不影响已附加的附件，用户自己写提示词即可
-            console.warn('[pick] 预填提示失败', e);
-        }
         return true;
     }
 

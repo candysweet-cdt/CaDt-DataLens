@@ -31,6 +31,7 @@ export function createAISettingsDomRefs() {
     return {
         modelList: document.getElementById('ai-model-list'),
         modelCreate: document.getElementById('ai-model-create'),
+        modelCreateGroup: document.getElementById('ai-model-create-group'),
         modelEditorMask: document.getElementById('dlg-model-editor-mask'),
         modelEditor: document.getElementById('dlg-model-editor'),
         modelTitle: document.getElementById('dlg-model-title'),

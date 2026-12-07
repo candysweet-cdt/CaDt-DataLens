@@ -46,7 +46,7 @@ type ComposerExpandBridgeDeps = {
     /** 当前会话附件数组（活引用，桥只读不写）。 */
     getAttachments: () => unknown[];
     /** 往输入区加附件（走 composer 的预算/去重全链路）；返回是否已附加。 */
-    addAttachment: (item: unknown) => boolean;
+    addAttachment: (item: unknown, opts?: { keepFocus?: boolean }) => boolean;
     /** 按 id 移除附件并重绘输入区附件条。 */
     removeAttachmentById: (id: unknown) => void;
     /** 从粘贴/拖放数据构造附件（不写输入区；预算按当前会话附件算）。 */
@@ -68,6 +68,8 @@ type ComposerExpandBridgeDeps = {
         onQuoteClick: (item: unknown) => void;
         onFileClick: (item: unknown) => void;
     }) => void;
+    /** 输入区正文变化通知（宿主转发给展开页对账；展开页回写后对账是空操作，不会回声）。 */
+    onComposerTextChanged?: (sessionId: string) => void;
 };
 
 export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
@@ -102,6 +104,12 @@ export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
         return deps.getAttachments().slice();
     }
 
+    // 输入区正文变化：通知展开页对账（切会话守卫在宿主侧；回写引发的触发是对账空操作）
+    function notifyTextChanged(sessionId: string): void {
+        if (!sessionId || typeof deps.onComposerTextChanged !== 'function') return;
+        deps.onComposerTextChanged(sessionId);
+    }
+
     function renderAttachmentsInto(sessionId: string, container: HTMLElement): void {
         if (!container || !isViewing(sessionId)) return;
         deps.renderAttachmentsInto(container, {
@@ -118,7 +126,7 @@ export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
         if (!isViewing(sessionId)) return [];
         let added = false;
         for (const item of items) {
-            if (deps.addAttachment(item)) added = true;
+            if (deps.addAttachment(item, {keepFocus: false})) added = true;
         }
         if (added) deps.notifyExpandHosts(sessionId);
         return items;
@@ -126,7 +134,7 @@ export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
 
     function addAttachment(sessionId: string, item: unknown): boolean {
         if (!isViewing(sessionId)) return false;
-        const ok = deps.addAttachment(item);
+        const ok = deps.addAttachment(item, {keepFocus: false});
         if (ok) deps.notifyExpandHosts(sessionId);
         return ok;
     }
@@ -144,7 +152,7 @@ export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
         if (!isViewing(sessionId)) return [];
         let added = false;
         for (const item of items) {
-            if (deps.addAttachment(item)) added = true;
+            if (deps.addAttachment(item, {keepFocus: false})) added = true;
         }
         if (added) deps.notifyExpandHosts(sessionId);
         return items;
@@ -182,6 +190,7 @@ export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
         readText,
         writeText,
         attachmentsOf,
+        notifyTextChanged,
         renderAttachmentsInto,
         attachFromDataTransfer,
         addAttachment,

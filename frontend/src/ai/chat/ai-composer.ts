@@ -313,6 +313,12 @@ export type AIComposerDeps = {
      * 未注入（浮窗 / dev mock）时右上角入口与 + 菜单项不生效。
      */
     openComposerExpandTab?: (spec: {sessionId: string; title?: string}) => unknown;
+    /**
+     * 展开编辑页对账通知（可选）：输入区正文变化后把 sessionId 交给宿主，
+     * 宿主转发给该会话的展开页对账（正文未变时是空操作）。未注入时同步退化为
+     * 「切回标签页时对账一次」。
+     */
+    notifyComposerExpandPage?: (sessionId: string) => void;
 };
 
 export function createAIComposer(ctx: AIComposerDeps) {
@@ -380,6 +386,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
     const suggestion = ctx.suggestion || null;
     // 展开编辑出口（未注入时右上角入口与 + 菜单项不生效）
     const openComposerExpandTab = typeof ctx.openComposerExpandTab === 'function' ? ctx.openComposerExpandTab : null;
+    // 展开编辑页对账通知（未注入时同步退化为「切回标签页时对账一次」）
+    const notifyExpandPage = typeof ctx.notifyComposerExpandPage === 'function' ? ctx.notifyComposerExpandPage : null;
     const escDoubleTap = createShiftDoubleTap({key: 'Escape'});
 
     // —— 随域迁入的输入区状态（原 ai-panel.js 闭包级）——
@@ -487,7 +495,6 @@ export function createAIComposer(ctx: AIComposerDeps) {
         renderAttachmentChips(el.attach, attachments, {
             onRemove: (item: any) => {
                 attachments = attachments.filter((current: any) => current.id !== item.id);
-                if (suggestion) suggestion.invalidate('attachment-remove');
                 renderAttachments();
                 ctx.ui.updateContextCount();
             },
@@ -502,10 +509,15 @@ export function createAIComposer(ctx: AIComposerDeps) {
         });
         ctx.ui.updateContextCount();
         ctx.ui.updateSendState();
+        // 附件增删都在这里收口：预测建议按「输入框空且无附件」显示，必须等 attachments 真正
+        // 改完再重画。以前在 addAttachment 开头就 invalidate，那时数组还是空的——同步判定
+        // 反而把建议显示了，随后 push 进去没人再算一遍，于是引用 / 附件和覆盖层叠在一起。
+        if (suggestion) suggestion.invalidate('attachment');
     }
 
-    function addAttachment(item: any) {
-        if (suggestion) suggestion.invalidate('attachment');
+    // keepFocus:false = 加完不抢输入区焦点（展开编辑标签页路径：焦点留在展开页编辑区）
+    function addAttachment(item: any, opts?: { keepFocus?: boolean }) {
+        // 预测建议的重画在 renderAttachments 末尾（那时数组已改完）；这里不能提前 invalidate。
         if (!item) return false;
         if (item.kind === 'element') {
             // 内置浏览器拾取到的元素：正文自解释（选择器/尺寸/样式/组件），没有本地源码 path。
@@ -526,7 +538,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             item.id = 'att-' + (nextAttachSeq());
             attachments.push(item);
             renderAttachments();
-            el.input && el.input.focus();
+            if (opts?.keepFocus !== false) el.input && el.input.focus();
             return true;
         }
         if (item.kind === 'image') {
@@ -552,7 +564,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             item.id = 'att-' + (nextAttachSeq());
             attachments.push(item);
             renderAttachments();
-            el.input && el.input.focus();
+            if (opts?.keepFocus !== false) el.input && el.input.focus();
             return true;
         }
         if (item.kind === 'video') {
@@ -570,7 +582,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             item.id = 'att-' + (nextAttachSeq());
             attachments.push(item);
             renderAttachments();
-            el.input && el.input.focus();
+            if (opts?.keepFocus !== false) el.input && el.input.focus();
             return true;
         }
         const isReference = item.kind === 'reference' || item.kind === 'selection_reference';
@@ -592,7 +604,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             item.id = 'att-' + (nextAttachSeq());
             attachments.push(item);
             renderAttachments();
-            el.input && el.input.focus();
+            if (opts?.keepFocus !== false) el.input && el.input.focus();
             return true;
         }
         if (!item.content) return false;
@@ -627,7 +639,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
         item.id = 'att-' + (nextAttachSeq());
         attachments.push(item);
         renderAttachments();
-        el.input && el.input.focus();
+        if (opts?.keepFocus !== false) el.input && el.input.focus();
         return true;
     }
 
@@ -1095,6 +1107,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
         const max = Math.round(line * 8 + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0));
         el.input.style.height = Math.min(max, Math.max(44, el.input.scrollHeight)) + 'px';
         updateExpandButton(line);
+        // 正文统一出口：打字 / 草稿回填 / 建议采纳都汇到这里，展开页对账也挂这一处
+        if (notifyExpandPage) notifyExpandPage(composerSessionId());
     }
 
     // 展开编辑入口显隐：视觉行数超过 4 行才出现（长行折行也算行数，按 scrollHeight / 行高估）。
@@ -1490,7 +1504,6 @@ export function createAIComposer(ctx: AIComposerDeps) {
         openExpandEditor,
         removeAttachmentById: (id: unknown) => {
             attachments = attachments.filter((current: any) => current.id !== id);
-            if (suggestion) suggestion.invalidate('attachment-remove');
             renderAttachments();
             ctx.ui.updateContextCount();
         },
@@ -1504,8 +1517,9 @@ export function createAIComposer(ctx: AIComposerDeps) {
         },
         getAttachments: () => attachments,
         setAttachments: (value: any) => {
-            if (suggestion) suggestion.invalidate('set-attachments');
             attachments = value;
+            // 先赋值再通知：同步判定读的是 attachments 本身，反序会让它看到旧数组。
+            if (suggestion) suggestion.invalidate('set-attachments');
         },
     };
 }
