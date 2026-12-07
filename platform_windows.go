@@ -206,6 +206,11 @@ func (a *App) OpenDevTools(ctx context.Context) error {
 	if !applog.DevMode() {
 		return fmt.Errorf("请先在设置中开启开发者模式")
 	}
+	if !devToolsSupported {
+		// production && !devtools 构建下 Wails 的 OpenDevTools 是空操作：
+		// 不在这里拦住的话，点击调试台按钮会静默无反应、也不报错。
+		return fmt.Errorf("当前构建未启用开发者工具（需以 devtools 标签构建，如 tools\\rebuild-exe-dev.cmd）")
+	}
 	win := callerWindow(ctx)
 	if win == nil {
 		win = currentWindow()
