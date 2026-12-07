@@ -157,6 +157,18 @@ export function createAppSettingsActions(deps: AppSettingsDeps): Record<string, 
                 if (!answer || !answer.approved) return {applied: false, denied: true, note: '用户拒绝了本次设置修改'};
             }
             deps.applySettingsValue(row.kind, row.control, coerced.value);
+            // 写后回读：部分行的 change 处理器会二次确认并把控件回退（例如把「新会话默认权限档」
+            // 改成 full 时先弹确认框、把控件拨回原档），外层若直接报成功就是假成功。
+            // 判据刻意只取「期望值与旧值不同、回读却仍是旧值」——窗口 / 数值字段会被 change
+            // 里的格式化改写成 '8K' 这类形态，拿 newValue 做全等比较会误报。
+            const applied = deps.describeSettingsValue(row.kind, row.control);
+            if (applied === oldValue && newValue !== oldValue) {
+                return {
+                    applied: false, id: row.id, pane: row.pane, title: row.title, oldValue, newValue,
+                    risk: row.risk,
+                    note: '写入未生效：该行可能需要用户在确认框里再确认一次（控件已回退），或该行暂无可写实现',
+                };
+            }
             return {applied: true, id: row.id, pane: row.pane, title: row.title, oldValue, newValue, risk: row.risk};
         },
         cognition_toggle: async (p, ctx) => {

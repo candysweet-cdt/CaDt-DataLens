@@ -53,6 +53,14 @@ test('危险分级：高（安全姿态）/ 中（资源保留）/ 低（观感�
     assert.ok(settingsRiskReason('ai-opt-subagent-depth').includes('层级'));
     assert.equal(settingsRiskReason('opt-code-wrap'), '');
     assert.ok(PROTECTED_SETTING_IDS.has('ai-opt-display-mode'), '布局形态行必须永久不可写');
+    // 动作参数型（值在点按钮时读、不持久化）与未实现开关：AI 写只会假成功，统一标不可写。
+    for (const id of [
+        'ai-opt-export-keys', 'ai-opt-export-persona', 'ai-opt-preset', 'ai-opt-local-test',
+        'ai-gen-preset', 'ai-gen-export-keys', 'ai-gen-import-replace',
+        'run-template-lang', 'run-selftest-lang', 'plugin-market-search', 'opt-path-cmd',
+    ]) {
+        assert.ok(PROTECTED_SETTING_IDS.has(id), id + ' 必须登记为不可写');
+    }
 });
 
 test('开关整形：true/false 与中文别名，非法值报错', () => {
