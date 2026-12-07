@@ -38,6 +38,8 @@ const PACKAGES = [
     {name: 'session-list-model', files: ['ai/session/session-list-model.ts']},
     {name: 'browser-host', files: ['ai/tools/ai-browser-host.ts']},
     {name: 'external-tool-exec', files: ['ai/tools/ai-external-tool-exec.ts']},
+    // 截图直达模型（desktop-mcp-performance 三期）：工厂 + 纯判定，读图 / 入队全经 deps 注入。
+    {name: 'desktop-screenshot', files: ['ai/tools/ai-desktop-screenshot.ts']},
     {name: 'memory-bundle', files: ['ai/tools/bundles/memory-bundle.ts']},
     {name: 'browser-bundle', files: ['ai/tools/bundles/browser-bundle.ts']},
     {name: 'timer-bundle', files: ['ai/tools/bundles/timer-bundle.ts']},

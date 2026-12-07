@@ -158,6 +158,7 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         aiInjectViewport: true,
         aiInjectOpenFiles: true,
         aiInjectAgentsMd: true,
+        aiAgentsBudgetKb: 64,
         aiInjectMemory: true,
         aiInjectSkills: true,
         aiInjectPreferences: true,

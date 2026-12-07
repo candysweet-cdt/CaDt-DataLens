@@ -95,7 +95,9 @@ const MANIFEST = [
         afterFile: 'src/ai/tools/ai-external-tool-exec.ts',
         after: 'async function invokeMcpToolWithApproval(name: string, input: any, ctx: any, approvalText?: string)',
         adaptation: 'currentScopeOf / ensureProjectRules / requestCommandApproval → permissions.{scopeOf,projectRules,requestCommandApproval}'
-            + '（权限链收成一个端口，语义与顺序不变）',
+            + '（权限链收成一个端口，语义与顺序不变）；2026-12-07 截图直达模型（desktop-mcp-performance 三期）：'
+            + 'mcp.mod.callTool → callMcpTool（内置桌面截图结果带结构化图引用时经附图模块返回最终文本，'
+            + '其余调用仍走 mcp.mod.callTool；行为由 ai-external-tool-exec.test.ts「截图直达」四条钉住）',
     },
     {
         name: 'executeMcpTool', rev: '424a5252^', from: 'frontend/src/ai/ai-panel.js',

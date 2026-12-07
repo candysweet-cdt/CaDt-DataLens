@@ -25,8 +25,7 @@ body.terminal-only #terminal-panel {
     height: auto !important;
 }
 body.terminal-only #terminal-panel.hidden { display: none !important; }
-body.terminal-only #terminal-panel > .term-head,
-body.terminal-only #terminal-panel > #terminal-resize { display: none !important; }
+body.terminal-only #terminal-panel > .term-head { display: none !important; }
 #term-window-head {
     flex: none;
     display: flex;

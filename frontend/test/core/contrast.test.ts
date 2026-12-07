@@ -147,8 +147,9 @@ const ACTION_FILL_PAIRS: [string, string][] = [
  * min 取值口径：承载文字的组合 ≥4.5；输入框边界 / 图标 / 分段条这类非文本 ≥3。
  * 胶囊描边透明，胶囊文字按叠加输入框底色后的实际背景校验。
  * 输入框的常态描边用于装饰，聚焦时的强调色描边需与输入框底色和消息区底色拉开对比。
- * --ai-pill-active-fg 沿用 --accent（改前亮蓝），点亮态底色是同色系淡蓝，浅色 4.12/3.81:1，
- * 作者 2026-12-06 要求恢复改前观感，故这两条也不再钉（非正文主信息）。
+ * --ai-pill-active-fg 沿用 --accent（改前亮蓝），点亮态常态无底、hover 才泛同色系淡蓝，
+ * 浅 hover 底色上约 4.12/3.81:1，作者 2026-12-06 要求恢复改前观感，故这两条也不再钉（非正文主信息）。
+ * 高危档 hover 前景另立 --ai-pill-danger-hover-fg：深色提亮红字而不叠红底，避免红字压红底跌破 4.5:1。
  */
 const AI_PAIRS: {fg: string; bg: string; min: number; why: string}[] = [
     {fg: '--ai-bubble-fg', bg: '--ai-bubble-bg', min: 4.5, why: '用户气泡正文'},
@@ -159,7 +160,7 @@ const AI_PAIRS: {fg: string; bg: string; min: number; why: string}[] = [
     {fg: '--ai-pill-fg', bg: '--ai-pill-bg', min: 4.5, why: '底栏胶囊文字'},
     {fg: '--text', bg: '--ai-pill-hover-bg', min: 4.5, why: '底栏胶囊 hover 文字'},
     {fg: '--ai-pill-danger-fg', bg: '--ai-pill-bg', min: 4.5, why: '危险档胶囊文字'},
-    {fg: '--ai-pill-danger-fg', bg: '--ai-pill-danger-hover-bg', min: 4.5, why: '危险档胶囊 hover 文字'},
+    {fg: '--ai-pill-danger-hover-fg', bg: '--ai-pill-danger-hover-bg', min: 4.5, why: '危险档胶囊 hover 文字'},
     {fg: '--ai-send-fg', bg: '--ai-send-bg', min: 3, why: '发送键图标（非文本）'},
     {fg: '--ai-send-fg', bg: '--ai-send-hover-bg', min: 3, why: '发送键 hover 图标（非文本）'},
     {fg: '--ai-usage-normal', bg: '--surface-0', min: 4.5, why: '额度数值（正常档）'},

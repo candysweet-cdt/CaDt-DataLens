@@ -27,6 +27,7 @@ export function migrateApprovalKind(m: any) {
     return false;
 }
 
+// ===== 消息中心工厂与存储（createMessageCenter：migrate / load / persist / add / markAllRead / clearAll） =====
 export function createMessageCenter(ctx: any) {
     const KEY = MESSAGE_CENTER_KEY;
     const MAX_MESSAGES = 100;
@@ -209,6 +210,7 @@ export function createMessageCenter(ctx: any) {
         timer = setTimeout(dismiss, 9000);
     }
 
+// ===== 渲染与动画（renderPanel / relativeTime / showToast / animatePanelHeight / closePanel / togglePanel / init） =====
     // 浮层面板：未读在上（其余按时间倒序），行点击标记已读；「清空全部」清队列。
     // 本函数只负责渲染内容；高度动画由「清空全部」点击处理显式触发（见下方 animatePanelHeight），
     // 避免 refreshBadge / 首次打开等重绘路径误起「从 0 展开」的错误动画。

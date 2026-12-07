@@ -166,6 +166,9 @@ const BASELINES = {
     // 21 → 22（B37）：+writeScope。权限档不再由本模块直接赋值，改走唯一写口。
     'session/ai-session-create-command.ts': {keys: 22, render: 0, sibling: 0},
     // 编排执行会话生命周期（建 / 挂 / 弃 / 起轮 / 批量停）：19 键
+    // 2026-12-07（P3）：无头 --resume / --fork-session 的落点解析。全部是函数型注入（宿主能力），
+    // 不持面板状态、不写 DOM；11 键 = 会话表 5 + 忙/租约 2 + 归一/档位/时钟 4。
+    'session/ai-cli-session-target.ts': {keys: 11, render: 0, sibling: 0},
     'session/ai-orchestration-sessions.ts': {keys: 19, render: 0, sibling: 0},
     // 消息原地编辑（交互 + 保存流程）：14 键，composer 端口收 6 项附件链能力
     'chat/ai-inline-edit-controller.ts': {keys: 14, render: 0, sibling: 0},
@@ -266,7 +269,9 @@ const BASELINES = {
     // 2026-12-06：+activateBrowserTab / closeBrowserTab / revokeBrowserGrant / forgetBrowserTab
     // （HUD「终端」弹层的 AI 浏览器行操作，宿主能力直传）。51 → 55。
     'agent/ai-subagents.ts': {keys: 55, render: 1, sibling: 0},
-    'core/ai-system-context.ts': {keys: 24, render: 0, sibling: 0},
+    // 2026-12-07：+repoRootOf（项目约定文件分层发现要问「仓库根在哪一层」，走 internal/gitinfo
+    // 的 .git 标记上溯）。它是与 readTextFile 同类的 E 类宿主能力直传，不是兄弟域对象、不写宿主状态。24 → 25。
+    'core/ai-system-context.ts': {keys: 25, render: 0, sibling: 0},
     'session/ai-archive-notice.ts': {keys: 2, render: 0, sibling: 0},
     // R6：38 → 14（5 个纯函数改 import + 5 个渲染回调收成 ui.notify + 8 个同域端口）。
     // 第三个样本：非 turn 模块，验证五步法可迁移。
@@ -276,6 +281,10 @@ const BASELINES = {
     // 2026-12-06：+autoShow（首次创建标签页是否切前台：内容区空 + 面板在本会话），5 → 6。
     'tools/ai-browser-host.ts': {keys: 6, render: 0, sibling: 0},
     'tools/ai-external-tool-exec.ts': {keys: 7, render: 0, sibling: 3},
+    // 2026-12-07：截图直达模型（desktop-mcp-performance 三期）的附图模块。7 键全是 read_image 那条链上
+    // 已有的宿主能力（模型条目 / 读授权链 / 后端 / 图片策略 / 归一化 / 入队 / 停止判定）；
+    // 渲染回调 0、兄弟域对象 0。
+    'tools/ai-desktop-screenshot.ts': {keys: 7, render: 0, sibling: 0},
     'tools/bundles/app-bundle.ts': {keys: 9, render: 0, sibling: 0},
     // 2026-12-06：hidden_browser_read 起止通知（HUD 即时刷新「读取中」行）→ 6 → 7。
     'tools/bundles/browser-bundle.ts': {keys: 7, render: 0, sibling: 0},
@@ -300,7 +309,9 @@ const BASELINES = {
     // session 域「动作类」装配（组合工厂 B4）：导出 / 诊断 / 自省 / 环境自检 / 只读查询 /
     // 会话命令 / 新建命令 / 编排会话八组收成 23 个顶层端口。键数按顶层组算（端口是分组对象），
     // 与 chat-factory 同口径；渲染回调 0——工厂只把宿主刷新出口原样交给子模块，自己不指挥 DOM。
-    'compose/session-actions-factory.ts': {keys: 23, render: 0, sibling: 0},
+    // 2026-12-07（P3）：+cliTarget（无头 --resume 需要的 isBusy / leaseBusy / createData 三项
+    // 宿主能力，收成一个分组对象而不是散三个顶层键）。23 → 24。
+    'compose/session-actions-factory.ts': {keys: 24, render: 0, sibling: 0},
     // B5 settings 域组合工厂：21 个顶层键（hostUi/el/dialogs/sessions/ui/persist/model/
     // paths/skills/security/ctx/cross 等分组）。渲染回调 0——工厂只把宿主刷新出口原样传给
     // 子模块；兄弟域 0——hostUi 是宿主 aiUiPort 对象本体（不撞 Mod$ 口径），其余组都是

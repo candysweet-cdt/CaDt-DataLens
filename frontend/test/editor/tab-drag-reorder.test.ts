@@ -12,11 +12,30 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {splitMaskBorderRadius} from '../../src/editor/engine/editor-util.ts';
 
 // 独立工具函数已搬 editor/editor-util.ts（P）
 const src = readFileSync(fileURLToPath(new URL('../../src/editor/editor-groups.ts', import.meta.url)), 'utf8')
     + readFileSync(fileURLToPath(new URL('../../src/editor/engine/editor-util.ts', import.meta.url)), 'utf8');
 const menusSrc = readFileSync(fileURLToPath(new URL('../../src/editor/menus/editor-export-menus.ts', import.meta.url)), 'utf8');
+
+test('拖拽预览只在贴到编辑区的外角使用面板圆角', () => {
+    const area = {width: 800.5, height: 600.5};
+    const inner = 'var(--r-xs)';
+    const top = 'var(--editor-drop-top-radius, var(--r-xs))';
+    const bottom = 'var(--workspace-panel-inner-radius, var(--r-xs))';
+    const cases = [
+        [{left: 0, top: 0, ...area}, [top, top, bottom, bottom]],
+        [{left: 0, top: 0, width: 400.25, height: 600.5}, [top, inner, inner, bottom]],
+        [{left: 400.25, top: 0, width: 400.25, height: 600.5}, [inner, top, bottom, inner]],
+        [{left: 0, top: 0, width: 800.5, height: 300.25}, [top, top, inner, inner]],
+        [{left: 0, top: 300.25, width: 800.5, height: 300.25}, [inner, inner, bottom, bottom]],
+        [{left: 2, top: 2, width: 796.5, height: 596.5}, [inner, inner, inner, inner]],
+    ] as const;
+    for (const [mask, corners] of cases) {
+        assert.equal(splitMaskBorderRadius(mask, area), corners.join(' '));
+    }
+});
 
 function between(startMark, endMark) {
     const a = src.indexOf(startMark);

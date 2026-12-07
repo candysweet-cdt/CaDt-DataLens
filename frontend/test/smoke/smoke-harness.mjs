@@ -193,6 +193,12 @@ async function waitForPageTarget(debugPort, urlPrefix, timeoutMs) {
  */
 export async function launchBrowser(opts) {
     const {exe, url, profileDir} = opts;
+    // 传进对象（典型是把 tempProfileDir() 的返回值整个传进来）会被模板插值成 "[object Object]"，
+    // Edge 会拿它当目录名去建，起不来并弹原生「无法创建数据目录」框——在拼参数前挡掉。
+    if (typeof profileDir !== 'string' || !profileDir) {
+        throw new Error('launchBrowser: profileDir 必须是路径字符串，收到 '
+            + Object.prototype.toString.call(profileDir) + '；请传 tempProfileDir(...).path');
+    }
     const timeoutMs = opts.timeoutMs || 60000;
     const debugPort = await freePort();
     const child = spawn(exe, [

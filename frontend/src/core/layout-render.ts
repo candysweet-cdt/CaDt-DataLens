@@ -11,6 +11,7 @@ const ALGORITHMS = new Set(['layered', 'force', 'stress']);
 
 const cache = createLruCache(30);
 
+// ===== 图规格校验与布局（validateGraphSpec / measureNode / simpleLayeredLayout） =====
 // validateGraphSpec 校验 ```graph 的 JSON（纯函数，供测试）。
 // 节点必须有唯一非空 id；edges 的 from/to 指向不存在的 id 时丢弃该边（记入 dropped）而非整体失败。
 export function validateGraphSpec(text: any) {
@@ -102,6 +103,7 @@ export function simpleLayeredLayout(spec: any) {
     return {columns, positions, edgePaths, edges: spec.edges};
 }
 
+// ===== SVG 组装与 ELK 布局（assembleGraphSvg / ensureElk / runElkLayout / renderGraphToSvg） =====
 // assembleGraphSvg 把布局结果拼成静态 SVG（纯函数，供测试）。
 // positions: Map id → {x, y, width, height}；edgePaths: [{from,to,points:[{x,y}..]}]。
 export function assembleGraphSvg(spec: any, positions: any, edgePaths: any, colors: any) {

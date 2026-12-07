@@ -559,7 +559,6 @@ const services = new Container<AppServiceMap>();
 services.register({id: 'doc', create: () => new DocService()});
 const docSvc = services.get('doc');
 let docSeq = 0;
-let autoSaveTimer = 0;
 let structurePanel: any = null;
 let structureRefreshTimer = 0;
 let structureWorker: any = null;
@@ -1062,7 +1061,6 @@ const {
 const writingUI = createWritingUI({
     set flashTimer(v) { flashTimer = v; },
     set dirty(v) { docSvc.dirty = v; },
-    set autoSaveTimer(v) { autoSaveTimer = v; },
     get nextCmdSeq() { return nextCmdSeq; },
     get activityLog() { return activityLog; },
     get syncRunConfigWidget() { return syncRunConfigWidget; },
@@ -1081,7 +1079,6 @@ const writingUI = createWritingUI({
     get applySettings() { return applySettings; },
     get reconcileThemes() { return reconcileThemes; },
     get refreshThemes() { return refreshThemes; },
-    get autoSaveTimer() { return autoSaveTimer; },
     get backend() { return backend; },
     get baseNameOf() { return baseNameOf; },
     get cjkFonts() { return cjkFonts; },
@@ -1123,7 +1120,7 @@ const writingUI = createWritingUI({
     get rt() { return rt; },
     get runArgsText() { return runArgsText; },
     get runController() { return runController; },
-    get save() { return save; },
+    get saveDoc() { return saveDoc; },
     get scheduleWordCount() { return scheduleWordCount; },
     get selectSettingsPane() { return selectSettingsPane; },
     get setConfirmAction() { return setConfirmAction; },
@@ -1180,6 +1177,7 @@ const {
     resolveMarkdownImages,
     scheduleAutoSave,
     scheduleCursorPosition,
+    scheduleCursorStat,
     scheduleWritingCaret,
     setDirty,
     splitKindFor,
@@ -1288,6 +1286,8 @@ const editorGroupsMod = createEditorGroups({
     get save() { return save; },
     get saveSessionNow() { return saveSessionNow; },
     get scheduleCursorPosition() { return scheduleCursorPosition; },
+    get scheduleAutoSave() { return scheduleAutoSave; },
+    get scheduleCursorStat() { return scheduleCursorStat; },
     get scheduleSessionSave() { return scheduleSessionSave; },
     get scheduleStructureRefresh() { return scheduleStructureRefresh; },
     get scheduleWordCount() { return scheduleWordCount; },
@@ -1401,6 +1401,7 @@ const {
     syncAllBrowserTabs,
     syncBrowserTab,
     syncTabReadOnly,
+    syncSavedTab,
     textArea,
     toggleBookmark,
     toggleFocusedNode,
@@ -2066,6 +2067,9 @@ function initAIPanel() {
         get openAppPageTab() { return openAppPageTab; },
         get openBgTermTab() { return openBgTermTab; },
         get openBrowserTab() { return openBrowserTab; },
+        // 终端胶囊：有 doc 切过去 / 无 doc 的 mode=background 实例挂成标签页；关闭时兼容无 doc
+        get showBrowserTab() { return showBrowserTab; },
+        get closeBrowserTab() { return closeBrowserTabById; },
         get openConfirmDialog() { return openConfirmDialog; },
         get openFolderDialog() { return openFolderDialog; },
         get openFolderSmart() { return openFolderSmart; },
@@ -2257,8 +2261,9 @@ const docSave = createDocSave({
   flash, createDoc, createDocEditor, renderBookmarks, updateDocChrome, setDirty, applyAceMode,
   canSplitDoc, enterSplitView, humanizeCounts, releaseVideo, releaseAudio, flushCsvCellEditor,
   getFormatSettings, openConfirmDialog, openSaveConflictDialog, isScratchPath, currentRoot,
-  activityLog, actRel, updateStatus, setFilename, renderBreadcrumb, renderTabs, updateWindowTitle,
-  updateTabDirty, updateBackendDirty, parentFolderOf, syncExplorerActive, isDocReadOnly, isTabReadOnlyLocked,
+  activityLog, actRel, updateStatus, setFilename, renderBreadcrumb, scheduleAutoSave,
+  scheduleSessionSave: () => scheduleSessionSave(), syncSavedTab, updateBackendDirty,
+  parentFolderOf, syncExplorerActive, isDocReadOnly, isTabReadOnlyLocked,
 });
 const {requestReload, reloadActive, saveDoc, save, discardDocAndReload, saveAs, saveAll} = docSave;
 
@@ -2490,6 +2495,15 @@ const settingsPaneNewFileMenu = createSettingsPaneNewFileMenu({
 });
 // 先渲染一次，让设置搜索能索引到动态行（之后进「菜单管理」时由 selectSettingsPane 重建）
 settingsPaneNewFileMenu.renderNewFileMenuPane();
+// 设置 → Agent Harness → 编排：跨编排的默认策略（并发 / 尝试上限 / 超时 / 预算 / 终审）。
+// 2026-12 补：24f8bf7c「应用页面宿主搬入 shell/app-pages-host.ts」把这个调用连同相邻的
+// settingsPaneStorage 创建一起误删了（import 还在，调用没了），于是「编排」页只剩一个空的
+// #settings-orchestration-root。与存储页同一类问题：漏的是调用语句，typecheck / 构建都不报。
+// 在这里挂一次即可——搜索索引每次查询都扫实时 DOM，行在启动时就位才能被检索到。
+mountOrchestrationSettings(document.getElementById('settings-orchestration-root'), {
+    getSettings: () => settings,
+    applySettings: () => applySettings(),
+});
 // 外部工具应用页面：能力来源矩阵 + 服务提供商配置（DOM 停靠 index.html 的 #extcap-park，
 // mount/unmount 搬进搬出标签页；MCP 组绑定仍归 ai-panel）
 const settingsPaneExternalTools = createSettingsPaneExternalTools({
@@ -3551,6 +3565,7 @@ const {
     openSideChatTab,
     openBgTermTab,
     openBrowserTab,
+    materializeBrowserTab,
     openVirtualDoc,
     refreshGitStatus,
     showGitDiff,
@@ -3571,6 +3586,82 @@ const {
 } = bridgeUI;
 // 成员详情标签页出口回填（aiGroupView 的 openMemberTab 闭包在创建期引用本 hook，避免 TDZ）
 openGroupMemberTabHook = openGroupMemberTab;
+
+// ---- mode=background：不占标签页的会话浏览器实例 ----
+// 只创建 Go 侧常驻实例（离屏渲染），不建 doc、不进标签栏；会话 browserTabId 指向它，
+// 终端胶囊据此显示；用户点胶囊行再 materializeBrowserTab 把它挂成可见标签页。
+let backgroundBrowserSeq = 0;
+// 无标签后台实例的归属（instance id → session id）：用于会话改绑 / 关闭时回收，
+// 否则一个会话先后建多个 mode=background 实例会留下看不见的孤儿实例。
+const backgroundBrowserSessions = new Map<string, string>();
+function releaseBackgroundBrowserForSession(sessionId: any) {
+    const sid = String(sessionId || '');
+    if (!sid) return Promise.resolve();
+    const targets: string[] = [];
+    for (const [id, owner] of backgroundBrowserSessions) {
+        if (owner === sid) targets.push(id);
+    }
+    for (const id of targets) {
+        backgroundBrowserSessions.delete(id);
+        // 忽略原因：实例可能已被用户关闭 / 内核错误隔离，回收失败不影响新绑定
+        if (backend.BrowserClose) Promise.resolve(backend.BrowserClose(id)).catch(() => {});
+    }
+    return Promise.resolve();
+}
+function openBackgroundBrowserTab(url: any, profileKey: any) {
+    if (!backend.BrowserOpen) {
+        flash('当前环境不支持内嵌浏览器', true);
+        throw new Error('当前环境不支持内嵌浏览器');
+    }
+    backgroundBrowserSeq += 1;
+    const id = 'browser-bg-' + Date.now().toString(36) + '-' + backgroundBrowserSeq;
+    const target = String(url || '').trim() || 'about:blank';
+    const profile = String(profileKey || '').trim() || ('tab-' + id);
+    const sessionMatch = /^sess-(.+)$/.exec(profile);
+    if (sessionMatch) backgroundBrowserSessions.set(id, sessionMatch[1]);
+    const promise = backend.BrowserOpen(id, target, profile).then((info: any) => ({
+        id,
+        url: (info && info.url) || target,
+        title: (info && info.title) || '',
+        name: (info && info.title) || (target !== 'about:blank' ? target : '后台浏览器'),
+    })).catch((e: any) => {
+        backgroundBrowserSessions.delete(id);
+        flash('后台浏览器打开失败：' + ((e && e.message) || e), true);
+        throw e;
+    });
+    promise.catch(() => {});
+    return {id, name: target, browserUrl: target, browserOpenPromise: promise};
+}
+
+// 终端胶囊点击：有 doc 就切过去；没有（mode=background 创建的无标签实例）就把它挂成标签页。
+function showBrowserTab(tabId: any, info: any = undefined) {
+    const id = String(tabId || '').trim();
+    if (!id) return null;
+    const existing = docSvc.docs.find((d: any) => d.browser && d.id === id);
+    if (existing) {
+        activateDoc(existing);
+        if (editorGroupsMod && typeof editorGroupsMod.revealTabById === 'function') editorGroupsMod.revealTabById(id);
+        return existing;
+    }
+    const doc = materializeBrowserTab(id, info);
+    // 挂成标签页后不再是无标签实例，后续会话改绑时不能把它当孤儿关掉
+    backgroundBrowserSessions.delete(id);
+    return doc;
+}
+
+// 终端胶囊关闭：有 doc 走统一关闭（含 browser tabUnmount 的 BrowserClose）；
+// 无 doc 的后台实例直接调 Go 绑定关闭。会话绑定由 HUD 的 forgetBrowserTab 清。
+async function closeBrowserTabById(tabId: any) {
+    const id = String(tabId || '').trim();
+    if (!id) return;
+    const doc = docSvc.docs.find((d: any) => d.browser && d.id === id);
+    if (doc) {
+        closeDocNow(doc, false);
+        return;
+    }
+    backgroundBrowserSessions.delete(id);
+    if (backend.BrowserClose) await backend.BrowserClose(id);
+}
 
 // 数据库虚拟标签页入口（editor-groups 的 deps getter 指到 bridge 的挂载函数；
 // db 域工厂的分派在 bridgeUI 的 dbTabMounter 内）
@@ -3695,6 +3786,9 @@ const appActionRegistry = createAIToolRegistry([
         memoApi: () => memoApi, docs: () => docSvc.docs,
         // AI 直接经 app_control 建标签时与 browser_* 共用「首次创建是否切前台」判定
         shouldAutoShowBrowser: (sessionId: any) => browserShouldAutoShow(sessionId),
+        openBackgroundBrowser: (url: any, profileKey: any) => openBackgroundBrowserTab(url, profileKey),
+        // 会话改绑新标签 / 接管新标签前，先回收同会话的无标签后台实例（避免看不见的孤儿）
+        releaseBackgroundBrowser: (sessionId: any) => releaseBackgroundBrowserForSession(sessionId),
         // 接管标签时写【AI】胶囊的会话标题快照（面板列表是唯一真源；面板未建 / 会话已删返回空串）
         sessionTitleOf: (id: any) => {
             try {
@@ -3742,6 +3836,7 @@ memoFocusHook = () => { if (memoOnWindowFocus) memoOnWindowFocus(); };
 memoJumpHook = (locator: any) => { if (memoApi && memoApi.jumpToLocator) memoApi.jumpToLocator(locator); };
 memoWorkspaceEventHook = (payload: any) => { if (memoOnWorkspaceEvent) memoOnWorkspaceEvent(payload); };
 memoResourceEventHook = (payload: any) => { if (memoOnResourceEvent) memoOnResourceEvent(payload); };
+// 忽略原因：关窗冲刷便签尽力而为，失败不阻断关窗流程
 memoFlushHook = () => { if (memoApi && memoApi.flushAll) memoApi.flushAll().catch(() => {}); };
 
 // 便签 pending 翻转回调（bridge-memo-view 经 deps 注入取用）：记下标志位并刷新应用关窗脏标记，

@@ -41,6 +41,27 @@ const VIEW_ICONS: Record<string, string> = {
 
 export type EditorUtilDeps = any;
 
+export function splitMaskBorderRadius(
+    mask: {left: number; top: number; width: number; height: number},
+    area: {width: number; height: number},
+): string {
+    const atLeft = Math.round(mask.left) === 0;
+    const atRight = Math.round(area.width - mask.left - mask.width) === 0;
+    const atTop = Math.round(mask.top) === 0;
+    const atBottom = Math.round(area.height - mask.top - mask.height) === 0;
+    const innerCorner = 'var(--r-xs)';
+    const outerTopCorner = 'var(--editor-drop-top-radius, var(--r-xs))';
+    const outerBottomCorner = 'var(--workspace-panel-inner-radius, var(--r-xs))';
+
+    // 只有与编辑区外角重合的角才跟随面板圆角。
+    return [
+        atTop && atLeft ? outerTopCorner : innerCorner,
+        atTop && atRight ? outerTopCorner : innerCorner,
+        atBottom && atRight ? outerBottomCorner : innerCorner,
+        atBottom && atLeft ? outerBottomCorner : innerCorner,
+    ].join(' ');
+}
+
 export function createEditorUtil(deps: EditorUtilDeps) {
     const notifyFailure = (...args: any[]) => (typeof deps.notifyFailure === 'function' ? deps.notifyFailure(...args) : undefined);
     function clearTabDropGaps(strip?: any) {

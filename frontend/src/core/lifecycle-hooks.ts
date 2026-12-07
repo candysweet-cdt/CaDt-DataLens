@@ -44,6 +44,7 @@ export const LIFECYCLE_HOOK_TOOL_EVENTS = ['pre-tool-use', 'post-tool-use', 'pos
 // 阻塞型事件：起轮/工具调用/审批要等命令跑完才继续；其余 fire-and-forget
 export const LIFECYCLE_HOOK_BLOCKING_EVENTS = ['session-start', 'user-prompt-submit', 'pre-tool-use', 'permission-request'];
 
+// ===== 事件判定与摘要纯函数（eventLabel / isToolEvent / isBlockingEvent / toolMatches / commandDigest / formatTimeoutText） =====
 export function eventLabel(event: any) {
     return (LIFECYCLE_HOOK_EVENT_LABELS as Record<string, string>)[event] || String(event || '');
 }
@@ -110,6 +111,7 @@ function numOr(value: any, fallback: any) {
     return Number.isFinite(n) ? n : fallback;
 }
 
+// ===== 生命周期钩子归一化与统计（normalizeLifecycleHook / entriesForWorkspace / countForWorkspace / buildLifecycleHookApprovalSpec / summari =====
 /**
  * 归一化单条条目。raw 给增量的新字段，prev 给沿用字段（部分更新共用一条通路）。
  * 非法（空命令 / 超长 / 未知 event）返回 {ok:false, error}；超时越界钳制不报错。

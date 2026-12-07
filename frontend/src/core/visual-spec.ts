@@ -51,6 +51,7 @@ export const SHADOW_STYLE = [
     'a{color:var(--accent,#4f8cff)}',
 ].join('');
 
+// ===== SVG 消毒配置（svgSanitizeConfig） =====
 // SVG 产物的 DOMPurify 配置单一来源。三个消费方共用：core/widget.js 的 sanitizeWidgetHtml、
 // core/mermaid-render.js、editor/markdown-mermaid.js——各写一份必然漂移（历史上就漂了）。
 // 为什么必须这么配（实测：mermaid 图只剩框、没有文字）：
@@ -104,6 +105,7 @@ const CHART_COLOR_SLOTS = [
 
 export const VISUAL_TOKENS = {shadowAlias: SHADOW_ALIAS, colorSlots: THEME_COLOR_SLOTS};
 
+// ===== 主题色解析（currentVisualStyles / resolveThemeColors / resolveChartColors） =====
 // resolveThemeColors 读取当前主题的具体色值（getComputedStyle 解析 var() 后的结果）。
 // ECharts / ELK / 词云的 SSR 输出是静态 SVG，CSS 变量在里面不生效，必须注入具体色值；
 // 不维护第二份 JS 色板——单一来源仍是 CSS，这里只做运行时读取。

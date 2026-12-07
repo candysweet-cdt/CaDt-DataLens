@@ -13,6 +13,13 @@ type AppBrowserMemoDeps = {
      * browser_* 的 ensureBrowserTab 用同一判定；app_control 直接建标签也走它。
      */
     shouldAutoShowBrowser: AnyFn;
+    /**
+     * 打开一个**不占用内容区标签页**的后台浏览器实例（mode=background）。
+     * 只创建 Go 侧常驻实例（离屏渲染），不建 doc、不进标签栏；终端胶囊按会话 browserTabId 显示。
+     */
+    openBackgroundBrowser: AnyFn;
+    /** 会话改绑前回收同会话的无标签后台实例（main.ts 的 releaseBackgroundBrowserForSession）。 */
+    releaseBackgroundBrowser: AnyFn;
     // getter 活引用（main.ts 传 `() => memoApi`）：写成对象直传时五个便签动作只在调用那一刻才炸
     memoApi: () => any; docs: () => any[];
 };
@@ -22,29 +29,45 @@ export function createAppBrowserMemoActions(deps: AppBrowserMemoDeps): Record<st
     if (typeof deps.memoApi !== 'function') {
         throw new Error('createAppBrowserMemoActions: deps.memoApi 必须是 getter（() => memoApi），不能直传对象');
     }
+    // 一个会话只绑定一张标签：新标签 / 后台实例取代旧绑定后，旧标签的【AI】胶囊要撤掉，
+    // 否则它仍显示「由 AI 会话使用」，点过去却发现 AI 已不在操作它。
+    function clearOtherAIBindings(sessionId: any, keepId: any) {
+        if (!sessionId) return;
+        for (const other of deps.docs()) {
+            if (!other || !other.browser || other.id === keepId) continue;
+            if (String(other.aiSessionId || '') !== String(sessionId)) continue;
+            other.aiSessionId = '';
+            other.aiSessionTitle = '';
+        }
+    }
     return {
         open_browser_tab: async (p, ctx) => {
+            // 调用方会话 id 有两个来源：app_control（ctx.callerSessionId）与
+            // browser_* 的 ensureBrowserTab（params.aiSessionId；宿主转发不带 ctx 会话）。
+            const callerSessionId = String(ctx.callerSessionId || p.aiSessionId || '');
+            // mode=background：建一个不占标签页的后台实例（AI 多步自动化用，不打扰用户标签栏）。
+            // 只由 browser_navigate 在首次创建时下发；用户仍可在「终端」胶囊看到它并从那里打开查看。
+            if (p.mode === 'background' && callerSessionId) {
+                await deps.releaseBackgroundBrowser(callerSessionId);
+                const opened = deps.openBackgroundBrowser(p.url || 'about:blank', p.profileKey || '');
+                if (opened && opened.browserOpenPromise) await opened.browserOpenPromise;
+                clearOtherAIBindings(callerSessionId, opened && opened.id);
+                return {browserTab: {id: opened.id, name: opened.name, url: opened.browserUrl}};
+            }
             // activate=false：AI 默认在后台使用本会话的标签页，不抢内容区焦点。
             // 显式传 activate 时按它（browser_* 宿主已按「内容区空 + 面板在本会话」判定一次）；
             // AI 直接用 app_control 建标签时也走同一判定（与 browser_* 一致），非 AI 调用默认前台。
             const activate = typeof p.activate === 'boolean'
                 ? p.activate
-                : (ctx.callerSessionId ? !!deps.shouldAutoShowBrowser(ctx.callerSessionId) : true);
+                : (callerSessionId ? !!deps.shouldAutoShowBrowser(callerSessionId) : true);
+            // 切回标签页模式：先回收同会话的无标签后台实例，避免它变成看不见的孤儿
+            if (callerSessionId) await deps.releaseBackgroundBrowser(callerSessionId);
             const doc = deps.openBrowserTab(p.url || 'about:blank', p.profileKey || '', {
                 activate,
-                aiSessionId: p.aiSessionId || ctx.callerSessionId || '',
+                aiSessionId: p.aiSessionId || callerSessionId,
                 aiSessionTitle: p.aiSessionTitle || '',
             });
-            // 一个会话只绑定一张标签：新标签取代旧绑定后，旧标签的【AI】胶囊要撤掉，
-            // 否则它仍显示「由 AI 会话使用」，点过去却发现 AI 已不在操作它。
-            if (ctx.callerSessionId) {
-                for (const other of deps.docs()) {
-                    if (other === doc || !other.browser) continue;
-                    if (String(other.aiSessionId || '') !== String(ctx.callerSessionId)) continue;
-                    other.aiSessionId = '';
-                    other.aiSessionTitle = '';
-                }
-            }
+            clearOtherAIBindings(callerSessionId, doc && doc.id);
             // 必须等 Go 侧 WebView2 创建完成再返回：否则 AI 拿到 id 立刻 BrowserNavigate，
             // 两个绑定调用在 Go 侧并发排队，导航先到就报「浏览器标签页不存在或未就绪」，
             // 模型只能重试一次，白烧一轮工具调用。失败会原样抛出。
@@ -71,17 +94,14 @@ export function createAppBrowserMemoActions(deps: AppBrowserMemoDeps): Record<st
             // 接管后标签页归属调用方会话：地址栏【AI】胶囊据此显示并支持点回会话。
             // 会话标题只是 tooltip 快照，查不到就留空（点击仍按 id 跳转）。
             if (ctx.callerSessionId) {
+                // 接管新标签 = 会话改绑：同会话的无标签后台实例不再可达，先回收
+                await deps.releaseBackgroundBrowser(ctx.callerSessionId);
                 doc.aiSessionId = String(ctx.callerSessionId);
                 let title = '';
                 try { title = String(deps.sessionTitleOf(doc.aiSessionId) || ''); } catch (e) { title = ''; }
                 doc.aiSessionTitle = title;
-                // 会话只绑定一张标签：接管新标签后，旧标签的胶囊一并撤掉
-                for (const other of deps.docs()) {
-                    if (other === doc || !other.browser) continue;
-                    if (String(other.aiSessionId || '') !== String(ctx.callerSessionId)) continue;
-                    other.aiSessionId = '';
-                    other.aiSessionTitle = '';
-                }
+                // 会话只绑定一张标签：接管新标签后，旧标签 / 旧后台实例的胶囊一并撤掉
+                clearOtherAIBindings(doc.aiSessionId, doc.id);
             }
             return {adopted: true, browserTab: {id: doc.id, name: doc.name, url}};
         },

@@ -121,6 +121,7 @@ const stop = (e: any) => {
     e.stopPropagation();
 };
 
+// ===== 全局键盘分发工厂（createGlobalKeydown：overlay / git-run / view-bookmarks / tree / edit-file 各 handler 分派） =====
 export function createGlobalKeydown(deps: GlobalKeydownDeps): (e: any) => void {
     // ── 段 1：弹层 / 菜单 / 顶层导航 ─────────────────────────────────────
     function handleOverlays(e: any, kb: any): SegResult {
@@ -304,6 +305,7 @@ export function createGlobalKeydown(deps: GlobalKeydownDeps): (e: any) => void {
         return 'matched';
     }
 
+// ===== 面板 / 撤销 / 查找 / 缩放与插件快捷键（handlePanelUndoFind / handleUndo / handleFind / handleZoomAndEscape / handlePluginShortcut） =====
     // ── 段 6：底部面板 / 打开 / 撤销 / 查找 ─────────────────────────────
     function handlePanelUndoFind(e: any, kb: any): SegResult {
         if (deps.keymap.is(kb, 'view.closeDockPanel')) {

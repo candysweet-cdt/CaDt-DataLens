@@ -14,6 +14,7 @@ export const WORDCLOUD_LIMITS = {maxWords: 120, minFont: 11, maxFont: 34};
 
 const cache = createLruCache(30);
 
+// ===== 词云规格校验与布局纯函数（validateWordCloudSpec / paletteFor / packWordCloudLayout） =====
 // validateWordCloudSpec 校验 ```wordcloud 的 JSON（纯函数，供测试）。
 // words 非空 ≤120；text 非空字符串；value 缺省 1、负值按 1 处理。
 export function validateWordCloudSpec(text: any) {
@@ -122,6 +123,7 @@ export function sizedWords(sorted: any) {
     }));
 }
 
+// ===== SVG 组装（assembleWordCloudSvg / sizedWords / escapeText） =====
 // assembleWordCloudSvg 用给定坐标拼静态 SVG（纯函数，供测试）。
 // layout: [{text, size, x, y}]（x/y 为词中心点，rotate 恒 0——横向可读性优先）。
 // viewBox 按实际词边界 + 内边距计算，避免 d3-cloud 溢出 640×360 时被裁掉。
@@ -157,6 +159,7 @@ function escapeText(text: any) {
 }
 
 let echartsLoadPromise: any = null;
+// ===== 脚本懒加载与渲染（ensureEcharts / loadScript / renderWordCloudToSvg / layoutWithD3Cloud） =====
 function ensureEcharts() {
     if ((window as any).echarts) return Promise.resolve((window as any).echarts);
     if (echartsLoadPromise) return echartsLoadPromise;

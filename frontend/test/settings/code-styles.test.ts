@@ -32,9 +32,9 @@ test('代码主题列表：id 唯一、明暗分组与来源齐全', () => {
 });
 
 test('每套代码主题定义齐全 token + 编辑器观感变量，且没有越界的界面变量块', () => {
-    assert.equal(CODE_TOKEN_VARS.length, 18);
+    assert.equal(CODE_TOKEN_VARS.length, 24);
     assert.equal(EDITOR_CHROME_VARS.length, 7);
-    assert.equal(new Set([...CODE_TOKEN_VARS, ...EDITOR_CHROME_VARS]).size, 25);
+    assert.equal(new Set([...CODE_TOKEN_VARS, ...EDITOR_CHROME_VARS]).size, 31);
     const blocks = [...generated.matchAll(/html\[data-theme\]\[data-code-style="([^"]+)"\]\s*\{([^}]*)\}/g)];
     assert.equal(blocks.length, CODE_STYLES.length, '生成 CSS 代码主题块数量与列表不一致');
     const ids = new Set(CODE_STYLES.map((s) => s.id));

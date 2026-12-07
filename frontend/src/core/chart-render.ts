@@ -46,6 +46,7 @@ const cache = createLruCache(40);
 
 let echartsLoadPromise: Promise<EChartsLib> | null = null;
 
+// ===== ECharts 加载与校验（echartsOf / ensureEcharts / validateEchartsOption） =====
 // window.echarts 由 vendor 脚本注入，非标准 DOM 属性，局部 cast 访问。
 const echartsOf = () => (window as unknown as {echarts?: EChartsLib}).echarts;
 
@@ -125,6 +126,7 @@ const VAR_SLOT: Record<string, string> = {
 };
 const VAR_RE = /^var\((--[A-Za-z0-9-]+)\s*(?:,\s*([^)]+))?\)$/;
 
+// ===== 颜色工具（resolveVarValue / parseColor / relativeLuminance / contrastRatio） =====
 function resolveVarValue(text: unknown, colors: ThemeColors): string | null {
     const m = String(text).trim().match(VAR_RE);
     if (!m) return null;
@@ -207,6 +209,7 @@ export function contrastRatio(foreground: unknown, background: unknown): number 
 // TEXT_MIN_CONTRAST 文字与卡片底色的最低对比度（WCAG AA 正文 4.5:1）。
 const TEXT_MIN_CONTRAST = 4.5;
 
+// ===== 可读性保障与主题风格（enforceReadableText / themeLineStyle / themeAxis / themeTitle / themeLegend / themeRadar / themeVisualMap） =====
 // enforceReadable 检查文字色在卡片底色上是否够清楚；不够就换成兜底色。
 // 模型偶尔会写死 #333 / #000 这类浅底专用色，深色主题下等于隐形——这里兜住。
 export function enforceReadableText(node: OptNode, key: string, colors: ThemeColors, fallback: unknown): void {
@@ -351,6 +354,7 @@ function themeVisualMap(option: OptNode, colors: ThemeColors): void {
     }
 }
 
+// ===== 渲染与应用（applyThemeToOption / resolveVarDeep / renderEchartsToSvg） =====
 // applyThemeToOption 注入主题（纯函数，供测试）：调色板、文本色、强制关动画、透明背景，
 // 并把坐标轴 / 标签 / 图例 / 标题的默认配色换成主题色（模型显式指定的色值保留，只做对比度体检）。
 export function applyThemeToOption(option: OptNode, {colors, series}: ReturnType<typeof resolveChartColors>): OptNode {
