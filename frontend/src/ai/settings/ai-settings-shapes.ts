@@ -36,6 +36,10 @@ export interface AISettingsProfile {
     lastModelId: string;
     /** 额度外显配置（model-settings 的余额行只看 enabled） */
     usage?: {enabled?: boolean} & Record<string, unknown>;
+    /** 账号分组 id（空串 = 散账号；成员卡按它归组，见 rotation 方案） */
+    groupId?: string;
+    /** 成员备注（建组/组内添加时的用途说明，账号卡上显示） */
+    note?: string;
 }
 
 /** 模型条目（entry）在本域的读写面。 */

@@ -41,6 +41,11 @@ export function normalizeProfile(raw: any, index: number): any {
         thinkingBudget: aiClampInt(raw.thinkingBudget, 1024, 393215, 8000),
         reasoningEffort: ['low', 'medium', 'high'].includes(raw.reasoningEffort) ? raw.reasoningEffort : '',
         contextWindow: aiClampInt(raw.contextWindow, 2048, 1048576, 128000),
+        // 账号分组（方案 docs/unfinished-plans/ai-api-key-rotation.md）：成员关系标记，
+        // 只透传不校验——指向不存在的组在 normalizeAIConfig 末尾统一回收为普通账号
+        groupId: aiTextOf(raw.groupId),
+        // 成员备注（方案 B：建组时可逐个给克隆写备注，如用途/密钥归属）
+        note: aiTextOf(raw.note),
     };
     migrateAccountModels(account, account.lastModelId, () => aiNowId('model-'));
     if (!findModelEntry(account, account.lastModelId)) account.lastModelId = account.models[0].id;
@@ -59,6 +64,38 @@ function normalizeActiveSessionMap(raw: any) {
         out[name] = id;
     }
     return out;
+}
+
+// 组注册表归一（§3.1）：[{id, name}]，id 必填且去重、坏条目丢弃。轻量结构——
+// 只存 id + 名称 + 轮换开关，成员关系在 profiles[].groupId 上；缺名给兜底文案。
+function normalizeProfileGroups(raw: any): any[] {
+    const out: any[] = [];
+    if (!Array.isArray(raw)) return out;
+    const seen = new Set();
+    for (const item of raw) {
+        if (!item || typeof item !== 'object') continue;
+        const id = aiTextOf(item.id);
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        out.push({
+            id,
+            name: aiTextOf(item.name).trim() || '账号分组',
+            // 自动轮换：缺省 true（兼容旧配置）；false = 纯分类组，成员不随 401/429 自动切换
+            rotation: item.rotation !== false,
+        });
+    }
+    return out;
+}
+
+// 克隆账号进组（§3.1）：深拷贝模板 + 换 id + 标 groupId，其余字段原样保留。
+// 成员是完整 profile——key / 代理 / 用量等由调用方（组管理 UI）随后覆盖；这里只保证
+// 「不串 id、不共享引用」两件事。配置是纯 JSON，深拷贝用 JSON 往返即可。
+export function cloneProfileForGroup(template: any, groupId: string): any {
+    if (!template || typeof template !== 'object') return null;
+    const clone = JSON.parse(JSON.stringify(template));
+    clone.id = aiNowId('profile-');
+    clone.groupId = aiTextOf(groupId);
+    return clone;
 }
 
 export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockEmpty?: boolean}): any {
@@ -164,6 +201,8 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
         genModels: normalizeGenModels(stored.genModels, () => aiNowId('gen-')),
         // 智能体（群聊成员，方案 docs/finished-plans/ai-group-chat.md §6.1）：零迁移
         agents: normalizeAgents(stored.agents, () => aiNowId('agent-')),
+        // 账号分组注册表（方案 docs/unfinished-plans/ai-api-key-rotation.md）：零迁移
+        profileGroups: normalizeProfileGroups(stored.profileGroups),
         // 子代理运行态快照（S6）：重启后据此重建「可续」记录。坏数据整条丢弃。
         agentRuns: normalizeAgentRuns(stored.agentRuns),
     };
@@ -229,6 +268,14 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
             seen.add(id);
             out.profiles.push(profile);
         });
+    }
+    // 孤儿成员回收：groupId 指向的组已不存在（被解散 / 导入半程）时清掉标记，
+    // 成员退回普通账号（§3.1 兼容口径）。组没有成员是合法中间态（刚建组还没加人），不删组。
+    {
+        const groupIds = new Set(out.profileGroups.map((g: any) => g.id));
+        for (const profile of out.profiles) {
+            if (profile.groupId && !groupIds.has(profile.groupId)) profile.groupId = '';
+        }
     }
     // 浏览器 dev mock 下给一个可点开即用的演示配置；真实应用首次运行保持空态。
     if (isMock && !mockEmpty && !out.profiles.length) {

@@ -677,6 +677,9 @@ export function buildSessionMeta(session: any) {
         noWorkspace: (session && session.noWorkspace) === true,
         profileId: textOf(session && session.profileId),
         modelId: textOf(session && session.modelId),
+        // 账号分组轮换（docs/unfinished-plans/ai-api-key-rotation.md）：会话跟随的组节点。
+        // 与上面的 group（用户自定义分组）无关；组解散后残留的悬空 id 在解析侧按不跟随处理。
+        accountGroupId: textOf(session && session.accountGroupId),
         // 本次会话上下文上限（模型选择器档位，0 = 不设限；随会话持久化，子代理派生时继承）
         ctxLimit: Number(session && session.ctxLimit) || 0,
         systemPrompt: textOf(session && session.systemPrompt),

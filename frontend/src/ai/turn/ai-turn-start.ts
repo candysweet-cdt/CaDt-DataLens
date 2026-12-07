@@ -129,10 +129,15 @@ export type TurnStartEditStatePort = {
 };
 
 // 请求配置：按账号+条目组装、把选择 pin 到会话、图片限额。
+// 账号分组轮换（rotation 方案 §3.5，可选方法，缺省时行为与改动前一致）：
+// resolveModelRef = 组感知的会话解析（跟随组的会话解析轮换运行时当前成员）；
+// followingId = 会话跟随的组 id（'' = 不跟随），随流记录供发送失败时换成员。
 export type TurnStartRequestCfgPort = {
     forProfile: (profile: any, entry: any) => any;
     pinModel: (session: any, profile: any, entry: any) => void;
     imageLimits: () => any;
+    resolveModelRef?: (session: any, config: any) => {profile: any; entry: any; pinned: boolean; fallback: boolean};
+    followingId?: (session: any) => string;
 };
 
 // 提示词域：系统提示词组装 / 本轮动态块 / 记住 bundle 供设置页回显 / 预热认知缓存。
@@ -252,7 +257,11 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             if (current) session.workspace = current;
         }
         // fallback=true：会话绑定的账号/条目已失效，profile/entry 只供本次请求，不许写回
-        const modelRef = resolveSessionModelRef(session, deps.getConfig());
+        // 跟随账号分组的会话：解析轮换运行时当前粘住的成员（组感知解析在宿主闭包里，
+        // 拿得到运行时状态）；不跟随 / 未注入方法时走纯函数原口径。
+        const modelRef = deps.requestCfg.resolveModelRef
+            ? deps.requestCfg.resolveModelRef(session, deps.getConfig())
+            : resolveSessionModelRef(session, deps.getConfig());
         const {profile, entry} = modelRef;
         if (!profile) return {ok: false, reason: 'no_profile'};
         if (!deps.backend.AISendChat) return {ok: false, reason: 'no_backend'};
@@ -529,6 +538,9 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             // 本轮实际使用的模型条目（对象引用即 config.profiles 里的那条）：
             // 服务端给出 max_tokens 上界时用它精确回写输出窗口，不靠模型名反查。
             modelEntry: entry,
+            // 账号分组轮换：本轮跟随的组（'' = 固定成员 / 无组）。发送失败时回合执行器
+            // 据此换成员重发（profileCfg.accountId = 本轮实际成员）。
+            accountGroupId: deps.requestCfg.followingId ? String(deps.requestCfg.followingId(session) || '') : '',
             systemPrompt: AI_DEFAULT_SYSTEM_PROMPT,
             baseSystemPrompt: AI_DEFAULT_SYSTEM_PROMPT,
             scope,

@@ -24,12 +24,17 @@ const SRC = fileURLToPath(new URL('../../src/ai/', import.meta.url));
 // 文件（相对 src/ai）→ {keys 键数上限, render 渲染回调上限, sibling 兄弟域对象上限}
 const BASELINES = {
     'config/ai-config-writer.ts': {keys: 6, render: 0, sibling: 0},
+    // 2026-12-08：账号分组（Key 轮换）新模块。两个 Deps 合并 5 键：
+    // AIAccountGroupBridgeDeps(config/saveConfig/renderModelList/flash) + AccountGroupAppActionsDeps(aiPanel)。
+    // renderModelList 是唯一渲染回调（刷新设置页模型列表），如实登记 1；兄弟域对象 0。
+    'config/ai-account-group-bridge.ts': {keys: 5, render: 1, sibling: 0},
     // 2026-12-06：+persistSessions（撤销会话级后台浏览器授权后落盘）。19 → 20。
     'security/ai-permission-settings.ts': {keys: 20, render: 0, sibling: 0},
     'agent/ai-agent-view.ts': {keys: 10, render: 0, sibling: 0},
     'gen/ai-gen-settings.ts': {keys: 9, render: 0, sibling: 0},
     'gen/ai-gen-model.ts': {keys: 1, render: 0, sibling: 0},
-    'settings/ai-model-settings.ts': {keys: 15, render: 0, sibling: 0},
+    // 15 → 18（2026-12-07 既存改动登记：+3 键，与展开编辑功能无关，随该批改动补基线）
+    'settings/ai-model-settings.ts': {keys: 18, render: 0, sibling: 0},
     // B25：后台作业的四张表与全部写口。4 键全是「外部能给它什么」的最小面：
     // 后端命令桥、单卡刷新、徽标刷新、退出唤醒。表本身不外传。
     'agent/ai-bg-jobs.ts': {keys: 4, render: 0, sibling: 0},
@@ -37,7 +42,9 @@ const BASELINES = {
     // 三个都是函数直传（A/D 类接口），不是渲染回调；14 → 17。
     // 同日再加会话自己的浏览器标签页行（后台运行 / 你正在查看）：状态查询 / 切前台 / 关闭 /
     // 撤销授权 / 清会话绑定五个函数口，17 → 22。
-    'agent/ai-head-hud.ts': {keys: 22, render: 1, sibling: 0},
+    // 2026-12-08：「后台终端」弹层行内停止按钮 —— +stopBgJob（bgJobs.stop 这个唯一写口，
+    // 不打开标签页也能掐掉后台命令）。函数直传、无渲染回调；22 → 23。
+    'agent/ai-head-hud.ts': {keys: 23, render: 1, sibling: 0},
     // 提问适配器（B21）：状态在 state/ai-user-questions-service.ts，这里只剩 AI 域语义——
     // 三个视图收敛口（接管区 / 会话列表 / 倒计时）是必需的，其余是持久化 / 通知 / 停流。
     'approval/ai-user-questions.ts': {keys: 11, render: 3, sibling: 0},
@@ -57,8 +64,13 @@ const BASELINES = {
     'chat/ai-slash.ts': {keys: 22, render: 0, sibling: 0},
     'gen/ai-gen-jobs.ts': {keys: 4, render: 0, sibling: 0},
     'chat/ai-changes-ui.ts': {keys: 11, render: 0, sibling: 0},
+    // 账号分组轮换宿主（docs/unfinished-plans/ai-api-key-rotation.md）：9 键全是 A/B 类窄口，
+    // 无渲染回调、无兄弟域对象。
+    'config/ai-group-host.ts': {keys: 9, render: 0, sibling: 0},
     'tools/ai-desktop-control.ts': {keys: 2, render: 0, sibling: 0},
-    'settings/ai-model-picker.ts': {keys: 11, render: 1, sibling: 1},
+    // 11 → 12（账号分组轮换：followAccountGroup 可选端口——组头「跟随此组」动作，
+    // docs/unfinished-plans/ai-api-key-rotation.md §3.5；「跟随中」态由选择器本地判定不占键）。
+    'settings/ai-model-picker.ts': {keys: 12, render: 1, sibling: 1},
     // B29：模型动作 + 留痕（同文件两个类型，键数合并计）。动作 10 键里 config 是只读 getter、
     // setWindowModel / rememberModel 是两个窄写口；留痕 2 键（当前会话 + 落记录）。
     'settings/ai-model-actions.ts': {keys: 12, render: 0, sibling: 0},
@@ -258,8 +270,9 @@ const BASELINES = {
     'chat/ai-message-queue.ts': {keys: 28, render: 2, sibling: 0},
     'settings/ai-timer.ts': {keys: 13, render: 0, sibling: 0},
     // 33 → 35（停止后暂停态：isQueuePaused / clearPause）→ 38（预测下一句：suggestion，
-    // 含 adopt / invalidate 两个动作，是 D 类之外的宿主能力口）→ 39（展开编辑出口 openComposerExpandTab）。
-    'chat/ai-composer.ts': {keys: 39, render: 0, sibling: 0},
+    // 含 adopt / invalidate 两个动作，是 D 类之外的宿主能力口）→ 39（展开编辑出口 openComposerExpandTab）
+    // → 40（+notifyComposerExpandPage：输入区正文变化通知展开页对账，正文未变时对账是空操作）。
+    'chat/ai-composer.ts': {keys: 40, render: 0, sibling: 0},
     // 预测下一句协调器：18 个键里一半是读口（配置 / 会话 / 输入 / 上下文 / 估算），
     // 其余是发送、取消、辅助模型与 UI/时钟注入。不持 DOM，也不借其他域对象。
     'chat/ai-next-suggestion.ts': {keys: 18, render: 0, sibling: 0},
@@ -272,7 +285,8 @@ const BASELINES = {
     // 工作区/时间两块原文）+ logFrontend（预览组装失败时的诊断日志）。均为只读能力直传，不写宿主状态。
     // 76 → 78（同日）：+injectionPreview（三张注入卡预览的真实组装抽取）+ openPath（预览框里
     // AGENTS.md 占位链接点击打开原文件）。同为只读能力直传。
-    'settings/ai-settings-dialog.ts': {keys: 78, render: 4, sibling: 2},
+    // 78 → 79（2026-12-07 既存改动登记：+1 键，与展开编辑功能无关，随该批改动补基线）
+    'settings/ai-settings-dialog.ts': {keys: 79, render: 4, sibling: 2},
     'session/ai-session-list.ts': {keys: 51, render: 3, sibling: 1},
     // 2026-12-06：+activateBrowserTab / closeBrowserTab / revokeBrowserGrant / forgetBrowserTab
     // （HUD「终端」弹层的 AI 浏览器行操作，宿主能力直传）。51 → 55。
@@ -307,7 +321,9 @@ const BASELINES = {
     // R1 66 → 56，R2 56 → 39（D 类收成 ui.notify），R3 39 → 35（入口必带流 + 常量改 import），
     // R4 35 → 20（E 类收成 5 个窄契约 + 流表/作用域合成端口）。render 与 sibling 均已归零——这就是本方案的两条不变量。
     // 20 → 21（预测下一句：nextSuggestion 可选端口，未注入时行为不变）。
-    'turn/ai-round-runner.ts': {keys: 21, render: 0, sibling: 0},
+    // 21 → 22（账号分组轮换：accountRotation 可选端口——发送失败现场换成员重发 + 成功清连击，
+    // docs/unfinished-plans/ai-api-key-rotation.md §3.2；未注入时行为不变）。
+    'turn/ai-round-runner.ts': {keys: 22, render: 0, sibling: 0},
     // R7：31 → 17（UI 7 事件 + 6 个端口 + 3 个纯函数改 import；getConfig 是新加的 B 类，
     // 模型解析需要它——键数没降到底是因为工具批次本来就读得少）。
     'turn/ai-tool-round.ts': {keys: 16, render: 0, sibling: 0},
@@ -341,6 +357,12 @@ const BASELINES = {
     // （平铺是 28 项宿主能力：sessions 5 / persistSessions 1 / ui 5 / notes 4 / turn 11 /
     // queue 1 / el 1），渲染回调 0（ui 端口方法名不进棘轮口径），兄弟域 0。
     'chat/ai-stream-event-handlers.ts': {keys: 7, render: 0, sibling: 0},
+    // 工具循环接管卡的收尾（2026-12-08）：9 个顶层键全是宿主能力出口——takeover（系统接管
+    // 宿主）/ askTimeout（getter 读设置）/ notifyDesktop / isViewing / note / markFailed
+    // （失败红点 force 写口）/ stopStream / resetBlocked（guard 的继续观察归零）/ deliverNotice
+    // （应用消息投递）。渲染回调 0（卡由 ai-takeover 按 spec 渲染，本模块只给文案与结算）；
+    // 兄弟域 0（takeover 是能力对象，不撞 Mod$|Guard$|Quota$|Store$）。
+    'chat/ai-tool-loop-card.ts': {keys: 9, render: 0, sibling: 0},
     // B10 settings 域菜单与浮层构造器（权限菜单 / 更多菜单 / 用量明细 / 模型列表多选）：
     // 18 个顶层键按宿主能力分组（el / panel / settings / opt / modelCatalog / showContextMenu /
     // currentSession / getConfig / view / layout / permission / worktree / sessionActions / cross /

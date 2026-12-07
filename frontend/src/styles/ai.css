@@ -1162,7 +1162,7 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
     width: 18px;
     height: 18px;
     object-fit: contain;
-    animation: ai-mascot-float 2.2s ease-in-out infinite;
+    animation: ai-mascot-float 2.2s var(--ease-in-out) infinite;
 }
 @keyframes ai-mascot-float {
     0%, 100% { transform: translateY(0) rotate(0deg); }
@@ -1175,10 +1175,10 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
     border-radius: 50%;
     background: currentColor;
     /* ai-fade + alternate：单程 600ms，往返 1.2s，与原来的 ai-dot-pulse 周期一致 */
-    animation: ai-fade 600ms ease-in-out infinite alternate;
+    animation: ai-fade 600ms var(--ease-in-out) infinite alternate;
 }
-.ai-process-dots i:nth-child(2) { animation-delay: .18s; }
-.ai-process-dots i:nth-child(3) { animation-delay: .36s; }
+.ai-process-dots i:nth-child(2) { animation-delay: var(--dur-2); }
+.ai-process-dots i:nth-child(3) { animation-delay: var(--dur-3); }
 .ai-process-timer {
     flex: none;
     margin-left: 8px;
@@ -1468,7 +1468,7 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
     background-repeat: no-repeat;
     background-size: 40% 1.5px;
     background-position: -45% 100%;
-    animation: ai-shimmer 1.9s ease-in-out infinite;
+    animation: ai-shimmer 1.9s var(--ease-in-out) infinite;
     /* 流式每帧 md.innerHTML 重建 + park/restore 重新插入会重置 CSS 动画对象（currentTime 归零），
        负 animation-delay 继承全局相位，扫光才不会回弹（见 ai-tool-cards.js syncWidgetLoadingPhase）。
        周期 1.9s 与 WIDGET_SWEEP_MS 严格对齐，**不得令牌化**。 */
@@ -1488,7 +1488,7 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 }
 .ai-widget:not([data-widget-ready]):not(.ai-widget-oversize)::after {
     content: '正在生成可视化…';
-    animation: ai-widget-breathe 1.7s ease-in-out infinite;
+    animation: ai-widget-breathe 1.7s var(--ease-in-out) infinite;
     animation-delay: var(--ai-widget-breathe-phase, 0ms);
 }
 /* 呼吸：周期 1.7s 被 WIDGET_BREATHE_MS 锁死，且透明度只在 .55↔1 之间浮动——
@@ -1627,10 +1627,10 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
     background: var(--muted);
     /* ai-fade + alternate：单程 600ms，往返 1.2s，与原来的 ai-typing-blink 周期一致；
        原先的 translateY(-2px) 弹跳随 keyframes 收敛一起去掉（只留透明度脉冲）。 */
-    animation: ai-fade 600ms ease-in-out infinite alternate;
+    animation: ai-fade 600ms var(--ease-in-out) infinite alternate;
 }
-.ai-typing span:nth-child(2) { animation-delay: .18s; }
-.ai-typing span:nth-child(3) { animation-delay: .36s; }
+.ai-typing span:nth-child(2) { animation-delay: var(--dur-2); }
+.ai-typing span:nth-child(3) { animation-delay: var(--dur-3); }
 
 .ai-msg-actions {
     display: flex;
@@ -1870,7 +1870,7 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
     border-radius: 50%;
     background: var(--red);
     /* ai-fade + alternate：单程 700ms，往返 1.4s，与原来的 ai-marquee-pulse 周期一致 */
-    animation: ai-fade 700ms ease-in-out infinite alternate;
+    animation: ai-fade 700ms var(--ease-in-out) infinite alternate;
 }
 .ai-marquee-text {
     white-space: nowrap;
@@ -2115,13 +2115,10 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-composer:focus-within {
     white-space: nowrap;
 }
 .ai-takeover-foot .dlg-btn { flex: none; }
-/* 系统接管（思考循环守卫等）：默认动作用危险色，和普通主操作区分开 */
-.ai-system-takeover .ai-takeover-foot .dlg-btn.danger {
-    background: var(--danger, #f85149);
-    border-color: var(--danger, #f85149);
-    color: #fff;
-}
-.ai-system-takeover .ai-takeover-foot .dlg-btn.danger:hover { filter: brightness(1.06); }
+/* 系统接管（思考循环 / 工具循环守卫）的按钮不再单独覆写配色：
+   danger 走 app.css 的 .dlg-btn.danger（填充 --danger-fill、悬停 --danger-fill-hover），
+   primary 走 .dlg-btn.primary（填充 --accent-fill，即主题蓝）。
+   旧覆写误把「文字危险色」--danger 当填充、还带 #f85149 硬编码回退，深色下偏浅、换主题不跟。 */
 /* 审批接管（写文件 / 终端命令）：diff 或命令内容吃满剩余高度并内部滚动，
    「放弃 / 应用」固定在底部操作条，永远可见 */
 .ai-approval-takeover { gap: 6px; }
@@ -2741,6 +2738,10 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     user-select: none;
 }
 .ai-suggestion.hidden { display: none; }
+/* 兜底：输入框里已经有字时一律不显示覆盖层。JS 侧也会判，但程序化写值（草稿恢复 / 切窗口回来）
+   不一定走到 input 事件，只靠 JS 会出现建议压在已输入文字上（实测截图）。这里用
+   :placeholder-shown（value 为空才为真）做同源判定的样式版，永不过期。 */
+.ai-input:not(:placeholder-shown) ~ .ai-suggestion { display: none; }
 /* 建议文字与「Tab」胶囊：胶囊跟在文字末尾，提示可以按 Tab 补全（覆盖层 pointer-events:none，
    鼠标点不到它，纯提示）。胶囊与全文同理，用 kbd 的视觉语言但不抢眼。 */
 .ai-suggestion-text { white-space: pre-wrap; }
@@ -3196,7 +3197,7 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     font-size: var(--fs-11);
     line-height: 1;
 }
-.ai-chip-image .ai-chip-remove:hover { background: var(--red); color: #fff; }
+.ai-chip-image .ai-chip-remove:hover { background: var(--danger-fill); color: var(--on-danger-fill); }
 /* 对话引用卡片（ai-composer.js renderAttachmentChips）：来源弱化在上，正文摘要独立成行 */
 .ai-chip-quote {
     flex-direction: column;
@@ -4120,6 +4121,29 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
 .ai-plugin-tools-bulk-actions .dlg-btn { padding: 3px 10px; }
 .ai-plugin-tools-bulk-one { margin-right: 2px; }
 .settings-pane[data-pane="plugin-tools"] .ai-approved-list { max-height: 340px; }
+/* 插件工具授权卡片：每个插件一张卡（头 + 工具行 + 只读档二级行）；未允许时整卡降透明度 */
+.ai-pt-group { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--panel2); }
+.ai-pt-group + .ai-pt-group { margin-top: 8px; }
+.ai-pt-group-off { opacity: .55; }
+.ai-pt-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.ai-pt-name-wrap { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.ai-pt-name { flex: none; color: var(--text); font-weight: 600; }
+.ai-pt-sub { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); font-size: var(--fs-11); text-overflow: ellipsis; white-space: nowrap; }
+.ai-pt-head-right { flex: none; display: flex; align-items: center; gap: 6px; }
+.ai-pt-body { padding-top: 6px; }
+.ai-pt-tool { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.ai-pt-tool + .ai-pt-tool, .ai-pt-tool + .ai-pt-subrow, .ai-pt-subrow + .ai-pt-tool { border-top: 1px solid var(--border); }
+.ai-pt-tool-main { flex: 1; min-width: 0; }
+.ai-pt-tool-name { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); font-weight: 600; }
+.ai-pt-badge { flex: none; padding: 0 5px; border-radius: var(--r-xs); background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-size: var(--fs-11); font-weight: 400; }
+.ai-pt-badge-write { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.ai-pt-tool-desc { margin-top: 2px; overflow: hidden; color: var(--muted); font-size: var(--fs-11); text-overflow: ellipsis; white-space: nowrap; }
+.ai-pt-tool-right { flex: none; display: flex; align-items: center; gap: 8px; }
+.ai-pt-status { min-width: 72px; text-align: right; color: var(--muted); font-size: var(--fs-11); }
+.ai-pt-status-on { color: var(--green); }
+.ai-pt-subrow { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; padding: 5px 8px; border-radius: var(--r-xs); background: var(--panel); }
+.ai-pt-sublabel { flex: none; color: var(--text); font-size: var(--fs-11); }
+.ai-pt-subhint { flex: 1; min-width: 0; color: var(--muted); font-size: var(--fs-11); }
 .ai-perm-add { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
 .ai-perm-add .ai-settings-input { flex: 1 1 auto; min-width: 0; }
 .ai-perm-add .opt-select { flex: none; }
@@ -4952,6 +4976,82 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     color: var(--text);
 }
 .ai-model-picker-usage.error { color: var(--red, #e5534b); }
+
+/* 账号分组块：组头 = 收起/展开箭头 + 分组名 + 成员数；展开时列出成员行（圆环可切换），
+   折叠时只出「当前成员」一行 + 它的模型 */
+.ai-model-picker-accountgroup {
+    margin-top: 6px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--panel-weak, transparent);
+}
+.ai-model-picker-accountgroup-head {
+    padding: 5px 6px 3px;
+    color: var(--text);
+    width: 100%;
+    border: none;
+    background: none;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    border-radius: var(--r-sm);
+}
+.ai-model-picker-accountgroup-head:hover { background: var(--accent-weak); }
+/* 折叠箭头在最右，只作状态指示（点击由整条组头承担） */
+.ai-model-picker-chev {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    margin-left: auto;
+    color: var(--muted);
+}
+.ai-model-picker-chev.open { color: var(--accent); }
+.ai-model-picker-gcount { flex: 1 1 auto; min-width: 0; color: var(--muted); font-weight: 500; }
+/* 组成员行：圆环 + 图标 + 名字 + 额度；展开态可点切换，折叠态的 plain 行只是摘要 */
+.ai-model-picker-memberrow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    margin: 0 2px 2px;
+    padding: 5px 8px;
+    border: none;
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--fs-12);
+    text-align: left;
+    cursor: pointer;
+}
+.ai-model-picker-memberrow:hover { background: var(--accent-weak); }
+.ai-model-picker-memberrow.sel { background: var(--accent-weak); }
+.ai-model-picker-memberrow.plain { cursor: default; padding-left: 4px; color: var(--muted); }
+.ai-model-picker-memberrow.plain:hover { background: none; }
+.ai-model-picker-membername { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 成员选中圆环：外圈 + 中间实心（与设置页账号卡的圆环同一语义） */
+.ai-model-picker-ring {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border: 1.5px solid var(--faint, var(--muted));
+    border-radius: 50%;
+    box-sizing: border-box;
+    position: relative;
+}
+.ai-model-picker-ring.on { border-color: var(--text); }
+.ai-model-picker-ring.on::after {
+    content: '';
+    position: absolute;
+    inset: 1.5px;
+    border-radius: 50%;
+    background: var(--accent-fill);
+}
+/* 块间分隔线（成员列表之后 / 散账号之间）：把不同账号的模型隔开 */
+.ai-model-picker-sep { height: 1px; margin: 5px 4px; background: var(--border); }
+/* 组内成员账号块（旧结构保留：仍是 renderAccountBlock 的 nested 形态） */
+.ai-model-picker-member { margin: 0 2px 2px 14px; }
 
 .ai-model-picker-item {
     display: flex;

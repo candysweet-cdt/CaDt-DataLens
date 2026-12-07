@@ -80,6 +80,32 @@ test('让位计算：目标就是自己 / 未知目标时不动作', () => {
     assert.deepEqual(computeShifts(rects, 'ghost', {targetId: 'a', before: true}), []);
 });
 
+test('让位计算：高度不一的列表按各自尺寸累积位置', () => {
+    // 组节头 28 + gap 8 + 两张 90 的账号卡
+    const rects = [row('head', 0, 28), row('cardA', 36, 90), row('cardB', 134, 90)];
+    // 把 cardA 拖到 cardB 之后：新顺序 [head, cardB, cardA]
+    assert.deepEqual(computeShifts(rects, 'cardA', {targetId: 'cardB', before: false}), [
+        {id: 'cardB', delta: -98}, // cardB 从 134 → 36
+    ]);
+    // 把 cardB 拖到 head 之后（cardA 之前）：新顺序 [head, cardB, cardA]
+    assert.deepEqual(computeShifts(rects, 'cardB', {targetId: 'head', before: false}), [
+        {id: 'cardA', delta: 98},
+    ]);
+});
+
+test('让位计算：拖「整块」时按 span 占位（拖组节头 = 整组高度）', () => {
+    const rects = [row('head', 0, 28), row('cardA', 36, 90), row('cardB', 134, 90)];
+    // 拖组节头到 cardA 之后：整组占 126 → cardB 让出 98px
+    assert.deepEqual(computeShifts(rects, 'head', {targetId: 'cardA', before: false}, 126), [
+        {id: 'cardA', delta: -36},
+        {id: 'cardB', delta: 98},
+    ]);
+    // 不传 span 时退回自身尺寸（节头 28）：cardB 恰好没动，不产生位移
+    assert.deepEqual(computeShifts(rects, 'head', {targetId: 'cardA', before: false}), [
+        {id: 'cardA', delta: -36},
+    ]);
+});
+
 test('横向（标签页）：start/size 按左/宽解释，语义与纵向一致', () => {
     const tabs = [row('t1', 0, 100), row('t2', 100, 60), row('t3', 160, 80)];
     assert.deepEqual(computeDropTarget(tabs, 't1', 170), {targetId: 't3', before: true});
@@ -105,4 +131,13 @@ test('让位/插入线两种模式各自暴露给样式：data-drag-mode 只活�
     assert.ok(src.includes("container.setAttribute('data-drag-mode', mode)"), '起拖时把模式挂到容器上供 CSS 区分');
     assert.ok(src.includes("container.removeAttribute('data-drag-mode')"), '收尾要清掉，避免下一次拖动沿用旧模式');
     assert.ok(src.includes('mode = \'shift\''), '默认让位模式：拖动项隐藏、后面的项平移补位');
+});
+
+test('拖影用克隆节点：原位可以隐藏，手上那份保持可见（半透明）', () => {
+    const start = src.slice(src.indexOf('function handleDragStart'), src.indexOf('function handleDragOver'));
+    assert.ok(start.includes('cloneNode(true)'), '拖影必须是克隆，不能用被拖元素本身');
+    assert.ok(start.includes("'drag-reorder-ghost'"), '拖影带独立类名（CSS 给它半透明与脱离视口定位）');
+    assert.ok(start.includes('setDragImage('), '仍要显式设拖影，否则浏览器默认截图会把隐藏的原位一起拍进去');
+    assert.equal(/setDragImage\(\s*item,/.test(start), false, '不能再拿 item 本身当拖影');
+    assert.ok(src.includes('ghostEl.remove()'), 'dragend 要清理拖影克隆（留在文档里直到快照取完）');
 });

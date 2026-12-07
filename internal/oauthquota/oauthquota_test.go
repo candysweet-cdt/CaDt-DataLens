@@ -6,8 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -108,30 +111,84 @@ func mustParseKeys(t *testing.T, raw []byte) []jwksKey {
 }
 
 func TestCredentialPathIsolation(t *testing.T) {
-	a := credentialsPath("sensenova")
-	b := credentialsPath("other-provider")
+	a := credentialsPath("sensenova", "profile-a")
+	b := credentialsPath("other-provider", "profile-a")
 	if a == b {
 		t.Fatal("不同 provider 的凭据路径相同")
 	}
 	if !strings.Contains(a, "oauth-sensenova") || !strings.HasSuffix(a, ".json") {
 		t.Fatalf("凭据路径形态不对：%s", a)
 	}
-	if credentialsPath("../evil") == credentialsPath("evil") {
+	// 同 provider 不同账号必须落在不同文件：轮换池成员各持独立登录态
+	if credentialsPath("sensenova", "profile-a") == credentialsPath("sensenova", "profile-b") {
+		t.Fatal("同 provider 不同账号的凭据路径相同（OAuth 会被整组共用）")
+	}
+	if credentialsPath("../evil", "p") == credentialsPath("evil", "p") {
 		t.Fatal("路径穿越清洗失效")
+	}
+	if credentialsPath("sensenova", "../evil") == credentialsPath("sensenova", "evil") {
+		t.Fatal("账号段路径穿越清洗失效")
+	}
+}
+
+// 旧版凭据按 provider 存：第一个访问它的账号继承，之后旧文件消失，
+// 其他账号不再共享同一份登录态。
+func TestLegacyCredentialClaim(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("APPDATA", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	// 旧路径写入一份凭据
+	legacy := legacyCredentialsPath("sensenova")
+	if legacy == "" {
+		t.Skip("应用数据目录不可用，跳过")
+	}
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte(`{"username":"old","refreshToken":"r1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first, err := LoadCredential("sensenova", "profile-a")
+	if err != nil || first.Username != "old" {
+		t.Fatalf("首个账号应继承旧凭据：%+v %v", first, err)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatal("认领后旧 provider 级文件应已移走")
+	}
+	if _, err := LoadCredential("sensenova", "profile-b"); err == nil {
+		t.Fatal("第二个账号不该拿到同一份凭据")
+	}
+}
+
+// 缺账号立刻报错，不回落共享凭据。
+func TestCredentialRequiresAccount(t *testing.T) {
+	if _, err := LoadCredential("sensenova", ""); !errors.Is(err, ErrNoAccount) {
+		t.Fatalf("空账号应报 ErrNoAccount：%v", err)
+	}
+	if err := SaveCredential("sensenova", "", storedGrant{}); !errors.Is(err, ErrNoAccount) {
+		t.Fatalf("空账号写入应报 ErrNoAccount：%v", err)
 	}
 }
 
 func TestFetchURLGuard(t *testing.T) {
 	// 未注册 provider：直接返回带错误文案的 result，不发请求
-	result, err := Fetch("not-exist", "https://example.com")
+	result, err := Fetch("not-exist", "p1", "https://example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.Error == "" || result.Status != 0 {
 		t.Fatalf("未注册 provider 应回错误 result：%+v", result)
 	}
+	// 缺账号：拒绝（不允许回落到共享凭据）
+	result, err = Fetch("sensenova", "", "https://platform.sensenova.cn/usage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result.Error, "账号") {
+		t.Fatalf("缺账号应报错：%+v", result)
+	}
 	// 注册 provider 但 URL 不在 ConsoleOrigin 下：拒绝
-	result, err = Fetch("sensenova", "https://evil.example.com/usage")
+	result, err = Fetch("sensenova", "p1", "https://evil.example.com/usage")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +207,7 @@ func TestFetchURLGuardPrefixBypass(t *testing.T) {
 		"https://PLATFORM.SENSENOVA.CN.evil.com/x",
 	}
 	for _, target := range cases {
-		result, err := Fetch("sensenova", target)
+		result, err := Fetch("sensenova", "test-account", target)
 		if err != nil {
 			t.Fatalf("%s: %v", target, err)
 		}
@@ -178,13 +235,14 @@ func TestProxyPreferenceSurvivesGrantRewriteAndLogout(t *testing.T) {
 	t.Setenv("AppData", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	const id = "test-proxy-pref"
+	const account = "test-account"
 
 	// 1. 未登录也能先开代理偏好（SetProxy 允许写入无 token 的记录）
-	if err := SetProxy(id, true); err != nil {
+	if err := SetProxy(id, account, true); err != nil {
 		t.Fatalf("SetProxy: %v", err)
 	}
 	// 2. 登录成功回写新 token 时必须保留偏好（原先漏传字段会把它覆盖回 false）
-	if err := saveGrantKeepingProxy(id, storedGrant{
+	if err := saveGrantKeepingProxy(id, account, storedGrant{
 		Username:     "tester",
 		AccessToken:  "at",
 		RefreshToken: "rt",
@@ -192,7 +250,7 @@ func TestProxyPreferenceSurvivesGrantRewriteAndLogout(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("saveGrantKeepingProxy: %v", err)
 	}
-	stored, err := LoadCredential(id)
+	stored, err := LoadCredential(id, account)
 	if err != nil {
 		t.Fatalf("LoadCredential: %v", err)
 	}
@@ -203,10 +261,10 @@ func TestProxyPreferenceSurvivesGrantRewriteAndLogout(t *testing.T) {
 		t.Fatalf("token 没写进去：%+v", stored)
 	}
 	// 3. 登出只清 token，偏好保留
-	if err := Logout(id); err != nil {
+	if err := Logout(id, account); err != nil {
 		t.Fatalf("Logout: %v", err)
 	}
-	after, err := LoadCredential(id)
+	after, err := LoadCredential(id, account)
 	if err != nil {
 		t.Fatalf("登出后读取：%v", err)
 	}

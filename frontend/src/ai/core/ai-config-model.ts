@@ -282,6 +282,10 @@ export function configForModel(account: any, entry: any, idleTimeoutSec?: any) {
         reasoningEffort: provider === 'anthropic' ? '' : (entry ? (entry.reasoningEffort || '') : ''),
         // 限流阈值随请求下发到 Go 侧（Config.RPMLimit），0 = 不限
         rpmLimit: entry ? (Number(entry.rpm) || 0) : 0,
+        // 分组轮换的限流分桶标识（Config.AccountID，值 = 成员 profile id，非密钥）：
+        // 仅组成员带值，让同 baseURL 同模型的两个成员各自独立计数/冻结；
+        // 无组单账号留空 → Go 侧退回 baseURL|model 现口径，行为不变。
+        accountId: account && account.groupId ? String(account.id || '') : '',
         // 响应空闲超时随请求下发到 Go 侧（Config.IdleTimeoutSec），缺省 300 秒
         idleTimeoutSec: Number.isFinite(Number(idleTimeoutSec)) && Number(idleTimeoutSec) > 0
             ? Number(idleTimeoutSec) : IDLE_TIMEOUT_DEFAULT_SEC,

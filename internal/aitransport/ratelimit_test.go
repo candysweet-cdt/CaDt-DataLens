@@ -86,6 +86,60 @@ func TestRateLimiterKeyNormalizesBaseURL(t *testing.T) {
 	}
 }
 
+// 账号分组轮换（ai-api-key-rotation.md §3.3）：同 URL 同模型的两个成员各算一份配额。
+func TestRateLimiterKeyIsolatesAccounts(t *testing.T) {
+	resetRateLimiter()
+	a := Config{BaseURL: "https://rate.test/v1", Model: "m", AccountID: "acct-a", RPMLimit: 1}
+	b := Config{BaseURL: "https://rate.test/v1", Model: "m", AccountID: "acct-b", RPMLimit: 1}
+	if rateKey(a) == rateKey(b) {
+		t.Fatalf("不同成员不应共享同一个分桶：%q", rateKey(a))
+	}
+	if _, ok, _ := aiRateLimiter.tryAcquire(rateKey(a), a.RPMLimit); !ok {
+		t.Fatal("成员 A 首次应放行")
+	}
+	// 成员 A 已占满，不能影响成员 B
+	if _, ok, _ := aiRateLimiter.tryAcquire(rateKey(b), b.RPMLimit); !ok {
+		t.Fatal("不同成员应各算一份配额")
+	}
+}
+
+// 一个成员被 429 冻结，另一个成员继续放行（冻结按成员独立）。
+func TestFreezeIsolatesAccounts(t *testing.T) {
+	resetRateLimiter()
+	a := Config{BaseURL: "https://rate.test/v1", Model: "m", AccountID: "acct-a"}
+	b := Config{BaseURL: "https://rate.test/v1", Model: "m", AccountID: "acct-b"}
+	aiRateLimiter.freezeUntil(rateKey(a), time.Now().Add(time.Hour))
+	if _, ok, _ := aiRateLimiter.tryAcquire(rateKey(a), 0); ok {
+		t.Fatal("被冻结的成员 A 不该放行")
+	}
+	if _, ok, _ := aiRateLimiter.tryAcquire(rateKey(b), 0); !ok {
+		t.Fatal("成员 A 被冻结不应连坐成员 B")
+	}
+}
+
+// 无组单账号（accountId 为空）共享同一个桶——与分组上线前口径一致。
+func TestRateKeyEmptyAccountSharesBucket(t *testing.T) {
+	x := Config{BaseURL: "https://rate.test/v1", Model: "m"}
+	y := Config{BaseURL: "https://rate.test/v1", Model: "m", AccountID: "  "}
+	if rateKey(x) != rateKey(y) {
+		t.Fatalf("空 accountId（含空白）应退回同一分桶：%q vs %q", rateKey(x), rateKey(y))
+	}
+}
+
+// 401/403 必须冒泡（不重试）：前端分组的成员切换依赖这个语义——
+// 收到 401 标记成员失效、换下一成员重发；若 Go 侧重试就会拿同一个失效 key 白撞。
+func TestAuthStatusCodesBubbleUp(t *testing.T) {
+	if aiRetryableStatus(401) {
+		t.Fatal("401 不该重试，必须冒泡给前端切换成员")
+	}
+	if aiRetryableStatus(403) {
+		t.Fatal("403 不该重试，必须冒泡给前端切换成员")
+	}
+	if !aiRetryableStatus(429) || !aiRetryableStatus(500) {
+		t.Fatal("429/5xx 仍应可重试（回归守卫）")
+	}
+}
+
 func TestFreezeBlocksUntilExpiry(t *testing.T) {
 	resetRateLimiter()
 	cfg := testCfg(60)

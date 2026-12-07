@@ -14,8 +14,10 @@ package aitransport
 // 与重试的关系是**叠加，不是替换**：限流器管事前预防，aiRetryDelay 管事后补救。
 // 限流器覆盖不了网关侧配额抖动、网络错误与 5xx，所以重试逻辑一律保留。
 //
-// 已知边界：key 只取 baseURL+model，同一 URL 上用两个 key 会被合并计数（保守方向，
-// 只会更少撞墙）；纯 RPM 不统计 token，TPM 需要「预估 + usage 回填」两段链路，留待二期。
+// 已知边界：key 只取 baseURL+model+accountId——同一账号（无组时 accountId 为空）在
+// 同一 URL 上用两个 key 仍会合并计数（保守方向，只会更少撞墙）；账号分组轮换的成员
+// 各带自己的 profile id（Config.AccountID），天然各算一份。纯 RPM 不统计 token，
+// TPM 需要「预估 + usage 回填」两段链路，留待二期。
 
 import (
 	"context"
@@ -54,11 +56,14 @@ type rateLimiter struct {
 
 var aiRateLimiter = &rateLimiter{gates: map[string]*rateGate{}}
 
-// rateKey 决定「算作同一个配额的请求」：同一个 baseURL（协议+主机+路径）上的同一个模型。
-// 大小写归一避免 BaseURL 尾斜杠/大小写差异把计数拆成两份。
+// rateKey 决定「算作同一个配额的请求」：同一个 baseURL（协议+主机+路径）上的同一个模型，
+// 再按账号（Config.AccountID，账号分组轮换的成员 profile id）分桶——两个成员即使
+// 共用同一 baseURL+model 也各算一份 RPM/冻结（分组方案 docs/unfinished-plans/
+// ai-api-key-rotation.md §3.3）。大小写归一避免 BaseURL 尾斜杠/大小写差异把计数拆成两份；
+// accountId 为空（无组单账号）时退回旧口径，行为与分组上线前一致。
 func rateKey(cfg Config) string {
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
-	return strings.ToLower(base) + "|" + strings.TrimSpace(cfg.Model)
+	return strings.ToLower(base) + "|" + strings.TrimSpace(cfg.Model) + "|" + strings.TrimSpace(cfg.AccountID)
 }
 
 // tryAcquire 判断此刻能否发请求。返回等待时长、是否放行、以及排队原因（放行时为空）。

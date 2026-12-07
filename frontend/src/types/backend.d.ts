@@ -103,16 +103,16 @@ export interface Backend {
     AIModelCatalogCached(): Promise<unknown>;
     /** @go AIModelCatalogSync(rawURL string) → (*Blob, error) // 待补: Blob */
     AIModelCatalogSync(rawURL: string): Promise<unknown>;
-    /** @go AIOAuthQuotaFetch(providerID string, rawURL string) → (FetchResult) // 待补: FetchResult */
-    AIOAuthQuotaFetch(providerID: string, rawURL: string): Promise<unknown>;
-    /** @go AIOAuthQuotaLogin(providerID string, username string, password string) → (LoginResult) // 待补: LoginResult */
-    AIOAuthQuotaLogin(providerID: string, username: string, password: string): Promise<unknown>;
-    AIOAuthQuotaLogout(providerID: string): Promise<string>;
+    /** @go AIOAuthQuotaFetch(providerID string, accountID string, rawURL string) → (FetchResult) // 待补: FetchResult */
+    AIOAuthQuotaFetch(providerID: string, accountID: string, rawURL: string): Promise<unknown>;
+    /** @go AIOAuthQuotaLogin(providerID string, accountID string, username string, password string) → (LoginResult) // 待补: LoginResult */
+    AIOAuthQuotaLogin(providerID: string, accountID: string, username: string, password: string): Promise<unknown>;
+    AIOAuthQuotaLogout(providerID: string, accountID: string): Promise<string>;
     /** @go AIOAuthQuotaProviders() → ([]struct) // 待补: struct */
     AIOAuthQuotaProviders(): Promise<unknown[]>;
-    AIOAuthQuotaSetProxy(providerID: string, useProxy: boolean): Promise<string>;
-    /** @go AIOAuthQuotaStatus(providerID string) → (StatusResult) // 待补: StatusResult */
-    AIOAuthQuotaStatus(providerID: string): Promise<unknown>;
+    AIOAuthQuotaSetProxy(providerID: string, accountID: string, useProxy: boolean): Promise<string>;
+    /** @go AIOAuthQuotaStatus(providerID string, accountID string) → (StatusResult) // 待补: StatusResult */
+    AIOAuthQuotaStatus(providerID: string, accountID: string): Promise<unknown>;
     AIProjectRulesWrite(root: string, jsonText: string): Promise<string>;
     /** @go AIRunShellCommand(command string, cwd string, timeoutMs int, runId string, shell string) → (*AIShellCommandResult, error) // 待补: AIShellCommandResult */
     AIRunShellCommand(command: string, cwd: string, timeoutMs: number, runId: string, shell: string): Promise<unknown>;

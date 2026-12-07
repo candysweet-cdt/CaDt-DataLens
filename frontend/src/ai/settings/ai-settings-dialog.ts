@@ -1623,6 +1623,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         });
         if (opt.presetAdd) opt.presetAdd.addEventListener('click', prefMod.addPresetProfile);
         if (opt.modelCreate) opt.modelCreate.addEventListener('click', () => modelMod.openModelEditor(null));
+        if (opt.modelCreateGroup) opt.modelCreateGroup.addEventListener('click', () => modelMod.openGroupDialog());
         if (opt.modelEditorClose) opt.modelEditorClose.addEventListener('click', () => modelMod.closeModelEditor(false));
         if (opt.modelEditorMask) opt.modelEditorMask.addEventListener('click', () => modelMod.closeModelEditor(false));
         if (opt.modelEditorCancel) opt.modelEditorCancel.addEventListener('click', () => modelMod.closeModelEditor(false));
@@ -1825,10 +1826,10 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         testUsageConfig: (profile: any, draft: any) => ctx.usageQuota().testConfig(profile, draft),
         // OAuth 额度模板的登录/状态/登出绑定（通用引擎，provider 参数化）
         oauth: {
-            login: (id: unknown, user: string, pass: string) => backend.AIOAuthQuotaLogin(String(id), user, pass) as Promise<{ok?: boolean; username?: string; error?: string}>,
-            status: (id: unknown) => backend.AIOAuthQuotaStatus(String(id)) as Promise<{error?: string; loggedIn?: boolean; username?: string; canRenew?: boolean; expiresAt?: number; useProxy?: boolean}>,
-            logout: (id: unknown) => backend.AIOAuthQuotaLogout(String(id)),
-            setProxy: (id: unknown, useProxy: boolean) => backend.AIOAuthQuotaSetProxy(String(id), useProxy),
+            login: (id: unknown, accountId: unknown, user: string, pass: string) => backend.AIOAuthQuotaLogin(String(id), String(accountId), user, pass) as Promise<{ok?: boolean; username?: string; error?: string}>,
+            status: (id: unknown, accountId: unknown) => backend.AIOAuthQuotaStatus(String(id), String(accountId)) as Promise<{error?: string; loggedIn?: boolean; username?: string; canRenew?: boolean; expiresAt?: number; useProxy?: boolean}>,
+            logout: (id: unknown, accountId: unknown) => backend.AIOAuthQuotaLogout(String(id), String(accountId)),
+            setProxy: (id: unknown, accountId: unknown, useProxy: boolean) => backend.AIOAuthQuotaSetProxy(String(id), String(accountId), useProxy),
         },
     });
     const modelMod = createAIModelSettings(ctx, {

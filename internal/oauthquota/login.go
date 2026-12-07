@@ -155,10 +155,10 @@ func followUntil(client *http.Client, start string, wanted *regexp.Regexp, p Pro
 
 // Login 用账号密码登录 SenseNova 控制台，返回 access/refresh token 对。
 // 密码经 JWKS 公钥封成 JWE 后发出，明文不写日志、不落盘；本函数只发这一处 POST。
-// useProxy 从已存凭据读（首次登录时凭据可能不存在，按 false 直连）。
-func Login(p Provider, username, password string) (grant, error) {
+// useProxy 从该账号已存凭据读（首次登录时凭据可能不存在，按 false 直连）。
+func Login(p Provider, accountID, username, password string) (grant, error) {
 	useProxy := false
-	if stored, err := LoadCredential(p.ID); err == nil {
+	if stored, err := LoadCredential(p.ID, accountID); err == nil {
 		useProxy = stored.UseProxy
 	}
 	username = strings.TrimSpace(username)
@@ -254,13 +254,13 @@ func Login(p Provider, username, password string) (grant, error) {
 }
 
 // Refresh 用 refresh token 换新 token 对（Hydra 会轮转 refresh token，必须回写新值）。
-// useProxy 从已存凭据读（续期时凭据一定存在）。
-func Refresh(p Provider, refreshToken string) (grant, error) {
+// useProxy 从该账号已存凭据读（续期时凭据一定存在）。
+func Refresh(p Provider, accountID, refreshToken string) (grant, error) {
 	if strings.TrimSpace(refreshToken) == "" {
 		return grant{}, errors.New("没有 refresh token")
 	}
 	useProxy := false
-	if stored, err := LoadCredential(p.ID); err == nil {
+	if stored, err := LoadCredential(p.ID, accountID); err == nil {
 		useProxy = stored.UseProxy
 	}
 	return exchangeToken(p, url.Values{

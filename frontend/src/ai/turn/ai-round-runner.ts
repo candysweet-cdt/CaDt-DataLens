@@ -98,7 +98,8 @@ export type RoundAuditPort = {
     turnEvent: (sessionId: string, roundKey: string, kind: string, reason?: string) => void;
     usageFact: (sessionId: string, assistant: any) => void;
     logSave: (session: any) => void;
-    resetToolFailures: () => void;
+    /** 清该会话的工具熔断 / 循环账（回合首轮调用；传会话 id 避免抹掉并行会话的账）。 */
+    resetToolFailures: (sessionId?: string) => void;
 };
 
 export type RoundPlanApprovalPort = {
@@ -162,6 +163,14 @@ export type AIRoundRunnerDeps = {
     usage: RoundUsagePort;                       // E 账号用量（仅轮末补查）
     orchestration: RoundOrchestrationPort | null; // E 编排宿主（仅 onTurnFinished）
     nextSuggestion?: RoundNextSuggestionPort | null; // E 预测下一句（可选）
+    // 账号分组轮换（可选端口，docs/unfinished-plans/ai-api-key-rotation.md）：发送失败的
+    // 第一现场换成员重发；缺省时行为与改动前一致（测试 / mock 免注入）。
+    accountRotation?: {
+        /** 401/403 / 达阈值的 429：标记失效并返回新 profileCfg 重发；null = 照旧错误收尾。 */
+        onRequestError: (stream: any, errorText: string) => any;
+        /** 一轮自然完成：清当前成员的 429 连击。 */
+        onSuccess?: (stream: any) => void;
+    };
 };
 
 // ===== 回合运行器（createAIRoundRunner：startRound 起轮 → finishStream 收尾 / finishStreamError 错误收尾） =====
@@ -220,7 +229,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             // 新回合开始：清空工具连续失败账。放在 pre-step 钩子之后——钩子可能同步调工具，
             // 它的失败不该被随后的 reset 抹掉。工具循环内的续轮（roundNo>1）不重置，
             // 否则死循环每轮清零永远熔不断；跨回合 / 换策略后的旧账则不该带进来误判。
-            deps.audit.resetToolFailures();
+            deps.audit.resetToolFailures(session.id);
         }
         // 只在回合的首个请求记 turn/start：roundNo>1 是同一回合内的工具续轮，
         // 重复记会让「未闭合回合」的判定把所有续轮都算成新回合。
@@ -231,7 +240,6 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         s.toolCalls.clear();
         // 每轮单独判定：上一轮的重复不能把新 Assistant 消息直接拖进确认卡。
         s.loopGuard = createLoopGuard();
-        s.loopGuardDisarmedUntil = 0;
         // 每轮刷新计划状态、工具集与系统提示：plan_mode 工具可在流中途切换会话状态。
         s.plan = !!session.planMode;
         s.tools = deps.scope.tools(aiScopeOf(session), !!session.planMode, session);
@@ -355,16 +363,39 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             } catch (e) { /* 忽略原因：快照只是可选增强，提交失败不影响这一轮请求。 */ }
         }
         try {
-            const result = deps.backend.AISendChat(s.roundId, s.profileCfg, apiMessages, s.tools, deps.getConfig().retryMax);
-            if (result && typeof result.then === 'function') {
-                result.catch((e: any) => {
-                    if (deps.streams.get(s.sessionId) !== s) return;
-                    finishStreamError(((e as any) && (e as any).message) || String(e || '请求失败'), s);
-                });
-            }
+            sendRoundRequest(s, apiMessages);
         } catch (e) {
-            finishStreamError(((e as any) && (e as any).message) || String(e || '请求失败'), s);
+            handleRoundSendError(((e as any) && (e as any).message) || String(e || '请求失败'), s, apiMessages);
         }
+    }
+
+    // 单次发送：Promise 拒绝与同步异常都汇入 handleRoundSendError（流开始前的失败才有重发机会——
+    // 401/403 在状态行冒泡，此刻本轮尚未发出任何流事件，换成员重发不会截断半截流）。
+    function sendRoundRequest(s: any, apiMessages: any[]) {
+        const result = deps.backend.AISendChat(s.roundId, s.profileCfg, apiMessages, s.tools, deps.getConfig().retryMax);
+        if (result && typeof result.then === 'function') {
+            result.catch((e: any) => {
+                if (deps.streams.get(s.sessionId) !== s) return;
+                handleRoundSendError(((e as any) && (e as any).message) || String(e || '请求失败'), s, apiMessages);
+            });
+        }
+    }
+
+    // 发送失败处理：账号分组轮换端口有机会换成员原样重发（apiMessages / roundId 不变；
+    // onRequestError 每次标记一个成员失效，成员有限 → 环必然终止）；无端口 / 无成员可切时
+    // 照旧走错误收尾。
+    function handleRoundSendError(message: any, s: any, apiMessages: any[]) {
+        if (deps.accountRotation) {
+            const retryCfg = deps.accountRotation.onRequestError(s, message);
+            if (retryCfg) {
+                s.profileCfg = retryCfg;
+                // 消息头标签跟随本轮实际请求的模型（与 startRound 开头的口径一致）
+                if (s.assistant && retryCfg.model) s.assistant.model = retryCfg.model;
+                sendRoundRequest(s, apiMessages);
+                return;
+            }
+        }
+        finishStreamError(message, s);
     }
 
     function finishStreamError(message: any, target: any) {
@@ -431,6 +462,10 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             } catch (e) {}
         }
         deps.audit.usageFact(current.sessionId, current.assistant);
+        // 账号分组轮换：自然完成清当前成员的 429 连击（「连续」以成功为界，§3.2）
+        if (deps.accountRotation && deps.accountRotation.onSuccess && current.assistant.status === 'done') {
+            deps.accountRotation.onSuccess(current);
+        }
         // 计划模式的最终计划不在这里落盘：未批准不落盘（对话区入口卡 + 虚拟只读预览），
         // 用户点「执行计划」时才写 <工作区>/.cadt/plan/plan-<会话id>.md（见 acceptPlan 包装）。
         // 轮已结束：steer 窗口关闭。停止 / 抢占 → steer 降级为排队保留（插话是用户说过的话，

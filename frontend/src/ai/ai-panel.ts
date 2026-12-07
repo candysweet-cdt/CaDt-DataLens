@@ -73,9 +73,11 @@ import {createAIMailboxView} from './chat/ai-mailbox-view.ts';
 import {createAIDesktopNotify} from './notify/ai-desktop-notify.ts';
 import {recordUsageFact} from './usage/ai-usage-record.ts';
 import {createAIGenModelBridge} from './gen/ai-gen-model-bridge.ts';
+import {createAIAccountGroupBridge} from './config/ai-account-group-bridge.ts';
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from './session/ai-compact-flow.ts';
 import {createAIRoundRunner} from './turn/ai-round-runner.ts';
 import {createAINextSuggestion} from './chat/ai-next-suggestion.ts';
+import {createAISuggestionOverlay} from './chat/ai-suggestion-overlay.ts';
 import {createAIToolRound} from './turn/ai-tool-round.ts';
 import {createAITurnStart} from './turn/ai-turn-start.ts';
 import {createAISkillScan} from './skills/ai-skill-scan.ts';
@@ -104,15 +106,10 @@ import {
 } from './tools/ai-search-advanced.ts';
 import {redactScopePaths} from './security/ai-scope-redact.ts';
 import {
-    TOOL_FAILURE_GUARD_DEFAULTS,
     createToolFailureGuard,
-    toolFailureNotice,
-    toolFailureToastText,
-    toolFailureToolResultText,
-    toolIdenticalCallText,
-    toolIdenticalNotice,
-    toolResultFailure,
+    toolProbeNotice,
 } from './chat/ai-tool-failure-guard.ts';
+import {createToolLoopCardHost} from './chat/ai-tool-loop-card.ts';
 import {createImagePolicyStore} from './tools/ai-image-policy.ts';
 
 import {createSystemTakeoverHost} from './core/ai-system-takeover.ts';
@@ -237,6 +234,8 @@ import {
     withOpencodeSessionHeader,
 } from './core/ai-config-model.ts';
 import {createAIGenJobs} from './gen/ai-gen-jobs.ts';
+// 账号分组轮换（rotation 方案）：解析与切换逻辑在 config/ai-group-host.ts，本文件只留端口薄转发
+import {createAIAccountGroupHost} from './config/ai-group-host.ts';
 // 智能体（群聊成员）归一化：agents[] 存 ai-config.json，群聊域读它组上下文
 import {createInboxWaiters} from './chat/ai-inbox-wait.ts';
 
@@ -805,8 +804,8 @@ export function createAIPanel(options: AIPanelOptions) {
             renderSessionList();
         },
     });
-    const LOOP_GUARD_TIMEOUT_SEC = 30;
-    const LOOP_GUARD_RECHECK_MS = 2 * 60 * 1000;
+    // 思考循环卡的超时在 turn-factory 里取（跟设置「提问超时」走，0 时兜底 120 s），
+    // 这里只把 getter 交过去——别在两处各写一份超时数。
     // Todolist 收起态（todoStates）已随 createAITodos 迁走，见 ai/chat/ai-todos.ts。后台命令作业的实时输出状态：
     // jobId -> {session, message, lines, text, timer}，cmd-out 广播驱动追加；面板不可见时只更新 message.bgLog，
     // 切回后由重渲恢复。check_command 的增量读取游标：jobId -> 上次读到的逻辑字节偏移。
@@ -984,10 +983,14 @@ export function createAIPanel(options: AIPanelOptions) {
     // 后台定时器可能被 WebView 节流；回前台时立即恢复所有尚未送达的通知。
     window.addEventListener('focus', () => {
         try { flushAllAgentNotices(); } catch { /* 投递尽力而为，不拦 focus */ }
+        // 切窗口回来：输入区可能被草稿恢复程序化改过，按当前状态重画预测覆盖层
+        // （有字就不显示、删空又回来——判定在 sync 里）。
+        if (nextSuggestion) nextSuggestion.sync();
     });
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState !== 'visible') return;
         try { flushAllAgentNotices(); } catch { /* 投递尽力而为，不拦可见性恢复 */ }
+        if (nextSuggestion) nextSuggestion.sync();
     });
 
 
@@ -1536,8 +1539,23 @@ export function createAIPanel(options: AIPanelOptions) {
     // 当前激活的模型条目（激活账号下按 activeModelId 精确匹配，缺省首条目）。
     // ---------- 会话级模型 ----------
     // 选择属于会话（随会话持久化），没选过的回落窗口默认；解析本体与 fallback 语义见 ai-session-model-ref.ts。
+    // 账号分组轮换：会话选了组节点（accountGroupId）时解析走轮换运行时当前粘住的成员，
+    // 逻辑整体在 config/ai-group-host.ts（本文件只减不增）。
+    const accountGroupMod = createAIAccountGroupHost({
+        config: () => config,
+        currentSession,
+        sessionById,
+        resolveRef: resolveSessionModelRef,
+        configForProfile,
+        appendSwitchNote: appendModelSwitchNote,
+        flash,
+        persistSessions,
+    });
+
     function sessionModelRef(session?: any) {
         const target = session === undefined ? currentSession() : session;
+        const memberRef = accountGroupMod.sessionMemberRef(target);
+        if (memberRef) return {profile: memberRef.profile, entry: memberRef.entry, pinned: true, fallback: false};
         return resolveSessionModelRef(target, config);
     }
 
@@ -2403,9 +2421,15 @@ export function createAIPanel(options: AIPanelOptions) {
         session._interruptNotice = false;
         if (isOpen() && currentSession() === session) renderMessages(true);
         try {
-            const result = await startSessionTurn(session, AI_INTERRUPT_RESUME_PROMPT, {preserveScroll: true});
-            if (!result.ok && result.reason !== 'no_profile') {
-                flashTurnStartFailure(result);
+            // 续跑指令是应用代按「继续回合」发出的，不是用户手打的：走「应用消息」卡片展示，
+            // 模型收到的是同一段续跑话术（AI_INTERRUPT_RESUME_PROMPT）。
+            const result = await sendAppMessage({
+                kind: 'interrupted',
+                label: '中断续跑',
+                content: AI_INTERRUPT_RESUME_PROMPT,
+            });
+            if (!result) {
+                flash('中断回合续跑失败，请稍后再试', true);
             }
         } catch (e) {
             // 不能吞：用户点的是「恢复生成」，失败必须让他知道，否则红条已收、界面无变化， 看起来像"点了没反应"。
@@ -4095,6 +4119,24 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         maxAttempts: () => config.toolFailureMax,
     });
 
+    // 工具循环「被拦之后」的收尾（通知节流 → 第 3 次弹接管卡 → 三条结局结算）住在
+    // chat/ai-tool-loop-card.ts：新交互面不进存量超线文件，宿主只交能力出口。
+    const toolLoopHost = createToolLoopCardHost({
+        takeover: systemTakeoverHost,
+        askTimeout: () => Math.max(0, Number(config.askTimeout) || 0),
+        notifyDesktop: (o: any) => notifyDesktop(o),
+        isViewing: (s: any) => isOpen() && currentSession() === s,
+        note: (id: any, text: any, isError?: any) => noteForSession(id, text, isError),
+        markFailed: (s: any) => setSessionUnread(s, 'error', {force: true}),
+        stopStream: (id: any) => stopGeneration(streamOf(id)),
+        resetBlocked: (id: any) => toolFailureGuard.resetBlocked(id),
+        // 通知通道是可选能力（子代理 / 无头运行可能没有信箱）：缺了就只回 tool 文本，
+        // 绝不让投递本身把拦截路径抛出去（否则会被记成又一次工具失败）。
+        deliverNotice: (s: any, n: any) => {
+            if (typeof deliverAgentNotice === 'function') deliverAgentNotice(s, n);
+        },
+    });
+
     // 必填参数白名单（先只开写入/派单三个工具，其余工具有意容忍缺参，观察一轮再扩面）。
     const REQUIRED_PARAM_CHECK_TOOLS = new Set(['write_file', 'edit_file', 'spawn_agent']);
 
@@ -4117,60 +4159,24 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         const agentDenial = agentRunDenial(ctx && ctx.session, name, args);
         if (agentDenial) return agentDenial;
         const sessionId = ctx && ctx.session && ctx.session.id;
-        // 完全相同调用连发拦截（先于失败熔断）：同工具同参数连续重复、结果不会变，
-        // 直接拦下不执行（2026-12-07 ffmpeg 命令连发 100+ 次实测）。与熔断同通道：
-        // 子代理不投主会话信箱，只回极简 tool 结果。
-        const identicalCall = toolFailureGuard.noteCall(name, args, sessionId);
-        if (identicalCall) {
-            if (sessionId && !(Number(ctx && ctx.agentDepth) > 0)) {
-                if (typeof deliverAgentNotice === 'function') {
-                    try {
-                        deliverAgentNotice(ctx.session, toolIdenticalNotice(name, TOOL_FAILURE_GUARD_DEFAULTS.maxIdenticalCalls + 1));
-                    } catch {
-                        // 投递失败不影响拦截本身：tool 结果仍会返回，模型照样收到拦截信号。
-                    }
-                }
-                try {
-                    notifyDesktop({
-                        kind: 'error',
-                        title: '重复调用拦截 · ' + name,
-                        body: '同一工具以完全相同的参数已连续调用多次，结果不会变，已停止执行。',
-                        sessionId,
-                    });
-                } catch {
-                }
-            }
-            return toolIdenticalCallText();
+        // 执行前三判据（失败熔断 → 结果重复 → 参数兜底），命中即拦在这里、不再往下执行。
+        // `probe` 是「探测放行」：投提示但**照常执行**，绝不能在这里 return——被拦的调用不执行
+        // 就永远学不到「文件被别的会话改了」，结果层会退化成硬锁本回合。
+        // 不 throw：throw 会被调用方记成工具失败，模型更容易照着错误再试一次。
+        const guardHit = toolFailureGuard.checkCall(name, args, sessionId);
+        if (guardHit && !guardHit.probe) {
+            await toolLoopHost.handleBlocked(name, args, sessionId, ctx, guardHit);
+            return toolLoopHost.blockText(guardHit);
         }
-        // 熔断命中：不再执行工具，直接把强提示作为「成功结果」回给模型，引导换策略。
-        // 不 throw——throw 会被调用方记成工具失败，模型更容易照着错误再试一次。
-        const blocked = toolFailureGuard.shouldBlock(name, args, sessionId);
-        if (blocked) {
-            // 主对话：把完整强提示作为 urgent 应用消息投递——工具轮边界会折叠成 user 消息
-            // 随本轮收尾请求进入上下文（不起新轮），弱模型对 user 指令服从度更高。
-            // 子代理有自己的收件箱（consumeSubInbox），不走主会话信箱，避免串台。
-            if (sessionId && !(Number(ctx && ctx.agentDepth) > 0)) {
-                // 应用消息卡片：urgent，工具轮边界折叠成 user 消息随本轮收尾请求进上下文。
-                if (typeof deliverAgentNotice === 'function') {
-                    try {
-                        deliverAgentNotice(ctx.session, toolFailureNotice(name, args, blocked));
-                    } catch {
-                        // 投递失败不影响熔断本身：tool 结果仍会返回，模型照样收到拦截信号。
-                    }
-                }
-                // 用户知情：右下角消息通知 + 消息中心留一条。notifyDesktop 内部按 sessionId
-                // 算 viewingOther——用户正停在这条会话时不弹，不在当前会话才弹（ai-notify-policy）。
+        if (guardHit && guardHit.probe) {
+            // 第 4 次同结果：只提示不阻断。子代理不投主会话信箱（有自己的收件箱，避免串台）。
+            if (sessionId && !(Number(ctx && ctx.agentDepth) > 0) && typeof deliverAgentNotice === 'function') {
                 try {
-                    notifyDesktop({
-                        kind: 'error',
-                        title: '工具熔断 · ' + name,
-                        body: toolFailureToastText(name, args, blocked),
-                        sessionId,
-                    });
+                    deliverAgentNotice(ctx.session, toolProbeNotice(name, guardHit.count));
                 } catch {
+                    // 投递失败不影响本次执行
                 }
             }
-            return toolFailureToolResultText();
         }
         const hookCtx = {tool: name, session: ctx && ctx.session};
         await runLifecycle('pre-tool-use', {...hookCtx, blocking: true});
@@ -4178,15 +4184,14 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         try {
             result = await executeToolInner(name, args, ctx);
         } catch (e) {
-            toolFailureGuard.recordFailure(name, args, e, sessionId);
+            // 抛错与结果型失败走同一个记账入口（失败桶 + 循环桶）
+            toolFailureGuard.recordCall(name, args, null, e, sessionId);
             await runLifecycle('post-tool-use-failure', hookCtx);
             throw e;
         }
-        // 结果型失败（run_command 非零退出是正常返回而非抛错）：记失败账而非清零，
-        // 否则同命令同类报错连发永远攒不满熔断阈值（ffmpeg 循环实测）。
-        const resultFailure = toolResultFailure(name, result);
-        if (resultFailure) toolFailureGuard.recordFailure(name, args, resultFailure, sessionId);
-        else toolFailureGuard.recordSuccess(name, args, sessionId);
+        // 结果型失败（run_command 非零退出、补丁不落盘、拒绝类 tool:error 都是正常返回而非抛错）：
+        // 由 recordCall 内部按 toolResultFailure 分流记失败账，不再一律清零。
+        toolFailureGuard.recordCall(name, args, result, null, sessionId);
         await runLifecycle('post-tool-use', hookCtx);
         return result;
     }
@@ -4345,8 +4350,12 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         },
         actions: {regenerateLast: (s: any) => regenerateLast(s)},
         backend,
-        round: {finishStream: (s: any) => finishStream(s), notifyDesktop: (o: any) => notifyDesktop(o)},
-        guardCfg: {timeoutSec: LOOP_GUARD_TIMEOUT_SEC, recheckMs: LOOP_GUARD_RECHECK_MS},
+        round: {
+            finishStream: (s: any) => finishStream(s),
+            notifyDesktop: (o: any) => notifyDesktop(o),
+            markSessionFailed: (s: any) => setSessionUnread(s, 'error', {force: true}),
+        },
+        guardCfg: {timeoutSec: () => Math.max(0, Number(config.askTimeout) || 0)},
         cards: {
             toolMessage: (h: any, m: any, o: any, s: any) => renderToolMessage(h, m, o, s),
             sideChatInto: (r: any, id: any, k: any) => renderSideChatInto(r, id, k),
@@ -4419,7 +4428,10 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     const turnStartNotices = {flash: (t: any, e: any) => flash(t, e), note: (id: any, t: any, e: any) => noteForSession(id, t, e)};
     const turnStartWorkspace = {windowPath: () => windowWorkspacePath(), multi: () => isMultiWorkspace()};
     const turnStartEditState = {pending: () => pendingEdit, clear: () => clearPendingEdit()};
-    const turnStartRequestCfg = {forProfile: (p: any, e: any) => configForProfile(p, e), pinModel: (x: any, p: any, e: any) => pinSessionModel(x, p, e), imageLimits: () => imageLimits()};
+    const turnStartRequestCfg = {forProfile: (p: any, e: any) => configForProfile(p, e), pinModel: (x: any, p: any, e: any) => pinSessionModel(x, p, e), imageLimits: () => imageLimits(),
+        // 账号分组轮换（rotation 方案 §3.5，可选方法）：跟随组的会话在起轮时解析当前粘住的成员
+        resolveModelRef: (session: any, cfg: any) => accountGroupMod.resolveModelRef(session, cfg),
+        followingId: (session: any) => accountGroupMod.followingGroup(session)};
     const turnStartPrompt = {
         assemble: (x: any, a: any) => assembleSystemContext(x, a), turnBundle: (x: any, a: any) => systemCtxMod.turnContextBundle(x, a),
         remember: (id: any, b: any) => promptSvc.remember(id, b), prefetch: (x: any) => cognitionMod.prefetchTurnCache(x),
@@ -4428,6 +4440,12 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         cachedText: (id: any) => promptSvc.textOf(id),
     };
     const turnStartView = {open: () => isOpen(), session: () => currentSession()};
+
+    // ---------- 账号分组：端口薄转发（逻辑在 config/ai-group-host.ts） ----------
+    const roundRotationPort = {
+        onRequestError: (stream: any, errorText: any) => accountGroupMod.rotationFallbackCfg(stream, errorText),
+        onSuccess: (stream: any) => accountGroupMod.onRoundSuccess(stream),
+    };
 
     const turnStart = createAITurnStart({
         getConfig: () => config,
@@ -4519,7 +4537,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         turnEvent: (sessionId: any, roundKey: any, kind: any, reason: any) => auditTurnEvent(sessionId, roundKey, kind, reason),
         usageFact: (sessionId: any, assistant: any) => reportUsageFact(sessionId, assistant),
         logSave: (session: any) => queueLogSave(session),
-        resetToolFailures: () => toolFailureGuard.reset(),
+        resetToolFailures: (sessionId?: any) => toolFailureGuard.reset(sessionId),
     };
     const roundPlanApproval = {
         message: (session: any) => planApprovalMessage(session),
@@ -4528,50 +4546,12 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     };
 
     // ---------- 预测下一句（主动推荐） ----------
-    // 逻辑全在 ai/chat/ai-next-suggestion.ts；这里只提供宿主端口与输入框覆盖层。
+    // 逻辑全在 ai/chat/ai-next-suggestion.ts（状态与判定）与 ai/chat/ai-suggestion-overlay.ts
+    // （覆盖层 DOM）；这里只提供宿主端口。
     // 「能不能发」只判：会话在且没被归档 / 兜底占位、本会话没有在跑的新一轮、没有压缩、
-    // 没有子代理在跑（有工具/子代理在途就先不抢网关）。
-    function suggestionIdle(sessionId: any, _roundId: any) {
-        const session: any = sessionById(sessionId);
-        if (!session || session.archivedAt || session._loadError || session._stub) return false;
-        // 不看面板开没开、是不是当前会话：后台会话照样发（切过去就能看到），也不因排队 /
-        // 通知 / 审批拦截——它们要么马上起新一轮（会作废这条建议），要么不影响建议价值。
-        if (streamOf(sessionId) || startingTurns.has(sessionId) || startingTurnTokens.has(sessionId)) return false;
-        if (compactRun() || compactPreparationSessionId()) return false;
-        // 有子代理在跑（任意会话派生）：先不抢网关，等它们结束
-        if (subagentsMod.activeSubCount() > 0) return false;
-        return true;
-    }
-
-    // 覆盖层显示时把原生 placeholder 藏掉：setStreamingUI / 归档横幅 / 压缩态都会随时重写
-    // `el.input.placeholder`，靠「先存原值、显示时清空、清除时还原」必然被写回来、和覆盖层
-    // 叠成两层字（实测截图）。改用样式屏蔽（.ai-input-wrap.suggestion-shown），谁写 placeholder
-    // 都不影响——属性照常存在，只是颜色透明。
-    function setSuggestionShown(on: boolean) {
-        if (!el.suggestion) return;
-        const wrap = el.suggestion.parentElement;
-        if (wrap) wrap.classList.toggle('suggestion-shown', on);
-    }
-
-    function showSuggestion(text: any) {
-        if (!el.suggestion || !el.input) return;
-        // 只写文字节点：覆盖层里还挂着「Tab」胶囊，整体 textContent 会把它抹掉。
-        const textEl = el.suggestion.querySelector('.ai-suggestion-text');
-        if (textEl) textEl.textContent = String(text || '');
-        else el.suggestion.textContent = String(text || '');
-        el.suggestion.classList.remove('hidden');
-        setSuggestionShown(true);
-    }
-
-    function clearSuggestion() {
-        if (el.suggestion) {
-            const textEl = el.suggestion.querySelector('.ai-suggestion-text');
-            if (textEl) textEl.textContent = '';
-            else el.suggestion.textContent = '';
-            el.suggestion.classList.add('hidden');
-            setSuggestionShown(false);
-        }
-    }
+    // 没有子代理在跑（有工具/子代理在途就先不抢网关）。不看面板开没开、是不是当前会话——
+    // 后台会话照样发，切过去就能看到。
+    const suggestionOverlay = createAISuggestionOverlay({suggestion: el.suggestion, input: el.input});
 
     nextSuggestion = createAINextSuggestion({
         getConfig: () => config,
@@ -4589,7 +4569,14 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             attachments: (getAttachments() || []).length,
             composing: inputComposing,
         }),
-        canSuggest: (sessionId: any, roundId: any) => suggestionIdle(sessionId, roundId),
+        canSuggest: (sessionId: any) => {
+            const session: any = sessionById(sessionId);
+            if (!session || session.archivedAt || session._loadError || session._stub) return false;
+            // 起轮占位（startingTurns / startingTurnTokens）不在 busy 探针里，单独补判。
+            if (isSessionBusy(sessionId, {includeCompactStarting: true})) return false;
+            if (startingTurns.has(sessionId) || startingTurnTokens.has(sessionId)) return false;
+            return subagentsMod.activeSubCount() === 0;
+        },
         contextWindowOf: (target: any) => {
             const entry = target && target.entry;
             const account = target && target.account;
@@ -4597,7 +4584,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         },
         estimateTokens: (messages: any, tools: any) =>
             estimateApiMessagesContext(messages, null).tokens + aiEstimateToolsTokens(tools),
-        ui: {show: showSuggestion, clear: clearSuggestion},
+        ui: {show: suggestionOverlay.show, clear: suggestionOverlay.clear},
         warn: (text: any) => console.warn(text),
     });
 
@@ -4622,6 +4609,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         maybeAutoTitle,
         // 用量只露「按账号补查」一个口；整个用量域对象不进模块。
         usage: {queryAccount: (profile: any) => usageQuota().queryAccountUsage(profile)},
+        // 账号分组轮换（可选端口）：错误现场换成员重发；缺省时行为与改动前一致
+        accountRotation: roundRotationPort,
         flash,
         persistSessions,
         orchestration,
@@ -4807,6 +4796,14 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         replaceGenModels: (list: any) => { config.genModels = list; },
         saveConfig: () => cfgWriter.save(),
         renderList: () => { if (settingsMod && typeof settingsMod.renderGenList === 'function') settingsMod.renderGenList(); },
+        flash: (message: any, isError: any) => flash(message, isError),
+    });
+
+    // 账号分组桥（app_control）：list / create / dissolve，与群聊分组无关。
+    const accountGroupBridge = createAIAccountGroupBridge({
+        config: () => config,
+        saveConfig: () => cfgWriter.save(),
+        renderModelList: () => renderModelList(),
         flash: (message: any, isError: any) => flash(message, isError),
     });
 
@@ -6924,6 +6921,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         suggestion: nextSuggestion,
         // 展开编辑出口：浮窗无内容区时 outlet 为 null，composer 内部判空不打开
         openComposerExpandTab: (spec: any) => (openComposerExpandTabOutlet ? openComposerExpandTabOutlet(spec) : null),
+        // 输入区正文变化：转发给该会话的展开页对账（正文未变时是空操作，不会回声）
+        notifyComposerExpandPage: (sessionId: string) => composerExpand.notifyHosts(sessionId),
     });
     // 打字增行（composer 自动长高）不经过任何渲染路径：input 事件带一次刷新。defer 到本轮事件循环末尾——事件接线函数里的 resizeInput
     // 监听注册得更晚，同步调用会量到长高前的堆叠区；贴底时顺带把末条消息保持可见。
@@ -7893,6 +7892,12 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         bridgeGenModelsList: () => genModelBridge.list(),
         bridgeGenModelUpsert: (entry: any) => genModelBridge.upsert(entry),
         bridgeGenModelDelete: (ref: any) => genModelBridge.remove(ref),
+        // ---------- 账号分组桥（app_control，自动轮换域）----------
+        // 在 config/ai-account-group-bridge.ts：list 回显不含密钥、create 的副本密钥留空由用户填、
+        // dissolve 只解除分组关系不删账号。写入顺序（改配置 → 落盘 → 刷新 → 提示）固定在模块里。
+        bridgeAccountGroupsList: () => accountGroupBridge.list(),
+        bridgeAccountGroupCreate: (p: any) => accountGroupBridge.create(p),
+        bridgeAccountGroupDissolve: (p: any) => accountGroupBridge.dissolve(p),
         // 全局搜索跳转：按 mid（优先）/ liveIndex 兜底定位当前会话里的消息并滚动高亮。
         // 返回 false 表示没定位到（索引滞后或消息已变），调用方自行提示。
         bridgeLocateMessage: (mid: any, liveIndex: any, sessionId: any) => workspaceNav.locateMessage(mid, liveIndex, sessionId),

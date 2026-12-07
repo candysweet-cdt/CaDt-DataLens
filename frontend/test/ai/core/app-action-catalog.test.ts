@@ -7,8 +7,8 @@ import {
 } from '../../../src/ai/core/app-action-catalog.ts';
 import {SLIM_PRUNE_THRESHOLD} from '../../../src/ai/chat/ai-context-slim.ts';
 
-test('APP_ACTION_SPECS：94 条、名字唯一、分组都在清单里、detail 非空', () => {
-    assert.equal(APP_ACTION_SPECS.length, 94, '动作条数应为 94（增减动作要同步本断言）');
+test('APP_ACTION_SPECS：97 条、名字唯一、分组都在清单里、detail 非空', () => {
+    assert.equal(APP_ACTION_SPECS.length, 97, '动作条数应为 97（增减动作要同步本断言）');
     const names = APP_ACTION_SPECS.map((s) => s.name);
     assert.equal(new Set(names).size, names.length, '动作名不能重复');
     const groups = new Set(APP_ACTION_GROUPS.map((g) => g.key));

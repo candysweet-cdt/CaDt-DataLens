@@ -36,6 +36,11 @@ export interface DragReorderOptions {
     canDrag?: (el: HTMLElement, id: string) => boolean;
     /** 返回 false 的落点不显示让位、也不接受 drop（例如跨车道不允许排序）。 */
     canDrop?: (draggedId: string, targetId: string, before: boolean) => boolean;
+    /**
+     * 拖动项在让位计算里占的尺寸（px）；缺省 = 它自身的尺寸。
+     * 用于「拖动一项代表一整块」（如拖分组节头 = 整组移动）的列表。
+     */
+    spanOf?: (draggedId: string) => number;
     onDrop: (draggedId: string, targetId: string, before: boolean) => void;
     onDragStart?: (id: string, el: HTMLElement, event: DragEvent) => void;
     /** 每次 dragover（含自动滚动的重算）后回调；宿主可在这里 stopPropagation 挡住外层落区。 */
@@ -63,18 +68,16 @@ function defaultIdOf(el: HTMLElement): string {
     return d.dragId || d.id || d.docId || d.queueId || d.profileId || d.nfmId || d.genId || '';
 }
 
-function measureGap(rects: readonly DragAxisRect[], index: number): number {
-    const next = rects[index + 1];
-    if (next) {
-        const gap = next.start - (rects[index].start + rects[index].size);
-        if (gap > 0) return gap;
+function uniformGap(rects: readonly DragAxisRect[]): number {
+    const gaps: number[] = [];
+    for (let i = 0; i < rects.length - 1; i += 1) {
+        const g = rects[i + 1].start - (rects[i].start + rects[i].size);
+        if (g >= 0) gaps.push(g);
     }
-    const prev = rects[index - 1];
-    if (prev) {
-        const gap = rects[index].start - (prev.start + prev.size);
-        if (gap > 0) return gap;
-    }
-    return 0;
+    if (!gaps.length) return 0;
+    // 取中位数：某项带额外 margin 时不被单个异常差值带偏（CSS gap 是常量）
+    gaps.sort((a, b) => a - b);
+    return gaps[Math.floor(gaps.length / 2)];
 }
 
 /**
@@ -96,13 +99,17 @@ export function computeDropTarget(
 }
 
 /**
- * 让位方案：把「拖动项移走后、插入点之前/之后」的那一段项整体平移一个槽位。
+ * 让位方案：把「拖动项移走后、插入点之前/之后」的那一段项各自平移到新位置。
+ * 按新顺序逐项累积自身尺寸与统一间距求解（不是统一平移一格），因此列表里各项高度
+ * 不一致（分组节头 + 账号卡这类）时也精确；等高列表的结果与「平移一个槽位」一致。
+ * draggedSpan：拖动项在让位里占的尺寸（拖组节头时 = 整组高度）；缺省 = 它自身的尺寸。
  * 返回需要平移的项与位移（不含拖动项本身）；空数组 = 位置没变，不用动。
  */
 export function computeShifts(
     rects: readonly DragAxisRect[],
     draggedId: string,
     target: DragDropTarget,
+    draggedSpan?: number,
 ): DragShift[] {
     const from = rects.findIndex((rect) => rect.id === draggedId);
     if (from < 0 || target.targetId === draggedId) return [];
@@ -112,12 +119,23 @@ export function computeShifts(
     if (!target.before) insert += 1;
     // 移除自身后，插入到 from 这个下标 = 原地不动。
     if (insert === from) return [];
-    const shift = rects[from].size + measureGap(rects, from);
+    const gap = uniformGap(rects);
+    const span = draggedSpan && draggedSpan > 0 ? draggedSpan : rects[from].size;
+    const next: DragAxisRect[] = rest.slice();
+    next.splice(insert, 0, {id: draggedId, start: rects[from].start, size: span});
+    // 从原列表起点开始，按新顺序累积每项的新位置
+    let cursor = rects[0].start;
+    const posOf = new Map<string, number>();
+    for (const item of next) {
+        posOf.set(item.id, cursor);
+        cursor += item.size + gap;
+    }
     const out: DragShift[] = [];
-    if (insert > from) {
-        for (let i = from; i < insert && i < rest.length; i += 1) out.push({id: rest[i].id, delta: -shift});
-    } else {
-        for (let i = insert; i < from; i += 1) out.push({id: rest[i].id, delta: shift});
+    for (const rect of rest) {
+        const at = posOf.get(rect.id);
+        if (at === undefined) continue;
+        const delta = at - rect.start;
+        if (Math.abs(delta) > 0.01) out.push({id: rect.id, delta});
     }
     return out;
 }
@@ -143,6 +161,8 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
 
     let draggingId = '';
     let draggedEl: HTMLElement | null = null;
+    let draggedSpan = 0;
+    let ghostEl: HTMLElement | null = null;
     let rects: DragAxisRect[] = [];
     let target: DragDropTarget | null = null;
     let dropped = false;
@@ -237,7 +257,7 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
             }
             return;
         }
-        const desired = target ? computeShifts(rects, draggingId, target) : [];
+        const desired = target ? computeShifts(rects, draggingId, target, draggedSpan) : [];
         const byId = new Map(desired.map((item) => [item.id, item.delta]));
         for (const [el, id] of collectItems()) {
             const delta = byId.get(id);
@@ -318,8 +338,13 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
             draggedEl.classList.remove(draggingClass);
             draggedEl = null;
         }
+        if (ghostEl) {
+            ghostEl.remove();
+            ghostEl = null;
+        }
         target = null;
         rects = [];
+        draggedSpan = 0;
         container.removeAttribute('data-drag-axis');
         container.removeAttribute('data-drag-mode');
         if (id) onDragEnd?.(id, wasDropped);
@@ -340,9 +365,11 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         container.setAttribute('data-drag-axis', axis);
         container.setAttribute('data-drag-mode', mode);
         measure();
+        draggedSpan = options.spanOf ? Number(options.spanOf(id)) || 0 : 0;
         if (!rects.some((rect) => rect.id === id)) {
             draggingId = '';
             draggedEl = null;
+            draggedSpan = 0;
             container.removeAttribute('data-drag-axis');
             container.removeAttribute('data-drag-mode');
             return;
@@ -354,10 +381,20 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
             } catch (err) {
                 // 浏览器拒绝自定义 MIME 时仍可拖（拖拽靠内存里的 draggingId），不阻断排序
             }
+            // 拖影用克隆节点，不能用被拖元素本身：它随后要设成 opacity: 0（让位模式），
+            // 浏览器截取的拖影会跟着变透明，手上就什么都看不见了。
+            // 克隆留在文档里直到 dragend：移除太早浏览器可能还没取到快照。
             const box = item.getBoundingClientRect();
+            const ghost = item.cloneNode(true) as HTMLElement;
+            ghost.classList.remove(draggingClass);
+            ghost.classList.add('drag-reorder-ghost');
+            ghost.style.width = box.width + 'px';
+            ghost.style.height = box.height + 'px';
+            document.body.appendChild(ghost);
+            ghostEl = ghost;
             try {
                 event.dataTransfer.setDragImage(
-                    item,
+                    ghost,
                     Math.max(0, Math.min(box.width, event.clientX - box.left)),
                     Math.max(0, Math.min(box.height, event.clientY - box.top)),
                 );

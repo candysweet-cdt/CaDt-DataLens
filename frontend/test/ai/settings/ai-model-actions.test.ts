@@ -106,6 +106,35 @@ function makeActions(over: any = {}) {
     return {mod: createAIModelActions(deps), deps, calls, config, session, el, doc};
 }
 
+// ── 账号分组的跟随语义 ─────────────────────────────────────────────────────
+
+test('选中组内成员 = 用这个组：轮换池跟随整组，纯分类组固定该成员，散账号不跟随', () => {
+    globalThis.document = makeDoc();
+    // 轮换池（rotation 缺省 true）：会话跟随组，由组内轮换决定实际成员
+    const pool = makeConfig();
+    pool.profiles[0].groupId = 'g1';
+    pool.profileGroups = [{id: 'g1', name: '池'}];
+    const a = makeActions({config: pool});
+    a.session.accountGroupId = 'stale';
+    a.mod.switchProfile('a1');
+    assert.equal(a.session.accountGroupId, 'g1', '轮换池：选组内成员即跟随整组');
+
+    // 纯分类组（rotation=false）：固定在选中的成员，不跟随
+    const flat = makeConfig();
+    flat.profiles[0].groupId = 'g1';
+    flat.profileGroups = [{id: 'g1', name: '分类', rotation: false}];
+    const b = makeActions({config: flat});
+    b.session.accountGroupId = 'g1';
+    b.mod.switchProfile('a1');
+    assert.equal(b.session.accountGroupId, '', '分类组：固定在该成员');
+
+    // 散账号：清掉可能残留的跟随标记
+    const solo = makeActions();
+    solo.session.accountGroupId = 'g1';
+    solo.mod.switchProfile('a1');
+    assert.equal(solo.session.accountGroupId, '');
+});
+
 // ── 留痕 ───────────────────────────────────────────────────────────────────
 
 test('留痕：一次切换记成「起点 → 终点」，带账号名与档位', () => {

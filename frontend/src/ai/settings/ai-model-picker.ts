@@ -128,102 +128,244 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         let navIndex = -1;
         // 行内展开的思考等级档位条（accountId|entryId）；搜索重建列表时收起
         let expandedKey = '';
+        // 账号分组的展开态：组内成员默认折叠成「当前成员」一行；
+        // 搜索时全展开（要能看到所有命中项）。散账号（不属于任何组）永远直接展示。
+        const expandedGroups = new Set<string>();
+        // 搜索过滤（备注也进搜索，与旧口径一致）：返回该账号命中的模型条目
+        function entriesOf(account: AISettingsProfile, tokens: string[]) {
+            return (account.models || []).filter((entry: any) => {
+                if (!tokens.length) return true;
+                const haystack = ((entry.model || '') + ' ' + (account.name || '') + ' ' + (entry.note || '')).toLowerCase();
+                return tokens.every((token: string) => haystack.includes(token));
+            });
+        }
+
+        // 额度单值徽标：开启了查询的账号显示「最紧」那一档（显示规范 v1），悬浮看全量行
+        function buildUsageBadge(account: AISettingsProfile) {
+            if (!usageQuota) return null;
+            const snapshot = usageQuota().peek(account.id);
+            if (!snapshot || (snapshot.state !== 'error' && !(snapshot.items || []).length)) return null;
+            const headUsage = document.createElement('span');
+            headUsage.className = 'ai-model-picker-usage' + (snapshot.state === 'error' ? ' error' : '');
+            const tight = snapshot.state === 'error' ? null : usageTightSummary(snapshot);
+            if (tight) {
+                if (tight.label) headUsage.appendChild(document.createTextNode(tight.label));
+                const value = document.createElement('b');
+                value.className = 'ai-usage-value' + (tight.tone ? ' tone-' + tight.tone : '');
+                value.textContent = tight.value;
+                headUsage.appendChild(value);
+            } else {
+                headUsage.textContent = snapshot.state === 'error' ? (snapshot.error || '查询失败') : '';
+            }
+            // 悬浮提示给全量行（全部窗口 + 倒计时）；与单值相同时（币种）不挂
+            const full = snapshot.state === 'error' ? '' : formatUsageCompactText(snapshot);
+            if (full && full !== headUsage.textContent) headUsage.dataset.tip = full;
+            else delete headUsage.dataset.tip;
+            return headUsage;
+        }
+
+        // 模型行（账号块 / 组块共用）：名称 + 备注 + 思考等级 + 窗口 + 勾选
+        function appendEntryRows(container: HTMLElement, account: AISettingsProfile, entries: any[]) {
+            const activeAccountId = (sessionRef.profile && sessionRef.profile.id) || '';
+            const activeEntryId = (sessionRef.entry && sessionRef.entry.id) || '';
+            for (const entry of entries) {
+                const isActive = account.id === activeAccountId && entry.id === activeEntryId;
+                const item = document.createElement('button');
+                item.type = 'button';
+                item.className = 'ai-model-picker-item' + (isActive ? ' active' : '');
+                const name = document.createElement('span');
+                name.className = 'ai-model-picker-name';
+                name.textContent = entry.model || '（未填写模型 ID）';
+                // 用户备注小字（有备注才渲染）：模型名右侧的轻量记号，纯偏好不参与请求
+                const noteText = String(entry.note || '').trim();
+                let note: HTMLElement | null = null;
+                if (noteText) {
+                    note = document.createElement('span');
+                    note.className = 'ai-model-picker-note';
+                    note.textContent = noteText;
+                }
+                // 思考等级徽标：每个模型条目自己的等级（分色见 --ai-lv-*），
+                // 点击在行下展开档位条直接改该模型 —— 弹层不关，可连续配置多个
+                const info = reasoningLevelInfo(account, entry);
+                const effort = document.createElement('button');
+                effort.type = 'button';
+                effort.className = 'ai-model-picker-effort';
+                effort.dataset.tone = info.tone;
+                effort.textContent = info.label;
+                effort.addEventListener('click', (e: any) => {
+                    e.stopPropagation();
+                    toggleQuickBar(account, entry);
+                });
+                const win = document.createElement('span');
+                win.className = 'ai-model-picker-win';
+                win.textContent = formatTokenAmount(entry.contextWindow || 128000);
+                const check = document.createElement('span');
+                check.className = 'ai-model-picker-check';
+                check.innerHTML = isActive ? iconSvg('check', 14) : '';
+                item.append(...(note ? [name, note, effort, win, check] : [name, effort, win, check]));
+                item.addEventListener('click', () => {
+                    closeModelPicker();
+                    switchModel(account.id, entry.id);
+                });
+                flatItems.push(item);
+                container.appendChild(item);
+                // 档位条是 item 的兄弟节点（按钮不能嵌套），展开态单开
+                if (account.id + '|' + entry.id === expandedKey) container.appendChild(buildQuickBar(account, entry));
+            }
+        }
+
+        // 一个账号块（散账号用）：头 = provider 图标 + 名称 + 额度外显；下面是模型行。
+        function renderAccountBlock(account: AISettingsProfile, entries: any[], nested: boolean) {
+            const group = document.createElement('div');
+            group.className = 'ai-model-picker-group' + (nested ? ' ai-model-picker-member' : '');
+            const head = document.createElement('div');
+            head.className = 'ai-model-picker-group-head';
+            const headIcon = document.createElement('span');
+            headIcon.className = 'ai-model-picker-headicon';
+            headIcon.innerHTML = providerIconTileHtml(account, 16);
+            head.appendChild(headIcon);
+            const headName = document.createElement('span');
+            headName.textContent = account.name || '未命名账号';
+            head.append(headName);
+            const usage = buildUsageBadge(account);
+            if (usage) head.appendChild(usage);
+            group.appendChild(head);
+            appendEntryRows(group, account, entries);
+            return group;
+        }
+
+        // 组成员一行：圆环（展开始有）+ 图标 + 名字 + 额度；点一行 = 切到该成员。
+        // plain = 折叠态的「当前成员」摘要行，不出圆环、不可点（下面就是它的模型）。
+        function renderMemberRow(member: AISettingsProfile, selected: boolean, plain: boolean) {
+            const row = document.createElement(plain ? 'div' : 'button');
+            if (!plain) (row as HTMLButtonElement).type = 'button';
+            row.className = 'ai-model-picker-memberrow' + (plain ? ' plain' : '') + (!plain && selected ? ' sel' : '');
+            if (!plain) {
+                const ring = document.createElement('span');
+                ring.className = 'ai-model-picker-ring' + (selected ? ' on' : '');
+                ring.setAttribute('aria-hidden', 'true');
+                row.appendChild(ring);
+            }
+            const icon = document.createElement('span');
+            icon.className = 'ai-model-picker-headicon';
+            icon.innerHTML = providerIconTileHtml(member, 16);
+            row.appendChild(icon);
+            const name = document.createElement('span');
+            name.className = 'ai-model-picker-membername';
+            name.textContent = member.name || '未命名账号';
+            row.appendChild(name);
+            const usage = buildUsageBadge(member);
+            if (usage) row.appendChild(usage);
+            if (!plain) {
+                row.addEventListener('click', () => {
+                    const entries = entriesOf(member, []);
+                    if (!entries.length) return;
+                    // 用会话当前 modelId 对齐成员里同 id 的条目（克隆成员条目同 id）；找不到退回首条
+                    const session = currentSession();
+                    const modelId = String((session && session.modelId) || '');
+                    const entry = entries.find((e: any) => e.id === modelId) || entries[0];
+                    closeModelPicker();
+                    switchModel(member.id, entry.id);
+                });
+            }
+            return row;
+        }
 
         function renderList() {
             const query = search.value.trim().toLowerCase();
             const tokens = query.split(/\s+/).filter(Boolean);
             listBox.innerHTML = '';
             flatItems = [];
+            const config = getConfig();
+            const profiles = config.profiles as AISettingsProfile[];
             // 契约里 profiles 是 unknown[]（normalizeProfile 返回 any），按本域账号投影断言
-            for (const account of getConfig().profiles as AISettingsProfile[]) {
-                const entries = (account.models || []).filter((entry: any) => {
-                    if (!tokens.length) return true;
-                    // 备注也进搜索：用户给模型写的记号（如「便宜」「长文专用」）能直接搜到
-                    const haystack = ((entry.model || '') + ' ' + (account.name || '') + ' ' + (entry.note || '')).toLowerCase();
-                    return tokens.every((token: any) => haystack.includes(token));
-                });
-                if (!entries.length) continue;
-                const group = document.createElement('div');
-                group.className = 'ai-model-picker-group';
-                const head = document.createElement('div');
-                head.className = 'ai-model-picker-group-head';
+            const hasQuery = tokens.length > 0;
+            const groupMetas = ((config.profileGroups || []) as any[]).filter((g: any) => g && g.id);
+            // 组块：折叠 = 只出「当前成员」一行 + 它的模型；展开 = 列出全部成员（圆环可切换），
+            // 下面仍是选中那个成员的模型。搜索时全展开，便于看到所有命中项。
+            const activeId = (sessionRef.profile && sessionRef.profile.id) || '';
+            function renderGroupBlock(groupMeta: any, memberBlocks: any[]) {
+                const expanded = expandedGroups.has(groupMeta.id) || hasQuery;
+                const activeBlock = memberBlocks.find((b: any) => b.member.id === activeId) || memberBlocks[0] || null;
+                const block = document.createElement('div');
+                block.className = 'ai-model-picker-group ai-model-picker-accountgroup';
+                // 组头整条可点：点哪都展开/收起，箭头只是状态指示（放最右）
+                const head = document.createElement('button');
+                head.type = 'button';
+                head.className = 'ai-model-picker-group-head ai-model-picker-accountgroup-head';
+                head.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+                head.setAttribute('aria-label', (groupMeta.name || '账号分组') + (expanded ? ' 收起成员' : ' 展开成员'));
                 const headIcon = document.createElement('span');
                 headIcon.className = 'ai-model-picker-headicon';
-                headIcon.innerHTML = providerIconTileHtml(account, 16);
-                head.appendChild(headIcon);
+                headIcon.innerHTML = iconSvg('layers', 14);
                 const headName = document.createElement('span');
-                headName.textContent = account.name || '未命名账号';
-                head.append(headName);
-                // 开启了额度查询的账号在分组头右侧显示「最紧」单值（显示规范 v1：
-                // 已用型取已用最高窗口 / 剩余型取剩余最低段 / 币种型取总额），悬浮看全量行
-                if (usageQuota) {
-                    const snapshot = usageQuota().peek(account.id);
-                    if (snapshot && (snapshot.state === 'error' || (snapshot.items || []).length)) {
-                        const headUsage = document.createElement('span');
-                        headUsage.className = 'ai-model-picker-usage' + (snapshot.state === 'error' ? ' error' : '');
-                        const tight = snapshot.state === 'error' ? null : usageTightSummary(snapshot);
-                        if (tight) {
-                            if (tight.label) headUsage.appendChild(document.createTextNode(tight.label));
-                            const value = document.createElement('b');
-                            value.className = 'ai-usage-value' + (tight.tone ? ' tone-' + tight.tone : '');
-                            value.textContent = tight.value;
-                            headUsage.appendChild(value);
-                        } else {
-                            headUsage.textContent = snapshot.state === 'error' ? (snapshot.error || '查询失败') : '';
-                        }
-                        // 悬浮提示给全量行（全部窗口 + 倒计时）；与单值相同时（币种）不挂
-                        const full = snapshot.state === 'error' ? '' : formatUsageCompactText(snapshot);
-                        if (full && full !== headUsage.textContent) headUsage.dataset.tip = full;
-                        else delete headUsage.dataset.tip;
-                        head.appendChild(headUsage);
-                    }
+                headName.textContent = groupMeta.name || '账号分组';
+                const count = document.createElement('span');
+                count.className = 'ai-model-picker-gcount';
+                count.textContent = memberBlocks.length + ' 账号';
+                const chevron = document.createElement('span');
+                chevron.className = 'ai-model-picker-chev' + (expanded ? ' open' : '');
+                chevron.innerHTML = iconSvg(expanded ? 'chevron-down' : 'chevron-up', 12);
+                head.append(headIcon, headName, count, chevron);
+                head.addEventListener('click', () => {
+                    if (expandedGroups.has(groupMeta.id)) expandedGroups.delete(groupMeta.id);
+                    else expandedGroups.add(groupMeta.id);
+                    renderList();
+                });
+                block.appendChild(head);
+                if (!activeBlock) {
+                    // 空组：只出组头（可点开 / 加成员），没有可展示的成员
+                    const empty = document.createElement('div');
+                    empty.className = 'ai-model-picker-empty';
+                    empty.textContent = '没有账号';
+                    block.appendChild(empty);
+                    return block;
                 }
-                group.appendChild(head);
-                for (const entry of entries) {
-                    const isActive = account.id === activeAccountId && entry.id === activeEntryId;
-                    const item = document.createElement('button');
-                    item.type = 'button';
-                    item.className = 'ai-model-picker-item' + (isActive ? ' active' : '');
-                    const name = document.createElement('span');
-                    name.className = 'ai-model-picker-name';
-                    name.textContent = entry.model || '（未填写模型 ID）';
-                    // 用户备注小字（有备注才渲染）：模型名右侧的轻量记号，纯偏好不参与请求
-                    const noteText = String(entry.note || '').trim();
-                    let note: HTMLElement | null = null;
-                    if (noteText) {
-                        note = document.createElement('span');
-                        note.className = 'ai-model-picker-note';
-                        note.textContent = noteText;
+                if (expanded) {
+                    for (const memberBlock of memberBlocks) {
+                        block.appendChild(renderMemberRow(memberBlock.member, memberBlock.member === activeBlock.member, false));
                     }
-                    // 思考等级徽标：每个模型条目自己的等级（分色见 --ai-lv-*），
-                    // 点击在行下展开档位条直接改该模型 —— 弹层不关，可连续配置多个
-                    const info = reasoningLevelInfo(account, entry);
-                    const effort = document.createElement('button');
-                    effort.type = 'button';
-                    effort.className = 'ai-model-picker-effort';
-                    effort.dataset.tone = info.tone;
-                    effort.textContent = info.label;
-                    effort.addEventListener('click', (e: any) => {
-                        e.stopPropagation();
-                        toggleQuickBar(account, entry);
-                    });
-                    const win = document.createElement('span');
-                    win.className = 'ai-model-picker-win';
-                    win.textContent = formatTokenAmount(entry.contextWindow || 128000);
-                    const check = document.createElement('span');
-                    check.className = 'ai-model-picker-check';
-                    check.innerHTML = isActive ? iconSvg('check', 14) : '';
-                    item.append(...(note ? [name, note, effort, win, check] : [name, effort, win, check]));
-                    item.addEventListener('click', () => {
-                        closeModelPicker();
-                        switchModel(account.id, entry.id);
-                    });
-                    flatItems.push(item);
-                    group.appendChild(item);
-                    // 档位条是 item 的兄弟节点（按钮不能嵌套），展开态单开
-                    if (account.id + '|' + entry.id === expandedKey) group.appendChild(buildQuickBar(account, entry));
+                    const divider = document.createElement('div');
+                    divider.className = 'ai-model-picker-sep';
+                    block.appendChild(divider);
+                } else {
+                    block.appendChild(renderMemberRow(activeBlock.member, false, true));
                 }
-                listBox.appendChild(group);
+                appendEntryRows(block, activeBlock.member, activeBlock.entries);
+                return block;
+            }
+            // 顺序真源 = profiles 数组：分组作为整块锚在该组第一个成员的位置，
+            // 散账号就在它自己的位置上（不再把分组一律顶到最上面）。
+            const renderedGroups = new Set<string>();
+            const groupBlocks = new Map<string, any[]>();
+            for (const groupMeta of groupMetas) {
+                const blocks = profiles
+                    .filter((p: any) => p && p.groupId === groupMeta.id)
+                    .map((member: any) => ({member, entries: entriesOf(member, tokens)}))
+                    .filter((block: any) => block.entries.length);
+                if (blocks.length) groupBlocks.set(groupMeta.id, blocks);
+            }
+            for (const profile of profiles) {
+                const gid = String((profile && (profile as any).groupId) || '');
+                const memberBlocks = gid ? groupBlocks.get(gid) : null;
+                if (memberBlocks) {
+                    if (renderedGroups.has(gid)) continue;
+                    renderedGroups.add(gid);
+                    listBox.appendChild(renderGroupBlock(groupMetas.find((g: any) => g.id === gid), memberBlocks));
+                    continue;
+                }
+                // 组内成员但该组没有命中（搜索过滤）：直接跳过，别降级成散账号
+                if (gid && groupMetas.some((g: any) => g.id === gid)) continue;
+                const entries = entriesOf(profile, tokens);
+                if (!entries.length) continue;
+                listBox.appendChild(renderAccountBlock(profile, entries, false));
+            }
+            // 空组（没有成员或全部未命中）：排在最后，仍可点头展开 / 加成员
+            for (const groupMeta of groupMetas) {
+                if (renderedGroups.has(groupMeta.id)) continue;
+                if (groupBlocks.has(groupMeta.id)) continue;
+                const members = profiles.filter((p: any) => p && p.groupId === groupMeta.id);
+                if (!members.length) listBox.appendChild(renderGroupBlock(groupMeta, []));
             }
             if (!flatItems.length) {
                 const empty = document.createElement('div');

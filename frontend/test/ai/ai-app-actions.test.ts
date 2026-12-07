@@ -18,6 +18,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {APP_ACTION_SPECS} from '../../src/ai/core/app-action-catalog.ts';
 import {createGenModelAppActions} from '../../src/ai/gen/ai-gen-model.ts';
+import {createAccountGroupAppActions} from '../../src/ai/config/ai-account-group-bridge.ts';
 import {createSessionAppActions} from '../../src/ai/session/ai-session-app-actions.ts';
 import {createAppStateActions} from '../../src/shell/actions/app-action-context.ts';
 import {createAppReadActions} from '../../src/shell/actions/app-action-read.ts';
@@ -103,6 +104,9 @@ const registryKeys = new Set(
     [...appActionRegistryBlock.matchAll(/'([a-z][a-z0-9_]+)'/g)].map((m) => m[1])
         .concat(appActionRegistryBlock.includes('createGenModelAppActions(')
             ? Object.keys(createGenModelAppActions({aiPanel: () => null}))
+            : [])
+        .concat(appActionRegistryBlock.includes('createAccountGroupAppActions(')
+            ? Object.keys(createAccountGroupAppActions({aiPanel: () => null}))
             : [])
         .concat(appActionRegistryBlock.includes('createSessionAppActions(')
             ? Object.keys(createSessionAppActions({aiPanel: () => null}))

@@ -207,6 +207,18 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         chip.setAttribute('aria-label', tipText);
     }
 
+    /**
+     * 选中某账号后会话该跟随哪个分组：组内成员且是轮换池（rotation !== false）→ 组 id；
+     * 散账号 / 纯分类组 / 组已不存在 → ''（固定在该成员）。
+     * 「跟随此组」按钮已删除——选组内任何模型本来就等于用这个组，这一处是唯一判定点。
+     */
+    function followableGroupIdOf(config: any, profile: any): string {
+        const gid = String((profile && profile.groupId) || '');
+        if (!gid) return '';
+        const meta = ((config.profileGroups || []) as any[]).find((g: any) => g && g.id === gid);
+        return meta && meta.rotation !== false ? gid : '';
+    }
+
     /** 切换账号：恢复该账号记住的模型条目（lastModelId）。 */
     function switchProfile(id: string): void {
         const config = deps.config();
@@ -219,6 +231,8 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         // 窗口默认（新会话继承）与当前会话的选择一起写。
         deps.applyWindowModel(id, entry ? entry.id : '');
         pinSessionModel(session, profile, entry);
+        // 选中组内成员 = 用这个组：轮换池跟随整组，纯分类组固定在该成员（见 followableGroupIdOf）
+        if (session) session.accountGroupId = followableGroupIdOf(config, profile);
         deps.saveConfig();
         if (session) deps.session.persist();
         deps.ui.profileSelect();
@@ -243,6 +257,8 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         deps.applyWindowModel(accountId, entry.id);
         deps.rememberModel(accountId, entry.id);
         pinSessionModel(session, profile, entry);
+        // 选中组内成员 = 用这个组：轮换池跟随整组，纯分类组固定在该成员（见 followableGroupIdOf）
+        if (session) session.accountGroupId = followableGroupIdOf(config, profile);
         deps.saveConfig();
         if (session) deps.session.persist();
         deps.ui.profileSelect();

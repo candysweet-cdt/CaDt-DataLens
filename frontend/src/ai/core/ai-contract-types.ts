@@ -188,6 +188,8 @@ export interface AIAppConfig {
     agents: ReturnType<typeof normalizeAgents>;
     /** 子代理运行态快照（normalizeAgentRuns 返回 any[]，元素形状待收紧） */
     agentRuns: unknown[];
+    /** 账号分组注册表（docs/unfinished-plans/ai-api-key-rotation.md）：[{id, name}] 轻量结构 */
+    profileGroups: unknown[];
 }
 
 // 会话的最小形状：源头是 normalizeSession 的返回值（不手写，避免第二份真相）。

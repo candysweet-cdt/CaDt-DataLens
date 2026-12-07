@@ -46,6 +46,9 @@ export function normalizeSession(raw: any, index: any) {
         profileId: aiTextOf(raw.profileId),
         // 会话级模型：账号 + 条目 id（未选择时回落到窗口默认）
         modelId: aiTextOf(raw.modelId),
+        // 账号分组轮换（rotation 方案 §3.5）：会话跟随的组节点。与上面 group（用户自定义
+        // 分组）无关；悬空 id（组已解散）在解析侧按「不跟随」兜底。
+        accountGroupId: aiTextOf(raw.accountGroupId),
         // 本次会话上下文上限（模型选择器档位；0 = 不设限，生效值取 min(上限, 模型窗口)）
         ctxLimit: normalizeCtxLimit(raw.ctxLimit),
         systemPrompt: aiTextOf(raw.systemPrompt),

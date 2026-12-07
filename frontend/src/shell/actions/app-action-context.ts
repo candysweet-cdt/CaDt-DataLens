@@ -39,6 +39,8 @@ export const APP_ACTIONS = [
     // 旧名（pre-command 时代）：保留为静默别名——技能表不再下发，历史会话 / 记忆里的调用仍能命中
     'get_pre_commands', 'add_pre_command', 'update_pre_command', 'remove_pre_command',
     'get_agents', 'create_agent', 'create_group', 'get_groups', 'send_group_message',
+    // 账号分组（自动轮换）：与群聊分组（create_group / get_groups）不同域
+    'get_account_groups', 'create_account_group', 'dissolve_account_group',
     'install_plugin', 'uninstall_plugin',
     'get_mcp_servers', 'list_mcp_samples', 'install_mcp_sample', 'set_mcp_server', 'delete_mcp_server',
     'cognition_toggle',

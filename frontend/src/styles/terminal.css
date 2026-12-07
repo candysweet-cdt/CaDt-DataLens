@@ -101,6 +101,75 @@ body.terminal-only #terminal-panel > .term-head { display: none !important; }
     font-size: var(--fs-11);
 }
 .ai-model-provider { flex: none; color: var(--muted); font-size: var(--fs-11); }
+/* 选中圆环：外圈 + 中间实心 = 当前账号（与卡片 active 描边同一语义） */
+.ai-model-ring {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border: 1.5px solid var(--faint, var(--muted));
+    border-radius: 50%;
+    box-sizing: border-box;
+    position: relative;
+    cursor: pointer;
+}
+.ai-model-ring:hover { border-color: var(--muted); }
+.ai-model-ring.on { border-color: var(--text); }
+.ai-model-ring.on::after {
+    content: '';
+    position: absolute;
+    inset: 2px;
+    border-radius: 50%;
+    background: var(--accent-fill);
+}
+/* 账号分组：整组一个大容器（细边框 + 内边距），里面是组头 + 成员卡；
+   组头自己不再画边框，否则会变成「框中框」 */
+.ai-model-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 6px;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--panel-weak, transparent);
+}
+.ai-model-group.collapsed { gap: 0; }
+.ai-model-group-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    border-radius: var(--r-sm);
+    color: var(--muted);
+    font-size: var(--fs-11);
+    cursor: pointer;
+}
+.ai-model-group-head:hover { background: color-mix(in srgb, var(--muted) 8%, transparent); }
+/* 折叠箭头：只作状态指示，永远在最右（点击由整条组头承担） */
+.ai-model-group-collapse { flex: none; display: inline-flex; color: var(--muted); }
+.ai-model-group-ico { display: inline-flex; color: var(--accent); }
+.ai-model-group-name { font-weight: 600; color: var(--text); }
+.ai-model-group-count { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 节头右侧图标组：+ / 编辑 / 更多，与账号卡图标按钮同尺寸 */
+.ai-model-group-actions { display: flex; gap: 2px; flex: none; margin-left: 2px; }
+.ai-model-group-actions .ai-model-icon-btn { width: 22px; height: 20px; }
+/* 空组占位：成员在组节头上逐个添加 */
+.ai-model-group-empty { padding: 2px 0 4px 18px; color: var(--muted); font-size: var(--fs-11); }
+.ai-model-card-member { margin-left: 10px; }
+/* 空组占位 / 组内成员卡与组容器的间距由 .ai-model-group 的 gap 统一给 */
+.ai-model-group-empty { padding: 2px 0 4px 18px; color: var(--muted); font-size: var(--fs-11); }
+/* 建组弹窗复用标准 .dialog 外壳（.dialog-head / .dialog-body / .dialog-footer），
+   这里只补表单行布局：标签固定、输入框撑满 */
+.ai-group-dialog-row { display: flex; align-items: center; gap: 8px; font-size: var(--fs-12); }
+.ai-group-dialog-row > :first-child { flex: none; min-width: 64px; color: var(--muted); }
+.ai-group-dialog-rotate { display: flex; align-items: center; gap: 8px; font-size: var(--fs-12); }
+.ai-group-dialog-rotate-label { flex: none; min-width: 64px; color: var(--muted); }
+/* 页脚按钮离底边留距离：.dialog-footer 只有 margin-top，body 的 padding-bottom 又小，
+   按钮会贴着弹窗底边 */
+.ai-group-dialog .dialog-footer { margin-bottom: 4px; }
+/* 账号卡备注行：meta 里单独一行，弱化显示 */
+.ai-model-note { margin-top: 2px; color: var(--muted); font-size: var(--fs-11); opacity: 0.85; overflow-wrap: anywhere; }
+.ai-model-note::before { content: '备注：'; opacity: 0.7; }
 .ai-model-meta { margin-top: 4px; color: var(--muted); font-size: var(--fs-11); line-height: 1.55; overflow-wrap: anywhere; }
 /* 账号卡操作图标：卡片右侧独立列，整体垂直居中 */
 .ai-model-actions { display: flex; gap: 2px; flex: none; align-self: center; }
@@ -200,7 +269,7 @@ body.terminal-only #terminal-panel > .term-head { display: none !important; }
 }
 .ai-model-card:hover .ai-model-grip { opacity: 1; }
 .ai-model-grip:active { cursor: grabbing; }
-.ai-model-card { transition: transform .13s ease; }
+.ai-model-card { transition: transform var(--dur-1) var(--ease-out); }
 .ai-model-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .ai-model-toolbar-label { color: var(--muted); font-size: var(--fs-12); }
 .ai-model-editor {
@@ -282,7 +351,7 @@ input[type="password"]::-ms-clear { display: none; }
     font: inherit;
     font-size: var(--fs-13);
     outline: none;
-    transition: border-color .12s ease;
+    transition: border-color var(--dur-1) var(--ease-out);
 }
 .mcfg-input::placeholder { color: var(--placeholder); }
 .mcfg-input:hover { border-color: color-mix(in srgb, var(--border) 45%, var(--muted)); }
@@ -321,7 +390,7 @@ input[type="password"]::-ms-clear { display: none; }
     appearance: none;
     -webkit-appearance: none;
     cursor: pointer;
-    transition: border-color .12s ease;
+    transition: border-color var(--dur-1) var(--ease-out);
 }
 .mcfg-select:hover { border-color: color-mix(in srgb, var(--border) 45%, var(--muted)); }
 .mcfg-select:focus:not(:focus-visible) { border-color: var(--accent); }
@@ -404,7 +473,7 @@ input[type="password"]::-ms-clear { display: none; }
     font-size: var(--fs-12);
     cursor: pointer;
     user-select: none;
-    transition: border-color .12s ease, color .12s ease, background-color .12s ease;
+    transition: border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
 }
 .mcfg-chip input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .mcfg-chip:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); color: var(--text); }
@@ -440,7 +509,7 @@ input[type="password"]::-ms-clear { display: none; }
     border-top: 4px solid transparent;
     border-bottom: 4px solid transparent;
     border-left: 4px solid currentColor;
-    transition: transform .12s ease;
+    transition: transform var(--dur-1) var(--ease-out);
 }
 .mcfg-details[open] > summary::before { transform: rotate(90deg); }
 .mcfg-details > summary:hover { color: var(--text); }
@@ -465,7 +534,7 @@ input[type="password"]::-ms-clear { display: none; }
     font: inherit;
     font-size: var(--fs-12);
     cursor: pointer;
-    transition: border-color .12s ease, color .12s ease;
+    transition: border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 .mcfg-add-btn svg { width: 11px; height: 11px; }
 .mcfg-add-btn:hover { border-color: var(--accent); color: var(--accent); }
@@ -514,7 +583,7 @@ input[type="password"]::-ms-clear { display: none; }
     font: inherit;
     font-size: var(--fs-12);
     cursor: pointer;
-    transition: border-color .12s ease, color .12s ease, background-color .12s ease;
+    transition: border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
 }
 .ai-entry-chip:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .ai-entry-chip.active {
@@ -567,7 +636,7 @@ input[type="password"]::-ms-clear { display: none; }
     box-shadow: var(--elev-2);
     opacity: 0;
     transform: translateY(-8px);
-    transition: opacity 0.16s ease, transform 0.16s ease;
+    transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out);
     pointer-events: auto;
     cursor: default;
 }
@@ -650,7 +719,7 @@ input[type="password"]::-ms-clear { display: none; }
     font: inherit;
     font-size: var(--fs-12);
     cursor: pointer;
-    transition: border-color var(--dur-1) ease, background-color var(--dur-1) ease;
+    transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
 }
 .sql-btn:hover:not(:disabled) { background: var(--hover); border-color: var(--accent); }
 .sql-btn:active:not(:disabled) { background: var(--surface-pressed); }

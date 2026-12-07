@@ -946,16 +946,16 @@ const mockBackend: any = {
     async AIOAuthQuotaProviders() {
         return [{id: 'sensenova', name: 'SenseNova'}];
     },
-    async AIOAuthQuotaLogin(providerID: any, username: any) {
+    async AIOAuthQuotaLogin(providerID: any, accountId: any, username: any) {
         return {ok: true, username: String(username || 'mock'), expiresAt: Math.floor(Date.now() / 1000) + 10800};
     },
-    async AIOAuthQuotaStatus() {
+    async AIOAuthQuotaStatus(providerID: any, accountId: any) {
         return {loggedIn: false, useProxy: false};
     },
-    async AIOAuthQuotaLogout() {
+    async AIOAuthQuotaLogout(providerID: any, accountId: any) {
         return '';
     },
-    async AIOAuthQuotaSetProxy() {
+    async AIOAuthQuotaSetProxy(providerID: any, accountId: any, useProxy: any) {
         return '';
     },
     async AIOAuthQuotaFetch() {
