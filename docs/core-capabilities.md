@@ -30,6 +30,8 @@
 | 可过滤下拉 | `core/combo-select.js` `createComboSelect` | 输入过滤 + 候选面板的 combobox（过滤复用 `completion.js` 的 `scoreMatch`、副标题降权；面板 body 挂载 + placePopover；外点/Esc 归 overlay-stack） | 复制 settings-select 的 Portal DOM、自挂外点/Esc 监听、再写一份过滤打分 |
 | 胶囊徽标 | `core/badge.js` `createBadge` | 五档语义色小标记（`.mi-badge` + tone 类，基类即 accent 档） | 新写一份同形异名徽标 CSS 类；业务代码手拼 `mi-badge` 加色值 |
 | 空状态占位 | `core/empty-state.js` `renderEmptyState` | 「无会话/无文件/无结果/无记录」占位（icon 圈 + 标题 + 提示 + 可选动作按钮） | 各域手绘空态 DOM、新写一份 empty 样式类 |
+| 网页元素拾取脚本 | `editor/views/browser-element-pick-script.ts` `buildPickScript` / `buildPollScript` | 内置浏览器的拾取态（高亮框 + 信息卡 + iframe/shadow 深入 + 多选/框选 + `postMessage` 回传） | 另写一份注入脚本；改回传前缀却不同步 `internal/browser/browser_pick_windows.go` 与测试 |
+| 拾取载荷归一化 | `ai/chat/ai-element-attachment.ts` `normalizeElementPayload` / `elementAttachmentOf` | 页面 → 模型边界的白名单重建（字段截断、picks ≤8、本地/外部站点提示） | 把页面的 `postMessage` 对象直接塞进附件或 `<element_reference>` |
 
 ## 语义相近但**不算**重复（别误合并）
 

@@ -57,6 +57,9 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
   - 判定口径：只认**命令位置**的 `git`——`grep "git checkout"`、`git log --grep=…`、提交信息里出现这个词都不拦；`Write`/`Edit` 正文不经过这条判定。
   - 边界：护栏不是沙箱（换别名、改配置都能绕）。真正的纪律是「**未提交的改动不是可丢的东西**」：同文件多会话叠加改动时，任何整文件回退都必须先备份 + 用户确认。要再加同类命令（`reset --hard`、`clean -fd`、`stash drop`…）在脚本的 `BLOCKED_SUBCOMMANDS` 表里加一条即可，`--check` 可当场验证。
 - **`.claude/` / `.cursor/` / `.workbuddy/` / `zcode.json` 一律不入库**：这些是各 AI 助手 / IDE 的本地配置（hook / 权限规则属本机状态，不随仓库分发），已在 `.gitignore` 整目录忽略。**新增 harness 的配置也照此办理**——本地配置只放本机，不进版本库。
+- **禁止 AI 自己直接执行 `tools/rebuild-exe.cmd` / `tools/rebuild-exe-dev.cmd` / `tools/rebuild-exe.ps1`**：这三个是**给人双击的交互入口**——两个 `.cmd` 末尾有 `pause`，`rebuild-exe.ps1` 有开头「输入 1 进行 / 2 跳过」的 `Console.In` 选择与结束前的 `Wait-AnyKey`（`[System.Console]::ReadKey`）。AI 在 `run_command` / `background_command` 里跑会一直等到超时、白占构建锁，读到的输出还停在第一个提问处。
+  - 替代：要构建就跑脚本里的等效命令（`cd frontend && npm run build` → `wails3 generate syso` → `go build -tags production .`），或请用户自己双击 `tools\rebuild-exe.cmd`。
+  - 延伸口径：往这类面向人的入口脚本里新增「按键继续 / 输入选项」时按同一条理解——交互入口不是给 agent 的，agent 侧需要的是可非交互跑完的等效命令。`tools/build-installer.ps1` 结束前也有同款 `Wait-AnyKey`，同样按这条处理。
 - **沙箱联调禁止打真实工作区**：workspace-write 会在写根上落下能力 SID allow ACE、Everyone `FILE_DELETE_CHILD` deny 与 Low 完整性标签；Low 标签会继承给整棵树，使仓库内所有 exe（含 `node_modules` 构建工具）以 Low 启动，导致构建工具无法删除 Medium 临时文件。自动化测试一律用 `t.TempDir()`；人工联调用 `.cadt/tmp/sandbox-*` 下的隔离目录并在脚本头断言 `pwd`。**确需真实工作区时必须先 `sandbox.Scan` 记录基线、事后 `sandbox.Revoke`，且只限维护者明确授权**。起因：2026-11-27 提权联调把 Low 标签贴到仓库根，`vite build` 报 Access denied，见 `docs/reports/incident-2026-11-27-sandbox-low-label.md`。
 
 ### 代码规模与质量红线（写码必读）
@@ -208,7 +211,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 
 - **插件能力容器** `plugin/plugin-container.ts`：能力对象挂稳定 key，支持 provide（可带 `group` 做 realm 隔离）/ `get` / `require` / `whenReady` / `inject`（依赖声明+就绪等待）/ `effect`（副作用登记 disposer）/ `disposeOwner`（按 owner 一次撤销）。**与 `plugin-services.ts` 不是一回事不要合并**：后者管「插件声明的后台子进程」（Go 侧 `internal/appservices` 托管），命名按「要不要起进程」判断，不按文件名猜。
 - **钩子总线** `core/hook-bus.ts`：进程内 JS 钩子（插件与核心同窗口互插桩，不经 Wails、不跨窗口）。五种分发模式语义固定：`emit`（观察）/ `waterfall`（环绕中间件，返回 undefined = 不接管）/ `parallel`（allSettled）/ `serial`（有序中断）/ `bail`（首个返回值）。**事件名一律不进 `EVENT_SCOPES`**——那张表被 Go↔前端双向契约守卫约束，混进去会产生永远修不掉的红灯；跨窗口事件走 `core/app-events.ts`。
-- **宿主服务容器** `core/container.ts`：宿主侧状态服务装配（依赖声明 + 拓扑创建 + 反向销毁 + 循环依赖报完整环路径）。判据与「该做/不该做」清单见 `core/service.ts` 文件头（与 `arch-policy.mjs` 的服务边界判据同一份，改一处要同步另一处）。**不要为「架构好看」把配置快照/单例槽位包成服务**。
+- **宿主服务容器** `core/ui/container.ts`：宿主侧状态服务装配（依赖声明 + 拓扑创建 + 反向销毁 + 循环依赖报完整环路径）。判据与「该做/不该做」清单见 `core/service.ts` 文件头（与 `arch-policy.mjs` 的服务边界判据同一份，改一处要同步另一处）。**不要为「架构好看」把配置快照/单例槽位包成服务**。
 - **Agent Preset 作用域层** `ai/agent/ai-agent-preset.ts`：声明式 preset 归一化 + 每 agent 的扁平注册层（工具/提示/变量只对该 agent 可见，按 owner 撤销）。`createAgentScope` 当前无生产消费者（原语保留等真实需求），**不要为用而用**——可变注册层与「启动时固定、不能从会话内放宽」的快照原则互斥。
 - **回合插桩点** `ai/turn/ai-round-runner.ts`：`agent/pre-step` / `agent/request` / `agent/request-error` 三个 waterfall 点，插件可改写 scopeRoot / apiMessages / 错误文案。
 - **插件入口** `plugin/plugins.ts`：`return {apply(ctx)}` / `module.exports = {apply(ctx)}` / 纯脚本式 `cadt.xxx()` 三写法可共存；manifest `dependencies` 决定拓扑执行序（被依赖者先 apply），循环/缺依赖跳过该插件不阻断其余；`apply` 允许 async 但 5s 上限。
@@ -243,10 +246,12 @@ go build -o datalens.exe . && ./datalens.exe
 # 构建流程：npm run build → wails3 generate syso（图标/清单/版本资源）→ go build -tags production；
 # 自动优雅关闭运行中的实例，锁死时改名让路 datalens.running-old-*.exe、下次运行清理；
 # -SkipTest 跳过测试门 / -KeepRunning 不停实例 / -Devtools 带调试面板
+# 【交互入口，仅用户手动执行】AI 不直接跑，见「禁止操作（硬规则）」
 powershell -ExecutionPolicy Bypass -File tools/rebuild-exe.ps1
 
 # 构建安装包（双击入口 tools/build-installer.cmd；需 NSIS 3 + signtool；
 # 内部是前端构建 + syso + go build + 签名 + WebView2 引导器 + makensis + 验签，不跑测试门）
+# 【交互入口，仅用户手动执行】AI 不直接跑，见「禁止操作（硬规则）」
 powershell -ExecutionPolicy Bypass -File tools/build-installer.ps1
 
 # Go 测试

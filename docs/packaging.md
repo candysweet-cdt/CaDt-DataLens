@@ -54,10 +54,14 @@ node scripts/sync-version.mjs --check  # 只检查（不一致退出码 1）
 ## 3. 便携版
 
 ```powershell
+# 普通便携版（无 WebView2 开发者工具）
+tools\rebuild-exe.cmd
+
+# 带 WebView2 开发者工具的便携版（双击入口 tools\rebuild-exe-dev.cmd 等价于下行）
 powershell -ExecutionPolicy Bypass -File tools/rebuild-exe.ps1 -Devtools
 ```
 
-`-Devtools` 让生产版保留 WebView2 开发者工具（构建标签 `production,devtools`）；软件内“设置 → 开发者模式”开启后，帮助菜单会出现“开发者工具”。不加该参数时其余功能不受影响，但帮助菜单无法打开开发者工具。
+`-Devtools` 让生产版保留 WebView2 开发者工具（构建标签 `production,devtools`）；软件内“设置 → 开发者模式”开启后，调试控制台工具栏最右侧会出现开发者工具图标按钮。不加该参数时其余功能不受影响，但该按钮点击会提示当前构建未启用开发者工具（Wails 在 `production` 且无 `devtools` 标签时把 `OpenDevTools()` 编译成空操作，Go 侧 `devToolsSupported` 标记负责让它明确报错而不是静默无反应）。
 
 产物：`build/bin/CaDt-DataLens.exe`。发布时通常改名为 `datalens.exe`（程序内的 `datalens` PATH 命令、Agent Skill 文档都按这个文件名工作）。
 
