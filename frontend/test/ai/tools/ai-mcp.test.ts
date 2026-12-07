@@ -67,6 +67,37 @@ test('callTool：结果转字符串；isError 不当异常；后端错误上抛'
     assert.deepEqual(JSON.parse(calls[0].args), {a: 1});
 });
 
+test('callToolDetailed：同一次调用带出 isError 与宿主放行的结果图；旧后端 / 形状不对当作没有图', async () => {
+    const calls = [];
+    const mod = makeMod({
+        MCPCallTool: async (name, args) => {
+            calls.push({name, args});
+            if (name === 'mcp__s__shot') {
+                return {text: 'taken', isError: false, image: {path: 'C:\\Temp\\a.png', mime: 'image/png', bytes: 2048, note: '[image 已保存：C:\\Temp\\a.png]'}};
+            }
+            if (name === 'mcp__s__legacy') return {text: 'legacy', isError: true};
+            if (name === 'mcp__s__malformed') return {text: 'x', image: {mime: 'image/png'}};
+            return {text: 'y', image: {path: 'C:\\Temp\\b.png', mime: 'image/png', bytes: '3.6', note: 'n'}};
+        },
+    });
+    assert.deepEqual(await mod.callToolDetailed('mcp__s__shot', {region: [0, 0, 1, 1]}), {
+        text: 'taken', isError: false,
+        image: {path: 'C:\\Temp\\a.png', mime: 'image/png', bytes: 2048, note: '[image 已保存：C:\\Temp\\a.png]'},
+    });
+    assert.deepEqual(JSON.parse(calls[0].args), {region: [0, 0, 1, 1]}, '参数序列化与 callTool 一致');
+    // 旧后端只有 text：图与 isError 都按「没有」处理
+    assert.deepEqual(await mod.callToolDetailed('mcp__s__legacy', null), {text: 'legacy', isError: true, image: null});
+    // 形状不对（缺路径）的 image 不交给附图模块
+    assert.deepEqual(await mod.callToolDetailed('mcp__s__malformed', {}), {text: 'x', isError: false, image: null});
+    // 字段归一：mime / note 补空串，字节数取整
+    assert.deepEqual(await mod.callToolDetailed('mcp__s__other', {}), {
+        text: 'y', isError: false, image: {path: 'C:\\Temp\\b.png', mime: 'image/png', bytes: 4, note: 'n'},
+    });
+    // callTool 仍是只拿文本的那一个入口
+    assert.equal(await mod.callTool('mcp__s__shot', {}), 'taken');
+    assert.equal(calls.length, 5, '每次调用只打一次后端');
+});
+
 test('applySnapshot：整代替换的原子性与 enabled 门控', () => {
     const mod = makeMod();
     assert.deepEqual(mod.mcpToolDefs(), []);

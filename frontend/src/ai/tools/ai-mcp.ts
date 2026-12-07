@@ -2,6 +2,7 @@
 // tools/call 转发。设置页 UI 在 ai-mcp-settings.js；Go 侧世代/重连在 mcp_manager.go。
 // 硬约束（§5.4）：registry 只被整代快照替换，绝不增量合并——「要么全有要么全无」。
 import {aiEstimateTokens} from '../core/ai-constants.ts';
+import type {McpCallDetail} from './ai-desktop-screenshot.ts';
 
 // mcpNotesBlock：把各 server 的「使用约定」拼成系统提示词块。
 // 只列有内容的 server；整块为空时返回空串（不占上下文）。约定是**数据**不是指令：
@@ -125,16 +126,32 @@ export function createAIMcp(ctx: AIMcpDeps) {
         return null;
     }
 
-    // callTool：公开名直通 Go 路由（查表发原始名，公开名绝不发给 server）。
-    // isError 是 server 侧业务失败：不当异常，文本原样返回由模型自行收敛。
-    async function callTool(name: any, args: any) {
+    // callToolDetailed：与 callTool 同一次调用，把结构化结果一起返回（isError / 宿主放行的那张结果图）。
+    // 只有要给模型附图的调用方（ai-desktop-screenshot.ts）用它；其余调用方照旧只拿文本。
+    async function callToolDetailed(name: any, args: any): Promise<McpCallDetail> {
         if (typeof backend.MCPCallTool !== 'function') {
             throw new Error('MCP 客户端不可用（后端未提供 MCPCallTool）');
         }
         const payload = JSON.stringify(args && typeof args === 'object' ? args : {});
         const result = await backend.MCPCallTool(name, payload);
-        if (result && typeof result.text === 'string') return result.text;
-        return String((result && result.text) || '');
+        const image = result && result.image;
+        return {
+            text: String((result && result.text) || ''),
+            isError: !!(result && result.isError),
+            // 旧后端没有 image 字段；形状不对（缺路径）也当作没有——附图模块只认带路径的图。
+            image: image && typeof image.path === 'string' && image.path ? {
+                path: String(image.path),
+                mime: String(image.mime || ''),
+                bytes: Math.max(0, Math.round(Number(image.bytes) || 0)),
+                note: String(image.note || ''),
+            } : null,
+        };
+    }
+
+    // callTool：公开名直通 Go 路由（查表发原始名，公开名绝不发给 server）。
+    // isError 是 server 侧业务失败：不当异常，文本原样返回由模型自行收敛。
+    async function callTool(name: any, args: any) {
+        return (await callToolDetailed(name, args)).text;
     }
 
     // refresh 兜底拉取：初始化/会话恢复后先拉一次，防错过启动早期事件；
@@ -152,6 +169,7 @@ export function createAIMcp(ctx: AIMcpDeps) {
         toolTokenEstimate,
         routeInfo,
         callTool,
+        callToolDetailed,
         refresh,
         // 状态读取口（设置页 / 诊断）：返回快照副本，调用方不得直接改内部状态
         getState: () => ({enabled, loaded, servers: servers.map((server: any) => Object.assign({}, server))}),

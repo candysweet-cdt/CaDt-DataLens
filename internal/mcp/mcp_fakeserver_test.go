@@ -8,6 +8,7 @@ package mcp
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -128,6 +129,16 @@ func runFakeMCPServer(mode string) {
 				writeResult(msg.ID, map[string]any{
 					"content": []map[string]any{{"type": "text", "text": "boom: 业务失败"}},
 					"isError": true,
+				})
+			case "image":
+				// 文本 + 两张图：CallResult.Image 只收第一张（Screenshot / Snapshot 一次只返回一张）。
+				writeResult(msg.ID, map[string]any{
+					"content": []map[string]any{
+						{"type": "text", "text": "shot taken"},
+						{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString([]byte("fake-png"))},
+						{"type": "image", "mimeType": "image/gif", "data": base64.StdEncoding.EncodeToString([]byte("fake-gif"))},
+					},
+					"isError": false,
 				})
 			case "rpcerr":
 				writeError(msg.ID, -32000, "server 内部错误")

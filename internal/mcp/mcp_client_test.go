@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -133,6 +134,48 @@ func TestMCPClientCallIsError(t *testing.T) {
 	}
 	if !strings.Contains(result.Text, "boom") {
 		t.Fatalf("isError 结果文本应保留：%q", result.Text)
+	}
+}
+
+func TestMCPClientCallToolWithImage(t *testing.T) {
+	// 图落地到临时目录，不碰真实的 %TEMP%/CaDt-DataLens/mcp-images。
+	dir := t.TempDir()
+	client := newMCPClient("test-server", mcpTestServerConfig(t, "image", nil), Deps{
+		ImageSaver: func(mime string, data []byte) (string, error) {
+			path := filepath.Join(dir, mime[strings.Index(mime, "/")+1:]+".bin")
+			return path, os.WriteFile(path, data, 0o600)
+		},
+	})
+	if err := client.connect(context.Background()); err != nil {
+		t.Fatalf("connect 失败：%v", err)
+	}
+	t.Cleanup(func() { client.close() })
+
+	// 普通调用：两张图都落地、文本里两条提示，但不带结构化引用（宿主没放行时的形态）
+	plain, err := client.CallTool(context.Background(), "alpha", nil)
+	if err != nil {
+		t.Fatalf("callTool 失败：%v", err)
+	}
+	if plain.Image != nil {
+		t.Fatalf("CallTool 不该带结构化引用：%+v", plain.Image)
+	}
+	if !strings.Contains(plain.Text, "shot taken") || strings.Count(plain.Text, "[image 已保存：") != 2 {
+		t.Fatalf("两条落地提示都应留在文本里：%q", plain.Text)
+	}
+	// 放行后：引用只指向第一张，Note 是它在文本里那条提示的原文
+	withImage, err := client.CallToolWithImage(context.Background(), "alpha", nil)
+	if err != nil {
+		t.Fatalf("callToolWithImage 失败：%v", err)
+	}
+	ref := withImage.Image
+	if ref == nil || ref.Mime != "image/png" || ref.Bytes != len("fake-png") || !strings.HasSuffix(ref.Path, "png.bin") {
+		t.Fatalf("结构化引用应指向第一张图：%+v", ref)
+	}
+	if !strings.Contains(withImage.Text, ref.Note) {
+		t.Fatalf("Note 应能在结果文本里找到：text=%q note=%q", withImage.Text, ref.Note)
+	}
+	if saved, err := os.ReadFile(ref.Path); err != nil || string(saved) != "fake-png" {
+		t.Fatalf("引用的文件内容不对：err=%v data=%q", err, saved)
 	}
 }
 

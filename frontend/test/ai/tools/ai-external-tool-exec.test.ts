@@ -447,3 +447,96 @@ test('外部写入：ask 档用户取消生成时给的是「已停止」，不�
 
     assert.match(message, /已停止生成/);
 });
+
+// ---------- 截图直达模型（desktop-mcp-performance 三期） ----------
+
+const SHOT_DETAIL = () => ({
+    text: 'taken', isError: false,
+    image: {path: 'C:\\Temp\\a.png', mime: 'image/png', bytes: 10, note: 'n'},
+});
+
+/** 给 deps 接上结构化调用与附图模块；detail 可以是返回值，也可以是按调用计算的函数。 */
+function withAttach(deps: any, detail: any) {
+    const log: any[] = [];
+    deps.mcp.mod.callToolDetailed = async (name: string, args: unknown) => {
+        const value = typeof detail === 'function' ? detail(name, args) : detail;
+        return typeof value === 'string' ? {text: value, isError: false, image: null} : value;
+    };
+    deps.desktop.attachScreenshot = async (result: unknown, toolName: string, route: unknown, input: unknown, ctx: unknown) => {
+        log.push({result, toolName, route, input, ctx});
+        return '[画面已附上] ' + (result as any).text;
+    };
+    return log;
+}
+
+test('截图直达：桌面截图结果带图 → 经附图模块拿到最终文本，不再走只拿文本的 callTool', async () => {
+    const {deps, calls} = makeDeps();
+    const detail = SHOT_DETAIL();
+    const log = withAttach(deps, detail);
+    const ctx = {session: {id: 's'}, toolMessage: {id: 't'}};
+
+    const result = await createExternalToolExec(deps).invokeMcpToolWithApproval(DESKTOP_TOOL, {region: [0, 0, 1, 1]}, ctx);
+
+    assert.equal(result.ok, true);
+    assert.equal(result.text, '[画面已附上] taken');
+    assert.deepEqual(calls.mcpCall, [], '带图的结果不再调只拿文本的 callTool');
+    assert.equal(calls.mcpLog[0][3], 'ok', '活动留血栓常记成功');
+    assert.equal(log.length, 1);
+    assert.equal(log[0].result, detail, '附图模块拿到的是这次调用的结构化结果');
+    assert.equal(log[0].toolName, DESKTOP_TOOL);
+    assert.deepEqual(log[0].route, {server: 'srv'}, '路由信息原样交给附图模块（它按原始名复核）');
+    assert.deepEqual(log[0].input, {region: [0, 0, 1, 1]});
+    assert.equal(log[0].ctx, ctx, '会话与工具消息取自这次调用的上下文');
+});
+
+test('截图直达：结果没有图（Go 侧没放行 / 带 save_path）→ 只拿文本，不进附图模块', async () => {
+    const {deps} = makeDeps();
+    const log = withAttach(deps, {text: 'only path', isError: false, image: null});
+
+    const result = await createExternalToolExec(deps).invokeMcpToolWithApproval(DESKTOP_TOOL, {save_path: 'D:\\a.png'}, {session: {}});
+
+    assert.equal(result.text, 'only path');
+    assert.deepEqual(log, []);
+});
+
+test('截图直达：没接附图模块 / 没有 callToolDetailed / 不是桌面工具 → 与原先完全一样', async () => {
+    const run = async (deps: any, name: string) => {
+        const result = await createExternalToolExec(deps).invokeMcpToolWithApproval(name, {}, {session: {}});
+        return result.ok ? result.text : result.message;
+    };
+    // 没接附图模块：不该去走结构化调用
+    const noAttach: any = makeDeps();
+    noAttach.deps.mcp.mod.callToolDetailed = async () => {
+        throw new Error('没接附图模块时不该走结构化调用');
+    };
+    assert.equal(await run(noAttach.deps, DESKTOP_TOOL), 'mcp-result');
+    assert.equal(noAttach.calls.mcpCall.length, 1);
+
+    // 旧后端没有 callToolDetailed：不该附图
+    const legacy: any = makeDeps();
+    legacy.deps.desktop.attachScreenshot = async () => {
+        throw new Error('没有结构化调用时不该附图');
+    };
+    assert.equal(await run(legacy.deps, DESKTOP_TOOL), 'mcp-result');
+
+    // 不是桌面工具（别的 MCP server 的同名工具）：即使结果带图也不附
+    const other = makeDeps();
+    const log = withAttach(other.deps, SHOT_DETAIL());
+    assert.equal(await run(other.deps, 'mcp__srv__Screenshot'), 'mcp-result');
+    assert.deepEqual(log, []);
+    assert.equal(other.calls.mcpCall.length, 1);
+});
+
+test('截图直达：调用期间桌面授权被撤销 → 不附图（桌面闸在附图之前）', async () => {
+    let enabled = true;
+    const {deps} = makeDeps({desktopMod: {enabledOn: () => enabled, activeOn: () => true}});
+    const log = withAttach(deps, () => {
+        enabled = false; // 工具执行期间用户把桌面控制关了
+        return SHOT_DETAIL();
+    });
+
+    const result = await createExternalToolExec(deps).invokeMcpToolWithApproval(DESKTOP_TOOL, {}, {session: {}});
+
+    assert.equal(result.text, 'taken', '结果文本照给（里面只有路径），但不往会话里挂图');
+    assert.deepEqual(log, []);
+});

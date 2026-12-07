@@ -557,12 +557,14 @@ func (m *Manager) CallTool(publicName string, args json.RawMessage) (CallResult,
 	route, ok := m.routes[publicName]
 	var client *mcpClient
 	var env map[string]string
+	var cfg MCPServerConfig
 	state := ""
 	if ok {
 		if entry := m.servers[route.Server]; entry != nil {
 			client = entry.client
 			state = entry.status.State
 			env = entry.cfg.Env
+			cfg = entry.cfg
 		}
 	}
 	m.mu.Unlock()
@@ -575,7 +577,12 @@ func (m *Manager) CallTool(publicName string, args json.RawMessage) (CallResult,
 		}
 		return CallResult{}, fmt.Errorf("MCP server %s 未连接", route.Server)
 	}
-	result, err := client.CallTool(context.Background(), route.Raw, args)
+	// 宿主放行的那几类调用才把结果图带出来；其余调用照旧只在文本里给路径。
+	call := client.CallTool
+	if m.deps.imageToModel(cfg, route.Raw, args) {
+		call = client.CallToolWithImage
+	}
+	result, err := call(context.Background(), route.Raw, args)
 	if err != nil {
 		return CallResult{}, fmt.Errorf("%s", mcpRedactSecrets(env, err.Error()))
 	}

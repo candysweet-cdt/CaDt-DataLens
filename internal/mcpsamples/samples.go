@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"datalens/internal/appdata"
@@ -133,6 +134,17 @@ func mcpSamplePublicToolName(def mcpSampleDef) string {
 
 // ServerName 示例的服务器名与 ID 一致（都是合法 MCP 名）。
 func (d mcpSampleDef) ServerName() string { return d.ID }
+
+// ServerNames 返回内置示例注册的服务器名（= 示例 id），供配置诊断列出「同名会被用户配置盖掉」
+// 的那批名字——不需要构造一次 Samples 实例，也不碰 appdata。
+func ServerNames() []string {
+	out := make([]string, 0, len(mcpSampleDefs))
+	for _, def := range mcpSampleDefs {
+		out = append(out, def.ServerName())
+	}
+	sort.Strings(out)
+	return out
+}
 
 func mcpSampleCommandPreview(def mcpSampleDef, scriptPath string) string {
 	parts := []string{def.Command}

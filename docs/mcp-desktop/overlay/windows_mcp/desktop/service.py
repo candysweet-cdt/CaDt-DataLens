@@ -83,6 +83,30 @@ _SENDKEYS_SYNTAX_CHARS = set("{}()")
 _HTML_MEDIA_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 
 
+class LabelsNotIssued(ValueError):
+    labels_not_issued = True  # tools/input.py 据此原话转达，不套「找不到元素」
+
+    """A label-based action asked for a number the model was never shown (local patch 0.8.9+p5).
+
+    Element numbers are drawn on the annotated screenshot only. The Snapshot text lists names
+    and coordinates, not numbers, so a model working from that text has no label to pass — and
+    "label=0" typed as a guess resolves to the first interactive node of the window, which on a
+    title bar is the Close button. tools/snapshot.py marks a screenshot as issued; until then
+    Click / Type / Scroll / Move with label= are refused and nothing is done.
+    """
+
+
+def _labels_not_issued(label: object) -> str:
+    return (
+        f"Label {label} cannot be used: element numbers are only shown on an annotated screenshot "
+        "(Snapshot with use_vision=True, use_annotation left on), and no such screenshot is "
+        "current. A number you have not seen is a guess — on a title bar it can be the Close "
+        "button. Nothing was done. Use Find(window=<title>, query=<name>, exact=true, "
+        'action="click") for a control whose name you know, Click/Type with loc=[x,y] taken '
+        "from the Snapshot text, or take Snapshot(window=<title>, use_vision=True) first."
+    )
+
+
 def _shortcut_to_sendkeys(shortcut: str) -> str:
     """Translate "ctrl+shift+comma" style input into a SendKeys string.
 
@@ -113,6 +137,18 @@ def _snapshot_profile_enabled() -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _fast_window_lookup_enabled() -> bool:
+    """Find(window=…) may look its windows up by native title first (local patch 0.8.9+p5)."""
+    value = os.getenv("WINDOWS_MCP_FIND_FAST_WINDOW", "")
+    return value.strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _fast_window_selfcheck_enabled() -> bool:
+    """Diagnostics: also select through the full capture and log when the two disagree."""
+    value = os.getenv("WINDOWS_MCP_FIND_FAST_SELFCHECK", "")
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _escape_text_for_sendkeys(text: str) -> str:
     """Escape special characters so uia.SendKeys types them correctly."""
     result = []
@@ -137,6 +173,10 @@ class Desktop:
         self.encoding = getpreferredencoding()
         self.tree = Tree(self)
         self.desktop_state = None
+        self.labels_issued = False
+        self._lookup_windows: list[Window] = []
+        self._fast_window_stats = {"fast": 0, "fallback": 0, "mismatch": 0}
+        self._fast_window_reason = ""
 
     def get_state(
         self,
@@ -151,6 +191,7 @@ class Desktop:
         region: list[int] | tuple[int, ...] | None = None,
         max_image_size: Size | None = None,
         window_filter: str | None = None,
+        _resolved_windows: list[Window] | None = None,
     ) -> DesktopState:
         use_annotation = use_annotation is True or (
             isinstance(use_annotation, str) and use_annotation.lower() == "true"
@@ -189,15 +230,25 @@ class Desktop:
         )
         screenshot_region = self._rect_to_bounding_box(capture_rect) if capture_rect else None
 
-        # Fast path for Screenshot tool (use_ui_tree=False): skip window enumeration.
-        # UIAutomation calls (get_controls_handles / get_windows / get_active_window)
-        # can hang when an app is launching and not responding to WM messages.
-        if use_ui_tree:
-            controls_handles = self.get_controls_handles()  # Taskbar,Program Manager,Apps, Dialogs
-            windows, windows_handles = self.get_windows(controls_handles=controls_handles)  # Apps
-            active_window = self.get_active_window(windows=windows)  # Active Window
+        if _resolved_windows is not None:
+            # 免枚举定位（本地补丁 0.8.9+p5）：候选窗口已由调用方按原生标题筛好
+            # （见 _windows_by_native_title），这里不再枚举全桌面；下面的建树与裁剪
+            # 跟完整采集是同一段代码，同一个窗口得到的树因此完全一致。
+            controls_handles = [window.handle for window in _resolved_windows]
+            windows = []
+            windows_handles = set()
+            active_window = None
+            active_window_handle = None
+        elif use_ui_tree:
+            controls_handles, windows, windows_handles, active_window = self._window_candidates()
             active_window_handle = active_window.handle if active_window else None
+            # 本地补丁（0.8.9+p4）：记下取这份观察结果时的真实前台窗口（在 window_filter 改写
+            # active_window 之前），WaitFor 的快速路径据此判断观察结果是否已跨过一次窗口切换。
+            self._observed_foreground_handle = active_window_handle
         else:
+            # Fast path for Screenshot tool (use_ui_tree=False): skip window enumeration.
+            # UIAutomation calls (get_controls_handles / get_windows / get_active_window)
+            # can hang when an app is launching and not responding to WM messages.
             controls_handles = []
             windows = []
             windows_handles = set()
@@ -237,9 +288,10 @@ class Desktop:
                 raise ValueError(
                     f"window 不是合法的正则表达式：{window_filter}（{exc}）"
                 ) from exc
-            candidates = [active_window] if active_window is not None else []
-            candidates.extend(windows)
-            matched = [w for w in candidates if w is not None and pattern.search(w.name or "")]
+            if _resolved_windows is None:
+                matched = self._select_by_title(active_window, windows, pattern)
+            else:
+                matched = _resolved_windows
             if not matched:
                 raise ValueError(
                     f"没有标题匹配 {window_filter!r} 的窗口；先调 Snapshot() 看当前窗口列表"
@@ -387,6 +439,9 @@ class Desktop:
         else:
             screenshot = None
 
+        # 新的一份观察结果取代了旧的：元素编号要等带标注的截图发出去之后才算数
+        # （tools/snapshot.py 置 labels_issued，见 LabelsNotIssued）。
+        self.labels_issued = False
         self.desktop_state = DesktopState(
             active_window=active_window,
             windows=windows,
@@ -527,25 +582,30 @@ class Desktop:
             return False
 
     def _find_window_by_name(
-        self, name: str, refresh_state: bool = False
+        self,
+        name: str,
+        refresh_state: bool = False,
+        window_list: list[Window] | None = None,
     ) -> tuple["Window | None", str]:
         """Find a window by fuzzy name match. Returns (window, error_msg).
         If the returned window is None, error_msg describes the failure reason.
 
         If refresh_state is True, always list the windows again before searching;
-        otherwise do so only when desktop_state is absent or empty.
+        otherwise do so only when desktop_state is absent or empty. window_list
+        supplies the candidates directly (the windows a Find lookup just saw).
         """
-        if refresh_state or self.desktop_state is None or not self.desktop_state.windows:
-            # Matching a title needs only the top-level windows. get_state() would also walk
-            # the UI tree of every window, and one app that does not answer a UIA request
-            # can hold that walk for minutes (#577).
-            window_list, _ = self.get_windows()
-        else:
-            window_list = [
-                w
-                for w in [self.desktop_state.active_window] + (self.desktop_state.windows or [])
-                if w is not None
-            ]
+        if window_list is None:
+            if refresh_state or self.desktop_state is None or not self.desktop_state.windows:
+                # Matching a title needs only the top-level windows. get_state() would also walk
+                # the UI tree of every window, and one app that does not answer a UIA request
+                # can hold that walk for minutes (#577).
+                window_list, _ = self.get_windows()
+            else:
+                window_list = [
+                    w
+                    for w in [self.desktop_state.active_window] + (self.desktop_state.windows or [])
+                    if w is not None
+                ]
         if not window_list:
             return None, "No windows found on the desktop."
 
@@ -777,7 +837,13 @@ class Desktop:
         except Exception as e:
             logger.exception(f"Failed to bring window to top: {e}")
 
+    def _require_issued_labels(self, label: int) -> None:
+        # 本地补丁（0.8.9+p5）：编号只在带标注的截图发给模型之后才可用，见 LabelsNotIssued。
+        if self.desktop_state is None or not self.labels_issued:
+            raise LabelsNotIssued(_labels_not_issued(label))
+
     def get_coordinates_from_label(self, label: int) -> tuple[int, int]:
+        self._require_issued_labels(label)
         tree_state = self.desktop_state.tree_state
         if label < 0:
             raise IndexError(f"Label {label} out of range")
@@ -793,6 +859,7 @@ class Desktop:
 
     def get_coordinates_from_labels(self, labels: list[int]) -> list[tuple[int, int]]:
         """Resolve multiple UI element labels to screen coordinates in bulk."""
+        self._require_issued_labels(labels[0] if labels else 0)
         tree_state = self.desktop_state.tree_state
         interactive_nodes = tree_state.interactive_nodes
         scrollable_nodes = tree_state.scrollable_nodes
@@ -920,29 +987,43 @@ class Desktop:
                 pattern = re.compile(query, re.IGNORECASE)
             except re.error as exc:
                 raise ValueError(f"query 不是合法的正则表达式：{query}（{exc}）") from exc
-        state = self.get_state(
-            use_vision=False,
-            use_ui_tree=True,
-            use_dom=False,
-            use_annotation=False,
-            window_filter=window,
-        )
-        matches: list[TreeElementNode] = []
-        for node in state.tree_state.interactive_nodes:
-            name = (node.name or "").strip()
-            if not name:
-                continue
-            if pattern is not None:
-                hit = bool(pattern.search(name))
-            elif exact:
-                hit = name.casefold() == needles
-            else:
-                hit = needles in name.casefold()
-            if hit:
-                matches.append(node)
-                if len(matches) >= limit:
-                    break
-        return matches, bool(state.tree_state.truncated)
+        # 本地补丁（0.8.9+p5）：这次查找只是替模型「看一眼」，不换掉它手里的观察结果——
+        # 上一份带标注快照的元素编号在查找之后照常可用。带 window= 时先按原生标题找窗口
+        # （_fast_window_candidates），省掉全桌面窗口枚举；找不到或拿不准就走完整采集。
+        saved = (self.desktop_state, self._observed_foreground_handle, self.labels_issued)
+        try:
+            state = self.get_state(
+                use_vision=False,
+                use_ui_tree=True,
+                use_dom=False,
+                use_annotation=False,
+                window_filter=window,
+                _resolved_windows=self._fast_window_candidates(window),
+            )
+            matches: list[TreeElementNode] = []
+            for node in state.tree_state.interactive_nodes:
+                name = (node.name or "").strip()
+                if not name:
+                    continue
+                if pattern is not None:
+                    hit = bool(pattern.search(name))
+                elif exact:
+                    hit = name.casefold() == needles
+                else:
+                    hit = needles in name.casefold()
+                if hit:
+                    matches.append(node)
+                    if len(matches) >= limit:
+                        break
+            truncated = bool(state.tree_state.truncated)
+        finally:
+            self.desktop_state, self._observed_foreground_handle, self.labels_issued = saved
+        # find.py 随后的 activate_element 要把目标窗口提到前台：给它这次查找看到的窗口，
+        # 免得拿恢复后的旧观察结果去找（旧快照里未必有这个窗口）。
+        self._lookup_windows = [
+            window for window in [state.active_window, *(state.windows or [])] if window is not None
+        ]
+        return matches, truncated
 
     _SHELL_WINDOW_NAMES = frozenset(
         {"任务栏", "Taskbar", "桌面", "Desktop", "Program Manager", "Windows 输入体验"}
@@ -961,7 +1042,9 @@ class Desktop:
         activated = False
         if node.window_name and node.window_name not in self._SHELL_WINDOW_NAMES:
             try:
-                window, _reason = self._find_window_by_name(node.window_name)
+                window, _reason = self._find_window_by_name(
+                    node.window_name, window_list=self._lookup_windows
+                )
                 handle = getattr(window, "handle", None)
                 if handle and handle != win32gui.GetForegroundWindow():
                     self.bring_window_to_top(handle)
@@ -975,6 +1058,88 @@ class Desktop:
         return f"clicked {node.name!r} at ({x},{y})" + (
             " (window brought to front first)" if activated else ""
         )
+
+    # --- 本地补丁（0.8.9+p4）：WaitFor(active_window) 的取标题入口 ---------------------
+    # 等某个窗口切到前台时，判定只用到前台窗口的标题，上游却每轮走一遍完整的 get_state()
+    # （枚举全桌面窗口、逐个读 UIA 元数据、建树）。下面两个方法只读前台窗口本身；调用方与
+    # 分层规则见 tools/input.py 的 _poll_active_window。
+
+    def probe_foreground_title(self) -> tuple[int | None, str, bool]:
+        """The foreground window as Win32 sees it: ``(handle, title, changing)``.
+
+        No UI Automation, no window enumeration, so it stays fast and cannot be
+        held up by a window that is still launching. ``handle`` is None when
+        there is no foreground window to report — a NULL handle, the desktop
+        (``Progman``), or a process on the exclusion list — which are the same
+        cases in which get_active_window() reports no active window. A window
+        that has a handle but an empty title is not a "no": such a window may
+        still carry a UIA name. ``changing`` is True when the foreground handle
+        moved between the two reads bracketing the title, so the title cannot
+        be attributed to either window with certainty.
+        """
+        first = win32gui.GetForegroundWindow()
+        if not first:
+            return None, "", False
+        title = win32gui.GetWindowText(first)
+        changing = win32gui.GetForegroundWindow() != first
+        if not changing and self._foreground_is_ignored(first):
+            return None, "", False
+        return first, title, changing
+
+    def _foreground_is_ignored(self, handle: int) -> bool:
+        """The rules get_foreground_window() applies, answered without UIA."""
+        try:
+            if win32gui.GetClassName(handle) == "Progman":
+                return True
+        except Exception:
+            # 窗口在两次调用之间消失了：当作普通窗口，交给下一轮轮询。
+            return False
+        excluded_processes = _excluded_process_names()
+        if excluded_processes:
+            process_name = _window_process_name(handle)
+            if process_name and process_name.casefold() in excluded_processes:
+                return True
+        return False
+
+    def get_active_window_name(self) -> str | None:
+        """The foreground window's name alone: no window enumeration, no tree.
+
+        This is the value ``get_state().active_window.name`` carries. A full
+        capture hands get_active_window() the enumerated window list; an empty
+        list makes it go straight to the foreground element, so the name, the
+        retry on a transient NULL foreground and the "no active window" rules
+        are those of a full capture at a fraction of its cost. Returns None
+        when there is no active window.
+        """
+        active_window = self.get_active_window(windows=[])
+        return active_window.name if active_window is not None else None
+
+    # 取上一份观察结果时的真实前台窗口（get_state 写入）；None 也表示「前台是桌面或为空」。
+    _observed_foreground_handle: int | None = None
+
+    def drop_stale_observation(self) -> bool:
+        """Drop the last observation when the foreground window changed since it was taken.
+
+        WaitFor(active_window) no longer rebuilds the tree (see tools/input.py),
+        so the labels of the previous Snapshot stay in place. If the foreground
+        moved to another window in the meantime, those labels belong to a
+        different window: a click by label would land on whatever now covers
+        those coordinates. Drop the observation instead — label-based tools then
+        answer "call Snapshot first" — and tell the caller so it can tell the
+        model. The observation is kept when the foreground is unchanged (or
+        momentarily NULL, which proves nothing), so Snapshot → WaitFor →
+        Click(label=…) still works in one go. Returns whether it was dropped.
+        """
+        if self.desktop_state is None:
+            return False
+        try:
+            handle = win32gui.GetForegroundWindow()
+        except Exception:
+            return False
+        if not handle or handle == self._observed_foreground_handle:
+            return False
+        self.desktop_state = None
+        return True
 
     # Strings longer than this typed via clipboard paste instead of
     # per-key SendKeys. SendKeys at high cadence loses keystrokes on
@@ -1707,6 +1872,166 @@ class Desktop:
                 return current
             current = parent
 
+    # --- 本地补丁（0.8.9+p5）：按标题找窗口不再枚举全桌面 -----------------------------
+    # 完整采集先对全桌面每个候选窗口读一遍 UIA 元数据（排除进程 / 类型 / WindowPattern /
+    # 标题 / 进程 / 浏览器判定），实测 12 个应用窗口约 65–75 ms；Find 带 window= 时绝大多数
+    # 只关心标题已知的那一两个窗口。这里改用原生标题（EnumWindows + GetWindowText，不到
+    # 1 ms）先筛出候选，只对候选读 UIA 元数据，筛选规则与 get_windows() 是同一段代码；
+    # 之后仍走 get_state() 的同一段建树与裁剪，所以同一个窗口得到的树完全一致。
+    # 任何一处对不上就返回 None，由调用方走原来的完整采集——宁慢勿错：
+    #   · 候选的 UIA 名称与原生标题不同（完整采集按 UIA 名称匹配）；
+    #   · 碰到「原生标题为空、但样式上可能是应用窗口」的窗口（它可能带着匹配的 UIA 名称）。
+    # 看不见的一种情况：某个窗口原生标题不匹配、UIA 名称却匹配，且排在目标前面。找不到
+    # 候选时照样回退完整采集；WINDOWS_MCP_FIND_FAST_SELFCHECK=1 时两条路径都走一遍，
+    # 选窗不一致记进日志（只记句柄，不记标题）。WINDOWS_MCP_FIND_FAST_WINDOW=0 关掉快路径。
+    _WS_MINIMIZEBOX = 0x00020000
+    _WS_MAXIMIZEBOX = 0x00010000
+
+    def _window_candidates(self) -> tuple[list[int], list[Window], set[int], Window | None]:
+        """The desktop as a full capture sees it: handles in z-order, the windows among them, the active window."""
+        controls_handles = self.get_controls_handles()  # Taskbar,Program Manager,Apps, Dialogs
+        windows, windows_handles = self.get_windows(controls_handles=controls_handles)  # Apps
+        active_window = self.get_active_window(windows=windows)  # Active Window
+        return controls_handles, windows, windows_handles, active_window
+
+    def _fast_window_candidates(self, window_filter: str | None) -> list[Window] | None:
+        """Windows for a window filter found by native title; None means run the full capture."""
+        if not window_filter or not _fast_window_lookup_enabled():
+            return None
+        try:
+            pattern = re.compile(window_filter, re.IGNORECASE)
+        except re.error:
+            return None  # 完整采集会报出同一条「不是合法的正则表达式」
+        self._fast_window_reason = ""
+        try:
+            resolved = self._windows_by_native_title(pattern)
+        except Exception:
+            logger.debug("Fast window lookup failed; using the full capture", exc_info=True)
+            resolved = None
+            self._fast_window_reason = "error"
+        if _fast_window_selfcheck_enabled():
+            self._selfcheck_fast_window(pattern, resolved)
+        if resolved:
+            self._fast_window_stats["fast"] += 1
+        else:
+            self._fast_window_stats["fallback"] += 1
+        logger.info(
+            "Find window lookup: path=%s reason=%s candidates=%s stats=%s",
+            "fast" if resolved else "fallback",
+            self._fast_window_reason or "-",
+            [window.handle for window in resolved or []],
+            self._fast_window_stats,
+        )
+        return resolved or None
+
+    def _windows_by_native_title(self, pattern: re.Pattern) -> list[Window] | None:
+        """Windows whose native title matches *pattern*, in the order a full capture considers them.
+
+        UIA metadata is read only for handles whose native title matched (and the foreground
+        window). None whenever the selection could differ from the full capture, or when nothing
+        matched; the reason is left in ``_fast_window_reason`` for the log.
+        """
+        handles = self.get_controls_handles()
+        excluded_processes = _excluded_process_names()
+        foreground = win32gui.GetForegroundWindow()
+        if foreground and self._foreground_is_ignored(foreground):
+            # 与 get_active_window() 同一口径：桌面前台、排除进程都算「没有活动窗口」。
+            foreground = 0
+        # 完整采集的候选顺序是「活动窗口在前，其余按 Z 序」。
+        ordered = ([foreground] if foreground else []) + [
+            handle for handle in handles if handle != foreground
+        ]
+        matched: list[Window] = []
+        for handle in ordered:
+            if excluded_processes:
+                process_name = _window_process_name(handle)
+                if process_name and process_name.casefold() in excluded_processes:
+                    continue
+            try:
+                title = win32gui.GetWindowText(handle)
+            except Exception:
+                continue  # 窗口刚关掉
+            if not pattern.search(title):
+                if not title.strip() and self._window_could_carry_a_name(handle):
+                    self._fast_window_reason = "untitled-app-window"
+                    return None
+                continue
+            if handle == foreground:
+                # 与 get_active_window() 的两个分支一一对应：前台窗口在清单里就按清单的规则筛，
+                # 不在清单里（或筛掉了）就直接由前台元素构造。
+                window = (
+                    self._window_from_handle(handle, excluded_processes, handles.index(handle))
+                    if handle in handles
+                    else None
+                )
+                if window is None:
+                    window = self.get_active_window(windows=[])
+            else:
+                window = self._window_from_handle(
+                    handle, excluded_processes, handles.index(handle)
+                )
+            if window is None or window.handle != handle:
+                if window is None and handle != foreground:
+                    continue  # 完整采集同样会把它筛掉
+                # 等前台元素重试的功夫前台换了窗口：这次说不准。
+                self._fast_window_reason = "foreground-changed"
+                return None
+            if (window.name or "") != title:
+                self._fast_window_reason = "uia-name-differs"
+                return None
+            matched.append(window)
+        # 一个都没匹配到同样是「说不准」，交给完整采集去报「没有标题匹配的窗口」。
+        return matched or None
+
+    @staticmethod
+    def _select_by_title(active_window: Window | None, windows: list[Window], pattern: re.Pattern) -> list[Window]:
+        """The windows a title filter picks from a capture, in get_state()'s order: the active window
+        first, then the rest in z-order. get_state() and the fast-lookup self-check both go through
+        here, so the two sides of the comparison cannot drift apart."""
+        rest = list(windows)
+        if active_window is not None and active_window in rest:
+            rest.remove(active_window)
+        candidates = ([active_window] if active_window is not None else []) + rest
+        return [window for window in candidates if window is not None and pattern.search(window.name or "")]
+
+    def _window_could_carry_a_name(self, handle: int) -> bool:
+        """A window with no native title that may still count as an app window in the full capture.
+
+        WindowPattern.CanMinimize / CanMaximize follow the WS_MINIMIZEBOX / WS_MAXIMIZEBOX
+        styles, which popup, tool and shell windows do not carry. Such a window is left out by
+        get_windows() whatever its UIA name, so it cannot change which window is selected.
+        """
+        try:
+            style = win32gui.GetWindowLong(handle, win32con.GWL_STYLE)
+        except Exception:
+            return True
+        return bool(style & self._WS_MINIMIZEBOX and style & self._WS_MAXIMIZEBOX)
+
+    def _selfcheck_fast_window(self, pattern: re.Pattern, resolved: list[Window] | None) -> None:
+        """Diagnostics: pick the same windows through the full capture and compare.
+
+        A fallback (resolved is None) is not a mismatch: the full capture's answer is the one used.
+        """
+        if resolved is None:
+            logger.info("Find window self-check: skipped (fallback)")
+            return
+        try:
+            _handles, windows, _window_handles, active_window = self._window_candidates()
+            # 与 get_state() 同一段筛选：活动窗口排最前，且在 windows 里只算一次。
+            full = self._select_by_title(active_window, windows, pattern)
+        except Exception:
+            logger.warning("Fast window self-check could not run", exc_info=True)
+            return
+        fast_handles = [window.handle for window in resolved or []]
+        full_handles = [window.handle for window in full]
+        if fast_handles == full_handles:
+            logger.info("Find window self-check: match fast=%s", fast_handles)
+            return
+        self._fast_window_stats["mismatch"] += 1
+        logger.warning(
+            "Find window self-check: MISMATCH fast=%s full=%s", fast_handles, full_handles
+        )
+
     def get_windows(
         self, controls_handles: list[int] | None = None
     ) -> tuple[list[Window], set[int]]:
@@ -1717,56 +2042,66 @@ class Desktop:
                 controls_handles = self.get_controls_handles()
             excluded_processes = _excluded_process_names()
             for depth, hwnd in enumerate(controls_handles):
-                if excluded_processes:
-                    process_name = _window_process_name(hwnd)
-                    if process_name and process_name.casefold() in excluded_processes:
-                        continue
-                try:
-                    child = uia.ControlFromHandle(hwnd)
-                except Exception:
+                window = self._window_from_handle(hwnd, excluded_processes, depth)
+                if window is None:
                     continue
-
-                # Filter out Overlays (e.g. NVIDIA, Steam)
-                if self.is_overlay_window(child):
-                    continue
-
-                if isinstance(child, (uia.WindowControl, uia.PaneControl)):
-                    window_pattern = child.GetPattern(uia.PatternId.WindowPattern)
-                    if window_pattern is None:
-                        continue
-
-                    if window_pattern.CanMinimize and window_pattern.CanMaximize:
-                        status = self.get_window_status(child)
-
-                        bounding_rect = child.BoundingRectangle
-                        if bounding_rect.isempty() and status != Status.MINIMIZED:
-                            continue
-
-                        windows.append(
-                            Window(
-                                **{
-                                    "name": child.Name,
-                                    "depth": depth,
-                                    "status": status,
-                                    "bounding_box": BoundingBox(
-                                        left=bounding_rect.left,
-                                        top=bounding_rect.top,
-                                        right=bounding_rect.right,
-                                        bottom=bounding_rect.bottom,
-                                        width=bounding_rect.width(),
-                                        height=bounding_rect.height(),
-                                    ),
-                                    "handle": child.NativeWindowHandle,
-                                    "process_id": child.ProcessId,
-                                    "is_browser": self.is_window_browser(child),
-                                }
-                            )
-                        )
-                        window_handles.add(child.NativeWindowHandle)
+                windows.append(window)
+                window_handles.add(window.handle)
         except Exception as ex:
             logger.error(f"Error in get_windows: {ex}")
             windows = []
         return windows, window_handles
+
+    def _window_from_handle(self, handle: int, excluded_processes: set[str], depth: int) -> Window | None:
+        """One enumerated handle as a Window, or None when get_windows() leaves it out.
+
+        These are get_windows()' own rules, kept in one place: the fast title lookup
+        (_windows_by_native_title) has to accept and reject exactly the same windows.
+        """
+        if excluded_processes:
+            process_name = _window_process_name(handle)
+            if process_name and process_name.casefold() in excluded_processes:
+                return None
+        try:
+            child = uia.ControlFromHandle(handle)
+        except Exception:
+            return None
+
+        # Filter out Overlays (e.g. NVIDIA, Steam)
+        if self.is_overlay_window(child):
+            return None
+
+        if isinstance(child, (uia.WindowControl, uia.PaneControl)):
+            window_pattern = child.GetPattern(uia.PatternId.WindowPattern)
+            if window_pattern is None:
+                return None
+
+            if window_pattern.CanMinimize and window_pattern.CanMaximize:
+                status = self.get_window_status(child)
+
+                bounding_rect = child.BoundingRectangle
+                if bounding_rect.isempty() and status != Status.MINIMIZED:
+                    return None
+
+                return Window(
+                    **{
+                        "name": child.Name,
+                        "depth": depth,
+                        "status": status,
+                        "bounding_box": BoundingBox(
+                            left=bounding_rect.left,
+                            top=bounding_rect.top,
+                            right=bounding_rect.right,
+                            bottom=bounding_rect.bottom,
+                            width=bounding_rect.width(),
+                            height=bounding_rect.height(),
+                        ),
+                        "handle": child.NativeWindowHandle,
+                        "process_id": child.ProcessId,
+                        "is_browser": self.is_window_browser(child),
+                    }
+                )
+        return None
 
     def get_screen_size(self) -> Size:
         width, height = uia.GetVirtualScreenSize()

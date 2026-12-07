@@ -10,6 +10,7 @@ import (
 	"embed"
 
 	"datalens/internal/desktopmcp"
+	"datalens/internal/gitguard"
 	"datalens/internal/mcp"
 	"datalens/internal/mcpsamples"
 	"datalens/internal/skills"
@@ -27,11 +28,20 @@ var mcpSampleFS embed.FS
 
 // ---- 内置桌面控制组件（原 desktop_mcp.go）----
 
-//go:embed docs/mcp-desktop/windows_mcp-0.8.9+p3-py3-none-any.whl
+//go:embed docs/mcp-desktop/windows_mcp-0.8.9+p5-py3-none-any.whl
 var desktopMcpFS embed.FS
+
+// ---- 内置 Git 守卫脚本（与四个 harness 共用同一份规则真源）----
+
+//go:embed tools/hooks/git-guard.mjs
+var gitGuardFS embed.FS
 
 func init() {
 	skills.Embedded = skillAssets
+
+	// Git 守卫脚本：AI 的 run_command / background_command 起进程前跑它（gitguard_app.go）。
+	// 释放在 <appdata>/guards/ 由引擎按内容比对自愈，所以这里只给只读资源，不管落盘时机。
+	gitguard.Embedded = gitGuardFS
 
 	mcpsamples.Embedded = mcpSampleFS
 	// 启动前自愈在 prepareMCPServers 里组合注入（与内置桌面 wheel 共用一个

@@ -24,8 +24,11 @@ const (
 	mcpMaxListPages    = 20        // 分页上限：游标死循环的 server 按截断处理，不挂死
 	mcpMaxProbeTools   = 512       // 探测工具名上限：firehose server 不至于把面板撑爆
 	mcpResultMaxBytes  = 256 << 10 // 单次调用结果截断：防一次查询打爆上下文
-	mcpWaitPipeDelay   = 3 * time.Second
-	mcpCloseForceWait  = 3 * time.Second
+	// 允许直接进对话的结果图上限（原始字节）。前端对单张图的预算是 4 MiB 的 Base64（约 3 MiB
+	// 原始数据），超了在那边也会被丢掉；这里先拦一道，超限的图照旧只在文本里给路径。
+	mcpImageToModelMaxBytes = 3 << 20
+	mcpWaitPipeDelay        = 3 * time.Second
+	mcpCloseForceWait       = 3 * time.Second
 )
 
 type mcpToolAnnotations struct {
@@ -250,26 +253,50 @@ func (c *mcpClient) onNotification(msg *rpcMessage) {
 type CallResult struct {
 	Text    string `json:"text"`
 	IsError bool   `json:"isError"`
+	// Image 是结果里落了地、且宿主判定可以直接给模型看的那张图（判定在 Deps.ImageToModel）；
+	// 没有图、或宿主没放行时为空，前端照旧只拿文本里的路径。
+	Image *ImageRef `json:"image,omitempty"`
 }
 
-// formatImageContent 把一条 image content 转成给模型看的文本。
+// ImageRef 是一张已落地的结果图。Path / Mime / Bytes 与落盘文件一致；Note 是它在 Text 里
+// 那条提示的原文——附了图就把它换成一句更短的说明，模型不会再多调一次 read_image。
+type ImageRef struct {
+	Path  string `json:"path"`
+	Mime  string `json:"mime"`
+	Bytes int    `json:"bytes"`
+	Note  string `json:"note"`
+}
+
+// saveImageContent 把一条 image content 落地，返回给模型看的文本与落地信息（没落地成功为 nil）。
 // 抽成函数是为了能测三态：落地成功 / saver 报错 / 无内容。
-func (c *mcpClient) formatImageContent(mime, dataBase64 string) string {
+func (c *mcpClient) saveImageContent(mime, dataBase64 string) (string, *ImageRef) {
 	if dataBase64 == "" {
-		return fmt.Sprintf("[image: %s，内容为空]", mime)
+		return fmt.Sprintf("[image: %s，内容为空]", mime), nil
 	}
 	raw, err := base64.StdEncoding.DecodeString(dataBase64)
 	if err == nil {
 		if path, saveErr := c.deps.imageSaver()(mime, raw); saveErr == nil && path != "" {
-			return fmt.Sprintf("[image 已保存：%s（用 read_image 查看这张图；%s，%d KB）]", path, mime, len(raw)/1024)
+			note := fmt.Sprintf("[image 已保存：%s（用 read_image 查看这张图；%s，%d KB）]", path, mime, len(raw)/1024)
+			return note, &ImageRef{Path: path, Mime: mime, Bytes: len(raw), Note: note}
 		}
 	}
-	return fmt.Sprintf("[image: %s，base64 %d 字符（未能落地为文件，无法查看画面）]", mime, len(dataBase64))
+	return fmt.Sprintf("[image: %s，base64 %d 字符（未能落地为文件，无法查看画面）]", mime, len(dataBase64)), nil
+}
+
+func (c *mcpClient) formatImageContent(mime, dataBase64 string) string {
+	text, _ := c.saveImageContent(mime, dataBase64)
+	return text
+}
+
+// imageRefToModel 判断一张落了地的图能否进 CallResult.Image：只收 image/*，且不超过单图预算。
+func imageRefToModel(ref *ImageRef) bool {
+	return ref != nil && strings.HasPrefix(ref.Mime, "image/") && ref.Bytes <= mcpImageToModelMaxBytes
 }
 
 // callTool 转发一次工具调用（只发原始名，公开名绝不发给 server）。
 // RPC 层错误返回 error；server 侧的业务失败走 IsError（isError 结果不当异常）。
-func (c *mcpClient) CallTool(ctx context.Context, rawName string, args json.RawMessage) (CallResult, error) {
+// keepImage 为真时把结果里第一张落了地的 image/* 图放进 CallResult.Image。
+func (c *mcpClient) callTool(ctx context.Context, rawName string, args json.RawMessage, keepImage bool) (CallResult, error) {
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
 	}
@@ -293,6 +320,7 @@ func (c *mcpClient) CallTool(ctx context.Context, rawName string, args json.RawM
 		return CallResult{}, fmt.Errorf("tools/call 响应解析失败：%w", err)
 	}
 	var b strings.Builder
+	var image *ImageRef
 	for _, item := range resp.Content {
 		if b.Len() > 0 {
 			b.WriteString("\n")
@@ -301,14 +329,29 @@ func (c *mcpClient) CallTool(ctx context.Context, rawName string, args json.RawM
 		case "", "text":
 			b.WriteString(item.Text)
 		case "image":
-			b.WriteString(c.formatImageContent(item.MimeType, item.Data))
+			text, ref := c.saveImageContent(item.MimeType, item.Data)
+			b.WriteString(text)
+			// 只认第一张：Screenshot / Snapshot 一次只返回一张，多张时取哪张都说不清，宁可不给。
+			if keepImage && image == nil && imageRefToModel(ref) {
+				image = ref
+			}
 		case "audio":
 			b.WriteString(fmt.Sprintf("[audio: %s，base64 %d 字符]", item.MimeType, len(item.Data)))
 		default:
 			b.WriteString(fmt.Sprintf("[%s 内容略]", item.Type))
 		}
 	}
-	return CallResult{Text: mcpTruncateText(b.String(), mcpResultMaxBytes), IsError: resp.IsError}, nil
+	return CallResult{Text: mcpTruncateText(b.String(), mcpResultMaxBytes), IsError: resp.IsError, Image: image}, nil
+}
+
+// CallTool 转发一次工具调用；结果里的图只在文本里给路径（模型自己调 read_image）。
+func (c *mcpClient) CallTool(ctx context.Context, rawName string, args json.RawMessage) (CallResult, error) {
+	return c.callTool(ctx, rawName, args, false)
+}
+
+// CallToolWithImage 同 CallTool，另把结果里落了地的第一张图放进 CallResult.Image（见 Deps.ImageToModel）。
+func (c *mcpClient) CallToolWithImage(ctx context.Context, rawName string, args json.RawMessage) (CallResult, error) {
+	return c.callTool(ctx, rawName, args, true)
 }
 
 // mcpTruncateText 按字节截断但不截断 UTF-8 码点，并注明截断。

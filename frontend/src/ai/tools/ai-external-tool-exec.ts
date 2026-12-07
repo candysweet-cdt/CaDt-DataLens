@@ -21,6 +21,7 @@
 import {matchCommandRule} from '../security/ai-command-rules.ts';
 import {decidePermission} from '../security/ai-permissions.ts';
 import {isDesktopToolName} from './ai-desktop-control.ts';
+import type {McpCallDetail} from './ai-desktop-screenshot.ts';
 import {withCtx, pluginCtxBase, PLUGIN_CTX_ORIGINS} from '../../plugin/context/plugin-ctx.ts';
 
 // decidePermission 的入参是本域权限链的真源（scope 的四档联合 / rules 的桶结构）——
@@ -61,6 +62,8 @@ export type ExternalToolExecDeps = {
         mod: {
             routeInfo: (publicName: string) => unknown;
             callTool: (name: string, args: unknown) => Promise<string>;
+            /** 同一次调用连结构化结果一起返回（宿主放行的结果图）；旧后端 / 没接时为空，退回 callTool。 */
+            callToolDetailed?: (name: string, args: unknown) => Promise<McpCallDetail>;
         };
         /** MCP 调用留痕（只记结构不记值）。 */
         logActivity: (route: unknown, name: string, input: unknown, status: string, ms: number) => void;
@@ -86,6 +89,11 @@ export type ExternalToolExecDeps = {
             enabledOn: (session: unknown) => boolean;
             activeOn: (session: unknown) => boolean;
         };
+        /**
+         * 截图直达模型（ai-desktop-screenshot.ts）：结果带宿主放行的图时把它附进对话，
+         * 返回最终给模型的文本。没接时结果里只有路径（模型自己调 read_image）。
+         */
+        attachScreenshot?: (result: McpCallDetail, toolName: string, route: unknown, input: unknown, ctx: any) => Promise<string>;
     };
     /** 子代理通知投递。 */
     deliverAgentNotice: (session: unknown, notice: unknown) => {ok?: boolean} | null | undefined;
@@ -115,6 +123,21 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
                 + '下一轮请求即可调用；任务结束记得 action=exit 交还控制权。';
         }
         return null;
+    }
+
+    // 调用 MCP 工具并返回最终给模型的文本。截图直达模型（desktop-mcp-performance 三期）：内置桌面的
+    // Screenshot / Snapshot 结果带结构化图引用时，由附图模块走 read_image 同一条授权与归一化链把
+    // 画面挂到工具批次之后，并把文本里的「用 read_image 查看」换成「画面已附上」。其余调用、旧后端、
+    // 没接附图模块时与原先完全一样（结果里只有路径）。附图前再过一次桌面闸：授权在调用期间被
+    // 撤销时不往会话里挂图。
+    async function callMcpTool(name: string, input: any, ctx: any, route: unknown) {
+        const attach = desktop.attachScreenshot;
+        if (!attach || !isDesktopToolName(name) || typeof mcp.mod.callToolDetailed !== 'function') {
+            return mcp.mod.callTool(name, input);
+        }
+        const result = await mcp.mod.callToolDetailed(name, input);
+        if (!result.image || desktopDispatchGate(name, ctx && ctx.session)) return result.text;
+        return attach(result, name, route, input, ctx);
     }
 
     async function invokeMcpToolWithApproval(name: string, input: any, ctx: any, approvalText?: string) {
@@ -161,7 +184,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         const startedAt = Date.now();
         const route = mcp.mod.routeInfo(name);
         try {
-            const text = await mcp.mod.callTool(name, input);
+            const text = await callMcpTool(name, input, ctx, route);
             mcp.logActivity(route, name, input, 'ok', Date.now() - startedAt);
             return {ok: true, text};
         } catch (e) {

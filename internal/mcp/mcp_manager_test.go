@@ -3,7 +3,9 @@
 package mcp
 
 import (
+	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -269,5 +271,55 @@ func TestMCPManagerRawToolsForPanel(t *testing.T) {
 	}
 	if _, err := mgr.RawToolsForPanel("nope"); err == nil {
 		t.Fatal("不存在的 server 应报错")
+	}
+}
+
+func TestMCPManagerCallToolImageGate(t *testing.T) {
+	// 图落地到临时目录，不碰真实的 %TEMP%/CaDt-DataLens/mcp-images。
+	dir := t.TempDir()
+	saver := func(mime string, data []byte) (string, error) {
+		path := filepath.Join(dir, "shot.bin")
+		return path, os.WriteFile(path, data, 0o600)
+	}
+	// 宿主没注入判定（旧宿主 / 不放行）：结果照旧只在文本里给路径。
+	plain := NewManager(func(string, any) {}, Deps{ImageSaver: saver})
+	plain.policy = mcpReconnectPolicy{Enabled: true, InitialDelayMs: 10, MaxDelayMs: 20, MaxAttempts: 3}
+	defer plain.CloseAll()
+	plain.ApplyConfig(mcpManagerTestConfig(t, "image", []string{"alpha"}))
+	plain.LazyStartAll()
+	mcpWaitFor(t, 10*time.Second, func() bool { return plain.Snapshot().Servers[0].State == "connected" }, "未放行的 manager 连接超时")
+	if res, err := plain.CallTool("mcp__fake__alpha", nil); err != nil || res.Image != nil {
+		t.Fatalf("没注入 ImageToModel 时不该带结构化引用：err=%v image=%+v", err, res.Image)
+	}
+
+	// 宿主放行 alpha：判定函数拿到的必须是这一行的配置、原始名与原始参数。
+	var asked []string
+	mgr := NewManager(func(string, any) {}, Deps{ImageSaver: saver, ImageToModel: func(cfg MCPServerConfig, rawName string, args json.RawMessage) bool {
+		asked = append(asked, cfg.Env["MCP_FAKE_SERVER"]+"|"+rawName+"|"+string(args))
+		return rawName == "alpha"
+	}})
+	mgr.policy = mcpReconnectPolicy{Enabled: true, InitialDelayMs: 10, MaxDelayMs: 20, MaxAttempts: 3}
+	defer mgr.CloseAll()
+	mgr.ApplyConfig(mcpManagerTestConfig(t, "image", []string{"alpha", "beta"}))
+	mgr.LazyStartAll()
+	mcpWaitFor(t, 10*time.Second, func() bool {
+		snap := mgr.Snapshot()
+		return len(snap.Servers) == 1 && snap.Servers[0].State == "connected" && snap.Servers[0].ToolCount == 2
+	}, "放行的 manager 连接超时")
+
+	args := json.RawMessage(`{"region":[0,0,1,1]}`)
+	res, err := mgr.CallTool("mcp__fake__alpha", args)
+	if err != nil {
+		t.Fatalf("callTool 失败：%v", err)
+	}
+	if res.Image == nil || res.Image.Mime != "image/png" || !strings.Contains(res.Text, res.Image.Note) {
+		t.Fatalf("宿主放行的调用应带第一张图的引用：%+v", res.Image)
+	}
+	if res, err := mgr.CallTool("mcp__fake__beta", nil); err != nil || res.Image != nil {
+		t.Fatalf("宿主没放行的调用不该带引用：err=%v image=%+v", err, res.Image)
+	}
+	want := []string{"image|alpha|{\"region\":[0,0,1,1]}", "image|beta|"}
+	if strings.Join(asked, ";") != strings.Join(want, ";") {
+		t.Fatalf("判定函数收到的参数不对：%q", asked)
 	}
 }

@@ -31,7 +31,7 @@ export function isDesktopToolDef(def?: any) {
     return !!(def && def.mcpServer === DESKTOP_MCP_SERVER);
 }
 
-// windows-mcp 0.8.9 的 21 个工具 + 本地补丁（0.8.9+p3）新增的 Find，共 22 个。
+// windows-mcp 0.8.9 的 21 个工具 + 本地补丁新增的 Find，共 22 个。
 // 权威清单在 Go 侧 internal/desktopmcp.AllTools（安装时按它写 enabledTools），这里保留一份
 // 只用于「还没拿到后端 plan 时的预览 / 浏览器 mock 降级」；两侧一致性由
 // internal/desktopmcp/desktopmcp_test.go 与 test/ai/ai-desktop-control.test.ts 对账。
@@ -88,12 +88,79 @@ export function desktopServerConfigRow(plan?: any) {
     };
 }
 
-// 无 plan 时的 notes 兜底（权威文案在 Go 侧 internal/desktopmcp.serverNotes）。
+// 无 plan 时的 notes 兜底（权威文案在 Go 侧 internal/desktopmcp.serverNotes；两处说的是同一套约定，
+// 与 wheel 里的工具描述、ai-tool-defs.ts 的桌面工具链一起改——只改一处会被另外几处抵消）。
 const DESKTOP_SERVER_NOTES = '桌面控制（Computer Use）：第三方原生窗口的 GUI 自动化，工具在用户开启会话授权并'
-    + '进入控制模式后才可用。看画面用 Screenshot 或 Snapshot(use_vision=True)（元素带编号，'
-    + 'Click/Type/Scroll 传 label=编号 比坐标稳），页面正文用 Scrape(use_dom=True)。'
-    + '宿主会把返回的图片存成 PNG 并给出绝对路径，用 read_image 打开即可看到画面。'
+    + '进入控制模式后才可用。目标窗口和控件名称明确时直接 Find(window=…, query=…, exact=true, action="click")，'
+    + '不必先 Snapshot；要看布局或控件坐标用 Snapshot(window=…)（只对目标窗口建树，文本里是控件名称和坐标，'
+    + 'Click/Type 用 loc=[x,y]）。label=编号 只在 Snapshot(window=…, use_vision=True) 返回带标注截图之后才可用，'
+    + '文本树里没有编号，没见过截图就传的编号会被拒绝；只看画面用 Screenshot，'
+    + 'Screenshot / Snapshot 返回的画面会自动附进对话，不必再调 read_image，'
+    + '等窗口切到前台用 WaitFor(condition="active_window", window_name=…)，页面正文用 Scrape(use_dom=True)。'
+    + '删除、发送、确认这类不可逆的按钮，先 Find(action="list") 确认只有一个匹配再点。'
     + '只操作用户明确要求的目标窗口，一次任务结束就停，并调 windows_control_mode 退出交还控制权。';
+
+// 内置默认使用约定的历史全文，只收前端这一支写过的：无 plan 时的兜底文案（当前版与前几版），
+// 以及内嵌 wheel 之前由前端直接写进 mcp.json 的三版（2026-11，PyPI 形态时期）。Go 侧的历次文案
+// 随 plan.builtinNotes 下发，不在这里重复。改兜底文案时把旧的那一版挪到下面第二项起。
+export const DESKTOP_BUILTIN_NOTES = Object.freeze([
+    DESKTOP_SERVER_NOTES,
+    '桌面控制（Computer Use）：第三方原生窗口的 GUI 自动化，工具在用户开启会话授权并进入控制模式后才可用。'
+        + '目标窗口和控件名称明确时直接 Find(window=…, query=…, exact=true, action="click")，'
+        + '不必先 Snapshot；需要控件编号或看布局用 Snapshot(window=…)（只对目标窗口建树，元素带编号，'
+        + 'Click/Type/Scroll 传 label=编号 比坐标稳），只看画面用 Screenshot，'
+        + '等窗口切到前台用 WaitFor(condition="active_window", window_name=…)，页面正文用 Scrape(use_dom=True)。'
+        + '删除、发送、确认这类不可逆的按钮，先 Find(action="list") 确认只有一个匹配再点。'
+        + '宿主会把返回的图片存成 PNG 并给出绝对路径，用 read_image 打开即可看到画面。'
+        + '只操作用户明确要求的目标窗口，一次任务结束就停，并调 windows_control_mode 退出交还控制权。',
+    '桌面控制（Computer Use）：第三方原生窗口的 GUI 自动化，工具在用户开启会话授权并进入控制模式后才可用。'
+        + '看画面用 Screenshot 或 Snapshot(use_vision=True)（元素带编号，Click/Type/Scroll 传 label=编号 比坐标稳），页面正文用 Scrape(use_dom=True)。'
+        + '宿主会把返回的图片存成 PNG 并给出绝对路径，用 read_image 打开即可看到画面。'
+        + '只操作用户明确要求的目标窗口，一次任务结束就停，并调 windows_control_mode 退出交还控制权。',
+    '桌面控制（Computer Use）：第三方原生窗口的 GUI 自动化。'
+        + '工具白名单含观察组、输入组与截图（Screenshot / Snapshot 看画面，Click / Type / Move / Scroll / Shortcut 操作，Clipboard 读写剪贴板；无 Registry / Process / App / PowerShell / FileSystem）。'
+        + '想知道屏幕上是什么：调 Screenshot（快照 + 画面，可用 display=[0] 选显示器、region=[left,top,right,bottom] 只截一块）或 Snapshot(use_vision=True)（连可交互元素一起给）。'
+        + '宿主会把返回的图片存成 PNG 并在文本里给出绝对路径，用 read_image 打开该路径即可看到画面。'
+        + '首次启动 uvx 会下载 Python 3.14 解释器与依赖（约 100 MB，耗时数分钟，启动超时已放宽到 10 分钟；下载完成后启动只需几秒）。'
+        + '只操作用户明确要求的目标窗口，一次任务结束就停，不要顺手点别的东西；任务结束时调 windows_control_mode 退出，让用户知道控制已交还。',
+    '桌面控制（Computer Use）：第三方原生窗口的 GUI 自动化。'
+        + '工具白名单只含观察组与输入组（无 Screenshot：宿主客户端暂不能显示 MCP 图像结果；无 Registry/Process/App/PowerShell/FileSystem）。'
+        + '首次启动 uvx 会下载 Python 3.14 解释器与依赖（约 100 MB，耗时数分钟，启动超时已放宽到 10 分钟；下载完成后启动只需几秒）。'
+        + '只操作用户明确要求的目标窗口，一次任务结束就停，不要顺手点别的东西；任务结束时调 windows_control_mode 退出，让用户知道控制已交还。',
+    '桌面控制（Computer Use）：第三方原生窗口的 GUI 自动化。'
+        + '工具白名单只含观察组与输入组（无 Screenshot：宿主客户端暂不能显示 MCP 图像结果；无 Registry/Process/App/PowerShell/FileSystem）。'
+        + '首次启动 uvx 会下载 Python 3.14 解释器与依赖（约 100 MB，耗时数分钟，启动超时已放宽到 10 分钟；下载完成后启动只需几秒）。'
+        + '授权语义由宿主的「桌面」开关承担：只操作用户明确要求的目标窗口，一次任务结束就停，不要顺手点别的东西。'
+        + '本行写入后默认停用：先在服务器上勾选工具，再在 AI 输入框点亮「桌面」（仅本会话生效，重启失效）。',
+]);
+
+// isBuiltinDesktopNotes：这行 notes 是否仍原样是某条内置默认使用约定（没被用户写过或改过）。
+// 只认全文相等：用户在默认文案上加一句自己的约定，也算用户的东西。
+export function isBuiltinDesktopNotes(notes: any, plan?: any): boolean {
+    const text = String((notes === undefined || notes === null) ? '' : notes).trim();
+    if (!text) return false;
+    const fromPlan = Array.isArray(plan && plan.builtinNotes) ? plan.builtinNotes : [];
+    return fromPlan.some((item: any) => typeof item === 'string' && item.trim() === text)
+        || DESKTOP_BUILTIN_NOTES.includes(text);
+}
+
+// mergeDesktopConfigRow：「安装 / 更新配置」要写回 mcp.json 的 windows 行。
+// 新默认行打底，保留用户自己的东西：
+//   · existing 上的其他字段原样带过去；
+//   · enabledTools —— 非空时保留（空数组是「一个都不给」，见 desktopConfigNeedsUpgrade）；
+//   · notes —— 仍是内置默认文案时换成当前默认，用户自己写过或在默认文案上改过的一律保留
+//     （旧实现整字段覆盖，用户写的约定每点一次「更新配置」就被冲掉一次）。
+export function mergeDesktopConfigRow(existing: any, plan?: any) {
+    const fresh = desktopServerConfigRow(plan);
+    if (!existing || typeof existing !== 'object') return fresh;
+    const row = Object.assign({}, existing, fresh);
+    const kept = Array.isArray(existing.enabledTools) ? existing.enabledTools : [];
+    if (kept.length) row.enabledTools = kept.slice();
+    if (typeof existing.notes === 'string' && existing.notes.trim() && !isBuiltinDesktopNotes(existing.notes, plan)) {
+        row.notes = existing.notes;
+    }
+    return row;
+}
 
 // desktopConfigNeedsUpgrade：已有 mcp.json 行是否是旧形态，需要就地升级。
 // 触发条件（任一）：

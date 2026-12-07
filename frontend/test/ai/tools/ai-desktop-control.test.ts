@@ -7,9 +7,12 @@
 // · 配置行一步到位（enabled + 白名单勾选），供「安装…」按钮直接写。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {
     DESKTOP_MCP_SERVER,
     DESKTOP_ALL_TOOLS,
+    DESKTOP_BUILTIN_NOTES,
     DESKTOP_HIGH_RISK_TOOLS,
     DESKTOP_AVAILABILITY,
     controlModeActionOf,
@@ -19,8 +22,10 @@ import {
     desktopAvailabilitySummary,
     desktopConfigNeedsUpgrade,
     desktopServerConfigRow,
+    isBuiltinDesktopNotes,
     isDesktopToolDef,
     isDesktopToolName,
+    mergeDesktopConfigRow,
 } from '../../../src/ai/tools/ai-desktop-control.ts';
 
 const defs = (names) => names.map((n) => ({
@@ -182,7 +187,7 @@ test('desktopConfigNeedsUpgrade：只认结构性旧形态，不因用户取消�
     })), true);
 
     // 旧形态⑤：--from 指向旧版本 wheel（版本升级后配置没跟上）——按 plan 比对判脏
-    const plan = {wheelPath: 'C:/data/builtin-desktop-mcp/0.8.9+p3/windows_mcp-0.8.9+p3-py3-none-any.whl'};
+    const plan = {wheelPath: 'C:/data/builtin-desktop-mcp/0.8.9+p4/windows_mcp-0.8.9+p4-py3-none-any.whl'};
     assert.equal(desktopConfigNeedsUpgrade(Object.assign({}, latest, {
         args: ['--from', 'C:/data/builtin-desktop-mcp/0.8.9/windows_mcp-0.8.9-py3-none-any.whl', 'windows-mcp', 'serve', '--no-control'],
     }), plan), true, '指向旧版本 wheel 必须判为需更新');
@@ -247,6 +252,136 @@ test('desktopServerConfigRow：内置 wheel（--from）+ 默认全选 + 超时�
     row.enabledTools.push('FileSystem');
     assert.equal(desktopServerConfigRow(plan).env.WINDOWS_MCP_MAX_TREE_ELEMENTS, '500');
     assert.deepEqual(desktopServerConfigRow(plan).enabledTools, ['Snapshot', 'Click']);
+});
+
+// 默认使用约定是模型决定「先 Snapshot 还是直接 Find」的主要依据。三处文案（wheel 里的工具描述、
+// Go 侧 serverNotes、前端兜底与系统提示词工具链）必须说同一套：只改一处会被另外几处抵消。
+test('默认使用约定：兜底文案写的是「名称已知直接 Find、按需 Snapshot / Screenshot、WaitFor 等窗口」', () => {
+    const notes = desktopServerConfigRow().notes;
+    assert.ok([...notes].length <= 1000, '兜底 notes 也不能超过 ValidateServer 的 1000 字上限');
+    for (const want of ['Find(window=', 'action="list"', 'Snapshot(window=', 'Screenshot',
+        'WaitFor(condition="active_window"', 'windows_control_mode']) {
+        assert.ok(notes.includes(want), '兜底 notes 缺少 ' + want);
+    }
+    // 不可逆按钮先列候选再点
+    assert.match(notes, /不可逆[\s\S]*action="list"/);
+    // +p4 的兜底文案写「元素带编号」，而编号只画在带标注的截图上：模型照着文本树猜编号，
+    // label=0 落在标题栏的关闭按钮上。当前文案要写清编号的来源，以及截图会自动附进对话。
+    assert.ok(!notes.includes('元素带编号'), '兜底文案不能再写「元素带编号」');
+    for (const want of ['Snapshot(window=…, use_vision=True)', '会被拒绝', '自动附进对话', '不必再调 read_image']) {
+        assert.ok(notes.includes(want), '兜底 notes 缺少 ' + want);
+    }
+});
+
+test('系统提示词的桌面工具链与默认使用约定一致：名称已知先 Find，不再把全桌面 Snapshot 写成第一步', () => {
+    const source = readFileSync(
+        fileURLToPath(new URL('../../../src/ai/tools/ai-tool-defs.ts', import.meta.url)), 'utf8');
+    const chain = source.split('\n').find((line) => line.includes("{need: ['windows_control_mode']"));
+    assert.ok(chain, '找不到桌面工具链那一行');
+    assert.ok(chain.indexOf('Find by name') < chain.indexOf('Snapshot of that window'),
+        '工具链里 Find 应排在 Snapshot 之前');
+    assert.doesNotMatch(chain, /→ Snapshot for the accessibility tree/, '全桌面 Snapshot 不能再是第一步');
+    assert.match(chain, /Screenshot or Snapshot to confirm/);
+    assert.match(chain, /windows_control_mode to exit/);
+    // 文本树里没有编号：工具链要说清 label= 来自带标注的截图，模型才不会去猜。
+    assert.match(chain, /use_vision=True adds a numbered screenshot that label= refers to/);
+});
+
+// 「更新配置」原先用新行整字段覆盖已有行：用户自己写的 notes 每点一次就被内置文案冲掉一次。
+// 现在只替换仍等于某条内置默认文案的 notes（Go 侧历次文案随 plan.builtinNotes 下发，前端这一支的
+// 历史文案在本模块），其余保留。
+test('isBuiltinDesktopNotes：只认与内置默认文案全文相等（首尾空白不计）的 notes', () => {
+    assert.equal(DESKTOP_BUILTIN_NOTES.length, 6,
+        '前端这一支写过的内置文案：当前兜底 + 前两版兜底 + 内嵌 wheel 之前的三版');
+    assert.equal(new Set(DESKTOP_BUILTIN_NOTES).size, 6, '历史文案不能重复');
+    // 第二条是 +p4 的兜底文案：停在那一版的用户点「更新配置」时，靠它把旧约定换成新的。
+    assert.ok(DESKTOP_BUILTIN_NOTES[1].includes('元素带编号'), '+p4 的兜底文案要原样留在历史清单里');
+    for (const builtin of DESKTOP_BUILTIN_NOTES) {
+        assert.ok(isBuiltinDesktopNotes(builtin), '内置文案必须被认出：' + builtin.slice(0, 24));
+    }
+    assert.ok(isBuiltinDesktopNotes(' \n' + DESKTOP_BUILTIN_NOTES[1] + '\n'), '首尾空白不计');
+    assert.ok(isBuiltinDesktopNotes('上一版 Go 侧默认', {builtinNotes: ['当前默认', '上一版 Go 侧默认']}));
+    assert.ok(isBuiltinDesktopNotes(' 上一版 Go 侧默认 ', {builtinNotes: ['上一版 Go 侧默认']}));
+    assert.equal(DESKTOP_BUILTIN_NOTES[0], desktopServerConfigRow().notes, '首条就是当前兜底文案');
+
+    assert.ok(!isBuiltinDesktopNotes('我自己写的约定：只操作记事本。'));
+    assert.ok(!isBuiltinDesktopNotes(DESKTOP_BUILTIN_NOTES[1] + ' 只操作记事本。'), '在默认文案上改过就算用户的');
+    assert.ok(!isBuiltinDesktopNotes(''));
+    assert.ok(!isBuiltinDesktopNotes('   '));
+    assert.ok(!isBuiltinDesktopNotes(undefined));
+    assert.ok(!isBuiltinDesktopNotes(null));
+    // plan 字段形态不对时不崩，也不误判
+    assert.ok(!isBuiltinDesktopNotes('x', undefined));
+    assert.ok(!isBuiltinDesktopNotes('x', {builtinNotes: 'x'}));
+    assert.ok(!isBuiltinDesktopNotes('x', {builtinNotes: [1, null, {}, 'y']}));
+});
+
+test('mergeDesktopConfigRow：首次安装给新默认行；已有行只升级我们管理的字段', () => {
+    const wheel = 'C:/data/builtin-desktop-mcp/0.8.9+p4/windows_mcp-0.8.9+p4-py3-none-any.whl';
+    const plan = {
+        version: '0.8.9+p4', serverName: 'windows', wheelPath: wheel, wheelReady: true, command: 'uvx',
+        args: ['--from', wheel, 'windows-mcp', 'serve', '--no-control'],
+        enabledTools: ['Snapshot', 'Click'], startupTimeoutMs: 600000,
+        notes: '当前默认使用约定', builtinNotes: ['上一版默认使用约定', '当前默认使用约定'],
+        tools: [{name: 'Snapshot'}, {name: 'Click'}],
+    };
+
+    // 还没有行：就是新默认行
+    assert.deepEqual(mergeDesktopConfigRow(null, plan), desktopServerConfigRow(plan));
+    assert.deepEqual(mergeDesktopConfigRow(undefined, plan), desktopServerConfigRow(plan));
+
+    // 已有行：wheel 路径等升级到当前版本，用户的东西保留
+    const existing = {
+        command: 'uvx',
+        args: ['--from', 'C:/data/builtin-desktop-mcp/0.8.9/windows_mcp-0.8.9.whl', 'windows-mcp', 'serve', '--no-control'],
+        env: {}, enabled: true, enabledTools: ['Snapshot', 'Click'], startupTimeoutMs: 600000,
+        notes: '我的约定：只操作记事本。',
+        cwd: 'D:\\my-dir', // 用户加的自定义字段
+    };
+    const row = mergeDesktopConfigRow(existing, plan);
+    assert.deepEqual(row.args, plan.args, '--from 要升级到当前 wheel');
+    assert.deepEqual(row.enabledTools, ['Snapshot', 'Click'], '用户取消过的勾选保留');
+    assert.equal(row.notes, '我的约定：只操作记事本。', '用户自己写的 notes 保留');
+    assert.equal(row.cwd, 'D:\\my-dir', '我们不管的字段原样带过去');
+    // 不改入参，返回的数组是拷贝
+    assert.equal(existing.args[1], 'C:/data/builtin-desktop-mcp/0.8.9/windows_mcp-0.8.9.whl');
+    row.enabledTools.push('FileSystem');
+    assert.deepEqual(existing.enabledTools, ['Snapshot', 'Click']);
+});
+
+test('mergeDesktopConfigRow：notes 仍是内置默认文案时换成当前默认，空勾选补成全量', () => {
+    const wheel = 'C:/data/builtin-desktop-mcp/0.8.9+p4/windows_mcp-0.8.9+p4-py3-none-any.whl';
+    const plan = {
+        wheelPath: wheel, command: 'uvx', args: ['--from', wheel, 'windows-mcp', 'serve', '--no-control'],
+        enabledTools: ['Snapshot', 'Click'], startupTimeoutMs: 600000,
+        notes: '当前默认使用约定', builtinNotes: ['上一版默认使用约定', '当前默认使用约定'],
+    };
+
+    // 旧版 Go 侧默认文案（靠 plan.builtinNotes 认出）与前端历次兜底文案都换成当前默认
+    for (const builtin of ['上一版默认使用约定', '当前默认使用约定', ' 上一版默认使用约定 ']) {
+        assert.equal(mergeDesktopConfigRow({notes: builtin}, plan).notes, '当前默认使用约定');
+    }
+    for (const legacy of DESKTOP_BUILTIN_NOTES) {
+        assert.equal(mergeDesktopConfigRow({notes: legacy}, plan).notes, '当前默认使用约定',
+            '前端历次兜底文案也要换成当前默认：' + legacy.slice(0, 24));
+    }
+    // 没有 notes（或不是字符串）→ 用当前默认
+    assert.equal(mergeDesktopConfigRow({}, plan).notes, '当前默认使用约定');
+    assert.equal(mergeDesktopConfigRow({notes: ''}, plan).notes, '当前默认使用约定');
+    assert.equal(mergeDesktopConfigRow({notes: 42}, plan).notes, '当前默认使用约定');
+
+    // 在默认文案上改过：算用户的
+    const edited = '上一版默认使用约定；另外只操作记事本。';
+    assert.equal(mergeDesktopConfigRow({notes: edited}, plan).notes, edited);
+
+    // enabledTools 为空 = 「一个都不给」，要补成全量；非空则保留
+    assert.deepEqual(mergeDesktopConfigRow({enabledTools: []}, plan).enabledTools, plan.enabledTools);
+    assert.deepEqual(mergeDesktopConfigRow({enabledTools: ['Click']}, plan).enabledTools, ['Click']);
+
+    // 没有 plan（浏览器 mock）时只认前端这一支的内置文案
+    assert.equal(mergeDesktopConfigRow({notes: DESKTOP_BUILTIN_NOTES[2]}).notes, desktopServerConfigRow().notes);
+    const mine = '只操作记事本';
+    assert.equal(mergeDesktopConfigRow({notes: mine}).notes, mine);
 });
 
 // 用户实测缺陷：mcp.json 有 windows 行、开关开着、工具全勾，但 server 启动失败

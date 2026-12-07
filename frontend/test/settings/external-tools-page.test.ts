@@ -169,6 +169,14 @@ test('桌面控制：开关即安装 + 进度条 + 工具逐项开关，MCP 列�
         'MCP 服务器列表必须过滤 windows 行（桌面控制只在自己的卡片里出现）');
 });
 
+test('桌面控制：「更新配置」经 mergeDesktopConfigRow 合并，不冲掉用户自己写的 notes', () => {
+    // 旧实现用新行整字段覆盖已有行，只有 enabledTools 被保留：用户写的使用约定每点一次就被冲掉一次。
+    assert.ok(/mergeDesktopConfigRow\(desktopRow\(\), desktopPlan\)/.test(paneSrc),
+        '安装 / 更新配置写回的行必须经 mergeDesktopConfigRow（保留用户勾选与自写 notes）');
+    assert.ok(!/existing \|\| \{\}, desktopServerConfigRow\(/.test(paneSrc),
+        '不能再把 desktopServerConfigRow 的新行直接盖到已有行上');
+});
+
 test('桌面控制：跑马灯是悬浮胶囊（不是横幅），且键盘钩子有两道护栏', () => {
     // 用户 ：要悬浮胶囊框，不是流内横幅；也不要那道流光动画
     const marqueeCss = cssSrc.slice(cssSrc.indexOf('.ai-marquee {'), cssSrc.indexOf('.ai-scroll-btn {'));

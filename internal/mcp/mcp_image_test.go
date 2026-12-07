@@ -54,6 +54,53 @@ func TestFormatImageContent(t *testing.T) {
 	}
 }
 
+func TestImageRefToModel(t *testing.T) {
+	cases := []struct {
+		name string
+		ref  *ImageRef
+		want bool
+	}{
+		{"没有图", nil, false},
+		{"png", &ImageRef{Mime: "image/png", Bytes: 1024}, true},
+		{"webp", &ImageRef{Mime: "image/webp", Bytes: 1024}, true},
+		{"超过单图预算", &ImageRef{Mime: "image/png", Bytes: mcpImageToModelMaxBytes + 1}, false},
+		{"预算边界", &ImageRef{Mime: "image/png", Bytes: mcpImageToModelMaxBytes}, true},
+		{"音频不进对话", &ImageRef{Mime: "audio/wav", Bytes: 10}, false},
+		{"mime 为空", &ImageRef{Bytes: 10}, false},
+	}
+	for _, c := range cases {
+		if got := imageRefToModel(c.ref); got != c.want {
+			t.Errorf("%s：imageRefToModel = %v，应为 %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestSaveImageContentRef(t *testing.T) {
+	client := &mcpClient{deps: Deps{ImageSaver: func(string, []byte) (string, error) {
+		return `C:\Temp\shot.png`, nil
+	}}}
+	text, ref := client.saveImageContent("image/png", base64.StdEncoding.EncodeToString([]byte("png")))
+	// 落地成功：引用与文本提示说的是同一个文件，Note 就是文本里那一条的原文
+	if ref == nil || ref.Path != `C:\Temp\shot.png` || ref.Mime != "image/png" || ref.Bytes != 3 {
+		t.Fatalf("落地成功的引用不对：%+v", ref)
+	}
+	if ref.Note != text || !strings.Contains(text, ref.Path) {
+		t.Fatalf("Note 应是文本里那条提示的原文：text=%q note=%q", text, ref.Note)
+	}
+	// 没落地成功（内容为空 / saver 报错）：只有占位文本，没有引用
+	for _, payload := range []string{"", base64.StdEncoding.EncodeToString([]byte("x")) + "!!"} {
+		if _, ref := client.saveImageContent("image/png", payload); ref != nil {
+			t.Fatalf("没落地成功时不该有引用：%+v", ref)
+		}
+	}
+	failing := &mcpClient{deps: Deps{ImageSaver: func(string, []byte) (string, error) {
+		return "", errors.New("disk full")
+	}}}
+	if _, ref := failing.saveImageContent("image/png", base64.StdEncoding.EncodeToString([]byte("png"))); ref != nil {
+		t.Fatalf("saver 报错时不该有引用：%+v", ref)
+	}
+}
+
 func TestSaveMCPImageWritesFile(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("TMP", dir)

@@ -21,8 +21,8 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = os.path.join(ROOT, "docs", "mcp-desktop", "vendor", "windows_mcp-0.8.9-py3-none-any.whl")
 OVERLAY = os.path.join(ROOT, "docs", "mcp-desktop", "overlay")
-OUT = os.path.join(ROOT, "docs", "mcp-desktop", "windows_mcp-0.8.9+p3-py3-none-any.whl")
-LOCAL_VERSION = "0.8.9+p3"
+OUT = os.path.join(ROOT, "docs", "mcp-desktop", "windows_mcp-0.8.9+p5-py3-none-any.whl")
+LOCAL_VERSION = "0.8.9+p5"
 
 
 def overlay_files() -> dict[str, str]:

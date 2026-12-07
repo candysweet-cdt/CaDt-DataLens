@@ -19,7 +19,7 @@ import {
 } from '../../ai/tools/ai-external-tools.ts';
 // 桌面控制（Computer Use）的配置行构造（desktop-mcp.md §5.3/§13.5 P2 降级：
 // 复制安装命令 + 一键写入 mcp.json 行 + doctor 只读诊断；不做自动安装依赖）
-import {DESKTOP_MCP_SERVER, DESKTOP_ALL_TOOLS, DESKTOP_HIGH_RISK_TOOLS, desktopServerConfigRow, desktopConfigNeedsUpgrade, isDesktopToolDef} from '../../ai/tools/ai-desktop-control.ts';
+import {DESKTOP_MCP_SERVER, DESKTOP_ALL_TOOLS, DESKTOP_HIGH_RISK_TOOLS, desktopServerConfigRow, desktopConfigNeedsUpgrade, isDesktopToolDef, mergeDesktopConfigRow} from '../../ai/tools/ai-desktop-control.ts';
 import {onAppEvent} from '../../core/app-events.ts';
 // 确认框契约（跨域真源）：implementation 是 writing-mode 的 openConfirmDialog（6 参）
 import type {ConfirmDialogFn} from '../../types/dialogs.d';
@@ -605,8 +605,9 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     }
 
     // 安装：写配置行（含内置 wheel 路径与全量工具勾选）→ 起后端异步作业 → 进度走事件。
-    // 已存在时是「更新配置」而不是重装：只覆盖我们管理的字段，保留用户别的自定义项与
-    // 已取消的工具勾选（enabledTools 只在「空」时才补成全量）。
+    // 已存在时是「更新配置」而不是重装：只覆盖我们管理的字段，保留用户别的自定义项、
+    // 已取消的工具勾选（enabledTools 只在「空」时才补成全量）与自己写的 notes
+    // （notes 仍是内置默认文案时才换成当前默认）。合并规则在 mergeDesktopConfigRow。
     async function startDesktopInstall() {
         if (desktopInstall.running || installStarting) {
             flash('安装正在进行中，请稍候');
@@ -627,12 +628,8 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
                 flash('读取 MCP 配置失败', true);
                 return;
             }
-            await loadDesktopPlan(); // 拿 wheel 绝对路径与上游工具清单
-            const existing = desktopRow();
-            const row = Object.assign({}, existing || {}, desktopServerConfigRow(desktopPlan));
-            const kept = Array.isArray(existing && existing.enabledTools) ? existing.enabledTools : [];
-            if (kept.length) row.enabledTools = kept.slice(); // 尊重用户已经取消的勾选
-            await writeDesktopRow(row);
+            await loadDesktopPlan(); // 拿 wheel 绝对路径、上游工具清单与内置约定历史
+            await writeDesktopRow(mergeDesktopConfigRow(desktopRow(), desktopPlan));
 
             desktopInstall = {running: true, percent: 1, stage: 'release', detail: '准备安装', line: '', error: '', done: false};
             installStarting = false; // 后端作业已接手，后续防重交给 desktopInstall.running

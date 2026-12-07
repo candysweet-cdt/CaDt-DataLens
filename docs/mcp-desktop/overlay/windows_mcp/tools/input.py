@@ -1,6 +1,7 @@
 """Input tools — Click, Type, Scroll, Move, Shortcut, Wait, WaitFor."""
 
 import json
+import logging
 import math
 import re
 import time
@@ -12,6 +13,7 @@ from windows_mcp.desktop.utils import as_bool as _as_bool
 from windows_mcp.infrastructure import with_analytics
 from fastmcp import Context
 
+logger = logging.getLogger(__name__)
 
 WaitForCondition = Literal[
     "text_exists",
@@ -29,7 +31,19 @@ def _resolve_label(desktop: Any, label: int) -> list[int]:
     try:
         return list(desktop.get_coordinates_from_label(label))
     except Exception as e:
+        if getattr(e, "labels_not_issued", False):
+            # 编号没发给过模型（desktop.service.LabelsNotIssued，本地补丁 0.8.9+p5）：原话转达。
+            raise ValueError(str(e)) from e
         raise ValueError(f"Failed to find element with label {label}: {e}")
+
+
+# label= 的依据（本地补丁 0.8.9+p5）：编号只画在带标注的截图上，Snapshot 的文本树里没有。
+# 不说明这一点，模型会从文本树里「猜」一个编号——猜 0 在标题栏上就是关闭按钮。
+_LABEL_HELP = (
+    " label is the number drawn on an annotated Snapshot screenshot (use_vision=True); the "
+    "Snapshot text lists names and coordinates but no numbers, so without such a screenshot "
+    "use Find or loc= — a guessed label is refused."
+)
 
 
 def _validate_finite_number(value: object, name: str) -> None:
@@ -163,6 +177,65 @@ def _matches_wait_condition(
     raise ValueError(f"Unsupported WaitFor condition: {condition}")
 
 
+# --- 本地补丁（0.8.9+p4）：active_window 不再每轮建整棵控件树 -------------------------
+# 这个条件的判定只用到前台窗口的标题，上游却每轮走完整的 get_state()：枚举全桌面窗口、
+# 逐个读 UIA 元数据、再建树（本机实测一轮 0.4–1 秒），interval=0.25 实际上从未生效。
+# 标题分两层取，前一层定不了才走下一层：
+#   native —— Win32 前台句柄与原生标题，不进 UIA，也就可以在前台窗口正在启动、还不响应
+#             消息时照常轮询；
+#   uia    —— 只读前台窗口这一个元素的名称（get_active_window_name）。原生标题为空、读取
+#             期间前台正在切换，或原生标题对不上时用它：少数窗口的 UIA 名称与原生标题
+#             不同，而模型手里的名字来自 UIA（Snapshot / WaitFor 的回显）。
+# 声明要 DOM 的调用（use_dom=True）照旧走完整采集，观察结果里得有 DOM 节点。
+_ACTIVE_WINDOW_UIA_RECHECK_S = 1.0
+
+_LABELS_DROPPED_NOTE = (
+    " Element labels from the earlier Snapshot are no longer valid: the foreground window"
+    " changed since it was taken. Call Snapshot again before Click / Type / Scroll with label=."
+)
+
+
+def _active_window_detail(matched: bool, name: str) -> tuple[bool, str]:
+    # 与 _matches_wait_condition 的 active_window 分支逐字一致。
+    if matched:
+        return True, f"active window matched {name!r}"
+    return False, f"active window was {name!r}"
+
+
+def _poll_active_window(
+    desktop: Any, expected: str, *, recheck: bool
+) -> tuple[bool, str, str]:
+    """One active_window check that builds no tree.
+
+    Returns ``(matched, detail, source)``. ``source`` says which layer produced
+    the name the verdict rests on: ``native`` (Win32 title only), ``native+uia``
+    (native decided, UIA agreed) or ``uia`` (UIA named the window). ``recheck``
+    asks for the UIA cross-check when the native title does not match.
+    """
+    handle, title, changing = desktop.probe_foreground_title()
+    if handle is None:
+        # 没有前台窗口：空句柄、桌面前台（Progman）、排除进程名单里的窗口。
+        return False, "active window was ''", "native"
+    if not changing and title:
+        native = _active_window_detail(_text_matches(title, expected), title)
+        if native[0] or not recheck:
+            return (*native, "native")
+        name = desktop.get_active_window_name()
+        if name is None or not _text_matches(name, expected):
+            return (*native, "native+uia")
+        return (*_active_window_detail(True, name), "uia")
+    # 原生层定不了：标题为空，或读取期间前台正在切换。
+    name = desktop.get_active_window_name()
+    matched = name is not None and _text_matches(name, expected)
+    return (*_active_window_detail(matched, name or ""), "uia")
+
+
+def _labels_note(desktop: Any) -> str:
+    if not desktop.drop_stale_observation():
+        return ""
+    return _LABELS_DROPPED_NOTE
+
+
 def _validate_wait_for_args(
     condition: str,
     text: str | None,
@@ -224,7 +297,7 @@ def register(
             "Performs mouse clicks at specified coordinates [x, y] or passing a UI element's label/id. "
             "Supports button types: 'left' for selection/activation, 'right' for context menus, 'middle'. "
             "Supports clicks: 0=hover only (no click), 1=single click (select/focus), 2=double click (open/activate). "
-            "Provide either loc or label."
+            "Provide either loc or label." + _LABEL_HELP
         ),
         annotations=ToolAnnotations(
             title="Click",
@@ -263,7 +336,7 @@ def register(
 
     @mcp.tool(
         name="Type",
-        description="Types text at specified coordinates [x, y] or passing a UI element's label/id. Set clear=True to clear existing text first (Home, Shift+End, Backspace; never Ctrl+A, which many apps treat as 'mark every record'), False to append. The answer says how the field was cleared and what it reads back when the field exposes its text, and warns when focus moved away while typing (e.g. a message box took the keystrokes). Set press_enter=True to submit after typing. Set caret_position to 'start' or 'end' to type at the beginning or end of the field (Home/End; Ctrl+Home/Ctrl+End when the clicked field is a document or a native multi-line edit box, so the whole text rather than the clicked line), or 'idle' (default) to type where the click put the caret. Provide either loc or label, or omit both to type into the element that already has keyboard focus (address bars reached with Ctrl+L, fields a previous action focused, dialogs that took focus on open) — no click, and no clipboard round-trip. clear and press_enter accept only true or false. An empty text types nothing, so combine it with clear=True to just empty a field.",
+        description="Types text at specified coordinates [x, y] or passing a UI element's label/id. Set clear=True to clear existing text first (Home, Shift+End, Backspace; never Ctrl+A, which many apps treat as 'mark every record'), False to append. The answer says how the field was cleared and what it reads back when the field exposes its text, and warns when focus moved away while typing (e.g. a message box took the keystrokes). Set press_enter=True to submit after typing. Set caret_position to 'start' or 'end' to type at the beginning or end of the field (Home/End; Ctrl+Home/Ctrl+End when the clicked field is a document or a native multi-line edit box, so the whole text rather than the clicked line), or 'idle' (default) to type where the click put the caret. Provide either loc or label, or omit both to type into the element that already has keyboard focus (address bars reached with Ctrl+L, fields a previous action focused, dialogs that took focus on open) — no click, and no clipboard round-trip. clear and press_enter accept only true or false. An empty text types nothing, so combine it with clear=True to just empty a field." + _LABEL_HELP,
         annotations=ToolAnnotations(
             title="Type",
             readOnlyHint=False,
@@ -315,7 +388,7 @@ def register(
 
     @mcp.tool(
         name="Scroll",
-        description="Scrolls at coordinates [x, y], a UI element's label/id, or current mouse position if loc=None. Type: vertical (default) or horizontal. Direction: up/down for vertical, left/right for horizontal. wheel_times controls amount (1 wheel ≈ 3-5 lines). Use for navigating long content, lists, and web pages.",
+        description="Scrolls at coordinates [x, y], a UI element's label/id, or current mouse position if loc=None. Type: vertical (default) or horizontal. Direction: up/down for vertical, left/right for horizontal. wheel_times controls amount (1 wheel ≈ 3-5 lines). Use for navigating long content, lists, and web pages." + _LABEL_HELP,
         annotations=ToolAnnotations(
             title="Scroll",
             readOnlyHint=False,
@@ -357,7 +430,7 @@ def register(
             "tiles and pinned taskbar buttons ignore: there the drag does nothing even though "
             "the call succeeds, so use their context-menu commands (for example Move to front) "
             "instead and check the result with a Screenshot. "
-            "Provide either loc or label."
+            "Provide either loc or label." + _LABEL_HELP
         ),
         annotations=ToolAnnotations(
             title="Move",
@@ -455,10 +528,16 @@ def register(
     @mcp.tool(
         name="WaitFor",
         description=(
-            "Waits until a UI condition is satisfied, polling the Windows accessibility tree "
-            "inside the tool to avoid repeated Snapshot calls. Conditions: text_exists, "
-            "active_window, element_exists, element_enabled, focused_element. Provide text "
-            "and/or window_name depending on the condition. Set use_dom=True for browser DOM text."
+            "Waits until a UI condition is satisfied, polling inside the tool to avoid repeated "
+            "Snapshot calls. Conditions: active_window, text_exists, element_exists, "
+            "element_enabled, focused_element. active_window is the cheapest: it reads the "
+            "foreground window title without walking the accessibility tree, so use it (rather "
+            "than calling Snapshot in a loop) to wait for a window to come to the front. Provide "
+            "text and/or window_name depending on the condition; both are matched as "
+            "case-insensitive substrings. Set use_dom=True for browser DOM text. active_window "
+            "only reports the match and does not refresh element labels: when the foreground "
+            "window changed during the wait, call Snapshot again before Click / Type / Scroll "
+            "with label=."
         ),
         annotations=ToolAnnotations(
             title="WaitFor",
@@ -491,31 +570,73 @@ def register(
         deadline = started_at + timeout
         attempts = 0
         last_detail = "condition was not evaluated"
+        title_only = normalized == "active_window" and not use_dom_bool
+        expected = window_name or text
+        uia_checked_at: float | None = None
+        sources: dict[str, int] = {}
+
+        def satisfied() -> str:
+            elapsed = time.monotonic() - started_at
+            message = (
+                f"WaitFor condition '{normalized}' satisfied after "
+                f"{elapsed:.2f}s and {attempts} attempt(s): {last_detail}."
+            )
+            return message + (_labels_note(desktop) if title_only else "")
+
+        def report(outcome: str) -> None:
+            # 每次等待一行：哪一层给出的结论、各层各判了几轮（对照快速路径的命中率）。
+            if title_only:
+                logger.info(
+                    "WaitFor active_window %s: polls=%d sources=%s", outcome, attempts, sources
+                )
 
         while True:
             attempts += 1
-            desktop_state = desktop.get_state(
-                use_vision=False,
-                use_dom=use_dom_bool,
-                use_ui_tree=True,
-                use_annotation=False,
-            )
-            matched, last_detail = _matches_wait_condition(
-                desktop_state=desktop_state,
-                condition=normalized,
-                text=text,
-                window_name=window_name,
-            )
-            if matched:
-                elapsed = time.monotonic() - started_at
-                return (
-                    f"WaitFor condition '{normalized}' satisfied after "
-                    f"{elapsed:.2f}s and {attempts} attempt(s): {last_detail}."
+            recheck = False
+            if title_only:
+                # 原生标题对不上时按固定节奏用 UIA 复核，第一轮与超时前各必查一次：
+                # 少数窗口的 UIA 名称与原生标题不同，只看原生标题会一直等到超时。
+                now = time.monotonic()
+                recheck = (
+                    uia_checked_at is None or now - uia_checked_at >= _ACTIVE_WINDOW_UIA_RECHECK_S
                 )
+                if recheck:
+                    uia_checked_at = now
+                matched, last_detail, source = _poll_active_window(
+                    desktop, expected, recheck=recheck
+                )
+                sources[source] = sources.get(source, 0) + 1
+            else:
+                desktop_state = desktop.get_state(
+                    use_vision=False,
+                    use_dom=use_dom_bool,
+                    use_ui_tree=True,
+                    use_annotation=False,
+                )
+                matched, last_detail = _matches_wait_condition(
+                    desktop_state=desktop_state,
+                    condition=normalized,
+                    text=text,
+                    window_name=window_name,
+                )
+            if matched:
+                report("satisfied")
+                return satisfied()
 
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                if title_only and not recheck:
+                    # 超时结论要有与 UIA 层同据的最后一次判定。
+                    matched, last_detail, source = _poll_active_window(
+                        desktop, expected, recheck=True
+                    )
+                    sources[source] = sources.get(source, 0) + 1
+                    if matched:
+                        report("satisfied")
+                        return satisfied()
+                report("timed out")
                 raise TimeoutError(
                     f"Timed out after {timeout:.2f}s waiting for '{normalized}': {last_detail}."
+                    + (_labels_note(desktop) if title_only else "")
                 )
             time.sleep(min(interval, remaining))
