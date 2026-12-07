@@ -144,7 +144,7 @@ function identitySegment(persona: any, outputLanguage: any) {
             '（自称：' + escapeXmlText(resolved.nickname) + '）；英文名：' + escapeXmlText(resolved.englishName) + '。');
     }
     const label = String(persona.userLabel || '').trim();
-    lines.push(label ? '用户称呼：' + escapeXmlText(label) : '用户称呼：（未设置，不要臆造称呼）');
+    lines.push(label ? '用户称呼：' + escapeXmlText(label) : '用户称呼：（未设置，不要臆造称呼；用户明确告知希望如何被称呼时，可用 app_control 的 set_setting_row（id=ai-persona-user-label）更新本字段，preference_write 只记偏好列表、不改本字段）');
     lines.push(PERSONA_GUARD_DATA);
     lines.push('称呼只在自然合适处使用。');
     lines.push('</identity>');

@@ -96,6 +96,33 @@ test('改名：只写 config.assistantName.custom，留痕只记字段名', () =
     assert.ok(!JSON.stringify(logs).includes('小橘'), '留痕里不出现用户正文');
 });
 
+// set_setting_row 的写路径（settings-tree.ts 的 applySettingsValue）只设控件值 + 派发 change，
+// 不派发 input。四处文本行必须在这条路径上也能把值写进配置并落盘，否则控件显示新值、
+// 磁盘仍是旧值（2026-12-07 称呼写入假成功的回归）。
+test('只派发 change（AI 写路径）也把控件值写进配置并落盘', () => {
+    const {els, config, saved, deps} = setup();
+    const mod = createAIPersonalizationSettings(deps, {setSettingsStatus: () => {}});
+    mod.refreshPersonalizationPane();
+
+    els['ai-persona-user-label'].value = '橙天赪';
+    els['ai-persona-user-label'].dispatch('change');
+    assert.equal(config.persona.userLabel, '橙天赪');
+    assert.match(String(saved.at(-1)), /橙天赪/, '落盘内容必须包含新值');
+
+    els['ai-persona-name'].value = '小橘';
+    els['ai-persona-name'].dispatch('change');
+    assert.equal(config.persona.assistantName.custom, '小橘');
+
+    els['ai-persona-instructions'].value = '先给结论。';
+    els['ai-persona-instructions'].dispatch('change');
+    assert.equal(config.persona.customInstructions, '先给结论。');
+
+    els['ai-persona-text'].value = '你是审稿人。';
+    els['ai-persona-text'].dispatch('change');
+    assert.equal(config.persona.personaText, '你是审稿人。');
+    assert.equal(els['ai-persona-text-count'].textContent, '6 / 4096');
+});
+
 test('超长输入按上限截断（不靠 maxlength 兜底）', () => {
     const {els, config, deps} = setup();
     const mod = createAIPersonalizationSettings(deps, {setSettingsStatus: () => {}});

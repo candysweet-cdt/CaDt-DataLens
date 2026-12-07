@@ -146,6 +146,18 @@ export function createAIPersonalizationSettings(ctx: PersonalizationCtx, extras:
         return next;
     }
 
+    // 文本行的取值统一入口，input / change 两条路径都走它。
+    // 背景：AI 的 set_setting_row 写文本行时只设控件值 + 派发 change、不派发 input
+    // （settings-tree.ts 的 applySettingsValue）。若取值只绑在 input 上，change 到来时
+    // 配置仍是旧值，flushSave 反把旧值写回磁盘——控件显示新值、磁盘却没变（假成功）。
+    function takeText(field: 'userLabel' | 'assistantName' | 'instructions' | 'persona'): void {
+        const p = personaOf();
+        if (field === 'userLabel') p.userLabel = clampInto(el.label, PERSONA_LABEL_MAX);
+        else if (field === 'assistantName') p.assistantName.custom = clampInto(el.name, PERSONA_NAME_MAX);
+        else if (field === 'instructions') p.customInstructions = clampInto(el.instructions, PERSONA_INSTRUCTION_MAX);
+        else p.personaText = clampInto(el.persona, PERSONA_TEXT_MAX);
+    }
+
     function updateCounts(): void {
         if (el.instructionsCount) el.instructionsCount.textContent = countText(el.instructions && el.instructions.value, PERSONA_INSTRUCTION_MAX);
         if (el.personaCount) el.personaCount.textContent = countText(el.persona && el.persona.value, PERSONA_TEXT_MAX);
@@ -220,20 +232,24 @@ export function createAIPersonalizationSettings(ctx: PersonalizationCtx, extras:
 
         if (el.label) {
             el.label.addEventListener('input', () => {
-                personaOf().userLabel = clampInto(el.label, PERSONA_LABEL_MAX);
+                takeText('userLabel');
                 scheduleSave();
                 logChange('userLabel');
             });
-            el.label.addEventListener('change', flushSave);
+            el.label.addEventListener('change', () => {
+                takeText('userLabel');
+                flushSave();
+            });
         }
 
         if (el.name) {
             el.name.addEventListener('input', () => {
-                personaOf().assistantName.custom = clampInto(el.name, PERSONA_NAME_MAX);
+                takeText('assistantName');
                 scheduleSave();
                 logChange('assistantName');
             });
             el.name.addEventListener('change', () => {
+                takeText('assistantName');
                 flushSave();
                 refreshNameSurfaces();
                 if (setSettingsStatus) setSettingsStatus('助手名已更新：' + assistantName() + '（下一条消息起生效）', 'ok');
@@ -256,22 +272,30 @@ export function createAIPersonalizationSettings(ctx: PersonalizationCtx, extras:
 
         if (el.instructions) {
             el.instructions.addEventListener('input', () => {
-                personaOf().customInstructions = clampInto(el.instructions, PERSONA_INSTRUCTION_MAX);
+                takeText('instructions');
                 updateCounts();
                 scheduleSave();
                 logChange('customInstructions');
             });
-            el.instructions.addEventListener('change', flushSave);
+            el.instructions.addEventListener('change', () => {
+                takeText('instructions');
+                updateCounts();
+                flushSave();
+            });
         }
 
         if (el.persona) {
             el.persona.addEventListener('input', () => {
-                personaOf().personaText = clampInto(el.persona, PERSONA_TEXT_MAX);
+                takeText('persona');
                 updateCounts();
                 scheduleSave();
                 logChange('personaText');
             });
-            el.persona.addEventListener('change', flushSave);
+            el.persona.addEventListener('change', () => {
+                takeText('persona');
+                updateCounts();
+                flushSave();
+            });
         }
 
         if (el.personaLoad) el.personaLoad.addEventListener('click', () => {
