@@ -9,6 +9,7 @@ import {iconSvg} from '../../core/icons.ts';
 import {imagePickPoint, formatColorHex, formatColorRgb} from '../tools/image-pick.ts';
 import {formatBytes} from '../../core/humanize.ts';
 import {classifyMarkdownLink, neutralizeLocalLinkTargets, resolveMarkdownLocalPath} from '../../core/render/markdown.ts';
+import {mountMarkdownLiveView} from './markdown-live-view.ts';
 
 // 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。
 interface SplitPreviewDeps {
@@ -19,6 +20,7 @@ interface SplitPreviewDeps {
     currentMode: any;
     file: any;
     flash: any;
+    markdownRenderer: any;
     openBrowserTab: any;
     openPath: any;
     parentFolderOf: any;
@@ -123,6 +125,10 @@ function createMarkdownPreview(doc: any) {
 
 function renderMarkdownPreview(doc: any, opts: any = {}) {
     if (!doc || !doc.editor || !doc.previewBody) return;
+    if (doc.markdownLive) {
+        doc.markdownLive.refresh();
+        return;
+    }
     // doc.previewScrollTop 是预览滚动的持久真源（存 doc 上，不依赖 DOM）。
     // 切标签时 pane 被摘除插回会让 DOM scrollTop 归零，所以恢复要用它，不能读当前 DOM。
     const scrollTop = Number.isFinite(doc.previewScrollTop) ? doc.previewScrollTop : 0;
@@ -167,11 +173,28 @@ function showMarkdownPreview(doc: any) {
     if (!doc || !doc.format.preview) return;
     createMarkdownPreview(doc);
     if (doc.pane) doc.pane.classList.add('preview-active');
+    if (doc.mode === 'md-live' && !doc.markdownLive) {
+        doc.markdownLive = mountMarkdownLiveView({
+            body: doc.previewBody,
+            ace: doc.editor.aceEditor,
+            renderHtml: deps.renderMarkdownBlocksHtml,
+            parse: text => deps.markdownRenderer.parse(text, {allowHtml: true}),
+            parseInline: text => deps.markdownRenderer.parseInline(text, {allowHtml: true}),
+            afterRender: () => {
+                neutralizeLocalLinkTargets(doc.previewBody);
+                deps.resolveMarkdownImages(doc);
+                deps.renderMermaidBlocks(doc.previewBody);
+            },
+        });
+        return;
+    }
     renderMarkdownPreview(doc);
 }
 
 function hideMarkdownPreview(doc: any) {
     if (!doc || !doc.pane) return;
+    doc.markdownLive?.dispose();
+    delete doc.markdownLive;
     doc.pane.classList.remove('preview-active');
     if (doc === deps.file && doc.editor && doc.editor.aceEditor) {
         try {
@@ -180,24 +203,30 @@ function hideMarkdownPreview(doc: any) {
     }
 }
 
-function enterMarkdownPreview(doc: any) {
+function enterMarkdownPreview(doc: any, mode: 'preview' | 'md-live' = 'preview') {
     if (!doc || !doc.format.preview || !doc.editor) return;
     if (doc.large) {
         deps.flash('大文件不支持 Markdown 预览', true);
         return;
     }
-    const text = doc.editor.getText();
+    if (mode === 'md-live' && doc.format.id !== 'markdown') return;
     doc.loading = true;
     try {
+        // 代码视图和即时编辑共用 Ace 会话。setText 会重置撤销历史，
+        // 只有从底层纯文本视图建新 Ace 时需要重新灌入原文。
+        const text = doc.editor.getText();
+        const hadAce = !!doc.editor.aceEditor;
         doc.editor.setMode('code');
-        doc.editor.setText(text);
+        if (!hadAce) doc.editor.setText(text);
         doc.text = text;
-        if (!doc.dirty && doc.bases.preview == null) doc.bases.preview = text;
-        doc.mode = 'preview';
-        deps.currentMode = 'preview';
+        if (!doc.dirty && doc.bases[mode] == null) doc.bases[mode] = text;
+        doc.mode = mode;
+        deps.currentMode = mode;
+        deps.applyReadOnlyToDoc(doc);
         showMarkdownPreview(doc);
         deps.updateStatus();
         deps.updateSearchState();
+        if (mode === 'md-live') doc.previewBody.focus({preventScroll: true});
     } catch (e) {
         deps.flash('切换预览失败：' + (e as Error).message, true);
     } finally {
@@ -222,6 +251,7 @@ function leaveMarkdownPreview(doc: any, mode: any) {
     // 预览底层编辑器本来就是 code 模式，setMode('code') 不会触发 onModeChange，
     // 必须显式应用 Markdown 等语法模式（否则残留 jsoneditor 默认 JSON 模式）
     if (doc === deps.file && mode === 'code') deps.applyAceMode(true);
+    if (doc === deps.file && mode === 'code') doc.editor.aceEditor?.focus();
     deps.updateStatus();
     deps.updateSearchState();
 }

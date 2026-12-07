@@ -82,6 +82,8 @@ const reloadActive = async (opts: any = {}) => {
         doc.htmlFrame = null;
         doc.htmlPreviewRoot = null;
         doc.htmlRootTried = false;
+        doc.markdownLive?.dispose();
+        delete doc.markdownLive;
         if (doc.editor) doc.editor.destroy();
         if (doc.pane) doc.pane.remove();
         doc.editor = null;
@@ -127,7 +129,7 @@ const reloadActive = async (opts: any = {}) => {
                 : doc.image && keepMode === 'image' ? 'image' : 'binary';
         } else if (doc.format.preview) {
             if (doc.large) nextMode = 'code';
-            else if (!['preview', 'code', 'text'].includes(nextMode)) nextMode = 'preview';
+            else if (!['preview', 'md-live', 'code', 'text'].includes(nextMode)) nextMode = 'preview';
         } else if (!doc.treeAvailable) {
             nextMode = 'code';
         } else if (!['code', 'text', 'table'].includes(nextMode)) {

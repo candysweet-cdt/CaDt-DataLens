@@ -401,6 +401,7 @@ function initContextMenus() {
         // Markdown 预览区（完整预览或分屏右栏）：专用右键菜单
         const paneEl = e.target.closest && e.target.closest('.jsoneditor-pane');
         const pd = paneEl ? deps.docs.find((d: any) => d.pane === paneEl) : null;
+        if (pd?.markdownLive && e.target.closest('.md-live')) return;
         if (pd && pd.previewBody && e.target.closest && e.target.closest('.md-preview-view')) {
             e.preventDefault();
             e.stopPropagation();

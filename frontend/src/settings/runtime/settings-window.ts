@@ -207,6 +207,10 @@ export function createSettingsWindow(deps: SettingsWindowDeps) {
         }
         if (doc.pane) {
             doc.pane.classList.toggle('app-readonly', locked);
+            const liveMarkdown = doc.pane.querySelector<HTMLElement>('.md-live');
+            if (liveMarkdown) liveMarkdown.contentEditable = locked ? 'false' : 'plaintext-only';
+            const liveCell = liveMarkdown?.querySelector<HTMLElement>('.md-live-cell-active');
+            if (liveCell) liveCell.contentEditable = locked ? 'false' : 'true';
             const textarea = doc.pane.querySelector('textarea.jsoneditor-text') as HTMLTextAreaElement | null;
             if (textarea) textarea.readOnly = locked || !!doc.binary;
             (doc.pane.querySelectorAll('.jsoneditor-tree input, .jsoneditor-tree select') as NodeListOf<HTMLInputElement | HTMLSelectElement>).forEach((control) => {

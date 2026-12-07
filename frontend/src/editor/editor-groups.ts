@@ -35,6 +35,8 @@ interface EditorGroupsDeps {
     TREE_MAX_CHILDREN: number;
     activityLog: {log(event: string, name: string, detail: any): void};
     aiPanel: Dict | null;
+    /** 浏览器工具栏的准星按钮：进入网页元素拾取（main.ts 的 pickBrowserElement）。 */
+    pickBrowserElement?: (doc: any) => void;
     backend: Dict;
     browserTabRestore: Dict | null;
     closedTabs: any[];
@@ -67,6 +69,7 @@ interface EditorGroupsDeps {
     createMemoView: (...args: any[]) => any;
     createOrchestrationView: (...args: any[]) => any;
     createSideChatView: (...args: any[]) => any;
+    createComposerExpandView: (...args: any[]) => any;
     findDocByPath: (...args: any[]) => any;
     flash: (...args: any[]) => any;
     /** 浏览器标签页【AI】胶囊点击：打开 AI 面板并切到绑定会话（main.ts 后段定义，getter 注入）。 */
@@ -235,8 +238,8 @@ function mountTabReorder(strip: any, gid: any, g: any) {
         container: strip,
         itemSelector: '.tab[data-doc-id]',
         axis: 'x',
-        // 标签宽度不一：统一平移会让相邻标签重叠，用插入线更准（VS Code 同款）
-        mode: 'line',
+        // 让位：位移量 = 拖动标签宽度 + 间距，与中间标签自身宽度无关，宽度不一时也精确
+        mode: 'shift',
         onDragStart: (rawId: string) => {
             dragTabId = docIdOf(rawId);
             dragTabGroupId = gid;
@@ -391,6 +394,7 @@ const VIRTUAL_TAB_VIEWS = {
     'agent': (doc: any) => deps.createAgentView(doc),
     team: (doc: any) => deps.createAgentTeamView(doc),
     sidechat: (doc: any) => deps.createSideChatView(doc),
+    composerExpand: (doc: any) => deps.createComposerExpandView(doc),
     groupmember: (doc: any) => deps.createGroupMemberView(doc),
     // 编排看板（独立业务对象标签页；列表/应用页面入口共用同一挂载器）
     orchestration: (doc: any) => deps.createOrchestrationView(doc),
@@ -1212,6 +1216,10 @@ function performDrop(dz: any, srcId: any) {
 
 function doUndo() {
     if (!deps.editor || isDocReadOnly(deps.file, deps.settings)) return;
+    if (deps.currentMode === 'md-live') {
+        if (!deps.file?.composing) deps.editor.aceEditor?.execCommand('undo');
+        return;
+    }
     if (deps.currentMode === 'tree') {
         const btn = deps.editor.dom && deps.editor.dom.undo;
         if (btn && !btn.disabled) { treeHistory('undo'); return; }
@@ -1260,10 +1268,10 @@ function revertDocToSaved(doc: any) {
 }
 
 function doRedo() {
-    if (!deps.editor || isDocReadOnly(deps.file, deps.settings)) return;
+    if (!deps.editor || isDocReadOnly(deps.file, deps.settings) || (deps.currentMode === 'md-live' && deps.file?.composing)) return;
     if (deps.currentMode === 'tree') treeHistory('redo');
     else if (deps.currentMode === 'table') tableHistory('redo');
-    else if (deps.currentMode === 'code' && deps.editor.aceEditor) deps.editor.aceEditor.execCommand('redo');
+    else if ((deps.currentMode === 'code' || deps.currentMode === 'md-live') && deps.editor.aceEditor) deps.editor.aceEditor.execCommand('redo');
     else if (deps.currentMode === 'text') {
         const ta = textArea();
         if (ta) {
@@ -1492,7 +1500,8 @@ function createDocEditor(doc: any) {
     const tableRequested = !!fmt.table && doc.mode === 'table';
     // HTML 与 Markdown 共用 'preview' 模式名：前者是 iframe 纯预览，后者是 Markdown 渲染
     const htmlPreviewRequested = !!(deps.isHtmlDoc && deps.isHtmlDoc(doc)) && doc.mode === 'preview';
-    const previewRequested = (!!fmt.preview || htmlPreviewRequested) && doc.mode === 'preview';
+    const liveRequested = fmt.id === 'markdown' && doc.mode === 'md-live' && !doc.large;
+    const previewRequested = liveRequested || ((!!fmt.preview || htmlPreviewRequested) && doc.mode === 'preview');
     const splitRequested = doc.mode === 'split' && !!deps.splitKindFor(doc);
     const imageRequested = !!fmt.image && doc.mode === 'image';
     const videoRequested = !!fmt.video && doc.mode === 'video';
@@ -1623,7 +1632,7 @@ function createDocEditor(doc: any) {
     // 插件视图是覆盖层：底层按常规基础模式建，doc.mode 保留 'plugin:<id>'（视图下拉 /
     // 标签页按钮 / 会话恢复都认这一个字段，不能被下面的基础模式覆盖掉）
     const requestedPluginMode = isPluginViewMode(doc.mode) ? doc.mode : '';
-    doc.mode = requestedPluginMode || (splitRequested ? 'split' : previewRequested ? 'preview' : tableRequested ? 'table' : imageRequested ? 'image' : videoRequested ? 'video' : audioRequested ? 'audio' : binaryMode ? 'binary' : startMode);
+    doc.mode = requestedPluginMode || (splitRequested ? 'split' : liveRequested ? 'md-live' : previewRequested ? 'preview' : tableRequested ? 'table' : imageRequested ? 'image' : videoRequested ? 'video' : audioRequested ? 'audio' : binaryMode ? 'binary' : startMode);
     // 补丁视图是覆盖层：底层编辑器仍按 text 起始，但 doc.mode 必须记成 patch，
     // 否则首次打开时状态栏显示补丁、视图按钮却选中文本。
     if (patchRequested) doc.mode = 'patch';
@@ -1984,6 +1993,7 @@ function closeDocNow(doc: any, remember: any = true) {
         doc.tabUnmount = null;
     }
     deps.docs.splice(idx, 1);
+    doc.markdownLive?.dispose();
     if (doc.editor) {
         if (doc.editor.aceEditor) unhookAceSmoothScroll(doc.editor.aceEditor);
         // 插件编辑器装饰（Ace marker）随文档销毁一起清，避免跨文档残留

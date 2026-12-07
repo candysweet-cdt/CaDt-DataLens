@@ -30,6 +30,7 @@ const VIEW_ICONS: Record<string, string> = {
     code: 'code',
     text: 'doc',
     preview: 'image',
+    'md-live': 'doc',
     image: 'image',
     binary: 'view-binary',
     video: 'view-video',
@@ -159,6 +160,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     if (mode === 'audio') return !doc.audio;
     if (mode === 'binary') return !doc.binary;
     if (mode === 'tree') return !doc.treeAvailable;
+    if (mode === 'md-live') return doc.format?.id !== 'markdown' || !!doc.large || !!doc.binary;
     if (mode === 'preview') {
         const previewable = !!(doc.format && doc.format.preview) || !!(deps.isHtmlDoc && deps.isHtmlDoc(doc));
         return !previewable || !!doc.large;

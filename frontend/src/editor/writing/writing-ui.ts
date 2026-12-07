@@ -124,7 +124,7 @@ const VIEWS = [['tree', '树视图'], ['code', '代码视图'], ['text', '文本
 const PATCH_VIEWS = [['patch', '补丁视图'], ['code', '代码视图'], ['text', '文本视图']];
 const CSV_VIEWS = [['table', '表格视图'], ['sql', 'SQL 查询'], ['tree', '树视图'], ['text', '文本视图']];
 const JSONL_VIEWS = [['tree', '树视图'], ['code', '代码视图'], ['text', '文本视图'], ['sql', 'SQL 查询']];
-const MARKDOWN_VIEWS = [['split', '分屏'], ['preview', '预览'], ['code', '代码视图'], ['text', '文本视图']];
+const MARKDOWN_VIEWS = [['md-live', '即时编辑'], ['split', '分屏'], ['preview', '预览'], ['code', '代码视图'], ['text', '文本视图']];
 const HTML_VIEWS = [['split', '分屏'], ['preview', '预览'], ['code', '代码视图'], ['text', '文本视图']];
 const IMAGE_VIEWS = [['image', '图片视图'], ['binary', '二进制视图'], ['text', '文本视图']];
 const VIDEO_VIEWS = [['video', '视频视图'], ['binary', '二进制视图'], ['text', '文本视图']];
@@ -201,6 +201,7 @@ function viewDisabled(mode: any) {
     if (mode === 'binary') return !deps.file.binary;
     if (mode === 'tree') return !deps.file.treeAvailable;
     if (mode === 'text') return false;
+    if (mode === 'md-live') return deps.file.format?.id !== 'markdown' || !!deps.file.large || !!deps.file.binary;
     if (mode === 'preview') {
         const previewable = !!(deps.file.format && deps.file.format.preview) || isHtmlDoc(deps.file);
         return !previewable || !!deps.file.large;
@@ -213,7 +214,7 @@ function viewDisabled(mode: any) {
 
 function viewDisabledTitle(mode: any) {
     if (isPluginViewMode(mode)) return pluginViewUnavailable(deps.file, mode) || '';
-    if (mode === 'preview' && deps.file && deps.file.large) return '大文件不支持预览';
+    if ((mode === 'preview' || mode === 'md-live') && deps.file && deps.file.large) return '大文件不支持此 Markdown 视图';
     if (mode === 'sql') return 'SQL 查询仅支持 CSV / TSV / JSONL';
     return '当前文件只支持代码视图';
 }
@@ -247,6 +248,7 @@ function viewLabel(mode: any) {
     if (mode === 'audio') return '音频视图';
     if (mode === 'binary') return '二进制视图';
     if (mode === 'preview') return '预览';
+    if (mode === 'md-live') return '即时编辑';
     if (mode === 'render') return '渲染视图';
     if (mode === 'table') return '表格视图';
     if (mode === 'patch') return '补丁视图';
