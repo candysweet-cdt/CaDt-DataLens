@@ -99,7 +99,7 @@ export interface SelectOptions {
     className?: string;
     /** 触发器的补充属性（aria-* 等）。 */
     attrs?: Readonly<Record<string, string | number | boolean>>;
-    /** 只作 aria-label，不落 data-tip（沿用 form-controls 的 select 原则）。 */
+    /** 只作 aria-label；统一下拉不挂任何 data-tip（控件与选项都不出 tooltip）。 */
     title?: string;
     disabled?: boolean;
 
@@ -113,8 +113,6 @@ export interface SelectOptions {
     /** 弹层宽度 = 触发器宽度 × 该倍率（固定值，不按内容收缩）；优先于 widen。 */
     widthRatio?: number;
     align?: SelectAlign;
-    /** 选项行被截断时是否挂 tooltip 补全全文；默认 false（弹层里悬停就冒气泡太吵）。 */
-    optionTip?: boolean;
     /** 选项图标边长，默认 12（与 .ss-check 一致）。 */
     iconSize?: number;
 

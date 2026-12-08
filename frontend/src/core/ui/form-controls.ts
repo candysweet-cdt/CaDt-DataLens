@@ -131,8 +131,9 @@ export function createSelect(o: Record<string, any> = {}) {
     delete attrs['data-tip'];
     if (Object.keys(attrs).length) opts.attrs = attrs;
     applyCommon(control, {...opts, className: ['opt-select', o.variant === 'compact' && 'set-select-compact', o.className].filter(Boolean).join(' ')});
-    // 弹层宽度策略：popWiden（默认 false）允许浮层比触发器宽，popWidenMax 是倍数上限（默认 1.5）；
-    // popWiden 直接传数字时即倍数。开启后选项文本换行，不再用省略号截断。
+    // 弹层宽度策略：默认 = 触发器宽（选项文本超宽断行，不截断）；
+    // popWiden 允许浮层比触发器宽，popWidenMax 是倍数上限（默认 1.5），
+    // popWiden 直接传数字时即倍数。
     // 落成 data 属性，和静态 HTML 的 data-pop-widen / data-pop-widen-max 共用一套读取逻辑。
     if (o.popWiden === true || (typeof o.popWiden === 'number' && o.popWiden > 1)) {
         const ratio = o.popWidenMax != null

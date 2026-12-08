@@ -12,7 +12,7 @@ import type {
     SelectOptions, SelectRect, SelectSearchFn, SelectSearchScope, SelectValue,
     SelectViewport, SelectWidthOptions,
 } from './select-types.ts';
-import {SELECT_LIMITS, SELECT_SEARCH_THRESHOLD} from './select-types.ts';
+import {SELECT_LIMITS, SELECT_SEARCH_THRESHOLD, SELECT_WIDEN_DEFAULT} from './select-types.ts';
 
 /** 原生 <option> 的最小结构（避免 model 依赖 DOM 类型）。 */
 export type OptionLike = { text?: string; dataset?: { subtitle?: string; }; } | null;
@@ -218,19 +218,27 @@ export function computePanelGeometry(
     return {width, height, left, top, up, align};
 }
 
-/** 浮层超宽倍数：读 data-pop-widen / data-pop-widen-max（静态声明与动态创建共用）。 */
+/**
+ * 浮层超宽倍数：读 data-pop-widen / data-pop-widen-max（静态声明与动态创建共用）。
+ * 默认 0（宽度 = 触发器宽）：不放大，也不截断——超宽文本由 CSS 断行
+ * （.ss-opt .ss-label 默认 white-space:normal），打开下拉看到的永远是全文。
+ * 只有显式声明 data-pop-widen 才允许拉宽（data-pop-widen-max 给倍数，默认 1.5）。
+ */
 export function widenRatioOf(attrs: { getAttribute(name: string): string | null; } | null): number {
     if (!attrs) return 0;
     const flag = attrs.getAttribute('data-pop-widen');
     if (flag == null || flag === 'false' || flag === '0') return 0;
     const ratio = parseFloat(String(attrs.getAttribute('data-pop-widen-max') || ''));
-    return Number.isFinite(ratio) && ratio > 1 ? ratio : 1.5;
+    return Number.isFinite(ratio) && ratio > 1 ? ratio : SELECT_WIDEN_DEFAULT;
 }
 
-/** 超宽倍数：直接读参数对象（核心路径）；widen=true 用默认 1.5，数字 >1 即倍数。 */
+/**
+ * 超宽倍数：直接读参数对象（核心路径）。默认 0（宽度 = 触发器宽，超宽文本断行不截断）；
+ * 显式 widen:true 用默认 1.5 倍，数字 >1 即自定义倍数。
+ */
 export function widenRatioFromOptions(o: SelectOptions): number {
-    if (o.widen === true) return 1.5;
-    if (typeof o.widen === 'number' && o.widen > 1) return o.widen;
+    if (o.widen === true) return SELECT_WIDEN_DEFAULT;
+    if (typeof o.widen === 'number') return o.widen > 1 ? o.widen : 0;
     return 0;
 }
 
@@ -240,12 +248,6 @@ export function optionLabelParts(option: OptionLike): { title: string; subtitle:
         title: option ? String(option.text || '') : '',
         subtitle: option && option.dataset ? String(option.dataset.subtitle || '') : '',
     };
-}
-
-/** 截断片段的 tooltip 文本：只保留被截断的片段、\n 分行；空串 = 没有截断。 */
-export function tipTextFromSpans(spans: ReadonlyArray<{ text: string | null; truncated: boolean; } | null> | null): string {
-    const hit = (spans || []).filter((s) => s && s.truncated && s.text);
-    return hit.length ? hit.map((s) => String(s!.text)).join('\n') : '';
 }
 
 /** 触发器文案：多选走计数/空选文案，单选走选中项 label 或 placeholder。 */

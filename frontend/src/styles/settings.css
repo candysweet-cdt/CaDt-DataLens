@@ -2596,7 +2596,7 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
    那是 display:none，会把勾位整个拿掉导致选中/未选中行主文本错位 */
 .fc-combo-check.off { visibility: hidden; }
 .fc-combo-main { flex: 1; min-width: 0; }
-.fc-combo-name { display: block; font-size: var(--fs-13); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fc-combo-name { display: block; font-size: var(--fs-13); color: var(--text); white-space: normal; overflow-wrap: anywhere; }
 .fc-combo-sub { display: block; font-size: var(--fs-11); color: var(--muted); margin-top: 1px; }
 .fc-combo-empty { display: block; padding: 14px; color: var(--muted); font-size: var(--fs-12); text-align: center; }
 
@@ -2652,7 +2652,10 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 .set-select-btn:active:not(:disabled) { background: var(--surface-pressed); }
 .set-select-btn:disabled { opacity: .4; cursor: not-allowed; }
 .set-select.is-disabled .ss-chev { opacity: .6; }
-.set-select-btn .ss-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 触发器只显示当前值、宽度受布局约束：保持单行省略（不换行、不撑高控件）。
+   完整文本在打开下拉后由选项行给出——.ss-opt .ss-label 是断行不截断的全局规则，
+   两处刻意不同：控件负责排版稳定，弹层负责把选项看全。 */
+.set-select-btn .ss-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .set-select-btn .ss-chev { display: inline-flex; color: var(--muted); transition: transform var(--dur-1) var(--ease-out); flex: none; }
 .set-select.open .ss-chev { transform: rotate(180deg); }
 
@@ -2701,14 +2704,10 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
     color: var(--text); font: inherit; font-size: var(--fs-13); line-height: 1.35;
     text-align: left; cursor: default;
 }
-.ss-opt .ss-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 允许弹层超宽（select 声明 data-pop-widen，JS 打开时给浮层挂 .ss-wrap）：
-   宽度已按内容量到上限，剩下的长文本断行——打开下拉就是为了看清选项，
-   不再用省略号把它截回去。未开启的 select 仍走上面的单行省略号。 */
-.set-select-pop.ss-wrap .ss-opt .ss-label {
-    white-space: normal; overflow: visible; text-overflow: clip;
-    overflow-wrap: anywhere;
-}
+/* 选项文本默认不截断：弹层宽度默认等于触发器宽（不放大），放不下的长文本断行。
+   打开下拉就是为了看清选项，用省略号截回去没有意义；要放宽弹层用 data-pop-widen
+   （默认 1.5 倍，data-pop-widen-max 可调）或 SelectOptions.widen。 */
+.ss-opt .ss-label { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .ss-opt:disabled { opacity: .4; cursor: not-allowed; }
 .ss-opt:hover:not(:disabled), .ss-opt.ss-focus { background: var(--surface-3); }
 .ss-opt:active:not(:disabled) { background: var(--surface-pressed); }

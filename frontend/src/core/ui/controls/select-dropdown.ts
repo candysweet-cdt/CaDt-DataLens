@@ -16,7 +16,6 @@ export {
     computePanelWidth as computePopWidth,
     computePanelGeometry as computePopGeometry,
     optionLabelParts,
-    tipTextFromSpans,
     widenRatioOf,
 } from '../select/select-model.ts';
 export {attachSelectDropdown, mountStaticSelects, refreshSelect} from '../select/select-native.ts';

@@ -227,33 +227,3 @@ export function syncAllRow(row: HTMLButtonElement, state: { all: boolean; some: 
     row.setAttribute('aria-checked', state.all ? 'true' : state.some ? 'mixed' : 'false');
     row.disabled = state.disabled;
 }
-
-const TIP_TOLERANCE = 1;
-const TIP_DELAY_MS = 260;
-
-/**
- * 截断补全：按 selectors 顺序找第一个命中的片段组，被截断才挂 data-tip（完整文本 \n 分行）。
- * 与旧 select-dropdown.syncTipFromSpans 同口径（容差 1px、延迟 260ms）。
- */
-export function syncTipFromSpans(el: HTMLElement, selectors: ReadonlyArray<string>): void {
-    const apply = (text: string) => {
-        if (!text) {
-            el.removeAttribute('data-tip');
-            el.removeAttribute('data-tip-delay');
-            return;
-        }
-        el.dataset.tip = text;
-        el.dataset.tipDelay = String(TIP_DELAY_MS);
-    };
-    for (const sel of selectors) {
-        const nodes = [...el.querySelectorAll(sel)];
-        if (!nodes.length) continue;
-        const spans = nodes.map((n) => ({
-            text: n.textContent,
-            truncated: n.scrollWidth > n.clientWidth + TIP_TOLERANCE,
-        }));
-        apply(spans.filter((s) => s.truncated && s.text).map((s) => String(s.text)).join('\n'));
-        return;
-    }
-    apply('');
-}

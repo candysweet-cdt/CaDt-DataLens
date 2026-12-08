@@ -8,7 +8,7 @@
 // input/change，程序化写入静默（不回调 onChange，见设计稿 §8 的事件矩阵）。
 
 import {overlayStack} from '../overlay-stack.ts';
-import {createAllRow, createSearchInput, createTrigger, renderFoot, renderOptions, syncAllRow, syncTipFromSpans, syncTrigger} from './select-dom.ts';
+import {createAllRow, createSearchInput, createTrigger, renderFoot, renderOptions, syncAllRow, syncTrigger} from './select-dom.ts';
 import type {TriggerParts} from './select-dom.ts';
 import {
     buildChange, computePanelGeometry, computePanelWidth, countSelectable, edgeEnabledIndex,
@@ -80,7 +80,8 @@ function ensurePanel(): HTMLElement {
 function buildPanel(inst: Instance): PanelParts {
     const panel = ensurePanel();
     panel.innerHTML = '';
-    panel.classList.toggle('ss-wrap', widenRatioFromOptions(inst.o) > 1 || inst.o.panelWidth === 'content');
+    // 面板宽度由 positionActive 的 widen 计算决定（默认 1 倍触发器宽，超宽文本断行），
+    // 不再挂 .ss-wrap：断行是 .ss-opt .ss-label 的默认样式，与是否超宽无关。
     // 多选面板里还有搜索框与全选 checkbox，容器不能是 listbox（listbox 只允许 option/group），
     // 改成 dialog，由内层 .ss-list 承担 listbox 语义。
     panel.setAttribute('role', inst.o.multiple ? 'dialog' : 'listbox');
@@ -421,9 +422,17 @@ function positionActive(): void {
     if (!inst || !panelEl) return;
     const viewport = {width: window.innerWidth, height: window.innerHeight};
     const rect = inst.dom.trigger.getBoundingClientRect();
-    const ratio = widenRatioFromOptions(inst.o);
+    const widthMode = inst.o.panelWidth;
     const widthRatio = Number(inst.o.widthRatio);
-    const fixedWidth = Number.isFinite(widthRatio) && widthRatio > 0 ? rect.width * widthRatio : 0;
+    // 宽度优先级：widthRatio（触发器宽 × 固定倍率）> panelWidth（'trigger' 同宽 / 数字固定像素 / 'content' 按内容）
+    // > widen（'data-pop-widen' 同义，默认 0 = 触发器宽，超宽文本断行不截断）。
+    let fixedWidth = Number.isFinite(widthRatio) && widthRatio > 0 ? rect.width * widthRatio : 0;
+    if (!fixedWidth && widthMode === 'trigger') fixedWidth = rect.width;
+    else if (!fixedWidth && typeof widthMode === 'number' && widthMode > 0) fixedWidth = widthMode;
+    // 'content'：宽度只由内容决定，上限放宽到视口（不受默认 1 倍与 widen 倍数限制）
+    const ratio = widthMode === 'content'
+        ? Math.max(SELECT_WIDEN_DEFAULT, viewport.width / Math.max(1, rect.width))
+        : widenRatioFromOptions(inst.o);
     const widthOptions: SelectWidthOptions = {
         widenRatio: ratio,
         align: inst.o.align || 'auto',
@@ -453,11 +462,6 @@ function positionActive(): void {
     panelEl.style.overflowY = 'hidden'; // 滚动交给 .ss-list，面板本身不滚
     if (parts && listScroll) parts.list.scrollTop = listScroll;
     panelEl.classList.toggle('up', geo.up);
-    // 选项行的「截断补全」气泡默认关闭：弹层里鼠标掠过一行就冒气泡太吵，
-    // 长文本靠加宽（widthRatio / widen）与断行解决。需要时传 optionTip: true。
-    if (parts && inst.o.optionTip) {
-        [...parts.list.querySelectorAll<HTMLElement>('.ss-opt')].forEach((row) => syncTipFromSpans(row, ['.ss-main, .ss-sub', '.ss-label']));
-    }
 }
 
 function scheduleReposition(): void {
@@ -616,13 +620,6 @@ function createCore(o: SelectOptions, native: HTMLSelectElement | null, wrapClas
     inst.bindings.push(() => dom.trigger.removeEventListener('click', onTriggerClick));
     inst.bindings.push(() => dom.trigger.removeEventListener('keydown', onTriggerKeydown));
 
-    const syncTip = () => {
-        if (dom.trigger.getAttribute('aria-expanded') === 'true') { dom.trigger.removeAttribute('data-tip'); return; }
-        syncTipFromSpans(dom.trigger, ['.ss-label']);
-    };
-    dom.trigger.addEventListener('mouseover', syncTip);
-    dom.trigger.addEventListener('focus', syncTip);
-
     const control: SelectControl = {
         element: dom.element,
         get control() { return inst.native as HTMLSelectElement; },
@@ -717,7 +714,6 @@ export function adoptNativeSelect(sel: HTMLSelectElement, wrap: HTMLElement): Se
         title: sel.getAttribute('aria-label') || sel.title || undefined,
         ...(widen > 1 ? {widen} : {}),
         ...(Number.isFinite(widthRatio) && widthRatio > 0 ? {widthRatio} : {}),
-        ...(sel.getAttribute('data-option-tip') != null ? {optionTip: true} : {}),
     };
     wrap.className = 'set-select' + (sel.className ? ' ' + sel.className : '');
     return createCore(o, sel, wrap.className, wrap);

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
     buildChange, computePanelGeometry, computePanelWidth, countSelectable, defaultSearchScore,
     edgeEnabledIndex, filterItems, groupItems, nextEnabledIndex, normalizeItems, optionLabelParts,
-    orderedValues, resolveAlign, resolveSearchable, resolveTriggerText, tipTextFromSpans, toggleValue,
+    orderedValues, resolveAlign, resolveSearchable, resolveTriggerText, toggleValue,
 } from '../../src/core/ui/select/select-model.ts';
 import type {SelectRect} from '../../src/core/ui/select/select-types.ts';
 
@@ -214,12 +214,7 @@ test('countSelectable / buildChange：只数可选项；快照按 items 顺序�
     assert.equal(change.source, 'user');
 });
 
-test('optionLabelParts / tipTextFromSpans：主副标题拆分与截断补全', () => {
+test('optionLabelParts：主副标题拆分', () => {
     assert.deepEqual(optionLabelParts({text: '主标题', dataset: {subtitle: '副标题'}}), {title: '主标题', subtitle: '副标题'});
     assert.deepEqual(optionLabelParts(null), {title: '', subtitle: ''});
-    assert.equal(
-        tipTextFromSpans([{text: 'a', truncated: true}, {text: 'b', truncated: false}, {text: 'c', truncated: true}]),
-        'a\nc',
-    );
-    assert.equal(tipTextFromSpans(null), '');
 });
