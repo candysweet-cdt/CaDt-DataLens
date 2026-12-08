@@ -24,7 +24,7 @@ test('buildFullScopeWarning：完全权限子代理警告文案带 id 与风险�
 function makeHarness(overrides: any = {}) {
     const opts = overrides || {};
     const sessions = new Map();
-    const calls = {turns: [], unread: [], notices: [], flashes: [], desktop: [], notified: [], overBudget: []};
+    const calls = {turns: [], unread: [], notices: [], flashes: [], desktop: [], notified: [], notifyDetails: [], overBudget: []};
     // session 声明 any：桩只填本测试关心的 5 个字段，createAIAgentNotices 的 deps 要的是
     // 完整会话形状（createdAt / _recovered / scope … 30 余个），补齐是纯噪音。
     const session: any = {id: 's1', title: '会话一', messages: [], archivedAt: 0, ...(opts.sessionWorkspace ? {workspace: opts.sessionWorkspace} : {})};
@@ -34,7 +34,11 @@ function makeHarness(overrides: any = {}) {
     const notices = (createAIAgentNotices as any)({
         // 等待原语的假实现：这里只关心「入队后有没有按正确的 ownerId notify」——
         // key 写错（session.id → item.id）在端到端里完全看不见，只能在这里抓。
-        inboxWaiters: {notify: (ownerId) => calls.notified.push(ownerId)},
+        // notifyDetails 同时记录唤醒载荷（kind / label / id），供定向等待的 sourceId 用例断言。
+        inboxWaiters: {notify: (ownerId, source, detail) => {
+            calls.notified.push(ownerId);
+            calls.notifyDetails.push({ownerId, source, detail});
+        }},
         sessionById: (id) => sessions.get(id) || null,
         streamOf: (id) => (opts.streamOf ? opts.streamOf(id) : (busy ? {sessionId: 's1'} : null)),
         compactOf: (id) => (opts.compactOf ? opts.compactOf(id) : null),
@@ -143,6 +147,43 @@ test('投递：入队即 notify 等待方（ownerId 必须是会话 id，不是�
     const merged = h.notices.deliverAgentNotice(h.session, {kind: 'subagent', label: '通知 X', content: '溢出的一条'});
     assert.equal(merged.reason, 'merged');
     assert.deepEqual(h.calls.notified, ['s1'], '合并也算有新内容，必须唤醒');
+});
+
+// B 档：唤醒载荷带 kind / label 与事件身份 sourceId——定向等待 wait_agent(jobId=…) 靠它命中。
+// 绝不能拿 messageId 顶替：messageId 是投递回执身份，合并路径下还会被换成目标项的 id。
+test('投递：唤醒载荷带 sourceId（事件身份），合并路径用刚到达那条的 sourceId', () => {
+    const h = makeHarness({busy: true});
+    h.notices.deliverAgentNotice(h.session, {kind: 'bgjob', label: '后台命令 · bg-7', content: '［后台命令 · bg-7］结束', sourceId: 'bg-7'});
+    assert.deepEqual(h.calls.notifyDetails, [
+        {ownerId: 's1', source: 'notice', detail: {kind: 'bgjob', label: '后台命令 · bg-7', id: 'bg-7'}},
+    ]);
+
+    // 没有 sourceId 的通知（结算 / 提问 / 会话投递）：载荷只有 kind / label，id 缺省
+    h.calls.notifyDetails.length = 0;
+    h.notices.deliverAgentNotice(h.session, {kind: 'subagent', label: '子代理通知 · B', content: '完成'});
+    assert.deepEqual(h.calls.notifyDetails, [
+        {ownerId: 's1', source: 'notice', detail: {kind: 'subagent', label: '子代理通知 · B', id: undefined}},
+    ]);
+
+    // 合并路径：载荷里的 id 必须是**刚到达那条**的 sourceId，不是被并入目标项的
+    const h2 = makeHarness({busy: true});
+    for (let i = 0; i < NOTICE_DEPTH_MAX; i++) {
+        h2.notices.deliverAgentNotice(h2.session, {kind: 'bgjob', label: '后台命令 · bg-old', content: '旧 ' + i, sourceId: 'bg-old'});
+    }
+    h2.calls.notifyDetails.length = 0;
+    const merged = h2.notices.deliverAgentNotice(h2.session, {kind: 'bgjob', label: '后台命令 · bg-new', content: '新的退出', sourceId: 'bg-new'});
+    assert.equal(merged.reason, 'merged');
+    assert.equal(h2.calls.notifyDetails.length, 1);
+    assert.equal(h2.calls.notifyDetails[0].detail.id, 'bg-new', '合并后仍是新事件的 id');
+});
+
+test('buildBgJobExitNotice / buildTerminalExitNotice：builder 自带事件身份 sourceId', () => {
+    assert.equal(buildBgJobExitNotice({jobId: 'bg-3', command: 'ls'}).sourceId, 'bg-3');
+    assert.equal(buildTerminalExitNotice({termId: 'term-2'}).sourceId, 'term-2');
+    // 其它通知 builder 不宣告事件身份（缺省 undefined → 投递层不写 id，定向等待不会误命中）
+    assert.equal((buildSettlementNotice({name: 'x'}) as any).sourceId, undefined);
+    assert.equal((buildAskNotice({name: 'x', askId: 'a1', questions: []}) as any).sourceId, undefined);
+    assert.equal((buildFullScopeWarning({name: 'x'}) as any).sourceId, undefined);
 });
 
 test('投递：空闲会话立刻唤醒，忙则排队', async () => {
