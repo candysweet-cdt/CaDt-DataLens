@@ -1,6 +1,6 @@
 // ai-auto-title.test.ts —— 自动会话标题的行为测试（从 ai-panel.ts 搬出时补）。
 //
-// 原来只有源码断言（钉「有没有这几个函数 / 常量是不是 4096」）。搬成模块后终于能测行为，
+// 原来只有源码断言（钉「有没有这几个函数 / 常量是不是那个预算值」）。搬成模块后终于能测行为，
 // 三条不变量照旧，但改成「跑一遍看结果」：
 // T1 请求 id 不带会话 id 前缀（AIStop 前缀取消会误杀）；
 // T2 三条失败出口都留痕；
@@ -70,8 +70,10 @@ test('发起：id 用 ai-title 前缀（不含会话 id），提示词与素材�
     assert.match(sent.messages[0].content, /title-generation task, not a conversation/);
     assert.match(sent.messages[1].content, /Generate the session title from this JSON array of human messages:/);
     assert.equal(sent.cfg.maxTokens, AI_TITLE_MAX_TOKENS);
-    assert.equal(AI_TITLE_MAX_TOKENS, 4096, '预算是防失控上限，不是标题长度目标');
+    assert.equal(AI_TITLE_MAX_TOKENS, 256, '预算是防失控上限，不是标题长度目标');
     assert.equal(sent.cfg.thinking, false);
+    // 空串 = 不下发 = 服务端默认（默认开思考的模型就开着）；标题必须显式压到最低档
+    assert.equal(sent.cfg.reasoningEffort, 'none');
     assert.deepEqual(mod.snapshot(), {inflight: 1, queued: 0, attempted: 1});
 });
 

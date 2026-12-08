@@ -16,8 +16,13 @@ import type {AIUiPort} from '../core/ai-ui-port.ts';
 
 /** 自动标题最多尝试 2 次：失败后下一轮还能补，但不会每轮白跑请求。 */
 export const AI_TITLE_MAX_ATTEMPTS = 2;
-/** 输出预算是「防失控上限」而非标题长度目标：64 会被关不掉的思考链吃光（实测）。 */
-export const AI_TITLE_MAX_TOKENS = 4096;
+/**
+ * 输出预算是「防失控上限」而非标题长度目标：64 会被关不掉的思考链吃光（实测），
+ * 4096 又白留一大截——标题本身由提示词限长（中文 6–16 字 / 其他 3–7 词），
+ * `generatedTitle` 落库前还会截到 24 字。256 是「一行标题 + 少量围栏 / 客套」的余量，
+ * 对齐同类 harness 的小预算口径（crush 给 40，DSH 按「输出就是一行标题」给）。
+ */
+export const AI_TITLE_MAX_TOKENS = 256;
 
 export type AIAutoTitleDeps = {
     /** 重绘宿主界面（D 类共享端口，见 core/ai-ui-port.ts）：本模块只用 renderSessionList。 */
@@ -140,7 +145,13 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
             maxTokens: AI_TITLE_MAX_TOKENS,
             temperature: 0.3,
             thinking: false,
-            reasoningEffort: '',
+            // 空串 = 不下发该字段 = 服务端默认（对默认开思考的模型就是「开着」）。
+            // 标题没有推理价值，显式压到最低档：各家 harness 一致——claude-code 写死
+            // thinking disabled、crush 拼 /no_think、DSH 取路由最小档、codex 给 low。
+            // 方言由 Go 侧翻译：OpenAI 兼容 → reasoning_effort，Responses → reasoning.effort；
+            // Anthropic 不发该字段（不下发 thinking 即不思考）。网关不认这个字段时会 400，
+            // 由既有的降级重发兜底，不会让标题整体失败。
+            reasoningEffort: 'none',
         });
         try {
             Promise.resolve(deps.sendChat(id, titleConfig, requestMessages)).catch((e: any) => {
