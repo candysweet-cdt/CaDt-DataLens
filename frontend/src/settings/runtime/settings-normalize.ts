@@ -128,6 +128,9 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     if (!CODE_SHOT_RADII.includes(s.codeShotRadius)) s.codeShotRadius = 10;
     if (!CODE_SHOT_SCALES.includes(s.codeShotScale)) s.codeShotScale = 2;
     s.mdLineNumbers = !!s.mdLineNumbers;
+    s.mdImageLocation = s.mdImageLocation === 'appdata' ? 'appdata' : 'doc';
+    s.mdImagePath = s.mdImagePath === 'absolute' ? 'absolute' : 'relative';
+    s.mdImageDir = typeof s.mdImageDir === 'string' ? s.mdImageDir : 'assets';
     s.mdScrollSync = s.mdScrollSync !== false;
     s.writingMode = !!s.writingMode;
     if (!WRITING_FONTS.some((f) => f.id === s.writingFont)) s.writingFont = 'kaiti';

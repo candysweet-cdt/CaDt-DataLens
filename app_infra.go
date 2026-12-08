@@ -140,6 +140,11 @@ func (a *App) GetLogPath() string {
 	return applog.FilePath()
 }
 
+// GetAppDataDir 返回应用数据根目录（Markdown 粘贴图片落盘到 AppData 等场景用）。
+func (a *App) GetAppDataDir() string {
+	return appDataRoot()
+}
+
 func (a *App) OpenLogDir() error {
 	dir := applog.Dir()
 	if dir == "" {

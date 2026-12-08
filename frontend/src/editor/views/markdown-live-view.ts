@@ -5,12 +5,28 @@ import {projectMarkdownLiveBlock, projectMarkdownLiveCell, type ParseLiveMarkdow
 import {buildMarkdownLiveDom, markdownLiveCaretPoint, markdownLiveDomOffset, revealMarkdownLiveCaret, revealMarkdownLiveSyntax, type LiveCaretPoint} from './markdown-live-dom.ts';
 import {markdownTableCellChange} from './markdown-live-table-source.ts';
 import {mapMarkdownLiveTable, updateMarkdownLiveTable, type MarkdownLiveCell} from './markdown-live-table.ts';
+import {applyLiveCommand, insertParagraphAround} from './markdown-live-commands.ts';
+import {parseMarkdownFence, parseMathBlock, type MarkdownFence, type MathBlock} from './markdown-live-fence.ts';
 
 type LiveBlock = SourceSpan & {
     element: HTMLElement;
     kind?: string;
     table?: MarkdownLiveCell[][];
     preview?: {raw: string; children: Node[]};
+    fence?: MarkdownFence;
+    math?: MathBlock;
+};
+// 代码围栏 / 公式块的专用编辑区：code 为可编辑正文，lang 为语言信息串（仅围栏），
+// preview 为公式块的 KaTeX 独立预览区（不参与光标与选区映射）。
+type ActiveFence = {
+    zone: 'code' | 'lang';
+    kind: 'fence' | 'math';
+    block: LiveBlock;
+    code: HTMLElement;
+    lang?: HTMLElement;
+    preview?: HTMLElement;
+    body: SourceSpan;
+    info?: SourceSpan;
 };
 type LiveOptions = {
     body: HTMLElement;
@@ -18,13 +34,17 @@ type LiveOptions = {
     renderHtml: (text: string) => string;
     parse: ParseLiveMarkdown;
     parseInline: ParseLiveMarkdown;
+    /** 剪贴板图片落盘：写入数据 URL，返回 Markdown 引用路径；失败返回 undefined（宿主负责提示） */
+    saveImage?: (dataUrl: string) => Promise<string | undefined>;
     afterRender: () => void;
 };
 
 const graphemes = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
 const lf = (text: string) => text.replace(/\r\n?/g, '\n');
+// 按整行范围改写的命令：作用域必须是普通文本块（非单元格 / 围栏语言区）
+const LINE_LEVEL_COMMANDS = new Set(['heading', 'blockquote', 'bullet-list', 'ordered-list', 'task-list', 'indent', 'outdent']);
 
-export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline, afterRender}: LiveOptions) {
+export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline, saveImage, afterRender}: LiveOptions) {
     const owner = body.ownerDocument;
     const scroller = body.parentElement;
     const session = ace.session;
@@ -34,6 +54,14 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     let blocks: LiveBlock[] = [];
     let active: LiveBlock | undefined;
     let activeCell: {cell: MarkdownLiveCell; preview: Node[]; changed: boolean} | undefined;
+    let activeFence: ActiveFence | undefined;
+    // 右键菜单打开时会抢走编辑焦点（focusout → deactivate），上方/下方段落等
+    // 需要块边界的命令改用 focusAt 时保存的范围，不依赖活动块存活；
+    // render() 会重排块偏移，一并失效（外部改源后宁可不动作，不插错位置）
+    let focusedBounds: SourceSpan | undefined;
+    // focusAt 命中的编辑作用域：行级命令（标题/引用/列表/缩进）在表格单元格或
+    // 围栏语言区内必须拒判——整行改写会破坏表格行与围栏标记（审查 🔴2）
+    let focusedScope: 'text' | 'cell' | 'lang' = 'text';
     let composing: {span: SourceSpan; caret: number} | undefined;
     let placedCaret: (LiveCaretPoint & {source: number}) | undefined;
     let dragStart: LiveBlock | undefined;
@@ -51,6 +79,8 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         const scrollTop = scroller?.scrollTop;
         active = undefined;
         activeCell = undefined;
+        activeFence = undefined;
+        focusedBounds = undefined;
         placedCaret = undefined;
         source = lf(session.getValue());
         const template = owner.createElement('template');
@@ -76,6 +106,12 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
             if (table) element.classList.add('md-live-table');
             if (table && parse(source.slice(start, end))[0]?.type === 'table_open') {
                 entry.table = mapMarkdownLiveTable(table, source.slice(start, end), start);
+            }
+            if (!entry.table) {
+                // 代码围栏与公式块非活动时沿用预览（高亮 / KaTeX），进入后再挂专用编辑区
+                const raw = source.slice(start, end);
+                entry.fence = parseMarkdownFence(raw, start);
+                if (!entry.fence) entry.math = parseMathBlock(raw, start);
             }
             if (!entry.table) formatBlock(entry, true);
             return entry;
@@ -111,6 +147,8 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     }
 
     function paintActive(block: LiveBlock) {
+        if (block.fence) return paintFence(block, block.fence);
+        if (block.math) return paintMath(block, block.math);
         if (formatBlock(block)) return;
         const raw = source.slice(block.start, block.end);
         block.kind = undefined;
@@ -125,6 +163,104 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         }
         block.element.classList.add('md-live-source');
         block.element.replaceChildren(owner.createTextNode(raw));
+    }
+
+    // —— 代码围栏与公式块的专用编辑区（交接文档 §1）：语言单独改，正文整块编辑 ——
+    function paintFence(block: LiveBlock, fence: MarkdownFence) {
+        const wrap = owner.createElement('div');
+        wrap.className = 'md-live-fence';
+        const bar = owner.createElement('div');
+        bar.className = 'md-live-fence-bar';
+        const lang = owner.createElement('span');
+        lang.className = 'md-live-fence-lang';
+        lang.contentEditable = ace.getReadOnly() ? 'false' : 'plaintext-only';
+        lang.spellcheck = false;
+        lang.setAttribute('aria-label', '代码语言');
+        lang.textContent = source.slice(fence.infoStart, fence.infoEnd);
+        const code = owner.createElement('pre');
+        code.className = 'md-live-fence-code';
+        code.contentEditable = ace.getReadOnly() ? 'false' : 'plaintext-only';
+        code.spellcheck = false;
+        code.textContent = source.slice(fence.bodyStart, fence.bodyEnd);
+        bar.append(lang);
+        wrap.append(bar, code);
+        block.element.classList.remove('md-live-source');
+        block.element.replaceChildren(wrap);
+        activeFence = {
+            zone: 'code', kind: 'fence', block, code, lang,
+            body: {start: fence.bodyStart, end: fence.bodyEnd},
+            info: {start: fence.infoStart, end: fence.infoEnd},
+        };
+    }
+
+    function paintMath(block: LiveBlock, math: MathBlock) {
+        const wrap = owner.createElement('div');
+        wrap.className = 'md-live-math';
+        const code = owner.createElement('pre');
+        code.className = 'md-live-math-code';
+        code.contentEditable = ace.getReadOnly() ? 'false' : 'plaintext-only';
+        code.spellcheck = false;
+        code.textContent = source.slice(math.bodyStart, math.bodyEnd);
+        const preview = owner.createElement('div');
+        preview.className = 'md-live-math-preview';
+        // 预览走共享渲染净化链；KaTeX 输出不参与光标与复制范围计算
+        preview.innerHTML = renderHtml(source.slice(block.start, block.end));
+        wrap.append(code, preview);
+        block.element.classList.remove('md-live-source');
+        block.element.replaceChildren(wrap);
+        activeFence = {
+            zone: 'code', kind: 'math', block, code, preview,
+            body: {start: math.bodyStart, end: math.bodyEnd},
+        };
+    }
+
+    /** 源码在快速路径内变化后，只刷新专用编辑区的文本与预览，不重建 DOM（保持组字与焦点稳定）。 */
+    function repaintActive(block: LiveBlock) {
+        if (block.fence) {
+            const fence = parseMarkdownFence(source.slice(block.start, block.end), block.start);
+            if (fence) {
+                block.fence = fence;
+                if (activeFence) {
+                    activeFence.body = {start: fence.bodyStart, end: fence.bodyEnd};
+                    activeFence.info = {start: fence.infoStart, end: fence.infoEnd};
+                    if (activeFence.code) activeFence.code.textContent = source.slice(fence.bodyStart, fence.bodyEnd);
+                    if (activeFence.lang) activeFence.lang.textContent = source.slice(fence.infoStart, fence.infoEnd);
+                }
+                return;
+            }
+            block.fence = undefined;
+            // 专用编辑区已被 replaceChildren 移除：必须同步清引用，
+            // 否则 editRegion 会返回 detach 元素与陈旧范围，后续击键错位或被吞
+            activeFence = undefined;
+            paintActive(block);
+            return;
+        }
+        if (block.math) {
+            const math = parseMathBlock(source.slice(block.start, block.end), block.start);
+            if (math) {
+                block.math = math;
+                if (activeFence) {
+                    activeFence.body = {start: math.bodyStart, end: math.bodyEnd};
+                    if (activeFence.code) activeFence.code.textContent = source.slice(math.bodyStart, math.bodyEnd);
+                    if (activeFence.preview) activeFence.preview.innerHTML = renderHtml(source.slice(block.start, block.end));
+                }
+                return;
+            }
+            block.math = undefined;
+            activeFence = undefined;
+            paintActive(block);
+            return;
+        }
+        paintActive(block);
+    }
+
+    /** 输入事件按目标决定围栏编辑区当前作用域（正文或语言信息串）。 */
+    function fenceZoneFor(target: Node | null) {
+        if (!activeFence) return;
+        const el = target instanceof Element ? target : target?.parentElement;
+        if (!el) return;
+        if (activeFence.lang && (el === activeFence.lang || activeFence.lang.contains(el))) activeFence.zone = 'lang';
+        else if (el === activeFence.code || activeFence.code.contains(el)) activeFence.zone = 'code';
     }
 
     function activate(block: LiveBlock, caret: number, scrollTop = scroller?.scrollTop) {
@@ -190,6 +326,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         const block = active;
         if (!block) return true;
         active = undefined;
+        activeFence = undefined;
         placedCaret = undefined;
         block.element.contentEditable = 'false';
         block.element.classList.remove('md-live-active', 'md-live-source');
@@ -229,6 +366,12 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     }
 
     function editRegion() {
+        if (activeFence) {
+            const useLang = activeFence.zone === 'lang' && activeFence.lang;
+            const span = useLang ? activeFence.info! : activeFence.body;
+            const element = useLang ? activeFence.lang! : activeFence.code;
+            return {...span, element};
+        }
         const cell = activeCell?.cell;
         return cell ? {...cell.source, element: cell.element} : active;
     }
@@ -327,7 +470,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         syncAceCaret(change.caret);
     }
 
-    function replace({start, end}: SourceSpan, insert: string, focus = true) {
+    function replace({start, end}: SourceSpan, insert: string, focus = true, caretOverride?: number) {
         if (ace.getReadOnly()) return;
         if (source !== lf(session.getValue())) {
             render();
@@ -339,14 +482,15 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
             replaceCell(active, {start, end}, insert, focus);
             return;
         }
-        const caret = start + insert.length;
+        const caret = caretOverride ?? start + insert.length;
         writeSource({start, end}, insert);
         if (active && !activeCell && !insert.includes('\n\n') && start >= active.start && end <= active.end &&
             !(insert.trim() && active.element.classList.contains('md-live-gap'))) {
             const scrollTop = scroller?.scrollTop;
             source = lf(session.getValue());
             shiftBlockOffsets(active, caret - end);
-            paintActive(active);
+            // 专用编辑区（围栏 / 公式）只刷新文本与预览；其余重投影整块
+            repaintActive(active);
             if (focus) selectCaret(caret, scrollTop);
             syncAceCaret(caret);
         } else {
@@ -367,6 +511,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
 
     function beforeInput(event: InputEvent) {
         if (event.isComposing && composing && !ace.getReadOnly()) return;
+        fenceZoneFor(event.target as Node | null);
         event.preventDefault();
         if (composing || ace.getReadOnly()) return;
         if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
@@ -507,16 +652,42 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     }
 
     function clipboard(event: ClipboardEvent) {
-        const span = selected();
-        if (!span || !event.clipboardData || composing) return;
+        if (!event.clipboardData || composing) return;
         if (event.type === 'paste') {
             event.preventDefault();
-            if (event.clipboardData.types.includes('text/plain')) replace(span, event.clipboardData.getData('text/plain'));
-        } else if (span.start !== span.end) {
-            event.preventDefault();
-            event.clipboardData.setData('text/plain', source.slice(span.start, span.end));
-            if (event.type === 'cut') replace(span, '');
+            if (ace.getReadOnly()) return;
+            // 剪贴板带图片时优先落盘插入（文本与图片并存以图片为准，Typora 同口径）；
+            // 文件读取与写盘异步进行，完成后在光标处插入引用
+            const imageItem = Array.from(event.clipboardData.items ?? [])
+                .find((item: any) => item.type.startsWith('image/'));
+            if (imageItem) {
+                if (!saveImage) return;
+                const file = imageItem.getAsFile();
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                    void Promise.resolve(saveImage(String(reader.result))).then(mdPath => {
+                        if (!mdPath || events.signal.aborted) return;
+                        const cursor = ace.getCursorPosition();
+                        const caret = markdownSourceOffset(source, cursor.row, cursor.column);
+                        const span = selected() ?? {start: caret, end: caret};
+                        runCommand('insert', '![图片](' + mdPath + ')', span);
+                    });
+                };
+                reader.readAsDataURL(file);
+                return;
+            }
+            const span = selected();
+            if (span && event.clipboardData.types.includes('text/plain')) {
+                replace(span, event.clipboardData.getData('text/plain'));
+            }
+            return;
         }
+        const span = selected();
+        if (!span || span.start === span.end) return;
+        event.preventDefault();
+        event.clipboardData.setData('text/plain', source.slice(span.start, span.end));
+        if (event.type === 'cut') replace(span, '');
     }
 
     function refresh() {
@@ -569,18 +740,116 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     }, options);
     body.addEventListener('keydown', event => {
         if (event.isComposing || composing) return;
+        fenceZoneFor(event.target as Node | null);
         if (/^(Arrow|Home|End)/.test(event.key)) placedCaret = undefined;
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
             event.preventDefault();
-            owner.getSelection()?.selectAllChildren(activeCell?.cell.element ?? body);
+            const fenceEl = activeFence ? (activeFence.zone === 'lang' && activeFence.lang ? activeFence.lang : activeFence.code) : undefined;
+            owner.getSelection()?.selectAllChildren(fenceEl ?? activeCell?.cell.element ?? body);
         }
-        if (event.key === 'Tab' && !ace.getReadOnly() && moveCell(event.shiftKey ? 'previous' : 'next')) event.preventDefault();
+        if (event.key === 'Tab' && !ace.getReadOnly() && !moveCell(event.shiftKey ? 'previous' : 'next')) {
+            if (activeFence && activeFence.zone === 'code') {
+                // 围栏正文里的 Tab 插入缩进，不把焦点移出代码区
+                const span = selected();
+                if (span) {
+                    event.preventDefault();
+                    replace(span, '  ');
+                }
+            }
+        }
         if (event.key === 'Enter') enter(event);
     }, options);
+    body.addEventListener('focusin', event => fenceZoneFor(event.target as Node | null), options);
     for (const type of ['copy', 'cut', 'paste'] as const) body.addEventListener(type, clipboard, options);
     render();
 
-    return {refresh, dispose() {
+    // —— 命令入口：局部快捷键与右键菜单共用（键盘与右键调用同一套 Markdown 动作） ——
+
+    /** 当前可操作的源码范围：选区优先，其次活动单元格，再次活动块内光标。 */
+    function currentSpan(): SourceSpan | undefined {
+        const span = selected();
+        if (span) return span;
+        if (activeCell) return {...activeCell.cell.source};
+        if (activeFence) return {...(activeFence.zone === 'lang' && activeFence.info ? activeFence.info : activeFence.body)};
+        if (active) {
+            const cursor = ace.getCursorPosition();
+            const caret = Math.min(Math.max(markdownSourceOffset(source, cursor.row, cursor.column), active.start), active.end);
+            return {start: caret, end: caret};
+        }
+        return undefined;
+    }
+
+    /** 执行一条 Markdown 命令；spanOverride 供右键菜单传打开菜单时保存的范围。 */
+    function runCommand(command: string, args?: any, spanOverride?: SourceSpan): boolean {
+        if (ace.getReadOnly() || composing) return false;
+        if (source !== lf(session.getValue())) render();
+        // 上方 / 下方段落：按块边界插入空行（键盘用活动块，菜单用 focusAt 保存的边界），
+        // 走整篇重绘让新空行成为可编辑的间隙块
+        if (command === 'paragraph-above' || command === 'paragraph-below') {
+            const bounds = active ? {start: active.start, end: active.end} : focusedBounds;
+            if (!bounds || bounds.start > source.length || bounds.end > source.length) return false;
+            const patch = insertParagraphAround(source, bounds, command === 'paragraph-above' ? 'above' : 'below');
+            writeSource({start: patch.start, end: patch.end}, patch.insert);
+            render(patch.caret);
+            return true;
+        }
+        // 行级命令按整行改写：在表格单元格、围栏语言区或代码正文里会把表格行 /
+        // 围栏与代码内容一起改坏，必须拒判（返回 false 放行全局键位，审查 🔴2）
+        if (LINE_LEVEL_COMMANDS.has(command)) {
+            const scope = activeCell ? 'cell'
+                : activeFence ? (activeFence.zone === 'lang' ? 'lang' : 'code')
+                : (active ? 'text' : focusedScope);
+            if (scope !== 'text') return false;
+        }
+        const span = spanOverride ?? currentSpan();
+        if (!span || span.start < 0 || span.end > source.length || span.start > span.end) return false;
+        const patch = applyLiveCommand(command, source, span, args);
+        if (!patch) return false;
+        replace({start: patch.start, end: patch.end}, patch.insert, true, patch.caret);
+        return true;
+    }
+
+    /** 读取源码范围文本（剪贴板动作使用；范围按当前源码钳制）。 */
+    function readSpan(span: SourceSpan | undefined): string {
+        if (!span) return '';
+        const start = Math.max(0, Math.min(source.length, span.start));
+        const end = Math.max(start, Math.min(source.length, span.end));
+        return source.slice(start, end);
+    }
+
+    /** 右键菜单入口：激活命中点所在块 / 单元格并返回可操作范围（交接文档 §3）。 */
+    function focusAt(x: number, y: number): SourceSpan | undefined {
+        if (composing) return currentSpan();
+        const hit = owner.caretRangeFromPoint?.(x, y);
+        const node = hit?.startContainer ?? null;
+        if (!node) return currentSpan();
+        const block = blockOf(node);
+        if (!block) return currentSpan();
+        focusedBounds = {start: block.start, end: block.end};
+        if (block.table) {
+            const target = node instanceof Element ? node : node.parentElement;
+            const element = target?.closest('td,th');
+            const cell = block.table.flat().find(cell => cell.element === element) ?? block.table[0][0];
+            focusedScope = 'cell';
+            if (cell && cell !== activeCell?.cell) {
+                const caret = clickOffset({...cell.source, element: cell.element}, {clientX: x, clientY: y} as MouseEvent);
+                // 与 click() 同一兜底：deactivate 失败说明活动块有未恢复的编辑，
+                // 整篇重绘后按 blockStart 重新激活，不操作 detach 的旧块元素（审查 🟡3）
+                if (deactivate()) activateCell(block, cell, caret);
+                else render(caret, block.start);
+            }
+            return currentSpan();
+        }
+        focusedScope = activeFence?.zone === 'lang' ? 'lang' : 'text';
+        if (active !== block) {
+            const caret = clickOffset(block, {clientX: x, clientY: y} as MouseEvent);
+            if (deactivate()) activate(block, caret);
+            else render(caret, block.start);
+        }
+        return currentSpan();
+    }
+
+    return {refresh, runCommand, currentSpan, focusAt, readSpan, dispose() {
         finishComposition(false);
         events.abort();
         session.off('change', changed);

@@ -195,6 +195,8 @@ import {createWritingUI} from './editor/writing/writing-ui.ts';
 import {registerAgentPreset, unregisterAgentPresetsByOwner, revokeAllPluginAgentPresets, countPresetGrantsByOwner, revokePresetGrantsByOwner} from './ai/agent/ai-agent-preset-registry.ts';
 import {createStructurePanelController} from './editor/structure/structure-panel.ts';
 import {createEditorMenus} from './editor/menus/editor-menus.ts';
+import {createMarkdownLiveMenu} from './editor/menus/markdown-live-menu.ts';
+import {dispatchMarkdownLiveKey} from './editor/views/markdown-live-keys.ts';
 import {createJsonPathCopy} from './editor/tools/json-path-copy.ts';
 import {createNavHistory, createNavCapture} from './editor/nav-history.ts';
 import {createBatchConvert} from './editor/tools/batch-convert.ts';
@@ -1584,6 +1586,7 @@ const editorMenus = createEditorMenus({
         };
     },
     get showMdPreviewMenu() { return showMdPreviewMenu; },
+    get showMdLiveMenu() { return showMdLiveMenu; },
     get showSvgMenu() { return showSvgMenu; },
     get toggleBookmark() { return toggleBookmark; },
     get openBookmarkList() { return openBookmarkList; },
@@ -1599,6 +1602,16 @@ const editorMenus = createEditorMenus({
 });
 const selectedText = (...a: any[]) => (editorMenus.selectedText as any)(...a);
 const initContextMenus = (...a: any[]) => (editorMenus.initContextMenus as any)(...a);
+
+// Markdown 即时编辑右键菜单（docs/unfinished-plans/markdown-live-edit-handoff.md §3）：
+// 复用 editorMenus 的 ctxMenu 实例与弹层栈；快捷键与菜单共用 markdown-live-commands 的动作。
+const markdownLiveMenu = createMarkdownLiveMenu({
+    getCtxMenu: () => editorMenus.getCtxMenu(),
+    get backend() { return backend; },
+    get copyText() { return copyText; },
+    get flash() { return flash; },
+});
+const showMdLiveMenu = (doc: any, x: number, y: number) => markdownLiveMenu.open(doc, x, y);
 
 const explorerOps = createExplorerOps({
     get actRel() { return actRel; },
@@ -3059,6 +3072,8 @@ document.addEventListener('cut', (e: any) => {
 const handleGlobalKeydown = createGlobalKeydown({
     pickBrowserElement: () => pickBrowserElement(),
     isGlobalSearchOpen: () => isGlobalSearchOpen(),
+    // Markdown 即时编辑局部命令：焦点在 .md-live 内时 Ctrl+B / Ctrl+0–6 等先于侧栏 / Git 结算
+    markdownLiveCommand: {dispatch: (e: any) => dispatchMarkdownLiveKey(e, docSvc.docs)},
     shiftDoubleTap: {onKeyDown: (e: any) => shiftDoubleTap.onKeyDown(e)},
     keymap,
     isDialogOpen: () => isDialogOpen(),

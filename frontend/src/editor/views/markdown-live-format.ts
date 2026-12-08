@@ -80,6 +80,19 @@ function inlineNodes(token: BlockToken, tableCell = false): LiveMarkdownNode[] |
             if (!code) return;
             push(code.value);
             offset += code.length;
+        } else if (type === 'math_inline') {
+            // 行内公式：$ 标记对之间编辑 TeX 原文，激活块的 DOM 不再内嵌 KaTeX
+            // 输出（与加粗等行内样式同一套语法标记原则），非活动沿用预览渲染
+            const mark = markup || '$';
+            if (!raw.startsWith(mark + content + mark, offset)) return;
+            push(syntax(mark));
+            push(content);
+            push(syntax(mark));
+            offset += mark.length * 2 + content.length;
+        } else if (type === 'html_inline' && /^<\/?u>$/i.test(content) && raw.startsWith(content, offset)) {
+            // <u> 下划线（编辑器预览放行 HTML）：标签进语法标记，内容保持可编辑
+            push(syntax(content));
+            offset += content.length;
         } else if (tableCell && type === 'html_inline' && /^<br\s*\/?>$/i.test(content) && raw.startsWith(content, offset)) {
             push(syntax(content));
             push(node('br', []));
@@ -175,6 +188,97 @@ function flatList(raw: string, tokens: BlockToken[]) {
     return {...node(list.tag, children), start: start == null ? undefined : Number(start)};
 }
 
+function nodeTextLength(value: LiveMarkdownNode): number {
+    return typeof value === 'string' ? value.length : value.children.reduce((sum, child) => sum + nodeTextLength(child), 0);
+}
+
+/**
+ * 多行引用块：每行保留 `>` 标记、缩进与空行，段内换行（软 / 硬）沿用行内投影。
+ * 只覆盖纯段落引用——嵌套引用、引用内列表等复杂结构交回源码编辑，逐步覆盖。
+ * 间隙（段间空行、行间 `>` 标记与换行）以原文切片进 syntax 节点，保证逐字符无损。
+ */
+function multilineBlockquote(raw: string, tokens: BlockToken[]): LiveMarkdownNode | undefined {
+    const close = tokens.length - 1;
+    if (close < 1 || tokens[0].type !== 'blockquote_open' || tokens[close].type !== 'blockquote_close') return;
+    const lines = raw.split('\n');
+    if (lines.length < 2) return;
+    const markers: string[] = [];
+    const contents: string[] = [];
+    const lineStart: number[] = [];
+    let cursor = 0;
+    for (const line of lines) {
+        const marker = /^ {0,3}>[ \t]?/.exec(line)?.[0];
+        if (!marker) return;
+        lineStart.push(cursor);
+        contents.push(line.slice(marker.length));
+        markers.push(marker);
+        cursor += line.length + 1;
+    }
+    const paragraphs: {inline: BlockToken; from: number; to: number}[] = [];
+    for (let i = 1; i < close; ) {
+        if (tokens[i].type === 'paragraph_open' && tokens[i + 1]?.type === 'inline' && tokens[i + 2]?.type === 'paragraph_close') {
+            const [from, to] = tokens[i + 1].map ?? [];
+            if (typeof from !== 'number' || typeof to !== 'number') return;
+            paragraphs.push({inline: tokens[i + 1], from, to});
+            i += 3;
+        } else return;
+    }
+    if (!paragraphs.length) return;
+    let lastTo = 0;
+    for (const p of paragraphs) {
+        if (p.from < lastTo || p.to > lines.length) return;
+        lastTo = p.to;
+    }
+    // 未被段落覆盖的行只能是空内容行（单独的 > 或 > 后全空白）
+    const covered = new Set<number>();
+    for (const p of paragraphs) {
+        for (let l = Math.min(p.from, lines.length); l < Math.min(p.to, lines.length); l++) covered.add(l);
+    }
+    for (const [index, content] of contents.entries()) {
+        if (!covered.has(index) && content.trim()) return;
+    }
+    const children: LiveMarkdownNode[] = [];
+    let rawPos = 0;
+    for (const p of paragraphs) {
+        // 段尾空行归入间隙，不进段落正文
+        let to = p.to;
+        while (to > p.from && !contents[to - 1].trim()) to--;
+        if (to === p.from) return;
+        const parts: string[] = [];
+        for (let l = p.from; l < to; l++) {
+            if (!contents[l].trim()) return;
+            parts.push(contents[l]);
+        }
+        if (parts.join('\n') !== p.inline.content) return;
+        const nodes = inlineNodes(p.inline);
+        if (!nodes) return;
+        // 行首插回 `>` 标记：插入点必须与节点边界对齐（换行由行内投影单独产出）。
+        // 首行标记由段前间隙的原文切片承担，这里只补续行标记，避免重复。
+        const withMarkers: LiveMarkdownNode[] = [];
+        let offset = 0;
+        let nextLine = p.from + 1;
+        let boundary = parts[0].length + 1;
+        for (const child of nodes) {
+            if (nextLine < to && offset === boundary) {
+                withMarkers.push(syntax(markers[nextLine]));
+                nextLine++;
+                boundary += parts[nextLine - p.from - 1].length + 1;
+            }
+            withMarkers.push(child);
+            offset += nodeTextLength(child);
+        }
+        if (nextLine < to) return;
+        const contentStart = lineStart[p.from] + markers[p.from].length;
+        const contentEnd = lineStart[to - 1] + markers[to - 1].length + parts[parts.length - 1].length;
+        if (contentStart < rawPos) return;
+        if (contentStart > rawPos) children.push(syntax(raw.slice(rawPos, contentStart)));
+        children.push(node('p', withMarkers));
+        rawPos = contentEnd;
+    }
+    if (rawPos < raw.length) children.push(syntax(raw.slice(rawPos)));
+    return node('blockquote', children);
+}
+
 export function projectMarkdownLiveBlock(raw: string, parse: ParseLiveMarkdown): LiveMarkdownNode | undefined {
     if (!raw.trim()) return;
     const tokens = parse(raw);
@@ -192,4 +296,5 @@ export function projectMarkdownLiveBlock(raw: string, parse: ParseLiveMarkdown):
         const content = marker && textBlock(raw, second, third, marker.length);
         if (content) return node('blockquote', [content]);
     }
+    if (first.type === 'blockquote_open') return multilineBlockquote(raw, tokens);
 }

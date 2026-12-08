@@ -37,6 +37,9 @@ export type SettingsUiEls = {
     settingsSearch: HTMLInputElement;
     settingsSearchResults: HTMLElement;
     mdPreviewWidth: HTMLSelectElement;
+    mdImageLocation: HTMLSelectElement;
+    mdImagePath: HTMLSelectElement;
+    mdImageDir: HTMLInputElement;
     autoCheckUpdate: HTMLInputElement;
     treeExpand: HTMLSelectElement;
     showBanners: HTMLInputElement;
@@ -113,6 +116,9 @@ export const elsSettings: SettingsUiEls = {
     settingsSearch:  (document.getElementById('settings-search')) as (HTMLInputElement),
     settingsSearchResults:  (document.getElementById('settings-search-results')) as (HTMLElement),
     mdPreviewWidth:  (document.getElementById('opt-md-preview-width')) as (HTMLSelectElement),
+    mdImageLocation: (document.getElementById('opt-md-image-location')) as (HTMLSelectElement),
+    mdImagePath:     (document.getElementById('opt-md-image-path')) as (HTMLSelectElement),
+    mdImageDir:      (document.getElementById('opt-md-image-dir')) as (HTMLInputElement),
     autoCheckUpdate:  (document.getElementById('opt-auto-update')) as (HTMLInputElement),
     treeExpand:  (document.getElementById('opt-tree-expand')) as (HTMLSelectElement),
     showBanners:  (document.getElementById('opt-show-banners')) as (HTMLInputElement),

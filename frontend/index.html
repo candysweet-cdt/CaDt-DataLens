@@ -645,6 +645,30 @@
                                     </select>
                                 </div>
                             </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">粘贴图片保存位置</div><div class="set-desc">Markdown 即时编辑粘贴剪贴板图片时的落盘位置</div></div>
+                                <div class="set-control">
+                                    <select id="opt-md-image-location" data-app-select class="opt-select">
+                                        <option value="doc">文档同目录子目录（默认）</option>
+                                        <option value="appdata">应用数据目录</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">粘贴图片引用路径</div><div class="set-desc">插入 Markdown 的路径写法；保存到应用数据目录时始终为绝对路径</div></div>
+                                <div class="set-control">
+                                    <select id="opt-md-image-path" data-app-select class="opt-select">
+                                        <option value="relative">相对路径（默认）</option>
+                                        <option value="absolute">绝对路径</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">粘贴图片子目录</div><div class="set-desc">相对文档目录的子目录，可含多级（如 assets/img）；自动忽略 .. 与盘符</div></div>
+                                <div class="set-control">
+                                    <input type="text" id="opt-md-image-dir" class="opt-select" placeholder="assets" spellcheck="false" aria-label="粘贴图片子目录">
+                                </div>
+                            </div>
                         </div>
 
                         <div class="set-group-title" id="setgrp-writing">写作模式</div>
