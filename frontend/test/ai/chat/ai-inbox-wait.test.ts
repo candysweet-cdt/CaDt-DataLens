@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {createInboxWaiters} from '../../../src/ai/chat/ai-inbox-wait.ts';
+import {createInboxWaiters, ALWAYS_WAKE_KINDS, alwaysWake} from '../../../src/ai/chat/ai-inbox-wait.ts';
 
 // 假时钟：让超时与心跳都变成确定性推进，测试毫秒级完成。
 function fakeClock() {
@@ -174,4 +174,76 @@ test('不限时（timeoutMs=0）也可被 notify 唤醒', async () => {
     waiters.notify('s1');
     assert.deepEqual(await pending, {timedOut: false});
     assert.equal(clock.pending(), 0);
+});
+
+// B 档：唤醒载荷 detail 只带出现的键（缺省保持旧结果形状，既有断言不受影响）。
+test('notify 带载荷：detail 随结果透传，缺省 / 部分键都不虚构', async () => {
+    const {clock, waiters} = makeWaiters();
+    const full = waiters.wait('s1', {timeoutMs: 10000, hasPending: () => false});
+    assert.equal(waiters.notify('s1', 'notice', {kind: 'bgjob', label: '后台命令 · bg-1', id: 'bg-1'}), 1);
+    assert.deepEqual(await full, {timedOut: false, source: 'notice', detail: {kind: 'bgjob', label: '后台命令 · bg-1', id: 'bg-1'}});
+
+    const partial = waiters.wait('s2', {timeoutMs: 10000, hasPending: () => false});
+    waiters.notify('s2', 'notice', {kind: 'timer'});
+    assert.deepEqual(await partial, {timedOut: false, source: 'notice', detail: {kind: 'timer'}});
+
+    const bare = waiters.wait('s3', {timeoutMs: 10000, hasPending: () => false});
+    waiters.notify('s3', 'notice', {});
+    assert.deepEqual(await bare, {timedOut: false, source: 'notice'}, '空 detail 不产生 detail 键');
+    assert.equal(clock.pending(), 0);
+});
+
+// accept 谓词只收敛第 1 档（定向等待 wait_agent(jobId=…) 用它），第 0 档无条件放行。
+test('accept：无关事件被拒后继续等，第 0 档（steer / agent / subagent-ask）无条件放行', async () => {
+    const {clock, waiters} = makeWaiters();
+    const accept = (r) => !!(r && r.detail && r.detail.id === 'bg-1');
+
+    // 第 1 档无关事件：被拒，不结算、不出表、返回值不计
+    const pending = waiters.wait('s1', {timeoutMs: 1000, hasPending: () => false, accept});
+    assert.equal(waiters.notify('s1', 'notice', {kind: 'timer', label: '计时器', id: 't-1'}), 0, '被拒的唤醒不计入返回值');
+    assert.equal(waiters.sizeOf('s1'), 1, '被拒后必须还在等');
+    // 被拒的唤醒不重置时限：总时长仍受原 timeoutMs 约束
+    clock.advance(600);
+    // 第 0 档：用户插话即使 accept 不认也照放行
+    assert.equal(waiters.notify('s1', 'steer', {kind: 'steer'}), 1);
+    assert.deepEqual(await pending, {timedOut: false, source: 'steer', detail: {kind: 'steer'}});
+
+    // 第 0 档：下级提问（subagent-ask）不许被 jobId 过滤吞掉——120s 后下级会自行蒙决定
+    const ask = waiters.wait('s2', {timeoutMs: 1000, hasPending: () => false, accept: () => false});
+    assert.equal(waiters.notify('s2', 'notice', {kind: 'subagent-ask', label: '子代理提问'}), 1);
+    assert.deepEqual(await ask, {timedOut: false, source: 'notice', detail: {kind: 'subagent-ask', label: '子代理提问'}});
+
+    // 第 0 档：上级代理消息（source=agent）
+    const fromParent = waiters.wait('s3', {timeoutMs: 1000, hasPending: () => false, accept: () => false});
+    assert.equal(waiters.notify('s3', 'agent', {kind: 'agent'}), 1);
+    assert.equal((await fromParent).source, 'agent');
+
+    // 第 1 档命中：detail.id === jobId 时正常结算
+    const hit = waiters.wait('s4', {timeoutMs: 1000, hasPending: () => false, accept});
+    assert.equal(waiters.notify('s4', 'notice', {kind: 'bgjob', label: '后台命令 · bg-1', id: 'bg-1'}), 1);
+    assert.deepEqual(await hit, {timedOut: false, source: 'notice', detail: {kind: 'bgjob', label: '后台命令 · bg-1', id: 'bg-1'}});
+    assert.equal(clock.pending(), 0);
+});
+
+test('accept 拒绝后超时：到点仍按原 deadline 返回 timedOut', async () => {
+    const {clock, waiters} = makeWaiters();
+    const pending = waiters.wait('s1', {timeoutMs: 1000, hasPending: () => false, accept: () => false});
+    waiters.notify('s1', 'notice', {kind: 'bgjob', id: 'bg-other'});
+    clock.advance(1000);
+    assert.deepEqual(await pending, {timedOut: true});
+    assert.equal(clock.pending(), 0);
+});
+
+// 第 0 档 kind 表必须与方案（ai-wait-event.md §1.3 第 4 条）逐条一致：
+// 新增通知类型要显式归档，漏归 / 多归都红——否则以后加通知会在第 1 档被 jobId 静默过滤。
+test('ALWAYS_WAKE_KINDS：只有 subagent-ask（自答超时会替上级做不可逆决定）', () => {
+    assert.deepEqual([...ALWAYS_WAKE_KINDS], ['subagent-ask']);
+    assert.equal(alwaysWake('steer'), true);
+    assert.equal(alwaysWake('agent'), true);
+    assert.equal(alwaysWake('notice', {kind: 'subagent-ask'}), true);
+    assert.equal(alwaysWake('notice', {kind: 'bgjob'}), false, '作业退出可被定向过滤');
+    assert.equal(alwaysWake('notice', {kind: 'subagent'}), false, '子代理结算可被延迟');
+    assert.equal(alwaysWake('notice', {}), false);
+    assert.equal(alwaysWake(undefined), true, '未知来源保守放行（宁可白醒不可丢唤醒）');
+    assert.equal(alwaysWake(''), true);
 });

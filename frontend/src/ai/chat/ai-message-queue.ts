@@ -351,7 +351,7 @@ export type AIMessageQueueDeps = {
     /** 输入框内容交给斜杠命令域处理；返回是否被当成命令吃掉。 */
     handleSlashText: (text: string) => unknown;
     /** 信箱等待者（wait_agent 的调用方）：只在插话入队时被唤醒，排队消息不打扰等待。 */
-    inboxWaiters: {notify: (sessionId: string, source: string) => void} | null;
+    inboxWaiters: {notify: (sessionId: string, source: string, detail?: {kind?: string; label?: string; id?: string}) => number | void} | null;
     /** 失败提醒（状态栏 + 系统通知）：排队消息没发出去时用户必须看得见。 */
     notifyFailure: (title: string, body: string, opts: {key: string; kind: string; sessionId: string}) => void;
     /** 内核预检拦下（over_budget）时的兜底钩子（宿主触发一次自动压缩）。 */
@@ -393,7 +393,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
             const waiter = ctx.inboxWaiters;
             if (waiter && typeof waiter.notify === 'function' && item && item.sessionId
                 && item.delivery === 'steer') {
-                waiter.notify(item.sessionId, 'steer');
+                waiter.notify(item.sessionId, 'steer', {kind: 'steer'});
             }
         },
     });

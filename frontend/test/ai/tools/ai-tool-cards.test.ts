@@ -393,6 +393,9 @@ test('等待 / 协作 / 会话类工具卡头给人话，不摆原始参数 JSON
         + readFileSync(new URL('../../../src/ai/tools/ai-tool-card-parts.ts', import.meta.url), 'utf8');
     assert.match(src, /case 'wait_agent': \{[\s\S]{0,200}?最多 ' \+ Math\.max\(1, Math\.round\(sec \/ 60\)\) \+ ' 分钟'/,
         'wait_agent 卡头应显示等多久，而不是 {"timeoutSec":300}');
+    // A 档：等待的语义已从「等输入」扩为「等事件」（插话 / 通知 / 时限 / 指定作业）
+    assert.match(src, /case 'wait_agent': return \{verb: '等待事件', icon: 'agents'\}/,
+        'wait_agent 的 verb 应为「等待事件」');
     for (const name of ['agent_send', 'agent_stop', 'agent_compact', 'notify_send', 'session_send', 'start_timer']) {
         assert.match(src, new RegExp("case '" + name + "':"), name + ' 需要自己的 primary 分支');
     }

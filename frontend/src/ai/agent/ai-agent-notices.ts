@@ -111,6 +111,9 @@ export function buildBgJobExitNotice(info: any) {
     const durationText = Number.isFinite(ms) && ms > 0 ? '，已运行 ' + formatBgDuration(ms) : '';
     return {
         kind: 'bgjob',
+        // 事件身份（源 id）：定向等待 wait_agent(jobId=…) 的唯一命中依据。
+        // 不能拿 deliverAgentNotice 现场生成的 messageId——那是投递回执身份，合并路径下还会分叉。
+        sourceId: jobId,
         label: '后台命令 · ' + jobId,
         content: '［后台命令 · ' + jobId + '］后台命令「' + (cmdHead || '（未知命令）') + '」已结束' +
             durationText + '（退出码 ' + codeText + '）。\n' +
@@ -128,6 +131,7 @@ export function buildTerminalExitNotice(info: any) {
     const codeText = Number.isFinite(code) ? String(code) : '未知';
     return {
         kind: 'bgterm',
+        sourceId: termId,
         label: '后台终端 · ' + termId,
         content: '［后台终端 · ' + termId + '］AI 创建的终端会话已退出（退出码 ' + codeText + '）。\n' +
             '用 terminal read(id=\'' + termId + '\') 读最后输出判断发生了什么；需要重跑就重新 terminal open。' +
@@ -170,7 +174,7 @@ export type AIAgentNoticesDeps = {
     /** 全部会话（会话间投递的选址列表）。 */
     getSessions: () => SessionLike[];
     /** 收件箱等待原语（通知入队即唤醒挂在该代理上的 wait_agent；真源 chat/ai-inbox-wait.ts）。 */
-    inboxWaiters: {notify?: (sessionId: unknown, reason: string) => void} | null;
+    inboxWaiters: {notify?: (sessionId: unknown, reason: string, detail?: {kind?: string; label?: string; id?: string}) => number | void} | null;
     isOpen: () => boolean;
     /** 诊断日志（可缺省）：只在投递状态变化时留痕。 */
     logFrontend: (level: string, message: string) => void;
@@ -341,8 +345,10 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
         return record.pending.length;
     }
 
-    function notifyWaiters(sessionId: any) {
-        if (inboxWaiters && typeof inboxWaiters.notify === 'function') inboxWaiters.notify(sessionId, 'notice');
+    // 唤醒等待方。detail 带事件载荷（kind / label / sourceId）——定向等待靠 detail.id 命中，
+    // 唤醒文案靠 kind / label 分句；正文仍只走轮边界折叠，不在工具结果里重复呈现。
+    function notifyWaiters(sessionId: any, detail?: {kind?: string; label?: string; id?: string}) {
+        if (inboxWaiters && typeof inboxWaiters.notify === 'function') inboxWaiters.notify(sessionId, 'notice', detail);
     }
 
     function takeBatch(record: any, limit: any, maxChars?: any) {
@@ -645,7 +651,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
     function deliverAgentNotice(session: any, notice: any) {
         if (!session) return {ok: false, accepted: false, state: 'rejected', reason: 'gone', woke: false};
         if (session.archivedAt) return {ok: false, accepted: false, state: 'rejected', reason: 'archived', woke: false};
-        const item = {
+        const item: any = {
             messageId: notice.messageId || newId('msg-', {sep: '-', suffixLength: 5}),
             kind: String(notice.kind || 'notice'),
             label: String(notice.label || '后台通知'),
@@ -653,6 +659,9 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
             sender: notice.sender || null,
             ts: Date.now(),
         };
+        // 事件身份只透传不改写：只有 builder 明确给了 sourceId 的通知（作业 / 终端退出）才带。
+        // messageId 是投递回执身份（合并路径下会被换成 target / merged 的 id），不可互相替代。
+        if (notice.sourceId) item.sourceId = String(notice.sourceId);
         if (!item.content.trim()) return {ok: false, accepted: false, state: 'rejected', reason: 'empty', woke: false};
 
         const record = getRecord(session.id);
@@ -704,7 +713,9 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
             // 合并也是新内容：重置预算并立即 kick，不能继续躺在满箱里等用户。
             record.attempt = 0;
             record.parkedReason = '';
-            notifyWaiters(session.id);
+            // 载荷用**刚到达那条**的 kind / label / sourceId：合并可能把它并进别的目标项，
+            // 目标项的 id 不是这次事件的身份（定向等待会拿错 id）。
+            notifyWaiters(session.id, {kind: item.kind, label: item.label, id: item.sourceId});
             const result = kick(session.id);
             const receipt = receiptStateFor(record, messageId, result.state);
             ctx.ui.renderSessionList();
@@ -719,7 +730,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
         enqueue(session.id, item, !!notice.urgent);
         record.parkedReason = '';
         if (!record.timer) record.attempt = 0;
-        notifyWaiters(session.id);
+        notifyWaiters(session.id, {kind: item.kind, label: item.label, id: item.sourceId});
         const result = kick(session.id);
         const receipt = receiptStateFor(record, item.messageId, result.state);
         ctx.ui.renderSessionList();

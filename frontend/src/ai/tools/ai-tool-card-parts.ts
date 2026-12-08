@@ -278,7 +278,7 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
             case 'agent_tree': return {verb: '查看团队树', icon: 'agents'};
             case 'agent_stop': return {verb: '停止子代理', icon: 'close'};
             case 'agent_compact': return {verb: '压缩子代理', icon: 'eraser'};
-            case 'wait_agent': return {verb: '等待新输入', icon: 'agents'};
+            case 'wait_agent': return {verb: '等待事件', icon: 'agents'};
             case 'memory_list': return {verb: '记忆目录', icon: 'book'};
             case 'memory_read': return {verb: '读取记忆', icon: 'book-open'};
             case 'memory_write': return {verb: '写入记忆', icon: 'book-plus'};

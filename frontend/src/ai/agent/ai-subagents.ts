@@ -93,6 +93,10 @@ export function parentSessionIdOf(agentId: any, liveOf: any, recordOf: any) {
 export const AI_INBOX_WAIT_DEFAULT_SEC = 300;
 export const AI_INBOX_WAIT_MIN_SEC = 5;
 export const AI_INBOX_WAIT_MAX_SEC = 1800;
+// 本轮累计纯超时预算（A 档第三道防自旋，见 docs/unfinished-plans/ai-wait-event.md §3.1 第 3 条）。
+// 取 900s：单次调用最长 1800s，预算必须允许「一次长等待」但不许「三次长等待叠加」；
+// 且 900s < 1800s 意味着真需要等更久的任务必须收轮——而收轮正是排队消息送达的时机。
+export const AI_INBOX_WAIT_IDLE_BUDGET_SEC = 900;
 
 // 子代理轮次预算：一轮 = 一次模型请求（一轮里可并行多个工具调用）。默认值可在 设置 → AI 助手 → 子代理 调整，
 // 单次派单用 spawn_agent 的 maxRounds 覆盖。
@@ -130,13 +134,20 @@ export function pendingInboxCount(sub: any) {
 // 来源语义（方案 docs/finished-plans/ai-wait-input-gestures.md）：排队消息不打扰等待——
 // 只有插话（steer）与代理通知会唤醒，两种来源给不同行动指令；排队消息只在超时检查点提示（waitTimeoutText）。
 // 无来源（心跳 hasPending 兜底结算）时按通用通知文案处理——排队车道不会走到这里。
-export function waitWakeText(source: any) {
+// detail（B 档）：事件载荷 {kind, label, id}；只取 kind / label 分句，绝不带正文——正文走轮边界折叠。
+export function waitWakeText(source: any, detail?: any) {
     if (source === 'steer') {
         return '用户插话了一条消息（不打断你的任务）：它会在下一条请求的轮边界注入你的上下文，'
             + '继续当前工作即可读到，无需结束本轮。';
     }
-    return '收件箱有新输入（子代理完成通知 / 其他代理的消息），已随下一轮上下文注入——'
+    const label = detail && detail.label ? String(detail.label) : '';
+    if (source === 'notice' && detail && detail.kind === 'bgjob') {
+        return '「' + label + '」已结束（退出码见 check_command）：通知正文会随下一轮上下文注入；'
+            + '需要输出现在就用 check_command 读。';
+    }
+    const base = '收件箱有新输入（子代理完成通知 / 其他代理的消息），已随下一轮上下文注入——'
         + '读完按需继续；若无事可做可直接结束本轮。';
+    return label ? base + '（事件：' + label + '）' : base;
 }
 
 // wait_agent 超时文案。hasQueued：输入框是否有排队消息——排队不打扰等待，但模型该在
@@ -148,6 +159,67 @@ export function waitTimeoutText(timeoutSec: any, hasQueued: any) {
     if (!hasQueued) return base;
     return base + '\n另外：输入框有用户排队的消息（排队不打扰等待，结束本轮后它会作为正式用户消息'
         + '送达）——若当前工作已告一段落，可直接结束本轮去接收。';
+}
+
+// wait_agent 的「本轮累计纯超时预算」耗尽文案（见 AI_INBOX_WAIT_IDLE_BUDGET_SEC）。
+// 「收尾或结束本轮」而非「放弃」：收轮后排队消息送达、作业仍在后台跑，模型可下轮再等。
+export function waitIdleBudgetText(usedSec: any, capSec: any) {
+    return '本轮已累计空等 ' + usedSec + ' 秒（上限 ' + capSec + ' 秒）：不要再等待，'
+        + '基于现有上下文收尾或结束本轮，排队消息会在轮后送达。';
+}
+
+// ---- 定向等待（wait_agent 的 jobId，B 档）的三种文案（导出供单测） ----
+
+// 目标作业已结束（首次报告 / 心跳兜底结算）。退出码从作业条目读，未知时如实说未知。
+export function waitJobDoneText(jobId: any, codeText?: any) {
+    const code = (codeText === null || codeText === undefined || codeText === '') ? '未知' : String(codeText);
+    return '作业「' + jobId + '」已结束（退出码 ' + code + '）：用 check_command 读输出，向用户汇报结果。';
+}
+
+// 定向等待超时（作业仍在跑）。文案要交代「还能再等 / 退出仍会通知」，避免模型误以为等丢了。
+export function waitJobTimeoutText(jobId: any, timeoutSec: any) {
+    return '等待作业「' + jobId + '」超时（' + timeoutSec + 's）：它仍在运行。可继续 wait_agent(jobId=\'' + jobId + '\')，'
+        + '或先做别的——作业退出时仍会收到完成通知。';
+}
+
+// 被第 0 档（插话 / 上级消息 / 下级提问）唤醒、但目标作业仍在跑：交代现场并给出「继续等」的写法。
+// 这类唤醒**不得写任何去重集合**（否则下一次 wait_agent(jobId=…) 会被报「本轮已报告」，模型再也等不到它）。
+export function waitJobPreemptedText(jobId: any, source: any, kind?: any) {
+    const why = source === 'steer' ? '用户插话'
+        : source === 'agent' ? '上级代理消息'
+            : kind === 'subagent-ask' ? '下级代理的提问'
+                : '新输入';
+    return '被' + why + '唤醒（后台作业「' + jobId + '」仍在运行）：先处理它；'
+        + '需要继续等就再调 wait_agent(jobId=\'' + jobId + '\')。';
+}
+
+// 定向等待的「本轮已报告过该作业结束」记账（导出供单测）。与 reportedPending 同粒度
+// （ctx.stream / ownerId）；键换成事件 id——同一个流里可以先后等多个作业。
+export function markJobReported(store: any, roundKey: any, ownerId: any, jobId: any) {
+    if (!roundKey) return;
+    const prev = store.get(roundKey);
+    if (!prev || prev.ownerId !== ownerId) {
+        store.set(roundKey, {ownerId, ids: new Set([String(jobId || '')])});
+        return;
+    }
+    prev.ids.add(String(jobId || ''));
+}
+
+export function jobReportedAlready(store: any, roundKey: any, ownerId: any, jobId: any) {
+    const prev = roundKey ? store.get(roundKey) : null;
+    return !!(prev && prev.ownerId === ownerId && prev.ids.has(String(jobId || '')));
+}
+
+// 把一次「纯超时」的墙钟耗时并入本轮预算账本（导出供单测）。
+// 只增不减：不随「执行了别的工具」清零（否则 wait → 任意工具 → wait 可平凡绕过预算），
+// 换 stream（新轮）或换 owner 才重新起账。
+export function waitIdleCharge(budget: any, roundKey: any, ownerId: any, elapsedMs: any) {
+    if (!roundKey) return 0;
+    const prev = budget.get(roundKey);
+    const usedMs = (prev && prev.ownerId === ownerId ? prev.usedMs : 0)
+        + Math.max(0, Math.floor(Number(elapsedMs) || 0));
+    budget.set(roundKey, {ownerId, usedMs});
+    return usedMs;
 }
 
 // 收件箱双队列的纯函数部分（导出供单测：消费顺序与来源前缀是「插队优先、主/用户可辨」的
@@ -2085,10 +2157,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // ---- 子代理收件箱（对齐 dsh 的双队列：step 插队 / turn 排队）----
 
     // 入队即唤醒在 `sub.id` 上 wait_agent 的调用方（父代理等下级回报走这条）。
-    // 只唤醒不注入：注入仍是轮边界 consumeSubInbox 的事。
+    // 只唤醒不注入：注入仍是轮边界 consumeSubInbox 的事。载荷 kind 与 source 一致（agent = 第 0 档）。
     function notifyInbox(sub: any) {
         if (!sub || !inboxWaiters) return;
-        if (typeof inboxWaiters.notify === 'function') inboxWaiters.notify(sub.id, 'agent');
+        if (typeof inboxWaiters.notify === 'function') inboxWaiters.notify(sub.id, 'agent', {kind: 'agent'});
     }
 
     // 唯一消费点。step 在前、turn 在后（插队优先），消费后清空。
@@ -2591,6 +2663,12 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 没有它时，模型在同一轮里重复调 wait_agent 会每次都立刻拿到「有新输入」（注入只在轮边界，
     // 计数本轮不会变），于是可以自旋到用户手动停——主代理没有逐轮硬上限。
     const reportedPending = new WeakMap();  // stream -> {ownerId, count}
+    // 本轮累计纯超时预算（与 reportedPending 同键粒度：ctx.stream，轮结束自然换键）。
+    // 只在纯超时返回时累加，提前被事件唤醒那段不算空等（模型确实在等事件，不是空转）。
+    const idleBudget = new WeakMap();  // stream -> {ownerId, usedMs}
+    // 定向等待的「本轮已报告过该作业结束」记账（与 reportedPending 同粒度；键换成事件 id，
+    // 同一个流里可以先后等多个作业）。见 markJobReported / jobReportedAlready。
+    const reportedJobIds = new WeakMap();  // stream -> {ownerId, ids: Set<jobId>}
 
     async function waitForInbox(input: any, ctx: any) {
         const viewer = ctx && ctx.session;
@@ -2611,6 +2689,29 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             return '你这一轮已经结束（上下文可能已回收），不会有新输入进来：不要再等待。';
         }
         if (!inboxWaiters) return '当前版本不支持等待原语：请直接继续工作，或结束本轮等新消息。';
+        // 定向等待（B 档）：jobId 指向 background_command 起的作业。只允许本任务树的作业
+        // （与 check_command 同一归属口径：command-bundle 的 ownerOf + rootSessionIdOf）。
+        const rawJobId = input ? input.jobId : undefined;
+        const jobId = typeof rawJobId === 'string' ? rawJobId.trim() : '';
+        let jobEntry: any = null;
+        if (jobId) {
+            jobEntry = bgJobs.entryOf(jobId);
+            if (!jobEntry) {
+                return '找不到作业「' + jobId + '」（可能已被清理）：用 check_command 查看，或直接结束本轮。';
+            }
+            const owner = rootSessionIdOf(viewer);
+            const entryRoot = jobEntry.rootSessionId || '';
+            if (entryRoot && owner && entryRoot !== owner) {
+                return '作业「' + jobId + '」不属于当前任务树：不能定向等待，用 check_command 只能查自己任务树的作业。';
+            }
+        }
+        // 作业当前状态：内存查表（bgJobs.entryOf），不是 IPC 轮询；running 之外都算结束
+        // （exited / stopped）。读不到条目（已被清理）按「没有新输入」处理，由超时兜底。
+        const jobBgOf = () => (jobEntry && jobEntry.message && jobEntry.message.bg) || null;
+        const jobEnded = () => {
+            const bg = jobBgOf();
+            return !!(bg && bg.state && bg.state !== 'running');
+        };
         const hub = noticesLike();
         // 注意：这是**模块 ctx**取到的 getter（工具 ctx 只有 session/toolMessage/stream，
         // 拿不到它）；改成从工具 ctx 读会恒为 undefined，判定等于关掉。
@@ -2630,32 +2731,65 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             return !!(ctx.stream.stopped || ctx.stream.finished);
         };
         const roundKey = ctx.stream || null;
-        const countNow = countPending();
-        if (roundKey) {
+        if (jobId && jobEnded()) {
+            // 已结束：不进入原语（落地即 hasPending 的结算没有 source，通用唤醒文案会对
+            // 「等一个已结束的作业」说假话）。首次直接确认，重复调用报「本轮已报告」。
+            if (jobReportedAlready(reportedJobIds, roundKey, viewer.id, jobId)) {
+                return '作业「' + jobId + '」已结束（本轮已报告）：用 check_command 读输出。';
+            }
+            markJobReported(reportedJobIds, roundKey, viewer.id, jobId);
+            return waitJobDoneText(jobId, jobBgOf() && jobBgOf().code);
+        }
+        const countNow = jobId ? 0 : countPending();
+        if (roundKey && !jobId) {
             const prev = reportedPending.get(roundKey);
             if (prev && prev.ownerId === viewer.id && prev.count === countNow) {
                 return '这些输入本轮已经报告过了（注入发生在轮边界，本轮内不会再变）：' +
                     '不要再 wait_agent，直接结束本轮即可读到。';
             }
         }
+        // 预算闸：只在「确实要空等」时拦——有待消费输入时 wait 会立即结算，不吞掉本次唤醒。
+        // 定向等待走到这里时作业仍在跑，同样属于空等，照常受预算约束。
+        if (roundKey && countNow === 0) {
+            const prev = idleBudget.get(roundKey);
+            if (prev && prev.ownerId === viewer.id && prev.usedMs >= AI_INBOX_WAIT_IDLE_BUDGET_SEC * 1000) {
+                return waitIdleBudgetText(Math.round(prev.usedMs / 1000), AI_INBOX_WAIT_IDLE_BUDGET_SEC);
+            }
+        }
+        const waitStartedAt = Date.now();
         const result = await inboxWaiters.wait(viewer.id, {
             timeoutMs: timeoutSec * 1000,
-            hasPending: () => countPending() > 0,
+            hasPending: jobId ? jobEnded : () => countPending() > 0,
             isStopped,
+            // accept 只收敛第 1 档：命中依据是 notify 载荷里的事件 id（sourceId），不是 messageId。
+            // 第 0 档（steer / agent / subagent-ask）由原语内置放行，压根不进这个谓词。
+            accept: jobId ? (r: any) => !!(r && r.detail && r.detail.id === jobId) : undefined,
         });
         if (result && result.stopped) {
             return '等待被停止：可稍后再 wait_agent，或等新消息进来时再继续。';
         }
         if (!result || result.timedOut) {
-            // 超时检查点顺带提示「输入框有排队消息」：排队不打扰等待，但模型该知道有消息
-            // 在等，工作告一段落时可自行收轮去接收（只有主会话有输入框排队，子代理恒无）。
+            // 只把纯超时的墙钟耗时计入预算；超时检查点顺带提示「输入框有排队消息」：
+            // 排队不打扰等待，但模型该知道有消息在等，工作告一段落时可自行收轮去接收
+            // （只有主会话有输入框排队，子代理恒无）。
+            if (roundKey) waitIdleCharge(idleBudget, roundKey, viewer.id, Date.now() - waitStartedAt);
+            if (jobId) return waitJobTimeoutText(jobId, timeoutSec);
             return waitTimeoutText(timeoutSec, lanesOf(viewer.id).queue);
+        }
+        if (jobId) {
+            if (jobEnded()) {
+                markJobReported(reportedJobIds, roundKey, viewer.id, jobId);
+                return waitJobDoneText(jobId, jobBgOf() && jobBgOf().code);
+            }
+            // 被第 0 档唤醒（作业仍在跑）：**不写任何去重集合**——否则下一次 wait_agent(jobId=…)
+            // 会被报「本轮已报告」，模型再也等不到这个作业。
+            return waitJobPreemptedText(jobId, result && result.source, result && result.detail && result.detail.kind);
         }
         if (roundKey) reportedPending.set(roundKey, {ownerId: viewer.id, count: countPending()});
         // 唤醒来源分文案：notify 带回的 source 优先；心跳 / 落地即有的兜底结算没有 source，
         // 按当前车道推断（steer 挂着给插话文案，否则通用通知文案——排队不唤醒等不到这）。
         const wakeSource = (result && result.source) || (lanesOf(viewer.id).steer ? 'steer' : '');
-        return waitWakeText(wakeSource);
+        return waitWakeText(wakeSource, result && result.detail);
     }
 
     // 工具分发薄壳（panel 的 agent_tool case 转调；各阶段在此追加）

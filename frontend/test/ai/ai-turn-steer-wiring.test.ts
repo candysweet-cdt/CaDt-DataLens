@@ -129,12 +129,24 @@ test('wait_agent 唤醒语义：排队不打扰等待，只有 steer 唤醒并�
     // 唤醒只会让等待白醒一轮（注入仍只在轮边界，wait 拿不到排队消息内容）。
     const onChange = sliceBetween(queue, 'const model = createQueueModel({', '});');
     assert.match(onChange, /item\.delivery === 'steer'/, '只有 steer 车道唤醒');
-    assert.match(onChange, /notify\(item\.sessionId, 'steer'\)/, '唤醒要带来源');
+    // 注意：切片终点 '});' 会命中 detail 字面量里的 '}）;' 收尾，断言不要求尾部闭合
+    assert.match(onChange, /notify\(item\.sessionId, 'steer', \{kind: 'steer'/, '唤醒要带来源与载荷（B 档 detail）');
     // 排队入队路径（Enter）不得出现 notify
     const enqueue = sliceFunction(queue, 'function enqueueComposerMessage(opts: any) {');
     assert.equal(enqueue.includes('notify'), false, '排队不打扰等待');
     // 停止收尾窗口内排队也要登记待冲刷：shouldFlush 只认 interjectPending
     assert.match(enqueue, /!liveSteerableStream\(session\.id\)\) interjectPending\.add\(session\.id\)/);
+});
+
+test('wait_agent 档位：全档下发（只读档也等得到插话 / 计时器），不再是写权限档专属', () => {
+    // A 档（docs/unfinished-plans/ai-wait-event.md §3.1 第 2 条）：wait_agent 零副作用、
+    // 不碰工作区、不产生进程；只读档没有 spawn_agent / session_send，「等插话 / 等计时器」
+    // 恰是它最真实的等待需求。反向风险由 waitForInbox 的累计空等预算兜底。
+    const defs = read('../../src/ai/tools/ai-tool-defs.ts');
+    const universal = sliceBetween(defs, 'const list: ToolDefLike[] = [', '];');
+    assert.match(universal, /AI_TOOL_DEFS\.wait_agent/, 'wait_agent 应在全档清单');
+    const spawnBlock = sliceBetween(defs, '// 子代理：写权限档与计划模式可用', '// 页面脚本：');
+    assert.doesNotMatch(spawnBlock, /AI_TOOL_DEFS\.wait_agent/, '写权限档块里不应再留它（重复下发）');
 });
 
 test('flushMessageQueue：唯一分派路径走内核起轮，失败自动重试一次（瞬态失败自愈，不无限打转）', () => {

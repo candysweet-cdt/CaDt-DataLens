@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {takeInboxBatch, inboxMessageText, canReviveRecord, isStaleRecord, subReadScopeOf, commandAuditSummary, subTreeOwned, subTreeIdsOf, resolveWaitTimeoutSec, resolveSubAgentRounds, pendingInboxCount, waitWakeText, waitTimeoutText, agentDescendsFrom, parentSessionIdOf, agentMessageBlocks, agentRecordBlocks, agentTranscriptBlocks, agentBlockSig, agvToolDefaultCollapsed, agentViewTabName, agentViewRuntimeText, agentToolArgBrief, parseTranscriptLines, shouldStopSubOnSessionStop, AI_INBOX_WAIT_MAX_SEC} from '../../../src/ai/agent/ai-subagents.ts';
+import {takeInboxBatch, inboxMessageText, canReviveRecord, isStaleRecord, subReadScopeOf, commandAuditSummary, subTreeOwned, subTreeIdsOf, resolveWaitTimeoutSec, resolveSubAgentRounds, pendingInboxCount, waitWakeText, waitTimeoutText, waitIdleBudgetText, waitIdleCharge, waitJobDoneText, waitJobTimeoutText, waitJobPreemptedText, markJobReported, jobReportedAlready, AI_INBOX_WAIT_IDLE_BUDGET_SEC, agentDescendsFrom, parentSessionIdOf, agentMessageBlocks, agentRecordBlocks, agentTranscriptBlocks, agentBlockSig, agvToolDefaultCollapsed, agentViewTabName, agentViewRuntimeText, agentToolArgBrief, parseTranscriptLines, shouldStopSubOnSessionStop, AI_INBOX_WAIT_MAX_SEC} from '../../../src/ai/agent/ai-subagents.ts';
 
 // 源码静态守卫：const sub = { ... } 对象字面量求值期间，const sub 尚未初始化，
 // 块内任何 `sub.` 自引用都会抛 TDZ（Cannot access 'sub' before initialization，
@@ -159,6 +159,64 @@ test('waitWakeText：按唤醒来源给不同的行动指令（排队不打扰�
     }
 });
 
+// B 档：唤醒带载荷后，bgjob 给定向文案（正文仍走轮边界折叠，这里只给摘要与动作）。
+test('waitWakeText(source, detail)：bgjob 定向文案，其余事件带摘要后缀，绝不带正文', () => {
+    const bg = waitWakeText('notice', {kind: 'bgjob', label: '后台命令 · bg-9', id: 'bg-9'});
+    assert.ok(bg.includes('后台命令 · bg-9'), '要点名是哪个作业');
+    assert.ok(bg.includes('check_command'), '给出读输出的入口');
+    assert.ok(!bg.includes('收件箱有新输入'), 'bgjob 不再用通用文案');
+    assert.ok(!bg.includes('ls -la'), '绝不带命令正文');
+
+    const timer = waitWakeText('notice', {kind: 'timer', label: '计时器 · 5 分钟'});
+    assert.ok(timer.includes('收件箱有新输入'), '其余事件仍是通用文案');
+    assert.ok(timer.includes('（事件：计时器 · 5 分钟）'), '带事件摘要后缀');
+
+    // detail 缺 label（结算 / 上级消息）：保持原样，不虚构后缀
+    assert.equal(waitWakeText('notice', {kind: 'subagent'}), waitWakeText('notice'));
+    assert.equal(waitWakeText('steer', {kind: 'steer'}), waitWakeText('steer'));
+});
+
+// 定向等待的三种文案（B 档）：已结束给退出码与下一步；超时交代「仍在跑、退出仍会通知」；
+// 被第 0 档唤醒交代现场并给出「继续等」的写法（这类唤醒不写去重集合，见接线守卫）。
+test('waitJobDoneText / waitJobTimeoutText / waitJobPreemptedText：定向等待文案合同', () => {
+    const done = waitJobDoneText('bg-3', 0);
+    assert.ok(done.includes('作业「bg-3」已结束'));
+    assert.ok(done.includes('退出码 0'));
+    assert.ok(done.includes('check_command'));
+    assert.ok(waitJobDoneText('bg-3', undefined).includes('退出码 未知'), '拿不到退出码如实说未知');
+
+    const timeout = waitJobTimeoutText('bg-3', 60);
+    assert.ok(timeout.includes('等待作业「bg-3」超时（60s）'));
+    assert.ok(timeout.includes('仍在运行'));
+    assert.ok(timeout.includes("wait_agent(jobId='bg-3')"), '给出继续等的写法');
+    assert.ok(timeout.includes('仍会收到完成通知'), '退出唤醒不受定向等待影响');
+
+    assert.ok(waitJobPreemptedText('bg-3', 'steer').includes('用户插话'));
+    assert.ok(waitJobPreemptedText('bg-3', 'agent').includes('上级代理消息'));
+    assert.ok(waitJobPreemptedText('bg-3', 'notice', 'subagent-ask').includes('下级代理的提问'));
+    const preempted = waitJobPreemptedText('bg-3', 'steer');
+    assert.ok(preempted.includes('仍在运行'), '必须交代作业没结束');
+    assert.ok(preempted.includes("wait_agent(jobId='bg-3')"), '给出继续等的写法');
+});
+
+// 定向等待的「本轮已报告」记账：与 reportedPending 同粒度（stream / owner），键是事件 id。
+test('markJobReported / jobReportedAlready：同流多个作业各自记账，换流 / 换 owner 重置', () => {
+    const store = new WeakMap();
+    const key = {stream: 1};
+    assert.equal(jobReportedAlready(store, key, 's1', 'bg-1'), false);
+    markJobReported(store, key, 's1', 'bg-1');
+    assert.equal(jobReportedAlready(store, key, 's1', 'bg-1'), true);
+    assert.equal(jobReportedAlready(store, key, 's1', 'bg-2'), false, '同一流里可先后等多个作业');
+    markJobReported(store, key, 's1', 'bg-2');
+    assert.equal(jobReportedAlready(store, key, 's1', 'bg-2'), true);
+    // 换 owner（防御性）与换流（新轮）都从头起账
+    assert.equal(jobReportedAlready(store, key, 's2', 'bg-1'), false);
+    assert.equal(jobReportedAlready(store, {stream: 2}, 's1', 'bg-1'), false);
+    // 无流上下文：不记账、不报错
+    markJobReported(store, null, 's1', 'bg-9');
+    assert.equal(jobReportedAlready(store, null, 's1', 'bg-9'), false);
+});
+
 test('waitTimeoutText：有排队消息时在超时检查点提示，没有就保持原口径', () => {
     const base = waitTimeoutText(60, false);
     assert.ok(base.includes('等待超时（60s）'), '基础文案不变');
@@ -170,6 +228,85 @@ test('waitTimeoutText：有排队消息时在超时检查点提示，没有就�
     assert.ok(queued.includes('结束本轮'), '给出出口：可结束本轮去接收');
     // 排队语义的核心约束：提示只能「建议」，不能像插话唤醒那样指挥（排队 = 不打扰）
     assert.ok(!queued.includes('立即结束'), '不许指挥模型立即收轮');
+});
+
+// A 档第三道防自旋（docs/unfinished-plans/ai-wait-event.md §3.1 第 3 条）：
+// 本轮累计纯超时预算。预算只增不减——「wait → 任意工具 → wait」交替不得重置，
+// 否则排队消息仍可被压满整个超时窗口。
+test('waitIdleCharge：同键只增不减（交替工具不重置），换 owner 才重新起账', () => {
+    const budget = new WeakMap();
+    const key = {stream: 1};
+    // 第一次纯超时 300s
+    assert.equal(waitIdleCharge(budget, key, 's1', 300 * 1000), 300000);
+    // 中间「执行了别的工具」不碰账本；第二次纯超时继续累加
+    assert.equal(waitIdleCharge(budget, key, 's1', 300 * 1000), 600000);
+    // 同键换 owner（理论上不该发生，防御性重置）：从头起账
+    assert.equal(waitIdleCharge(budget, key, 's2', 1000), 1000);
+    // 无 roundKey（无流上下文）：不计账、不报错
+    assert.equal(waitIdleCharge(budget, null, 's1', 5000), 0);
+    assert.equal(budget.get(null), undefined);
+    // 脏耗时（负 / NaN / 字符串数字）不污染账本
+    assert.equal(waitIdleCharge(budget, key, 's2', -50), 1000);
+    assert.equal(waitIdleCharge(budget, key, 's2', 'abc'), 1000);
+    assert.equal(waitIdleCharge(budget, key, 's2', '500'), 1500);
+});
+
+test('waitIdleBudgetText：强制收轮文案（收尾或结束本轮，不是「放弃」）', () => {
+    const text = waitIdleBudgetText(900, AI_INBOX_WAIT_IDLE_BUDGET_SEC);
+    assert.ok(text.includes('累计空等 900 秒'), '要点名已空等的时长');
+    assert.ok(text.includes('上限 900 秒'), '要点名上限');
+    assert.ok(text.includes('不要再等待'), '必须明确禁止继续等待');
+    assert.ok(text.includes('结束本轮'), '出口是收轮，排队消息轮后送达');
+    assert.ok(text.includes('排队消息'), '说明排队消息的送达时机');
+    // 常量关系：预算必须允许一次最长等待、但不许叠加；且小于单次上限的一半以上
+    assert.equal(AI_INBOX_WAIT_IDLE_BUDGET_SEC, 900);
+    assert.ok(AI_INBOX_WAIT_IDLE_BUDGET_SEC < AI_INBOX_WAIT_MAX_SEC, '预算必须严于单次上限（否则永不触发）');
+});
+
+test('waitForInbox 接线：预算闸在 wait 之前、只在纯超时分支记账、账本无删除路径', () => {
+    const srcPath = fileURLToPath(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url));
+    const src = readFileSync(srcPath, 'utf8');
+    const start = src.indexOf('async function waitForInbox(');
+    assert.ok(start >= 0, '应能定位 waitForInbox');
+    const end = src.indexOf('\n    function agentTreeOf', start);
+    assert.ok(end > start, '应能定位 waitForInbox 的结束边界');
+    const body = src.slice(start, end);
+    const gateAt = body.indexOf('waitIdleBudgetText(');
+    const waitAt = body.indexOf('inboxWaiters.wait(');
+    assert.ok(gateAt >= 0 && waitAt >= 0, '预算闸与原语调用都应存在');
+    assert.ok(gateAt < waitAt, '预算耗尽必须在进入原语之前返回，不许白挂一次 300s');
+    assert.match(body, /countNow === 0/, '有待消费输入时不拦（wait 会立即结算，不吞唤醒）');
+    const chargeAt = body.indexOf('waitIdleCharge(');
+    const timedOutAt = body.indexOf('result.timedOut');
+    assert.ok(chargeAt > timedOutAt && timedOutAt >= 0, '只有纯超时返回才记账（提前唤醒那段不算空等）');
+    // 账本只增不减：任何 delete / clear 都是「交替工具绕过预算」的后门
+    assert.equal(/idleBudget\.(delete|clear)/.test(src), false, '预算账本不得有删除路径');
+});
+
+test('waitForInbox 定向等待接线：归属校验 / 定向 hasPending / accept 只认事件 id / 在跑分支不写去重', () => {
+    const srcPath = fileURLToPath(new URL('../../../src/ai/agent/ai-subagents.ts', import.meta.url));
+    const src = readFileSync(srcPath, 'utf8');
+    const start = src.indexOf('async function waitForInbox(');
+    assert.ok(start >= 0, '应能定位 waitForInbox');
+    const end = src.indexOf('\n    function agentTreeOf', start);
+    assert.ok(end > start, '应能定位 waitForInbox 的结束边界');
+    const body = src.slice(start, end);
+    // 归属校验与 check_command 同口径（bgEntry.rootSessionId vs rootSessionIdOf）
+    assert.match(body, /bgJobs\.entryOf\(jobId\)/, '定向等待读内存作业表（不是 IPC 轮询）');
+    assert.match(body, /entryRoot !== owner/, '别的任务树的作业不可等');
+    // 定向 hasPending 与 accept
+    assert.match(body, /hasPending: jobId \? jobEnded :/, '定向等待的 hasPending 换成「作业是否已结束」');
+    assert.match(body, /accept: jobId \? /, 'accept 只给定向等待');
+    assert.match(body, /r\.detail\.id === jobId/, '命中依据是事件 id（sourceId），不是 messageId');
+    // 已结束分支在进入原语之前（落地即结算没有 source，通用文案会说假话）
+    const endedAt = body.indexOf('if (jobId && jobEnded())');
+    const waitAt = body.indexOf('inboxWaiters.wait(');
+    assert.ok(endedAt >= 0 && endedAt < waitAt, '已结束的作业必须先走定向确认文案');
+    // 被第 0 档唤醒且作业仍在跑：返回 preempted 文案，且此后不再写任何去重集合
+    const preemptAt = body.indexOf('waitJobPreemptedText(');
+    assert.ok(preemptAt > 0, '缺少「仍在跑」的唤醒分支');
+    assert.equal(body.indexOf('markJobReported', preemptAt), -1,
+        '在跑分支不写去重集合（否则下一次 wait_agent(jobId=…) 会被报「本轮已报告」，模型再也等不到它）');
 });
 
 test('pendingInboxCount：只数会被轮边界注入的 step+turn，ask 不算', () => {

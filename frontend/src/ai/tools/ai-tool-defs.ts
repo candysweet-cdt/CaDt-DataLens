@@ -84,7 +84,7 @@ export const AI_TOOL_DEFS = {
     },
     search_text: {
         name: 'search_text',
-        description: 'Search text and return matching files, line numbers, and previews (paging and char-budget reporting are described in the offset/limit parameters). A file whose name matches the query but whose content does not also comes back as a name hit (no line number; opening it means the whole file) — searching by file name works directly. path defaults to the current scope root and may be a directory (scan the whole tree) or a single file (only that file, no other files in its directory); outside paths follow read_file authorization. caseSensitive distinguishes case; filePattern / excludePattern filter files by glob. Regex syntax, literal text, and whole-word matching are governed by regex / wholeWord. context adds surrounding lines; outputMode=files / count gets a list or counts first, and large results are better narrowed before read_file. .git/node_modules/.venv and similar noise directories are skipped by default and binaries are always skipped; results rank source first and build output last. Ignore rules and includeIgnored are described in that parameter.',
+        description: 'Search text and return matching files, line numbers, and previews (paging and char-budget reporting are described in the offset/limit parameters). A file whose name matches the query but whose content does not also comes back as a name hit (no line number; opening it means the whole file) — searching by file name works directly. path defaults to the current scope root and may be a directory (scan the whole tree) or a single file (only that file, no other files in its directory); outside paths follow read_file authorization. caseSensitive distinguishes case; filePattern / excludePattern filter files by glob. Regex syntax, literal text, and whole-word matching are governed by regex / wholeWord. context adds surrounding lines; outputMode=files / count gets a list or counts first, and large results are better narrowed before read_file. .git/node_modules/.venv and similar noise directories are skipped by default and binaries are always skipped; results rank source first, then build output, then paths ignored by .gitignore (still searchable — just last; use filePattern to target them). Ignore rules and includeIgnored are described in that parameter.',
         parameters: {
             type: 'object',
             properties: {
@@ -737,11 +737,12 @@ export const AI_TOOL_DEFS = {
     },
     wait_agent: {
         name: 'wait_agent',
-        description: 'Wait for your own next input: a user interjection, a subagent completion notice, or a message from another agent. It does not target a specific agent — whoever messages wakes you. Returns {timedOut}: false = there is input to read (a user interjection is injected at the next round boundary, so keep working and you will see it without ending the turn; an agent notification already arrived with the next turn\'s context); true = timed out or stopped. Merely queued user messages do not disturb the wait and arrive as a normal user message after this turn (the timeout text mentions it; you may end the turn to receive them). Use it to stop and wait for reports after dispatching several directions; skipping it is fine, notifications are injected anyway. A wrap-up turn (round budget exhausted) consumes no new input and returns a timeout immediately.',
+        description: 'Wait for your own next input: a user interjection, a subagent completion notice, or a message from another agent. It does not target a specific agent — whoever messages wakes you. Returns {timedOut}: false = there is input to read (a user interjection is injected at the next round boundary, so keep working and you will see it without ending the turn; an agent notification already arrived with the next turn\'s context); true = timed out or stopped. Merely queued user messages do not disturb the wait and arrive as a normal user message after this turn (the timeout text mentions it; you may end the turn to receive them). Use it to stop and wait for reports after dispatching several directions; skipping it is fine, notifications are injected anyway. You can also use it as an interruptible pause when you have a concrete next check (polling external progress, or waiting for a condition with no notification source): prefer it over sleeping in run_command — it can be cut short by interjections or notices and costs no process or approval. When you have nothing to check, ending the turn is better than idling. Pass jobId to wait for one specific background job: unrelated notices / timers / subagent settlements are ignored until that job exits, while a user interjection, a parent message, or a subagent question still wakes you immediately. A wrap-up turn (round budget exhausted) consumes no new input and returns a timeout immediately.',
         parameters: {
             type: 'object',
             properties: {
                 timeoutSec: {type: 'number', description: 'Maximum wait in seconds, 5–1800, default 300; below 5 is treated as 5 (no unlimited option, to prevent a permanent hang)'},
+                jobId: {type: 'string', description: 'Optional background job id (from background_command). When set, the wait only ends when that job exits or a higher-priority event wakes you; omit to wait for any event.'},
             },
         },
     },
@@ -1401,7 +1402,7 @@ export const AI_TOOL_CATALOG = {
     agent_send: {group: 'task', blurb: 'Send a subagent extra context (queued) / cut in with a correction / wake a finished subagent to continue'},
     agent_tree: {group: 'task', blurb: 'View the team tree (levels, ids, status, which row is you)'},
     agent_stop: {group: 'task', blurb: 'Stop a subagent (cascade to its children, or omit id to stop all) and collect its record'},
-    wait_agent: {group: 'task', blurb: 'Block until the next input (a new message / a completion notice)'},
+    wait_agent: {group: 'task', blurb: 'Block until the next event (a message / a notice / a deadline); use it instead of sleep to wait without ending the turn'},
     agent_compact: {group: 'task', blurb: 'Compact a subagent context to free room before resuming long work'},
     session_list: {group: 'session', blurb: 'List sessions in this window that accept delivery (id/title/state/group) for session_send / session_read; filter by state/unread/title'},
     session_send: {group: 'session', blurb: 'Deliver a message between sessions'},
@@ -1536,6 +1537,12 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
             AI_TOOL_DEFS.timer_list,
             AI_TOOL_DEFS.start_timer,
             AI_TOOL_DEFS.stop_timer,
+            // wait_agent：纯等待（零副作用、不碰工作区、不产生进程），全档下发。
+            // 只读档没有 spawn_agent / session_send，能唤醒它的只有插话与通知（计时器到点等），
+            // 「等用户插话 / 等计时器」恰恰是只读档最真实的等待需求。
+            // 反向风险：全档后更容易把「没事可做」变成挂满 300s——由 waitForInbox 的
+            // 本轮累计空等预算兜底（ai-subagents.ts 的 AI_INBOX_WAIT_IDLE_BUDGET_SEC）。
+            AI_TOOL_DEFS.wait_agent,
         ];
         // 认知索引：启用后 read / status 全档下发（只读，含计划模式——探索期也要能看）；
         // edit 只进写权限档且非计划模式（写卷限 .cadt/cognition、硬校验在 Go；首建会诱导
@@ -1601,7 +1608,8 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
             // spawn_agent 的 def 按「自选模型候选」动态生成：候选全空时返回同一个常量对象
             const subAgentChoices = typeof ctx.subAgentModelChoices === 'function' ? ctx.subAgentModelChoices() : [];
             list.push(buildSpawnAgentDef(subAgentChoices, subAgentRounds()), AI_TOOL_DEFS.agent_tree, AI_TOOL_DEFS.agent_send,
-                AI_TOOL_DEFS.agent_stop, AI_TOOL_DEFS.wait_agent, AI_TOOL_DEFS.agent_compact);
+                AI_TOOL_DEFS.agent_stop, AI_TOOL_DEFS.agent_compact);
+            // wait_agent 不在此块：已移到上面的全档清单（零副作用，只读档也等得到插话 / 计时器）
             // 会话间投递：跨会话唤醒是编排类重能力，与 spawn_agent 同档
             list.push(AI_TOOL_DEFS.session_list, AI_TOOL_DEFS.session_send);
         }
