@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"embed"
 	"errors"
 	"fmt"
 	"os"
@@ -13,23 +14,127 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"datalens/internal/appdata"
 )
+
+//go:embed icons/*.ico
+var assocIconFS embed.FS
 
 const (
-	assocProgID    = "CaDt-DataLens.file"
-	assocLabel     = "数据文件 (CaDt-DataLens)"
-	shellKeyName   = "CaDt-DataLens"
-	classesRoot    = `Software\Classes\`
-	shellChgAssoc  = 0x08000000
-	shellChgIdList = 0x0000
+	// assocProgID 是旧版统一 ProgID：保留以便清理历史注册残留，
+	// GetIntegrationStatus 仍认它（新旧任一在册即视为已关联）。
+	assocProgID     = "CaDt-DataLens.file"
+	assocLabel      = "数据文件 (CaDt-DataLens)"
+	assocProgPrefix = "CaDtDataLens."
+	// assocIgnoreDefaultFlag：Windows 8+ 的 AllowSilentDefaultTakeOver（REG_NONE）。
+	// 置上后，系统在确定「默认处理程序」时跳过本 ProgID，但「打开方式」菜单与
+	// 对话框里仍会列出本应用。缺了它，Win11 会把第三方 ProgID 当成默认候选：
+	// 系统原有的默认关联（cmdfile / batfile / JSFile …）被压掉，双击脚本弹
+	// 「选择一个应用」。.cmd / .bat / .js 实测复现。
+	assocIgnoreDefaultFlag = "AllowSilentDefaultTakeOver"
+	shellKeyName           = "CaDt-DataLens"
+	classesRoot            = `Software\Classes\`
+	shellChgAssoc          = 0x08000000
+	shellChgIdList         = 0x0000
 )
 
-var assocExtensions = []string{
-	"json", "jsonc", "json5", "jsonl", "ndjson",
-	"yaml", "yml",
-	"xml", "svg",
-	"csv", "tsv",
-	"txt", "md", "log", "ini", "toml", "properties", "conf", "cfg",
+// assocGroup 图标组：组名即 icons/<组名>.ico，exts 是该组覆盖的后缀（不带点）。
+// 与 scripts/gen-assoc-icons.mjs 的 GROUPS 一一对齐（图标源同为 fileicons 主题链），
+// 改后缀先改脚本重生成图标，再改这里。
+type assocGroup struct {
+	name string
+	exts []string
+}
+
+var assocGroups = []assocGroup{
+	{"json", []string{"json", "jsonc", "json5"}},
+	{"jsonl", []string{"jsonl", "ndjson"}},
+	{"yaml", []string{"yaml", "yml"}},
+	{"xml", []string{"xml", "svg", "xsd", "xsl", "xslt"}},
+	{"csv", []string{"csv", "tsv"}},
+	{"toml", []string{"toml"}},
+	{"ini", []string{"ini", "cfg", "conf", "properties"}},
+	{"md", []string{"md", "markdown", "mdx"}},
+	{"text", []string{"txt", "text"}},
+	{"log", []string{"log"}},
+	{"patch", []string{"patch", "diff"}},
+	{"image", []string{"png", "jpg", "jpeg", "jfif", "gif", "bmp", "webp", "ico", "tif", "tiff", "avif", "heic", "heif", "psd", "raw", "cr2", "nef", "arw", "dng"}},
+	{"video", []string{"mp4", "m4v", "webm", "mov", "mkv", "avi", "flv", "wmv", "mpg", "mpeg", "m2ts", "3gp", "ogv"}},
+	{"audio", []string{"wav", "mp3", "ogg", "oga", "opus", "flac", "m4a", "aac", "weba", "wma"}},
+	{"binary", []string{"bin", "dat", "exe", "dll", "zip", "gz"}},
+	{"js", []string{"js", "mjs", "cjs", "jsx"}},
+	{"ts", []string{"ts", "tsx"}},
+	{"html", []string{"html", "htm"}},
+	{"css", []string{"css", "scss", "less"}},
+	{"py", []string{"py", "pyw"}},
+	{"sh", []string{"sh", "bash", "zsh"}},
+	{"ps", []string{"ps1", "psm1"}},
+	{"bat", []string{"bat", "cmd"}},
+	{"sql", []string{"sql"}},
+	{"go", []string{"go"}},
+	{"java", []string{"java"}},
+	{"kotlin", []string{"kt", "kts"}},
+	{"lua", []string{"lua"}},
+	{"vue", []string{"vue"}},
+	{"php", []string{"php", "php3", "php4", "php5", "phtml"}},
+	{"rust", []string{"rs"}},
+	{"cpp", []string{"cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++", "h", "c"}},
+	{"csharp", []string{"cs", "csx"}},
+	{"docker", []string{"dockerfile"}},
+	{"make", []string{"mk"}},
+	{"cmake", []string{"cmake"}},
+}
+
+// assocExtensions 是全部已关联后缀的扁平表（由 assocGroups 展开，供撤销清理遍历）。
+var assocExtensions []string
+
+func init() {
+	for _, g := range assocGroups {
+		assocExtensions = append(assocExtensions, g.exts...)
+	}
+}
+
+func progIDFor(ext string) string {
+	return assocProgPrefix + ext
+}
+
+// iconDir 返回类型图标的解包目录（%APPDATA%\CandySweet\CaDt-DataLens\icons）。
+func iconDir() (string, error) {
+	root := appdata.Root()
+	if root == "" {
+		return "", appdata.ErrNoRoot
+	}
+	return filepath.Join(root, "icons"), nil
+}
+
+// ensureAssocIcons 把嵌入的 .ico 解包到应用数据目录，返回组名 → 文件路径。
+// 内容未变化时跳过写入（避免无谓刷新注册表图标缓存）；解包失败回退到 exe 图标。
+func ensureAssocIcons(exe string) (map[string]string, error) {
+	dir, err := iconDir()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(assocGroups))
+	for _, g := range assocGroups {
+		data, err := assocIconFS.ReadFile("icons/" + g.name + ".ico")
+		if err != nil {
+			// 嵌入产物缺失属于构建事故：回退 exe 图标保证关联可用，错误不吞。
+			out[g.name] = exe
+			continue
+		}
+		path := filepath.Join(dir, g.name+".ico")
+		if old, rerr := os.ReadFile(path); rerr != nil || string(old) != string(data) {
+			if werr := os.WriteFile(path, data, 0o644); werr != nil {
+				return nil, werr
+			}
+		}
+		out[g.name] = path
+	}
+	return out, nil
 }
 
 type IntegrationStatus struct {
@@ -67,6 +172,16 @@ func setNoneValue(key registry.Key, name string) error {
 		return syscall.Errno(ret)
 	}
 	return nil
+}
+
+// setNoneValueAt 在 path 下写一个 REG_NONE 值（值为空，存在即生效）。
+func setNoneValueAt(path, name string) error {
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, path, registry.ALL_ACCESS)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	return setNoneValue(key, name)
 }
 
 func commandFor(exe, arg string) string {
@@ -130,26 +245,59 @@ func deleteKeyTree(path string) error {
 }
 
 func RegisterFileAssociation(exe string) error {
-	prog := classesRoot + assocProgID
-	if err := setString(prog, "", assocLabel); err != nil {
+	icons, err := ensureAssocIcons(exe)
+	if err != nil {
 		return err
 	}
-	if err := setString(prog+`\DefaultIcon`, "", fmt.Sprintf("\"%s\",0", exe)); err != nil {
+	// 旧版统一 ProgID 一并刷一遍：GetIntegrationStatus 与历史「打开方式」条目仍认它。
+	legacy := classesRoot + assocProgID
+	if err := setString(legacy, "", assocLabel); err != nil {
 		return err
 	}
-	if err := setString(prog+`\shell\open\command`, "", commandFor(exe, "%1")); err != nil {
+	if err := setString(legacy+`\DefaultIcon`, "", fmt.Sprintf("\"%s\",0", exe)); err != nil {
 		return err
 	}
-	for _, ext := range assocExtensions {
-		path := classesRoot + "." + ext + `\OpenWithProgids`
-		key, _, err := registry.CreateKey(registry.CURRENT_USER, path, registry.ALL_ACCESS)
-		if err != nil {
-			return err
-		}
-		err = setNoneValue(key, assocProgID)
-		key.Close()
-		if err != nil {
-			return err
+	if err := setString(legacy+`\shell\open\command`, "", commandFor(exe, "%1")); err != nil {
+		return err
+	}
+	if err := setNoneValueAt(legacy, assocIgnoreDefaultFlag); err != nil {
+		return err
+	}
+	for _, g := range assocGroups {
+		icon := icons[g.name]
+		for _, ext := range g.exts {
+			progID := progIDFor(ext)
+			prog := classesRoot + progID
+			if err := setString(prog, "", "CaDt-DataLens (."+ext+")"); err != nil {
+				return err
+			}
+			if err := setString(prog+`\DefaultIcon`, "", fmt.Sprintf("\"%s\",0", icon)); err != nil {
+				return err
+			}
+			if err := setString(prog+`\shell\open\command`, "", commandFor(exe, "%1")); err != nil {
+				return err
+			}
+			if err := setNoneValueAt(prog, assocIgnoreDefaultFlag); err != nil {
+				return err
+			}
+			// 双写：新 ProgID（打开方式列表按此显示图标）+ 旧统一 ProgID（兼容历史条目）。
+			for _, pid := range []string{progID, assocProgID} {
+				path := classesRoot + "." + ext + `\OpenWithProgids`
+				key, _, err := registry.CreateKey(registry.CURRENT_USER, path, registry.ALL_ACCESS)
+				if err != nil {
+					return err
+				}
+				err = setNoneValue(key, pid)
+				key.Close()
+				if err != nil {
+					return err
+				}
+			}
+			// Win11 22H2+ 资源管理器对已知后缀忽略 ProgID 的 DefaultIcon，
+			// 改按 SystemFileAssociations\.<ext>\DefaultIcon 取图标，必须双写。
+			if err := setString(classesRoot+`SystemFileAssociations\.`+ext+`\DefaultIcon`, "", fmt.Sprintf("\"%s\",0", icon)); err != nil {
+				return err
+			}
 		}
 	}
 	appKey := classesRoot + `Applications\` + filepath.Base(exe)
@@ -164,24 +312,40 @@ func UnregisterFileAssociation(exe string) error {
 		return err
 	}
 	for _, ext := range assocExtensions {
-		path := classesRoot + "." + ext + `\OpenWithProgids`
-		key, err := registry.OpenKey(registry.CURRENT_USER, path, registry.ALL_ACCESS)
-		if err != nil {
-			if errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) {
-				continue
-			}
+		if err := deleteKeyTree(classesRoot + progIDFor(ext)); err != nil {
 			return err
 		}
-		err = key.DeleteValue(assocProgID)
-		key.Close()
-		if err != nil && !errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) {
-			return err
+		// 只删我们写过的 DefaultIcon 值，保留 SystemFileAssociations\.ext 键本身
+		// （可能还有别的程序的条目）；值不存在视为已清理。
+		sfaPath := classesRoot + `SystemFileAssociations\.` + ext + `\DefaultIcon`
+		if key, err := registry.OpenKey(registry.CURRENT_USER, sfaPath, registry.SET_VALUE); err == nil {
+			_ = key.DeleteValue("")
+			key.Close()
+		}
+		for _, pid := range []string{progIDFor(ext), assocProgID} {
+			path := classesRoot + "." + ext + `\OpenWithProgids`
+			key, err := registry.OpenKey(registry.CURRENT_USER, path, registry.ALL_ACCESS)
+			if err != nil {
+				if errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) {
+					continue
+				}
+				return err
+			}
+			err = key.DeleteValue(pid)
+			key.Close()
+			if err != nil && !errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) {
+				return err
+			}
 		}
 	}
 	if exe != "" {
 		_ = deleteKeyTree(classesRoot + `Applications\` + filepath.Base(exe))
 	}
 	_ = deleteKeyTree(classesRoot + `Applications\CaDt-DataLens.exe`)
+	// 图标目录整目录删除：里面只有本包解包的 .ico，删后重新注册会再解包。
+	if dir, err := iconDir(); err == nil {
+		_ = os.RemoveAll(dir)
+	}
 	return nil
 }
 
@@ -378,7 +542,9 @@ func (m *Registrar) GetIntegrationStatus() (*IntegrationStatus, error) {
 	}
 	status := &IntegrationStatus{
 		Executable: exe,
-		FileAssoc:  commandMatches(readDefault(classesRoot+assocProgID+`\shell\open\command`), exe),
+		// 新旧任一 ProgID 在册即视为已关联（旧统一 ProgID 仅作历史兼容）。
+		FileAssoc: commandMatches(readDefault(classesRoot+assocProgID+`\shell\open\command`), exe) ||
+			commandMatches(readDefault(classesRoot+progIDFor("json")+`\shell\open\command`), exe),
 	}
 	status.ContextMenu = true
 	for _, entry := range contextMenuEntries() {

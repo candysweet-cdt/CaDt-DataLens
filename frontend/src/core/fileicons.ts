@@ -84,6 +84,25 @@ const OS_EXTRA_ICONS: Record<string, string> = {
         '<path fill="#39489f" d="M2.6 9.8h4.6v12.4H2.6zM24.8 9.8h4.6v12.4h-4.6z"/>' +
         '<path fill="#fff" d="M13.1 11.9l7.9 4.1-7.9 4.1z"/>' +
         '</svg>',
+    // 补丁：差异纸页 + 增删行（开源图标集里没有 patch/diff，自绘；+/- 语义色与 git 惯例一致）
+    patch: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">' +
+        '<path fill="#e8ecf4" d="M9 2h11l6 6v22H9z"/>' +
+        '<path fill="#c3cbdd" d="M20 2v6h6z"/>' +
+        '<rect x="12.4" y="13" width="12" height="4" rx="1.4" fill="#3d9a50"/>' +
+        '<path fill="#fff" d="M17.9 14.1v1.8h1.8v1.2h-1.8v1.8h-1.2v-1.8h-1.8v-1.2h1.8v-1.8z"/>' +
+        '<rect x="12.4" y="20.4" width="12" height="4" rx="1.4" fill="#d64545"/>' +
+        '<path fill="#fff" d="M15.4 21.8h6v1.2h-6z"/>' +
+        '</svg>',
+    // 配置属性：键值行 + 等号（开源图标集里没有 properties，自绘，配色与 ini 同族错开）
+    properties: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">' +
+        '<rect x="4" y="5" width="24" height="22" rx="3" fill="#3e7d96"/>' +
+        '<rect x="7.4" y="9.4" width="7.6" height="2.6" rx="1.3" fill="#fff"/>' +
+        '<rect x="17.4" y="9.4" width="7.2" height="2.6" rx="1.3" fill="#ffd479"/>' +
+        '<rect x="7.4" y="14.7" width="5.4" height="2.6" rx="1.3" fill="#fff" opacity=".75"/>' +
+        '<rect x="15.2" y="14.7" width="9.4" height="2.6" rx="1.3" fill="#fff"/>' +
+        '<rect x="7.4" y="20" width="10.8" height="2.6" rx="1.3" fill="#fff" opacity=".75"/>' +
+        '<rect x="20.6" y="20" width="4" height="2.6" rx="1.3" fill="#ffd479"/>' +
+        '</svg>',
     // 音频：圆盘唱片 + 中心孔 + 音符柄（开源图标集里没有 audio，自绘，配色与视频同族错开）
     audio: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">' +
         '<circle cx="14.4" cy="16" r="11" fill="#b3502e"/>' +
