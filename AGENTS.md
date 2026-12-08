@@ -38,7 +38,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
   - **文档**：`CHANGELOG.md` / `README.md`。
   - **版本号**：`app_core.go` 的 `appVersion`、`wails.json`、`build/windows/info.json`、`build/windows/installer/wails_tools.nsh`、`build/config.yml`（版本号真源与同步产物，见「文档与提交」）。
   - **内置技能**：`docs/skills/**/SKILL.md` 及随仓库分发的技能资源。
-  - **AI 工具与 MCP 定义**：`frontend/src/ai/tools/ai-tool-defs.js`、`ai-mcp-config.js`、`ai-mcp-settings.js`、`ai-mcp.js` 等工具 / MCP 配置定义文件。
+  - **AI 工具与 MCP 定义**：`frontend/src/ai/tools/ai-tool-defs.ts`、`ai-mcp-config.ts`、`ai-mcp-settings.ts`、`ai-mcp.ts` 等工具 / MCP 配置定义文件。
   - 边界：这是**软约定**，靠自觉遵守，不拦有意修改；维护者本人（当前 `OraSkyC`）不受限，正常改这些文件即可。与「文档与提交」的 PR 红线互补：那条管「PR 不带文档」，这条管「谁能改这些文件」。
 - 新增依赖或改变目录结构时说明原因。
 - **体积是第一约束**：任何新依赖先问「能否不引入」，体积预算为 0 的改动优先。
@@ -51,7 +51,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 ### 禁止操作（硬规则）
 
 - **禁止 `git checkout` 与 `git restore`（会写工作区的形态）**：`git checkout -- <文件>`、`git checkout <分支>`、`git restore <文件>`、`git restore --source=… `、`-W`、`-f`、缩写 `git checko` / `git rest`，以及藏在 shell 包装（`bash -c`、`cmd /c`、`pwsh -Command`）里的，一律不允许。**例外**：`git restore --staged <路径>`（只撤暂存、不碰文件内容）放行——带了 `--worktree` / `-W` 就照拦。
-  - 起因：2026-11-21 一次 `git checkout -- explorer.js` 想撤掉「自己的」改动，把该文件上**多个并行会话叠加的未提交改动**一起回滚到 HEAD；wipe-guard 快照早于那次改动，恢复不回来。`git restore` 是同一动作的新名字，同样丢改动，所以一起禁。
+  - 起因：2026-11-21 一次 `git checkout -- explorer.js`（该文件当时还是 `.js`，现已迁 `.ts`） 想撤掉「自己的」改动，把该文件上**多个并行会话叠加的未提交改动**一起回滚到 HEAD；wipe-guard 快照早于那次改动，恢复不回来。`git restore` 是同一动作的新名字，同样丢改动，所以一起禁。
   - 替代：切分支用 `git switch`；撤销某个 hunk 用编辑工具反向改；整文件回退先 `cp` 备份并让用户确认；只撤销暂存用 `git restore --staged <路径>` 或 `git reset HEAD -- <路径>`；整体收起用 `git stash -u`；只看旧版本用 `git show HEAD:<路径>`。
   - 实现：`tools/hooks/git-guard.mjs`（PreToolUse → 退出码 2 + stderr；Cursor 的 `beforeShellExecution` → `{"permission":"deny"}`），四份配置分别覆盖 WorkBuddy / CodeBuddy（`.workbuddy/settings.json`，另含 `permissions.deny`）、Claude Code 系（`.claude/settings.json`）、Cursor（`.cursor/hooks.json`）、ZCode（仓库根 `zcode.json`：`hooks.enabled:true` + PreToolUse `process` 型挂 node，免 shell 引号问题；**项目钩子要在 ZCode 客户端信任工作区后才注册**，未信任时日志报 `config_project_hooks_pending_trust` 且静默放行）。**新增 harness 就在它自己的配置里挂同一个脚本**（PreToolUse 事件、matcher `Bash`）。本应用自己的 agent 也挂同一个脚本（`internal/gitguard` + `ai/security/ai-git-guard.ts`，在 `run_command` / `background_command` 起进程前判定）：**默认不启用**，启用面是本机 `config.json` 的 `gitGuard.roots`，**刻意不提供任何前端写通道**——开关若能被页面 JS / 插件 / 模型拨动就等于没有；启用后守卫跑不起来（缺 Node / 脚本被改 / 超时）同样拒绝执行。覆盖缺口（terminal、脚本内再起 shell、插件命令等）与判定口径见 `docs/collaboration/git-workflow.md` §7.1。
   - 判定口径：只认**命令位置**的 `git`——`grep "git checkout"`、`git log --grep=…`、提交信息里出现这个词都不拦；`Write`/`Edit` 正文不经过这条判定。
@@ -67,7 +67,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 > 2026-11-14 定，源自 phase 2/3 前端拆分与历次带病提交的实测教训。行数不是目标，职责单一才是；每条红线背后都有真实事故。
 
 **文件规模**
-- 新建源码文件目标 ≤ 1500 行，**硬上限 3000 行**（Go 与前端同规）；豁免类不计上限：测试文件（`*_test.go` / `*.test.ts`）、样式、HTML、表驱动常量（`structure.js`、`run.js`、`ai/tools/ai-tool-defs.js`、`ai/core/ai-constants.js`、`dev/mock-backend.js`）。
+- 新建源码文件目标 ≤ 1500 行，**硬上限 3000 行**（Go 与前端同规）；豁免类不计上限：测试文件（`*_test.go` / `*.test.ts`）、样式、HTML、表驱动常量（`editor/structure/structure.ts`、`terminal/run.ts`、`ai/tools/ai-tool-defs.ts`、`ai/core/ai-constants.ts`、`dev/mock-backend.ts`）。
 - 拆分信号看职责不看行数：文件里出现第二个互不相关域（靠分节注释隔开的两类功能）就必须拆，几百行也不留——「现在无痛拆」的成本远低于「将来被迫拆」。
 - 存量超线文件「只减不增」：不往里加新域，改动到哪顺手收敛到哪。当前超线（按 3000 行口径）：前端 `ai/ai-panel.ts`（2026-12 由 `.js` 迁 `.ts`，当前 **7,648 行**（2026-12-06 实测），窗口级组合根；11 个组合工厂在 `ai/compose/`，合计 6,094 行；守卫基线 `PANEL_BASELINE_LINES` 为 8000（留余量口径），只减不增）。2026-12-03 的第 1–3 波（B3–B19）把它从 13,611 降到 10,406：装配批 140/批（**零和**，上限是 deps 行数 − 端口定义）、函数体批 166/批、长尾批 299/批；后续 B20–B34 继续降到 8,501（见 `ai-panel-after-b20/26/34.md`），至 2026-12-06 实测 **7,648 行，已在 8,000 守卫基线以内**——**8000 目标已达成**，后续按 `ai-panel-reduction-standard.md` 的「什么样的缩减算数」口径只减不增，4,999 行仅作长期观测值。**没有捷径，每批都要真搬代码**。治理口径与禁区见 `docs/unfinished-plans/ai-panel-5000.md`，批次提示词见 `ai-panel-5000-batches.md`，工厂形态见 `frontend/src/ai/compose/README.md`。`main.ts`（3.7k）2026-12 已完成 TS 化，**经实测确认可拆空间已耗尽**（5 个高频全局 settings 481 / aiPanel 206 / docSvc 194 / backend 164 / explorer 53 次引用，使全文没有任何可整块切走的段），故其定位从「待拆的超线文件」正式变为「组合根装配文件」，基线**实为 3800**（见 `test/core/main-file-size-guard.test.ts` 的 `MAIN_BASELINE_LINES`，2026-12 随胶水尾巴下沉下调过）并在守卫处写明了理由——**它仍是护栏（超过 3800 会红），但不再按 3000 硬线逼拆分**；真要瘦身只有一条路：服务化那 5 个全局，不是搬代码。Go 侧无超线。两者行数基线分别由 `test/core/ai-panel-file-size-guard.test.ts` 与 `test/core/main-file-size-guard.test.ts` 锁，确需上调基线必须在基线常量上方写明原因（2026-11-24 phase4 收口后 ai-panel 五天 +3402 行的教训：停止拆存量不等于放开增量）。
 - **超线文件增量纪律（2026-11-29 定，上一条的执行面；2026-11-30 修订 case 口径）**：往超线文件加新逻辑前，默认先落对应域模块/兄弟工厂，主文件只留接线与薄转发——AI 新特性（渲染簇、会话管理、工具执行体、审批域等）落 `ai/<域>/` 兄弟模块（factory + 显式 deps 注入、getter 活引用），组合根新逻辑落 `shell/` `editor/` 等既有域模块。新工具/新动作一律按注册表规则落域模块 bundle（tool-action-registry P1，见「AI 工具增删改」节）；例外收紧为：executeToolInner 的**存量** `case` 与流式事件处理留在 ai-panel.ts、不许把 switch 整块搬到别的文件——执行体拆到兄弟模块后，`case` 可进一步薄化成查表调用（`case` 只留 `default`，参照 `docs/unfinished-plans/main-aipanel-split.md` 的 AP-15），但**插桩顺序（计划模式闸 → mcp__/plugin__ 旁路 → deny-only 兜底 → 查表 → 预载 → switch）与流式事件分发必须留在主文件**；薄化前还须先把 `ai-tool-wiring.test.ts` 的独立 bundle 文件参数对账（`BUNDLE_SOURCES`）补上，否则参数校验会静默失效。触碰这两个文件时顺手跑对应护栏测试；基线红了优先拆出增长块，而不是上调基线。
@@ -114,62 +114,66 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
   - 守卫：`go test -run 'TestGoArchPolicy|TestGoHookBudget|TestRootGlobalBudget|TestAppServiceTableContract' .`；更新基线用 `UPDATE_GO_ARCH_BASELINE=1 go test -run 'TestGoArchPolicy|TestGoHookBudget' .`（必须人工核对差集）。**新域写代码前先跑一遍**，否则红线会在提交后才红。根文件白名单是单独一条守卫：`go test -run TestRootGoFileAllowlist .`（没有 UPDATE 开关，只能手工加行，见「根目录只有四类文件」）。
   - 迁移配方（一个域）：`Logf/AppDataDir/Emit` → 定义 `Deps` → 结构体持有 `deps` → `New(deps)` + 包内 `s.logf(...)` → 根 `NewApp` 里构造 → 删包级 var → 跑该包测试 + 三道守卫。
 - 平台相关代码成对出现：`xxx_windows.go` + `xxx_other.go`（或单文件内按 build tag 分节，如 `platform_windows.go` / `platform_other.go`），不要在一个文件里堆 `runtime.GOOS` 判断。**同 build tag 的多个平台文件可以直接合并**（Go 的 build 约束是文件级的，tag 相同的文件合并后编译语义不变），前提是别把 `OpenDevTools` 这类绑定方法在桩里漏掉。
-- 新增导出方法后无需生成绑定：前端经 `Call.ByName` 动态解析；**必须**在 `dev/mock-backend.js` 补同名 mock。
+- 新增导出方法后无需生成绑定：前端经 `Call.ByName` 动态解析；**必须**在 `dev/mock-backend.ts` 补同名 mock。
 - **平台无关文件里不许出现 Windows 专属符号**（`syscall` 的 `HideWindow`/`CreationFlags`、`UTF16PtrFromString`、`golang.org/x/sys/windows` 等）；防黑窗统一用 `executil.HideCommandWindow`。守两道：`crossplatform_guard_test.go`（静态扫，毫秒级）+ `tools\check-crossbuild.cmd`（真编 linux/darwin，约 6 秒，**已挂进门禁第 5 步**）。`_other.go` 桩**同样要能编译**——2026-11-17 交叉编译发现三个包从未在非 Windows 下编过（其中 `browser_other.go` 连参数重名都没人发现）；2026-12 又因平台无关的 `app_core.go` 直接引用了只在 `platform_windows.go` 定义的 `appIconID`/`parentForCall`/`findWailsWindow` 而三目标全红、恰在门禁缺 crossbuild 的窗口里带病合入——静态符号表看不见「仓库自有标识符缺桩」，只有真编能抓。评估与分期见 `docs/reports/cross-platform.md`。
 - 文件大小硬限制（`app_core.go` 的 `largeFileBytes` / `maxFileBytes` / `imagePreviewLimit`，图片 hex 上限 `app_file.go` 的 `imageHexLimit`）：>10 MB 只读、>100 MB 拒绝打开、图片预览 32 MB、二进制 hex 1 MB。放宽限制前先确认性能。
 
 ### 前端侧
 - `main.ts` 是组合根：改动前先按域找到对应模块（editor-groups / writing-ui / settings-ui / terminal-ui / bridge-ui / explorer-ops / structure-panel 等），不要把域逻辑回填进 main.ts；新域一律新建模块（从 main.ts 拆出的模块需要 deps 重写裸标识符，参考 explorer-ops 先例）。
 - 域模块的约定是「factory + 显式依赖注入」：`export function createXxx(deps)`，依赖一律 `deps.X` 延迟求值，main.ts 侧传 getter（`get X() { return X; }`）——不依赖声明顺序、不拍 let 快照。新增域照此办理，不要在模块顶层 import main.ts 的绑定。
-- 格式相关逻辑放 `formats.js`，结构解析放 `structure.js`，不要往 `main.ts` 里塞新的格式分支。
+- 格式相关逻辑放 `formats.ts`，结构解析放 `structure.ts`，不要往 `main.ts` 里塞新的格式分支。
 - 界面设计原则：避免不必要的辅助标签与说明，让布局本身发挥解释作用（Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.）。
-- **表单控件硬规范（2026-11-15 定）**：禁止新增裸 `<input>` / `<select>` / `<textarea>`（含 checkbox / radio），一律用 `core/form-controls.ts` 的 `createSwitch / createCheckbox / createSelect / createInput / createTextarea / createNumber / createSlider / createPathInput`（动态）或 `docs/frontend-form-controls.md` 里的静态 class 结构；普通下拉走 `createSelect`（自带触发器与浮层），静态下拉声明 `data-app-select`（启动时挂载），可过滤下拉用 `core/combo-select.js` 的 `createComboSelect`（外点/Esc 归 overlay-stack），胶囊徽标用 `core/badge.js` 的 `createBadge`，空状态占位用 `core/empty-state.js` 的 `renderEmptyState`。`style.css` 的 `:where()` 全局兜底只兜存量，不是继续写原生控件的许可；`test/core/form-controls-factory.test.ts` 按文件基线卡新增，**基线只允许调小，不许调大**。
-- **弹层硬规范（2026-11-20 定）**：新增页面级浮层（对话框/模态/popover/菜单/灯箱）必须经 `core/overlay-stack.js` 的 `overlayStack.open({id, kind, el, onClose})` 注册、所有关闭路径收口 `handle.dispose()`，Esc 由栈按层序退——**不要再写自己的 window/document 级 Esc 监听，也不要在 style.css 手写弹层 z-index**（档位由栈分配）；**外点关闭走同一栈的 `open({closeOnOutsideClick: true, anchors})`，不要再自挂 document `pointerdown`/`mousedown` 外点监听**（护栏 `test/core/outside-click-guard.test.ts`，白名单只许减不许增）；锚点定位走 `core/popover-position.js` 的 `placePopover`。面板/视图内部的小浮层不进栈、可自挂 Esc；元素级 Esc 语义 ≠「关所在层」的输入框打 `data-esc-local`。护栏 `test/core/overlay-esc-guard.test.ts` 扫描全局 Esc 监听，非豁免文件直接红——**新弹层让测试变绿的正确做法是注册进栈，不是加豁免**。方案见 `docs/finished-plans/overlay-stack.md`。
-- **通用工具函数硬规范（2026-11-23 定）**：写工具函数前先查 `docs/core-capabilities.md`——转义（`core/escape.js`）、字节/时间格式化（`core/humanize.js`）、DOM 工厂（`core/dom.js`）、短 id（`core/id.js`）、JSON 容错解析（`core/json-safe.js`）、localStorage 读写（`core/kv-store.js`）、文本剪贴板（`core/clipboard.js`）等已有唯一实现，**禁止在业务模块重写**；护栏 `test/core/utility-duplication-guard.test.ts` 按文件基线卡新增（只许减不许增），新文件出现重复实现直接红。语义相近但不同的转义（XML / 插件上下文 / 图表 SVG）不算重复，已在清单里逐条说明。
+- **表单控件硬规范（2026-11-15 定）**：禁止新增裸 `<input>` / `<select>` / `<textarea>`（含 checkbox / radio），一律用 `core/form-controls.ts` 的 `createSwitch / createCheckbox / createSelect / createInput / createTextarea / createNumber / createSlider / createPathInput`（动态）或 `docs/frontend-form-controls.md` 里的静态 class 结构；普通下拉走 `createSelect`（自带触发器与浮层），静态下拉声明 `data-app-select`（启动时挂载），可过滤下拉用 `core/ui/combo-select.ts` 的 `createComboSelect`（外点/Esc 归 overlay-stack），胶囊徽标用 `core/ui/badge.ts` 的 `createBadge`，空状态占位用 `core/ui/empty-state.ts` 的 `renderEmptyState`。`style.css` 的 `:where()` 全局兜底只兜存量，不是继续写原生控件的许可；`test/core/form-controls-factory.test.ts` 按文件基线卡新增，**基线只允许调小，不许调大**。
+- **弹层硬规范（2026-11-20 定）**：新增页面级浮层（对话框/模态/popover/菜单/灯箱）必须经 `core/ui/overlay-stack.ts` 的 `overlayStack.open({id, kind, el, onClose})` 注册、所有关闭路径收口 `handle.dispose()`，Esc 由栈按层序退——**不要再写自己的 window/document 级 Esc 监听，也不要在 style.css 手写弹层 z-index**（档位由栈分配）；**外点关闭走同一栈的 `open({closeOnOutsideClick: true, anchors})`，不要再自挂 document `pointerdown`/`mousedown` 外点监听**（护栏 `test/core/outside-click-guard.test.ts`，白名单只许减不许增）；锚点定位走 `core/ui/popover-position.ts` 的 `placePopover`。面板/视图内部的小浮层不进栈、可自挂 Esc；元素级 Esc 语义 ≠「关所在层」的输入框打 `data-esc-local`。护栏 `test/core/overlay-esc-guard.test.ts` 扫描全局 Esc 监听，非豁免文件直接红——**新弹层让测试变绿的正确做法是注册进栈，不是加豁免**。方案见 `docs/finished-plans/overlay-stack.md`。
+- **通用工具函数硬规范（2026-11-23 定）**：写工具函数前先查 `docs/core-capabilities.md`——转义（`core/escape.ts`）、字节/时间格式化（`core/humanize.ts`）、DOM 工厂（`core/dom.ts`）、短 id（`core/id.ts`）、JSON 容错解析（`core/json/json-safe.ts`）、localStorage 读写（`core/kv-store.ts`）、文本剪贴板（`core/clipboard.ts`）等已有唯一实现，**禁止在业务模块重写**；护栏 `test/core/utility-duplication-guard.test.ts` 按文件基线卡新增（只许减不许增），新文件出现重复实现直接红。语义相近但不同的转义（XML / 插件上下文 / 图表 SVG）不算重复，已在清单里逐条说明。
 - **类型检查硬规范（2026-11-24 定）**：`frontend/tsconfig.check.json` + `npm run typecheck` 已挂进 `npm test` 的**前置门**（`checkJs: false`，按文件首行 `// @ts-check` 开启）。新增或修改 `core/` 纯逻辑文件时顺手加 `// @ts-check` 并让 tsc 保持零错误，**不许写 `@ts-nocheck`**（真要豁免就照 `test/core/icon-guard.test.ts` 的基线机制做「只减不增」）。Wails 绑定面类型在 `frontend/src/types/backend.d.ts`，由 `scripts/gen-backend-types.mjs` 从 `testdata/app_bindings_baseline.txt`（464 条）生成——**改绑定面就必须重跑生成器**（`node scripts/gen-backend-types.mjs --check` 可验），手改文件无效。方案与后续台阶见 `docs/finished-plans/frontend-typescript.md`（**其 §5 P0–P2 是进行中待办，不是存档**；2026-11-29 二次复评：P1 优先拆分产物接缝模块，新兄弟模块落盘时顺手带 `@ts-check` + deps JSDoc）。
 - **后缀迁移硬规范（2026-12 定）**：新增前端源码文件一律 `.ts`；存量 `.js` 只减不增，由 `test/core/ts-migration-guard.test.ts`（基线 `test/core/fixtures/legacy-js-baseline.txt`）强制——基线外新增 `.js` 直接红，且基线里不得留已迁移的陈旧条目（否则那批熟悉文件名下重建 `.js` 是隐形的豁免）。注意 `.ts` 文件里 JSDoc 的 `@param {type}` / `@type` **不提供类型信息**，必须用 TS 原生注解（`function f(x: string): void`）；`.ts` 里写 `// @ts-check` 是空操作，别当成开了检查。迁移时 import 说明符改 `.ts`，并同步适配按 `.js` 扫描 `src/` 的护栏。迁移已完成：`frontend/src` 下 0 个 `.js`（2026-12 全量 `.ts`），方案见 `docs/unfinished-plans/frontend-ts-migration.md`。
 - **测试后缀与测试类型门（2026-12 定）**：`frontend/test/**` 下的测试同样一律 `.ts`（560 个文件的 `.mjs` 已全量迁移），helper 在 `test/_helpers/*.ts`；`node --test` 靠 Node ≥22.18 的原生类型擦除直跑，**不引 vitest / jest / tsx**。测试的类型检查走**独立**的 `frontend/tsconfig.test.json`（`npm run typecheck:test`，已前置进 `npm test`），它与管 `src/` 的 `tsconfig.check.json` 互不重叠：测试侧刻意松弛（`strict` / `noImplicitAny` / `strictNullChecks` 全关），因为测试里大量是 duck-typed 桩（`fakeEl` / 假 backend / 手写事件对象），按 strict 收窄只会产出数千条噪音；这条门的目标是**抓硬错**（语法、TS2305 导出不存在、TS2307 模块找不到、TS2554 实参个数）。按后缀收集测试文件的脚本与守卫（`scripts/test-dir.mjs`、`test-manifest`、`no-src-tests`、`arch-check.mjs`）都认 `.test.ts`，改这些文件时一起看。
-- **图标硬规范（2026-11-22 定，icon-consolidation 落地）**：通用 UI 图标一律走 `core/icons.js` 的 `iconSvg()`——业务代码**禁止内联 `<svg>` 字面量、禁止自建局部图标表 / 影子工厂（`icons` 对象、`icon()` 一类）、禁止遗留 MDL2 码位（`icon: 'E8C8'` 类）**；`iconHtml` 只允许 `iconSvg()` 来源，其他来源必须带 `// iconHtml-exception:` 原因注释。合理例外域（不算散落、禁止并入注册表）：文件类型 `core/fileicons*.js`、品牌 `ai/core/ai-provider-icons.js`、AI 可视化引擎 `core/widget.js` / `core/*-render.js`。护栏 `test/core/icon-guard.test.ts`（已登记 `npm test`）按文件基线只减不增——**新图标让测试保持绿的正确做法是先登记注册表再用 iconSvg()，不是加豁免**；尺寸注意：无 CSS `svg` 规则的容器里 iconSvg 默认 14px 会替代 SVG 的 100% 默认撑满，按容器显式传尺寸。规范全文见 `docs/icon-guidelines.md`，方案见 `docs/finished-plans/icon-consolidation.md`。
-- **设置同步硬规范（2026-11-22 定）**：`settings` 的持久化与跨窗口同步只有三条通道，别开第四条——① `applySettings()`（settings-ui.js）：全量重绘 + 落盘 + `settings-changed` 广播，设置页/菜单等用户可见变更的唯一出口；② `persistSettingsLight()`：只落盘 + 广播不重绘，拖分割线 / `rememberScratchExt` 等高频或局部小改动走它；③ `applyRemoteSettings()`：跨窗快照**唯一合并入口**（剥 `PER_WINDOW_LAYOUT_KEYS` 后原地合并 + 落盘 + 重绘，不再广播防环）。**禁止**在任何其他文件直写 `localStorage.setItem(settingsKey…)`、新增第二个 `EventsEmit('settings-changed')`、或绕过合并入口直并快照（历史直写点漏广播 = 别的窗口内存副本停在旧值）。新增「窗口自身形态」类键（面板显隐/宽度/形态、窗口模式、当前选择——如 `runActiveProfile`）必须登记 `PER_WINDOW_LAYOUT_KEYS`（settings-sync.js），偏好与数据键默认同步；判类规则见该注释。`applyAlwaysOnTop` 带值未变守卫——Wails `SetAlwaysOnTop` 会无条件把窗口提到本档 Z 序最顶（win32 实测），去掉守卫会复现「点侧边栏图标两窗来回闪」。护栏 `test/settings/settings-windowops.test.ts`（已登记 `npm test`）。
+- **图标硬规范（2026-11-22 定，icon-consolidation 落地）**：通用 UI 图标一律走 `core/icons.ts` 的 `iconSvg()`——业务代码**禁止内联 `<svg>` 字面量、禁止自建局部图标表 / 影子工厂（`icons` 对象、`icon()` 一类）、禁止遗留 MDL2 码位（`icon: 'E8C8'` 类）**；`iconHtml` 只允许 `iconSvg()` 来源，其他来源必须带 `// iconHtml-exception:` 原因注释。合理例外域（不算散落、禁止并入注册表）：文件类型 `core/fileicons*.ts`、品牌 `ai/core/ai-provider-icons.ts`、AI 可视化引擎 `core/render/widget.ts` / `core/render/*-render.ts`。护栏 `test/core/icon-guard.test.ts`（已登记 `npm test`）按文件基线只减不增——**新图标让测试保持绿的正确做法是先登记注册表再用 iconSvg()，不是加豁免**；尺寸注意：无 CSS `svg` 规则的容器里 iconSvg 默认 14px 会替代 SVG 的 100% 默认撑满，按容器显式传尺寸。规范全文见 `docs/icon-guidelines.md`，方案见 `docs/finished-plans/icon-consolidation.md`。
+- **设置同步硬规范（2026-11-22 定）**：`settings` 的持久化与跨窗口同步只有三条通道，别开第四条——① `applySettings()`（settings-ui.ts）：全量重绘 + 落盘 + `settings-changed` 广播，设置页/菜单等用户可见变更的唯一出口；② `persistSettingsLight()`：只落盘 + 广播不重绘，拖分割线 / `rememberScratchExt` 等高频或局部小改动走它；③ `applyRemoteSettings()`：跨窗快照**唯一合并入口**（剥 `PER_WINDOW_LAYOUT_KEYS` 后原地合并 + 落盘 + 重绘，不再广播防环）。**禁止**在任何其他文件直写 `localStorage.setItem(settingsKey…)`、新增第二个 `EventsEmit('settings-changed')`、或绕过合并入口直并快照（历史直写点漏广播 = 别的窗口内存副本停在旧值）。新增「窗口自身形态」类键（面板显隐/宽度/形态、窗口模式、当前选择——如 `runActiveProfile`）必须登记 `PER_WINDOW_LAYOUT_KEYS`（settings-sync.ts），偏好与数据键默认同步；判类规则见该注释。`applyAlwaysOnTop` 带值未变守卫——Wails `SetAlwaysOnTop` 会无条件把窗口提到本档 Z 序最顶（win32 实测），去掉守卫会复现「点侧边栏图标两窗来回闪」。护栏 `test/settings/settings-windowops.test.ts`（已登记 `npm test`）。
 - Markdown 渲染链：markdown-it → DOMPurify → hljs / KaTeX / mermaid；涉安全的改动（sanitize、外链、内嵌 HTML）必须保守，**原始 HTML 不执行是硬要求**。
 - 预览/表格等大 DOM 操作注意避免整段 `innerHTML` 重渲染。
 
-### AI 工具增删改（动 `ai-tool-defs.js` 必读）
+### AI 工具增删改（动 `ai-tool-defs.ts` 必读）
 
 > 给 AI 的文案与文档是工具的一部分：改了工具不改文案 = 只改了一半。2026-11-16 定（背景：list_dir 加 depth 参数时漏改目录文案、漏补 mock-backend）。
 
 **新增工具**
 - `AI_TOOL_DEFS` 定义（描述写清「何时用 / 何时不用 / 与相邻工具的分工」）；**必须**同步登记 `AI_TOOL_CATALOG` + `AI_TOOL_GROUPS`（一致性测试见 `ai-tool-defs.test.ts`，漏目录直接红，规则详情 `.cadt/memory/ai-tool-catalog-rule.md`）。
-- 下发范围：`toolsForScope` 档位清单、计划模式白名单、子代理 `subToolsForScope`（`ai-subagents.js`）按需同步。
-- 执行分支：新工具默认落**所属域模块 bundle**（factory 返回 `{工具名: (input, ctx) => …}`），在 `ai-panel.ts` 构造区并入 `toolRegistry`（`tools/ai-tool-registry.js` 的 `createAIToolRegistry` bundles 数组；多标签 → 单委托用 `forwardEntries`，同域第 N 个工具对 ai-panel.ts 零改动）——不再往 `executeToolInner` 的 switch 热区加 case（tool-action-registry P1，2026-11-29 落地）；`case` 仅用于存量工具与密集闭包共享执行体（异步记得 await；`executeTool` 是生命周期钩子包装层，case 一律写在内层）；接线守卫自动对账 switch ∪ registry，`EXECUTED_ELSEWHERE` 仅当两者都不在时登记；工具卡 `ai-tool-cards.js` 的 `toolMeta` 补 `verb` + `icon`（图标名必须在 `core/icons.js` 注册，否则渲染为空不报错）。
+- 下发范围：`toolsForScope` 档位清单、计划模式白名单、子代理 `subToolsForScope`（`ai-subagents.ts`）按需同步。
+- 执行分支：新工具默认落**所属域模块 bundle**（factory 返回 `{工具名: (input, ctx) => …}`），在 `ai-panel.ts` 构造区并入 `toolRegistry`（`ai/tools/ai-tool-registry.ts` 的 `createAIToolRegistry` bundles 数组；多标签 → 单委托用 `forwardEntries`，同域第 N 个工具对 ai-panel.ts 零改动）——不再往 `executeToolInner` 的 switch 热区加 case（tool-action-registry P1，2026-11-29 落地）；`case` 仅用于存量工具与密集闭包共享执行体（异步记得 await；`executeTool` 是生命周期钩子包装层，case 一律写在内层）；接线守卫自动对账 switch ∪ registry，`EXECUTED_ELSEWHERE` 仅当两者都不在时登记；工具卡 `ai-tool-cards.ts` 的 `toolMeta` 补 `verb` + `icon`（图标名必须在 `core/icons.ts` 注册，否则渲染为空不报错）。
 - **接线守卫**：`frontend/test/ai/ai-tool-wiring.test.ts` 会逐个工具核对「目录 ↔ 档位下发 ↔ 执行分支（switch case 或 toolRegistry 注册）↔ 工具卡元数据 ↔ 图标注册」，并交叉核对「描述里提到的参数名 ↔ `parameters.properties` ↔ 执行分支读的 `input.*`」，另钉死「switch ∩ registry = ∅、registry 无幽灵键、插桩位置（计划模式闸 → mcp__/plugin__ 旁路 → deny-only 兜底 → 查表 → 预载 → switch）」；漏一处直接红；执行分支确实不在 `ai-panel.ts`（switch 与 registry 都没有）时登记到该文件的 `EXECUTED_ELSEWHERE` 并写明原因。
 - **加参数**（改已有工具同理）：`properties` 加字段 + 写 `description`（模型只看这个）；描述里提到参数名就必须已声明——词表命中的参数名会被守卫当「参数提及」校验，确属取值 / 输出字段 / 别的工具参数时登记 `PROSE_TOKENS` 并写原因。
-- Go 绑定方法（v3 无生成绑定目录）；**`dev/mock-backend.js` 补同名 mock**（漏了 dev 模式调用即崩）。
+- Go 绑定方法（v3 无生成绑定目录）；**`dev/mock-backend.ts` 补同名 mock**（漏了 dev 模式调用即崩）。
 - 配套测试：纯函数进 `*.test.ts` / `*_test.go`，并登记 `npm test` 清单。
 
 **修改工具（含加参数）**
 - `description` 同步：新行为、参数语义、行为指引（如「一次递归代替逐层调用」）写进描述——描述是模型唯一的行为依据。
 - 目录 `blurb` 若变，`ai-tool-defs.test.ts` 的精确断言同步改。
-- 联动检查：调度原则（`ai-tool-defs.js` 内 system prompt 段）、档位守则（`ai-system-context.js`）、**相邻工具描述里的分工句**（如 glob 描述里「要列某一层目录用 list_dir」）是否需要跟着改。
+- 联动检查：调度原则（`ai-tool-defs.ts` 内 system prompt 段）、档位守则（`ai-system-context.ts`）、**相邻工具描述里的分工句**（如 glob 描述里「要列某一层目录用 list_dir」）是否需要跟着改。
 - 授权 / 审批语义变化同步 `read-outside-workspace.md` 等方案文档。
 - **命令执行 / 审批语义改动**：先读 `docs/finished-plans/ai-shell-choice.md`（`shell` 参数、`psScriptDanger` 特征表、
   脚本档三层判定与「端侧只拦不放」的理由）。改 `aiShellInvocation`、`shellScriptPolicy`、`psScriptDanger`
-  任一处都要同步那三个通道：工具描述 ↔ 系统提示词守则 ↔ 审批链；`dangerous` 会短路分类器（`ai-permissions.js:254`），
+  任一处都要同步那三个通道：工具描述 ↔ 系统提示词守则 ↔ 审批链；`dangerous` 会短路分类器（`ai-permissions.ts:294`），
   所以「想让分类器判」就必须别把它标成 dangerous。
 - **已知盲区：脚本内的 shell 不受任何规则约束**（2026-11-18 事故根因，详见 `docs/reports/incident-2026-11-18-workspace-wipe.md`）。
   `analyzeDangerousCommand` / `analyzeReadOnlyCommand` 只作用于 `run_command` 的**命令文本**；AI 自己写的
   `.mjs` / `.py` / `.sh` 在进程内 `execSync` / `subprocess` / `eval` 起真实 shell 时，规则层完全看不到。
-  `find . -delete` 本身判得出 `find-delete`（`ai-command-rules.js:536`）也进不了只读白名单，但那次执行绕过了整条判定链。
+  `find . -delete` 本身判得出 `find-delete`（`ai-command-rules.ts:610`）也进不了只读白名单，但那次执行绕过了整条判定链。
   因此：① 不要以为加了规则就防住了脚本逃逸；② 红队 / 渗透 / 批量文件操作类任务必须把探针沙箱固定到
   `.cadt/tmp/sandbox-*` 并在脚本头断言 `pwd`；③ 改这类能力时评估「工作区完整性哨兵 / 工作树快照」兜底（方案见报告第五节）——**已落地**：wipeguard（`internal/wipeguard/`，绑定随 `Bindings` 嵌入 App）做写前快照 + watcher 检测 + 定期快照，详见 Go 后端清单条目。
 
 **删除工具**
-- def、`AI_TOOL_CATALOG` 条目、`toolsForScope` / 计划模式 / 子代理白名单、`dev/mock-backend.js` 同名 mock、Go 绑定与调用分支一并清；测试里的精确断言同步删。
+- def、`AI_TOOL_CATALOG` 条目、`toolsForScope` / 计划模式 / 子代理白名单、`dev/mock-backend.ts` 同名 mock、Go 绑定与调用分支一并清；测试里的精确断言同步删。
 
-**app_control 动作（第二套「工具」，同样三处对齐）**
-- 动作清单有三份：`ai-constants.js` 的 cadt-ui 技能「动作表」（模型唯一看得到的清单）、`shell/app-action-context.js` 导出的 `APP_ACTIONS`（错误提示列它；tool-action-registry P2 迁家，main.ts 经 import 引用）、`runAppAction` 的 `switch` + main.ts 构造区 `appActionRegistry`（tool-action-registry P2，薄分发动作查表直达）+ `MCP_CONFIG_ACTIONS`（真正分发）。新增/删除动作三处必须同时改；**新动作默认落所属域模块 bundle 并入 main.ts 构造区 `appActionRegistry`**（bundle 签名 `(p, actx)`，actx 含 scope / callerSessionId / requestActionApproval），`switch` case 仅用于存量动作；守卫 ai-app-actions.test.ts 自动对账 switch ∪ registry ∪ MCP 并钉死插桩位置。
-- 守卫 `frontend/test/ai/ai-app-actions.test.ts` 三方对账，并要求技能表**一条一个动作**（`- action_name {params}：说明`）——历史上用 `；` / `/` 塞多个动作的行没法机械核对，格式现在由测试强制。
-- 已实现但刻意不给模型的动作，登记该文件的 `UNDOCUMENTED`（写原因）；参数写进技能表，别只写在 `description` 里。
+**app_control 动作（第二套「工具」：单一来源 + 三份对账）**
+- **动作单一来源是 `frontend/src/ai/core/app-action-catalog.ts` 的 `APP_ACTION_SPECS`**（`{name, group, summary, detail, keywords}`）：`app-operations` 技能索引（`appActionSkillText()`，`ai/core/ai-constants.ts` 引用）与 `query_app_action` 查询工具都由它派生。**不要再在技能文档里手写动作表**；`detail` 是整段自由文本，不存在「一条一个动作」的行格式约束（那是早期技能表的形态，已随单一来源废弃）。
+- 另两份必须同步：`shell/actions/app-action-context.ts` 的 `APP_ACTIONS`（错误提示与可用性提示列它）；真正分发 = `main.ts` `runAppAction` 的注册表查表（`appActionRegistry`，构造区 `createAIToolRegistry`）+ 存量 `switch` + MCP 代配的 `MCP_CONFIG_ACTIONS`。
+- **新动作落点**：执行体写进所属域的 `shell/actions/app-action-<域>.ts`（`createAppXxxActions(deps)` 返回 `{动作名: (p, actx) => …}`），在 `main.ts` 构造区把 deps 传进去即自动并入 `appActionRegistry`；**不要往 `runAppAction` 的 `switch` 里加 case**——switch 只留给存量动作，双注册会让注册表条目成死代码（守卫会红）。`actx` 含 `scope` / `callerSessionId` / `requestActionApproval`。
+- 需要弹审批的动作另在 `core/action-approval-spec.ts` 的 `ACTION_APPROVAL_SPECS` 登记（未登记 fail-closed，`buildActionApprovalSpec` 直接抛）。
+- **纯拦截型动作**（如 `request_desktop_control`、桥接开关）：AI 面板在 `app_control` 分发前拦截处理，同时在 `shell/actions/app-action-settings.ts` 留一条确定性拒绝的 `throw`，保证从悬浮窗 / 调试台等无面板宿主调用时报明确错误，而不是静默走空。
+- 守卫 `frontend/test/ai/ai-app-actions.test.ts` 对账 `APP_ACTION_SPECS` ↔ `APP_ACTIONS` ↔ 分发表（switch ∪ registry ∪ MCP），并额外钉死：插桩顺序（参数归一 → 注册表查表 → switch）、「switch 与注册表互斥」、以及若干关键动作的 `detail` 逐字文案（改文案要同步改测试）。
+- 已实现但刻意不给模型的动作，登记该文件的 `UNDOCUMENTED`（写原因）；参数写进 `detail`，别只写在 `description` 里。
 
 **收尾**：用户可见变更进 `CHANGELOG.md`（见下节）。
 
@@ -182,13 +186,13 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
   - **视图型**——doc 上有标记位（`doc.browser` / `doc.bgTerm` / `doc.agentView` / `doc.agentTeam` / `doc.sideChat` / `doc.groupMember` / `doc.memo`），`createDocEditor` 建自定义面板，没有 `doc.editor`；
   - **文本型**——`openVirtualDoc` 产出（`untitled` + `viewKind`：计划 / 差异 / 只读文档），**复用通用编辑器**。
 
-**视图型的单一来源是 `frontend/src/core/tab-kinds.js` 的 `TAB_KINDS`**（marker / kind / icon / label）。放 `core/` 是因为 `editor/` 与 `bridge/` 是互不 import 的同级域，两边都要认这几类；**视图工厂不进表**（否则 `core/ → editor/` 成反向依赖），仍由各域提供、经 `VIRTUAL_TAB_VIEWS` 在 `editor-groups.js` 分派。
+**视图型的单一来源是 `frontend/src/core/tab-kinds.ts` 的 `TAB_KINDS`**（marker / kind / icon / label）。放 `core/` 是因为 `editor/` 与 `bridge/` 是互不 import 的同级域，两边都要认这几类；**视图工厂不进表**（否则 `core/ → editor/` 成反向依赖），仍由各域提供、经 `VIRTUAL_TAB_VIEWS` 在 `editor-groups.ts` 分派。
 
 新增一类视图型虚拟标签页：
 
-1. **`core/tab-kinds.js` 加一条表项**（marker / kind / icon / label；icon 必须在 `core/icons.js` 注册过，否则静默渲染成空）；
-2. **各域写视图工厂** + 在 `editor-groups.js` 的 `VIRTUAL_TAB_VIEWS` 登记分派（键 = `kind`）；
-3. **`src/bridge/*.js` 建创建点**：`createVirtualTabDoc({ …, marker: 'xxx', key })`（`core/virtual-tab-doc.js`，marker 与 key **必须成对**传，只给 marker 会让去重判断恒假、每次点开都新建一个）；
+1. **`core/tab-kinds.ts` 加一条表项**（marker / kind / icon / label；icon 必须在 `core/icons.ts` 注册过，否则静默渲染成空）；
+2. **各域写视图工厂** + 在 `editor-groups.ts` 的 `VIRTUAL_TAB_VIEWS` 登记分派（键 = `kind`）；
+3. **`src/bridge/*.ts` 建创建点**：`createVirtualTabDoc({ …, marker: 'xxx', key })`（`bridge/views/virtual-tab-doc.ts`，marker 与 key **必须成对**传，只给 marker 会让去重判断恒假、每次点开都新建一个）；
 4. **视图里挂 `doc.tabUnmount`**——`closeDocNow` 只调这一条统一契约（浏览器例外，走 `BrowserClose` 释放 WebView2）。
 
 其余接线点自动生效，**不需要动**：`createDocEditor` 分派、`viewOptionsFor` 屏蔽、标签图标、`appTabViewOf` 的 AI 上下文描述。
@@ -199,12 +203,12 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 
 **边界（常驻 UI 不是标签页，别硬改）**：AI 面板（`#ai-panel` 单例硬约束）、设置对话框、阅读模式（`#editor` 的兄弟节点，独占式 `show()`/`close()`）、底部 dock（`terminal` / `debug` / `run` / `graph` 自成 4 态切换器）、调试台、各类浮层、辅助窗口（文件对比 / 实时预览）。
 
-**第二族：应用页面**（2026-11-22）——「一个功能页面」而不是「一个业务对象」。使用统计 / 定时任务 / 操作记录 / 补丁库原本嵌在设置对话框里，本质是浏览与管理数据的重面板（要长时间停留、要看大量内容、要能并列对照），现在各自是一个内容区标签页；同日「外部工具」（原 设置 → AI → 外部工具）整体迁入同一族；2026-11-23「智能体」（原 设置 → AI → 智能体，群聊成员管理）以同款停靠区形态迁入（`#agents-park` + `ai-agent-settings.js` 的 `mountAgentsPane`，pane 不带 `.settings-pane` 类，AI 指引口径「应用页面 → 智能体」，方案见 `docs/finished-plans/agents-app-page.md`）：
+**第二族：应用页面**（2026-11-22）——「一个功能页面」而不是「一个业务对象」。使用统计 / 定时任务 / 操作记录 / 补丁库原本嵌在设置对话框里，本质是浏览与管理数据的重面板（要长时间停留、要看大量内容、要能并列对照），现在各自是一个内容区标签页；同日「外部工具」（原 设置 → AI → 外部工具）整体迁入同一族；2026-11-23「智能体」（原 设置 → AI → 智能体，群聊成员管理）以同款停靠区形态迁入（`#agents-park` + `ai-agent-settings.ts` 的 `mountAgentsPane`，pane 不带 `.settings-pane` 类，AI 指引口径「应用页面 → 智能体」，方案见 `docs/finished-plans/agents-app-page.md`）：
 
-- 清单单一来源 `core/app-pages.js` 的 `APP_PAGES`（id / label / icon / group / desc）；`TAB_KINDS` 里 `appPage` 一项用 `resolve(doc)` 按 `doc.appPage` 细分图标与标签。
-- 各页内容渲染**仍在原域**，经 `mount(root)` 返回卸载函数（`settings-pane-usage-stats.js` / `settings-pane-patches.js` / `activity-pane.js` / `ai-schedule.js` 的 `mountSchedules`）。视图工厂 `bridge/bridge-app-page-view.js` 只负责建标签页与调 mount；挂载器由 `main.ts` 的 `appPageMounters` 注入（`bridge/` 不 import `settings/` 或 `ai/`）。**外部工具是特例**：整段 DOM 常驻 index.html 尾部的 `#extcap-park` 停靠区，`settings-pane-external-tools.js` 的 mount/unmount 把它搬进/搬出标签页容器——保持节点身份，`ai-mcp-settings.js` 启动时按 id 捕获的引用与事件绑定跨开关标签页始终有效；容器加 `.extcap-root`（flex+gap 沿用设置 pane 纵向节奏）；MCP 世代事件到达时标签开着才刷新（`refreshExternalToolsPaneIfVisible` 判 `doc.appPage`）。
+- 清单单一来源 `core/app-pages.ts` 的 `APP_PAGES`（id / label / icon / group / desc）；`TAB_KINDS` 里 `appPage` 一项用 `resolve(doc)` 按 `doc.appPage` 细分图标与标签。
+- 各页内容渲染**仍在原域**，经 `mount(root)` 返回卸载函数（`settings-pane-usage-stats.ts` / `settings-pane-patches.ts` / `activity-pane.ts` / `ai-schedule.ts` 的 `mountSchedules`）。视图工厂 `bridge/views/bridge-app-page-view.ts` 只负责建标签页与调 mount；挂载器由 `main.ts` 的 `appPageMounters` 注入（`bridge/` 不 import `settings/` 或 `ai/`）。**外部工具是特例**：整段 DOM 常驻 index.html 尾部的 `#extcap-park` 停靠区，`settings-pane-external-tools.ts` 的 mount/unmount 把它搬进/搬出标签页容器——保持节点身份，`ai-mcp-settings.ts` 启动时按 id 捕获的引用与事件绑定跨开关标签页始终有效；容器加 `.extcap-root`（flex+gap 沿用设置 pane 纵向节奏）；MCP 世代事件到达时标签开着才刷新（`refreshExternalToolsPaneIfVisible` 判 `doc.appPage`）。
 - 入口四层：活动栏 `ab-app-pages`（侧栏「应用页面」面板，按分组列出页面，点行直接开标签页——最常用入口）、菜单「工具 → 应用页面」子菜单、活动栏 `ab-more` 弹层、命令面板（`paletteActions()` 递归展开菜单 submenu，**进菜单即自动可搜**）。设置页另有「页面 → 应用页面」目录 pane 作发现入口。侧栏面板走 `settings.sidebarView = 'app-pages'`（与 files / git / structure / chats 同一套切换器），内容由 `renderAppPagesNav` 渲染。
-- **真·设置项不随页搬走**：这些页里的开关仍留在设置页（`settings-tree` 靠扫设置页 DOM 反射，搬走 AI 的 `set_setting_row` 就照不到，`plugin-path-mode` 还是高风险可写项）。当前只有「操作记录」涉及：`opt-activity-log` / `opt-activity-retention` 留在设置页，页内只放浏览与记录管理动作。「外部工具」是整体迁移的例外：MCP/能力来源各行随页离开了设置树（AI 对 MCP 服务器仍有 get/set/delete_mcp_server 专用动作），AI 指引路径统一为「应用页面 → 外部工具」。设置目录页（`settings-pane-app-pages.js`）点行开标签页后**顺带关闭设置弹层**（`closeSettings` 依赖注入）。
+- **真·设置项不随页搬走**：这些页里的开关仍留在设置页（`settings-tree` 靠扫设置页 DOM 反射，搬走 AI 的 `set_setting_row` 就照不到，`plugin-path-mode` 还是高风险可写项）。当前只有「操作记录」涉及：`opt-activity-log` / `opt-activity-retention` 留在设置页，页内只放浏览与记录管理动作。「外部工具」是整体迁移的例外：MCP/能力来源各行随页离开了设置树（AI 对 MCP 服务器仍有 get/set/delete_mcp_server 专用动作），AI 指引路径统一为「应用页面 → 外部工具」。设置目录页（`settings-pane-app-pages.ts`）点行开标签页后**顺带关闭设置弹层**（`closeSettings` 依赖注入）。
 
 ### 插件平台原语（S4/S7，2026-12 补录）
 插件平台借鉴 DSH 的 Cordis 模型（**不引入 Cordis 本身**：单 exe 静态打包，打包 Node 运行时与「零依赖」冲突），拆成五个正交原语，纪律统一：**注册可逆、按 owner 撤销、缺失/冲突明确报错、预留不放空壳 API**：
