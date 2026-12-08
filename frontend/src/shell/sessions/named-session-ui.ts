@@ -1,23 +1,22 @@
 // named-session-ui.js：命名标签会话的用户入口（方案 tab-session-save.md 阶段 2）。
 // factory + deps 注入；三个动作：
 //   · promptSave()：复用现成 openNameDialog 输入名称 → saveNamedSession(name)
-//   · openManager()：动态建快照列表对话框（打开/重命名/删除），注册进 overlay-stack
-// 对话框不常驻 index.html；所有关闭路径收口 handle.dispose()，不自挂 Esc / 外点监听。
+//   · openManager()：动态建快照列表对话框（打开/重命名/删除），外壳走 core/ui/modal-shell
+// 对话框不常驻 index.html；外壳统一收口关闭路径（X / Esc / 点外面），不自挂 Esc / 外点监听。
 // 表单控件走 core/form-controls.js（禁裸 input），图标走 core/icons.js。
 
 import {iconSvg} from '../../core/icons.ts';
-import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {createModal} from '../../core/ui/modal-shell.ts';
+import type {ModalShell} from '../../core/ui/modal-shell.ts';
 
 export function createNamedSessionUI(depsInput: any) {
     const deps = typeof depsInput === 'function'
         ? new Proxy({}, {get(_t: any, key: any) { return depsInput()[key]; }})
         : depsInput;
-    let handle: ReturnType<typeof overlayStack.open> | null = null;
-    let panel: HTMLElement | null = null;
+    let shell: ModalShell | null = null;
 
     function close() {
-        if (handle) { handle.dispose(); handle = null; }
-        if (panel) { panel.remove(); panel = null; }
+        if (shell) { shell.close(); shell = null; }
     }
 
     function promptSave() {
@@ -35,31 +34,11 @@ export function createNamedSessionUI(depsInput: any) {
     }
 
     // renderList：重建列表内容。每行：打开（点行）/ 重命名 / 删除。
+    // 头部（含拖动命中的 .dialog-head）归 modal-shell 持有，重渲染只动 body。
     function renderList() {
-        if (!panel) return;
-        panel.textContent = '';
-        // 标准 .dialog 头部：命中 createDialogDrag 的 .dialog-head 规则（可拖动）
-        const head = document.createElement('div');
-        head.className = 'dialog-head named-session-head';
-        const headMain = document.createElement('div');
-        headMain.className = 'dialog-head-main';
-        const headIcon = document.createElement('span');
-        headIcon.className = 'dialog-icon';
-        headIcon.innerHTML = iconSvg('bookmark', 16);
-        headMain.append(headIcon, Object.assign(document.createElement('span'), {
-            className: 'dialog-title', textContent: '命名会话',
-        }));
-        const closeBtn = document.createElement('button');
-        closeBtn.type = 'button';
-        closeBtn.className = 'dialog-close';
-        closeBtn.innerHTML = iconSvg('close', 12);
-        closeBtn.setAttribute('aria-label', '关闭');
-        closeBtn.addEventListener('click', close);
-        head.append(headMain, closeBtn);
-        panel.appendChild(head);
-
-        const body = document.createElement('div');
-        body.className = 'dialog-body named-session-body';
+        if (!shell) return;
+        const body = shell.el.body;
+        body.replaceChildren();
 
         const list = deps.listNamedSessions();
         if (!list.length) {
@@ -67,7 +46,6 @@ export function createNamedSessionUI(depsInput: any) {
             empty.className = 'named-session-empty';
             empty.textContent = '还没有保存的命名会话。用「保存标签页为命名会话」创建第一个。';
             body.appendChild(empty);
-            panel.appendChild(body);
             return;
         }
         const listEl = document.createElement('div');
@@ -133,24 +111,22 @@ export function createNamedSessionUI(depsInput: any) {
             listEl.appendChild(row);
         }
         body.appendChild(listEl);
-        panel.appendChild(body);
     }
 
     function openManager() {
         close();
-        panel = document.createElement('div');
-        panel.className = 'dialog named-session-panel';
-        panel.setAttribute('role', 'dialog');
-        panel.setAttribute('aria-label', '命名会话');
-        document.body.appendChild(panel);
-        renderList();
-        handle = overlayStack.open({
+        shell = createModal({
             id: 'named-sessions',
-            kind: 'dialog',
-            el: panel,
-            onClose: () => close(),
+            mask: 'none',
+            tier: 'dialog',
+            // 面板内层叠上下文自管：无遮罩、点外面关（与迁移前一致）
             closeOnOutsideClick: true,
+            cardClass: ['named-session-panel'],
         });
+        if (shell.el.head) shell.el.head.classList.add('named-session-head');
+        shell.el.body.classList.add('named-session-body');
+        shell.open({title: '命名会话', icon: 'bookmark', body: []});
+        renderList();
     }
 
     function renameNamedSession(id: any, name: any) {

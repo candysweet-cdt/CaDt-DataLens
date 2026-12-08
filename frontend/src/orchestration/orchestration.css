@@ -29,7 +29,16 @@
     gap: 10px;
     padding: 12px 16px;
     border-bottom: 1px solid var(--border, #d0d0d0);
+    /* 头部结构由 core/ui/modal-shell 生成（类名叠加 .dialog-head），这里把外壳默认的
+       头部底色压回 orch 自己的规范（原先没有底色，只有一条底边线） */
+    background: none;
 }
+
+/* 外壳默认值 → orch 规范的别名（modal-shell 迁入后新增，勿删）：
+   .dialog-head 按 space-between 排列主轴与关闭按钮，主轴不撑满会把 X 挤到标题右侧；
+   .dialog-body 自带 max-height:70vh，会让高对话比原先更矮（高度原本由卡片 max-height 管）。 */
+.orch-dialog-head .dialog-head-main { flex: 1; }
+.orch-dialog .dialog-body { max-height: none; }
 
 .orch-dialog-title {
     font-size: var(--fs-14);

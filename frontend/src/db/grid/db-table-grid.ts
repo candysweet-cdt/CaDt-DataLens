@@ -7,7 +7,7 @@
 
 import {iconSvg} from '../../core/icons.ts';
 import {createInput, createSelect} from '../../core/ui/form-controls.ts';
-import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {openDbDialog} from '../views/db-modal.ts';
 import {formats} from '../../core/formats.ts';
 import {createDbGrid} from './db-grid-core.ts';
 import {isSessionMissing} from '../model/db-sessions.ts';
@@ -624,11 +624,6 @@ async function openImportDialog() {
 }
 
 function openImportMapping({headers, fileRows, targets}: any) {
-    const panel = document.createElement('div');
-    panel.className = 'db-preview db-conn-dialog';
-    const head = document.createElement('div');
-    head.className = 'db-preview-head';
-    head.textContent = '导入数据 · ' + fileRows.length + ' 行 → ' + table;
     const form = document.createElement('div');
     form.className = 'db-conn-form';
     const rowEls: any[] = [];
@@ -647,8 +642,6 @@ function openImportMapping({headers, fileRows, targets}: any) {
         form.appendChild(row);
         rowEls.push({col, sel});
     }
-    const foot = document.createElement('div');
-    foot.className = 'db-preview-foot';
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.className = 'db-btn';
@@ -657,41 +650,18 @@ function openImportMapping({headers, fileRows, targets}: any) {
     okBtn.type = 'button';
     okBtn.className = 'db-btn primary';
     okBtn.textContent = '载入 ' + fileRows.length + ' 行';
-    foot.append(cancelBtn, okBtn);
     const msgEl = document.createElement('div');
     msgEl.className = 'db-ds-msg';
-    panel.append(head, form, msgEl, foot);
-
-    const mask = document.createElement('div');
-    mask.className = 'db-preview-mask';
-    mask.appendChild(panel);
-    let handle: any = null;
-    let cleaned = false;
-    const cleanup = () => {
-        if (cleaned) return;
-        cleaned = true;
-        mask.remove();
-        panel.remove();
-    };
-    const close = () => {
-        if (cleaned) return;
-        if (handle) handle.dispose();
-        cleanup();
-    };
-    handle = overlayStack.open({
+    // 外壳走 db-modal（modal-shell + db-preview 皮肤）
+    const dlg = openDbDialog({
         id: 'db-import-mapping',
-        kind: 'dialog',
-        el: panel,
-        underEl: mask,
-        onClose: () => {
-            if (handle) handle.dispose();
-            cleanup();
-        },
+        title: '导入数据 · ' + fileRows.length + ' 行 → ' + table,
+        cardClass: ['db-conn-dialog'],
+        body: [form, msgEl],
     });
-    document.body.appendChild(mask);
-    mask.addEventListener('click', (ev: any) => {
-        if (ev.target === mask) close();
-    });
+    const foot = dlg.foot;
+    const close = dlg.close;
+    foot.append(cancelBtn, okBtn);
     cancelBtn.addEventListener('click', close);
     okBtn.addEventListener('click', () => {
         const map = rowEls.filter((r: any) => r.sel.control.value).map((r: any) => ({col: r.col, src: r.sel.control.value}));
@@ -712,7 +682,7 @@ function openImportMapping({headers, fileRows, targets}: any) {
             inserts.push({values, edited});
             loaded++;
         }
-        cleanup();
+        close();
         applyToGrid(true);
         rebuildToolbar();
         deps.flash('已载入 ' + loaded + ' 行待提交——用「预览并提交」或 Ctrl+Enter 写入（单事务可整体回滚）');
@@ -968,15 +938,7 @@ async function submitChanges() {
 }
 
 function openPreviewOverlay(stmts: any, changes: any) {
-    const mask = document.createElement('div');
-    mask.className = 'db-preview-mask';
-    const panel = document.createElement('div');
-    panel.className = 'db-preview';
-    const head = document.createElement('div');
-    head.className = 'db-preview-head';
-    head.textContent = '提交预览 · ' + stmts.length + ' 条语句 · 单事务（任一失败整体回滚）';
-    const body = document.createElement('div');
-    body.className = 'db-preview-body';
+    const items: HTMLElement[] = [];
     for (const st of stmts) {
         const item = document.createElement('div');
         item.className = 'db-preview-item';
@@ -987,10 +949,8 @@ function openPreviewOverlay(stmts: any, changes: any) {
         code.className = 'db-preview-sql';
         code.textContent = st.sql;
         item.append(tag, code);
-        body.appendChild(item);
+        items.push(item);
     }
-    const foot = document.createElement('div');
-    foot.className = 'db-preview-foot';
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.className = 'db-btn';
@@ -999,40 +959,17 @@ function openPreviewOverlay(stmts: any, changes: any) {
     okBtn.type = 'button';
     okBtn.className = 'db-btn danger';
     okBtn.textContent = '提交（不可自动回滚）';
-    foot.append(cancelBtn, okBtn);
-    panel.append(head, body, foot);
-    // 遮罩弹层（overlayStack 注册）。close() 必须自己做 DOM 清理——dispose() 不触发
-    // onClose，只 dispose 会把 mask 留在 DOM（与 db-connections.ts 同款收口）
-    mask.appendChild(panel);
-    let handle: any = null;
-    let cleaned = false;
-    const cleanup = () => {
-        if (cleaned) return;
-        cleaned = true;
-        mask.remove();
-        panel.remove();
-    };
-    const close = () => {
-        if (cleaned) return;
-        if (handle) handle.dispose();
-        cleanup();
-    };
-    handle = overlayStack.open({
+    // 外壳走 db-modal。注：迁移前这里引用了未声明的 `foot`（ReferenceError），
+    // 「提交预览」弹窗实际打不开——脚部由 openDbDialog 提供，顺带修掉。
+    const dlg = openDbDialog({
         id: 'db-apply-preview',
-        kind: 'dialog',
-        el: panel,
-        underEl: mask,
-        onClose: () => {
-            // Esc 路径：先出栈再清 DOM（dispose 不触发 onClose，无递归）
-            if (handle) handle.dispose();
-            cleanup();
-        },
+        title: '提交预览 · ' + stmts.length + ' 条语句 · 单事务（任一失败整体回滚）',
+        body: items,
     });
-    document.body.appendChild(mask);
+    const foot = dlg.foot;
+    const close = dlg.close;
+    foot.append(cancelBtn, okBtn);
     cancelBtn.addEventListener('click', close);
-    mask.addEventListener('click', (ev: any) => {
-        if (ev.target === mask) close();
-    });
     okBtn.addEventListener('click', async () => {
         okBtn.disabled = true;
         try {

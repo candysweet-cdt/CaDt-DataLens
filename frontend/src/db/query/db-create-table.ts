@@ -5,7 +5,7 @@
 
 import {iconSvg} from '../../core/icons.ts';
 import {createInput, createSelect, createSwitch} from '../../core/ui/form-controls.ts';
-import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {openDbDialog} from '../views/db-modal.ts';
 
 type Dict = Record<string, any>;
 interface Column {name: string; type: string; pk?: boolean; notNull?: boolean}
@@ -76,11 +76,6 @@ export function buildCreateTableSQL(table: unknown, columns: unknown): string {
 // openCreateTableForm 结构化建表弹层。deps：
 //   backend（会话门面或宿主绑定）、info（SessionInfo）、logActivity?、onCreated(table)?（成功后刷新清单）
 export function openCreateTableForm({backend, info, logActivity, onCreated}: FormDeps): void {
-    const panel = document.createElement('div');
-    panel.className = 'db-preview db-conn-dialog';
-    const head = document.createElement('div');
-    head.className = 'db-preview-head';
-    head.textContent = '新建表 · ' + (info && info.name || 'SQLite');
     const form = document.createElement('div');
     form.className = 'db-conn-form';
 
@@ -147,8 +142,6 @@ export function openCreateTableForm({backend, info, logActivity, onCreated}: For
     addColumnRow({name: 'id', type: 'INTEGER', pk: true});
     addColumnRow({name: 'name', type: 'TEXT'});
 
-    const foot = document.createElement('div');
-    foot.className = 'db-preview-foot';
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.className = 'db-btn';
@@ -157,48 +150,22 @@ export function openCreateTableForm({backend, info, logActivity, onCreated}: For
     createBtn.type = 'button';
     createBtn.className = 'db-btn primary';
     createBtn.textContent = '创建';
-    foot.append(cancelBtn, createBtn);
     const msgEl = document.createElement('div');
     msgEl.className = 'db-ds-msg';
     const setMsg = (text: unknown, kind?: string): void => {
         msgEl.textContent = String(text || '');
         msgEl.className = 'db-ds-msg' + (kind ? ' ' + kind : '');
     };
-    panel.append(head, form, msgEl, foot);
-
-    // 遮罩弹层（overlayStack 注册）。close() 必须自己做 DOM 清理——dispose() 不触发
-    // onClose，只 dispose 会把 mask 留在 DOM（与 db-connections.ts 同款收口）
-    const mask = document.createElement('div');
-    mask.className = 'db-preview-mask';
-    mask.appendChild(panel);
-    let handle: ReturnType<typeof overlayStack.open> | null = null;
-    let cleaned = false;
-    const cleanup = (): void => {
-        if (cleaned) return;
-        cleaned = true;
-        mask.remove();
-        panel.remove();
-    };
-    const close = (): void => {
-        if (cleaned) return;
-        if (handle) handle.dispose();
-        cleanup();
-    };
-    handle = overlayStack.open({
+    // 外壳走 db-modal（modal-shell + db-preview 皮肤）
+    const dlg = openDbDialog({
         id: 'db-create-table',
-        kind: 'dialog',
-        el: panel,
-        underEl: mask,
-        onClose: () => {
-            // Esc 路径：先出栈再清 DOM（dispose 不触发 onClose，无递归）
-            if (handle) handle.dispose();
-            cleanup();
-        },
+        title: '新建表 · ' + (info && info.name || 'SQLite'),
+        cardClass: ['db-conn-dialog'],
+        body: [form, msgEl],
     });
-    document.body.appendChild(mask);
-    mask.addEventListener('click', (ev) => {
-        if (ev.target === mask) close();
-    });
+    const foot = dlg.foot;
+    const close = dlg.close;
+    foot.append(cancelBtn, createBtn);
     cancelBtn.addEventListener('click', close);
 
     createBtn.addEventListener('click', async () => {
@@ -228,7 +195,7 @@ export function openCreateTableForm({backend, info, logActivity, onCreated}: For
                 logActivity('db.exec', info.kind + ':' + info.name + '/CREATE TABLE ' + sql.match(/"([^"]+)"/)![1],
                     {kind: info.kind, writes: out && out.writes || 0, statements: 1});
             }
-            cleanup();
+            close();
             if (onCreated) onCreated();
         } catch (e) {
             createBtn.disabled = false;

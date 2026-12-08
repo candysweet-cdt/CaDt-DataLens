@@ -11,8 +11,8 @@
 // 总开关 settings.dbToolsEnabled（默认关）：未启用时面板只显示启用门。
 
 import {iconSvg} from '../core/icons.ts';
+import {openDbDialog} from './views/db-modal.ts';
 import {createInput, createSwitch} from '../core/ui/form-controls.ts';
-import {overlayStack} from '../core/ui/overlay-stack.ts';
 import {getPluginDbDrivers} from '../plugin/registries/plugin-db-drivers.ts';
 import {openConnectionsManager, confirmDeleteConnection} from './model/db-connections.ts';
 import {createDbDropHandler} from './query/db-drop.ts';
@@ -266,18 +266,9 @@ function redisDeleteKeyConfirm(deps: DbUiDeps, entry: any, db: any, key: any) {
 
 // redisDeleteByPrefixConfirm 前缀批量删除：Type-to-Confirm（输入完整前缀才可确认，§5.4）
 function redisDeleteByPrefixConfirm(deps: DbUiDeps, entry: any, db: any, prefix: any) {
-    const panel = document.createElement('div');
-    panel.className = 'db-preview db-redis-confirm';
-    const head = document.createElement('div');
-    head.className = 'db-preview-head';
-    head.textContent = '批量删除键（Type-to-Confirm）';
-    const body = document.createElement('div');
-    body.className = 'db-preview-body db-redis-confirm-body';
     const msg = document.createElement('p');
     msg.textContent = '将扫描并删除前缀「' + prefix + '*」下的全部键（SCAN + UNLINK），不可撤销。输入 ' + prefix + ' 以确认：';
     const wordInput = createInput({value: '', placeholder: '输入 ' + prefix + ' 确认'});
-    const foot = document.createElement('div');
-    foot.className = 'db-preview-foot';
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.className = 'db-btn';
@@ -287,45 +278,22 @@ function redisDeleteByPrefixConfirm(deps: DbUiDeps, entry: any, db: any, prefix:
     delBtn.className = 'db-btn danger';
     delBtn.textContent = '删除';
     delBtn.disabled = true;
+    // 外壳（遮罩 / 栈 / Esc / 点遮罩 / 拆除）走 modal-shell，db-preview 视觉由 openDbDialog 叠
+    const dlg = openDbDialog({
+        id: 'db-redis-delete-prefix',
+        title: '批量删除键（Type-to-Confirm）',
+        cardClass: ['db-redis-confirm'],
+        bodyClass: ['db-redis-confirm-body'],
+        body: [msg, wordInput.element],
+    });
+    const foot = dlg.foot;
+    const close = dlg.close;
     foot.append(cancelBtn, delBtn);
-    panel.append(head, body, foot);
-    body.append(msg, wordInput.element);
     const syncBtn = () => {
         delBtn.disabled = wordInput.control.value !== prefix;
     };
     wordInput.control.addEventListener('input', syncBtn);
     wordInput.control.focus();
-
-    const mask = document.createElement('div');
-    mask.className = 'db-preview-mask';
-    mask.appendChild(panel);
-    let handle: any = null;
-    let cleaned = false;
-    const cleanup = () => {
-        if (cleaned) return;
-        cleaned = true;
-        mask.remove();
-        panel.remove();
-    };
-    const close = () => {
-        if (cleaned) return;
-        if (handle) handle.dispose();
-        cleanup();
-    };
-    handle = overlayStack.open({
-        id: 'db-redis-delete-prefix',
-        kind: 'dialog',
-        el: panel,
-        underEl: mask,
-        onClose: () => {
-            if (handle) handle.dispose();
-            cleanup();
-        },
-    });
-    document.body.appendChild(mask);
-    mask.addEventListener('click', (ev: any) => {
-        if (ev.target === mask) close();
-    });
     cancelBtn.addEventListener('click', close);
     delBtn.addEventListener('click', async () => {
         if (delBtn.disabled) return;
@@ -355,16 +323,6 @@ function newEntryId() {
 function openPluginEntryDialog(driver: any, existing: any) {
     return new Promise((resolve: any) => {
         const values = Object.assign({}, (existing && existing.config) || {});
-        const panel = document.createElement('div');
-        panel.className = 'db-preview db-conn-dialog db-plugin-entry';
-        const head = document.createElement('div');
-        head.className = 'db-preview-head';
-        head.textContent = (existing ? '编辑连接' : '新建连接') + ' · ' + driver.label;
-        // 来源单独一行小字：标题行保持短，插件身份仍然可见
-        const sub = document.createElement('div');
-        sub.className = 'db-conn-sub';
-        sub.textContent = '插件驱动 · ' + driver.pluginName;
-        head.appendChild(sub);
         const form = document.createElement('div');
         form.className = 'db-conn-form';
         const nameInput = createInput({
@@ -391,8 +349,6 @@ function openPluginEntryDialog(driver: any, existing: any) {
                 form.appendChild(hint);
             }
         }
-        const foot = document.createElement('div');
-        foot.className = 'db-preview-foot';
         const cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
         cancelBtn.className = 'db-btn';
@@ -401,21 +357,13 @@ function openPluginEntryDialog(driver: any, existing: any) {
         saveBtn.type = 'button';
         saveBtn.className = 'db-btn primary';
         saveBtn.textContent = '保存';
-        foot.append(cancelBtn, saveBtn);
         const msgEl = document.createElement('div');
         msgEl.className = 'db-ds-msg';
         const setMsg = (text: any, kind: any) => {
             msgEl.textContent = String(text || '');
             msgEl.className = 'db-ds-msg' + (kind ? ' ' + kind : '');
         };
-        panel.append(head, form, msgEl, foot);
 
-        // 遮罩弹层（overlayStack 注册）。close() 必须自己做 DOM 清理——dispose() 不触发
-        // onClose，只 dispose 会把 mask 留在 DOM（与 db-connections.ts 同款修复）
-        const mask = document.createElement('div');
-        mask.className = 'db-preview-mask';
-        mask.appendChild(panel);
-        let handle: any = null;
         let settled = false;
         const settle = () => {
             if (!settled) {
@@ -423,33 +371,22 @@ function openPluginEntryDialog(driver: any, existing: any) {
                 resolve();
             }
         };
-        let cleaned = false;
-        const cleanup = () => {
-            if (cleaned) return;
-            cleaned = true;
-            mask.remove();
-            panel.remove();
-            settle();
-        };
-        const close = () => {
-            if (cleaned) return;
-            if (handle) handle.dispose();
-            cleanup();
-        };
-        handle = overlayStack.open({
+        // 连接表单是长表单（地址/账号/口令/库名），刻意不绑「点遮罩关闭」：误触会丢已填内容。
+        // 关闭只走「取消」、关闭按钮与 Esc。head 里补一行插件来源小字（标题行保持短）。
+        const dlg = openDbDialog({
             id: 'db-plugin-entry',
-            kind: 'dialog',
-            el: panel,
-            underEl: mask,
-            onClose: () => {
-                // Esc 路径：先出栈再清 DOM（dispose 不触发 onClose，无递归）
-                if (handle) handle.dispose();
-                cleanup();
-            },
+            title: (existing ? '编辑连接' : '新建连接') + ' · ' + driver.label,
+            cardClass: ['db-conn-dialog', 'db-plugin-entry'],
+            body: [form, msgEl],
+            onClose: () => { settle(); return true; },
         });
-        document.body.appendChild(mask);
-        // 刻意不绑「点遮罩关闭」：连接表单是长表单（地址/账号/口令/库名），误触遮罩会丢已填内容。
-        // 关闭只走「取消」与 Esc（Esc 由 overlayStack 统一分发到 onClose）。
+        const sub = document.createElement('div');
+        sub.className = 'db-conn-sub';
+        sub.textContent = '插件驱动 · ' + driver.pluginName;
+        dlg.modal.el.head!.appendChild(sub);
+        const foot = dlg.foot;
+        const close = dlg.close;
+        foot.append(cancelBtn, saveBtn);
         cancelBtn.addEventListener('click', () => {
             settle();
             close();

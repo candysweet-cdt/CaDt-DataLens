@@ -10,6 +10,7 @@
 import {iconSvg} from '../../core/icons.ts';
 import {createInput, createNumber, createSelect, createTextarea} from '../../core/ui/form-controls.ts';
 import {createDbGrid} from '../grid/db-grid-core.ts';
+import {openDbDialog} from './db-modal.ts';
 import {redisTTLLabel, redisTTLDraftAction} from '../model/db-model.ts';
 
 // redisTypeLabel 类型徽标文案
@@ -300,32 +301,34 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         const row = (v.rows || [])[rowIdx] || [];
         const isZset = v.type === 'zset';
         const valueLabel = v.type === 'hash' ? 'value' : (v.type === 'list' ? 'value' : 'member');
-        const panel = document.createElement('div');
-        panel.className = 'db-preview db-redis-rowedit';
-        const headEl = document.createElement('div');
-        headEl.className = 'db-preview-head';
-        headEl.textContent = v.type + ' 行编辑 · ' + key;
-        const bodyEl = document.createElement('div');
-        bodyEl.className = 'db-preview-body db-redis-confirm-body';
         const fieldLabel = document.createElement('div');
         fieldLabel.className = 'db-redis-fieldname';
         fieldLabel.textContent = v.type === 'hash' ? 'field：' + row[0] : (v.type === 'zset' ? 'member：' + row[0] : 'index：' + row[0]);
         const valInput = createTextarea({rows: 4, value: row[1] || ''});
-        bodyEl.append(fieldLabel, valInput.element);
+        const content: HTMLElement[] = [fieldLabel, valInput.element];
+        let scoreInput: any = null;
         if (isZset) {
-            const scoreInput = createNumber({value: row[1] || '0'}); // 分数无界、允许小数，失焦钳制走组件默认
+            scoreInput = createNumber({value: row[1] || '0'}); // 分数无界、允许小数，失焦钳制走组件默认
             const scoreLine = document.createElement('div');
             scoreLine.className = 'db-conn-rowline';
             const scoreLabel = document.createElement('span');
             scoreLabel.className = 'db-conn-label';
             scoreLabel.textContent = 'score';
             scoreLine.append(scoreLabel, scoreInput.element);
-            bodyEl.appendChild(scoreLine);
+            content.push(scoreLine);
             valInput.element.style.display = 'none'; // zset 只编辑 score（member 是行标识）
-            (panel as HTMLDivElement & { _scoreInput?: typeof scoreInput })._scoreInput = scoreInput;
         }
-        const foot = document.createElement('div');
-        foot.className = 'db-preview-foot';
+        // 外壳走 db-modal：卡片保持 .db-preview 家族视觉，行为（遮罩/栈/Esc/点遮罩）归 modal-shell
+        const dlg = openDbDialog({
+            id: 'db-redis-rowedit',
+            title: v.type + ' 行编辑 · ' + key,
+            cardClass: ['db-redis-rowedit'],
+            bodyClass: ['db-redis-confirm-body'],
+            body: content,
+        });
+        const panel = dlg.modal.el.card as HTMLDivElement & { _scoreInput?: any };
+        if (isZset) panel._scoreInput = scoreInput;
+        const foot = dlg.foot;
         const cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
         cancelBtn.className = 'db-btn';
@@ -339,38 +342,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         delRowBtn.className = 'db-btn danger';
         delRowBtn.textContent = '删除该行';
         foot.append(cancelBtn, delRowBtn, saveBtn);
-        panel.append(headEl, bodyEl, foot);
-
-        const mask = document.createElement('div');
-        mask.className = 'db-preview-mask';
-        mask.appendChild(panel);
-        let handle: any = null;
-        let cleaned = false;
-        const cleanup = () => {
-            if (cleaned) return;
-            cleaned = true;
-            mask.remove();
-            panel.remove();
-        };
-        const close = () => {
-            if (cleaned) return;
-            if (handle) handle.dispose();
-            cleanup();
-        };
-        handle = overlayStackOpen({
-            id: 'db-redis-rowedit',
-            kind: 'dialog',
-            el: panel,
-            underEl: mask,
-            onClose: () => {
-                if (handle) handle.dispose();
-                cleanup();
-            },
-        });
-        document.body.appendChild(mask);
-        mask.addEventListener('click', (ev: any) => {
-            if (ev.target === mask) close();
-        });
+        const close = dlg.close;
         cancelBtn.addEventListener('click', close);
         delRowBtn.addEventListener('click', () => {
             close();
@@ -391,30 +363,25 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         });
     }
 
-    // overlayStackOpen 延迟取 overlayStack（保持本文件对 core 的依赖只有 icons/form-controls/grid/model）
-    function overlayStackOpen(opts: any) {
-        return deps.overlayStack.open(opts);
-    }
-
     // confirmAndApply 命令预览弹层（§5.4「编辑生成命令预览」）→ 确认后 DBRedisApply
     function confirmAndApply(ops: any) {
-        const panel = document.createElement('div');
-        panel.className = 'db-preview db-redis-confirm';
-        const headEl = document.createElement('div');
-        headEl.className = 'db-preview-head';
-        headEl.textContent = '提交修改（等价命令预览）';
-        const bodyEl = document.createElement('div');
-        bodyEl.className = 'db-preview-body db-redis-confirm-body';
+        const cmds: HTMLElement[] = [];
         for (const op of ops) {
             for (const line of redisOpCommandPreview(op)) {
                 const code = document.createElement('code');
                 code.className = 'db-redis-cmd';
                 code.textContent = line;
-                bodyEl.appendChild(code);
+                cmds.push(code);
             }
         }
-        const foot = document.createElement('div');
-        foot.className = 'db-preview-foot';
+        const dlg = openDbDialog({
+            id: 'db-redis-apply-preview',
+            title: '提交修改（等价命令预览）',
+            cardClass: ['db-redis-confirm'],
+            bodyClass: ['db-redis-confirm-body'],
+            body: cmds,
+        });
+        const foot = dlg.foot;
         const cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
         cancelBtn.className = 'db-btn';
@@ -424,38 +391,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         okBtn.className = 'db-btn primary';
         okBtn.textContent = '确认提交';
         foot.append(cancelBtn, okBtn);
-        panel.append(headEl, bodyEl, foot);
-
-        const mask = document.createElement('div');
-        mask.className = 'db-preview-mask';
-        mask.appendChild(panel);
-        let handle: any = null;
-        let cleaned = false;
-        const cleanup = () => {
-            if (cleaned) return;
-            cleaned = true;
-            mask.remove();
-            panel.remove();
-        };
-        const close = () => {
-            if (cleaned) return;
-            if (handle) handle.dispose();
-            cleanup();
-        };
-        handle = overlayStackOpen({
-            id: 'db-redis-apply-preview',
-            kind: 'dialog',
-            el: panel,
-            underEl: mask,
-            onClose: () => {
-                if (handle) handle.dispose();
-                cleanup();
-            },
-        });
-        document.body.appendChild(mask);
-        mask.addEventListener('click', (ev: any) => {
-            if (ev.target === mask) close();
-        });
+        const close = dlg.close;
         cancelBtn.addEventListener('click', close);
         okBtn.addEventListener('click', async () => {
             close();
@@ -480,16 +416,14 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
     function openStringEditor(v: any) {
         const editor = createTextarea({rows: 12, value: v.text || '', spellcheck: false});
         editor.control.className = 'dlg-input db-redis-editarea';
-        const panel = document.createElement('div');
-        panel.className = 'db-preview db-redis-stredit';
-        const headEl = document.createElement('div');
-        headEl.className = 'db-preview-head';
-        headEl.textContent = '编辑 string · ' + key + (v.truncated ? '（截断预览——保存会以编辑框内容整值覆盖）' : '');
-        const bodyEl = document.createElement('div');
-        bodyEl.className = 'db-preview-body db-redis-confirm-body';
-        bodyEl.appendChild(editor.element);
-        const foot = document.createElement('div');
-        foot.className = 'db-preview-foot';
+        const dlg = openDbDialog({
+            id: 'db-redis-stredit',
+            title: '编辑 string · ' + key + (v.truncated ? '（截断预览——保存会以编辑框内容整值覆盖）' : ''),
+            cardClass: ['db-redis-stredit'],
+            bodyClass: ['db-redis-confirm-body'],
+            body: [editor.element],
+        });
+        const foot = dlg.foot;
         const cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
         cancelBtn.className = 'db-btn';
@@ -499,38 +433,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         saveBtn.className = 'db-btn primary';
         saveBtn.textContent = '保存…';
         foot.append(cancelBtn, saveBtn);
-        panel.append(headEl, bodyEl, foot);
-
-        const mask = document.createElement('div');
-        mask.className = 'db-preview-mask';
-        mask.appendChild(panel);
-        let handle: any = null;
-        let cleaned = false;
-        const cleanup = () => {
-            if (cleaned) return;
-            cleaned = true;
-            mask.remove();
-            panel.remove();
-        };
-        const close = () => {
-            if (cleaned) return;
-            if (handle) handle.dispose();
-            cleanup();
-        };
-        handle = overlayStackOpen({
-            id: 'db-redis-stredit',
-            kind: 'dialog',
-            el: panel,
-            underEl: mask,
-            onClose: () => {
-                if (handle) handle.dispose();
-                cleanup();
-            },
-        });
-        document.body.appendChild(mask);
-        mask.addEventListener('click', (ev: any) => {
-            if (ev.target === mask) close();
-        });
+        const close = dlg.close;
         cancelBtn.addEventListener('click', close);
         saveBtn.addEventListener('click', () => {
             const next = editor.control.value;
@@ -545,13 +448,6 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
     ttlBtn.element.addEventListener('click', () => {
         if (!value) return;
         const cur = value.ttl;
-        const panel = document.createElement('div');
-        panel.className = 'db-preview db-redis-confirm';
-        const headEl = document.createElement('div');
-        headEl.className = 'db-preview-head';
-        headEl.textContent = '修改 TTL · ' + key;
-        const bodyEl = document.createElement('div');
-        bodyEl.className = 'db-preview-body db-redis-confirm-body';
         const ttlInput = createNumber({value: cur > 0 ? cur : -1, min: -1}); // -1 = 永久
         const line = document.createElement('div');
         line.className = 'db-conn-rowline';
@@ -563,9 +459,14 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         persistBtn.type = 'button';
         persistBtn.className = 'db-btn';
         persistBtn.textContent = 'PERSIST（改为永久）';
-        bodyEl.append(line, persistBtn);
-        const foot = document.createElement('div');
-        foot.className = 'db-preview-foot';
+        const dlg = openDbDialog({
+            id: 'db-redis-ttl',
+            title: '修改 TTL · ' + key,
+            cardClass: ['db-redis-confirm'],
+            bodyClass: ['db-redis-confirm-body'],
+            body: [line, persistBtn],
+        });
+        const foot = dlg.foot;
         const cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
         cancelBtn.className = 'db-btn';
@@ -575,38 +476,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         okBtn.className = 'db-btn primary';
         okBtn.textContent = '应用';
         foot.append(cancelBtn, okBtn);
-        panel.append(headEl, bodyEl, foot);
-
-        const mask = document.createElement('div');
-        mask.className = 'db-preview-mask';
-        mask.appendChild(panel);
-        let handle: any = null;
-        let cleaned = false;
-        const cleanup = () => {
-            if (cleaned) return;
-            cleaned = true;
-            mask.remove();
-            panel.remove();
-        };
-        const close = () => {
-            if (cleaned) return;
-            if (handle) handle.dispose();
-            cleanup();
-        };
-        handle = overlayStackOpen({
-            id: 'db-redis-ttl',
-            kind: 'dialog',
-            el: panel,
-            underEl: mask,
-            onClose: () => {
-                if (handle) handle.dispose();
-                cleanup();
-            },
-        });
-        document.body.appendChild(mask);
-        mask.addEventListener('click', (ev: any) => {
-            if (ev.target === mask) close();
-        });
+        const close = dlg.close;
         cancelBtn.addEventListener('click', close);
         persistBtn.addEventListener('click', () => {
             close();

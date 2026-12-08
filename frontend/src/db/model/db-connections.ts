@@ -11,7 +11,7 @@
 
 import {iconSvg} from '../../core/icons.ts';
 import {createInput, createNumber, createSelect, createSwitch} from '../../core/ui/form-controls.ts';
-import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {openDbDialog} from '../views/db-modal.ts';
 
 type Dict = Record<string, any>;
 interface ConnectionDeps {
@@ -19,48 +19,6 @@ interface ConnectionDeps {
     syncWorkspaceRef(id: string, inWorkspace: boolean, name: string, kind?: string): unknown;
     listWorkspaceRefs(): Dict[]; workspaceFolder?(): string;
     openConfirmDialog(msg: string, onOk: () => void, okLabel: string, title: string, tone: string): void;
-}
-
-// openMaskDialog：通用模态骨架——遮罩 + overlayStack 注册。
-// 关键：overlay-stack 的 dispose() **不触发 onClose**（onClose 只在 Esc 路径走），所以 DOM
-// 清理必须由骨架自己的 close()/onClose 两条路径收口，否则取消/遮罩点击会把 mask 留在 DOM
-// （失去内联 z-index 后按绘制顺序盖住侧栏等非定位区）。
-// onClosed 在所有关闭路径（Esc / 遮罩点击 / 按钮 close()）上恰好触发一次，调用方用它
-// resolve 外层 Promise，否则 await 悬挂（闭包泄漏 + 刷新丢失）。
-function openMaskDialog(id: string, panel: HTMLElement, onClosed?: () => void): {mask: HTMLElement, panel: HTMLElement, close: () => void} {
-    const mask = document.createElement('div');
-    mask.className = 'db-preview-mask';
-    mask.appendChild(panel);
-    let handle: ReturnType<typeof overlayStack.open> | null = null;
-    let cleaned = false;
-    const cleanup = () => {
-        if (cleaned) return;
-        cleaned = true;
-        mask.remove();
-        panel.remove();
-        if (onClosed) onClosed();
-    };
-    handle = overlayStack.open({
-        id,
-        kind: 'dialog',
-        el: panel,
-        underEl: mask,
-        onClose: () => {
-            // Esc 路径：先出栈（dispose 不触发 onClose，无递归），再清 DOM + onClosed
-            if (handle) handle.dispose();
-            cleanup();
-        },
-    });
-    document.body.appendChild(mask);
-    const close = () => {
-        if (cleaned) return;
-        if (handle) handle.dispose();
-        cleanup();
-    };
-    mask.addEventListener('click', (ev) => {
-        if (ev.target === mask) close();
-    });
-    return {mask, panel, close};
 }
 
 function formRow(form: HTMLElement, label: string, control: HTMLElement): HTMLLabelElement {
@@ -96,13 +54,6 @@ export function openConnectionsManager(deps: ConnectionDeps, opts: {initialSelec
         let selectedId = opts.initialSelectId || '';
         let draft: Dict | null = null;        // 当前选中连接的可编辑副本（含 id；新建草稿 id 为 ''）
         let nameTouched = true;  // 选中已有连接时保持已存名称；新建草稿为 false 让名称自动跟随
-
-        const panel = document.createElement('div');
-        panel.className = 'db-preview db-ds-dialog';
-
-        const head = document.createElement('div');
-        head.className = 'db-preview-head';
-        head.textContent = '数据库连接管理';
 
         const body = document.createElement('div');
         body.className = 'db-ds-body';
@@ -180,8 +131,6 @@ export function openConnectionsManager(deps: ConnectionDeps, opts: {initialSelec
         body.append(left, right);
 
         // ---- 底部：测试 / 取消 / 应用 / 确定 ----
-        const foot = document.createElement('div');
-        foot.className = 'db-preview-foot db-ds-foot';
         const testBtn = document.createElement('button');
         testBtn.type = 'button';
         testBtn.className = 'db-btn';
@@ -201,14 +150,12 @@ export function openConnectionsManager(deps: ConnectionDeps, opts: {initialSelec
         okBtn.type = 'button';
         okBtn.className = 'db-btn primary';
         okBtn.textContent = '确定';
-        foot.append(testBtn, driverLabel, cancelBtn, applyBtn, okBtn);
         const msgEl = document.createElement('div');
         msgEl.className = 'db-ds-msg';
         function setMsg(text: unknown, kind?: string): void {
             msgEl.textContent = String(text || '');
             msgEl.className = 'db-ds-msg' + (kind ? ' ' + kind : '');
         }
-        panel.append(head, body, msgEl, foot);
 
         // settled：所有关闭路径（Esc/遮罩/取消/确定）都要 resolve，否则 await 悬挂
         let settled = false;
@@ -218,7 +165,17 @@ export function openConnectionsManager(deps: ConnectionDeps, opts: {initialSelec
                 resolve();
             }
         };
-        const {close} = openMaskDialog('db-connections-manager', panel, settle);
+        const dlg = openDbDialog({
+            id: 'db-connections-manager',
+            title: '数据库连接管理',
+            cardClass: ['db-ds-dialog'],
+            body: [body, msgEl],
+            onClose: () => { settle(); return true; },
+        });
+        const foot = dlg.foot;
+        foot.classList.add('db-ds-foot');
+        foot.append(testBtn, driverLabel, cancelBtn, applyBtn, okBtn);
+        const close = dlg.close;
 
         // ---------- 数据与渲染 ----------
 

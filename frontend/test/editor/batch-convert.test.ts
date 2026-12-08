@@ -143,7 +143,7 @@ test('convertTargetDriver：别名 + 扩展名匹配 + 双全校验（两处共�
 
 // ── 接线对账 ─────────────────────────────────────────────────────────────
 
-test('接线：工具菜单入口 + overlay-stack + 运行期口径', () => {
+test('接线：工具菜单入口 + modal-shell 外壳 + 运行期口径', () => {
     const main = read('src/main.ts');
     assert.match(main, /import \{createBatchConvert\} from '\.\/editor\/tools\/batch-convert\.ts';/);
     assert.match(main, /const batchConvert = createBatchConvert\(/);
@@ -152,7 +152,9 @@ test('接线：工具菜单入口 + overlay-stack + 运行期口径', () => {
     assert.match(menuSrc, /label: '批量转换…',/);
     assert.match(menuSrc, /deps\.batchConvert\(\)\.openBatchConvertDialog\(\)/);
     const bc = read('src/editor/tools/batch-convert.ts');
-    assert.match(bc, /overlayStack\.open\(\{\s*id: 'batch-convert-dialog',\s*kind: 'modal',/);
+    // 外壳走 core/ui/modal-shell（modal-shell 内部注册 overlay-stack）；运行期不关靠 onClose 返回 false
+    assert.match(bc, /createModal\(\{\s*id: 'batch-convert-dialog',\s*mask: 'none',/);
+    assert.match(bc, /if \(state\.running\) return false;/);
     // 冲突默认跳过（比 CLI --force 保守）、运行期让出渲染、写副本固定 utf-8
     assert.match(bc, /overwrite: state\.overwrite/);
     assert.match(bc, /setTimeout\(resolve, 0\)/);

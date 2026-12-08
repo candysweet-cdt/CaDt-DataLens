@@ -7,13 +7,16 @@ import {readFileSync} from 'node:fs';
 const ui = readFileSync(new URL('../../src/shell/sessions/named-session-ui.ts', import.meta.url), 'utf8');
 const main = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8');
 
-test('named-session-ui：三个入口齐全，管理对话框进 overlay-stack', () => {
+test('named-session-ui：三个入口齐全，管理对话框走 modal-shell（内部注册 overlay-stack）', () => {
     assert.ok(/function promptSave\(/.test(ui), '保存入口');
     assert.ok(/function openManager\(/.test(ui), '打开/管理入口');
-    assert.ok(/overlayStack\.open\(/.test(ui), '对话框注册进栈');
+    // 外壳统一交给 core/ui/modal-shell（它自己注册 overlay-stack、收口关闭路径），
+    // 本模块不再直接碰 overlayStack —— 契约由 modal-shell-guard 与 modal-shell.test 钉住。
+    assert.ok(/createModal\(/.test(ui), '对话框走 modal-shell');
+    assert.ok(!/overlayStack\.open\(/.test(ui), '不自己注册弹层栈');
     assert.ok(/id:\s*'named-sessions'/.test(ui));
-    assert.ok(/closeOnOutsideClick:\s*true/.test(ui), '外点走同一栈');
-    assert.ok(/handle\.dispose\(\)/.test(ui), '关闭收口 dispose');
+    assert.ok(/closeOnOutsideClick:\s*true/.test(ui), '外点关闭走同一栈');
+    assert.ok(/shell\.close\(\)/.test(ui), '关闭收口到外壳');
     assert.ok(!/document\.addEventListener\(\s*['"]keydown/.test(ui));
     assert.ok(!/document\.addEventListener\(\s*['"]pointerdown/.test(ui));
 });

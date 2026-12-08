@@ -10,7 +10,7 @@ import {normalizeScratchExt, scratchDraftName, scratchDir} from '../core/scratch
 import {iconSvg} from '../core/icons.ts';
 import {legacyPathKey} from '../core/path-key.ts';
 import {el} from '../core/dom.ts';
-import {overlayStack} from '../core/ui/overlay-stack.ts';
+import {createModal} from '../core/ui/modal-shell.ts';
 import {formatBytes} from '../core/humanize.ts';
 
 type ExplorerOpsDeps = {
@@ -1143,24 +1143,15 @@ function showFileHashDialog(path: any) {
     }
     let disposed = false;
     const rows = {};
-    const root = el('div', 'dialog explorer-hash-dlg');
-    root.setAttribute('role', 'dialog');
-    root.setAttribute('aria-label', '文件哈希');
-    // 标准 .dialog 外壳：头部用 .dialog-head 命中 main.js 的 createDialogDrag 规则（可拖动）
-    const head = el('div', 'dialog-head');
-    const headMain = el('div', 'dialog-head-main');
-    const headIcon = el('span', 'dialog-icon');
-    headIcon.innerHTML = iconSvg('shield', 16);
-    headMain.append(headIcon, el('span', 'dialog-title', '文件哈希'));
-    const headClose = el('button', 'dialog-close');
-    (headClose as HTMLButtonElement).type = 'button';
-    headClose.setAttribute('aria-label', '关闭');
-    headClose.innerHTML = iconSvg('close', 12);
-    headClose.addEventListener('click', () => closeDialog());
-    head.append(headMain, headClose);
-    root.appendChild(head);
-
-    const body = el('div', 'dialog-body');
+    // 外壳（无遮罩 / 头部拖动 / X 与 Esc 收口）走 core/ui/modal-shell
+    const modal = createModal({
+        id: 'explorer-hash-dialog',
+        mask: 'none',
+        cardClass: ['explorer-hash-dlg'],
+        onClose: () => { disposed = true; return true; },
+    });
+    modal.open({title: '文件哈希', icon: 'shield', body: []});
+    const body = modal.el.body;
     const name = String(path).split(/[\\/]/).pop() || path;
     const fileCard = el('div', 'explorer-hash-file');
     fileCard.appendChild(el('div', 'explorer-hash-fname', name));
@@ -1182,7 +1173,6 @@ function showFileHashDialog(path: any) {
         body.appendChild(row);
         (rows as Record<string, any>)[algo] = {value, copyBtn, done: false};
     }
-    root.appendChild(body);
 
     const foot = el('div', 'dialog-footer');
     const copyAllBtn = el('button', 'dlg-btn', '复制全部');
@@ -1199,24 +1189,11 @@ function showFileHashDialog(path: any) {
     (closeBtn as HTMLButtonElement).type = 'button';
     closeBtn.addEventListener('click', () => closeDialog());
     foot.append(closeBtn, copyAllBtn);
-    root.appendChild(foot);
-    // 弹层硬规范：注册进 overlay-stack + 自挂 DOM（overlay-stack 只管栈序与 z-index，
-    // el 的挂载 / 拆除是调用方职责——审查 P0；先 root.remove() 自拆再 dispose 出栈）
-    const handle = overlayStack.open({
-        id: 'explorer-hash-dialog',
-        kind: 'modal',
-        el: root,
-        onClose: () => {
-            closeDialog();
-            return true;
-        },
-    });
-    document.body.appendChild(root);
+    modal.el.card.appendChild(foot);
 
     function closeDialog() {
         disposed = true;
-        root.remove();
-        handle.dispose();
+        modal.close();
     }
     const started = Date.now();
     Promise.resolve(deps.backend.ComputeFileHash(path, FILE_HASH_ALGOS))

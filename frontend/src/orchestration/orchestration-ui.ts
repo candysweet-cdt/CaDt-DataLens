@@ -5,7 +5,7 @@
 import {createCheckbox, createInput, createTextarea} from '../core/ui/form-controls.ts';
 import {copyTextToClipboard} from '../core/clipboard.ts';
 import {iconSvg} from '../core/icons.ts';
-import {overlayStack} from '../core/ui/overlay-stack.ts';
+import {createModal} from '../core/ui/modal-shell.ts';
 import {isMultiWorkspace} from '../core/root-scope.ts';
 import {
     acceptsWorkspace, batchDoneRatio, batchStatusLabel, buildPlanRequest, computeAuditIdleMs, failureLabel,
@@ -190,36 +190,38 @@ export function createOrchestrationDomain(deps: OrchestrationDomainDeps) {
         });
     }
 
+    // 外壳（遮罩 / 栈注册 / 点遮罩 / Esc / 挂载拆除）交给 core/ui/modal-shell；
+    // .orch-* 的视觉留在 orchestration.css（外壳的 .dialog-head / .dialog-body 默认值
+    // 由同文件的别名规则压回 orch 规范），关闭按钮仍是 .orch-icon-btn（showClose: false）。
     function buildDialog(titleText: any, onDismiss: any) {
-        const mask = el('div', 'orch-mask');
-        const dialog = el('div', 'orch-dialog');
-        const head = el('div', 'orch-dialog-head');
-        head.appendChild(el('div', 'orch-dialog-title', titleText));
+        let closed = false;
+        const dismiss = () => {
+            if (closed) return;
+            closed = true;
+            if (typeof onDismiss === 'function') onDismiss();
+        };
+        const modal = createModal({
+            id: 'orchestration-dialog',
+            mask: 'auto',
+            cardClass: ['orch-dialog'],
+            onClose: () => { dismiss(); return true; },
+        });
+        // 遮罩沿用 orch 自己的色值：.orch-mask 在 orchestration.css 里后加载，覆盖 .modal-mask 的背景
+        modal.el.root!.classList.add('orch-mask');
+        modal.open({title: titleText, showClose: false, body: []});
+        const head = modal.el.head!;
+        head.classList.add('orch-dialog-head');
+        modal.el.title!.classList.add('orch-dialog-title');
         const close = iconButton('', 'close', 'orch-icon-btn', () => closeDialog());
         close.setAttribute('aria-label', '关闭');
         close.dataset.tip = '关闭';
         head.appendChild(close);
-        const body = el('div', 'orch-dialog-body');
+        const body = modal.el.body;
+        body.classList.add('orch-dialog-body');
         const foot = el('div', 'orch-dialog-foot');
-        dialog.append(head, body, foot);
-        document.body.append(mask, dialog);
-        let handle: any = null;
-        let closed = false;
-        const onClose = () => {
-            if (closed) return;
-            closed = true;
-            handle && handle.dispose();
-            mask.remove();
-            dialog.remove();
-            if (typeof onDismiss === 'function') onDismiss();
-        };
-        handle = overlayStack.open({
-            id: 'orchestration-dialog', kind: 'modal', el: dialog, underEl: mask,
-            onClose,
-        });
-        mask.addEventListener('click', onClose);
-        function closeDialog() { onClose(); }
-        return {mask, dialog, head, body, foot, close: closeDialog};
+        modal.el.card.appendChild(foot);
+        function closeDialog() { dismiss(); modal.close(); }
+        return {mask: modal.el.root!, dialog: modal.el.card, head, body, foot, close: closeDialog};
     }
 
     // 计划结构由母会话生成：标题/描述/依赖/范围/验收只读，用户只调参数（超时/模型）。

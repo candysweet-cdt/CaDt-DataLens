@@ -3,9 +3,8 @@
 // 轻量模态已进全局弹层栈（modal 档）：Esc 由栈按层序退（图谱面板域的层也在栈里），
 // 遮罩点击 / 取消按钮一律按取消收场。
 // 写操作是用户主动 UI 动作：走只读锁（调用方把关），不涉 AI 审批链。
-import {iconSvg} from '../core/icons.ts';
-import {overlayStack} from '../core/ui/overlay-stack.ts';
 import {createInput, createSwitch} from '../core/ui/form-controls.ts';
+import {openModal} from '../core/ui/modal-shell.ts';
 
 // git-graph 主模块下发的上下文（真实构造见 git-graph.js createGitGraph，getter 转发）。
 type GitGraphDialogsCtx = {
@@ -26,54 +25,17 @@ export function createGitGraphDialogs(ctx: GitGraphDialogsCtx) {
 
     // ---- 模态骨架 ----
 
-    // openModal 建一个自持遮罩的标准 .dialog 模态卡片，返回 {card, body, close}。
-    // 头部用 .dialog-head 命中 createDialogDrag 规则（可拖动）；内容挂 body，footer 挂 card。
+    // openGgModal 建一个自带遮罩的标准 .dialog 模态卡片，返回 {card, body, close}。
+    // 外壳（遮罩 / 头部 / 关闭按钮 / 点遮罩关闭 / 栈注册 / aria）统一由 core/ui/modal-shell 装配，
+    // 头部 .dialog-head 命中 createDialogDrag（可拖动）；内容挂 body，footer 由调用方挂 card。
     let modalCount = 0;
     /** @param {string} title @returns {{card: HTMLElement, body: HTMLElement, close: () => void}} */
-    function openModal(title: string): { card: HTMLElement; body: HTMLElement; close: () => void; } {
-        const overlay = document.createElement('div');
-        overlay.className = 'gg-modal-overlay';
-        const card = document.createElement('div');
-        card.className = 'dialog gg-modal';
-        card.setAttribute('role', 'dialog');
-        card.setAttribute('aria-label', title);
-        const head = document.createElement('div');
-        head.className = 'dialog-head';
-        const headMain = document.createElement('div');
-        headMain.className = 'dialog-head-main';
-        const headIcon = document.createElement('span');
-        headIcon.className = 'dialog-icon';
-        headIcon.innerHTML = iconSvg('git-commit', 16);
-        headMain.append(headIcon, Object.assign(document.createElement('span'), {
-            className: 'dialog-title', textContent: title,
-        }));
-        const headClose = document.createElement('button');
-        headClose.type = 'button';
-        headClose.className = 'dialog-close';
-        headClose.setAttribute('aria-label', '关闭');
-        headClose.innerHTML = iconSvg('close', 12);
-        headClose.addEventListener('click', close);
-        head.append(headMain, headClose);
-        card.appendChild(head);
-        const body = document.createElement('div');
-        body.className = 'dialog-body';
-        card.appendChild(body);
-        overlay.appendChild(card);
-        overlay.addEventListener('mousedown', (e) => {
-            if (e.target === overlay) close();
-        });
-        document.body.appendChild(overlay);
-        // 进全局弹层栈（modal 档，overlay 即遮罩容器）：Esc 由栈按层序退
-        const stackHandle = overlayStack.open({
-            id: 'gg-modal-' + (++modalCount), kind: 'modal', el: overlay,
-            onClose: () => { close(); return true; },
-        });
-        return {card, body, close};
-
-        function close() {
-            stackHandle.dispose();
-            overlay.remove();
-        }
+    function openGgModal(title: string): { card: HTMLElement; body: HTMLElement; close: () => void; } {
+        const modal = openModal(
+            {id: 'gg-modal-' + (++modalCount), mask: 'auto', cardClass: ['gg-modal']},
+            {title, icon: 'git-commit', body: []},
+        );
+        return {card: modal.el.card, body: modal.el.body, close: modal.close};
     }
 
     // mkFooter 在卡片底部生成标准按钮行：[{label, primary, danger, onClick}]
@@ -110,7 +72,7 @@ export function createGitGraphDialogs(ctx: GitGraphDialogsCtx) {
     // ---- 新建分支（IDEA 图4：分支名 + 签出分支勾选 + 创建/取消） ----
     /** @param {GitGraphDialogsCommitLike} c @param {((name?: string) => void) | null | undefined} [onDone] */
     function openBranchDialog(c: GitGraphDialogsCommitLike, onDone?: ((name?: string) => void) | null | undefined) {
-        const {card, body, close} = openModal('从 ' + (c.sha || '').slice(0, 7) + ' 创建分支');
+        const {card, body, close} = openGgModal('从 ' + (c.sha || '').slice(0, 7) + ' 创建分支');
         const row = document.createElement('div');
         row.className = 'gg-modal-row';
         const label = document.createElement('span');
@@ -170,7 +132,7 @@ export function createGitGraphDialogs(ctx: GitGraphDialogsCtx) {
     ];
     /** @param {GitGraphDialogsCommitLike} c @param {(() => void) | null | undefined} [onDone] */
     function openResetDialog(c: GitGraphDialogsCommitLike, onDone?: (() => void) | null | undefined) {
-        const {card, body, close} = openModal('Git 重置');
+        const {card, body, close} = openGgModal('Git 重置');
         const branch = (ctx.state.refs && ctx.state.refs.current) || 'HEAD';
         const sub = document.createElement('div');
         sub.className = 'gg-modal-sub';
@@ -247,7 +209,7 @@ export function createGitGraphDialogs(ctx: GitGraphDialogsCtx) {
     // ---- 签出冲突（IDEA 图5：列出会被覆盖的文件，强制/智能/不签出） ----
     /** @param {GitGraphDialogsCommitLike} c @param {string[]} files @param {(() => void) | null | undefined} [onDone] */
     function openCheckoutConflict(c: GitGraphDialogsCommitLike, files: string[], onDone?: (() => void) | null | undefined) {
-        const {card, body, close} = openModal('Git 签出 问题');
+        const {card, body, close} = openGgModal('Git 签出 问题');
         const text = document.createElement('div');
         text.className = 'gg-modal-desc';
         text.textContent = '您对以下 ' + files.length + ' 个文件的本地更改将被签出覆盖。可以暂搁这些更改并签出（智能签出），之后自动恢复。';

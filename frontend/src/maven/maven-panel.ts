@@ -5,7 +5,7 @@
 
 import {iconSvg} from '../core/icons.ts';
 import {createSwitch, createInput} from '../core/ui/form-controls.ts';
-import {overlayStack} from '../core/ui/overlay-stack.ts';
+import {openModal} from '../core/ui/modal-shell.ts';
 import {
     MAVEN_LIFECYCLE,
     MAVEN_FLAG_DEFS,
@@ -456,44 +456,13 @@ export function createMavenPanel(deps: any) {
         ensureTrigger().then(() => syncButton()).catch(() => {});
     }
 
-    // ---------- goal 弹窗（overlay-stack 注册，Esc 按层退） ----------
+    // ---------- goal 弹窗（modal-shell 装配，Esc 按层退） ----------
 
     function openGoalDialog() {
-        const wrap = document.createElement('div');
-        wrap.className = 'maven-goal-dialog';
-        const box = document.createElement('div');
-        box.className = 'dialog maven-goal-box';
-        box.setAttribute('role', 'dialog');
-        box.setAttribute('aria-label', '执行 Maven 目标');
-        // 标准 .dialog 头部：命中 createDialogDrag 的 .dialog-head 规则（可拖动）
-        const head = document.createElement('div');
-        head.className = 'dialog-head';
-        const headMain = document.createElement('div');
-        headMain.className = 'dialog-head-main';
-        const headIcon = document.createElement('span');
-        headIcon.className = 'dialog-icon';
-        headIcon.innerHTML = iconSvg('maven', 16);
-        headMain.append(headIcon, Object.assign(document.createElement('span'), {
-            className: 'dialog-title', textContent: '执行 Maven 目标',
-        }));
-        const headClose = document.createElement('button');
-        headClose.type = 'button';
-        headClose.className = 'dialog-close';
-        headClose.setAttribute('aria-label', '关闭');
-        headClose.innerHTML = iconSvg('close', 12);
-        headClose.addEventListener('click', () => close());
-        head.append(headMain, headClose);
-        box.appendChild(head);
-        const body = document.createElement('div');
-        body.className = 'dialog-body maven-goal-body';
         const hint = document.createElement('div');
         hint.className = 'maven-goal-hint';
         hint.textContent = '输入 goal 与参数，空格分隔：如 clean package -DskipTests 或 org.example:plugin:1.0:go。在项目根执行，走运行面板输出。';
         const input = createInput({placeholder: 'clean package', attrs: {spellcheck: 'false'}});
-        body.append(hint, input.element);
-        box.appendChild(body);
-        const actions = document.createElement('div');
-        actions.className = 'dialog-footer maven-goal-actions';
         const cancel = document.createElement('button');
         cancel.type = 'button';
         cancel.className = 'dlg-btn';
@@ -502,29 +471,26 @@ export function createMavenPanel(deps: any) {
         run.type = 'button';
         run.className = 'dlg-btn primary';
         run.textContent = '运行';
-        actions.append(cancel, run);
-        box.appendChild(actions);
-        wrap.append(box);
-        let handle: any = null;
-        const close = () => {
-            if (handle) handle.dispose();
-        };
-        handle = overlayStack.open({
-            id: 'maven-goal-dialog',
-            kind: 'dialog',
-            el: wrap,
-            onClose: () => {
-                handle = null;
+        // 外壳（遮罩 / 头部拖动 / 关闭与 Esc / 首字段聚焦 / 挂载）统一交给 core/ui/modal-shell。
+        // 迁移前 wrap 从未 append 到 body（弹窗根本不可见），这里由外壳负责挂载，顺带修掉。
+        const modal = openModal(
+            {
+                id: 'maven-goal-dialog', mask: 'auto', tier: 'dialog',
+                closeOnOutsideClick: true,
+                cardClass: ['maven-goal-box'],
+                initialFocus: input.control,
             },
-            closeOnOutsideClick: true,
-        });
+            {title: '执行 Maven 目标', icon: 'maven', body: [hint, input.element], footer: [cancel, run]},
+        );
+        modal.el.body.classList.add('maven-goal-body');
+        if (modal.el.foot) modal.el.foot.classList.add('maven-goal-actions');
+        const close = () => modal.close();
         cancel.addEventListener('click', close);
         run.addEventListener('click', () => {
             const text = input.control.value;
             close();
             runGoal('', text);
         });
-        input.control.focus();
     }
 
     // ---------- 执行开关行（偏好键 settings.mavenFlags，走 persistSettingsLight 通道） ----------

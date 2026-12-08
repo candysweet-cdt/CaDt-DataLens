@@ -78,9 +78,9 @@ test('M4：loadData 异步回调有 root/seq 竞态守卫', () => {
     assert.ok(/finally[\s\S]*loading\.delete\(id\)/.test(load), 'loading 标记必须在 finally 清理（异常路径不泄漏）');
 });
 
-test('执行通道复用 runCommand；goal 走 overlay-stack；表单走工厂', () => {
+test('执行通道复用 runCommand；goal 走 modal-shell；表单走工厂', () => {
     assert.ok(/deps\.runCommand\(\{/.test(panelSrc), '生存期命令必须走运行通道（继承门禁/超时杀树/GBK）');
-    assert.ok(/overlayStack\.open\(\{/.test(panelSrc), 'goal 弹层必须注册 overlay-stack（Esc 栈序）');
+    assert.ok(/openModal\(/.test(panelSrc), 'goal 弹层走 core/ui/modal-shell（它负责注册 overlay-stack / Esc 栈序）');
     assert.ok(/createInput\(\{/.test(panelSrc) && /createSwitch\(\{/.test(panelSrc),
         'goal 输入框与执行开关必须走 form-controls 工厂');
     assert.ok(!/window\.addEventListener\('keydown|document\.addEventListener\('keydown/.test(panelSrc),

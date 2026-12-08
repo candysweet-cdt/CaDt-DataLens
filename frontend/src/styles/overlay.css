@@ -941,9 +941,20 @@
 .gg-file-row.gg-st-conflict .gg-file-name { color: var(--git-conflict); }
 .gg-file-name { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 
+/* 通用模态外壳遮罩（core/ui/modal-shell.ts 动态建，方案 docs/unfinished-plans/modal-shell.md）：
+   容器即遮罩形态——card 居中在其内，点遮罩关闭由外壳绑 pointerdown（不判 target 的写法见 D9）。
+   z-index 由全局弹层栈分配（modal 档，遮罩作 underEl），这里不写 z-index。 */
+.modal-mask {
+    position: fixed; inset: 0;
+    background: color-mix(in srgb, var(--text) 42%, transparent);
+    display: flex; align-items: center; justify-content: center;
+}
+.modal-mask.hidden { display: none; }
+
 /* 图谱操作模态（新建分支 / 分支重置 / 签出冲突）：标准 .dialog 外壳 + 自持遮罩。
    外壳（定位/居中/背景/边框/阴影/头部拖动）继承 .dialog（style.css:1342），
-   头部 .dialog-head 命中 createDialogDrag；按钮用 .dlg-btn；这里只写尺寸与内部增量。 */
+   头部 .dialog-head 命中 createDialogDrag；按钮用 .dlg-btn；这里只写尺寸与内部增量。
+   .gg-modal-overlay 是 A 组迁移前的旧遮罩类名，保留作别名（迁移全部完成后再清理）。 */
 .gg-modal-overlay {
     position: fixed; inset: 0;
     background: color-mix(in srgb, var(--text) 42%, transparent);
@@ -1683,6 +1694,18 @@ body.preview-only #enc-popover { display: none !important; }
 .db-preview-head { padding: 10px 14px; font-size: var(--fs-13); font-weight: 600; color: var(--text); border-bottom: 1px solid var(--border); }
 .db-preview-body { padding: 10px 14px; overflow: auto; display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-13); color: var(--text); }
 .db-preview-foot { padding: 10px 14px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
+/* ---------- db-preview 外套（迁到 core/ui/modal-shell 后的别名，勿删）----------
+   卡片 / 头部 / 主体由外壳生成并叠上 .dialog*，下面几条把外壳默认值压回 db 家族规范：
+   · .dialog 的 430px 固定宽 → 交回 min/max-width（420–720，连接管理器另有 760/92vw）
+   · .dialog-head 的头部底色 → db 头部原本无底色，只有一条底边线
+   · .dialog-body 的 70vh 上限 → db 由卡片 max-height:78vh 管，body 自己不被截
+   · 连接管理器把左右两栏塞进 body：body 要撑满并去掉外壳的内边距/间距 */
+.db-preview { width: auto; }
+.db-preview .dialog-head { background: none; }
+.db-preview .dialog-body { max-height: none; }
+.db-ds-dialog .dialog-body { flex: 1; min-height: 0; padding: 0; gap: 0; }
+/* 插件连接表单的头部是「标题 + 来源小字」两行：外壳默认横排会把小字挤到标题右边 */
+.db-plugin-entry .dialog-head { flex-direction: column; align-items: flex-start; }
 .db-preview-item { display: flex; gap: 8px; align-items: flex-start; }
 .db-preview-kind { flex: 0 0 auto; font-size: var(--fs-11); text-transform: uppercase; color: var(--muted); border: 1px solid var(--border);
     border-radius: var(--r-xs); padding: 1px 5px; margin-top: 3px; }

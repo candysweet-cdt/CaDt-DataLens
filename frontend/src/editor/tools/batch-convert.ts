@@ -14,9 +14,8 @@
 // deps 全部 getter 惰性：backend / flash / baseNameOf。
 
 import {formats, pluginFormats, detectFormat, convertTargetDriver} from '../../core/formats.ts';
-import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {createModal} from '../../core/ui/modal-shell.ts';
 import {createSelect, createSwitch} from '../../core/ui/form-controls.ts';
-import {iconSvg} from '../../core/icons.ts';
 
 // detectFormat 返回的格式驱动：只列本模块读取的字段。
 interface DetectedFormat { id?: string; parse?: (...args: any[]) => any; }
@@ -216,32 +215,21 @@ export function createBatchConvert(deps: { get backend(): any; get flash(): Func
         }) as ({ files: Array<{ path: string; size: number; }>; recursive: boolean; targetId: string; outDir: string; overwrite: boolean; forceLarge: boolean; job: BatchJob | null; running: boolean; });
 
         let disposed = false;
-        const root = document.createElement('div');
-        root.className = 'dialog batch-convert-dlg';
-        root.setAttribute('role', 'dialog');
-        root.setAttribute('aria-label', '批量转换');
-        // 标准 .dialog 外壳：头部命中 createDialogDrag 的 .dialog-head 规则（可拖动）
-        const head = document.createElement('div');
-        head.className = 'dialog-head';
-        const headMain = document.createElement('div');
-        headMain.className = 'dialog-head-main';
-        const headIcon = document.createElement('span');
-        headIcon.className = 'dialog-icon';
-        headIcon.innerHTML = iconSvg('swap-side', 16);
-        headMain.append(headIcon, Object.assign(document.createElement('span'), {
-            className: 'dialog-title', textContent: '批量转换（输出为副本）',
-        }));
-        const headClose = document.createElement('button');
-        headClose.type = 'button';
-        headClose.className = 'dialog-close';
-        headClose.setAttribute('aria-label', '关闭');
-        headClose.innerHTML = iconSvg('close', 12);
-        headClose.addEventListener('click', () => closeDialog());
-        head.append(headMain, headClose);
-        root.appendChild(head);
-
-        const body = document.createElement('div');
-        body.className = 'dialog-body';
+        // 外壳（无遮罩 / 头部拖动 / X 与 Esc 的关闭收口）统一交给 core/ui/modal-shell。
+        // 运行期不关：onClose 返回 false —— Esc 让路下层、X 按钮不关（原先 head X 无视 running，
+        // foot 的「关闭」却检查，两处不一致；这次统一到 running 口径，见方案 B 组）。
+        const modal = createModal({
+            id: 'batch-convert-dialog',
+            mask: 'none',
+            cardClass: ['batch-convert-dlg'],
+            onClose: () => {
+                if (state.running) return false;
+                disposed = true;
+                return true;
+            },
+        });
+        modal.open({title: '批量转换（输出为副本）', icon: 'swap-side', body: []});
+        const body = modal.el.body;
 
         // —— 来源 ——
         body.appendChild(Object.assign(document.createElement('div'), {
@@ -305,7 +293,6 @@ export function createBatchConvert(deps: { get backend(): any; get flash(): Func
         list.className = 'batch-convert-list';
         list.textContent = '先选择目录或文件。';
         body.appendChild(list);
-        root.appendChild(body);
 
         const foot = document.createElement('div');
         foot.className = 'dialog-footer batch-convert-foot';
@@ -331,31 +318,11 @@ export function createBatchConvert(deps: { get backend(): any; get flash(): Func
             closeDialog();
         });
         foot.append(closeBtn, retryBtn, startBtn);
-        root.appendChild(foot);
-
-        // 弹层硬规范：进 overlay-stack + 自挂 DOM。overlay-stack 只管 z-index 与栈序，
-        // el 的挂载 / 拆除是调用方职责（照 http-page openPageDialog 先例：
-        // 先 root.remove() 自拆 DOM，再 handle.dispose() 出栈；Esc 路径经 onClose 同收口）
-        const handle = overlayStack.open({
-            id: 'batch-convert-dialog',
-            kind: 'modal',
-            el: root,
-            onClose: () => {
-                if (state.running) {
-                    // 运行期不关：false = 本层让路（Esc 透传下层），但对话框保持打开；
-                    // 这里没有下层浮层，实际效果是 Esc 无操作
-                    return false;
-                }
-                closeDialog();
-                return true;
-            },
-        });
-        document.body.appendChild(root);
+        modal.el.card.appendChild(foot);
 
         function closeDialog() {
             disposed = true;
-            root.remove();
-            handle.dispose();
+            modal.close();
         }
 
         const backend = () => deps.backend;

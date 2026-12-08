@@ -10,6 +10,7 @@
 import '../devtools.css';
 import hljs from 'highlight.js/lib/common';
 import {el} from '../../core/dom.ts';
+import {createModal} from '../../core/ui/modal-shell.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createInput, createTextarea, createNumber, createSwitch, createPathInput} from '../../core/ui/form-controls.ts';
 import {createComboSelect} from '../../core/ui/combo-select.ts';
@@ -19,7 +20,6 @@ import {copyTextToClipboard} from '../../core/clipboard.ts';
 import {formatBytes, relativeTime} from '../../core/humanize.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
 import {base64DecodeUtf8} from '../codec.ts';
-import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {unifiedDiff, semanticDiff, semanticEntryText} from '../../core/diff.ts';
 import {HTTP_METHODS, normalizeRequestConfig, splitUrlQuery, joinUrlQuery, responseMediaType, applyEnvironmentToConfig, isSensitiveHeader} from './http-request.ts';
 import {loadHistory, saveHistory, appendHistory, togglePinned, removeEntry, clearHistory, isMaskedValue} from './http-history.ts';
@@ -1102,44 +1102,35 @@ export function createHttpPage(deps: Record<string, any>) {
     }
 
 // ===== 对话框（保存集合 / cURL 导入 / 环境变量） =====
-    // ── 对话框骨架（v2）：遮罩 + 卡片进 overlay-stack（modal 档），所有关闭路径收口 closeDialog ──
-    // 关键（用户实测踩坑）：overlayStack 的 dispose() 只出栈 + 清 z-index，**不删 DOM、不调 onClose**——
-    // 关闭路径只调 dispose 会留下「已出栈但还悬浮的遮罩」（取消按钮点不动就是这个，Esc 反而能关）。
-    // 正确姿势：先 mask.remove() 自拆 DOM，再 handle.dispose() 出栈；Esc 路径 safeClose → onClose →
-    // closeDialog，closed 标志保证幂等。
+    // ── 对话框骨架（v3）：外壳交给 core/ui/modal-shell（遮罩 / 栈 / Esc / 挂载拆除 / 幂等关闭）──
+    // .devtools-dialog* 的视觉留在 devtools.css（含 6 条外壳别名：卡片改静态流式布局，
+    // 因为这一族的遮罩是「顶部对齐 + blur」，不是 .dialog 的 fixed+translate 居中）。
+    // 关闭只走「取消 / 确定 / Esc」：这一族刻意不绑点遮罩关闭（保存集合/导入都是长表单）。
     function openPageDialog({id, title, body, onOk, okLabel = '确定'}: any) {
-        const mask = el('div', 'devtools-dialog-mask');
-        const card = el('div', 'devtools-dialog');
-        const head = el('div', 'devtools-dialog-head');
-        head.append(el('span', 'devtools-dialog-title', title));
-        const bodyWrap = el('div', 'devtools-dialog-body');
-        bodyWrap.append(body);
-        const foot = el('div', 'devtools-dialog-foot');
         const cancelBtn = el('button', 'devtools-http-mini-btn', '取消');
         (cancelBtn as HTMLInputElement).type = 'button';
         const okBtn = el('button', 'devtools-http-mini-btn devtools-dialog-ok', okLabel);
         (okBtn as HTMLInputElement).type = 'button';
-        foot.append(cancelBtn, okBtn);
-        card.append(head, bodyWrap, foot);
-        mask.append(card);
-        document.body.append(mask);
         let closed = false;
-        let handle: any = null;
         const closeDialog = () => {
             if (closed) return;
             closed = true;
-            mask.remove();
             if (state.dialogClose === closeDialog) state.dialogClose = null;
-            if (handle) handle.dispose();
+            modal.close();
         };
-        handle = overlayStack.open({
-            id, kind: 'modal', el: mask,
-            onClose: () => {
-                closeDialog();
-                return true;
-            },
+        const modal = createModal({
+            id,
+            mask: 'auto',
+            cardClass: ['devtools-dialog'],
+            extraClass: ['devtools-dialog-mask'],
+            onClose: () => { closeDialog(); return true; },
         });
-        // 记录关闭函数：关标签页时 unmount 走同一收口（mask 挂在 body 上，栈的 DOM 探活认不出孤儿）
+        modal.open({title, showClose: false, body: [body], footer: [cancelBtn, okBtn]});
+        modal.el.head!.classList.add('devtools-dialog-head');
+        modal.el.title!.classList.add('devtools-dialog-title');
+        modal.el.body.classList.add('devtools-dialog-body');
+        modal.el.foot!.classList.add('devtools-dialog-foot');
+        // 记录关闭函数：关标签页时 unmount 走同一收口（外壳挂在 body 上，栈的 DOM 探活认不出孤儿）
         state.dialogClose = closeDialog;
         cancelBtn.addEventListener('click', closeDialog);
         okBtn.addEventListener('click', () => {

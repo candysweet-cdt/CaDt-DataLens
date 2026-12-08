@@ -6,7 +6,8 @@
 // 条目行不用 .set-row 标记类——刻意不进设置树（设置树只暴露总开关一行，见 §7 决策 10）。
 
 import {createInput, createNumber, createSelect, createSwitch} from '../../core/ui/form-controls.ts';
-import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {createModal} from '../../core/ui/modal-shell.ts';
+import type {ModalShell} from '../../core/ui/modal-shell.ts';
 import {
     LIFECYCLE_HOOK_TIMEOUT_DEFAULT,
     LIFECYCLE_HOOK_TIMEOUT_MIN,
@@ -41,8 +42,7 @@ let editor: any = null;
 // 弹窗 DOM（惰性创建一次复用）与弹层栈句柄：自建模态、直接接 overlayStack（modal 档），
 // 不依赖 AI 面板的对话框三件套——那要求 aiPanel.openDialog 在返回面（实测并不存在，
 // 曾导致「点新建没反应」）；z-index 由栈分配（modal 3100 > 设置窗 dialog 2101），Esc 由栈退。
-let modalEl: HTMLElement | null = null;
-let modalStackHandle: any = null;
+let modalShell: ModalShell | null = null;
 
 function entriesOf() {
     return Array.isArray(deps.settings.lifecycleHooks) ? deps.settings.lifecycleHooks : [];
@@ -239,36 +239,25 @@ function editorRow(label: any, controlEl: any, hint: any) {
     return {row, ctl};
 }
 
-function ensureModalDom() {
-    if (modalEl) return modalEl;
-    const root = document.createElement('div');
-    root.className = 'lifecycle-modal hidden';
-    const card = document.createElement('div');
-    card.className = 'lifecycle-modal-card';
-    const title = document.createElement('div');
-    title.className = 'lifecycle-modal-title';
-    const body = document.createElement('div');
-    body.className = 'lifecycle-modal-body';
-    const foot = document.createElement('div');
-    foot.className = 'lifecycle-modal-foot';
-    card.append(title, body, foot);
-    root.appendChild(card);
-    // 点遮罩（容器自身）关闭：与各模态一致的收口路径
-    root.addEventListener('mousedown', (e: any) => {
-        if (e.target === root) closeHookEditor();
+// 静态外壳：容器即遮罩 + 卡片 .lifecycle-modal-card，行为（遮罩 / 栈 / Esc / 点遮罩 / 拆除）
+// 全部交给 core/ui/modal-shell；.lifecycle-* 的视觉留在 app.css（含 3 条外壳别名）。
+function ensureModalShell() {
+    if (modalShell) return modalShell;
+    modalShell = createModal({
+        id: 'lifecycle-editor',
+        mask: 'auto',
+        cardClass: ['lifecycle-modal-card'],
+        extraClass: ['lifecycle-modal'],
+        onClose: () => { closeHookEditor(); return true; },
     });
-    document.body.appendChild(root);
-    modalEl = root;
-    return modalEl;
+    modalShell.el.head!.classList.add('lifecycle-modal-title');
+    modalShell.el.body.classList.add('lifecycle-modal-body');
+    return modalShell;
 }
 
 function closeHookEditor() {
     editor = null;
-    if (modalStackHandle) {
-        modalStackHandle.dispose();
-        modalStackHandle = null;
-    }
-    if (modalEl) modalEl.classList.add('hidden');
+    if (modalShell) modalShell.close();
 }
 
 function openHookEditor(entry: any) {
@@ -320,28 +309,23 @@ function openHookEditor(entry: any) {
         b.addEventListener('click', onClick);
         return b;
     };
-    const modal = ensureModalDom();
-    (modal.querySelector('.lifecycle-modal-title') as HTMLElement).textContent = entry ? '编辑生命周期钩子' : '新建生命周期钩子';
-    const bodyBox = modal.querySelector('.lifecycle-modal-body') as HTMLElement;
-    bodyBox.textContent = '';
-    bodyBox.append(
-        editorRow('命令', cmdIn.element, '特定 shell 直接写在命令里').row,
-        editorRow('时机', eventSel.element, '工具级按匹配器过滤；其余按会话/工作区触发').row,
-        matchRow,
-        editorRow('超时（秒）', timeoutIn.element, '1–600 秒，到点强制停止').row,
-    );
-    const footBox = modal.querySelector('.lifecycle-modal-foot') as HTMLElement;
-    footBox.textContent = '';
-    footBox.append(
-        dlgBtn('取消', 'dlg-btn', closeHookEditor),
-        dlgBtn(entry ? '保存修改' : '创建命令', 'dlg-btn primary', submit),
-    );
-    if (modalStackHandle) modalStackHandle.dispose();
-    modal.classList.remove('hidden');
-    modalStackHandle = overlayStack.open({
-        id: 'lifecycle-editor', kind: 'modal', el: modal,
-        onClose: () => { closeHookEditor(); return true; },
+    const modal = ensureModalShell();
+    // 这一族原本就没有关闭按钮（只有取消 / 保存），保持视觉一致
+    modal.open({
+        title: entry ? '编辑生命周期钩子' : '新建生命周期钩子',
+        showClose: false,
+        body: [
+            editorRow('命令', cmdIn.element, '特定 shell 直接写在命令里').row,
+            editorRow('时机', eventSel.element, '工具级按匹配器过滤；其余按会话/工作区触发').row,
+            matchRow,
+            editorRow('超时（秒）', timeoutIn.element, '1–600 秒，到点强制停止').row,
+        ],
+        footer: [
+            dlgBtn('取消', 'dlg-btn', closeHookEditor),
+            dlgBtn(entry ? '保存修改' : '创建命令', 'dlg-btn primary', submit),
+        ],
     });
+    if (modal.el.foot) modal.el.foot.classList.add('lifecycle-modal-foot');
     cmdIn.control.focus();
 }
 

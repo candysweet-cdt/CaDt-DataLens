@@ -5408,7 +5408,13 @@ body:not(.terminal-only, .ai-float-window) .term-resize:has(+ #terminal-panel:no
     gap: 8px;
     padding: 10px 14px;
     border-top: 1px solid var(--border);
+    /* 外壳的 .dialog-footer 带 margin-top:6px；lifecycle 用底边线分隔，不需要这段留白 */
+    margin-top: 0;
 }
+/* 迁到 core/ui/modal-shell 后的别名（勿删）：头部/主体由外壳生成并叠上 .dialog*，
+   这两条把外壳默认值压回 lifecycle 自己的规范 */
+.lifecycle-modal .dialog-head { background: none; }
+.lifecycle-modal-body { gap: 0; max-height: none; }
 /* 弹窗字段：上下布局（标题行 + 控件占满宽），说明文字跟在标题右侧不撑行 */
 .lifecycle-field { margin-bottom: 12px; }
 .lifecycle-field:last-child { margin-bottom: 0; }

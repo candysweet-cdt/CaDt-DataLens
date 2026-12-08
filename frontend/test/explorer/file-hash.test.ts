@@ -30,9 +30,9 @@ test('explorer 右键入口：单文件 + backend 能力守卫 + shield 图标�
     assert.match(icons, /'shield':/, 'shield 图标未在 icons.js 注册');
 });
 
-test('哈希弹层走 overlay-stack（弹层硬规范），迟到 resolve 不碰 DOM', () => {
+test('哈希弹层走 modal-shell（内部注册 overlay-stack），迟到 resolve 不碰 DOM', () => {
     const ops = read('src/explorer/explorer-ops.ts');
-    assert.match(ops, /overlayStack\.open\(\{\s*id: 'explorer-hash-dialog',\s*kind: 'modal',/);
+    assert.match(ops, /createModal\(\{\s*id: 'explorer-hash-dialog',\s*mask: 'none',/);
     assert.match(ops, /disposed = true;/);
     assert.match(ops, /if \(disposed \|\| !result\) return;/);
     assert.match(ops, /if \(disposed\) return;\s*meta\.textContent = '计算失败/);

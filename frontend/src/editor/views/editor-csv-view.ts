@@ -5,9 +5,8 @@
 // deps 经 Object.create 委托继承 editor-groups 的 getter 集，
 // 另接内部函数 markDocDirty / updateStatus 的转发箭头。
 import {isDocReadOnly} from '../../core/readonly.ts';
-import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {createModal} from '../../core/ui/modal-shell.ts';
 import {createSelect, createInput} from '../../core/ui/form-controls.ts';
-import {iconSvg} from '../../core/icons.ts';
 import {
     MASK_RULES,
     maskTable,
@@ -452,32 +451,15 @@ function openCsvMaskDialog(doc: any) {
     });
 
     let disposed = false;
-    const root = document.createElement('div');
-    root.className = 'dialog csv-mask-dlg';
-    root.setAttribute('role', 'dialog');
-    root.setAttribute('aria-label', '脱敏导出');
-    // 标准 .dialog 外壳：头部命中 createDialogDrag 的 .dialog-head 规则（可拖动）
-    const head = document.createElement('div');
-    head.className = 'dialog-head';
-    const headMain = document.createElement('div');
-    headMain.className = 'dialog-head-main';
-    const headIcon = document.createElement('span');
-    headIcon.className = 'dialog-icon';
-    headIcon.innerHTML = iconSvg('shield', 16);
-    headMain.append(headIcon, Object.assign(document.createElement('span'), {
-        className: 'dialog-title', textContent: '脱敏导出（副本）· ' + (doc.name || ''),
-    }));
-    const headClose = document.createElement('button');
-    headClose.type = 'button';
-    headClose.className = 'dialog-close';
-    headClose.setAttribute('aria-label', '关闭');
-    headClose.innerHTML = iconSvg('close', 12);
-    headClose.addEventListener('click', () => closeDialog());
-    head.append(headMain, headClose);
-    root.appendChild(head);
-
-    const body = document.createElement('div');
-    body.className = 'dialog-body';
+    // 外壳（无遮罩 / 头部拖动 / X 与 Esc 收口）走 core/ui/modal-shell：调用方只管 body / footer
+    const modal = createModal({
+        id: 'csv-mask-dialog',
+        mask: 'none',
+        cardClass: ['csv-mask-dlg'],
+        onClose: () => { disposed = true; return true; },
+    });
+    modal.open({title: '脱敏导出（副本）· ' + (doc.name || ''), icon: 'shield', body: []});
+    const body = modal.el.body;
     const hint = document.createElement('div');
     hint.className = 'csv-mask-hint';
     hint.textContent = '为各列选择规则，导出到新副本文件；原文件不做任何修改。';
@@ -512,7 +494,6 @@ function openCsvMaskDialog(doc: any) {
     const preview = document.createElement('div');
     preview.className = 'csv-mask-preview';
     body.appendChild(preview);
-    root.appendChild(body);
 
     const foot = document.createElement('div');
     foot.className = 'dialog-footer csv-mask-foot';
@@ -526,25 +507,11 @@ function openCsvMaskDialog(doc: any) {
     cancelBtn.textContent = '取消';
     cancelBtn.addEventListener('click', () => closeDialog());
     foot.append(cancelBtn, exportBtn);
-    root.appendChild(foot);
-
-    // 弹层硬规范：注册进 overlay-stack + 自挂 DOM（overlay-stack 只管栈序与 z-index，
-    // el 的挂载 / 拆除是调用方职责——审查 P0；先 root.remove() 自拆再 dispose 出栈）
-    const handle = overlayStack.open({
-        id: 'csv-mask-dialog',
-        kind: 'modal',
-        el: root,
-        onClose: () => {
-            closeDialog();
-            return true;
-        },
-    });
-    document.body.appendChild(root);
+    modal.el.card.appendChild(foot);
 
     function closeDialog() {
         disposed = true;
-        root.remove();
-        handle.dispose();
+        modal.close();
     }
 
     const currentRules = () => headers.map((_name: any, i: any) => {

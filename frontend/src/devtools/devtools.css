@@ -463,6 +463,16 @@
 }
 .devtools-dialog-ok:hover:not(:disabled) { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); color: var(--on-accent-fill, var(--bg)); }
 .devtools-dialog-ok:disabled { opacity: .4; cursor: not-allowed; }
+
+/* 迁到 core/ui/modal-shell 后的别名（勿删）：卡片/头/体/脚由外壳生成并带上 .dialog*，
+   这一族的遮罩是「顶部对齐 + blur」，卡片必须是遮罩里的普通 flex 项——不能是 .dialog 的
+   fixed + translate 居中；其余几条把外壳默认值压回 devtools 自己的规范。 */
+.devtools-dialog { position: static; left: auto; top: auto; transform: none; }
+.devtools-dialog .dialog-head { background: none; }
+.devtools-dialog-head .dialog-head-main { flex: 1; }
+.devtools-dialog .dialog-body { max-height: none; }
+.devtools-dialog-foot { margin-top: 0; }
+
 .devtools-dialog-form { display: flex; flex-direction: column; gap: 8px; }
 .devtools-dialog-label {
     flex: none;

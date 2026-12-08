@@ -1,7 +1,7 @@
 // 设置 → 环境变量：列表渲染、行编辑、批量保存（含加密状态）。
 // 从 writing-ui.js 拆出；deps.flash 由宿主注入。
 // 编辑器表单控件走 core/form-controls 工厂（禁裸控件），弹层壳仍是 settings 静态对话框 + 弹层栈。
-import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {createModal} from '../../core/ui/modal-shell.ts';
 import {createInput, createCheckbox} from '../../core/ui/form-controls.ts';
 
 type EnvVar = { name: string; value: string; description?: string; enabled?: boolean; };
@@ -21,7 +21,27 @@ const ENVVAR_NAME_RULE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const envVarState: { vars: EnvVar[]; encrypted: boolean; supported: boolean } = {vars: [], encrypted: false, supported: false};
 let envEditorEditing = '';
 // 编辑器的弹层栈条目：盖在设置窗之上，Esc 由栈先退编辑器再退设置窗
-let envEditorStackHandle: ReturnType<typeof overlayStack.open> | null = null;
+let envEditorShell: any = null;
+// 静态外壳（index.html 的 #dlg-env-editor + 兄弟遮罩）交给 core/ui/modal-shell：
+// 清拖拽残留 / 摘挂 hidden / 点遮罩 / 关闭收口都在外壳里。
+function ensureEnvEditorShell() {
+    if (envEditorShell) return envEditorShell;
+    const card = document.getElementById('dlg-env-editor') as HTMLElement | null;
+    if (!card) return null;
+    envEditorShell = createModal({
+        id: 'env-editor', mask: 'auto', keepContent: true,
+        reuseEl: {
+            card,
+            maskEl: (document.getElementById('dlg-env-editor-mask') as HTMLElement | null) || undefined,
+            head: (card.querySelector('.dialog-head') as HTMLElement | null) || undefined,
+            title: (document.getElementById('dlg-env-title') as HTMLElement | null) || undefined,
+            body: card.querySelector('.dialog-body') as HTMLElement,
+            foot: (card.querySelector('.dialog-footer') as HTMLElement | null) || undefined,
+        },
+        onClose: () => { closeEnvVarEditor(); return true; },
+    });
+    return envEditorShell;
+}
 
 // ── 编辑器表单控件（core/form-controls 工厂构建，模块级持有，值真源是各 control）──
 let envNameCtl: HTMLInputElement | null = null;
@@ -187,10 +207,7 @@ function showEnvEditorError(message: any) {
 }
 
 function closeEnvVarEditor() {
-    if (envEditorStackHandle) {
-        envEditorStackHandle.dispose();
-        envEditorStackHandle = null;
-    }
+    if (envEditorShell) envEditorShell.close();
     const dlg = document.getElementById('dlg-env-editor');
     const mask = document.getElementById('dlg-env-editor-mask');
     if (dlg) dlg.classList.add('hidden');
@@ -227,18 +244,10 @@ function openEnvVarEditor(name: any) {
     if (valueInput) valueInput.type = 'password';
     const toggle = document.getElementById('env-opt-value-toggle');
     if (toggle) toggle.textContent = '显示';
-    if (mask) mask.classList.remove('hidden');
-    // 与模型编辑器同款：清掉拖拽残留的内联定位，避免入场动画结束后跳回上次拖到的位置
-    dlg.style.left = '';
-    dlg.style.top = '';
-    dlg.style.transform = '';
-    dlg.classList.remove('hidden');
-    // 进全局弹层栈（modal 档，遮罩作 underEl），替代旧的 window capture 抢跑监听
-    if (envEditorStackHandle) envEditorStackHandle.dispose();
-    envEditorStackHandle = overlayStack.open({
-        id: 'env-editor', kind: 'modal', el: dlg, underEl: mask || undefined,
-        onClose: () => { closeEnvVarEditor(); return true; },
-    });
+    // 外壳负责：清拖拽残留的内联定位、摘 hidden、进全局弹层栈（modal 档，遮罩作 underEl）、
+    // 点遮罩关闭与 Esc 收口（onClose = 取消关闭）
+    const shell = ensureEnvEditorShell();
+    if (shell) shell.open({body: []});
     setTimeout(() => {
         if (nameInput) {
             nameInput.focus();
@@ -295,8 +304,6 @@ function setupEnvVarsSettings() {
     if (cancelBtn) cancelBtn.addEventListener('click', closeEnvVarEditor);
     const closeBtn = document.getElementById('dlg-env-editor-close');
     if (closeBtn) closeBtn.addEventListener('click', closeEnvVarEditor);
-    const mask = document.getElementById('dlg-env-editor-mask');
-    if (mask) mask.addEventListener('click', closeEnvVarEditor);
     // 编辑器的 Esc 已归全局弹层栈（openEnvVarEditor 注册），不再需要抢跑监听
     const valueToggle = document.getElementById('env-opt-value-toggle');
     if (valueToggle) {

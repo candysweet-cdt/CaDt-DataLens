@@ -149,11 +149,12 @@ test('loadSavedRules：无 localStorage 时安全返回 null（不 throw）', ()
 
 // ── 接线对账 ─────────────────────────────────────────────────────────────
 
-test('接线：菜单项 + 对话框进 overlay-stack + 工厂控件 + 副本红线', () => {
+test('接线：菜单项 + 对话框走 modal-shell + 工厂控件 + 副本红线', () => {
     const csv = read('src/editor/views/editor-csv-view.ts');
     assert.match(csv, /label: '脱敏导出…', icon: 'shield'/);
     assert.match(csv, /openCsvMaskDialog\(doc\)/);
-    assert.match(csv, /overlayStack\.open\(\{\s*id: 'csv-mask-dialog',\s*kind: 'modal',/);
+    // 外壳走 core/ui/modal-shell（内部注册 overlay-stack）
+    assert.match(csv, /createModal\(\{\s*id: 'csv-mask-dialog',\s*mask: 'none',/);
     // 控件一律走工厂（form-controls 硬规范）
     assert.match(csv, /createSelect\(\{\s*options: MASK_RULES\.map/);
     assert.match(csv, /createInput\(\{attrs: \{placeholder: '正则 pattern/);
