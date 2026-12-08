@@ -5,7 +5,7 @@ import {
 } from './ai-command-rules.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import {
-    modelRefLabel, resolveModelRef,
+    accountModelsOf, modelRefLabel, resolveModelRef,
 } from '../core/ai-config-model.ts';
 import {fillModelSelect} from '../core/ai-model-options.ts';
 import {
@@ -566,12 +566,13 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
     function renderClassifierModelOptions() {
         if (!opt.permissionClassifierModel) return;
         const select = opt.permissionClassifierModel;
+        const groups = getConfig().profileGroups;
         const signature = getConfig().profiles.map((account: any) =>
-            account.id + ':' + (account.models || []).map((entry: any) =>
+            account.id + ':' + accountModelsOf(account, groups).map((entry: any) =>
                 entry.id + ':' + (modelRefLabel(account, entry) || '')).join(',')).join('|');
         if (select.dataset.optionsSig !== signature) {
             select.dataset.optionsSig = signature;
-            fillModelSelect(select, '跟随当前模型（默认）', getConfig().profiles);
+            fillModelSelect(select, '跟随当前模型（默认）', getConfig().profiles, groups);
         }
         const wanted = resolveModelRef(getConfig().autoClassifierModel, getConfig().profiles, getConfig().profileGroups);
         if (select.value !== wanted) select.value = wanted;

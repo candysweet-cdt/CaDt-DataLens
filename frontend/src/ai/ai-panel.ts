@@ -1588,14 +1588,9 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // 窗口默认跟着「实际在用的」模型走：切换会话后把该会话的账号+条目写回 config，否则 config.active* 会一直停在
     // 最后一次显式切换的值上（新会话继承、设置页「当前」徽标、旧版本镜像全都跟实际在用的模型不一致）。
-    // 插件虚拟账号只活在内存里，不写进窗口默认——落盘后就是悬空 id，下次启动被归一化成首条目。
-    // 外部选中的组跟着会话走（组内当前成员由轮换 selectMember 维护，这里不碰）。
+    // 写回本体在 config/ai-group-host（含「回落值 / 插件账号不写回」的判定），这里只做取值与转发。
     function syncActiveFromSession(session: any) {
-        const ref = sessionModelRef(session);
-        if (!ref.profile || !ref.entry || ref.fallback || ref.profile.pluginAI) return;
-        config.activeProfileId = ref.profile.id;
-        config.activeModelId = ref.entry.id;
-        config.activeGroupId = accountGroupMod.followingGroup(session);
+        accountGroupMod.syncActiveFromSession(config, session, sessionModelRef(session));
     }
 
     // 激活账号的旧字段镜像 = 激活条目；写盘前同步（cfgWriter.save），
@@ -2133,7 +2128,7 @@ export function createAIPanel(options: AIPanelOptions) {
         },
         model: {
             activeProfile, appControlOn, defaultModelEntry, defaultProfile, configForProfile,
-            switchProfile, switchModel, entryOf, sessionModelRef, setReasoningLevelFor,
+            switchProfile, switchModel, switchGroupMember, entryOf, sessionModelRef, setReasoningLevelFor,
             applyCtxLimit, showModelListPicker, usageQuota, queryUsageForAccount,
             config: () => config,
         },
@@ -5237,6 +5232,9 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     }
     function switchModel(accountId: any, entryId: any) {
         return modelActions.switchModel(accountId, entryId);
+    }
+    function switchGroupMember(groupId: any, memberId: any) {
+        return modelActions.switchGroupMember(groupId, memberId);
     }
     function setReasoningLevelFor(profile: any, entry: any, level: any) {
         return modelActions.setReasoningLevelFor(profile, entry, level);

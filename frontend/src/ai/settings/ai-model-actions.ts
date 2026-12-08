@@ -234,6 +234,17 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         return gid;
     }
 
+    /**
+     * 只切组内当前成员（模型选择器里点子账号行）：改 profileGroups[].currentMemberId，
+     * 不关选择器、不改会话 pin 的模型、不动窗口默认账号——只影响「这个组内部选中谁」。
+     * 成员不在该组 / 非组内成员时忽略。
+     */
+    function switchGroupMember(groupId: string, memberId: string): void {
+        if (!groupId || !memberId) return;
+        deps.setGroupMember(groupId, memberId);
+        deps.saveConfig();
+    }
+
     /** 切换账号：恢复生效清单记住的模型条目（组内看分组 lastModelId，散账号看自己的）。 */
     function switchProfile(id: string): void {
         const config = deps.config();
@@ -330,5 +341,5 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         }
     }
 
-    return {renderModelChip, switchProfile, switchModel, setReasoningLevelFor, applyCtxLimit};
+    return {renderModelChip, switchProfile, switchModel, switchGroupMember, setReasoningLevelFor, applyCtxLimit};
 }

@@ -8,6 +8,7 @@ import {aiTextOf} from '../core/ai-constants.ts';
 import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';
 import {
     accountGroupById,
+    accountGroupMembers,
     accountGroupRotates,
     sessionFollowingGroupId,
     createAccountRotation,
@@ -50,11 +51,26 @@ export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
         return ref.entry;
     }
 
-    // 跟随组的会话解析当前粘住的成员（面板所有读口一致看到成员）。不跟随或全成员失效返回 null。
+    // 跟随组的会话解析用哪个成员（面板所有读口一致看到同一个成员）。不跟随 / 全成员失效返回 null。
+    //
+    // 成员选择是**会话级**的：会话自己 pin 的 profileId 如果仍是该组成员、且本次运行未失效，
+    // 就用它——不同会话可以各自用同组的不同子账号，切换只写本会话（session.profileId）。
+    // 只有会话没 pin / pin 的成员已失效 / 已不在组内，才回落到组级默认（currentMemberId → 游标 → 首个可用）。
     function sessionMemberRef(session: any) {
         const gid = followingGroup(session);
         if (!gid) return null;
-        const member = rotation.selectMember(deps.config(), gid);
+        const config = deps.config();
+        const pinnedId = aiTextOf(session && session.profileId);
+        if (pinnedId) {
+            const members = accountGroupMembers(config, gid);
+            const pinned = members.find((member: any) => aiTextOf(member.id) === pinnedId);
+            const invalidIds = new Set(rotation.snapshot(gid).invalid.map((item: any) => item.id));
+            if (pinned && !invalidIds.has(pinnedId)) {
+                rotation.noteSticky(gid, pinnedId);
+                return {groupId: gid, profile: pinned, entry: memberEntryRef(session, pinned)};
+            }
+        }
+        const member = rotation.selectMember(config, gid);
         if (!member) return null;
         return {groupId: gid, profile: member, entry: memberEntryRef(session, member)};
     }
@@ -102,6 +118,13 @@ export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
         // 对话区留痕 + 状态条提示，不弹窗打断
         if (session) deps.appendSwitchNote(session, {from: failedLabel, to: nextLabel, account: nextLabel});
         deps.flash('账号「' + failedLabel + '」本次运行中失效，已切换到「' + nextLabel + '」');
+        // 会话级 pin 跟着切到新成员：本次运行内该会话就粘在这个成员上，
+        // 不受其他会话 / 分组默认成员影响（项目符号：成员选择是会话级的）。
+        if (session) {
+            session.profileId = aiTextOf(next.id);
+            session.accountGroupId = gid;
+            deps.persistSessions();
+        }
         // 组内当前成员（currentMemberId）已由 switchFrom 改写：落盘让下次启动保留
         if (typeof deps.saveConfig === 'function') deps.saveConfig();
         return deps.configForProfile(next, memberEntryRef(session, next), session);
@@ -114,6 +137,16 @@ export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
         if (gid && memberId) rotation.noteSuccess(gid, memberId);
     }
 
+    // 切会话后把「实际在用的」模型写回窗口默认：回落值（ref.fallback）与插件虚拟账号不写回
+    // ——前者不是这个会话的选择，后者只活在内存里（落盘就是悬空 id，下次启动被归一化掉）。
+    // 外部选中的组跟着会话走；组内当前成员由轮换 selectMember 维护，这里不碰。
+    function syncActiveFromSession(config: any, session: any, ref: any) {
+        if (!ref || !ref.profile || !ref.entry || ref.fallback || ref.profile.pluginAI) return;
+        config.activeProfileId = ref.profile.id;
+        config.activeModelId = ref.entry.id;
+        config.activeGroupId = followingGroup(session);
+    }
+
     return {
         rotation,
         followingGroup,
@@ -121,5 +154,6 @@ export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
         resolveModelRef,
         rotationFallbackCfg,
         onRoundSuccess,
+        syncActiveFromSession,
     };
 }

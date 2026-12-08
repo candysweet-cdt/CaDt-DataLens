@@ -340,7 +340,7 @@ export function createAppActionContext(deps: AppActionContextDeps) {
 
     function appActionAgentSnapshot() {
         const config = appActionAIConfig();
-        const options = listModelOptions(config.profiles);
+        const options = listModelOptions(config.profiles, config.profileGroups);
         const labelByRef = new Map(options.map((option: any) => [option.ref, option.label]));
         const agents = (config.agents || []).map((agent: any) => ({
             id: agent.id,

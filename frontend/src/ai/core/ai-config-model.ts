@@ -174,6 +174,19 @@ export function normalizeModelEntry(raw: any, idGen: any) {
 }
 
 // ===== 模型查找与迁移 =====
+// 账号的实际模型清单：组内成员看分组的 models[]（模型归分组，成员侧不存清单），
+// 散账号看自己的。groups 缺省 / 组不存在时退回账号自己的清单——调用方拿不到分组表时
+// 行为与旧版一致。这是叶子层唯一实现，ai/config/ai-account-groups 的 effectiveModelsOf
+// 只是「从 config 取 groups」的薄包装。
+export function accountModelsOf(account: any, groups?: any) {
+    const gid = String((account && account.groupId) || '');
+    if (gid && Array.isArray(groups)) {
+        const group = groups.find((item: any) => item && String(item.id || '') === gid);
+        if (group && Array.isArray(group.models)) return group.models;
+    }
+    return account && Array.isArray(account.models) ? account.models : [];
+}
+
 // 取账号的激活模型条目：按 activeModelId 精确匹配，缺省退回首条目；无条目返回 null。
 // 注意这是「取一个可用条目」的语义——找不到会静默回落首条，**不要**用它做 id 有效性校验，
 // 否则 `if (!modelEntryOf(...))` 恒为假，兜底分支永远不执行。校验请用 findModelEntry。

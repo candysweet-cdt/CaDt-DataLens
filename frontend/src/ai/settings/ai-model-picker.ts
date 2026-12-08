@@ -39,6 +39,8 @@ export type AIModelPickerDeps = {
     setReasoningLevelFor: (profile: AISettingsProfile, entry: AISettingsModelEntry, level: string) => void;
     /** 切到指定账号下的指定模型条目。 */
     switchModel: (accountId: string, entryId: string) => unknown;
+    /** 只切组内当前成员（点子账号行）：不关选择器、不改会话 pin 的模型。 */
+    switchGroupMember: (groupId: string, memberId: string) => unknown;
     /** 账号用量快照源（分组头右侧的「最紧」单值）：peek 取缓存，不触发查询。 */
     usageQuota: () => {peek: (accountId: string) => AIUsageSnapshotPort | null};
 };
@@ -51,6 +53,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
     const entryOf = ctx.entryOf;
     const sessionModelRef = ctx.sessionModelRef;
     const switchModel = ctx.switchModel;
+    const switchGroupMember = ctx.switchGroupMember;
     const openSettings = ctx.openSettings;
     const setReasoningLevelFor = ctx.setReasoningLevelFor;
     const applyCtxLimit = ctx.applyCtxLimit;
@@ -236,9 +239,10 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             return group;
         }
 
-        // 组成员一行：圆环（展开始有）+ 图标 + 名字 + 额度；点一行 = 切到该成员。
-        // plain = 折叠态的「当前成员」摘要行，不出圆环、不可点（下面就是它的模型）。
-        function renderMemberRow(member: AISettingsProfile, selected: boolean, plain: boolean) {
+        // 组成员一行：圆环（展开始有）+ 图标 + 名字 + 额度；点一行 = 只切组内当前成员
+        //（不关选择器、不改会话 pin 的模型）。plain = 折叠态的「当前成员」摘要行，
+        // 不出圆环、不可点（下面就是它的模型）。groupId 为空（散账号不进这里）时忽略点击。
+        function renderMemberRow(member: AISettingsProfile, selected: boolean, plain: boolean, groupId?: string) {
             const row = document.createElement(plain ? 'div' : 'button');
             if (!plain) (row as HTMLButtonElement).type = 'button';
             row.className = 'ai-model-picker-memberrow' + (plain ? ' plain' : '') + (!plain && selected ? ' sel' : '');
@@ -260,14 +264,8 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             if (usage) row.appendChild(usage);
             if (!plain) {
                 row.addEventListener('click', () => {
-                    const entries = entriesOf(member, []);
-                    if (!entries.length) return;
-                    // 用会话当前 modelId 对齐生效清单里的条目（组内看分组清单）；找不到退回首条
-                    const session = currentSession();
-                    const modelId = String((session && session.modelId) || '');
-                    const entry = entries.find((e: any) => e.id === modelId) || entries[0];
-                    closeModelPicker();
-                    switchModel(member.id, entry.id);
+                    // 只切组内当前成员（圆环选中态）：不关选择器、不改会话 pin 的模型。
+                    if (groupId) switchGroupMember(groupId, member.id);
                 });
             }
             return row;
@@ -288,16 +286,13 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             const activeId = (sessionRef.profile && sessionRef.profile.id) || '';
             function renderGroupBlock(groupMeta: any, memberBlocks: any[]) {
                 const expanded = expandedGroups.has(groupMeta.id) || hasQuery;
-                // 组块展示的「当前成员」= 组内部选中（currentMemberId），不是会话 pin 的账号：
-                // 外层只选中组，组内用哪个成员由组自己的内部态决定（解耦点）。
+                // 组块展示的「当前成员」优先用当前会话自己 pin 的成员（成员选择是会话级的），
+                // 会话没 pin / 不在组内时退回组内部选中（currentMemberId）。
                 const groupMemberId = groupCurrentMemberId(getConfig(), groupMeta.id);
-                const activeBlock = memberBlocks.find((b: any) => b.member.id === groupMemberId)
-                    || memberBlocks.find((b: any) => b.member.id === activeId)
+                const sessionMemberId = memberBlocks.some((b: any) => b.member.id === activeId) ? activeId : '';
+                const activeBlock = memberBlocks.find((b: any) => b.member.id === sessionMemberId)
+                    || memberBlocks.find((b: any) => b.member.id === groupMemberId)
                     || memberBlocks[0] || null;
-                // 会话是否正在用这个组（外部选中 = 组）：组头「使用中」据此显示
-                const sessionNow = currentSession();
-                const following = !!groupMemberId
-                    && String((sessionNow && sessionNow.accountGroupId) || '') === groupMeta.id;
                 const block = document.createElement('div');
                 block.className = 'ai-model-picker-group ai-model-picker-accountgroup';
                 // 组头整条可点：点哪都展开/收起，箭头只是状态指示（放最右）
@@ -310,10 +305,11 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 headIcon.className = 'ai-model-picker-headicon';
                 headIcon.innerHTML = iconSvg('layers', 14);
                 const headName = document.createElement('span');
+                headName.className = 'ai-model-picker-gname';
                 headName.textContent = groupMeta.name || '账号分组';
                 const count = document.createElement('span');
                 count.className = 'ai-model-picker-gcount';
-                count.textContent = memberBlocks.length + ' 账号' + (following ? ' · 使用中' : '');
+                count.textContent = memberBlocks.length + ' 账号';
                 const chevron = document.createElement('span');
                 chevron.className = 'ai-model-picker-chev' + (expanded ? ' open' : '');
                 chevron.innerHTML = iconSvg(expanded ? 'chevron-down' : 'chevron-up', 12);
@@ -334,7 +330,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 }
                 if (expanded) {
                     for (const memberBlock of memberBlocks) {
-                        block.appendChild(renderMemberRow(memberBlock.member, memberBlock.member === activeBlock.member, false));
+                        block.appendChild(renderMemberRow(memberBlock.member, memberBlock.member === activeBlock.member, false, groupMeta.id));
                     }
                     const divider = document.createElement('div');
                     divider.className = 'ai-model-picker-sep';

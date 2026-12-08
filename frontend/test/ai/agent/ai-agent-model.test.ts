@@ -187,6 +187,26 @@ test('listModelOptions：全部账号×模型条目，ref/label/account 齐全',
     assert.ok(options[0].label.includes('gpt-x'));
 });
 
+test('listModelOptions / resolveModelByKeyword：组内成员的模型来自分组清单（成员侧为空也不漏）', () => {
+    // 模型归分组：成员 models[] 已清空，清单在 profileGroups[].models
+    const grouped: any[] = [
+        {id: 'p1', name: '账号一', groupId: 'g1', models: []},
+        {id: 'p2', name: '账号二', models: [{id: 'm1', model: 'solo-x'}]},
+    ];
+    const groups = [{id: 'g1', name: '池', models: [
+        {id: 'gm1', model: 'deepseek-flash'},
+        {id: 'gm2', model: 'deepseek-v4-pro'},
+    ]}];
+    const options = listModelOptions(grouped, groups);
+    assert.deepEqual(options.map((o) => o.ref), ['p1|gm1', 'p1|gm2', 'p2|m1'], '组内成员展开分组清单');
+    assert.equal(options[0].model, 'deepseek-flash');
+    const hit = resolveModelByKeyword(grouped, 'deepseek-v4-pro', groups);
+    assert.equal(hit.ok, true);
+    assert.equal(hit.option.ref, 'p1|gm2');
+    // 不传 groups 时按旧口径（成员自己的清单）——组内成员没有条目
+    assert.deepEqual(listModelOptions(grouped).map((o) => o.ref), ['p2|m1']);
+});
+
 test('resolveModelByKeyword：ref 精确 / 账号名/模型名 / 模型名精确 / 唯一子串', () => {
     // 精确 ref
     let hit = resolveModelByKeyword(profiles, 'p1|m2');

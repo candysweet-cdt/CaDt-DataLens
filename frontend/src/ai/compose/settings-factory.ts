@@ -119,6 +119,8 @@ export type SettingsPorts = {
         configForProfile: (...args: any[]) => any;
         switchProfile: (id: string) => any;
         switchModel: (accountId: string, entryId: string) => any;
+        /** 只切组内当前成员（模型选择器里点子账号行），不关选择器、不改会话模型。 */
+        switchGroupMember: (groupId: string, memberId: string) => any;
         entryOf: (session: any) => any;
         sessionModelRef: (session: any) => any;
         setReasoningLevelFor: (profile: any, entry: any, level: string) => void;
@@ -452,6 +454,7 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         entryOf: ports.model.entryOf,
         sessionModelRef: ports.model.sessionModelRef,
         switchModel: ports.model.switchModel,
+        switchGroupMember: ports.model.switchGroupMember,
         openSettings: ports.openSettings,
         setReasoningLevelFor: ports.model.setReasoningLevelFor,
         applyCtxLimit: ports.model.applyCtxLimit,

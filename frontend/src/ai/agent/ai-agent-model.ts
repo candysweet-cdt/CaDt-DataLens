@@ -5,7 +5,7 @@
 // 「模型不可用」，不静默回退。
 
 import {PERSONA_TEXT_MAX, REPLY_STYLES} from '../core/ai-persona.ts';
-import {findModelEntry, modelRefLabel, resolveModelRef} from '../core/ai-config-model.ts';
+import {accountModelsOf, findModelEntry, modelRefLabel, resolveModelRef} from '../core/ai-config-model.ts';
 import {normalizeAgentPreset} from './ai-agent-preset.ts';
 
 export const AGENT_MAX_COUNT = 32;
@@ -334,13 +334,12 @@ export function chairAgents(agents: AgentModelLike[] | null | undefined): AgentM
 // ==================== AI 代建智能体（app_control get_agents / create_agent） ====================
 
 // 可用模型清单（ref = '账号id|模型id'）：get_agents 下发给模型选型，create_agent 解析后写回。
-/** profiles 配置账号数组（本层当不透明输入） */
-export function listModelOptions(profiles: unknown): ModelOption[] {
-    
+/** profiles 配置账号数组（本层当不透明输入）；groups 可选传入分组表（组内成员的模型归分组） */
+export function listModelOptions(profiles: unknown, groups?: unknown): ModelOption[] {
     const out: ModelOption[] = [];
     for (const profile of Array.isArray(profiles) ? profiles : []) {
         if (!profile || typeof profile !== 'object') continue;
-        for (const entry of Array.isArray(profile.models) ? profile.models : []) {
+        for (const entry of accountModelsOf(profile, groups)) {
             if (!entry || !entry.id) continue;
             out.push({
                 ref: String(profile.id || '') + '|' + entry.id,
@@ -373,10 +372,10 @@ export function resolveAgentByKeyword(agents: AgentModelLike[] | null | undefine
 
 // 按关键词解析唯一模型，优先级：精确 ref → 「账号名/模型名」（/ ／ : ：皆可）→
 // 模型名/展示名精确 → 唯一子串。多命中/未命中一律返回候选让调用方报错，绝不静默取第一个。
-/** profiles 配置账号数组（本层当不透明输入） keyword */
-export function resolveModelByKeyword(profiles: unknown, keyword: unknown): { ok: true; option: ModelOption; } | { ok: false; reason: 'empty' | 'ambiguous' | 'not_found'; candidates: ModelOption[]; } {
+/** profiles 配置账号数组（本层当不透明输入） keyword groups（可选分组表） */
+export function resolveModelByKeyword(profiles: unknown, keyword: unknown, groups?: unknown): { ok: true; option: ModelOption; } | { ok: false; reason: 'empty' | 'ambiguous' | 'not_found'; candidates: ModelOption[]; } {
     const raw = String(keyword == null ? '' : keyword).trim();
-    const options = listModelOptions(profiles);
+    const options = listModelOptions(profiles, groups);
     if (!raw) return {ok: false, reason: 'empty', candidates: []};
     const byRef = options.find((option) => option.ref === raw);
     if (byRef) return {ok: true, option: byRef};

@@ -88,3 +88,22 @@ test('无组流 / 缺 accountId：一律返回 null（与分组无关的错误�
     assert.equal(host.rotationFallbackCfg({sessionId: 's1', accountGroupId: '', profileCfg: {accountId: 'p-a'}}, 'HTTP 401'), null);
     assert.equal(host.rotationFallbackCfg({sessionId: 's1', accountGroupId: 'g1', profileCfg: {}}, 'HTTP 401'), null);
 });
+
+test('成员选择是会话级的：会话自己 pin 的成员优先，两个会话可各用同组不同子账号', () => {
+    const {host} = makeHost();
+    // 组默认当前成员是 p-a（未设置 currentMemberId → 第一个成员）
+    assert.equal(host.sessionMemberRef({accountGroupId: 'g1', modelId: 'm1'}).profile.id, 'p-a');
+    // 会话 A pin 了 p-b：解析必须用它，不跟组默认走
+    assert.equal(host.sessionMemberRef({accountGroupId: 'g1', modelId: 'm1', profileId: 'p-b'}).profile.id, 'p-b');
+    // 会话 B 仍 pin p-a：两个会话互不影响
+    assert.equal(host.sessionMemberRef({accountGroupId: 'g1', modelId: 'm1', profileId: 'p-a'}).profile.id, 'p-a');
+});
+
+test('会话 pin 的成员本次运行失效后才回落组默认（不静默粘在失效成员上）', () => {
+    const {host} = makeHost();
+    const session = {id: 's1', accountGroupId: 'g1', modelId: 'm1', profileId: 'p-b'};
+    assert.equal(host.sessionMemberRef(session).profile.id, 'p-b');
+    // B 失效（401 换人后 p-b 在失效名单里）：解析回落组默认成员
+    host.rotationFallbackCfg({sessionId: 's1', accountGroupId: 'g1', profileCfg: {accountId: 'p-b'}}, 'HTTP 401');
+    assert.notEqual(host.sessionMemberRef(session).profile.id, 'p-b');
+});

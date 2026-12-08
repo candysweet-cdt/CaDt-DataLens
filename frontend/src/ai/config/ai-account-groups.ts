@@ -10,7 +10,7 @@
 //
 // 注意：ai/group/ 是「群聊」域，账号分组刻意放 config 域，两不相关。
 import {aiTextOf} from '../core/ai-constants.ts';
-import {modelEntryOf, resolveModelId} from '../core/ai-config-model.ts';
+import {accountModelsOf, modelEntryOf, resolveModelId} from '../core/ai-config-model.ts';
 
 // 组成员表：profiles[] 里 groupId 命中的完整元素，保持 profiles 顺序（= 创建顺序）。
 export function accountGroupMembers(config: any, groupId: string): any[] {
@@ -80,10 +80,9 @@ export function groupModels(config: any, groupId: string): any[] {
 }
 
 // 账号生效的模型清单：组内成员 → 分组清单；散账号 → 自己的 models[]。
+// 真实现是 core/ai-config-model 的 accountModelsOf（叶子层，本模块只是从 config 取分组表）。
 export function effectiveModelsOf(config: any, profile: any): any[] {
-    const gid = aiTextOf(profile && profile.groupId);
-    if (gid && accountGroupById(config, gid)) return groupModels(config, gid);
-    return profile && Array.isArray(profile.models) ? profile.models : [];
+    return accountModelsOf(profile, config && config.profileGroups);
 }
 
 // 账号记住的条目 id（组内看分组的 lastModelId，散账号看自己的）。
@@ -142,6 +141,8 @@ export type AccountRotation = {
     noteSuccess: (groupId: string, profileId: string) => void;
     /** 把游标从 failedId 挪到下一个可用成员（按组内顺序环绕）；全失效返回 null。 */
     switchFrom: (config: any, groupId: string, failedId: string) => any;
+    /** 把进程内游标指向某成员（会话自己 pin 了成员时用）：只动游标，不改分组默认成员。 */
+    noteSticky: (groupId: string, profileId: string) => void;
     /** 读口（UI 红点 / 选择器展示）：当前游标与失效名单。 */
     snapshot: (groupId: string) => {currentId: string; invalid: {id: string; reason: string}[]};
 };
@@ -209,6 +210,11 @@ export function createAccountRotation(): AccountRotation {
         },
         noteSuccess(groupId: string, profileId: string) {
             strikes.delete(aiTextOf(groupId) + '|' + aiTextOf(profileId));
+        },
+        noteSticky(groupId: string, profileId: string) {
+            const gid = aiTextOf(groupId);
+            const id = aiTextOf(profileId);
+            if (gid && id) cursor.set(gid, id);
         },
         switchFrom(config: any, groupId: string, failedId: string) {
             const gid = aiTextOf(groupId);

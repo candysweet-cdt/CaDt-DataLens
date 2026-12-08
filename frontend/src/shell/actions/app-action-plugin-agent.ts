@@ -86,14 +86,14 @@ export function createAppPluginAgentActions(deps: AppPluginAgentDeps): Record<st
             const config = deps.appActionAIConfig();
             const name = String(p.name == null ? '' : p.name).trim();
             if (!name) throw new Error('create_agent 需要 name');
-            const resolved = deps.resolveModelByKeyword(config.profiles, p.model);
+            const resolved = deps.resolveModelByKeyword(config.profiles, p.model, config.profileGroups);
             if (!resolved.ok) {
                 if (resolved.reason === 'ambiguous') {
                     throw new Error('模型名有多个匹配，请用「账号名/模型名」明确一个：' +
                         resolved.candidates.map((c: any) => c.label + '（' + c.account + '）').join('；'));
                 }
                 if (resolved.reason === 'empty') throw new Error('create_agent 需要 model（可用模型见 get_agents 的 models）');
-                const options = deps.listModelOptions(config.profiles);
+                const options = deps.listModelOptions(config.profiles, config.profileGroups);
                 throw new Error('找不到模型：' + p.model + '；可用模型：' +
                     (options.map((o: any) => o.label).join('、') || '（暂无，先在 设置 → AI → 模型 添加账号与模型）'));
             }
