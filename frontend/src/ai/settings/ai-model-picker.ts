@@ -88,10 +88,9 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             return;
         }
         const rect = el.modelChip.getBoundingClientRect();
-        // 选择器展示 / 勾选的都是「当前会话」的模型（各会话独立）
-        const sessionRef = sessionModelRef(currentSession());
-        const activeAccountId = (sessionRef.profile && sessionRef.profile.id) || '';
-        const activeEntryId = (sessionRef.entry && sessionRef.entry.id) || '';
+        // 选择器展示 / 勾选的都是「当前会话」的模型（各会话独立）。
+        // let：切子账户会改会话 pin，重画时（renderList 开头）重算它才能反映新成员。
+        let sessionRef = sessionModelRef(currentSession());
         const picker = document.createElement('div');
         picker.className = 'ai-model-picker';
         modelPickerEl = picker;
@@ -264,14 +263,18 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             if (usage) row.appendChild(usage);
             if (!plain) {
                 row.addEventListener('click', () => {
-                    // 只切组内当前成员（圆环选中态）：不关选择器、不改会话 pin 的模型。
-                    if (groupId) switchGroupMember(groupId, member.id);
+                    // 切到组内该成员：会话 pin 过去、圆环原地更新（弹层不关）。
+                    if (!groupId) return;
+                    switchGroupMember(groupId, member.id);
+                    renderList();
                 });
             }
             return row;
         }
 
         function renderList() {
+            // 重画前重算会话模型引用：切子账户后会话 pin 已变，圆环 / 高亮要落到新成员上
+            sessionRef = sessionModelRef(currentSession());
             const query = search.value.trim().toLowerCase();
             const tokens = query.split(/\s+/).filter(Boolean);
             listBox.innerHTML = '';

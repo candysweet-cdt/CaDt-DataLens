@@ -23,7 +23,7 @@ import {
 } from '../core/ai-constants.ts';
 import {
     CONTEXT_WINDOW_MAX, CONTEXT_WINDOW_MIN, OUTPUT_WINDOW_MAX, OUTPUT_WINDOW_MIN,
-    configForModel, formatTokenAmount, modelEntryOf, modelRefLabel, resolveModelRef, resolveModelRefTarget,
+    accountModelsOf, configForModel, formatTokenAmount, modelEntryOf, modelRefLabel, resolveModelRef, resolveModelRefTarget,
     subAgentModelChoicesFrom, windowValue,
 } from '../core/ai-config-model.ts';
 import {fillModelSelect} from '../core/ai-model-options.ts';
@@ -711,15 +711,18 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     function renderSubAgentModelOptions() {
         // 契约里 profiles 是 unknown[]（normalizeProfile 返回 any，元素形状待收紧），
         // 本模块把它当账号表用，故就地断言到本域声明的读写面；真源仍是 normalizeProfile。
-        const profiles = (getConfig().profiles || []) as AISettingsProfile[];
+        const cfg = getConfig();
+        const groups = cfg.profileGroups;
+        const profiles = (cfg.profiles || []) as AISettingsProfile[];
+        // 模型归分组：签名与选项都按「账号的实际模型清单」走（组内成员看分组清单）
         const signature = profiles.map((account: any) =>
-            account.id + ':' + (account.models || []).map((entry: any) =>
+            account.id + ':' + accountModelsOf(account, groups).map((entry: any) =>
                 entry.id + ':' + (modelRefLabel(account, entry) || '')).join(',')).join('|');
         const fill = (select: any, followLabel: any) => {
             if (!select) return;
             if (select.dataset.optionsSig === signature) return;
             select.dataset.optionsSig = signature;
-            fillModelSelect(select, followLabel, profiles);
+            fillModelSelect(select, followLabel, profiles, groups);
         };
         if (opt.subAgentModel) {
             fill(opt.subAgentModel, '跟随当前模型（默认）');
@@ -754,13 +757,13 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 opt.subAgentChoices.appendChild(subAgentChoicesControl.element);
             }
             const items = profiles.flatMap((account: any) =>
-                (account.models || []).map((entry: any) => ({
+                accountModelsOf(account, groups).map((entry: any) => ({
                     value: account.id + '|' + entry.id,
                     label: (entry && entry.model ? String(entry.model).trim() : '')
                         || modelRefLabel(account, entry) || (account.id + '|' + entry.id),
                     group: account.name || account.id,
                 })));
-            const wanted = subAgentModelChoicesFrom(getConfig().subAgentModelChoices, profiles)
+            const wanted = subAgentModelChoicesFrom(getConfig().subAgentModelChoices, profiles, groups)
                 .map((choice: any) => choice.ref);
             const current = subAgentChoicesControl.value;
             const sameItems = JSON.stringify(items) === JSON.stringify(subAgentChoicesItems);
