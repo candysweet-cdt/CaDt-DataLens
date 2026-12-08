@@ -24,7 +24,7 @@ function makeDoc(): any {
     };
 }
 
-function makeSession(id, extra = {}) {
+function makeSession(id, extra = {}): any {
     return {id, title: id, messages: [{role: 'user'}], profileId: 'a1', modelId: 'm1', ...extra};
 }
 
@@ -344,6 +344,49 @@ test('切账号：账号不存在时静默返回，不写配置', () => {
     mod.switchProfile('missing');
     assert.equal(calls.window.length, 0);
     assert.equal(calls.save, 0);
+});
+
+test('切子账户：会话 pin 真正切到该成员 + 组默认同步 + 重画 chip + 不关弹层', () => {
+    globalThis.document = makeDoc();
+    // 组内两成员，模型归分组（成员 models[] 空，条目在分组清单里）
+    const cfg = makeConfig();
+    cfg.profiles[0].groupId = 'g1';
+    cfg.profiles[0].models = [];
+    cfg.profiles[1].id = 'a2';
+    cfg.profiles[1].groupId = 'g1';
+    cfg.profiles[1].models = [];
+    cfg.profileGroups = [{
+        id: 'g1', name: '池', currentMemberId: 'a1',
+        models: [{id: 'gm1', model: 'group-model-1', contextWindow: 128000}],
+    }];
+    // 会话已 pin 在 a1，modelId = gm1（分组条目）
+    const session = makeSession('s1', {profileId: 'a1', modelId: 'gm1'});
+    session.accountGroupId = 'g1';
+    const {mod, calls, el} = makeActions({config: cfg, session});
+
+    mod.switchGroupMember('g1', 'a2');
+
+    assert.equal(session.profileId, 'a2', '会话 pin 切到成员 a2（这才真正生效）');
+    assert.equal(session.accountGroupId, 'g1', '仍跟随组');
+    assert.equal(session.modelId, 'gm1', '模型条目按原 modelId 在分组清单里对齐');
+    assert.equal(cfg.profileGroups[0].currentMemberId, 'a2', '组默认成员同步成 a2');
+    assert.equal(calls.save, 1, '配置落盘一次');
+    assert.equal(calls.closePicker, 0, '弹层不关（原地重画圆环）');
+    // chip 重画：模型名来自分组条目
+    assert.ok(el.modelChip.children.some((n) => n.textContent === 'group-model-1'), 'chip 已重画到新成员');
+});
+
+test('切子账户：成员不存在时静默忽略，不写会话 pin', () => {
+    globalThis.document = makeDoc();
+    const cfg = makeConfig();
+    cfg.profiles[0].groupId = 'g1';
+    cfg.profileGroups = [{id: 'g1', name: '池', currentMemberId: 'a1'}];
+    const session = makeSession('s1', {profileId: 'a1', modelId: 'm1'});
+    session.accountGroupId = 'g1';
+    const {mod, calls} = makeActions({config: cfg, session});
+    mod.switchGroupMember('g1', 'missing');
+    assert.equal(session.profileId, 'a1', '会话 pin 不动');
+    assert.equal(calls.save, 0, '不落盘');
 });
 
 test('切模型：写窗口默认 + 账号记忆，并给用户一句确认', () => {

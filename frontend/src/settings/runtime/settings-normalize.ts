@@ -167,7 +167,7 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     s.treeExpandDefault = s.treeExpandDefault === 'collapse' ? 'collapse' : 'expand';
     s.showBanners = s.showBanners !== false;
     s.readOnlyMode = !!s.readOnlyMode;
-    if (!['always', 'hover', 'none'].includes(s.tabCloseMode)) s.tabCloseMode = 'always';
+    if (!['always', 'hover', 'none'].includes(s.tabCloseMode)) s.tabCloseMode = 'hover';
     s.dblClickClose = !!s.dblClickClose;
     s.shiftClickClose = s.shiftClickClose !== false;
     s.sidebarFont = Number(s.sidebarFont);
