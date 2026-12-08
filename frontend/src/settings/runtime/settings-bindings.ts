@@ -89,6 +89,18 @@ export function bindSettingsControls(deps: SettingsBindingsDeps): void {
         deps.getSettings().treeExpandDefault = els.treeExpand.value;
         deps.applySettings();
     });
+    els.mdImageLocation.addEventListener('change', () => {
+        deps.getSettings().mdImageLocation = els.mdImageLocation.value === 'appdata' ? 'appdata' : 'doc';
+        deps.applySettings();
+    });
+    els.mdImagePath.addEventListener('change', () => {
+        deps.getSettings().mdImagePath = els.mdImagePath.value === 'absolute' ? 'absolute' : 'relative';
+        deps.applySettings();
+    });
+    els.mdImageDir.addEventListener('input', () => {
+        deps.getSettings().mdImageDir = els.mdImageDir.value;
+        deps.applySettings();
+    });
     els.mdLineNumbers.addEventListener('change', () => {
         deps.getSettings().mdLineNumbers = els.mdLineNumbers.checked;
         deps.applySettings();

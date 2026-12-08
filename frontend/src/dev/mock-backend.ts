@@ -3518,6 +3518,7 @@ const mockBackend: any = {
     async GetDeveloperMode() { return !!window.__mockDevMode; },
     async SetDeveloperMode(on: any) { window.__mockDevMode = !!on; },
     async GetLogPath() { return 'C:\\Users\\dev\\AppData\\Roaming\\CandySweet\\CaDt-DataLens\\logs\\2026-11-09_13-00-00.txt'; },
+    async GetAppDataDir() { return 'C:\\Users\\dev\\AppData\\Roaming\\CandySweet\\CaDt-DataLens'; },
     async OpenLogDir() { window.__mockOpenLogDir = (window.__mockOpenLogDir || 0) + 1; },
     async CopyText(text: any) { window.__mockCopied = text; window.__mockClipboard = text; },
     async SaveDataURL(path: any) { window.__mockSaved = path; return path; },

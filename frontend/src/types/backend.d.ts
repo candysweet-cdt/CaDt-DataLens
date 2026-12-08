@@ -344,6 +344,8 @@ export interface Backend {
     /** @go GetIntegrationStatus() → (*IntegrationStatus, error) // 待补: IntegrationStatus */
     GetIntegrationStatus(): Promise<unknown>;
     GetLogPath(): Promise<string>;
+    /** @go GetAppDataDir() → string // 应用数据根目录（Markdown 粘贴图片落盘用） */
+    GetAppDataDir(): Promise<string>;
     GetOpenMode(): Promise<string>;
     /** @go GetPathInfo(path string) → (*PathInfo, error) // 待补: PathInfo */
     GetPathInfo(path: string): Promise<unknown>;

@@ -34,6 +34,8 @@ type LiveOptions = {
     renderHtml: (text: string) => string;
     parse: ParseLiveMarkdown;
     parseInline: ParseLiveMarkdown;
+    /** 剪贴板图片落盘：写入数据 URL，返回 Markdown 引用路径；失败返回 undefined（宿主负责提示） */
+    saveImage?: (dataUrl: string) => Promise<string | undefined>;
     afterRender: () => void;
 };
 
@@ -42,7 +44,7 @@ const lf = (text: string) => text.replace(/\r\n?/g, '\n');
 // 按整行范围改写的命令：作用域必须是普通文本块（非单元格 / 围栏语言区）
 const LINE_LEVEL_COMMANDS = new Set(['heading', 'blockquote', 'bullet-list', 'ordered-list', 'task-list', 'indent', 'outdent']);
 
-export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline, afterRender}: LiveOptions) {
+export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline, saveImage, afterRender}: LiveOptions) {
     const owner = body.ownerDocument;
     const scroller = body.parentElement;
     const session = ace.session;
@@ -650,16 +652,42 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     }
 
     function clipboard(event: ClipboardEvent) {
-        const span = selected();
-        if (!span || !event.clipboardData || composing) return;
+        if (!event.clipboardData || composing) return;
         if (event.type === 'paste') {
             event.preventDefault();
-            if (event.clipboardData.types.includes('text/plain')) replace(span, event.clipboardData.getData('text/plain'));
-        } else if (span.start !== span.end) {
-            event.preventDefault();
-            event.clipboardData.setData('text/plain', source.slice(span.start, span.end));
-            if (event.type === 'cut') replace(span, '');
+            if (ace.getReadOnly()) return;
+            // 剪贴板带图片时优先落盘插入（文本与图片并存以图片为准，Typora 同口径）；
+            // 文件读取与写盘异步进行，完成后在光标处插入引用
+            const imageItem = Array.from(event.clipboardData.items ?? [])
+                .find((item: any) => item.type.startsWith('image/'));
+            if (imageItem) {
+                if (!saveImage) return;
+                const file = imageItem.getAsFile();
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                    void Promise.resolve(saveImage(String(reader.result))).then(mdPath => {
+                        if (!mdPath || events.signal.aborted) return;
+                        const cursor = ace.getCursorPosition();
+                        const caret = markdownSourceOffset(source, cursor.row, cursor.column);
+                        const span = selected() ?? {start: caret, end: caret};
+                        runCommand('insert', '![图片](' + mdPath + ')', span);
+                    });
+                };
+                reader.readAsDataURL(file);
+                return;
+            }
+            const span = selected();
+            if (span && event.clipboardData.types.includes('text/plain')) {
+                replace(span, event.clipboardData.getData('text/plain'));
+            }
+            return;
         }
+        const span = selected();
+        if (!span || span.start === span.end) return;
+        event.preventDefault();
+        event.clipboardData.setData('text/plain', source.slice(span.start, span.end));
+        if (event.type === 'cut') replace(span, '');
     }
 
     function refresh() {

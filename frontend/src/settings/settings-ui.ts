@@ -77,6 +77,9 @@ type SettingsData = {
     mdLineNumbers: boolean;
     mdScrollSync: boolean;
     mdPreviewWidth: string;
+    mdImageLocation: string;
+    mdImagePath: string;
+    mdImageDir: string;
     aiFullscreenWidth: string;
     aiPanelSide: string;
     autoCheckUpdate: boolean;
@@ -475,6 +478,9 @@ function applySettings() {
     elsSettings.mdLineNumbers.checked = !!deps.settings.value.mdLineNumbers;
     elsSettings.mdScrollSync.checked = deps.settings.value.mdScrollSync !== false;
     elsSettings.mdPreviewWidth.value = String(deps.settings.value.mdPreviewWidth);
+    elsSettings.mdImageLocation.value = deps.settings.value.mdImageLocation === 'appdata' ? 'appdata' : 'doc';
+    elsSettings.mdImagePath.value = deps.settings.value.mdImagePath === 'absolute' ? 'absolute' : 'relative';
+    elsSettings.mdImageDir.value = String(deps.settings.value.mdImageDir ?? 'assets');
     elsSettings.autoCheckUpdate.checked = deps.settings.value.autoCheckUpdate !== false;
     if (elsSettings.treeExpand) elsSettings.treeExpand.value = deps.settings.value.treeExpandDefault;
     elsSettings.showBanners.checked = !!deps.settings.value.showBanners;

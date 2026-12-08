@@ -496,6 +496,7 @@ func (f *FS) MoveEntry(src, destDir, newName string) (string, error) {
 }
 
 // SaveDataURL 把 data URL（base64）解码后写入目标文件（PNG 导出等二进制落盘用）。
+// 目标父目录不存在时自动创建（Markdown 粘贴图片落盘到子目录 / AppData 用）。
 func (f *FS) SaveDataURL(path string, dataURL string) error {
 	const marker = "base64,"
 	idx := strings.Index(dataURL, marker)
@@ -504,6 +505,11 @@ func (f *FS) SaveDataURL(path string, dataURL string) error {
 	}
 	if idx < 0 {
 		return fmt.Errorf("无效的数据 URL")
+	}
+	if dir := filepath.Dir(path); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
 	}
 	raw, err := base64.StdEncoding.DecodeString(dataURL[idx+len(marker):])
 	if err != nil {

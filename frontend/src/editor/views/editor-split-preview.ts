@@ -10,6 +10,7 @@ import {imagePickPoint, formatColorHex, formatColorRgb} from '../tools/image-pic
 import {formatBytes} from '../../core/humanize.ts';
 import {classifyMarkdownLink, neutralizeLocalLinkTargets, resolveMarkdownLocalPath} from '../../core/render/markdown.ts';
 import {mountMarkdownLiveView} from './markdown-live-view.ts';
+import {markdownImageExtOf, markdownImageName, planMarkdownImageSave} from './markdown-image-paste.ts';
 
 // 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。
 interface SplitPreviewDeps {
@@ -180,6 +181,7 @@ function showMarkdownPreview(doc: any) {
             renderHtml: deps.renderMarkdownBlocksHtml,
             parse: text => deps.markdownRenderer.parse(text, {allowHtml: true}),
             parseInline: text => deps.markdownRenderer.parseInline(text, {allowHtml: true}),
+            saveImage: (dataUrl: string) => saveMarkdownImage(dataUrl),
             afterRender: () => {
                 neutralizeLocalLinkTargets(doc.previewBody);
                 deps.resolveMarkdownImages(doc);
@@ -189,6 +191,47 @@ function showMarkdownPreview(doc: any) {
         return;
     }
     renderMarkdownPreview(doc);
+}
+
+// —— Markdown 粘贴图片落盘（docs/unfinished-plans/markdown-live-edit-handoff.md）——
+// 位置与引用路径按设置（Markdown 预览页）：文档子目录 / AppData + 相对 / 绝对。
+// 保存失败（目录不可得 / 后端写盘失败）只提示不插入，编辑内容保持原状。
+async function saveMarkdownImage(dataUrl: string): Promise<string | undefined> {
+    const mime = /^data:(image\/[a-z0-9+.-]+);/i.exec(dataUrl)?.[1] || 'image/png';
+    const name = markdownImageName() + '.' + markdownImageExtOf(mime);
+    const settingsValue = deps.settings || {};
+    const wantsAppData = settingsValue.mdImageLocation === 'appdata' || !(deps.file && deps.file.path);
+    let appDataDir = '';
+    if (wantsAppData) {
+        try {
+            appDataDir = String(await deps.backend.GetAppDataDir() || '');
+        } catch (e) {
+            appDataDir = '';
+        }
+        if (!appDataDir) {
+            deps.flash('无法获取应用数据目录，图片未保存', true);
+            return;
+        }
+    }
+    const plan = planMarkdownImageSave({
+        location: wantsAppData ? 'appdata' : 'doc',
+        style: settingsValue.mdImagePath === 'absolute' ? 'absolute' : 'relative',
+        docPath: (deps.file && deps.file.path) || '',
+        appDataDir,
+        subdir: String(settingsValue.mdImageDir ?? 'assets'),
+        name,
+    });
+    if (!plan) {
+        deps.flash('图片保存位置不可用', true);
+        return;
+    }
+    try {
+        await deps.backend.SaveDataURL(plan.fsPath, dataUrl);
+    } catch (e) {
+        deps.flash('图片保存失败：' + (((e as Error)?.message) || e), true);
+        return;
+    }
+    return plan.mdPath;
 }
 
 function hideMarkdownPreview(doc: any) {
