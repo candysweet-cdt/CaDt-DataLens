@@ -59,9 +59,101 @@ export type PlanBundleDeps = {
     };
 };
 
+// ask_user 入参的严格形状校验（对齐 Claude Code 的 z.strictObject 口径）。
+//
+// 为什么要有这一层：弱模型会把 options 展开成 options_note / options_placeholder 这类
+// 未声明键，或把 header 写成 "header dynamics"（键名带空格）。归一化层（parseAskQuestions）
+// 按设计静默丢弃这些键，最后只剩一张「输入你的回答」卡片——模型拿不到任何反馈，于是连续
+// 重发同一畸形参数（2026-12-08 实测 meta/muse-ember-1.1:free 连发三次，用户被迫问「哪来的选项」）。
+// 这里在入口抛错，错误作为工具结果回注模型，让它当轮自纠；宽容归一化仍留给历史消息渲染。
+const ASK_USER_TOP_KEYS = new Set([
+    'questions', 'question', 'options', 'allow_custom', 'allowCustom', 'timeoutSec', 'timeoutAction',
+]);
+const ASK_QUESTION_KEYS = new Set([
+    'id', 'question', 'header', 'detail', 'options', 'multiSelect', 'multi_select', 'allow_custom', 'allowCustom',
+]);
+const ASK_SHAPE_HINT = '正确结构：{questions:[{question, header?, detail?, options?:[{label, description?, recommended?}], multiSelect?, allow_custom?}]}';
+
+function unknownKeysOf(record: any, allowed: Set<string>): string[] {
+    return Object.keys(record).filter((key) => !allowed.has(key));
+}
+
+function quotedList(keys: string[]): string {
+    return keys.map((key) => '`' + key + '`').join('、');
+}
+
+function assertAskUserInput(input: any): void {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        throw new Error('ask_user 的参数必须是对象。' + ASK_SHAPE_HINT);
+    }
+    const unknownTop = unknownKeysOf(input, ASK_USER_TOP_KEYS);
+    if (unknownTop.length) {
+        throw new Error('ask_user 收到未声明的参数 ' + quotedList(unknownTop) +
+            '（常见是 options 被写成 options_placeholder 一类）。' + ASK_SHAPE_HINT);
+    }
+    // 单题形态（{question, options}）归一化层兼容，这里只挑出题项字段做同一套核对。
+    const questions = Array.isArray(input.questions)
+        ? input.questions
+        : (typeof input.question === 'string' ? [{
+            id: input.id,
+            question: input.question,
+            header: input.header,
+            detail: input.detail,
+            options: input.options,
+            multiSelect: input.multiSelect,
+            allow_custom: input.allow_custom,
+            allowCustom: input.allowCustom,
+        }] : null);
+    if (!questions) {
+        throw new Error('ask_user 缺少 questions（或单题形态的 question）。' + ASK_SHAPE_HINT);
+    }
+    if (questions.length < 1 || questions.length > 8) {
+        throw new Error('ask_user 的 questions 必须是 1–8 题，当前 ' + questions.length + ' 题。');
+    }
+    questions.forEach((question: any, index: number) => {
+        const at = 'questions[' + index + ']';
+        if (!question || typeof question !== 'object' || Array.isArray(question)) {
+            throw new Error(at + ' 必须是对象。' + ASK_SHAPE_HINT);
+        }
+        const unknown = unknownKeysOf(question, ASK_QUESTION_KEYS);
+        if (unknown.length) {
+            throw new Error(at + ' 收到未声明的参数 ' + quotedList(unknown) +
+                '（常见是 header 被写成 "header dynamics" 这类带空格的键）。' + ASK_SHAPE_HINT);
+        }
+        if (typeof question.question !== 'string' || !question.question.trim()) {
+            throw new Error(at + '.question 必须是非空字符串。');
+        }
+        if (question.options === undefined) {
+            // 没有自定义入口又没选项 = 用户无从作答（归一化层会整题丢弃 → 又是空卡片）
+            if (question.allow_custom === false || question.allowCustom === false) {
+                throw new Error(at + '：allow_custom:false 时必须提供 options，否则用户没有可选项。');
+            }
+            return;
+        }
+        if (!Array.isArray(question.options)) {
+            throw new Error(at + '.options 必须是数组 [{label, description?, recommended?}]，收到 ' +
+                typeof question.options + '。');
+        }
+        if (question.options.length > 8) {
+            throw new Error(at + '.options 最多 8 项，当前 ' + question.options.length + ' 项。');
+        }
+        question.options.forEach((option: any, optionIndex: number) => {
+            const atOption = at + '.options[' + optionIndex + ']';
+            if (!option || typeof option !== 'object' || Array.isArray(option)) {
+                throw new Error(atOption + ' 必须是对象 {label, description?, recommended?}，不能是字符串。');
+            }
+            if (typeof option.label !== 'string' || !option.label.trim()) {
+                throw new Error(atOption + '.label 必须是非空字符串。');
+            }
+        });
+    });
+}
+
 export function createPlanToolHandlers(deps: PlanBundleDeps) {
     return {
         ask_user: async (input: any, ctx: any) => {
+            // 畸形参数在归一化层会被静默丢弃（只剩一张空选项卡）：先拒一次换来自纠机会。
+            assertAskUserInput(input);
             // 子代理提问（原语 6）：子代理没有用户 UI，问题转交父代理作答。
             // 判据：子会话不进 sessions 表且带 agentDepth——不能用「有 parentSessionId」，
             // 支线会话也是普通持久化会话（F 阶段）。

@@ -48,9 +48,54 @@ const pctx = (extra?: any) => Object.assign({session: {planMode: true}, stream: 
 
 test('ask_user：子会话（带 agentDepth 且不在 sessions 表）转交父代理', async () => {
     const {handlers, log} = make({inSessions: false});
-    assert.equal(await handlers.ask_user({}, {agentDepth: 1, session: {id: 'sub'}}), 'sub');
-    assert.equal(await handlers.ask_user({}, {agentDepth: 0, session: {id: 's1'}}), 'main');
+    const ask = {questions: [{question: '选哪个？', options: [{label: 'A'}, {label: 'B'}]}]};
+    assert.equal(await handlers.ask_user(ask, {agentDepth: 1, session: {id: 'sub'}}), 'sub');
+    assert.equal(await handlers.ask_user(ask, {agentDepth: 0, session: {id: 's1'}}), 'main');
     assert.deepEqual(log.subAsked.length, 1);
+});
+
+test('ask_user：畸形参数直接拒绝，不转交（未声明键 / options 被展开成 placeholder）', async () => {
+    const {handlers, log} = make({});
+    const ctx = {agentDepth: 0, session: {id: 's1'}};
+    // 真实样本（2026-12-08 meta/muse-ember-1.1:free）：options 被展开成 options_note 等
+    // 未声明键，header 键名还带了空格。归一化层会静默丢弃它们，只剩一个输入框。
+    await assert.rejects(() => handlers.ask_user({
+        questions: [{
+            id: 'cross_group_semantics',
+            question: '落点语义选哪种？',
+            'header dynamics': '跨分页落点',
+            options_note: 'placeholder',
+            options_placeholder: 'x',
+        }],
+    }, ctx), /header dynamics/);
+    assert.equal(log.asked.length, 0, '畸形参数不该进 ask 流程');
+});
+
+test('ask_user：options 类型不对 / 选项是字符串 / 空问题 / 空列表都拒绝', async () => {
+    const {handlers} = make({});
+    const ctx = {agentDepth: 0, session: {id: 's1'}};
+    await assert.rejects(() => handlers.ask_user({questions: [{question: 'q', options: 'A,B'}]}, ctx), /options 必须是数组/);
+    await assert.rejects(() => handlers.ask_user({questions: [{question: 'q', options: ['A', 'B']}]}, ctx), /不能是字符串/);
+    await assert.rejects(() => handlers.ask_user({questions: [{question: ''}]}, ctx), /question 必须是非空字符串/);
+    await assert.rejects(() => handlers.ask_user({}, ctx), /缺少 questions/);
+    await assert.rejects(() => handlers.ask_user({questions: []}, ctx), /1–8 题/);
+    // 没有选项又关掉自定义输入 = 用户无从作答（归一化会整题丢弃）
+    await assert.rejects(() => handlers.ask_user({
+        questions: [{question: '选哪个？', allow_custom: false}],
+    }, ctx), /必须提供 options/);
+});
+
+test('ask_user：合法输入放行——带选项 / 纯开放问题 / 单题形态', async () => {
+    const {handlers, log} = make({});
+    const ctx = {agentDepth: 0, session: {id: 's1'}};
+    assert.equal(await handlers.ask_user({
+        questions: [{question: '选哪个？', options: [{label: 'A'}, {label: 'B', recommended: true}]}],
+    }, ctx), 'main');
+    assert.equal(await handlers.ask_user({questions: [{question: '你怎么看？'}]}, ctx), 'main', '纯开放问题仍可省略 options');
+    assert.equal(await handlers.ask_user({
+        question: '选哪个？', options: [{label: 'A'}, {label: 'B'}],
+    }, ctx), 'main', '单题形态兼容');
+    assert.equal(log.asked.length, 3);
 });
 
 test('plan_mode：同态幂等；切换失败要报错', async () => {

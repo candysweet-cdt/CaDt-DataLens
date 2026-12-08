@@ -398,7 +398,7 @@ export const AI_TOOL_DEFS = {
                             detail: {type: 'string', description: 'Optional extra detail'},
                             options: {
                                 type: 'array',
-                                description: '0–8 options; with none, only the "type your own" option is shown',
+                                description: '2–8 options, each {label, description?, recommended?}; the panel always appends a "type your own" option. Omit options only for a genuinely open-ended question — a choice question without options leaves the user nothing to pick',
                                 items: {
                                     type: 'object',
                                     properties: {
