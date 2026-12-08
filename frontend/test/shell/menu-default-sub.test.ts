@@ -1,6 +1,7 @@
 // menu-default-sub.test.ts —— 主从菜单默认子项纯函数：
-// 父项声明 defaultSubKey + 子项 subId 后，点击主项直达「上次选过的子项」；
-// 没选过时用声明的初始默认（defaultSub），再没有就用第一个可用子项。
+// 父项**显式声明** defaultSubKey + 子项 subId 后，点击主项直达「上次选过的子项」；
+// 没选过时用声明的初始默认（defaultSub）。没声明 defaultSubKey 的父项一律返回 null
+// （点主项只展开子菜单，绝不兜底成「直达第一个子项」——「更多 / 新建」这类收纳容器靠这条）。
 // 存储经注入的 get/set 桩走，不碰真实 localStorage。
 
 import test from 'node:test';
@@ -47,15 +48,19 @@ test('记住的选择已失效（子项被删/改名）时回落初始默认', (
     assert.equal(resolveDefaultSub(PARENT, store)?.label, 'markdown文本');
 });
 
-test('没声明初始默认时用第一个可用子项', () => {
+test('声明了 defaultSubKey 但没给初始默认、也没记住时返回 null（不兜底首项）', () => {
     const parent = {...PARENT, defaultSub: undefined};
-    assert.equal(resolveDefaultSub(parent, memStore())?.label, '纯文本');
+    assert.equal(resolveDefaultSub(parent, memStore()), null);
 });
 
-test('没声明 defaultSubKey 时不读存储，只看初始默认/首项', () => {
-    const parent = {label: '复制', defaultSub: 'rich', submenu: PARENT.submenu};
+test('没声明 defaultSubKey 时不读存储，也不兜底——一律返回 null（点主项只展开）', () => {
+    // 收纳 / 动态容器（「更多」「新建」「临时文件」等）没声明 defaultSubKey：
+    // 即便子菜单里有可用子项、存储里也有残留键，也绝不能被兜底成「直达某一项」。
+    const parent = {label: '更多', submenu: PARENT.submenu};
     const store = memStore({[menuDefaultSubKey('md-preview-copy')]: 'plain'});
-    assert.equal(resolveDefaultSub(parent, store)?.label, '富文本');
+    assert.equal(resolveDefaultSub(parent, store), null);
+    // 声明了 defaultSub 但没声明 defaultSubKey，同样不生效（默认子项必须显式声明键）
+    assert.equal(resolveDefaultSub({label: '复制', defaultSub: 'rich', submenu: PARENT.submenu}, memStore()), null);
 });
 
 test('禁用的子项不作默认（记住的已禁用则回落）', () => {

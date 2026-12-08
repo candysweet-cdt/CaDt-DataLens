@@ -54,21 +54,24 @@ export function inSubmenuCone(px: any, py: any, anchorRect: any, subRect: any) {
 // —— 主从菜单默认子项（split-button 式「点主项直达上次选择」）——
 // 父项声明 defaultSubKey（稳定 id，如 'md-preview-copy'）并给子项标 subId 后：
 // 点击父项直接执行默认子项（上次在子菜单里选过的那项，存 localStorage 跨重启）；
-// 悬停仍照常展开子菜单换一项。没声明 defaultSubKey 的父项行为不变（点击只展开）。
+// 悬停仍照常展开子菜单换一项。
 // defaultSub 可给声明时的初始默认子项 id：用户从没选过时点主项就执行它，
 // 选过一次后以记住的为准（初始默认不再覆盖用户选择）。
+//
+// **只有显式声明了 defaultSubKey 的父项才有默认子项**（2026-12-08 作者拍板）：
+// 「更多」「新建」「临时文件」「结构化目录」这类收纳 / 动态容器是「展开看清单」的语义，
+// 点主项必须展开子菜单，绝不能被兜底成「直达第一个子项」。因此本函数不再回退
+// enabled[0]——没声明 defaultSubKey（或声明了但没匹配到子项）一律返回 null，点击只展开。
 export function resolveDefaultSub(parent: any, store?: {get: (key: string) => string | null}) {
     const subs = parent && parent.submenu;
-    if (!parent || !Array.isArray(subs) || !subs.length) return null;
+    if (!parent || !parent.defaultSubKey || !Array.isArray(subs) || !subs.length) return null;
     const enabled = subs.filter((s: any) => s && !s.sep && !s.heading && !s.disabled && typeof s.action === 'function');
     if (!enabled.length) return null;
     const byId = (id: any) => enabled.find((s: any) => s.subId != null && String(s.subId) === String(id)) || null;
-    if (parent.defaultSubKey) {
-        const read = store && typeof store.get === 'function' ? store.get : kvGet;
-        const remembered = byId(read(menuDefaultSubKey(parent.defaultSubKey)));
-        if (remembered) return remembered;
-    }
-    return byId(parent.defaultSub) || enabled[0];
+    const read = store && typeof store.get === 'function' ? store.get : kvGet;
+    const remembered = byId(read(menuDefaultSubKey(parent.defaultSubKey)));
+    if (remembered) return remembered;
+    return byId(parent.defaultSub);
 }
 
 // 在子菜单里选了哪项就记住哪项（仅当父项声明了 defaultSubKey 且子项标了 subId）。

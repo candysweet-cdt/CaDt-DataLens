@@ -136,10 +136,13 @@ function menuItems(kind: string) {
                     label: '复制路径',
                     icon: 'copy',
                     disabled: !hasPath,
+                    // 主从菜单默认子项：点「复制路径」直达上次选过的形式（首次默认完整路径），悬停展开可换。
+                    defaultSubKey: 'menu-bar-copy-path',
+                    defaultSub: 'full',
                     submenu: [
-                        {label: '复制完整路径', icon: 'copy', action: () => deps.copyText(deps.file().path, '路径')},
-                        {label: '复制所在目录', icon: 'copy', action: () => deps.copyText(deps.parentDirOf(deps.file().path), '目录路径')},
-                        {label: '复制文件名', icon: 'copy', action: () => deps.copyText(deps.file().name, '文件名')},
+                        {label: '复制完整路径', icon: 'copy', subId: 'full', action: () => deps.copyText(deps.file().path, '路径')},
+                        {label: '复制所在目录', icon: 'copy', subId: 'dir', action: () => deps.copyText(deps.parentDirOf(deps.file().path), '目录路径')},
+                        {label: '复制文件名', icon: 'copy', subId: 'name', action: () => deps.copyText(deps.file().name, '文件名')},
                     ],
                 },
                 {sep: true},
