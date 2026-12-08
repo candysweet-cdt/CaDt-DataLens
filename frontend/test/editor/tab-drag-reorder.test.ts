@@ -78,6 +78,35 @@ test('每个标签条挂内核，重建 DOM 前统一销毁旧实例', () => {
         '重建前必须先销毁内核（旧实例挂在脱离节点上会泄漏 document 监听）');
 });
 
+test('跨分页拖动：源条建立 session，其它标签条参与外部拖动判定', () => {
+    const mount = between('function mountTabReorder', 'const SPLIT_MAX_DEPTH');
+    assert.ok(mount.includes('tabDragSession = {docId: dragTabId, gid, span}'),
+        'dragstart 要建立跨分页拖动会话（记录源 gid 与标签宽度）');
+    assert.ok(mount.includes("entry.handle.acceptExternalDrag(String(rawId), span)"),
+        'dragstart 要让其它标签条进入外部拖动模式');
+    assert.ok(mount.includes('tabDragSession = null'), 'dragend 要清掉会话');
+    assert.ok(mount.includes('entry.handle.releaseExternalDrag()'), 'dragend 要释放所有外部拖动状态');
+    assert.ok(mount.includes('onExternalDrop'), '目标条要有外部 drop 回调');
+    assert.ok(mount.includes('moveTabAcrossGroups(gid, docIdOf(externalId), docIdOf(targetId), before)'),
+        '外部 drop 要走跨组移动');
+    // tabReorders 现在存 {gid, handle}，buildGroup 挂内核时带 gid
+    assert.ok(src.includes('tabReorders.push({gid, handle})'), 'tabReorders 要记录 gid（外部分支要跳过源条自己）');
+    assert.ok(src.includes('for (const entry of tabReorders) entry.handle.destroy()'), 'disposeTabReorders 要遍历新结构');
+});
+
+test('跨组移动：先移除源组（唯一标签时关闭分页栏）再插入目标组，焦点跟随被拖标签', () => {
+    const move = between('function moveTabAcrossGroups', 'function renderTabs()');
+    assert.ok(move.includes('src.docIds = src.docIds.filter((id: any) => id !== srcId)'), '先从源组移除');
+    assert.ok(move.includes('removeGroupIfEmpty(src.id)'), '源组空了要关闭分页栏（removeGroupIfEmpty 收拢 splitRoot）');
+    assert.ok(move.includes('dest.docIds.splice(ti < 0 ? dest.docIds.length : (before ? ti : ti + 1), 0, srcId)'),
+        '目标组按 targetId 前/后精确插入，找不到目标时追加末尾');
+    assert.ok(move.includes('dest.activeId = srcId') && move.includes('focusedGroupId = dest.id'),
+        '焦点与激活标签跟随被拖标签');
+    assert.ok(move.indexOf('renderTabs()') >= 0 && move.indexOf('activateDoc(doc)') > move.indexOf('renderTabs()'),
+        'activateDoc 在 renderTabs 之后（与 moveDocToGroup 一致）');
+    assert.ok(move.includes('if (!src || !dest || src.id === dest.id) return'), '同组或找不到组时不动');
+});
+
 test('跨区拖出分栏仍由 wireHostDnd 接管，不依赖标签自身的 drop', () => {
     const host = between('function wireHostDnd', 'function showSplitMask');
     assert.ok(host.includes("host.addEventListener('dragover'") && host.includes('dragTabId === null'),

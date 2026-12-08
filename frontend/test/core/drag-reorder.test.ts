@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {computeDropTarget, computeShifts} from '../../src/core/ui/drag-reorder.ts';
+import {computeDropTarget, computeShifts, computeInsertShifts} from '../../src/core/ui/drag-reorder.ts';
 
 const src = readFileSync(fileURLToPath(new URL('../../src/core/ui/drag-reorder.ts', import.meta.url)), 'utf8');
 
@@ -131,6 +131,43 @@ test('让位/插入线两种模式各自暴露给样式：data-drag-mode 只活�
     assert.ok(src.includes("container.setAttribute('data-drag-mode', mode)"), '起拖时把模式挂到容器上供 CSS 区分');
     assert.ok(src.includes("container.removeAttribute('data-drag-mode')"), '收尾要清掉，避免下一次拖动沿用旧模式');
     assert.ok(src.includes('mode = \'shift\''), '默认让位模式：拖动项隐藏、后面的项平移补位');
+});
+
+test('外部拖动插入让位：插入点及其之后整体右移 span + gap', () => {
+    const rects = [row('a', 0), row('b', 10), row('c', 20)];
+    // 插到首项之前：全部右移
+    assert.deepEqual(computeInsertShifts(rects, 0, 12), [
+        {id: 'a', delta: 12}, {id: 'b', delta: 12}, {id: 'c', delta: 12},
+    ]);
+    // 插到中间：只有 b / c 右移
+    assert.deepEqual(computeInsertShifts(rects, 1, 12), [
+        {id: 'b', delta: 12}, {id: 'c', delta: 12},
+    ]);
+    // 插到末尾：无位移（没有项需要让位）
+    assert.deepEqual(computeInsertShifts(rects, 3, 12), []);
+    // 空列表：无位移
+    assert.deepEqual(computeInsertShifts([], 0, 12), []);
+});
+
+test('外部拖动插入让位：不等高列表仍按 span + 中位 gap 整体右移', () => {
+    const rects = [row('head', 0, 28), row('card', 36, 90)];
+    // gap = 8，span = 100 → 让位量 108
+    assert.deepEqual(computeInsertShifts(rects, 1, 100), [{id: 'card', delta: 108}]);
+    // 插到最前：两项都右移
+    assert.deepEqual(computeInsertShifts(rects, 0, 100), [
+        {id: 'head', delta: 108}, {id: 'card', delta: 108},
+    ]);
+});
+
+test('跨容器拖动：acceptExternalDrag / releaseExternalDrag / onExternalDrop 三件套', () => {
+    assert.ok(src.includes('acceptExternalDrag'), '句柄要暴露 acceptExternalDrag（让目标容器参与外部拖动）');
+    assert.ok(src.includes('releaseExternalDrag'), '句柄要暴露 releaseExternalDrag（dragend 时清理）');
+    assert.ok(src.includes('onExternalDrop'), '选项要支持 onExternalDrop 回调');
+    assert.ok(src.includes('externalId') && src.includes('externalSpan'), '外部拖动状态要有独立变量');
+    assert.ok(src.includes('computeInsertShifts'), '外部拖动的让位走 computeInsertShifts');
+    const cleanup = src.slice(src.indexOf('function cleanup()'), src.indexOf('function releaseExternalDrag'));
+    assert.equal(/\bexternalId\s*=/.test(cleanup), false, 'cleanup 只清本容器发起的拖动，外部状态由 releaseExternalDrag 管');
+    assert.ok(src.includes('releaseExternalDrag();'), 'handleDrop 的外部分支要调用 releaseExternalDrag');
 });
 
 test('拖影用克隆节点：原位可以隐藏，手上那份保持可见（半透明）', () => {

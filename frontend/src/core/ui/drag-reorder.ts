@@ -47,6 +47,12 @@ export interface DragReorderOptions {
      */
     spanOf?: (draggedId: string) => number;
     onDrop: (draggedId: string, targetId: string, before: boolean) => void;
+    /**
+     * 外部拖动（由别的容器发起）落到本容器时的回调。
+     * 宿主调用 acceptExternalDrag(id, span) 让本容器参与一条外部拖动会话；
+     * drop 时若指针在本容器内且有落点，调用此回调（draggedId = 外部 id）。
+     */
+    onExternalDrop?: (externalId: string, targetId: string, before: boolean) => void;
     onDragStart?: (id: string, el: HTMLElement, event: DragEvent) => void;
     /** 每次 dragover（含自动滚动的重算）后回调；宿主可在这里 stopPropagation 挡住外层落区。 */
     onDragOver?: (event: DragEvent, target: DragDropTarget | null) => void;
@@ -63,6 +69,13 @@ export interface DragReorderOptions {
 
 export interface DragReorderHandle {
     isDragging: () => boolean;
+    /**
+     * 接受一条由别的容器发起的拖动：id = 外部拖动项 id，span = 该项在让位里占的尺寸。
+     * 调用后本容器会参与 dragover/drop 判定，并把插入点之后的项让位。
+     */
+    acceptExternalDrag: (id: string, span: number) => void;
+    /** 清理外部拖动状态（dragend 时由源容器调用）。 */
+    releaseExternalDrag: () => void;
     /** 重建 DOM 后补一次 draggable 属性（内核也有 MutationObserver，通常不需要手动调）。 */
     refresh: () => void;
     destroy: () => void;
@@ -145,6 +158,24 @@ export function computeShifts(
     return out;
 }
 
+/**
+ * 外部拖动的插入让位：容器内没有拖动项（本次拖动由别的容器发起），只需把插入点及其
+ * 之后的项整体右移一个槽位（span + gap）。与 computeShifts 的让位视觉一致，但不涉及
+ * 「拖动项原位」——它本来就不在本容器里。
+ */
+export function computeInsertShifts(
+    rects: readonly DragAxisRect[],
+    insertIndex: number,
+    span: number,
+): DragShift[] {
+    if (!rects.length || insertIndex >= rects.length) return [];
+    const gap = uniformGap(rects);
+    const delta = span + gap;
+    const out: DragShift[] = [];
+    for (let i = insertIndex; i < rects.length; i += 1) out.push({id: rects[i].id, delta});
+    return out;
+}
+
 export function createDragReorder(options: DragReorderOptions): DragReorderHandle {
     const {
         container,
@@ -180,6 +211,9 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
     const shifted = new Set<HTMLElement>();
     let indicatedEl: HTMLElement | null = null;
     let destroyed = false;
+    // 外部拖动：本次拖动由别的容器发起，本容器只作为落点参与判定
+    let externalId = '';
+    let externalSpan = 0;
 
     function itemOf(node: EventTarget | null): HTMLElement | null {
         if (!(node instanceof Element)) return null;
@@ -263,7 +297,9 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
             }
             return;
         }
-        const desired = target ? computeShifts(rects, draggingId, target, draggedSpan) : [];
+        const desired = target ? (draggingId
+            ? computeShifts(rects, draggingId, target, draggedSpan)
+            : computeInsertShifts(rects, externalInsertIndex(target), externalSpan)) : [];
         const byId = new Map(desired.map((item) => [item.id, item.delta]));
         for (const [el, id] of collectItems()) {
             const delta = byId.get(id);
@@ -288,6 +324,13 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         if (same) return;
         target = next;
         renderShifts();
+    }
+
+    // 外部拖动：落点 → 本容器内应插入的下标（0..rects.length）
+    function externalInsertIndex(hit: DragDropTarget): number {
+        const idx = rects.findIndex((rect) => rect.id === hit.targetId);
+        if (idx < 0) return rects.length;
+        return hit.before ? idx : idx + 1;
     }
 
     function updateTarget(clientX: number, clientY: number): void {
@@ -356,6 +399,16 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         if (id) onDragEnd?.(id, wasDropped);
     }
 
+    function releaseExternalDrag(): void {
+        if (!externalId) return;
+        externalId = '';
+        externalSpan = 0;
+        cancelScroll();
+        clearShifts();
+        target = null;
+        rects = [];
+    }
+
     function handleDragStart(event: DragEvent): void {
         if (destroyed || draggingId) return;
         if (ignoreSelector && event.target instanceof Element && event.target.closest(ignoreSelector)) return;
@@ -414,9 +467,11 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
     }
 
     function handleDragOver(event: DragEvent): void {
-        if (destroyed || !draggingId) return;
+        if (destroyed) return;
+        const external = !draggingId && !!externalId;
+        if (!draggingId && !externalId) return;
         const next = computeDropTarget(rects, draggingId, contentPointer(event.clientX, event.clientY));
-        const rejected = !!(next && options.canDrop && !options.canDrop(draggingId, next.targetId, next.before));
+        const rejected = !!(next && draggingId && options.canDrop && !options.canDrop(draggingId, next.targetId, next.before));
         if (rejected) {
             // 明确不允许的落点（如跨车道）：保留禁止光标，这是有意义的反馈
             if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
@@ -426,7 +481,18 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
             event.preventDefault();
             if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
         }
-        updateTarget(event.clientX, event.clientY);
+        if (external) {
+            // 外部拖动：computeDropTarget 不排除外部 id（它不在 rects 里），直接用
+            const hit = next;
+            const same = (!hit && !target) || (!!hit && !!target &&
+                hit.targetId === target.targetId && hit.before === target.before);
+            if (!same) {
+                target = hit;
+                renderShifts();
+            }
+        } else {
+            updateTarget(event.clientX, event.clientY);
+        }
         if (autoScroll) {
             scrollDir = edgeSpeed(axis === 'x' ? event.clientX : event.clientY);
             if (scrollDir) ensureScroll();
@@ -445,7 +511,22 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
     }
 
     function handleDrop(event: DragEvent): void {
-        if (destroyed || !draggingId) return;
+        if (destroyed) return;
+        if (!draggingId && externalId) {
+            // 外部拖动落到本容器
+            const hit = target || computeDropTarget(rects, '', contentPointer(event.clientX, event.clientY));
+            if (hit) {
+                event.preventDefault();
+                try {
+                    options.onExternalDrop?.(externalId, hit.targetId, hit.before);
+                } catch (err) {
+                    console.warn('drag-reorder: onExternalDrop 回调失败', err);
+                }
+            }
+            releaseExternalDrag();
+            return;
+        }
+        if (!draggingId) return;
         const id = draggingId;
         let hit = target;
         if (!hit) {
@@ -500,6 +581,16 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
 
     return {
         isDragging: () => !!draggingId,
+        acceptExternalDrag(id: string, span: number) {
+            if (destroyed || draggingId) return;
+            if (!id) return;
+            externalId = id;
+            externalSpan = Number(span) || 0;
+            clearShifts();
+            measure();
+            // 外部项不在本容器里：computeDropTarget 不排除它，天然按指针位置判定
+        },
+        releaseExternalDrag,
         refresh: syncDraggable,
         destroy() {
             if (destroyed) return;

@@ -219,11 +219,15 @@ let dragTabId: any = null;
 let dragTabGroupId: any = null;
 let dropZone: any = null;
 // 每个标签条一个排序内核实例；renderEditorLayout 重建 DOM 时统一销毁（旧实例挂在脱离节点上会泄漏）。
-let tabReorders: DragReorderHandle[] = [];
+let tabReorders: Array<{gid: any; handle: DragReorderHandle}> = [];
+// 跨分页拖动会话：源条 dragstart 建立，源条 dragend 释放。
+// 目标条通过 acceptExternalDrag 拿到 {docId, span}，按指针位置参与落点判定。
+let tabDragSession: {docId: any; gid: any; span: number} | null = null;
 
 function disposeTabReorders() {
-    for (const handle of tabReorders) handle.destroy();
+    for (const entry of tabReorders) entry.handle.destroy();
     tabReorders = [];
+    tabDragSession = null;
 }
 
 // 组内排序：内核起拖时快照标签几何，drop 只消费记录的意图，不再读被让位动画推开的实时 rect。
@@ -234,7 +238,7 @@ function mountTabReorder(strip: any, gid: any, g: any) {
         const found = deps.docs.find((doc: any) => String(doc.id) === rawId);
         return found ? found.id : rawId;
     };
-    tabReorders.push(createDragReorder({
+    const handle = createDragReorder({
         container: strip,
         itemSelector: '.tab[data-doc-id]',
         axis: 'x',
@@ -245,6 +249,13 @@ function mountTabReorder(strip: any, gid: any, g: any) {
             dragTabGroupId = gid;
             hideSplitMask();
             dropZone = null;
+            // 跨分页拖动会话：让其它标签条也参与落点判定（外部拖动模式）
+            const srcTab = strip.querySelector('.tab[data-doc-id="' + rawId + '"]') as HTMLElement | null;
+            const span = srcTab ? srcTab.getBoundingClientRect().width : 0;
+            tabDragSession = {docId: dragTabId, gid, span};
+            for (const entry of tabReorders) {
+                if (entry.gid !== gid) entry.handle.acceptExternalDrag(String(rawId), span);
+            }
         },
         onDragOver: (event: DragEvent) => {
             // 标签条上的拖动只排序：挡住 host 的分栏落区，避免同时闪出分栏遮罩
@@ -254,13 +265,20 @@ function mountTabReorder(strip: any, gid: any, g: any) {
             // 内核先收尾再重建标签条：moveTabInGroup → renderTabs 会销毁当前实例
             queueMicrotask(() => moveTabInGroup(gid, docIdOf(draggedId), docIdOf(targetId), before));
         },
+        onExternalDrop: (externalId: string, targetId: string, before: boolean) => {
+            // 跨分页落点：目标条内核先收尾（releaseExternalDrag），再重建标签条
+            queueMicrotask(() => moveTabAcrossGroups(gid, docIdOf(externalId), docIdOf(targetId), before));
+        },
         onDragEnd: () => {
             dragTabId = null;
             dragTabGroupId = null;
             hideSplitMask();
             dropZone = null;
+            tabDragSession = null;
+            for (const entry of tabReorders) entry.handle.releaseExternalDrag();
         },
-    }));
+    });
+    tabReorders.push({gid, handle});
 }
 const SPLIT_MAX_DEPTH = 3;
 const SPLIT_MIN_W = 240;
@@ -519,6 +537,27 @@ function moveTabInGroup(gid: any, srcId: any, targetId: any, before: any) {
     const idx = g.docIds.indexOf(targetId);
     g.docIds.splice(before ? idx : idx + 1, 0, srcId);
     renderTabs();
+}
+
+// 跨分页拖动：把 srcId 从源组移到 destGid，按 targetId 前/后精确插入。
+// 源组若只剩这一个标签，removeGroupIfEmpty 会移除空组并让 splitRoot 收拢（分页栏关闭）。
+// 焦点与激活跟随被拖标签（与 moveDocToGroup 一致）。
+function moveTabAcrossGroups(destGid: any, srcId: any, targetId: any, before: any) {
+    const doc = deps.docs.find((d: any) => d && d.id === srcId);
+    if (!doc) return;
+    const src = groupOfDoc(srcId);
+    const dest = groupById(destGid);
+    if (!src || !dest || src.id === dest.id) return;
+    src.docIds = src.docIds.filter((id: any) => id !== srcId);
+    if (src.activeId === srcId) src.activeId = src.docIds[0] || null;
+    // 唯一标签被拖走：源分页栏直接关闭（空组移除 + splitRoot 收拢）
+    removeGroupIfEmpty(src.id);
+    const ti = dest.docIds.indexOf(targetId);
+    dest.docIds.splice(ti < 0 ? dest.docIds.length : (before ? ti : ti + 1), 0, srcId);
+    dest.activeId = srcId;
+    focusedGroupId = dest.id;
+    renderTabs();
+    activateDoc(doc);
 }
 
 // ---- app_control 分组动作（完整分组操作）：返回 {ok, ...} 或 {ok:false, error} ----

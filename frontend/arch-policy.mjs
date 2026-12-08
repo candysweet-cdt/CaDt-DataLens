@@ -251,7 +251,7 @@ export const SERVICE_TARGETS = [
     },
     {
         file: 'editor/editor-groups.ts',
-        mutable: 18,
+        mutable: 19,
         decision: 'planned',
         note: '【2026-12-02 判定：该服务化，但只限「分组树三件套 + groupSeq」】'
             + 'editorGroups / splitRoot / focusedGroupId / groupSeq 四个状态共享同一生命周期，'
@@ -259,7 +259,10 @@ export const SERVICE_TARGETS = [
             + '**写** setFocusedGroupId / setSplitRoot，bridge 的 9 个视图经 addDocToFocusedGroup 写 docIds；'
             + '且分组被序列化进会话（跨 DOM 生命周期）。另 11 个是拖拽/定位/rAF 等视图运行期状态，'
             + '零外部消费者，属 exempt。'
-            + '数字由 26 修正为 18：原缩进口径把 8 个模块级函数的局部 let 算进来了（改用 TS AST 计数）。',
+            + '数字由 26 修正为 18：原缩进口径把 8 个模块级函数的局部 let 算进来了（改用 TS AST 计数）。'
+            + '18 → 19（2026-12-09）：+tabDragSession——跨分页拖动会话（源 gid + 标签宽度），'
+            + '源条 dragstart 建立、dragend 释放，目标条通过 acceptExternalDrag 拿到 id/span 参与落点判定；'
+            + '与 dragTabId / dragTabGroupId 同属拖拽运行期状态，零外部消费者，随 disposeTabReorders 一起清。',
     },
     {
         file: 'bridge/memo/bridge-memo-view.ts',
