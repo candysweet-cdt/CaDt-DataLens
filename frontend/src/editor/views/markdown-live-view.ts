@@ -2,7 +2,7 @@
 // 浏览器负责选区和组字，Ace 会话负责原文、变更通知及撤销历史。
 import {markdownSourceChange, markdownSourceOffset, markdownSourcePosition, markdownSourceSpans, type SourceSpan} from './markdown-live-source.ts';
 import {projectMarkdownLiveBlock, projectMarkdownLiveCell, type ParseLiveMarkdown} from './markdown-live-format.ts';
-import {buildMarkdownLiveDom, markdownLiveCaretPoint, markdownLiveDomOffset, revealMarkdownLiveCaret, revealMarkdownLiveSyntax, type LiveCaretPoint} from './markdown-live-dom.ts';
+import {buildMarkdownLiveDom, markdownLiveCaretPoint, markdownLiveDomOffset, normalizeLiveWhitespace, revealMarkdownLiveCaret, revealMarkdownLiveSyntax, type LiveCaretPoint} from './markdown-live-dom.ts';
 import {markdownTableCellChange} from './markdown-live-table-source.ts';
 import {mapMarkdownLiveTable, updateMarkdownLiveTable, type MarkdownLiveCell} from './markdown-live-table.ts';
 import {applyLiveCommand, insertParagraphAround} from './markdown-live-commands.ts';
@@ -11,16 +11,18 @@ import {parseMarkdownFence, parseMathBlock, type MarkdownFence, type MathBlock} 
 type LiveBlock = SourceSpan & {
     element: HTMLElement;
     kind?: string;
+    /** 原始 HTML 块（html_block）：不投影，悬停提示类型，点击进代码块式源码编辑。 */
+    html?: boolean;
     table?: MarkdownLiveCell[][];
     preview?: {raw: string; children: Node[]};
     fence?: MarkdownFence;
     math?: MathBlock;
 };
-// 代码围栏 / 公式块的专用编辑区：code 为可编辑正文，lang 为语言信息串（仅围栏），
+// 代码围栏 / 公式块 / HTML 块的专用编辑区：code 为可编辑正文，lang 为语言信息串（仅围栏），
 // preview 为公式块的 KaTeX 独立预览区（不参与光标与选区映射）。
 type ActiveFence = {
     zone: 'code' | 'lang';
-    kind: 'fence' | 'math';
+    kind: 'fence' | 'math' | 'html';
     block: LiveBlock;
     code: HTMLElement;
     lang?: HTMLElement;
@@ -85,6 +87,8 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         source = lf(session.getValue());
         const template = owner.createElement('template');
         template.innerHTML = renderHtml(source);
+        // plaintext-only 宿主被引擎强制 pre-wrap，渲染 HTML 的块间换行会变成幽灵空行，进 DOM 前先清洗。
+        normalizeLiveWhitespace(template.content);
         const rendered = Array.from(template.content.children).filter((el): el is HTMLElement =>
             el instanceof HTMLElement && el.matches('.md-block[data-md-start][data-md-end]'));
         blocks = markdownSourceSpans(source, rendered.map(el => ({
@@ -112,6 +116,10 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
                 const raw = source.slice(start, end);
                 entry.fence = parseMarkdownFence(raw, start);
                 if (!entry.fence) entry.math = parseMathBlock(raw, start);
+                if (!entry.fence && !entry.math && parse(raw)[0]?.type === 'html_block') {
+                    entry.html = true;
+                    element.classList.add('md-live-html');
+                }
             }
             if (!entry.table) formatBlock(entry, true);
             return entry;
@@ -149,6 +157,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     function paintActive(block: LiveBlock) {
         if (block.fence) return paintFence(block, block.fence);
         if (block.math) return paintMath(block, block.math);
+        if (block.html) return paintHtml(block);
         if (formatBlock(block)) return;
         const raw = source.slice(block.start, block.end);
         block.kind = undefined;
@@ -214,8 +223,37 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         };
     }
 
+    /** HTML 块（Typora 式）：整块源码进代码块式编辑区，类型标签固定为 HTML，不可编辑。 */
+    function paintHtml(block: LiveBlock) {
+        const wrap = owner.createElement('div');
+        wrap.className = 'md-live-fence';
+        const bar = owner.createElement('div');
+        bar.className = 'md-live-fence-bar';
+        const label = owner.createElement('span');
+        label.className = 'md-live-fence-label';
+        label.textContent = 'HTML';
+        const code = owner.createElement('pre');
+        code.className = 'md-live-fence-code';
+        code.contentEditable = ace.getReadOnly() ? 'false' : 'plaintext-only';
+        code.spellcheck = false;
+        code.textContent = source.slice(block.start, block.end);
+        bar.append(label);
+        wrap.append(bar, code);
+        block.element.classList.remove('md-live-source');
+        block.element.replaceChildren(wrap);
+        activeFence = {
+            zone: 'code', kind: 'html', block, code,
+            body: {start: block.start, end: block.end},
+        };
+    }
+
     /** 源码在快速路径内变化后，只刷新专用编辑区的文本与预览，不重建 DOM（保持组字与焦点稳定）。 */
     function repaintActive(block: LiveBlock) {
+        if (activeFence?.kind === 'html' && activeFence.block === block) {
+            activeFence.body = {start: block.start, end: block.end};
+            activeFence.code.textContent = source.slice(block.start, block.end);
+            return;
+        }
         if (block.fence) {
             const fence = parseMarkdownFence(source.slice(block.start, block.end), block.start);
             if (fence) {
@@ -312,6 +350,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         const template = owner.createElement('template');
         const documentContext = source.slice(cell.source.start, cell.source.end).includes('[');
         template.innerHTML = renderHtml(documentContext ? source : source.slice(block.start, block.end));
+        normalizeLiveWhitespace(template.content);
         // 引用链接和图片可能在其他块中定义，交还给全文渲染器解析。
         const row = markdownSourcePosition(source, block.start).row;
         const root = documentContext ? template.content.querySelector(`.md-block[data-md-start="${row}"]`) : template.content;

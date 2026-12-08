@@ -2296,6 +2296,39 @@ body.csv-col-resizing .csv-table * {
     min-height: 1.6em;
 }
 .md-live .md-live-math-preview { padding: .55em .7em; overflow-x: auto; }
+/* HTML 块（Typora 式交互）：悬停提示块边界与类型，点击进入代码块式源码编辑。
+   块间换行空白由 markdown-live-dom 的 normalizeLiveWhitespace 清洗——
+   plaintext-only 宿主被引擎强制 pre-wrap，CSS 压不住，只能改 DOM。 */
+.md-live .md-live-html {
+    display: block;
+    position: relative;
+    border-radius: var(--r-xs);
+}
+.md-live .md-live-html:hover { background: var(--hover); }
+.md-live .md-live-html::after {
+    content: 'HTML';
+    position: absolute;
+    top: 3px;
+    right: 5px;
+    padding: 0 5px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-xs);
+    background: var(--surface-2, var(--surface-1));
+    color: var(--muted);
+    font-family: var(--ui-font);
+    font-size: var(--fs-11);
+    line-height: 1.7;
+    opacity: 0;
+    pointer-events: none;
+}
+.md-live .md-live-html:hover::after { opacity: 1; }
+.md-live .md-live-html.md-live-active::after { display: none; }
+/* HTML 源码编辑区顶部的固定类型标签（不可编辑） */
+.md-live .md-live-fence-label {
+    font-family: var(--editor-font-family, monospace);
+    color: var(--muted);
+    white-space: pre;
+}
 /* 单标签页分屏：左源码 / 右预览，中间分隔条可拖动 */
 .vp-split-divider {
     position: absolute;

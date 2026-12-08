@@ -81,3 +81,59 @@ export function revealMarkdownLiveCaret(scroller: HTMLElement, point: LiveCaretP
     if (bounds.top < top) scroller.scrollTop -= top - bounds.top;
     else if (bounds.bottom > bottom) scroller.scrollTop += bounds.bottom - bottom;
 }
+
+const TEXT_NODE = 3;
+const ELEMENT_NODE = 1;
+// pre/code/textarea 的空白有语义，整棵子树不动。
+const WHITESPACE_KEEP_TAGS = new Set(['PRE', 'CODE', 'TEXTAREA']);
+// CSS white-space:normal 语义下的块级盒（表单/表格族也在此列）。
+const BLOCK_TAGS = new Set([
+    'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DETAILS', 'DIALOG', 'DIV', 'DL', 'DT', 'DD',
+    'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+    'HEADER', 'HGROUP', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION',
+    'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL',
+]);
+
+/**
+ * 按 white-space:normal 语义清洗渲染 HTML 的空白文本节点。
+ * plaintext-only 编辑宿主会被引擎强制成 pre-wrap（内联样式与 !important 都压不过），
+ * 渲染 HTML 里标签间的换行会渲染成幽灵空行；CSS 修正不了，只能在 DOM 层去掉不可见空白。
+ * 规则：贴着块边界的纯空白节点删除（匿名块行首/行尾的空白在 normal 语义下被裁掉）；
+ * 两个行内兄弟之间的空白是词间空格，压成单个空格；文本节点里的空白串折叠成一个空格
+ * （NBSP 等不可折叠空白保留）。pre/code/textarea 子树不动。
+ */
+export function normalizeLiveWhitespace(root: Node): void {
+    for (const node of Array.from(root.childNodes)) {
+        if (node.nodeType === TEXT_NODE) {
+            const text = node.textContent ?? '';
+            if (!text) continue;
+            const parent = node.parentElement;
+            if (parent && WHITESPACE_KEEP_TAGS.has(parent.tagName.toUpperCase())) continue;
+            if (!/[^ \t\r\n\f\v]/.test(text)) {
+                if (parent && (blockEdge(parent, node, -1) || blockEdge(parent, node, 1))) node.remove();
+                else node.textContent = ' ';
+            } else if (/[\n\t\r\f\v]| {2,}/.test(text)) {
+                node.textContent = text.replace(/[ \t\r\n\f\v]+/g, ' ');
+            }
+        } else if (node.nodeType === ELEMENT_NODE) {
+            const tag = (node as Element).tagName?.toUpperCase();
+            if (!tag || !WHITESPACE_KEEP_TAGS.has(tag)) normalizeLiveWhitespace(node);
+        }
+    }
+}
+
+// 向 dir 越过连续的纯空白文本节点找第一个实质兄弟：块级元素，或块级容器的边界，
+// 都算「块边界」。纯空白只要贴着块边界就不可见，两个行内兄弟之间的空白才渲染成空格。
+function blockEdge(parent: Node, node: ChildNode, dir: -1 | 1): boolean {
+    const siblings = Array.from(parent.childNodes);
+    let i = siblings.indexOf(node) + dir;
+    while (i >= 0 && i < siblings.length) {
+        const sibling = siblings[i];
+        if (sibling.nodeType === TEXT_NODE && !/[^ \t\r\n\f\v]/.test(sibling.textContent ?? '')) {
+            i += dir;
+            continue;
+        }
+        return sibling.nodeType === ELEMENT_NODE && BLOCK_TAGS.has((sibling as Element).tagName.toUpperCase());
+    }
+    return BLOCK_TAGS.has((parent as Element).tagName.toUpperCase());
+}

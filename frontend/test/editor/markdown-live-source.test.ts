@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import MarkdownIt from 'markdown-it';
 import markdownItKatex from '@vscode/markdown-it-katex';
-import {revealMarkdownLiveSyntax} from '../../src/editor/views/markdown-live-dom.ts';
+import {revealMarkdownLiveSyntax, normalizeLiveWhitespace} from '../../src/editor/views/markdown-live-dom.ts';
 import {markdownSourceChange, markdownSourceOffset, markdownSourcePosition, markdownSourceSpans} from '../../src/editor/views/markdown-live-source.ts';
 import {projectMarkdownLiveBlock, projectMarkdownLiveCell, type LiveMarkdownNode} from '../../src/editor/views/markdown-live-format.ts';
 import {markdownTableCellChange, markdownTableCellRows} from '../../src/editor/views/markdown-live-table-source.ts';
@@ -214,4 +214,89 @@ test('省略行首竖线时首格仍可输入 Markdown 块标记', () => {
             assert.equal(tokens.filter(token => token.type === 'tr_open').length, 2, result);
         }
     }
+});
+
+// —— normalizeLiveWhitespace：最小 DOM 桩（nodeType 3/1、childNodes、parentElement、remove） ——
+type FakeNode = {
+    nodeType: number;
+    tagName?: string;
+    textContent: string;
+    childNodes: FakeNode[];
+    parentElement: FakeNode | null;
+    remove: () => void;
+};
+function tx(content: string): FakeNode {
+    const node: FakeNode = {nodeType: 3, textContent: content, childNodes: [], parentElement: null, remove: () => {
+        const siblings = node.parentElement!.childNodes;
+        siblings.splice(siblings.indexOf(node), 1);
+    }};
+    return node;
+}
+function el(tag: string, ...children: (FakeNode | string)[]): FakeNode {
+    const node: FakeNode = {nodeType: 1, tagName: tag, textContent: '', childNodes: [], parentElement: null, remove: () => {
+        const siblings = node.parentElement!.childNodes;
+        siblings.splice(siblings.indexOf(node), 1);
+    }};
+    for (const child of children) {
+        const kid = typeof child === 'string' ? tx(child) : child;
+        kid.parentElement = node;
+        node.childNodes.push(kid);
+    }
+    return node;
+}
+const snap = (node: FakeNode): string => node.nodeType === 3
+    ? `«${node.textContent}»`
+    : `<${node.tagName!.toLowerCase()}>${node.childNodes.map(snap).join('')}</${node.tagName!.toLowerCase()}>`;
+const normalize = (node: FakeNode) => normalizeLiveWhitespace(node as unknown as Node);
+
+test('渲染 HTML 块间的换行空白删除，标签内文字不动', () => {
+    const hero = el('DIV', '\n  ', el('H1', 'Title'), '\n  ', el('P', 'line one'), '\n', el('P', 'line two'), '\n');
+    normalize(hero);
+    assert.equal(snap(hero), '<div><h1>«Title»</h1><p>«line one»</p><p>«line two»</p></div>');
+});
+
+test('连续多个块间空白节点整组删除', () => {
+    const block = el('DIV', el('P', 'a'), ' \n ', '  ', el('P', 'b'));
+    normalize(block);
+    assert.equal(snap(block), '<div><p>«a»</p><p>«b»</p></div>');
+});
+
+test('行内上下文的空白压成单个空格而不是删除', () => {
+    const inline = el('P', el('B', '粗'), ' \n  ', '尾');
+    normalize(inline);
+    assert.equal(snap(inline), '<p><b>«粗»</b>« »«尾»</p>');
+});
+
+test('贴着块边界的空白删除（匿名块行首/行尾裁剪）', () => {
+    const mixed = el('DIV', 'x', '  ', el('P', 'p'), '  ', 'y');
+    normalize(mixed);
+    assert.equal(snap(mixed), '<div>«x»<p>«p»</p>«y»</div>');
+});
+
+test('文本节点内的空白串折叠成一个空格，NBSP 不动', () => {
+    const lines = el('P', '第一行\n  第二行');
+    normalize(lines);
+    assert.equal(snap(lines), '<p>«第一行 第二行»</p>');
+    const nbsp = el('P', 'a  b');
+    normalize(nbsp);
+    assert.equal(snap(nbsp), '<p>«a  b»</p>');
+});
+
+test('文本节点内的连续空格折叠成一个空格', () => {
+    const runs = el('P', 'a  b');
+    normalize(runs);
+    assert.equal(snap(runs), '<p>«a b»</p>');
+});
+
+test('pre/code/textarea 子树的空白保留', () => {
+    const wrap = el('DIV', el('PRE', '\n  保留  \n'), '\n  ', el('CODE', 'a  b'), '\n  ', el('TEXTAREA', ' x\n'), '\n  ', el('P', 'x'));
+    normalize(wrap);
+    // PRE/P 是块级：贴着它们的空白删除；CODE 与 TEXTAREA 都是行内，之间的空白是词间空格
+    assert.equal(snap(wrap), '<div><pre>«\n  保留  \n»</pre><code>«a  b»</code>« »<textarea>« x\n»</textarea><p>«x»</p></div>');
+});
+
+test('表格族元素之间的空白删除', () => {
+    const table = el('TABLE', '\n', el('THEAD', '\n', el('TR', '\n', el('TH', '表头'), '\n')), '\n', el('TBODY', el('TR', el('TD', '格'), '\n')), '\n');
+    normalize(table);
+    assert.equal(snap(table), '<table><thead><tr><th>«表头»</th></tr></thead><tbody><tr><td>«格»</td></tr></tbody></table>');
 });
