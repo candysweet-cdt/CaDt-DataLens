@@ -128,3 +128,15 @@ export function tabIconName(doc: Record<string, any> | null) {
 export function tabKindByName(kind: string): TabKind | null {
     return TAB_KINDS.find((spec) => spec.kind === kind) || null;
 }
+
+/**
+ * 是否为「AI 的 mode=background 实例被用户点开成标签页」的 doc（关闭时应退回后台）。
+ *
+ * 关闭语义按来源分三类：用户自己开的标签页 / 个人浏览器、AI 开的前台标签页 → 真关（BrowserClose）；
+ * 只有 background 实例被点开成标签页这一种，关标签页 = 退回后台（实例离屏保留，AI 继续用同一实例）。
+ * 判据只看显式标记 browserBgMaterialized（由 bridge 的 materializeBrowserTab 写入），
+ * 不用 aiSessionId 推断——AI 的前台标签页也有 aiSessionId，但它关闭时应真关。
+ */
+export function isStowedBackgroundBrowserDoc(doc: Record<string, any> | null | undefined): boolean {
+    return !!(doc && doc.browser && doc.browserBgMaterialized === true);
+}

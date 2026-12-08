@@ -478,6 +478,9 @@ function materializeBrowserTab(tabId: any, info: any = undefined) {
             browserProfile: sessionId ? 'sess-' + sessionId : '',
             aiSessionId: sessionId,
             aiSessionTitle: sessionTitle,
+            // 这是 mode=background 实例「被用户点开」产生的标签页：关闭时应退回后台，
+            // 而不是销毁实例（AI 前台标签页不走这条路径，没有这个标记）
+            browserBgMaterialized: true,
             aiAutoShowDecided: true,
         },
     });

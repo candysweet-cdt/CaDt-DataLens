@@ -206,7 +206,7 @@ import {bookmarkOverview, formatBookmarkListText} from './editor/bookmarks/bookm
 import {createBookmarkActions} from './editor/bookmarks/bookmark-actions.ts';
 import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from './core/readonly.ts';
 import {listScratchDrafts, isScratchPath, scratchDir} from './core/scratch.ts';
-import {tabKindOf} from './core/tab-kinds.ts';
+import {tabKindOf, isStowedBackgroundBrowserDoc} from './core/tab-kinds.ts';
 import {APP_PAGES, appPageGroups, appPageOf, setPluginPageResolver} from './core/app-pages.ts';
 import {overlayStack} from './core/ui/overlay-stack.ts';
 import {createDialogDrag} from './core/ui/dialog-drag.ts';
@@ -1234,6 +1234,8 @@ docSvc.bindAutoSave(scheduleAutoSave, cancelAutoSave);
 const editorGroupsMod = createEditorGroups({
     // 浏览器工具栏的准星按钮（editor 域）→ 组合根的拾取入口
     pickBrowserElement: (doc: any) => pickBrowserElement(doc),
+    // mode=background 实例被点开成标签页后关闭时退回后台（实例离屏保留，AI 不断链）
+    get stowAIBrowserTab() { return stowAIBrowserTab; },
     set currentMode(v) { docSvc.currentMode = v; },
     set dirty(v) { docSvc.dirty = v; },
     set file(v) { docSvc.file = v; },
@@ -3718,6 +3720,34 @@ function openBackgroundBrowserTab(url: any, profileKey: any) {
     return {id, name: target, browserUrl: target, browserOpenPromise: promise};
 }
 
+// 用户关闭「mode=background 实例点开成的标签页」= 退回后台：实例离屏保留 + 重新登记后台归属，
+// 会话 browserTabId 不动，AI 下一次 browser_* 继续在同一个实例上操作。
+// 同步返回 true = 已接管收尾（closeDocNow 不再 BrowserClose）；实例探活失败时按真关收尾。
+function stowAIBrowserTab(doc: any): boolean {
+    const id = String((doc && doc.id) || '').trim();
+    const sid = String((doc && doc.aiSessionId) || '').trim();
+    if (!id || !sid) return false;
+    backgroundBrowserSessions.set(id, sid);
+    // 停靠带 doc 的固定视口（与 editor-browser-tab 的 browserStowViewport 同口径）：
+    // 只发 0x0 会让固定视口标签页的 media query 跟物理尺寸漂
+    const vp = doc && doc.browserViewport;
+    const fixed = !!(vp && vp.mode === 'fixed' && vp.width > 0 && vp.height > 0);
+    const stow = () => (backend.BrowserStow
+        // 忽略原因：停靠失败不影响关闭成功（实例仍在，下次激活标签会重新挂载）
+        ? Promise.resolve(backend.BrowserStow(id, fixed ? Math.round(vp.width) : 0, fixed ? Math.round(vp.height) : 0)).catch(() => undefined)
+        : Promise.resolve());
+    // 实例可能已不存在（打开失败回滚 / 内核错误隔离）：先探活，不在就照原样真关并撤登记
+    const probe = backend.BrowserState ? Promise.resolve(backend.BrowserState(id)).catch(() => null) : Promise.resolve(null);
+    Promise.resolve(probe).then((st: any) => {
+        if (st && st.id) return stow();
+        backgroundBrowserSessions.delete(id);
+        // 忽略原因：实例本就不在，关闭失败不影响用户关标签
+        if (backend.BrowserClose) return Promise.resolve(backend.BrowserClose(id)).catch(() => {});
+        return undefined;
+    });
+    return true;
+}
+
 // 终端胶囊点击：有 doc 就切过去；没有（mode=background 创建的无标签实例）就把它挂成标签页。
 function showBrowserTab(tabId: any, info: any = undefined) {
     const id = String(tabId || '').trim();
@@ -3729,23 +3759,32 @@ function showBrowserTab(tabId: any, info: any = undefined) {
         return existing;
     }
     const doc = materializeBrowserTab(id, info);
+    // 会话归属兜底：HUD 传来的 info 可能没有会话 id（浮窗 / 会话刚切走），用后台实例登记补上，
+    // 否则关闭该标签页时 stowAIBrowserTab 拿不到归属、后台登记也回填不了
+    if (doc && !doc.aiSessionId) {
+        const owner = backgroundBrowserSessions.get(id);
+        if (owner) doc.aiSessionId = owner;
+    }
     // 挂成标签页后不再是无标签实例，后续会话改绑时不能把它当孤儿关掉
     backgroundBrowserSessions.delete(id);
     return doc;
 }
 
-// 终端胶囊关闭：有 doc 走统一关闭（含 browser tabUnmount 的 BrowserClose）；
-// 无 doc 的后台实例直接调 Go 绑定关闭。会话绑定由 HUD 的 forgetBrowserTab 清。
+// 终端胶囊关闭：有 doc 走统一关闭（AI 会话实例按归属退回后台，其余含 browser tabUnmount 的
+// BrowserClose）；无 doc 的后台实例直接调 Go 绑定关闭。会话绑定按返回值决定是否清。
 async function closeBrowserTabById(tabId: any) {
     const id = String(tabId || '').trim();
-    if (!id) return;
+    if (!id) return {closed: false, stowed: false};
     const doc = docSvc.docs.find((d: any) => d.browser && d.id === id);
     if (doc) {
+        // 关闭语义由 closeDocNow 内按 doc 归属判定（这里只回报结果，判据保持单一来源）
+        const stowed = isStowedBackgroundBrowserDoc(doc);
         closeDocNow(doc, false);
-        return;
+        return {closed: true, stowed};
     }
     backgroundBrowserSessions.delete(id);
     if (backend.BrowserClose) await backend.BrowserClose(id);
+    return {closed: true, stowed: false};
 }
 
 // 数据库虚拟标签页入口（editor-groups 的 deps getter 指到 bridge 的挂载函数；

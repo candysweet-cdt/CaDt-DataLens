@@ -513,7 +513,18 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
             flash('这是你手动打开并交给 AI 的标签页，请手动关闭', true);
             return;
         }
-        Promise.resolve(closeBrowserTab(tabId)).then(() => {
+        Promise.resolve(closeBrowserTab(tabId)).then((res: any) => {
+            // 会话自建的实例：关标签页 = 退回后台（实例保留、browserTabId 不动），
+            // 行继续显示「后台运行」，AI 下一次操作仍打在同一个实例上。
+            if (res && res.stowed) {
+                aiBrowserStatus = null;
+                aiBrowserStatusTab = '';
+                aiBrowserStatusSeq++;
+                fetchAIBrowserStatus();
+                refreshHeadChips();
+                flash('已关闭标签页，浏览器退回后台继续运行');
+                return;
+            }
             // 宿主关闭标签页后清掉会话绑定：否则 updateHeadHud 会拿失效 id 反复查 BrowserState
             if (forgetBrowserTab && session && session.id) {
                 try { Promise.resolve(forgetBrowserTab(String(session.id))).catch(() => {}); } catch (e) { /* 落盘尽力而为 */ }
@@ -945,7 +956,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                     close.type = 'button';
                     close.className = 'ai-chips-stop';
                     close.dataset.rowKey = 'ai-browser-close';
-                    close.title = '关闭浏览器标签页';
+                    close.title = '关闭标签页（浏览器退回后台继续运行，AI 仍可用）';
                     close.setAttribute('aria-label', close.title);
                     close.innerHTML = iconSvg('close', 12);
                     close.addEventListener('click', (e?: any) => {

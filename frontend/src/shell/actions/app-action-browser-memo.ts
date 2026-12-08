@@ -112,7 +112,9 @@ export function createAppBrowserMemoActions(deps: AppBrowserMemoDeps): Record<st
             }
             const target = deps.docs().find((d: any) => d.browser && (d.id === p.id || d.name === p.name || d.browserUrl === p.url));
             if (!target) throw new Error('未找到浏览器标签页');
-            deps.closeDocNow(target, false);
+            // AI 主动关闭 = 真释放 WebView2 实例：不能走「关标签页退回后台」的用户语义，
+            // 否则它报告「已关闭」而实例还在后台继续跑。
+            deps.closeDocNow(target, false, {closeBrowserInstance: true});
             return {closed: true};
         },
         // ===== 快捷便签（数据与变更通路在 bridge-memo-view 的 deps.memoApi()，AI 与界面同源）=====

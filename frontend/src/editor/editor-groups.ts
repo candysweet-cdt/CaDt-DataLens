@@ -26,7 +26,7 @@ import {editorDecorationsForDoc as editorDecorationsForDocOf, createPluginSugges
 import {createFileIcon, fileIconSpec} from '../core/fileicons.ts';
 import {formats, detectFormat, defaultMediaMode, isKnownCodeFileName} from '../core/formats.ts';
 
-import {tabKindOf, tabMetaOf, tabIconName} from '../core/tab-kinds.ts';
+import {tabKindOf, tabMetaOf, tabIconName, isStowedBackgroundBrowserDoc} from '../core/tab-kinds.ts';
 import {showPatchView, disposePatchView} from './patch-view.ts';
 import {legacyPathKey} from '../core/path-key.ts';
 // 宿主注入的宽 deps：只列工厂体实际读取的键；函数键统一签名，值键按实际形态标注。
@@ -37,6 +37,12 @@ interface EditorGroupsDeps {
     aiPanel: Dict | null;
     /** 浏览器工具栏的准星按钮：进入网页元素拾取（main.ts 的 pickBrowserElement）。 */
     pickBrowserElement?: (doc: any) => void;
+    /**
+     * AI 会话自建的浏览器标签页关闭时退回后台（main.ts 的 stowAIBrowserTab：
+     * 实例离屏保留 + 重新登记后台归属 + 收掉可见标签）。
+     * 返回 true = 已接管，closeDocNow 不再 BrowserClose；缺省（浮窗等）按真关处理。
+     */
+    stowAIBrowserTab?: (doc: any) => boolean;
     backend: Dict;
     browserTabRestore: Dict | null;
     closedTabs: any[];
@@ -1986,7 +1992,9 @@ function requestCloseDoc(doc: any) {
     }
 }
 
-function closeDocNow(doc: any, remember: any = true) {
+// opts.closeBrowserInstance：AI 主动关闭（close_browser_tab）要真释放 WebView2 实例；
+// 其它路径（用户关标签、切换命名会话、打开失败回滚）按 doc 归属决定是否退回后台。
+function closeDocNow(doc: any, remember: any = true, opts: any = undefined) {
     const idx = deps.docs.indexOf(doc);
     if (idx < 0) return;
     deps.cancelAutoSave(doc);
@@ -2028,7 +2036,13 @@ function closeDocNow(doc: any, remember: any = true) {
             refreshScratchTree();
         }
     }
-    if (doc.browser && deps.backend.BrowserClose) {
+    // mode=background 实例被用户点开成标签页后关闭 = 退回后台（实例离屏保留、会话 browserTabId
+    // 不动），AI 继续在同一实例上操作。
+    // 其余浏览器 doc 仍真关（释放 WebView2）：用户自己开的标签、个人浏览器、AI 的前台标签页，
+    // 以及 AI 主动关闭（opts.closeBrowserInstance）。
+    const stowed = !(opts && opts.closeBrowserInstance) && isStowedBackgroundBrowserDoc(doc) &&
+        typeof deps.stowAIBrowserTab === 'function' && deps.stowAIBrowserTab(doc) === true;
+    if (!stowed && doc.browser && deps.backend.BrowserClose) {
         deps.backend.BrowserClose(doc.id).catch(() => {});
     }
     // 个人浏览器标签关闭 = 用户不想看它了：从恢复列表移除并释放恢复租约
