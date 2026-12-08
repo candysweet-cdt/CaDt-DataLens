@@ -64,7 +64,7 @@ function makeNotes(over: any = {}) {
 
 // over：逐用例覆盖桩（config / session / el / isOpen），同上按 any 处理。
 function makeActions(over: any = {}) {
-    const calls = {window: [], remember: [], save: 0, profileSelect: 0, settingsPane: 0, composer: 0, modelList: 0, messages: [], stats: 0, ctxBanner: 0, closePicker: 0, flash: [], compact: [], clamp: [], record: []};
+    const calls = {window: [], windowGroup: '', remember: [], save: 0, profileSelect: 0, settingsPane: 0, composer: 0, modelList: 0, messages: [], stats: 0, ctxBanner: 0, closePicker: 0, flash: [], compact: [], clamp: [], record: []};
     const config = over.config || makeConfig();
     const session = over.session === undefined ? makeSession('s1') : over.session;
     const doc = makeDoc();
@@ -82,10 +82,23 @@ function makeActions(over: any = {}) {
             config.activeProfileId = profileId;
             config.activeModelId = modelId;
         },
+        applyWindowGroup: (groupId) => {
+            calls.windowGroup = groupId;
+            config.activeGroupId = groupId;
+        },
+        setGroupMember: (groupId, memberId) => {
+            const group = (config.profileGroups || []).find((g) => g.id === groupId);
+            if (group) group.currentMemberId = memberId;
+        },
         rememberModel: (accountId, entryId) => {
             calls.remember.push({accountId, entryId});
             const account = config.profiles.find((p) => p.id === accountId);
-            if (account) account.lastModelId = entryId;
+            if (!account) return;
+            // 模型归分组：组内成员记住的条目写分组的 lastModelId，散账号写自己的
+            const gid = String(account.groupId || '');
+            const group = gid ? (config.profileGroups || []).find((g) => g.id === gid) : null;
+            if (group) group.lastModelId = entryId;
+            else account.lastModelId = entryId;
         },
         saveConfig: () => { calls.save += 1; },
         notes: {record: (...args) => calls.record.push(args)},
@@ -108,9 +121,9 @@ function makeActions(over: any = {}) {
 
 // ── 账号分组的跟随语义 ─────────────────────────────────────────────────────
 
-test('选中组内成员 = 用这个组：轮换池跟随整组，纯分类组固定该成员，散账号不跟随', () => {
+test('选中组内成员 = 用这个组：任何组都跟随组，散账号不跟随', () => {
     globalThis.document = makeDoc();
-    // 轮换池（rotation 缺省 true）：会话跟随组，由组内轮换决定实际成员
+    // 轮换池（rotation 缺省 true）：会话跟随组，组内当前成员同步成该成员
     const pool = makeConfig();
     pool.profiles[0].groupId = 'g1';
     pool.profileGroups = [{id: 'g1', name: '池'}];
@@ -118,21 +131,63 @@ test('选中组内成员 = 用这个组：轮换池跟随整组，纯分类组�
     a.session.accountGroupId = 'stale';
     a.mod.switchProfile('a1');
     assert.equal(a.session.accountGroupId, 'g1', '轮换池：选组内成员即跟随整组');
+    assert.equal(pool.activeGroupId, 'g1', '窗口默认外部选中的就是这个组');
+    assert.equal(pool.profileGroups[0].currentMemberId, 'a1', '组内当前成员同步成该成员');
 
-    // 纯分类组（rotation=false）：固定在选中的成员，不跟随
+    // 纯分类组（rotation=false）：同样跟随组，只是不自动轮换（组内当前成员由用户手动选）
     const flat = makeConfig();
     flat.profiles[0].groupId = 'g1';
     flat.profileGroups = [{id: 'g1', name: '分类', rotation: false}];
     const b = makeActions({config: flat});
     b.session.accountGroupId = 'g1';
     b.mod.switchProfile('a1');
-    assert.equal(b.session.accountGroupId, '', '分类组：固定在该成员');
+    assert.equal(b.session.accountGroupId, 'g1', '分类组：同样跟随组（不自动轮换）');
 
     // 散账号：清掉可能残留的跟随标记
     const solo = makeActions();
     solo.session.accountGroupId = 'g1';
     solo.mod.switchProfile('a1');
     assert.equal(solo.session.accountGroupId, '');
+    assert.equal(solo.config.activeGroupId, '', '散账号：清外部组选中');
+});
+
+test('解耦：外部选中另一组不改本组组内当前成员', () => {
+    globalThis.document = makeDoc();
+    const cfg = makeConfig();
+    cfg.profiles[0].groupId = 'g1';
+    cfg.profiles[1].groupId = 'g2';
+    cfg.profileGroups = [
+        {id: 'g1', name: 'A 组', currentMemberId: 'a1'},
+        {id: 'g2', name: 'B 组', currentMemberId: 'a2'},
+    ];
+    const env = makeActions({config: cfg});
+    env.mod.switchProfile('a2'); // 外部选中 B 组
+    assert.equal(cfg.activeGroupId, 'g2', '外部选中的组切到 B');
+    assert.equal(cfg.profileGroups[0].currentMemberId, 'a1', 'A 组的组内当前成员不受外部选中影响');
+    assert.equal(cfg.profileGroups[1].currentMemberId, 'a2', 'B 组当前成员保持不变');
+});
+
+test('模型归分组：切组内成员的条目走分组清单，分组记住条目写分组 lastModelId', () => {
+    globalThis.document = makeDoc();
+    const cfg = makeConfig();
+    // 组内成员的 models[] 已清空（分组为真源），条目在分组清单里
+    cfg.profiles[0].groupId = 'g1';
+    cfg.profiles[0].models = [];
+    cfg.profiles[0].lastModelId = '';
+    cfg.profileGroups = [{
+        id: 'g1', name: '池', currentMemberId: 'a1', lastModelId: 'gm2',
+        models: [
+            {id: 'gm1', model: 'group-model-1', contextWindow: 128000},
+            {id: 'gm2', model: 'group-model-2', contextWindow: 128000},
+        ],
+    }];
+    const env = makeActions({config: cfg});
+    env.mod.switchProfile('a1');
+    assert.equal(env.session.modelId, 'gm2', '切账号恢复分组记住的条目');
+    assert.equal(env.config.activeModelId, 'gm2');
+    env.mod.switchModel('a1', 'gm1');
+    assert.equal(cfg.profileGroups[0].lastModelId, 'gm1', '记住的条目写分组，不写成员');
+    assert.equal(cfg.profiles[0].lastModelId, '', '成员侧 lastModelId 不再写');
 });
 
 // ── 留痕 ───────────────────────────────────────────────────────────────────

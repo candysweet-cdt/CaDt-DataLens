@@ -26,6 +26,7 @@ import {DESKTOP_AVAILABILITY, desktopAvailabilitySummary} from '../tools/ai-desk
 import {normalizeWorktreeState, worktreeRelPath} from '../tools/ai-worktree.ts';
 import {formatUsageAge} from '../usage/ai-usage-quota.ts';
 import {paintUsageBody} from '../usage/ai-usage-render.ts';
+import {effectiveModelsOf} from '../config/ai-account-groups.ts';
 import type {AIAppConfig, SessionLike} from '../core/ai-contract-types.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AIUsageSnapshotPort} from './ai-settings-shapes.ts';
@@ -144,10 +145,11 @@ export type AISettingsMenusDeps = {
         renderList: () => void;
         status: (text: string, tone: string) => void;
     };
-    /** 账号用量查询（结果只消费快照里的 at / state / error / items）与 composer 胶囊刷新。 */
+    /** 账号用量查询（结果只消费快照里的 at / state / error / items）、胶囊与账号卡余额行刷新。 */
     usage: {
         query: (profile: unknown) => Promise<AIUsageSnapshotPort | null>;
         refreshPill: () => void;
+        refreshLine?: (profile: unknown) => void;
     };
     /** 两个浮层的宿主句柄（let 留在主文件：本批不搬宿主状态）。 */
     handles: {
@@ -344,7 +346,10 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
         deps.handles.setModelListEl(pop);
         const listBox = document.createElement('div');
         listBox.className = 'ai-model-list-pop-items';
-        const existing = new Set((profile.models || []).map((entry: any) => entry.model).filter(Boolean));
+        // 模型归分组：回显与落点看生效清单（组内看分组清单，散账号看自己的）。
+        // 编辑器打开组内成员时已把分组清单镜像到该成员的 models[]，口径一致。
+        const holder = {models: effectiveModelsOf(deps.getConfig(), profile)};
+        const existing = new Set((holder.models || []).map((entry: any) => entry.model).filter(Boolean));
         const boxes: any[] = [];
         const labels: HTMLLabelElement[] = [];
         for (const id of list) {
@@ -399,11 +404,16 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
         addBtn.addEventListener('click', () => {
             const picked = boxes.filter((box) => box.checked).map((box) => box.value)
                 .filter((id) => !existing.has(id));
+            // 落点：组内成员写分组清单（真源），散账号写自己的。编辑器镜像在保存时还会再写回。
+            const gid = String((profile && profile.groupId) || '');
+            const group = gid ? ((deps.getConfig().profileGroups || []) as any[])
+                .find((g: any) => g && g.id === gid) : null;
+            const targetList = group ? (group.models = group.models || []) : (profile.models = profile.models || []);
             for (const id of picked) {
                 const entry = normalizeModelEntry({model: id, autoFilled: true}, () => aiNowId('model-'));
                 // 拉下来的 ID 直接在配置表里有的，顺手把窗口/能力填好——这是「智能填充」命中率最高的一步
                 deps.modelCatalog.fill(entry, id);
-                profile.models.push(entry);
+                targetList.push(entry);
             }
             closeModelListPicker();
             deps.modelList.save();
@@ -430,7 +440,26 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
 
     // ---------- 账号用量明细浮层（账号卡余额行与 composer 额度胶囊共用） ----------
 
+    // 浮层挂在 body 上、绝对定位，宿主（账号卡余额行 / composer 胶囊）随页面切换被卸载或
+    // 用 .hidden 藏起时，锚点矩形归零 → placePopover 会把浮层钳到左上角（实测截图）。
+    // 这里按锚点探活：无锚点（居中弹层）恒活；已脱离 DOM 或无可视矩形即视为宿主已消失。
+    // 严格判 === false / length===0：测试桩没有这两个属性时不应误杀。
+    function usageAnchorAlive(anchor: any): boolean {
+        if (!anchor || typeof anchor.getBoundingClientRect !== 'function') return true;
+        if (anchor.isConnected === false) return false;
+        if (typeof anchor.getClientRects === 'function' && anchor.getClientRects().length === 0) return false;
+        return true;
+    }
+
+    // 宿主消失时主动收口：浮层本体一直挂在 body 上，栈的 defaultIsAlive 判它永远活着，
+    // 只能靠观察 body 的 DOM 变化来发现锚点被卸载 / 宿主 pane 被 hidden。
+    let usageAnchorObserver: MutationObserver | null = null;
+
     function closeUsagePopover() {
+        if (usageAnchorObserver) {
+            usageAnchorObserver.disconnect();
+            usageAnchorObserver = null;
+        }
         const handle = deps.handles.getUsageHandle();
         if (handle) {
             handle.dispose();
@@ -446,6 +475,9 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
     // 明细弹层：只换锚点，内容与胶囊同一份渲染（paintUsageBody 是唯一绘制口）。
     function showUsagePopover(profile: any, snapshot: any, anchor: any) {
         closeUsagePopover();
+        // 查询是 await 出来的：期间用户切页 / 关设置 → 锚点已死，此时再弹只会飘在左上角。
+        // 宿主都没了就不该出现这个浮层，直接收掉。
+        if (!usageAnchorAlive(anchor)) return;
         const pop = document.createElement('div');
         pop.className = 'ai-usage-pop';
         deps.handles.setUsageEl(pop);
@@ -489,6 +521,8 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
                 if (deps.handles.getUsageEl() !== pop) return;
                 paintUsageBody(body, fresh);
                 age.textContent = fresh && fresh.at ? formatUsageAge(fresh.at, Date.now()) : '';
+                // 原地重画账号卡余额行：不换按钮节点，弹层锚点与外点判定不受影响
+                if (typeof deps.usage.refreshLine === 'function') deps.usage.refreshLine(profile);
                 deps.usage.refreshPill();
             } finally {
                 refresh.disabled = false;
@@ -515,8 +549,21 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
         deps.handles.setUsageHandle(overlayStack.open({
             id: 'ai-usage-detail', kind: 'popover', el: pop,
             closeOnOutsideClick: true, anchors,
+            // 宿主被卸载 / hidden 后，本层当死层剔除：Esc 不再被它吞掉（浮层挂在 body，
+            // 默认探活只看 el 自己，永远为真）。
+            isAlive: () => usageAnchorAlive(anchor),
             onClose: () => { closeUsagePopover(); return true; },
         }));
+        // 主动收口：宿主 pane 被移除 / hidden 时立即关掉浮层，不等下一次 Esc / 外点。
+        // 测试桩没有 MutationObserver，跳过（真浏览器恒有）。
+        if (typeof MutationObserver === 'function') {
+            usageAnchorObserver = new MutationObserver(() => {
+                if (!usageAnchorAlive(anchor)) closeUsagePopover();
+            });
+            usageAnchorObserver.observe(document.body, {
+                childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'],
+            });
+        }
     }
 
     return {

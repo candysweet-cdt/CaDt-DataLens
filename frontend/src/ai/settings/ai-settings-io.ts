@@ -20,6 +20,7 @@ import {
 } from '../core/ai-persona.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {normalizeProfile} from '../config/ai-config-normalize.ts';
+import {alignActiveGroupSelection, effectiveLastModelIdOf, effectiveModelsOf} from '../config/ai-account-groups.ts';
 
 // 宿主注入的宽对象与导入文件的动态字段，统一用 Dict 承载，逐字段收窄。
 type Dict = Record<string, any>;
@@ -244,7 +245,7 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             if (typeof data.autoCompact === 'boolean') getConfig().autoCompact = data.autoCompact;
             if (typeof data.autoTitle === 'boolean') getConfig().autoTitle = data.autoTitle;
             if (typeof data.suggestNext === 'boolean') getConfig().suggestNext = data.suggestNext;
-            getConfig().helperModel = resolveModelRef(aiTextOf(data.helperModel), getConfig().profiles);
+            getConfig().helperModel = resolveModelRef(aiTextOf(data.helperModel), getConfig().profiles, getConfig().profileGroups);
             if (typeof data.autoClassifier === 'boolean') getConfig().autoClassifier = data.autoClassifier;
             getConfig().autoClassifierModel = resolveModelRef(
                 aiTextOf(data.autoClassifierModel), getConfig().profiles);
@@ -254,12 +255,12 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             getConfig().subAgentMax = aiClampInt(data.subAgentMax, 1, 20, getConfig().subAgentMax);
             getConfig().subAgentMaxDepth = aiClampInt(data.subAgentMaxDepth, 0, 20, getConfig().subAgentMaxDepth);
             getConfig().subAgentRounds = aiClampInt(data.subAgentRounds, 3, 200, getConfig().subAgentRounds);
-            getConfig().subAgentModel = resolveModelRef(aiTextOf(data.subAgentModel), getConfig().profiles);
+            getConfig().subAgentModel = resolveModelRef(aiTextOf(data.subAgentModel), getConfig().profiles, getConfig().profileGroups);
             // 自选候选：**字段缺失时保留本地**（导出方没开这项不代表要关掉本地的），
             // 有字段则逐条校验，失效引用剔掉
             if (Array.isArray(data.subAgentModelChoices)) {
                 getConfig().subAgentModelChoices = data.subAgentModelChoices
-                    .map((ref) => resolveModelRef(aiTextOf(ref), getConfig().profiles))
+                    .map((ref) => resolveModelRef(aiTextOf(ref), getConfig().profiles, getConfig().profileGroups))
                     .filter(Boolean);
             }
             // 7 个通知开关同族：键名写死成字面量数组（拼错即报错），写入处需一次索引断言
@@ -302,12 +303,16 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             }
             const activeAccount = importedProfilesList.find((profile: Dict) => profile.id === getConfig().activeProfileId);
             if (activeAccount) {
-                if (!findModelEntry(activeAccount, getConfig().activeModelId)) {
-                    getConfig().activeModelId = resolveModelId(activeAccount, activeAccount.lastModelId, '');
+                // 模型归分组：激活条目看生效清单（组内看分组清单）
+                const holder = {models: effectiveModelsOf(getConfig(), activeAccount)};
+                if (!findModelEntry(holder, getConfig().activeModelId)) {
+                    getConfig().activeModelId = resolveModelId(holder, effectiveLastModelIdOf(getConfig(), activeAccount), '');
                 }
             } else {
                 getConfig().activeModelId = '';
             }
+            // 导入后外部选中的组若已不存在 / 变空：对齐到组内当前成员或清空
+            alignActiveGroupSelection(getConfig());
             if (all) {
                 for (const pathValue of Array.isArray(data.approvedPaths) ? data.approvedPaths : []) {
                     extras.aiAddUnique(getConfig().approvedPaths, pathValue);
@@ -324,8 +329,8 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
                 if (Number.isFinite(Number(data.skillIndexMaxUser))) {
                     getConfig().skillIndexMaxUser = aiClampInt(data.skillIndexMaxUser, 1, 100, 100);
                 }
-                getConfig().autoClassifierModel = resolveModelRef(getConfig().autoClassifierModel, getConfig().profiles);
-                getConfig().subAgentModel = resolveModelRef(getConfig().subAgentModel, getConfig().profiles);
+                getConfig().autoClassifierModel = resolveModelRef(getConfig().autoClassifierModel, getConfig().profiles, getConfig().profileGroups);
+                getConfig().subAgentModel = resolveModelRef(getConfig().subAgentModel, getConfig().profiles, getConfig().profileGroups);
                 getConfig().subAgentModelChoices = subAgentModelChoicesFrom(
                     getConfig().subAgentModelChoices, getConfig().profiles).map((choice) => choice.ref);
                 invalidateSkillsCache();

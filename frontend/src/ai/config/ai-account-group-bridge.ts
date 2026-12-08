@@ -64,8 +64,15 @@ export function createAIAccountGroupBridge(deps: AIAccountGroupBridgeDeps) {
         if (!template) throw new Error('没有找到模板账号「' + templateId + '」');
         if (!Array.isArray(config.profileGroups)) config.profileGroups = [];
         const gid = aiNowId('agroup-');
-        config.profileGroups.push({id: gid, name: groupName, rotation: p.rotation !== false});
+        // 组内没选中的时候默认选第一条：模板是第一个成员，直接设为当前成员。
+        // 模型归分组：模板的清单提升为分组清单，模板与副本的成员侧清空。
+        config.profileGroups.push({id: gid, name: groupName, rotation: p.rotation !== false,
+            currentMemberId: aiTextOf(template.id),
+            models: Array.isArray(template.models) ? template.models : [],
+            lastModelId: aiTextOf(template.lastModelId)});
         template.groupId = gid;
+        template.models = [];
+        template.lastModelId = '';
         // 方案 B：notes[0] 是模板账号的备注，notes[1..extra] 是各克隆的备注（可留空）
         const notes = Array.isArray(p.notes) ? p.notes.map((n: any) => aiTextOf(n).trim()) : [];
         if (notes[0]) template.note = notes[0];
@@ -78,6 +85,8 @@ export function createAIAccountGroupBridge(deps: AIAccountGroupBridgeDeps) {
             // 副本是待填的占位账号：清掉克隆来的密钥，用量配置整体重置
             // （OAuth 登录态 / 查询密钥按 provider 存在后端，继承模板即共用同一份）
             clone.apiKey = '';
+            clone.models = [];
+            clone.lastModelId = '';
             clone.usage = normalizeUsageConfig(null);
             (config.profiles = config.profiles || []).push(clone);
             created.push({id: aiTextOf(clone.id), name: aiTextOf(clone.name), note: aiTextOf(clone.note)});
@@ -102,9 +111,14 @@ export function createAIAccountGroupBridge(deps: AIAccountGroupBridgeDeps) {
         if (!meta) throw new Error('没有找到分组「' + key + '」');
         const members = accountGroupMembers(config, aiTextOf(meta.id));
         // 只解除分组关系：成员账号与历史会话保留（成员变回独立账号），不删数据。
+        // 模型归分组：解散时把分组清单深拷贝给每个成员（各自独立可用）。
         config.profileGroups = ((config.profileGroups || []) as any[]).filter((g: any) => g && g.id !== meta.id);
         ((config.profiles || []) as any[]).forEach((profile: any) => {
-            if (profile && profile.groupId === meta.id) profile.groupId = '';
+            if (profile && profile.groupId === meta.id) {
+                profile.groupId = '';
+                profile.models = JSON.parse(JSON.stringify(meta.models || []));
+                profile.lastModelId = aiTextOf(meta.lastModelId);
+            }
         });
         deps.saveConfig();
         deps.renderModelList();

@@ -124,6 +124,8 @@ export interface AIAppConfig {
     /** 服务商账号（normalizeProfile 产物；其返回类型仍是 any，元素形状待收紧） */
     profiles: unknown[];
     activeProfileId: string;
+    /** 窗口默认「外部选中」的组 id（'' = 散账号 / 未选组）；与 activeProfileId 解耦 */
+    activeGroupId: string;
     activeModelId: string;
     activeSessionId: string;
     /** 工作区键 → 上次打开的会话 id（normalizeActiveSessionMap：只留非空字符串对） */

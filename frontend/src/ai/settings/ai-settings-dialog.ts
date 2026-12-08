@@ -39,6 +39,7 @@ import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
 import {normalizeProfile} from '../config/ai-config-normalize.ts';
+import {accountGroupMembers, groupCurrentMember} from '../config/ai-account-groups.ts';
 import type {AIAppConfig, AIAppPrompt, AIFlash, AIPathFn, SessionLike} from '../core/ai-contract-types.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {
@@ -707,14 +708,14 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         };
         if (opt.subAgentModel) {
             fill(opt.subAgentModel, '跟随当前模型（默认）');
-            const wanted = resolveModelRef(getConfig().subAgentModel, profiles);
+            const wanted = resolveModelRef(getConfig().subAgentModel, profiles, getConfig().profileGroups);
             if (opt.subAgentModel.value !== wanted) opt.subAgentModel.value = wanted;
         }
         // 辅助任务模型（标题 / 摘要等后台小任务）：同一份账号条目，首项 = 跟随当前会话模型；
         // 引用失效时归一化已经把配置清空，这里跟着回到首项（失效回退默认）
         if (opt.helperModel) {
             fill(opt.helperModel, '跟随当前会话模型（默认）');
-            const wanted = resolveModelRef(getConfig().helperModel, profiles);
+            const wanted = resolveModelRef(getConfig().helperModel, profiles, getConfig().profileGroups);
             if (opt.helperModel.value !== wanted) opt.helperModel.value = wanted;
         }
         // 自选模型多选：候选 = 全部账号条目（按账号分组），已勾选 = 配置里的白名单引用。
@@ -1080,22 +1081,41 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 setSettingsStatus('失败：' + (((e as Error)?.message) || e), 'error');
             }
         });
-        // 获取列表：拉取账号可用模型，弹多选层勾选后批量添加为模型条目
+        // 获取列表：拉取可用模型，弹多选层勾选后批量添加为模型条目。
+        // 模型归分组：组内成员编辑器里拉取走分组清单——用组内当前成员的连接拉，
+        // 当前成员失败（401 等）按组内顺序试下一个可用成员，全失败才报错。
         if (opt.models) opt.models.addEventListener('click', async () => {
             const profile = activeProfile();
             if (!profile) return;
             setSettingsStatus('获取中…');
             try {
-                const models = await backend.AIListModels(configForProfile(profile));
-                const list = (Array.isArray(models) ? models : [])
-                    .map((item: any) => String(typeof item === 'string' ? item : (item && item.id) || '').trim())
-                    .filter(Boolean);
+                const gid = String((profile as any).groupId || '');
+                const candidates = gid
+                    ? [groupCurrentMember(getConfig(), gid),
+                        ...accountGroupMembers(getConfig(), gid)]
+                        .filter((m: any, i: number, arr: any[]) => m && arr.findIndex((x: any) => x.id === m.id) === i)
+                    : [profile];
+                let list: string[] = [];
+                let lastError: any = null;
+                let usedProfile: any = null;
+                for (const member of candidates) {
+                    try {
+                        const models = await backend.AIListModels(configForProfile(member));
+                        list = (Array.isArray(models) ? models : [])
+                            .map((item: any) => String(typeof item === 'string' ? item : (item && item.id) || '').trim())
+                            .filter(Boolean);
+                        if (list.length) { usedProfile = member; break; }
+                    } catch (e) {
+                        lastError = e;
+                    }
+                }
                 if (!list.length) {
-                    setSettingsStatus('未返回模型');
+                    setSettingsStatus(lastError ? '失败：' + (((lastError as Error)?.message) || lastError) : '未返回模型',
+                        lastError ? 'error' : undefined);
                     return;
                 }
                 setSettingsStatus('可用模型 ' + list.length + ' 个，勾选后添加', 'ok');
-                showModelListPicker(profile, list);
+                showModelListPicker(usedProfile || profile, list);
             } catch (e) {
                 setSettingsStatus('失败：' + (((e as Error)?.message) || e), 'error');
             }
@@ -1399,20 +1419,20 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 '（spawn_agent 未指定 maxRounds 时使用）', 'ok');
         });
         if (opt.subAgentModel) opt.subAgentModel.addEventListener('change', () => {
-            const wanted = resolveModelRef(opt.subAgentModel.value, getConfig().profiles);
+            const wanted = resolveModelRef(opt.subAgentModel.value, getConfig().profiles, getConfig().profileGroups);
             opt.subAgentModel.value = wanted;
             getConfig().subAgentModel = wanted;
             saveAIConfig();
-            const target = resolveModelRefTarget(wanted, getConfig().profiles);
+            const target = resolveModelRefTarget(wanted, getConfig().profiles, getConfig().profileGroups);
             const label = target ? (modelRefLabel(target.account, target.entry) || wanted) : '当前模型';
             setSettingsStatus('子代理模型：' + label, 'ok');
         });
         if (opt.helperModel) opt.helperModel.addEventListener('change', () => {
-            const wanted = resolveModelRef(opt.helperModel.value, getConfig().profiles);
+            const wanted = resolveModelRef(opt.helperModel.value, getConfig().profiles, getConfig().profileGroups);
             opt.helperModel.value = wanted;
             getConfig().helperModel = wanted;
             saveAIConfig();
-            const target = resolveModelRefTarget(wanted, getConfig().profiles);
+            const target = resolveModelRefTarget(wanted, getConfig().profiles, getConfig().profileGroups);
             const label = target ? (modelRefLabel(target.account, target.entry) || wanted) : '跟随当前会话模型';
             setSettingsStatus('辅助任务模型：' + label, 'ok');
         });
@@ -1475,7 +1495,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 : '自动审批分类器：已关闭', 'ok');
         });
         if (opt.permissionClassifierModel) opt.permissionClassifierModel.addEventListener('change', () => {
-            const wanted = resolveModelRef(opt.permissionClassifierModel.value, getConfig().profiles);
+            const wanted = resolveModelRef(opt.permissionClassifierModel.value, getConfig().profiles, getConfig().profileGroups);
             opt.permissionClassifierModel.value = wanted;
             getConfig().autoClassifierModel = wanted;
             saveAIConfig();
@@ -1832,12 +1852,54 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         openUsageConfigDialog: usageMod.openUsageConfigDialog,
         usageQuota: () => ctx.usageQuota(),
         onUsageQuotaUpdated: ctx.onUsageQuotaUpdated,
+        // 分组弹窗拉取时新增条目的配置表填充（与编辑器「获取列表」同口径）
+        modelCatalogFill: (entry: any, id: string) => modelCatalog.fill(entry, id),
         // 账号卡「更多」菜单里的「测试连接」：复用设置页同一条 AITestConnection 通道
         testConnection: (profile: any) => {
             setSettingsStatus('测试中…');
             Promise.resolve(backend.AITestConnection(configForProfile(profile)))
                 .then((message: any) => setSettingsStatus(message || '连接成功', 'ok'))
                 .catch((e: any) => setSettingsStatus('失败：' + (((e as Error)?.message) || e), 'error'));
+        },
+        // 组头菜单「拉取模型列表」：分组级拉取（当前成员优先，失败按组内顺序试下一个），
+        // 结果只增不删地写进分组清单（多选层回显分组已有模型）。
+        // 可选第二参 opts.intoGroup=true：分组弹窗里拉取——只返回 {list, usedProfile} 不弹多选层，
+        // 由弹窗把新增条目并进分组清单后刷新（多选层锚点在弹窗里不存在）。
+        fetchGroupModels: async (groupMeta: any, opts?: any) => {
+            const gid = String((groupMeta && groupMeta.id) || '');
+            if (!gid) return null;
+            const members = accountGroupMembers(getConfig(), gid);
+            if (!members.length) {
+                setSettingsStatus('分组还没有成员，先加一个子账号再拉取', 'error');
+                return null;
+            }
+            const current = groupCurrentMember(getConfig(), gid);
+            const candidates = [current, ...members]
+                .filter((m: any, i: number, arr: any[]) => m && arr.findIndex((x: any) => x.id === m.id) === i);
+            setSettingsStatus('获取中…');
+            let list: string[] = [];
+            let lastError: any = null;
+            let usedProfile: any = null;
+            for (const member of candidates) {
+                try {
+                    const models = await backend.AIListModels(configForProfile(member));
+                    list = (Array.isArray(models) ? models : [])
+                        .map((item: any) => String(typeof item === 'string' ? item : (item && item.id) || '').trim())
+                        .filter(Boolean);
+                    if (list.length) { usedProfile = member; break; }
+                } catch (e) {
+                    lastError = e;
+                }
+            }
+            if (!list.length) {
+                setSettingsStatus(lastError ? '失败：' + (((lastError as Error)?.message) || lastError) : '未返回模型',
+                    lastError ? 'error' : undefined);
+                return null;
+            }
+            if (opts && opts.intoGroup) return {list, usedProfile};
+            setSettingsStatus('可用模型 ' + list.length + ' 个，勾选后添加', 'ok');
+            showModelListPicker(usedProfile, list);
+            return {list, usedProfile};
         },
     });
     // 生图与视频模型 pane：自管 DOM（列表 + 编辑器弹窗），refreshSettingsPane 驱动列表刷新

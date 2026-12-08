@@ -18,6 +18,7 @@ import {
 } from '../core/ai-config-model.ts';
 import {appendModelSwitchNote, pinSessionModel} from '../panel/pure-misc.ts';
 import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';
+import {effectiveLastModelIdOf, effectiveModelsOf} from '../config/ai-account-groups.ts';
 import {iconSvg} from '../../core/icons.ts';
 
 const CHEVRON_SVG = iconSvg('chevron-down');
@@ -138,6 +139,10 @@ export type AIModelActionsDeps = {
     session: {current: () => SessionLike | null; persist: () => void; isOpen: () => boolean};
     /** 窗口默认（新会话继承）与当前会话一起写。 */
     applyWindowModel: (profileId: string, modelId: string) => void;
+    /** 窗口默认「外部选中」的组（'' = 散账号 / 未选组）。与 applyWindowModel 解耦。 */
+    applyWindowGroup: (groupId: string) => void;
+    /** 写组内当前成员（组内部选中态；成员不在组内时调用方自行忽略）。 */
+    setGroupMember: (groupId: string, memberId: string) => void;
     /** 账号记住的条目（下次切回该账号时恢复）。 */
     rememberModel: (accountId: string, entryId: string) => void;
     saveConfig: () => void;
@@ -208,18 +213,28 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
     }
 
     /**
-     * 选中某账号后会话该跟随哪个分组：组内成员且是轮换池（rotation !== false）→ 组 id；
-     * 散账号 / 纯分类组 / 组已不存在 → ''（固定在该成员）。
+     * 选中某账号后会话该跟随哪个分组：组内成员 → 组 id（外部选中 = 组，组内当前成员由
+     * profileGroups[].currentMemberId 决定）；散账号 / 组已不存在 → ''（固定在该账号）。
      * 「跟随此组」按钮已删除——选组内任何模型本来就等于用这个组，这一处是唯一判定点。
+     * 纯分类组（rotation=false）同样跟随组：只是不自动轮换，组内当前成员由用户手动选。
      */
     function followableGroupIdOf(config: any, profile: any): string {
         const gid = String((profile && profile.groupId) || '');
         if (!gid) return '';
         const meta = ((config.profileGroups || []) as any[]).find((g: any) => g && g.id === gid);
-        return meta && meta.rotation !== false ? gid : '';
+        return meta ? gid : '';
     }
 
-    /** 切换账号：恢复该账号记住的模型条目（lastModelId）。 */
+    /** 外部选中：组内成员 → 选中该组 + 同步组内当前成员；散账号 → 清外部组。 */
+    function applySelection(config: any, profile: any, entry: any): string {
+        const gid = followableGroupIdOf(config, profile);
+        deps.applyWindowGroup(gid);
+        if (gid) deps.setGroupMember(gid, String(profile.id));
+        deps.applyWindowModel(String(profile.id), entry ? String(entry.id) : '');
+        return gid;
+    }
+
+    /** 切换账号：恢复生效清单记住的模型条目（组内看分组 lastModelId，散账号看自己的）。 */
     function switchProfile(id: string): void {
         const config = deps.config();
         // 契约里 profiles 是 unknown[]（normalizeProfile 返回 any），按本域账号投影断言
@@ -227,12 +242,11 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         if (!profile) return;
         const session = deps.session.current();
         const prev = resolveSessionModelRef(session, config);
-        const entry = modelEntryOf(profile, profile.lastModelId);
-        // 窗口默认（新会话继承）与当前会话的选择一起写。
-        deps.applyWindowModel(id, entry ? entry.id : '');
+        const entry = modelEntryOf({models: effectiveModelsOf(config, profile)}, effectiveLastModelIdOf(config, profile));
+        // 外部选中：组内成员 → 选组（组内当前成员同步成该成员）；散账号 → 清外部组。
+        const gid = applySelection(config, profile, entry);
         pinSessionModel(session, profile, entry);
-        // 选中组内成员 = 用这个组：轮换池跟随整组，纯分类组固定在该成员（见 followableGroupIdOf）
-        if (session) session.accountGroupId = followableGroupIdOf(config, profile);
+        if (session) session.accountGroupId = gid;
         deps.saveConfig();
         if (session) deps.session.persist();
         deps.ui.profileSelect();
@@ -244,21 +258,21 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         if (deps.session.isOpen()) deps.ui.messages(true);
     }
 
-    /** 切换当前账号下的具体模型条目（模型菜单 / 设置页）。 */
+    /** 切换当前生效清单下的具体模型条目（模型菜单 / 设置页）。 */
     function switchModel(accountId: string, entryId: string): void {
         const config = deps.config();
         const profile = (config.profiles as AISettingsProfile[] || []).find((item: any) => item.id === accountId);
         if (!profile) return;
-        const entry = (profile.models || []).find((item: any) => item.id === entryId);
+        const entry = effectiveModelsOf(config, profile).find((item: any) => item.id === entryId);
         if (!entry) return;
         const session = deps.session.current();
         const prev = resolveSessionModelRef(session, config);
-        // 只改当前会话 + 记成窗口默认；其他会话各自保留自己的模型。
-        deps.applyWindowModel(accountId, entry.id);
+        // 记成窗口默认 + 账号记住的条目（其他会话各自保留自己的模型）。
         deps.rememberModel(accountId, entry.id);
+        // 外部选中：组内成员 → 选组（组内当前成员同步成该成员）；散账号 → 清外部组。
+        const gid = applySelection(config, profile, entry);
         pinSessionModel(session, profile, entry);
-        // 选中组内成员 = 用这个组：轮换池跟随整组，纯分类组固定在该成员（见 followableGroupIdOf）
-        if (session) session.accountGroupId = followableGroupIdOf(config, profile);
+        if (session) session.accountGroupId = gid;
         deps.saveConfig();
         if (session) deps.session.persist();
         deps.ui.profileSelect();

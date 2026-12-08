@@ -28,6 +28,7 @@ function fakeEl(tag = 'div') {
         disabled: false,
         checked: false,
         hidden: false,
+        isConnected: true,
         value: '',
         style: fakeStyle(),
         offsetWidth: 320,
@@ -398,6 +399,19 @@ test('用量明细：锚点定位 + 弹层栈注册 + 关闭时句柄收口', ()
         assert.equal(env.handles.usageEl, null);
         assert.equal(env.handles.usageHandle, null);
         assert.equal(pop.removed, true);
+    });
+});
+
+test('用量明细：宿主锚点已脱离 DOM 时不出浮层（避免钳到左上角）', () => {
+    const env = makeEnv();
+    withFakeDom(({body}) => {
+        const mod = createAISettingsMenus(env.deps);
+        const anchor = fakeEl('button');
+        anchor.isConnected = false; // 宿主页被切换 / 关闭后锚点的真实状态
+        mod.showUsagePopover(env.profile, {at: Date.now(), items: []}, anchor);
+        assert.equal(env.handles.usageEl, null, '宿主没了不该弹用量浮层');
+        assert.equal(env.handles.usageHandle, null, '也不该注册进弹层栈');
+        assert.equal(body.children.length, 0, 'body 上不应留下孤儿浮层');
     });
 });
 

@@ -73,7 +73,10 @@ const BASELINES = {
     'settings/ai-model-picker.ts': {keys: 12, render: 1, sibling: 1},
     // B29：模型动作 + 留痕（同文件两个类型，键数合并计）。动作 10 键里 config 是只读 getter、
     // setWindowModel / rememberModel 是两个窄写口；留痕 2 键（当前会话 + 落记录）。
-    'settings/ai-model-actions.ts': {keys: 12, render: 0, sibling: 0},
+    // 12 → 14（2026-12-08 分组两层选中解耦）：+applyWindowGroup（外部选中组）+ setGroupMember
+    //（组内当前成员）两个窄写口，与既有 applyWindowModel / rememberModel 同类（A 类配置写口）；
+    // render +1 仅因 setGroupMember 命中 set 前缀启发式，实际是配置写口不是重绘。
+    'settings/ai-model-actions.ts': {keys: 14, render: 1, sibling: 0},
     // B30b：信箱胶囊与弹层。8 键里 renderPop 是真重绘、setChipCount 是角标写口（都算渲染面）；
     // 其余是通知只读记录、会话查询、弹层生命周期与点击跳转。
     'chat/ai-mailbox-view.ts': {keys: 8, render: 2, sibling: 0},

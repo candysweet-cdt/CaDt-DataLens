@@ -236,6 +236,7 @@ import {
 import {createAIGenJobs} from './gen/ai-gen-jobs.ts';
 // 账号分组轮换（rotation 方案）：解析与切换逻辑在 config/ai-group-host.ts，本文件只留端口薄转发
 import {createAIAccountGroupHost} from './config/ai-group-host.ts';
+import {fallbackEntryOf, rememberEffectiveModelId} from './config/ai-account-groups.ts';
 // 智能体（群聊成员）归一化：agents[] 存 ai-config.json，群聊域读它组上下文
 import {createInboxWaiters} from './chat/ai-inbox-wait.ts';
 
@@ -1549,13 +1550,16 @@ export function createAIPanel(options: AIPanelOptions) {
         appendSwitchNote: appendModelSwitchNote,
         flash,
         persistSessions,
+        // 轮换切换成员会改写组内当前成员（currentMemberId）：落盘，下次启动保留
+        saveConfig: () => cfgWriter.save(),
     });
 
     function sessionModelRef(session?: any) {
         const target = session === undefined ? currentSession() : session;
         const memberRef = accountGroupMod.sessionMemberRef(target);
-        if (memberRef) return {profile: memberRef.profile, entry: memberRef.entry, pinned: true, fallback: false};
-        return resolveSessionModelRef(target, config);
+        // groupId：跟随组时是该组（新会话继承 / chip 提示用）；不跟随为 ''。
+        if (memberRef) return {profile: memberRef.profile, entry: memberRef.entry, pinned: true, fallback: false, groupId: memberRef.groupId};
+        return {...resolveSessionModelRef(target, config), groupId: ''};
     }
 
     function profileOf(session: any) {
@@ -1585,13 +1589,13 @@ export function createAIPanel(options: AIPanelOptions) {
     // 窗口默认跟着「实际在用的」模型走：切换会话后把该会话的账号+条目写回 config，否则 config.active* 会一直停在
     // 最后一次显式切换的值上（新会话继承、设置页「当前」徽标、旧版本镜像全都跟实际在用的模型不一致）。
     // 插件虚拟账号只活在内存里，不写进窗口默认——落盘后就是悬空 id，下次启动被归一化成首条目。
+    // 外部选中的组跟着会话走（组内当前成员由轮换 selectMember 维护，这里不碰）。
     function syncActiveFromSession(session: any) {
         const ref = sessionModelRef(session);
-        if (!ref.profile || !ref.entry) return;
-        if (ref.fallback) return; // 回落值不是这个会话的选择，别把它写成窗口默认
-        if (ref.profile.pluginAI) return;
+        if (!ref.profile || !ref.entry || ref.fallback || ref.profile.pluginAI) return;
         config.activeProfileId = ref.profile.id;
         config.activeModelId = ref.entry.id;
+        config.activeGroupId = accountGroupMod.followingGroup(session);
     }
 
     // 激活账号的旧字段镜像 = 激活条目；写盘前同步（cfgWriter.save），
@@ -1619,8 +1623,7 @@ export function createAIPanel(options: AIPanelOptions) {
         else if (entry) cfg = configForModel(profile, entry, idleSec);
         else {
             const isActive = profile.id === (activeProfile() && activeProfile().id);
-            const fallback = modelEntryOf(profile, isActive ? config.activeModelId : profile.lastModelId);
-            cfg = configForModel(profile, fallback, idleSec);
+            cfg = configForModel(profile, fallbackEntryOf(config, profile, isActive), idleSec);
         }
         const targetSession = session || currentSession();
         cfg = withOpencodeSessionHeader(cfg, targetSession);
@@ -1635,21 +1638,21 @@ export function createAIPanel(options: AIPanelOptions) {
     // 子代理请求配置：设置里指定了专用模型（设置 → AI 助手 → 子代理 · 子代理模型）且它仍然存在时用那个模型（连同该账号的
     // 连接信息与条目参数），否则跟随派出方 profile/entry。冷唤醒重放走同一条口径，保证「同一次派单前后用同一个模型」。
     function subAgentConfigFor(profile: any, entry: any) {
-        const target = resolveModelRefTarget(config.subAgentModel, config.profiles);
+        const target = resolveModelRefTarget(config.subAgentModel, config.profiles, config.profileGroups);
         return target ? configForProfile(target.account, target.entry) : configForProfile(profile, entry);
     }
 
     // 子代理模型档的目标（null = 跟随派出方）。派遣点用它 pin 子代理会话，让上下文窗口 /
     // 视频能力 / 压缩基数与真正请求的模型同源——只在请求侧换模型会让窗口基数停在旧值。
     function subAgentModelTarget() {
-        return resolveModelRefTarget(config.subAgentModel, config.profiles);
+        return resolveModelRefTarget(config.subAgentModel, config.profiles, config.profileGroups);
     }
 
     // 辅助任务模型（设置 → AI → 辅助任务模型）：自动标题、上下文摘要等后台小任务用它。
     // null = 未设置或引用已失效（账号 / 条目被删），调用方回退到会话自己的模型。
     // 后续的「预测下一句」等辅助请求也走这一个入口，别各自解析配置。
     function helperModelTarget() {
-        return resolveModelRefTarget(config.helperModel, config.profiles);
+        return resolveModelRefTarget(config.helperModel, config.profiles, config.profileGroups);
     }
 
     // 自选模型候选清单（设置里的白名单）：spawn_agent 的 def 与孙代理共用同一份。
@@ -1673,7 +1676,7 @@ export function createAIPanel(options: AIPanelOptions) {
                 + choices.map((item: any) => item.label).join(' / ')
                 + '；也可以省略 model 用默认');
         }
-        const target = resolveModelRefTarget(choice.ref, config.profiles);
+        const target = resolveModelRefTarget(choice.ref, config.profiles, config.profileGroups);
         if (!target) throw new Error('model="' + wanted + '" 对应的模型配置已被删除，请让用户重选');
         return target;
     }
@@ -2176,7 +2179,7 @@ export function createAIPanel(options: AIPanelOptions) {
         renderApprovedSettings, renderPermissionSettings, renderPreferenceSettings,
         aiAddUnique, commandRulesFor, addProjectRule, setSettingsStatus,
         clampThinkingBudget, refreshSettingsPane, renderPresetSelect,
-        refreshPromptSettings, renderModelList, closeModelEditor, bindSettingsPane,
+        refreshPromptSettings, renderModelList, refreshUsageLine, closeModelEditor, bindSettingsPane,
         isPathApproved, addCommandApprovalRule, matchCommandApproval, projectRulesPath,
         ensureProjectRules, refreshChatSettings, refreshMemoryPath, providerLabelFor,
         commandApprovalRules,
@@ -5199,9 +5202,12 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         session: {current: () => currentSession(), persist: () => persistSessions(), isOpen: () => isOpen()},
         // 两个窄写口：只碰窗口默认与「账号记住的条目」，整份 config 不进模块。
         applyWindowModel: (profileId: any, modelId: any) => { config.activeProfileId = profileId; config.activeModelId = modelId; },
+        // 外部选中的组 + 组内当前成员：两层选中，互不覆盖。
+        applyWindowGroup: (groupId: any) => { config.activeGroupId = groupId; },
+        setGroupMember: (groupId: any, memberId: any) => { const g = ((config.profileGroups || []) as any[]).find((x: any) => x && x.id === groupId); if (g) g.currentMemberId = memberId; },
         rememberModel: (accountId: any, entryId: any) => {
             const account = (config.profiles || []).find((item: any) => item.id === accountId);
-            if (account) account.lastModelId = entryId;
+            if (account) rememberEffectiveModelId(config, account, entryId);
         },
         saveConfig: () => {
             cfgWriter.save();
@@ -5325,6 +5331,9 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         },
         usage: {
             query: (profile: any) => usageQuota().queryAccountUsage(profile, {force: true}),
+            refreshLine: (profile: any) => {
+                if (typeof refreshUsageLine === 'function') refreshUsageLine(profile);
+            },
             refreshPill: () => renderQuotaPill(),
         },
         handles: {
@@ -5383,7 +5392,10 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         }
         const snapshot = await usageQuota().queryAccountUsage(profile, {force: true});
         showUsagePopover(profile, snapshot, target);
-        // 查询完成刷新胶囊（当前会话若绑定了该账号，数值即时更新）
+        // 查询完成原地重画账号卡余额行：复用按钮节点，不动弹层锚点；
+        // 只刷 composer 胶囊的话，设置页账号卡会停在旧数值，直到切换账号 / 重进页面才更新。
+        if (typeof refreshUsageLine === 'function') refreshUsageLine(profile);
+        // 刷新胶囊（当前会话若绑定了该账号，数值即时更新）
         renderQuotaPill();
         return snapshot;
     }
@@ -5907,7 +5919,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             estimateMessages: (...args: Parameters<typeof estimateApiMessagesContext>) => estimateApiMessagesContext(...args)},
         messages: {build: (...args: Parameters<typeof buildApiMessages>) => buildApiMessages(...args), promptTextOf: (id: any) => promptTextOf(id)},
         models: {profileOf, entryOf, pick: subAgentModelPick, pin: pinSessionModel, label: modelRefLabel,
-            resolveRef: (ref: any) => resolveModelRefTarget(ref, config.profiles)},
+            resolveRef: (ref: any) => resolveModelRefTarget(ref, config.profiles, config.profileGroups)},
         // config = ai-config.json（账号 / 模型 / 阈值）；formatSettings = settings（界面 / 瘦身开关）。
         // 两者是不同对象，别合并：会话自省的「实时瘦身」读的是后者。
         state: {config: () => config, formatSettings: () => settings, storageMode: () => persistence.effectiveMode(),
@@ -7114,7 +7126,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             {label: 'AI： 打开对话日志目录', action: openAILogDir},
         ];
         for (const profile of config.profiles) {
-            const entry = modelEntryOf(profile, profile.lastModelId);
+            const entry = fallbackEntryOf(config, profile, false);
             actions.push({
                 label: 'AI： 切换账号 ' + profile.name + (entry && entry.model ? '（' + entry.model + '）' : ''),
                 action: () => switchProfile(profile.id),

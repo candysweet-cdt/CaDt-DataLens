@@ -30,6 +30,8 @@ export type AIAccountGroupHostDeps = {
     flash: (text: string, isError?: boolean) => any;
     /** 会话落盘（轮换切成员后由上层按需调用）。 */
     persistSessions: () => any;
+    /** 组内当前成员变化后落盘 AI 配置（可选；缺省只改内存）。 */
+    saveConfig?: () => any;
 };
 
 export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
@@ -41,7 +43,8 @@ export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
         return sessionFollowingGroupId(target, deps.config());
     }
 
-    // 指定成员的等价模型条目：纯解析借「成员 id + 会话 modelId」套壳——克隆成员条目同 id
+    // 指定成员的等价模型条目：模型归分组后条目直接来自分组清单——用会话 modelId
+    // 在分组清单里对齐（找不到退回分组记住的条目 / 首条目），成员只提供连接。
     function memberEntryRef(session: any, member: any) {
         const ref = resolveSessionModelRef({profileId: member.id, modelId: aiTextOf(session && session.modelId)}, deps.config());
         return ref.entry;
@@ -99,6 +102,8 @@ export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
         // 对话区留痕 + 状态条提示，不弹窗打断
         if (session) deps.appendSwitchNote(session, {from: failedLabel, to: nextLabel, account: nextLabel});
         deps.flash('账号「' + failedLabel + '」本次运行中失效，已切换到「' + nextLabel + '」');
+        // 组内当前成员（currentMemberId）已由 switchFrom 改写：落盘让下次启动保留
+        if (typeof deps.saveConfig === 'function') deps.saveConfig();
         return deps.configForProfile(next, memberEntryRef(session, next), session);
     }
 

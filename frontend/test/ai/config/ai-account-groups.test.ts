@@ -9,6 +9,9 @@ import {
     accountGroupRotates,
     sessionFollowingGroupId,
     createAccountRotation,
+    groupCurrentMember,
+    groupCurrentMemberId,
+    setGroupCurrentMemberId,
     RATE_LIMIT_STRIKES,
 } from '../../../src/ai/config/ai-account-groups.ts';
 
@@ -105,4 +108,39 @@ test('selectMember：组内全失效返回 null；空组（无失效成员）返
     // 解散后成员退回普通账号：组空了同样返回 null
     const empty = {profiles: [{id: 'p-a', groupId: 'g2'}], profileGroups: [{id: 'g2', name: '空组'}]};
     assert.equal(rotation.selectMember(empty, 'g2').id, 'p-a', '空组（无失效成员）返回唯一成员');
+});
+
+// ===== 组内当前成员（内部选中）与外部选中解耦 =====
+
+test('groupCurrentMemberId：组内当前成员优先，失效回第一个，空组为空串', () => {
+    const cfg = config();
+    assert.equal(groupCurrentMemberId(cfg, 'g1'), 'p-a', '没有 currentMemberId → 第一个成员');
+    cfg.profileGroups[0].currentMemberId = 'p-b';
+    assert.equal(groupCurrentMemberId(cfg, 'g1'), 'p-b', '组内当前成员优先于创建顺序');
+    cfg.profileGroups[0].currentMemberId = 'gone';
+    assert.equal(groupCurrentMemberId(cfg, 'g1'), 'p-a', '失效成员回第一个');
+    assert.equal(groupCurrentMemberId(cfg, ''), '');
+    const empty = {profiles: [], profileGroups: [{id: 'gx', name: '空组'}]};
+    assert.equal(groupCurrentMemberId(empty, 'gx'), '');
+});
+
+test('groupCurrentMember / setGroupCurrentMemberId：成员对象与写入校验', () => {
+    const cfg = config();
+    assert.equal(groupCurrentMember(cfg, 'g1').id, 'p-a');
+    assert.equal(setGroupCurrentMemberId(cfg, 'g1', 'p-b'), true);
+    assert.equal(cfg.profileGroups[0].currentMemberId, 'p-b');
+    assert.equal(setGroupCurrentMemberId(cfg, 'g1', 'p-c'), false, '组外账号不能设为组内当前成员');
+    assert.equal(setGroupCurrentMemberId(cfg, 'nope', 'p-a'), false, '不存在的组返回 false');
+    assert.equal(groupCurrentMember({profiles: [], profileGroups: [{id: 'gx', name: '空组'}]}, 'gx'), null);
+});
+
+test('selectMember 尊重组内当前成员：currentMemberId 指向的成员可用就用它，并回写组元数据', () => {
+    const rotation = createAccountRotation();
+    const cfg = config();
+    cfg.profileGroups[0].currentMemberId = 'p-b';
+    assert.equal(rotation.selectMember(cfg, 'g1').id, 'p-b', '组内选中态优先于创建顺序');
+    // 失效后自动切到下一个可用成员，并把组内当前成员同步过去
+    rotation.markInvalid('g1', 'p-b', 'auth');
+    assert.equal(rotation.selectMember(cfg, 'g1').id, 'p-a');
+    assert.equal(cfg.profileGroups[0].currentMemberId, 'p-a', '自动切换要落到组内当前成员');
 });

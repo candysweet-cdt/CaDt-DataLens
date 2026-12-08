@@ -38,8 +38,8 @@ test('profileGroups 归一：坏条目丢弃、重复 id 去重、缺名兜底',
         ],
     });
     assert.deepEqual(config.profileGroups, [
-        {id: 'g1', name: 'DeepSeek 池', rotation: true},
-        {id: 'g2', name: '账号分组', rotation: true},
+        {id: 'g1', name: 'DeepSeek 池', rotation: true, currentMemberId: '', models: [], lastModelId: ''},
+        {id: 'g2', name: '账号分组', rotation: true, currentMemberId: '', models: [], lastModelId: ''},
     ]);
 });
 
@@ -132,4 +132,80 @@ test('镜像脱敏：groupId 不是敏感字段可以保留，apiKey 必须清�
     assert.equal(profile.apiKey, '', '镜像不存密钥');
     assert.equal(profile.groupId, 'g1', '组关系要在镜像里可见（UI 列表分组展示依赖它）');
     assert.ok(!mirror.includes('sk-test'));
+});
+
+// ===== 外部选中（组）与组内当前成员（子账号）：两层选中 =====
+
+test('activeGroupId：组存在且窗口默认选组时，activeProfileId 跟随组内当前成员', () => {
+    const config = normalizeAIConfig({
+        profiles: [rawProfile({id: 'p1', groupId: 'g1'}), rawProfile({id: 'p2', groupId: 'g1'})],
+        profileGroups: [{id: 'g1', name: '组', currentMemberId: 'p2'}],
+        activeGroupId: 'g1',
+        activeProfileId: 'p1',
+    });
+    assert.equal(config.activeGroupId, 'g1');
+    assert.equal(config.activeProfileId, 'p2', '外部选中组时实际账号取组内当前成员');
+    assert.equal(config.profileGroups[0].currentMemberId, 'p2');
+});
+
+test('组内当前成员校正：失效 / 缺失回第一个成员，空组为空串', () => {
+    const config = normalizeAIConfig({
+        profiles: [rawProfile({id: 'p1', groupId: 'g1'}), rawProfile({id: 'p2', groupId: 'g1'})],
+        profileGroups: [{id: 'g1', name: '组', currentMemberId: 'gone'}, {id: 'g2', name: '空组', currentMemberId: 'x'}],
+    });
+    assert.equal(config.profileGroups[0].currentMemberId, 'p1', '失效成员回第一个');
+    assert.equal(config.profileGroups[1].currentMemberId, '', '空组没有成员 → 空串');
+});
+
+test('activeGroupId：指向不存在的组 / 空组 → 清空', () => {
+    const gone = normalizeAIConfig({
+        profiles: [rawProfile()],
+        profileGroups: [{id: 'g1', name: '组'}],
+        activeGroupId: 'nope',
+    });
+    assert.equal(gone.activeGroupId, '');
+    assert.equal(gone.activeProfileId, 'p1');
+
+    const empty = normalizeAIConfig({
+        profiles: [rawProfile()],
+        profileGroups: [{id: 'g1', name: '空组'}],
+        activeGroupId: 'g1',
+    });
+    assert.equal(empty.activeGroupId, '', '空组没有实际账号，外部组选中清空');
+});
+
+// ===== 模型归分组：成员清单提升为分组清单，成员侧清空 =====
+
+test('模型归分组迁移：第一个成员的清单提升为分组清单，成员侧清空', () => {
+    const config = normalizeAIConfig({
+        profiles: [
+            rawProfile({id: 'p1', groupId: 'g1', models: [{id: 'm1', model: 'x'}, {id: 'm2', model: 'y'}], lastModelId: 'm2'}),
+            rawProfile({id: 'p2', groupId: 'g1', models: [{id: 'm9', model: 'z'}]}),
+        ],
+        profileGroups: [{id: 'g1', name: '组'}],
+    });
+    const group = config.profileGroups[0];
+    assert.deepEqual(group.models.map((m: any) => m.id), ['m1', 'm2'], '取第一个成员的清单');
+    assert.equal(group.lastModelId, 'm2', '取来源成员记住的条目');
+    assert.deepEqual(config.profiles[0].models, [], '成员侧清单清空（分组为唯一真源）');
+    assert.deepEqual(config.profiles[1].models, []);
+    assert.equal(config.profiles[0].lastModelId, '');
+});
+
+test('模型归分组：分组已有清单时不被成员清单覆盖，成员侧仍清空', () => {
+    const config = normalizeAIConfig({
+        profiles: [rawProfile({id: 'p1', groupId: 'g1', models: [{id: 'old', model: 'old'}]})],
+        profileGroups: [{id: 'g1', name: '组', models: [{id: 'gm1', model: 'g'}], lastModelId: 'gm1'}],
+    });
+    assert.deepEqual(config.profileGroups[0].models.map((m: any) => m.id), ['gm1']);
+    assert.deepEqual(config.profiles[0].models, []);
+});
+
+test('模型归分组：散账号清单不动', () => {
+    const config = normalizeAIConfig({
+        profiles: [rawProfile({id: 'p1', models: [{id: 'm1', model: 'x'}]})],
+        profileGroups: [],
+    });
+    assert.equal(config.profiles[0].models.length, 1);
+    assert.equal(config.profiles[0].lastModelId, 'm1');
 });

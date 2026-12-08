@@ -2189,26 +2189,20 @@
                     <div class="mcfg-row">
                         <label class="mcfg-label" for="ai-opt-apikey">API Key</label>
                         <div class="mcfg-control">
-                            <div class="mcfg-line">
-                                <div class="mcfg-field">
-                                    <input id="ai-opt-apikey" class="mcfg-input" type="password" spellcheck="false" autocomplete="off" placeholder="请输入 API Key">
-                                    <button type="button" id="ai-opt-key-toggle" class="mcfg-inline-btn" data-tip="显示密钥" aria-label="显示密钥" aria-pressed="false">
-                                        <svg class="mcfg-eye-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 8S4.2 3.9 8 3.9 14.4 8 14.4 8 11.8 12.1 8 12.1 1.6 8 1.6 8Z" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="8" r="1.9" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
-                                        <svg class="mcfg-eye-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 8S4.2 3.9 8 3.9 14.4 8 14.4 8 11.8 12.1 8 12.1 1.6 8 1.6 8Z" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="8" r="1.9" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2.9 2.9 13.1 13.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
-                                    </button>
-                                </div>
-                                <button type="button" id="ai-opt-test" class="dlg-btn">测试连接</button>
+                            <div class="mcfg-field">
+                                <input id="ai-opt-apikey" class="mcfg-input" type="password" spellcheck="false" autocomplete="off" placeholder="请输入 API Key">
+                                <button type="button" id="ai-opt-key-toggle" class="mcfg-inline-btn" data-tip="显示密钥" aria-label="显示密钥" aria-pressed="false">
+                                    <svg class="mcfg-eye-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 8S4.2 3.9 8 3.9 14.4 8 14.4 8 11.8 12.1 8 12.1 1.6 8 1.6 8Z" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="8" r="1.9" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+                                    <svg class="mcfg-eye-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 8S4.2 3.9 8 3.9 14.4 8 14.4 8 11.8 12.1 8 12.1 1.6 8 1.6 8Z" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="8" r="1.9" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2.9 2.9 13.1 13.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                                </button>
                             </div>
-                            <p class="mcfg-hint">只保存在本机配置文件中，不写入日志。</p>
                         </div>
                     </div>
                     <div class="mcfg-row">
                         <span class="mcfg-label">连通性</span>
                         <div class="mcfg-control">
-                            <div class="mcfg-line">
-                                <button type="button" id="ai-opt-models" class="dlg-btn" data-tip="从服务商的 /models 接口拉取可选模型" aria-label="从服务商的 /models 接口拉取可选模型">拉取模型列表</button>
-                                <span id="ai-opt-status" class="ai-settings-status">未测试</span>
-                            </div>
+                            <button type="button" id="ai-opt-test" class="dlg-btn">测试连接</button>
+                            <span id="ai-opt-status" class="ai-settings-status">未测试</span>
                         </div>
                     </div>
                     <details class="mcfg-details">
@@ -2239,11 +2233,12 @@
                     </details>
                 </section>
 
-                <section class="mcfg-card">
+                <section class="mcfg-card" id="ai-opt-model-card">
                     <header class="mcfg-card-head">
                         <span class="mcfg-card-title">模型</span>
                         <span class="mcfg-card-count" id="ai-opt-model-count">1</span>
                         <span class="mcfg-card-desc">窗口与能力按模型单独生效</span>
+                        <button type="button" id="ai-opt-models" class="dlg-btn mcfg-card-action" data-tip="从服务商的 /models 接口拉取可选模型" aria-label="从服务商的 /models 接口拉取可选模型">拉取模型列表</button>
                     </header>
                     <div class="mcfg-model-strip">
                         <div id="ai-opt-entries" class="ai-entries-strip"></div>
@@ -2260,7 +2255,7 @@
                         <label class="mcfg-label" for="ai-opt-model">模型 ID</label>
                         <div class="mcfg-control">
                             <input id="ai-opt-model" class="mcfg-input" type="text" spellcheck="false" autocomplete="off" placeholder="例如 qwen3.8-max">
-                            <p class="mcfg-hint">填服务商文档里对外的模型名，请求时原样作为 model 参数发送；也可在上方「拉取模型列表」里勾选。</p>
+                            <p class="mcfg-hint">填服务商文档里对外的模型名，请求时原样作为 model 参数发送。</p>
                         </div>
                     </div>
                     <div class="mcfg-row">
@@ -2290,7 +2285,7 @@
                                 <input id="ai-opt-rpm" class="mcfg-input mcfg-input-sm" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="不限">
                                 <span class="mcfg-note">次 / 分钟</span>
                             </div>
-                            <p class="mcfg-hint">超出的请求在本地排队而不是直接发出，用来避免 429。留空 = 不限。</p>
+                            <p class="mcfg-hint">留空 = 不限。</p>
                         </div>
                     </div>
                     <div class="mcfg-row">
@@ -2302,7 +2297,6 @@
                                 <label class="mcfg-chip"><input type="checkbox" data-modality="video"><span class="mcfg-chip-dot"></span>视频</label>
                                 <label class="mcfg-chip mcfg-chip-soon" data-tip="暂不能随对话发送，勾选仅记录模型能力" aria-label="暂不能随对话发送，勾选仅记录模型能力"><input type="checkbox" data-modality="audio"><span class="mcfg-chip-dot"></span>音频<span class="mcfg-chip-tag">待支持</span></label>
                             </div>
-                            <p class="mcfg-hint">视频只走 OpenAI 兼容协议（Qwen-VL 系 video_url 内容段，mp4 ≤ 16 MB）；未勾选「图像」/「视频」时，对应的粘贴附件与 read_image / read_video 都会被拒绝。</p>
                         </div>
                     </div>
                     <div id="ai-opt-reasoning-group" class="mcfg-row hidden">
@@ -2333,7 +2327,6 @@
                         <label class="mcfg-label" for="ai-opt-note">备注</label>
                         <div class="mcfg-control">
                             <input id="ai-opt-note" class="mcfg-input" type="text" spellcheck="false" autocomplete="off" placeholder="仅自己可见，会显示在模型选择器里">
-                            <p class="mcfg-hint">给这条模型写个记号（如「便宜」「长文专用」），选择器里以小字显示，也可用它搜索。</p>
                         </div>
                     </div>
                 </section>

@@ -9,6 +9,7 @@ import type {AIAppConfig, AIFlash, SessionLike} from '../core/ai-contract-types.
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AISettingsModelEntry, AISettingsProfile, AIUsageSnapshotPort} from './ai-settings-shapes.ts';
 import {ctxLimitTiersFor, formatTokenAmount, normalizeCtxLimit, reasoningLevelInfo} from '../core/ai-config-model.ts';
+import {groupCurrentMemberId, effectiveModelsOf} from '../config/ai-account-groups.ts';
 import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
 import {formatUsageCompactText, usageTightSummary} from '../usage/ai-usage-quota.ts';
 
@@ -131,9 +132,10 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         // 账号分组的展开态：组内成员默认折叠成「当前成员」一行；
         // 搜索时全展开（要能看到所有命中项）。散账号（不属于任何组）永远直接展示。
         const expandedGroups = new Set<string>();
-        // 搜索过滤（备注也进搜索，与旧口径一致）：返回该账号命中的模型条目
+        // 搜索过滤（备注也进搜索，与旧口径一致）：返回该账号命中的模型条目。
+        // 模型归分组后组内成员的清单看分组的 models[]（effectiveModelsOf 单点）。
         function entriesOf(account: AISettingsProfile, tokens: string[]) {
-            return (account.models || []).filter((entry: any) => {
+            return effectiveModelsOf(getConfig(), account).filter((entry: any) => {
                 if (!tokens.length) return true;
                 const haystack = ((entry.model || '') + ' ' + (account.name || '') + ' ' + (entry.note || '')).toLowerCase();
                 return tokens.every((token: string) => haystack.includes(token));
@@ -260,7 +262,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 row.addEventListener('click', () => {
                     const entries = entriesOf(member, []);
                     if (!entries.length) return;
-                    // 用会话当前 modelId 对齐成员里同 id 的条目（克隆成员条目同 id）；找不到退回首条
+                    // 用会话当前 modelId 对齐生效清单里的条目（组内看分组清单）；找不到退回首条
                     const session = currentSession();
                     const modelId = String((session && session.modelId) || '');
                     const entry = entries.find((e: any) => e.id === modelId) || entries[0];
@@ -286,7 +288,16 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             const activeId = (sessionRef.profile && sessionRef.profile.id) || '';
             function renderGroupBlock(groupMeta: any, memberBlocks: any[]) {
                 const expanded = expandedGroups.has(groupMeta.id) || hasQuery;
-                const activeBlock = memberBlocks.find((b: any) => b.member.id === activeId) || memberBlocks[0] || null;
+                // 组块展示的「当前成员」= 组内部选中（currentMemberId），不是会话 pin 的账号：
+                // 外层只选中组，组内用哪个成员由组自己的内部态决定（解耦点）。
+                const groupMemberId = groupCurrentMemberId(getConfig(), groupMeta.id);
+                const activeBlock = memberBlocks.find((b: any) => b.member.id === groupMemberId)
+                    || memberBlocks.find((b: any) => b.member.id === activeId)
+                    || memberBlocks[0] || null;
+                // 会话是否正在用这个组（外部选中 = 组）：组头「使用中」据此显示
+                const sessionNow = currentSession();
+                const following = !!groupMemberId
+                    && String((sessionNow && sessionNow.accountGroupId) || '') === groupMeta.id;
                 const block = document.createElement('div');
                 block.className = 'ai-model-picker-group ai-model-picker-accountgroup';
                 // 组头整条可点：点哪都展开/收起，箭头只是状态指示（放最右）
@@ -302,7 +313,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 headName.textContent = groupMeta.name || '账号分组';
                 const count = document.createElement('span');
                 count.className = 'ai-model-picker-gcount';
-                count.textContent = memberBlocks.length + ' 账号';
+                count.textContent = memberBlocks.length + ' 账号' + (following ? ' · 使用中' : '');
                 const chevron = document.createElement('span');
                 chevron.className = 'ai-model-picker-chev' + (expanded ? ' open' : '');
                 chevron.innerHTML = iconSvg(expanded ? 'chevron-down' : 'chevron-up', 12);

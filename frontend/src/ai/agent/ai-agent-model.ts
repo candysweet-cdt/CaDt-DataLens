@@ -275,13 +275,18 @@ export function agentsByGroup(agents: AgentModelLike[] | null | undefined): Arra
 }
 
 // 解析 modelRef：失效（账号/模型被删）返回 null，调用方显示「模型不可用」。
-/** agent profiles 配置账号数组（形状归 ai-config-model 域，本层当不透明输入） */
-export function resolveAgentModel(agent: Partial<AgentModelLike> | null | undefined, profiles: unknown) {
-    const ref = resolveModelRef(agent && agent.modelRef, profiles);
+/** agent profiles 配置账号数组（形状归 ai-config-model 域，本层当不透明输入）；groups 可选传入分组表 */
+export function resolveAgentModel(agent: Partial<AgentModelLike> | null | undefined, profiles: unknown, groups?: unknown) {
+    const ref = resolveModelRef(agent && agent.modelRef, profiles, groups);
     if (!ref) return null;
     const sep = ref.indexOf('|');
     const account = (Array.isArray(profiles) ? profiles : []).find((p) => p && p.id === ref.slice(0, sep));
-    const entry = findModelEntry(account, ref.slice(sep + 1));
+    // 模型归分组：组内成员的条目在分组清单里找
+    const gid = account ? String((account as any).groupId || '') : '';
+    const group = gid && Array.isArray(groups)
+        ? (groups as any[]).find((g: any) => g && g.id === gid) : null;
+    const holder = group && Array.isArray(group.models) ? {models: group.models} : account;
+    const entry = holder ? findModelEntry(holder, ref.slice(sep + 1)) : null;
     return account && entry ? {account, entry, ref} : null;
 }
 

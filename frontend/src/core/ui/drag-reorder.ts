@@ -28,6 +28,11 @@ export interface DragReorderOptions {
     itemSelector: string;
     /** 拖动手柄选择器；缺省 = 整项可拖。 */
     handleSelector?: string;
+    /**
+     * 拖动源排除选择器：事件目标命中它时不启动拖动。
+     * 用于「父容器有一个内核、子项另有自己的内核」的嵌套列表（内层拖动不该被外层接管）。
+     */
+    ignoreSelector?: string;
     axis?: DragAxis;
     /** 让位呈现：shift = 平移中间项腾出槽位（同尺寸列表）；line = 只在目标位置画插入线（尺寸不一时更准）。 */
     mode?: 'shift' | 'line';
@@ -155,6 +160,7 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         scrollEdge = 28,
     } = options;
     const idOf = options.idOf || defaultIdOf;
+    const ignoreSelector = options.ignoreSelector || '';
     const draggingClass = options.draggingClass || 'drag-reorder-src';
     const shiftClass = options.shiftClass || 'drag-reorder-shift';
     const mime = options.mime || 'application/x-cadt-reorder';
@@ -352,6 +358,7 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
 
     function handleDragStart(event: DragEvent): void {
         if (destroyed || draggingId) return;
+        if (ignoreSelector && event.target instanceof Element && event.target.closest(ignoreSelector)) return;
         const item = itemOf(event.target);
         if (!item) return;
         if (handleSelector && !handleOf(event.target)) return;

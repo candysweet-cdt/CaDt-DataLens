@@ -8,6 +8,7 @@
 // 纯函数、无 DOM、无闭包状态：面板侧只做 config 取值与薄转发。
 import {aiTextOf} from '../core/ai-constants.ts';
 import {effectiveContextWindow, findModelEntry, modelEntryOf} from '../core/ai-config-model.ts';
+import {effectiveLastModelIdOf, effectiveModelsOf} from '../config/ai-account-groups.ts';
 
 export type SessionModelRef = {
     profile: any;
@@ -22,6 +23,7 @@ export type SessionModelRef = {
 
 export type SessionModelRefConfig = {
     profiles?: any;
+    profileGroups?: any;
     activeProfileId?: any;
     activeModelId?: any;
 };
@@ -36,7 +38,9 @@ export function resolveSessionModelRef(session: any, config: SessionModelRefConf
     const cfg = config || {};
     const list = Array.isArray(cfg.profiles) ? cfg.profiles : [];
     const activeProfile = activeProfileOf(cfg);
-    const activeEntry = activeProfile ? modelEntryOf(activeProfile, cfg.activeModelId) : null;
+    // 条目归分组：组内成员的生效清单是分组的 models[]，散账号是自己的（effectiveModelsOf 单点）
+    const activeEntry = activeProfile
+        ? modelEntryOf({models: effectiveModelsOf(cfg, activeProfile)}, cfg.activeModelId) : null;
     const activeRef: SessionModelRef = {profile: activeProfile, entry: activeEntry, pinned: false, fallback: false};
 
     const pinnedProfileId = aiTextOf(session && session.profileId);
@@ -47,14 +51,15 @@ export function resolveSessionModelRef(session: any, config: SessionModelRefConf
     if (!pinnedProfile) return Object.assign({}, activeRef, {fallback: true, missingProfileId: pinnedProfileId});
 
     const rawModelId = aiTextOf(session && session.modelId);
-    // 旧会话只有账号没有条目：按窗口当前条目 / 账号记住的条目回落（账号本身有效，不算失效）
+    const effective = {models: effectiveModelsOf(cfg, pinnedProfile)};
+    // 旧会话只有账号没有条目：按窗口当前条目 / 生效清单记住的条目回落（账号本身有效，不算失效）
     const modelId = rawModelId
-        || (pinnedProfile.id === cfg.activeProfileId ? cfg.activeModelId : pinnedProfile.lastModelId);
-    // 条目 id 失效（账号被改过模型列表 / 导入覆盖）：同样按回落处理，不写回会话
-    const missedEntry = !!rawModelId && !findModelEntry(pinnedProfile, rawModelId);
+        || (pinnedProfile.id === cfg.activeProfileId ? cfg.activeModelId : effectiveLastModelIdOf(cfg, pinnedProfile));
+    // 条目 id 失效（生效清单被改过 / 导入覆盖）：同样按回落处理，不写回会话
+    const missedEntry = !!rawModelId && !findModelEntry(effective, rawModelId);
     return {
         profile: pinnedProfile,
-        entry: modelEntryOf(pinnedProfile, modelId),
+        entry: modelEntryOf(effective, modelId),
         pinned: !missedEntry,
         fallback: missedEntry,
     };

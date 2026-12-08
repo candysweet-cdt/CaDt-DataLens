@@ -6,8 +6,10 @@ import {
     findModelEntry,
     formatTokenAmount,
     modelEntryOf,
+    normalizeModelEntry,
     normalizeUsageConfig,
     resolveModelId,
+    windowValue,
 } from '../core/ai-config-model.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIAppConfig, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
@@ -16,6 +18,8 @@ import {
     aiNowId,
 } from '../core/ai-constants.ts';
 import {cloneProfileForGroup} from '../config/ai-config-normalize.ts';
+import {alignActiveGroupSelection, groupCurrentMember, groupCurrentMemberId,
+    effectiveLastModelIdOf, effectiveModelsOf, rememberEffectiveModelId} from '../config/ai-account-groups.ts';
 import {createInput, createSwitch} from '../../core/ui/form-controls.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createDragReorder} from '../../core/ui/drag-reorder.ts';
@@ -129,15 +133,26 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
     const getConfig = ctx.getConfig;
     // 「更多」菜单里的测试连接：由设置页注入（复用 AITestConnection 通道）
     const testConnection = typeof extras.testConnection === 'function' ? extras.testConnection : null;
+    // 组头菜单「拉取模型列表」：由设置页注入（分组级拉取，当前成员优先、失败试下一个）
+    const fetchGroupModels = typeof extras.fetchGroupModels === 'function' ? extras.fetchGroupModels : null;
+
+    // 生效清单的持有者：组内成员看分组元数据（models[] 在组上），散账号看自己。
+    // 编辑器内部仍按 profile.models 编辑，打开时把分组清单镜像过来、保存时写回分组。
+    function entriesHolderOf(profile?: any) {
+        const gid = String((profile && profile.groupId) || '');
+        const meta = gid ? groupMetaOf(gid) : null;
+        return meta || profile;
+    }
 
     function editorEntryOf(profile?: any) {
         if (!profile) return null;
+        const holder = {models: effectiveModelsOf(getConfig(), profile)};
         if (modelEditorState && modelEditorState.entryId) {
-            const found = (profile.models || []).find((item?: any) => item.id === modelEditorState.entryId);
+            const found = (holder.models || []).find((item?: any) => item.id === modelEditorState.entryId);
             if (found) return found;
         }
-        if (profile.id === getConfig().activeProfileId) return modelEntryOf(profile, getConfig().activeModelId);
-        return modelEntryOf(profile, profile.lastModelId);
+        if (profile.id === getConfig().activeProfileId) return modelEntryOf(holder, getConfig().activeModelId);
+        return modelEntryOf(holder, effectiveLastModelIdOf(getConfig(), profile));
     }
 
     function providerLabelFor(profile?: any) {
@@ -215,6 +230,38 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
     let cardReorder: ReturnType<typeof createDragReorder> | null = null;
     let cardReorderRoot: HTMLElement | null = null;
     let cardRenderPending = false;
+    // 组内排序内核：每个组块一个。组块内含组头 + 成员卡，外层内核若把整块当项，
+    // 成员卡的矩形会被块矩形包含、落点永远先命中块——所以组内排序必须用块自己的内核。
+    let groupReorders: Array<ReturnType<typeof createDragReorder>> = [];
+
+    function disposeGroupReorders() {
+        for (const handle of groupReorders) handle.destroy();
+        groupReorders = [];
+    }
+
+    function isAnyCardDragging() {
+        return !!((cardReorder && cardReorder.isDragging()) || groupReorders.some((handle) => handle.isDragging()));
+    }
+
+    function mountGroupReorder(block: HTMLElement) {
+        groupReorders.push(createDragReorder({
+            container: block,
+            itemSelector: '.ai-model-card-member[data-profile-id]',
+            handleSelector: '.ai-model-grip',
+            axis: 'y',
+            onDrop: (draggedId: string, targetId: string, before: boolean) => {
+                // 只改数组；落盘与重绘留到 dragend（拖动中不能动 DOM）
+                reorderProfiles(draggedId, targetId, before);
+            },
+            onDragEnd: (_id: string, dropped: boolean) => {
+                if (dropped) commitProfileOrder();
+                else if (cardRenderPending) {
+                    cardRenderPending = false;
+                    renderModelList();
+                }
+            },
+        }));
+    }
 
     function mountCardReorder() {
         if (!opt.modelList) return;
@@ -225,34 +272,23 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             cardReorder = null;
         }
         cardReorderRoot = opt.modelList;
-        // 拖拽项 = 账号卡 + 分组节头：分组与散账号在同一个顺序流里，
-        // 拖组节头 = 整组移动；拖子账号 = 组内排序（跨组不走拖拽，用卡片菜单的移出/加入）。
+        // 拖拽项 = 散账号卡 + 整组块：分组与散账号在同一个顺序流里，拖组块 = 整组移动；
+        // 组内成员排序由每块自己的内核负责（mountGroupReorder）。
         const dragIdOf = (el: HTMLElement) => el.dataset.groupId
             ? 'group:' + el.dataset.groupId
-            : (el.dataset.profileId || '');        const profileById = (id: string) => ((getConfig().profiles || []) as any[]).find((p?: any) => p && p.id === id);
+            : (el.dataset.profileId || '');
+        const profileById = (id: string) => ((getConfig().profiles || []) as any[]).find((p?: any) => p && p.id === id);
         const groupOfDragId = (id: string) => (id.startsWith('group:') ? id.slice(6) : '');
-        // 拖组节头 = 整组移动：让位里它占的高度是整组（节头 + 组内卡片），不是节头那 28px
-        const groupSpanOf = (id: string) => {
-            const gid = groupOfDragId(id);
-            if (!gid || !opt.modelList) return 0;
-            const head = opt.modelList.querySelector('.ai-model-group-head[data-group-id="' + gid + '"]') as HTMLElement | null;
-            if (!head) return 0;
-            const members = groupMemberList(gid);
-            const last = members.length ? members[members.length - 1] : null;
-            const lastEl = last
-                ? (opt.modelList.querySelector('.ai-model-card[data-profile-id="' + last.id + '"]') as HTMLElement | null)
-                : null;
-            const bottom = (lastEl || head).getBoundingClientRect().bottom;
-            return Math.max(0, bottom - head.getBoundingClientRect().top);
-        };
         cardReorder = createDragReorder({
             container: opt.modelList,
-            itemSelector: '.ai-model-card[data-profile-id], .ai-model-group[data-group-id]',
+            // 外层只排「散账号 + 整组块」：组内成员卡是块内子项，由每块自己的内核排（见 mountGroupReorder）。
+            itemSelector: '.ai-model-card[data-profile-id]:not(.ai-model-card-member), .ai-model-group[data-group-id]',
             handleSelector: '.ai-model-grip, .ai-model-group-grip',
+            // 成员卡上的拖动交给组内内核，外层不接管
+            ignoreSelector: '.ai-model-card-member',
             axis: 'y',
             // 让位按新顺序逐项累积自身尺寸（见 core/ui/drag-reorder 的 computeShifts）：
-            // 组节头与账号卡高度不一也精确，所以这里用让位而不是插入线。
-            spanOf: groupSpanOf,
+            // 组块与散账号卡高度不一也精确，所以这里用让位而不是插入线。
             idOf: dragIdOf,
             canDrop: (draggedId: string, targetId: string) => {
                 const draggedGid = groupOfDragId(draggedId);
@@ -383,22 +419,19 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
     }
 
 // ===== 模型列表渲染 =====
-    // 余额行：只在 usage.enabled 时渲染。点击 = 重新查询 + 明细弹层（ctx.queryUsageForAccount）；
-    // 失败态红字带原因（详情在弹层里），无缓存显示「待查询」。缓存来自 ai-usage-quota 的快照层。
-    function buildUsageLine(profile?: any) {
-        const usage = profile.usage;
-        if (!usage || usage.enabled !== true || !usageQuota) return null;
-        const snapshot = usageQuota().peek(profile.id);
-        const line = document.createElement('button');
-        line.type = 'button';
-        line.className = 'ai-usage-line';
+    // 余额行内容：失败态红字带原因（详情在弹层里），无缓存显示「待查询」。
+    // 缓存来自 ai-usage-quota 的快照层；单独抽出是为了查询完成后原地重画同一颗按钮节点
+    // （弹层锚点就是它，换节点会让锚点失效、外点判定错乱）。
+    // 显示规范 v1（docs/finished-plans/ai-quota-display.md §11）：全窗口百分比 + ⏱倒计时，
+    // 币种只留符号；只有数值上色，标签/前缀/倒计时灰。明细仍点弹层看。
+    function paintUsageLine(line: HTMLButtonElement, profile?: any) {
+        const snapshot = usageQuota ? usageQuota().peek(profile.id) : null;
+        line.replaceChildren();
         const icon = document.createElement('span');
         icon.className = 'ai-usage-line-icon';
         icon.innerHTML = iconSvg('refresh', 12);
         const text = document.createElement('span');
         text.className = 'ai-usage-line-text';
-        // 显示规范 v1（docs/finished-plans/ai-quota-display.md §11）：全窗口百分比 + ⏱倒计时，
-        // 币种只留符号；只有数值上色，标签/前缀/倒计时灰。明细仍点弹层看。
         const compact = usageCompactLine(snapshot);
         if (compact) {
             if (compact.prefix) text.appendChild(document.createTextNode(compact.prefix));
@@ -422,22 +455,48 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         } else {
             text.textContent = '待查询';
         }
+        line.classList.remove('pending', 'error');
         if (!snapshot) line.classList.add('pending');
         else if (snapshot.state === 'error') line.classList.add('error');
         line.append(icon, text);
+    }
+
+    // 余额行：只在 usage.enabled 时渲染。点击 = 重新查询 + 明细弹层（ctx.queryUsageForAccount）。
+    function buildUsageLine(profile?: any) {
+        const usage = profile.usage;
+        if (!usage || usage.enabled !== true || !usageQuota) return null;
+        const line = document.createElement('button');
+        line.type = 'button';
+        line.className = 'ai-usage-line';
+        paintUsageLine(line, profile);
         // 不再挂 hover tooltip：点击直接出美化后的用量弹层（含全量窗口 + 倒计时 + 重新查询）。
         line.addEventListener('click', (event?: any) => queryUsageForAccount(profile, event));
         return line;
     }
 
+    // 查询完成后原地重画该账号的余额行：复用已存在的按钮节点（不重建列表 / 不换节点），
+    // 否则弹层锚点被销毁、拖拽中的卡片被打断。按 data-profile-id 找卡，组内成员同样带该属性。
+    function refreshUsageLine(profile: any) {
+        if (!opt.modelList || !profile) return;
+        const cards = (opt.modelList as HTMLElement).querySelectorAll('.ai-model-card[data-profile-id]');
+        for (const card of Array.from(cards)) {
+            if ((card as HTMLElement).dataset.profileId !== String(profile.id)) continue;
+            const line = card.querySelector('.ai-usage-line') as HTMLButtonElement | null;
+            if (line) paintUsageLine(line, profile);
+            return;
+        }
+    }
+
     function renderModelList() {
         mountCardReorder();
-        // 拖动中别处触发的重绘（表单变更 / 额度刷新）推迟到 dragend：
+        // 拖动中（外层整块 / 组内成员）别处触发的重绘（表单变更 / 额度刷新）推迟到 dragend：
         // 重建卡片会让拖动源节点销毁、dragend 丢失，拖拽卡在半路。
-        if (cardReorder && cardReorder.isDragging()) {
+        if (isAnyCardDragging()) {
             cardRenderPending = true;
             return;
         }
+        // 重建前销毁组内内核：旧组块随 innerHTML 一起消失，不销毁会留下 document 监听
+        disposeGroupReorders();
         if (!opt.modelList) return;
         opt.modelList.innerHTML = '';
         // 无账号也无分组才显示空态：有分组时即使暂时没有账号，分组栏（含「添加账号」入口）也要渲染
@@ -498,10 +557,22 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         return ((getConfig().profileGroups || []) as any[]).find((g: any) => g && g.id === gid) || null;
     }
 
+    // 外部选中的组必须落在组内当前成员上：删成员 / 移出组 / 解散后立即对齐，
+    // 不等下一次读盘归一化（否则设置页会同时出现「组头选中」与「别的成员仍当前」）。
+    function syncGroupSelection() {
+        alignActiveGroupSelection(getConfig());
+    }
+
     // 一张账号卡（组内成员与散账号共用；groupMeta 仅用于决定缩进）
     function renderProfileCard(profile?: any, groupMeta?: any) {
-        const entry = modelEntryOf(profile, profile.id === getConfig().activeProfileId ? getConfig().activeModelId : profile.lastModelId);
+        // 模型归分组：组内成员的生效条目看分组清单（成员侧 models[] 已清空）
+        const effective = {models: effectiveModelsOf(getConfig(), profile)};
+        const entry = modelEntryOf(effective,
+            profile.id === getConfig().activeProfileId ? getConfig().activeModelId : effectiveLastModelIdOf(getConfig(), profile));
         const isActive = profile.id === getConfig().activeProfileId;
+        // 组内「当前选中」是组自己的内部态（currentMemberId），与窗口默认选中哪个组解耦：
+        // 窗口默认可能选的是别的组 / 散账号，本组内部该高亮哪个成员只看 currentMemberId。
+        const memberActive = groupMeta ? profile.id === groupCurrentMemberId(getConfig(), groupMeta.id) : isActive;
         const card = document.createElement('div');
         card.className = 'ai-model-card' + (isActive ? ' active' : '') +
             (groupMeta ? ' ai-model-card-member' : '');
@@ -516,14 +587,14 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         iconSlot.className = 'ai-picon-slot';
         iconSlot.innerHTML = providerIconTileHtml(profile, 20);
         head.appendChild(iconSlot);
-        // 选中圆环只在组内出：组内成员点选切换（当前账号用「当前」徽标表示）；
+        // 选中圆环只在组内出：组内成员点选切换「组内当前成员」（当前账号用「当前」徽标表示）；
         // 散账号没有组，选中态就是「当前」徽标 + 卡片高亮，不另加圆环
         if (groupMeta) {
             const ring = document.createElement('span');
-            ring.className = 'ai-model-ring' + (isActive ? ' on' : '');
+            ring.className = 'ai-model-ring' + (memberActive ? ' on' : '');
             ring.setAttribute('role', 'radio');
-            ring.setAttribute('aria-checked', isActive ? 'true' : 'false');
-            ring.setAttribute('aria-label', isActive ? '当前成员' : '设为当前成员');
+            ring.setAttribute('aria-checked', memberActive ? 'true' : 'false');
+            ring.setAttribute('aria-label', memberActive ? '组内当前成员' : '设为组内当前成员');
             head.appendChild(ring);
         }
         const name = document.createElement('span');
@@ -542,7 +613,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         const meta = document.createElement('div');
         meta.className = 'ai-model-meta';
         meta.textContent = [
-            (profile.models || []).length + ' 个模型' + (entry && entry.model ? ' · ' + entry.model : ' · 未填写模型 ID'),
+            effective.models.length + ' 个模型' + (entry && entry.model ? ' · ' + entry.model : ' · 未填写模型 ID'),
             profile.baseURL || '未填写 Base URL',
             profile.apiKey ? 'Key 已配置' : 'Key 未配置',
         ].join(' · ');
@@ -626,15 +697,15 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             return block;
         }
         for (const member of members) block.appendChild(renderProfileCard(member, groupMeta));
+        // 组内成员排序：块自己的内核（外层内核遇到成员卡会因为 ignoreSelector 让开）
+        mountGroupReorder(block);
         return block;
     }
 
-    // 折叠态展示的当前成员：会话实际用的那个（跟随组时就是轮换粘住的成员），
-    // 不在组内则退第一个
+    // 折叠态展示的组内当前成员：组内部选中态（currentMemberId），失效 / 空组退回第一个
     function groupActiveMember(groupId: any, members: any[]) {
         if (!members.length) return null;
-        const activeId = getConfig().activeProfileId;
-        return members.find((m?: any) => m && m.id === activeId) || members[0];
+        return groupCurrentMember(getConfig(), groupId) || members[0];
     }
 
     // 组头（组块内的标题行）：[⠿] [◈] 组名 N 个账号 … [+] [✎] [⋯] [⌄]
@@ -698,6 +769,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         const menu = document.createElement('div');
         menu.className = 'ai-model-card-menu';
         const items = [
+            ...(fetchGroupModels ? [{label: '拉取模型列表', icon: 'refresh', run: () => fetchGroupModels(groupMeta)}] : []),
             {label: '复制分组', icon: 'copy', run: () => duplicateGroup(groupMeta)},
             {label: '解散分组', icon: 'trash', danger: true, run: () => dissolveGroup(groupMeta)},
         ];
@@ -780,6 +852,133 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         rotationRow.appendChild(rotationCtl.element);
         body.appendChild(rotationRow);
 
+        // 模型区（仅编辑已有分组）：模型清单归分组，在这里维护（子账号编辑窗口不再显示模型板块）。
+        // 拉取默认用分组当前选中成员（失败试下一个可用成员），结果只增不删地写进分组清单。
+        if (editing) {
+            const modelsBox = groupDialogNode('div', 'ai-group-dialog-models');
+            const head = groupDialogNode('div', 'ai-group-dialog-models-head');
+            head.appendChild(groupDialogNode('span', undefined, '模型'));
+            const fetchBtn = dialogButton('拉取模型列表', 'dlg-btn ai-group-dialog-fetch', async () => {
+                if (typeof fetchGroupModels !== 'function') return;
+                const pulled = await fetchGroupModels(editing, {intoGroup: true});
+                if (!pulled || !Array.isArray(pulled.list) || !pulled.list.length) return;
+                // 只增不删：分组还没有的模型补进清单（走配置表智能填充），已有的不动
+                const existing = new Set((editing.models || []).map((e: any) => e.model).filter(Boolean));
+                let added = 0;
+                for (const id of pulled.list) {
+                    if (existing.has(id)) continue;
+                    const entry = normalizeModelEntry({model: id, autoFilled: true}, () => aiNowId('model-'));
+                    if (extras.modelCatalogFill) extras.modelCatalogFill(entry, id);
+                    (editing.models = editing.models || []).push(entry);
+                    added += 1;
+                }
+                if (added) {
+                    saveAIConfig();
+                    renderModelList();
+                    renderGroupModels();
+                }
+                flash(added
+                    ? '已拉取并添加 ' + added + ' 个模型（用账号「' + ((pulled.usedProfile && pulled.usedProfile.name) || '') + '」拉取）'
+                    : '拉取的模型分组里都已有了');
+            });
+            head.appendChild(fetchBtn);
+            modelsBox.appendChild(head);
+            const listEl = groupDialogNode('div', 'ai-group-dialog-entry-list');
+            const fieldsEl = groupDialogNode('div', 'ai-group-dialog-model-fields');
+            modelsBox.append(listEl, fieldsEl);
+            body.appendChild(modelsBox);
+
+            let selectedId = String(editing.lastModelId || (editing.models && editing.models[0] && editing.models[0].id) || '');
+            const persistGroupModels = () => { saveAIConfig(); renderModelList(); };
+            function renderGroupModels() {
+                const models = Array.isArray(editing.models) ? editing.models : [];
+                listEl.innerHTML = '';
+                if (!models.length) {
+                    listEl.appendChild(groupDialogNode('span', 'ai-group-dialog-entry-empty', '还没有模型，点「拉取模型列表」或新增'));
+                }
+                for (const entry of models) {
+                    const chip = groupDialogNode('button', 'ai-group-dialog-entry' + (entry.id === selectedId ? ' active' : ''), entry.model || '（未填写）');
+                    (chip as HTMLButtonElement).type = 'button';
+                    chip.addEventListener('click', () => { selectedId = entry.id; renderGroupModels(); });
+                    listEl.appendChild(chip);
+                }
+                const addBtn = dialogButton('新增模型', 'dlg-btn', () => {
+                    const entry = normalizeModelEntry({model: '', autoFilled: true}, () => aiNowId('model-'));
+                    (editing.models = editing.models || []).push(entry);
+                    selectedId = entry.id;
+                    persistGroupModels();
+                    renderGroupModels();
+                });
+                listEl.appendChild(addBtn);
+                fieldsEl.innerHTML = '';
+                const current = models.find((e: any) => e.id === selectedId) || models[0] || null;
+                if (!current) return;
+                selectedId = current.id;
+                const fieldRow = (label: string, inputEl: HTMLElement) => {
+                    const row = groupDialogNode('div', 'ai-group-dialog-row');
+                    row.appendChild(groupDialogNode('span', undefined, label));
+                    row.appendChild(inputEl);
+                    return row;
+                };
+                const modelInput = createInput({placeholder: '模型 ID'}).control;
+                modelInput.value = current.model || '';
+                modelInput.addEventListener('input', () => {
+                    current.model = String(modelInput.value || '').trim();
+                    persistGroupModels();
+                    renderGroupModels();
+                });
+                fieldsEl.appendChild(fieldRow('模型 ID', modelInput));
+                const ctxInput = createInput({placeholder: '如 256K'}).control;
+                ctxInput.value = formatTokenAmount(current.contextWindow || 128000);
+                ctxInput.addEventListener('change', () => {
+                    current.contextWindow = windowValue(ctxInput.value, 2048, 8388608, current.contextWindow);
+                    current.autoFilled = false;
+                    ctxInput.value = formatTokenAmount(current.contextWindow);
+                    persistGroupModels();
+                });
+                fieldsEl.appendChild(fieldRow('上下文窗口', ctxInput));
+                const outInput = createInput({placeholder: '如 8K'}).control;
+                outInput.value = formatTokenAmount(current.outputWindow || 65536);
+                outInput.addEventListener('change', () => {
+                    current.outputWindow = windowValue(outInput.value, 1, 2097152, current.outputWindow);
+                    current.autoFilled = false;
+                    outInput.value = formatTokenAmount(current.outputWindow);
+                    persistGroupModels();
+                });
+                fieldsEl.appendChild(fieldRow('最大输出', outInput));
+                const rpmInput = createInput({placeholder: '不限'}).control;
+                rpmInput.value = current.rpm > 0 ? String(current.rpm) : '';
+                rpmInput.addEventListener('change', () => {
+                    const raw = Number(String(rpmInput.value || '').trim());
+                    current.rpm = Number.isFinite(raw) && raw > 0 ? Math.min(6000, Math.round(raw)) : 0;
+                    current.autoFilled = false;
+                    rpmInput.value = current.rpm > 0 ? String(current.rpm) : '';
+                    persistGroupModels();
+                });
+                fieldsEl.appendChild(fieldRow('频率上限', rpmInput));
+                const noteInput = createInput({placeholder: '仅自己可见，会显示在模型选择器里'}).control;
+                noteInput.value = current.note || '';
+                noteInput.addEventListener('input', () => {
+                    current.note = String(noteInput.value || '').trim();
+                    persistGroupModels();
+                });
+                fieldsEl.appendChild(fieldRow('备注', noteInput));
+                if (models.length > 1) {
+                    const delRow = groupDialogNode('div', 'ai-group-dialog-row');
+                    delRow.appendChild(groupDialogNode('span', undefined, ''));
+                    delRow.appendChild(dialogButton('删除当前模型', 'dlg-btn', () => {
+                        editing.models = models.filter((e: any) => e.id !== current.id);
+                        selectedId = editing.models[0] ? editing.models[0].id : '';
+                        if (editing.lastModelId === current.id) editing.lastModelId = selectedId;
+                        persistGroupModels();
+                        renderGroupModels();
+                    }));
+                    fieldsEl.appendChild(delRow);
+                }
+            }
+            renderGroupModels();
+        }
+
         const foot = document.createElement('div');
         foot.className = 'dialog-footer ai-group-dialog-foot';
         foot.appendChild(dialogButton('取消', 'dlg-btn', () => closeGroupDialog()));
@@ -796,12 +995,23 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
     }
 
     // 建空组；template（从账号卡进来）顺手把该账号移入新组。
+    // 组内没选中的时候默认选第一条：带模板时模板就是第一个成员，直接设为当前成员；
+    // 空组没有成员可选，保持空串（加进第一个成员时由编辑器/选择动作落位）。
+    // 模型归分组：模板的清单提升为分组清单，模板成员侧清空。
     function createGroup(name: string, rotation: boolean, template?: any) {
         const cfg = getConfig();
         if (!Array.isArray(cfg.profileGroups)) cfg.profileGroups = [];
         const gid = aiNowId('agroup-');
-        cfg.profileGroups.push({id: gid, name, rotation});
-        if (template && template.id) template.groupId = gid;
+        const meta: any = {id: gid, name, rotation, currentMemberId: '', models: [], lastModelId: ''};
+        cfg.profileGroups.push(meta);
+        if (template && template.id) {
+            meta.models = Array.isArray(template.models) ? template.models : [];
+            meta.lastModelId = String(template.lastModelId || '');
+            template.groupId = gid;
+            template.models = [];
+            template.lastModelId = '';
+            meta.currentMemberId = template.id;
+        }
         saveAIConfig();
         renderModelList();
         refreshMainView();
@@ -820,24 +1030,31 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         flash('已更新分组「' + name + '」' + (rotation ? '（自动轮换）' : '（不自动轮换）'));
     }
 
-    // 复制分组：组元数据 + 全部成员（连接与模型照抄，密钥与用量配置清空——不共享同一把 key / OAuth 登录态）
+    // 复制分组：组元数据 + 全部成员（连接与模型照抄，密钥与用量配置清空——不共享同一把 key / OAuth 登录态）。
+    // 模型归分组：新组的清单深拷贝原组清单，成员副本的 models[] 保持清空。
     function duplicateGroup(groupMeta: any) {
         if (!groupMeta) return;
         const cfg = getConfig();
         const members = groupMemberList(groupMeta.id);
         const gid = aiNowId('agroup-');
         const name = (groupMeta.name || '账号分组') + ' 副本';
-        cfg.profileGroups.push({id: gid, name, rotation: groupMeta.rotation !== false});
+        const meta: any = {id: gid, name, rotation: groupMeta.rotation !== false, currentMemberId: '',
+            models: JSON.parse(JSON.stringify(groupMeta.models || [])), lastModelId: String(groupMeta.lastModelId || '')};
+        cfg.profileGroups.push(meta);
         const copies: any[] = [];
         for (const member of members) {
             const clone = cloneProfileForGroup(member, gid);
             if (!clone) continue;
             clone.name = (member.name || '未命名账号') + ' 副本';
             clone.apiKey = '';
+            clone.models = [];
+            clone.lastModelId = '';
             // 用量配置整体重置：OAuth 登录态 / 查询密钥都按 provider 存在后端，继承即共享
             clone.usage = normalizeUsageConfig(null);
             copies.push(clone);
         }
+        // 组内没选中的时候默认选第一条：复制组默认选复制后的第一个成员
+        if (copies.length) meta.currentMemberId = copies[0].id;
         // 复制出的成员紧跟原组，保持组块连续
         const profiles = cfg.profiles;
         const ids = new Set(members.map((m?: any) => m.id));
@@ -854,6 +1071,10 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         const groupMeta = groupMetaOf(profile && profile.groupId);
         if (!profile || !groupMeta) return;
         profile.groupId = '';
+        // 移出后变回散账号：把分组清单深拷贝给它（它离开组后要能独立用模型）
+        profile.models = JSON.parse(JSON.stringify(groupMeta.models || []));
+        profile.lastModelId = String(groupMeta.lastModelId || '');
+        syncGroupSelection();
         saveAIConfig();
         renderModelList();
         refreshMainView();
@@ -868,8 +1089,15 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
                 const cfg = getConfig();
                 cfg.profileGroups = ((cfg.profileGroups || []) as any[]).filter((g: any) => g && g.id !== groupMeta.id);
                 (cfg.profiles || []).forEach((p: any) => {
-                    if (p && p.groupId === groupMeta.id) p.groupId = '';
+                    if (p && p.groupId === groupMeta.id) {
+                        p.groupId = '';
+                        // 解散后变回散账号：把分组清单深拷贝给每个成员（各自独立可用）
+                        p.models = JSON.parse(JSON.stringify(groupMeta.models || []));
+                        p.lastModelId = String(groupMeta.lastModelId || '');
+                    }
                 });
+                // 外部选中指向的组被解散：清掉窗口默认的组选中（成员变回散账号）
+                if (cfg.activeGroupId === groupMeta.id) cfg.activeGroupId = '';
                 saveAIConfig();
                 renderModelList();
                 refreshMainView();
@@ -877,9 +1105,9 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             }, '解散');
     }
 
-    // 同步设置（§3.7 显式动作，以此账号为源）：白名单只含模型域字段；
-    // 成员的 apiKey / name / usage / proxy / extraHeaders / groupId 永不被覆盖。
-    const GROUP_SYNC_FIELDS = ['provider', 'baseURL', 'temperature', 'models', 'lastModelId',
+    // 同步设置（§3.7 显式动作，以此账号为源）：白名单只含连接域字段；
+    // 模型清单归分组（不再逐成员同步），成员的 apiKey / name / usage / proxy / extraHeaders / groupId 永不被覆盖。
+    const GROUP_SYNC_FIELDS = ['provider', 'baseURL', 'temperature',
         'model', 'maxTokens', 'thinking', 'thinkingBudget', 'reasoningEffort', 'contextWindow'];
     function syncGroupFrom(source: any) {
         const groupMeta = groupMetaOf(source && source.groupId);
@@ -910,14 +1138,18 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         let profile = (id ? getConfig().profiles.find((item?: any) => item.id === id) : null) as AISettingsProfile | null;
         if (id && !profile) return;
         const previousActiveId = getConfig().activeProfileId;
+        const previousActiveGroupId = getConfig().activeGroupId;
         if (profile) {
             // 编辑器打开的是该账号上次记住的条目，与「当前窗口选择」解耦；
             // 用 resolveModelId 保证失效 id 回落到真实存在的条目。
+            // 子账号编辑窗口不显示模型板块（组内成员的清单在「编辑账号分组」里维护），
+            // 这里不再镜像分组清单；entryId 只作编辑器内部状态，保存时组内成员跳过清单写回。
             modelEditorState = {
                 isCreate: false,
                 editingId: profile.id,
                 previousActiveId,
-                entryId: resolveModelId(profile, profile.lastModelId, ''),
+                previousActiveGroupId,
+                entryId: resolveModelId({models: effectiveModelsOf(getConfig(), profile)}, effectiveLastModelIdOf(getConfig(), profile), ''),
                 snapshot: JSON.parse(JSON.stringify(profile)),
             };
         } else {
@@ -932,6 +1164,12 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             if (!fresh) return;
             profile = fresh as AISettingsProfile;
             if (groupId) profile.groupId = groupId;
+            // 新成员（组内）不带清单：模型归分组，编辑器里不显示模型板块，清单在分组弹窗维护。
+            // 空组新建时分组还没有清单，同样不在成员上存（保存时不写回分组，清单由分组弹窗拉取/新增）。
+            if (groupId) {
+                profile.models = [];
+                profile.lastModelId = '';
+            }
             profile.name = groupTemplate
                 ? (groupTemplate.name || '账号') + ' 副本'
                 : '账号 ' + (getConfig().profiles.length + 1);
@@ -941,16 +1179,28 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             profile.apiKey = '';
             profile.usage = normalizeUsageConfig(null);
             getConfig().profiles.push(profile);
+            // 组内没选中的时候默认选第一条：新成员是组里第一个成员时设为当前成员
+            //（已有选中则不抢；取消编辑器会撤回该副本，选中态由 groupCurrentMemberId 兜底回第一个）
+            if (groupId && !groupTemplate) {
+                const meta = ((getConfig().profileGroups || []) as any[]).find((g: any) => g && g.id === groupId);
+                if (meta && !meta.currentMemberId) meta.currentMemberId = profile.id;
+            }
             modelEditorState = {
                 isCreate: true,
                 newId: profile.id,
                 previousActiveId,
+                previousActiveGroupId,
                 entryId: profile.models[0].id,
                 snapshot: null,
             };
         }
         getConfig().activeProfileId = profile.id;
         getConfig().activeModelId = modelEditorState.entryId;
+        // 编辑器打开的是组内成员时，外部选中同步到它所属组（编辑器关闭时按保存/取消恢复或跟随）
+        getConfig().activeGroupId = String((profile && profile.groupId) || '');
+        // 子账号编辑窗口不显示「模型」板块：组内成员的模型清单归分组，在「编辑账号分组」里维护；
+        // 散账号没有组，模型仍在自己身上，照常显示。
+        if (opt.modelCard) (opt.modelCard as HTMLElement).style.display = profile.groupId ? 'none' : '';
         saveAIConfig();
         extras.refreshSettingsPane();
         renderModelList();
@@ -988,8 +1238,10 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         }, 50);
     }
 
-    // 保存校验：账号名必填；至少一个模型条目带非空模型 ID（空条目自动丢弃）
+    // 保存校验：账号名必填；至少一个模型条目带非空模型 ID（空条目自动丢弃）。
+    // 组内成员：编辑器不显示模型板块，不校验清单（清单归分组，在分组弹窗维护），返回空数组跳过写回。
     function collectEditorEntries(profile?: any) {
+        if (profile && profile.groupId) return [];
         const entries = (profile.models || []).filter((entry?: any) => String(entry.model || '').trim());
         if (!entries.length) {
             extras.setSettingsStatus('至少需要一个模型 ID', 'error');
@@ -1017,14 +1269,19 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             if (!entries) return;
             if (profile) {
                 profile.name = name;
-                profile.models = entries;
-                if (!findModelEntry(profile, profile.lastModelId)) profile.lastModelId = entries[0].id;
+                // 模型归分组：组内成员编辑器不碰清单（分组弹窗维护）；散账号照常写自己的清单。
+                if (!profile.groupId) {
+                    profile.models = entries;
+                    if (!findModelEntry(profile, profile.lastModelId)) profile.lastModelId = entries[0].id;
+                }
             }
             if (state.isCreate) getConfig().activeProfileId = profile ? profile.id : getConfig().activeProfileId;
             else getConfig().activeProfileId = state.previousActiveId || (profile ? profile.id : '');
+            // 保存后窗口默认 = 该账号所属组（散账号清外部选中）
+            getConfig().activeGroupId = String((profile && profile.groupId) || '');
             const activeAccount = getConfig().profiles.find((item?: any) => item.id === getConfig().activeProfileId) as AISettingsProfile | undefined;
-            if (activeAccount && !findModelEntry(activeAccount, getConfig().activeModelId)) {
-                getConfig().activeModelId = resolveModelId(activeAccount, activeAccount.lastModelId, '');
+            if (activeAccount && !findModelEntry({models: effectiveModelsOf(getConfig(), activeAccount)}, getConfig().activeModelId)) {
+                getConfig().activeModelId = resolveModelId({models: effectiveModelsOf(getConfig(), activeAccount)}, effectiveLastModelIdOf(getConfig(), activeAccount), '');
             }
             saveAIConfig();
             modelEditorState = null;
@@ -1047,9 +1304,11 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             if (editing && state.snapshot) Object.assign(editing, state.snapshot);
             getConfig().activeProfileId = state.previousActiveId || (editing ? editing.id : '');
         }
+        // 取消：外部选中恢复到打开编辑器前的组
+        getConfig().activeGroupId = state.previousActiveGroupId || '';
         const activeAccount = getConfig().profiles.find((item?: any) => item.id === getConfig().activeProfileId) as AISettingsProfile | undefined;
-        if (activeAccount && !findModelEntry(activeAccount, getConfig().activeModelId)) {
-            getConfig().activeModelId = resolveModelId(activeAccount, activeAccount.lastModelId, '');
+        if (activeAccount && !findModelEntry({models: effectiveModelsOf(getConfig(), activeAccount)}, getConfig().activeModelId)) {
+            getConfig().activeModelId = resolveModelId({models: effectiveModelsOf(getConfig(), activeAccount)}, effectiveLastModelIdOf(getConfig(), activeAccount), '');
         }
         modelEditorState = null;
         disposeEditorStack();
@@ -1085,9 +1344,9 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             chip.appendChild(name);
             chip.addEventListener('click', () => {
                 if (modelEditorState) modelEditorState.entryId = entry.id;
-                // 两个字段必须一起写：activeModelId 是窗口选择，lastModelId 是账号记忆。
-                // 只写前者会让下次 switchProfile / openModelEditor 用 stale 的 lastModelId 覆盖回来。
-                profile.lastModelId = entry.id;
+                // 两个字段必须一起写：activeModelId 是窗口选择，lastModelId 是生效清单记住的条目。
+                // 只写前者会让下次 switchProfile / openModelEditor 用 stale 的记住值覆盖回来。
+                rememberEffectiveModelId(getConfig(), profile, entry.id);
                 if (profile.id === getConfig().activeProfileId) getConfig().activeModelId = entry.id;
                 saveAIConfig();
                 extras.refreshSettingsPane();
@@ -1131,9 +1390,9 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             profile.models.push(entry);
         }
         if (modelEditorState) modelEditorState.entryId = entry.id;
-        // 两个字段一起写：activeModelId 是窗口选择，lastModelId 是账号记忆，
-        // 只写前者下次开编辑器会被 stale 的 lastModelId 覆盖回旧条目。
-        profile.lastModelId = entry.id;
+        // 两个字段一起写：activeModelId 是窗口选择，lastModelId 是生效清单记住的条目，
+        // 只写前者下次开编辑器会被 stale 的记住值覆盖回旧条目。
+        rememberEffectiveModelId(getConfig(), profile, entry.id);
         if (profile.id === getConfig().activeProfileId) getConfig().activeModelId = entry.id;
         saveAIConfig();
         extras.refreshSettingsPane();
@@ -1170,7 +1429,10 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         const copy = JSON.parse(JSON.stringify(profile));
         copy.id = aiNowId('profile-');
         copy.name = (profile.name || '模型') + ' 副本';
-        // 复制成员账号 = 新的独立账号：不静默继承分组关系（进组走「用此账号新建分组」/组管理）
+        // 复制成员账号 = 新的独立账号：不静默继承分组关系（进组走「用此账号新建分组」/组管理）；
+        // 模型归分组：副本的清单取生效清单深拷贝（组内成员看分组清单，散账号看自己的）
+        copy.models = JSON.parse(JSON.stringify(effectiveModelsOf(getConfig(), profile)));
+        copy.lastModelId = effectiveLastModelIdOf(getConfig(), profile);
         copy.groupId = '';
         getConfig().profiles.push(copy);
         getConfig().activeProfileId = copy.id;
@@ -1190,10 +1452,13 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
                 const rest = getConfig().profiles as AISettingsProfile[];
                 getConfig().activeProfileId = rest[0] ? rest[0].id : '';
                 const next = activeProfile();
-                getConfig().activeModelId = next ? modelEntryOf(next, next.lastModelId).id : '';
+                getConfig().activeModelId = next
+                    ? modelEntryOf({models: effectiveModelsOf(getConfig(), next)}, effectiveLastModelIdOf(getConfig(), next)).id : '';
             }
             // 额度快照随账号走：被删账号的 localStorage 快照一并清掉（profile id 唯一，不清理就是永久残留）
             if (usageQuota) usageQuota().invalidate(id);
+            // 删的可能是当前外部选中组的当前成员：立即对齐到组内剩余成员（空组清外部选中）
+            syncGroupSelection();
             saveAIConfig();
             extras.refreshSettingsPane();
             ctx.ui.renderProfileSelect();
@@ -1214,6 +1479,7 @@ return {
         openGroupDialog,
         openModelEditor,
         providerLabelFor,
+        refreshUsageLine,
         renderModelEntries,
         renderModelList,
         setActiveModel,

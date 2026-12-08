@@ -484,11 +484,13 @@ test('新会话模型继承接线：继承当前会话在用的模型，切会�
     assert.doesNotMatch(cfgNorm, /if \(!modelEntryOf\([^)]*\)\)/, '不得再用恒假的 modelEntryOf 做校验');
 });
 
-test('设置页模型选择接线：chip 点击同步 lastModelId，兜底用严格查找', () => {
+test('设置页模型选择接线：chip 点击同步生效清单记住值，兜底用严格查找', () => {
     const src = readFileSync(new URL('../../../src/ai/settings/ai-model-settings.ts', import.meta.url), 'utf8');
-    const chipBlock = /chip\.addEventListener\('click', \(\) => \{[\s\S]*?\}\);/.exec(src);
+    // 编辑器条目 strip 的 chip（分组弹窗的条目 chip 在更前面，只切选中不写记住值，别误配）
+    const chipBlock = /chip\.addEventListener\('click', \(\) => \{\s*\n\s*if \(modelEditorState\)[\s\S]*?\}\);/.exec(src);
     assert.ok(chipBlock, '条目 chip 点击处理应存在');
-    assert.match(chipBlock[0], /profile\.lastModelId = entry\.id/, '选条目必须同时写账号记忆');
+    // 模型归分组：记住值经 rememberEffectiveModelId 写（组内写分组 lastModelId，散账号写自己的）
+    assert.match(chipBlock[0], /rememberEffectiveModelId\(getConfig\(\), profile, entry\.id\)/, '选条目必须同时写生效清单记住值');
     assert.match(chipBlock[0], /activeModelId = entry\.id/, '选条目必须写窗口选择');
     assert.doesNotMatch(src, /if \(!modelEntryOf\([^)]*\)\)/, '设置页不得再用恒假校验');
 });

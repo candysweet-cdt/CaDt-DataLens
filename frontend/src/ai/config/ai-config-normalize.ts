@@ -8,7 +8,7 @@
 import {aiTextOf, aiClamp, aiClampInt, aiNormalizedPromptText, aiNowId,
     AI_BUILTIN_PROMPTS, AI_LEGACY_DEFAULT_PROMPTS, AI_PREF_TEXT_LIMIT, AI_PREF_LIMIT} from '../core/ai-constants.ts';
 import {subAgentModelChoicesFrom, resolveModelId, resolveModelRef, normalizeUsageConfig,
-    migrateAccountModels, findModelEntry,
+    migrateAccountModels, findModelEntry, normalizeModelEntry,
     IDLE_TIMEOUT_MIN_SEC, IDLE_TIMEOUT_MAX_SEC, IDLE_TIMEOUT_DEFAULT_SEC} from '../core/ai-config-model.ts';
 import {normalizePersona} from '../core/ai-persona.ts';
 import {normalizeReadRoots} from '../security/ai-read-roots.ts';
@@ -18,6 +18,7 @@ import {normalizeGenModels} from '../gen/ai-gen-model.ts';
 import {normalizeAgents} from '../agent/ai-agent-model.ts';
 import {normalizeAgentRuns} from '../agent/ai-agent-resume.ts';
 import {pluginAIAccounts} from '../../plugin/registries/plugin-ai-providers.ts';
+import {alignActiveGroupSelection} from './ai-account-groups.ts';
 
 export function normalizeProfile(raw: any, index: number): any {
     if (!raw || typeof raw !== 'object') return null;
@@ -68,6 +69,10 @@ function normalizeActiveSessionMap(raw: any) {
 
 // 组注册表归一（§3.1）：[{id, name}]，id 必填且去重、坏条目丢弃。轻量结构——
 // 只存 id + 名称 + 轮换开关，成员关系在 profiles[].groupId 上；缺名给兜底文案。
+// currentMemberId 是「组内部选中」，与窗口默认选中的组（activeGroupId）解耦；
+// 这里只透传，成员有效性在 normalizeAIConfig 末尾（有 profiles 之后）统一校正。
+// models / lastModelId 是「模型归分组」的真源：条目形状与 normalizeModelEntry 一致，
+// 这里只透传数组，逐条归一与成员清单的提升在末尾统一做。
 function normalizeProfileGroups(raw: any): any[] {
     const out: any[] = [];
     if (!Array.isArray(raw)) return out;
@@ -82,6 +87,12 @@ function normalizeProfileGroups(raw: any): any[] {
             name: aiTextOf(item.name).trim() || '账号分组',
             // 自动轮换：缺省 true（兼容旧配置）；false = 纯分类组，成员不随 401/429 自动切换
             rotation: item.rotation !== false,
+            // 组内当前成员（内部选中态）；失效 / 缺失在末尾校正为第一个成员
+            currentMemberId: aiTextOf(item.currentMemberId),
+            // 分组模型清单（模型归分组的真源）：条目逐条归一在末尾与成员提升一并做
+            models: Array.isArray(item.models) ? item.models : [],
+            // 分组记住的条目（替代成员各自的 lastModelId）
+            lastModelId: aiTextOf(item.lastModelId),
         });
     }
     return out;
@@ -108,6 +119,10 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
     const out: any = {
         profiles: [],
         activeProfileId: '',
+        // 窗口默认「外部选中」的组（'' = 散账号 / 未选组）。与 activeProfileId 解耦：
+        // 选组时 activeProfileId 跟随组内当前成员（profileGroups[].currentMemberId），
+        // 组内换成员只改 currentMemberId、不改这里——这正是「(分组, 子账号)」两层选中。
+        activeGroupId: aiTextOf(stored.activeGroupId),
         // 激活账号下激活的模型条目 id；配合 profiles[].lastModelId 记住每个账号的选择
         activeModelId: aiTextOf(stored.activeModelId),
         activeSessionId: aiTextOf(stored.activeSessionId),
@@ -312,15 +327,50 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
     } else {
         out.activeModelId = '';
     }
+    // 账号分组：组内当前成员校正（失效 / 缺失 → 第一个成员，空组 → ''）；外部选中的组
+    // （activeGroupId）与实际生效账号对齐（组不存在 / 空组 → 清外部选中）。归一化与导入共用。
+    for (const group of out.profileGroups) {
+        const members = (out.profiles as any[]).filter((profile: any) => profile.groupId === group.id);
+        const wanted = aiTextOf(group.currentMemberId);
+        group.currentMemberId = members.some((profile: any) => profile.id === wanted)
+            ? wanted
+            : (members[0] ? members[0].id : '');
+    }
+    // 模型归分组：分组清单为空时把第一个成员的清单提升为分组清单（旧配置迁移），
+    // 然后逐条归一（与成员条目同口径），组内成员的 models[] 一律清空（分组为唯一真源）。
+    for (const group of out.profileGroups) {
+        const members = (out.profiles as any[]).filter((profile: any) => profile.groupId === group.id);
+        if (!Array.isArray(group.models) || !group.models.length) {
+            const source = members.find((profile: any) => Array.isArray(profile.models) && profile.models.length);
+            group.models = source ? source.models : [];
+            if (!group.lastModelId && source) group.lastModelId = aiTextOf(source.lastModelId);
+        }
+        const seenEntry = new Set<string>();
+        group.models = (group.models as any[])
+            .map((raw: any) => normalizeModelEntry(raw, () => aiNowId('model-')))
+            .filter((entry: any) => {
+                if (seenEntry.has(entry.id)) return false;
+                seenEntry.add(entry.id);
+                return true;
+            });
+        if (!findModelEntry({models: group.models}, group.lastModelId)) {
+            group.lastModelId = group.models[0] ? group.models[0].id : '';
+        }
+        for (const member of members) {
+            member.models = [];
+            member.lastModelId = '';
+        }
+    }
+    alignActiveGroupSelection(out);
     // 分类器指定的模型已不存在（被删除 / 导入半程）时回退为跟随当前模型；
     // 旧格式（纯账号 id）在这里升级为 '账号id|模型id'
-    out.autoClassifierModel = resolveModelRef(out.autoClassifierModel, out.profiles);
+    out.autoClassifierModel = resolveModelRef(out.autoClassifierModel, out.profiles, out.profileGroups);
     // 子代理指定的模型同理：被删除 / 导入半程时回退为跟随派出方，旧格式升级为双 id
-    out.subAgentModel = resolveModelRef(out.subAgentModel, out.profiles);
+    out.subAgentModel = resolveModelRef(out.subAgentModel, out.profiles, out.profileGroups);
     // 辅助任务模型：失效（账号或条目被删）时清空为空串 = 回退到默认（会话自己的模型）
-    out.helperModel = resolveModelRef(out.helperModel, out.profiles);
+    out.helperModel = resolveModelRef(out.helperModel, out.profiles, out.profileGroups);
     // 自选候选白名单：逐条校验，失效的（账号或条目已删）直接剔掉
-    out.subAgentModelChoices = subAgentModelChoicesFrom(out.subAgentModelChoices, out.profiles)
+    out.subAgentModelChoices = subAgentModelChoicesFrom(out.subAgentModelChoices, out.profiles, out.profileGroups)
         .map((choice: any) => choice.ref);
     return out;
 }

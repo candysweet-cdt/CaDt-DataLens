@@ -212,6 +212,7 @@ export type SettingsDomain = {
     renderPresetSelect: any;
     refreshPromptSettings: any;
     renderModelList: any;
+    refreshUsageLine: any;
     closeModelEditor: any;
     bindSettingsPane: any;
     isPathApproved: any;
@@ -521,6 +522,7 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         renderPresetSelect: (...args: any[]) => settingsDialog.renderPresetSelect(...args),
         refreshPromptSettings: (...args: any[]) => settingsDialog.refreshPromptSettings(...args),
         renderModelList: (...args: any[]) => settingsDialog.renderModelList(...args),
+        refreshUsageLine: (...args: any[]) => settingsDialog.refreshUsageLine(...args),
         closeModelEditor: (...args: any[]) => settingsDialog.closeModelEditor(...args),
         bindSettingsPane: (...args: any[]) => settingsDialog.bindSettingsPane(...args),
         // 以下函数随 O 区段被卷入设置模块（阶段 2 遗留的权限规则/偏好基建），别名回接

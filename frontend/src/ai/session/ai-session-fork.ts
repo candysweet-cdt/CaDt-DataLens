@@ -51,6 +51,8 @@ export function forkSettings(source?: unknown): Record<string, unknown> {
         noWorkspace: src.noWorkspace === true,
         profileId: src.profileId || '',
         modelId: src.modelId || '',
+        // 账号分组轮换：支线 / 分支继承母会话跟随的组（此前漏拷，分叉后组跟随丢失）
+        accountGroupId: src.accountGroupId || '',
         // 本次会话上下文上限随 fork 继承（会话级模型设置的一部分，之后各自演化不联动）
         ctxLimit: Number(src.ctxLimit) || 0,
         systemPrompt: src.systemPrompt || '',

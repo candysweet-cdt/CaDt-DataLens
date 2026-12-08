@@ -23,8 +23,8 @@ const refSrc = readFileSync(
 test('sessionModelRef：账号/条目失效时返回 fallback 标记，而不是静默当成有效绑定', () => {
     assert.ok(/fallback:\s*true/.test(refSrc), '失效绑定必须带 fallback 标记（ai-session-model-ref.ts）');
     assert.ok(/missingProfileId/.test(refSrc), '账号被删时要能报出失效的账号 id（供提示/诊断）');
-    assert.ok(/!findModelEntry\(pinnedProfile/.test(refSrc),
-        '条目 id 失效必须判为回落（modelEntryOf 找不到会静默回落首条，不能当有效）');
+    assert.ok(/!findModelEntry\(effective/.test(refSrc),
+        '条目 id 失效必须判为回落（modelEntryOf 找不到会静默回落首条，不能当有效）；模型归分组后看生效清单');
     // 面板侧只留薄转发：解析逻辑不许回流 ai-panel.ts
     const panelRef = panelSrc.match(/function sessionModelRef\(session\)\s*\{([\s\S]*?)\n    \}/);
     assert.ok(panelRef, '应能定位面板侧的 sessionModelRef');
@@ -55,7 +55,7 @@ test('起轮：回落值不 pin 到会话，非法权限档不写回字段', () 
 test('切会话：回落值不写回窗口默认（否则别的会话也一起漂移）', () => {
     const sync = panelSrc.match(/function syncActiveFromSession\(session\)\s*\{([\s\S]*?)\n    \}/);
     assert.ok(sync, '应能定位 syncActiveFromSession');
-    assert.ok(/if \(ref\.fallback\) return;/.test(sync[1]),
+    assert.ok(/ref\.fallback/.test(sync[1]) && /return;/.test(sync[1]),
         '回落值不是这个会话的选择，写回 config 会污染所有新会话的默认模型');
 });
 

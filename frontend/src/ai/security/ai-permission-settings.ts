@@ -573,7 +573,7 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
             select.dataset.optionsSig = signature;
             fillModelSelect(select, '跟随当前模型（默认）', getConfig().profiles);
         }
-        const wanted = resolveModelRef(getConfig().autoClassifierModel, getConfig().profiles);
+        const wanted = resolveModelRef(getConfig().autoClassifierModel, getConfig().profiles, getConfig().profileGroups);
         if (select.value !== wanted) select.value = wanted;
     }
 

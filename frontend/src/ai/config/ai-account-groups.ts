@@ -10,6 +10,7 @@
 //
 // 注意：ai/group/ 是「群聊」域，账号分组刻意放 config 域，两不相关。
 import {aiTextOf} from '../core/ai-constants.ts';
+import {modelEntryOf, resolveModelId} from '../core/ai-config-model.ts';
 
 // 组成员表：profiles[] 里 groupId 命中的完整元素，保持 profiles 顺序（= 创建顺序）。
 export function accountGroupMembers(config: any, groupId: string): any[] {
@@ -38,6 +39,92 @@ export function sessionFollowingGroupId(session: any, config: any): string {
 export function accountGroupRotates(config: any, groupId: string): boolean {
     const meta = accountGroupById(config, groupId);
     return !meta || meta.rotation !== false;
+}
+
+// ===== 组内当前选中（内部态，与「外部选中哪个组」解耦） =====
+// 存储形态：profileGroups[].currentMemberId（随 config 落盘）。外部只选「组」，
+// 组内用哪个成员由这里决定——改这里的当前成员不会改变窗口默认选中的组，反过来
+// 外部切组也不改写别的组的当前成员。失效成员（已移出组 / 被删）按第一个成员兜底。
+export function groupCurrentMemberId(config: any, groupId: string): string {
+    const members = accountGroupMembers(config, groupId);
+    if (!members.length) return '';
+    const meta = accountGroupById(config, groupId);
+    const wanted = aiTextOf(meta && meta.currentMemberId);
+    return members.some((member: any) => aiTextOf(member.id) === wanted) ? wanted : aiTextOf(members[0].id);
+}
+
+// 组内当前成员（profile 对象）；空组返回 null。
+export function groupCurrentMember(config: any, groupId: string): any {
+    const id = groupCurrentMemberId(config, groupId);
+    if (!id) return null;
+    return accountGroupMembers(config, groupId).find((member: any) => aiTextOf(member.id) === id) || null;
+}
+
+// 写组内当前成员（只写内存，落盘由调用方 saveConfig）；成员不在组内返回 false。
+export function setGroupCurrentMemberId(config: any, groupId: string, memberId: any): boolean {
+    const meta = accountGroupById(config, groupId);
+    const id = aiTextOf(memberId);
+    if (!meta || !id) return false;
+    if (!accountGroupMembers(config, groupId).some((member: any) => aiTextOf(member.id) === id)) return false;
+    meta.currentMemberId = id;
+    return true;
+}
+
+// ===== 分组模型清单（模型归分组，与子账号解耦） =====
+// 存储形态：profileGroups[].models[]（条目形状与 normalizeModelEntry 一致）+
+// profileGroups[].lastModelId（组记住的条目）。组内成员的 models[] 不再存清单
+// （归一化时清空），子账号只剩连接与凭证；散账号（无组）模型仍挂自己身上。
+export function groupModels(config: any, groupId: string): any[] {
+    const meta = accountGroupById(config, groupId);
+    return meta && Array.isArray(meta.models) ? meta.models : [];
+}
+
+// 账号生效的模型清单：组内成员 → 分组清单；散账号 → 自己的 models[]。
+export function effectiveModelsOf(config: any, profile: any): any[] {
+    const gid = aiTextOf(profile && profile.groupId);
+    if (gid && accountGroupById(config, gid)) return groupModels(config, gid);
+    return profile && Array.isArray(profile.models) ? profile.models : [];
+}
+
+// 账号记住的条目 id（组内看分组的 lastModelId，散账号看自己的）。
+export function effectiveLastModelIdOf(config: any, profile: any): string {
+    const gid = aiTextOf(profile && profile.groupId);
+    const meta = gid ? accountGroupById(config, gid) : null;
+    return meta ? aiTextOf(meta.lastModelId) : aiTextOf(profile && profile.lastModelId);
+}
+
+// 记住某账号的条目选择：组内写分组清单的 lastModelId，散账号写自己的 lastModelId。
+export function rememberEffectiveModelId(config: any, profile: any, entryId: any): void {
+    const gid = aiTextOf(profile && profile.groupId);
+    const meta = gid ? accountGroupById(config, gid) : null;
+    const id = aiTextOf(entryId);
+    if (meta) meta.lastModelId = id;
+    else if (profile) profile.lastModelId = id;
+}
+
+// 账号的回落条目（没显式传条目时用）：激活账号看窗口当前条目，其余看生效清单记住的条目。
+// configForProfile 的兜底走这里，面板只留一行调用（行数纪律）。
+export function fallbackEntryOf(config: any, profile: any, isActive: boolean): any {
+    const holder = {models: effectiveModelsOf(config, profile)};
+    const wanted = isActive ? aiTextOf(config && config.activeModelId) : effectiveLastModelIdOf(config, profile);
+    return modelEntryOf(holder, wanted);
+}
+
+// 外部选中（activeGroupId）与实际生效账号对齐：组不存在 / 空组 → 清外部选中；否则
+// activeProfileId + activeModelId 落到组内当前成员。归一化、导入、删改组成员后共用。
+export function alignActiveGroupSelection(config: any): void {
+    const gid = aiTextOf(config && config.activeGroupId);
+    if (!gid) return;
+    const member = groupCurrentMember(config, gid);
+    if (!member) {
+        config.activeGroupId = '';
+        return;
+    }
+    config.activeProfileId = aiTextOf(member.id);
+    // 模型条目归分组：activeModelId 必须落在分组清单里（组清单空时回落组 lastModelId / 首条目）
+    const meta = accountGroupById(config, gid);
+    config.activeModelId = resolveModelId({models: (meta && meta.models) || []},
+        config.activeModelId, meta && meta.lastModelId);
 }
 
 // 连续 429 次数达到该值才切换成员（§3.2：长冻结才切，单次 429 交给 Go 的退避重试）。
@@ -86,16 +173,21 @@ export function createAccountRotation(): AccountRotation {
             const gid = aiTextOf(groupId);
             const available = availableMembers(config, gid);
             if (!available.length) return null;
-            // 非自动轮换组（纯分类组）：固定用第一个可用成员，不由本模块切换
-            if (!accountGroupRotates(config, gid)) {
-                cursor.set(gid, aiTextOf(available[0].id));
-                return available[0];
-            }
+            // 组内当前选中（落盘的 currentMemberId）优先：它是「组内部选中态」，与外部
+            // （窗口默认 / 会话）解耦——外层只决定用哪个组，组内用哪个成员由这里说了算。
+            const storedId = groupCurrentMemberId(config, gid);
+            const stored = storedId
+                ? available.find((member: any) => aiTextOf(member.id) === storedId) : null;
             const cursorId = aiTextOf(cursor.get(gid));
             const stuck = cursorId && available.find((member: any) => aiTextOf(member.id) === cursorId);
-            // 粘住：游标成员仍可用就不动（prompt cache 按 key 隔离，无谓切换即丢缓存）
-            const pick = stuck || available[0];
-            if (pick) cursor.set(gid, aiTextOf(pick.id));
+            // 粘住顺序：组内当前成员 → 进程内游标 → 第一个可用（prompt cache 按 key
+            // 隔离，无谓切换即丢缓存）。纯分类组同样走这条：固定用户选定的那个成员。
+            const pick = stored || stuck || available[0];
+            if (pick) {
+                cursor.set(gid, aiTextOf(pick.id));
+                // 组元数据的当前成员与实际选择保持一致（内存态，落盘由上层 saveConfig）
+                setGroupCurrentMemberId(config, gid, aiTextOf(pick.id));
+            }
             return pick;
         },
         markInvalid(groupId: string, profileId: string, reason: string) {
@@ -131,6 +223,8 @@ export function createAccountRotation(): AccountRotation {
                 const candidate = members[(failedIndex + step) % members.length];
                 if (candidate && !invalid.get(gid)!.has(aiTextOf(candidate.id))) {
                     cursor.set(gid, aiTextOf(candidate.id));
+                    // 自动切换同样落到组内当前成员：重发用的就是它，UI 与后续轮次保持一致
+                    setGroupCurrentMemberId(config, gid, aiTextOf(candidate.id));
                     return candidate;
                 }
             }

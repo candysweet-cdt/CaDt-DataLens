@@ -9,6 +9,7 @@
 
 import {AI_SCOPES, aiTextOf, aiNowId} from '../core/ai-constants.ts';
 import {modelEntryOf, newOpencodeSessionId} from '../core/ai-config-model.ts';
+import {effectiveModelsOf} from '../config/ai-account-groups.ts';
 import {normalizeDefaultScope} from '../security/ai-permissions.ts';
 import {normalizeSessionGroup} from './ai-session-store.ts';
 
@@ -26,7 +27,7 @@ export type AISessionNewDataDeps = {
 };
 
 export type AISessionNewData = {
-    inheritModelRef: () => {profileId: string; modelId: string};
+    inheritModelRef: () => {profileId: string; modelId: string; groupId: string};
     inheritModelTarget: () => {profile: any; entry: any};
     build: (title: string, sessionOpts?: any) => any;
 };
@@ -35,7 +36,7 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
     // 新会话要继承的模型：优先「当前这个会话实际在用的」账号+条目，没有才回落窗口默认。只看 config.active*
     // （上次显式切换的结果）会与实际脱节——切到一个 pin 着别的模型的旧会话、或点开设置页里另一个账号的模型
     // 编辑器（openModelEditor 会把窗口默认改成该账号），config.active* 都能停在首条目上，于是新会话莫名回到第一个模型。
-    function inheritModelRef(): {profileId: string; modelId: string} {
+    function inheritModelRef(): {profileId: string; modelId: string; groupId: string} {
         const config = deps.config();
         let ref = null;
         try {
@@ -47,15 +48,18 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
         return {
             profileId: aiTextOf(ref && ref.profile && ref.profile.id) || aiTextOf(config.activeProfileId),
             modelId: aiTextOf(ref && ref.entry && ref.entry.id) || aiTextOf(config.activeModelId),
+            // 当前会话跟随的组（外部选中 = 组）；不跟随 / 散账号为空串
+            groupId: aiTextOf(ref && ref.groupId),
         };
     }
 
     // 新会话要继承的模型对象（账号 + 条目）：复用空会话时要按它重新 pin。
+    // 条目来自生效清单（组内看分组清单，散账号看自己的），与会话解析同一口径。
     function inheritModelTarget(): {profile: any; entry: any} {
         const config = deps.config();
         const ids = inheritModelRef();
         const profile = config.profiles.find((item: any) => item.id === ids.profileId) || null;
-        return {profile, entry: profile ? modelEntryOf(profile, ids.modelId) : null};
+        return {profile, entry: profile ? modelEntryOf({models: effectiveModelsOf(config, profile)}, ids.modelId) : null};
     }
 
     function build(title: string, sessionOpts?: any): any {
@@ -95,6 +99,8 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
             noWorkspace,
             profileId: modelTarget ? (modelTarget.account ? modelTarget.account.id : '') : inherited.profileId,
             modelId: modelTarget ? (modelTarget.entry ? modelTarget.entry.id : '') : inherited.modelId,
+            // 新会话继承当前会话跟随的组（外部选中 = 组）；调用方显式指定模型时固定到该账号
+            accountGroupId: modelTarget ? '' : inherited.groupId,
             ctxLimit: 0,
             systemPrompt: '',
             promptTemplateId: '',

@@ -659,6 +659,12 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     flex: none;
 }
 .ai-icon-btn:hover { background: var(--hover); color: var(--text); }
+/* 三个静态复用弹层的关闭按钮跟 .dialog-close 的红色 hover 对齐：
+   .ai-icon-btn 同时给 AI 面板顶部那批非关闭图标按钮用，不能全局改，只能按 id 收口。
+   这里不换 class：换 .dialog-close 会改尺寸/圆角体系，且撞 main.ts 拖拽 exclude。 */
+#ai-model-editor-close:hover,
+#dlg-env-editor-close:hover,
+#ai-dialog-close:hover { background: #e81123; color: #fff; }
 .ai-icon-btn:focus { outline: none; }
 .ai-icon-btn:disabled { opacity: .35; pointer-events: none; }
 .ai-icon-btn svg { width: 14px; height: 14px; display: block; }
@@ -3025,6 +3031,8 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
 .ai-settings-key .ai-settings-input { flex: 1 1 260px; }
 #ai-opt-log-path { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; word-break: break-all; }
 #ai-opt-mcp-samples-list.hidden { display: none; }
+/* 「测试连接」按钮在 .mcfg-control 的 column flex 里默认被拉满整列宽度，收成内容宽度 */
+#ai-opt-test { align-self: flex-start; }
 .ai-settings-status {
     min-width: 0;
     overflow: hidden;

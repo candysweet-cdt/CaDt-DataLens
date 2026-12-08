@@ -46,6 +46,7 @@ export function createAISettingsDomRefs() {
         apiKey: document.getElementById('ai-opt-apikey'),
         keyToggle: document.getElementById('ai-opt-key-toggle'),
         modelEntries: document.getElementById('ai-opt-entries'),
+        modelCard: document.getElementById('ai-opt-model-card'),
         modelCount: document.getElementById('ai-opt-model-count'),
         catalogNote: document.getElementById('ai-opt-catalog-note'),
         catalogText: document.getElementById('ai-opt-catalog-text'),

@@ -326,7 +326,9 @@ export function withOpencodeSessionHeader(cfg: any, session: any) {
 // ===== 模型引用解析 =====
 // 解析模型引用（自动审批分类器等场景）：'accountId|modelId'；兼容旧格式（纯账号 id
 // 解析为该账号首条目）。无效 / 已删除返回 ''（跟随当前模型）。
-export function resolveModelRef(rawRef: any, profiles: any) {
+// 模型归分组后组内成员的条目在分组清单里：groups 可选传入 profileGroups，
+// 传入时按「分组清单」校验，缺省（旧调用）仍看账号自己的 models[]。
+export function resolveModelRef(rawRef: any, profiles: any, groups?: any) {
     const ref = String(rawRef == null ? '' : rawRef).trim();
     if (!ref || !Array.isArray(profiles)) return '';
     const sep = ref.indexOf('|');
@@ -334,7 +336,11 @@ export function resolveModelRef(rawRef: any, profiles: any) {
     const modelId = sep >= 0 ? ref.slice(sep + 1) : '';
     const account = profiles.find((p: any) => p && typeof p === 'object' && p.id === accountId);
     if (!account) return '';
-    const models = Array.isArray(account.models) ? account.models : [];
+    const gid = String(account.groupId || '');
+    const group = gid && Array.isArray(groups)
+        ? groups.find((g: any) => g && g.id === gid) : null;
+    const models = group && Array.isArray(group.models) ? group.models
+        : (Array.isArray(account.models) ? account.models : []);
     if (modelId) {
         return models.some((entry: any) => entry && entry.id === modelId) ? ref : '';
     }
@@ -343,14 +349,18 @@ export function resolveModelRef(rawRef: any, profiles: any) {
 
 // 把 '账号id|模型id' 解析成 {account, entry} 对象对：分类器 / 子代理等「按引用取连接」的场景用。
 // 校验口径与 resolveModelRef 完全一致（先跑它归一），失效 / 已删除返回 null，由调用方回落。
-export function resolveModelRefTarget(rawRef: any, profiles: any) {
-    const ref = resolveModelRef(rawRef, profiles);
+export function resolveModelRefTarget(rawRef: any, profiles: any, groups?: any) {
+    const ref = resolveModelRef(rawRef, profiles, groups);
     if (!ref) return null;
     const sep = ref.indexOf('|');
     if (sep < 0) return null;
     const account = (Array.isArray(profiles) ? profiles : [])
         .find((p: any) => p && typeof p === 'object' && p.id === ref.slice(0, sep));
-    const entry = account ? findModelEntry(account, ref.slice(sep + 1)) : null;
+    const gid = account ? String(account.groupId || '') : '';
+    const group = gid && Array.isArray(groups)
+        ? groups.find((g: any) => g && g.id === gid) : null;
+    const holder = group && Array.isArray(group.models) ? {models: group.models} : account;
+    const entry = holder ? findModelEntry(holder, ref.slice(sep + 1)) : null;
     return account && entry ? {account, entry} : null;
 }
 
@@ -358,11 +368,11 @@ export function resolveModelRefTarget(rawRef: any, profiles: any) {
 // 子代理自选模型的候选清单（设置 → AI 助手 → 子代理 · 自选模型）：配置里的
 // '账号id|模型id' 数组 → [{ref, model, label}]。失效引用（账号或条目被删）直接丢弃，
 // 不留悬空候选——候选为空即「未启用自选」，请求里连 model 参数都不出现。
-export function subAgentModelChoicesFrom(refs: any, profiles: any) {
+export function subAgentModelChoicesFrom(refs: any, profiles: any, groups?: any) {
     const out: any[] = [];
     const seen = new Set();
     for (const raw of Array.isArray(refs) ? refs : []) {
-        const target = resolveModelRefTarget(raw, profiles);
+        const target = resolveModelRefTarget(raw, profiles, groups);
         if (!target) continue;
         const ref = target.account.id + '|' + target.entry.id;
         if (seen.has(ref)) continue;

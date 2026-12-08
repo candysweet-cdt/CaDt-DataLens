@@ -156,7 +156,7 @@ export function createAIAutoClassifier(deps: AIAutoClassifierDeps) {
     // 用它的完整连接信息（账号连接 + 条目模型参数），否则跟随「发起命令的会话」的模型。
     function modelRefFor(session: any) {
         const config = deps.getConfig() || {};
-        const target = resolveModelRefTarget(config.autoClassifierModel, config.profiles);
+        const target = resolveModelRefTarget(config.autoClassifierModel, config.profiles, config.profileGroups);
         if (target) return target;
         const ref = deps.sessionModelRef(session) || {};
         return {account: ref.profile, entry: ref.entry};
