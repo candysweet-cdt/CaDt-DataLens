@@ -82,7 +82,9 @@ test('轮次折叠：用户插话整条渲染在折叠区外', () => {
 
 test('轮次折叠：点头同步同一轮所有段', () => {
     const mod = blocks();
-    assert.match(mod, /for \(const node of host\.querySelectorAll\('\.ai-process'\)\) \{/);
+    // M1：fragment 只承载绘制，续段查找指向真实宿主（foldScope）
+    assert.match(mod, /const foldScope: Element = turnOptions\.foldScope \|\| host;/);
+    assert.match(mod, /for \(const node of foldScope\.querySelectorAll\('\.ai-process'\)\) \{/);
     assert.match(mod, /dataset\.processKey === key\) node\.classList\.toggle\('collapsed', !next\)/);
     // 展开时每个段各自的懒建 body 都要补上（各段 ensureBody 是独立闭包）
     assert.match(mod, /segEnsureBody\.push\(ensureBody\)/);
@@ -114,9 +116,11 @@ test('轮次折叠：点头开合后以折叠头为锚补偿 scrollTop，视图�
     // 开合前量锚点、开合后按锚点位移补偿 scrollTop（同一轮续段同步开合会顶走视口）
     assert.match(click, /head\.getBoundingClientRect\(\)\.top/, '点击前要量折叠头的视口位置');
     assert.match(click, /anchorScrollDelta\(/, '要用锚定纯函数算补偿量');
-    assert.match(click, /host\.scrollTop = scrollBefore \+ delta/, '要把补偿量写回 scrollTop');
+    // M1：补偿量写回实际滚动容器（scrollHost），不是绘制目标（fragment / 归档列表）
+    assert.match(mod, /const scrollHost: Element = turnOptions\.scrollHost \|\| \(turnOptions\.archived \? deps\.msgHost\(\) : host\) \|\| host;/);
+    assert.match(click, /scrollHost\.scrollTop = scrollBefore \+ delta/, '要把补偿量写回实际滚动容器');
     // 补偿后同步滚动基准，避免程序位移被滚动监听当成用户上滚、误解除贴底
-    assert.match(click, /deps\.noteProgrammaticScroll\(host, host\.scrollTop\)/);
+    assert.match(click, /deps\.noteProgrammaticScroll\(scrollHost, scrollHost\.scrollTop\)/);
     // 只从单一来源导入锚定函数，不许就地重写
     assert.match(mod, /anchorScrollDelta[^\n]*from '\.\/ai-scroll-follow\.ts'/);
 });

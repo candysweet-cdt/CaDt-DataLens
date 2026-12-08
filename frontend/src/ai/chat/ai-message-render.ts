@@ -263,9 +263,18 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
             deps.appendActions(wrap, message, index, session, foot);
         }
         (parent || deps.msgHost()).appendChild(wrap);
-        // 进 DOM 后按实际渲染高度补判一次：字符阈值没到、但中文长段在窄面板里已经很占屏幕时也折叠
-        if (pendingFold && pendingFold.text.offsetHeight > AI_USER_FOLD_PX) {
-            attachUserFold(pendingFold.bubble, pendingFold.text, pendingFold.foldKey);
+        // 进 DOM 后按实际渲染高度补判一次：字符阈值没到、但中文长段在窄面板里已经很占屏幕时也折叠。
+        // 先画进 DocumentFragment 再整体挂载的路径（增量重建 / 加载更早 / 归档列表）此刻量不到高度，
+        // 推迟到下一帧、节点仍连接时再判（§3.2：依赖布局的判定放到挂载之后）。
+        if (pendingFold) {
+            const pending = pendingFold;
+            const settle = () => {
+                // 只认「明确断开」：真实 DOM 的 isConnected 恒为布尔值，桩环境可能没有这个属性。
+                if (pending.text.isConnected === false) return;
+                if (pending.text.offsetHeight > AI_USER_FOLD_PX) attachUserFold(pending.bubble, pending.text, pending.foldKey);
+            };
+            if (wrap.isConnected !== false) settle();
+            else if (typeof requestAnimationFrame === 'function') requestAnimationFrame(settle);
         }
         return wrap;
     }

@@ -41,7 +41,7 @@ export type AITranscriptBlocksDeps = {
         /** 渲染单条消息到指定容器（ai-message-render.ts 的成品）。 */
         message: (message: unknown, index: number, session: SessionLike, parent: Element, options?: unknown) => void;
         /** 过程折叠里的思考链块（依赖消息内容增强链，留在宿主）。 */
-        thinking: (message: unknown, index: number) => Node;
+        thinking: (message: unknown, index: number, session?: SessionLike) => Node;
         /** 改动汇总卡（ai-changes-ui.ts 的成品）。 */
         changesSummary: (message: unknown, session: SessionLike) => Node;
     };
@@ -130,6 +130,11 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         const host = parent || deps.msgHost();
         if (!host) return;
         const turnOptions = extraOptions || {};
+        // 插入目标与交互宿主分离（M1）：整轮可以先画进 DocumentFragment，折叠头的续段查找
+        // 必须指向最终宿主，滚动补偿必须用实际滚动容器——否则 fragment 被插空后点折叠头
+        // 找不到任何 .ai-process，连本段都不会切换（加载更早路径的既有缺陷）。
+        const foldScope: Element = turnOptions.foldScope || host;
+        const scrollHost: Element = turnOptions.scrollHost || (turnOptions.archived ? deps.msgHost() : host) || host;
         const live = deps.streamOf(session.id);
         const turnRunning = !!(live && isLastGroup);
         const finalItem = turnFinalItem(group, turnRunning);
@@ -253,7 +258,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                         item.message.role === 'assistant' ? {expandThinking: true} : null));
                 }
                 if (segReasoning) {
-                    body.appendChild(deps.blocks.thinking(finalItem.message, finalItem.index));
+                    body.appendChild(deps.blocks.thinking(finalItem.message, finalItem.index, session));
                 }
                 fold.appendChild(body);
                 return body;
@@ -278,7 +283,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     // 以用户点的折叠头为锚：开合会改变消息区高度（同一轮被提问卡隔开的续段
                     // 也跟着一起开合），不补偿就把正在看的这行顶走。先量锚点在视口里的位置。
                     const anchorBefore = head.getBoundingClientRect().top;
-                    const scrollBefore = host.scrollTop;
+                    const scrollBefore = scrollHost.scrollTop;
                     const next = fold.classList.contains('collapsed');
                     processFoldState.set(key, next);
                     // 轮次还在跑时记下「用户手动碰过」，等轮次结束后丢弃这条记忆。
@@ -287,17 +292,17 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     // 同一轮被提问卡隔开的所有段落一起开合：只有一条折叠条，不能各段不同步。
                     // next = true 表示即将展开——先把各段懒建的 body 补齐，再统一撤掉 collapsed。
                     if (next) segEnsureBody.forEach((fn) => fn());
-                    for (const node of host.querySelectorAll('.ai-process')) {
+                    for (const node of foldScope.querySelectorAll('.ai-process')) {
                         if ((node as HTMLElement).dataset.processKey === key) node.classList.toggle('collapsed', !next);
                     }
                     // 开合后把锚点拉回原来的视口位置。用 scrollTop 的差值而非直接写回
                     // scrollBefore：若用户此刻贴底（在底部点开最后一条），补偿后仍应贴底，
                     // 不该被拽回原位。量不到布局（后台宿主 display:none）就跳过。
-                    if (host.clientHeight > 0) {
+                    if (scrollHost.clientHeight > 0) {
                         const delta = anchorScrollDelta(anchorBefore, head.getBoundingClientRect().top);
-                        if (delta) host.scrollTop = scrollBefore + delta;
+                        if (delta) scrollHost.scrollTop = scrollBefore + delta;
                         // 同步滚动监听的基准，避免这次程序位移被当成用户上滚而解除贴底。
-                        deps.noteProgrammaticScroll(host, host.scrollTop);
+                        deps.noteProgrammaticScroll(scrollHost, scrollHost.scrollTop);
                     }
                 });
                 fold.appendChild(head);
@@ -482,5 +487,10 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         archivedFlowOpen.delete(sessionId);
     }
 
-    return {renderTurn, renderArchivedSummaryCard, forgetArchivedFlow};
+    /** 归档卡展开态（增量渲染的外壳签名需要读它，只读）。 */
+    function archivedFlowOpenOf(sessionId: string): boolean {
+        return !!archivedFlowOpen.get(sessionId);
+    }
+
+    return {renderTurn, renderArchivedSummaryCard, forgetArchivedFlow, archivedFlowOpenOf};
 }

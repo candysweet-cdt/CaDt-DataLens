@@ -33,7 +33,7 @@ type MessageLike = any;
 /** 轮次收尾判定：assistant 之后、下一条真实用户消息之前没有别的 assistant。
  *  工具卡（role='tool'）、系统注记 / 隐藏注入块、文件改动汇总卡不是回合边界，也不阻塞收尾判定——
  *  汇总卡自己走卡片渲染、不挂操作行，若把它当「后面的 assistant」会让该轮整轮丢操作行。 */
-function isTurnEndAssistant(session: SessionLike | null, index: number): boolean {
+export function isTurnEndAssistant(session: SessionLike | null, index: number): boolean {
     const messages = (session && Array.isArray(session.messages)) ? session.messages : [];
     const msg = messages[index];
     if (!msg || msg.role !== 'assistant') return false;

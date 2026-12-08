@@ -17,9 +17,10 @@ import {createAITodos} from '../chat/ai-todos.ts';
 import {createAIChangesUI} from '../chat/ai-changes-ui.ts';
 import {createAIReminders} from '../chat/ai-reminders.ts';
 import {createAITranscriptView} from '../chat/ai-transcript-view.ts';
+import {createTranscriptIncremental} from '../chat/ai-transcript-incremental.ts';
 import {createAIStreamTicker} from '../chat/ai-stream-ticker.ts';
 import {createAITranscriptBlocks} from '../chat/ai-transcript-blocks.ts';
-import {createAIMessageActions} from '../chat/ai-message-actions.ts';
+import {createAIMessageActions, isTurnEndAssistant} from '../chat/ai-message-actions.ts';
 // B12 上下文/状态栏函数迁入：下面这些是纯函数，与 ai-panel.js 同源直接 import，不占端口键。
 import {aiTextOf, aiIsCJK, aiEstimateTokens, aiEstimateImageTokens, aiEstimateVideoTokens, aiImageStats} from '../core/ai-constants.ts';
 import {formatTokenAmount} from '../core/ai-config-model.ts';
@@ -166,6 +167,8 @@ export type ChatPorts = {
         turnUsageChip: (message: any, icons: Record<string, string>) => any;
         turnClockLabel: (message: any, session: any, index: number) => string;
         matchesAnchor: (el: any) => boolean;
+        /** 用量浮层锚点仍是连接节点（B4：增量重绘时据此保留浮层）。 */
+        anchorConnected: () => boolean;
         closePop: () => void;
         showPop: (el: any, message: any) => void;
     };
@@ -233,6 +236,8 @@ export type ChatDomain = {
     streamTicker: any;
     transcriptBlocks: any;
     messageActions: any;
+    /** B2 轮次增量执行器（开关在 ai-transcript-view.ts 内，默认关闭）。 */
+    transcriptIncremental: any;
     /** B12 上下文 / 状态栏函数体，由宿主从 chatDomain 解构沿用原名。 */
     contextSummaryText: (sessionOverride?: any) => Promise<string>;
     paintCtxPop: (session: any, systemText: string) => void;
@@ -250,7 +255,7 @@ export type ChatDomain = {
     renderStats: () => void;
     renderCtxPopover: (refreshSystem?: boolean) => Promise<void>;
     /** B14 思考链（折叠态 / 思考体 / 过程区思考块）。 */
-    aiThinkKey: (message: any, index: number) => string;
+    aiThinkKey: (message: any, index: number, session?: any) => string;
     renderThinkBody: (body: any, message: any, streaming: boolean) => void;
     toggleThink: (think: any) => void;
     renderProcessThinking: (message: any, index: number) => any;
@@ -294,6 +299,19 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         dialogButton: ports.host.dialogs.button,
     });
 
+    // 轮次增量执行器（B2）：登记「宿主 → 已绘制轮次」，开关在 ai-transcript-view.ts 内。
+    // 这里用惰性闭包引后置的 transcriptBlocks / messageActions——工厂返回后才可能被调用。
+    const transcriptIncremental = createTranscriptIncremental({
+        renderTurn: (group: any, session: any, isLast: boolean, parent: any, options?: any) =>
+            transcriptBlocks.renderTurn(group, session, isLast, parent, options),
+        streamOf: ports.streamOf,
+        settings: () => ports.settings,
+        sidecarStateOf: ports.session.sidecarStateOf,
+        archivedFlowOpenOf: (id: any) => transcriptBlocks.archivedFlowOpenOf(id),
+        lastAssistantIndex: ports.msg.lastAssistantIndex,
+        refreshActions: (host: any, session: any) => refreshMessageActions(host, session),
+    });
+
     // 渲染目标（多宿主）：内容区「支线对话」标签页复用面板的渲染函数，
     // 但不能让它们写到面板的消息区里——renderTarget / lastRenderedId / 全量重绘
     // 与「面板外壳单例只在 forPanel 时刷新」的判定都收在 chat/ai-transcript-view.ts。
@@ -327,8 +345,10 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         renderArchivedSummaryCard: (session: any) => transcriptBlocks.renderArchivedSummaryCard(session),
         renderLoadEarlier,
         groupTurns: ports.ui.groupTurns,
-        renderTurn: (group: any, session: any, isLast: boolean, parent?: any) =>
-            transcriptBlocks.renderTurn(group, session, isLast, parent),
+        renderTurn: (group: any, session: any, isLast: boolean, parent?: any, options?: any) =>
+            transcriptBlocks.renderTurn(group, session, isLast, parent, options),
+        transcriptIncremental,
+        turnUsageAnchorConnected: ports.usage.anchorConnected,
         appendInterruptedTurnNotice: ports.ui.appendInterruptedTurnNotice,
         paintRetryNote: ports.ui.paintRetryNote,
         paintQueueNote: ports.ui.paintQueueNote,
@@ -365,7 +385,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
             message: (message: any, index: number, session: any, parent: any, options: any) =>
                 ports.ui.renderMessage(message, index, session, parent, options),
             // B14：思考链与改动汇总都是本域的块成品，直接内部调用（原端口回调去掉）
-            thinking: (message: any, index: number) => renderProcessThinking(message, index),
+            thinking: (message: any, index: number, session?: any) => renderProcessThinking(message, index, session),
             changesSummary: (message: any, session: any) => changes.changesSummaryBlock(message, session),
         },
         msgHost: ports.ui.msgHost,
@@ -640,8 +660,20 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
             state.start = newStart;
             const fragment = document.createDocumentFragment();
             const groups = groupTurns(session, newStart, oldStart);
-            groups.forEach((group: any) => transcriptBlocks.renderTurn(group, session, false, fragment as any));
+            const nodesByIndex: any[][] = [];
+            // M1：折叠头与滚动补偿指向真实宿主（fragment 插空后不再承载交互查询）。
+            groups.forEach((group: any) => {
+                const turnFragment = document.createDocumentFragment();
+                transcriptBlocks.renderTurn(group, session, false, turnFragment as any,
+                    {foldScope: el.messages, scrollHost: el.messages});
+                nodesByIndex.push(Array.from(turnFragment.childNodes));
+                fragment.appendChild(turnFragment);
+            });
             el.messages.insertBefore(fragment, row ? row.nextSibling : el.messages.firstChild);
+            // 把前插的历史轮并进增量登记（窗口起点与外壳签名跟着更新）；没有登记时清旧基线。
+            if (!transcriptIncremental.prepend(el.messages, session, groups, nodesByIndex, newStart)) {
+                transcriptIncremental.forget(el.messages);
+            }
             if (row) {
                 if (newStart <= 0) row.remove();
                 else {
@@ -655,6 +687,45 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
             ports.session.loadingEarlier.set(false);
         }
         ports.ui.updateScrollButton();
+    }
+
+    /**
+     * 操作栏全量重刷（增量渲染的外壳接口）：忙闲 / 末条助手 / 归档只读态变化时，
+     * 历史轮正文可以复用，但操作入口必须与当前状态一致（P1-1）。
+     * 用户消息的操作行挂在 .ai-user-foot 里，重刷时要原样传给 appendActions。
+     */
+    /**
+     * 与消息渲染同口径：只有「用户气泡」与「助手正文」才有操作行。
+     * 工具卡 / 改动汇总 / 模型切换与收缩留痕 / app 注入卡在正规渲染里从不挂操作栏，
+     * 重刷若照单全收会凭空多出复制、更多甚至「回退」——工具消息的 index 上回退等于截断对话。
+     */
+    function hasActionRow(message: any): boolean {
+        if (!message || message.systemNote) return false;
+        if (message.role === 'user') {
+            return !message.app && message.kind !== 'model-switch' && message.kind !== 'slim-note';
+        }
+        if (message.role === 'assistant') return message.kind !== 'changes-summary';
+        return false;
+    }
+
+    function refreshMessageActions(host: any, session: any): void {
+        if (!host || !session || typeof host.querySelectorAll !== 'function') return;
+        const messages = Array.isArray(session.messages) ? session.messages : [];
+        host.querySelectorAll('.ai-msg[data-ai-idx]').forEach((wrap: any) => {
+            if (wrap.dataset.aiArchived === '1') return;
+            const index = Number(wrap.dataset.aiIdx);
+            const message = messages[index];
+            if (!hasActionRow(message)) return;
+            // appendActions 对「轮次中间的过渡回复」是早退不建行；重刷时旧行必须显式删掉，
+            // 否则末条助手换人后，上一条会留着已经不该出现的重试 / 重新生成入口。
+            if (message.role !== 'user' && !isTurnEndAssistant(session, index)) {
+                const stale = wrap.querySelector(':scope > .ai-msg-actions');
+                if (stale) stale.remove();
+                return;
+            }
+            const foot = wrap.querySelector(':scope > .ai-user-foot');
+            messageActions.appendActions(wrap, message, index, session, foot || wrap);
+        });
     }
 
     // ---------- 常用消息操作 / 右键菜单（B14 迁入） ----------
@@ -804,10 +875,12 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
 
     // ---------- 思考链（B14 迁入） ----------
 
-    function aiThinkKey(message: any, index: number): string {
-        const session = ports.currentSession();
+    function aiThinkKey(message: any, index: number, session?: any): string {
+        // M3：键按「渲染会话」取，缺省才回落到面板当前会话——支线标签页与归档伪会话
+        // 渲染时若用面板会话取键，两个宿主的思考折叠记忆会串到同一个命名空间。
+        const target = session || ports.currentSession();
         const ts = Number(message && message.ts) || 0;
-        return (session ? session.id : '') + ':' + (ts || (index != null ? 'i' + index : '0'));
+        return (target ? target.id : '') + ':' + (ts || (index != null ? 'i' + index : '0'));
     }
 
     // 思考体比 .ai-think-body 的 max-height 高时出现内滚动条。默认跟随底部，
@@ -877,10 +950,10 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         }
     }
 
-    function renderProcessThinking(message: any, index: number): any {
+    function renderProcessThinking(message: any, index: number, session?: any): any {
         const think = document.createElement('div');
         think.className = 'ai-think';
-        const key = aiThinkKey(message, index);
+        const key = aiThinkKey(message, index, session);
         think.dataset.thinkKey = key;
         // 手动记忆优先（含 false=用户手动展开），与回答气泡内思考块同构；
         // 只有没手动碰过时才用始终折叠的默认值。
@@ -912,6 +985,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
     }
 
     return {todos, changes, reminders, transcriptView, streamTicker, transcriptBlocks, messageActions,
+        transcriptIncremental,
         contextSummaryText, paintCtxPop, injectionStatusText, noteForSession,
         renderSessionsLoading, renderWindowState, renderLoadEarlier, loadEarlierMessages,
         copyMessage, showAIMessageContextMenu,

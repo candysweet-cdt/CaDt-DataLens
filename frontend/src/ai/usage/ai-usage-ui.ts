@@ -210,6 +210,11 @@ export function createAIUsageUI(ctx: AIUsageUIDeps) {
         return !!turnUsagePop && turnUsageAnchor === node;
     }
 
+    /** 浮层锚点是否仍在 DOM 里（增量重绘据此决定保留还是关闭，B4）。 */
+    function anchorConnected(): boolean {
+        return !!turnUsagePop && !!turnUsageAnchor && turnUsageAnchor.isConnected !== false;
+    }
+
     // ---------- 统计行弹层（会话 / tokens；ctx 弹层正文在面板） ----------
 
     let openStatsPop = '';
@@ -313,6 +318,7 @@ export function createAIUsageUI(ctx: AIUsageUIDeps) {
         closeTurnUsagePop,
         showTurnUsagePop,
         matchesAnchor,
+        anchorConnected,
         openStatsPopKind: () => openStatsPop,
         statsPopEl,
         hideStatsPops,

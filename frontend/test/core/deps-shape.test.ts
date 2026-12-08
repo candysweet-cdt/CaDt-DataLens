@@ -193,10 +193,15 @@ const BASELINES = {
     'session/ai-session-export.ts': {keys: 5, render: 0, sibling: 0},
     // propose_patch 执行体：8 键（backend 是三条方法的窄端口，另五个宿主动作）
     'tools/ai-patch-exec.ts': {keys: 8, render: 0, sibling: 0},
-    // 消息区绘制目标 + 全量重绘：39 键。渲染回调 13（已知形状：本模块**就是**渲染器，
+    // 消息区绘制目标 + 全量重绘：41 键（B2 轮次增量执行器接了 2 个出口：
+    // transcriptIncremental 执行器句柄、turnUsageAnchorConnected 用量浮层锚点判定，
+    // 后者是「活动实例」的只读探针，不持有浮层）。渲染回调 13（已知形状：本模块**就是**渲染器，
     // 「画到哪」必须知道 todos / 改动汇总 / 计数 / 滚动钮 / 接管区 / 状态条这些宿主单例；
     // 后续把它们收成一个 ui 端口对象时这 13 会一起降到 1）
-    'chat/ai-transcript-view.ts': {keys: 39, render: 13, sibling: 0},
+    'chat/ai-transcript-view.ts': {keys: 41, render: 13, sibling: 0},
+    // B2 轮次增量执行器：8 键。renderTurn 是整轮绘制出口（唯一的渲染回调），
+    // 其余是活水签名（stream/settings/sidecar/归档流）与增量登记所需的只读探针。
+    'chat/ai-transcript-incremental.ts': {keys: 8, render: 1, sibling: 0},
     // 消息区事件绑定：12 键（点击 / 芯片 / 右键 / 滚动判定 / 两个观察者共用的手势与爆发表）
     // 渲染回调 2：updateScrollButton（滚动的直接结果）+ setScrollLastTop（写回宿主的
     // 「上次滚动位置」；它不是渲染回调，只是名字撞上棘轮口径）

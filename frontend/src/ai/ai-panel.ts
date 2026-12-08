@@ -1887,6 +1887,7 @@ export function createAIPanel(options: AIPanelOptions) {
             turnUsageChip: (...args: Parameters<typeof turnUsageChip>) => turnUsageChip(...args),
             turnClockLabel: (...args: Parameters<typeof turnClockLabel>) => turnClockLabel(...args),
             matchesAnchor: (target: any) => usageMod.matchesAnchor(target),
+            anchorConnected: () => usageMod.anchorConnected(),
             closePop: () => closeTurnUsagePop(),
             showPop: (target: any, message: any) => showTurnUsagePop(target, message),
         },
@@ -1940,6 +1941,7 @@ export function createAIPanel(options: AIPanelOptions) {
         streamTicker: streamTickerMod,
         transcriptBlocks: transcriptBlocksMod,
         messageActions,
+        transcriptIncremental,
         contextSummaryText,
         paintCtxPop,
         injectionStatusText,
@@ -4359,6 +4361,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             sideChatInto: (r: any, id: any, k: any) => renderSideChatInto(r, id, k),
             hostOf: (id: any) => hostContainer(id),
             hasHost: (id: any) => hasHost(id),
+            placeToolCard: (h: any, s: any, w: any, i: any) => transcriptIncremental.placeToolCard(h, s, w, i),
         },
     });
 

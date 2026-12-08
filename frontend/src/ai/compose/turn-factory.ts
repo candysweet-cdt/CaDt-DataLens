@@ -275,6 +275,8 @@ export type TurnPorts = {
         sideChatInto: (root: Element, sessionId: string, keepScroll: boolean) => void;
         hostOf: (sessionId: string) => Element | null;
         hasHost: (sessionId: string) => boolean;
+        /** 增量渲染的落点接管：挂进活跃轮区间内返回 true；关闭 / 无登记时返回 false。 */
+        placeToolCard: (host: Element, session: SessionLike, wrap: Element, messageIndex: number) => boolean;
     };
 };
 
@@ -707,10 +709,15 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         wrap.className = 'ai-msg tool';
         wrap.dataset.aiIdx = String(index);
         renderToolMessage(wrap, toolMessage, undefined, session);
-        // 流式状态条（看板娘条）钉在消息区最底：新工具卡插到它之前，别把它顶上去
-        const bar = host.querySelector('.ai-streaming-bar');
-        if (bar) host.insertBefore(wrap, bar);
-        else host.appendChild(wrap);
+        // 增量渲染开启时由执行器把卡挂进所属活跃轮的折叠体（S1：与整轮渲染的归属一致，
+        // 下一次重绘不会出现「卡从顶层跳进折叠体」的重复或跳变）；关闭时走原来的落点。
+        const placed = ports.cards.placeToolCard(host, session, wrap, index);
+        if (!placed) {
+            // 流式状态条（看板娘条）钉在消息区最底：新工具卡插到它之前，别把它顶上去
+            const bar = host.querySelector('.ai-streaming-bar');
+            if (bar) host.insertBefore(wrap, bar);
+            else host.appendChild(wrap);
+        }
         if (forPanel) {
             notifyStructure();
             scheduleOutlineSync();

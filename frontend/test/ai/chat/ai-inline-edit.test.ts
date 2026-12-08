@@ -170,25 +170,23 @@ function controllerFn(signature) {
     return signature + (next ? rest.slice(0, next.index) : rest);
 }
 
-test('renderMessages：重绘前快照编辑态、重绘后恢复，而非直接丢弃', () => {
-    const body = panelFn('function renderMessages(');
-    assert.ok(body.includes('deps.snapshotInlineEdit(deps.inlineEditOf())'),
-        '重绘前必须快照编辑态');
-    assert.ok(body.includes('deps.restoreInlineEdit(editSnapshot)'),
-        '重绘后必须恢复编辑态');
-    // 快照必须早于清空（否则读到的是被丢掉的 DOM）
+test('renderMessages：全量重绘前快照、重绘后恢复；增量复用 DOM 不快照（B4）', () => {
+    // B4：恢复由 renderMessages 统一收口；增量路径不写 pendingInlineRestore，天然跳过。
+    const shell = panelFn('function renderMessages(');
+    assert.ok(shell.includes('if (pendingInlineRestore)'), '恢复必须由 renderMessages 统一收口');
+    assert.ok(shell.includes('deps.restoreInlineEdit(snap)'), '重绘后必须恢复编辑态');
+
+    const body = panelFn('function renderMessagesInner(');
+    assert.ok(body.includes('deps.snapshotInlineEdit(deps.inlineEditOf())'), '全量重绘前必须快照编辑态');
+    // 快照必须早于清空宿主与清空编辑态（否则读到的是被丢掉的 DOM）
     const snapAt = body.indexOf('deps.snapshotInlineEdit(deps.inlineEditOf())');
     const clearAt = body.indexOf('deps.setInlineEdit(null)');
-    assert.ok(snapAt >= 0 && clearAt >= 0 && snapAt < clearAt,
-        '编辑态快照必须先于 inlineEdit 清空');
-    // 恢复必须早于函数结束（在 renderMessagesInner 之后）
-    const restoreAt = body.indexOf('deps.restoreInlineEdit(editSnapshot)');
-    const innerAt = body.indexOf('renderMessagesInner(keepScroll)');
-    assert.ok(innerAt >= 0 && restoreAt > innerAt,
-        '恢复必须在重绘（renderMessagesInner）之后');
+    const wipeAt = body.indexOf("host.innerHTML = ''");
+    assert.ok(snapAt >= 0 && clearAt >= 0 && wipeAt >= 0 && snapAt < clearAt && snapAt < wipeAt,
+        '编辑态快照必须先于清空');
     // 只保护面板主视图，支线标签页编辑由它自己管
-    assert.ok(body.includes('!renderTarget'),
-        '编辑态保护只针对面板主视图（!renderTarget）');
+    assert.ok(body.includes('forPanel && deps.inlineEditOf()'),
+        '编辑态保护只针对面板主视图（forPanel）');
 });
 
 test('snapshotInlineEdit：保存文本/附件/光标，不含 DOM 引用', () => {

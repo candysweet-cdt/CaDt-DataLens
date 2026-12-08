@@ -60,12 +60,17 @@ test('入口：任意一条用户消息都能原地编辑（不再只认最后�
 
 test('退出：整面重画与切会话都会释放编辑态', () => {
     // 提交 7：renderMessages 外壳搬进 chat/ai-transcript-view.ts。
+    // B4：恢复统一由 renderMessages 收口（增量路径不设置 pending，天然跳过），
+    // 快照则在全量路径清空宿主之前做。
     const transcript = read('../../src/ai/chat/ai-transcript-view.ts');
     const render = sliceFunction(transcript, 'function renderMessages(');
-    assert.match(render, /if \(deps\.inlineEditOf\(\)\) deps\.setInlineEdit\(null\);/);
-    // 重绘快照 → 恢复：面板的两个钩子必须还在（模块提供实现）
-    assert.match(render, /deps\.snapshotInlineEdit\(deps\.inlineEditOf\(\)\)/);
-    assert.match(render, /deps\.restoreInlineEdit\(editSnapshot\)/);
+    assert.match(render, /if \(pendingInlineRestore\)/);
+    assert.match(render, /deps\.restoreInlineEdit\(snap\)/);
+    const inner = sliceFunction(transcript, 'function renderMessagesInner(');
+    assert.match(inner, /deps\.snapshotInlineEdit\(deps\.inlineEditOf\(\)\)/);
+    assert.match(inner, /deps\.setInlineEdit\(null\)/);
+    assert.ok(inner.indexOf('deps.snapshotInlineEdit') < inner.indexOf("host.innerHTML = ''"),
+        '编辑态快照必须先于清空宿主');
     // 切会话流程搬进 session/ai-session-navigation.ts（唯一实现）；
     // 实现体是 runSwitch（switchTo 只取世代），切片跟着指过去。
     const nav = read('../../src/ai/session/ai-session-navigation.ts');

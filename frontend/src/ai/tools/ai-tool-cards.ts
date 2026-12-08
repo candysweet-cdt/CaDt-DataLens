@@ -193,7 +193,7 @@ export type AIToolCardsDeps = {
     addCommandApprovalRule: (session: unknown, rule:
         {mode: 'family'; signature: string; cwd: string} |
         {mode: 'exact'; command: string; cwd: string}) => void;
-    aiThinkKey: (message: unknown, idx: number) => string;
+    aiThinkKey: (message: unknown, idx: number, session?: unknown) => string;
     aiThinkLabel: (message: unknown, streaming: boolean) => string;
     appendActions: (wrap: HTMLElement, message: unknown, idx: number, session: unknown) => void;
     approvalTraceNote: (approval: unknown) => string;
@@ -1285,7 +1285,8 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         let think = wrap.querySelector('.ai-think');
         if (settings.aiShowThinking !== false && !hideThinking &&
             (message.reasoning || (streaming && !message.content))) {
-            const thinkKey = aiThinkKey(message, Number(wrap.dataset.aiIdx));
+            // M3：思考卡键按渲染会话取（支线标签页 / 归档伪会话不能落到面板会话的命名空间）。
+            const thinkKey = aiThinkKey(message, Number(wrap.dataset.aiIdx), (options && options.session) || undefined);
             if (!think) {
                 think = document.createElement('div');
                 think.className = 'ai-think';

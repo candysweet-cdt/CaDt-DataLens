@@ -11,23 +11,65 @@ import assert from 'node:assert/strict';
 import {createAITranscriptView} from '../../../src/ai/chat/ai-transcript-view.ts';
 
 function makeEl() {
-    return {
+    const el: any = {
         className: '',
         textContent: '',
         innerHTML: '',
         dataset: {},
         scrollTop: 0,
         scrollHeight: 500,
+        childNodes: [],
         classList: {remove() {}, add() {}},
         append() {},
-        appendChild() {},
+        appendChild(node: any) {
+            if (node && node.__isFragment) {
+                for (const kid of node.childNodes.slice()) el.appendChild(kid);
+                node.childNodes.length = 0;
+                return node;
+            }
+            node.parentNode = el;
+            el.childNodes.push(node);
+            return node;
+        },
+        insertBefore(node: any, ref: any) {
+            if (!ref) return el.appendChild(node);
+            const at = el.childNodes.indexOf(ref);
+            if (at < 0) return el.appendChild(node);
+            if (node.parentNode) node.parentNode.removeChild(node);
+            node.parentNode = el;
+            el.childNodes.splice(at, 0, node);
+            return node;
+        },
+        removeChild(node: any) {
+            const at = el.childNodes.indexOf(node);
+            if (at >= 0) el.childNodes.splice(at, 1);
+            node.parentNode = null;
+            return node;
+        },
+        querySelector: () => null,
+        querySelectorAll: () => [],
         style: {},
     };
+    return el;
 }
 
 // 模块用 document.createElement 建载入态 / 状态条节点：给最小假 DOM。
-// 桩：只实现被测代码用到的 createElement，不是完整 Document —— 故走 any。
-globalThis.document = globalThis.document || ({createElement: () => makeEl()} as any);
+// 桩：只实现被测代码用到的 createElement / createDocumentFragment —— 故走 any。
+globalThis.document = globalThis.document || ({
+    createElement: () => makeEl(),
+    createDocumentFragment: () => {
+        const fragment: any = {
+            __isFragment: true,
+            childNodes: [],
+            appendChild(node: any) {
+                node.parentNode = fragment;
+                fragment.childNodes.push(node);
+                return node;
+            },
+        };
+        return fragment;
+    },
+} as any);
 
 function makeEnv(options: any = {}) {
     const calls = [];
@@ -83,8 +125,22 @@ function makeEnv(options: any = {}) {
         touchHydrated: (id) => calls.push('touch:' + id),
         personaText: (text) => 'P:' + text,
         resetSlash: () => calls.push('resetSlash'),
+        turnUsageAnchorConnected: () => !!options.usageAnchorConnected,
+        // 轮次增量执行器：默认拒绝（走全量）；options.incremental 打开后接管。
+        transcriptIncremental: {
+            shellSignature: () => String(options.shellSig || ''),
+            tryApply: () => {
+                if (!options.incremental) return false;
+                calls.push('incrementalApply');
+                return true;
+            },
+            register: () => calls.push('incrementalRegister'),
+            forget: () => {},
+            firstNode: () => null,
+            lastNode: () => null,
+        },
     };
-    return {calls, view: createAITranscriptView(deps), panelHost, session};
+    return {calls, view: createAITranscriptView(deps), panelHost, session, options};
 }
 
 test('没有渲染目标时画到面板消息区、取当前会话', () => {
@@ -194,4 +250,32 @@ test('有流时画状态条并恢复限流/排队提示；无流时挂中断横�
     const idle = makeEnv();
     idle.view.renderMessages();
     assert.ok(idle.calls.includes('interruptedNotice'));
+});
+
+test('增量路径：复用轮次不重画，外壳按签名重建，浮层按锚点取舍（B3–B5）', () => {
+    const env = makeEnv({usageAnchorConnected: true, shellSig: 'S1'});
+    env.view.renderMessages(); // 首帧：会话变化，必然全量
+    assert.ok(env.calls.includes('renderTurn'), '首帧走全量');
+    assert.ok(!env.calls.includes('incrementalApply'), '首帧没有可复用的登记');
+
+    env.options.incremental = true;
+    env.calls.length = 0;
+    env.panelHost.scrollTop = 90;
+    env.view.renderMessages(true);
+    assert.ok(env.calls.includes('incrementalApply'), '同会话第二次走增量');
+    assert.ok(!env.calls.includes('renderTurn'), '增量不重画轮次');
+    assert.ok(!env.calls.includes('archivedCard'), '外壳签名未变不重建');
+    assert.ok(!env.calls.includes('closeTurnUsagePop'), '浮层锚点仍连接时保留');
+    assert.equal(env.panelHost.scrollTop, 90, 'keepScroll 保留原位');
+
+    env.options.shellSig = 'S2';
+    env.calls.length = 0;
+    env.view.renderMessages(true);
+    assert.ok(env.calls.includes('archivedCard'), '外壳签名变化只重建外壳');
+    assert.ok(!env.calls.includes('renderTurn'), '轮次仍不重画');
+
+    env.options.usageAnchorConnected = false;
+    env.calls.length = 0;
+    env.view.renderMessages(true);
+    assert.ok(env.calls.includes('closeTurnUsagePop'), '锚点失效后浮层必须关闭');
 });

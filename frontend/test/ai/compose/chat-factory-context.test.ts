@@ -100,7 +100,7 @@ function makeDomain(overrides: any = {}) {
         },
         usage: {
             turnUsageTotal: () => 0, turnUsageChip: () => null, turnClockLabel: () => '',
-            matchesAnchor: () => false, closePop: noop, showPop: noop,
+            matchesAnchor: () => false, anchorConnected: () => false, closePop: noop, showPop: noop,
         },
         msg: {lastAssistantIndex: () => -1, lastUserIndex: () => -1},
         blocksUi: {},
