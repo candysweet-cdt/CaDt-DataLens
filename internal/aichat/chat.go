@@ -3,9 +3,7 @@ package aichat
 // AI 对话入口（Wails 绑定层）：发消息/停止/触摸看门狗/连通性测试/模型列举与目录工具。
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -265,61 +263,71 @@ func (c *Chat) AITouchStream(sessionId string) {
 	aiStreams.Unlock()
 }
 
-// aiTestTimeout 连通性测试的单次上限：端点无响应时绑定调用必须能返回错误，
-// 而不是让前端界面永久停在「测试中…」。
-const aiTestTimeout = 20 * time.Second
+// 连通性测试口径（参考 cc-switch 的 stream_check）：只探测 Base URL 是否可达，
+// 不发真实模型请求、也不请求 /models 列表——列表拉取是独立的「拉取模型列表」通道。
+// - GET base（收到任意 HTTP 响应即算可达，含 401/403/404/429/5xx：端口通、网关存活）；
+// - 只有 DNS / 连接被拒 / TLS / 超时等网络级错误才算失败；
+// - 仅超时类抖动重试一次，避免给不可达地址做无效等待；
+// - 计时取 TTFB（client.Do 收到响应头即返回，不读 body）。
+// 刻意不验证鉴权与模型：可达 ≠ 配置正确，鉴权/模型有效性交给真实对话。
+const (
+	aiTestTimeout    = 8 * time.Second
+	aiTestMaxRetry   = 1
+	aiTestDegradedMs = 6000 // 可达但 TTFB 超过该值提示「较慢」，沿用 cc-switch 口径
+)
 
 // ===== 连接测试与路径（AITestConnection / AIListModels / AIAppDir / AIHomeDir / AIExePath / AIEnsureDir） =====
-// AITestConnection 验证当前 Profile 的地址/密钥/模型是否可用。
+// AITestConnection 探测当前 Profile 的 Base URL 是否可达（不校验密钥与模型）。
 func (c *Chat) AITestConnection(cfg aitransport.Config) (string, error) {
 	if err := aitransport.ValidateEndpoint(cfg); err != nil {
 		return "", err
-	}
-	if aitransport.ProviderOf(cfg) == aitransport.ProviderAnthropic && strings.TrimSpace(cfg.Model) == "" {
-		return "", errors.New("请先配置模型名")
 	}
 	client, err := aitransport.NewHTTPClient(cfg)
 	if err != nil {
 		return "", err
 	}
 	defer client.CloseIdleConnections()
+	// 不跟随重定向：3xx 本身已证明可达；跟随可能撞进 /v1 ↔ /v1/ 的互跳，
+	// 被超时误判为"不可达"（对齐 cc-switch 对重定向循环的处理）。
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
-	if aitransport.ProviderOf(cfg) == aitransport.ProviderAnthropic {
-		body, err := json.Marshal(map[string]any{
-			"model":      cfg.Model,
-			"max_tokens": 1,
-			"messages":   []map[string]any{{"role": "user", "content": "ping"}},
-		})
-		if err != nil {
-			return "", err
-		}
-		// 带超时的 ctx：端点挂起时不能让绑定调用永久阻塞（chat.go 的 client 无 Timeout）。
+	var lastErr error
+	for attempt := 0; attempt <= aiTestMaxRetry; attempt++ {
+		start := time.Now()
 		ctx, cancel := context.WithTimeout(context.Background(), aiTestTimeout)
-		defer cancel()
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, aitransport.AnthropicMessagesURL(base), bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base, nil)
 		if err != nil {
+			cancel()
 			return "", err
 		}
-		if err := c.deps.Transport.ApplyHeaders(req, cfg, aitransport.ProviderAnthropic, false); err != nil {
-			return "", err
-		}
+		// 探测请求不带鉴权头：避免把密钥发给只是"碰一下"的地址；自定义请求头
+		// 也不带（网关白名单头属于真实请求语义，不应改变探测的可达性判定）。
+		req.Header.Set("Accept", "*/*")
+		req.Header.Set("Accept-Encoding", "identity")
 		resp, err := client.Do(req)
-		if err != nil {
-			return "", fmt.Errorf("连接失败：%w", err)
+		elapsed := time.Since(start)
+		cancel()
+		if err == nil {
+			status := resp.StatusCode
+			_ = resp.Body.Close()
+			verdict := "连接正常"
+			if elapsed.Milliseconds() > aiTestDegradedMs {
+				verdict = "连接正常但较慢"
+			}
+			return fmt.Sprintf("%s（HTTP %d，耗时 %d ms）", verdict, status, elapsed.Milliseconds()), nil
 		}
-		defer resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return "", errors.New(aitransport.StatusErrorText(resp))
+		lastErr = err
+		if !aiTestIsTimeout(err) {
+			break
 		}
-		return fmt.Sprintf("连接成功（Anthropic，HTTP %d）", resp.StatusCode), nil
 	}
+	return "", fmt.Errorf("无法连通：%w", lastErr)
+}
 
-	models, err := c.deps.Transport.ListModels(client, cfg)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("连接成功，可用模型 %d 个", len(models)), nil
+// aiTestIsTimeout 判断是否是值得重试的超时类网络抖动（连接被拒 / DNS 失败不重试）。
+func aiTestIsTimeout(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout")
 }
 
 // AIListModels 拉取 OpenAI 兼容端点的模型列表（Anthropic 需手动填写模型名）。

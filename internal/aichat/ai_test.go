@@ -83,33 +83,39 @@ func TestAIListModelsAnthropicRefused(t *testing.T) {
 	}
 }
 
+// 测试连接 = 可达性探测：GET Base URL 本身、任意 HTTP 状态算可达、不带鉴权头。
 func TestAITestConnectionOpenAI(t *testing.T) {
+	var gotPath, gotAuth string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{"data":[{"id":"m1"},{"id":"m2"}]}`)
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		// 401 是鉴权问题，但服务可达——按 cc-switch 口径仍应判成功。
+		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer server.Close()
 
-	cfg := aitransport.Config{BaseURL: server.URL + "/v1", Proxy: "direct"}
+	cfg := aitransport.Config{BaseURL: server.URL + "/v1", APIKey: "test-key", Proxy: "direct"}
 	message, err := newTestChat(Deps{}).AITestConnection(cfg)
 	if err != nil {
 		t.Fatalf("AITestConnection: %v", err)
 	}
-	if !strings.Contains(message, "2") {
+	if gotPath != "/v1" {
+		t.Fatalf("path = %q，期望探测 Base URL 而非 /models", gotPath)
+	}
+	if gotAuth != "" {
+		t.Fatalf("authorization = %q，探测请求不应带密钥", gotAuth)
+	}
+	if !strings.Contains(message, "连接正常") || !strings.Contains(message, "HTTP 401") {
 		t.Fatalf("message = %q", message)
 	}
 }
 
 func TestAITestConnectionAnthropic(t *testing.T) {
+	var gotPath, gotKey string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/messages" {
-			t.Errorf("path = %s", r.URL.Path)
-		}
-		if r.Header.Get("x-api-key") != "test-key" {
-			t.Errorf("x-api-key = %q", r.Header.Get("x-api-key"))
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{"id":"msg_1","type":"message"}`)
+		gotPath = r.URL.Path
+		gotKey = r.Header.Get("x-api-key")
+		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
 
@@ -118,8 +124,40 @@ func TestAITestConnectionAnthropic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AITestConnection: %v", err)
 	}
-	if !strings.Contains(message, "Anthropic") {
+	if gotPath != "/" {
+		t.Fatalf("path = %q，期望直接探测 Base URL", gotPath)
+	}
+	if gotKey != "" {
+		t.Fatalf("x-api-key = %q，探测请求不应带密钥", gotKey)
+	}
+	if !strings.Contains(message, "HTTP 200") {
 		t.Fatalf("message = %q", message)
+	}
+}
+
+func TestAITestConnectionRedirectIsReachable(t *testing.T) {
+	// 网关 /v1 ↔ /v1/ 互跳时，收到第一个 3xx 就该判可达（不跟随重定向）。
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "/v1/")
+		w.WriteHeader(http.StatusMovedPermanently)
+	}))
+	defer server.Close()
+
+	cfg := aitransport.Config{BaseURL: server.URL + "/v1", Proxy: "direct"}
+	message, err := newTestChat(Deps{}).AITestConnection(cfg)
+	if err != nil || !strings.Contains(message, "HTTP 301") {
+		t.Fatalf("message = %q, err = %v", message, err)
+	}
+}
+
+func TestAITestConnectionUnreachable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := server.URL
+	server.Close()
+
+	cfg := aitransport.Config{BaseURL: url, Proxy: "direct"}
+	if message, err := newTestChat(Deps{}).AITestConnection(cfg); err == nil || !strings.Contains(err.Error(), "无法连通") || message != "" {
+		t.Fatalf("message = %q, err = %v", message, err)
 	}
 }
 
