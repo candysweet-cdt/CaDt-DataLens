@@ -38,6 +38,13 @@ const RANGE_MODES = [
     {key: '30d', label: '近 30 日'},
 ];
 
+// 用量分布维度：模型 / 账号 / 供应商。账号与供应商按唯一 id 归并（分组不参与统计）。
+const DIMENSION_MODES = [
+    {key: 'model', label: '按模型'},
+    {key: 'account', label: '按账号'},
+    {key: 'provider', label: '按供应商'},
+];
+
 // 图表系列色：与主题无关的中饱和色板，深浅主题下都可读。
 const SERIES_COLORS = ['#548af7', '#26a641', '#cf8e6d', '#c77dbb', '#2aacb8', '#e5c07b', '#f75464', '#7f8cff'];
 
@@ -61,6 +68,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
     const state: Record<string, any> = {
         range: '30d',
         heatmapMode: 'daily',
+        dimension: 'model',
         selectedModel: '',
         snapshot: null,
         loading: false,
@@ -144,7 +152,8 @@ export function createSettingsPaneUsageStats(deps?: any) {
 </section>
 <section class="us-card">
   <div class="us-card-head">
-    <div class="us-card-title">模型用量</div>
+    <div class="us-card-title">用量分布</div>
+    <div class="us-chips" id="us-dim-chips"></div>
     <div class="us-card-sub" id="us-model-sub"></div>
   </div>
   <div class="us-model-body">
@@ -170,6 +179,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
       <thead>
         <tr>
           <th class="us-log-col-time">时间</th>
+          <th>账号</th>
           <th>供应商</th>
           <th>模型</th>
           <th class="us-log-num">新增输入</th>
@@ -199,6 +209,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
         state.mounted = true;
         bindHeatChips();
         bindRangeChips();
+        bindDimensionChips();
         const refresh = node('us-refresh');
         if (refresh) refresh.addEventListener('click', () => void reload(true));
         bindLogPager();
@@ -235,6 +246,32 @@ export function createSettingsPaneUsageStats(deps?: any) {
             bindRangeChips();
             void reload(false);
         });
+    }
+
+    // 用量分布维度切换：只重画环形图与列表（同一份快照里已有三份聚合）。
+    function bindDimensionChips() {
+        renderChips(node('us-dim-chips'), DIMENSION_MODES, state.dimension, (key?: any) => {
+            if (key === state.dimension) return;
+            state.dimension = key;
+            bindDimensionChips();
+            const snap = state.snapshot || emptySnapshot(state.range);
+            renderModels(snap);
+            void renderCharts(snap);
+        });
+    }
+
+    // 维度行归一：账号 / 供应商行没有 model 字段，统一映射成 {model: label, ...}，
+    // 让 splitModelSlices / 环形图 / 列表三处共用同一形状。
+    function dimensionRows(snap?: any) {
+        if (state.dimension === 'account') {
+            return (Array.isArray(snap && snap.accounts) ? snap.accounts : [])
+                .map((item?: any) => ({...item, model: item.label}));
+        }
+        if (state.dimension === 'provider') {
+            return (Array.isArray(snap && snap.providers) ? snap.providers : [])
+                .map((item?: any) => ({...item, model: item.label}));
+        }
+        return Array.isArray(snap && snap.models) ? snap.models : [];
     }
 
     // renderChips 渲染分段按钮；onPick 由调用方传入（避免递归时重复闭包）。
@@ -565,7 +602,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
         const host = node('us-model-list');
         const sub = node('us-model-sub');
         if (!host) return;
-        const {items, other} = splitModelSlices(snap.models || []);
+        const {items, other} = splitModelSlices(dimensionRows(snap));
         const all = other ? [...items, other] : items;
         host.replaceChildren();
         if (sub) {
@@ -698,7 +735,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
     function appendLogMessageRow(body?: any, text?: any) {
         const row = document.createElement('tr');
         const cell = document.createElement('td');
-        cell.colSpan = 12;
+        cell.colSpan = 13;
         cell.className = 'us-log-empty';
         cell.textContent = text;
         row.appendChild(cell);
@@ -714,6 +751,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
             return td;
         };
         const account = String((item && item.modelAccount) || '') || '—';
+        const provider = String((item && item.provider) || '') || '—';
         const model = String((item && item.model) || '') || '未知模型';
         const status = Number(item && item.statusCode) || 0;
         const statusClass = status >= 200 && status < 300
@@ -722,11 +760,14 @@ export function createSettingsPaneUsageStats(deps?: any) {
         const timeCell = cell(formatRequestTime(item && item.ts), 'us-log-col-time');
         const accountCell = cell(account, 'us-log-ellipsis');
         if (account !== '—') accountCell.dataset.tip = account;
+        const providerCell = cell(provider, 'us-log-ellipsis');
+        if (provider !== '—') providerCell.dataset.tip = provider;
         const modelCell = cell(model, 'us-log-ellipsis');
         modelCell.dataset.tip = model;
         row.append(
             timeCell,
             accountCell,
+            providerCell,
             modelCell,
             cell(formatTokenCount(requestNewInputTokens(item)), 'us-log-num'),
             cell(formatTokenCount(item && item.completionTokens), 'us-log-num'),
@@ -866,7 +907,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
     }
 
     function buildDonutOption(snap?: any, colors?: any) {
-        const {items, other} = splitModelSlices(snap.models || []);
+        const {items, other} = splitModelSlices(dimensionRows(snap));
         const all = other ? [...items, other] : items;
         const total = all.reduce((sum?: any, item?: any) => sum + (Number(item.tokens) || 0), 0);
         return {

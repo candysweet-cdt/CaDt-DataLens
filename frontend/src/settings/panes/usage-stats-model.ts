@@ -453,5 +453,7 @@ export function emptySnapshot(range: string = '30d') {
         heatmap: {startDate: '', endDate: '', maxTokens: 0, days: []},
         dailyModelUsage: [],
         models: [],
+        accounts: [],
+        providers: [],
     };
 }

@@ -408,6 +408,9 @@ export function normalizeMessage(raw: any) {
         message.thinkingSignature = aiTextOf(raw.thinkingSignature);
         message.model = aiTextOf(raw.model);
         message.modelAccount = aiTextOf(raw.modelAccount);
+        // 账号唯一 id 与供应商（使用统计按 id 归并；老消息没有这两个字段，读回为空串）
+        message.modelAccountId = aiTextOf(raw.modelAccountId);
+        message.modelProvider = aiTextOf(raw.modelProvider);
         message.planMode = raw.planMode === true;
         message.guard = normalizeGuard(raw.guard);
         message.thinkMs = Number(raw.thinkMs) || 0;

@@ -685,6 +685,10 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             model: entryRef && entryRef.model ? entryRef.model : (profile && profile.name ? profile.name : ''),
             // 记录当轮账号名：每轮用量浮层要显示「提供方 / 模型」，切模型后老消息仍要显示对的账号
             modelAccount: profile && profile.name ? profile.name : '',
+            // 账号唯一 id 与供应商：使用统计按 id 归并（同名账号不合并、改名不分裂），
+            // 分组不参与统计——存的是当轮实际账号，不是组。
+            modelAccountId: profile && profile.id ? profile.id : '',
+            modelProvider: profile && profile.provider ? profile.provider : '',
             ts: Date.now(),
             status: 'streaming',
             usage: null,

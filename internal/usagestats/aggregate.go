@@ -4,6 +4,7 @@ package usagestats
 
 import (
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -37,6 +38,8 @@ func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 	dayRequests := make(map[string]int)
 	dayModels := make(map[string]map[string]int64)
 	modelAgg := make(map[string]*ModelUsage)
+	accountAgg := make(map[string]*DimensionUsage)
+	providerAgg := make(map[string]*DimensionUsage)
 	sessionSpan := make(map[string][2]int64)
 	var total int64
 	var longestTurn int64
@@ -73,6 +76,10 @@ func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 			agg.InputTokens += e.PromptTokens
 			agg.OutputTokens += e.CompletionTokens
 			agg.Requests++
+			// 账号 / 供应商维度：账号优先用唯一 id（同名的两个账号不会并成一条），
+			// 历史行没有 id 时退回名字；分组不参与统计（库里没有组 id）。
+			addDimension(accountAgg, accountKeyOf(e), accountLabelOf(e), tokens, e)
+			addDimension(providerAgg, providerKeyOf(e), providerLabelOf(e), tokens, e)
 		}
 		if e.SessionID != "" {
 			span := sessionSpan[e.SessionID]
@@ -94,7 +101,83 @@ func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 		Heatmap:         buildHeatmap(dayTokens, dayRequests, summary.FirstDay, today, loc),
 		DailyModelUsage: buildDailyModelUsage(dayModels, rangeStart, days),
 		Models:          buildModelList(modelAgg),
+		Accounts:        buildDimensionList(accountAgg),
+		Providers:       buildDimensionList(providerAgg),
 	}
+}
+
+// unknownDimensionLabel 是没有身份信息（历史数据 / 缺字段）时的展示名。
+const unknownDimensionLabel = "未归属"
+
+// accountKeyOf 账号维度的聚合键：优先唯一 id（profile.id），历史行没有 id 时退回账号名；
+// 两者都没有归到「未归属」。名字只作兜底，绝不作为新数据的身份键——同名账号会被并成一条。
+func accountKeyOf(e Event) string {
+	if id := strings.TrimSpace(e.AccountID); id != "" {
+		return "id:" + id
+	}
+	if name := strings.TrimSpace(e.ModelAccount); name != "" {
+		return "name:" + name
+	}
+	return ""
+}
+
+func accountLabelOf(e Event) string {
+	if name := strings.TrimSpace(e.ModelAccount); name != "" {
+		return name
+	}
+	return unknownDimensionLabel
+}
+
+// providerKeyOf 供应商维度：provider 字段（openai / anthropic / responses），缺失归「未归属」。
+func providerKeyOf(e Event) string {
+	if p := strings.TrimSpace(e.Provider); p != "" {
+		return "p:" + p
+	}
+	return ""
+}
+
+func providerLabelOf(e Event) string {
+	if p := strings.TrimSpace(e.Provider); p != "" {
+		return p
+	}
+	return unknownDimensionLabel
+}
+
+func addDimension(agg map[string]*DimensionUsage, key, label string, tokens int64, e Event) {
+	if key == "" {
+		key = "unknown:" + label
+	}
+	row := agg[key]
+	if row == nil {
+		row = &DimensionUsage{Key: key, Label: label}
+		agg[key] = row
+	}
+	row.Tokens += tokens
+	row.InputTokens += e.PromptTokens
+	row.OutputTokens += e.CompletionTokens
+	row.Requests++
+}
+
+// buildDimensionList 与模型排行同口径：按 token 降序、同名按 label 稳定排序，并算占比。
+func buildDimensionList(agg map[string]*DimensionUsage) []DimensionUsage {
+	var rangeTotal int64
+	for _, row := range agg {
+		rangeTotal += row.Tokens
+	}
+	out := make([]DimensionUsage, 0, len(agg))
+	for _, row := range agg {
+		if rangeTotal > 0 {
+			row.Share = float64(row.Tokens) / float64(rangeTotal)
+		}
+		out = append(out, *row)
+	}
+	sort.Slice(out, func(a, b int) bool {
+		if out[a].Tokens != out[b].Tokens {
+			return out[a].Tokens > out[b].Tokens
+		}
+		return out[a].Label < out[b].Label
+	})
+	return out
 }
 
 // effectiveTotal 一条事实的 token 总量：优先 API 的 total，缺失时回退输入+输出。

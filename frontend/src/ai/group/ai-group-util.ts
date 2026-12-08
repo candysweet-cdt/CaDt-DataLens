@@ -96,6 +96,9 @@ export function reportStreamUsage(backend: any, stream: any, gid: any, finishedA
             ts: finishedAt,
             model: stream.modelName || '',
             modelAccount: stream.modelAccount || stream.agentName || '',
+            // 账号唯一 id 与供应商：统计按 id 归并（群成员昵称不是账号，分组不参与统计）
+            accountId: stream.modelAccountId || '',
+            provider: stream.modelProvider || '',
             turnMs: Math.max(0, finishedAt - (Number(stream.startedAt) || finishedAt)),
             modelMs: Math.max(0, finishedAt - (Number(stream.startedAt) || finishedAt)),
             ttftMs: Number(stream.firstTokenMs) || 0,

@@ -143,6 +143,8 @@ type logEvent struct {
 		Role         string      `json:"role"`
 		Model        string      `json:"model"`
 		ModelAccount string      `json:"modelAccount"`
+		AccountID    string      `json:"modelAccountId"`
+		Provider     string      `json:"modelProvider"`
 		Ts           int64       `json:"ts"`
 		TurnMs       int64       `json:"turnMs"`
 		ModelMs      int64       `json:"modelMs"`
@@ -221,6 +223,8 @@ type groupLogEvent struct {
 	Ts           int64       `json:"ts"`
 	Model        string      `json:"model"`
 	ModelAccount string      `json:"modelAccount"`
+	AccountID    string      `json:"modelAccountId"`
+	Provider     string      `json:"modelProvider"`
 	AgentName    string      `json:"agentName"`
 	StatusCode   int         `json:"statusCode"`
 	Usage        *UsageField `json:"usage"`
@@ -269,6 +273,8 @@ func parseGroupLogLine(sessionID string, line []byte) (Event, bool) {
 		Ts:               ts,
 		Model:            clampText(model, maxModelNameLen),
 		ModelAccount:     clampText(account, maxModelNameLen),
+		AccountID:        clampText(strings.TrimSpace(raw.AccountID), maxModelNameLen),
+		Provider:         clampText(strings.TrimSpace(raw.Provider), maxProviderLen),
 		PromptTokens:     clampTokens(raw.Usage.PromptTokens),
 		CompletionTokens: clampTokens(raw.Usage.CompletionTokens),
 		TotalTokens:      clampTokens(raw.Usage.TotalTokens),
@@ -323,6 +329,8 @@ func parseSessionLogLine(sessionID string, line []byte) (Event, bool) {
 		Ts:               ts,
 		Model:            clampText(model, maxModelNameLen),
 		ModelAccount:     clampText(strings.TrimSpace(raw.M.ModelAccount), maxModelNameLen),
+		AccountID:        clampText(strings.TrimSpace(raw.M.AccountID), maxModelNameLen),
+		Provider:         clampText(strings.TrimSpace(raw.M.Provider), maxProviderLen),
 		PromptTokens:     clampTokens(usage.PromptTokens),
 		CompletionTokens: clampTokens(usage.CompletionTokens),
 		TotalTokens:      clampTokens(usage.TotalTokens),

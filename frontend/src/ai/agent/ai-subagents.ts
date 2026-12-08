@@ -1680,6 +1680,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 ts: Number(assistant && assistant.ts) || Date.now(),
                 model: (assistant && assistant.model) || '',
                 modelAccount: (assistant && assistant.modelAccount) || '',
+                accountId: (assistant && assistant.modelAccountId) || '',
+                provider: (assistant && assistant.modelProvider) || '',
                 turnMs: Number(assistant && assistant.turnMs) || 0,
                 modelMs: Number(assistant && assistant.modelMs) || 0,
                 ttftMs: Number(assistant && assistant.firstTokenMs) || 0,

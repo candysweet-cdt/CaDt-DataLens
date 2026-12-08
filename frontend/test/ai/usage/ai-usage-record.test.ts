@@ -37,6 +37,9 @@ test('完整一轮：字段按契约打包，缺的可选字段补 0', () => {
         ts: 1700000000000,
         model: 'deepseek-chat',
         modelAccount: '账号一',
+        // 账号唯一 id 与供应商随事实入库（统计按 id 归并，分组不参与）；缺省补空串
+        accountId: '',
+        provider: '',
         turnMs: 4200,
         modelMs: 3100,
         ttftMs: 800,
@@ -44,6 +47,17 @@ test('完整一轮：字段按契约打包，缺的可选字段补 0', () => {
         usage: {promptTokens: 1200, completionTokens: 300, totalTokens: 1500, cachedTokens: 200, cacheWriteTokens: 50, reasoningTokens: 0},
     });
     assert.ok(before <= Date.now());
+});
+
+test('账号 id 与供应商随事实入库：同名账号不会被并成一条', () => {
+    const {backend, calls} = makeBackend();
+    recordUsageFact(backend, 's1', {
+        usage: usage(), ts: 1700000000000, model: 'deepseek-chat', modelAccount: '同名',
+        modelAccountId: 'profile-a', modelProvider: 'openai',
+    });
+    const payload = JSON.parse(calls[0]);
+    assert.equal(payload.accountId, 'profile-a');
+    assert.equal(payload.provider, 'openai');
 });
 
 test('缺字段：ts 回退当前时间，其余补 0，不产生 undefined', () => {

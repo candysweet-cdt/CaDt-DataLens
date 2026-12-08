@@ -18,6 +18,8 @@ export function recordUsageFact(backend: any, sessionId: any, assistant: any): v
             ts: Number(assistant.ts) || Date.now(),
             model: assistant.model || '',
             modelAccount: assistant.modelAccount || '',
+            accountId: assistant.modelAccountId || '',
+            provider: assistant.modelProvider || '',
             turnMs: Number(assistant.turnMs) || 0,
             modelMs: Number(assistant.modelMs) || 0,
             ttftMs: Number(assistant.firstTokenMs) || 0,

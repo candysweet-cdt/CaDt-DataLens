@@ -38,6 +38,7 @@ const (
 	// 单条事实的约束：异常载荷不写库，避免一条脏数据撑爆聚合。
 	maxSessionIDLen  = 128
 	maxModelNameLen  = 200
+	maxProviderLen   = 32
 	maxTokenPerField = int64(1) << 50
 	unknownModelName = "未知模型"
 )
@@ -51,7 +52,9 @@ type Event struct {
 	SessionID        string `json:"sessionId"`
 	Ts               int64  `json:"ts"` // unix ms
 	Model            string `json:"model"`
-	ModelAccount     string `json:"modelAccount"`
+	ModelAccount     string `json:"modelAccount"` // 账号显示名（只用于展示与历史数据兜底）
+	AccountID        string `json:"accountId"`    // 账号唯一 id（profile.id）；历史行为空
+	Provider         string `json:"provider"`     // openai / anthropic / responses；历史行为空
 	PromptTokens     int64  `json:"promptTokens"`
 	CompletionTokens int64  `json:"completionTokens"`
 	TotalTokens      int64  `json:"totalTokens"`
@@ -73,6 +76,8 @@ type RecordInput struct {
 	Ts           int64       `json:"ts"`
 	Model        string      `json:"model"`
 	ModelAccount string      `json:"modelAccount"`
+	AccountID    string      `json:"accountId"`
+	Provider     string      `json:"provider"`
 	TurnMs       int64       `json:"turnMs"`
 	ModelMs      int64       `json:"modelMs"`
 	TtftMs       int64       `json:"ttftMs"`
@@ -142,17 +147,31 @@ type ModelUsage struct {
 	Share        float64 `json:"share"`
 }
 
+// DimensionUsage 按「账号 / 供应商」聚合的一行（环形图与列表共用）。
+// Key 是稳定身份（账号 = 库里的 account_id，历史行为空时退回名字），Label 只用于展示。
+type DimensionUsage struct {
+	Key          string  `json:"key"`
+	Label        string  `json:"label"`
+	Tokens       int64   `json:"tokens"`
+	InputTokens  int64   `json:"inputTokens"`
+	OutputTokens int64   `json:"outputTokens"`
+	Requests     int     `json:"requests"`
+	Share        float64 `json:"share"`
+}
+
 // Snapshot 统计面板一次查询的完整结果。
-// Summary/Heatmap 恒为全历史；DailyModelUsage/Models 按 Range 过滤。
+// Summary/Heatmap 恒为全历史；DailyModelUsage/Models/Accounts/Providers 按 Range 过滤。
 // Error 只由绑定壳在查询失败时填入，引擎自身恒为空。
 type Snapshot struct {
-	GeneratedAt     int64        `json:"generatedAt"`
-	Range           string       `json:"range"`
-	Summary         Summary      `json:"summary"`
-	Heatmap         Heatmap      `json:"heatmap"`
-	DailyModelUsage []DailyModel `json:"dailyModelUsage"`
-	Models          []ModelUsage `json:"models"`
-	Error           string       `json:"error,omitempty"`
+	GeneratedAt     int64            `json:"generatedAt"`
+	Range           string           `json:"range"`
+	Summary         Summary          `json:"summary"`
+	Heatmap         Heatmap          `json:"heatmap"`
+	DailyModelUsage []DailyModel     `json:"dailyModelUsage"`
+	Models          []ModelUsage     `json:"models"`
+	Accounts        []DimensionUsage `json:"accounts"`
+	Providers       []DimensionUsage `json:"providers"`
+	Error           string           `json:"error,omitempty"`
 }
 
 // RequestRow 请求日志的一行（一条 usage 事实的展示字段）。
@@ -160,6 +179,8 @@ type RequestRow struct {
 	Ts               int64  `json:"ts"`
 	Model            string `json:"model"`
 	ModelAccount     string `json:"modelAccount"`
+	AccountID        string `json:"accountId"`
+	Provider         string `json:"provider"`
 	PromptTokens     int64  `json:"promptTokens"`
 	CompletionTokens int64  `json:"completionTokens"`
 	CachedTokens     int64  `json:"cachedTokens"`
@@ -314,6 +335,8 @@ func eventFromInput(in RecordInput) (Event, error) {
 		Ts:               ts,
 		Model:            model,
 		ModelAccount:     clampText(strings.TrimSpace(in.ModelAccount), maxModelNameLen),
+		AccountID:        clampText(strings.TrimSpace(in.AccountID), maxModelNameLen),
+		Provider:         clampText(strings.TrimSpace(in.Provider), maxProviderLen),
 		PromptTokens:     clampTokens(in.Usage.PromptTokens),
 		CompletionTokens: clampTokens(in.Usage.CompletionTokens),
 		TotalTokens:      clampTokens(in.Usage.TotalTokens),

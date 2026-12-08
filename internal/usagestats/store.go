@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS usage_events (
 	ts INTEGER NOT NULL,
 	model TEXT NOT NULL DEFAULT '',
 	model_account TEXT NOT NULL DEFAULT '',
+	account_id TEXT NOT NULL DEFAULT '',
+	provider TEXT NOT NULL DEFAULT '',
 	prompt_tokens INTEGER NOT NULL DEFAULT 0,
 	completion_tokens INTEGER NOT NULL DEFAULT 0,
 	total_tokens INTEGER NOT NULL DEFAULT 0,
@@ -44,14 +46,16 @@ CREATE TABLE IF NOT EXISTS usage_sync_state (
 
 const upsertEventSQL = `
 INSERT INTO usage_events (
-	id, session_id, ts, model, model_account,
+	id, session_id, ts, model, model_account, account_id, provider,
 	prompt_tokens, completion_tokens, total_tokens, cached_tokens, cache_write_tokens, reasoning_tokens,
 	turn_ms, model_ms, ttft_ms, status_code
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 	ts = excluded.ts,
 	model = excluded.model,
 	model_account = excluded.model_account,
+	account_id = excluded.account_id,
+	provider = excluded.provider,
 	prompt_tokens = excluded.prompt_tokens,
 	completion_tokens = excluded.completion_tokens,
 	total_tokens = excluded.total_tokens,
@@ -103,6 +107,8 @@ func ensureDBLocked() error {
 		`ALTER TABLE usage_events ADD COLUMN ttft_ms INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE usage_events ADD COLUMN status_code INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE usage_events ADD COLUMN reasoning_tokens INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE usage_events ADD COLUMN account_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE usage_events ADD COLUMN provider TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE usage_sync_state ADD COLUMN prefix_hash TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := conn.Exec(stmt); err != nil {
@@ -149,7 +155,7 @@ func withDB(fn func(*sql.DB) error) error {
 func upsertEvent(ev Event) error {
 	return withDB(func(conn *sql.DB) error {
 		_, err := conn.Exec(upsertEventSQL,
-			ev.ID, ev.SessionID, ev.Ts, ev.Model, ev.ModelAccount,
+			ev.ID, ev.SessionID, ev.Ts, ev.Model, ev.ModelAccount, ev.AccountID, ev.Provider,
 			ev.PromptTokens, ev.CompletionTokens, ev.TotalTokens, ev.CachedTokens, ev.CacheWriteTokens, ev.ReasoningTokens,
 			ev.TurnMs, ev.ModelMs, ev.TtftMs, ev.StatusCode)
 		return err
@@ -161,7 +167,7 @@ func upsertEvent(ev Event) error {
 func loadEvents() ([]Event, error) {
 	events := make([]Event, 0, 256)
 	err := withDB(func(conn *sql.DB) error {
-		rows, err := conn.Query(`SELECT id, session_id, ts, model, model_account,
+		rows, err := conn.Query(`SELECT id, session_id, ts, model, model_account, account_id, provider,
 			prompt_tokens, completion_tokens, total_tokens, cached_tokens, cache_write_tokens, reasoning_tokens,
 			turn_ms, model_ms, ttft_ms, status_code
 			FROM usage_events`)
@@ -171,7 +177,7 @@ func loadEvents() ([]Event, error) {
 		defer rows.Close()
 		for rows.Next() {
 			var ev Event
-			if err := rows.Scan(&ev.ID, &ev.SessionID, &ev.Ts, &ev.Model, &ev.ModelAccount,
+			if err := rows.Scan(&ev.ID, &ev.SessionID, &ev.Ts, &ev.Model, &ev.ModelAccount, &ev.AccountID, &ev.Provider,
 				&ev.PromptTokens, &ev.CompletionTokens, &ev.TotalTokens, &ev.CachedTokens, &ev.CacheWriteTokens, &ev.ReasoningTokens,
 				&ev.TurnMs, &ev.ModelMs, &ev.TtftMs, &ev.StatusCode); err != nil {
 				return err
@@ -194,7 +200,7 @@ func loadRequestRows(offset, limit int) ([]RequestRow, int64, error) {
 		if err := conn.QueryRow(`SELECT COUNT(*) FROM usage_events`).Scan(&total); err != nil {
 			return err
 		}
-		rows, err := conn.Query(`SELECT ts, model, model_account,
+		rows, err := conn.Query(`SELECT ts, model, model_account, account_id, provider,
 			prompt_tokens, completion_tokens, cached_tokens, cache_write_tokens, reasoning_tokens,
 			model_ms, ttft_ms, status_code
 			FROM usage_events
@@ -206,7 +212,7 @@ func loadRequestRows(offset, limit int) ([]RequestRow, int64, error) {
 		defer rows.Close()
 		for rows.Next() {
 			var row RequestRow
-			if err := rows.Scan(&row.Ts, &row.Model, &row.ModelAccount,
+			if err := rows.Scan(&row.Ts, &row.Model, &row.ModelAccount, &row.AccountID, &row.Provider,
 				&row.PromptTokens, &row.CompletionTokens, &row.CachedTokens, &row.CacheWriteTokens, &row.ReasoningTokens,
 				&row.ModelMs, &row.TtftMs, &row.StatusCode); err != nil {
 				return err
@@ -273,7 +279,7 @@ func saveScanResultTx(conn *sql.DB, sessionID string, events []Event, offset, si
 	}
 	defer stmt.Close()
 	for _, ev := range events {
-		if _, err := stmt.Exec(ev.ID, ev.SessionID, ev.Ts, ev.Model, ev.ModelAccount,
+		if _, err := stmt.Exec(ev.ID, ev.SessionID, ev.Ts, ev.Model, ev.ModelAccount, ev.AccountID, ev.Provider,
 			ev.PromptTokens, ev.CompletionTokens, ev.TotalTokens, ev.CachedTokens, ev.CacheWriteTokens, ev.ReasoningTokens,
 			ev.TurnMs, ev.ModelMs, ev.TtftMs, ev.StatusCode); err != nil {
 			return err
