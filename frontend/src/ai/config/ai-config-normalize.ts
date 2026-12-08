@@ -31,6 +31,10 @@ export function normalizeProfile(raw: any, index: number): any {
         temperature: aiClamp(Number(raw.temperature) || 0, 0, 2),
         proxy: aiTextOf(raw.proxy),
         extraHeaders: raw.extraHeaders && typeof raw.extraHeaders === 'object' ? raw.extraHeaders : {},
+        // 完整 URL：把 baseURL 当完整端点原样使用，不再拼接协议路径（给端点路径不标准的网关用）
+        fullUrl: raw.fullUrl === true,
+        // 请求体覆盖：用户手填的 JSON 对象，每轮合并进请求体（缺省 {} = 不覆盖）
+        extraBody: raw.extraBody && typeof raw.extraBody === 'object' && !Array.isArray(raw.extraBody) ? raw.extraBody : {},
         models: Array.isArray(raw.models) ? raw.models : [],
         lastModelId: aiTextOf(raw.lastModelId),
         // 额度查询配置：缺字段 = 关闭态，零迁移（normalizeUsageConfig 兜非法值）

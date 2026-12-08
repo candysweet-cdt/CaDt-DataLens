@@ -277,6 +277,11 @@ export function configForModel(account: any, entry: any, idleTimeoutSec?: any) {
         proxy: account ? String(account.proxy || '') : '',
         extraHeaders: (account && account.extraHeaders && typeof account.extraHeaders === 'object')
             ? account.extraHeaders : {},
+        // 完整 URL：true 时 Go 侧原样使用 baseURL，不再拼接协议路径
+        fullUrl: account ? account.fullUrl === true : false,
+        // 请求体覆盖：用户手填的 JSON 对象，Go 侧 aiApplyBodyPatch 每轮合并进请求体
+        extraBody: (account && account.extraBody && typeof account.extraBody === 'object' && !Array.isArray(account.extraBody))
+            ? account.extraBody : {},
         thinking: provider === 'anthropic' && !!entry && entry.thinking === true,
         thinkingBudget: entry ? entry.thinkingBudget : 8000,
         reasoningEffort: provider === 'anthropic' ? '' : (entry ? (entry.reasoningEffort || '') : ''),

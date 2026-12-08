@@ -2181,9 +2181,15 @@
                         <span class="mcfg-card-desc">服务商地址与密钥</span>
                     </header>
                     <div class="mcfg-row">
-                        <label class="mcfg-label" for="ai-opt-baseurl">Base URL</label>
+                        <label class="mcfg-label" for="ai-opt-baseurl">请求地址<button type="button" id="ai-opt-baseurl-tip" class="info-tip" data-tip="填写兼容 OpenAI Chat Completions 的服务端点地址，不要以斜杠结尾" aria-label="请求地址说明"></button></label>
                         <div class="mcfg-control">
                             <input id="ai-opt-baseurl" class="mcfg-input" type="text" spellcheck="false" autocomplete="off" placeholder="https://api.example.com/v1">
+                        </div>
+                    </div>
+                    <div class="mcfg-row">
+                        <span class="mcfg-label">完整 URL<button type="button" id="ai-opt-fullurl-tip" class="info-tip" data-tip="端点路径不标准的网关才需要：打开后地址填完整请求地址，原样使用、不再拼接路径" aria-label="完整 URL 说明"></button></span>
+                        <div class="mcfg-control">
+                            <label class="set-switch"><input type="checkbox" id="ai-opt-fullurl"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                         </div>
                     </div>
                     <div class="mcfg-row">
@@ -2228,6 +2234,13 @@
                             <div class="mcfg-control">
                                 <textarea id="ai-opt-headers" class="mcfg-input mcfg-textarea" rows="3" spellcheck="false" placeholder="每行一条：Header-Name=value"></textarea>
                                 <p class="mcfg-hint">支持 http / https / socks5 代理；请求头最多 8 条，内容不写入日志。</p>
+                            </div>
+                        </div>
+                        <div class="mcfg-row">
+                            <label class="mcfg-label" for="ai-opt-extrabody">请求体覆盖<button type="button" id="ai-opt-extrabody-tip" class="info-tip" data-tip="填 JSON 对象，每轮合并进请求体（顶层字段覆盖默认值）。留空不覆盖。" aria-label="请求体覆盖说明"></button></label>
+                            <div class="mcfg-control">
+                                <textarea id="ai-opt-extrabody" class="mcfg-input mcfg-textarea" rows="3" spellcheck="false" placeholder='{&#10;  "temperature": 0.2&#10;}'></textarea>
+                                <p class="mcfg-hint">JSON 对象；顶层字段覆盖默认请求体，最多 32 个键。</p>
                             </div>
                         </div>
                     </details>
@@ -2458,7 +2471,7 @@
             </div>
             <div class="dialog-body">
                 <label id="dlg-name-label" class="dlg-label" for="dlg-name-input">文件名</label>
-                <input id="dlg-name-input" class="dlg-input" type="text" spellcheck="false" autocomplete="off">
+                <textarea id="dlg-name-input" class="dlg-input" rows="3" spellcheck="false" autocomplete="off"></textarea>
                 <div id="dlg-name-error" class="dlg-error hidden"></div>
                 <div class="dialog-footer">
                     <button type="button" id="btn-name-ok" class="dlg-btn primary">确定</button>

@@ -31,6 +31,10 @@ export interface AISettingsProfile {
     /** 'system' | 'direct' | 自定义代理 URL（宿主允许任意串，见 refreshSettingsPane 的归一） */
     proxy: string;
     extraHeaders: Record<string, string>;
+    /** 完整 URL：true 时把 baseURL 当完整端点原样使用，不再拼接协议路径 */
+    fullUrl?: boolean;
+    /** 请求体覆盖：用户手填的 JSON 对象，每轮合并进请求体（缺省 {} = 不覆盖） */
+    extraBody?: Record<string, unknown>;
     models: AISettingsModelEntry[];
     /** 该账号上次选中的模型条目 id（切换账号时回到它；空串 = 用首个条目） */
     lastModelId: string;

@@ -411,7 +411,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     }
 
     function settingsFormDisabled(disabled: any) {
-        for (const node of [opt.name, opt.provider, opt.baseURL, opt.apiKey, opt.model, opt.temp, opt.maxTokens, opt.rpm, opt.reasoning, opt.thinking, opt.budget, opt.contextWindow, opt.proxy, opt.proxyURL, opt.headers, opt.test, opt.models, opt.entryAdd]) {
+        for (const node of [opt.name, opt.provider, opt.baseURL, opt.fullUrl, opt.apiKey, opt.model, opt.temp, opt.maxTokens, opt.rpm, opt.reasoning, opt.thinking, opt.budget, opt.contextWindow, opt.proxy, opt.proxyURL, opt.headers, opt.extraBody, opt.test, opt.models, opt.entryAdd]) {
             if (node) node.disabled = !!disabled;
         }
         if (opt.modalities) {
@@ -639,6 +639,8 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (!profile || !entry) {
             if (opt.name) opt.name.value = '';
             if (opt.baseURL) opt.baseURL.value = '';
+            if (opt.fullUrl) opt.fullUrl.checked = false;
+            if (opt.extraBody) opt.extraBody.value = '';
             if (opt.apiKey) opt.apiKey.value = '';
             if (opt.model) opt.model.value = '';
             if (opt.temp) opt.temp.value = '0.7';
@@ -662,6 +664,17 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.name) opt.name.value = profile.name;
         if (opt.provider) opt.provider.value = profile.provider;
         if (opt.baseURL) opt.baseURL.value = profile.baseURL;
+        if (opt.baseURLTip) {
+            opt.baseURLTip.dataset.tip = profile.provider === 'anthropic'
+                ? '填写兼容 Claude API 的服务端点地址，不要以斜杠结尾'
+                : '填写兼容 OpenAI Chat Completions 的服务端点地址，不要以斜杠结尾';
+        }
+        if (opt.fullUrl) opt.fullUrl.checked = profile.fullUrl === true;
+        if (opt.extraBody) {
+            const bodyText = Object.keys(profile.extraBody || {}).length
+                ? JSON.stringify(profile.extraBody, null, 2) : '';
+            if (document.activeElement !== opt.extraBody) opt.extraBody.value = bodyText;
+        }
         if (opt.apiKey) opt.apiKey.value = profile.apiKey;
         if (opt.model) opt.model.value = entry.model;
         if (opt.temp) opt.temp.value = String(profile.temperature);
@@ -900,6 +913,50 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             if (!node) continue;
             node.addEventListener('input', () => updateProfileField(field, String(node.value || '').trim()));
         }
+        // 完整 URL：打开后 baseURL 原样当端点，不再拼接协议路径（下一轮生效）
+        if (opt.fullUrl) opt.fullUrl.addEventListener('change', () => {
+            const profile = activeProfile();
+            if (!profile) return;
+            profile.fullUrl = opt.fullUrl.checked === true;
+            saveAIConfig();
+            setSettingsStatus(profile.fullUrl ? '完整 URL 已开启（下一轮生效）' : '完整 URL 已关闭（下一轮生效）', 'ok');
+        });
+        // 请求体覆盖：JSON 对象，每轮合并进请求体；失焦解析并回填（格式化）
+        if (opt.extraBody) opt.extraBody.addEventListener('change', () => {
+            const profile = activeProfile();
+            if (!profile) return;
+            const text = String(opt.extraBody.value || '').trim();
+            if (!text) {
+                profile.extraBody = {};
+                saveAIConfig();
+                setSettingsStatus('请求体覆盖已清空', 'ok');
+                return;
+            }
+            let parsed: any;
+            try {
+                parsed = JSON.parse(text);
+            } catch (e) {
+                setSettingsStatus('请求体覆盖格式错误：需为合法 JSON 对象', 'error');
+                return;
+            }
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                setSettingsStatus('请求体覆盖格式错误：需为 JSON 对象（{...}）', 'error');
+                return;
+            }
+            const keys = Object.keys(parsed);
+            if (keys.length > 32) {
+                setSettingsStatus('请求体覆盖最多 32 个键', 'error');
+                return;
+            }
+            if (JSON.stringify(parsed).length > 64 * 1024) {
+                setSettingsStatus('请求体覆盖过大（上限 64KB）', 'error');
+                return;
+            }
+            profile.extraBody = parsed;
+            saveAIConfig();
+            setSettingsStatus('请求体覆盖已保存（' + keys.length + ' 个键）', 'ok');
+            if (document.activeElement !== opt.extraBody) opt.extraBody.value = JSON.stringify(parsed, null, 2);
+        });
         // 模型 ID 输入：写当前编辑条目；激活条目同步旧字段镜像（saveAIConfig 内统一处理）
         if (opt.model) opt.model.addEventListener('input', () => {
             const profile = activeProfile();

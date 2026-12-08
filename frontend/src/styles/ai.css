@@ -5015,7 +5015,10 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     color: var(--muted);
 }
 .ai-model-picker-chev.open { color: var(--accent); }
-.ai-model-picker-gcount { flex: 1 1 auto; min-width: 0; color: var(--muted); font-weight: 500; }
+/* 组头右侧的账号数：靠右、字号与颜色对齐模型备注小字（--fs-11 / muted） */
+.ai-model-picker-gcount { flex: none; color: var(--muted); font-size: var(--fs-11); font-weight: 500; }
+/* 组名占满剩余空间，把「N 账号」与折叠箭头一起推到最右 */
+.ai-model-picker-gname { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 组成员行：圆环 + 图标 + 名字 + 额度；展开态可点切换，折叠态的 plain 行只是摘要 */
 .ai-model-picker-memberrow {
     display: flex;

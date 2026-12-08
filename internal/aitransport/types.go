@@ -131,6 +131,10 @@ type Config struct {
 	MaxTokens    int               `json:"maxTokens"`
 	Proxy        string            `json:"proxy,omitempty"`
 	ExtraHeaders map[string]string `json:"extraHeaders,omitempty"`
+	// FullURL 把 BaseURL 视作完整端点：原样使用、不再拼接协议路径
+	// （/chat/completions、/v1/messages、/responses）。给端点路径不标准的网关用
+	// （参考 cc-switch 的 isFullUrl）。打开后模型列表仍按 OpenAI 兼容口径推导。
+	FullURL bool `json:"fullUrl,omitempty"`
 	// AccountID 是账号分组轮换（docs/unfinished-plans/ai-api-key-rotation.md）的限流分桶
 	// 标识：值 = 组内成员 profile id（非密钥）。同一 baseURL+model 的两个成员各算一份
 	// 配额（ratelimit.go 的 rateKey）；空值（无组单账号）退回旧口径，行为不变。

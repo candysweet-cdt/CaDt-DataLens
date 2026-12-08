@@ -30,7 +30,7 @@ func TestAIResponsesURL(t *testing.T) {
 		"https://x/v1/chat/completions":       "https://x/v1/responses",
 	}
 	for base, want := range cases {
-		if got := aiResponsesURL(base); got != want {
+		if got := aiResponsesURL(base, false); got != want {
 			t.Fatalf("%s → %s，期望 %s", base, got, want)
 		}
 	}

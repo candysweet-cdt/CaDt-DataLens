@@ -372,13 +372,13 @@ func (t *Transport) buildChatRequest(ctx context.Context, cfg Config, messages [
 	)
 	switch provider {
 	case ProviderAnthropic:
-		endpoint = AnthropicMessagesURL(base)
+		endpoint = AnthropicMessagesURL(base, cfg.FullURL)
 		payload, err = aiBuildAnthropicBody(cfg, messages, tools)
 	case ProviderResponses:
-		endpoint = aiResponsesURL(base)
+		endpoint = aiResponsesURL(base, cfg.FullURL)
 		payload, err = aiBuildResponsesBody(cfg, messages, tools)
 	default:
-		endpoint = aiOpenAIChatURL(base)
+		endpoint = aiOpenAIChatURL(base, cfg.FullURL)
 		payload, err = aiBuildOpenAIBody(cfg, messages, tools)
 	}
 	if err != nil {
@@ -407,14 +407,25 @@ func (t *Transport) buildChatRequest(ctx context.Context, cfg Config, messages [
 	return req, nil
 }
 
-func aiOpenAIChatURL(base string) string {
-	if strings.HasSuffix(base, "/chat/completions") {
+// fullOrURL：FullURL 打开时把 base 原样当完整端点（仅剥尾部斜杠），否则按协议拼路径。
+func fullOrURL(base string, full bool, suffix string) string {
+	if full {
+		return strings.TrimRight(base, "/")
+	}
+	if strings.HasSuffix(base, suffix) {
 		return base
 	}
-	return base + "/chat/completions"
+	return base + suffix
 }
 
-func AnthropicMessagesURL(base string) string {
+func aiOpenAIChatURL(base string, full bool) string {
+	return fullOrURL(base, full, "/chat/completions")
+}
+
+func AnthropicMessagesURL(base string, full bool) string {
+	if full {
+		return strings.TrimRight(base, "/")
+	}
 	if strings.HasSuffix(base, "/messages") {
 		return base
 	}
@@ -432,8 +443,11 @@ func aiOpenAIModelsURL(base string) string {
 }
 
 // aiResponsesURL：Responses API 用 /responses，不是 /chat/completions。
-// 兼容把 base 直接写成 chat 端点的配置。
-func aiResponsesURL(base string) string {
+// 兼容把 base 直接写成 chat 端点的配置。FullURL 打开时原样使用。
+func aiResponsesURL(base string, full bool) string {
+	if full {
+		return strings.TrimRight(base, "/")
+	}
 	if strings.HasSuffix(base, "/responses") {
 		return base
 	}
