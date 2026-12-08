@@ -75,23 +75,51 @@ function rewriteLines(source: string, span: SourceSpan, fn: LineRewriter): LiveC
     return {start: lineStart, end: lineEnd, insert: nextLines.join('\n'), caret};
 }
 
-/** 行内标记（加粗 / 斜体 / 行内代码）：有选区包裹、已在标记对内摘除、无选区插入标记对。 */
-function inlineMarkPatch(source: string, span: SourceSpan, mark: string): LiveCommandPatch {
+/** 行内标记（加粗 / 斜体 / 行内代码 / 下划线 / 删除线）：有选区包裹、已在标记对内摘除、无选区插入标记对。 */
+function inlineMarkPatch(source: string, span: SourceSpan, open: string, close: string = open): LiveCommandPatch {
     const start = Math.max(0, Math.min(source.length, span.start));
     const end = Math.max(start, Math.min(source.length, span.end));
     const selected = source.slice(start, end);
-    if (selected.length >= mark.length * 2 && selected.startsWith(mark) && selected.endsWith(mark)) {
-        const inner = selected.slice(mark.length, selected.length - mark.length);
+    if (selected.length >= open.length + close.length && selected.startsWith(open) && selected.endsWith(close)) {
+        const inner = selected.slice(open.length, selected.length - close.length);
         return {start, end, insert: inner, caret: start + inner.length};
     }
-    if (source.slice(start - mark.length, start) === mark && source.slice(end, end + mark.length) === mark) {
+    if (source.slice(start - open.length, start) === open && source.slice(end, end + close.length) === close) {
         // 光标/选区恰好在标记对内：整体去掉标记，光标退到摘除点
-        return {start: start - mark.length, end: end + mark.length, insert: selected, caret: start - mark.length + selected.length};
+        return {start: start - open.length, end: end + close.length, insert: selected, caret: start - open.length + selected.length};
     }
     if (start !== end) {
-        return {start, end, insert: mark + selected + mark, caret: end + mark.length * 2};
+        return {start, end, insert: open + selected + close, caret: end + open.length + close.length};
     }
-    return {start, end, insert: mark + mark, caret: start + mark.length};
+    return {start, end, insert: open + close, caret: start + open.length};
+}
+
+/** 清除选区内行内格式：成对剥掉 ** * ` ~~ [链接](目标) ![图像](目标) <u></u>（逐轮剥到稳定）。 */
+function stripInlineFormat(text: string): string {
+    let out = text;
+    for (;;) {
+        const next = out
+            .replace(/\*\*([^*]+)\*\*/g, '$1')
+            .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1$2')
+            .replace(/~~([^~]+)~~/g, '$1')
+            .replace(/`([^`]+)`/g, '$1')
+            .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+            .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+            .replace(/<u>([\s\S]*?)<\/u>/g, '$1');
+        if (next === out) return next;
+        out = next;
+    }
+}
+
+function headingLevelOf(line: string): number {
+    const m = /^ {0,3}(#{1,6})(?:[ \t]+|[ \t]*$)/.exec(line);
+    return m ? m[1].length : 0;
+}
+
+function headingStepLine(line: string, delta: number): string {
+    const current = headingLevelOf(line);
+    const next = Math.min(6, Math.max(0, current + delta));
+    return next === current ? line : headingLine(line, next);
 }
 
 function headingLine(line: string, level: number): string {
@@ -186,7 +214,18 @@ export function applyLiveCommand(command: string, source: string, span: SourceSp
         case 'bold': return inlineMarkPatch(source, span, '**');
         case 'italic': return inlineMarkPatch(source, span, '*');
         case 'inline-code': return inlineMarkPatch(source, span, '`');
+        // 下划线用 <u>（CommonMark 无原生语法；编辑器预览放行 HTML，DOMPurify 保留 u 标签）
+        case 'underline': return inlineMarkPatch(source, span, '<u>', '</u>');
+        case 'strike': return inlineMarkPatch(source, span, '~~');
+        case 'clear-format': {
+            // 清除格式需要非空选区（无选区时没有作用范围，拒判放行全局键位）
+            if (span.start === span.end) return;
+            return rewriteLines(source, span, stripInlineFormat);
+        }
         case 'heading': return rewriteLines(source, span, line => headingLine(line, Number(args?.level ?? 0)));
+        // 标题升降级（Typora Ctrl+= / Ctrl+-）：逐行在当前级别上 ±1，0 与 6 处钳制
+        case 'heading-up': return rewriteLines(source, span, line => headingStepLine(line, 1));
+        case 'heading-down': return rewriteLines(source, span, line => headingStepLine(line, -1));
         case 'blockquote': return rewriteAllLines(source, span, blockquoteLines);
         case 'bullet-list': return rewriteAllLines(source, span, lines => listLines(lines, 'bullet'));
         case 'ordered-list': return rewriteAllLines(source, span, lines => listLines(lines, 'ordered'));

@@ -80,6 +80,26 @@ test('缩进：增加两格与减少两格，空行不动', () => {
     assert.deepEqual(run('outdent', '\t甲', 0, 2), {start: 0, end: 2, insert: '甲', caret: 1});
 });
 
+test('下划线 / 删除线 / 清除格式 / 标题升降级', () => {
+    // 下划线：<u> 非对称标记对，光标落在闭合标签前
+    assert.deepEqual(run('underline', '正文', 0, 2), {start: 0, end: 2, insert: '<u>正文</u>', caret: 9});
+    // 光标在空标记对内 → 整体摘除
+    assert.deepEqual(run('underline', '<u></u>', 3, 3), {start: 0, end: 7, insert: '', caret: 0});
+    // 删除线：~~ 成对标记
+    assert.deepEqual(run('strike', '正文', 0, 2), {start: 0, end: 2, insert: '~~正文~~', caret: 6});
+    // 清除格式：需要非空选区，逐轮剥掉行内标记（标题标记保留）
+    assert.equal(run('clear-format', '正文', 1, 1), undefined);
+    const source0 = '## **粗** 与 ~~删~~ 和 [链](目标)';
+    const cleared = applied(run('clear-format', source0, 0, source0.length));
+    assert.equal(cleared.insert, '## 粗 与 删 和 链');
+    // 标题升降级：Ctrl+= / Ctrl+-，0 与 6 处钳制
+    assert.deepEqual(run('heading-up', '正文', 0, 0), {start: 0, end: 2, insert: '# 正文', caret: 0});
+    assert.deepEqual(run('heading-up', '# 甲', 0, 0), {start: 0, end: 3, insert: '## 甲', caret: 0});
+    assert.equal(run('heading-up', '###### 甲', 0, 0), undefined);
+    assert.deepEqual(run('heading-down', '###### 甲', 0, 0), {start: 0, end: 8, insert: '##### 甲', caret: 0});
+    assert.equal(run('heading-down', '正文', 0, 0), undefined);
+});
+
 test('行内插入：链接与图像的占位符和光标落点', () => {
     assert.deepEqual(run('link', '正文', 0, 2), {start: 0, end: 2, insert: '[正文](目标地址)', caret: 5});
     assert.deepEqual(run('link', '正文', 2, 2), {start: 2, end: 2, insert: '[标题](目标地址)', caret: 6});

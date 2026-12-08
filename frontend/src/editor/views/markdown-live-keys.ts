@@ -8,27 +8,38 @@ type Result = 'consumed' | 'none';
 
 const plainCtrl = (e: any) => e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
 const ctrlShift = (e: any) => e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey;
+// 删除线用 Alt+Shift+5（Typora Windows 键位，无 Ctrl）
+const altShift = (e: any) => e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey;
 
 type Entry = {match: (e: any) => boolean; command: string; args?: (e: any) => any};
 
 const COMMANDS: Entry[] = [
     {match: e => plainCtrl(e) && /^[0-6]$/.test(e.key), command: 'heading', args: e => ({level: Number(e.key)})},
+    // 标题升降级（Typora：Ctrl+= / Ctrl+-）；e.code 判定避免键盘布局差异
+    {match: e => plainCtrl(e) && e.code === 'Equal', command: 'heading-up'},
+    {match: e => plainCtrl(e) && e.code === 'Minus', command: 'heading-down'},
     {match: e => plainCtrl(e) && (e.key === 'b' || e.key === 'B'), command: 'bold'},
     {match: e => plainCtrl(e) && (e.key === 'i' || e.key === 'I'), command: 'italic'},
+    {match: e => plainCtrl(e) && (e.key === 'u' || e.key === 'U'), command: 'underline'},
+    {match: e => plainCtrl(e) && e.code === 'Backslash', command: 'clear-format'},
+    {match: e => altShift(e) && (e.key === '5' || e.code === 'Digit5'), command: 'strike'},
     // 块插入（对应能力已接入）：与 Git 的 Ctrl+K / Ctrl+T / Ctrl+Shift+K 同键，
     // 但作用域判定保证焦点在即时编辑正文内才结算，其他位置仍走 Git（交接文档 §2）
     {match: e => plainCtrl(e) && (e.key === 'k' || e.key === 'K'), command: 'link'},
     {match: e => plainCtrl(e) && (e.key === 't' || e.key === 'T'), command: 'table'},
     {match: e => ctrlShift(e) && (e.key === 'k' || e.key === 'K'), command: 'code-block'},
     {match: e => ctrlShift(e) && (e.key === 'm' || e.key === 'M'), command: 'math-block'},
+    {match: e => ctrlShift(e) && (e.key === 'i' || e.key === 'I'), command: 'image'},
     {match: e => ctrlShift(e) && (e.key === 'q' || e.key === 'Q'), command: 'blockquote'},
-    {match: e => ctrlShift(e) && e.code === 'BracketLeft', command: 'bullet-list'},
-    {match: e => ctrlShift(e) && e.code === 'BracketRight', command: 'ordered-list'},
+    // Typora / 交接文档口径：Ctrl+Shift+[ = 有序列表，Ctrl+Shift+] = 无序列表
+    {match: e => ctrlShift(e) && e.code === 'BracketLeft', command: 'ordered-list'},
+    {match: e => ctrlShift(e) && e.code === 'BracketRight', command: 'bullet-list'},
     {match: e => ctrlShift(e) && (e.code === 'Backquote' || e.key === '~'), command: 'inline-code'},
 ];
 
 export function dispatchMarkdownLiveKey(e: any, docs: any[]): Result {
-    if (!e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return 'none';
+    const hasCtrl = e.ctrlKey && !e.altKey && !e.metaKey;
+    if ((!hasCtrl && !altShift(e)) || e.defaultPrevented) return 'none';
     // 作用域：焦点在某个已挂载即时编辑视图的预览容器内
     const active = typeof document !== 'undefined' ? document.activeElement : null;
     const host = active && typeof active.closest === 'function' ? active.closest('.md-live') : null;

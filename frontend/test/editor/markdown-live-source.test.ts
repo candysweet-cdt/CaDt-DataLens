@@ -134,6 +134,16 @@ test('多行引用保留每行 > 标记、缩进与软硬换行', () => {
     assert.equal(two.children.filter(c => typeof c !== 'string' && c.tag === 'p').length, 2);
 });
 
+test('下划线 <u> 标签按语法标记投影', () => {
+    const source = '<u>下划线</u> 正文';
+    const tree = project(source);
+    assert.ok(tree && typeof tree !== 'string');
+    assert.equal(sourceText(tree), source);
+    assert.deepEqual(tree.children, [
+        {tag: 'syntax', children: ['<u>']}, '下划线', {tag: 'syntax', children: ['</u>']}, ' 正文',
+    ]);
+});
+
 test('行内公式按语法标记投影，激活时编辑 TeX 原文', () => {
     const source = '行内 $x^2+1$ 公式';
     const tree = project(source);

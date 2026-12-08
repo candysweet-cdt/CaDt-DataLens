@@ -89,6 +89,10 @@ function inlineNodes(token: BlockToken, tableCell = false): LiveMarkdownNode[] |
             push(content);
             push(syntax(mark));
             offset += mark.length * 2 + content.length;
+        } else if (type === 'html_inline' && /^<\/?u>$/i.test(content) && raw.startsWith(content, offset)) {
+            // <u> 下划线（编辑器预览放行 HTML）：标签进语法标记，内容保持可编辑
+            push(syntax(content));
+            offset += content.length;
         } else if (tableCell && type === 'html_inline' && /^<br\s*\/?>$/i.test(content) && raw.startsWith(content, offset)) {
             push(syntax(content));
             push(node('br', []));
