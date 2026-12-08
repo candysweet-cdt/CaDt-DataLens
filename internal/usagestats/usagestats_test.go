@@ -400,7 +400,7 @@ func TestBuildSnapshotDimensions(t *testing.T) {
 		// 两个账号都叫「同名」，但 id 不同：必须分成两条
 		{ID: "a1", SessionID: "s", Ts: ts, Model: "m", ModelAccount: "同名", AccountID: "profile-a", Provider: "openai", TotalTokens: 100},
 		{ID: "a2", SessionID: "s", Ts: ts, Model: "m", ModelAccount: "同名", AccountID: "profile-b", Provider: "openai", TotalTokens: 300},
-		// 历史行：只有名字，没有 id / provider
+		// 历史行：只有名字，没有 id
 		{ID: "a3", SessionID: "s", Ts: ts, Model: "m", ModelAccount: "老账号", TotalTokens: 600},
 	}
 	snap := buildSnapshot(events, "30d", now)
@@ -416,20 +416,6 @@ func TestBuildSnapshotDimensions(t *testing.T) {
 	}
 	if !keys["id:profile-a"] || !keys["id:profile-b"] {
 		t.Fatalf("账号维度必须用 id 作键：%+v", snap.Accounts)
-	}
-	// 供应商：openai 合并两条（700），历史行归「未归属」（600）
-	if len(snap.Providers) != 2 {
-		t.Fatalf("供应商维度：%+v", snap.Providers)
-	}
-	providerByName := map[string]int64{}
-	for _, row := range snap.Providers {
-		providerByName[row.Label] = row.Tokens
-	}
-	if providerByName["openai"] != 400 || providerByName[unknownDimensionLabel] != 600 {
-		t.Fatalf("供应商聚合：%+v", snap.Providers)
-	}
-	if snap.Providers[0].Label != unknownDimensionLabel {
-		t.Fatalf("按 token 降序（未归属 600 在前）：%+v", snap.Providers)
 	}
 }
 

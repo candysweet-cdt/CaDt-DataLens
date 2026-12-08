@@ -160,7 +160,7 @@ type DimensionUsage struct {
 }
 
 // Snapshot 统计面板一次查询的完整结果。
-// Summary/Heatmap 恒为全历史；DailyModelUsage/Models/Accounts/Providers 按 Range 过滤。
+// Summary/Heatmap 恒为全历史；DailyModelUsage/Models/Accounts 按 Range 过滤。
 // Error 只由绑定壳在查询失败时填入，引擎自身恒为空。
 type Snapshot struct {
 	GeneratedAt     int64            `json:"generatedAt"`
@@ -170,7 +170,6 @@ type Snapshot struct {
 	DailyModelUsage []DailyModel     `json:"dailyModelUsage"`
 	Models          []ModelUsage     `json:"models"`
 	Accounts        []DimensionUsage `json:"accounts"`
-	Providers       []DimensionUsage `json:"providers"`
 	Error           string           `json:"error,omitempty"`
 }
 

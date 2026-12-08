@@ -38,11 +38,10 @@ const RANGE_MODES = [
     {key: '30d', label: '近 30 日'},
 ];
 
-// 用量分布维度：模型 / 账号 / 供应商。账号与供应商按唯一 id 归并（分组不参与统计）。
+// 用量分布维度：模型 / 账号。账号按唯一 id 归并（分组不参与统计）。
 const DIMENSION_MODES = [
     {key: 'model', label: '按模型'},
     {key: 'account', label: '按账号'},
-    {key: 'provider', label: '按供应商'},
 ];
 
 // 图表系列色：与主题无关的中饱和色板，深浅主题下都可读。
@@ -260,15 +259,11 @@ export function createSettingsPaneUsageStats(deps?: any) {
         });
     }
 
-    // 维度行归一：账号 / 供应商行没有 model 字段，统一映射成 {model: label, ...}，
+    // 维度行归一：账号行没有 model 字段，统一映射成 {model: label, ...}，
     // 让 splitModelSlices / 环形图 / 列表三处共用同一形状。
     function dimensionRows(snap?: any) {
         if (state.dimension === 'account') {
             return (Array.isArray(snap && snap.accounts) ? snap.accounts : [])
-                .map((item?: any) => ({...item, model: item.label}));
-        }
-        if (state.dimension === 'provider') {
-            return (Array.isArray(snap && snap.providers) ? snap.providers : [])
                 .map((item?: any) => ({...item, model: item.label}));
         }
         return Array.isArray(snap && snap.models) ? snap.models : [];

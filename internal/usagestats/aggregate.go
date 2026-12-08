@@ -39,7 +39,6 @@ func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 	dayModels := make(map[string]map[string]int64)
 	modelAgg := make(map[string]*ModelUsage)
 	accountAgg := make(map[string]*DimensionUsage)
-	providerAgg := make(map[string]*DimensionUsage)
 	sessionSpan := make(map[string][2]int64)
 	var total int64
 	var longestTurn int64
@@ -76,10 +75,9 @@ func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 			agg.InputTokens += e.PromptTokens
 			agg.OutputTokens += e.CompletionTokens
 			agg.Requests++
-			// 账号 / 供应商维度：账号优先用唯一 id（同名的两个账号不会并成一条），
+			// 账号维度：优先用唯一 id（同名的两个账号不会并成一条），
 			// 历史行没有 id 时退回名字；分组不参与统计（库里没有组 id）。
 			addDimension(accountAgg, accountKeyOf(e), accountLabelOf(e), tokens, e)
-			addDimension(providerAgg, providerKeyOf(e), providerLabelOf(e), tokens, e)
 		}
 		if e.SessionID != "" {
 			span := sessionSpan[e.SessionID]
@@ -102,7 +100,6 @@ func buildSnapshot(events []Event, rangeKey string, now time.Time) Snapshot {
 		DailyModelUsage: buildDailyModelUsage(dayModels, rangeStart, days),
 		Models:          buildModelList(modelAgg),
 		Accounts:        buildDimensionList(accountAgg),
-		Providers:       buildDimensionList(providerAgg),
 	}
 }
 
@@ -124,21 +121,6 @@ func accountKeyOf(e Event) string {
 func accountLabelOf(e Event) string {
 	if name := strings.TrimSpace(e.ModelAccount); name != "" {
 		return name
-	}
-	return unknownDimensionLabel
-}
-
-// providerKeyOf 供应商维度：provider 字段（openai / anthropic / responses），缺失归「未归属」。
-func providerKeyOf(e Event) string {
-	if p := strings.TrimSpace(e.Provider); p != "" {
-		return "p:" + p
-	}
-	return ""
-}
-
-func providerLabelOf(e Event) string {
-	if p := strings.TrimSpace(e.Provider); p != "" {
-		return p
 	}
 	return unknownDimensionLabel
 }

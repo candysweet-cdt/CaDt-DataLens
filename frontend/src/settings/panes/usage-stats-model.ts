@@ -454,6 +454,5 @@ export function emptySnapshot(range: string = '30d') {
         dailyModelUsage: [],
         models: [],
         accounts: [],
-        providers: [],
     };
 }
