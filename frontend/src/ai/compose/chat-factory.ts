@@ -169,11 +169,10 @@ export type ChatPorts = {
         closePop: () => void;
         showPop: (el: any, message: any) => void;
     };
-    /** 消息索引与操作颗粒度（纯函数，宿主侧只是同名转发）。 */
+    /** 消息索引（纯函数，宿主侧只是同名转发）。 */
     msg: {
         lastAssistantIndex: (session: any) => number;
         lastUserIndex: (session: any) => number;
-        stepMode: (setting: any, isLast: boolean) => 'full' | 'basic' | 'none';
     };
     /** 转录块模块的 UI 端口（宿主的 aiUiPort 对象，**不是**上面那组刷新出口）。 */
     blocksUi: any;
@@ -395,7 +394,6 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         isSessionBusy: ports.session.isSessionBusy,
         turnUsageTotal: ports.usage.turnUsageTotal,
         turnUsageChip: ports.usage.turnUsageChip,
-        stepMode: ports.msg.stepMode,
         sessionSend: {openDeliver: ports.actions.openDeliver},
         usage: {
             matchesAnchor: ports.usage.matchesAnchor,

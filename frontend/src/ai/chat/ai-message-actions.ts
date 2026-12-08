@@ -10,6 +10,12 @@
 // 右侧耗时改成该轮结束时刻（耗时已在回复头 aiThinkLabel 里显示过，不重复）；
 // assistant 行最右追加浅色小字「由 AI 生成」，只在 hover 时出现（与按钮行同一 opacity 通道）。
 //
+// 2026-12-08 定稿（作者拍板）：原「回复操作按钮」三档设置（aiMsgActions：full / mid-basic /
+// last-only）整体删除，写死为「每轮收尾」口径——assistant 操作行（含「由 AI 生成」徽标）只画在
+// **每一轮次收尾的那条 assistant 消息**上（下一条真实用户消息之前的最后一条 AI 回复，
+// 停止后的末条同理），轮次中间的过渡回复（含思考过程下方）整行不出现。
+// 旧轮收尾保留复制 / 更多 / 时刻 / 徽标；重新生成 / 重试 / 分支只给会话末条（操作目标是「最后一条」）。
+//
 // 三个容易踩的点，逐字保留原语义：
 //   ① 归档消息（`data-ai-archived`）与系统注记（`systemNote`）没有可信的 messages 索引，
 //      一个动作都不给——任何操作都会指错条目；
@@ -24,10 +30,27 @@ import {placePopover} from '../../core/ui/popover-position.ts';
 type SessionLike = any;
 type MessageLike = any;
 
+/** 轮次收尾判定：assistant 之后、下一条真实用户消息之前没有别的 assistant。
+ *  工具卡（role='tool'）、系统注记 / 隐藏注入块、文件改动汇总卡不是回合边界，也不阻塞收尾判定——
+ *  汇总卡自己走卡片渲染、不挂操作行，若把它当「后面的 assistant」会让该轮整轮丢操作行。 */
+function isTurnEndAssistant(session: SessionLike | null, index: number): boolean {
+    const messages = (session && Array.isArray(session.messages)) ? session.messages : [];
+    const msg = messages[index];
+    if (!msg || msg.role !== 'assistant') return false;
+    for (let i = index + 1; i < messages.length; i += 1) {
+        const m = messages[i];
+        if (!m) continue;
+        if (m.role === 'tool') continue;
+        if (m.systemNote || m.silent || m.kind === 'changes-summary') continue;
+        return m.role === 'user';
+    }
+    return true;
+}
+
 export type AIMessageActionsDeps = {
     currentSession: () => SessionLike | null;
-    /** 设置（aiMsgActions 颗粒度 / aiShowUsage）：**函数**读，配置对象会被整体替换。 */
-    settings: () => {aiMsgActions?: string; aiShowUsage?: boolean};
+    /** 设置（aiShowUsage）：**函数**读，配置对象会被整体替换。 */
+    settings: () => {aiShowUsage?: boolean};
     /** 会话当前在跑的流（只判真值：有流 = 忙）。 */
     streamOf: (sessionId: string) => unknown;
     lastAssistantIndex: (session: SessionLike) => number;
@@ -39,7 +62,6 @@ export type AIMessageActionsDeps = {
     turnUsageChip: (message: MessageLike, icons: Record<string, string>) => Node;
     /** 「更多」菜单宿主（浮层挂载点；未注入时降级到 document.body）。 */
     menuHost?: () => HTMLElement | null;
-    stepMode: (setting: string | undefined, isLast: boolean) => 'none' | 'basic' | 'full';
     sessionSend: {openDeliver: (message: MessageLike, session: SessionLike) => void};
     usage: {matchesAnchor: (el: unknown) => boolean; closePop: () => void; showPop: (el: unknown, message: MessageLike) => void};
     /** 正文外链出口（内置浏览器标签页；未注入时宿主降级到系统浏览器）。 */
@@ -47,7 +69,7 @@ export type AIMessageActionsDeps = {
     /** 审批卡 / 环境变量卡的裁定出口。 */
     decideApproval: (message: MessageLike, approved: boolean, remember: string) => void;
     decideEnvCreation: (message: MessageLike, create: boolean, value: string) => void;
-    /** 九个消息动作的出口；`rewind` 仍留在宿主（涉及写权与磁盘截断，单独一批）。 */
+    /** 消息动作的出口；`rewind` 仍留在宿主（涉及写权与磁盘截断，单独一批）。 */
     actions: {
         copy: (message: MessageLike) => void;
         edit: (wrap: unknown, session: SessionLike, index: number) => void;
@@ -90,11 +112,10 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         if (message && message.systemNote) return;
         const sessionNow = session || deps.currentSession();
         const lastAssistant = sessionNow ? deps.lastAssistantIndex(sessionNow) : -1;
-        const settings = deps.settings();
-        // 回复操作按钮颗粒度（设置 → AI 助手 → 回复操作按钮）：'last-only' 时中间步骤
-        // 整行不出现——早退放在元素创建之前；中间步骤 'basic' 档在按钮分支里收敛。
-        if (message && message.role !== 'user' &&
-            deps.stepMode(settings.aiMsgActions, index === lastAssistant) === 'none') return;
+        // assistant 操作行（含「由 AI 生成」徽标）只画在每一轮收尾的 assistant 消息上
+        // （下一条真实用户消息之前的最后一条 AI 回复 / 停止后的末条）；轮次中间的过渡回复
+        // 整行不出现。2026-12-08 作者拍板，原「回复操作按钮」三档设置（aiMsgActions）已删除。
+        if (message && message.role !== 'user' && !isTurnEndAssistant(sessionNow, index)) return;
         const host = target || wrap;
         let actions = host.querySelector(':scope > .ai-msg-actions');
         if (!actions) {
@@ -151,19 +172,18 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
             if (!sessionBusy && deps.canInlineEdit(message, sessionNow)) add('edit', '编辑');
             addTime();
         } else {
-            // 中间步骤按颗粒度收敛：'basic' 只留复制 + 更多（回合收尾信息也只属于最后一条）
-            const stepMode = deps.stepMode(settings.aiMsgActions, index === lastAssistant);
+            // 轮次中间的过渡回复已在上面早退：走到这里的一定是某一轮收尾的 assistant 消息。
+            // 重新生成 / 重试 / 分支只对会话末条给出——它们的操作目标是「最后一条」，
+            // 挂在旧轮上会打错条目；复制 / 更多 / 时刻 / 徽标则每轮收尾都有。
             const isLast = index === lastAssistant;
             add('copy', '复制');
             if (message.status === 'error') {
-                // 失败轮：重试是主操作，直接常驻（不进「更多」），归档 / 生成中不给
-                if (!sessionBusy && !archived && (isLast || stepMode === 'full')) add('retry', '重试');
+                // 失败轮：重试是主操作，直接常驻（不进「更多」），归档 / 生成中 / 旧轮不给
+                if (isLast && !sessionBusy && !archived) add('retry', '重试');
             } else if (isLast && !sessionBusy && !archived) {
                 add('regenerate', '重新生成');
             }
-            if (isLast || stepMode === 'full') {
-                if (!sessionBusy && !archived) add('branch', '在新对话中分支');
-            }
+            if (isLast && !sessionBusy && !archived) add('branch', '在新对话中分支');
             // 更多：把低频动作（回退 / 支线 / 带回 / 投递 / 用量）收进一个菜单
             if (!sessionBusy && !archived) add('more', '更多操作');
             // 结束时刻画在所有按钮右边（badge 用 margin-left:auto 推到最右）

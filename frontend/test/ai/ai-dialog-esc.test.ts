@@ -41,9 +41,11 @@ test('main.js：弹层栈监听先于一切弹层工厂安装', () => {
 
 test('ai-panel.ts：AI 弹窗经 openAIDialog 进栈，旧让路查询已移除', () => {
     const manage = read('ai/settings/ai-manage-dialogs.ts');
-    assert.match(manage, /overlayStack\.open\(\{[\s\S]*?id: 'ai-dialog'/,
-        'openAIDialog 要把 AI 弹窗注册进全局弹层栈');
-    assert.match(manage, /id: 'ai-dialog', kind: 'modal'/, 'AI 弹窗归 modal 档');
+    // AI 弹窗改由 core/ui/modal-shell 装配（外壳内部注册 overlay-stack，modal 档）
+    assert.match(manage, /createModal\(\{[\s\S]*?id: 'ai-dialog'/,
+        'AI 弹窗要向 modal-shell 注册（外壳再进全局弹层栈）');
+    assert.match(manage, /mask: 'auto'/, 'AI 弹窗是「容器即遮罩」形态');
+    assert.match(manage, /onClose: \(\) => \{ closeAIDialog\(\); return true; \}/, 'Esc 收口到 closeAIDialog');
     const panel = stripTypes(read('ai/ai-panel.ts'));
     assert.ok(!panel.includes('isAIDialogOpen'), 'isAIDialogOpen 查询已随栈退役');
     // 面板自己的 Esc 监听只收面板内小浮层，不再关 AI 弹窗本体

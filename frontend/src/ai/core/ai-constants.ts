@@ -733,16 +733,8 @@ export function aiCtxBannerState(percent: any, tokens: any, windowSize: any) {
 }
 
 // ===== 消息动作与文件工具 =====
-// 回复操作按钮的颗粒度（设置 → AI 助手 → 回复操作按钮）：
-// 'full'（默认）每条 assistant 消息都完整出现；'mid-basic' 最后一条完整、中间步骤只留
-// 复制 / 回退；'last-only' 只在最后一条显示完整操作行，中间步骤整行不出现。
-// 返回这条消息实际按哪档渲染：'full' | 'basic' | 'none'。
-export function aiMsgActionsStepMode(mode: any, isLast: any) {
-    if (isLast) return 'full';
-    if (mode === 'mid-basic') return 'basic';
-    if (mode === 'last-only') return 'none';
-    return 'full';
-}
+// （原 aiMsgActionsStepMode 三档颗粒度纯函数已随「回复操作按钮」设置项一并删除：
+// 2026-12-08 作者拍板写死为「每轮收尾才显示操作行」，判定在 ai-message-actions.ts 的 isTurnEndAssistant。）
 
 // aiVideoFromSrc：data URL → 可归一化的视频载荷（ReadVideoAsDataURL / 会话读盘回水走这里）。
 export function aiVideoFromSrc(src: any, name: any) {

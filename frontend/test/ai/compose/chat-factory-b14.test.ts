@@ -104,7 +104,7 @@ function makeDomain(overrides: any = {}) {
             turnUsageTotal: () => 0, turnUsageChip: () => null, turnClockLabel: () => '',
             matchesAnchor: () => false, closePop: noop, showPop: noop,
         },
-        msg: {lastAssistantIndex: () => -1, lastUserIndex: () => -1, stepMode: () => 'full'},
+        msg: {lastAssistantIndex: () => -1, lastUserIndex: () => -1},
         blocksUi: {},
         thinkingFold: new Map(),
         actions: {

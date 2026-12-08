@@ -5,7 +5,7 @@
 import {aiClamp, aiCtxBannerShow, aiCtxBannerState, aiEstimateTokens, aiEstimateImageTokens, aiEstimateVideoTokens, aiTextOf} from '../core/ai-constants.ts';
 import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateMessageTokens} from '../chat/ai-token-estimate.ts';
 import {createInput, createSelect, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
-import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {createModal} from '../../core/ui/modal-shell.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
 import {skillSourceLabel} from '../skills/ai-skill-scan.ts';
@@ -145,8 +145,6 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
     const setFloatCollapsed = ctx.setFloatCollapsed;
     let dialogOnTop = false;
     let dialogHome: any = null;
-    // AI 弹窗的弹层栈条目（openAIDialog/closeAIDialog 所有路径都要收口）
-    let dialogStackHandle: any = null;
 
     function attachDialogTop() {
         if (!el.dialog || dialogOnTop) return;
@@ -163,43 +161,46 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
         if (dialogHome) dialogHome.appendChild(el.dialog);
     }
 
+    // 静态单例（#ai-dialog 是「容器即遮罩」，卡片 .ai-dialog-card 在内）交给 core/ui/modal-shell。
+    // 复用外壳不重建 head：.ai-dialog-head / #ai-dialog-title / .ai-icon-btn 一律原样保留，
+    // 所以这里不传 icon / showClose（否则会命中 createDialogDrag 的 .dialog-head 规则，把面板内
+    // absolute 卡片改成 fixed 拖出 #ai-panel）。body / foot 每轮由调用方重填，交给 open() 清空。
+    let aiDialogShell: any = null;
+    function ensureAIDialogShell() {
+        if (aiDialogShell || !el.dialog || !el.dialogCard) return aiDialogShell;
+        aiDialogShell = createModal({
+            id: 'ai-dialog', mask: 'auto', closeOnOutsideClick: false,
+            reuseEl: {
+                root: el.dialog as HTMLElement,
+                card: el.dialogCard as HTMLElement,
+                head: (el.dialog.querySelector('.ai-dialog-head') as HTMLElement | null) || undefined,
+                title: el.dialogTitle || undefined,
+                body: el.dialogBody as HTMLElement,
+                foot: el.dialogFoot || undefined,
+            },
+            beforeOpen: () => { if (getFloatCollapsed && getFloatCollapsed()) setFloatCollapsed(false); },
+            onClose: () => { closeAIDialog(); return true; },
+        });
+        return aiDialogShell;
+    }
     function openAIDialog(title: any, bodyNodes: any, footerNodes?: any, options?: any) {
         if (!el.dialog) return;
-        if (getFloatCollapsed && getFloatCollapsed()) setFloatCollapsed(false);
         if (options && options.top) attachDialogTop();
         else if (dialogOnTop) detachDialogTop();
         el.dialog.classList.remove('ai-permission-dialog');
         // 宽弹窗：内容密集的编辑器（生成条目等）在 560px 里太挤，调用方传 options.wide 加宽
         if (el.dialogCard) el.dialogCard.classList.toggle('ai-dialog-card-wide', !!(options && options.wide));
-        if (el.dialogTitle) el.dialogTitle.textContent = title || '';
-        if (el.dialogBody) {
-            el.dialogBody.innerHTML = '';
-            for (const node of bodyNodes || []) if (node) el.dialogBody.appendChild(node);
-        }
-        if (el.dialogFoot) {
-            el.dialogFoot.innerHTML = '';
-            for (const node of footerNodes || []) if (node) el.dialogFoot.appendChild(node);
-        }
-        el.dialog.classList.remove('hidden');
-        // 进全局弹层栈：从设置窗以 top 方式打开时本层在栈顶，Esc 先退本层再退设置窗
-        if (dialogStackHandle) dialogStackHandle.dispose();
-        dialogStackHandle = overlayStack.open({
-            id: 'ai-dialog', kind: 'modal', el: el.dialog,
-            onClose: () => { closeAIDialog(); return true; },
-        });
+        const shell = ensureAIDialogShell();
+        if (!shell) return;
+        shell.open({title: title || '', body: (bodyNodes || []).filter(Boolean), footer: footerNodes || []});
     }
 
     function closeAIDialog() {
         if (!el.dialog) return;
-        if (dialogStackHandle) {
-            dialogStackHandle.dispose();
-            dialogStackHandle = null;
-        }
+        // 摘 hidden / 出栈 / 清 body·foot 由外壳的 close() 负责（下一轮 open 会再清一次）
+        if (aiDialogShell) aiDialogShell.close();
         el.dialog.classList.remove('ai-permission-dialog');
-        el.dialog.classList.add('hidden');
         if (el.dialogCard) el.dialogCard.classList.remove('ai-dialog-card-wide');
-        if (el.dialogBody) el.dialogBody.innerHTML = '';
-        if (el.dialogFoot) el.dialogFoot.innerHTML = '';
         detachDialogTop();
     }
 

@@ -49,9 +49,11 @@ test('入口：归档会话的编辑动作收起，改写动作（重试/重新�
     assert.match(actions, /const archived = !!\((sessionNow && sessionNow\.archivedAt)\)|const archived = !!\((sessionNow && sessionNow\.archivedAt)\)/);
     assert.match(actions, /deps\.canInlineEdit\(message, sessionNow\)/);
     // 四条改写动作都带 !archived：重试 / 重新生成常驻，回退 / 支线 / 带回 / 投递收进「更多」菜单
-    assert.match(actions, /!sessionBusy && !archived && \(isLast \|\| stepMode === 'full'\)\) add\('retry'/);
+    // （2026-12-08 起操作行只画在每轮收尾的 assistant 上；重新生成 / 重试 / 分支另带 isLast，
+    //  复制 / 更多 / 时刻 / 徽标每轮收尾都有）
+    assert.match(actions, /isLast && !sessionBusy && !archived\) add\('retry'/);
     assert.match(actions, /isLast && !sessionBusy && !archived\) \{\s*add\('regenerate'/);
-    assert.match(actions, /!sessionBusy && !archived\) add\('branch'/);
+    assert.match(actions, /if \(isLast && !sessionBusy && !archived\) add\('branch'/);
     // isSessionBusy 判定移进 openMoreMenu（canRewind），appendActions 里不再直接出现
     assert.match(actions, /!sessionBusy && !archived\) add\('more'/);
     // 只读动作保留：复制常驻；投递 / 支线 / 带回 / 用量收进「更多」菜单（openMoreMenu）

@@ -783,7 +783,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.showUsage) opt.showUsage.checked = settings.aiShowUsage === true;
         if (opt.sessionRail) opt.sessionRail.checked = settings.aiSessionRail !== false; // 默认开启
         if (opt.showQuotaPill) opt.showQuotaPill.checked = settings.aiShowQuotaPill === true;
-        if (opt.msgActions) opt.msgActions.value = settings.aiMsgActions || 'full';
         if (opt.turnMetaAll) opt.turnMetaAll.checked = settings.aiShowEveryTurnMeta === true;
         if (opt.contextSlim) opt.contextSlim.checked = settings.aiContextSlim !== false;
         // 认知索引：可选启用，默认关（§5.3）；AI 侧启停走 app_control 的 cognition_toggle 审批卡
@@ -1209,11 +1208,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             saveSettings();
             applyPanelSettings();
         });
-        if (opt.msgActions) opt.msgActions.addEventListener('change', () => {
-            settings.aiMsgActions = ['full', 'mid-basic', 'last-only'].includes(opt.msgActions.value) ? opt.msgActions.value : 'full';
-            saveSettings();
-            if (isOpen() && currentSession()) ctx.ui.renderMessages(true);
-        });
         if (opt.turnMetaAll) opt.turnMetaAll.addEventListener('change', () => {
             settings.aiShowEveryTurnMeta = !!opt.turnMetaAll.checked;
             saveSettings();
@@ -1625,7 +1619,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.modelCreate) opt.modelCreate.addEventListener('click', () => modelMod.openModelEditor(null));
         if (opt.modelCreateGroup) opt.modelCreateGroup.addEventListener('click', () => modelMod.openGroupDialog());
         if (opt.modelEditorClose) opt.modelEditorClose.addEventListener('click', () => modelMod.closeModelEditor(false));
-        if (opt.modelEditorMask) opt.modelEditorMask.addEventListener('click', () => modelMod.closeModelEditor(false));
+        // 点遮罩关闭已整体关闭（方案 D19）：外壳不再绑监听，这里也不手挂
         if (opt.modelEditorCancel) opt.modelEditorCancel.addEventListener('click', () => modelMod.closeModelEditor(false));
         if (opt.modelEditorSave) opt.modelEditorSave.addEventListener('click', () => modelMod.closeModelEditor(true));
         // 模型编辑器的 Esc 已归全局弹层栈（openModelEditor 注册，onClose = 取消关闭），

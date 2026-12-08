@@ -138,8 +138,6 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         aiShowUsage: true,
         // composer 状态栏额度胶囊（全局外显开关，默认关；需账号启用用量查询才有数据）
         aiShowQuotaPill: false,
-        // 回复操作按钮颗粒度：full 全部完整出现（默认）/ mid-basic 中间步骤只留复制+回退 / last-only 只在最后一条显示
-        aiMsgActions: 'full',
         aiAssistantCard: false,
         aiInlineWidgets: true,
         // 任务清单默认展开（默认收起：只占一行进度摘要，设置页可改）

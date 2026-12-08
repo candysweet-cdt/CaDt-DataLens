@@ -271,7 +271,6 @@ import {
     aiTextOf,
     aiImageSrc,
     aiFindAttachedImageByRef,
-    aiMsgActionsStepMode,
     aiScopeOf as currentScopeOf,
     aiEstimateToolsTokens,
 } from './core/ai-constants.ts';
@@ -1894,7 +1893,6 @@ export function createAIPanel(options: AIPanelOptions) {
         msg: {
             lastAssistantIndex,
             lastUserIndex,
-            stepMode: aiMsgActionsStepMode,
         },
         blocksUi: aiUiPort,
         thinkingFold: thinkFoldState,

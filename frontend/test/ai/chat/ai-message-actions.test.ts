@@ -57,7 +57,7 @@ function makeEnv(over: any = {}) {
     // 与 src 声明的精确签名不完全一致，故整体按 any（测试只关心调用记账）
     const deps: any = {
         currentSession: () => session,
-        settings: () => ({aiMsgActions: 'full', aiShowUsage: true}),
+        settings: () => ({aiShowUsage: true}),
         streamOf: () => null,
         lastAssistantIndex: () => 1,
         lastUserIndex: () => 0,
@@ -66,10 +66,6 @@ function makeEnv(over: any = {}) {
         turnUsageTotal: () => 0,
         turnUsageChip: () => fakeEl('div'),
         turnClockLabel: () => '',
-        stepMode: (setting, isLast) => {
-            if (setting === 'last-only' && !isLast) return 'none';
-            return 'full';
-        },
         sessionSend: {openDeliver: (m) => calls.push('deliverOpen:' + m.content)},
         usage: {
             matchesAnchor: () => false,
@@ -144,32 +140,65 @@ test('appendActions：归档会话收起全部改写动作，只留只读动作'
     });
 });
 
-test('appendActions：中间步骤按颗粒度收敛（last-only 整行不出现）', () => {
+test('appendActions：轮次中间的 assistant 消息整行不出现（写死「每轮收尾」口径）', () => {
     withFakeDocument(() => {
         const {api, session} = makeEnv({
             session: {messages: [{role: 'user', content: 'q'}, {role: 'assistant', content: 'a1', status: 'done'}, {role: 'assistant', content: 'a2', status: 'done'}]},
-            deps: {settings: () => ({aiMsgActions: 'last-only', aiShowUsage: false}), lastAssistantIndex: () => 2},
+            deps: {lastAssistantIndex: () => 2},
         });
         const wrap = fakeEl('div');
         api.appendActions(wrap, session.messages[1], 1, session);
-        assert.deepEqual(wrap.children, [], 'last-only 时中间步骤不出现按钮行');
+        assert.deepEqual(wrap.children, [], '中间步骤不出现按钮行（含「由 AI 生成」徽标）');
 
         const lastWrap = fakeEl('div');
         api.appendActions(lastWrap, session.messages[2], 2, session);
-        assert.ok(lastWrap.children.length > 0, '最后一条照常出按钮行');
+        assert.ok(lastWrap.children.length > 0, '轮次收尾照常出按钮行');
     });
 });
 
-test('appendActions：非最后一条给「更多」（回退收进菜单），最后一条给重新生成与分支', () => {
+test('appendActions：旧轮收尾保留复制 / 更多 / 徽标，但不给重新生成与分支', () => {
+    withFakeDocument(() => {
+        const {api, session} = makeEnv({
+            session: {messages: [
+                {role: 'user', content: 'q1'},
+                {role: 'assistant', content: 'a1', status: 'done', finishedAt: 1700000000000},
+                {role: 'user', content: 'q2'},
+                {role: 'assistant', content: 'a2', status: 'done'},
+            ]},
+            deps: {lastAssistantIndex: () => 3},
+        });
+        const oldWrap = fakeEl('div');
+        api.appendActions(oldWrap, session.messages[1], 1, session);
+        const acts = actsOf(oldWrap);
+        assert.ok(acts.includes('copy'), '旧轮收尾给复制');
+        assert.ok(acts.includes('more'), '旧轮收尾给「更多」');
+        assert.ok(!acts.includes('regenerate'), '旧轮不给重新生成（目标是会话末条）');
+        assert.ok(!acts.includes('branch'), '旧轮不给分支');
+        const box = oldWrap.children[0];
+        assert.equal(box.children.filter((c) => c.className === 'ai-msg-ai-badge').length, 1, '旧轮收尾也有「由 AI 生成」徽标');
+    });
+});
+
+test('appendActions：轮次以文件改动汇总卡收尾时，正文末条照常出操作行', () => {
+    withFakeDocument(() => {
+        const {api, session} = makeEnv({
+            session: {messages: [
+                {role: 'user', content: 'q'},
+                {role: 'assistant', content: 'a1', status: 'done'},
+                {role: 'assistant', content: '', status: 'done', kind: 'changes-summary'},
+                {role: 'user', content: 'q2'},
+            ]},
+            deps: {lastAssistantIndex: () => 2},
+        });
+        const wrap = fakeEl('div');
+        api.appendActions(wrap, session.messages[1], 1, session);
+        assert.ok(wrap.children.length > 0, '汇总卡不是回合边界，正文末条仍是轮次收尾');
+    });
+});
+
+test('appendActions：末条 assistant 给重新生成、分支与「更多」', () => {
     withFakeDocument(() => {
         const {api, session} = makeEnv();
-        const first = fakeEl('div');
-        api.appendActions(first, {role: 'assistant', content: 'a', status: 'done'}, 0, session);
-        const firstActs = actsOf(first);
-        assert.ok(firstActs.includes('more'), '后面还有消息才给「更多」（回退在里面）');
-        assert.ok(!firstActs.includes('regenerate'), '非最后一条不给重新生成');
-        assert.ok(firstActs.includes('branch') === false || firstActs.includes('branch'), '分支按颗粒度给');
-
         const last = fakeEl('div');
         api.appendActions(last, session.messages[1], 1, session);
         const lastActs = actsOf(last);

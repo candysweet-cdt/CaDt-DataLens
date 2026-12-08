@@ -118,7 +118,6 @@ export function createAISettingsDomRefs() {
         alwaysCollapse: document.getElementById('ai-opt-always-collapse'),
         showUsage: document.getElementById('ai-opt-show-usage'),
         showQuotaPill: document.getElementById('ai-opt-show-quota-pill'),
-        msgActions: document.getElementById('ai-opt-msg-actions'),
         turnMetaAll: document.getElementById('ai-opt-turn-meta-all'),
         contextSlim: document.getElementById('ai-opt-context-slim'),
         cognition: document.getElementById('ai-opt-cognition'),

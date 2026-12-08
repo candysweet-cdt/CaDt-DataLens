@@ -193,8 +193,6 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     s.aiShowThinking = s.aiShowThinking !== false;
     s.aiShowUsage = s.aiShowUsage !== false;
     s.aiShowQuotaPill = s.aiShowQuotaPill === true;
-    // 回复操作按钮颗粒度（三档，非法值回落 full）
-    s.aiMsgActions = ['full', 'mid-basic', 'last-only'].includes(s.aiMsgActions) ? s.aiMsgActions : 'full';
     s.aiAssistantCard = s.aiAssistantCard === true;
     // AI 回答里把 svg / html 围栏渲染成可视化卡片（默认开；关闭后按普通代码块显示）
     s.aiInlineWidgets = s.aiInlineWidgets !== false;

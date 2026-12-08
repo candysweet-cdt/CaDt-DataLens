@@ -20,6 +20,7 @@ import {createInput, createSwitch} from '../../core/ui/form-controls.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {createModal} from '../../core/ui/modal-shell.ts';
 import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
 import {usageCompactLine} from '../usage/ai-usage-quota.ts';
 import {kvGetJson, kvSetJson} from '../../core/kv-store.ts';
@@ -95,13 +96,29 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
     // 模型编辑器的临时状态（原在 ai-settings-dialog.ts 闭包级，随模型域迁入）
     let modelEditorState: any = null;
     // 编辑器的弹层栈条目：盖在设置窗之上，Esc 由栈先退它再退设置窗
-    let modelEditorStackHandle: any = null;
+    let modelEditorShell: any = null;
 // ===== 编辑器栈与拖拽 =====
+    // 静态外壳（index.html 里的 #dlg-model-editor + 兄弟遮罩）交给 core/ui/modal-shell：
+    // 清拖拽残留 / 摘挂 hidden / 点遮罩 / 关闭收口全在外壳里，本模块只填内容。
+    function ensureModelEditorShell() {
+        if (modelEditorShell || !opt.modelEditor) return modelEditorShell;
+        const card = opt.modelEditor as HTMLElement;
+        modelEditorShell = createModal({
+            id: 'ai-model-editor', mask: 'auto', keepContent: true,
+            reuseEl: {
+                card,
+                maskEl: opt.modelEditorMask || undefined,
+                head: (card.querySelector('.dialog-head') as HTMLElement | null) || undefined,
+                title: opt.modelTitle || undefined,
+                body: card.querySelector('.dialog-body') as HTMLElement,
+                foot: (card.querySelector('.dialog-footer') as HTMLElement | null) || undefined,
+            },
+            onClose: () => { closeModelEditor(false); return true; },
+        });
+        return modelEditorShell;
+    }
     function disposeEditorStack() {
-        if (modelEditorStackHandle) {
-            modelEditorStackHandle.dispose();
-            modelEditorStackHandle = null;
-        }
+        if (modelEditorShell) modelEditorShell.close();
     }
     const activeProfile = ctx.activeProfile;
     const defaultModelEntry = ctx.defaultModelEntry;
@@ -721,17 +738,12 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
     }
 
     // 分组弹窗：新建与编辑复用同一个（options.group = 编辑；options.template = 从账号卡带名字过来）。
-    // 复用标准 .dialog 外壳 + overlayStack.open（与批量转换 / CSV 导入等动态对话框同款）。
-    let groupDialogEl: HTMLElement | null = null;
-    let groupDialogHandle: any = null;
+    // 无遮罩动态对话框，外壳交给 core/ui/modal-shell（与批量转换 / 文件哈希同款）。
+    let groupDialogShell: any = null;
     function closeGroupDialog() {
-        if (groupDialogHandle) {
-            groupDialogHandle.dispose();
-            groupDialogHandle = null;
-        }
-        if (groupDialogEl) {
-            groupDialogEl.remove();
-            groupDialogEl = null;
+        if (groupDialogShell) {
+            groupDialogShell.close();
+            groupDialogShell = null;
         }
     }
     function groupDialogNode(tag: string, className?: string, text?: string) {
@@ -744,31 +756,15 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         const editing = options && options.group;
         const template = options && options.template;
         closeGroupDialog();
-        const root = document.createElement('div');
-        root.className = 'dialog ai-group-dialog';
-        root.setAttribute('role', 'dialog');
-        root.setAttribute('aria-label', editing ? '编辑账号分组' : '新建账号分组');
-        const head = document.createElement('div');
-        head.className = 'dialog-head';
-        const headMain = document.createElement('div');
-        headMain.className = 'dialog-head-main';
-        const headIcon = document.createElement('span');
-        headIcon.className = 'dialog-icon';
-        headIcon.innerHTML = iconSvg('layers', 16);
-        headMain.append(headIcon, Object.assign(document.createElement('span'), {
-            className: 'dialog-title', textContent: editing ? '编辑账号分组' : '新建账号分组',
-        }));
-        const headClose = document.createElement('button');
-        headClose.type = 'button';
-        headClose.className = 'dialog-close';
-        headClose.setAttribute('aria-label', '关闭');
-        headClose.innerHTML = iconSvg('close', 12);
-        headClose.addEventListener('click', () => closeGroupDialog());
-        head.append(headMain, headClose);
-        root.appendChild(head);
-
-        const body = document.createElement('div');
-        body.className = 'dialog-body';
+        const shell = createModal({
+            id: 'ai-group-dialog',
+            mask: 'none',
+            cardClass: ['ai-group-dialog'],
+            onClose: () => { groupDialogShell = null; return true; },
+        });
+        groupDialogShell = shell;
+        shell.open({title: editing ? '编辑账号分组' : '新建账号分组', icon: 'layers', body: []});
+        const body = shell.el.body;
         const nameRow = groupDialogNode('label', 'ai-group-dialog-row');
         nameRow.appendChild(groupDialogNode('span', undefined, '分组名'));
         const nameInput = createInput({placeholder: '如：DeepSeek 池'}).control;
@@ -783,7 +779,6 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         const rotationCtl = createSwitch({checked: editing ? editing.rotation !== false : true});
         rotationRow.appendChild(rotationCtl.element);
         body.appendChild(rotationRow);
-        root.appendChild(body);
 
         const foot = document.createElement('div');
         foot.className = 'dialog-footer ai-group-dialog-foot';
@@ -795,16 +790,9 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             if (editing) updateGroup(editing, name, rotation);
             else createGroup(name, rotation, template);
         }));
-        root.appendChild(foot);
-
-        groupDialogHandle = overlayStack.open({
-            id: 'ai-group-dialog', kind: 'modal', el: root,
-            onClose: () => { closeGroupDialog(); return true; },
-        });
-        document.body.appendChild(root);
-        groupDialogEl = root;
+        shell.el.card.appendChild(foot);
         // 不自动聚焦输入框：打开即抢焦点会让输入框常亮、整窗像「没点过」，
-        // 用户要改名字时自己点一下就行
+        // 用户要改名字时自己点一下就行（所以不传 initialFocus）
     }
 
     // 建空组；template（从账号卡进来）顺手把该账号移入新组。
@@ -974,7 +962,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             opt.keyToggle.setAttribute('aria-label', '显示密钥');
             opt.keyToggle.dataset.tip = '显示密钥';
         }
-        if (opt.modelEditorMask) opt.modelEditorMask.classList.remove('hidden');
+
         // 连通性状态是上一账号的测试结果，换账号打开必须清回未测试——否则新建/切换账号
         // 会看到上一次的「失败：…」或「连接成功」，误判成当前账号的结果。
         // （setSettingsStatus 是宿主 ai-settings-dialog 的局部函数，这里直接操作同一元素。）
@@ -982,20 +970,9 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             opt.status.textContent = '未测试';
             opt.status.classList.remove('ok', 'error');
         }
-        // 清掉拖拽残留的内联定位：createDialogDrag 拖头部会写 transform:none + left/top 像素值，
-        // 不清的话 ui-dialog-in 动画结束后会回落到这些值，弹窗跳到上次拖到的位置（开合闪现）。
-        // 与 settings-dialogs.js 的 openDialogEl 同款处理（该类注释也明确只有 openDialogEl 会清）。
-        opt.modelEditor.style.left = '';
-        opt.modelEditor.style.top = '';
-        opt.modelEditor.style.transform = '';
-        opt.modelEditor.classList.remove('hidden');
-        // 进全局弹层栈（modal 档，遮罩作 underEl）：Esc 先退编辑器（= 取消）再退设置窗
-        if (modelEditorStackHandle) modelEditorStackHandle.dispose();
-        modelEditorStackHandle = overlayStack.open({
-            id: 'ai-model-editor', kind: 'modal',
-            el: opt.modelEditor, underEl: opt.modelEditorMask,
-            onClose: () => { closeModelEditor(false); return true; },
-        });
+        // 外壳负责：清拖拽残留的内联定位、摘 hidden、进全局弹层栈（modal 档，遮罩作 underEl）、
+        // 点遮罩关闭与 Esc 收口（onClose = 取消关闭，Esc 先退编辑器再退设置窗）
+        ensureModelEditorShell().open({body: []});
         // 协议 / 代理 / 推理下拉与设置页同款浮层：原生 select 展开会露出系统菜单，
         // 和弹窗里的自绘控件像两套。enhanceSelect 幂等，重复调用顺带同步触发器文本。
         if (enhanceSelect) {
