@@ -235,14 +235,29 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
     }
 
     /**
-     * 只切组内当前成员（模型选择器里点子账号行）：改 profileGroups[].currentMemberId，
-     * 不关选择器、不改会话 pin 的模型、不动窗口默认账号——只影响「这个组内部选中谁」。
-     * 成员不在该组 / 非组内成员时忽略。
+     * 切到组内某成员（模型选择器里点子账户行）：把**当前会话** pin 到该成员并同步组默认成员。
+     *
+     * 为什么必须 pin 会话：成员选择是会话级的，sessionMemberRef 优先用 session.profileId，
+     * 只改组默认成员（currentMemberId）对已 pin 的会话完全无效——点了会「看起来没切」。
+     * 模型归分组：条目按会话当前 modelId 在分组清单里对齐（找不到退分组首条目）。
+     * 不关选择器（圆环由 picker 原地重画），不动其他会话。
      */
     function switchGroupMember(groupId: string, memberId: string): void {
         if (!groupId || !memberId) return;
+        const config = deps.config();
+        const profile = (config.profiles as AISettingsProfile[] || []).find((item: any) => item.id === memberId);
+        if (!profile) return;
+        // 组默认成员同步（组内未 pin 的会话回落用）
         deps.setGroupMember(groupId, memberId);
+        const session = deps.session.current();
+        if (session) {
+            const entry = modelEntryOf({models: effectiveModelsOf(config, profile)}, session.modelId);
+            pinSessionModel(session, profile, entry);
+            session.accountGroupId = groupId;
+            deps.session.persist();
+        }
         deps.saveConfig();
+        renderModelChip();
     }
 
     /** 切换账号：恢复生效清单记住的模型条目（组内看分组 lastModelId，散账号看自己的）。 */

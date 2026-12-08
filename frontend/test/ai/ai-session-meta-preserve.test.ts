@@ -53,10 +53,17 @@ test('起轮：回落值不 pin 到会话，非法权限档不写回字段', () 
 });
 
 test('切会话：回落值不写回窗口默认（否则别的会话也一起漂移）', () => {
-    const sync = panelSrc.match(/function syncActiveFromSession\(session\)\s*\{([\s\S]*?)\n    \}/);
-    assert.ok(sync, '应能定位 syncActiveFromSession');
+    // 写回本体在 config/ai-group-host（2026-12 从面板下沉），面板只留一行转发
+    const hostSrc = readFileSync(
+        fileURLToPath(new URL('../../src/ai/config/ai-group-host.ts', import.meta.url)), 'utf8');
+    const sync = hostSrc.match(/function syncActiveFromSession\(([\s\S]*?)\n    \}/);
+    assert.ok(sync, '应能定位 ai-group-host 的 syncActiveFromSession');
     assert.ok(/ref\.fallback/.test(sync[1]) && /return;/.test(sync[1]),
         '回落值不是这个会话的选择，写回 config 会污染所有新会话的默认模型');
+    const panelSync = panelSrc.match(/function syncActiveFromSession\(session\)\s*\{([\s\S]*?)\n    \}/);
+    assert.ok(panelSync, '应能定位面板侧的 syncActiveFromSession');
+    assert.ok(/accountGroupMod\.syncActiveFromSession\(/.test(panelSync[1]),
+        '面板侧必须是薄转发（写回逻辑不许回流 ai-panel.ts）');
 });
 
 test('/clear：显式清空压缩累计用量要打标记，写盘兜底才放行 null', () => {

@@ -202,6 +202,12 @@ test('configForModel：连接字段取账号、模型字段取条目，Anthropic
     assert.equal(cfg.thinkingBudget, 8000);
     assert.equal(cfg.reasoningEffort, '');
     assert.deepEqual(cfg.extraHeaders, {'X-A': '1'});
+    assert.equal(cfg.fullUrl, false);
+    assert.deepEqual(cfg.extraBody, {});
+    const fullAccount = {...account, fullUrl: true, extraBody: {temperature: 0.2}};
+    const fullCfg = configForModel(fullAccount, entry, undefined);
+    assert.equal(fullCfg.fullUrl, true);
+    assert.deepEqual(fullCfg.extraBody, {temperature: 0.2});
     const openai = configForModel({provider: 'openai', baseURL: '', apiKey: ''}, {model: 'm', outputWindow: 4096, reasoningEffort: 'low'}, undefined);
     assert.equal(openai.reasoningEffort, 'low');
     assert.equal(openai.thinking, false);
@@ -463,14 +469,18 @@ test('新会话模型继承接线：继承当前会话在用的模型，切会�
     assert.match(inheritBlock[0], /aiTextOf\(config\.activeProfileId\)/, '无会话时回落窗口默认账号');
     assert.match(inheritBlock[0], /aiTextOf\(config\.activeModelId\)/, '无会话时回落窗口默认模型');
     // 切会话把窗口默认同步成该会话的模型，否则下一次新建又拿到旧值
-    // syncActiveFromSession 仍在面板里（它写 config 的窗口默认），与上面两块不同源
+    // syncActiveFromSession：面板只留薄转发，写回本体在 config/ai-group-host.ts
     const panelSrc = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     const syncBlock = /function syncActiveFromSession\(session\)[\s\S]*?\n    \}/.exec(panelSrc);
     assert.ok(syncBlock, 'syncActiveFromSession 应存在');
     assert.match(syncBlock[0], /sessionModelRef\(session\)/);
-    assert.match(syncBlock[0], /config\.activeProfileId = ref\.profile\.id/);
-    assert.match(syncBlock[0], /config\.activeModelId = ref\.entry\.id/);
-    assert.match(syncBlock[0], /pluginAI/, '插件虚拟账号不能写进窗口默认（落盘就是悬空 id）');
+    assert.match(syncBlock[0], /accountGroupMod\.syncActiveFromSession\(/, '面板侧必须是薄转发');
+    const groupHostSrc = readFileSync(new URL('../../../src/ai/config/ai-group-host.ts', import.meta.url), 'utf8');
+    const syncImpl = /function syncActiveFromSession\(config[\s\S]*?\n    \}/.exec(groupHostSrc);
+    assert.ok(syncImpl, '写回本体应在 config/ai-group-host.ts');
+    assert.match(syncImpl[0], /config\.activeProfileId = ref\.profile\.id/);
+    assert.match(syncImpl[0], /config\.activeModelId = ref\.entry\.id/);
+    assert.match(syncImpl[0], /pluginAI/, '插件虚拟账号不能写进窗口默认（落盘就是悬空 id）');
     // 工作区分桶后 activeSessionId 经 setActiveSessionId 写（rememberActiveSession），不再直改 config；
     // 'switch-session' 来源标记让 switchSession 的改指不重复记 adopt（观测点收口在 setActiveSessionId）
     // 切换流程搬进 session/ai-session-navigation.ts（实现唯一），断言改指那里
