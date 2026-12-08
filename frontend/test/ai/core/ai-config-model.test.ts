@@ -29,6 +29,7 @@ import {
     resolveModelRefTarget,
     subAgentModelChoicesFrom,
     matchSubAgentModelChoice,
+    toolHeartbeatIntervalMs,
     withOpencodeSessionHeader,
 } from '../../../src/ai/core/ai-config-model.ts';
 
@@ -557,4 +558,41 @@ test('redactAIConfigMirror：无 proxy / 非字符串 proxy 不炸；坏 JSON �
     const odd = JSON.parse(redactAIConfigMirror(JSON.stringify({profiles: [{id: 'p', proxy: null}]})));
     assert.equal(odd.profiles[0].proxy, null);
     assert.equal(redactAIConfigMirror('not-json'), 'not-json');
+});
+
+test('toolHeartbeatIntervalMs：必须严格短于 Go 侧空闲看门狗，否则长工具调用被误杀', () => {
+    // 失效形态是「周期 ≥ idle」：看门狗先到、流被 cancel(timeoutErr)，wait_agent / 长命令
+    // 被判成「请求卡死」，而设置页「工具执行 / 等待用户回答期间不会误杀」的承诺正好破掉。
+    // [30, 3600] 是 ai-config-normalize 与 Go 侧 resolveIdleTimeout 的共同钳位区间。
+    for (const idleSec of [30, 31, 45, 60, 90, 135, 300, 600, 1800, 3600]) {
+        const ms = toolHeartbeatIntervalMs(idleSec);
+        assert.ok(ms < idleSec * 1000, 'idle=' + idleSec + 's 时心跳 ' + ms + 'ms 必须短于看门狗');
+    }
+});
+
+test('toolHeartbeatIntervalMs：取 idle/3、上限 45s；缺省 / 非法回落 45s', () => {
+    assert.equal(toolHeartbeatIntervalMs(30), 10000, 'idle 30s → 10s，留两拍余量');
+    assert.equal(toolHeartbeatIntervalMs(45), 15000);
+    assert.equal(toolHeartbeatIntervalMs(120), 40000);
+    assert.equal(toolHeartbeatIntervalMs(135), 45000, 'idle/3 刚好顶到 45s');
+    assert.equal(toolHeartbeatIntervalMs(300), 45000, '默认 300s 保持历史 45s，不无谓加速');
+    assert.equal(toolHeartbeatIntervalMs(3600), 45000);
+    // 这些输入只在配置读取失败时出现：上游已钳到 [30, 3600] 且缺省 300
+    assert.equal(toolHeartbeatIntervalMs(undefined), 45000);
+    assert.equal(toolHeartbeatIntervalMs(null), 45000);
+    assert.equal(toolHeartbeatIntervalMs(''), 45000);
+    assert.equal(toolHeartbeatIntervalMs(NaN), 45000);
+    assert.equal(toolHeartbeatIntervalMs(0), 45000);
+    assert.equal(toolHeartbeatIntervalMs(-5), 45000);
+});
+
+test('toolHeartbeatIntervalMs：两处心跳调用点都走派生，不许再写死 45000', () => {
+    // 源码静态守卫：主会话工具轮与子代理各一处。任意一处写死都会在 idle ≤ 45s 时复现误杀，
+    // 而这类回归只在「用户调过空闲超时 + 长工具调用」的组合下才看得见，单元测试覆盖不到。
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+    for (const file of ['../../../src/ai/turn/ai-tool-round.ts', '../../../src/ai/agent/ai-subagents.ts']) {
+        const src = read(file);
+        assert.ok(src.includes('toolHeartbeatIntervalMs('), file + ' 必须用派生周期，不能写死');
+        assert.ok(!src.includes('45000'), file + ' 不许再出现 45000 字面量（idle ≤ 45s 时会跑输 Go 看门狗）');
+    }
 });

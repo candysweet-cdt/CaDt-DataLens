@@ -226,28 +226,46 @@ export function toSignatureText(result: unknown): string {
 }
 
 /**
- * 结果归一化：只抹每次都变的易变片段（耗时、`@ 0x…` 内存地址、空白），保留行号与正文。
+ * 结果归一化：只抹每次都会变的易变片段，保留一切可能是内容的字符。
  *
  * **不截断签名**（2026-12-08 审查 P0）：早先只取前 4000 字符，读大文件（本仓 `ai-panel.ts`
  * 近 8 千行）时「改动发生在 4000 字之后」会被判成同结果 → 探测学不到变化 → 第 5 次误拦。
- * 改法是「头部归一化 + 尾部原样参与哈希」：正则只跑前 64 KB（成本有界），尾部原样折空白，
+ * 改法是「头部归一化 + 尾部原样参与哈希」：正则只跑前 64 KB（成本有界），尾部原样参与，
  * 任何位置的变化都能改到签名。代价是尾部若含易变内容会被判成「结果变了」（多一次探测），
  * 这是本模块一贯的取向——宁可漏检，不要误拦。
  *
- * **不抹长十六进制串**：git commit hash 是 git show / git diff 两种结果的唯一区分项；
- * `0x…` 也只抹地址形态（`@ 0x…` 与 8 位以上），保留 `0xFF0000` 这类颜色/常量。
- * **不抹时间戳**：只有时间在变就说明内容真的变了（日志、数据文件），抹掉会误拦。
+ * 三条正则都按同一取向收窄过（2026-12-08 二次收紧）：抹掉的若是数据，就会把两次
+ * **不同**的结果判成相同 → 探测学不到变化 → 第 5 次误拦。所以：
+ * - 耗时只认 `· 用时：N ms` 这一段（`run_command` 结果头由 command-bundle 自己拼）；
+ *   正文里的 `用时：` 是数据，不能再抹。
+ * - `0x…` 只抹地址形态：`@ 0x…` 前缀，以及 12 位以上的裸串（64 位指针宽度）。
+ *   8–11 位是 ARGB 颜色（`0xAARRGGBB`）、CRC32、8 位短 hash，属于内容。
+ * - 空白只归一 CRLF / CR、行尾空格与行内连续空白，**保留换行与行首缩进**——「只改了缩进」
+ *   的文件必须能被判成结果变了，否则重复 read_file 会被误拦。
+ * - 不抹时间戳：只有时间在变就说明内容真的变了（日志、数据文件），抹掉会误拦。
+ * - 不抹长十六进制串：git commit hash 是 git show / git diff 两种结果的唯一区分项。
  */
 export function normalizeToolResult(result: unknown): string {
     const all = toSignatureText(result);
     if (!all) return '';
     const head = all.length > SIGNATURE_NORMALIZE_HEAD ? all.slice(0, SIGNATURE_NORMALIZE_HEAD) : all;
     const headNorm = head
-        .replace(/用时[:：]\s*\d+(?:\.\d+)?\s*(?:ms|毫秒|s|秒)?/g, '用时：#')
-        .replace(/@\s*0x[0-9a-fA-F]+/g, '@ 0x#')
-        .replace(/\b0x[0-9a-fA-F]{8,}\b/g, '0x#');
+        .replace(/·[ \t]*用时[:：][ \t]*\d+(?:\.\d+)?[ \t]*(?:ms|毫秒|s|秒)?/g, '· 用时：#')
+        .replace(/@[ \t]*0x[0-9a-fA-F]+/g, '@ 0x#')
+        .replace(/\b0x[0-9a-fA-F]{12,}\b/g, '0x#');
     const tail = all.length > SIGNATURE_NORMALIZE_HEAD ? all.slice(SIGNATURE_NORMALIZE_HEAD) : '';
-    return (headNorm + (tail ? '\n' + tail : '')).replace(/\s+/g, ' ').trim();
+    return squeezeNoiseWhitespace(headNorm + (tail ? '\n' + tail : ''));
+}
+
+// 只抹纯噪声的空白：CRLF / CR、行尾空格、行内连续空白。
+// 换行结构与行首缩进是内容（缩进改动、空行增减都该被签名看见），一律保留。
+// 不使用 lookbehind：(\S) 已经把行首位置排除（行首前一字符是换行，不是非空白）。
+function squeezeNoiseWhitespace(text: string): string {
+    return text
+        .replace(/\r\n?/g, '\n')
+        .replace(/[ \t]+$/gm, '')
+        .replace(/(\S)[ \t]+/g, '$1 ')
+        .trim();
 }
 
 /**

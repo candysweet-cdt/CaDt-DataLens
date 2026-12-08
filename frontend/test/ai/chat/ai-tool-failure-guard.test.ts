@@ -329,6 +329,37 @@ test('normalizeToolResult: 只抹地址形态的 0x，不抹颜色常量与时�
         '时间戳变了说明内容变了：宁可漏检也不要误拦');
 });
 
+test('normalizeToolResult: 8–11 位 0x 数值是内容（ARGB / CRC32 / 短 hash），12 位以上才当地址', () => {
+    assert.notEqual(normalizeToolResult('color: 0xFF0000FF'), normalizeToolResult('color: 0x00FF00FF'),
+        '8 位 ARGB 颜色是内容，抹掉会把改过的文件判成没变（误拦）');
+    assert.notEqual(normalizeToolResult('crc=0x9e3779b1'), normalizeToolResult('crc=0x85ebca77'),
+        '32 位校验值 / 8 位短 hash 是内容');
+    assert.equal(normalizeToolResult('ptr 0x7ffdeadbeefc'), normalizeToolResult('ptr 0x7fffffffffff'),
+        '12 位以上是 64 位指针形态，每次都变');
+});
+
+test('normalizeToolResult: 只抹结果头的 `· 用时：`，正文里的「用时：」是数据', () => {
+    assert.equal(
+        normalizeToolResult('Shell：Git Bash · 退出码：0 · 用时：12 ms'),
+        normalizeToolResult('Shell：Git Bash · 退出码：0 · 用时：785 ms'),
+        'run_command 结果头的耗时段必须抹掉，否则每次结果都不同',
+    );
+    assert.notEqual(
+        normalizeToolResult('基准：统计 用时：120 ms / 用时：340 ms'),
+        normalizeToolResult('基准：统计 用时：1000 ms / 用时：340 ms'),
+        '正文里的耗时是数据，抹掉会把两次不同输出判同（误拦）',
+    );
+});
+
+test('normalizeToolResult: 只归一噪声空白，缩进与换行结构是内容', () => {
+    assert.equal(normalizeToolResult('a  b\r\nc  '), normalizeToolResult('a b\nc'),
+        '行内多空格、CRLF、行尾空格都是噪声');
+    assert.notEqual(normalizeToolResult('a\n    b'), normalizeToolResult('a\n b'),
+        '缩进改动是内容改动（只改缩进的文件必须能感知）');
+    assert.notEqual(normalizeToolResult('a\n\nb'), normalizeToolResult('a\nb'),
+        '空行增减也是内容');
+});
+
 test('toolCallSignature: 前 64 KB 相同、之后不同 → 不同签名（大文件改动必须能感知）', () => {
     const head = 'a'.repeat(70 * 1024);
     const a = toolCallSignature('read_file', {path: 'big.ts'}, '', head + 'TAIL-1');
