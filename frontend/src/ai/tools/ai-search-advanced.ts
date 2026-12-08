@@ -258,6 +258,6 @@ export function formatSearchAnswer(result: any, opts: any = {}, meta: any = {}) 
     else if (result && result.truncated && !(Number.isFinite(Number(result && result.total)))) {
         lines.push('…（结果已截断）');
     }
-    if (result && result.artifactSkipped) lines.push('…（源码命中已占满窗口，产物档 dist/build 等未检索）');
+    if (result && result.artifactSkipped) lines.push('…（源码命中已占满窗口，产物档与归档档（被 .gitignore 忽略的路径）未检索）');
     return lines.join('\n');
 }

@@ -183,6 +183,47 @@ func (rs *IgnoreRules) globArgs() []string {
 	return args
 }
 
+// includeGlobArgs 把「非取反」规则转成正向包含 glob（归档档专用）：只搜被这些规则
+// 覆盖的路径。取反规则跳过——重新包含的路径本来就属于主档，不该在归档趟重复出现。
+// 与 globArgs 用同一份解析结果，保证两条扫描路径（rg / 内置）口径一致，不依赖
+// rg 自己对 .gitignore / 嵌套 ignore 的解析差异。
+func (rs *IgnoreRules) includeGlobArgs() []string {
+	if rs == nil || len(rs.rules) == 0 {
+		return nil
+	}
+	var args []string
+	for _, r := range rs.rules {
+		if r.negate {
+			continue
+		}
+		patterns := []string{r.pattern}
+		if r.byName {
+			patterns = append([]string{"**/" + r.pattern}, patterns...)
+		}
+		for _, pattern := range patterns {
+			args = append(args, "--glob", pattern)
+			if !strings.HasSuffix(pattern, "/**") {
+				args = append(args, "--glob", pattern+"/**")
+			}
+		}
+	}
+	return args
+}
+
+// hasIncludes 是否存在「非取反」规则；没有就说明归档档没有可圈定的范围，
+// rg 的 --no-ignore 会退化成全量重扫，这时不跑归档趟。
+func (rs *IgnoreRules) hasIncludes() bool {
+	if rs == nil {
+		return false
+	}
+	for _, r := range rs.rules {
+		if !r.negate {
+			return true
+		}
+	}
+	return false
+}
+
 // hasNegated 是否存在重新包含规则；有则 rg 需额外跑一趟只扫描被重新包含的路径。
 func (rs *IgnoreRules) hasNegated() bool {
 	if rs == nil {

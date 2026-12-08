@@ -31,7 +31,7 @@ type rgMessage struct {
 	} `json:"data"`
 }
 
-func rgGlobalArgs(spec *searchSpec, artifactOnly, negatedPass bool) []string {
+func rgGlobalArgs(spec *searchSpec, artifactOnly, negatedPass, archiveOnly bool) []string {
 	args := []string{
 		"--json", "--no-config", "--no-messages", "--color", "never",
 		"--max-filesize", "4M",
@@ -45,6 +45,15 @@ func rgGlobalArgs(spec *searchSpec, artifactOnly, negatedPass bool) []string {
 		// runRgPass 里另有 skipRgHit 按 SkipPath 二次过滤保底）。口径与 search.go 的
 		// SkipPath 一致（含 .cadt/tmp 不受影响）。
 		"--glob", "!.cadt/worktree", "--glob", "!.cadt/worktree/**",
+	}
+	// 归档档：rg 默认读 .gitignore（主档因此天然不含被忽略的路径），补扫必须关掉它，
+	// 否则「搜得到但排最后」在 rg 路径上退化成「根本搜不到」，与内置路径口径分叉。
+	// 关掉之后改用根 .gitignore 的正向包含 glob 圈定范围——与内置路径的打分用的是
+	// 同一份解析结果，嵌套 ignore 的差异由上层「已收文件」去重兜住。
+	// 默认软忽略与用户 search-ignore 仍在 globArgs 里，.git / node_modules 不会进来。
+	if archiveOnly {
+		args = append(args, "--no-ignore")
+		args = append(args, spec.git.includeGlobArgs()...)
 	}
 	// 字面量模式用 -F（固定串）；正则模式去掉 -F，pattern 由 rg 自己按正则解释。
 	if !spec.regex {
@@ -88,6 +97,12 @@ func rgGlobalArgs(spec *searchSpec, artifactOnly, negatedPass bool) []string {
 	if !negatedPass && spec.exclude != "" {
 		args = append(args, "--glob", "!"+spec.exclude)
 	}
+	// 根 .gitignore 显式转成排除 glob（主档 / 产物趟）：rg 自己在非 git 仓库里不一定
+	// 应用 .gitignore，显式传入才能保证「被忽略 = 进归档档」与内置路径同口径。
+	// 取反补扫不排除——那里筛的是用户 search-ignore 的重新包含目标。
+	if !archiveOnly && !negatedPass {
+		args = append(args, spec.git.globArgs()...)
+	}
 	if negatedPass {
 		args = append(args, spec.ignore.negatedGlobArgs()...)
 	} else {
@@ -105,9 +120,21 @@ type rgPass struct {
 
 type rgPassOptions struct {
 	artifactOnly bool
+	archiveOnly  bool
 	negatedPass  bool
 	hitCap       int
 	deadline     time.Time
+	// seen 主档 / 产物档已经收过的文件；归档趟跳过它们，避免嵌套 ignore 与
+	// 根规则口径不一致时同一条命中出现两次。
+	seen map[string]bool
+}
+
+// relToRoot 把绝对路径转成相对扫描根的斜杠路径；失败时退回文件名（分档只看名字）。
+func relToRoot(root, path string) string {
+	if r, err := filepath.Rel(root, path); err == nil {
+		return filepath.ToSlash(r)
+	}
+	return filepath.ToSlash(filepath.Base(path))
 }
 
 // skipRgHit 过滤 rg 命中路径里的 AI 隔离 worktree 副本与用户排除表命中的文件。
@@ -127,10 +154,11 @@ func skipRgHit(root, path string, ignore *IgnoreRules, cache map[string]bool) bo
 	return skip
 }
 
-// runRgPass 跑一趟 rg 并把命中收齐。artifactOnly 时只收产物档命中——glob 已做包含，
-// Go 侧再按分类器过滤一次，避免用户 filePattern 与包含 glob 取并集时混进源码命中。
+// runRgPass 跑一趟 rg 并把命中收齐。artifactOnly 时只收产物档命中，archiveOnly 时
+// 只收「被 .gitignore 忽略、且不属于产物」的命中——glob 已做初步筛选，Go 侧再按同一
+// 分类器过滤一次，避免用户 filePattern 与包含 glob 取并集时混进别的档。
 func runRgPass(rgPath, root string, spec *searchSpec, opts rgPassOptions) rgPass {
-	artifactOnly, negatedPass := opts.artifactOnly, opts.negatedPass
+	artifactOnly, archiveOnly, negatedPass := opts.artifactOnly, opts.archiveOnly, opts.negatedPass
 	pass := rgPass{files: map[string]bool{}}
 	worktreeCache := map[string]bool{}
 	contextLines := map[string]map[int]string{}
@@ -141,7 +169,7 @@ func runRgPass(rgPath, root string, spec *searchSpec, opts rgPassOptions) rgPass
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), remaining)
 	defer cancel()
-	args := append(rgGlobalArgs(spec, artifactOnly, negatedPass), root)
+	args := append(rgGlobalArgs(spec, artifactOnly, negatedPass, archiveOnly), root)
 	cmd := exec.CommandContext(ctx, rgPath, args...)
 	executil.HideCommandWindow(cmd)
 	stdout, err := cmd.StdoutPipe()
@@ -152,7 +180,13 @@ func runRgPass(rgPath, root string, spec *searchSpec, opts rgPassOptions) rgPass
 		return pass
 	}
 	hitsPerFile := map[string]int{}
-	tierCache := map[string]bool{}
+	// path → 档位与降权分；skip 表示这一趟不收该文件。
+	type rgHitRank struct {
+		tier    int
+		penalty int
+		skip    bool
+	}
+	tierCache := map[string]rgHitRank{}
 	capped := false
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
@@ -197,21 +231,34 @@ loop:
 		if msg.Type != "match" {
 			continue
 		}
-		if artifactOnly && !negatedPass {
-			isArtifact, cached := tierCache[path]
-			if !cached {
-				rel := path
-				if r, relErr := filepath.Rel(root, path); relErr == nil {
-					rel = r
-				}
-				isArtifact = searchIsArtifactPath(rel)
-				tierCache[path] = isArtifact
-			}
-			if !isArtifact {
-				continue
-			}
-		}
 		name := filepath.Base(path)
+		// 每个文件第一次出现时算相对路径与档位，同文件后续命中直接复用。
+		rank, cached := tierCache[path]
+		if !cached {
+			rel := relToRoot(root, path)
+			skip := false
+			switch {
+			case archiveOnly:
+				// 归档趟的正向 glob 已把范围圈在根 .gitignore 覆盖的路径内，
+				// 这里只排除产物档与已经收过的文件——不再强依赖我们的规则解析
+				// 与 rg 的嵌套 ignore 完全一致。
+				skip = searchIsArtifactPath(rel) || opts.seen[path]
+			case artifactOnly && !negatedPass:
+				skip = !searchIsArtifactPath(rel)
+			}
+			if skip {
+				rank.skip = true
+			} else {
+				rank.tier, rank.penalty = spec.pathTier(name, rel)
+				if spec.fileOnly {
+					rank.tier, rank.penalty = tierSource, 0 // 用户点名单个文件：不降档
+				}
+			}
+			tierCache[path] = rank
+		}
+		if rank.skip {
+			continue
+		}
 		line := strings.TrimRight(msg.Data.Lines.Text, "\r\n")
 		relDir := ""
 		if spec.fileOnly {
@@ -249,6 +296,8 @@ loop:
 				Preview:    preview,
 				MatchStart: matchStart,
 				MatchEnd:   matchEnd,
+				tier:       rank.tier,
+				penalty:    rank.penalty,
 			})
 			hitsPerFile[path]++
 			pass.files[path] = true
@@ -318,7 +367,7 @@ func rgHitKey(hit SearchHit) string {
 
 // searchWithRipgrep 用用户自带的 rg 做搜索；第二个返回值表示是否可用，
 // 不可用（未安装/无法启动/歧义失败）时应退回内置扫描。
-// 两趟扫描：先源码档，结果没占满预算再补产物档，两档各自排序后拼接。
+// 三趟扫描：源码档先跑，没占满预算再补产物档，最后补归档档（被 .gitignore 忽略的路径）。
 // 有 ! 取反规则时额外跑一趟正向白名单补扫，避免把取反 glob 混进正常趟导致 rg
 // 进入白名单模式、误排除普通文件。
 func searchWithRipgrep(root string, spec *searchSpec) (*SearchResult, bool) {
@@ -346,6 +395,11 @@ func searchWithRipgrep(root string, spec *searchSpec) (*SearchResult, bool) {
 		Files:     len(src.files),
 		Truncated: src.truncated,
 	}
+	// 归档趟去重：主档 / 产物档收过的文件不再出现（嵌套 ignore 与根规则口径不一时兜底）。
+	seen := make(map[string]bool, len(src.files))
+	for p := range src.files {
+		seen[p] = true
+	}
 	// FileOnly：只有一个文件，没有「产物档补扫」这回事
 	if spec.fileOnly {
 		return result, true
@@ -370,6 +424,9 @@ func searchWithRipgrep(root string, spec *searchSpec) (*SearchResult, bool) {
 			result.Hits = append(result.Hits, art.hits...)
 			result.Files += len(art.files)
 			result.Truncated = result.Truncated || art.truncated
+			for p := range art.files {
+				seen[p] = true
+			}
 		} else if len(result.Hits) == 0 && !src.truncated {
 			// 两趟都没拿到 rg 结果且不是超时——退回内置扫描重来一次
 			return nil, false
@@ -378,8 +435,33 @@ func searchWithRipgrep(root string, spec *searchSpec) (*SearchResult, bool) {
 		// 源码档已吃满上限，产物档不再扫描（rg 侧不枚举被排除的目录，是否有产物命中无从得知）
 		result.ArtifactSkipped = true
 	}
+	// 归档档：rg 默认读 .gitignore，被忽略的路径在主档里根本不会出现；这里关掉 rg 的
+	// ignore 解析、改用根规则的正向 glob 圈定范围，补一趟。主档 / 产物档已填满时不跑，
+	// 并用独立子预算封顶——重扫被忽略目录比主档贵得多。没有可圈定的规则就不跑，
+	// 否则 --no-ignore 会退化成全量重扫。
+	if spec.git.hasIncludes() && len(result.Hits) < spec.maxResults && !result.Truncated {
+		remaining := spec.maxResults - len(result.Hits)
+		arcDeadline := time.Now().Add(searchArchiveBudget)
+		if arcDeadline.After(deadline) {
+			arcDeadline = deadline
+		}
+		arc := runRgPass(rgPath, root, spec, rgPassOptions{archiveOnly: true, hitCap: remaining, deadline: arcDeadline, seen: seen})
+		if arc.usable {
+			sortSearchTier(arc.hits, needle, spec.caseSensitive, false)
+			if len(arc.hits) > remaining {
+				arc.hits = arc.hits[:remaining]
+				arc.truncated = true
+			}
+			result.Hits = append(result.Hits, arc.hits...)
+			result.Files += len(arc.files)
+			result.Truncated = result.Truncated || arc.truncated
+		}
+	}
 	if len(result.Hits) >= spec.maxResults {
 		result.Truncated = true
 	}
+	// 跨趟拼接后统一归位：主档里可能混着归档命名（backup/、日期段）的命中，
+	// 稳定排序保证它们沉到产物档之后，档内顺序不变。
+	sortHitsByTier(result.Hits)
 	return result, true
 }

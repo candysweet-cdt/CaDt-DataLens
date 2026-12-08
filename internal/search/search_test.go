@@ -29,7 +29,7 @@ func previewMatch(h SearchHit) string {
 
 func TestSearchWorkspace(t *testing.T) {
 	dir := t.TempDir()
-	writeSearchFile(t, filepath.Join(dir, "a.txt"), "hello world\nHello TrimSpace\n")
+	writeSearchFile(t, filepath.Join(dir, "a.go"), "hello world\nHello TrimSpace\n")
 	writeSearchFile(t, filepath.Join(dir, "sub", "b.go"), "x = TrimSpace(y) // TrimSpace\n")
 	writeSearchFile(t, filepath.Join(dir, "node_modules", "ignored.js"), "TrimSpace\n")
 	writeSearchFile(t, filepath.Join(dir, ".git", "config"), "TrimSpace\n")
@@ -47,7 +47,7 @@ func TestSearchWorkspace(t *testing.T) {
 		t.Fatalf("expected 2 scanned files, got %d", res.Files)
 	}
 	first := res.Hits[0]
-	if first.Name != "a.txt" || first.Line != 2 || first.Column != 7 || first.Length != 9 {
+	if first.Name != "a.go" || first.Line != 2 || first.Column != 7 || first.Length != 9 {
 		t.Fatalf("unexpected first hit: %+v", first)
 	}
 	if first.Dir != filepath.Base(dir) {

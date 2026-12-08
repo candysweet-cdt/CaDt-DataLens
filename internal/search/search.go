@@ -30,6 +30,7 @@ const (
 	searchHardMaxResults = 1000
 	searchMaxPerFile     = 30
 	searchBudget         = 3500 * time.Millisecond
+	searchArchiveBudget  = 900 * time.Millisecond // 归档档（被 .gitignore 忽略）补扫的独立子预算
 	searchPreviewBefore  = 60
 	searchPreviewAfter   = 140
 	searchMaxContext     = 3
@@ -164,12 +165,20 @@ func sortSearchTier(hits []SearchHit, needle string, caseSensitive, fuzzy bool) 
 	}
 	sort.SliceStable(hits, func(i, j int) bool {
 		a, b := hits[i], hits[j]
-		// 档 0：文件名精确命中（nameExact）置顶
+		// 档 0：档位（rg 主档可能混进归档命名的路径，先按档沉底）
+		if a.tier != b.tier {
+			return a.tier < b.tier
+		}
+		// 档 1：文件名精确命中（nameExact）置顶
 		if a.nameExact != b.nameExact {
 			return a.nameExact
 		}
 		if an, bn := nameHit[a.Path], nameHit[b.Path]; an != bn {
 			return an
+		}
+		// 同档内降权分低的先：源码 > 文档 > 其它文本（CHANGELOG / 说明页排在实现之后）
+		if a.penalty != b.penalty {
+			return a.penalty < b.penalty
 		}
 		if a.fuzzySplit != b.fuzzySplit {
 			return !a.fuzzySplit
@@ -231,6 +240,12 @@ type SearchHit struct {
 	nameExact bool
 	// nameOnly 标记文件名兜底命中：文件名含查询词但内容零命中（无行号/列号）。
 	NameOnly bool `json:"nameOnly,omitempty"`
+	// tier 是 pathPenalty 切出的档位（0 源码 / 1 产物 / 2 归档），仅用于排序与拼接，不进 JSON。
+	// 档内顺序仍由 sortSearchTier 的既有键决定，保证与改动前一致。
+	tier int
+	// penalty 是 pathPenalty 的原始分（tier 由它切出）：tier 相同时分低的排前面
+	// （源码 > 文档 > 其它文本），不进 JSON。
+	penalty int
 }
 
 // FileCount outputMode=count 时的单文件命中数。
@@ -405,6 +420,7 @@ type searchSpec struct {
 	fileOnly       bool
 	includeIgnored bool         // 本次临时放行全部目录忽略规则（不写配置）
 	ignore         *IgnoreRules // 用户自定义排除表（search-ignore），按扫描根加载
+	git            *IgnoreRules // 根 .gitignore，只用于降权打分（不是排除依据）
 }
 
 func newSearchSpec(query string, opts SearchOptions) (*searchSpec, error) {
@@ -644,9 +660,11 @@ func applyOutputMode(result *SearchResult, spec *searchSpec) {
 
 // ===== 文件名命中 =====
 type searchFileJob struct {
-	path   string
-	name   string
-	relDir string
+	path    string
+	name    string
+	relDir  string
+	tier    int // 0 源码 / 1 产物 / 2 归档，由 spec.pathTier 在遍历时算出
+	penalty int // 降权分（tier 由它切出），档内排序用
 }
 
 type searchFileResult struct {
@@ -661,7 +679,9 @@ type searchFileResult struct {
 const nameHitMax = 50
 
 // buildSearchNameHit 文件名是否命中查询词（模糊模式按子序列），命中则给出预览与高亮区间。
-func buildSearchNameHit(path, name, relDir string, spec *searchSpec) (SearchHit, bool) {
+// tier / penalty 由调用方按 spec.pathTier 算好传入——文件名兜底命中也要参与档位排序，否则
+// 归档目录里的 plan-session-*.md 会靠「文件名精确」窜到源码之前。
+func buildSearchNameHit(path, name, relDir string, tier, penalty int, spec *searchSpec) (SearchHit, bool) {
 	if spec.needle == "" {
 		return SearchHit{}, false
 	}
@@ -691,7 +711,30 @@ func buildSearchNameHit(path, name, relDir string, spec *searchSpec) (SearchHit,
 		fuzzySplit: fuzzySplit,
 		nameExact:  !spec.fuzzy && strings.EqualFold(name, spec.needle),
 		NameOnly:   true,
+		tier:       tier,
+		penalty:    penalty,
 	}, true
+}
+
+// sortHitsByTier 跨趟拼接后的最终归位：档位（源码 → 产物 → 归档）优先，
+// 同档内 nameExact 优先、内容命中优先于文件名兜底。稳定排序，档内既有顺序不变。
+func sortHitsByTier(hits []SearchHit) {
+	if len(hits) < 2 {
+		return
+	}
+	sort.SliceStable(hits, func(i, j int) bool {
+		a, b := hits[i], hits[j]
+		if a.tier != b.tier {
+			return a.tier < b.tier
+		}
+		if a.nameExact != b.nameExact {
+			return a.nameExact
+		}
+		if a.penalty != b.penalty {
+			return a.penalty < b.penalty
+		}
+		return !a.NameOnly && b.NameOnly
+	})
 }
 
 // appendWorkspaceNameHits 内容命中之外的文件名兜底：文件名含查询词（模糊模式按子序列）且没有内容命中的文件补一条 nameOnly 命中——搜 "icons.js" 也能找到 core/icons.js 本身，二进制文件（logo.png）同样能按名找到。过滤口径与内容扫描一致（skip 目录 / AI worktree / 用户排除表 / filePattern / excludePattern），但不按二进制扩展名排除——文件名命中不读内容。
@@ -761,7 +804,8 @@ func appendWorkspaceNameHits(root string, spec *searchSpec, res *SearchResult) {
 				relDir = filepath.Base(root)
 			}
 		}
-		if hit, ok := buildSearchNameHit(path, name, relDir, spec); ok {
+		nameTier, namePenalty := nameHitRank(rootIsFile, spec, name, rel)
+		if hit, ok := buildSearchNameHit(path, name, relDir, nameTier, namePenalty, spec); ok {
 			hits = append(hits, hit)
 		}
 		return nil
@@ -769,7 +813,12 @@ func appendWorkspaceNameHits(root string, spec *searchSpec, res *SearchResult) {
 	if walkErr != nil || len(hits) == 0 {
 		return
 	}
+	// 档内 nameExact 优先，其后按路径；档位先于 nameExact——归档目录里的
+	// plan-session-*.md 不该因为文件名精确就压过源码命中。
 	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].tier != hits[j].tier {
+			return hits[i].tier < hits[j].tier
+		}
 		if hits[i].nameExact != hits[j].nameExact {
 			return hits[i].nameExact
 		}
@@ -779,10 +828,17 @@ func appendWorkspaceNameHits(root string, spec *searchSpec, res *SearchResult) {
 		hits = hits[:nameHitMax]
 	}
 	res.Hits = append(res.Hits, hits...)
-	// 文件名精确命中的兜底行提到整个结果集最前（稳定排序，不打乱内容命中既有顺序）。
-	sort.SliceStable(res.Hits, func(i, j int) bool {
-		return res.Hits[i].nameExact && !res.Hits[j].nameExact
-	})
+	// 按档归位（稳定排序，档内顺序不变）：内容命中排在文件名兜底之前，
+	// 归档档整体沉到最底，不再靠「文件名精确」窜到源码之前。
+	sortHitsByTier(res.Hits)
+}
+
+// nameHitRank 文件名兜底命中的档位与降权分：文件根（FileOnly）不参与分档，与内容扫描同口径。
+func nameHitRank(rootIsFile bool, spec *searchSpec, name, rel string) (tier, penalty int) {
+	if rootIsFile {
+		return tierSource, 0
+	}
+	return spec.pathTier(name, rel)
 }
 
 // ===== 文件扫描 =====
@@ -834,6 +890,8 @@ func scanSearchFile(job searchFileJob, spec *searchSpec, deadline time.Time) sea
 				MatchStart: mStart,
 				MatchEnd:   mEnd,
 				fuzzySplit: fuzzySplit,
+				tier:       job.tier,
+				penalty:    job.penalty,
 			}
 			out.hits = append(out.hits, hit)
 		}
@@ -965,6 +1023,13 @@ func (s *Searcher) searchWorkspace(root, query string, spec *searchSpec) (*Searc
 	if !spec.includeIgnored {
 		spec.ignore = LoadIgnoreRules(root)
 	}
+	// 根 .gitignore 只用于降权打分（不作为排除依据，includeIgnored 也不影响它）：
+	// 被忽略的目录仍可搜到，只是排到归档档——AI 需要能搜到 .cadt/memory / patches。
+	gitRoot := root
+	if st, statErr := os.Stat(root); statErr == nil && !st.IsDir() {
+		gitRoot = filepath.Dir(root)
+	}
+	spec.git = loadGitIgnore(gitRoot)
 	if !spec.fuzzy && os.Getenv("DATALENS_NO_RG") == "" {
 		if res, ok := searchWithRipgrep(root, spec); ok {
 			appendWorkspaceNameHits(root, spec, res)
@@ -1035,6 +1100,7 @@ func (s *Searcher) scanWorkspaceBuiltin(root string, spec *searchSpec) (*SearchR
 	deadline := time.Now().Add(searchBudget)
 	srcJobs := make([]searchFileJob, 0, 256)
 	artJobs := make([]searchFileJob, 0, 32)
+	arcJobs := make([]searchFileJob, 0, 32)
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
@@ -1092,29 +1158,50 @@ func (s *Searcher) scanWorkspaceBuiltin(root string, spec *searchSpec) (*SearchR
 				relDir = filepath.Base(root)
 			}
 		}
-		job := searchFileJob{path: path, name: name, relDir: relDir}
-		// 用户点名只搜这个文件时不参与产物分档：即使它在 dist/ 下也按源码档扫
-		if (rootIsFile && spec.fileOnly) || !searchIsArtifactPath(rel) {
+		tier, penalty := spec.pathTier(name, rel)
+		job := searchFileJob{path: path, name: name, relDir: relDir, tier: tier, penalty: penalty}
+		// 用户点名只搜这个文件时不参与分档：即使它在 dist/ 或 .cadt/ 下也按源码档扫
+		if rootIsFile && spec.fileOnly {
+			job.tier = tierSource
+			job.penalty = 0
 			srcJobs = append(srcJobs, job)
-		} else {
+			return nil
+		}
+		switch job.tier {
+		case tierSource:
+			srcJobs = append(srcJobs, job)
+		case tierArtifact:
 			artJobs = append(artJobs, job)
+		default:
+			arcJobs = append(arcJobs, job)
 		}
 		return nil
 	})
 	if walkErr != nil && walkErr != filepath.SkipAll {
 		return nil, walkErr
 	}
-	// 两阶段扫描：源码档先占预算，未被挤满才补产物档（共享同一个绝对 deadline）
+	// 三阶段扫描：源码档先占预算，未被挤满才补产物档，最后才补归档档
+	//（被 .gitignore 忽略 / 归档命名 / 深路径）。三趟共享同一个绝对 deadline，
+	// 前一趟被截断就不再补——结果已不完整，继续扫只会拖长等待。
 	srcHits, srcScanned, truncated := scanSearchJobs(srcJobs, spec, deadline, maxResults)
 	sortSearchTier(srcHits, needle, caseSensitive, fuzzy)
 	result := &SearchResult{Hits: srcHits, Files: srcScanned}
-	if len(result.Hits) < maxResults && len(artJobs) > 0 {
-		artHits, artScanned, artTrunc := scanSearchJobs(artJobs, spec, deadline, maxResults-len(result.Hits))
-		sortSearchTier(artHits, needle, caseSensitive, fuzzy)
-		result.Hits = append(result.Hits, artHits...)
-		result.Files += artScanned
-		truncated = truncated || artTrunc
-	} else if len(artJobs) > 0 && len(result.Hits) >= maxResults {
+	if len(result.Hits) < maxResults && !truncated {
+		if len(artJobs) > 0 {
+			artHits, artScanned, artTrunc := scanSearchJobs(artJobs, spec, deadline, maxResults-len(result.Hits))
+			sortSearchTier(artHits, needle, caseSensitive, fuzzy)
+			result.Hits = append(result.Hits, artHits...)
+			result.Files += artScanned
+			truncated = truncated || artTrunc
+		}
+		if len(result.Hits) < maxResults && !truncated && len(arcJobs) > 0 {
+			arcHits, arcScanned, arcTrunc := scanSearchJobs(arcJobs, spec, deadline, maxResults-len(result.Hits))
+			sortSearchTier(arcHits, needle, caseSensitive, fuzzy)
+			result.Hits = append(result.Hits, arcHits...)
+			result.Files += arcScanned
+			truncated = truncated || arcTrunc
+		}
+	} else if len(artJobs) > 0 || len(arcJobs) > 0 {
 		result.ArtifactSkipped = true
 	}
 	result.Truncated = truncated || len(result.Hits) >= maxResults
