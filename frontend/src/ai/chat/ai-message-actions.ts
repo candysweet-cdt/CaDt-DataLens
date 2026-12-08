@@ -32,11 +32,15 @@ type MessageLike = any;
 
 /** 轮次收尾判定：assistant 之后、下一条真实用户消息之前没有别的 assistant。
  *  工具卡（role='tool'）、系统注记 / 隐藏注入块、文件改动汇总卡不是回合边界，也不阻塞收尾判定——
- *  汇总卡自己走卡片渲染、不挂操作行，若把它当「后面的 assistant」会让该轮整轮丢操作行。 */
+ *  汇总卡自己走卡片渲染、不挂操作行，若把它当「后面的 assistant」会让该轮整轮丢操作行。
+ *  流式中的消息（status='streaming'）不算收尾：它后面本来就没有下一条用户消息，
+ *  只看「后面还有没有 user」会把它误判成收尾——流式期间提前挂出复制 / 「由 AI 生成」。
+ *  轮次结束后由操作栏重刷（忙闲签名翻转）补画，这里只管「画早了」。 */
 export function isTurnEndAssistant(session: SessionLike | null, index: number): boolean {
     const messages = (session && Array.isArray(session.messages)) ? session.messages : [];
     const msg = messages[index];
     if (!msg || msg.role !== 'assistant') return false;
+    if (msg.status === 'streaming') return false;
     for (let i = index + 1; i < messages.length; i += 1) {
         const m = messages[i];
         if (!m) continue;
@@ -114,7 +118,9 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         const lastAssistant = sessionNow ? deps.lastAssistantIndex(sessionNow) : -1;
         // assistant 操作行（含「由 AI 生成」徽标）只画在每一轮收尾的 assistant 消息上
         // （下一条真实用户消息之前的最后一条 AI 回复 / 停止后的末条）；轮次中间的过渡回复
-        // 整行不出现。2026-12-08 作者拍板，原「回复操作按钮」三档设置（aiMsgActions）已删除。
+        // 与流式中的消息整行不出现（流式判定在 isTurnEndAssistant 内，它对流式返回 false，
+        // 等价于「轮次进行中不算收尾」）。2026-12-08 作者拍板，原「回复操作按钮」三档
+        // 设置（aiMsgActions）已删除；轮次结束后由忙闲签名翻转触发重刷补画。
         if (message && message.role !== 'user' && !isTurnEndAssistant(sessionNow, index)) return;
         const host = target || wrap;
         let actions = host.querySelector(':scope > .ai-msg-actions');
@@ -172,7 +178,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
             if (!sessionBusy && deps.canInlineEdit(message, sessionNow)) add('edit', '编辑');
             addTime();
         } else {
-            // 轮次中间的过渡回复已在上面早退：走到这里的一定是某一轮收尾的 assistant 消息。
+            // 轮次中间的过渡回复与流式中的消息已在上面早退：走到这里的一定是某一轮收尾的 assistant 消息。
             // 重新生成 / 重试 / 分支只对会话末条给出——它们的操作目标是「最后一条」，
             // 挂在旧轮上会打错条目；复制 / 更多 / 时刻 / 徽标则每轮收尾都有。
             const isLast = index === lastAssistant;

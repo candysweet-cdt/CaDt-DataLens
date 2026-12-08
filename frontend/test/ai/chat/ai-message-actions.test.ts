@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
-import {createAIMessageActions} from '../../../src/ai/chat/ai-message-actions.ts';
+import {createAIMessageActions, isTurnEndAssistant} from '../../../src/ai/chat/ai-message-actions.ts';
 
 // 手写 DOM 桩：只覆盖本模块用到的属性，对不上 lib.dom 的完整 HTMLElement 形状，故整体按 any 旁路类型
 function fakeEl(tag = 'div'): any {
@@ -193,6 +193,39 @@ test('appendActions：轮次以文件改动汇总卡收尾时，正文末条照�
         const wrap = fakeEl('div');
         api.appendActions(wrap, session.messages[1], 1, session);
         assert.ok(wrap.children.length > 0, '汇总卡不是回合边界，正文末条仍是轮次收尾');
+    });
+});
+
+// 作者实测反馈「流式过程中底部就出现了复制按钮和『由 AI 生成』」：流式消息在起轮时就推进
+// messages 数组，此时它后面没有任何用户消息，「下一条真实用户消息之前的最后一条」的旧口径
+// 会把它误判成轮次收尾。修复：status='streaming' 一律不算收尾，轮次结束后由忙闲签名翻转补画。
+test('isTurnEndAssistant：流式中的 assistant 不算轮次收尾（后面没有 user 也不算）', () => {
+    const session = {messages: [
+        {role: 'user', content: 'q'},
+        {role: 'assistant', content: 'partial', status: 'streaming'},
+    ]};
+    assert.equal(isTurnEndAssistant(session, 1), false, '流式末条不是收尾');
+
+    const settled = {messages: [
+        {role: 'user', content: 'q'},
+        {role: 'assistant', content: 'done', status: 'done'},
+    ]};
+    assert.equal(isTurnEndAssistant(settled, 1), true, '同一条消息收尾后恢复为收尾');
+});
+
+test('appendActions：流式中的 assistant 不画操作行，结束后补画', () => {
+    withFakeDocument(() => {
+        const streaming = {role: 'assistant', content: 'partial', status: 'streaming'};
+        const {api, session} = makeEnv({session: {messages: [{role: 'user', content: 'q'}, streaming]}});
+        const wrap = fakeEl('div');
+        api.appendActions(wrap, streaming, 1, session);
+        assert.deepEqual(wrap.children, [], '流式期间不出现按钮行（含「由 AI 生成」徽标）');
+
+        // 同一条消息收尾后（status 翻转），重刷应补画操作行——与 refreshMessageActions 同口径
+        streaming.status = 'done';
+        const doneWrap = fakeEl('div');
+        api.appendActions(doneWrap, streaming, 1, session);
+        assert.ok(doneWrap.children.length > 0, '轮次结束后补画操作行');
     });
 });
 
