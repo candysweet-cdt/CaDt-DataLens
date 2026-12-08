@@ -391,8 +391,8 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
         const hint = document.createElement('span');
         hint.className = 'ai-takeover-hint';
         hint.textContent = multi
-            ? '上下键选择，回车或空格选中；左右方向键切换问题；Ctrl+Enter 继续 / 提交'
-            : '上下键选择，回车或空格选中；Ctrl+Enter 提交；不确定可点「跳过」，超时按设置处理';
+            ? '上下键选择，回车或空格选中，左右方向键切换问题'
+            : '上下键选择，回车或空格选中，超时按设置处理';
         const skip = document.createElement('button');
         skip.type = 'button';
         skip.className = 'dlg-btn';

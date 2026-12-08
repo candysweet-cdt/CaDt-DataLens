@@ -146,13 +146,18 @@ export function createAIInlineEditController(deps: AIInlineEditDeps) {
         };
     }
 
-    /** 退出编辑态并整面重画（编辑是低频操作，keepScroll 让滚动位置不跳）。 */
+    /**
+     * 退出编辑态并整面重画（编辑是低频操作，keepScroll 让滚动位置不跳）。
+     *
+     * 第二个参数是 forceFull：编辑器 DOM 就在这一轮节点里，增量重绘会把它原样保留
+     * （keep 只比较消息描述，而编辑器替换了正文），所以收口必须是「声明式」的全量重建。
+     */
     function endInlineEdit() {
         if (!inlineEditOf()) return;
         const state = inlineEditOf();
         setInlineEdit(null);
         state.wrap.classList.remove('editing');
-        deps.ui.renderMessages(true);
+        deps.ui.renderMessages(true, true);
     }
 
     function renderInlineAttachments(state: any) {
@@ -296,10 +301,20 @@ export function createAIInlineEditController(deps: AIInlineEditDeps) {
         if (!canInlineEdit(message, session)) return;
         // 与起轮内核同一判定（canStartTurn）：归档 / 正文读取失败 / 正在生成都不给进编辑态。
         if (!gateOrFlash(session, false)) return;
-        // 同一时间只允许一条消息处于编辑态：先静默收掉旧的
-        if (inlineEditOf() && (inlineEditOf().sessionId !== session.id || inlineEditOf().index !== index)) {
-            inlineEditOf().wrap.classList.remove('editing');
-            setInlineEdit(null);
+        // 同一时间只允许一条消息处于编辑态。收旧的不能只清状态：旧 wrap 里的编辑器 DOM
+        // 还挂着（消息正文被它替换掉了），用户会看到两个编辑框，点旧框的「发送」还会按
+        // 新编辑态保存。所以走统一收口（整面重建换掉旧 DOM），再按 index 从宿主重新取
+        // 节点——重绘之后调用方传进来的 wrap 已经脱离文档。
+        const current = inlineEditOf();
+        if (current && (current.sessionId !== session.id || current.index !== index)) {
+            endInlineEdit();
+            const host = deps.msgHost();
+            const fresh = host && typeof (host as any).querySelector === 'function'
+                ? (host as any).querySelector('.ai-msg[data-ai-idx="' + index + '"]')
+                : null;
+            if (fresh) wrap = fresh;
+            // 有宿主却找不到目标节点（消息不在当前渲染窗口里）：不开始编辑。
+            else if (host) return;
         }
         const loaded = inlineAttachmentsOf(message);
         const state = {

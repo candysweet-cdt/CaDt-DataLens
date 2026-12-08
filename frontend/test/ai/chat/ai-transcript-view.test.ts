@@ -73,6 +73,9 @@ globalThis.document = globalThis.document || ({
 
 function makeEnv(options: any = {}) {
     const calls = [];
+    // 「登记是否还活着」+ forget 次数：真执行器 forget 之后 tryApply 必拒，这里照此记账。
+    let registered = false;
+    let forgets = 0;
     const panelHost = makeEl();
     const session = Object.assign({id: 's1', messages: [{role: 'user', content: 'hi'}], changes: []}, options.session);
     const deps = {
@@ -127,20 +130,29 @@ function makeEnv(options: any = {}) {
         resetSlash: () => calls.push('resetSlash'),
         turnUsageAnchorConnected: () => !!options.usageAnchorConnected,
         // 轮次增量执行器：默认拒绝（走全量）；options.incremental 打开后接管。
+        // forget / register 按真实现的作用记账：登记没了 tryApply 就得拒绝（桩若总说「能增量」，
+        // 就测不出「视图主动作废登记」这类收口）。
         transcriptIncremental: {
             shellSignature: () => String(options.shellSig || ''),
             tryApply: () => {
                 if (!options.incremental) return false;
+                if (!registered) return false;
                 calls.push('incrementalApply');
                 return true;
             },
-            register: () => calls.push('incrementalRegister'),
-            forget: () => {},
+            register: () => {
+                registered = true;
+                calls.push('incrementalRegister');
+            },
+            forget: () => {
+                registered = false;
+                forgets += 1;
+            },
             firstNode: () => null,
             lastNode: () => null,
         },
     };
-    return {calls, view: createAITranscriptView(deps), panelHost, session, options};
+    return {calls, view: createAITranscriptView(deps), panelHost, session, options, forgetsOf: () => forgets};
 }
 
 test('没有渲染目标时画到面板消息区、取当前会话', () => {
@@ -278,4 +290,24 @@ test('增量路径：复用轮次不重画，外壳按签名重建，浮层按�
     env.calls.length = 0;
     env.view.renderMessages(true);
     assert.ok(env.calls.includes('closeTurnUsagePop'), '锚点失效后浮层必须关闭');
+});
+
+test('forceFull：跳过增量、整面重建（原地编辑收口用）', () => {
+    // 编辑收口是「声明式」的全量：那一轮的 DOM 里还挂着编辑器，增量 keep 只看消息描述，
+    // 会把它原样保留 → 编辑框留在原地不退，切会话再回才恢复。
+    const env = makeEnv({incremental: true});
+    env.view.renderMessages(); // 首帧全量，增量登记可用
+    env.calls.length = 0;
+    const forgetsBefore = env.forgetsOf();
+    env.view.renderMessages(true, true);
+    assert.ok(env.forgetsOf() > forgetsBefore, '强制全量前先作废增量登记');
+    assert.ok(!env.calls.includes('incrementalApply'), '不许复用任何轮次节点');
+    assert.ok(env.calls.includes('renderTurn'), '走全量重建，编辑器才会被正文换掉');
+
+    // 不传 forceFull：增量照旧（编辑中的重绘靠它保留编辑器，不能把编辑内容冲掉）
+    const editing = makeEnv({incremental: true, inlineEdit: {sessionId: 's1', index: 0}});
+    editing.view.renderMessages();
+    editing.calls.length = 0;
+    editing.view.renderMessages(true);
+    assert.ok(editing.calls.includes('incrementalApply'), '不加 forceFull 时仍走增量');
 });

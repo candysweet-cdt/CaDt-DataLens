@@ -61,7 +61,8 @@ function makeEnv(over: any = {}) {
     const state = {activeId: ''};
     // 假 deps：桩函数签名刻意宽松（可省参、任意返回），对不上 src 的 deps 接口
     const deps: any = {
-        ui: {renderMessages: (force) => calls.push('renderMessages:' + !!force)},
+        // renderMessages(keepScroll, forceFull)：收口必须带 forceFull（见 endInlineEdit）
+        ui: {renderMessages: (keep, force) => calls.push('renderMessages:' + !!keep + ':' + !!force)},
         flash: (text, isError) => calls.push('flash:' + (isError ? '!' : '') + text),
         askConfirm: (message, onOk, okText) => {
             calls.push('askConfirm:' + message);
@@ -183,7 +184,7 @@ test('beginInlineEdit：不可编辑的消息直接返回，零副作用', withS
     assert.equal(inlineEditOf(), null);
 }));
 
-test('beginInlineEdit：进入后记住 mid，并先静默收掉别的编辑态', withState(async () => {
+test('beginInlineEdit：进入后记住 mid，并先收掉别的编辑态', withState(async () => {
     const env = makeEnv();
     const session = put(env, {id: 's1', messages: [userMessage(), userMessage({_mid: 'm2'})]}, 's1');
     const mod = createAIInlineEditController(env.deps);
@@ -197,6 +198,26 @@ test('beginInlineEdit：进入后记住 mid，并先静默收掉别的编辑态'
         assert.equal(inlineEditOf().mid, 'm2', '换了一条消息 → 新编辑态');
         assert.equal(wrap1.classList.contains('editing'), false, '旧的 .editing 类被摘掉');
         assert.equal(wrap2.classList.contains('editing'), true);
+        assert.ok(env.calls.includes('renderMessages:true:true'),
+            '收旧走整面重建：只清状态会把旧编辑器 DOM 留在气泡里（用户看到两个编辑框）');
+    } finally { undo(); }
+}));
+
+test('beginInlineEdit：整面重建后挂到重新取到的节点（旧 wrap 已脱离文档）', withState(async () => {
+    const host = fakeEl();
+    const fresh = fakeEl();
+    host.querySelector = (sel) => (sel === '.ai-msg[data-ai-idx="1"]' ? fresh : null);
+    const env = makeEnv({host});
+    const session = put(env, {id: 's1', messages: [userMessage(), userMessage({_mid: 'm2'})]}, 's1');
+    const mod = createAIInlineEditController(env.deps);
+    const undo = installFakeDocument();
+    try {
+        mod.beginInlineEdit(fakeEl(), session, 0);
+        const stale = fakeEl();
+        mod.beginInlineEdit(stale, session, 1);
+        assert.equal(inlineEditOf().wrap, fresh, '编辑态必须挂到重绘后的新节点，而不是失效的旧节点');
+        assert.equal(stale.classList.contains('editing'), false, '调用方传的旧节点不再被使用');
+        assert.equal(fresh.classList.contains('editing'), true);
     } finally { undo(); }
 }));
 
@@ -243,7 +264,7 @@ test('编辑器按键：Escape 退出、Enter 保存、Shift+Enter 与输入法�
         keydown(ev({key: 'Escape'}));
         assert.equal(prevented, 1, 'Escape 要拦默认行为');
         assert.equal(inlineEditOf(), null, 'Escape 退出编辑态');
-        assert.equal(env.calls.some((c) => c === 'renderMessages:true'), true, '退出时整面重画');
+        assert.equal(env.calls.some((c) => c === 'renderMessages:true:true'), true, '退出时整面重画（带 forceFull）');
 
         mod.beginInlineEdit(wrap, session, 0);
         const again = wrap.children[0].children[0].listeners.keydown[0];

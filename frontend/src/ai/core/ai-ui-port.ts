@@ -32,7 +32,7 @@
  */
 export interface AIUiPort {
     // ---- 消息区 ----
-    /** 重绘消息列表（force = 忽略增量判定）。 */
+    /** 重绘消息列表：renderMessages(keepScroll?, forceFull?)；forceFull=true 时跳过轮次增量、整面重建。 */
     renderMessages: (...args: any[]) => void;
     /** 渲染一段 markdown 并**返回 HTML 串**（调用方直接赋给 innerHTML）。 */
     renderMarkdown: (...args: any[]) => string;

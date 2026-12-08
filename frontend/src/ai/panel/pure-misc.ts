@@ -127,10 +127,22 @@ export function appInForeground() {
     return true;
 }
 
+/**
+ * textarea 编辑区自适应高度（用户消息原地编辑）。
+ *
+ * 不能每次都先 `height='auto'` 再量：长文本下 auto 会让布局瞬时变成「内容全高」几千 px，
+ * 浏览器为了保持光标可见会滚掉外层消息区——表现成一打字编辑框就被撑满、继续输入上下抖动
+ * （2026-12-09 报）。只有内容完全可见（scrollHeight ≤ clientHeight）时放开高度才安全：
+ * 那一瞬只会变小，正好用来量出「删短后应该多高」；内容已溢出时 scrollHeight 本身就是
+ * 内容全高，直接按它算，不做多余的放开。
+ */
 export function autoGrowInline(input: any) {
     if (!input) return;
-    input.style.height = 'auto';
-    input.style.height = Math.min(520, Math.max(88, input.scrollHeight || 88)) + 'px';
+    // +1 容差：scrollHeight / clientHeight 都是整数像素，边界上会在 1px 内来回
+    if (!input.clientHeight || input.scrollHeight <= input.clientHeight + 1) input.style.height = 'auto';
+    const next = Math.min(520, Math.max(88, input.scrollHeight || 88)) + 'px';
+    // 高度没变就不写（长文本顶到上限后每次按键都写同一个值也会白排一次版）
+    if (input.style.height !== next) input.style.height = next;
 }
 
 export function patchErrorText(code: any, message: any, detail: any, retryable: any) {

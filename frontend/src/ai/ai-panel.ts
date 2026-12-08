@@ -2354,8 +2354,9 @@ export function createAIPanel(options: AIPanelOptions) {
     function msgHost() {
         return transcriptView.msgHost();
     }
-    function renderMessages(keepScroll?: any) {
-        return transcriptView.renderMessages(keepScroll);
+    // 重绘消息区。forceFull 跳过增量判定（原地编辑那轮 DOM 还挂着编辑器，增量 keep 会留下节点）；其余调用走正常增量。
+    function renderMessages(keepScroll?: any, forceFull?: any) {
+        return transcriptView.renderMessages(keepScroll, forceFull === true);
     }
     // 内容区「支线对话」标签页的渲染入口：宿主给容器，面板用自己的渲染函数画进去。
     // 不调 renderMessages 外壳——那会顺手刷新面板的结构面板与大纲，跟这个会话无关。

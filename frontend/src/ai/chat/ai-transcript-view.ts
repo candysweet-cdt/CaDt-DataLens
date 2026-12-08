@@ -105,7 +105,7 @@ export type AITranscriptViewDeps = {
 export type AITranscriptView = {
     msgHost: () => HostLike;
     renderSessionOf: () => SessionLike | null;
-    renderMessages: (keepScroll?: boolean) => void;
+    renderMessages: (keepScroll?: boolean, forceFull?: boolean) => void;
     renderSideChatInto: (root: HostLike, sessionId: string, keepScroll?: boolean) => boolean;
     /** 面板「上次画的是谁」的游标（配置读盘后用它判断要不要把视图切到真正的当前会话）。 */
     lastRenderedId: () => string;
@@ -141,7 +141,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         deps.updateComposerTakeover();
     }
 
-    function renderMessages(keepScroll?: boolean): void {
+    function renderMessages(keepScroll?: boolean, forceFull?: boolean): void {
         // 首次读盘未完成：此时 sessions 只是占位（老快照 / 一个空会话），任何来源的重绘
         // 都只会画出一个错误会话再被替换。统一压成加载态，读盘结束后 refreshSessionUI 画真内容。
         if (deps.sessionsPending()) {
@@ -150,7 +150,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
             deps.renderSessionsLoading();
             return;
         }
-        renderMessagesInner(keepScroll);
+        renderMessagesInner(keepScroll, forceFull);
         // 全量重绘已完成（或提前进入空态）：恢复原地编辑态。增量路径不会设置它。
         if (pendingInlineRestore) {
             const snap = pendingInlineRestore;
@@ -187,7 +187,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         return true;
     }
 
-    function renderMessagesInner(keepScroll?: boolean): void {
+    function renderMessagesInner(keepScroll?: boolean, forceFull?: boolean): void {
         const host = msgHost();
         if (!host) return;
         const forPanel = !renderTarget;
@@ -207,6 +207,11 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         // 清空退场动画未结束就被别的操作（切会话 / 新消息）触发重绘时撤掉淡出态，
         // 否则新消息会带着 opacity:0 画出来（190ms 后 doClear 才移除，中间会闪一下）
         host.classList.remove('ai-clearing');
+        // forceFull：调用方明确要求这一轮重绘不许走增量（目前只有「原地编辑收口」用它——
+        // 编辑结束时那一轮的 DOM 里还挂着编辑器，增量 keep 会把节点原样留下，编辑器就不退）。
+        // 不用「宿主里有没有 .ai-edit」去猜：编辑中的正常 DOM 也在那里，按 DOM 猜必然要
+        // 在「编辑中」和「已收口」之间二分，而真正可靠的信息只有编辑态生命周期本身。
+        if (forceFull) deps.transcriptIncremental.forget(host);
         // 轮次增量（B2–B5）：同一会话、窗口起点不变时复用已有轮次 DOM；外壳单独增删。
         // 失败 / 不适用时执行器自己清登记，这里继续走下面的全量路径。
         if (!sessionChanged && !deps.sessionsPending() && session && !session._stub &&
