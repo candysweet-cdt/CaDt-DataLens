@@ -54,8 +54,11 @@ const CANDIDATE_LIMIT = 4;
 export const AI_SUGGEST_PROMPT = '根据上面这条回复，直接写出用户接下来最可能输入的那一句话（用户自己的口吻，就好像那句话已经在输入框里）：通常是祈使句，例如「按这个方案实现」「再跑一遍测试」；也可以是用户接着向助手追问的问题，例如「这个方案有什么风险？」。'
     + '如果回复以提问结束（例如「需要我……吗？」），就写用户会怎么回答（例如「按这个方案实现」），不要重复或改写那个问题。'
     + '**只写那句话本身**：不要写「用户会说……」「这是在确认……」「意思是……」这类旁白或解释，不要提到「用户」，也不要用「建议」「答案」开头。'
+    + '同样禁止英文旁白：不要写「The user wants…」「This means…」「The answer is…」这类第三人称描述句——只写那句话本身，不要解释它是什么。'
     + '不要用「需要我」「要不要我」这类助手征询用户的口吻，不要复述回复里的句子。'
-    + '不超过 40 字，不要引号、编号、解释或任何前后缀。';
+    + '**不要输出思考过程，也不要复述这条指令**：「用户问的是……」「我需要预测用户会说什么」「Based on the above reply…」这类分析文字一律不要——只给出最终那一句话。'
+    + '**用对话的主要语言**写那句话：对话是中文就写中文，是英文就写英文，与用户一直在用的语言一致。'
+    + '长度：中文不超过 16 字，其他语言不超过 8 个词；不要引号、编号、解释或任何前后缀。';
 
 export type AINextSuggestionSnapshot = {
     sessionId: string;
@@ -447,7 +450,9 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
      *     （2026-12-08：助手问「需要我按这个方案实现吗？」，模型抄成建议）；
      *  ② 与来源回复**最后一句**（忽略标点空白）完全相同 → 丢弃（那是助手自己的话）；
      *  ③ 旁白 / 元描述 → 丢弃（2026-12-08：「用户说「加吧」或「按这个方案实现」，
-     *     这是在确认要添加联动功能」——模型在解释这条建议是什么，而不是给出那句话）。
+     *     这是在确认要添加联动功能」——模型在解释这条建议是什么，而不是给出那句话）；
+     *  ④ 思考链混进正文 → 丢弃（2026-12-09：默认开思考的模型无视 reasoning_effort=none，
+     *     把整段推理当正文吐出来，必然复述预测指令本身或自报「我在预测」）。
      *
      * **问号、以及「吗 / 呢」结尾一律放行**：用户经常接着追问「这个方案有什么风险？」
      * 「能加个快捷键吗」，那是用户真会发出去的内容。也**不做「与回复相似就丢」**——
@@ -470,8 +475,20 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         if (/^(?:需要我|要我|要不要我|是否要我|需不需要我|我可以|我来|我继续)/.test(text)) return '';
         // ③ 旁白：解释「这句话是什么」而不是给出这句话。
         if (/(?:^|[，,。；;])\s*这(?:是|就|正)在/.test(text)) return '';
-        if (/^(?:用户|对方|你)(?:说|会说|可能|接下来|想|应该)/.test(text)) return '';
+        if (/^(?:用户|对方|你)(?:问|说|会说|可能|接下来|想|应该)/.test(text)) return '';
         if (/^(?:这句话|答案是|输出|回复|你可以说)[：:]?/.test(text)) return '';
+        // ④ 思考链混进正文（2026-12-09 实测，sensenova-6.8-flash）：模型收到
+        // `reasoning_effort=none` 仍照常思考，并把思考当正文输出——
+        // 「用户问的是「根据上面这条回复，直接写出用户接下来最可能输入的那一句话」。我需要预测用户会说什么」。
+        // 这类输出必然**复述预测指令本身**或自报「我在预测」；用户不会这样写自己要说的话。
+        if (/根据上面这条回复|最可能(?:输入|发出)的那一句话|直接写出用户|预测用户(?:接下来|会说什么|想什么)/.test(text)) return '';
+        if (/based on (?:the )?(?:above|previous|last) (?:reply|response|message)|predict(?:ing)? what the user|what the user (?:will|would|might) (?:say|type|ask)/i.test(text)) return '';
+        // 英文旁白（2026-12-09 实测）：模型不写那句话，而是用第三人称描述它——
+        // 「The user wants me to delete the nul file.」真正的用户口吻是第一人称
+        // 「delete the nul file」，不会自称「the user」。命中即丢弃。
+        if (/^the\s+(?:user|other party|assistant)\b/i.test(text)) return '';
+        if (/\b(?:this|that)\s+(?:is|means|confirms?)\b/i.test(text)) return '';
+        if (/^(?:the\s+)?(?:answer|output|response|suggestion)\b[:\s]/i.test(text)) return '';
         // ② 复述：整体等于来源回复的最后一句（且那句是问句时才可能命中，普通句子不会）。
         const flat = (value: any) => String(value || '').replace(/[\s"'“”‘’「」『』。，、；：？！?!.,;:]/g, '');
         const tail = String(assistantText || '').split(/[。！？!?\n]+/).map((part) => part.trim()).filter(Boolean).pop() || '';

@@ -36,6 +36,12 @@ export function generatedTitle(text: any) {
     value = value.replace(/[。．.!！?？,，;；:：]+$/g, '');
     value = value.replace(/\s+/g, ' ').trim();
     if (value.length < 2) return '';
+    // 元文本黑名单（2026-12-09 实测）：默认开思考的模型即使被要求关思考，仍会把思考块的
+    // **标题**当会话标题吐出来——纯文本「Thinking Process」「Thought Process」「Reasoning」
+    // 等，没有 <think> 标签可剥。这些是模型的元描述、不是对话主题，落库只会污染会话列表。
+    // 命中即丢弃，按「未返回有效标题」处理（允许下轮重试）。
+    if (/^(?:thinking|thought|reasoning|reason)(?:\s*process)?$/i.test(value)) return '';
+    if (/^(?:chain[- ]?of[- ]?thought|思考(?:过程|链)?|推理(?:过程)?|思维(?:过程|链)?)$/i.test(value)) return '';
     return value.slice(0, 24);
 }
 

@@ -13,6 +13,8 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
+import {generatedTitle} from '../../src/ai/panel/pure-imports.ts';
+
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const SRC = join(REPO, 'frontend', 'src');
 
@@ -37,9 +39,31 @@ test('标题解析：先剥内联思考块再取首行（部分网关把思维�
     const src = readFileSync(join(SRC, 'ai', 'panel', 'pure-imports.ts'), 'utf8');
     const fn = src.match(/function generatedTitle\([\w\s:]+\) \{[\s\S]*?\n\}/);
     assert.ok(fn, '找到 generatedTitle 函数体');
-    // 成对 <think>...</think> 与只剩闭合标签的泄漏形态都要先剥掉
+    // 成对  与只剩闭合标签的泄漏形态都要先剥掉
     assert.match(fn[0], /<think\(\?:ing\)\?>\[\\s\\S\]\*\?<\\\/think/);
     assert.match(fn[0], /<\\\/think/);
+});
+
+test('标题解析：思考元文本黑名单（模型把思考块标题当会话标题吐出来）', () => {
+    // 2026-12-09 实测：默认开思考的模型即使被要求关思考，仍把思考块的**标题**当正文吐出来——
+    // 纯文本「Thinking Process」，没有 <think> 标签可剥，落库就污染会话列表。这些是模型的
+    // 元描述、不是对话主题，命中即丢弃（返回空 → 按「未返回有效标题」处理，允许下轮重试）。
+    for (const bad of [
+        'Thinking Process',
+        'Thought Process',
+        'Reasoning',
+        'Chain of Thought',
+        '思考过程',
+        '推理过程',
+    ]) {
+        assert.equal(generatedTitle(bad), '', '应丢弃思考元文本：' + bad);
+    }
+    // 真正的会话主题照常保留
+    for (const good of ['收紧审批', 'Fix login bug', '重构解析器']) {
+        assert.equal(generatedTitle(good), good, '应保留：' + good);
+    }
+    // 成对 <tool_call>hinking>...</thinking> 包住的思维链要先剥、再取后面的真标题
+    assert.equal(generatedTitle('<think>先想想叫什么</think>收紧审批'), '收紧审批');
 });
 
 test('sendChat 接线：AISendChat 是 5 参绑定，自动标题必须补齐 tools / retryMax', () => {

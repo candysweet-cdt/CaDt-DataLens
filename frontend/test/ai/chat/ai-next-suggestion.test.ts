@@ -115,6 +115,7 @@ test('自然完成 + 来源可复用：发一次预测，参数受约束', () =>
     assert.equal(last.role, 'user');
     assert.match(last.content, /用户自己的口吻/);
     assert.match(last.content, /追问/, '用户自己的问句必须被允许（不能只许祈使句）');
+    assert.match(last.content, /不要输出思考过程/, '关思考不生效的模型会把思考当正文，指令侧要讲死');
     assert.equal(req.messages[req.messages.length - 2].role, 'assistant');
     assert.equal(req.messages[req.messages.length - 2].content, '函数少了一个返回值');
 });
@@ -438,13 +439,29 @@ test('旁白 / 元描述丢弃：只写那句话本身', () => {
         '这是在确认要添加联动功能',
         '这句话是在同意实现方案',
         '答案是「按这个方案实现」',
+        // 实测（2026-12-09）：英文旁白同样丢弃——模型用第三人称描述那句话，
+        // 「The user wants me to delete the nul file.」而不是给出用户口吻的那句话。
+        'The user wants me to delete the nul file.',
+        'The user wants me to delete the nul file',
+        'This means the user agrees to the plan',
+        'The answer is to implement the plan',
+        // 实测（2026-12-09，sensenova-6.8-flash 无视 reasoning_effort=none）：整段思考混进
+        // 正文，复述了预测指令本身 / 自报「我在预测」——用户不会这样写自己要说的话。
+        '用户问的是「根据上面这条回复，直接写出用户接下来最可能输入的那一句话」。我需要预测用户会说什么',
+        '我需要预测用户会说什么',
+        'Predicting what the user will say next',
+        'Based on the above reply, the user will likely ask to run the tests.',
     ]) {
         const h = makeHarness();
         publishOnce(h, bad);
         assert.equal(h.suggestion.snapshot().showing, '', '应丢弃旁白：' + bad);
     }
-    // 正常的一句话照旧放行
-    for (const good of ['按这个方案实现', '加吧', '这个方案有什么风险？']) {
+    // 正常的一句话照旧放行（含英文祈使句——真正的用户口吻；含「用户」「我需要」开头的
+    // 需求描述——那也可能是用户真会发的内容，不能一刀切）
+    for (const good of [
+        '按这个方案实现', '加吧', '这个方案有什么风险？', 'Delete the nul file', 'Run the tests again',
+        '用户列表加个搜索框', '用户要能看到历史记录', '我需要先看下这个文件',
+    ]) {
         const h = makeHarness();
         publishOnce(h, good);
         assert.equal(h.suggestion.snapshot().showing, good, '应保留：' + good);
