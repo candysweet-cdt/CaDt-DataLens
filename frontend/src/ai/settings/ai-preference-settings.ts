@@ -39,7 +39,7 @@ export type AIPreferenceSettingsDeps = {
     /** 落盘 AI 配置。 */
     saveAIConfig: () => void;
     /** 新建命名对话框；宿主未注入时为 null（调用方回落 window.prompt）。 */
-    showNameDialog: ((options: {title: string; label: string; value?: string; okLabel?: string; onSubmit: (name: string) => void}) => void) | null;
+    showNameDialog: ((options: {title: string; label: string; value?: string; okLabel?: string; multiline?: boolean; onSubmit: (name: string) => void}) => void) | null;
 };
 
 export function createAIPreferenceSettings(ctx: AIPreferenceSettingsDeps, extras: Dict) {
@@ -130,7 +130,7 @@ export function createAIPreferenceSettings(ctx: AIPreferenceSettingsDeps, extras
             return text;
         };
         if (showNameDialog) {
-            showNameDialog({title, label: '偏好内容', value: value || '', okLabel, onSubmit: (raw: string) => onSubmit(validate(raw))});
+            showNameDialog({title, label: '偏好内容', value: value || '', okLabel, multiline: true, onSubmit: (raw: string) => onSubmit(validate(raw))});
             return;
         }
         const raw = window.prompt(String(title || ''), String(value || ''));

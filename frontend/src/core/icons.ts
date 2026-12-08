@@ -199,6 +199,8 @@ const rawIcons: Record<string, string> = {
     'view-render': '<path d="M2.3 12.6c3.2 0 3.9-8 7.1-8 1.9 0 2.3 1.8 4.3 1.8"/><circle cx="2.3" cy="12.6" r="1.3" fill="currentColor" stroke="none"/><circle cx="13.7" cy="6.4" r="1.3" fill="currentColor" stroke="none"/>',
     'view-patch': '<path d="M2.3 3.9h11.4M2.3 8h7.3M2.3 12.1h4.6"/><path d="M11 9.4l2.7 2.7-2.7 2.7"/>',
     'view-split': '<rect x="1.7" y="2.5" width="12.6" height="11" rx="1.1"/><path d="M8 2.9v10.2"/>',
+    // Markdown 即时编辑：圆角方块 + 居中衬线 T（顶横两端下勾），参考 Typora 的 T 图标
+    'view-md-live': '<rect x="1.8" y="1.8" width="12.4" height="12.4" rx="2.4"/><path d="M4.6 5.8V4.9h6.8v0.9M8 4.9v6.4M6.7 11.3h2.6"/>',
     // 插件视图兜底（面板 + 文本行 + 圆点）
     'view-panel': '<rect x="1.7" y="2.5" width="12.6" height="11" rx="1.1"/><path d="M4.8 6.3h6.4M4.8 9.1h3.7"/><circle cx="12.1" cy="10.9" r="1.4" fill="currentColor" stroke="none"/>',
     // 应用页面（活动栏 ab-app-pages 同款 2×2 方格，20 网格按 0.8 缩到 16 网格）

@@ -1,5 +1,7 @@
 // new-file-menu.test.ts —— 右键「新建」菜单定制的纯函数 + 接线守卫。
-// 背景：docs/finished-plans/feature-evaluations-.md §1
+// 背景：docs/finished-plans/feature-evaluations-2026-11-18.md §1
+// 2026-12-09 改版：删自定义模板；「更多」二级顺序显式化（moreOrder）；
+// 拖动排序区域感知（拖到哪个区域就加入哪个区域）。
 
 import {readImpls} from '../_helpers/src-read.ts';
 import test from 'node:test';
@@ -9,10 +11,9 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readAllStyles} from '../_helpers/css.ts';
 import {
-    BUILTIN_FILE_TYPES, DEFAULT_ORDER, MAX_CUSTOM, SPECIAL_IDS,
-    defaultNewFileMenu, moveMenuItem, normalizeNewFileMenu, promoteMenuItem,
-    removeCustomTemplate, reorderMenuItem, resolveNewFileMenu, setMenuItemHidden,
-    upsertCustomTemplate, validateCustomTemplate,
+    BUILTIN_FILE_TYPES, DEFAULT_MORE_ORDER, DEFAULT_ORDER, SPECIAL_IDS,
+    defaultNewFileMenu, normalizeNewFileMenu, reorderMenuItem,
+    resolveNewFileMenu, setMenuItemHidden,
 } from '../../src/explorer/new-file-menu.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -23,9 +24,10 @@ test('缺省配置 = 当前内置顺序与全集（零迁移）', () => {
     assert.deepEqual(normalizeNewFileMenu(undefined), defaultNewFileMenu());
     const {top, more} = resolveNewFileMenu(undefined);
     assert.deepEqual(top.map((item) => item.id), DEFAULT_ORDER);
-    assert.equal(more.length, 15);
+    assert.deepEqual(more.map((item) => item.id), DEFAULT_MORE_ORDER);
     assert.deepEqual(top.slice(0, 3).map((item) => item.id), SPECIAL_IDS);
     assert.equal(BUILTIN_FILE_TYPES.length, 25);
+    assert.equal(DEFAULT_MORE_ORDER.length, 15);
 });
 
 test('hidden 真正消失；order 之外的内置类型收进「更多」', () => {
@@ -38,35 +40,66 @@ test('hidden 真正消失；order 之外的内置类型收进「更多」', () =
     assert.ok(more.some((item) => item.id === 'type.ts'));
 });
 
-test('上移 / 下移改变一级顺序；「更多」条目可提升为一级', () => {
-    const original = defaultNewFileMenu();
-    const moved = moveMenuItem(original, 'type.md', 1);
-    assert.equal(moved.order.indexOf('type.md'), original.order.indexOf('type.txt'));
-    assert.equal(original.order.indexOf('type.md'), DEFAULT_ORDER.indexOf('type.md'), '不能改入参');
-    assert.ok(!resolveNewFileMenu(moved).top.some((item) => item.id === 'type.ts'));
-    const promoted = promoteMenuItem(moved, 'type.ts');
-    assert.ok(resolveNewFileMenu(promoted).top.some((item) => item.id === 'type.ts'));
+test('moreOrder 显式化「更多」顺序；缺省按注册表 group 补全', () => {
+    // 缺 moreOrder → 归一化时按 DEFAULT_MORE_ORDER 补全
+    const legacy = {order: [...DEFAULT_ORDER], hidden: []};
+    const normalized = normalizeNewFileMenu(legacy);
+    assert.deepEqual(normalized.moreOrder, DEFAULT_MORE_ORDER);
+
+    // 显式 moreOrder 调序 → resolveNewFileMenu 按它输出
+    const reordered = normalizeNewFileMenu({
+        order: [...DEFAULT_ORDER],
+        moreOrder: ['type.ts', 'type.html', ...DEFAULT_MORE_ORDER.filter((id) => id !== 'type.ts' && id !== 'type.html')],
+        hidden: [],
+    });
+    const {more} = resolveNewFileMenu(reordered);
+    assert.deepEqual(more.slice(0, 2).map((item) => item.id), ['type.ts', 'type.html']);
+
+    // moreOrder 里的未知 id / 与 order 重复的 id 被丢弃
+    const dirty = normalizeNewFileMenu({
+        order: [...DEFAULT_ORDER],
+        moreOrder: ['ghost', 'type.ts', 'type.md'],
+        hidden: [],
+    });
+    assert.ok(!dirty.moreOrder.includes('ghost'), '未知 id 丢弃');
+    assert.ok(!dirty.moreOrder.includes('type.md'), '已在 order 的 id 不进 moreOrder');
+    assert.ok(dirty.moreOrder.includes('type.ts'));
 });
 
-test('拖拽排序：before / after 落点正确，且能提升「更多」条目', () => {
+test('拖拽排序：区域感知 —— 目标在一级就加入 order，目标在「更多」就加入 moreOrder', () => {
     const base = defaultNewFileMenu();
+
+    // 一级区域内排序
     const toBefore = reorderMenuItem(base, 'type.vue', 'type.md', false);
     assert.deepEqual(toBefore.order.slice(3, 5), ['type.vue', 'type.md']);
-    const toAfter = reorderMenuItem(base, 'type.vue', 'type.txt', true);
-    assert.deepEqual(toAfter.order.slice(3, 6), ['type.md', 'type.txt', 'type.vue']);
     assert.equal(base.order.indexOf('type.vue'), 12, '不能改入参');
 
-    // 拖动项在「更多」二级 → 提升进一级
+    // 「更多」区域内排序：改 moreOrder，不动 order
+    const moreReorder = reorderMenuItem(base, 'type.html', 'type.ts', false);
+    assert.deepEqual(moreReorder.moreOrder.slice(0, 2), ['type.html', 'type.ts']);
+    assert.deepEqual(moreReorder.order, base.order, '一级顺序不变');
+
+    // 拖动项在「更多」→ 目标在一级：提升进 order，并从 moreOrder 移除
     const promoted = reorderMenuItem(base, 'type.ts', 'type.go', false);
+    assert.ok(promoted.order.includes('type.ts'));
+    assert.ok(!promoted.moreOrder.includes('type.ts'));
     assert.ok(resolveNewFileMenu(promoted).top.some((item) => item.id === 'type.ts'));
 
-    // 目标是「更多」二级 → 落到一级末尾（即一级与二级之间），不吞掉其它条目
-    const ontoMore = reorderMenuItem(base, 'type.md', 'type.ts', false);
-    assert.equal(ontoMore.order[ontoMore.order.length - 1], 'type.md');
-    assert.equal(ontoMore.order.length, base.order.length);
+    // 拖动项在一级 → 目标在「更多」：降级进 moreOrder，并从 order 移除
+    const demoted = reorderMenuItem(base, 'type.md', 'type.ts', false);
+    assert.ok(!demoted.order.includes('type.md'));
+    assert.ok(demoted.moreOrder.includes('type.md'));
+    assert.ok(!resolveNewFileMenu(demoted).top.some((item) => item.id === 'type.md'));
+    assert.ok(resolveNewFileMenu(demoted).more.some((item) => item.id === 'type.md'));
 
-    assert.equal(reorderMenuItem(base, '', 'type.md', false).order.length, base.order.length);
+    // 结构项可被拖到「更多」降级（不禁止，用户自己负责）
+    const scratchDown = reorderMenuItem(base, 'scratch', 'type.ts', true);
+    assert.ok(!scratchDown.order.includes('scratch'));
+    assert.ok(scratchDown.moreOrder.includes('scratch'));
+
+    // 非法落点：同一条目 / 未知 id / 空目标 → 原样返回
     assert.equal(reorderMenuItem(base, 'type.md', 'type.md', false).order.length, base.order.length);
+    assert.equal(reorderMenuItem(base, '', 'type.md', false).order.length, base.order.length);
     assert.equal(reorderMenuItem(base, 'type.md', 'ghost', false).order.length, base.order.length);
 });
 
@@ -77,52 +110,18 @@ test('显示 / 隐藏可逆', () => {
     assert.ok(resolveNewFileMenu(shown).top.some((item) => item.id === 'type.md'));
 });
 
-test('模板校验：空名 / 无扩展名拒绝；非法路径字符剔除；内容限长', () => {
-    assert.equal(validateCustomTemplate({label: '', name: 'a.vue'}).ok, false);
-    assert.equal(validateCustomTemplate({label: 'A', name: 'abc'}).ok, false);
-    const checked = validateCustomTemplate({label: ' 组件 ', name: '..\\新建组件?.vue', content: 'x'.repeat(5000)});
-    assert.equal(checked.ok, true);
-    assert.equal(checked.value.label, '组件');
-    assert.equal(checked.value.name, '..新建组件.vue');
-    assert.equal(checked.value.content.length, 4096);
-});
-
-test('模板增 / 改 / 删：新建落在「新建」一级，携带初始内容；撤销不残留', () => {
-    const added = upsertCustomTemplate(defaultNewFileMenu(),
-        {label: 'Vue 组件', name: '新建组件.vue', content: '<template></template>'}, undefined);
-    assert.equal(added.ok, true);
-    const id = added.config.custom[0].id;
-    assert.ok(resolveNewFileMenu(added.config).top.some((item) => item.id === id && item.content === '<template></template>'));
-    const edited = upsertCustomTemplate(added.config,
-        {label: 'Vue3 组件', name: '新建组件.vue', content: '<script setup></script>'}, id);
-    assert.equal(edited.config.custom[0].label, 'Vue3 组件');
-    const removed = removeCustomTemplate(edited.config, id);
-    assert.equal(removed.custom.length, 0);
-    assert.ok(!removed.order.includes(id));
-    assert.ok(!resolveNewFileMenu(removed).top.some((item) => item.id === id));
-});
-
-test('模板数量有上限', () => {
-    let config = defaultNewFileMenu();
-    for (let i = 0; i < MAX_CUSTOM; i += 1) {
-        config = upsertCustomTemplate(config, {label: 'T' + i, name: 't' + i + '.txt', content: ''}, undefined).config;
-    }
-    const overflow = upsertCustomTemplate(config, {label: 'T', name: 't.txt', content: ''}, undefined);
-    assert.equal(overflow.ok, false);
-});
-
 test('损坏配置不 throw，回退到可用菜单', () => {
-    for (const bad of [null, 42, 'oops', [], {order: 'not-array', hidden: {}, custom: 'x'},
-        {order: ['type.md', 'type.md', 'ghost'], hidden: ['ghost'], custom: [{}, null, {label: 'x'}]}]) {
+    for (const bad of [null, 42, 'oops', [], {order: 'not-array', hidden: {}, moreOrder: 'x'},
+        {order: ['type.md', 'type.md', 'ghost'], hidden: ['ghost'], moreOrder: ['type.md', 'ghost']}]) {
         const config = normalizeNewFileMenu(bad);
-        assert.ok(Array.isArray(config.order) && Array.isArray(config.hidden) && Array.isArray(config.custom));
+        assert.ok(Array.isArray(config.order) && Array.isArray(config.hidden) && Array.isArray(config.moreOrder));
         assert.ok(SPECIAL_IDS.every((id) => config.order.includes(id)), '结构项不能丢');
         assert.ok(resolveNewFileMenu(bad).top.length > 0, '菜单不能变空');
     }
 });
 
-test('接线：main.js 从注册表派生旧表并归一化 settings', () => {
-    // 归一化自 起在 settings/settings-normalize.ts（main.ts 只注入 normalizeNewFileMenu）
+test('接线：main.ts 从注册表派生旧表并归一化 settings', () => {
+    // 归一化自 2026-12 起在 settings/settings-normalize.ts（main.ts 只注入 normalizeNewFileMenu）
     const main = readImpls(['main', 'settings-normalize']) + src('core/format-settings.ts') + src('explorer/new-file-menu.ts');
     assert.match(main, /from '\.\/explorer\/new-file-menu\.ts'/);
     assert.match(main, /BUILTIN_FILE_TYPES\.filter\(\(t\) => t\.group === 'top'\)/);
@@ -130,12 +129,11 @@ test('接线：main.js 从注册表派生旧表并归一化 settings', () => {
     assert.match(main, /newFileMenu: deps\.defaultNewFileMenu\(\)/);
 });
 
-test('接线：explorer-ops 按配置合成菜单，保留只读判定并写模板正文', () => {
+test('接线：explorer-ops 按配置合成菜单，保留只读判定', () => {
     const ops = src('explorer/explorer-ops.ts');
     assert.match(ops, /resolveNewFileMenu\(deps\.settings && deps\.settings\.newFileMenu\)/);
     assert.match(ops, /fileTypeMenuItem\(entry, createType\)/);
     assert.match(ops, /disabled: readOnly/);
-    assert.match(ops, /deps\.backend\.SaveFile\(target, body/);
     assert.match(ops, /label: '配置菜单…'/);
     assert.match(ops, /openSettings\('new-file-menu'\)/);
 });
@@ -150,11 +148,14 @@ test('接线：设置页有独立「菜单管理」页、容器与渲染入口�
     const pane = src('settings/panes/settings-pane-new-file-menu.ts');
     assert.match(pane, /from '(?:\.\.\/)+core\/ui\/form-controls\.ts'/);
     assert.match(pane, /createSwitch\(/);
-    assert.match(pane, /createTextarea\(/);
+    assert.match(pane, /createSelect\(/);
+    // 自定义模板已删：面板不再出现模板编辑 / 添加模板入口
+    assert.doesNotMatch(pane, /createTextarea\(/);
+    assert.doesNotMatch(pane, /添加模板/);
     assert.doesNotMatch(pane, /document\.createElement\('input'\)/);
 });
 
-test('接线：拖拽排序走通用内核（手柄 + 意图消费），上下移保留', () => {
+test('接线：拖拽排序走通用内核（手柄 + 意图消费），区域感知', () => {
     const pane = src('settings/panes/settings-pane-new-file-menu.ts');
     assert.match(pane, /iconSvg\('grip', 12\)/);
     assert.doesNotMatch(pane, /handle\.draggable = true/, 'draggable 由 core/drag-reorder 统一设置');
@@ -163,11 +164,12 @@ test('接线：拖拽排序走通用内核（手柄 + 意图消费），上下�
     assert.match(pane, /handleSelector: '\.nfm-drag'/);
     assert.match(pane, /reorderMenuItem\(currentConfig\(\), draggedId, targetId, !before\)/);
     assert.match(pane, /mountReorder\(card\)/);
-    assert.match(pane, /moveMenuItem\(config, row\.id, -1\)/);
-    assert.match(pane, /moveMenuItem\(config, row\.id, 1\)/);
+    // 「更多」子菜单折叠 + 层级缩进（不画竖线）
+    assert.match(pane, /moreCollapsed/);
+    assert.match(pane, /iconSvg\('chevron-down', 12\)/);
     const css = readAllStyles();
     assert.match(css, /\.set-row\.nfm-row \{ transition: transform/);
-    assert.match(css, /\.drag-reorder-src \{ opacity: 0; \}/);
-    assert.match(css, /\[data-drag-mode="line"\] \.drag-reorder-src \{ opacity: 0\.35; \}/);
+    assert.match(css, /\.nfm-more-row \{ padding-left: 24px; \}/);
+    assert.match(css, /\.nfm-chev\.collapsed svg \{ transform: rotate\(-90deg\); \}/);
     assert.equal(/drop-gap/.test(css), false);
 });

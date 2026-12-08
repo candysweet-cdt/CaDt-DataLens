@@ -2424,6 +2424,32 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 .nfm-drag:hover { color: var(--text); opacity: 1; }
 .nfm-drag:active { cursor: grabbing; }
 .nfm-drag svg { display: block; pointer-events: none; }
+/* 菜单管理：顶部选择器 + 恢复默认 一行 */
+.nfm-bar { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+/* 「更多」子菜单整块：标题行 + 缩进的子条目列表 */
+.nfm-more-section { display: flex; flex-direction: column; }
+.nfm-more-head { font-weight: 600; }
+.nfm-chev {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    margin-right: 2px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 0;
+    border-radius: var(--r-sm);
+}
+.nfm-chev:hover { color: var(--text); background: var(--panel); }
+.nfm-chev svg { display: block; transition: transform var(--dur-1) var(--ease-out); }
+.nfm-chev.collapsed svg { transform: rotate(-90deg); }
+/* 子条目：缩进表达层级，不再画竖线 */
+.nfm-more-row { padding-left: 24px; }
+.nfm-more-list.hidden { display: none; }
 /* 说明文字里的换行（请求体模板的正误示例）要按行读，别压成一行 */
 .set-desc.gen-desc-preline { white-space: pre-line; }
 /* 弹窗里块级行（多行输入独占一行）与普通行共用同一条分隔线，否则 textarea 那块上下断开 */
@@ -2921,6 +2947,9 @@ textarea.dlg-input:focus {
 .set-row-top > input[type="text"],
 .set-row-top > input:not([type]) { display: block; width: 100%; }
 .settings-content textarea.ai-settings-textarea { min-height: 96px; font-family: var(--editor-font-family); font-size: var(--fs-12); line-height: 1.6; }
+/* 命名对话框的多行模式（偏好正文这类长文本）：静态 textarea 加 .dlg-name-multiline。
+   Enter 换行不提交、Ctrl+Enter 提交、打开时不抢焦点（settings-dialogs.ts）。 */
+textarea.dlg-name-multiline { resize: vertical; min-height: 110px; }
 .settings-content input.run-template-input { height: 30px; padding: 4px 10px; font-family: 'JetBrains Mono', Consolas, monospace; font-size: var(--fs-12); }
 
 /* ===== MCP 服务器设置（ai-mcp-settings.js）===== */

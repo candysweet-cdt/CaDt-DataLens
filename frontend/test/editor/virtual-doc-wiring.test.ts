@@ -73,7 +73,7 @@ function sliceObjectLiteral(text, signature) {
 }
 
 const createEditorBody = sliceTopFunction(groupsSrc, 'function createDocEditor(doc: any) {');
-const closeDocBody = sliceTopFunction(groupsSrc, 'function closeDocNow(doc: any, remember: any = true) {');
+const closeDocBody = sliceTopFunction(groupsSrc, 'function closeDocNow(doc: any, remember: any = true, opts: any = undefined) {');
 const buildTabBody = sliceTopFunction(groupsSrc, 'function buildGroupTab(g: any, doc: any, strip: any) {');
 const viewDispatchBody = sliceObjectLiteral(groupsSrc, 'const VIRTUAL_TAB_VIEWS = {');
 const viewOptionsBody = sliceTopFunction(writingSrc, 'function viewOptionsFor(fmt: any, doc: any) {');

@@ -66,6 +66,8 @@ interface AIShowNameDialogOptions {
     value?: string;
     placeholder?: string;
     okLabel?: string;
+    /** 多行模式（偏好正文这类长文本）：Enter 换行不提交，打开时不抢焦点。 */
+    multiline?: boolean;
     onSubmit?: (name: string) => void;
 }
 

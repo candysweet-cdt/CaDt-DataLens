@@ -848,6 +848,7 @@ function refreshTabStripSpacers() {
 // 视图模式图标：局部键 → 注册表键（14 网格散落 SVG 已按 16 网格重画收编 core/icons.js，
 // 尺寸由 .tb-view svg 的 CSS 规则统一 14px；sql/code/text/preview/image 与 database/code/
 // doc/image 同形复用，不另立键）
+// 注意：本表是遗留副本，实际生效的一份在 engine/editor-util.ts:26（viewIconFor 读那张）。
 const VIEW_ICONS = {
     tree: 'view-tree',
     table: 'view-table',

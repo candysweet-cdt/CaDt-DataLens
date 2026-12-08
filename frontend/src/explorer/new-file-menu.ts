@@ -6,17 +6,11 @@
 //
 // 语义约定：
 //   - order 是一级条目的**显式顺序**（含 file.dialog / scratch / dir.dialog 三个结构项）。
-//   - 内置类型/id 若不在 order 里 → 收进「更多」二级（默认 15 项就是这样），不是被隐藏。
+//   - moreOrder 是「更多」二级的**显式顺序**；两个列表都没出现的内置类型按注册表 group 缺省归属。
 //   - hidden 才是「不出现」；未知 id 一律丢弃，不 throw。
-//   - 自定义模板在 order 里就是一级，不在就进「更多」；新建时 UI 会把它追加进 order。
 
 import {fileIconSpec} from '../core/fileicons.ts';
 import {normalizeScratchExt} from '../core/scratch.ts';
-
-export const CUSTOM_LABEL_LIMIT = 40;
-export const CUSTOM_NAME_LIMIT = 80;
-export const CUSTOM_CONTENT_LIMIT = 4096;
-export const MAX_CUSTOM = 30;
 
 export const SPECIAL_IDS = ['file.dialog', 'scratch', 'dir.dialog'];
 export const SPECIAL_LABELS: Record<string, string> = {
@@ -55,53 +49,16 @@ export const BUILTIN_FILE_TYPES = [
 ];
 
 export const DEFAULT_ORDER = [...SPECIAL_IDS, ...BUILTIN_FILE_TYPES.filter((t: any) => t.group === 'top').map((t: any) => t.id)];
+export const DEFAULT_MORE_ORDER = BUILTIN_FILE_TYPES.filter((t: any) => t.group === 'more').map((t: any) => t.id);
 
 export function defaultNewFileMenu() {
-    return {order: [...DEFAULT_ORDER], hidden: [], custom: []};
-}
-
-function clampText(value: any, limit: any) {
-    return String(value == null ? '' : value).normalize('NFC').trim().slice(0, limit);
-}
-
-// validateCustomTemplate：设置页「添加模板」的输入校验（单一来源，UI 与归一化共用）。
-// 返回 {ok, error, value}，value 是已净化的 {label, name, content}。
-export function validateCustomTemplate(raw: any) {
-    const label = clampText(raw && raw.label, CUSTOM_LABEL_LIMIT);
-    if (!label) return {ok: false, error: '请填写显示名称', value: null};
-    let name = clampText(raw && raw.name, CUSTOM_NAME_LIMIT).replace(/[\\/:*?"<>|]/g, '');
-    if (!name) return {ok: false, error: '请填写文件名', value: null};
-    if (!name.includes('.')) return {ok: false, error: '文件名需要带扩展名（如 .vue）', value: null};
-    if (/\.$/.test(name)) return {ok: false, error: '扩展名不能为空', value: null};
-    const content = String(raw && raw.content != null ? raw.content : '').slice(0, CUSTOM_CONTENT_LIMIT);
-    return {ok: true, error: '', value: {label, name, content}};
-}
-
-function normalizeCustom(raw: any) {
-    if (!Array.isArray(raw)) return [];
-    const used = new Set();
-    const out: any[] = [];
-    for (const item of raw.slice(0, MAX_CUSTOM)) {
-        if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-        const checked = validateCustomTemplate(item);
-        if (!checked.ok) continue;
-        let id = String(item.id || '');
-        if (!/^c[A-Za-z0-9_-]{1,32}$/.test(id) || used.has(id)) {
-            let n = out.length + 1;
-            while (used.has('c' + n)) n += 1;
-            id = 'c' + n;
-        }
-        used.add(id);
-        out.push({id, ...checked.value});
-    }
-    return out;
+    return {order: [...DEFAULT_ORDER], moreOrder: [...DEFAULT_MORE_ORDER], hidden: []};
 }
 
 // normalizeNewFileMenu：损坏配置回退默认，绝不 throw。未知 id 与重复 id 直接丢弃。
 export function normalizeNewFileMenu(raw: any) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaultNewFileMenu();
-    const custom = normalizeCustom(raw.custom);
-    const known = new Set([...SPECIAL_IDS, ...BUILTIN_FILE_TYPES.map((t: any) => t.id), ...custom.map((c: any) => c.id)]);
+    const known = new Set([...SPECIAL_IDS, ...BUILTIN_FILE_TYPES.map((t: any) => t.id)]);
     const hidden = Array.isArray(raw.hidden)
         ? [...new Set(raw.hidden.filter((id: any) => typeof id === 'string' && known.has(id)))]
         : [];
@@ -112,25 +69,36 @@ export function normalizeNewFileMenu(raw: any) {
             order.push(id);
         }
     }
-    // 结构项与自定义项即便不在 order 里也要有落点（否则用户再也找不到它）；
+    // 结构项即便不在 order 里也要有落点（否则用户再也找不到它）；
     // 内置类型不在 order 里是有意义的 —— 表示收进「更多」。
     // 反序遍历 + unshift，保证三个结构项即便全缺失也按 file.dialog / scratch / dir.dialog 归位
     for (const id of [...SPECIAL_IDS].reverse()) {
         if (!hidden.includes(id) && !order.includes(id)) order.unshift(id);
     }
-    for (const item of custom) {
-        if (!hidden.includes(item.id) && !order.includes(item.id)) order.push(item.id);
+    // moreOrder：显式化「更多」二级顺序；只保留已知且不在 order 的 id
+    const moreOrder: any[] = [];
+    if (Array.isArray(raw.moreOrder)) {
+        for (const id of raw.moreOrder) {
+            if (typeof id !== 'string' || !known.has(id) || order.includes(id) || moreOrder.includes(id)) continue;
+            moreOrder.push(id);
+        }
     }
-    return {order, hidden, custom};
+    // 补全：内置类型不在 order 也不在 moreOrder → 按 DEFAULT_MORE_ORDER 顺序追加
+    // （已在 order 的不补：它属于一级，不该同时出现在「更多」）
+    for (const id of DEFAULT_MORE_ORDER) {
+        if (!order.includes(id) && !moreOrder.includes(id)) moreOrder.push(id);
+    }
+    return {order, moreOrder, hidden};
 }
 
 // resolveNewFileMenu：配置 → 一级 / 「更多」二级条目。两组共用同一份注册表。
+// 「更多」顺序由 moreOrder 显式决定（不再是无序兜底桶）。
 export function resolveNewFileMenu(raw: any) {
     const config = normalizeNewFileMenu(raw);
     const hidden = new Set(config.hidden);
     const ordered = new Set(config.order);
     const byId = new Map();
-    for (const type of [...BUILTIN_FILE_TYPES, ...config.custom]) byId.set(type.id, type);
+    for (const type of BUILTIN_FILE_TYPES) byId.set(type.id, type);
 
     const typeEntry = (type: any) => ({
         id: type.id, kind: 'type', label: type.label, name: type.name, content: type.content || '',
@@ -146,14 +114,15 @@ export function resolveNewFileMenu(raw: any) {
         if (type) top.push(typeEntry(type));
     }
     const more: any[] = [];
-    for (const type of [...BUILTIN_FILE_TYPES, ...config.custom]) {
-        if (hidden.has(type.id) || ordered.has(type.id)) continue;
-        more.push(typeEntry(type));
+    for (const id of config.moreOrder) {
+        if (hidden.has(id) || ordered.has(id)) continue;
+        const type = byId.get(id);
+        if (type) more.push(typeEntry(type));
     }
     return {top, more, config};
 }
 
-// 以下四个函数供设置页使用：全部「输入旧配置 → 输出新配置」，不修改入参。
+// 以下函数供设置页使用：全部「输入旧配置 → 输出新配置」，不修改入参。
 
 export function setMenuItemHidden(config: any, id: any, hidden: any) {
     const next = normalizeNewFileMenu(config);
@@ -164,73 +133,33 @@ export function setMenuItemHidden(config: any, id: any, hidden: any) {
     return next;
 }
 
-// moveMenuItem：上移/下移。原本在「更多」二级的条目第一次移动会先提升进 order。
-export function moveMenuItem(config: any, id: any, delta: any) {
-    const next = normalizeNewFileMenu(config);
-    const index = next.order.indexOf(id);
-    if (index < 0) return next;
-    const target = index + (delta < 0 ? -1 : 1);
-    if (target < 0 || target >= next.order.length) return next;
-    [next.order[index], next.order[target]] = [next.order[target], next.order[index]];
-    return next;
-}
-
-export function promoteMenuItem(config: any, id: any) {
-    const next = normalizeNewFileMenu(config);
-    const index = next.order.indexOf(id);
-    if (index >= 0) return next;
-    next.order.push(id);
-    return next;
-}
-
-// reorderMenuItem：拖拽排序（对齐排队消息 reorderQueueItem 的语义）。
-// 把 draggedId 挪到 targetId 之前 / 之后。拖动项若在「更多」二级（不在 order），
-// 这一步会顺带把它提升进一级；目标在「更多」时落到 order 末尾，即插在一级与二级之间。
+// reorderMenuItem：拖拽排序（区域感知）。
+// 目标条目在哪个区域（order 一级 / moreOrder「更多」），拖动项就加入哪个区域：
+//   - 目标在 order → 拖动项插到它前/后，并从 moreOrder 移除（若是「更多」条目则提升进一级）。
+//   - 目标在 moreOrder → 拖动项插到它前/后，并从 order 移除（若是一级条目则降级进「更多」）。
+// 未知 id / 同一条目 / 缺目标一律原样返回。
 export function reorderMenuItem(config: any, draggedId: any, targetId: any, after: any) {
     const next = normalizeNewFileMenu(config);
     if (!draggedId || !targetId || draggedId === targetId) return next;
-    const known = new Set([...SPECIAL_IDS, ...BUILTIN_FILE_TYPES.map((t: any) => t.id), ...next.custom.map((c: any) => c.id)]);
+    const known = new Set([...SPECIAL_IDS, ...BUILTIN_FILE_TYPES.map((t: any) => t.id)]);
     if (!known.has(draggedId) || !known.has(targetId)) return next;
-    const order = next.order.filter((id: any) => id !== draggedId);
-    let to = order.indexOf(targetId);
-    if (to < 0) {
-        order.push(draggedId);
+    const inOrder = next.order.includes(targetId);
+    const inMore = next.moreOrder.includes(targetId);
+    if (!inOrder && !inMore) return next;
+    const from = inOrder ? 'order' : 'moreOrder';
+    const to = inOrder ? 'order' : 'moreOrder';
+    // 先从两个区都移除拖动项：跨区拖动（提升 / 降级）时不能残留在原区
+    const list = next[to].filter((id: any) => id !== draggedId);
+    let i = list.indexOf(targetId);
+    if (i < 0) {
+        list.push(draggedId);
     } else {
-        if (after) to += 1;
-        order.splice(to, 0, draggedId);
+        if (after) i += 1;
+        list.splice(i, 0, draggedId);
     }
-    return {...next, order};
-}
-
-export function upsertCustomTemplate(config: any, template: any, id: any) {
-    const next = normalizeNewFileMenu(config);
-    const checked = validateCustomTemplate(template);
-    if (!checked.ok) return {ok: false, error: checked.error, config: next};
-    if (next.custom.length >= MAX_CUSTOM && !id) {
-        return {ok: false, error: '自定义模板最多 ' + MAX_CUSTOM + ' 个', config: next};
-    }
-    const existing = id ? next.custom.find((item: any) => item.id === id) : null;
-    if (id && !existing) return {ok: false, error: '模板不存在', config: next};
-    if (existing) {
-        Object.assign(existing, checked.value);
-    } else {
-        let nextId = 'c1';
-        let n = 1;
-        while (next.custom.some((item: any) => item.id === nextId)) {
-            n += 1;
-            nextId = 'c' + n;
-        }
-        next.custom.push({id: nextId, ...checked.value});
-        next.order.push(nextId); // 新模板默认出现在「新建」一级，不埋进「更多」
-    }
-    return {ok: true, error: '', config: normalizeNewFileMenu(next)};
-}
-
-export function removeCustomTemplate(config: any, id: any) {
-    const next = normalizeNewFileMenu(config);
-    next.custom = next.custom.filter((item: any) => item.id !== id);
-    next.order = next.order.filter((item: any) => item !== id);
-    next.hidden = next.hidden.filter((item: any) => item !== id);
+    next[to] = list;
+    const other = to === 'order' ? 'moreOrder' : 'order';
+    next[other] = next[other].filter((id: any) => id !== draggedId);
     return next;
 }
 

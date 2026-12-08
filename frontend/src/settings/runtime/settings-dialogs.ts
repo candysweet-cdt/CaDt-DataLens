@@ -24,7 +24,7 @@ type SettingsDialogsEls = {
     conflictCancel: HTMLButtonElement;
     nameTitle: HTMLElement;
     nameLabel: HTMLElement;
-    nameInput: HTMLInputElement;
+    nameInput: HTMLTextAreaElement;
     nameError: HTMLElement;
     nameOk: HTMLButtonElement;
 };
@@ -42,6 +42,11 @@ type NameDialogOptions = {
     okLabel?: string;
     onSubmit?: (value: string) => unknown;
     selectStem?: boolean;
+    /**
+     * 多行模式（偏好正文这类长文本）：打开时不抢焦点，Enter 换行不提交，
+     * 提交走 Ctrl+Enter 或点「保存」按钮。单字段模式下才生效。
+     */
+    multiline?: boolean;
     // 多字段模式（如浏览器视口的宽 / 高）：给了就按字段建多个输入框，
     // 提交值以「×」连接成一个字符串，单字段模式下这些选项完全不用。
     fields?: NameDialogField[];
@@ -213,6 +218,7 @@ let nameBusy = false;
 let nameFieldsBox: HTMLElement | null = null;
 let nameFieldControls: HTMLInputElement[] = [];
 let nameFieldsActive = false;
+let nameMultiline = false;
 
 function ensureNameFieldsBox(): HTMLElement {
     if (nameFieldsBox) return nameFieldsBox;
@@ -259,12 +265,14 @@ function openNameDialog(options?: NameDialogOptions | null) {
     const opts =  (options || {}) as (NameDialogOptions);
     const fields = Array.isArray(opts.fields) ? opts.fields.filter(Boolean) : [];
     nameFieldsActive = fields.length > 0;
+    nameMultiline = !!opts.multiline && !nameFieldsActive;
     deps.elsDialogs.nameTitle.textContent = opts.title || '名称';
     deps.elsDialogs.nameLabel.textContent = opts.label || '名称';
     deps.elsDialogs.nameLabel.classList.toggle('hidden', nameFieldsActive);
     deps.elsDialogs.nameInput.value = opts.value || '';
     deps.elsDialogs.nameInput.placeholder = opts.placeholder || '';
     deps.elsDialogs.nameInput.classList.toggle('hidden', nameFieldsActive);
+    deps.elsDialogs.nameInput.classList.toggle('dlg-name-multiline', nameMultiline);
     if (nameFieldsActive) {
         renderNameFields(fields);
         ensureNameFieldsBox().classList.remove('hidden');
@@ -288,6 +296,8 @@ function openNameDialog(options?: NameDialogOptions | null) {
             return;
         }
         const input = deps.elsDialogs.nameInput;
+        // 多行模式（偏好正文）不抢焦点：打开时停在背后，由用户点进正文再编辑。
+        if (nameMultiline) return;
         input.focus();
         const dot = input.value.lastIndexOf('.');
         if (opts.selectStem && dot > 0) input.setSelectionRange(0, dot);
@@ -324,6 +334,14 @@ async function submitNameDialog() {
 deps.elsDialogs.nameOk.addEventListener('click', submitNameDialog);
 ( (document.getElementById('btn-name-cancel')) as (HTMLElement)).addEventListener('click', closeTopDialog);
 deps.elsDialogs.nameInput.addEventListener('keydown', (e) => {
+    // 多行模式（偏好正文）：Enter 换行不提交，Ctrl+Enter 才提交。
+    if (nameMultiline) {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            submitNameDialog();
+        }
+        return;
+    }
     if (e.key === 'Enter') {
         e.preventDefault();
         submitNameDialog();

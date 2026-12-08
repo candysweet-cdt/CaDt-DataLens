@@ -30,7 +30,7 @@ const VIEW_ICONS: Record<string, string> = {
     code: 'code',
     text: 'doc',
     preview: 'image',
-    'md-live': 'doc',
+    'md-live': 'view-md-live',
     image: 'image',
     binary: 'view-binary',
     video: 'view-video',
