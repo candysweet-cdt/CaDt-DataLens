@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {AI_BUILTIN_SKILLS, aiCtxBannerShow, aiCtxBannerState, aiEstimateToolsTokens, aiFindAttachedImageByRef, aiFormatBytes, aiFormatDuration, aiFormatIsoOffset, aiFormatLiveDuration, aiImageExt, aiImageFromSrc, aiImageSrc, aiIsContextOverflowError, aiLocalTimeZone, aiMsgActionsStepMode, aiScopeOf, APPROVAL_LOST_TEXT, ASK_LOST_TEXT, ENV_ASK_LOST_TEXT, TOOL_INTERRUPTED_TEXT} from '../../../src/ai/core/ai-constants.ts';
+import {AI_BUILTIN_SKILLS, aiCtxBannerShow, aiCtxBannerState, aiEstimateToolsTokens, aiFindAttachedImageByRef, aiFormatBytes, aiFormatDuration, aiFormatIsoOffset, aiFormatLiveDuration, aiImageExt, aiImageFromSrc, aiImageSrc, aiIsContextOverflowError, aiLocalTimeZone, aiScopeOf, APPROVAL_LOST_TEXT, ASK_LOST_TEXT, ENV_ASK_LOST_TEXT, TOOL_INTERRUPTED_TEXT} from '../../../src/ai/core/ai-constants.ts';
 import {VISUAL_RULES} from '../../../src/core/render/visual-spec.ts';
 import {appActionSkillText} from '../../../src/ai/core/app-action-catalog.ts';
 
@@ -231,19 +231,8 @@ test('aiFormatLiveDuration: 不到 1 小时带十分位小数，小时/天档整
     assert.equal(aiFormatLiveDuration(-1000), '0.0 秒');
 });
 
-test('aiMsgActionsStepMode: 三档颗粒度只作用于中间步骤，最后一条恒完整', () => {
-    // 最后一条消息任何档位都是完整操作行
-    assert.equal(aiMsgActionsStepMode('full', true), 'full');
-    assert.equal(aiMsgActionsStepMode('mid-basic', true), 'full');
-    assert.equal(aiMsgActionsStepMode('last-only', true), 'full');
-    // 中间步骤：full 完整 / mid-basic 只留复制+回退 / last-only 整行不出现
-    assert.equal(aiMsgActionsStepMode('full', false), 'full');
-    assert.equal(aiMsgActionsStepMode('mid-basic', false), 'basic');
-    assert.equal(aiMsgActionsStepMode('last-only', false), 'none');
-    // 非法档位回落 full
-    assert.equal(aiMsgActionsStepMode('bogus', false), 'full');
-    assert.equal(aiMsgActionsStepMode(undefined, false), 'full');
-});
+// （原 aiMsgActionsStepMode 三档颗粒度测试已随设置项删除：2026-12-08 写死为 last-only 口径，
+// 判定内联在 ai-message-actions.ts 的 appendActions，行为由 ai-message-actions.test.ts 覆盖。）
 
 test('aiIsContextOverflowError: 只认超窗措辞，不误伤鉴权/限流错误', () => {
     // 各协议服务商的真实措辞

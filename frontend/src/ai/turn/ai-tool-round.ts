@@ -8,7 +8,8 @@
 //   ① 并发的只是「跑工具」这段等待：消息 push 在第一个 await 之前，所以无论并发与否，
 //      messages 顺序都等于模型的调用顺序；
 //   ② 被顶替 / 已停止的流不再继续批次（每批前后都查身份，停止时还要结算在跑的工具）；
-//   ③ 心跳只为喂 Go 侧的 120s 空闲看门狗，工具结束必须停（saveToolTiming 里统一收）。
+//   ③ 心跳只为喂 Go 侧的空闲看门狗（用户可配 30–3600s、默认 300s，见 internal/aitransport/types.go），
+//      工具结束必须停（saveToolTiming 里统一收）；周期必须比看门狗短，见 toolHeartbeatIntervalMs。
 import {groupToolCalls, isParallelSpawnCall, isParallelToolCall} from '../tools/ai-tool-schedule.ts'
 import {turnStartAt} from '../session/ai-session-store.ts';
 import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';;
@@ -18,6 +19,8 @@ import {shouldSendTodosCheck, todosCheckText, todosCheckTextFromMessage} from '.
 import {wrapTurnReminder} from '../chat/ai-turn-reminder.ts';
 // C 类纯函数：工具参数摘要（依赖倒置 R1，原本经 deps 从宿主转发）。
 import {toolArgsSummary} from '../tools/ai-tool-card-text.ts';
+// 心跳周期按请求的空闲超时派生（写死 45s 会在 idle ≤ 45s 时跑输 Go 侧看门狗）。
+import {toolHeartbeatIntervalMs} from '../core/ai-config-model.ts';
 
 // UI 事件（R7）：工具批次对 UI 的全部影响——卡片增删 / 计数 / 通知，宿主分派表落 render 函数。
 export type ToolRoundUiEvent =
@@ -102,8 +105,10 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
             requestingAssistant.toolMs = (Number(requestingAssistant.toolMs) || 0) + Math.max(0, Date.now() - toolStartedAt);
             deps.persistSessions();
         };
-        // 工具执行/等待用户输入期间没有网络数据，Go 侧 120s 空闲看门狗会误杀挂起的流
-        // （ask_user 回答慢必触发）。心跳定期重置看门狗，直到工具循环结束。
+        // 工具执行/等待用户输入期间没有网络数据，Go 侧的空闲看门狗会误杀挂起的流
+        // （ask_user 回答慢、wait_agent 长等必触发）。心跳定期重置看门狗，直到工具循环结束。
+        // 周期按本次请求的空闲超时派生——写死 45s 会在 idle ≤ 45s 时跑输看门狗。
+        const heartbeatMs = toolHeartbeatIntervalMs((deps.getConfig() || {}).idleTimeoutSec);
         let toolHeartbeat = 0;
         const startToolHeartbeat = () => {
             if (toolHeartbeat || !deps.backend.AITouchStream) return;
@@ -115,7 +120,7 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
                 try {
                     if (deps.backend.AITouchStream) deps.backend.AITouchStream(s.sessionId);
                 } catch (e) {}
-            }, 45000);
+            }, heartbeatMs);
         };
         const stopToolHeartbeat = () => {
             if (toolHeartbeat) {

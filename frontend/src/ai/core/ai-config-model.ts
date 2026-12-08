@@ -292,6 +292,17 @@ export function configForModel(account: any, entry: any, idleTimeoutSec?: any) {
     };
 }
 
+// 前端心跳周期：必须严格短于 Go 侧空闲看门狗的超时，否则看门狗先到、流被 cancel(timeoutErr)
+// 砍掉。实测：写死 45s 的心跳在用户把「响应空闲超时」调到 30–45s 时会跑输看门狗，于是
+// wait_agent / 长命令这类工具执行期间被误杀成「请求卡死」，而设置页那条「工具执行期间不会误杀」
+// 的承诺正好在这一段破掉。取 idle/3 留两拍余量应对定时器抖动，上限仍是历史值 45s，不无谓加速。
+// 缺省 / 非法回落 45s：上游 ai-config-normalize 已把配置钳到 [30, 3600]，缺失即默认 300。
+export function toolHeartbeatIntervalMs(idleTimeoutSec: unknown): number {
+    const idleMs = Math.floor(Number(idleTimeoutSec)) * 1000;
+    if (!Number.isFinite(idleMs) || idleMs <= 0) return 45000;
+    return Math.min(45000, Math.max(500, Math.floor(idleMs / 3)));
+}
+
 // ===== OpenCode 会话头 =====
 // OpenCode（Zen / Go）建议每个会话带一个稳定的 x-opencode-session 头，用于路由优化与
 // prompt 缓存（见 https://opencode.ai/docs/console/go/ ）。生成一次存进会话对象，整会话复用。

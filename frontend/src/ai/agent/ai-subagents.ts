@@ -18,6 +18,8 @@ import {encodeAgentRun, normalizeAgentRuns, resumePlanOf} from './ai-agent-resum
 import {presetPromptSections} from './ai-agent-preset.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIAppConfig, AIFlash} from '../core/ai-contract-types.ts';
+// 心跳周期按请求的空闲超时派生（写死 45s 会在 idle ≤ 45s 时跑输 Go 侧看门狗）。
+import {toolHeartbeatIntervalMs} from '../core/ai-config-model.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {SessionLike} from '../session/ai-session-normalize.ts';
 import type {Backend} from '../../types/backend.d.ts';
@@ -1492,8 +1494,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             finalizeSubAgent(sub, 'done');
             return;
         }
-        // 子代理工具执行期间喂自己的流看门狗（与主流工具心跳同理）
+        // 子代理工具执行期间喂自己的流看门狗（与主流工具心跳同理）：周期同样按请求的
+        // 空闲超时派生——写死 45s 会在 idle ≤ 45s 时跑输 Go 侧看门狗，长工具调用被误杀。
         if (!sub.heartbeat && backend.AITouchStream) {
+            const heartbeatMs = toolHeartbeatIntervalMs((getConfig() || {}).idleTimeoutSec);
             sub.heartbeat = setInterval(() => {
                 if (sub.state !== 'running') {
                     clearInterval(sub.heartbeat);
@@ -1501,7 +1505,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     return;
                 }
                 try { backend.AITouchStream(sub.id); } catch (e) {}
-            }, 45000);
+            }, heartbeatMs);
         }
         for (const call of calls) {
             if (sub.state !== 'running' || s.stopped) break;
