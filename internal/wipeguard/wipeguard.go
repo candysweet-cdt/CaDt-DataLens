@@ -60,6 +60,7 @@ type Service struct {
 	protectedDir string // 已套 deny-delete ACL 的目录（与 backupRoot 同值或空）
 	enforceRows  int    // 自上次 enforce 以来追加的索引行数
 	modeCache    map[string]cachedMode
+	prunedAtBoot bool   // 本进程是否已做过启动全量收敛（Configure 首次触发，见 PruneAllOnStartup）
 }
 
 type cachedMode struct {
@@ -76,9 +77,10 @@ func New(deps Deps) *Service {
 }
 
 // Configure 应用设置开关；备份根变化时重置保护状态（新根会在下次使用时重新套 ACL）。
+// 首次配置时顺带做一次启动全量快照收敛（PruneAllOnStartup）：前端启动同步必走这里，
+// 是「应用启动」在引擎侧的唯一确定信号；之后设置页每次变更也走这里，但只跑一次。
 func (s *Service) Configure(settings Settings) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.settings = settings
 	s.configured = true
 	root := s.resolveRootLocked()
@@ -86,8 +88,17 @@ func (s *Service) Configure(settings Settings) {
 		s.protectedDir = "" // 换了根（或从未保护过）：下次 ensureRoot 重新套 ACL
 	}
 	s.backupRoot = root
+	bootPrune := !s.prunedAtBoot
+	if bootPrune {
+		s.prunedAtBoot = true
+	}
+	s.mu.Unlock()
 	s.logf("info", "wipe-guard 设置已应用：enabled=%v snapshots=%v root=%q",
 		s.settings.Enabled, s.settings.Snapshots, root)
+	// 锁外执行：收敛要摘/套 ACL 并删文件，不能占着 s.mu 挡住并发 Backup。
+	if bootPrune {
+		s.PruneAllOnStartup()
+	}
 }
 
 func (s *Service) current() Settings {

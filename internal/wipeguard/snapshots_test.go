@@ -442,6 +442,105 @@ func TestEnforceKeepsSnapshotBlobs(t *testing.T) {
 	}
 }
 
+// TestPruneGlobalOverCap 全局总量丢弃决策：从最新快照最旧的工作区整批丢，直到回上限内。
+func TestPruneGlobalOverCap(t *testing.T) {
+	metas := []wsMeta{
+		{WS: "newest", Bytes: 100, LatestAt: 300},
+		{WS: "oldest", Bytes: 100, LatestAt: 100},
+		{WS: "middle", Bytes: 100, LatestAt: 200},
+	}
+	// 总量 300，上限 250：丢最旧的 oldest（100）即回 200 ≤ 250，停。
+	drop := pruneGlobalOverCap(metas, 250)
+	if len(drop) != 1 || drop[0].WS != "oldest" {
+		t.Fatalf("应只丢 oldest：%+v", drop)
+	}
+	// 上限 150：丢 oldest + middle，只剩 newest（100）。
+	drop = pruneGlobalOverCap(metas, 150)
+	if len(drop) != 2 || drop[0].WS != "oldest" || drop[1].WS != "middle" {
+		t.Fatalf("应按最旧顺序丢两个：%+v", drop)
+	}
+	// 未超限：不丢。
+	if drop := pruneGlobalOverCap(metas, 300); len(drop) != 0 {
+		t.Fatalf("未超限不应丢：%+v", drop)
+	}
+	if drop := pruneGlobalOverCap(nil, 0); len(drop) != 0 {
+		t.Fatalf("空输入不应丢：%+v", drop)
+	}
+}
+
+// TestPruneAllSnapshots 启动全量收敛：弃用工作区的存量按错峰收敛（同一天 4 份 → 1 份），
+// 在用工作区的近期快照不误伤。直接调 pruneAllSnapshots（不经 Configure 的一次性门闩）。
+func TestPruneAllSnapshots(t *testing.T) {
+	s := newTestService(t)
+	root := mustRoot(t, s)
+	snapsDir := filepath.Join(root, "snapshots")
+	now := time.Now()
+	writeSnap := func(ws, name string, age time.Duration, size int) {
+		t.Helper()
+		dir := filepath.Join(snapsDir, ws)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mtime := now.Add(-age)
+		if err := os.Chtimes(p, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 弃用工作区：11 天前同一天的 4 份 tar（错峰规则：7–28 天按周保最新 1 份）。
+	for i, hh := range []int{18, 19, 20, 21} {
+		_ = i
+		writeSnap("deadbeef", fmt.Sprintf("20261128-%02d0000.tar", hh), 11*24*time.Hour, 100)
+	}
+	// 在用工作区：最近 30 分钟内的 2 份（1 小时内全保，不应被动）。
+	writeSnap("cafe0001", "recent-a.tar", 30*time.Minute, 100)
+	writeSnap("cafe0001", "recent-b.tar", 10*time.Minute, 100)
+
+	s.pruneAllSnapshots(root)
+
+	dead, err := os.ReadDir(filepath.Join(snapsDir, "deadbeef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dead) != 1 {
+		names := []string{}
+		for _, d := range dead {
+			names = append(names, d.Name())
+		}
+		t.Fatalf("弃用工作区应收敛到 1 份，实际 %d 份：%v", len(dead), names)
+	}
+	alive, err := os.ReadDir(filepath.Join(snapsDir, "cafe0001"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alive) != 2 {
+		t.Fatalf("在用工作区近期快照不应被删，实际 %d 份", len(alive))
+	}
+}
+
+// TestConfigurePrunesOncePerProcess 启动收敛只在首次 Configure 时跑一次：
+// 第二次 Configure（设置页变更）不再触发全量收敛（prunedAtBoot 门闩）。
+func TestConfigurePrunesOncePerProcess(t *testing.T) {
+	s := newTestService(t) // newTestService 已 Configure 一次（门闩已置位）
+	s.mu.Lock()
+	done := s.prunedAtBoot
+	s.mu.Unlock()
+	if !done {
+		t.Fatal("首次 Configure 后 prunedAtBoot 应为 true（newTestService 已调用过）")
+	}
+	// 再 Configure 一次不应报错、门闩保持。
+	s.Configure(DefaultSettings())
+	s.mu.Lock()
+	done = s.prunedAtBoot
+	s.mu.Unlock()
+	if !done {
+		t.Fatal("再次 Configure 后门闩应保持 true")
+	}
+}
+
 // latestCasManifest 读工作区最新的 CAS manifest（不存在即测试失败）。
 func latestCasManifest(t *testing.T, s *Service, ws string) *casManifest {
 	t.Helper()

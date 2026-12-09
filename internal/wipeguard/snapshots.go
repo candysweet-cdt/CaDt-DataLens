@@ -41,6 +41,11 @@ const (
 	modeCacheTTL     = 5 * time.Minute
 	snapshotInterval = 10 * time.Minute
 	snapshotTotalCap = 300 << 20
+	// snapshotGlobalCap 全部工作区快照总量上限（跨工作区口径）：单工作区上限挡不住
+	// 「开过很多工作区、每个都留 300MB」的线性累积（实测 19 个工作区、3 个 git 模式
+	// 就占 605MB）。超限时从最旧的工作区开始丢（先丢弃用工作区的旧快照，保住在用
+	// 工作区的近期快照）；与单工作区上限叠加生效，两道都触发时先走全局。
+	snapshotGlobalCap = 1 << 30
 )
 
 // ===== 快照类型与模式检测 =====
@@ -237,6 +242,7 @@ func (s *Service) snapshotGit(ws string) (SnapshotResult, error) {
 		excludedNote = strings.Join(shown, ", ")
 	}
 	s.pruneSnapshots(root, dir)
+	s.enforceGlobalSnapshotCap(root)
 	return SnapshotResult{Mode: ModeGitSnapshots, Name: filepath.Base(tarPath), Path: tarPath,
 		Bytes: info.Size(), Files: -1, Excluded: excludedNote}, nil
 }
@@ -452,6 +458,7 @@ func (s *Service) snapshotCas(ws string) (SnapshotResult, error) {
 		return SnapshotResult{}, cerr
 	}
 	s.pruneSnapshots(root, dir)
+	s.enforceGlobalSnapshotCap(root)
 	excludedNote := ""
 	if skippedFiles > 0 {
 		excludedNote = fmt.Sprintf("%d 个文件无法读取或超限，未进本份 manifest", skippedFiles)
@@ -629,15 +636,9 @@ func extractTarSafe(tarPath, ws string) error {
 // pruneSnapshots staggered 保留 + 总量上限。摘 ACL 必须在**备份根**（deny ACE 的源头，
 // 继承 ACE 只能在源头摘掉），不是快照子目录。
 func (s *Service) pruneSnapshots(root, dir string) {
-	files, err := os.ReadDir(dir)
-	if err != nil {
+	entries := readSnapshotEntries(dir)
+	if len(entries) == 0 {
 		return
-	}
-	entries := make([]SnapshotEntry, 0, len(files))
-	for _, f := range files {
-		if info, err := f.Info(); err == nil {
-			entries = append(entries, SnapshotEntry{Name: f.Name(), At: info.ModTime().UnixMilli(), Bytes: info.Size()})
-		}
 	}
 	keep := pruneStaggered(entries, time.Now(), snapshotTotalCap)
 	if len(keep) == len(entries) {
@@ -663,6 +664,230 @@ func (s *Service) pruneSnapshots(root, dir string) {
 		s.logf("warn", "快照清理后重套 ACL 失败：%v", err)
 	}
 	s.logf("info", "快照清理完成：删 %d 份，保留 %d 份", dropped, len(keep))
+}
+
+// readSnapshotEntries 读一个工作区快照目录的全部条目（tar / manifest）。
+func readSnapshotEntries(dir string) []SnapshotEntry {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	entries := make([]SnapshotEntry, 0, len(files))
+	for _, f := range files {
+		if info, err := f.Info(); err == nil {
+			entries = append(entries, SnapshotEntry{Name: f.Name(), At: info.ModTime().UnixMilli(), Bytes: info.Size()})
+		}
+	}
+	return entries
+}
+
+// PruneAllOnStartup 启动时对全部工作区做一次快照收敛（错峰保留 + 全局总量上限）。
+//
+// 此前清理只在「该工作区产生新快照」时触发（snapshotGit / snapshotCas 末尾），
+// 工作区弃用后存量永远躺着（实测：某工作区 11 天前同一天的 4 份 tar 一直留到
+// 现在）。由 Configure 在首次配置时触发（前端启动同步走的就是这条路，不新增
+// 绑定）；失败只记日志不挡启动（尽力而为，与 Backup 同口径）。
+func (s *Service) PruneAllOnStartup() {
+	root, err := s.ensureRoot()
+	if err != nil {
+		s.logf("warn", "启动快照收敛跳过：备份根不可用：%v", err)
+		return
+	}
+	s.pruneAllSnapshots(root)
+}
+
+// enforceGlobalSnapshotCap 每次新快照落盘后顺带 enforce 全局总量上限：总量超限时
+// 从最旧的工作区开始整批丢（与启动收敛同一口径）。总量未超限时只做一次目录枚举
+// （19 个工作区量级，代价可忽略），不摘 ACL、不动文件。
+func (s *Service) enforceGlobalSnapshotCap(root string) {
+	snapsDir := filepath.Join(root, "snapshots")
+	wsDirs, err := os.ReadDir(snapsDir)
+	if err != nil {
+		return
+	}
+	var total int64
+	metas := make([]wsMeta, 0, len(wsDirs))
+	for _, d := range wsDirs {
+		if !d.IsDir() {
+			continue
+		}
+		entries := readSnapshotEntries(filepath.Join(snapsDir, d.Name()))
+		if len(entries) == 0 {
+			continue
+		}
+		m := wsMeta{WS: d.Name()}
+		for _, e := range entries {
+			m.Bytes += e.Bytes
+			if e.At > m.LatestAt {
+				m.LatestAt = e.At
+			}
+		}
+		total += m.Bytes
+		metas = append(metas, m)
+	}
+	if total <= snapshotGlobalCap {
+		return
+	}
+	drop := pruneGlobalOverCap(metas, snapshotGlobalCap)
+	if len(drop) == 0 {
+		return
+	}
+	if err := unprotectRoot(root); err != nil {
+		s.logf("warn", "全局快照上限摘 ACL 失败：%v", err)
+		return
+	}
+	dropped := 0
+	for _, meta := range drop {
+		dir := filepath.Join(snapsDir, meta.WS)
+		for _, e := range readSnapshotEntries(dir) {
+			if err := os.Remove(filepath.Join(dir, e.Name)); err == nil {
+				dropped++
+			}
+		}
+	}
+	gcOrphanBlobs(filepath.Join(root, "objects"), referencedBlobs(root, readIndex(root)))
+	if err := protectRoot(root); err != nil {
+		s.logf("warn", "全局快照上限后重套 ACL 失败：%v", err)
+	}
+	s.logf("info", "全局快照总量超上限：丢弃 %d 个最旧工作区的 %d 份快照", len(drop), dropped)
+}
+
+// pruneAllSnapshots 全量收敛：先逐工作区跑错峰保留（弃用工作区的存量收敛到
+// 「每天最新 1 份」），再按全局总量上限从最旧的工作区开始丢。
+// 摘 ACL 只做一次（整个收敛过程共用），删完统一重套并回收孤儿 blob。
+func (s *Service) pruneAllSnapshots(root string) {
+	snapsDir := filepath.Join(root, "snapshots")
+	wsDirs, err := os.ReadDir(snapsDir)
+	if err != nil {
+		return // 没有快照目录：无事可做
+	}
+	states := make([]snapshotWSState, 0, len(wsDirs))
+	for _, d := range wsDirs {
+		if !d.IsDir() {
+			continue
+		}
+		dir := filepath.Join(snapsDir, d.Name())
+		entries := readSnapshotEntries(dir)
+		if len(entries) == 0 {
+			continue
+		}
+		states = append(states, snapshotWSState{dir: dir, entries: entries, keep: pruneStaggered(entries, time.Now(), snapshotTotalCap)})
+	}
+	if len(states) == 0 {
+		return
+	}
+	// 全局总量：只算错峰保留后仍留下的字节（manifest 本身极小，CAS 的 blob 另走 L1 口径）。
+	var total int64
+	for _, st := range states {
+		for _, e := range st.entries {
+			if st.keep[e.Name] {
+				total += e.Bytes
+			}
+		}
+	}
+	overGlobal := total > snapshotGlobalCap
+	needDrop := overGlobal
+	if !needDrop {
+		for _, st := range states {
+			if len(st.keep) < len(st.entries) {
+				needDrop = true
+				break
+			}
+		}
+	}
+	if !needDrop {
+		return
+	}
+	if err := unprotectRoot(root); err != nil {
+		s.logf("warn", "启动快照收敛摘 ACL 失败：%v", err)
+		return
+	}
+	dropped := 0
+	for i := range states {
+		st := &states[i]
+		for _, e := range st.entries {
+			if !st.keep[e.Name] {
+				if err := os.Remove(filepath.Join(st.dir, e.Name)); err == nil {
+					dropped++
+				}
+			}
+		}
+	}
+	if overGlobal {
+		// 全局超限：从最旧的工作区开始整批丢（工作区的最新快照时间最旧者先丢），
+		// 直到总量回到上限内。丢弃顺序由 pruneGlobalOverCap 纯函数决定（可单测）。
+		drop := pruneGlobalOverCap(statesToMeta(states), snapshotGlobalCap)
+		for _, meta := range drop {
+			dir := filepath.Join(snapsDir, meta.WS)
+			for _, e := range readSnapshotEntries(dir) {
+				if err := os.Remove(filepath.Join(dir, e.Name)); err == nil {
+					dropped++
+				}
+			}
+		}
+	}
+	gcOrphanBlobs(filepath.Join(root, "objects"), referencedBlobs(root, readIndex(root)))
+	if err := protectRoot(root); err != nil {
+		s.logf("warn", "启动快照收敛后重套 ACL 失败：%v", err)
+	}
+	s.logf("info", "启动快照收敛完成：删 %d 份", dropped)
+}
+
+// wsMeta 全局收敛的纯函数输入：一个工作区的身份与存量概览。
+type wsMeta struct {
+	WS       string
+	Bytes    int64 // 错峰保留后仍留下的字节
+	LatestAt int64 // 该工作区最新一份快照的时刻（毫秒）
+}
+
+// snapshotWSState 一个工作区快照目录的收敛中间态（目录 + 全部条目 + 错峰保留集）。
+type snapshotWSState struct {
+	dir     string
+	entries []SnapshotEntry
+	keep    map[string]bool
+}
+
+func statesToMeta(states []snapshotWSState) []wsMeta {
+	out := make([]wsMeta, 0, len(states))
+	for _, st := range states {
+		m := wsMeta{WS: filepath.Base(st.dir)}
+		for _, e := range st.entries {
+			if e.At > m.LatestAt {
+				m.LatestAt = e.At
+			}
+			if st.keep[e.Name] {
+				m.Bytes += e.Bytes
+			}
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// pruneGlobalOverCap 全局总量超限时的丢弃决策（纯函数）：按工作区最新快照时间
+// 从最旧开始整批丢，直到总量回到上限内。返回要丢弃的工作区（保序：最旧在前）。
+// 单个工作区本身就超上限时它必然在最旧端被丢——但单工作区上限在前置的
+// pruneStaggered 里已经收敛过，这里只处理跨工作区累积。
+func pruneGlobalOverCap(metas []wsMeta, capBytes int64) []wsMeta {
+	var total int64
+	for _, m := range metas {
+		total += m.Bytes
+	}
+	if total <= capBytes {
+		return nil
+	}
+	sorted := make([]wsMeta, len(metas))
+	copy(sorted, metas)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].LatestAt < sorted[j].LatestAt })
+	var drop []wsMeta
+	for _, m := range sorted {
+		if total <= capBytes {
+			break
+		}
+		drop = append(drop, m)
+		total -= m.Bytes
+	}
+	return drop
 }
 
 // pruneStaggered 的纯函数：最近 1 小时内 ≥5 分钟间隔全留 → 每天保最新 1 份（保 7 天）→
