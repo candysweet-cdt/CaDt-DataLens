@@ -71,7 +71,7 @@ html, body {
     height: 100%;
     background: var(--bg);
     color: var(--text);
-    font-family: var(--ui-font);
+    font-family: var(--font-sans);
     font-size: var(--fs-13);
     overflow: hidden;
     user-select: none;

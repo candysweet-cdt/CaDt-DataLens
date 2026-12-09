@@ -45,7 +45,7 @@ body.terminal-only #terminal-panel > .term-head { display: none !important; }
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--text);
-    font-family: system-ui, "Microsoft YaHei", sans-serif;
+    font-family: var(--font-sans);
     font-size: var(--fs-12);
     font-weight: 600;
 }

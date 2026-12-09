@@ -126,7 +126,7 @@ const VIEWS = [['tree', '树视图'], ['code', '代码视图'], ['text', '文本
 const PATCH_VIEWS = [['patch', '补丁视图'], ['code', '代码视图'], ['text', '文本视图']];
 const CSV_VIEWS = [['table', '表格视图'], ['sql', 'SQL 查询'], ['tree', '树视图'], ['text', '文本视图']];
 const JSONL_VIEWS = [['tree', '树视图'], ['code', '代码视图'], ['text', '文本视图'], ['sql', 'SQL 查询']];
-const MARKDOWN_VIEWS = [['md-live', '即时编辑'], ['preview', '预览'], ['code', '代码视图']];
+const MARKDOWN_VIEWS = [['md-live', '即时编辑'], ['split', '分屏'], ['preview', '预览'], ['code', '代码视图'], ['text', '文本视图']];
 const HTML_VIEWS = [['split', '分屏'], ['preview', '预览'], ['code', '代码视图'], ['text', '文本视图']];
 const IMAGE_VIEWS = [['image', '图片视图'], ['binary', '二进制视图'], ['text', '文本视图']];
 const VIDEO_VIEWS = [['video', '视频视图'], ['binary', '二进制视图'], ['text', '文本视图']];
@@ -157,11 +157,19 @@ function canSplitDoc(doc: any) {
 const CSV_ROW_NUM_WIDTH = 44;
 const CSV_COL_MIN_WIDTH = 56;
 
-function viewOptionsFor(fmt: any, doc: any) {
+// 工具栏（标签条右侧图标）只显示的视图；分屏 / 文本仍留在底部工具栏的完整视图菜单里
+const SVG_TOOLBAR_MODES = ['render', 'tree', 'code'];
+const MARKDOWN_TOOLBAR_MODES = ['md-live', 'preview', 'code'];
+
+function viewOptionsFor(fmt: any, doc: any, opts?: { toolbar?: boolean }) {
     // 视图型虚拟文档（浏览器 / 终端 / 便签 …）没有文件视图：连插件视图也不给。
     // 文本型虚拟文档（计划 / 差异 / 只读文档）**不**屏蔽——.md 计划文档该有预览选项。
     if (suppressesViewOptions(doc)) return [];
-    const base = baseViewOptionsFor(fmt, doc);
+    let base = baseViewOptionsFor(fmt, doc);
+    if (opts && opts.toolbar) {
+        if (isSvgDoc(doc)) base = base.filter(([m]: any) => SVG_TOOLBAR_MODES.indexOf(m) !== -1);
+        else if (fmt && fmt.id === 'markdown') base = base.filter(([m]: any) => MARKDOWN_TOOLBAR_MODES.indexOf(m) !== -1);
+    }
     const extra = pluginViewOptions(fmt, doc);
     return extra.length ? base.concat(extra) : base;
 }

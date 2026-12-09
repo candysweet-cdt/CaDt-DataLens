@@ -100,7 +100,6 @@
         "--banner-bg": "#3a3520",
         "--banner-fg": "#d5b778",
         "--icons": "url('/vendor/img/jsoneditor-icons.svg')",
-        "--ui-font": "\"Inter\", \"Microsoft YaHei UI\", \"微软雅黑\", sans-serif",
         "--editor-font-family": "\"JetBrains Mono\", \"Microsoft YaHei UI\", \"微软雅黑\", monospace",
         "--diff-del-bg": "color-mix(in srgb, var(--red) 12%, transparent)",
         "--diff-add-bg": "color-mix(in srgb, var(--green) 12%, transparent)",

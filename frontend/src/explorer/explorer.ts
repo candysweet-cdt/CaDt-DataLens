@@ -7,6 +7,7 @@ import {renderEmptyState} from '../core/ui/empty-state.ts';
 const ICONS = {
     chevron: iconSvg('chevron-right'),
     folder: iconSvg('folder'),
+    scratch: iconSvg('scratch-files'),
     list: iconSvg('list'),
     tree: iconSvg('tree'),
     filter: iconSvg('filter'),
@@ -576,7 +577,8 @@ export function createExplorer(options: any) {
         let icon;
         if (node.isDir) {
             icon = el('span', 'sb-icon sb-dir-icon');
-            icon.innerHTML = ICONS.folder;
+            // 临时文件固定节点用 JetBrains 同款 scratch 图标（横线 + 蓝色时钟徽标），不与普通目录混
+            icon.innerHTML = node.scratch ? ICONS.scratch : ICONS.folder;
         } else {
             icon = createFileIcon(node.name, 'sb-icon');
         }

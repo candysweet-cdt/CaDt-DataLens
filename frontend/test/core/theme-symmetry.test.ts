@@ -35,7 +35,6 @@ const AI_LIGHT_BASELINE = 2;
 
 /** 只在 dark 声明、light 靠 extends 继承的键；每条都要写理由。 */
 const DARK_ONLY = new Map<string, string>([
-    ['--ui-font', '字体族与配色无关，浅色沿用深色声明；P2 可考虑下沉到 styles/tokens.css'],
     ['--editor-font-family', '同上，编辑器字体族不随明暗变'],
     ['--diff-del-bg', '差异视图底色按深色编辑器调校，浅色沿用；浅色要改时必须同时从本白名单移除'],
     ['--diff-add-bg', '同上'],

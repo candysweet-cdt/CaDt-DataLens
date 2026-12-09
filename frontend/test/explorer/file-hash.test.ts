@@ -55,7 +55,7 @@ test('展示口径：SHA-256 标推荐、MD5/SHA-1 标仅校验用、含大小�
 test('样式已落 style.css（不写死颜色，走主题变量）', () => {
     const css = readAllStyles();
     assert.match(css, /\.explorer-hash-dlg \{/);
-    assert.match(css, /\.explorer-hash-value \{[\s\S]*?font-family: Consolas, monospace/);
+    assert.match(css, /\.explorer-hash-value \{[\s\S]*?font-family: var\(--font-mono\)/);
 });
 
 test('Go 引擎测试已登记：internal/filehash 表驱动（已知向量 + 错误口径）', () => {

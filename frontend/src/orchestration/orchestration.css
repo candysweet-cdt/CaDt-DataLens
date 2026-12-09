@@ -277,7 +277,7 @@
 }
 .orch-graph-svg { display: block; width: 100%; max-width: 100%; height: auto; }
 .orch-graph-svg text {
-    font-family: var(--ui-font, "Segoe UI", sans-serif);
+    font-family: var(--font-sans, "Segoe UI", sans-serif);
     user-select: none;
 }
 .orch-graph-lane {

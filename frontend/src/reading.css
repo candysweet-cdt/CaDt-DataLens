@@ -10,7 +10,7 @@
     background: var(--rd-bg, #faf7ef);
     color: var(--rd-fg, #2b2a27);
     z-index: 30;
-    --rd-font: "SimSun", "宋体", serif;
+    --rd-font: var(--font-serif);
     --rd-font-size: 19px;
     --rd-line-height: 1.9;
     --rd-page-width: 42em;

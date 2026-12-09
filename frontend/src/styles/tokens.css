@@ -13,6 +13,30 @@
  */
 
 :root {
+    /* ---- 字体族 --font-sans / --font-mono / --font-serif ----
+       用途：**所有** font-family 一律引用这三个令牌，不要再写字面字体栈。
+       栈首的 Inter / JetBrains Mono / Fira Code 是**随包分发**的 woff2（见 base.css 的 @font-face），
+       所以排在最前；后面跟系统栈兜底，字体文件缺失时不会掉到浏览器默认字体。
+
+       分工（按内容源判断，不按组件判断）：
+         --font-sans    UI 文本：标签 / 菜单 / 按钮 / 对话框 / 说明文案
+         --font-mono    代码类：源码、路径、ID、哈希、表格数值、快捷键、JSON 片段
+         --font-serif   长文正文：阅读模式（由 reading.css 的 --rd-font 取用）
+       例外：编辑器正文用 --editor-font-family（设置页选的那档，默认 JetBrains Mono），
+       它管 Ace 里的代码，不参与这套 UI 令牌。
+
+       --mono 是历史别名的兼容出口：13 处旧代码写的是 var(--mono, …)，指到 --font-mono，
+       新代码不要再用它。
+
+       与设置页的关系：--ui-font 由 settings-ui 在运行时注入（uiFont + uiCjkFont 两档拼成），
+       --font-sans 优先取它；没注入时用下面这份默认栈，首帧不会没有字体。
+       字体与配色无关（同一字体在深浅两套外观下必须一致），所以这套令牌落在 L0 几何层，
+       不进 themes.json。 */
+    --font-sans: var(--ui-font, "Inter", "Microsoft YaHei UI", "微软雅黑", "Segoe UI", system-ui, sans-serif);
+    --font-mono: "JetBrains Mono", "Cascadia Mono", "Fira Code", Consolas, "Courier New", monospace;
+    --font-serif: "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", SimSun, "宋体", serif;
+    --mono: var(--font-mono);
+
     /* ---- 间距 --sp-1..--sp-8（2/4/6/8/12/16/20/24）----
        用途：组件内边距、元素间隙、列表行距。
        允许位置：padding / margin / gap / inset 偏移。
