@@ -515,6 +515,21 @@ func (a *App) startup(ctx context.Context) {
 	notify.Prepare(a.notifyDeps)
 	sqlview.CleanupTempFiles()
 	reading.CleanupCacheOnStartup()
+	// 会话/群聊 .locks/ 启动回收：死租约对（PID 已死且超 1 小时）与过期删除墓碑
+	// （会话已不存在、PID 已死且超 24 小时）此前只增不减。尽力而为，失败不挡启动；
+	// 多窗口各跑一次无害（删除幂等）。放在业务服务拉起之前：此时还没有活租约写入。
+	if a.sessionStore != nil {
+		if r := a.sessionStore.ReapStaleLocks(); r.LeasePairs > 0 || r.Tombstones > 0 {
+			writeAppLog("info", "会话锁回收：删死租约 %d 对、过期墓碑 %d 个（保留存活 %d、新鲜 %d）",
+				r.LeasePairs, r.Tombstones, r.KeptAlive, r.KeptFresh)
+		}
+	}
+	if gs, err := aigroups.Default(); err == nil {
+		if r := gs.ReapStaleLocks(); r.LeasePairs > 0 || r.Tombstones > 0 {
+			writeAppLog("info", "群聊锁回收：删死租约 %d 对、过期墓碑 %d 个（保留存活 %d、新鲜 %d）",
+				r.LeasePairs, r.Tombstones, r.KeptAlive, r.KeptFresh)
+		}
+	}
 	// 运行代码的临时副本 / 编译产物：启动时清一次过期的（7 天），失败不影响启动；
 	// 多窗口可能各跑一次，RemoveAll 幂等所以无害。
 	go func() { _, _ = a.CleanupRunTempStale() }()

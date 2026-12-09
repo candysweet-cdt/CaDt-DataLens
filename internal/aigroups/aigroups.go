@@ -88,6 +88,10 @@ func (s *Store) Remove(id string) error { return s.sessions.Remove(id) }
 // RemoveAll 整个 ai-groups 根进回收站（存储清理用）。
 func (s *Store) RemoveAll() error { return s.sessions.RemoveAll() }
 
+// ReapStaleLocks 启动回收群聊 .locks/ 里的死租约与过期墓碑（委托 sessionstore 引擎）。
+// 群 id 与会话 id 同形（group-*），墓碑/租约文件名规则一致，可直接复用。
+func (s *Store) ReapStaleLocks() sessionstore.LockGCResult { return s.sessions.ReapStaleLocks() }
+
 // ---- 私有过程日志：private/<agentId>.jsonl（仅本人与用户可读，§3.13） ----
 
 // privateMu 同进程内私有日志写互斥（与 sessionstore 的 appendMu 同款考量：
