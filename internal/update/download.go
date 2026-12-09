@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"datalens/internal/appdata"
-	"datalens/internal/executil"
 )
 
 // UpdateProgressEvent 是下载进度事件名。应用级广播：任何一个窗口改了下载状态，
@@ -227,9 +226,7 @@ func (s *Service) installUpdate() error {
 	if !isInstallerFile(st.Path) {
 		return errors.New("安装包校验失败，请重新下载")
 	}
-	cmd := exec.Command(st.Path)
-	cmd.Dir = filepath.Dir(st.Path)
-	executil.HideCommandWindow(cmd)
+	cmd := installerCommand(st.Path)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("启动安装程序失败：%w", err)
 	}
@@ -242,6 +239,19 @@ func (s *Service) installUpdate() error {
 		time.AfterFunc(1200*time.Millisecond, s.deps.RequestQuit)
 	}
 	return nil
+}
+
+// installerCommand 构造「启动已下载安装包」的命令：只设工作目录，不设任何窗口/控制台标志。
+//
+// 安装程序是 GUI 进程，绝不能套 executil.HideCommandWindow：那会把 STARTF_USESHOWWINDOW
+// 置成 SW_HIDE（它本来是给控制台子进程防黑窗用的），NSIS 向导按这个值显示自己，结果是
+// 进程起来了、窗口建出来了、IsWindowVisible 却恒为 false——用户看到「安装程序已启动」，
+// 桌面上什么都没有（2026-12-10 实测两个安装器进程存活且向导窗口不可见）。
+// 子进程本来就不随本进程退出而终止（不在任何 Job 里），不需要额外标志。
+func installerCommand(path string) *exec.Cmd {
+	cmd := exec.Command(path)
+	cmd.Dir = filepath.Dir(path)
+	return cmd
 }
 
 // downloadInstaller 流式下载到 target（先写 .part，成功校验后改名）。
