@@ -3,6 +3,7 @@
 package browser
 
 import (
+	"path/filepath"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -43,7 +44,7 @@ func TestBrowserCloseThenReopen(t *testing.T) {
 	browserParentHWND = func() uintptr { return hwnd }
 	defer func() { browserParentHWND = origParent }()
 
-	app := &Host{}
+	app := &Host{deps: Deps{VisibleProfileRoot: filepath.Join(t.TempDir(), "BrowserSessions")}}
 	if _, err := app.BrowserOpen(nil, "t-a", "about:blank", "test"); err != nil {
 		t.Fatalf("第一次 BrowserOpen: %v", err)
 	}
@@ -113,7 +114,7 @@ func TestBrowserControlRaisedAboveMainWebView(t *testing.T) {
 	browserParentHWND = func() uintptr { return parent }
 	defer func() { browserParentHWND = origParent }()
 
-	app := &Host{}
+	app := &Host{deps: Deps{VisibleProfileRoot: filepath.Join(t.TempDir(), "BrowserSessions")}}
 	if _, err := app.BrowserOpen(nil, "t-z", "about:blank", "test"); err != nil {
 		t.Fatalf("BrowserOpen: %v", err)
 	}
@@ -182,7 +183,7 @@ func TestBrowserEnsureZRaisesCoveredControl(t *testing.T) {
 	browserParentHWND = func() uintptr { return parent }
 	defer func() { browserParentHWND = origParent }()
 
-	app := &Host{}
+	app := &Host{deps: Deps{VisibleProfileRoot: filepath.Join(t.TempDir(), "BrowserSessions")}}
 	if _, err := app.BrowserOpen(nil, "t-ensure", "about:blank", "test"); err != nil {
 		t.Fatalf("BrowserOpen: %v", err)
 	}

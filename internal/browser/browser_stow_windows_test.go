@@ -8,6 +8,7 @@ package browser
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unsafe"
@@ -79,7 +80,7 @@ func TestBrowserStowLifecycle(t *testing.T) {
 	browserParentHWND = func() uintptr { return hwnd }
 	defer func() { browserParentHWND = origParent }()
 
-	app := &Host{}
+	app := &Host{deps: Deps{VisibleProfileRoot: filepath.Join(t.TempDir(), "BrowserSessions")}}
 	if _, err := app.BrowserOpen(nil, "t-stow", "about:blank", "test"); err != nil {
 		t.Fatalf("BrowserOpen: %v", err)
 	}

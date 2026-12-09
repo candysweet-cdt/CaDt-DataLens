@@ -289,6 +289,17 @@ func (i *browserInstance) logf(level, format string, args ...any) {
 	i.deps.logf(level, format, args...)
 }
 
+// profileDir 可见实例的 WebView2 用户数据目录：Deps.VisibleProfileRoot 非空时用它
+// （测试换临时目录），否则 <应用数据根>/ProfileRoot。此前无条件拼真实 AppData，
+// 手动探针与可见浏览器测试把 t-*_test profile 写进了真实目录（463MB 残留）。
+func (i *browserInstance) profileDir() string {
+	root := i.deps.VisibleProfileRoot
+	if root == "" {
+		root = filepath.Join(appdata.Root(), ProfileRoot)
+	}
+	return filepath.Join(root, sanitizeBrowserProfileKey(i.id+"_"+i.profileKey))
+}
+
 var (
 	browserMu        sync.Mutex
 	browserInstances = map[string]*browserInstance{}
@@ -490,7 +501,7 @@ func browserCreateOnHost(inst *browserInstance, hwnd uintptr) error {
 	c.SetErrorCallback(func(err error) {
 		browserKillInstance(inst, "errorCallback", err)
 	})
-	c.DataPath = filepath.Join(appdata.Root(), ProfileRoot, sanitizeBrowserProfileKey(inst.id+"_"+inst.profileKey))
+	c.DataPath = inst.profileDir()
 	c.NavigationCompletedCallback = func(sender *edge.ICoreWebView2, args *edge.ICoreWebView2NavigationCompletedEventArgs) {
 		browserCallbackGuard(inst, "NavigationCompleted", func() {
 			inst.loading = false

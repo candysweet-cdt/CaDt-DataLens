@@ -35,6 +35,10 @@ type Deps struct {
 	KillProfileProcesses func(profileDir string) (int, error)
 	// HiddenProfileRoot 隐藏实例 profile 的父目录；空 = <应用数据根>/ProfileRoot。只给测试换临时目录用。
 	HiddenProfileRoot string
+	// VisibleProfileRoot 可见标签页实例 profile 的父目录；空 = <应用数据根>/ProfileRoot。
+	// 与 HiddenProfileRoot 同口径：只给测试换临时目录用——此前可见实例无条件拼真实
+	// AppData，手动探针与可见浏览器测试把 t-*_test profile 写进了真实目录（463MB 残留）。
+	VisibleProfileRoot string
 	// HiddenCloseBudget 隐藏实例关闭任务的上限；0 = 默认 3 秒。只给测试注入「宿主线程卡住」用。
 	HiddenCloseBudget time.Duration
 }

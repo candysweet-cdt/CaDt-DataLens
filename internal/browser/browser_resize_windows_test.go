@@ -7,6 +7,7 @@ package browser
 // 需本机 WebView2 Runtime；默认跳过，go test -v -run 'TestBrowserViewport|TestBrowserObjectMessage' 显式运行。
 
 import (
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func TestBrowserViewportPresetSmoke(t *testing.T) {
 	browserParentHWND = func() uintptr { return hwnd }
 	defer func() { browserParentHWND = origParent }()
 
-	app := &Host{}
+	app := &Host{deps: Deps{VisibleProfileRoot: filepath.Join(t.TempDir(), "BrowserSessions")}}
 	if _, err := app.BrowserOpen(nil, "t-resize", "data:text/html,<html><head><meta name='viewport' content='width=device-width'><title>rp</title></head><body>resize repro</body></html>", "test"); err != nil {
 		t.Fatalf("BrowserOpen: %v", err)
 	}
@@ -120,7 +121,7 @@ func TestBrowserObjectMessageQuarantine(t *testing.T) {
 	browserParentHWND = func() uintptr { return hwnd }
 	defer func() { browserParentHWND = origParent }()
 
-	app := &Host{}
+	app := &Host{deps: Deps{VisibleProfileRoot: filepath.Join(t.TempDir(), "BrowserSessions")}}
 	url := "data:text/html,<html><body><script>setTimeout(function(){window.chrome.webview.postMessage({a:1});},200)</script></body></html>"
 	if _, err := app.BrowserOpen(nil, "t-objmsg", url, "test"); err != nil {
 		t.Fatalf("BrowserOpen: %v", err)

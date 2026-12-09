@@ -13,6 +13,7 @@ package browser
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
@@ -57,7 +58,7 @@ func TestBrowserViewportEmulation(t *testing.T) {
 	browserParentHWND = func() uintptr { return hwnd }
 	defer func() { browserParentHWND = origParent }()
 
-	app := &Host{}
+	app := &Host{deps: Deps{VisibleProfileRoot: filepath.Join(t.TempDir(), "BrowserSessions")}}
 	url := "data:text/html,<html><body style='margin:0'>viewport</body></html>"
 	if _, err := app.BrowserOpen(nil, "t-vp", url, "test"); err != nil {
 		t.Fatalf("BrowserOpen: %v", err)

@@ -113,7 +113,7 @@ func TestBrowserEmbedAndCDP(t *testing.T) {
 	browserParentHWND = func() uintptr { return hwnd }
 	defer func() { browserParentHWND = origParent }()
 
-	app := &Host{}
+	app := &Host{deps: Deps{VisibleProfileRoot: filepath.Join(t.TempDir(), "BrowserSessions")}}
 	info, err := app.BrowserOpen(nil, "t-browser", "about:blank", "test")
 	if err != nil {
 		t.Fatalf("BrowserOpen: %v", err)
@@ -236,7 +236,7 @@ func TestBrowserLocalFileNavigation(t *testing.T) {
 	browserParentHWND = func() uintptr { return hwnd }
 	defer func() { browserParentHWND = origParent }()
 
-	app := &Host{}
+	app := &Host{deps: Deps{VisibleProfileRoot: filepath.Join(t.TempDir(), "BrowserSessions")}}
 	if _, err := app.BrowserOpen(nil, "t-file", "about:blank", "test"); err != nil {
 		t.Fatalf("BrowserOpen: %v", err)
 	}
