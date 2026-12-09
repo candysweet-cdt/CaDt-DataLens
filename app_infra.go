@@ -18,12 +18,14 @@ import (
 	"datalens/internal/appdata"
 	"datalens/internal/applog"
 	"datalens/internal/crashrecovery"
+	"datalens/internal/onboarding"
 	"datalens/internal/storage"
 )
 
 // 应用数据统一存放在 %APPDATA%\CandySweet\CaDt-DataLens 下：
 //
 //	config.json  后端配置（打开方式、插件目录模式、禁用插件）
+//	onboarding.json  首次启动向导的完成记录（done / mode / at）
 //	WebView2\    WebView2 用户数据，localStorage 里的界面设置保存在这里
 //	plugins\     插件目录（设置里选择"应用数据目录"时）
 //
@@ -119,6 +121,22 @@ func (a *App) LogFrontend(level, message string) {
 		return
 	}
 	writeAppLog(tag, "%s", message)
+}
+
+// ==================== 首次启动向导（onboarding.json）====================
+//
+// 状态存独立文件而不是 config.json：它是「运行记录」不是「用户配置」，混进
+// config.json 会被设置页的整份覆盖写抹掉（Save 是整体覆盖）。
+// 判定只有一条：Done 为假（含文件缺失 / 损坏）就弹，详见 internal/onboarding。
+
+// GetOnboarding 返回向导完成状态，前端启动时读它决定弹不弹。
+func (a *App) GetOnboarding() onboarding.State {
+	return onboarding.Read()
+}
+
+// SetOnboarding 记录向导已完成（含跳过）+ 所选模式；mode 非法值归一为空串。
+func (a *App) SetOnboarding(mode string) error {
+	return onboarding.MarkDone(mode)
 }
 
 func (a *App) GetDeveloperMode() bool {

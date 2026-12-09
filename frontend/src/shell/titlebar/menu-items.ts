@@ -87,6 +87,8 @@ type MenuItemsDeps = {
     checkForUpdates: AnyFn;
     showChangelog: AnyFn;
     showTutorial: AnyFn;
+    /** 重新打开首次启动向导（帮助菜单入口；设置页还有一处）。 */
+    showOnboarding: AnyFn;
     openExternalUrl: AnyFn;
     showTerms: AnyFn;
     showPrivacy: AnyFn;
@@ -374,6 +376,7 @@ function menuItems(kind: string) {
                 {label: '检查更新…', icon: 'download', action: deps.checkForUpdates},
                 {label: '更新日志', icon: 'doc', action: deps.showChangelog},
                 {label: '教程', icon: 'doc', action: deps.showTutorial},
+                {label: '模式引导', icon: 'sparkles', action: deps.showOnboarding},
                 {label: '反馈', icon: 'feedback', action: () => deps.openExternalUrl(deps.appFeedbackUrl())},
                 {sep: true},
                 {label: '用户协议', icon: 'doc', action: deps.showTerms},

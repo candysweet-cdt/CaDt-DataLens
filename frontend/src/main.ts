@@ -37,6 +37,7 @@ import './styles/ai.css';           // AI 助手面板全族
 import './styles/terminal.css';     // 终端独立窗口
 import './styles/writing.css';      // 写作模式
 import './styles/settings.css';     // 设置页 + 表单控件 + 应用页面
+import './styles/onboarding.css';    // 首次启动向导 + 首屏示意图
 import './styles/overlay.css';      // 浮层动画 + AI 群聊 + 辅助独立窗
 import './styles/theme-light.css';  // 浅色主题覆盖（必须最后）
 import './reading.css';
@@ -46,6 +47,8 @@ import {detectFormat, formats, isSupportedFile, pluginFormats} from './core/form
 import {allFormatDefs, defaultFormatSettings, createDefaultSettings} from './core/format-settings.ts';
 import {installTooltip, setTooltipActionHandler} from './core/ui/tooltip.ts';
 import {createExplorer} from './explorer/explorer.ts';
+import {createOnboardingView, installOnboardingInputLock} from './onboarding/onboarding-view.ts';
+import {desktopNotifyTargets} from './ai/core/ai-notify-policy.ts';
 import {createSidebarFilter} from './explorer/sidebar-filter.ts';
 import {createStructurePanel, parseStructureWithOutline} from './editor/structure/structure.ts';
 import {createDocSave} from './editor/doc-save.ts';
@@ -174,6 +177,7 @@ import {createSettingsPaneExternalTools} from './settings/panes/settings-pane-ex
 import {createMenuBar} from './shell/titlebar/menu-bar.ts';
 import {installTitlebarWindowControls} from './shell/titlebar/window-controls.ts';
 import {applySessionBadge, applyActivityBarOrder, buildMoreMenuItems, installActivityBarBindings, installActivityBarReorder} from './shell/titlebar/activity-bar.ts';
+import {normalizeActivityBarOrder} from './core/ui/activity-bar-order.ts';
 import {createRunButtonSync} from './shell/titlebar/run-button.ts';
 import {createShortcutRouter} from './shell/palette/shortcut-router.ts';
 import {createGlobalKeydown} from './shell/global-keydown.ts';
@@ -230,8 +234,9 @@ import {createSessionAppActions} from './ai/session/ai-session-app-actions.ts';
 // 但读取收口到这一行——将来换形态（多根窗口等）只改这里。
 configureMultiProbe(() => !!window.__harnessWindow);
 
-// 全局弹层栈的 Esc 分发监听必须先于一切弹层工厂注册（window 捕获阶段按注册顺序执行，
-// 只有装得最早才能用 stopImmediatePropagation 可靠抢占各域散落的旧 Esc 监听）。
+// 向导优先拦截应用快捷键，其余时候由弹层栈先处理 Esc。
+const onboardingRoot = document.getElementById('onboarding-view')!;
+installOnboardingInputLock(onboardingRoot, window);
 overlayStack.install(window);
 mountStaticSelects();
 
@@ -1083,6 +1088,7 @@ const {
     selectSettingsPane,
     setCodeStyle,
     setIconTheme,
+    setKeyStyle,
     setTheme,
     syncIntegrationStatus,
     setSyncedOpenMode,
@@ -1243,8 +1249,42 @@ const contentLayer = createContentLayer({
     welcome: els.welcome,
     reading: document.getElementById('reading-view'),
     home: document.getElementById('home-view'),
+    onboarding: onboardingRoot,
 });
-const setContentLayer = (layer: 'tabs' | 'welcome' | 'reading' | 'home' | 'restore') => contentLayer.set(layer);
+const setContentLayer = contentLayer.set;
+
+// 首次启动向导。草稿确认后走设置页同一套应用与落盘流程。
+const onboardingView = createOnboardingView({
+    root: onboardingRoot,
+    getSettings: () => settings,
+    harness: aiPanelHost.harnessPreferences,
+    notificationTargets: desktopNotifyTargets,
+    fonts: {ui: uiFonts, cjk: cjkFonts},
+    commitSettings: (changes) => {
+        Object.assign(settings, changes);
+        if ('keyStyle' in changes) setKeyStyle(settings.keyStyle);
+        else applySettings();
+        if (typeof changes.aiFloatMode === 'string') setAIPanelMode(changes.aiFloatMode);
+    },
+    // 完成标记落 AppData/onboarding.json，失败只记日志：关掉向导本身不该被 IO 卡住。
+    markDone: (mode) => {
+        try {
+            const p = (backend as any).SetOnboarding?.(mode || '');
+            if (p && typeof p.catch === 'function') p.catch((e: any) => console.warn('[onboarding] 写入失败', e));
+        } catch (e) { console.warn('[onboarding] 写入失败', e); }
+    },
+    setVisible: (open) => { contentLayer.setOnboarding(open); syncAllBrowserTabs(); },
+    openAIPanel: () => toggleAIPanel(true),
+});
+
+// 设置 → 关于 → 「重新查看引导」，先关闭已完成操作的设置页。
+const aboutOnboardingBtn = document.getElementById('about-onboarding');
+if (aboutOnboardingBtn) {
+    aboutOnboardingBtn.addEventListener('click', () => {
+        closeDialogs();
+        onboardingView.open();
+    });
+}
 
 const editorGroupsMod = createEditorGroups({
     // 浏览器工具栏的准星按钮（editor 域）→ 组合根的拾取入口
@@ -1892,10 +1932,12 @@ function initActivityBar() {
     applyActivityBarOrder(els.activityBar, settings);
     installActivityBarReorder({
         root: els.activityBar,
-        onOrderChange: (kind: any, ids: string[]) => {
-            if (kind === 'top') settings.activityBarTop = ids;
-            else settings.activityBarBottom = ids;
-            // 重排一次：拖拽只动了按钮，分隔线要跟着它所属的按钮归位
+        onOrderChange: (kind: any, order: string[]) => {
+            // order 里可能含分隔线哨兵 'sep'：落盘前归一化（相邻合并、末尾补一条、丢掉未知项）
+            const next = normalizeActivityBarOrder(kind, order);
+            if (kind === 'top') settings.activityBarTop = next;
+            else settings.activityBarBottom = next;
+            // 再应用一次：拖拽只动了按钮，分隔线元素要按新顺序重建 / 归并
             applyActivityBarOrder(els.activityBar, settings);
             persistSettingsLight();
         },
@@ -3079,7 +3121,9 @@ const menuItems = createMenuItems({
     openSchemaValidation: (...a: any[]) => (openSchemaValidation as any)(...a), openWritingNameDialog: (...a: any[]) => (openWritingNameDialog as any)(...a), insertSceneSeparator: (...a: any[]) => (insertSceneSeparator as any)(...a), appPageGroups: (...a: any[]) => (appPageGroups as any)(...a),
     openAppPageTab: (...a: any[]) => (openAppPageTab as any)(...a), getPluginCommands: (...a: any[]) => (getPluginCommands as any)(...a), commandAppliesTo: (...a: any[]) => (commandAppliesTo as any)(...a), pluginCommandEnv: (...a: any[]) => (pluginCommandEnv as any)(...a),
     evalCommandWhen: (...a: any[]) => (evalCommandWhen as any)(...a), runPluginCommand: (...a: any[]) => (runPluginCommand as any)(...a), checkForUpdates: (...a: any[]) => (checkForUpdates as any)(...a), showChangelog: (...a: any[]) => (showChangelog as any)(...a),
-    showTutorial: (...a: any[]) => (showTutorial as any)(...a), openExternalUrl: (...a: any[]) => (openExternalUrl as any)(...a), showTerms: (...a: any[]) => (showTerms as any)(...a), showPrivacy: (...a: any[]) => (showPrivacy as any)(...a),
+    showTutorial: (...a: any[]) => (showTutorial as any)(...a),
+    // 帮助菜单 / 设置页共用同一个入口：重新走一遍向导，不改 onboarding.json（看一遍≠重置）
+    showOnboarding: () => onboardingView.open(), openExternalUrl: (...a: any[]) => (openExternalUrl as any)(...a), showTerms: (...a: any[]) => (showTerms as any)(...a), showPrivacy: (...a: any[]) => (showPrivacy as any)(...a),
 });
 
 // ===== 资源管理器快捷键（复制 / 剪切 / 粘贴 / 撤销 / 全局 keydown）=====
@@ -3315,7 +3359,7 @@ if (rt) {
     });
     appEvents.onWindow('app-file-drop', (data: any) => {
         // 真正的 drop 已到，遮罩该立即消失（不等兜底心跳），与路由并行清一次。
-        const routerResult = dropRouter.handle(data);
+        const routerResult = onboardingView.isOpen() ? undefined : dropRouter.handle(data);
         try {
             document.querySelectorAll('.file-drop-target-active').forEach((el: any) => el.classList.remove('file-drop-target-active'));
         } catch (e) {}
@@ -3324,6 +3368,7 @@ if (rt) {
 // 关窗/退出确认（MB10）：shell/window-close.ts，安装三个窗口事件订阅。
 installWindowCloseHandlers({
   appEvents, backend, flushCsvCellEditor, openCloseConfirmDialog, openConfirmDialog, applySettings,
+  beforeConfirm: onboardingView.close,
   get memoFlushHook() { return memoFlushHook; },   // 活引用：赋值在 3694 行（装配之后），裸传会拍到 null
   get settings() { return settings; },
 });
@@ -4007,3 +4052,15 @@ function memoPendingChanged() {
 
 // 编排常驻订阅放到组合根末尾：冷启动恢复可能在 AI 面板未打开时派发，但此时各域常量必须已就绪。
 ensureOrchestrationHost().subscribe(appEvents, () => currentRoot());
+
+// 首次启动：AppData/onboarding.json 不存在或 done=false 就弹（判定在后端，前端只读）。
+try {
+    const obState = backend && typeof (backend as any).GetOnboarding === 'function'
+        ? await (backend as any).GetOnboarding()
+        : null;
+    // 版本升级会让 done 变假，但 mode 会被带出来——重走时上次选的模式预选着。
+    if (!obState || !obState.done) onboardingView.open(obState && obState.mode);
+} catch (e) {
+    // 读不到 = 当作没走过。宁可见一次引导，也别让首次用户对着空白发愣。
+    onboardingView.open();
+}

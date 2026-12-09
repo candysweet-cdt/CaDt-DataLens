@@ -62,6 +62,7 @@ import {createAISessionPermissionActions} from './session/ai-session-permission-
 import {createAISessionNewData} from './session/ai-session-new-data.ts';
 import {createAIPlanIo} from './session/ai-plan-io.ts';
 import {createAIConfigBoot} from './config/ai-config-boot.ts';
+import {createAIHarnessPreferences} from './config/ai-harness-preferences.ts';
 import {createAISessionVirgin} from './session/ai-session-virgin.ts';
 import {createAIArchivePages} from './session/ai-archive-pages.ts';
 import {createAIChatPlaceholders} from './chat/ai-chat-placeholders.ts';
@@ -806,12 +807,6 @@ export function createAIPanel(options: AIPanelOptions) {
     // 防止「压缩后仍然超窗」时反复压缩-重试把请求预算烧光。
     let overflowRecoveryCount = new Map();
 
-    // ---------- 配置与会话持久化 ----------
-
-    // 账号（profile）保存连接信息；模型条目放 models[]，每条有独立窗口/能力/推理配置；旧版单模型字段由 migrateAccountModels 迁移并回写镜像。
-
-    // 配置持久化的 11 个元数据（fallback / loaded / sealed / 三条基线 / 写链 / 世代）归 ai/config/ai-config-writer.ts。
-
     function loadAIConfig() {
         const stored = kvGetJson(AI_CONFIG_KEY, {}) || {};
         return normalizeAIConfig(stored, {isMock, mockEmpty});
@@ -908,8 +903,6 @@ export function createAIPanel(options: AIPanelOptions) {
         try { invalidateSkillsCache(); } catch {}
     });
 
-    // 启动读取与热重读归 ai/config/ai-config-boot.ts：三个同名函数是提升转发（init / open / 浮窗 focus / ready 按名调用），
-    // config 值的所有权仍在本闭包（模块只经 get / replace）。
     const configBoot = createAIConfigBoot({
         writer: cfgWriter,
         config: {
@@ -952,10 +945,14 @@ export function createAIPanel(options: AIPanelOptions) {
         return configBoot.reload();
     }
 
-    // 任何 AI 配置保存都可能改变来源（模型 / 端点 / 辅助模型 / 预测开关）：
-    // 立即作废在途预测与预览，避免用户关掉开关后还能看到旧建议。
     function notifyAIConfigSaved() {
         if (nextSuggestion) nextSuggestion.invalidate('config-saved');
+    }
+
+    function saveAIConfig() {
+        cfgWriter.save();
+        notifyAIConfigSaved();
+        return cfgWriter.waitForWrites();
     }
 
     // 浮窗是独立进程（ai_float.go 用 --new-window --ai-float 起 exe），配置各存一份内存。
@@ -2103,10 +2100,7 @@ export function createAIPanel(options: AIPanelOptions) {
         },
         persist: {
             saveSettings, readTextFile, sessionStore, sessionUseDisk,
-            saveAIConfig: () => {
-                cfgWriter.save();
-                notifyAIConfigSaved();
-            },
+            saveAIConfig,
         },
         model: {
             activeProfile, appControlOn, defaultModelEntry, defaultProfile, configForProfile,
@@ -4131,7 +4125,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             // 第 4 次同结果：只提示不阻断。子代理不投主会话信箱（有自己的收件箱，避免串台）。
             if (sessionId && !(Number(ctx && ctx.agentDepth) > 0) && typeof deliverAgentNotice === 'function') {
                 try {
-                    deliverAgentNotice(ctx.session, toolProbeNotice(name, guardHit.count));
+                    deliverAgentNotice(ctx.session, toolProbeNotice(name, guardHit.count, guardHit.kind));
                 } catch {
                     // 投递失败不影响本次执行
                 }
@@ -6605,6 +6599,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
 
     function applyPanelSettings() {
         if (!panel) return;
+        applyPanelSide();
         const font = aiClampInt(settings.aiChatFont, 10, 32, 14);
         panel.style.setProperty('--ai-chat-font', font + 'px');
         const stacks = aiChatFontStacks();
@@ -7036,7 +7031,6 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         renderProfileSelect();
         renderAttachments();
         updateScopeUI();
-        applyPanelSide();
         applyMode(mode, false);
         bindPanelInteractions();
         bindSettingsPane();
@@ -7620,6 +7614,15 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         // 会话内存态只有本窗口摸得到，所以这一步必须由面板提供，settings 域经 deps 调进来。
         planCleanup: planCleanupMod,
         whenReady: () => Promise.all([whenConfigReady(), whenSessionsReady()]).then(() => undefined),
+        harnessPreferences: createAIHarnessPreferences({
+            ready: reloadAIConfigFromDisk,
+            getConfig: () => config,
+            save: (changes) => {
+                Object.assign(config, changes);
+                refreshChatSettings();
+                return saveAIConfig();
+            },
+        }),
         setMode,
         applySettings: applyPanelSettings,
         refreshSettings: () => {

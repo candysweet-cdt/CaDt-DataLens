@@ -25,7 +25,7 @@
 │       │   ├── #sidebar            264px，七块面板轮换
 │       │   ├── #main-pane          内容区（flex column）
 │       │   │   ├── #banner         提示条
-│       │   │   └── #layer-host     四层互斥叠放（content-layer 裁决）
+│       │   │   └── #layer-host     三层互斥叠放（content-layer 裁决）
 │       │   │       ├── #tabs-host  标签页与分栏树
 │       │   │       ├── #welcome    零文档欢迎页
 │       │   │       └── #reading-view  阅读模式
@@ -33,13 +33,14 @@
 │       │   └── #ai-panel           AI 面板（dock / fullscreen，float 走独立窗口）
 │       ├── #terminal-resize        拖高手柄
 │       └── #terminal-panel         底部码头，四视图共用
+├── #onboarding-view                首次启动向导，与工作区互斥
 └── #statusbar                      flex row
 ```
 
 ### 1.3 四条不变量（先读这四条）
 
 1. **内容板块只有两个**：`#main-pane` 与 `#ai-panel`。侧栏是导航，底部码头是工具，都不是内容板块。
-2. **`#layer-host` 里三层互斥叠放**（`#tabs-host` / `#welcome` / `#reading-view`），都 `position: absolute; inset: 0`，不是标签页。**互斥由 `editor/engine/content-layer.ts` 统一裁决**：任何一层要上屏都走 `setContentLayer()`，它保证同一时刻只有一层不带 `hidden`。三个域（文档状态、阅读模式、将来的引导页）都不许再自己加删别人的 `hidden`。
+2. **`#layer-host` 里三层互斥叠放**（`#tabs-host` / `#welcome` / `#reading-view`），都使用 `position: absolute; inset: 0`。`editor/engine/content-layer.ts` 的 `set()` 管理内容层，`setOnboarding()` 切换独占工作区的首次启动向导。向导放在 `#app` 直属层。预留的 `#home-view` 收到 `null` 时会跳过。
 3. **标签页系统在 `#tabs-host` 内部**：`.esplit`（分栏树）/ `.egroup`（一个标签组）。文件与"视图型虚拟标签页"都落在这里，类型表在 `core/tab-kinds.ts`。
 4. **布局按"恰好两列可调"推导**：`编辑区宽 = #top-row 宽 − 面板宽 − 手柄宽`（`panel-factory.ts` 的 `editorPaneWidth()`）。**加第三列会推翻这条**，届时挤压/滞回收起几何要整套重算。
 
@@ -109,9 +110,11 @@
 
 **互斥是硬保证，不是约定**：唯一入口是 `editor/engine/content-layer.ts` 的 `setContentLayer()`，它把目标层之外的层全部加 `hidden`。阅读模式是"临时覆盖"——`set('reading')` 会记住进来之前的层（`base`），关闭时 `set('restore')` 回到 `base`；阅读进行中如果文档状态变了（比如用户从 AI 面板点开一个文件），只更新 `base`、不抢屏。
 
+首次启动（`onboarding.json` 缺失、`done=false`，或 `version` 与当前 `CurrentVersion` 不符）或从帮助菜单、设置页重进时，`setOnboarding(true)` 显示向导。**改向导内容必须把 `CurrentVersion` +1**，否则走过一次的老用户永远看不到新内容。样式隐藏工作区、浮层和应用入口，标题栏的窗口按钮仍可使用。退出向导后，文档、侧栏和面板按各自的状态重新显示。
+
 > **两个 id 于 2026-12-09 更名**（原名与"编辑器"绑在一起，但装的从来不只是编辑器）：
 > `#editor` → `#tabs-host`（装的是**所有**标签页：浏览器、终端、数据库表格、编排看板、子代理详情）；
-> `#editor-area` → `#layer-host`（它是四层舞台的宿主，不是"编辑器区域"）。
+> `#editor-area` → `#layer-host`（内容层宿主）。
 > 旧文档 / 插件里的这两个名字指的都是同一元素。
 
 `#tabs-host` 内部是分栏树：`.esplit`（容器）→ `.esplit-col` / `.esplit-row`（方向）→ `.esplit-child` → `.egroup`。一个 `.egroup` = 一个标签组（标签条 + 内容面板）。
@@ -177,6 +180,7 @@ AI 面板内部层级——头部 / 消息区 / 贴底堆叠区三层，`#ai-mes
 | `ai-editor-collapsed` | `#top-row` | 编辑区收起让位、`#main-pane` 隐藏 | `editor-collapse.setEditorCollapsed()` |
 | `ai-squeeze-rail` | `#top-row` | 面板收起成竖条（可拖回） | `syncRail()` |
 | `editor-collapsed` | `#statusbar` | 状态栏同步隐藏文件信息 | 同上 |
+| `#onboarding-view:not(.hidden)` | `#app` | 首次设置独占工作区，拦截应用快捷键和拖放 | `content-layer.ts` 的 `setOnboarding()` |
 
 历史残留（**只剩 remove，没有任何地方 add，不要照着写新代码**）：`ai-maximized`、`ai-snap`、`ai-float`（float 形态现在走 `body.ai-float-window`）。
 
@@ -220,14 +224,15 @@ AI 面板内部层级——头部 / 消息区 / 贴底堆叠区三层，`#ai-mes
 | 新的"全屏内容视图"（图表、看板、子代理详情） | `core/tab-kinds.ts` 加一项 + 视图工厂 | 复用标签页系统，最省 |
 | 新的侧栏工具（大纲、书签、TODO） | `#sidebar` + `data-sidebar-view` 加值 + 活动栏按钮 | 布局不用改 |
 | 新的底部工具（日志、问题列表） | `toggleDockView` 加分支 | 四视图共用一个容器，同一时刻只显示一个 |
-| 一次性全屏视图（新手引导、开始页、示例库） | `#layer-host` 加层 + `createContentLayer` 注册 | 互斥走 `setContentLayer`；浮层自己管 `z-index`，别进层主人 |
+| 一次性全屏内容视图（开始页、示例库） | `#layer-host` 加层 + `createContentLayer` 注册 | 由 `content-layer.ts` 控制互斥 |
+| 首次启动向导 | `#app` 直属层 | 通过 `setOnboarding()` 独占工作区 |
 | 常驻的"第三列" | 不建议 | 要重推挤压/滞回收起几何；若坚持，必须与 AI 面板互斥 |
 | 一次性交互（选择、确认、向导卡） | `#dialog-mask` 下的对话框 | 别做成常驻面板 |
 | 一个独立的小窗口 | `body.<mode>-only` | 加 CSS 隐藏列表 + `shell/windows/` 加模式 |
 
 ### 5.1 "一次性全屏视图"为什么加在 `#layer-host` 里
 
-`#layer-host` 现在就是三层互斥叠放，加第四层不用动任何 flex 容器——AI 面板让位、全屏、悬浮时这一层都跟着编辑区走。
+`#layer-host` 的内容层跟随编辑区布局。首次启动向导作为 `#app` 独立子层，显示区域覆盖整个工作区。
 
 **加层只需三步**，因为互斥已经收进一个主人：
 
@@ -237,7 +242,7 @@ AI 面板内部层级——头部 / 消息区 / 贴底堆叠区三层，`#ai-mes
 
 如果这层是"临时盖上去、底下还要继续可用"（比如新手引导卡），别走 `setContentLayer`——那会把底下的层一并隐藏。那种情况直接给元素加 `hidden` 开关即可，`z-index` 自己管。
 
-![layer-host 四层互斥叠放](images/ui-layer-host.svg)
+![工作区内容层与首次启动向导](images/ui-layer-host.svg)
 
 反过来，如果把它做成 `#top-row` 的第三个子项，就要连带改写 `editorPaneWidth()`、`dockContainerWidth()`、滞回收起判定与 5 个状态类——这是"第三列很贵"的具体出处。
 
@@ -250,6 +255,7 @@ AI 面板内部层级——头部 / 消息区 / 贴底堆叠区三层，`#ai-mes
 5. **`ai-dock-fill` 是自动判定**：面板打开 + 无活动文件 = 占满。想加"有文件也占满"要先改这条判据，别在调用方硬塞类。
 6. **活动栏按钮的 `hidden` 是类不是属性**：`.ab-btn.hidden { display: none }`，用 `classList` 操作。
 7. **`#banner` 会改变 `#layer-host` 的圆角**：`#banner:not(.hidden) + #layer-host { --layer-drop-top-radius: initial }`（CSS 相邻兄弟选择器，插队会断）。
+8. **向导的界面互斥由可见性驱动**：样式以 `#onboarding-view:not(.hidden)` 为条件收起工具区，窗口捕获监听以同一状态拦截应用快捷键。侧栏与面板继续持有各自的设置。
 
 ## 七、代码位置
 
@@ -263,6 +269,8 @@ AI 面板内部层级——头部 / 消息区 / 贴底堆叠区三层，`#ai-mes
 | AI 面板形态与挤压手势 | `frontend/src/ai/compose/panel-factory.ts` |
 | 编辑区收起 | `frontend/src/editor/engine/editor-collapse.ts` |
 | 内容区层主人（互斥裁决） | `frontend/src/editor/engine/content-layer.ts` |
+| 首次启动向导 | `frontend/src/onboarding/onboarding-view.ts`（按使用模式切换步骤）、`preview.ts`（首屏示意图）、`frontend/src/styles/onboarding.css` |
+| 向导完成状态 | `internal/onboarding/store.go`（`AppData/onboarding.json`）；绑定壳在 `app_infra.go` 的 `GetOnboarding` / `SetOnboarding` |
 | 码头视图切换 | `frontend/src/terminal/terminal-ui.ts` |
 | 标签页类型表 | `frontend/src/core/tab-kinds.ts` |
 | 独立窗口模式 | `frontend/src/shell/windows/aux-window-modes.ts`、`dev-window-modes.ts` |

@@ -25,3 +25,4 @@ src/styles/terminal.css	3
 src/styles/theme-light.css	3
 src/styles/tokens.css	0
 src/styles/writing.css	1
+src/styles/onboarding.css	38   # 首次启动向导的缩微示意图：7/8/9px 字号与 2/3px 圆角低于最小档（--fs-11 / --r-xs），是有意的截图尺度，映射到 token 会撑破缩略版式

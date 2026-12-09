@@ -320,6 +320,7 @@ export const AREAS = {
   editor: {tier: 2, role: '编辑器域：Ace/jsoneditor 封装、视图模式、查找替换、多光标'},
   explorer: {tier: 2, role: '文件树域：树/列表渲染、展开态、文件操作入口'},
   reading: {tier: 2, role: '阅读模式域：书籍、分页、阅读主题'},
+  onboarding: {tier: 2, role: '首次启动向导：三选一模式、按模式给设置、首屏示意图（不持有业务状态）'},
   settings: {tier: 2, role: '设置域：设置页各 pane、设置项规则、同步通道'},
   terminal: {tier: 2, role: '终端域：ConPTY 会话、dock 视图'},
   writing: {tier: 2, role: '写作域：写作模式 UI、排版、起名器'},

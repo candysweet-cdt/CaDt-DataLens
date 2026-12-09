@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，486 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，488 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 307 / 含 unknown 179 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 309 / 含 unknown 179 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -55,6 +55,13 @@ export interface AISchedule {
     runCount: number;
     maxRuns: number;
     lastResult: string;
+}
+export interface OnboardingState {
+    /** 写入文件时的向导版本；与当前版本不符时 done 一律为 false（重走），mode 保留供预选。 */
+    version: number;
+    done: boolean;
+    mode?: string;
+    at?: string;
 }
 export interface Backend {
     AIAppDir(): Promise<string>;
@@ -350,6 +357,7 @@ export interface Backend {
     /** @go GetIntegrationStatus() → (*IntegrationStatus, error) // 待补: IntegrationStatus */
     GetIntegrationStatus(): Promise<unknown>;
     GetLogPath(): Promise<string>;
+    GetOnboarding(): Promise<OnboardingState>;
     GetOpenMode(): Promise<string>;
     /** @go GetPathInfo(path string) → (*PathInfo, error) // 待补: PathInfo */
     GetPathInfo(path: string): Promise<unknown>;
@@ -637,6 +645,7 @@ export interface Backend {
     /** @go SetEnvVars(inputs []EnvVarInput) → (error) // 待补: EnvVarInput */
     SetEnvVars(inputs: unknown[]): Promise<void>;
     SetFileAssociation(enabled: boolean): Promise<void>;
+    SetOnboarding(mode: string): Promise<void>;
     SetOpenMode(mode: string): Promise<void>;
     SetPathRegistered(enabled: boolean): Promise<void>;
     SetPluginEnabled(id: string, enabled: boolean): Promise<void>;

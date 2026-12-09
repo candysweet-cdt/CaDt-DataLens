@@ -219,6 +219,7 @@ GetEnvVars
 GetFileStat
 GetIntegrationStatus
 GetLogPath
+GetOnboarding
 GetOpenMode
 GetPathInfo
 GetPluginMarket
@@ -424,6 +425,7 @@ SetDirty
 SetEnvVarEncrypted
 SetEnvVars
 SetFileAssociation
+SetOnboarding
 SetOpenMode
 SetPathRegistered
 SetPluginEnabled

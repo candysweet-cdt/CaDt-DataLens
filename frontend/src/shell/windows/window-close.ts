@@ -10,6 +10,7 @@ type WindowCloseDeps = {
     openConfirmDialog: AnyFn;
     get settings(): any;
     applySettings: AnyFn;
+    beforeConfirm: () => void;
 };
 
 export function closeReasonsText(r: any, actionWord: string): string {
@@ -30,6 +31,7 @@ export function installWindowCloseHandlers(deps: WindowCloseDeps) {
     };
     // close-choice：ask 模式点 X 的三选一（取消 / 退出应用 / 最小化到托盘）。
     deps.appEvents.onWindow('close-choice', (reasons) => {
+        deps.beforeConfirm();
         deps.flushCsvCellEditor();
         if (deps.memoFlushHook) deps.memoFlushHook();
         deps.openCloseConfirmDialog(closeReasonsText(reasons || {}, '退出'), {
@@ -39,6 +41,7 @@ export function installWindowCloseHandlers(deps: WindowCloseDeps) {
         });
     });
     deps.appEvents.onWindow('confirm-close', (reasons) => {
+        deps.beforeConfirm();
         deps.flushCsvCellEditor();
         if (deps.memoFlushHook) deps.memoFlushHook();
         const message = closeReasonsText(reasons || {}, '关闭');
@@ -53,6 +56,7 @@ export function installWindowCloseHandlers(deps: WindowCloseDeps) {
     });
     // 显式退出（菜单/托盘）：Go 汇总全部窗口的风险后发来；确认后一次关闭所有窗口。
     deps.appEvents.onWindow('app-quit-request', (reasons) => {
+        deps.beforeConfirm();
         deps.flushCsvCellEditor();
         if (deps.memoFlushHook) deps.memoFlushHook();
         const message = closeReasonsText(reasons || {}, '退出');

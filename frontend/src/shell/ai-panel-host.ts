@@ -130,6 +130,12 @@ export function createAiPanelHost(deps: AiPanelHostDeps) {
         if (panel) panel.setMode(mode);
     }
 
+    function harnessPreferencesPort() {
+        const panel = ensure();
+        if (!panel) throw new Error('AI 设置尚未就绪');
+        return panel.harnessPreferences;
+    }
+
     // 内置浏览器元素拾取结果 → AI 输入区：附件（选择器/尺寸/样式/组件源文件）+ 带高亮框的截图，
     // 输入区为空时预填一句。浮窗态不跨窗口投递（主文档取不到 #ai-panel 时直接提示停靠）。
     function attachBrowserElement(payload: any, shot: string | null, name?: string): boolean {
@@ -168,5 +174,9 @@ export function createAiPanelHost(deps: AiPanelHostDeps) {
         setAIPanelMode,
         toggleAIPanel,
         attachBrowserElement,
+        harnessPreferences: {
+            read: async (): Promise<Record<string, boolean>> => harnessPreferencesPort().read(),
+            write: async (changes: Record<string, boolean>): Promise<void> => harnessPreferencesPort().write(changes),
+        },
     };
 }

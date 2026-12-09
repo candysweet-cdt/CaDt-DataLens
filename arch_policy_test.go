@@ -37,6 +37,7 @@ import (
 // 往里加包的判据只有一条——它不 import 任何其他 internal 包，也不持可变状态。
 var goLeafPackages = map[string]bool{
 	"appdata":    true, // 应用数据路径拼接
+	"onboarding": true, // 首次启动向导的完成记录（AppData/onboarding.json）：只做读写与归一，不碰 UI
 	"atomfile":   true, // 原子替换 + 残行修复
 	"chardec":    true, // GBK/GB18030 编解码
 	"configdiag": true, // 配置诊断报告与覆盖计算

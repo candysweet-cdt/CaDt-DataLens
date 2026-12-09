@@ -2399,6 +2399,25 @@ const mockBackend: any = {
         return window.__mockOpenMode;
     },
     async SetOpenMode(mode: any) { window.__mockOpenMode = mode; },
+    async GetOnboarding() {
+        // 忽略原因：mock 只在浏览器调试里用，localStorage 读失败等同于「没走过向导」，
+        // 走默认值即可，不值得打断调试。
+        try {
+            const raw = localStorage.getItem('__mockOnboarding');
+            if (raw) return JSON.parse(raw);
+        } catch (e) {
+            return {done: false};
+        }
+        return {done: false};
+    },
+    async SetOnboarding(mode: any) {
+        // 忽略原因：同上，写不进去就当作 mock 每次启动都弹向导，不影响功能验证。
+        try {
+            localStorage.setItem('__mockOnboarding', JSON.stringify({done: true, mode: mode || '', at: new Date().toISOString()}));
+        } catch (e) {
+            console.warn('[mock] onboarding 写入失败', e);
+        }
+    },
     async GetCloseAction() {
         if (!window.__mockCloseAction) window.__mockCloseAction = 'ask';
         return window.__mockCloseAction;

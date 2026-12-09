@@ -24,6 +24,8 @@ const SRC = fileURLToPath(new URL('../../src/ai/', import.meta.url));
 // 文件（相对 src/ai）→ {keys 键数上限, render 渲染回调上限, sibling 兄弟域对象上限}
 const BASELINES = {
     'config/ai-config-writer.ts': {keys: 6, render: 0, sibling: 0},
+    // 首次引导的 Agent Harness 偏好只注入等待配置、读配置与保存改动。
+    'config/ai-harness-preferences.ts': {keys: 3, render: 0, sibling: 0},
     // 2026-12-08：账号分组（Key 轮换）新模块。两个 Deps 合并 5 键：
     // AIAccountGroupBridgeDeps(config/saveConfig/renderModelList/flash) + AccountGroupAppActionsDeps(aiPanel)。
     // renderModelList 是唯一渲染回调（刷新设置页模型列表），如实登记 1；兄弟域对象 0。

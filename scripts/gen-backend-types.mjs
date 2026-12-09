@@ -71,6 +71,11 @@ const STRUCT_INTERFACES = {
         ['enabled', 'boolean'], ['createdAt', 'number'], ['lastRunAt', 'number'],
         ['nextRunAt', 'number'], ['runCount', 'number'], ['maxRuns', 'number'], ['lastResult', 'string'],
     ],
+    // onboarding.State：与 internal/onboarding/store.go 的 JSON 字段对应。
+    OnboardingState: [
+        ['version', 'number', '写入文件时的向导版本；与当前版本不符时 done 一律为 false（重走），mode 保留供预选。'],
+        ['done', 'boolean'], ['mode?', 'string'], ['at?', 'string'],
+    ],
 };
 
 // 只在仓库根生效的跳过表：interior 目录一律要扫（internal/plugins 里就有绑定方法，
@@ -255,6 +260,9 @@ function goTypeToTs(goType, named) {
         // 已登记的无歧义结构体：用真 interface 名，不再记 unknown。
         // 取末段匹配——Go 签名里常带包名（*plugins.PluginInfo → t="plugins.PluginInfo"）。
         ts = t.split('.').pop();
+    } else if (t === 'onboarding.State') {
+        // 包限定的具名结构体：末段 "State" 太泛（多包同名会误配），按全名登记才安全。
+        ts = 'OnboardingState';
     } else if (/^[A-Za-z_][A-Za-z0-9_.]*$/.test(t)) {
         // 具名类型（结构体 / 别名 / 其它包的导出类型）：暂记 unknown，登记待补
         named.add(t.split('.').pop());
@@ -388,7 +396,10 @@ function main() {
     // 具名结构体 interface 声明块（只含 STRUCT_INTERFACES 里登记的无歧义类型）
     const structDecls = [];
     for (const [name, fields] of Object.entries(STRUCT_INTERFACES)) {
-        const body = fields.map(([field, ts]) => `    ${field}: ${ts};`).join('\n');
+        const body = fields.map(([field, ts, doc]) => {
+            const comment = doc ? `    /** ${doc} */\n` : '';
+            return `${comment}    ${field}: ${ts};`;
+        }).join('\n');
         structDecls.push(`export interface ${name} {\n${body}\n}`);
     }
 
