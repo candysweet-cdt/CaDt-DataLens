@@ -380,7 +380,7 @@ function showBrowserViewportDialog(doc?: any) {
 function createBrowserView(doc?: any) {
     const pane = document.createElement('div');
     pane.className = 'jsoneditor-pane active browser-pane';
-    deps.els.editor.appendChild(pane);
+    deps.els.tabsHost.appendChild(pane);
     const view = document.createElement('div');
     view.className = 'browser-view';
     const toolbar = document.createElement('div');

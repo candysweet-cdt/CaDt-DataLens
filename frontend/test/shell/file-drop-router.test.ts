@@ -101,7 +101,7 @@ test('router：未标注落点什么都不做，处理器抛错收口成一条�
 test('index.html：四个落点标注齐备，body 不再是落点（未标注区域无效果）', () => {
     const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
     assert.doesNotMatch(html, /<body[^>]*data-file-drop-target/, 'body 不能兜底成落点——否则「其他面板无效果」不成立');
-    for (const [id, route] of [['editor-area', 'editor'], ['sb-body', 'files'], ['database-panel', 'db'], ['ai-panel', 'ai']]) {
+    for (const [id, route] of [['layer-host', 'editor'], ['sb-body', 'files'], ['database-panel', 'db'], ['ai-panel', 'ai']]) {
         const tag = html.match(new RegExp(`<[^>]*id="${id}"[^>]*>`));
         assert.ok(tag, '找不到元素：' + id);
         assert.match(tag[0], new RegExp(`data-file-drop-target="${route}"`), id + ' 的落点应是 ' + route);

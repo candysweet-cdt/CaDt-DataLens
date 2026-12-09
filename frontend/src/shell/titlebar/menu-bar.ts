@@ -37,7 +37,7 @@ type MenuBarDocLike = {
     binary?: boolean;
     loading?: boolean;
     format?: MenuBarFormat | null;
-    pane?: ParentNode; // 文档所在面板（点编辑器按钮用；缺省回落 els.editor）
+    pane?: ParentNode; // 文档所在面板（点编辑器按钮用；缺省回落 els.tabsHost）
     tableUndo?: Array<{full: boolean, before: string, after: string}>;
     tableRedo?: Array<{full: boolean, before: string, after: string}>;
 };
@@ -52,7 +52,7 @@ type MenuBarDeps = {
     pointInRect: (x: number, y: number, rect: DOMRect) => boolean;
     /** 预测锥内延迟收起的毫秒数。 */
     submenuConeDelay: number;
-    els: {editor: HTMLElement};
+    els: {tabsHost: HTMLElement};
     editor?: MenuBarEditorLike | null;
     file?: MenuBarDocLike | null;
     settings: {readOnlyMode?: boolean};
@@ -101,7 +101,7 @@ tbMenu.addEventListener('click', (e) => {
 /** @param {string} sel */
 function clickEditorButton(sel: string) {
     if (!deps.editor) return;
-    const pane = deps.file && deps.file.pane ? deps.file.pane : deps.els.editor;
+    const pane = deps.file && deps.file.pane ? deps.file.pane : deps.els.tabsHost;
     const btn = pane.querySelector(sel);
     // 可点击按钮都是 HTMLElement（Element 接口没有 click）
     if (btn) (btn as HTMLElement).click();

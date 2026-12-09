@@ -43,7 +43,7 @@ type BridgeAgentViewDeps = {
     addDocToFocusedGroup: (doc: AgentViewDocLike) => void;
     closeDocNow: (doc: AgentViewDocLike, focus: boolean) => void;
     renderTabs?: () => void;
-    els: { editor: HTMLElement; };
+    els: { tabsHost: HTMLElement; };
 };
 
 /** @param {BridgeAgentViewDeps} deps */
@@ -125,7 +125,7 @@ function openAgentTab(spec: AgentTabSpecInput | null): AgentViewDocLike | null {
 function createAgentView(doc: AgentViewDocLike) {
     const pane = document.createElement('div');
     pane.className = 'jsoneditor-pane active agentview-pane';
-    deps.els.editor.appendChild(pane);
+    deps.els.tabsHost.appendChild(pane);
     const root = document.createElement('div');
     root.className = 'agentview-root';
     pane.appendChild(root);

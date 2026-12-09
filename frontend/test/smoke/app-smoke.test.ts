@@ -102,10 +102,10 @@ test('启动：启动文件被打开，全程无未捕获异常', async () => {
     assert.equal(await page.textOf('#filename-text'), 'sample.jsonl');
     // 标签页：一条 doc = 一个标签页（"一切皆标签页"）
     const tabText = await page.evaluate(`(() => {
-        const tab = document.querySelector('#editor .tab.active'); return tab ? tab.textContent.trim() : null; })()`);
+        const tab = document.querySelector('#tabs-host .tab.active'); return tab ? tab.textContent.trim() : null; })()`);
     assert.ok(tabText && tabText.includes('sample.jsonl'), '标签栏里没有打开 sample.jsonl 的活动标签，实际：' + tabText);
     // 内容区不是欢迎页
-    assert.equal(await page.evaluate(`!!document.querySelector('#editor:not(.hidden)')`), true);
+    assert.equal(await page.evaluate(`!!document.querySelector('#tabs-host:not(.hidden)')`), true);
 });
 
 test('渲染：JSONL 落到树视图，状态栏元数据正确', async () => {
@@ -117,7 +117,7 @@ test('渲染：JSONL 落到树视图，状态栏元数据正确', async () => {
     assert.equal(await page.textOf('#st-eol'), 'LF');
     assert.equal(await page.textOf('#st-enc'), 'UTF-8');
 
-    const body = await page.evaluate(`document.getElementById('editor').innerText`);
+    const body = await page.evaluate(`document.getElementById('tabs-host').innerText`);
     // 三行 JSONL 都要在树里（值渲染出来，不是占位/空树）
     for (const id of ['spacetime:cable', 'spacetime:machine', 'spacetime:tank']) {
         assert.ok(String(body).includes(id), `树视图里没有 ${id}，实际内容：\n${String(body).slice(0, 600)}`);
@@ -143,6 +143,12 @@ test('查找：Ctrl+F 打开查找条，输入后命中 3 处', async () => {
     const page = state.page;
     // 查找只对代码视图 / 文本视图生效（editor/find-bar.ts 的 findTarget），上一条已经把视图切过来了。
     assert.equal(await page.evaluate(`document.getElementById('find-bar').classList.contains('hidden')`), true);
+    // 先把焦点移出输入态：上条点完「代码视图」后焦点可能留在 AI 输入框（AI 面板
+    // 启动恢复会话时会异步 focus 输入框），而 global-keydown.ts 的 handleFind 会把
+    // 输入态的 Ctrl+F 判为 consumed（有意为之，免得打字误触全局查找）。这里主动 blur，
+    // 让 Ctrl+F 走全局查找分支；不能靠点击 Ace 抢焦点——AI 面板的异步 focus 会盖回来。
+    await page.evaluate(`document.activeElement?.blur && document.activeElement.blur()`);
+    await page.waitFor(`!document.activeElement?.matches?.('input, textarea, [contenteditable]')`, {timeoutMs: 5000});
     await page.pressKey('f', {modifiers: 2, code: 'KeyF', virtualKeyCode: 70}); // 2 = Ctrl
     await page.waitFor(`!document.getElementById('find-bar').classList.contains('hidden')`, {timeoutMs: 5000});
 
@@ -167,11 +173,11 @@ test('另一格式：整页重载 ?csv 后渲染数据表', async () => {
     assert.equal(await page.evaluate('document.title'), 'sample.csv - CaDt-DataLens');
     assert.equal(await page.textOf('#st-size'), '59 B');
     // 表头三列 + 两行数据 + 行号列
-    const head = await page.evaluate(`[...document.querySelectorAll('#editor table.csv-table thead th')]
+    const head = await page.evaluate(`[...document.querySelectorAll('#tabs-host table.csv-table thead th')]
         .map((th) => th.textContent.trim())`);
     assert.deepEqual(head, ['#', 'id', 'name', 'count']);
-    assert.equal(await page.evaluate(`document.querySelectorAll('#editor table.csv-table tbody tr').length`), 2);
-    const tableText = await page.evaluate(`document.querySelector('#editor table.csv-table').innerText`);
+    assert.equal(await page.evaluate(`document.querySelectorAll('#tabs-host table.csv-table tbody tr').length`), 2);
+    const tableText = await page.evaluate(`document.querySelector('#tabs-host table.csv-table').innerText`);
     assert.ok(String(tableText).includes('线缆') && String(tableText).includes('机器'), 'CSV 单元格没渲染出来：\n' + String(tableText));
     // 重载后仍然没有未捕获异常
     assert.deepEqual(JSON.parse(await page.evaluate('JSON.stringify(window.__early || [])')), []);
@@ -230,7 +236,7 @@ test('命令面板：可搜索工具菜单的子项并打开操作记录标签�
     assert.equal(await page.textOf('#palette-list .quick-switch-label'), '操作记录');
     assert.equal(await page.evaluate(`!!document.querySelector('#palette-list .palette-item-icon svg')`), true);
     await page.pressKey('Enter', {code: 'Enter', virtualKeyCode: 13});
-    await page.waitFor(`document.querySelector('#editor .tab.active')?.textContent.includes('操作记录')`);
+    await page.waitFor(`document.querySelector('#tabs-host .tab.active')?.textContent.includes('操作记录')`);
 });
 
 test('标题栏：窗口按钮通过运行时执行最小化、最大化和关闭', async () => {

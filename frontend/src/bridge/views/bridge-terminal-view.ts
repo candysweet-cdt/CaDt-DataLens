@@ -32,7 +32,7 @@ type BridgeTerminalViewDeps = {
     activateDoc: (doc: BridgeTerminalDocLike) => void;
     addDocToFocusedGroup: (doc: BridgeTerminalDocLike) => void;
     renderTabs: () => void;
-    els: { editor: HTMLElement; };
+    els: { tabsHost: HTMLElement; };
     copyText: (text: string, label?: string) => unknown;
     flash: (msg: string, isErr?: boolean) => void;
     aiPanel?: { bridgeStopBgJob?: (jobId: string) => Promise<void>; bridgeBgJob?: (jobId: string) => BgJobSnapshotLike | null; bridgeOnBgUpdate?: (fn: (jobId: string) => void) => () => void; };
@@ -97,7 +97,7 @@ function bgTermStateLabel(state: string, code: number | null | undefined): strin
 function createBgTermView(doc: BridgeTerminalDocLike) {
     const pane = document.createElement('div');
     pane.className = 'jsoneditor-pane active bgterm-pane';
-    deps.els.editor.appendChild(pane);
+    deps.els.tabsHost.appendChild(pane);
 
     // 上栏：命令 + 元信息 + 停止
     const info = document.createElement('div');

@@ -618,7 +618,7 @@ deps.elsDialogs.writingGoalInput.addEventListener('keydown', (e: any) => {
 });
 
 for (const type of ['keyup', 'click', 'input', 'focusin']) {
-    deps.els.editor.addEventListener(type, (e: any) => {
+    deps.els.tabsHost.addEventListener(type, (e: any) => {
         if (!e.target || !e.target.matches || !e.target.matches('textarea.jsoneditor-text')) return;
         // textarea 与 Ace 同走 300ms 防抖：打字 / 选中停顿后才重算行列 + 选中统计
         scheduleCursorStat();

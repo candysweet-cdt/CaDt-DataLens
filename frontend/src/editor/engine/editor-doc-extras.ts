@@ -136,7 +136,7 @@ function renderFoldPreview(el: HTMLElement, sig: string, build: (wrap: HTMLEleme
 
 function humanizeCounts(): void {
     if (!deps.editor || deps.currentMode !== 'tree') return;
-    const root: Element = deps.file && deps.file.pane ? deps.file.pane : deps.els.editor;
+    const root: Element = deps.file && deps.file.pane ? deps.file.pane : deps.els.tabsHost;
     const nodes = root.querySelectorAll('div.jsoneditor-value.jsoneditor-object, div.jsoneditor-value.jsoneditor-array');
     const pathMaps = new WeakMap<Element, Map<Element, string[]>>();
     let rootValue: unknown;
@@ -217,7 +217,7 @@ const countObserver = new MutationObserver(() => {
         humanizeCounts();
     });
 });
-countObserver.observe(deps.els.editor, {childList: true, subtree: true, characterData: true});
+countObserver.observe(deps.els.tabsHost, {childList: true, subtree: true, characterData: true});
 
 // ---- 行书签：F11 切换光标行书签，F2/Shift+F2 循环跳转，gutter 紫色标记 ----
 

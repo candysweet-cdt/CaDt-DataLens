@@ -76,7 +76,7 @@ const createEditorBody = sliceTopFunction(groupsSrc, 'function createDocEditor(d
 const closeDocBody = sliceTopFunction(groupsSrc, 'function closeDocNow(doc: any, remember: any = true, opts: any = undefined) {');
 const buildTabBody = sliceTopFunction(groupsSrc, 'function buildGroupTab(g: any, doc: any, strip: any) {');
 const viewDispatchBody = sliceObjectLiteral(groupsSrc, 'const VIRTUAL_TAB_VIEWS = {');
-const viewOptionsBody = sliceTopFunction(writingSrc, 'function viewOptionsFor(fmt: any, doc: any) {');
+const viewOptionsBody = sliceTopFunction(writingSrc, 'function viewOptionsFor(fmt: any, doc: any, opts?: { toolbar?: boolean }) {');
 const appTabViewBody = sliceTopFunction(appActionSrc, 'function appTabViewOf(doc: any) {');
 // opts 可省：调用方常见的是只给 name/content（类型上第二个参数已是可选）
 const viewDocBody = sliceTopFunction(bridgeSrc, 'function openVirtualDoc(name: any, content: any, opts: any = undefined) {');

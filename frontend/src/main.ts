@@ -148,6 +148,7 @@ import {createShiftDoubleTap} from './core/ui/shift-double-tap.ts';
 import {keymap, comboSpecFromText} from './core/keymap.ts';
 import {DOUBLE_SHIFT, getShortcut} from './core/keybindings.ts';
 import {createEditorKeybindings} from './editor/engine/editor-keybindings.ts';
+import {createContentLayer} from './editor/engine/content-layer.ts';
 import {refreshCompletionSettings} from './editor/engine/editor-completion.ts';
 import {createApplyCompletionSettingsToAllDocs} from './editor/tools/format-completion.ts';
 import {createMessageCenter} from './shell/message-center.ts';
@@ -172,7 +173,7 @@ import {createStorageAutoClean} from './settings/runtime/storage-autoclean.ts';
 import {createSettingsPaneExternalTools} from './settings/panes/settings-pane-external-tools.ts';
 import {createMenuBar} from './shell/titlebar/menu-bar.ts';
 import {installTitlebarWindowControls} from './shell/titlebar/window-controls.ts';
-import {applySessionBadge, buildMoreMenuItems, installActivityBarBindings} from './shell/titlebar/activity-bar.ts';
+import {applySessionBadge, applyActivityBarOrder, buildMoreMenuItems, installActivityBarBindings, installActivityBarReorder} from './shell/titlebar/activity-bar.ts';
 import {createRunButtonSync} from './shell/titlebar/run-button.ts';
 import {createShortcutRouter} from './shell/palette/shortcut-router.ts';
 import {createGlobalKeydown} from './shell/global-keydown.ts';
@@ -1040,6 +1041,8 @@ const settingsUI = createSettingsUI({
         syncRunButtonState: () => syncRunButtonState(),
         syncTerminalTheme: () => syncTerminalTheme(),
         updateAiWidthWidget: () => updateAiWidthWidget(),
+        // 活动栏图标自定义顺序：设置变更 / 跨窗同步后由 applySettings 调回来
+        applyActivityBarOrder: () => applyActivityBarOrder(els.activityBar, settings),
         updateStatus: () => updateStatus(),
         updateWritingStats: () => updateWritingStats(),
         openAppPageTab: (pageId: any) => openAppPageTab(pageId),
@@ -1231,11 +1234,24 @@ const {
 // 注入给 DocService 让设置页经同一份实现生效——缺这一行，设置里开自动保存对
 // 「已有未保存修改」的文档不触发保存（两条路径接到不同实现）。
 docSvc.bindAutoSave(scheduleAutoSave, cancelAutoSave);
+
+// 内容区层主人：#tabs-host（标签页宿主）/ #welcome / #reading-view / #home-view 的互斥切换
+// 唯一入口。放组合根而不是各域：三层各自被不同域驱动（文档状态、阅读模式、将来的引导页），
+// 谁也不该直接改别人的 hidden。
+const contentLayer = createContentLayer({
+    tabs: els.tabsHost,
+    welcome: els.welcome,
+    reading: document.getElementById('reading-view'),
+    home: document.getElementById('home-view'),
+});
+const setContentLayer = (layer: 'tabs' | 'welcome' | 'reading' | 'home' | 'restore') => contentLayer.set(layer);
+
 const editorGroupsMod = createEditorGroups({
     // 浏览器工具栏的准星按钮（editor 域）→ 组合根的拾取入口
     pickBrowserElement: (doc: any) => pickBrowserElement(doc),
     // mode=background 实例被点开成标签页后关闭时退回后台（实例离屏保留，AI 不断链）
     get stowAIBrowserTab() { return stowAIBrowserTab; },
+    get setContentLayer() { return setContentLayer; },
     set currentMode(v) { docSvc.currentMode = v; },
     set dirty(v) { docSvc.dirty = v; },
     set file(v) { docSvc.file = v; },
@@ -1545,6 +1561,7 @@ const editorMenus = createEditorMenus({
     get createContextMenu() { return createContextMenu; },
     get createPalette() { return createPalette; },
     get createReadingMode() { return createReadingMode; },
+    get setContentLayer() { return setContentLayer; },
     // 编辑器选区「存为临时草稿」：编排在 explorer-ops，这里只传选区文本与当前文档扩展名
     get createScratchFile() { return createScratchFile; },
     get ctxMenu() { return ctxMenu; },
@@ -1870,6 +1887,19 @@ function initActivityBar() {
             openSettings: (pane: string) => openSettings(pane),
         },
     });
+    // 活动栏图标自定义顺序：启动先按 settings 应用一次，再挂拖动排序。
+    // 顺序是用户偏好（跨窗同步），drop 后走 persistSettingsLight（只落盘 + 广播，不重绘设置页）。
+    applyActivityBarOrder(els.activityBar, settings);
+    installActivityBarReorder({
+        root: els.activityBar,
+        onOrderChange: (kind: any, ids: string[]) => {
+            if (kind === 'top') settings.activityBarTop = ids;
+            else settings.activityBarBottom = ids;
+            // 重排一次：拖拽只动了按钮，分隔线要跟着它所属的按钮归位
+            applyActivityBarOrder(els.activityBar, settings);
+            persistSettingsLight();
+        },
+    });
     // 搜索入口已从活动栏移除（Ctrl+F / Ctrl+Shift+F 与菜单「编辑」两项兜底）：
     // 活动栏只留面板开关。
     if (els.tbRun) els.tbRun.addEventListener('click', () => (runController as any).run());
@@ -2059,6 +2089,7 @@ function initAIPanel() {
         get pickBrowserElement() { return pickBrowserElement; },
         getPanel: () => aiPanel,
         get isEditorCollapsed() { return isEditorCollapsed; },
+        get setEditorCollapsed() { return setEditorCollapsed; },
         // AI 浏览器首次创建是否切前台（browser_* 与 app_control 共用同一判定）
         get browserShouldAutoShow() { return browserShouldAutoShow; },
         get aiGroupRuntime() { return aiGroupRuntime; },
@@ -2593,7 +2624,7 @@ if (debugConsoleBtn) debugConsoleBtn.addEventListener('click', () => toggleDockV
 
 // 编辑区 Ctrl+滚轮缩放（editor/tools/editor-zoom.ts）：表格 / 图片 / SVG / 字号依次分派
 installEditorZoom({
-    editorEl: () => els.editor,
+    editorEl: () => els.tabsHost,
     getMode: () => docSvc.currentMode,
     getFile: () => docSvc.file,
     isSvgDoc,
@@ -3225,6 +3256,8 @@ if (rt) {
     appEvents.onApp('resource-changed', (payload: any) => {
         if (memoResourceEventHook) memoResourceEventHook(payload);
         if (aiPanel && typeof aiPanel.handleResourceChange === 'function') aiPanel.handleResourceChange(payload);
+        // 跨 harness 消息信箱：Go 侧 watcher 与周期扫描唤醒都走 kind='bridge-mailbox'，与上一条各按 kind 过滤。
+        if (aiPanel && typeof aiPanel.handleBridgeResourceChange === 'function') aiPanel.handleBridgeResourceChange(payload);
         // 破坏防护多根监听若由 Go 侧实现成 ResourceWatcher（kind='wipeguard'），事件走这条。
         // 兼容两种形状：带 removed / present 分组就照用，只带 paths 时主信号（删除计数）
         // 拿不到——`paths` 无法区分删除与新增，所以首选通道仍是 workspace-changed。
@@ -3376,7 +3409,7 @@ document.querySelectorAll('.about-link').forEach((a: any) => {
     });
 });
 
-els.editor.addEventListener('wheel', (e: any) => {
+els.tabsHost.addEventListener('wheel', (e: any) => {
     const strip = e.target && e.target.closest ? e.target.closest('.etabs') : null;
     if (!strip || strip.scrollWidth <= strip.clientWidth) return;
     const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;

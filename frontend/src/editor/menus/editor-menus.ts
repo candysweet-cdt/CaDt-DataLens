@@ -52,6 +52,8 @@ interface EditorMenusDeps {
     readingMode: any;
     requestReload: any;
     runController: any;
+    /** 内容区层主人（editor/engine/content-layer.ts）：阅读模式进出时切换可见层。 */
+    setContentLayer: any;
     settings: any;
     showImageMenu: any;
     showInFolder: any;
@@ -388,6 +390,10 @@ function initContextMenus() {
                 }
             },
             showInFolder: (path: any) => deps.backend.ShowInFolder(path).catch(() => {}),
+            // 阅读模式进出 → 切换内容区可见层（#reading-view 与 #tabs-host / #welcome 互斥）。
+            // 过去这里没接：阅读模式只给自己去 hidden，靠 z-index 盖住编辑器，导致编辑器
+            // 仍可见、仍持有焦点、仍收键盘事件。
+            onActiveChanged: (active: boolean) => deps.setContentLayer(active ? 'reading' : 'restore'),
         });
     }
     if (!deps.els.mainPane) return;

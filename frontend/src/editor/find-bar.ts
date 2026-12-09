@@ -80,8 +80,8 @@ function findTarget() {
 
 function ensureFindBarHost() {
     const group = deps.file ? deps.groupOfDoc(deps.file.id) : null;
-    const host = group ? deps.els.editor.querySelector('.egroup[data-gid="' + group.id + '"] .ehost') : null;
-    const target = host || deps.els.editor;
+    const host = group ? deps.els.tabsHost.querySelector('.egroup[data-gid="' + group.id + '"] .ehost') : null;
+    const target = host || deps.els.tabsHost;
     if (!target) return;
     const hostChanged = findState.host !== target;
     if (findState.host && findState.host !== target) findState.host.classList.remove('find-open');

@@ -98,7 +98,7 @@ test('activateDoc 切回时（布局就绪后）restore 预览滚动', () => {
 test('renderEditorLayout 重建前后 capture / restore 预览滚动', () => {
     const body = sliceTopFunction(groupsSrc, 'function renderEditorLayout()');
     const captureAt = body.indexOf('capturePreviewScroll(deps.file)');
-    const clearAt = body.indexOf("deps.els.editor.textContent = ''");
+    const clearAt = body.indexOf("deps.els.tabsHost.textContent = ''");
     const restoreAt = body.indexOf('restorePreviewScroll(deps.file)');
     assert.ok(captureAt >= 0 && clearAt >= 0 && captureAt < clearAt,
         'capture 必须先于整段清空，否则读到归零值');

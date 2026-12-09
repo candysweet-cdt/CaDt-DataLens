@@ -41,7 +41,7 @@ interface BridgeDatabaseViewDeps {
     docs: DbTabDoc[];
     activateDoc: (doc: DbTabDoc) => void;
     addDocToFocusedGroup: (doc: DbTabDoc) => void;
-    els: {editor: HTMLElement};
+    els: {tabsHost: HTMLElement};
     dbTabMounter: (doc: DbTabDoc) => HTMLElement;
 }
 
@@ -123,7 +123,7 @@ function openDbRedisKeyTab(entry: DbEntryLike | null | undefined, db: string | u
 function createDatabaseTabView(doc: DbTabDoc): void {
     const pane = document.createElement('div');
     pane.className = 'jsoneditor-pane active db-tabview-pane';
-    deps.els.editor.appendChild(pane);
+    deps.els.tabsHost.appendChild(pane);
     pane.appendChild(deps.dbTabMounter(doc));
     doc.pane = pane;
     // 统一卸载契约（closeDocNow 只调这一条）：关标签只关视图，不断会话（会话挂侧栏）

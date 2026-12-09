@@ -2808,8 +2808,8 @@
                     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
                 </button>
             </div>
-            <div id="editor-area" data-file-drop-target="editor" data-drop-hint="松开以打开文件">
-                <div id="editor" class="hidden"></div>
+            <div id="layer-host" data-file-drop-target="editor" data-drop-hint="松开以打开文件">
+                <div id="tabs-host" class="hidden"></div>
                 <div id="welcome">
                     <img class="welcome-banner" src="/brand/welcome-banner.jpg" alt="CaDt-DataLens" draggable="false">
                     <div class="welcome-block">
@@ -2871,7 +2871,7 @@
                 <div id="reading-view" class="hidden"></div>
             </div>
         </div>
-        <div id="ai-dock-resize" role="separator" aria-orientation="vertical" aria-label="拖动调整 AI 面板宽度"></div>
+        <div id="ai-dock-resize" role="separator" aria-orientation="vertical" aria-label="拖动调整 AI 面板宽度"><span class="ai-dock-grip" aria-hidden="true"></span></div>
         <aside id="ai-panel" class="hidden" aria-label="AI 助手" data-file-drop-target="ai" data-drop-hint="松开以添加为附件">
             <div class="ai-resize ai-resize-l" data-ai-resize="l" aria-label="拖动调整宽度"></div>
             <div class="ai-resize ai-resize-r" data-ai-resize="r"></div>

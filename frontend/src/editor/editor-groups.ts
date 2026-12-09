@@ -45,6 +45,11 @@ interface EditorGroupsDeps {
     stowAIBrowserTab?: (doc: any) => boolean;
     backend: Dict;
     browserTabRestore: Dict | null;
+    /**
+     * 内容区层主人（editor/engine/content-layer.ts）：#tabs-host / #welcome / #reading-view
+     * 等层的互斥切换唯一入口。本文件只发 'tabs' / 'welcome' 两种指令。
+     */
+    setContentLayer: (layer: 'tabs' | 'welcome') => unknown;
     closedTabs: any[];
     ctxMenu: Dict | null;
     currentMode: string;
@@ -248,8 +253,8 @@ function mountTabReorder(strip: any, gid: any, g: any) {
         container: strip,
         itemSelector: '.tab[data-doc-id]',
         axis: 'x',
-        // 让位：位移量 = 拖动标签宽度 + 间距，与中间标签自身宽度无关，宽度不一时也精确
-        mode: 'shift',
+        // 插入位占位框：拖动标签原位收起，落点显示一个半透明的自身克隆（VS Code 式）
+        mode: 'slot',
         onDragStart: (rawId: string) => {
             dragTabId = docIdOf(rawId);
             dragTabGroupId = gid;
@@ -671,19 +676,19 @@ function renderTabs() { renderEditorLayout(); }
 function renderEditorLayout() {
     deps.syncRunButtonState();
     // 提示条先移出布局区，避免被整体清空
-    if (deps.els.banner && deps.els.banner.parentElement === deps.els.editor) deps.els.editorArea.appendChild(deps.els.banner);
+    if (deps.els.banner && deps.els.banner.parentElement === deps.els.tabsHost) deps.els.layerHost.appendChild(deps.els.banner);
     // 整段重建会把标签条横向滚动位置清零，先按组记下来，重建完原样恢复。
     // 否则重绘会把用户
     // 手动滚到一半的标签条弹回激活标签的定位点，标签多时表现为「怎么都滚不到末尾」。
     const prevStripScroll = new Map();
-    for (const stripEl of deps.els.editor.querySelectorAll('.egroup[data-gid] > .etabs')) {
+    for (const stripEl of deps.els.tabsHost.querySelectorAll('.egroup[data-gid] > .etabs')) {
         prevStripScroll.set(stripEl.parentElement.dataset.gid, stripEl.scrollLeft);
     }
     // 记录焦点：整段 textContent='' 再插回会把子树内的焦点丢掉（Ace 的隐藏 textarea 失焦），
     // 重建后若焦点所属 pane 仍是激活则恢复（见函数末尾）。
     const prevActive = document.activeElement as HTMLElement | null;
     const prevActivePane = prevActive && prevActive.closest ? prevActive.closest('.jsoneditor-pane') : null;
-    const hadFocusInEditor = !!(prevActive && deps.els.editor.contains(prevActive));
+    const hadFocusInEditor = !!(prevActive && deps.els.tabsHost.contains(prevActive));
     // 补全弹层重建存活：重建会让 completer 的 blur-detach 把开着弹层关掉（blur 瞬间不可拦，
     // bundle showPopup 每次重挂监听），重建前记录、焦点归还后重开（editor-completion.js）
     const rebuildAce = prevActivePane && deps.docs
@@ -694,13 +699,13 @@ function renderEditorLayout() {
     // 只对活动 doc capture——非活动 doc 的 pane 隐藏，DOM scrollTop 已归零，读了会覆盖持久值。
     if (deps.file) capturePreviewScroll(deps.file);
     disposeTabReorders();
-    deps.els.editor.textContent = '';
+    deps.els.tabsHost.textContent = '';
     const root = splitRoot || (focusedGroupId || (editorGroups[0] && editorGroups[0].id));
     if (!root || !editorGroups.length) return;
-    buildSplitNode(deps.els.editor, root);
+    buildSplitNode(deps.els.tabsHost, root);
     deps.scheduleSessionSave();
     for (const g of editorGroups) {
-        const host = deps.els.editor.querySelector('.egroup[data-gid="' + g.id + '"] .ehost');
+        const host = deps.els.tabsHost.querySelector('.egroup[data-gid="' + g.id + '"] .ehost');
         if (!host) continue;
         const list = groupDocs(g);
         for (const d of list) {
@@ -713,7 +718,7 @@ function renderEditorLayout() {
         }
     }
     // 提示条：放在聚焦分栏的标签条下方
-    const fgWrap = deps.els.editor.querySelector('.egroup[data-gid="' + (focusedGroupId || (editorGroups[0] && editorGroups[0].id) || '') + '"]');
+    const fgWrap = deps.els.tabsHost.querySelector('.egroup[data-gid="' + (focusedGroupId || (editorGroups[0] && editorGroups[0].id) || '') + '"]');
     if (fgWrap) {
         const fgHost = fgWrap.querySelector('.ehost');
         if (fgHost && deps.els.banner.parentElement !== fgWrap) fgWrap.insertBefore(deps.els.banner, fgHost);
@@ -742,7 +747,7 @@ function renderEditorLayout() {
     // 只有首次构建（此前不存在该组的标签条）才做激活标签定位——已有位置就尊重它，
     // 切换标签时的定位由 activateDoc 显式补发，别把用户手动滚出的位置拽回去。
     const freshGids = new Set();
-    for (const wrap of deps.els.editor.querySelectorAll('.egroup[data-gid]')) {
+    for (const wrap of deps.els.tabsHost.querySelectorAll('.egroup[data-gid]')) {
         const stripEl = wrap.querySelector(':scope > .etabs');
         if (!stripEl) continue;
         const prev = prevStripScroll.get(wrap.dataset.gid);
@@ -753,7 +758,7 @@ function renderEditorLayout() {
     // 恢复焦点：重建前焦点在编辑器内、且所属 pane 重建后仍是激活文档时，把它还回去。
     // 标签切换移走旧 pane 时，焦点留给新标签。
     if (hadFocusInEditor && prevActivePane) {
-        const activePane = deps.els.editor.querySelector('.jsoneditor-pane.active');
+        const activePane = deps.els.tabsHost.querySelector('.jsoneditor-pane.active');
         if (activePane && activePane.contains(prevActivePane)) {
             // 按焦点 pane 反查文档，不依赖 deps.file 当前值（多分栏下焦点组可能不是 file 组）
             const doc = deps.docs.find((d: any) => d.pane === prevActivePane);
@@ -839,7 +844,7 @@ function buildGroup(parent: any, gid: any) {
 // 别把用户手动滚出的标签条位置拽回激活标签。
 function refreshTabStripSpacers() {
     let changed = false;
-    for (const wrap of deps.els.editor.querySelectorAll('.egroup[data-gid]')) {
+    for (const wrap of deps.els.tabsHost.querySelectorAll('.egroup[data-gid]')) {
         if (syncTabSpacer(wrap)) changed = true;
     }
     if (changed) scheduleRevealActiveTabs();
@@ -875,7 +880,7 @@ function buildGroupTools(gid: any) {
     const tools = document.createElement('div');
     tools.className = 'tb-tools';
     const activeMode = doc.splitActive ? 'split' : doc.mode;
-    for (const [mode, label] of deps.viewOptionsFor(doc.format, doc)) {
+    for (const [mode, label] of deps.viewOptionsFor(doc.format, doc, { toolbar: true })) {
         // 不可用的视图不显示（IDEA 只列可用视图），不摆灰态占位
         if (viewDisabledFor(doc, mode)) continue;
         const btn = document.createElement('button');
@@ -981,7 +986,7 @@ function tabTooltip(doc: any) {
 }
 
 function syncSavedTab(doc: any, identityChanged = false) {
-    const tab = (deps.els.editor as HTMLElement).querySelector<HTMLElement>('.etabs .tab[data-doc-id="' + doc.id + '"]');
+    const tab = (deps.els.tabsHost as HTMLElement).querySelector<HTMLElement>('.etabs .tab[data-doc-id="' + doc.id + '"]');
     if (!tab) return;
     tab.classList.toggle('dirty', !!doc.dirty);
     tab.classList.toggle('stale', !!doc.staleOnDisk);
@@ -1129,7 +1134,7 @@ function revealTabById(docId: any) {
 }
 
 function revealActiveTabs(gids: any = null) {
-    for (const wrap of deps.els.editor.querySelectorAll('.egroup[data-gid]')) {
+    for (const wrap of deps.els.tabsHost.querySelectorAll('.egroup[data-gid]')) {
         if (gids && !gids.has(wrap.dataset.gid)) continue;
         const strip = wrap.querySelector('.etabs');
         if (!strip || strip.classList.contains('hidden') || strip.scrollWidth <= strip.clientWidth) continue;
@@ -1210,7 +1215,7 @@ function wireHostDnd(host: any, gid: any) {
 function showSplitMask() {
     syncAllBrowserTabs();
     if (!dropZone) return;
-    const area = deps.els.editorArea.getBoundingClientRect();
+    const area = deps.els.layerHost.getBoundingClientRect();
     const r = dropZone.rect;
     let mx = r.x, my = r.y, mw = r.w, mh = r.h;
     if (dropZone.zone === 'left' || dropZone.zone === 'right') mw = r.w / 2;
@@ -1585,7 +1590,7 @@ function createDocEditor(doc: any) {
     }
     const pane = document.createElement('div');
     pane.className = 'jsoneditor-pane active';
-    deps.els.editor.appendChild(pane);
+    deps.els.tabsHost.appendChild(pane);
     deps.installReadOnlyGuards(pane, doc);
     pane.addEventListener('click', (e: any) => {
         const target = e.target;
@@ -1766,8 +1771,7 @@ function updateDocChrome() {
     setFilename(deps.file.name, deps.file.path);
     renderBreadcrumb(deps.file.path);
     showBanner(deps.file, deps.file.parseError);
-    deps.els.welcome.classList.add('hidden');
-    deps.els.editor.classList.remove('hidden');
+    deps.setContentLayer('tabs');
     deps.updateWindowTitle();
     updateStatus();
     deps.updateSearchState();
@@ -1795,8 +1799,7 @@ function showWelcome() {
     deps.file = null;
     deps.dirty = false;
     deps.currentMode = 'tree';
-    deps.els.editor.classList.add('hidden');
-    deps.els.welcome.classList.remove('hidden');
+    deps.setContentLayer('welcome');
     setFilename('未打开文件', '');
     deps.els.filename.classList.remove('dirty');
     deps.els.breadcrumb.textContent = '';
@@ -1872,15 +1875,14 @@ async function activateDoc(doc: any) {
     deps.file = doc;
     deps.dirty = !!doc.dirty;
     deps.currentMode = deps.normalizeLegacySqlMode(doc);
-    deps.els.welcome.classList.add('hidden');
-    deps.els.editor.classList.remove('hidden');
-    if (!deps.els.editor.querySelector('.egroup[data-gid="' + g.id + '"]')) renderEditorLayout();
+    deps.setContentLayer('tabs');
+    if (!deps.els.tabsHost.querySelector('.egroup[data-gid="' + g.id + '"]')) renderEditorLayout();
     for (const d of groupDocs(g)) {
         if (d.pane) d.pane.classList.remove('active');
     }
     if (!doc.editor) createDocEditor(doc);
     renderBookmarks(doc);
-    const host = deps.els.editor.querySelector('.egroup[data-gid="' + g.id + '"] .ehost');
+    const host = deps.els.tabsHost.querySelector('.egroup[data-gid="' + g.id + '"] .ehost');
     if (host && doc.pane && doc.pane.parentElement !== host) host.appendChild(doc.pane);
     doc.pane.classList.add('active');
     deps.editor = doc.editor;

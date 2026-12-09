@@ -36,7 +36,7 @@ type BridgeAppPageViewDeps = {
     appPageMounters?: Record<string, (root: HTMLElement, workspaceRoot: string) => (() => void) | void>;
     pluginPageMountOf?: (pageId: string) => ((root: HTMLElement, workspaceRoot: string) => (() => void) | void) | undefined;
     enhanceSetSelects?: () => void;
-    els: { editor: HTMLElement; };
+    els: { tabsHost: HTMLElement; };
 };
 
 /** @param {BridgeAppPageViewDeps} deps */
@@ -111,7 +111,7 @@ function createAppPageView(doc: AppPageViewDocLike) {
     const page = appPageOf(doc.appPage);
     const pane = document.createElement('div');
     pane.className = 'jsoneditor-pane active apppage-pane';
-    deps.els.editor.appendChild(pane);
+    deps.els.tabsHost.appendChild(pane);
     // 滚动与定位分层：pane 不滚动，仅作抽屉（.ap-drawer，position:absolute）的定位锚；
     // 真正滚动的是内层 .apppage-scroll。抽屉挂到 pane 上就固定在视口，不再随列表内容滚走。
     const scroll = document.createElement('div');

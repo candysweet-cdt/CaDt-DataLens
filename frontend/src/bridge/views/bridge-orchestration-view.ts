@@ -18,7 +18,7 @@ type BridgeOrchestrationViewDeps = {
     docs: OrchestrationDocLike[];
     activateDoc: (doc: OrchestrationDocLike) => void;
     addDocToFocusedGroup: (doc: OrchestrationDocLike) => void;
-    els: { editor: HTMLElement; };
+    els: { tabsHost: HTMLElement; };
     orchestrationMount: (root: HTMLElement, workspace: string, opts?: { selected?: string; }) => (() => void) | void;
 };
 
@@ -55,7 +55,7 @@ export function createBridgeOrchestrationView(deps: BridgeOrchestrationViewDeps)
     function createOrchestrationView(doc: OrchestrationDocLike) {
         const pane = document.createElement('div');
         pane.className = 'jsoneditor-pane active orchestration-pane';
-        deps.els.editor.appendChild(pane);
+        deps.els.tabsHost.appendChild(pane);
         const scroll = document.createElement('div');
         scroll.className = 'apppage-scroll';
         pane.appendChild(scroll);

@@ -439,9 +439,9 @@ function showCodeFoldHover(lineEl?: any) {
 }
 
 function initCodeFoldHover() {
-    if (!deps.els.editor) return;
+    if (!deps.els.tabsHost) return;
     ensureCodeFoldHover();
-    deps.els.editor.addEventListener('mouseover', (e?: any) => {
+    deps.els.tabsHost.addEventListener('mouseover', (e?: any) => {
         const line = codeFoldLineFromEvent(e);
         if (!line || line === codeFoldHoverTarget) return;
         if (!codeFoldForLine(line)) return;
@@ -451,7 +451,7 @@ function initCodeFoldHover() {
         if (codeFoldHoverEl) codeFoldHoverEl.classList.add('hidden');
         codeFoldHoverShowTimer = setTimeout(() => showCodeFoldHover(line), 280);
     });
-    deps.els.editor.addEventListener('mouseout', (e?: any) => {
+    deps.els.tabsHost.addEventListener('mouseout', (e?: any) => {
         const line = codeFoldLineFromEvent(e);
         const related = e.relatedTarget;
         if (related && ((line && line.contains(related)) || (codeFoldHoverEl && codeFoldHoverEl.contains(related)))) return;

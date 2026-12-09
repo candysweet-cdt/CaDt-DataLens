@@ -111,7 +111,11 @@ export function createAuxWindowModes(deps: AuxWindowModesDeps) {
         const memoView = createBridgeMemoView({
             get backend() { return deps.backend; },
             get flash() { return auxToast; },
-            get els() { return {editor: host}; },
+            // 便签视图挂载宿主已随 #editor→#tabs-host 改名改读 deps.els.tabsHost
+            // （bridge-memo-view.ts 的 createMemoView / 灯箱两处）；独立窗没有主窗口
+            // 那套 els，这里把同一容器同时喂给两个键，否则 tabsHost 为 undefined，
+            // createMemoView 在 appendChild 处抛错、便签主体建不出来。
+            get els() { return {editor: host, tabsHost: host}; },
             get ctxMenu() { return menu; },
             get workspaceFolder() { return wsRoot; },
             get rt() { return deps.rt; },

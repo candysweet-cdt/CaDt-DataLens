@@ -51,7 +51,7 @@ export function splitMaskBorderRadius(
     const atTop = Math.round(mask.top) === 0;
     const atBottom = Math.round(area.height - mask.top - mask.height) === 0;
     const innerCorner = 'var(--r-xs)';
-    const outerTopCorner = 'var(--editor-drop-top-radius, var(--r-xs))';
+    const outerTopCorner = 'var(--layer-drop-top-radius, var(--r-xs))';
     const outerBottomCorner = 'var(--workspace-panel-inner-radius, var(--r-xs))';
 
     // 只有与编辑区外角重合的角才跟随面板圆角。
@@ -197,7 +197,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     if (!m) {
         m = document.createElement('div');
         m.id = 'split-mask';
-        deps.els.editorArea.appendChild(m);
+        deps.els.layerHost.appendChild(m);
     }
     return m;
     }
@@ -233,7 +233,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     function treeHistory(action: any) {
     if (!deps.editor || !deps.editor.dom) return;
     const active = document.activeElement;
-    if (active && deps.els.editor.contains(active) && (active as HTMLElement).blur) (active as HTMLElement).blur();
+    if (active && deps.els.tabsHost.contains(active) && (active as HTMLElement).blur) (active as HTMLElement).blur();
     const btn = deps.editor.dom[action];
     if (btn && !btn.disabled) (btn as HTMLElement).click();
     }
@@ -241,13 +241,13 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     function textArea() {
     if (!deps.editor) return null;
     if (deps.editor.textarea) return deps.editor.textarea;
-    const pane = deps.file && deps.file.pane ? deps.file.pane : deps.els.editor;
+    const pane = deps.file && deps.file.pane ? deps.file.pane : deps.els.tabsHost;
     return pane.querySelector('textarea.jsoneditor-text');
     }
 
     function toggleFocusedNode(action: any) {
     const active = document.activeElement;
-    if (!active || !deps.els.editor.contains(active)) return;
+    if (!active || !deps.els.tabsHost.contains(active)) return;
     const tr = active.closest('tr');
     if (!tr) return;
     const btn = tr.querySelector('button.jsoneditor-collapsed, button.jsoneditor-expanded');

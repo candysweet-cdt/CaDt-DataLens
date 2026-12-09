@@ -21,7 +21,7 @@ type BridgeTeamViewDeps = {
     activateDoc: (doc: TeamViewDocLike) => void;
     closeDocNow: (doc: TeamViewDocLike, quiet?: boolean) => void;
     addDocToFocusedGroup: (doc: TeamViewDocLike) => void;
-    els: { editor: HTMLElement; };
+    els: { tabsHost: HTMLElement; };
     aiPanel?: { bridgeMountAgentTeamView?: (root: HTMLElement, spec: { sessionId: string; title: string; } | undefined) => unknown; bridgeUnmountAgentTeamView?: (root: HTMLElement) => void; } | null;
 };
 
@@ -81,7 +81,7 @@ function openAgentTeamTab(spec: TeamViewSpec): TeamViewDocLike | null {
 function createAgentTeamView(doc: TeamViewDocLike) {
     const pane = document.createElement('div');
     pane.className = 'jsoneditor-pane active agentteam-pane';
-    deps.els.editor.appendChild(pane);
+    deps.els.tabsHost.appendChild(pane);
     const root = document.createElement('div');
     root.className = 'agentteam-root';
     pane.appendChild(root);

@@ -73,7 +73,7 @@ function moduleFor(doc, overrides = {}) {
         renderTabs: () => {},
         setFilename: () => {},
         updateWindowTitle: () => {},
-        els: {editor: {appendChild: () => {}}},
+        els: {tabsHost: {appendChild: () => {}}},
         ...overrides,
     };
     return createEditorBrowserTab(deps);
@@ -308,7 +308,7 @@ test('syncAllBrowserTabs：非活动浏览器标签被隐藏后，切回活动�
             backend,
             flash: () => {}, ctxMenu: null, copyText: () => {}, openBrowserTab: () => {},
             openNameDialog: () => {}, renderTabs: () => {}, setFilename: () => {},
-            updateWindowTitle: () => {}, els: {editor: {appendChild: () => {}}},
+            updateWindowTitle: () => {}, els: {tabsHost: {appendChild: () => {}}},
         };
         const mod = createEditorBrowserTab(deps);
         // 第一阶段：A 活动，B 隐藏

@@ -51,21 +51,21 @@ function sliceTopFunction(text, signature) {
 test('renderEditorLayout 重建前按组记录标签条横滚位置', () => {
     const body = sliceTopFunction(src, 'function renderEditorLayout()');
     assert.ok(body.includes("querySelectorAll('.egroup[data-gid] > .etabs')"),
-        'renderEditorLayout 必须在清空 #editor 前，按组收集 .etabs 的横滚位置');
+        'renderEditorLayout 必须在清空 #tabs-host 前，按组收集 .etabs 的横滚位置');
     assert.ok(body.includes('prevStripScroll'),
         '收集结果必须存入 prevStripScroll（重建后恢复用）');
     // 收集必须发生在 textContent = ''（整段清空）之前
     const captureAt = body.indexOf("querySelectorAll('.egroup[data-gid] > .etabs')");
-    const clearAt = body.indexOf("deps.els.editor.textContent = ''");
+    const clearAt = body.indexOf("deps.els.tabsHost.textContent = ''");
     assert.ok(captureAt >= 0 && clearAt >= 0 && captureAt < clearAt,
-        '横滚位置的收集必须先于 #editor 清空，否则读到的永远是 0');
+        '横滚位置的收集必须先于 #tabs-host 清空，否则读到的永远是 0');
 });
 
 test('renderEditorLayout 重建后恢复已存在的标签条位置，仅首次构建才 reveal', () => {
     const body = sliceTopFunction(src, 'function renderEditorLayout()');
     assert.ok(body.includes('freshGids'),
         '必须有 freshGids 集合区分「首次构建的组」与「恢复位置的组」');
-    assert.ok(/for\s*\(\s*const wrap of deps\.els\.editor\.querySelectorAll\('\.egroup\[data-gid\]'\)\)/.test(body),
+    assert.ok(/for\s*\(\s*const wrap of deps\.els\.tabsHost\.querySelectorAll\('\.egroup\[data-gid\]'\)\)/.test(body),
         '重建后必须遍历 .egroup 恢复横滚位置');
     assert.ok(body.includes('stripEl.scrollLeft = prev'),
         '已有位置的组必须恢复 scrollLeft');
@@ -116,9 +116,9 @@ test('renderEditorLayout 重建前记录焦点、重建后恢复焦点', () => {
     assert.ok(body.includes('hadFocusInEditor'),
         '必须记录焦点是否在编辑器内');
     const focusAt = body.indexOf('const prevActive = document.activeElement');
-    const clearAt = body.indexOf("deps.els.editor.textContent = ''");
+    const clearAt = body.indexOf("deps.els.tabsHost.textContent = ''");
     assert.ok(focusAt >= 0 && clearAt >= 0 && focusAt < clearAt,
-        '焦点记录必须先于 #editor 清空，否则读到的 activeElement 已丢失');
+        '焦点记录必须先于 #tabs-host 清空，否则读到的 activeElement 已丢失');
     // 重建后必须恢复焦点：焦点 pane 仍激活时走 aceEditor.focus()
     assert.ok(body.includes("querySelector('.jsoneditor-pane.active')"),
         '重建后必须找到激活的 pane 做判断');

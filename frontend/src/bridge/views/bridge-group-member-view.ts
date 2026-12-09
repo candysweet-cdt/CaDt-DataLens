@@ -23,7 +23,7 @@ type BridgeGroupMemberViewDeps = {
     activateDoc: (doc: GroupMemberDocLike) => void;
     closeDocNow: (doc: GroupMemberDocLike, quiet?: boolean) => void;
     addDocToFocusedGroup: (doc: GroupMemberDocLike) => void;
-    els: { editor: HTMLElement; };
+    els: { tabsHost: HTMLElement; };
     aiGroupMemberView?: () => { mountMemberView?: (root: HTMLElement, spec: GroupMemberSpec | undefined) => void; unmountMemberView?: (root: HTMLElement) => void; } | null;
 };
 
@@ -86,7 +86,7 @@ function openGroupMemberTab(spec: GroupMemberSpec): GroupMemberDocLike | null {
 function createGroupMemberView(doc: GroupMemberDocLike) {
     const pane = document.createElement('div');
     pane.className = 'jsoneditor-pane active groupmember-pane';
-    deps.els.editor.appendChild(pane);
+    deps.els.tabsHost.appendChild(pane);
     const root = document.createElement('div');
     root.className = 'gm-root';
     pane.appendChild(root);

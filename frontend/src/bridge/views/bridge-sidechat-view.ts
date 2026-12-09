@@ -83,7 +83,7 @@ type BridgeSideChatDeps = {
     activateDoc: (doc: SideChatDocLike) => void;
     addDocToFocusedGroup: (doc: SideChatDocLike) => void;
     closeDocNow: (doc: SideChatDocLike, focus: boolean) => void;
-    els: { editor: HTMLElement; };
+    els: { tabsHost: HTMLElement; };
     aiPanel?: SideChatAIPanelLike;
 };
 
@@ -155,7 +155,7 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
     function createSideChatView(doc: SideChatDocLike) {
         const pane = document.createElement('div');
         pane.className = 'jsoneditor-pane active sidechat-pane';
-        deps.els.editor.appendChild(pane);
+        deps.els.tabsHost.appendChild(pane);
         const root = document.createElement('div');
         root.className = 'sidechat-root';
         pane.appendChild(root);
