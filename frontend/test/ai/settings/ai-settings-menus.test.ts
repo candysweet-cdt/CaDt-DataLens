@@ -315,9 +315,9 @@ test('模型列表多选：勾选新增 → 落盘 + 三处刷新 + 状态提示
         assert.equal(boxes.length, 2);
         // 默认一个都不勾（都没添加过）
         assert.deepEqual(boxes.map((box) => box.checked), [false, false]);
-        // 勾上第一个后点「添加选中」
+        // 勾上第一个后点「添加选中」（change 带 target=box，状态回写 Set）
         boxes[0].checked = true;
-        listBox.listeners.change[0]();
+        listBox.listeners.change[0]({target: boxes[0]});
         const addBtn = pop.children[1].children[1];
         assert.equal(addBtn.disabled, false, '有新增时可点');
         addBtn.listeners.click[0]();
@@ -357,16 +357,46 @@ test('模型列表多选：长列表（>20）出搜索框，输入即过滤条�
         assert.equal(listBox.children.length, 25, '全部条目都在');
         const searchInput = searchWrap.children[0];
         assert.equal(searchInput.tagName.toLowerCase(), 'input', '搜索框是输入控件');
-        // 输入过滤词：只保留匹配项，其余隐藏（不删，勾选状态不受影响）
+        // 输入过滤词：只渲染匹配项（不匹配的节点销毁，不靠 hidden 藏）
         searchInput.value = 'model-1';
         searchInput.listeners.input[0]();
-        const visible = listBox.children.filter((label) => !label.hidden);
-        assert.equal(visible.length, 10, 'model-10..19 命中 10 条');
-        assert.ok(visible.every((label) => label.textContent.includes('model-1')));
-        // 清空恢复全部可见
+        assert.equal(listBox.children.length, 10, 'model-10..19 命中 10 条，只渲染这 10 条');
+        assert.ok(listBox.children.every((label) => label.textContent.includes('model-1')));
+        // 清空恢复全部渲染
         searchInput.value = '';
         searchInput.listeners.input[0]();
-        assert.equal(listBox.children.filter((label) => !label.hidden).length, 25);
+        assert.equal(listBox.children.length, 25);
+    });
+});
+
+test('模型列表多选：过滤切换不丢勾选（状态在 Set 里，节点销毁后回填）', () => {
+    const env = makeEnv();
+    withFakeDom(() => {
+        const mod = createAISettingsMenus(env.deps);
+        const list = Array.from({length: 25}, (_, i) => 'org/model-' + String(i).padStart(2, '0'));
+        mod.showModelListPicker(env.profile, list);
+        const pop = env.handles.listEl;
+        const searchInput = pop.children[0].children[0];
+        const listBox = pop.children[1];
+        // 勾上 model-00（change 事件带 target=box，状态先回写 Set）
+        const box0 = listBox.children[0].children[0];
+        box0.checked = true;
+        listBox.listeners.change[0]({target: box0});
+        // 输入过滤词：model-00 被销毁，只剩命中的
+        searchInput.value = 'model-1';
+        searchInput.listeners.input[0]();
+        assert.equal(listBox.children.length, 10);
+        // 清空：全部回来，model-00 仍勾着（Set 回填）
+        searchInput.value = '';
+        searchInput.listeners.input[0]();
+        assert.equal(listBox.children.length, 25);
+        assert.equal(listBox.children[0].children[0].checked, true, '过滤切换后勾选不丢');
+        // 添加仍取到它
+        const addBtn = pop.children[2].children[1];
+        assert.equal(addBtn.disabled, false);
+        addBtn.listeners.click[0]();
+        assert.equal(env.profile.models.length, 1);
+        assert.equal(env.profile.models[0].model, 'org/model-00');
     });
 });
 

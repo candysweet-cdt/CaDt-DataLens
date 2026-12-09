@@ -31,6 +31,15 @@ const BASELINES = {
     // 2026-12-06：+persistSessions（撤销会话级后台浏览器授权后落盘）。19 → 20。
     'security/ai-permission-settings.ts': {keys: 20, render: 0, sibling: 0},
     'agent/ai-agent-view.ts': {keys: 10, render: 0, sibling: 0},
+    // 2026-12-09：跨 harness 消息信箱的入站消费端。7 键全是「外部能给它什么」：
+    // 开关镜像 / 归属 id 列表 / 取消息 / 回执 / 注入管道 / 会话查询 / 日志。
+    'agent/ai-bridge-mailbox.ts': {keys: 7, render: 0, sibling: 0},
+    // 2026-12-09：审批观测面（审计环 + 等待提醒）。renderPermissionSettings 与 setSessionUnread
+    // 两个渲染类回调如实登记；其余是留痕 / 通知 / 前台判定 / 时钟 / 定时器。
+    'session/ai-approval-observe.ts': {keys: 11, render: 2, sibling: 0},
+    // 2026-12-09：可选读文件的三条分支（存在 / 缺失 / 其他错误）。只收读文件与错误文本化。
+    'session/ai-file-probe.ts': {keys: 2, render: 0, sibling: 0},
+
     'gen/ai-gen-settings.ts': {keys: 9, render: 0, sibling: 0},
     'gen/ai-gen-model.ts': {keys: 1, render: 0, sibling: 0},
     // 15 → 18（2026-12-07 既存改动登记：+3 键，与展开编辑功能无关，随该批改动补基线）
@@ -233,7 +242,10 @@ const BASELINES = {
     // 键数按顶层算。渲染回调 0——工厂只把宿主刷新出口原样传给子模块，自己不指挥 DOM；
     // 兄弟域 0——端口里的对象名字是 windowCtl / sessionActions / popovers 这类动作组，
     // 不是整域对象（不撞 Mod$|Guard$|Quota$|Store$）
-    'compose/panel-factory.ts': {keys: 14, render: 0, sibling: 0},
+    // 15 键（2026-12-09，+1）：新增 editorCollapse 端口——停靠分栏连续挤压收起「收编辑区」
+    // 那一侧要落 manual 记账；tier 分层（ai 域不能反向 import editor 域）决定它只能由
+    // 组合根经端口注入，不能像 settings / windowCtl 那样内联。渲染 / 兄弟域计数不变。
+    'compose/panel-factory.ts': {keys: 15, render: 0, sibling: 0},
     // B14 chat 长尾：25 → 24。ui 组内化了 7 个渲染回调（加载态 / 渲染窗口 / 分页入口 /
     // 轮次块 / 过程区思考块 / 改动汇总 / 归档摘要卡——它们本就是本域模块的成品，
     // 原先经端口回调绕一圈），顶层则把 flash + askConfirm + dialogs 三组收成一个 host 组
@@ -245,10 +257,12 @@ const BASELINES = {
     // persist），渲染回调 0（工厂只把 ui 端口对象与惰性箭头原样传给子模块），兄弟域 0
     // （sidechat / notices / schedule 是能力取用函数，不是整域对象传参）
     'compose/session-factory.ts': {keys: 21, render: 0, sibling: 0},
-    // 展开编辑桥装配（2026-12-07）：12 键全是宿主能力直传（读/写输入区、附件增删、预览出口），
+    // 展开编辑桥装配（2026-12-07）：12 → 13 键全是宿主能力直传（读/写输入区、附件增删、预览出口），
     // renderAttachmentsInto 是把附件条画进展开页容器的真渲染口（实现仍在 composer 的唯一 renderAttachmentChips），
     // 如实登记 1；兄弟域 0。
-    'compose/composer-expand-factory.ts': {keys: 12, render: 1, sibling: 0},
+    // +1 clipboardAttachmentItems（2026-12-09）：剪贴板文件列表→附件项，与 pickAttachmentFiles 同一构造口径
+    // （展开页粘贴资源管理器复制的非图片文件；DataTransfer 的 File 没有路径，走不通那条路）。
+    'compose/composer-expand-factory.ts': {keys: 13, render: 1, sibling: 0},
     // 头顶气片绑定：15 → 16（+openExpandEditor，输入区展开编辑入口的动作转调）。渲染回调 0，兄弟域 0
     'panel/ai-panel-chip-bindings.ts': {keys: 16, render: 0, sibling: 0},
     // 统计 / 上下文 / 额度弹层 + 两个 document 级监听：10 键。渲染回调 0
@@ -315,7 +329,8 @@ const BASELINES = {
     // 已有的宿主能力（模型条目 / 读授权链 / 后端 / 图片策略 / 归一化 / 入队 / 停止判定）；
     // 渲染回调 0、兄弟域对象 0。
     'tools/ai-desktop-screenshot.ts': {keys: 7, render: 0, sibling: 0},
-    'tools/bundles/app-bundle.ts': {keys: 9, render: 0, sibling: 0},
+    // 2026-12-09：+requestBridgeMailbox（跨 harness 开关的宿主执行体，与 requestDesktopControl 同类）。9 → 10。
+    'tools/bundles/app-bundle.ts': {keys: 10, render: 0, sibling: 0},
     // 2026-12-06：hidden_browser_read 起止通知（HUD 即时刷新「读取中」行）→ 6 → 7。
     'tools/bundles/browser-bundle.ts': {keys: 7, render: 0, sibling: 0},
     'tools/bundles/cognition-bundle.ts': {keys: 5, render: 0, sibling: 1},

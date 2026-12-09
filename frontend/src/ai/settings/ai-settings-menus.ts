@@ -350,26 +350,35 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
         // 编辑器打开组内成员时已把分组清单镜像到该成员的 models[]，口径一致。
         const holder = {models: effectiveModelsOf(deps.getConfig(), profile)};
         const existing = new Set((holder.models || []).map((entry: any) => entry.model).filter(Boolean));
-        const boxes: any[] = [];
-        const labels: HTMLLabelElement[] = [];
-        for (const id of list) {
-            const label = document.createElement('label');
-            label.className = 'ai-model-list-pop-item';
-            const box = document.createElement('input');
-            box.type = 'checkbox';
-            box.value = id;
-            // 已添加的模型默认勾选（回显当前账号已有的模型）；未添加的保持未勾选。
-            // 添加时只取「勾选且尚未存在」的，已存在的勾不会重复建条目。
-            box.checked = existing.has(id);
-            const text = document.createElement('span');
-            text.textContent = id + (existing.has(id) ? '（已添加）' : '');
-            label.append(box, text);
-            listBox.appendChild(label);
-            boxes.push(box);
-            labels.push(label);
+        // 勾选状态的真源是这个 Set（初始 = 已添加项，作回显），不是 DOM 节点：
+        // 过滤时只渲染匹配项、销毁不匹配节点，勾选靠 Set 跨过滤保留，
+        // 计数与「添加选中」都读它——过滤切换不会丢勾选。
+        const checkedSet = new Set<string>([...existing]);
+        // 只渲染匹配项：清空 listBox 后按 query 子串匹配（大小写不敏感）逐项建节点。
+        // 条目 texts 含「（已添加）」后缀，匹配对纯 ID 做（后缀不进搜索口径）。
+        function renderItems(query: string) {
+            const q = query.trim().toLowerCase();
+            listBox.innerHTML = '';
+            (listBox as any).children.length = 0;
+            for (const id of list) {
+                if (q !== '' && !String(id).toLowerCase().includes(q)) continue;
+                const label = document.createElement('label');
+                label.className = 'ai-model-list-pop-item';
+                const box = document.createElement('input');
+                box.type = 'checkbox';
+                box.value = id;
+                // 已添加的模型默认勾选（回显当前账号已有的模型）；未添加的保持未勾选。
+                // 添加时只取「勾选且尚未存在」的，已存在的勾不会重复建条目。
+                box.checked = checkedSet.has(id);
+                const text = document.createElement('span');
+                text.textContent = id + (existing.has(id) ? '（已添加）' : '');
+                label.append(box, text);
+                listBox.appendChild(label);
+            }
         }
+        renderItems('');
         // 搜索过滤：模型列表动辄几百个（OpenRouter 400+），平铺没法看。大小写不敏感的
-        // 子串匹配，只隐藏不匹配的 label；勾选状态不受过滤影响，添加仍取全部勾选项。
+        // 子串匹配，只渲染匹配项；勾选状态在 checkedSet 里，过滤切换不丢。
         // 条目少（≤20）时不加搜索框，避免给小列表添噪。
         if (list.length > 20) {
             const searchWrap = document.createElement('div');
@@ -377,10 +386,7 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
             const search = createInput({placeholder: '搜索模型 ID…'});
             searchWrap.appendChild(search.element);
             search.control.addEventListener('input', () => {
-                const q = search.control.value.trim().toLowerCase();
-                for (const label of labels) {
-                    label.hidden = q !== '' && !label.textContent!.toLowerCase().includes(q);
-                }
+                renderItems(search.control.value);
             });
             pop.appendChild(searchWrap);
             // 打开即聚焦，直接打字就能过滤
@@ -396,14 +402,22 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
         addBtn.textContent = '添加选中';
         const syncCount = () => {
             // 只统计「勾选且尚未添加」的：已添加的默认勾选只是回显，不该计入新增数。
-            const added = boxes.filter((box) => box.checked && !existing.has(box.value)).length;
+            let added = 0;
+            for (const id of checkedSet) if (!existing.has(id)) added += 1;
             count.textContent = added ? '新增 ' + added + ' 个' : '已选中的都已添加';
             addBtn.disabled = added === 0;
         };
-        listBox.addEventListener('change', syncCount);
+        // 勾选变化先回写 Set 再计数：过滤重渲染时节点销毁，状态靠 Set 续命。
+        listBox.addEventListener('change', (event: any) => {
+            const box = event && event.target;
+            if (box && box.type === 'checkbox') {
+                if (box.checked) checkedSet.add(box.value);
+                else checkedSet.delete(box.value);
+            }
+            syncCount();
+        });
         addBtn.addEventListener('click', () => {
-            const picked = boxes.filter((box) => box.checked).map((box) => box.value)
-                .filter((id) => !existing.has(id));
+            const picked = [...checkedSet].filter((id) => !existing.has(id));
             // 落点：组内成员写分组清单（真源），散账号写自己的。编辑器镜像在保存时还会再写回。
             const gid = String((profile && profile.groupId) || '');
             const group = gid ? ((deps.getConfig().profileGroups || []) as any[])

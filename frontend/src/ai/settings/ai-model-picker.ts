@@ -39,7 +39,7 @@ export type AIModelPickerDeps = {
     setReasoningLevelFor: (profile: AISettingsProfile, entry: AISettingsModelEntry, level: string) => void;
     /** 切到指定账号下的指定模型条目。 */
     switchModel: (accountId: string, entryId: string) => unknown;
-    /** 只切组内当前成员（点子账号行）：不关选择器、不改会话 pin 的模型。 */
+    /** 切到组内某成员（点子账户行）：会话 pin 过去 + 同步组默认成员；不关选择器（圆环原地重画）。 */
     switchGroupMember: (groupId: string, memberId: string) => unknown;
     /** 账号用量快照源（分组头右侧的「最紧」单值）：peek 取缓存，不触发查询。 */
     usageQuota: () => {peek: (accountId: string) => AIUsageSnapshotPort | null};
@@ -238,8 +238,8 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             return group;
         }
 
-        // 组成员一行：圆环（展开始有）+ 图标 + 名字 + 额度；点一行 = 只切组内当前成员
-        //（不关选择器、不改会话 pin 的模型）。plain = 折叠态的「当前成员」摘要行，
+        // 组成员一行：圆环（展开始有）+ 图标 + 名字 + 额度；点一行 = 切到该成员
+        //（会话 pin 过去、组默认同步、圆环原地更新，不关选择器）。plain = 折叠态的「当前成员」摘要行，
         // 不出圆环、不可点（下面就是它的模型）。groupId 为空（散账号不进这里）时忽略点击。
         function renderMemberRow(member: AISettingsProfile, selected: boolean, plain: boolean, groupId?: string) {
             const row = document.createElement(plain ? 'div' : 'button');
@@ -315,7 +315,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 count.textContent = memberBlocks.length + ' 账号';
                 const chevron = document.createElement('span');
                 chevron.className = 'ai-model-picker-chev' + (expanded ? ' open' : '');
-                chevron.innerHTML = iconSvg(expanded ? 'chevron-down' : 'chevron-up', 12);
+                chevron.innerHTML = iconSvg(expanded ? 'chevron-down' : 'chevron-right', 12);
                 head.append(headIcon, headName, count, chevron);
                 head.addEventListener('click', () => {
                     if (expandedGroups.has(groupMeta.id)) expandedGroups.delete(groupMeta.id);

@@ -119,7 +119,7 @@ export type SettingsPorts = {
         configForProfile: (...args: any[]) => any;
         switchProfile: (id: string) => any;
         switchModel: (accountId: string, entryId: string) => any;
-        /** 只切组内当前成员（模型选择器里点子账号行），不关选择器、不改会话模型。 */
+        /** 切到组内某成员（模型选择器里点子账户行）：会话 pin 过去 + 同步组默认成员，不关选择器。 */
         switchGroupMember: (groupId: string, memberId: string) => any;
         entryOf: (session: any) => any;
         sessionModelRef: (session: any) => any;

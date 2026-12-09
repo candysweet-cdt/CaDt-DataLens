@@ -54,6 +54,9 @@ import {createAISessionHydration} from './session/ai-session-hydration-controlle
 import {createAISessionPersistence} from './session/ai-session-persistence.ts';
 import {createAIInitAgentsMd} from './agent/ai-init-agents-md.ts';
 import {createAISessionPermission} from './session/ai-session-permission.ts';
+import {createApprovalObserve} from './session/ai-approval-observe.ts';
+import {createFileProbe} from './session/ai-file-probe.ts';
+import {createAIBridgeMailbox} from './agent/ai-bridge-mailbox.ts';
 import {createAISessionPermissionView} from './session/ai-session-permission-view.ts';
 import {createAISessionPermissionActions} from './session/ai-session-permission-actions.ts';
 import {createAISessionNewData} from './session/ai-session-new-data.ts';
@@ -335,8 +338,7 @@ import {createAIPlanCleanup} from './session/ai-plan-cleanup.ts';
 import {compactThresholdOf} from './chat/ai-compact.ts';
 import {mcpNotesBlock} from './tools/ai-mcp.ts';
 import {createAIDesktopControl, DESKTOP_MCP_SERVER, DESKTOP_AVAILABILITY, desktopAvailability, desktopAvailabilityMessage} from './tools/ai-desktop-control.ts'; // summary 随动作半迁走（B39）
-// mcpConfigView / mcpServerCommandPreview / mergeMcpServerConfig / planMcpServerDelete
-// 已随 runMcpConfigAction 迁 compose/tools-factory.ts（B11），主文件不再直接使用。
+// 这四个 MCP 辅助函数由 toolsDomain 提供（compose/tools-factory.ts），主文件不再直接使用。
 
 import {
     resolveAssistantName,
@@ -455,10 +457,8 @@ export function createAIPanel(options: AIPanelOptions) {
     // AI 会话开始预指令（main.js 注入 shell/lifecycle-hooks.js 控制器）：空会话首轮流起轮前
     // await 执行工作区的 ai-session-start 条目；宿主未注入时跳过（mock / 旧宿主安全）
     const lifecycleAIStart = typeof opts.lifecycleAIStart === 'function' ? opts.lifecycleAIStart : null;
-    // 已触发过 session-start 的会话 id：登记随实现迁到 ai/session/ai-lifecycle-started.ts。
-    // 9 事件通用钩子（main.js 透传 shell/lifecycle-hooks.js 控制器）：blocking=true 的事件 await 跑完才继续，
-    // false 的 fire-and-forget（不阻塞工具/停止流程）。任何失败都不阻断宿主流程——控制器内部已兜错，这里双保险；
-    // ws 用会话归属而非当前窗口，后台会话也能命中自己工作区的钩子。
+    // 9 事件通用钩子（main.js 透传 shell/lifecycle-hooks.ts 控制器）：blocking=true 的 await 跑完才继续，
+    // 其余 fire-and-forget；失败不阻断宿主流程（控制器已兜错，这里双保险）；ws 用会话归属，后台会话也命中自己工作区。
     const lifecycleEvent = typeof opts.lifecycleEvent === 'function' ? opts.lifecycleEvent : null;
     const runLifecycle = (event: any, opts2: any) => {
         if (!lifecycleEvent) return Promise.resolve({ran: 0});
@@ -688,12 +688,8 @@ export function createAIPanel(options: AIPanelOptions) {
         compactOf,
         compactStartingOf: (sessionId: any) => compactStartingOf(sessionId),
     });
-    // 标题任务跨会话并行（用户消息发出后、第一轮回复完成前就并行发起；后端流注册表按 id 路由，多路并发天然支持）——
-    // 同会话在途不重复，排队的会话等结束后补。2026-12 依赖倒置第 3 例：titleJobs / titleAttempts /
-    // pendingTitleSessions 三个容器连同四个方法整体搬进 session/ai-auto-title.ts，状态由模块自持，宿主只剩
-    // maybeAutoTitle（起轮时触发）与 handleStreamEvent（事件分发）两个入口；尝试上限与输出预算
-    // （AI_TITLE_MAX_ATTEMPTS / AI_TITLE_MAX_TOKENS）随语义一起在模块里。标题 / 压缩流的发号器已随 id 铸造
-    // 挪到 ai/core/ai-seq.ts（本文件不再持有计数器）。
+    // 标题任务跨会话并行（消息发出后、首轮回复完成前就并行发起；同会话在途不重复，排队会话结束后补）。
+    // 状态与四个方法由 session/ai-auto-title.ts 持有，宿主只剩 maybeAutoTitle 与 handleStreamEvent 两个入口。
     let mode = floatWindow ? 'dock' : normalizeFloatMode(settings.aiFloatMode);
     let floatCollapsed = false;
     let floatSizeBeforeCollapse: any = null;
@@ -705,7 +701,6 @@ export function createAIPanel(options: AIPanelOptions) {
     // 兜底：没有手势事件时凭「连续多次 scrollTop 减小」认出真实拖动（见 ai-scroll-follow.js）
     const shrinkBurst = createShrinkBurst();
     const thinkFoldState = new Map();
-    // 思考链滚动跟随的每元素状态已随 aiThinkScrollState 迁走，见 ai/chat/ai-think-scroll.ts。
     // 消息懒加载：每会话记录当前渲染窗口起点；首屏至少覆盖约 1M tokens 上下文，上滑触顶再往前补。
     const renderWindows = new Map();
     // 两档渲染预算见 panel/pure-misc.ts（AI_RENDER_INITIAL_TOKENS / AI_RENDER_STEP_TOKENS）：面板与
@@ -767,14 +762,10 @@ export function createAIPanel(options: AIPanelOptions) {
     // 编排计划审批的富编辑器（toolCallId -> record）：卡片主体由 orchestration 域提供，
     // ai/ 只负责把 pendingApprovals 通道与 composer 接管区借给它，不反向 import 编排域。
     const orchestrationApprovals = new Map();
-    // 工具卡折叠偏好与文件改动汇总卡的展开记忆已随各自渲染模块迁走（ai/tool-cards 的 toolFoldState、
-    // ai-changes-ui 的 changesSummaryFold）。环境变量填写表已交进 approval/pending-requests.ts
-    // （与审批表同族）：宿主不再持 Map，登记 / 取回 / 取消 / 「哪些会话在等」都改走它的方法。
+    // 环境变量填写表在 approval/pending-requests.ts（与审批表同族）：宿主不持 Map，登记 / 取回 / 取消都走它的方法。
     const pendingRequests = createAIPendingRequests();
-    // 提问（B21）：在途请求 / resolve / 计时器 / 暂停剩余 / 未提交草稿 / 终态归窗口服务
-    // （state/ai-user-questions-service.ts，main.ts 注册、经 ai-panel-deps 注入）。本文件只留
-    // 视图侧接线——接管卡按会话查、状态条判存在、停止回合、退出收尾与每秒倒计时刷新。
-    // 旧实现把这张表、计时器和草稿分放在宿主与提问卡两处，同一个请求有四份「当前状态」。
+    // 提问状态（在途请求 / 计时器 / 草稿 / 终态）归窗口服务 state/ai-user-questions-service.ts（main.ts 注册、经
+    // ai-panel-deps 注入）；本文件只留视图侧接线——接管卡按会话查、状态条判存在、停止回合、退出收尾、倒计时刷新。
     const askService = opts.userQuestions;
     if (!askService) throw new Error('提问服务未注入：main.ts 的 ai-user-questions 经 ai-panel-deps 传入');
     const askFacade = createAIUserQuestions({
@@ -804,15 +795,12 @@ export function createAIPanel(options: AIPanelOptions) {
             renderSessionList();
         },
     });
-    // 思考循环卡的超时在 turn-factory 里取（跟设置「提问超时」走，0 时兜底 120 s），
-    // 这里只把 getter 交过去——别在两处各写一份超时数。
-    // Todolist 收起态（todoStates）已随 createAITodos 迁走，见 ai/chat/ai-todos.ts。后台命令作业的实时输出状态：
-    // jobId -> {session, message, lines, text, timer}，cmd-out 广播驱动追加；面板不可见时只更新 message.bgLog，
-    // 切回后由重渲恢复。check_command 的增量读取游标：jobId -> 上次读到的逻辑字节偏移。
+    // 思考循环卡的超时在 turn-factory 取（跟「提问超时」走，0 兜底 120 s）——别在两处各写一份。
+    // 后台命令作业实时输出：jobId -> {session, message, lines, text, timer}，cmd-out 驱动追加；面板不可见时只写
+    // message.bgLog，切回重渲恢复。check_command 游标：jobId -> 上次读到的逻辑字节偏移。
     let dismissedPlanApproval = '';
-    // 消息排队 / 插话状态已迁入 ai-message-queue.js（队列模块持有，panel 经 queueMod 的 hasInterject /
-    // clearInterject / items 等 API 访问）。归档溢出提示的时刻与「自动压缩连触发」的提醒窗口都已随实现在
-    // ai/session/ai-archive-notice.ts 与 ai/core/ai-throttle.ts，本文件不再持有这两个 let。
+    // 消息排队 / 插话状态归 ai-message-queue.ts（queueMod 的 hasInterject / clearInterject / items 访问）；
+    // 归档溢出提示与「自动压缩连触发」窗口在 ai-archive-notice.ts / ai-throttle.ts，本文件不持这两个 let。
     let autoCompactCount = new Map();
     // 上下文溢出恢复计数（sessionId → {count, at}）：60s 窗口内最多自动恢复 2 次，
     // 防止「压缩后仍然超窗」时反复压缩-重试把请求预算烧光。
@@ -822,8 +810,7 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // 账号（profile）保存连接信息；模型条目放 models[]，每条有独立窗口/能力/推理配置；旧版单模型字段由 migrateAccountModels 迁移并回写镜像。
 
-    // 配置持久化的 11 个元数据（fallback / loaded / sealed / 三条基线 / 写链 / 世代）
-    // 全部随 cfgWriter 迁到 ai/config/ai-config-writer.ts；宿主只保留 config 值本身。
+    // 配置持久化的 11 个元数据（fallback / loaded / sealed / 三条基线 / 写链 / 世代）归 ai/config/ai-config-writer.ts。
 
     function loadAIConfig() {
         const stored = kvGetJson(AI_CONFIG_KEY, {}) || {};
@@ -921,9 +908,8 @@ export function createAIPanel(options: AIPanelOptions) {
         try { invalidateSkillsCache(); } catch {}
     });
 
-    // 启动读取与热重读归 ai/config/ai-config-boot.ts（B43）：11 个持久化元数据本来就在 writer 里，
-    // 这里只剩「什么时候读、按什么顺序判定、读完通知谁」。三个同名函数是提升转发——init / open /
-    // 浮窗 focus / 宿主 ready 都按名调用，config 值的所有权仍在本闭包（模块只经 get / replace）。
+    // 启动读取与热重读归 ai/config/ai-config-boot.ts：三个同名函数是提升转发（init / open / 浮窗 focus / ready 按名调用），
+    // config 值的所有权仍在本闭包（模块只经 get / replace）。
     const configBoot = createAIConfigBoot({
         writer: cfgWriter,
         config: {
@@ -1245,8 +1231,7 @@ export function createAIPanel(options: AIPanelOptions) {
         return persistence.whenReady();
     }
 
-    // 空会话的判定 / 存量去重 / 切走即删归 session/ai-session-virgin.ts（B42）：三条规则共享
-    // 同一个「没动过」定义与同一份连带清理清单。三个同名函数是提升转发（端口在前面按名取值）。
+    // 空会话判定 / 存量去重 / 切走即删归 session/ai-session-virgin.ts（三条规则共享同一「没动过」定义与同一份清理清单）。
     const sessionVirgin = createAISessionVirgin({
         sessions: {
             list: () => sessionList(),
@@ -1294,8 +1279,7 @@ export function createAIPanel(options: AIPanelOptions) {
         return persistence.whenReady();
     }
 
-    // ---------- 会话补水与 LRU 淘汰（B28）----------
-    // 补水任务、访问表、淘汰与两处定时器都归 session/ai-session-hydration-controller.ts；宿主只给活的保护来源与视图出口。
+    // ---------- 会话补水与 LRU 淘汰：任务 / 访问表 / 淘汰 / 两处定时器归 ai-session-hydration-controller.ts ----------
     const hydration = createAISessionHydration({
         store: {
             hydrateSessions: (targets: any) => sessionStore.hydrateSessions(targets),
@@ -1440,8 +1424,8 @@ export function createAIPanel(options: AIPanelOptions) {
     // 每个会话一条独立的流：A 会话在生成时切到 B 会话，B 的 composer 应该是「发送」而不是「停止」，
     // 并且可以独立发起新一轮（后端按 sessionId 隔离，互不打断）。
 
-    // streamOf / compactOf 已迁 compose/turn-factory.ts（B17）：几十处引用点不改，主文件留 hoisted 同名薄转发
-    // （壳在「流式对话」节）——createSessionBusyProbe 在构造期直收这两个函数，const 解构会撞 TDZ。
+    // streamOf / compactOf 由 compose/turn-factory.ts 提供，主文件留 hoisted 同名薄转发——createSessionBusyProbe
+    // 在构造期直收这两个函数，改成 const 解构会撞 TDZ。
 
     function anyStreaming() {
         return streams.size > 0;
@@ -1484,8 +1468,7 @@ export function createAIPanel(options: AIPanelOptions) {
         }
     }
 
-    // ---------- 多实例：目录 watch + 正文重读（B27）----------
-    // watch 的订阅 id / 就绪态与四条重读入口都在 session/ 域；「重读中」归 ai-session-inflight（本文件只读查询）。
+    // ---------- 多实例：目录 watch + 正文重读（订阅 id / 就绪态 / 四条入口在 session/ 域，「重读中」归 ai-session-inflight）----------
     const sessionWatch = createAISessionWatch({backend: backend, useDisk: () => sessionUseDisk()});
     const sessionReload = createAISessionReload({
         backend: backend,
@@ -2094,9 +2077,8 @@ export function createAIPanel(options: AIPanelOptions) {
     }
     const clearSessionUnread = (...args: Parameters<typeof sessionListMod.clearSessionUnread>) => sessionListMod.clearSessionUnread(...args);
 
-    // AI 设置页 / 管理对话框 / 定时任务 / 计时器 / 模型选择器这组的装配在 compose/settings-factory.ts（B5）。五个模块的 deps
-    // 原本分散在这里逐键写死（约 180 行）外加三组转发别名（34 行），现在只付一次端口成本；端口里除 el / hostUi
-    // （aiUiPort 对象本体）/ 稳定对象之外全是惰性箭头或宿主提升函数——可变 let（config / chipsPopKind / lastBuildAnchor / floatCollapsed）走 getter。
+    // AI 设置页 / 管理对话框 / 定时任务 / 计时器 / 模型选择器这组装配在 compose/settings-factory.ts；端口除 el / hostUi /
+    // 稳定对象外全是惰性箭头或宿主提升函数——可变 let（config / chipsPopKind / lastBuildAnchor / floatCollapsed）走 getter。
     const settingsDomain = createSettingsDomain({
         hostUi: aiUiPort,
         el, panel, settings, opt, modelCatalog, backend, flash, askConfirm, openSettings,
@@ -2144,7 +2126,7 @@ export function createAIPanel(options: AIPanelOptions) {
         security: {
             confirmFullPermission, confirmDesktopControl,
             desktopInstalled: () => toolsFunctions.desktopInstalledForUI(),
-            getPermissionAudit: () => permissionAudit,
+            getPermissionAudit: () => approvalObserve.snapshot(),
         },
         ctx: {
             buildApiMessages, effectiveSystemPrompt, contextWindowOf, toolsTokenEstimate,
@@ -2190,8 +2172,8 @@ export function createAIPanel(options: AIPanelOptions) {
         if (session && currentSession() === session) remindersMod.refresh();
     }
 
-    // 隔离 worktree 域（ai-worktree.js）：工具执行、会话态、胶囊与启动 reconcile。装配在 compose/tools-factory.ts（B7），
-    // 构造点与启动挂载仍在原处；requestPatchApproval / patchResultText 构造于本模块之后，一律惰性转发。
+    // 隔离 worktree 域（ai-worktree）：工具执行 / 会话态 / 胶囊 / 启动 reconcile，装配在 compose/tools-factory.ts；
+    // requestPatchApproval / patchResultText 构造于本模块之后，一律惰性转发。
     const worktreeMod = createWorktreeModule({
         backend,
         scope: {
@@ -2222,7 +2204,6 @@ export function createAIPanel(options: AIPanelOptions) {
     worktreeMod.mountChip();
     worktreeMod.pruneStartup();
 
-    // 定时任务 / 计时器的装配在 compose/settings-factory.ts（B5）；两个急切调用留在原位。
     timerMod.syncFromBackend();
     // 头部定时任务胶囊初查（无启用任务时保持隐藏）
     scheduleMod.renderChip();
@@ -2290,8 +2271,7 @@ export function createAIPanel(options: AIPanelOptions) {
         return wake.genDone(job);
     }
 
-    // 空态与拒载卡片归 chat/ai-chat-placeholders.ts（B47）：纯 DOM 构造，给定状态返回子树。
-    // 两个同名函数是提升转发（调用点在渲染路径里，按名取用）。
+    // 空态与拒载卡片归 chat/ai-chat-placeholders.ts（纯 DOM 构造，给定状态返回子树）；两个同名函数是提升转发。
     const chatPlaceholders = createAIChatPlaceholders({
         dom: {create: (tag: any) => document.createElement(tag)},
         ui: {openSettings: (pane: any) => openSettings(pane), assistantName: () => assistantName()},
@@ -2305,9 +2285,7 @@ export function createAIPanel(options: AIPanelOptions) {
         return chatPlaceholders.emptyState(kind);
     }
 
-    // 归档分页的缓存与读取归 session/ai-archive-pages.ts（B45）：同一页的并发调用共享在途
-    // Promise——原先第二个调用会拿到「loading 且 0 条」的空快照，调用方据此以为没读到东西。
-    // （B47 曾误删：它恰好在两个占位块之间，恢复时改放在拒载卡之前。）
+    // 归档分页的缓存与读取归 session/ai-archive-pages.ts：同一页并发共享在途 Promise（否则第二个调用会拿到空快照）。
     // 归档侧车每页条数（vacuum 后正文只存 sidecar，「更多」按钮就地追加）。
     const AI_ARCHIVE_SIDECAR_PAGE = 100;
 
@@ -2402,7 +2380,7 @@ export function createAIPanel(options: AIPanelOptions) {
     });
 
     // 输入区展开编辑桥（真源仍在 composer；桥与宿主表在 compose/composer-expand-factory.ts，本文件只装配）
-    const composerExpand = createAIComposerExpandDomain({currentSession: () => currentSession(), readComposerText: () => (el.input ? String(el.input.value || '') : ''), writeComposerText: (text: string) => { if (!el.input) return; el.input.value = text; resizeInput(); updateSendState(); updateContextCount(); }, getAttachments: () => composerMod.getAttachments(), addAttachment: (item: unknown) => composerMod.addAttachment(item), removeAttachmentById: (id: unknown) => composerMod.removeAttachmentById(id), attachmentsFromDataTransfer: (data: unknown) => composerMod.attachmentsFromDataTransfer(data), pickAttachmentFiles: (opts?: {currentImages?: unknown[]}) => composerMod.pickAttachmentFiles(opts), openAttachmentDoc: (item: unknown) => openAttachmentDoc(item), showImagePreview: (item: unknown) => showImagePreview(item as any), openVirtualDoc, renderAttachmentsInto: (container: HTMLElement, handlers: any) => composerMod.renderAttachmentsInto(container, handlers)});
+    const composerExpand = createAIComposerExpandDomain({currentSession: () => currentSession(), readComposerText: () => (el.input ? String(el.input.value || '') : ''), writeComposerText: (text: string) => { if (!el.input) return; el.input.value = text; resizeInput(); updateSendState(); updateContextCount(); }, getAttachments: () => composerMod.getAttachments(), addAttachment: (item: unknown) => composerMod.addAttachment(item), removeAttachmentById: (id: unknown) => composerMod.removeAttachmentById(id), attachmentsFromDataTransfer: (data: unknown) => composerMod.attachmentsFromDataTransfer(data), pickAttachmentFiles: (opts?: {currentImages?: unknown[]}) => composerMod.pickAttachmentFiles(opts), clipboardAttachmentItems: (opts?: {currentImages?: unknown[]}) => composerMod.attachmentItemsFromClipboard(opts), openAttachmentDoc: (item: unknown) => openAttachmentDoc(item), showImagePreview: (item: unknown) => showImagePreview(item as any), openVirtualDoc, renderAttachmentsInto: (container: HTMLElement, handlers: any) => composerMod.renderAttachmentsInto(container, handlers)});
 
     // ---------- 中断回合横幅（进程被外部强杀的善后） ----------
     // 重建脚本 / 任务管理器杀进程时，在飞的回合没有收尾路径：meta.turnInFlight 残留，JSONL 停在「工具已执行完 / 用户消息已落盘」。
@@ -2680,7 +2658,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // 下标 + 它的用量。上下文占用 = 实测值 + 其后的增量估算（六份参照 harness 同口径），纯字符估算独自用会系统性偏低。
     let lastBuildAnchor: any = null;
 
-    // 上下文估算模块（phase4 P2）：settings/contextWindowOf 与 4 个输出状态经 getter/setter 注入。
+    // 上下文估算：settings/contextWindowOf 与 4 个输出状态经 getter/setter 注入。
     const contextEstimate = createAIContextEstimate({
         getSettings: () => settings,
         contextWindowOf,
@@ -2690,8 +2668,8 @@ export function createAIPanel(options: AIPanelOptions) {
         setShrinkRatio: setBuildShrinkRatio,
     });
 
-    // 组装发给模型的 apiMessages：执行体拆到 chat/ai-context-estimate.js（phase4 P2），
-    // 4 个输出状态（anchor/savedTokens/shrinkPressure/shrinkRatio）仍留本闭包，经 setter 写回。
+    // 组装 apiMessages 的执行体在 chat/ai-context-estimate.ts；4 个输出状态（anchor/savedTokens/shrinkPressure/
+    // shrinkRatio）仍留本闭包，经 setter 写回。
     function buildApiMessages(session: any, endIndex: any, systemText: any) {
         return contextEstimate.buildApiMessages(session, endIndex, systemText);
     }
@@ -2739,7 +2717,6 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // aiFormatCompactTokens / aiFormatExactCount / aiFormatCompactDuration 收编进 ai-usage-ui.js（import 进来，调用点零改动）。
 
-    // TPS 采样下限与 sessionUsageTotals 搬进 ai-usage-ui.js（统计行 / 弹层 / 支线统计行共用）。
 
 
     const statsPopEl = (...args: Parameters<typeof usageMod.statsPopEl>) => usageMod.statsPopEl(...args);
@@ -2807,9 +2784,8 @@ export function createAIPanel(options: AIPanelOptions) {
         flash: (message: any, isError: any) => flash(message, isError),
     });
 
-    // 计划文件的定位 / 落盘 / 打开归 session/ai-plan-io.ts（B41）：根优先会话记下的工作区、
-    // 原子写失败降级 SaveFile、被墓碑拦下的计划不复活。三个同名函数是提升转发——openPlan 还被
-    // 工具卡宿主按名取用，批准路径也用后两个。
+    // 计划文件的定位 / 落盘 / 打开归 session/ai-plan-io.ts：根优先会话记下的工作区、原子写失败降级 SaveFile、
+    // 墓碑拦下的计划不复活。三个同名函数是提升转发（openPlan 被工具卡宿主按名取用，批准路径用后两个）。
     const planIo = createAIPlanIo({
         sessions: {current: () => currentSession()},
         paths: {
@@ -2935,11 +2911,9 @@ export function createAIPanel(options: AIPanelOptions) {
         return (active && active.path) || '';
     }
 
-    // 会话沙盒（backing workspace，批次 F4）：noWorkspace 会话的根 = 应用数据下的 `<appData>/ai-workspaces/<sessionId>`
-    // ——Go 侧 AIBackingWorkspace 负责校验 id、建目录、首次落一份礼仪 AGENTS.md。结果按 sessionId 缓存：取根是同步高频路径
-    // （每轮上下文、每个工具调用都要），每次过 IPC 太贵。**失败不永久缓存**：一次 IPC 失败就把 '' 缓存下来，会让该会话在本次
-    // 运行内永远没有沙盒根（独立审查 🟡）。改为失败后 5 秒才允许重试，既不刷日志也能自愈。会话沙盒根解析与缓存拆到
-    // session/ai-backing-workspace.js（phase5 C3），缓存策略随模块走。
+    // 会话沙盒（noWorkspace 的根 = <appData>/ai-workspaces/<sessionId>；Go 侧校验 id、建目录、首次落礼仪 AGENTS.md）。
+    // 结果按 sessionId 缓存（取根是同步高频路径，过 IPC 太贵），但**失败不永久缓存**：5 秒后才允许重试，
+    // 否则该会话在本次运行内永远没有沙盒根。解析与缓存策略在 session/ai-backing-workspace.ts。
     const backingWsMod = createAIBackingWorkspace({backend: () => backend});
     const sessionBackingWorkspace = (session: any) => backingWsMod.sessionBackingWorkspace(session);
 
@@ -3020,13 +2994,11 @@ export function createAIPanel(options: AIPanelOptions) {
     }
 
 
-    // 工作区外读取的授权链（resolveReadPathWithApproval / requestReadApproval）已迁 compose/tools-factory.ts（B11
-    // createReadApprovalResolver，安全路径）：判定层直取 security 纯函数，宿主闭包能力（路径解析 / 已批准读根 / 审批登记 / 审计）
-    // 走端口；行为测试见 test/ai/security/ai-read-approval.test.ts。主文件的存量调用点（resolveScanRoot / ocr / 转写等）
-    // 经 toolsDomain 解构引用同名符号。
+    // 工作区外读取的授权链（createReadApprovalResolver，compose/tools-factory.ts）：判定层直取 security 纯函数，
+    // 路径解析 / 已批准读根 / 审批登记 / 审计走端口；存量调用点经 toolsDomain 取同名符号（测试 ai-read-approval）。
 
-    // 扫描类工具（search_text / glob）的起点解析（resolveScanRoot）已迁 compose/tools-functions-factory.ts（B16），
-    // 成品经 toolsFunctions 引用；默认起点与显式 path 都走同一条读授权链（createReadApprovalResolver，B11）。
+    // 扫描类工具（search_text / glob）的起点解析经 toolsFunctions（compose/tools-functions-factory.ts）；
+    // 默认起点与显式 path 都走同一条读授权链（createReadApprovalResolver）。
 
     function getAIAppDir() {
         if (!appDirPromise) {
@@ -3131,8 +3103,8 @@ export function createAIPanel(options: AIPanelOptions) {
         return externalToolsConfigPending;
     }
 
-    // 外部能力来源的三个读口（externalMcpToolNames / externalModeOf / externalProviderHost）已迁 compose/tools-functions-factory.ts
-    // （B16）：externalToolsConfig 是 let，工厂内仍经 getter 读，用户改绑定的开关立刻生效。
+    // 外部能力来源的三个读口经 toolsFunctions（compose/tools-functions-factory.ts）：externalToolsConfig 是 let，
+    // 工厂内仍经 getter 读，用户改绑定的开关立刻生效。
 
     // 桌面控制可用性的真身判定：只看工具数会把「已安装但 server 启动失败」误报成「尚未安装」，
     // 而界面上没有安装按钮（开关即安装）。这里把 mcp.json 的 windows 行与 MCP 快照的 state/lastError 一起看。
@@ -3165,8 +3137,8 @@ export function createAIPanel(options: AIPanelOptions) {
         return desktopAvail;
     }
 
-    // 同步读口 desktopInstalledForUI 已随可用性判定迁 compose/tools-functions-factory.ts（B16）。
-    // MCP 设置页：装配在 compose/tools-factory.ts（B7），状态仍走 mcpMod 快照
+    // 同步读口 desktopInstalledForUI 在 compose/tools-functions-factory.ts；MCP 设置页装配在 tools-factory，
+    // 状态仍走 mcpMod 快照
     const mcpSettingsMod = createMcpSettingsModule({
         backend,
         flash,
@@ -3321,8 +3293,8 @@ export function createAIPanel(options: AIPanelOptions) {
     const MEMORY_NO_ROOT_TEXT = '本会话未绑定工作区，记忆不可用（先为本会话绑定工作区，或在设置 → AI → 记忆 里切到应用数据模式）';
 
     // ---- 浏览器使用（每会话独立标签页 + 独立 profile）----
-    // 2026-12 AP-16b：闸与标签页生命周期搬进 tools/ai-browser-host.ts——它们正是 browser-bundle 的 deps 来源，
-    // 搬走后那条依赖链从「闭包」变成「模块导出 + 薄转发」。审批语义（read=deny / edit+auto=ask / full=allow、同 origin 记住、输入不回显）逐字保留。
+    // 闸与标签页生命周期在 tools/ai-browser-host.ts（browser-bundle 的 deps 来源，模块导出 + 薄转发）；审批语义
+    // （read=deny / edit+auto=ask / full=allow、同 origin 记住、输入不回显）逐字保留。
     const browserHostMod = createBrowserHost({
         backend: backend,
         view: browserHost,
@@ -3401,74 +3373,35 @@ export function createAIPanel(options: AIPanelOptions) {
         return parts.length ? parts[parts.length - 1] : '(no workspace open)';
     }
 
-    const permissionAudit: any[] = [];
-    const PERMISSION_AUDIT_LIMIT = 60;
-
-    function logPermission(kind: any, subject: any, decision: any, source: any, rule: any, extra?: any) {
-        permissionAudit.push({
-            at: Date.now(),
-            kind,
-            subject: String(subject || '').slice(0, 300),
-            decision,
-            source: source || '',
-            rule: rule || '',
-        });
-        if (permissionAudit.length > PERMISSION_AUDIT_LIMIT) {
-            permissionAudit.splice(0, permissionAudit.length - PERMISSION_AUDIT_LIMIT);
-        }
-        // 操作留痕：审批判定落盘（allow/deny 才是终局判定，ask 只是弹窗提示）。actor 按判定来源归属（permissionAuditActor）：
-        // 规则 / 家族 / 分类器 / 完全权限的自动放行记 ai，隔离守卫与内置默认记 system，只有用户拍板与用户预写规则才算 user
-        // ——这里曾一律写死 user，留痕页把自动放行全显示成「用户批准」。
-        if (decision === 'allow' || decision === 'deny') {
-            logActivity(decision === 'allow' ? 'ai.approve' : 'ai.deny', subject, {
-                kind,
-                rule: rule || undefined,
-                ...(extra && typeof extra === 'object' ? extra : {}),
-            }, {actor: permissionAuditActor(source), source: source || 'ai'});
-        }
-        renderPermissionSettings();
+    // 审计环与「等用户拍板」提醒归 session/ai-approval-observe.ts（状态由模块持有）。
+    // 下面两个是 hoisted 薄转发：端口在更早的字面量里按名取用，改成 const 会撞 TDZ。
+    const approvalObserve = createApprovalObserve({
+        now: () => Date.now(),
+        logActivity,
+        actorOfSource: permissionAuditActor,
+        renderPermissionSettings,
+        setSessionUnread,
+        notifyDesktop,
+        appForeground: () => appReallyForeground(),
+        isOpen,
+        currentSession,
+        notifyApproveEnabled: () => config.notifyApprove !== false,
+        schedule: (fn, ms) => setTimeout(fn, ms),
+    });
+    function logPermission(...args: Parameters<typeof approvalObserve.log>) {
+        return approvalObserve.log(...args);
     }
 
     // 用户裁定的留痕要带审批卡上下文（端侧 score / 远程复核结论）：否则「拒绝」这条学习信号不可追溯。
     // approvalAuditRule 与审计参数一起在 approval/decide-result.ts。
 
-    async function readOptionalText(path: any) {
-        try {
-            const read = await readTextFile(path, null);
-            return {exists: true, text: read.text, data: read.data};
-        } catch (e) {
-            const message = errText(e);
-            if (/not exist|no such file|cannot find|找不到|不存在/i.test(message)) {
-                return {exists: false, text: '', data: null};
-            }
-            throw e;
-        }
-    }
+    // 可选读文件（存在 / 缺失 / 其他错误）归 session/ai-file-probe.ts。
+    const fileProbe = createFileProbe({readText: readTextFile, errText});
+    const readOptionalText = fileProbe.readOptionalText;
 
-    // 等待用户拍板的统一提醒（读/写审批、命令审批、环境变量待填写共用）。只有「AI 面板开着、停在这个会话、且软件在前台」
-    // 才算人就在看，否则打未读并通知——这些等待**都没有超时**，不提醒等于让这一轮挂在用户看不见的地方永不结束。
-    // 系统通知的实际弹出还受 notifySystem 与「前台不弹」约束（见 notifyDesktop）。
-    function markWaitingOnUser(session: any, approval: any, title: any, body: any) {
-        if (!session) return;
-        setSessionUnread(session, 'done');
-        if (config.notifyApprove === false) return;
-        // 口径与「AI 提问」一致：消息中心**一律**记一条（可事后查、点击跳转），弹不弹系统卡片由 notifyDesktop 的前台判断决定。
-        // 别把「要不要记」也交给前台条件——那样人在前台看着面板时审批会一点痕迹都不留（实测就是这么漏的）。
-        // 审批 / 待填写是「等用户拍板」，不是错误：用 info 图标（与「AI 计划待批准」一致），别用 error 的红叉——消息中心里连着几条红叉会被误读成任务失败。
-        notifyDesktop({kind: 'info', title, body, sessionId: session.id});
-        // 人正看着这张卡（面板开着该会话 + 软件在前台）就不用再排 60 秒催办。
-        appReallyForeground().then((active: any) => {
-            if (active && isOpen() && currentSession() === session) return;
-            setTimeout(() => {
-                if (approval && approval.state && approval.state !== 'pending') return;
-                notifyDesktop({
-                    kind: 'info',
-                    title: title + '（仍在等待）',
-                    body: (session.title || '会话') + ' · 已等待超过 1 分钟，后台轮次被卡住',
-                    sessionId: session.id,
-                });
-            }, 60000);
-        });
+    // 等待用户拍板的统一提醒：实现在 ai-approval-observe.ts（未读 / 通知 / 60 秒催办三条分支）。
+    function markWaitingOnUser(...args: Parameters<typeof approvalObserve.waiting>) {
+        return approvalObserve.waiting(...args);
     }
 
     // 审批登记的公共路径（write / read / 动作 / worktree / 编排共用）：实现在
@@ -3536,6 +3469,35 @@ export function createAIPanel(options: AIPanelOptions) {
             return '桌面控制当前不可用，未开启（可到 应用页面 → 外部工具 → 桌面控制 检查）。';
         }
         return '用户已批准本会话的桌面控制。调用 windows_control_mode（action=enter）进入控制模式后即可使用桌面工具；任务结束请 action=exit。';
+    }
+
+    // 跨 harness 消息信箱开关（app_control）：全档必弹，含完全权限。开关真源在 Go 侧
+    // external-tools.json；批准后走 BridgeSetEnabled（落盘 + 本窗口 watcher 注册/注销）。
+    async function runRequestBridgeMailbox(ctx: any, params: any) {
+        const session = ctx && ctx.session;
+        if (!session) throw new Error('request_bridge_mailbox 缺少会话上下文');
+        const enabled = !!(params && params.enabled === true);
+        const reason = aiTextOf(params && params.reason).slice(0, 300);
+        const answer = await requestActionApproval(session, ctx.toolMessage, buildActionApprovalSpec('request_bridge_mailbox', {
+            sessionTitle: session.title || '',
+            reason,
+            enabled,
+        }));
+        if (answer.error) return '跨 harness 消息开关申请失败：' + answer.error;
+        if (!answer.approved) {
+            return answer.cancelled
+                ? '用户已停止生成，跨 harness 消息开关未改变。'
+                : '用户拒绝了本次' + (enabled ? '开启' : '关闭') + '，跨 harness 消息开关未改变。';
+        }
+        try {
+            await backend.BridgeSetEnabled(enabled);
+        } catch (e) {
+            return '开关未改变：' + ((e as Error)?.message || e);
+        }
+        externalToolsConfig = normalizeExternalToolsConfig(await backend.WebToolsConfigGet());
+        return enabled
+            ? '用户已批准：跨 harness 消息已开启（应用页面 → 外部工具 可随时关闭）。'
+            : '用户已批准：跨 harness 消息已关闭。';
     }
 
     // 动作审批（app_control 高危动作：改危险设置 / 装删插件）：与写/命令审批共用 pendingApprovals
@@ -3950,7 +3912,6 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     const applyWorkspaceWrite = (session: any, toolMessage: any, info: any) => writeExecMod.applyWorkspaceWrite(session, toolMessage, info);
 
 
-    // 删除前置域（phase5 C2 拆到 tools/ai-delete-path.js）：清单解析 + 审批卡组装，deps getter 注入。
     const deletePathMod = createAIDeletePath({
         resolveWritePath: (path: any, session: any) => resolveWritePath(path, session),
         aiRelPath: (root: any, path: any) => aiRelPath(root, path),
@@ -3995,9 +3956,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     // 归档 sidecar 拼接、硬预算截断与翻页文案都在模块里；装配在 compose/session-factory.ts。
     const runSessionHistoryQuery = (...args: Parameters<typeof sessionHistoryMod.runSessionHistoryQuery>) => sessionHistoryMod.runSessionHistoryQuery(...args);
 
-    // MCP / 插件 / 外部能力来源的审批与执行链（§10.2/§15.4）：2026-12 AP-16c 整体搬进 tools/ai-external-tool-exec.ts。三条不变量与
-    // 它们的来历都写在那个文件头——桌面闸在审批链之前、插件工具执行前重判、longRunning 不套超时。这里只留薄转发，调用点
-    // （executeToolInner 的 mcp__/plugin__ 旁路、外部能力路由）零改动。
+    // MCP / 插件 / 外部能力来源的审批与执行链（§10.2/§15.4）在 tools/ai-external-tool-exec.ts，三条不变量与来历写在该文件头——
+    // 桌面闸在审批链之前、插件工具执行前重判、longRunning 不套超时；这里只留薄转发，调用点（executeToolInner 旁路）零改动。
     const externalToolMod = createExternalToolModule({
         permissions: {
             scopeOf: (...args: Parameters<typeof currentScopeOf>) => currentScopeOf(...args),
@@ -4083,13 +4043,13 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     }
 
     // ---- MCP 配置桥（app_control：get_mcp_servers / set_mcp_server / delete_mcp_server）----
-    // 与生图条目同构，但边界更严：env 键可由 AI 登记（值留空）、env 值不可写、enabledTools 永远由用户勾选；新增/修改/删除每次都要
-    // 用户确认本机命令。动作分发（runMcpConfigAction，95 行）已迁 compose/tools-factory.ts（B11 createMcpConfigRunner），app-bundle 经
-    // 注册表 mcpConfig.run 消费；本常量留在主文件——ai-app-actions 三方对账按主文件源码取 MCP_CONFIG_ACTIONS，并经 values 端口传入工厂。
+    // 与生图条目同构但边界更严：env 键可由 AI 登记（值留空）、env 值不可写、enabledTools 永远由用户勾选；新增/修改/删除每次都要
+    // 用户确认本机命令。分发走 compose/tools-factory.ts 的 createMcpConfigRunner（app-bundle 注册表 mcpConfig.run 消费）；
+    // 本常量留主文件——ai-app-actions 三方对账按主文件源码取 MCP_CONFIG_ACTIONS，并经 values 端口传入工厂。
     const MCP_CONFIG_ACTIONS = ['get_mcp_servers', 'list_mcp_samples', 'install_mcp_sample', 'set_mcp_server', 'delete_mcp_server'];
 
-    // 联网目标闸门 gateWebTarget 已迁 compose/tools-functions-factory.ts（B16）：联网开关（externalModeOf）→ 项目域名规则
-    // （deny 拒 / ask 弹审批）；行为测试 test/ai/tools/ai-tools-guards.test.ts（B16 新增）。
+    // 联网目标闸门 gateWebTarget 在 compose/tools-functions-factory.ts：联网开关（externalModeOf）→ 项目域名规则
+    // （deny 拒 / ask 弹审批）；行为测试 test/ai/tools/ai-tools-guards.test.ts。
 
     // 计划模式纵深防御：名单 + mcp__ / plugin__ 前缀规则统一在 ai/tools/ai-plan-mode-guard.ts，这里只做「当前会话是否处于计划模式」
     // 的判断（避免名单与宿主判断两处漂移）。认知索引工具的公共前置（§5.2 可选启用默认关）：开关 + 后端绑定；工作区按调用现取。
@@ -4471,8 +4431,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     });
 
 
-    // submitText / patchAssistantCard / isPlanApprovalDismissed / dismissPlanApproval /
-    // clearCompactLoopCounts 已迁 compose/turn-factory.ts（B17），转发壳在「流式对话」节。
+    // submitText / patchAssistantCard / isPlanApprovalDismissed / dismissPlanApproval / clearCompactLoopCounts 由 turn-factory 提供，壳在「流式对话」节。
 
     // ---------- 回合执行器（TE1/TE2）----------
     // 一轮的「发请求 / 错误收尾 / 正常收尾」在 ai/turn/ai-round-runner.ts。这里只接线：事件分发（handleEvent）留在主文件——它是六域共用的
@@ -4769,8 +4728,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
 
 
 
-    // ---------- 桌面通知（B31a）---------- 出口在 notify/ai-desktop-notify.ts：
-    // 投递目标是 core/ai-notify-policy.ts 的纯函数，这里只给配置与页面回退。
+    // ---------- 桌面通知：出口 notify/ai-desktop-notify.ts，投递目标是 core/ai-notify-policy.ts 的纯函数 ----------
     const desktopNotify = createAIDesktopNotify({
         backend,
         config: () => config,
@@ -4807,8 +4765,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         flash: (message: any, isError: any) => flash(message, isError),
     });
 
-    // 使用统计的静默上报（B31b）：写入在 usage/ai-usage-record.ts，幂等键 = 会话 + 消息时间戳；
-    // 后台兜底扫 JSONL 补崩溃 / 旧版本漏掉的部分，后端按键去重。
+    // 使用统计的静默上报：写入 usage/ai-usage-record.ts，幂等键 = 会话 + 消息时间戳；后台兜底扫 JSONL 补漏，后端按键去重。
     function reportUsageFact(sessionId: any, assistant: any) {
         recordUsageFact(backend, sessionId, assistant);
     }
@@ -5023,8 +4980,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         if (!current) return;
         // 只更新「当前查看会话」可见的流式状态条 / 提示条
         const onScreen = !!(currentSession() && currentSession().id === current.sessionId);
-        // 处理体在 ai/chat/ai-stream-event-handlers.ts（B8 迁出），这里只查表分发。提示条归属靠
-        // 「把 current 一起传下去」而不是面板变量：handler 拿到哪条流，提示就写哪条流。
+        // 处理体在 ai/chat/ai-stream-event-handlers.ts，这里只查表分发；提示条归属靠「把 current 一起传下去」，不靠面板变量。
         const handler = streamHandlers[name];
         if (handler) {
             handler(current, payload, onScreen);
@@ -5043,8 +4999,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         return currentScopeOf(currentSession());
     }
 
-    // 渲染归 session/ai-session-permission-view.ts（B38）：对外只有 refresh（内部顺手同步
-    // 桌面提示），下面两个同名函数是提升转发——15 个调用点与端口都还按原名取用。
+    // 渲染归 session/ai-session-permission-view.ts（对外只有 refresh，内部顺手同步桌面提示）；两个同名函数是提升转发。
     const permissionView = createAISessionPermissionView({
         nodes: () => el,
         dom: {el: (tag: any) => document.createElement(tag), text: (value: any) => document.createTextNode(value)},
@@ -5186,8 +5141,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     // 折叠箭头（ctx 共享给 action-approval-card / ask-cards / patch-card / takeover 兄弟模块）
     const AI_CHEVRON_SVG = iconSvg('chevron-down');
 
-    // ---------- 模型选择与留痕（B29）----------
-    // 动作与 chip 渲染在 settings/ai-model-actions.ts，留痕表归它的 notes 工厂；五个包装是 hoisted 声明（端口在更早的字面量里按名取值）。
+    // ---------- 模型选择与留痕：动作与 chip 渲染在 settings/ai-model-actions.ts，留痕表归它的 notes 工厂 ----------
     const modelNotes = createAIModelSwitchNotes({
         current: () => currentSession(),
         appendNote: (session: any, note: any) => appendModelSwitchNote(session, note),
@@ -5526,12 +5480,13 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         startSessionTurn: (session: any, text: any, opts: any) => startSessionTurn(session, text, opts),
         flashTurnStartFailure: (result: any, opts: any) => { diagTurnStartFailure(result); flashTurnStartFailure(result, opts); },
         msgHost: () => msgHost(),
-        // 借用输入区的附件链与编辑器工具（一端口六项）
+        // 借用输入区的附件链与编辑器工具（一端口七项）
         composer: {
             renderChips: (container: any, items: any, handlers: any) => renderAttachmentChips(container, items, handlers),
             autoGrow: (input: any) => autoGrowInline(input),
             pickFiles: (opts: any) => pickAttachmentFiles(opts),
             fromDataTransfer: (data: any, opts: any) => attachmentsFromDataTransfer(data, opts),
+            fromClipboardFiles: (opts: any) => attachmentItemsFromClipboard(opts),
             fromImages: (images: any) => attachmentsFromImages(images),
             fromVideos: (videos: any) => attachmentsFromVideos(videos),
         },
@@ -6279,8 +6234,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         if (stick) scrollToBottom(true);
     }
 
-    // ---------- 内容视图：会话 | 群聊（G6 面板化） ----------
-    // 视图状态与挂载/卸载拆到 group/ai-group-bridge.js（phase4 P3），本闭包只留薄转发。
+    // ---------- 内容视图：会话 | 群聊（视图状态与挂载在 group/ai-group-bridge.ts，本闭包只留薄转发） ----------
     const groupBridge = createAIGroupBridge({
         panel,
         el,
@@ -6516,6 +6470,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             setScrollLastTop: (top: any) => scrollLayout.setLastTop(top),
         },
         showAIEditMenu: (event: any, target: any) => showAIEditMenu(event, target),
+        editorCollapse: opts.editorCollapse || {collapse: () => {}, isCollapsed: () => false}, // 缺省兜底仅 float 窗 / 测试用；停靠窗口宿主必传
         // 窗口形态与几何（B15）：函数体在工厂里，主文件只给可变 let 的读写口与宿主重排出口。
         // mode / floatCollapsed / floatSizeBeforeCollapse / drag 都是 let，一律 getter/setter。
         geom: {
@@ -6970,6 +6925,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     const handleInputPaste = (...args: Parameters<typeof composerMod.handleInputPaste>) => composerMod.handleInputPaste(...args);
     const attachCurrentFile = (...args: Parameters<typeof composerMod.attachCurrentFile>) => composerMod.attachCurrentFile(...args);
     const pickAttachmentFiles = (...args: Parameters<typeof composerMod.pickAttachmentFiles>) => composerMod.pickAttachmentFiles(...args);
+    const attachmentItemsFromClipboard = (...args: Parameters<typeof composerMod.attachmentItemsFromClipboard>) => composerMod.attachmentItemsFromClipboard(...args);
     const attachmentsFromDataTransfer = (...args: Parameters<typeof composerMod.attachmentsFromDataTransfer>) => composerMod.attachmentsFromDataTransfer(...args);
     const getAttachments = () => composerMod.getAttachments();
     const setAttachments = (value: any) => composerMod.setAttachments(value);
@@ -7322,6 +7278,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             hostAppActions: () => hostAppActions(),
             appControlOn: () => appControlOn(),
             runRequestDesktopControl: (...args: Parameters<typeof runRequestDesktopControl>) => runRequestDesktopControl(...args),
+            runRequestBridgeMailbox: (...args: Parameters<typeof runRequestBridgeMailbox>) => runRequestBridgeMailbox(...args),
             // 外部能力来源（B9 收编五工具）：config 是 let，getter 保活引用不拍快照。
             externalModeOf: toolsFunctions.externalModeOf,
             externalProviderHost: toolsFunctions.externalProviderHost,
@@ -7424,6 +7381,17 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         },
     });
     const noticesMod = agentDomain.notices;
+    // 跨 harness 消息信箱（入站消费端）：Go 侧认领 + 回执，这里只把消息送进既有 notices 管道。
+    // 开关镜像读 externalToolsConfig；关掉时本分支直接返回，不打后端。
+    const bridgeMailbox = createAIBridgeMailbox({
+        enabled: () => externalToolsConfig.bridgeMailboxEnabled === true,
+        ownedSessionIds: () => sessionList().map((s: any) => s.id),
+        take: (ids) => backend.BridgeTake(ids),
+        ack: (id, status) => backend.BridgeAck(id, status),
+        deliverAgentNotice: noticesMod.deliverAgentNotice,
+        sessionById,
+        log: (...args) => logFrontend('[bridge] ' + args.map(String).join(' ')),
+    });
     const subagentsMod = agentDomain.subagents;
     const activeSubCount = (...args: Parameters<typeof subagentsMod.activeSubCount>) => subagentsMod.activeSubCount(...args);
     const sessionTitleById = (...args: Parameters<typeof subagentsMod.sessionTitleById>) => subagentsMod.sessionTitleById(...args);
@@ -7699,6 +7667,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         handleEvent,
         // 多实例：别的窗口写了当前会话时由 main.js 的 resource-changed 转发进来
         handleResourceChange,
+        // 跨 harness 消息信箱（kind='bridge-mailbox'）：与上一条并列，各自按 kind 过滤
+        handleBridgeResourceChange: bridgeMailbox.onResourceChanged,
         // localClassifierMod 不再进 return（红队链C）：经 main.js 的 window.__lens.aiPanel 会把 recordDecision / classifyAll 连带暴露给
         // 插件运行时同窗 JS，可伪造 source 灌样本；设置页走注入的 localClassifier() getter，不需要这个引用。触发执行后刷新头部定时
         // 任务胶囊（once 任务触发后停用、lastResult 更新）
