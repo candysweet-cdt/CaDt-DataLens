@@ -3,7 +3,7 @@
 // 运行 / 运行配置 / 「更多」三个按钮的**点击绑定**仍归组合根。
 // 与 window-controls.ts 同属窗口 chrome 的按钮装配，故同放 titlebar/。
 import {appPageGroups} from '../../core/app-pages.ts';
-import {ACTIVITY_BAR_DEFAULTS, normalizeActivityBarOrder, type ActivityBarGroupKind} from '../../core/ui/activity-bar-order.ts';
+import {ACTIVITY_BAR_DEFAULTS, activityBarAcceptsSep, normalizeActivityBarOrder, type ActivityBarGroupKind} from '../../core/ui/activity-bar-order.ts';
 
 // 本地字面量而不是 import 那个常量：生产构建做了 code-split，rollup 把 core 里的
 // `export const ACTIVITY_BAR_SEP = 'sep'` 内联到其它 chunk 后，本文件的引用点会留下
@@ -106,14 +106,16 @@ function makeSepEl(): HTMLElement {
     return sep;
 }
 
-/** 该按钮之后（同一分区内）还有没有别的按钮（分隔线不算）。 */
-function hasButtonAfter(btn: Element): boolean {
-    let node = btn.nextElementSibling;
-    while (node) {
-        if (node.classList.contains('ab-btn')) return true;
-        node = node.nextElementSibling;
+/**
+ * 给分区内的分隔线编号（`data-sep-index`）。
+ * 拖拽内核靠 id 区分项，而分隔线的「id」只能是序号：同一分区可能有多条线（每组末尾一条），
+ * 编号必须在每次重排后刷新，否则落点会串到别的线上。
+ */
+function indexSeps(group: HTMLElement): void {
+    let index = 0;
+    for (const sep of group.querySelectorAll(':scope > .ab-sep')) {
+        if (sep instanceof HTMLElement) sep.dataset.sepIndex = String(index++);
     }
-    return false;
 }
 
 /**
@@ -123,9 +125,12 @@ function hasButtonAfter(btn: Element): boolean {
  */
 function applyGroupOrder(group: HTMLElement, kind: ActivityBarGroupKind, order: unknown): void {
     const wanted = normalizeActivityBarOrder(kind, order);
-    // 顺序一致就不动 DOM（applySettings 每次设置变更都会调到这里）
+    // 顺序一致就不动 DOM（applySettings 每次设置变更都会调到这里）；分隔线编号仍要刷新
     const current = readGroupOrder(group);
-    if (current.length === wanted.length && current.every((token, index) => token === wanted[index])) return;
+    if (current.length === wanted.length && current.every((token, index) => token === wanted[index])) {
+        indexSeps(group);
+        return;
+    }
 
     const buttons = new Map<string, HTMLElement>();
     for (const el of group.querySelectorAll(':scope > .ab-btn')) {
@@ -146,6 +151,7 @@ function applyGroupOrder(group: HTMLElement, kind: ActivityBarGroupKind, order: 
         if (btn) group.appendChild(btn);
     }
     for (const leftover of pool) leftover.remove();
+    indexSeps(group);
 }
 
 /**
@@ -181,12 +187,25 @@ export function installActivityBarReorder(deps: ActivityBarReorderDeps): void {
     for (const kind of Object.keys(ACTIVITY_BAR_DEFAULTS) as ActivityBarGroupKind[]) {
         const group = deps.root.querySelector('.ab-group.ab-' + kind);
         if (!(group instanceof HTMLElement)) continue;
+        // 分隔线也是「落点项」（不是拖动项）：把它拖到线下方才算进入下一组。
+        // 底部区没有分隔线，选择器里不必带。
+        const sepSelector = activityBarAcceptsSep(kind)
+            ? ', .ab-group.ab-' + kind + ' > .ab-sep'
+            : '';
         createDragReorder({
-            container: group,
+            // 容器用整条活动栏：指针拖到底部分隔线以下（含 ab-spacer 空白区）时
+            // 分区本身收不到 dragover / drop，永远越不过那条线。
+            container: deps.root,
+            // 但占位框与按钮仍然插在分区里（项所在父节点）
+            itemParent: group,
             // 隐藏按钮（ab-maven / ab-debug）不参与：display:none 的项 rect 全 0，会把落点判定带偏
-            itemSelector: '.ab-btn:not(.hidden)',
-            // 活动栏按钮用元素 id 属性（ab-files 等），不是 dataset 里的 *-id；内核缺省只读 dataset
-            idOf: (el: HTMLElement) => el.id || '',
+            itemSelector: '.ab-group.ab-' + kind + ' > .ab-btn:not(.hidden)' + sepSelector,
+            // 活动栏按钮用元素 id 属性（ab-files 等），不是 dataset 里的 *-id；内核缺省只读 dataset。
+            // 分隔线没有 id，用序号区分（同一分区可能有多条线）。
+            idOf: (el: HTMLElement) => (el.classList.contains('ab-sep')
+                ? AB_SEP + ':' + (el.dataset.sepIndex || '0')
+                : (el.id || '')),
+            canDrag: (el: HTMLElement) => !el.classList.contains('ab-sep'),
             axis: 'y',
             mode: 'slot',
             onDrop: (draggedId: string, targetId: string, before: boolean) => {
@@ -194,17 +213,13 @@ export function installActivityBarReorder(deps: ActivityBarReorderDeps): void {
                 // 微任务里做——内核的 cleanup（移除占位框）先跑完，读到的 DOM 顺序才是干净的。
                 queueMicrotask(() => {
                     const src = group.querySelector(':scope > .ab-btn#' + CSS.escape(draggedId));
-                    const dst = group.querySelector(':scope > .ab-btn#' + CSS.escape(targetId));
+                    const dst = targetId.startsWith(AB_SEP + ':')
+                        ? group.querySelector(':scope > .ab-sep[data-sep-index="' +
+                            CSS.escape(targetId.slice(AB_SEP.length + 1)) + '"]')
+                        : group.querySelector(':scope > .ab-btn#' + CSS.escape(targetId));
                     if (src && dst && src !== dst) {
-                        const seps = [...group.querySelectorAll(':scope > .ab-sep')];
-                        const tailSep = seps.length ? seps[seps.length - 1] : null;
-                        if (!before && tailSep && !hasButtonAfter(dst)) {
-                            // 落在最后一个图标之后 = 拖进底部新组：越过末尾分隔线插到它下面，
-                            // 归一化会在新段末尾再补一条线（用户规则：拖到底线下面就在底下再生一条）
-                            group.insertBefore(src, tailSep.nextSibling);
-                        } else {
-                            group.insertBefore(src, before ? dst : dst.nextSibling);
-                        }
+                        // 落在分隔线之后 = 进入下一组（归一化会在新段末尾再补一条线）
+                        group.insertBefore(src, before ? dst : dst.nextSibling);
                     }
                     deps.onOrderChange(kind, readGroupOrder(group));
                 });

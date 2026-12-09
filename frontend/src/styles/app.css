@@ -2747,7 +2747,17 @@ html[data-theme="dark"] .md-preview .hljs-comment { font-style: normal; }
 .ab-btn:disabled { opacity: .4; cursor: not-allowed; pointer-events: none; }
 .ab-btn.hidden { display: none; }
 .ab-btn svg { width: 18px; height: 18px; display: block; }
-.ab-sep { width: 20px; height: 1px; background: var(--border); margin: 4px 0 2px; }
+/* 分隔线：视觉上 1px，但命中区撑到 15px —— 拖动时要能把图标放在线的上下两侧
+   （落点按元素 rect 判定，只 1px 高的话鼠标几乎无法命中，永远拖不到线以下）。 */
+.ab-sep {
+    width: 20px;
+    height: 1px;
+    padding: 7px 0;
+    box-sizing: content-box;
+    background: var(--border);
+    background-clip: content-box;
+    margin: 0;
+}
 
 aside[data-sidebar-view="git"] > .sb-head,
 aside[data-sidebar-view="git"] > #sb-body,

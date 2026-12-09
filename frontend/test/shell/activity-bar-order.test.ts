@@ -98,10 +98,12 @@ test('拖拽接线：两个分区各一个纵向内核，隐藏按钮不参与�
     const install = between(barSrc, 'export function installActivityBarReorder', '「更多」弹层的条目');
     assert.ok(install.includes('createDragReorder('), '必须走通用拖拽内核');
     assert.ok(install.includes("'.ab-group.ab-' + kind"), '按 top / bottom 两个分区各挂一个');
-    assert.ok(install.includes("itemSelector: '.ab-btn:not(.hidden)'"),
+    assert.ok(install.includes("'.ab-group.ab-' + kind + ' > .ab-btn:not(.hidden)'"),
         '隐藏按钮（ab-maven / ab-debug）不参与：display:none 的 rect 全 0 会把落点判定带偏');
-    assert.ok(install.includes('idOf: (el: HTMLElement) => el.id'),
-        '活动栏按钮用元素 id 属性（不是 data-*），内核缺省 idOf 只读 dataset，必须显式给');
+    assert.ok(install.includes("el.classList.contains('ab-sep')") && install.includes('data-sep-index'),
+        '分隔线也是落点项（没有 id，用 data-sep-index 序号区分），按钮才用元素 id 属性');
+    assert.ok(install.includes('canDrag: (el: HTMLElement) => !el.classList.contains(\'ab-sep\')'),
+        '分隔线只接落点、不能被拖走');
     assert.ok(install.includes("axis: 'y'"), '活动栏是纵向列表');
     assert.ok(install.includes("mode: 'slot'"), '用插入位占位框（与标签页同一视觉语言）');
     assert.ok(install.includes('group.insertBefore(src, before ? dst : dst.nextSibling)'),
@@ -111,14 +113,17 @@ test('拖拽接线：两个分区各一个纵向内核，隐藏按钮不参与�
         '回报的顺序要含分隔线哨兵（readGroupOrder），否则落盘后分隔线位置丢失');
 });
 
-test('落在最后一个图标之后 = 拖进底部新组：越过末尾分隔线，由归一化在底下再补一条', () => {
+test('落在分隔线之后 = 进入下一组：分隔线本身是落点项，由归一化在新段末尾再补一条', () => {
     const install = between(barSrc, 'export function installActivityBarReorder', '「更多」弹层的条目');
-    assert.ok(install.includes('hasButtonAfter(dst)') && install.includes('tailSep'),
-        '要识别「目标后面已经没有按钮」并找到末尾分隔线');
-    assert.ok(install.includes('group.insertBefore(src, tailSep.nextSibling)'),
-        '落点是最后一项之后时插到末尾分隔线下面，而不是停在分隔线之前（否则永远形不成第二组）');
-    const helper = between(barSrc, 'function hasButtonAfter', 'function applyGroupOrder');
-    assert.ok(helper.includes("classList.contains('ab-btn')"), '判断只看按钮，分隔线不算');
+    assert.ok(install.includes('activityBarAcceptsSep(kind)') && install.includes('> .ab-sep'),
+        '顶部区分隔线要进选择器当落点项（底部区没有线，不必带）');
+    assert.ok(install.includes('container: deps.root') && install.includes('itemParent: group'),
+        '容器用整条活动栏（拖到线以下空白区时分区收不到事件），占位框仍插回分区');
+    assert.ok(install.includes("targetId.startsWith(AB_SEP + ':')"),
+        '落点是分隔线时按 data-sep-index 找回那条线，而不是按按钮 id 查');
+    const helper = between(barSrc, 'function indexSeps', 'function applyGroupOrder');
+    assert.ok(helper.includes('data-sep-index') || helper.includes('sepIndex'),
+        '重排后刷新分隔线编号，否则多条线的落点会串组');
 });
 
 test('applyActivityBarOrder 必须先按 kind 选到分区，不能把 root 当 group 传', () => {
