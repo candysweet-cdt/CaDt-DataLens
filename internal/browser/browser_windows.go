@@ -1019,6 +1019,7 @@ func browserStowControl(inst *browserInstance, viewportWidth int, viewportHeight
 // browserAttachControl 把控件挂进内容区（宿主线程调用）。
 func browserAttachControl(inst *browserInstance, x int, y int, w int, h int, viewportWidth int, viewportHeight int) {
 	bounds := edge.Rect{Left: int32(x), Top: int32(y), Right: int32(x + w), Bottom: int32(y + h)}
+	resumed := browserNeedsRepaintOnAttach(inst.place, inst.visible)
 	inst.chromium.ResizeWithBounds(&bounds)
 	browserApplyViewportZoom(inst, w, h, viewportWidth, viewportHeight)
 	if !inst.visible {
@@ -1027,6 +1028,47 @@ func browserAttachControl(inst *browserInstance, x int, y int, w int, h int, vie
 	}
 	inst.place = browserPlaceAttached
 	browserRaiseControl(inst)
+	if resumed {
+		browserRepaintOnResume(inst)
+	}
+}
+
+// browserNeedsRepaintOnAttach 这次挂载是否需要补一次重绘：只有「从停靠 / 隐藏态回到
+// 内容区」才算恢复。拖着面板分隔条时 SetBounds 会连续到来（place 恒为 attached），
+// 每次都重放可见性会让画面闪，所以同态挂载一律不补。
+func browserNeedsRepaintOnAttach(place string, visible bool) bool {
+	return place != browserPlaceAttached || !visible
+}
+
+// browserRepaintOnResume 把控件从离屏 / 隐藏态挂回内容区后，逼 WebView2 重新合成一帧。
+//
+// 成因（2026-12-10 实测症状）：控件停靠时整块落在父窗口客户区之外，Chromium 会把窗口
+// 当作不可见对象、暂停合成；挂回时若页面是静态的（无动画 / 无输入 / 无导航），它不主动
+// 交出新帧，用户看到整块空白——拖一下内容区分隔条（换一次 PutBounds）或收起再打开标签页
+// （重新挂载）才恢复。首次打开走的是同一条路径：创建即离屏停靠（browserCreateOnHost），
+// 第一次 SetBounds 挂回正撞上「Show 之后先交空白帧」的已知现象
+// （browser_com_windows.go 的抓图兜底实测过同一件事）。
+//
+// 三步都在宿主线程同步完成、中间不泵消息，不会露出中间帧：通知父窗口位置变化（控制器
+// 重算客户区并重建合成树）→ 重放一次可见性（强制重建图层）→ 让页面收一次 resize
+// （依赖 resize 重排的页面跟着重画）。任一步失败只记 debug 日志，不影响挂载本身。
+func browserRepaintOnResume(inst *browserInstance) {
+	if inst == nil || inst.chromium == nil || inst.controller == nil {
+		return
+	}
+	if err := inst.chromium.NotifyParentWindowPositionChanged(); err != nil {
+		inst.logf("debug", "browser-%s：挂回后通知父窗口位置变化失败：%v", inst.id, err)
+	}
+	// 一关一开都在本函数内完成：Chromium 收到 PutIsVisible(false) 会丢掉当前合成层，
+	// 随后的 (true) 只能整幅重画，空白帧因此被覆盖。
+	if err := inst.chromium.Hide(); err == nil {
+		if err := inst.chromium.Show(); err != nil {
+			inst.logf("debug", "browser-%s：挂回后重放可见性失败：%v", inst.id, err)
+		}
+	}
+	// Eval 内部对 webview 未就绪自保护：实例刚创建、webview 还没赋值时静默跳过。
+	inst.chromium.Eval("window.dispatchEvent(new Event('resize'))")
+	inst.visible = true
 }
 
 // browserDetachControl 显式隐藏控件（异常路径 / 兼容旧 BrowserSetVisible 绑定）。

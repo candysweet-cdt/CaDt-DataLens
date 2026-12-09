@@ -72,6 +72,38 @@ func TestBrowserVTableSlots(t *testing.T) {
 	}
 }
 
+// TestBrowserNeedsRepaintOnAttach 挂回内容区时是否补一次重绘：只有从停靠 / 隐藏态回来
+// 才算恢复（Chromium 那期间暂停合成，静态页面挂回不主动出新帧 → 用户看到空白）。
+// 拖着面板分隔条时 SetBounds 连续到来（place 恒 attached），必须不补，否则画面闪。
+func TestBrowserNeedsRepaintOnAttach(t *testing.T) {
+	cases := []struct {
+		name    string
+		place   string
+		visible bool
+		want    bool
+	}{
+		{"离屏停靠挂回", browserPlaceStowed, true, true},
+		{"隐藏态挂回", browserPlaceDetached, false, true},
+		{"已在内容区、同态重排", browserPlaceAttached, true, false},
+		{"未知状态按需补", "", false, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := browserNeedsRepaintOnAttach(c.place, c.visible); got != c.want {
+				t.Fatalf("browserNeedsRepaintOnAttach(%q,%v) = %v，期望 %v", c.place, c.visible, got, c.want)
+			}
+		})
+	}
+}
+
+// TestBrowserRepaintOnResumeNilSafe 宿主线程上调用，不能因实例半成品 panic——panic 会被
+// 回调守卫兜住并隔离实例，等于把标签页打死。
+func TestBrowserRepaintOnResumeNilSafe(t *testing.T) {
+	browserRepaintOnResume(nil)
+	browserRepaintOnResume(&browserInstance{})
+	browserRepaintOnResume(&browserInstance{chromium: &edge.Chromium{}})
+}
+
 // TestBrowserEmbedAndCDP 真实嵌入冒烟：显示窗口 + App 绑定全链路
 // （BrowserOpen → BrowserNavigate → BrowserEval → BrowserCallCDP 截图）。
 // 需要本机 WebView2 Runtime；默认跳过，go test -v -run TestBrowserEmbedAndCDP 显式运行。
