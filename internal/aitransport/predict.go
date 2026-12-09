@@ -170,8 +170,8 @@ func predictThinkingOffFields(provider ProviderKind, model string) map[string]an
 }
 
 // predictRejectsThinkingOff：4xx 错误体点名 thinking / reasoning，说明网关不认识我们下发的
-// 关思考字段。命中后由调用方置位 cfg.noThinkingParam 摘掉这些字段重发一次（预测只有这一条
-// 兼容降级，不消耗 429/5xx 的重试预算）。
+// 关思考字段。命中后由调用方置位 cfg.noThinkingParam 摘掉这些字段重发一次（兼容降级，
+// 不消耗 429/5xx 的重试预算）。
 func predictRejectsThinkingOff(code int, body []byte) bool {
 	if code != http.StatusBadRequest && code != http.StatusUnprocessableEntity {
 		return false
@@ -180,21 +180,40 @@ func predictRejectsThinkingOff(code int, body []byte) bool {
 	return strings.Contains(text, "thinking") || strings.Contains(text, "reasoning")
 }
 
+// predictRejectsToolChoice：4xx 错误体点名 tool_choice，说明网关不接受我们强行下发的
+// `tool_choice: none`。实测某 OpenAI 兼容网关只支持 `"auto"`：
+// `only "auto" is supported for tool_choice. "none", "required", and named function
+// choices are not currently supported`。命中后置位 cfg.noToolChoice、不带该字段重发一次。
+// 代价是模型可能真的调工具——SSE 层收到 ai-toolcall 就整条建议丢弃，不会污染对话。
+func predictRejectsToolChoice(code int, body []byte) bool {
+	if code != http.StatusBadRequest && code != http.StatusUnprocessableEntity {
+		return false
+	}
+	return strings.Contains(strings.ToLower(aiStatusErrorBodyText(code, body)), "tool_choice")
+}
+
 // predictFinalize 在 ExtraBody 补丁之后、序列化之前落下预测约束，并回读校验。
 // 顺序不能反：先打补丁再落约束，补丁就无法覆盖工具开关、输出预算与缓存策略。
 func predictFinalize(payload map[string]any, provider ProviderKind, tools []ToolDef, patch map[string]any, cfg Config) error {
 	if issue := predictPatchIssue(patch); issue != "" {
 		return fmt.Errorf("插件补丁改写了预测不可变字段：%s", issue)
 	}
-	if len(tools) > 0 {
+	if len(tools) > 0 && !cfg.noToolChoice {
 		if provider == ProviderAnthropic {
 			payload["tool_choice"] = map[string]any{"type": "none"}
 		} else {
 			payload["tool_choice"] = "none"
 		}
 	} else {
-		// 无工具定义时不下发该字段：部分端点把「没有 tools 却给 tool_choice」当参数错误。
+		// 两种情况都不下发该字段：无工具定义时部分端点点名报错；网关明确只支持 "auto" 时
+		// （cfg.noToolChoice，由 4xx 降级置位）我们宁可不下发也不假装能禁用工具。
 		delete(payload, "tool_choice")
+	}
+	if cfg.noToolChoice {
+		// 连工具定义一起摘掉：留着 tools 就等于把 tool_choice 交给服务端默认的 "auto"，
+		// 模型很可能真去调工具，我们只能在 SSE 层把整条建议丢掉——白等 5–10 秒还看不到东西。
+		// 建议只要一句正文，工具定义在这里没有任何用处。
+		delete(payload, "tools")
 	}
 	switch provider {
 	case ProviderAnthropic:
@@ -255,7 +274,7 @@ func validatePredictPayload(payload map[string]any, provider ProviderKind, tools
 	if limit, ok := predictBudget(payload[limitKey]); !ok || limit != PredictMaxTokens {
 		return fmt.Errorf("预测输出预算必须为 %d", PredictMaxTokens)
 	}
-	if len(tools) > 0 {
+	if len(tools) > 0 && !cfg.noToolChoice {
 		if provider == ProviderAnthropic {
 			choice, ok := payload["tool_choice"].(map[string]any)
 			if !ok || choice["type"] != "none" {
@@ -263,6 +282,15 @@ func validatePredictPayload(payload map[string]any, provider ProviderKind, tools
 			}
 		} else if payload["tool_choice"] != "none" {
 			return errors.New("预测请求必须禁用工具（tool_choice=none）")
+		}
+	}
+	if cfg.noToolChoice {
+		// 降级后必须真的没带：留着就等于把约束交给服务端默认值而不自知。
+		if _, has := payload["tool_choice"]; has {
+			return errors.New("预测请求降级后不得携带 tool_choice")
+		}
+		if _, has := payload["tools"]; has {
+			return errors.New("预测请求降级后不得携带工具定义")
 		}
 	}
 	if n := predictCacheControlCount(payload); n > 0 {
@@ -287,6 +315,26 @@ func predictRedirected(req, resp *http.Request) bool {
 	return req.URL.String() != resp.URL.String()
 }
 
+// predictCapabilities 是「这个端点/model 不吃哪些预测约束字段」的记忆。
+// 只看兼容性，不含任何用户数据；命中后下次预测直接按降级形状发。
+type predictCapabilities struct {
+	noThinking   bool
+	noToolChoice bool
+}
+
+func (t *Transport) predictCapsOf(key string) predictCapabilities {
+	if value, ok := t.predictCaps.Load(key); ok {
+		if caps, ok := value.(predictCapabilities); ok {
+			return caps
+		}
+	}
+	return predictCapabilities{}
+}
+
+func (t *Transport) rememberPredictCaps(key string, caps predictCapabilities) {
+	t.predictCaps.Store(key, caps)
+}
+
 // streamPredict 执行一次预测发送。调用方负责总期限（PredictTimeout）与事件落点。
 func (t *Transport) streamPredict(ctx context.Context, cancel context.CancelCauseFunc, id string, cfg Config, messages []Message, tools []ToolDef, emit Emitter) error {
 	if err := CheckPredictSupported(cfg); err != nil {
@@ -296,6 +344,15 @@ func (t *Transport) streamPredict(ctx context.Context, cancel context.CancelCaus
 	// 思考链会把小预算烧光（实测 sensenova-6.8-flash 默认思考 → finish_reason=length、
 	// 正文为空）。方言由 predictThinkingOffFields 给出；网关不认时下面摘掉重发一次。
 	cfg.noStreamUsage = true
+	// 同一端点/model 已经撞过 400 的约束直接按降级形状发（省掉每条建议一次白撞）。
+	capKey := rateKey(cfg)
+	caps := t.predictCapsOf(capKey)
+	if caps.noThinking {
+		cfg.noThinkingParam = true
+	}
+	if caps.noToolChoice {
+		cfg.noToolChoice = true
+	}
 	req, err := t.buildChatRequest(ctx, cfg, messages, tools)
 	if err != nil {
 		return err
@@ -313,37 +370,43 @@ func (t *Transport) streamPredict(ctx context.Context, cancel context.CancelCaus
 	}
 	defer aiRateLimiter.releasePredict(rateKey(cfg))
 
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	// 兼容降级（不是重试）：网关不认某个约束字段时摘掉它重发，各最多一次——
+	//  ① 关思考字段（reasoning_effort / reasoning / thinking …）
+	//  ② tool_choice（实测某网关只接受 "auto"，`none` 直接 400）
+	// 用的是「兼容降级」而不是 429/5xx 的重试预算；两条都试过仍失败才如实报错
+	// （预测失败只影响这条建议，主对话与用户输入都不受影响）。
+	var resp *http.Response
+	for {
+		resp, err = client.Do(req)
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			break
+		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, aiErrorBodyLimit))
-		// 兼容降级（不是重试）：网关不认识关思考字段时摘掉重发一次，思考回到服务端默认值——
-		// 最坏情况和「不发关思考字段」一样，最好情况能省掉整条思考链。不占 429/5xx 预算。
-		if !cfg.noThinkingParam && predictRejectsThinkingOff(resp.StatusCode, body) {
-			resp.Body.Close()
+		resp.Body.Close()
+		detail := aiStatusErrorBodyText(resp.StatusCode, body)
+		switch {
+		case !cfg.noThinkingParam && predictRejectsThinkingOff(resp.StatusCode, body):
 			cfg.noThinkingParam = true
-			t.logf("warn", "预测请求：网关不接受关思考字段，已去掉后重发一次：%s",
-				aiStatusErrorBodyText(resp.StatusCode, body))
-			req, err = t.buildChatRequest(ctx, cfg, messages, tools)
-			if err != nil {
-				return err
-			}
-			resp, err = client.Do(req)
-			if err != nil {
-				return err
-			}
-			defer resp.Body.Close()
-			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-				body, _ = io.ReadAll(io.LimitReader(resp.Body, aiErrorBodyLimit))
-				return errors.New(aiStatusErrorBodyText(resp.StatusCode, body))
-			}
-		} else {
-			return errors.New(aiStatusErrorBodyText(resp.StatusCode, body))
+			caps.noThinking = true
+			t.rememberPredictCaps(capKey, caps)
+			t.logf("warn", "预测请求：网关不接受关思考字段，已去掉后重发一次：%s", detail)
+		case !cfg.noToolChoice && predictRejectsToolChoice(resp.StatusCode, body):
+			cfg.noToolChoice = true
+			caps.noToolChoice = true
+			t.rememberPredictCaps(capKey, caps)
+			t.logf("warn", "预测请求：网关不接受 tool_choice=none，已去掉该字段后重发一次：%s", detail)
+		default:
+			return errors.New(detail)
+		}
+		req, err = t.buildChatRequest(ctx, cfg, messages, tools)
+		if err != nil {
+			return err
 		}
 	}
+	defer resp.Body.Close()
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
 	if contentType != "" && !strings.Contains(contentType, "text/event-stream") && !strings.Contains(contentType, "text/plain") {
 		return fmt.Errorf("网关未返回 SSE 流（Content-Type: %s）", resp.Header.Get("Content-Type"))

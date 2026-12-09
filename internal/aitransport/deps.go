@@ -7,6 +7,7 @@ package aitransport
 
 import (
 	"os"
+	"sync"
 	"time"
 )
 
@@ -29,6 +30,10 @@ type Deps struct {
 // Transport 是 AI 传输引擎（协议构造 + SSE 解码）。无状态之外的一切宿主能力都在 deps 里。
 type Transport struct {
 	deps Deps
+	// predictCaps 记住「这个端点/model 不接受哪些预测约束字段」（key = rateKey(cfg)）。
+	// 只影响预测：命中过 tool_choice / 关思考字段被拒的端点，下次直接按降级形状发，
+	// 不再每条建议都白撞一次 400。进程内有效，重启重新探测。
+	predictCaps sync.Map
 }
 
 // New 构造传输引擎。

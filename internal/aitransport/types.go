@@ -163,6 +163,11 @@ type Config struct {
 	// cache_control（标准字段，但实现未必跟上），400 时去掉全部缓存断点再试一次。
 	// 不缓存只是贵一点，不该让对话跑不通。不进 JSON。
 	noPromptCache bool
+	// noToolChoice 只在预测请求内由兼容降级置位：个别 OpenAI 兼容网关只接受
+	// `tool_choice: "auto"`（`none` 直接 400，实测报 "only \"auto\" is supported"）。
+	// 置位后预测请求完全不带该字段；模型若真的调工具，SSE 层收到 ai-toolcall 就丢弃整条建议。
+	// 不进 JSON。
+	noToolChoice bool
 	// PredictNext 标记这是一次「预测下一句」请求（前端 ai-next-suggestion 发起）。
 	// 传输层据此启用单次发送、禁用工具、清除缓存断点与小输出预算；请求 ID 必须以
 	// PredictIDPrefix 开头。普通请求恒为 false，行为与改动前完全一致。

@@ -214,6 +214,139 @@ func TestPredictThinkingOffOtherProviders(t *testing.T) {
 	}
 }
 
+// 网关只接受 tool_choice="auto"（实测某 OpenAI 兼容网关）：摘掉该字段重发一次，建议照给。
+// 报错原文：only "auto" is supported for tool_choice. "none", "required", and named function
+// choices are not currently supported
+func TestPredictToolChoiceDowngrade(t *testing.T) {
+	resetRateLimiter()
+	var bodies []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		if _, has := body["tool_choice"]; has {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprint(w, `{"error":{"message":"Upstream request failed: [invalid_request_error] only \"auto\" is supported for tool_choice. \"none\", \"required\", and named function choices are not currently supported"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+			"delta": map[string]any{"content": "补上返回值"}, "finish_reason": "stop",
+		}}})
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	cfg := Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: "gpt-test", Proxy: "direct"}
+	events, err := runPredictForTest(cfg, predictMessages(), predictTools())
+	if err != nil {
+		t.Fatalf("降级后应成功：%v", err)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("请求次数 = %d，期望 2（一次被拒 + 一次降级重发）", len(bodies))
+	}
+	if _, has := bodies[1]["tool_choice"]; has {
+		t.Fatalf("降级后的请求不该再带 tool_choice：%v", bodies[1]["tool_choice"])
+	}
+	// 降级后连工具定义一起摘掉（留着 tools 等于把 tool_choice 交给服务端默认的 auto，
+	// 模型真调工具时我们只能丢掉整条建议）。
+	if _, has := bodies[1]["tools"]; has {
+		t.Fatal("降级后的请求不该再带工具定义")
+	}
+	if got := aiJoinedDelta(events, EventChunk); got != "补上返回值" {
+		t.Fatalf("正文 = %q", got)
+	}
+}
+
+// 两次降级可以叠加：先被拒 tool_choice、再被拒关思考字段，最终仍要拿到建议。
+func TestPredictTwoDowngradesStack(t *testing.T) {
+	resetRateLimiter()
+	var bodies []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		if _, has := body["tool_choice"]; has {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprint(w, `{"error":{"message":"only \"auto\" is supported for tool_choice"}}`)
+			return
+		}
+		if _, has := body["reasoning_effort"]; has {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprint(w, `{"error":{"message":"Unknown parameter: reasoning_effort"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+			"delta": map[string]any{"content": "跑一遍测试"}, "finish_reason": "stop",
+		}}})
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	cfg := Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: "gpt-test", Proxy: "direct"}
+	events, err := runPredictForTest(cfg, predictMessages(), predictTools())
+	if err != nil {
+		t.Fatalf("两次降级后应成功：%v", err)
+	}
+	if len(bodies) != 3 {
+		t.Fatalf("请求次数 = %d，期望 3", len(bodies))
+	}
+	last := bodies[2]
+	if _, has := last["tool_choice"]; has {
+		t.Fatal("最后一次不该带 tool_choice")
+	}
+	if _, has := last["reasoning_effort"]; has {
+		t.Fatal("最后一次不该带 reasoning_effort")
+	}
+	if got := aiJoinedDelta(events, EventChunk); got != "跑一遍测试" {
+		t.Fatalf("正文 = %q", got)
+	}
+}
+
+// 记忆：撞过一次 400 的端点下一轮直接按降级形状发（不再每条建议白撞一次）。
+func TestPredictDowngradeMemoized(t *testing.T) {
+	resetRateLimiter()
+	var bodies []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		if _, has := body["tool_choice"]; has {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprint(w, `{"error":{"message":"only \"auto\" is supported for tool_choice"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSEJSON(w, map[string]any{"choices": []any{map[string]any{
+			"delta": map[string]any{"content": "好"}, "finish_reason": "stop",
+		}}})
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	cfg := Config{Provider: "openai", BaseURL: server.URL + "/v1", Model: "gpt-test", Proxy: "direct"}
+	// 同一个 Transport 实例跑两次：记忆挂在实例上（进程内一个引擎），不是包级状态。
+	tr := New(Deps{})
+	for i := 0; i < 2; i++ {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		runCfg := cfg
+		runCfg.PredictNext = true
+		err := tr.StreamResponse(ctx, cancel, PredictIDPrefix+"memo-"+fmt.Sprint(i), runCfg, predictMessages(), predictTools(), func(string, any) {}, 0)
+		cancel(context.Canceled)
+		if err != nil {
+			t.Fatalf("第 %d 次预测失败：%v", i+1, err)
+		}
+	}
+	// 第 1 次：被拒 + 降级重发 = 2 个请求；第 2 次直接按降级形状发 = 1 个请求，共 3 个。
+	if len(bodies) != 3 {
+		t.Fatalf("请求次数 = %d，期望 3（第二次不该再白撞）", len(bodies))
+	}
+	if _, has := bodies[2]["tool_choice"]; has {
+		t.Fatal("记忆生效后第二次预测不该再带 tool_choice")
+	}
+}
+
 // 主请求的自然成功：NaturalEnd 与 SourceReusable 都要为 true（预测检查点的前提）。
 func TestMainRequestDoneMarksNaturalAndReusable(t *testing.T) {
 	resetRateLimiter()
