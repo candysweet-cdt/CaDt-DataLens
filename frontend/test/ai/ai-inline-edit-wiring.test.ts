@@ -112,13 +112,26 @@ test('附件：chip 渲染单一来源，编辑区复用输入区的附件链', 
     assert.match(composer, /async function attachmentsFromDataTransfer\(data: any, opts\?: any\)/);
     assert.match(composer, /attachmentsFromDataTransfer,/);
     const inputPaste = sliceFunction(composer, 'async function handleInputPaste(e: any) {');
-    assert.match(inputPaste, /await attachmentsFromDataTransfer\(data\)/);
+    assert.match(inputPaste, /await attachmentsFromFiles\(pasted\)/);
+    // 回归（DataTransfer 只在 paste 事件同步阶段有效）：必须**先**抓 File 快照，再去 await
+    // 回读剪贴板文件列表；顺序反了，复制图片（CF_DIB，剪贴板里没有文件列表）再 Ctrl+V 就什么都粘不上。
+    assert.ok(inputPaste.indexOf('snapshotPasteFiles(data)') >= 0, '输入区粘贴要抓 File 快照');
+    assert.ok(
+        inputPaste.indexOf('snapshotPasteFiles(data)') < inputPaste.indexOf('await attachClipboardFiles()'),
+        '快照必须早于 await（await 之后 items 已被清空）',
+    );
 
     // 模块侧：附件条复用 .ai-attach、粘贴走同一份解析、chip 走单一来源
     const editor = sliceFunction(controller, 'function renderInlineEditor(state: any) {');
     assert.match(editor, /attach\.className = 'ai-edit-attach ai-attach hidden'/);
     assert.match(editor, /addEventListener\('paste'/);
-    assert.match(editor, /deps\.composer\.fromDataTransfer\(data, \{currentImages\}\)/);
+    // 编辑区同理：先快照再 await 剪贴板文件列表，快照对象交给 fromDataTransfer
+    assert.match(editor, /const pasted = snapshotPasteFiles\(data\);/);
+    assert.match(editor, /deps\.composer\.fromDataTransfer\(pasted, \{currentImages\}\)/);
+    assert.ok(
+        editor.indexOf('snapshotPasteFiles(data)') < editor.indexOf('await deps.composer.fromClipboardFiles('),
+        '编辑区也必须先快照再 await',
+    );
     const chips = sliceFunction(controller, 'function renderInlineAttachments(state: any) {');
     assert.match(chips, /deps\.composer\.renderChips\(state\.attachEl/, 'chip 渲染走单一来源');
     assert.match(chips, /onFileClick: \(item: any\) => deps\.openAttachmentDoc\(item\)/, '文本 chip 也走统一只读预览');

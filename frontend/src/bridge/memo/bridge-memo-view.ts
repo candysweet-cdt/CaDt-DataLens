@@ -130,7 +130,7 @@ function openMemoTab() {
 function createMemoView(doc: any) {
     const pane = document.createElement('div');
     pane.className = 'jsoneditor-pane active memo-pane';
-    deps.els.editor.appendChild(pane);
+    deps.els.tabsHost.appendChild(pane);
     const root = document.createElement('div');
     root.className = 'memo-root';
     pane.appendChild(root);
@@ -1253,7 +1253,7 @@ function openThumbLightbox(view: any, item: any, rel: any, fallbackSrc?: any) {
         lightboxCtx = {rel: known, name: name || ''};
         if (!lightbox) {
             // 灯箱自己会吞掉原生右键（preventDefault），不接回调 = 右键完全没有菜单。
-            lightbox = createImageLightbox(deps.els.editor, {
+            lightbox = createImageLightbox(deps.els.tabsHost, {
                 onContextMenu: (target: any, x: any, y: any) => openLightboxMenu(target, x, y),
             });
         }
@@ -1534,8 +1534,42 @@ async function attachImagePayload(view: any, itemId: any, payload: any) {
     if (!res?.ok) deps.flash(res!.error, true);
 }
 
+// clipboardImageFiles 系统剪贴板里的图片文件（资源管理器复制 / 剪切）→ 图片 File 数组。
+// 复制「图片文件」时剪贴板里只有文件列表（CF_HDROP）、没有任何位图，GetClipboardImage 读到空串——
+// 这正是右键「粘贴图片」对复制来的图片毫无反应的原因。目录与非图片跳过（读不出图也按跳过处理）。
+async function clipboardImageFiles(): Promise<any[]> {
+    if (!deps.backend.ReadClipboardFiles || !deps.backend.ReadImageAsDataURL) return [];
+    let listed: any = null;
+    try {
+        listed = await deps.backend.ReadClipboardFiles();
+    } catch (e) {
+        return []; // 读系统剪贴板失败按「没有文件」处理：调用方回读位图内容
+    }
+    const entries = Array.isArray(listed && listed.entries) ? listed.entries : [];
+    const out: any[] = [];
+    for (const entry of entries) {
+        const path = String((entry && entry.path) || '').trim();
+        if (!path || (entry && entry.isDir)) continue;
+        let url = '';
+        try {
+            url = await deps.backend.ReadImageAsDataURL(path);
+        } catch (e) {
+            continue; // 不是图片 / 读不出来：跳过这一条，全部失败时由调用方给「剪贴板里没有图片」
+        }
+        const file = url ? dataUrlToFile(url, path.split(/[\\/]/).pop() || '粘贴的图片') : null;
+        if (file) out.push(file);
+    }
+    return out;
+}
+
 // pasteImageInto 右键菜单粘贴：菜单点击不触发 paste 事件，请后端回读系统剪贴板。
+// 先读文件列表（复制图片文件只留 CF_HDROP，没有位图），没有再回读位图内容（截图 / 网页复制图片）。
 async function pasteImageInto(view: any, itemId: any) {
+    const files = await clipboardImageFiles();
+    if (files.length) {
+        for (const file of files) await attachImageFile(view, itemId || resolveFocusedItemId(view), file);
+        return;
+    }
     if (!deps.backend.GetClipboardImage) { deps.flash('当前环境不支持读取剪贴板图片', true); return; }
     let dataUrl = '';
     try {

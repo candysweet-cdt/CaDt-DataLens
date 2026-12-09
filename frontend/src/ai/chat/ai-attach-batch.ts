@@ -1,8 +1,9 @@
-// ai-attach-batch.js：外部拖放「一次拖多个文件进 AI 面板」的纯逻辑（去重 + 汇总文案）。
+// ai-attach-batch.js：外部文件「一次进多个附件」的纯逻辑（去重 / 汇总 / 剪贴板列表归一）。
 //
-// 附件的构造与准入在 ai-composer.js（图片降采样 / 视频校验 / 张数与预算），这里只做两件
+// 附件的构造与准入在 ai-composer.js（图片降采样 / 视频校验 / 张数与预算），这里只做几件
 // 可离线推演的事：① 批内按路径去重（含「输入区已有同路径附件」）；② 结束时给用户的
-// 一句话汇总。分开是为了让这两条规则能在 node 里直接测，不必搭 DOM。
+// 一句话汇总；③ 系统剪贴板文件列表 → 可附加路径（目录 / 已不存在的条目剔除）。
+// 分开是为了让这些规则能在 node 里直接测，不必搭 DOM。
 
 // attachPathKey 路径比较键：Windows 下大小写不敏感，反斜杠统一成正斜杠。
 function attachPathKey(path: unknown) {
@@ -38,6 +39,29 @@ export function dedupeAttachPaths(paths: string[], existing?: string[]): { paths
         out.push(path);
     }
     return {paths: out, skipped};
+}
+
+/**
+ * clipboardAttachPaths 把 `ReadClipboardFiles` 的结果转成可附加的路径列表。
+ * files 后端 ClipboardFiles：`{entries: [{path, name, isDir}], cut, missing}`（缺字段按空处理）
+ * 返回 paths 可附加的文件路径；dirs 被剔掉的目录条数；missing 剪贴板里列出但已不存在的条数
+ * 目录不能当附件（附件要么读正文、要么读图片），剔掉后由调用方按 dirs / missing 提示。
+ */
+export function clipboardAttachPaths(files: unknown): { paths: string[]; dirs: number; missing: number } {
+    const raw = (files && typeof files === 'object') ? (files as any) : {};
+    const entries = Array.isArray(raw.entries) ? raw.entries : [];
+    const paths: string[] = [];
+    let dirs = 0;
+    for (const entry of entries) {
+        const path = String((entry && entry.path) || '').trim();
+        if (!path) continue;
+        if (entry && entry.isDir) {
+            dirs++;
+            continue;
+        }
+        paths.push(path);
+    }
+    return {paths, dirs, missing: Math.max(0, Number(raw.missing) || 0)};
 }
 
 /**

@@ -12,6 +12,7 @@
 
 import { createTextarea } from '../../core/ui/form-controls.ts';
 import { iconSvg } from '../../core/icons.ts';
+import { snapshotPasteFiles } from '../../core/clipboard.ts';
 import { createVirtualTabDoc } from './virtual-tab-doc.ts';
 
 // 展开编辑 doc 子集（composerExpand 族；composerExpand 在本分派路径必然存在）。
@@ -45,6 +46,8 @@ type ExpandAIPanelLike = {
     bridgeComposerExpandAttachments?: (sessionId: string) => unknown[] | null;
     bridgeComposerExpandRenderAttachments?: (sessionId: string, container: HTMLElement) => void;
     bridgeComposerExpandAttachFromDataTransfer?: (sessionId: string, data: unknown) => Promise<unknown[]>;
+    /** 从系统剪贴板的文件列表附加（资源管理器复制 / 剪切）；true = 已接管这次粘贴。 */
+    bridgeComposerExpandAttachClipboard?: (sessionId: string) => Promise<boolean>;
     bridgeComposerExpandAddAttachment?: (sessionId: string, item: unknown) => boolean;
     bridgeComposerExpandRemoveAttachment?: (sessionId: string, id: unknown) => void;
     bridgeComposerExpandPickFiles?: (sessionId: string) => Promise<unknown[]>;
@@ -63,7 +66,7 @@ type BridgeComposerExpandDeps = {
     docs: ComposerExpandDocLike[];
     activateDoc: (doc: ComposerExpandDocLike) => void;
     addDocToFocusedGroup: (doc: ComposerExpandDocLike) => void;
-    els: { editor: HTMLElement };
+    els: { tabsHost: HTMLElement };
     aiPanel?: ExpandAIPanelLike;
 };
 
@@ -102,7 +105,7 @@ export function createBridgeComposerExpand(deps: BridgeComposerExpandDeps) {
     function createComposerExpandView(doc: ComposerExpandDocLike) {
         const pane = document.createElement('div');
         pane.className = 'jsoneditor-pane active composer-expand-pane';
-        deps.els.editor.appendChild(pane);
+        deps.els.tabsHost.appendChild(pane);
         const root = document.createElement('div');
         root.className = 'composer-expand-root';
         pane.appendChild(root);
@@ -230,9 +233,21 @@ export function createBridgeComposerExpand(deps: BridgeComposerExpandDeps) {
             const hasFile = Array.from(data.items || []).some((item) => item && item.kind === 'file');
             if (!hasFile) return;
             e.preventDefault();
+            // 同步抓走 File 快照：下面要 await 回读剪贴板文件列表，DataTransfer 在那之后就失效了
+            // （贴图内容没有文件列表，只能靠这份快照）。
+            const pasted = snapshotPasteFiles(data);
             const panel = api();
-            if (!panel || typeof panel.bridgeComposerExpandAttachFromDataTransfer !== 'function') return;
-            await panel.bridgeComposerExpandAttachFromDataTransfer(doc.composerExpand, data);
+            if (!panel) return;
+            // 剪贴板里是文件列表（资源管理器复制 / 剪切）就先按路径附加：DataTransfer 的 File
+            // 拿不到路径，非图片 / 视频会被附件通道整批丢掉（与面板输入区同一口径）。
+            // 贴图内容没有文件列表，attachClipboard 返回 false，继续走快照通道。
+            if (typeof panel.bridgeComposerExpandAttachClipboard === 'function'
+                && await panel.bridgeComposerExpandAttachClipboard(doc.composerExpand)) {
+                paintAttachments();
+                return;
+            }
+            if (typeof panel.bridgeComposerExpandAttachFromDataTransfer !== 'function') return;
+            await panel.bridgeComposerExpandAttachFromDataTransfer(doc.composerExpand, pasted);
             paintAttachments();
         });
 

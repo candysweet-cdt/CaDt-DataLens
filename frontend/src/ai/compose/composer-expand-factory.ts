@@ -19,6 +19,7 @@ export type ComposerExpandFactoryDeps = {
     addAttachment: (item: unknown) => boolean;
     removeAttachmentById: (id: unknown) => void;
     attachmentsFromDataTransfer: (data: unknown) => Promise<unknown[]>;
+    clipboardAttachmentItems: (opts?: { currentImages?: unknown[] }) => Promise<unknown[]>;
     pickAttachmentFiles: (opts?: { currentImages?: unknown[] }) => Promise<unknown[]>;
     openAttachmentDoc: (item: unknown) => void;
     showImagePreview: (item: unknown) => void;
@@ -68,6 +69,7 @@ export function createAIComposerExpandDomain(deps: ComposerExpandFactoryDeps) {
         addAttachment: deps.addAttachment,
         removeAttachmentById: deps.removeAttachmentById,
         attachmentsFromDataTransfer: deps.attachmentsFromDataTransfer,
+        clipboardAttachmentItems: deps.clipboardAttachmentItems,
         pickAttachmentFiles: deps.pickAttachmentFiles,
         openAttachmentDoc: deps.openAttachmentDoc,
         showImagePreview: deps.showImagePreview,
@@ -89,6 +91,7 @@ export function createAIComposerExpandDomain(deps: ComposerExpandFactoryDeps) {
         bridgeComposerExpandAttachments: (id: string) => bridge.attachmentsOf(id),
         bridgeComposerExpandRenderAttachments: (id: string, container: HTMLElement) => bridge.renderAttachmentsInto(id, container),
         bridgeComposerExpandAttachFromDataTransfer: (id: string, data: unknown) => bridge.attachFromDataTransfer(id, data),
+        bridgeComposerExpandAttachClipboard: (id: string) => bridge.attachFromClipboard(id),
         bridgeComposerExpandAddAttachment: (id: string, item: unknown) => bridge.addAttachment(id, item),
         bridgeComposerExpandRemoveAttachment: (id: string, attId: unknown) => bridge.removeAttachment(id, attId),
         bridgeComposerExpandPickFiles: (id: string) => bridge.pickFiles(id),

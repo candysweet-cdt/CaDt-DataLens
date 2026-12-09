@@ -18,6 +18,7 @@ import {AI_QUOTE_KIND, quoteChipLabel, quoteFullDoc, splitQuotePrefix} from './a
 import {inlineEditPayload, normalizeMessageAttachments} from './ai-inline-edit.ts';
 import {inlineEditOf, setInlineEdit} from './ai-inline-edit-state.ts';
 import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
+import {snapshotPasteFiles} from '../../core/clipboard.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 
@@ -98,6 +99,11 @@ export type AIInlineEditDeps = {
         pickFiles: (opts: unknown) => Promise<unknown[]>;
         /** 从剪贴板 / 拖放数据取附件。 */
         fromDataTransfer: (data: InlineAttachSources, opts: unknown) => Promise<unknown[]>;
+        /**
+         * 从系统剪贴板的文件列表取附件（资源管理器复制 / 剪切过来的）。
+         * DataTransfer 里的 File 没有路径，非图片 / 视频走不通这条路；返回空数组 = 剪贴板里没有文件。
+         */
+        fromClipboardFiles: (opts: unknown) => Promise<unknown[]>;
         /** 已发送消息里的图片 → 编辑区附件项。 */
         fromImages: (images: InlineAttachSources) => unknown[];
         /** 已发送消息里的视频 → 编辑区附件项。 */
@@ -225,8 +231,18 @@ export function createAIInlineEditController(deps: AIInlineEditDeps) {
             if (!hasFile) return; // 纯文本粘贴走默认行为
             e.preventDefault();
             const currentImages = state.items.filter((item: any) => item.kind === 'image');
+            // 同步抓走 File 快照：下面要 await 回读剪贴板文件列表，DataTransfer 在那之后就失效了
+            // （贴图内容没有文件列表，只能靠这份快照，否则复制图片后粘贴整批丢）。
+            const pasted = snapshotPasteFiles(data);
             void (async () => {
-                const added = await deps.composer.fromDataTransfer(data, {currentImages});
+                // 剪贴板里是文件列表（资源管理器复制 / 剪切）就按路径附加：DataTransfer 的 File
+                // 拿不到路径，非图片 / 视频此前被整批静默丢掉；贴图内容（没有文件列表）走快照，
+                // 两条路与输入区 Ctrl+V 同一口径。
+                const fromClipboard = await deps.composer.fromClipboardFiles({currentImages});
+                if (inlineEditOf() !== state) return;
+                const added = fromClipboard.length
+                    ? fromClipboard
+                    : await deps.composer.fromDataTransfer(pasted, {currentImages});
                 if (inlineEditOf() !== state) return;
                 if (!added.length) return;
                 for (const item of added) state.items.push(item);

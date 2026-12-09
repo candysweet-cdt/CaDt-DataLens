@@ -9,7 +9,7 @@ import {prepareImagePayload, isReadableImagePath} from '../tools/ai-image-encode
 import {attachmentPathHint} from '../tools/ai-file-tools.ts';
 import {checkRequestBudget, checkSourceBatch, DEFAULT_IMAGE_LIMITS, normalizeImageLimits} from '../tools/ai-image-policy.ts';
 import {AI_QUOTE_KIND, quoteChipLabel, quoteCardExcerpt, quoteFullDoc} from './ai-quote.ts';
-import {dedupeAttachPaths, attachSummary} from './ai-attach-batch.ts';
+import {dedupeAttachPaths, attachSummary, clipboardAttachPaths} from './ai-attach-batch.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
@@ -19,6 +19,7 @@ import {normalizePasteMode, decidePasteAction, pasteFileAttachmentText,
     PASTE_ATTACH_MAX_CHARS, PASTE_INLINE_MAX_CHARS} from './ai-paste.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {dataUrlToFile} from '../../core/image-clipboard.ts';
+import {snapshotPasteFiles, isPastedFiles} from '../../core/clipboard.ts';
 import {createShiftDoubleTap} from '../../core/ui/shift-double-tap.ts';
 import {openEditMenu} from '../../core/ui/edit-menu.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
@@ -694,22 +695,19 @@ export function createAIComposer(ctx: AIComposerDeps) {
         }
     }
 
-    // 从粘贴 / 拖放的 DataTransfer 构造附件数组（不写输入区）：输入区 Ctrl+V 与消息原地编辑区
-    // 共用同一份解析（图片降采样 / 视频校验 / 整批源准入）。
+    // 从粘贴 / 拖放的 DataTransfer 构造附件数组（不写输入区）：输入区 Ctrl+V、消息原地编辑区
+    // 与展开编辑页共用同一份解析（图片降采样 / 视频校验 / 整批源准入）。
+    // data 可以是活的 DataTransfer，也可以是 snapshotPasteFiles 的快照——**调用方必须同步快照**：
+    // DataTransfer 只在 paste 事件的同步阶段有效，await 过之后 items 就空了（贴图内容会整批丢）。
     // opts.currentImages：调用方已有的图片（编辑区没有 composer 的 attachments，预算要按它算）。
     async function attachmentsFromDataTransfer(data: any, opts?: any) {
-        if (!data || !data.items) return [];
-        const files: any[] = [];
-        const videoFiles: any[] = [];
-        for (const item of data.items) {
-            if (item && item.kind === 'file') {
-                const file = item.getAsFile();
-                if (!file) continue;
-                const type = String(item.type || '');
-                if (type.startsWith('image/')) files.push(file);
-                else if (type.startsWith('video/')) videoFiles.push(file);
-            }
-        }
+        const snap = isPastedFiles(data) ? data : snapshotPasteFiles(data);
+        return attachmentsFromFiles(snap, opts);
+    }
+
+    async function attachmentsFromFiles(snap: any, opts?: any) {
+        const files: any[] = (snap && Array.isArray(snap.images)) ? snap.images : [];
+        const videoFiles: any[] = (snap && Array.isArray(snap.videos)) ? snap.videos : [];
         const out: any[] = [];
         if (files.length) {
             const limits = imageLimits() || FALLBACK_IMAGE_LIMITS;
@@ -747,6 +745,57 @@ export function createAIComposer(ctx: AIComposerDeps) {
         return out;
     }
 
+    // 读系统剪贴板里的文件列表（资源管理器复制 / 剪切过来的）→ 可附加的路径。
+    // 为什么要绕这一圈：paste 事件里的 DataTransfer 只有 File 对象，浏览器不暴露本地路径，
+    // 于是非图片 / 非视频文件在 attachmentsFromDataTransfer 里被整批静默丢掉（只能拖进来）；
+    // 右键菜单的「粘贴」更拿不到 paste 事件，而 GetClipboardImage 只认位图（CF_DIB / PNG），
+    // 复制一个图片文件时它读到空串 —— 三条入口（输入区 / 展开编辑 / 消息原地编辑）都只能
+    // 请后端回读 CF_HDROP 的文件列表。目录不能当附件，读到时给一句明确提示。
+    async function clipboardFilePaths(): Promise<string[]> {
+        if (!backend.ReadClipboardFiles) return [];
+        let files: any = null;
+        try {
+            files = await backend.ReadClipboardFiles();
+        } catch (e: any) {
+            // 读系统剪贴板失败按「没有文件」处理：调用方接着走贴图 / DataTransfer 通道
+            return [];
+        }
+        const picked = clipboardAttachPaths(files);
+        if (!picked.paths.length) {
+            if (picked.dirs) flash('文件夹不能作为附件', true);
+            else if (picked.missing) flash('剪贴板里的文件已不存在', true);
+        }
+        return picked.paths;
+    }
+
+    // 剪贴板文件列表 → 附件数组但**不写输入区**（图片预算按 opts.currentImages）：
+    // 消息原地编辑区与「展开编辑」标签页把附件放进自己的容器，不能走 attachPaths。
+    // 构造口径与 pickAttachmentFiles 完全一致（图片降采样 / 视频校验 / 文本读取降级）。
+    async function attachmentItemsFromClipboard(opts?: any): Promise<unknown[]> {
+        const paths = await clipboardFilePaths();
+        const out: unknown[] = [];
+        for (const path of paths) {
+            try {
+                const item = await attachmentFromPath(path, opts);
+                if (item) out.push(item);
+            } catch (e: any) {
+                flash(e && e.sourceCheck ? e.message : '附加失败：' + ((e && e.message) || e), true);
+            }
+        }
+        return out;
+    }
+
+    // 剪贴板里的文件直接附加进输入区（Ctrl+V / 右键「粘贴」）：拿到真实路径后走与拖放 /
+    // 文件对话框同一条 attachPaths——图片降采样、文本读正文、视频原样通道、张数与体积预算
+    // 全部一致（长文本粘贴的三档设置只管文本，不涉及文件附件）。
+    // 返回 true = 剪贴板里的文件已被本函数接管（调用方不要再走 DataTransfer 分支）。
+    async function attachClipboardFiles(): Promise<boolean> {
+        const paths = await clipboardFilePaths();
+        if (!paths.length) return false;
+        await attachPaths(paths);
+        return true;
+    }
+
     async function handleInputPaste(e: any) {
         const data = e.clipboardData;
         if (!data || !data.items) return;
@@ -754,9 +803,16 @@ export function createAIComposer(ctx: AIComposerDeps) {
         if (hasFile) {
             // 文件优先：图片/视频仍走附件通道，不受三档设置影响。
             const fileText = data.getData('text/plain');
+            // 同步抓走 File 快照：下面要 await 回读剪贴板文件列表，DataTransfer 在那之后就失效了
+            // （贴图内容没有文件列表，只能靠这份快照；少这一行 = 复制图片后 Ctrl+V 彻底失效）。
+            const pasted = snapshotPasteFiles(data);
             if (!fileText) e.preventDefault();
+            // 剪贴板里是文件列表（资源管理器复制 / 剪切）就按路径附加，见 attachClipboardFiles。
+            // 贴图内容（CF_DIB，没有文件列表）与网页 / 文档里「连文字带图」的混合粘贴拿到
+            // 空列表，照旧走下面的快照通道，正文不受影响。
+            if (await attachClipboardFiles()) return;
             const sessionId = composerSessionId();
-            const added = await attachmentsFromDataTransfer(data);
+            const added = await attachmentsFromFiles(pasted);
             if (!sameComposerSession(sessionId)) return;
             for (const item of added) addAttachment(item);
             return;
@@ -984,7 +1040,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
     // 外部拖放批量附加（整块 AI 面板都是落点，见 shell/file-drop-router.js）：
     // 按拖入顺序逐个构造附件 → addAttachment；某类触发上限后同批同类静默跳过，
     // 结束只汇总一次提示（20 张图刷 20 条红字比不看提示更糟）。
-    async function attachPaths(paths: any, opts: any) {
+    async function attachPaths(paths: any, opts?: any) {
         const sessionId = composerSessionId();
         const existing = attachments.filter((item: any) => item && item.path).map((item: any) => item.path);
         const batch = dedupeAttachPaths(paths, existing);
@@ -1434,7 +1490,12 @@ export function createAIComposer(ctx: AIComposerDeps) {
             } catch (e: any) {}
         }
         if (!text) {
-            // 剪贴板里没有文字：按图片粘贴（Ctrl+V 走 paste 事件，菜单粘贴只能这样回读）。
+            // 剪贴板里是文件（资源管理器复制 / 剪切）→ 先按路径附加，与 Ctrl+V 同一条链路。
+            // 只对输入区 textarea 生效：面板里其它输入框（搜索 / 过滤）不该长出附件。
+            // 复制「图片文件」时 GetClipboardImage 读不到东西（剪贴板里只有 CF_HDROP，没有位图），
+            // 这正是右键「粘贴」对图片文件毫无反应的原因。
+            if (target === el.input && await attachClipboardFiles()) return;
+            // 剪贴板里没有文字也没有文件：按图片内容粘贴（Ctrl+V 走 paste 事件，菜单粘贴只能这样回读）。
             await pasteImageFromClipboard();
             return;
         }
@@ -1498,6 +1559,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
         editQueuedMessage,
         handleInputPaste,
         attachmentsFromDataTransfer,
+        attachmentItemsFromClipboard,
         attachCurrentFile,
         pickAttachmentFiles,
         showAIEditMenu,

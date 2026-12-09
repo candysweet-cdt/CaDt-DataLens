@@ -81,7 +81,7 @@ test('ai-composer.js：异步附件准备与提交带会话亲和性，切会话
     assert.match(src, /async function sendComposerMessage\(text: any, ev\?: any\) \{\s*if \(!el\.input\) return false;\s*const sessionId = composerSessionId\(\);[\s\S]{0,700}if \(!sameComposerSession\(sessionId\)\) return false;/);
     assert.match(src, /async function attachPastedText\(text: any, opts\?: any\) \{\s*const sessionId = composerSessionId\(\);[\s\S]{0,900}if \(!sameComposerSession\(sessionId\)\) return false;/);
     assert.match(src, /async function attachFilesDialog\(\) \{\s*const sessionId = composerSessionId\(\);[\s\S]{0,900}!sameComposerSession\(sessionId\)/);
-    assert.match(src, /async function attachPaths\(paths: any, opts: any\) \{\s*const sessionId = composerSessionId\(\);[\s\S]{0,1200}if \(!sameComposerSession\(sessionId\)\) break;/);
+    assert.match(src, /async function attachPaths\(paths: any, opts\?: any\) \{\s*const sessionId = composerSessionId\(\);[\s\S]{0,1200}if \(!sameComposerSession\(sessionId\)\) break;/);
     assert.match(src, /const item = await attachmentFromPath\(path, opts\);\s*if \(!sameComposerSession\(sessionId\)\) break;/);
     assert.match(src, /for \(const path of paths\) \{[\s\S]{0,700}if \(!sameComposerSession\(sessionId\)\) break;/);
 });

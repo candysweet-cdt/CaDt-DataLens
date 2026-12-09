@@ -1,10 +1,16 @@
-// core/clipboard.js：文本剪贴板统一入口（图片走 core/image-clipboard.js）。
-// 原先三处各写一套：main.js 只走 Go 绑定（backend.CopyText），外部工具页与 app-pages/ui-kit
-// 只走 Web API（navigator.clipboard），失败文案也各不相同。
+// core/clipboard.js：系统剪贴板工具的统一入口。
 //
-// 统一口径：**先试 Go 绑定，再退 Web API**。WebView2 里 Web API 在窗口失焦 / 权限受限时会失败，
-// Go 侧（Win32 剪贴板）更可靠；反过来 Go 绑定缺失（老版本 exe、dev/mock 环境）时用 Web API 兜底。
-// 两者都失败返回 false，由调用方决定提示（本模块不弹任何 UI）。
+// ① 文本写入（copyTextToClipboard）：原先三处各写一套：main.js 只走 Go 绑定（backend.CopyText），
+//    外部工具页与 app-pages/ui-kit 只走 Web API（navigator.clipboard），失败文案也各不相同。
+//    统一口径：**先试 Go 绑定，再退 Web API**。WebView2 里 Web API 在窗口失焦 / 权限受限时会失败，
+//    Go 侧（Win32 剪贴板）更可靠；反过来 Go 绑定缺失（老版本 exe、dev/mock 环境）时用 Web API 兜底。
+//    两者都失败返回 false，由调用方决定提示（本模块不弹任何 UI）。
+// ② 粘贴事件里的文件快照（snapshotPasteFiles）：图片写入走 core/image-clipboard.js，本模块只取。
+//
+// 文件快照为什么存在：paste 事件的 DataTransfer 只在处理器的**同步阶段**有效。一旦 await 过
+// （例如先回读系统剪贴板的文件列表，或等一次弹窗），items 就被清空、getAsFile() 全返回 null——
+// 贴图内容（CF_DIB：截图工具 / 网页复制图片）在剪贴板里没有文件列表，只能靠这份快照活到异步流程。
+// 所以入口处必须**先** snapshotPasteFiles(data)，再去 await 别的东西。
 
 /**
  * copyTextToClipboard 把文本写入系统剪贴板。
@@ -40,4 +46,34 @@ async function writeWithWebApi(value: string): Promise<boolean> {
     } catch (e) {
         return false;
     }
+}
+
+/** 粘贴数据里的图片 / 视频 File 快照（其它类型与目录一律不收）。 */
+export type PastedFiles = { images: File[]; videos: File[] };
+
+/**
+ * snapshotPasteFiles 同步取出粘贴数据里的图片 / 视频 File。
+ * data 活的 DataTransfer（paste 事件的 clipboardData）；形状不对时返回空快照。
+ * 必须在任何 await 之前调用——事件结束后 DataTransfer 里的 items 就空了。
+ */
+export function snapshotPasteFiles(data: unknown): PastedFiles {
+    const out: PastedFiles = {images: [], videos: []};
+    const items = (data as DataTransfer | null | undefined)?.items;
+    if (!items) return out;
+    for (const item of Array.from(items)) {
+        if (!item || item.kind !== 'file') continue;
+        const file = item.getAsFile();
+        if (!file) continue;
+        // DataTransferItem.type 与 File.type 在 file 项上同源；两者都空时按非媒体跳过。
+        const type = String(item.type || file.type || '');
+        if (type.startsWith('image/')) out.images.push(file);
+        else if (type.startsWith('video/')) out.videos.push(file);
+    }
+    return out;
+}
+
+/** isPastedFiles 判定一个值是不是 snapshotPasteFiles 的产物（供接收方区分「活 DataTransfer / 快照」）。 */
+export function isPastedFiles(value: unknown): value is PastedFiles {
+    const v = (value as PastedFiles | null | undefined);
+    return !!v && Array.isArray(v.images) && Array.isArray(v.videos);
 }

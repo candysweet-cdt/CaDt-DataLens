@@ -8,7 +8,8 @@
 //      发送态与字数由宿主的 updateSendState / updateContextCount 刷新）
 //   · 附件：渲染复用 composer 的 renderAttachmentChips（唯一实现）；增删走
 //     composer 的 addAttachment / removeAttachmentById，图片预算按当前会话附件算
-//   · 粘贴图片：走 composer 的 attachmentsFromDataTransfer（降采样 / 预算同一口径）
+//   · 粘贴图片：走 composer 的 attachmentsFromDataTransfer（降采样 / 预算同一口径；
+//     事件里的 DataTransfer 由视图先做 snapshotPasteFiles 快照再传进来——它只在同步阶段有效）
 // 桥内不复制任何状态；唯一内存态是「标签页已打开的会话集合」通知表
 // （宿主在附件变化后通知各展开页重绘底部附件条）。
 
@@ -25,6 +26,8 @@ type ExpandPanelLike = {
     bridgeComposerExpandAttachments?: (sessionId: string) => unknown[] | null;
     bridgeComposerExpandRenderAttachments?: (sessionId: string, container: HTMLElement) => void;
     bridgeComposerExpandAttachFromDataTransfer?: (sessionId: string, data: unknown) => Promise<unknown[]>;
+    /** 从系统剪贴板的文件列表附加（资源管理器复制 / 剪切）；返回 true = 已接管这次粘贴。 */
+    bridgeComposerExpandAttachClipboard?: (sessionId: string) => Promise<boolean>;
     bridgeComposerExpandAddAttachment?: (sessionId: string, item: unknown) => boolean;
     bridgeComposerExpandRemoveAttachment?: (sessionId: string, id: unknown) => void;
     bridgeComposerExpandPickFiles?: (sessionId: string) => Promise<unknown[]>;
@@ -51,6 +54,8 @@ type ComposerExpandBridgeDeps = {
     removeAttachmentById: (id: unknown) => void;
     /** 从粘贴/拖放数据构造附件（不写输入区；预算按当前会话附件算）。 */
     attachmentsFromDataTransfer: (data: unknown) => Promise<unknown[]>;
+    /** 从系统剪贴板的文件列表构造附件（不写输入区；预算按当前会话附件算）。 */
+    clipboardAttachmentItems: (opts?: { currentImages?: unknown[] }) => Promise<unknown[]>;
     /** 弹文件对话框并构造附件（不写输入区）。 */
     pickAttachmentFiles: (opts?: { currentImages?: unknown[] }) => Promise<unknown[]>;
     /** 附件 chip 只读预览（与输入区共用）。 */
@@ -132,6 +137,22 @@ export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
         return items;
     }
 
+    // 剪贴板文件列表（资源管理器复制 / 剪切）→ 附件项，返回是否已接管这次粘贴。
+    // DataTransfer 的 File 没有路径，非图片 / 视频文件在 attachFromDataTransfer 里会被整批丢掉；
+    // 返回 false 让调用方落回 DataTransfer（贴图内容没有文件列表）。
+    async function attachFromClipboard(sessionId: string): Promise<boolean> {
+        if (!isViewing(sessionId)) return false;
+        const currentImages = deps.getAttachments().filter((item: any) => item && item.kind === 'image');
+        const items = await deps.clipboardAttachmentItems({ currentImages });
+        if (!isViewing(sessionId) || !items.length) return false;
+        let added = false;
+        for (const item of items) {
+            if (deps.addAttachment(item, {keepFocus: false})) added = true;
+        }
+        if (added) deps.notifyExpandHosts(sessionId);
+        return added;
+    }
+
     function addAttachment(sessionId: string, item: unknown): boolean {
         if (!isViewing(sessionId)) return false;
         const ok = deps.addAttachment(item, {keepFocus: false});
@@ -193,6 +214,7 @@ export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
         notifyTextChanged,
         renderAttachmentsInto,
         attachFromDataTransfer,
+        attachFromClipboard,
         addAttachment,
         removeAttachment,
         pickFiles,
