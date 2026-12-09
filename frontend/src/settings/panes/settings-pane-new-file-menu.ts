@@ -195,7 +195,7 @@ function mountReorder(card: HTMLElement) {
         itemSelector: '.nfm-row[data-nfm-id]',
         handleSelector: '.nfm-drag',
         axis: 'y',
-        mode: 'line',
+        mode: 'slot',
         onDrop: (draggedId: string, targetId: string, before: boolean) => {
             const next = reorderMenuItem(currentConfig(), draggedId, targetId, !before);
             // 内核先收尾再重绘：save 会整页重建行 DOM（含销毁本实例）

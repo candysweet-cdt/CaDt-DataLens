@@ -42,8 +42,8 @@
 #ai-panel.file-drop-target-active::after {
     border-radius: var(--workspace-panel-inner-radius, inherit);
 }
-#editor-area.file-drop-target-active::after {
-    border-radius: var(--editor-drop-top-radius, var(--r-sm)) var(--editor-drop-top-radius, var(--r-sm))
+#layer-host.file-drop-target-active::after {
+    border-radius: var(--layer-drop-top-radius, var(--r-sm)) var(--layer-drop-top-radius, var(--r-sm))
         var(--workspace-panel-inner-radius, var(--r-sm)) var(--workspace-panel-inner-radius, var(--r-sm));
 }
 
@@ -158,7 +158,7 @@ select,
 .mi-label { flex: 1; white-space: nowrap; }
 /* 主从菜单默认子项提示（「复制 · markdown文本」）：弱化显示，让点主项直达哪项在点之前可见 */
 .mi-default-hint { flex: none; color: var(--muted); white-space: nowrap; }
-.mi-key { color: var(--muted); font-size: var(--fs-11); font-family: Consolas, monospace; }
+.mi-key { color: var(--muted); font-size: var(--fs-11); font-family: var(--font-mono); }
 /* 胶囊徽标（菜单项名称旁的小标记，如「自动审批 AI」）：sparkles 图标 + 短文本 */
 .mi-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .mi-line .mi-label { flex: none; }
@@ -565,7 +565,7 @@ select,
     box-shadow: none;
     color: var(--text);
     font-size: var(--fs-16);
-    font-family: var(--ui-font);
+    font-family: var(--font-sans);
 }
 .gs-search input:hover:not(:disabled), .gs-search input:focus,
 .gs-search .dlg-input:hover:not(:disabled),
@@ -1418,7 +1418,7 @@ select,
 }
 .props-key { color: var(--muted); }
 .props-val { color: var(--text); word-break: break-all; user-select: text; }
-.props-val.mono { font-family: Consolas, monospace; }
+.props-val.mono { font-family: var(--font-mono); }
 .dialog-update { width: 540px; }
 #dlg-update .hidden { display: none; }
 .update-status { font-size: var(--fs-13); line-height: 1.6; color: var(--text); }
@@ -1466,7 +1466,7 @@ select,
 .update-notes ul, .update-notes ol { margin: 6px 0; padding-left: 20px; }
 .update-notes p { margin: 6px 0; }
 .update-notes code {
-    font-family: Consolas, monospace;
+    font-family: var(--font-mono);
     font-size: var(--fs-12);
     background: var(--hover);
     border-radius: var(--r-xs);
@@ -1678,7 +1678,7 @@ input[type="range"]:disabled { opacity: .4; cursor: not-allowed; }
 .popover-shortcuts div.settings-section-title > span:first-child { color: var(--text); }
 .popover-shortcuts .kbd {
     color: var(--text);
-    font-family: Consolas, monospace;
+    font-family: var(--font-mono);
     font-size: var(--fs-11);
     background: var(--hover);
     border: 1px solid var(--border);
@@ -1774,6 +1774,15 @@ input[type="range"]:disabled { opacity: .4; cursor: not-allowed; }
     opacity: 0.85;
     will-change: transform;
 }
+/* 拖拽排序·插入位占位框（mode='slot'）：同尺寸的空框，拖动项原位收起 */
+.drag-reorder-slot {
+    flex: none;
+    pointer-events: none;
+    border-radius: var(--r-sm);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+    transition: width var(--dur-1) var(--ease-out), height var(--dur-1) var(--ease-out);
+}
 /* 通用拖拽排序：让位模式（shift）下拖动项直接隐藏——让位项会补上原槽位，不留空洞；
    line 模式（只画插入线、原位不动）才半透明，让用户还能看见被拖项 */
 .drag-reorder-src { opacity: 0; }
@@ -1844,15 +1853,15 @@ input[type="range"]:disabled { opacity: .4; cursor: not-allowed; }
     border: var(--workspace-panel-border-width) solid var(--line-subtle);
     border-radius: var(--r-xl);
 }
-#editor-area {
-    --editor-drop-top-radius: var(--workspace-panel-inner-radius);
+#layer-host {
+    --layer-drop-top-radius: var(--workspace-panel-inner-radius);
     position: relative;
     flex: 1;
     min-height: 0;
 }
-#banner:not(.hidden) + #editor-area { --editor-drop-top-radius: initial; }
-#editor { position: absolute; inset: 0; display: flex; }
-#editor > .esplit, #editor > .egroup { flex: 1; min-width: 0; min-height: 0; }
+#banner:not(.hidden) + #layer-host { --layer-drop-top-radius: initial; }
+#tabs-host { position: absolute; inset: 0; display: flex; }
+#tabs-host > .esplit, #tabs-host > .egroup { flex: 1; min-width: 0; min-height: 0; }
 /* 编辑器分栏（编辑器组 + 分割树） */
 .esplit { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .esplit-col { flex-direction: row; }
@@ -1939,7 +1948,7 @@ html[data-tab-close="none"] .tab .tab-close { visibility: hidden; }
     z-index: 40;
     box-sizing: border-box;
 }
-#editor.hidden { display: none; }
+#tabs-host.hidden { display: none; }
 .jsoneditor-pane { position: absolute; inset: 0; display: none; }
 .jsoneditor-pane.active { display: block; }
 .jsoneditor-pane.table-active > .jsoneditor { display: none !important; }
@@ -2315,7 +2324,7 @@ body.csv-col-resizing .csv-table * {
     border-radius: var(--r-xs);
     background: var(--surface-2, var(--surface-1));
     color: var(--muted);
-    font-family: var(--ui-font);
+    font-family: var(--font-sans);
     font-size: var(--fs-11);
     line-height: 1.7;
     opacity: 0;
@@ -2393,7 +2402,7 @@ body.csv-col-resizing .csv-table * {
     margin: 0 auto;
     padding: 28px 40px 80px;
     color: var(--text);
-    font-family: var(--ui-font);
+    font-family: var(--font-sans);
     font-size: var(--fs-14);
     line-height: 1.75;
     word-wrap: break-word;
@@ -3919,7 +3928,7 @@ html:is([data-theme="light"], [data-theme="dark"]) #st-path { color: var(--muted
 
 /* ---- jsoneditor dark theme ---- */
 
-.jsoneditor { border: none !important; background: var(--bg); font-family: var(--ui-font); }
+.jsoneditor { border: none !important; background: var(--bg); font-family: var(--font-sans); }
 
 /* hide library menu bar; the classic menu bar replaces it */
 div.jsoneditor > div.jsoneditor-menu { display: none !important; }
@@ -4166,7 +4175,7 @@ div.jsoneditor-value.jsoneditor-color-value { color: var(--muted); }
     right: 0;
     background: var(--panel2);
     color: var(--text);
-    font-family: var(--ui-font);
+    font-family: var(--font-sans);
     font-size: var(--fs-13);
     padding: 8px 38px 8px 14px;
     border-bottom: 1px solid var(--border);
@@ -4181,7 +4190,7 @@ div.jsoneditor-value.jsoneditor-color-value { color: var(--muted); }
     border-radius: var(--r-xs) !important;
     background: transparent !important;
     color: var(--muted) !important;
-    font: 16px/24px var(--ui-font) !important;
+    font: 16px/24px var(--font-sans) !important;
     text-align: center !important;
     cursor: pointer !important;
     opacity: 1 !important;
@@ -4194,7 +4203,7 @@ div.jsoneditor-value.jsoneditor-color-value { color: var(--muted); }
     color: var(--text);
     padding: 46px 14px 14px;
 }
-div.jsoneditor-modal td, div.jsoneditor-modal th { font-family: var(--ui-font); }
+div.jsoneditor-modal td, div.jsoneditor-modal th { font-family: var(--font-sans); }
 .jsoneditor-modal a { color: var(--accent); }
 .jsoneditor-modal .jsoneditor-jmespath-label { color: var(--muted); }
 .jsoneditor-modal .jsoneditor-jmespath-wizard { color: var(--muted); }
@@ -4346,7 +4355,7 @@ div.jsoneditor-tree div.jsoneditor-show-more a:hover {
 .jsoneditor-modal option,
 .jsoneditor-modal textarea,
 .jsoneditor-modal button {
-    font-family: var(--ui-font);
+    font-family: var(--font-sans);
 }
 .jsoneditor-modal .jsoneditor-transform-preview,
 .jsoneditor-modal #query {
@@ -4391,7 +4400,7 @@ div.jsoneditor-tree div.jsoneditor-show-more a:hover {
     border: 1px solid var(--border);
     border-radius: var(--r-sm);
     box-shadow: var(--elev-2);
-    font-family: var(--ui-font);
+    font-family: var(--font-sans);
     font-size: var(--fs-12);
     line-height: 1.5;
     padding: 6px 10px;
@@ -4709,7 +4718,7 @@ a.jsoneditor-poweredBy { display: none !important; }
 .ace_editor.ace_autocomplete .ace_line { padding: 2px 12px 2px 10px; line-height: 1.75; }
 .ace_editor.ace_autocomplete .ace_active-line { background: var(--hover) !important; }
 .ace_editor.ace_autocomplete .ace_completion-highlight { color: var(--accent) !important; font-weight: 600; }
-.ace_editor.ace_autocomplete .ace_completion-meta { color: var(--faint) !important; margin-left: 18px; font-family: var(--ui-font); font-size: var(--fs-12); }
+.ace_editor.ace_autocomplete .ace_completion-meta { color: var(--faint) !important; margin-left: 18px; font-family: var(--font-sans); font-size: var(--fs-12); }
 /* 内层全链路重漆（2026-11-29 实机截图定位）：弹层是完整迷你 Ace 实例且继承编辑器主题类，
    jsoneditor 主题直接给内层上白底深字——`.ace-jsoneditor .ace_scroller{background-color:#FFFFFF}`
    与 `.ace-jsoneditor .ace_text-layer{color:gray}`（0,2,0 直接规则，胜过容器颜色继承），
@@ -4779,7 +4788,7 @@ a.jsoneditor-poweredBy { display: none !important; }
     border: 1px solid var(--border);
     border-radius: var(--r-sm);
     box-shadow: var(--elev-2);
-    font-family: var(--ui-font);
+    font-family: var(--font-sans);
     font-size: var(--fs-12);
     line-height: 1.5;
     padding: 6px 10px;
@@ -4812,7 +4821,7 @@ a.jsoneditor-poweredBy { display: none !important; }
 .jsoneditor .jsoneditor-text-errors {
     border-top: 1px solid var(--border);
     background: var(--panel2);
-    font-family: var(--ui-font);
+    font-family: var(--font-sans);
     font-size: var(--fs-12);
 }
 .jsoneditor .jsoneditor-text-errors tr,
@@ -5400,7 +5409,7 @@ body:not(.terminal-only, .ai-float-window) .term-resize:has(+ #terminal-panel:no
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--muted);
-    font-family: 'JetBrains Mono', Consolas, monospace;
+    font-family: var(--font-mono);
 }
 .run-profile-del {
     flex: none;
@@ -5431,7 +5440,7 @@ body:not(.terminal-only, .ai-float-window) .term-resize:has(+ #terminal-panel:no
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--muted);
-    font-family: 'JetBrains Mono', Consolas, monospace;
+    font-family: var(--font-mono);
 }
 .lifecycle-tag {
     flex: none;
@@ -5582,7 +5591,7 @@ body:not(.terminal-only, .ai-float-window) .term-resize:has(+ #terminal-panel:no
 .run-output {
     padding: 6px 10px 10px;
     color: var(--text);
-    font-family: 'JetBrains Mono', Consolas, monospace;
+    font-family: var(--font-mono);
     font-size: var(--fs-12);
     line-height: 1.55;
 }
@@ -5622,7 +5631,7 @@ body:not(.terminal-only, .ai-float-window) .term-resize:has(+ #terminal-panel:no
     color: var(--text);
     font: inherit;
     font-size: var(--fs-12);
-    font-family: 'JetBrains Mono', Consolas, monospace;
+    font-family: var(--font-mono);
     outline: none;
 }
 .run-template-input:focus { border-color: var(--accent); }
@@ -5642,7 +5651,7 @@ body:not(.terminal-only, .ai-float-window) .term-resize:has(+ #terminal-panel:no
     white-space: nowrap;
     color: var(--muted);
     font-size: var(--fs-11);
-    font-family: 'JetBrains Mono', Consolas, monospace;
+    font-family: var(--font-mono);
 }
 .run-project-bar .opt-select { flex: 0 1 180px; min-width: 110px; }
 .run-project-bar .dlg-btn { flex: none; height: 22px; padding: 0 9px; font-size: var(--fs-11); }
@@ -5669,7 +5678,7 @@ body:not(.terminal-only, .ai-float-window) .term-resize:has(+ #terminal-panel:no
 .run-input-label {
     color: var(--muted);
     font-size: var(--fs-11);
-    font-family: 'JetBrains Mono', Consolas, monospace;
+    font-family: var(--font-mono);
     flex: none;
 }
 .run-stdin {
@@ -5846,7 +5855,7 @@ body:not(.terminal-only, .ai-float-window) .term-resize:has(+ #terminal-panel:no
     font-size: var(--fs-12);
     line-height: 1.55;
 }
-.font-preview .fp-ui { font-family: var(--ui-font); color: var(--text); }
+.font-preview .fp-ui { font-family: var(--font-sans); color: var(--text); }
 .font-preview .fp-editor { font-family: var(--editor-font-family); color: var(--val-key); }
 /* 工作区上下文注入预览（设置 → AI → 上下文注入，与 font-preview 同款深色内嵌框）：
    内容是真实组装路径产出的 <workspace_context> / <time_context> 原文，逐行等宽渲染。 */

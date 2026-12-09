@@ -20,7 +20,7 @@ const menusSrc = readFileSync(fileURLToPath(new URL('../../src/editor/menus/edit
 test('拖拽预览只在贴到编辑区的外角使用面板圆角', () => {
     const area = {width: 800.5, height: 600.5};
     const inner = 'var(--r-xs)';
-    const top = 'var(--editor-drop-top-radius, var(--r-xs))';
+    const top = 'var(--layer-drop-top-radius, var(--r-xs))';
     const bottom = 'var(--workspace-panel-inner-radius, var(--r-xs))';
     const cases = [
         [{left: 0, top: 0, ...area}, [top, top, bottom, bottom]],
@@ -49,7 +49,7 @@ test('组内排序接 core/drag-reorder：容器是标签条，横向、起拖�
     assert.ok(mount.includes('container: strip'), '内核容器是每组的标签条');
     assert.ok(mount.includes("itemSelector: '.tab[data-doc-id]'"), '落点项限定为标签页');
     assert.ok(mount.includes("axis: 'x'"), '标签条是横向排序');
-    assert.ok(mount.includes("mode: 'shift'"), '标签页用让位（位移 = 拖动标签宽度 + 间距，宽度不一时也精确）');
+    assert.ok(mount.includes("mode: 'slot'"), '标签页用插入位占位框（拖动项原位收起，落点显示同尺寸空框）');
     assert.ok(mount.includes('onDragStart'), '起拖时记录 dragTabId / dragTabGroupId，供分栏落区复用');
 });
 
@@ -74,7 +74,7 @@ test('每个标签条挂内核，重建 DOM 前统一销毁旧实例', () => {
     assert.ok(build.includes('mountTabReorder(strip, gid, g)'), 'buildGroup 必须给标签条挂排序内核');
     const layout = between('function renderEditorLayout()', 'function buildSplitNode');
     assert.ok(layout.indexOf('disposeTabReorders()') >= 0 &&
-        layout.indexOf('disposeTabReorders()') < layout.indexOf("deps.els.editor.textContent = ''"),
+        layout.indexOf('disposeTabReorders()') < layout.indexOf("deps.els.tabsHost.textContent = ''"),
         '重建前必须先销毁内核（旧实例挂在脱离节点上会泄漏 document 监听）');
 });
 

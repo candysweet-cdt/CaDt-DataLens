@@ -34,8 +34,13 @@ export interface DragReorderOptions {
      */
     ignoreSelector?: string;
     axis?: DragAxis;
-    /** 让位呈现：shift = 平移中间项腾出槽位（同尺寸列表）；line = 只在目标位置画插入线（尺寸不一时更准）。 */
-    mode?: 'shift' | 'line';
+    /**
+     * 让位呈现：
+     * - shift = 平移中间项腾出槽位（同尺寸列表）
+     * - line = 只在目标位置画插入线（尺寸不一时更准）
+     * - slot = 插入位渲染占位框：拖动项原位收起，落点插一个半透明的自身克隆（VS Code 式）
+     */
+    mode?: 'shift' | 'line' | 'slot';
     /** 从元素取稳定 id；缺省按 dataset.dragId / id / docId / queueId / profileId / nfmId 依次取。 */
     idOf?: (el: HTMLElement) => string;
     canDrag?: (el: HTMLElement, id: string) => boolean;
@@ -199,6 +204,10 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
     let draggingId = '';
     let draggedEl: HTMLElement | null = null;
     let draggedSpan = 0;
+    let draggedSize = 0;
+    // slot 模式：落点上的半透明占位框 + 源位置的 display 备份（拖动期间收起）
+    let slotEl: HTMLElement | null = null;
+    let sourcePrevDisplay = '';
     let ghostEl: HTMLElement | null = null;
     let rects: DragAxisRect[] = [];
     let target: DragDropTarget | null = null;
@@ -269,6 +278,74 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         }).sort((a, b) => a.start - b.start);
     }
 
+    // ---- slot 模式：落点占位框 ----
+    // 空内容占位框：只按拖动项尺寸（spanOf / 自身尺寸）画一个半透明框，不复制内容。
+    // 源元素在拖动期间收起（rAF 后 display:none，避免 dragstart 当场取消拖动）。
+    function ensureSlot(size: number): HTMLElement {
+        if (!slotEl) {
+            const box = document.createElement('div');
+            box.className = 'drag-reorder-slot';
+            box.style.pointerEvents = 'none';
+            slotEl = box;
+        }
+        const px = Math.max(1, Math.round(size || 0)) + 'px';
+        if (axis === 'x') slotEl.style.width = px;
+        else slotEl.style.height = px;
+        return slotEl;
+    }
+
+    function removeSlot(): void {
+        if (slotEl) {
+            slotEl.remove();
+            slotEl = null;
+        }
+    }
+
+    function placeSlot(hit: DragDropTarget): void {
+        const size = draggingId ? (draggedSpan || draggedSize) : externalSpan;
+        const el = ensureSlot(size);
+        // 目标项在「去掉拖动项之后的当前顺序」里的下标；DOM 顺序与快照一致（只插入了占位框）
+        const items = collectItems().filter(([, id]) => id !== draggingId);
+        const at = items.findIndex(([, id]) => id === hit.targetId);
+        const ref = at < 0 ? undefined : items[hit.before ? at : at + 1];
+        if (ref) {
+            container.insertBefore(el, ref[0]);
+        } else if (items.length) {
+            // 落在最后一项之后：紧跟最后一个 item，不能 appendChild 到容器末尾——
+            // 标签条末尾有工具区的 .tb-spacer，追加到它后面会被工具区压住 / 挤出可视区。
+            container.insertBefore(el, items[items.length - 1][0].nextSibling);
+        } else {
+            container.appendChild(el);
+        }
+        revealSlot();
+    }
+
+    // 占位框不在可视区时把它滚进来（手工改 scrollLeft/scrollTop：
+    // scrollIntoView 会连带滚动祖先容器，标签条上会连带把整个编辑区弹动）
+    function revealSlot(): void {
+        if (!slotEl) return;
+        const box = scroller.getBoundingClientRect();
+        const rect = slotEl.getBoundingClientRect();
+        const pad = 8;
+        if (axis === 'x') {
+            if (rect.left < box.left + pad) scroller.scrollLeft -= (box.left + pad - rect.left);
+            else if (rect.right > box.right - pad) scroller.scrollLeft += rect.right - (box.right - pad);
+            return;
+        }
+        if (rect.top < box.top + pad) scroller.scrollTop -= (box.top + pad - rect.top);
+        else if (rect.bottom > box.bottom - pad) scroller.scrollTop += rect.bottom - (box.bottom - pad);
+    }
+
+    // 占位框回到「源所在的位置」：拖动项收起后由它顶上，布局保持不动。
+    // 指针一开始就在自己身上（target 为空）或用户把指针拖回自己时都走这里——
+    // 直接 removeSlot 会让后面的项往前补一格，肉眼就是一次闪烁。
+    function placeSlotAtSource(): void {
+        if (!draggedEl) return;
+        const el = ensureSlot(draggedSpan || draggedSize);
+        if (el.parentElement === container && el.nextSibling === draggedEl) return;
+        container.insertBefore(el, draggedEl);
+    }
+
     function clearShifts(): void {
         for (const el of shifted) {
             el.style.transform = '';
@@ -282,6 +359,13 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
     }
 
     function renderShifts(): void {
+        if (mode === 'slot') {
+            // 占位框自身占位，浏览器负责把后续项排开；判定仍用起拖快照，不会因重排抖动
+            if (target) placeSlot(target);
+            else if (draggingId && draggedEl) placeSlotAtSource();
+            else removeSlot();
+            return;
+        }
         if (mode === 'line') {
             const wanted = target ? target.targetId : '';
             const hit = wanted ? collectItems().find(([, id]) => id === wanted) : undefined;
@@ -383,10 +467,17 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         dropped = false;
         cancelScroll();
         clearShifts();
+        removeSlot();
         if (draggedEl) {
             draggedEl.classList.remove(draggingClass);
+            if (sourcePrevDisplay !== undefined && sourcePrevDisplay !== '') {
+                draggedEl.style.display = sourcePrevDisplay;
+            } else if (draggedEl.style.display === 'none') {
+                draggedEl.style.display = '';
+            }
             draggedEl = null;
         }
+        sourcePrevDisplay = '';
         if (ghostEl) {
             ghostEl.remove();
             ghostEl = null;
@@ -394,6 +485,7 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         target = null;
         rects = [];
         draggedSpan = 0;
+        draggedSize = 0;
         container.removeAttribute('data-drag-axis');
         container.removeAttribute('data-drag-mode');
         if (id) onDragEnd?.(id, wasDropped);
@@ -405,6 +497,7 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         externalSpan = 0;
         cancelScroll();
         clearShifts();
+        removeSlot();
         target = null;
         rects = [];
     }
@@ -426,7 +519,9 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         container.setAttribute('data-drag-mode', mode);
         measure();
         draggedSpan = options.spanOf ? Number(options.spanOf(id)) || 0 : 0;
-        if (!rects.some((rect) => rect.id === id)) {
+        const selfRect = rects.find((rect) => rect.id === id);
+        draggedSize = selfRect ? selfRect.size : 0;
+        if (!selfRect) {
             draggingId = '';
             draggedEl = null;
             draggedSpan = 0;
@@ -463,6 +558,19 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
             }
         }
         item.classList.add(draggingClass);
+        if (mode === 'slot') {
+            // 源位置收起：必须和「占位框顶上原位」在同一帧完成——先插框再隐藏源，
+            // 否则中间会有一帧没有占位物，后面的项往前补一格，肉眼就是一次闪烁。
+            // rAF 而不是当场 display:none：dragstart 当场隐藏源在部分 WebView 里会取消拖动；
+            // 而 rAF 在下次绘制前执行，两者仍然同帧。
+            const sourceEl = item;
+            sourcePrevDisplay = sourceEl.style.display;
+            requestAnimationFrame(() => {
+                if (draggedEl !== sourceEl) return;
+                if (!slotEl) placeSlotAtSource();
+                sourceEl.style.display = 'none';
+            });
+        }
         onDragStart?.(id, item, event);
     }
 

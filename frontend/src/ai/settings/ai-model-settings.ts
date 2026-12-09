@@ -249,6 +249,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             itemSelector: '.ai-model-card-member[data-profile-id]',
             handleSelector: '.ai-model-grip',
             axis: 'y',
+            mode: 'slot',
             onDrop: (draggedId: string, targetId: string, before: boolean) => {
                 // 只改数组；落盘与重绘留到 dragend（拖动中不能动 DOM）
                 reorderProfiles(draggedId, targetId, before);
@@ -287,8 +288,8 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             // 成员卡上的拖动交给组内内核，外层不接管
             ignoreSelector: '.ai-model-card-member',
             axis: 'y',
-            // 让位按新顺序逐项累积自身尺寸（见 core/ui/drag-reorder 的 computeShifts）：
-            // 组块与散账号卡高度不一也精确，所以这里用让位而不是插入线。
+            // 插入位占位框：拖散账号 / 整组块时，落点显示同尺寸空框（组块按块高）
+            mode: 'slot',
             idOf: dragIdOf,
             canDrop: (draggedId: string, targetId: string) => {
                 const draggedGid = groupOfDragId(draggedId);

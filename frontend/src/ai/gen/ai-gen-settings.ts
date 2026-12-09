@@ -91,6 +91,7 @@ export function createAIGenSettings(ctx: AIGenSettingsDeps, extras: Dict) {
             itemSelector: '.set-card[data-gen-id]',
             handleSelector: '.gen-grip',
             axis: 'y',
+            mode: 'slot',
             idOf: (el: HTMLElement) => el.dataset.genId || '',
             onDrop: (draggedId: string, targetId: string, before: boolean) => {
                 const list = entries();

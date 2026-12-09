@@ -178,3 +178,25 @@ test('拖影用克隆节点：原位可以隐藏，手上那份保持可见（�
     assert.equal(/setDragImage\(\s*item,/.test(start), false, '不能再拿 item 本身当拖影');
     assert.ok(src.includes('ghostEl.remove()'), 'dragend 要清理拖影克隆（留在文档里直到快照取完）');
 });
+
+test('slot 模式：落点插空内容占位框，源位置收起（不复制拖动项内容）', () => {
+    assert.ok(src.includes("mode?: 'shift' | 'line' | 'slot'"), 'mode 类型包含 slot');
+    const slot = src.slice(src.indexOf('function ensureSlot'), src.indexOf('function removeSlot'));
+    assert.ok(slot.includes("document.createElement('div')"), '占位框是空 div，不克隆拖动项内容');
+    assert.equal(slot.includes('cloneNode'), false, '不允许克隆自身（用户要求空内容占位框）');
+    assert.ok(slot.includes("'drag-reorder-slot'"), '占位框带固定类名（样式在 app.css）');
+    assert.ok(slot.includes("axis === 'x'"), '按轴给尺寸：横向设宽、纵向设高');
+    assert.ok(src.includes('function placeSlot'), '落点要把占位框插到目标项前/后');
+    assert.ok(src.includes('items[items.length - 1][0].nextSibling'),
+        '落在最后一项之后要插在最后一个 item 后面（appendChild 会越过工具区 spacer，被压住 / 挤出可视区）');
+    assert.ok(src.includes('function revealSlot') && src.includes('revealSlot();'), '占位框要滚进可视区');
+    assert.equal(/\.scrollIntoView\(/.test(src), false, '不能用 scrollIntoView（会连带滚动祖先容器）');
+    assert.ok(src.includes('if (!slotEl) placeSlotAtSource()'), '起拖时占位框要先顶到源原位，再隐藏源（同帧，否则闪一下）');
+    assert.ok(src.includes('else if (draggingId && draggedEl) placeSlotAtSource()'),
+        '没有落点时占位框留在源原位，不能直接 removeSlot（会让后面的项往前补一格）');
+    assert.ok(src.includes('else removeSlot()'), '外部拖动没有落点时才移除占位框');
+    assert.ok(src.includes("sourceEl.style.display = 'none'"), '源元素在拖动期间收起（占位框负责显示落点）');
+    assert.ok(src.includes('requestAnimationFrame'), '收起放在 rAF，避免 dragstart 当场取消拖动');
+    assert.ok(src.includes('draggedEl.style.display = sourcePrevDisplay'), 'dragend 要恢复源元素 display');
+    assert.ok(src.includes('removeSlot();'), 'cleanup / releaseExternalDrag 都要移除占位框');
+});

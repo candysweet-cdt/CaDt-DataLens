@@ -475,6 +475,8 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
             itemSelector: '.ai-queue-row[data-queue-id]',
             handleSelector: '.ai-queue-drag',
             axis: 'y',
+            // 插入位占位框：拖动行原位收起，落点显示同尺寸空框
+            mode: 'slot',
             canDrop: (draggedId: string, targetId: string) => sameQueueLane(draggedId, targetId),
             onDrop: (draggedId: string, targetId: string, before: boolean) => {
                 if (!sameQueueLane(draggedId, targetId)) {
