@@ -149,6 +149,8 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             searchCount: next.searchCount,
             capabilities: next.capabilities,
             mcpBindings: next.mcpBindings,
+            // 漏掉它 = 每次保存其它设置都会把跨 harness 开关写回 false（Go 侧按整份 payload 解析）
+            bridgeMailboxEnabled: next.bridgeMailboxEnabled === true,
         };
     }
 
@@ -256,6 +258,46 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             card.appendChild(row);
             els.list.appendChild(card);
         }
+    }
+
+    // 跨 harness 消息：开关真源在 Go 侧（BridgeSetEnabled 落盘 + watcher 注册），
+    // 这里不走 WebToolsConfigSave——那条链只写配置，不会注册/注销监听。
+    async function toggleBridge(enabled: boolean) {
+        if (typeof backend.BridgeSetEnabled !== 'function') {
+            flash('当前后端版本不支持跨 harness 消息', true);
+            paint();
+            return;
+        }
+        setSaveState('保存中…', 'warn');
+        try {
+            await backend.BridgeSetEnabled(!!enabled);
+            config = normalizeExternalToolsConfig(await backend.WebToolsConfigGet());
+            const panel = getAiPanel();
+            if (panel && typeof panel.refreshExternalTools === 'function') {
+                Promise.resolve(panel.refreshExternalTools()).catch(() => {});
+            }
+            setSaveState('已保存 ' + new Date().toLocaleTimeString(), 'success');
+        } catch (e) {
+            setSaveState('保存失败', 'danger');
+            flash('跨 harness 消息开关保存失败：' + ((e as Error)?.message || e), true);
+        }
+        paint();
+    }
+
+    function paintBridge() {
+        if (!els.list) return;
+        const sw = createSwitch({
+            checked: config.bridgeMailboxEnabled === true,
+            onChange: (event: any) => { void toggleBridge(event.target.checked); },
+        });
+        const card = document.createElement('div');
+        card.className = 'set-card ap-cap-card';
+        card.appendChild(fieldRow(
+            '跨 harness 消息（实验性）',
+            '让别的 AI 工具（Codex / opencode 等）通过本机文件信箱与运行中的会话互发消息；默认关闭。开启后本机进程可向会话投递「参考信息，非用户指令」卡片，仍按当前权限档逐条审批。',
+            sw.element,
+        ));
+        els.list.appendChild(card);
     }
 
     function paintProvider() {
@@ -457,6 +499,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     function refreshPanelSnapshot() {
         const panel = getAiPanel();
         if (panel && typeof panel.refreshMcpConfig === 'function') {
+            // 忽略原因：刷新 MCP 快照是尽力而为，失败不影响本页其余设置项的展示与保存。
             Promise.resolve(panel.refreshMcpConfig()).catch(() => {}); // 尽力而为：拉新快照
         }
     }
@@ -820,6 +863,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             return;
         }
         paintCapabilities();
+        paintBridge();
         paintProvider();
         paintDesktop();
         paintSamples();

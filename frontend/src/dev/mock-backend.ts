@@ -3725,6 +3725,7 @@ const mockBackend: any = {
                 ocr: {mode: 'off'}, tts: {mode: 'off'}, asr: {mode: 'off'},
             },
             mcpBindings: {search: '', fetch: '', ocr: '', tts: '', asr: ''},
+            bridgeMailboxEnabled: false,
             defaultBaseUrl: 'https://api.deepseek.com/v1/tools',
         };
     },
@@ -3734,6 +3735,21 @@ const mockBackend: any = {
         next.apiKeySet = !!((payload && payload.apiKey) || prev.apiKeySet);
         delete next.apiKey;
         window.__mockExternalTools = next;
+    },
+    // ---- 跨 harness 消息信箱：dev 模式下只在内存里跑通链路（无 watcher、无落盘） ----
+    async BridgeTake(ownedSessionIDs: string[]) {
+        return window.__mockBridgeInbound || [];
+    },
+    async BridgeAck(id: string, status: string) {
+        window.__mockBridgeAcks = Object.assign({}, window.__mockBridgeAcks, {[id]: status});
+    },
+    async BridgeOutbound(participant: string, content: string, replyTo: string, fromSession: string) {
+        window.__mockBridgeOutbound = window.__mockBridgeOutbound || [];
+        window.__mockBridgeOutbound.push({participant, content, replyTo, fromSession});
+    },
+    async BridgeSetEnabled(enabled: boolean) {
+        const prev = await this.WebToolsConfigGet();
+        window.__mockExternalTools = Object.assign({}, prev, {bridgeMailboxEnabled: !!enabled});
     },
     async WebToolsConfigClearKey() {
         const prev = await this.WebToolsConfigGet();

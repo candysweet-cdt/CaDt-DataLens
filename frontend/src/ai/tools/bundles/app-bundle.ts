@@ -76,6 +76,8 @@ export type AppBundleDeps = {
     };
     /** 桌面控制申请。 */
     requestDesktopControl: (ctx: unknown, params: Record<string, unknown>) => Promise<unknown>;
+    /** 跨 harness 消息信箱开关申请（全档必弹；执行体在 AI 面板）。 */
+    requestBridgeMailbox: (ctx: unknown, params: Record<string, unknown>) => Promise<unknown>;
     /** 会话落盘。 */
     persistSessions: () => void;
     /** 会话条目。 */
@@ -122,6 +124,8 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
                     'request_desktop_control',
                     // 接管用户浏览器标签是会话能力变更 + 读取用户已登录页面：批准计划前不许申请
                     'adopt_browser_tab',
+                    // 跨 harness 消息开关是应用级注入面变更：批准计划前不许申请
+                    'request_bridge_mailbox',
                     // 旧名（pre-command 时代）同样拦：别名不能成为计划模式的绕行通道
                     'add_pre_command', 'update_pre_command', 'remove_pre_command'].includes(action)) {
                 throw new Error('计划模式下禁止 ' + action + '：该动作会真实改变应用状态或触发模型调用，属于执行阶段，等用户批准计划后再执行（设置树 / 群列表等只读动作不受限）。');
@@ -153,6 +157,10 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
             // （要 session 与 pendingApprovals 通道），故不进 runAppAction 的 switch。
             if (action === 'request_desktop_control') {
                 return await deps.requestDesktopControl(ctx, input.params || {});
+            }
+            // 跨 harness 消息开关：同样全档必弹（含完全权限），执行体在 AI 面板闭包内（要审批通道 + 落盘）
+            if (action === 'request_bridge_mailbox') {
+                return await deps.requestBridgeMailbox(ctx, input.params || {});
             }
             const params = (input.params && typeof input.params === 'object' && !Array.isArray(input.params)) ? input.params : {};
             // open_browser_tab 的 file:// 与 browser_navigate 同一条读权限链：这条 UI 动作

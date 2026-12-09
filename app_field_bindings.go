@@ -184,6 +184,12 @@ func (a *App) releaseWindowOwnedState(owner string) {
 	if n := a.resources.UnwatchByOwner(owner); n > 0 {
 		writeAppLog("info", "窗口关闭摘除资源监听：%s ×%d", owner, n)
 	}
+	if a.bridgeBox != nil {
+		// 跨 harness 信箱按 owner 收敛：最后一个持监听的窗口关掉才真正停（§5.6）。
+		if err := a.bridgeBox.SetEnabled(false, owner); err != nil {
+			writeAppLog("warn", "窗口关闭停用跨 harness 信箱失败：%s（%v）", owner, err)
+		}
+	}
 	memo.ReleaseLeaseByOwner(owner)
 	// 回合租约：窗口带着运行中的回合关掉时释放，别的窗口可按交接协议接管
 	if n := a.Service.AISessionLeaseReleaseByOwner(owner); n > 0 {

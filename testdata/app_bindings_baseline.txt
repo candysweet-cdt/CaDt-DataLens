@@ -108,6 +108,10 @@ AppServiceStatus
 AppServiceStop
 AppServiceSync
 AppWindowActive
+BridgeAck
+BridgeOutbound
+BridgeSetEnabled
+BridgeTake
 BrowserCallCDP
 BrowserCaptureScreenshot
 BrowserClose

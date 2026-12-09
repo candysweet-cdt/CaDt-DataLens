@@ -38,6 +38,7 @@ function make(opts) {
             run: async () => 'MCP',
         },
         requestDesktopControl: async () => 'DESKTOP-ASKED',
+        requestBridgeMailbox: async () => 'MAILBOX-ASKED',
         persistSessions: () => { log.persisted += 1; },
         entryOf: () => (o.noImageInput ? {modalities: {image: false}} : {modalities: {image: true}}),
         images: {
@@ -124,6 +125,7 @@ test('宿主抛错时把可用动作列进提示（模型才知道下一步）',
         },
         mcpConfig: {actions: [], run: async () => ''},
         requestDesktopControl: async () => '',
+        requestBridgeMailbox: async () => '',
         persistSessions: () => {},
         entryOf: () => ({}),
         images: {

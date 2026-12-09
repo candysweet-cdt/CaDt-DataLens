@@ -56,7 +56,7 @@ var goEnginePackages = map[string]bool{
 	"aichat": true, "aiconfig": true, "aigen": true, "aigroups": true,
 	"aiimagepolicy": true, "aimemory": true, "aipermissions": true, "aischedule": true,
 	"aitimer": true, "aitransport": true, "aiusage": true, "aiworklog": true,
-	"appconfig": true, "applog": true, "appservices": true, "browser": true,
+	"appconfig": true, "applog": true, "appservices": true, "bridgembox": true, "browser": true,
 	"clipboard": true, "cmdbridge": true, "cognition": true, "convertcli": true,
 	"crashrecovery": true, "dbclient": true, "debugconsole": true, "desktopmcp": true,
 	"dpapi": true, "envvars": true, "eventowner": true, "filehash": true,

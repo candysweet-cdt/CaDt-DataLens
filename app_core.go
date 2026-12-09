@@ -31,6 +31,7 @@ import (
 	"datalens/internal/appdata"
 	"datalens/internal/applog"
 	"datalens/internal/appservices"
+	"datalens/internal/bridgembox"
 	"datalens/internal/browser"
 	"datalens/internal/clipboard"
 	"datalens/internal/cmdbridge"
@@ -217,6 +218,7 @@ type App struct {
 
 	notifyDeps    notify.Deps             // 系统通知依赖（启动登记在 startup 用）
 	resources     *watch.ResourceWatcher  // 资源目录监听（memo / ai-session 共用）
+	bridgeBox     *bridgembox.Service     // 跨 harness 消息信箱引擎（internal/bridgembox，绑定面在 bridge_app.go）
 	storage       *storage.Service        // 存储与清理引擎（组合根装配，Bindings 只做转发）
 	wipeGuard     *wipeguard.Service      // 工作区破坏防护引擎（同上）
 	crashRecovery *crashrecovery.Recovery // 崩溃自愈两阶段流程（internal/crashrecovery；待清与工作区去重状态随实例走）
@@ -452,6 +454,14 @@ func NewApp() *App {
 	a.resources = watch.NewResourceWatcher(watch.Deps{
 		Emit: func(event string, data any) { emitAppEvent(event, data) },
 		Logf: writeAppLog,
+	})
+	// 跨 harness 消息信箱：目录监听复用上面的 resources（按窗口 owner 各注册一条），
+	// 落盘真源在 external-tools.json 的 bridgeMailboxEnabled，由 bridge_app.go 的绑定切开关。
+	a.bridgeBox = bridgembox.New(bridgembox.Config{
+		Root:    appdata.Root(),
+		Watcher: a.resources,
+		Emit:    emitBridgeWake,
+		Logf:    writeAppLog,
 	})
 	transport := aitransport.New(aitransport.Deps{
 		Logf:           writeAppLog,

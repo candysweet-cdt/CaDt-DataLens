@@ -390,6 +390,7 @@ export type ToolsPorts = {
         hostAppActions: () => any;
         appControlOn: () => boolean;
         runRequestDesktopControl: (...args: any[]) => any;
+        runRequestBridgeMailbox: (...args: any[]) => any;
         /**
          * 外部能力来源（B9 收编五工具的端口）：模式判定 / 服务商主机 / 配置活引用 / 预载 /
          * 本地 MCP 转发 / 两条审批口。config 是 `let`，必须传 getter（用户的开关立刻生效）。
@@ -469,7 +470,7 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
         gateWebRule, videoCapableOf, imageLimits, fileNameOf} = fs;
     const {ensureProjectRules, approveCommandForRun, requestActionApproval,
         requestEnvCreation, runAskQuestion} = approval;
-    const {runHostAppAction, hostAppActions, appControlOn, runRequestDesktopControl,
+    const {runHostAppAction, hostAppActions, appControlOn, runRequestDesktopControl, runRequestBridgeMailbox,
         externalModeOf, externalProviderHost, externalConfig,
         loadExternalConfig, invokeExternalMcp, approveProviderUpload, approveExternalWrite} = actions;
     const {browserHost, memoryNoRootText, mcpConfigActions, countupStopSuppressor} = values;
@@ -757,6 +758,7 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
                 run: (...args: any[]) => runMcpConfigAction(...args),
             },
             requestDesktopControl: (...args: any[]) => runRequestDesktopControl(...args),
+            requestBridgeMailbox: (...args: any[]) => runRequestBridgeMailbox(...args),
             persistSessions: () => persistSessions(),
             entryOf: (...args: any[]) => entryOf(...args),
             images: {

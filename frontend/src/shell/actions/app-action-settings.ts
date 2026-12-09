@@ -190,6 +190,11 @@ export function createAppSettingsActions(deps: AppSettingsDeps): Record<string, 
             deps.applySettingsValue('switch', control, enabled);
             return {applied: true, enabled, oldValue, newValue};
         },
+        request_bridge_mailbox: () => {
+            // 跨 harness 消息开关：与桌面控制同型——AI 面板在 app_control 分发前拦截（要审批卡 +
+            // 写 external-tools.json + 刷新镜像）；走到这里说明调用来自无面板宿主，确定性拒绝。
+            throw new Error('request_bridge_mailbox 只能由 AI 面板在当前会话内发起');
+        },
         request_desktop_control: (p, ctx) => {
             // 会话级桌面控制授权：必须由 AI 面板在会话上下文里执行（要 session + 桌面控制状态 +
             // pendingApprovals 审批通道）。ai-panel 的 app_control 分支已在分发前拦截并处理，

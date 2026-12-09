@@ -25,6 +25,10 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 		spec.Name = a.winReg.NextName(spec.Mode)
 	}
 	st := a.winReg.Add(spec)
+	if spec.Mode == windowModeMain {
+		// 冷启动/新开主窗口：配置里开着就把本窗口的 mailbox 监听补上（§5.4）。
+		a.ensureBridgeOwner(spec.Name)
+	}
 	width, height, minWidth, minHeight := windowSizesFor(spec.Mode)
 	initialRect, hasInitialRect := a.geom.initialGeometry(a.winReg, spec, width, height, minWidth, minHeight)
 	st.SetInitialGeometry(initialRect, hasInitialRect)

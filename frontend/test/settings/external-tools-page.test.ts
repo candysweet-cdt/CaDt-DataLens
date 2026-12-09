@@ -233,3 +233,13 @@ test('桌面控制：权限面板行 / 标题胶囊 / 跑马灯 / 控制模式�
         '设置页「新会话默认桌面控制」必须接线');
 });
 
+
+// ---- 跨 harness 消息开关（2026-12-09）：真源在 Go 侧，页内必须走 BridgeSetEnabled ----
+test('跨 harness 开关：走 BridgeSetEnabled，且保存其它设置时不许把它写回 false', () => {
+    assert.ok(paneSrc.includes("'跨 harness 消息（实验性）'"), '页面必须有跨 harness 消息开关行');
+    assert.ok(paneSrc.includes('backend.BridgeSetEnabled('), '开关必须走 BridgeSetEnabled（落盘 + watcher 注册）');
+    const payloadAt = paneSrc.indexOf('bridgeMailboxEnabled: next.bridgeMailboxEnabled === true');
+    assert.ok(payloadAt > 0, 'WebToolsConfigSave 的 payload 必须带上 bridgeMailboxEnabled，否则其它设置保存会把它清零');
+    const toggleFn = paneSrc.slice(paneSrc.indexOf('async function toggleBridge'), paneSrc.indexOf('function paintBridge'));
+    assert.ok(!toggleFn.includes('WebToolsConfigSave'), '开关不能只写配置：那条链不注册监听');
+});

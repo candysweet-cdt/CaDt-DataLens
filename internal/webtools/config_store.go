@@ -70,6 +70,26 @@ func MergeAndSaveConfig(payload map[string]interface{}) error {
 	return SaveConfig(path, next)
 }
 
+// SetBridgeMailboxEnabled 落盘跨 harness 桥接开关：读-改-写带跨进程锁，其余字段原样保留。
+// 开关真源在这里（Go 侧），前端只读镜像。
+func SetBridgeMailboxEnabled(enabled bool) error {
+	path := ConfigPath()
+	if path == "" {
+		return appdata.ErrNoRoot
+	}
+	lock, err := lockConfigStore(path)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		cfg = DefaultConfig()
+	}
+	cfg.BridgeMailboxEnabled = enabled
+	return SaveConfig(path, cfg)
+}
+
 // ClearDefaultAPIKey 清空服务提供商 API Key（其余配置保留）。
 func ClearDefaultAPIKey() error {
 	path := ConfigPath()

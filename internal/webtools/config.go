@@ -51,6 +51,8 @@ type Config struct {
 	SearchCount  int                   `json:"searchCount"`
 	Capabilities map[string]Capability `json:"capabilities"`
 	MCPBindings  map[string]string     `json:"mcpBindings"`
+	// BridgeMailboxEnabled 是「跨 harness 会话桥接」的启用开关（默认关闭，真源在此）。
+	BridgeMailboxEnabled bool `json:"bridgeMailboxEnabled"`
 }
 
 // DefaultConfig 返回默认配置：搜索/抓取内置，OCR/语音关闭，提供商总开关关闭。
@@ -79,6 +81,7 @@ func DefaultConfig() Config {
 func NormalizeConfig(cfg Config) Config {
 	out := DefaultConfig()
 	out.Enabled = cfg.Enabled
+	out.BridgeMailboxEnabled = cfg.BridgeMailboxEnabled
 	out.APIKey = strings.TrimSpace(cfg.APIKey)
 	out.BaseURL = strings.TrimSpace(cfg.BaseURL)
 	if cfg.SearchCount > 0 {
@@ -158,13 +161,14 @@ func SaveConfig(path string, cfg Config) error {
 func MaskedConfig(cfg Config) map[string]interface{} {
 	cfg = NormalizeConfig(cfg)
 	return map[string]interface{}{
-		"enabled":        cfg.Enabled,
-		"baseUrl":        cfg.BaseURL,
-		"apiKeySet":      cfg.APIKey != "",
-		"searchCount":    cfg.SearchCount,
-		"capabilities":   cfg.Capabilities,
-		"mcpBindings":    cfg.MCPBindings,
-		"defaultBaseUrl": DefaultProviderBaseURL,
+		"enabled":              cfg.Enabled,
+		"bridgeMailboxEnabled": cfg.BridgeMailboxEnabled,
+		"baseUrl":              cfg.BaseURL,
+		"apiKeySet":            cfg.APIKey != "",
+		"searchCount":          cfg.SearchCount,
+		"capabilities":         cfg.Capabilities,
+		"mcpBindings":          cfg.MCPBindings,
+		"defaultBaseUrl":       DefaultProviderBaseURL,
 	}
 }
 

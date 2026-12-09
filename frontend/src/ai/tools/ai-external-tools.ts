@@ -37,6 +37,7 @@ export function defaultExternalToolsConfig() {
         searchCount: 10,
         capabilities,
         mcpBindings,
+        bridgeMailboxEnabled: false,
     };
 }
 
@@ -54,6 +55,7 @@ export function normalizeExternalToolsConfig(raw?: any) {
     cfg.baseUrl = typeof src.baseUrl === 'string' ? src.baseUrl.trim() : '';
     cfg.apiKeySet = src.apiKeySet === true;
     cfg.searchCount = clampInt(src.searchCount, 1, 50, 10);
+    cfg.bridgeMailboxEnabled = src.bridgeMailboxEnabled === true;
     const caps = src.capabilities && typeof src.capabilities === 'object' ? src.capabilities : {};
     for (const cap of EXTERNAL_CAPABILITIES) {
         const entry = caps[cap.key];

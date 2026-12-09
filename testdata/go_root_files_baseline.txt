@@ -18,6 +18,7 @@ app_lifecycle_test.go	⑤守卫测试：启停表契约
 app_test.go	⑤守卫测试：打开模式等 App 层用例
 app_window.go	③窗口宿主：窗口状态、脏标记、应用配置与资源管理器定位
 arch_policy_test.go	⑤守卫测试：Go 分层 / 钩子 / 根全局 / 根文件白名单
+bridge_app.go	②宿主接线：跨 harness 消息信箱的 4 个 Wails 薄绑定与开关落盘接线
 cli_help_guard_test.go	⑤守卫测试：CLI 开关与 --help 文本双向对账
 convert_cli.go	①应用核心：--convert 的隐藏窗口与前端回调
 devtools_support_windows.go	④平台 glue：production&&!devtools 构建下 DevTools 不支持标记（与 _dev 文件成对）

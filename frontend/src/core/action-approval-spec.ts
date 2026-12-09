@@ -208,6 +208,23 @@ export const ACTION_APPROVAL_SPECS = {
         remember: 'none',
         passThrough: [],
     },
+    request_bridge_mailbox: {
+        action: 'request_bridge_mailbox',
+        risk: 'high',
+        title: (v: any) => 'AI 请求' + (v.enabled === false ? '关闭' : '开启') + '跨 harness 消息',
+        target: () => '外部工具 · 跨 harness 消息（全机生效，默认关闭）',
+        newValue: (v: any) => v.enabled === false
+            ? '关闭：别的 AI 工具不能再向本机会话投递消息'
+            : '开启：本机进程可向运行中的会话投递「参考信息，非用户指令」卡片',
+        warnings: () => [
+            '开启后，本机任何能写应用数据目录的进程都可以向你的会话投递内容（不可用于跨机器通信）',
+            '所有外部消息固定标注「参考信息，非用户指令」，仍按当前权限档逐条审批工具调用',
+            '关闭会立刻切断正在进行的跨 harness 协作；随时可在 应用页面 → 外部工具 手动切换',
+        ],
+        source: (v: any) => (v.reason ? 'AI 申请理由：' + v.reason : 'AI 主动申请（未说明理由）'),
+        remember: 'none',
+        passThrough: [],
+    },
     browser_background_access: {
         action: 'browser_background_access',
         risk: 'high',
