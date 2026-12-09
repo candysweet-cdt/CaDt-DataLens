@@ -24,6 +24,12 @@ export interface DragShift {
 export interface DragReorderOptions {
     /** 列表容器：拖拽事件在这里委托，测量范围也限定在它内部。 */
     container: HTMLElement;
+    /**
+     * 项所在父节点；缺省 = 项的当前父节点（再退到 container）。
+     * 用于「事件要收得比项的范围更大」的场景：例如活动栏把 container 设成整条 `#activity-bar`
+     * （指针拖到底部分隔线以下也照样有 dragover/drop），但插入仍发生在 `.ab-group` 里。
+     */
+    itemParent?: HTMLElement;
     /** 列表项选择器（只作为落点的项）。 */
     itemSelector: string;
     /** 拖动手柄选择器；缺省 = 整项可拖。 */
@@ -205,6 +211,9 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
     let draggedEl: HTMLElement | null = null;
     let draggedSpan = 0;
     let draggedSize = 0;
+    // 主轴之外的尺寸（纵向 = 宽、横向 = 高）：纵向容器常是 align-items:center，
+    // 空占位框不给宽度会塌成 0，表现成「占位框存在但看不见」。
+    let draggedCross = 0;
     // slot 模式：落点上的半透明占位框 + 源位置的 display 备份（拖动期间收起）
     let slotEl: HTMLElement | null = null;
     let sourcePrevDisplay = '';
@@ -289,8 +298,15 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
             slotEl = box;
         }
         const px = Math.max(1, Math.round(size || 0)) + 'px';
-        if (axis === 'x') slotEl.style.width = px;
-        else slotEl.style.height = px;
+        if (axis === 'x') {
+            slotEl.style.width = px;
+            if (draggedCross > 0) slotEl.style.height = Math.round(draggedCross) + 'px';
+        } else {
+            slotEl.style.height = px;
+            // 纵向容器多半 align-items:center（活动栏 / 队列）：宽度必须显式给，否则塌成 0。
+            // 外部拖动没有源节点可量，退回占满容器宽度。
+            slotEl.style.width = draggedCross > 0 ? Math.round(draggedCross) + 'px' : '100%';
+        }
         return slotEl;
     }
 
@@ -486,6 +502,7 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         rects = [];
         draggedSpan = 0;
         draggedSize = 0;
+        draggedCross = 0;
         container.removeAttribute('data-drag-axis');
         container.removeAttribute('data-drag-mode');
         if (id) onDragEnd?.(id, wasDropped);
@@ -521,10 +538,13 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         draggedSpan = options.spanOf ? Number(options.spanOf(id)) || 0 : 0;
         const selfRect = rects.find((rect) => rect.id === id);
         draggedSize = selfRect ? selfRect.size : 0;
+        const selfBox = item.getBoundingClientRect();
+        draggedCross = axis === 'x' ? selfBox.height : selfBox.width;
         if (!selfRect) {
             draggingId = '';
             draggedEl = null;
             draggedSpan = 0;
+            draggedCross = 0;
             container.removeAttribute('data-drag-axis');
             container.removeAttribute('data-drag-mode');
             return;

@@ -1,9 +1,9 @@
 // test/shell/activity-bar-order.test.ts —— 活动栏图标自定义顺序。
 //
-// 需求：左侧活动栏的图标可以拖动排序，顺序持久化并跨窗口同步。
-// 设计：顺序真源 = settings.activityBarTop / activityBarBottom（只存 id）；
-// 两个分区各挂一个纵向拖拽内核（core/ui/drag-reorder，插入位占位框），
-// 不跨区搬（底部区贴底，ab-spacer 语义会含糊）；分隔线跟随它后面的按钮。
+// 需求：左侧活动栏的图标可以拖动排序，顺序持久化并跨窗口同步；
+// 分隔线规则（用户裁定）：「最底下永远有一条；把图标拖到这条线下面，就在它下面再生成一条」。
+// 设计：顺序真源 = settings.activityBarTop / activityBarBottom（图标 id + SEP 哨兵）；
+// 两个分区各挂一个纵向拖拽内核（core/ui/drag-reorder，插入位占位框），不跨区搬。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,6 +11,8 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {
     ACTIVITY_BAR_DEFAULTS,
+    ACTIVITY_BAR_SEP,
+    activityBarIconCount,
     isDefaultActivityBarOrder,
     normalizeActivityBarOrder,
 } from '../../src/core/ui/activity-bar-order.ts';
@@ -39,12 +41,11 @@ test('内置顺序与 index.html 的两个分区一致', () => {
     ]);
 });
 
-test('归一化：丢弃未知 id、去重、缺失项按内置顺序补在末尾', () => {
-    assert.deepEqual(normalizeActivityBarOrder('top', ['ab-git', 'ab-files']).slice(0, 3),
-        ['ab-git', 'ab-files', 'ab-structure']);
-    // 未知 id 被丢弃
-    assert.equal(normalizeActivityBarOrder('top', ['nope', 'ab-files']).includes('nope'), false);
-    // 重复项只留一次
+test('归一化：丢弃未知 id、去重、缺失项补在最后一组末尾', () => {
+    const top = normalizeActivityBarOrder('top', ['ab-git', 'ab-files']);
+    assert.equal(top[0], 'ab-git');
+    assert.equal(top[1], 'ab-files');
+    assert.equal(top.includes('nope'), false, '未知 id 被丢弃');
     const dup = normalizeActivityBarOrder('bottom', ['ab-about', 'ab-about', 'ab-settings']);
     assert.deepEqual(dup, ['ab-about', 'ab-settings', 'ab-debug', 'ab-terminal', 'ab-git-graph']);
     // 空 / 非数组 → 内置顺序
@@ -53,17 +54,43 @@ test('归一化：丢弃未知 id、去重、缺失项按内置顺序补在末�
     assert.deepEqual(normalizeActivityBarOrder('bottom', {a: 1}), [...ACTIVITY_BAR_DEFAULTS.bottom]);
 });
 
-test('补全语义：旧配置缺新按钮时按内置位置补回（结果总是全集且不丢项）', () => {
+test('补全语义：旧配置缺新按钮时补回（结果总是全集且不丢项）', () => {
     const partial = normalizeActivityBarOrder('top', ['ab-more', 'ab-files']);
-    assert.equal(partial.length, ACTIVITY_BAR_DEFAULTS.top.length);
-    assert.deepEqual(new Set(partial), new Set(ACTIVITY_BAR_DEFAULTS.top));
+    assert.equal(activityBarIconCount(partial), ACTIVITY_BAR_DEFAULTS.top.length);
+    assert.deepEqual(new Set(partial.filter((t) => t !== ACTIVITY_BAR_SEP)), new Set(ACTIVITY_BAR_DEFAULTS.top));
     assert.equal(partial[0], 'ab-more');
     assert.equal(partial[1], 'ab-files');
 });
 
-test('isDefaultActivityBarOrder：空 / 内置顺序为真，调换过为假', () => {
+test('分隔线：末尾永远有一条；空配置也补；相邻合并；开头不画', () => {
+    // 空配置 → 内置顺序 + 末尾一条线
+    const def = normalizeActivityBarOrder('top', []);
+    assert.equal(def[def.length - 1], ACTIVITY_BAR_SEP, '最底下永远有一条');
+    assert.equal(def.filter((t) => t === ACTIVITY_BAR_SEP).length, 1, '默认只有一条');
+    // 相邻两条合并成一条
+    const two = normalizeActivityBarOrder('top', ['ab-files', ACTIVITY_BAR_SEP, ACTIVITY_BAR_SEP, 'ab-git']);
+    assert.equal(two.filter((t) => t === ACTIVITY_BAR_SEP).length, 2, '中间一条 + 末尾补一条');
+    // 开头分隔线去掉（第一组之前没有分界意义）
+    const head = normalizeActivityBarOrder('top', [ACTIVITY_BAR_SEP, 'ab-files']);
+    assert.equal(head[0], 'ab-files');
+    // 底部区不接受分隔线
+    const bottom = normalizeActivityBarOrder('bottom', ['ab-about', ACTIVITY_BAR_SEP, 'ab-settings']);
+    assert.equal(bottom.includes(ACTIVITY_BAR_SEP), false);
+});
+
+test('拖到分隔线下面 → 那一段末尾自动再生成一条线（用户规则）', () => {
+    // DOM 里用户把 ab-chats 拖到末尾分隔线之后，读出的顺序是 [...icons, SEP, ab-chats]
+    const dragged = normalizeActivityBarOrder('top', ['ab-files', 'ab-git', ACTIVITY_BAR_SEP, 'ab-chats']);
+    const seps = dragged.filter((t) => t === ACTIVITY_BAR_SEP).length;
+    assert.equal(seps, 2, '原分隔线留在中间 + 新段末尾再补一条');
+    assert.equal(dragged[dragged.length - 1], ACTIVITY_BAR_SEP);
+    assert.ok(dragged.indexOf('ab-chats') > dragged.indexOf(ACTIVITY_BAR_SEP), '被拖的图标在分隔线下面');
+    assert.ok(dragged.indexOf(ACTIVITY_BAR_SEP) > dragged.lastIndexOf('ab-git'), '原分隔线仍在上一组末尾');
+});
+
+test('isDefaultActivityBarOrder：分隔线位置不计入比较', () => {
     assert.equal(isDefaultActivityBarOrder('top', []), true);
-    assert.equal(isDefaultActivityBarOrder('top', [...ACTIVITY_BAR_DEFAULTS.top]), true);
+    assert.equal(isDefaultActivityBarOrder('top', [...ACTIVITY_BAR_DEFAULTS.top, ACTIVITY_BAR_SEP]), true);
     assert.equal(isDefaultActivityBarOrder('top', ['ab-git', 'ab-files']), false);
 });
 
@@ -80,7 +107,18 @@ test('拖拽接线：两个分区各一个纵向内核，隐藏按钮不参与�
     assert.ok(install.includes('group.insertBefore(src, before ? dst : dst.nextSibling)'),
         '内核只移动占位框、按钮本身不动，drop 后必须真正搬一次节点');
     assert.ok(install.includes('queueMicrotask'), '搬节点放微任务：等内核 cleanup（移除占位框）先跑完');
-    assert.ok(install.includes('onOrderChange(kind, ids)'), '顺序变化回报宿主落盘');
+    assert.ok(install.includes('onOrderChange(kind, readGroupOrder(group))'),
+        '回报的顺序要含分隔线哨兵（readGroupOrder），否则落盘后分隔线位置丢失');
+});
+
+test('落在最后一个图标之后 = 拖进底部新组：越过末尾分隔线，由归一化在底下再补一条', () => {
+    const install = between(barSrc, 'export function installActivityBarReorder', '「更多」弹层的条目');
+    assert.ok(install.includes('hasButtonAfter(dst)') && install.includes('tailSep'),
+        '要识别「目标后面已经没有按钮」并找到末尾分隔线');
+    assert.ok(install.includes('group.insertBefore(src, tailSep.nextSibling)'),
+        '落点是最后一项之后时插到末尾分隔线下面，而不是停在分隔线之前（否则永远形不成第二组）');
+    const helper = between(barSrc, 'function hasButtonAfter', 'function applyGroupOrder');
+    assert.ok(helper.includes("classList.contains('ab-btn')"), '判断只看按钮，分隔线不算');
 });
 
 test('applyActivityBarOrder 必须先按 kind 选到分区，不能把 root 当 group 传', () => {
@@ -90,18 +128,17 @@ test('applyActivityBarOrder 必须先按 kind 选到分区，不能把 root 当 
     assert.ok(apply.includes('applyGroupOrder(group, kind,'), '传给重排的是分区元素本身');
 });
 
-test('应用顺序：分隔线跟随它后面的按钮，末尾分隔线固定在末尾', () => {
-    const apply = between(barSrc, 'function nextButtonOf', 'export type ActivityBarReorderDeps');
-    assert.ok(apply.includes('sepBefore(btn)'), '分隔线语义 = 与它后面那个按钮一组，重排时随按钮走');
-    assert.ok(apply.includes('const trailing = seps.filter((sep) => !nextButtonOf(sep))'),
-        '末尾分隔线要单独识别（没有后续按钮）');
-    assert.ok(apply.includes('if (sameIds && sepsOk) return;'), '顺序已正确时不动 DOM（applySettings 每次变更都会调）');
-    assert.ok(apply.includes('export function applyActivityBarOrder'), '对外暴露应用入口（启动 + 设置变更）');
+test('重排按顺序重建分隔线元素池：多余的线移除（归并）、缺的补齐', () => {
+    const apply = between(barSrc, 'function applyGroupOrder', 'export function applyActivityBarOrder');
+    assert.ok(apply.includes('const takeSep = () => pool.shift() || makeSepEl()'),
+        '每个 SEP 位置一个元素：复用已有的，不够就新建');
+    assert.ok(apply.includes('for (const leftover of pool) leftover.remove()'), '多余的分隔线移除（两条相邻时归并成一条）');
+    assert.ok(apply.includes('readGroupOrder(group)'), '短路判断按含哨兵的完整序列比较');
 });
 
-test('持久化与跨窗同步接线：settings 两个键 + applySettings 钩子 + 组合根落盘', () => {
+test('持久化与跨窗同步接线：settings 两个键 + applySettings 钩子 + 组合根归一化落盘', () => {
     assert.ok(defaultSrc.includes('activityBarTop: []') && defaultSrc.includes('activityBarBottom: []'),
-        'settings 默认值是空数组（= 内置顺序）');
+        'settings 默认值是空数组（= 内置顺序 + 末尾一条分隔线）');
     assert.ok(settingsUiSrc.includes('applyActivityBarOrder?: () => void'), 'host 契约要有应用入口');
     const applySeg = between(settingsUiSrc, 'function applySettings()', 'function persistSettingsLight');
     assert.ok(applySeg.includes('deps.host.applyActivityBarOrder()'),
@@ -109,8 +146,8 @@ test('持久化与跨窗同步接线：settings 两个键 + applySettings 钩子
     const initBar = between(mainSrc, 'function initActivityBar()', '// 消息中心');
     assert.ok(initBar.includes('applyActivityBarOrder(els.activityBar, settings)'), '启动先按 settings 应用一次');
     assert.ok(initBar.includes('installActivityBarReorder('), '再挂拖动排序');
-    assert.ok(initBar.includes('settings.activityBarTop = ids') && initBar.includes('settings.activityBarBottom = ids'),
-        'drop 后按分区写回 settings');
+    assert.ok(initBar.includes('normalizeActivityBarOrder(kind, order)'),
+        '落盘前归一化（相邻分隔线合并、末尾补一条）');
     assert.ok(initBar.includes('persistSettingsLight()'), '走轻量落盘 + 广播（不重绘设置页）');
     assert.ok(mainSrc.includes('applyActivityBarOrder: () => applyActivityBarOrder(els.activityBar, settings)'),
         'settings host 注入应用入口');

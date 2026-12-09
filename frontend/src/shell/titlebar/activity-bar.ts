@@ -4,6 +4,12 @@
 // 与 window-controls.ts 同属窗口 chrome 的按钮装配，故同放 titlebar/。
 import {appPageGroups} from '../../core/app-pages.ts';
 import {ACTIVITY_BAR_DEFAULTS, normalizeActivityBarOrder, type ActivityBarGroupKind} from '../../core/ui/activity-bar-order.ts';
+
+// 本地字面量而不是 import 那个常量：生产构建做了 code-split，rollup 把 core 里的
+// `export const ACTIVITY_BAR_SEP = 'sep'` 内联到其它 chunk 后，本文件的引用点会留下
+// 裸标识符 ACTIVITY_BAR_SEP → 启动即 ReferenceError（dist 构建实测）。值必须与
+// core/ui/activity-bar-order.ts 保持一致。
+const AB_SEP = 'sep';
 import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 
 /** 活动栏按钮元素。窗口形态不同时个别按钮可能缺失，一律按可选处理。 */
@@ -83,50 +89,63 @@ export function installActivityBarBindings(deps: ActivityBarDeps): void {
 
 // ===== 活动栏图标自定义顺序（拖拽排序 + 持久化） =====
 
-/** 分隔线后面第一个按钮（没有 = 末尾分隔线）。 */
-function nextButtonOf(sep: Element): HTMLElement | null {
-    let node = sep.nextElementSibling;
+/** 读出一组 DOM 顺序：分隔线记成 SEP 哨兵，按钮记成 id。 */
+function readGroupOrder(group: HTMLElement): string[] {
+    const out: string[] = [];
+    for (const el of group.children) {
+        if (el.classList.contains('ab-sep')) out.push(AB_SEP);
+        else if (el.classList.contains('ab-btn') && (el as HTMLElement).id) out.push((el as HTMLElement).id);
+    }
+    return out;
+}
+
+function makeSepEl(): HTMLElement {
+    const sep = document.createElement('div');
+    sep.className = 'ab-sep';
+    sep.setAttribute('aria-hidden', 'true');
+    return sep;
+}
+
+/** 该按钮之后（同一分区内）还有没有别的按钮（分隔线不算）。 */
+function hasButtonAfter(btn: Element): boolean {
+    let node = btn.nextElementSibling;
     while (node) {
-        if (node.classList.contains('ab-btn')) return node as HTMLElement;
+        if (node.classList.contains('ab-btn')) return true;
         node = node.nextElementSibling;
     }
-    return null;
+    return false;
 }
 
-/** 紧邻该按钮之前的分隔线（分隔线语义是「与它后面那个按钮一组」，重排时随按钮走）。 */
-function sepBefore(btn: HTMLElement): HTMLElement | null {
-    const prev = btn.previousElementSibling;
-    return prev && prev.classList.contains('ab-sep') ? (prev as HTMLElement) : null;
-}
-
-/** 按保存的顺序重排一个分区；隐藏按钮（.hidden）不参与排序，但保留在原来的相对位置之外。 */
+/**
+ * 按保存的顺序重排一个分区。
+ * 顺序里含 SEP 哨兵：每个 SEP 一个分隔线元素（复用已有的，不够就新建、多余的移除）。
+ * 隐藏按钮（.hidden）也照常参与 DOM 顺序（它们只是看不见，位置由顺序决定）。
+ */
 function applyGroupOrder(group: HTMLElement, kind: ActivityBarGroupKind, order: unknown): void {
-    const ids = normalizeActivityBarOrder(kind, order);
+    const wanted = normalizeActivityBarOrder(kind, order);
+    // 顺序一致就不动 DOM（applySettings 每次设置变更都会调到这里）
+    const current = readGroupOrder(group);
+    if (current.length === wanted.length && current.every((token, index) => token === wanted[index])) return;
+
     const buttons = new Map<string, HTMLElement>();
     for (const el of group.querySelectorAll(':scope > .ab-btn')) {
         if (el instanceof HTMLElement && el.id) buttons.set(el.id, el);
     }
-    const seps = [...group.querySelectorAll(':scope > .ab-sep')]
+    // 分隔线元素池：先全部摘下，按需复用；重建完剩下的移除（= 归并多余的线）
+    const pool = [...group.querySelectorAll(':scope > .ab-sep')]
         .filter((el): el is HTMLElement => el instanceof HTMLElement);
-    // 顺序与分隔线位置都对就不动 DOM（applySettings 每次设置变更都会调到这里）
-    const domIds = [...group.querySelectorAll(':scope > .ab-btn')].map((el) => el.id);
-    const sameIds = domIds.length === ids.length && domIds.every((id, index) => id === ids[index]);
-    const sepsOk = seps.every((sep) => {
-        const next = sep.nextElementSibling;
-        return !next || next.classList.contains('ab-btn');
-    });
-    if (sameIds && sepsOk) return;
-    // 末尾分隔线（后面没有按钮）先摘下、最后放回：否则 appendChild 会把它甩到组开头
-    const trailing = seps.filter((sep) => !nextButtonOf(sep));
-    for (const sep of trailing) sep.remove();
-    for (const id of ids) {
-        const btn = buttons.get(id);
-        if (!btn) continue;
-        const sep = sepBefore(btn);
-        if (sep && !trailing.includes(sep)) group.appendChild(sep);
-        group.appendChild(btn);
+    for (const sep of pool) sep.remove();
+    const takeSep = () => pool.shift() || makeSepEl();
+
+    for (const token of wanted) {
+        if (token === AB_SEP) {
+            group.appendChild(takeSep());
+            continue;
+        }
+        const btn = buttons.get(token);
+        if (btn) group.appendChild(btn);
     }
-    for (const sep of trailing) group.appendChild(sep);
+    for (const leftover of pool) leftover.remove();
 }
 
 /**
@@ -150,8 +169,8 @@ const ORDER_KEYS: Record<ActivityBarGroupKind, string> = {
 
 export type ActivityBarReorderDeps = {
     root: HTMLElement;
-    /** 拖拽落定后的新顺序（从 DOM 读出；写入 settings 与落盘交给宿主）。 */
-    onOrderChange(kind: ActivityBarGroupKind, ids: string[]): void;
+    /** 拖拽落定后的新顺序（含 SEP 哨兵；归一化与落盘交给宿主）。 */
+    onOrderChange(kind: ActivityBarGroupKind, order: string[]): void;
 };
 
 /**
@@ -177,10 +196,17 @@ export function installActivityBarReorder(deps: ActivityBarReorderDeps): void {
                     const src = group.querySelector(':scope > .ab-btn#' + CSS.escape(draggedId));
                     const dst = group.querySelector(':scope > .ab-btn#' + CSS.escape(targetId));
                     if (src && dst && src !== dst) {
-                        group.insertBefore(src, before ? dst : dst.nextSibling);
+                        const seps = [...group.querySelectorAll(':scope > .ab-sep')];
+                        const tailSep = seps.length ? seps[seps.length - 1] : null;
+                        if (!before && tailSep && !hasButtonAfter(dst)) {
+                            // 落在最后一个图标之后 = 拖进底部新组：越过末尾分隔线插到它下面，
+                            // 归一化会在新段末尾再补一条线（用户规则：拖到底线下面就在底下再生一条）
+                            group.insertBefore(src, tailSep.nextSibling);
+                        } else {
+                            group.insertBefore(src, before ? dst : dst.nextSibling);
+                        }
                     }
-                    const ids = [...group.querySelectorAll(':scope > .ab-btn')].map((el) => el.id).filter(Boolean);
-                    deps.onOrderChange(kind, ids);
+                    deps.onOrderChange(kind, readGroupOrder(group));
                 });
             },
         });
