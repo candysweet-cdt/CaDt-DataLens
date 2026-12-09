@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="308" viewBox="0 0 660 308" font-size="11">
+  <title>底部码头 #terminal-panel 结构</title>
+  <desc>底部码头挂在 #body-col 下，与 #top-row 上下相邻，因此横跨侧栏与内容区。面板内由 .term-head 标题区和四个共用同一容器的视图组成，任一时刻只显示一个。</desc>
+
+  <rect x="8" y="8" width="644" height="280" rx="14" fill="#ffffff" stroke="#dadee4"/>
+  <text x="20" y="26" font-family="Consolas, 'Courier New', monospace" fill="#6b7280">#body-col</text>
+  <text x="92" y="26" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#9aa1ab">码头挂在 </text>
+  <text x="154" y="26" font-family="Consolas, 'Courier New', monospace" fill="#6b7280">#body-col</text>
+  <text x="234" y="26" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#9aa1ab">，不在 </text>
+  <text x="284" y="26" font-family="Consolas, 'Courier New', monospace" fill="#6b7280">#main-pane</text>
+  <text x="372" y="26" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#9aa1ab">里</text>
+
+  <rect x="18" y="36" width="624" height="40" rx="6" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="330" y="61" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#top-row<tspan font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">　侧栏 + 内容区（上方）</tspan></text>
+
+  <rect x="18" y="84" width="624" height="20" rx="4" fill="#fbfcfd" stroke="#d6dce4" stroke-dasharray="4 3"/>
+  <text x="330" y="98" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#terminal-resize<tspan font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">　拖高手柄</tspan></text>
+
+  <rect x="18" y="112" width="624" height="168" rx="8" fill="#f2f6fd" stroke="#7ba7e3"/>
+  <text x="28" y="130" font-family="Consolas, 'Courier New', monospace" fill="#1f4f8f">#terminal-panel</text>
+  <text x="132" y="130" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#4a6d99">默认 240px，max = min(85vh, 100vh − 240px)</text>
+
+  <rect x="28" y="140" width="604" height="34" rx="5" fill="#ffffff" stroke="#c9d9ee"/>
+  <text x="330" y="161" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">.term-head<tspan font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">　标题「终端」+ #term-tabs + 新建 / Shell 菜单 + 关闭</tspan></text>
+
+  <rect x="28" y="182" width="604" height="88" rx="6" fill="#ffffff" stroke="#9aa1ab" stroke-dasharray="5 4"/>
+  <text x="38" y="198" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">视图槽 —— toggleDockView(view)，同一时刻只显示一个</text>
+
+  <rect x="38" y="208" width="140" height="44" rx="5" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="108" y="225" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#term-body</text>
+  <text x="108" y="241" text-anchor="middle" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">终端</text>
+
+  <rect x="186" y="208" width="140" height="44" rx="5" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="256" y="225" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#run-view</text>
+  <text x="256" y="241" text-anchor="middle" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">运行</text>
+
+  <rect x="334" y="208" width="140" height="44" rx="5" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="404" y="225" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#debug-view</text>
+  <text x="404" y="241" text-anchor="middle" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">调试</text>
+
+  <rect x="482" y="208" width="140" height="44" rx="5" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="552" y="225" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#git-graph-view</text>
+  <text x="552" y="241" text-anchor="middle" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">Git 图谱</text>
+
+  <text x="8" y="300" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#9aa1ab">特例：「运行」视图再点一次不收起 —— 它承载运行结果，收起会让人以为结果丢了</text>
+</svg>

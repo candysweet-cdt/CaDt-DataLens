@@ -9,6 +9,7 @@
 - `finished-plans/`：已实施完的方案存档（132 份）。**完整清单按主题分组见 [INDEX.md](../finished-plans/INDEX.md)**（一行一份，标题沿用方案原文）；下方 `unfinished-plans/` 条目里提到的方案完成后也移入此处。
 - `unfinished-plans/`：未开工/进行中的方案，**完整清单见 [INDEX.md](../unfinished-plans/INDEX.md)**（按状态分类）；已实施的方案完成即移入 `finished-plans/`，已定不实施的评估移入 `reports/`（如 `ai-rerank.md`，2026-12-06 弃用移入）。
 - `collaboration/`：团队协作与交付流程（入口 [README.md](../collaboration/README.md)）：角色写边界、git 纪律、并行隔离、门禁、发版、事故复盘、外部 PR 收口；模板在 `collaboration/templates/`
+- `adapters/`：跨 harness 消息桥接的**适配器样例**（2026-12-09，方案 `unfinished-plans/cross-harness-session-bridge.md`）：`bridge-client.mjs` 是契约侧共用小库（入站只写不认领、出站单消费者读完即 ack+删，落地一律 temp+`link`），`codex-adapter.mjs` 是 Codex 适配器（`--probe` 只读探测 / `--frames` 打印 JSON-RPC 帧 / `--attach` 需显式实验开关）、`dsh-adapter.mjs` 是 dsh 适配器（`--probe` 列出可续会话 / `--attach` 用 `dsh --profile headless --session-id` 续跑并把回答按 `fromSession` 投回）。**只服务外部脚本**：不进 exe、不进 `frontend/`、不参与 `npm test` 与门禁，可独立用各家 SDK 升级
 - `icon-guidelines.md`
 - `reports/optimization-proposals.md`：体积与性能优化提案（含实测体积基线）
 - `reports/external-file-viewers.md`：外部文件预览选型评估（open-file-viewer / kkFileView），**结论为两者均不引入**（2026-11-21 从 `unfinished-plans/` 归档到此——决策已定、不会再产生实施动作；PDF/xlsx/docx 预览另见 `unfinished-plans/pdf-xlsx-docx-preview.md`）

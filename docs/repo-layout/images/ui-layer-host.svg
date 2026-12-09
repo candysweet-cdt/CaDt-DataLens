@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="124" viewBox="0 0 640 124" font-size="11">
+  <title>#layer-host 内四层互斥叠放</title>
+  <desc>#layer-host 下并列四层，同一时刻只有一层可见，互斥由 editor/engine/content-layer.ts 的 setContentLayer 统一裁决：#tabs-host（标签页宿主）、#welcome（欢迎页）、#reading-view（阅读模式）为已有，#home-view 为拟增预留。每层各自 position:absolute; inset:0。</desc>
+
+  <rect x="8" y="8" width="624" height="100" rx="12" fill="#ffffff" stroke="#dadee4"/>
+  <text x="20" y="26" font-family="Consolas, 'Courier New', monospace" fill="#6b7280">#layer-host</text>
+  <text x="112" y="26" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#9aa1ab">同一时刻只有一层可见</text>
+
+  <rect x="20" y="40" width="144" height="56" rx="6" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="92" y="64" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#tabs-host</text>
+  <text x="92" y="82" text-anchor="middle" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">已有</text>
+
+  <rect x="172" y="40" width="144" height="56" rx="6" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="244" y="64" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#welcome</text>
+  <text x="244" y="82" text-anchor="middle" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">已有</text>
+
+  <rect x="324" y="40" width="144" height="56" rx="6" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="396" y="64" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#reading-view</text>
+  <text x="396" y="82" text-anchor="middle" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">已有</text>
+
+  <rect x="476" y="40" width="144" height="56" rx="6" fill="#eaf2fe" stroke="#7ba7e3"/>
+  <text x="548" y="64" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#1f4f8f">#home-view</text>
+  <text x="548" y="82" text-anchor="middle" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#4a6d99">拟增</text>
+</svg>

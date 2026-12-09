@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="306" viewBox="0 0 660 306" font-size="11">
+  <title>侧栏 #sidebar 结构</title>
+  <desc>侧栏骨架固定：.sb-head 标题栏、#sb-filter-row 过滤行、一个内容槽、#sidebar-resize 拖宽手柄；内容槽由 data-sidebar-view 切换七块面板之一。</desc>
+
+  <rect x="8" y="8" width="644" height="278" rx="14" fill="#ffffff" stroke="#dadee4"/>
+  <text x="20" y="26" font-family="Consolas, 'Courier New', monospace" fill="#6b7280">#sidebar</text>
+  <text x="92" y="26" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#9aa1ab">264px · flex column</text>
+
+  <rect x="18" y="36" width="624" height="40" rx="6" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="330" y="61" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">.sb-head<tspan font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">　标题「资源」+ 列表 / 树 · 过滤 · 定位 · 刷新 · 收起</tspan></text>
+
+  <rect x="18" y="84" width="624" height="26" rx="6" fill="#fbfcfd" stroke="#d6dce4" stroke-dasharray="4 3"/>
+  <text x="330" y="101" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#sb-filter-row<tspan font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">　过滤输入框（可隐藏）</tspan></text>
+
+  <text x="18" y="130" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">内容槽 —— data-sidebar-view 决定谁可见，同一时刻只有一块</text>
+  <rect x="18" y="138" width="624" height="110" rx="8" fill="#fbfcfd" stroke="#9aa1ab" stroke-dasharray="5 4"/>
+
+  <rect x="28" y="148" width="140" height="40" rx="5" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="98" y="163" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#sb-body</text>
+  <text x="98" y="179" text-anchor="middle" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">资源（files）</text>
+
+  <rect x="176" y="148" width="140" height="40" rx="5" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="246" y="163" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#git-panel</text>
+  <text x="246" y="179" text-anchor="middle" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">Git 变更（git）</text>
+
+  <rect x="324" y="148" width="140" height="40" rx="5" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="394" y="163" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#structure-panel</text>
+  <text x="394" y="179" text-anchor="middle" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">结构大纲（structure）</text>
+
+  <rect x="472" y="148" width="140" height="40" rx="5" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="542" y="163" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#ai-sessions-panel</text>
+  <text x="542" y="179" text-anchor="middle" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">会话 · 群聊（chats）</text>
+
+  <rect x="28" y="196" width="140" height="40" rx="5" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="98" y="211" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#app-pages-panel</text>
+  <text x="98" y="227" text-anchor="middle" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">应用页面（app-pages）</text>
+
+  <rect x="176" y="196" width="140" height="40" rx="5" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="246" y="211" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#database-panel</text>
+  <text x="246" y="227" text-anchor="middle" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">数据库（database）</text>
+
+  <rect x="324" y="196" width="140" height="40" rx="5" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="394" y="211" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#maven-panel</text>
+  <text x="394" y="227" text-anchor="middle" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">Maven（maven）</text>
+
+  <rect x="18" y="256" width="624" height="22" rx="5" fill="#fbfcfd" stroke="#d6dce4" stroke-dasharray="4 3"/>
+  <text x="330" y="271" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#sidebar-resize<tspan font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">　拖宽手柄</tspan></text>
+</svg>

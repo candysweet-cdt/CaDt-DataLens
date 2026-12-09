@@ -27,7 +27,7 @@
 | **标签**（短称） | 只在两处合法：AI 动作名与短文案（`close_tab` / 「关闭标签」）、代码注释里的临时简称 | ⚠️ 不得用于文档正文与用户可见长文案<br>❌ 绝不能用来指「label（文案）」——label 说「标签文案」 | `frontend/src/ai/core/app-action-catalog.ts:49`（`close_tab`）、`:48`（`activate_tab`） |
 | **标签条** | 一个编辑器组顶部的横向标签容器，承载该组全部标签页 | ✅ 「标签栏」<br>❌ 「tab bar」写成标识符 | `.etabs` 元素（`frontend/src/editor/editor-groups.ts:674`） |
 | **编辑器组**（分组） | 分栏的基本单元：一个标签条 + 一个内容宿主 `.ehost`，持有 `docIds` 与 `activeId` | ✅ 「分组」「编辑器分组」按需混用（代码里 `group` 指的就是它）<br>❌ 「面板」「窗口」 | `createGroup`（`editor-groups.ts:399`）、`groupOfDoc`（`:397`）、元素 `.egroup` / `.ehost`（`:668-693`） |
-| **内容区** | 标签页所在的那块区域：`#editor`。与侧栏、AI 面板、底部 dock 并列 | ❌ 「编辑区」（口语可，文档里统一写内容区） | `frontend/index.html:2740`（`<div id="editor">`）；`deps.els.editor` |
+| **内容区** | 标签页所在的那块区域：`#tabs-host`。与侧栏、AI 面板、底部 dock 并列 | ❌ 「编辑区」（口语可，文档里统一写内容区） | `frontend/index.html:2740`（`<div id="editor">`）；`deps.els.editor` |
 | **虚拟标签页** | `path === null` 的标签页：不来自磁盘，没有真实文件 | ❌ 「无路径文档」 | 判定即 `!doc.path`；公共字段工厂 `createVirtualTabDoc`（`frontend/src/core/virtual-tab-doc.ts:24`） |
 | **视图型虚拟标签页** | 虚拟标签页中「doc 上有标记位、建自定义面板、没有 `doc.editor`」的一族。类型清单是 `TAB_KINDS` | ✅ 「视图型」 | `TAB_KINDS`（`frontend/src/core/tab-kinds.ts:32`）；判定 `tabKindOf`（`:76`）；分派 `VIRTUAL_TAB_VIEWS`（`frontend/src/editor/editor-groups.ts:312`）、`createDocEditor`（`:1418`） |
 | **文本型虚拟标签页** | 虚拟标签页中「复用通用编辑器、有 `doc.editor`」的一族，靠 `doc.viewKind` 区分 subtype | ✅ 「文本型」 | `openVirtualDoc`（`frontend/src/bridge/bridge-ui.ts:49`）产出 |
@@ -91,7 +91,7 @@
 |---|---|---|
 | 标签对象 / Tab 对象 | doc（文档对象） | 代码里没有「标签对象」 |
 | 面板 / 窗口（指分栏单元） | 编辑器组（分组） | 「面板」在本仓库指视图内部面板，「窗口」指原生窗口 |
-| 编辑区 | 内容区 | 与 `#editor` 的实际范围一致 |
+| 编辑区 | 内容区 | 与 `#tabs-host` 的实际范围一致 |
 | 第一族 / 第二族（单独使用） | 视图型虚拟标签页中的「业务对象类 / 应用页面类」 | 代码里只有 `TAB_KINDS` 的 kind，没有「族」 |
 | Feature（指模块） | 域模块 / 分区 / 分节 | 本仓库没有 Feature 层级 |
 | Service（指前端状态所有者） | 服务（前端）/ 状态服务 | 避免与 Go 的 Wails 绑定 `Service` 混为一谈 |

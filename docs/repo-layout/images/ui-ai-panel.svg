@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="448" viewBox="0 0 660 448" font-size="11">
+  <title>AI 面板 #ai-panel 内部结构</title>
+  <desc>#ai-panel 由 8 个拖拽手柄、#ai-head 标题区、#ai-messages 消息区与 .ai-bottom-stack 贴底堆叠区组成；堆叠区依次为 #ai-ctx-banner、#ai-todos、.ai-composer、.ai-stats-wrap。</desc>
+
+  <rect x="8" y="8" width="644" height="420" rx="14" fill="#ffffff" stroke="#dadee4"/>
+  <text x="20" y="26" font-family="Consolas, 'Courier New', monospace" fill="#6b7280">#ai-panel</text>
+  <text x="96" y="26" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#9aa1ab">AI 助手面板</text>
+
+  <rect x="18" y="32" width="624" height="22" rx="5" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="330" y="47" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">.ai-resize × 8<tspan font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">　四边 + 四角拖拽手柄</tspan></text>
+
+  <rect x="18" y="62" width="624" height="58" rx="8" fill="#fbfcfd" stroke="#dadee4"/>
+  <text x="28" y="78" font-family="Consolas, 'Courier New', monospace" fill="#6b7280">#ai-head</text>
+  <rect x="28" y="86" width="352" height="26" rx="5" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="204" y="103" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#ai-head-chips × 7</text>
+  <rect x="388" y="86" width="244" height="26" rx="5" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="510" y="103" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">.ai-head-actions × 9</text>
+
+  <rect x="18" y="128" width="624" height="96" rx="8" fill="#fbfcfd" stroke="#dadee4"/>
+  <text x="28" y="146" font-family="Consolas, 'Courier New', monospace" fill="#6b7280">#ai-messages</text>
+  <text x="116" y="146" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#9aa1ab">唯一滚动容器</text>
+  <text x="28" y="168" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">底部留 padding-bottom，高度由 JS 按堆叠区实测值补偿</text>
+  <rect x="522" y="180" width="102" height="22" rx="11" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="573" y="195" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#ai-scroll-btn</text>
+
+  <rect x="18" y="232" width="624" height="188" rx="8" fill="#f2f6fd" stroke="#7ba7e3"/>
+  <text x="28" y="250" font-family="Consolas, 'Courier New', monospace" fill="#1f4f8f">.ai-bottom-stack</text>
+  <text x="146" y="250" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#4a6d99">绝对定位贴底，浮在消息区之上</text>
+
+  <rect x="28" y="258" width="604" height="22" rx="4" fill="#ffffff" stroke="#c9d9ee"/>
+  <text x="330" y="273" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#ai-ctx-banner</text>
+  <text x="432" y="273" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">上下文超限警告</text>
+
+  <rect x="28" y="288" width="604" height="22" rx="4" fill="#ffffff" stroke="#c9d9ee"/>
+  <text x="330" y="303" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#ai-todos</text>
+  <text x="404" y="303" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">任务清单</text>
+
+  <rect x="28" y="318" width="604" height="72" rx="6" fill="#ffffff" stroke="#c9d9ee"/>
+  <text x="38" y="336" font-family="Consolas, 'Courier New', monospace" fill="#6b7280">.ai-composer</text>
+  <rect x="38" y="344" width="180" height="24" rx="4" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="128" y="360" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">#ai-input-wrap</text>
+  <rect x="226" y="344" width="406" height="24" rx="4" fill="#e9edf2" stroke="#d6dce4"/>
+  <text x="429" y="360" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">.ai-composer-bottom</text>
+  <text x="38" y="382" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">工具行：附件 · 权限 · 计划 · 工作树 · 模型 · 发送；队列 / 接管 / 附件条按需出现</text>
+
+  <rect x="28" y="398" width="604" height="22" rx="4" fill="#ffffff" stroke="#c9d9ee"/>
+  <text x="330" y="413" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" fill="#24292f">.ai-stats-wrap</text>
+  <text x="428" y="413" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#6b7280">会话 · Token · 上下文 · 配额</text>
+
+  <text x="8" y="440" font-family="'Microsoft YaHei', 'Segoe UI', sans-serif" fill="#9aa1ab">按需出现的覆盖层与备选视图：#ai-changes-pop · #ai-chips-pop · #ai-agent-view · #ai-group-host · #ai-slash</text>
+</svg>
