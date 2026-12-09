@@ -317,21 +317,30 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         }
     }
 
+    // 占位框该插到哪个父节点：项所在父节点（嵌套列表时与 container 不同），
+    // 缺省依次退到拖动项父节点 / container。
+    function slotParent(): HTMLElement {
+        if (draggedEl && draggedEl.parentElement) return draggedEl.parentElement;
+        if (options.itemParent) return options.itemParent;
+        return container;
+    }
+
     function placeSlot(hit: DragDropTarget): void {
         const size = draggingId ? (draggedSpan || draggedSize) : externalSpan;
         const el = ensureSlot(size);
+        const parent = slotParent();
         // 目标项在「去掉拖动项之后的当前顺序」里的下标；DOM 顺序与快照一致（只插入了占位框）
         const items = collectItems().filter(([, id]) => id !== draggingId);
         const at = items.findIndex(([, id]) => id === hit.targetId);
         const ref = at < 0 ? undefined : items[hit.before ? at : at + 1];
         if (ref) {
-            container.insertBefore(el, ref[0]);
+            parent.insertBefore(el, ref[0]);
         } else if (items.length) {
             // 落在最后一项之后：紧跟最后一个 item，不能 appendChild 到容器末尾——
             // 标签条末尾有工具区的 .tb-spacer，追加到它后面会被工具区压住 / 挤出可视区。
-            container.insertBefore(el, items[items.length - 1][0].nextSibling);
+            parent.insertBefore(el, items[items.length - 1][0].nextSibling);
         } else {
-            container.appendChild(el);
+            parent.appendChild(el);
         }
         revealSlot();
     }
@@ -358,8 +367,9 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
     function placeSlotAtSource(): void {
         if (!draggedEl) return;
         const el = ensureSlot(draggedSpan || draggedSize);
-        if (el.parentElement === container && el.nextSibling === draggedEl) return;
-        container.insertBefore(el, draggedEl);
+        const parent = draggedEl.parentElement || slotParent();
+        if (el.parentElement === parent && el.nextSibling === draggedEl) return;
+        parent.insertBefore(el, draggedEl);
     }
 
     function clearShifts(): void {
