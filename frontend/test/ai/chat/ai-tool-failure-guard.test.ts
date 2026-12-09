@@ -1,7 +1,7 @@
 // ai-tool-failure-guard.test.ts：工具失败熔断 + 循环检测的纯函数测试。
-// 覆盖：错误签名归一、失败桶（同类累加 / 换参数绕不过 / 成功清零 / 会话隔离 / 阈值开关）、
-// 环境码桶（忽略 scope）、结果签名与归一、参数语义归一、探测放行节奏、观察类与参数兜底、
-// 被拦计数（blockedCount）与文案。
+// 覆盖：错误签名归一、失败桶（同类累加 / 换参数有一次探测放行 / 成功清零 / 会话隔离 / 阈值开关）、
+// 参数校验类错误的放行与升级（B）、环境码桶（忽略 scope）、结果签名与归一、参数语义归一、
+// 探测放行节奏、观察类与参数兜底、被拦计数（blockedCount）与文案。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -14,6 +14,7 @@ import {
     canonicalizeToolArgs,
     createToolFailureGuard,
     envFailureCode,
+    isSelfCorrectableToolError,
     normalizeToolError,
     normalizeToolResult,
     paramKeyOf,
@@ -81,7 +82,7 @@ test('toolFailureScope: propose_patch 按补丁内容分桶（否则所有补丁
 
 // —— 失败桶状态机 ——
 
-test('同类失败累加到阈值后 checkCall 命中失败熔断', () => {
+test('同类失败累加到阈值后 checkCall 熔断：换参先给一次探测，再换参一律硬拦', () => {
     const guard = createToolFailureGuard();
     // 每次换 oldString：循环桶各自独立，只有失败桶在累加（现有能力，不能被合并掉）
     for (let i = 0; i < MAX - 1; i += 1) {
@@ -89,12 +90,42 @@ test('同类失败累加到阈值后 checkCall 命中失败熔断', () => {
     }
     assert.equal(guard.checkCall('edit_file', {path: 'a.ts', oldString: 'x9'}, 's1'), null);
     guard.recordCall('edit_file', {path: 'a.ts', oldString: 'x9'}, null, new Error(EDIT_ERR), 's1');
-    const hit = guard.checkCall('edit_file', {path: 'a.ts', oldString: 'x10'}, 's1');
+    // A：参数变了先探测放行一次——硬拦发生在执行前，探测是「改正参数」唯一能被执行到的通道
+    const probe = guard.checkCall('edit_file', {path: 'a.ts', oldString: 'x10'}, 's1');
+    assert.ok(probe);
+    assert.equal(probe.kind, 'failure');
+    assert.equal(probe.probe, true);
+    assert.equal(probe.count, MAX);
+    assert.equal(probe.blockedCount, 0, '探测不计被拦次数');
+    assert.match(String(probe.lastSig), /oldstring/);
+    // 探测仍失败 → 额度用完，之后同 scope 换什么参数都硬拦
+    guard.recordCall('edit_file', {path: 'a.ts', oldString: 'x10'}, null, new Error(EDIT_ERR), 's1');
+    const hit = guard.checkCall('edit_file', {path: 'a.ts', oldString: 'x11'}, 's1');
     assert.ok(hit);
-    assert.equal(hit.kind, 'failure');
-    assert.equal(hit.count, MAX);
+    assert.equal(hit.probe, undefined);
     assert.equal(hit.blockedCount, 1);
-    assert.match(String(hit.lastSig), /oldstring/);
+});
+
+test('同参数失败达阈值直接硬拦，不消耗换参探测额度', () => {
+    const guard = createToolFailureGuard({maxAttempts: 3});
+    const args = {path: 'a.js', oldString: 'x'};
+    for (let i = 0; i < 3; i += 1) guard.recordCall('edit_file', args, null, new Error(EDIT_ERR), 's1');
+    const hit = guard.checkCall('edit_file', args, 's1');
+    assert.ok(hit);
+    assert.equal(hit.probe, undefined);
+    assert.equal(hit.blockedCount, 1);
+});
+
+test('换参探测放行后成功即清零，后续调用不再被拦', () => {
+    const guard = createToolFailureGuard({maxAttempts: 3});
+    for (let i = 0; i < 3; i += 1) {
+        guard.recordCall('edit_file', {path: 'a.js', oldString: 'x' + i}, null, new Error(EDIT_ERR), 's1');
+    }
+    const probe = guard.checkCall('edit_file', {path: 'a.js', oldString: 'fixed'}, 's1');
+    assert.equal(probe && probe.probe, true);
+    guard.recordCall('edit_file', {path: 'a.js', oldString: 'fixed'}, '写入成功', null, 's1');
+    assert.equal(guard.checkCall('edit_file', {path: 'a.js', oldString: 'fixed'}, 's1'), null);
+    assert.deepEqual(guard.stats(), []);
 });
 
 test('错误类型改变则重新计数', () => {
@@ -119,6 +150,52 @@ test('成功后清零，可重新尝试', () => {
     assert.ok(guard.checkCall('edit_file', {path: 'a.js'}, 's1'));
     guard.recordCall('edit_file', {path: 'a.js'}, '写入成功', null, 's1');
     assert.equal(guard.checkCall('edit_file', {path: 'a.js'}, 's1'), null);
+});
+
+// —— B：参数校验类错误（改参数就能过）——
+
+const ARG_ERR = (endLine) => new Error('endLine（' + endLine + '）不能小于 startLine（2717）');
+
+test('isSelfCorrectableToolError: 参数校验类错误识别（行范围倒置 / 缺必填 / 非 JSON）', () => {
+    assert.equal(isSelfCorrectableToolError(ARG_ERR(1790)), true);
+    assert.equal(isSelfCorrectableToolError('缺少必填参数：oldString（参数名区分大小写）。工具未执行。'), true);
+    assert.equal(isSelfCorrectableToolError('工具调用参数不是合法 JSON，本次「read_file」未执行。'), true);
+    assert.equal(isSelfCorrectableToolError('offset/limit 与 startLine/endLine 不能混用：字符分页用 offset+limit'), true);
+    assert.equal(isSelfCorrectableToolError(EDIT_ERR), false, 'oldString 未找到是同一堵墙，照常记账');
+    assert.equal(isSelfCorrectableToolError('路径不在工作区内'), false);
+});
+
+test('参数校验类错误不计入失败熔断：改正参数后照常执行', () => {
+    const guard = createToolFailureGuard({maxAttempts: 3});
+    for (let i = 0; i < 2; i += 1) {
+        guard.recordCall('read_file', {path: 'a.css', startLine: 2717, endLine: 1800 + i}, null, ARG_ERR(1800 + i), 's1');
+    }
+    assert.deepEqual(guard.stats(), [], '可自纠错误不进失败桶');
+    assert.equal(guard.checkCall('read_file', {path: 'a.css', startLine: 2717, endLine: 2790}, 's1'), null);
+});
+
+test('同一 scope 连续犯参数校验错误到阈值后升级，且改对的调用仍给一次探测放行', () => {
+    const guard = createToolFailureGuard({maxAttempts: 3});
+    for (let i = 0; i < 3; i += 1) {
+        guard.recordCall('read_file', {path: 'a.css', startLine: 2717, endLine: 1800 + i}, null, ARG_ERR(1800 + i), 's1');
+    }
+    const fixed = {path: 'a.css', startLine: 2717, endLine: 2790};
+    const probe = guard.checkCall('read_file', fixed, 's1');
+    assert.ok(probe);
+    assert.equal(probe.probe, true, '第 6 次改对参数必须执行得到，不能直接拦');
+    const block = guard.checkCall('read_file', fixed, 's1');
+    assert.ok(block && !block.probe, '额度已用：同参数再调直接硬拦');
+});
+
+test('环境码失败（DENY）不享受换参探测：换参数绕不过那堵墙', () => {
+    const guard = createToolFailureGuard({maxAttempts: 3});
+    const deny = toolErrorText('DENY', '路径不在工作区内');
+    for (let i = 0; i < 3; i += 1) {
+        guard.recordCall('read_file', {path: 'outside-' + i + '.css'}, deny, null, 's1');
+    }
+    const hit = guard.checkCall('read_file', {path: 'another.css'}, 's1');
+    assert.ok(hit);
+    assert.equal(hit.probe, undefined);
 });
 
 test('自定义阈值与 reset', () => {
@@ -605,11 +682,18 @@ test('toolRepeatResultNotice: 失败态换成失败三件套，非失败态给�
     assert.doesNotMatch(plain.content, /重新构造 oldString/);
 });
 
-test('toolProbeNotice: 说明已放行、下次会停，并给出换策略建议', () => {
+test('toolProbeNotice: 探测文案按类型分（重复调用 / 换参探测）', () => {
     const notice = toolProbeNotice('read_file', 3);
     assert.match(notice.content, /本次已作为探测放行/);
     assert.match(notice.content, /下一次调用将被停止执行/);
     assert.equal(notice.urgent, true);
+
+    const swap = toolProbeNotice('read_file', 5, 'failure');
+    assert.match(swap.label, /换参探测/);
+    assert.match(swap.content, /参数与之前不同/);
+    assert.match(swap.content, /不再放行/);
+    assert.doesNotMatch(swap.content, /相同参数/, '换参探测不能说「同参数重复」');
+    assert.equal(swap.urgent, true);
 });
 
 test('toolFailureNotice: urgent 应用消息 payload，content 是完整强提示', () => {

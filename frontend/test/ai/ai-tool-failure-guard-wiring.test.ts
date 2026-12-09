@@ -51,8 +51,8 @@ test('executeTool 包装层：探测放行分支必须继续执行（不能 retu
     const probeAt = execBlock.indexOf('if (guardHit && guardHit.probe) {');
     assert.ok(probeAt > 0, '必须有探测放行分支');
     const probeBlock = execBlock.slice(probeAt, execBlock.indexOf('const hookCtx', probeAt));
-    assert.match(probeBlock, /deliverAgentNotice\(ctx\.session, toolProbeNotice\(name, guardHit\.count\)\)/,
-        '探测要投提示');
+    assert.match(probeBlock, /deliverAgentNotice\(ctx\.session, toolProbeNotice\(name, guardHit\.count(?:, guardHit\.kind)?\)\)/,
+        '探测要投提示（换参探测要带 kind，文案才不会是「同参数重复」）');
     assert.doesNotMatch(probeBlock, /return/, '探测绝不能 return——否则结果层永远学不到「世界变了」');
     assert.ok(execBlock.indexOf('await executeToolInner(name, args, ctx)') > probeAt,
         '探测之后必须继续走到执行体');

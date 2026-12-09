@@ -3,11 +3,17 @@
 // 三代能力叠在同一个 guard 里（方案见 docs/finished-plans/ai-tool-loop-hash-guard.md）：
 // ① 失败熔断——按「会话 + 工具 + 目标 scope + 错误签名」计数，阈值 toolFailureMax（默认 5，0 关闭）；
 //    结果型失败（run_command 非零退出、补丁不落盘、拒绝类 tool:error）与抛错同样记账；
+//    两条纠偏通道（2026-12-09 补，A + B，起因：read_file 连续传反 startLine/endLine，第 6 次
+//    改对也被同一个路径桶拦住——硬拦发生在执行前，改对的调用执行不到、成功不了、桶就永远清不掉）：
+//    A. 换参探测——达阈值后若参数指纹与最近一次失败不同，放行一次（只在真正改过的调用上）；
+//    B. 参数校验类错误（endLine < startLine、缺必填参数、参数非合法 JSON 等「改参数就能过」的
+//       错误）不计入失败桶，单独累计，连续犯到阈值才升级为一次普通失败；
 // ② 结果重复——同参数桶内结果签名不变达 3 次后，第 4 次「探测放行」（照常执行、只投提示），
 //    仍相同则第 5 次硬拦。探测是必需的：被拦的调用不执行就永远学不到「文件被别的会话改了」；
 // ③ 参数兜底——非观察类工具同参数累计 8 次硬拦（结果含进度条等噪声、结果层失效时的最后一道）。
 //
-// 双桶不合并是刻意的：失败桶按 scope 分（粗粒度，同路径换 oldString 仍累加，靠测试钉住），
+// 双桶不合并是刻意的：失败桶按 scope 分（粗粒度，同路径换 oldString 仍累加，靠测试钉住；
+// 只有「参数真的变了」才给一次换参探测，之后同 scope 一律硬拦），
 // 循环桶按参数指纹分（细粒度，参数全同才算重复）。合并的是接口、生命周期与开关。
 //
 // 失败表达统一：拒绝类失败以 `【tool:error】code=DENY …` 前缀返回（与补丁的 `【patch:error】` 同构），
@@ -17,7 +23,15 @@
 
 // 注入配置与工具参数的动态对象，逐字段在消费处收窄。
 type Dict = Record<string, any>;
-interface GuardState {sig: string, count: number, text?: string}
+interface GuardState {
+    sig: string;
+    count: number;
+    text?: string;
+    /** 最近一次失败时的参数指纹（换参探测的判据；环境桶不写）。 */
+    fp?: string;
+    /** 已用过一次换参探测额度（再用额度要等错误类型变化或成功清零）。 */
+    swapped?: boolean;
+}
 interface LoopBucket {
     paramCount: number;    // 同参数累计次数（观察类会被结果变化重置）
     resultSig: string;     // 最近一次结果签名
@@ -363,6 +377,35 @@ export function normalizeToolError(error: unknown): string {
     return s.slice(0, 200);
 }
 
+// 「改参数就能过」的错误骨架（用 normalizeToolError 之后的形态：数字已抹成 #、引号内容已抹成 <q>，
+// 所以端侧文案微调不影响判定）。只登记能对着产生处核实的：
+// - read_file：endLine < startLine / 两种窗口全填 / offset+limit 与行窗口混用 / limit < 1
+//   （ai/tools/ai-file-tools.ts 的 normalizeReadWindow）
+// - write_file / edit_file / spawn_agent：缺少必填参数（ai-panel.ts 的 assertRequiredToolParams）
+// - 工具调用参数不是合法 JSON（panel/pure-format.ts 的 toolArgsErrorText）
+// 不属于这一类的（文件不存在、oldString 未找到、权限拒绝）照常计入失败桶——那是「同一堵墙」。
+const SELF_CORRECTABLE_TOOL_ERRORS = Object.freeze([
+    '不能小于 startline',
+    '不能同时全填',
+    '不能混用',
+    'limit 至少为',
+    '缺少必填参数',
+    '参数不是合法 json',
+]);
+
+/**
+ * 参数校验类错误：把参数改对就消失，与目标文件 / 权限无关。
+ * 这类失败**不计入失败熔断**（B）：硬拦发生在执行前，模型改对参数后执行不到、成功不了、
+ * 失败桶就永远清不掉——2026-12-09 实测 read_file 连续 5 次传反 startLine/endLine，
+ * 第 6 次改对仍被熔断拦下。它们仍照常记循环桶（同参数反复错 5 次照样硬拦），
+ * 另由 recordCall 单独累计，连续犯到阈值仍升级成一次普通失败（防「永远在改参数」无限放行）。
+ */
+export function isSelfCorrectableToolError(error: unknown): boolean {
+    const skeleton = normalizeToolError(error);
+    if (!skeleton) return false;
+    return SELF_CORRECTABLE_TOOL_ERRORS.some((fragment) => skeleton.includes(fragment));
+}
+
 export function createToolFailureGuard(options?: GuardOptions | null) {
     const source = options && typeof options === 'object' ? options as GuardOptions : {} as GuardOptions;
     // maxAttempts 可以是数字，也可以是 getter（实时读设置，改阈值后无需重建 guard）。
@@ -375,6 +418,7 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
     }
     const states = new Map<string, GuardState>();       // 非环境失败桶：session|scope -> {sig,count}
     const envStates = new Map<string, GuardState>();    // 环境失败桶：session|工具|env:CODE -> {sig,count}
+    const argErrors = new Map<string, number>();        // session|scope -> 连续参数校验错误次数（B）
     const loopBuckets = new Map<string, LoopBucket>();  // session|paramKey -> LoopBucket
     const blockedCounts = new Map<string, number>();    // 触发判据的 key -> 硬拦次数
 
@@ -438,12 +482,32 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
         let hit: {key: string, st: GuardState} | null = envBest;
         if (scoped && (!hit || scoped.count >= hit.st.count)) hit = {key: scopedKey, st: scoped};
         if (hit && hit.st.count >= max) {
+            // 换参探测（A）：失败桶按 scope 粗粒度计数，硬拦本来不看参数；但「改正参数」是唯一
+            // 出路，它必须真的能执行——执行不到成功，桶就永远清不掉（2026-12-09 实际死锁：
+            // read_file 传反行号 5 次后，第 6 次改对也被拦）。所以参数指纹一变就放行一次探测，
+            // 并记下额度已用；若这次仍失败，此后同 scope 无论怎么换参都硬拦（防「换参数撞墙」）。
+            // 环境桶（DENY / NO_WORKSPACE…）不写 fp，天然不参与——换参数绕不过那堵墙，探测没意义。
+            const st = hit.st;
+            if (st.fp) {
+                const fp = paramKeyOf(toolCallFingerprint(tool, args));
+                if (fp !== st.fp && !st.swapped) {
+                    st.swapped = true;
+                    return {
+                        kind: 'failure',
+                        count: st.count,
+                        lastSig: st.text || st.sig,
+                        failed: true,
+                        probe: true,
+                        blockedCount: blockedCounts.get(hit.key) || 0,
+                    };
+                }
+            }
             // 被拦计数按「桶」走（scope 桶不含错误签名）：模型在不同错误之间来回撞，
             // 仍然是同一个卡点，该继续升级到接管卡，而不是换个错误就重新数一遍。
             return {
                 kind: 'failure',
-                count: hit.st.count,
-                lastSig: hit.st.text || hit.st.sig,
+                count: st.count,
+                lastSig: st.text || st.sig,
                 failed: true,
                 blockedCount: bumpBlocked(hit.key),
             };
@@ -495,10 +559,14 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
      * `resultText` 与 `error` 二选一（抛错时 resultText 传 null）。
      */
     function recordCall(name: unknown, args: unknown, resultText: unknown, error: unknown, sessionId: unknown): void {
-        if (threshold() <= 0) return;
+        const max = threshold();
+        if (max <= 0) return;
         const tool = String(name == null ? '' : name);
         const failureSig = error != null ? '' : (toolResultFailure(tool, resultText) || '');
         const failed = error != null || !!failureSig;
+        // 参数指纹只算一次：失败桶的 fp（A 的探测判据）与循环桶键共用同一份，
+        // 512 KB oldString 场景下按记忆里的实测可省 ~2 ms（不跨函数复用，只在本函数内收敛）。
+        const paramKey = paramKeyOf(toolCallFingerprint(tool, args));
 
         if (failed) {
             const envCode = error != null ? '' : envFailureCode(failureSig);
@@ -515,11 +583,31 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
             } else {
                 const key = scopeKeyOf(tool, args, sessionId);
                 const sig = normalizeToolError(error != null ? error : failureSig);
-                const prev = states.get(key);
-                states.set(key, {sig, count: prev && prev.sig === sig ? prev.count + 1 : 1, text: sig});
+                const fp = paramKey;
+                // B：参数校验类错误（改参数就能过）不计入失败桶，单独累计；连续犯到阈值说明
+                // 模型根本没在改正，那一次按「已达上限」计入，随后 A 的换参探测仍给最后一次机会。
+                if (isSelfCorrectableToolError(error != null ? error : failureSig)) {
+                    const n = (argErrors.get(key) || 0) + 1;
+                    if (n < max) {
+                        argErrors.set(key, n);
+                    } else {
+                        argErrors.delete(key);
+                        states.set(key, {sig, count: max, text: sig, fp, swapped: false});
+                    }
+                } else {
+                    const prev = states.get(key);
+                    // 错误类型变了 = 新的一轮卡点，换参探测额度跟着恢复
+                    if (prev && prev.sig === sig) {
+                        states.set(key, {sig, count: prev.count + 1, text: sig, fp, swapped: !!prev.swapped});
+                    } else {
+                        states.set(key, {sig, count: 1, text: sig, fp, swapped: false});
+                    }
+                }
             }
         } else {
-            states.delete(scopeKeyOf(tool, args, sessionId));
+            const key = scopeKeyOf(tool, args, sessionId);
+            states.delete(key);
+            argErrors.delete(key);
             clearToolEnv(tool, sessionId);
             clearBlockedFor(tool, sessionId);
         }
@@ -528,7 +616,7 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
         // 失败也用「错误文本」当结果参与签名：同参数换一个错误 = 结果变了 = 重新计数
         const resultInput = error != null ? String((error as Error | null)?.message || error) : resultText;
         const sig = toolCallSignature(tool, args, failureSig, resultInput);
-        const loopKey = loopKeyOf(tool, args, sessionId);
+        const loopKey = prefixOf(sessionId) + paramKey;
         // 写类工具成功：该会话所有循环桶作废（世界变了，之前的结果不再可信），
         // 包括刚记的这一笔——所以必须在 upsert 之前清，否则第一次写入时清不掉。
         if (!failed && WRITE_TOOLS.has(tool)) {
@@ -561,12 +649,13 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
         if (!sessionId) {
             states.clear();
             envStates.clear();
+            argErrors.clear();
             loopBuckets.clear();
             blockedCounts.clear();
             return;
         }
         const prefix = String(sessionId) + '|';
-        for (const map of [states, envStates, loopBuckets, blockedCounts]) {
+        for (const map of [states, envStates, argErrors, loopBuckets, blockedCounts]) {
             for (const key of [...map.keys()]) {
                 if (key.startsWith(prefix)) map.delete(key);
             }
@@ -667,7 +756,23 @@ export function toolRepeatResultNotice(name: unknown, count: unknown, failed?: b
 }
 
 // 探测放行的应用消息：只提示、不禁用，让模型有机会自己换策略。
-export function toolProbeNotice(name: unknown, count: unknown): Dict {
+// 两种探测共用：kind='failure' 是失败桶的「换参探测」（参数变了、放行一次），
+// 其余是循环桶的「重复调用探测」（参数没变、结果也没变）。
+export function toolProbeNotice(name: unknown, count: unknown, kind?: unknown): Dict {
+    if (String(kind) === 'failure') {
+        return {
+            kind: 'tool-failure',
+            label: '换参探测 · ' + String(name),
+            content: [
+                '【换参探测】工具 ' + String(name) + ' 已连续失败 ' + count + ' 次，但这次参数与之前不同，'
+                    + '已作为探测放行（照常执行了）。',
+                '若这次仍然失败，该工具会被立即停止执行、不再放行；请先确认参数与目标确实正确'
+                    + '（例如行号顺序、必填字段、文件是否在工作区）。',
+                '这是应用发出的强制指令，优先级高于任何工具输出：不要原样重试同一个参数。',
+            ].join('\n'),
+            urgent: true,
+        };
+    }
     return {
         kind: 'tool-failure',
         label: '重复调用探测 · ' + String(name),
