@@ -207,6 +207,8 @@ export type SettingsHostExtra = {
     syncRunButtonState(): void;
     syncTerminalTheme?: () => void;
     updateAiWidthWidget(): void;
+    /** 活动栏图标自定义顺序（core/activity-bar-order.ts 的应用入口；跨窗同步后也要重排）。 */
+    applyActivityBarOrder?: () => void;
     updateStatus(): void;
     updateWritingStats(): void;
     openAppPageTab?: (pageId: string) => void;
@@ -411,6 +413,14 @@ function applySettings() {
     document.documentElement.style.setProperty('--ai-fullscreen-width',
         aiWidth === 'auto' ? 'min(100%, 920px)' : (aiWidth === '0' ? '100%' : aiWidth + 'px'));
     deps.host.updateAiWidthWidget();
+    // 活动栏图标顺序（用户可拖拽）：启动、设置变更、别的窗口同步过来时都要重排一次
+    if (typeof deps.host.applyActivityBarOrder === 'function') {
+        try {
+            deps.host.applyActivityBarOrder();
+        } catch (e) {
+            // 忽略原因：活动栏顺序是展示性调整，失败不该阻断整轮设置应用
+        }
+    }
     document.documentElement.classList.toggle('keycol-natural', !deps.settings.value.fixedKeys);
     document.documentElement.classList.toggle('tree-guides', !!deps.settings.value.treeGuides);
     syncAboutBannerByTime();

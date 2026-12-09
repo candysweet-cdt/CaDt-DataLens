@@ -48,6 +48,10 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         closeAction: 'ask',
         sidebarMode: 'tree',
         sidebarView: 'files',
+        // 活动栏图标自定义顺序（core/activity-bar-order.ts）：空数组 = 内置顺序。
+        // 只存 id，新增 / 隐藏的按钮在归一化时自动补齐或忽略。
+        activityBarTop: [],
+        activityBarBottom: [],
         showSidebar: false,
         csvTableMigrated: false,
         keyWidth: 160,
@@ -90,10 +94,11 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         runConfigs: {},
         runProfiles: [],
         runActiveProfile: '',
-        // 窗口模式（'single' | 'multi'）：关闭时是多工作区，下次启动就恢复成多工作区。
+        // 窗口模式（'single' | 'multi'）：默认多工作区（作者裁定）；关闭时是单工作区，
+        // 下次启动就恢复成单工作区。
         // 窗口自身形态（进 PER_WINDOW_LAYOUT_KEYS，不跨窗同步）；命令行 --harness 仍优先
         // （显式指定的形态不该被上次的记忆覆盖）。
-        windowMode: 'single',
+        windowMode: 'multi',
         runConfirmSeen: [],
         mavenFlags: {}, // Maven 工具窗口执行开关（离线 / 跳过测试 / 更新快照 / 精简进度）
         treeExpandDefault: 'expand',
