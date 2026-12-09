@@ -19,7 +19,7 @@ import type {AIPanelChipBindingsDeps} from '../panel/ai-panel-chip-bindings.ts';
 import {createAIPanelPopoverBindings} from '../panel/ai-panel-popover-bindings.ts';
 import type {AIPanelPopoverBindingsDeps} from '../panel/ai-panel-popover-bindings.ts';
 import {createAITranscriptBindings} from '../chat/ai-transcript-bindings.ts';
-import {normalizeFloatMode} from '../panel/pure-misc.ts';
+import {decideSqueeze, normalizeFloatMode, SQUEEZE_MIN_WIDTH} from '../panel/pure-misc.ts';
 import {aiClamp} from '../core/ai-constants.ts';
 
 /** 消息区绑定（滚动跟随 / 手势 / 长高补底都在模块里，这里只给能力）。 */
@@ -44,6 +44,17 @@ export type PanelResizePort = {
     move: (event: any) => void;
     end: (event: any) => void;
     onWindowResize: () => void;
+};
+
+/**
+ * 编辑区收起 / 展开的跨域能力（squeeze 收起编辑区那一侧要落 manual 记账）。
+ *
+ * tier 分层：editor 域是 tier 2、ai 域是 tier 3，ai 不能反向 import editor-collapse，
+ * 所以只声明能力形状，真身由组合根（main.ts 的 editorCollapse）经 ai-panel-deps 注入。
+ */
+export type PanelEditorCollapsePort = {
+    collapse: (next: boolean) => void;
+    isCollapsed: () => boolean;
 };
 
 /**
@@ -92,6 +103,8 @@ export type PanelPorts = {
     transcript: PanelTranscriptPort;
     /** 可编辑元素的右键菜单（撤销/重做/剪贴…）。 */
     showAIEditMenu: (event: any, target: any) => void;
+    /** 编辑区收起/展开（squeeze 收起编辑区记 manual；tier 分层由组合根注入）。 */
+    editorCollapse: PanelEditorCollapsePort;
     /**
      * 窗口形态与几何（B15 迁入的函数体）：可变 let 一律 getter/setter（宿主仍持有，工厂不存副本）。
      * 成员按宿主能力成组，与 B5 的 settings 端口同口径（顶层只算一个键）。
@@ -318,18 +331,110 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
         geom.flash('AI 面板已移到' + (panelSide() === 'left' ? '左侧' : '右侧'));
     }
 
+    // ---------- 停靠分栏连续挤压收起（方案 docs/finished-plans/ai-panel-squeeze-collapse.md） ----------
+    // 稳定态永远是 [280, 60% 视口]；挤压段只存在于手势进行中：宽度压过 280 时面板挂
+    // .ai-squeezing 把内容锁宽 280 裁剪（容器变窄、内容不重排 → min-width 防变形的语义不变），
+    // 松手时按滞回判定落账：越过收起点就收起该侧，没越过就回弹到稳定区间。
+    // 收起的落账一律走既有路径（面板关闭 / setEditorCollapsed manual），不另造状态。
+
+    /** 分割线手柄的兜底宽度（--sp-2，取不到实测值时用）。 */
+    const SQUEEZE_HANDLE_FALLBACK = 8;
+
+    function softMaxWidth(): number {
+        return Math.max(640, Math.round(ports.window.innerWidth * 0.6));
+    }
+
+    /** 停靠容器实测宽度（#top-row：面板 + 手柄 + 编辑区），编辑区剩余宽由它反推。 */
+    function dockContainerWidth(): number {
+        const box = geom.dockParent;
+        return Math.max(SQUEEZE_MIN_WIDTH, Math.round((box && box.clientWidth) || ports.window.innerWidth));
+    }
+
+    /** 面板收起（停靠 + 本窗口非浮窗）→ 手柄保留为可拖回/点击展开的竖条。 */
+    function syncRail(): void {
+        const box = geom.dockParent;
+        if (!box) return;
+        const collapsed = geom.mode() === 'dock' && !ports.windowCtl.floatWindow() && panel.classList.contains('hidden');
+        box.classList.toggle('ai-squeeze-rail', collapsed);
+    }
+
+    /** 编辑区当前实测宽度（扣掉面板外边距 / 手柄占位，比容器宽反推准）。
+     *  editorEl 在 startResize 时缓存进 drag（不在每次 move 里 querySelector）；
+     *  display:none 会量出 0——那不是「编辑区被挤没了」而是「编辑区不可见」，必须走反推兜底
+     *  （反推值 > 收起阈值 → 不会误判成该收编辑区）。 */
+    function editorPaneWidth(width: number, drag: any): number {
+        const editorEl = drag.editorEl;
+        if (editorEl && editorEl.getBoundingClientRect) {
+            const measured = Math.round(editorEl.getBoundingClientRect().width);
+            if (measured > 0) return measured;
+        }
+        return Math.max(0, drag.containerWidth - width - drag.handleWidth);
+    }
+
+    /** 恢复收起的该侧：AI 侧按最小宽度展开，编辑区侧按记忆宽度展开。 */
+    function restoreCollapsedSide(kind: string): void {
+        if (kind === 'ai') {
+            geom.openPanel(true);
+            if (geom.dockParent) geom.dockParent.classList.remove('ai-squeeze-rail');
+            panel.style.width = SQUEEZE_MIN_WIDTH + 'px';
+        } else {
+            ports.editorCollapse.collapse(false);
+            const restore = aiClamp(Number(geom.settings.aiPanelWidth) || SQUEEZE_MIN_WIDTH, SQUEEZE_MIN_WIDTH, softMaxWidth());
+            panel.style.width = restore + 'px';
+        }
+        geom.onLayout();
+        geom.refreshRail();
+    }
+
     function startResize(e: any, dir: string): void {
         if (ports.windowCtl.floatWindow() || geom.mode() !== 'dock') return;
         if (dir !== 'l' && !(dir === 'r' && panelSide() === 'left')) return;
         if (geom.dockParent && geom.dockParent.classList.contains('ai-dock-fill')) return;
+        // 收起态的竖条：按下时**只做「预开」**——面板以 0 宽、锁宽裁剪的状态挂好（视觉上看不见，
+        // 但 open 那串同步重活已经做完），拖动时只更新宽度，不会在第一次 move 才卡一下。
+        // 真正展开仍是：① 未位移松手 = 点击 → 展开到最小 / 记忆宽度；② 朝展开侧拖 → 跟手长出来。
+        const restore = !geom.isOpen() ? 'ai' : (ports.editorCollapse.isCollapsed() ? 'editor' : '');
+        let prestored = false;
         const rect = panel.getBoundingClientRect();
+        let startWidth = restore ? 0 : rect.width;
+        if (restore === 'ai' && (geom.workspaceContext() || {}).activeFile) {
+            // 无打开文件时展开会进 ai-dock-fill（占满、无分栏），不预开，留给松手点击
+            geom.openPanel(true);
+            panel.classList.add('ai-squeezing');
+            panel.style.width = '0px';
+            prestored = true;
+        } else if (restore === 'editor') {
+            // 编辑区预开：容器先回来、面板暂占满（编辑区 0 宽），拖动时按指针把面板压窄
+            ports.editorCollapse.collapse(false);
+            const memory = aiClamp(Number(geom.settings.aiPanelWidth) || SQUEEZE_MIN_WIDTH, SQUEEZE_MIN_WIDTH, softMaxWidth());
+            const maxWidth = Math.max(memory, dockContainerWidth() - Math.max(1, Math.round((e.currentTarget && e.currentTarget.offsetWidth) || SQUEEZE_HANDLE_FALLBACK)) - 24);
+            panel.style.width = maxWidth + 'px';
+            startWidth = maxWidth;
+            prestored = true;
+        }
+        if (prestored) geom.onLayout();
+        const target = e.currentTarget;
         geom.drag.set({
             kind: 'resize',
             pointerId: e.pointerId,
             startX: e.clientX,
-            startWidth: rect.width,
+            // 收起态的宽度没有意义（0 或占满），恢复时再按实测重设基准
+            startWidth,
+            // 挤压段需要：容器宽反推编辑区剩余宽、手柄宽让出竖条位置、编辑区元素实测缓存
+            containerWidth: dockContainerWidth(),
+            handleWidth: Math.max(1, Math.round((target && target.offsetWidth) || SQUEEZE_HANDLE_FALLBACK)),
+            editorEl: geom.dockParent ? geom.dockParent.querySelector('#main-pane') : null,
+            // 本手势内已进入的收起候选（'' / 'ai' / 'editor'），滞回判定要接着上一次的值
+            squeeze: '',
+            collapse: false,
+            restore,
+            prestored,
+            // 编辑区渐进展开的记忆宽度上限（面板宽度不低于它 = 编辑区不超过记忆大小）
+            editorFloor: restore === 'editor'
+                ? aiClamp(Number(geom.settings.aiPanelWidth) || SQUEEZE_MIN_WIDTH, SQUEEZE_MIN_WIDTH, softMaxWidth())
+                : 0,
+            moved: false,
         });
-        const target = e.currentTarget;
         if (target && target.setPointerCapture) {
             try { target.setPointerCapture(e.pointerId); } catch (err) {}
         }
@@ -339,28 +444,136 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
         e.stopPropagation();
     }
 
+    /** 手势首段：收起态等方向越过阈值再提交；提交后走常规 resize（重活已在按下时做完）。 */
+    function beginRestoredGesture(e: any, drag: any): boolean {
+        if (!drag.restore) return true;
+        const delta = e.clientX - drag.startX;
+        if (Math.abs(delta) < 1) return false; // 只是抖动
+        if (drag.restore === 'ai') {
+            // 展开 AI = 面板变宽：面板在左向右拖、在右向左拖
+            const widening = panelSide() === 'left' ? delta > 0 : delta < 0;
+            if (!widening) {
+                drag.moved = true; // 推反方向算「拖过」，松手不按点击展开
+                return false;
+            }
+            if (!drag.prestored) {
+                // 无打开文件（未预开）：展开会变占满态，拖拽语义不存在
+                drag.moved = true;
+                return false;
+            }
+            if (geom.dockParent) geom.dockParent.classList.remove('ai-squeeze-rail');
+            drag.restore = '';
+            drag.moved = true;
+            return true;
+        }
+        // 展开编辑区 = 面板变窄：面板在右向右拖、在左向左拖（与 AI 侧正好相反）
+        const editorWidening = panelSide() === 'left' ? delta < 0 : delta > 0;
+        if (!editorWidening) {
+            drag.moved = true; // 同上：推反方向也算拖过，松手不按点击展开
+            return false;
+        }
+        drag.restore = '';
+        drag.moved = true;
+        return true;
+    }
+
     function moveResize(e: any): void {
         const drag = geom.drag.get();
         if (!drag || drag.kind !== 'resize') return;
+        if (!beginRestoredGesture(e, drag)) return;
+        // 恢复后可能落进 ai-dock-fill（面板关闭 + 无打开文件：openPanel 会把面板重新占满）：
+        // 占满态没有分栏，内联宽度会被 width:auto !important 压掉——不再跟手。
+        if (drag.moved && geom.dockParent && geom.dockParent.classList.contains('ai-dock-fill')) return;
         // 面板在右：向左拖变宽（-dx）；面板在左：向右拖变宽（+dx）。
-        // 上限不写死：大屏分屏用 AI 面板常要拖到半屏宽（此前硬顶 640px 被卡）——
-        // 给视口 60%，至少 640 保底小窗体验。
+        // 手势内分段放宽：AI 侧可压到 0，编辑区侧可长到容器满宽（留出竖条宽）；
+        // 稳定区间的上下限由 endResize 回弹落账，这里只管跟手。
         const delta = e.clientX - drag.startX;
-        const maxWidth = Math.max(640, Math.round(ports.window.innerWidth * 0.6));
-        const width = panelSide() === 'left'
-            ? aiClamp(drag.startWidth + delta, 280, maxWidth)
-            : aiClamp(drag.startWidth - delta, 280, maxWidth);
+        const raw = panelSide() === 'left' ? drag.startWidth + delta : drag.startWidth - delta;
+        // 上限 = 容器宽 − 手柄占位 − 面板左右外边距（约 16px），再留一点余量防止顶出容器；
+        // 编辑区被挤到 0 之前就会命中收起阈值，这个上限只是兜底。
+        const hardMax = Math.max(SQUEEZE_MIN_WIDTH, drag.containerWidth - drag.handleWidth - 24);
+        let width = Math.max(0, Math.min(raw, hardMax));
+        // 编辑区恢复段：面板宽度不低于记忆宽度（编辑区不超过记忆大小），到点即解锁、继续常规调宽
+        if (drag.editorFloor) {
+            if (width <= drag.editorFloor) {
+                width = drag.editorFloor;
+                drag.editorFloor = 0;
+            }
+        }
+        // 一帧内挂上锁宽类：错过这帧，容器查询会在 100~200px 区间重排数帧（方案 §10 风险 2）
+        panel.classList.toggle('ai-squeezing', width < SQUEEZE_MIN_WIDTH);
         panel.style.width = width + 'px';
+        const editorWidth = editorPaneWidth(width, drag);
+        // 编辑区侧同样「容器变窄、内容锁宽裁剪」：内容不跟着重排（否则窄到几十像素时
+        // Markdown 会逐字换行、表格塌成一条），由 #main-pane 的 overflow:clip 裁掉露出部分。
+        if (drag.editorEl) drag.editorEl.classList.toggle('ai-editor-squeezing', editorWidth > 0 && editorWidth < SQUEEZE_MIN_WIDTH);
+        const decision = decideSqueeze({active: drag.squeeze, width, editorWidth});
+        drag.squeeze = decision.active;
+        drag.collapse = decision.collapse;
+        // 位移超过 2px 才算「真的拖了」：竖条点击（无位移）在 endResize 里据此跳过落账
+        if (Math.abs(delta) > 2) drag.moved = true;
     }
 
-    function endResize(): void {
+    function endResize(e?: any): void {
         const drag = geom.drag.get();
         if (!drag) return;
         if (drag.kind === 'resize') {
-            geom.settings.aiPanelWidth = aiClamp(panel.offsetWidth, 280, Math.max(640, Math.round(ports.window.innerWidth * 0.6)));
-            geom.saveSettings();
-            geom.onLayout();
-            geom.refreshRail(); // 拖宽后按新宽度刷新滑轨显隐
+            panel.classList.remove('ai-squeezing');
+            if (drag.editorEl) drag.editorEl.classList.remove('ai-editor-squeezing');
+            // pointercancel（系统抢走指针 / 触控被打断）：一律走回弹，不落账收起
+            const cancelled = !!(e && e.type === 'pointercancel');
+            // 收起态手势：没提交展开就说明是「点击」或「推反了」。
+            // 预开过的直接给宽度（重活已在按下时做完，这里零延迟）；
+            // 未预开的（无打开文件的 AI 侧）走统一恢复路径。
+            if (drag.restore) {
+                if (!cancelled && !drag.moved) {
+                    if (drag.prestored) {
+                        panel.style.width = (drag.restore === 'ai' ? SQUEEZE_MIN_WIDTH : (drag.editorFloor || SQUEEZE_MIN_WIDTH)) + 'px';
+                        geom.onLayout();
+                        geom.refreshRail();
+                    } else if (drag.restore === 'ai' && !geom.isOpen()) {
+                        restoreCollapsedSide('ai');
+                    } else if (drag.restore === 'editor' && ports.editorCollapse.isCollapsed()) {
+                        restoreCollapsedSide('editor');
+                    }
+                } else if (drag.prestored) {
+                    // 预开过但没真正展开（推反方向 / 取消）：退回原收起态，不留 0 宽面板
+                    panel.style.width = '';
+                    if (drag.restore === 'ai') {
+                        if (geom.dockParent) geom.dockParent.classList.add('ai-squeeze-rail');
+                        ports.windowCtl.open(false);
+                    } else {
+                        ports.editorCollapse.collapse(true);
+                    }
+                    geom.onLayout();
+                    geom.refreshRail();
+                }
+            } else if (!cancelled && drag.collapse && drag.squeeze === 'ai') {
+                // 挤压收起 AI 面板：走既有关闭路径。面板一关，editor-collapse 的 observer 会把
+                // 正收着的编辑区还原（「总有一块可见」的既有兜底，不绕过）。
+                // aiPanelWidth 保持原值不动：按钮重开回旧宽度，竖条拖回从最小宽度起。
+                panel.style.width = '';
+                if (geom.dockParent) geom.dockParent.classList.add('ai-squeeze-rail');
+                ports.windowCtl.open(false);
+                geom.onLayout();
+                geom.refreshRail();
+            } else if (!cancelled && drag.collapse && drag.squeeze === 'editor') {
+                // 挤压收起编辑区：必须记 manual（回合结束的自动还原只认 auto，不会把用户收的顶开）
+                panel.style.width = '';
+                ports.editorCollapse.collapse(true);
+                geom.onLayout();
+            } else {
+                // 没越过收起点：回弹到稳定区间并落账（挤压段不留任何残留）
+                const width = aiClamp(panel.offsetWidth, SQUEEZE_MIN_WIDTH, softMaxWidth());
+                // 防御：面板不可见时 offsetWidth 为 0，不能把 0 / 极端值写进宽度偏好
+                if (width > 0) {
+                    panel.style.width = width + 'px';
+                    geom.settings.aiPanelWidth = width;
+                    geom.saveSettings();
+                }
+                geom.onLayout();
+                geom.refreshRail(); // 拖宽后按新宽度刷新滑轨显隐
+            }
         }
         geom.drag.set(null);
         geom.cursor(null);
@@ -368,6 +581,13 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
     }
 
     function onWindowResize(): void {
+        // 拖拽手势进行中不重排：applyMode 会重置面板宽度，而 drag.collapse / squeeze 还是
+        // 上一帧的陈值——按陈值松手会误收。手势优先，窗口 resize 等松手后再由下一次触发消化。
+        const activeDrag = geom.drag.get();
+        if (activeDrag && activeDrag.kind === 'resize') {
+            geom.refreshRail();
+            return;
+        }
         if (!geom.isOpen()) return;
         if (geom.mode() === 'dock' && !ports.windowCtl.floatWindow()) applyMode('dock', false);
         else geom.refreshRail(); // fullscreen 宽度随窗口变，dock 分支由 applyMode 内部刷新
@@ -439,6 +659,7 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
         chrome.bind();
         chip.bind();
         popover.bind();
+        syncRail();
 
         if (el.messages) {
             // 消息区事件绑定在 chat/ai-transcript-bindings.ts：点击 / 文件芯片 / 右键 /
@@ -473,6 +694,12 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
             e.preventDefault();
         });
         if (el.scrollBtn) el.scrollBtn.addEventListener('click', () => ports.transcript.scrollToBottom(true));
+        // 竖条标记（ai-squeeze-rail）：停靠分屏里面板一收起（挤压收起 / 按钮收起 / 命令收起）
+        // 就把手柄保留为边缘竖条；面板打开、切全屏、开浮窗（本窗口面板隐藏但那里才是 AI）
+        // 都要摘掉。观察器一次兜住所有开关路径——不靠各调用点各记一次。
+        if (typeof MutationObserver !== 'undefined') {
+            new MutationObserver(() => syncRail()).observe(panel, {attributes: true, attributeFilter: ['class']});
+        }
         geom.dockParent?.querySelector('#ai-dock-resize')?.addEventListener('pointerdown', (e: PointerEvent) => {
             resizePort.start(e, panelSide() === 'left' ? 'r' : 'l');
         });

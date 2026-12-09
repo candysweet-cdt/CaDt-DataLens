@@ -97,6 +97,45 @@ export function normalizeFloatMode(value: any): string {
     return value === 'fullscreen' ? 'fullscreen' : 'dock';
 }
 
+// ---------- 停靠分栏「连续挤压收起」的阈值与判定（方案 docs/finished-plans/ai-panel-squeeze-collapse.md） ----------
+// 稳定态永远是 [SQUEEZE_MIN_WIDTH, 60% 视口]；280 之下只存在于手势进行中的挤压段，
+// 且那段里面板内容锁宽裁剪（.ai-squeezing），不参与重排——min-width 防变形的语义不变。
+export const SQUEEZE_MIN_WIDTH = 280;
+/** AI 面板侧：宽度低于此值松手即收起（收起的「用力拖穿」点）。 */
+export const SQUEEZE_AI_COLLAPSE_PX = 56;
+/** AI 面板侧：已进入收起候选后，拉回超过此值才解除（滞回，防边界抖动）。 */
+export const SQUEEZE_AI_EXPAND_PX = 96;
+/** 编辑区侧：剩余宽度低于此值松手即收起编辑区。 */
+export const SQUEEZE_EDITOR_COLLAPSE_PX = 64;
+/** 编辑区侧：已进入收起候选后，拉回超过此值才解除。 */
+export const SQUEEZE_EDITOR_EXPAND_PX = 104;
+
+/**
+ * 挤压段判定（纯函数，副作用与 DOM 全在 compose/panel-factory.ts）。
+ *
+ * 输入当前手势里上一次的候选（active）与本帧的宽度，带滞回地给出这一刻：
+ * - active：哪一侧进入了「松手就收」的候选（'' / 'ai' / 'editor'）；
+ * - collapse：本帧是否已越过收起点（松手落账用它）。
+ *
+ * 两侧互斥由宽度本身保证：AI 侧塌缩发生在 width ≤ 56，编辑区侧塌缩发生在
+ * editorWidth ≤ 64（此时 width 已接近容器满宽），不可能同时命中。
+ */
+export function decideSqueeze(state: {active: string; width: number; editorWidth: number}): {active: '' | 'ai' | 'editor'; collapse: boolean} {
+    const width = Math.max(0, Number(state.width) || 0);
+    const editorWidth = Math.max(0, Number(state.editorWidth) || 0);
+    const prev = state.active === 'ai' || state.active === 'editor' ? state.active : '';
+    let active: '' | 'ai' | 'editor' = '';
+    if (width <= SQUEEZE_AI_COLLAPSE_PX) active = 'ai';
+    else if (editorWidth <= SQUEEZE_EDITOR_COLLAPSE_PX) active = 'editor';
+    // 滞回：已经进入候选的一侧，拉回到展开阈值之前保持候选，避免边界上来回抖
+    else if (prev === 'ai' && width < SQUEEZE_AI_EXPAND_PX) active = 'ai';
+    else if (prev === 'editor' && editorWidth < SQUEEZE_EDITOR_EXPAND_PX) active = 'editor';
+    const collapse = active === 'ai'
+        ? width <= SQUEEZE_AI_COLLAPSE_PX
+        : active === 'editor' ? editorWidth <= SQUEEZE_EDITOR_COLLAPSE_PX : false;
+    return {active, collapse};
+}
+
 export function sessionMessageCount(session: any) {
     if (!session) return 0;
     if (session._stub) return Math.max(0, Number(session._msgCount) || 0);

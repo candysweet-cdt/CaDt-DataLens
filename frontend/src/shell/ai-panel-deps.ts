@@ -56,6 +56,8 @@ export interface AIPanelHost {
     pickBrowserElement: any;
     getPanel: any;
     isEditorCollapsed: any;
+    /** 编辑区收起/展开（main.ts 的 editorCollapse.setEditorCollapsed：挤压收起该侧时记 manual）。 */
+    setEditorCollapsed: any;
     /** AI 浏览器首次创建是否切前台（main.ts 的 browserShouldAutoShow：内容区空 + 面板在本会话）。 */
     browserShouldAutoShow: any;
     /** 终端胶囊点击浏览器行：有 doc 切过去 / 无 doc 的后台实例挂成可见标签页。 */
@@ -157,6 +159,14 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
         panel: panelEl,
         dockParent: document.getElementById('top-row'),
         overlayParent: document.getElementById('main-pane'),
+        // 停靠分栏连续挤压收起：收编辑区那一侧要落 manual 记账（tier 分层：editor 域能力
+        // 由组合根注入，ai 域不反向 import editor-collapse）。
+        editorCollapse: {
+            collapse: (next: any) => {
+                if (typeof host.setEditorCollapsed === 'function') host.setEditorCollapsed(!!next, 'manual');
+            },
+            isCollapsed: () => (typeof host.isEditorCollapsed === 'function' ? !!host.isEditorCollapsed() : false),
+        },
         backend: host.backend,
         // 每会话系统提示词缓存（state/ai-prompt-cache-service.ts）：状态有唯一所有者，
         // 面板只调方法。必需项——面板构造时缺它会直接抛错，不退回闭包内自建（两套状态更糟）。

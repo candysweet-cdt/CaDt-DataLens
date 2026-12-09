@@ -104,7 +104,7 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
 }
 .dbg-title {
     color: var(--text);
-    font-family: system-ui, "Microsoft YaHei", sans-serif;
+    font-family: var(--font-sans);
     font-size: var(--fs-12);
     font-weight: 600;
     white-space: nowrap;
@@ -115,7 +115,7 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     background: none;
     color: var(--muted);
     font: inherit;
-    font-family: system-ui, "Microsoft YaHei", sans-serif;
+    font-family: var(--font-sans);
     font-size: var(--fs-11);
     padding: 1px 6px;
     border-radius: var(--r-md);
@@ -598,6 +598,66 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     cursor: ew-resize;
     touch-action: none;
 }
+/* 收起态竖条：手柄中央的三点，提示「这一侧收起了，可拖/点拉回」。 */
+#ai-dock-resize .ai-dock-grip { display: none; position: absolute; inset: 0; place-items: center; pointer-events: none; }
+#ai-dock-resize .ai-dock-grip::before {
+    content: '';
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--muted);
+    box-shadow: 0 -5px 0 var(--muted), 0 5px 0 var(--muted);
+}
+#top-row.ai-squeeze-rail > #ai-dock-resize .ai-dock-grip,
+#top-row.ai-editor-collapsed > #ai-dock-resize .ai-dock-grip { display: grid; }
+#ai-dock-resize:hover .ai-dock-grip::before {
+    background: var(--text);
+    box-shadow: 0 -5px 0 var(--text), 0 5px 0 var(--text);
+}
+/* 收起态命中区：只保留三点小胶囊那一块（居中 44px 高、向两侧扩 ~20px），
+   其余区域既不能拖也不能点——「别的地方不让拖」。 */
+#top-row.ai-squeeze-rail > #ai-dock-resize::before,
+#top-row.ai-editor-collapsed > #ai-dock-resize::before {
+    inset: calc(50% - 22px) -10px;
+    cursor: ew-resize;
+}
+/* 收起态不出现竖直蓝线（app.css 的 hover/active 高亮在这里一律压掉），
+   悬浮反馈只落在三点小胶囊上。 */
+#top-row.ai-squeeze-rail > #ai-dock-resize::after,
+#top-row.ai-editor-collapsed > #ai-dock-resize::after { background: none; }
+/* 收起态轨道：与普通手柄同宽（8px），不再额外加宽 / 加边距——细线、无分隔带。
+   三点以悬浮小胶囊画在靠内侧一点，鼠标移上去只亮胶囊这一小块。 */
+#top-row.ai-squeeze-rail > #ai-dock-resize,
+#top-row.ai-editor-collapsed > #ai-dock-resize {
+    overflow: visible;
+}
+#top-row.ai-squeeze-rail > #ai-dock-resize .ai-dock-grip,
+#top-row.ai-editor-collapsed > #ai-dock-resize .ai-dock-grip {
+    display: grid;
+    inset: 50% auto auto 0;
+    width: 12px;
+    height: 44px;
+    transform: translateY(-50%);
+    border-radius: var(--r-xs);
+    cursor: ew-resize;
+}
+/* 胶囊朝「可见内容」一侧伸出，三点离窗口边缘几像素，避免贴边 */
+#top-row.ai-squeeze-rail:not(.ai-left) > #ai-dock-resize .ai-dock-grip,
+#top-row.ai-editor-collapsed.ai-left > #ai-dock-resize .ai-dock-grip { left: auto; right: 0; }
+#top-row.ai-squeeze-rail > #ai-dock-resize:hover .ai-dock-grip,
+#top-row.ai-editor-collapsed > #ai-dock-resize:hover .ai-dock-grip { background: var(--hover); }
+
+/* 挤压段（手势进行中、宽度压过 280）：容器变窄但内容锁宽 280 裁剪 ——
+   「稳定态永不小于 280、内容不挤压变形」的不变量在挤压段里也保持。
+   必须先放开 ai-dock 自己的 min-width:280（否则内联宽度压不下去），再停用容器查询
+   （否则 @container 会按窄宽度重排内容），子项 min-width 撑住布局，超出部分由
+   #ai-panel 的 overflow:hidden 裁掉（抽屉式）。 */
+#ai-panel.ai-squeezing { container-type: normal; min-width: 0; }
+#ai-panel.ai-squeezing > * { min-width: 280px; }
+
+/* 编辑区侧同一套：挤压时内容锁宽 280 不重排（否则 Markdown 会逐字换行、表格塌成一条），
+   由 #main-pane 自己的 overflow:clip 裁掉超出部分。与 SQUEEZE_MIN_WIDTH 同口径。 */
+#main-pane.ai-editor-squeezing #layer-host { min-width: 280px; }
 
 /* 吸附和浮动态的手柄留在面板内。 */
 .ai-resize { position: absolute; z-index: var(--ai-z-rail-hover); display: none; }
@@ -691,7 +751,7 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
 #ai-todos.hidden { display: none; }
 
 .ai-messages {
-    font-family: var(--ai-chat-font-family, var(--ui-font));
+    font-family: var(--ai-chat-font-family, var(--font-sans));
     flex: 1;
     min-height: 0;
     overflow: auto;
@@ -1230,7 +1290,7 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
     border-radius: var(--r-sm);
     border: 1px solid color-mix(in srgb, var(--warn, #e8912d) 42%, transparent);
     cursor: pointer;
-    font-family: var(--ui-font);
+    font-family: var(--font-sans);
     font-size: var(--fs-12);
     font-weight: 600;
     line-height: 1.5;
@@ -1969,7 +2029,7 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 }
 
 .ai-composer {
-    font-family: var(--ai-chat-font-family, var(--ui-font));
+    font-family: var(--ai-chat-font-family, var(--font-sans));
     /* 可收缩但保底 96px：仅当面板矮到警告条/任务卡全部让完还不够时才压缩（输入区保持可用） */
     flex: 0 1 auto;
     min-height: 96px;
@@ -2757,7 +2817,7 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     padding: 0 5px;
     vertical-align: 1px;
     color: var(--muted);
-    font-family: Consolas, monospace;
+    font-family: var(--font-mono);
     font-size: var(--fs-11);
     line-height: 15px;
     background: var(--hover);
@@ -5210,6 +5270,7 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     cursor: pointer;
 }
 .ai-model-list-pop-item:hover { background: var(--accent-weak); }
+.ai-model-list-pop-item[hidden] { display: none; }
 .ai-model-list-pop-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-model-list-pop-foot {
     display: flex;
@@ -5220,7 +5281,7 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     border-top: 1px solid var(--border);
 }
 .ai-model-list-pop-count { color: var(--muted); font-size: var(--fs-11); }
-.ai-model-list-pop-search { padding: 7px 8px 0; }
+.ai-model-list-pop-search { padding: 7px 8px 8px; }
 .ai-model-list-pop-search input { width: 100%; }
 
 /* 用量查询弹层 */
@@ -5706,8 +5767,12 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     z-index: calc(var(--ai-z-rail) - 1);
     background: var(--surface-1);
 }
-/* 仅在编辑区可见时，由手柄取代 AI 面板靠内侧的外边距。 */
-#top-row:not(.ai-dock-fill, .ai-editor-collapsed):has(> #ai-panel.ai-dock:not(.hidden)) > #ai-dock-resize {
+/* 停靠手柄：两块都可见时是分割线；任一侧收起后保留为竖条（… + 可拖回/点击展开）。
+   收起态标记两个来源：ai-squeeze-rail（挤压收起 AI 面板时由 panel-factory 挂）与
+   ai-editor-collapsed（编辑区收起，CSS 天然可见）。ai-dock-fill（无文件占满）不显示。 */
+#top-row:not(.ai-dock-fill):has(> #ai-panel.ai-dock:not(.hidden)) > #ai-dock-resize,
+#top-row.ai-squeeze-rail:not(.ai-dock-fill) > #ai-dock-resize,
+#top-row.ai-editor-collapsed:not(.ai-dock-fill) > #ai-dock-resize {
     display: block;
 }
 #top-row:not(.ai-dock-fill, .ai-editor-collapsed) > #ai-panel.ai-dock {
