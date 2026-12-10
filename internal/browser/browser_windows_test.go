@@ -73,7 +73,7 @@ func TestBrowserVTableSlots(t *testing.T) {
 }
 
 // TestBrowserNeedsRepaintOnAttach 挂回内容区时是否补一次重绘：只有从停靠 / 隐藏态回来
-// 才算恢复（Chromium 那期间暂停合成，静态页面挂回不主动出新帧 → 用户看到空白）。
+// 才算恢复。
 // 拖着面板分隔条时 SetBounds 连续到来（place 恒 attached），必须不补，否则画面闪。
 func TestBrowserNeedsRepaintOnAttach(t *testing.T) {
 	cases := []struct {
@@ -99,9 +99,10 @@ func TestBrowserNeedsRepaintOnAttach(t *testing.T) {
 // TestBrowserRepaintOnResumeNilSafe 宿主线程上调用，不能因实例半成品 panic——panic 会被
 // 回调守卫兜住并隔离实例，等于把标签页打死。
 func TestBrowserRepaintOnResumeNilSafe(t *testing.T) {
-	browserRepaintOnResume(nil)
-	browserRepaintOnResume(&browserInstance{})
-	browserRepaintOnResume(&browserInstance{chromium: &edge.Chromium{}})
+	bounds := edge.Rect{Right: 100, Bottom: 100}
+	browserRepaintOnResume(nil, bounds)
+	browserRepaintOnResume(&browserInstance{}, bounds)
+	browserRepaintOnResume(&browserInstance{chromium: &edge.Chromium{}}, bounds)
 }
 
 // TestBrowserEmbedAndCDP 真实嵌入冒烟：显示窗口 + App 绑定全链路

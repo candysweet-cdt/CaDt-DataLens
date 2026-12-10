@@ -8,10 +8,16 @@ package browser
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
+
+	"github.com/wailsapp/go-webview2/pkg/edge"
+	"golang.org/x/sys/windows"
 )
 
 // browserTestCSSViewport 读页面真实的 CSS 视口（innerWidth/innerHeight）。
@@ -84,7 +90,7 @@ func TestBrowserStowLifecycle(t *testing.T) {
 	if _, err := app.BrowserOpen(nil, "t-stow", "about:blank", "test"); err != nil {
 		t.Fatalf("BrowserOpen: %v", err)
 	}
-	defer app.BrowserClose("t-stow")
+	defer browserTestCloseProfile(t, app, "t-stow")
 
 	inst := browserGet("t-stow")
 	if inst == nil || inst.webview == nil || inst.hwndCtl == 0 {
@@ -179,5 +185,116 @@ func TestBrowserStowLifecycle(t *testing.T) {
 	}
 	if state["visible"] != true {
 		t.Fatalf("BrowserState.visible = %v", state["visible"])
+	}
+}
+
+// TestBrowserRecoversPlacement 用真实控件验证自检和延迟重绘；测试 profile 在临时目录。
+func TestBrowserRecoversPlacement(t *testing.T) {
+	if !testing.Verbose() {
+		t.Skip("默认跳过；go test -v -run TestBrowserRecoversPlacement 显式运行（本机 WebView2 冒烟）")
+	}
+	parent := hiddenTestWindow(t)
+	origParent := browserParentHWND
+	browserParentHWND = func() uintptr { return parent }
+	defer func() { browserParentHWND = origParent }()
+
+	app := &Host{deps: Deps{VisibleProfileRoot: filepath.Join(t.TempDir(), "BrowserSessions")}}
+	const id = "t-recover-placement"
+	if _, err := app.BrowserOpen(nil, id, "about:blank", "test"); err != nil {
+		t.Fatal(err)
+	}
+	defer browserTestCloseProfile(t, app, id)
+
+	t.Run("同尺寸移动保留最新坐标", func(t *testing.T) {
+		// 同一宿主任务内下发两次摆位，保证第二次早于第一次的延迟重绘。
+		if err := browserHostRun(func() {
+			inst := browserGet(id)
+			browserAttachControl(inst, 20, 30, 480, 320, 0, 0)
+			browserAttachControl(inst, 160, 140, 480, 320, 0, 0)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(4 * browserResizeNudgeDelay)
+		browserTestAssertNativeBounds(t, id, edge.Rect{Left: 160, Top: 140, Right: 640, Bottom: 460})
+	})
+
+	for _, tc := range []struct {
+		name   string
+		remove func() error
+	}{
+		{"离屏停靠后按原矩形挂回", func() error { return app.BrowserStow(id, 0, 0) }},
+		{"隐藏后按原矩形挂回", func() error { return app.BrowserSetVisible(id, false) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.remove(); err != nil {
+				t.Fatal(err)
+			}
+			if err := app.BrowserEnsureZ(id); !errors.Is(err, errBrowserNeedsRelayout) {
+				t.Fatalf("BrowserEnsureZ = %v，期望通知前端重新摆位", err)
+			}
+			// 前端收到自检失败后的下一次同步会重发原矩形。
+			if err := app.BrowserSetBounds(id, 160, 140, 480, 320, 0, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := app.BrowserEnsureZ(id); err != nil {
+				t.Fatalf("挂回后自检失败：%v", err)
+			}
+			time.Sleep(4 * browserResizeNudgeDelay)
+			browserTestAssertNativeBounds(t, id, edge.Rect{Left: 160, Top: 140, Right: 640, Bottom: 460})
+		})
+	}
+}
+
+func browserTestAssertNativeBounds(t *testing.T, id string, want edge.Rect) {
+	t.Helper()
+	var checkErr error
+	if err := browserHostRun(func() {
+		inst := browserGet(id)
+		if visible, _, _ := procBrowserIsWindowVisible.Call(inst.hwndCtl); visible == 0 {
+			checkErr = fmt.Errorf("控件 HWND 不可见")
+			return
+		}
+		got, err := inst.controller.GetBounds()
+		if err != nil {
+			checkErr = err
+		} else if *got != want {
+			checkErr = fmt.Errorf("控件矩形 = %+v，期望 %+v", *got, want)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if checkErr != nil {
+		t.Fatal(checkErr)
+	}
+}
+
+// browserTestCloseProfile 等 WebView2 退出后再让 t.TempDir 清理其 profile。
+func browserTestCloseProfile(t *testing.T, app *Host, id string) {
+	t.Helper()
+	var process windows.Handle
+	var processErr error
+	jobErr := browserHostRun(func() {
+		inst := browserGet(id)
+		if inst == nil {
+			return
+		}
+		pid, err := wvInt32Out(inst.webview, wvSlotGetBrowserProcessID)
+		if err != nil {
+			processErr = err
+			return
+		}
+		process, processErr = windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	})
+	if err := app.BrowserClose(id); err != nil {
+		t.Errorf("关闭测试 WebView2：%v", err)
+	}
+	if err := errors.Join(jobErr, processErr); err != nil {
+		t.Errorf("获取测试 WebView2 进程：%v", err)
+	}
+	if process != 0 {
+		defer windows.CloseHandle(process)
+		if status, err := windows.WaitForSingleObject(process, 5000); err != nil || status != windows.WAIT_OBJECT_0 {
+			t.Errorf("等待测试 WebView2 退出：状态 %d，错误 %v", status, err)
+		}
 	}
 }

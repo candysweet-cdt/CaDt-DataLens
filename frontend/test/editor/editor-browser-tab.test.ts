@@ -329,6 +329,58 @@ test('syncAllBrowserTabs：非活动浏览器标签被隐藏后，切回活动�
     }
 });
 
+// 后端报「需要重新摆位」（Go 侧控件还停在停靠态）：作废缓存，下一轮重新挂载。
+// 不纠正的话前端永远走「状态没变」分支，网页区一直空白，只能靠用户手动改尺寸。
+test('z 序自检报「需要重新摆位」：作废摆位缓存，下一轮同步重新挂载', async () => {
+    const prevDocument = g.document;
+    const prevWindow = g.window;
+    try {
+        const calls = [];
+        const dom = fakeDom({popups: []});
+        g.document = dom;
+        g.window = {devicePixelRatio: 1};
+        const doc: any = {id: 'b1', browser: true, browserEl: dom.surface, browserUrl: 'https://x.com'};
+        let failSelfCheck = true;
+        const backend = {
+            BrowserSetBounds: async (...args) => { calls.push(['bounds', ...args]); },
+            BrowserSetVisible: async () => {},
+            BrowserEnsureZ: async () => {
+                calls.push(['z']);
+                if (failSelfCheck) throw new Error('浏览器控件不在内容区，需要重新摆位');
+            },
+            BrowserSnapshot: async () => '',
+        };
+        const mod = moduleFor(doc, {backend});
+
+        // ① 首次同步：挂载
+        mod.syncBrowserTab(doc);
+        await nextTick();
+        assert.equal(calls.filter((c) => c[0] === 'bounds').length, 1);
+
+        // ② 尺寸没变：只做自检，不再重复 SetBounds；自检报错 → 缓存作废
+        mod.syncBrowserTab(doc);
+        await nextTick();
+        assert.equal(calls.filter((c) => c[0] === 'bounds').length, 1);
+        assert.equal(doc.browserApplied, null, '自检报错后必须作废摆位缓存');
+
+        // ③ 下一轮：重新挂载（用当前矩形，而不是等用户手动改尺寸）
+        mod.syncBrowserTab(doc);
+        await nextTick();
+        assert.equal(calls.filter((c) => c[0] === 'bounds').length, 2);
+
+        // ④ 自检恢复正常：回到「状态没变」分支，不再重复跨进程摆位
+        failSelfCheck = false;
+        mod.syncBrowserTab(doc);
+        await nextTick();
+        assert.equal(calls.filter((c) => c[0] === 'bounds').length, 2);
+    } finally {
+        if (prevDocument === undefined) delete g.document;
+        else g.document = prevDocument;
+        if (prevWindow === undefined) delete g.window;
+        else g.window = prevWindow;
+    }
+});
+
 // ---- 固定视口：contain 等比缩放，不再把控件铺出标签页区域 ----
 
 // 动态 surface 桩：矩形跟随内联宽高（模拟真实布局：fixed 尺寸 + margin:auto 居中）

@@ -732,7 +732,14 @@ function syncBrowserTab(doc?: any) {
             // 状态没变就不重调 SetBounds；但主 WebView 重建/重排控件窗口会重新
             // 抢占子窗口 z 顶盖住内嵌控件（用户看是黑屏，点一下才恢复）——
             // z 序幂等自检很便宜（Go 侧一次 GetWindow 扫描，已在顶则零副作用）。
-            if (deps.backend.BrowserEnsureZ) deps.backend.BrowserEnsureZ(doc.id).catch(() => {});
+            // 也可能反过来：Go 侧控件还停在停靠态而这边记着「已挂上」（stow 晚到、
+            // 宿主超时后重试错序），那时后端报「需要重新摆位」——作废缓存，下一轮
+            // 同步按当前矩形重挂，否则网页区会一直空白。
+            if (deps.backend.BrowserEnsureZ) {
+                deps.backend.BrowserEnsureZ(doc.id).catch(() => {
+                    if (doc.browserApplied === last) doc.browserApplied = null;
+                });
+            }
             // 地址变了且已加载完立刻重抓；否则按节流周期刷新，保证浮层打开时有可用的定格帧
             browserSnapshotRefresh(doc, !!doc.browserSnapshot && !doc.loading &&
                 doc.browserSnapshot.url !== (doc.browserUrl || ''));
