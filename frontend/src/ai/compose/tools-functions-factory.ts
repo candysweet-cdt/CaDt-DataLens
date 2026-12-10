@@ -29,7 +29,7 @@ import {matchCommandRule} from '../security/ai-command-rules.ts';
 import {readRootDirOf} from '../panel/pure-imports.ts';
 import {normalizePath as aiNormalizePath} from '../session/ai-session-scope.ts';
 import {mcpConfigView, mcpServerCommandPreview, mergeMcpServerConfig, planMcpServerDelete} from '../tools/ai-mcp-config.ts';
-import {DEFAULT_PROVIDER_BASE_URL, effectiveExternalMode} from '../tools/ai-external-tools.ts';
+import {DEFAULT_PROVIDER_BASE_URL, effectiveExternalMode, externalBoundProvider} from '../tools/ai-external-tools.ts';
 import {DESKTOP_MCP_SERVER, DESKTOP_AVAILABILITY} from '../tools/ai-desktop-control.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
 
@@ -439,9 +439,19 @@ export function createToolsFunctionsDomain(ports: ToolsFunctionsPorts): ToolsFun
         return effectiveExternalMode(externalToolsConfig(), capability, externalMcpToolNames());
     }
 
-    function externalProviderHost() {
+    // 审批卡/结果行要显示「这次请求实际发往哪家」的域名：按能力绑定的提供商取。
+    // 绑定存在但地址留空 = 走默认 DeepSeek 地址（与 Go 侧 providerEndpoint 同口径），
+    // 绝不回退到别家条目的地址——审批卡与域名规则判定认错目的地会放行错的上传。
+    // 第一家已启用条目只在「无能力参数且无绑定」时作文案兜底。
+    function externalProviderHost(capability?: any) {
+        const cfg = externalToolsConfig();
+        const bound = capability ? externalBoundProvider(cfg, capability) : null;
+        const fallback = !capability && Array.isArray(cfg.providers)
+            ? cfg.providers.find((p: any) => p && p.enabled)
+            : null;
+        const baseUrl = (bound && bound.baseUrl) || (fallback && fallback.baseUrl) || DEFAULT_PROVIDER_BASE_URL;
         try {
-            return new URL(externalToolsConfig().baseUrl || DEFAULT_PROVIDER_BASE_URL).host;
+            return new URL(baseUrl).host;
         } catch (e) {
             return 'api.deepseek.com';
         }

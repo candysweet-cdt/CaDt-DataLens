@@ -117,8 +117,8 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
     const isMock = !!(env && env.isMock);
     const mockEmpty = !!(env && env.mockEmpty);
     const stored = rawStored && typeof rawStored === 'object' ? rawStored : {};
-    // 旧版本没有 explicit 标记，缺省统一写成了 read。Docs/设置页的默认是「每次询问」，
-    // 因此没有标记的旧 read 按隐式默认迁移到 edit；用户改过设置后一律带 explicit=true。
+    // 旧版本没有 explicit 标记，缺省统一写成了 read（当时的默认档）。隐式 read 在读取时
+    // 迁移为当前默认档（自动审批，见 resolveStoredDefaultScope）；用户改过设置后一律带 explicit=true。
     const defaultScopeExplicit = stored.defaultScopeExplicit === true;
     const out: any = {
         profiles: [],
@@ -183,7 +183,7 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
         subAgentModelChoices: (Array.isArray(stored.subAgentModelChoices) ? stored.subAgentModelChoices : [])
             .map((ref: any) => aiTextOf(ref))
             .filter(Boolean),
-        autoClassifier: stored.autoClassifier === true,
+        autoClassifier: stored.autoClassifier !== false,
         // 自动审批分类器的请求模型：'账号id|模型id'；空串 = 跟随当前模型
         autoClassifierModel: aiTextOf(stored.autoClassifierModel),
         // 端侧命令分类器（内置线性模型，离线毫秒级；docs/finished-plans/local-command-classifier.md）

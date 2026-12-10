@@ -197,7 +197,8 @@ test('引用块：拆出单独渲染，点击在只读文档里打开全文', ()
     const row = wrap.find(byClass('ai-user-quote-row'));
     assert.ok(row, '引用块要有单独的行');
     assert.equal(wrap.find(byClass('ai-user-text')).textContent, '我的追问', '引用标记不能进正文');
-    row.children[0].fire('click');
+    // 点击热区在整行（子元素不再各挂一份监听，避免冒泡双触发）
+    row.fire('click');
     assert.equal(calls.virtual.length, 1);
     assert.deepEqual(calls.virtual[0].slice(1), [true, 'document'], '一律只读虚拟文档');
 });

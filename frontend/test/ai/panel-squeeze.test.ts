@@ -135,6 +135,26 @@ test('endResize 点击分支：预开过直接给宽度，未预开走统一恢�
     assert.ok(/ai-squeeze-rail/.test(endBody), '退回收起态要恢复竖条标记');
 });
 
+test('拖拽全程刷新底部浮层：move 跟手排、end 收尾按最终宽度再排', () => {
+    // 回归：只改 panel 宽度不重排浮层时，「回到底部」按钮的 left 停在拖动前量到的
+    // composer 中心——挤压收起再展开后按钮偏在一边、不在中间（2026-12-10）。
+    const moveBody = sliceFunction(factorySource, 'function moveResize');
+    assert.ok(/geom\.positionOverlays\(\)/.test(moveBody), 'moveResize 必须跟手刷新浮层（按钮随分栏宽度居中）');
+    const endBody = sliceFunction(factorySource, 'function endResize');
+    assert.ok(/geom\.positionOverlays\(\)/.test(endBody), 'endResize 收尾必须按落账宽度再排一次浮层');
+    const restoreBody = sliceFunction(factorySource, 'function restoreCollapsedSide');
+    assert.ok(/geom\.positionOverlays\(\)/.test(restoreBody), 'restoreCollapsedSide 恢复后必须重排浮层');
+});
+
+test('挤压锁宽豁免 JS 定位浮层：回到底部按钮与 slash 不被顶到 280px', () => {
+    // 回归：`#ai-panel.ai-squeezing > * { min-width: 280px }` 会把 26px 的回到底部
+    // 按钮拉成扁椭圆（2026-12-10 实测：拖动窄宽时按钮变形，松手恢复圆形）。
+    const css = readFileSync(new URL('../../src/styles/ai.css', import.meta.url), 'utf8');
+    assert.ok(/#ai-panel\.ai-squeezing > \* \{ min-width: 280px; \}/.test(css), '锁宽基线规则必须在');
+    assert.ok(/#ai-panel\.ai-squeezing > #ai-scroll-btn,[\s\S]{0,120}#ai-panel\.ai-squeezing > #ai-slash \{ min-width: 0; \}/.test(css),
+        '回到底部按钮与 slash 菜单必须豁免锁宽（JS 定位浮层不撑布局）');
+});
+
 test('编辑区挤压同样锁宽裁剪：move 挂类、end 必摘', () => {
     const moveBody = sliceFunction(factorySource, 'function moveResize');
     assert.ok(/ai-editor-squeezing/.test(moveBody), '编辑区挤压必须挂 .ai-editor-squeezing（内容锁宽，防逐字换行）');

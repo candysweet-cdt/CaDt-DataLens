@@ -89,9 +89,13 @@ export function createAIScrollLayout(deps: AIScrollLayoutDeps) {
         if (el.scrollBtn) {
             el.scrollBtn.style.bottom = bottom + 'px';
             // 居中挂在覆盖物正上方（CSS 里用 translateX(-50%) 对齐中心）。
-            const center = composerRect.left - panelRect.left + composerRect.width / 2;
-            el.scrollBtn.style.left = center + 'px';
-            el.scrollBtn.style.right = 'auto';
+            // composer 量到非正宽度（挤压段面板被压到近 0 / 面板隐藏）时跳过水平定位：
+            // 那一帧的中心是脏几何，写下去会在面板恢复后一直偏着（收起展开后按钮不在中间）。
+            if (composerRect.width > 0) {
+                const center = composerRect.left - panelRect.left + composerRect.width / 2;
+                el.scrollBtn.style.left = center + 'px';
+                el.scrollBtn.style.right = 'auto';
+            }
         }
         const kind = deps.overlay.statsPopKind();
         if (kind) deps.overlay.positionStatsPop(kind);

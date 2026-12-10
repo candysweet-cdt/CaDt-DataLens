@@ -41,8 +41,8 @@ export type ExternalServiceBundleDeps = {
     config: () => any;
     /** 能力模式判定：off / mcp / provider / builtin（含「MCP server 是否真装了工具」）。 */
     modeOf: (capability: string) => string;
-    /** 服务商主机名（审批卡上告诉用户文件发往哪里）。 */
-    providerHost: () => string;
+    /** 服务商主机名（审批卡上告诉用户文件发往哪里；按能力绑定的那一家取）。 */
+    providerHost: (capability?: string) => string;
     /** 路径末段（审批卡与 ASR 的文件名）。 */
     fileNameOf: (path: any) => string;
     /** 目标域名规则闸（项目规则 deny 对所有来源都生效，返回非空即本次不抓）。 */
@@ -145,7 +145,7 @@ export function createExternalServiceToolHandlers(deps: ExternalServiceBundleDep
                 return formatMcpSourceLine(deps.config().mcpBindings.ocr) + '\n\n' + routed.text;
             }
             const denied = await deps.approveProviderUpload('ocr', ctx,
-                'ocr · ' + deps.fileNameOf(path) + ' → ' + deps.providerHost() + '（按页计费）');
+                'ocr · ' + deps.fileNameOf(path) + ' → ' + deps.providerHost('ocr') + '（按页计费）');
             if (denied) return denied;
             if (!backend.ExternalOCR) throw new Error('外部 OCR 通道不可用（请重新构建或更新应用）');
             const result = await backend.ExternalOCR(path, purpose);
@@ -166,7 +166,7 @@ export function createExternalServiceToolHandlers(deps: ExternalServiceBundleDep
                 return formatMcpSourceLine(deps.config().mcpBindings.tts) + '\n\n' + routed.text;
             }
             const denied = await deps.approveExternalWrite('text_to_speech', ctx,
-                'text_to_speech · voice=' + voice + '：' + text.slice(0, 80) + (text.length > 80 ? '…' : ''));
+                'text_to_speech · voice=' + voice + ' → ' + deps.providerHost('tts') + '：' + text.slice(0, 80) + (text.length > 80 ? '…' : ''));
             if (denied) return denied;
             const workspace = deps.sessionScopeRoot(ctx && ctx.session);
             if (!workspace) throw new Error('当前没有工作区，无法保存语音产物');
@@ -190,7 +190,7 @@ export function createExternalServiceToolHandlers(deps: ExternalServiceBundleDep
                 return formatMcpSourceLine(deps.config().mcpBindings.asr) + '\n\n' + routed.text;
             }
             const denied = await deps.approveProviderUpload('transcribe_audio', ctx,
-                'transcribe_audio · ' + name + ' → ' + deps.providerHost() + '（按音频时长计费）');
+                'transcribe_audio · ' + name + ' → ' + deps.providerHost('asr') + '（按音频时长计费）');
             if (denied) return denied;
             if (!backend.ExternalASR) throw new Error('外部语音识别通道不可用（请重新构建或更新应用）');
             let wavBase64 = '';

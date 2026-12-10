@@ -384,6 +384,8 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
         }
         geom.onLayout();
         geom.refreshRail();
+        // 恢复后按新宽度重排底部浮层（回到底部按钮居中跟随 composer）
+        geom.positionOverlays();
     }
 
     function startResize(e: any, dir: string): void {
@@ -512,6 +514,10 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
         drag.collapse = decision.collapse;
         // 位移超过 2px 才算「真的拖了」：竖条点击（无位移）在 endResize 里据此跳过落账
         if (Math.abs(delta) > 2) drag.moved = true;
+        // 跟手刷新底部浮层（回到底部按钮按 composer 中心定位）：只改宽度时按钮会留在
+        // 拖动开始前的中心，松手后偏在一边。positionOverlays 对近 0 宽量测有守卫，
+        // 挤压段量到的脏几何不会写死（见 ai-scroll-layout）。
+        geom.positionOverlays();
     }
 
     function endResize(e?: any): void {
@@ -575,6 +581,10 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
                 geom.refreshRail(); // 拖宽后按新宽度刷新滑轨显隐
             }
         }
+        // 收尾按落账后的最终宽度重排底部浮层：各分支的 onLayout 只刷编辑器/终端，
+        // 不刷浮层——回到底部按钮的 left 还停在拖动前/挤压段量到的中心（展开后不在中间）。
+        // 面板收起分支里它量到 0 高会直接返回，不写脏值；下次展开时 open() 会再排一次。
+        geom.positionOverlays();
         geom.drag.set(null);
         geom.cursor(null);
         ports.document.body.style.userSelect = '';

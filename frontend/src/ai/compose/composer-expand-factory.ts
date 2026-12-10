@@ -24,11 +24,14 @@ export type ComposerExpandFactoryDeps = {
     openAttachmentDoc: (item: unknown) => void;
     showImagePreview: (item: unknown) => void;
     openVirtualDoc: (name: string, content: string, opts: { readOnlyFixed?: boolean; viewKind?: string }) => void;
+    /** 路径引用点击跳行列（主窗 openTargets；未注入时展开页 chip 只显示悬浮信息）。 */
+    openTargets?: (targets: Array<{ path: string; line: number; column: number }>) => void;
     renderAttachmentsInto: (container: HTMLElement, handlers: {
         onRemove: (item: unknown) => void;
         onImageClick: (item: unknown) => void;
         onQuoteClick: (item: unknown) => void;
         onFileClick: (item: unknown) => void;
+        onRefClick?: (item: unknown) => void;
     }) => void;
 };
 
@@ -76,6 +79,17 @@ export function createAIComposerExpandDomain(deps: ComposerExpandFactoryDeps) {
         openQuoteDoc: (item: unknown) => {
             const doc = quoteFullDoc(item as any);
             deps.openVirtualDoc(doc.name, doc.content, { readOnlyFixed: true, viewKind: 'document' });
+        },
+        openRefAt: (item: unknown) => {
+            if (typeof deps.openTargets !== 'function') return;
+            const it = item as any;
+            if (!it || !it.path) return;
+            const start = (it.range && it.range.start) || it.start || {};
+            deps.openTargets([{
+                path: it.path,
+                line: Number(start.line) || 0,
+                column: Number(start.column) || 0,
+            }]);
         },
         notifyExpandHosts: notifyHosts,
         // 输入区正文变化：正文对账走宿主表（附件通知同一张表，语义不同只按 host 刷新）

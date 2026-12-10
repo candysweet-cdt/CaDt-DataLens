@@ -8,7 +8,7 @@ import {aiTextOf, aiImageSrc, AI_IMAGE_MAX_BASE64, AI_IMAGE_MAX_INPUT_BYTES,
 import {prepareImagePayload, isReadableImagePath} from '../tools/ai-image-encode.ts';
 import {attachmentPathHint} from '../tools/ai-file-tools.ts';
 import {checkRequestBudget, checkSourceBatch, DEFAULT_IMAGE_LIMITS, normalizeImageLimits} from '../tools/ai-image-policy.ts';
-import {AI_QUOTE_KIND, quoteChipLabel, quoteCardExcerpt, quoteFullDoc} from './ai-quote.ts';
+import {AI_QUOTE_KIND, quoteChipLabel, quoteCardExcerpt, quoteFullDoc, quoteTipText} from './ai-quote.ts';
 import {dedupeAttachPaths, attachSummary, clipboardAttachPaths} from './ai-attach-batch.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
@@ -32,21 +32,90 @@ function attachmentChipPrefix(item: any) {
     if (item.kind === 'selection') return '选中 · ';
     if (item.kind === 'selection_reference') return '引用选区 · ';
     if (item.kind === 'reference') return '引用 · ';
-    if (item.kind === 'element') return '元素 · ';
+    // element 的 label 本身自带「元素 · 」前缀（elementChipLabel），再加一层会变成
+    // 「元素 · 元素 · li」——渲染层不再叠前缀（标签函数与快照口径保持不动）。
+    if (item.kind === 'element') return '';
     if (item.kind === 'video') return '视频 · ';
     return '文件 · ';
 }
 
+// 附件 chip 的悬浮文案（data-tip）：让用户在发送前核对「这条附件到底带了什么」。
+// 文本类给首行摘要 + 总长；路径引用给 path:行列；元素给 preview（用户口径摘要——
+// content 是给模型的上下文，带指令与整段 HTML，不能直接倒给用户看）。
+function attachmentTipText(item: any): string {
+    if (!item || typeof item !== 'object') return '';
+    const kind = item.kind;
+    if (kind === 'element') {
+        const preview = aiTextOf(item.preview);
+        if (preview) return preview.length > 1200 ? preview.slice(0, 1200) + '\n…' : preview;
+    }
+    if (kind === 'reference' || kind === 'selection_reference') {
+        const range = item.range && item.range.start && item.range.end
+            ? item.range.start.line + ':' + (item.range.start.column || 1) + '-' + item.range.end.line + ':' + (item.range.end.column || 1)
+            : (item.start && item.end
+                ? item.start.line + ':' + (item.start.column || 1) + '-' + item.end.line + ':' + (item.end.column || 1)
+                : '');
+        return (item.path || item.label || '引用') + (range ? '\n' + range : '');
+    }
+    const content = aiTextOf(item.content);
+    if (content) {
+        const head = content.split('\n').find((line: string) => line.trim()) || '';
+        const first = head.trim().slice(0, 120);
+        return content.length > 2000
+            ? first + '\n…（共 ' + content.length + ' 字）'
+            : content.slice(0, 2000);
+    }
+    if (item.kind === 'video') return (item.label || item.name || '视频') + (item.mime ? '\n' + item.mime : '');
+    return aiTextOf(item.path || item.label || '');
+}
+
 // 附件 chip 渲染的唯一实现：输入区附件条与消息原地编辑区共用，避免两套视觉漂移。
-// handlers：onRemove(item) 传了才给 × 按钮（历史附件只读时只画 chip）；onImageClick(item) 传了才可点开大图；
-// onQuoteClick(item) 传了才让引用卡片可点开全文（未传时只展示摘要，不绑定点击）；
-// onFileClick(item) 传了才让文件 chip 可点开只读预览（粘贴文本附件 / 落盘文本附件）。
+// handlers（都可选，传了才接线）：
+//   onRemove(item)      给 × 按钮（历史附件只读时只画 chip）；
+//   onImageClick(item)  图片灯箱；
+//   onQuoteClick(item)  引用卡整卡可点开全文（未传时只展示摘要）；
+//   onFileClick(item)   文本类附件（file / selection / skill / element）开只读预览；
+//   onRefClick(item)    路径引用（reference / selection_reference）跳源文件行列。
+// 悬浮（data-tip）由本函数统一挂：引用走 quoteTipText 结构化截断，其余走 attachmentTipText。
 export function renderAttachmentChips(container: any, items: any, handlers: any) {
     if (!container) return;
     const opts = handlers || {};
     const list = Array.isArray(items) ? items : [];
     container.innerHTML = '';
     container.classList.toggle('hidden', !list.length);
+    const makeRemove = (item: any, ariaLabel: string) => {
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'ai-chip-remove';
+        remove.textContent = '×';
+        remove.setAttribute('aria-label', ariaLabel);
+        remove.addEventListener('click', (event: any) => {
+            event.preventDefault();
+            event.stopPropagation();
+            opts.onRemove(item);
+        });
+        return remove;
+    };
+    const makeClickable = (el: any, handler: () => void) => {
+        el.classList.add('clickable');
+        el.setAttribute('tabindex', '0');
+        el.setAttribute('role', 'button');
+        el.addEventListener('click', (event: any) => {
+            event.preventDefault();
+            event.stopPropagation();
+            handler();
+        });
+        el.addEventListener('keydown', (event: any) => {
+            // 只认卡片自身获焦时的按键：× 按钮在卡片内，按 Enter/Space 会冒泡到这里，
+            // 不校验 target 会同时触发开预览（按钮自身的 click 另有处理）。
+            if (event.target !== el) return;
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                event.stopPropagation();
+                handler();
+            }
+        });
+    };
     for (const item of list) {
         if (!item || typeof item !== 'object') continue;
         const chip = document.createElement('span');
@@ -60,44 +129,64 @@ export function renderAttachmentChips(container: any, items: any, handlers: any)
             if (opts.onImageClick) img.addEventListener('click', () => opts.onImageClick(item));
             chip.appendChild(img);
         } else if (item.kind === AI_QUOTE_KIND) {
-            // 对话引用做成卡片：来源标签弱化在上，正文摘要独立成行；点击摘要开全文。
+            // 对话引用卡：只展示正文摘要（保留换行，两行 clamp）——「引用 · 助手回复 #N」
+            // 是内部下标噪声，胶囊与悬浮气泡都不显示，只留在点开的全文标题里。
             chip.className = 'ai-chip ai-chip-quote';
-            const top = document.createElement('span');
-            top.className = 'ai-chip-quote-top';
-            const icon = document.createElement('span');
-            icon.className = 'ai-chip-quote-icon';
-            icon.innerHTML = iconSvg('quote', 12);
-            const label = document.createElement('span');
-            label.className = 'ai-chip-quote-label';
-            label.textContent = quoteChipLabel(item);
-            top.append(icon, label);
-            if (opts.onRemove) {
-                const remove = document.createElement('button');
-                remove.type = 'button';
-                remove.className = 'ai-chip-remove';
-                remove.textContent = '×';
-                remove.setAttribute('aria-label', '移除引用附件');
-                remove.addEventListener('click', (event: any) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    opts.onRemove(item);
-                });
-                top.appendChild(remove);
-            }
-            chip.appendChild(top);
             const excerpt = document.createElement('span');
             excerpt.className = 'ai-chip-quote-excerpt';
             excerpt.textContent = quoteCardExcerpt(item.content, 48);
-            excerpt.dataset.tip = aiTextOf(item.content);
-            if (opts.onQuoteClick) {
-                excerpt.classList.add('clickable');
-                excerpt.addEventListener('click', (event: any) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    opts.onQuoteClick(item);
-                });
-            }
             chip.appendChild(excerpt);
+            if (opts.onRemove) chip.appendChild(makeRemove(item, '移除引用附件'));
+            chip.dataset.tip = quoteTipText(item);
+            chip.dataset.tipDelay = '300';
+            if (opts.onQuoteClick) makeClickable(chip, () => opts.onQuoteClick(item));
+            container.appendChild(chip);
+            continue;
+        } else if (item.kind === 'element') {
+            // 元素卡：标题行（元素 · li.xxx）+ 副行（文本首行 / 选择器截断）；整卡可点开拾取详情。
+            // 截图由宿主附加时并入 item.shot（见 attachElement 链路），缩略图内嵌卡片左侧。
+            chip.className = 'ai-chip ai-chip-element';
+            // 脏 shot（缺 data/mime）不渲染缩略图，避免 data:undefined 破图
+            const shot = item.shot && typeof item.shot === 'object' && item.shot.data && item.shot.mime ? item.shot : null;
+            if (shot) {
+                const thumb = document.createElement('img');
+                thumb.className = 'ai-chip-element-thumb';
+                thumb.src = aiImageSrc(shot);
+                thumb.alt = shot.name || shot.label || '元素截图';
+                thumb.draggable = false;
+                if (opts.onImageClick) {
+                    // 缩略图单独可点开大图（与图片 chip 同一条灯箱链路）；stopPropagation
+                    // 防止同时触发整卡的「开拾取详情」
+                    thumb.classList.add('zoomable');
+                    thumb.addEventListener('click', (event: any) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        opts.onImageClick(shot);
+                    });
+                }
+                chip.appendChild(thumb);
+            }
+            const body = document.createElement('span');
+            body.className = 'ai-chip-element-body';
+            const title = document.createElement('span');
+            title.className = 'ai-chip-element-title';
+            title.textContent = item.label || '页面元素';
+            body.appendChild(title);
+            const firstPick = Array.isArray(item.picks) && item.picks.length ? item.picks[0] : null;
+            const subText = firstPick && firstPick.text
+                ? firstPick.text
+                : (firstPick && firstPick.selector) || item.url || '';
+            if (subText) {
+                const sub = document.createElement('span');
+                sub.className = 'ai-chip-element-sub';
+                sub.textContent = subText;
+                body.appendChild(sub);
+            }
+            chip.appendChild(body);
+            if (opts.onRemove) chip.appendChild(makeRemove(item, '移除元素附件'));
+            chip.dataset.tip = attachmentTipText(item);
+            chip.dataset.tipDelay = '300';
+            if (opts.onFileClick) makeClickable(chip, () => opts.onFileClick(item));
             container.appendChild(chip);
             continue;
         } else {
@@ -106,33 +195,22 @@ export function renderAttachmentChips(container: any, items: any, handlers: any)
             label.className = 'ai-chip-label';
             label.textContent = attachmentChipPrefix(item) + (item.label || '');
             chip.appendChild(label);
-            if (opts.onFileClick) {
-                // 只让「文本类」附件可点开预览；skill / selection / reference 的 content 是
-                // 发给模型的说明片段，不是完整文件，点开会造成误解。
-                const previewable = item.kind === 'file' || (item.previewKind === 'text' && item.content);
-                if (previewable) {
-                    label.classList.add('clickable');
-                    label.addEventListener('click', (event: any) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        opts.onFileClick(item);
-                    });
-                }
+            const tip = attachmentTipText(item);
+            if (tip) {
+                chip.dataset.tip = tip;
+                chip.dataset.tipDelay = '300';
+            }
+            // 点击分派：文本类（file / selection / skill）开只读预览；路径引用跳源文件行列。
+            // reference 的 content 只是路径说明，点开预览无意义——出口在宿主的 onRefClick。
+            if (item.kind === 'reference' || item.kind === 'selection_reference') {
+                if (opts.onRefClick) makeClickable(chip, () => opts.onRefClick(item));
+            } else if (opts.onFileClick) {
+                const previewable = item.kind === 'file' || item.kind === 'selection' || item.kind === 'skill'
+                    || (item.previewKind === 'text' && item.content);
+                if (previewable) makeClickable(chip, () => opts.onFileClick(item));
             }
         }
-        if (opts.onRemove) {
-            const remove = document.createElement('button');
-            remove.type = 'button';
-            remove.className = 'ai-chip-remove';
-            remove.textContent = '×';
-            remove.setAttribute('aria-label', '移除附件');
-            remove.addEventListener('click', (event: any) => {
-                event.preventDefault();
-                event.stopPropagation();
-                opts.onRemove(item);
-            });
-            chip.appendChild(remove);
-        }
+        if (opts.onRemove) chip.appendChild(makeRemove(item, '移除附件'));
         container.appendChild(chip);
     }
 }
@@ -266,6 +344,8 @@ export type AIComposerDeps = {
     openAttachmentDoc: (item: unknown) => void;
     /** 开只读虚拟文档标签（引用卡片点开全文）。 */
     openVirtualDoc: (name: string, content: string, opts: {readOnlyFixed?: boolean; viewKind?: string}) => void;
+    /** 打开文件并跳行（主窗 openTargets；路径引用 chip 点击用，浮窗未注入时降级为只显示悬浮信息）。 */
+    openTargets?: (targets: Array<{path: string; line: number; column: number}>) => void;
     /** 弹系统文件对话框，返回选中的路径（取消时 null / 空）。 */
     pickFiles: () => Promise<string[] | null | undefined>;
     /** 抢占（生成中 Ctrl+Shift+Enter）：停掉当前轮重来。 */
@@ -378,6 +458,8 @@ export function createAIComposer(ctx: AIComposerDeps) {
     const nextAttachSeq = ctx.nextAttachSeq;
     // 引用卡片点击开全文：复用主窗的只读虚拟文档标签（未注入时卡片只展示摘要、不可点）。
     const openVirtualDoc = ctx.openVirtualDoc;
+    // 路径引用点击跳行列：主窗 openTargets 出口（浮窗未注入时 chip 只显示悬浮信息）。
+    const openTargets = typeof ctx.openTargets === 'function' ? ctx.openTargets : null;
     // 双击 Esc 停止生成：判定与全局搜索「双击 Shift」同一状态机（core/shift-double-tap.js，
     // key 换成 Escape）。监听在输入框上（面板侧挂 keydown/keyup）——只有 composer 聚焦时才接收事件。
     const stopGeneration = ctx.stopGeneration;
@@ -507,6 +589,19 @@ export function createAIComposer(ctx: AIComposerDeps) {
             },
             // 文件 chip 点击开只读预览：粘贴文本直接看 content，落盘附件按 path 读全文。
             onFileClick: (item: any) => openAttachmentDoc && openAttachmentDoc(item),
+            // 路径引用点击跳源文件行列（宿主 openTargets 出口；浮窗未注入时不传，
+            // chip 只显示悬浮信息、不做成可聚焦的假按钮——与气泡卡同一降级口径）
+            ...(typeof openTargets === 'function' ? {
+                onRefClick: (item: any) => {
+                    if (!item.path) return;
+                    const start = (item.range && item.range.start) || item.start || {};
+                    openTargets([{
+                        path: item.path,
+                        line: Number(start.line) || 0,
+                        column: Number(start.column) || 0,
+                    }]);
+                },
+            } : {}),
         });
         ctx.ui.updateContextCount();
         ctx.ui.updateSendState();
@@ -905,24 +1000,62 @@ export function createAIComposer(ctx: AIComposerDeps) {
     }
 
     // 元素截图：后端/注入通道给的是 dataURL（mock 与新路径）或纯 base64（旧路径），
-    // 统一成 dataURL 后走与粘贴图片同一条降采样 + 预算链。
+    // 统一成 dataURL 后走与粘贴图片同一条降采样 + 预算链。截图并入元素卡（item.shot），
+    // 不再单独占一张图片 chip——发送时由 groupAttachmentsForTurn 拆进 images 组。
+    // 目标绑定：调用瞬间捕获最近一张无截图的元素卡对象引用，解码完成后按引用认领——
+    // 连续拾取不会错挂（后截图先到也挂回自己的卡），目标已被删/已发送则丢弃并提示，
+    // 不换宿主、不变成凭空出现的独立图片。
+    // 找不到元素卡时退化为独立图片附件（旧调用方 / 宿主单独发截图的兜底）。
     async function attachImageDataUrl(name: any, dataUrl: any) {
         const sessionId = composerSessionId();
+        // 目标在解码前捕获（对象引用）：解码期间的元素增删不影响认领归属
+        let target: any = null;
+        for (let i = attachments.length - 1; i >= 0; i--) {
+            const host = attachments[i];
+            if (host && host.kind === 'element' && !host.shot) { target = host; break; }
+        }
         try {
             let text = String(dataUrl == null ? '' : dataUrl);
             if (!text) return false;
             if (!text.startsWith('data:')) text = 'data:image/png;base64,' + text;
             if (!text.startsWith('data:image/')) throw new Error('不是图片数据');
-            const file = dataUrlToFile(text, String(name || '元素截图.png'));
+            // 模型未勾选图像输入时拒绝（与独立图片同一道门禁；元素卡本身是文本附件不受影响）
+            const entry = entryOf(currentSession());
+            if (entry && entry.modalities && entry.modalities.image === false) {
+                flash('当前模型（' + (entry.model || '未命名') + '）未勾选图像输入，可在模型设置中开启', true);
+                return false;
+            }
+            // 截图名加唯一后缀：同名截图在快照认领（shotName 按名对齐）时会互相冒认
+            const shotName = String(name || '元素截图.png') + '#' + nextAttachSeq();
+            const file = dataUrlToFile(text, shotName);
             if (!file) throw new Error('图片数据无法解析');
             const limits = imageLimits() || FALLBACK_IMAGE_LIMITS;
-            const current = attachments.filter((item: any) => item.kind === 'image');
+            // 已并入元素卡的截图同样占图片预算（张数 + 请求体积），不能只数独立图片项
+            const current = attachments.filter((item: any) => item.kind === 'image')
+                .concat(attachments.filter((item: any) => item.kind === 'element' && item.shot && item.shot.data)
+                    .map((item: any) => item.shot));
             const sourceCheck = checkSourceBatch(limits, current, [file]);
             if (!sourceCheck.ok) throw new Error(sourceCheck.reason!);
             const prepared = await prepareImageAttachment(file);
             prepared.kind = 'image';
             prepared.label = prepared.name;
-            return sameComposerSession(sessionId) && addAttachment(prepared);
+            if (!sameComposerSession(sessionId)) return false;
+            if (target) {
+                // 目标仍在输入区且还没被别的截图占位才认领；已被删/已发送/已被占则丢弃
+                if (!attachments.includes(target) || target.shot) {
+                    flash('元素截图到达时对应元素已不在输入区，已丢弃截图（元素文本不受影响）', true);
+                    return false;
+                }
+                const budget = checkRequestBudget(limits, current.concat([prepared]));
+                if (!budget.ok) {
+                    flash(budget.reason!, true);
+                    return false;
+                }
+                target.shot = prepared;
+                renderAttachments();
+                return true;
+            }
+            return addAttachment(prepared);
         } catch (e: any) {
             flash('附加元素截图失败：' + ((e && e.message) || e), true);
             return false;

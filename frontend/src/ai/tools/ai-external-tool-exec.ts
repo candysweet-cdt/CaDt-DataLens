@@ -70,7 +70,8 @@ export type ExternalToolExecDeps = {
         /** 外部工具配置活引用（mcpBindings 是能力 → 公开工具名的绑定）。 */
         config: () => {mcpBindings?: Record<string, string>};
         toolNames: () => string[];
-        providerHost: () => string;
+        /** 服务商主机名（按能力绑定的那一家取；不传能力时退回第一家已启用条目）。 */
+        providerHost: (capability?: string) => string;
     };
     /** 插件域。 */
     plugin: {
@@ -319,9 +320,12 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
     }
 
     // 服务提供商上传审批（OCR / ASR）：kind:'web' 沿用域名规则；默认放行，项目规则可 ask / deny。
+    // 域名按工具名映射到能力（ocr→ocr、transcribe_audio→asr）取绑定提供商——
+    // 多家并存时审批卡与规则判定必须认这次真正发往的那一家。
     async function approveExternalProviderUpload(toolName: string, ctx: any, command: string) {
         const session = ctx && ctx.session;
-        const host = mcp.providerHost();
+        const capability = toolName === 'transcribe_audio' ? 'asr' : toolName;
+        const host = mcp.providerHost(capability);
         const rules = await permissions.projectRules(false);
         const sessionRule = session
             ? matchCommandRule(permissions.commandRulesFor(session), host, aiPathKey('网络请求'))

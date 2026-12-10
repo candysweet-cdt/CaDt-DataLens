@@ -381,16 +381,16 @@ export function judgeLocalClassifier(score: unknown, strictness: string): { allo
 // ---------- 新会话默认权限档 ----------
 
 // 新会话默认权限档（设置 → AI）：只接受现有权限档集合内的值。
-// 缺省 / 非法回退 'edit'（每次询问）——与设置页说明和 docs/features/agent-host.md 对齐；
+// 缺省 / 非法回退 'auto'（自动审批）——2026-12 起的产品默认，与首次引导的默认一致；
 // 临时会话 / 无工作区会话仍由 createSessionData 固定为 read。
-/** raw 非法回退 'edit' 非法回退 'edit' */
+/** raw 非法回退 'auto' */
 export function normalizeDefaultScope(raw: unknown): string {
     const value = String(raw == null ? '' : raw).trim();
-    return AI_SCOPES.includes(value) ? value : 'edit';
+    return AI_SCOPES.includes(value) ? value : 'auto';
 }
 
-// 读取旧配置里的默认权限档：旧版本没有 explicit 标记，缺省被写成了 read；
-// 没有标记的 read 按旧的隐式默认迁移为 edit。带 explicit=true 的 read 是用户真实选择，保留。
+// 读取旧配置里的默认权限档：旧版本没有 explicit 标记，缺省被写成了 read（当时的默认档）；
+// 没有标记的 read 按旧默认迁移为当前默认档（auto）。带 explicit=true 的 read 是用户真实选择，保留。
 export function resolveStoredDefaultScope(raw: unknown, explicit: boolean | null | undefined): string {
     const value = String(raw == null ? '' : raw).trim();
     if (explicit !== true && value === 'read') return normalizeDefaultScope('');

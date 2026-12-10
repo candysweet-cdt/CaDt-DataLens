@@ -64,6 +64,8 @@ type ComposerExpandBridgeDeps = {
     showImagePreview: (item: unknown) => void;
     /** 引用卡片点开全文（与输入区共用）。 */
     openQuoteDoc: (item: unknown) => void;
+    /** 路径引用点击跳源文件行列（与输入区共用）。 */
+    openRefAt?: (item: unknown) => void;
     /** 附件变化通知（宿主转发给各展开页重绘底部附件条）。 */
     notifyExpandHosts: (sessionId: string) => void;
     /** 把当前会话附件渲染进展开页底部容器（复用 composer 的 renderAttachmentChips）。 */
@@ -72,6 +74,7 @@ type ComposerExpandBridgeDeps = {
         onImageClick: (item: unknown) => void;
         onQuoteClick: (item: unknown) => void;
         onFileClick: (item: unknown) => void;
+        onRefClick?: (item: unknown) => void;
     }) => void;
     /** 输入区正文变化通知（宿主转发给展开页对账；展开页回写后对账是空操作，不会回声）。 */
     onComposerTextChanged?: (sessionId: string) => void;
@@ -122,6 +125,7 @@ export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
             onImageClick: (item: unknown) => openImage(sessionId, item),
             onQuoteClick: (item: unknown) => openQuote(sessionId, item),
             onFileClick: (item: unknown) => openAttachment(sessionId, item),
+            onRefClick: (item: unknown) => openRef(sessionId, item),
         });
     }
 
@@ -194,6 +198,11 @@ export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
         deps.openQuoteDoc(item);
     }
 
+    function openRef(sessionId: string, item: unknown): void {
+        if (!isViewing(sessionId)) return;
+        if (typeof deps.openRefAt === 'function') deps.openRefAt(item);
+    }
+
     function registerOpen(sessionId: string): void {
         if (sessionId) openSessions.add(sessionId);
     }
@@ -221,6 +230,7 @@ export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
         openAttachment,
         openImage,
         openQuote,
+        openRef,
         registerOpen,
         unregisterOpen,
         hasOpen,

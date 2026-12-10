@@ -235,6 +235,43 @@ function formatPick(pick: ElementPick, index: number, total: number): string {
     return lines.join('\n');
 }
 
+// 用户可见的拾取摘要（与 formatElementContext 的模型口径分开）：不带「用户在应用内置浏览器里
+// 指出的页面元素」这类对模型说的话、不带模型行为指令、也不带整段 HTML——那些是给模型的上下文，
+// 用户点开卡片或悬浮时想看的是「我到底指了哪个元素」。
+export function formatElementPreview(payload: ElementPayload): string {
+    const lines: string[] = [];
+    const page = [payload.title, payload.url].filter(Boolean).join(' — ');
+    if (page) { lines.push('页面：' + page); lines.push(''); }
+    payload.picks.forEach((pick, index) => {
+        if (payload.picks.length > 1) lines.push('元素 ' + (index + 1));
+        lines.push('选择器：' + pick.selector);
+        if (pick.rect) lines.push('尺寸：' + pick.rect.w + '×' + pick.rect.h);
+        if (pick.styles) {
+            const parts: string[] = [];
+            if (pick.styles.color) parts.push('颜色 ' + pick.styles.color);
+            if (pick.styles.background && pick.styles.background !== 'rgba(0, 0, 0, 0)') parts.push('背景 ' + pick.styles.background);
+            if (pick.styles.fontSize || pick.styles.fontFamily) {
+                parts.push('字体 ' + [pick.styles.fontSize, pick.styles.fontFamily].filter(Boolean).join(' '));
+            }
+            if (pick.styles.display) parts.push('display ' + pick.styles.display);
+            if (parts.length) lines.push('样式：' + parts.join('；'));
+        }
+        if (pick.framework && (pick.framework.name || pick.framework.file)) {
+            const pieces: string[] = [];
+            if (pick.framework.name) pieces.push(pick.framework.name);
+            if (pick.framework.file) pieces.push(pick.framework.file + (pick.framework.line ? ':' + pick.framework.line : ''));
+            lines.push('组件：' + pieces.join(' — '));
+        }
+        if (pick.ancestors && pick.ancestors.length) lines.push('父级：' + pick.ancestors.join(' < '));
+        if (pick.text) lines.push('文本：' + pick.text);
+        if (pick.inputType) {
+            lines.push('输入框：type=' + pick.inputType + (pick.placeholder ? '，placeholder=' + pick.placeholder : ''));
+        }
+        if (index < payload.picks.length - 1) lines.push('');
+    });
+    return lines.join('\n').trim();
+}
+
 /** 生成给模型的正文（附件 content）。 */
 export function formatElementContext(payload: ElementPayload): string {
     const lines: string[] = [];
@@ -262,6 +299,8 @@ export function elementAttachmentOf(payload: ElementPayload): {
     kind: 'element';
     label: string;
     content: string;
+    /** 用户可见摘要（悬浮气泡 / 点开的只读文档用；content 只给模型）。 */
+    preview: string;
     url: string;
     picks: ElementPick[];
 } {
@@ -269,6 +308,7 @@ export function elementAttachmentOf(payload: ElementPayload): {
         kind: 'element',
         label: elementChipLabel(payload),
         content: formatElementContext(payload),
+        preview: formatElementPreview(payload),
         url: payload.url,
         picks: payload.picks,
     };

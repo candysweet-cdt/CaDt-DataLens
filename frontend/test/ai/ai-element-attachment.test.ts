@@ -11,6 +11,7 @@ import {
     elementChipLabel,
     elementDedupKeys,
     formatElementContext,
+    formatElementPreview,
     isLocalDevUrl,
     normalizeElementPayload,
 } from '../../src/ai/chat/ai-element-attachment.ts';
@@ -111,6 +112,35 @@ test('正文：本地页面提示「先检索源码」，外部站点提示只�
     const extText = formatElementContext(external!);
     assert.ok(extText.includes('外部站点'));
     assert.ok(extText.includes('只能解释'));
+});
+
+test('用户口径摘要：只留拾取事实，不含模型指令与 HTML 片段', () => {
+    const payload = normalizeElementPayload({
+        url: 'https://example.com/',
+        title: '示例页',
+        picks: [{
+            selector: '#u1',
+            tag: 'div',
+            rect: {x: 1, y: 2, w: 185, h: 60},
+            styles: {color: 'rgb(0, 0, 0)'},
+            ancestors: ['div#head', 'div.s-top-bar'],
+            text: '设置登录',
+            html: '<div id="u1">设置登录</div>',
+        }],
+    });
+    const preview = formatElementPreview(payload!);
+    assert.ok(preview.includes('示例页'));
+    assert.ok(preview.includes('#u1'));
+    assert.ok(preview.includes('185×60'));
+    assert.ok(preview.includes('设置登录'));
+    // 这三样是给模型的上下文，用户预览里不该出现
+    assert.ok(!preview.includes('用户在应用内置浏览器里指出'));
+    assert.ok(!preview.includes('外部站点'));
+    assert.ok(!preview.includes('<div id="u1">'));
+    // 附件对象带同一份摘要
+    const item = elementAttachmentOf(payload!);
+    assert.equal(item.preview, preview);
+    assert.ok(item.content.includes('外部站点'), 'content 仍是模型口径');
 });
 
 test('附件对象：kind=element，去重键按 url + selector', () => {

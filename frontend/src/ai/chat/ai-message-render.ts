@@ -11,7 +11,7 @@ import {aiTextOf} from '../core/ai-constants.ts';
 // 用户超长消息折叠：判定与 UI 在 chat/ai-user-fold.ts（B48），不再经宿主端口转手。
 import {AI_USER_FOLD_PX, attachUserFold, isLongUserMessage} from './ai-user-fold.ts';
 import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
-import {quoteCardExcerpt, quoteFullDoc, quoteLabel, splitQuotePrefix} from './ai-quote.ts';
+import {quoteCardExcerpt, quoteFullDoc, quoteTipText, splitQuotePrefix} from './ai-quote.ts';
 import {normalizeMessageAttachments} from './ai-inline-edit.ts';
 
 type ChatMessage = {
@@ -220,17 +220,21 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
                         const doc = quoteFullDoc(quote);
                         deps.openVirtualDoc(doc.name, doc.content, {readOnlyFixed: true, viewKind: 'document'});
                     };
-                    const quoteLabelEl = document.createElement('span');
-                    quoteLabelEl.className = 'ai-user-quote-label clickable';
-                    quoteLabelEl.innerHTML = iconSvg('quote', 12) + '<span></span>';
-                    (quoteLabelEl.lastChild as HTMLElement).textContent = quoteLabel(quote);
-                    quoteLabelEl.addEventListener('click', openFull);
+                    // 气泡里只展示引用正文：「引用 · 助手回复 #N」是内部下标噪声，不占版面
+                    //（出处信息保留在悬浮气泡与点开的全文标题里）。点击热区只挂整行。
                     const excerpt = document.createElement('span');
                     excerpt.className = 'ai-user-quote-excerpt clickable';
                     excerpt.textContent = quoteCardExcerpt(quote.text, 120);
-                    excerpt.dataset.tip = quote.text;
-                    excerpt.addEventListener('click', openFull);
-                    row.append(quoteLabelEl, excerpt);
+                    row.appendChild(excerpt);
+                    row.dataset.tip = quoteTipText(quote);
+                    row.dataset.tipDelay = '300';
+                    row.classList.add('clickable');
+                    row.setAttribute('tabindex', '0');
+                    row.setAttribute('role', 'button');
+                    row.addEventListener('click', openFull);
+                    row.addEventListener('keydown', (e: KeyboardEvent) => {
+                        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFull(); }
+                    });
                     quoteBox.appendChild(row);
                 }
                 bubble.appendChild(quoteBox);

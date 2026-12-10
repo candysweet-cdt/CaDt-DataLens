@@ -175,8 +175,9 @@ export function createAiPanelHost(deps: AiPanelHostDeps) {
         toggleAIPanel,
         attachBrowserElement,
         harnessPreferences: {
-            read: async (): Promise<Record<string, boolean>> => harnessPreferencesPort().read(),
-            write: async (changes: Record<string, boolean>): Promise<void> => harnessPreferencesPort().write(changes),
+            // 权限档（defaultScope）是字符串档位，其余是布尔开关——与 ai-harness-preferences 的口径一致。
+            read: async (): Promise<Record<string, string | number | boolean>> => harnessPreferencesPort().read(),
+            write: async (changes: Record<string, string | number | boolean>): Promise<void> => harnessPreferencesPort().write(changes),
         },
     };
 }

@@ -37,6 +37,21 @@ export function decodeMermaidSource(encoded: string): string {
     return new TextDecoder().decode(bytes);
 }
 
+/**
+ * 按行范围从 Markdown 原文切片（表格源码回取用）：start/end 为 0 基行号、end 不含，
+ * 与 markdown-it token.map 的口径一致。越界自动钳制；范围为空返回空串。
+ * @param {string} src 原始 Markdown 文本
+ * @param {number} start 起始行（0 基，含）
+ * @param {number} end 结束行（0 基，不含）
+ * @returns {string} 切片文本（行间以 \n 连接，不带尾换行）
+ */
+export function tableSourceSlice(src: string, start: number, end: number): string {
+    const lines = String(src || '').split('\n');
+    const s = Math.max(0, Math.min(lines.length, Math.floor(start)));
+    const e = Math.max(s, Math.min(lines.length, Math.floor(end)));
+    return lines.slice(s, e).join('\n');
+}
+
 // GitHub 风格标题锚点 slug：小写化 → 去标点（保留字母/数字/空白/连字符/下划线）→ 空白转连字符。
 // 内置文档（docs/tutorial.md）目录里的 [x](#1-搜索排除表-search-ignore) 依赖这套规则，
 // markdown-it 默认不给标题生成 id，锚点找不到目标 = 点击没反应。
@@ -335,8 +350,27 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
         return defaultLinkOpen(tokens, idx, options, env, self);
     };
 
+    // 表格源码回取（env.aiTableCopy，仅 AI 面板打开）：渲染后 DOM 里只剩单元格纯文本，
+    // 原始管道语法已不存在。用 table_open 自带的 map（源码行范围）从 env.src 切片，
+    // base64 后存进 data-md-table 供点击复制（明文含换行会被 DOMPurify 整丢，见文件头）。
+    // 不开开关时走默认 renderToken，输出字节不变——阅读模式 / 预览 / 内置文档不受影响。
+    const defaultTableOpen = markdownRenderer.renderer.rules.table_open ||
+        ((tokens: any, idx: any, options: any, env: any, self: any) => self.renderToken(tokens, idx, options));
+    markdownRenderer.renderer.rules.table_open = (tokens: any, idx: any, options: any, env: any, self: any) => {
+        const token = tokens[idx];
+        if (env && env.aiTableCopy && token.map && typeof env.src === 'string') {
+            const src = tableSourceSlice(env.src, token.map[0], token.map[1]);
+            if (src) token.attrSet('data-md-table', encodeMermaidSource(src));
+        }
+        return defaultTableOpen(tokens, idx, options, env, self);
+    };
+
     function renderMarkdownHtml(text: any, env: any) {
-        const html = markdownRenderer.render(text || '', env || {});
+        const renderEnv = env || {};
+        // 原文存进 env.src 供 table_open 切片（见上）；调用方在同一次渲染内复用 env 时
+        // 会被覆盖为本次原文，不残留上一段内容。
+        renderEnv.src = String(text || '');
+        const html = markdownRenderer.render(text || '', renderEnv);
         return DOMPurify.sanitize(html, ({
             USE_PROFILES: {html: true, mathMl: true, svg: true},
             ADD_ATTR: ['target', 'rel', 'id'],

@@ -401,6 +401,53 @@ test('等待 / 协作 / 会话类工具卡头给人话，不摆原始参数 JSON
     }
 });
 
+// 表格「复制原始 Markdown」：enhanceAITables 只认带 data-md-table 的表格（渲染期注入，
+// 见 core/render/markdown.ts 的 table_open 规则），包 .ai-table-wrap + 复制钮，
+// 点击解码 base64 后走 copyText。两条增强链都必须挂：enhanceAnswerBody（子代理详情 / 群聊）
+// 与 updateAssistantElement（主消息区手写序列）——只挂前者主消息区就没有按钮。
+// 本模块在 Node 下无法真跑 DOM（工厂依赖庞大），按仓库惯例做源码接线断言 + CSS 断言。
+test('表格复制钮接线：enhanceAITables 定义、两处挂载、去重与解码复制', () => {
+    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
+    const fn = src.slice(src.indexOf('function enhanceAITables'), src.indexOf('// 流式 ± 行数'));
+    assert.ok(fn.length > 100, 'enhanceAITables 源码切片失效');
+    assert.match(fn, /querySelectorAll\('\.ai-md table\[data-md-table\]'\)/,
+        '必须只认带 data-md-table 的表格（没开 aiTableCopy 的渲染面天然无属性、不长按钮）');
+    assert.match(fn, /closest\('\.ai-table-wrap'\)/, '增量重渲染必须去重，已包过的不再包第二层');
+    assert.match(fn, /wrap\.className = 'ai-table-wrap'/, '必须包 .ai-table-wrap 层');
+    assert.match(fn, /button\.className = 'ai-table-copy'/, '复制钮必须是 .ai-table-copy');
+    assert.match(fn, /button\.dataset\.tip = '复制表格'/, '复制钮必须带 data-tip');
+    assert.match(fn, /button\.setAttribute\('aria-label', '复制表格'\)/, '复制钮必须带 aria-label');
+    assert.match(fn, /decodeMermaidSource\(table\.dataset\.mdTable/,
+        '点击必须解码 data-md-table（base64）再复制');
+    assert.match(fn, /copyText\(src, '表格'\)/, '必须走 copyText 复制原始 Markdown');
+    // 两处挂载：enhanceAnswerBody（子代理详情 / 群聊）与 updateAssistantElement（主消息区）
+    const answer = src.slice(src.indexOf('function enhanceAnswerBody'), src.indexOf('function enhanceAICodeBlocks'));
+    assert.match(answer, /enhanceAITables\(root\);/, 'enhanceAnswerBody 必须挂 enhanceAITables');
+    const update = src.slice(src.indexOf('function updateAssistantElement'));
+    assert.match(update, /enhanceAITables\(md\);/, '主消息区 updateAssistantElement 必须挂 enhanceAITables(md)');
+    // 思考链不挂：enhanceAICodeBlocks 不得顺带调它（思考链的表格不该长按钮）
+    const code = src.slice(src.indexOf('function enhanceAICodeBlocks'), src.indexOf('function enhanceAITables'));
+    assert.ok(!/enhanceAITables/.test(code), 'enhanceAICodeBlocks 不得调 enhanceAITables（思考链共用它）');
+    // 对外导出供接线守卫与外部调用
+    assert.match(src, /enhanceAITables,\s*\n\s*enhanceAnswerBody,/, '工厂返回值必须导出 enhanceAITables');
+});
+
+test('表格复制钮样式：悬停显形 + 键盘聚焦显形 + 触屏常驻 + 包层留白不压表头', () => {
+    const css = readAllStyles();
+    assert.match(css, /\.ai-table-wrap \{[^}]*position: relative;[^}]*padding-top: 20px;/,
+        '包层必须留白放按钮（表格 width:100% 没有顶部工具条，按钮不能压在表头上）');
+    assert.match(css, /\.ai-table-copy \{[^}]*opacity: 0;[^}]*pointer-events: none;/,
+        '复制钮默认隐藏');
+    assert.match(css, /\.ai-table-wrap:hover \.ai-table-copy,\s*\.ai-table-wrap:focus-within \.ai-table-copy \{[^}]*opacity: 1;[^}]*pointer-events: auto;/,
+        '悬停整张表或键盘聚焦时必须显形（只走 :hover 会伤键盘用户）');
+    assert.match(css, /@media \(hover: none\) \{\s*\.ai-table-copy \{ opacity: \.55;/,
+        '触屏无 hover，按钮必须常驻低透明度显形');
+    assert.match(css, /\.ai-table-wrap:first-child \{ margin-top: 0; \}/,
+        '包层后表格不再是 .ai-md 直接子元素，首元素间距规则必须补');
+    assert.match(css, /\.ai-table-wrap:last-child \{ margin-bottom: 0; \}/,
+        '包层后表格不再是 .ai-md 直接子元素，末元素间距规则必须补');
+});
+
 // S0-1：工具卡折叠偏好归本模块自持（原来由宿主闭包声明、经 ctx 传入）。
 test('工具卡折叠态本模块自持：不读 ctx.toolFoldState', () => {
     const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');

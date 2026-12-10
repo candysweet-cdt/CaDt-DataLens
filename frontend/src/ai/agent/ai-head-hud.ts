@@ -482,6 +482,13 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
         return tabId && aiBrowserStatusTab === tabId ? aiBrowserStatus : null;
     }
 
+    // 实例「活着」的判定：后台离屏渲染的 WebView2 一直在跑，与已退出的后台命令不是同一种状态
+    // （后者才是终态，所以不能拿「有没有 loading」当运行中）。place=detached 只是控件被隐藏，
+    // 实例仍能被 AI 直接使用，同样算运行中。
+    function aiBrowserLive(st?: AIBrowserStatus | null) {
+        return !!(st && st.id);
+    }
+
     function aiBrowserStateText(st?: AIBrowserStatus | null) {
         if (!st) return '';
         if (st.place === 'attached' && st.visible !== false) return '正在查看';
@@ -633,7 +640,9 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
         setChipCount(el.chipAgents, agents.length, runningAgents);
         setChipCount(el.chipTerms,
             jobs.length + (hidden ? 1 : 0) + (aiBrowser ? 1 : 0),
-            runningBgCount() + (hidden && hidden.reading ? 1 : 0) + (aiBrowser && aiBrowser.loading ? 1 : 0));
+            // 会话浏览器实例活着本身就是「运行中」（离屏渲染的 WebView2 一直在跑），
+            // 否则只剩 loading 那一下会亮，平时看起来像已结束；隐藏读取仍是读取中才算。
+            runningBgCount() + (hidden && hidden.reading ? 1 : 0) + (aiBrowserLive(aiBrowser) ? 1 : 0));
         // 弹层开着时把新状态同步进去（关闭 / 切到后台终端时不做事）
         if (getChipsPopKind() === 'agents') scheduleAgentsPopRefresh();
         if (getChipsPopKind() === 'terms') scheduleTermsPopRefresh();
@@ -895,7 +904,9 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 mainBtn.className = 'ai-chips-row-main';
                 mainBtn.dataset.rowKey = 'ai-browser';
                 const icon = document.createElement('span');
-                icon.className = 'ai-chips-status ' + (aiBrowser.place === 'attached' ? 'ai-status-browser' : 'ai-status-idle');
+                // 行图标即运行态：实例活着就是 accent（与后台命令 running 同一语义），
+                // 导航中再让它转起来；查不到实例（行本身不渲染）才回到中性灰。
+                icon.className = 'ai-chips-status ' + (aiBrowser.loading ? 'ai-status-running' : 'ai-status-browser');
                 icon.innerHTML = iconSvg('browser', 12);
                 mainBtn.appendChild(icon);
                 const main = document.createElement('span');

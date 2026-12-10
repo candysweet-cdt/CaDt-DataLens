@@ -2374,7 +2374,7 @@ export function createAIPanel(options: AIPanelOptions) {
     });
 
     // 输入区展开编辑桥（真源仍在 composer；桥与宿主表在 compose/composer-expand-factory.ts，本文件只装配）
-    const composerExpand = createAIComposerExpandDomain({currentSession: () => currentSession(), readComposerText: () => (el.input ? String(el.input.value || '') : ''), writeComposerText: (text: string) => { if (!el.input) return; el.input.value = text; resizeInput(); updateSendState(); updateContextCount(); }, getAttachments: () => composerMod.getAttachments(), addAttachment: (item: unknown) => composerMod.addAttachment(item), removeAttachmentById: (id: unknown) => composerMod.removeAttachmentById(id), attachmentsFromDataTransfer: (data: unknown) => composerMod.attachmentsFromDataTransfer(data), pickAttachmentFiles: (opts?: {currentImages?: unknown[]}) => composerMod.pickAttachmentFiles(opts), clipboardAttachmentItems: (opts?: {currentImages?: unknown[]}) => composerMod.attachmentItemsFromClipboard(opts), openAttachmentDoc: (item: unknown) => openAttachmentDoc(item), showImagePreview: (item: unknown) => showImagePreview(item as any), openVirtualDoc, renderAttachmentsInto: (container: HTMLElement, handlers: any) => composerMod.renderAttachmentsInto(container, handlers)});
+    const composerExpand = createAIComposerExpandDomain({currentSession: () => currentSession(), readComposerText: () => (el.input ? String(el.input.value || '') : ''), writeComposerText: (text: string) => { if (!el.input) return; el.input.value = text; resizeInput(); updateSendState(); updateContextCount(); }, getAttachments: () => composerMod.getAttachments(), addAttachment: (item: unknown) => composerMod.addAttachment(item), removeAttachmentById: (id: unknown) => composerMod.removeAttachmentById(id), attachmentsFromDataTransfer: (data: unknown) => composerMod.attachmentsFromDataTransfer(data), pickAttachmentFiles: (opts?: {currentImages?: unknown[]}) => composerMod.pickAttachmentFiles(opts), clipboardAttachmentItems: (opts?: {currentImages?: unknown[]}) => composerMod.attachmentItemsFromClipboard(opts), openAttachmentDoc: (item: unknown) => openAttachmentDoc(item), showImagePreview: (item: unknown) => showImagePreview(item as any), openVirtualDoc, openTargets: openTargets ? (targets: any) => openTargets(targets) : undefined, renderAttachmentsInto: (container: HTMLElement, handlers: any) => composerMod.renderAttachmentsInto(container, handlers)});
 
     // ---------- 中断回合横幅（进程被外部强杀的善后） ----------
     // 重建脚本 / 任务管理器杀进程时，在飞的回合没有收尾路径：meta.turnInFlight 残留，JSONL 停在「工具已执行完 / 用户消息已落盘」。
@@ -2498,6 +2498,8 @@ export function createAIPanel(options: AIPanelOptions) {
     const messageAttachMod = createAIMessageAttachments({
         buildImageStrip: (images: any, stripClass: any, imgClass: any) => imageViews.strip(images, stripClass, imgClass),
         openAttachmentDoc: (item: any) => openAttachmentDoc(item),
+        showImagePreview: (item: any) => showImagePreview(item),
+        openTargets: openTargets ? (targets: any) => openTargets(targets) : undefined,
     });
     const appendUserImages = (...args: Parameters<typeof messageAttachMod.appendUserImages>) => messageAttachMod.appendUserImages(...args);
     const appendUserVideos = (...args: Parameters<typeof messageAttachMod.appendUserVideos>) => messageAttachMod.appendUserVideos(...args);
@@ -5487,6 +5489,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         openVirtualDoc: (name: any, content: any, opts: any) => openVirtualDoc(name, content, opts),
         openAttachmentDoc: (item: any) => openAttachmentDoc(item),
         showImagePreview: (item: any) => showImagePreview(item),
+        openTargets: openTargets ? (targets: any) => openTargets(targets) : undefined,
     });
     const canInlineEdit = (...args: Parameters<typeof inlineEditMod.canInlineEdit>) => inlineEditMod.canInlineEdit(...args);
     const beginInlineEdit = (...args: Parameters<typeof inlineEditMod.beginInlineEdit>) => inlineEditMod.beginInlineEdit(...args);
@@ -6794,7 +6797,9 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         const isPastedFile = item.source === 'paste' || /\.cadt\/tmp\/paste\//.test(pastedPath);
         const needPath = !!item.path && (isPastedFile || !item.content);
         if (!needPath) {
-            const content = aiTextOf(item.content);
+            // 元素附件优先展示用户口径摘要（preview）；content 是给模型的上下文，
+            // 带「这是外部站点：只能解释…」这类指令与整段 HTML，直接开给用户看是噪声。
+            const content = aiTextOf(item.preview) || aiTextOf(item.content);
             if (!content) {
                 flash('这条附件没有可预览的正文', true);
                 return;
@@ -6877,6 +6882,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         dropComposerDraft: (sessionId: any) => dropComposerDraft(sessionId),
         // 引用卡片点击开全文：复用主窗只读虚拟文档标签
         openVirtualDoc,
+        // 路径引用 chip 点击跳源文件行列（主窗 openTargets；浮窗未注入时降级）
+        openTargets: openTargets ? (targets: any) => openTargets(targets) : undefined,
         // 附件 chip 点击开只读预览（与已发送卡片 / 编辑区共用）
         openAttachmentDoc,
         // 预测下一句：Tab 采纳走协调器终检；输入 / 附件 / 发送变化即作废

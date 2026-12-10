@@ -161,8 +161,12 @@ test('用户气泡：文本类附件渲染成卡片，且隐藏纯附件占位�
     assert.match(cards, /createFileIcon\(name/, '用文件图标');
     assert.match(cards, /文本 ' \+ chars \+ ' 字符/, '按字符数显示，不冒充文件大小');
     assert.match(cards, /item\.kind === 'reference'/, '引用类只显示类型，不显示 0 B');
-    // 已发送附件卡片点击开只读预览：file / previewKind=text 才绑定，走统一 openAttachmentDoc
-    assert.match(cards, /item\.kind === 'file' \|\| item\.previewKind === 'text'/);
+    // 已发送附件卡片点击开只读预览：file / selection / skill / element / previewKind=text 才绑定，走统一 openAttachmentDoc
+    assert.match(cards, /item\.kind === 'file' \|\| item\.kind === 'selection' \|\| item\.kind === 'skill'/);
+    assert.match(cards, /item\.kind === 'element' \|\| item\.previewKind === 'text'/);
+    // 路径引用走跳行列出口（openTargets），元素卡带截图时显示缩略图
+    assert.match(cards, /deps\.openTargets/);
+    assert.match(cards, /ai-user-attach-thumb/);
     assert.match(cards, /card\.classList\.add\('clickable'\)/);
     assert.match(cards, /openAttachmentDoc\(item\)/);
     // 用户渲染分支必须调用卡片 helper
@@ -195,12 +199,23 @@ test('附件预览：openAttachmentDoc 统一处理 content / path，读取失�
     assert.match(composer, /onFileClick: \(item: any\) => openAttachmentDoc && openAttachmentDoc\(item\)/);
     const chip = sliceFunction(composer, 'export function renderAttachmentChips(container: any, items: any, handlers: any) {');
     assert.match(chip, /opts\.onFileClick/, 'file chip 可点开预览');
-    assert.match(chip, /item\.kind === 'file' \|\| \(item\.previewKind === 'text' && item\.content\)/);
+    assert.match(chip, /item\.kind === 'file' \|\| item\.kind === 'selection' \|\| item\.kind === 'skill'/);
+    // 路径引用走独立的跳行列出口，不开内容预览（content 只是路径说明）
+    assert.match(chip, /opts\.onRefClick/);
+    // 元素卡：截图缩略图内嵌 + 整卡可点开拾取详情
+    assert.match(chip, /ai-chip-element/);
+    // 缩略图单独可点开大图（与图片 chip 同一条灯箱链路），且不冒泡到整卡点击
+    assert.match(chip, /thumb\.classList\.add\('zoomable'\)/);
+    assert.match(chip, /opts\.onImageClick\(shot\)/);
+    assert.match(chip, /event\.stopPropagation\(\);\s*\n\s*opts\.onImageClick\(shot\)/);
 });
 
 test('编辑区还原：媒体来自 images/videos、引用来自 content 前缀、文本类来自快照', () => {
     const load = sliceFunction(controller, 'function inlineAttachmentsOf(message: MessageLike) {');
-    assert.match(load, /deps\.composer\.fromImages\(message\.images\)\.concat\(deps\.composer\.fromVideos\(message\.videos\)\)/);
+    assert.match(load, /deps\.composer\.fromImages\(message\.images\)/);
+    assert.match(load, /deps\.composer\.fromVideos\(message\.videos\)/);
+    // 元素截图按认领名从独立图片条摘回元素项（与输入区「截图并入元素卡」同口径）
+    assert.match(load, /item\.kind === 'element' && shotName/);
     assert.match(load, /splitTurnReminderPrefix\(message\.content \|\| ''\)/);
     assert.match(load, /splitQuotePrefix\(parsedReminder\.body\)/);
     assert.match(load, /normalizeMessageAttachments\(message\.attachments\)/);

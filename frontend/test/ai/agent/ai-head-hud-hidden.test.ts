@@ -305,11 +305,14 @@ test('AI 浏览器：后台运行时行显示「后台运行」与已授权徽�
     await tick();
     assert.equal(env.state.browserFetches, 1, 'initHud 应按会话 browserTabId 查一次状态');
     assert.equal(env.termCount.textContent, '1', 'AI 浏览器标签页计入终端胶囊总数');
-    assert.equal(env.chipTerms.classes.has('ai-chip-live'), false);
+    // 实例活着 = 运行中：后台离屏渲染的 WebView2 一直在跑，胶囊要亮起来而不是看着像已结束
+    assert.equal(env.chipTerms.classes.has('ai-chip-live'), true);
 
     env.hud.toggleChipsPop('terms', env.chipTerms);
     const row = browserRow(env.pop);
     assert.ok(row, '弹层里应出现 AI 浏览器行');
+    const rowIcon = row.children[0].children[0];
+    assert.match(rowIcon.className, /ai-status-browser/, '存活实例的行图标用 accent 运行态');
     assert.match(textOf(row), /AI 浏览器 · 后台运行 · 已授权/);
     assert.match(textOf(row), /页面X/);
     assert.match(textOf(row), /https:\/\/example\.com\/x/);
@@ -348,6 +351,19 @@ test('AI 浏览器：用户正在查看时显示「正在查看」，撤销授�
     await tick();
     assert.deepEqual(env.state.revoked, ['s1'], '撤销授权指向当前会话');
     assert.match(env.state.flashes.at(-1).text, /已撤销本会话的浏览器后台授权/);
+});
+
+test('AI 浏览器：导航中行图标转起来（运行态 + 进度）', async () => {
+    const env = makeEnv({
+        session: {browserTabId: 'tab-4'},
+        browserStatus: {id: 'tab-4', url: 'https://example.com/n', title: '页面N', place: 'stowed', visible: true, loading: true},
+    });
+    env.hud.initHud();
+    await tick();
+    assert.equal(env.chipTerms.classes.has('ai-chip-live'), true);
+    env.hud.toggleChipsPop('terms', env.chipTerms);
+    const row = browserRow(env.pop);
+    assert.match(row.children[0].children[0].className, /ai-status-running/, '导航中图标要旋转');
 });
 
 test('AI 浏览器：接管标签不提供关闭与撤销按钮（只能由用户处理）', async () => {

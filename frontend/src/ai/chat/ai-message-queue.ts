@@ -64,12 +64,24 @@ const QUEUE_STORAGE_BUDGET = 800 * 1024;
 
 // 图片 / 视频附件的 base64 data 动辄数百 KB~数 MB，不进 localStorage——快照只保留
 // 文本类附件；媒体在恢复后会随条目消失，用户重贴即可（消息文本才是条目主体）。
+// 元素截图并入元素卡后藏在 item.shot 里（kind=element 不在上面两个过滤名下）——
+// 快照时必须剥掉 shot 本体，只留认领名 shotName，否则一张截图就能把整个队列快照
+// 撑超 QUEUE_STORAGE_BUDGET 而整表放弃（恢复时元素卡降级为纯文本元素）。
 export function persistSafeItem(item: any) {
     return {
         id: item.id,
         sessionId: item.sessionId,
         text: item.text == null ? '' : String(item.text),
-        attachments: (item.attachments || []).filter((att: any) => att && att.kind !== 'image' && att.kind !== 'video'),
+        attachments: (item.attachments || [])
+            .filter((att: any) => att && att.kind !== 'image' && att.kind !== 'video')
+            .map((att: any) => {
+                if (!att || att.kind !== 'element' || !att.shot) return att;
+                const {shot, ...rest} = att;
+                const shotName = typeof shot.name === 'string' && shot.name
+                    ? shot.name.slice(0, 32)
+                    : (typeof att.shotName === 'string' ? att.shotName : '');
+                return shotName ? {...rest, shotName} : rest;
+            }),
         delivery: item.delivery === 'steer' ? 'steer' : 'queue',
         ts: Number(item.ts) || 0,
         seq: Number(item.seq) || 0,

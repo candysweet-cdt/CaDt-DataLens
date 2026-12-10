@@ -984,7 +984,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
             }
             // 解析任务权限档：inherit+绑定会话→沿用会话档；inherit+新建→设置默认档；显式档直接用。
             const cfg = getConfig() || {};
-            const settingsDefault = cfg.defaultScope || 'read';
+            const settingsDefault = cfg.defaultScope || 'auto';
             const effectiveScope = resolveScheduleScope(
                 fire.scope, currentScopeOf(session), settingsDefault, bound);
             const beforeScope = currentScopeOf(session);

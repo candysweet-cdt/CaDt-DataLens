@@ -337,6 +337,10 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
         // 且可视化卡片的 mount 只针对最终回答，思考里的占位永远不会挂载，会一直卡在「正在生成可视化…」。
         renderMarkdown: (text: any, opts: any) => host.renderMarkdownHtml(text, {
             aiWidgets: (opts && opts.widgets === false) ? false : host.settings.aiInlineWidgets !== false,
+            // 表格「复制原始 Markdown」：渲染期把表格源码 base64 存进 data-md-table，
+            // 按钮在 ai-tool-cards 的 enhanceAITables 里挂。思考链不挂按钮（同 widgets=false
+            // 口径），但属性无害——关掉省一次切片与 DOM 体积。
+            aiTableCopy: !(opts && opts.widgets === false),
         }),
         // AI 回答里的 ```mermaid 围栏占位渲染（功能验证报告 §1.3.3：原来占位无人渲染，图直接消失）
         renderMermaidBlocks: host.renderMermaidBlocks,

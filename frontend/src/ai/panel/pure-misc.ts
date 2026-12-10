@@ -21,6 +21,8 @@ export function appendModelSwitchNote(session: any, note: any) {
 export function attachmentsFromImages(images: any) {
     return (images || []).filter((image: any) => image && image.data).map((image: any) => ({
         kind: 'image',
+        // name 是元素截图认领的对齐键（快照只存 shotName）——编辑组装按名认领回元素项，丢名即断链
+        name: image.name,
         label: image.name || '图片',
         mime: image.mime,
         data: image.data,

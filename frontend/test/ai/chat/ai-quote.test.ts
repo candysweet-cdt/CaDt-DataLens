@@ -6,7 +6,7 @@ import {stripTypes} from '../../_helpers/source-normalize.ts';
 import {
     AI_QUOTE_KIND, AI_QUOTE_EXCERPT_LIMIT,
     buildQuoteMarkup, quoteMarkupFromAttachments, groupAttachmentsForTurn, splitQuotePrefix,
-    neutralizeQuoteText, quoteExcerpt, quoteChipLabel, quoteLabel, quoteCardExcerpt, quoteFullDoc,
+    neutralizeQuoteText, quoteExcerpt, quoteChipLabel, quoteLabel, quoteCardExcerpt, quoteFullDoc, quoteTipText,
 } from '../../../src/ai/chat/ai-quote.ts';
 
 const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
@@ -95,14 +95,28 @@ test('quoteChipLabel / quoteLabel：角色、索引与选区标记', () => {
     assert.equal(quoteLabel(sample), '引用 · 助手回复 #12（选区）');
 });
 
-test('quoteCardExcerpt：压平空白、截断、单个省略号且不带啰嗦尾巴', () => {
-    assert.equal(quoteCardExcerpt('第一行\n  第二行\t第三行'), '第一行 第二行 第三行');
+test('quoteCardExcerpt：保留换行、归一空白、截断、单个省略号且不带啰嗦尾巴', () => {
+    // 代码引用压平后不可读——摘要保留换行，只归一行内空白并收敛多余空行
+    assert.equal(quoteCardExcerpt('第一行\n  第二行\t第三行'), '第一行\n 第二行 第三行');
+    assert.equal(quoteCardExcerpt('a\n\n\n\nb'), 'a\n\nb');
     assert.equal(quoteCardExcerpt('短文本'), '短文本');
     assert.equal(quoteCardExcerpt(null), '');
     const out = quoteCardExcerpt('甲'.repeat(100), 40);
     assert.equal(out, '甲'.repeat(40) + '…');
     assert.ok(!out.includes('共 '));
     assert.ok(!out.includes('悬浮'));
+});
+
+test('quoteTipText：正文截断 + 字数尾巴，不显示出处噪声（tooltip 不整段倒灌）', () => {
+    const short = quoteTipText({source: 'assistant', index: 12, scope: 'selection', content: '被引用的原话'});
+    // 出处（引用 · 助手回复 #N）是内部下标噪声：不进气泡，只留在点开的全文标题里
+    assert.equal(short, '被引用的原话\n共 6 字 · 点击卡片看全文');
+    assert.ok(!short.includes('助手回复'));
+    const long = quoteTipText({source: 'user', index: 3, scope: 'message', text: '甲'.repeat(600)});
+    assert.ok(long.includes('…（截断）'));
+    assert.ok(long.includes('共 600 字'));
+    assert.ok(long.length < 700, '气泡文案必须有界');
+    assert.equal(quoteTipText(null), '');
 });
 
 test('quoteFullDoc：标题含角色索引 scope，content 兼容 content/text 两种字段', () => {
@@ -138,7 +152,7 @@ test('接线护栏：引用只进 user content，气泡截断 + title 全文，�
     assert.ok(inlineEdit.includes('splitTurnReminderPrefix(message.content'), '编辑重发路径');
     assert.ok(messageRender.includes('splitTurnReminderPrefix(message.content'), '用户气泡路径');
     assert.ok(inlineEdit.includes('splitQuotePrefix(parsedReminder.body)'), '编辑重发要拆引用块');
-    assert.ok(messageRender.includes('excerpt.dataset.tip = quote.text'));
+    assert.ok(messageRender.includes('row.dataset.tip = quoteTipText(quote)'));
     assert.ok(chatFactory.includes('引用所选到输入框'));
     // 右键菜单图标语义：复制类用 copy、引用类用 quote、全选补 select-all，不再四个都挂同一个图标
     assert.ok(chatFactory.includes("label: '复制所选', shortcut: 'Ctrl+C', icon: 'copy'"));
@@ -161,7 +175,7 @@ test('接线护栏：气泡与输入区引用都能点击开只读全文虚拟�
     // AP-17d：气泡侧引用块渲染在 chat/ai-message-render.ts（点击 → quoteFullDoc → openVirtualDoc）
     const bubble = read('../../../src/ai/chat/ai-message-render.ts');
     // 气泡：摘要仍保留 tooltip，且绑定 openFull → quoteFullDoc → openVirtualDoc
-    assert.ok(bubble.includes('excerpt.dataset.tip = quote.text'));
+    assert.ok(bubble.includes('row.dataset.tip = quoteTipText(quote)'));
     assert.ok(bubble.includes('const openFull = () => {'));
     assert.ok(bubble.includes('quoteFullDoc(quote)'));
     assert.ok(bubble.includes("deps.openVirtualDoc(doc.name, doc.content, {readOnlyFixed: true, viewKind: 'document'})"));

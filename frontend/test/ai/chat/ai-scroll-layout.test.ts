@@ -150,6 +150,17 @@ test('positionOverlays：全部覆盖物隐藏时回落 composer；统计弹层�
     assert.deepEqual(calls.statsPop, ['session'], '弹层开着时要跟着重定位');
 });
 
+test('positionOverlays：composer 量到 0 宽（挤压段近 0）时不写水平脏几何', () => {
+    const {layout, st} = makeEnv({
+        composer: makeNode('composer', makeRect(560, 760, 200, 20, 0)),
+    });
+    st.composer.classList._set.clear();
+    st.scrollBtn.style.left = '220px'; // 上一帧正常量到的中心
+    layout.positionOverlays();
+    assert.equal(st.scrollBtn.style.bottom, '208px', '垂直定位不受 0 宽影响（760 − 560 + 8）');
+    assert.equal(st.scrollBtn.style.left, '220px', '0 宽量测不覆盖已有中心（挤压段脏几何）');
+});
+
 test('lastTop / setLastTop：chat-factory 经宿主端口读写同一份基准位置', () => {
     const {layout} = makeEnv();
     layout.scrollToBottom(false);

@@ -13,6 +13,8 @@ export const INLINE_EDIT_CONTENT_MAX = 64 << 10;
 // 白名单防脏值：字段有界字符串，缺省不写入——旧消息没有这两个字段，读取归一后照常工作。
 export const INLINE_EDIT_SNAPSHOT_SOURCES = ['paste', 'file', 'selection', 'skill', 'reference'];
 export const INLINE_EDIT_META_MAX = 32;
+/** 元素附件用户口径摘要的上限（比 content 小得多：只放选择器/尺寸/样式/组件/文本）。 */
+export const INLINE_EDIT_PREVIEW_MAX = 4 << 10;
 
 // 一条附件快照项（随用户消息落 JSONL）。kind / source 只收白名单；缺省的预览元数据
 // 字段不出现在归一结果里，旧消息（没有 source/previewKind）的往返仍稳定。
@@ -26,6 +28,10 @@ type InlineEditItem = {
     range?: { start: { line: number; column: number; }; end: { line: number; column: number; }; };
     start?: unknown;
     end?: unknown;
+    /** 元素截图在 message.images 中的认领名（截图本体走 images 外置落盘，这里只存名字对齐）。 */
+    shotName?: string;
+    /** 元素附件的用户口径摘要（悬浮 / 只读预览用）；content 是给模型的上下文，不能直接展示。 */
+    preview?: string;
 };
 
 function textOf(value: unknown): string {
@@ -66,6 +72,14 @@ function normalizeItem(raw: unknown): InlineEditItem | null {
         item.start = rec.start;
         item.end = rec.end;
     }
+    // 元素截图只存认领名（本体在 message.images 里外置落盘）；旧快照没有这个字段照常工作
+    if (kind === 'element' && typeof rec.shotName === 'string' && rec.shotName) {
+        item.shotName = rec.shotName.slice(0, INLINE_EDIT_META_MAX);
+    }
+    // 元素附件的用户口径摘要：有界保存，旧快照没有该字段时退回展示 content（旧行为）
+    if (kind === 'element' && typeof rec.preview === 'string' && rec.preview) {
+        item.preview = rec.preview.slice(0, INLINE_EDIT_PREVIEW_MAX);
+    }
     return item;
 }
 
@@ -100,6 +114,8 @@ export function inlineEditPayload(items: ReadonlyArray<unknown> | null | undefin
 
 // 发消息时把输入区的文本类附件固化成快照（随用户消息落 JSONL）。
 // 只收快照白名单里的种类；媒体 / 引用由既有字段与前缀承载，不重复存。
+// 元素截图并入卡片后本体走 message.images（外置落盘），快照只留认领名 shotName，
+// 编辑组装时按名认领回元素项（见 ai-inline-edit-controller 的 inlineAttachmentsOf）。
 export function snapshotFromAttachments(attachments: ReadonlyArray<unknown> | null | undefined): InlineEditItem[] {
     const list = Array.isArray(attachments) ? attachments : [];
     
@@ -107,6 +123,11 @@ export function snapshotFromAttachments(attachments: ReadonlyArray<unknown> | nu
     for (const item of list) {
         const normalized = normalizeItem(item);
         if (!normalized) continue;
+        const shot = (item as {shot?: unknown}).shot;
+        if (normalized.kind === 'element' && shot && typeof shot === 'object') {
+            const shotName = textOf((shot as {name?: unknown}).name).slice(0, INLINE_EDIT_META_MAX);
+            if (shotName) normalized.shotName = shotName;
+        }
         out.push(normalized);
         if (out.length >= INLINE_EDIT_MAX_ITEMS) break;
     }

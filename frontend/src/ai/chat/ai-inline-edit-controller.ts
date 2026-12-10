@@ -44,6 +44,7 @@ type InlineAttachHandlers = {
     onImageClick?: (item: unknown) => void;
     onQuoteClick?: (item: unknown) => void;
     onFileClick?: (item: unknown) => void;
+    onRefClick?: (item: unknown) => void;
 };
 
 /** 编辑态附件项的来源数据（已发送消息里的图片 / 视频，或剪贴板 / 拖放载荷）。 */
@@ -113,6 +114,8 @@ export type AIInlineEditDeps = {
     openVirtualDoc: (name: string, content: string, opts?: {readOnlyFixed?: boolean; viewKind?: string}) => void;
     openAttachmentDoc: (item: unknown) => void;
     showImagePreview: (item: unknown) => void;
+    /** 路径引用点击跳行列（主窗 openTargets；未注入时 chip 只显示悬浮信息）。 */
+    openTargets?: (targets: Array<{path: string; line: number; column: number}>) => void;
 };
 
 export function createAIInlineEditController(deps: AIInlineEditDeps) {
@@ -129,8 +132,11 @@ export function createAIInlineEditController(deps: AIInlineEditDeps) {
 
     // 消息 → 编辑区附件数组：媒体来自 images / videos，引用来自 content 前缀（旧消息也认），
     // 其余文本类附件来自本次改动之后落盘的 attachments 快照。
+    // 元素截图并入卡片后本体在 images 里、快照只存认领名——组装时按名认领回元素项，
+    // 认领到的图片项从独立图片条里摘掉（与输入区「截图并入元素卡」同口径）。
     function inlineAttachmentsOf(message: MessageLike) {
-        const items = deps.composer.fromImages(message.images).concat(deps.composer.fromVideos(message.videos));
+        const images = deps.composer.fromImages(message.images) as Array<Record<string, unknown>>;
+        const items: unknown[] = [...images, ...deps.composer.fromVideos(message.videos)];
         const parsedReminder = splitTurnReminderPrefix(message.content || '');
         const parsedQuote = splitQuotePrefix(parsedReminder.body);
         for (const quote of parsedQuote.quotes) {
@@ -143,7 +149,21 @@ export function createAIInlineEditController(deps: AIInlineEditDeps) {
                 content: quote.text,
             });
         }
-        for (const item of normalizeMessageAttachments(message.attachments)) items.push({...item});
+        for (const item of normalizeMessageAttachments(message.attachments)) {
+            const entry: Record<string, unknown> = {...item};
+            const shotName = (item as {shotName?: string}).shotName;
+            if (item.kind === 'element' && shotName) {
+                // 快照里的认领名截断到 32 字——比对时对图片名做同样截断，否则长名恒不命中
+                const at = images.findIndex((img) => img && typeof img.name === 'string' && img.name.slice(0, 32) === shotName);
+                if (at >= 0) {
+                    const [shot] = images.splice(at, 1);
+                    entry.shot = shot;
+                    const standalone = items.indexOf(shot);
+                    if (standalone >= 0) items.splice(standalone, 1);
+                }
+            }
+            items.push(entry);
+        }
         return {
             items,
             body: parsedQuote.quotes.length ? parsedQuote.body : parsedReminder.body,
@@ -181,6 +201,16 @@ export function createAIInlineEditController(deps: AIInlineEditDeps) {
             },
             // 文本 chip 也走同一份只读预览（与输入区 / 已发送卡片一致）
             onFileClick: (item: any) => deps.openAttachmentDoc(item),
+            // 路径引用点击跳源文件行列（与输入区同一出口）
+            onRefClick: (item: any) => {
+                if (typeof deps.openTargets !== 'function' || !item || !item.path) return;
+                const start = (item.range && item.range.start) || item.start || {};
+                deps.openTargets([{
+                    path: item.path,
+                    line: Number(start.line) || 0,
+                    column: Number(start.column) || 0,
+                }]);
+            },
         });
         // 旧消息的文本类附件已固化进环境块：给出说明，避免用户以为「我的文件没了」
         if (state.noteEl) {

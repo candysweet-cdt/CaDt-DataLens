@@ -23,6 +23,8 @@ const SRC = fileURLToPath(new URL('../../src/ai/', import.meta.url));
 
 // 文件（相对 src/ai）→ {keys 键数上限, render 渲染回调上限, sibling 兄弟域对象上限}
 const BASELINES = {
+    // 语音输入只获取宿主能力和可选的离线引擎。
+    'voice/voice-input.ts': {keys: 6, render: 0, sibling: 0},
     'config/ai-config-writer.ts': {keys: 6, render: 0, sibling: 0},
     // 首次引导的 Agent Harness 偏好只注入等待配置、读配置与保存改动。
     'config/ai-harness-preferences.ts': {keys: 3, render: 0, sibling: 0},
@@ -196,8 +198,9 @@ const BASELINES = {
     // 不持面板状态、不写 DOM；11 键 = 会话表 5 + 忙/租约 2 + 归一/档位/时钟 4。
     'session/ai-cli-session-target.ts': {keys: 11, render: 0, sibling: 0},
     'session/ai-orchestration-sessions.ts': {keys: 19, render: 0, sibling: 0},
-    // 消息原地编辑（交互 + 保存流程）：14 键，composer 端口收 6 项附件链能力
-    'chat/ai-inline-edit-controller.ts': {keys: 14, render: 0, sibling: 0},
+    // 消息原地编辑（交互 + 保存流程）：14 键，composer 端口收 6 项附件链能力；
+    // 14 → 15（+openTargets：路径引用 chip 点击跳源文件行列，浮窗未注入时降级为只显示悬浮信息）。
+    'chat/ai-inline-edit-controller.ts': {keys: 15, render: 0, sibling: 0},
     // 轮次块渲染（轮次外壳 + 压缩摘要卡）：10 键，块成品收 blocks 端口、重绘走 ui 端口
     'chat/ai-transcript-blocks.ts': {keys: 10, render: 0, sibling: 0},
     // 输入框草稿（按会话 / 按工作区）：4 键，两张草稿表随模块自持
@@ -264,7 +267,8 @@ const BASELINES = {
     // 如实登记 1；兄弟域 0。
     // +1 clipboardAttachmentItems（2026-12-09）：剪贴板文件列表→附件项，与 pickAttachmentFiles 同一构造口径
     // （展开页粘贴资源管理器复制的非图片文件；DataTransfer 的 File 没有路径，走不通那条路）。
-    'compose/composer-expand-factory.ts': {keys: 13, render: 1, sibling: 0},
+    // +1 openTargets（路径引用 chip 点击跳源文件行列，与输入区同一出口）。
+    'compose/composer-expand-factory.ts': {keys: 14, render: 1, sibling: 0},
     // 头顶气片绑定：15 → 16（+openExpandEditor，输入区展开编辑入口的动作转调）。渲染回调 0，兄弟域 0
     'panel/ai-panel-chip-bindings.ts': {keys: 16, render: 0, sibling: 0},
     // 统计 / 上下文 / 额度弹层 + 两个 document 级监听：10 键。渲染回调 0
@@ -295,8 +299,9 @@ const BASELINES = {
     'settings/ai-timer.ts': {keys: 13, render: 0, sibling: 0},
     // 33 → 35（停止后暂停态：isQueuePaused / clearPause）→ 38（预测下一句：suggestion，
     // 含 adopt / invalidate 两个动作，是 D 类之外的宿主能力口）→ 39（展开编辑出口 openComposerExpandTab）
-    // → 40（+notifyComposerExpandPage：输入区正文变化通知展开页对账，正文未变时对账是空操作）。
-    'chat/ai-composer.ts': {keys: 40, render: 0, sibling: 0},
+    // → 40（+notifyComposerExpandPage：输入区正文变化通知展开页对账，正文未变时对账是空操作）
+    // → 41（+openTargets：路径引用 chip 点击跳源文件行列）。
+    'chat/ai-composer.ts': {keys: 41, render: 0, sibling: 0},
     // 预测下一句协调器：18 个键里一半是读口（配置 / 会话 / 输入 / 上下文 / 估算），
     // 其余是发送、取消、辅助模型与 UI/时钟注入。不持 DOM，也不借其他域对象。
     'chat/ai-next-suggestion.ts': {keys: 18, render: 0, sibling: 0},

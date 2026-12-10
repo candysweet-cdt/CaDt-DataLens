@@ -105,7 +105,7 @@ test('附件卡：类型与说明按 kind 推导，不把文本字符数说成�
     assert.equal(sub(cards[2]), '写周报 · 技能');
     assert.equal(sub(cards[3]), 'MD · 文本 10 字符');
     assert.equal(cards[0].find(byClass('ai-user-attach-name')).textContent, 'main.ts');
-    assert.equal(cards[0].dataset.tip, '/ws/src/main.ts', 'tip 给完整路径');
+    assert.equal(cards[0].dataset.tip, 'abc', 'tip 给正文摘要（与输入区 chip 同口径），路径在预览里看');
 });
 
 test('附件卡：无 label 无 path 时兜底「附件」；长扩展名不作为类型', () => {

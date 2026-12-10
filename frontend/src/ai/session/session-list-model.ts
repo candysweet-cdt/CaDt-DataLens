@@ -161,6 +161,26 @@ export function workspaceGroupExpanded(key: any, group: any, env: any) {
     return key === (env && env.firstKey);
 }
 
+// 工作区分组排序方式（纯函数，配 ai-session-list.test.ts）：
+// - resolveWorkspaceSortMode(saved, multi)：用户选过（saved 为 'name'/'recent'）以存储为准；
+//   没选过（null/undefined/非法脏值）按窗口模式缺省——单工作区 'recent'、多工作区 'name'
+//   （name 固定序不随操作跳位，避免「点组头 + 新建就置顶」；recent 跟最近活动走）。
+//   缺省必须**现算**：窗口模式运行时可切换、面板也可能在探针就绪前构造，构造期冻结会让
+//   缺省停在旧模式（实测教训，2026-12 分区头改版复审）。
+// - compareWorkspaceGroups(a, b, mode)：当前工作区组恒优先、未关联工作区恒置底（与维度无关），
+//   再按 mode 比：'name' 按路径名（zh-Hans-CN）、'recent' 按 latest 倒序。
+export function resolveWorkspaceSortMode(saved: any, multi: any) {
+    if (saved === 'name' || saved === 'recent') return saved;
+    return multi ? 'name' : 'recent';
+}
+
+export function compareWorkspaceGroups(a: any, b: any, mode: any) {
+    if (!!a.current !== !!b.current) return a.current ? -1 : 1;
+    if (!!a.key !== !!b.key) return a.key ? -1 : 1;
+    if (mode === 'name') return String(a.path || '').localeCompare(String(b.path || ''), 'zh-Hans-CN');
+    return (Number(b.latest) || 0) - (Number(a.latest) || 0);
+}
+
 // 工作区内的自定义分组桶（纯函数，配 ai-session-list.test.ts）：
 // 把某工作区的 sessions 按 session.group 切成子分组。空分组名归「未分组」并置底，
 // 其余按组名排序（中文用 localeCompare 的 zh 排序），保证同一批会话的分组顺序稳定。

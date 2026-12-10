@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {decodeMermaidSource, encodeMermaidSource, slugifyHeading, createMarkdownRenderer} from '../../src/core/render/markdown.ts';
+import {decodeMermaidSource, encodeMermaidSource, slugifyHeading, createMarkdownRenderer, tableSourceSlice} from '../../src/core/render/markdown.ts';
 
 test('mermaid 源码 base64 往返无损（含中文与特殊符号）', () => {
     const cases = [
@@ -61,4 +61,57 @@ test('env.allowHtml 才渲染原始 HTML；默认仍整体转义', () => {
     assert.match(md.render(inline, {allowHtml: true}), /<b>通过<\/b>/);
     assert.ok(!md.render(inline, {}).includes('<b>'));
     assert.match(md.render(inline, {}), /&lt;b&gt;通过&lt;\/b&gt;/);
+});
+
+// 表格「复制原始 Markdown」：env.aiTableCopy 打开时，table_open 用 token.map 从原文切片，
+// base64 后存进 data-md-table（含换行源码必须能活过 DOMPurify——明文会被整丢，见文件头）。
+// 不开开关（阅读模式 / 预览）输出必须字节不变，表格不带该属性、前端不会长按钮。
+// 注：Node 下 DOMPurify 无 window 不可用（renderMarkdownHtml 走 sanitize），
+// 与上方 allowHtml 测试同口径直测 markdownRenderer.render；base64 无换行已由
+// 上方「编码结果不含换行」用例钉住，data-* 属性默认放行（data-ai-src 同款先例）。
+test('aiTableCopy 打开时表格带 data-md-table，解码即原始管道语法（含对齐/加粗/转义）', () => {
+    const md = createMarkdownRenderer().markdownRenderer;
+    const src = [
+        '前文一段。',
+        '',
+        '| 名称 | 值 | 备注 |',
+        '| :--- | ---: | :---: |',
+        '| **甲** | `x|y` | a\\|b |',
+        '| 乙 | 2 | 丙 |',
+        '',
+        '后文。',
+    ].join('\n');
+    const html = md.render(src, {aiTableCopy: true, src});
+    const m = /<table[^>]*\bdata-md-table="([^"]+)"/.exec(html);
+    assert.ok(m, '打开 aiTableCopy 后表格必须带 data-md-table（现 HTML: ' + html.slice(0, 400) + '）');
+    assert.ok(!/[\r\n]/.test(m[1]), 'data-md-table 值不得含换行（会被 DOMPurify 整丢）');
+    assert.equal(decodeMermaidSource(m[1]), [
+        '| 名称 | 值 | 备注 |',
+        '| :--- | ---: | :---: |',
+        '| **甲** | `x|y` | a\\|b |',
+        '| 乙 | 2 | 丙 |',
+    ].join('\n'));
+});
+
+test('不开 aiTableCopy 时表格不带 data-md-table（共享层隔离：阅读模式/预览字节不变）', () => {
+    const md = createMarkdownRenderer().markdownRenderer;
+    const src = '| a | b |\n| --- | --- |\n| 1 | 2 |';
+    const off = md.render(src, {});
+    assert.ok(!off.includes('data-md-table'), '未开开关不得注入 data-md-table');
+    const on = md.render(src, {aiTableCopy: true, src});
+    assert.ok(on.includes('data-md-table'), '开开关必须注入 data-md-table');
+    // 末尾空行不进切片：原文带尾换行时解码结果不带尾换行
+    const m = /data-md-table="([^"]+)"/.exec(md.render(src + '\n', {aiTableCopy: true, src: src + '\n'}));
+    assert.ok(m);
+    assert.equal(decodeMermaidSource(m[1]), src);
+});
+
+test('tableSourceSlice 按 0 基行范围切片，越界钳制、空范围返回空串', () => {
+    const src = 'l0\nl1\nl2\nl3';
+    assert.equal(tableSourceSlice(src, 1, 3), 'l1\nl2');
+    assert.equal(tableSourceSlice(src, 0, 99), src);
+    assert.equal(tableSourceSlice(src, -2, 2), 'l0\nl1');
+    assert.equal(tableSourceSlice(src, 2, 2), '');
+    assert.equal(tableSourceSlice(src, 3, 1), '');
+    assert.equal(tableSourceSlice('', 0, 1), '');
 });

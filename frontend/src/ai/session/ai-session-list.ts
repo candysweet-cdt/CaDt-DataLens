@@ -15,6 +15,8 @@ import {aiTextOf, aiFormatSessionTime, aiFormatBytes, describeAISchedule, AI_SES
 import {sessionActivityTs} from './ai-session-store.ts';
 import {isTransientSession} from './ai-session-scope.ts';
 import {isMultiWorkspace} from '../../core/root-scope.ts';
+import {kvGet, kvSet} from '../../core/kv-store.ts';
+import {SESSION_WORKSPACE_SORT_KEY} from '../../core/storage-keys.ts';
 import {isWorkspaceHidden} from './hidden-workspaces.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
@@ -38,6 +40,8 @@ import {
     sessionMetaText,
     sessionScheduleTasksOf,
     sessionScheduleTip,
+    resolveWorkspaceSortMode,
+    compareWorkspaceGroups,
 } from './session-list-model.ts';
 
 // 转导出：保持 `from './ai-session-list.ts'` 的既有调用点不变
@@ -60,6 +64,8 @@ export {
     sessionMetaText,
     sessionScheduleTasksOf,
     sessionScheduleTip,
+    resolveWorkspaceSortMode,
+    compareWorkspaceGroups,
 } from './session-list-model.ts';
 
 /**
@@ -279,6 +285,14 @@ export function createAISessionList(ctx: AISessionListDeps) {
     // 用户显式切换过的分组展开状态：key → boolean。无记录的分组走默认判定
     //（只展开当前工作区，其余收起，见 workspaceGroupExpanded），切换后记住选择。
     const workspaceGroupOverrides = new Map();
+    // 工作区分组排序方式（分区头排序图标）：'name' 按名称 / 'recent' 按最近活动倒序。
+    // 只存用户显式选过的值（null = 没选过）；缺省每次现算（resolveWorkspaceSortMode）——
+    // 窗口模式运行时可切换、面板可能在模式探针就绪前构造，构造期冻结缺省会停在旧模式。
+    let workspaceSortMode: string | null = (() => {
+        const saved = kvGet(SESSION_WORKSPACE_SORT_KEY);
+        return saved === 'name' || saved === 'recent' ? saved : null;
+    })();
+    const effectiveSortMode = () => resolveWorkspaceSortMode(workspaceSortMode, isMultiWorkspace());
     // 编排批次子项的折叠态（orchestrationId → true=展开）。内存态、不持久化，与工作区分组同款；
     // 默认折叠，有 failed / blocked 批次时默认展开（用户显式操作后尊重用户）。
     const orchestrationExpanded = new Map();
@@ -794,18 +808,11 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 group.sessions.push(session);
                 group.latest = Math.max(group.latest, sessionActivity(session));
             }
-            // 单工作区：当前工作区排最前，其余按最近活动时间倒序，未关联工作区的放最后。
-            // 多工作区：**按路径名固定排序**，不随操作跳位。用「最近活动」排序的话，
-            // 在某个分组头点「+」新建会话会立刻把它顶到第一位（新建会话的 updatedAt 最新），
-            // 表现为「点一下 + 就置顶了」——位置记忆被反复打乱。名字序稳定、可预测。
-            const multi = !!isMultiWorkspace();
-            const pathOf = (g: any) => String(g.path || '');
-            groups.sort((a: any, b: any) => {
-                if (a.current !== b.current) return a.current ? -1 : 1;
-                if (!!a.key !== !!b.key) return a.key ? -1 : 1;
-                if (multi) return pathOf(a).localeCompare(pathOf(b), 'zh-Hans-CN');
-                return b.latest - a.latest;
-            });
+            // 排序方式由分区头排序图标决定（effectiveSortMode 现算缺省）：'name' 按路径名、
+            // 'recent' 按最近活动倒序；当前工作区组恒优先、未关联工作区恒置底（与维度无关）。
+            // 缺省值：多工作区 name（固定序不跳位，避免「点 + 就置顶」）、单工作区 recent。
+            const sortMode = effectiveSortMode();
+            groups.sort((a: any, b: any) => compareWorkspaceGroups(a, b, sortMode));
             return groups;
         };
 
@@ -813,8 +820,6 @@ export function createAISessionList(ctx: AISessionListDeps) {
             const groups = buildWorkspaceGroups(list);
             const showHeaders = groups.length > 1 || !!(groups[0] && groups[0].path);
             const firstKey = groups.length ? groups[0].key : '';
-            // 记下本次渲染的分组顺序：右键菜单的「展开/折叠所有」按它遍历
-            if (!archived) lastGroupKeys = groups.map((g: any) => g.key);
             const groupEnv = {
                 override: workspaceGroupOverrides,
                 // 排序：多工作区不置顶任何分组（按名称固定序），这里传空是对的。
@@ -824,6 +829,79 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 focusedKey: () => focusedWorkspaceKey(),
                 firstKey,
             };
+            // 分区标题「工作区」：只在活动区（非归档）、真的显示了工作区分组头时出现，
+            // 与上方「置顶」分区头同级；归档区自带「已归档」头、单组无路径的平铺列表不加。
+            // 右侧三个图标（常显）：排序方式 / 全部展开·折叠切换 / 新建工作区（打开文件夹）。
+            if (!archived && showHeaders) {
+                const wsHead = document.createElement('div');
+                wsHead.className = 'ai-session-workspace-head';
+                const wsLabel = document.createElement('span');
+                wsLabel.className = 'ai-session-workspace-head-label';
+                wsLabel.textContent = '工作区';
+                const wsActions = document.createElement('span');
+                wsActions.className = 'ai-session-workspace-head-actions';
+                const makeHeadBtn = (icon: string, tip: string, onClick: (e: any) => void) => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'ai-session-workspace-head-action';
+                    btn.dataset.tip = tip;
+                    btn.setAttribute('aria-label', tip);
+                    btn.innerHTML = iconSvg(icon, 14);
+                    btn.addEventListener('click', onClick);
+                    return btn;
+                };
+                // 排序：点开菜单二选一（当前生效方式打勾，含缺省现算值）；选后落盘并重绘。
+                // 宿主没给菜单能力（浮窗/测试）时不渲染这个按钮，避免死按钮。
+                if (showContextMenu) {
+                    const sortBtn = makeHeadBtn('sort', '排序方式', (e: any) => {
+                        e.stopPropagation();
+                        const rect = sortBtn.getBoundingClientRect();
+                        const current = effectiveSortMode();
+                        const modeItem = (mode: string, label: string) => ({
+                            label, icon: 'sort', checked: current === mode,
+                            action: () => {
+                                workspaceSortMode = mode;
+                                kvSet(SESSION_WORKSPACE_SORT_KEY, mode);
+                                renderSessionList();
+                            },
+                        });
+                        showContextMenu([
+                            modeItem('name', '按名称'),
+                            modeItem('recent', '按最近活动'),
+                        ], rect.left, rect.bottom + 4);
+                    });
+                    wsActions.appendChild(sortBtn);
+                }
+                // 展开/收起：全部展开 ↔ 全部折叠切换；图标按真实展开态二选一
+                //（任一组未展开 → 显示「展开全部」；全部已展开 → 显示「折叠全部」）。
+                // 过滤时命中分组强制展开渲染，这时点它不会有可见变化、却会把 override 写脏
+                //（清词后所有组突然全折叠）——过滤态直接禁用这个按钮。
+                const allExpandedNow = groups.every((g: any) => workspaceGroupExpanded(g.key, g, groupEnv));
+                const toggleBtn = makeHeadBtn(allExpandedNow ? 'collapse-all' : 'expand-all',
+                    allExpandedNow ? '折叠全部工作区' : '展开全部工作区', (e: any) => {
+                        e.stopPropagation();
+                        if (sessionFilterText) return;
+                        setAllGroupsExpanded(!allExpandedNow);
+                    });
+                if (sessionFilterText) {
+                    toggleBtn.disabled = true;
+                    toggleBtn.setAttribute('aria-disabled', 'true');
+                }
+                wsActions.appendChild(toggleBtn);
+                // 新建工作区：走既有「打开文件夹…」链（选目录即加入列表），与分组菜单同一入口。
+                // 宿主没提供时不渲染，避免点了没反应的死按钮。
+                if (workspaceMenuHost.openFolder) {
+                    const newWsBtn = makeHeadBtn('plus', '新建工作区', (e: any) => {
+                        e.stopPropagation();
+                        workspaceMenuHost.openFolder?.();
+                    });
+                    wsActions.appendChild(newWsBtn);
+                }
+                wsHead.append(wsLabel, wsActions);
+                sessionListEl.appendChild(wsHead);
+            }
+            // 记下本次渲染的分组顺序：右键菜单的「展开/折叠所有」按它遍历
+            if (!archived) lastGroupKeys = groups.map((g: any) => g.key);
             for (const group of groups) {
                 if (showHeaders) {
                     // 过滤时命中分组一律展开渲染（对齐文件树「命中目录自动展开」），
@@ -1014,13 +1092,10 @@ export function createAISessionList(ctx: AISessionListDeps) {
         // 置顶会话固定在列表最上方（不受工作区分组与时间排序影响）
         const pinnedList = activeList.filter((session: any) => session.pinned);
         if (pinnedList.length) {
+            // 分区头只写「置顶」二字（不带条数），与下方「工作区」分区头同级同式
             const pinHead = document.createElement('div');
             pinHead.className = 'ai-session-pin-head';
-            const pinIcon = document.createElement('span');
-            pinIcon.innerHTML = iconSvg('pin', 12);
-            const pinLabel = document.createElement('span');
-            pinLabel.textContent = '置顶 ' + pinnedList.length;
-            pinHead.append(pinIcon, pinLabel);
+            pinHead.textContent = '置顶';
             sessionListEl.appendChild(pinHead);
             for (const session of pinnedList) renderItem(session, false);
         }

@@ -3,7 +3,7 @@
 // 磁盘存储才有「复制会话路径」；普通对话不再出现一排灰掉的无关项。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSessionMenuItems, buildWorkspaceMenuItems, buildSubgroupMenuItems, subgroupFolded, aggregateSessionBadge, planPendingNeedsAttention, workspaceGroupExpanded, sessionOverLimitOf, sessionOverLimitTip, sessionFilterHit, buildWorkspaceSubgroups, subgroupPageKey, orderSessionsWithOrchestration, sessionMetaText, sessionScheduleTasksOf, sessionScheduleTip} from '../../../src/ai/session/ai-session-list.ts';
+import {buildSessionMenuItems, buildWorkspaceMenuItems, buildSubgroupMenuItems, subgroupFolded, aggregateSessionBadge, planPendingNeedsAttention, workspaceGroupExpanded, sessionOverLimitOf, sessionOverLimitTip, sessionFilterHit, buildWorkspaceSubgroups, subgroupPageKey, orderSessionsWithOrchestration, sessionMetaText, sessionScheduleTasksOf, sessionScheduleTip, resolveWorkspaceSortMode, compareWorkspaceGroups} from '../../../src/ai/session/ai-session-list.ts';
 import {ICONS} from '../../../src/core/icons.ts';
 
 const baseEnv = {pendingNoticeCount: () => 0, diskStorage: true};
@@ -500,4 +500,35 @@ test('sessionScheduleTip：列任务名+排程，超过 3 条折叠剩余', () =
     assert.ok(many.includes('本会话有 5 个启用中的定时任务'));
     assert.ok(many.includes('还有 2 个任务'), '超过 3 条折叠');
     assert.ok(!many.includes('D：'), '第 4 条不逐条列出');
+});
+
+test('resolveWorkspaceSortMode：用户选过以存储为准，没选过按窗口模式缺省', () => {
+    assert.equal(resolveWorkspaceSortMode('name', false), 'name');
+    assert.equal(resolveWorkspaceSortMode('recent', true), 'recent');
+    assert.equal(resolveWorkspaceSortMode(null, false), 'recent', '单工作区缺省 recent');
+    assert.equal(resolveWorkspaceSortMode(null, true), 'name', '多工作区缺省 name');
+    assert.equal(resolveWorkspaceSortMode(undefined, true), 'name');
+    assert.equal(resolveWorkspaceSortMode('脏值', false), 'recent', '非法存量回落缺省');
+    assert.equal(resolveWorkspaceSortMode('', true), 'name');
+});
+
+test('compareWorkspaceGroups：current 恒优先、未关联恒置底（与模式无关）', () => {
+    const cur = {key: 'k-cur', path: 'D:/zzz', latest: 1, current: true};
+    const plain = {key: 'k-a', path: 'D:/aaa', latest: 999, current: false};
+    const none = {key: '', path: '', latest: 100000, current: false};
+    for (const mode of ['name', 'recent']) {
+        assert.ok(compareWorkspaceGroups(cur, plain, mode) < 0, mode + '：current 优先');
+        assert.ok(compareWorkspaceGroups(plain, none, mode) < 0, mode + '：未关联置底');
+        assert.ok(compareWorkspaceGroups(none, plain, mode) > 0, mode + '：未关联不靠前');
+    }
+});
+
+test('compareWorkspaceGroups：name 按路径名、recent 按 latest 倒序', () => {
+    const a = {key: 'k-a', path: 'D:/beta', latest: 10, current: false};
+    const b = {key: 'k-b', path: 'D:/alpha', latest: 99, current: false};
+    assert.ok(compareWorkspaceGroups(a, b, 'name') > 0, 'name：alpha 在前');
+    assert.ok(compareWorkspaceGroups(a, b, 'recent') > 0, 'recent：latest 大者在前');
+    assert.ok(compareWorkspaceGroups(b, a, 'recent') < 0);
+    const sorted = [a, b].sort((x, y) => compareWorkspaceGroups(x, y, 'name'));
+    assert.deepEqual(sorted.map((g) => g.key), ['k-b', 'k-a']);
 });

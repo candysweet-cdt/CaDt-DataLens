@@ -69,7 +69,7 @@ export function createAIHealthReport(deps: AIHealthReportDeps) {
         const configBits = [profiles.length + ' 个模型配置'];
         if (profile) configBits.push('当前 ' + (textOf(profile.name) || '(未命名)') + ' · 密钥' + (hasKey ? '已配置' : '缺失'));
         else configBits.push('当前会话没有可用配置');
-        configBits.push('新会话默认档 ' + (textOf(config.defaultScope) || 'edit'));
+        configBits.push('新会话默认档 ' + (textOf(config.defaultScope) || 'auto'));
         configBits.push('云分类器 ' + (config.autoClassifier === true ? '开' : '关'));
         lines.push('AI 配置：' + configBits.join(' · '));
 

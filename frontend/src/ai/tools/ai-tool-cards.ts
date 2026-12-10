@@ -8,6 +8,7 @@ export {planApprovalInstruction, toolIsLive};
 import {iconSvg} from '../../core/icons.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {enhanceWidgets, parkWidgetsForRerender, restoreParkedWidgets} from '../../core/render/widget.ts';
+import {decodeMermaidSource} from '../../core/render/markdown.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
 import {diffNoDigits} from '../chat/ai-diff-view.ts';
@@ -1001,6 +1002,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         if (!root) return 0;
         const streaming = !!(opts && opts.streaming);
         enhanceAICodeBlocks(root);
+        enhanceAITables(root);
         resolveAIImages(root);
         return enhanceWidgets(root, {
             streaming,
@@ -1068,6 +1070,49 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             block.parentNode.insertBefore(card, block);
             body.appendChild(block);
             card.appendChild(body);
+        }
+    }
+
+    // 表格卡片：给带 data-md-table 的表格包一层 .ai-table-wrap，右上角放复制钮，
+    // 点击复制原始 Markdown 源码（渲染期切片 + base64，见 core/render/markdown.ts 的
+    // table_open 规则）。只认带属性的表格——没开 aiTableCopy 的渲染面（阅读模式 / 预览）
+    // 天然没有属性、不会长按钮。已包过的不再包第二层（增量重渲染去重）。
+    function enhanceAITables(root: any) {
+        if (!root) return;
+        const tables: any[] = [];
+        root.querySelectorAll('.ai-md table[data-md-table]').forEach((t: any) => tables.push(t));
+        for (const table of tables) {
+            if (table.closest('.ai-table-wrap')) continue;
+            if (!table.parentNode) continue;
+            const wrap = document.createElement('div');
+            wrap.className = 'ai-table-wrap';
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'ai-table-copy';
+            button.dataset.tip = '复制表格';
+            button.setAttribute('aria-label', '复制表格');
+            button.innerHTML = iconSvg('copy', 14);
+            button.addEventListener('click', (e: any) => {
+                e.preventDefault();
+                e.stopPropagation();
+                let src = '';
+                try { src = decodeMermaidSource(table.dataset.mdTable || ''); } catch { src = ''; }
+                if (!src) return;
+                Promise.resolve(copyText(src, '表格')).then((ok: any) => {
+                    if (ok === false || button.dataset.copied) return;
+                    // 图标按钮没有文字反馈，短暂换成勾号（1s 后由重渲染或定时器复原）
+                    button.dataset.copied = '1';
+                    button.innerHTML = iconSvg('check', 14);
+                    setTimeout(() => {
+                        if (!button.isConnected) return;
+                        delete button.dataset.copied;
+                        button.innerHTML = iconSvg('copy', 14);
+                    }, 1000);
+                }).catch(() => {});
+            });
+            table.parentNode.insertBefore(wrap, table);
+            wrap.appendChild(button);
+            wrap.appendChild(table);
         }
     }
 
@@ -1357,6 +1402,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     const parked = parkWidgetsForRerender(md);
                     md.innerHTML = ctx.ui.renderMarkdown(content);
                     enhanceAICodeBlocks(md);
+                    enhanceAITables(md);
                     resolveAIImages(md);
                     if (enhanceAIFileRefs) enhanceAIFileRefs(md);
                     restoreParkedWidgets(parked, md, {streaming: !!streaming});
@@ -1497,6 +1543,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         askStateLabel,
         askResultText,
         enhanceAICodeBlocks,
+        enhanceAITables,
         enhanceAnswerBody,
     };
 }
