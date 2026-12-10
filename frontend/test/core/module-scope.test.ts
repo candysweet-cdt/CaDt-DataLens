@@ -47,13 +47,24 @@ function decls(text) {
     for (const m of src.matchAll(/^ {0,4}(?:export\s+)?(?:const|let|var)\s*\{([^}]*)\}\s*=/gm)) {
         for (const id of m[1].match(/[A-Za-z_$][\w$]*/g) || []) out.add(id);
     }
-    for (const m of text.matchAll(/import\s*\{([^}]*)\}\s*from/g)) {
+    for (const m of src.matchAll(/import\s*\{([^}]*)\}\s*from/g)) {
         for (const part of m[1].split(',')) {
+            // 只登记别名侧（`el as domEl` → domEl）：源名不算「本文件引入的名字」，
+            // 否则模块里裸写 `el` 会被误当成已可用（实测：`import {el as domEl}` + 裸调 `el` 会静默放行，
+            // 运行期是 ReferenceError）。import 行本身在扫描 body 前整行剔除，见下方 IMPORT_LINE。
             const id = part.trim().split(/\s+as\s+/).pop().trim();
             if (id) out.add(id);
         }
     }
-    for (const m of text.matchAll(/import\s+([A-Za-z_$][\w$]*)\s+from/g)) out.add(m[1]);
+    for (const m of src.matchAll(/import\s+([A-Za-z_$][\w$]*)\s+from/g)) out.add(m[1]);
+    // `import d, {a as b} from '…'`：默认名与具名两侧都要登记（漏了会产生「已导入却报裸用」的假红）
+    for (const m of src.matchAll(/import\s+([A-Za-z_$][\w$]*)\s*,\s*\{([^}]*)\}\s*from/g)) {
+        out.add(m[1]);
+        for (const part of m[2].split(',')) {
+            const id = part.trim().split(/\s+as\s+/).pop().trim();
+            if (id) out.add(id);
+        }
+    }
     return out;
 }
 
@@ -193,7 +204,10 @@ test('拆出的模块不得裸用宿主定义/宿主 import 的符号', () => {
             const own = locals(text);
             for (const name of decls(text)) own.add(name); // import 进来的名字
             for (const name of params(text)) own.add(name);
-            const body = code(text);
+            // import 行整行剔除后再扫裸用：别名导入（`import {el as domEl}`）的源名就出现在这行里，
+            // 不剔除会被当成「裸用宿主符号」误报；而模块正文里真的裸写 `el` 仍然会红。
+            // `[^;]` 保证不跨分号——多行 import 中途没有分号，单行副作用 import 也不会吞掉下一条。
+            const body = code(text).replace(/^import\b[^;]*?from\s*'';?/gm, '');
             for (const name of hostNames) {
                 if (own.has(name)) continue;
                 // 裸用：前面不是 . 与标识符字符；且不是对象键（后面紧跟 :）

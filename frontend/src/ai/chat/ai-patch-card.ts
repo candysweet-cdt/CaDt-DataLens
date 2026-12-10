@@ -2,6 +2,7 @@
 // 从 ai-takeover.js 拆出（frontend-split-phase3 A2，同域兄弟模块）；ctx 与宿主同源，
 // 宿主分发器 updateComposerTakeover 经 extras 注入（构造期分发器未定义，惰性箭头延迟解析）。
 // 函数体逐字搬移；el0 随唯一消费域迁入本模块。
+import {el as domEl} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {aiNowId} from '../core/ai-constants.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
@@ -122,7 +123,7 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
             barText.textContent = '补丁待审批 · ' + (approval.summary || '未命名');
             const barStat = document.createElement('span');
             barStat.className = 'ai-approval-stat';
-            barStat.append(el0('span', 'add', '+' + (preview.added || 0)), el0('span', 'del', '−' + (preview.removed || 0)));
+            barStat.append(domEl('span', 'add', '+' + (preview.added || 0)), domEl('span', 'del', '−' + (preview.removed || 0)));
             const chev = document.createElement('span');
             chev.className = 'ai-takeover-collapse';
             chev.innerHTML = AI_CHEVRON_SVG;
@@ -147,9 +148,9 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
         const stat = document.createElement('span');
         stat.className = 'ai-takeover-stat';
         stat.append(
-            el0('span', 'add', '+' + (preview.added || 0)),
-            el0('span', 'del', '−' + (preview.removed || 0)),
-            el0('span', 'files', files.length + ' 文件'),
+            domEl('span', 'add', '+' + (preview.added || 0)),
+            domEl('span', 'del', '−' + (preview.removed || 0)),
+            domEl('span', 'files', files.length + ' 文件'),
         );
         // 临时收起：折叠整卡为细条，方便继续查看上方消息；审批本身不受影响
         const collapse = document.createElement('button');
@@ -188,13 +189,13 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
             path.textContent = f.relPath;
             const statEl = document.createElement('span');
             statEl.className = 'ai-patch-stat';
-            statEl.append(el0('span', 'add', '+' + (f.added || 0)), el0('span', 'del', '−' + (f.removed || 0)));
+            statEl.append(domEl('span', 'add', '+' + (f.added || 0)), domEl('span', 'del', '−' + (f.removed || 0)));
             const badge = document.createElement('span');
             badge.className = 'ai-patch-badge ' + (f.status || '');
             badge.textContent = ({ok: '可应用', conflict: '冲突', blocked: '不可用', unsupported: '不支持'} as Record<string, any>)[f.status] || f.status;
             row.append(box, path);
-            if (f.kind === 'add') row.appendChild(el0('span', 'ai-patch-kind', '新建'));
-            else if (f.kind === 'delete') row.appendChild(el0('span', 'ai-patch-kind danger', '删除'));
+            if (f.kind === 'add') row.appendChild(domEl('span', 'ai-patch-kind', '新建'));
+            else if (f.kind === 'delete') row.appendChild(domEl('span', 'ai-patch-kind danger', '删除'));
             row.append(statEl, badge);
             list.appendChild(row);
             if (f.reason) {
@@ -283,28 +284,28 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
         // 已裁决后仍可跳回补丁视图：逐文件状态、逐行 diff、撤销都在那边
         const appendDetailLink = (applied?: any) => {
             if (!approval.patchPath) return;
-            const more = el0('div', 'ai-approval-more');
-            const link = el0('button', 'patch-link', applied ? '在补丁视图中查看 / 撤销' : '在补丁视图中查看详情');
+            const more = domEl('div', 'ai-approval-more');
+            const link = domEl('button', 'patch-link', applied ? '在补丁视图中查看 / 撤销' : '在补丁视图中查看详情') as HTMLButtonElement;
             link.type = 'button';
             link.addEventListener('click', () => openPath(approval.patchPath));
             more.appendChild(link);
             container.appendChild(more);
         };
         if (approval.state === 'denied') {
-            container.appendChild(el0('div', 'ai-approval-result denied', '已放弃，文件未修改'));
+            container.appendChild(domEl('div', 'ai-approval-result denied', '已放弃，文件未修改'));
             appendDetailLink(false);
             return;
         }
         if (approval.state === 'cancelled') {
-            container.appendChild(el0('div', 'ai-approval-result cancelled', '审批已取消'));
+            container.appendChild(domEl('div', 'ai-approval-result cancelled', '审批已取消'));
             appendDetailLink(false);
             return;
         }
         if (!res) {
-            container.appendChild(el0('div', 'ai-approval-result', '正在应用补丁…'));
+            container.appendChild(domEl('div', 'ai-approval-result', '正在应用补丁…'));
             return;
         }
-        const box = el0('div', 'ai-approval-result ' + (res.applied > 0 ? 'approved' : 'failed'));
+        const box = domEl('div', 'ai-approval-result ' + (res.applied > 0 ? 'approved' : 'failed'));
         if (res.applied > 0) {
             box.textContent = '已应用 ' + res.applied + ' 个文件' + (res.skipped ? '，跳过 ' + res.skipped + ' 个' : '') + (res.mode === 'partial' && res.skipped ? '（可在补丁视图里撤销）' : '');
         } else {
@@ -312,7 +313,7 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
         }
         container.appendChild(box);
         if (res.files && res.files.length) {
-            const list = el0('div', 'ai-approval-output');
+            const list = domEl('div', 'ai-approval-output');
             list.textContent = res.files.map((f?: any) => {
                 const label = ({applied: '✓ 已应用', skipped: '⚠ 已跳过', failed: '✗ 失败', notapplied: '· 未执行'} as Record<string, any>)[f.status] || f.status;
                 return label + ' ' + f.relPath + (f.reason ? '（' + f.reason + '）' : '');
@@ -320,13 +321,6 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
             container.appendChild(list);
         }
         appendDetailLink(res.applied > 0);
-    }
-
-    function el0(tag?: any, cls?: any, text?: any) {
-        const node = document.createElement(tag);
-        if (cls) node.className = cls;
-        if (text != null) node.textContent = text;
-        return node;
     }
 
     return {requestPatchApproval, renderPatchTakeover, renderPatchApprovalBody};

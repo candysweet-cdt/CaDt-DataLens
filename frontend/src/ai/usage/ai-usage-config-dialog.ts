@@ -2,6 +2,7 @@
 // 模板专属字段（apiKey / baseUrl / extraFields）/ 自定义脚本编辑器 / 测试脚本。
 // 走 openAIDialog 动态构建（同 gen-settings 先例），DOM 不进 index.html；
 // 查询管线在 ai-usage-quota.js，本模块只做表单与落盘。
+import {el as domEl} from '../../core/dom.ts';
 import {createInput, createNumber, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
 import {normalizeUsageConfig} from '../core/ai-config-model.ts';
 import {
@@ -104,10 +105,7 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
     let state: DialogState | null = null;
 
     function dialogNode(tag: string, className?: string, text?: unknown): HTMLElement {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text != null) node.textContent = String(text);
-        return node;
+        return domEl(tag, className, text == null ? undefined : String(text));
     }
 
     function section(title?: string): HTMLElement {

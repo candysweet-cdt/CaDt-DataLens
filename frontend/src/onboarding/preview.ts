@@ -46,7 +46,7 @@ const AB_BOTTOM = ['settings', 'about'];
 function abButton(id: string, active: boolean): string {
     const name = AB_ICON[id];
     const svg = name ? iconSvg(name, 12) : '';
-    return `<span class="ob-ab-btn${active ? ' on' : ''}" title="${escapeHtml(id)}">${svg}</span>`;
+    return `<span class="ob-ab-btn${active ? ' on' : ''}" data-tip="${escapeHtml(id)}">${svg}</span>`;
 }
 
 function renderActivityBar(mode: Mode): string {

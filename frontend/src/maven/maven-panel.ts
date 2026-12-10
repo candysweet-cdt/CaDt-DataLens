@@ -219,13 +219,13 @@ export function createMavenPanel(deps: any) {
         const label = document.createElement('span');
         label.className = 'mv-label';
         label.textContent = node.label;
-        label.title = node.label;
+        label.dataset.tip = node.label;
         row.append(caret, icon, label);
         if (node.sub) {
             const sub = document.createElement('span');
             sub.className = 'mv-sub';
             sub.textContent = node.sub;
-            sub.title = node.sub;
+            sub.dataset.tip = node.sub;
             row.append(sub);
         }
         if (node.expandable) {
@@ -517,7 +517,7 @@ export function createMavenPanel(deps: any) {
             });
             const label = document.createElement('span');
             label.textContent = def.label;
-            label.title = def.tip;
+            label.dataset.tip = def.tip;
             wrap.append(sw.element, label);
             el.append(wrap);
         }

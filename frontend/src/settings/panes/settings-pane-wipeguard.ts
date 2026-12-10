@@ -249,7 +249,7 @@ export function createSettingsPaneWipeguard(deps: WipeguardPaneDeps) {
                 const restoreBtn = el('button', 'stg-tile-open', '还原') as HTMLButtonElement;
                 restoreBtn.type = 'button';
                 restoreBtn.disabled = !group.latest.blob;
-                if (!group.latest.blob) restoreBtn.title = '该记录没有原内容（新建文件或超大跳过）';
+                if (!group.latest.blob) restoreBtn.dataset.tip = '该记录没有原内容（新建文件或超大跳过）';
                 restoreBtn.addEventListener('click', () => {
                     deps.confirmAction && deps.confirmAction(
                         `把「${group.rel}」还原到 ${formatBackupTime(group.latest.at)} 的内容？会覆盖当前文件。`,

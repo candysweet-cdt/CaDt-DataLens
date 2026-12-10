@@ -144,7 +144,7 @@ export function createBridgeComposerExpand(deps: BridgeComposerExpandDeps) {
         attachBtn.type = 'button';
         attachBtn.className = 'composer-expand-attach-btn';
         attachBtn.innerHTML = iconSvg('plus', 14);
-        attachBtn.title = '附加文件';
+        attachBtn.dataset.tip = '附加文件';
         attachBtn.setAttribute('aria-label', '附加文件');
         const hint = document.createElement('span');
         hint.className = 'composer-expand-hint';

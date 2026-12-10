@@ -335,7 +335,7 @@ export function createSettingsPanePatches(deps: PatchPaneDeps) {
         // 多工作区下只显示仓库名会重名（两个仓库同叫 src），所以给完整路径，用 title 兜住长路径。
         if (mountedRoot) {
             pathEl.textContent = '工作区：' + mountedRoot;
-            pathEl.title = mountedRoot;
+            pathEl.dataset.tip = mountedRoot;
         }
         host.appendChild(pathEl);
 

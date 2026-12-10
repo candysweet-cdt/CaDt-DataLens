@@ -919,7 +919,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 sub.textContent = aiBrowserSubText(aiBrowser);
                 main.append(name, sub);
                 mainBtn.appendChild(main);
-                mainBtn.title = adopted
+                mainBtn.dataset.tip = adopted
                     ? '这是你交给 AI 的浏览器标签页 · 点击切到该标签页'
                     : '点击在标签页中打开查看（后台实例不会自动出现标签页）';
                 const go = document.createElement('span');
@@ -950,8 +950,8 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                     revoke.type = 'button';
                     revoke.className = 'ai-chips-stop';
                     revoke.dataset.rowKey = 'ai-browser-revoke';
-                    revoke.title = '撤销本会话的浏览器后台授权（恢复逐次询问）';
-                    revoke.setAttribute('aria-label', revoke.title);
+                    revoke.dataset.tip = '撤销本会话的浏览器后台授权（恢复逐次询问）';
+                    revoke.setAttribute('aria-label', revoke.dataset.tip);
                     revoke.innerHTML = iconSvg('lock', 12);
                     revoke.addEventListener('click', (e?: any) => {
                         if (e) {
@@ -967,8 +967,8 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                     close.type = 'button';
                     close.className = 'ai-chips-stop';
                     close.dataset.rowKey = 'ai-browser-close';
-                    close.title = '关闭标签页（浏览器退回后台继续运行，AI 仍可用）';
-                    close.setAttribute('aria-label', close.title);
+                    close.dataset.tip = '关闭标签页（浏览器退回后台继续运行，AI 仍可用）';
+                    close.setAttribute('aria-label', close.dataset.tip);
                     close.innerHTML = iconSvg('close', 12);
                     close.addEventListener('click', (e?: any) => {
                         if (e) {
@@ -1007,13 +1007,13 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 main.append(name, sub);
                 mainBtn.appendChild(main);
                 if (hidden.url) {
-                    mainBtn.title = '在浏览器标签页中打开 ' + hidden.url;
+                    mainBtn.dataset.tip = '在浏览器标签页中打开 ' + hidden.url;
                     const go = document.createElement('span');
                     go.className = 'ai-chips-go';
                     go.innerHTML = iconSvg('chevron-right', 12);
                     mainBtn.appendChild(go);
                 } else {
-                    mainBtn.title = '后台浏览器正在准备';
+                    mainBtn.dataset.tip = '后台浏览器正在准备';
                 }
                 mainBtn.addEventListener('click', () => {
                     if (!hidden.url) {
@@ -1036,8 +1036,8 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                 stop.type = 'button';
                 stop.className = 'ai-chips-stop';
                 stop.dataset.rowKey = 'hidden-browser-stop';
-                stop.title = hidden.reading ? '停止本次读取' : '释放后台浏览器';
-                stop.setAttribute('aria-label', stop.title);
+                stop.dataset.tip = hidden.reading ? '停止本次读取' : '释放后台浏览器';
+                stop.setAttribute('aria-label', stop.dataset.tip);
                 stop.innerHTML = iconSvg('stop', 12);
                 stop.addEventListener('click', (e?: any) => {
                     if (e) {
@@ -1081,8 +1081,8 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                     stop.type = 'button';
                     stop.className = 'ai-chips-stop ai-chips-job-stop';
                     stop.dataset.rowKey = 'job-stop:' + jobId;
-                    stop.title = '停止这条后台命令';
-                    stop.setAttribute('aria-label', stop.title);
+                    stop.dataset.tip = '停止这条后台命令';
+                    stop.setAttribute('aria-label', stop.dataset.tip);
                     stop.innerHTML = iconSvg('stop', 12);
                     stop.addEventListener('click', (e?: any) => {
                         if (e) {

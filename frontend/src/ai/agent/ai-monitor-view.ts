@@ -317,7 +317,7 @@ export function createAIMonitorView(deps: MonitorViewDeps) {
             const wsPill = document.createElement('span');
             wsPill.className = 'aux-window-pill';
             wsPill.textContent = String(deps.workspace).replace(/^.*[\\/]/, '') || '工作区';
-            wsPill.title = deps.workspace;
+            wsPill.dataset.tip = deps.workspace;
             head.appendChild(wsPill);
         }
         statusEl = document.createElement('span');

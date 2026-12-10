@@ -475,7 +475,7 @@ function openCsvMaskDialog(doc: any) {
         const nameEl = document.createElement('span');
         nameEl.className = 'csv-mask-col-name';
         nameEl.textContent = name || '(空列名)';
-        if (sampleValues[i]) nameEl.title = '样例：' + sampleValues[i].slice(0, 80);
+        if (sampleValues[i]) nameEl.dataset.tip = '样例：' + sampleValues[i].slice(0, 80);
         const select = createSelect({
             options: MASK_RULES.map((r: any) => ({value: r.id, label: r.label, selected: rules[i].id === r.id})),
         });
@@ -555,7 +555,7 @@ function openCsvMaskDialog(doc: any) {
                 } else {
                     cell.textContent = cellData.raw;
                 }
-                cell.title = cellData.raw;
+                cell.dataset.tip = cellData.raw;
                 rowEl.appendChild(cell);
             });
             preview.appendChild(rowEl);

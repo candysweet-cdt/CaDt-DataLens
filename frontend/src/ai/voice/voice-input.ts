@@ -197,7 +197,7 @@ function createVoiceControls(button: HTMLButtonElement) {
     settings.textContent = '打开麦克风设置';
     duration.className = 'offline-voice-status';
     duration.id = 'ai-voice-duration';
-    duration.title = '已录音时长';
+    duration.dataset.tip = '已录音时长';
     duration.setAttribute('aria-hidden', 'true');
     button.before(copy, settings, duration, wave);
     const dialog = createVoiceDialog();

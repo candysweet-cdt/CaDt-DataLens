@@ -2,6 +2,7 @@
 //
 // 依赖全部经 deps 注入（AI 面板、事件、确认框、表单控件都由 main 接线），
 // 本模块不 import main.js，也不在模块顶层抓 DOM。真正判定都在 Go Router。
+import {el} from '../core/dom.ts';
 import {createCheckbox, createInput, createTextarea} from '../core/ui/form-controls.ts';
 import {copyTextToClipboard} from '../core/clipboard.ts';
 import {iconSvg} from '../core/icons.ts';
@@ -14,15 +15,8 @@ import {
 } from './orchestration-model.ts';
 import {buildExecutionGraph, dependencyWaves, renderExecutionGraph} from './orchestration-graph.ts';
 
-function el(tag: any, className?: any, text?: any) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = String(text);
-    return node;
-}
-
 function iconButton(label: any, iconName: any, className: any, onClick: any) {
-    const b = el('button', className || 'orch-btn');
+    const b = el('button', className || 'orch-btn') as HTMLButtonElement;
     b.type = 'button';
     if (iconName) {
         const ic = el('span', 'orch-btn-icon');
@@ -261,7 +255,7 @@ export function createOrchestrationDomain(deps: OrchestrationDomainDeps) {
         const meta = el('div', 'orch-batch-meta', bits.join(' · '));
         card.append(head, spec);
         if (specText.length > 140) {
-            const toggle = el('button', 'orch-desc-toggle', '展开描述');
+            const toggle = el('button', 'orch-desc-toggle', '展开描述') as HTMLButtonElement;
             toggle.type = 'button';
             toggle.addEventListener('click', () => {
                 const expanded = card.classList.toggle('expanded');
@@ -1323,7 +1317,7 @@ ${affected}`,
             return;
         }
         for (const item of list) {
-            const row = el('button', 'orch-list-row' + (item.id === board.selected ? ' active' : ''));
+            const row = el('button', 'orch-list-row' + (item.id === board.selected ? ' active' : '')) as HTMLButtonElement;
             row.type = 'button';
             row.dataset.orchId = item.id;
             const ratio = item.totalWork ? item.doneWork + '/' + item.totalWork : '0/0';

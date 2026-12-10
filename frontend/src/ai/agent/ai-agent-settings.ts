@@ -5,6 +5,7 @@
 // agents[] 存 ai-config.json（panel 归一化后即真源，本模块就地改 + saveAIConfig）。
 
 import {createInput, createSelect, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
+import {el} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {placePopover} from '../../core/ui/popover-position.ts';
@@ -49,10 +50,10 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
         const query = String((editorControls && editorControls.group && editorControls.group.control.value) || '').trim();
         const names = filterGroupSuggestions(agentGroups(agents()), query);
         if (!names.length) { closeGroupSuggest(); return; }
-        if (!groupSuggestEl) groupSuggestEl = node('div', 'agent-group-suggest');
+        if (!groupSuggestEl) groupSuggestEl = el('div', 'agent-group-suggest');
         groupSuggestEl.textContent = '';
         for (const name of names) {
-            const item = node('button', 'agent-group-suggest-item' + (name === query ? ' current' : ''));
+            const item = el('button', 'agent-group-suggest-item' + (name === query ? ' current' : '')) as HTMLButtonElement;
             item.type = 'button';
             item.textContent = name === AGENT_DEFAULT_GROUP ? name + '（默认）' : name;
             // mousedown + preventDefault：先于 blur 采纳，输入框不丢焦点
@@ -99,13 +100,6 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
         return getConfig().agents || [];
     }
 
-    function node(tag: any, className?: any, text?: any) {
-        const el = document.createElement(tag);
-        if (className) el.className = className;
-        if (text != null) el.textContent = text;
-        return el;
-    }
-
     function bindAgentsPane() {
         if (!createBtn || createBtn.dataset.agentsBound === '1') return;
         createBtn.dataset.agentsBound = '1';
@@ -137,11 +131,11 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
         listEl.innerHTML = '';
         const list = agents();
         if (!list.length) {
-            const card = node('div', 'set-card');
-            const row = node('div', 'set-row');
-            const main = node('div', 'set-main');
-            main.appendChild(node('div', 'set-title', '还没有智能体'));
-            main.appendChild(node('div', 'set-desc', '智能体是群聊（圆桌讨论）的成员：绑定一个账号下的模型，配人设与职责。点上方「新建智能体」创建第一个。'));
+            const card = el('div', 'set-card');
+            const row = el('div', 'set-row');
+            const main = el('div', 'set-main');
+            main.appendChild(el('div', 'set-title', '还没有智能体'));
+            main.appendChild(el('div', 'set-desc', '智能体是群聊（圆桌讨论）的成员：绑定一个账号下的模型，配人设与职责。点上方「新建智能体」创建第一个。'));
             row.appendChild(main);
             card.appendChild(row);
             listEl.appendChild(card);
@@ -161,13 +155,13 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
     }
 
     function groupHead(group: any, count: any, collapsed: any) {
-        const head = node('div', 'agent-group-head' + (collapsed ? ' collapsed' : ''));
+        const head = el('div', 'agent-group-head' + (collapsed ? ' collapsed' : ''));
         head.dataset.tip = collapsed ? '展开「' + group + '」组的成员' : '折叠「' + group + '」组的成员';
-        const chevron = node('span', 'agent-group-chevron');
+        const chevron = el('span', 'agent-group-chevron');
         chevron.innerHTML = iconSvg('chevron-down', 12);
         head.appendChild(chevron);
-        head.appendChild(node('span', 'agent-group-name', group));
-        head.appendChild(node('span', 'agent-group-count', String(count)));
+        head.appendChild(el('span', 'agent-group-name', group));
+        head.appendChild(el('span', 'agent-group-count', String(count)));
         head.addEventListener('click', () => {
             if (collapsedGroups.has(group)) collapsedGroups.delete(group);
             else collapsedGroups.add(group);
@@ -177,11 +171,11 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
     }
 
     function agentRow(agent: any) {
-        const card = node('div', 'set-card');
-        const row = node('div', 'set-row');
-        const main = node('div', 'set-main');
-        const title = node('div', 'set-title');
-        const dot = node('span', 'agent-color-dot');
+        const card = el('div', 'set-card');
+        const row = el('div', 'set-row');
+        const main = el('div', 'set-main');
+        const title = el('div', 'set-title');
+        const dot = el('span', 'agent-color-dot');
         dot.style.backgroundColor = (AGENT_COLOR_HEX as Record<string, string>)[agent.color] || '#888';
         title.appendChild(dot);
         title.appendChild(document.createTextNode(agent.name));
@@ -194,13 +188,13 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
         const desc = agent.role
             ? agent.role
             : '无职责描述';
-        main.appendChild(node('div', 'set-desc', desc));
+        main.appendChild(el('div', 'set-desc', desc));
 
-        const control = node('div', 'set-control');
-        const editBtn = node('button', 'dlg-btn', '编辑');
+        const control = el('div', 'set-control');
+        const editBtn = el('button', 'dlg-btn', '编辑') as HTMLButtonElement;
         editBtn.type = 'button';
         editBtn.addEventListener('click', () => openAgentEditor(agent));
-        const delBtn = node('button', 'dlg-btn', '删除');
+        const delBtn = el('button', 'dlg-btn', '删除') as HTMLButtonElement;
         delBtn.type = 'button';
         delBtn.addEventListener('click', () => {
             askConfirm('删除智能体「' + agent.name + '」？引用它的群聊将显示「已删除成员」，群聊数据不受影响。', () => {
@@ -217,7 +211,7 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
     }
 
     function badge(className: any, text: any) {
-        const span = node('span', 'agent-badge ' + className, text);
+        const span = el('span', 'agent-badge ' + className, text);
         return span;
     }
 
@@ -227,8 +221,8 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
         const editing = !!(agent && agent.id);
         editorState = {editingId: editing ? agent.id : null};
 
-        const wrap = node('div');
-        const rowName = node('div', 'agent-form-row');
+        const wrap = el('div');
+        const rowName = el('div', 'agent-form-row');
         rowName.appendChild(fieldLabel('名字'));
         const nameCtl = createInput({
             value: agent ? agent.name : '',
@@ -239,7 +233,7 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
         rowName.appendChild(nameCtl.element);
         wrap.appendChild(rowName);
 
-        const rowModel = node('div', 'agent-form-row');
+        const rowModel = el('div', 'agent-form-row');
         rowModel.appendChild(fieldLabel('模型'));
         const modelCtl = createSelect({options: modelOptions(agent ? agent.modelRef : '')});
         rowModel.appendChild(modelCtl.element);
@@ -248,7 +242,7 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
         // 分组：必有值字段（空 → 默认）。单个输入框 + 建议弹层：focus/输入列出（过滤后的）
         // 现有分组点选填入；输入列表里没有的新名字 = 新建分组（保存时 groupNameError 校验）。
         // 建议是接入弹层栈的正规 popover（body 定位 + 栈配 z-index，Esc 由栈按层序关闭）。
-        const rowGroup = node('div', 'agent-form-row');
+        const rowGroup = el('div', 'agent-form-row');
         rowGroup.appendChild(fieldLabel('分组'));
         const groupCtl = createInput({
             value: agent ? agent.group : AGENT_DEFAULT_GROUP,
@@ -276,7 +270,7 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
             }
         });
 
-        const rowRole = node('div', 'agent-form-row');
+        const rowRole = el('div', 'agent-form-row');
         rowRole.appendChild(fieldLabel('职责'));
         const roleCtl = createInput({
             value: agent ? agent.role : '',
@@ -285,13 +279,13 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
         rowRole.appendChild(roleCtl.element);
         wrap.appendChild(rowRole);
 
-        const rowPersona = node('div', 'agent-form-row agent-form-row-top');
+        const rowPersona = el('div', 'agent-form-row agent-form-row-top');
         rowPersona.appendChild(fieldLabel('人设'));
         const personaCtl = createTextarea({rows: 6, value: agent ? agent.personaText : '', placeholder: '人设正文（可选，≤4096 字符）：只影响表达，不改变事实判断与安全规则'});
         rowPersona.appendChild(personaCtl.element);
         wrap.appendChild(rowPersona);
 
-        const rowStyle = node('div', 'agent-form-row');
+        const rowStyle = el('div', 'agent-form-row');
         rowStyle.appendChild(fieldLabel('回复风格'));
         const styleCtl = createSelect({
             options: REPLY_STYLES.map((style: any) => ({
@@ -303,7 +297,7 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
         rowStyle.appendChild(styleCtl.element);
         wrap.appendChild(rowStyle);
 
-        const rowTemp = node('div', 'agent-form-row');
+        const rowTemp = el('div', 'agent-form-row');
         rowTemp.appendChild(fieldLabel('温度'));
         const tempCtl = createInput({
             type: 'number',
@@ -316,7 +310,7 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
         rowTemp.appendChild(tempCtl.element);
         wrap.appendChild(rowTemp);
 
-        const rowColor = node('div', 'agent-form-row');
+        const rowColor = el('div', 'agent-form-row');
         rowColor.appendChild(fieldLabel('颜色'));
         const colorCtl = createSelect({
             options: AGENT_COLORS.map((color: any) => ({
@@ -328,8 +322,8 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
         rowColor.appendChild(colorCtl.element);
         wrap.appendChild(rowColor);
 
-        const rowSwitches = node('div', 'agent-form-row agent-form-row-top');
-        const switchCol = node('div', 'agent-form-switches');
+        const rowSwitches = el('div', 'agent-form-row agent-form-row-top');
+        const switchCol = el('div', 'agent-form-switches');
         const chairCtl = createSwitch({checked: agent ? agent.chair : false});
         switchCol.appendChild(switchWrap(chairCtl.element, '可作为主持人', '只做调度与纪要，不参与辩论（§3.1）；群创建时从这里选'));
         const slowCtl = createSwitch({checked: agent ? agent.slowTier : false});
@@ -339,7 +333,7 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
         rowSwitches.appendChild(switchCol);
         wrap.appendChild(rowSwitches);
 
-        const statusLine = node('div', 'set-desc');
+        const statusLine = el('div', 'set-desc');
         statusLine.style.minHeight = '14px';
 
         const cancelBtn = dialogButton('取消', 'dlg-btn', () => {
@@ -360,16 +354,16 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
     }
 
     function fieldLabel(text: any) {
-        const label = node('span', 'agent-form-label', text);
+        const label = el('span', 'agent-form-label', text);
         return label;
     }
 
     function switchWrap(element: any, title: any, desc: any) {
-        const wrap = node('div', 'agent-switch-item');
+        const wrap = el('div', 'agent-switch-item');
         wrap.appendChild(element);
-        const textCol = node('div', 'agent-switch-text');
-        textCol.appendChild(node('div', 'set-title', title));
-        textCol.appendChild(node('div', 'set-desc', desc));
+        const textCol = el('div', 'agent-switch-text');
+        textCol.appendChild(el('div', 'set-title', title));
+        textCol.appendChild(el('div', 'set-desc', desc));
         wrap.appendChild(textCol);
         return wrap;
     }

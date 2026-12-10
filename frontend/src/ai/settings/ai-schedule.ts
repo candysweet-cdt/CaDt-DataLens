@@ -1,6 +1,7 @@
 // ai-schedule.js：定时任务域（设置页任务列表/编辑器 + sched-fire 触发执行与多窗口认领）。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移；
 // sessions 为重赋值 let 且模块内只读，经 getSessions() 访问。
+import {el as domEl} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createInput, createSelect, createTextarea} from '../../core/ui/form-controls.ts';
 import {pageHeader, commandBar, filterChips, statusBadge, stateBlock, relativeTime, copyButton} from '../../core/ui-kit.ts';
@@ -663,11 +664,8 @@ export function createAISchedule(ctx: AIScheduleDeps) {
     function openScheduleEditor(existing: any, opts?: any) {
         if (!el.dialog || !backend.AIScheduleCreate) return;
         const isEdit = !!existing;
-        const node = (tag: any, cls?: any) => {
-            const n = document.createElement(tag);
-            if (cls) n.className = cls;
-            return n;
-        };
+        // 保留宽返回类型：本函数里的用法依赖 .value/.type/.firstChild 的既有宽松口径
+        const node: (tag: any, cls?: any) => any = domEl;
         const row = (labelText: any, control: any) => {
             const r = node('div', 'ai-sched-field');
             const label = node('label');

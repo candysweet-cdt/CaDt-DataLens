@@ -2,6 +2,7 @@
 // 列表只读 meta（快照来自 runtime.subscribe）；创建弹窗用面板对话框三件套，
 // 表单控件一律走 core/form-controls.js（表单控件硬规范）。
 // 预检纯函数与内置主持人模板在 ai-group-model.js。
+import {el as domEl} from '../../core/dom.ts';
 import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {relativeTime} from '../../core/humanize.ts';
@@ -50,12 +51,7 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
     const dialog = deps.dialog || {};
     const openDialog = dialog.open || (() => {});
     const closeDialog = dialog.close || (() => {});
-    const node: (tag: string, className?: any, text?: any) => any = dialog.node || ((tag, className, text) => {
-        const el = document.createElement(tag);
-        if (className) el.className = className;
-        if (text != null) el.textContent = text;
-        return el;
-    });
+    const node: (tag: string, className?: any, text?: any) => any = dialog.node || domEl;
     // 缺省回退到 node 建的 <button>：注入点总传 button，但类型上保持非空，避免逐处判空噪声。
     const dialogButton: (label: string, className: string, onClick: () => void) => any = dialog.button || ((label, className, onClick) => {
         const btn = node('button', className, label);

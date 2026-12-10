@@ -236,7 +236,7 @@ test('读取中：胶囊标运行中，行内停止按钮取消本次读取并�
     assert.ok(row);
     assert.match(textOf(row), /后台浏览器 · 读取中/);
     const stop = row.children[1];
-    assert.equal(stop.title, '停止本次读取');
+    assert.equal(stop.dataset.tip, '停止本次读取');
 
     stop.click();
     await tick();
@@ -421,7 +421,7 @@ test('运行中的后台作业：行内停止按钮在「›」左侧，点了�
     assert.ok(stop, '运行中必须有行内停止入口');
     assert.equal(row.children.indexOf(stop), row.children.length - 2, '停止按钮必须紧挨在「›」左侧');
     assert.equal(stop.dataset.rowKey, 'job-stop:job-1');
-    assert.equal(stop.title, '停止这条后台命令');
+    assert.equal(stop.dataset.tip, '停止这条后台命令');
 
     stop.click();
     await tick();

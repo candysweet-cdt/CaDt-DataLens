@@ -18,6 +18,7 @@
 // - openDialog/closeDialog/dialogNode/dialogButton: 居中弹窗三件套（ai-panel openAIDialog）
 import type {AIFlash} from '../core/ai-contract-types.ts';
 import type {Backend} from '../../types/backend.d.ts';
+import {el as domEl} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createInput, createSelect} from '../../core/ui/form-controls.ts';
 import {createDateTimePicker, FIELDS_DATETIME} from './ai-datetime-picker.ts';
@@ -541,14 +542,8 @@ export function createAITimer(ctx: AITimerDeps) {
         ensureStyle();
         closeCreateDialog();
         let mode = initialMode === 'countup' ? 'countup' : 'countdown';
-        const node = (tag?: any, cls?: any, text?: any) => {
-            const el = ctx.dialogNode ? ctx.dialogNode(tag, cls, text) : document.createElement(tag);
-            if (!ctx.dialogNode) {
-                if (cls) el.className = cls;
-                if (text != null) el.textContent = text;
-            }
-            return el;
-        };
+        // 保留宽返回类型：本函数里的用法依赖 .type 等既有宽松口径
+        const node: (tag?: any, cls?: any, text?: any) => any = (tag, cls, text) => (ctx.dialogNode ? ctx.dialogNode(tag, cls, text) : domEl(tag, cls, text));
         const errEl = node('div', 'ai-timer-create-err', '');
 
         // 顶部分段切换：倒计时 / 正计时

@@ -163,7 +163,7 @@ export function createHttpPage(deps: Record<string, any>) {
         els.toggleCompose.type = 'button';
         els.toggleCompose.innerHTML = iconSvg('chevron-down', 12) + '';
         els.toggleCompose.append(el('span', '', '收起'));
-        els.toggleCompose.title = '折叠 / 展开上半区（历史与请求参数）';
+        els.toggleCompose.dataset.tip = '折叠 / 展开上半区（历史与请求参数）';
         els.toggleCompose.addEventListener('click', () => {
             const collapsed = els.page.classList.toggle('compose-collapsed');
             els.toggleCompose.querySelector('span').textContent = collapsed ? '展开' : '收起';
@@ -176,15 +176,15 @@ export function createHttpPage(deps: Record<string, any>) {
         els.envWrap = el('span', 'devtools-http-envwrap');
         const curlBtn = el('button', 'devtools-http-mini-btn', 'cURL');
         (curlBtn as HTMLButtonElement).type = 'button';
-        curlBtn.title = '粘贴 cURL 导入';
+        curlBtn.dataset.tip = '粘贴 cURL 导入';
         curlBtn.addEventListener('click', openCurlDialog);
         const saveColBtn = el('button', 'devtools-http-mini-btn', '存为收藏');
         (saveColBtn as HTMLButtonElement).type = 'button';
-        saveColBtn.title = '把当前请求保存进收藏集（秘密值 DPAPI 加密）';
+        saveColBtn.dataset.tip = '把当前请求保存进收藏集（秘密值 DPAPI 加密）';
         saveColBtn.addEventListener('click', openSaveCollectionDialog);
         const envBtn = el('button', 'devtools-http-mini-btn', '环境…');
         (envBtn as HTMLButtonElement).type = 'button';
-        envBtn.title = '管理环境变量（{{var}} 占位）';
+        envBtn.dataset.tip = '管理环境变量（{{var}} 占位）';
         envBtn.addEventListener('click', openEnvDialog);
         els.envWrap.append(els.envSelect.element);
         bar.append(method.element, els.url, els.send, els.toggleHistory, els.toggleCompose, els.envWrap, curlBtn, saveColBtn, envBtn);
@@ -204,7 +204,7 @@ export function createHttpPage(deps: Record<string, any>) {
         const text = el('span', 'devtools-http-error-text');
         const close = el('button', 'devtools-http-error-close');
         (close as HTMLButtonElement).type = 'button';
-        close.title = '关闭提示';
+        close.dataset.tip = '关闭提示';
         close.innerHTML = iconSvg('close', 12);
         close.addEventListener('click', clearError);
         bar.append(icon, text, close);
@@ -335,7 +335,7 @@ export function createHttpPage(deps: Record<string, any>) {
         const del = el('button', 'devtools-http-hist-pin');
         (del as HTMLButtonElement).type = 'button';
         del.innerHTML = iconSvg('close', 12);
-        del.title = '删除收藏';
+        del.dataset.tip = '删除收藏';
         del.addEventListener('click', async (e: any) => {
             e.stopPropagation();
             if (await deleteStoreItem(deps.backend, item.id)) {
@@ -344,7 +344,7 @@ export function createHttpPage(deps: Record<string, any>) {
             }
         });
         row.append(del);
-        row.title = `${item.method} ${item.url}`;
+        row.dataset.tip = `${item.method} ${item.url}`;
         row.addEventListener('click', () => loadCollectionEntry(item));
         return row;
     }
@@ -397,7 +397,7 @@ export function createHttpPage(deps: Record<string, any>) {
             renderHistoryList();
         });
         row.append(del);
-        row.title = `${entry.method} ${entry.url} · ${relativeTime(entry.ts)}`;
+        row.dataset.tip = `${entry.method} ${entry.url} · ${relativeTime(entry.ts)}`;
         row.addEventListener('click', () => loadEntry(entry));
         return row;
     }
@@ -936,7 +936,7 @@ export function createHttpPage(deps: Record<string, any>) {
         (compareBtn as HTMLInputElement).type = 'button';
         (compareBtn as HTMLInputElement).disabled = !state.prevResponse || !state.response
             || !decodedBodyText(state.prevResponse) || !decodedBodyText(state.response);
-        compareBtn.title = '本次与上一次响应的差异（JSON 走语义 diff，其他走行 diff）';
+        compareBtn.dataset.tip = '本次与上一次响应的差异（JSON 走语义 diff，其他走行 diff）';
         compareBtn.addEventListener('click', compareWithPrevious);
         els.respActions.append(copy, openTab, compareBtn);
     }
@@ -988,7 +988,7 @@ export function createHttpPage(deps: Record<string, any>) {
         for (const h of resp.headers || []) {
             const row = el('div', 'devtools-http-header-row');
             row.append(el('span', 'h-name', h.name), el('span', 'h-value', h.value));
-            row.title = `${h.name}: ${h.value}`;
+            row.dataset.tip = `${h.name}: ${h.value}`;
             els.respHeaders.append(row);
         }
     }

@@ -59,7 +59,7 @@ export function createAuxWindowModes(deps: AuxWindowModesDeps) {
             const pillEl = document.createElement('span');
             pillEl.className = 'aux-window-pill';
             pillEl.textContent = pill;
-            if (pillTitle) pillEl.title = pillTitle;
+            if (pillTitle) pillEl.dataset.tip = pillTitle;
             head.appendChild(pillEl);
         }
         const spacer = document.createElement('div');

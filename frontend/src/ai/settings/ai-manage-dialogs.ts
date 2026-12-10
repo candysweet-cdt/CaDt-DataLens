@@ -8,6 +8,7 @@ import {createInput, createSelect, createSwitch, createTextarea} from '../../cor
 import {createModal} from '../../core/ui/modal-shell.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
+import {el as domEl} from '../../core/dom.ts';
 import {skillSourceLabel} from '../skills/ai-skill-scan.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {archivedTotalOf} from '../panel/pure-metrics.ts';
@@ -205,10 +206,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
     }
 
     function dialogNode(tag: any, className?: any, text?: any) {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text != null) node.textContent = text;
-        return node;
+        return domEl(tag, className, text == null ? undefined : String(text));
     }
 
     function dialogButton(label: any, className?: any, onClick?: any) {

@@ -390,7 +390,7 @@ export function createAICognitionPage(deps: AICognitionPageDeps) {
             const wsEl = document.createElement('div');
             wsEl.className = 'cog-workspace';
             wsEl.textContent = '工作区：' + mountedRoot;
-            wsEl.title = mountedRoot;
+            wsEl.dataset.tip = mountedRoot;
             host.appendChild(wsEl);
         }
 

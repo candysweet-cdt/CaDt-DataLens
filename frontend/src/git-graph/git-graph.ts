@@ -1268,7 +1268,7 @@ export function createGitGraph(ctx: GitGraphCtx) {
             list.className = 'gg-branch-list';
             list.textContent = chips.map((x) => x.name).join(', ');
             branchRow.append(label, list);
-            branchRow.title = chips.map((x) => x.name).join(', ');
+            branchRow.dataset.tip = chips.map((x) => x.name).join(', ');
         } else {
             branchRow.textContent = '不在任何分支上（游离提交）';
         }
@@ -1460,7 +1460,7 @@ export function createGitGraph(ctx: GitGraphCtx) {
                 name.textContent = n.name;
                 row.append(ico, name);
                 const label = GIT_STATUS_LABEL[n.status] || n.status || '修改';
-                row.title = label + '：' + n.path + (n.oldPath ? '（' + n.oldPath + ' → ' + n.path + '）' : '');
+                row.dataset.tip = label + '：' + n.path + (n.oldPath ? '（' + n.oldPath + ' → ' + n.path + '）' : '');
                 // 点击文件：拉该文件在「当前选中提交」中的 diff，开只读虚拟 diff 文档
                 // （JetBrains 式：本次变动树点文件看当次提交改了什么）。
                 row.classList.add('gg-file-clickable');
