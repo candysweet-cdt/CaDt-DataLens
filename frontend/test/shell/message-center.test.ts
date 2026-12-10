@@ -132,12 +132,13 @@ function installMessageCenterDom() {
     };
     const button = fakeElement('button');
     const badge = fakeElement();
+    const toasts = fakeElement();
     const panels = [];
     const frames = [];
     // document / localStorage / window 桩同上：只实现用到的那几个成员
     // （body.appendChild 也不返回节点），凑不齐完整 DOM 形状，故经 any 挂到全局上。
     (globalThis as any).document = {
-        getElementById(id) { return id === 'btn-messages' ? button : id === 'msg-badge' ? badge : null; },
+        getElementById(id) { return {'btn-messages': button, 'msg-badge': badge, 'app-toasts': toasts}[id] ?? null; },
         createElement: fakeElement,
         body: {appendChild(el) { panels.push(el); }},
     };
@@ -150,7 +151,7 @@ function installMessageCenterDom() {
     globalThis.requestAnimationFrame = (fn) => { frames.push(fn); return frames.length; };
     window.requestAnimationFrame = globalThis.requestAnimationFrame;
     return {
-        button, panels, frames,
+        button, panels, frames, toasts,
         restore() {
             for (const [key, value] of Object.entries(prev)) {
                 if (value === undefined) delete globalThis[key];
@@ -159,6 +160,21 @@ function installMessageCenterDom() {
         },
     };
 }
+
+test('临时 toast 只显示在右下角，不写入消息中心', () => {
+    const dom = installMessageCenterDom();
+    try {
+        const center = createMessageCenter({});
+        center.add({title: '语音输入', body: '请在插件市场安装'}, {toastOnly: true});
+        assert.equal(dom.toasts.children.length, 1);
+        const toast = dom.toasts.children[0];
+        toast.children[2].click();
+        assert.equal(toast.children[1].children[1].textContent, '请在插件市场安装');
+        assert.equal(localStorage.getItem('datalens-message-center'), null);
+    } finally {
+        dom.restore();
+    }
+});
 
 // 每次 animate() 返回一个独立的动画对象并记录调用，便于断言「只起一次」与关键帧方向
 function installAnimations(panel) {

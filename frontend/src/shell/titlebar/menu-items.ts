@@ -110,7 +110,7 @@ function menuItems(kind: string) {
                 {label: '新建窗口', shortcut: 'Ctrl+Shift+N', icon: 'new-window', action: deps.openNewWindow},
                 {label: '新建 harness 窗口', icon: 'sparkles', action: deps.openHarnessWindow},
                 {label: '新建浏览器标签页', shortcut: 'Ctrl+Alt+B', icon: 'browser', action: () => deps.openBrowserTab('about:blank')},
-                {label: '打开我的浏览器（保留登录）', icon: 'browser', action: () => deps.openBrowserTab('about:blank', '', {personal: true})},
+                {label: '打开我的浏览器', icon: 'browser', action: () => deps.openBrowserTab('about:blank', '', {personal: true})},
                 {label: '快捷便签面板', shortcut: 'Ctrl+Alt+T', icon: 'memo', action: () => deps.openMemoTab()},
                 {sep: true},
                 {label: '打开…', shortcut: 'Ctrl+O', icon: 'open-folder', action: deps.openDialog},
@@ -245,12 +245,12 @@ function menuItems(kind: string) {
                 {
                     label: 'AI 面板显示方式',
                     submenu: [
-                        {label: '停靠（无文件时占满，打开后分屏）', checked: deps.settings().aiFloatMode === 'dock', action: () => deps.setAIPanelMode('dock')},
-                        {label: '全屏（仅覆盖文件内容区）', checked: deps.settings().aiFloatMode === 'fullscreen', action: () => deps.setAIPanelMode('fullscreen')},
-                        {label: '悬浮（独立窗口）', action: () => deps.setAIPanelMode('float')},
+                        {label: '停靠', checked: deps.settings().aiFloatMode === 'dock', action: () => deps.setAIPanelMode('dock')},
+                        {label: '全屏', checked: deps.settings().aiFloatMode === 'fullscreen', action: () => deps.setAIPanelMode('fullscreen')},
+                        {label: '悬浮', action: () => deps.setAIPanelMode('float')},
                     ],
                 },
-                {label: '收起编辑区（标签页保留）', checked: deps.isEditorCollapsed(), action: () => deps.toggleEditorCollapsed()},
+                {label: '收起编辑区', checked: deps.isEditorCollapsed(), action: () => deps.toggleEditorCollapsed()},
             );
             return items;
         }

@@ -155,14 +155,14 @@ test('查找：Ctrl+F 打开查找条，输入后命中 3 处', async () => {
     // 查找条打开后焦点在输入框；用受信任的输入事件打字（不是直接改 value）
     await page.click('#find-input');
     await page.insertText('spacetime');
-    // sampleJsonl 里三行各出现一次
-    await page.waitFor(`document.getElementById('find-count').textContent === '3 个结果'`, {timeoutMs: 5000});
-    assert.equal(await page.textOf('#find-count'), '3 个结果');
+    // sampleJsonl 里三行各出现一次；计数显示「当前/总数」
+    await page.waitFor(`document.getElementById('find-count').textContent === '1/3'`, {timeoutMs: 5000});
+    assert.equal(await page.textOf('#find-count'), '1/3');
 
-    // Enter = 下一个匹配项：光标会被带走（位置栏从 1:1 移动），且计数不变
+    // Enter = 下一个匹配项：光标会被带走（位置栏从 1:1 移动），序号随之推进
     await page.pressKey('Enter', {code: 'Enter', virtualKeyCode: 13});
     await page.waitFor(`document.getElementById('st-pos').textContent !== '1:1'`, {timeoutMs: 5000});
-    assert.equal(await page.textOf('#find-count'), '3 个结果');
+    assert.equal(await page.textOf('#find-count'), '2/3');
 });
 
 test('另一格式：整页重载 ?csv 后渲染数据表', async () => {

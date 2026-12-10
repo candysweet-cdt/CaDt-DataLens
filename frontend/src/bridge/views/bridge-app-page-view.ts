@@ -25,6 +25,8 @@ type AppPageViewDocLike = {
     appPageWorkspace?: string;
     pane?: HTMLElement;
     appPageRoot?: HTMLElement | null;
+    // 内层 .apppage-scroll 的滚动位置（工厂实时记录，切页/重建后由 editor-groups 写回）
+    appPageScrollTop?: number;
     tabUnmount?: (() => void) | null;
 };
 // createBridgeAppPageView 依赖（main.js 组合根传 getter；bridge 域不 import settings/ai 域）。
@@ -116,6 +118,11 @@ function createAppPageView(doc: AppPageViewDocLike) {
     // 真正滚动的是内层 .apppage-scroll。抽屉挂到 pane 上就固定在视口，不再随列表内容滚走。
     const scroll = document.createElement('div');
     scroll.className = 'apppage-scroll';
+    // 滚动位置实时存进 doc：切标签时 pane 被 display:none 隐藏、整段重建时被摘除插回，
+    // DOM scrollTop 都会归零，必须靠 doc 上的值在回来时写回（同 Markdown 预览的 previewScrollTop）。
+    scroll.addEventListener('scroll', () => {
+        doc.appPageScrollTop = Math.round(scroll.scrollTop || 0);
+    });
     pane.appendChild(scroll);
     const root = document.createElement('div');
     root.className = 'apppage-root';

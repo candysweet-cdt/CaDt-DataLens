@@ -166,6 +166,19 @@ function Build-AndReplace {
         if (-not (Test-Path -LiteralPath $syso) -or (Get-Item -LiteralPath $syso).Length -lt 1024) {
             throw "wails3 generate syso 未生成有效资源文件：$syso"
         }
+        # Go 1.26+ 的 moveOrCopyFile 对 -o 目标用 checkDstOverwrite(dst, force=false)：
+        # 目标非空且不是 object/PE 文件就直接失败（"already exists and is not an object file"）。
+        # 上次构建被中断时链接器可能留下整块零填充的同名文件；$binExe 是纯构建产物，
+        # 每次都是全量重建，确认没有 PE 头就清掉再构建，避免下次双击入口卡在这里。
+        if (Test-Path -LiteralPath $binExe) {
+            $head = New-Object byte[] 2
+            $stream = [System.IO.File]::OpenRead($binExe)
+            try { [void]$stream.Read($head, 0, 2) } finally { $stream.Dispose() }
+            if (-not ($head[0] -eq 0x4D -and $head[1] -eq 0x5A)) {
+                Write-Host "检测到损坏的构建产物（非 PE 头），已清理：$binExe" -ForegroundColor Yellow
+                Remove-Item -LiteralPath $binExe -Force
+            }
+        }
         try {
             Write-Host ("go build -tags " + $tags + " → " + $binExe) -ForegroundColor Cyan
             & go build -tags $tags -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui" -o $binExe .

@@ -380,6 +380,8 @@ function apiFor(plugin?: any) {
         // 声明一次性副作用并登记 disposer（Cordis ctx.effect）：fn 立即执行，返回的
         // 清理函数在插件禁用 / 重载时由宿主按 owner 统一调用；也可自己调返回的撤销函数。
         effect(fn?: any, opts?: any) {
+            // v0.6 及之前的官方语音包还会尝试挂载输入区。新版保留注册的引擎服务即可。
+            if (plugin.id === 'offline-voice-input' && globalThis.document?.getElementById('ai-voice-input')) return () => {};
             return requireContainer().effect(fn, {...(opts || {}), owner: plugin.id});
         },
         // ── 钩子（S4，进程内五模式）──────────────────────────────────────────

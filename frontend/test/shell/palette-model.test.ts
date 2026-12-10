@@ -57,6 +57,16 @@ test('fuzzyScore：整串命中 > 任意位置命中 > 子序列命中，不命�
     assert.equal(fuzzyScore('Markdown', ''), 1);
 });
 
+test('fuzzyScore：子序列命中要求踩上词首，纯散乱命中判为噪音', () => {
+    // 词首 = 位置 0 / 分隔符后 / 驼峰大写：'m' 在词首、'd' 在词中，仍算命中（有一处词首）
+    assert.ok(fuzzyScore('Markdown', 'md') > 0);
+    assert.ok(fuzzyScore('Markdown', 'mkd') > 0);
+    // 每个字符都埋在单词内部（无一处词首）→ -1，不让它污染结果
+    assert.equal(fuzzyScore('qwerty', 'wr'), -1);
+    // 踩上词首越多分越高：'msi' 命中 m(词首) + s(step 词首) + i(into 词首)
+    assert.ok(fuzzyScore('smart step into', 'msi') > fuzzyScore('smart step into', 'ms'));
+});
+
 test('groupActions：按前缀分组、组内保序、去前缀文本、过滤无 action 项', () => {
     const noop = () => {};
     // 表项是异构字面量（shortcut / sep / disabled 只在部分项出现），逐项声明类型反而绑死形状

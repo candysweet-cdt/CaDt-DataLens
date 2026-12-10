@@ -130,7 +130,7 @@ try {
     if (ace && typeof ace.edit === 'function') {
         const ed = ace.edit(sqlAceEl);
         sqlEditor = ed;
-        ed.setOptions({showPrintMargin: false, useSoftTabs: true, tabSize: 2});
+        ed.setOptions({showPrintMargin: false, useSoftTabs: true, tabSize: 2, useTextareaForIME: false});
         try { ed.setFontSize!((deps.settings && deps.settings.editorFont) || 15); } catch {}
         ed.session.setMode('ace/mode/sql');
         try { ed.setOption('placeholder', placeholderText(null)); } catch {}

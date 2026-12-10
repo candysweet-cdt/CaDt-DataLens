@@ -2,15 +2,40 @@
 // 纯逻辑（分组/评分/标签拆分）在 palette-model.js，这里只管 DOM 渲染与交互。
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {iconSvg, resolveIconName} from '../../core/icons.ts';
-import {groupActions} from './palette-model.ts';
+import {kvGetJson, kvSetJson} from '../../core/kv-store.ts';
+import {PALETTE_RECENT_KEY} from '../../core/storage-keys.ts';
+import {groupActions, parsePaletteLabel} from './palette-model.ts';
+
+// 「最近使用」置顶（对齐 Zed 命令面板）：空查询时先给最近执行的几条，
+// 高频命令不必每次靠打字找。身份用完整 label（含分组前缀），与菜单文案同源。
+const RECENT_LIMIT = 8;
 
 export function createPalette(options: any) {
     const mask = options.mask;
     const input = options.input;
     const list = options.list;
+    const footKeys = options.footKeys || null;
     let openState = false;
     let rows: any[] = [];
     let index = 0;
+    let recent: string[] = [];
+    let recentLoaded = false;
+
+    function loadRecent() {
+        if (recentLoaded) return;
+        recentLoaded = true;
+        const stored = kvGetJson(PALETTE_RECENT_KEY, []);
+        if (Array.isArray(stored)) recent = stored.filter((item: any) => typeof item === 'string' && item).slice(0, RECENT_LIMIT);
+    }
+
+    function rememberCommand(label: string) {
+        const text = String(label || '');
+        if (!text) return;
+        loadRecent();
+        if (recent[0] === text) return;
+        recent = [text, ...recent.filter((item) => item !== text)].slice(0, RECENT_LIMIT);
+        kvSetJson(PALETTE_RECENT_KEY, recent);
+    }
     // 弹层栈条目：Esc 归栈分发（input 上的键仍由 handleKey 自理）
     let stackHandle: ReturnType<typeof overlayStack.open> | null = null;
 
@@ -41,9 +66,42 @@ export function createPalette(options: any) {
         if (cur && cur.el.scrollIntoView) cur.el.scrollIntoView({block: 'nearest'});
     }
 
+    // 空查询时把「最近使用」插到最前，并从原分组里摘掉重复项——同一条命令
+    // 在同一份列表出现两次会让人以为有两条不同的命令。
+    function prependRecentGroup(groups: any[], actions: any[]) {
+        loadRecent();
+        if (!recent.length) return;
+        const byLabel = new Map<string, any>();
+        for (const action of actions) {
+            if (!action || action.sep || action.disabled || typeof action.action !== 'function') continue;
+            byLabel.set(String(action.label), action);
+        }
+        const items: Array<{action: any, text: string}> = [];
+        for (const label of recent) {
+            const action = byLabel.get(label);
+            if (!action) continue;
+            items.push({action, text: parsePaletteLabel(label).text});
+        }
+        // 菜单会变：已消失的命令从最近表里清掉，别留一条点了没反应的死条目
+        if (items.length !== recent.length) {
+            recent = items.map((item) => String(item.action.label));
+        }
+        if (!items.length) return;
+        groups.unshift({group: '最近使用', icon: 'history', items});
+        const shown = new Set(items.map((item) => String(item.action.label)));
+        for (const group of groups.slice(1)) {
+            group.items = group.items.filter((entry: any) => !shown.has(String(entry.action.label)));
+        }
+        for (let i = groups.length - 1; i >= 1; i--) {
+            if (!groups[i].items.length) groups.splice(i, 1);
+        }
+    }
+
     function render() {
         const query = input.value.trim();
-        const groups = groupActions(options.getActions() || [], query);
+        const actions = options.getActions() || [];
+        const groups = groupActions(actions, query) as Array<{group: string, icon: string, items: Array<{action: any, text: string}>}>;
+        if (!query) prependRecentGroup(groups, actions);
         rows = [];
         list.textContent = '';
         let number = 0;
@@ -91,6 +149,7 @@ export function createPalette(options: any) {
     function run(idx: any) {
         const row = rows[idx];
         if (!row || !row.item || typeof row.item.action !== 'function') return;
+        rememberCommand(String(row.item.label || ''));
         close();
         try {
             row.item.action();
@@ -107,6 +166,7 @@ export function createPalette(options: any) {
         });
         input.value = '';
         index = 0;
+        loadRecent();
         render();
         setTimeout(() => input.focus(), 0);
     }
@@ -167,6 +227,15 @@ export function createPalette(options: any) {
     mask.addEventListener('mousedown', (e: any) => {
         if (e.target === mask) close();
     });
+    // 面板底部的「快捷键…」：命令找不到时最常见的下一步是「它到底绑了什么键 /
+    // 能不能自己绑一个」，直接把人送到键位设置，不必先去菜单里翻。
+    if (footKeys) {
+        footKeys.addEventListener('click', (e: any) => {
+            e.stopPropagation();
+            close();
+            if (typeof options.onOpenKeymap === 'function') options.onOpenKeymap();
+        });
+    }
 
     return {toggle, close, isOpen: () => openState};
 }

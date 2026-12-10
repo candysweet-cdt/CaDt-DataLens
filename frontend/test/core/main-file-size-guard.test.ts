@@ -552,7 +552,7 @@ test('函数形契约的接线不能用 getter 属性（胶水尾巴四组的新
         createDocCreate: ['docs', 'createDoc', 'activateDoc'],
         createRunButtonSync: ['button', 'getSettings', 'getFile', 'syncRunConfigWidget'],
         installEditorZoom: ['editorEl', 'getMode', 'getFile', 'isSvgDoc', 'zoomCsvTable', 'zoomImageBy',
-            'zoomSvgRenderBy', 'getEditorFont', 'setEditorFont'],
+            'zoomSvgRenderBy', 'getEditorFont', 'setEditorFont', 'onZoomSettled'],
     };
     function blockOf(factory) {
         const at = mainCode.indexOf(factory + '({');

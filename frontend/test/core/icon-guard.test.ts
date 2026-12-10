@@ -33,6 +33,7 @@ const EXEMPT_FILES = new Set([
     'core/render/widget.ts',          // AI 可视化引擎（检测/补壳用户 SVG 产物）
     'core/render/layout-render.ts',   // graph 关系图渲染（图表产物，非图标）
     'core/render/wordcloud-render.ts',// 词云渲染（图表产物，非图标）
+    'core/render/model-render.ts',    // 3D 围栏渲染（渲染帧包成静态 SVG 的图表产物，非图标）
     'ai/core/ai-provider-icons.ts', // 供应商品牌图标域
     // 非图标命中（文件级豁免，写明原因）：
     'dev/mock-backend.ts',     // mock 的文件内容/插件图标数据，非 UI 图标

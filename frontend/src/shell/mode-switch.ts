@@ -13,6 +13,12 @@ type ModeSwitchDoc = {
     image?: boolean;
     video?: boolean;
     audio?: boolean;
+    /** 文档视图种类（docx / xlsx / pptx / archive），空串 = 不挂文档视图 */
+    document?: string;
+    /** PDF 视图标记 */
+    pdf?: boolean;
+    /** 3D 模型标记 */
+    model?: boolean;
     binary?: boolean;
     loading?: boolean;
     dirty?: boolean;
@@ -64,8 +70,14 @@ type ModeSwitchDeps = {
     enterImageView: (doc: ModeSwitchDoc) => void;
     enterVideoView: (doc: ModeSwitchDoc) => void;
     enterAudioView: (doc: ModeSwitchDoc) => void;
+    enterDocumentView: (doc: ModeSwitchDoc) => void;
+    enterPdfView: (doc: ModeSwitchDoc) => void;
+    enterModelView: (doc: ModeSwitchDoc) => void;
     hideVideoView: (doc: ModeSwitchDoc) => void;
     hideAudioView: (doc: ModeSwitchDoc) => void;
+    hideDocumentView: (doc: ModeSwitchDoc) => void;
+    hidePdfView: (doc: ModeSwitchDoc) => void;
+    hideModelView: (doc: ModeSwitchDoc) => void;
     enterBinaryView: (doc: ModeSwitchDoc) => void;
     enterTextView: (doc: ModeSwitchDoc) => void;
     enterMarkdownPreview: (doc: ModeSwitchDoc, mode?: 'preview' | 'md-live') => void;
@@ -104,7 +116,7 @@ export type SwitchScrollSnap = {kind: 'ace' | 'el'; top: number; max: number};
 
 // 与文本没有可映射内容坐标的视图（及自带滚动同步的覆盖层）不参与滚动保持
 export function isScrollExcludedMode(mode: string): boolean {
-    return mode === 'image' || mode === 'video' || mode === 'audio' || mode === 'binary' ||
+    return mode === 'image' || mode === 'video' || mode === 'audio' || mode === 'document' || mode === 'pdf' || mode === 'model' || mode === 'binary' ||
         mode === 'render' || mode === 'split' || mode === 'sql' || mode === 'patch' ||
         isPluginViewMode(mode);
 }
@@ -297,14 +309,29 @@ function applySwitchMode(mode: string) {
         if (doc && doc.audio) deps.enterAudioView(doc);
         return;
     }
-    // 离开视频/音频视图：都是覆盖层，不清掉 active 类会把编辑器挡住（同时暂停播放）
+    if (mode === 'document') {
+        if (doc && doc.document) deps.enterDocumentView(doc);
+        return;
+    }
+    if (mode === 'pdf') {
+        if (doc && doc.pdf) deps.enterPdfView(doc);
+        return;
+    }
+    if (mode === 'model') {
+        if (doc && doc.model) deps.enterModelView(doc);
+        return;
+    }
+    // 离开视频/音频/文档/PDF/3D 视图：都是覆盖层，不清掉 active 类会把编辑器挡住（同时暂停播放）
     if (deps.currentMode === 'video' && doc) deps.hideVideoView(doc);
     if (deps.currentMode === 'audio' && doc) deps.hideAudioView(doc);
+    if (deps.currentMode === 'document' && doc) deps.hideDocumentView(doc);
+    if (deps.currentMode === 'pdf' && doc) deps.hidePdfView(doc);
+    if (deps.currentMode === 'model' && doc) deps.hideModelView(doc);
     if (mode === 'binary') {
         if (doc && doc.binary) deps.enterBinaryView(doc);
         return;
     }
-    if (mode === 'text' && (deps.currentMode === 'image' || deps.currentMode === 'binary' || deps.currentMode === 'video' || deps.currentMode === 'audio' || isPluginViewMode(deps.currentMode)) && doc) {
+    if (mode === 'text' && (deps.currentMode === 'image' || deps.currentMode === 'binary' || deps.currentMode === 'video' || deps.currentMode === 'audio' || deps.currentMode === 'document' || deps.currentMode === 'pdf' || deps.currentMode === 'model' || isPluginViewMode(deps.currentMode)) && doc) {
         deps.enterTextView(doc);
         return;
     }

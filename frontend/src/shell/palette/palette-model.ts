@@ -64,6 +64,17 @@ export function parsePaletteLabel(label: unknown): { group: string; text: string
     return {group: '', text: s};
 }
 
+// 词首判定（对齐 Zed SearchEverywhere 的 wordAligned）：位置 0、分隔符之后、
+// 驼峰大写这三点算「词首」。用来给子序列命中分层，并挡掉全散落在单词中间的噪音——
+// 例如查 "main" 不该被 "sMArt step INto" 那种散乱子序列命中。
+function isWordStart(text: string, index: number): boolean {
+    if (index === 0) return true;
+    const prev = text[index - 1];
+    const cur = text[index];
+    if (!/[a-z0-9]/.test(prev)) return true;
+    return cur !== cur.toLowerCase() && prev === prev.toLowerCase();
+}
+
 // 模糊评分：整串命中 > 任意位置命中 > 子序列命中；不命中返回 -1。
 // 用完整 label（含前缀）评分，保证搜「文件」能命中整组、搜「Markdown」能命中项。
 /** @param {unknown} label @param {unknown} query @returns {number} */
@@ -75,10 +86,17 @@ export function fuzzyScore(label: unknown, query: unknown): number {
     if (idx === 0) return 100;
     if (idx > 0) return 60 - Math.min(idx, 40);
     let pi = 0;
+    let aligned = 0;
     for (let i = 0; i < l.length && pi < q.length; i++) {
-        if (l[i] === q[pi]) pi++;
+        if (l[i] === q[pi]) {
+            if (isWordStart(l, i)) aligned++;
+            pi++;
+        }
     }
-    return pi === q.length ? 30 : -1;
+    if (pi !== q.length) return -1;
+    // 一个词首都没踩上 = 纯散乱命中，判为噪音
+    if (!aligned) return -1;
+    return 30 + Math.min(aligned, 5) * 4;
 }
 
 // 按前缀分组 + 查询过滤。组按首次出现顺序（actions 已按菜单分类排好），

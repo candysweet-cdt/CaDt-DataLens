@@ -2,8 +2,8 @@
 // 消息来源：AI 的 notify_send 工具、失败 / 提问 / 审批等需要用户回来处理的事件、版本更新等系统事件。
 // **例行「任务完成」不进这里**（一轮一条会把列表刷成流水账，会话列表的「已完成未查看」角标已表达同一件事），
 // 它只在软件处于后台时走 Windows 系统卡片（见 ai/core/ai-notify-policy.js 的 centerRecord）。
-// 右下角 toast 只是消息的「可选弹出形态」——弹完消失后消息仍在列表里
-// （localStorage 持久化，上限 100 条，超出淘汰最旧）。
+// 右下角 toast 可伴随消息弹出，也可单独显示临时提示。
+// 消息由 localStorage 持久化，上限 100 条，超出淘汰最旧。
 // ctx: {
 //   focusSession(sessionId)        toast 点击跳转到对应 AI 会话（main.js 传懒箭头）
 //   runAction(actionId, item)      带 actionId 的消息被点击时分派动作（如打开更新对话框）
@@ -119,6 +119,7 @@ export function createMessageCenter(ctx: any) {
     // 新增消息：msg = {kind: 'ai'|'success'|'error'|'update'|'info', title, body, sessionId?, actionId?}；
     // actionId 是可持久化的动作标识（点击消息时分派给 ctx.runAction，如 'open-update-dialog'）；
     // opts.toast = true 时右下角弹出提示框（弹完消息仍在列表）。
+    // opts.toastOnly = true 时只弹临时提示。
     function add(msg: any, opts: any) {
         const item = {
             id: 'm' + Date.now() + '-' + (++seq),
@@ -130,6 +131,10 @@ export function createMessageCenter(ctx: any) {
             actionId: String((msg && msg.actionId) || ''),
             read: false,
         };
+        if (opts?.toastOnly) {
+            showToast(item);
+            return item.id;
+        }
         messages.unshift(item);
         if (messages.length > MAX_MESSAGES) messages.length = MAX_MESSAGES;
         persist();

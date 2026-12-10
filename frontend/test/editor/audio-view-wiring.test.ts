@@ -36,7 +36,7 @@ test('文档层：音频标记落到 createDoc 与首屏视图', () => {
     assert.match(g, /audio: !!data\.audio/);
     assert.match(g, /mode: defaultMediaMode\(data\) \|\| 'binary'/, '首屏视图走媒体默认单一来源');
     assert.match(g, /const audioRequested = !!fmt\.audio && doc\.mode === 'audio';/);
-    assert.match(g, /!!fmt\.video \|\| !!fmt\.audio \|\| fmt\.id === 'bytes'/);
+    assert.match(g, /!!fmt\.video \|\| !!fmt\.audio \|\| !!fmt\.document \|\| !!fmt\.pdf \|\| !!fmt\.model \|\| fmt\.id === 'bytes'/);
     assert.match(g, /if \(fmt\.audio\) createAudioView\(doc\);/);
     assert.match(g, /if \(audioRequested\) showAudioView\(doc\);/);
     assert.match(g, /audio: 'view-audio'/, '标签条的视图按钮要有图标（注册表 view-audio 键）');
