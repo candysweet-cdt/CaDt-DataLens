@@ -20,8 +20,8 @@ const MAX_WIDGET_CSS_CHARS = VISUAL_BUDGET.maxCssChars;
 // chart 是 echarts 的兼容别名；显式 kind= 修饰优先于按语言推导的默认形态。
 export const WIDGET_KINDS = new Set(['diagram', 'chart', 'mockup', 'card']);
 const KIND_LABELS: Record<string, any> = {diagram: '图示', chart: '图表', mockup: '示意', card: '卡片'};
-const LANG_LABELS: Record<string, any> = {svg: 'SVG', html: 'HTML', mermaid: 'Mermaid', echarts: 'ECharts', graph: 'Graph', wordcloud: 'WordCloud'};
-const LANG_DEFAULT_KIND: Record<string, any> = {svg: 'diagram', mermaid: 'diagram', echarts: 'chart', graph: 'diagram', wordcloud: 'chart', html: 'card'};
+const LANG_LABELS: Record<string, any> = {svg: 'SVG', html: 'HTML', mermaid: 'Mermaid', echarts: 'ECharts', graph: 'Graph', wordcloud: 'WordCloud', model: '3D'};
+const LANG_DEFAULT_KIND: Record<string, any> = {svg: 'diagram', mermaid: 'diagram', echarts: 'chart', graph: 'diagram', wordcloud: 'chart', model: 'diagram', html: 'card'};
 
 // 语言归一化：chart 是 echarts 的兼容别名；不在集合里返回空串。
 function normalizeWidgetLang(lang: any) {
@@ -362,13 +362,14 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
     if (typeof opts.resolveImages === 'function' && body.shadowRoot) opts.resolveImages(body.shadowRoot);
 }
 
-// ---- 异步渲染引擎（mermaid / echarts / graph / wordcloud） ----
+// ---- 异步渲染引擎（mermaid / echarts / graph / wordcloud / model） ----
 // 引擎模块动态 import：卡片首次挂载该类语言才加载，vendor 脚本随之按需注入，不进 Vite 主包。
 const ASYNC_RENDERERS: Record<string, any> = {
     mermaid: () => import('./mermaid-render.ts').then((m: any) => m.renderMermaidToSvg),
     echarts: () => import('./chart-render.ts').then((m: any) => m.renderEchartsToSvg),
     graph: () => import('./layout-render.ts').then((m: any) => m.renderGraphToSvg),
     wordcloud: () => import('./wordcloud-render.ts').then((m: any) => m.renderWordCloudToSvg),
+    model: () => import('./model-render.ts').then((m: any) => m.renderModelToSvg),
 };
 const asyncCards = new Set<HTMLElement>(); // 已挂载的异步卡片节点，主题切换时逐个重渲染
 const asyncOpts = new Map<HTMLElement, any>();  // node → enhanceWidgets opts（重渲染时复用 openExternal 等）

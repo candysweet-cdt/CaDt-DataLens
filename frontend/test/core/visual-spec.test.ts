@@ -116,7 +116,7 @@ test('VISUAL_RULES.inlineVisual 含 mermaid 速查与 echarts 模板（阶段 3�
     assert.ok(text.includes('sankey-beta'));
     assert.ok(text.includes('## 11. echarts 声明式图表'));
     assert.ok(text.includes('禁止 rich 字段'));
-    assert.ok(text.includes('/ mermaid / echarts；写成其它语言'));
+    assert.ok(text.includes('/ mermaid / echarts / graph / wordcloud / model；写成其它语言'));
 });
 
 test('VISUAL_ROUTING 覆盖画图决策的主出口', () => {

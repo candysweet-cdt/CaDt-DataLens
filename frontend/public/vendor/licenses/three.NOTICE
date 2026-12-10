@@ -1,0 +1,9 @@
+three.js r187（npm three@0.187.0，MIT）构建记录
+
+- 来源：https://registry.npmjs.org/three/-/three-0.187.0.tgz
+- 构建：把包内 build/three.module.js（连同 ./three.core.js）打成单文件压缩 ESM：
+    npx esbuild@0.24.2 three.module.js --bundle --format=esm --minify --outfile=three.module.min.js
+- 产物：three.module.min.js（约 731 KB），放 public/vendor/three/，运行时经 core/render/three-loader.ts
+  懒加载；不持有常驻实例（3D 视图按需渲染，```model 围栏 SSR 出静态图后立即释放上下文）。
+- 只用到核心模块（Scene / PerspectiveCamera / WebGLRenderer / BufferGeometry / Mesh / 灯光）；
+  STL / OBJ 解析为自研（core/model-parse.ts），没有引入 examples/jsm 的 Loader。

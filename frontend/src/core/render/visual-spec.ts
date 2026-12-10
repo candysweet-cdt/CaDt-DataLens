@@ -20,7 +20,7 @@ export const VISUAL_BUDGET = {
 
 // 可视化围栏语言清单（单一来源）：widget.js 的卡片渲染与 AI 工具名的「围栏误用」识别共用。
 // 这些是正文围栏的语言标记，不是可调用工具；模型偶尔会把它们误发成 function_call。
-export const WIDGET_LANGS = new Set(['svg', 'html', 'htm', 'mermaid', 'echarts', 'chart', 'graph', 'wordcloud']);
+export const WIDGET_LANGS = new Set(['svg', 'html', 'htm', 'mermaid', 'echarts', 'chart', 'graph', 'wordcloud', 'model']);
 
 // Shadow DOM 基础样式的别名表：[--color-* 别名, 应用变量, 兜底色]。
 // 主题自定义属性会穿透 shadow 边界继承，映射一份通用命名让模型按惯例写的图也能拿到主题色。
@@ -183,7 +183,7 @@ const INLINE_VISUAL_BASE = [
     '',
     '## 3. 围栏怎么写',
     '',
-    '- 语言标记只认 svg / html（htm 也行）/ mermaid / echarts；写成其它语言就是普通代码块。',
+    '- 语言标记只认 svg / html（htm 也行）/ mermaid / echarts / graph / wordcloud / model；写成其它语言就是普通代码块。',
     '- 一个围栏 = 一张卡片；一条回答最多 3 张，只留最关键的（单条上限 8 张，单块上限 200 KB）。',
     '- 卡片在整轮回答结束后挂载，流式期间显示「正在生成可视化」；不要为此把一张图拆成多段输出。',
     '- 想让它保持代码形态：围栏信息里加 no-widget，如 ```html no-widget。',
@@ -379,11 +379,32 @@ const WORDCLOUD_TEMPLATE = [
     '- 适合主题词、日志关键词、tag 概览；停用词自己先过滤掉再给。',
 ].join('\n');
 
-// 组装：inline-visual 一份文本承载全部图型规范（mermaid 速查 + echarts 模板 + graph + 词云）。
+const MODEL_TEMPLATE = [
+    '## 14. 3D 模型（```model 围栏，ASCII STL / OBJ 文本）',
+    '',
+    '```model',
+    'solid demo',
+    'facet normal 0 0 1',
+    'outer loop',
+    'vertex 0 0 0',
+    'vertex 1 0 0',
+    'vertex 0 1 0',
+    'endloop',
+    'endfacet',
+    'endsolid demo',
+    '```',
+    '',
+    '- 围栏体只能是模型数据：ASCII STL 或 OBJ 文本；不接受 three.js 代码、二进制与外部链接。',
+    '- 只用于小模型示意（≤200 KB、≤10 万三角面）；大型模型不要塞进回答。',
+    '- 产物是一张静态图（可点全屏看大图），没有旋转交互。',
+].join('\n');
+
+// 组装：inline-visual 一份文本承载全部图型规范（mermaid 速查 + echarts 模板 + graph + 词云 + 3D）。
 export const VISUAL_RULES = {
-    inlineVisual: [INLINE_VISUAL_BASE, MERMAID_SHEET, ECHARTS_TEMPLATE, GRAPH_TEMPLATE, WORDCLOUD_TEMPLATE].join('\n\n'),
+    inlineVisual: [INLINE_VISUAL_BASE, MERMAID_SHEET, ECHARTS_TEMPLATE, GRAPH_TEMPLATE, WORDCLOUD_TEMPLATE, MODEL_TEMPLATE].join('\n\n'),
     mermaidSheet: MERMAID_SHEET,
     echartsTemplate: ECHARTS_TEMPLATE,
     graphTemplate: GRAPH_TEMPLATE,
     wordcloudTemplate: WORDCLOUD_TEMPLATE,
+    modelTemplate: MODEL_TEMPLATE,
 };
