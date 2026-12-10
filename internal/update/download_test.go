@@ -165,3 +165,20 @@ func TestDownloadInstallerHTTPError(t *testing.T) {
 		t.Fatal("HTTP 404 应当报错")
 	}
 }
+
+// TestInstallerCommandDoesNotHideWindow 钉死「启动安装程序不要设窗口标志」：
+// HideWindow(SW_HIDE) 会让 NSIS 向导进程起来了却始终不可见（2026-12-10 事故）。
+func TestInstallerCommandDoesNotHideWindow(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "CaDt-DataLens-amd64-installer.exe")
+	cmd := installerCommand(target)
+	if cmd.SysProcAttr != nil {
+		t.Fatalf("启动安装程序不应设置 SysProcAttr（HideWindow=SW_HIDE 会让向导不可见），实际为 %+v", cmd.SysProcAttr)
+	}
+	if cmd.Path != target {
+		t.Fatalf("Path = %q，期望 %q", cmd.Path, target)
+	}
+	if cmd.Dir != dir {
+		t.Fatalf("Dir = %q，期望 %q", cmd.Dir, dir)
+	}
+}
