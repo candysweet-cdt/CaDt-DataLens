@@ -7,6 +7,7 @@
 // 压缩请求的组装（system prompt + 转录）也在本模块，避免两处各写一份提示词。
 import {aiTextOf} from '../core/ai-constants.ts';
 import {addArchivedUsage} from '../session/ai-session-store.ts';
+import {isRealUserTurn} from './ai-context-slim.ts';
 
 // 摘要里保留的尾部条数下限（压缩后至少留这么多条，保证「当前正在做什么」还在上下文里）
 export const COMPACT_KEEP_TAIL = 6;
@@ -28,11 +29,14 @@ export function compactRetainBudget(windowSize?: any, reservedOutputTokens?: any
 
 // cutoff：保留最近 N 条，并**回退到最近的 user 轮边界**——一轮不能从 assistant / tool
 // 中间切开，否则压缩后首条是工具结果，模型看不懂自己在干什么。
+// 「user 轮」按 isRealUserTurn 判（与瘦身同口径）：systemNote 清单催促 / steer 插话 / notice
+// 折叠 / app 自动附图都不是用户发言，拿它们当切点会把尾巴切在任务中途（R5，见
+// docs/unfinished-plans/message-priority.md）。
 export function computeCompactCutoff(messages?: any, keepTail?: any) {
     const list = Array.isArray(messages) ? messages : [];
     const keep = Math.max(1, Number(keepTail) || COMPACT_KEEP_TAIL);
     let cutoff = Math.max(0, list.length - keep);
-    while (cutoff > 0 && list[cutoff] && list[cutoff].role !== 'user') cutoff--;
+    while (cutoff > 0 && list[cutoff] && !isRealUserTurn(list[cutoff])) cutoff--;
     return cutoff;
 }
 
@@ -53,7 +57,7 @@ export function computeCompactCutoffByBudget(messages?: any, budgetTokens?: any,
             break;
         }
     }
-    while (cut > 0 && list[cut] && list[cut].role !== 'user') cut--;
+    while (cut > 0 && list[cut] && !isRealUserTurn(list[cut])) cut--;
     return cut;
 }
 

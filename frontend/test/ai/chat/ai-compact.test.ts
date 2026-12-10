@@ -38,6 +38,24 @@ test('computeCompactCutoff：工具轮中间不会被切开', () => {
     assert.equal(computeCompactCutoff(messages, 3), 3);
 });
 
+test('computeCompactCutoff：瞬态注入不是 user 轮边界（R5）', () => {
+    // 0 user / 1 assistant / 2 清单催促(systemNote) / 3 assistant / 4 插话(steer) / 5 assistant
+    // / 6 notice 折叠 / 7 assistant。后三者都是 role:'user' 但不是用户发言：拿它们当切点，
+    // 压缩后的尾巴会从一条催促或通知开始，模型看不出任务上下文（message-priority.md R5）。
+    const messages = [
+        msg('user'), msg('assistant'),
+        msg('user', {systemNote: true, dedupeKey: 'task_todos_check'}),
+        msg('assistant'),
+        msg('user', {steer: true}),
+        msg('assistant'),
+        msg('user', {notice: true}),
+        msg('assistant'),
+    ];
+    assert.equal(computeCompactCutoff(messages, 2), 0, '落在 notice 上要继续回退到真正的用户发言');
+    assert.equal(computeCompactCutoff(messages, 4), 0, '落在 steer 上也不切');
+    assert.equal(computeCompactCutoffByBudget(messages, 2, () => 1), 0, '预算版同口径');
+});
+
 test('computeCompactCutoff：全是 assistant 时退到 0（宁可全压也不切碎）', () => {
     const messages = [msg('assistant'), msg('assistant'), msg('assistant')];
     assert.equal(computeCompactCutoff(messages, 1), 0);
