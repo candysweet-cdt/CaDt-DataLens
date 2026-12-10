@@ -92,6 +92,35 @@ test('STL / OBJ 解析：ASCII、二进制与三角化', () => {
     }
     const binary = parseStl(buffer);
     assert.equal(binary.length, 9);
+    // 尾部多几字节填充仍按二进制读（旧实现等长判定会误判成 ASCII 后报错）
+    const padded = new ArrayBuffer(84 + 50 + 8);
+    new Uint8Array(padded).set(new Uint8Array(buffer));
+    assert.equal(parseStl(padded).length, 9, '尾部填充不应把二进制 STL 判成 ASCII');
+    // 科学计数法负指数（旧正则整点漏掉）
+    assert.equal(parseAsciiStl('solid s\nfacet normal 0 0 1\nouter loop\nvertex 1.5e-3 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet').length, 9);
+    // 围栏嗅探：OBJ 优先（OBJ 注释里出现 solid / facet 很常见）
+    assert.equal(parseModelText('# solid facet model\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3').length, 9);
+});
+
+test('PDF 页码框与 3D 资源：页码走 setRange/setValue，隐藏即释放 WebGL 上下文', () => {
+    const pdf = src('editor/views/editor-pdf-view.ts');
+    assert.match(pdf, /setRange\(\{min: 1, max: pdfDoc\.numPages\}\)/);
+    assert.match(pdf, /doc\.pdfPageInput\.setValue\(pageNo\)/);
+    assert.doesNotMatch(pdf, /pdfPageInput\.control\.max/, '只改 DOM 属性管不住闭包上下限');
+    assert.match(pdf, /observePdfResize\(doc\)/, '适配宽度要跟着容器宽度重算');
+    assert.match(pdf, /doc\.pdfResizeObserver\.disconnect\(\)/);
+    const model = src('editor/views/editor-model-view.ts');
+    assert.match(model, /function pauseModelInDoc/);
+    assert.match(model, /function resumeModelInDoc/);
+    assert.match(model, /forceContextLoss/);
+    assert.match(model, /webglcontextrestored/);
+    assert.match(model, /ResizeObserver/);
+    assert.match(model, /doc\.modelPositions/, '隐藏期间靠顶点缓存重建');
+    const g = src('editor/editor-groups.ts');
+    assert.match(g, /pauseModelInDoc\(deps\.file\)/);
+    assert.match(g, /resumeModelInDoc\(doc\)/);
+    assert.match(g, /createEditorPdfView\(\{/);
+    assert.match(g, /createEditorModelView\(\{/);
 });
 
 test('围栏：model 语言已注册，渲染走静态图并释放上下文', () => {

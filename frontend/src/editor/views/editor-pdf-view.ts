@@ -92,6 +92,7 @@ export function createEditorPdfView(deps: PdfViewDeps) {
         doc.pdfPageTotal = pageTotal;
         doc.pdfZoomSel = zoom;
         doc.pdfZoomMode = '适配宽度';
+        observePdfResize(doc);
         prev.addEventListener('click', () => goPdfPage(doc, (doc.pdfPage || 1) - 1));
         next.addEventListener('click', () => goPdfPage(doc, (doc.pdfPage || 1) + 1));
         pageInput.control.addEventListener('change', () => goPdfPage(doc, pageInput.value));
@@ -111,12 +112,30 @@ export function createEditorPdfView(deps: PdfViewDeps) {
         if (doc.pdfMeta) doc.pdfMeta.textContent = text;
     }
 
+    // 「适配宽度」要跟着容器宽度走：窗口/面板尺寸变化（含从 0 宽的隐藏态露出）时重画当前页。
+    function observePdfResize(doc: any) {
+        if (doc.pdfResizeObserver || typeof ResizeObserver !== 'function' || !doc.pdfScroll) return;
+        doc.pdfResizeObserver = new ResizeObserver(() => {
+            if (doc.pdfResizeRaf) return;
+            doc.pdfResizeRaf = requestAnimationFrame(() => {
+                doc.pdfResizeRaf = 0;
+                if (!doc.pdfDoc || doc.pdfZoomMode !== '适配宽度') return;
+                renderPdfPage(doc, doc.pdfPage || 1);
+            });
+        });
+        doc.pdfResizeObserver.observe(doc.pdfScroll);
+    }
+
     async function renderPdfPage(doc: any, pageNo: number) {
         if (!doc || !doc.pdfDoc || !doc.pdfCanvas) return;
         const seq = (doc._pdfRenderSeq = (doc._pdfRenderSeq || 0) + 1);
         try {
             const page = await doc.pdfDoc.getPage(pageNo);
             if (seq !== doc._pdfRenderSeq || !doc.pdfCanvas) return;
+            // 先取消上一帧再改画布尺寸：反过来的话在飞的那一帧会画进已重设尺寸的画布。
+            if (doc.pdfRenderTask) {
+                try { doc.pdfRenderTask.cancel(); } catch (e) { /* 忽略原因：取消上一帧渲染是尽力而为，已完成的 renderTask 取消失败不影响新渲染。 */ }
+            }
             const base = page.getViewport({scale: 1});
             const mode = String(doc.pdfZoomMode || '适配宽度');
             const scale = mode === '适配宽度'
@@ -133,16 +152,15 @@ export function createEditorPdfView(deps: PdfViewDeps) {
             const ctx = canvas.getContext('2d');
             if (!ctx) throw new Error('画布不可用');
             ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-            if (doc.pdfRenderTask) {
-                try { doc.pdfRenderTask.cancel(); } catch (e) { /* 忽略原因：取消上一帧渲染是尽力而为，已完成的 renderTask 取消失败不影响新渲染。 */ }
-            }
             doc.pdfRenderTask = page.render({canvasContext: ctx, viewport});
             await doc.pdfRenderTask.promise;
             if (seq !== doc._pdfRenderSeq) return;
             doc.pdfPage = pageNo;
-            doc.pdfPageInput.control.max = String(doc.pdfNumPages || 1);
-            doc.pdfPageInput.control.value = String(pageNo);
-            doc.pdfPageTotal.textContent = '/ ' + (doc.pdfNumPages || 0);
+            if (doc.pdfPageInput) {
+                doc.pdfPageInput.setRange({min: 1, max: doc.pdfNumPages || 1});
+                doc.pdfPageInput.setValue(pageNo);
+            }
+            if (doc.pdfPageTotal) doc.pdfPageTotal.textContent = '/ ' + (doc.pdfNumPages || 0);
             setMeta(doc, Math.round(viewport.width) + ' × ' + Math.round(viewport.height) + ' · ' + Math.round(scale * 100) + '%');
         } catch (err: any) {
             if (seq !== doc._pdfRenderSeq) return;
@@ -175,8 +193,8 @@ export function createEditorPdfView(deps: PdfViewDeps) {
             }
             doc.pdfDoc = pdfDoc;
             doc.pdfNumPages = pdfDoc.numPages;
-            doc.pdfPageInput.control.max = String(pdfDoc.numPages);
-            doc.pdfPageTotal.textContent = '/ ' + pdfDoc.numPages;
+            if (doc.pdfPageInput) doc.pdfPageInput.setRange({min: 1, max: pdfDoc.numPages});
+            if (doc.pdfPageTotal) doc.pdfPageTotal.textContent = '/ ' + pdfDoc.numPages;
             await renderPdfPage(doc, 1);
         } catch (err: any) {
             if (seq !== doc._pdfLoadSeq) return;
@@ -227,6 +245,14 @@ export function createEditorPdfView(deps: PdfViewDeps) {
         doc._pdfRenderSeq = (doc._pdfRenderSeq || 0) + 1;
         if (doc.pdfRenderTask) {
             try { doc.pdfRenderTask.cancel(); } catch (e) { /* 忽略原因：取消已结束的渲染任务会抛错，释放流程继续。 */ }
+        }
+        if (doc.pdfResizeObserver) {
+            try { doc.pdfResizeObserver.disconnect(); } catch (e) { /* 忽略原因：节点已随视图摘除时 disconnect 失败不影响释放流程。 */ }
+            doc.pdfResizeObserver = null;
+        }
+        if (doc.pdfResizeRaf) {
+            cancelAnimationFrame(doc.pdfResizeRaf);
+            doc.pdfResizeRaf = 0;
         }
         if (doc.pdfDoc) {
             try { doc.pdfDoc.destroy(); } catch (e) { /* 忽略原因：destroy 失败（已销毁/worker 已退出）不影响视图节点清理。 */ }

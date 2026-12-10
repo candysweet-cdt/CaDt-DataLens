@@ -6,24 +6,35 @@ export const MAX_MODEL_TRIANGLES = 2_000_000;
 // 围栏是回答里的示意模型，限额比文件视图更紧，防止一份超大 STL 卡住会话。
 export const MAX_FENCE_TRIANGLES = 100_000;
 
+// 浮点字面量：允许符号与科学计数法（含负指数——1.5e-3 这类导出器写法，旧正则会整点漏掉）。
+const FLOAT = '[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?';
+const STL_VERTEX_SOURCE = 'vertex\\s+(' + FLOAT + ')\\s+(' + FLOAT + ')\\s+(' + FLOAT + ')';
+
 export function parseStl(buffer: ArrayBuffer, maxTriangles: number = MAX_MODEL_TRIANGLES): Float32Array {
     const bytes = new Uint8Array(buffer);
-    const view = new DataView(buffer);
-    const binarySizeOk = bytes.length >= 84 && 84 + view.getUint32(80, true) * 50 === bytes.length;
-    if (binarySizeOk) {
+    if (bytes.length >= 84) {
+        const view = new DataView(buffer);
         const count = view.getUint32(80, true);
-        if (count > maxTriangles) throw new Error('模型三角面超过 ' + maxTriangles + '，已拒绝');
-        const out = new Float32Array(count * 9);
-        let offset = 84;
-        for (let i = 0; i < count; i++) {
-            offset += 12; // 法线跳过，交给 three 重算
-            for (let j = 0; j < 9; j++) {
-                out[i * 9 + j] = view.getFloat32(offset, true);
-                offset += 4;
+        const payload = bytes.length - 84;
+        const exact = count > 0 && payload === count * 50;
+        // 尾部多出的填充/换行不算错：声明的面数放得下、且头部不像 ASCII 时仍按二进制读。
+        const slack = count > 0 && payload > count * 50 && payload - count * 50 < 2048;
+        const head = new TextDecoder('utf-8').decode(bytes.subarray(0, Math.min(bytes.length, 1024)));
+        const looksAscii = /\bfacet\b|\bvertex\b/i.test(head) || /^\s*solid\b/i.test(head);
+        if (exact || (slack && !looksAscii)) {
+            if (count > maxTriangles) throw new Error('模型三角面超过 ' + maxTriangles + '，已拒绝');
+            const out = new Float32Array(count * 9);
+            let offset = 84;
+            for (let i = 0; i < count; i++) {
+                offset += 12; // 法线跳过，交给 three 重算
+                for (let j = 0; j < 9; j++) {
+                    out[i * 9 + j] = view.getFloat32(offset, true);
+                    offset += 4;
+                }
+                offset += 2; // 属性字节数
             }
-            offset += 2; // 属性字节数
+            return out;
         }
-        return out;
     }
     const text = new TextDecoder('utf-8').decode(bytes);
     return parseAsciiStl(text, maxTriangles);
@@ -31,10 +42,16 @@ export function parseStl(buffer: ArrayBuffer, maxTriangles: number = MAX_MODEL_T
 
 export function parseAsciiStl(text: string, maxTriangles: number = MAX_MODEL_TRIANGLES): Float32Array {
     const values: number[] = [];
-    const re = /vertex\s+(-?[\d.eE+]+)\s+(-?[\d.eE+]+)\s+(-?[\d.eE+]+)/g;
+    const re = new RegExp(STL_VERTEX_SOURCE, 'g');
     let m: RegExpExecArray | null;
     while ((m = re.exec(text)) !== null) {
-        values.push(Number(m[1]), Number(m[2]), Number(m[3]));
+        const x = Number(m[1]);
+        const y = Number(m[2]);
+        const z = Number(m[3]);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+            throw new Error('STL 顶点数值超出可表示范围：' + m[0]);
+        }
+        values.push(x, y, z);
         if (values.length > maxTriangles * 9) throw new Error('模型三角面超过 ' + maxTriangles + '，已拒绝');
     }
     if (!values.length) throw new Error('没有解析到 STL 三角面');
@@ -75,10 +92,12 @@ export function parseObj(text: string, maxTriangles: number = MAX_MODEL_TRIANGLE
     return new Float32Array(out);
 }
 
-// 围栏按内容嗅探：有 facet / solid 按 ASCII STL，有 v + f 行按 OBJ。
+// 围栏按内容嗅探：OBJ 优先（OBJ 注释里出现 solid / facet 很常见），其次才是 ASCII STL。
 export function parseModelText(text: string, maxTriangles: number = MAX_FENCE_TRIANGLES): Float32Array {
     const body = String(text || '');
-    if (/\bfacet\b|\bsolid\b/i.test(body)) return parseAsciiStl(body, maxTriangles);
-    if (/^\s*v\s/m.test(body) && /^\s*f\s/m.test(body)) return parseObj(body, maxTriangles);
+    const hasObj = /^\s*v\s+\S/m.test(body) && /^\s*f\s+\S/m.test(body);
+    const hasStl = /\bfacet\b/i.test(body) && /\bvertex\b/i.test(body);
+    if (hasObj) return parseObj(body, maxTriangles);
+    if (hasStl) return parseAsciiStl(body, maxTriangles);
     throw new Error('无法识别模型格式（支持 ASCII STL / OBJ 文本）');
 }

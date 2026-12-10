@@ -9,6 +9,12 @@ export interface DocSheet {
     rows: string[][];
 }
 
+// Go 侧写入的段结束标记：整行、不含制表符、且是已知形状（数值会变、措辞不变）。
+// 刻意按形状精确匹配而不是按前缀：单列表里首格以「…（」开头的行是合法数据，
+// 前缀匹配会把它当标记、把后面的行整片丢掉。
+const SHEET_END = /^…（(?:共 \d+ 个工作表，只显示前 \d+ 个|该表超过 \d+ 行 \/ \d+ 列，已截断)）$/;
+const DATE_NOTE = /^（日期 \/ 时间单元格按原始序列号显示）$/;
+
 export function parseSheetSections(text: unknown): DocSheet[] {
     const sheets: DocSheet[] = [];
     let cur: DocSheet | null = null;
@@ -21,7 +27,7 @@ export function parseSheetSections(text: unknown): DocSheet[] {
         }
         if (!cur) continue;
         if (!line.trim()) continue;
-        if (line.startsWith('…（') || line.startsWith('（日期')) {
+        if (!line.includes('\t') && (SHEET_END.test(line) || DATE_NOTE.test(line))) {
             cur = null;
             continue;
         }

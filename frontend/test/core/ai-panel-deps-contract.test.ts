@@ -34,6 +34,9 @@ const COMPOSE_DIR = join(AI_DIR, 'compose');
 // 也有 `createXxx(deps: XxxDeps)`，而它们的调用点几乎都在组合根 main.ts 里。
 // 只扫 ai-panel 时这几十个调用点整片裸奔（键名抄错 = 某个按钮点了没反应，typecheck 也看不见）。
 const MAIN = join(SRC, 'main.ts');
+// 2026-12 扩面：editor/editor-groups.ts 也在构造契约工厂（文档 / PDF / 3D 三个视图域），
+// 调用点是显式对象字面量，必须一起对账——否则那三个工厂的 deps 键整片裸奔。
+const EDITOR_GROUPS = join(SRC, 'editor', 'editor-groups.ts');
 // 实测：主文件 + 组合工厂 + 全域工厂（扫描根扩到 src/ 后）共 194 个受检调用点。
 // 低于 150 说明扫描坏了或调用点被搬到扫描范围外。
 const MIN_CHECKED = 150;
@@ -49,6 +52,7 @@ function callSiteFiles() {
         }
     }
     files.push(MAIN);
+    if (existsSync(EDITOR_GROUPS)) files.push(EDITOR_GROUPS);
     return files;
 }
 

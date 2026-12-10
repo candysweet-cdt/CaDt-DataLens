@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 )
 
 const (
@@ -89,13 +90,15 @@ func extractZipDocument(path string) (*ReadingDocumentText, error) {
 	}
 	defer zr.Close()
 	var total uint64
-	files := make(map[string]*zip.File, len(zr.File))
+	files := make(map[string]*zip.File, 16)
 	for _, file := range zr.File {
 		total += file.UncompressedSize64
 		if total > docExtractMaxTotalBytes {
 			return nil, fmt.Errorf("压缩包解压后体积超过 %d MB，已拒绝", docExtractMaxTotalBytes>>20)
 		}
-		files[file.Name] = file
+		if len(files) < docExtractMaxEntries && isOfficeEntry(file.Name) {
+			files[file.Name] = file
+		}
 	}
 	switch {
 	case files["word/document.xml"] != nil:
@@ -162,6 +165,9 @@ func extractXlsxText(files map[string]*zip.File) (*ReadingDocumentText, error) {
 		return nil, err
 	}
 	out := &ReadingDocumentText{Kind: "xlsx", Title: zipCoreTitle(files)}
+	if len(shared) >= xlsxMaxSharedStrings {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("共享字符串表超过 %d 条，超出部分的单元格显示为空", xlsxMaxSharedStrings))
+	}
 	budget := newTextBudget(docExtractMaxChars)
 	budget.writeLine(fmt.Sprintf("Excel 工作簿（%d 个工作表）", len(sheets)))
 	shown := 0
@@ -173,6 +179,7 @@ func extractXlsxText(files map[string]*zip.File) (*ReadingDocumentText, error) {
 		}
 		target := rels[sheet.RelID]
 		if target == "" {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("工作表 %q 缺少关系条目，已跳过", sheet.Name))
 			continue
 		}
 		target = strings.TrimPrefix(target, "/")
@@ -182,7 +189,12 @@ func extractXlsxText(files map[string]*zip.File) (*ReadingDocumentText, error) {
 		rows, trunc, err := zipParseRows(files, target, func(r io.Reader) ([][]string, bool, error) {
 			return parseXlsxSheet(r, shared)
 		})
-		if err != nil || rows == nil {
+		if err != nil {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("工作表 %q 读取失败（%v），已跳过", sheet.Name, err))
+			continue
+		}
+		if rows == nil {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("工作表 %q 没有数据行", sheet.Name))
 			continue
 		}
 		shown++
@@ -195,7 +207,11 @@ func extractXlsxText(files map[string]*zip.File) (*ReadingDocumentText, error) {
 		budget.writeLine("")
 		budget.writeLine(fmt.Sprintf("## %s（%d 行 × %d 列）", sheet.Name, len(rows), cols))
 		for _, row := range rows {
-			budget.writeLine(strings.Join(row, "\t"))
+			cells := make([]string, len(row))
+			for i, c := range row {
+				cells[i] = sanitizeCell(c)
+			}
+			budget.writeLine(strings.Join(cells, "\t"))
 		}
 		if trunc {
 			out.Truncated = true
@@ -234,6 +250,7 @@ func extractPptxText(files map[string]*zip.File) (*ReadingDocumentText, error) {
 		}
 		target := rels[relID]
 		if target == "" {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("第 %d 页缺少关系条目，已跳过", i+1))
 			continue
 		}
 		target = strings.TrimPrefix(target, "/")
@@ -242,6 +259,7 @@ func extractPptxText(files map[string]*zip.File) (*ReadingDocumentText, error) {
 		}
 		lines, err := zipParse(files, target, parsePptxSlide)
 		if err != nil {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("第 %d 页读取失败（%v），已跳过", i+1, err))
 			continue
 		}
 		budget.writeLine("")
@@ -275,9 +293,13 @@ func listZipEntries(entries []*zip.File) *ReadingDocumentText {
 			budget.writeLine(fmt.Sprintf("[F] %s（%s）", f.Name, humanBytes(int64(f.UncompressedSize64))))
 		}
 	}
-	out.Text, _ = budget.finish()
+	text, budgetTrunc := budget.finish()
+	out.Text = text
+	if budgetTrunc {
+		out.Truncated = true
+	}
 	if out.Truncated {
-		out.Warnings = append(out.Warnings, "条目过多，已截断")
+		out.Warnings = append(out.Warnings, "条目过多或输出超过长度上限，已截断")
 	}
 	return out
 }
@@ -315,7 +337,12 @@ func extractGzipDocument(path string) (*ReadingDocumentText, error) {
 	budget.writeLine("GZIP 压缩文件（单文件，非 tar 包）")
 	budget.writeLine(fmt.Sprintf("[F] %s（解压后 %s）", name, humanBytes(countLimited(br, docExtractMaxFileBytes))))
 	budget.writeLine("提示：需要内容请解压后读取。")
-	out.Text, _ = budget.finish()
+	text, budgetTrunc := budget.finish()
+	out.Text = text
+	if budgetTrunc {
+		out.Truncated = true
+		out.Warnings = append(out.Warnings, "输出超过长度上限，已截断")
+	}
 	return out, nil
 }
 
@@ -334,7 +361,12 @@ func extractBzip2Document(path string) (*ReadingDocumentText, error) {
 	budget := newTextBudget(docExtractMaxChars)
 	budget.writeLine("BZIP2 压缩文件（单文件，非 tar 包）")
 	budget.writeLine("提示：需要内容请解压后读取。")
-	out.Text, _ = budget.finish()
+	text, budgetTrunc := budget.finish()
+	out.Text = text
+	if budgetTrunc {
+		out.Truncated = true
+		out.Warnings = append(out.Warnings, "输出超过长度上限，已截断")
+	}
 	return out, nil
 }
 
@@ -374,10 +406,13 @@ func listTarEntries(r io.Reader, kind string) (*ReadingDocumentText, error) {
 	if count == 0 {
 		return nil, fmt.Errorf("不是有效的 tar 包")
 	}
-	text, _ := budget.finish()
+	text, budgetTrunc := budget.finish()
 	out.Text = fmt.Sprintf("TAR 压缩包（%d 项）\n", count) + text
+	if budgetTrunc {
+		out.Truncated = true
+	}
 	if out.Truncated {
-		out.Warnings = append(out.Warnings, "条目过多，已截断")
+		out.Warnings = append(out.Warnings, "条目过多或输出超过长度上限，已截断")
 	}
 	return out, nil
 }
@@ -397,6 +432,112 @@ func countLimited(r io.Reader, cap int64) int64 {
 
 // ===== 各格式的 XML 解析 =====
 
+// newXMLDecoder 统一处理非 UTF-8 输入：先按 BOM 把 UTF-16 流转成 UTF-8（encoding/xml
+// 读 XML 声明时是按字节读的，直接喂 UTF-16 会解析失败），再装 CharsetReader 兜住
+// Latin-1 这类单字节声明——不装的话 encoding/xml 直接报 unsupported charset，整次提取硬失败。
+func newXMLDecoder(r io.Reader) *xml.Decoder {
+	src, transcoded := decodeBOMReader(r)
+	d := xml.NewDecoder(src)
+	d.CharsetReader = func(label string, input io.Reader) (io.Reader, error) {
+		if transcoded {
+			return input, nil // 声明里的 encoding 已由 BOM 转码处理，继续按 UTF-8 读
+		}
+		return documentCharsetReader(label, input)
+	}
+	return d
+}
+
+func decodeBOMReader(r io.Reader) (io.Reader, bool) {
+	br := bufio.NewReader(r)
+	head, err := br.Peek(2)
+	if err != nil || len(head) < 2 {
+		return br, false
+	}
+	switch {
+	case head[0] == 0xFF && head[1] == 0xFE:
+		return utf16Stream(br, false), true
+	case head[0] == 0xFE && head[1] == 0xFF:
+		return utf16Stream(br, true), true
+	}
+	return br, false
+}
+
+func utf16Stream(br *bufio.Reader, bigEndian bool) io.Reader {
+	raw, err := io.ReadAll(br)
+	if err != nil {
+		return strings.NewReader("")
+	}
+	return strings.NewReader(decodeUTF16(raw, bigEndian))
+}
+
+func documentCharsetReader(label string, input io.Reader) (io.Reader, error) {
+	name := strings.ToLower(strings.TrimSpace(label))
+	switch name {
+	case "", "utf-8", "utf8", "us-ascii", "ascii":
+		return input, nil
+	case "iso-8859-1", "latin1", "latin-1", "windows-1252":
+		raw, err := io.ReadAll(input)
+		if err != nil {
+			return nil, err
+		}
+		var b strings.Builder
+		b.Grow(len(raw))
+		for _, c := range raw {
+			b.WriteRune(rune(c))
+		}
+		return strings.NewReader(b.String()), nil
+	case "utf-16", "utf-16le", "utf-16be":
+		raw, err := io.ReadAll(input)
+		if err != nil {
+			return nil, err
+		}
+		return strings.NewReader(decodeUTF16(raw, strings.HasSuffix(name, "be"))), nil
+	}
+	return nil, fmt.Errorf("不支持的字符集 %q（请另存为 UTF-8 后重试）", label)
+}
+
+func decodeUTF16(raw []byte, bigEndian bool) string {
+	if len(raw) >= 2 {
+		switch {
+		case raw[0] == 0xFE && raw[1] == 0xFF:
+			bigEndian, raw = true, raw[2:]
+		case raw[0] == 0xFF && raw[1] == 0xFE:
+			bigEndian, raw = false, raw[2:]
+		}
+	}
+	units := make([]uint16, 0, len(raw)/2)
+	for i := 0; i+1 < len(raw); i += 2 {
+		if bigEndian {
+			units = append(units, uint16(raw[i])<<8|uint16(raw[i+1]))
+		} else {
+			units = append(units, uint16(raw[i+1])<<8|uint16(raw[i]))
+		}
+	}
+	return string(utf16.Decode(units))
+}
+
+// sanitizeCell 把制表符与换行折成空格：xlsx 的行按 \t 分列、按 \n 分行，
+// 单元格自带这些字符会把整张表的列与行错位（前端 doc-sheets.ts 按同一套协议切分）。
+func sanitizeCell(s string) string {
+	if !strings.ContainsAny(s, "\t\r\n") {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '\t', '\r', '\n':
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+// isOfficeEntry 只收 Office 家族会引用的条目：清单本来就走 zr.File 全量，
+// 全量建 map 会随条目数线性膨胀（64 MB 的 zip 能塞进约百万条目）。
+func isOfficeEntry(name string) bool {
+	return strings.HasPrefix(name, "word/") || strings.HasPrefix(name, "xl/") ||
+		strings.HasPrefix(name, "ppt/") || strings.HasPrefix(name, "docProps/")
+}
+
 type xlsxSheet struct {
 	Name  string
 	RelID string
@@ -404,7 +545,7 @@ type xlsxSheet struct {
 
 // parseXlsxWorkbook 读 <sheets><sheet name r:id>。
 func parseXlsxWorkbook(r io.Reader) ([]xlsxSheet, error) {
-	decoder := xml.NewDecoder(r)
+	decoder := newXMLDecoder(r)
 	var sheets []xlsxSheet
 	for {
 		tok, err := decoder.Token()
@@ -436,7 +577,7 @@ func parseXlsxWorkbook(r io.Reader) ([]xlsxSheet, error) {
 
 // parseXlsxRels 读 Relationship Id → Target（_rels 文件通用）。
 func parseXlsxRels(r io.Reader) (map[string]string, error) {
-	decoder := xml.NewDecoder(r)
+	decoder := newXMLDecoder(r)
 	rels := map[string]string{}
 	for {
 		tok, err := decoder.Token()
@@ -461,7 +602,7 @@ func parseXlsxRels(r io.Reader) (map[string]string, error) {
 
 // parseSharedStrings 读 <si> 的文本（拼接富文本 run，跳过注音 rPh）。
 func parseSharedStrings(r io.Reader) ([]string, error) {
-	decoder := xml.NewDecoder(r)
+	decoder := newXMLDecoder(r)
 	var out []string
 	var cur strings.Builder
 	inSi, inT, inRPh := false, false, 0
@@ -512,7 +653,7 @@ func parseSharedStrings(r io.Reader) ([]string, error) {
 
 // parseXlsxSheet 读 sheetData 单元格；公式取 <v> 缓存值，日期不做序列号换算。
 func parseXlsxSheet(r io.Reader, shared []string) ([][]string, bool, error) {
-	decoder := xml.NewDecoder(r)
+	decoder := newXMLDecoder(r)
 	var rows [][]string
 	var row []string
 	col := 0
@@ -626,7 +767,7 @@ func xlsxColIndex(ref string) int {
 
 // parsePptxSlideOrder 读 <p:sldIdLst> 的 r:id 顺序。
 func parsePptxSlideOrder(r io.Reader) ([]string, error) {
-	decoder := xml.NewDecoder(r)
+	decoder := newXMLDecoder(r)
 	var order []string
 	for {
 		tok, err := decoder.Token()
@@ -651,7 +792,7 @@ func parsePptxSlideOrder(r io.Reader) ([]string, error) {
 
 // parsePptxSlide 按段落聚合 <a:t> 文本。
 func parsePptxSlide(r io.Reader) ([]string, error) {
-	decoder := xml.NewDecoder(r)
+	decoder := newXMLDecoder(r)
 	var lines []string
 	var para strings.Builder
 	inT, inPara := false, false

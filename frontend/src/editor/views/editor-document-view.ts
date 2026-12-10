@@ -4,6 +4,7 @@
 
 import {createMarkdownRenderer} from '../../core/render/markdown.ts';
 import {parseSheetSections} from '../../core/render/doc-sheets.ts';
+import {renderEmptyState} from '../../core/ui/empty-state.ts';
 
 interface DocumentViewDeps {
     backend: any;
@@ -80,8 +81,7 @@ export function createEditorDocumentView(deps: DocumentViewDeps) {
             const tbody = document.createElement('tbody');
             sheet.rows.forEach((row, rowIndex) => {
                 const tr = document.createElement('tr');
-                const cells = rowIndex === 0 ? sheet.rows[0] : row;
-                for (const value of cells) {
+                for (const value of row) {
                     const cell = document.createElement(rowIndex === 0 ? 'th' : 'td');
                     cell.textContent = value == null ? '' : String(value);
                     tr.appendChild(cell);
@@ -114,6 +114,12 @@ export function createEditorDocumentView(deps: DocumentViewDeps) {
         const label = KIND_LABELS[kind] || '文档';
         const note = res && res.truncated ? ' · 已截断' : '';
         setMeta(doc, label + (res && res.title ? ' · ' + res.title : '') + note);
+        if (!text) {
+            // 空文档是正常结果（空 docx / 空压缩包），不该当成提取失败退回二进制视图。
+            body.textContent = '';
+            body.appendChild(renderEmptyState({icon: 'doc', title: '文档为空', hint: '这个文件里没有可提取的文本'}));
+            return;
+        }
         if (kind === 'xlsx') {
             renderTable(doc, parseSheetSections(text));
             return;
@@ -139,7 +145,7 @@ export function createEditorDocumentView(deps: DocumentViewDeps) {
             : Promise.reject(new Error('当前后端不支持文档提取'));
         Promise.resolve(load).then((res: any) => {
             if (seq !== doc._docViewSeq || !doc.docViewBody) return;
-            if (!res || !res.text) throw new Error('文档里没有可提取的文本');
+            if (!res) throw new Error('文档里没有可提取的文本');
             doc.docViewLoaded = true;
             renderResult(doc, res);
         }).catch((err: any) => {

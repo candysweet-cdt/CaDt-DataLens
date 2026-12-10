@@ -130,7 +130,7 @@ func readDocxContent(path string) ([]ReadingDocxBlock, string, string, error) {
 
 // parseDocxDocument 流式解析 document.xml，按 Local 名匹配，忽略命名空间前缀。
 func parseDocxDocument(r io.Reader) ([]ReadingDocxBlock, error) {
-	decoder := xml.NewDecoder(r)
+	decoder := newXMLDecoder(r)
 	st := &docxState{para: docxPara{outline: -1}}
 	for {
 		tok, err := decoder.Token()
@@ -299,7 +299,7 @@ type docxTable struct {
 
 // parseDocxCore 读 docProps/core.xml 的 dc:title / dc:creator。
 func parseDocxCore(r io.Reader) (title, author string) {
-	decoder := xml.NewDecoder(r)
+	decoder := newXMLDecoder(r)
 	current := ""
 	depth := 0
 	for {

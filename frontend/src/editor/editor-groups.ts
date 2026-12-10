@@ -403,9 +403,19 @@ const pauseAudioInDoc = (...a: Parameters<typeof splitPreview.pauseAudioInDoc>) 
 const releaseAudio = (...a: Parameters<typeof splitPreview.releaseAudio>) => splitPreview.releaseAudio(...a);
 
 // ---- 文档视图域（editor-document-view.ts）：docx / xlsx / pptx / 压缩包的只读视图 ----
-const docViewDeps = Object.create(deps);
-Object.defineProperty(docViewDeps, 'updateSearchState', {value: deps.updateSearchState, enumerable: true, writable: true, configurable: true});
-const documentView = createEditorDocumentView(docViewDeps);
+// deps 用显式字面量而不是 Object.create(deps)：deps 契约守卫只认对象字面量实参，
+// 走原型链的话键名抄错在 typecheck（checkJs:false）与守卫里都看不见。
+const documentView = createEditorDocumentView({
+    get backend() { return deps.backend; },
+    get file() { return deps.file; },
+    get currentMode() { return deps.currentMode; },
+    set currentMode(v: string) { deps.currentMode = v; },
+    flash: (msg: string, isError?: boolean) => deps.flash(msg, isError),
+    updateStatus: () => updateStatus(),
+    updateSearchState: () => deps.updateSearchState(),
+    showBanner: (doc: any, error: any) => showBanner(doc, error),
+    switchMode: (mode: string) => deps.switchMode(mode),
+});
 const createDocumentView = (...a: Parameters<typeof documentView.createDocumentView>) => documentView.createDocumentView(...a);
 const showDocumentView = (...a: Parameters<typeof documentView.showDocumentView>) => documentView.showDocumentView(...a);
 const hideDocumentView = (...a: Parameters<typeof documentView.hideDocumentView>) => documentView.hideDocumentView(...a);
@@ -413,9 +423,17 @@ const enterDocumentView = (...a: Parameters<typeof documentView.enterDocumentVie
 const releaseDocument = (...a: Parameters<typeof documentView.releaseDocument>) => documentView.releaseDocument(...a);
 
 // ---- PDF 视图域（editor-pdf-view.ts）：pdf.js 懒加载 + canvas 渲染 ----
-const pdfViewDeps = Object.create(deps);
-Object.defineProperty(pdfViewDeps, 'updateSearchState', {value: deps.updateSearchState, enumerable: true, writable: true, configurable: true});
-const pdfView = createEditorPdfView(pdfViewDeps);
+const pdfView = createEditorPdfView({
+    get backend() { return deps.backend; },
+    get file() { return deps.file; },
+    get currentMode() { return deps.currentMode; },
+    set currentMode(v: string) { deps.currentMode = v; },
+    flash: (msg: string, isError?: boolean) => deps.flash(msg, isError),
+    updateStatus: () => updateStatus(),
+    updateSearchState: () => deps.updateSearchState(),
+    showBanner: (doc: any, error: any) => showBanner(doc, error),
+    switchMode: (mode: string) => deps.switchMode(mode),
+});
 const createPdfView = (...a: Parameters<typeof pdfView.createPdfView>) => pdfView.createPdfView(...a);
 const showPdfView = (...a: Parameters<typeof pdfView.showPdfView>) => pdfView.showPdfView(...a);
 const hidePdfView = (...a: Parameters<typeof pdfView.hidePdfView>) => pdfView.hidePdfView(...a);
@@ -423,14 +441,25 @@ const enterPdfView = (...a: Parameters<typeof pdfView.enterPdfView>) => pdfView.
 const releasePdf = (...a: Parameters<typeof pdfView.releasePdf>) => pdfView.releasePdf(...a);
 
 // ---- 3D 视图域（editor-model-view.ts）：three.js 懒加载 + 自研 STL/OBJ 解析 ----
-const modelViewDeps = Object.create(deps);
-Object.defineProperty(modelViewDeps, 'updateSearchState', {value: deps.updateSearchState, enumerable: true, writable: true, configurable: true});
-const modelView = createEditorModelView(modelViewDeps);
+const modelView = createEditorModelView({
+    get backend() { return deps.backend; },
+    get file() { return deps.file; },
+    get currentMode() { return deps.currentMode; },
+    set currentMode(v: string) { deps.currentMode = v; },
+    flash: (msg: string, isError?: boolean) => deps.flash(msg, isError),
+    updateStatus: () => updateStatus(),
+    updateSearchState: () => deps.updateSearchState(),
+    showBanner: (doc: any, error: any) => showBanner(doc, error),
+    switchMode: (mode: string) => deps.switchMode(mode),
+});
 const createModelView = (...a: Parameters<typeof modelView.createModelView>) => modelView.createModelView(...a);
 const showModelView = (...a: Parameters<typeof modelView.showModelView>) => modelView.showModelView(...a);
 const hideModelView = (...a: Parameters<typeof modelView.hideModelView>) => modelView.hideModelView(...a);
 const enterModelView = (...a: Parameters<typeof modelView.enterModelView>) => modelView.enterModelView(...a);
 const releaseModel = (...a: Parameters<typeof modelView.releaseModel>) => modelView.releaseModel(...a);
+// 切标签时释放/重建 WebGL 上下文：面板只是被隐藏，浏览器对活动上下文有上限。
+const pauseModelInDoc = (...a: Parameters<typeof modelView.pauseModelInDoc>) => modelView.pauseModelInDoc(...a);
+const resumeModelInDoc = (...a: Parameters<typeof modelView.resumeModelInDoc>) => modelView.resumeModelInDoc(...a);
 const applyImageZoom = (...a: Parameters<typeof splitPreview.applyImageZoom>) => splitPreview.applyImageZoom(...a);
 const zoomImageBy = (...a: Parameters<typeof splitPreview.zoomImageBy>) => splitPreview.zoomImageBy(...a);
 const enterSvgRender = (...a: Parameters<typeof splitPreview.enterSvgRender>) => splitPreview.enterSvgRender(...a);
@@ -1952,6 +1981,8 @@ async function activateDoc(doc: any) {
     // 切换标签时先暂停上一个标签的视频/音频：面板只是被隐藏，不会自动停音频
     pauseVideoInDoc(deps.file);
     pauseAudioInDoc(deps.file);
+    // 3D 视图同理：隐藏不等于释放 WebGL 上下文，切回来时再按缓存顶点重建
+    pauseModelInDoc(deps.file);
     let g = groupOfDoc(doc.id);
     if (!g) {
         g = focusedGroup() || createGroup();
@@ -1984,6 +2015,7 @@ async function activateDoc(doc: any) {
     const host = deps.els.tabsHost.querySelector('.egroup[data-gid="' + g.id + '"] .ehost');
     if (host && doc.pane && doc.pane.parentElement !== host) host.appendChild(doc.pane);
     doc.pane.classList.add('active');
+    resumeModelInDoc(doc);
     deps.editor = doc.editor;
     updateDocChrome();
     // 标签条重建只对首次构建的组做激活标签定位（renderEditorLayout），切换标签后

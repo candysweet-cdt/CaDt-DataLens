@@ -38,9 +38,10 @@ export async function renderModelToSvg(code: unknown, themeId: unknown): Promise
     const dist = radius / Math.sin((22.5 * Math.PI) / 180);
     camera.position.set(0, radius * 0.35, dist);
     camera.lookAt(0, 0, 0);
-    const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true, preserveDrawingBuffer: true});
+    let renderer: any = null;
     let dataUrl = '';
     try {
+        renderer = new THREE.WebGLRenderer({antialias: true, alpha: true, preserveDrawingBuffer: true});
         renderer.setPixelRatio(1);
         renderer.setSize(WIDTH, HEIGHT, false);
         renderer.render(scene, camera);
@@ -48,8 +49,10 @@ export async function renderModelToSvg(code: unknown, themeId: unknown): Promise
     } finally {
         try { geometry.dispose(); } catch (e) { /* 忽略原因：几何释放失败不影响围栏渲染结果。 */ }
         try { material.dispose(); } catch (e) { /* 忽略原因：材质释放失败不影响围栏渲染结果。 */ }
-        try { renderer.dispose(); } catch (e) { /* 忽略原因：渲染器释放失败不影响围栏渲染结果。 */ }
-        try { renderer.forceContextLoss(); } catch (e) { /* 忽略原因：无扩展时没有上下文可丢。 */ }
+        if (renderer) {
+            try { renderer.dispose(); } catch (e) { /* 忽略原因：渲染器释放失败不影响围栏渲染结果。 */ }
+            try { renderer.forceContextLoss(); } catch (e) { /* 忽略原因：无扩展时没有上下文可丢。 */ }
+        }
     }
     if (!dataUrl) throw new Error('3D 渲染没有产出图像');
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + WIDTH + '" height="' + HEIGHT +

@@ -66,6 +66,24 @@ test('xlsx 段解析：工作表名与值行', () => {
     // 截断提示行不进入数据
     const cut = parseSheetSections('## S（1 行 × 1 列）\na\n…（该表超过 2000 行 / 100 列，已截断）\nb');
     assert.deepEqual(cut[0].rows, [['a']]);
+    // 单列表里首格以「…（」开头是合法数据：结束标记按已知形状匹配，不按前缀
+    const tricky = parseSheetSections('## S（2 行 × 1 列）\n…（共 3 项）\nb');
+    assert.deepEqual(tricky[0].rows, [['…（共 3 项）'], ['b']]);
+    // 多列数据行即使首格像标记也不终止（行内含制表符）
+    const tabular = parseSheetSections('## S（1 行 × 2 列）\n…（共 3 个工作表，只显示前 2 个）\tb');
+    assert.deepEqual(tabular[0].rows, [['…（共 3 个工作表，只显示前 2 个）', 'b']]);
+});
+
+test('空文档是空状态，不是提取失败', () => {
+    const v = src('editor/views/editor-document-view.ts');
+    assert.match(v, /renderEmptyState\(/);
+    assert.match(v, /if \(!res\) throw/);
+    assert.doesNotMatch(v, /if \(!res \|\| !res\.text\) throw/);
+});
+
+test('视图工厂的 deps 是显式字面量（deps 契约守卫只认字面量实参）', () => {
+    const g = src('editor/editor-groups.ts');
+    assert.match(g, /createEditorDocumentView\(\{/);
 });
 
 test('样式与图标：document-active 盖住 Ace，Office 有专用图标', () => {

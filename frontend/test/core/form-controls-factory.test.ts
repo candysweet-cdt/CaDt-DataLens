@@ -144,6 +144,23 @@ test('源码守卫：select 组件层不得挂描述性 tooltip', () => {
     assert.doesNotMatch(html, /<select[^>]*\b(data-tip|title)=/);
 });
 
+test('createNumber：setRange 改闭包上下限，setValue 静默写入且钳制', () => {
+    const number: any = createNumber({value: 1, min: 1, max: 1, step: 1});
+    let changes = 0;
+    number.control.addEventListener('change', () => { changes += 1; });
+    assert.equal(number.value, 1);
+    // min/max 是闭包常量：只改 control 的 DOM 属性管不住钳制，必须走 setRange
+    number.setRange({min: 1, max: 12});
+    number.setValue(5);
+    assert.equal(number.value, 5);
+    assert.equal(number.control.value, '5');
+    assert.equal(changes, 0, '程序化写入必须静默，不能反过来触发宿主监听');
+    number.setValue(99);
+    assert.equal(number.value, 12, '超出新上限的写入被钳制');
+    number.setValue('x');
+    assert.equal(number.value, 12, '非数字写入保持原值');
+});
+
 test('createInput / createTextarea 带封装 class 且透传常用属性与事件', () => {
     const onChange = () => {};
     const input: any = createInput({

@@ -7,10 +7,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 func buildZipFixture(t *testing.T, name string, files map[string]string) string {
@@ -296,5 +298,113 @@ func TestTextBudgetTruncates(t *testing.T) {
 	}
 	if text != "12345\n67890" {
 		t.Fatalf("text = %q", text)
+	}
+}
+
+func buildZipBytesFixture(t *testing.T, name string, files map[string][]byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for fileName, content := range files {
+		w, err := zw.Create(fileName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func utf16LEBytes(s string) []byte {
+	out := []byte{0xFF, 0xFE}
+	for _, unit := range utf16.Encode([]rune(s)) {
+		out = append(out, byte(unit), byte(unit>>8))
+	}
+	return out
+}
+
+func TestExtractDocumentTextXlsxSkippedSheetWarns(t *testing.T) {
+	path := buildZipFixture(t, "warn.xlsx", map[string]string{
+		"xl/workbook.xml": xlsxWorkbook,
+		// 只给 rId1 关系：rId2（空表）拿不到目标，必须留 warning 而不是静默跳过
+		"xl/_rels/workbook.xml.rels": `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+		"xl/worksheets/sheet1.xml":   xlsxSheet1,
+	})
+	doc := extract(t, path)
+	joined := strings.Join(doc.Warnings, "；")
+	if !strings.Contains(joined, "空表") || !strings.Contains(joined, "已跳过") {
+		t.Fatalf("关系条目缺失的工作表应留 warning：%v", doc.Warnings)
+	}
+}
+
+func TestExtractDocumentTextXlsxSanitizesCells(t *testing.T) {
+	sheet := `<?xml version="1.0"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<sheetData>
+<row r="1"><c r="A1" t="inlineStr"><is><t>a&#9;b</t></is></c><c r="B1" t="inlineStr"><is><t>c&#10;d</t></is></c></row>
+</sheetData></worksheet>`
+	path := buildZipFixture(t, "tabbed.xlsx", map[string]string{
+		"xl/workbook.xml":            `<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="数据" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels": `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+		"xl/worksheets/sheet1.xml":   sheet,
+	})
+	doc := extract(t, path)
+	if !strings.Contains(doc.Text, "## 数据（1 行 × 2 列）") {
+		t.Fatalf("表头应保持 1 行 × 2 列：\n%s", doc.Text)
+	}
+	if !strings.Contains(doc.Text, "a b\tc d") {
+		t.Fatalf("单元格里的制表符/换行应折成空格：\n%s", doc.Text)
+	}
+}
+
+func TestExtractDocumentTextTarBudgetTruncated(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "big.tar")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(f)
+	longName := strings.Repeat("n", 150)
+	for i := 0; i < 1500; i++ { // 1500 项 < 2000 项上限，行长约 170 字符 → 触发字符预算
+		hdr := &tar.Header{Name: fmt.Sprintf("%s-%04d.txt", longName, i), Mode: 0o644, Size: 0}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	doc := extract(t, path)
+	if !doc.Truncated {
+		t.Fatal("输出超过字符预算时应标记 Truncated")
+	}
+	if len(doc.Warnings) == 0 {
+		t.Fatal("预算截断应留 warning")
+	}
+}
+
+func TestExtractDocumentTextXlsxUTF16Workbook(t *testing.T) {
+	workbook := `<?xml version="1.0" encoding="UTF-16"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="数据" sheetId="1" r:id="rId1"/></sheets></workbook>`
+	rels := `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`
+	path := buildZipBytesFixture(t, "utf16.xlsx", map[string][]byte{
+		"xl/workbook.xml":            utf16LEBytes(workbook),
+		"xl/_rels/workbook.xml.rels": []byte(rels),
+		"xl/worksheets/sheet1.xml":   []byte(xlsxSheet1),
+	})
+	doc := extract(t, path)
+	if !strings.Contains(doc.Text, "## 数据") {
+		t.Fatalf("UTF-16 声明的 workbook 应能解析：\n%s", doc.Text)
 	}
 }

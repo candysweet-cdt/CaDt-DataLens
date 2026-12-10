@@ -240,8 +240,8 @@ export function formatNumberValue(v: number, step: number) {
  * @param {object} [o] value/min/max/step/unit/placeholder/disabled/id/title/className/onChange/onInput/attrs
  */
 export function createNumber(o: Record<string, any> = {}) {
-    const min = Number.isFinite(o.min) ? o.min : -Infinity;
-    const max = Number.isFinite(o.max) ? o.max : Infinity;
+    let min = Number.isFinite(o.min) ? o.min : -Infinity;
+    let max = Number.isFinite(o.max) ? o.max : Infinity;
     const step = Number.isFinite(o.step) && o.step > 0 ? o.step : 1;
     const initial = parseFloat(o.value);
     // 构造即钳制：初值越界别等失焦才纠（createNumber({value:100, min:0, max:50}) 应直接是 50）
@@ -332,6 +332,20 @@ export function createNumber(o: Record<string, any> = {}) {
         element,
         control,
         get value() { return current; },
+        // 程序化写入一律静默（不派发 input/change）：宿主回写自己的值时不能反过来触发自己的监听。
+        setValue(v: any) {
+            const next = Number(v);
+            if (!Number.isFinite(next)) return;
+            current = Math.min(max, Math.max(min, next));
+            render();
+        },
+        // min/max 是闭包常量：只改 control 的 DOM 属性管不住钳制与 +/- 按钮的禁用态，必须走这里。
+        setRange(range: {min?: number; max?: number}) {
+            if (range && Number.isFinite(range.min)) min = Number(range.min);
+            if (range && Number.isFinite(range.max)) max = Number(range.max);
+            current = Math.min(max, Math.max(min, current));
+            render();
+        },
     };
 }
 
