@@ -56,7 +56,7 @@ import {createAIInitAgentsMd} from './agent/ai-init-agents-md.ts';
 import {createAISessionPermission} from './session/ai-session-permission.ts';
 import {createApprovalObserve} from './session/ai-approval-observe.ts';
 import {createFileProbe} from './session/ai-file-probe.ts';
-import {createAIBridgeMailbox} from './agent/ai-bridge-mailbox.ts';
+import {createAIBridgeMailbox, sendBridgeMessageFromSession} from './agent/ai-bridge-mailbox.ts';
 import {createAISessionPermissionView} from './session/ai-session-permission-view.ts';
 import {createAISessionPermissionActions} from './session/ai-session-permission-actions.ts';
 import {createAISessionNewData} from './session/ai-session-new-data.ts';
@@ -2517,6 +2517,8 @@ export function createAIPanel(options: AIPanelOptions) {
         appendUserAttachmentCards: (bubble: any, message: any) => appendUserAttachmentCards(bubble, message),
         appendActions: (wrap: any, message: any, index: any, session: any, target: any) => appendActions(wrap, message, index, session, target),
         msgHost: () => msgHost(),
+        // 跨会话来源标签的文案用当前助手名（个性化改名后重渲染即跟着变）
+        assistantName: () => assistantName(),
         // 直传（可能为 null）：模块里靠 typeof 判定，包成箭头会让「无主窗注入」变成运行时炸
         openVirtualDoc,
         settings,
@@ -3084,8 +3086,8 @@ export function createAIPanel(options: AIPanelOptions) {
         if (!externalToolsConfigPending) {
             externalToolsConfigPending = (async () => {
                 try {
-                    if (typeof backend.WebToolsConfigGet === 'function') {
-                        externalToolsConfig = normalizeExternalToolsConfig(await backend.WebToolsConfigGet());
+                    if (typeof backend.ToolsConfigGetV2 === 'function') {
+                        externalToolsConfig = normalizeExternalToolsConfig(await backend.ToolsConfigGetV2());
                         externalToolsConfigLoaded = true;
                     }
                 } catch {
@@ -3141,6 +3143,8 @@ export function createAIPanel(options: AIPanelOptions) {
         confirmAction: askConfirm,
         mcp: mcpMod,
         dialogs: {open: openAIDialog, close: closeAIDialog, button: dialogButton},
+        // OAuth 授权：用系统浏览器打开授权 URL（与页面里其它外链同一出口）
+        openExternalUrl: (url: string) => openExternal(url),
     });
     // 插件 AI 工具（plugin/plugin-tools.js）：注册表与三层授权判定都在纯模块里，
     // 面板只提供两个读口 + 一份授权快照。宿主未注入时降级为「无插件工具」。
@@ -3490,7 +3494,7 @@ export function createAIPanel(options: AIPanelOptions) {
         } catch (e) {
             return '开关未改变：' + ((e as Error)?.message || e);
         }
-        externalToolsConfig = normalizeExternalToolsConfig(await backend.WebToolsConfigGet());
+        externalToolsConfig = normalizeExternalToolsConfig(await backend.ToolsConfigGetV2());
         return enabled
             ? '用户已批准：跨 harness 消息已开启（应用页面 → 外部工具 可随时关闭）。'
             : '用户已批准：跨 harness 消息已关闭。';
@@ -5218,7 +5222,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         showContextMenu,
         currentSession,
         getConfig: () => config,
-        view: {isOpen, renderMessages, saveSettings},
+        view: {isOpen, renderMessages, saveSettings, applyPanelSettings},
         layout: {
             mode: () => mode,
             floatWindow: () => floatWindow,
@@ -5881,14 +5885,16 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         // actor='ai' 不闪 user 提示；'值相同不改'、落盘、刷列表、留痕都在 groupsMod 里
         groups: {resolveGroupName: resolveSessionGroupName, applyGroup: (target: any, value: any) => setSessionGroup(target, value, 'ai')},
         registry: {add: (session: any) => sessionRegistry.add(session), remove: (session: any) => sessionRegistry.remove(session)},
-        turn: {start: (session: any, message: any) => startSessionTurn(session, message),
+        turn: {start: (session: any, message: any, extra: any) => startSessionTurn(session, message, extra),
             stop: (stream: any) => stopGeneration(stream), stream: (id: any) => streamOf(id),
             compactingOf: (id: any) => compactOf(id), canStart: (id: any) => canAutoStartTurn(id).ok,
             isIdle: (target: any) => !streamOf(target && target.id) && !compactRun() && !compactPreparationSessionId(),
             isCompacting: () => !!(compactRun() || compactPreparationSessionId()),
             startCompact: (options: any) => startCompact(options), requestApproval: (...args: Parameters<typeof requestActionApproval>) => requestActionApproval(...args)},
         create: {session: (title: any, sessionOpts: any, baseSession: any) => makeSessionWithRoot(title, sessionOpts, baseSession),
-            openPanel: () => open(true), newSession: () => newSession(), submit: (message: any) => submitText(message)},
+            openPanel: () => open(true), newSession: () => newSession(),
+            // 第三参（extra）由 submitText 并进起轮 options：新建会话的 focus 路径靠它带 crossSession 来源标记
+            submit: (message: any, extra: any) => submitText(message, null, extra)},
         readiness: {focus: () => typeof newSession === 'function' && typeof submitText === 'function',
             background: () => typeof createSessionData === 'function' && typeof startSessionTurn === 'function'},
         // 切会话委派给宿主的 switchSession（草稿 / 订阅 / 焦点都归它）；'bridge' 是来源标记
@@ -6135,7 +6141,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         addAttachment: (...args: Parameters<typeof addAttachment>) => addAttachment(...args),
         // 斜杠命令只发正文（第二参 ev 是键盘事件，命令路径没有）——deps 声明也只收 text。
         sendComposerMessage: (text: any) => composerMod.sendComposerMessage(text),
-        // /worktree：面板直连创建（不依赖模型回合；确认卡 → GitWorktreeAdd → 胶囊）
+        sendBridgeMessage: (participant, content, replyTo) => sendBridgeMessageFromSession({backend, session: currentSession(), pending: sessionsPending(), participant, content, replyTo}),
         createWorktree: (label: any) => worktreeMod.createForSession(currentSession(), label),
     });
     const hideSlash = () => slashMod.hideSlash();
@@ -6612,6 +6618,9 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         const usage = settings.aiShowUsage !== false;
         const widgets = settings.aiInlineWidgets !== false;
         panel.classList.toggle('ai-assistant-card', settings.aiAssistantCard === true);
+        // 过程步骤样式：只切面板级 class（分组容器 .ai-chain 两种样式共用，样式本身全在 CSS 里），
+        // 不触发重绘——重绘会重启正在跑的 spinner 相位。
+        panel.classList.toggle('ai-tool-chain-quote', settings.aiToolChainStyle === 'quote');
         const changed = lastApplied.thinking !== thinking || lastApplied.usage !== usage ||
             lastApplied.widgets !== widgets;
         lastApplied = {font, thinking, usage, widgets};
@@ -7388,7 +7397,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         enabled: () => externalToolsConfig.bridgeMailboxEnabled === true,
         ownedSessionIds: () => sessionList().map((s: any) => s.id),
         take: (ids) => backend.BridgeTake(ids),
-        ack: (id, status) => backend.BridgeAck(id, status),
+        ack: (id, status) => backend.BridgeAck(id, status), autoReply: (sid, participant, id, text) => backend.BridgeOutbound(participant, text, id, sid),
         deliverAgentNotice: noticesMod.deliverAgentNotice,
         sessionById,
         log: (...args) => logFrontend('[bridge] ' + args.map(String).join(' ')),

@@ -183,6 +183,8 @@ export type McpSettingsPorts = {
         close: (...args: any[]) => void;
         button: (...args: any[]) => any;
     };
+    // openExternalUrl：OAuth 授权时打开系统浏览器（可选）。
+    openExternalUrl?: (url: string) => any;
 };
 
 export function createMcpSettingsModule(ports: McpSettingsPorts) {
@@ -198,6 +200,7 @@ export function createMcpSettingsModule(ports: McpSettingsPorts) {
         openAIDialog: dialogs.open,
         closeAIDialog: dialogs.close,
         dialogButton: dialogs.button,
+        openExternalUrl: ports.openExternalUrl,
     });
 }
 

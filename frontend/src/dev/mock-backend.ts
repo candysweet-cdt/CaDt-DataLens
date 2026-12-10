@@ -3766,76 +3766,6 @@ const mockBackend: any = {
             bytes: 2048,
         };
     },
-    // 外部工具（应用页面 → 外部工具）：mock 只在内存里保存来源矩阵，便于浏览器调试页面。
-    // 服务提供商多家后形状与 Go 掩码视图一致：providers[] 每家只报 apiKeySet；
-    // Save 时按 id 合并 Key（payload 里 apiKey 非空才置位，空 = 保持），与 Go 侧同口径。
-    async WebToolsConfigGet() {
-        return window.__mockExternalTools || {
-            providers: [],
-            searchCount: 10,
-            capabilities: {
-                search: {mode: 'builtin'}, fetch: {mode: 'builtin'},
-                ocr: {mode: 'off'}, tts: {mode: 'off'}, asr: {mode: 'off'},
-            },
-            mcpBindings: {search: '', fetch: '', ocr: '', tts: '', asr: ''},
-            bridgeMailboxEnabled: false,
-            defaultBaseUrl: 'https://api.deepseek.com/v1/tools',
-        };
-    },
-    async WebToolsConfigSave(payload: any) {
-        const prev = await this.WebToolsConfigGet();
-        const next = Object.assign({}, prev, payload || {});
-        const prevKeys = new Map((prev.providers || []).map((p: any) => [p.id, p.apiKeySet === true]));
-        next.providers = (Array.isArray(payload && payload.providers) ? payload.providers : (prev.providers || [])).map((p: any) => {
-            const {apiKey, ...rest} = p || {};
-            return Object.assign({}, rest, {apiKeySet: !!apiKey || prevKeys.get(p && p.id) === true});
-        });
-        window.__mockExternalTools = next;
-    },
-    // 增量补丁：与 Go ApplyConfigPatch 同口径（providers 按 id 整条替换、deletedProviderIds
-    // 删除并清掉绑定它的 capabilities.providerId、tombstone 更新不存在条目时拒绝复活、
-    // capabilities/mcpBindings 按键覆盖、searchCount 非空才覆盖；apiKey 非空才置位）。
-    // 差异（dev 可接受）：不做 20 家上限/名称截断/mode 校验，searchCount:0 直存。
-    async WebToolsConfigPatch(patch: any) {
-        const prev = await this.WebToolsConfigGet();
-        const next: any = Object.assign({}, prev, {
-            capabilities: Object.assign({}, prev.capabilities),
-            mcpBindings: Object.assign({}, prev.mcpBindings),
-        });
-        let providers = (prev.providers || []).slice();
-        const deleted = new Set(((patch && patch.deletedProviderIds) || []).map((id: any) => String(id).trim()).filter(Boolean));
-        for (const up of (patch && patch.providers) || []) {
-            if (up && up.id && deleted.has(String(up.id).trim())) {
-                throw new Error('补丁冲突：条目 ' + up.id + ' 同时出现在删除列表与更新列表中');
-            }
-        }
-        if (deleted.size) providers = providers.filter((p: any) => !deleted.has(p.id));
-        for (const up of (patch && patch.providers) || []) {
-            if (!up || !up.id) continue;
-            const {apiKey, tombstone, ...rest} = up;
-            const at = providers.findIndex((p: any) => p.id === up.id);
-            if (at < 0 && tombstone === true) {
-                throw new Error('服务提供商「' + up.id + '」已被删除，请刷新页面后重试（不自动复活）');
-            }
-            const merged = Object.assign({}, rest, {
-                apiKeySet: !!(typeof apiKey === 'string' && apiKey.trim()) || (at >= 0 ? providers[at].apiKeySet === true : false),
-            });
-            if (at >= 0) providers[at] = merged; else providers.push(merged);
-        }
-        next.providers = providers;
-        if (patch && patch.capabilities) Object.assign(next.capabilities, patch.capabilities);
-        if (patch && patch.mcpBindings) Object.assign(next.mcpBindings, patch.mcpBindings);
-        // 删除条目后绑定它的能力清掉 providerId（与 Go NormalizeConfig 同口径）。
-        for (const key of Object.keys(next.capabilities || {})) {
-            const entry = next.capabilities[key];
-            if (entry && entry.mode === 'provider' && entry.providerId && deleted.has(entry.providerId)) {
-                next.capabilities[key] = {mode: 'provider', providerId: ''};
-            }
-        }
-        if (patch && typeof patch.searchCount === 'number') next.searchCount = patch.searchCount;
-        if (patch && typeof patch.bridgeMailboxEnabled === 'boolean') next.bridgeMailboxEnabled = patch.bridgeMailboxEnabled;
-        window.__mockExternalTools = next;
-    },
     // ---- 跨 harness 消息信箱：dev 模式下只在内存里跑通链路（无 watcher、无落盘） ----
     async BridgeTake(ownedSessionIDs: string[]) {
         return window.__mockBridgeInbound || [];
@@ -3848,18 +3778,124 @@ const mockBackend: any = {
         window.__mockBridgeOutbound.push({participant, content, replyTo, fromSession});
     },
     async BridgeSetEnabled(enabled: boolean) {
-        const prev = await this.WebToolsConfigGet();
-        window.__mockExternalTools = Object.assign({}, prev, {bridgeMailboxEnabled: !!enabled});
+        // 开关真源在 tools.json（v2）的 bridgeMailboxEnabled；dev 无落盘，内存镜像即可。
+        window.__mockBridgeEnabled = !!enabled;
     },
-    async WebToolsConfigClearKey(providerID: string) {
-        const prev = await this.WebToolsConfigGet();
-        // 与 Go 侧同口径：找不到条目就报错，免得 dev 冒烟掩盖前端传错 ID。
-        if (!(prev.providers || []).some((p: any) => p.id === providerID)) {
-            throw new Error('服务提供商不存在：' + providerID);
+    async BridgeEnabled() {
+        return window.__mockBridgeEnabled === true;
+    },
+    // OAuth 静默续期：dev 内存态没有真令牌，照 Go 返回结构回一份「无刷新」结果。
+    async ToolsConfigOAuthRefresh(_sourceID: string) {
+        return {sourceId: _sourceID, expiresAt: 0, scope: ''};
+    },
+    // ---- 外部工具配置 v2（tools.json）：P0 只建内存快照，P1 起前端设置页消费 ----
+    async ToolsConfigGetV2() {
+        return window.__mockToolConfigV2 || {
+            config: {
+                version: 2, enabled: true, sources: {}, builtinProviders: {}, searchCount: 10,
+                // 与 Go toolconfig.Default() 一致：搜索 Bing / 抓取自写内置，其余关闭。
+                capabilities: {
+                    search: {mode: 'builtin', builtin: 'bing'},
+                    fetch: {mode: 'builtin', builtin: 'fetcher'},
+                    ocr: {mode: 'off'}, tts: {mode: 'off'}, asr: {mode: 'off'},
+                },
+            },
+            migrated: false,
+            keyStore: false,
+        };
+    },
+    async ToolsConfigMigrate() {
+        const base = await this.ToolsConfigGetV2();
+        const next = Object.assign({}, base, {migrated: true, diags: []});
+        window.__mockToolConfigV2 = next;
+        return next;
+    },
+    async ToolsConfigPatchV2(patchJSON: string) {
+        const base = await this.ToolsConfigGetV2();
+        const patch = JSON.parse(patchJSON || '{}');
+        const cfg: any = Object.assign({}, base.config);
+        cfg.sources = Object.assign({}, cfg.sources, patch.sources || {});
+        for (const id of patch.deletedSourceIds || []) delete cfg.sources[id];
+        cfg.capabilities = Object.assign({}, cfg.capabilities || {}, patch.capabilities || {});
+        cfg.builtinProviders = Object.assign({}, cfg.builtinProviders || {}, patch.builtinProviders || {});
+        // 删除账号：Go ApplyPatch 会清掉 builtinProviders 条目并把绑定它的能力回退 off。
+        for (const id of patch.deletedProviderIds || []) {
+            delete cfg.builtinProviders[id];
+            for (const key of Object.keys(cfg.capabilities || {})) {
+                const b = cfg.capabilities[key];
+                if (b && b.mode === 'builtin' && b.builtin === 'deepseek' && b.providerId === id) cfg.capabilities[key] = {mode: 'off'};
+            }
         }
-        const providers = (prev.providers || []).map((p: any) =>
-            p.id === providerID ? Object.assign({}, p, {apiKeySet: false}) : p);
-        window.__mockExternalTools = Object.assign({}, prev, {providers});
+        if (typeof patch.searchCount === 'number') cfg.searchCount = patch.searchCount;
+        if (typeof patch.enabled === 'boolean') cfg.enabled = patch.enabled;
+        if (typeof patch.bridgeMailboxEnabled === 'boolean') cfg.bridgeMailboxEnabled = patch.bridgeMailboxEnabled;
+        const next = Object.assign({}, base, {config: cfg, migrated: true});
+        window.__mockToolConfigV2 = next;
+        return next;
+    },
+    // v2 Key 写入 / 清除（dev 内存态：只维护「已配置」掩码，不加密真值）。
+    async ToolsConfigSetProviderKey(providerID: string, apiKey: string) {
+        const base = await this.ToolsConfigGetV2();
+        const cfg: any = Object.assign({}, base.config);
+        cfg.builtinProviders = Object.assign({}, cfg.builtinProviders || {});
+        const p = cfg.builtinProviders[providerID];
+        if (!p) throw new Error('内置提供方不存在：' + providerID);
+        if (!String(apiKey || '').trim()) throw new Error('API Key 不能为空');
+        cfg.builtinProviders[providerID] = Object.assign({}, p, {keyRef: 'dpapi:builtin-' + providerID});
+        window.__mockToolConfigV2 = Object.assign({}, base, {config: cfg, migrated: true});
+    },
+    async ToolsConfigClearProviderKey(providerID: string) {
+        const base = await this.ToolsConfigGetV2();
+        const cfg: any = Object.assign({}, base.config);
+        cfg.builtinProviders = Object.assign({}, cfg.builtinProviders || {});
+        const p = cfg.builtinProviders[providerID];
+        if (!p) throw new Error('内置提供方不存在：' + providerID);
+        cfg.builtinProviders[providerID] = Object.assign({}, p, {keyRef: ''});
+        window.__mockToolConfigV2 = Object.assign({}, base, {config: cfg, migrated: true});
+    },
+    async ToolsConfigValidateV2(configJSON: string) {
+        // dev 只看 JSON 合法性：真正的归一化/校验在 Go 侧。
+        JSON.parse(configJSON || '{}');
+    },
+    // v2 远程来源 Bearer 令牌（dev 内存态：只维护 tokenRef 掩码）。
+    async ToolsConfigSetSourceToken(sourceID: string, token: string) {
+        const base = await this.ToolsConfigGetV2();
+        const cfg: any = Object.assign({}, base.config);
+        cfg.sources = Object.assign({}, cfg.sources || {});
+        const src = cfg.sources[sourceID];
+        if (!src) throw new Error('工具来源不存在：' + sourceID);
+        if (String(src.transport || '').toLowerCase() !== 'http') throw new Error('不是远程来源，无需令牌');
+        if (!String(token || '').trim()) throw new Error('令牌不能为空');
+        cfg.sources[sourceID] = Object.assign({}, src, {auth: {kind: 'bearer', tokenRef: 'dpapi:source-' + sourceID}});
+        window.__mockToolConfigV2 = Object.assign({}, base, {config: cfg, migrated: true});
+    },
+    async ToolsConfigClearSourceToken(sourceID: string) {
+        const base = await this.ToolsConfigGetV2();
+        const cfg: any = Object.assign({}, base.config);
+        cfg.sources = Object.assign({}, cfg.sources || {});
+        const src = cfg.sources[sourceID];
+        if (!src) throw new Error('工具来源不存在：' + sourceID);
+        if (src.auth) cfg.sources[sourceID] = Object.assign({}, src, {auth: Object.assign({}, src.auth, {tokenRef: ''})});
+        window.__mockToolConfigV2 = Object.assign({}, base, {config: cfg, migrated: true});
+    },
+    // v2 OAuth（dev：Begin 返回一个本地假授权地址；Finish 直接把来源标成 oauth）。
+    async ToolsConfigOAuthBegin(sourceID: string) {
+        const base = await this.ToolsConfigGetV2();
+        const src = (base.config.sources || {})[sourceID];
+        if (!src) throw new Error('工具来源不存在：' + sourceID);
+        if (String(src.transport || '') !== 'http') throw new Error('不是远程来源，无需 OAuth');
+        return {flowId: 'mock-flow-1', authUrl: 'https://example.com/oauth/authorize?mock=1'};
+    },
+    async ToolsConfigOAuthFinish(sourceID: string, flowID: string) {
+        const base = await this.ToolsConfigGetV2();
+        const cfg: any = Object.assign({}, base.config);
+        cfg.sources = Object.assign({}, cfg.sources || {});
+        const src = cfg.sources[sourceID];
+        if (!src) throw new Error('工具来源不存在：' + sourceID);
+        if (!flowID) throw new Error('缺少流程标识');
+        cfg.sources[sourceID] = Object.assign({}, src, {auth: {kind: 'oauth', tokenRef: 'dpapi:source-' + sourceID}});
+        window.__mockToolConfigV2 = Object.assign({}, base, {config: cfg, migrated: true});
+        return {sourceId: sourceID, expiresAt: 0, scope: '', hasRefresh: false};
     },
     // ---- wipe-guard（工作区破坏防护）：内存态 mock，够 dev 模式冒烟 ----
     async WipeGuardConfigure(settings: any) {
@@ -5194,6 +5230,15 @@ const mockBackend: any = {
     async MCPRestartServer(name: any) { return null; },
     async MCPSetServerEnabled(name: any, enabled: any) { return null; },
     async MCPWriteConfig(cfg: any) { return null; },
+    // P4：Registry 浏览（dev：静态候选，足够冒烟搜索→点选→填字段链路）。
+    async MCPRegistrySearch(query: any, limit: any) {
+        const q = String(query || '').toLowerCase();
+        const all = [
+            {name: 'io.modelcontextprotocol/everything', title: 'everything', description: '全部能力演示（mock）', version: '1.0.0', status: 'active', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-everything'], registryType: 'npm'},
+            {name: 'com.example/remote-demo', title: 'remote-demo', description: '远程服务（mock）', version: '2.0.0', status: 'active', transport: 'http', url: 'https://api.example.com/mcp', registryType: 'remote'},
+        ];
+        return all.filter((c: any) => !q || String(c.name).toLowerCase().includes(q) || String(c.description).toLowerCase().includes(q));
+    },
     async MCPDesktopDoctor() {
         return {ok: false, message: 'dev mock 不检查桌面控制安装状态', items: []};
     },
