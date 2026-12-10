@@ -358,3 +358,63 @@ func TestSaveFileCheckedDeleted(t *testing.T) {
 		t.Fatal("conflict must not recreate the file")
 	}
 }
+
+func TestDocumentKindOf(t *testing.T) {
+	cases := map[string]string{
+		"a.docx": "docx", "a.DOCX": "docx",
+		"a.xlsx": "xlsx", "a.xlsm": "xlsx",
+		"a.pptx": "pptx",
+		"a.zip":  "archive", "a.tar": "archive", "a.tar.gz": "archive", "a.tgz": "archive", "a.bz2": "archive",
+		"a.txt": "", "a.pdf": "", "a.doc": "", "a.xls": "",
+	}
+	for name, want := range cases {
+		if got := documentKindOf(name); got != want {
+			t.Errorf("documentKindOf(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestIsPdfFile(t *testing.T) {
+	if !isPdfFile("a.pdf", []byte("hello")) {
+		t.Error("扩展名 .pdf 应判为 PDF")
+	}
+	if !isPdfFile("a.bin", []byte("%PDF-1.7\n...")) {
+		t.Error("魔数应判为 PDF")
+	}
+	if isPdfFile("a.txt", []byte("hello")) {
+		t.Error("普通文本不应判为 PDF")
+	}
+}
+
+func TestIsModelFile(t *testing.T) {
+	for _, name := range []string{"a.stl", "a.OBJ", "a.gltf", "a.glb"} {
+		if !isModelFile(name) {
+			t.Errorf("%s 应判为 3D 模型", name)
+		}
+	}
+	if isModelFile("a.txt") {
+		t.Error("文本不应判为 3D 模型")
+	}
+}
+
+func TestReadPreviewFileBase64(t *testing.T) {
+	dir := t.TempDir()
+	pdf := filepath.Join(dir, "a.pdf")
+	if err := os.WriteFile(pdf, []byte("%PDF-1.4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := (&Files{}).ReadPreviewFileBase64(pdf)
+	if err != nil || encoded == "" {
+		t.Fatalf("pdf 应可预览读取：%q %v", encoded, err)
+	}
+	txt := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(txt, []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&Files{}).ReadPreviewFileBase64(txt); err == nil {
+		t.Fatal("非白名单类型应拒绝")
+	}
+	if _, err := (&Files{}).ReadPreviewFileBase64(dir); err == nil {
+		t.Fatal("目录应拒绝")
+	}
+}

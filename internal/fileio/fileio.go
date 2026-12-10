@@ -22,24 +22,37 @@ import (
 type Files struct{}
 
 const (
-	largeFileBytes    = 10 << 20
+	// largeFileBytes 只读大文件档：超过即切只读代码模式，不可编辑保存。
+	largeFileBytes = 10 << 20
+	// heavyFileBytes 「中间档」下限：5–10 MB 仍可编辑，但关掉结构树 / 折叠 / 补全
+	// 这类重活（前端按 heavy 标记降能力）。加这一档是因为原来 5 MB 的文件也要
+	// 一路开着结构树解析，卡在没有「能编辑但精简」的中间状态。
+	heavyFileBytes    = 5 << 20
 	maxFileBytes      = 100 << 20
 	imagePreviewLimit = 32 << 20
 )
 
 type FileData struct {
-	Path     string `json:"path"`
-	Name     string `json:"name"`
-	Content  string `json:"content"`
-	Size     int64  `json:"size"`
-	Eol      string `json:"eol"`
-	HasBom   bool   `json:"hasBom"`
-	Large    bool   `json:"large"`
-	Enc      string `json:"enc"`
-	Binary   bool   `json:"binary"`
-	Image    bool   `json:"image,omitempty"`
-	Video    bool   `json:"video,omitempty"`
-	Audio    bool   `json:"audio,omitempty"`
+	Path    string `json:"path"`
+	Name    string `json:"name"`
+	Content string `json:"content"`
+	Size    int64  `json:"size"`
+	Eol     string `json:"eol"`
+	HasBom  bool   `json:"hasBom"`
+	Large   bool   `json:"large"`
+	Heavy   bool   `json:"heavy,omitempty"`
+	Enc     string `json:"enc"`
+	Binary  bool   `json:"binary"`
+	Image   bool   `json:"image,omitempty"`
+	Video   bool   `json:"video,omitempty"`
+	Audio   bool   `json:"audio,omitempty"`
+	// Document 文档视图种类（docx / xlsx / pptx / archive），空串表示不挂文档视图。
+	// 只按扩展名给人看的那一档定档；内容嗅探在 ExtractDocumentText 读取时做。
+	Document string `json:"document,omitempty"`
+	// Pdf PDF 视图标记（渲染走前端 pdf.js，字节经 ReadPreviewFileBase64 取）。
+	Pdf bool `json:"pdf,omitempty"`
+	// Model 3D 模型标记（stl / obj / gltf / glb，渲染走前端 three.js）。
+	Model    bool   `json:"model,omitempty"`
 	IsDir    bool   `json:"isDir"`
 	HexShown int64  `json:"hexShown,omitempty"`
 	Mtime    string `json:"mtime,omitempty"`
@@ -69,6 +82,10 @@ func (f *Files) OpenFile(path string, enc string) (*FileData, error) {
 	imageFile := isImageFile(path, raw)
 	videoFile := isVideoFile(path, raw)
 	audioFile := isAudioFile(path, raw)
+	// PDF 与 3D 模型可能以纯 ASCII 开头（文本 PDF / ASCII STL / OBJ），
+	// 必须在 LooksBinary 之前显式判定，否则会被当成文本打开。
+	pdfFile := isPdfFile(path, raw)
+	modelFile := isModelFile(path)
 	// 三个标记互斥，优先级 视频 > 图片 > 音频：扩展名明确是视频容器时优先视频（HEVC
 	// 品牌位也可能出现在 MP4 里，isImageFile 会把它当 HEIF 静态图）；扩展名明确是音频
 	// 容器时优先音频（.ogg / .weba 等与视频共享魔数家族时按扩展名裁决）。
@@ -84,7 +101,7 @@ func (f *Files) OpenFile(path string, enc string) (*FileData, error) {
 	} else {
 		audioFile = false
 	}
-	if strings.EqualFold(ext, ".bin") || imageFile || videoFile || chardec.LooksBinary(raw) {
+	if strings.EqualFold(ext, ".bin") || imageFile || videoFile || chardec.LooksBinary(raw) || pdfFile || modelFile {
 		shown := len(raw)
 		if shown > imageHexLimit {
 			shown = imageHexLimit
@@ -100,6 +117,9 @@ func (f *Files) OpenFile(path string, enc string) (*FileData, error) {
 			Image:    imageFile,
 			Video:    videoFile,
 			Audio:    audioFile,
+			Document: documentKindOf(path),
+			Pdf:      pdfFile,
+			Model:    modelFile,
 			HexShown: int64(shown),
 			Mtime:    formatFileMtime(info.ModTime()),
 		}, nil
@@ -125,6 +145,7 @@ func (f *Files) OpenFile(path string, enc string) (*FileData, error) {
 		Eol:     eol,
 		HasBom:  hasBom,
 		Large:   info.Size() > largeFileBytes,
+		Heavy:   info.Size() > heavyFileBytes && info.Size() <= largeFileBytes,
 		Mtime:   formatFileMtime(info.ModTime()),
 	}, nil
 }
@@ -231,6 +252,78 @@ func isAudioFile(path string, raw []byte) bool {
 }
 
 const imageHexLimit = 1 << 20
+
+// documentKindOf 按扩展名给出文档视图种类：docx / xlsx / pptx / archive。
+// 只在已判为二进制的分支调用；旧版 Office 二进制格式（.doc/.xls/.ppt）不收——
+// 提取引擎不支持它们，打开后仍走十六进制视图。
+func documentKindOf(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".docx":
+		return "docx"
+	case ".xlsx", ".xlsm":
+		return "xlsx"
+	case ".pptx":
+		return "pptx"
+	case ".zip", ".tar", ".gz", ".tgz", ".bz2":
+		return "archive"
+	}
+	return ""
+}
+
+// isPdfFile pdf 判定：扩展名命中，或前 1 KiB 内出现 %PDF- 头（规范允许头部带偏移）。
+func isPdfFile(path string, raw []byte) bool {
+	if strings.EqualFold(filepath.Ext(path), ".pdf") {
+		return true
+	}
+	sample := raw
+	if len(sample) > 1024 {
+		sample = sample[:1024]
+	}
+	return bytes.Contains(sample, []byte("%PDF-"))
+}
+
+// isModelFile 3D 模型判定：按扩展名（stl / obj / gltf / glb），内容由前端解析器验。
+func isModelFile(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".stl", ".obj", ".gltf", ".glb":
+		return true
+	}
+	return false
+}
+
+// previewBase64Extensions ReadPreviewFileBase64 的白名单（PDF / Office / 3D 模型）。
+var previewBase64Extensions = map[string]bool{
+	".pdf":  true,
+	".docx": true, ".xlsx": true, ".xlsm": true, ".pptx": true,
+	".stl": true, ".obj": true, ".gltf": true, ".glb": true,
+}
+
+// ReadPreviewFileBase64 读取预览文件为裸 base64（PDF / Office / 3D 模型）。
+// 与 ReadImageAsDataURL 分开：白名单与上限不同，且前端渲染器自己组 MIME。
+func (f *Files) ReadPreviewFileBase64(path string) (string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "", fmt.Errorf("没有文件路径")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("不是文件")
+	}
+	if !previewBase64Extensions[strings.ToLower(filepath.Ext(path))] {
+		return "", fmt.Errorf("该类型不支持预览读取")
+	}
+	if info.Size() > imagePreviewLimit {
+		return "", fmt.Errorf("文件超过 %d MB，无法预览", imagePreviewLimit>>20)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(raw), nil
+}
 
 // ===== 图片与视频读取（imageHexDump / ReadImageAsDataURL / imageMimeByExtension / ReadVideoAsDataURL） =====
 func imageHexDump(raw []byte) string {

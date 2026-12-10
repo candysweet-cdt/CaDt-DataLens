@@ -189,3 +189,50 @@ test('search_text：搜单个文件时必须带 {allowFile:true}（丢了就只�
     // 走 resolveScanRoot 的目录校验直接报「path 必须是目录」
     assert.deepEqual(opts, {allowFile: true});
 });
+
+test('read_file：二进制文档走 ExtractDocumentText，窗口作用于提取文本', async () => {
+    const extractCalls: string[] = [];
+    const {handlers} = setup({backend: {
+        ExtractDocumentText: async (path: string) => {
+            extractCalls.push(path);
+            return {kind: 'xlsx', title: '季度数据', text: 'line1\nline2\nline3', truncated: false};
+        },
+    }});
+    const toolMessage: any = {};
+    const text = await handlers.read_file({path: 'book.xlsx', startLine: 2, endLine: 2}, {session: {}, toolMessage});
+    assert.deepEqual(extractCalls, ['/ws/book.xlsx'], '应走提取通道而不是文本读取');
+    assert.match(text, /文档：book\.xlsx/);
+    assert.match(text, /Excel 工作簿/);
+    assert.match(text, /标题：季度数据/);
+    assert.match(text, /2\tline2/, '行窗口必须作用于提取文本');
+    assert.equal(toolMessage.targetPath, '/ws/book.xlsx');
+});
+
+test('read_file：压缩包同样走提取通道；普通文本不碰提取', async () => {
+    const extractCalls: string[] = [];
+    const {handlers} = setup({backend: {
+        ExtractDocumentText: async (path: string) => {
+            extractCalls.push(path);
+            return {kind: 'zip', text: 'ZIP 压缩包（1 项）\n[F] a.txt（10 B）', truncated: false};
+        },
+    }});
+    const zipText = await handlers.read_file({path: 'bundle.zip'}, {session: {}});
+    assert.match(zipText, /ZIP 压缩包/);
+    assert.deepEqual(extractCalls, ['/ws/bundle.zip']);
+
+    const txtText = await handlers.read_file({path: 'a.txt'}, {session: {}});
+    assert.match(txtText, /文件：a\.txt/);
+    assert.equal(extractCalls.length, 1, '文本文件不应调用提取通道');
+});
+
+test('read_file：提取失败给可读错误，不走 hex 视图', async () => {
+    const {handlers} = setup({backend: {
+        ExtractDocumentText: async () => {
+            throw new Error('无法读取压缩包：zip: not a valid zip file');
+        },
+    }});
+    const text = await handlers.read_file({path: 'broken.xlsx'}, {session: {}});
+    assert.match(text, /^【tool:error】/);
+    assert.match(text, /文档文本提取失败/);
+    assert.match(text, /not a valid zip file/);
+});

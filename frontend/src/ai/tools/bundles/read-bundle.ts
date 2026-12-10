@@ -59,15 +59,38 @@ type FindFilesResult = {
     files: Array<{path: string; size?: number}>;
     truncated?: boolean;
 };
+// 二进制文档提取（Go 侧 ExtractDocumentText）：Office 出结构化文本，压缩包出条目清单。
+// 旧后端没有该绑定时方法为 undefined，read_file 退回按文本读。
+type DocumentExtract = {
+    kind?: string;
+    title?: string;
+    text?: string;
+    truncated?: boolean;
+    warnings?: string[];
+};
+const DOC_EXTRACT_EXTS = new Set(['docx', 'xlsx', 'xlsm', 'pptx', 'zip', 'tar', 'gz', 'tgz', 'bz2']);
+
+function docExtractExtOf(path: unknown): string {
+    const base = String(path || '').replace(/\\/g, '/').split('/').pop() || '';
+    const dot = base.lastIndexOf('.');
+    return dot < 0 ? '' : base.slice(dot + 1).toLowerCase();
+}
+
+const DOC_KIND_LABELS: Record<string, string> = {
+    docx: 'Word 文档', xlsx: 'Excel 工作簿', pptx: 'PowerPoint 演示文稿',
+    zip: 'ZIP 压缩包', tar: 'TAR 压缩包', gz: 'GZIP 压缩包', bz2: 'BZIP2 压缩包',
+};
 type ReadBackend = Omit<Backend,
     'ReadDirTree' | 'ReadDir' | 'FindFiles' |
-    'SearchWorkspace' | 'SearchWorkspaceFiltered' | 'SearchWorkspaceAdvanced'> & {
+    'SearchWorkspace' | 'SearchWorkspaceFiltered' | 'SearchWorkspaceAdvanced' |
+    'ExtractDocumentText'> & {
     ReadDirTree: (path: string, depth: number) => Promise<DirTreeListing | null>;
     ReadDir: (path: string, limit: number) => Promise<DirListing | null>;
     FindFiles: (root: string, pattern: string, maxResults: number) => Promise<FindFilesResult | null>;
     SearchWorkspace: (root: string, query: string, caseSensitive: boolean, maxResults: number) => Promise<unknown>;
     SearchWorkspaceFiltered: (root: string, query: string, caseSensitive: boolean, maxResults: number, pattern: string) => Promise<unknown>;
     SearchWorkspaceAdvanced: (root: string, query: string, opts: unknown) => Promise<unknown>;
+    ExtractDocumentText?: (path: string) => Promise<DocumentExtract | null>;
 };
 
 // readTextFile 宿主实现（ai-panel.js）：backend.OpenFile 的 {text, data} 投影；
@@ -158,6 +181,36 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             const resolved = await resolveReadPathWithApproval(ctx, 'read_file', input.path);
             if (!resolved.ok) return toolErrorText('DENY', resolved.message);
             const path = resolved.path;
+            // 二进制文档（Office / 压缩包）走提取通道：不经 OpenFile 的 hex 视图
+            const extractExt = docExtractExtOf(path);
+            if (DOC_EXTRACT_EXTS.has(extractExt) && typeof backend.ExtractDocumentText === 'function') {
+                let docExtract;
+                try {
+                    docExtract = await backend.ExtractDocumentText(path);
+                } catch (err: any) {
+                    const hint = await missingFileHint(err, input.path, path, ctx);
+                    if (hint) return hint;
+                    return toolErrorText('ERROR', '文档文本提取失败：' + ((err && err.message) || err));
+                }
+                if (!docExtract || !docExtract.text) {
+                    return toolErrorText('ERROR', '文档里没有可提取的文本：' + (input.path || path));
+                }
+                if (ctx && ctx.toolMessage) {
+                    ctx.toolMessage.targetPath = path;
+                    ctx.toolMessage.targetLine = 1;
+                }
+                const kindLabel = DOC_KIND_LABELS[String(docExtract.kind || extractExt)] || '文档';
+                const view = readWindowOf(docExtract.text, normalizeReadWindow(input));
+                const notes = [];
+                if (docExtract.title) notes.push('标题：' + docExtract.title);
+                if (docExtract.truncated) notes.push('提取已截断，只含前部分内容');
+                if (Array.isArray(docExtract.warnings)) notes.push(...docExtract.warnings.slice(0, 3));
+                if (view.startLine != null) notes.push('行 ' + view.startLine + '-' + view.endLine + '，共 ' + view.totalLines + ' 行');
+                let head = '文档：' + redactToolText(input.path || path, ctx && ctx.session) +
+                    '（' + kindLabel + (notes.length ? '，' + notes.join('；') : '') + '）\n\n';
+                head += view.text + (view.hint ? '\n' + view.hint : '');
+                return head;
+            }
             let read;
             try {
                 read = await readTextFile(path, null);

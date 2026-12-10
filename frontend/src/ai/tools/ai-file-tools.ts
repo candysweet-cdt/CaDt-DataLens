@@ -234,8 +234,10 @@ export function globMatchPath(pattern?: any, relPath?: any, name?: any) {
 // 而是让模型拿路径 + 明确的读法自己去取。
 const ATTACHMENT_HINTS = [
     {ext: ['pdf'], how: '用 ocr 工具识别其中的文字（扫描件用 rich_layout_recognition），或加载 pdf 技能处理'},
-    {ext: ['docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt'], how: '用 ocr 工具读取，或加载 docx 技能处理'},
-    {ext: ['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar'], how: '先用命令解压到 .cadt/tmp/ 再看里面的文件'},
+    {ext: ['docx', 'xlsx', 'pptx'], how: '用 read_file 读取：应用会提取文字（docx 出标题/段落/表格，xlsx 出值表格，pptx 按页）'},
+    {ext: ['doc', 'xls', 'ppt'], how: '旧版 Office 二进制格式：用 read_file 无法提取，请先在应用里另存为新格式，或加载 docx 技能处理'},
+    {ext: ['zip', 'tar', 'gz', 'tgz', 'bz2'], how: '用 read_file 列条目（不落盘）；需要内容先解压到 .cadt/tmp/ 再读'},
+    {ext: ['xz', '7z', 'rar'], how: '先用命令解压到 .cadt/tmp/ 再看里面的文件'},
     {ext: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'], how: '用 read_image 工具把画面附加到对话'},
     {ext: ['mp4'], how: '用 read_video 工具把视频附加到对话（需 OpenAI 兼容协议）'},
     {ext: ['mp3', 'wav', 'm4a', 'ogg', 'flac'], how: '用 text_to_speech 之外的路径无法直接听，可先用命令转文字再 read_file'},

@@ -338,7 +338,11 @@ test('attachmentPathHint: 始终带上路径与「未读入正文」说明', () 
 
 test('attachmentPathHint: 按扩展名给不同读法', () => {
     assert.match(attachmentPathHint('/a/b.pdf', 'binary'), /ocr/);
-    assert.match(attachmentPathHint('/a/b.docx', 'binary'), /docx 技能/);
+    // 新版 Office 走 read_file 的内置提取；旧版二进制给明确替代路径
+    assert.match(attachmentPathHint('/a/b.docx', 'binary'), /read_file/);
+    assert.match(attachmentPathHint('/a/b.xlsx', 'binary'), /read_file/);
+    assert.match(attachmentPathHint('/a/b.pptx', 'binary'), /read_file/);
+    assert.match(attachmentPathHint('/a/b.doc', 'binary'), /另存为新格式/);
     assert.match(attachmentPathHint('/a/b.zip', 'binary'), /解压/);
     assert.match(attachmentPathHint('/a/b.png', 'binary'), /read_image/);
     assert.match(attachmentPathHint('/a/b.mp4', 'binary'), /read_video/);
