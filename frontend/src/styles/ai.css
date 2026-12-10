@@ -942,6 +942,25 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     cursor: help;
 }
 .ai-model-switch-info:hover { color: var(--text); }
+/* 跨会话来源标签：ai_new_session 从另一个会话发来的消息，气泡上方一行小字 + 看板娘头像。
+   视觉沿用附件 chip 的弱化语言（小字 / 弱化色 / 圆角），只用既有令牌，不新增变量。 */
+.ai-cross-session-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin: 0 2px 4px;
+    color: var(--muted);
+    font-size: var(--fs-11);
+    line-height: 1.4;
+}
+.ai-cross-session-avatar {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    object-fit: cover;
+    border-radius: 50%;
+    background: var(--bg);
+}
 .ai-user-bubble {
     max-width: 100%;
     /* P3b：几何两套统一（原浅色补丁 padding 8px 12px / 深色 7px 10px）；圆角只有 --r-lg 一档
@@ -1366,6 +1385,10 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
    收起时整段不占位，否则空容器会让卡片之间的间距翻倍。 */
 .ai-process.cont > .ai-process-body { margin-top: 0; }
 .ai-process.cont.collapsed { display: none; }
+/* 步骤链：一轮过程里**连续**的工具调用收进同一个容器（ensureBody 分组、placeToolCard 追加都往里挂）。
+   胶囊样式下它只是个透明分组——gap 8px 与 .ai-process-body 一致，视觉与分组前逐像素等价；
+   引用块样式（aiToolChainStyle='quote'）靠 .ai-tool-chain-quote 把它画成一条竖线。 */
+.ai-chain { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 
 .ai-md {
     font-size: var(--ai-chat-font);
@@ -1480,10 +1503,10 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 }
 .ai-code-copy:hover { color: var(--text); background: var(--hover); }
 .ai-code-copy:active { color: var(--text); background: var(--border); }
-/* 表格复制钮：包层留白放按钮（不压表头），默认隐藏、悬停整张表或键盘聚焦时显形 */
+/* 表格复制钮：绝对定位悬浮在表头右上角，不占文档流（包层不留白）；
+   默认隐藏、悬停整张表或键盘聚焦时显形，底色与表头同色故压住文字也不突兀 */
 .ai-table-wrap {
     position: relative;
-    padding-top: 20px;
 }
 .ai-table-wrap:first-child { margin-top: 0; }
 .ai-table-wrap:last-child { margin-bottom: 0; }
@@ -1499,7 +1522,8 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
     padding: 0;
     border: 0;
     border-radius: var(--r-xs);
-    background: transparent;
+    /* 悬浮在表头上：底色与表头（--panel2）同色，遮住下面半行文字也不露底 */
+    background: var(--panel2);
     color: var(--muted);
     cursor: pointer;
     opacity: 0;
@@ -3744,6 +3768,31 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+/* ===== 过程步骤：引用块样式（设置项 aiToolChainStyle = 'quote'） =====
+   竖线由 .ai-chain 画，行本身去掉胶囊壳：一行一步，点击行展开的详情缩进挂在行下。
+   审批 / Env / 子代理 / 生成卡不带 .chain-row，保持卡片外观（交互与缩略图需要壳）。 */
+.ai-tool-chain-quote .ai-chain {
+    gap: 1px;
+    padding-left: 10px;
+    border-left: 2px solid var(--ai-card-line);
+}
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row {
+    border: 0;
+    border-radius: 0;
+    background: none;
+    overflow: visible;
+}
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row .ai-tool-head { padding: 3px 6px; border-radius: var(--r-xs); }
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row .ai-tool-head:hover { background: var(--hover); color: var(--text); }
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row .ai-tool-body {
+    margin: 2px 0 6px 14px;
+    border: 1px solid var(--ai-card-line);
+    border-radius: var(--r-sm);
+}
+/* 失败行不铺整块红底（竖线里太吵）：红字 + 保持行内节奏即可 */
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row.error { background: none; }
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row.error .ai-tool-verb,
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row.error .ai-tool-state { color: var(--red); }
 .ai-cmd-line { display: flex; gap: 6px; align-items: flex-start; }
 .ai-cmd-line.clamped { max-height: 46px; overflow: hidden; }
 .ai-cmd-line.clamped .ai-cmd-text { -webkit-mask-image: linear-gradient(to bottom, currentColor 55%, transparent); mask-image: linear-gradient(to bottom, currentColor 55%, transparent); }
@@ -4715,7 +4764,9 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     align-items: center;
     justify-content: center;
     padding: 14px;
-    background: rgba(0, 0, 0, .38);
+    /* 与 #dialog-mask / .modal-mask 同一口径：跟随主题的 --mask（深色 = 黑 50%，浅色 = 蓝黑 28%）。
+       此前固定 rgba(0,0,0,.38)，浅色主题下比别的遮罩重一档。 */
+    background: var(--mask);
 }
 .ai-dialog.hidden { display: none; }
 /* 从设置窗打开记忆 / 技能管理时临时挂到 body：盖在设置窗之上，设置窗保持打开 */

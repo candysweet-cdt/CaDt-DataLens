@@ -8,6 +8,7 @@
 // 支线标签页借用同一套渲染时不会误伤面板当前会话。
 import {iconSvg} from '../../core/icons.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
+import {AI_PERSONA_NAME_DEFAULTS} from '../core/ai-persona.ts';
 // 用户超长消息折叠：判定与 UI 在 chat/ai-user-fold.ts（B48），不再经宿主端口转手。
 import {AI_USER_FOLD_PX, attachUserFold, isLongUserMessage} from './ai-user-fold.ts';
 import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
@@ -28,6 +29,8 @@ type ChatMessage = {
     attachments?: unknown;
     ts?: number | string | null;
     slimNote?: Record<string, unknown> | null;
+    /** 跨会话来源（ai_new_session 从别的会话发来的用户消息）：有它就画来源标签。 */
+    crossSession?: {fromSessionId?: string; fromSessionTitle?: string} | null;
 } & Record<string, unknown>;
 type ChatSession = {
     id?: string;
@@ -46,6 +49,8 @@ type AIMessageRenderDeps = {
     appendActions: (wrap: HTMLElement, message: ChatMessage, index: number, session: ChatSession, target: HTMLElement) => void;
     msgHost: () => HTMLElement;
     openVirtualDoc: OpenVirtualDoc | null;
+    /** 助手展示名（个性化改名后跟着变）；缺省回落默认名「甜澄」。 */
+    assistantName?: () => string;
     settings: {aiShowEveryTurnMeta?: boolean} & Record<string, unknown>;
 };
 
@@ -106,6 +111,36 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
         info.dataset.tip = tipLines.join('\n');
         row.append(text, info);
         wrap.appendChild(row);
+    }
+
+    // 跨会话来源标签（ai_new_session 从另一个会话发来的用户消息）：气泡上方一行小字 +
+    // 看板娘头像，让用户一眼分清「这条是我自己打的」还是「这是 AI 从别处转过来的」。
+    // 头像与流式状态条同源（/brand/mascot.png）；文案用**当前**助手名，改名后重渲染即跟着变。
+    /**
+     * 消息外层节点
+     * 消息
+     */
+    function renderCrossSessionLabel(wrap: HTMLElement, message: ChatMessage): void {
+        const source = message.crossSession;
+        if (!source || typeof source !== 'object') return;
+        const label = document.createElement('div');
+        label.className = 'ai-cross-session-label';
+        const avatar = document.createElement('img');
+        avatar.className = 'ai-cross-session-avatar';
+        avatar.src = '/brand/mascot.png';
+        avatar.alt = '';
+        avatar.draggable = false;
+        const text = document.createElement('span');
+        const name = (typeof deps.assistantName === 'function' ? deps.assistantName() : '') || AI_PERSONA_NAME_DEFAULTS.zh;
+        text.textContent = '由' + name + '从另一个会话发送';
+        label.append(avatar, text);
+        // 来源会话标题只进悬浮提示：气泡上方那行保持一句话，不占版面。
+        const title = aiTextOf(source.fromSessionTitle).trim();
+        if (title) {
+            label.dataset.tip = '来源会话：' + title;
+            label.dataset.tipDelay = '300';
+        }
+        wrap.appendChild(label);
     }
 
     // 回复头「AI 模型 时间」信息行的稀疏显示判定（默认关）：只在**轮次开头**（上一条
@@ -258,6 +293,8 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
                     pendingFold = {bubble, text, foldKey};
                 }
             }
+            // 来源标签在气泡**上方**：必须先挂（appendChild 顺序即视觉顺序），挂完再挂气泡。
+            renderCrossSessionLabel(wrap, message);
             wrap.appendChild(bubble);
             // 时间和操作仿 dsh：平时隐藏，hover 用户消息时显示在胶囊下方。
             // 时间由 appendActions 统一画进 .ai-msg-actions（.ai-msg-time），这里不再单独放 meta。

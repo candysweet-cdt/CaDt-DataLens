@@ -98,6 +98,7 @@ function setup(over: any = {}) {
         appendActions: (wrap, message, index, session, target) => calls.actions.push(index),
         msgHost: () => dom.host,
         openVirtualDoc: (name, content, options) => calls.virtual.push([name, options.readOnlyFixed, options.viewKind]),
+        assistantName: typeof over.assistantName === 'function' ? over.assistantName : undefined,
         settings: {aiShowEveryTurnMeta: over.everyTurnMeta === true},
     };
     // 假 deps 不满足 src 的 deps 契约（桩函数签名刻意宽松）；渲染器按 any 视图使用，
@@ -258,4 +259,37 @@ test('parent 缺省时挂到消息区宿主', () => {
     const {dom, mod} = setup();
     const wrap = mod.renderMessage({role: 'assistant', content: 'hi'}, 0, SESSION, null, {});
     assert.equal(dom.host.children.includes(wrap), true);
+});
+
+// ---------- 跨会话来源标签（ai_new_session 从别的会话发来的消息） ----------
+
+test('跨会话消息：气泡上方画来源标签，文案用当前助手名', () => {
+    const {dom, mod} = setup({assistantName: () => '小澄'});
+    const wrap = mod.renderMessage({
+        role: 'user', content: '继续', crossSession: {fromSessionId: 'src', fromSessionTitle: '重构对话流'},
+    }, 0, SESSION, dom.host, {});
+    const label = wrap.find(byClass('ai-cross-session-label'));
+    assert.ok(label, '有 crossSession 就要有来源标签');
+    assert.equal(label.children[1].textContent, '由小澄从另一个会话发送', '改名后文案跟着变');
+    assert.equal(label.dataset.tip, '来源会话：重构对话流', '来源标题只进悬浮提示');
+    // 位置：标签必须在气泡之前（appendChild 顺序即视觉顺序）
+    const idxLabel = wrap.children.indexOf(label);
+    const idxBubble = wrap.children.indexOf(wrap.find(byClass('ai-user-bubble')));
+    assert.ok(idxLabel >= 0 && idxBubble > idxLabel, '标签要挂在气泡上方');
+});
+
+test('跨会话消息：没注入助手名时回落默认名「甜澄」', () => {
+    const {dom, mod} = setup();
+    const wrap = mod.renderMessage({role: 'user', content: '继续', crossSession: {fromSessionId: 'src'}}, 0, SESSION, dom.host, {});
+    assert.equal(wrap.find(byClass('ai-cross-session-label')).children[1].textContent, '由甜澄从另一个会话发送');
+});
+
+test('普通用户消息 / 助手消息：不画来源标签', () => {
+    const plain = setup();
+    const wrap = plain.mod.renderMessage({role: 'user', content: '我自己打的'}, 0, SESSION, plain.dom.host, {});
+    assert.equal(wrap.find(byClass('ai-cross-session-label')), null);
+
+    const assistant = setup();
+    const reply = assistant.mod.renderMessage({role: 'assistant', content: '收到'}, 1, SESSION, assistant.dom.host, {});
+    assert.equal(reply.find(byClass('ai-cross-session-label')), null);
 });

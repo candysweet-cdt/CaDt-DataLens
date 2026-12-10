@@ -127,7 +127,8 @@ export type SessionActionsPorts = {
     };
     /** 起轮 / 停流 / 压缩：查询「忙不忙」与「能不能起」都走这里，口径必须与宿主一致。 */
     turn: {
-        start: (session: any, message: string) => Promise<any>;
+        /** extra.crossSession：跨会话来源标记，透传到起轮 options（后台新建会话那条路径用）。 */
+        start: (session: any, message: string, extra?: any) => Promise<any>;
         stop: (stream: any) => void;
         stream: (sessionId: string) => any;
         /** 该会话是否正在压缩上下文（不是全局压缩）。 */
@@ -145,8 +146,9 @@ export type SessionActionsPorts = {
         session: (title: any, opts: any, baseSession: any) => any;
         openPanel: () => void;
         newSession: () => void;
-        /** 走输入区发消息，返回是否真的发出（busy / no_profile 等返回 false）。 */
-        submit: (message: string) => Promise<boolean>;
+        /** 走输入区发消息，返回是否真的发出（busy / no_profile 等返回 false）。
+         *  extra.crossSession：跨会话来源标记，透传到起轮 options（渲染层据此画来源标签）。 */
+        submit: (message: string, extra?: {crossSession?: any}) => Promise<boolean>;
     };
     /** 两条支路各自的「宿主函数是否就绪」（原实现的 typeof 探测，语义等同）。 */
     readiness: {
@@ -384,10 +386,10 @@ export function createSessionActionsDomain(ports: SessionActionsPorts): SessionA
         modelLabel: (account: any, entry: any) => ports.models.label(account, entry),
         openPanel: () => ports.create.openPanel(),
         newSession: () => ports.create.newSession(),
-        sendFromComposer: (message: string) => ports.create.submit(message),
+        sendFromComposer: (message: string, extra: any) => ports.create.submit(message, extra),
         createSession: (title: any, opts: any, baseSession: any) => ports.create.session(title, opts, baseSession),
         registerSession: (session: any) => ports.registry.add(session),
-        startTurn: (session: any, message: string) => ports.turn.start(session, message),
+        startTurn: (session: any, message: string, extra: any) => ports.turn.start(session, message, extra),
         focusReady: () => ports.readiness.focus(),
         backgroundReady: () => ports.readiness.background(),
     });

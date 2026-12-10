@@ -245,3 +245,34 @@ test('focus：什么都没变时不白落盘', async () => {
     await mod.createSession({focus: true, callerSessionId: 'caller'});
     assert.equal(env.calls.includes('persist'), false, 'title/scope/model/group 都没变，不落盘');
 });
+
+// ---------- 跨会话来源标记（渲染层据此在气泡上方画标签） ----------
+
+test('focus：消息来自另一个会话 → 传 crossSession（发送方 id + 标题）', async () => {
+    const env = seed(makeEnv(), [{id: 'caller', title: '调用方', scope: 'edit', workspace: 'D:/ws'}], 'caller');
+    const extra: any[] = [];
+    env.deps.sendFromComposer = async (message, opts) => { extra.push(opts); return true; };
+    const mod = createAISessionCreateCommand(env.deps);
+    await mod.createSession({focus: true, callerSessionId: 'caller', message: '继续'});
+    assert.deepEqual(extra, [{crossSession: {fromSessionId: 'caller', fromSessionTitle: '调用方'}}]);
+});
+
+test('focus：复用调用方自己的空会话 → 不带 crossSession（不是「另一个会话」）', async () => {
+    // newSession 复用 caller 这条空会话，消息其实落在原会话里，标成「从别处发来」是错的
+    const env = seed(makeEnv(), [{id: 'caller', title: '空会话', scope: 'edit', messages: []}], 'caller');
+    const extra: any[] = [];
+    env.deps.sendFromComposer = async (message, opts) => { extra.push(opts); return true; };
+    env.deps.newSession = () => { env.calls.push('newSession'); }; // 什么都不建，currentSession 仍是 caller
+    const mod = createAISessionCreateCommand(env.deps);
+    await mod.createSession({focus: true, callerSessionId: 'caller', message: '你好'});
+    assert.deepEqual(extra, [undefined]);
+});
+
+test('后台：起轮时带 crossSession（新会话 ← 调用方会话）', async () => {
+    const env = seed(makeEnv(), [{id: 'caller', title: '调用方', scope: 'edit', workspace: 'D:/ws'}], 'other');
+    const extra: any[] = [];
+    env.deps.startTurn = async (s, message, opts) => { extra.push(opts); return {ok: true}; };
+    const mod = createAISessionCreateCommand(env.deps);
+    await mod.createSession({callerSessionId: 'caller', message: '后台干活'});
+    assert.deepEqual(extra, [{crossSession: {fromSessionId: 'caller', fromSessionTitle: '调用方'}}]);
+});

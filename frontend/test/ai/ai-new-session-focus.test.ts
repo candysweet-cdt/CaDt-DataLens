@@ -43,10 +43,14 @@ test('focus 支路：抢占面板三件套 + 如实带出 sent', () => {
     const focusBranch = commands.slice(commands.indexOf('if (focus) {'), commands.indexOf('// 后台路径'));
     assert.match(focusBranch, /deps\.openPanel\(\);/);
     assert.match(focusBranch, /deps\.newSession\(\);/);
-    assert.match(focusBranch, /deps\.sendFromComposer\(message\)/);
+    // 第二参是跨会话来源标记（渲染层据此在气泡上方画「由 X 从另一个会话发送」）
+    assert.match(focusBranch, /deps\.sendFromComposer\(message, cross \? \{crossSession: cross\} : undefined\)/);
     // 抢占路径也如实带出发送结果（sent），不能误报「已发送」
-    assert.match(focusBranch, /const sent = message \? !!\(await deps\.sendFromComposer\(message\)\) : null;/);
+    assert.match(focusBranch,
+        /const sent = message\s*\?\s*!!\(await deps\.sendFromComposer\(message, cross \? \{crossSession: cross\} : undefined\)\)\s*:\s*null;/);
     assert.match(focusBranch, /id: session\.id, title: session\.title, sent,/);
+    // 来源标记与目标会话同一个时不给（复用调用方自己的空会话 = 自己发给自己）
+    assert.match(commands, /function crossSourceOf\(target: SessionLike, baseSession: SessionLike \| null\)[\s\S]{0,400}String\(target\.id \|\| ''\) === fromId\) return null;/);
 });
 
 test('后台支路：不碰抢占三件套，经统一入口建会话 + 注册表 + 起轮', () => {
@@ -59,7 +63,7 @@ test('后台支路：不碰抢占三件套，经统一入口建会话 + 注册�
     // 加进列表走会话注册表（P：sessions.push 收口到 createSessionRegistry.add）
     assert.match(bg, /deps\.registerSession\(session\);/);
     assert.match(bg, /deps\.persist\(\);/);
-    assert.match(bg, /deps\.startTurn\(session, message\)/);
+    assert.match(bg, /deps\.startTurn\(session, message, cross \? \{crossSession: cross\} : undefined\)/);
 });
 
 test('后台继承调用方会话：省略 scope/model 走继承，callerSessionId 命中优先', () => {

@@ -22,6 +22,12 @@ type SessionLike = any;
 /** 模型引用 {account, entry}（与 spawn_agent 同款）。 */
 type ModelRef = {account: any; entry: any};
 
+/**
+ * 跨会话来源标记：这条用户消息不是本会话里手输的，而是 ai_new_session 从另一个会话发过来的。
+ * 随消息落 JSONL（重开应用仍能还原标签），但不进 buildApiMessages（模型看不到）。
+ */
+export type AICrossSessionSource = {fromSessionId: string; fromSessionTitle: string};
+
 /** 严格度：数值越大越严（与 ai-subagents 的 SCOPE_STRICTNESS 同口径）。
  *  导出供「编排执行会话」复用——两张表必须同源，各自抄一份迟早漂移。 */
 export const SCOPE_RANK: Record<string, number> = {full: 0, auto: 1, edit: 2, read: 3};
@@ -61,8 +67,9 @@ export type AISessionCreateDeps = {
     openPanel: () => void;
     /** 新建或复用当前空会话。 */
     newSession: () => void;
-    /** 走 UI 输入区发消息，返回是否真的发出（busy / no_profile 等会返回 false）。 */
-    sendFromComposer: (message: string) => Promise<boolean>;
+    /** 走 UI 输入区发消息，返回是否真的发出（busy / no_profile 等会返回 false）。
+     *  extra.crossSession：来源标记（消息来自别的会话时给），透传到起轮的 options。 */
+    sendFromComposer: (message: string, extra?: {crossSession?: AICrossSessionSource}) => Promise<boolean>;
 
     // ---- 后台路径 ----
     /** 建会话数据并补根（第三参是调用方会话，决定新会话落在哪个仓库）。 */
@@ -70,7 +77,7 @@ export type AISessionCreateDeps = {
     /** 登记进会话表（sessionRegistry.add 的窄口）。 */
     registerSession: (session: SessionLike) => void;
     /** 起一轮（会话级内核；有起轮结果时返回体带 turn）。 */
-    startTurn: (session: SessionLike, message: string) => Promise<any>;
+    startTurn: (session: SessionLike, message: string, extra?: {crossSession?: AICrossSessionSource}) => Promise<any>;
 
     // ---- 后端能力探测 ----
     /** 即「newSession / submitText 是否可用」；缺任一就报「会话桥不可用」。 */
@@ -86,6 +93,15 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
         return ref && ref.account && ref.entry
             ? {model: ref.entry.model || '', label: deps.modelLabel(ref.account, ref.entry)}
             : null;
+    }
+
+    // 来源标记：目标会话与调用方会话是同一个时不给——focus 路径会**复用**调用方的空会话，
+    // 那种情况消息其实就落在原会话里，标成「从另一个会话发送」是错的（自己发给自己）。
+    function crossSourceOf(target: SessionLike, baseSession: SessionLike | null): AICrossSessionSource | null {
+        const fromId = String((baseSession && baseSession.id) || '');
+        if (!fromId) return null;
+        if (target && String(target.id || '') === fromId) return null;
+        return {fromSessionId: fromId, fromSessionTitle: String((baseSession && baseSession.title) || '')};
     }
 
     async function createSessionCommand(opts?: any) {
@@ -161,7 +177,11 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
             }
             // submitText 发送失败会返回 false（busy / sessions_pending / no_profile 等，
             // 内部已 flash 错误）：如实带出 sent，避免 note 误报「已发送」。
-            const sent = message ? !!(await deps.sendFromComposer(message)) : null;
+            // crossSession：消息不是本会话手输的，渲染层据此在气泡上方标来源（baseSession 是发送方）。
+            const cross = crossSourceOf(session, baseSession);
+            const sent = message
+                ? !!(await deps.sendFromComposer(message, cross ? {crossSession: cross} : undefined))
+                : null;
             return session ? {
                 id: session.id, title: session.title, sent,
                 scope: deps.scopeOf(session),
@@ -183,7 +203,11 @@ export function createAISessionCreateCommand(deps: AISessionCreateDeps) {
         deps.persist();
         deps.ui.renderSessionList();
         let turn: any = null;
-        if (message) turn = await deps.startTurn(session, message);
+        if (message) {
+            // 后台路径恒是「新会话 + 调用方会话」两个不同对象，来源标记直接带上。
+            const cross = crossSourceOf(session, baseSession);
+            turn = await deps.startTurn(session, message, cross ? {crossSession: cross} : undefined);
+        }
         return {
             id: session.id,
             title: session.title,
