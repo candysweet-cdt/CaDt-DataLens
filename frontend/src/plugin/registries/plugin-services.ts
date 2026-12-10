@@ -180,6 +180,16 @@ export function servicesOfPlugin(pluginId: any) {
     return getPluginServices().filter((r: any) => r.pluginId === pluginId);
 }
 
+// 内置语音只在选择离线来源时使用这条可选服务。
+const offlineVoicePluginId = 'offline-voice-input';
+const offlineVoiceServiceId = 'speech';
+export const offlineVoiceEngine = {
+    available: () => servicesOfPlugin(offlineVoicePluginId).some(service => service.shortId === offlineVoiceServiceId),
+    start: () => startService(offlineVoicePluginId, offlineVoiceServiceId),
+    status: () => serviceStatus(offlineVoicePluginId, offlineVoiceServiceId) as Promise<{state: string; pid: number} | null>,
+    logs: () => serviceLogs(offlineVoicePluginId, offlineVoiceServiceId) as Promise<string[]>,
+};
+
 // 路径归一（归因用）：正斜杠 + 小写 + 去尾斜杠。
 function servicePathKey(path: any) {
     return String(path || '').replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');

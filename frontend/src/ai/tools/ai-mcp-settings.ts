@@ -222,13 +222,21 @@ export function createAIMcpSettings(ctx: AIMcpSettingsDeps) {
 
     function renderList() {
         if (!el.list) return;
+        // 页内重绘保滚动：列表在应用页面标签页的 .apppage-scroll 里整段替换时，内容高度
+        // 瞬间塌陷会把 scrollTop 钳到 0（MCP 状态事件高频触发本函数，表现为「过一会置顶」）。
+        // 先记下位置、替换完写回；不在标签页里（停靠区）时 scroller 为 null 跳过。
+        const scroller = el.list.closest('.apppage-scroll') as HTMLElement | null;
+        const prevTop = scroller ? scroller.scrollTop : 0;
+        const restoreTop = () => { if (scroller) scroller.scrollTop = prevTop; };
         if (!config) {
             el.list.innerHTML = '';
+            restoreTop();
             return;
         }
         const names = Object.keys(config.mcpServers).filter((name: any) => name !== DESKTOP_MCP_SERVER);
         if (!names.length) {
             el.list.innerHTML = '<div class="fmt-hint hint-indent">尚未配置服务器。npx / uvx 型命令首次启动可能需要下载依赖，稍慢属正常。</div>';
+            restoreTop();
             return;
         }
         const st = getMcpState();
@@ -270,6 +278,7 @@ export function createAIMcpSettings(ctx: AIMcpSettingsDeps) {
         }
         el.list.innerHTML = '';
         el.list.appendChild(frag);
+        restoreTop();
     }
 
     // ---- 服务器编辑器：独立弹层（仿「添加生图模型」的居中弹窗） ----

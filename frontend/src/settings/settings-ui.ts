@@ -26,6 +26,7 @@ import {renderEditorShortcutsTable} from '../core/editor-keybindings.ts';
 import {SCROLL_STYLES} from '../core/scroll-styles.ts';
 import {keymap} from '../core/keymap.ts';
 import {mergeSettingsInto, stripPerWindowLayout} from './runtime/settings-sync.ts';
+import {createVoiceInputSettings} from './panes/voice-input-settings.ts';
 
 // ===== 契约类型（与 main.js 组合根的实际接线一一对应；探针见 docs/finished-plans/frontend-typescript.md）=====
 
@@ -405,6 +406,7 @@ function syncAboutBannerByTime() {
 }
 
 function applySettings() {
+    voiceInput.refresh();
     // 便签字体档位非法值收敛（档位表见 bridge/memo-model.js 的 MEMO_FONT_TIERS）
     if (!['default', 'large', 'mono'].includes(deps.settings.value.memoFont)) deps.settings.value.memoFont = 'default';
     // 阅读列宽：auto = min(容器宽度, 1320px)（默认），0 = 不限宽跟随，其余是固定像素
@@ -684,6 +686,7 @@ function selectSettingsPane(pane: string) {
         // 外部工具同理已迁（应用页面 → 外部工具），AI 子页不再有它
     }
     // 插件工具页的授权列表来自运行时插件注册表，切进来时随 AI 设置一起刷新一次
+    if (pane === 'ai') void voiceInput.refreshTools();
     if (pane === 'ai' || pane === 'models' || pane === 'gen-models' || pane === 'orchestration' || pane === 'persona' || pane === 'context' || pane === 'preferences' || pane === 'plugin-tools') {
         if (!deps.ai.panel) deps.ai.init();
         if (deps.ai.panel && typeof deps.ai.panel.refreshSettings === 'function') {
@@ -703,12 +706,13 @@ function openSettings(pane: string = 'general', preset?: string) {
     dlgMod.openDialogEl( (elsDialogs.settings) as (HTMLElement));
     searchMod.resetSettingsSearch();
     selectSettingsPane(pane);
-    // 插件市场搜索预设（端侧分类器状态行的「下载语义模型」跳转带 onnx 关键词进来）
+    // 插件入口带搜索词跳转时，把安装列表滚进视口。
     if (pane === 'plugins' && preset) {
         const search =  (document.getElementById('plugin-market-search')) as (HTMLInputElement | null);
         if (search) {
             search.value = preset;
             search.dispatchEvent(new Event('input', {bubbles: true}));
+            requestAnimationFrame(() => search.scrollIntoView({block: 'start'}));
         }
     }
     // 左栏逐项图标：按 data-icon 用 iconSvg 填充（唯一图标来源，只填一次）
@@ -763,6 +767,24 @@ const dlgMod = createSettingsDialogs(dlgDeps);
 // 必须包一层箭头：iconSvg 是 UiShellService 的方法（内部读 this.host），
 // 直接传方法引用会丢 this，调用时抛「Cannot read properties of undefined」。
 const selMod = createSettingsSelect();
+const voiceInput = createVoiceInputSettings({
+    read: () => deps.settings.value.voiceInput,
+    write: (prefs) => { deps.settings.value.voiceInput = prefs; persistSettingsLight(); },
+    listMcpTools: () => deps.backend.MCPRecordingTools(),
+    openMarket: () => openSettings('plugins', 'offline-voice-input'),
+    refreshSelect: selMod.enhanceSelect,
+});
+
+function configureVoiceSource(source: Parameters<typeof voiceInput.selectSource>[0]) {
+    voiceInput.selectSource(source);
+    if (source === 'offline') {
+        openSettings('plugins', 'offline-voice-input');
+        return;
+    }
+    deps.host.openAppPageTab?.('external-tools');
+    const anchorId = source === 'mcp' ? 'ai-opt-mcp-add' : 'extcap-provider';
+    requestAnimationFrame(() => document.getElementById(anchorId)?.scrollIntoView({block: 'center'}));
+}
 
 const searchDeps = Object.create(deps);
 searchDeps.selectSettingsPane = selectSettingsPane;
@@ -915,7 +937,7 @@ if (elsDialogs.settings) {
 
     return {
         ...dlgMod, ...selMod, ...searchMod,
-        setKeyStyle,
+        setKeyStyle, configureVoiceSource,
         actRel, activityLog, applyCodeStyle, applyIntegration, applyReadOnlyToDoc, applyRemoteSettings, applySettings, countWords, currentCodeStyle, currentTheme, cursorPositionForDoc, elsDialogs, elsSettings, getFormatSettings, installReadOnlyGuards, openSettings, openSettingsAtRow, persistSettingsLight, reconcileThemes, refreshThemes, rtFullscreen, scheduleWordCount, selectSettingsPane, setCodeStyle, setIconTheme, setSyncedOpenMode, setTheme, syncIntegrationStatus, syncedOpenMode, toggleAlwaysOnTop, toggleCodeWrap, toggleFullscreen, updateLockButton, updateWordCount,
     };
 }

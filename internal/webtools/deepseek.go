@@ -87,7 +87,7 @@ type providerASRResponse struct {
 
 // ===== 搜索与抓取 =====
 // ProviderSearch 调 DeepSeek 网页搜索，返回与内置搜索一致的 results 结构。
-func ProviderSearch(cfg Config, query string, maxResults int) (map[string]interface{}, error) {
+func ProviderSearch(p Provider, query string, maxResults int) (map[string]interface{}, error) {
 	started := time.Now()
 	q := strings.TrimSpace(query)
 	if q == "" {
@@ -109,7 +109,7 @@ func ProviderSearch(cfg Config, query string, maxResults int) (map[string]interf
 	var resp struct {
 		Results []providerSearchItem `json:"results"`
 	}
-	if err := providerPostJSON(cfg, "search", map[string]interface{}{"query": q, "count": n}, &resp); err != nil {
+	if err := providerPostJSON(p, "search", map[string]interface{}{"query": q, "count": n}, &resp); err != nil {
 		return nil, err
 	}
 	results := make([]map[string]string, 0, len(resp.Results))
@@ -145,7 +145,7 @@ func ProviderSearch(cfg Config, query string, maxResults int) (map[string]interf
 }
 
 // ProviderFetch 调 DeepSeek 网页抓取，Markdown 正文映射到 web_fetch 既有结构。
-func ProviderFetch(cfg Config, rawURL string, maxChars int) (map[string]interface{}, error) {
+func ProviderFetch(p Provider, rawURL string, maxChars int) (map[string]interface{}, error) {
 	started := time.Now()
 	limit := maxChars
 	if limit <= 0 {
@@ -162,7 +162,7 @@ func ProviderFetch(cfg Config, rawURL string, maxChars int) (map[string]interfac
 		Title   string `json:"title"`
 		Content string `json:"content"`
 	}
-	if err := providerPostJSON(cfg, "fetch", map[string]interface{}{"url": target}, &resp); err != nil {
+	if err := providerPostJSON(p, "fetch", map[string]interface{}{"url": target}, &resp); err != nil {
 		return nil, err
 	}
 	text := strings.ReplaceAll(resp.Content, "\r\n", "\n")
@@ -188,7 +188,7 @@ func ProviderFetch(cfg Config, rawURL string, maxChars int) (map[string]interfac
 
 // ===== OCR / TTS / ASR 能力 =====
 // ProviderOCR 上传文件做 OCR / 文件解析，按页返回文本。
-func ProviderOCR(cfg Config, path, purpose string) (map[string]interface{}, error) {
+func ProviderOCR(p Provider, path, purpose string) (map[string]interface{}, error) {
 	started := time.Now()
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -216,7 +216,7 @@ func ProviderOCR(cfg Config, path, purpose string) (map[string]interface{}, erro
 		return nil, err
 	}
 	var resp providerOCRResponse
-	if err := providerMultipartPost(cfg, "ocr", "file", filepath.Base(path), raw, map[string]string{"purpose": purpose}, &resp); err != nil {
+	if err := providerMultipartPost(p, "ocr", "file", filepath.Base(path), raw, map[string]string{"purpose": purpose}, &resp); err != nil {
 		return nil, err
 	}
 	pages := make([]map[string]interface{}, 0, len(resp.Pages))
@@ -244,7 +244,7 @@ func ProviderOCR(cfg Config, path, purpose string) (map[string]interface{}, erro
 
 // ProviderTTS 调 DeepSeek 语音合成，音频流边读边写临时文件，完成后原子改名到
 // <workspace>/.cadt/gen/tts/。
-func ProviderTTS(cfg Config, workspace, text, voice string) (map[string]interface{}, error) {
+func ProviderTTS(p Provider, workspace, text, voice string) (map[string]interface{}, error) {
 	started := time.Now()
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -272,7 +272,7 @@ func ProviderTTS(cfg Config, workspace, text, voice string) (map[string]interfac
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	endpoint, err := providerEndpoint(cfg, "tts")
+	endpoint, err := providerEndpoint(p, "tts")
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +290,7 @@ func ProviderTTS(cfg Config, workspace, text, voice string) (map[string]interfac
 	if err != nil {
 		return nil, fmt.Errorf("请求创建失败：%w", err)
 	}
-	providerSetHeaders(req, cfg)
+	providerSetHeaders(req, p)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := providerClient().Do(req)
 	if err != nil {
@@ -351,7 +351,7 @@ func ProviderTTS(cfg Config, workspace, text, voice string) (map[string]interfac
 }
 
 // ProviderASR 上传音频做语音识别。音频应为 16 位 PCM WAV 或 Ogg Opus。
-func ProviderASR(cfg Config, name string, audio []byte) (map[string]interface{}, error) {
+func ProviderASR(p Provider, name string, audio []byte) (map[string]interface{}, error) {
 	started := time.Now()
 	if len(audio) == 0 {
 		return nil, errors.New("音频为空")
@@ -364,7 +364,7 @@ func ProviderASR(cfg Config, name string, audio []byte) (map[string]interface{},
 		name = "audio.wav"
 	}
 	var resp providerASRResponse
-	if err := providerMultipartPost(cfg, "asr", "file", name, audio, nil, &resp); err != nil {
+	if err := providerMultipartPost(p, "asr", "file", name, audio, nil, &resp); err != nil {
 		return nil, err
 	}
 	return map[string]interface{}{
@@ -375,6 +375,26 @@ func ProviderASR(cfg Config, name string, audio []byte) (map[string]interface{},
 		"bytes":      len(audio),
 		"elapsedMs":  time.Since(started).Milliseconds(),
 	}, nil
+}
+
+func transcribeProviderRecording(cfg Config, baseURL, wavBase64 string) (map[string]interface{}, error) {
+	provider, err := RequireProvider(cfg, "asr")
+	if err != nil {
+		return nil, err
+	}
+	endpoint, err := providerEndpoint(provider, "asr")
+	if err != nil {
+		return nil, err
+	}
+	expected, err := providerEndpoint(Provider{BaseURL: baseURL}, "asr")
+	if err != nil || strings.TrimSpace(baseURL) == "" || endpoint != expected {
+		return nil, errors.New("服务商地址已改变，请重新录音")
+	}
+	audio, err := AudioBytesForASR("", wavBase64)
+	if err != nil {
+		return nil, err
+	}
+	return ProviderASR(provider, "voice-input.wav", audio)
 }
 
 // ===== 音频输入处理 =====
@@ -449,8 +469,8 @@ func audioMimeByExt(ext string) string {
 }
 
 // ===== HTTP 请求辅助 =====
-func providerEndpoint(cfg Config, op string) (string, error) {
-	base := strings.TrimSpace(cfg.BaseURL)
+func providerEndpoint(p Provider, op string) (string, error) {
+	base := strings.TrimSpace(p.BaseURL)
 	if base == "" {
 		base = DefaultProviderBaseURL
 	}
@@ -483,14 +503,14 @@ func providerClient() *http.Client {
 	}
 }
 
-func providerSetHeaders(req *http.Request, cfg Config) {
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.APIKey))
+func providerSetHeaders(req *http.Request, p Provider) {
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(p.APIKey))
 	req.Header.Set("User-Agent", webUserAgent)
 	req.Header.Set("Accept", "application/json")
 }
 
-func providerPostJSON(cfg Config, op string, payload interface{}, out interface{}) error {
-	endpoint, err := providerEndpoint(cfg, op)
+func providerPostJSON(p Provider, op string, payload interface{}, out interface{}) error {
+	endpoint, err := providerEndpoint(p, op)
 	if err != nil {
 		return err
 	}
@@ -502,7 +522,7 @@ func providerPostJSON(cfg Config, op string, payload interface{}, out interface{
 	if err != nil {
 		return fmt.Errorf("请求创建失败：%w", err)
 	}
-	providerSetHeaders(req, cfg)
+	providerSetHeaders(req, p)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := providerClient().Do(req)
 	if err != nil {
@@ -525,8 +545,8 @@ func providerPostJSON(cfg Config, op string, payload interface{}, out interface{
 	return nil
 }
 
-func providerMultipartPost(cfg Config, op, fileField, filename string, fileData []byte, fields map[string]string, out interface{}) error {
-	endpoint, err := providerEndpoint(cfg, op)
+func providerMultipartPost(p Provider, op, fileField, filename string, fileData []byte, fields map[string]string, out interface{}) error {
+	endpoint, err := providerEndpoint(p, op)
 	if err != nil {
 		return err
 	}
@@ -551,9 +571,14 @@ func providerMultipartPost(cfg Config, op, fileField, filename string, fileData 
 	if err != nil {
 		return fmt.Errorf("请求创建失败：%w", err)
 	}
-	providerSetHeaders(req, cfg)
+	providerSetHeaders(req, p)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
-	resp, err := providerClient().Do(req)
+	client := providerClient()
+	if op == "asr" {
+		// 307/308 会重发整段录音。只把音频交给原请求地址。
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("%s请求失败：%w", providerCapabilityLabels[op], err)
 	}

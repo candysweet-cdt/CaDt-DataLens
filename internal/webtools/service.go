@@ -4,6 +4,8 @@ package webtools
 //
 // 方法名与迁移前根壳（原 webtools_app.go + webtools_config.go）逐字一致，前端零改动。
 // 全部是「读默认配置 → 校验来源 → 转发引擎」的薄编排；来源路由本身在前端。
+// 服务提供商多家后，每次调用先按能力解析出绑定的那一家（RequireProvider 返回），
+// 再把该家交给引擎——引擎只认单家 Provider，不感知配置全貌。
 
 // Service 是联网工具与外部工具配置的绑定承载类型。
 type Service struct{}
@@ -29,10 +31,11 @@ func (s *Service) ExternalSearch(query string, maxResults int) (map[string]inter
 	if err != nil {
 		return nil, err
 	}
-	if err := RequireProvider(cfg, "search"); err != nil {
+	provider, err := RequireProvider(cfg, "search")
+	if err != nil {
 		return nil, err
 	}
-	return ProviderSearch(cfg, query, maxResults)
+	return ProviderSearch(provider, query, maxResults)
 }
 
 // ExternalFetch 走服务提供商的抓取。
@@ -41,10 +44,11 @@ func (s *Service) ExternalFetch(rawURL string, maxChars int) (map[string]interfa
 	if err != nil {
 		return nil, err
 	}
-	if err := RequireProvider(cfg, "fetch"); err != nil {
+	provider, err := RequireProvider(cfg, "fetch")
+	if err != nil {
 		return nil, err
 	}
-	return ProviderFetch(cfg, rawURL, maxChars)
+	return ProviderFetch(provider, rawURL, maxChars)
 }
 
 // ExternalOCR 走服务提供商的 OCR（按页计费）。
@@ -53,10 +57,11 @@ func (s *Service) ExternalOCR(path, purpose string) (map[string]interface{}, err
 	if err != nil {
 		return nil, err
 	}
-	if err := RequireProvider(cfg, "ocr"); err != nil {
+	provider, err := RequireProvider(cfg, "ocr")
+	if err != nil {
 		return nil, err
 	}
-	return ProviderOCR(cfg, path, purpose)
+	return ProviderOCR(provider, path, purpose)
 }
 
 // ExternalTTS 语音合成落盘到 <workspace>/.cadt/gen/tts/，返回绝对路径与字节数。
@@ -65,10 +70,11 @@ func (s *Service) ExternalTTS(workspace, text, voice string) (map[string]interfa
 	if err != nil {
 		return nil, err
 	}
-	if err := RequireProvider(cfg, "tts"); err != nil {
+	provider, err := RequireProvider(cfg, "tts")
+	if err != nil {
 		return nil, err
 	}
-	return ProviderTTS(cfg, workspace, text, voice)
+	return ProviderTTS(provider, workspace, text, voice)
 }
 
 // ExternalASR 语音识别。wavBase64 非空时用转码后的音频，否则直接读 path（wav/opus）。
@@ -77,14 +83,24 @@ func (s *Service) ExternalASR(name, path, wavBase64 string) (map[string]interfac
 	if err != nil {
 		return nil, err
 	}
-	if err := RequireProvider(cfg, "asr"); err != nil {
+	provider, err := RequireProvider(cfg, "asr")
+	if err != nil {
 		return nil, err
 	}
 	audio, err := AudioBytesForASR(path, wavBase64)
 	if err != nil {
 		return nil, err
 	}
-	return ProviderASR(cfg, name, audio)
+	return ProviderASR(provider, name, audio)
+}
+
+// ExternalASRRecording 只向录音前确认的服务地址上传。校验和发请求使用同一份配置。
+func (s *Service) ExternalASRRecording(baseURL, wavBase64 string) (map[string]interface{}, error) {
+	cfg, err := LoadDefaultConfig()
+	if err != nil {
+		return nil, err
+	}
+	return transcribeProviderRecording(cfg, baseURL, wavBase64)
 }
 
 // ReadAudioDataURL 读取本地音频 data URL（前端 WebAudio 转码的输入）。
@@ -92,7 +108,7 @@ func (s *Service) ReadAudioDataURL(path string) (string, error) {
 	return ReadAudioDataURL(path)
 }
 
-// WebToolsConfigGet 返回掩码后的配置：apiKey 只报 apiKeySet，不回传明文。
+// WebToolsConfigGet 返回掩码后的配置：每家 apiKey 只报 apiKeySet，不回传明文。
 func (s *Service) WebToolsConfigGet() (map[string]interface{}, error) {
 	cfg, err := LoadDefaultConfig()
 	if err != nil {
@@ -101,12 +117,20 @@ func (s *Service) WebToolsConfigGet() (map[string]interface{}, error) {
 	return MaskedConfig(cfg), nil
 }
 
-// WebToolsConfigSave 保存配置；apiKey 留空表示保持原值（清空走 WebToolsConfigClearKey）。
+// WebToolsConfigSave 整份保存配置（旧后端回退路径）；每家 apiKey 留空表示保持原值
+// （清空走 WebToolsConfigClearKey）。新前端走 WebToolsConfigPatch 增量补丁。
 func (s *Service) WebToolsConfigSave(payload map[string]interface{}) error {
 	return MergeAndSaveConfig(payload)
 }
 
-// WebToolsConfigClearKey 清空服务提供商 API Key（其余配置保留）。
-func (s *Service) WebToolsConfigClearKey() error {
-	return ClearDefaultAPIKey()
+// WebToolsConfigPatch 增量补丁保存：只应用补丁携带的改动项，其余配置原样保留，
+// 双窗口各改各的条目互不覆盖。补丁结构见 ConfigPatch（providers 按 id upsert、
+// deletedProviderIds 删除、capabilities/mcpBindings 按键覆盖、标量指针才覆盖）。
+func (s *Service) WebToolsConfigPatch(patch ConfigPatch) error {
+	return MergeAndPatchConfig(patch)
+}
+
+// WebToolsConfigClearKey 清空指定服务提供商的 API Key（其余配置保留）。
+func (s *Service) WebToolsConfigClearKey(providerID string) error {
+	return ClearProviderAPIKey(providerID)
 }

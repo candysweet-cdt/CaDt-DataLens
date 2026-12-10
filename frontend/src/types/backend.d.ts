@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，488 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，494 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 309 / 含 unknown 179 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 312 / 含 unknown 182 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -324,6 +324,8 @@ export interface Backend {
     ExportStructureText(defaultName: string, content: string): Promise<string>;
     /** @go ExternalASR(name string, path string, wavBase64 string) → (map[string]interface{}, error) */
     ExternalASR(name: string, path: string, wavBase64: string): Promise<Record<string, unknown>>;
+    /** @go ExternalASRRecording(baseURL string, wavBase64 string) → (map[string]interface{}, error) */
+    ExternalASRRecording(baseURL: string, wavBase64: string): Promise<Record<string, unknown>>;
     /** @go ExternalFetch(rawURL string, maxChars int) → (map[string]interface{}, error) */
     ExternalFetch(rawURL: string, maxChars: number): Promise<Record<string, unknown>>;
     /** @go ExternalOCR(path string, purpose string) → (map[string]interface{}, error) */
@@ -332,6 +334,8 @@ export interface Backend {
     ExternalSearch(query: string, maxResults: number): Promise<Record<string, unknown>>;
     /** @go ExternalTTS(workspace string, text string, voice string) → (map[string]interface{}, error) */
     ExternalTTS(workspace: string, text: string, voice: string): Promise<Record<string, unknown>>;
+    /** @go ExtractDocumentText(path string) → (*ReadingDocumentText, error) // 待补: ReadingDocumentText */
+    ExtractDocumentText(path: string): Promise<unknown>;
     /** @go FindFiles(root string, pattern string, maxResults int) → (*FindFilesResult, error) // 待补: FindFilesResult */
     FindFiles(root: string, pattern: string, maxResults: number): Promise<unknown>;
     FinishAgentRun(payload: string): Promise<void>;
@@ -476,12 +480,14 @@ export interface Backend {
     MCPListServerTools(name: string): Promise<unknown[]>;
     /** @go MCPProbeServer(name string, cfg MCPServerConfig) → (ProbeResult, error) // 待补: MCPServerConfig, ProbeResult */
     MCPProbeServer(name: string, cfg: unknown): Promise<unknown>;
+    MCPRecordingTools(): Promise<string[]>;
     MCPRestartServer(name: string): Promise<void>;
     /** @go MCPSamplesList() → ([]MCPSampleInfo, error) // 待补: MCPSampleInfo */
     MCPSamplesList(): Promise<unknown[]>;
     MCPSetServerEnabled(name: string, enabled: boolean): Promise<void>;
     /** @go MCPSnapshot() → (Snapshot) // 待补: Snapshot */
     MCPSnapshot(): Promise<unknown>;
+    MCPTranscribeRecording(publicName: string, wavBase64: string): Promise<string>;
     /** @go MCPWriteConfig(cfg MCPConfig) → (error) // 待补: MCPConfig */
     MCPWriteConfig(cfg: unknown): Promise<void>;
     /** @go MarkTimer(id string, note string) → (Info, error) // 待补: Info */
@@ -588,6 +594,7 @@ export interface Backend {
     /** @go ReadImageInfo(path string) → (*Info, error) // 待补: Info */
     ReadImageInfo(path: string): Promise<unknown>;
     ReadPluginAsset(id: string, relPath: string): Promise<string>;
+    ReadPreviewFileBase64(path: string): Promise<string>;
     /** @go ReadReadingEpubChapter(epubID string, index int) → (*ReadingEpubChapter, error) // 待补: ReadingEpubChapter */
     ReadReadingEpubChapter(epubID: string, index: number): Promise<unknown>;
     ReadVideoAsDataURL(path: string): Promise<string>;
@@ -698,9 +705,11 @@ export interface Backend {
     WebFetchImage(rawURL: string): Promise<Record<string, unknown>>;
     /** @go WebSearch(query string, maxResults int) → (map[string]interface{}, error) */
     WebSearch(query: string, maxResults: number): Promise<Record<string, unknown>>;
-    WebToolsConfigClearKey(): Promise<void>;
+    WebToolsConfigClearKey(providerID: string): Promise<void>;
     /** @go WebToolsConfigGet() → (map[string]interface{}, error) */
     WebToolsConfigGet(): Promise<Record<string, unknown>>;
+    /** @go WebToolsConfigPatch(patch ConfigPatch) → (error) // 待补: ConfigPatch */
+    WebToolsConfigPatch(patch: unknown): Promise<void>;
     /** @go WebToolsConfigSave(payload map[string]interface{}) → (error) */
     WebToolsConfigSave(payload: Record<string, unknown>): Promise<void>;
     WindowActivate(): Promise<void>;

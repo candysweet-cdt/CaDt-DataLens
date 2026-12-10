@@ -7,10 +7,9 @@ import {formats} from '../../core/formats.ts';
 import {initPluginRuntime, loadPlugins} from '../../plugin/plugins.ts';
 import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../../plugin/context/plugin-ctx.ts';
 import {getPluginSettingsPanel, getPluginSettingsPanels, panelsOfPlugin} from '../../plugin/registries/plugin-settings-panels.ts';
-import {serviceLogs, serviceStatus, startService, stopService} from '../../plugin/registries/plugin-services.ts';
+import {serviceLogs, servicesOfPlugin, serviceStatus, startService, stopService} from '../../plugin/registries/plugin-services.ts';
 
 export function createSettingsPanePlugins(deps?: any) {
-
 function refreshPluginUI() {
     // 清掉已失效的插件格式导航与面板（插件被禁用/删除后）
     const children = document.querySelector('#snav-formats .snav-children');
@@ -297,13 +296,7 @@ function setupPluginsSettings() {
         marketSearch.dataset.bound = '1';
         marketSearch.addEventListener('input', () => {
             const listEl: any = document.getElementById('plugin-market-list');
-            const keyword = (marketSearch.value || '').trim().toLowerCase();
-            const items = (pluginMarketCache && pluginMarketCache.items) || [];
-            if (!listEl) return;
-            if (!keyword) { if (items.length) renderPluginMarketList(listEl, items); return; }
-            const filtered = items.filter((m?: any) => [m.name, m.id, m.description, m.author, m.repo]
-                .some((v?: any) => String(v || '').toLowerCase().includes(keyword)));
-            renderPluginMarketList(listEl, filtered);
+            if (listEl && pluginMarketCache) renderPluginMarketList(listEl, pluginMarketCache.items);
         });
     }
     if (marketRefresh) {
@@ -646,6 +639,8 @@ function renderPluginMarketList(listEl?: any, items?: any) {
                 update.textContent = '更新中…';
                 try {
                     const pluginId = m.id || (m.repo || '').split('/').pop();
+                    // Windows 会锁定运行中的插件引擎，先停服务再替换安装目录。
+                    await Promise.all(servicesOfPlugin(pluginId).map(({shortId}) => stopService(pluginId, shortId)));
                     const updated = await deps.backend.UpdatePluginFromUrl(pluginId, m.url);
                     if (!updated) throw new Error('更新失败');
                     m.installed = true;

@@ -195,10 +195,12 @@ ExportDebugConsoleLog
 ExportStructureDir
 ExportStructureText
 ExternalASR
+ExternalASRRecording
 ExternalFetch
 ExternalOCR
 ExternalSearch
 ExternalTTS
+ExtractDocumentText
 FindFiles
 FinishAgentRun
 FinishConvert
@@ -305,10 +307,12 @@ MCPGetConfig
 MCPInstallSample
 MCPListServerTools
 MCPProbeServer
+MCPRecordingTools
 MCPRestartServer
 MCPSamplesList
 MCPSetServerEnabled
 MCPSnapshot
+MCPTranscribeRecording
 MCPWriteConfig
 MarkTimer
 MavenData
@@ -383,6 +387,7 @@ ReadDirTree
 ReadImageAsDataURL
 ReadImageInfo
 ReadPluginAsset
+ReadPreviewFileBase64
 ReadReadingEpubChapter
 ReadVideoAsDataURL
 RegisterEventOwner
@@ -468,6 +473,7 @@ WebFetchImage
 WebSearch
 WebToolsConfigClearKey
 WebToolsConfigGet
+WebToolsConfigPatch
 WebToolsConfigSave
 WindowActivate
 WindowFocusByName

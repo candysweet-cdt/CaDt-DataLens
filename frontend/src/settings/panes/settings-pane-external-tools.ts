@@ -1,19 +1,26 @@
 // settings-pane-external-tools.js：「外部工具」应用页面（原 设置 → AI → 外部工具，已迁为
 // 内容区标签页，见 core/app-pages.js）。上半部分是能力来源矩阵（搜索/抓取/OCR/TTS/ASR 各选
-// 关闭 / 本地 MCP / 服务提供商，搜索与抓取另有内置），下半部分是服务提供商配置；
+// 关闭 / 本地 MCP / 服务提供商，搜索与抓取另有内置；选服务提供商时再选具体哪一家），
+// 下半部分是服务提供商列表（可配置多家，形态对齐模型多账号：卡片列表 + 编辑弹窗）；
 // MCP 服务器组 DOM 常驻 index.html 的 #extcap-park 停靠区，绑定仍归 ai-mcp-settings.js。
 // mount/unmount 把停靠 DOM 搬进 / 搬出标签页容器——保持节点身份，启动时按 id 捕获的
 // 引用与事件绑定（本模块 els、ai-mcp-settings 的 el）跨开关标签页始终有效。
-// 配置读写走 Go（WebToolsConfigGet / Save / ClearKey）。
+// 配置读写走 Go（WebToolsConfigGet / Patch 增量补丁 / Save 整份回退 / ClearKey(providerId)）。
 import {createInput, createSelect, createSwitch} from '../../core/ui/form-controls.ts';
 import {copyTextToClipboard} from '../../core/clipboard.ts';
 import {pageHeader, statusBadge, statusBadgeClass, stateBlock} from '../../core/ui-kit.ts';
+import {createModal} from '../../core/ui/modal-shell.ts';
+import {iconSvg} from '../../core/icons.ts';
 import {
     DEFAULT_PROVIDER_BASE_URL,
     EXTERNAL_CAPABILITIES,
     EXTERNAL_MODE_LABELS,
+    MAX_EXTERNAL_PROVIDERS,
+    buildExternalToolsPatch,
     defaultExternalToolsConfig,
-    effectiveExternalMode,
+    externalBoundProvider,
+    externalCapabilityProviderReady,
+    externalProviderById,
     externalProviderReady,
     normalizeExternalToolsConfig,
 } from '../../ai/tools/ai-external-tools.ts';
@@ -140,14 +147,35 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         }
     }
 
+    // payload：整份配置回写（旧后端回退路径专用，新后端走 WebToolsConfigPatch 增量补丁）。
+    // providers 里每家 apiKey 只在 patch.providers 显式带了新值时才发（编辑弹窗保存时），
+    // 其余一律发空串 = Go 侧按 id 保持原值；apiKeySet 是掩码视图字段，不回写。
     function payload(patch: any) {
         const next = Object.assign({}, config, patch || {});
+        const keyById: Record<string, string> = {};
+        if (patch && Array.isArray(patch.providers)) {
+            for (const p of patch.providers) {
+                if (p && p.id && typeof p.apiKey === 'string' && p.apiKey) keyById[p.id] = p.apiKey;
+            }
+        }
+        const providers = (Array.isArray(next.providers) ? next.providers : []).map((p: any) => ({
+            id: p.id,
+            name: p.name,
+            enabled: p.enabled === true,
+            baseUrl: p.baseUrl || '',
+            apiKey: keyById[p.id] || '',
+        }));
+        const capabilities: Record<string, any> = {};
+        for (const cap of EXTERNAL_CAPABILITIES) {
+            const entry = next.capabilities[cap.key] || {mode: 'off'};
+            capabilities[cap.key] = entry.mode === 'provider'
+                ? {mode: 'provider', providerId: entry.providerId || ''}
+                : {mode: entry.mode};
+        }
         return {
-            enabled: next.enabled,
-            baseUrl: next.baseUrl,
-            apiKey: (patch && patch.apiKey) || '',
+            providers,
             searchCount: next.searchCount,
-            capabilities: next.capabilities,
+            capabilities,
             mcpBindings: next.mcpBindings,
             // 漏掉它 = 每次保存其它设置都会把跨 harness 开关写回 false（Go 侧按整份 payload 解析）
             bridgeMailboxEnabled: next.bridgeMailboxEnabled === true,
@@ -162,29 +190,78 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         }
     }
 
-    async function save(patch: any) {
-        if (typeof backend.WebToolsConfigSave !== 'function') {
+    // save 串行队列 + 意图闭包：调用方传的不是算好的 patch 而是「基于当前 config
+    // 生成意图 patch」的函数，执行时才求值。第一次保存未返回前用户在旧 DOM 上改
+    // 第二项时，第二次执行以最新 config 为基准重新求值，不会把第一次的改动冲掉。
+    // 返回布尔供调用方（如复制、编辑弹窗）判断成败。
+    let saveChain: Promise<unknown> = Promise.resolve();
+    function save(intent: any): Promise<boolean> {
+        const run = saveChain.then(() => saveOnce(intent));
+        saveChain = run.catch(() => {});
+        return run;
+    }
+
+    // 疑似「后端没有这个方法」的错误特征（版本错配时 Call.ByName reject）。
+    // 生产 backend 是 Proxy，存在性检测恒真，只能靠错误信息判断后回退整份 Save。
+    function looksLikeMissingMethod(e: any) {
+        const msg = String((e && e.message) || e || '');
+        return /not found|no such|unknown method|method.*not|不存在|未找到/i.test(msg);
+    }
+
+    async function saveOnce(intent: any): Promise<boolean> {
+        if (typeof backend.WebToolsConfigSave !== 'function' && typeof backend.WebToolsConfigPatch !== 'function') {
             flash('当前后端版本不支持外部工具配置', true);
-            return;
+            return false;
         }
+        // 意图在执行时求值：基于此刻最新的 config 生成 patch（防旧 DOM 连续编辑）。
+        const patch = typeof intent === 'function' ? intent(config) : intent;
         const seq = ++saveSeq;
         setSaveState('保存中…', 'warn');
         try {
-            await backend.WebToolsConfigSave(payload(patch));
-            config = normalizeExternalToolsConfig(await backend.WebToolsConfigGet());
-            const panel = getAiPanel();
-            if (panel && typeof panel.refreshExternalTools === 'function') {
-                Promise.resolve(panel.refreshExternalTools()).catch(() => {});
+            const next = Object.assign({}, config, patch || {});
+            const wire = buildExternalToolsPatch(config, next);
+            if (Object.keys(wire).length === 0) {
+                // 无改动：不调后端（空补丁会重写整份文件，文件损坏时还会触发默认覆盖）。
+                if (seq === saveSeq) setSaveState('已保存', 'success');
+                return true;
             }
-            if (seq === saveSeq) {
-                saveStamp = Date.now();
-                setSaveState('已保存 ' + new Date(saveStamp).toLocaleTimeString(), 'success');
+            try {
+                // 增量补丁：只发本次改动项，双窗口各改各的条目互不覆盖。
+                await backend.WebToolsConfigPatch(wire);
+            } catch (patchErr) {
+                if (!looksLikeMissingMethod(patchErr)) throw patchErr;
+                // 旧后端回退：整份回写（payload 拼装逻辑保留仅供此路径）。
+                await backend.WebToolsConfigSave(payload(patch));
             }
-            paint();
         } catch (e) {
             if (seq === saveSeq) setSaveState('保存失败', 'danger');
             flash('外部工具配置保存失败：' + ((e as Error)?.message || e), true);
+            return false;
         }
+        // 保存成功但回读失败：用本地 patch 乐观更新 config 并提示，不谎报保存失败——
+        // 否则界面停在旧值，下一次保存会把刚落盘的改动（改名/改地址等）覆盖回去。
+        let fresh: any = null;
+        try {
+            fresh = normalizeExternalToolsConfig(await backend.WebToolsConfigGet());
+        } catch (e) {
+            fresh = null;
+        }
+        const panel = getAiPanel();
+        if (panel && typeof panel.refreshExternalTools === 'function') {
+            Promise.resolve(panel.refreshExternalTools()).catch(() => {});
+        }
+        if (seq !== saveSeq) return true; // 已有更新一次排队在跑，本次结果不回写界面
+        if (fresh) {
+            config = fresh;
+            saveStamp = Date.now();
+            setSaveState('已保存 ' + new Date(saveStamp).toLocaleTimeString(), 'success');
+        } else {
+            config = normalizeExternalToolsConfig(Object.assign({}, config, patch || {}));
+            setSaveState('已保存（回读失败，界面可能过期）', 'warn');
+            flash('配置已保存，但回读失败，界面可能不是最新值；重开本页即可刷新', true);
+        }
+        paint();
+        return true;
     }
 
     function mcpToolOptions() {
@@ -197,9 +274,13 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         if (mode === 'off') return {tone: 'neutral', text: '关闭', hint: '不向 AI 注册该工具。'};
         if (mode === 'builtin') return {tone: 'success', text: '可用', hint: '使用应用内置实现，失败后可自动回退。'};
         if (mode === 'provider') {
-            return externalProviderReady(config)
-                ? {tone: 'success', text: '可用', hint: '上传到服务提供商，按量计费；审批卡会显示文件与预估费用。'}
-                : {tone: 'warn', text: '待配置', hint: '服务提供商未启用或缺少 API Key，当前不可用（见下方配置）。'};
+            const bound = externalBoundProvider(config, cap.key);
+            if (!bound) {
+                return {tone: 'warn', text: '待配置', hint: '尚未绑定服务提供商，当前不可用（先在下方添加一家，再在这里选择）。'};
+            }
+            return externalProviderReady(bound)
+                ? {tone: 'success', text: '可用', hint: '上传到服务提供商「' + bound.name + '」，按量计费；审批卡会显示文件与预估费用。'}
+                : {tone: 'warn', text: '待配置', hint: '绑定的服务提供商「' + bound.name + '」未启用或缺少 API Key，当前不可用（见下方配置）。'};
         }
         if (mode === 'mcp') {
             const binding = config.mcpBindings[cap.key] || '';
@@ -225,11 +306,50 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
                 className: 'opt-select',
                 options: options.map((item: any) => Object.assign({selected: item.value === mode}, item)),
                 onChange: (event: any) => {
-                    const caps = Object.assign({}, config.capabilities, {[cap.key]: {mode: event.target.value}});
-                    void save({capabilities: caps});
+                    const nextMode = event.target.value;
+                    // 意图闭包：执行时基于最新 config 求值（防旧 DOM 连续编辑反向补丁）。
+                    void save((cfg: any) => {
+                        const prev = cfg.capabilities[cap.key] || {};
+                        // 切到 provider 时若还没绑过，默认绑第一家已启用（没有则第一家），
+                        // 免得用户选完还要再选一次；切走来源时清掉绑定。
+                        let providerId = '';
+                        if (nextMode === 'provider') {
+                            providerId = prev.providerId && externalProviderById(cfg, prev.providerId)
+                                ? prev.providerId
+                                : ((cfg.providers.find((p: any) => p && p.enabled) || cfg.providers[0] || {}).id || '');
+                        }
+                        return {capabilities: Object.assign({}, cfg.capabilities, {[cap.key]: {mode: nextMode, providerId}})};
+                    });
                 },
             });
             const controls = [modeSelect.element];
+            if (mode === 'provider') {
+                const bound = config.capabilities[cap.key].providerId || '';
+                const providerOptions = (config.providers || []).map((p: any) => ({
+                    value: p.id,
+                    label: p.name + (externalProviderReady(p) ? '' : '（待配置）'),
+                    selected: p.id === bound,
+                }));
+                // 悬空绑定（绑定的条目已被删/从未存在）时原生 select 会默认展示第一项，
+                // 看起来像已绑第一家但实际按 off——注入「未绑定」占位项并选中，与徽标一致。
+                if (bound && !providerOptions.some((o: any) => o.value === bound)) {
+                    providerOptions.unshift({value: '', label: '（未绑定，请重新选择）', selected: true});
+                }
+                if (!providerOptions.length) providerOptions.push({value: '', label: '（先在下方添加服务提供商）', selected: true});
+                const providerSelect = createSelect({
+                    className: 'opt-select',
+                    options: providerOptions,
+                    onChange: (event: any) => {
+                        const providerId = event.target.value;
+                        void save((cfg: any) => ({
+                            capabilities: Object.assign({}, cfg.capabilities, {
+                                [cap.key]: {mode: 'provider', providerId},
+                            }),
+                        }));
+                    },
+                });
+                controls.push(providerSelect.element);
+            }
             if (mode === 'mcp') {
                 const live = mcpToolOptions();
                 if (!live.length) live.push({value: '', label: '（未检测到已启用的 MCP 工具）'});
@@ -238,8 +358,10 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
                     className: 'opt-select',
                     options: live.map((item: any) => Object.assign({selected: item.value === binding}, item)),
                     onChange: (event: any) => {
-                        const bindings = Object.assign({}, config.mcpBindings, {[cap.key]: event.target.value});
-                        void save({mcpBindings: bindings});
+                        const value = event.target.value;
+                        void save((cfg: any) => ({
+                            mcpBindings: Object.assign({}, cfg.mcpBindings, {[cap.key]: value}),
+                        }));
                     },
                 });
                 controls.push(bindingSelect.element);
@@ -300,47 +422,277 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         els.list.appendChild(card);
     }
 
-    function paintProvider() {
-        if (!els.provider) return;
-        els.provider.textContent = '';
-        const switchCtl = createSwitch({
-            checked: config.enabled,
-            onChange: (event: any) => { void save({enabled: event.target.checked}); },
-        });
-        const keyInput = createInput({
-            type: 'password',
-            className: 'ai-settings-input extcap-key-input',
-            placeholder: config.apiKeySet ? '已保存；留空保持不变' : 'sk-...（只保存在本机）',
-            autocomplete: 'new-password',
+    // ===== 服务提供商列表（多家，形态对齐模型多账号）=====
+    // 每家一张卡：图标瓦片 + 名称 + 状态徽标 + meta 行（地址 · Key 状态）+ 启用开关；
+    // 操作收进卡片尾部文字按钮（编辑 / 复制 / 删除）。编辑走独立弹窗（createModal
+    // 动态外壳）：名称必填、基础地址留空用默认、Key 留空保持、清除 Key 独立按钮。
+    // 删除被能力绑定的提供商时，该能力按关闭处理（矩阵标待配置），不自动换商。
+
+    function newProviderId() {
+        return 'p' + Date.now().toString(36) + Math.floor(Math.random() * 0xffffff).toString(36);
+    }
+
+    function providerMeta(p: any) {
+        const host = (() => {
+            try { return new URL(p.baseUrl || DEFAULT_PROVIDER_BASE_URL).host; } catch (e) { return p.baseUrl || '默认地址'; }
+        })();
+        return host + ' · ' + (p.apiKeySet ? 'Key 已配置' : 'Key 未配置');
+    }
+
+    function providerCard(p: any) {
+        const card = document.createElement('div');
+        card.className = 'set-card ap-cap-card extcap-provider-card';
+        const sw = createSwitch({
+            checked: p.enabled === true,
             onChange: (event: any) => {
-                const value = event.target.value.trim();
-                if (!value) return; // 留空 = 保持原值；清空走右侧按钮
-                void save({apiKey: value}).then(() => { event.target.value = ''; });
+                const enabled = event.target.checked === true;
+                void save((cfg: any) => ({
+                    providers: (cfg.providers || []).map((item: any) =>
+                        item.id === p.id ? Object.assign({}, item, {enabled}) : item),
+                }));
             },
         });
-        const keyControls: any[] = [keyInput.element];
-        if (config.apiKeySet) {
-            keyControls.push(button('清除 Key', 'dlg-btn', async () => {
+        const titleText = p.name || '未命名服务提供商';
+        const ready = externalProviderReady(p);
+        const badge = statusBadge(ready ? '可用' : '待配置', ready ? 'success' : 'warn');
+        const row = fieldRow(titleText, providerMeta(p), badge, sw.element);
+        const titleEl = row.querySelector('.set-title') as HTMLElement | null;
+        if (titleEl) {
+            titleEl.style.display = 'flex';
+            titleEl.style.alignItems = 'center';
+            titleEl.style.gap = '6px';
+            const tile = document.createElement('span');
+            tile.className = 'ai-picon-slot';
+            tile.innerHTML = iconSvg('globe', 14);
+            titleEl.prepend(tile);
+        }
+        const actions = document.createElement('div');
+        actions.className = 'extcap-provider-actions';
+        actions.append(
+            button('编辑', 'dlg-btn', () => openProviderEditor(p.id)),
+            button('复制', 'dlg-btn', () => duplicateProvider(p.id)),
+            button('删除', 'dlg-btn', () => confirmDeleteProvider(p)),
+        );
+        card.append(row, actions);
+        return card;
+    }
+
+    function duplicateProvider(id: string) {
+        const src = externalProviderById(config, id);
+        if (!src) return;
+        if ((config.providers || []).length >= MAX_EXTERNAL_PROVIDERS) {
+            flash('服务提供商已达上限（' + MAX_EXTERNAL_PROVIDERS + ' 家），请先删除一家再复制', true);
+            return;
+        }
+        const copy = {
+            id: newProviderId(),
+            name: (src.name || '服务提供商') + ' 副本',
+            enabled: src.enabled === true,
+            baseUrl: src.baseUrl || '',
+            apiKeySet: false,
+            apiKey: '',
+        };
+        void save((cfg: any) => ({providers: (cfg.providers || []).concat([copy])})).then((ok: boolean) => {
+            if (ok) flash('已复制为「' + copy.name + '」（Key 留空，请重新填写）');
+        });
+    }
+
+    function confirmDeleteProvider(p: any) {
+        const boundCaps = EXTERNAL_CAPABILITIES
+            .filter((cap: any) => config.capabilities[cap.key].mode === 'provider' && config.capabilities[cap.key].providerId === p.id)
+            .map((cap: any) => cap.label);
+        const extra = boundCaps.length
+            ? '\n以下能力正绑定它，删除后将按关闭处理（不会自动换到别的提供商）：' + boundCaps.join('、')
+            : '';
+        confirmAction('删除服务提供商「' + (p.name || p.id) + '」？' + extra, () => {
+            void save((cfg: any) => {
+                const providers = (cfg.providers || []).filter((item: any) => item.id !== p.id);
+                const caps = Object.assign({}, cfg.capabilities);
+                for (const key of Object.keys(caps)) {
+                    if (caps[key].mode === 'provider' && caps[key].providerId === p.id) {
+                        caps[key] = {mode: 'provider', providerId: ''};
+                    }
+                }
+                return {providers, capabilities: caps};
+            });
+        }, '删除', '删除服务提供商', 'danger');
+    }
+
+    // 编辑弹窗：一次只编辑一家。新建时先插占位条目、取消整条撤回（模型编辑器同款语义，
+    // 但这里不先落盘——占位只存在于弹窗打开期间的内存列表，保存才写盘）。
+    let providerEditorShell: any = null;
+    let providerEditorState: {id: string; isCreate: boolean; closing: boolean} | null = null;
+
+    function openProviderEditor(id?: string) {
+        const existing = id ? externalProviderById(config, id) : null;
+        const draft = existing
+            ? {id: existing.id, name: existing.name || '', baseUrl: existing.baseUrl || '', enabled: existing.enabled === true, apiKeySet: existing.apiKeySet === true}
+            : {id: newProviderId(), name: '服务提供商 ' + ((config.providers || []).length + 1), baseUrl: '', enabled: true, apiKeySet: false};
+        providerEditorState = {id: draft.id, isCreate: !existing, closing: false};
+
+        const nameInput = createInput({
+            className: 'ai-settings-input', value: draft.name, spellcheck: false, autocomplete: 'off',
+            placeholder: '如 DeepSeek 主账号',
+        });
+        const baseInput = createInput({
+            className: 'ai-settings-input extcap-base-url', value: draft.baseUrl, spellcheck: false,
+            placeholder: DEFAULT_PROVIDER_BASE_URL,
+        });
+        const keyInput = createInput({
+            type: 'password', className: 'ai-settings-input extcap-key-input', autocomplete: 'new-password',
+            placeholder: draft.apiKeySet ? '已保存；留空保持不变' : 'sk-...（只保存在本机）',
+        });
+        const enabledSwitch = createSwitch({checked: draft.enabled});
+        const errorEl = document.createElement('div');
+        errorEl.className = 'fmt-hint';
+        errorEl.style.display = 'none';
+
+        const keyRowControls: any[] = [keyInput.element];
+        if (draft.apiKeySet) {
+            keyRowControls.push(button('清除 Key', 'dlg-btn', async () => {
+                // 弹窗里已输入新 Key 时先确认：清除只清已保存的旧 Key，输入中的新值不会被保存。
+                if (String(keyInput.control.value || '').trim()) {
+                    const proceed = await new Promise<boolean>((resolve) => {
+                        confirmAction('输入框里有尚未保存的新 Key。清除已保存的 Key 后它不会被保存，确定继续？', () => resolve(true), '继续清除', '清除 Key');
+                        // confirmAction 无取消回调时用不到 resolve(false)：用户取消则 Promise 永不 resolve，
+                        // 本次点击静默结束即可（弹窗还在原地，不误关）。
+                    });
+                    if (!proceed) return;
+                }
                 try {
-                    await backend.WebToolsConfigClearKey();
+                    await backend.WebToolsConfigClearKey(draft.id);
                     await load();
                     paint();
                     const panel = getAiPanel();
                     if (panel && typeof panel.refreshExternalTools === 'function') {
                         Promise.resolve(panel.refreshExternalTools()).catch(() => {});
                     }
+                    flash('已清除该服务提供商的 API Key');
+                    // 只关自己这一次打开的弹窗：await 期间用户若已关掉并重开另一家，
+                    // state 已是新条目，无条件 close 会误关新弹窗。
+                    if (providerEditorState && providerEditorState.id === draft.id) {
+                        providerEditorShell && providerEditorShell.close();
+                    }
                 } catch (e) {
                     flash('清除 API Key 失败：' + ((e as Error)?.message || e), true);
                 }
             }));
         }
-        const baseInput = createInput({
-            className: 'ai-settings-input extcap-base-url',
-            value: config.baseUrl,
-            placeholder: DEFAULT_PROVIDER_BASE_URL,
-            spellcheck: false,
-            onChange: (event: any) => { void save({baseUrl: event.target.value.trim()}); },
+
+        const body = document.createElement('div');
+        body.append(
+            fieldRowWithTip('名称', '', '在能力矩阵的绑定下拉里显示的名字。', nameInput.element),
+            fieldRowWithTip('基础地址', '留空用 DeepSeek 默认地址', '留空 = ' + DEFAULT_PROVIDER_BASE_URL + '（程序自动追加 /search、/fetch、/ocr、/tts、/asr）。', baseInput.element),
+            fieldRowWithTip('API Key', '仅保存在本机', '保存在应用数据目录（0600）；不会回显明文，也不会写入日志。留空保持不变，清空走清除按钮。', ...keyRowControls),
+            fieldRow('启用', '关闭后绑定它的能力不可用', enabledSwitch.element),
+            fieldRow(
+                '相关链接', '',
+                button('API 文档', 'dlg-btn', () => openExternalUrl('https://api-docs.deepseek.com/zh-cn/api/search')),
+                button('价格', 'dlg-btn', () => openExternalUrl('https://api-docs.deepseek.com/zh-cn/quick_start/pricing')),
+                button('获取 Key', 'dlg-btn', () => openExternalUrl('https://platform.deepseek.com')),
+            ),
+            errorEl,
+        );
+
+        // 取消走 shell.close()（不触发 onClose），状态须在这里自己清——
+        // 否则残留 state 会被下一次打开覆盖前一直挂着，脆弱契约。
+        const cancelBtn = button('取消', 'dlg-btn', () => {
+            providerEditorState = null;
+            providerEditorShell && providerEditorShell.close();
         });
+        const saveBtn = button('保存', 'dlg-btn primary', () => { void saveProviderEditor(nameInput, baseInput, keyInput, enabledSwitch, errorEl); });
+
+        if (!providerEditorShell) {
+            providerEditorShell = createModal({
+                id: 'extcap-provider-editor', mask: 'auto',
+                onClose: () => { providerEditorState = null; return true; },
+            });
+        }
+        providerEditorShell.open({
+            title: existing ? '编辑服务提供商' : '添加服务提供商',
+            body: [body],
+            footer: [cancelBtn, saveBtn],
+        });
+        setTimeout(() => { nameInput.control.focus(); nameInput.control.select(); }, 50);
+    }
+
+    async function saveProviderEditor(nameInput: any, baseInput: any, keyInput: any, enabledSwitch: any, errorEl: HTMLElement) {
+        const state = providerEditorState;
+        if (!state) return;
+        const name = String(nameInput.control.value || '').trim();
+        const baseUrl = String(baseInput.control.value || '').trim();
+        const fail = (msg: string) => {
+            errorEl.textContent = msg;
+            errorEl.style.display = '';
+        };
+        if (!name) { fail('名称不能为空'); nameInput.control.focus(); return; }
+        if (baseUrl) {
+            try {
+                const u = new URL(baseUrl);
+                if (!['http:', 'https:'].includes(u.protocol) || !u.hostname || u.username || u.password) throw new Error('bad');
+            } catch (e) {
+                fail('基础地址无效（只支持 http/https、不能带账号密码）');
+                baseInput.control.focus();
+                return;
+            }
+        }
+        const entry: any = {
+            id: state.id,
+            name,
+            enabled: enabledSwitch.control.checked === true,
+            baseUrl,
+            apiKeySet: state.isCreate ? false : (externalProviderById(config, state.id)?.apiKeySet === true),
+        };
+        const typedKey = String(keyInput.control.value || '').trim();
+        if (typedKey) entry.apiKey = typedKey;
+        // 意图闭包：执行时基于最新 config 拼条目（apiKeySet 也按执行时状态取，
+        // 避免第一次保存未返回前旧 DOM 上的编辑把新状态冲掉）。
+        // 先保存成功再关弹窗：保存失败时弹窗与已输入内容（含新 Key）都还在，
+        // 用户改好重试即可，不必重填。save() 的整页 paint 只重绘页内容器，
+        // 不销毁挂在 body 上的弹窗节点，保存中弹窗留着无副作用。
+        const ok = await save((cfg: any) => {
+            const live = state.isCreate ? null : externalProviderById(cfg, state.id);
+            const merged: any = {...entry, apiKeySet: state.isCreate ? (typedKey !== '') : (live?.apiKeySet === true || typedKey !== '')};
+            const providers = state.isCreate
+                ? (cfg.providers || []).concat([merged])
+                : (cfg.providers || []).map((p: any) => (p.id === state.id ? merged : p));
+            return {providers};
+        });
+        if (!ok) {
+            fail('保存失败，请检查上方提示后重试（已输入的内容不会丢失）');
+            return;
+        }
+        if (providerEditorState && providerEditorState.id === state.id) {
+            providerEditorState = null;
+            providerEditorShell && providerEditorShell.close();
+        }
+    }
+
+    function paintProvider() {
+        if (!els.provider) return;
+        els.provider.textContent = '';
+        const providers = Array.isArray(config.providers) ? config.providers : [];
+        const addBtn = button('＋ 添加服务提供商', 'dlg-btn', () => {
+            if (providers.length >= MAX_EXTERNAL_PROVIDERS) {
+                flash('服务提供商已达上限（' + MAX_EXTERNAL_PROVIDERS + ' 家），请先删除一家再添加', true);
+                return;
+            }
+            openProviderEditor();
+        });
+        if (providers.length >= MAX_EXTERNAL_PROVIDERS) addBtn.disabled = true;
+        const head = fieldRowWithTip(
+            '服务提供商（' + providers.length + ' 家）', '',
+            '每家自带启用开关、基础地址与 API Key；能力矩阵里选「服务提供商」时再选具体用哪一家。最多 ' + MAX_EXTERNAL_PROVIDERS + ' 家。',
+            addBtn,
+        );
+        els.provider.appendChild(head);
+        if (!providers.length) {
+            const empty = document.createElement('div');
+            empty.className = 'set-desc';
+            empty.textContent = '还没有服务提供商。点「添加服务提供商」新建一家（如 DeepSeek 账号），再到上方能力矩阵里绑定使用。';
+            els.provider.appendChild(empty);
+        }
+        for (const p of providers) els.provider.appendChild(providerCard(p));
         const countInput = createInput({
             type: 'number',
             className: 'ai-settings-input ai-font-size-num',
@@ -351,21 +703,10 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             onChange: (event: any) => {
                 const n = Math.max(1, Math.min(50, Math.round(Number(event.target.value) || 10)));
                 event.target.value = String(n);
-                void save({searchCount: n});
+                void save(() => ({searchCount: n}));
             },
         });
-        els.provider.append(
-            fieldRowWithTip('启用服务提供商', '', '各能力选择「服务提供商」时必须启用并配置 API Key；搜索 / 抓取选择「内置」时不受影响。', switchCtl.element),
-            fieldRowWithTip('API Key', '仅保存在本机', '保存在应用数据目录（0600）；不会回显明文，也不会写入日志。', ...keyControls),
-            fieldRowWithTip('基础地址', '留空用 DeepSeek 默认地址', '留空 = ' + DEFAULT_PROVIDER_BASE_URL + '（程序自动追加 /search、/fetch、/ocr、/tts、/asr）。', baseInput.element),
-            fieldRowWithTip('每次搜索结果数', '实际最多返回 10 条', '可设置 1–50；实际返回还受工具单次上限 10 约束。', countInput.element),
-            fieldRow(
-                '相关链接', '',
-                button('API 文档', 'dlg-btn', () => openExternalUrl('https://api-docs.deepseek.com/zh-cn/api/search')),
-                button('价格', 'dlg-btn', () => openExternalUrl('https://api-docs.deepseek.com/zh-cn/quick_start/pricing')),
-                button('获取 Key', 'dlg-btn', () => openExternalUrl('https://platform.deepseek.com')),
-            ),
-        );
+        els.provider.appendChild(fieldRowWithTip('每次搜索结果数', '实际最多返回 10 条', '可设置 1–50；实际返回还受工具单次上限 10 约束。', countInput.element));
     }
 
     async function loadSamples() {
@@ -855,11 +1196,24 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
 
     let headEl: HTMLElement | null = null;
 
+    // 页内滚动容器（应用页面标签页的 .apppage-scroll）：paint() 整段清空重建时内容高度
+    // 会瞬间塌陷，浏览器把 scrollTop 钳到新上限（内容短一屏时直接钳成 0），重建完高度
+    // 恢复也不会自动弹回——表现为「滑到中间、过一会莫名置顶」（MCP 状态事件触发重绘）。
+    // 重绘前后保存/恢复一次；容器不在标签页里（停靠区）时返回 null 跳过。
+    function pageScroller(): HTMLElement | null {
+        const list = els.list as HTMLElement | null;
+        if (!list) return null;
+        return list.closest('.apppage-scroll') as HTMLElement | null;
+    }
+
     function paint() {
+        const scroller = pageScroller();
+        const prevTop = scroller ? scroller.scrollTop : 0;
         if (els.list) els.list.textContent = '';
         if (els.provider) els.provider.textContent = '';
         if (errorText) {
             if (els.list) els.list.appendChild(stateBlock('error', errorText));
+            if (scroller) scroller.scrollTop = prevTop;
             return;
         }
         paintCapabilities();
@@ -869,6 +1223,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         paintSamples();
         // 动态创建的行式下拉需要设置页增强器接管（与其它动态 pane 一致）
         if (typeof enhanceSetSelects === 'function') enhanceSetSelects();
+        if (scroller) scroller.scrollTop = prevTop;
     }
 
     async function renderExternalToolsPane() {
