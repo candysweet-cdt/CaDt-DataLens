@@ -1449,19 +1449,8 @@ select,
 /* 内置下载进度：细轨道 + 渐变填充，文案给「已下载 / 总量」而不是只有一个百分比
    （未知总量时 percent = -1，前端改显已下载字节数） */
 .update-progress { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
-.update-progress-track {
-    height: 6px;
-    border-radius: var(--r-full);
-    background: var(--hover);
-    overflow: hidden;
-}
-.update-progress-bar {
-    height: 100%;
-    width: 0;
-    border-radius: var(--r-full);
-    background: var(--accent);
-    transition: width var(--dur-2) linear;
-}
+/* 轨道与填充走 core/ui/progress.ts 的 .app-progress（2026-12-10 收编）：
+   尺寸/圆角/底色/过渡与旧的 .update-progress-track/-bar 一致，只有缓动从 linear 变 ease-out。 */
 .update-progress-text {
     font-size: var(--fs-12);
     color: var(--muted);
@@ -1569,6 +1558,14 @@ html.about-night .about-banner-img.is-dark { display: block; }
     gap: 8px;
     margin-top: 6px;
 }
+/* 外壳（core/ui/modal-shell）把 footer 建成 card 的直接子级，而 .dialog-body 的 14px 内边距
+   到不了那里——按钮会贴着卡片左右与底边（动态外壳长期如此）。只给 card 级 footer 补，
+   仍然写在 .dialog-body 里的那批静态弹窗（确认框 / 文件名 / 更新 / 属性…）保持原样。
+   用 :where() 把特异性压到 0,1,0：各族自己的覆盖（.ai-model-editor .dialog-footer、
+   .lifecycle-modal-foot…）照旧优先，只有没人管的动态外壳吃这条兜底。 */
+:where(.dialog) > .dialog-footer {
+    padding: 0 14px 14px;
+}
 /* 更新对话框左下角的「在浏览器中打开」外链：文字链接造型（不是右侧按钮），
    margin-right:auto 把它推到 footer 最左侧，后面的按钮仍靠右成组。 */
 .update-browser-link {
@@ -1602,7 +1599,7 @@ html.about-night .about-banner-img.is-dark { display: block; }
     font: inherit;
     font-size: var(--fs-13);
     cursor: pointer;
-    transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
+    transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
 /* 悬停要能看出来：只改描边的话，浅色/深色下都像「没反应」——底色同时抬一档。 */
 .dlg-btn:hover:not(:disabled) { background: var(--surface-3); border-color: var(--accent); }
@@ -1616,6 +1613,17 @@ html.about-night .about-banner-img.is-dark { display: block; }
 .dlg-btn.danger:hover:not(:disabled) { background: var(--danger-fill-hover); border-color: var(--danger-fill-hover); }
 .dlg-btn.danger:active:not(:disabled) { background: color-mix(in srgb, var(--danger-fill) 86%, #000); }
 .dlg-btn:disabled { opacity: .4; cursor: not-allowed; }
+/* 选中态（工具栏里「当前档」的高亮，如表格自动刷新按钮、页签按钮）*/
+.dlg-btn.active { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); }
+/* 小尺寸档：图标 + 文本的紧凑按钮（原 db 域 .db-btn，2026-12-10 收编为尺寸修饰类）。
+   行高 --ctl-h-sm、字号 --fs-12，inline-flex 承图标与文本的 gap；不设 min-width，让「图标+短词」贴内容收。 */
+.dlg-btn.sm { min-width: 0; box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px;
+    min-height: var(--ctl-h-sm); padding: 3px 9px; font-size: var(--fs-12); white-space: nowrap; }
+.dlg-btn.sm[hidden] { display: none !important; } /* hidden 会被 display:inline-flex 盖掉（编辑簇显隐靠它）*/
+/* 进度条本体（core/ui/progress.ts）：轨道 + 填充。尺寸只在这里定义，组件不写内联样式；
+   调用方需要别的粗细时挂自己的类覆盖 height，不要复制第二套 track/fill。 */
+.app-progress { position: relative; height: 6px; border-radius: var(--r-full); background: var(--hover); overflow: hidden; }
+.app-progress-fill { height: 100%; width: 0; border-radius: var(--r-full); background: var(--accent); transition: width var(--dur-2) var(--ease-out); }
 .dialog-name { width: 460px; }
 /* 命名对话框的多字段模式（浏览器视口的宽 / 高这类两个数值）：并排等宽；单字段模式下隐藏 */
 .dlg-name-fields { display: flex; gap: 10px; }
@@ -5669,16 +5677,8 @@ body:not(.terminal-only, .ai-float-window) .term-resize:has(+ #terminal-panel:no
 .lifecycle-edit-row { display: flex; align-items: flex-start; gap: 12px; padding: 6px 8px; }
 .lifecycle-edit-row .set-main { flex: none; min-width: 84px; }
 .lifecycle-edit-row .set-control { flex: 1; display: flex; gap: 8px; min-width: 0; }
-/* 生命周期命令编辑弹窗（modal 档）：z-index 由 overlay-stack 分配，这里不写 */
-.lifecycle-modal {
-    position: fixed;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(0, 0, 0, 0.45);
-}
-.lifecycle-modal.hidden { display: none; }
+/* 生命周期命令编辑弹窗（modal 档）：遮罩就是外壳的 .modal-mask（fixed/居中/底色/padding 归它），
+   这里只保留卡片与内部区块。z-index 由 overlay-stack 分配，不写。 */
 .lifecycle-modal-card {
     width: min(520px, calc(100vw - 48px));
     max-height: min(70vh, 560px);

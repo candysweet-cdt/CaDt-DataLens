@@ -16,6 +16,7 @@
 import {formats, pluginFormats, detectFormat, convertTargetDriver} from '../../core/formats.ts';
 import {createModal} from '../../core/ui/modal-shell.ts';
 import {createSelect, createSwitch} from '../../core/ui/form-controls.ts';
+import {createProgressBar} from '../../core/ui/progress.ts';
 
 // detectFormat 返回的格式驱动：只列本模块读取的字段。
 interface DetectedFormat { id?: string; parse?: (...args: any[]) => any; }
@@ -274,15 +275,10 @@ export function createBatchConvert(deps: { get backend(): any; get flash(): Func
         // —— 进度（总览在明细之上）——
         const progressRow = document.createElement('div');
         progressRow.className = 'batch-convert-progress-row';
-        const progressOuter = document.createElement('div');
-        progressOuter.className = 'batch-convert-progress';
-        const progressInner = document.createElement('div');
-        progressInner.className = 'batch-convert-progress-inner';
-        progressInner.style.width = '0%';
-        progressOuter.appendChild(progressInner);
+        const progress = createProgressBar();
         const statsEl = document.createElement('span');
         statsEl.className = 'batch-convert-count';
-        progressRow.append(progressOuter, statsEl);
+        progressRow.append(progress.element, statsEl);
         body.appendChild(progressRow);
 
         // —— 队列清单 ——
@@ -438,7 +434,7 @@ export function createBatchConvert(deps: { get backend(): any; get flash(): Func
                 const name = document.createElement('span');
                 name.className = 'batch-convert-item-name';
                 name.textContent = item.path;
-                name.title = item.path;
+                name.dataset.tip = item.path;
                 const status = document.createElement('span');
                 status.className = 'batch-convert-item-status';
                 status.textContent = item.status === 'ok'
@@ -456,7 +452,7 @@ export function createBatchConvert(deps: { get backend(): any; get flash(): Func
                 ? `成功 ${stats.ok} / 失败 ${stats.error} / 跳过 ${stats.skipped}`
                 : '';
             const total = state.job ? state.job.items.length : 0;
-            progressInner.style.width = total ? Math.round(((stats.ok + stats.error + stats.skipped) / total) * 100) + '%' : '0%';
+            progress.setPercent(total ? ((stats.ok + stats.error + stats.skipped) / total) * 100 : 0);
             startBtn.disabled = state.running || !state.job || !stats.pending;
             startBtn.textContent = state.running ? '转换中…' : '开始转换';
             retryBtn.disabled = state.running || !state.job || !stats.error;

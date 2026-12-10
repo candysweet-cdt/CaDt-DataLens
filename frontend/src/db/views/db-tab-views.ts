@@ -73,7 +73,7 @@ function mountWithSession(deps?: any, doc?: any, build?: any) {
         gate.append(ic, msg);
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'db-btn primary';
+        btn.className = 'dlg-btn sm primary';
         if (!st || st.status === 'closed') {
             msg.textContent = '会话未连接';
             btn.textContent = '连接';
@@ -201,11 +201,11 @@ function createDbTableViewsHost(deps?: any, t?: any, session?: any, paneEl?: any
         const input = inputWrap.control;
         const runBtn = document.createElement('button');
         runBtn.type = 'button';
-        runBtn.className = 'db-btn db-tab-query-run';
+        runBtn.className = 'dlg-btn sm db-tab-query-run';
         runBtn.textContent = '执行';
         const clearBtn = document.createElement('button');
         clearBtn.type = 'button';
-        clearBtn.className = 'db-btn db-tab-query-clear hidden';
+        clearBtn.className = 'dlg-btn sm db-tab-query-clear hidden';
         clearBtn.textContent = '收起结果';
         head.append(tag, inputWrap.element, runBtn, clearBtn);
         wrap.appendChild(head);
@@ -276,7 +276,7 @@ function createDbTableViewsHost(deps?: any, t?: any, session?: any, paneEl?: any
                     const td = document.createElement('td');
                     const value = row ? row[i] : '';
                     td.textContent = value == null ? '' : String(value);
-                    td.title = td.textContent;
+                    td.dataset.tip = td.textContent;
                     tr.appendChild(td);
                 }
                 tbody.appendChild(tr);
@@ -316,11 +316,11 @@ function createDbTableViewsHost(deps?: any, t?: any, session?: any, paneEl?: any
             actions.className = 'db-tab-query-status';
             const okBtn = document.createElement('button');
             okBtn.type = 'button';
-            okBtn.className = 'db-btn danger';
+            okBtn.className = 'dlg-btn sm danger';
             okBtn.textContent = '确认执行';
             const cancelBtn = document.createElement('button');
             cancelBtn.type = 'button';
-            cancelBtn.className = 'db-btn';
+            cancelBtn.className = 'dlg-btn sm';
             cancelBtn.textContent = '取消';
             const close = () => {
                 pending = null;
@@ -477,7 +477,7 @@ function createDbTableViewsHost(deps?: any, t?: any, session?: any, paneEl?: any
     function addButton(id?: any, label?: any, onClick?: any) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'db-btn db-tab-view-btn';
+        btn.className = 'dlg-btn sm db-tab-view-btn';
         btn.textContent = label;
         btn.dataset.view = id;
         btn.addEventListener('click', onClick);
@@ -646,7 +646,7 @@ export function createDbConsoleTabView(deps?: any, doc?: any) {
     headMeta.className = 'db-console-meta';
     const disconnectBtn = document.createElement('button');
     disconnectBtn.type = 'button';
-    disconnectBtn.className = 'db-btn';
+    disconnectBtn.className = 'dlg-btn sm';
     disconnectBtn.innerHTML = iconSvg('close', 12) + '<span>断开连接</span>';
     disconnectBtn.addEventListener('click', () => {
         disconnectSession(c.entryId);

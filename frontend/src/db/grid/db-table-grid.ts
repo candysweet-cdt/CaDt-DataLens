@@ -107,7 +107,7 @@ const dropBtn = mkBtn('undo', '放弃');
 // 提交 icon（图5 语义）：无修改灰、有修改亮；点击 = 预览弹层，Ctrl+Enter = 直接提交
 const submitBtn = document.createElement('button');
 submitBtn.type = 'button';
-submitBtn.className = 'db-btn';
+submitBtn.className = 'dlg-btn sm';
 submitBtn.innerHTML = iconSvg('check', 14);
 submitBtn.dataset.tip = '提交（点击出预览 · Ctrl+Enter 直接提交）';
 const pendingLabel = document.createElement('span');
@@ -133,7 +133,7 @@ const filterList = document.createElement('div');
 filterList.className = 'db-table-filter-list';
 const addFilterBtn = document.createElement('button');
 addFilterBtn.type = 'button';
-addFilterBtn.className = 'db-btn';
+addFilterBtn.className = 'dlg-btn sm';
 addFilterBtn.innerHTML = iconSvg('plus', 12) + '<span>加条件</span>';
 const orderLabel = document.createElement('div');
 orderLabel.className = 'db-filter-label hidden'; // 无排序列时隐藏（加行时移除）
@@ -142,7 +142,7 @@ const orderList = document.createElement('div');
 orderList.className = 'db-table-filter-list';
 const addOrderBtn = document.createElement('button');
 addOrderBtn.type = 'button';
-addOrderBtn.className = 'db-btn';
+addOrderBtn.className = 'dlg-btn sm';
 addOrderBtn.innerHTML = iconSvg('plus', 12) + '<span>加排序列</span>';
 filterArea.append(whereLabel, filterList, addFilterBtn, orderLabel, orderList, addOrderBtn);
 
@@ -185,7 +185,7 @@ el.append(filterArea, gridHost, statusBar);
 function mkBtn(icon: any, label: any) {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'db-btn';
+    b.className = 'dlg-btn sm';
     b.innerHTML = iconSvg(icon, 12) + '<span>' + label + '</span>';
     return b;
 }
@@ -413,7 +413,7 @@ function addOrderRow(initial?: any) {
     dirSel.element.classList.add('db-filter-op');
     const rm = document.createElement('button');
     rm.type = 'button';
-    rm.className = 'db-btn';
+    rm.className = 'dlg-btn sm';
     rm.innerHTML = iconSvg('close', 12);
     colSel.control.addEventListener('change', () => { cond.column = colSel.control.value; loadPage(); });
     dirSel.control.addEventListener('change', () => { cond.desc = dirSel.control.value === 'desc'; loadPage(); });
@@ -644,11 +644,11 @@ function openImportMapping({headers, fileRows, targets}: any) {
     }
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
-    cancelBtn.className = 'db-btn';
+    cancelBtn.className = 'dlg-btn sm';
     cancelBtn.textContent = '取消';
     const okBtn = document.createElement('button');
     okBtn.type = 'button';
-    okBtn.className = 'db-btn primary';
+    okBtn.className = 'dlg-btn sm primary';
     okBtn.textContent = '载入 ' + fileRows.length + ' 行';
     const msgEl = document.createElement('div');
     msgEl.className = 'db-ds-msg';
@@ -740,7 +740,7 @@ function addFilterRow(initial?: any) {
     const valInput = createInput({value: cond.value, placeholder: '值'});
     const rm = document.createElement('button');
     rm.type = 'button';
-    rm.className = 'db-btn';
+    rm.className = 'dlg-btn sm';
     rm.innerHTML = iconSvg('close', 12);
     const syncValue = () => {
         valInput.element.hidden = !filterOpNeedsValue(opSel.control.value);
@@ -953,11 +953,11 @@ function openPreviewOverlay(stmts: any, changes: any) {
     }
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
-    cancelBtn.className = 'db-btn';
+    cancelBtn.className = 'dlg-btn sm';
     cancelBtn.textContent = '取消';
     const okBtn = document.createElement('button');
     okBtn.type = 'button';
-    okBtn.className = 'db-btn danger';
+    okBtn.className = 'dlg-btn sm danger';
     okBtn.textContent = '提交（不可自动回滚）';
     // 外壳走 db-modal。注：迁移前这里引用了未声明的 `foot`（ReferenceError），
     // 「提交预览」弹窗实际打不开——脚部由 openDbDialog 提供，顺带修掉。

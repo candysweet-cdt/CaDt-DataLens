@@ -13,6 +13,7 @@
 import {kvGet, kvSet} from '../../core/kv-store.ts';
 import {UPDATE_PROMPT_VERSION_KEY} from '../../core/storage-keys.ts';
 import {onAppEvent} from '../../core/app-events.ts';
+import {createProgressBar} from '../../core/ui/progress.ts';
 import {
     formatUpdateProgress,
     shouldAutoPromptUpdate,
@@ -95,10 +96,22 @@ function hideUpdatePill() {
 }
 
 // ---- 进展 UI ----
+// 进度条句柄：条体只建一次挂进 index.html 的挂载点；后续只改宽度。
+// 每次事件重建节点会把 width 的过渡打断（节点换新 = 从 0 开始），也会让 setPercent 的同值跳过失效。
+let progressBar: ReturnType<typeof createProgressBar> | null = null;
+function ensureProgressBar(host: HTMLElement) {
+    if (!progressBar) progressBar = createProgressBar({percent: 0});
+    if (host.firstChild !== progressBar.element) {
+        host.textContent = '';
+        host.appendChild(progressBar.element);
+    }
+    return progressBar;
+}
+
 function resetProgress() {
     const els = deps.elsDialogs;
     els.updateProgress.classList.add('hidden');
-    els.updateProgressBar.style.width = '0%';
+    ensureProgressBar(els.updateProgressBar).setPercent(0);
     els.updateProgressText.textContent = '';
 }
 
@@ -113,7 +126,7 @@ function renderProgress(state: UpdateDownloadState) {
         : (total > 0
             ? (Number.isFinite(raw) ? Math.max(0, Math.min(100, raw)) : Math.floor(received * 100 / total))
             : 0);
-    els.updateProgressBar.style.width = pct + '%';
+    ensureProgressBar(els.updateProgressBar).setPercent(pct);
     els.updateProgressText.textContent = formatUpdateProgress(state);
 }
 

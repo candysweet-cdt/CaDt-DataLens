@@ -11,6 +11,7 @@
 // 「按住卡片头部拖到遮罩上松手」会被判成点遮罩→误关（方案 D9 的实测结论）。
 //
 // 方案与验收标准：docs/unfinished-plans/modal-shell.md。
+import {el} from '../dom.ts';
 import {iconSvg} from '../icons.ts';
 import {overlayStack} from './overlay-stack.ts';
 
@@ -101,13 +102,6 @@ export type ModalInstance = {
     close: () => void;
     el: ModalEls;
 };
-
-/** @param {string} tag @param {string} [cls] @returns {HTMLElement} */
-function el(tag: string, cls?: string): HTMLElement {
-    const node = document.createElement(tag);
-    if (cls) node.className = cls;
-    return node;
-}
 
 /** @param {HTMLElement[] | HTMLElement} body @returns {HTMLElement[]} */
 function toArray(body: HTMLElement[] | HTMLElement): HTMLElement[] {
@@ -314,9 +308,11 @@ export function createModal(opts: ModalOptions): ModalShell {
             els.foot = undefined;
         }
 
-        // 复用外壳：清掉上次拖拽留下的内联定位（createDialogDrag 会写 left/top/transform），
-        // 否则开场动画结束后会跳回上次拖到的位置（方案 §八 的存量问题，外壳内化）
+        // 复用外壳：清掉上次拖拽留下的内联定位（createDialogDrag 会写 position/left/top/transform），
+        // 否则开场动画结束后会跳回上次拖到的位置（方案 §八 的存量问题，外壳内化）。
+        // position 也要清：拖拽首按会把卡片转成 fixed，留着下次打开就脱离宿主容器（.ai-dialog 的 absolute）。
         if (reuse && els.card.style) {
+            els.card.style.position = '';
             els.card.style.left = '';
             els.card.style.top = '';
             els.card.style.transform = '';

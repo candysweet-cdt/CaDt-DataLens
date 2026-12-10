@@ -66,7 +66,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
     const headKey = document.createElement('span');
     headKey.className = 'db-redis-keyname';
     headKey.textContent = key;
-    headKey.title = key;
+    headKey.dataset.tip = key;
     const typeBadge = document.createElement('span');
     typeBadge.className = 'db-redis-type';
     const ttlBadge = document.createElement('span');
@@ -89,7 +89,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
     function iconBtn(icon: any, tip: any) {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = 'db-btn';
+        b.className = 'dlg-btn sm';
         b.dataset.tip = tip;
         b.innerHTML = iconSvg(icon, 12);
         return {element: b};
@@ -208,7 +208,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
             strFormatSel.control.addEventListener('change', renderStrBody);
             const editBtn = document.createElement('button');
             editBtn.type = 'button';
-            editBtn.className = 'db-btn';
+            editBtn.className = 'dlg-btn sm';
             editBtn.textContent = '编辑';
             if (editable) {
                 editBtn.addEventListener('click', () => openStringEditor(v));
@@ -331,15 +331,15 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         const foot = dlg.foot;
         const cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
-        cancelBtn.className = 'db-btn';
+        cancelBtn.className = 'dlg-btn sm';
         cancelBtn.textContent = '取消';
         const saveBtn = document.createElement('button');
         saveBtn.type = 'button';
-        saveBtn.className = 'db-btn primary';
+        saveBtn.className = 'dlg-btn sm primary';
         saveBtn.textContent = '保存…';
         const delRowBtn = document.createElement('button');
         delRowBtn.type = 'button';
-        delRowBtn.className = 'db-btn danger';
+        delRowBtn.className = 'dlg-btn sm danger';
         delRowBtn.textContent = '删除该行';
         foot.append(cancelBtn, delRowBtn, saveBtn);
         const close = dlg.close;
@@ -384,11 +384,11 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         const foot = dlg.foot;
         const cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
-        cancelBtn.className = 'db-btn';
+        cancelBtn.className = 'dlg-btn sm';
         cancelBtn.textContent = '取消';
         const okBtn = document.createElement('button');
         okBtn.type = 'button';
-        okBtn.className = 'db-btn primary';
+        okBtn.className = 'dlg-btn sm primary';
         okBtn.textContent = '确认提交';
         foot.append(cancelBtn, okBtn);
         const close = dlg.close;
@@ -426,11 +426,11 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         const foot = dlg.foot;
         const cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
-        cancelBtn.className = 'db-btn';
+        cancelBtn.className = 'dlg-btn sm';
         cancelBtn.textContent = '取消';
         const saveBtn = document.createElement('button');
         saveBtn.type = 'button';
-        saveBtn.className = 'db-btn primary';
+        saveBtn.className = 'dlg-btn sm primary';
         saveBtn.textContent = '保存…';
         foot.append(cancelBtn, saveBtn);
         const close = dlg.close;
@@ -457,7 +457,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         line.append(label, ttlInput.element);
         const persistBtn = document.createElement('button');
         persistBtn.type = 'button';
-        persistBtn.className = 'db-btn';
+        persistBtn.className = 'dlg-btn sm';
         persistBtn.textContent = 'PERSIST（改为永久）';
         const dlg = openDbDialog({
             id: 'db-redis-ttl',
@@ -469,11 +469,11 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         const foot = dlg.foot;
         const cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
-        cancelBtn.className = 'db-btn';
+        cancelBtn.className = 'dlg-btn sm';
         cancelBtn.textContent = '取消';
         const okBtn = document.createElement('button');
         okBtn.type = 'button';
-        okBtn.className = 'db-btn primary';
+        okBtn.className = 'dlg-btn sm primary';
         okBtn.textContent = '应用';
         foot.append(cancelBtn, okBtn);
         const close = dlg.close;

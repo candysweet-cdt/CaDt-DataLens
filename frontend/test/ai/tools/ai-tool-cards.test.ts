@@ -432,10 +432,14 @@ test('表格复制钮接线：enhanceAITables 定义、两处挂载、去重与�
     assert.match(src, /enhanceAITables,\s*\n\s*enhanceAnswerBody,/, '工厂返回值必须导出 enhanceAITables');
 });
 
-test('表格复制钮样式：悬停显形 + 键盘聚焦显形 + 触屏常驻 + 包层留白不压表头', () => {
+test('表格复制钮样式：悬停显形 + 键盘聚焦显形 + 触屏常驻 + 悬浮不占文档流', () => {
     const css = readAllStyles();
-    assert.match(css, /\.ai-table-wrap \{[^}]*position: relative;[^}]*padding-top: 20px;/,
-        '包层必须留白放按钮（表格 width:100% 没有顶部工具条，按钮不能压在表头上）');
+    assert.match(css, /\.ai-table-wrap \{[^}]*position: relative;/,
+        '包层必须是定位上下文，复制钮才能悬浮在表格右上角');
+    assert.ok(!/\.ai-table-wrap \{[^}]*padding-top/.test(css),
+        '包层不得留白占位（旧 padding-top:20px 把按钮顶成单独一行，作者反馈难看）');
+    assert.match(css, /\.ai-table-copy \{[^}]*position: absolute;[^}]*background: var\(--panel2\);/,
+        '复制钮必须绝对定位悬浮，且底色与表头同色（压住表头文字不露底）');
     assert.match(css, /\.ai-table-copy \{[^}]*opacity: 0;[^}]*pointer-events: none;/,
         '复制钮默认隐藏');
     assert.match(css, /\.ai-table-wrap:hover \.ai-table-copy,\s*\.ai-table-wrap:focus-within \.ai-table-copy \{[^}]*opacity: 1;[^}]*pointer-events: auto;/,

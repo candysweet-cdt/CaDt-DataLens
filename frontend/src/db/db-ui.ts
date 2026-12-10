@@ -271,11 +271,11 @@ function redisDeleteByPrefixConfirm(deps: DbUiDeps, entry: any, db: any, prefix:
     const wordInput = createInput({value: '', placeholder: '输入 ' + prefix + ' 确认'});
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
-    cancelBtn.className = 'db-btn';
+    cancelBtn.className = 'dlg-btn sm';
     cancelBtn.textContent = '取消';
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
-    delBtn.className = 'db-btn danger';
+    delBtn.className = 'dlg-btn sm danger';
     delBtn.textContent = '删除';
     delBtn.disabled = true;
     // 外壳（遮罩 / 栈 / Esc / 点遮罩 / 拆除）走 modal-shell，db-preview 视觉由 openDbDialog 叠
@@ -351,11 +351,11 @@ function openPluginEntryDialog(driver: any, existing: any) {
         }
         const cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
-        cancelBtn.className = 'db-btn';
+        cancelBtn.className = 'dlg-btn sm';
         cancelBtn.textContent = '取消';
         const saveBtn = document.createElement('button');
         saveBtn.type = 'button';
-        saveBtn.className = 'db-btn primary';
+        saveBtn.className = 'dlg-btn sm primary';
         saveBtn.textContent = '保存';
         const msgEl = document.createElement('div');
         msgEl.className = 'db-ds-msg';
@@ -685,7 +685,7 @@ function renderSidebar() {
     // 单一入口 + 弹出菜单选类型：窄宽度下不撑横滚条（三个并列按钮会被裁掉）
     const addBtn = document.createElement('button');
     addBtn.type = 'button';
-    addBtn.className = 'db-btn primary';
+    addBtn.className = 'dlg-btn sm primary';
     addBtn.innerHTML = iconSvg('plus', 12) + '<span>新建连接</span>';
     addBtn.addEventListener('click', () => {
         const rect = addBtn.getBoundingClientRect();

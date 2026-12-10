@@ -225,7 +225,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
         });
         const flatBtn = document.createElement('button');
         flatBtn.type = 'button';
-        flatBtn.className = 'db-btn db-redis-flat';
+        flatBtn.className = 'dlg-btn sm db-redis-flat';
         flatBtn.dataset.tip = rs.flat ? '切换为前缀分组' : '切换为扁平列表';
         flatBtn.innerHTML = iconSvg(rs.flat ? 'tree' : 'list', 12);
         flatBtn.addEventListener('click', () => {
@@ -259,7 +259,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
         if (!node.loading && node.cursor !== 0) {
             const more = document.createElement('button');
             more.type = 'button';
-            more.className = 'db-btn db-redis-more';
+            more.className = 'dlg-btn sm db-redis-more';
             more.textContent = '加载更多（已匹配 ' + node.keys.length + '）';
             more.addEventListener('click', () => loadRedisNode(entry, snap.info, db, prefix, true));
             wrap.appendChild(more);
@@ -465,7 +465,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
         } else if (snap && snap.status === 'error') {
             const b = document.createElement('span');
             b.className = 'db-tree-badge warn';
-            b.title = snap.error;
+            b.dataset.tip = snap.error;
             b.textContent = '连接失败';
             row.appendChild(b);
         } else if (snap && snap.info) {
@@ -484,7 +484,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
         const menuBtn = document.createElement('button');
         menuBtn.type = 'button';
         menuBtn.className = 'db-tree-act';
-        menuBtn.title = '操作';
+        menuBtn.dataset.tip = '操作';
         menuBtn.innerHTML = iconSvg('more', 12);
         menuBtn.addEventListener('click', (ev: any) => {
             ev.stopPropagation();
@@ -531,7 +531,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
             hintText(area, '连接失败：' + snap.error, 'error');
             const retry = document.createElement('button');
             retry.type = 'button';
-            retry.className = 'db-btn';
+            retry.className = 'dlg-btn sm';
             retry.textContent = '重试连接';
             retry.addEventListener('click', () => {
                 resetTree(entry.id);
@@ -664,7 +664,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'db-tree-act';
-            btn.title = actionBtn.title;
+            btn.dataset.tip = actionBtn.title;
             btn.innerHTML = iconSvg('plus', 12);
             btn.addEventListener('click', (ev: any) => {
                 ev.stopPropagation();
@@ -704,7 +704,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
             const cm = document.createElement('span');
             cm.className = 'db-tree-comment';
             cm.textContent = obj.comment;
-            cm.title = obj.comment;
+            cm.dataset.tip = obj.comment;
             row.appendChild(cm);
         }
         row.addEventListener('dblclick', () => deps.openTable(entry, db, obj));

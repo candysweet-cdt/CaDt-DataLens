@@ -946,21 +946,37 @@
    z-index 由全局弹层栈分配（modal 档，遮罩作 underEl），这里不写 z-index。 */
 .modal-mask {
     position: fixed; inset: 0;
-    background: color-mix(in srgb, var(--text) 42%, transparent);
+    /* 与静态弹窗的 #dialog-mask 同一口径：跟随主题的 --mask（深色 = 黑 50%，浅色 = 蓝黑 28%）。
+       此前用 color-mix(--text 42%)，深色主题下 text 近白 → 遮罩发白、底下的界面反而更亮。 */
+    background: var(--mask);
     display: flex; align-items: center; justify-content: center;
+    /* 与 AI 面板的 .ai-dialog（padding:14px）对齐：窄窗口下卡片与视口边缘至少留 14px */
+    padding: 14px;
 }
 .modal-mask.hidden { display: none; }
-
-/* 图谱操作模态（新建分支 / 分支重置 / 签出冲突）：标准 .dialog 外壳 + 自持遮罩。
-   外壳（定位/居中/背景/边框/阴影/头部拖动）继承 .dialog（style.css:1342），
-   头部 .dialog-head 命中 createDialogDrag；按钮用 .dlg-btn；这里只写尺寸与内部增量。
-   .gg-modal-overlay 是 A 组迁移前的旧遮罩类名，保留作别名（迁移全部完成后再清理）。 */
-.gg-modal-overlay {
-    position: fixed; inset: 0;
-    background: color-mix(in srgb, var(--text) 42%, transparent);
-    display: flex; align-items: center; justify-content: center;
-    /* z-index 由全局弹层栈分配（modal 档） */
+/* 容器即遮罩：卡片改走流内 flex 居中。.dialog 基础样式是 position:fixed + translate（给静态
+   #dialog-mask 用），放进遮罩后会让 flex 居中与上面那条 padding 全部失效（fixed 相对视口）。
+   只重置定位、不碰宽度与高度——各族（.db-preview 78vh / .db-ds-dialog 760px / .gg-modal 420px…）
+   的尺寸规则原样生效；窄窗口时卡片作为 flex item 还会自动收窄，不再溢出视口。
+   拖拽不受影响：createDialogDrag 首次按下会把卡片转成 fixed 并写 left/top（core/ui/dialog-drag.ts）。 */
+.modal-mask > .dialog {
+    /* relative 而不是 static：overlay-stack 给卡片写内联 z-index，static 元素上 z-index 不生效 */
+    position: relative;
+    left: auto; top: auto;
+    transform: none;
 }
+/* 遮罩内的卡片不能沿用 .dialog 的 ui-dialog-in（终态是 translate(-50%,-50%)，在 flex 居中的卡片上
+   会先跳一下再回位），换一条只做位移+缩放的进场动画。 */
+@keyframes ui-modal-in {
+    from { opacity: 0; transform: translateY(8px) scale(.98); }
+    to { opacity: 1; transform: none; }
+}
+.modal-mask > .dialog:not(.hidden) { animation: ui-modal-in var(--dur-2) var(--ease-out); }
+
+/* 图谱操作模态（新建分支 / 分支重置 / 签出冲突）：标准 .dialog 外壳 + 外壳自带的 .modal-mask
+   遮罩（旧别名 .gg-modal-overlay 已随 A 组迁移删除）。
+   外壳（定位/居中/背景/边框/阴影/头部拖动）继承 .dialog（style.css:1342），
+   头部 .dialog-head 命中 createDialogDrag；按钮用 .dlg-btn；这里只写尺寸与内部增量。 */
 .gg-modal { width: 420px; max-width: calc(100vw - 48px); }
 .gg-modal .dialog-body { max-height: min(70vh, calc(100vh - 120px)); }
 .gg-modal-row { display: flex; align-items: center; gap: 8px; }
@@ -1526,23 +1542,6 @@ body.preview-only #enc-popover { display: none !important; }
 .db-left-actions { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
 .db-conn-section { border-top: 1px solid var(--border); padding: 8px 10px 10px; max-height: 42%; overflow: auto; }
 .db-conn-head { font-size: var(--fs-11); color: var(--muted); margin-bottom: 6px; }
-/* 按钮统一规格（方案 §4「按钮」，P2）：secondary 变体（--ctl-h-sm / --r-sm / --line-strong / --fs-12），
-   现状 ~22px 就近映射到 --ctl-h-sm，不做整体放大；danger 档换成语义色实心底（原先误用 accent 档）。 */
-.db-btn { display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; min-height: var(--ctl-h-sm);
-    border: 1px solid var(--line-strong); background: var(--panel2);
-    color: var(--text); border-radius: var(--r-sm); padding: 3px 9px; font-size: var(--fs-12); cursor: pointer; white-space: nowrap;
-    transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out); }
-.db-btn[hidden] { display: none !important; } /* hidden 属性会被 display:inline-flex 覆盖（编辑簇显隐靠它） */
-.db-btn:hover:not(:disabled) { border-color: var(--accent); }
-.db-btn:active:not(:disabled) { background: var(--surface-pressed); }
-.db-btn:disabled { opacity: .4; cursor: not-allowed; }
-.db-btn.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent-fill); }
-.db-btn.primary:hover:not(:disabled) { border-color: var(--accent-fill-hover); background: var(--accent-fill-hover); }
-.db-btn.primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent-fill) 86%, #000); }
-.db-btn.danger { background: var(--danger-fill); border-color: var(--danger-fill); color: var(--on-danger-fill); }
-.db-btn.danger:hover:not(:disabled) { background: var(--danger-fill-hover); border-color: var(--danger-fill-hover); }
-.db-btn.danger:active:not(:disabled) { background: color-mix(in srgb, var(--danger-fill) 86%, #000); }
-.db-btn.active { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); }
 .db-tree { flex: 1; overflow: auto; padding: 6px 4px; }
 .db-tree-row { display: flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: var(--r-sm); cursor: pointer;
     font-size: var(--fs-13); color: var(--text); min-width: 0; }
@@ -1599,7 +1598,7 @@ body.preview-only #enc-popover { display: none !important; }
 .db-tab-views { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .db-tab-views-bar { display: flex; align-items: center; gap: 4px; padding: 4px 10px; border-bottom: 1px solid var(--border); background: var(--bg-soft, transparent); }
 .db-tab-views-label { color: var(--muted); font-size: var(--fs-11); margin-right: 2px; }
-.db-tab-view-btn { padding: 2px 10px; font-size: var(--fs-12); }
+.dlg-btn.db-tab-view-btn { padding: 2px 10px; font-size: var(--fs-12); }
 .db-tab-view-btn.active { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent-fill); }
 .db-tab-views-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .db-tab-view-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -1688,7 +1687,6 @@ body.preview-only #enc-popover { display: none !important; }
     border-radius: 0; background: var(--bg); font-size: var(--fs-12); min-width: 0; }
 /* 单元格裁剪外圈，焦点由编辑框内的实线边框承载。 */
 .db-cell-editing .dlg-input:focus { border-color: var(--focus-ring); outline: none; }
-.db-preview-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.42); display: flex; align-items: center; justify-content: center; }
 .db-preview { background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md); min-width: 420px; max-width: 720px;
     max-height: 78vh; display: flex; flex-direction: column; box-shadow: var(--elev-3); }
 .db-preview-head { padding: 10px 14px; font-size: var(--fs-13); font-weight: 600; color: var(--text); border-bottom: 1px solid var(--border); }
@@ -1766,9 +1764,8 @@ aside[data-sidebar-view="maven"] #maven-panel { display: flex; flex: 1; min-heig
 .mv-hint { padding: 6px 10px; font-size: var(--fs-12); color: var(--muted); line-height: 1.7; }
 .mv-gate { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 10px; color: var(--muted); padding: 20px 14px; text-align: center; font-size: var(--fs-13); line-height: 1.7; }
-/* Maven 目标弹窗：标准 .dialog 外壳 + 可拖动头部。遮罩走主题变量，控件/按钮用封装类。 */
-.maven-goal-dialog { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-    background: color-mix(in srgb, var(--text) 42%, transparent); }
+/* Maven 目标弹窗：标准 .dialog 外壳 + 可拖动头部。遮罩由外壳的 .modal-mask 提供，
+   控件/按钮用封装类。 */
 .maven-goal-box { width: 460px; max-width: calc(100vw - 48px); }
 .maven-goal-body { padding: 14px 16px; }
 .maven-goal-hint { font-size: var(--fs-12); color: var(--muted); line-height: 1.7; }
@@ -1814,7 +1811,7 @@ aside[data-sidebar-view="maven"] #maven-panel { display: flex; flex: 1; min-heig
 .db-tab-session { height: 100%; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
 .db-tab-gate { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 10px;
     color: var(--muted); font-size: var(--fs-13); text-align: center; padding: 20px; max-width: 520px; }
-.db-tab-gate .db-btn { margin-top: 4px; }
+.db-tab-gate .dlg-btn { margin-top: 4px; }
 .db-console-view { height: 100%; display: flex; flex-direction: column; background: var(--bg); }
 .db-console-head { display: flex; align-items: center; gap: 8px; padding: 7px 12px;
     border-bottom: 1px solid var(--border); background: var(--panel); flex: none; }
@@ -1864,8 +1861,8 @@ aside[data-sidebar-view="maven"] #maven-panel { display: flex; flex: 1; min-heig
 /* 侧栏：模式过滤行（搜索框 + 扁平/分组切换）与「加载更多」 */
 .db-redis-search { display: flex; align-items: center; gap: 5px; padding: 4px 8px 4px 52px; }
 .db-redis-pattern { flex: 1; min-width: 0; height: 24px; font-size: var(--fs-12); padding: 2px 6px; }
-.db-redis-flat { flex: none; padding: 3px 6px; }
-.db-redis-more { margin: 4px 8px 4px 68px; font-size: var(--fs-11); }
+.dlg-btn.db-redis-flat { flex: none; padding: 3px 6px; }
+.dlg-btn.db-redis-more { margin: 4px 8px 4px 68px; font-size: var(--fs-11); }
 .db-redis-node { padding: 0; }
 
 /* 键查看器标签页：头部信息条（键名/类型/TTL/长度/动作） */
@@ -1881,7 +1878,7 @@ aside[data-sidebar-view="maven"] #maven-panel { display: flex; flex: 1; min-heig
 .db-redis-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .db-redis-str { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 8px 12px; overflow: auto; }
 .db-redis-strtoolbar { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; flex: none; }
-.db-redis-strtoolbar .db-btn { flex: none; }
+.db-redis-strtoolbar .dlg-btn { flex: none; }
 .db-redis-strpre { flex: 1; min-height: 120px; margin: 0; padding: 10px; background: var(--panel);
     border: 1px solid var(--border); border-radius: var(--r-sm); overflow: auto; white-space: pre-wrap;
     word-break: break-all; font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: var(--fs-12);
@@ -1904,8 +1901,10 @@ aside[data-sidebar-view="maven"] #maven-panel { display: flex; flex: 1; min-heig
 /* 桌面控制安装进度（外部工具页）：阶段文本 + 细进度条。
    percent 是阶段估算（uv 下载拿不到字节进度），所以条只是进度感，不宣称精确。 */
 .extcap-desktop-progress { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 2px; }
-.extcap-desktop-progress-bar { height: 6px; border-radius: var(--r-xs); background: var(--panel2); overflow: hidden; }
-.extcap-desktop-progress-fill { height: 100%; background: var(--accent); border-radius: var(--r-xs); transition: width var(--dur-2) var(--ease-out); }
+.extcap-desktop-progress-bar { background: var(--panel2); }
+/* 本体走 core/ui/progress.ts 的 .app-progress，这里只留本页的方角差异。
+   方角是有意例外：tokens.css 约定进度条用 --r-full，此处沿用旧观感（与 batch-convert 同批同款处理）。 */
+.extcap-desktop-progress-bar, .extcap-desktop-progress-bar .app-progress-fill { border-radius: var(--r-xs); }
 .extcap-desktop-progress-text { font-size: var(--fs-12); color: var(--muted); word-break: break-all; }
 .extcap-desktop-progress-text.is-error { color: var(--red); }
 

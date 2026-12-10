@@ -164,9 +164,6 @@ body.terminal-only #terminal-panel > .term-head { display: none !important; }
 .ai-group-dialog-row > :first-child { flex: none; min-width: 64px; color: var(--muted); }
 .ai-group-dialog-rotate { display: flex; align-items: center; gap: 8px; font-size: var(--fs-12); }
 .ai-group-dialog-rotate-label { flex: none; min-width: 64px; color: var(--muted); }
-/* 页脚按钮离底边留距离：.dialog-footer 只有 margin-top，body 的 padding-bottom 又小，
-   按钮会贴着弹窗底边 */
-.ai-group-dialog .dialog-footer { margin-bottom: 4px; }
 /* 编辑分组弹窗的模型区：条目列表 + 字段行（模型清单归分组，在这里维护） */
 .ai-group-dialog-models { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .ai-group-dialog-models-head { display: flex; align-items: center; gap: 8px; font-size: var(--fs-12); }

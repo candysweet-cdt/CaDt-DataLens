@@ -24,6 +24,8 @@ import {createInput, createSwitch} from '../../core/ui/form-controls.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {el as domEl} from '../../core/dom.ts';
+import {placePopover} from '../../core/ui/popover-position.ts';
 import {createModal} from '../../core/ui/modal-shell.ts';
 import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
 import {usageCompactLine} from '../usage/ai-usage-quota.ts';
@@ -275,9 +277,9 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         cardReorderRoot = opt.modelList;
         // 拖拽项 = 散账号卡 + 整组块：分组与散账号在同一个顺序流里，拖组块 = 整组移动；
         // 组内成员排序由每块自己的内核负责（mountGroupReorder）。
-        const dragIdOf = (el: HTMLElement) => el.dataset.groupId
-            ? 'group:' + el.dataset.groupId
-            : (el.dataset.profileId || '');
+        const dragIdOf = (nodeEl: HTMLElement) => nodeEl.dataset.groupId
+            ? 'group:' + nodeEl.dataset.groupId
+            : (nodeEl.dataset.profileId || '');
         const profileById = (id: string) => ((getConfig().profiles || []) as any[]).find((p?: any) => p && p.id === id);
         const groupOfDragId = (id: string) => (id.startsWith('group:') ? id.slice(6) : '');
         cardReorder = createDragReorder({
@@ -372,7 +374,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
 
     function openCardMenu(profile?: any, anchor?: any, event?: any) {
         closeCardMenu();
-        const rect = (event && event.currentTarget || anchor).getBoundingClientRect();
+        const anchorEl = (event && event.currentTarget) || anchor;
         const menu = document.createElement('div');
         menu.className = 'ai-model-card-menu';
         const inGroup = !!profile.groupId && groupMetaOf(profile.groupId);
@@ -406,15 +408,10 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         }
         document.body.appendChild(menu);
         cardMenuEl = menu;
-        const width = menu.offsetWidth || 132;
-        let left = rect.right - width;
-        let top = rect.bottom + 4;
-        if (top + menu.offsetHeight > window.innerHeight - 8) top = Math.max(8, rect.top - menu.offsetHeight - 4);
-        menu.style.left = Math.max(8, left) + 'px';
-        menu.style.top = top + 'px';
+        placePopover(menu, anchorEl, {align: 'right', gap: 4, margin: 8});
         cardMenuHandle = overlayStack.open({
             id: 'ai-model-card-menu', kind: 'popover', el: menu,
-            closeOnOutsideClick: true, anchors: [anchor],
+            closeOnOutsideClick: true, anchors: [anchorEl],
             onClose: () => { closeCardMenu(); return true; },
         });
     }
@@ -766,7 +763,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
     }
     function openGroupMenu(groupMeta: any, anchor?: any, event?: any) {
         closeGroupMenu();
-        const rect = (event && event.currentTarget || anchor).getBoundingClientRect();
+        const anchorEl = (event && event.currentTarget) || anchor;
         const menu = document.createElement('div');
         menu.className = 'ai-model-card-menu';
         const items = [
@@ -790,15 +787,10 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         }
         document.body.appendChild(menu);
         groupMenuEl = menu;
-        const width = menu.offsetWidth || 132;
-        let left = rect.right - width;
-        let top = rect.bottom + 4;
-        if (top + menu.offsetHeight > window.innerHeight - 8) top = Math.max(8, rect.top - menu.offsetHeight - 4);
-        menu.style.left = Math.max(8, left) + 'px';
-        menu.style.top = top + 'px';
+        placePopover(menu, anchorEl, {align: 'right', gap: 4, margin: 8});
         groupMenuHandle = overlayStack.open({
             id: 'ai-model-group-menu', kind: 'popover', el: menu,
-            closeOnOutsideClick: true, anchors: [anchor],
+            closeOnOutsideClick: true, anchors: [anchorEl],
             onClose: () => { closeGroupMenu(); return true; },
         });
     }
@@ -820,10 +812,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         }
     }
     function groupDialogNode(tag: string, className?: string, text?: string) {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text != null) node.textContent = text;
-        return node;
+        return domEl(tag, className, text);
     }
     function openGroupDialog(options?: {group?: any; template?: any}) {
         const editing = options && options.group;

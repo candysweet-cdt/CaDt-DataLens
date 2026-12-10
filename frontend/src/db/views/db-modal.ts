@@ -2,7 +2,7 @@
 //
 // 分层：modal-shell 只管行为（遮罩 / 栈 / Esc / 点遮罩 / 关闭收口 / 挂载拆除），
 // 这里只管「DB 对话框长什么样」：卡片 .db-preview（+ 变体类）、头部 .db-preview-head、
-// 主体 .db-preview-body、脚部 .db-preview-foot、遮罩 .db-preview-mask。
+// 主体 .db-preview-body、脚部 .db-preview-foot；遮罩直接用外壳的 .modal-mask（主题变量底色）。
 // 家族 CSS（overlay.css，晚于 app.css 加载）负责压回 .dialog* 的默认值，见 overlay.css 的
 // 「db-preview 外套」注释块；本文件不写样式。
 import {createModal} from '../../core/ui/modal-shell.ts';
@@ -34,7 +34,6 @@ export function openDbDialog(cfg: {
         mask: 'auto',
         tier: 'dialog',
         cardClass: ['db-preview', ...(cfg.cardClass || [])],
-        extraClass: ['db-preview-mask'],
         onClose: cfg.onClose,
     });
     modal.open({title: cfg.title, showClose: false, body: cfg.body});

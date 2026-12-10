@@ -91,7 +91,7 @@ export function createDbGrid(opts: GridOptions = {}) {
             const cell = document.createElement('div');
             cell.className = 'db-grid-hcell' + (col === sortColumn ? (sortDesc ? ' sort-desc' : ' sort-asc') : '');
             cell.textContent = col;
-            cell.title = col;
+            cell.dataset.tip = col;
             if (onHeaderClick) {
                 cell.addEventListener('click', (ev) => {
                     // 拖拽手柄的 click 不触发排序（拖完松手落把手处会被当成点击）

@@ -169,8 +169,10 @@ html[data-theme="light"] .ai-composer .ai-pill:disabled:hover {
     padding: 2px 9px; border-radius: var(--r-xl); white-space: nowrap;
 }
 .batch-convert-progress-row { display: flex; gap: 10px; align-items: center; }
-.batch-convert-progress { flex: 1 1 auto; height: 6px; border-radius: var(--r-xs); background: var(--border); overflow: hidden; }
-.batch-convert-progress-inner { height: 100%; background: var(--accent); transition: width var(--dur-1) var(--ease-out); }
+.batch-convert-progress-row .app-progress { flex: 1 1 auto; background: var(--border); border-radius: var(--r-xs); }
+/* 方角覆盖：进度条按令牌口径该用 --r-full（tokens.css），这两处沿用各自旧的 --r-xs 以保持既有观感，
+   属于「等价优先于统一」的有意例外（extcap 同批同样处理）。 */
+.batch-convert-progress-row .app-progress-fill { border-radius: var(--r-xs); transition: width var(--dur-1) var(--ease-out); }
 .batch-convert-list {
     border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg);
     padding: 4px 8px; min-height: 60px; max-height: 34vh; overflow: auto; font-size: var(--fs-12);

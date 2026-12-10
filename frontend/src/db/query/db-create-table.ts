@@ -87,7 +87,7 @@ export function openCreateTableForm({backend, info, logActivity, onCreated}: For
     form.appendChild(colList);
     const addColBtn = document.createElement('button');
     addColBtn.type = 'button';
-    addColBtn.className = 'db-btn';
+    addColBtn.className = 'dlg-btn sm';
     addColBtn.innerHTML = iconSvg('plus', 12) + '<span>加一列</span>';
     addColBtn.addEventListener('click', () => addColumnRow());
     form.appendChild(addColBtn);
@@ -108,7 +108,7 @@ export function openCreateTableForm({backend, info, logActivity, onCreated}: For
     function wrapFlag(label: string, el: HTMLElement): HTMLLabelElement {
         const wrap = document.createElement('label');
         wrap.className = 'db-ct-flag';
-        wrap.title = label;
+        wrap.dataset.tip = label;
         const text = document.createElement('span');
         text.textContent = label;
         wrap.append(el, text);
@@ -125,7 +125,7 @@ export function openCreateTableForm({backend, info, logActivity, onCreated}: For
         const rm = document.createElement('button');
         rm.type = 'button';
         rm.className = 'db-tree-act';
-        rm.title = '删除此列';
+        rm.dataset.tip = '删除此列';
         rm.innerHTML = iconSvg('close', 12);
         const refs: ColRefs = {row, name, type, pk, notNull};
         colRefs.push(refs);
@@ -144,11 +144,11 @@ export function openCreateTableForm({backend, info, logActivity, onCreated}: For
 
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
-    cancelBtn.className = 'db-btn';
+    cancelBtn.className = 'dlg-btn sm';
     cancelBtn.textContent = '取消';
     const createBtn = document.createElement('button');
     createBtn.type = 'button';
-    createBtn.className = 'db-btn primary';
+    createBtn.className = 'dlg-btn sm primary';
     createBtn.textContent = '创建';
     const msgEl = document.createElement('div');
     msgEl.className = 'db-ds-msg';
