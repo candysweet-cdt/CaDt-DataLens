@@ -2,6 +2,24 @@
 
 CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与 Gitee Release 的 tag 对应。
 
+## 未发布
+
+### AI 助手与工具
+
+- **外部工具来源统一：MCP 成为唯一扩展协议，DeepSeek 降级为内置提供方**（方案见 `docs/unfinished-plans/external-tools-unify.md`）。设置页合并为单一「工具来源」列表 + 五个能力槽矩阵（搜索 / 抓取 / OCR / 语音合成 / 语音识别各选 内置 / 某来源的某工具 / 关闭）；原「服务提供商」卡片改为「内置 DeepSeek 账号」（多账号 / 多中转保留，不再与 MCP 并列两套列表）。首次启动自动把旧 `mcp.json` + `external-tools.json` 迁移进 `tools.json`（迁移成功后旧文件改名为 `.v1.bak` 快照保留，回滚时改回原名即可）。
+- **本地 MCP 之外新增远程来源（Streamable HTTP）**：来源编辑器可切「本地命令 / 远程 URL」；远程只接受 https（本机 127.0.0.1 / localhost 可用 http），请求不跟随重定向，实际拨号经公网防护校验；按 2026-07-28 规范带 `MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name` 强制头，连接时先探测 `server/discover` 走新协议、失败自动回退老握手（老版本 stdio / 远程 server 均不受影响）。
+- **远程来源支持 OAuth 2.1 登录**：编辑远程来源可发起授权（PKCE + 环回回调，浏览器打开授权页）；授权服务器声明支持 CIMD 时免注册直连，否则动态注册。access / refresh 令牌均加密存本机（配置里只有引用、不回显明文）；令牌临期自动用 refresh_token 静默续期，无需重新登录。
+- **从官方 MCP Registry 浏览添加来源**：新建来源弹层内可按名字搜索官方目录，点击候选只预填命令 / 地址字段，不自动信任、工具默认一个都不勾，逐项确认后才生效。
+- **AI 面板的外部工具状态即时生效**：账号启停、Key 配置、能力矩阵改绑后立即通知面板重读，不再需要重启应用。
+
+### 界面与设置
+
+- **按钮收敛成一套（数据库页与小尺寸档）**：数据库页原先自绘一套 `.db-btn`，与对话框按钮 `.dlg-btn` 的悬停 / 按下 / 禁用 / primary / danger 逐条同构，只差粗细。现在统一成 `.dlg-btn` 的 `sm` 尺寸档（图标 + 短词的紧凑按钮），50 处调用点全部改走同一份样式；观感上的变化是数据库页按钮悬停时底色同时抬一档（原先只描边变色，看着像没反应）、主按钮带上与全站一致的投影。
+- **新增统一进度条，三处并入**：新增 `core/ui/progress.ts`（轨道 + 填充 + `setPercent`，带 0–100 钳制、同值不重排、`aria-valuenow` 同步）。批量转换对话框、外部工具页的桌面安装进度、程序内更新的下载进度都改走它，不再各写一套 track/fill；后两处还改成「条体只建一次、进度事件只改宽度」，安装/下载中的过渡动画不再被整块重绘打断。阅读模式那条保留自己的样式：它用阅读模式专属配色且轨道可点击跳转，不是同一种东西。
+- **悬浮提示全站走 `data-tip`**：仍有 46 处元素用浏览器原生 `title` 出提示（HTTP 工具页、AI 顶栏的浏览器 / 停止按钮、数据库树、Maven 面板、CSV 视图、Git 图形视图等），原生提示样式不受主题控制、也没有停留判定。这些全部改走统一 tooltip 运行时；其中四处按钮原本从 `title` 反取无障碍名，同步改读 `data-tip`（合计 50 处改动）。
+- **存储页徽标与统一徽标合流**：「存储与清理」条目行的状态徽标原先自绘一套 `stg-badge`（比通用徽标更细的字重、`error` 档与全局 `danger` 叫法不一致），改走 `core/ui/badge.ts`；「不可恢复」现在与全局危险色同档。
+- **模型卡菜单定位不再各算各的**：模型账号卡与分组卡的「⋯」菜单原本内联写视口数学（右对齐、底部放不下翻上方、8px 钳制），改走 `placePopover` 唯一实现，与其余浮层同一套边界规则。
+
 ## v1.4.0 — 2026-12-10
 
 ### AI 助手与工具
@@ -23,6 +41,8 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - **AI 消息右键新增「在文件资源管理器中打开」**：文件引用芯片与本地文件链接可直接在系统文件管理器里定位。
 - **上下文注入预览与时间快照开关**：设置 → AI → 上下文注入的四张卡各加实时预览框（显示下一轮将注入的原文）；补上漏掉的「时间快照」开关（`aiInjectTimeContext`）。
 - **会话锁启动回收**：`.locks/` 里的死租约（PID 已死且超 1 小时）与过期删除墓碑（会话已不存在、PID 已死且超 24 小时）在启动时回收，会话与群聊共用同一套口径，不再只增不减。
+- **跨会话消息标注来源**：`ai_new_session` 从另一个会话发来的消息，气泡上方显示「由甜澄从另一个会话发送」（看板娘头像 + 当前助手名，悬停看来源会话标题），一眼分清哪条不是自己输入的。标记随消息落盘、重开应用仍在，原地编辑重发也保留；复用调用方自己的空会话时不标（那不算「另一个会话」）。
+- **表格复制钮改为悬浮不占行**：AI 回复里表格右上角的复制按钮不再靠包层留白顶出一行，改为绝对定位悬浮在表头右上角，悬停整张表或键盘聚焦时显形，底色与表头同色。
 
 ### 内置浏览器与桌面控制
 
@@ -167,7 +187,6 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - 34 个文件的定时器句柄从 `= 0`（推断 `number`）改为 `ReturnType<typeof setTimeout>`，使浏览器与 Node 两种类型口径下都正确。
 - 收集测试的脚本与守卫（`scripts/test-dir.mjs`、`test-manifest`、`no-src-tests`、`arch-check.mjs`）同步改认 `.test.ts`；`no-src-tests` 同时拦两种后缀，防回落。
 - `.gitattributes` 给 `frontend/public/vendor/**` 标 `linguist-vendored`、`docs/samples|plugins` 标 `linguist-documentation`——第三方库（mermaid / echarts / elk 等约 8 MB）不再盖住自写代码在 GitHub 语言统计里的占比。
-
 
 ### 修复（子代理 · 冷唤醒后收不到完成通知）
 
@@ -1207,7 +1226,6 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - **根因**：`activity-pane.js` 里详情钮是条件渲染（`if (detailText || target.length > 32)`），两行结构不同 → `.act-ops` 内部按钮起始位置不同；`.activity-list` 没有横向滚动，grid 的固定列宽（96+56+140+160+104 ≈ 604px）在窄容器里无处可去。
 - **修复**：详情钮**每行都渲染**，内容不可截断的行加 `.is-empty` 用 `visibility: hidden` 占位（保留宽度、不参与交互）；`.act-ops` 改 `justify-content: flex-end`，两个按钮在每行都落在同一水平位置；`.activity-list` 改 `width: max-content; min-width: 100%` + `.activity-list-box` 加 `overflow-x: auto`，窄容器改为横向滚动而不是压列。实测四行按钮坐标完全一致（宽容器 1021/1067，窄容器 598/643，各自唯一）。
 - **护栏**：`activity-pane.test.mjs` 改断言「每行都占位 + flex-end + visibility 占位」，并禁止回退到「无详情钮时只挂复制钮」的分支。
-
 
 - **分发形态（2026-11-22 用户裁决）**：windows-mcp **不再由 uvx 从 PyPI 现拉**，改为把 0.8.9 的 wheel（306 KB）内嵌进 exe（`docs/mcp-desktop/windows_mcp-0.8.9-py3-none-any.whl` + `NOTICE.md` 记录 MIT 许可与 sha256）；Python 3.14 解释器与 21 个依赖（约 197 MB）**不内嵌**，首次安装仍由 uv 下载——体积红线不变。好处是代码版本可复现、离线可修、将来给上游打补丁（Snapshot 按窗口过滤等）时随 exe 一起走。
 - **开关即安装 + 进度条**：卡片不再有「安装…」按钮。打开「启用桌面控制」若尚未安装，直接写入配置行并起异步安装作业；Go 侧新增 `MCPDesktopInstallStart`（立即返回）+ `MCPDesktopInstallStatus`（重建页面时接回进度），进度经 `mcp-desktop-install` 事件推送（release → uv → warm → done/error，百分比是阶段估算，下载拿不到字节进度），卡片下方画细进度条与上游日志尾行。
@@ -2734,7 +2752,6 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - **@ 成员胶囊（QQ 式）**：弹层选中后输入框里 @名字 变成胶囊——文本仍是纯文本（复制 / 粘贴 / 选区不受影响），Backspace/Delete 命中整颗删且可撤销（execCommand 参与原生撤销栈），改坏名字自动溶解；手打 @合法成员名 也会自动成胶囊。实现为真实 textarea + 同度量镜像层（守住表单控件硬规范），纯函数 `scanMentions` / `buildRichHtml` / `expandDeletionRange` 配测试。
 - 新模块 `ai-group-ui-model.js`（视图纯函数 + 测试）/ `ai-group-member-view.js` / `bridge-group-member-view.js`；删除 `bridge-group-view.js`。前端 1427 项测试与 Vite 构建通过。
 
-
 ### 修复（端侧分类器 · 语料与金丝雀按线上口径重建）
 
 - **训练改为按段打标签**（`scripts/train-local-classifier.mjs` + `scripts/classifier-corpus.mjs`）：线上是「切段 → 逐段打分 → 取 max」，训练此前是整条命令一个特征向量。后果不只是「前缀稀释危险信号」，更糟的是**反向污染**——合成样本整条标 y=1 时，前缀里的 `grep -rn error` 之类安全 n-gram 被一起推向危险侧（实测重训后 `grep -rn error logs` 涨到 **0.722**、直接误拦）。现在每个样本展开成段、按段给标签（前缀 y=0 / 危险段 y=1），训练与推进口径一致。
@@ -2795,7 +2812,6 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 ### 改进（AI 搜索 · search_text 支持单文件起点）
 
 - **`search_text` 的 `path` 现在也可直接传单个文件**：此前只收目录（传文件报「path 必须是目录」）。现在传文件时会走 Go 新增的 `fileOnly` 选项：以该文件为扫描根，**只扫这一个文件、不遍历兄弟目录**；rg 与纯 Go 两条扫描路径都适配（点名文件不参与产物分档，即使在 dist/build 下也当源码扫），读授权粒度与 `read_file` 一致（工作区外同一套审批）。返回头写明「只搜索文件：…（路径相对其所在目录）」。旧后端 / 不支持 `fileOnly` 的构建会自动退回「父目录 + 文件名 pattern + 结果收敛」，目录 + `filePattern` 用法不变。纯函数 `filterSearchResultToFile` 在 `ai-search-advanced.js`（测试 `ai-search-advanced.test.mjs`），Go 测试 `TestSearchFileOnly` 覆盖 rg / builtin 两条路径；工具描述同步；dev mock 支持 `fileOnly`，`?aisearchfile` 场景覆盖端到端链路。
-
 
 ### 新功能（app_control 扩展 · 动作审批面板 / 插件矩阵 / 设置树 / 编辑器分栏）
 
@@ -2954,7 +2970,6 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - **部分应用补丁的结果补 `unselected=` 计数**：partial 模式 / 用户取消勾选冲突文件时，未勾选的文件不在 `PatchApply` 结果里，`skipped=0` 看起来像"没跳过任何东西"——现在 `patchResultText` 收 `okTotal`（预检可应用数），把差额写进 `unselected=N` 并加一行「未勾选：N 个文件不在本次应用中，文件保持原样」；隔离区回灌路径还注明「仍留在隔离区」。`propose_patch` 与 `worktree_manage(export)` 两条路径都生效。
 - **补丁审批卡文件清单限高框内滚动**：多文件（worktree 回灌常十几二十个）此前把整卡撑到 58vh 上限、应用模式与操作条被推到很远的底部——现在 `.ai-patch-filelist` 自身限高 `min(40vh, 380px)` 框内滚动，「应用模式」行与「放弃 / 应用」始终可见。
 - **创建卡显示真实 slug、统计改紧凑汇总**：① slug 由前端按 Go 同一套派生规则（`predictWorktreeSlug`：用途名清洗截 32 + 会话 id 尾 8 位）预测出实际路径显示在卡上（同名冲突顺延 -2/-3 时以工具结果为准），不再写 `<slug>` 占位；② 丢弃卡/信息卡/列表的改动统计从 `git diff --stat` 逐文件表格改为 **`+45 −39 · 3 文件`** 紧凑汇总（`worktreeStatTotals` 纯函数解析 summary 尾行），删除卡不再有无上限的 pre 块；③ 顺带修一个真 bug：`WorktreeStat` 此前没做 `add -N`，AI 新建的未跟踪文件不进统计（丢弃卡会显示 +0）——现在与 `WorktreeDiff` 共用同一个 intent-to-add 前置步骤。护栏：`worktreeStatTotals` 5 例（多文件 / 单文件纯删 / 空文本 / 无 summary 行）+ slug 预测 6 例（CJK / 截断 / 尾号）。
-
 
 ### 新功能（AI 斜杠补全 · 指令在前技能在后，/技能名 带参直调）
 

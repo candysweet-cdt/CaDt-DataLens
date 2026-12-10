@@ -32,6 +32,7 @@ __pycache__/
 .claude/
 .cursor/
 .workbuddy/
+.workbuddy-ai/
 zcode.json
 
 # 工作过程性文档：评估/复盘/审查/事故报告、未实施方案与一次性交接笔记
