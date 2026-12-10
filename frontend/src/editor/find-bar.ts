@@ -3,6 +3,8 @@
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构：
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import {overlayStack} from '../core/ui/overlay-stack.ts';
+import {kvGetJson, kvSetJson} from '../core/kv-store.ts';
+import {FIND_HISTORY_KEY} from '../core/storage-keys.ts';
 
 type Dict = Record<string, any>;
 interface FindBarDeps {
@@ -63,6 +65,51 @@ const findState: {
     timer: 0,
 };
 const findMarkerLimit = 2000;
+
+// 查找历史（最近 N 条，去重前置）：跨会话留在 localStorage，Esc 关闭后仍可 ↑ 召回。
+// 光标模型：historyCursor = -1 表示「正在编辑的是新草稿」，0 是最近一条；从 -1 往上时
+// 先把当前输入存成草稿，退回 -1 时再还原——这样「翻了几条又不想要」不会丢掉刚敲的字。
+const findHistoryLimit = 20;
+let findHistory: string[] = [];
+let findHistoryLoaded = false;
+let findHistoryCursor = -1;
+let findHistoryDraft = '';
+
+function loadFindHistory() {
+    if (findHistoryLoaded) return;
+    findHistoryLoaded = true;
+    const stored = kvGetJson(FIND_HISTORY_KEY, []);
+    if (Array.isArray(stored)) {
+        findHistory = stored.filter((item: any) => typeof item === 'string' && item).slice(0, findHistoryLimit);
+    }
+}
+
+function rememberFindQuery(query: string) {
+    const text = String(query || '').trim();
+    if (!text) return;
+    loadFindHistory();
+    if (findHistory[0] === text) return;
+    findHistory = [text, ...findHistory.filter((item: string) => item !== text)].slice(0, findHistoryLimit);
+    kvSetJson(FIND_HISTORY_KEY, findHistory);
+}
+
+// dir = 1 往回（更旧），dir = -1 往新；只有查询框里没匹配项时才接管 ↑/↓，
+// 有匹配时 ↑/↓ 仍是「上一个/下一个匹配项」（Alt+↑/↓ 任何时候都走历史）。
+function stepFindHistory(dir: number) {
+    loadFindHistory();
+    if (!findHistory.length) return;
+    if (findHistoryCursor === -1) findHistoryDraft = deps.els.findInput.value;
+    const next = findHistoryCursor + dir;
+    if (next < 0) {
+        findHistoryCursor = -1;
+        deps.els.findInput.value = findHistoryDraft;
+    } else {
+        findHistoryCursor = Math.min(next, findHistory.length - 1);
+        deps.els.findInput.value = findHistory[findHistoryCursor];
+    }
+    deps.els.findInput.select?.();
+    runFind({keepIndex: false});
+}
 
 function findTarget() {
     if (!deps.file || !deps.file.editor) return null;
@@ -260,7 +307,13 @@ function updateFindNav() {
 
 function updateFindCount() {
     if (!deps.els.findCount.classList.contains('error')) {
-        deps.els.findCount.textContent = findState.ranges.length + ' 个结果';
+        const total = findState.ranges.length;
+        if (!total) {
+            deps.els.findCount.textContent = deps.els.findInput.value ? '无结果' : '0 个结果';
+        } else {
+            // 「当前/总数」而不是只有总数：翻到第几个是查找时最常问的问题
+            deps.els.findCount.textContent = (findState.index + 1) + '/' + total;
+        }
     }
     updateFindNav();
 }
@@ -355,6 +408,8 @@ function runFind(opts: any = {}) {
         }
     }
     if (target.type === 'text' && findState.ranges.length) buildTextFindLayer(target);
+    // 语法有效就记进历史（「无结果」的查询也留——下次想改的就是它）
+    rememberFindQuery(deps.els.findInput.value);
     if (!findState.ranges.length) {
         updateFindCount();
         return;
@@ -375,7 +430,6 @@ function scheduleFind() {
         runFind({keepIndex: false});
     }, 80);
 }
-
 function selectedFindText() {
     const target = findTarget();
     if (!target) return '';
@@ -404,6 +458,8 @@ function openFindBar() {
         return;
     }
     ensureFindBarHost();
+    loadFindHistory();
+    findHistoryCursor = -1;
     findState.open = true;
     deps.els.findBar.classList.remove('hidden');
     if (findStackHandle) findStackHandle.dispose();
@@ -437,6 +493,7 @@ function closeFindBar(opts: any = {}) {
     findState.target = null;
     findState.ranges = [];
     findState.index = -1;
+    findHistoryCursor = -1;
     if (findState.host) {
         findState.host.classList.remove('find-open');
         findState.host = null;
@@ -449,14 +506,27 @@ function closeFindBar(opts: any = {}) {
 
 function bindFindBar() {
     deps.els.findBar.addEventListener('keydown', (e: any) => {
-        if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.altKey && !e.ctrlKey && !e.metaKey &&
-            !e.shiftKey && findState.ranges.length) {
+        const up = e.key === 'ArrowUp';
+        const down = e.key === 'ArrowDown';
+        if (!up && !down) return;
+        if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+        // Alt+↑/↓ 随时翻历史；没有匹配项时裸 ↑/↓ 也翻历史（此时本来无匹配可跳）。
+        // 有匹配项时保留原语义：↑/↓ 走上一个/下一个匹配。
+        if (e.altKey || !findState.ranges.length) {
             e.preventDefault();
             e.stopPropagation();
-            stepFind(e.key === 'ArrowUp' ? -1 : 1);
+            stepFindHistory(up ? 1 : -1);
+            return;
         }
+        e.preventDefault();
+        e.stopPropagation();
+        stepFind(up ? -1 : 1);
     });
-    deps.els.findInput.addEventListener('input', scheduleFind);
+    deps.els.findInput.addEventListener('input', () => {
+        // 手动改动输入框 = 退出历史游标，回到「新草稿」态
+        findHistoryCursor = -1;
+        scheduleFind();
+    });
     deps.els.findInput.addEventListener('keydown', (e: any) => {
         if (e.key === 'Enter') {
             e.preventDefault();

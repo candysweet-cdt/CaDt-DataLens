@@ -41,6 +41,8 @@ export const AI_WS_DRAFT_KEY_PREFIX = 'datalens-ai-draft-ws:';
 export const AI_MSG_QUEUE_KEY = 'datalens-ai-msg-queue';
 // 任务清单一轮的「当前条」徽标状态。
 export const AI_TODOS_BADGE_KEY = 'datalens-ai-todos-current-badge';
+// 沿用离线语音插件的键，已有服务商上传授权随内置入口继续生效。
+export const VOICE_UPLOAD_ORIGIN_KEY = 'cadt.offline-voice-input.upload-origin';
 // 定额查询结果的短缓存（额度查询有网络开销与频率限制）。
 export const AI_USAGE_CACHE_KEY = 'cadt.ai-usage-cache.v2';
 // 子代理 preset 能力确认记录（能力快照方案 §6.3）：动态键构造器，后缀是
@@ -62,6 +64,8 @@ export const BROWSER_TABS_OWNER_KEY = 'cadt.browser-tabs.owner';
 export const NAMED_TAB_SESSIONS_KEY = 'cadt.tab-sessions.v1';
 // 「关闭工作区」隐藏集合（会话列表层语义）：全局、跨重启保持、跨窗口同步。
 export const HIDDEN_WORKSPACES_KEY = 'cadt.hiddenWorkspaces.v1';
+// 会话列表工作区分组排序方式（'name' 按名称 / 'recent' 按最近活动）：分区头排序图标切换，跨重启保持。
+export const SESSION_WORKSPACE_SORT_KEY = 'cadt.sessionWorkspaceSort.v1';
 // 状态栏消息中心的历史列表。
 export const MESSAGE_CENTER_KEY = 'datalens-message-center';
 // 最近打开的文件（欢迎页 / 菜单入口）。
@@ -157,6 +161,10 @@ export function windowSessionKeyOf(isMultiWorkspace: boolean) {
 export function schedFireKey(scheduleId: string, runNo?: number) {
     return SCHED_FIRE_KEY_PREFIX + keyPart(scheduleId) + '-' + keyPart(runNo || 0);
 }
+// 命令面板的「最近使用」命令（shell/palette/palette.ts）：按完整 label 记，最多 8 条。
+export const PALETTE_RECENT_KEY = 'cadt.palette.recent.v1';
+// 编辑器查找条的历史查询（editor/find-bar.ts）：最近 20 条，去重前置。
+export const FIND_HISTORY_KEY = 'cadt.find.history.v1';
 // 数据脱敏导出（editor-csv-view.js / mask-export.js）：上次每列的规则选择，
 // 值按「扩展名 + 列名序列摘要」分档记忆（方案 §3.2 / §6，不同文件结构不互相污染）。
 export const MASK_RULES_KEY = 'cadt.mask.rules.v1';

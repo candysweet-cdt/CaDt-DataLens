@@ -17,7 +17,7 @@ import {
     isAceCompletionCapable,
     enableAceCompletion,
 } from '../../core/ui/completion.ts';
-import {isDocReadOnly} from '../../core/readonly.ts';
+import {isDocReadOnly, isDocHeavy} from '../../core/readonly.ts';
 import {iconSvg} from '../../core/icons.ts';
 
 const MAX_RESULT = 60;
@@ -35,11 +35,14 @@ export function routeForMode(modeId: any) {
     return 'lexical';
 }
 
-// 启用判定：设置开关 + 非只读（core/readonly.js 单一来源，与 setReadOnly 同口径）。
+// 启用判定：设置开关 + 非只读 + 非降能力档（core/readonly.js 单一来源）。
+// 降能力档（中间档 5–10 MB / 大文件 / 二进制）刻意不挂：结构索引与词表都是按全文建的，
+// 这正是中间档要省掉的那部分开销——能力减、权限不减。
 export function shouldEnableFileCompletion(settings: any, doc: any) {
     const c = normalizeCompletionSettings(settings);
     if (!c.files) return false;
     if (!doc) return false;
+    if (isDocHeavy(doc)) return false;
     return !isDocReadOnly(doc, settings);
 }
 

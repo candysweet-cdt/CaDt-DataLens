@@ -18,6 +18,8 @@ interface FootMenusDeps {
     flash: any;
     getFormatSettings: any;
     openSettings: any;
+    reloadActive: any;
+    requestReload: any;
     setDirty: any;
     settings: any;
     switchMode: any;
@@ -57,6 +59,15 @@ function popSep() {
     const s = document.createElement('div');
     s.className = 'enc-sep';
     return s;
+}
+
+// 说明性小字：选项之间的语义差别（如「重新读取」会丢未保存修改）必须写在选项旁边，
+// 不能只靠 flash 事后告知——用户点下去就已经发生了。
+function popNote(text: any) {
+    const n = document.createElement('div');
+    n.className = 'enc-note';
+    n.textContent = text;
+    return n;
 }
 
 function popFoot(prefix: any, value: any) {
@@ -100,18 +111,59 @@ function toggleBom() {
     }
 }
 
+// 「换编码」有两种完全不同的语义，点了就发生、事后不可撤回，所以先让用户选清楚：
+//   - 重新读取：按新编码把磁盘内容重新解码一遍，屏幕文本会变，未保存修改丢弃；
+//   - 仅改保存编码：屏幕文本一个字都不动，只是下次写盘时按新编码编码（乱码场景下通常是错的选择）。
 function convertEncoding(enc: any) {
     if (!deps.file) return;
     if ((deps.file.enc || 'utf-8') === enc) {
         closeFootPopover();
         return;
     }
+    renderEncodingSwitch(enc);
+}
+
+function renderEncodingSwitch(enc: any) {
+    const current = (deps.file.enc || 'utf-8');
+    footPopover.textContent = '';
+    footPopover.appendChild(popTitle('切换编码 → ' + enc.toUpperCase()));
+    footPopover.appendChild(popItem('重新读取文件（按 ' + enc.toUpperCase() + ' 解码）', {
+        onClick: () => reloadWithEncoding(enc),
+    }));
+    footPopover.appendChild(popNote(deps.file.dirty
+        ? '屏幕内容会按新编码重新解码；当前有未保存修改，操作前会再确认一次。'
+        : '屏幕内容会按新编码重新解码，磁盘文件不变。'));
+    footPopover.appendChild(popSep());
+    footPopover.appendChild(popItem('仅改保存编码（保留当前文本）', {
+        onClick: () => convertEncodingOnly(enc),
+    }));
+    footPopover.appendChild(popNote('屏幕文本不变，只影响下次保存写出的字节；文本已经是乱码时选它只会把乱码存回去。'));
+    footPopover.appendChild(popFoot('当前编码', current.toUpperCase() + (deps.file.hasBom && current === 'utf-8' ? ' BOM' : '')));
+}
+
+function convertEncodingOnly(enc: any) {
+    if (!deps.file) return;
     deps.file.enc = enc;
     if (enc !== 'utf-8') deps.file.hasBom = false;
     deps.setDirty(true);
     deps.updateStatus();
-    deps.flash('编码已转换为 ' + enc.toUpperCase());
+    deps.flash('保存编码已改为 ' + enc.toUpperCase() + '（未重读文件）');
     closeFootPopover();
+}
+
+async function reloadWithEncoding(enc: any) {
+    if (!deps.file) return;
+    if (!deps.file.path) {
+        deps.flash('未命名文档没有磁盘文件可重读，请改用「仅改保存编码」', true);
+        return;
+    }
+    closeFootPopover();
+    if (typeof deps.requestReload !== 'function') {
+        deps.flash('当前版本不支持按编码重新读取', true);
+        return;
+    }
+    // requestReload 自带「有未保存修改先确认」；编码作为一次性参数传下去，不改格式偏好
+    await deps.requestReload({encoding: enc});
 }
 
 async function renderEncodingMenu() {
@@ -274,6 +326,62 @@ function chooseEol(value: any) {
     closeFootPopover();
 }
 
+// 整篇文本替换：Ace 走 session.replace（一次 replace = 一个 undo 单元，可 Ctrl+Z 撤回），
+// 其余视图退回 jsoneditor 的 setText（其撤销历史会被清掉，与写作模式排版同口径）。
+function setDocText(doc: any, next: any) {
+    if (!doc || !doc.editor) return false;
+    const loading = doc.loading;
+    doc.loading = true;
+    try {
+        const ace = doc.editor.aceEditor;
+        if (ace && ace.session && typeof ace.session.replace === 'function') {
+            const Range = ace.Range || (window as any).ace?.require?.('ace/range')?.Range;
+            if (!Range) { doc.editor.setText(next); }
+            else {
+                const lastRow = ace.session.getLength() - 1;
+                const lastCol = ace.session.getLine(lastRow).length;
+                // Ace 内部按 \n 存行、setValue 也会吃掉 \r；这里统一喂 \n，物理换行由保存时按 doc.eol 写出
+                ace.session.replace(new Range(0, 0, lastRow, lastCol), String(next).replace(/\r\n|\r/g, '\n'));
+            }
+        } else {
+            doc.editor.setText(next);
+        }
+        doc.text = doc.editor.getText();
+        return true;
+    } catch (e) {
+        return false;
+    } finally {
+        doc.loading = loading;
+    }
+}
+
+// 「立即转换」改的是当前文档实际的行尾（保存后磁盘即为此格式），
+// 与上面三个「保存偏好」选项是两件事：偏好只影响以后，不碰当前正文。
+function convertDocEol(target: any) {
+    const doc = deps.file;
+    if (!doc) return;
+    const from = doc.eol || 'lf';
+    if (from === target) {
+        deps.flash('本文档已是 ' + target.toUpperCase() + ' 换行');
+        closeFootPopover();
+        return;
+    }
+    doc.eol = target;
+    // Ace 一律以 \n 存行，缓冲区不需要改；文本视图的 textarea 里可能真的带着 \r\n，
+    // 归一掉才能让「复制出去的行尾」与状态栏显示一致。
+    const text = doc.editor && typeof doc.editor.getText === 'function' ? String(doc.editor.getText()) : '';
+    if (text.indexOf('\r') >= 0) {
+        if (!setDocText(doc, text.replace(/\r\n|\r/g, '\n'))) {
+            deps.flash('转换换行失败：无法重写正文', true);
+            return;
+        }
+    }
+    deps.setDirty(true);
+    deps.updateStatus();
+    deps.flash('已转为 ' + target.toUpperCase() + ' 换行，保存后生效');
+    closeFootPopover();
+}
+
 function renderEolMenu() {
     const fs = deps.getFormatSettings(deps.file.format.id);
     const eff = fs.eol === 'follow' ? deps.file.eol : fs.eol;
@@ -284,7 +392,18 @@ function renderEolMenu() {
             onClick: () => chooseEol(value),
         }));
     }
-    footPopover.appendChild(popFoot('当前', eff.toUpperCase()));
+    footPopover.appendChild(popSep());
+    const docEol = deps.file.eol || 'lf';
+    footPopover.appendChild(popItem('立即转换本文档为 LF', {
+        current: docEol === 'lf',
+        onClick: () => convertDocEol('lf'),
+    }));
+    footPopover.appendChild(popItem('立即转换本文档为 CRLF', {
+        current: docEol === 'crlf',
+        onClick: () => convertDocEol('crlf'),
+    }));
+    footPopover.appendChild(popNote('上面三项是「保存偏好」，只影响以后；「立即转换」改的是本文档当前行尾，保存后磁盘即为该格式。'));
+    footPopover.appendChild(popFoot('当前文档', docEol.toUpperCase() + (eff !== docEol ? '（保存为 ' + eff.toUpperCase() + '）' : '')));
 }
 
 function openFootPopover(kind: any) {

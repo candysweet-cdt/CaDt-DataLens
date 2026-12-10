@@ -6,6 +6,8 @@
 // groupDocs / groupOfDoc / updateStatus / closeDocsWithConfirm / requestCloseDoc /
 // showPathInFolder / reopenClosedTab / renderMarkdownPreview / syncTabViewTools 的转发箭头。
 
+import {longLineBanner, MAX_EDIT_LINE_CHARS} from './long-line.ts';
+
 // 宿主注入面极宽（组合根传 getter 活引用），按 Dict 收窄逐字段访问。
 type Dict = Record<string, any>;
 
@@ -26,7 +28,7 @@ function showBanner(data: Dict | null | undefined, parseError: Error | null | un
         return;
     }
     if (data.binary) {
-        if ((data.image && data.mode === 'image') || (data.video && data.mode === 'video') || (data.audio && data.mode === 'audio')) {
+        if ((data.image && data.mode === 'image') || (data.video && data.mode === 'video') || (data.audio && data.mode === 'audio') || (data.document && data.mode === 'document') || (data.pdf && data.mode === 'pdf') || (data.model && data.mode === 'model')) {
             hideBanner();
             return;
         }
@@ -37,6 +39,14 @@ function showBanner(data: Dict | null | undefined, parseError: Error | null | un
         deps.els.banner.classList.remove('hidden');
     } else if (data.large) {
         deps.els.bannerText.textContent = '大文件（' + deps.fmtSize(data.size) + '）：已切换为只读代码模式，不可编辑保存。';
+        deps.els.banner.classList.remove('hidden');
+    } else if (data.lineTruncated && Array.isArray(data.lineTruncationRows) && data.lineTruncationRows.length) {
+        deps.els.bannerText.textContent = longLineBanner(data.lineTruncationRows, data.lineTruncationMax || MAX_EDIT_LINE_CHARS);
+        deps.els.banner.classList.remove('hidden');
+    } else if (data.heavy) {
+        // 中间档说清「少了什么、还留什么」：只减能力不减权限，用户不该误以为文件被锁
+        deps.els.bannerText.textContent = '较大文件（' + deps.fmtSize(data.size) +
+            '）：仍可编辑保存，但已关闭结构树、折叠与补全以保持流畅；搜索与查找照常可用。';
         deps.els.banner.classList.remove('hidden');
     } else if (parseError) {
         deps.els.bannerText.textContent = data.format.name + ' 解析失败：' + parseError.message + '。已用代码模式打开，可手动修复后保存。';

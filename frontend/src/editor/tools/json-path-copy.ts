@@ -81,7 +81,8 @@ export function createJsonPathCopy(deps: { get file(): any; get currentMode(): s
     /**   非当前光标的 JSON 路径串；不适用（非 JSON / 超限 / 取不到）返回空串 */
     function statusPathForDoc() {
         const doc = deps.file;
-        if (!doc || doc.binary || doc.large) return '';
+        // lineTruncated：编辑器里的文本已被截断，算出来的路径指向的不是磁盘真值
+        if (!doc || doc.binary || doc.large || doc.lineTruncated) return '';
         const kind = docJsonKind(doc);
         if (!kind) return '';
         // doc.size 是打开时文件大小，纯预筛（避免每 keystroke 都碰编辑器取全文）

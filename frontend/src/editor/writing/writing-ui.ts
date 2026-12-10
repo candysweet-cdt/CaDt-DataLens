@@ -50,6 +50,8 @@ type WritingUIDeps = {
     openPaths?: any;
     openVirtualDoc?: any;
     propsTimeText?: any;
+    reloadActive?: any;
+    requestReload?: any;
     runArgsText?: any;
     runController?: any;
     scheduleWordCount?: any;
@@ -131,6 +133,9 @@ const HTML_VIEWS = [['split', '分屏'], ['preview', '预览'], ['code', '代码
 const IMAGE_VIEWS = [['image', '图片视图'], ['binary', '二进制视图'], ['text', '文本视图']];
 const VIDEO_VIEWS = [['video', '视频视图'], ['binary', '二进制视图'], ['text', '文本视图']];
 const AUDIO_VIEWS = [['audio', '音频视图'], ['binary', '二进制视图'], ['text', '文本视图']];
+const DOCUMENT_VIEWS = [['document', '文档视图'], ['binary', '二进制视图'], ['text', '文本视图']];
+const PDF_VIEWS = [['pdf', 'PDF 视图'], ['binary', '二进制视图'], ['text', '文本视图']];
+const MODEL_VIEWS = [['model', '3D 视图'], ['binary', '二进制视图'], ['text', '文本视图']];
 const BINARY_VIEWS = [['binary', '二进制视图'], ['text', '文本视图']];
 const SVG_VIEWS = [['split', '分屏'], ['render', '渲染视图'], ['tree', '树视图'], ['code', '代码视图'], ['text', '文本视图']];
 
@@ -178,6 +183,9 @@ function baseViewOptionsFor(fmt: any, doc: any) {
     if (fmt && fmt.image) return IMAGE_VIEWS;
     if (fmt && fmt.video) return VIDEO_VIEWS;
     if (fmt && fmt.audio) return AUDIO_VIEWS;
+    if (fmt && fmt.document) return DOCUMENT_VIEWS;
+    if (fmt && fmt.pdf) return PDF_VIEWS;
+    if (fmt && fmt.model) return MODEL_VIEWS;
     if (fmt && fmt.id === 'bytes') return BINARY_VIEWS;
     if (isHtmlDoc(doc)) return HTML_VIEWS;
     if (fmt && fmt.id === 'markdown') return MARKDOWN_VIEWS;
@@ -208,6 +216,9 @@ function viewDisabled(mode: any) {
     if (mode === 'image') return !deps.file.image;
     if (mode === 'video') return !deps.file.video;
     if (mode === 'audio') return !deps.file.audio;
+    if (mode === 'document') return !deps.file.document;
+    if (mode === 'pdf') return !deps.file.pdf;
+    if (mode === 'model') return !deps.file.model;
     if (mode === 'binary') return !deps.file.binary;
     if (mode === 'tree') return !deps.file.treeAvailable;
     if (mode === 'text') return false;

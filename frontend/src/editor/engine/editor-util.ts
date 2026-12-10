@@ -35,6 +35,7 @@ const VIEW_ICONS: Record<string, string> = {
     binary: 'view-binary',
     video: 'view-video',
     audio: 'view-audio',
+    document: 'doc',
     render: 'view-render',
     patch: 'view-patch',
     split: 'view-split',
@@ -160,10 +161,10 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     if (mode === 'audio') return !doc.audio;
     if (mode === 'binary') return !doc.binary;
     if (mode === 'tree') return !doc.treeAvailable;
-    if (mode === 'md-live') return doc.format?.id !== 'markdown' || !!doc.large || !!doc.binary;
+    if (mode === 'md-live') return doc.format?.id !== 'markdown' || !!doc.large || !!doc.binary || !!doc.lineTruncated;
     if (mode === 'preview') {
         const previewable = !!(doc.format && doc.format.preview) || !!(deps.isHtmlDoc && deps.isHtmlDoc(doc));
-        return !previewable || !!doc.large;
+        return !previewable || !!doc.large || !!doc.lineTruncated;
     }
     if (mode === 'table') return !(doc.format && doc.format.table);
     if (mode === 'render') return !deps.isSvgDoc(doc);
@@ -189,7 +190,9 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     }
 
     function tabLockTitle(doc: any) {
-    return isTabReadOnlyFixed(doc) ? '只读快照，不可解锁' : '本标签已只读锁定';
+    if (doc && doc.lineTruncated) return '单行过长，已截断显示，不可编辑';
+    if (isTabReadOnlyFixed(doc)) return '只读快照，不可解锁';
+    return '本标签已只读锁定';
     }
 
     function ensureSplitMask() {
@@ -317,10 +320,13 @@ export function createEditorUtil(deps: EditorUtilDeps) {
             large: false,
             enc: 'binary',
             content: data.content,
-            format: data.image ? formats.image : (data.video ? formats.video : (data.audio ? formats.audio : formats.bytes)),
+            format: data.pdf ? formats.pdf : (data.model ? formats.model : (data.document ? formats.document : (data.image ? formats.image : (data.video ? formats.video : (data.audio ? formats.audio : formats.bytes))))),
             image: !!data.image,
             video: !!data.video,
             audio: !!data.audio,
+            document: data.document || '',
+            pdf: !!data.pdf,
+            model: !!data.model,
             treeAvailable: false,
             parseError: null,
             // 媒体文档首屏就是它自己的视图（规则单一来源见 core/formats.js）
@@ -341,7 +347,8 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     const fsPreview = deps.getFormatSettings(preview.id);
     const format = detectFormat(String(data.name || ''), data.content) as DetectedFormat;
     const fs = deps.getFormatSettings(format.id);
-    let treeAvailable = !(data.large || format.rawOnly);
+    // 结构树对中间档/大文件一律不建：解析本身就是最重的那一步
+    let treeAvailable = !(data.large || data.heavy || format.rawOnly);
     let parseError: any = null;
     if (treeAvailable && !String(data.content || '').trim()) {
         treeAvailable = false;
@@ -370,6 +377,10 @@ export function createEditorUtil(deps: EditorUtilDeps) {
         eol: data.eol,
         hasBom: data.hasBom,
         large: data.large,
+        // 中间档（5–10 MB）：可编辑但降能力（结构树 / 折叠 / 补全 / 整行高亮）
+        heavy: !!data.heavy,
+        // 单行超长被截断（createDocEditor 里判定并置位）
+        lineTruncated: false,
         enc: data.enc,
         content: data.content,
         format,

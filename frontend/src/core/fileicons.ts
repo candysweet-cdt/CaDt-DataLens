@@ -22,6 +22,11 @@ const ICONS: Record<string, string> = {
     csv: badge('<path d="M4.8 4.8h6.4v6.4H4.8z" fill="none" stroke="currentColor" stroke-width="0.95"></path>' +
         '<path d="M4.8 7.9h6.4M4.8 10.1h6.4M8 4.8v6.4" fill="none" stroke="currentColor" stroke-width="0.8"></path>'),
     toml: badge(label('T', 7.4, 11.1)),
+    docx: badge(label('W', 7.2, 11.1)),
+    xlsx: badge(label('X', 7.2, 11.1)),
+    pptx: badge(label('P', 7.2, 11.1)),
+    pdf: badge(label('PDF', 4.6, 11)),
+    model: badge(label('3D', 5.2, 11)),
     ini: badge(label('=', 7.2, 11.1)),
     properties: badge(label('P', 7.2, 11.1)),
     md: badge(label('M', 6.6, 11.2, 6.3) +
@@ -123,6 +128,8 @@ const EXTENSIONS: Record<string, string> = {
     toml: 'toml',
     ini: 'ini', cfg: 'ini', conf: 'ini',
     properties: 'properties',
+    docx: 'docx', xlsx: 'xlsx', xlsm: 'xlsx', pptx: 'pptx',
+    pdf: 'pdf', stl: 'model', obj: 'model', gltf: 'model', glb: 'model',
     md: 'md', markdown: 'md', mdx: 'md',
     txt: 'text', text: 'text',
     log: 'log',
@@ -138,6 +145,7 @@ const EXTENSIONS: Record<string, string> = {
     wav: 'audio', mp3: 'audio', ogg: 'audio', oga: 'audio', opus: 'audio',
     flac: 'audio', m4a: 'audio', aac: 'audio', weba: 'audio', wma: 'audio',
     bin: 'binary', dat: 'binary', exe: 'binary', dll: 'binary', zip: 'binary', gz: 'binary',
+    tar: 'binary', tgz: 'binary', bz2: 'binary',
     js: 'js', mjs: 'js', cjs: 'js', jsx: 'js',
     ts: 'ts', tsx: 'ts',
     html: 'html', htm: 'html',

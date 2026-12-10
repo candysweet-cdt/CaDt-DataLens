@@ -10,6 +10,7 @@ import {setupEditorCompletion} from './editor-completion.ts';
 import {hookGoSemanticTokens} from './editor-go-highlight.ts';
 import {hookCallVsDeclTokens} from './editor-call-vs-decl.ts';
 import {hookSlashDocComments} from './editor-doc-comments.ts';
+import {columnBlockRanges, stepColumnHead} from './column-select.ts';
 
 // ===== 折叠范围调整 =====
 // 折叠范围调整：Go 的 import ( ) 块把圆括号本体折进去，折叠后才显示 import ...。
@@ -92,6 +93,10 @@ function applyAceMode(force?: any) {
             try { deps.editor.aceEditor.session.clearAnnotations(); } catch (e: any) {}
         }
         deps.editor.aceEditor.setReadOnly(isDocReadOnly(deps.file, deps.settings));
+        // IME 走行内标记而非浮窗 textarea：框选文字直接打中文时，浮窗模式下被选原文
+        // 与组字文本叠印错位（Ace 上游选区替换组字的已知观感问题）。关掉后组字以
+        // ace_composition_marker 行内呈现，选区替换语义明确。幂等重设覆盖重建实例。
+        try { deps.editor.aceEditor.setOption('useTextareaForIME', false); } catch (e: any) {}
         deps.editor.aceEditor.setFontSize(deps.settings.editorFont);
         deps.editor.aceEditor.session.setUseWrapMode(!!deps.settings.codeWrap);
         if (deps.file && deps.file.format) {
@@ -217,7 +222,14 @@ function hookCodeFoldRanges(ace?: any) {
 }
 
 // ===== 多光标处理 =====
-// 多光标：Alt+单击添加光标；中键拖动建立列光标/矩形选区；普通单击回到单光标
+// 多光标：Alt+单击添加光标；中键拖动 / 列选择模式下的左键拖动建立矩形选区；
+// 普通单击回到单光标。
+//
+// 矩形几何交给 engine/column-select.ts 的纯函数：Ace 自带的 rectangularRangeBlock
+// 在「矩形越过短行行尾」时口径不稳（会把短行整行吞进去），CSV 这类列宽不齐的文本
+// 会选错内容。自己算之后每行范围都落在本行内，短行退化为零宽光标。
+
+/** 列选择模式开关（菜单 / 快捷键共用的唯一入口）。返回切换后的状态。 */
 function hookMultiCursor(ace?: any) {
     if (!ace || ace._multiCursorHooked || !ace.container) return;
     ace._multiCursorHooked = true;
@@ -233,6 +245,10 @@ function hookMultiCursor(ace?: any) {
         range.cursor = range.end;
         return range;
     };
+    const lineLengthOf = (row: number) => {
+        try { return String(ace.session.getLine(row) || '').length; } catch (err: any) { return 0; }
+    };
+    const columnMode = () => !!ace.$cadtColumnMode;
     const refresh = () => {
         ace.renderer.updateCursor();
         ace.renderer.updateBackMarkers();
@@ -243,6 +259,9 @@ function hookMultiCursor(ace?: any) {
         for (let i = 1; i < ranges.length; i++) ace.selection.addRange(ranges[i], true);
         refresh();
     };
+    // 矩形 → Ace 范围（逐行，绝不跨行）
+    const blockRanges = (anchor: any, head: any) =>
+        columnBlockRanges(anchor, head, lineLengthOf).map((range) => rangeFor(range.start, range.end));
 
     let drag: any = null;
     const onDragMove = (e?: any) => {
@@ -250,11 +269,7 @@ function hookMultiCursor(ace?: any) {
         e.preventDefault();
         const end = pointAt(e);
         if (!end) return;
-        const from = ace.session.documentToScreenPosition(drag.start);
-        const to = ace.session.documentToScreenPosition(end);
-        let ranges: any[] = [];
-        try { ranges = ace.selection.rectangularRangeBlock(from, to) || []; } catch (err: any) {}
-        applyRanges(ranges);
+        applyRanges(blockRanges(drag.start, end));
         ace.renderer.scrollCursorIntoView(end, 0.15);
     };
     const onDragEnd = (e?: any) => {
@@ -270,7 +285,10 @@ function hookMultiCursor(ace?: any) {
         if (e.target.closest && e.target.closest('.ace_gutter')) return;
         const altAdd = e.button === 0 && e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey;
         const middle = e.button === 1;
-        if (!altAdd && !middle) return;
+        // 列选择模式：左键直接拖矩形，不必再按 Alt / 中键
+        const plainBlock = e.button === 0 && !e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && columnMode();
+        const block = middle || plainBlock;
+        if (!altAdd && !block) return;
         const pos = pointAt(e);
         if (!pos) return;
         e.preventDefault();
@@ -281,11 +299,26 @@ function hookMultiCursor(ace?: any) {
             refresh();
             return;
         }
+        ace.$cadtBlockAnchor = {row: pos.row, column: pos.column};
         ace.selection.toSingleRange(rangeFor(pos, pos));
         drag = {start: pos};
         refresh();
         window.addEventListener('mousemove', onDragMove, true);
         window.addEventListener('mouseup', onDragEnd, true);
+    }, true);
+
+    // 列选择模式下 Shift+方向键扩展矩形：锚点固定，光标这一角按方向推一格
+    ace.container.addEventListener('keydown', (e?: any) => {
+        if (!columnMode() || !e.shiftKey) return;
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        e.stopPropagation();
+        let cursor: any = null;
+        try { cursor = ace.getCursorPosition(); } catch (err: any) { return; }
+        if (!ace.$cadtBlockAnchor) ace.$cadtBlockAnchor = {row: cursor.row, column: cursor.column};
+        const head = stepColumnHead({row: cursor.row, column: cursor.column}, e.key, lineLengthOf);
+        applyRanges(blockRanges(ace.$cadtBlockAnchor, head));
     }, true);
     ace.container.addEventListener('auxclick', (e?: any) => {
         if (e.button === 1) {

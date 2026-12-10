@@ -44,16 +44,19 @@ type DocSaveDeps = {
   syncExplorerActive: AnyFn;
   isDocReadOnly: AnyFn;
   isTabReadOnlyLocked: AnyFn;
+  // 视图状态捕获/恢复（editor-doc-extras）：重载保位用，可选以兼容未接线宿主
+  captureDocView?: AnyFn;
+  applyDocView?: AnyFn;
 };
 
 export function createDocSave(deps: DocSaveDeps) {
-const requestReload = async () => {
+const requestReload = async (opts: any = {}) => {
     const doc = deps.file;
     if (!doc || !doc.path) return;
     if (doc.dirty) {
-        deps.openConfirmDialog('重新加载将丢弃未保存的修改。', () => reloadActive(), '丢弃并重新加载', '重新加载', 'danger');
+        deps.openConfirmDialog('重新加载将丢弃未保存的修改。', () => reloadActive(opts), '丢弃并重新加载', '重新加载', 'danger');
     } else {
-        await reloadActive();
+        await reloadActive(opts);
     }
 }
 
@@ -62,7 +65,10 @@ const reloadActive = async (opts: any = {}) => {
     if (!doc || !doc.path) return false;
     const {path, editor, editRevision, diskMtime} = doc;
     try {
-        const data = await deps.backend.OpenFile(path, deps.getFormatSettings(doc.format.id).encoding);
+        // 解码用的编码：默认取该格式的「打开编码」设置；状态栏「重新读取」会显式传一次性的
+        // 新编码（opts.encoding），只在本次重读生效，不改用户的格式偏好。
+        const decodeEnc = opts.encoding || deps.getFormatSettings(doc.format.id).encoding;
+        const data = await deps.backend.OpenFile(path, decodeEnc);
         if (doc.path !== path || doc.editor !== editor || !deps.docs.includes(doc)) return false;
         if (opts.external && doc.diskMtime !== diskMtime) return false;
         if (deps.file !== doc || (opts.external && (doc.dirty || doc.composing || doc.saveInFlight || doc.editRevision !== editRevision))) {
@@ -71,6 +77,10 @@ const reloadActive = async (opts: any = {}) => {
             return false;
         }
         const fresh = deps.createDoc(data);
+        // 重载保位：销毁旧编辑器前抓住光标/滚动/折叠，重建后还回去——
+        // 否则 AI 改文件后标签跳回顶部，用户找不到刚才看的位置。
+        // 书签不走这里：下方 Object.assign 已保留 doc.bookmarks。
+        const savedView = typeof deps.captureDocView === 'function' ? deps.captureDocView(doc) : null;
         const keepMode = doc.mode;
         const wasSplit = !!doc.splitActive;
         clearTimeout(doc.splitTimer);
@@ -146,6 +156,9 @@ const reloadActive = async (opts: any = {}) => {
         deps.updateDocChrome();
         deps.setDirty(false);
         deps.applyAceMode();
+        if (savedView && typeof deps.applyDocView === 'function') {
+            try { deps.applyDocView(doc, savedView); } catch (e) { /* 忽略原因：视图状态恢复是尽力而为，文档重载已成功，旧视图与新档位不兼容时按默认视图继续。 */ }
+        }
         if (wasSplit && deps.canSplitDoc(doc)) deps.enterSplitView(doc);
         deps.humanizeCounts();
         if (!opts.quiet) deps.flash('已重新加载 ' + doc.name);
@@ -161,7 +174,11 @@ const writeDoc = async (doc: any, opts: any) => {
     if (doc.composing || (opts.auto && (!doc.dirty || (opts.shouldSave && !opts.shouldSave())))) return false;
     if (deps.isDocReadOnly(doc, deps.settings)) {
         if (!opts.auto && !opts.silent) {
-            deps.flash(deps.isTabReadOnlyLocked(doc) ? '本标签已只读锁定，解除后才能保存' : '只读锁定中，解锁后才能保存', true);
+            // 截断档要单独说清原因：它不是「用户锁的」，去解锁会发现没有解锁入口
+            const reason = doc.lineTruncated
+                ? '单行过长，编辑器只保存了截断后的文本，为避免丢内容不能保存'
+                : (deps.isTabReadOnlyLocked(doc) ? '本标签已只读锁定，解除后才能保存' : '只读锁定中，解锁后才能保存');
+            deps.flash(reason, true);
         }
         return false;
     }

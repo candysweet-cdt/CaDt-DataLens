@@ -23,6 +23,8 @@ function makeDeps(overrides = {}) {
         updateBackendDirty: () => {}, parentFolderOf: (p) => p, syncExplorerActive: () => {},
         isDocReadOnly: (doc, settings) => !!settings.readOnly,
         isTabReadOnlyLocked: () => false,
+        captureDocView: () => null,
+        applyDocView: () => {},
         ...overrides,
     };
     return {deps, calls};
@@ -153,6 +155,61 @@ test('较新的编码和视图不会被慢写盘的旧回执覆盖', async () =>
     assert.equal(doc.mode, 'text');
     assert.equal(doc.enc, 'gbk');
     assert.equal(doc.dirty, true);
+});
+
+test('重载保位：销毁旧编辑器前捕获视图，重建后还回去', async () => {
+    const savedView = {cursor: [9, 3], scrollTop: 480, folds: [[2, 5]]};
+    const captured: any[] = [];
+    const applied: any[] = [];
+    const order: string[] = [];
+    const paneEl = {classList: {add: () => {}}, remove: () => { order.push('pane-remove'); }};
+    const oldEditor = {destroy: () => { order.push('destroy'); }};
+    const doc = {
+        path: 'D:/ws/sample.txt', name: 'sample.txt', mode: 'code', dirty: false,
+        format: {id: 'text', rawOnly: true}, treeAvailable: false,
+        editor: oldEditor, pane: paneEl, bookmarks: new Set([4]),
+    };
+    const {deps} = makeDeps({
+        file: doc, docs: [doc],
+        backend: {OpenFile: async () => ({content: '新内容', name: 'sample.txt', format: {id: 'text', rawOnly: true}})},
+        createDoc: (data: any) => ({...data, id: 99, bookmarks: new Set()}),
+        createDocEditor: (target: any) => {
+            order.push('create');
+            target.editor = {destroy: () => {}};
+            target.pane = paneEl;
+        },
+        captureDocView: (target: any) => { captured.push(target); order.push('capture'); return savedView; },
+        applyDocView: (target: any, view: any) => { applied.push([target, view]); order.push('apply'); },
+        applyAceMode: () => { order.push('applyAceMode'); },
+    });
+    const api = createDocSave(deps);
+    assert.equal(await api.reloadActive({quiet: true}), true);
+    assert.deepEqual(captured, [doc], '捕获必须发生在销毁之前、针对同一个 doc');
+    assert.equal(applied.length, 1);
+    assert.equal(applied[0][0], doc);
+    assert.deepEqual(applied[0][1], savedView);
+    assert.ok(order.indexOf('capture') < order.indexOf('destroy'), '捕获必须在 destroy 之前');
+    assert.ok(order.indexOf('applyAceMode') < order.indexOf('apply'), '恢复必须在 applyAceMode 之后（模式/字体已定）');
+    assert.deepEqual([...doc.bookmarks], [4], '书签保留，不被 fresh 覆盖');
+});
+
+test('未接线 captureDocView 时重载照常完成（可选依赖不炸）', async () => {
+    const paneEl = {classList: {add: () => {}}, remove: () => {}};
+    const doc = {
+        path: 'D:/ws/sample.txt', name: 'sample.txt', mode: 'code', dirty: false,
+        format: {id: 'text', rawOnly: true}, treeAvailable: false,
+        editor: {destroy: () => {}}, pane: paneEl, bookmarks: new Set(),
+    };
+    const {deps} = makeDeps({
+        file: doc, docs: [doc],
+        backend: {OpenFile: async () => ({content: 'x', name: 'sample.txt', format: {id: 'text', rawOnly: true}})},
+        createDoc: (data: any) => ({...data, id: 99}),
+        createDocEditor: (target: any) => { target.editor = {}; target.pane = paneEl; },
+        captureDocView: undefined,
+        applyDocView: undefined,
+    });
+    const api = createDocSave(deps);
+    assert.equal(await api.reloadActive({quiet: true}), true);
 });
 
 test('CSV 自动保存只写已提交的缓冲区，手动保存仍提交单元格', async () => {

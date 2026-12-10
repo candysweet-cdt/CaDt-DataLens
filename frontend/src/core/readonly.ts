@@ -16,7 +16,12 @@ type ReadOnlyDoc = {
     readOnlyLocked?: boolean;
     large?: boolean;
     binary?: boolean;
-    // 真实文档对象还带 name / path / id 等字段；判定只用上面四个，这里放开其余键，
+    // 单行超长被截断显示的文档（调研 #1）：编辑器里的文本已不是磁盘真值，
+    // 任何编辑保存都会毁掉被截掉的部分，所以等同固定只读。
+    lineTruncated?: boolean;
+    // 中间档（5–10 MB）：可编辑，但关掉结构树 / 折叠 / 补全这类重活（见 isDocHeavy）。
+    heavy?: boolean;
+    // 真实文档对象还带 name / path / id 等字段；判定只用上面几个，这里放开其余键，
     // 免去调用方（含测试桩）为「结构类型多余属性」报错。
     [key: string]: any;
 };
@@ -35,7 +40,18 @@ type ReadOnlySettings = {
 export function isDocReadOnly(doc: ReadOnlyDoc | null, settings: ReadOnlySettings | null): boolean {
     if (settings && settings.readOnlyMode) return true;
     if (!doc) return false;
-    return !!(doc.readOnlyFixed || doc.readOnlyLocked || doc.large || doc.binary);
+    return !!(doc.readOnlyFixed || doc.readOnlyLocked || doc.large || doc.binary || doc.lineTruncated);
+}
+
+/**
+ * 判定文档是否处于「降能力」档：中间档（heavy）与只读大文件档（large）、二进制。
+ * 结构树、折叠、补全、括号匹配、整行高亮这类重活一律先问这里——别再各处散写 doc.large。
+ * 与 isDocReadOnly 的区别：heavy 仍可编辑（只减能力，不减权限）。
+ * @param {ReadOnlyDoc|null} doc 文档对象
+ * @returns {boolean} true = 只保留基础编辑与搜索
+ */
+export function isDocHeavy(doc: ReadOnlyDoc | null): boolean {
+    return !!(doc && (doc.heavy || doc.large || doc.binary));
 }
 
 // 固定只读：连「解除」入口都不该出现，setDocReadOnly 也必须拒绝解锁。
@@ -45,7 +61,7 @@ export function isDocReadOnly(doc: ReadOnlyDoc | null, settings: ReadOnlySetting
  * @returns {boolean} true = 连「解除」入口都不该出现
  */
 export function isTabReadOnlyFixed(doc: ReadOnlyDoc | null): boolean {
-    return !!(doc && doc.readOnlyFixed);
+    return !!(doc && (doc.readOnlyFixed || doc.lineTruncated));
 }
 
 /**

@@ -58,7 +58,8 @@ function jpEls() {
 }
 
 function jsonQuerySupported(doc: any) {
-    return !!doc && !doc.binary && !doc.large && !!doc.format && JSON_QUERY_FORMATS.has(doc.format.id);
+    // lineTruncated：查询要基于完整正文，截断显示档的文本不是真值
+    return !!doc && !doc.binary && !doc.large && !doc.lineTruncated && !!doc.format && JSON_QUERY_FORMATS.has(doc.format.id);
 }
 
 function jsonQueryValuePreview(value: any) {

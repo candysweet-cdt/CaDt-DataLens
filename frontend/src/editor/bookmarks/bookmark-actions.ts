@@ -10,6 +10,8 @@ type BookmarkActionDoc = {
     path?: string;
     binary?: boolean;
     large?: boolean;
+    /** 单行超长截断显示档：行号与磁盘不一致，行书签无意义 */
+    lineTruncated?: boolean;
     editor?: { aceEditor?: { session?: { getLength?: () => number; }; }; };
     bookmarks?: number[];
 };
@@ -45,6 +47,7 @@ export function createBookmarkActions(deps: BookmarkActionsDeps) {
             doc = deps.getFile();
             if (!doc) throw new Error('当前没有打开的文件；请传 path 指定文件');
         }
+        if (doc.lineTruncated) throw new Error((doc.name || '该文件') + ' 单行过长已截断显示，行号与磁盘不一致，不支持行书签');
         if (doc.binary || doc.large) throw new Error((doc.name || '该文件') + ' 是二进制或大文件，不支持行书签');
         return doc;
     }

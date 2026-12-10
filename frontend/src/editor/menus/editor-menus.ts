@@ -8,6 +8,8 @@ import {isDocReadOnly} from '../../core/readonly.ts';
 import {scratchExtFromName} from '../../core/scratch.ts';
 import {renderCodeShot, planCodeShot} from '../../core/code-shot.ts';
 import {copyImageBlobToClipboard} from '../../core/image-clipboard.ts';
+import {sortLines, dedupeLines, reverseLines, joinLines, canOperateOnLines} from '../tools/line-ops.ts';
+import {toggleAceColumnSelect} from '../engine/column-mode.ts';
 
 // 宿主注入的 deps：只列工厂体实际读取的键（注入点在 main.js，键类型保持宽松）。
 interface EditorMenusDeps {
@@ -156,6 +158,55 @@ function ctxFold(command: any) {
     }
 }
 
+// —— 行级操作（调研 #23）：排序 / 去重 / 反序 / 拼接 ——
+// 作用范围：有选区取选区覆盖的整行（结束落在行首时不含该行），无选区取光标行。
+// 回写走 session.replace（一次 replace = 一个 undo 单元），Ctrl+Z 可整步撤回。
+function lineOpTarget() {
+    const ace = deps.editor && deps.editor.aceEditor;
+    if (!ace || !ace.session) return null;
+    const sel = ace.getSelectionRange();
+    let startRow = sel.start.row;
+    let endRow = sel.end.row;
+    const multi = startRow !== endRow || sel.start.column !== sel.end.column;
+    if (multi && sel.end.column === 0 && endRow > startRow) endRow -= 1;
+    const lines: string[] = [];
+    for (let row = startRow; row <= endRow; row += 1) lines.push(ace.session.getLine(row));
+    return {ace, session: ace.session, startRow, endRow, lines};
+}
+
+function lineOpReady() {
+    if (!deps.file || deps.file.binary) return false;
+    if (isDocReadOnly(deps.file, deps.settings)) return false;
+    if (deps.currentMode !== 'code' || !deps.editor || !deps.editor.aceEditor) return false;
+    return true;
+}
+
+function applyLineOp(transform: (lines: string[]) => string[] | string | null) {
+    const target = lineOpTarget();
+    if (!target) return;
+    let next: string[] | string | null = null;
+    try {
+        next = transform(target.lines.map((line) => line));
+    } catch (e) {
+        deps.flash('行操作失败：' + ((e as Error)?.message || e), true);
+        return;
+    }
+    if (next == null) return;
+    const text = Array.isArray(next) ? next.join('\n') : String(next);
+    if (text === target.lines.join('\n')) {
+        deps.flash('内容没有变化');
+        return;
+    }
+    const Range = target.ace.Range || (window as any).ace?.require?.('ace/range')?.Range;
+    if (!Range) {
+        deps.flash('行操作失败：找不到 Range 构造器', true);
+        return;
+    }
+    const lastCol = target.session.getLine(target.endRow).length;
+    target.session.replace(new Range(target.startRow, 0, target.endRow, lastCol), text);
+    target.ace.focus();
+}
+
 // —— 代码截图：有选区取涉及的所有整行，无选区取全文；当前主题/代码风格所见即所得 ——
 function codeShotInfo() {
     const ace = deps.editor && deps.editor.aceEditor;
@@ -258,6 +309,20 @@ function showEditorMenu(x: any, y: any) {
         {label: '复制', shortcut: 'Ctrl+C', icon: 'copy', disabled: !editable, action: ctxCopy},
         {label: '粘贴', shortcut: 'Ctrl+V', icon: 'paste', disabled: !editable || readonly, action: ctxPaste},
         {label: '全选', shortcut: 'Ctrl+A', icon: 'select-all', disabled: !editable, action: ctxSelectAll},
+        // 列选择模式（调研 #24）：开模式后左键直接拖矩形、Shift+方向键扩展；
+        // 不按模式时仍可用中键拖动或 Alt+单击补光标（原有行为不变）。
+        {
+            label: '列选择模式',
+            icon: 'group',
+            checked: !!(deps.editor && deps.editor.aceEditor && deps.editor.aceEditor.$cadtColumnMode),
+            disabled: !code,
+            action: () => {
+                const ace = deps.editor && deps.editor.aceEditor;
+                if (!ace) return;
+                const on = toggleAceColumnSelect(ace);
+                deps.flash(on ? '列选择模式：开（左键拖动选中矩形，Shift+方向键扩展）' : '列选择模式：关');
+            },
+        },
         ...(canShot ? [{
             label: '代码截图',
             icon: 'save',
@@ -301,6 +366,28 @@ function showEditorMenu(x: any, y: any) {
                 {sep: true},
                 {label: '全部折叠', action: () => ctxFold('foldall')},
                 {label: '全部展开', action: () => ctxFold('unfoldall')},
+            ],
+        },
+        {sep: true},
+        {
+            // 行级操作（调研 #23）：CSV/JSONL/清单类文本的高频手改动作，不必绕去批量转换工具。
+            // 没有选区时作用于光标行；只有一行时排序/去重/反序/拼接都无意义，整组置灰。
+            label: '行操作',
+            icon: 'sort',
+            disabled: !lineOpReady(),
+            submenu: [
+                {label: '升序排序', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? sortLines(lines) : null)},
+                {label: '降序排序', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? sortLines(lines, {desc: true}) : null)},
+                {label: '排序（忽略大小写）', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? sortLines(lines, {ignoreCase: true}) : null)},
+                {label: '按行长度排序', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? sortLines(lines, {byLength: true}) : null)},
+                {sep: true},
+                {label: '去重（保留首次出现）', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? dedupeLines(lines) : null)},
+                {label: '去重（忽略大小写）', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? dedupeLines(lines, {ignoreCase: true}) : null)},
+                {label: '反序', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? reverseLines(lines) : null)},
+                {sep: true},
+                {label: '拼接为一行（空格）', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? joinLines(lines, ' ') : null)},
+                {label: '拼接为一行（逗号）', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? joinLines(lines, ', ') : null)},
+                {label: '拼接为一行（直接相连）', disabled: !lineOpReady(), action: () => applyLineOp((lines) => canOperateOnLines(lines) ? joinLines(lines, '') : null)},
             ],
         },
         {sep: true},
@@ -350,7 +437,13 @@ function showBlankMenu(x: any, y: any) {
 
 function initContextMenus() {
     deps.ctxMenu = deps.createContextMenu();
-    deps.palette = deps.createPalette({mask: deps.els.paletteMask, input: deps.els.paletteInput, list: deps.els.paletteList, getActions: deps.paletteActions});
+    deps.palette = deps.createPalette({
+        mask: deps.els.paletteMask, input: deps.els.paletteInput, list: deps.els.paletteList,
+        getActions: deps.paletteActions,
+        // 底部「快捷键…」：直达设置页的键位面板（data-pane="shortcuts"）
+        footKeys: document.getElementById('palette-keys'),
+        onOpenKeymap: () => deps.openSettings('shortcuts'),
+    });
     // ---- 阅读模式（docs/finished-plans/reading-mode.md）：视图容器 + 控制器，只读 ----
     const readingContainer = document.getElementById('reading-view');
     if (readingContainer) {

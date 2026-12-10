@@ -34,6 +34,7 @@ test('defaultMediaMode：媒体文档首屏用媒体视图，非媒体返回空'
     assert.equal(defaultMediaMode({video: true}), 'video');
     assert.equal(defaultMediaMode({audio: true}), 'audio');
     assert.equal(defaultMediaMode({image: true}), 'image');
+    assert.equal(defaultMediaMode({document: 'xlsx'}), 'document');
     assert.equal(defaultMediaMode(null), '');
     assert.equal(defaultMediaMode({}), '');
     assert.equal(defaultMediaMode({image: false, audio: false, video: false}), '');

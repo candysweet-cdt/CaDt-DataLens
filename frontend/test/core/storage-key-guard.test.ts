@@ -35,6 +35,7 @@ const COMMENT_LINE_RE = /^\s*(\/\/|\/\*|\*)/;
 const NON_STORAGE = new Map([
     ['cadt-gen-models', '内置技能名，同时也是 ai-gen-model.js 的 GEN_CONFIG_KIND（配置块类型，不进 localStorage）'],
     ['cadt-plugins-loaded', 'window 自定义事件名（插件表加载完成的广播），不是键'],
+    ['cadt-voice-input-settings', 'window 自定义事件名（通知语音插件重新读取偏好），不是键'],
     ['cadt-datalens-plugins', '官方插件组织名（Gitee/GitHub 的 org），不是键'],
     ['cadt-selftest-ok', '自检程序的 stdout 标记（terminal/run.js 的 SELF_TEST_MARK），不是键'],
     ['cadt-cmpl-icon', 'CSS 类名（补全列表图标列），不是键'],

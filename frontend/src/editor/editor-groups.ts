@@ -9,13 +9,16 @@ import DOMPurify from 'dompurify';
 import {iconSvg} from '../core/icons.ts';
 import {createDragReorder} from '../core/ui/drag-reorder.ts';
 import type {DragReorderHandle} from '../core/ui/drag-reorder.ts';
-import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
+import {isDocReadOnly, isDocHeavy, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
 import {isBlankDraftText} from '../core/scratch.ts';
 import {createEditorAceHooks} from './engine/editor-ace-hooks.ts';
 import {beforeEditorRebuild, reopenCompletionAfterRebuild} from './engine/editor-completion.ts';
 import {createEditorSmoothScroll} from './engine/editor-smooth-scroll.ts';
 import {createEditorCsvView} from './views/editor-csv-view.ts';
 import {createEditorSplitPreview} from './views/editor-split-preview.ts';
+import {createEditorDocumentView} from './views/editor-document-view.ts';
+import {createEditorPdfView} from './views/editor-pdf-view.ts';
+import {createEditorModelView} from './views/editor-model-view.ts';
 import {createEditorBrowserTab} from './views/editor-browser-tab.ts';
 import {createEditorSqlView} from './views/editor-sql-view.ts';
 import {createEditorDocExtras} from './engine/editor-doc-extras.ts';
@@ -25,6 +28,8 @@ import {isPluginViewMode, pluginViewLabel, pluginViewUnavailable, viewerIdFromMo
 import {editorDecorationsForDoc as editorDecorationsForDocOf, createPluginSuggestCompleter} from '../plugin/host/plugin-consumers.ts';
 import {createFileIcon, fileIconSpec} from '../core/fileicons.ts';
 import {formats, detectFormat, defaultMediaMode, isKnownCodeFileName} from '../core/formats.ts';
+import {truncateLongLines} from './engine/long-line.ts';
+import {installStickyScroll} from './engine/sticky-scroll.ts';
 
 import {tabKindOf, tabMetaOf, tabIconName, isStowedBackgroundBrowserDoc} from '../core/tab-kinds.ts';
 import {showPatchView, disposePatchView} from './patch-view.ts';
@@ -352,6 +357,22 @@ const createMarkdownPreview = (...a: Parameters<typeof splitPreview.createMarkdo
 const renderMarkdownPreview = (...a: Parameters<typeof splitPreview.renderMarkdownPreview>) => splitPreview.renderMarkdownPreview(...a);
 const restorePreviewScroll = (...a: Parameters<typeof splitPreview.restorePreviewScroll>) => splitPreview.restorePreviewScroll(...a);
 const capturePreviewScroll = (...a: Parameters<typeof splitPreview.capturePreviewScroll>) => splitPreview.capturePreviewScroll(...a);
+
+// 应用页面 / 编排页的 pane 内滚动恢复：内层 .apppage-scroll 的位置由各自视图工厂实时
+// 存进 doc（appPageScrollTop / orchestrationScrollTop），切标签（pane 被 display:none
+// 隐藏）与整段重建（pane 被摘除插回）都会让 DOM scrollTop 归零，回来时按 doc 上的值
+// 写回。与 Markdown 预览的 previewScrollTop 同一套路、并列互不干扰。
+function restorePaneScroll(doc: any) {
+    if (!doc || !doc.pane) return;
+    const top = Number.isFinite(doc.appPageScrollTop) ? doc.appPageScrollTop
+        : Number.isFinite(doc.orchestrationScrollTop) ? doc.orchestrationScrollTop
+        : null;
+    if (top === null) return;
+    const scroller = doc.pane.querySelector('.apppage-scroll');
+    if (scroller) {
+        try { (scroller as HTMLElement).scrollTop = top; } catch (e) { /* 忽略原因：滚动位置恢复是尽力而为，节点已脱离文档时写失败不影响标签页恢复。 */ }
+    }
+}
 const showMarkdownPreview = (...a: Parameters<typeof splitPreview.showMarkdownPreview>) => splitPreview.showMarkdownPreview(...a);
 const enterMarkdownPreview = (...a: Parameters<typeof splitPreview.enterMarkdownPreview>) => splitPreview.enterMarkdownPreview(...a);
 const leaveMarkdownPreview = (...a: Parameters<typeof splitPreview.leaveMarkdownPreview>) => splitPreview.leaveMarkdownPreview(...a);
@@ -380,6 +401,36 @@ const hideAudioView = (...a: Parameters<typeof splitPreview.hideAudioView>) => s
 const enterAudioView = (...a: Parameters<typeof splitPreview.enterAudioView>) => splitPreview.enterAudioView(...a);
 const pauseAudioInDoc = (...a: Parameters<typeof splitPreview.pauseAudioInDoc>) => splitPreview.pauseAudioInDoc(...a);
 const releaseAudio = (...a: Parameters<typeof splitPreview.releaseAudio>) => splitPreview.releaseAudio(...a);
+
+// ---- 文档视图域（editor-document-view.ts）：docx / xlsx / pptx / 压缩包的只读视图 ----
+const docViewDeps = Object.create(deps);
+docViewDeps.updateSearchState = (...a: any[]) => deps.updateSearchState(...a);
+const documentView = createEditorDocumentView(docViewDeps);
+const createDocumentView = (...a: Parameters<typeof documentView.createDocumentView>) => documentView.createDocumentView(...a);
+const showDocumentView = (...a: Parameters<typeof documentView.showDocumentView>) => documentView.showDocumentView(...a);
+const hideDocumentView = (...a: Parameters<typeof documentView.hideDocumentView>) => documentView.hideDocumentView(...a);
+const enterDocumentView = (...a: Parameters<typeof documentView.enterDocumentView>) => documentView.enterDocumentView(...a);
+const releaseDocument = (...a: Parameters<typeof documentView.releaseDocument>) => documentView.releaseDocument(...a);
+
+// ---- PDF 视图域（editor-pdf-view.ts）：pdf.js 懒加载 + canvas 渲染 ----
+const pdfViewDeps = Object.create(deps);
+pdfViewDeps.updateSearchState = (...a: any[]) => deps.updateSearchState(...a);
+const pdfView = createEditorPdfView(pdfViewDeps);
+const createPdfView = (...a: Parameters<typeof pdfView.createPdfView>) => pdfView.createPdfView(...a);
+const showPdfView = (...a: Parameters<typeof pdfView.showPdfView>) => pdfView.showPdfView(...a);
+const hidePdfView = (...a: Parameters<typeof pdfView.hidePdfView>) => pdfView.hidePdfView(...a);
+const enterPdfView = (...a: Parameters<typeof pdfView.enterPdfView>) => pdfView.enterPdfView(...a);
+const releasePdf = (...a: Parameters<typeof pdfView.releasePdf>) => pdfView.releasePdf(...a);
+
+// ---- 3D 视图域（editor-model-view.ts）：three.js 懒加载 + 自研 STL/OBJ 解析 ----
+const modelViewDeps = Object.create(deps);
+modelViewDeps.updateSearchState = (...a: any[]) => deps.updateSearchState(...a);
+const modelView = createEditorModelView(modelViewDeps);
+const createModelView = (...a: Parameters<typeof modelView.createModelView>) => modelView.createModelView(...a);
+const showModelView = (...a: Parameters<typeof modelView.showModelView>) => modelView.showModelView(...a);
+const hideModelView = (...a: Parameters<typeof modelView.hideModelView>) => modelView.hideModelView(...a);
+const enterModelView = (...a: Parameters<typeof modelView.enterModelView>) => modelView.enterModelView(...a);
+const releaseModel = (...a: Parameters<typeof modelView.releaseModel>) => modelView.releaseModel(...a);
 const applyImageZoom = (...a: Parameters<typeof splitPreview.applyImageZoom>) => splitPreview.applyImageZoom(...a);
 const zoomImageBy = (...a: Parameters<typeof splitPreview.zoomImageBy>) => splitPreview.zoomImageBy(...a);
 const enterSvgRender = (...a: Parameters<typeof splitPreview.enterSvgRender>) => splitPreview.enterSvgRender(...a);
@@ -471,6 +522,8 @@ const addBookmarkAt = (...a: Parameters<typeof docExtras.addBookmarkAt>) => docE
 const removeBookmarkAt = (...a: Parameters<typeof docExtras.removeBookmarkAt>) => docExtras.removeBookmarkAt(...a);
 const clearDocBookmarks = (...a: Parameters<typeof docExtras.clearDocBookmarks>) => docExtras.clearDocBookmarks(...a);
 const applyPendingDocView = (...a: Parameters<typeof docExtras.applyPendingDocView>) => docExtras.applyPendingDocView(...a);
+const captureDocView = (...a: Parameters<typeof docExtras.captureDocView>) => docExtras.captureDocView(...a);
+const applyDocView = (...a: Parameters<typeof docExtras.applyDocView>) => docExtras.applyDocView(...a);
 const rememberDocView = (...a: Parameters<typeof docExtras.rememberDocView>) => docExtras.rememberDocView(...a);
 const scheduleGitGutter = (...a: Parameters<typeof docExtras.scheduleGitGutter>) => docExtras.scheduleGitGutter(...a);
 const expandAllWithGuard = (...a: Parameters<typeof docExtras.expandAllWithGuard>) => docExtras.expandAllWithGuard(...a);
@@ -775,6 +828,8 @@ function renderEditorLayout() {
     // 预览滚动恢复：整段重建后 DOM scrollTop 已归零，用 doc 上存的值还回去。
     // 分屏时 restorePreviewScroll 走 mdSyncScrollFromAce（以 Ace 滚动为真源对齐）。
     if (deps.file) restorePreviewScroll(deps.file);
+    // 应用页面 / 编排页同理：位置由视图工厂实时存进 doc，重建后写回内层 .apppage-scroll。
+    if (deps.file) restorePaneScroll(deps.file);
 }
 
 function buildSplitNode(parent: any, node: any) {
@@ -865,6 +920,9 @@ const VIEW_ICONS = {
     binary: 'view-binary',
     video: 'view-video',
     audio: 'view-audio',
+    document: 'doc',
+    pdf: 'doc',
+    model: 'view-render',
     render: 'view-render',
     patch: 'view-patch',
     split: 'view-split',
@@ -967,7 +1025,8 @@ function focusGroupById(gid: any) {
 
 
 function tabTooltip(doc: any) {
-    const lockTip = isTabReadOnlyFixed(doc) ? '\n（只读快照，不可解锁）'
+    const lockTip = doc && doc.lineTruncated ? '\n（单行过长，已截断显示，不可编辑）'
+        : isTabReadOnlyFixed(doc) ? '\n（只读快照，不可解锁）'
         : isTabReadOnlyLocked(doc) ? '\n（本标签只读锁定，右键可解除）' : '';
     // 子代理详情：多行显示父级与任务摘要，让标签栏里看不出归属的纯文本在悬停时说清来路
     if (doc.agentView && doc.agentViewSpec) {
@@ -1570,7 +1629,10 @@ function createDocEditor(doc: any) {
     const imageRequested = !!fmt.image && doc.mode === 'image';
     const videoRequested = !!fmt.video && doc.mode === 'video';
     const audioRequested = !!fmt.audio && doc.mode === 'audio';
-    const binaryMode = !!fmt.image || !!fmt.video || !!fmt.audio || fmt.id === 'bytes';
+    const documentRequested = !!fmt.document && doc.mode === 'document';
+    const pdfRequested = !!fmt.pdf && doc.mode === 'pdf';
+    const modelRequested = !!fmt.model && doc.mode === 'model';
+    const binaryMode = !!fmt.image || !!fmt.video || !!fmt.audio || !!fmt.document || !!fmt.pdf || !!fmt.model || fmt.id === 'bytes';
     let startMode = doc.mode === 'text' ? 'text' : (!doc.treeAvailable ? 'code' : (doc.mode === 'code' ? 'code' : 'tree'));
     if (tableRequested || patchRequested) startMode = 'text';
     if (previewRequested || splitRequested) startMode = 'code';
@@ -1578,6 +1640,17 @@ function createDocEditor(doc: any) {
     let initialValue: any = null;
     if (startMode === 'code' || startMode === 'text') {
         initialText = doc.content || '';
+        // 单行超长截断（调研 #1）：只在 Ace 的显示文本上截，结构化视图仍用完整
+        // doc.content（下方 parse 走的是 doc.content，不受影响）。截断即固定只读，
+        // 见 core/readonly.ts 的 lineTruncated。
+        if (startMode === 'code') {
+            const longLine = truncateLongLines(initialText);
+            if (longLine.truncated) {
+                initialText = longLine.text;
+                doc.lineTruncated = true;
+                doc.lineTruncationRows = longLine.rows;
+            }
+        }
     } else {
         try {
             initialValue = fmt.parse(doc.content || '');
@@ -1655,9 +1728,29 @@ function createDocEditor(doc: any) {
     doc.composing = false;
     bindDocComposition(pane, doc, deps);
     if (ed.aceEditor) {
-        hookCodeFoldRanges(ed.aceEditor);
+        // IME 行内标记模式（关浮窗 textarea）：applyAceMode 在 text 等模式会提前返回，
+        // 这里无条件设一次，保证所有模式首帧组字就不是浮窗叠印模式。
+        try { ed.aceEditor.setOption('useTextareaForIME', false); } catch (e) {}
+        // 降能力档（中间档 5–10 MB / 大文件 / 截断档）：折叠与整行高亮都是按行常驻的
+        // 开销，一律不开；补全另在 editor-completion 的启用判定里拦（isDocHeavy）。
+        const heavyDoc = isDocHeavy(doc);
+        if (!heavyDoc) hookCodeFoldRanges(ed.aceEditor);
+        // 忽略原因：老 Ace 没有 setFoldStyle，设置不上只是折标还在，不影响编辑
+        else { try { ed.aceEditor.session.setFoldStyle('manual'); } catch (e) {} }
+        // 忽略原因：选项名在 Ace 版本间有差异，失败只是少了整行高亮
+        try { ed.aceEditor.setHighlightActiveLine(!heavyDoc); } catch (e) {}
         hookMultiCursor(ed.aceEditor);
         hookAceSmoothScroll(ed.aceEditor);
+        // 粘性上下文条（调研 #26）：降能力档不装——它每次滚动都要读一段文本，
+        // 正是中间档要省的开销；Markdown 文档按标题取上下文，其余按代码块取。
+        if (!heavyDoc) {
+            // 忽略原因：粘性条是纯视觉增强，装不上不影响编辑与保存
+            try {
+                installStickyScroll(ed.aceEditor, {
+                    isMarkdown: () => !!(doc.format && doc.format.id === 'markdown'),
+                });
+            } catch (e) { /* 忽略原因：粘性条是纯视觉增强，装不上不影响编辑与保存 */ }
+        }
         // 插件编辑器装饰（registerEditorDecoration）：provide(ctx) → marker 数组，
         // 宿主归一化成 Ace marker（生命周期跟文档走，closeDocNow 清理）
         // 装饰求值失败（插件 provide 抛错）已在消费层吞掉，这里只兜宿主侧意外；装饰是纯视觉增强
@@ -1696,7 +1789,7 @@ function createDocEditor(doc: any) {
     // 插件视图是覆盖层：底层按常规基础模式建，doc.mode 保留 'plugin:<id>'（视图下拉 /
     // 标签页按钮 / 会话恢复都认这一个字段，不能被下面的基础模式覆盖掉）
     const requestedPluginMode = isPluginViewMode(doc.mode) ? doc.mode : '';
-    doc.mode = requestedPluginMode || (splitRequested ? 'split' : liveRequested ? 'md-live' : previewRequested ? 'preview' : tableRequested ? 'table' : imageRequested ? 'image' : videoRequested ? 'video' : audioRequested ? 'audio' : binaryMode ? 'binary' : startMode);
+    doc.mode = requestedPluginMode || (splitRequested ? 'split' : liveRequested ? 'md-live' : previewRequested ? 'preview' : tableRequested ? 'table' : imageRequested ? 'image' : videoRequested ? 'video' : audioRequested ? 'audio' : documentRequested ? 'document' : pdfRequested ? 'pdf' : modelRequested ? 'model' : binaryMode ? 'binary' : startMode);
     // 补丁视图是覆盖层：底层编辑器仍按 text 起始，但 doc.mode 必须记成 patch，
     // 否则首次打开时状态栏显示补丁、视图按钮却选中文本。
     if (patchRequested) doc.mode = 'patch';
@@ -1709,6 +1802,9 @@ function createDocEditor(doc: any) {
     if (fmt.image) createImageView(doc);
     if (fmt.video) createVideoView(doc);
     if (fmt.audio) createAudioView(doc);
+    if (fmt.document) createDocumentView(doc);
+    if (fmt.pdf) createPdfView(doc);
+    if (fmt.model) createModelView(doc);
     if (patchRequested) showPatchView(doc, patchViewContext());
     if (tableRequested) showCsvTableView(doc);
     if (htmlPreviewRequested) showHtmlPreview(doc);
@@ -1716,6 +1812,9 @@ function createDocEditor(doc: any) {
     if (imageRequested) showImageView(doc);
     if (videoRequested) showVideoView(doc);
     if (audioRequested) showAudioView(doc);
+    if (documentRequested) showDocumentView(doc);
+    if (pdfRequested) showPdfView(doc);
+    if (modelRequested) showModelView(doc);
     if (requestedPluginMode) showPluginView(doc);
     if (!doc.dirty) doc.bases[doc.mode] = doc.text;
     deps.applyReadOnlyToDoc(doc);
@@ -1903,6 +2002,9 @@ async function activateDoc(doc: any) {
             // 预览滚动恢复：此时 DOM 布局已就绪（ace.resize 后），scrollHeight 可读。
             // 纯预览用 doc.previewScrollTop，分屏用 Ace 滚动对齐——解决切回跳到顶部 / 双页不对齐。
             if (deps.file === doc) restorePreviewScroll(doc);
+            // 应用页面 / 编排页同理：切走时 pane 被 display:none 隐藏会把 DOM scrollTop
+            // 钳回 0，回来时按工厂实时存进 doc 的值写回内层 .apppage-scroll。
+            if (deps.file === doc) restorePaneScroll(doc);
         }, 0);
     }
     deps.syncExplorerActive({reveal: false});
@@ -2012,6 +2114,9 @@ function closeDocNow(doc: any, remember: any = true, opts: any = undefined) {
     // 视频视图：先断源再摘节点，否则解码器与文件句柄要等 GC 才释放
     releaseVideo(doc);
     releaseAudio(doc);
+    releaseDocument(doc);
+    releasePdf(doc);
+    releaseModel(doc);
     releaseImage(doc);
     releaseHtmlPreview(doc);
     // 插件视图：调插件自己的 destroy 再摘挂载点，漏了会留下定时器 / 全局监听
@@ -2139,5 +2244,5 @@ function closeDocsWithConfirm(list: any, message?: any) {
     function setFocusedGroupId(v: any) { focusedGroupId = v; }
     function setSplitRoot(v: any) { splitRoot = v; }
 
-    return {activateDoc, setFocusedGroupId, setSplitRoot, addDocToFocusedGroup, get editorGroups() { return editorGroups; }, applyAceMode, applyCsvTableZoom, applyImageZoom, browserViewportLabel, closeDocNow, closeDocsWithConfirm, closeSqlView, createDoc, createDocEditor, createGroup, dismissBanner, doRedo, doUndo, enterAudioView, enterBinaryView, enterCsvTable, enterHtmlPreview, enterImageView, enterMarkdownPreview, enterPluginView, enterSplitView, enterSqlView, enterSvgRender, enterTextView, enterVideoView, exitSplitView, expandAllWithGuard, flushCsvCellEditor, get focusedGroupId() { return focusedGroupId; }, groupDocs, groupOfDoc, groupSnapshot, focusEditorGroup, moveDocToGroup, splitDocToGroup, mergeEditorGroup, handleAIWorkspaceFileChanged, handleExternalDocChanges, hideAudioView, hideBanner, hideHtmlPreview, hidePluginView, hideSvgRender, hideVideoView, hookCodeFoldRanges, hookMultiCursor, hookAceSmoothScroll, unhookAceSmoothScroll, humanizeCounts, initCodeFoldHover, jumpBookmark, addBookmarkAt, removeBookmarkAt, clearDocBookmarks, leaveCsvTable, leaveHtmlPreview, leaveMarkdownPreview, markDocDirty, mdSyncScrollFromAce, moveTabInGroup, openWithDefaultApp, patchViewContext, refreshPatchMarkers, rememberDocView, renderBookmarks, renderBreadcrumb, renderCsvTableView, renderEditorLayout, renderMarkdownPreview, renderTabs, refreshTabStripSpacers, reopenClosedTab, revealTabById, releaseAudio, releaseImage, releaseVideo, requestCloseDoc, revertDocToSaved, scheduleGitGutter, setBrowserViewport, setFilename, showBanner, showHtmlPreview, showImageMenu, toggleImageInfo, showMdPreviewMenu, showPathInFolder, showSvgMenu, get splitRoot() { return splitRoot; }, syncAllBrowserTabs, syncBrowserTab, syncSavedTab, syncTabReadOnly, textArea, toggleBookmark, toggleFocusedNode, updateBrowserTitle, updateDocChrome, updateStatus, zoomCsvTable, zoomImageBy, zoomSvgRenderBy};
+    return {activateDoc, applyDocView, captureDocView, setFocusedGroupId, setSplitRoot, addDocToFocusedGroup, get editorGroups() { return editorGroups; }, applyAceMode, applyCsvTableZoom, applyImageZoom, browserViewportLabel, closeDocNow, closeDocsWithConfirm, closeSqlView, createDoc, createDocEditor, createGroup, dismissBanner, doRedo, doUndo, enterAudioView, enterBinaryView, enterDocumentView, enterModelView, enterPdfView, enterCsvTable, enterHtmlPreview, enterImageView, enterMarkdownPreview, enterPluginView, enterSplitView, enterSqlView, enterSvgRender, enterTextView, enterVideoView, exitSplitView, expandAllWithGuard, flushCsvCellEditor, get focusedGroupId() { return focusedGroupId; }, groupDocs, groupOfDoc, groupSnapshot, focusEditorGroup, moveDocToGroup, splitDocToGroup, mergeEditorGroup, handleAIWorkspaceFileChanged, handleExternalDocChanges, hideAudioView, hideDocumentView, hideModelView, hidePdfView, hideBanner, hideHtmlPreview, hidePluginView, hideSvgRender, hideVideoView, hookCodeFoldRanges, hookMultiCursor, hookAceSmoothScroll, unhookAceSmoothScroll, humanizeCounts, initCodeFoldHover, jumpBookmark, addBookmarkAt, removeBookmarkAt, clearDocBookmarks, leaveCsvTable, leaveHtmlPreview, leaveMarkdownPreview, markDocDirty, mdSyncScrollFromAce, moveTabInGroup, openWithDefaultApp, patchViewContext, refreshPatchMarkers, rememberDocView, renderBookmarks, renderBreadcrumb, renderCsvTableView, renderEditorLayout, renderMarkdownPreview, renderTabs, refreshTabStripSpacers, reopenClosedTab, revealTabById, releaseAudio, releaseDocument, releaseImage, releaseModel, releasePdf, releaseVideo, requestCloseDoc, revertDocToSaved, scheduleGitGutter, setBrowserViewport, setFilename, showBanner, showHtmlPreview, showImageMenu, toggleImageInfo, showMdPreviewMenu, showPathInFolder, showSvgMenu, get splitRoot() { return splitRoot; }, syncAllBrowserTabs, syncBrowserTab, syncSavedTab, syncTabReadOnly, textArea, toggleBookmark, toggleFocusedNode, updateBrowserTitle, updateDocChrome, updateStatus, zoomCsvTable, zoomImageBy, zoomSvgRenderBy};
 }

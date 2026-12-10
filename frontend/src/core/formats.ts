@@ -36,6 +36,9 @@ interface MediaSourceShape {
     video?: unknown;
     audio?: unknown;
     image?: unknown;
+    document?: unknown;
+    pdf?: unknown;
+    model?: unknown;
 }
 
 // ===== 格式辅助与 TOML/INI 解析 =====
@@ -328,6 +331,30 @@ export const formats = {
         rawOnly: true,
         audio: true,
     },
+    document: {
+        id: 'document',
+        name: '文档',
+        extensions: [],
+        aceMode: 'text',
+        rawOnly: true,
+        document: true,
+    },
+    pdf: {
+        id: 'pdf',
+        name: 'PDF',
+        extensions: [],
+        aceMode: 'text',
+        rawOnly: true,
+        pdf: true,
+    },
+    model: {
+        id: 'model',
+        name: '3D 模型',
+        extensions: [],
+        aceMode: 'text',
+        rawOnly: true,
+        model: true,
+    },
     bytes: {
         id: 'bytes',
         name: '字节数据',
@@ -350,6 +377,14 @@ export const videoExtensions = ['mp4', 'm4v', 'webm', 'mov', 'mkv'];
 // RIFF-WAVE / fLaC / OggS / ID3 魔数）。只收 WebView2 能解码的格式。
 export const audioExtensions = ['wav', 'mp3', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'weba'];
 
+// 文档视图扩展名：Office 新旧格式只收新格式（提取引擎不支持 .doc/.xls/.ppt），
+// 压缩包收 zip / tar / gz / bz2 四种（与 Go 侧 ExtractDocumentText 同一套）。
+export const documentExtensions = ['docx', 'xlsx', 'xlsm', 'pptx', 'zip', 'tar', 'gz', 'tgz', 'bz2'];
+
+// PDF 与 3D 模型的扩展名：与 Go 侧 fileio 的 isPdfFile / isModelFile 同表。
+export const pdfExtensions = ['pdf'];
+export const modelExtensions = ['stl', 'obj', 'gltf', 'glb'];
+
 // ===== 插件格式注册 =====
 /**
  * 判定媒体文档（图片 / 视频 / 音频）的首屏视图。
@@ -364,6 +399,9 @@ export function defaultMediaMode(source: MediaSourceShape | null): string {
     if (source.video) return 'video';
     if (source.audio) return 'audio';
     if (source.image) return 'image';
+    if (source.pdf) return 'pdf';
+    if (source.model) return 'model';
+    if (source.document) return 'document';
     return '';
 }
 
@@ -430,6 +468,9 @@ export function isSupportedFile(name: string): boolean {
     if (imageExtensions.includes(ext)) return true;
     if (videoExtensions.includes(ext)) return true;
     if (audioExtensions.includes(ext)) return true;
+    if (documentExtensions.includes(ext)) return true;
+    if (pdfExtensions.includes(ext)) return true;
+    if (modelExtensions.includes(ext)) return true;
     if (pluginFormats.some((f: any) => f.extensions.includes(ext))) return true;
     return Object.values(formats).some((f: any) => f.extensions.includes(ext));
 }

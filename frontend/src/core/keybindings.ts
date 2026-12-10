@@ -110,6 +110,8 @@ export const KEY_BINDINGS: KeyBinding[] = [
     // 双击 Esc 停止生成：与全局搜索的双击 Shift 同一判定器（core/shift-double-tap.js），
     // 手势固定不随风格变（对齐 JetBrains 双击手势惯例），故 kind: 'text'。
     {id: 'ai.stopGeneration', group: 'AI 助手', label: '停止生成（输入区聚焦时）', kind: 'text', keys: {candysweet: ['双击 Esc'], jetbrains: ['双击 Esc'], vscode: ['双击 Esc']}},
+    {id: 'ai.voiceInput', group: 'AI 助手', label: '开始或停止录音（输入区聚焦时）', kind: 'text', keys: {candysweet: ['Ctrl+Shift+Space'], jetbrains: ['Ctrl+Shift+Space'], vscode: ['Ctrl+Shift+Space']}},
+    {id: 'ai.voiceHold', group: 'AI 助手', label: '按住录音，松开转写（语音设置中可关闭）', kind: 'text', keys: {candysweet: ['Ctrl+Alt'], jetbrains: ['Ctrl+Alt'], vscode: ['Ctrl+Alt']}},
     {id: 'ai.sendToggle', group: 'AI 助手', label: '切换为 Ctrl+Enter 发送', kind: 'text', keys: {candysweet: ['设置 · AI 助手'], jetbrains: ['设置 · AI 助手'], vscode: ['设置 · AI 助手']}},
 
     // —— 文件树 ——

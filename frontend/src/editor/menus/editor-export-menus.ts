@@ -200,17 +200,10 @@ function showTabMenu(doc: Dict, x: number, y: number): void {
     const left = gdocs.slice(0, Math.max(0, idx));
     const clean = gdocs.filter((d: Dict) => !d.dirty);
     const hasPath = !!doc.path;
-    deps.ctxMenu.open([
-        {label: '关闭', shortcut: 'Ctrl+W / Shift+点击', icon: 'close', action: () => deps.requestCloseDoc(doc)},
-        {label: '关闭其他标签页', disabled: !others.length, action: () => deps.closeDocsWithConfirm(others)},
-        {label: '关闭所有标签页', action: () => deps.closeDocsWithConfirm(gdocs.slice(), '关闭所有标签页将丢弃未保存的修改。')},
-        {label: '关闭左侧标签页', disabled: !left.length, action: () => deps.closeDocsWithConfirm(left)},
-        {label: '关闭未修改标签页', disabled: !clean.length, action: () => deps.closeDocsWithConfirm(clean)},
-        {sep: true},
-        {label: '复制文件路径', icon: 'copy', disabled: !hasPath, action: () => deps.copyText(doc.path, '路径')},
-        {label: '复制文件名', icon: 'copy', action: () => deps.copyText(doc.name, '文件名')},
-        {label: '用默认应用打开', icon: 'open-folder', disabled: !hasPath, action: () => deps.openWithDefaultApp(doc.path)},
-        {label: '打开文件位置', icon: 'folder', disabled: !hasPath, action: () => deps.showPathInFolder(doc.path)},
+    // 低频项收进菜单最底部的「更多…」二级菜单（标签页菜单瘦身，口径同文件树菜单）：
+    // 只读锁定 / 与另一标签页比较 / 引用该文件 / 移动·合并分组 /
+    // 在新窗口打开 / 重新打开关闭的标签页；顶层留关闭组与复制路径·文件名·默认应用打开·打开文件位置。
+    const moreItems: Dict[] = [
         // 固定只读（审阅快照）：不提供解锁入口，只留一条禁用说明。
         ...(isTabReadOnlyFixed(doc) ? [{
             label: '只读快照 · 不可解锁',
@@ -238,6 +231,20 @@ function showTabMenu(doc: Dict, x: number, y: number): void {
         {sep: true},
         {label: '在新窗口中打开', shortcut: 'Shift+F4', icon: 'new-window', disabled: !hasPath, action: () => deps.openInNewWindows([doc.path])},
         {label: '重新打开关闭的标签页', shortcut: 'Ctrl+Shift+T', icon: 'undo', disabled: !deps.closedTabs.length, action: deps.reopenClosedTab},
+    ];
+    deps.ctxMenu.open([
+        {label: '关闭', shortcut: 'Ctrl+W / Shift+点击', icon: 'close', action: () => deps.requestCloseDoc(doc)},
+        {label: '关闭其他标签页', disabled: !others.length, action: () => deps.closeDocsWithConfirm(others)},
+        {label: '关闭所有标签页', action: () => deps.closeDocsWithConfirm(gdocs.slice(), '关闭所有标签页将丢弃未保存的修改。')},
+        {label: '关闭左侧标签页', disabled: !left.length, action: () => deps.closeDocsWithConfirm(left)},
+        {label: '关闭未修改标签页', disabled: !clean.length, action: () => deps.closeDocsWithConfirm(clean)},
+        {sep: true},
+        {label: '复制文件路径', icon: 'copy', disabled: !hasPath, action: () => deps.copyText(doc.path, '路径')},
+        {label: '复制文件名', icon: 'copy', action: () => deps.copyText(doc.name, '文件名')},
+        {label: '用默认应用打开', icon: 'open-folder', disabled: !hasPath, action: () => deps.openWithDefaultApp(doc.path)},
+        {label: '打开文件位置', icon: 'folder', disabled: !hasPath, action: () => deps.showPathInFolder(doc.path)},
+        {sep: true},
+        {label: '更多…', icon: 'more', submenu: moreItems},
     ], x, y);
 }
 

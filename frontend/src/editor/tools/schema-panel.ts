@@ -108,7 +108,7 @@ function renderSchemaErrors(errors: any) {
 
 async function openSchemaValidation() {
     const doc = deps.file;
-    if (!doc || doc.binary || doc.large || !doc.format || (doc.format.id !== 'json' && doc.format.id !== 'jsonl')) {
+    if (!doc || doc.binary || doc.large || doc.lineTruncated || !doc.format || (doc.format.id !== 'json' && doc.format.id !== 'jsonl')) {
         deps.flash('JSON Schema 校验仅支持 JSON/JSONL 文件', true);
         return;
     }
