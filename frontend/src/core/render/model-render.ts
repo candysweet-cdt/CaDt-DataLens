@@ -2,7 +2,7 @@
 // 与 echarts / graph / wordcloud 同一条约定：产物是静态图，渲染器用完即 dispose，不持有活动实例。
 // 围栏体只接受数据（STL / OBJ 文本），模型不写 three.js 代码——禁脚本边界不变。
 
-import {parseModelText, MAX_FENCE_TRIANGLES} from '../model-parse.ts';
+import {parseModelText, MAX_FENCE_TRIANGLES} from './model-parse.ts';
 import {ensureThree} from './three-loader.ts';
 import {createLruCache} from './render-cache.ts';
 

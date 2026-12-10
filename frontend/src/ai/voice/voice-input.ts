@@ -36,7 +36,7 @@ type VoiceSource = NonNullable<VoicePreferences['source']>;
 const voiceShortcut = 'Ctrl+Shift+Space';
 const micIcon = iconSvg('microphone', 16);
 const stopIcon = iconSvg('stop', 16);
-const busyIcons = `<span class="voice-spinner">${iconSvg('refresh', 16)}</span><span class="voice-cancel">${iconSvg('close', 16)}</span>`;
+const busyIcons = `<span class="voice-spinner">${iconSvg('loader', 16)}</span><span class="voice-cancel">${iconSvg('close', 16)}</span>`;
 
 function recordingPreferences(): VoicePreferences {
     try {

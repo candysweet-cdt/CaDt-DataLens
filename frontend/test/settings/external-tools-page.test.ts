@@ -112,7 +112,12 @@ test('外部工具页现代化：页头保存反馈 + 能力有效性徽标 + �
 });
 
 test('settings-ui.js：不再渲染 external-tools 子页', () => {
-    assert.ok(!uiSrc.includes("'external-tools'"),
+    // 只查 selectSettingsPane 函数体：configureVoiceSource 里 openAppPageTab('external-tools')
+    // 是打开「应用页面」的合法跳转，不是设置子页分支，不能当作残留误判。
+    const from = uiSrc.indexOf('function selectSettingsPane(');
+    assert.ok(from >= 0, '找不到 selectSettingsPane 定义');
+    const body = uiSrc.slice(from, uiSrc.indexOf('\n}', from) + 2);
+    assert.ok(!body.includes("'external-tools'"),
         'selectSettingsPane 里的 external-tools 分支必须摘除（pane 已不存在）');
 });
 

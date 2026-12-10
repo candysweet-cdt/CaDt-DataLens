@@ -66,6 +66,7 @@ const rawIcons: Record<string, string> = {
     'maven': '<path d="M3.2 12.6V3.8L8 9.2l4.8-5.4v8.8"/>',
     'gear': '<path d="M6.9 1.8h2.2l.4 1.8c.5.2 1 .4 1.4.7l1.7-.6 1.1 1.9-1.3 1.2c.1.5.1 1 0 1.5l1.3 1.2-1.1 1.9-1.7-.6c-.4.3-.9.5-1.4.7l-.4 1.8H6.9l-.4-1.8c-.5-.2-1-.4-1.4-.7l-1.7.6-1.1-1.9 1.3-1.2c-.1-.5-.1-1 0-1.5l-1.3-1.2 1.1-1.9 1.7.6c.4-.3.9-.5 1.4-.7l.4-1.8z"/><circle cx="8" cy="8" r="2"/>',
     'refresh': '<path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7"/><path d="M13.3 1.7v3h-3"/>',
+    'loader': '<g stroke-width="1.5"><circle cx="8" cy="8" r="5" opacity=".24"/><path d="M8 3a5 5 0 0 1 5 5"/></g>',
     'play': '<path fill="currentColor" stroke="none" d="M5.3 3.5l7 4.5-7 4.5V3.5z"/>',
     'pause': '<rect x="4.6" y="3.5" width="2.3" height="9" rx="0.6" fill="currentColor" stroke="none"/><rect x="9.1" y="3.5" width="2.3" height="9" rx="0.6" fill="currentColor" stroke="none"/>',
     // 停止（结束运行）：实心圆角方块，与输入区 #ai-stop 的停止字形一致

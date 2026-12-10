@@ -792,6 +792,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             await loadSamples();
             const panel = getAiPanel();
             if (panel && typeof panel.refreshMcpConfig === 'function') {
+                // 忽略原因：刷新 MCP 配置是安装成功后的尽力而为同步，失败不影响安装结果（已 flash 提示成功）
                 Promise.resolve(panel.refreshMcpConfig()).catch(() => {});
             }
         } catch (e) {

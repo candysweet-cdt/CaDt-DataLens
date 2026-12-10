@@ -3,7 +3,7 @@
 // pptx 与压缩包渲染等宽文本。整页只读——doc.binary 已由 core/readonly.ts 计入只读判定。
 
 import {createMarkdownRenderer} from '../../core/render/markdown.ts';
-import {parseSheetSections} from '../../core/doc-sheets.ts';
+import {parseSheetSections} from '../../core/render/doc-sheets.ts';
 
 interface DocumentViewDeps {
     backend: any;
@@ -26,7 +26,7 @@ const KIND_LABELS: Record<string, string> = {
     bz2: 'BZIP2 压缩包',
 };
 
-// xlsx 段解析在 core/doc-sheets.ts（纯函数，单测直接覆盖），这里只负责渲染。
+// xlsx 段解析在 core/render/doc-sheets.ts（纯函数，单测直接覆盖），这里只负责渲染。
 
 let markdownHtml: ((text: string, env?: unknown) => string) | null = null;
 

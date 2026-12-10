@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {formats, isSupportedFile, documentExtensions} from '../../src/core/formats.ts';
 import {fileIconSpec} from '../../src/core/fileicons.ts';
-import {parseSheetSections} from '../../src/core/doc-sheets.ts';
+import {parseSheetSections} from '../../src/core/render/doc-sheets.ts';
 import {readAllStyles} from '../_helpers/css.ts';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');

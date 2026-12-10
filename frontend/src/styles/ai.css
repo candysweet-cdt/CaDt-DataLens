@@ -5033,12 +5033,12 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
+#ai-voice-input .voice-spinner { display: inline-flex; }
 #ai-voice-input .voice-cancel,
 #ai-voice-input:is(:hover, :focus-visible) .voice-spinner { display: none; }
-#ai-voice-input:is(:hover, :focus-visible) .voice-cancel { display: inline-block; }
+#ai-voice-input:is(:hover, :focus-visible) .voice-cancel { display: inline-flex; }
 @media (prefers-reduced-motion: no-preference) {
-    #ai-voice-input .voice-spinner { display: inline-block; animation: ai-spin .85s linear infinite; }
-    #ai-voice-input:is(:hover, :focus-visible) .voice-spinner { display: none; }
+    #ai-voice-input .voice-spinner svg { animation: ai-spin .85s linear infinite; }
 }
 
 #ai-voice-waveform {

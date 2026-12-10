@@ -8,7 +8,7 @@ import {formats, isSupportedFile, defaultMediaMode} from '../../src/core/formats
 import {fileIconSpec} from '../../src/core/fileicons.ts';
 import {readAllStyles} from '../_helpers/css.ts';
 import {clampPdfPage, pdfFitScale} from '../../src/editor/views/editor-pdf-view.ts';
-import {parseObj, parseStl, parseAsciiStl, parseModelText} from '../../src/core/model-parse.ts';
+import {parseObj, parseStl, parseAsciiStl, parseModelText} from '../../src/core/render/model-parse.ts';
 import {WIDGET_LANGS} from '../../src/core/render/visual-spec.ts';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');

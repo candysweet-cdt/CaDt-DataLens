@@ -404,7 +404,7 @@ const releaseAudio = (...a: Parameters<typeof splitPreview.releaseAudio>) => spl
 
 // ---- 文档视图域（editor-document-view.ts）：docx / xlsx / pptx / 压缩包的只读视图 ----
 const docViewDeps = Object.create(deps);
-docViewDeps.updateSearchState = (...a: any[]) => deps.updateSearchState(...a);
+Object.defineProperty(docViewDeps, 'updateSearchState', {value: deps.updateSearchState, enumerable: true, writable: true, configurable: true});
 const documentView = createEditorDocumentView(docViewDeps);
 const createDocumentView = (...a: Parameters<typeof documentView.createDocumentView>) => documentView.createDocumentView(...a);
 const showDocumentView = (...a: Parameters<typeof documentView.showDocumentView>) => documentView.showDocumentView(...a);
@@ -414,7 +414,7 @@ const releaseDocument = (...a: Parameters<typeof documentView.releaseDocument>) 
 
 // ---- PDF 视图域（editor-pdf-view.ts）：pdf.js 懒加载 + canvas 渲染 ----
 const pdfViewDeps = Object.create(deps);
-pdfViewDeps.updateSearchState = (...a: any[]) => deps.updateSearchState(...a);
+Object.defineProperty(pdfViewDeps, 'updateSearchState', {value: deps.updateSearchState, enumerable: true, writable: true, configurable: true});
 const pdfView = createEditorPdfView(pdfViewDeps);
 const createPdfView = (...a: Parameters<typeof pdfView.createPdfView>) => pdfView.createPdfView(...a);
 const showPdfView = (...a: Parameters<typeof pdfView.showPdfView>) => pdfView.showPdfView(...a);
@@ -424,7 +424,7 @@ const releasePdf = (...a: Parameters<typeof pdfView.releasePdf>) => pdfView.rele
 
 // ---- 3D 视图域（editor-model-view.ts）：three.js 懒加载 + 自研 STL/OBJ 解析 ----
 const modelViewDeps = Object.create(deps);
-modelViewDeps.updateSearchState = (...a: any[]) => deps.updateSearchState(...a);
+Object.defineProperty(modelViewDeps, 'updateSearchState', {value: deps.updateSearchState, enumerable: true, writable: true, configurable: true});
 const modelView = createEditorModelView(modelViewDeps);
 const createModelView = (...a: Parameters<typeof modelView.createModelView>) => modelView.createModelView(...a);
 const showModelView = (...a: Parameters<typeof modelView.showModelView>) => modelView.showModelView(...a);

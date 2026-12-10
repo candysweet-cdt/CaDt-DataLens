@@ -3,7 +3,7 @@
 // 不跑常驻 rAF；关标签 releaseModel 释放几何与 WebGL 上下文。
 // glTF / GLB 暂不支持（给出明确提示，可切二进制视图）。
 
-import {parseStl, parseObj} from '../../core/model-parse.ts';
+import {parseStl, parseObj} from '../../core/render/model-parse.ts';
 import {ensureThree} from '../../core/render/three-loader.ts';
 
 interface ModelViewDeps {

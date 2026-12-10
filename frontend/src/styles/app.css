@@ -2086,7 +2086,7 @@ html[data-tab-close="none"] .tab .tab-close { visibility: hidden; }
     padding: 12px;
     background: var(--bg);
 }
-.pdf-view-canvas { box-shadow: 0 2px 16px rgba(0, 0, 0, 0.18); background: #fff; }
+.pdf-view-canvas { box-shadow: var(--elev-2); background: #fff; }
 .model-view-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 .model-view-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; }
 .model-view-stage canvas:active { cursor: grabbing; }
