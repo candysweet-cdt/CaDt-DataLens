@@ -246,6 +246,35 @@ test('ai-done（length 截断）：标记 truncated，在屏上提示「继续�
     assert.deepEqual(names().slice(-2), ['showNote', 'finish']);
 });
 
+test('桥接回信只发送自然完成的最终正文一次，插话留给下一轮', async () => {
+    const {handlers, names} = setup({steer: true});
+    const replies: string[] = [];
+    const current = makeStream({bridgeAnswer: {send: async (body: string) => { replies.push(body); }}});
+    current.assistant.content = ' 最终正文 ';
+    current.assistant.reasoning = '思考过程';
+    const done = {finishReason: 'stop', naturalEnd: true};
+    handlers['ai-done'](current, done, false);
+    assert.equal(current.bridgeAnswer, undefined);
+    assert.equal(names().at(-1), 'finish');
+    assert.ok(!names().includes('startRound'));
+    await Promise.resolve();
+    assert.deepEqual(replies, ['最终正文']);
+});
+
+test('桥接回信跳过停止、截断和非自然结束，并拒绝工具轮', async () => {
+    for (const finishReason of ['stopped', 'length', 'tool', 'stop']) {
+        const {handlers, names} = setup();
+        const current = makeStream({bridgeAnswer: {send: async () => assert.fail('未完成不得回信')}});
+        current.assistant.content = '半句话';
+        if (finishReason === 'tool') current.toolCalls.set('0', {name: 'run_command', arguments: '{}'});
+        handlers['ai-done'](current, {finishReason, naturalEnd: finishReason !== 'stop'}, false);
+        assert.ok(!names().includes('handleToolRound'));
+        if (finishReason === 'tool') assert.ok(names().includes('finishError'));
+        await Promise.resolve();
+        assert.ok(!names().includes('noteForSession'));
+    }
+});
+
 test('ai-error：retryTruncated 命中就不走错误收尾，否则 finishError 带原文', () => {
     const retried = setup({retry: true});
     const s1 = makeStream();

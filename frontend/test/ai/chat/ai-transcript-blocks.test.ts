@@ -411,3 +411,67 @@ test('forgetArchivedFlow：会话删除时清掉展开态', withDom(async () => 
     mod.renderArchivedSummaryCard(session);
     assert.equal(host2.children[0].className, 'ai-archived-card', '展开态已清');
 }));
+
+// ---------- ⑥ 步骤链分组（.ai-chain） ----------
+
+test('连续工具消息收进同一条 .ai-chain，中间回复留在链外', withDom(async () => {
+    const host = fakeEl();
+    // blocks.message 换成会真正落节点的桩：分组要看「谁被放进了哪个父节点」。
+    const env = makeEnv({host, live: {startedAt: Date.now()}, blocks: {
+        message: (message, index, _session, parent) => {
+            const node = fakeEl();
+            node.className = 'ai-msg ' + (message.role || '');
+            parent.appendChild(node);
+        },
+        thinking: () => fakeEl(),
+        changesSummary: () => fakeEl(),
+    }});
+    const mod = createAITranscriptBlocks(env.deps);
+    const g = group([
+        {message: toolMsg({status: 'done'}), index: 1},
+        {message: assistantMsg({status: 'done', content: '中间'}), index: 2},
+        {message: toolMsg({status: 'done'}), index: 3},
+        {message: toolMsg({status: 'done'}), index: 4},
+        {message: assistantMsg({status: 'done', content: '答'}), index: 5},
+    ], userMsg());
+    mod.renderTurn(g, {id: 's1', messages: []}, true, host);
+
+    const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
+    const body = fold.children.find((c) => c.className === 'ai-process-body');
+    assert.ok(body, '流式中默认展开，body 应已建');
+    assert.equal(body.children.length, 3, '链 / 中间回复 / 链');
+    assert.equal(body.children[0].className, 'ai-chain');
+    assert.equal(body.children[0].children.length, 1, '首段只有一个工具');
+    assert.equal(body.children[1].className, 'ai-msg assistant', '中间回复不进链');
+    assert.equal(body.children[2].className, 'ai-chain');
+    assert.equal(body.children[2].children.length, 2, '连续两个工具共用一条链');
+}));
+
+test('提问卡不进步骤链（卡片自带交互，不能被竖线裹住）', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host, live: {startedAt: Date.now()}, blocks: {
+        message: (message, index, _session, parent) => {
+            const node = fakeEl();
+            node.className = 'ai-msg ' + (message.role || '');
+            parent.appendChild(node);
+        },
+        thinking: () => fakeEl(),
+        changesSummary: () => fakeEl(),
+    }});
+    const mod = createAITranscriptBlocks(env.deps);
+    const g = group([
+        {message: toolMsg({status: 'done'}), index: 1},
+        {message: toolMsg({status: 'done', ask: {question: '?'}}), index: 2},
+        {message: toolMsg({status: 'done'}), index: 3},
+        {message: assistantMsg({status: 'done', content: '答'}), index: 4},
+    ], userMsg());
+    mod.renderTurn(g, {id: 's1', messages: []}, true, host);
+
+    const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
+    const body = fold.children.find((c) => c.className === 'ai-process-body');
+    const chains = body.children.filter((c) => c.className === 'ai-chain');
+    assert.equal(chains.length, 2, '提问卡把工具链切成两段');
+    assert.equal(chains[0].children.length, 1);
+    assert.equal(chains[1].children.length, 1);
+    assert.ok(body.children.some((c) => c.className === 'ai-msg tool'), '提问卡直接挂在 body 上');
+}));

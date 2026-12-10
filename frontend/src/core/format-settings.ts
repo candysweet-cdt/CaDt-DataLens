@@ -151,6 +151,8 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         aiAutoCollapseEditor: false,
         // AI 过程区（思考链 / 工具卡 / 中间回复）从流式开始就默认收起，只显示最终结果（默认关）
         aiAlwaysCollapse: false,
+        // 过程步骤（工具调用链）的呈现样式：'card' 胶囊卡片（默认，保持既有观感）/ 'quote' 引用块一行一步
+        aiToolChainStyle: 'card',
         // 编辑区被收起时，任何新标签页打开都自动展开（默认开；仅停靠分屏生效）
         editorExpandOnNewTab: true,
         aiMaxSessions: 50,

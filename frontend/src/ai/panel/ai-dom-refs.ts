@@ -121,6 +121,7 @@ export function createAISettingsDomRefs() {
         chatFontCode: document.getElementById('ai-opt-chatfont-code'),
         showThinking: document.getElementById('ai-opt-show-thinking'),
         alwaysCollapse: document.getElementById('ai-opt-always-collapse'),
+        toolChainStyle: document.getElementById('ai-opt-tool-chain-style'),
         showUsage: document.getElementById('ai-opt-show-usage'),
         showQuotaPill: document.getElementById('ai-opt-show-quota-pill'),
         turnMetaAll: document.getElementById('ai-opt-turn-meta-all'),

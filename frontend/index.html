@@ -942,6 +942,15 @@
                                 </div>
                             </div>
                             <div class="set-row">
+                                <div class="set-main"><div class="set-title">过程步骤样式</div><div class="set-desc">胶囊卡片：每步一张独立卡片；引用块：所有步骤收进一条竖线，一行一步，点击行展开详情</div></div>
+                                <div class="set-control">
+                                    <select id="ai-opt-tool-chain-style" data-app-select class="opt-select">
+                                        <option value="card">胶囊卡片</option>
+                                        <option value="quote">引用块（一行一步）</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="set-row">
                                 <div class="set-main"><div class="set-title">每条回复都显示 AI 信息行</div><div class="set-desc">默认只在轮次开头与模型切换时显示</div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="ai-opt-turn-meta-all"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
@@ -2570,7 +2579,8 @@
                     <div id="dlg-update-status" class="update-status">正在检查更新…</div>
                     <!-- 下载进度：内置下载器流式写盘，Go 侧按 250ms/512KB 节流推 app-update-progress -->
                     <div id="dlg-update-progress" class="update-progress hidden">
-                        <div class="update-progress-track"><div id="dlg-update-progress-bar" class="update-progress-bar"></div></div>
+                        <!-- 条体由 core/ui/progress.ts 挂进来（shell/update/update-check.ts），这里只留挂载点 -->
+                        <div id="dlg-update-progress-bar"></div>
                         <div id="dlg-update-progress-text" class="update-progress-text"></div>
                     </div>
                     <div id="dlg-update-notes" class="update-notes hidden"></div>
@@ -3265,12 +3275,12 @@
     <div class="set-group-title">能力来源</div>
     <div class="set-card">
         <div class="set-row">
-            <div class="set-main"><div class="set-title">外部能力来源</div><div class="set-desc">搜索 / 抓取默认用内置 Bing，OCR / 语音合成 / 语音识别默认关闭。选「本地 MCP」需要先在下方配置服务器并勾选工具；本地 MCP 来源只在写权限档（非计划模式）向 AI 开放。来源=服务提供商时会把本次请求的文件 / 文本上传到外部服务并产生费用。把「网页抓取」设为关闭，AI 也读不了公网图片（read_image 的 URL 通道）。</div></div>
+            <div class="set-main"><div class="set-title">外部能力来源</div><div class="set-desc">每个能力选「内置 / 工具来源 / 关闭」。搜索默认内置 Bing、抓取默认内置自写抓取，OCR / 语音合成 / 语音识别默认关闭；内置 DeepSeek 需要先在下方添加账号并填写 Key。选「工具来源」需要先在下方配置 MCP 服务器并勾选工具；工具来源只在写权限档（非计划模式）向 AI 开放。走 DeepSeek 或工具来源时，本次请求的文件 / 文本会发往外部服务并可能产生费用。把「网页抓取」设为关闭，AI 也读不了公网图片（read_image 的 URL 通道）。</div></div>
         </div>
     </div>
     <div id="extcap-list"></div>
 
-    <div class="set-group-title">服务提供商</div>
+    <div class="set-group-title">内置 DeepSeek 账号</div>
     <div class="set-card" id="extcap-provider"></div>
 
     <div class="set-group-title">MCP 服务器</div>

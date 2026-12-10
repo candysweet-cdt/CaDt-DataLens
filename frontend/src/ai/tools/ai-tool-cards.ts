@@ -560,6 +560,9 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         const cardState = (agentRunning || bgRunning || live) ? 'running' : (message.interrupted ? 'done' : (message.status || 'done'));
         card.className = 'ai-tool-card ' + cardState + (approval ? ' has-approval' : '') + (envAsk ? ' has-approval' : '') + (isCommand ? ' command' : '') + (message.name === 'spawn_agent' ? ' agent' : '') + (message.interrupted ? ' interrupted' : '');
         if ((approval && approval.state === 'pending') || (envAsk && envAsk.state === 'pending')) card.classList.add('approval-pending');
+        // 引用块样式（aiToolChainStyle='quote'）下可压平成「一行一步」的卡。审批 / Env / 子代理 /
+        // 生成卡带交互与缩略图，压平会丢信息，保持胶囊外观；提问卡在上面的 ask 分支已提前返回。
+        if (!approval && !envAsk && message.name !== 'spawn_agent' && !message.gen) card.classList.add('chain-row');
         wrap.appendChild(card);
         // 没有可展开正文的卡（只有「执行中…」/「（无输出）」这类状态占位）不摆折叠箭头：
         // 箭头展开只有一行字，头部状态徽标已经把话说完了。赋值点见下方的通用分支。
@@ -881,14 +884,14 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                         const chip = document.createElement('div');
                         chip.className = 'ai-gen-ref-url';
                         chip.textContent = ref;
-                        chip.title = ref;
+                        chip.dataset.tip = ref;
                         refStrip.appendChild(chip);
                         continue;
                     }
                     const thumb = document.createElement('button');
                     thumb.type = 'button';
                     thumb.className = 'ai-gen-thumb ai-gen-ref-thumb';
-                    thumb.title = ref;
+                    thumb.dataset.tip = ref;
                     const img = document.createElement('img');
                     img.alt = '参考图';
                     img.loading = 'lazy';

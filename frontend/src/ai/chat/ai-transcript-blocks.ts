@@ -252,9 +252,21 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                 if (body) return body;
                 body = document.createElement('div');
                 body.className = 'ai-process-body';
+                // 连续的工具调用收进一个 .ai-chain 容器：引用块样式（aiToolChainStyle='quote'）
+                // 把它画成一条竖线、一行一步；胶囊样式靠它维持原有 8px 行距。**两种样式共用同一份
+                // DOM**——样式差异全在 CSS，渲染分支不看设置，增量挂卡也就只有一条路径。
+                // 提问卡 / 中间回复 / 思考块不并入链条：它们不是「步骤」，也不该被竖线裹住。
+                let chain: HTMLElement | null = null;
                 for (const item of processItems) {
+                    const chainable = item.message.role === 'tool' && !item.message.ask;
+                    if (!chainable) chain = null;
+                    else if (!chain) {
+                        chain = document.createElement('div');
+                        chain.className = 'ai-chain';
+                        body.appendChild(chain);
+                    }
                     // 过程折叠展开时，中间轮次的思考链也一并展开（与最终回答的思考链保持一致）。
-                    deps.blocks.message(item.message, item.index, session, body, Object.assign({}, turnOptions,
+                    deps.blocks.message(item.message, item.index, session, chain || body, Object.assign({}, turnOptions,
                         item.message.role === 'assistant' ? {expandThinking: true} : null));
                 }
                 if (segReasoning) {

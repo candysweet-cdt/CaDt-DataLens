@@ -799,6 +799,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         }
         if (opt.showThinking) opt.showThinking.checked = settings.aiShowThinking !== false;
         if (opt.alwaysCollapse) opt.alwaysCollapse.checked = settings.aiAlwaysCollapse === true;
+        if (opt.toolChainStyle) opt.toolChainStyle.value = settings.aiToolChainStyle === 'quote' ? 'quote' : 'card';
         if (opt.showUsage) opt.showUsage.checked = settings.aiShowUsage === true;
         if (opt.sessionRail) opt.sessionRail.checked = settings.aiSessionRail !== false; // 默认开启
         if (opt.showQuotaPill) opt.showQuotaPill.checked = settings.aiShowQuotaPill === true;
@@ -1274,6 +1275,14 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             saveSettings();
             if (isOpen() && currentSession()) ctx.ui.renderMessages(true);
             setSettingsStatus('过程区始终折叠：' + (opt.alwaysCollapse.checked ? '开' : '关'), 'ok');
+        });
+        if (opt.toolChainStyle) opt.toolChainStyle.addEventListener('change', () => {
+            // 只是呈现样式的切换：分组容器（.ai-chain）两种样式共用，改一个面板级 class 即可，
+            // 不需要重绘消息区（重绘会重启在跑的 spinner 相位）。
+            settings.aiToolChainStyle = opt.toolChainStyle.value === 'quote' ? 'quote' : 'card';
+            saveSettings();
+            applyPanelSettings();
+            setSettingsStatus('过程步骤样式：' + (settings.aiToolChainStyle === 'quote' ? '引用块' : '胶囊卡片'), 'ok');
         });
         if (opt.showUsage) opt.showUsage.addEventListener('change', () => {
             settings.aiShowUsage = !!opt.showUsage.checked;

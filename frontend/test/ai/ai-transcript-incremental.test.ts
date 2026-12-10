@@ -133,6 +133,7 @@ function createHarness() {
             state.refreshCalls++;
         },
         createFragment: () => new FakeFragment(),
+        createChain: () => new FakeNode('ai-chain'),
     });
 
     function fullRender(session: any, groups: any[]) {
@@ -364,7 +365,10 @@ test('工具卡落点：有登记时挂进活跃轮的过程折叠体，无登�
     const wrap = new FakeNode('ai-msg tool');
     assert.equal(h.engine.placeToolCard(h.host, session, wrap, session.messages.length - 2), false, '非最新消息不接管');
     assert.equal(h.engine.placeToolCard(h.host, session, wrap, session.messages.length - 1), true);
-    assert.equal(wrap.parentNode, body, '工具卡应挂进本轮折叠体（S1）');
+    // 工具卡进的是「步骤链」容器（.ai-chain），链挂在折叠体里——引用块样式的竖线画在链上，
+    // 所以卡必须落在链内，散在 body 上就成了「链外孤卡」。
+    assert.equal(wrap.parentNode && wrap.parentNode.className, 'ai-chain', '工具卡应挂进步骤链');
+    assert.equal(wrap.parentNode.parentNode, body, '步骤链应挂进本轮折叠体（S1）');
 
     // 重建该轮后，旧折叠体连同其中的工具卡一起被换掉，宿主树里不会留下重复卡。
     a1.content = '答（更新）';
@@ -380,6 +384,27 @@ test('工具卡落点：有登记时挂进活跃轮的过程折叠体，无登�
     const otherHost = new FakeNode('ai-messages');
     otherHost.appendChild(new FakeNode('ai-streaming-bar'));
     assert.equal(h.engine.placeToolCard(otherHost, session, new FakeNode('ai-msg tool'), session.messages.length - 1), false);
+});
+
+test('工具卡落点：折叠体末尾是中间回复时另起一条步骤链（与整轮渲染分组口径一致）', () => {
+    const h = createHarness();
+    const session = sessionOf();
+    const u1 = user(1);
+    const a1 = assistant(2, '答');
+    session.messages = [u1, a1];
+    const nodes = h.register(session, [makeGroup(u1, [a1])]);
+    const body = nodes[0][0].querySelectorAll('.ai-process-body')[0];
+    // 过程体末尾先放一条中间回复：新工具卡不能直接挂在 body 上（否则重绘后被收进链里会跳位）。
+    const text = new FakeNode('ai-msg assistant');
+    body.appendChild(text);
+
+    session.messages.push({role: 'tool', ts: 3, content: 'result'});
+    const wrap = new FakeNode('ai-msg tool');
+    assert.equal(h.engine.placeToolCard(h.host, session, wrap, session.messages.length - 1), true);
+    assert.equal(wrap.parentNode && wrap.parentNode.className, 'ai-chain', '新工具卡要进步骤链');
+    assert.equal(wrap.parentNode.parentNode, body, '新链挂在过程体里');
+    assert.equal(body.childNodes[body.childNodes.length - 1], wrap.parentNode, '新链追加在末尾');
+    assert.equal(text.parentNode, body, '中间回复留在链外');
 });
 
 test('工具卡落点：折叠体没预建时落回顶层并清登记，下一次重绘走全量', () => {

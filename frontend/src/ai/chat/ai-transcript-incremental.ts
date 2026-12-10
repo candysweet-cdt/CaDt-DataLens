@@ -33,6 +33,8 @@ export type TranscriptIncrementalDeps = {
     refreshActions: (host: HostLike, session: SessionLike) => void;
     /** 测试接缝：默认用 document.createDocumentFragment。 */
     createFragment?: () => any;
+    /** 测试接缝：步骤链容器（.ai-chain）的创建，默认用 document.createElement。 */
+    createChain?: () => HostLike;
 };
 
 export type TranscriptIncrementalContext = {start: number};
@@ -288,6 +290,18 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         return body;
     }
 
+    /** 过程体末尾的步骤链（.ai-chain）：连续工具卡归它，新卡只能挂进链条，不能散在 body 上。 */
+    function lastChainOf(body: HostLike): HostLike | null {
+        const kids = body && body.childNodes;
+        if (!kids || !kids.length) return null;
+        for (let i = kids.length - 1; i >= 0; i--) {
+            const node = kids[i];
+            if (!node || node.nodeType !== 1) continue;
+            return (' ' + String(node.className || '') + ' ').includes(' ai-chain ') ? node : null;
+        }
+        return null;
+    }
+
     function placeToolCard(host: HostLike, session: SessionLike, wrap: HostLike, messageIndex: number): boolean {
         const state = states.get(host);
         if (!state || state.sessionId !== sessionIdOf(session) || !state.turns.length) return false;
@@ -297,7 +311,17 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         const last = state.turns[state.turns.length - 1];
         const body = lastProcessBody(last);
         if (body) {
-            body.appendChild(wrap);
+            const chain = lastChainOf(body);
+            if (chain) {
+                chain.appendChild(wrap);
+            } else {
+                // 末尾是中间回复 / 提问卡：另起一条步骤链，与整轮渲染（ensureBody）的分组口径一致。
+                // 直接 append 到 body 会造出「链外孤卡」，下次重绘又被收进链里——位置会跳一下。
+                const created = deps.createChain ? deps.createChain() : document.createElement('div');
+                created.className = 'ai-chain';
+                created.appendChild(wrap);
+                body.appendChild(created);
+            }
             return true;
         }
         // 折叠体没预建（非流式轮少见）：落回顶层并清登记，下一次重绘走全量。

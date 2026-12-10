@@ -53,7 +53,7 @@ export type AISettingsMenusDeps = {
      * 只投影本模块真正读写的那一个键；宿主对象还有几十个 ai* 设置项，本模块不碰，
      * 所以不用索引签名（写错键名要当场报错）。
      */
-    settings: {aiAlwaysCollapse?: boolean};
+    settings: {aiAlwaysCollapse?: boolean; aiToolChainStyle?: string};
     /**
      * 设置页节点表（模型列表浮层的锚点）。
      *
@@ -74,6 +74,8 @@ export type AISettingsMenusDeps = {
         isOpen: () => boolean;
         renderMessages: (keepScroll?: boolean) => void;
         saveSettings: () => void;
+        /** 面板级显示设置落地（本模块用它把「过程步骤样式」的 class 立即刷到面板上）。 */
+        applyPanelSettings: () => void;
     };
     /** 显示方式（dock / fullscreen / 独立悬浮窗）。 */
     layout: {
@@ -172,6 +174,13 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
     const saveSettings = () => deps.view.saveSettings();
     const isOpen = () => deps.view.isOpen();
     const renderMessages = (keepScroll?: any) => deps.view.renderMessages(keepScroll);
+
+    /** 过程步骤样式（胶囊 / 引用块）：只换面板级 class，消息区不必重绘（分组容器两种样式共用）。 */
+    function setToolChainStyle(style: string) {
+        settings.aiToolChainStyle = style === 'quote' ? 'quote' : 'card';
+        saveSettings();
+        deps.view.applyPanelSettings();
+    }
 
     // ---------- 权限菜单（底边贴住权限胶囊，菜单向上展开） ----------
 
@@ -276,6 +285,10 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
                         saveSettings();
                         if (isOpen() && currentSession()) renderMessages(true);
                     }},
+                    {label: '过程步骤样式', icon: 'list', submenu: [
+                        {label: '胶囊卡片（每步一张）', checked: settings.aiToolChainStyle !== 'quote', action: () => setToolChainStyle('card')},
+                        {label: '引用块（一行一步）', checked: settings.aiToolChainStyle === 'quote', action: () => setToolChainStyle('quote')},
+                    ]},
                 ]},
             );
             // 群聊（G6 面板化）：侧栏不在 chats 视图时也能从这里切群 / 建群

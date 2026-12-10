@@ -87,7 +87,7 @@ function withFakeDom(fn) {
 
 /** 默认环境：停靠档、只读权限、桌面控制可用、无运行中会话。over 里同键覆盖。 */
 function makeEnv(over = {}) {
-    const calls = {menus: [], saved: 0, rendered: 0, pane: 0, list: 0, status: [], newEntry: [], side: [], settings: []};
+    const calls = {menus: [], saved: 0, rendered: 0, applied: 0, pane: 0, list: 0, status: [], newEntry: [], side: [], settings: []};
     const session = {id: 's1', scope: 'read', planMode: false, ctxLimit: 0};
     const handles = {usageEl: null, usageHandle: null, listEl: null, listHandle: null};
     const profile = {id: 'p1', name: '账号一', models: []};
@@ -106,6 +106,7 @@ function makeEnv(over = {}) {
             isOpen: () => true,
             renderMessages: () => { calls.rendered += 1; },
             saveSettings: () => { calls.saved += 1; },
+            applyPanelSettings: () => { calls.applied += 1; },
         },
         layout: {
             mode: () => 'dock',
@@ -240,9 +241,12 @@ test('更多菜单（停靠档）：显示方式三项 + 过程区折叠 + 管�
         assert.ok(labels.includes(label), '缺菜单项：' + label);
     }
     const modeMenu = items.find((item) => item.label === '显示方式');
-    assert.equal(modeMenu.submenu.length, 5, '停靠 / 全屏 / 悬浮 + 分隔线 + 过程区始终折叠');
+    assert.equal(modeMenu.submenu.length, 6, '停靠 / 全屏 / 悬浮 + 分隔线 + 过程区始终折叠 + 过程步骤样式');
     assert.equal(modeMenu.submenu[0].checked, true, '当前停靠档要打勾');
     assert.equal(modeMenu.submenu[1].checked, false);
+    const styleItem = modeMenu.submenu.find((x) => x.label === '过程步骤样式');
+    assert.ok(styleItem && Array.isArray(styleItem.submenu), '缺「过程步骤样式」二级菜单');
+    assert.deepEqual(styleItem.submenu.map((x) => x.label), ['胶囊卡片（每步一张）', '引用块（一行一步）']);
     // 设置页两个出口各带页签参数
     items.find((item) => item.label === '个性化设置…').action();
     items.find((item) => item.label === '模型设置…').action();
@@ -261,6 +265,23 @@ test('更多菜单：「过程区始终折叠」写设置 + 保存 + 立即重�
     assert.equal(env.deps.settings.aiAlwaysCollapse, true, '开关要落到 settings 本体');
     assert.equal(env.calls.saved, 1, '改完必须 saveSettings');
     assert.equal(env.calls.rendered, 1, '面板开着且有会话时要立即重绘');
+});
+
+test('更多菜单：过程步骤样式切引用块只落设置 + 面板 class，不重绘', () => {
+    const env = makeEnv();
+    withFakeDom(() => {
+        createAISettingsMenus(env.deps).showMoreMenu();
+    });
+    const style = env.calls.menus[0].items.find((x) => x.label === '显示方式').submenu
+        .find((x) => x.label === '过程步骤样式').submenu;
+    assert.equal(style[0].checked, true, '默认是胶囊');
+    assert.equal(style[1].checked, false);
+    style[1].action();
+    assert.equal(env.deps.settings.aiToolChainStyle, 'quote', '样式要落到 settings 本体');
+    assert.equal(env.calls.saved, 1, '改完必须 saveSettings');
+    assert.equal(env.calls.applied, 1, '要立即把面板级 class 刷上去');
+    // 分组容器两种样式共用，切样式不必重建消息区（重建会重启在跑的 spinner 相位）
+    assert.equal(env.calls.rendered, 0, '切样式不应触发重绘');
 });
 
 test('更多菜单（悬浮窗）：没有显示方式与群聊，改补会话动作', () => {
