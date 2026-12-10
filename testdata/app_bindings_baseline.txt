@@ -109,6 +109,7 @@ AppServiceStop
 AppServiceSync
 AppWindowActive
 BridgeAck
+BridgeEnabled
 BridgeOutbound
 BridgeSetEnabled
 BridgeTake
@@ -308,6 +309,7 @@ MCPInstallSample
 MCPListServerTools
 MCPProbeServer
 MCPRecordingTools
+MCPRegistrySearch
 MCPRestartServer
 MCPSamplesList
 MCPSetServerEnabled
@@ -458,6 +460,17 @@ TermRead
 TermResize
 TermShells
 TermWrite
+ToolsConfigClearProviderKey
+ToolsConfigClearSourceToken
+ToolsConfigGetV2
+ToolsConfigMigrate
+ToolsConfigOAuthBegin
+ToolsConfigOAuthFinish
+ToolsConfigOAuthRefresh
+ToolsConfigPatchV2
+ToolsConfigSetProviderKey
+ToolsConfigSetSourceToken
+ToolsConfigValidateV2
 UnregisterEventOwner
 UnwatchAll
 UnwatchWipeguardRoot
@@ -471,10 +484,6 @@ WatchWorkspaceFor
 WebFetch
 WebFetchImage
 WebSearch
-WebToolsConfigClearKey
-WebToolsConfigGet
-WebToolsConfigPatch
-WebToolsConfigSave
 WindowActivate
 WindowFocusByName
 WindowList

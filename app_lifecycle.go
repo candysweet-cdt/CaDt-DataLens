@@ -69,7 +69,15 @@ func (a *App) appServiceTable() []appService {
 			stop:  usagestats.Close,
 		},
 		{
-			// MCP 客户端：拉子进程。损坏的 mcp.json 不阻塞启动，由 start 返回 error 记日志。
+			// 外部工具配置：v1（mcp.json + external-tools.json）→ v2（tools.json）的一次性迁移。
+			// 必须排在 MCP 之前：InitClient 的 ReadSources 读的就是 tools.json，迁移晚于它
+			// 会让首次启动读到空配置（原有 MCP 来源全部消失）。
+			name:  "tools-config-migrate",
+			start: a.toolsConfigMigrate,
+			stop:  func() {}, // 一次性迁移：没有需要收口的资源（服务表要求成对声明）
+		},
+		{
+			// MCP 客户端：拉子进程。损坏的 tools.json 不阻塞启动，由 start 返回 error 记日志。
 			name: "mcp",
 			start: func() error {
 				return mcp.InitClient(a.Client, func(event string, payload any) {
@@ -105,4 +113,27 @@ func (a *App) stopAppServices() {
 	for i := len(table) - 1; i >= 0; i-- {
 		table[i].stop()
 	}
+}
+
+// toolsConfigMigrate 启动期把 v1（mcp.json + external-tools.json）迁到 v2（tools.json）。
+//
+// 幂等：tools.json 已存在时 service 直接早退。失败只记日志不阻断启动——
+// 迁移失败时 MCP 读到的仍是 v2 的默认值（零来源），用户在设置页能看到配置现状并重试。
+func (a *App) toolsConfigMigrate() error {
+	if a.toolsettingsService == nil {
+		return nil
+	}
+	out, err := a.toolsettingsService.ToolsConfigMigrate()
+	if err != nil {
+		return err
+	}
+	if diags, ok := out["diags"].([]string); ok {
+		for _, diag := range diags {
+			writeAppLog("info", "外部工具迁移：%s", diag)
+		}
+	}
+	if migrated, _ := out["migrated"].(bool); migrated {
+		writeAppLog("info", "外部工具配置已迁移到 tools.json（原 mcp.json / external-tools.json 保留未动）")
+	}
+	return nil
 }

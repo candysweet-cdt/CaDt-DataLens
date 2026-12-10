@@ -36,18 +36,21 @@ import (
 // goLeafPackages 是 L0 叶子包：纯函数/常量/路径拼接，允许被任何引擎使用。
 // 往里加包的判据只有一条——它不 import 任何其他 internal 包，也不持可变状态。
 var goLeafPackages = map[string]bool{
-	"appdata":    true, // 应用数据路径拼接
-	"onboarding": true, // 首次启动向导的完成记录（AppData/onboarding.json）：只做读写与归一，不碰 UI
-	"atomfile":   true, // 原子替换 + 残行修复
-	"chardec":    true, // GBK/GB18030 编解码
-	"configdiag": true, // 配置诊断报告与覆盖计算
-	"executil":   true, // 防黑窗 / 杀进程树
-	"pathkey":    true, // 路径比对键（windowreg / cognition 共用）
-	"procctl":    true, // 进程取消表
-	"redact":     true, // 敏感串脱敏
-	"recycle":    true, // 回收站
-	"shellpath":  true, // Git Bash / pwsh 探测
-	"vercmp":     true, // 版本比较
+	"appdata":     true, // 应用数据路径拼接
+	"onboarding":  true, // 首次启动向导的完成记录（AppData/onboarding.json）：只做读写与归一，不碰 UI
+	"atomfile":    true, // 原子替换 + 残行修复
+	"chardec":     true, // GBK/GB18030 编解码
+	"configdiag":  true, // 配置诊断报告与覆盖计算
+	"executil":    true, // 防黑窗 / 杀进程树
+	"pathkey":     true, // 路径比对键（windowreg / cognition 共用）
+	"procctl":     true, // 进程取消表
+	"redact":      true, // 敏感串脱敏
+	"recycle":     true, // 回收站
+	"runtimehint": true, // 缺本机运行时时的统一提示与获取途径（纯常量 + 文案渲染，不 import 任何 internal 域）
+	"shellpath":   true, // Git Bash / pwsh 探测
+	"toolconfig":  true, // 外部工具配置 v2 的纯数据模型（不 import 任何 internal 域）
+	"mcpauth":     true, // MCP 远程来源的 OAuth 2.1 协议引擎（仅 stdlib，不 import internal 域）
+	"vercmp":      true, // 版本比较
 }
 
 // goEnginePackages 是引擎包登记表：新增 internal 包必须在这里登记，
@@ -64,14 +67,14 @@ var goEnginePackages = map[string]bool{
 	"fileio": true, "fsops": true, "gitguard": true, "gitinfo": true, "httpclient": true,
 	"imageinfo":    true,
 	"installercli": true, "integration": true, "launchargs": true, "mavenproject": true,
-	"mcp": true, "mcpsamples": true, "mcpserver": true, "memo": true, "netguard": true,
+	"mcp": true, "mcpauth": true, "mcpregistry": true, "mcpsamples": true, "mcpserver": true, "memo": true, "netguard": true,
 	"notify": true, "oauthquota": true, "orchestration": true, "patch": true,
 	"patchcli": true, "plugins": true, "previewassets": true, "reading": true,
 	"resourcelease": true, "run": true, "runproject": true, "sandbox": true,
 	"screenshot": true, "search": true, "secondinstance": true, "sessionindex": true,
 	"sessionlock": true, "sessionstore": true, "shellexec": true, "skills": true,
 	"sqlview": true, "storage": true, "structuredir": true, "terminal": true,
-	"toolchain": true, "tray": true, "update": true, "usagestats": true,
+	"toolchain": true, "toolsettings": true, "tray": true, "update": true, "usagestats": true,
 	"watch": true, "webtools": true, "windowgeom": true, "windowreg": true,
 	"winutil": true, "wipeguard": true, "workspacemark": true,
 }

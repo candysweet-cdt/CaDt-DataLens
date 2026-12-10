@@ -12,7 +12,7 @@ test('主程序提供统一麦克风入口', () => {
 
 test('未配置的转写方式进入设置选择流程', async () => {
     const mcp = {MCPRecordingTools: async () => [], MCPTranscribeRecording: async () => ''};
-    const provider = {WebToolsConfigGet: async () => ({}), ExternalASRRecording: async () => ({})};
+    const provider = {ToolsConfigGetV2: async () => ({}), ExternalASRRecording: async () => ({})};
     await assert.rejects(prepareMcpRecording({}, mcp), VoiceSetupRequired);
     await assert.rejects(prepareMcpRecording({mcpTool: 'mcp__unavailable'}, mcp), VoiceSetupRequired);
     await assert.rejects(prepareProviderRecording(provider), VoiceSetupRequired);
@@ -20,6 +20,6 @@ test('未配置的转写方式进入设置选择流程', async () => {
 
 test('读取服务商配置失败作为运行错误传递', async () => {
     const error = new Error('读取配置失败');
-    const provider = {WebToolsConfigGet: async () => { throw error; }, ExternalASRRecording: async () => ({})};
+    const provider = {ToolsConfigGetV2: async () => { throw error; }, ExternalASRRecording: async () => ({})};
     await assert.rejects(prepareProviderRecording(provider), actual => actual === error);
 });

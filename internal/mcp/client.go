@@ -9,6 +9,8 @@ import (
 	"errors"
 	"strings"
 	"sync"
+
+	"datalens/internal/mcpregistry"
 )
 
 type Client struct {
@@ -148,4 +150,10 @@ func (c *Client) MCPSetServerEnabled(name string, enabled bool) error {
 		mgr.ApplyConfig(cfg)
 	}
 	return nil
+}
+
+// MCPRegistrySearch 搜索官方 MCP Registry（P4）：只读浏览，返回「填好的来源候选」。
+// 明确不写配置、不自动信任、不自动启用工具——用户在前端点「使用」后才进编辑器。
+func (c *Client) MCPRegistrySearch(query string, limit int) ([]mcpregistry.Candidate, error) {
+	return mcpregistry.Search(context.Background(), query, limit, mcpregistry.Deps{Logf: c.deps.logf})
 }

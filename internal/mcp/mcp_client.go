@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"sort"
 	"strings"
 	"sync"
@@ -29,6 +28,9 @@ const (
 	mcpImageToModelMaxBytes = 3 << 20
 	mcpWaitPipeDelay        = 3 * time.Second
 	mcpCloseForceWait       = 3 * time.Second
+	// mcpHTTPFailStreakLimit 远程 MCP 连续请求失败阈值：到点判定连接失效并触发重连
+	// （HTTP 无进程可退，只能靠失败计数感知断线）。
+	mcpHTTPFailStreakLimit = 3
 )
 
 type mcpToolAnnotations struct {
@@ -67,20 +69,21 @@ type mcpClient struct {
 	name string // 本地配置键，namespace 的唯一来源
 	cfg  MCPServerConfig
 
-	procCtx    context.Context
-	procCancel context.CancelFunc
-	cmd        *exec.Cmd
-	stdin      io.WriteCloser
-	jobClose   func()        // Job Object 句柄释放（KILL_ON_JOB_CLOSE：关句柄 = 内核杀整组）
-	waitDone   chan struct{} // cmd.Wait 返回后关闭，waitErr 随之可见
-	waitErr    error
+	// transport 是实际传输（stdio 子进程 / Streamable HTTP）。P2 起会话层不再直接碰
+	// cmd / stdin / conn —— 那些是 stdio 的实现细节。
+	transport clientTransport
 
-	conn      *rpcConn
-	stderrLog *mcpRingBuffer
+	// 以下两字段仅为 stdio 兼容保留（测试与旧诊断读取）：stdio 时指向 stdioTransport 的
+	// 同名资源；http 时为 nil。新代码请用 transport。
+	stdin    io.WriteCloser
+	waitDone chan struct{}
+
+	// http 连接的「连续失败」计数：没有进程可退，用请求连续失败判定连接失效（P2 onLost 语义）。
+	failStreak atomic.Int32
 
 	onToolsChanged func()              // notifications/tools/list_changed 回调（manager 接线）
-	onLost         func(reason string) // 进程意外退出 / 读取异常结束（主动 close 时不触发）
-	closing        atomic.Bool         // 主动关闭标记：区分「我们关的」和「server 自己死了」
+	onLost         func(reason string) // 连接失效（stdio 进程退出 / http 连续失败）
+	closing        atomic.Bool         // 主动关闭标记：区分「我们关的」和「自己坏的」
 
 	mu           sync.Mutex
 	status       mcpStatus
@@ -91,101 +94,90 @@ type mcpClient struct {
 
 func newMCPClient(name string, cfg MCPServerConfig, deps Deps) *mcpClient {
 	// 三个 spawn 点（连接、设置页测试连接、面板列工具）都经这里，自愈钩子放这一处，
-	// 免得漏掉某条路径后「测试连接成功、实际启动失败」。
-	deps.prepareServer(cfg)
+	// 免得漏掉某条路径后「测试连接成功、实际启动失败」。http 不 spawn，钩子自然空转。
+	if !cfg.isHTTP() {
+		deps.prepareServer(cfg)
+	}
 	return &mcpClient{name: name, cfg: cfg, deps: deps, waitDone: make(chan struct{})}
 }
 
-// connect 启动子进程并完成握手与工具清单拉取（启动预算内一并完成）。
-// 失败返回错误；进程与连接资源由调用方随后调用 close 清理。
+// connect 建立传输并完成握手与工具清单拉取（启动预算内一并完成）。
+// stdio：启动子进程；http：每消息一次 POST。失败返回错误；资源由调用方随后 close 清理。
 func (c *mcpClient) connect(ctx context.Context) error {
 	c.setStatus(func(s *mcpStatus) { s.State = "connecting" })
 
-	c.procCtx, c.procCancel = context.WithCancel(ctx)
-	cmd := exec.CommandContext(c.procCtx, c.cfg.Command, c.cfg.Args...)
-	if cwd := strings.TrimSpace(c.cfg.Cwd); cwd != "" {
-		cmd.Dir = cwd
-	}
-	cmd.Env = mcpChildEnv(c.cfg.Env)
-	mcpHideWindow(cmd)
-	cmd.Cancel = func() error { return mcpKillTree(cmd) } // ctx 取消 = 杀整棵树
-	cmd.WaitDelay = mcpWaitPipeDelay                      // wrapper 子进程握管道时强制收尾
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("创建 stdout 管道失败：%w", err)
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return fmt.Errorf("创建 stderr 管道失败：%w", err)
-	}
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return fmt.Errorf("创建 stdin 管道失败：%w", err)
-	}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("启动 MCP server 失败：%w", err)
-	}
-	c.cmd = cmd
-	c.stdin = stdin
-	c.stderrLog = &mcpRingBuffer{limit: mcpStderrRingMax}
-	if closeJob, jobErr := mcpAttachJob(cmd); jobErr != nil {
-		c.deps.logf("warn", "MCP %s Job Object 附加失败（taskkill 兜底仍在）：%v", c.name, jobErr)
+	if c.cfg.isHTTP() {
+		h, err := newHTTPTransport(c.name, c.cfg, c.deps)
+		if err != nil {
+			return err
+		}
+		c.transport = h
 	} else {
-		c.jobClose = closeJob
+		st := newStdioTransport(c.name, c.cfg, c.deps)
+		st.setOnCallbacks(c.onToolsChanged, c.onLost)
+		c.transport = st
+		// 兼容旧字段：测试与诊断读 client.stdin / waitDone。stdio start 后回填。
+		if err := st.start(ctx); err != nil {
+			return err
+		}
+		c.stdin = st.stdin
+		if st.waitDone != nil {
+			c.waitDone = st.waitDone
+		}
 	}
-
-	c.conn = newRPCConn(stdin, c.onNotification, c.deps, c.procCancel)
-	go func() {
-		if err := c.conn.serve(stdout); err != nil {
-			c.deps.logf("warn", "MCP %s 连接读取结束：%v", c.name, err)
+	// http 的 start 是空操作；统一在这里调一次，让两种传输的启动语义一致。
+	if c.cfg.isHTTP() {
+		if err := c.transport.start(ctx); err != nil {
+			return err
 		}
-		if !c.closing.Load() && c.onLost != nil {
-			c.onLost("stdout 读取结束（server 可能已退出）")
-		}
-		c.conn.shutdown() // EOF / 协议错乱 / 读错误都唤醒所有 pending
-	}()
-	go func() {
-		_, _ = io.Copy(c.stderrLog, stderr) // 诊断专用环形缓冲，绝不与 stdout 混流
-	}()
-	go func() {
-		c.waitErr = cmd.Wait() // Wait 只此一处；waitDone 关闭后 waitErr 可见
-		close(c.waitDone)
-		if !c.closing.Load() && c.onLost != nil {
-			c.onLost("server 进程退出")
-		}
-	}()
+	}
 
 	// 握手 + 工具清单共用启动预算
-	hsCtx, hsCancel := context.WithTimeout(c.procCtx, c.cfg.startupTimeout())
+	hsCtx, hsCancel := context.WithTimeout(ctx, c.cfg.startupTimeout())
 	defer hsCancel()
 
-	initParams := map[string]any{
-		"protocolVersion": mcpProtocolVersion,
-		"capabilities":    map[string]any{}, // 不声明 sampling/roots/elicitation，server 就不会发反向请求
-		"clientInfo": map[string]any{
-			"name":    mcpClientName,
-			"version": strings.TrimPrefix(c.deps.Version, "v"),
-		},
-	}
-	raw, err := c.conn.call(hsCtx, "initialize", initParams)
-	if err != nil {
-		return fmt.Errorf("initialize 失败：%w", err)
-	}
-	var initResp struct {
-		ServerInfo struct {
-			Name string `json:"name"`
-		} `json:"serverInfo"`
-		Instructions string `json:"instructions"`
-	}
-	_ = json.Unmarshal(raw, &initResp) // 容错：诊断字段解析失败不阻塞连接
-	c.mu.Lock()
-	c.serverName = initResp.ServerInfo.Name
-	c.instructions = initResp.Instructions
-	c.mu.Unlock()
+	// 双协议协商：http 传输在 start 里探测过 server/discover，探测成功即新协议
+	// （2026-07-28：握手已删除，身份与版本由 discover 公布），跳过 initialize。
+	if h, ok := c.transport.(*httpTransport); ok && h.isNegotiated() {
+		info := h.discovered
+		c.mu.Lock()
+		c.serverName = info.ServerInfo.Name
+		c.instructions = info.Instructions
+		c.mu.Unlock()
+		c.deps.logf("info", "MCP %s 协商到新协议（%s，server=%s）", c.name, h.protocolVersion(), info.ServerInfo.Name)
+	} else {
+		initParams := map[string]any{
+			"protocolVersion": mcpProtocolVersion,
+			"capabilities":    map[string]any{}, // 不声明 sampling/roots/elicitation，server 就不会发反向请求
+			"clientInfo": map[string]any{
+				"name":    mcpClientName,
+				"version": strings.TrimPrefix(c.deps.Version, "v"),
+			},
+		}
+		raw, err := c.transport.call(hsCtx, "initialize", initParams)
+		if err != nil {
+			return fmt.Errorf("initialize 失败：%w", err)
+		}
+		var initResp struct {
+			ProtocolVersion string `json:"protocolVersion"`
+			ServerInfo      struct {
+				Name string `json:"name"`
+			} `json:"serverInfo"`
+			Instructions string `json:"instructions"`
+		}
+		_ = json.Unmarshal(raw, &initResp) // 容错：诊断字段解析失败不阻塞连接
+		// 协议版本以 server 返回的为准，回带给后续请求（http 的 MCP-Protocol-Version 头）。
+		if setter, ok := c.transport.(interface{ setProtocolVersion(string) }); ok && initResp.ProtocolVersion != "" {
+			setter.setProtocolVersion(initResp.ProtocolVersion)
+		}
+		c.mu.Lock()
+		c.serverName = initResp.ServerInfo.Name
+		c.instructions = initResp.Instructions
+		c.mu.Unlock()
 
-	if err := c.conn.notify(hsCtx, "notifications/initialized", map[string]any{}); err != nil {
-		return fmt.Errorf("发送 initialized 通知失败：%w", err)
+		if err := c.transport.notify(hsCtx, "notifications/initialized", map[string]any{}); err != nil {
+			return fmt.Errorf("发送 initialized 通知失败：%w", err)
+		}
 	}
 
 	tools, err := c.listTools(hsCtx)
@@ -216,7 +208,7 @@ func (c *mcpClient) listTools(ctx context.Context) (map[string]RemoteTool, error
 		if cursor != "" {
 			params["cursor"] = cursor
 		}
-		raw, err := c.conn.call(ctx, "tools/list", params)
+		raw, err := c.transport.call(ctx, "tools/list", params)
 		if err != nil {
 			return nil, fmt.Errorf("tools/list 失败：%w", err)
 		}
@@ -249,7 +241,6 @@ func (c *mcpClient) onNotification(msg *rpcMessage) {
 		c.onToolsChanged()
 	}
 }
-
 type CallResult struct {
 	Text    string `json:"text"`
 	IsError bool   `json:"isError"`
@@ -303,10 +294,17 @@ func (c *mcpClient) callTool(ctx context.Context, rawName string, args json.RawM
 	params := map[string]any{"name": rawName, "arguments": json.RawMessage(args)}
 	callCtx, cancel := context.WithTimeout(ctx, c.cfg.callTimeout())
 	defer cancel()
-	raw, err := c.conn.call(callCtx, "tools/call", params)
+	raw, err := c.transport.call(callCtx, "tools/call", params)
 	if err != nil {
+		// http 没有进程可退：连续失败到阈值才判定连接失效（stdio 靠进程退出触发 onLost）。
+		if c.cfg.isHTTP() && !c.closing.Load() {
+			if c.failStreak.Add(1) >= mcpHTTPFailStreakLimit && c.onLost != nil {
+				go c.onLost("远程 MCP 连续请求失败")
+			}
+		}
 		return CallResult{}, err
 	}
+	c.failStreak.Store(0)
 	var resp struct {
 		Content []struct {
 			Type     string `json:"type"`
@@ -374,44 +372,21 @@ func mcpTruncateUTF8(s string, max int) string {
 	return cut
 }
 
-// close 关闭连接并终止进程。先走优雅路径（stdin EOF），超预算再强制杀整棵树。
+// close 关闭连接。stdio 先走优雅路径（stdin EOF）超预算再强制杀整棵树；http 无进程。
 // CloseConfirmed=false 是硬信号：调用方必须阻止重连与替换连接。
 func (c *mcpClient) close() mcpCloseResult {
 	c.closing.Store(true)
-	if c.stdin != nil {
-		_ = c.stdin.Close() // 触发 server 优雅退出（EOF）；可能已关，忽略错误
-	}
-	if c.cmd == nil {
+	if c.transport == nil {
 		return mcpCloseResult{CloseConfirmed: true}
 	}
-	select {
-	case <-c.waitDone:
-		c.shutdownAll()
-		c.releaseJob()
-		return mcpCloseResult{CloseConfirmed: true}
-	case <-time.After(c.cfg.closeTimeout()):
-		c.procCancel() // 超预算：cmd.Cancel → 杀整棵树，WaitDelay 兜底管道
-		c.releaseJob() // 内核兜底：句柄关闭即杀整组（覆盖 taskkill 失败/孤儿场景）
-		select {
-		case <-c.waitDone:
-			c.shutdownAll()
-			return mcpCloseResult{CloseConfirmed: true, CleanupError: "关闭超预算，已强制终止进程树"}
-		case <-time.After(mcpCloseForceWait):
-			return mcpCloseResult{CloseConfirmed: false, CleanupError: "进程在关闭预算内未退出且未能强制终止"}
-		}
-	}
-}
-
-func (c *mcpClient) releaseJob() {
-	if c.jobClose != nil {
-		c.jobClose()
-		c.jobClose = nil
-	}
+	return c.transport.close()
 }
 
 func (c *mcpClient) shutdownAll() {
-	if c.conn != nil {
-		c.conn.shutdown()
+	if c.transport != nil {
+		if t, ok := c.transport.(interface{ shutdown() }); ok {
+			t.shutdown()
+		}
 	}
 	c.setStatus(func(s *mcpStatus) { s.State = "closed" })
 }

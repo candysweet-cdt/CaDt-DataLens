@@ -22,10 +22,18 @@ type Deps struct {
 	Version       string
 	ImageSaver    func(mime string, data []byte) (string, error)
 	PrepareServer func(cfg MCPServerConfig)
+	// ReadSources 覆盖默认的 mcp.json 读取：v2（tools.json）由宿主翻译成 MCPConfig 后注入。
+	// 给了它，本包就不再直接读 mcp.json——P1 之后运行态的唯一来源是 v2。
+	ReadSources func() (MCPConfig, error)
+	// WriteSources 覆盖默认的 mcp.json 写入（同上，写回 v2）。
+	WriteSources func(cfg MCPConfig) error
 	// ImageToModel 判定一次调用的结果图能否直接给模型看（截图直达模型）。给的是这一行的配置、
 	// 原始工具名与原始参数：哪些 server、哪些工具、带不带 save_path 由宿主决定——本包不认识
 	// 桌面组件（它 import 本包），不能反过来按 server 名写死。
 	ImageToModel func(cfg MCPServerConfig, rawName string, args json.RawMessage) bool
+	// ResolveToken 解析远程来源的凭据引用（dpapi:<id> → 明文令牌），供 Bearer 鉴权使用。
+	// 空 = 不支持解密（该平台无 dpapi）或未配置；HTTP 传输据此不发 Authorization。
+	ResolveToken func(tokenRef string) string
 }
 
 func (d Deps) logf(level, format string, args ...any) {
@@ -47,9 +55,19 @@ func (d Deps) configPath() string {
 	return ConfigFilePathAt(d.ConfigDir())
 }
 
-func (d Deps) readConfig() (MCPConfig, error) { return readMCPConfigAt(d.configPath()) }
+func (d Deps) readConfig() (MCPConfig, error) {
+	if d.ReadSources != nil {
+		return d.ReadSources()
+	}
+	return readMCPConfigAt(d.configPath())
+}
 
-func (d Deps) writeConfig(cfg MCPConfig) error { return writeMCPConfigAt(d.configPath(), cfg) }
+func (d Deps) writeConfig(cfg MCPConfig) error {
+	if d.WriteSources != nil {
+		return d.WriteSources(cfg)
+	}
+	return writeMCPConfigAt(d.configPath(), cfg)
+}
 
 func (d Deps) imageSaver() func(string, []byte) (string, error) {
 	if d.ImageSaver != nil {
@@ -62,4 +80,12 @@ func (d Deps) prepareServer(cfg MCPServerConfig) {
 	if d.PrepareServer != nil {
 		d.PrepareServer(cfg)
 	}
+}
+
+// resolveToken 是 ResolveToken 的空值安全形态（空 = 无令牌，HTTP 传输不发 Authorization）。
+func (d Deps) resolveToken(tokenRef string) string {
+	if d.ResolveToken == nil {
+		return ""
+	}
+	return d.ResolveToken(tokenRef)
 }

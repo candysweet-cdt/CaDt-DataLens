@@ -1,10 +1,10 @@
 // 录音转写适配器。离线引擎是可选能力，MCP 和服务商直接使用宿主绑定。
 import type {Backend} from '../../types/backend';
-import {externalBoundProvider} from '../tools/ai-external-tools.ts';
+import {DEFAULT_PROVIDER_BASE_URL, externalBoundProvider, externalProviderReady, normalizeExternalToolsConfig} from '../tools/ai-external-tools.ts';
 import {encodeWav, hasRecordingSpeech, recordingToWav} from './voice-audio.ts';
 
 export type VoiceBackend = Pick<Backend, 'MCPRecordingTools' | 'MCPTranscribeRecording'
-    | 'WebToolsConfigGet' | 'ExternalASRRecording' | 'CopyText'>;
+    | 'ToolsConfigGetV2' | 'ExternalASRRecording' | 'CopyText'>;
 export class VoiceSetupRequired extends Error {}
 export type WavTranscriber = (wav: Blob, signal: AbortSignal) => Promise<string>;
 export type OfflineVoiceEngine = {
@@ -93,31 +93,27 @@ export async function prepareMcpRecording(prefs: {mcpTool?: string},
     return async (wav, signal) => backend.MCPTranscribeRecording(mcpTool, await encodeRecordingForBackend(wav, signal));
 }
 
-export async function prepareProviderRecording(backend: Pick<VoiceBackend, 'WebToolsConfigGet' | 'ExternalASRRecording'>)
+// prepareProviderRecording：内置 DeepSeek 语音识别。配置来源 v2（tools.json）：
+// asr 能力必须绑「内置 DeepSeek」且该账号已启用、配了 Key（掩码视图用 apiKeySet 表达）。
+export async function prepareProviderRecording(backend: Pick<VoiceBackend, 'ToolsConfigGetV2' | 'ExternalASRRecording'>)
     : Promise<{transcribeWav: WavTranscriber; host: string; origin: string}> {
-    if (!backend?.WebToolsConfigGet || !backend?.ExternalASRRecording) {
+    if (!backend?.ToolsConfigGetV2 || !backend?.ExternalASRRecording) {
         throw new Error('请更新 CaDt-DataLens 后使用服务商转写');
     }
-    const config = await backend.WebToolsConfigGet();
-    // 服务提供商可配置多家：语音识别绑定的那一家（capabilities.asr.providerId）
-    // 必须已启用且配了 Key；旧单份配置形状（enabled/apiKeySet/baseUrl）仍兼容读。
-    const asrCap = (config?.capabilities as {asr?: {mode?: string}} | undefined)?.asr;
+    const config = normalizeExternalToolsConfig(await backend.ToolsConfigGetV2());
     const bound = externalBoundProvider(config, 'asr');
-    const ready = bound
-        ? (bound.enabled === true && bound.apiKeySet === true)
-        : (config?.enabled === true && config.apiKeySet === true && asrCap?.mode === 'provider');
-    if (!ready) {
-        throw new VoiceSetupRequired('请在外部工具中启用服务提供商、填写 API Key，并将语音识别来源设为服务提供商');
+    if (!externalProviderReady(bound)) {
+        throw new VoiceSetupRequired('请在外部工具中启用内置 DeepSeek 账号、填写 API Key，并把语音识别来源设为内置 DeepSeek');
     }
-    const baseUrl = String((bound && bound.baseUrl) || config.baseUrl || config.defaultBaseUrl || 'https://api.deepseek.com/v1/tools');
+    const baseUrl = String((bound && bound.baseUrl) || DEFAULT_PROVIDER_BASE_URL);
     let destination;
     try {
         destination = new URL(baseUrl);
     } catch (e) {
-        throw new VoiceSetupRequired('服务商基础地址无效，请到「应用页面 → 外部工具」检查绑定提供商的地址');
+        throw new VoiceSetupRequired('服务商基础地址无效，请到「应用页面 → 外部工具」检查内置 DeepSeek 账号的地址');
     }
     if (!['http:', 'https:'].includes(destination.protocol) || !destination.hostname || destination.username || destination.password) {
-        throw new VoiceSetupRequired('服务商基础地址无效，请到「应用页面 → 外部工具」检查绑定提供商的地址');
+        throw new VoiceSetupRequired('服务商基础地址无效，请到「应用页面 → 外部工具」检查内置 DeepSeek 账号的地址');
     }
     const transcribeWav: WavTranscriber = async (wav, signal) => {
         const audio = await encodeRecordingForBackend(wav, signal);

@@ -377,11 +377,7 @@ func ProviderASR(p Provider, name string, audio []byte) (map[string]interface{},
 	}, nil
 }
 
-func transcribeProviderRecording(cfg Config, baseURL, wavBase64 string) (map[string]interface{}, error) {
-	provider, err := RequireProvider(cfg, "asr")
-	if err != nil {
-		return nil, err
-	}
+func transcribeProviderRecording(provider Provider, baseURL, wavBase64 string) (map[string]interface{}, error) {
 	endpoint, err := providerEndpoint(provider, "asr")
 	if err != nil {
 		return nil, err

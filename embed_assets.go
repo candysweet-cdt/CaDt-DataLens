@@ -63,6 +63,15 @@ func (a *App) MCPInstallSample(id string) (map[string]interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 示例安装绕过 Client 直接写 mcp.json，而运行态已改读 tools.json（v2）：
+	// 先把 mcp.json 同步进 v2，再让运行态按 v2 重建。少这一步的表现是「装好了列表不刷新」。
+	if a.toolRunner != nil {
+		if cfg, readErr := a.Client.MCPGetConfig(); readErr != nil {
+			writeAppLog("warn", "MCP 示例安装后读取 mcp.json 失败：%v", readErr)
+		} else if saveErr := a.toolRunner.MCPServersSave(cfg); saveErr != nil {
+			writeAppLog("warn", "MCP 示例安装后同步到 tools.json 失败：%v", saveErr)
+		}
+	}
 	// 应用失败不回滚已写盘的配置（脚本与条目已落盘，重启仍生效），只记日志；前端安装后
 	// 的 refreshMcpConfig 兜底拉取也会再试一次。
 	if err := mcp.ApplyConfigFromDisk(a.Client); err != nil {

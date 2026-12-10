@@ -306,3 +306,28 @@ func TestMCPTruncateText(t *testing.T) {
 		t.Fatal("截断应带说明")
 	}
 }
+
+// 远程来源的 Probe 失败用例（P2 补）：不可达端口 / 非法 URL / 非 https 拒绝，各标注失败阶段。
+func TestMCPProbeServerHTTPFailures(t *testing.T) {
+	// 不可达端口（回环 http 允许 scheme，但连接会被拒绝）
+	res := ProbeServer(context.Background(), "probe-http", MCPServerConfig{
+		Transport: "http", URL: "http://127.0.0.1:1/mcp",
+	}, Deps{})
+	if res.Error == "" {
+		t.Fatal("不可达端点应报错")
+	}
+	// 非 https 远程拒绝（校验阶段拦截，不发起请求）
+	res = ProbeServer(context.Background(), "probe-bad-scheme", MCPServerConfig{
+		Transport: "http", URL: "http://api.example.com/mcp",
+	}, Deps{})
+	if res.Error == "" {
+		t.Fatal("非 https 远程来源应报错")
+	}
+	// 前缀绕过（127.0.0.1.evil.com 不是回环）也应拒绝
+	res = ProbeServer(context.Background(), "probe-prefix", MCPServerConfig{
+		Transport: "http", URL: "http://127.0.0.1.evil.com/mcp",
+	}, Deps{})
+	if res.Error == "" {
+		t.Fatal("回环前缀伪装域应报错")
+	}
+}

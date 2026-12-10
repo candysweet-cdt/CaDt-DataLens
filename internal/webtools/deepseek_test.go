@@ -143,81 +143,6 @@ func TestLegacyConfigMigration(t *testing.T) {
 // 「读掩码 → 前端原样回写（apiKey 留空）→ 保存」往返一次，Key 不能丢。
 // 迁移条目 id 必须是确定性的（legacy），否则掩码里的 id 与保存时重读旧文件
 // 生成的 id 对不上，按 id 合并 Key 落空，第一次保存即清空旧 Key。
-func TestLegacyFileRoundTripKeepsKey(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "external-tools.json")
-	legacyJSON := `{
-  "enabled": true,
-  "baseUrl": "https://api.deepseek.com/v1/tools",
-  "apiKey": "sk-legacy-keep",
-  "searchCount": 10,
-  "capabilities": {
-    "search": {"mode": "builtin"},
-    "fetch": {"mode": "builtin"},
-    "ocr": {"mode": "provider"},
-    "tts": {"mode": "off"},
-    "asr": {"mode": "off"}
-  },
-  "mcpBindings": {"search": "", "fetch": "", "ocr": "", "tts": "", "asr": ""}
-}`
-	if err := os.WriteFile(path, []byte(legacyJSON), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := LoadConfig(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(loaded.Providers) != 1 || loaded.Providers[0].ID != LegacyProviderID {
-		t.Fatalf("迁移条目 id 应为确定性 %q，实际 %+v", LegacyProviderID, loaded.Providers)
-	}
-	// 模拟前端第一次保存：payload 带掩码 id、apiKey 留空（保持原值）。
-	masked := MaskedConfig(loaded)
-	providers, _ := masked["providers"].([]map[string]interface{})
-	if len(providers) != 1 {
-		t.Fatalf("掩码应含一家：%+v", masked)
-	}
-	payload := map[string]interface{}{
-		"providers": []map[string]interface{}{{
-			"id": providers[0]["id"], "name": providers[0]["name"],
-			"enabled": true, "baseUrl": providers[0]["baseUrl"], "apiKey": "",
-		}},
-		"searchCount": 12,
-		"capabilities": map[string]Capability{
-			"search": {Mode: ModeBuiltin},
-			"fetch":  {Mode: ModeBuiltin},
-			"ocr":    {Mode: ModeProvider, ProviderID: LegacyProviderID},
-			"tts":    {Mode: ModeOff},
-			"asr":    {Mode: ModeOff},
-		},
-		"mcpBindings": map[string]string{"search": "", "fetch": "", "ocr": "", "tts": "", "asr": ""},
-	}
-	rawPayload, err := json.Marshal(payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var next Config
-	if err := json.Unmarshal(rawPayload, &next); err != nil {
-		t.Fatal(err)
-	}
-	merged := mergeProviderKeys(loaded, next)
-	if err := SaveConfig(path, merged); err != nil {
-		t.Fatal(err)
-	}
-	reloaded, err := LoadConfig(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(reloaded.Providers) != 1 || reloaded.Providers[0].APIKey != "sk-legacy-keep" {
-		t.Fatalf("往返后 Key 丢失：%+v", reloaded.Providers)
-	}
-	if reloaded.SearchCount != 12 {
-		t.Fatalf("往返后 searchCount 应为 12，实际 %d", reloaded.SearchCount)
-	}
-	resolved, ok := reloaded.ResolveProvider("ocr")
-	if !ok || !resolved.ProviderReady() {
-		t.Fatalf("往返后 ocr 应仍解析到就绪提供商：%+v ok=%v", resolved, ok)
-	}
-}
-
 func TestNormalizeDeterministicIDsAndRuneTruncate(t *testing.T) {
 	// 空/重复 id 补确定性 id：同一输入归一化两次结果一致（纯函数）。
 	in := Config{Providers: []Provider{
@@ -285,25 +210,6 @@ func TestCorruptConfigBackupOnSave(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("损坏文件应被备份为 .corrupt-* 后再覆盖")
-	}
-}
-
-func TestMergeProviderKeysKeepsByID(t *testing.T) {
-	old := Config{Providers: []Provider{
-		{ID: "p1", Name: "一", Enabled: true, APIKey: "sk-1"},
-		{ID: "p2", Name: "二", Enabled: true, APIKey: "sk-2"},
-	}}
-	next := Config{Providers: []Provider{
-		{ID: "p1", Name: "一改名", Enabled: false},             // 留空 = 保持 sk-1
-		{ID: "p2", Name: "二", Enabled: true, APIKey: "sk-2new"}, // 显式新值覆盖
-		{ID: "p3", Name: "三新加", Enabled: true},               // 新条目无旧值
-	}}
-	merged := mergeProviderKeys(old, next)
-	want := []string{"sk-1", "sk-2new", ""}
-	for i, w := range want {
-		if merged.Providers[i].APIKey != w {
-			t.Fatalf("第 %d 家 Key = %q，期望 %q", i, merged.Providers[i].APIKey, w)
-		}
 	}
 }
 
@@ -724,7 +630,7 @@ func TestProviderRecordingStaysAtConfirmedEndpoint(t *testing.T) {
 		{"redirected audio", server.URL + "/redirect", server.URL + "/redirect", "307"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := transcribeProviderRecording(providerTestConfig(tt.current), tt.consent, wav)
+			result, err := transcribeProviderRecording(providerTestProvider(t, tt.current), tt.consent, wav)
 			if tt.errorText != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.errorText) {
 					t.Fatalf("错误 = %v，期望包含 %q", err, tt.errorText)

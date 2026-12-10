@@ -41,6 +41,7 @@ import (
 	"datalens/internal/dbclient"
 	"datalens/internal/debugconsole"
 	"datalens/internal/desktopmcp"
+	"datalens/internal/dpapi"
 	"datalens/internal/envvars"
 	"datalens/internal/filehash"
 	"datalens/internal/fileio"
@@ -78,6 +79,7 @@ import (
 	"datalens/internal/structuredir"
 	"datalens/internal/terminal"
 	"datalens/internal/toolchain"
+	"datalens/internal/toolsettings"
 	"datalens/internal/tray"
 	"datalens/internal/update"
 	"datalens/internal/usagestats"
@@ -88,7 +90,7 @@ import (
 	"datalens/internal/workspacemark"
 )
 
-const appVersion = "v1.4.0"
+const appVersion = "v1.4.5"
 
 // 绑定承载类型的别名：App 匿名嵌入后，包内 Service 的导出方法自动进 *App
 // 方法集（v3 的绑定面即方法集），前端 FQN 仍是 main.App.<Method>。
@@ -129,6 +131,7 @@ type (
 	envvarsService       = envvars.Service
 	patchService         = patch.Service
 	webtoolsService      = webtools.Service
+	toolsettingsService  = toolsettings.Service
 	structuredirService  = structuredir.Service
 	dbclientService      = dbclient.Service
 	gitinfoService       = gitinfo.Service
@@ -200,6 +203,8 @@ type App struct {
 	*envvarsService                                                        // 环境变量配置（internal/envvars）
 	*patchService                                                          // 补丁只读审阅解析（internal/patch）
 	*webtoolsService                                                       // 联网工具与外部工具配置（internal/webtools）
+	*toolsettingsService                                                   // 外部工具配置 v2（tools.json）与 v1 迁移（internal/toolsettings）
+	toolRunner             *toolsettings.Reader                            // 执行侧读取口（不嵌入：不产生 Wails 绑定）
 	*structuredirService                                                   // 目录结构导出（internal/structuredir）
 	*dbclientService                                                       // 数据库连接与浏览（internal/dbclient）
 	*gitinfoService                                                        // Git 浅集成与图谱（internal/gitinfo）
@@ -313,6 +318,17 @@ func NewApp() *App {
 	// 调度器实例只建一份：具名 scheduler 字段（启停 / 清理接线）与 aiScheduleBindings
 	// （6 个 AISchedule* 绑定）必须指向同一个 Scheduler。
 	aiScheduler := aischedule.NewScheduler(scheduleDeps)
+	// 外部工具 v2 服务先建：mcp 与 webtools 的「配置从哪来」都注入它的执行侧读取口，
+	// 而 App 字面量里两者与它同级，没法互相引用——所以先落到局部变量再传进去。
+	// Reader 不是 Service 的方法（不产生 Wails 绑定），执行侧读取口只走它。
+	toolSvc := toolsettings.New(toolsettings.Deps{
+		Root: appDataRoot,
+		Seal: dpapi.Protect,
+		// dpapi.Unprotect 不带 description（只在加密时写进元数据），这里适配成两参形态。
+		Unseal: func(stored, _ string) (string, error) { return dpapi.Unprotect(stored) },
+		Logf:   writeAppLog,
+	})
+	toolRunner := toolsettings.RuntimeReader(toolSvc)
 	a := &App{Reader: reading.NewReader(reading.Deps{
 		Emit:         func(event string, data any) { routeOwnedEvent(winReg, "reading", event, data) },
 		Logf:         writeAppLog,
@@ -333,6 +349,11 @@ func NewApp() *App {
 		ConfigDir: appDataRoot,
 		Logf:      writeAppLog,
 		Version:   appVersion,
+		// 运行态的 MCP 来源与编辑落盘都走 v2（tools.json）：mcp.json 只作为迁移输入保留。
+		ReadSources:  toolRunner.MCPServers,
+		WriteSources: toolRunner.MCPServersSave,
+		// 远程来源的 Bearer 令牌：dpapi: 引用 → tool-keys.json 解密（与内置提供方同一条链）。
+		ResolveToken: toolRunner.ResolveToken,
 		// 截图直达模型：内置桌面 server 的 Screenshot / Snapshot 结果图带结构化引用，前端附进对话。
 		ImageToModel: desktopmcp.ImageToModel,
 		PrepareServer: func(cfg mcp.MCPServerConfig) {
@@ -345,7 +366,7 @@ func NewApp() *App {
 		if requestUpdateQuit != nil {
 			requestUpdateQuit()
 		}
-	}}), envvarsService: &envvars.Service{}, webtoolsService: &webtools.Service{}, structuredirService: structuredir.New(structuredir.Deps{
+	}}), envvarsService: &envvars.Service{}, webtoolsService: webtools.New(webtools.Deps{Provider: toolRunner.BuiltinProvider}), toolsettingsService: toolSvc, toolRunner: toolRunner, structuredirService: structuredir.New(structuredir.Deps{
 		SaveFileDialog: func(title, defaultName, filter string) (string, error) {
 			return (&App{}).ShowSaveFileDialog(nil, title, defaultName, filter)
 		},

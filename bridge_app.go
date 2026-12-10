@@ -11,7 +11,6 @@ import (
 	"errors"
 
 	"datalens/internal/bridgembox"
-	"datalens/internal/webtools"
 )
 
 // emitBridgeWake 是周期扫描命中待处理消息时的唤醒事件：与 ResourceWatcher 的
@@ -31,12 +30,12 @@ func (a *App) ensureBridgeOwner(owner string) {
 	if a.bridgeBox == nil || owner == "" {
 		return
 	}
-	cfg, err := webtools.LoadDefaultConfig()
+	enabled, err := a.toolsettingsService.BridgeEnabled()
 	if err != nil {
 		writeAppLog("warn", "读取跨 harness 信箱开关失败：%v", err)
 		return
 	}
-	if !cfg.BridgeMailboxEnabled {
+	if !enabled {
 		return
 	}
 	if err := a.bridgeBox.SetEnabled(true, owner); err != nil {
@@ -69,18 +68,19 @@ func (a *App) BridgeOutbound(participant, content, replyTo, fromSession string) 
 	return a.bridgeBox.Outbound(participant, content, replyTo, fromSession)
 }
 
-// BridgeSetEnabled 切开关：先落盘（真源 external-tools.json），再切本窗口的监听与扫描。
-// 落盘成功但监听注册失败时回滚落盘，避免「配置说开着、实际不工作」。
+// BridgeSetEnabled 切开关：先落盘（真源 tools.json 的 bridgeMailboxEnabled，v2），
+// 再切本窗口的监听与扫描。落盘成功但监听注册失败时回滚落盘，
+// 避免「配置说开着、实际不工作」。
 func (a *App) BridgeSetEnabled(ctx context.Context, enabled bool) error {
 	if a.bridgeBox == nil {
 		return errors.New("跨 harness 信箱未初始化")
 	}
 	owner := callerWindowName(ctx)
-	if err := webtools.SetBridgeMailboxEnabled(enabled); err != nil {
+	if err := a.toolsettingsService.BridgeSetEnabled(enabled); err != nil {
 		return err
 	}
 	if err := a.bridgeBox.SetEnabled(enabled, owner); err != nil {
-		if rerr := webtools.SetBridgeMailboxEnabled(!enabled); rerr != nil {
+		if rerr := a.toolsettingsService.BridgeSetEnabled(!enabled); rerr != nil {
 			writeAppLog("warn", "回滚跨 harness 信箱开关失败：%v", rerr)
 		}
 		return err

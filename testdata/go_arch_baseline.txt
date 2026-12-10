@@ -36,6 +36,8 @@ httpclient -> dpapi
 httpclient -> sessionlock
 installercli -> integration
 installercli -> skills
+mcp -> mcpregistry
+mcp -> netguard
 mcpsamples -> mcp
 memo -> resourcelease
 oauthquota -> dpapi
@@ -53,6 +55,8 @@ sessionstore -> sessionlock
 storage -> aiartifact
 structuredir -> search
 terminal -> envvars
+toolsettings -> mcp
+toolsettings -> webtools
 webtools -> aitransport
 webtools -> netguard
 webtools -> sessionlock

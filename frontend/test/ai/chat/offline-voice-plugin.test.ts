@@ -5,6 +5,7 @@ import {encodeWav, microphoneLevel, hasRecordingSpeech, observeSilence, recordin
 import {draftInsertionAnchor, withWordSpacing} from '../../../src/ai/voice/voice-input.ts';
 import {isVoiceShortcut, voiceHoldAction} from '../../../src/ai/voice/voice-shortcuts.ts';
 import {localRequest, normalizeChinesePunctuation, prepareEngine, prepareMcpRecording, prepareProviderRecording, readyPort} from '../../../src/ai/voice/voice-transcription.ts';
+import {normalizeExternalToolsConfig} from '../../../src/ai/tools/ai-external-tools.ts';
 
 test('按住录音支持修饰键的两种按下顺序，松开任一键停录，其他快捷键保留', () => {
     const combo = {type: 'keydown', key: 'Alt', ctrlKey: true, altKey: true} as KeyboardEvent;
@@ -168,29 +169,38 @@ test('MCP 转写只调用已选且可用的工具，取消后不提交录音', a
 
 test('服务商转写检查配置，把录音前确认的地址交给后端核对', async () => {
     // 多家并存：语音识别绑 p2（已启用有 Key），p1 是别的账号——必须认绑定那家。
-    let config = {
-        providers: [
-            {id: 'p1', name: '别的账号', enabled: true, apiKeySet: true, baseUrl: 'https://other.example/v1/tools'},
-            {id: 'p2', name: '语音账号', enabled: false, apiKeySet: true, baseUrl: 'https://speech.example/v1/tools'},
-        ],
-        capabilities: {asr: {mode: 'provider', providerId: 'p2'}},
-    };
+    let config = normalizeExternalToolsConfig({
+        config: {
+            version: 2, sources: {},
+            builtinProviders: {
+                p1: {id: 'p1', name: '别的账号', enabled: true, baseUrl: 'https://other.example/v1/tools', keyRef: 'dpapi:builtin-p1'},
+                p2: {id: 'p2', name: '语音账号', enabled: false, baseUrl: 'https://speech.example/v1/tools', keyRef: 'dpapi:builtin-p2'},
+            },
+            capabilities: {asr: {mode: 'builtin', builtin: 'deepseek', providerId: 'p2'}},
+        },
+    });
     const calls = [];
     const backend = {
-        WebToolsConfigGet: async () => config,
+        ToolsConfigGetV2: async () => ({config: {version: 2, sources: {}, builtinProviders: config.builtinProviders, capabilities: config.capabilities}}),
         ExternalASRRecording: async (baseUrl: string, audio: string) => {
             calls.push([baseUrl, audio]);
             return {text: '服务商返回的草稿'};
         },
     };
-    await assert.rejects(prepareProviderRecording(backend), /启用服务提供商/);
-    config = {...config, providers: config.providers.map((p) => (p.id === 'p2' ? {...p, enabled: true} : p))};
+    await assert.rejects(prepareProviderRecording(backend), /启用内置 DeepSeek/);
+    config = normalizeExternalToolsConfig({
+        config: {version: 2, sources: {}, capabilities: config.capabilities,
+            builtinProviders: {...config.builtinProviders, p2: {...config.builtinProviders.p2, enabled: true}}},
+    });
     const provider = await prepareProviderRecording(backend);
     assert.equal(provider.host, 'speech.example');
     assert.equal(provider.origin, 'https://speech.example');
     assert.deepEqual(calls, []);
     const wav = new Blob([encodeWav(new Float32Array([0.2]))]);
-    config = {...config, providers: config.providers.map((p) => (p.id === 'p2' ? {...p, baseUrl: 'https://moved.example/v1/tools'} : p))};
+    config = normalizeExternalToolsConfig({
+        config: {version: 2, sources: {}, capabilities: config.capabilities,
+            builtinProviders: {...config.builtinProviders, p2: {...config.builtinProviders.p2, baseUrl: 'https://moved.example/v1/tools'}}},
+    });
     const controller = new AbortController();
     assert.equal(await provider.transcribeWav(wav, controller.signal), '服务商返回的草稿');
     assert.deepEqual(calls, [['https://speech.example/v1/tools', Buffer.from(await wav.arrayBuffer()).toString('base64')]]);
@@ -198,15 +208,17 @@ test('服务商转写检查配置，把录音前确认的地址交给后端核�
     await assert.rejects(provider.transcribeWav(wav, controller.signal), {name: 'AbortError'});
 });
 
-test('服务商转写兼容旧单份配置形状', async () => {
-    const config = {enabled: true, apiKeySet: true, baseUrl: 'https://speech.example/v1/tools',
-        capabilities: {asr: {mode: 'provider'}}};
+test('服务商转写：内置 DeepSeek 未配置 Key 时报 VoiceSetupRequired（v2 掩码判定）', async () => {
+    const config = normalizeExternalToolsConfig({
+        config: {version: 2, sources: {},
+            builtinProviders: {p1: {id: 'p1', name: '未配 Key', enabled: true, baseUrl: 'https://speech.example/v1/tools'}},
+            capabilities: {asr: {mode: 'builtin', builtin: 'deepseek', providerId: 'p1'}}},
+    });
     const backend = {
-        WebToolsConfigGet: async () => config,
-        ExternalASRRecording: async () => ({text: '旧形状草稿'}),
+        ToolsConfigGetV2: async () => ({config: {version: 2, sources: {}, builtinProviders: config.builtinProviders, capabilities: config.capabilities}}),
+        ExternalASRRecording: async () => ({text: '不该被调用'}),
     };
-    const provider = await prepareProviderRecording(backend);
-    assert.equal(provider.host, 'speech.example');
+    await assert.rejects(prepareProviderRecording(backend), /启用内置 DeepSeek/);
 });
 
 test('静音计时从最后一次检测到声音开始，静音或短促杂音不会交给引擎', () => {

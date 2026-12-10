@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,19 +42,41 @@ var (
 )
 
 type MCPServerConfig struct {
-	Command          string            `json:"command"`
+	// Transport 传输类型：空 / "stdio" 走本地子进程（默认），"http" 走 Streamable HTTP（远程）。
+	// 空串等于 stdio 是为了兼容手写 mcp.json 与迁移期：缺字段的老配置本来就是 stdio。
+	Transport string `json:"transport,omitempty"`
+
+	Command          string            `json:"command,omitempty"`
 	Args             []string          `json:"args,omitempty"`
 	Env              map[string]string `json:"env,omitempty"`
 	Cwd              string            `json:"cwd,omitempty"`
-	Enabled          *bool             `json:"enabled,omitempty"`          // 缺省 = 启用；显式 false = 停用但保留条目
-	StartupTimeoutMs int               `json:"startupTimeoutMs,omitempty"` // 0 = 默认 30000
-	CallTimeoutMs    int               `json:"callTimeoutMs,omitempty"`    // 0 = 默认 60000
-	CloseTimeoutMs   int               `json:"closeTimeoutMs,omitempty"`   // 0 = 默认 5000
-	EnabledTools     []string          `json:"enabledTools"`               // 显式勾选；空 = 一个都不给（刻意的安全默认，不是 bug）
+
+	// http（Streamable HTTP：单端点、每消息一次 POST）字段，stdio 不使用。
+	URL     string            `json:"url,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Auth    *MCPServerAuth    `json:"auth,omitempty"`
+
+	Enabled          *bool  `json:"enabled,omitempty"`          // 缺省 = 启用；显式 false = 停用但保留条目
+	StartupTimeoutMs int    `json:"startupTimeoutMs,omitempty"` // 0 = 默认 30000
+	CallTimeoutMs    int    `json:"callTimeoutMs,omitempty"`    // 0 = 默认 60000
+	CloseTimeoutMs   int    `json:"closeTimeoutMs,omitempty"`   // 0 = 默认 5000
+	EnabledTools     []string `json:"enabledTools"`             // 显式勾选；空 = 一个都不给（刻意的安全默认，不是 bug）
 	// Notes 是用户给这个 server 写的「使用约定」（提交前先校验、分批提交之类），
 	// 原样注入系统提示词的 <mcp_server_notes> 块。纯展示数据：不参与运行态比较，
 	// 改它不会重启 server（见 stripRuntimeFields）。
 	Notes string `json:"notes,omitempty"`
+}
+
+// MCPServerAuth 远程来源的鉴权配置。TokenRef 指向 dpapi 里的凭据，配置文件中不存明文。
+// 与 toolconfig.Auth 字段一致（v2 → MCPServerConfig 的桥接在 runtime.go）。
+type MCPServerAuth struct {
+	Kind     string `json:"kind"`                // none | bearer | oauth
+	TokenRef string `json:"tokenRef,omitempty"`  // dpapi:<id>
+}
+
+// isHTTP 判断该条目是否为远程（Streamable HTTP）来源。
+func (s MCPServerConfig) isHTTP() bool {
+	return strings.EqualFold(strings.TrimSpace(s.Transport), "http")
 }
 
 type MCPConfig struct {
@@ -170,12 +193,21 @@ func writeMCPConfigAt(path string, cfg MCPConfig) error {
 
 // mcpValidateServer 校验单个 server 条目。EnabledTools 不在这里校验存在性——
 // 写入时进程可能从未启动（本方案明确不预探测），存在性对账移到保存后的异步工具面板（§15.1）。
+//
+// stdio 与 http 的必填字段不同：stdio 要 command，http 要 URL 且只接受 https
+// （P2 安全闸：http 仅允许回环地址，其余一律拒——明文传输凭据不可接受）。
 func ValidateServer(name string, s MCPServerConfig) error {
 	if !mcpServerNameRule.MatchString(name) {
 		return fmt.Errorf("服务器名 %q 不合法：只能用字母数字下划线连字符，最长 32", name)
 	}
-	if strings.TrimSpace(s.Command) == "" {
-		return fmt.Errorf("服务器 %s：缺少启动命令", name)
+	if s.isHTTP() {
+		if err := validateHTTPURL(name, s.URL); err != nil {
+			return err
+		}
+	} else {
+		if strings.TrimSpace(s.Command) == "" {
+			return fmt.Errorf("服务器 %s：缺少启动命令", name)
+		}
 	}
 	if len(s.Args) > mcpMaxArgsCount {
 		return fmt.Errorf("服务器 %s：参数个数超过上限 %d", name, mcpMaxArgsCount)
@@ -205,6 +237,35 @@ func ValidateServer(name string, s MCPServerConfig) error {
 		seen[tool] = true
 	}
 	return nil
+}
+
+// validateHTTPURL 远程来源的 URL 白名单：https 一律允许；http 只允许本机回环。
+// 用 url.Parse + Hostname 精确比对而不是前缀匹配（前缀匹配会把 127.0.0.1.evil.com 放进来）。
+// 内网地址的运行期拦截由 netguard 在拨号层负责（DNS 重绑定在这一层拦不住，两层都要）。
+func validateHTTPURL(name, raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fmt.Errorf("服务器 %s：远程来源缺少 MCP 端点 URL", name)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("服务器 %s：URL 无效：%w", name, err)
+	}
+	if u.User != nil {
+		return fmt.Errorf("服务器 %s：URL 不能包含账号密码（凭据走鉴权配置）", name)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return nil
+	case "http":
+		host := strings.ToLower(u.Hostname())
+		if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+			return nil
+		}
+		return fmt.Errorf("服务器 %s：远程来源只支持 https（http 仅限本机回环地址）", name)
+	default:
+		return fmt.Errorf("服务器 %s：URL 只支持 http/https", name)
+	}
 }
 
 // mcpCheckDuplicateKeys 拒绝含重复键的 JSON。encoding/json 对重复键是「后者静默覆盖」，
