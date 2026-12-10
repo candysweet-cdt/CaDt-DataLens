@@ -1363,6 +1363,40 @@ const mockBackend: any = {
             ],
         };
     },
+    async ExtractDocumentText(path: any) {
+        const name = String(path || '').replace(/\\/g, '/').split('/').pop() || '';
+        const ext = (name.split('.').pop() || '').toLowerCase();
+        if (ext === 'xlsx' || ext === 'xlsm') {
+            return {kind: 'xlsx', title: '演示工作簿', text: 'Excel 工作簿（1 个工作表）\n\n## Sheet1（2 行 × 2 列）\n名称\t数量\n苹果\t12\n\n（日期 / 时间单元格按原始序列号显示）', truncated: false};
+        }
+        if (ext === 'pptx') {
+            return {kind: 'pptx', title: '演示演示文稿', text: 'PowerPoint 演示文稿（2 页）\n\n## 第 1 页\n封面标题\n\n## 第 2 页\n要点一', truncated: false};
+        }
+        if (ext === 'docx') {
+            return {kind: 'docx', title: '演示 DOCX', text: '# 第一章 山雨欲来\n少年推开柴门，山风扑面而来。', truncated: false};
+        }
+        if (['zip', 'tar', 'gz', 'tgz', 'bz2'].includes(ext)) {
+            return {kind: ext === 'tgz' ? 'gz' : ext, text: '压缩包（2 项）\n[F] a.txt（10 B）\n[F] dir/b.md（4 B）', truncated: false};
+        }
+        return {kind: ext || 'unknown', text: '（mock）' + name + ' 的提取文本', truncated: false};
+    },
+    async ReadPreviewFileBase64(path: any) {
+        const name = String(path || '').replace(/\\/g, '/').split('/').pop() || '';
+        const ext = (name.split('.').pop() || '').toLowerCase();
+        if (ext === 'pdf') {
+            // 最小单页 PDF：能过 pdf.js 的结构校验（mock 环境没有真实渲染需求）
+            const pdf = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF';
+            return btoa(pdf);
+        }
+        if (ext === 'stl') {
+            // ASCII STL：一个三角面（mock 3D 视图用）
+            return btoa('solid mock\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid mock');
+        }
+        if (ext === 'obj') {
+            return btoa('v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3');
+        }
+        return '';
+    },
     async SearchReadingBook(requestID: any, root: any, query: any) {
         const q = String(query || '');
         const hits = q ? [
@@ -3733,11 +3767,11 @@ const mockBackend: any = {
         };
     },
     // 外部工具（应用页面 → 外部工具）：mock 只在内存里保存来源矩阵，便于浏览器调试页面。
+    // 服务提供商多家后形状与 Go 掩码视图一致：providers[] 每家只报 apiKeySet；
+    // Save 时按 id 合并 Key（payload 里 apiKey 非空才置位，空 = 保持），与 Go 侧同口径。
     async WebToolsConfigGet() {
         return window.__mockExternalTools || {
-            enabled: false,
-            baseUrl: '',
-            apiKeySet: false,
+            providers: [],
             searchCount: 10,
             capabilities: {
                 search: {mode: 'builtin'}, fetch: {mode: 'builtin'},
@@ -3751,8 +3785,55 @@ const mockBackend: any = {
     async WebToolsConfigSave(payload: any) {
         const prev = await this.WebToolsConfigGet();
         const next = Object.assign({}, prev, payload || {});
-        next.apiKeySet = !!((payload && payload.apiKey) || prev.apiKeySet);
-        delete next.apiKey;
+        const prevKeys = new Map((prev.providers || []).map((p: any) => [p.id, p.apiKeySet === true]));
+        next.providers = (Array.isArray(payload && payload.providers) ? payload.providers : (prev.providers || [])).map((p: any) => {
+            const {apiKey, ...rest} = p || {};
+            return Object.assign({}, rest, {apiKeySet: !!apiKey || prevKeys.get(p && p.id) === true});
+        });
+        window.__mockExternalTools = next;
+    },
+    // 增量补丁：与 Go ApplyConfigPatch 同口径（providers 按 id 整条替换、deletedProviderIds
+    // 删除并清掉绑定它的 capabilities.providerId、tombstone 更新不存在条目时拒绝复活、
+    // capabilities/mcpBindings 按键覆盖、searchCount 非空才覆盖；apiKey 非空才置位）。
+    // 差异（dev 可接受）：不做 20 家上限/名称截断/mode 校验，searchCount:0 直存。
+    async WebToolsConfigPatch(patch: any) {
+        const prev = await this.WebToolsConfigGet();
+        const next: any = Object.assign({}, prev, {
+            capabilities: Object.assign({}, prev.capabilities),
+            mcpBindings: Object.assign({}, prev.mcpBindings),
+        });
+        let providers = (prev.providers || []).slice();
+        const deleted = new Set(((patch && patch.deletedProviderIds) || []).map((id: any) => String(id).trim()).filter(Boolean));
+        for (const up of (patch && patch.providers) || []) {
+            if (up && up.id && deleted.has(String(up.id).trim())) {
+                throw new Error('补丁冲突：条目 ' + up.id + ' 同时出现在删除列表与更新列表中');
+            }
+        }
+        if (deleted.size) providers = providers.filter((p: any) => !deleted.has(p.id));
+        for (const up of (patch && patch.providers) || []) {
+            if (!up || !up.id) continue;
+            const {apiKey, tombstone, ...rest} = up;
+            const at = providers.findIndex((p: any) => p.id === up.id);
+            if (at < 0 && tombstone === true) {
+                throw new Error('服务提供商「' + up.id + '」已被删除，请刷新页面后重试（不自动复活）');
+            }
+            const merged = Object.assign({}, rest, {
+                apiKeySet: !!(typeof apiKey === 'string' && apiKey.trim()) || (at >= 0 ? providers[at].apiKeySet === true : false),
+            });
+            if (at >= 0) providers[at] = merged; else providers.push(merged);
+        }
+        next.providers = providers;
+        if (patch && patch.capabilities) Object.assign(next.capabilities, patch.capabilities);
+        if (patch && patch.mcpBindings) Object.assign(next.mcpBindings, patch.mcpBindings);
+        // 删除条目后绑定它的能力清掉 providerId（与 Go NormalizeConfig 同口径）。
+        for (const key of Object.keys(next.capabilities || {})) {
+            const entry = next.capabilities[key];
+            if (entry && entry.mode === 'provider' && entry.providerId && deleted.has(entry.providerId)) {
+                next.capabilities[key] = {mode: 'provider', providerId: ''};
+            }
+        }
+        if (patch && typeof patch.searchCount === 'number') next.searchCount = patch.searchCount;
+        if (patch && typeof patch.bridgeMailboxEnabled === 'boolean') next.bridgeMailboxEnabled = patch.bridgeMailboxEnabled;
         window.__mockExternalTools = next;
     },
     // ---- 跨 harness 消息信箱：dev 模式下只在内存里跑通链路（无 watcher、无落盘） ----
@@ -3770,9 +3851,15 @@ const mockBackend: any = {
         const prev = await this.WebToolsConfigGet();
         window.__mockExternalTools = Object.assign({}, prev, {bridgeMailboxEnabled: !!enabled});
     },
-    async WebToolsConfigClearKey() {
+    async WebToolsConfigClearKey(providerID: string) {
         const prev = await this.WebToolsConfigGet();
-        window.__mockExternalTools = Object.assign({}, prev, {apiKeySet: false});
+        // 与 Go 侧同口径：找不到条目就报错，免得 dev 冒烟掩盖前端传错 ID。
+        if (!(prev.providers || []).some((p: any) => p.id === providerID)) {
+            throw new Error('服务提供商不存在：' + providerID);
+        }
+        const providers = (prev.providers || []).map((p: any) =>
+            p.id === providerID ? Object.assign({}, p, {apiKeySet: false}) : p);
+        window.__mockExternalTools = Object.assign({}, prev, {providers});
     },
     // ---- wipe-guard（工作区破坏防护）：内存态 mock，够 dev 模式冒烟 ----
     async WipeGuardConfigure(settings: any) {
@@ -3852,6 +3939,12 @@ const mockBackend: any = {
     async MCPSnapshot() {
         return {enabled: true, servers: []};
     },
+    async MCPRecordingTools() {
+        return [];
+    },
+    async MCPTranscribeRecording() {
+        throw new Error('mock 环境没有 MCP 转写服务器');
+    },
     // 桌面控制「安装…」：mock 只回成功步骤（真装依赖要下载 uv / Python，dev 环境不跑）
     async MCPDesktopInstall() {
         return {ok: true, steps: ['uv 已就绪', '预热 windows-mcp 依赖']};
@@ -3929,6 +4022,7 @@ const mockBackend: any = {
     async ExternalOCR() { throw new Error('mock 环境不调用外部服务'); },
     async ExternalTTS() { throw new Error('mock 环境不调用外部服务'); },
     async ExternalASR() { throw new Error('mock 环境不调用外部服务'); },
+    async ExternalASRRecording() { throw new Error('mock 环境不调用外部服务'); },
     async ReadAudioDataURL() { throw new Error('mock 环境不读取音频'); },
     async AISendChat(sessionId: any, cfg: any, messages: any, tools: any, retryMax: any) {
         const run: any = {stopped: false, timers: []};

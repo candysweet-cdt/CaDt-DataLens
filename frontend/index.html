@@ -208,7 +208,7 @@
     <!-- ===== 查找栏 ===== -->
     <div id="find-bar" class="find-bar hidden" role="search" aria-label="查找">
         <span class="find-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="6.8" cy="6.8" r="3.9"/><path d="M9.7 9.7l3.4 3.4"/></svg></span>
-        <input id="find-input" class="find-input" type="text" placeholder="查找" aria-label="查找" data-tip="↑ / ↓ 切换匹配项，Enter 下一个，Shift+Enter 上一个" spellcheck="false" autocomplete="off">
+        <input id="find-input" class="find-input" type="text" placeholder="查找" aria-label="查找" data-tip="↑ / ↓ 切换匹配项，Enter 下一个，Shift+Enter 上一个，Alt+↑ / ↓ 翻历史" spellcheck="false" autocomplete="off">
         <div class="find-opts">
             <button type="button" id="find-case" class="find-opt" data-tip="区分大小写" aria-label="区分大小写" aria-pressed="false">Cc</button>
             <button type="button" id="find-word" class="find-opt" data-tip="全字匹配" aria-label="全字匹配" aria-pressed="false">W</button>
@@ -237,6 +237,10 @@
                 <input id="palette-input" class="dlg-input" type="text" placeholder="输入命令名搜索…" autocomplete="off" spellcheck="false" aria-label="搜索命令">
             </div>
             <div id="palette-list" class="quick-switch-list palette-list"></div>
+            <div class="palette-foot">
+                <span class="palette-foot-hint">↑ ↓ 选择 · Enter 执行 · Esc 关闭</span>
+                <button type="button" id="palette-keys" class="palette-foot-link" data-tip="查看或修改快捷键">快捷键…</button>
+            </div>
         </div>
     </div>
     <div id="gs-mask" class="gs-mask hidden">
@@ -969,8 +973,8 @@
                                 <div class="set-main"><div class="set-title">记忆模式</div><div class="set-desc" id="ai-opt-memory-path">记忆目录：—</div></div>
                                 <div class="set-control">
                                     <select id="ai-opt-memory-mode" data-app-select class="opt-select">
-                                        <option value="workspace">跟随工作区（.cadt/memory）</option>
-                                        <option value="app">应用数据目录（ai-memory）</option>
+                                        <option value="workspace">跟随工作区</option>
+                                        <option value="app">应用数据目录</option>
                                     </select>
                                 </div>
                             </div>
@@ -994,7 +998,7 @@
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">认知索引</div><div class="set-desc">AI 维护的工作区语义层（.cadt/cognition/，记「文件职责 / 改动联动 / 暗约束」），每会话注入一份路径地图；适合反复编码的代码工作区，数据目录不建议。AI 请求启停时必弹审批卡</div></div>
+                                <div class="set-main"><div class="set-title">认知索引</div><div class="set-desc">AI 维护的工作区语义层（.cadt/cognition/，记「文件职责 / 改动联动 / 暗约束」），每会话注入一份路径地图；适合反复编码的代码工作区，数据目录不建议使用。</div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="ai-opt-cognition"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
@@ -1265,6 +1269,50 @@
                                 </div>
                             </div>
                         </div>
+
+                        <div class="set-group-title">语音输入</div>
+                        <div class="set-card">
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">开启语音输入</div><div class="set-desc">在 AI 草稿旁显示麦克风。</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-voice-enabled" aria-label="开启语音输入"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">转写方式</div><div class="set-desc" id="ai-voice-offline-model">Whisper Base，支持简体中文和英文。</div></div>
+                                <div class="set-control">
+                                    <select id="ai-opt-voice-source" data-app-select class="opt-select" aria-label="转写方式">
+                                        <option value="offline">离线模型</option>
+                                        <option value="mcp">本地 MCP</option>
+                                        <option value="provider">服务商（DeepSeek 工具 API）</option>
+                                    </select>
+                                    <button type="button" class="dlg-btn" id="ai-voice-open-market">查看离线插件</button>
+                                </div>
+                            </div>
+                            <div class="set-row hidden" id="ai-voice-mcp-row">
+                                <div class="set-main"><div class="set-title">MCP 转写工具</div><div class="set-desc" id="ai-voice-mcp-status"></div></div>
+                                <div class="set-control">
+                                    <select id="ai-opt-voice-mcp-tool" data-app-select class="opt-select" aria-label="MCP 转写工具"></select>
+                                    <button type="button" class="dlg-btn" data-open-app-page="external-tools">管理 MCP</button>
+                                </div>
+                            </div>
+                            <div class="set-row hidden" id="ai-voice-provider-row">
+                                <div class="set-main"><div class="set-title">服务商转写</div><div class="set-desc">在外部工具页配置 API Key 和基础地址，并把语音识别来源设为服务提供商。停录后会上传该段音频，可能产生费用。</div></div>
+                                <div class="set-control"><button type="button" class="dlg-btn" data-open-app-page="external-tools">配置服务商</button></div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">显示录音声波</div></div>
+                                <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-voice-waveform" aria-label="显示录音声波"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">按住 Ctrl+Alt 录音</div><div class="set-desc">在 AI 输入框内按住开始录音，松开即转写。</div></div>
+                                <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-voice-hold" aria-label="按住 Ctrl+Alt 录音"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">统一中文标点</div><div class="set-desc">中文句子使用全角标点，英文句子保留原标点。</div></div>
+                                <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-voice-punctuation" aria-label="统一中文标点"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
+                            </div>
+                        </div>
                     </div>
                     <div class="settings-pane hidden" data-pane="orchestration">
                         <div id="settings-orchestration-root"></div>
@@ -1416,11 +1464,11 @@
                         <div class="set-group-title">项目与记忆</div>
                         <div class="set-card">
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">AGENTS.md 全文</div><div class="set-desc">从仓库根到工作区根逐层收集（一层一份，AGENTS.md 优先于 CLAUDE.md）</div></div>
+                                <div class="set-main"><div class="set-title">AGENTS.md 全文</div><div class="set-desc">从仓库根到工作区根逐层收集</div></div>
                                 <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-agents"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">AGENTS.md 注入预算</div><div class="set-desc">KiB，8–512；超出的部分不注入并在提示词里说明缺口，可让 AI 用 read_file 自取</div></div>
+                                <div class="set-main"><div class="set-title">AGENTS.md 注入预算</div><div class="set-desc">KiB，8–512；超出的部分不注入并在提示词里说明缺口</div></div>
                                 <div class="set-control">
                                     <input type="number" id="ai-opt-agents-budget" class="ai-settings-input ai-font-size-num" min="8" max="512" step="1" value="64">
                                 </div>
@@ -1434,7 +1482,7 @@
                                 <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-skills"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">技能索引 · 用户技能上限</div><div class="set-desc">内置技能不受限；超出的用户技能不再注入索引，AI 可用 skill_list 查看</div></div>
+                                <div class="set-main"><div class="set-title">技能索引 · 用户技能上限</div><div class="set-desc">内置技能不受限，超出的用户技能不再注入索引</div></div>
                                 <div class="set-control">
                                     <input type="number" id="ai-opt-skill-index-max" class="ai-settings-input ai-font-size-num" min="1" max="100" step="1" value="100">
                                 </div>
@@ -1451,7 +1499,7 @@
                         <div class="set-group-title">个性化</div>
                         <div class="set-card">
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">注入个性化设定</div><div class="set-desc">称呼 / 助手名 / 回复风格 / 人设 / 长期指令共四段；关闭后四段全不注入（含助手名）。设定本身在「个性化」页</div></div>
+                                <div class="set-main"><div class="set-title">注入个性化设定</div><div class="set-desc">称呼 / 助手名 / 回复风格 / 人设 / 长期指令共四段；关闭后四段全不注入</div></div>
                                 <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-persona"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
                             </div>
                             <div class="set-row-top">
@@ -1462,14 +1510,11 @@
                         <div class="set-group-title">环境变量</div>
                         <div class="set-card">
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">注入环境变量名列表</div><div class="set-desc">只发送名称与描述，变量值永远不会发送给模型</div></div>
+                                <div class="set-main"><div class="set-title">注入环境变量名列表</div><div class="set-desc">只发送名称与描述，变量值将会脱敏</div></div>
                                 <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-envvars"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
                             </div>
                             <div class="set-row-top">
                                 <div class="inject-preview" id="ai-opt-inject-preview-env" aria-live="polite"></div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-desc">read_file / get_content 等工具返回的正文由 AI 主动调用产生，不走注入开关；能否调用由当前权限档决定。</div></div>
                             </div>
                         </div>
                     </div>
@@ -1602,7 +1647,7 @@
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">沙箱边界</div><div class="set-desc">子代理执行命令时，文件写入被限制在本次任务的工作区根（隔离 worktree 时就是那个草稿目录）与一次性私有临时目录内；沙箱里的 shell 是 PowerShell，不是 bash。执行完整度如实标为 partial：硬链接别名、读操作与网络都不受这层限制。</div></div>
+                                <div class="set-main"><div class="set-title">沙箱边界</div><div class="set-desc">子代理执行命令时，文件写入被限制在本次任务的工作区根与一次性私有临时目录内。执行完整度如实标为 partial：硬链接别名、读操作与网络都不受这层限制。</div></div>
                                 <div class="set-control"></div>
                             </div>
                         </div>
@@ -1640,7 +1685,7 @@
                         <div class="set-group-title">会话与审批记录</div>
                         <div class="set-card">
                             <div class="set-row-top">
-                                <div class="set-main"><div class="set-title">本会话授权</div><div class="set-desc">审批卡里的「本会话允许」出现在这里</div></div>
+                                <div class="set-main"><div class="set-title">本会话授权</div><div class="set-desc">审批卡里的「本会话允许」</div></div>
                                 <div id="ai-opt-perm-session" class="ai-approved-list ai-perm-list-box"></div>
                             </div>
                             <div class="set-row">
@@ -2046,7 +2091,7 @@
                         <div class="set-group-title">调试控制台</div>
                         <div class="set-card">
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">打开调试控制台</div><div class="set-desc">底部面板显示（与终端共用容器，可切换）；面板右上角按钮可在独立窗口打开</div></div>
+                                <div class="set-main"><div class="set-title">打开调试控制台</div><div class="set-desc">底部面板显示；面板右上角按钮可在独立窗口打开</div></div>
                                 <div class="set-control">
                                     <button type="button" id="opt-debug-console" class="dlg-btn">打开 (F12)</button>
                                 </div>
@@ -2116,9 +2161,13 @@
                                 <span>版本</span><span id="about-version">—</span>
                             </div>
                             <div class="about-update">
-                                <button type="button" id="about-check-update" class="dlg-btn">检查更新</button>
-                                <button type="button" id="about-onboarding" class="dlg-btn">重新查看引导</button>
-                                <span id="about-update-status" class="about-update-status"></span>
+                                <div class="about-update-row">
+                                    <button type="button" id="about-check-update" class="dlg-btn">检查更新</button>
+                                    <span id="about-update-status" class="about-update-status"></span>
+                                </div>
+                                <div class="about-update-row">
+                                    <button type="button" id="about-onboarding" class="dlg-btn">重新查看引导</button>
+                                </div>
                             </div>
                             <div class="about-repo">
                                 <span class="about-repo-label">开源仓库地址</span>
@@ -3005,6 +3054,7 @@
                     </button>
                     <span id="ai-hint" class="ai-hint"></span>
                     <button type="button" id="ai-model-chip" class="ai-pill ai-model-pill">选择模型</button>
+                    <button type="button" id="ai-voice-input" class="ai-pill hidden" aria-label="语音输入"></button>
                     <button type="button" id="ai-stop" class="ai-send-btn ai-stop hidden" data-tip="停止生成" aria-label="停止生成">
                         <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.3" fill="currentColor"/></svg>
                     </button>
@@ -3250,12 +3300,6 @@
     <div class="set-group-title">桌面控制</div>
     <div class="set-card" id="extcap-desktop"></div>
 </div>
-<!-- 「智能体」应用页面（core/app-pages.js agents）的内容停靠区：
-     设置 → AI → 智能体 已迁为内容区标签页，这段 DOM 常驻此处（隐藏），
-     由 ai/ai-agent-settings.js 的 mountAgentsPane 搬进 / 搬出标签页容器。
-     搬运保持节点身份：ai-agent-settings.js 创建期按 id 捕获的引用与事件绑定始终有效。
-     注意必须在 #dlg-settings 之外（buildSettingsTree 只扫 .settings-pane，停进弹层会被误索引）；
-     pane 不带 .settings-pane 类，settings-search 也不会扫到它。 -->
 <div id="agents-park" hidden>
     <div class="agents-root hidden" data-pane="agents">
         <div class="set-group-title">智能体</div>

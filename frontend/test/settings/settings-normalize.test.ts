@@ -11,6 +11,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeSettings} from '../../src/settings/runtime/settings-normalize.ts';
+import {voiceInputPreferences} from '../../src/settings/panes/voice-input-settings.ts';
+
+test('语音输入对旧版设置使用离线默认值，保留用户关闭的选项', () => {
+    assert.deepEqual(voiceInputPreferences(undefined), {
+        enabled: true, source: 'offline', mcpTool: '', waveform: true, chinesePunctuation: true, holdToRecord: true,
+    });
+    assert.deepEqual(voiceInputPreferences({
+        enabled: false, source: 'mcp', mcpTool: ' mcp__asr__asr ', waveform: false, chinesePunctuation: false, holdToRecord: false,
+    }), {
+        enabled: false, source: 'mcp', mcpTool: 'mcp__asr__asr', waveform: false, chinesePunctuation: false, holdToRecord: false,
+    });
+    assert.equal(voiceInputPreferences({source: 'invalid', mcpTool: 42}).source, 'offline');
+    assert.equal(voiceInputPreferences({source: 'provider'}).source, 'provider');
+});
 
 /** 最小依赖集：字体表 + 跨区归一化 + 键位副作用 + 视口宽度。 */
 function makeDeps(overrides = {}) {

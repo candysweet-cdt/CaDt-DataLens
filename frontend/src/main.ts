@@ -98,7 +98,8 @@ import {validateJsonSchema} from './core/json/jsonschema.ts';
 import {getPluginCommands, getPluginCommandClassifiers, getPluginHookBus, getPluginLoadErrors, loadPlugins} from './plugin/plugins.ts';
 import {commandAppliesTo, evalCommandWhen, matchCommandShortcut} from './plugin/commands/plugin-commands-model.ts';
 import * as pluginToolsMod from './plugin/registries/plugin-tools.ts';
-import {createServiceWriteAttribution} from './plugin/registries/plugin-services.ts';
+import {createServiceWriteAttribution, offlineVoiceEngine} from './plugin/registries/plugin-services.ts';
+import {mountBuiltinVoiceInput} from './ai/voice/voice-input.ts';
 import * as pluginHostWiring from './plugin/plugin-host-wiring.ts';
 import {fileDecoratorsForPath} from './plugin/host/plugin-consumers.ts';
 import {createPluginImporter} from './plugin/plugin-importer.ts';
@@ -1158,6 +1159,9 @@ const writingUI = createWritingUI({
     get openSettings() { return openSettings; },
     get openVirtualDoc() { return openVirtualDoc; },
     get propsTimeText() { return propsTimeText; },
+    // 状态栏编码菜单的「重新读取」：传一次性编码重读，不改该格式的打开编码偏好
+    get reloadActive() { return reloadActive; },
+    get requestReload() { return requestReload; },
     get renderMarkdownPreview() { return renderMarkdownPreview; },
     get rt() { return rt; },
     get runArgsText() { return runArgsText; },
@@ -1260,6 +1264,17 @@ const onboardingView = createOnboardingView({
     harness: aiPanelHost.harnessPreferences,
     notificationTargets: desktopNotifyTargets,
     fonts: {ui: uiFonts, cjk: cjkFonts},
+    // 「前往模型配置」：向导先让出画面开 设置 → 模型，设置窗整体关掉后回到原步骤继续。
+    openModelSettings: () => {
+        onboardingView.pause();
+        try {
+            openSettings('models');
+            resumeOnboardingWhenSettingsClosed();
+        } catch (e) {
+            console.warn('[onboarding] 打开模型设置失败', e);
+            onboardingView.resume();
+        }
+    },
     commitSettings: (changes) => {
         Object.assign(settings, changes);
         if ('keyStyle' in changes) setKeyStyle(settings.keyStyle);
@@ -1276,6 +1291,22 @@ const onboardingView = createOnboardingView({
     setVisible: (open) => { contentLayer.setOnboarding(open); syncAllBrowserTabs(); },
     openAIPanel: () => toggleAIPanel(true),
 });
+
+// 等设置窗（含 dialog-mask 遮罩）整体关掉后回调一次。观察遮罩而不是设置窗本身：
+// 设置页里再开子弹窗（确认框等）会临时藏起设置窗，但遮罩只在整体关闭（closeDialogs）时才隐藏。
+function resumeOnboardingWhenSettingsClosed(): void {
+    const mask = document.getElementById('dialog-mask');
+    if (!mask || typeof MutationObserver === 'undefined') {
+        onboardingView.resume();
+        return;
+    }
+    const observer = new MutationObserver(() => {
+        if (!mask.classList.contains('hidden')) return;
+        observer.disconnect();
+        onboardingView.resume();
+    });
+    observer.observe(mask, {attributes: true, attributeFilter: ['class']});
+}
 
 // 设置 → 关于 → 「重新查看引导」，先关闭已完成操作的设置页。
 const aboutOnboardingBtn = document.getElementById('about-onboarding');
@@ -1429,6 +1460,9 @@ const {
     enterAudioView,
     enterBinaryView,
     enterCsvTable,
+    enterDocumentView,
+    enterModelView,
+    enterPdfView,
     enterHtmlPreview,
     enterImageView,
     enterMarkdownPreview,
@@ -1449,6 +1483,9 @@ const {
     handleExternalDocChanges,
     hideAudioView,
     hideBanner,
+    hideDocumentView,
+    hideModelView,
+    hidePdfView,
     hideHtmlPreview,
     hidePluginView,
     hideSvgRender,
@@ -1471,6 +1508,8 @@ const {
     patchViewContext,
     refreshPatchMarkers,
     rememberDocView,
+    captureDocView,
+    applyDocView,
     renderBookmarks,
     renderBreadcrumb,
     renderCsvTableView,
@@ -1479,6 +1518,9 @@ const {
     renderTabs,
     reopenClosedTab,
     releaseAudio,
+    releaseDocument,
+    releaseModel,
+    releasePdf,
     releaseVideo,
     requestCloseDoc,
     revertDocToSaved,
@@ -2240,6 +2282,12 @@ function initAIPanel() {
     // （视图跟随，不写 workspaceFolder——窗口级工作区在多工作区模式恒为空）。
     installSessionFollow();
     window.__lens.aiPanel = aiPanel;
+    mountBuiltinVoiceInput({
+        backend, getPanel: () => aiPanel, offline: offlineVoiceEngine,
+        toast: (body, kind) => messageCenter.add({kind, title: '语音输入', body}, {toastOnly: true}),
+        configureSource: settingsUI.configureVoiceSource,
+        openMicrophoneSettings: () => rt.BrowserOpenURL('ms-settings:privacy-microphone'),
+    });
     // AI 群聊域：运行时 + 侧栏（面板薄 API aiGroupApi 提供配置/渲染链/弹窗三件套；
     // ai-* 流事件经下方 EventsOn 循环同时转发给面板与本运行时）
     // AI 群聊四件套（ai/group/ai-group-wiring.ts）：运行时 / 侧栏 / 群视图 / 成员视图。
@@ -2396,6 +2444,7 @@ const docSave = createDocSave({
   activityLog, actRel, updateStatus, setFilename, renderBreadcrumb, scheduleAutoSave,
   scheduleSessionSave: () => scheduleSessionSave(), syncSavedTab, updateBackendDirty,
   parentFolderOf, syncExplorerActive, isDocReadOnly, isTabReadOnlyLocked,
+  captureDocView, applyDocView,
 });
 const {requestReload, reloadActive, saveDoc, save, discardDocAndReload, saveAs, saveAll} = docSave;
 
@@ -2674,8 +2723,11 @@ installEditorZoom({
     zoomImageBy,
     zoomSvgRenderBy,
     getEditorFont: () => settings.editorFont,
-    // 宿主写入口：改设置 + 重绘 + 提示（模块不直接改 settings）
-    setEditorFont: (size: number) => { settings.editorFont = size; applySettings(); flash('编辑器字号 ' + size); },
+    // 宿主轻量写入口：滚轮期间只改内存值并即时生效（CSS 变量 + 各文档 Ace 字号），
+    // 不落盘不广播——高频滚轮下全量 applySettings 的广播回声会把新字号冲回旧值（抖动根因）；
+    // 停手后 onZoomSettled 再全量同步一次（落盘 + 广播 + 设置页回填）。
+    setEditorFont: (size: number) => { settings.editorFont = size; applyWritingMode(); flash('编辑器字号 ' + size); },
+    onZoomSettled: () => { applySettings(); },
 });
 
 installTitlebarWindowControls({rt, window, document});
@@ -2716,6 +2768,9 @@ const modeSwitch = createModeSwitch({
     get enterAudioView() { return enterAudioView; },
     get enterBinaryView() { return enterBinaryView; },
     get enterCsvTable() { return enterCsvTable; },
+    get enterDocumentView() { return enterDocumentView; },
+    get enterModelView() { return enterModelView; },
+    get enterPdfView() { return enterPdfView; },
     get enterHtmlPreview() { return enterHtmlPreview; },
     get enterImageView() { return enterImageView; },
     get enterMarkdownPreview() { return enterMarkdownPreview; },
@@ -2729,6 +2784,9 @@ const modeSwitch = createModeSwitch({
     get file() { return docSvc.file; },
     get flash() { return flash; },
     get hideAudioView() { return hideAudioView; },
+    get hideDocumentView() { return hideDocumentView; },
+    get hideModelView() { return hideModelView; },
+    get hidePdfView() { return hidePdfView; },
     get hidePluginView() { return hidePluginView; },
     get hideSvgRender() { return hideSvgRender; },
     get hideVideoView() { return hideVideoView; },
