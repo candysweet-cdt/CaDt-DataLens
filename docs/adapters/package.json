@@ -1,0 +1,12 @@
+{
+  "name": "dsh-cadt-mailbox",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Send reference messages to CaDt-DataLens from the current DSH Desktop session",
+  "type": "module",
+  "main": "./dsh-cadt-mailbox.mjs",
+  "exports": {".": "./dsh-cadt-mailbox.mjs", "./package.json": "./package.json"},
+  "files": ["dsh-cadt-mailbox.mjs", "dsh-desktop-routes.mjs", "bridge-client.mjs", "cordis.patch.yml"],
+  "engines": {"node": ">=20", "dsh": ">=0.2.2-rc.5 <0.3.0"},
+  "dsh": {"bundle": {"patch": "./cordis.patch.yml"}}
+}

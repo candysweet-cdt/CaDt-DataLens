@@ -39,7 +39,7 @@ export function validToken(v) {
 }
 
 /** link 落地：目标已存在即 duplicate，绝不覆盖。 */
-function landNoReplace(dir, name, body) {
+export function landNoReplace(dir, name, body) {
     mkdirSync(dir, {recursive: true});
     const tmp = join(dir, '.tmp-' + randomBytes(8).toString('hex'));
     const target = join(dir, name);
@@ -84,7 +84,7 @@ export function createBridgeClient({root, participant}) {
      * 写一条入站消息（对方 → 我们的会话）。不认领、不删除、不写 .claims。
      * @returns {{id: string, path: string}}
      */
-    function writeInbound({to, content, kind = 'reference', replyTo = ''}) {
+    function writeInbound({to, content, kind = 'reference', replyTo = '', id = 'msg-' + randomBytes(8).toString('hex')}) {
         if (!validToken(to)) throw new BridgeError('会话 id 不合法：' + to);
         if (kind !== 'reference') throw new BridgeError('契约 v1 只接受 kind=reference（user 会被拒收）');
         if (typeof content !== 'string' || !content) throw new BridgeError('正文为空');
@@ -92,21 +92,26 @@ export function createBridgeClient({root, participant}) {
             throw new BridgeError('正文超过 32 KiB（应用会直接拒收）');
         }
         if (replyTo && !validToken(replyTo)) throw new BridgeError('replyTo 不合法');
-        const id = 'msg-' + randomBytes(8).toString('hex');
+        if (!validToken(id)) throw new BridgeError('消息 id 不合法');
         const message = {v: 1, id, from, to, ts: nextTs(), kind, content, replyTo};
         const path = landNoReplace(join(inboxCadt, to), id + '.json', JSON.stringify(message, null, 2));
         return {id, path};
     }
 
+    function readAck(id) {
+        if (!validToken(id)) throw new BridgeError('消息 id 不合法：' + id);
+        const ackPath = join(outbox, id + '.ack');
+        if (!existsSync(ackPath)) return null;
+        try { return readJSON(ackPath).status || null; } catch { return null; }
+    }
+
     /** 等应用写的回执；超时返回 null。 */
     async function waitAck(id, timeoutMs = 5000) {
         if (!validToken(id)) throw new BridgeError('消息 id 不合法：' + id);
-        const ackPath = join(outbox, id + '.ack');
         const deadline = Date.now() + timeoutMs;
         while (Date.now() < deadline) {
-            if (existsSync(ackPath)) {
-                try { return readJSON(ackPath).status || null; } catch { return null; }
-            }
+            const status = readAck(id);
+            if (status) return status;
             await sleep(100);
         }
         return null;
@@ -184,7 +189,7 @@ export function createBridgeClient({root, participant}) {
         return () => { stopped = true; clearInterval(timer); };
     }
 
-    return {box, participant, writeInbound, waitAck, pendingOutbound, ackOutbound, pollOutbound};
+    return {box, participant, writeInbound, readAck, waitAck, pendingOutbound, ackOutbound, pollOutbound};
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
