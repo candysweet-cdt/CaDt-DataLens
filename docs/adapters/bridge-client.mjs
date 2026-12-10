@@ -73,6 +73,12 @@ export function createBridgeClient({root, participant}) {
     const outbox = join(box, 'outbox');
     const outboundDir = join(box, 'inbox', participant);
     const from = 'harness:' + participant;
+    // 单调 ts：分块投递（长回答切成多条）时，同毫秒的 ts 会让接收侧无法恢复顺序。
+    let lastTs = 0;
+    const nextTs = () => {
+        lastTs = Math.max(Date.now(), lastTs + 1);
+        return lastTs;
+    };
 
     /**
      * 写一条入站消息（对方 → 我们的会话）。不认领、不删除、不写 .claims。
@@ -87,7 +93,7 @@ export function createBridgeClient({root, participant}) {
         }
         if (replyTo && !validToken(replyTo)) throw new BridgeError('replyTo 不合法');
         const id = 'msg-' + randomBytes(8).toString('hex');
-        const message = {v: 1, id, from, to, ts: Date.now(), kind, content, replyTo};
+        const message = {v: 1, id, from, to, ts: nextTs(), kind, content, replyTo};
         const path = landNoReplace(join(inboxCadt, to), id + '.json', JSON.stringify(message, null, 2));
         return {id, path};
     }
@@ -135,7 +141,16 @@ export function createBridgeClient({root, participant}) {
         } catch (e) {
             if (!(e instanceof BridgeError && e.code === 'duplicate')) throw e; // 回执已存在：幂等
         }
-        try { rmSync(join(outboundDir, id + '.json')); } catch { /* 已经删了 */ }
+        try {
+            rmSync(join(outboundDir, id + '.json'));
+        } catch (e) {
+            // 删不掉（被占用 / 只读 / 删除守卫）不能让回执白写：文件还在，下一轮会被当成新消息
+            // 再投一次，重复消耗模型调用。这里必须留痕，调用方应按 `已 ack` 幂等跳过（dsh 适配器有 handled 集）。
+            if (!e || e.code !== 'ENOENT') {
+                console.warn('[bridge-client] 出站消息已回执但删除失败（同 id 会被重复看到）：' + id +
+                    ' — ' + (e && e.message ? e.message : e));
+            }
+        }
         return status;
     }
 
