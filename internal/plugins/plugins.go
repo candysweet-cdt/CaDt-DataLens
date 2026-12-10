@@ -19,6 +19,7 @@ import (
 	"datalens/internal/appdata"
 	"datalens/internal/executil"
 	"datalens/internal/fsops"
+	"datalens/internal/runtimehint"
 	"datalens/internal/vercmp"
 )
 
@@ -626,7 +627,7 @@ func clonePluginRepo(rawUrl string) (string, func(), error) {
 		urlStr += ".git"
 	}
 	if _, err := exec.LookPath("git"); err != nil {
-		return "", func() {}, fmt.Errorf("未安装 git 或未加入 PATH，无法从仓库地址安装")
+		return "", func() {}, fmt.Errorf("无法从仓库地址安装插件：%s", runtimehint.Missing("git", "从仓库地址安装插件要用它克隆"))
 	}
 	tmp, err := os.MkdirTemp("", "cadt-plugin-repo-")
 	if err != nil {

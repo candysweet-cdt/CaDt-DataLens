@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"datalens/internal/runtimehint"
 )
 
 // 内嵌的守卫脚本（根目录 embed_assets.go 注入；与 skills.Embedded 同一套写法）。
@@ -348,12 +350,19 @@ func (s *Service) resolveNode(cfg Config) (string, error) {
 	}
 	found, err := s.deps.LookPath(defaultNodeName)
 	if err != nil {
-		return "", &notFoundError{what: "本机 PATH 里找不到 node（可在 config.json 的 gitGuard.nodeExe 写绝对路径）"}
+		return "", &notFoundError{what: nodeMissingHint()}
 	}
 	if strings.TrimSpace(found) == "" {
-		return "", &notFoundError{what: "本机 PATH 里找不到 node（可在 config.json 的 gitGuard.nodeExe 写绝对路径）"}
+		return "", &notFoundError{what: nodeMissingHint()}
 	}
 	return found, nil
+}
+
+// nodeMissingHint 统一「PATH 里没有 node」的措辞：装法走 runtimehint，
+// 配置里的绝对路径逃生口只有本包知道，留在这一层补一句。
+func nodeMissingHint() string {
+	return runtimehint.Missing(defaultNodeName, "Git 守卫脚本由它执行") +
+		"也可在 config.json 的 gitGuard.nodeExe 写绝对路径。"
 }
 
 // scriptPath 把内嵌脚本释放到 <appdata>/guards/git-guard.mjs 并返回路径。
