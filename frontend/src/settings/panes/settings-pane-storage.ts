@@ -3,6 +3,7 @@
 // 缓存直删，数据进回收站，WebView2 相关的两项排到下次启动前执行。
 
 import {createSelect, createSwitch} from '../../core/ui/form-controls.ts';
+import {createBadge} from '../../core/ui/badge.ts';
 import {formatBytes} from '../../core/humanize.ts';
 import {kvGet} from '../../core/kv-store.ts';
 import {AUTO_CLEAN_LAST_KEY} from '../../core/storage-keys.ts';
@@ -378,8 +379,10 @@ export function createSettingsPaneStorage(deps: StoragePaneDeps) {
         return out;
     }
 
-    function badge(text: any, tone: any) {
-        return span('stg-badge stg-badge-' + tone, text);
+    // 徽标走统一工厂（core/ui/badge.ts）：本页原先自绘一套 stg-badge-*，色档与 .mi-badge 同构但字体更细、
+    // error 档与全局 danger 叫法不一致，2026-12-10 收编。error 档对齐 danger 语义色。
+    function badge(text: any, tone: 'warn' | 'muted' | 'error') {
+        return createBadge({text, tone: tone === 'error' ? 'danger' : tone});
     }
 
     async function openPath(path: any) {

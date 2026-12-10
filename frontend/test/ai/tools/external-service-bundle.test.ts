@@ -78,7 +78,7 @@ test('web_search：空查询拒绝；off 档指向设置入口', async () => {
 
 test('web_search：mcp 档回来源行 + 正文；provider 失败回退内置并注明', async () => {
     const mcpOut = await make({modes: {search: 'mcp'}}).handlers.web_search({query: 'q', maxResults: 3}, {});
-    assert.match(mcpOut, /来源：本地 MCP（srv\/search）/);
+    assert.match(mcpOut, /来源：工具来源（MCP）.*srv\/search/);
     assert.match(mcpOut, /远端正文/);
 
     const {handlers, calls} = make({

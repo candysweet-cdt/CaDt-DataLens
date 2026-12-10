@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
     mcpMergeEnvRows, mcpToolFlags, mcpValidateServerForm, mcpStatusMeta, mcpApplyServerEnabled,
-    createAIMcpSettings,
+    createAIMcpSettings, parseHeaderLines, renderRegistryResults, applyRegistryCandidate,
 } from '../../../src/ai/tools/ai-mcp-settings.ts';
 
 test('mcpMergeEnvRows：留空 = 保持原值（密码框不回显语义）', () => {
@@ -248,4 +248,66 @@ test('弹层保存走 MCPWriteConfig 并带上表单值', async () => {
     assert.equal(saved.startupTimeoutMs, 30000);
     assert.equal(saved.callTimeoutMs, 60000);
     assert.equal(saved.closeTimeoutMs, 5000);
+});
+
+// ---- P2：远程来源（Streamable HTTP）编辑辅助 ----
+test('parseHeaderLines：Name: Value 逐行解析，忽略空行与无冒号行，后者覆盖', () => {
+    assert.deepEqual(parseHeaderLines('X-A: 1\n\nX-B: two:three\nbadline\nX-A: 2'), {'X-A': '2', 'X-B': 'two:three'});
+    assert.deepEqual(parseHeaderLines(''), {});
+    assert.deepEqual(parseHeaderLines(': novalue'), {});
+});
+
+test('mcpValidateServerForm：远程来源校验 URL（https / http 回环）', () => {
+    const ok = {name: 'remote', transport: 'http', url: 'https://api.example.com/mcp'};
+    assert.equal(mcpValidateServerForm(ok), '');
+    assert.equal(mcpValidateServerForm({...ok, url: 'http://127.0.0.1:8080/mcp'}), '', 'http 回环允许');
+    assert.match(mcpValidateServerForm({...ok, url: ''}), /缺少端点 URL/);
+    assert.match(mcpValidateServerForm({...ok, url: 'ftp://x'}), /必须以 http/);
+    assert.match(mcpValidateServerForm({...ok, url: 'http://api.example.com/mcp'}), /只支持 https/);
+    assert.match(mcpValidateServerForm({...ok, url: 'http://127.0.0.1.evil.com/mcp'}), /只支持 https/);
+});
+
+
+// ---- P4：Registry 浏览辅助（渲染候选 + 点击填充字段，均不落盘）----
+test('renderRegistryResults：空结果提示、有条目渲染可点按钮', () => {
+    const empty = fakeEl('div');
+    renderRegistryResults(empty, [], () => {});
+    assert.match(empty.textContent, /没有匹配/);
+    const host = fakeEl('div');
+    const picks = [];
+    renderRegistryResults(host, [
+        {name: 'io.x/a', title: 'a', transport: 'stdio', command: 'npx', version: '1.0', description: '甲'},
+        {name: 'com.y/b', title: 'b', transport: 'http', url: 'https://b/mcp'},
+    ], (c) => picks.push(c));
+    assert.equal(host.children.length, 2);
+    assert.match(host.children[0].textContent, /a · 本地 · v1\.0 — 甲/);
+    host.children[1].fire('click');
+    assert.equal(picks.length, 1);
+    assert.equal(picks[0].name, 'com.y/b');
+});
+
+test('applyRegistryCandidate：stdio 填命令、http 切传输并填 URL；名字只留安全字符', () => {
+    // 控件形状对齐 createInput / createTextarea 的 {control} 封装
+    const nameCtl = {control: fakeEl('input')};
+    const urlCtl = {control: fakeEl('input')};
+    const cmdCtl = {control: fakeEl('input')};
+    const argsCtl = {control: fakeEl('textarea')};
+    let toggled = '';
+    const transportToggle = {setValue: (v) => { toggled = v; }};
+    let synced = 0;
+    applyRegistryCandidate(
+        {name: 'io.modelcontextprotocol/everything', title: 'everything', transport: 'stdio', command: 'npx', args: ['-y', 'pkg']},
+        {nameCtl, transportToggle, urlCtl, cmdCtl, argsCtl, syncGroups: () => { synced++; }},
+    );
+    assert.equal(nameCtl.control.value, 'everything');
+    assert.equal(toggled, 'stdio');
+    assert.equal(cmdCtl.control.value, 'npx');
+    assert.equal(argsCtl.control.value, '-y\npkg');
+    assert.ok(synced >= 1);
+    applyRegistryCandidate(
+        {name: 'com.example/remote-demo', title: 'remote-demo', transport: 'http', url: 'https://api.example.com/mcp'},
+        {nameCtl, transportToggle, urlCtl, cmdCtl, argsCtl, syncGroups: () => {}},
+    );
+    assert.equal(toggled, 'http');
+    assert.equal(urlCtl.control.value, 'https://api.example.com/mcp');
 });

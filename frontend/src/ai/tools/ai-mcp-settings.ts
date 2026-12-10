@@ -53,6 +53,19 @@ export function mcpValidateServerForm(form: any) {
     if (!MCP_SERVER_NAME_RULE.test(name)) {
         return '服务器名只能用字母数字下划线连字符，最长 32';
     }
+    const remote = String(form.transport || '').toLowerCase() === 'http';
+    if (remote) {
+        const url = String(form.url || '').trim();
+        if (!url) return '远程来源缺少端点 URL';
+        if (!/^https?:\/\//i.test(url)) return 'URL 必须以 http:// 或 https:// 开头';
+        // http 仅允许本机回环（与 Go validateHTTPURL 同口径，前端提前拦下）
+        if (/^http:\/\//i.test(url)) {
+            let hostOk = false;
+            try { hostOk = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(new URL(url).hostname.toLowerCase()); } catch (e) { hostOk = false; }
+            if (!hostOk) return '远程来源只支持 https（http 仅限 127.0.0.1 / localhost）';
+        }
+        return '';
+    }
     if (!String(form.command || '').trim()) {
         return '缺少启动命令';
     }
@@ -68,6 +81,30 @@ export function mcpValidateServerForm(form: any) {
         }
     }
     return '';
+}
+
+// parseHeaderLines：把「Name: Value」逐行文本解析成 map。忽略空行与无冒号行；键去重（后者覆盖）。
+export function parseHeaderLines(text: any) {
+    const out: Record<string, string> = {};
+    for (const raw of String(text || '').split('\n')) {
+        const line = raw.trim();
+        if (!line) continue;
+        const idx = line.indexOf(':');
+        if (idx <= 0) continue;
+        const key = line.slice(0, idx).trim();
+        const value = line.slice(idx + 1).trim();
+        if (key) out[key] = value;
+    }
+    return out;
+}
+
+// buildAuthForm：构造远程鉴权的配置形态。kind=none 时清空；bearer 保留 tokenRef（由 Go 侧回填/保持）。
+export function buildAuthForm(kind: any, hasToken: boolean, clearToken: boolean) {
+    const k = String(kind || 'none').toLowerCase();
+    if (k !== 'bearer') return {kind: 'none'};
+    // 显式清除时不带 tokenRef（Go 侧置空）；否则留空 = 保持原值
+    if (clearToken) return {kind: 'bearer'};
+    return {kind: 'bearer'};
 }
 
 // mcpStatusMeta：六态 → 状态灯颜色与文案（§9.1）。
@@ -111,7 +148,82 @@ export type AIMcpSettingsDeps = {
     getMcpState: (...args: any[]) => any;
     onChanged: (...args: any[]) => any;
     openAIDialog: (...args: any[]) => any;
+    // openExternalUrl：打开系统浏览器（OAuth 授权 URL）。可选：无宿主时退 window.open。
+    openExternalUrl?: (url: string) => any;
 };
+
+// segmentedToggle：弹层内的二选一切换（传输类型 / 鉴权方式）。用按钮而不是原生 select——
+// 选项只有两个，分段按钮比下拉更快；也避开「业务层不得裸建 select」的工厂守卫。
+// 返回 {element, getValue, setValue}：element 挂进弹层，getValue 读当前值。
+export function segmentedToggle(options: Array<{value: string; label: string}>, initial: string, onChange?: (value: string) => void) {
+    let current = initial;
+    const wrap = document.createElement('div');
+    wrap.className = 'ai-seg-toggle';
+    const buttons: Array<{btn: HTMLButtonElement; value: string}> = [];
+    const sync = () => {
+        for (const item of buttons) {
+            // 用 className 拼而不是 classList.toggle：测试 DOM 桩没有 classList（与 createInput 同口径）
+            item.btn.className = 'dlg-btn ai-seg-btn' + (item.value === current ? ' is-on' : '');
+            item.btn.setAttribute('aria-pressed', item.value === current ? 'true' : 'false');
+        }
+    };
+    for (const opt of options) {
+        const btn = document.createElement('button') as HTMLButtonElement;
+        btn.type = 'button';
+        btn.className = 'dlg-btn ai-seg-btn';
+        btn.textContent = opt.label;
+        btn.addEventListener('click', () => {
+            if (current === opt.value) return;
+            current = opt.value;
+            sync();
+            if (onChange) onChange(current);
+        });
+        wrap.appendChild(btn);
+        buttons.push({btn, value: opt.value});
+    }
+    const getValue = () => current;
+    const setValue = (v: string) => { current = v; sync(); };
+    sync();
+    return {element: wrap, getValue, setValue};
+}
+
+// renderRegistryResults：把 Registry 候选渲染成可点列表。只做展示与「填充」，不写盘。
+export function renderRegistryResults(host: HTMLElement, candidates: any[], onPick: (c: any) => void) {
+    host.textContent = '';
+    if (!candidates.length) {
+        host.textContent = '没有匹配的结果（或 Registry 暂不可用）';
+        return;
+    }
+    for (const c of candidates) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'dlg-btn ai-mcp-registry-row';
+        row.style.display = 'block';
+        row.style.textAlign = 'left';
+        row.textContent = (c.title || c.name) + ' · ' + (c.transport === 'http' ? '远程' : '本地')
+            + (c.version ? ' · v' + c.version : '') + (c.description ? ' — ' + c.description : '');
+        row.addEventListener('click', () => onPick(c));
+        host.appendChild(row);
+    }
+}
+
+// applyRegistryCandidate：把候选填进编辑器字段（switch 传输 → 填命令/URL）。不信任、不落盘。
+export function applyRegistryCandidate(c: any, controls: any) {
+    const {nameCtl, transportToggle, urlCtl, cmdCtl, argsCtl, syncGroups} = controls;
+    if (nameCtl && c.name) {
+        // 只用末段做名字（完整名带命名空间斜杠，不能直接当 server 名）
+        nameCtl.control.value = String(c.title || c.name).replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 32);
+    }
+    if (c.transport === 'http') {
+        if (transportToggle) transportToggle.setValue('http');
+        if (urlCtl) urlCtl.control.value = c.url || '';
+    } else {
+        if (transportToggle) transportToggle.setValue('stdio');
+        if (cmdCtl) cmdCtl.control.value = c.command || '';
+        if (argsCtl) argsCtl.control.value = (c.args || []).join('\n');
+    }
+    if (syncGroups) syncGroups();
+}
 
 export function createAIMcpSettings(ctx: AIMcpSettingsDeps) {
     const backend = (ctx && ctx.backend) || {};
@@ -210,6 +322,62 @@ export function createAIMcpSettings(ctx: AIMcpSettingsDeps) {
         return server || {name, state: 'closed', tools: [], staleTools: [], toolCount: 0};
     }
 
+    // runOAuthLogin：两段式 OAuth 登录。后端 Begin 产出授权 URL 与 flowID（PKCE/state 留在后端），
+    // 前端用系统浏览器打开该 URL，再调 Finish 等回调、换令牌、加密落库。
+    // 期间显示进度；成功/失败都刷新状态文字，不阻塞弹层其它操作。
+    async function runOAuthLogin(sourceID: string, statusEl: HTMLElement, btn: HTMLButtonElement) {
+        if (typeof backend.ToolsConfigOAuthBegin !== 'function' || typeof backend.ToolsConfigOAuthFinish !== 'function') {
+            flash('当前版本不支持 OAuth 登录（请重新构建或更新应用）', true);
+            return;
+        }
+        const prevText = statusEl.textContent;
+        btn.disabled = true;
+        statusEl.textContent = '正在发起授权…';
+        let flowId = '';
+        try {
+            const begin = await backend.ToolsConfigOAuthBegin(sourceID);
+            const authUrl = String((begin && begin.authUrl) || '');
+            flowId = String((begin && begin.flowId) || '');
+            if (!authUrl || !flowId) throw new Error('后端未返回授权地址');
+            // 打开系统浏览器（Wails 运行时能力由宿主注入；这里经 backend 的通用入口）
+            const opened = openAuthUrl(authUrl);
+            if (!opened) throw new Error('无法打开系统浏览器');
+            statusEl.textContent = '等待授权完成（在浏览器里确认）…';
+            await backend.ToolsConfigOAuthFinish(sourceID, flowId);
+            statusEl.textContent = '已授权（OAuth）';
+            flash('OAuth 授权成功');
+            // 忽略原因：令牌已加密落库，回读失败只影响界面显示；错误会在下次 loadConfig 暴露
+            await loadConfig().catch(() => {});
+            renderAll();
+            onChanged();
+        } catch (e) {
+            statusEl.textContent = prevText || '授权失败';
+            flash('OAuth 授权失败：' + ((e as Error)?.message || e), true);
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    // openAuthUrl：打开系统浏览器。优先宿主注入的 openExternalUrl（Wails BrowserOpenURL），
+    // 退路用 window.open（dev / 无宿主时）。返回是否尝试成功。
+    function openAuthUrl(url: string): boolean {
+        const opener = (ctx as any).openExternalUrl;
+        if (typeof opener === 'function') {
+            try { opener(url); return true; } catch (e) {
+                // 忽略原因：宿主打开失败时退回 window.open，错误在下面那条路径统一处理
+            }
+        }
+        try {
+            if (typeof window !== 'undefined' && typeof (window as any).open === 'function') {
+                (window as any).open(url, '_blank', 'noopener');
+                return true;
+            }
+        } catch (e) {
+            // 忽略原因：无浏览器环境（如纯 Node 测试），返回 false 由调用方提示
+        }
+        return false;
+    }
+
     function renderAll() {
         renderSwitch();
         renderList();
@@ -247,11 +415,16 @@ export function createAIMcpSettings(ctx: AIMcpSettingsDeps) {
             const live = st.servers.find((s: any) => s.name === name);
             const toolCount = live ? (live.toolCount || 0) : 0;
             const enabledOn = cfg.enabled !== false;
+            const remote = String(cfg.transport || '').toLowerCase() === 'http';
+            const transportBadge = remote
+                ? '<span class="ai-mcp-badge" data-tip="远程 Streamable HTTP：' + escapeHtml(cfg.url || '') + '">远程</span>'
+                : '<span class="ai-mcp-badge" data-tip="本地命令（stdio）：' + escapeHtml(cfg.command || '') + '">本地</span>';
             const row = document.createElement('div');
             row.className = 'ai-mcp-server-row';
             row.innerHTML =
                 '<span class="ai-mcp-lamp ai-mcp-lamp-' + meta.cls + '" data-tip="' + escapeHtml(meta.text) + '"></span>' +
                 '<span class="ai-mcp-server-name">' + escapeHtml(name) + '</span>' +
+                transportBadge +
                 '<span class="ai-mcp-server-tools">' + toolCount + '/' + (cfg.enabledTools || []).length + ' 工具</span>' +
                 '<label class="ai-mcp-inline-label"><input type="checkbox" data-mcp-toggle="' + escapeHtml(name) + '"' + (enabledOn ? ' checked' : '') + '>启用</label>' +
                 '<button type="button" class="dlg-btn" data-mcp-tools="' + escapeHtml(name) + '">工具</button>' +
@@ -355,6 +528,43 @@ export function createAIMcpSettings(ctx: AIMcpSettingsDeps) {
         const t2Ctl = timeoutCtl(Math.round((cfg.callTimeoutMs || 60000) / 1000), '调用超时（秒）');
         const t3Ctl = timeoutCtl(Math.round((cfg.closeTimeoutMs || 5000) / 1000), '关闭超时（秒）');
 
+        // ---- 传输类型（P2）：本地 stdio / 远程 Streamable HTTP，分段按钮切换字段组 ----
+        const isRemote = String(cfg.transport || '').toLowerCase() === 'http';
+        // 字段组显隐由 syncGroups 控制（下方定义后立即调用一次）
+        let syncGroups = () => {};
+        const transportToggle = segmentedToggle([
+            {value: 'stdio', label: '本地命令'},
+            {value: 'http', label: '远程 URL'},
+        ], isRemote ? 'http' : 'stdio', () => syncGroups());
+        const urlCtl = createInput({value: cfg.url || '', placeholder: 'https://example.com/mcp', spellcheck: false});
+        // 请求头：一行一个 "Name: Value"
+        const headersCtl = createTextarea({
+            value: Object.entries(cfg.headers || {}).map(([k, v]) => k + ': ' + v).join('\n'),
+            rows: 3, spellcheck: false, placeholder: '每行一个，如 X-Tenant: acme',
+        });
+        // 鉴权：有令牌即 Bearer；令牌加密存本机，配置只有引用。
+        const authKindCtl = segmentedToggle([
+            {value: 'none', label: '无需鉴权'},
+            {value: 'bearer', label: 'Bearer 令牌'},
+        ], cfg.auth?.kind === 'bearer' ? 'bearer' : 'none');
+        const hasToken = !!cfg.auth?.tokenRef;
+        const tokenCtl = createInput({
+            type: 'password', className: 'dlg-input', autocomplete: 'new-password',
+            placeholder: hasToken ? '已保存；留空保持不变' : '粘贴令牌（只保存在本机、加密）',
+        });
+        const clearTokenBtn = document.createElement('button');
+        clearTokenBtn.type = 'button';
+        clearTokenBtn.className = 'dlg-btn';
+        clearTokenBtn.textContent = '清除已存令牌';
+        clearTokenBtn.style.display = hasToken ? '' : 'none';
+        let pendingClearToken = false;
+        clearTokenBtn.addEventListener('click', () => {
+            pendingClearToken = true;
+            tokenCtl.control.value = '';
+            clearTokenBtn.style.display = 'none';
+            flash('保存后将清除该来源已存的令牌');
+        });
+
         // 环境变量：值不回显（密码框），留空 = 保持原值
         const envBox = document.createElement('div');
         envBox.className = 'ai-mcp-env-list';
@@ -393,18 +603,104 @@ export function createAIMcpSettings(ctx: AIMcpSettingsDeps) {
         const envWrap = document.createElement('div');
         envWrap.append(envBox, envAddBtn);
 
-        const body = document.createElement('div');
-        body.append(
-            fieldRow('名称', '字母数字下划线连字符，最长 32；也用作工具前缀 mcp__名称__', nameCtl.element),
+        // ---- 两套字段组：stdio（命令/参数/cwd/env）与 http（URL/请求头/鉴权）按 transport 切换 ----
+        const stdioGroup = document.createElement('div');
+        stdioGroup.append(
             fieldRow('启动命令', '例如 npx、可执行文件路径；将在本机执行', cmdCtl.element),
             fieldStack('参数（每行一个）', '', argsCtl.element),
             fieldRow('工作目录', '留空 = 继承应用目录', cwdCtl.element),
-            fieldStack('使用约定', '会注入系统提示词（≤1000 字），告诉模型这个 server 该怎么用；不要写密钥', notesCtl.element),
             fieldStack('环境变量', '值留空 = 保持原值；已存的值不回显', envWrap),
-            fieldRow('启动超时（秒）', '等待服务器进程就绪的上限', t1Ctl.element),
-            fieldRow('调用超时（秒）', '单次 tools/call 的等待上限', t2Ctl.element),
-            fieldRow('关闭超时（秒）', '停止进程并等待退出的上限', t3Ctl.element),
         );
+        const httpGroup = document.createElement('div');
+        const authRow = document.createElement('div');
+        authRow.style.display = 'flex';
+        authRow.style.gap = '8px';
+        authRow.style.alignItems = 'center';
+        authRow.append(authKindCtl.element, tokenCtl.element, clearTokenBtn);
+        // OAuth 登录（P3）：仅已有来源可发起（新建来源要先保存一次拿到 sourceID）。
+        const oauthStatusEl = document.createElement('span');
+        oauthStatusEl.className = 'fmt-hint';
+        const isOAuth = cfg.auth?.kind === 'oauth';
+        oauthStatusEl.textContent = isOAuth
+            ? (hasToken ? '已授权（OAuth）' : 'OAuth 未完成授权')
+            : '';
+        const oauthBtn = document.createElement('button');
+        oauthBtn.type = 'button';
+        oauthBtn.className = 'dlg-btn';
+        oauthBtn.textContent = isOAuth ? '重新登录' : '用 OAuth 登录';
+        oauthBtn.disabled = isNew; // 新建来源还没落盘，没有 sourceID
+        oauthBtn.addEventListener('click', () => {
+            if (isNew) {
+                flash('请先保存该来源，再发起 OAuth 登录', true);
+                return;
+            }
+            void runOAuthLogin(String(editingName), oauthStatusEl, oauthBtn);
+        });
+        const oauthRow = document.createElement('div');
+        oauthRow.style.display = 'flex';
+        oauthRow.style.gap = '8px';
+        oauthRow.style.alignItems = 'center';
+        oauthRow.append(oauthBtn, oauthStatusEl);
+        httpGroup.append(
+            fieldRow('端点 URL', 'https://…；仅 https（http 只允许本机回环 127.0.0.1）', urlCtl.element),
+            fieldStack('请求头（每行一个 Name: Value）', '静态附加到每个请求；协议必需的 Accept/Content-Type 不被覆盖', headersCtl.element),
+            fieldStack('Bearer 令牌', '手填令牌加密存于本机（0600），配置里只有引用', authRow),
+            fieldStack('OAuth 授权', '授权码 + PKCE 走系统浏览器；令牌同样加密存本机，只对该端点有效', oauthRow),
+        );
+
+        const body = document.createElement('div');
+        // ---- 从 Registry 浏览（P4）：仅新建来源时给入口；结果是「建议」，点击填充字段 ----
+        const registryBlock = document.createElement('div');
+        if (isNew && typeof backend.MCPRegistrySearch === 'function') {
+            const searchCtl = createInput({className: 'dlg-input', placeholder: '按名字搜索官方 MCP Registry，如 filesystem', spellcheck: false});
+            const searchBtn = document.createElement('button');
+            searchBtn.type = 'button';
+            searchBtn.className = 'dlg-btn';
+            searchBtn.textContent = '搜索';
+            const results = document.createElement('div');
+            results.className = 'ai-mcp-registry-results';
+            const searchRow = document.createElement('div');
+            searchRow.style.display = 'flex';
+            searchRow.style.gap = '8px';
+            searchRow.append(searchCtl.element, searchBtn);
+            const doSearch = async () => {
+                results.textContent = '搜索中…';
+                try {
+                    const list = await backend.MCPRegistrySearch(searchCtl.control.value.trim(), 20);
+                    renderRegistryResults(results, Array.isArray(list) ? list : [], (c: any) => {
+                        // 点击候选：填充字段（不直接落盘、不自动信任）
+                        applyRegistryCandidate(c, {nameCtl, transportToggle, urlCtl, cmdCtl, argsCtl, syncGroups: () => syncGroups()});
+                        flash('已填入候选，请核对后保存');
+                    });
+                } catch (e) {
+                    results.textContent = '搜索失败：' + ((e as Error)?.message || e);
+                }
+            };
+            searchBtn.addEventListener('click', () => void doSearch());
+            searchCtl.control.addEventListener('keydown', (ev: any) => { if (ev.key === 'Enter') { ev.preventDefault(); void doSearch(); } });
+            registryBlock.append(
+                fieldStack('从 Registry 浏览（可选）', '搜索官方 MCP Registry；结果只是建议，保存前请自行核对来源与权限', searchRow),
+                results,
+            );
+        }
+        body.append(
+            fieldRow('名称', '字母数字下划线连字符，最长 32；也用作工具前缀 mcp__名称__', nameCtl.element),
+            fieldRow('传输类型', '本地命令在本机起子进程；远程 URL 走 Streamable HTTP', transportToggle.element),
+            registryBlock,
+            stdioGroup,
+            httpGroup,
+            fieldStack('使用约定', '会注入系统提示词（≤1000 字），告诉模型这个 server 该怎么用；不要写密钥', notesCtl.element),
+            fieldRow('启动超时（秒）', '等待服务器就绪的上限', t1Ctl.element),
+            fieldRow('调用超时（秒）', '单次 tools/call 的等待上限', t2Ctl.element),
+            fieldRow('关闭超时（秒）', '停止并等待退出的上限', t3Ctl.element),
+        );
+
+        syncGroups = () => {
+            const remote = transportToggle.getValue() === 'http';
+            (stdioGroup as HTMLElement).style.display = remote ? 'none' : '';
+            (httpGroup as HTMLElement).style.display = remote ? '' : 'none';
+        };
+        syncGroups();
 
         const cancelBtn = dialogButton('取消', 'dlg-btn', () => {
             editingName = null;
@@ -420,22 +716,27 @@ export function createAIMcpSettings(ctx: AIMcpSettingsDeps) {
         // 收集与落盘：闭包持有控件，不再依赖 DOM id 查询
         async function saveServerEditor() {
             const serverName = nameCtl.control.value.trim();
+            const transport = transportToggle.getValue() === 'http' ? 'http' : 'stdio';
             const command = cmdCtl.control.value.trim();
             const args = argsCtl.control.value.split('\n').map((s: any) => s.trim()).filter(Boolean);
             const cwd = cwdCtl.control.value.trim();
+            const url = urlCtl.control.value.trim();
+            const headers = parseHeaderLines(headersCtl.control.value);
             const t1 = Math.max(0, Math.round(Number(t1Ctl.control.value) || 0)) * 1000;
             const t2 = Math.max(0, Math.round(Number(t2Ctl.control.value) || 0)) * 1000;
             const t3 = Math.max(0, Math.round(Number(t3Ctl.control.value) || 0)) * 1000;
             // 环境变量：mcpMergeEnvRows 只输出当前行 → 删键 / 改名自动生效；留空 = 保持原值
-            const existing = Object.assign({}, (editingName && config.mcpServers[editingName]) || {}).env || {};
-            const env = mcpMergeEnvRows(existing, collectEnvRows().filter((r: any) => r.key));
+            const existingEnv = Object.assign({}, (editingName && config.mcpServers[editingName]) || {}).env || {};
+            const env = mcpMergeEnvRows(existingEnv, collectEnvRows().filter((r: any) => r.key));
 
-            // cwd 必须进 form：漏掉它会让「工作目录」看着填了却从不落盘
-            const form = {
-                name: serverName, command, args, cwd, startupTimeoutMs: t1, callTimeoutMs: t2, closeTimeoutMs: t3,
-                // 使用约定：空白就删掉该字段（不留下 notes:''），与 Go 侧的 omitempty 口径一致
+            // 使用约定：空白就删掉该字段（不留下 notes:''），与 Go 侧的 omitempty 口径一致
+            const baseForm: any = {
+                name: serverName, startupTimeoutMs: t1, callTimeoutMs: t2, closeTimeoutMs: t3,
                 ...(notesCtl.control.value.trim() ? {notes: notesCtl.control.value.trim().slice(0, MCP_NOTES_MAX_CHARS)} : {}),
             };
+            const form = transport === 'http'
+                ? {...baseForm, transport, url, headers, auth: buildAuthForm(authKindCtl.getValue(), hasToken, pendingClearToken)}
+                : {...baseForm, command, args, cwd, env};
             const error = mcpValidateServerForm(form);
             if (error) {
                 flash(error, true);
@@ -445,21 +746,42 @@ export function createAIMcpSettings(ctx: AIMcpSettingsDeps) {
                 flash('服务器名 ' + serverName + ' 已存在', true);
                 return;
             }
+            const typedToken = transport === 'http' && authKindCtl.getValue() === 'bearer'
+                ? String(tokenCtl.control.value || '').trim() : '';
             const proceed = () => {
                 const next = Object.assign({}, config);
                 next.mcpServers = Object.assign({}, config.mcpServers);
                 if (!isNew && editingName && editingName !== serverName) delete next.mcpServers[editingName];
                 next.mcpServers[serverName] = Object.assign({
                     enabledTools: (editingName && !isNew && config.mcpServers[editingName] && config.mcpServers[editingName].enabledTools) || [],
-                }, form, {env});
-                void writeConfig(next).then((ok: any) => {
+                }, form);
+                void writeConfig(next).then(async (ok: any) => {
                     if (!ok) return; // 落盘失败：弹层保持打开，用户改完再试
+                    // 令牌走独立加密绑定（MCPConfig 只有 tokenRef、不搬运明文）
+                    if (transport === 'http') {
+                        try {
+                            if (typedToken) {
+                                if (typeof backend.ToolsConfigSetSourceToken === 'function') {
+                                    await backend.ToolsConfigSetSourceToken(serverName, typedToken);
+                                }
+                            } else if (pendingClearToken) {
+                                if (typeof backend.ToolsConfigClearSourceToken === 'function') {
+                                    await backend.ToolsConfigClearSourceToken(serverName);
+                                }
+                            }
+                        } catch (e) {
+                            flash('令牌保存失败：' + ((e as Error)?.message || e), true);
+                            return;
+                        }
+                        // 忽略原因：令牌已落盘，回读失败只影响界面显示；错误会在下次 loadConfig 暴露
+                        await loadConfig().catch(() => {});
+                    }
                     closeAIDialog();
                     // §15.1 两步走：保存成功 → 异步拉工具清单 → 打开勾选面板（默认全不勾）
                     openToolsPanel(serverName);
                 });
             };
-            if (isNew) {
+            if (isNew && transport === 'stdio') {
                 confirmAction('该命令会在本机执行，等同于你自己运行它：\n' + command + (args.length ? ' ' + args.join(' ') : '') + '\n确认添加？', proceed);
             } else {
                 proceed();

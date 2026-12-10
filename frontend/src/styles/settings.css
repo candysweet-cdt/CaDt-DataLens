@@ -404,10 +404,7 @@
 .stg-row-meta { color: var(--muted); font-size: var(--fs-11); }
 .stg-row-size { color: var(--text); font-size: var(--fs-12); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stg-row-switch { display: flex; justify-content: flex-end; }
-.stg-badge { flex: none; padding: 1px 7px; border-radius: var(--r-full); font-size: var(--fs-11); line-height: 15px; white-space: nowrap; }
-.stg-badge-warn { background: color-mix(in srgb, var(--warn, #d9a441) 20%, transparent); color: var(--warn, #d9a441); }
-.stg-badge-error { background: color-mix(in srgb, var(--danger, #f85149) 18%, transparent); color: var(--danger, #f85149); }
-.stg-badge-muted { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
+/* .stg-badge 一套已并入 core/ui/badge.ts 的 .mi-badge（2026-12-10），色档与字体不再在本页自绘。 */
 /* 清除确认按项分行（其余对话框都是单句，pre-line 不影响它们） */
 /* 超长无空格串（如长文件名）不能撑破对话框：允许任意字符断行并让 flex 子项收缩 */
 #dlg-confirm-text { white-space: pre-line; overflow-wrap: anywhere; min-width: 0; }

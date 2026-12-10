@@ -132,9 +132,10 @@ test('settings-pane-app-pages.js：目录行打开页面后关设置弹层', () 
 
 test('外部工具页使用统一下拉，静态工具选择声明应用挂载', () => {
     assert.match(htmlSrc, /<select id="plugin-path-mode" data-app-select\b/);
-    for (const name of ['modeSelect', 'bindingSelect']) {
-        assert.ok(paneSrc.includes('const ' + name + ' = createSelect('));
-        assert.ok(paneSrc.includes(name + '.element'));
+    // v2：能力矩阵的模式下拉 + 工具来源选择下拉（source 模式）都必须走 form-controls 的 createSelect
+    for (const name of ['modeSelect', 'toolSelect']) {
+        assert.ok(paneSrc.includes('const ' + name + ' = createSelect('), '必须用 createSelect 构造 ' + name);
+        assert.ok(paneSrc.includes(name + '.element'), name + ' 必须挂到 DOM');
     }
 });
 
@@ -240,11 +241,14 @@ test('桌面控制：权限面板行 / 标题胶囊 / 跑马灯 / 控制模式�
 
 
 // ---- 跨 harness 消息开关（2026-12-09）：真源在 Go 侧，页内必须走 BridgeSetEnabled ----
-test('跨 harness 开关：走 BridgeSetEnabled，且保存其它设置时不许把它写回 false', () => {
+test('跨 harness 开关：走 BridgeSetEnabled，且补丁携带 bridgeMailboxEnabled', () => {
     assert.ok(paneSrc.includes("'跨 harness 消息（实验性）'"), '页面必须有跨 harness 消息开关行');
     assert.ok(paneSrc.includes('backend.BridgeSetEnabled('), '开关必须走 BridgeSetEnabled（落盘 + watcher 注册）');
-    const payloadAt = paneSrc.indexOf('bridgeMailboxEnabled: next.bridgeMailboxEnabled === true');
-    assert.ok(payloadAt > 0, 'WebToolsConfigSave 的 payload 必须带上 bridgeMailboxEnabled，否则其它设置保存会把它清零');
+    // v2：不再有整份 payload；bridgeMailboxEnabled 由 buildExternalToolsPatch 写进增量补丁，
+    // 否则保存其它设置（空补丁之外的字段）时可能把它漏掉。
+    const extSrc = read('src/ai/tools/ai-external-tools.ts');
+    assert.ok(/patch\.bridgeMailboxEnabled\s*=\s*newCfg\.bridgeMailboxEnabled\s*===\s*true/.test(extSrc),
+        'buildExternalToolsPatch 必须把 bridgeMailboxEnabled 变化写进补丁');
     const toggleFn = paneSrc.slice(paneSrc.indexOf('async function toggleBridge'), paneSrc.indexOf('function paintBridge'));
-    assert.ok(!toggleFn.includes('WebToolsConfigSave'), '开关不能只写配置：那条链不注册监听');
+    assert.ok(!toggleFn.includes('ToolsConfigPatchV2'), '开关不能只写配置：那条链不注册监听，必须走 BridgeSetEnabled');
 });
