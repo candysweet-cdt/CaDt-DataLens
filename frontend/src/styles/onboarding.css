@@ -31,6 +31,14 @@ body:has(#onboarding-view:not(.hidden)) > :not(#app, #app-splash),
 .ob-shell {
     width: min(100%, 1040px);
     margin-inline: auto;
+    /* 滑出层按它定位（top 由 paint() 量出旧正文相对 shell 的偏移）。 */
+    position: relative;
+    /* 内容过高时页面骨架不再被撑高：shell 撑满 .ob 的可用高度，多出来的部分交给
+       正文列自己滚（见下面 .ob-columns 的滚动链路）。 */
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
 }
 .ob-hd-top,
 .ob-ft {
@@ -50,42 +58,92 @@ body:has(#onboarding-view:not(.hidden)) > :not(#app, #app-splash),
     font-size: var(--fs-16);
     font-weight: 650;
 }
+/* 步骤指示器：一条轨道串起所有节点，走过的段落由主色填满。
+ * 自定义属性由 onboarding-view.ts 的 paint() 按当前模式注入：
+ *   --ob-step-count    当前模式的步骤数（AI 6 步 / 轻量 4 步），节点按它均分列宽；
+ *   --ob-step-progress 已完成比例 step/(n-1)，决定主色轨道填到哪个节点；
+ *   --ob-step-from     上一档比例，只在换步时给（配合 data-ob-rail 的填充动画）。
+ * 轨道是 ::before 的背景层（--line 作底色、主色渐变作填充），不是独立的填充元素：
+ * 一个伪元素即可表达「灰轨 + 已走段」，长度用 background-size 表达。
+ * 节点圆必须 position:relative——伪元素是绝对定位，只有同为定位元素的圆点才会按树序压在轨道之上。 */
 .ob-progress {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--sp-6);
+    --ob-step-count: 6;
+    --ob-step-progress: 0;
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(var(--ob-step-count), minmax(0, 1fr));
     margin: 0;
     padding: 0;
     list-style: none;
 }
+.ob-progress::before {
+    content: "";
+    position: absolute;
+    top: calc(var(--ctl-h-sm) / 2 - 1px);
+    left: calc(100% / var(--ob-step-count) / 2);
+    right: calc(100% / var(--ob-step-count) / 2);
+    height: 2px;
+    border-radius: var(--r-full);
+    background-color: var(--line);
+    background-image: linear-gradient(var(--accent), var(--accent));
+    background-repeat: no-repeat;
+    background-size: calc(var(--ob-step-progress) * 100%) 100%;
+    pointer-events: none;
+}
+/* 每次换步都会重建整个头部，transition 不会触发，所以「填上去」用一次性关键帧表达：
+ * 从上一档填到当前档——前进变长、后退变短走同一套。 */
+@media (prefers-reduced-motion: no-preference) {
+    .ob-progress[data-ob-rail]::before { animation: ob-rail-fill var(--dur-3) var(--ease-out); }
+}
+@keyframes ob-rail-fill {
+    from { background-size: calc(var(--ob-step-from, 0) * 100%) 100%; }
+    to { background-size: calc(var(--ob-step-progress) * 100%) 100%; }
+}
 .ob-progress li {
     display: flex;
+    flex-direction: column;
     align-items: center;
     gap: var(--sp-3);
+    min-width: 0;
     font-size: var(--fs-12);
     color: var(--muted);
 }
 .ob-step-icon {
+    position: relative;
     display: grid;
     place-items: center;
     width: var(--ctl-h-sm);
     height: var(--ctl-h-sm);
     border: 1px solid var(--line);
     border-radius: 50%;
+    background: var(--bg);
     font-weight: 600;
+    transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out),
+        color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+.ob-step-label {
+    min-width: 0;
+    text-align: center;
+    white-space: nowrap;
 }
 .ob-progress li[aria-current="step"] { color: var(--text); font-weight: 600; }
 .ob-progress li[aria-current="step"] .ob-step-icon {
     border-color: var(--accent);
     background: var(--accent);
     color: var(--on-accent);
+    /* 光环必须不透明：半透明环会让底下的轨道透出来，看着像轨道穿过节点。 */
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, var(--bg));
 }
 .ob-progress li.done .ob-step-icon {
-    background: var(--accent-weak);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--bg));
+    /* 底色必须不透明：--accent-weak 是半透明色，直接当 background 会让轨道从圆里透出来
+       （深色下尤其明显，蓝线横穿整个圆）。用「--bg 打底 + 半透明色叠一层」得到同样的色值但不透。 */
+    background-color: var(--bg);
+    background-image: linear-gradient(var(--accent-weak), var(--accent-weak));
     color: var(--accent);
-    border-color: transparent;
 }
+/* 圆里 14px 的勾按 1.4 描边换算下来只有 1.2px，太小发虚；这里加重一档。 */
+.ob-step-icon svg { stroke-width: 1.7; }
 
 .ob-skip,
 .ob-btn {
@@ -130,16 +188,71 @@ body:has(#onboarding-view:not(.hidden)) > :not(#app, #app-splash),
 }
 .ob :is(.ob-btn, .ob-skip):disabled { opacity: .6; cursor: default; }
 .ob-bd { padding-block: clamp(24px, 4vh, 40px); }
+/* 双栏页（AI 面板 / 任务提醒 / 模式选择…）内容过高时：标题与步骤轨道不动、底栏不动，
+   只有左列（设置堆）自己出滚动条。链路 .ob → .ob-shell → .ob-bd → .ob-columns 逐级
+   min-height: 0 把「剩余高度」传下来；行高用 minmax(0, 1fr) 钉死，列内容再高也只撑列内滚动。
+   单栏（容器 ≤700px）时退回整页滚动，见底部容器查询。 */
+.ob-bd:has(> .ob-columns) {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+.ob-bd:has(> .ob-columns) > .ob-columns {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+}
+.ob-columns > :first-child {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+/* 预览列跟着行高走：示意图内部全是弹性布局，压扁 / 拉高都不破版；行高不够时剪掉多余部分。 */
+.ob-columns > .ob-preview {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+.ob-columns > .ob-preview > .ob-xd { flex: 1 1 auto; }
+/* 换步 = 整幅推屏：旧正文（.ob-bd-leaving，由 paint() 摘下来按原尺寸钉住）整屏滑出，
+ * 新正文从另一侧滑入，各带一点淡出/淡入。
+ * 为什么不用「原地交叉淡化」：两段内容版式相同，叠在一起会变成两行字互相穿模，
+ * 而先淡出再淡入中间必然有一段发暗（看着还是一次闪）。左右推开时两层始终不重叠，两个毛病都没有。
+ * 推屏期间给 .ob-shell 挂 ob-shell-sliding 用 clip-path 夹住——宽窗口下 shell 比内容区窄，
+ * 不夹的话新正文会先出现在内容列两侧的留白里。 */
+.ob-shell-sliding { clip-path: inset(0); }
 @media (prefers-reduced-motion: no-preference) {
     .ob-bd[data-ob-enter] {
-        --ob-enter-offset: 10px;
-        animation: ob-step-enter var(--dur-2) var(--ease-out);
+        --ob-slide: 100%;
+        animation: ob-step-in var(--dur-3) var(--ease-out) both;
     }
-    .ob-bd[data-ob-enter="back"] { --ob-enter-offset: -10px; }
+    .ob-bd[data-ob-enter="back"] { --ob-slide: -100%; }
+    .ob-bd-leaving[data-ob-leave] {
+        --ob-slide: -100%;
+        animation: ob-step-out var(--dur-3) var(--ease-out) forwards;
+    }
+    .ob-bd-leaving[data-ob-leave="back"] { --ob-slide: 100%; }
 }
-@keyframes ob-step-enter {
-    from { opacity: .35; transform: translateX(var(--ob-enter-offset)); }
-    to { opacity: 1; transform: translateX(0); }
+@keyframes ob-step-in {
+    from { opacity: .7; transform: translateX(var(--ob-slide)); }
+    to { opacity: 1; transform: none; }
+}
+@keyframes ob-step-out {
+    from { opacity: 1; transform: none; }
+    to { opacity: .7; transform: translateX(var(--ob-slide)); }
+}
+/* 滑出层：不参与布局、不吃点击，只负责把旧画面推走。插在正文之后，footer 在树序上仍压着它。 */
+.ob-bd-leaving {
+    position: absolute;
+    left: 0;
+    margin: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+    /* 没有动画就没有 animationend，残影会挡住新正文；直接不显示，由 paint() 的兜底定时器移除。 */
+    .ob-bd-leaving { display: none; }
 }
 .ob-bd h1 {
     margin: 0;
@@ -158,7 +271,6 @@ body:has(#onboarding-view:not(.hidden)) > :not(#app, #app-splash),
     display: grid;
     grid-template-columns: minmax(255px, 0.8fr) minmax(0, 1.5fr);
     gap: var(--sp-7);
-    align-items: start;
 }
 .ob-modes {
     display: grid;
@@ -233,6 +345,23 @@ body:has(#onboarding-view:not(.hidden)) > :not(#app, #app-splash),
 .ob-row-setting + .ob-row-setting { border-top: 1px solid var(--line-subtle); }
 .ob-settings h2 { margin: var(--sp-6) 0 0; font-size: var(--fs-16); font-weight: 600; }
 .ob-setting-stack { min-width: 0; display: grid; gap: var(--sp-4); }
+/* 前往模型配置：向导里唯一的跳转动作，放在设置堆最顶上做成醒目的主色描边块。
+ * 不用 .pri 主色实心——那档语义留给底部「下一步」。 */
+.ob-goto { display: grid; gap: var(--sp-2); }
+.ob .ob-goto-btn {
+    justify-content: center;
+    width: 100%;
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--bg));
+    background: var(--accent-weak);
+    color: var(--accent);
+    font-weight: 600;
+}
+.ob .ob-goto-btn:hover:enabled {
+    background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+    border-color: var(--accent);
+    color: var(--accent);
+}
+.ob-goto-note { margin: 0; color: var(--muted); font-size: var(--fs-12); line-height: 1.5; }
 .ob-setting-copy { flex: 1; min-width: 0; display: grid; gap: var(--sp-2); }
 .ob-setting-detail { color: var(--muted); font-size: var(--fs-12); line-height: 1.5; }
 .ob-feedback { min-height: var(--ctl-h-lg); margin: 0; color: var(--muted); font-size: var(--fs-13); }
@@ -405,6 +534,9 @@ body:has(#onboarding-view:not(.hidden)) > :not(#app, #app-splash),
 
 @container (max-width: 700px) {
     .ob-columns, .ob-summary { grid-template-columns: minmax(0, 1fr); gap: var(--sp-5); }
+    /* 单栏堆叠时没有「左右并排」可让，退回整页滚动 */
+    .ob-bd:has(> .ob-columns) > .ob-columns { grid-template-rows: none; }
+    .ob-columns > :first-child, .ob-columns > .ob-preview { overflow-y: visible; overflow: visible; }
     .ob-bd h1 { font-size: var(--fs-20); }
     .ob-mode { padding: var(--sp-5); }
     .ob-ft {
@@ -412,8 +544,8 @@ body:has(#onboarding-view:not(.hidden)) > :not(#app, #app-splash),
     }
 }
 @container (max-width: 450px) {
-    .ob-progress { column-gap: var(--sp-4); row-gap: var(--sp-2); }
-    .ob-progress li:not([aria-current="step"]) > :last-child { display: none; }
+    /* 只隐藏非当前步骤的文案；列宽必须保持均分无间隙，轨道端点按 100%/n 定位，加了列间隙就会错位。 */
+    .ob-progress li:not([aria-current="step"]) > .ob-step-label { display: none; }
 }
 
 /* ===== 首屏示意图 ===== */

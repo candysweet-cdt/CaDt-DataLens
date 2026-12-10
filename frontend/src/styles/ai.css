@@ -358,6 +358,8 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
 .ai-bottom-stack > * { pointer-events: auto; }
 #ai-panel.hidden { display: none; }
 
+:root[data-voice-input-enabled="false"] #ai-voice-input { display: none; }
+
 /* ===== 动效基元（P3c 收敛：11 个 keyframes → 4 个规范 + 3 个受契约锁定的保留名）=====
    四个规范基元（全部只用 opacity / transform / background-position，不动布局盒）：
      ai-pop-in  入场（淡入 + 上浮 4px）——浮层弹入、空态进场
@@ -654,6 +656,11 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
    #ai-panel 的 overflow:hidden 裁掉（抽屉式）。 */
 #ai-panel.ai-squeezing { container-type: normal; min-width: 0; }
 #ai-panel.ai-squeezing > * { min-width: 280px; }
+/* JS 定位的浮层不参与锁宽：回到底部按钮（width 26px，left 由 positionOverlays 按
+   composer 中心写）与 slash 菜单（left/right 由 JS 写）若被顶到 280px，按钮会被拉成
+   扁椭圆（2026-12-10 实测）。它们是绝对定位浮层，不撑布局，豁免不影响锁宽裁剪语义 */
+#ai-panel.ai-squeezing > #ai-scroll-btn,
+#ai-panel.ai-squeezing > #ai-slash { min-width: 0; }
 
 /* 编辑区侧同一套：挤压时内容锁宽 280 不重排（否则 Markdown 会逐字换行、表格塌成一条），
    由 #main-pane 自己的 overflow:clip 裁掉超出部分。与 SQUEEZE_MIN_WIDTH 同口径。 */
@@ -743,7 +750,9 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     /* 可收缩（min-height:0）：面板被压矮时先于 composer 让位，自身 overflow:hidden 裁内容 */
     flex: 0 1 auto;
     min-height: 0;
-    margin: 0 10px 8px;
+    /* 右边距让出滚动条槽宽，与 .ai-composer / .ai-ctx-banner 同口径（--ai-sbw）：
+       写死 10px 会比槽宽多出 2px，任务条压住消息区滚动条 */
+    margin: 0 var(--ai-sbw, 12px) 8px 10px;
     /* 描边 / 底色来自 .ai-card 基类；圆角回改前 9px */
     border-radius: var(--r-md);
     overflow: hidden;
@@ -1471,6 +1480,43 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 }
 .ai-code-copy:hover { color: var(--text); background: var(--hover); }
 .ai-code-copy:active { color: var(--text); background: var(--border); }
+/* 表格复制钮：包层留白放按钮（不压表头），默认隐藏、悬停整张表或键盘聚焦时显形 */
+.ai-table-wrap {
+    position: relative;
+    padding-top: 20px;
+}
+.ai-table-wrap:first-child { margin-top: 0; }
+.ai-table-wrap:last-child { margin-bottom: 0; }
+.ai-table-copy {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--ctl-h-xs);
+    height: var(--ctl-h-xs);
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-xs);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    -webkit-user-select: none;
+    user-select: none;
+}
+.ai-table-wrap:hover .ai-table-copy,
+.ai-table-wrap:focus-within .ai-table-copy {
+    opacity: 1;
+    pointer-events: auto;
+}
+.ai-table-copy:hover { color: var(--text); background: var(--hover); }
+.ai-table-copy:active { color: var(--text); background: var(--border); }
+@media (hover: none) {
+    .ai-table-copy { opacity: .55; pointer-events: auto; }
+}
 /* 代码区：卡片负责边框与圆角，pre 只负责排版与滚动（复层边框会在圆角处露出双线） */
 .ai-code-body pre {
     margin: 0;
@@ -3201,28 +3247,40 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
 }
 .ai-attach { display: flex; flex-wrap: wrap; gap: 4px; padding: 1px 0; }
 .ai-attach.hidden { display: none; }
-.ai-chip {
+/* 附件条的 chip 全部收在 .ai-attach 作用域下：settings.css 里还有一个**同名** .ai-chip
+   （标题栏入口胶囊：height 21px + 全圆角 + padding 0 7px + label 截断 96px），那份规则在后，
+   裸类名会被它盖掉——症状：引用卡被压成 21px 细条、摘要整行被裁掉、× 挤到正中。
+   带 .ai-attach 前缀提一级优先级即可稳定锁回卡片形态；三个宿主容器
+   （#ai-attach / .ai-edit-attach / .composer-expand-attach）都带这个类。 */
+.ai-attach .ai-chip {
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    height: auto;
     max-width: 100%;
     padding: 2px 6px;
     border: 1px solid var(--border);
     border-radius: var(--r-xs);
     background: var(--panel2);
     color: var(--text);
+    font: inherit;
     font-size: var(--fs-11);
+    cursor: default;
+    white-space: normal;
 }
-.ai-chip-label {
+.ai-attach .ai-chip-label {
     min-width: 0;
+    max-width: none;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-/* 文本类附件 chip 可点开只读预览：给出与引用摘要一致的悬停反馈。 */
-.ai-chip-label.clickable { cursor: pointer; }
-.ai-chip-label.clickable:hover { color: var(--accent); }
-.ai-chip-remove {
+/* 整卡可点（引用卡 / 元素卡 / 路径引用）：hover 边框提亮 + 键盘焦点可见
+   （优先级高于上面的 cursor: default，必须排在它之后） */
+.ai-attach .ai-chip.clickable { cursor: pointer; }
+.ai-attach .ai-chip.clickable:hover { border-color: var(--accent); }
+.ai-attach .ai-chip.clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ai-attach .ai-chip-remove {
     flex: none;
     width: 14px;
     height: 14px;
@@ -3237,8 +3295,8 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     font-size: var(--fs-11);
     cursor: pointer;
 }
-.ai-chip-remove:hover { background: var(--hover); color: var(--text); }
-.ai-chip-image {
+.ai-attach .ai-chip-remove:hover { background: var(--hover); color: var(--text); }
+.ai-attach .ai-chip-image {
     position: relative;
     width: 64px;
     height: 64px;
@@ -3246,14 +3304,14 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     border-radius: var(--r-sm);
     overflow: hidden;
 }
-.ai-chip-img {
+.ai-attach .ai-chip-img {
     width: 100%;
     height: 100%;
     display: block;
     object-fit: cover;
     cursor: zoom-in;
 }
-.ai-chip-image .ai-chip-remove {
+.ai-attach .ai-chip-image .ai-chip-remove {
     position: absolute;
     top: 3px;
     right: 3px;
@@ -3265,39 +3323,75 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     font-size: var(--fs-11);
     line-height: 1;
 }
-.ai-chip-image .ai-chip-remove:hover { background: var(--danger-fill); color: var(--on-danger-fill); }
-/* 对话引用卡片（ai-composer.js renderAttachmentChips）：来源弱化在上，正文摘要独立成行 */
-.ai-chip-quote {
+.ai-attach .ai-chip-image .ai-chip-remove:hover { background: var(--danger-fill); color: var(--on-danger-fill); }
+/* 对话引用卡片：只展示正文摘要（保留换行、两行 clamp）；× 收在右上角
+   （列布局里直接排在摘要下面会跑到正中/左下） */
+.ai-attach .ai-chip-quote {
+    position: relative;
     flex-direction: column;
     align-items: stretch;
     gap: 4px;
     min-width: 180px;
-    padding: 6px 8px;
+    max-width: min(340px, 100%);
+    padding: 6px 22px 6px 8px;
     border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
     background: color-mix(in srgb, var(--accent) 8%, var(--panel2));
 }
-.ai-chip-quote-top { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.ai-chip-quote-icon { flex: none; display: grid; place-items: center; color: var(--accent); }
-.ai-chip-quote-icon svg { width: 12px; height: 12px; display: block; }
-.ai-chip-quote-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--muted);
+/* × 贴右侧垂直居中（卡片是两行高，放右上角会悬在摘要上方像浮标） */
+.ai-attach .ai-chip-quote .ai-chip-remove {
+    position: absolute;
+    top: 50%;
+    right: 6px;
+    transform: translateY(-50%);
 }
-.ai-chip-quote-top .ai-chip-remove { margin-left: auto; }
-.ai-chip-quote-excerpt {
+.ai-attach .ai-chip-quote-excerpt {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+    white-space: pre-line;
     font-size: var(--fs-12);
     line-height: 1.45;
     color: var(--text);
 }
-.ai-chip-quote-excerpt.clickable { cursor: pointer; }
-.ai-chip-quote-excerpt.clickable:hover { color: var(--accent); }
+/* 元素卡片：截图缩略图内嵌左侧，标题行（元素 · li.xxx）+ 副行（文本首行 / 选择器截断） */
+.ai-attach .ai-chip-element {
+    position: relative;
+    gap: 8px;
+    padding: 5px 22px 5px 5px;
+    max-width: min(340px, 100%);
+    border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+    background: color-mix(in srgb, var(--accent) 8%, var(--panel2));
+}
+.ai-attach .ai-chip-element .ai-chip-remove {
+    position: absolute;
+    top: 50%;
+    right: 6px;
+    transform: translateY(-50%);
+}
+.ai-attach .ai-chip-element-thumb {
+    width: 38px;
+    height: 38px;
+    flex: none;
+    object-fit: cover;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--border);
+}
+/* 缩略图可单独点开大图（与图片 chip 同一条灯箱链路） */
+.ai-attach .ai-chip-element-thumb.zoomable { cursor: zoom-in; }
+.ai-attach .ai-chip-element-body { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.ai-attach .ai-chip-element-title {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.ai-attach .ai-chip-element-sub {
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 /* ===== 用户消息原地编辑（正文 + 附件就地增删，不灌回输入框） ===== */
 /* 编辑态放弃气泡的右对齐收缩宽度：编辑区要占满整行，否则窄气泡会把 textarea 挤成一条 */
 .ai-msg.user.editing {
@@ -3411,6 +3505,16 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
 .ai-user-attach-card.clickable:hover { border-color: var(--accent); }
 .ai-user-attach-icon { flex: none; display: grid; place-items: center; }
 .ai-user-attach-icon svg { width: 20px; height: 20px; display: block; }
+/* 元素卡截图缩略图（与输入区元素卡同尺寸口径）；可点开大图时给放大镜光标 */
+.ai-user-attach-thumb {
+    width: 38px;
+    height: 38px;
+    flex: none;
+    object-fit: cover;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--border);
+}
+.ai-user-attach-thumb.zoomable { cursor: zoom-in; }
 .ai-user-attach-meta { min-width: 0; }
 .ai-user-attach-name {
     overflow: hidden;
@@ -4919,6 +5023,56 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
 .ai-pill:disabled {
     cursor: not-allowed;
 }
+
+#ai-voice-input {
+    min-width: 28px;
+    padding-inline: 5px;
+}
+#ai-voice-input svg { vertical-align: middle; }
+#ai-voice-input.voice-recording {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+#ai-voice-input .voice-cancel,
+#ai-voice-input:is(:hover, :focus-visible) .voice-spinner { display: none; }
+#ai-voice-input:is(:hover, :focus-visible) .voice-cancel { display: inline-block; }
+@media (prefers-reduced-motion: no-preference) {
+    #ai-voice-input .voice-spinner { display: inline-block; animation: ai-spin .85s linear infinite; }
+    #ai-voice-input:is(:hover, :focus-visible) .voice-spinner { display: none; }
+}
+
+#ai-voice-waveform {
+    width: 96px;
+    height: 24px;
+    min-width: 32px;
+    flex: 0 1 auto;
+    color: var(--muted);
+    pointer-events: none;
+}
+.offline-voice-status {
+    color: var(--muted);
+    font-size: var(--fs-11);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    flex: 0 0 auto;
+}
+.offline-voice-dialog {
+    box-sizing: border-box;
+    max-width: min(360px, calc(100vw - 24px));
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--panel);
+    color: var(--text);
+    overflow-wrap: anywhere;
+}
+.offline-voice-dialog::backdrop { background: rgb(0 0 0 / .35); }
+.offline-voice-dialog h2 { font-size: var(--fs-14); margin: 0 0 8px; }
+.offline-voice-dialog p { font-size: var(--fs-12); margin: 0 0 16px; line-height: 1.55; }
+.offline-voice-dialog form { display: flex; justify-content: flex-end; gap: 8px; }
+.offline-voice-dialog .ai-voice-setup-actions { display: grid; }
+.ai-voice-setup-actions .dlg-btn { text-align: start; }
+.ai-voice-setup-actions .ai-voice-setup-close { justify-self: end; margin-top: 4px; }
 .ai-model-pill { margin-left: auto; }
 
 /* 单行模型 chip：图标 + 模型名 + 推理等级 + 展开箭头 */
@@ -5821,7 +5975,8 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
 #ai-panel.ai-dock #ai-todos,
 #ai-panel.ai-fullscreen #ai-todos {
     margin-left: max(10px, calc((100% - var(--ai-fullscreen-width, 100%)) / 2));
-    margin-right: max(10px, calc((100% - var(--ai-fullscreen-width, 100%)) / 2));
+    /* 右边距同样让出滚动条槽宽，与 .ai-composer 的覆盖块（5919）同口径 */
+    margin-right: max(var(--ai-sbw, 12px), calc((100% - var(--ai-fullscreen-width, 100%)) / 2));
 }
 #ai-panel.ai-dock .ai-ctx-banner,
 #ai-panel.ai-fullscreen .ai-ctx-banner {

@@ -19,9 +19,12 @@ export type OnboardingDeps = {
     root: HTMLElement;
     getSettings: () => Record<string, unknown>;
     commitSettings: (changes: Record<string, SettingValue>) => void;
+    /** 打开设置 → 模型：向导先让出画面，设置窗关掉后由宿主负责把向导请回来（resume）。 */
+    openModelSettings?: () => void;
     harness: {
-        read: () => Promise<Record<string, boolean>>;
-        write: (changes: Record<string, boolean>) => Promise<void>;
+        // 值域是布尔开关 + 权限档字符串；宿主侧的适配层（ai-panel-host）负责收窄到真实端口。
+        read: () => Promise<Record<string, SettingValue>>;
+        write: (changes: Record<string, SettingValue>) => Promise<void>;
     };
     notificationTargets: NotificationTargets;
     fonts: {ui: Font[]; cjk: Font[]};
@@ -88,17 +91,17 @@ const MODES: Record<Mode, {name: string; icon: string; description: string; sett
 };
 
 const PANEL_LAYOUT: Setting[] = [
-    {key: 'aiFloatMode', label: '显示方式', choices: [['dock', '分栏'], ['fullscreen', '全屏']]},
     {key: 'aiPanelSide', label: 'AI 面板停靠位置', choices: [['left', '左侧'], ['right', '右侧']]},
 ];
-const CHAT_CONFIG: Setting[] = [
-    {key: 'suggestNext', label: '预测下一句', detail: '回复结束后建议下一条消息，按 Tab 采纳。符合条件时会额外请求一次模型。'},
-    {key: 'autoTitle', label: '自动生成会话标题', detail: '根据对话内容命名，方便日后查找。'},
-];
 const PANEL_CHAT: Setting[] = [
-    {key: 'aiShowThinking', label: '显示思考过程'},
-    {key: 'aiSendKey', label: '发送快捷键', choices: [['enter', 'Enter'], ['ctrl-enter', 'Ctrl+Enter']]},
-    ...CHAT_CONFIG,
+    {key: 'suggestNext', label: '预测下一句', detail: '回复结束后建议下一条消息，按 Tab 采纳。符合条件时会额外请求一次模型。'},
+];
+// 权限与审批：默认档与首次启动的产品默认一致（自动审批 + AI 分类器复核）。
+// 档位不提供「完全权限」——首次引导不放这一档，要开去设置 → 权限（那里有二次确认）。
+const PANEL_PERMISSIONS: Setting[] = [
+    {key: 'defaultScope', label: '默认读写权限', detail: '仅对新建会话生效；已有会话保持各自档位。',
+     choices: [['read', '只读访问'], ['edit', '每次询问'], ['auto', '自动审批']]},
+    {key: 'autoClassifier', label: 'AI 分类器复核', detail: '规则无法判定时由大模型判定；与端侧分类器结合时负责二次复核。'},
 ];
 
 const HARNESS_GROUPS: Array<{title: string; fields: Setting[]}> = [
@@ -114,12 +117,8 @@ const HARNESS_GROUPS: Array<{title: string; fields: Setting[]}> = [
     ]},
 ];
 const HARNESS_SETTINGS = HARNESS_GROUPS.flatMap(({fields}) => fields);
-const AI_CONFIG_SETTINGS = [...CHAT_CONFIG, ...HARNESS_SETTINGS];
+const AI_CONFIG_SETTINGS = [...PANEL_CHAT, ...PANEL_PERMISSIONS, ...HARNESS_SETTINGS];
 const AI_CONFIG_KEYS = new Set(AI_CONFIG_SETTINGS.map(({key}) => key));
-
-function panelLayoutFields(values: Values): Setting[] {
-    return PANEL_LAYOUT.filter(({key}) => key !== 'aiPanelSide' || values.aiFloatMode !== 'fullscreen');
-}
 
 function settingRow(setting: Setting, value: unknown): string {
     const {key, label, detail, choices} = setting;
@@ -176,10 +175,14 @@ export function createOnboardingView(deps: OnboardingDeps) {
         {key: 'writingFontSize', label: '写作正文字号', choices: [[14, '14 px'], [16, '16 px'], [18, '18 px']]},
     ];
     let step = 0;
+    // 上一次真正画出来的步骤。换步才让轨道播填充动画，同一档内的重绘（读取 AI 偏好回填等）不重播。
+    let paintedStep = 0;
     let mode: Mode = 'code';
     let draft: Record<string, SettingValue> = {};
     let opened = false;
-    let aiLoad: {values?: Record<string, boolean>; failed?: boolean} | null = null;
+    let aiLoad: {values?: Record<string, SettingValue>; failed?: boolean} | null = null;
+    // 去设置页配置模型时置位：画面让出去，状态原地保留，resume() 回到同一步。
+    let paused = false;
     let saving = false;
     let saveError = false;
 
@@ -190,7 +193,7 @@ export function createOnboardingView(deps: OnboardingDeps) {
     function fieldsFor(id: Step, values: Values): Setting[] {
         switch (id) {
             case 'common': return MODES[mode].settings;
-            case 'panel': return [...panelLayoutFields(values), ...PANEL_CHAT];
+            case 'panel': return [...PANEL_LAYOUT, ...PANEL_CHAT, ...PANEL_PERMISSIONS];
             case 'harness': return HARNESS_SETTINGS;
             case 'appearance': return appearance;
             default: return [];
@@ -258,10 +261,16 @@ export function createOnboardingView(deps: OnboardingDeps) {
             const status = aiLoad?.failed
                 ? '<div class="ob-feedback" role="alert">读取设置失败。<button type="button" class="ob-btn" data-ob-retry>重试</button></div>'
                 : '<p class="ob-feedback" role="status">正在读取 AI 偏好…</p>';
-            const cards = settingsCard(panelLayoutFields(values), values, '布局') + settingsCard(PANEL_CHAT, values, '对话体验');
+            const goto = `<div class="ob-goto">
+                <button type="button" class="ob-btn ob-goto-btn" data-ob-models>${iconSvg('gear', 14)}前往模型配置</button>
+                <p class="ob-goto-note">还没配置模型？去 设置 → 模型 添加账号，配好回来这里继续。</p>
+            </div>`;
+            const cards = settingsCard(PANEL_LAYOUT, values, '布局')
+                + settingsCard(PANEL_CHAT, values, '对话体验')
+                + settingsCard(PANEL_PERMISSIONS, values, '权限与审批');
             const preview = previewPanel('界面预览', '编辑区与会话', modePreview(values));
-            return ['设置 AI 面板', '调整面板位置、会话标题和输入框里的建议。',
-                aiLoad?.values ? `<div class="ob-columns"><div class="ob-setting-stack">${cards}</div>${preview}</div>` : status];
+            return ['设置 AI 面板', '调整面板位置、默认权限和输入框里的建议。',
+                aiLoad?.values ? `<div class="ob-columns"><div class="ob-setting-stack">${goto}${cards}</div>${preview}</div>` : status];
         }
         const preview = id === 'appearance' ? appearancePreview(values) : previewPanel('界面预览', item.name, modePreview(values));
         const content = `<div class="ob-columns">${settingsCard(fieldsFor(id, values), values)}${preview}</div>`;
@@ -269,23 +278,80 @@ export function createOnboardingView(deps: OnboardingDeps) {
         return [`配置${item.name}`, '保留当前值，或按习惯调整以下选项。', content];
     }
 
+    type LeavingBody = {node: HTMLElement; top: number; height: number; width: number};
+
+    /** 换步时把旧正文摘下来。innerHTML 一覆盖旧节点就没了，留着它才能做「滑出」这一半。 */
+    function takeBody(): LeavingBody | null {
+        const body = root.querySelector<HTMLElement>('.ob-bd');
+        const shell = root.querySelector<HTMLElement>('.ob-shell');
+        if (!body || !shell) return null;
+        // 假 root（单测）没有布局能力：量不到尺寸就跳过滑出层，动画本身不在断言范围内。
+        if (typeof body.getBoundingClientRect !== 'function' || typeof body.remove !== 'function') return null;
+        const shellBox = shell.getBoundingClientRect();
+        const box = body.getBoundingClientRect();
+        body.removeAttribute('data-ob-enter'); // 留着的话旧层会把自己的入场动画再播一遍
+        body.remove();
+        return {node: body, top: box.top - shellBox.top, height: box.height, width: box.width};
+    }
+
+    /** 旧正文按原尺寸钉在新正文之后，整屏推走，结束后自行移除。 */
+    function mountLeaving({node, top, height, width}: LeavingBody, direction: 'forward' | 'back'): void {
+        const anchor = root.querySelector<HTMLElement>('.ob-bd');
+        const shell = root.querySelector<HTMLElement>('.ob-shell');
+        if (!anchor) return;
+        node.classList.add('ob-bd-leaving');
+        node.dataset.obLeave = direction;
+        node.style.top = `${top}px`;
+        node.style.width = `${width}px`;
+        node.style.height = `${height}px`;
+        node.setAttribute('aria-hidden', 'true');
+        node.setAttribute('inert', ''); // 推屏中的残影不可聚焦、不可点
+        anchor.insertAdjacentElement('afterend', node); // 插在正文后：footer 在树序上仍压着它
+        shell?.classList.add('ob-shell-sliding'); // 推屏期间夹住内容列，别让新正文露在两侧留白里
+        const drop = () => {
+            node.remove();
+            shell?.classList.remove('ob-shell-sliding');
+        };
+        // 只认自己这一层的动画：正文里的预览面板也可能带 animationend，会冒泡上来提前收掉残影。
+        const onEnd = (event: AnimationEvent): void => {
+            if (event.target !== node) return;
+            node.removeEventListener('animationend', onEnd);
+            drop();
+        };
+        node.addEventListener('animationend', onEnd);
+        // 兜底：动画被关掉（prefers-reduced-motion 或测试环境）时 animationend 不会来。
+        setTimeout(drop, 400);
+    }
+
     function paint({focusId = 'ob-heading', direction}: {focusId?: string; direction?: 'forward' | 'back'} = {}): void {
         const scrollTop = direction ? 0 : (root.querySelector('.ob')?.scrollTop ?? 0);
         const id = currentStep();
         const [title, description, content] = stepContent(id);
-        const progress = steps().map((section, index) => `<li${index === step ? ' aria-current="step"' : ''}${index < step ? ' class="done"' : ''}>
-            <span class="ob-step-icon" aria-hidden="true">${index < step ? iconSvg('check', 12) : index + 1}</span>
-            <span>${STEP_LABELS[section]}</span></li>`).join('');
+        const list = steps();
+        const progress = list.map((section, index) => `<li${index === step ? ' aria-current="step"' : ''}${index < step ? ' class="done"' : ''}>
+            <span class="ob-step-icon" aria-hidden="true">${index < step ? iconSvg('check', 14) : index + 1}</span>
+            <span class="ob-step-label">${STEP_LABELS[section]}</span></li>`).join('');
+        // 只有真正换了步才做推屏动画：读取 AI 偏好回来会带着同一个 direction 重绘一次，
+        // 那次不算换步，否则内容会平白再滑一遍。
+        const changed = direction !== undefined && paintedStep !== step;
+        paintedStep = step;
+        const span = Math.max(1, list.length - 1);
+        const from = direction === 'back' ? Math.min(list.length - 1, step + 1) : Math.max(0, step - 1);
+        const railStyle = `--ob-step-count:${list.length};--ob-step-progress:${(step / span).toFixed(4)}`
+            + (changed ? `;--ob-step-from:${(from / span).toFixed(4)}` : '');
+        const railEnter = changed ? ' data-ob-rail' : '';
         const nextLabel = saving ? '正在保存…' : NEXT_LABELS[id] ?? '下一步';
+        const leaving = changed ? takeBody() : null;
+        const enter = changed ? ` data-ob-enter="${direction}"` : '';
         root.innerHTML = `<div class="ob"><div class="ob-shell">
             <header class="ob-hd">
                 <div class="ob-hd-top">
                     <p id="ob-title">首次设置</p>
                     <button type="button" class="ob-skip" data-ob-skip${saving ? ' disabled' : ''}>跳过引导</button>
                 </div>
-                <ol class="ob-progress" aria-label="引导进度">${progress}</ol>
+                <ol class="ob-progress" aria-label="引导进度" style="${railStyle}"${railEnter}>${progress}</ol>
             </header>
-            <section class="ob-bd" aria-labelledby="ob-heading"${direction ? ` data-ob-enter="${direction}"` : ''}>
+            <section class="ob-bd" aria-labelledby="ob-heading"${enter}>
                 <h1 id="ob-heading" tabindex="-1">${title}</h1>
                 <p class="ob-subtitle">${description}</p>
                 ${content}
@@ -298,6 +364,7 @@ export function createOnboardingView(deps: OnboardingDeps) {
                 </button>
             </footer>
         </div></div>`;
+        if (leaving && direction) mountLeaving(leaving, direction);
         if (focusId !== 'ob-heading') root.querySelector('.ob')!.scrollTop = scrollTop;
         root.querySelector<HTMLElement>(`#${focusId}`)?.focus({preventScroll: true});
     }
@@ -305,6 +372,7 @@ export function createOnboardingView(deps: OnboardingDeps) {
     function close(): void {
         if (!opened) return;
         opened = false;
+        paused = false;
         root.innerHTML = '';
         deps.setVisible(false);
     }
@@ -337,7 +405,7 @@ export function createOnboardingView(deps: OnboardingDeps) {
                 saveError = false;
                 paint();
                 try {
-                    await deps.harness.write(aiChanges as Record<string, boolean>);
+                    await deps.harness.write(aiChanges);
                 } catch (error) {
                     console.warn('[onboarding] 保存 AI 偏好失败', error);
                     if (opened && aiLoad === load) {
@@ -372,6 +440,7 @@ export function createOnboardingView(deps: OnboardingDeps) {
     function open(seed?: string | null): void {
         if (opened) return;
         opened = true;
+        paused = false;
         step = 0;
         mode = seed === 'code' || seed === 'office' || seed === 'lite' ? (seed as Mode) : 'code';
         draft = {};
@@ -382,9 +451,24 @@ export function createOnboardingView(deps: OnboardingDeps) {
         paint();
     }
 
+    /** 暂停向导（去设置页配置模型）：画面让出去，step / 草稿 / 读取状态原地保留。 */
+    function pause(): void {
+        if (!opened || paused) return;
+        paused = true;
+        deps.setVisible(false);
+    }
+
+    /** 设置页关闭后回到暂停时的那一步。 */
+    function resume(): void {
+        if (!opened || !paused) return;
+        paused = false;
+        deps.setVisible(true);
+        paint();
+    }
+
     root.addEventListener('click', (event) => {
         const button = (event.target as Element).closest<HTMLButtonElement>('button');
-        if (!opened || saving || !button || button.disabled) return;
+        if (!opened || paused || saving || !button || button.disabled) return;
         if ('obMode' in button.dataset) {
             mode = button.dataset.obMode as Mode;
             paint({focusId: button.id});
@@ -401,6 +485,8 @@ export function createOnboardingView(deps: OnboardingDeps) {
             paint({direction: 'back', focusId: step === 0 ? `ob-mode-${mode}` : 'ob-heading'});
         } else if ('obSkip' in button.dataset) {
             void finish(false);
+        } else if ('obModels' in button.dataset) {
+            deps.openModelSettings?.();
         } else if ('obRetry' in button.dataset) {
             loadAISettings();
             paint();
@@ -415,5 +501,5 @@ export function createOnboardingView(deps: OnboardingDeps) {
         }
     });
 
-    return {open, close, isOpen: () => opened};
+    return {open, close, pause, resume, isOpen: () => opened && !paused};
 }

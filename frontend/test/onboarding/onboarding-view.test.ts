@@ -16,10 +16,13 @@ function wizard(harness?: Parameters<typeof createOnboardingView>[0]['harness'])
     };
     const settings = {autoSave: false, theme: 'dark', writingFontSize: 16, showBanners: true, aiFloatMode: 'dock', aiPanelSide: 'right'};
     const committed: unknown[] = [];
-    const harnessWrites: Array<Record<string, boolean>> = [];
+    // 与 onboarding-view.ts 的 SettingValue（string | number | boolean）同口径：harness 写入含 defaultScope 字符串档位。
+    const harnessWrites: Array<Record<string, string | number | boolean>> = [];
     let harnessReads = 0;
     const done: unknown[] = [];
     const visibility: string[] = [];
+    let modelSettingsOpened = 0;
+    let viewRef: {pause(): void} | null = null;
     const font = {id: 'auto', name: '跟随设置', family: 'sans-serif'};
     const view = createOnboardingView({
         root: root as unknown as HTMLElement,
@@ -28,7 +31,8 @@ function wizard(harness?: Parameters<typeof createOnboardingView>[0]['harness'])
         harness: {
             read: async () => {
                 harnessReads++;
-                return harness ? harness.read() : {suggestNext: true, notifySystem: true, autoTitle: true, notifyInApp: false};
+                return harness ? harness.read()
+                    : {suggestNext: true, notifySystem: true, notifyInApp: false, autoClassifier: false, defaultScope: 'edit'};
             },
             write: async (changes) => {
                 harnessWrites.push(changes);
@@ -38,6 +42,8 @@ function wizard(harness?: Parameters<typeof createOnboardingView>[0]['harness'])
         notificationTargets: desktopNotifyTargets,
         fonts: {ui: [font], cjk: [font]},
         markDone: (mode) => done.push(mode),
+        // 与 main.ts 同口径：宿主在打开设置前先把向导 pause 掉，关掉设置再 resume。
+        openModelSettings: () => { modelSettingsOpened++; viewRef?.pause(); },
         setVisible: (open) => visibility.push(open ? 'guide-opened' : 'guide-closed'),
         openAIPanel: () => visibility.push('ai-opened'),
     });
@@ -50,8 +56,10 @@ function wizard(harness?: Parameters<typeof createOnboardingView>[0]['harness'])
         };
         handleClick({target: {closest: () => button}} as unknown as Event);
     }
+    viewRef = view;
     view.open();
-    return {root, view, click, committed, done, visibility, harnessWrites, harnessReads: () => harnessReads};
+    return {root, view, click, committed, done, visibility, harnessWrites, modelSettingsOpened: () => modelSettingsOpened,
+        harnessReads: () => harnessReads};
 }
 
 test('首次设置默认选中编程模式，可继续配置或改选其他模式', () => {
@@ -73,42 +81,71 @@ test('首次设置默认选中编程模式，可继续配置或改选其他模�
     assert.equal((root.innerHTML.match(/<li[ >]/g) ?? []).length, 4);
 });
 
-test('AI 面板页预览预测与标题，完成时和任务提醒一并保存', async () => {
+test('AI 面板页只管停靠位置、预测下一句与权限审批，完成时一并保存', async () => {
     const {root, click, done, visibility, committed, harnessWrites} = wizard();
     click({obNext: ''});
     assert.match(root.innerHTML, /解释 load 函数/);
     click({obNext: ''});
     assert.match(root.innerHTML, /正在读取 AI 偏好/);
     await flush();
-    assert.match(root.innerHTML, /data-ob-enter="forward"/);
+    // 同一档的重绘（等 AI 偏好回来）不再播过渡：paint() 用 paintedStep 判定，否则内容会平白再滑一遍。
+    assert.doesNotMatch(root.innerHTML, /data-ob-enter/);
+    // 显示方式 / 发送快捷键 / 显示思考过程 / 自动标题都不在向导里（去设置页调）
+    assert.doesNotMatch(root.innerHTML, /id="ob-(aiFloatMode|aiSendKey|aiShowThinking|autoTitle)"/);
     assert.match(root.innerHTML, /class="ob-main"[\s\S]+class="ob-ai"/);
     assert.match(root.innerHTML, /id="ob-suggestNext"[^>]+aria-pressed="true"/);
+    assert.match(root.innerHTML, /data-ob-models/);
+    assert.match(root.innerHTML, /前往模型配置/);
     assert.match(root.innerHTML, /<span class="ob-input-prediction">为 load 补充测试<\/span><kbd>Tab<\/kbd>/);
     assert.doesNotMatch(root.innerHTML, /id="ob-notifySystem"/);
     click({obChoice: '0'}, {key: 'aiPanelSide'});
     assert.match(root.innerHTML, /class="ob-ai left"[\s\S]+class="ob-main"/);
     click({}, {key: 'suggestNext', pressed: true});
-    click({}, {key: 'autoTitle', pressed: true});
-    assert.doesNotMatch(root.innerHTML, /ob-input-prediction|CSV 读取与空文件处理/);
-    assert.match(root.innerHTML, /新会话/);
+    click({obChoice: '2'}, {key: 'defaultScope'});
+    click({}, {key: 'autoClassifier'});
+    assert.match(root.innerHTML, /id="ob-defaultScope-2"[^>]+aria-pressed="true"/);
+    assert.doesNotMatch(root.innerHTML, /ob-input-prediction/);
     click({obNext: ''});
     assert.match(root.innerHTML, /Agent Harness · 任务提醒/);
-    assert.doesNotMatch(root.innerHTML, /id="ob-(suggestNext|autoTitle)"/);
+    assert.doesNotMatch(root.innerHTML, /id="ob-(suggestNext|defaultScope)"/);
     click({}, {key: 'notifySystem', pressed: true});
     click({obNext: ''});
     click({obNext: ''});
     assert.match(root.innerHTML, /<dt>AI 面板停靠位置<\/dt><dd>左侧<\/dd>/);
-    assert.match(root.innerHTML, /<dt>自动生成会话标题<\/dt><dd>关闭<\/dd>/);
+    assert.match(root.innerHTML, /<dt>默认读写权限<\/dt><dd>自动审批<\/dd>/);
+    assert.match(root.innerHTML, /<dt>AI 分类器复核<\/dt><dd>开启<\/dd>/);
     assert.match(root.innerHTML, /<dt>Windows 系统通知<\/dt><dd>关闭<\/dd>/);
+    assert.doesNotMatch(root.innerHTML, /自动生成会话标题/);
     assert.deepEqual(visibility, ['guide-opened']);
     assert.deepEqual(harnessWrites, []);
     click({obNext: ''});
     assert.match(root.innerHTML, /正在保存/);
     await flush();
-    assert.deepEqual(harnessWrites, [{suggestNext: false, autoTitle: false, notifySystem: false}]);
+    assert.deepEqual(harnessWrites, [
+        {suggestNext: false, notifySystem: false, defaultScope: 'auto', autoClassifier: true},
+    ]);
     assert.deepEqual(committed, [{aiPanelSide: 'left'}]);
     assert.deepEqual(done, ['code']);
     assert.deepEqual(visibility, ['guide-opened', 'guide-closed', 'ai-opened']);
+});
+
+test('前往模型配置暂停向导交给宿主，resume 回到暂停时的那一步', async () => {
+    const {root, view, click, modelSettingsOpened, visibility} = wizard();
+    click({obNext: ''});
+    click({obNext: ''});
+    await flush();
+    click({obModels: ''});
+    assert.equal(modelSettingsOpened(), 1);
+    assert.deepEqual(visibility, ['guide-opened', 'guide-closed']);
+    // 暂停期间向导不吃点击：连「下一步」都不响应
+    click({obNext: ''});
+    assert.equal(modelSettingsOpened(), 1);
+    assert.doesNotMatch(root.innerHTML, /Agent Harness · 任务提醒/);
+    // resume 由宿主在设置窗关闭后调用；这里直接调，验证回到同一步且画面回来
+    view.resume();
+    assert.deepEqual(visibility, ['guide-opened', 'guide-closed', 'guide-opened']);
+    assert.match(root.innerHTML, /设置 AI 面板/);
+    assert.match(root.innerHTML, /id="ob-defaultScope-0"/);
 });
 
 test('通知预览随通道和事件开关变化，任务完成只预览系统弹窗', async () => {
@@ -133,7 +170,7 @@ test('通知预览随通道和事件开关变化，任务完成只预览系统�
     assert.match(scene('notifyInApp'), /ob-notice-card/);
 });
 
-test('办公模式仅在分栏时显示和保存停靠位置，返回分栏可继续编辑原草稿', async () => {
+test('办公模式同样只保留停靠位置，草稿跨页保留并在完成时提交', async () => {
     const {root, click, committed, done, harnessWrites} = wizard();
     click({obMode: 'office'});
     click({obNext: ''});
@@ -145,19 +182,18 @@ test('办公模式仅在分栏时显示和保存停靠位置，返回分栏可�
     click({obChoice: '1'}, {key: 'aiPanelSide'});
     assert.match(root.innerHTML, /class="ob-main"[\s\S]+class="ob-ai"/);
     click({obChoice: '0'}, {key: 'aiPanelSide'});
-    click({obChoice: '1'}, {key: 'aiFloatMode'});
-    assert.doesNotMatch(root.innerHTML, /data-ob-setting="aiPanelSide"|class="ob-ai"/);
-    click({obChoice: '0'}, {key: 'aiFloatMode'});
-    assert.match(root.innerHTML, /id="ob-aiPanelSide-0"[^>]+aria-pressed="true"/);
-    click({obChoice: '1'}, {key: 'aiFloatMode'});
+    click({}, {key: 'autoClassifier'});
     click({obNext: ''});
     await flush();
     click({obNext: ''});
     click({obNext: ''});
-    assert.doesNotMatch(root.innerHTML, /停靠位置/);
+    assert.match(root.innerHTML, /<dt>AI 面板停靠位置<\/dt><dd>左侧<\/dd>/);
+    assert.match(root.innerHTML, /<dt>AI 分类器复核<\/dt><dd>开启<\/dd>/);
     click({obNext: ''});
-    assert.deepEqual(committed, [{aiFloatMode: 'fullscreen'}]);
-    assert.deepEqual(harnessWrites, []);
+    // AI 草稿走 harness.write（异步），提交与完成标记在其后
+    await flush();
+    assert.deepEqual(committed, [{aiPanelSide: 'left'}]);
+    assert.deepEqual(harnessWrites, [{autoClassifier: true}]);
     assert.deepEqual(done, ['office']);
 });
 
@@ -269,4 +305,24 @@ test('启动时恢复文档不会盖住向导，结束后露出恢复的内容',
     content.setOnboarding(true);
     assert.equal(content.setOnboarding(false), 'reading');
     assert.equal(content.set('restore'), 'tabs');
+});
+
+test('步骤轨道按当前模式注入列数与进度，换步才播填充动画', () => {
+    const {root, click} = wizard();
+    // 轨道的几何全靠这三个自定义属性（见 styles/onboarding.css 的 .ob-progress）：
+    // 列数决定节点均分，progress 决定主色填到哪，from 只在换步时给、供填充动画当起点。
+    const rail = () => root.innerHTML.match(/<ol class="ob-progress"[^>]*>/)?.[0] ?? '';
+    assert.match(rail(), /--ob-step-count:6;--ob-step-progress:0\.0000"/);
+    assert.doesNotMatch(rail(), /data-ob-rail/, '首帧不播填充动画');
+    click({obNext: ''});
+    assert.match(rail(), /--ob-step-progress:0\.2000/);
+    assert.match(rail(), /--ob-step-from:0\.0000/);
+    assert.match(rail(), / data-ob-rail/);
+    assert.match(root.innerHTML, /<li class="done">/);
+    click({obBack: ''});
+    assert.match(rail(), /--ob-step-progress:0\.0000/);
+    assert.match(rail(), /--ob-step-from:0\.2000/);
+    click({obMode: 'lite'});
+    assert.match(rail(), /--ob-step-count:4/);
+    assert.doesNotMatch(rail(), /data-ob-rail/, '同一档内重绘不重播');
 });
