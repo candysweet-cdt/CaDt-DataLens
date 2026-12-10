@@ -365,3 +365,36 @@ func TestOutboundCarriesFromSession(t *testing.T) {
 		t.Fatalf("空 fromSession 应允许: %v", err)
 	}
 }
+
+func TestOutboundDeduplicatesDSHAutoReply(t *testing.T) {
+	s, stop := newTestService(t, nil)
+	defer stop()
+	request := "msg-dsh-request-auto-0123456789abcdef0123456789abcdef"
+	dir := filepath.Join(s.inboxDir(), "dsh-desktop")
+	for _, content := range []string{"first", "duplicate"} {
+		if err := s.Outbound("dsh-desktop", content, request, "s-a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, err := os.ReadDir(dir)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("expected one reply, got %v, %v", items, err)
+	}
+	path := filepath.Join(dir, items[0].Name())
+	var m Message
+	if err := readJSON(path, &m); err != nil || m.Content != "first" || m.ReplyTo != request {
+		t.Fatalf("reply changed: %+v, %v", m, err)
+	}
+	if err := s.writeAck(m.ID, "ok"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Outbound("dsh-desktop", "after receipt", request, "s-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("acknowledged reply was queued again: %v", err)
+	}
+}

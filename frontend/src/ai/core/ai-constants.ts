@@ -354,6 +354,14 @@ export const AI_TITLE_SYSTEM_PROMPT = [
     '- If the messages give little to name, still return a short best-effort title such as "Greeting"; do not explain.',
 ].join('\n');
 
+export const BRIDGE_SEND_COMMAND = '/bridge-send';
+export const BRIDGE_REPLY_COMMAND = '/bridge-reply';
+
+export function isBridgeSendCommand(text: string): boolean {
+    const command = text.trim().split(/\s+/, 1)[0];
+    return command === BRIDGE_SEND_COMMAND || command === BRIDGE_REPLY_COMMAND;
+}
+
 export const AI_COMMANDS = [
     {name: '/context', desc: '查看上下文用量估算'},
     {name: '/compact', desc: '压缩上下文：摘要 + 保留最近 6 条；可带重点指令，如 /compact 保住补丁库方案'},
@@ -363,6 +371,8 @@ export const AI_COMMANDS = [
     {name: '/export', desc: '导出会话为 Markdown'},
     {name: '/memory', desc: '打开记忆管理'},
     {name: '/schedule', desc: '打开定时任务管理'},
+    {name: BRIDGE_SEND_COMMAND, desc: '发给外部适配器，格式为 /bridge-send 参与者 消息'},
+    {name: BRIDGE_REPLY_COMMAND, desc: '回复外部来信，格式为 /bridge-reply 参与者 消息ID 回复正文'},
     {name: '/skill', desc: '打开技能管理'},
     {name: '/persona', desc: '打开个性化设置（称呼 / 名字 / 回复风格 / 人设 / 长期指令）'},
     {name: '/plan', desc: '进入计划模式（/plan off 关闭，/plan 指令 直接开始规划）'},

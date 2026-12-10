@@ -3,7 +3,7 @@
 // attachments 为本域私有 let（经 getAttachments/setAttachments 供面板与消息队列访问）；
 // 排队 item 的 id 由队列模型生成（ai-message-queue.js）；attachSeq 留在面板（executeTool /clear 会重置），
 // 经 nextAttachSeq() 取号。
-import {aiTextOf, aiImageSrc, AI_IMAGE_MAX_BASE64, AI_IMAGE_MAX_INPUT_BYTES,
+import {aiTextOf, aiImageSrc, AI_IMAGE_MAX_BASE64, AI_IMAGE_MAX_INPUT_BYTES, isBridgeSendCommand,
     AI_VIDEO_LIMIT, AI_VIDEO_MAX_INPUT_BYTES, AI_VIDEO_MAX_BASE64, AI_VIDEO_MIMES, aiVideoFromSrc, bufferToBase64, isReadableVideoPath} from '../core/ai-constants.ts';
 import {prepareImagePayload, isReadableImagePath} from '../tools/ai-image-encode.ts';
 import {attachmentPathHint} from '../tools/ai-file-tools.ts';
@@ -1487,6 +1487,13 @@ export function createAIComposer(ctx: AIComposerDeps) {
         // 按住 Enter 产生的键盘重复（repeat）不是新的发送意图：只认第一次按下。
         // 输入法确认候选词的双事件里也可能夹一个 repeat，一并在这里挡掉。
         if (e.repeat) return;
+        const ctrlEnter = settings.aiSendKey === 'ctrl-enter';
+        const shouldSend = ctrlEnter ? (e.ctrlKey || e.metaKey) : (!e.shiftKey && !e.altKey);
+        if (shouldSend && isBridgeSendCommand(el.input?.value || '')) {
+            e.preventDefault();
+            submitFromComposer();
+            return;
+        }
         // 生成中三手势（方案 §4.1）：Enter 排队 / Ctrl+Enter 插话（不打断）/
         // Ctrl+Shift+Enter 抢占（停掉重来）；Shift+Enter 与 Alt+Enter 保持换行（现状）。
         // 停止后暂停态**不再**绕过三手势：暂停只关队列的自动冲刷，生成中直发必被内核拒绝。
@@ -1505,8 +1512,6 @@ export function createAIComposer(ctx: AIComposerDeps) {
             }
             return;
         }
-        const ctrlEnter = settings.aiSendKey === 'ctrl-enter';
-        const shouldSend = ctrlEnter ? (e.ctrlKey || e.metaKey) : (!e.shiftKey && !e.altKey);
         if (!shouldSend) return;
         e.preventDefault();
         submitFromComposer();

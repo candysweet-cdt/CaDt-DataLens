@@ -158,6 +158,10 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
                 }
                 return {id, name: call.name, arguments: check.text};
             });
+        if (current.bridgeAnswer && (calls.length || payload.finishReason === 'tool')) {
+            deps.turn.finishError('桥接自动回信仅接受文本回复', current);
+            return;
+        }
         if (payload.finishReason === 'tool' && calls.length) {
             current.assistant.status = 'done';
             current.assistant.toolCalls = calls;
@@ -207,7 +211,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         // no-tool final response 但还有 pending steer：本轮不结束——新建 assistant 占位，
         // 下一次 startRound 在请求前 drain（方案 §5.4）。绝不能复用已完成的 assistant
         // 继续写，否则新一轮正文会追加进上一条消息。空回复先走上面的自动重试（它也会 drain）。
-        if (!current.stopped && payload.finishReason === 'stop' && !calls.length && deps.queue.hasSteer(current.sessionId)) {
+        if (!current.bridgeAnswer && !current.stopped && payload.finishReason === 'stop' && !calls.length && deps.queue.hasSteer(current.sessionId)) {
             const session = deps.sessions.byId(current.sessionId);
             if (session) {
                 commitThinkTime(current);
@@ -236,7 +240,15 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
             if (onScreen) deps.ui.showNote(truncatedNotice(truncKind) + '——点回复末尾的「继续」可接着写。');
         }
         current.assistant.status = 'done';
+        const bridgeAnswer = current.bridgeAnswer;
+        current.bridgeAnswer = undefined;
         deps.turn.finish(current);
+        const answer = String(current.assistant.content || '').trim();
+        if (bridgeAnswer && current.naturalEnd && !current.stopped && payload.finishReason === 'stop' && !truncKind && answer) {
+            void Promise.resolve().then(() => bridgeAnswer.send(answer)).catch(error => {
+                deps.ui.noteForSession(current.sessionId, '桥接自动回信发送失败：' + String(error?.message || error), true);
+            });
+        }
     }
 
     function onError(current: any, payload: any) {

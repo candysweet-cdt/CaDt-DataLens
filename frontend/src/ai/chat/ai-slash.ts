@@ -1,7 +1,7 @@
 // ai-slash.ts：斜杠命令（/context /compact /clear /help /model /export /memory /schedule /skill /plan /init /patch /diff /worktree）
 // 与技能补全：指令固定在前、技能在后分区显示；/技能名 立即发送（只发 skill），/技能名 参数 连原文一起发（生成中由 sendComposerMessage 排队）。
 // slashState 由面板与输入区共享（引用稳定、仅属性级读写），经 ctx 注入。
-import {AI_COMMANDS, aiClamp} from '../core/ai-constants.ts';
+import {AI_COMMANDS, BRIDGE_REPLY_COMMAND, BRIDGE_SEND_COMMAND, aiClamp} from '../core/ai-constants.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {skillSourceLabel} from '../skills/ai-skill-scan.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
@@ -140,6 +140,7 @@ export type AISlashDeps = {
     runInitAgentsMd: () => Promise<unknown>;
     /** 直接发一条消息（技能直发）。 */
     sendComposerMessage: (text: string) => unknown;
+    sendBridgeMessage: (participant: string, content: string, replyTo: string) => Promise<void>;
     /** `/memory`：记忆弹层。 */
     showMemoryDialog: () => Promise<unknown>;
     /** `/model`：模型选择器。 */
@@ -357,6 +358,33 @@ export function createAISlash(ctx: AISlashDeps) {
         showNote(args ? ('已附加技能：' + skill.name) : ('已发送技能：' + skill.name));
     }
 
+    let bridgeSendInFlight = false;
+
+    async function sendBridgeDraft(typed: string, args: string, reply: boolean): Promise<void> {
+        if (bridgeSendInFlight) return;
+        const pattern = reply ? /^(?<participant>[A-Za-z0-9_-]{1,128})\s+(?<replyTo>[A-Za-z0-9_-]{1,128})\s+(?<content>[\s\S]+)$/
+            : /^(?<participant>[A-Za-z0-9_-]{1,128})\s+(?<content>[\s\S]+)$/;
+        const {participant, content, replyTo = ''} = pattern.exec(args)?.groups ?? {};
+        if (!participant || participant.toLowerCase() === 'cadt' || !content) {
+            showNote(reply ? '用法：/bridge-reply 参与者 消息ID 回复正文' : '用法：/bridge-send 参与者 消息', true);
+            return;
+        }
+        bridgeSendInFlight = true;
+        try {
+            await ctx.sendBridgeMessage(participant, content, replyTo);
+            if (el.input?.value.trim() === typed) {
+                el.input.value = '';
+                resizeInput();
+                ctx.ui.updateSendState();
+            }
+            showNote('已写入外部信箱，等待 ' + participant + ' 接收。');
+        } catch (error) {
+            showNote('外部消息发送失败：' + String((error as Error)?.message || error), true);
+        } finally {
+            bridgeSendInFlight = false;
+        }
+    }
+
     async function runSlashCommand(entry: Dict | null | undefined): Promise<void> {
         if (!entry) return;
         if (entry.type === 'skill') {
@@ -367,6 +395,10 @@ export function createAISlash(ctx: AISlashDeps) {
         const typed = el.input ? String(el.input.value || '').trim() : '';
         const argText = typed.startsWith(command.name) ? typed.slice(command.name.length).trim() : '';
         hideSlash();
+        if (command.name === BRIDGE_SEND_COMMAND || command.name === BRIDGE_REPLY_COMMAND) {
+            await sendBridgeDraft(typed, argText, command.name === BRIDGE_REPLY_COMMAND);
+            return;
+        }
         if (el.input) {
             el.input.value = '';
             resizeInput();
@@ -464,7 +496,7 @@ export function createAISlash(ctx: AISlashDeps) {
         const name = String(text || '').trim().split(/\s+/)[0];
         const command = AI_COMMANDS.find((cmd: Dict) => cmd.name === name);
         if (command) {
-            runSlashCommand(command);
+            await runSlashCommand(command);
             return;
         }
         // 非固定指令：尝试按技能名调用（/技能名 参数）。缓存没命中先强扫一次再判未知——

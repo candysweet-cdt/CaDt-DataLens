@@ -351,7 +351,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
         if (inboxWaiters && typeof inboxWaiters.notify === 'function') inboxWaiters.notify(sessionId, 'notice', detail);
     }
 
-    function takeBatch(record: any, limit: any, maxChars?: any) {
+    function takeBatch(record: any, limit: any, maxChars?: any, allowBridgeAnswer = false) {
         sortPending(record);
         const budget = Number.isFinite(maxChars) ? maxChars : AI_CHAT_INPUT_LIMIT;
         const maxItems = limit || NOTICE_FOLD_MAX;
@@ -362,6 +362,12 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
         for (const item of record.pending) {
             if (full) {
                 remaining.push(item);
+                continue;
+            }
+            if (item.bridgeAnswer) {
+                if (allowBridgeAnswer && !batch.length) batch.push(item);
+                else remaining.push(item);
+                if (allowBridgeAnswer) full = true;
                 continue;
             }
             const parts = ensureParts(item);
@@ -430,6 +436,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
         const record = deliveries.get(session.id);
         if (!record || !record.pending.length) return 0;
         const batch = takeBatch(record, limit);
+        if (!batch.length) return 0;
         if (record.pending.length) armRetry(session.id);
         else clearRetry(session.id);
         notifyChanged();
@@ -609,7 +616,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
             return {ok: true, accepted: true, state: 'deferred', reason: 'editing', blockReason: 'editing', woke: false};
         }
 
-        const batch = takeBatch(record, NOTICE_FOLD_MAX);
+        const batch = takeBatch(record, NOTICE_FOLD_MAX, undefined, true);
         const token = ++record.token;
         record.inFlight = {batch, token, startedAt: Date.now()};
         record.parkedReason = '';
@@ -621,6 +628,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
         try {
             run = startSessionTurn(session, noticeText(batch), {
                 app: noticeApp(batch),
+                ...(batch[0].bridgeAnswer ? {bridgeAnswer: batch[0].bridgeAnswer} : {}),
                 allowPendingEdit: false,
                 truncateAt: null,
                 preserveScroll: true,
@@ -662,9 +670,14 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
         // 事件身份只透传不改写：只有 builder 明确给了 sourceId 的通知（作业 / 终端退出）才带。
         // messageId 是投递回执身份（合并路径下会被换成 target / merged 的 id），不可互相替代。
         if (notice.sourceId) item.sourceId = String(notice.sourceId);
+        if (notice.bridgeAnswer) item.bridgeAnswer = notice.bridgeAnswer;
         if (!item.content.trim()) return {ok: false, accepted: false, state: 'rejected', reason: 'empty', woke: false};
 
         const record = getRecord(session.id);
+        // 独立模型轮不能合并，留一格给必须可合并的内部通知。
+        if (item.bridgeAnswer && record.pending.length >= NOTICE_DEPTH_MAX - 1) {
+            return {ok: false, accepted: false, state: 'rejected', reason: 'full', woke: false};
+        }
         if (record.pending.length >= NOTICE_DEPTH_MAX) {
             // 会话投递满箱可拒收；子代理结算/提问只合并不丢弃。
             if (item.kind === 'session' || item.kind === 'session-user') {
@@ -687,7 +700,7 @@ export function createAIAgentNotices(ctx: AIAgentNoticesDeps) {
                 messageId = target.messageId;
             } else {
                 // 满箱且没有同类项：把末项与新通知合成显式合并项，深度不增长，身份可追踪。
-                const index = record.pending.length - 1;
+                const index = record.pending.findLastIndex((pending: any) => !pending.bridgeAnswer);
                 const last = record.pending[index];
                 if (last) {
                     const parts = ensureParts(last).slice().concat({

@@ -37,7 +37,7 @@ const BASELINES = {
     'agent/ai-agent-view.ts': {keys: 10, render: 0, sibling: 0},
     // 2026-12-09：跨 harness 消息信箱的入站消费端。7 键全是「外部能给它什么」：
     // 开关镜像 / 归属 id 列表 / 取消息 / 回执 / 注入管道 / 会话查询 / 日志。
-    'agent/ai-bridge-mailbox.ts': {keys: 7, render: 0, sibling: 0},
+    'agent/ai-bridge-mailbox.ts': {keys: 8, render: 0, sibling: 0},
     // 2026-12-09：审批观测面（审计环 + 等待提醒）。renderPermissionSettings 与 setSessionUnread
     // 两个渲染类回调如实登记；其余是留痕 / 通知 / 前台判定 / 时钟 / 定时器。
     'session/ai-approval-observe.ts': {keys: 11, render: 2, sibling: 0},
@@ -74,7 +74,7 @@ const BASELINES = {
     // 23 → 23（compact-queue 收尾）：删掉 `streamOf`——「生成中直接拒绝」分支改成排队后它已无调用点，
     // 留着就是一个会让后来者误以为「这里还看流」的死端口。
     'session/ai-session-insight.ts': {keys: 23, render: 0, sibling: 0},
-    'chat/ai-slash.ts': {keys: 22, render: 0, sibling: 0},
+    'chat/ai-slash.ts': {keys: 23, render: 0, sibling: 0},
     'gen/ai-gen-jobs.ts': {keys: 4, render: 0, sibling: 0},
     'chat/ai-changes-ui.ts': {keys: 11, render: 0, sibling: 0},
     // 账号分组轮换宿主（docs/unfinished-plans/ai-api-key-rotation.md）：9 键全是 A/B 类窄口，
@@ -120,7 +120,8 @@ const BASELINES = {
     'session/ai-session-registry.ts': {keys: 3, render: 0, sibling: 0},
     'tools/ai-tool-defs.ts': {keys: 14, render: 0, sibling: 0},
     'chat/ai-reminders.ts': {keys: 8, render: 0, sibling: 0},
-    'tools/ai-mcp-settings.ts': {keys: 8, render: 0, sibling: 0},
+    // P2-P4 外部工具来源统一（2026-12-10）：+ openExternalUrl（OAuth 授权用系统浏览器打开，A 类读口）
+    'tools/ai-mcp-settings.ts': {keys: 9, render: 0, sibling: 0},
     'security/ai-local-classifier.ts': {keys: 6, render: 0, sibling: 0},
     // 自动审批分类器的状态簇（job/queue/cache/inflight 自持）：8 必需 + 2 可选
     'security/ai-auto-classifier.ts': {keys: 10, render: 0, sibling: 0},
@@ -218,7 +219,8 @@ const BASELINES = {
     'chat/ai-transcript-view.ts': {keys: 41, render: 13, sibling: 0},
     // B2 轮次增量执行器：8 键。renderTurn 是整轮绘制出口（唯一的渲染回调），
     // 其余是活水签名（stream/settings/sidecar/归档流）与增量登记所需的只读探针。
-    'chat/ai-transcript-incremental.ts': {keys: 8, render: 1, sibling: 0},
+    // +1（并行功能线 createChain，2026-12-10）：转录增量链路的链式回调口
+    'chat/ai-transcript-incremental.ts': {keys: 9, render: 1, sibling: 0},
     // 消息区事件绑定：12 键（点击 / 芯片 / 右键 / 滚动判定 / 两个观察者共用的手势与爆发表）
     // 渲染回调 2：updateScrollButton（滚动的直接结果）+ setScrollLastTop（写回宿主的
     // 「上次滚动位置」；它不是渲染回调，只是名字撞上棘轮口径）
@@ -382,7 +384,8 @@ const BASELINES = {
     // logPermission、approval 组的 requestCommandApproval / approvedReadRoots /
     // registerPendingApproval、整个 mcp 组；新增 functions 组（成品整体传入，1 个顶层键）。
     // 实现侧的键数记在新工厂名下，见下方 tools-functions-factory 条目。
-    'compose/tools-factory.ts': {keys: 49, render: 0, sibling: 0},
+    // P2-P4：+ openExternalUrl 透传给 ai-mcp-settings（OAuth 授权开浏览器）
+    'compose/tools-factory.ts': {keys: 50, render: 0, sibling: 0},
     // B8 handleEvent 薄化：8 个流式事件的处理体从 switch 迁到这里。7 个顶层端口
     // （平铺是 28 项宿主能力：sessions 5 / persistSessions 1 / ui 5 / notes 4 / turn 11 /
     // queue 1 / el 1），渲染回调 0（ui 端口方法名不进棘轮口径），兄弟域 0。

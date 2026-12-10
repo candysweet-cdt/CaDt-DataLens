@@ -18,7 +18,7 @@
 //      别域能力由主文件经端口传入。
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 import {loopGuardStatsText, loopGuardRecord} from '../panel/pure-metrics.ts';
-import {aiTextOf} from '../core/ai-constants.ts';
+import {aiTextOf, isBridgeSendCommand} from '../core/ai-constants.ts';
 import {normalizeAppMessage} from '../security/ai-app-message.ts';
 import {quoteMarkupFromAttachments, groupAttachmentsForTurn} from '../chat/ai-quote.ts';
 import type {TakeoverSpec} from '../core/ai-system-takeover.ts';
@@ -629,8 +629,9 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         // 超限时任何发送（含排队/插话/抢占手势）都会被预检拒绝，按钮直接禁用并说明原因
         const ctxOverLimit = ctxGate.blocked;
         syncArchivedBanner(archived);
-        el.send.disabled = !hasProfile || !gate.ok || imageBlocked || videoBlocked || ctxOverLimit ||
-            (!hasText && !hasImages && !hasVideos && !hasTextAttachments);
+        const bridgeCommand = isBridgeSendCommand(el.input?.value || '');
+        el.send.disabled = !gate.ok || (!bridgeCommand && (!hasProfile || imageBlocked || videoBlocked || ctxOverLimit ||
+            (!hasText && !hasImages && !hasVideos && !hasTextAttachments)));
         syncSendStopButtons(busy);
         if (!busy && el.hint) {
             // 归档态由上面的横幅统一说明（含取消归档出口），这里不再重复那行小灰字
@@ -924,6 +925,8 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
                 truncateAt,
                 allowPendingEdit: true,
                 app: extra && extra.app,
+                // 跨会话来源（ai_new_session 从别的会话发来的消息）：只做标记，不改发送语义
+                crossSession: extra && extra.crossSession,
                 // 排队消息轮末冲刷等代发路径：用户可能正上翻阅读，不抢滚动位置（贴底态照常跟随）
                 preserveScroll: !!(extra && extra.preserveScroll),
                 // 附件分组与排队冲刷 / 原地编辑共用 ai-quote.js 的 groupAttachmentsForTurn

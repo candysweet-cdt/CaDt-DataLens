@@ -2,7 +2,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {createAIBridgeMailbox} from '../../../src/ai/agent/ai-bridge-mailbox.ts';
+import {createAIBridgeMailbox, sendBridgeMessageFromSession} from '../../../src/ai/agent/ai-bridge-mailbox.ts';
+
+test('出站保持当前会话 ID，读盘中或归档会话不会写信箱', async () => {
+    const sent: string[][] = [];
+    const backend = {BridgeOutbound: async (...args: string[]) => { sent.push(args); }};
+    const request = {backend, session: {id: 's-a'}, pending: false, participant: 'dsh-desktop', content: '你好'};
+    await sendBridgeMessageFromSession(request);
+    await sendBridgeMessageFromSession({...request, replyTo: 'msg-orig'});
+    const archived = {id: 's-a', archivedAt: 1};
+    await assert.rejects(sendBridgeMessageFromSession({...request, session: archived}), /请先打开/);
+    await assert.rejects(sendBridgeMessageFromSession({...request, pending: true}), /请先打开/);
+    assert.deepEqual(sent, [['dsh-desktop', '你好', '', 's-a'], ['dsh-desktop', '你好', 'msg-orig', 's-a']]);
+});
+
+test('DSH 来信提示回复命令，已经是回复的消息不会再提示', async () => {
+    const {mod, s} = makeRig();
+    const id = 'msg-dsh-request-' + '1'.repeat(32);
+    const request = {id, to: 's-a', from: 'harness:dsh-desktop', kind: 'reference', content: '消息'};
+    s.messages = [request, {...request, replyTo: 'msg-earlier'}];
+    await mod.onResourceChanged(payload);
+    assert.match(s.notices[0].notice.content, new RegExp('/bridge-reply dsh-desktop ' + id));
+    assert.doesNotMatch(s.notices[1].notice.content, /bridge-reply/);
+});
+
+test('只有独立 DSH 自动请求会回到其原路由', async () => {
+    const {mod, s} = makeRig();
+    const id = 'msg-dsh-request-auto-' + 'a'.repeat(32);
+    const request = {id, to: 's-a', from: 'harness:dsh-desktop', kind: 'reference', content: '只答正文'};
+    s.messages = [request, {...request, replyTo: 'msg-earlier'}, {...request, kind: 'user'},
+        {...request, id: id.replace('-auto-', '-')}, {...request, from: 'cadt'}];
+    await mod.onResourceChanged(payload);
+    const notices = s.notices.map(({notice}) => notice);
+    assert.equal(notices[0].bridgeAnswer.prompt, request.content);
+    assert.ok(notices.slice(1).every(notice => !notice.bridgeAnswer));
+    await notices[0].bridgeAnswer.send('正文');
+    assert.deepEqual(s.answers, [['s-a', 'dsh-desktop', id, '正文']]);
+});
 
 function makeRig(patch: any = {}) {
     const s: any = {
@@ -11,6 +47,7 @@ function makeRig(patch: any = {}) {
         messages: [] as any[],
         takeCalls: [] as any[],
         acks: [] as any[],
+        answers: [] as string[][],
         notices: [] as any[],
         sessions: {'s-a': {id: 's-a'}},
         receipt: {ok: true, accepted: true, reason: ''},
@@ -28,6 +65,7 @@ function makeRig(patch: any = {}) {
             return s.messages;
         },
         ack: async (id: any, status: any) => { s.acks.push({id, status}); },
+        autoReply: async (...args) => { s.answers.push(args); },
         deliverAgentNotice: (session: any, notice: any) => {
             if (s.deliverThrows) throw new Error('notices boom');
             s.notices.push({session, notice});
@@ -129,6 +167,7 @@ test('重叠事件被串行掉（running 闸），不会重复 take', async () =
         ownedSessionIds: () => ['s-a'],
         take: slowTake,
         ack: async () => {},
+        autoReply: async () => {},
         deliverAgentNotice: () => ({ok: true}),
         sessionById: () => ({id: 's-a'}),
     });

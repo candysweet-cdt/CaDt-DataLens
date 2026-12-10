@@ -260,3 +260,45 @@ test('R5-3：会话忙 → busy，且不写消息', async () => {
     assert.equal(r.reason, 'busy');
     assert.equal(w.session.messages.length, 0, '被门禁拦下时不能落消息');
 });
+
+// 跨会话来源标记（ai_new_session 从别的会话发来的消息）：只挂字段，不改发送语义。
+test('crossSession：随用户消息落盘（渲染层据此画来源标签）', async () => {
+    const w = makeWorld();
+    w.deps.streams.get = () => w.stream;
+    w.deps.startRound = () => {};
+    const r = await w.turnStart.startSessionTurnInner(w.session, '继续', {
+        crossSession: {fromSessionId: 'src-1', fromSessionTitle: '源会话'},
+    }, 'tok-1');
+    assert.equal(r.ok, true);
+    assert.deepEqual(w.session.messages[0].crossSession, {fromSessionId: 'src-1', fromSessionTitle: '源会话'});
+});
+
+test('crossSession：普通发送不带该字段；非法值（缺 fromSessionId）不落', async () => {
+    const plain = makeWorld();
+    plain.deps.streams.get = () => plain.stream;
+    plain.deps.startRound = () => {};
+    await plain.turnStart.startSessionTurnInner(plain.session, '你好', {}, 'tok-1');
+    assert.equal('crossSession' in plain.session.messages[0], false);
+
+    const bad = makeWorld();
+    bad.deps.streams.get = () => bad.stream;
+    bad.deps.startRound = () => {};
+    await bad.turnStart.startSessionTurnInner(bad.session, '你好', {crossSession: {fromSessionTitle: '无 id'}}, 'tok-1');
+    assert.equal('crossSession' in bad.session.messages[0], false, '没有来源 id 的标记不落盘');
+});
+
+// 原地编辑 / 重发会整条重建用户消息：来源标记跟着被替换的那条走（改字不改变「从哪来的」）。
+test('crossSession：原地编辑重发时从被替换的消息继承', async () => {
+    const w = makeWorld();
+    w.deps.streams.get = () => w.stream;
+    w.deps.startRound = () => {};
+    w.session.messages = [
+        {role: 'user', content: '旧内容', crossSession: {fromSessionId: 'src-1', fromSessionTitle: '源会话'}},
+        {role: 'assistant', content: '旧回复'},
+    ];
+    const r = await w.turnStart.startSessionTurnInner(w.session, '改过的内容', {truncateAt: 0}, 'tok-1');
+    assert.equal(r.ok, true);
+    const first = w.session.messages[0];
+    assert.equal(first.content, '改过的内容');
+    assert.deepEqual(first.crossSession, {fromSessionId: 'src-1', fromSessionTitle: '源会话'}, '来源不变');
+});

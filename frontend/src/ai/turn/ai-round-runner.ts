@@ -242,7 +242,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         s.loopGuard = createLoopGuard();
         // 每轮刷新计划状态、工具集与系统提示：plan_mode 工具可在流中途切换会话状态。
         s.plan = !!session.planMode;
-        s.tools = deps.scope.tools(aiScopeOf(session), !!session.planMode, session);
+        s.tools = s.bridgeAnswer ? [] : deps.scope.tools(aiScopeOf(session), !!session.planMode, session);
         s.systemPrompt = (s.baseSystemPrompt || AI_DEFAULT_SYSTEM_PROMPT) +
             (session.planMode ? '\n\n' + planModeBlock() : '');
         // 一轮对话固定使用启动时的模型配置：对话中切换模型从下一条消息开始生效，
@@ -254,7 +254,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         // 契约：不跳过正在执行的 tool（工具批次 Promise.all 结束才回到 startRound）。
         let drainedSteer = null;
         let drainedSteerMessages = null;
-        if (s.roundNo > 1 && deps.queue.hasSteer(s.sessionId)) {
+        if (!s.bridgeAnswer && s.roundNo > 1 && deps.queue.hasSteer(s.sessionId)) {
             drainedSteer = deps.queue.drainSteer(s.sessionId);
             if (drainedSteer.length) {
                 drainedSteerMessages = drainedSteer.map((item: any) => {
@@ -298,10 +298,13 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             return;
         }
         deps.ui.notify({type: 'assistant-patch', session, assistant: s.assistant, streaming: true});
-        let apiMessages = deps.build.messages(session, index, s.systemPrompt);
+        let apiMessages = s.bridgeAnswer ? [
+            {role: 'system', content: '只根据本条请求生成简短的纯文本回复。'},
+            {role: 'user', content: s.bridgeAnswer.prompt},
+        ] : deps.build.messages(session, index, s.systemPrompt);
         // 插桩点 agent/request（Cordis waterfall）：请求发出前，插件可改写 apiMessages；
         // 返回非数组时忽略（防止插件把请求换成垃圾导致整轮崩）。
-        {
+        if (!s.bridgeAnswer) {
             const hooked = deps.fireHook('agent/request', apiMessages, {
                 sessionId: s.sessionId, session, tools: s.tools, roundId: s.roundId,
             });
@@ -328,7 +331,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         // 触发/解除随估算在 90% 线两侧抖动，冷却由 ai-build-metrics 的 shouldMarkShrinkNote 去重。
         // 注记插在 assistant 占位之前（渲染上出现在本轮回复之前），且不进本轮请求
         // （组装对 kind=slim-note 直接跳过）。
-        if (lastBuildShrinkPressure() && session && !session._loadError) {
+        if (!s.bridgeAnswer && lastBuildShrinkPressure() && session && !session._loadError) {
             const now = Date.now();
             if (shouldMarkShrinkNote(session, now, SHRINK_NOTE_COOLDOWN_MS)) {
                 const noteMsg = {
@@ -350,7 +353,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         }
         // 来源快照必须在最后一次组装之后、真正发送之前提交：插件的 agent/request 改写与
         // 插话体积回退都已经落定，之后 apiMessages 不会再变。预测只对设置开启的普通单聊建立候选。
-        if (deps.nextSuggestion) {
+        if (!s.bridgeAnswer && deps.nextSuggestion) {
             // 忽略原因：快照只是可选增强，提交失败不影响这一轮请求。
             try {
                 deps.nextSuggestion.remember({

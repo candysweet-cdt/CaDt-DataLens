@@ -73,7 +73,8 @@ export function createAIMailboxView(deps: AIMailboxViewDeps) {
         const kind = notice.kind || '';
         // kind 来自外部数据，不直接拼进 class：只有白名单内的才加类别色。
         const knownKind = Object.prototype.hasOwnProperty.call(MAILBOX_KIND_LABEL, kind) ? kind : '';
-        const head = String(notice.content || '').split('\n')[0].trim().slice(0, 240);
+        const content = String(notice.content || '');
+        const head = content.split('\n')[0].trim().slice(0, 240);
         const rowEl = document.createElement('div');
         rowEl.className = 'ai-mailbox-row' + (knownKind ? ' ai-mailbox-' + knownKind : '');
         const body = document.createElement('div');
@@ -99,7 +100,7 @@ export function createAIMailboxView(deps: AIMailboxViewDeps) {
         const text = document.createElement('div');
         text.className = 'ai-mailbox-text';
         text.textContent = head;
-        if (head.length > 60) text.dataset.tip = head; // 被 line-clamp 截断时悬停看全文
+        if (content.length > 60 || content.includes('\n')) text.dataset.tip = content.slice(0, 4000);
         body.append(meta, text);
         const go = document.createElement('span');
         go.className = 'ai-chips-go';

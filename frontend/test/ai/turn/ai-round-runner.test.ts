@@ -80,6 +80,23 @@ test('startRound：流已被同一会话的新请求顶替 → 一个请求都�
     assert.equal(w.calls.built, undefined);
 });
 
+test('桥接自动回信只提交原请求，不发送历史、工具或插件改写', () => {
+    const hooks: string[] = [];
+    const w = makeWorld({fireHook: (name) => { hooks.push(name); }});
+    w.s.bridgeAnswer = {prompt: '外部来信正文'};
+    w.session.planMode = true;
+    w.deps.scope.tools = () => assert.fail('桥接回信不得加载工具');
+    w.runner.startRound(w.s);
+    assert.equal(w.calls.built, undefined);
+    assert.ok(!hooks.includes('agent/request'));
+    assert.equal(w.calls.sent.length, 1);
+    const {messages, tools} = w.calls.sent[0];
+    assert.deepEqual(tools, []);
+    assert.deepEqual(messages.map(message => message.role), ['system', 'user']);
+    assert.equal(messages[1].content, '外部来信正文');
+    assert.ok(!messages[0].content.includes('SYS'));
+});
+
 test('startRound：会话已被删除 → 直接收尾（不留 streaming 占位）', () => {
     const w = makeWorld({sessionById: () => null});
     w.runner.startRound(w.s);

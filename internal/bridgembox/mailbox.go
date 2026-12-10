@@ -2,6 +2,8 @@
 package bridgembox
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -131,9 +133,26 @@ func (s *Service) Outbound(participant, content, replyTo, fromSession string) er
 	if len(content) > s.cfg.MaxBytes {
 		return fmt.Errorf("%w: 正文超过 %d 字节", ErrInvalid, s.cfg.MaxBytes)
 	}
+	// 自动请求的回信按路由去重。回执存在时，即使待发文件已被清理也不重新投递。
+	suffix, autoPrefix := strings.CutPrefix(replyTo, "msg-dsh-request-auto-")
+	_, hexErr := hex.DecodeString(suffix)
+	autoReply := autoPrefix && len(suffix) == 32 && hexErr == nil
+	id := newID()
+	if autoReply {
+		if fromSession == "" {
+			return fmt.Errorf("%w: 自动回信缺少来源会话", ErrInvalid)
+		}
+		digest := sha256.Sum256([]byte(participant + "\x00" + fromSession + "\x00" + replyTo))
+		id = "msg-auto-reply-" + hex.EncodeToString(digest[:16])
+		if _, err := os.Stat(filepath.Join(s.outboxDir(), id+".ack")); err == nil {
+			return nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	m := Message{
 		V:           1,
-		ID:          newID(),
+		ID:          id,
 		From:        "cadt",
 		To:          participant,
 		TS:          s.nowMs(),
@@ -146,7 +165,11 @@ func (s *Service) Outbound(participant, content, replyTo, fromSession string) er
 	if err != nil {
 		return err
 	}
-	return s.writeNoReplace(filepath.Join(s.inboxDir(), participant), m.ID+".json", body)
+	err = s.writeNoReplace(filepath.Join(s.inboxDir(), participant), m.ID+".json", body)
+	if autoReply && errors.Is(err, ErrDuplicate) {
+		return nil
+	}
+	return err
 }
 
 // Deliver 模拟适配器入站：写 inbox/cadt/<to>/<id>.json。只给单测与联调用，不注册 Wails 绑定。

@@ -20,6 +20,7 @@ import {resolveSessionModelRef, sessionContextWindow} from '../session/ai-sessio
 import {estimateApiMessagesContext} from '../chat/ai-token-estimate.ts';
 import {checkRequestBudget} from '../tools/ai-image-policy.ts';
 import {canStartTurn, isUnboundSession} from '../session/ai-session-scope.ts';
+import type {BridgeModelAnswer} from '../agent/ai-bridge-mailbox.ts';
 
 // 起轮对 UI 的全部影响（R5-2）：模块报事件，宿主分派到具体渲染。
 // 与回合执行器的 RoundUiEvent 是两个独立清单——两边的 messages-dirty 语义不同
@@ -193,6 +194,7 @@ export type AITurnStartDeps = {
 export function createAITurnStart(deps: AITurnStartDeps) {
     async function startSessionTurnInner(session: any, text: any, options: any, turnToken: any) {
         const opts = options || {};
+        const bridgeAnswer: BridgeModelAnswer | undefined = opts.bridgeAnswer;
         // 后台信箱可取消尚未写入消息的起轮；请求真正发出后不撤回，边界由写消息前的检查保证。
         const isCancelled = () => {
             if (deps.sessions.turnToken(session && session.id) !== turnToken) return true;
@@ -290,8 +292,15 @@ export function createAITurnStart(deps: AITurnStartDeps) {
                 };
             }
         }
+        // 原地编辑 / 重发会把这条用户消息整条重建：来源标记要跟着走（改字不改变「从哪个会话来的」）。
+        // 必须在下面的 slice 之前取——截断之后被替换的那条就不在数组里了。
+        let inheritedCross = null;
+        if (cut != null && cut >= 0) {
+            const replaced = session.messages[cut];
+            if (replaced && replaced.role === 'user' && replaced.crossSession) inheritedCross = replaced.crossSession;
+        }
         const windowSize = sessionContextWindow(session, deps.getConfig());
-        try {
+        if (!bridgeAnswer) try {
             // 预算预检**不在这里完整组装系统提示词**：那是一条昂贵的 IPC 链（AGENTS.md / 记忆 /
             // 技能索引 / 环境变量 / worktree），每条消息跑一遍会把「回车到清空输入区」拖慢几百毫秒。
             // 改用上一轮记住的提示词正文（promptSvc 缓存，缺省回落兜底提示词）+ 本轮动态块估算，
@@ -427,7 +436,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         // 命令完成（每条自带超时上限，默认 30s 上限 600s）；失败不阻塞起轮，结果进消息中心。
         // 窗口生命周期内每会话只触发一次；恢复的历史会话（messages 非空）不触发；
         // 子代理回合不走 startSessionTurn，不受影响。
-        if (deps.lifecycle.aiStart && session.messages.length === 0 && deps.lifecycle.markStarted(session.id)) {
+        if (!bridgeAnswer && deps.lifecycle.aiStart && session.messages.length === 0 && deps.lifecycle.markStarted(session.id)) {
             try {
                 // 阻塞期状态栏反馈：控制器只在确有启用的 session-start 条目要跑时才回调——
                 // 默认 30s / 多条叠加时用户极易以为卡住而重复发送（审查 P2-2）；
@@ -441,7 +450,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         if (cancelledAfterSessionHook) return cancelledAfterSessionHook;
         // UserPromptSubmit：每一轮起轮前阻塞执行（与 session-start 的区别是每轮都触发，
         // 不只空会话第一轮）；订阅通知唤醒的空会话也走这里，与「提交用户输入」语义一致。
-        await deps.lifecycle.run('user-prompt-submit', {session, blocking: true});
+        if (!bridgeAnswer) await deps.lifecycle.run('user-prompt-submit', {session, blocking: true});
         const cancelledBeforeWrite = await abortIfCancelled();
         if (cancelledBeforeWrite) return cancelledBeforeWrite;
 
@@ -465,7 +474,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         // 每轮环境块随用户消息落盘（不再进系统提示词）：历史字节保持追加式，服务商前缀缓存可
         // 整段命中；块在起轮时冻结一份（与旧 baseSystemPrompt 快照同等新鲜度）。生成失败不阻塞起轮。
         let turnBlock = '';
-        try {
+        if (!bridgeAnswer) try {
             // 认知索引 overview 预取（本地文件读，≈1–2ms）：bundle 只同步消费缓存、不自己调
             // 后端（§5.3 注入落点约束）。未启用时零开销；失败按无索引处理（内部吞错）。
             // 临时 / 无工作区会话不注入认知索引，也就不必预取。
@@ -474,6 +483,13 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         } catch (e) {
             // 尽力而为路径：环境块生成失败时按无块发送，下一轮会重建
         }
+        // 跨会话来源标记（ai_new_session 从另一个会话发来的消息）：随消息落 JSONL、可还原标签，
+        // 不进 buildApiMessages；渲染层只认这两个字符串字段，缺来源 id 的非法值不挂。
+        const crossRaw = opts.crossSession || inheritedCross;
+        const crossSource = crossRaw && typeof crossRaw === 'object' && crossRaw.fromSessionId ? {
+            fromSessionId: String(crossRaw.fromSessionId),
+            fromSessionTitle: String(crossRaw.fromSessionTitle || ''),
+        } : null;
         const cancelledBeforeMessage = await abortIfCancelled();
         if (cancelledBeforeMessage) return cancelledBeforeMessage;
         const userMessage: any = {
@@ -483,6 +499,7 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             videos: videoAttachments,
             ts: turnStartedAt,
             turnStartedAt,
+            ...(crossSource ? {crossSession: crossSource} : {}),
         };
         // 原地编辑的附件快照：文本类附件随消息落 JSONL，重开应用后仍能还原成 chip
         //（媒体与引用由既有字段 / content 前缀承载，这里不重复存）。
@@ -494,11 +511,11 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         session.messages.push(userMessage);
         // 消费点 3（§4.14.4）：起轮前把信箱里的待投通知一并带上——覆盖「通知刚挂上、用户同时
         // 手动发了一条」的滞留竞态。顺序固定为「用户消息 → notices → 系统提醒」。
-        deps.messageKit.foldNotices(session);
+        if (!bridgeAnswer) deps.messageKit.foldNotices(session);
         deps.messageKit.titleFromText(session, value || '图片对话');
         // 标题生成与主对话流并行（别家四家一致）：用户消息一落盘就发起，不等第一轮回复完成
         //（标题只用首条用户消息，提前触发不损失信息）。
-        deps.messageKit.autoTitle(session);
+        if (!bridgeAnswer) deps.messageKit.autoTitle(session);
         // 用户在这个会话里说话了：之前后台结束留下的未读标记立刻作废。
         deps.sessions.clearUnread(session);
         deps.ui.notify({type: 'session-list-dirty'});
@@ -533,7 +550,8 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             finished: false,
             stopped: false,
             toolCalls: new Map(),
-            tools: deps.scope.tools(scope, !!session.planMode, session),
+            tools: bridgeAnswer ? [] : deps.scope.tools(scope, !!session.planMode, session),
+            bridgeAnswer,
             profileCfg: deps.requestCfg.forProfile(profile, entry),
             // 本轮实际使用的模型条目（对象引用即 config.profiles 里的那条）：
             // 服务端给出 max_tokens 上界时用它精确回写输出窗口，不靠模型名反查。
@@ -589,12 +607,12 @@ export function createAITurnStart(deps: AITurnStartDeps) {
 
         let bundle = {text: AI_DEFAULT_SYSTEM_PROMPT, meta: null};
         const attachmentList = textAttachments.slice();
-        try {
+        if (!bridgeAnswer) try {
             bundle = await deps.prompt.assemble(session, attachmentList);
         } catch (e) {
             deps.notices.note(session.id, '上下文注入失败：' + (((e as any) && (e as any).message) || e), true);
         }
-        deps.prompt.remember(session.id, bundle);
+        if (!bridgeAnswer) deps.prompt.remember(session.id, bundle);
         if (viewed) deps.ui.notify({type: 'context-count-dirty'});
         if (deps.streams.get(session.id) !== run || run.stopped) {
             // 兜底不变量：被顶替 / 已停止的轮，占位 assistant 不能留在 'streaming'——

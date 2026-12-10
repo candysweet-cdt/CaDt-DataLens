@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {AI_COMMANDS} from '../../../src/ai/core/ai-constants.ts';
 import {
+    createAISlash,
     extractSlashArgs,
     filterSlashCommands,
     filterSlashSkills,
@@ -10,6 +11,31 @@ import {
     slashScrollDelta,
     slashSkillInvocation,
 } from '../../../src/ai/chat/ai-slash.ts';
+import type {AISlashDeps} from '../../../src/ai/chat/ai-slash.ts';
+
+test('/bridge-send 从输入框投递正文，失败时保留草稿', async () => {
+    const input = {value: '/bridge-send dsh-desktop 第一行\n第二行'};
+    const sent: string[][] = [];
+    const notes: string[] = [];
+    const slash = createAISlash({
+        el: {input}, slashState: {open: false, index: 0, items: []}, listSkills: async () => [],
+        ui: {updateSendState: () => {}}, resizeInput: () => {},
+        showNote: (text: string) => notes.push(text),
+        sendBridgeMessage: async (...args: string[]) => {
+            if (args[1] === '失败') throw new Error('信箱已关闭');
+            sent.push(args);
+        },
+    } as unknown as AISlashDeps);
+    await slash.handleSlashText(input.value);
+    input.value = '/bridge-reply dsh-desktop msg-orig 回复正文';
+    await slash.handleSlashText(input.value);
+    assert.deepEqual(sent, [['dsh-desktop', '第一行\n第二行', ''], ['dsh-desktop', '回复正文', 'msg-orig']]);
+    assert.equal(input.value, '');
+    input.value = '/bridge-send dsh-desktop 失败';
+    await slash.handleSlashText(input.value);
+    assert.equal(input.value, '/bridge-send dsh-desktop 失败');
+    assert.match(notes.at(-1) || '', /信箱已关闭/);
+});
 
 const SKILLS = [
     {name: 'app-error-log', source: 'workspace-agents', description: '查询生产库错误记录'},
