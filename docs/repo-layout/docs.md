@@ -12,7 +12,7 @@
 - `adapters/`：跨 harness 消息桥接的**适配器样例**（2026-12-09，方案 `unfinished-plans/cross-harness-session-bridge.md`）：`bridge-client.mjs` 是契约侧共用小库（入站只写不认领、出站单消费者读完即 ack+删，落地一律 temp+`link`），`codex-adapter.mjs` 是 Codex 适配器（`--probe` 只读探测 / `--frames` 打印 JSON-RPC 帧 / `--attach` 需显式实验开关）、`dsh-adapter.mjs` 是 dsh 适配器（`--probe` 列出可续会话 / `--attach` 用 `dsh --profile headless --session-id` 续跑并把回答按 `fromSession` 投回）。**只服务外部脚本**：不进 exe、不进 `frontend/`、不参与 `npm test` 与门禁，可独立用各家 SDK 升级
 - `icon-guidelines.md`
 - `reports/optimization-proposals.md`：体积与性能优化提案（含实测体积基线）
-- `reports/external-file-viewers.md`：外部文件预览选型评估（open-file-viewer / kkFileView），**结论为两者均不引入**（2026-11-21 从 `unfinished-plans/` 归档到此——决策已定、不会再产生实施动作；PDF/xlsx/docx 预览另见 `unfinished-plans/pdf-xlsx-docx-preview.md`）
+- `reports/external-file-viewers.md`：外部文件预览选型评估（open-file-viewer / kkFileView），**结论为两者均不引入**（2026-11-21 从 `unfinished-plans/` 归档到此——决策已定、不会再产生实施动作；格式预览与 AI 提取分层另见 `unfinished-plans/format-preview-and-ai-extraction.md`，原 `pdf-xlsx-docx-preview.md` 于 2026-12-10 重写并改名）
 - `reports/cross-platform.md`：跨平台可行性评估（2026-11-17 成文，2026-11-21 从 `unfinished-plans/` 归档到此）——结论 macOS 是唯一值得做的第二平台、Linux 不做 GUI，评估完成但移植未开工未批准；已完成的三处交叉编译修复 + 两道护栏（静态扫描 / check-crossbuild）留作依据，将来若立项移植另立新方案
 - `reports/ai-segmented-compact.md`：分段压缩方案（2026-11-18 成文，2026-11-22 复评后从 `unfinished-plans/` 归档）——**结论为不实施**：方案的两个死因已被 2026-11-19 的「超窗兜底」（`startCompact` 按窗口比例截断转录，摘要请求一定发得出去）绕过，会话死锁已解；遗留的旧摘要被截断缺陷已单独修复，过时文案一并清理
 - `reports/user-delegate-agent.md`：用户委托代理（让另一个模型代点审批）方案与复评（2026-11-22 从 `unfinished-plans/` 归档）——**结论为不做**：白名单里唯一安全的「只读探索 / 项目 allow 重复命令」在 auto 档已自动放行，净价值为 0；必弹点还在变多（4 天从 4 处到 7 处），委托红线表要永久跟随。**动手改审批链前值得一读**：§2 三条铁律（信息隔离 / 元权限不可委托 / 可撤销留痕）与 §三 可委托边界表是任何授权类需求的第一道过滤器。其中唯一零风险产出（操作留痕 actor 失真）已单独实施

@@ -151,6 +151,7 @@ Markdown 的「即时编辑」视图沿用预览的排版，标题、粗体、�
 | [已知限制](docs/reference/known-limits.md) | 平台、文件、多窗口、运行代码、沙箱边界 |
 | [上手教程](docs/tutorial.md) | 搜索排除表、生命周期钩子、JSONPath、便签定位点、认知索引等专题 |
 | [插件开发指南](docs/plugins/README.md) | 插件契约、信任模型、随仓库分发的样例 |
+| [离线语音输入插件](docs/plugins/examples/offline-voice-input/README.md) | 在 AI 输入框旁点麦克风直达插件市场，安装后在 Windows x64 离线转写简体中文和英文 |
 | [内置 Agent Skill](docs/skills/README.md) | 随仓库分发的技能清单 |
 | [示例数据](docs/samples/README.md) | 按格式提供的合成示例，可直接打开 |
 | [仓库目录地图](docs/repo-layout.md) | 逐文件 / 逐包职责与暗约束 |

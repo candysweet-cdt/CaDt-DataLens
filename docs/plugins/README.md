@@ -822,3 +822,5 @@ cadt.openVirtualDoc('Git 差异 — main.diff', patchText);  // 扩展名决定�
 
 见 [`examples/bak-json/`](examples/bak-json/)：把 `.bak` 文件按 JSON 解析，解析失败自动退回文本视图，并注册一个演示命令与主题。
 AI provider 的完整示例见 [`examples/ai-provider-demo/`](examples/ai-provider-demo/)：注册虚拟账号 + 每轮动态请求头 / 请求体补丁。
+
+[离线语音输入](examples/offline-voice-input/README.md) 在 AI 输入框添加麦克风。Windows x64 完整 ZIP 包含转写引擎和模型，可在插件页直接导入。
