@@ -54,3 +54,6 @@ docs/ai-panel-refactor-handoff.md
 # 不带前导斜杠，覆盖任意层级——npm test 在 frontend/ 下跑就落在 frontend/nul）
 nul
 NUL
+
+# 个人文档样本（时科发 PDF/DOCX、守望者联盟 zip）：仅本机查看，不入库
+/docs/samples/doc/
