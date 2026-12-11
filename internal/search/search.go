@@ -134,6 +134,14 @@ func searchIsArtifactPath(rel string) bool {
 	return false
 }
 
+// nameHitOf 最终归位用的文件名命中判定（与 sortSearchTier 的档内判定同口径）。
+func nameHitOf(name string, spec *searchSpec) bool {
+	if spec.fuzzy {
+		return fuzzySubsequence(name, spec.needle, spec.caseSensitive)
+	}
+	return searchNameHit(name, spec.needle, spec.caseSensitive)
+}
+
 // searchNameHit 判断查询词是否出现在文件名里（比仅内容命中更强的信号）。
 // needle 需由调用方预小写（大小写不敏感时）。
 func searchNameHit(name, needle string, caseSensitive bool) bool {
@@ -238,6 +246,9 @@ type SearchHit struct {
 	// nameExact 标记文件名与查询词精确相等（大小写不敏感），排序时提到所有命中之前。
 	// 仅用于排序分档，不进 JSON。
 	nameExact bool
+	// nameHit 标记文件名包含查询词（模糊模式为子序列）；最终归位时排在非文件名命中之前。
+	// 仅用于排序分档，不进 JSON。
+	nameHit bool
 	// nameOnly 标记文件名兜底命中：文件名含查询词但内容零命中（无行号/列号）。
 	NameOnly bool `json:"nameOnly,omitempty"`
 	// tier 是 pathPenalty 切出的档位（0 源码 / 1 产物 / 2 归档），仅用于排序与拼接，不进 JSON。
@@ -710,6 +721,7 @@ func buildSearchNameHit(path, name, relDir string, tier, penalty int, spec *sear
 		MatchEnd:   mEnd,
 		fuzzySplit: fuzzySplit,
 		nameExact:  !spec.fuzzy && strings.EqualFold(name, spec.needle),
+		nameHit:    true,
 		NameOnly:   true,
 		tier:       tier,
 		penalty:    penalty,
@@ -729,6 +741,9 @@ func sortHitsByTier(hits []SearchHit) {
 		}
 		if a.nameExact != b.nameExact {
 			return a.nameExact
+		}
+		if a.nameHit != b.nameHit {
+			return a.nameHit
 		}
 		if a.penalty != b.penalty {
 			return a.penalty < b.penalty
@@ -890,6 +905,7 @@ func scanSearchFile(job searchFileJob, spec *searchSpec, deadline time.Time) sea
 				MatchStart: mStart,
 				MatchEnd:   mEnd,
 				fuzzySplit: fuzzySplit,
+				nameHit:    nameHitOf(job.name, spec),
 				tier:       job.tier,
 				penalty:    job.penalty,
 			}

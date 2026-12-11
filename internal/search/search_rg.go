@@ -296,6 +296,8 @@ loop:
 				Preview:    preview,
 				MatchStart: matchStart,
 				MatchEnd:   matchEnd,
+				nameExact:  !spec.fuzzy && strings.EqualFold(name, spec.needle),
+				nameHit:    nameHitOf(name, spec),
 				tier:       rank.tier,
 				penalty:    rank.penalty,
 			})
