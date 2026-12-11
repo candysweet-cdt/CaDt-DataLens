@@ -90,7 +90,7 @@
 | ![接口调试](docs/screenshots/api-client.png) | ![多会话编排](docs/screenshots/orchestration.png) |
 | **使用统计**：Token 热力图 / 每日趋势 / 模型占比 | **操作记录**：用户与 AI 的状态改变类操作留痕 |
 | ![使用统计](docs/screenshots/usage-stats.png) | ![操作记录](docs/screenshots/activity-log.png) |
-| **外部工具**：搜索 / 抓取 / OCR / 语音，逐项选择来源 | **桌面控制**：AI 操作第三方原生窗口，工具逐个授权 |
+| **外部工具**：8 个能力槽，多后端排序与失败回退 | **桌面控制**：AI 操作第三方原生窗口，工具逐个授权 |
 | ![外部工具](docs/screenshots/external-tools.png) | ![桌面控制](docs/screenshots/desktop-control.png) |
 | **端侧自动分类器**：ONNX 语义判定 + 阈值，低分转人工审批 | **代码大纲**：结构视图列出函数与分节，点击跳转 |
 | ![端侧自动分类器](docs/screenshots/local-classifier.png) | ![代码大纲](docs/screenshots/code-outline.png) |

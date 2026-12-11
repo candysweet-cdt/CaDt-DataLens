@@ -116,7 +116,7 @@ CaDt-DataLens 是一个面向 Windows 的轻量级多格式数据查看与编辑
 - 平台相关代码成对出现：`xxx_windows.go` + `xxx_other.go`（或单文件内按 build tag 分节，如 `platform_windows.go` / `platform_other.go`），不要在一个文件里堆 `runtime.GOOS` 判断。**同 build tag 的多个平台文件可以直接合并**（Go 的 build 约束是文件级的，tag 相同的文件合并后编译语义不变），前提是别把 `OpenDevTools` 这类绑定方法在桩里漏掉。
 - 新增导出方法后无需生成绑定：前端经 `Call.ByName` 动态解析；**必须**在 `dev/mock-backend.ts` 补同名 mock。
 - **平台无关文件里不许出现 Windows 专属符号**（`syscall` 的 `HideWindow`/`CreationFlags`、`UTF16PtrFromString`、`golang.org/x/sys/windows` 等）；防黑窗统一用 `executil.HideCommandWindow`。守两道：`crossplatform_guard_test.go`（静态扫，毫秒级）+ `tools\check-crossbuild.cmd`（真编 linux/darwin，约 6 秒，**已挂进门禁第 5 步**）。`_other.go` 桩**同样要能编译**——2026-11-17 交叉编译发现三个包从未在非 Windows 下编过（其中 `browser_other.go` 连参数重名都没人发现）；2026-12 又因平台无关的 `app_core.go` 直接引用了只在 `platform_windows.go` 定义的 `appIconID`/`parentForCall`/`findWailsWindow` 而三目标全红、恰在门禁缺 crossbuild 的窗口里带病合入——静态符号表看不见「仓库自有标识符缺桩」，只有真编能抓。评估与分期见 `docs/reports/cross-platform.md`。
-- 文件大小硬限制（`app_core.go` 的 `largeFileBytes` / `maxFileBytes` / `imagePreviewLimit`，图片 hex 上限 `app_file.go` 的 `imageHexLimit`）：>10 MB 只读、>100 MB 拒绝打开、图片预览 32 MB、二进制 hex 1 MB。放宽限制前先确认性能。
+- 文件大小硬限制（`internal/fileio/fileio.go` 的 `heavyFileBytes` / `largeFileBytes` / `maxFileBytes` / `imagePreviewLimit` / `imageHexLimit`）：>5 MB 起仍可编辑但关掉结构树 / 折叠 / 补全、>10 MB 只读、>100 MB 拒绝打开、图片预览 32 MB、二进制 hex 1 MB。放宽限制前先确认性能。
 
 ### 前端侧
 - `main.ts` 是组合根：改动前先按域找到对应模块（editor-groups / writing-ui / settings-ui / terminal-ui / bridge-ui / explorer-ops / structure-panel 等），不要把域逻辑回填进 main.ts；新域一律新建模块（从 main.ts 拆出的模块需要 deps 重写裸标识符，参考 explorer-ops 先例）。

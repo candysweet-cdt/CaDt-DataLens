@@ -6,11 +6,15 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 
 ### AI 助手与工具
 
-- **外部工具来源统一：MCP 成为唯一扩展协议，DeepSeek 降级为内置提供方**（方案见 `docs/unfinished-plans/external-tools-unify.md`）。设置页合并为单一「工具来源」列表 + 五个能力槽矩阵（搜索 / 抓取 / OCR / 语音合成 / 语音识别各选 内置 / 某来源的某工具 / 关闭）；原「服务提供商」卡片改为「内置 DeepSeek 账号」（多账号 / 多中转保留，不再与 MCP 并列两套列表）。首次启动自动把旧 `mcp.json` + `external-tools.json` 迁移进 `tools.json`（迁移成功后旧文件改名为 `.v1.bak` 快照保留，回滚时改回原名即可）。
+- **外部工具重构为「能力槽 + 有序后端列表」**（方案见 `docs/unfinished-plans/external-tools-source-kinds.md`）。8 个固定能力槽（搜索 / 抓取 / OCR / 语音识别 / 翻译 / 语音合成 / 生图 / 视频），每槽可放多个后端（内置实现或任意 MCP 来源的工具）并拖拽排序；`model` 参数点名后端，`autoFallback` 打开后失败沿列表往后切（默认关，可能重复计费）。能力来源与工具来源保持同一页；旧 `tools.json`（v2）不再迁移——首次读取时留档改名为 `tools.json.v2.bak`，按默认配置启动并提示重配。**密钥不再进前端**：来源 `env` 写 `dpapi:<id>`，子进程启动前由主程序解密注入。
+- **内置实现收敛为免密钥通道**：搜索 Bing、抓取自写抓取、翻译 Google/Bing 免费机翻；其余能力由工具来源（含 HTTP 工具桥）提供，项目里不再有任何厂商私有客户端。
+- **新增 HTTP 工具桥**（`datalens mcp-bridge --config <bridge.json>`，stdio MCP）：一份声明式 JSON 描述请求（json / multipart 多文件）、响应（json / binary / products 落盘）、异步（提交 + 轮询 + 取产物），由内置加固引擎执行（SSRF、大小上限、超时、错误脱敏）。「一键添加预设」只需填 API Key；桥配置可在页面里编辑并保存重连。
+- **生图 / 视频并入能力槽**：删除「设置 → AI → 生图与视频」整页与 `genModels` 配置；`generate_image` / `generate_video` 改走 image / video 槽的后端（同步返产物、异步返任务 id，`check_gen` 查询并唤醒会话），参考图多文件走桥的 `edit` 具名形态。
 - **本地 MCP 之外新增远程来源（Streamable HTTP）**：来源编辑器可切「本地命令 / 远程 URL」；远程只接受 https（本机 127.0.0.1 / localhost 可用 http），请求不跟随重定向，实际拨号经公网防护校验；按 2026-07-28 规范带 `MCP-Protocol-Version` / `Mcp-Method` / `Mcp-Name` 强制头，连接时先探测 `server/discover` 走新协议、失败自动回退老握手（老版本 stdio / 远程 server 均不受影响）。
 - **远程来源支持 OAuth 2.1 登录**：编辑远程来源可发起授权（PKCE + 环回回调，浏览器打开授权页）；授权服务器声明支持 CIMD 时免注册直连，否则动态注册。access / refresh 令牌均加密存本机（配置里只有引用、不回显明文）；令牌临期自动用 refresh_token 静默续期，无需重新登录。
 - **从官方 MCP Registry 浏览添加来源**：新建来源弹层内可按名字搜索官方目录，点击候选只预填命令 / 地址字段，不自动信任、工具默认一个都不勾，逐项确认后才生效。
 - **AI 面板的外部工具状态即时生效**：账号启停、Key 配置、能力矩阵改绑后立即通知面板重读，不再需要重启应用。
+- **搜索结果的文件名命中不再被同档内容命中挤后**：ripgrep 路径补上文件名命中标记，最终归位排序会把文件名含查询词的文件排在同档前面（与无 rg 路径口径一致）。
 
 ### 界面与设置
 
@@ -19,6 +23,13 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 - **悬浮提示全站走 `data-tip`**：仍有 46 处元素用浏览器原生 `title` 出提示（HTTP 工具页、AI 顶栏的浏览器 / 停止按钮、数据库树、Maven 面板、CSV 视图、Git 图形视图等），原生提示样式不受主题控制、也没有停留判定。这些全部改走统一 tooltip 运行时；其中四处按钮原本从 `title` 反取无障碍名，同步改读 `data-tip`（合计 50 处改动）。
 - **存储页徽标与统一徽标合流**：「存储与清理」条目行的状态徽标原先自绘一套 `stg-badge`（比通用徽标更细的字重、`error` 档与全局 `danger` 叫法不一致），改走 `core/ui/badge.ts`；「不可恢复」现在与全局危险色同档。
 - **模型卡菜单定位不再各算各的**：模型账号卡与分组卡的「⋯」菜单原本内联写视口数学（右对齐、底部放不下翻上方、8px 钳制），改走 `placePopover` 唯一实现，与其余浮层同一套边界规则。
+
+### 编辑器与 Markdown
+
+- **3D 围栏卡片可直接「预览」**：```model 卡片上的【全屏】换成【预览】，在内容区标签页打开可旋转缩放的只读 3D 视图——与文件 3D 视图共用同一套渲染与释放逻辑，顶点直接取自围栏文本；同一段围栏复用同一个标签页，围栏文本随命名会话快照保存。
+- **PDF / 3D 视图按钮补上专用图标**：标签条上的视图切换按钮此前在 PDF 与 3D 视图下显示空白（图标名没注册），现补 `view-pdf`（文档 + 书签丝带）与 `view-3d`（等轴立方体）两个注册表图标。
+- **PDF 兼容旧 WebView2 运行时**：pdf.js 6.x 依赖 `Map.prototype.getOrInsertComputed` 等较新 API，WebView2 的 Chromium 落后时首帧渲染直接报错（`is not a function`）。新增 `pdf-compat.mjs` 在 pdf.js 与 worker 加载前按需补齐（getOrInsert / getOrInsertComputed / Promise.withResolvers / Uint8Array 的 toHex / toBase64 / fromBase64），worker 走包装入口同样注入。
+- **3D 模型取景修正**：偏移坐标的模型（如 0..1 的立方体）此前会被推出画面、只露出一块被裁切的面；现在先平移到包围球中心再取景（拖动旋转也以模型自身为中心）、按 3/4 视角留边距，并改用双面渲染（STL / OBJ 面缠绕不一致时不再整面消失）。
 
 ## v1.4.0 — 2026-12-10
 
