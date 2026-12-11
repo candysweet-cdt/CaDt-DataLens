@@ -79,6 +79,7 @@ export interface AIPanelHost {
     mockScenario: any;
     openAgentTab: any;
     openAgentTeamTab: any;
+    openModelPreview: any;
     openAppPageTab: any;
     openBgTermTab: any;
     openBrowserTab: any;
@@ -227,6 +228,8 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
         openAgentTab: (...args: any[]) => host.openAgentTab(...args),
         // 智能体团队详情：内容区标签页（主代理 + 子代理树）
         openAgentTeamTab: (...args: any[]) => host.openAgentTeamTab(...args),
+        // ```model 围栏卡片的「预览」：内容区标签页开只读 3D 视图（可旋转缩放）
+        openModelPreview: (...args: any[]) => host.openModelPreview(...args),
         // 支线对话标签页：完整会话渲染在内容区，面板继续显示主对话
         openSideChatTab: (...args: any[]) => host.openSideChatTab(...args),
         // 输入区展开编辑标签页：长文大编辑面，与输入区双向同步

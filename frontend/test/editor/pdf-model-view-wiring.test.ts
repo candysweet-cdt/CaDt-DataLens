@@ -10,6 +10,8 @@ import {readAllStyles} from '../_helpers/css.ts';
 import {clampPdfPage, pdfFitScale} from '../../src/editor/views/editor-pdf-view.ts';
 import {parseObj, parseStl, parseAsciiStl, parseModelText} from '../../src/core/render/model-parse.ts';
 import {WIDGET_LANGS} from '../../src/core/render/visual-spec.ts';
+import {TAB_KINDS} from '../../src/core/tab-kinds.ts';
+import {ICONS} from '../../src/core/icons.ts';
 
 const src = (rel) => readFileSync(fileURLToPath(new URL('../../src/' + rel, import.meta.url)), 'utf8');
 
@@ -102,6 +104,48 @@ test('STL / OBJ 解析：ASCII、二进制与三角化', () => {
     assert.equal(parseModelText('# solid facet model\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3').length, 9);
 });
 
+test('PDF 兼容层：旧 WebView2 缺的新 API 在 pdf.js 与 worker 之前补齐', async () => {
+    const vendorUrl = (rel) => new URL('../../public/vendor/pdfjs/' + rel, import.meta.url);
+    assert.ok(existsSync(fileURLToPath(vendorUrl('pdf-compat.mjs'))), 'pdf-compat.mjs 缺失');
+    assert.ok(existsSync(fileURLToPath(vendorUrl('pdf.worker.entry.mjs'))), 'pdf.worker.entry.mjs 缺失');
+    const pdf = src('editor/views/editor-pdf-view.ts');
+    assert.match(pdf, /const PDFJS_COMPAT_URL = '\/vendor\/pdfjs\/pdf-compat\.mjs';/);
+    assert.match(pdf, /import\(\/\* @vite-ignore \*\/ PDFJS_COMPAT_URL\)\s*\.then\(\(\) => import\(\/\* @vite-ignore \*\/ PDFJS_URL\)\)/,
+        '兼容层必须先于 pdf.js 求值');
+    assert.match(pdf, /const PDFJS_WORKER_URL = '\/vendor\/pdfjs\/pdf\.worker\.entry\.mjs';/);
+    const entry = readFileSync(fileURLToPath(vendorUrl('pdf.worker.entry.mjs')), 'utf8');
+    const compatAt = entry.indexOf("'./pdf-compat.mjs'");
+    const workerAt = entry.indexOf("'./pdf.worker.min.mjs'");
+    assert.ok(compatAt >= 0 && workerAt > compatAt, 'worker 入口必须先求值兼容层再加载 worker 主模块');
+    // 兼容层本身可执行且语义正确（node 里导入即给 Map/WeakMap 补齐；已有实现不会被覆盖）
+    await import(vendorUrl('pdf-compat.mjs').href);
+    const mapProto: any = Map.prototype;
+    const weakProto: any = WeakMap.prototype;
+    assert.equal(typeof mapProto.getOrInsertComputed, 'function');
+    assert.equal(typeof weakProto.getOrInsertComputed, 'function');
+    const m: any = new Map();
+    let calls = 0;
+    assert.equal(m.getOrInsertComputed('k', (key) => { calls += 1; return key + '!'; }), 'k!');
+    assert.equal(m.getOrInsertComputed('k', () => { calls += 1; return 'x'; }), 'k!', '已存在的键不再回调');
+    assert.equal(calls, 1);
+    assert.equal(m.getOrInsert('k', 'y'), 'k!');
+    assert.equal(m.getOrInsert('n', 'v'), 'v');
+});
+
+test('3D 取景：几何平移到包围球中心、3/4 视角、双面渲染', () => {
+    const model = src('editor/views/editor-model-view.ts');
+    assert.match(model, /geometry\.translate\(-sphereCenter\.x, -sphereCenter\.y, -sphereCenter\.z\)/,
+        '偏移模型要先平移到包围球中心，否则被推出画面');
+    assert.match(model, /side: THREE\.DoubleSide/, '一致缠绕不可靠，单面剔除会让整面消失');
+    assert.match(model, /const MODEL_VIEW_DIR = \[0\.646, 0\.388, 0\.646\];/);
+    assert.match(model, /\* 1\.15 \* \(doc\.modelZoom \|\| 1\)/, '取景要留边距');
+    const mr = src('core/render/model-render.ts');
+    assert.match(mr, /geometry\.translate\(-sphereCenter\.x, -sphereCenter\.y, -sphereCenter\.z\)/);
+    assert.match(mr, /side: THREE\.DoubleSide/);
+    assert.match(mr, /const dist = radius \/ Math\.sin\(\(22\.5 \* Math\.PI\) \/ 180\) \* 1\.15;/);
+    assert.match(mr, /camera\.position\.set\(0\.646 \* dist, 0\.388 \* dist, 0\.646 \* dist\);/);
+});
+
 test('PDF 页码框与 3D 资源：页码走 setRange/setValue，隐藏即释放 WebGL 上下文', () => {
     const pdf = src('editor/views/editor-pdf-view.ts');
     assert.match(pdf, /setRange\(\{min: 1, max: pdfDoc\.numPages\}\)/);
@@ -121,6 +165,38 @@ test('PDF 页码框与 3D 资源：页码走 setRange/setValue，隐藏即释放
     assert.match(g, /resumeModelInDoc\(doc\)/);
     assert.match(g, /createEditorPdfView\(\{/);
     assert.match(g, /createEditorModelView\(\{/);
+});
+
+test('视图按钮图标：pdf / model 用注册表里的专用图标', () => {
+    const util = src('editor/engine/editor-util.ts');
+    assert.match(util, /pdf: 'view-pdf',/, '生效的 VIEW_ICONS 在 editor-util.ts');
+    assert.match(util, /model: 'view-3d',/);
+    assert.ok(ICONS['view-pdf'], 'view-pdf 未注册');
+    assert.ok(ICONS['view-3d'], 'view-3d 未注册');
+    const legacy = src('editor/editor-groups.ts');
+    assert.match(legacy, /pdf: 'view-pdf',/);
+    assert.match(legacy, /model: 'view-3d',/);
+});
+
+test('3D 围栏「预览」：卡片按钮 + 只读标签页 + 围栏文本渲染链', () => {
+    const kind = TAB_KINDS.find((k) => k.kind === 'modelPreview');
+    assert.ok(kind, 'TAB_KINDS 缺 modelPreview');
+    assert.equal(kind.marker, 'modelPreview');
+    assert.equal(kind.icon, 'view-3d');
+    assert.ok(ICONS[kind.icon], 'TAB_KINDS 图标未注册');
+    const g = src('editor/editor-groups.ts');
+    assert.match(g, /modelPreview: \(doc: any\) => modelView\.createModelPreviewDoc\(doc, deps\.els\.tabsHost\)/);
+    const mv = src('editor/views/editor-model-view.ts');
+    assert.match(mv, /function createModelPreviewDoc/);
+    assert.match(mv, /doc\.tabUnmount = \(\) => releaseModel\(doc\)/);
+    assert.match(mv, /parseModelText\(String\(doc\.modelText\)\)/, '围栏文本走 parseModelText，不读磁盘');
+    const bridge = src('bridge/views/bridge-model-preview-view.ts');
+    assert.match(bridge, /marker: 'modelPreview'/);
+    assert.match(bridge, /extra: \{modelText: text\}/);
+    const widget = src('core/render/widget.ts');
+    assert.match(widget, /lang === 'model' && typeof opts\.openModelPreview === 'function'/);
+    assert.match(widget, /widgetButton\('预览'/);
+    assert.match(src('ai/tools/ai-tool-cards.ts'), /openModelPreview,/);
 });
 
 test('围栏：model 语言已注册，渲染走静态图并释放上下文', () => {

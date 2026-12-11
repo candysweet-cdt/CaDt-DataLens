@@ -317,11 +317,15 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
         if (typeof opts.copyText === 'function') opts.copyText(code, LANG_LABELS[lang] || String(lang).toUpperCase());
     });
     actions.append(srcButton, copyButton);
-    // 全屏：复用图片灯箱看大图（滚轮缩放 / 拖拽平移）。只有 SVG 类卡片能进——
-    // 异步引擎产物（mermaid / echarts / graph / wordcloud）取渲染后的静态 SVG，svg 卡取源码；
-    // html 卡不是一张图，不显示这个按钮。
+    // 全屏 / 预览：svg / 引擎产物进灯箱看大图；3D 卡片换成「预览」——
+    // 静态图在灯箱里也只能看，预览在标签页开可旋转缩放的只读视图。
     const isSvgLike = !!ASYNC_RENDERERS[lang] || lang === 'svg';
-    if (isSvgLike && typeof opts.openFullscreen === 'function') {
+    if (lang === 'model' && typeof opts.openModelPreview === 'function') {
+        const previewButton = widgetButton('预览', '在标签页中打开可旋转缩放的三维预览', () => {
+            opts.openModelPreview(code, (LANG_LABELS[lang] || '3D') + ' · ' + (KIND_LABELS[kind] || '图示'));
+        });
+        actions.append(previewButton);
+    } else if (isSvgLike && typeof opts.openFullscreen === 'function') {
         const fullButton = widgetButton('全屏', '在灯箱中放大查看', () => {
             const svg = ASYNC_RENDERERS[lang] ? (asyncSvg.get(node) || '') : code;
             if (!svg) {

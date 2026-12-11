@@ -70,6 +70,9 @@ export const TAB_KINDS: readonly TabKind[] = [
             if (!t) return null;
             return {icon: 'key', label: t.key || doc.name};
         }},
+    // AI 回答里 ```model 围栏的「预览」：只读 3D 视图（可旋转缩放）。
+    // 视图工厂在 editor 域（editor-model-view.ts），正文由 doc.modelText 携带。
+    {marker: 'modelPreview', kind: 'modelPreview', icon: 'view-3d', label: '3D 预览'},
 ];
 
 /**

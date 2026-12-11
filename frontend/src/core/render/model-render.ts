@@ -22,8 +22,18 @@ export async function renderModelToSvg(code: unknown, themeId: unknown): Promise
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
+    // 与文件视图同一条取景约定：平移到包围球中心为原点，再从 3/4 方向看。
+    if (geometry.boundingSphere) {
+        const sphereCenter = geometry.boundingSphere.center;
+        geometry.translate(-sphereCenter.x, -sphereCenter.y, -sphereCenter.z);
+        geometry.computeBoundingSphere();
+    }
     const radius = geometry.boundingSphere ? Math.max(0.001, geometry.boundingSphere.radius) : 1;
-    const material = new THREE.MeshStandardMaterial({color: 0x8fa4c8, metalness: 0.15, roughness: 0.75, flatShading: true});
+    const material = new THREE.MeshStandardMaterial({
+        color: 0x8fa4c8, metalness: 0.15, roughness: 0.75, flatShading: true,
+        // 双面渲染：ASCII STL 常有不一致缠绕，单面剔除会让整面消失。
+        side: THREE.DoubleSide,
+    });
     const mesh = new THREE.Mesh(geometry, material);
     const scene = new THREE.Scene();
     scene.add(mesh);
@@ -35,8 +45,8 @@ export async function renderModelToSvg(code: unknown, themeId: unknown): Promise
     fill.position.set(-radius, -radius, -radius);
     scene.add(fill);
     const camera = new THREE.PerspectiveCamera(45, WIDTH / HEIGHT, radius / 100, radius * 100);
-    const dist = radius / Math.sin((22.5 * Math.PI) / 180);
-    camera.position.set(0, radius * 0.35, dist);
+    const dist = radius / Math.sin((22.5 * Math.PI) / 180) * 1.15;
+    camera.position.set(0.646 * dist, 0.388 * dist, 0.646 * dist);
     camera.lookAt(0, 0, 0);
     let renderer: any = null;
     let dataUrl = '';

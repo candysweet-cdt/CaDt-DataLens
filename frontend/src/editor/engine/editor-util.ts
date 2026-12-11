@@ -36,6 +36,8 @@ const VIEW_ICONS: Record<string, string> = {
     video: 'view-video',
     audio: 'view-audio',
     document: 'doc',
+    pdf: 'view-pdf',
+    model: 'view-3d',
     render: 'view-render',
     patch: 'view-patch',
     split: 'view-split',

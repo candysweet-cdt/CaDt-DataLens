@@ -16,6 +16,7 @@ import {createBridgeComposerExpand} from './views/bridge-composer-expand-view.ts
 import {createBridgeGroupMemberView} from './views/bridge-group-member-view.ts';
 import {createBridgeMemoView} from './memo/bridge-memo-view.ts';
 import {createBridgeAppPageView} from './views/bridge-app-page-view.ts';
+import {createBridgeModelPreviewView} from './views/bridge-model-preview-view.ts';
 import {createBridgeDatabaseView} from './views/bridge-database-view.ts';
 import {createBridgeOrchestrationView} from './views/bridge-orchestration-view.ts';
 import {createSandboxStartupCheck} from '../ai/security/ai-sandbox-startup-check.ts';
@@ -35,6 +36,8 @@ const groupMemberMod = createBridgeGroupMemberView(deps);
 const memoMod = createBridgeMemoView(deps);
 // 应用页面标签页：使用统计 / 定时任务 / 操作记录 / 补丁库（清单在 core/app-pages.js）
 const appPageMod = createBridgeAppPageView(deps);
+// 3D 预览标签页：AI 回答里 ```model 围栏的「预览」（可旋转缩放的只读视图）
+const modelPreviewMod = createBridgeModelPreviewView(deps);
 // 数据库连接标签页：侧栏「数据库」面板双击工作区条目打开（一个标签 = 一个库会话，视图在 db 域）
 const databaseMod = createBridgeDatabaseView(deps);
 // 编排看板标签页：独立业务对象（doc.orchestrationSpec）；挂载器由 main 注入
@@ -497,7 +500,7 @@ function materializeBrowserTab(tabId: any, info: any = undefined) {
 
 
     return {
-        ...termMod, ...agentMod, ...teamMod, ...sideChatMod, ...composerExpandMod, ...groupMemberMod, ...memoMod, ...appPageMod, ...databaseMod, ...orchestrationMod, ...gitMod, ...cliMod,
+        ...termMod, ...agentMod, ...teamMod, ...sideChatMod, ...composerExpandMod, ...groupMemberMod, ...memoMod, ...appPageMod, ...databaseMod, ...orchestrationMod, ...gitMod, ...cliMod, ...modelPreviewMod,
         openBrowserTab, materializeBrowserTab, openVirtualDoc,
     };
 }

@@ -131,6 +131,10 @@ export function serializeVirtual(doc: Record<string, any>, warn?: (msg: string) 
             spec.db = doc.dbRedisKeySpec && doc.dbRedisKeySpec.db ? doc.dbRedisKeySpec.db : '';
             spec.redisKey = doc.dbRedisKeySpec && doc.dbRedisKeySpec.key ? doc.dbRedisKeySpec.key : '';
             break;
+        case 'modelPreview':
+            // 围栏文本本身就是待渲染的数据（≤200 KB，纯值），随快照保存，恢复时按同一段文本重建。
+            spec.modelText = String(doc.modelText || '');
+            break;
         default:
             break;
     }

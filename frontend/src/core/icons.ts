@@ -209,6 +209,10 @@ const rawIcons: Record<string, string> = {
     'view-md-live': '<rect x="1.8" y="1.8" width="12.4" height="12.4" rx="2.4"/><path d="M4.6 5.8V4.9h6.8v0.9M8 4.9v6.4M6.7 11.3h2.6"/>',
     // 插件视图兜底（面板 + 文本行 + 圆点）
     'view-panel': '<rect x="1.7" y="2.5" width="12.6" height="11" rx="1.1"/><path d="M4.8 6.3h6.4M4.8 9.1h3.7"/><circle cx="12.1" cy="10.9" r="1.4" fill="currentColor" stroke="none"/>',
+    // 3D 视图：等轴立方体（文件视图按钮与 3D 预览标签页共用）
+    'view-3d': '<path d="M8 1.9 13.6 5v6.1L8 14.3 2.4 11.1V5z"/><path d="M2.4 5 8 8.1 13.6 5M8 8.1v6.2"/>',
+    // PDF 视图：文档 + 书签丝带（与文本视图的纯文档图标区分开）
+    'view-pdf': '<path d="M4 2.4h4.6l2.6 2.6v8.2a.7.7 0 0 1-.7.7H4a.7.7 0 0 1-.7-.7V3.1c0-.4.3-.7.7-.7z"/><path d="M8.6 2.4V5h2.6"/><path d="M8 8.2v4.2l1.1-.9 1.1.9V8.2z"/>',
     // 应用页面（活动栏 ab-app-pages 同款 2×2 方格，20 网格按 0.8 缩到 16 网格）
     'apps': '<rect x="2.6" y="2.9" width="4.3" height="4.3" rx="0.9"/><rect x="9.1" y="2.9" width="4.3" height="4.3" rx="0.9"/><rect x="2.6" y="9" width="4.3" height="4.3" rx="0.9"/><rect x="9.1" y="9" width="4.3" height="4.3" rx="0.9"/>',
 };

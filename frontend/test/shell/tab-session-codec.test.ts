@@ -40,6 +40,8 @@ test('serializeVirtual：覆盖 TAB_KINDS 每一项，未知类型返回 null �
         dbTable: baseVirtualDoc('dbTable', 'dbTable', {dbTableSpec: {entryId: 'e-1', db: 'main', table: 'users'}}),
         dbConsole: baseVirtualDoc('dbConsole', 'dbConsole', {dbConsoleSpec: {entryId: 'e-2'}}),
         dbRedisKey: baseVirtualDoc('dbRedisKey', 'dbRedisKey', {dbRedisKeySpec: {entryId: 'e-3', db: '0', key: 'k'}}),
+        // 真实形状：围栏文本本身就是待渲染数据（≤200 KB 纯值），随快照保存
+        modelPreview: baseVirtualDoc('modelPreview', 'modelPreview', {modelText: 'solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid s'}),
     };
     for (const spec of TAB_KINDS) {
         const doc = docs[spec.kind];

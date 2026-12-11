@@ -509,6 +509,8 @@ const VIRTUAL_TAB_VIEWS = {
     orchestration: (doc: any) => deps.createOrchestrationView(doc),
     // 应用页面（使用统计 / 定时任务 …）：一个类型装 N 个功能页，按 doc.appPage 分派在工厂内部
     apppage: (doc: any) => deps.createAppPageView(doc),
+    // AI 回答里 ```model 围栏的「预览」：只读 3D 视图（可旋转缩放），正文在 doc.modelText
+    modelPreview: (doc: any) => modelView.createModelPreviewDoc(doc, deps.els.tabsHost),
     // 数据库（侧栏会话树打开，方案 §11.8）：数据表 / 查询控制台 / Redis 键查看器三个标签类型，
     // 分派都在 main.js 注入的同一工厂内部（按 doc.dbTableSpec / doc.dbConsoleSpec / doc.dbRedisKeySpec）
     dbTable: (doc: any) => deps.createDbTabView(doc),
@@ -950,8 +952,8 @@ const VIEW_ICONS = {
     video: 'view-video',
     audio: 'view-audio',
     document: 'doc',
-    pdf: 'doc',
-    model: 'view-render',
+    pdf: 'view-pdf',
+    model: 'view-3d',
     render: 'view-render',
     patch: 'view-patch',
     split: 'view-split',

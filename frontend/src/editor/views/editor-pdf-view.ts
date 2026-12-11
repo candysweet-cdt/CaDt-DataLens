@@ -16,23 +16,28 @@ interface PdfViewDeps {
 }
 
 const PDFJS_URL = '/vendor/pdfjs/pdf.min.mjs';
-const PDFJS_WORKER_URL = '/vendor/pdfjs/pdf.worker.min.mjs';
+// 兼容层：WebView2 的 Chromium 可能落后于 pdf.js 6.x（Map.prototype.getOrInsertComputed 等新 API）。
+const PDFJS_COMPAT_URL = '/vendor/pdfjs/pdf-compat.mjs';
+// worker 走包装入口：入口内先装兼容层再加载 worker 主模块（worker 是独立全局环境）。
+const PDFJS_WORKER_URL = '/vendor/pdfjs/pdf.worker.entry.mjs';
 const ZOOM_OPTIONS = ['适配宽度', '75%', '100%', '125%', '150%', '200%'].map((value) => ({value, label: value}));
 
 let pdfjsPromise: Promise<any> | null = null;
 
-// 懒加载 pdf.js（ESM 构建）并固定 worker 路径；失败清缓存允许重试。
+// 懒加载兼容层与 pdf.js（ESM 构建）并固定 worker 路径；失败清缓存允许重试。
 export function ensurePdfJs(): Promise<any> {
     if (!pdfjsPromise) {
-        pdfjsPromise = import(/* @vite-ignore */ PDFJS_URL).then((mod: any) => {
-            try {
-                mod.GlobalWorkerOptions.workerSrc = new URL(PDFJS_WORKER_URL, window.location.href).toString();
-            } catch (e) { /* 忽略原因：workerSrc 设置失败时 pdf.js 会退回主线程渲染，功能可用只是慢。 */ }
-            return mod;
-        }).catch((err: any) => {
-            pdfjsPromise = null;
-            throw err;
-        });
+        pdfjsPromise = import(/* @vite-ignore */ PDFJS_COMPAT_URL)
+            .then(() => import(/* @vite-ignore */ PDFJS_URL))
+            .then((mod: any) => {
+                try {
+                    mod.GlobalWorkerOptions.workerSrc = new URL(PDFJS_WORKER_URL, window.location.href).toString();
+                } catch (e) { /* 忽略原因：workerSrc 设置失败时 pdf.js 会退回主线程渲染，功能可用只是慢。 */ }
+                return mod;
+            }).catch((err: any) => {
+                pdfjsPromise = null;
+                throw err;
+            });
     }
     return pdfjsPromise;
 }

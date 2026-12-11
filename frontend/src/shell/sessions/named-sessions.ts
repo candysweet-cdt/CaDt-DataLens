@@ -175,9 +175,11 @@ export function createNamedSessions(depsInput: any) {
                     if (typeof t.openGroupMemberTab === 'function') t.openGroupMemberTab({groupId: spec.groupId,
                         agentId: spec.agentId, name: spec.name, groupTitle: spec.groupTitle});
                     break;
-                case 'orchestration':
-                    if (typeof t.openOrchestrationTab === 'function') t.openOrchestrationTab({id: spec.batchId, title: spec.title, workspace: spec.workspace});
+                case 'modelPreview':
+                    if (typeof t.openModelPreviewTab === 'function') t.openModelPreviewTab(spec.modelText, spec.name);
                     break;
+                case 'orchestration':
+                    if (typeof t.openOrchestrationTab === 'function') t.openOrchestrationTab({id: spec.batchId, title: spec.title, workspace: spec.workspace});                    break;
                 case 'dbTable':
                 case 'dbConsole':
                 case 'dbRedisKey': {
