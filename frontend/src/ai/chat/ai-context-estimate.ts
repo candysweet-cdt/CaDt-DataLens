@@ -88,6 +88,12 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
         for (let i = 0; i < limit; i++) {
             const message = session.messages[i];
             if (!message) continue;
+            // —— 注入消息的三种寿命（docs/unfinished-plans/message-priority.md R3）——
+            // trace     ：纯对话区留痕，永不发给模型（changes-summary / model-switch / slim-note）
+            // ephemeral ：只在产生时随下一请求有效，历史不再发（systemNote 且无 dedupeKey）
+            // transient ：同类只发最新一条，历史留全（有 dedupeKey）
+            // 三者都没有 = 永久。新增注入点必须落进其中一类，否则就是「每轮都发 + 计轮次」，
+            // 上下文会被它拖着长（旧事故：清单催促曾因节流失效堆到 339 条）。
             // 文件改动汇总卡是纯 UI 载体，不发给模型
             if (message.kind === 'changes-summary') continue;
             // 模型切换 / 应急收缩留痕只是对话里的可视注记，不进入模型上下文

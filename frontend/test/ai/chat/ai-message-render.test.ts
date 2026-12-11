@@ -197,6 +197,7 @@ test('引用块：拆出单独渲染，点击在只读文档里打开全文', ()
     const wrap = mod.renderMessage({role: 'user', content}, 0, SESSION, dom.host, {});
     const row = wrap.find(byClass('ai-user-quote-row'));
     assert.ok(row, '引用块要有单独的行');
+    assert.ok(row.find(byClass('ai-user-quote-mark')), '行首用双引号标记，不画左侧竖线');
     assert.equal(wrap.find(byClass('ai-user-text')).textContent, '我的追问', '引用标记不能进正文');
     // 点击热区在整行（子元素不再各挂一份监听，避免冒泡双触发）
     row.fire('click');

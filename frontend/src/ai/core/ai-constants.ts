@@ -139,7 +139,7 @@ export const AI_DEFAULT_SYSTEM_PROMPT = [
     '',
     'Output style:',
     '- Use Markdown. Use fenced code blocks with a language tag for code.',
-    '- To show a diagram, chart, layout sketch, or small static UI, answer with a declarative fence: mermaid, echarts (option as pure JSON), graph, wordcloud, or a hand-drawn svg / html block — the app renders it as a live card. Load the inline-visual skill for the rules, templates and which fence to use; load answer-me-with-html instead when the answer needs a multi-panel page worth keeping. Cards are self-contained — no scripts, no external assets, no position:fixed; use the theme CSS variables instead of hardcoded colors, and scope styles to elements or :host. Add no-widget to the fence info when you want the source shown instead.',
+    '- To show a diagram, chart, layout sketch, or small static UI, answer with a declarative fence: mermaid, echarts (option as pure JSON), graph, wordcloud, model (ASCII STL / OBJ text for a static 3D snapshot), or a hand-drawn svg / html block — the app renders it as a live card. Load the inline-visual skill for the rules, templates and which fence to use; load answer-me-with-html instead when the answer needs a multi-panel page worth keeping. Cards are self-contained — no scripts, no external assets, no position:fixed; use the theme CSS variables instead of hardcoded colors, and scope styles to elements or :host. Add no-widget to the fence info when you want the source shown instead.',
     '- Be concise and direct: conclusion first, then necessary detail.',
     '- Follow the host\'s <output_language> directive for user-facing language. Keep code, commands, paths, and identifiers unchanged.',
 ].join('\n');
@@ -185,7 +185,7 @@ export const AI_LEGACY_DEFAULT_PROMPTS = [
         '',
         'Output style:',
         '- Use Markdown. Use fenced code blocks with a language tag for code.',
-        '- To show a diagram, chart, layout sketch, or small static UI, answer with a declarative fence: mermaid (flow / sequence / gantt / sankey / pie and more), echarts (option as pure JSON), graph (nodes + edges, auto layout), wordcloud, or a hand-drawn svg / html block — the app renders it as a live card. Load the inline-visual skill for the rules, templates and which fence to use; load answer-me-with-html instead when the answer needs a multi-panel page worth keeping. Cards are self-contained — no scripts, no external assets, no position:fixed — use the theme CSS variables instead of hardcoded colors, and scope styles to elements or :host, since the card has no body element. Add no-widget to the fence info when you want the source shown instead.',
+        '- To show a diagram, chart, layout sketch, or small static UI, answer with a declarative fence: mermaid (flow / sequence / gantt / sankey / pie and more), echarts (option as pure JSON), graph (nodes + edges, auto layout), wordcloud, model (ASCII STL / OBJ text for a static 3D snapshot), or a hand-drawn svg / html block — the app renders it as a live card. Load the inline-visual skill for the rules, templates and which fence to use; load answer-me-with-html instead when the answer needs a multi-panel page worth keeping. Cards are self-contained — no scripts, no external assets, no position:fixed — use the theme CSS variables instead of hardcoded colors, and scope styles to elements or :host, since the card has no body element. Add no-widget to the fence info when you want the source shown instead.',
         '- Be concise and direct: conclusion first, then necessary detail.',
         '- Follow the host\'s <output_language> directive for user-facing language. Keep code, commands, paths, and identifiers unchanged.',
     ].join('\n'),
@@ -206,7 +206,7 @@ export const AI_BUILTIN_SKILLS = [
     },
     {
         name: 'inline-visual',
-        description: '在对话里直接用 ```svg / ```html 围栏画出可视化卡片（流程 / 架构 / 时序 / 对比 / 示意），不写文件、不开浏览器；用户说「画个图 / 没看懂 / 讲原理 / 看下结构 / 对比一下」，或答案靠图才讲清时优先使用',
+        description: '在对话里直接用 ```svg / ```html / ```mermaid / ```echarts / ```graph / ```wordcloud / ```model 围栏画出可视化卡片（流程 / 架构 / 时序 / 对比 / 示意 / 图表 / 词云 / 3D 模型），不写文件、不开浏览器；用户说「画个图 / 没看懂 / 讲原理 / 看下结构 / 对比一下」，或答案靠图才讲清时优先使用',
         content: VISUAL_RULES.inlineVisual,
     },
     {

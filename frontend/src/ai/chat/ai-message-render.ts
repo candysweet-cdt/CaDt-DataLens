@@ -257,6 +257,11 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
                     };
                     // 气泡里只展示引用正文：「引用 · 助手回复 #N」是内部下标噪声，不占版面
                     //（出处信息保留在悬浮气泡与点开的全文标题里）。点击热区只挂整行。
+                    // 行首双引号标记（图标注册表 quote）：不用左边框竖线，避免与气泡框叠成多层框线。
+                    const mark = document.createElement('span');
+                    mark.className = 'ai-user-quote-mark';
+                    mark.innerHTML = iconSvg('quote', 12);
+                    row.appendChild(mark);
                     const excerpt = document.createElement('span');
                     excerpt.className = 'ai-user-quote-excerpt clickable';
                     excerpt.textContent = quoteCardExcerpt(quote.text, 120);
