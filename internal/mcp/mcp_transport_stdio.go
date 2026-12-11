@@ -64,7 +64,7 @@ func (t *stdioTransport) start(ctx context.Context) error {
 	if cwd := strings.TrimSpace(t.cfg.Cwd); cwd != "" {
 		cmd.Dir = cwd
 	}
-	cmd.Env = mcpChildEnv(t.cfg.Env)
+	cmd.Env = mcpChildEnv(t.cfg.Env, t.deps.resolveToken)
 	mcpHideWindow(cmd)
 	cmd.Cancel = func() error { return mcpKillTree(cmd) }
 	cmd.WaitDelay = mcpWaitPipeDelay

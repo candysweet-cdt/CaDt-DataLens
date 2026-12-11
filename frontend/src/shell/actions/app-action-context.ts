@@ -33,7 +33,6 @@ export const APP_ACTIONS = [
     'get_settings', 'get_editor', 'get_content', 'get_git', 'get_ai', 'get_explorer', 'get_plugins', 'get_terminal', 'get_storage',
     'get_session_stats', 'get_usage_stats', 'get_permissions', 'compact_session', 'get_health',
     'get_activity', 'get_patch', 'patch_set_root', 'patch_repreview',
-    'get_gen_models', 'set_gen_model', 'delete_gen_model',
     'get_lifecycle_hooks', 'add_lifecycle_hook', 'update_lifecycle_hook', 'remove_lifecycle_hook',
     'db_list_connections', 'db_save_connection', 'db_delete_connection', 'db_test_connection',
     // 旧名（pre-command 时代）：保留为静默别名——技能表不再下发，历史会话 / 记忆里的调用仍能命中
@@ -42,6 +41,9 @@ export const APP_ACTIONS = [
     // 账号分组（自动轮换）：与群聊分组（create_group / get_groups）不同域
     'get_account_groups', 'create_account_group', 'dissolve_account_group',
     'install_plugin', 'uninstall_plugin',
+    'get_external_tools', 'set_external_source', 'delete_external_source', 'set_capability_backends',
+    'add_external_preset', 'set_bridge_config',
+    // 旧名（v2）：静默别名，历史会话 / 记忆里的调用仍能命中
     'get_mcp_servers', 'list_mcp_samples', 'install_mcp_sample', 'set_mcp_server', 'delete_mcp_server',
     'cognition_toggle',
     // 桌面控制授权：执行体在 AI 面板（需要会话上下文与审批卡通道），这里登记以保持动作对账

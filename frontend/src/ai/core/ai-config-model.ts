@@ -482,8 +482,7 @@ export function normalizeUsageConfig(raw: any) {
 
 // redactAIConfigMirror：写入 localStorage 的配置镜像要去掉所有凭据——
 // apiKey、extraHeaders（Authorization / x-api-key 的常见藏身处）、额度脚本的
-// usage.extraFields（cookie / 账号字段）、genModels 的自定义 headers，
-// 以及**代理地址里的 user:pass@**。
+// usage.extraFields（cookie / 账号字段），以及**代理地址里的 user:pass@**。
 //
 // 注意 proxy 只存在于 profile 上（normalizeProfile 产出），配置没有顶层 proxy
 // 字段——曾经只对顶层 copy.proxy 做替换，等于从未生效，代理口令明文进了镜像。
@@ -501,10 +500,6 @@ export function redactAIConfigMirror(text: any) {
                 if (profile.usage.extraFields) profile.usage.extraFields = {};
             }
             if (profile.extraHeaders) delete profile.extraHeaders;
-        }
-        for (const entry of copy.genModels || []) {
-            entry.apiKey = '';
-            if (entry.headers) delete entry.headers;
         }
         return JSON.stringify(copy);
     } catch (e) {

@@ -1,10 +1,10 @@
 // 录音转写适配器。离线引擎是可选能力，MCP 和服务商直接使用宿主绑定。
 import type {Backend} from '../../types/backend';
-import {DEFAULT_PROVIDER_BASE_URL, externalBoundProvider, externalProviderReady, normalizeExternalToolsConfig} from '../tools/ai-external-tools.ts';
+import {externalBackendPublicName, externalSlotBackends, normalizeExternalToolsConfig} from '../tools/ai-external-tools.ts';
 import {encodeWav, hasRecordingSpeech, recordingToWav} from './voice-audio.ts';
 
 export type VoiceBackend = Pick<Backend, 'MCPRecordingTools' | 'MCPTranscribeRecording'
-    | 'ToolsConfigGetV2' | 'ExternalASRRecording' | 'CopyText'>;
+    | 'ToolsConfigGetV2' | 'CopyText'>;
 export class VoiceSetupRequired extends Error {}
 export type WavTranscriber = (wav: Blob, signal: AbortSignal) => Promise<string>;
 export type OfflineVoiceEngine = {
@@ -93,35 +93,39 @@ export async function prepareMcpRecording(prefs: {mcpTool?: string},
     return async (wav, signal) => backend.MCPTranscribeRecording(mcpTool, await encodeRecordingForBackend(wav, signal));
 }
 
-// prepareProviderRecording：内置 DeepSeek 语音识别。配置来源 v2（tools.json）：
-// asr 能力必须绑「内置 DeepSeek」且该账号已启用、配了 Key（掩码视图用 apiKeySet 表达）。
-export async function prepareProviderRecording(backend: Pick<VoiceBackend, 'ToolsConfigGetV2' | 'ExternalASRRecording'>)
+// prepareProviderRecording：语音识别走能力槽（v3）。取 asr 槽列表里第一个 MCP 后端，
+// 经已授权的 MCP 转写通道提交录音。报错只指向「语音识别来源」，不点名任何厂商。
+export async function prepareProviderRecording(
+    backend: Pick<VoiceBackend, 'ToolsConfigGetV2'>
+        & Partial<Pick<VoiceBackend, 'MCPRecordingTools' | 'MCPTranscribeRecording'>>)
     : Promise<{transcribeWav: WavTranscriber; host: string; origin: string}> {
-    if (!backend?.ToolsConfigGetV2 || !backend?.ExternalASRRecording) {
-        throw new Error('请更新 CaDt-DataLens 后使用服务商转写');
+    if (!backend?.ToolsConfigGetV2) {
+        throw new Error('请更新 CaDt-DataLens 后使用语音识别来源');
     }
     const config = normalizeExternalToolsConfig(await backend.ToolsConfigGetV2());
-    const bound = externalBoundProvider(config, 'asr');
-    if (!externalProviderReady(bound)) {
-        throw new VoiceSetupRequired('请在外部工具中启用内置 DeepSeek 账号、填写 API Key，并把语音识别来源设为内置 DeepSeek');
+    const slot = externalSlotBackends(config, 'asr');
+    const target = slot.find((item: any) => item && item.source && item.tool && !item.builtin);
+    const publicName = target ? externalBackendPublicName(target) : '';
+    if (!publicName) {
+        throw new VoiceSetupRequired('请在「应用页面 → 外部工具」为语音识别配置工具来源后端');
     }
-    const baseUrl = String((bound && bound.baseUrl) || DEFAULT_PROVIDER_BASE_URL);
-    let destination;
-    try {
-        destination = new URL(baseUrl);
-    } catch (e) {
-        throw new VoiceSetupRequired('服务商基础地址无效，请到「应用页面 → 外部工具」检查内置 DeepSeek 账号的地址');
+    if (!backend.MCPTranscribeRecording) {
+        throw new Error('当前应用版本不支持语音识别来源');
     }
-    if (!['http:', 'https:'].includes(destination.protocol) || !destination.hostname || destination.username || destination.password) {
-        throw new VoiceSetupRequired('服务商基础地址无效，请到「应用页面 → 外部工具」检查内置 DeepSeek 账号的地址');
+    if (backend.MCPRecordingTools) {
+        const tools = await backend.MCPRecordingTools();
+        if (!Array.isArray(tools) || !tools.includes(publicName)) {
+            throw new VoiceSetupRequired('语音识别来源不可用，请检查「应用页面 → 外部工具」');
+        }
     }
+    const sourceName = String(target.source);
     const transcribeWav: WavTranscriber = async (wav, signal) => {
         const audio = await encodeRecordingForBackend(wav, signal);
         signal.throwIfAborted();
-        const result = await backend.ExternalASRRecording(baseUrl, audio);
-        return String(result?.text ?? '');
+        const result: any = await backend.MCPTranscribeRecording!(publicName, audio);
+        return String(result && typeof result === 'object' ? (result.text ?? '') : (result ?? '')).trim();
     };
-    return {transcribeWav, host: destination.host, origin: destination.origin};
+    return {transcribeWav, host: sourceName, origin: '工具来源「' + sourceName + '」'};
 }
 
 export async function transcribe(recording: Blob, convert: WavTranscriber, signal: AbortSignal, chinesePunctuation: boolean) {

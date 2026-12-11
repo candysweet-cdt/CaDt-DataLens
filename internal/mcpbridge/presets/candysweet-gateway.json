@@ -1,0 +1,82 @@
+{
+  "baseUrl": "https://106.13.4.190/v1",
+  "auth": {"type": "bearer", "env": "BRIDGE_API_KEY"},
+  "tools": {
+    "ocr": {
+      "path": "/tools/ocr",
+      "request": "multipart",
+      "fileField": "file",
+      "fileParam": "path",
+      "fields": {"mode": "vl"},
+      "result": {"text": "markdown"},
+      "accept": ["png", "jpg", "jpeg", "webp"]
+    },
+    "tts": {
+      "path": "/tools/tts",
+      "request": "json",
+      "body": {"input": "{{text}}", "model": "cosyvoice3", "voice": "{{voice}}"},
+      "response": "binary",
+      "saveTo": "{{workspace}}/.cadt/gen/tts/",
+      "kind": "tts"
+    },
+    "asr": {
+      "path": "/tools/asr",
+      "request": "multipart",
+      "fileField": "file",
+      "fileParam": "path",
+      "result": {"text": "text"},
+      "accept": ["wav", "mp3", "ogg", "opus", "m4a"]
+    },
+    "image": {
+      "path": "/images/generations",
+      "request": "json",
+      "body": {
+        "model": "Qwen/Qwen-Image-2.1",
+        "prompt": "{{prompt}}",
+        "size": "{{size}}",
+        "n": "{{n}}",
+        "seed": "{{seed}}",
+        "response_format": "b64_json"
+      },
+      "response": "products",
+      "productsPath": "data",
+      "kind": "image",
+      "edit": {
+        "path": "/images/edits",
+        "request": "multipart",
+        "fileField": "image",
+        "fileParams": "reference",
+        "fields": {"prompt": "{{prompt}}", "size": "{{size}}"},
+        "response": "products",
+        "productsPath": "data",
+        "kind": "image"
+      }
+    },
+    "video": {
+      "path": "/videos",
+      "request": "json",
+      "body": {
+        "task": "t2va",
+        "prompt": "{{prompt}}",
+        "target": {"short_edge": 480, "duration_seconds": 5}
+      },
+      "kind": "video",
+      "async": {
+        "jobIdPath": "id",
+        "poll": {
+          "path": "/videos/{{jobId}}",
+          "intervalSec": 10,
+          "maxWaitSec": 1800,
+          "statusPath": "status",
+          "done": ["completed", "succeeded"],
+          "failed": ["failed", "error", "canceled"]
+        },
+        "fetch": {
+          "path": "/videos/{{jobId}}/content",
+          "response": "binary",
+          "saveTo": "{{workspace}}/.cadt/gen/video/"
+        }
+      }
+    }
+  }
+}

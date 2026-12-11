@@ -14,7 +14,8 @@ var mcpSecretEnvPattern = regexp.MustCompile(`(?i)KEY|PASSWORD|SECRET|TOKEN|CRED
 
 // mcpChildEnv 构造子进程环境：清洗后的父进程环境 + 显式配置。
 // 显式 env 不受过滤——用户写什么就传什么，这是他的授权行为；同名变量显式配置覆盖继承值。
-func mcpChildEnv(extra map[string]string) []string {
+// 值形如 dpapi:<id> 时在 spawn 前解密注入（配置与前端都不出现明文）。
+func mcpChildEnv(extra map[string]string, resolve func(string) string) []string {
 	extraLower := make(map[string]string, len(extra))
 	for k := range extra {
 		extraLower[strings.ToLower(k)] = ""
@@ -35,6 +36,14 @@ func mcpChildEnv(extra map[string]string) []string {
 		env = append(env, kv)
 	}
 	for k, v := range extra {
+		if resolve != nil && strings.HasPrefix(v, "dpapi:") {
+			plain := resolve(v)
+			if plain == "" {
+				// 解密失败：不把 dpapi: 引用当值注入（否则会被当成密钥发出去，且 401 无信号）。
+				continue
+			}
+			v = plain
+		}
 		env = append(env, k+"="+v)
 	}
 	return env

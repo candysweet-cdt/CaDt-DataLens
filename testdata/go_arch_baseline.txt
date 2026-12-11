@@ -38,6 +38,7 @@ installercli -> integration
 installercli -> skills
 mcp -> mcpregistry
 mcp -> netguard
+mcpbridge -> aigen
 mcpsamples -> mcp
 memo -> resourcelease
 oauthquota -> dpapi
@@ -56,10 +57,12 @@ storage -> aiartifact
 structuredir -> search
 terminal -> envvars
 toolsettings -> mcp
-toolsettings -> webtools
+toolsettings -> mcpbridge
+webmt -> aigen
 webtools -> aitransport
 webtools -> netguard
 webtools -> sessionlock
+webtools -> webmt
 windowreg -> launchargs
 windowreg -> windowgeom
 wipeguard -> search

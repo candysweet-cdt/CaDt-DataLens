@@ -1,14 +1,11 @@
-// service.go：外部工具配置 v2 的服务层——文件位置、一次性迁移、读写与补丁。
+// service.go：外部工具配置 v3 的服务层——文件位置、旧版留档、读写与补丁。
 //
 // 分层位置：toolconfig（L0 纯数据）之上、组合根之下的 L2 绑定层。它负责三件只有
 // 「知道全局环境」才能做的事：
 //
-//	1. 定位文件（应用数据目录 / tools.json、/tool-keys.json）
-//	2. 把 v1 两份文件（mcp.json + external-tools.json）迁移成 v2（一次性、幂等）
-//	3. 把明文 Key 交给 dpapi 加密后存进独立的凭据文件（配置里只留 dpapi:<id> 引用）
-//
-// 为什么放在独立包而不是根：迁移要同时 import mcp 与 webtools，而这两个包已经
-// import toolconfig（convert.go）——放进 toolconfig 会形成循环依赖。
+//  1. 定位文件（应用数据目录 / tools.json、/tool-keys.json）
+//  2. 读到旧版本（v2 或旧形状）时把文件留档改名，按默认配置启动（v3 不写迁移函数）
+//  3. 把明文 Key / 令牌交给 dpapi 加密后存进独立的凭据文件（配置里只留 dpapi:<id> 引用）
 package toolsettings
 
 import (
@@ -21,11 +18,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
-	"datalens/internal/mcp"
 	"datalens/internal/mcpauth"
 	"datalens/internal/toolconfig"
-	"datalens/internal/webtools"
 )
 
 // Deps 服务依赖（全部由根壳注入；必需项在 New 里 fail-fast）。
@@ -69,164 +65,74 @@ func (s *Service) root() (string, error) {
 	return root, nil
 }
 
-// ToolsConfigGetV2 读取 v2 配置（文件不存在时返回默认配置，不写盘）。
-// migrated=false 表示 tools.json 尚未生成，前端应提示「可运行一次迁移」。
+// ToolsConfigGetV2 读取 v3 配置（文件不存在时返回默认配置，不写盘）。
+// migrated=false 表示 tools.json 尚未生成。旧版本文件会被留档改名（见 readToolsConfig），
+// 并在 diags 里给出可展示的说明。
 func (s *Service) ToolsConfigGetV2() (map[string]interface{}, error) {
 	root, err := s.root()
 	if err != nil {
 		return nil, err
 	}
 	path := filepath.Join(root, "tools.json")
+	cfg, diags, err := s.readToolsConfig(path)
+	if err != nil {
+		return nil, err
+	}
 	_, statErr := os.Stat(path)
-	exists := statErr == nil
-
-	cfg, err := toolconfig.Read(path)
-	if err != nil {
-		return nil, err
-	}
 	return map[string]interface{}{
 		"config":   cfg,
-		"migrated": exists,
+		"migrated": statErr == nil,
 		"keyStore": s.hasKeyStore(),
-	}, nil
-}
-
-// ToolsConfigMigrate 把 v1 两份文件迁移成 tools.json（一次性、幂等）。
-//
-// 幂等：tools.json 已存在时直接返回现状（migrated=false），不重新合并——否则
-// P1 切换前的任何 v1 改动都会把 v2 里已有的编辑冲掉。
-//
-// 刻意不改名 v1 文件：P0 阶段运行态仍读 mcp.json / external-tools.json，
-// 改名会让现有功能立刻失效。改名与清理留到运行态切到 v2 之后。
-func (s *Service) ToolsConfigMigrate() (map[string]interface{}, error) {
-	root, err := s.root()
-	if err != nil {
-		return nil, err
-	}
-	toolsPath := filepath.Join(root, "tools.json")
-	if _, statErr := os.Stat(toolsPath); statErr == nil {
-		cfg, readErr := toolconfig.Read(toolsPath)
-		if readErr != nil {
-			return nil, readErr
-		}
-		// 两步迁移的第二步：老版本迁移过但还没改名（.v1.bak 是后补的），这里补上。
-		diags := s.renameLegacyV1Files(root)
-		return map[string]interface{}{
-			"config":   cfg,
-			"migrated": false,
-			"diags":    append([]string{"tools.json 已存在，未重复迁移"}, diags...),
-		}, nil
-	}
-
-	diags := make([]string, 0, 8)
-
-	// v1 来源：mcp.json。损坏时记录诊断、按空配置继续（迁移不能因为一份坏文件整体失败）。
-	var mcpCfg mcp.MCPConfig
-	if cfg, readErr := mcp.ReadConfigAt(root); readErr != nil {
-		diags = append(diags, "读取 mcp.json 失败，MCP 来源未迁移："+readErr.Error())
-		s.deps.Logf("warn", "外部工具迁移：读取 mcp.json 失败：%v", readErr)
-	} else {
-		mcpCfg = cfg
-	}
-
-	// v1 内置提供方：external-tools.json。同样容忍损坏。
-	var extCfg webtools.Config
-	extPath := filepath.Join(root, "external-tools.json")
-	if cfg, loadErr := webtools.LoadConfig(extPath); loadErr != nil {
-		if !errors.Is(loadErr, webtools.ErrConfigCorrupt) {
-			diags = append(diags, "读取 external-tools.json 失败，内置提供方未迁移："+loadErr.Error())
-		} else {
-			diags = append(diags, "external-tools.json 已损坏，内置提供方未迁移（原文件保留）")
-		}
-		s.deps.Logf("warn", "外部工具迁移：读取 external-tools.json 失败：%v", loadErr)
-	} else {
-		extCfg = cfg
-	}
-
-	result := toolconfig.MigrateLegacy(
-		mcp.ConfigEnabled(mcpCfg),
-		mcp.ToLegacyServers(mcpCfg),
-		webtools.ToLegacyExternal(extCfg),
-		mcp.LegacyTools(mcpCfg),
-	)
-	diags = append(diags, result.Diags...)
-
-	// 明文 Key → dpapi 密文凭据文件；失败则清掉占位引用并提示重填（绝不退回明文）。
-	if len(result.KeyMigrations) > 0 {
-		store, keyDiags := s.sealKeys(result.KeyMigrations)
-		diags = append(diags, keyDiags...)
-		for id, provider := range result.Config.BuiltinProviders {
-			if provider.KeyRef == "" {
-				continue
-			}
-			refID := strings.TrimPrefix(provider.KeyRef, "dpapi:")
-			if _, ok := store[refID]; !ok {
-				provider.KeyRef = ""
-				result.Config.BuiltinProviders[id] = provider
-			}
-		}
-	}
-
-	if err := toolconfig.Write(toolsPath, result.Config); err != nil {
-		return nil, err
-	}
-	// 两步迁移的第二步：v1 快照改名（迁移先成功落盘，再改名——两步分开，
-	// 改名失败不回滚迁移，只留诊断）。此后 v1 只读。
-	diags = append(diags, s.renameLegacyV1Files(root)...)
-	cfg, err := toolconfig.Read(toolsPath)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]interface{}{
-		"config":   cfg,
-		"migrated": true,
 		"diags":    diags,
-		"keyStore": s.hasKeyStore(),
+		"presets":  presetInfos(),
+		"bridges":  s.bridgeInfos(cfg),
 	}, nil
 }
 
-// renameLegacyV1Files 把 v1 配置改名为 .v1.bak 快照（不删除——回滚时改回原名即可）。
-// 运行态只读 tools.json，改名是收尾清理；任何失败只记诊断，不阻塞迁移。
-// 幂等：v1 文件不存在（已改名）直接跳过；目标 .v1.bak 已存在时保留原文件不覆盖。
-func (s *Service) renameLegacyV1Files(root string) []string {
-	diags := []string{}
-	for _, name := range []string{"mcp.json", "external-tools.json"} {
-		src := filepath.Join(root, name)
-		if _, err := os.Stat(src); err != nil {
-			continue // 已改名或从未存在
-		}
-		dst := src + ".v1.bak"
-		if _, err := os.Stat(dst); err == nil {
-			diags = append(diags, name+" 的备份 "+name+".v1.bak 已存在，原文件保留未改名")
-			continue
-		}
-		if err := os.Rename(src, dst); err != nil {
-			diags = append(diags, "v1 快照改名失败（不影响使用）："+name+"："+err.Error())
-			s.deps.Logf("warn", "外部工具迁移：v1 快照改名失败 %s：%v", name, err)
-			continue
-		}
-		diags = append(diags, "v1 快照已改名："+name+" → "+name+".v1.bak")
+// readToolsConfig 读取 tools.json；遇到旧版本（v2 / 旧形状）时把文件留档改名，
+// 返回默认配置与诊断。绝不把旧配置解析成半成品——v3 不写迁移函数。
+func (s *Service) readToolsConfig(path string) (toolconfig.Config, []string, error) {
+	cfg, err := toolconfig.Read(path)
+	if err == nil {
+		return cfg, nil, nil
 	}
-	return diags
+	if !errors.Is(err, toolconfig.ErrVersion) {
+		return toolconfig.Config{}, nil, err
+	}
+	diags := s.archiveLegacyConfig(path)
+	return toolconfig.Default(), diags, nil
+}
+
+// archiveLegacyConfig 把旧版 tools.json 改名为 tools.json.v2.bak 留档。
+// 同名备份已存在时保留原文件不动（不覆盖用户可能更早的备份），只给诊断。
+func (s *Service) archiveLegacyConfig(path string) []string {
+	target := path + ".v2.bak"
+	if _, err := os.Stat(target); err == nil {
+		// 已有更早的备份：改用带时间戳的文件名，绝不留在原地——否则下一次 Patch
+		// 会用新配置覆盖它，旧配置实际丢失（诊断曾承诺「原文件保留」）。
+		target = fmt.Sprintf("%s.v2-%d.bak", path, time.Now().Unix())
+	}
+	if err := os.Rename(path, target); err != nil {
+		msg := "旧版本 tools.json 留档失败（按默认配置启动，原文件保留）：" + err.Error()
+		s.deps.Logf("warn", "外部工具配置：%s", msg)
+		return []string{msg}
+	}
+	msg := "旧版本 tools.json 已留档为 " + filepath.Base(target) + "，本次按默认配置启动；请重新配置工具来源与能力后端"
+	s.deps.Logf("info", "外部工具配置：%s", msg)
+	return []string{msg}
 }
 
 // ToolsConfigPatchV2 应用增量补丁（双窗口安全：只覆盖本次改动的条目）。
 //
-// 文件必须已存在：缺文件时拒绝而不是静默建档——否则 Patch 会先写出一份空的 v2，
-// 之后 ToolsConfigMigrate 因「已存在」早退，v1 配置被永久孤立（评审 P0.1-4）。
+// 文件不存在时从 Default() 起步：v3 没有迁移步骤，首次编辑直接建档是正常路径。
+// 旧版本文件会先按 readToolsConfig 的口径留档改名，再基于默认配置打补丁。
 func (s *Service) ToolsConfigPatchV2(patchJSON string) (map[string]interface{}, error) {
 	root, err := s.root()
 	if err != nil {
 		return nil, err
 	}
 	path := filepath.Join(root, "tools.json")
-	if _, statErr := os.Stat(path); statErr != nil {
-		if os.IsNotExist(statErr) {
-			return nil, errors.New("外部工具配置尚未初始化，请先运行一次迁移")
-		}
-		return nil, statErr
-	}
-	base, err := toolconfig.Read(path)
+	base, _, err := s.readToolsConfig(path)
 	if err != nil {
 		return nil, err
 	}
@@ -255,109 +161,6 @@ func (s *Service) ToolsConfigValidateV2(configJSON string) error {
 		return err
 	}
 	return toolconfig.Validate(toolconfig.Normalize(cfg))
-}
-
-// keyRefID 内置提供方凭据的引用 id：与迁移期的 sealKeys / BuiltinProvider 读取同一口径
-// （internal/toolsettings/runtime.go 按 dpapi:<id> 反查 tool-keys.json）。
-func keyRefID(providerID string) string { return "builtin-" + providerID }
-
-// ToolsConfigSetProviderKey 给某个内置提供方（DeepSeek 账号）设置 / 更换 API Key。
-//
-// 为什么单独一个绑定而不是塞进 ToolsConfigPatchV2：v2 配置里只允许存 dpapi:<id> 引用，
-// 明文 Key 必须经 dpapi 加密另存 tool-keys.json（与迁移期 sealKeys 同一条路）。Patch
-// 只搬运已有引用，不产生密文——若允许明文进 Patch，就等于允许明文进工具的配置文件。
-//
-// 失败语义（与迁移期一致，绝不退回明文）：
-//   - 平台不支持加密（Seal 为 nil / 加密结果等于明文）：拒绝，配置与凭据文件都不动；
-//   - providerID 不存在：报错（前端应在打开编辑器前就取到 id）；
-//   - 凭据文件写入失败：不更新配置里的 KeyRef，避免出现「引用了但没有密文」的悬空。
-func (s *Service) ToolsConfigSetProviderKey(providerID, apiKey string) error {
-	id := strings.TrimSpace(providerID)
-	if id == "" {
-		return errors.New("未指定内置提供方")
-	}
-	plain := strings.TrimSpace(apiKey)
-	if plain == "" {
-		return errors.New("API Key 不能为空")
-	}
-	if s.deps.Seal == nil {
-		return errors.New("当前平台不支持加密存储，无法保存 API Key")
-	}
-	sealed, err := s.deps.Seal(plain, "CaDt-DataLens 外部工具凭据："+id)
-	if err != nil {
-		return fmt.Errorf("API Key 加密失败：%w", err)
-	}
-	// 非 Windows 的 dpapi.Protect 是明文透传：密文等于明文 = 没加密，拒绝写入（评审 P0.1-3 同口径）。
-	if strings.TrimSpace(sealed) == "" || sealed == plain {
-		return errors.New("当前平台不支持加密存储，已拒绝以明文落盘")
-	}
-
-	root, err := s.root()
-	if err != nil {
-		return err
-	}
-	path := filepath.Join(root, "tools.json")
-	cfg, err := toolconfig.Read(path)
-	if err != nil {
-		return err
-	}
-	provider, ok := cfg.BuiltinProviders[id]
-	if !ok {
-		return fmt.Errorf("内置提供方 %s 不存在", id)
-	}
-
-	store, err := readKeyStore(s.keyStorePath())
-	if err != nil {
-		return err
-	}
-	refID := keyRefID(id)
-	store[refID] = sealed
-	if err := writeKeyStore(s.keyStorePath(), store); err != nil {
-		return err
-	}
-	provider.KeyRef = toolconfig.KeyRef(refID)
-	cfg.BuiltinProviders[id] = provider
-	return toolconfig.Write(path, cfg)
-}
-
-// ToolsConfigClearProviderKey 清空某个内置提供方的 API Key（其余配置保留）。
-//
-// 先清凭据文件再清配置里的引用：顺序反了会短暂留下「配置引用了、密文已删」的悬空，
-// 执行侧读到会报「密文丢失」而不是「未填写 Key」，误导用户。密文文件里没有该条目
-// 不算错误（可能已被清理），照常把引用清空。
-func (s *Service) ToolsConfigClearProviderKey(providerID string) error {
-	id := strings.TrimSpace(providerID)
-	if id == "" {
-		return errors.New("未指定内置提供方")
-	}
-	root, err := s.root()
-	if err != nil {
-		return err
-	}
-	path := filepath.Join(root, "tools.json")
-	cfg, err := toolconfig.Read(path)
-	if err != nil {
-		return err
-	}
-	provider, ok := cfg.BuiltinProviders[id]
-	if !ok {
-		return fmt.Errorf("内置提供方 %s 不存在", id)
-	}
-
-	refID := keyRefID(id)
-	store, err := readKeyStore(s.keyStorePath())
-	if err != nil {
-		return err
-	}
-	if _, has := store[refID]; has {
-		delete(store, refID)
-		if err := writeKeyStore(s.keyStorePath(), store); err != nil {
-			return err
-		}
-	}
-	provider.KeyRef = ""
-	cfg.BuiltinProviders[id] = provider
-	return toolconfig.Write(path, cfg)
 }
 
 // ToolsConfigSetSourceToken 给远程来源（http）设置 / 更换 Bearer 令牌。
@@ -716,8 +519,7 @@ func (s *Service) refreshSourceToken(ctx context.Context, id string) (mcpauth.To
 	return tok, nil
 }
 
-// BridgeEnabled 读 tools.json 的跨 harness 信箱开关（v2 真源；v1 的 external-tools.json
-// 已随迁移改名快照，桥接开关随之迁到 tools.json 的 bridgeMailboxEnabled 字段）。
+// BridgeEnabled 读 tools.json 的跨 harness 信箱开关（v3 真源，字段 bridgeMailboxEnabled）。
 func (s *Service) BridgeEnabled() (bool, error) {
 	root, err := s.root()
 	if err != nil {
@@ -784,37 +586,4 @@ func (s *Service) hasKeyStore() bool {
 	}
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-// sealKeys 把明文 Key 加密写进凭据文件，返回「引用 id → 密文」与诊断。
-// 任一条加密失败只影响它自己：不清空其他条目，也不退回明文。
-func (s *Service) sealKeys(migrations []toolconfig.KeyMigration) (map[string]string, []string) {
-	store, diags := map[string]string{}, []string{}
-	if s.deps.Seal == nil {
-		return store, []string{"当前平台不支持加密存储，已配置的 Key 未迁移，请在外部工具页重新填写"}
-	}
-	for _, item := range migrations {
-		refID := "builtin-" + item.ProviderID
-		sealed, err := s.deps.Seal(item.PlainKey, "CaDt-DataLens 外部工具凭据："+item.ProviderID)
-		if err != nil {
-			diags = append(diags, fmt.Sprintf("「%s」的 Key 加密失败，请重新填写：%v", item.ProviderID, err))
-			s.deps.Logf("warn", "外部工具迁移：Key 加密失败（%s）：%v", item.ProviderID, err)
-			continue
-		}
-		// 非 Windows 的 dpapi.Protect 是明文透传（dpapi_other.go），这里必须识破：
-		// 密文与明文相同 = 没加密，按「未迁移」处理，绝不把明文写进凭据文件（评审 P0.1-3）。
-		if strings.TrimSpace(sealed) == "" || sealed == item.PlainKey {
-			diags = append(diags, fmt.Sprintf("「%s」的 Key 未能加密（当前平台不支持加密存储），已拒绝以明文落盘，请重新填写", item.ProviderID))
-			s.deps.Logf("warn", "外部工具迁移：Key 未被加密（%s），拒绝写入凭据文件", item.ProviderID)
-			continue
-		}
-		store[refID] = sealed
-	}
-	if len(store) > 0 {
-		if err := writeKeyStore(s.keyStorePath(), store); err != nil {
-			s.deps.Logf("warn", "外部工具迁移：凭据文件写入失败：%v", err)
-			return map[string]string{}, append(diags, "凭据文件写入失败，已配置的 Key 未迁移")
-		}
-	}
-	return store, diags
 }

@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -52,6 +53,7 @@ import (
 	"datalens/internal/sessionstore"
 	"datalens/internal/skills"
 	"datalens/internal/storage"
+	"datalens/internal/toolconfig"
 	"datalens/internal/usagestats"
 	"datalens/internal/windowreg"
 )
@@ -250,11 +252,15 @@ func agentConfigSources() agentcli.ConfigSources {
 		ReadAI:           aiconfig.Read,
 		ModelCatalogPath: aicatalog.PathAt,
 		MCPServerNames: func(root string) ([]string, error) {
-			cfg, err := mcp.ReadConfigAt(root)
+			// v3 真源是 tools.json 的 sources（v1/v2 旧文件只在应用启动时留档，不再读取）。
+			cfg, err := toolconfig.Read(filepath.Join(root, "tools.json"))
+			if errors.Is(err, toolconfig.ErrVersion) {
+				return []string{}, nil
+			}
 			if err != nil {
 				return nil, err
 			}
-			return slices.Sorted(maps.Keys(cfg.MCPServers)), nil
+			return slices.Sorted(maps.Keys(cfg.Sources)), nil
 		},
 		MCPSampleNames:   mcpsamples.ServerNames,
 		ProjectRulesPath: aipermissions.Path,

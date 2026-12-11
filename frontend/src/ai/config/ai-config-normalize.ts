@@ -14,7 +14,6 @@ import {normalizePersona} from '../core/ai-persona.ts';
 import {normalizeReadRoots} from '../security/ai-read-roots.ts';
 import {resolveStoredDefaultScope, normalizeLocalClassifierStrictness} from '../security/ai-permissions.ts';
 import {resolveToolFailureMax} from '../chat/ai-tool-failure-guard.ts';
-import {normalizeGenModels} from '../gen/ai-gen-model.ts';
 import {normalizeAgents} from '../agent/ai-agent-model.ts';
 import {normalizeAgentRuns} from '../agent/ai-agent-resume.ts';
 import {pluginAIAccounts} from '../../plugin/registries/plugin-ai-providers.ts';
@@ -217,7 +216,6 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
         // 个性化（身份命名 / 回复风格 / 人设 / 长期指令）：旧配置缺该字段即默认态，升级零迁移
         persona: normalizePersona(stored.persona),
         // 生图/视频生成条目（generate_image / generate_video 工具的服务商配置）：同上零迁移
-        genModels: normalizeGenModels(stored.genModels, () => aiNowId('gen-')),
         // 智能体（群聊成员，方案 docs/finished-plans/ai-group-chat.md §6.1）：零迁移
         agents: normalizeAgents(stored.agents, () => aiNowId('agent-')),
         // 账号分组注册表（方案 docs/unfinished-plans/ai-api-key-rotation.md）：零迁移

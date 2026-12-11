@@ -33,7 +33,6 @@ const COMMENT_LINE_RE = /^\s*(\/\/|\/\*|\*)/;
 // 与键名同前缀、但**不是**持久化键的字面量。每条都写明为什么不是键——
 // 认不出来的就别往这里塞，先确认它到底是不是一个键。
 const NON_STORAGE = new Map([
-    ['cadt-gen-models', '内置技能名，同时也是 ai-gen-model.js 的 GEN_CONFIG_KIND（配置块类型，不进 localStorage）'],
     ['cadt-plugins-loaded', 'window 自定义事件名（插件表加载完成的广播），不是键'],
     ['cadt-voice-input-settings', 'window 自定义事件名（通知语音插件重新读取偏好），不是键'],
     ['cadt-datalens-plugins', '官方插件组织名（Gitee/GitHub 的 org），不是键'],
@@ -42,7 +41,6 @@ const NON_STORAGE = new Map([
     ['cadt-find-match', 'CSS 类名（查找高亮），不是键'],
     ['cadt-ai-config.json', '导出对话框的默认文件名，不是键'],
     ['cadt-ai-accounts.json', '导出对话框的默认文件名，不是键'],
-    ['cadt-gen-models.json', '导出对话框的默认文件名，不是键'],
     ['cadt-memo://', '便签定位点的 URL scheme（--memo 参数 / AI 粘贴用），不是键'],
     ['cadt-pick:', 'WebView2 页面 → 宿主的元素拾取消息前缀（browser-element-pick-script.ts 与 internal/browser 的 browserPickMessagePrefix），不是 localStorage 键'],
     ['datalens-', 'newId 的 id 前缀（ai-config-model.js），不是键'],

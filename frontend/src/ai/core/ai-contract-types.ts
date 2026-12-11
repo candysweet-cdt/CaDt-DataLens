@@ -114,8 +114,8 @@ export interface AIAppPreference {
  * 返回字面量的键集合」，多一个少一个都红。加字段时两边一起改，不要只改一边。
  *
  * ## 为什么有 4 个字段是 unknown[]
- * `profiles` / `genModels` / `agentRuns` / `approvedPaths` 的归一化函数本身返回 `any`
- * （`normalizeProfile(...): any`、`normalizeGenModels(): any[]`、`normalizeAgentRuns(): any[]`；
+ * `profiles` / `agentRuns` / `approvedPaths` 的归一化函数本身返回 `any`
+ * （`normalizeProfile(...): any`、`normalizeAgentRuns(): any[]`；
  * `approvedPaths` 只兜了 `Array.isArray`、没逐项过滤）。**不在这里手写它们的元素形状**——
  * 那会变成第二份真相且必然漂移。要收紧就先给对应的归一化函数加返回类型（各自切片的事），
  * 这里的 `unknown[]` 只是如实反映「现在拿到的是 any[]」。
@@ -184,8 +184,6 @@ export interface AIAppConfig {
     idleTimeoutSec: number;
     /** 派生自 core/ai-persona.ts 的 normalizePersona（形状随功能演进，不手写） */
     persona: ReturnType<typeof normalizePersona>;
-    /** 生图/视频条目（normalizeGenModels 返回 any[]，元素形状待收紧） */
-    genModels: unknown[];
     /** 派生自 agent/ai-agent-model.ts 的 normalizeAgents（AgentModelLike 是私有类型，用推导） */
     agents: ReturnType<typeof normalizeAgents>;
     /** 子代理运行态快照（normalizeAgentRuns 返回 any[]，元素形状待收紧） */

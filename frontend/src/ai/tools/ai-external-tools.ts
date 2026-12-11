@@ -1,76 +1,68 @@
-// ai-external-tools.ts：外部工具来源（v2：tools.json）的归一化、增量补丁与可用性判定（纯函数）。
+// ai-external-tools.ts：外部工具来源（v3：tools.json）的归一化、增量补丁与可用性判定（纯函数）。
 //
-// v2 模型（与 Go internal/toolconfig 一一对应）——单一来源表 + 能力绑定：
-//   Source（工具来源）  一个 MCP 端点：transport=stdio|http（http 仅 P2 起可用）
-//   BuiltinProvider     内置实现的一份账号：目前只有 DeepSeek 工具 API（多账号 / 多中转）
-//   CapabilityBinding   五个能力槽各自绑「内置 / 某来源的某工具 / 关闭」
+// v3 模型（与 Go internal/toolconfig 一一对应）——单一来源表 + 8 个能力槽的有序后端列表：
+//   Source        工具来源（MCP 端点：transport=stdio|http）
+//   CapabilitySlot 能力槽：{autoFallback, backends[]}
+//   Backend       后端二选一：{source, tool}（MCP 工具）或 {builtin}（主程序自带实现）
 //
-// 本文件把 Go 下发的 v2 配置归一成稳定形状，并**派生两个只读兼容视图**给存量消费方：
-//   providers[]    ：builtinProviders 的数组化视图（下拉 / 卡片 / 语音转写沿用数组语义）
-//   mcpBindings{}  ：能力 → 公开工具名（mode=source 时把 {sourceId,tool} 拼回 mcp__<src>__<tool>）
-// 派生视图只用于读；写盘只认 v2 的 sources / capabilities / builtinProviders。
-//
-// 运行态判定 effectiveExternalMode 仍输出 builtin | provider | mcp | off —— 这是执行侧
-// （external-service-bundle 的三分支 dispatch、externalCapabilityUsable 的档位判断）沿用的
-// 词汇，v1→v2 只改「怎么从配置算出这个值」，不改执行侧的词汇。
-//
-// Key 真源：v2 配置里只有 dpapi:<id> 引用（builtinProviders[id].keyRef），明文永不进配置；
-// 掩码视图用 keyRef 是否非空表达「已配置」，前端拿不到、也不该拿到明文。
+// 判定只看槽：search/fetch/ocr/asr/translate 全档（含计划模式）；tts/image/video 写档 + 非计划。
+// effectiveExternalMode 只输出 on | off（on = 至少一个可用后端）；具体走哪个后端由执行侧
+// 按列表顺序解析。单选与回退是同一结构的两种模式：autoFallback=false（默认，不切换）/
+// true 且列表 ≥2（失败沿列表往后切）。单后端时开关无意义，UI 置灰。
 import {AI_WRITE_SCOPES} from '../core/ai-constants.ts';
 import {formatBytes} from '../../core/humanize.ts';
 
 export const EXTERNAL_CAPABILITIES = [
-    {key: 'search', label: '网页搜索', builtin: true},
-    {key: 'fetch', label: '网页抓取', builtin: true},
+    {key: 'search', label: '网页搜索'},
+    {key: 'fetch', label: '网页抓取'},
     {key: 'ocr', label: 'OCR / 文件解析'},
-    {key: 'tts', label: '语音合成'},
     {key: 'asr', label: '语音识别'},
+    {key: 'translate', label: '文本翻译'},
+    {key: 'tts', label: '语音合成'},
+    {key: 'image', label: '图片生成'},
+    {key: 'video', label: '视频生成'},
 ];
 
-// 运行态来源（effectiveExternalMode 的返回值）中文名。mcp / provider 是执行词汇，
-// builtin 是应用内置；三者都在设置页矩阵里以「内置 / 工具来源」呈现。
-export const EXTERNAL_MODE_LABELS = {
-    builtin: '内置',
-    provider: '内置 DeepSeek',
-    mcp: '工具来源（MCP）',
-    source: '工具来源（MCP）',
-    off: '关闭',
+// 写档 + 非计划的能力：tts 落工作区产物，image/video 产生外部写效应。
+export const EXTERNAL_WRITE_CAPABILITIES = ['tts', 'image', 'video'];
+
+// 各槽允许的内置实现（P0 只有 bing / fetcher；webmt-* 在 P4 加入 translate）。
+export const EXTERNAL_BUILTIN_IMPLS: Record<string, string[]> = {
+    search: ['bing'],
+    fetch: ['fetcher'],
+    translate: ['webmt-google', 'webmt-bing'],
 };
 
 export const OCR_TEXT_BUDGET = 40000;
 export const TTS_MAX_CHARS = 5000;   // 单次朗读上限：text_to_speech 的执行体与工具描述都以此为准
-export const DEFAULT_PROVIDER_BASE_URL = 'https://api.deepseek.com/v1/tools';
 // 来源条数上限（与 Go internal/toolconfig MaxSources 同口径）：前端提前拦下，
 // 免得用户加到第 33 个保存后被 Go 静默截断却以为已保存。
 export const MAX_SOURCES = 32;
-// 内置提供方（DeepSeek 账号）条数上限：Go Normalize 对 builtinProviders 也按 MaxSources 截断。
-export const MAX_BUILTIN_PROVIDERS = 32;
-// 兼容导出：旧代码按 MAX_EXTERNAL_PROVIDERS 引用「可配多家」上限，语义等同内置提供方上限。
-export const MAX_EXTERNAL_PROVIDERS = MAX_BUILTIN_PROVIDERS;
+// 单个能力槽的后端条数上限（与 Go MaxBackends 同口径）。
+export const MAX_BACKENDS = 16;
 
 // 传输类型（与 Go 的 TransportStdio / TransportHTTP 一致）。
 export const TRANSPORT_STDIO = 'stdio';
 export const TRANSPORT_HTTP = 'http';
 
+function defaultBackendsFor(key: string) {
+    if (key === 'search') return [{name: 'bing', builtin: 'bing'}];
+    if (key === 'fetch') return [{name: 'fetcher', builtin: 'fetcher'}];
+    return [];
+}
+
 export function defaultExternalToolsConfig() {
     const capabilities: Record<string, any> = {};
     for (const cap of EXTERNAL_CAPABILITIES) {
-        // 搜索/抓取默认走内置；OCR/TTS/ASR 默认关闭（与 Go Default() 一致）。
-        if (cap.key === 'search') capabilities[cap.key] = {mode: 'builtin', builtin: 'bing'};
-        else if (cap.key === 'fetch') capabilities[cap.key] = {mode: 'builtin', builtin: 'fetcher'};
-        else capabilities[cap.key] = {mode: 'off'};
+        capabilities[cap.key] = {autoFallback: false, backends: defaultBackendsFor(cap.key)};
     }
     return {
-        version: 2,
+        version: 3,
         enabled: true,
         sources: {} as Record<string, any>,
         capabilities,
-        builtinProviders: {} as Record<string, any>,
         searchCount: 10,
         bridgeMailboxEnabled: false,
-        // ---- 派生只读视图（normalize 时填充；此处给空，保证形状稳定）----
-        providers: [] as any[],
-        mcpBindings: {} as Record<string, string>,
     };
 }
 
@@ -81,7 +73,7 @@ function clampInt(value?: any, min?: any, max?: any, fallback?: any) {
 }
 
 // 按 rune（码点）截断，与 Go 侧 trimRunes 同口径：按 UTF-16 单元 slice 会把代理对
-// 从中间切开，名称在 Go 侧按 rune 截断后与前端不一致时绑定下拉显示乱码。
+// 从中间切开，名称在 Go 侧按 rune 截断后与前端不一致时后端下拉显示乱码。
 function truncateRunes(value: string, max: number) {
     const runes = [...value];
     return runes.length > max ? runes.slice(0, max).join('') : value;
@@ -89,7 +81,7 @@ function truncateRunes(value: string, max: number) {
 
 // publicToolName：把 (来源, 原始工具名) 拼成执行侧认识的公开名。与 Go mcpPublicToolName
 // 的「干净路径」一致（不含非法字符 + 不超 64 时无 hash）。超长/含非法字符时 Go 会加 hash，
-// 前端无法复刻——这类边缘名会在可用性判定里被当作「未在快照中」按 off 处理（安全侧）。
+// 前端无法复刻——这类边缘名会在可用性判定里被当作「未在快照中」按不可用处理（安全侧）。
 function publicToolName(sourceId: string, tool: string) {
     return 'mcp__' + sourceId + '__' + tool;
 }
@@ -134,66 +126,86 @@ function normalizeSourceEntry(raw: any) {
             out.auth = {
                 kind: ['none', 'bearer', 'oauth'].includes(kind) ? kind : 'none',
                 ...(typeof src.auth.tokenRef === 'string' && src.auth.tokenRef ? {tokenRef: src.auth.tokenRef} : {}),
+                // OAuth 的非机密刷新输入：不参与展示，但必须原样带回去，否则保存来源会丢 client_id。
+                ...(typeof src.auth.clientId === 'string' && src.auth.clientId ? {clientId: src.auth.clientId} : {}),
+                ...(typeof src.auth.clientMetadataUrl === 'string' && src.auth.clientMetadataUrl ? {clientMetadataUrl: src.auth.clientMetadataUrl} : {}),
+                ...(Number(src.auth.expiresAt) > 0 ? {expiresAt: Number(src.auth.expiresAt)} : {}),
             };
         }
     }
     return out;
 }
 
-// normalizeBuiltinProvider：内置提供方归一。keyRef 只保留合法 dpapi: 引用；明文一律丢弃。
-function normalizeBuiltinProvider(raw: any, fallbackId: string) {
-    const p = raw && typeof raw === 'object' ? raw : {};
-    const id = String(p.id || fallbackId || '').trim();
-    const keyRef = typeof p.keyRef === 'string' ? p.keyRef.trim() : '';
-    const validRef = /^dpapi:[A-Za-z0-9._-]{1,64}$/.test(keyRef) ? keyRef : '';
-    return {
-        id,
-        name: truncateRunes(String(p.name || '').trim(), 60) || (id ? 'DeepSeek ' + id : ''),
-        enabled: p.enabled === true,
-        baseUrl: truncateRunes(String(p.baseUrl || '').trim(), 512),
-        keyRef: validRef,
-        // 派生：是否已配置 Key（掩码视图；前端不接触明文）
-        apiKeySet: validRef !== '',
-    };
+function normalizeRename(raw: any) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw)) {
+        if (Object.keys(out).length >= 16) break;
+        const from = truncateRunes(String(k || '').trim(), 64);
+        const to = truncateRunes(String(v == null ? '' : v).trim(), 128);
+        if (from && to) out[from] = to;
+    }
+    return Object.keys(out).length ? out : undefined;
 }
 
-// normalizeCapabilityBinding：能力绑定归一。悬浮/悬空引用按 off 或回落默认处理。
-// mode 三种：builtin / source / off。builtin 对五个能力都合法（DeepSeek 覆盖全部五能力）；
-// search / fetch 另有 bing / fetcher 两种原生实现（与 Go validateBinding 同口径）。
-function normalizeCapabilityBinding(raw: any, cap: any, sources: Record<string, any>, providers: Record<string, any>) {
+function normalizeExtra(raw: any) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(raw)) {
+        if (Object.keys(out).length >= 16) break;
+        const key = truncateRunes(String(k || '').trim(), 64);
+        if (!key) continue;
+        try {
+            if (JSON.stringify(v).length > 4096) continue;
+        } catch (e) {
+            continue;
+        }
+        out[key] = v;
+    }
+    return Object.keys(out).length ? out : undefined;
+}
+
+// normalizeBackend：后端二选一 + 槽内合法内置实现 + 来源与勾选工具存在。
+function normalizeBackend(raw: any, capKey: string, sources: Record<string, any>) {
+    const item = raw && typeof raw === 'object' ? raw : {};
+    const name = truncateRunes(String(item.name || '').trim(), 32);
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(name)) return null;
+    const builtin = String(item.builtin || '').trim().toLowerCase();
+    const sourceId = String(item.source || '').trim();
+    const tool = truncateRunes(String(item.tool || '').trim(), 128);
+    const rename = normalizeRename(item.rename);
+    const extra = normalizeExtra(item.extra);
+    if (builtin && (sourceId || tool)) return null;
+    if (builtin) {
+        if (!(EXTERNAL_BUILTIN_IMPLS[capKey] || []).includes(builtin)) return null;
+        return {name, builtin, ...(rename ? {rename} : {}), ...(extra ? {extra} : {})};
+    }
+    if (!sourceId || !tool) return null;
+    if (!/^[A-Za-z0-9_.:@/-]{1,128}$/.test(tool)) return null;
+    const src = sources[sourceId];
+    if (!src) return null;
+    // 后端只能指向该来源已勾选的工具（空勾选 = 一个都不给，沿用 v1 安全默认）。
+    if (!Array.isArray(src.enabledTools) || !src.enabledTools.includes(tool)) return null;
+    return {name, source: sourceId, tool, ...(rename ? {rename} : {}), ...(extra ? {extra} : {})};
+}
+
+function normalizeSlot(raw: any, capKey: string, sources: Record<string, any>) {
     const entry = raw && typeof raw === 'object' ? raw : {};
-    const mode = String(entry.mode || '').toLowerCase();
-    const allowed = ['builtin', 'source', 'off'];
-    if (!allowed.includes(mode)) {
-        // 未知模式：搜索/抓取回落内置，其余关闭（与 Go Default 同口径，避免整份失效）。
-        return cap.key === 'search' ? {mode: 'builtin', builtin: 'bing'}
-            : cap.key === 'fetch' ? {mode: 'builtin', builtin: 'fetcher'}
-            : {mode: 'off'};
+    const backends: any[] = [];
+    const seen = new Set<string>();
+    const list = Array.isArray(entry.backends) ? entry.backends : [];
+    for (const item of list) {
+        if (backends.length >= MAX_BACKENDS) break;
+        const backend = normalizeBackend(item, capKey, sources);
+        if (!backend || seen.has(backend.name)) continue;
+        seen.add(backend.name);
+        backends.push(backend);
     }
-    if (mode === 'builtin') {
-        let builtin = String(entry.builtin || '').trim().toLowerCase();
-        // 能力默认内置实现：搜索 Bing、抓取自写；其余能力只有 DeepSeek。
-        if (!builtin) builtin = cap.key === 'search' ? 'bing' : cap.key === 'fetch' ? 'fetcher' : 'deepseek';
-        // 非 search/fetch 只接受 deepseek（Go validateBinding：builtin != deepseek 且非搜索/抓取 → 非法）。
-        if (builtin !== 'deepseek' && cap.key !== 'search' && cap.key !== 'fetch') builtin = 'deepseek';
-        const providerId = typeof entry.providerId === 'string' ? entry.providerId.trim() : '';
-        const known = providerId && Object.prototype.hasOwnProperty.call(providers, providerId);
-        return {mode: 'builtin', builtin, providerId: builtin === 'deepseek' && known ? providerId : ''};
-    }
-    if (mode === 'source') {
-        const sourceId = typeof entry.sourceId === 'string' ? entry.sourceId.trim() : '';
-        const tool = typeof entry.tool === 'string' ? entry.tool.trim() : '';
-        const knownSrc = sourceId && Object.prototype.hasOwnProperty.call(sources, sourceId);
-        // 悬空来源：清空引用（Go Normalize 同口径），后续按 sourceId 非空判绑定才不会误判。
-        return {mode: 'source', sourceId: knownSrc ? sourceId : '', tool: knownSrc ? truncateRunes(tool, 128) : ''};
-    }
-    return {mode: 'off'};
+    return {autoFallback: entry.autoFallback === true, backends};
 }
 
-// normalizeExternalToolsConfig：把 Go 的 v2 配置（可能包在 {config} 里）、旧缓存归一成稳定形状。
-// 归一化 v2 配置（ToolsConfigGetV2 的 {config,...} 包裹或裸 v2 配置本体）。
-// 读路径宽容：非法条目丢弃而非报错（写路径严格由 Go 侧负责）；产出派生只读视图
-// providers[] / mcpBindings{}，执行侧与 UI 沿用数组/映射语义。
+// normalizeExternalToolsConfig：把 Go 的 v3 配置（可能包在 {config} 里）归一成稳定形状。
+// 读路径宽容：非法后端丢弃而非报错（写路径严格由 Go 侧负责）。
 export function normalizeExternalToolsConfig(raw?: any) {
     const cfg = defaultExternalToolsConfig();
     const src = raw && typeof raw === 'object' ? raw : {};
@@ -203,9 +215,9 @@ export function normalizeExternalToolsConfig(raw?: any) {
     cfg.bridgeMailboxEnabled = body.bridgeMailboxEnabled === true;
     cfg.enabled = body.enabled !== false;
 
-    // ---- sources（v2）----
+    // ---- sources ----
     const rawSources = body.sources && typeof body.sources === 'object' && !Array.isArray(body.sources)
-        ? body.sources : (Array.isArray(body.sources) ? {} : {});
+        ? body.sources : {};
     const sources: Record<string, any> = {};
     let sourceCount = 0;
     for (const [name, entry] of Object.entries(rawSources)) {
@@ -215,51 +227,24 @@ export function normalizeExternalToolsConfig(raw?: any) {
         sourceCount++;
     }
 
-    // ---- builtinProviders（v2）----
-    const rawProviders = body.builtinProviders && typeof body.builtinProviders === 'object' && !Array.isArray(body.builtinProviders)
-        ? body.builtinProviders : {};
-    const providers: Record<string, any> = {};
-    let providerCount = 0;
-    for (const [id, entry] of Object.entries(rawProviders)) {
-        const norm = normalizeBuiltinProvider(entry, id);
-        if (!norm.id || providerCount >= MAX_BUILTIN_PROVIDERS) continue;
-        providers[norm.id] = norm;
-        providerCount++;
-    }
-
-    // ---- capabilities（v2）----
+    // ---- capabilities（能力槽 = 有序后端列表 + autoFallback）----
     const rawCaps = body.capabilities && typeof body.capabilities === 'object' ? body.capabilities : {};
     for (const cap of EXTERNAL_CAPABILITIES) {
-        cfg.capabilities[cap.key] = normalizeCapabilityBinding(rawCaps[cap.key], cap, sources, providers);
+        cfg.capabilities[cap.key] = normalizeSlot(rawCaps[cap.key], cap.key, sources);
     }
 
     cfg.sources = sources;
-    cfg.builtinProviders = providers;
-
-    // ---- 派生只读视图 ----
-    // providers[]：数组化内置提供方（下拉 / 卡片 / 语音转写沿用数组语义）。排序稳定（按 id）。
-    cfg.providers = Object.keys(providers).sort().map((id) => providers[id]);
-    // mcpBindings{}：能力 → 公开工具名（仅 mode=source 且有 tool 时）。执行侧据此路由与来源行。
-    const mcpBindings: Record<string, string> = {};
-    for (const cap of EXTERNAL_CAPABILITIES) {
-        const b = cfg.capabilities[cap.key];
-        if (b.mode === 'source' && b.sourceId && b.tool) mcpBindings[cap.key] = publicToolName(b.sourceId, b.tool);
-        else mcpBindings[cap.key] = '';
-    }
-    cfg.mcpBindings = mcpBindings;
     return cfg;
 }
 
-// buildExternalToolsPatch：由「旧配置 → 新配置」算出 v2 增量补丁（纯函数）。
-// 产物对齐 Go toolconfig.Patch：sources（upsert）/ deletedSourceIds / capabilities（按能力覆盖）
-// / builtinProviders（upsert）/ deletedProviderIds / searchCount / enabled / bridgeMailboxEnabled。
+// buildExternalToolsPatch：由「旧配置 → 新配置」算出 v3 增量补丁（纯函数）。
+// 产物对齐 Go toolconfig.Patch：sources（upsert）/ deletedSourceIds / capabilities（整槽覆盖）
+// / searchCount / enabled / bridgeMailboxEnabled。
 //
 // 约定：
 //   - sources 按名字 upsert，消失进 deletedSourceIds；更新已有来源带 tombstone:true（Go 据此
 //     拒绝复活已被另一窗口删除的条目），纯新建不带。
-//   - builtinProviders 同理，按 id upsert，消失进 deletedProviderIds；**不带明文 Key**——Key 走
-//     ToolsConfigSetProviderKey 单独落盘，Patch 只搬运 name/enabled/baseUrl（keyRef 由 Go 保留）。
-//   - capabilities 按能力键 diff；source 绑定带 {sourceId, tool}，builtin 带 {builtin, providerId}。
+//   - capabilities 按能力键 diff，整槽覆盖 {autoFallback, backends}。
 export function buildExternalToolsPatch(oldCfg?: any, newCfg?: any) {
     const oldSources: Record<string, any> = (oldCfg && oldCfg.sources) || {};
     const newSources: Record<string, any> = (newCfg && newCfg.sources) || {};
@@ -272,41 +257,21 @@ export function buildExternalToolsPatch(oldCfg?: any, newCfg?: any) {
     }
     const deletedSourceIds = Object.keys(oldSources).filter((name) => !Object.prototype.hasOwnProperty.call(newSources, name));
 
-    const oldProviders: Record<string, any> = (oldCfg && oldCfg.builtinProviders) || {};
-    const newProviders: Record<string, any> = (newCfg && newCfg.builtinProviders) || {};
-    const builtinProviders: Record<string, any> = {};
-    for (const [id, p] of Object.entries(newProviders)) {
-        const prev = oldProviders[id];
-        const changed = !prev
-            || prev.name !== p.name
-            || (prev.enabled === true) !== (p.enabled === true)
-            || (prev.baseUrl || '') !== (p.baseUrl || '');
-        if (!changed) continue;
-        builtinProviders[id] = {
-            id,
-            name: p.name || '',
-            enabled: p.enabled === true,
-            baseUrl: p.baseUrl || '',
-            ...(prev ? {tombstone: true} : {}),
-        };
-    }
-    const deletedProviderIds = Object.keys(oldProviders).filter((id) => !Object.prototype.hasOwnProperty.call(newProviders, id));
-
     const capabilities: Record<string, any> = {};
     for (const cap of EXTERNAL_CAPABILITIES) {
         const next = newCfg && newCfg.capabilities && newCfg.capabilities[cap.key];
-        if (!next) continue;
+        // 旧设置页（P1 前过渡）仍按 {mode, builtin} 编辑能力：那不是 v3 槽形状，
+        // 一律不写能力补丁——否则会把槽静默清成空列表（关闭）。
+        if (!next || !Array.isArray(next.backends)) continue;
         const prev = oldCfg && oldCfg.capabilities && oldCfg.capabilities[cap.key];
-        if (!prev || !bindingEqual(prev, next)) {
-            capabilities[cap.key] = toWireBinding(next);
+        if (!prev || !slotEqual(prev, next)) {
+            capabilities[cap.key] = toWireSlot(next);
         }
     }
 
     const patch: Record<string, any> = {};
     if (Object.keys(sources).length) patch.sources = sources;
     if (deletedSourceIds.length) patch.deletedSourceIds = deletedSourceIds;
-    if (Object.keys(builtinProviders).length) patch.builtinProviders = builtinProviders;
-    if (deletedProviderIds.length) patch.deletedProviderIds = deletedProviderIds;
     if (Object.keys(capabilities).length) patch.capabilities = capabilities;
     const nextCount = newCfg && newCfg.searchCount;
     if (typeof nextCount === 'number' && nextCount !== (oldCfg && oldCfg.searchCount)) {
@@ -353,78 +318,67 @@ function toWireSource(src: any) {
     return base;
 }
 
-function bindingEqual(a: any, b: any) {
-    return JSON.stringify(toWireBinding(a)) === JSON.stringify(toWireBinding(b));
+function slotEqual(a: any, b: any) {
+    return JSON.stringify(toWireSlot(a)) === JSON.stringify(toWireSlot(b));
 }
 
-function toWireBinding(b: any) {
-    if (!b || b.mode === 'off') return {mode: 'off'};
-    if (b.mode === 'builtin') {
-        const out: any = {mode: 'builtin', builtin: b.builtin || ''};
-        if (b.builtin === 'deepseek' && b.providerId) out.providerId = b.providerId;
-        return out;
+function toWireSlot(slot: any) {
+    const backends = Array.isArray(slot && slot.backends) ? slot.backends : [];
+    return {
+        autoFallback: !!(slot && slot.autoFallback),
+        backends: backends.map(toWireBackend),
+    };
+}
+
+function toWireBackend(backend: any) {
+    const out: any = {name: String(backend && backend.name || '')};
+    if (backend && backend.builtin) {
+        out.builtin = backend.builtin;
+    } else if (backend) {
+        out.source = backend.source || '';
+        out.tool = backend.tool || '';
     }
-    if (b.mode === 'source') {
-        return {mode: 'source', sourceId: b.sourceId || '', tool: b.tool || ''};
-    }
-    return {mode: 'off'};
+    if (backend && backend.rename && Object.keys(backend.rename).length) out.rename = {...backend.rename};
+    if (backend && backend.extra && Object.keys(backend.extra).length) out.extra = {...backend.extra};
+    return out;
 }
 
-// externalProviderById：按 id 取一家内置提供方（归一化配置内查）。
-export function externalProviderById(cfg?: any, providerId?: any) {
-    const id = String(providerId || '');
-    if (!id) return null;
-    if (cfg && cfg.builtinProviders && cfg.builtinProviders[id]) return cfg.builtinProviders[id];
-    // 兜底：数组视图（旧调用方只拿 providers[] 时也能查到）
-    if (cfg && Array.isArray(cfg.providers)) {
-        return cfg.providers.find((p: any) => p && p.id === id) || null;
-    }
-    return null;
+// externalSlotBackends：某能力槽的全部后端（按配置顺序，未做可用性过滤）。
+export function externalSlotBackends(cfg?: any, capability?: any) {
+    const slot = cfg && cfg.capabilities && cfg.capabilities[capability];
+    return slot && Array.isArray(slot.backends) ? slot.backends : [];
 }
 
-// externalBoundProvider：解析某能力绑定的内置提供方（非 DeepSeek 内置 / 未绑 / 已删返回 null）。
-export function externalBoundProvider(cfg?: any, capability?: any) {
-    const entry = cfg && cfg.capabilities && cfg.capabilities[capability];
-    if (!entry || entry.mode !== 'builtin' || entry.builtin !== 'deepseek') return null;
-    return externalProviderById(cfg, entry.providerId);
+// externalBackendPublicName：MCP 后端的公开工具名；内置后端返回空串。
+export function externalBackendPublicName(backend?: any) {
+    if (!backend || backend.builtin || !backend.source || !backend.tool) return '';
+    return publicToolName(String(backend.source), String(backend.tool));
 }
 
-// externalProviderReady：某家内置提供方是否可直接发请求（已启用且配了 Key）。
-export function externalProviderReady(provider?: any) {
-    return !!(provider && provider.enabled === true && provider.apiKeySet === true);
+// backendAvailable：内置实现恒可用；MCP 后端要求来源启用且工具在当前 tools/list 快照里。
+// publicNameOf 用于反查带 hash 的公开名（快照是唯一可靠来源）；缺省按干净路径拼名。
+function backendAvailable(backend: any, mcpToolNames: any, publicNameOf?: (source: string, tool: string) => string) {
+    if (!backend) return false;
+    if (backend.builtin) return true;
+    const pub = publicNameOf
+        ? publicNameOf(String(backend.source || ''), String(backend.tool || ''))
+        : externalBackendPublicName(backend);
+    return !!pub && Array.isArray(mcpToolNames) && mcpToolNames.includes(pub);
 }
 
-// externalCapabilityProviderReady：某能力绑定的内置提供方是否就绪。
-export function externalCapabilityProviderReady(cfg?: any, capability?: any) {
-    return externalProviderReady(externalBoundProvider(cfg, capability));
+// externalAvailableBackends：某能力槽里当前可用（可下发 / 可执行）的后端，保持配置顺序。
+// 不可用后端只跳过，不算失败（§3.1 的「可用」口径）。
+export function externalAvailableBackends(cfg?: any, capability?: any, mcpToolNames?: any,
+    publicNameOf?: (source: string, tool: string) => string) {
+    return externalSlotBackends(cfg, capability)
+        .filter((backend: any) => backendAvailable(backend, mcpToolNames, publicNameOf));
 }
 
-// sourceHasLiveTool：来源是否有一件「当前快照里活着」的工具（mode=source 的可用性判据）。
-// mcpToolNames 是公开名数组（执行侧传入）；我们把 {sourceId,tool} 拼成公开名再比对。
-function sourceHasLiveTool(sourceId: string, tool: string, mcpToolNames: any) {
-    if (!sourceId || !tool) return false;
-    const pub = publicToolName(sourceId, tool);
-    return Array.isArray(mcpToolNames) && mcpToolNames.includes(pub);
-}
-
-// effectiveExternalMode：配置声明 + 运行条件后的真实来源（工具可见性与执行路由共用）。
-// 输出词汇保持 builtin | provider | mcp | off（执行侧沿用的三分支 + 关闭）。
-//   - builtin：搜索/抓取的内置实现（bing / fetcher），全档可用；
-//   - provider：内置 DeepSeek 工具 API，需绑定账号已启用且配了 Key；
-//   - mcp：某个工具来源（source）的某工具，需该工具在当前 MCP 快照里；
-//   - off：关闭 / 绑定失效。
-export function effectiveExternalMode(cfg?: any, capability?: any, mcpToolNames?: any) {
-    const b = cfg && cfg.capabilities && cfg.capabilities[capability];
-    if (!b || b.mode === 'off') return 'off';
-    if (b.mode === 'builtin') {
-        if (b.builtin === 'deepseek') return externalCapabilityProviderReady(cfg, capability) ? 'provider' : 'off';
-        // bing / fetcher：只有搜索与抓取有内置实现
-        return capability === 'search' || capability === 'fetch' ? 'builtin' : 'off';
-    }
-    if (b.mode === 'source') {
-        return sourceHasLiveTool(b.sourceId, b.tool, mcpToolNames) ? 'mcp' : 'off';
-    }
-    return 'off';
+// effectiveExternalMode：配置声明 + 运行条件后的真实状态（工具可见性与执行路由共用）。
+// v3 只输出 on | off：on = 至少一个可用后端。具体后端由执行侧按列表顺序解析。
+export function effectiveExternalMode(cfg?: any, capability?: any, mcpToolNames?: any,
+    publicNameOf?: (source: string, tool: string) => string) {
+    return externalAvailableBackends(cfg, capability, mcpToolNames, publicNameOf).length ? 'on' : 'off';
 }
 
 export function externalToolsAvailability(cfg?: any, mcpToolNames?: any) {
@@ -435,14 +389,26 @@ export function externalToolsAvailability(cfg?: any, mcpToolNames?: any) {
     return out;
 }
 
-// externalCapabilityUsable：某来源在某权限档 / 计划模式下能否向模型下发。
-// - 搜索/抓取：内置与 provider 全档可用（含计划模式）；MCP 沿用 MCP 边界（写档、非计划）
-// - OCR / ASR：provider 全档（读文件，不写工作区）；MCP 同上
-// - TTS：必须写工作区产物目录，写档且非计划模式
+// externalErrorSwitchable：失败是否允许沿 autoFallback 切下一个后端（§6.5）。
+// 4xx 参数错误（429 除外）、用户取消 / 审批拒绝不切；连接失败 / 超时 / 5xx / 产物失败可切。
+export function externalErrorSwitchable(message?: any) {
+    const text = String(message || '');
+    if (/用户未允许|已停止生成|用户取消/.test(text)) return false;
+    const match = /HTTP\s*(\d{3})/i.exec(text);
+    if (match) {
+        const code = Number(match[1]);
+        if (code >= 400 && code < 500 && code !== 408 && code !== 429) return false;
+    }
+    return true;
+}
+
+// externalCapabilityUsable：某槽在某权限档 / 计划模式下能否向模型下发。
+// 档位只看槽：tts/image/video 写档 + 非计划；其余全档（含只读档与计划模式）。
 export function externalCapabilityUsable(capability?: any, mode?: any, scope?: any, planMode?: any) {
     if (!mode || mode === 'off') return false;
-    if (capability === 'tts') return AI_WRITE_SCOPES.includes(scope) && !planMode;
-    if (mode === 'mcp') return AI_WRITE_SCOPES.includes(scope) && !planMode;
+    if (EXTERNAL_WRITE_CAPABILITIES.includes(capability)) {
+        return AI_WRITE_SCOPES.includes(scope) && !planMode;
+    }
     return true;
 }
 
@@ -459,6 +425,17 @@ export function formatExternalMoney(amount?: any) {
     return '约 ¥' + text.replace(/0+$/, '').replace(/\.$/, '');
 }
 
+// priceNote：费用只在结果带 price（桥配置声明 price 后由执行侧透传）时显示。
+// units 是本次用量（页数 / 字符数 / 小时数）；没有声明就不出现任何费用文案。
+function priceNote(result: any, units: any) {
+    const price = result && result.price;
+    const amount = Number(price && price.amount);
+    const count = Number(units);
+    if (!Number.isFinite(amount) || amount <= 0) return '';
+    if (!Number.isFinite(count) || count <= 0) return '';
+    return '，' + formatExternalMoney(amount * count);
+}
+
 export function formatAudioClock(ms?: any) {
     const total = Math.max(0, Math.round(Number(ms) / 1000) || 0);
     const m = Math.floor(total / 60);
@@ -469,7 +446,7 @@ export function formatAudioClock(ms?: any) {
 export function formatOcrOutput(result?: any) {
     const pages = Array.isArray(result && result.pages) ? result.pages : [];
     const pageCount = Math.max(0, Math.round(Number(result && result.pageCount) || pages.length));
-    const lines = ['DeepSeek OCR（' + pageCount + ' 页，' + formatExternalMoney(pageCount * 0.0015) + '）'];
+    const lines = ['OCR（' + pageCount + ' 页' + priceNote(result, pageCount) + '）'];
     if (!pages.length) {
         lines.push('', '（没有识别到文字）');
         return lines.join('\n');
@@ -502,38 +479,33 @@ export function formatTtsOutput(result?: any) {
     const voice = String((result && result.voice) || 'stella');
     const shownPath = String((result && (result.relPath || result.path)) || '');
     return [
-        'DeepSeek TTS（' + chars + ' 字符，voice=' + voice + '）',
+        '语音合成（' + chars + ' 字符，voice=' + voice + priceNote(result, chars) + '）',
         '已保存：' + shownPath + '（' + formatBytes(result && result.bytes) + '）',
     ].join('\n');
 }
 
 export function formatAsrOutput(result?: any) {
     const durationMs = Math.max(0, Number(result && result.durationMs) || 0);
-    const cost = durationMs / 3600000 * 0.78;
     const text = String((result && result.text) || '').trim();
     return [
-        'DeepSeek ASR（' + formatAudioClock(durationMs) + '，' + formatExternalMoney(cost) + '）',
+        '语音识别（' + formatAudioClock(durationMs) + priceNote(result, durationMs / 3600000) + '）',
         '',
         text || '（没有识别到文字）',
     ].join('\n');
 }
 
-// formatMcpSourceLine：来源=工具来源（MCP）时统一的结果首行。
+// formatMcpSourceLine：来源=工具来源（MCP）时统一的结果首行（中性，不带厂商名）。
 export function formatMcpSourceLine(binding?: any) {
-    return '来源：工具来源（MCP）· ' + String(binding || '');
+    return '来源：' + String(binding || '');
 }
 
-// capabilitySourceLabel：设置页矩阵里某能力当前绑定的可读来源名（下拉回显用；纯展示）。
+// capabilitySourceLabel：设置页矩阵里某能力当前的可读来源名（后端名按顺序串联；纯展示）。
 export function capabilitySourceLabel(cfg?: any, capability?: any) {
-    const b = cfg && cfg.capabilities && cfg.capabilities[capability];
-    if (!b || b.mode === 'off') return '关闭';
-    if (b.mode === 'builtin') {
-        if (b.builtin === 'deepseek') {
-            const p = externalProviderById(cfg, b.providerId);
-            return '内置：DeepSeek' + (p && p.name ? '·' + p.name : '');
-        }
-        return b.builtin === 'bing' ? '内置：Bing 搜索' : '内置：自写抓取';
-    }
-    if (b.mode === 'source') return b.sourceId ? b.sourceId + ' · ' + b.tool : '（未绑定）';
-    return '关闭';
+    const backends = externalSlotBackends(cfg, capability);
+    if (!backends.length) return '关闭';
+    const label = backends
+        .map((b: any) => b.builtin ? b.builtin : (b.source + ' · ' + b.tool))
+        .join(' → ');
+    const slot = cfg && cfg.capabilities && cfg.capabilities[capability];
+    return label + (slot && slot.autoFallback ? '（自动回退）' : '');
 }

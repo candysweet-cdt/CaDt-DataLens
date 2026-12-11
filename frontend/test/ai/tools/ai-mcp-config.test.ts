@@ -109,7 +109,10 @@ test('接线护栏：app_control 拦截 MCP 动作，写操作必须走命令确
         + readFileSync(new URL('../../../src/ai/tools/bundles/app-bundle.ts', import.meta.url), 'utf8')
         + readFileSync(new URL('../../../src/ai/compose/tools-factory.ts', import.meta.url), 'utf8')
         + readFileSync(new URL('../../../src/ai/compose/tools-functions-factory.ts', import.meta.url), 'utf8');
-    assert.ok(panel.includes("'get_mcp_servers', 'list_mcp_samples', 'install_mcp_sample', 'set_mcp_server', 'delete_mcp_server'"));
+    for (const action of ['get_external_tools', 'set_external_source', 'delete_external_source',
+        'set_capability_backends', 'add_external_preset', 'set_bridge_config', 'list_mcp_samples', 'install_mcp_sample']) {
+        assert.ok(panel.includes("'" + action + "'"), 'MCP 配置动作清单缺少 ' + action);
+    }
     // T5 起执行体在 app-bundle，常量经 deps 注入（mcpConfig.actions / permissions.requestAction）
     assert.ok(/MCP_CONFIG_ACTIONS\.includes\(action\)|mcpConfigActions\.includes\(action\)|deps\.mcpConfig\.actions\.includes\(action\)/.test(panel));
     assert.ok(panel.includes('backend.MCPInstallSample(id)'), '安装内置示例必须走后端释放+合并');

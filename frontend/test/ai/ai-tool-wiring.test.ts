@@ -267,7 +267,6 @@ test('browser_evaluate：写权限档下发、read 档不下发、计划模式�
     const api = createAIToolDefs({
         appControlOn: () => true,
         externalToolsOn: () => true,
-        genModelsOn: () => true,
         desktopInstalledOn: () => false,
     });
     // toolsForScope 的第三参是会话（下发桌面/编排工具时用），本档位判定与会话无关，显式补 undefined
@@ -288,7 +287,6 @@ test('hidden_browser_read：跟随网页抓取来源开关；计划模式可用�
     const make = (externalOn) => createAIToolDefs({
         appControlOn: () => true,
         externalToolsOn: externalOn,
-        genModelsOn: () => true,
         desktopInstalledOn: () => false,
         orchestrationInfoOf: (session) => (session && session.orchestration) || null,
     });
@@ -319,7 +317,6 @@ test('每个工具至少在一个权限档下发（四档 × 计划模式取并�
     const api = createAIToolDefs({
         appControlOn: () => true,
         externalToolsOn: () => true,
-        genModelsOn: () => true,
         // 桌面控制（Computer Use）：入口 windows_control_mode 只要桌面 server 已安装就下发
         // （与会话启用无关——不下发时模型会改用 PowerShell SendKeys 绕过）；
         // 白名单桌面工具仍只在「已启用 + 控制模式」时注入

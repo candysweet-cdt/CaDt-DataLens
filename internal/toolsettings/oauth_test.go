@@ -134,9 +134,6 @@ func TestOAuthBeginFinish(t *testing.T) {
 	srv := newFakeAS(t, false, false)
 	root := t.TempDir()
 	s := newOAuthService(t, root)
-	if _, err := s.ToolsConfigMigrate(); err != nil {
-		t.Fatal(err)
-	}
 	patch := `{"sources":{"remote":{"transport":"http","url":"` + srv.server.URL + `/mcp","enabledTools":[]}}}`
 	if _, err := s.ToolsConfigPatchV2(patch); err != nil {
 		t.Fatal(err)
@@ -171,9 +168,6 @@ func TestOAuthRefreshPersistsAndRotates(t *testing.T) {
 	srv := newFakeAS(t, true, false)
 	root := t.TempDir()
 	s := newOAuthService(t, root)
-	if _, err := s.ToolsConfigMigrate(); err != nil {
-		t.Fatal(err)
-	}
 	patch := `{"sources":{"remote":{"transport":"http","url":"` + srv.server.URL + `/mcp","enabledTools":[]}}}`
 	if _, err := s.ToolsConfigPatchV2(patch); err != nil {
 		t.Fatal(err)
@@ -222,9 +216,6 @@ func TestResolveTokenAutoRefreshOnExpiry(t *testing.T) {
 	srv := newFakeAS(t, true, false)
 	root := t.TempDir()
 	s := newOAuthService(t, root)
-	if _, err := s.ToolsConfigMigrate(); err != nil {
-		t.Fatal(err)
-	}
 	patch := `{"sources":{"remote":{"transport":"http","url":"` + srv.server.URL + `/mcp","enabledTools":[]}}}`
 	if _, err := s.ToolsConfigPatchV2(patch); err != nil {
 		t.Fatal(err)
@@ -265,9 +256,6 @@ func TestOAuthCIMDPreferred(t *testing.T) {
 	srv := newFakeAS(t, false, true)
 	root := t.TempDir()
 	s := newOAuthService(t, root)
-	if _, err := s.ToolsConfigMigrate(); err != nil {
-		t.Fatal(err)
-	}
 	metaURL := srv.server.URL + "/client-metadata.json"
 	patch := fmt.Sprintf(`{"sources":{"remote":{"transport":"http","url":"%s/mcp","enabledTools":[],"auth":{"kind":"oauth","clientMetadataUrl":"%s"}}}}`,
 		srv.server.URL, metaURL)
@@ -295,9 +283,6 @@ func TestOAuthDCRFallbackWhenNoCIMDMetadata(t *testing.T) {
 	srv := newFakeAS(t, false, true)
 	root := t.TempDir()
 	s := newOAuthService(t, root)
-	if _, err := s.ToolsConfigMigrate(); err != nil {
-		t.Fatal(err)
-	}
 	patch := `{"sources":{"remote":{"transport":"http","url":"` + srv.server.URL + `/mcp","enabledTools":[]}}}`
 	if _, err := s.ToolsConfigPatchV2(patch); err != nil {
 		t.Fatal(err)

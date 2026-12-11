@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，503 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，505 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 317 / 含 unknown 186 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 317 / 含 unknown 188 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -692,12 +692,12 @@ export interface Backend {
     TermResize(id: string, cols: number, rows: number): Promise<void>;
     TermShells(): Promise<Record<string, string>[]>;
     TermWrite(id: string, data: string): Promise<void>;
-    ToolsConfigClearProviderKey(providerID: string): Promise<void>;
+    /** @go ToolsConfigAddPreset(presetID string, apiKey string, slots []string) → (map[string]interface{}, error) */
+    ToolsConfigAddPreset(presetID: string, apiKey: string, slots: string[]): Promise<Record<string, unknown>>;
+    ToolsConfigClearSourceEnvSecret(sourceID: string, envKey: string): Promise<void>;
     ToolsConfigClearSourceToken(sourceID: string): Promise<void>;
     /** @go ToolsConfigGetV2() → (map[string]interface{}, error) */
     ToolsConfigGetV2(): Promise<Record<string, unknown>>;
-    /** @go ToolsConfigMigrate() → (map[string]interface{}, error) */
-    ToolsConfigMigrate(): Promise<Record<string, unknown>>;
     /** @go ToolsConfigOAuthBegin(sourceID string) → (map[string]interface{}, error) */
     ToolsConfigOAuthBegin(sourceID: string): Promise<Record<string, unknown>>;
     /** @go ToolsConfigOAuthFinish(sourceID string, flowID string) → (map[string]interface{}, error) */
@@ -706,7 +706,9 @@ export interface Backend {
     ToolsConfigOAuthRefresh(sourceID: string): Promise<Record<string, unknown>>;
     /** @go ToolsConfigPatchV2(patchJSON string) → (map[string]interface{}, error) */
     ToolsConfigPatchV2(patchJSON: string): Promise<Record<string, unknown>>;
-    ToolsConfigSetProviderKey(providerID: string, apiKey: string): Promise<void>;
+    /** @go ToolsConfigSaveBridge(sourceID string, content string) → (map[string]interface{}, error) */
+    ToolsConfigSaveBridge(sourceID: string, content: string): Promise<Record<string, unknown>>;
+    ToolsConfigSetSourceEnvSecret(sourceID: string, envKey: string, value: string): Promise<void>;
     ToolsConfigSetSourceToken(sourceID: string, token: string): Promise<void>;
     ToolsConfigValidateV2(configJSON: string): Promise<void>;
     UnregisterEventOwner(kind: string, id: string): Promise<void>;
@@ -723,6 +725,8 @@ export interface Backend {
     WebFetch(rawURL: string, maxChars: number): Promise<Record<string, unknown>>;
     /** @go WebFetchImage(rawURL string) → (map[string]interface{}, error) */
     WebFetchImage(rawURL: string): Promise<Record<string, unknown>>;
+    /** @go WebMTTranslate(text string, targetLang string, sourceLang string, engine string) → (webmt.Result, error) // 待补: Result */
+    WebMTTranslate(text: string, targetLang: string, sourceLang: string, engine: string): Promise<unknown>;
     /** @go WebSearch(query string, maxResults int) → (map[string]interface{}, error) */
     WebSearch(query: string, maxResults: number): Promise<Record<string, unknown>>;
     WindowActivate(): Promise<void>;

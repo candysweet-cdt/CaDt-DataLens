@@ -17,7 +17,6 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {APP_ACTION_SPECS} from '../../src/ai/core/app-action-catalog.ts';
-import {createGenModelAppActions} from '../../src/ai/gen/ai-gen-model.ts';
 import {createAccountGroupAppActions} from '../../src/ai/config/ai-account-group-bridge.ts';
 import {createSessionAppActions} from '../../src/ai/session/ai-session-app-actions.ts';
 import {createAppStateActions} from '../../src/shell/actions/app-action-context.ts';
@@ -97,14 +96,11 @@ function actionRegistryBlock(text) {
 const appActionRegistryBlock = actionRegistryBlock(mainSrc)
     .replace(/(?:===|!==)\s*'function'/g, '')
     .split('\n').filter((line) => !/^\s*\/\//.test(line)).join('\n');
-// 域 bundle 行为化取键（tool-action-registry P3 首批启用）：ai/gen 工厂 bundle 的键是裸
+// 域 bundle 行为化取键（tool-action-registry P3 首批启用）：域工厂 bundle 的键是裸
 // 标识符对象键、不在构造块文本里——工厂被接进 bundles 数组才取键（接线事实绑定），mock
 // deps 真构造。删接线行 → 键消失 → 分发覆盖测试点名动作，不会假绿。
 const registryKeys = new Set(
     [...appActionRegistryBlock.matchAll(/'([a-z][a-z0-9_]+)'/g)].map((m) => m[1])
-        .concat(appActionRegistryBlock.includes('createGenModelAppActions(')
-            ? Object.keys(createGenModelAppActions({aiPanel: () => null}))
-            : [])
         .concat(appActionRegistryBlock.includes('createAccountGroupAppActions(')
             ? Object.keys(createAccountGroupAppActions({aiPanel: () => null}))
             : [])
@@ -226,6 +222,9 @@ const UNDOCUMENTED = {
     add_pre_command: '生命周期钩子旧动作名（现 add_lifecycle_hook），仅兼容历史调用',
     update_pre_command: '生命周期钩子旧动作名（现 update_lifecycle_hook），仅兼容历史调用',
     remove_pre_command: '生命周期钩子旧动作名（现 remove_lifecycle_hook），仅兼容历史调用',
+    get_mcp_servers: '外部工具旧动作名（现 get_external_tools），仅兼容历史调用',
+    set_mcp_server: '外部工具旧动作名（现 set_external_source），仅兼容历史调用',
+    delete_mcp_server: '外部工具旧动作名（现 delete_external_source），仅兼容历史调用',
 };
 
 const skill = skillActions();

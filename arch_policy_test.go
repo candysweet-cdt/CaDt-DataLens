@@ -48,7 +48,7 @@ var goLeafPackages = map[string]bool{
 	"recycle":     true, // 回收站
 	"runtimehint": true, // 缺本机运行时时的统一提示与获取途径（纯常量 + 文案渲染，不 import 任何 internal 域）
 	"shellpath":   true, // Git Bash / pwsh 探测
-	"toolconfig":  true, // 外部工具配置 v2 的纯数据模型（不 import 任何 internal 域）
+	"toolconfig":  true, // 外部工具配置 v3 的纯数据模型（不 import 任何 internal 域）
 	"mcpauth":     true, // MCP 远程来源的 OAuth 2.1 协议引擎（仅 stdlib，不 import internal 域）
 	"vercmp":      true, // 版本比较
 }
@@ -67,7 +67,7 @@ var goEnginePackages = map[string]bool{
 	"fileio": true, "fsops": true, "gitguard": true, "gitinfo": true, "httpclient": true,
 	"imageinfo":    true,
 	"installercli": true, "integration": true, "launchargs": true, "mavenproject": true,
-	"mcp": true, "mcpauth": true, "mcpregistry": true, "mcpsamples": true, "mcpserver": true, "memo": true, "netguard": true,
+	"mcp": true, "mcpbridge": true, "mcpauth": true, "mcpregistry": true, "mcpsamples": true, "mcpserver": true, "memo": true, "netguard": true,
 	"notify": true, "oauthquota": true, "orchestration": true, "patch": true,
 	"patchcli": true, "plugins": true, "previewassets": true, "reading": true,
 	"resourcelease": true, "run": true, "runproject": true, "sandbox": true,
@@ -75,7 +75,7 @@ var goEnginePackages = map[string]bool{
 	"sessionlock": true, "sessionstore": true, "shellexec": true, "skills": true,
 	"sqlview": true, "storage": true, "structuredir": true, "terminal": true,
 	"toolchain": true, "toolsettings": true, "tray": true, "update": true, "usagestats": true,
-	"watch": true, "webtools": true, "windowgeom": true, "windowreg": true,
+	"watch": true, "webmt": true, "webtools": true, "windowgeom": true, "windowreg": true,
 	"winutil": true, "wipeguard": true, "workspacemark": true,
 }
 

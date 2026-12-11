@@ -1,25 +1,25 @@
 // settings-pane-external-tools.ts：「外部工具」应用页面（原 设置 → AI → 外部工具，已迁为
-// 内容区标签页，见 core/app-pages.js）。v2 模型：单一「工具来源」表（MCP 端点，本地/远程）
-// + 五个能力槽各自绑「内置 / 某来源的某工具 / 关闭」+ 内置 DeepSeek 账号列表（配 Key）。
-// 「服务提供商」不再是来源类型：DeepSeek 只是内置提供方，账号管理收在本页「内置 DeepSeek」段。
-// 工具来源（stdio）的列表与编辑器归 ai-mcp-settings.ts（DOM 常驻 #extcap-park 停靠区）。
-// 配置读写走 v2（ToolsConfigGetV2 / ToolsConfigPatchV2 增量补丁 / SetProviderKey / ClearProviderKey）。
-import {createInput, createSelect, createSwitch} from '../../core/ui/form-controls.ts';
+// 内容区标签页，见 core/app-pages.js）。v3 模型：单一「工具来源」表（MCP 端点，本地/远程）
+// + 8 个能力槽，每槽 = 有序后端列表（内置实现或某来源的某工具）+ autoFallback。
+// 桥配置编辑器与预设一键添加都在本页；工具来源（stdio）的列表与编辑器归 ai-mcp-settings.ts
+//（DOM 常驻 #extcap-park 停靠区）。
+// 配置读写走 v3（ToolsConfigGetV2 / ToolsConfigPatchV2 增量补丁 / AddPreset / SaveBridge /
+// Set/ClearSourceEnvSecret；明文密钥只经 dpapi 加密）。
+import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
+import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 import {createProgressBar} from '../../core/ui/progress.ts';
 import {copyTextToClipboard} from '../../core/clipboard.ts';
 import {pageHeader, statusBadge, statusBadgeClass, stateBlock} from '../../core/ui-kit.ts';
-import {createModal} from '../../core/ui/modal-shell.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {
-    DEFAULT_PROVIDER_BASE_URL,
+    EXTERNAL_BUILTIN_IMPLS,
     EXTERNAL_CAPABILITIES,
-    MAX_BUILTIN_PROVIDERS,
+    EXTERNAL_WRITE_CAPABILITIES,
     buildExternalToolsPatch,
     defaultExternalToolsConfig,
-    externalProviderById,
-    externalProviderReady,
     normalizeExternalToolsConfig,
 } from '../../ai/tools/ai-external-tools.ts';
+
 // 桌面控制（Computer Use）的配置行构造（desktop-mcp.md §5.3/§13.5 P2 降级：
 // 复制安装命令 + 一键写入 mcp.json 行 + doctor 只读诊断；不做自动安装依赖）
 import {DESKTOP_MCP_SERVER, DESKTOP_ALL_TOOLS, DESKTOP_HIGH_RISK_TOOLS, desktopServerConfigRow, desktopConfigNeedsUpgrade, isDesktopToolDef, mergeDesktopConfigRow} from '../../ai/tools/ai-desktop-control.ts';
@@ -60,7 +60,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
 
     const els = {
         list: document.getElementById('extcap-list'),
-        provider: document.getElementById('extcap-provider'),
+        bridges: document.getElementById('extcap-bridges'),
         desktop: document.getElementById('extcap-desktop'),
         samples: document.getElementById('ai-opt-mcp-samples'),
         samplesList: document.getElementById('ai-opt-mcp-samples-list'),
@@ -136,10 +136,11 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             }
             const raw = await backend.ToolsConfigGetV2();
             config = normalizeExternalToolsConfig(raw);
-            // tools.json 尚未生成（migrated=false）：提示用户跑一次迁移（不自动做，避免误判）。
-            if (raw && raw.migrated === false) {
-                errorText = '外部工具配置尚未初始化（未找到 tools.json）。请重启应用完成一次自动迁移，或点击页面刷新重试。';
-                return;
+            presets = Array.isArray(raw && raw.presets) ? raw.presets : [];
+            bridges = raw && raw.bridges && typeof raw.bridges === 'object' ? raw.bridges : {};
+            // 旧版本配置会在 Go 侧留档改名并给 diags；这里不阻断渲染（按默认配置显示）。
+            if (raw && Array.isArray(raw.diags) && raw.diags.length) {
+                flash(String(raw.diags[0]), true);
             }
             errorText = '';
         } catch (e) {
@@ -219,171 +220,421 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         return true;
     }
 
-    function mcpToolOptions() {
-        return (getMcpToolDefs() || []).map((def: any) => ({value: def.name, label: def.name}));
+    // ---- 能力矩阵（v3）：每槽 = 有序后端列表 + autoFallback ----
+
+    // 某个槽的归一化后端列表（活引用，来自当前 config）。
+    function backendsOf(capKey: string) {
+        const slot = config.capabilities && config.capabilities[capKey];
+        return slot && Array.isArray(slot.backends) ? slot.backends : [];
     }
 
-    // capabilityState：把提示升级为「有效性徽标 + 说明」，让矩阵一眼可扫。
-    // tone ∈ success | warn | danger | neutral；text 是徽标短文案；hint 是详细说明。
-    // v2：builtin（内置，搜索/抓取是 Bing/自写，其余是 DeepSeek）/ source（某工具来源）/ off。
-    function capabilityState(cap: any, liveNames: any) {
-        const b = config.capabilities[cap.key] || {mode: 'off'};
-        if (b.mode === 'off') return {tone: 'neutral', text: '关闭', hint: '不向 AI 注册该工具。'};
-        if (b.mode === 'builtin') {
-            if (b.builtin !== 'deepseek') {
-                return {tone: 'success', text: '可用', hint: '使用应用内置实现，失败后可自动回退。'};
-            }
-            const bound = externalProviderById(config, b.providerId);
-            if (!bound) {
-                return {tone: 'warn', text: '待配置', hint: '尚未选择 DeepSeek 账号，当前不可用（先在下方「内置 DeepSeek」添加账号，再在这里选择）。'};
-            }
-            return externalProviderReady(bound)
-                ? {tone: 'success', text: '可用', hint: '上传到内置 DeepSeek 账号「' + bound.name + '」，按量计费；审批卡会显示文件与预估费用。'}
-                : {tone: 'warn', text: '待配置', hint: 'DeepSeek 账号「' + bound.name + '」未启用或缺少 API Key，当前不可用（见下方配置）。'};
+    // 后端下拉选项：本槽允许的内置实现 + 各来源已勾选的工具。
+    function backendOptions(capKey: string) {
+        const out: any[] = [];
+        for (const builtin of EXTERNAL_BUILTIN_IMPLS[capKey] || []) {
+            out.push({value: 'builtin:' + builtin, label: '内置：' + builtin, builtin});
         }
-        if (b.mode === 'source') {
-            if (!b.sourceId || !b.tool) return {tone: 'warn', text: '待绑定', hint: '尚未选择工具来源的工具，当前不可用。'};
-            const pub = config.mcpBindings[cap.key] || '';
-            if (!liveNames.includes(pub)) return {tone: 'danger', text: '已失效', hint: '绑定的工具当前不可用（来源被禁用/删除或工具未勾选），请重选。'};
-            return {tone: 'success', text: '可用', hint: '交工具来源「' + b.sourceId + '」处理；仅写权限档（非计划模式）向 AI 开放，调用按写工具审批。'};
+        const sources = (config.sources || {}) as Record<string, any>;
+        for (const [name, src] of Object.entries(sources)) {
+            if (!src || src.enabled === false) continue;
+            for (const tool of (src.enabledTools || [])) {
+                out.push({value: 'mcp:' + name + '::' + tool, label: name + ' · ' + tool, source: name, tool});
+            }
         }
-        return {tone: 'neutral', text: '', hint: ''};
+        return out;
     }
 
-    // builtinImplOptions：某能力可选的「内置实现」。搜索：Bing / DeepSeek；抓取：自写 / DeepSeek；
-    // 其余：只有 DeepSeek。与 Go validateBinding 的合法组合一致。
-    function builtinImplOptions(capKey: any) {
-        if (capKey === 'search') return [{value: 'bing', label: 'Bing 搜索'}, {value: 'deepseek', label: 'DeepSeek'}];
-        if (capKey === 'fetch') return [{value: 'fetcher', label: '自写抓取'}, {value: 'deepseek', label: 'DeepSeek'}];
-        return [{value: 'deepseek', label: 'DeepSeek'}];
+    function backendValue(backend: any) {
+        return backend && backend.builtin
+            ? 'builtin:' + backend.builtin
+            : 'mcp:' + (backend && backend.source || '') + '::' + (backend && backend.tool || '');
+    }
+
+    function backendFromValue(value: string, capKey: string, name: string) {
+        if (value.startsWith('builtin:')) {
+            return {name, builtin: value.slice('builtin:'.length)};
+        }
+        const rest = value.slice('mcp:'.length);
+        const sep = rest.indexOf('::');
+        if (sep < 0) return null;
+        return {name, source: rest.slice(0, sep), tool: rest.slice(sep + 2)};
+    }
+
+    function slotModeText(slot: any) {
+        const count = Array.isArray(slot.backends) ? slot.backends.length : 0;
+        if (!count) return '关闭';
+        if (slot.autoFallback && count >= 2) return '自动回退';
+        return '单选';
+    }
+
+    let dragHandles: any[] = [];
+    function disposeDragHandles() {
+        for (const handle of dragHandles) {
+            try { handle.destroy(); } catch (e) { /* 忽略：重绘时旧容器已移除 */ }
+        }
+        dragHandles = [];
+    }
+
+    function updateSlot(capKey: string, mutate: (slot: any) => any) {
+        return save((cfg: any) => {
+            const current = cfg.capabilities && cfg.capabilities[capKey] || {autoFallback: false, backends: []};
+            const next = mutate({autoFallback: !!current.autoFallback, backends: (current.backends || []).slice()});
+            return {capabilities: Object.assign({}, cfg.capabilities, {[capKey]: next})};
+        });
+    }
+
+    // 高级区字段：小标签 + 控件（整宽），标签同时承担原 placeholder 里的语义说明。
+    function advField(label: string, control: HTMLElement) {
+        const field = document.createElement('div');
+        field.className = 'extcap-adv-field';
+        const caption = document.createElement('span');
+        caption.className = 'extcap-adv-label';
+        caption.textContent = label;
+        field.append(caption, control);
+        return field;
+    }
+
+    // 后端行：拖拽手柄 + 后端下拉 + 后端名 + 高级/删除；高级区展开在该行下方、铺满整宽。
+    function backendRow(capKey: string, backend: any, index: number, listEl: HTMLElement) {
+        const wrap = document.createElement('div');
+        wrap.className = 'extcap-backend';
+        wrap.dataset.dragId = String(index);
+
+        const row = document.createElement('div');
+        row.className = 'extcap-backend-row';
+        const handle = document.createElement('button');
+        handle.type = 'button';
+        handle.className = 'extcap-backend-handle';
+        handle.dataset.tip = '拖拽排序';
+        handle.setAttribute('aria-label', '拖拽排序');
+        handle.innerHTML = iconSvg('grip', 14);
+
+        const options = backendOptions(capKey);
+        const current = backendValue(backend);
+        if (!options.some((option: any) => option.value === current)) {
+            options.unshift({value: current, label: '（不可用）' + (backend.builtin || (backend.source + ' · ' + backend.tool))});
+        }
+        const select = createSelect({
+            className: 'extcap-backend-picker',
+            options: options.map((option: any) => ({...option, selected: option.value === current})),
+            onChange: (event: any) => {
+                void updateSlot(capKey, (slot: any) => {
+                    const next = backendFromValue(event.target.value, capKey, backend.name);
+                    if (next) slot.backends = slot.backends.map((item: any) => item.name === backend.name ? {...next} : item);
+                    return slot;
+                });
+            },
+        });
+        // 后端名是模型 model 参数的唯一点名依据，放在行内常显；别名/附加字段在高级区编辑。
+        const nameChip = document.createElement('span');
+        nameChip.className = 'extcap-backend-name';
+        nameChip.textContent = backend.name || '';
+        nameChip.dataset.tip = '后端名：模型可用 model 参数点名这个后端';
+        const advanced = document.createElement('div');
+        advanced.className = 'extcap-backend-advanced';
+        advanced.hidden = true;
+        const advancedBtn = button('高级', 'dlg-btn', () => {
+            advanced.hidden = !advanced.hidden;
+            advancedBtn.textContent = advanced.hidden ? '高级' : '收起';
+        });
+        const removeBtn = button('删除', 'dlg-btn', () => {
+            void updateSlot(capKey, (slot: any) => {
+                slot.backends = slot.backends.filter((item: any) => item.name !== backend.name);
+                return slot;
+            });
+        });
+        row.append(handle, select.element, nameChip, advancedBtn, removeBtn);
+        wrap.appendChild(row);
+
+        const nameInput = createInput({value: backend.name || '', placeholder: '后端名（模型用 model 参数点名）'});
+        const renameInput = createTextarea({rows: 2, value: JSON.stringify(backend.rename || {}), placeholder: '{"query":"q"}（规范入参名 → 远端字段名）'});
+        const extraInput = createTextarea({rows: 2, value: JSON.stringify(backend.extra || {}), placeholder: '{"engine":"google"}（固定附加字段）'});
+        advanced.append(
+            advField('后端名（模型用 model 参数点名）', nameInput.element),
+            advField('入参重命名（规范入参名 → 远端字段名，JSON）', renameInput.element),
+            advField('附加字段（固定附加，JSON）', extraInput.element),
+        );
+        wrap.appendChild(advanced);
+        // 高级区的提交：name / rename / extra 一起写回
+        const commit = () => {
+            const name = String(nameInput.control.value || '').trim();
+            if (!name) return;
+            let rename: any = {};
+            let extra: any = {};
+            try { rename = JSON.parse(String(renameInput.control.value || '{}') || '{}'); } catch (e) { flash('rename 不是合法 JSON', true); return; }
+            try { extra = JSON.parse(String(extraInput.control.value || '{}') || '{}'); } catch (e) { flash('extra 不是合法 JSON', true); return; }
+            void updateSlot(capKey, (slot: any) => {
+                slot.backends = slot.backends.map((item: any) => item.name === backend.name
+                    ? {...item, name, rename: Object.keys(rename || {}).length ? rename : undefined, extra: Object.keys(extra || {}).length ? extra : undefined}
+                    : item);
+                return slot;
+            });
+        };
+        nameInput.control.addEventListener('change', commit);
+        renameInput.control.addEventListener('change', commit);
+        extraInput.control.addEventListener('change', commit);
+        listEl.appendChild(wrap);
+    }
+
+    function paintCapabilityCard(cap: any) {
+        const slot = config.capabilities && config.capabilities[cap.key] || {autoFallback: false, backends: []};
+        const backends = Array.isArray(slot.backends) ? slot.backends : [];
+        const card = document.createElement('div');
+        card.className = 'set-card ap-cap-card';
+        const head = document.createElement('div');
+        head.className = 'extcap-cap-head';
+        const main = document.createElement('div');
+        main.className = 'set-main';
+        const title = document.createElement('div');
+        title.className = 'set-title';
+        title.textContent = cap.label;
+        title.appendChild(statusBadge(slotModeText(slot), slot.autoFallback && backends.length >= 2 ? 'success' : 'neutral'));
+        const tier = document.createElement('div');
+        tier.className = 'set-desc';
+        tier.textContent = EXTERNAL_WRITE_CAPABILITIES.includes(cap.key) ? '写权限档 · 非计划模式' : '全档（含只读与计划模式）';
+        main.append(title, tier);
+        head.appendChild(main);
+        // 自动回退开关常驻卡头右侧；说明走 tooltip，不再铺一行正文挤在卡中间。
+        if (backends.length) {
+            const fallbackSwitch = createSwitch({
+                checked: slot.autoFallback === true,
+                disabled: backends.length < 2,
+                onChange: (event: any) => {
+                    void updateSlot(cap.key, (next: any) => ({...next, autoFallback: event.target.checked}));
+                },
+            });
+            const fallbackWrap = document.createElement('div');
+            fallbackWrap.className = 'extcap-cap-fallback';
+            fallbackWrap.dataset.tip = backends.length < 2
+                ? '配置第二个后端后才能自动回退'
+                : (slot.autoFallback ? '失败会沿列表切到下一个后端（可能重复计费）' : '失败直接报错，不切换');
+            const fallbackLabel = document.createElement('span');
+            fallbackLabel.className = 'extcap-cap-fallback-label';
+            fallbackLabel.textContent = '自动回退';
+            fallbackWrap.append(fallbackLabel, fallbackSwitch.element);
+            head.appendChild(fallbackWrap);
+        }
+        card.appendChild(head);
+
+        const listEl = document.createElement('div');
+        listEl.className = 'extcap-backend-list';
+        backends.forEach((backend: any, index: number) => backendRow(cap.key, backend, index, listEl));
+        if (!backends.length) {
+            const empty = document.createElement('div');
+            empty.className = 'set-desc extcap-cap-empty';
+            empty.textContent = '未配置后端 = 关闭（不向 AI 下发该工具）。';
+            listEl.appendChild(empty);
+        }
+        const addRow = document.createElement('div');
+        addRow.className = 'extcap-cap-foot';
+        const addBtn = button('添加后端', 'dlg-btn', () => {
+            const options = backendOptions(cap.key);
+            if (!options.length) {
+                flash('先添加工具来源并勾选工具，或使用下方「添加预设」', true);
+                return;
+            }
+            void updateSlot(cap.key, (next: any) => {
+                const used = new Set(next.backends.map((item: any) => item.name));
+                let name = 'backend-' + (next.backends.length + 1);
+                for (let i = 2; used.has(name); i++) name = 'backend-' + (next.backends.length + i);
+                const picked = backendFromValue(options[0].value, cap.key, name);
+                if (picked) next.backends = next.backends.concat([picked]);
+                return next;
+            });
+        });
+        addRow.appendChild(addBtn);
+        // 搜索条数：槽内选项靠右放，带标签（裸数字步进看不出在调什么）。
+        if (cap.key === 'search') {
+            const countWrap = document.createElement('span');
+            countWrap.className = 'extcap-count';
+            const countLabel = document.createElement('span');
+            countLabel.textContent = '结果条数';
+            const countInput = createNumber({value: config.searchCount || 10, min: 1, max: 50});
+            countInput.control.addEventListener('change', () => {
+                const value = Math.max(1, Math.min(50, Math.round(Number(countInput.control.value) || 10)));
+                void save({searchCount: value});
+            });
+            countWrap.append(countLabel, countInput.element);
+            addRow.appendChild(countWrap);
+        }
+        card.appendChild(listEl);
+        card.appendChild(addRow);
+        if (els.list) els.list.appendChild(card);
+
+        if (backends.length > 1) {
+            dragHandles.push(createDragReorder({
+                container: listEl,
+                itemSelector: '.extcap-backend',
+                handleSelector: '.extcap-backend-handle',
+                axis: 'y',
+                mode: 'shift',
+                onDrop: (draggedId: string, targetId: string, before: boolean) => {
+                    const from = Number(draggedId);
+                    const to = Number(targetId);
+                    if (!Number.isInteger(from) || !Number.isInteger(to) || from === to) return;
+                    void updateSlot(cap.key, (next: any) => {
+                        const list = next.backends.slice();
+                        const [moved] = list.splice(from, 1);
+                        let insert = to;
+                        if (from < to) insert -= 1;
+                        if (!before) insert += 1;
+                        list.splice(Math.max(0, Math.min(list.length, insert)), 0, moved);
+                        next.backends = list;
+                        return next;
+                    });
+                },
+            }));
+        }
     }
 
     function paintCapabilities() {
         if (!els.list) return;
+        disposeDragHandles();
         els.list.textContent = '';
-        const liveNames = mcpToolOptions().map((item: any) => item.value);
-        const toolDefs = (getMcpToolDefs() || []) as any[];
-        for (const cap of EXTERNAL_CAPABILITIES) {
-            const b = config.capabilities[cap.key] || {mode: 'off'};
-            const modeSelect = createSelect({
-                className: 'opt-select',
-                options: [
-                    {value: 'builtin', label: '内置', selected: b.mode === 'builtin'},
-                    {value: 'source', label: '工具来源', selected: b.mode === 'source'},
-                    {value: 'off', label: '关闭', selected: b.mode === 'off'},
-                ],
-                onChange: (event: any) => {
-                    const nextMode = event.target.value;
-                    void save((cfg: any) => {
-                        const prev = cfg.capabilities[cap.key] || {};
-                        if (nextMode === 'builtin') {
-                            const impl = prev.builtin && builtinImplOptions(cap.key).some((o: any) => o.value === prev.builtin)
-                                ? prev.builtin : builtinImplOptions(cap.key)[0].value;
-                            return {capabilities: Object.assign({}, cfg.capabilities, {
-                                [cap.key]: {mode: 'builtin', builtin: impl, providerId: impl === 'deepseek' ? (prev.providerId || '') : ''},
-                            })};
-                        }
-                        if (nextMode === 'source') {
-                            return {capabilities: Object.assign({}, cfg.capabilities, {
-                                [cap.key]: {mode: 'source', sourceId: prev.mode === 'source' ? (prev.sourceId || '') : '', tool: prev.mode === 'source' ? (prev.tool || '') : ''},
-                            })};
-                        }
-                        return {capabilities: Object.assign({}, cfg.capabilities, {[cap.key]: {mode: 'off'}})};
-                    });
-                },
-            });
-            const controls = [modeSelect.element];
+        for (const cap of EXTERNAL_CAPABILITIES) paintCapabilityCard(cap);
+        paintPresetsCard();
+    }
 
-            if (b.mode === 'builtin') {
-                // 内置实现（搜索/抓取可切 Bing/自写/DeepSeek；其余固定 DeepSeek 仍给下拉以便回显）
-                const impls = builtinImplOptions(cap.key);
-                if (impls.length > 1) {
-                    const implSelect = createSelect({
-                        className: 'opt-select',
-                        options: impls.map((o: any) => Object.assign({selected: (b.builtin || impls[0].value) === o.value}, o)),
-                        onChange: (event: any) => {
-                            const builtin = event.target.value;
-                            void save((cfg: any) => {
-                                const prev = cfg.capabilities[cap.key] || {};
-                                return {capabilities: Object.assign({}, cfg.capabilities, {
-                                    [cap.key]: {mode: 'builtin', builtin, providerId: builtin === 'deepseek' ? (prev.providerId || '') : ''},
-                                })};
-                            });
-                        },
-                    });
-                    controls.push(implSelect.element);
-                }
-                // DeepSeek 实现 → 账号下拉
-                if ((b.builtin || 'deepseek') === 'deepseek') {
-                    const bound = b.providerId || '';
-                    const accounts = config.providers || [];
-                    const acctOptions = accounts.map((p: any) => ({
-                        value: p.id,
-                        label: p.name + (externalProviderReady(p) ? '' : '（待配置）'),
-                        selected: p.id === bound,
-                    }));
-                    if (bound && !acctOptions.some((o: any) => o.value === bound)) {
-                        acctOptions.unshift({value: '', label: '（未绑定，请重新选择）', selected: true});
-                    }
-                    if (!acctOptions.length) acctOptions.push({value: '', label: '（先在下方添加 DeepSeek 账号）', selected: true});
-                    const acctSelect = createSelect({
-                        className: 'opt-select',
-                        options: acctOptions,
-                        onChange: (event: any) => {
-                            const providerId = event.target.value;
-                            void save((cfg: any) => ({
-                                capabilities: Object.assign({}, cfg.capabilities, {
-                                    [cap.key]: {mode: 'builtin', builtin: 'deepseek', providerId},
-                                }),
-                            }));
-                        },
-                    });
-                    controls.push(acctSelect.element);
-                }
-            }
+    // ---- 预设一键添加（只填 Key；可选改绑槽）----
+    let presets: any[] = [];
+    let bridges: Record<string, any> = {};
 
-            if (b.mode === 'source') {
-                // 工具来源：下拉列出的工具公开名（def.mcpServer + def.mcpRawName → v2 {sourceId, tool}）
-                const pub = b.sourceId && b.tool ? 'mcp__' + b.sourceId + '__' + b.tool : '';
-                const toolOptions = toolDefs.map((def: any) => ({value: def.name, label: def.name, selected: def.name === pub}));
-                if (pub && !toolOptions.some((o: any) => o.value === pub)) {
-                    toolOptions.unshift({value: '', label: '（绑定的工具已失效，请重选）', selected: true});
-                }
-                if (!toolOptions.length) toolOptions.push({value: '', label: '（未检测到已启用的工具来源工具）', selected: true});
-                const toolSelect = createSelect({
-                    className: 'opt-select',
-                    options: toolOptions,
-                    onChange: (event: any) => {
-                        const chosen = event.target.value;
-                        const def = toolDefs.find((d: any) => d.name === chosen);
-                        void save((cfg: any) => ({
-                            capabilities: Object.assign({}, cfg.capabilities, {
-                                [cap.key]: {
-                                    mode: 'source',
-                                    sourceId: def ? String(def.mcpServer || '') : '',
-                                    tool: def ? String(def.mcpRawName || '') : '',
-                                },
-                            }),
-                        }));
-                    },
-                });
-                controls.push(toolSelect.element);
-            }
-
-            const state = capabilityState(cap, liveNames);
+    // ---- 桥配置编辑器：JSON + 保存并重连 + env 密钥（dpapi 掩码）----
+    function paintBridgeEditor() {
+        if (!els.bridges) return;
+        const entries = Object.entries(bridges || {});
+        if (!entries.length) return;
+        for (const [sourceID, info] of entries) {
             const card = document.createElement('div');
             card.className = 'set-card ap-cap-card';
-            const row = fieldRow(cap.label, state.hint, ...controls);
-            const titleEl = row.querySelector('.set-title') as HTMLElement | null;
-            if (titleEl) {
-                titleEl.style.display = 'flex';
-                titleEl.style.alignItems = 'center';
-                titleEl.style.gap = '6px';
-                titleEl.appendChild(statusBadge(state.text, state.tone));
+            const head = fieldRow('桥配置 · ' + sourceID, String((info && info.path) || ''));
+            card.appendChild(head);
+            if (info && info.error) {
+                const err = document.createElement('div');
+                err.className = 'set-desc';
+                err.style.color = 'var(--danger, #c33)';
+                err.textContent = info.error;
+                card.appendChild(err);
             }
-            card.appendChild(row);
-            els.list.appendChild(card);
+            const editor = createTextarea({rows: 10, value: String((info && info.content) || '')});
+            editor.control.style.cssText = 'font-family:var(--font-mono, monospace);font-size:12px';
+            const toolLine = document.createElement('div');
+            toolLine.className = 'set-desc';
+            toolLine.textContent = '解析出的工具：' + ((info && info.tools || []).join('、') || '（无）');
+            const actions = document.createElement('div');
+            actions.className = 'set-row';
+            const saveBtn = button('保存并重连', 'dlg-btn', async () => {
+                if (typeof backend.ToolsConfigSaveBridge !== 'function') {
+                    flash('当前后端版本不支持桥配置保存（请重新构建或更新应用）', true);
+                    return;
+                }
+                try {
+                    await backend.ToolsConfigSaveBridge(sourceID, String(editor.control.value || ''));
+                    flash('桥配置已保存（来源 ' + sourceID + '）');
+                    const panel = getAiPanel();
+                    if (panel && typeof panel.refreshMcpConfig === 'function') {
+                        try { panel.refreshMcpConfig(); } catch (e) { /* 忽略：重连失败由状态行体现 */ }
+                    }
+                    if (panel && typeof panel.refreshExternalTools === 'function') {
+                        Promise.resolve(panel.refreshExternalTools()).catch(() => { /* 忽略原因：刷新失败时页面重载兜底 */ });
+                    }
+                    await load();
+                    paint();
+                } catch (e: any) {
+                    flash('桥配置保存失败：' + ((e && e.message) || e), true);
+                }
+            });
+            actions.appendChild(saveBtn);
+            card.append(editor.element, toolLine, actions);
+
+            const env = (config.sources && config.sources[sourceID] && config.sources[sourceID].env) || {};
+            for (const [envKey, value] of Object.entries(env)) {
+                const configured = String(value || '').startsWith('dpapi:');
+                const keyInput = createInput({placeholder: configured ? '已配置（留空不改）' : '密钥值', type: 'password'});
+                const envRow = fieldRow(envKey, configured ? '密钥已加密保存（dpapi）' : '未配置密钥',
+                    keyInput.element,
+                    button('保存密钥', 'dlg-btn', async () => {
+                        if (typeof backend.ToolsConfigSetSourceEnvSecret !== 'function') {
+                            flash('当前后端版本不支持保存环境变量密钥', true);
+                            return;
+                        }
+                        const secret = String(keyInput.control.value || '').trim();
+                        if (!secret) return;
+                        try {
+                            await backend.ToolsConfigSetSourceEnvSecret(sourceID, envKey, secret);
+                            keyInput.control.value = '';
+                            flash('已保存 ' + envKey);
+                            await load();
+                            paint();
+                        } catch (e: any) {
+                            flash('保存密钥失败：' + ((e && e.message) || e), true);
+                        }
+                    }),
+                    button('清除', 'dlg-btn', async () => {
+                        if (typeof backend.ToolsConfigClearSourceEnvSecret !== 'function') return;
+                        try {
+                            await backend.ToolsConfigClearSourceEnvSecret(sourceID, envKey);
+                            await load();
+                            paint();
+                        } catch (e: any) {
+                            flash('清除密钥失败：' + ((e && e.message) || e), true);
+                        }
+                    }));
+                card.appendChild(envRow);
+            }
+            els.bridges.appendChild(card);
         }
+    }
+
+    function paintPresetsCard() {
+        if (!els.list) return;
+        const card = document.createElement('div');
+        card.className = 'set-card ap-cap-card extcap-preset-card';
+        const main = document.createElement('div');
+        main.className = 'set-main';
+        const title = document.createElement('div');
+        title.className = 'set-title';
+        title.textContent = '一键添加预设';
+        const desc = document.createElement('div');
+        desc.className = 'set-desc';
+        desc.textContent = '写入桥配置、建一条本地工具来源并绑定对应能力；只需填写 API Key（也可稍后在 MCP 服务器列表里补）。';
+        main.append(title, desc);
+        const control = document.createElement('div');
+        control.className = 'extcap-preset-controls';
+        const select = createSelect({
+            className: 'extcap-preset-select',
+            options: (presets.length ? presets : [{id: '', name: '（没有可用预设）'}]).map((preset: any) => ({value: preset.id, label: preset.name})),
+        });
+        const keyInput = createInput({placeholder: 'API Key（可留空）', type: 'password'});
+        keyInput.control.classList.add('extcap-preset-key');
+        const addBtn = button('添加', 'dlg-btn', async () => {
+            const presetID = String(select.control.value || '');
+            if (!presetID) return;
+            if (typeof backend.ToolsConfigAddPreset !== 'function') {
+                flash('当前后端版本不支持预设添加（请重新构建或更新应用）', true);
+                return;
+            }
+            try {
+                const result = await backend.ToolsConfigAddPreset(presetID, String(keyInput.control.value || ''), []);
+                flash('已添加预设 ' + presetID + '（来源 ' + (result && result.sourceId) + '）');
+                keyInput.control.value = '';
+                // 新来源需要立刻拉起进程并让 AI 侧看到新能力绑定，否则要等下一次保存/重启。
+                const panel = ensureAiPanel();
+                if (panel && typeof panel.refreshMcpConfig === 'function') {
+                    Promise.resolve(panel.refreshMcpConfig()).catch(() => { /* 忽略原因：连接状态由来源行体现 */ });
+                }
+                if (panel && typeof panel.refreshExternalTools === 'function') {
+                    Promise.resolve(panel.refreshExternalTools()).catch(() => { /* 忽略原因：刷新失败时页面重载兜底 */ });
+                }
+                await load();
+                paint();
+            } catch (e: any) {
+                flash('添加预设失败：' + ((e && e.message) || e), true);
+            }
+        });
+        control.append(select.element, keyInput.element, addBtn);
+        card.append(main, control);
+        els.list.appendChild(card);
     }
 
     // 跨 harness 消息：开关真源在 Go 侧（BridgeSetEnabled 落盘 + watcher 注册），
@@ -424,310 +675,6 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             sw.element,
         ));
         els.list.appendChild(card);
-    }
-
-    // ===== 内置 DeepSeek 账号（多账号 / 多中转；能力矩阵里「内置 → DeepSeek」时选具体账号）=====
-    // 「服务提供商」不再是来源类型：DeepSeek 只是内置提供方（BuiltinProvider）。每家账号：
-    // 图标瓦片 + 名称 + 状态徽标 + meta 行（地址 · Key 状态）+ 启用开关 + 编辑/复制/删除。
-    // Key 真源在 tool-keys.json（dpapi 密文），配置里只有 dpapi:<id> 引用；因此 Key 的
-    // 设置/清除走独立绑定 ToolsConfigSetProviderKey / ToolsConfigClearProviderKey，
-    // 元数据（名称 / 地址 / 启用）走增量补丁的 builtinProviders。
-    // 删除被能力绑定的账号时，该能力按关闭处理（Go ApplyPatch 会清 providerId 并回退 off）。
-
-    function newProviderId() {
-        return 'p' + Date.now().toString(36) + Math.floor(Math.random() * 0xffffff).toString(36);
-    }
-
-    function providerMeta(p: any) {
-        const host = (() => {
-            try { return new URL(p.baseUrl || DEFAULT_PROVIDER_BASE_URL).host; } catch (e) { return p.baseUrl || '默认地址'; }
-        })();
-        return host + ' · ' + (p.apiKeySet ? 'Key 已配置' : 'Key 未配置');
-    }
-
-    // 把一家账号的元数据（不含 Key）写进 builtinProviders（Key 走独立绑定）。
-    function withProviderMeta(cfg: any, id: string, meta: any) {
-        const prev = (cfg.builtinProviders && cfg.builtinProviders[id]) || {};
-        return Object.assign({}, cfg.builtinProviders, {
-            [id]: Object.assign({id}, prev, meta),
-        });
-    }
-
-    function providerCard(p: any) {
-        const card = document.createElement('div');
-        card.className = 'set-card ap-cap-card extcap-provider-card';
-        const sw = createSwitch({
-            checked: p.enabled === true,
-            onChange: (event: any) => {
-                const enabled = event.target.checked === true;
-                void save((cfg: any) => ({builtinProviders: withProviderMeta(cfg, p.id, {enabled})}));
-            },
-        });
-        const titleText = p.name || '未命名 DeepSeek 账号';
-        const ready = externalProviderReady(p);
-        const badge = statusBadge(ready ? '可用' : '待配置', ready ? 'success' : 'warn');
-        const row = fieldRow(titleText, providerMeta(p), badge, sw.element);
-        const titleEl = row.querySelector('.set-title') as HTMLElement | null;
-        if (titleEl) {
-            titleEl.style.display = 'flex';
-            titleEl.style.alignItems = 'center';
-            titleEl.style.gap = '6px';
-            const tile = document.createElement('span');
-            tile.className = 'ai-picon-slot';
-            tile.innerHTML = iconSvg('globe', 14);
-            titleEl.prepend(tile);
-        }
-        const actions = document.createElement('div');
-        actions.className = 'extcap-provider-actions';
-        actions.append(
-            button('编辑', 'dlg-btn', () => openProviderEditor(p.id)),
-            button('复制', 'dlg-btn', () => duplicateProvider(p.id)),
-            button('删除', 'dlg-btn', () => confirmDeleteProvider(p)),
-        );
-        card.append(row, actions);
-        return card;
-    }
-
-    function duplicateProvider(id: string) {
-        const src = externalProviderById(config, id);
-        if (!src) return;
-        if ((config.providers || []).length >= MAX_BUILTIN_PROVIDERS) {
-            flash('DeepSeek 账号已达上限（' + MAX_BUILTIN_PROVIDERS + ' 家），请先删除一家再复制', true);
-            return;
-        }
-        const copyId = newProviderId();
-        const copyName = (src.name || 'DeepSeek 账号') + ' 副本';
-        // 复制不带 Key（keyRef 留空 = 未配置），用户需在新账号里重新填写。
-        void save((cfg: any) => ({
-            builtinProviders: Object.assign({}, cfg.builtinProviders, {
-                [copyId]: {id: copyId, name: copyName, enabled: src.enabled === true, baseUrl: src.baseUrl || ''},
-            }),
-        })).then((ok: boolean) => {
-            if (ok) flash('已复制为「' + copyName + '」（Key 未复制，请重新填写）');
-        });
-    }
-
-    function confirmDeleteProvider(p: any) {
-        const boundCaps = EXTERNAL_CAPABILITIES
-            .filter((cap: any) => {
-                const b = config.capabilities[cap.key] || {};
-                return b.mode === 'builtin' && b.builtin === 'deepseek' && b.providerId === p.id;
-            })
-            .map((cap: any) => cap.label);
-        const extra = boundCaps.length
-            ? '\n以下能力正绑定它，删除后将按关闭处理（不会自动换到别的账号）：' + boundCaps.join('、')
-            : '';
-        confirmAction('删除 DeepSeek 账号「' + (p.name || p.id) + '」？' + extra, () => {
-            void save((cfg: any) => {
-                const builtinProviders = Object.assign({}, cfg.builtinProviders);
-                delete builtinProviders[p.id];
-                const caps = Object.assign({}, cfg.capabilities);
-                for (const key of Object.keys(caps)) {
-                    if (caps[key].mode === 'builtin' && caps[key].builtin === 'deepseek' && caps[key].providerId === p.id) {
-                        caps[key] = {mode: 'off'};
-                    }
-                }
-                return {builtinProviders, capabilities: caps};
-            });
-        }, '删除', '删除 DeepSeek 账号', 'danger');
-    }
-
-    // 编辑弹窗（createModal 动态外壳）：名称必填、基础地址留空用默认、Key 留空保持、清除 Key 独立按钮。
-    // 新建 / 编辑只写 builtinProviders 元数据；填了新 Key 时保存成功后再调 ToolsConfigSetProviderKey。
-    let providerEditorShell: any = null;
-    let providerEditorState: {id: string; isCreate: boolean; closing: boolean} | null = null;
-
-    function openProviderEditor(id?: string) {
-        const existing = id ? externalProviderById(config, id) : null;
-        const draft = existing
-            ? {id: existing.id, name: existing.name || '', baseUrl: existing.baseUrl || '', enabled: existing.enabled === true, apiKeySet: existing.apiKeySet === true}
-            : {id: newProviderId(), name: 'DeepSeek ' + ((config.providers || []).length + 1), baseUrl: '', enabled: true, apiKeySet: false};
-        providerEditorState = {id: draft.id, isCreate: !existing, closing: false};
-
-        const nameInput = createInput({
-            className: 'ai-settings-input', value: draft.name, spellcheck: false, autocomplete: 'off',
-            placeholder: '如 DeepSeek 主账号',
-        });
-        const baseInput = createInput({
-            className: 'ai-settings-input extcap-base-url', value: draft.baseUrl, spellcheck: false,
-            placeholder: DEFAULT_PROVIDER_BASE_URL,
-        });
-        const keyInput = createInput({
-            type: 'password', className: 'ai-settings-input extcap-key-input', autocomplete: 'new-password',
-            placeholder: draft.apiKeySet ? '已保存；留空保持不变' : 'sk-...（只保存在本机）',
-        });
-        const enabledSwitch = createSwitch({checked: draft.enabled});
-        const errorEl = document.createElement('div');
-        errorEl.className = 'fmt-hint';
-        errorEl.style.display = 'none';
-
-        const keyRowControls: any[] = [keyInput.element];
-        if (draft.apiKeySet) {
-            keyRowControls.push(button('清除 Key', 'dlg-btn', async () => {
-                // 弹窗里已输入新 Key 时先确认：清除只清已保存的旧 Key，输入中的新值不会被保存。
-                if (String(keyInput.control.value || '').trim()) {
-                    const proceed = await new Promise<boolean>((resolve) => {
-                        confirmAction('输入框里有尚未保存的新 Key。清除已保存的 Key 后它不会被保存，确定继续？', () => resolve(true), '继续清除', '清除 Key');
-                    });
-                    if (!proceed) return;
-                }
-                try {
-                    if (typeof backend.ToolsConfigClearProviderKey !== 'function') throw new Error('当前版本不支持清除 Key');
-                    await backend.ToolsConfigClearProviderKey(draft.id);
-                    await load();
-                    paint();
-                    refreshPanelExternalTools();
-                    flash('已清除该 DeepSeek 账号的 API Key');
-                    if (providerEditorState && providerEditorState.id === draft.id) {
-                        providerEditorShell && providerEditorShell.close();
-                    }
-                } catch (e) {
-                    flash('清除 API Key 失败：' + ((e as Error)?.message || e), true);
-                }
-            }));
-        }
-
-        const body = document.createElement('div');
-        body.append(
-            fieldRowWithTip('名称', '', '在能力矩阵的账号下拉里显示的名字。', nameInput.element),
-            fieldRowWithTip('基础地址', '留空用 DeepSeek 默认地址', '留空 = ' + DEFAULT_PROVIDER_BASE_URL + '（程序自动追加 /search、/fetch、/ocr、/tts、/asr）。', baseInput.element),
-            fieldRowWithTip('API Key', '仅保存在本机（加密）', '用 Windows DPAPI 加密后存于应用数据目录（0600）；配置里只有引用、不会回显明文、不写入日志。留空保持不变，清空走清除按钮。', ...keyRowControls),
-            fieldRow('启用', '关闭后绑定它的能力不可用', enabledSwitch.element),
-            fieldRow(
-                '相关链接', '',
-                button('API 文档', 'dlg-btn', () => openExternalUrl('https://api-docs.deepseek.com/zh-cn/api/search')),
-                button('价格', 'dlg-btn', () => openExternalUrl('https://api-docs.deepseek.com/zh-cn/quick_start/pricing')),
-                button('获取 Key', 'dlg-btn', () => openExternalUrl('https://platform.deepseek.com')),
-            ),
-            errorEl,
-        );
-
-        const cancelBtn = button('取消', 'dlg-btn', () => {
-            providerEditorState = null;
-            providerEditorShell && providerEditorShell.close();
-        });
-        const saveBtn = button('保存', 'dlg-btn primary', () => { void saveProviderEditor(nameInput, baseInput, keyInput, enabledSwitch, errorEl); });
-
-        if (!providerEditorShell) {
-            providerEditorShell = createModal({
-                id: 'extcap-provider-editor', mask: 'auto',
-                onClose: () => { providerEditorState = null; return true; },
-            });
-        }
-        providerEditorShell.open({
-            title: existing ? '编辑 DeepSeek 账号' : '添加 DeepSeek 账号',
-            body: [body],
-            footer: [cancelBtn, saveBtn],
-        });
-        setTimeout(() => { nameInput.control.focus(); nameInput.control.select(); }, 50);
-    }
-
-    // refreshPanelExternalTools：通知 AI 面板重读外部工具配置（账号 / Key 变更后立即生效）。
-    function refreshPanelExternalTools() {
-        const panel = getAiPanel();
-        if (panel && typeof panel.refreshExternalTools === 'function') {
-            Promise.resolve(panel.refreshExternalTools()).catch(() => {});
-        }
-    }
-
-    async function saveProviderEditor(nameInput: any, baseInput: any, keyInput: any, enabledSwitch: any, errorEl: HTMLElement) {
-        const state = providerEditorState;
-        if (!state) return;
-        const name = String(nameInput.control.value || '').trim();
-        const baseUrl = String(baseInput.control.value || '').trim();
-        const fail = (msg: string) => {
-            errorEl.textContent = msg;
-            errorEl.style.display = '';
-        };
-        if (!name) { fail('名称不能为空'); nameInput.control.focus(); return; }
-        if (baseUrl) {
-            try {
-                const u = new URL(baseUrl);
-                if (!['http:', 'https:'].includes(u.protocol) || !u.hostname || u.username || u.password) throw new Error('bad');
-            } catch (e) {
-                fail('基础地址无效（只支持 http/https、不能带账号密码）');
-                baseInput.control.focus();
-                return;
-            }
-        }
-        const enabled = enabledSwitch.control.checked === true;
-        const typedKey = String(keyInput.control.value || '').trim();
-        // 1) 先落元数据（名称 / 地址 / 启用）：新建即建条目，编辑即改条目。
-        const ok = await save((cfg: any) => ({
-            builtinProviders: Object.assign({}, cfg.builtinProviders, {
-                [state.id]: Object.assign({id: state.id}, cfg.builtinProviders[state.id] || {}, {name, enabled, baseUrl}),
-            }),
-        }));
-        if (!ok) {
-            fail('保存失败，请检查上方提示后重试（已输入的内容不会丢失）');
-            return;
-        }
-        // 2) 填了新 Key → 独立绑定加密落盘（Patch 不搬运明文，只搬运引用）。
-        if (typedKey) {
-            if (typeof backend.ToolsConfigSetProviderKey !== 'function') {
-                fail('当前版本不支持保存 API Key（请重新构建或更新应用）');
-                return;
-            }
-            try {
-                await backend.ToolsConfigSetProviderKey(state.id, typedKey);
-            } catch (e) {
-                fail('API Key 保存失败：' + ((e as Error)?.message || e));
-                return;
-            }
-        }
-        // 3) 回读并以落盘结果为准。
-        try {
-            config = normalizeExternalToolsConfig(await backend.ToolsConfigGetV2());
-        } catch (e) {
-            // 回读失败：保留本地乐观结果，下次保存再对齐
-        }
-        refreshPanelExternalTools();
-        paint();
-        if (providerEditorState && providerEditorState.id === state.id) {
-            providerEditorState = null;
-            providerEditorShell && providerEditorShell.close();
-        }
-    }
-
-    function paintProvider() {
-        if (!els.provider) return;
-        els.provider.textContent = '';
-        const providers = Array.isArray(config.providers) ? config.providers : [];
-        const addBtn = button('＋ 添加 DeepSeek 账号', 'dlg-btn', () => {
-            if (providers.length >= MAX_BUILTIN_PROVIDERS) {
-                flash('DeepSeek 账号已达上限（' + MAX_BUILTIN_PROVIDERS + ' 家），请先删除一家再添加', true);
-                return;
-            }
-            openProviderEditor();
-        });
-        if (providers.length >= MAX_BUILTIN_PROVIDERS) addBtn.disabled = true;
-        const head = fieldRowWithTip(
-            '内置 DeepSeek 账号（' + providers.length + ' 家）', '',
-            'DeepSeek 工具 API 提供搜索 / 抓取 / OCR / 语音合成 / 语音识别；能力矩阵里选「内置 → DeepSeek」时再选具体账号。可配置多家（多账号 / 多中转），最多 ' + MAX_BUILTIN_PROVIDERS + ' 家。',
-            addBtn,
-        );
-        els.provider.appendChild(head);
-        if (!providers.length) {
-            const empty = document.createElement('div');
-            empty.className = 'set-desc';
-            empty.textContent = '还没有 DeepSeek 账号。点「添加 DeepSeek 账号」新建一家（填写 API Key），再到上方能力矩阵里选「内置 → DeepSeek」使用。';
-            els.provider.appendChild(empty);
-        }
-        for (const p of providers) els.provider.appendChild(providerCard(p));
-        const countInput = createInput({
-            type: 'number',
-            className: 'ai-settings-input ai-font-size-num',
-            value: config.searchCount,
-            min: 1,
-            max: 50,
-            step: 1,
-            onChange: (event: any) => {
-                const n = Math.max(1, Math.min(50, Math.round(Number(event.target.value) || 10)));
-                event.target.value = String(n);
-                void save(() => ({searchCount: n}));
-            },
-        });
-        els.provider.appendChild(fieldRowWithTip('每次搜索结果数', '实际最多返回 10 条', '可设置 1–50；实际返回还受工具单次上限 10 约束。', countInput.element));
     }
 
     async function loadSamples() {
@@ -1249,7 +1196,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         const scroller = pageScroller();
         const prevTop = scroller ? scroller.scrollTop : 0;
         if (els.list) els.list.textContent = '';
-        if (els.provider) els.provider.textContent = '';
+        if (els.bridges) els.bridges.textContent = '';
         if (errorText) {
             if (els.list) els.list.appendChild(stateBlock('error', errorText));
             if (scroller) scroller.scrollTop = prevTop;
@@ -1257,7 +1204,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         }
         paintCapabilities();
         paintBridge();
-        paintProvider();
+        paintBridgeEditor();
         paintDesktop();
         paintSamples();
         // 动态创建的行式下拉需要设置页增强器接管（与其它动态 pane 一致）

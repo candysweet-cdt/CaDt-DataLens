@@ -46,7 +46,7 @@ test('index.html：设置导航不再有 external-tools 子页，停靠区在设
     assert.ok(dlgAt >= 0 && parkAt > dlgAt,
         '停靠区必须在设置弹层之外（buildSettingsTree 只扫 .settings-pane，停进去会被误索引）');
     // 停靠区必须带着 MCP 服务器组：那些 id 被 ai-mcp-settings.ts 启动时按 id 捕获
-    for (const id of ['extcap-list', 'extcap-provider', 'extcap-desktop', 'ai-opt-mcp-enabled', 'ai-opt-mcp-add', 'ai-opt-mcp-list', 'ai-opt-mcp-samples', 'ai-opt-mcp-samples-list']) {
+    for (const id of ['extcap-list', 'extcap-bridges', 'extcap-desktop', 'ai-opt-mcp-enabled', 'ai-opt-mcp-add', 'ai-opt-mcp-list', 'ai-opt-mcp-samples', 'ai-opt-mcp-samples-list']) {
         const at = htmlSrc.indexOf('id="' + id + '"');
         assert.ok(at > parkAt, '停靠区必须包含 #' + id + '（ai-mcp-settings / 本模块按 id 捕获）');
     }
@@ -102,9 +102,11 @@ test('外部工具页现代化：页头保存反馈 + 能力有效性徽标 + �
     assert.ok(/setSaveState\('已保存/.test(paneSrc), 'save 成功后必须更新「已保存」状态');
     assert.ok(/headEl\.parentNode\.removeChild\(headEl\)/.test(paneSrc),
         'unmount 必须移除 mount 时新建的页头，避免残留到下次挂载');
-    // 能力矩阵：提示升级为「有效性徽标 + 说明」
-    assert.ok(/function capabilityState\(/.test(paneSrc), '能力提示应升级为 capabilityState（徽标 tone + 文案）');
-    assert.ok(/statusBadge\(state\.text, state\.tone\)/.test(paneSrc), '能力卡必须渲染有效性徽标');
+    // 能力矩阵（v3）：每槽 = 有序后端列表 + autoFallback；徽标显示当前模式
+    assert.ok(/function paintCapabilityCard\(/.test(paneSrc), '能力卡应由 paintCapabilityCard 渲染');
+    assert.ok(/statusBadge\(slotModeText\(slot\)/.test(paneSrc), '能力卡必须渲染模式徽标（单选 / 自动回退 / 关闭）');
+    assert.ok(/createDragReorder\(/.test(paneSrc), '后端列表必须支持拖拽排序');
+    assert.ok(/配置第二个后端后才能自动回退/.test(paneSrc), '单后端时开关必须置灰并提示');
     // MCP 工具面板：每次重建 panel 节点，消除监听器累积
     const mcpSrc = read('src/ai/tools/ai-mcp-settings.ts');
     assert.ok(/if \(panel\) panel\.remove\(\);/.test(mcpSrc),
@@ -132,11 +134,11 @@ test('settings-pane-app-pages.js：目录行打开页面后关设置弹层', () 
 
 test('外部工具页使用统一下拉，静态工具选择声明应用挂载', () => {
     assert.match(htmlSrc, /<select id="plugin-path-mode" data-app-select\b/);
-    // v2：能力矩阵的模式下拉 + 工具来源选择下拉（source 模式）都必须走 form-controls 的 createSelect
-    for (const name of ['modeSelect', 'toolSelect']) {
-        assert.ok(paneSrc.includes('const ' + name + ' = createSelect('), '必须用 createSelect 构造 ' + name);
-        assert.ok(paneSrc.includes(name + '.element'), name + ' 必须挂到 DOM');
-    }
+    // v3：后端下拉 / 预设下拉 / 桥编辑器的密钥输入都必须走 form-controls 工厂
+    assert.ok(paneSrc.includes('const select = createSelect('), '后端 / 预设下拉必须用 createSelect');
+    assert.ok(paneSrc.includes('select.element'), '下拉必须挂到 DOM');
+    assert.ok(/createNumber\(/.test(paneSrc), '搜索条数必须用 createNumber');
+    assert.ok(/createTextarea\(/.test(paneSrc), '桥配置编辑器必须用 createTextarea');
 });
 
 test('style.css：外部工具页纵向节奏 + 目录行 hover 圆角内收', () => {

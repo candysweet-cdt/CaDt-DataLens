@@ -142,7 +142,7 @@ export type AccountGroupAppActionsDeps = {
     aiPanel: any;
 };
 
-// app_control 的账号分组三动作：经 aiPanel 的 bridge 方法直达（与 createGenModelAppActions 同形态）。
+// app_control 的账号分组三动作：经 aiPanel 的 bridge 方法直达（与其它域动作 bundle 同形态）。
 export function createAccountGroupAppActions(deps: AccountGroupAppActionsDeps) {
     return {
         get_account_groups: () => {

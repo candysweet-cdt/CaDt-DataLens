@@ -1,7 +1,10 @@
 // mcp_env_test.go：MCP 子进程环境清洗的表驱动测试。
 package mcp
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestMCPChildEnvScrub(t *testing.T) {
 	// 布景：父进程环境里的典型密钥与运行必需变量
@@ -14,7 +17,7 @@ func TestMCPChildEnvScrub(t *testing.T) {
 	t.Setenv("TEMP", `C:\Temp`)
 	t.Setenv("CADT_PRIVATE_FLAG", "1") // 本应用私有变量
 
-	env := mcpChildEnv(nil)
+	env := mcpChildEnv(nil, nil)
 	envMap := map[string]string{}
 	for _, kv := range env {
 		name, value, ok := splitEnvKV(kv)
@@ -46,7 +49,7 @@ func TestMCPChildEnvExplicitOverrides(t *testing.T) {
 	env := mcpChildEnv(map[string]string{
 		"GITHUB_TOKEN": "explicit_token", // 显式 env 不受过滤（用户的授权行为）
 		"PATH":         `D:\custom`,      // 显式覆盖继承值且不产生重复键
-	})
+	}, nil)
 	countToken, countPath := 0, 0
 	for _, kv := range env {
 		name, value, _ := splitEnvKV(kv)
@@ -68,6 +71,34 @@ func TestMCPChildEnvExplicitOverrides(t *testing.T) {
 	}
 	if countPath != 1 {
 		t.Errorf("PATH 应恰好出现一次，实际 %d 次", countPath)
+	}
+}
+
+// dpapi:<id> 的 env 值在 spawn 前解密注入；解密失败时整条不注入（不把引用当密钥发出去）。
+func TestMCPChildEnvResolvesDpapiRef(t *testing.T) {
+	env := mcpChildEnv(map[string]string{
+		"BRIDGE_API_KEY": "dpapi:source-env-bridge-BRIDGE_API_KEY",
+	}, func(ref string) string {
+		if ref == "dpapi:source-env-bridge-BRIDGE_API_KEY" {
+			return "sk-plain"
+		}
+		return ""
+	})
+	found := ""
+	for _, kv := range env {
+		name, value, _ := splitEnvKV(kv)
+		if name == "BRIDGE_API_KEY" {
+			found = value
+		}
+	}
+	if found != "sk-plain" {
+		t.Fatalf("dpapi 引用应被解密注入，实际 %q", found)
+	}
+	unresolved := mcpChildEnv(map[string]string{"BRIDGE_API_KEY": "dpapi:missing"}, func(string) string { return "" })
+	for _, kv := range unresolved {
+		if strings.HasPrefix(kv, "BRIDGE_API_KEY=") {
+			t.Fatalf("解密失败时不应注入引用原值：%q", kv)
+		}
 	}
 }
 

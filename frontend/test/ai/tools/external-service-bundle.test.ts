@@ -1,188 +1,175 @@
-// external-service-bundle：外部能力来源五工具（B9 从 executeToolInner 的 switch 抽出）。
+// external-service-bundle：外部能力工具的执行链（v3：能力槽有序后端列表）。
 //
-// 这一族的回归风险不在格式化（那些纯函数各有自己的测试），而在**两处顺序**：
-//   ① 配置预载必须发生在读 config 之前——注册表查表早于主文件那段预载，bundle 得自己补，
-//      漏了就会拿默认配置判模式（用户关掉的通道静默照跑）；
-//   ② mode 的三条分支（mcp / provider / 内置）与两条审批口不可互换，回退文案不许合并。
+// 回归重点：
+//   ① 配置预载必须发生在读配置之前（每个 handler 首行 loadConfig）；
+//   ② 链级审批一次覆盖整条链；
+//   ③ model 点名 / autoFallback 往后切 / 结果注明已切换；
+//   ④ 内置后端（bing / fetcher / webmt-*）由 bundle 自己执行，MCP 后端经 invokeBackend。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createExternalServiceToolHandlers} from '../../../src/ai/tools/bundles/external-service-bundle.ts';
 import {TTS_MAX_CHARS} from '../../../src/ai/tools/ai-external-tools.ts';
 
-const BINDINGS = {search: 'srv/search', fetch: 'srv/fetch', ocr: 'srv/ocr', tts: 'srv/tts', asr: 'srv/asr'};
+const bingBackend = {name: 'bing', builtin: 'bing'};
+const fetcherBackend = {name: 'fetcher', builtin: 'fetcher'};
+const mcpBackend = (name = 'mcp') => ({name, source: 'srv', tool: 'search'});
 
 function make(opts: any = {}) {
-    const calls: any = {load: 0, mcp: [], upload: [], write: [], read: [], asr: []};
-    const config = {mcpBindings: BINDINGS, baseUrl: 'https://api.example.com/v1'};
+    const calls: any = {load: 0, backends: [], approvals: [], read: []};
+    const defaultChain = opts.chain || {backends: [bingBackend], autoFallback: false};
     const handlers = createExternalServiceToolHandlers({
         backend: opts.backend || {},
-        // 预载成「第一次读 config 之前」发生：计数即证据
         loadConfig: async () => {
             calls.load += 1;
-            return config;
+            return {};
         },
-        config: () => opts.config || config,
-        modeOf: (capability) => (opts.modes && opts.modes[capability]) || 'builtin',
-        providerHost: () => 'api.example.com',
-        fileNameOf: (path) => String(path || '').split(/[\\/]/).pop(),
+        config: () => ({}),
+        capabilityChain: (capability: string) => (opts.chains && opts.chains[capability]) || defaultChain,
+        approveCapabilityChain: async (capability: string, backends: any[]) => {
+            calls.approvals.push({capability, backends});
+            return opts.approval || '';
+        },
+        invokeBackend: async (backend: any, input: any) => {
+            calls.backends.push({backend, input});
+            if (opts.invoke) return opts.invoke(backend, input);
+            return {ok: true, text: JSON.stringify({ok: true, text: '远端正文'})};
+        },
+        fileNameOf: (path: any) => String(path || '').split(/[\\/]/).pop(),
         gateWebTarget: async () => opts.blocked || '',
-        resolveReadPathWithApproval: async (ctx, tool, path) => {
+        resolveReadPathWithApproval: async (ctx: any, tool: string, path: any) => {
             calls.read.push({tool, path});
             return opts.unreadable ? {ok: false, message: '用户拒绝读取'} : {ok: true, path: path || 'D:/w/a.png'};
         },
         sessionScopeRoot: () => (opts.workspace === undefined ? 'D:/w' : opts.workspace),
-        invokeExternalMcp: async (capability, params) => {
-            calls.mcp.push({capability, params});
-            return opts.mcp || {ok: true, text: '远端正文'};
-        },
-        approveProviderUpload: async () => {
-            calls.upload.push(1);
-            return opts.uploadDenied || '';
-        },
-        approveExternalWrite: async () => {
-            calls.write.push(1);
-            return opts.writeDenied || '';
-        },
     });
-    // transcribe_audio 的后端调用要能观察到 wavBase64
-    if (opts.backend && opts.backend.ExternalASR) {
-        const inner = opts.backend.ExternalASR;
-        opts.backend.ExternalASR = async (...args) => {
-            calls.asr.push(args);
-            return inner(...args);
-        };
-    }
     return {handlers, calls};
 }
 
-test('五个 handler 进门先预载配置（注册表查表早于主文件预载段）', async () => {
+test('五个 handler 进门先预载配置（查表早于主文件预载段）', async () => {
     const ctx = {session: {id: 's'}, toolMessage: {}};
-    const builtin = {WebSearch: async () => ({results: []}), WebFetch: async () => ({title: 't'}), ExternalASR: async () => ({text: 'x'})};
-    const {handlers, calls} = make({backend: builtin, modes: {tts: 'builtin', ocr: 'provider'}});
-    // 每个 handler 都会走到「读过 config 之后」的分支：只要 load 计数涨到 5 就说明没漏
+    const {handlers, calls} = make({
+        backend: {WebSearch: async () => ({results: []}), WebFetch: async () => ({title: 't'})},
+        chains: {fetch: {backends: [fetcherBackend], autoFallback: false}},
+    });
     await handlers.web_search({query: 'q'}, ctx);
     await handlers.web_fetch({url: 'https://a/b'}, ctx);
     await handlers.ocr({path: 'D:/w/a.png'}, ctx).catch(() => {});
     await handlers.text_to_speech({text: 'hi'}, ctx).catch(() => {});
     await handlers.transcribe_audio({path: 'D:/w/a.wav'}, ctx).catch(() => {});
-    assert.equal(calls.load, 5, '每个 handler 都必须自己预载：查表发生在主文件预载段之前');
+    assert.equal(calls.load, 5, '每个 handler 都必须自己预载');
 });
 
-test('web_search：空查询拒绝；off 档指向设置入口', async () => {
+test('web_search：空查询拒绝；无可用后端报错；内置 Bing 执行', async () => {
     await assert.rejects(() => make({}).handlers.web_search({query: '  '}, {}), /搜索词为空/);
     await assert.rejects(
-        () => make({modes: {search: 'off'}}).handlers.web_search({query: 'q'}, {}),
-        /网页搜索已被用户关闭（应用页面 → 外部工具）/,
+        () => make({chain: {backends: [], autoFallback: false}}).handlers.web_search({query: 'q'}, {}),
+        /未配置可用后端/,
+    );
+    const {handlers} = make({
+        backend: {WebSearch: async () => ({results: [{title: 'T', url: 'https://x', snippet: 'S'}]})},
+    });
+    const out = await handlers.web_search({query: 'q'}, {});
+    assert.match(out, /T/);
+});
+
+test('web_search：MCP 后端结果取 text；model 点名不存在时报可用清单', async () => {
+    const {handlers, calls} = make({
+        chain: {backends: [mcpBackend('ctx7'), bingBackend], autoFallback: false},
+    });
+    const out = await handlers.web_search({query: 'q', model: 'ctx7'}, {});
+    assert.equal(out, '远端正文');
+    assert.equal(calls.backends[0].input.model, undefined, 'model 只用于点名，不传给远端工具');
+    assert.equal(calls.approvals.length, 1, '链级审批一次');
+    assert.equal(calls.approvals[0].backends.length, 1, '从点名位置开始的候选链');
+    await assert.rejects(
+        () => handlers.web_search({query: 'q', model: 'nope'}, {}),
+        /未找到后端「nope」；可用：ctx7、bing/,
     );
 });
 
-test('web_search：mcp 档回来源行 + 正文；provider 失败回退内置并注明', async () => {
-    const mcpOut = await make({modes: {search: 'mcp'}}).handlers.web_search({query: 'q', maxResults: 3}, {});
-    assert.match(mcpOut, /来源：工具来源（MCP）.*srv\/search/);
-    assert.match(mcpOut, /远端正文/);
-
+test('web_search：autoFallback 开启时首个后端失败切到下一个，结果注明', async () => {
     const {handlers, calls} = make({
-        modes: {search: 'provider'},
-        backend: {
-            ExternalSearch: async () => {
-                throw new Error('boom');
-            },
-            WebSearch: async (query) => {
-                calls.search = query;
-                return {results: [{title: 'T', url: 'https://x', snippet: 'S'}]};
-            },
+        chain: {backends: [mcpBackend('m'), bingBackend], autoFallback: true},
+        invoke: async () => {
+            throw new Error('连接超时');
         },
+        backend: {WebSearch: async () => ({results: [{title: '内置结果', url: 'https://x', snippet: 'S'}]})},
     });
     const out = await handlers.web_search({query: 'q'}, {});
-    assert.match(out, /已回退内置 Bing/);
-    assert.match(out, /外部搜索失败（boom）/);
-    assert.equal(calls.search, 'q', '回退后必须真的走内置通道');
+    assert.match(out, /第 1 个后端「srv\/search」失败（连接超时），已改用下一个/);
+    assert.match(out, /内置结果/);
+    assert.equal(calls.backends.length, 1, '只尝试到成功为止');
 });
 
-test('web_search：内置无结果给出下一步建议', async () => {
-    const out = await make({
-        modes: {search: 'builtin'},
-        backend: {WebSearch: async () => ({results: []})},
-    }).handlers.web_search({query: '怪词'}, {});
-    assert.match(out, /没有找到结果/);
-    assert.match(out, /web_fetch/);
+test('web_search：单选模式失败不切换，全部失败给摘要', async () => {
+    const {handlers} = make({
+        chain: {backends: [mcpBackend('m'), bingBackend], autoFallback: false},
+        invoke: async () => {
+            throw new Error('401 参数错误');
+        },
+        backend: {WebSearch: async () => ({results: [{title: '不该用', url: 'https://x', snippet: 'S'}]})},
+    });
+    await assert.rejects(() => handlers.web_search({query: 'q'}, {}), /401 参数错误/);
 });
 
-test('web_fetch：URL 非法直接拒绝；域名闸拦住时不抓取', async () => {
+test('web_search：链级审批被拒时不调用任何后端', async () => {
+    const {handlers, calls} = make({
+        chain: {backends: [mcpBackend('m'), bingBackend], autoFallback: true},
+        approval: '用户未允许调用外部能力：mcp__srv__search',
+    });
+    assert.equal(await handlers.web_search({query: 'q'}, {}), '用户未允许调用外部能力：mcp__srv__search');
+    assert.equal(calls.backends.length, 0);
+});
+
+test('web_fetch：URL 非法直接拒绝；域名闸拦住时不抓取；内置抓取执行', async () => {
     const {handlers} = make({});
     await assert.rejects(() => handlers.web_fetch({url: 'file:///c:/a'}, {}), /URL 无效/);
     const blocked = make({blocked: '项目规则禁止访问该域名'});
-    const out = await blocked.handlers.web_fetch({url: 'https://a/b'}, {});
-    assert.equal(out, '项目规则禁止访问该域名');
+    assert.equal(await blocked.handlers.web_fetch({url: 'https://a/b'}, {}), '项目规则禁止访问该域名');
+    const ok = make({chain: {backends: [fetcherBackend], autoFallback: false}, backend: {WebFetch: async () => ({title: '内置页'})}});
+    assert.match(await ok.handlers.web_fetch({url: 'https://a/b'}, {}), /内置页/);
 });
 
-test('web_fetch：mcp 抓取失败回退内置并注明；provider 失败回退内置', async () => {
-    const mcpFail = make({
-        modes: {fetch: 'mcp'},
-        mcp: {ok: false, message: '本地 MCP 拒绝'},
-        backend: {WebFetch: async () => ({title: '内置页'})},
-    });
-    assert.equal(await mcpFail.handlers.web_fetch({url: 'https://a/b'}, {}), '本地 MCP 拒绝');
-
-    const providerFail = make({
-        modes: {fetch: 'provider'},
-        backend: {
-            ExternalFetch: async () => {
-                throw new Error('timeout');
-            },
-            WebFetch: async () => ({title: '内置页'}),
-        },
-    });
-    const out = await providerFail.handlers.web_fetch({url: 'https://a/b'}, {});
-    assert.match(out, /已回退内置抓取/);
-    assert.match(out, /外部抓取失败（timeout）/);
-});
-
-test('ocr：读路径被拒直接返回；provider 审批被拒不调后端；缺通道报错', async () => {
-    const deniedRead = make({unreadable: true});
-    const deniedText = await deniedRead.handlers.ocr({path: 'D:/x/a.png'}, {});
-    assert.match(deniedText, /^【tool:error】code=DENY /, '拒绝类失败必须有前缀');
-    assert.ok(deniedText.endsWith('用户拒绝读取'), '拒绝理由原文照搬');
-
-    const deniedUpload = make({modes: {ocr: 'provider'}, uploadDenied: '用户取消了上传'});
-    assert.equal(await deniedUpload.handlers.ocr({path: 'D:/w/a.png'}, {}), '用户取消了上传');
-    assert.equal(deniedUpload.calls.upload.length, 1);
-
+test('ocr：读路径被拒直接返回；无内置实现时报错；MCP 后端可执行', async () => {
+    const denied = await make({unreadable: true}).handlers.ocr({path: 'D:/x/a.png'}, {});
+    assert.match(denied, /^【tool:error】code=DENY /);
     await assert.rejects(
-        () => make({modes: {ocr: 'provider'}}).handlers.ocr({path: 'D:/w/a.png'}, {}),
-        /外部 OCR 通道不可用/,
+        () => make({chain: {backends: [{name: 'bing', builtin: 'bing'}], autoFallback: false}}).handlers.ocr({path: 'D:/w/a.png'}, {}),
+        /OCR 没有内置实现/,
     );
-    await assert.rejects(
-        () => make({modes: {ocr: 'off'}}).handlers.ocr({path: 'D:/w/a.png'}, {}),
-        /OCR 未启用/,
-    );
+    const {handlers, calls} = make({chain: {backends: [mcpBackend('ocr')], autoFallback: false}});
+    assert.equal(await handlers.ocr({path: 'D:/w/a.png', purpose: 'rich_layout_recognition'}, {}), '远端正文');
+    assert.equal(calls.backends[0].input.purpose, 'rich_layout_recognition');
+    assert.equal(calls.backends[0].input.workspace, 'D:/w', 'workspace 宿主注入');
 });
 
-test('text_to_speech：空文本与超长拒绝；无工作区拒绝；成功写 targetPath', async () => {
+test('text_to_speech：空文本与超长拒绝；无工作区拒绝；MCP 后端结果原样返回', async () => {
     await assert.rejects(() => make({}).handlers.text_to_speech({text: ' '}, {}), /朗读文本为空/);
     await assert.rejects(
         () => make({}).handlers.text_to_speech({text: 'x'.repeat(TTS_MAX_CHARS + 1)}, {}),
         /字符，请分段后再试/,
     );
-    await assert.rejects(() => make({workspace: ''}).handlers.text_to_speech({text: 'hi'}, {}), /当前没有工作区/);
-
-    // toolMessage 桩：被测逻辑只往里写 targetPath，桩本身是空对象
-    const msg: any = {};
-    const {handlers, calls} = make({backend: {ExternalTTS: async () => ({path: 'D:/w/t.wav'})}});
-    await handlers.text_to_speech({text: 'hi', voice: 'tide'}, {session: {}, toolMessage: msg});
-    assert.equal(calls.write.length, 1, 'TTS 走「会写出新文件」的审批口');
-    assert.equal(msg.targetPath, 'D:/w/t.wav');
+    await assert.rejects(
+        () => make({workspace: '', chain: {backends: [mcpBackend('tts')], autoFallback: false}})
+            .handlers.text_to_speech({text: 'hi'}, {}),
+        /当前没有工作区/,
+    );
+    const {handlers, calls} = make({chain: {backends: [mcpBackend('tts')], autoFallback: false}});
+    await handlers.text_to_speech({text: 'hi', voice: 'tide'}, {});
+    assert.equal(calls.backends[0].input.voice, 'tide');
 });
 
-test('transcribe_audio：直连扩名不转码；非直连缺转码通道报错；审批口是上传型', async () => {
-    const direct = make({modes: {asr: 'provider'}, backend: {ExternalASR: async () => ({text: '转写'})}});
-    await direct.handlers.transcribe_audio({path: 'D:/w/a.wav'}, {});
-    assert.equal(direct.calls.asr[0][2], '', 'wav 直连：wavBase64 应为空串');
-    assert.equal(direct.calls.upload.length, 1, 'ASR 走按上传计费的审批口');
+test('transcribe_audio：读授权后把路径交给后端', async () => {
+    const {handlers, calls} = make({chain: {backends: [mcpBackend('asr')], autoFallback: false}});
+    assert.equal(await handlers.transcribe_audio({path: 'D:/w/a.wav'}, {}), '远端正文');
+    assert.equal(calls.backends[0].input.path, 'D:/w/a.wav');
+});
 
-    await assert.rejects(
-        () => make({modes: {asr: 'provider'}, backend: {ExternalASR: async () => ({text: 'x'})}})
-            .handlers.transcribe_audio({path: 'D:/w/a.mp3'}, {}),
-        /当前版本不支持音频转码/,
-    );
+test('translate_text：内置 webmt 引擎执行；缺目标语言拒绝', async () => {
+    await assert.rejects(() => make({}).handlers.translate_text({text: 'hi'}, {}), /缺少目标语言/);
+    const {handlers} = make({
+        chain: {backends: [{name: 'webmt-google', builtin: 'webmt-google'}], autoFallback: false},
+        backend: {WebMTTranslate: async () => ({text: '你好'})},
+    });
+    assert.equal(await handlers.translate_text({text: 'hi', targetLang: 'zh-CN'}, {}), '你好');
 });

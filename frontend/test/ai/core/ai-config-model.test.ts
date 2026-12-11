@@ -548,7 +548,6 @@ test('redactAIConfigMirror：镜像不落任何凭据（含 profile.proxy 的 us
             extraHeaders: {Authorization: 'Bearer sk-h'},
             usage: {apiKey: 'sk-usage', extraFields: {cookie: 'sid=1'}},
         }],
-        genModels: [{id: 'g1', apiKey: 'sk-gen', headers: {'x-api-key': 'sk-x'}}],
     };
     const mirror = JSON.parse(redactAIConfigMirror(JSON.stringify(cfg)));
     const p = mirror.profiles[0];
@@ -558,8 +557,6 @@ test('redactAIConfigMirror：镜像不落任何凭据（含 profile.proxy 的 us
     assert.deepEqual(p.usage.extraFields, {});
     // 代理口令必须去掉，host/port 保留（否则镜像里的代理地址没法用于回退）
     assert.equal(p.proxy, 'http://proxy.host:8080');
-    assert.equal(mirror.genModels[0].apiKey, '');
-    assert.equal(mirror.genModels[0].headers, undefined);
     // 整体确认没有残留明文
     assert.ok(!JSON.stringify(mirror).includes('p%40ss'));
 });

@@ -10,7 +10,7 @@
 //      两边都改过 → 用 mine（本窗口是正在操作的一方，不能丢用户刚做的动作）并记一条冲突。
 //   2. activeSessionByWorkspace：本窗口的工作区键永远用 mine（这是本窗口唯一有权写的
 //      条目，含「清空该键」）；其余键按规则 1。
-//   3. 带 id 的数组（profiles / prompts / genModels / agents / profileGroups）：逐元素按 id 走规则 1，
+//   3. 带 id 的数组（profiles / prompts / agents / profileGroups）：逐元素按 id 走规则 1，
 //      支持增 / 改 / 删（本窗口删掉的元素不会被磁盘版本复活）。
 //
 // 合并结果由调用方再走一次 normalizeAIConfig（归一化是唯一真源，这里不重复字段校验）。
@@ -18,7 +18,7 @@
 // 元素带稳定 id、可逐项三方合并的数组键。
 // profileGroups（账号分组注册表，见 ai-config-normalize.ts）走同一套元素级规则：
 // A 窗口建组 / B 窗口解散另一个组互不吞。
-const ID_ARRAY_KEYS = new Set(['profiles', 'prompts', 'genModels', 'agents', 'profileGroups']);
+const ID_ARRAY_KEYS = new Set(['profiles', 'prompts', 'agents', 'profileGroups']);
 
 function isPlainObject(value: any) {
     return !!value && typeof value === 'object' && !Array.isArray(value);

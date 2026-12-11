@@ -44,8 +44,6 @@ const BASELINES = {
     // 2026-12-09：可选读文件的三条分支（存在 / 缺失 / 其他错误）。只收读文件与错误文本化。
     'session/ai-file-probe.ts': {keys: 2, render: 0, sibling: 0},
 
-    'gen/ai-gen-settings.ts': {keys: 9, render: 0, sibling: 0},
-    'gen/ai-gen-model.ts': {keys: 1, render: 0, sibling: 0},
     // 15 → 18（2026-12-07 既存改动登记：+3 键，与展开编辑功能无关，随该批改动补基线）
     'settings/ai-model-settings.ts': {keys: 18, render: 0, sibling: 0},
     // B25：后台作业的四张表与全部写口。4 键全是「外部能给它什么」的最小面：
@@ -75,7 +73,8 @@ const BASELINES = {
     // 留着就是一个会让后来者误以为「这里还看流」的死端口。
     'session/ai-session-insight.ts': {keys: 23, render: 0, sibling: 0},
     'chat/ai-slash.ts': {keys: 23, render: 0, sibling: 0},
-    'gen/ai-gen-jobs.ts': {keys: 4, render: 0, sibling: 0},
+    // v3：生成任务只经能力槽后端（callTool）+ 两条回调；模板渲染与 genModels 已删除。
+    'gen/ai-gen-jobs.ts': {keys: 3, render: 0, sibling: 0},
     'chat/ai-changes-ui.ts': {keys: 11, render: 0, sibling: 0},
     // 账号分组轮换宿主（docs/unfinished-plans/ai-api-key-rotation.md）：9 键全是 A/B 类窄口，
     // 无渲染回调、无兄弟域对象。
@@ -96,10 +95,6 @@ const BASELINES = {
     // B31a：桌面通知出口。投递目标仍是 core/ai-notify-policy.ts 的纯函数，这里只有
     // 「执行」需要的 7 个口（配置 / 会话可见性 / 前台回退 / 消息中心 / 计划判定 / 摘要）。
     'notify/ai-desktop-notify.ts': {keys: 7, render: 0, sibling: 0},
-    // B31c：生成条目桥（app_control）。5 键：列表活引用 + 写回 + 落盘 + 刷新 + 提示；
-    // render 1 = renderList（真刷设置页列表）；写口叫 replaceGenModels 而不是 setXxx——
-    // set 前缀会被棘轮误判成渲染回调，而它其实是配置写口。
-    'gen/ai-gen-model-bridge.ts': {keys: 5, render: 1, sibling: 0},
     // B32：工作区导航桥。7 键：候选池谓词（排归档/支线/临时）与「最近活动」排序收口在模块内；
     // 切换本体仍走 navigation 模块，这里只决定「切到谁」。
     'session/ai-session-workspace-nav.ts': {keys: 7, render: 0, sibling: 0},
@@ -128,8 +123,9 @@ const BASELINES = {
     // 自动会话标题的生成队列（titleJobs/titleAttempts/pending 自持）：8 必需 + 2 可选
     // + helperModelRef（可选，A 类读数口）：设置 → AI → 辅助任务模型，未设置 / 失效时回退会话模型
     'session/ai-auto-title.ts': {keys: 11, render: 0, sibling: 0},
-    // 生图/视频执行体（无状态，全是接线）：18 键，其中 jobs 是 3 方法的窄端口
-    'gen/ai-gen-tool.ts': {keys: 18, render: 0, sibling: 0},
+    // 生图/视频执行体（v3，无状态）：15 键，其中 jobs 是 runOrSubmit/check 的窄端口；
+    // capabilityChain / approveCapabilityChain 负责后端选择与链级审批。
+    'gen/ai-gen-tool.ts': {keys: 15, render: 0, sibling: 0},
     // 会话 / 工作区三个只读查询（无状态）：9 键，全是事实来源，无写口
     // B24：三路后台唤醒的共享实现。10 键里 3 个是副作用出口（落盘 / 刷列表 / 提示），
     // 2 个是失败通知面（flash / notifyFailure），其余全是「找会话 + 投信箱」的读数口。
@@ -294,7 +290,8 @@ const BASELINES = {
     'tools/ai-delete-exec.ts': {keys: 17, render: 0, sibling: 0},
     'session/ai-session-disk.ts': {keys: 13, render: 0, sibling: 0},
     'agent/ai-agent-notices.ts': {keys: 20, render: 1, sibling: 0},
-    'tools/ai-tool-cards.ts': {keys: 31, render: 1, sibling: 0},
+    // 31 → 32（2026-12-11，并行会话的 ```model 预览接入）：新增 openModelPreview（D 类预览口）。
+    'tools/ai-tool-cards.ts': {keys: 32, render: 1, sibling: 0},
     'session/ai-session-send.ts': {keys: 10, render: 0, sibling: 0},
     'settings/ai-manage-dialogs.ts': {keys: 33, render: 2, sibling: 0},
     'chat/ai-message-queue.ts': {keys: 28, render: 2, sibling: 0},

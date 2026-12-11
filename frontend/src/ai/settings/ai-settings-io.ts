@@ -13,9 +13,6 @@ import {
     resolveStoredDefaultScope,
 } from '../security/ai-permissions.ts';
 import {
-    normalizeGenModel,
-} from '../gen/ai-gen-model.ts';
-import {
     normalizePersona,
 } from '../core/ai-persona.ts';
 // 纯函数改 import（依赖倒置 R1）。
@@ -71,7 +68,7 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
     const invalidateSkillsCache = ctx.invalidateSkillsCache;
     const getConfig = ctx.getConfig;
 
-    // scope: 'accounts' = 只导账号模型（profiles + genModels，供模型面板）；
+    // scope: 'accounts' = 只导账号模型（profiles，供模型面板）；
     //        'all'      = 导出整份 AI 配置（含其他面板设置，供 AI 助手面板）。
     function exportAIConfig(scope: string): void {
         const includeKeys = !!(opt.exportKeys && opt.exportKeys.checked);
@@ -82,17 +79,12 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             version: 1,
             exportedAt: new Date().toISOString(),
             scope: all ? 'all' : 'accounts',
-            // 契约里 profiles / genModels 是 unknown[]（归一化函数返回 any），导出要逐字段脱敏，按 Dict 投影
+            // 契约里 profiles 是 unknown[]（归一化函数返回 any），导出要逐字段脱敏，按 Dict 投影
             profiles: (getConfig().profiles as Dict[]).map((profile: Dict) => ({
                 ...profile,
                 apiKey: includeKeys ? profile.apiKey : '',
                 // 额度查询的覆盖密钥与账号 apiKey 同一脱敏语义（随 includeKeys 开关）
                 usage: profile.usage ? {...profile.usage, apiKey: includeKeys ? profile.usage.apiKey : ''} : profile.usage,
-            })),
-            // 生成条目（生图/视频）：密钥与账号 apiKey 同一脱敏语义
-            genModels: (getConfig().genModels as Dict[] || []).map((entry: Dict) => ({
-                ...entry,
-                apiKey: includeKeys ? entry.apiKey : '',
             })),
         };
         if (all) Object.assign(data, {
@@ -280,22 +272,6 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
                 getConfig().persona = normalizePersona(data.persona);
             }
             }
-            // 生成条目：按 id 合并（同 id 空密钥不覆盖本地，与账号语义一致）
-            let importedGenModels = 0;
-            for (const raw of Array.isArray(data.genModels) ? data.genModels : []) {
-                if (!raw || typeof raw !== 'object') continue;
-                const entry = normalizeGenModel(raw, () => aiNowId('gen-'));
-                const existing = (getConfig().genModels as Dict[] || []).find((item: Dict) => item.id === entry.id);
-                if (existing) {
-                    const keepKey = existing.apiKey;
-                    Object.assign(existing, entry);
-                    if (!entry.apiKey) existing.apiKey = keepKey;
-                } else {
-                    getConfig().genModels = (getConfig().genModels || []).concat([entry]);
-                }
-                importedGenModels++;
-            }
-            if (importedGenModels) extras.refreshSettingsPane();
             // 导入后校正激活账号：profiles 在契约里是 unknown[]，按 Dict 投影后逐项读 id
             const importedProfilesList = getConfig().profiles as Dict[];
             if (!importedProfilesList.some((profile: Dict) => profile.id === getConfig().activeProfileId)) {

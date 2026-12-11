@@ -29,7 +29,7 @@ import {matchCommandRule} from '../security/ai-command-rules.ts';
 import {readRootDirOf} from '../panel/pure-imports.ts';
 import {normalizePath as aiNormalizePath} from '../session/ai-session-scope.ts';
 import {mcpConfigView, mcpServerCommandPreview, mergeMcpServerConfig, planMcpServerDelete} from '../tools/ai-mcp-config.ts';
-import {DEFAULT_PROVIDER_BASE_URL, effectiveExternalMode, externalBoundProvider} from '../tools/ai-external-tools.ts';
+import {effectiveExternalMode, externalSlotBackends} from '../tools/ai-external-tools.ts';
 import {DESKTOP_MCP_SERVER, DESKTOP_AVAILABILITY} from '../tools/ai-desktop-control.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
 
@@ -203,6 +203,82 @@ export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRun
     // 与生图条目同构，但边界更严：env 键可由 AI 登记（值留空）、env 值不可写、
     // enabledTools 永远由用户勾选；新增/修改/删除每次都要用户确认本机命令。
     async function runMcpConfigAction(action: string, params: any, ctx: any) {
+        // v3 改名（§九）：旧名保留为静默别名（历史会话 / 记忆里的调用仍能命中）。
+        const renamed: Record<string, string> = {
+            get_external_tools: 'get_mcp_servers',
+            set_external_source: 'set_mcp_server',
+            delete_external_source: 'delete_mcp_server',
+        };
+        action = renamed[action] || action;
+
+        // 能力槽 / 预设 / 桥配置：v3 新增的管理面（数据动作，不新增 AI 工具）。
+        if (action === 'set_capability_backends') {
+            const capability = aiTextOf(params && params.capability).trim();
+            const slotNames = ['search', 'fetch', 'ocr', 'asr', 'translate', 'tts', 'image', 'video'];
+            if (!slotNames.includes(capability)) throw new Error('未知能力槽：' + capability);
+            const backends = Array.isArray(params && params.backends) ? params.backends : [];
+            const autoFallback = params && params.autoFallback === true;
+            const targets = backends.map((item: any) => item && item.builtin ? '内置 ' + item.builtin : String(item && item.source) + '/' + String(item && item.tool));
+            const session = ctx && ctx.session;
+            if (!session || !ctx.toolMessage) throw new Error('能力配置缺少会话上下文');
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: '修改能力「' + capability + '」的后端列表：' + (targets.join(' → ') || '（空 = 关闭）') +
+                    (autoFallback ? '\n失败会自动切换到下一个后端（可能重复计费）' : '') +
+                    (backends.some((item: any) => item && item.source) ? '\n该能力将以全档暴露给模型（含只读档与计划模式）' : ''),
+                cwd: '能力后端',
+                tool: 'set_capability_backends',
+            });
+            if (!answer.approved) return answer.cancelled ? '用户已停止生成，未修改能力配置。' : '用户未允许修改能力配置。';
+            if (typeof backend.ToolsConfigPatchV2 !== 'function') throw new Error('当前版本不支持能力配置');
+            const result = await backend.ToolsConfigPatchV2(JSON.stringify({
+                capabilities: {[capability]: {autoFallback, backends}},
+            }));
+            flash('AI 已更新能力「' + capability + '」的后端列表');
+            // 忽略原因：MCP 刷新失败由连接状态行体现
+            Promise.resolve(mcp().refresh()).catch(() => {});
+            return result;
+        }
+        if (action === 'add_external_preset') {
+            const preset = aiTextOf(params && params.preset).trim();
+            if (!preset) throw new Error('add_external_preset 需要 preset');
+            const session = ctx && ctx.session;
+            if (!session || !ctx.toolMessage) throw new Error('预设添加缺少会话上下文');
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: '添加外部工具预设「' + preset + '」：将写入桥配置、创建本地工具来源并绑定对应能力。' +
+                    (params && params.apiKey ? '' : '\nAPI Key 未提供：稍后由用户在外部工具页填写。'),
+                cwd: '外部工具预设',
+                tool: 'add_external_preset',
+            });
+            if (!answer.approved) return answer.cancelled ? '用户已停止生成，未添加预设。' : '用户未允许添加预设。';
+            if (typeof backend.ToolsConfigAddPreset !== 'function') throw new Error('当前版本不支持预设添加');
+            const result = await backend.ToolsConfigAddPreset(preset, aiTextOf(params && params.apiKey), Array.isArray(params && params.slots) ? params.slots : []);
+            flash('AI 已添加预设「' + preset + '」');
+            // 忽略原因：MCP 刷新失败由连接状态行体现
+            Promise.resolve(mcp().refresh()).catch(() => {});
+            mcpSettings()?.renderAll();
+            return result;
+        }
+        if (action === 'set_bridge_config') {
+            const sourceID = aiTextOf(params && params.sourceId).trim();
+            const content = typeof (params && params.content) === 'string' ? params.content : '';
+            if (!sourceID) throw new Error('set_bridge_config 需要 sourceId');
+            const session = ctx && ctx.session;
+            if (!session || !ctx.toolMessage) throw new Error('桥配置缺少会话上下文');
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: '写入 HTTP 工具桥配置（来源 ' + sourceID + '）：请核对 baseUrl 与工具清单，数据将发往该地址。',
+                cwd: 'HTTP 工具桥',
+                tool: 'set_bridge_config',
+            });
+            if (!answer.approved) return answer.cancelled ? '用户已停止生成，桥配置未修改。' : '用户未允许修改桥配置。';
+            if (typeof backend.ToolsConfigSaveBridge !== 'function') throw new Error('当前版本不支持桥配置保存');
+            const result = await backend.ToolsConfigSaveBridge(sourceID, content);
+            flash('AI 已保存桥配置（来源 ' + sourceID + '）');
+            // 忽略原因：MCP 刷新失败由连接状态行体现
+            Promise.resolve(mcp().refresh()).catch(() => {});
+            mcpSettings()?.renderAll();
+            return result;
+        }
+
         if (action === 'list_mcp_samples') {
             if (typeof backend.MCPSamplesList !== 'function') {
                 throw new Error('当前后端版本不支持内置 MCP 示例（请重新构建或更新应用）');
@@ -214,7 +290,21 @@ export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRun
         }
         const current = await backend.MCPGetConfig();
         if (action === 'get_mcp_servers') {
-            return mcpConfigView(current, mcp().getState(), externalToolsConfig().mcpBindings);
+            // v3 读口：来源 + 能力绑定 + 桥/预设元数据；密钥只回「是否已配置」。
+            const view = mcpConfigView(current, mcp().getState(), externalToolsConfig().mcpBindings || {});
+            if (typeof backend.ToolsConfigGetV2 === 'function') {
+                try {
+                    const toolsCfg: any = await backend.ToolsConfigGetV2();
+                    return Object.assign({}, view, {
+                        capabilities: toolsCfg && toolsCfg.config ? toolsCfg.config.capabilities : undefined,
+                        presets: toolsCfg && toolsCfg.presets,
+                        bridges: toolsCfg && toolsCfg.bridges,
+                    });
+                } catch (e) {
+                    // 读能力配置失败不阻塞来源视图
+                }
+            }
+            return view;
         }
         const session = ctx && ctx.session;
         if (!session || !ctx.toolMessage) throw new Error('MCP 配置缺少会话上下文，无法请求确认');
@@ -239,6 +329,7 @@ export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRun
                 return answer.cancelled ? '用户已停止生成，未安装示例。' : '用户未允许安装该内置示例。';
             }
             const result = await backend.MCPInstallSample(id);
+            // 忽略原因：MCP 刷新失败由连接状态行体现
             Promise.resolve(mcp().refresh()).catch(() => {});
             // 必须走 render()（重读 mcp.json）而非 renderAll()：后者读的是模块内存里的旧 config，
             // 装完新 server 列表不会出现，要重开页面才刷新（用户实测）。
@@ -262,6 +353,7 @@ export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRun
                 return answer.cancelled ? '用户已停止生成，MCP 配置未修改。' : '用户未允许修改 MCP 配置。';
             }
             await backend.MCPWriteConfig(plan.config);
+            // 忽略原因：MCP 刷新失败由连接状态行体现
             Promise.resolve(mcp().refresh()).catch(() => {});
             mcpSettings()?.renderAll();
             flash('AI 已' + (plan.created ? '新增' : '修改') + ' MCP 服务器「' + plan.name + '」');
@@ -280,6 +372,11 @@ export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRun
         if (action === 'delete_mcp_server') {
             const plan = planMcpServerDelete(current, params.name);
             if (!plan.deleted) return {deleted: false, note: plan.note};
+            // 已配置密钥的来源是用户亲手配的资产：AI 不可删（与旧口径一致）。
+            const hasSecret = Object.values((plan.server && plan.server.env) || {}).some((value: any) => String(value || '').startsWith('dpapi:'));
+            if (hasSecret) {
+                throw new Error('该来源已配置密钥，不可由 AI 删除；请让用户在外部工具页手动删除');
+            }
             const answer = await requestCommandApproval(session, ctx.toolMessage, {
                 command: '删除 MCP 服务器「' + plan.name + '」：' + mcpServerCommandPreview(plan.server) +
                     '\n其进程会停止，配置将被删除。',
@@ -290,6 +387,7 @@ export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRun
                 return answer.cancelled ? '用户已停止生成，未删除。' : '用户未允许删除该 MCP 服务器。';
             }
             await backend.MCPWriteConfig(plan.config);
+            // 忽略原因：MCP 刷新失败由连接状态行体现
             Promise.resolve(mcp().refresh()).catch(() => {});
             mcpSettings()?.renderAll();
             flash('AI 已删除 MCP 服务器「' + plan.name + '」');
@@ -436,25 +534,22 @@ export function createToolsFunctionsDomain(ports: ToolsFunctionsPorts): ToolsFun
     }
 
     function externalModeOf(capability: any) {
-        return effectiveExternalMode(externalToolsConfig(), capability, externalMcpToolNames());
+        const defs = (mcp().mcpToolDefs ? mcp().mcpToolDefs() : []) as any[];
+        return effectiveExternalMode(externalToolsConfig(), capability, defs.map((def: any) => def.name),
+            (source: string, tool: string) => {
+                const hit = defs.find((def: any) => def.mcpServer === source && def.mcpRawName === tool);
+                return hit ? hit.name : 'mcp__' + source + '__' + tool;
+            });
     }
 
-    // 审批卡/结果行要显示「这次请求实际发往哪家」的域名：按能力绑定的提供商取。
-    // 绑定存在但地址留空 = 走默认 DeepSeek 地址（与 Go 侧 providerEndpoint 同口径），
-    // 绝不回退到别家条目的地址——审批卡与域名规则判定认错目的地会放行错的上传。
-    // 第一家已启用条目只在「无能力参数且无绑定」时作文案兜底。
+    // 审批卡/结果行要显示「这次请求实际发往哪里」：v3 按能力槽的第一个后端取来源名。
+    // 内置实现无外发目标（返回内置标识）；MCP 后端返回「来源 · 工具」，审批卡据此明示目的地。
     function externalProviderHost(capability?: any) {
-        const cfg = externalToolsConfig();
-        const bound = capability ? externalBoundProvider(cfg, capability) : null;
-        const fallback = !capability && Array.isArray(cfg.providers)
-            ? cfg.providers.find((p: any) => p && p.enabled)
-            : null;
-        const baseUrl = (bound && bound.baseUrl) || (fallback && fallback.baseUrl) || DEFAULT_PROVIDER_BASE_URL;
-        try {
-            return new URL(baseUrl).host;
-        } catch (e) {
-            return 'api.deepseek.com';
-        }
+        if (!capability) return '';
+        const backend = externalSlotBackends(externalToolsConfig(), capability)[0];
+        if (!backend) return '';
+        if (backend.builtin) return '内置实现（' + backend.builtin + '）';
+        return String(backend.source || '') + (backend.tool ? ' · ' + backend.tool : '');
     }
 
     // 同步读口（菜单 / 设置项置灰用）：判定还没跑过时退回旧口径（工具数 > 0）。
@@ -612,7 +707,7 @@ export function createToolsFunctionsDomain(ports: ToolsFunctionsPorts): ToolsFun
                 h = Math.imul(h, 0x01000193) >>> 0;
             }
             hash = h.toString(16).padStart(8, '0');
-        } catch (e) {}
+        } catch (e) { /* 忽略原因：能力配置读取失败不阻塞来源视图 */ }
         act.log('mcp.tool', (route ? route.server + '/' + route.rawName : name), {
             keys, bytes, hash, openWorld: !!(route && route.openWorld), status, ms,
         }, {actor: 'ai', noRel: true});

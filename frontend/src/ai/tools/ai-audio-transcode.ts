@@ -5,7 +5,7 @@ export const AUDIO_TRANSCODE_MAX_SECONDS = 15 * 60;
 export const AUDIO_TRANSCODE_SAMPLE_RATE = 16000;
 export const AUDIO_DIRECT_EXTENSIONS = ['wav', 'ogg', 'opus'];
 
-// isDirectAsrPath：DeepSeek ASR 直接接受 WAV / Ogg Opus，其余扩展名先转码。
+// isDirectAsrPath：服务端直接接受 WAV / Ogg Opus，其余扩展名先转码。
 export function isDirectAsrPath(path: string | null | undefined): boolean {
     const name = String(path || '').toLowerCase();
     const dot = name.lastIndexOf('.');

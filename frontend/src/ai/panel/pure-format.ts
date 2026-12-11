@@ -20,7 +20,6 @@ export function formatWebFetchOutput(result: any) {
     if (result.charset) meta.push(result.charset);
     if (result.bytes) meta.push(result.bytes + ' 字节');
     if (meta.length) lines.push(meta.join(' · '));
-    if (result.engine === 'deepseek') lines.push('来源：DeepSeek 抓取（Markdown 正文）');
     if (result.truncated) lines.push('（正文已截断；可提高 maxChars 后重试，最大 60000）');
     lines.push('', '---', aiTextOf(result.text).trim() || '（页面没有可读正文）', '---');
     const links = Array.isArray(result.links) ? result.links.slice(0, 20) : [];
@@ -39,7 +38,7 @@ export function formatWebSearchOutput(query: any, result: any) {
         return '搜索「' + query + '」没有找到结果。换更短的关键词，或直接用 web_fetch 打开已知 URL。';
     }
     const engine = String((result && result.engine) || 'bing');
-    const engineLabel = {bing: '内置 Bing', deepseek: 'DeepSeek', mcp: '本地 MCP'}[engine] || engine;
+    const engineLabel = engine === 'bing' ? '内置 Bing' : (engine === 'mcp' ? '本地 MCP' : '外部来源');
     const lines = ['搜索「' + query + '」（' + engineLabel + '）：共 ' + results.length + ' 条', ''];
     results.forEach((item: any, index: any) => {
         lines.push((index + 1) + '. ' + (item.title || '（无标题）'));

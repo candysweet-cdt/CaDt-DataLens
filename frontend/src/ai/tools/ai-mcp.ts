@@ -148,6 +148,15 @@ export function createAIMcp(ctx: AIMcpDeps) {
         };
     }
 
+    // publicNameOf：用当前快照反查 (server, rawTool) 的公开名。公开名在有损路径上带
+    // hash、绝不能字符串反解；前端拼名只适用于干净路径，这里是唯一可靠的映射口。
+    function publicNameOf(server: any, rawTool: any) {
+        const source = String(server || '');
+        const tool = String(rawTool || '');
+        const hit = mcpToolDefs().find((def: any) => def.mcpServer === source && def.mcpRawName === tool);
+        return hit ? hit.name : 'mcp__' + source + '__' + tool;
+    }
+
     // callTool：公开名直通 Go 路由（查表发原始名，公开名绝不发给 server）。
     // isError 是 server 侧业务失败：不当异常，文本原样返回由模型自行收敛。
     async function callTool(name: any, args: any) {
@@ -168,6 +177,7 @@ export function createAIMcp(ctx: AIMcpDeps) {
         sanitizeSchema,
         toolTokenEstimate,
         routeInfo,
+        publicNameOf,
         callTool,
         callToolDetailed,
         refresh,

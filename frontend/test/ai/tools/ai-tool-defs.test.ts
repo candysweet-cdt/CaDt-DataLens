@@ -73,17 +73,24 @@ test('载荷纯净：toolsForScope 下发的 def 只含 name/description/paramet
     }
 });
 
-test('generate_*：配置了启用条目才下发，计划模式不注入，check_gen 随同', () => {
-    const on = createAIToolDefs({appControlOn: () => false, genModelsOn: () => true}).toolsForScope;
-    const off = createAIToolDefs({appControlOn: () => false, genModelsOn: () => false}).toolsForScope;
-    for (const scope of ['read', 'edit', 'auto', 'full']) {
+test('generate_*：能力槽有可用后端才下发，计划模式不注入，check_gen 随同', () => {
+    const make = (genOn) => createAIToolDefs({
+        appControlOn: () => false,
+        externalToolsOn: (cap, scope, plan) => genOn
+            && (cap === 'image' || cap === 'video')
+            && externalCapabilityUsable(cap, 'on', scope, plan),
+    }).toolsForScope;
+    const on = make(true);
+    const off = make(false);
+    for (const scope of ['edit', 'auto', 'full']) {
         const enabled = on(scope, false, undefined).map((t) => t.name);
         for (const name of ['generate_image', 'generate_video', 'check_gen']) {
             assert.ok(enabled.includes(name), scope + ' 档未下发 ' + name);
         }
         assert.deepEqual(off(scope, false, undefined).map((t) => t.name).filter((n) => n.startsWith('generate') || n === 'check_gen'),
-            [], '未配置条目时不应下发生成工具：' + scope);
+            [], '能力槽关闭时不应下发生成工具：' + scope);
     }
+    assert.ok(!on('read', false, undefined).some((t) => t.name === 'generate_image'), '只读档不下发 generate_image');
     const plan = on('read', true, undefined).map((t) => t.name);
     assert.ok(!plan.includes('generate_image'), '计划模式不下发 generate_image');
     assert.ok(!plan.includes('generate_video'), '计划模式不下发 generate_video');
@@ -255,7 +262,7 @@ test('网图走 read_image：描述里写明 URL 通道，web_fetch 把图片指
         'read_image 仍只接受 path（URL 走同一个入参）');
 });
 
-test('外部工具来源：off 不注册、provider 按档、MCP 只在写档非计划模式', () => {
+test('外部工具来源：off 不注册；全档类能力按槽下发；tts 写档 + 非计划', () => {
     const modesFor = (modes) => (cap, scope, planMode) =>
         externalCapabilityUsable(cap, modes[cap] || 'off', scope, planMode);
     const tools = (modes) => createAIToolDefs({appControlOn: () => false, externalToolsOn: modesFor(modes)}).toolsForScope;
@@ -265,20 +272,15 @@ test('外部工具来源：off 不注册、provider 按档、MCP 只在写档非
     for (const name of ['web_search', 'web_fetch', 'ocr', 'text_to_speech', 'transcribe_audio']) {
         assert.ok(!allOff.includes(name), '来源关闭时不应注册 ' + name);
     }
-    const builtin = namesOf({search: 'builtin', fetch: 'builtin'}, 'read', true);
-    assert.ok(builtin.includes('web_search') && builtin.includes('web_fetch'), '内置搜索/抓取全档可用（含计划模式）');
-    assert.ok(!builtin.includes('ocr'), '未启用的 OCR 不应下发');
+    const on = namesOf({search: 'on', fetch: 'on'}, 'read', true);
+    assert.ok(on.includes('web_search') && on.includes('web_fetch'), '搜索/抓取全档可用（含只读档与计划模式）');
+    assert.ok(!on.includes('ocr'), '未启用的 OCR 不应下发');
 
-    const provider = namesOf({ocr: 'provider', asr: 'provider', tts: 'provider'}, 'read', false);
-    assert.ok(provider.includes('ocr') && provider.includes('transcribe_audio'), 'provider 识别能力只读档可用');
-    assert.ok(!provider.includes('text_to_speech'), 'TTS 写工作区产物，只读档不下发');
-    assert.ok(!namesOf({tts: 'provider'}, 'edit', true).includes('text_to_speech'), '计划模式不下发 TTS');
-    assert.ok(namesOf({tts: 'provider'}, 'edit', false).includes('text_to_speech'), '写档非计划模式下发 TTS');
-
-    const mcp = namesOf({search: 'mcp', ocr: 'mcp'}, 'read', false);
-    assert.ok(!mcp.includes('web_search') && !mcp.includes('ocr'), 'MCP 来源沿用写权限档边界');
-    const mcpWrite = namesOf({search: 'mcp', ocr: 'mcp'}, 'auto', false);
-    assert.ok(mcpWrite.includes('web_search') && mcpWrite.includes('ocr'), '写档非计划模式可用 MCP 来源');
+    const speech = namesOf({ocr: 'on', asr: 'on', tts: 'on'}, 'read', false);
+    assert.ok(speech.includes('ocr') && speech.includes('transcribe_audio'), 'OCR / ASR 只读档可用');
+    assert.ok(!speech.includes('text_to_speech'), 'TTS 写工作区产物，只读档不下发');
+    assert.ok(!namesOf({tts: 'on'}, 'edit', true).includes('text_to_speech'), '计划模式不下发 TTS');
+    assert.ok(namesOf({tts: 'on'}, 'edit', false).includes('text_to_speech'), '写档非计划模式下发 TTS');
 });
 
 test('write_worklog：标题只写索引里那一句，细节留给 summary', () => {

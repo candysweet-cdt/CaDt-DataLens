@@ -349,7 +349,7 @@ func NewApp() *App {
 		ConfigDir: appDataRoot,
 		Logf:      writeAppLog,
 		Version:   appVersion,
-		// 运行态的 MCP 来源与编辑落盘都走 v2（tools.json）：mcp.json 只作为迁移输入保留。
+		// 运行态的 MCP 来源与编辑落盘都走 tools.json（v3）；旧版本 tools.json 留档改名为 .v2.bak。
 		ReadSources:  toolRunner.MCPServers,
 		WriteSources: toolRunner.MCPServersSave,
 		// 远程来源的 Bearer 令牌：dpapi: 引用 → tool-keys.json 解密（与内置提供方同一条链）。
@@ -366,7 +366,7 @@ func NewApp() *App {
 		if requestUpdateQuit != nil {
 			requestUpdateQuit()
 		}
-	}}), envvarsService: &envvars.Service{}, webtoolsService: webtools.New(webtools.Deps{Provider: toolRunner.BuiltinProvider}), toolsettingsService: toolSvc, toolRunner: toolRunner, structuredirService: structuredir.New(structuredir.Deps{
+	}}), envvarsService: &envvars.Service{}, webtoolsService: webtools.New(webtools.Deps{}), toolsettingsService: toolSvc, toolRunner: toolRunner, structuredirService: structuredir.New(structuredir.Deps{
 		SaveFileDialog: func(title, defaultName, filter string) (string, error) {
 			return (&App{}).ShowSaveFileDialog(nil, title, defaultName, filter)
 		},

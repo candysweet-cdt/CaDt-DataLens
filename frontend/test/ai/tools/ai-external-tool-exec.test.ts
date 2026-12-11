@@ -361,7 +361,7 @@ test('外部能力来源：未绑定时报错并指向配置入口', async () =>
 
 test('外部能力来源：绑定指向已失效的工具时报错（服务器被禁 / 工具未勾选）', async () => {
     const {deps} = makeDeps({
-        externalToolsConfig: () => ({mcpBindings: {search: 'mcp__gone__search'}}),
+        externalToolsConfig: () => ({capabilities: {search: {backends: [{name: 'gone', source: 'gone', tool: 'search'}]}}}),
         externalMcpToolNames: () => ['mcp__other__x'],
     });
     const exec = createExternalToolExec(deps);
@@ -372,7 +372,7 @@ test('外部能力来源：绑定指向已失效的工具时报错（服务器�
 test('外部能力来源：绑定有效时用绑定名调用，审批文案标明能力 → 工具', async () => {
     const recorded = [];
     const {deps, calls} = makeDeps({
-        externalToolsConfig: () => ({mcpBindings: {search: 'mcp__srv__search'}}),
+        externalToolsConfig: () => ({capabilities: {search: {backends: [{name: 'srv', source: 'srv', tool: 'search'}]}}}),
         externalMcpToolNames: () => ['mcp__srv__search'],
         // ask 档才会把 approvalText 带进审批卡
         currentScopeOf: () => 'edit',

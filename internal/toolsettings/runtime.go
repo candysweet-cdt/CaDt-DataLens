@@ -1,20 +1,18 @@
-// runtime.go：运行态读取口——把 v2 配置翻译成执行引擎要的形状。
+// runtime.go：运行态读取口——把 v3 配置翻译成执行引擎要的形状。
 //
 // 这一组方法**刻意不挂在 Service 上**：Service 会被 App 匿名嵌入，导出方法即 Wails 绑定
-// （前端并不需要「读 MCP 来源」「解密 DeepSeek Key」这两个能力，暴露出去等于凭空多两个
+// （前端并不需要「读 MCP 来源」「解密服务商 Key」这两个能力，暴露出去等于凭空多两个
 // API）。Runner 用包级构造函数取，根壳把它注入给 mcp.Client 与 webtools.Service。
 package toolsettings
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"datalens/internal/mcp"
 	"datalens/internal/toolconfig"
-	"datalens/internal/webtools"
 )
 
 // Reader 执行侧读取口（不嵌入 App，不产生 Wails 绑定）。
@@ -26,13 +24,21 @@ const oAuthTokenRefreshBufferSec int64 = 60
 // RuntimeReader 取某服务的执行侧读取口。
 func RuntimeReader(s *Service) *Reader { return &Reader{svc: s} }
 
-// ReadToolsConfig 读取 v2 配置（文件不存在返回默认，不报错）。
+// ReadToolsConfig 读取 v3 配置（文件不存在返回默认，不报错）。
+// 旧版本文件按 ToolConfigGetV2 同口径留档改名，执行侧照常拿到默认配置。
 func (r *Reader) ReadToolsConfig() (toolconfig.Config, error) {
 	root, err := r.svc.root()
 	if err != nil {
 		return toolconfig.Config{}, err
 	}
-	return toolconfig.Read(filepath.Join(root, "tools.json"))
+	cfg, diags, err := r.svc.readToolsConfig(filepath.Join(root, "tools.json"))
+	if err != nil {
+		return toolconfig.Config{}, err
+	}
+	for _, diag := range diags {
+		r.svc.deps.Logf("info", "外部工具配置：%s", diag)
+	}
+	return cfg, nil
 }
 
 // MCPServers 把 v2 的来源翻译成 MCP 管理器吃的配置——stdio 与 http 都翻（P2 起 http 可用）。
@@ -102,8 +108,34 @@ func (r *Reader) MCPServersSave(mcpCfg mcp.MCPConfig) error {
 		next[name] = toV2Source(server, cfg.Sources[name])
 	}
 	cfg.Sources = next
+	// 来源可能被删除 / 改名 / 取消勾选工具：同步裁掉引用它的能力后端，否则 Write 的
+	// 严格校验会让整笔保存失败（patch 路径由 ApplyPatch 裁剪，这里是对称补口）。
+	for key, slot := range cfg.Capabilities {
+		kept := make([]toolconfig.Backend, 0, len(slot.Backends))
+		for _, backend := range slot.Backends {
+			if backend.Source == "" {
+				kept = append(kept, backend)
+				continue
+			}
+			src, ok := next[backend.Source]
+			if ok && sourceEnablesTool(src, backend.Tool) {
+				kept = append(kept, backend)
+			}
+		}
+		slot.Backends = kept
+		cfg.Capabilities[key] = slot
+	}
 	cfg.Enabled = mcpCfg.Enabled
 	return toolconfig.Write(path, cfg)
+}
+
+func sourceEnablesTool(src toolconfig.Source, tool string) bool {
+	for _, item := range src.EnabledTools {
+		if item == tool {
+			return true
+		}
+	}
+	return false
 }
 
 // toV2Source 把 MCPServerConfig 翻成 v2 Source。prev 提供已有凭据引用（Auth.TokenRef 留空时保持原值）。
@@ -128,15 +160,34 @@ func toV2Source(server mcp.MCPServerConfig, prev toolconfig.Source) toolconfig.S
 			if strings.TrimSpace(ref) == "" && prev.Auth != nil {
 				ref = prev.Auth.TokenRef
 			}
-			out.Auth = &toolconfig.Auth{Kind: server.Auth.Kind, TokenRef: ref}
+			auth := &toolconfig.Auth{Kind: server.Auth.Kind, TokenRef: ref}
+			// OAuth 的 clientId / 元数据 URL / 到期时间是非机密刷新输入，编辑来源时必须保留，
+			// 否则下一次刷新直接报「缺少 client_id」，强制用户重新登录。
+			if prev.Auth != nil && strings.EqualFold(strings.TrimSpace(prev.Auth.Kind), strings.TrimSpace(server.Auth.Kind)) {
+				auth.ClientID = prev.Auth.ClientID
+				auth.ClientMetadataURL = prev.Auth.ClientMetadataURL
+				auth.ExpiresAt = prev.Auth.ExpiresAt
+			}
+			out.Auth = auth
 		}
 		return out
+	}
+	env := copyEnv(server.Env)
+	if len(env) == 0 && len(prev.Env) > 0 {
+		// 表单没带 env 值时保留原条目（含 dpapi 引用），避免一次保存把密钥引用抹掉。
+		env = copyEnv(prev.Env)
+	} else {
+		for key, value := range env {
+			if value == "" && prev.Env[key] != "" {
+				env[key] = prev.Env[key]
+			}
+		}
 	}
 	return toolconfig.Source{
 		Transport:        toolconfig.TransportStdio,
 		Command:          server.Command,
 		Args:             append([]string(nil), server.Args...),
-		Env:              copyEnv(server.Env),
+		Env:              env,
 		Cwd:              server.Cwd,
 		Enabled:          server.Enabled,
 		StartupTimeoutMs: server.StartupTimeoutMs,
@@ -145,63 +196,6 @@ func toV2Source(server mcp.MCPServerConfig, prev toolconfig.Source) toolconfig.S
 		EnabledTools:     append([]string(nil), server.EnabledTools...),
 		Notes:            server.Notes,
 	}
-}
-
-// BuiltinProvider 解析某能力要用的 DeepSeek 账号（含解密后的明文 Key）。
-//
-// 与 v1 的 RequireProvider 同口径：来源不是内置 DeepSeek、账号不存在 / 已停用、
-// 没配 Key，都给出可读错误——执行侧据此拒绝发请求，而不是带着空 Key 打上游。
-func (r *Reader) BuiltinProvider(capability string) (webtools.Provider, error) {
-	key := strings.ToLower(strings.TrimSpace(capability))
-	label := toolconfig.CapabilityLabels[key]
-	if label == "" {
-		label = key
-	}
-	cfg, err := r.ReadToolsConfig()
-	if err != nil {
-		return webtools.Provider{}, err
-	}
-	binding, ok := cfg.Capabilities[key]
-	if !ok || binding.Mode != toolconfig.ModeBuiltin || binding.Builtin != toolconfig.BuiltinDeepSeek {
-		return webtools.Provider{}, fmt.Errorf("「%s」的来源不是内置 DeepSeek（应用页面 → 外部工具）", label)
-	}
-	provider, ok := cfg.BuiltinProviders[binding.ProviderID]
-	if !ok {
-		return webtools.Provider{}, fmt.Errorf("「%s」绑定的 DeepSeek 账号不存在，请在外部工具页重新选择", label)
-	}
-	if !provider.Enabled {
-		return webtools.Provider{}, fmt.Errorf("「%s」绑定的 DeepSeek 账号「%s」未启用", label, provider.Name)
-	}
-	if strings.TrimSpace(provider.KeyRef) == "" {
-		return webtools.Provider{}, fmt.Errorf("「%s」绑定的 DeepSeek 账号「%s」尚未填写 API Key", label, provider.Name)
-	}
-	if r.svc.deps.Unseal == nil {
-		return webtools.Provider{}, fmt.Errorf("当前平台不支持加密存储，无法读取「%s」的 API Key", label)
-	}
-	refID := strings.TrimPrefix(provider.KeyRef, "dpapi:")
-	store, err := readKeyStore(r.svc.keyStorePath())
-	if err != nil {
-		return webtools.Provider{}, err
-	}
-	sealed, ok := store[refID]
-	if !ok || strings.TrimSpace(sealed) == "" {
-		return webtools.Provider{}, fmt.Errorf("「%s」的 API Key 密文丢失（凭据文件里没有 %s），请重新填写", label, refID)
-	}
-	plain, err := r.svc.deps.Unseal(sealed, "CaDt-DataLens 外部工具凭据："+provider.ID)
-	if err != nil {
-		return webtools.Provider{}, fmt.Errorf("「%s」的 API Key 无法解密（可能来自其他电脑或 Windows 用户），请重新填写", label)
-	}
-	baseURL := strings.TrimSpace(provider.BaseURL)
-	if baseURL == "" {
-		baseURL = webtools.DefaultProviderBaseURL
-	}
-	return webtools.Provider{
-		ID:      provider.ID,
-		Name:    provider.Name,
-		Enabled: true,
-		BaseURL: baseURL,
-		APIKey:  plain,
-	}, nil
 }
 
 func copyEnv(in map[string]string) map[string]string {
@@ -217,7 +211,7 @@ func copyEnv(in map[string]string) map[string]string {
 
 // ResolveToken 把凭据引用（dpapi:<id>）解析成明文令牌，供远程 MCP 的 Bearer 鉴权使用。
 // 失败安静返回空串：鉴权缺失由 server 的 401 暴露，不该在这里抛错让整个管理器加载失败。
-// 与 BuiltinProvider 共用 tool-keys.json + dpapi.Unseal 这一条加密链。
+// 与来源令牌共用 tool-keys.json + dpapi.Unseal 这一条加密链。
 func (r *Reader) ResolveToken(tokenRef string) string {
 	ref := strings.TrimSpace(tokenRef)
 	if ref == "" {

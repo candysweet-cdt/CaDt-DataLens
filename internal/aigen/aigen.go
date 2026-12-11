@@ -184,6 +184,21 @@ func HTTPRequest(specJSON, version string) HTTPResult {
 	return result
 }
 
+// DownloadURL 供 HTTP 工具桥读取参考图 / 多文件上传的远程输入：与产物下载走同一套
+// SSRF 校验（只 https、DNS 重绑定防护、大小上限），同 host 才转发鉴权头。
+func DownloadURL(rawURL, endpoint string, timeoutSec int, limit int64, headers map[string]string, version string) ([]byte, string, error) {
+	if limit <= 0 || limit > aiGenVideoLimit {
+		limit = aiGenImageLimit
+	}
+	client, err := aitransport.NewHTTPClient(aitransport.Config{})
+	if err != nil {
+		return nil, "", err
+	}
+	defer client.CloseIdleConnections()
+	return aiGenDownloadURL(client, ProductItem{Type: "url", URL: rawURL}, endpoint,
+		aiGenClampTimeout(timeoutSec), limit, headers, version)
+}
+
 // (a *App) AIGenSaveProducts 是 Wails 绑定入口：产物解码/下载并落盘到工作区。
 func SaveProducts(specJSON, version string) SaveResult {
 	var spec SaveSpec

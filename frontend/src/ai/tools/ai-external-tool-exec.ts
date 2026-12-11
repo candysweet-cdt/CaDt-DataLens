@@ -20,6 +20,7 @@
 
 import {matchCommandRule} from '../security/ai-command-rules.ts';
 import {decidePermission} from '../security/ai-permissions.ts';
+import {externalAvailableBackends, externalBackendPublicName} from './ai-external-tools.ts';
 import {isDesktopToolName} from './ai-desktop-control.ts';
 import type {McpCallDetail} from './ai-desktop-screenshot.ts';
 import {withCtx, pluginCtxBase, PLUGIN_CTX_ORIGINS} from '../../plugin/context/plugin-ctx.ts';
@@ -67,9 +68,11 @@ export type ExternalToolExecDeps = {
         };
         /** MCP 调用留痕（只记结构不记值）。 */
         logActivity: (route: unknown, name: string, input: unknown, status: string, ms: number) => void;
-        /** 外部工具配置活引用（mcpBindings 是能力 → 公开工具名的绑定）。 */
-        config: () => {mcpBindings?: Record<string, string>};
+        /** 外部工具配置活引用（v3：capabilities 是能力槽的有序后端列表）。 */
+        config: () => {mcpBindings?: Record<string, string>; capabilities?: Record<string, any>};
         toolNames: () => string[];
+        /** 反查 (来源, 原始工具) 的公开名（带 hash 的路径只能从快照查）。 */
+        publicNameOf?: (source: string, tool: string) => string;
         /** 服务商主机名（按能力绑定的那一家取；不传能力时退回第一家已启用条目）。 */
         providerHost: (capability?: string) => string;
     };
@@ -308,15 +311,140 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         }
     }
 
-    // 能力来源=MCP：调用户绑定的 MCP 公开工具；调用前校验绑定仍在快照里。
-    async function invokeExternalMcp(capability: string, input: any, ctx: any) {
-        const binding = String(((mcp.config().mcpBindings || {}) as Record<string, string>)[capability] || '');
-        if (!binding) throw new Error('未绑定 MCP 工具（应用页面 → 外部工具）');
-        if (!mcp.toolNames().includes(binding)) {
-            throw new Error('绑定的 MCP 工具不可用：' + binding + '（服务器被禁用 / 删除，或工具未勾选）');
+    // ---- v3 能力槽：有序后端列表的执行链 ----
+    // 一次审批覆盖整条候选链（卡上列出全部目标）；切换不重新审批。
+
+    // 公开名反查：带 hash 的路径只能从 MCP 快照查，前端拼名会漏掉这类工具。
+    function resolvePublicName(source: string, tool: string) {
+        if (typeof mcp.publicNameOf === 'function') return mcp.publicNameOf(source, tool);
+        return externalBackendPublicName({source, tool});
+    }
+
+    function publicNameOfBackend(backend: any) {
+        if (!backend || backend.builtin) return '';
+        return resolvePublicName(String(backend.source || ''), String(backend.tool || ''));
+    }
+
+    // 某槽当前可用的后端（内置恒可用；MCP 要求来源启用且工具在快照里）与回退开关。
+    function capabilityChain(capability: string) {
+        const cfg = mcp.config() || {};
+        const slot = cfg.capabilities && cfg.capabilities[capability];
+        const available = externalAvailableBackends(cfg, capability, mcp.toolNames(), resolvePublicName);
+        return {
+            backends: available.map((backend: any) => backend.builtin
+                ? backend
+                : {...backend, publicName: publicNameOfBackend(backend)}),
+            autoFallback: !!(slot && slot.autoFallback),
+        };
+    }
+
+    // 把规范入参映射成远端工具入参：rename（规范名 → 远端字段）+ extra（固定附加）。
+    function composeBackendArgs(backend: any, input: any) {
+        const out: Record<string, any> = {...(input || {})};
+        delete out.model;
+        for (const [from, to] of Object.entries(backend && backend.rename || {})) {
+            if (Object.prototype.hasOwnProperty.call(out, from)) {
+                out[String(to)] = out[from];
+                delete out[from];
+            }
         }
-        return await invokeMcpToolWithApproval(binding, input, ctx,
-            'MCP 能力来源 · ' + capability + ' → ' + binding);
+        for (const [key, value] of Object.entries(backend && backend.extra || {})) {
+            out[key] = value;
+        }
+        return out;
+    }
+
+    // 链级审批：纯内置链不弹卡；含 MCP 后端时按写工具档决定一次，卡上列全部候选目标。
+    async function approveCapabilityChain(capability: string, backends: any[], ctx: any) {
+        const remote = (backends || []).filter((backend: any) => backend && backend.source && backend.tool);
+        if (!remote.length) return '';
+        const session = ctx && ctx.session;
+        const targets = backends.map((backend: any) => backend.builtin
+            ? '内置 ' + backend.builtin
+            : backend.source + '/' + backend.tool).join(' → ');
+        const subject = remote[0].publicName || publicNameOfBackend(remote[0]);
+        const rules = await permissions.projectRules(false);
+        const sessionRule = session
+            ? (matchCommandRule(permissions.commandRulesFor(session), subject, 'MCP 工具')
+                || matchCommandRule(permissions.commandRulesFor(session), targets, '外部能力'))
+            : null;
+        const decision = decidePermission({
+            scope: permissions.scopeOf(session),
+            kind: 'write',
+            rules,
+            subject,
+            sessionAllow: !!sessionRule,
+        });
+        permissions.log('write', subject, decision.decision, decision.source, String(decision.rule || ''));
+        if (decision.decision === 'deny') {
+            return '项目权限规则禁止调用：' + subject + '（规则 ' + decision.rule + '）';
+        }
+        if (decision.decision === 'ask') {
+            if (!session || !ctx.toolMessage) throw new Error('外部能力缺少会话上下文，无法请求审批');
+            const answer = await permissions.requestCommandApproval(session, ctx.toolMessage, {
+                command: capability + ' · ' + targets + (backends.length > 1 ? '（失败可能切换到下一个后端）' : ''),
+                cwd: '外部能力',
+                tool: 'run_command',
+            });
+            if (!answer.approved) {
+                return answer.cancelled
+                    ? '用户已停止生成，未调用外部能力。'
+                    : '用户未允许调用外部能力：' + subject;
+            }
+        }
+        return '';
+    }
+
+    // 调一个后端：内置后端由 bundle 自己执行；这里只处理 MCP 后端（已做过链级审批）。
+    async function invokeBackend(backend: any, input: any, ctx: any) {
+        const publicName = backend && backend.publicName || publicNameOfBackend(backend);
+        if (!publicName) throw new Error('内置后端应由执行侧直接处理');
+        if (!mcp.toolNames().includes(publicName)) {
+            return {ok: false, denied: true, message: '后端不可用：' + publicName + '（来源被禁用 / 删除，或工具未勾选）'};
+        }
+        const gate = desktopDispatchGate(publicName, ctx && ctx.session);
+        if (gate) return {ok: false, denied: true, message: gate};
+        const args = composeBackendArgs(backend, input);
+        const startedAt = Date.now();
+        const route = mcp.mod.routeInfo(publicName);
+        try {
+            // 能力链必须把 server 的 isError 当失败：否则 autoFallback 永远不触发。
+            let text = '';
+            if (typeof mcp.mod.callToolDetailed === 'function') {
+                const detailed = await mcp.mod.callToolDetailed(publicName, args);
+                if (detailed && detailed.isError) {
+                    throw new Error(String(detailed.text || ('MCP 调用失败：' + publicName)));
+                }
+                text = String((detailed && detailed.text) || '');
+            } else {
+                text = await mcp.mod.callTool(publicName, args);
+            }
+            mcp.logActivity(route, publicName, args, 'ok', Date.now() - startedAt);
+            return {ok: true, text};
+        } catch (e) {
+            mcp.logActivity(route, publicName, args, 'error', Date.now() - startedAt);
+            throw e;
+        }
+    }
+
+    // 能力来源=MCP（旧单选口径，保留给语音设置等存量调用方）。
+    async function invokeExternalMcp(capability: string, input: any, ctx: any) {
+        const cfg = mcp.config() || {};
+        const chain = capabilityChain(capability);
+        if (!chain.backends.length) {
+            const slot = cfg.capabilities && cfg.capabilities[capability];
+            const configured = (slot && Array.isArray(slot.backends) ? slot.backends : [])
+                .filter((backend: any) => backend && backend.source && backend.tool);
+            if (configured.length) {
+                const names = configured.map((backend: any) => publicNameOfBackend(backend)).join('、');
+                throw new Error('绑定的 MCP 工具不可用：' + names + '（服务器被禁用 / 删除，或工具未勾选）');
+            }
+            throw new Error('未绑定 MCP 工具（应用页面 → 外部工具）');
+        }
+        const target = chain.backends[0];
+        const publicName = target.publicName || publicNameOfBackend(target);
+        return await invokeMcpToolWithApproval(publicName, input, ctx,
+            'MCP 能力来源 · ' + capability + ' → ' + publicName);
     }
 
     // 服务提供商上传审批（OCR / ASR）：kind:'web' 沿用域名规则；默认放行，项目规则可 ask / deny。
@@ -394,6 +522,9 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         executePluginTool,
         notifyPluginTaskDone,
         formatPluginToolResult,
+        capabilityChain,
+        approveCapabilityChain,
+        invokeBackend,
         invokeExternalMcp,
         approveExternalProviderUpload,
         approveExternalWrite,

@@ -30,7 +30,24 @@ import {detectAppMessage, normalizeAppMessage} from '../security/ai-app-message.
 import {isSilentInjection} from '../session/ai-session-store.ts';
 import {normalizeMessageAttachments} from './ai-inline-edit.ts';
 import {normalizeChangesSummary, normalizeEnvAsk, normalizeGuard} from '../panel/pure-normalizers.ts';
-import {normalizeGenSnapshot} from '../gen/ai-gen-model.ts';
+// 生成任务快照的读路径归一化（v3：job 由能力后端返回，字段收缩在这里做一次）。
+function normalizeGenSnapshot(raw: any) {
+    const source = raw && typeof raw === 'object' ? raw : {};
+    const status = ['running', 'done', 'failed', 'stopped'].includes(String(source.status))
+        ? String(source.status) : 'failed';
+    const files = (Array.isArray(source.files) ? source.files : [])
+        .filter((file: any) => file && typeof file.path === 'string' && file.path)
+        .map((file: any) => ({path: file.path, bytes: Number(file.bytes) || 0, mime: String(file.mime || '')}));
+    return {
+        jobId: String(source.jobId || ''),
+        kind: source.kind === 'video' ? 'video' : 'image',
+        entryName: String(source.entryName || ''),
+        status,
+        progressText: String(source.progressText || ''),
+        error: String(source.error || ''),
+        files,
+    };
+}
 import {safeToolArguments} from '../tools/ai-tool-args.ts';
 
 // ===== 审批与询问归一化（inferApprovalActor / normalizeApproval / normalizeAsk / parseAskQuestions） =====

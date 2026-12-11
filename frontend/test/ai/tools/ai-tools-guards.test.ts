@@ -106,7 +106,7 @@ test('desktopInputGuard：读配置异常 → 回退放行（行为回退到上�
 // ── gateWebTarget：联网工具共用的目标闸门 ─────────────────────────────────────
 
 test('gateWebTarget：外部抓取被用户关闭 → 直接拒绝（不弹卡）', async () => {
-    const {ports, calls} = basePorts({externalConfig: {capabilities: {fetch: {mode: 'off'}}}});
+    const {ports, calls} = basePorts({externalConfig: {capabilities: {fetch: {autoFallback: false, backends: []}}}});
     const {gateWebTarget} = createToolsFunctionsDomain(ports);
     await assert.rejects(() => gateWebTarget('https://example.com/', {session: {id: 's1'}, toolMessage: {}}, 'web_fetch'),
         /网页抓取已被用户关闭/);
@@ -115,7 +115,7 @@ test('gateWebTarget：外部抓取被用户关闭 → 直接拒绝（不弹卡�
 
 test('gateWebTarget：项目 Web deny 规则 → 拒绝并报出规则', async () => {
     const {ports} = basePorts({
-        externalConfig: {capabilities: {fetch: {mode: 'builtin'}}},
+        externalConfig: {capabilities: {fetch: {autoFallback: false, backends: [{name: 'fetcher', builtin: 'fetcher'}]}}},
         rules: {web: {deny: ['domain:blocked.example'], ask: [], allow: []}},
         scope: 'auto',
     });
@@ -126,7 +126,7 @@ test('gateWebTarget：项目 Web deny 规则 → 拒绝并报出规则', async (
 
 test('gateWebTarget：项目 Web ask 规则 × 用户拒绝 → 返回拒绝文案', async () => {
     const {ports, calls} = basePorts({
-        externalConfig: {capabilities: {fetch: {mode: 'builtin'}}},
+        externalConfig: {capabilities: {fetch: {autoFallback: false, backends: [{name: 'fetcher', builtin: 'fetcher'}]}}},
         rules: {web: {deny: [], ask: ['domain:ask.example'], allow: []}},
         scope: 'edit',
         answer: {approved: false},
@@ -140,7 +140,7 @@ test('gateWebTarget：项目 Web ask 规则 × 用户拒绝 → 返回拒绝文�
 
 test('gateWebTarget：项目 Web ask 规则 × 用户批准 → 放行', async () => {
     const {ports} = basePorts({
-        externalConfig: {capabilities: {fetch: {mode: 'builtin'}}},
+        externalConfig: {capabilities: {fetch: {autoFallback: false, backends: [{name: 'fetcher', builtin: 'fetcher'}]}}},
         rules: {web: {deny: [], ask: ['domain:ask.example'], allow: []}},
         scope: 'edit',
         answer: {approved: true},
@@ -151,7 +151,7 @@ test('gateWebTarget：项目 Web ask 规则 × 用户批准 → 放行', async (
 
 test('gateWebRule：不受「网页抓取来源」开关影响，只判项目 Web 规则（内嵌浏览器导航用）', async () => {
     // 抓取来源关闭：联网工具（web_fetch）应被拦，内嵌浏览器导航不应被同一开关停用
-    const off = basePorts({externalConfig: {capabilities: {fetch: {mode: 'off'}}}});
+    const off = basePorts({externalConfig: {capabilities: {fetch: {autoFallback: false, backends: []}}}});
     const domainOff = createToolsFunctionsDomain(off.ports);
     await assert.rejects(() => domainOff.gateWebTarget('https://e.example/', {session: {id: 's1'}, toolMessage: {}}, 'web_fetch'),
         /已被用户关闭/);
@@ -159,7 +159,7 @@ test('gateWebRule：不受「网页抓取来源」开关影响，只判项目 We
 
     // 项目 Web deny 规则对内嵌浏览器导航仍然生效
     const denied = basePorts({
-        externalConfig: {capabilities: {fetch: {mode: 'off'}}},
+        externalConfig: {capabilities: {fetch: {autoFallback: false, backends: []}}},
         rules: {web: {deny: ['domain:blocked.example'], ask: [], allow: []}},
         scope: 'auto',
     });
@@ -169,7 +169,7 @@ test('gateWebRule：不受「网页抓取来源」开关影响，只判项目 We
 });
 
 test('gateWebTarget：无规则 full 档 → 放行且记审计', async () => {
-    const {ports, calls} = basePorts({scope: 'full', externalConfig: {capabilities: {fetch: {mode: 'builtin'}}}});
+    const {ports, calls} = basePorts({scope: 'full', externalConfig: {capabilities: {fetch: {autoFallback: false, backends: [{name: 'fetcher', builtin: 'fetcher'}]}}}});
     const {gateWebTarget} = createToolsFunctionsDomain(ports);
     assert.equal(await gateWebTarget('https://example.com/', {session: {id: 's1'}, toolMessage: {}}, 'web_fetch'), null);
     assert.equal(calls.logs.length, 1, '放行也要留痕（logPermission web）');

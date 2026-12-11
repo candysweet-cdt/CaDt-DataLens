@@ -54,7 +54,6 @@ const PACKAGES = [
     {name: 'ai-constants', files: ['ai/core/ai-constants.ts']},
     // 二次普查（判据改为「工厂之外的独立顶层函数」）补登记的纯函数库
     {name: 'model-catalog', files: ['ai/core/model-catalog.ts']},
-    {name: 'gen-model', files: ['ai/gen/ai-gen-model.ts']},
     {name: 'permissions', files: ['ai/security/ai-permissions.ts']},
     // S0-2：状态随实现迁出后的小模块。都不 import 宿主、不摸 DOM，
     // 登记进来是为了把边界钉死（下一个改动不能顺手让它们爬回 ai-panel）。

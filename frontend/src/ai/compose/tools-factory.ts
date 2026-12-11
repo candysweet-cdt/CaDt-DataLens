@@ -219,6 +219,7 @@ export type ExternalToolPorts = {
         // externalToolsConfig 是 let（用户改绑定要立刻生效）：传 getter 保活引用，不拍快照。
         config: () => any;
         toolNames: (...args: any[]) => any;
+        publicNameOf?: (...args: any[]) => any;
         providerHost: (...args: any[]) => any;
     };
     plugin: {toolsMod: any; auth: (...args: any[]) => any};
@@ -403,6 +404,9 @@ export type ToolsPorts = {
         externalConfig: () => any;
         loadExternalConfig: () => Promise<any>;
         invokeExternalMcp: (...args: any[]) => any;
+        capabilityChain: (...args: any[]) => any;
+        approveCapabilityChain: (...args: any[]) => any;
+        invokeBackend: (...args: any[]) => any;
         approveProviderUpload: (...args: any[]) => any;
         approveExternalWrite: (...args: any[]) => any;
     };
@@ -475,7 +479,8 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
         requestEnvCreation, runAskQuestion} = approval;
     const {runHostAppAction, hostAppActions, appControlOn, runRequestDesktopControl, runRequestBridgeMailbox,
         externalModeOf, externalProviderHost, externalConfig,
-        loadExternalConfig, invokeExternalMcp, approveProviderUpload, approveExternalWrite} = actions;
+        loadExternalConfig, invokeExternalMcp, capabilityChain, approveCapabilityChain, invokeBackend,
+        approveProviderUpload, approveExternalWrite} = actions;
     const {browserHost, memoryNoRootText, mcpConfigActions, countupStopSuppressor} = values;
 
     // B16：读授权链与 MCP 配置动作的执行体已迁 tools-functions-factory.ts，成品由
@@ -779,15 +784,13 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
             backend: backend,
             loadConfig: () => loadExternalConfig(),
             config: () => externalConfig(),
-            modeOf: (...args: any[]) => externalModeOf(...args),
-            providerHost: (...args: any[]) => externalProviderHost(...args),
+            capabilityChain: (...args: any[]) => capabilityChain(...args),
+            approveCapabilityChain: (...args: any[]) => approveCapabilityChain(...args),
+            invokeBackend: (...args: any[]) => invokeBackend(...args),
             fileNameOf: (...args: any[]) => fileNameOf(...args),
             gateWebTarget: (...args: any[]) => gateWebTarget(...args),
             resolveReadPathWithApproval: (...args: any[]) => resolveReadPathWithApproval(...args),
             sessionScopeRoot: (...args: any[]) => sessionScopeRoot(...args),
-            invokeExternalMcp: (...args: any[]) => invokeExternalMcp(...args),
-            approveProviderUpload: (...args: any[]) => approveProviderUpload(...args),
-            approveExternalWrite: (...args: any[]) => approveExternalWrite(...args),
         } as any),
         // B9：spawn_agent（后台 / 阻塞两条派单路径）。派单口从子代理模块取活引用——
         // 它构造在本工厂之后，惰性取值。
@@ -826,6 +829,7 @@ export type ToolCardsPorts = {
         openExternal: (...args: any[]) => void;
         openTargets: (...args: any[]) => void;
         openWidgetFullscreen: (...args: any[]) => void;
+        openModelPreview?: ((...args: any[]) => any) | null;
         openPlan: (...args: any[]) => any;
         settings: any;
         getScopeRoot: (...args: any[]) => string;
@@ -864,7 +868,7 @@ export function createToolCardsModule(ports: ToolCardsPorts) {
     const {uiPort, backend, mod, host} = ports;
     const {
         copyText, flash, renderMarkdown, renderMermaidBlocks, openExternal, openTargets,
-        openWidgetFullscreen, openPlan, settings, getScopeRoot, currentSession, currentScopeOf,
+        openWidgetFullscreen, openPlan, openModelPreview, settings, getScopeRoot, currentSession, currentScopeOf,
         persistSessions, renderMessages, submitText, streamOf, updateScopeUI,
         addCommandApprovalRule, appendActions, renderPatchApprovalBody,
         renderPendingApprovalPlaceholder, renderThinkBody, aiThinkKey, aiThinkLabel,
@@ -884,6 +888,8 @@ export function createToolCardsModule(ports: ToolCardsPorts) {
         openExternal,
         openTargets,
         openWidgetFullscreen,
+        // ```model 围栏卡片的「预览」：内容区标签页开只读 3D 视图（可旋转缩放）
+        openModelPreview,
         // submit_plan 工具卡「查看计划」：与接管区同一条落盘 + 打开路径
         openPlan: (...args: any[]) => openPlan(...args),
         settings,

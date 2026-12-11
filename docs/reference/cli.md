@@ -2,7 +2,7 @@
 
 > 本页是 README 外迁的参考表。
 >
-> 参数解析在 `internal/launchargs`，headless 子命令在 `internal/convertcli` / `internal/patchcli` / `internal/installercli`。`--help` 打印的文本由这三段 `Usage` 常量拼接，`cli_help_guard_test.go` 对源码开关字面量与帮助文本做双向对账——**新增开关必须写进对应 `Usage` 常量**，漏写门禁会红。
+> 参数解析在 `internal/launchargs`，headless 子命令在 `internal/convertcli` / `internal/patchcli` / `internal/installercli` / `internal/mcpbridge`。`--help` 打印的文本由各段 `Usage` 常量拼接，`cli_help_guard_test.go` 对源码开关字面量与帮助文本做双向对账——**新增开关必须写进对应 `Usage` 常量**，漏写门禁会红。
 
 ```bat
 CaDt-DataLens.exe [文件[:行[:列]]...] [开关]
@@ -99,6 +99,19 @@ CaDt-DataLens.exe --revert-patch <补丁id> [--dir/-d D:\repo] --yes/-y
 | `--yes` / `-y` | 确认执行（写操作必填） |
 
 退出码：`0` 成功、`1` 有文件未应用、`2` 参数 / 路径错误、`3` 内部错误、`4` 缺少 `--yes`、`5` 回滚失败。
+
+## headless：HTTP 工具桥 `mcp-bridge`
+
+把一份声明式桥配置（`bridge.json`）以 stdio MCP 暴露给本应用或任意 MCP 客户端。通常由「外部工具 → 一键添加预设」自动生成来源，不需要手工运行。
+
+```bat
+CaDt-DataLens.exe mcp-bridge --config "C:\Users\me\AppData\Roaming\CaDt-DataLens\bridge.json"
+```
+
+- 配置层：`baseUrl`、`auth`（Key 从环境变量读，主程序用 dpapi 解密后注入）、`tools.<name>`；请求 `json` / `multipart`（多文件），响应 `json` / `binary` / `products`，执行同步或异步（提交 + 轮询 + 取产物）。异步工具额外派生 `<name>__status` / `<name>__cancel`。
+- 桥不保存任务状态：job 由主程序持有，桥重启后按 `jobId` 继续查远端。
+- `baseUrl` 只支持 https（本机回环可用 http）；错误如实透传，不做静默重试。
+- 预设随 exe 分发（`internal/mcpbridge/presets/`），核心代码没有任何厂商分支。
 
 ## headless：AI 无头执行 `agent`
 

@@ -1,0 +1,43 @@
+{
+  "baseUrl": "https://api.deepseek.com/v1/tools",
+  "auth": {"type": "bearer", "env": "BRIDGE_API_KEY"},
+  "tools": {
+    "search": {
+      "path": "/search",
+      "request": "json",
+      "body": {"query": "{{query}}", "count": "{{maxResults}}"},
+      "result": {"text": "results"}
+    },
+    "fetch": {
+      "path": "/fetch",
+      "request": "json",
+      "body": {"url": "{{url}}"},
+      "result": {"text": "content", "title": "title"}
+    },
+    "ocr": {
+      "path": "/ocr",
+      "request": "multipart",
+      "fileField": "file",
+      "fileParam": "path",
+      "fields": {"purpose": "{{purpose}}"},
+      "result": {"text": "pages"},
+      "accept": ["png", "jpg", "jpeg", "webp", "pdf"]
+    },
+    "tts": {
+      "path": "/tts",
+      "request": "json",
+      "body": {"text": "{{text}}", "voice_id": "{{voice}}", "format": "wav", "filter_markdown": true},
+      "response": "binary",
+      "saveTo": "{{workspace}}/.cadt/gen/tts/",
+      "kind": "tts"
+    },
+    "asr": {
+      "path": "/asr",
+      "request": "multipart",
+      "fileField": "file",
+      "fileParam": "path",
+      "result": {"text": "text"},
+      "accept": ["wav", "opus", "ogg", "mp3"]
+    }
+  }
+}

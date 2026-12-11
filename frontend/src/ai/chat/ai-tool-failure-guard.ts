@@ -114,7 +114,7 @@ export const TOOL_PARAM_REGISTERED = Object.freeze(new Set([
     'agent_compact', 'wait_agent', 'web_search', 'web_fetch', 'generate_image', 'generate_video',
     'check_gen', 'browser_navigate', 'browser_click', 'browser_type', 'browser_press_key',
     'browser_wait', 'browser_scroll', 'browser_hover', 'browser_select', 'browser_evaluate',
-    'browser_resize', 'hidden_browser_read', 'env_create', 'ocr', 'text_to_speech',
+    'browser_resize', 'hidden_browser_read', 'env_create', 'ocr', 'translate_text', 'text_to_speech',
     'transcribe_audio', 'terminal', 'windows_control_mode', 'cognition_read', 'cognition_edit',
     'cognition_status', 'orchestration_plan', 'orchestration_report', 'orchestration_status',
     'orchestration_control',

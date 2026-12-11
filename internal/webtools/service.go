@@ -1,6 +1,10 @@
 package webtools
 
-import "errors"
+import (
+	"errors"
+
+	"datalens/internal/webmt"
+)
 
 // service.go：Wails 绑定承载类型（App 匿名嵌入后方法自动进 *App 方法集）。
 //
@@ -9,9 +13,8 @@ import "errors"
 // 服务提供商多家后，每次调用先按能力解析出绑定的那一家（RequireProvider 返回），
 // 再把该家交给引擎——引擎只认单家 Provider，不感知配置全貌。
 
-// Deps 宿主注入：唯一依赖是「某能力该用哪个 DeepSeek 账号」。
-// 由 internal/toolsettings 从 tools.json（v2）+ dpapi 凭据解析注入；
-// 未注入时外部能力按「未接入」报错（v1 的 external-tools.json 读写路径已随 P1 收尾删除）。
+// Deps 宿主注入。v3 起能力槽由前端按后端列表路由，旧的「内置服务商」不再注入；
+// Provider 仅为存量 External* 绑定保留形状，P2 随 HTTP 工具桥一起删除。
 type Deps struct {
 	Provider func(capability string) (Provider, error)
 }
@@ -22,12 +25,11 @@ type Service struct{ deps Deps }
 // New 构造服务。
 func New(deps Deps) *Service { return &Service{deps: deps} }
 
-// resolveProvider 解析某能力的服务提供商（v2 真源由根壳注入 toolRunner.BuiltinProvider）。
-// v1 的 external-tools.json 读写路径已随 P1 收尾删除：配置未注入时按「未接入」报错，
-// 不再静默回退读 v1 文件（迁移完成后 v1 只读、不再写）。
+// resolveProvider 解析某能力的服务提供商。v3 已移除内置服务商概念：未注入时
+// 旧 External* 绑定一律按「未接入」报错，由能力槽后端（P2 起的 HTTP 工具桥）替代。
 func (s *Service) resolveProvider(capability string) (Provider, error) {
 	if s.deps.Provider == nil {
-		return Provider{}, errors.New("外部工具配置未接入（v2 运行态要求注入 Provider）")
+		return Provider{}, errors.New("该能力未配置外部服务商（应用页面 → 外部工具）")
 	}
 	return s.deps.Provider(capability)
 }
@@ -108,4 +110,10 @@ func (s *Service) ExternalASRRecording(baseURL, wavBase64 string) (map[string]in
 // ReadAudioDataURL 读取本地音频 data URL（前端 WebAudio 转码的输入）。
 func (s *Service) ReadAudioDataURL(path string) (string, error) {
 	return ReadAudioDataURL(path)
+}
+
+// WebMTTranslate 免费匿名机翻（translate 能力槽的内置实现：webmt-google / webmt-bing）。
+// 被限流 / 拒绝时如实报错，不静默回退到另一个引擎。
+func (s *Service) WebMTTranslate(text, targetLang, sourceLang, engine string) (webmt.Result, error) {
+	return webmt.Translate(text, targetLang, sourceLang, engine, "")
 }

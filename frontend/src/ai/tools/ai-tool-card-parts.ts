@@ -250,6 +250,7 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
             case 'generate_video': return {verb: '生成视频', icon: 'image'};
             case 'check_gen': return {verb: '查询生成', icon: 'refresh'};
             case 'ocr': return {verb: '文字识别', icon: 'scan'};
+            case 'translate_text': return {verb: '翻译', icon: 'globe'};
             case 'text_to_speech': return {verb: '语音合成', icon: 'speaker'};
             case 'transcribe_audio': return {verb: '语音识别', icon: 'microphone'};
             case 'write_file': return {verb: (approval && approval.newFile) ? '新建' : '写入', icon: 'save'};

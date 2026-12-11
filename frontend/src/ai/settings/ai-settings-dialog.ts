@@ -6,7 +6,6 @@
 // settingsStatusTimer 为本域私有 let 随域迁入；skillsCache/permissionAudit 经访问器触达。
 
 import {createAIAgentSettings} from '../agent/ai-agent-settings.ts';
-import {createAIGenSettings} from '../gen/ai-gen-settings.ts';
 import {createAIModelSettings} from './ai-model-settings.ts';
 import {createAIPermissionSettings} from '../security/ai-permission-settings.ts';
 import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.ts';
@@ -628,7 +627,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
 // ===== 面板刷新 =====
     function refreshSettingsPane() {
         if (refreshPersonaPane) refreshPersonaPane();
-        if (genMod) genMod.renderGenList();
         // 智能体 pane 已迁为应用页面标签页（core/app-pages.js）：列表真源渲染由标签页 mount /
         // bridgeRefreshAgents 驱动；这里留着幂等兜底（pane 在停靠区时渲染不可见）
         if (agentsMod) agentsMod.renderAgentsPane();
@@ -1890,7 +1888,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         refreshSettingsPane();
         prefMod.renderPresetSelect();
         prefMod.refreshPromptSettings();
-        genMod.bindGenPane();
         agentsMod.bindAgentsPane(); // 幂等；标签页 mount 时也会调（pane 已迁为应用页面，按钮绑定不再依赖设置窗打开）
     }
 
@@ -1973,8 +1970,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             return {list, usedProfile};
         },
     });
-    // 生图与视频模型 pane：自管 DOM（列表 + 编辑器弹窗），refreshSettingsPane 驱动列表刷新
-    const genMod = createAIGenSettings(ctx, {setSettingsStatus, refreshSettingsPane});
     // 智能体管理页（群聊成员）：数据层在 ai-agent-model.js；已迁为应用页面标签页
     // （core/app-pages.js 的 agents），这里只转发 mount / 刷新给 ai-panel 的桥
     const agentsMod = createAIAgentSettings(ctx);
@@ -2000,7 +1995,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     refreshPersonaPane = personaMod.refreshPersonalizationPane;
 
     return {
-        ...permMod, ...prefMod, ...modelMod, ...ioMod, ...personaMod, ...genMod,
+        ...permMod, ...prefMod, ...modelMod, ...ioMod, ...personaMod,
         mountAgentsPane: agentsMod.mountAgentsPane, refreshAgentsPane: agentsMod.renderAgentsPane,
         setSettingsStatus, settingsFormDisabled, refreshThinkingVisibility, clampThinkingBudget, refreshSettingsPane, bindSettingsPane, refreshChatSettings, refreshMemoryPath,
     };

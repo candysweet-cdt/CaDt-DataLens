@@ -26,6 +26,7 @@ var cliGuardSourceDirs = []string{
 	"internal/patchcli",
 	"internal/installercli",
 	"internal/agentcli",
+	"internal/mcpbridge",
 }
 
 // cliGuardRootFiles 根包里 CLI 开关的消费分支所在文件。

@@ -1,4 +1,4 @@
-// runtime_test.go：v2 → 执行引擎的形状翻译（MCP 来源、DeepSeek 账号与凭据解密）。
+// runtime_test.go：v3 → 执行引擎的形状翻译（MCP 来源 stdio / http）。
 package toolsettings
 
 import (
@@ -17,7 +17,7 @@ func fakeSeal(deps Deps) Deps {
 	return deps
 }
 
-// runtimePair 同时给出绑定层（迁移/补丁）与执行侧读取口。
+// runtimePair 同时给出绑定层（补丁）与执行侧读取口。
 func runtimePair(t *testing.T, root string) (*Service, *Reader) {
 	t.Helper()
 	svc := New(fakeSeal(Deps{Root: func() string { return root }}))
@@ -27,9 +27,6 @@ func runtimePair(t *testing.T, root string) (*Service, *Reader) {
 func TestMCPServersTranslatesStdioAndHTTP(t *testing.T) {
 	root := t.TempDir()
 	svc, r := runtimePair(t, root)
-	if _, err := svc.ToolsConfigMigrate(); err != nil {
-		t.Fatal(err)
-	}
 	patch := `{
       "sources": {
         "local": {"transport": "stdio", "command": "npx", "args": ["-y", "srv"],
@@ -53,10 +50,9 @@ func TestMCPServersTranslatesStdioAndHTTP(t *testing.T) {
 	if local.Command != "npx" || len(local.Args) != 2 || local.CallTimeoutMs != 1500 || local.Notes != "自检" {
 		t.Fatalf("字段透传不符：%+v", local)
 	}
-	// P2 起 http 来源也交给管理器（Streamable HTTP 传输）。
 	remote, ok := cfg.MCPServers["remote"]
 	if !ok {
-		t.Fatalf("http 来源应被翻译（P2 起可用）：%+v", cfg.MCPServers)
+		t.Fatalf("http 来源应被翻译：%+v", cfg.MCPServers)
 	}
 	if remote.Transport != "http" || remote.URL != "https://example.com/mcp" {
 		t.Fatalf("http 字段透传不符：%+v", remote)
@@ -69,25 +65,20 @@ func TestMCPServersTranslatesStdioAndHTTP(t *testing.T) {
 	}
 }
 
-func TestMCPServersSaveKeepsHTTPAndCapabilities(t *testing.T) {
+func TestMCPServersSaveKeepsCapabilities(t *testing.T) {
 	root := t.TempDir()
 	svc, r := runtimePair(t, root)
-	if _, err := svc.ToolsConfigMigrate(); err != nil {
-		t.Fatal(err)
-	}
 	patch := `{
       "sources": {
-        "remote": {"transport": "http", "url": "https://example.com/mcp", "enabledTools": []},
+        "remote": {"transport": "http", "url": "https://example.com/mcp", "enabledTools": ["t"]},
         "old": {"transport": "stdio", "command": "old-cmd"}
       },
-      "capabilities": {"ocr": {"mode": "off"}}
+      "capabilities": {"ocr": {"backends": [{"name": "r", "source": "remote", "tool": "t"}]}}
     }`
 	if _, err := svc.ToolsConfigPatchV2(patch); err != nil {
 		t.Fatalf("补丁失败：%v", err)
 	}
 
-	// P2 起 MCPServersSave 管理全部来源（stdio + http）：传入的 MCP 配置代表「全部来源」，
-	// 未出现的条目删除；http 由前端按 transport 编辑，同样经这里落盘。
 	enabled := true
 	if err := r.MCPServersSave(mcp.MCPConfig{Enabled: &enabled, MCPServers: map[string]mcp.MCPServerConfig{
 		"local":  {Command: "npx", Args: []string{"-y", "srv"}, EnabledTools: []string{"echo"}},
@@ -109,72 +100,82 @@ func TestMCPServersSaveKeepsHTTPAndCapabilities(t *testing.T) {
 	if remote, ok := cfg.Sources["remote"]; !ok || remote.Transport != "http" || remote.URL != "https://example.com/mcp" {
 		t.Fatalf("http 来源应同步写入：%+v", cfg.Sources)
 	}
-	if got := cfg.Capabilities["ocr"]; got.Mode != toolconfig.ModeOff {
-		t.Fatalf("能力绑定不应被 MCP 保存动到：%+v", got)
+	slot := cfg.Capabilities["ocr"]
+	if len(slot.Backends) != 1 || slot.Backends[0].Source != "remote" {
+		t.Fatalf("能力槽不应被 MCP 保存动到：%+v", slot)
 	}
 }
 
-func TestBuiltinProviderResolvesAndDecrypts(t *testing.T) {
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "external-tools.json"), `{
-      "providers": [{"id": "p1", "name": "DeepSeek 默认", "enabled": true, "apiKey": "sk-plain"}],
-      "capabilities": {"ocr": {"mode": "provider", "providerId": "p1"}}
-    }`)
-	svc, r := runtimePair(t, root)
-	if _, err := svc.ToolsConfigMigrate(); err != nil {
-		t.Fatalf("迁移失败：%v", err)
-	}
-	provider, err := r.BuiltinProvider("ocr")
-	if err != nil {
-		t.Fatalf("应解析出账号：%v", err)
-	}
-	if provider.ID != "p1" || provider.APIKey != "sk-plain" {
-		t.Fatalf("凭据解密不符：%+v", provider)
-	}
-	if provider.BaseURL == "" {
-		t.Fatal("空 BaseURL 应回落到默认地址")
-	}
-	if !provider.Enabled {
-		t.Fatal("解析出的账号应视为已启用")
-	}
-}
-
-func TestBuiltinProviderErrors(t *testing.T) {
+// 保存来源时：被删来源的悬空后端要裁掉，OAuth 元数据要保留。
+func TestMCPServersSavePrunesAndKeepsOAuthMetadata(t *testing.T) {
 	root := t.TempDir()
 	svc, r := runtimePair(t, root)
-	if _, err := svc.ToolsConfigMigrate(); err != nil {
+	patch := `{
+      "sources": {
+        "a": {"transport": "stdio", "command": "a", "enabledTools": ["t"]},
+        "remote": {"transport": "http", "url": "https://x/mcp", "enabledTools": ["t"],
+                   "auth": {"kind": "oauth", "clientId": "cid-1",
+                            "clientMetadataUrl": "https://x/meta.json", "expiresAt": 12345}}
+      },
+      "capabilities": {"tts": {"backends": [{"name": "a", "source": "a", "tool": "t"}]}}
+    }`
+	if _, err := svc.ToolsConfigPatchV2(patch); err != nil {
 		t.Fatal(err)
 	}
+	enabled := true
+	if err := r.MCPServersSave(mcp.MCPConfig{Enabled: &enabled, MCPServers: map[string]mcp.MCPServerConfig{
+		// a 被删除：tts 的悬空后端应被裁掉，且保存不能因为严格校验失败
+		"remote": {Transport: "http", URL: "https://x/mcp", EnabledTools: []string{"t"},
+			Auth: &mcp.MCPServerAuth{Kind: "oauth"}},
+	}}); err != nil {
+		t.Fatalf("保存失败：%v", err)
+	}
+	cfg, err := r.ReadToolsConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Capabilities["tts"].Backends; len(got) != 0 {
+		t.Fatalf("删除来源后应裁掉悬空后端：%+v", got)
+	}
+	auth := cfg.Sources["remote"].Auth
+	if auth == nil || auth.ClientID != "cid-1" || auth.ClientMetadataURL != "https://x/meta.json" || auth.ExpiresAt != 12345 {
+		t.Fatalf("OAuth 元数据必须保留：%+v", auth)
+	}
+}
 
-	// 默认 search 是内置 Bing，不是 DeepSeek。
-	if _, err := r.BuiltinProvider("search"); err == nil || !strings.Contains(err.Error(), "不是内置 DeepSeek") {
-		t.Fatalf("非 DeepSeek 来源应报错：%v", err)
+// 表单没带 env 值时保留来源原有的 dpapi 引用（避免一次保存抹掉密钥）。
+func TestMCPServersSaveKeepsEnvRefs(t *testing.T) {
+	root := t.TempDir()
+	svc, r := runtimePair(t, root)
+	if _, err := svc.ToolsConfigPatchV2(`{"sources":{"local":{"transport":"stdio","command":"x","enabledTools":[],
+        "env":{"BRIDGE_API_KEY":"dpapi:source-env-local-BRIDGE_API_KEY"}}}}`); err != nil {
+		t.Fatal(err)
 	}
+	enabled := true
+	if err := r.MCPServersSave(mcp.MCPConfig{Enabled: &enabled, MCPServers: map[string]mcp.MCPServerConfig{
+		"local": {Command: "x", EnabledTools: []string{}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := r.ReadToolsConfig()
+	if got := cfg.Sources["local"].Env["BRIDGE_API_KEY"]; got != "dpapi:source-env-local-BRIDGE_API_KEY" {
+		t.Fatalf("env 引用应保留：%q", got)
+	}
+}
 
-	// 有绑定但账号没配 Key。
-	if _, err := svc.ToolsConfigPatchV2(`{
-      "builtinProviders": {"p1": {"id": "p1", "name": "DeepSeek", "enabled": true}},
-      "capabilities": {"ocr": {"mode": "builtin", "builtin": "deepseek", "providerId": "p1"}}
-    }`); err != nil {
-		t.Fatalf("补丁失败：%v", err)
+// 执行侧读口遇到旧版本文件：留档改名并按默认配置继续（不阻塞 MCP 管理器加载）。
+func TestReadToolsConfigArchivesLegacy(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "tools.json"), `{"version":2,"sources":{},"capabilities":{}}`)
+	_, r := runtimePair(t, root)
+	cfg, err := r.ReadToolsConfig()
+	if err != nil {
+		t.Fatalf("旧版本不应阻塞执行侧读取：%v", err)
 	}
-	if _, err := r.BuiltinProvider("ocr"); err == nil || !strings.Contains(err.Error(), "尚未填写 API Key") {
-		t.Fatalf("缺 Key 应报错：%v", err)
+	if cfg.Version != toolconfig.Version || len(cfg.Sources) != 0 {
+		t.Fatalf("应拿到默认配置：%+v", cfg)
 	}
-
-	// 密文丢失：引用还在，凭据文件里没有对应条目。
-	if _, err := svc.ToolsConfigPatchV2(`{
-      "builtinProviders": {"p1": {"id": "p1", "name": "DeepSeek", "enabled": true, "keyRef": "dpapi:builtin-p1"}}
-    }`); err != nil {
-		t.Fatalf("补丁失败：%v", err)
-	}
-	if _, err := r.BuiltinProvider("ocr"); err == nil || !strings.Contains(err.Error(), "密文丢失") {
-		t.Fatalf("缺密文应报错：%v", err)
-	}
-
-	// 平台不支持解密（没有 Unseal）。
-	noUnseal := New(Deps{Root: func() string { return root }})
-	if _, err := RuntimeReader(noUnseal).BuiltinProvider("ocr"); err == nil || !strings.Contains(err.Error(), "不支持加密存储") {
-		t.Fatalf("缺 Unseal 应报错：%v", err)
+	if _, err := filepath.Glob(filepath.Join(root, "tools.json.v2.bak")); err != nil {
+		t.Fatal(err)
 	}
 }

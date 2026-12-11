@@ -225,7 +225,6 @@ import {createViewRoot} from './shell/windows/view-root.ts';
 import {createWipeguardRoots} from './shell/workspace/wipeguard-roots.ts';
 import {createAppActionContext, APP_ACTIONS, createAppStateActions} from './shell/actions/app-action-context.ts';
 import {createAIToolRegistry, forwardEntries} from './ai/tools/ai-tool-registry.ts';
-import {createGenModelAppActions} from './ai/gen/ai-gen-model.ts';
 import {createAccountGroupAppActions} from './ai/config/ai-account-group-bridge.ts';
 import {createSessionAppActions} from './ai/session/ai-session-app-actions.ts';
 
@@ -2237,6 +2236,8 @@ function initAIPanel() {
         get loadPlugins() { return loadPlugins; },
         get openAgentTab() { return openAgentTab; },
         get openAgentTeamTab() { return openAgentTeamTab; },
+        // ```model 围栏卡片的「预览」：在内容区标签页打开可旋转缩放的只读 3D 视图
+        get openModelPreview() { return openModelPreviewTab; },
         get openAppPageTab() { return openAppPageTab; },
         get openBgTermTab() { return openBgTermTab; },
         get openBrowserTab() { return openBrowserTab; },
@@ -3009,6 +3010,7 @@ const namedSessions = createNamedSessions(() => ({
         openAppPageTab,
         openAgentTab,
         openAgentTeamTab,
+        openModelPreviewTab,
         openSideChatTab,
         openComposerExpandTab,
         openGroupMemberTab,
@@ -3784,6 +3786,7 @@ const {
     notifyAIGitEntry,
     openAgentTab,
     openAgentTeamTab,
+    openModelPreviewTab,
     openSideChatTab,
     openComposerExpandTab,
     openBgTermTab,
@@ -3997,8 +4000,6 @@ const appActionRegistry = createAIToolRegistry([
     ),
     // deps 一律传**函数**（不是 getter 属性）：bundle 内部写 `deps.aiPanel()`，传 getter
     // 会让 deps.aiPanel 直接是面板对象，「对象当函数调」→ TypeError（见 app-action-context.js 文件头踩坑）。
-    // AI 生成模型管理（tool-action-registry P3 首批）：bundle 工厂落 ai/gen 域模块
-    createGenModelAppActions({aiPanel: () => aiPanel}),
     // AI 账号分组管理（自动轮换域，与群聊分组无关）：bundle 工厂落 ai/config 域模块
     createAccountGroupAppActions({aiPanel: () => aiPanel}),
     // AI 会话管理四动作（tool-action-registry P3 批2）：bundle 工厂落 ai/session 域模块

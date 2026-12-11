@@ -76,7 +76,6 @@ import {createAIModelActions, createAIModelSwitchNotes} from './settings/ai-mode
 import {createAIMailboxView} from './chat/ai-mailbox-view.ts';
 import {createAIDesktopNotify} from './notify/ai-desktop-notify.ts';
 import {recordUsageFact} from './usage/ai-usage-record.ts';
-import {createAIGenModelBridge} from './gen/ai-gen-model-bridge.ts';
 import {createAIAccountGroupBridge} from './config/ai-account-group-bridge.ts';
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from './session/ai-compact-flow.ts';
 import {createAIRoundRunner} from './turn/ai-round-runner.ts';
@@ -492,6 +491,8 @@ export function createAIPanel(options: AIPanelOptions) {
     const openAgentTab = typeof opts.openAgentTab === 'function' ? opts.openAgentTab : null;
     // 智能体团队详情（主代理 + 子代理树）的内容区标签页出口
     const openAgentTeamTab = typeof opts.openAgentTeamTab === 'function' ? opts.openAgentTeamTab : null;
+    // ```model 围栏卡片的「预览」出口（main.js 的 openModelPreviewTab）：内容区开只读 3D 视图
+    const openModelPreview = typeof opts.openModelPreview === 'function' ? opts.openModelPreview : null;
     // 支线对话的宿主出口（main.js 的 openSideChatTab）：完整会话渲染在内容区标签页，
     // 面板继续显示主对话——这是「支线不切走」的实现基础
     const openSideChatTab = typeof opts.openSideChatTab === 'function' ? opts.openSideChatTab : null;
@@ -2202,10 +2203,15 @@ export function createAIPanel(options: AIPanelOptions) {
     // 头部定时任务胶囊初查（无启用任务时保持隐藏）
     scheduleMod.renderChip();
 
-    // 生图/视频生成任务运行时（ai-gen-jobs.ts）：模板渲染在纯函数层，Go 侧是哑通道。
+    // 生图/视频生成任务运行时（ai-gen-jobs.ts）：v3 走能力槽后端（通常是 HTTP 工具桥），
+    // 同步后端直接返回 files，异步后端返回 jobId 并轮询 <tool>__status。
     // 工具卡刷新与完成唤醒经回调进本域（wakeSessionByGenDone 走 ai-agent-notices 信箱）。
+    let genCallTool: ((backend: any, input: any, ctx?: any) => Promise<any>) | null = null;
     const genJobsMod = createAIGenJobs({
-        getBackend: () => backend,
+        callTool: (backendRef: any, input: any, ctx: any) => {
+            if (!genCallTool) throw new Error('生成执行通道尚未就绪');
+            return genCallTool(backendRef, input, ctx);
+        },
         onJobUpdate: (job: any) => {
             const owner = sessionById(job.sessionId);
             if (owner && job.toolMessage) refreshToolWrap(owner, job.toolMessage);
@@ -3203,8 +3209,7 @@ export function createAIPanel(options: AIPanelOptions) {
         // 入口下发条件：桌面 server 已安装（已连接且有勾选工具）就给 windows_control_mode，
         // 与会话是否启用无关——否则模型会在工具表里找不到能力，转而用 PowerShell 模拟键鼠绕过
         desktopInstalledOn: () => desktopMod.installedCount() > 0,
-        // 生图/视频：配置了启用条目才下发 generate_image / generate_video / check_gen
-        genModelsOn: () => (config.genModels || []).some((item: any) => item && item.enabled !== false),
+
         // 认知索引三件：启用（settings.aiCognition）才下发（默认关，§5.2）
         cognitionOn: () => cognitionMod.isEnabled(),
         // 编排归属：Worker/审查者按会话硬裁剪工具表，仲裁者才拿到 control。
@@ -3972,6 +3977,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             // externalToolsConfig 是 let（用户改绑定要立刻生效）：传 getter 保活引用，不拍快照。
             config: () => externalToolsConfig,
             toolNames: (...args: Parameters<typeof toolsFunctions.externalMcpToolNames>) => toolsFunctions.externalMcpToolNames(...args),
+            publicNameOf: (...args: Parameters<typeof mcpMod.publicNameOf>) => mcpMod.publicNameOf(...args),
             providerHost: (...args: Parameters<typeof toolsFunctions.externalProviderHost>) => toolsFunctions.externalProviderHost(...args),
         },
         plugin: {toolsMod: pluginToolsMod, auth: (...args: Parameters<typeof pluginToolAuth>) => pluginToolAuth(...args)},
@@ -3982,6 +3988,10 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     });
     const executeMcpTool = (...args: Parameters<typeof externalToolMod.executeMcpTool>) => externalToolMod.executeMcpTool(...args);
     const executePluginTool = (...args: Parameters<typeof externalToolMod.executePluginTool>) => externalToolMod.executePluginTool(...args);
+    const capabilityChain = (...args: Parameters<typeof externalToolMod.capabilityChain>) => externalToolMod.capabilityChain(...args);
+    const approveCapabilityChain = (...args: Parameters<typeof externalToolMod.approveCapabilityChain>) => externalToolMod.approveCapabilityChain(...args);
+    const invokeBackend = (...args: Parameters<typeof externalToolMod.invokeBackend>) => externalToolMod.invokeBackend(...args);
+    genCallTool = (...args: Parameters<typeof invokeBackend>) => invokeBackend(...args);
     const invokeExternalMcp = (...args: Parameters<typeof externalToolMod.invokeExternalMcp>) => externalToolMod.invokeExternalMcp(...args);
     const approveExternalProviderUpload = (...args: Parameters<typeof externalToolMod.approveExternalProviderUpload>) => externalToolMod.approveExternalProviderUpload(...args);
     const approveExternalWrite = (...args: Parameters<typeof externalToolMod.approveExternalWrite>) => externalToolMod.approveExternalWrite(...args);
@@ -3991,23 +4001,14 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     // 这里只接依赖。审批按写工具档：read / edit 弹卡、auto / full 直发，项目规则 Write(generate_image) 可覆写；prompt 与参考图会发往
     // 外部服务商、可能产生费用，所以审批卡里必须列清外传清单。
     const genTool = createAIGenTool({
-        getConfig: () => config,
         scopeRootOf: (session: any) => sessionScopeRoot(session),
         sessionById: (id: any) => sessionById(id),
         modelEntryOf: (session: any) => entryOf(session),
-        projectRules: (force: any) => ensureProjectRules(force),
-        scopeOf: (session: any) => currentScopeOf(session),
-        commandRulesFor: (session: any) => commandRulesFor(session),
-        matchRule: (rules: any, subject: any, key: any) => matchCommandRule(rules, subject, key),
-        pathKey: (path: any) => aiPathKey(path),
-        logPermission: (kind: any, subject: any, decision: any, source: any, rule: any) => logPermission(kind, subject, decision, source, rule),
-        requestApproval: (session: any, toolMessage: any, info: any) =>
-            // requestCommandApproval 的挂起分支是 new Promise((resolve: any) => ...)（推成 Promise<unknown>），
-            // 实际 resolve 的都是 {approved, cancelled?} 形状——在注入点收窄，模块侧契约才有据可查。
-            requestCommandApproval(session, toolMessage, info) as Promise<{approved?: boolean; cancelled?: boolean} | null>,
+        capabilityChain: (...args: Parameters<typeof capabilityChain>) => capabilityChain(...args),
+        approveCapabilityChain: (...args: Parameters<typeof approveCapabilityChain>) => approveCapabilityChain(...args),
         jobs: {
-            submit: (workspace: any, sessionId: any, entry: any, params: any, toolMessage: any) => genJobsMod.submitJob(workspace, sessionId, entry, params, toolMessage),
-            runSync: (workspace: any, entry: any, params: any) => genJobsMod.runSync(workspace, entry, params),
+            runOrSubmit: (kind: any, workspace: any, sessionId: any, backendRef: any, params: any, toolMessage: any) =>
+                genJobsMod.runOrSubmit(kind, workspace, sessionId, backendRef, params, toolMessage),
             check: (jobId: any) => genJobsMod.checkJob(jobId),
         },
         queueImage: (session: any, message: any) => queueSessionImage(session, message),
@@ -4046,7 +4047,13 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     // 与生图条目同构但边界更严：env 键可由 AI 登记（值留空）、env 值不可写、enabledTools 永远由用户勾选；新增/修改/删除每次都要
     // 用户确认本机命令。分发走 compose/tools-factory.ts 的 createMcpConfigRunner（app-bundle 注册表 mcpConfig.run 消费）；
     // 本常量留主文件——ai-app-actions 三方对账按主文件源码取 MCP_CONFIG_ACTIONS，并经 values 端口传入工厂。
-    const MCP_CONFIG_ACTIONS = ['get_mcp_servers', 'list_mcp_samples', 'install_mcp_sample', 'set_mcp_server', 'delete_mcp_server'];
+    const MCP_CONFIG_ACTIONS = [
+        'get_external_tools', 'set_external_source', 'delete_external_source',
+        'set_capability_backends', 'add_external_preset', 'set_bridge_config',
+        'list_mcp_samples', 'install_mcp_sample',
+        // 旧名（v2）：静默别名
+        'get_mcp_servers', 'set_mcp_server', 'delete_mcp_server',
+    ];
 
     // 联网目标闸门 gateWebTarget 在 compose/tools-functions-factory.ts：联网开关（externalModeOf）→ 项目域名规则
     // （deny 拒 / ask 弹审批）；行为测试 test/ai/tools/ai-tools-guards.test.ts。
@@ -4747,15 +4754,6 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     function notifyTurnFinished(session: any, assistant: any, stopped: any) {
         return desktopNotify.notifyTurnFinished(session, assistant, stopped);
     }
-
-    // 生成条目桥（B31c）：配置只经 genModels 活引用 + setGenModels 写回，整份 config 不进模块。
-    const genModelBridge = createAIGenModelBridge({
-        genModels: () => config.genModels || [],
-        replaceGenModels: (list: any) => { config.genModels = list; },
-        saveConfig: () => cfgWriter.save(),
-        renderList: () => { if (settingsMod && typeof settingsMod.renderGenList === 'function') settingsMod.renderGenList(); },
-        flash: (message: any, isError: any) => flash(message, isError),
-    });
 
     // 账号分组桥（app_control）：list / create / dissolve，与群聊分组无关。
     const accountGroupBridge = createAIAccountGroupBridge({
@@ -7295,6 +7293,9 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             externalConfig: () => externalToolsConfig,
             loadExternalConfig: () => loadExternalToolsConfig(),
             invokeExternalMcp: (...args: Parameters<typeof invokeExternalMcp>) => invokeExternalMcp(...args),
+            capabilityChain: (...args: Parameters<typeof capabilityChain>) => capabilityChain(...args),
+            approveCapabilityChain: (...args: Parameters<typeof approveCapabilityChain>) => approveCapabilityChain(...args),
+            invokeBackend: (...args: Parameters<typeof invokeBackend>) => invokeBackend(...args),
             approveProviderUpload: (...args: Parameters<typeof approveExternalProviderUpload>) => approveExternalProviderUpload(...args),
             approveExternalWrite: (...args: Parameters<typeof approveExternalWrite>) => approveExternalWrite(...args),
         },
@@ -7450,6 +7451,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         host: {
             copyText, flash, renderMarkdown, renderMermaidBlocks, openExternal, openTargets,
             openWidgetFullscreen,
+            openModelPreview: openModelPreview ? (...args: any[]) => openModelPreview(...args) : null,
             openPlan: (...args: Parameters<typeof openPlan>) => openPlan(...args),
             settings, getScopeRoot,
             currentSession, currentScopeOf, persistSessions, renderMessages,
@@ -7890,9 +7892,6 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         // ---------- 生成条目桥（app_control）----------
         // 在 gen/ai-gen-model-bridge.ts：回显不含密钥、upsert 的密钥只来自 existing、已填 Key 的条目 AI 不可删；
         // 写入顺序（改列表 → 落盘 → 刷新 → 提示）固定在模块里。
-        bridgeGenModelsList: () => genModelBridge.list(),
-        bridgeGenModelUpsert: (entry: any) => genModelBridge.upsert(entry),
-        bridgeGenModelDelete: (ref: any) => genModelBridge.remove(ref),
         // ---------- 账号分组桥（app_control，自动轮换域）----------
         // 在 config/ai-account-group-bridge.ts：list 回显不含密钥、create 的副本密钥留空由用户填、
         // dissolve 只解除分组关系不删账号。写入顺序（改配置 → 落盘 → 刷新 → 提示）固定在模块里。

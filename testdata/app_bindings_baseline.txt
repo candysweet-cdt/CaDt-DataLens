@@ -460,15 +460,16 @@ TermRead
 TermResize
 TermShells
 TermWrite
-ToolsConfigClearProviderKey
+ToolsConfigAddPreset
+ToolsConfigClearSourceEnvSecret
 ToolsConfigClearSourceToken
 ToolsConfigGetV2
-ToolsConfigMigrate
 ToolsConfigOAuthBegin
 ToolsConfigOAuthFinish
 ToolsConfigOAuthRefresh
 ToolsConfigPatchV2
-ToolsConfigSetProviderKey
+ToolsConfigSaveBridge
+ToolsConfigSetSourceEnvSecret
 ToolsConfigSetSourceToken
 ToolsConfigValidateV2
 UnregisterEventOwner
@@ -483,6 +484,7 @@ WatchWorkspace
 WatchWorkspaceFor
 WebFetch
 WebFetchImage
+WebMTTranslate
 WebSearch
 WindowActivate
 WindowFocusByName

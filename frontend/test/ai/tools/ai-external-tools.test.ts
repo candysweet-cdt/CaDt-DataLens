@@ -1,7 +1,7 @@
-// ai-external-tools 测试（v2）：来源归一化、能力绑定、增量补丁、可用性判定与结果格式化。
+// ai-external-tools 测试（v3）：来源归一化、能力槽后端列表、增量补丁、可用性判定与结果格式化。
 //
-// v2 形状：sources{} / capabilities{mode:builtin|source|off} / builtinProviders{}；
-// 运行态判定 effectiveExternalMode 仍输出 builtin|provider|mcp|off（执行词汇不变）。
+// v3 形状：sources{} / capabilities{autoFallback, backends[]}；后端二选一
+// {source,tool} 或 {builtin}。effectiveExternalMode 只输出 on | off。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -9,11 +9,9 @@ import {
     defaultExternalToolsConfig,
     defaultSearchCount,
     effectiveExternalMode,
-    externalBoundProvider,
-    externalCapabilityProviderReady,
+    externalAvailableBackends,
     externalCapabilityUsable,
-    externalProviderById,
-    externalProviderReady,
+    externalSlotBackends,
     externalToolsAvailability,
     formatAsrOutput,
     formatMcpSourceLine,
@@ -22,31 +20,38 @@ import {
     normalizeExternalToolsConfig,
 } from '../../../src/ai/tools/ai-external-tools.ts';
 
-test('默认配置（v2）：搜索 Bing / 抓取自写内置，OCR/TTS/ASR 关闭，无来源与账号', () => {
+const builtinFetch = (name = 'fetcher') => ({autoFallback: false, backends: [{name, builtin: 'fetcher'}]});
+
+test('默认配置（v3）：搜索 Bing / 抓取自写内置，其余槽为空；无账号派生视图', () => {
     const cfg = defaultExternalToolsConfig();
-    assert.equal(cfg.version, 2);
+    assert.equal(cfg.version, 3);
     assert.deepEqual(cfg.sources, {});
-    assert.deepEqual(cfg.builtinProviders, {});
-    assert.equal(cfg.capabilities.search.mode, 'builtin');
-    assert.equal(cfg.capabilities.search.builtin, 'bing');
-    assert.equal(cfg.capabilities.fetch.builtin, 'fetcher');
-    for (const key of ['ocr', 'tts', 'asr']) assert.equal(cfg.capabilities[key].mode, 'off');
+    assert.equal(cfg.capabilities.search.backends.length, 1);
+    assert.equal(cfg.capabilities.search.backends[0].builtin, 'bing');
+    assert.equal(cfg.capabilities.fetch.backends[0].builtin, 'fetcher');
+    for (const key of ['ocr', 'asr', 'translate', 'tts', 'image', 'video']) {
+        assert.deepEqual(cfg.capabilities[key].backends, [], key + ' 默认应为空');
+    }
+    assert.equal('builtinProviders' in cfg, false);
+    assert.equal('providers' in cfg, false);
+    assert.equal('mcpBindings' in cfg, false);
     assert.equal(cfg.searchCount, 10);
 });
 
-test('normalize：解开 {config} 包裹、裁剪搜索条数、来源与账号归一', () => {
+test('normalize：解开 {config} 包裹、来源归一、后端列表与 rename/extra 保留', () => {
     const cfg = normalizeExternalToolsConfig({
         config: {
-            version: 2,
+            version: 3,
             sources: {
-                everything: {transport: 'stdio', command: ' npx ', args: ['-y', 'srv'], enabledTools: ['echo'], notes: '  自检  '},
+                everything: {transport: 'stdio', command: ' npx ', args: ['-y', 'srv'], enabledTools: ['echo', 'search'], notes: '  自检  '},
                 remote: {transport: 'http', url: 'https://x/mcp', enabledTools: []},
             },
-            builtinProviders: {p1: {id: 'p1', name: ' 主账号 ', enabled: true, baseUrl: ' https://x/v1/tools ', keyRef: 'dpapi:builtin-p1'}},
             capabilities: {
-                search: {mode: 'builtin', builtin: 'deepseek', providerId: 'p1'},
-                ocr: {mode: 'builtin', builtin: 'deepseek', providerId: 'p1'},
-                tts: {mode: 'source', sourceId: 'everything', tool: 'speak'},
+                search: {autoFallback: true, backends: [
+                    {name: 'ctx7', source: 'everything', tool: 'search', rename: {query: 'q'}, extra: {engine: 'google'}},
+                    {name: 'bing', builtin: 'bing'},
+                ]},
+                tts: {backends: [{name: 'core', source: 'everything', tool: 'echo'}]},
             },
             searchCount: 999,
         },
@@ -55,114 +60,89 @@ test('normalize：解开 {config} 包裹、裁剪搜索条数、来源与账号�
     assert.equal(cfg.sources.everything.command, 'npx');
     assert.equal(cfg.sources.everything.notes, '自检');
     assert.equal(cfg.sources.remote.transport, 'http');
-    assert.equal(cfg.sources.remote.url, 'https://x/mcp');
-    assert.equal(cfg.builtinProviders.p1.name, '主账号');
-    assert.equal(cfg.builtinProviders.p1.keyRef, 'dpapi:builtin-p1');
-    assert.equal(cfg.builtinProviders.p1.apiKeySet, true);
-    // 派生视图：providers 数组 + mcpBindings
-    assert.equal(cfg.providers.length, 1);
-    assert.equal(cfg.providers[0].id, 'p1');
-    assert.equal(cfg.mcpBindings.tts, 'mcp__everything__speak');
-    assert.equal(cfg.mcpBindings.search, '');
+    const search = cfg.capabilities.search;
+    assert.equal(search.autoFallback, true);
+    assert.equal(search.backends.length, 2);
+    assert.equal(search.backends[0].rename.query, 'q');
+    assert.equal(search.backends[0].extra.engine, 'google');
+    assert.equal(cfg.capabilities.tts.backends.length, 1);
 });
 
-test('normalize：悬空引用清空（provider / source 都不存在 → 清空，不保留原值）', () => {
+test('normalize：非法后端丢弃（悬空来源 / 未勾选工具 / 内置不适用 / 二选一 / 重名）', () => {
     const cfg = normalizeExternalToolsConfig({
         config: {
-            version: 2,
-            sources: {},
-            builtinProviders: {},
-            capabilities: {
-                ocr: {mode: 'builtin', builtin: 'deepseek', providerId: 'ghost'},
-                tts: {mode: 'source', sourceId: 'gone', tool: 'say'},
-            },
-        },
-    });
-    assert.equal(cfg.capabilities.ocr.providerId, '');
-    assert.equal(cfg.capabilities.tts.sourceId, '');
-    assert.equal(cfg.capabilities.tts.tool, '');
-});
-
-test('normalize：非法 mode 回落（搜索/抓取内置，其余 off）', () => {
-    const cfg = normalizeExternalToolsConfig({
-        config: {version: 2, capabilities: {search: {mode: 'bogus'}, ocr: {mode: 'nope'}}},
-    });
-    assert.equal(cfg.capabilities.search.mode, 'builtin');
-    assert.equal(cfg.capabilities.ocr.mode, 'off');
-    // 不支持的 builtin：ocr 选 bing（非法）应被归一为 deepseek
-    const cfg2 = normalizeExternalToolsConfig({
-        config: {version: 2, capabilities: {ocr: {mode: 'builtin', builtin: 'bing'}}},
-    });
-    assert.equal(cfg2.capabilities.ocr.builtin, 'deepseek');
-});
-
-test('normalize：明文 Key 只认 dpapi 引用，其余丢弃（安全）', () => {
-    const cfg = normalizeExternalToolsConfig({
-        config: {version: 2, builtinProviders: {
-            p1: {id: 'p1', name: 'x', enabled: true, keyRef: 'sk-plaintext'},
-            p2: {id: 'p2', name: 'y', enabled: true, keyRef: 'dpapi:builtin-p2'},
-        }},
-    });
-    assert.equal(cfg.builtinProviders.p1.keyRef, '');
-    assert.equal(cfg.builtinProviders.p1.apiKeySet, false);
-    assert.equal(cfg.builtinProviders.p2.apiKeySet, true);
-});
-
-test('effectiveExternalMode：builtin 搜索/抓取、DeepSeek 账号就绪、source 工具在快照', () => {
-    const cfg = normalizeExternalToolsConfig({
-        config: {
-            version: 2,
+            version: 3,
             sources: {src: {transport: 'stdio', command: 'x', enabledTools: ['search']}},
-            builtinProviders: {
-                p1: {id: 'p1', name: '就绪', enabled: true, keyRef: 'dpapi:builtin-p1'},
-                p2: {id: 'p2', name: '缺Key', enabled: true},
-                p3: {id: 'p3', name: '停用', enabled: false, keyRef: 'dpapi:builtin-p3'},
-            },
             capabilities: {
-                search: {mode: 'source', sourceId: 'src', tool: 'search'},
-                fetch: {mode: 'builtin', builtin: 'fetcher'},
-                ocr: {mode: 'builtin', builtin: 'deepseek', providerId: 'p1'},
-                tts: {mode: 'builtin', builtin: 'deepseek', providerId: 'p2'},
-                asr: {mode: 'builtin', builtin: 'deepseek', providerId: 'p3'},
+                search: {backends: [
+                    {name: 'ok', source: 'src', tool: 'search'},
+                    {name: 'gone', source: 'missing', tool: 'search'},
+                    {name: 'not-on', source: 'src', tool: 'nope'},
+                    {name: 'both', source: 'src', tool: 'search', builtin: 'bing'},
+                    {name: 'dup', builtin: 'bing'},
+                    {name: 'dup', builtin: 'bing'},
+                ]},
+                ocr: {backends: [{name: 'bing-ocr', builtin: 'bing'}]},
             },
         },
     });
-    assert.equal(effectiveExternalMode(cfg, 'search', ['mcp__src__search']), 'mcp', 'source 工具在快照');
-    assert.equal(effectiveExternalMode(cfg, 'search', []), 'off', 'source 工具不在快照 → off');
-    assert.equal(effectiveExternalMode(cfg, 'fetch', []), 'builtin', '内置抓取');
-    assert.equal(effectiveExternalMode(cfg, 'ocr', []), 'provider', 'DeepSeek 账号就绪');
-    assert.equal(effectiveExternalMode(cfg, 'tts', []), 'off', '缺 Key');
-    assert.equal(effectiveExternalMode(cfg, 'asr', []), 'off', '账号停用');
-    assert.equal(externalBoundProvider(cfg, 'ocr')?.id, 'p1');
-    assert.equal(externalCapabilityProviderReady(cfg, 'ocr'), true);
-    assert.equal(externalCapabilityProviderReady(cfg, 'tts'), false);
-    assert.deepEqual(externalToolsAvailability(cfg, ['mcp__src__search']), {
-        search: 'mcp', fetch: 'builtin', ocr: 'provider', tts: 'off', asr: 'off',
-    });
+    assert.equal(cfg.capabilities.search.backends.length, 2);
+    assert.deepEqual(cfg.capabilities.search.backends.map((b) => b.name), ['ok', 'dup']);
+    assert.deepEqual(cfg.capabilities.ocr.backends, []);
 });
 
-test('externalProviderReady / externalProviderById：掩码就绪判定与按 id 取', () => {
+test('effectiveExternalMode（on/off）：内置恒可用，MCP 后端看快照，空列表关闭', () => {
     const cfg = normalizeExternalToolsConfig({
-        config: {version: 2, builtinProviders: {p1: {id: 'p1', name: 'A', enabled: true, keyRef: 'dpapi:builtin-p1'}}},
+        config: {
+            version: 3,
+            sources: {src: {transport: 'stdio', command: 'x', enabledTools: ['search']}},
+            capabilities: {
+                search: {backends: [{name: 'src', source: 'src', tool: 'search'}]},
+                fetch: {backends: [{name: 'fetcher', builtin: 'fetcher'}]},
+                ocr: {backends: []},
+                asr: {backends: [{name: 'gone', source: 'ghost', tool: 'x'}]},
+            },
+        },
     });
-    assert.equal(externalProviderById(cfg, 'p1')?.name, 'A');
-    assert.equal(externalProviderById(cfg, 'nope'), null);
-    assert.equal(externalProviderReady(externalProviderById(cfg, 'p1')), true);
-    assert.equal(externalProviderReady({enabled: true, apiKeySet: false}), false);
+    assert.equal(effectiveExternalMode(cfg, 'search', ['mcp__src__search']), 'on', 'source 工具在快照');
+    assert.equal(effectiveExternalMode(cfg, 'search', []), 'off', 'source 工具不在快照 → off');
+    assert.equal(effectiveExternalMode(cfg, 'fetch', []), 'on', '内置后端恒可用');
+    assert.equal(effectiveExternalMode(cfg, 'ocr', []), 'off', '空列表关闭');
+    assert.equal(effectiveExternalMode(cfg, 'asr', []), 'off', '悬空后端被归一丢弃');
+    assert.deepEqual(externalToolsAvailability(cfg, ['mcp__src__search']), {
+        search: 'on', fetch: 'on', ocr: 'off', asr: 'off', translate: 'off', tts: 'off', image: 'off', video: 'off',
+    });
 });
 
-test('buildExternalToolsPatch：来源按名 upsert/删除、账号按 id upsert/删除、能力按键 diff', () => {
+test('externalAvailableBackends / externalSlotBackends：保持配置顺序、不可用只跳过', () => {
+    const cfg = normalizeExternalToolsConfig({
+        config: {
+            version: 3,
+            sources: {src: {transport: 'stdio', command: 'x', enabledTools: ['search']}},
+            capabilities: {
+                search: {backends: [
+                    {name: 'mcp', source: 'src', tool: 'search'},
+                    {name: 'bing', builtin: 'bing'},
+                ]},
+            },
+        },
+    });
+    assert.deepEqual(externalSlotBackends(cfg, 'search').map((b) => b.name), ['mcp', 'bing']);
+    assert.deepEqual(externalAvailableBackends(cfg, 'search', []).map((b) => b.name), ['bing']);
+    assert.deepEqual(externalAvailableBackends(cfg, 'search', ['mcp__src__search']).map((b) => b.name), ['mcp', 'bing']);
+});
+
+test('buildExternalToolsPatch：来源按名 diff、能力槽整槽覆盖、无账号字段', () => {
     const base = normalizeExternalToolsConfig({
         config: {
-            version: 2,
+            version: 3,
             sources: {
-                a: {transport: 'stdio', command: 'npx', args: ['-y', 'a'], enabledTools: ['t']},
+                a: {transport: 'stdio', command: 'npx', args: ['-y', 'a'], enabledTools: ['search']},
                 b: {transport: 'stdio', command: 'npx', args: ['-y', 'b'], enabledTools: []},
             },
-            builtinProviders: {
-                p1: {id: 'p1', name: '一', enabled: true, baseUrl: 'https://a/v1/tools', keyRef: 'dpapi:builtin-p1'},
+            capabilities: {
+                search: {autoFallback: true, backends: [{name: 'a', source: 'a', tool: 'search'}]},
             },
-            capabilities: {ocr: {mode: 'builtin', builtin: 'deepseek', providerId: 'p1'}},
             searchCount: 10,
         },
     });
@@ -172,12 +152,11 @@ test('buildExternalToolsPatch：来源按名 upsert/删除、账号按 id upsert
     // 改来源参数 → sources 里只带 a，且 tombstone:true（更新已有）
     const changedSrc = normalizeExternalToolsConfig({
         config: {
-            version: 2,
+            version: 3,
             sources: {
-                a: {transport: 'stdio', command: 'npx', args: ['-y', 'a', '--flag'], enabledTools: ['t']},
+                a: {transport: 'stdio', command: 'npx', args: ['-y', 'a', '--flag'], enabledTools: ['search']},
                 b: {transport: 'stdio', command: 'npx', args: ['-y', 'b'], enabledTools: []},
             },
-            builtinProviders: base.builtinProviders,
             capabilities: base.capabilities,
             searchCount: 10,
         },
@@ -189,70 +168,46 @@ test('buildExternalToolsPatch：来源按名 upsert/删除、账号按 id upsert
     // 删来源 b → deletedSourceIds
     const removedSrc = normalizeExternalToolsConfig({
         config: {
-            version: 2,
-            sources: {a: {transport: 'stdio', command: 'npx', args: ['-y', 'a'], enabledTools: ['t']}},
-            builtinProviders: base.builtinProviders,
+            version: 3,
+            sources: {a: {transport: 'stdio', command: 'npx', args: ['-y', 'a'], enabledTools: ['search']}},
             capabilities: base.capabilities,
             searchCount: 10,
         },
     });
     assert.deepEqual(buildExternalToolsPatch(base, removedSrc).deletedSourceIds, ['b']);
 
-    // 改账号名 → builtinProviders 带 tombstone、不带明文 Key
-    const renamed = normalizeExternalToolsConfig({
-        config: {
-            version: 2,
-            sources: base.sources,
-            builtinProviders: {p1: {id: 'p1', name: '一改名', enabled: true, baseUrl: 'https://a/v1/tools', keyRef: 'dpapi:builtin-p1'}},
-            capabilities: base.capabilities,
-            searchCount: 10,
-        },
-    });
-    const pr = buildExternalToolsPatch(base, renamed);
-    assert.deepEqual(pr.builtinProviders.p1, {id: 'p1', name: '一改名', enabled: true, baseUrl: 'https://a/v1/tools', tombstone: true});
-    assert.ok(!('apiKey' in pr.builtinProviders.p1), '补丁不带明文 Key');
-
-    // 改能力绑定 + 条数
+    // 改能力槽 + 条数 → 整槽覆盖，不带任何账号字段
     const rebound = normalizeExternalToolsConfig({
         config: {
-            version: 2,
+            version: 3,
             sources: base.sources,
-            builtinProviders: base.builtinProviders,
-            capabilities: {ocr: {mode: 'source', sourceId: 'a', tool: 't'}},
+            capabilities: {search: {autoFallback: false, backends: [{name: 'b', builtin: 'bing'}]}},
             searchCount: 12,
         },
     });
     const pb = buildExternalToolsPatch(base, rebound);
-    assert.deepEqual(pb.capabilities, {ocr: {mode: 'source', sourceId: 'a', tool: 't'}});
+    assert.deepEqual(pb.capabilities, {search: {autoFallback: false, backends: [{name: 'b', builtin: 'bing'}]}});
     assert.equal(pb.searchCount, 12);
+    assert.equal('builtinProviders' in pb, false);
+    assert.equal('deletedProviderIds' in pb, false);
 });
 
-test('buildExternalToolsPatch：删账号 → deletedProviderIds；关闭能力只带 mode', () => {
-    const base = normalizeExternalToolsConfig({
-        config: {
-            version: 2,
-            sources: {},
-            builtinProviders: {p1: {id: 'p1', name: '一', enabled: true, keyRef: 'dpapi:builtin-p1'}},
-            capabilities: {ocr: {mode: 'builtin', builtin: 'deepseek', providerId: 'p1'}},
-        },
-    });
-    const noProvider = normalizeExternalToolsConfig({
-        config: {version: 2, sources: {}, builtinProviders: {}, capabilities: {ocr: {mode: 'off'}}},
-    });
-    const p = buildExternalToolsPatch(base, noProvider);
-    assert.deepEqual(p.deletedProviderIds, ['p1']);
-    assert.deepEqual(p.capabilities, {ocr: {mode: 'off'}});
+test('buildExternalToolsPatch：清空槽 → backends: []（关闭）', () => {
+    const base = normalizeExternalToolsConfig({config: {version: 3, capabilities: {fetch: {backends: [{name: 'fetcher', builtin: 'fetcher'}]}}}});
+    const off = normalizeExternalToolsConfig({config: {version: 3, capabilities: {fetch: {backends: []}}}});
+    const p = buildExternalToolsPatch(base, off);
+    assert.deepEqual(p.capabilities, {fetch: {autoFallback: false, backends: []}});
 });
 
-test('externalCapabilityUsable：builtin/provider 全档、MCP 写档非计划、TTS 写档', () => {
+test('externalCapabilityUsable：全档类能力按槽；tts/image/video 写档非计划', () => {
     for (const scope of ['read', 'edit', 'auto', 'full']) {
         for (const planMode of [false, true]) {
-            assert.equal(externalCapabilityUsable('ocr', 'provider', scope, planMode), true);
-            assert.equal(externalCapabilityUsable('asr', 'provider', scope, planMode), true);
-            assert.equal(externalCapabilityUsable('search', 'builtin', scope, planMode), true);
-            assert.equal(externalCapabilityUsable('tts', 'provider', scope, planMode), scope !== 'read' && !planMode);
-            assert.equal(externalCapabilityUsable('ocr', 'mcp', scope, planMode), scope !== 'read' && !planMode);
-            assert.equal(externalCapabilityUsable('search', 'mcp', scope, planMode), scope !== 'read' && !planMode);
+            for (const cap of ['search', 'fetch', 'ocr', 'asr', 'translate']) {
+                assert.equal(externalCapabilityUsable(cap, 'on', scope, planMode), true, cap + ' 全档');
+            }
+            assert.equal(externalCapabilityUsable('tts', 'on', scope, planMode), scope !== 'read' && !planMode);
+            assert.equal(externalCapabilityUsable('image', 'on', scope, planMode), scope !== 'read' && !planMode);
+            assert.equal(externalCapabilityUsable('video', 'on', scope, planMode), scope !== 'read' && !planMode);
             assert.equal(externalCapabilityUsable('search', 'off', scope, planMode), false);
         }
     }
@@ -265,17 +220,21 @@ test('defaultSearchCount：设置条数受单次上限 10 约束', () => {
     assert.equal(defaultSearchCount(null), 10);
 });
 
-test('formatOcrOutput：来源与费用、逐页输出、超预算标注省略', () => {
-    const text = formatOcrOutput({
+test('结果文案中性化：无厂商名、无写死单价；只有 result.price 时才显示费用', () => {
+    const ocr = formatOcrOutput({
         pageCount: 2,
         pages: [
             {index: 0, text: '第一页', finishReason: 'stop'},
             {index: 1, text: '第二页', finishReason: 'length'},
         ],
     });
-    assert.match(text, /DeepSeek OCR（2 页，约 ¥0\.003）/);
-    assert.match(text, /--- 第 1 页 ---/);
-    assert.match(text, /该页输出达到上限/);
+    assert.match(ocr, /^OCR（2 页）/);
+    assert.doesNotMatch(ocr, /DeepSeek|¥0\.003/);
+    assert.match(ocr, /--- 第 1 页 ---/);
+    assert.match(ocr, /该页输出达到上限/);
+    const ocrPriced = formatOcrOutput({pageCount: 2, pages: [{index: 0, text: 'a'}], price: {unit: 'page', amount: 0.0015}});
+    assert.match(ocrPriced, /OCR（2 页，约 ¥0\.003）/);
+
     const big = formatOcrOutput({
         pageCount: 2,
         pages: [
@@ -285,14 +244,13 @@ test('formatOcrOutput：来源与费用、逐页输出、超预算标注省略',
     });
     assert.match(big, /已省略第 2–2 页/);
     assert.match(big, /不自动重试/);
-});
 
-test('formatTtsOutput / formatAsrOutput / MCP 来源行', () => {
     const tts = formatTtsOutput({chars: 12, voice: 'tide', relPath: '.cadt/gen/tts/a.wav', bytes: 2048});
-    assert.match(tts, /DeepSeek TTS（12 字符，voice=tide）/);
+    assert.match(tts, /^语音合成（12 字符，voice=tide）/);
     assert.match(tts, /\.cadt\/gen\/tts\/a\.wav（2\.0 KB）/);
     const asr = formatAsrOutput({durationMs: 3200, text: '你好'});
-    assert.match(asr, /DeepSeek ASR（0:03，约 ¥0\.0007）/);
+    assert.match(asr, /^语音识别（0:03）/);
+    assert.doesNotMatch(asr, /DeepSeek|¥0\.0007/);
     assert.match(asr, /你好/);
-    assert.match(formatMcpSourceLine('mcp__srv__tool'), /工具来源（MCP）.*mcp__srv__tool/);
+    assert.match(formatMcpSourceLine('mcp__srv__tool'), /^来源：mcp__srv__tool$/);
 });

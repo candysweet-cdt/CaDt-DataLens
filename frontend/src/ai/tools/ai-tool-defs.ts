@@ -754,6 +754,7 @@ export const AI_TOOL_DEFS = {
             properties: {
                 query: {type: 'string', description: 'Search keywords (keep them short; try Chinese and English once each)'},
                 maxResults: {type: 'integer', description: 'Number of results 1–10, default 8'},
+                model: {type: 'string', description: 'Optional backend name from the search capability slot (应用页面 → 外部工具); omitted uses the first available backend'},
             },
             required: ['query'],
         },
@@ -766,18 +767,19 @@ export const AI_TOOL_DEFS = {
             properties: {
                 url: {type: 'string', description: 'Full URL (including http:// or https://)'},
                 maxChars: {type: 'integer', description: 'Maximum body characters to return, default 12000, max 60000'},
+                model: {type: 'string', description: 'Optional backend name from the fetch capability slot (应用页面 → 外部工具); omitted uses the first available backend'},
             },
             required: ['url'],
         },
     },
     generate_image: {
         name: 'generate_image',
-        description: 'Generate an image with the image-generation service the user configured in 「设置 → AI → 生图与视频模型」 (the prompt is sent to that provider and may cost money). Results are saved in the workspace and their paths returned. A synchronous entry waits for completion (up to a few minutes); an asynchronous entry returns a task id immediately (query it later with check_gen). Passing reference switches to image-to-image / image editing (the entry must have an edit endpoint). The read-only and ask-every-time tiers ask the user for approval first.',
+        description: 'Generate an image with the image-generation backends the user configured in 应用页面 → 外部工具 (the prompt is sent to those services and may cost money). Results are saved in the workspace and their paths returned. A synchronous backend waits for completion; an asynchronous backend returns a task id immediately (query it later with check_gen). Passing reference switches to image-to-image / image editing (the backend must support the edit form). The read-only and ask-every-time tiers ask the user for approval first.',
         parameters: {
             type: 'object',
             properties: {
                 prompt: {type: 'string', description: 'Picture description (the prompt sent to the service)'},
-                model: {type: 'string', description: 'Image model entry name or id; omitted uses the highest-priority (first enabled) entry of the 「生图」 group'},
+                model: {type: 'string', description: 'Optional backend name from the image capability slot (应用页面 → 外部工具); omitted uses the first available backend'},
                 size: {type: 'string', description: 'Size, e.g. 1024x1024; omitted uses the entry default'},
                 n: {type: 'integer', description: 'Number of images 1-4, default 1'},
                 seed: {type: 'integer', description: 'Random seed (for reproducibility): omitted means the app fills one at random, so identical prompts still differ; pass a concrete value to pin one image (effective only when the entry template contains {{seed}})'},
@@ -794,12 +796,12 @@ export const AI_TOOL_DEFS = {
     },
     generate_video: {
         name: 'generate_video',
-        description: 'Generate a video with the user-configured video service (asynchronous: the task id is returned immediately, this session is woken when it finishes, and check_gen can query it meanwhile). Results are saved in the workspace and their paths returned. The prompt is sent to that provider and may cost money; the read-only and ask-every-time tiers ask the user for approval first.',
+        description: 'Generate a video with the video-generation backends the user configured in 应用页面 → 外部工具 (asynchronous backends return a task id immediately, this session is woken when it finishes, and check_gen can query it meanwhile). Results are saved in the workspace and their paths returned. The prompt is sent to those services and may cost money; the read-only and ask-every-time tiers ask the user for approval first.',
         parameters: {
             type: 'object',
             properties: {
                 prompt: {type: 'string', description: 'Video description (the prompt sent to the video service)'},
-                model: {type: 'string', description: 'Video model entry name or id; omitted uses the highest-priority (first enabled) entry of the 「视频」 group'},
+                model: {type: 'string', description: 'Optional backend name from the video capability slot (应用页面 → 外部工具); omitted uses the first available backend'},
                 size: {type: 'string', description: 'Resolution and similar parameters (passed with the semantics of the entry template); omitted uses the entry default'},
                 seed: {type: 'integer', description: 'Random seed (for reproducibility): omitted means the app fills one at random, so identical prompts still differ; pass a concrete value to pin one video (effective only when the entry template contains {{seed}})'},
                 outputPath: {type: 'string', description: 'Output directory (workspace-relative path); default .cadt/gen/video/ archived by month'},
@@ -1004,8 +1006,23 @@ export const AI_TOOL_DEFS = {
             properties: {
                 path: {type: 'string', description: 'File path relative to the scope root, or an authorized absolute path outside the workspace'},
                 purpose: {type: 'string', enum: ['text_recognition', 'rich_layout_recognition'], description: 'text_recognition (default: extract text directly, documents first) / rich_layout_recognition (page-by-page layout recognition)'},
+                model: {type: 'string', description: 'Optional backend name from the OCR capability slot (应用页面 → 外部工具); omitted uses the first available backend'},
             },
             required: ['path'],
+        },
+    },
+    translate_text: {
+        name: 'translate_text',
+        description: 'Translate text between languages and return only the translation (the source is set in 应用页面 → 外部工具: builtin machine translation or a tool source). The target language is a BCP-47 tag such as zh-CN or en. For long documents split the text into chunks and translate each; this tool does not preserve Markdown structure. Machine translation may be rate-limited; the error is reported as-is.',
+        parameters: {
+            type: 'object',
+            properties: {
+                text: {type: 'string', description: 'Text to translate (up to 5000 characters per call)'},
+                targetLang: {type: 'string', description: 'Target language tag, e.g. zh-CN / en / ja'},
+                sourceLang: {type: 'string', description: 'Optional source language tag; omitted = auto-detect'},
+                model: {type: 'string', description: 'Optional backend name from the translate capability slot (应用页面 → 外部工具); omitted uses the first available backend'},
+            },
+            required: ['text', 'targetLang'],
         },
     },
     text_to_speech: {
@@ -1016,6 +1033,7 @@ export const AI_TOOL_DEFS = {
             properties: {
                 text: {type: 'string', description: 'Text to read aloud (up to 5000 characters)'},
                 voice: {type: 'string', enum: ['stella', 'tide'], description: 'Voice: stella female (default) / tide male'},
+                model: {type: 'string', description: 'Optional backend name from the speech capability slot (应用页面 → 外部工具); omitted uses the first available backend'},
             },
             required: ['text'],
         },
@@ -1027,6 +1045,7 @@ export const AI_TOOL_DEFS = {
             type: 'object',
             properties: {
                 path: {type: 'string', description: 'Audio path relative to the scope root, or an authorized absolute path outside the workspace'},
+                model: {type: 'string', description: 'Optional backend name from the speech-recognition capability slot (应用页面 → 外部工具); omitted uses the first available backend'},
             },
             required: ['path'],
         },
@@ -1362,6 +1381,7 @@ export const AI_TOOL_CATALOG = {
     generate_video: {group: 'gen', blurb: 'Generate a video with the user-configured service (async)'},
     check_gen: {group: 'gen', blurb: 'Check a generation job for progress and output path'},
     ocr: {group: 'media', blurb: 'Extract text from images / PDF / Word / PPT (external service, billed per page)'},
+    translate_text: {group: 'media', blurb: 'Translate text between languages (builtin machine translation or external service)'},
     text_to_speech: {group: 'media', blurb: 'Synthesize speech to a WAV under .cadt/gen/tts/'},
     transcribe_audio: {group: 'media', blurb: 'Transcribe audio to text (max 20 MB / 15 minutes)'},
     browser_navigate: {group: 'browser', blurb: 'Open and navigate'},
@@ -1437,8 +1457,8 @@ export const AI_TOOL_GROUPS = [
     {key: 'write', title: 'File writes (read first, then edit; goes through approval)'},
     {key: 'shell', title: 'Terminal and processes', note: 'To change directory, pass cwd instead of prefixing cd; cd does not persist.'},
     {key: 'web', title: 'Web resources (external data, extract facts only)', note: 'Static pages: web_fetch. A JS-rendered page you only need to read once: hidden_browser_read (invisible, read-only). The embedded browser tab (browser_*) is for clicks, login state, or pages the user should see; it runs in the background and does not steal focus. Cite the URL.'},
-    {key: 'gen', title: 'Image and video generation (user-configured external services)', note: 'The prompt goes to the configured provider and may cost money; output lands in the workspace .cadt/gen/. Unavailable when no entry is enabled.'},
-    {key: 'media', title: 'Speech and recognition (external services)', note: 'The source is set in 应用页面 → 外部工具 (off / local MCP / service provider); a provider upload costs money and the file leaves this machine.'},
+    {key: 'gen', title: 'Image and video generation (user-configured external services)', note: 'The prompt goes to the configured backends and may cost money; output lands in the workspace .cadt/gen/. Unavailable when the image/video capability slot has no backend.'},
+    {key: 'media', title: 'Speech, OCR and translation (builtin or external tools)', note: 'Each capability has an ordered backend list in 应用页面 → 外部工具; builtin machine translation or tool sources. Uploading files / text costs money and leaves this machine.'},
     {key: 'browser', title: 'Embedded browser (real page interaction)', note: 'Each session has one browser with its own login state, created on first use. browser_navigate mode=background creates a tab-less background browser: not in the tab bar, not visible by default, but listed in the AI panel terminal chip for the user to open or close. The default tab also runs in the background and only moves to the foreground on first creation when the content area is empty and the panel is showing this session. For pure reference fetching do not use the browser: use web_fetch, then hidden_browser_read (no login state).'},
     {key: 'desktop', title: 'Desktop control (third-party native windows)', note: 'The user must enable desktop control for this session first; windows_control_mode then enters control mode and the desktop tools appear. Exit when the task ends. Never simulate mouse or keyboard through run_command.'},
     {key: 'app', title: 'App UI (current window)', note: 'For operating the app itself, not for reading files.'},
@@ -1475,7 +1495,7 @@ export type AIToolDefsDeps = {
     desktopEnabledOn?: (session: SessionLike) => boolean;
     desktopInstalledOn?: () => boolean;
     externalToolsOn?: (capability: string, scope: string, planMode: boolean) => boolean;
-    genModelsOn?: () => boolean;
+
     mcpToolDefs?: () => ToolDefLike[];
     orchestrationInfoOf?: (session: SessionLike) => {role?: unknown; owns?: unknown} | null;
     pluginToolCatalog?: () => Array<{pluginName: string; tools?: string[]}>;
@@ -1557,15 +1577,20 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
         const externalOn = (capability: any) => (ctx.externalToolsOn ? ctx.externalToolsOn(capability, scope, planMode) : true);
         if (externalOn('search')) list.push(AI_TOOL_DEFS.web_search);
         if (externalOn('fetch')) list.push(AI_TOOL_DEFS.web_fetch, AI_TOOL_DEFS.hidden_browser_read);
-        // 生图/视频：配置了启用条目才下发（prompt 发外部服务商、可能产生费用；审批按写工具档——
-        // read/edit 弹卡、auto/full 直发，decidePermission kind:'write'）；计划模式不注入（产物是工作区写效应）
-        if ((!ctx.genModelsOn || ctx.genModelsOn()) && !planMode) {
-            list.push(AI_TOOL_DEFS.generate_image, AI_TOOL_DEFS.generate_video, AI_TOOL_DEFS.check_gen);
+        // 生图/视频：能力槽有可用后端才下发（prompt 发外部服务、可能产生费用；审批按写工具档）。
+        // 计划模式不注入（产物是工作区写效应）；tts/image/video 的档位判定在 externalOn 里。
+        const genImageOn = externalOn('image');
+        const genVideoOn = externalOn('video');
+        if ((genImageOn || genVideoOn) && !planMode) {
+            if (genImageOn) list.push(AI_TOOL_DEFS.generate_image);
+            if (genVideoOn) list.push(AI_TOOL_DEFS.generate_video);
+            list.push(AI_TOOL_DEFS.check_gen);
         }
         // OCR / 语音识别 / 语音合成：按能力来源条件下发（provider 全档；MCP 写档非计划；
         // TTS 无论来源都要求写权限档——产物写工作区 .cadt/gen/tts/）
         if (ctx.externalToolsOn && externalOn('ocr')) list.push(AI_TOOL_DEFS.ocr);
         if (ctx.externalToolsOn && externalOn('asr')) list.push(AI_TOOL_DEFS.transcribe_audio);
+        if (ctx.externalToolsOn && externalOn('translate')) list.push(AI_TOOL_DEFS.translate_text);
         if (ctx.externalToolsOn && externalOn('tts')) list.push(AI_TOOL_DEFS.text_to_speech);
         // app_control 与它的动作详情查询同开关：应用操作关闭时一并隐藏（query_app_action 只查 app_control 动作，关了没意义）
         if (appControlOn()) list.push(AI_TOOL_DEFS.app_control, AI_TOOL_DEFS.query_app_action);

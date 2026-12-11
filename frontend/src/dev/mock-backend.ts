@@ -3726,6 +3726,9 @@ const mockBackend: any = {
     },
     async ForceClose() { window.__mockForceClosed = (window.__mockForceClosed || 0) + 1; },
     async SetWindowCollapsed(collapsed: any) { window.__mockWindowCollapsed = !!collapsed; },
+    async WebMTTranslate(text: string, targetLang: string, sourceLang: string, engine: string) {
+        return {text: '（mock 翻译）' + String(text || ''), engine: engine || 'webmt-google', targetLang, sourceLang};
+    },
     async WebSearch(query: any, maxResults: any) {
         window.__mockWebSearch = {query, maxResults};
         return {
@@ -3788,28 +3791,46 @@ const mockBackend: any = {
     async ToolsConfigOAuthRefresh(_sourceID: string) {
         return {sourceId: _sourceID, expiresAt: 0, scope: ''};
     },
-    // ---- 外部工具配置 v2（tools.json）：P0 只建内存快照，P1 起前端设置页消费 ----
+    // ---- 外部工具配置 v3（tools.json）：P0 只建内存快照，P1 起前端设置页消费 ----
     async ToolsConfigGetV2() {
         return window.__mockToolConfigV2 || {
             config: {
-                version: 2, enabled: true, sources: {}, builtinProviders: {}, searchCount: 10,
+                version: 3, enabled: true, sources: {}, searchCount: 10,
                 // 与 Go toolconfig.Default() 一致：搜索 Bing / 抓取自写内置，其余关闭。
                 capabilities: {
-                    search: {mode: 'builtin', builtin: 'bing'},
-                    fetch: {mode: 'builtin', builtin: 'fetcher'},
-                    ocr: {mode: 'off'}, tts: {mode: 'off'}, asr: {mode: 'off'},
+                    search: {autoFallback: false, backends: [{name: 'bing', builtin: 'bing'}]},
+                    fetch: {autoFallback: false, backends: [{name: 'fetcher', builtin: 'fetcher'}]},
+                    ocr: {autoFallback: false, backends: []}, asr: {autoFallback: false, backends: []},
+                    translate: {autoFallback: false, backends: []}, tts: {autoFallback: false, backends: []},
+                    image: {autoFallback: false, backends: []}, video: {autoFallback: false, backends: []},
                 },
             },
             migrated: false,
             keyStore: false,
         };
     },
-    async ToolsConfigMigrate() {
+    async ToolsConfigAddPreset(presetID: string, apiKey: string, slots: string[]) {
         const base = await this.ToolsConfigGetV2();
-        const next = Object.assign({}, base, {migrated: true, diags: []});
-        window.__mockToolConfigV2 = next;
-        return next;
+        const cfg: any = Object.assign({}, base.config);
+        const sourceID = 'bridge-' + presetID;
+        cfg.sources = Object.assign({}, cfg.sources || {}, {
+            [sourceID]: {transport: 'stdio', command: 'datalens.exe', args: ['mcp-bridge', '--config', 'bridge-' + presetID + '.json'], enabledTools: []},
+        });
+        for (const slot of slots) {
+            cfg.capabilities = Object.assign({}, cfg.capabilities || {}, {
+                [slot]: {autoFallback: false, backends: [{name: slot, source: sourceID, tool: slot}]},
+            });
+        }
+        window.__mockToolConfigV2 = Object.assign({}, base, {config: cfg, migrated: true});
+        return {sourceId: sourceID, config: cfg, keyRef: apiKey ? 'dpapi:mock' : ''};
     },
+    async ToolsConfigSaveBridge(sourceID: string, content: string) {
+        JSON.parse(content || '{}');
+        const base = await this.ToolsConfigGetV2();
+        return {config: base.config, tools: []};
+    },
+    async ToolsConfigSetSourceEnvSecret(_sourceID: string, _envKey: string, _value: string) {},
+    async ToolsConfigClearSourceEnvSecret(_sourceID: string, _envKey: string) {},
     async ToolsConfigPatchV2(patchJSON: string) {
         const base = await this.ToolsConfigGetV2();
         const patch = JSON.parse(patchJSON || '{}');
@@ -3817,41 +3838,12 @@ const mockBackend: any = {
         cfg.sources = Object.assign({}, cfg.sources, patch.sources || {});
         for (const id of patch.deletedSourceIds || []) delete cfg.sources[id];
         cfg.capabilities = Object.assign({}, cfg.capabilities || {}, patch.capabilities || {});
-        cfg.builtinProviders = Object.assign({}, cfg.builtinProviders || {}, patch.builtinProviders || {});
-        // 删除账号：Go ApplyPatch 会清掉 builtinProviders 条目并把绑定它的能力回退 off。
-        for (const id of patch.deletedProviderIds || []) {
-            delete cfg.builtinProviders[id];
-            for (const key of Object.keys(cfg.capabilities || {})) {
-                const b = cfg.capabilities[key];
-                if (b && b.mode === 'builtin' && b.builtin === 'deepseek' && b.providerId === id) cfg.capabilities[key] = {mode: 'off'};
-            }
-        }
         if (typeof patch.searchCount === 'number') cfg.searchCount = patch.searchCount;
         if (typeof patch.enabled === 'boolean') cfg.enabled = patch.enabled;
         if (typeof patch.bridgeMailboxEnabled === 'boolean') cfg.bridgeMailboxEnabled = patch.bridgeMailboxEnabled;
         const next = Object.assign({}, base, {config: cfg, migrated: true});
         window.__mockToolConfigV2 = next;
         return next;
-    },
-    // v2 Key 写入 / 清除（dev 内存态：只维护「已配置」掩码，不加密真值）。
-    async ToolsConfigSetProviderKey(providerID: string, apiKey: string) {
-        const base = await this.ToolsConfigGetV2();
-        const cfg: any = Object.assign({}, base.config);
-        cfg.builtinProviders = Object.assign({}, cfg.builtinProviders || {});
-        const p = cfg.builtinProviders[providerID];
-        if (!p) throw new Error('内置提供方不存在：' + providerID);
-        if (!String(apiKey || '').trim()) throw new Error('API Key 不能为空');
-        cfg.builtinProviders[providerID] = Object.assign({}, p, {keyRef: 'dpapi:builtin-' + providerID});
-        window.__mockToolConfigV2 = Object.assign({}, base, {config: cfg, migrated: true});
-    },
-    async ToolsConfigClearProviderKey(providerID: string) {
-        const base = await this.ToolsConfigGetV2();
-        const cfg: any = Object.assign({}, base.config);
-        cfg.builtinProviders = Object.assign({}, cfg.builtinProviders || {});
-        const p = cfg.builtinProviders[providerID];
-        if (!p) throw new Error('内置提供方不存在：' + providerID);
-        cfg.builtinProviders[providerID] = Object.assign({}, p, {keyRef: ''});
-        window.__mockToolConfigV2 = Object.assign({}, base, {config: cfg, migrated: true});
     },
     async ToolsConfigValidateV2(configJSON: string) {
         // dev 只看 JSON 合法性：真正的归一化/校验在 Go 侧。

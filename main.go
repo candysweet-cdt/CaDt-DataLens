@@ -15,6 +15,7 @@ import (
 	"datalens/internal/crashrecovery"
 	"datalens/internal/installercli"
 	"datalens/internal/launchargs"
+	"datalens/internal/mcpbridge"
 	"datalens/internal/mcpserver"
 	"datalens/internal/patch"
 	"datalens/internal/patchcli"
@@ -60,7 +61,7 @@ func cdpDebugArgs() []string {
 // cliUsageText 顶层 --help 输出（不含末尾换行）：GUI 段 + headless 子命令段拼接。
 // main() 打印与 cli_help_guard_test.go 对账共用这一份，防两处漂移。
 func cliUsageText() string {
-	return launchargs.TopLevelUsage + "\n\n" + convertcli.Usage + "\n\n" + patchcli.Usage + "\n\n" + agentcli.Usage
+	return launchargs.TopLevelUsage + "\n\n" + convertcli.Usage + "\n\n" + patchcli.Usage + "\n\n" + agentcli.Usage + "\n\n" + mcpbridge.Usage
 }
 
 func main() {
@@ -105,6 +106,22 @@ func main() {
 			},
 		}
 		os.Exit(patchcli.Run(patchOpts))
+	}
+
+	// HTTP 工具桥：同 exe 的 headless 子命令（stdio MCP），不建窗口、不读应用数据目录。
+	if bridgeCfg, isBridge, bridgeErr := mcpbridge.ParseArgs(os.Args[1:]); isBridge {
+		if bridgeErr != nil {
+			// --help 也走这里：打印 usage 后正常退出。
+			if bridgeCfg == "" && len(os.Args) > 1 && (os.Args[len(os.Args)-1] == "--help" || os.Args[len(os.Args)-1] == "-h") {
+				winutil.AttachParentConsole()
+				fmt.Fprintln(os.Stdout, mcpbridge.Usage)
+				os.Exit(0)
+			}
+			winutil.AttachParentConsole()
+			fmt.Fprintln(os.Stderr, bridgeErr)
+			os.Exit(2)
+		}
+		os.Exit(mcpbridge.RunCLI(bridgeCfg, appVersion))
 	}
 
 	ensureAppDataDir()

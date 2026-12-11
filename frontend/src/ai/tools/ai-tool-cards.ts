@@ -211,6 +211,8 @@ export type AIToolCardsDeps = {
     openPlan: (session: unknown) => void;
     openTargets: (targets: ReadonlyArray<{path: string; line?: number; column?: number}>) => void;
     openWidgetFullscreen: (node: HTMLElement) => void;
+    /** ```model 围栏卡片的「预览」：内容区标签页开只读 3D 视图（可旋转缩放）。可缺省。 */
+    openModelPreview?: ((code: string, label: string) => unknown) | null;
     persistSessions: () => void;
     /** 读文件正文（不存在的文件返回 exists:false），流式 diff 预览的基线来源。 */
     readOptionalText: (path: string) => Promise<{exists?: boolean; text?: string}>;
@@ -257,6 +259,8 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
     const openExternal = ctx.openExternal;
     // 可视化卡片「全屏」：复用 AI 面板图片灯箱放大 SVG（经 ai-panel 注入）
     const openWidgetFullscreen = typeof ctx.openWidgetFullscreen === 'function' ? ctx.openWidgetFullscreen : null;
+    // ```model 卡片的「预览」：内容区标签页开只读 3D 视图（main.js 的 openModelPreviewTab）
+    const openModelPreview = typeof ctx.openModelPreview === 'function' ? ctx.openModelPreview : null;
     // 打开文件并跳行（main.js 的 openTargets，经 ai-panel 透传）：read_file 卡路径超链接用
     const openTargets = typeof ctx.openTargets === 'function' ? ctx.openTargets : null;
     // submit_plan 工具卡「查看计划」：已批准开 .cadt/plan/ 的真文件，未批准开虚拟只读预览
@@ -1014,6 +1018,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             saveAs: saveWidgetAs,
             resolveImages: resolveAIImages,
             openFullscreen: openWidgetFullscreen,
+            openModelPreview,
         });
     }
 
@@ -1421,6 +1426,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                         saveAs: saveWidgetAs,
                         resolveImages: resolveAIImages,
                         openFullscreen: openWidgetFullscreen,
+                        openModelPreview,
                     });
                 } else if (streaming) {
                     md.innerHTML = '<div class="ai-typing"><span></span><span></span><span></span></div>';

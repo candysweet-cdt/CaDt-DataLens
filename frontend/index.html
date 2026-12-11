@@ -350,7 +350,6 @@
                 <button type="button" class="snav-item" data-pane="persona"><span class="snav-ic" data-icon="star"></span><span>个性化</span></button>
                 <button type="button" class="snav-item" data-pane="context"><span class="snav-ic" data-icon="paste"></span><span>上下文注入</span></button>
                 <button type="button" class="snav-item" data-pane="preferences"><span class="snav-ic" data-icon="list"></span><span>用户偏好</span></button>
-                <button type="button" class="snav-item" data-pane="gen-models"><span class="snav-ic" data-icon="image"></span><span>生图与视频</span></button>
                 <button type="button" class="snav-item" data-pane="orchestration"><span class="snav-ic" data-icon="branch"></span><span>编排</span></button>
                 <div class="snav-section">安全与权限</div>
                 <button type="button" class="snav-item" data-pane="permissions"><span class="snav-ic" data-icon="shield"></span><span>权限</span></button>
@@ -850,36 +849,6 @@
                                 <div class="set-control">
                                     <button type="button" id="ai-model-export" class="dlg-btn">导出账号模型…</button>
                                     <button type="button" id="ai-model-import" class="dlg-btn">导入账号模型…</button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="settings-pane hidden" data-pane="gen-models">
-                        <div class="set-group-title">生图与视频模型</div>
-                        <div class="set-card">
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">生成条目</div><div class="set-desc">AI 的 generate_image / generate_video 工具调用这些条目出图或生成视频；提示词发送到对应服务商并可能产生费用，密钥只保存在本机。条目按生图 / 视频分组，组内顺序就是 AI 未指定模型时的取用优先级。</div></div>
-                                <div class="set-control">
-                                    <select id="ai-gen-preset" data-app-select data-pop-widen class="opt-select"></select>
-                                    <button type="button" id="ai-gen-preset-add" class="dlg-btn">添加预设</button>
-                                    <button type="button" id="ai-gen-create" class="dlg-btn primary">新建条目</button>
-                                </div>
-                            </div>
-                        </div>
-                        <div id="ai-gen-list"></div>
-                        <div class="set-card">
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">导出配置</div><div class="set-desc">只导出生成条目（不含模型账号、偏好等其它配置）；开关打开则连 API Key 明文一起导出，文件请妥善保管，默认不含密钥。</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch" aria-label="含密钥导出" data-tip="含密钥导出：文件里有 API Key 明文，请妥善保管"><input type="checkbox" id="ai-gen-export-keys"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                    <button type="button" id="ai-gen-export" class="dlg-btn">导出配置</button>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">导入配置</div><div class="set-desc">默认按 id 合并（同 id 覆盖、其余保留）；开关打开则替换当前全部条目，不可撤销。</div></div>
-                                <div class="set-control">
-                                    <label class="set-switch" aria-label="替换全部导入" data-tip="替换全部：清除当前条目，只保留文件里的条目（不可撤销）"><input type="checkbox" id="ai-gen-import-replace"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                    <button type="button" id="ai-gen-import" class="dlg-btn">导入配置</button>
                                 </div>
                             </div>
                         </div>
@@ -3275,13 +3244,13 @@
     <div class="set-group-title">能力来源</div>
     <div class="set-card">
         <div class="set-row">
-            <div class="set-main"><div class="set-title">外部能力来源</div><div class="set-desc">每个能力选「内置 / 工具来源 / 关闭」。搜索默认内置 Bing、抓取默认内置自写抓取，OCR / 语音合成 / 语音识别默认关闭；内置 DeepSeek 需要先在下方添加账号并填写 Key。选「工具来源」需要先在下方配置 MCP 服务器并勾选工具；工具来源只在写权限档（非计划模式）向 AI 开放。走 DeepSeek 或工具来源时，本次请求的文件 / 文本会发往外部服务并可能产生费用。把「网页抓取」设为关闭，AI 也读不了公网图片（read_image 的 URL 通道）。</div></div>
+            <div class="set-main"><div class="set-title">能力后端</div><div class="set-desc">每个能力是一份有序后端列表：可放内置实现或任意工具来源的已勾选工具；模型可用 model 参数点名某个后端，不传则用第一个可用后端。autoFallback 打开后失败会沿列表往后切（默认关，可能重复计费；单后端时置灰）。搜索 / 抓取 / OCR / 语音识别 / 翻译全档可用；语音合成、生图、视频只在写权限档且非计划模式可用。后端绑定 MCP 工具时按 MCP 审批链放行；请求的文件 / 文本会发往对应服务并可能产生费用。把「网页抓取」设为关闭，AI 也读不了公网图片（read_image 的 URL 通道）。</div></div>
         </div>
     </div>
     <div id="extcap-list"></div>
 
-    <div class="set-group-title">内置 DeepSeek 账号</div>
-    <div class="set-card" id="extcap-provider"></div>
+    <div class="set-group-title">HTTP 工具桥</div>
+    <div id="extcap-bridges"></div>
 
     <div class="set-group-title">MCP 服务器</div>
     <div class="set-card">
