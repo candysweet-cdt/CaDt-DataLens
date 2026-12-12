@@ -12,15 +12,18 @@
 import {AI_WRITE_SCOPES} from '../core/ai-constants.ts';
 import {formatBytes} from '../../core/humanize.ts';
 
+// 能力清单：label 是界面标题（标准名词），desc 是标题下的一句功能说明（不写权限/时机，
+// 那类信息由未启用 tile 的锁形标记 tooltip 承担，见 settings-pane-external-tools）。
+// label 仅被「外部工具」页面渲染消费（工具描述由 tools-factory 另行生成），改名不涉配置迁移。
 export const EXTERNAL_CAPABILITIES = [
-    {key: 'search', label: '网页搜索'},
-    {key: 'fetch', label: '网页抓取'},
-    {key: 'ocr', label: 'OCR / 文件解析'},
-    {key: 'asr', label: '语音识别'},
-    {key: 'translate', label: '文本翻译'},
-    {key: 'tts', label: '语音合成'},
-    {key: 'image', label: '图片生成'},
-    {key: 'video', label: '视频生成'},
+    {key: 'search', label: '网页搜索', desc: '搜索公网网页并返回结构化结果'},
+    {key: 'fetch', label: '网页抓取', desc: '抓取单个网页的正文内容'},
+    {key: 'ocr', label: 'OCR', desc: '识别图片与文档中的文字'},
+    {key: 'asr', label: '语音识别', desc: '把录音转成文字'},
+    {key: 'translate', label: '文本翻译', desc: '按语言互译，保留结构'},
+    {key: 'tts', label: '语音合成', desc: '把文字读成语音'},
+    {key: 'image', label: '图像生成', desc: '按描述生成与编辑图片'},
+    {key: 'video', label: '视频生成', desc: '文本或首帧生成短视频'},
 ];
 
 // 写档 + 非计划的能力：tts 落工作区产物，image/video 产生外部写效应。

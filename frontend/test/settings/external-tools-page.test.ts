@@ -102,11 +102,11 @@ test('外部工具页现代化：页头保存反馈 + 能力有效性徽标 + �
     assert.ok(/setSaveState\('已保存/.test(paneSrc), 'save 成功后必须更新「已保存」状态');
     assert.ok(/headEl\.parentNode\.removeChild\(headEl\)/.test(paneSrc),
         'unmount 必须移除 mount 时新建的页头，避免残留到下次挂载');
-    // 能力矩阵（v3）：每槽 = 有序后端列表 + autoFallback；徽标显示当前模式
+    // 能力矩阵（v3）：每槽 = 有序服务列表 + autoFallback；徽标显示当前模式（1 个服务 / 自动切换 / 关闭）
     assert.ok(/function paintCapabilityCard\(/.test(paneSrc), '能力卡应由 paintCapabilityCard 渲染');
-    assert.ok(/statusBadge\(slotModeText\(slot\)/.test(paneSrc), '能力卡必须渲染模式徽标（单选 / 自动回退 / 关闭）');
+    assert.ok(/statusBadge\(slotModeText\(slot\)/.test(paneSrc), '能力卡必须渲染模式徽标（自动切换 / N 个服务 / 关闭）');
     assert.ok(/createDragReorder\(/.test(paneSrc), '后端列表必须支持拖拽排序');
-    assert.ok(/配置第二个后端后才能自动回退/.test(paneSrc), '单后端时开关必须置灰并提示');
+    assert.ok(/配置第二个服务后才能自动切换/.test(paneSrc), '单服务时开关必须置灰并提示');
     // MCP 工具面板：每次重建 panel 节点，消除监听器累积
     const mcpSrc = read('src/ai/tools/ai-mcp-settings.ts');
     assert.ok(/if \(panel\) panel\.remove\(\);/.test(mcpSrc),
@@ -269,7 +269,10 @@ test('外部工具页结构重排：分段条与分区成对，未配置能力�
 
 // ---- 跨 harness 消息开关（2026-12-09）：真源在 Go 侧，页内必须走 BridgeSetEnabled ----
 test('跨 harness 开关：走 BridgeSetEnabled，且补丁携带 bridgeMailboxEnabled', () => {
-    assert.ok(paneSrc.includes("'跨 harness 消息（实验性）'"), '页面必须有跨 harness 消息开关行');
+    assert.ok(paneSrc.includes("'跨 harness 消息'"), '页面必须有跨 harness 消息开关行');
+    // 「实验性」是标题右侧的徽标，不写进标题文本（标题要可搜、可被设置树按名读取）。
+    assert.ok(/跨 harness 消息[\s\S]{0,400}?statusBadge\('实验性',\s*'warn'\)/.test(paneSrc),
+        '跨 harness 消息的「实验性」必须做成标题右侧的 warn 档徽标');
     assert.ok(paneSrc.includes('backend.BridgeSetEnabled('), '开关必须走 BridgeSetEnabled（落盘 + watcher 注册）');
     // v2：不再有整份 payload；bridgeMailboxEnabled 由 buildExternalToolsPatch 写进增量补丁，
     // 否则保存其它设置（空补丁之外的字段）时可能把它漏掉。

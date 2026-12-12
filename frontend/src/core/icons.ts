@@ -147,6 +147,8 @@ const rawIcons: Record<string, string> = {
     // 14px 下是「收起 / 展开」唯一可靠的区分线索（文件树用图标状态代替箭头）
     'open-folder': '<path d="M2.2 13.1V4.4c0-.6.5-1.1 1.1-1.1h2.9l1.5 1.7h4.9c.6 0 1.1.5 1.1 1.1v1.9"/>'
         + '<path d="M2.2 13.1l1.7-5.1h10.5l-1.7 5.1H2.2z" fill="currentColor" fill-opacity=".55"/>',
+    // 执行位置（AI 输入区下方作用域行）：显示器 + 底座，表「本机执行」；后续加远端 / SSH 时再补 remote 一枚
+    'local': '<rect x="2.4" y="3.2" width="11.2" height="7.4" rx="1.2"/><path d="M8 10.6v2.2"/><path d="M5.4 12.8h5.2"/>',
     'cut': '<circle cx="4.9" cy="4.9" r="1.9"/><circle cx="4.9" cy="11.1" r="1.9"/><path d="M6.5 6.2l7 6.5M6.5 9.8l7-6.5"/>',
     'copy': '<rect x="5.4" y="5.4" width="8" height="8" rx="1"/><path d="M10.2 2.6H3.6a1 1 0 0 0-1 1v6.6"/>',
     // 引用（AI 消息右键「引用所选到输入框」）：一对左双引号
@@ -218,6 +220,18 @@ const rawIcons: Record<string, string> = {
     'view-pdf': '<path d="M4 2.4h4.6l2.6 2.6v8.2a.7.7 0 0 1-.7.7H4a.7.7 0 0 1-.7-.7V3.1c0-.4.3-.7.7-.7z"/><path d="M8.6 2.4V5h2.6"/><path d="M8 8.2v4.2l1.1-.9 1.1.9V8.2z"/>',
     // 应用页面（活动栏 ab-app-pages 同款 2×2 方格，20 网格按 0.8 缩到 16 网格）
     'apps': '<rect x="2.6" y="2.9" width="4.3" height="4.3" rx="0.9"/><rect x="9.1" y="2.9" width="4.3" height="4.3" rx="0.9"/><rect x="2.6" y="9" width="4.3" height="4.3" rx="0.9"/><rect x="9.1" y="9" width="4.3" height="4.3" rx="0.9"/>',
+    // ---- 外部工具能力图标（原 settings-pane-external-tools 的局部内联表，收编到注册表）----
+    // 语音识别（ASR）：麦克风
+    'mic': '<rect x="6" y="2.4" width="4" height="6.4" rx="2"/><path d="M4 8.4a4 4 0 0 0 8 0M8 12.4v1.6"/>',
+    // 语音合成（TTS）：麦克风 + 侧向声波（与 mic 区分：读 vs 说）
+    'speak': '<rect x="4.6" y="2.4" width="3.2" height="5" rx="1.6"/><path d="M3.2 7.4v1.2a3 3 0 0 0 6 0V7.4"/><path d="M6.2 13.4v-1.6"/><path d="M10.4 4.6h3.2M11.4 7.4h2.2"/>',
+    // 翻译：A/文 双字母意象（左右两笔 + 中线）
+    'translate': '<path d="M2.6 5.4V3.2h9.8v2.2M7.5 3.4v9.4M5.6 12.8h3.8"/><path d="M11 8.6h2.6M12.3 7.3v2.6"/>',
+    // OCR：文档 + 文本行
+    'scan-text': '<path d="M5 2.4h4l3 3v8.2H5z"/><path d="M9 2.4v3h3"/><path d="M7 9h3.2M7 11h2.2"/>',
+    // 摄像机（视频生成 / 视频能力）：机身 + 镜头三角
+    // （原名 camera 与 98 行的拍照相机重复，2026-12-12 改名 video 消除 TS1117）
+    'video': '<rect x="2.4" y="4" width="8" height="8" rx="1.8"/><path d="M10.4 8l3.2-2v4z"/>',
 };
 
 // 注册表整体导出（冻结）：供图标表页/测试枚举展示，业务代码请用 iconSvg()。

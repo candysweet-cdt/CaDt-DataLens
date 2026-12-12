@@ -62,6 +62,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
 
     const els = {
         list: document.getElementById('extcap-list'),
+        stats: document.getElementById('extcap-stats'),
         bridges: document.getElementById('extcap-bridges'),
         desktop: document.getElementById('extcap-desktop'),
         samples: document.getElementById('ai-opt-mcp-samples'),
@@ -99,10 +100,10 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         if (!tabHost) return;
         tabHost.replaceChildren();
         tabsControl = createSegmentedControl([
-            {value: 'caps', label: '能力来源', dataset: {extcapTab: 'caps'}},
-            {value: 'bridges', label: 'HTTP 工具桥', dataset: {extcapTab: 'bridges'}},
-            {value: 'mcp', label: 'MCP 服务器', dataset: {extcapTab: 'mcp'}},
-            {value: 'desktop', label: '桌面控制', dataset: {extcapTab: 'desktop'}},
+            {value: 'caps', label: '能力与服务', dataset: {extcapTab: 'caps'}},
+            {value: 'bridges', label: '自有接口', dataset: {extcapTab: 'bridges'}},
+            {value: 'mcp', label: '扩展服务', dataset: {extcapTab: 'mcp'}},
+            {value: 'desktop', label: '桌面操作', dataset: {extcapTab: 'desktop'}},
         ], {
             value: activeSec,
             ariaLabel: '外部工具分区',
@@ -299,8 +300,8 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     function slotModeText(slot: any) {
         const count = Array.isArray(slot.backends) ? slot.backends.length : 0;
         if (!count) return '关闭';
-        if (slot.autoFallback && count >= 2) return '自动回退';
-        return '单选';
+        if (count >= 2) return slot.autoFallback ? '自动切换' : count + ' 个服务';
+        return '1 个服务';
     }
 
     let dragHandles: any[] = [];
@@ -362,16 +363,18 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             },
         });
         // 后端名是模型 model 参数的唯一点名依据，放在行内常显；别名/附加字段在高级区编辑。
+        // 自动生成的 backend-N 显示成「服务 N」，机器名只在高级区可见可改。
         const nameChip = document.createElement('span');
         nameChip.className = 'extcap-backend-name';
-        nameChip.textContent = backend.name || '';
-        nameChip.dataset.tip = '后端名：模型可用 model 参数点名这个后端';
+        const rawName = String(backend.name || '');
+        nameChip.textContent = /^backend-\d+$/.test(rawName) ? '服务 ' + rawName.slice('backend'.length + 1) : rawName;
+        nameChip.dataset.tip = '服务名：模型可用 model 参数点名这个服务';
         const advanced = document.createElement('div');
         advanced.className = 'extcap-backend-advanced';
         advanced.hidden = true;
         const advancedBtn = iconButton({
             icon: 'gear',
-            tip: '高级：后端名 / 入参重命名 / 附加字段',
+            tip: '高级：服务名 / 入参重命名 / 附加字段',
             onClick: () => {
                 advanced.hidden = !advanced.hidden;
                 advancedBtn.classList.toggle('active', !advanced.hidden);
@@ -422,14 +425,103 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     }
 
     function tierText(cap: any) {
-        return EXTERNAL_WRITE_CAPABILITIES.includes(cap.key) ? '写权限档 · 非计划模式' : '全档（含只读与计划模式）';
+        return EXTERNAL_WRITE_CAPABILITIES.includes(cap.key) ? '需要写权限，计划模式下不可用' : '只读与计划模式都可用';
+    }
+
+    // ---- v3.1 视觉：能力图标 / 分区标题 / 概览条（设计稿 .cadt/tmp/extcap-redesign-v1.html）----
+
+    // 能力图标走注册表（core/icons.ts）：本文件不再保留内联 SVG 表（icon-guard 硬规范）。
+    // key 同 EXTERNAL_CAPABILITIES；fetch 与 download 同造型（向下箭头 + 底线），直接复用。
+    const CAP_ICON_NAMES: Record<string, string> = {
+        search: 'search',
+        fetch: 'download',
+        ocr: 'scan-text',
+        asr: 'mic',
+        translate: 'translate',
+        tts: 'speak',
+        image: 'image',
+        video: 'video',
+    };
+
+    function capIconNode(capKey: string) {
+        const wrap = document.createElement('span');
+        wrap.className = 'extcap-cap-ico';
+        wrap.innerHTML = iconSvg(CAP_ICON_NAMES[capKey] || 'circle', 16);
+        return wrap;
+    }
+
+    function isWriteCap(capKey: string) {
+        return EXTERNAL_WRITE_CAPABILITIES.includes(capKey);
+    }
+
+    // 卡头摘要：列出提供服务者（内置实现名 / 来源 · 工具），搜索能力附带结果条数。
+    function capSummary(capKey: string, backends: any[]) {
+        const parts: string[] = [];
+        for (const b of backends.slice(0, 3)) {
+            parts.push(b && b.builtin ? String(b.builtin) : (b && b.source ? b.source + ' · ' + b.tool : ''));
+        }
+        if (backends.length > 3) parts.push('等 ' + backends.length + ' 个');
+        let text = parts.filter(Boolean).join('，');
+        if (capKey === 'search') text += (text ? ' · ' : '') + '每次 ' + (config.searchCount || 10) + ' 条结果';
+        return text;
+    }
+
+    // 分区标题行（进 #extcap-list 网格，需通栏）。
+    function sectionHead(title: string, hint: string, tipText?: string) {
+        const head = document.createElement('div');
+        head.className = 'extcap-sec-head extcap-span';
+        const label = document.createElement('div');
+        label.className = 'extcap-sec-title';
+        label.textContent = title;
+        if (tipText) label.appendChild(infoTip(title, tipText));
+        const hintEl = document.createElement('span');
+        hintEl.className = 'extcap-sec-hint';
+        hintEl.textContent = hint;
+        head.append(label, hintEl);
+        return head;
+    }
+
+    function visiblePresets() {
+        return presets.filter((p: any) => !p || p.hidden !== true);
+    }
+
+    // 概览条：状态一眼可见（设计稿四格）。enabled=false 的来源不计入「服务来源」。
+    function paintStats() {
+        if (!els.stats) return;
+        els.stats.textContent = '';
+        let on = 0;
+        let backendCount = 0;
+        for (const cap of EXTERNAL_CAPABILITIES) {
+            const n = backendsOf(cap.key).length;
+            if (n) on++;
+            backendCount += n;
+        }
+        const sources = Object.values(config.sources || {}).filter((s: any) => s && s.enabled !== false).length;
+        const cells: Array<[string, string]> = [
+            [on + ' / ' + EXTERNAL_CAPABILITIES.length, '已启用能力'],
+            [String(backendCount), '可用服务'],
+            [String(sources), '服务来源'],
+            [String(visiblePresets().length), '可用模板'],
+        ];
+        for (const [num, label] of cells) {
+            const cell = document.createElement('div');
+            cell.className = 'extcap-stat';
+            const n = document.createElement('div');
+            n.className = 'extcap-stat-n';
+            n.textContent = num;
+            const k = document.createElement('div');
+            k.className = 'extcap-stat-k';
+            k.textContent = label;
+            cell.append(n, k);
+            els.stats.appendChild(cell);
+        }
     }
 
     // 给槽追加一个后端：取第一个可选来源，名字自动避让已有后端名。
     function addBackend(capKey: string) {
         const options = backendOptions(capKey);
         if (!options.length) {
-            flash('先添加工具来源并勾选工具，或使用下方「添加预设」', true);
+            flash('先在「扩展服务」添加来源并勾选工具，或用下方「一键接入常用平台」', true);
             return;
         }
         void updateSlot(capKey, (next: any) => {
@@ -447,17 +539,22 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         card.className = 'set-card ap-cap-card';
         const head = document.createElement('div');
         head.className = 'extcap-cap-head';
+        head.appendChild(capIconNode(cap.key));
         const main = document.createElement('div');
         main.className = 'set-main';
         const title = document.createElement('div');
         title.className = 'set-title';
         title.textContent = cap.label;
         title.appendChild(statusBadge(slotModeText(slot), slot.autoFallback && backends.length >= 2 ? 'success' : 'neutral'));
-        // 档位说明并进 tooltip：原先每张卡副标题都重复同一句「全档（含只读与计划模式）」。
+        // 档位说明并进 tooltip：正文不再重复「可用档位」一句。
         title.appendChild(infoTip(cap.label, '可用档位：' + tierText(cap)));
         main.appendChild(title);
+        const meta = document.createElement('div');
+        meta.className = 'extcap-cap-meta';
+        meta.textContent = capSummary(cap.key, backends) || cap.desc || '';
+        main.appendChild(meta);
         head.appendChild(main);
-        // 自动回退开关常驻卡头右侧；说明走 tooltip，不再铺一行正文挤在卡中间。
+        // 自动切换开关常驻卡头右侧；说明走 tooltip，不铺正文。
         const fallbackSwitch = createSwitch({
             checked: slot.autoFallback === true,
             disabled: backends.length < 2,
@@ -468,11 +565,11 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         const fallbackWrap = document.createElement('div');
         fallbackWrap.className = 'extcap-cap-fallback';
         fallbackWrap.dataset.tip = backends.length < 2
-            ? '配置第二个后端后才能自动回退'
-            : (slot.autoFallback ? '失败会沿列表切到下一个后端（可能重复计费）' : '失败直接报错，不切换');
+            ? '配置第二个服务后才能自动切换'
+            : (slot.autoFallback ? '失败会沿列表切到下一个服务（可能重复计费）' : '失败直接报错，不切换');
         const fallbackLabel = document.createElement('span');
         fallbackLabel.className = 'extcap-cap-fallback-label';
-        fallbackLabel.textContent = '自动回退';
+        fallbackLabel.textContent = '自动切换';
         fallbackWrap.append(fallbackLabel, fallbackSwitch.element);
         head.appendChild(fallbackWrap);
         card.appendChild(head);
@@ -482,14 +579,14 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         backends.forEach((backend: any, index: number) => backendRow(cap.key, backend, index, listEl));
         const addRow = document.createElement('div');
         addRow.className = 'extcap-cap-foot';
-        const addBtn = button('添加后端', 'dlg-btn', () => addBackend(cap.key));
+        const addBtn = button('＋ 添加服务', 'dlg-btn extcap-add', () => addBackend(cap.key));
         addRow.appendChild(addBtn);
         // 搜索条数：槽内选项靠右放，带标签（裸数字步进看不出在调什么）。
         if (cap.key === 'search') {
             const countWrap = document.createElement('span');
             countWrap.className = 'extcap-count';
             const countLabel = document.createElement('span');
-            countLabel.textContent = '结果条数';
+            countLabel.textContent = '每次结果';
             const countInput = createNumber({value: config.searchCount || 10, min: 1, max: 50});
             countInput.control.addEventListener('change', () => {
                 const value = Math.max(1, Math.min(50, Math.round(Number(countInput.control.value) || 10)));
@@ -528,51 +625,58 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         }
     }
 
-    // 未配置的能力：原先每项一张空卡（同一句空态提示重复六遍），
-    // 现在收进一张卡的单行条目里，只留名称 + 档位 + 添加。
+    // 未启用：tile 网格（标题 = 标准名词，副标题 = 一句功能说明；写档能力挂锁形标记，
+    // 权限说明进 tooltip，不占正文——原先是 6 行重复的档位文案）。
     function paintOffCard(caps: any[]) {
         if (!els.list) return;
-        const card = document.createElement('div');
-        card.className = 'set-card ap-cap-card extcap-span';
-        const head = document.createElement('div');
-        head.className = 'extcap-off-head';
-        const title = document.createElement('div');
-        title.className = 'set-title';
-        title.textContent = '未配置的能力';
-        title.appendChild(statusBadge(caps.length + ' 项关闭', 'neutral'));
-        head.appendChild(title);
-        const desc = document.createElement('div');
-        desc.className = 'set-desc';
-        desc.textContent = '没有后端的能力不下发给 AI。';
-        card.append(head, desc);
-        const list = document.createElement('div');
-        list.className = 'extcap-off-list';
+        els.list.appendChild(sectionHead('未启用', '未配置的能力不会提供给 AI'));
+        const grid = document.createElement('div');
+        grid.className = 'extcap-off-grid extcap-span';
         for (const cap of caps) {
-            const row = document.createElement('div');
-            row.className = 'extcap-off-row';
-            const name = document.createElement('span');
-            name.className = 'extcap-off-name';
-            name.textContent = cap.label;
-            const tier = document.createElement('span');
-            tier.className = 'extcap-off-tier';
-            tier.textContent = tierText(cap);
-            row.append(name, tier, button('添加', 'dlg-btn', () => addBackend(cap.key)));
-            list.appendChild(row);
+            const tile = document.createElement('div');
+            tile.className = 'extcap-tile';
+            const main = document.createElement('div');
+            main.className = 'extcap-tile-main';
+            const title = document.createElement('div');
+            title.className = 'extcap-tile-title';
+            title.textContent = cap.label;
+            if (isWriteCap(cap.key)) {
+                const lock = document.createElement('span');
+                lock.className = 'extcap-lock';
+                lock.dataset.tip = '需要写权限，计划模式下不可用';
+                lock.setAttribute('aria-label', cap.label + '需要写权限');
+                lock.innerHTML = iconSvg('lock', 12);
+                title.appendChild(lock);
+            }
+            const desc = document.createElement('div');
+            desc.className = 'extcap-tile-desc';
+            desc.textContent = cap.desc || '';
+            main.append(title, desc);
+            const add = iconButton({icon: 'plus', tip: '添加服务', onClick: () => addBackend(cap.key)});
+            tile.append(capIconNode(cap.key), main, add);
+            grid.appendChild(tile);
         }
-        card.appendChild(list);
-        els.list.appendChild(card);
+        els.list.appendChild(grid);
     }
 
     function paintCapabilities() {
         if (!els.list) return;
         disposeDragHandles();
         els.list.textContent = '';
+        paintStats();
+        const on: any[] = [];
         const off: any[] = [];
         for (const cap of EXTERNAL_CAPABILITIES) {
             const slot = config.capabilities && config.capabilities[cap.key] || {autoFallback: false, backends: []};
             const backends = Array.isArray(slot.backends) ? slot.backends : [];
-            if (backends.length) paintCapabilityCard(cap, slot, backends);
-            else off.push(cap);
+            (backends.length ? on : off).push({cap, slot, backends});
+        }
+        if (on.length) {
+            els.list.appendChild(sectionHead('已启用', '失败时按顺序换下一个',
+                '每个能力是一份有序服务列表：可放内置实现或任意来源已勾选的工具；模型可用 model 参数点名某个服务，'
+                + '不传则用第一个可用。失败沿列表往后切（可能重复计费）。语音合成、图像、视频只在写权限档且非计划模式可用；'
+                + '绑定外部来源时，请求的文件 / 文本会发往对应服务并可能产生费用。'));
+            for (const item of on) paintCapabilityCard(item.cap, item.slot, item.backends);
         }
         if (off.length) paintOffCard(off);
         paintPresetsCard();
@@ -676,28 +780,42 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         }
     }
 
+    // 预设一键接入：accent 强调条（页面唯一强调块）。hidden 的预设不进下拉（Go 侧已过滤，
+    // 这里再兜一层）；多分组时下拉按 group 排序并在标签里带上组名。
     function paintPresetsCard() {
         if (!els.list) return;
         const card = document.createElement('div');
         card.className = 'set-card ap-cap-card extcap-preset-card extcap-span';
+        const ico = document.createElement('span');
+        ico.className = 'extcap-preset-ico';
+        ico.innerHTML = iconSvg('zap', 16);
+        card.appendChild(ico);
         const main = document.createElement('div');
         main.className = 'set-main';
         const title = document.createElement('div');
         title.className = 'set-title';
-        title.textContent = '一键添加预设';
+        title.textContent = '一键接入常用平台';
         const desc = document.createElement('div');
         desc.className = 'set-desc';
-        desc.textContent = '写入桥配置、建一条本地工具来源并绑定对应能力；只需填写 API Key（也可稍后在 MCP 服务器列表里补）。';
+        desc.textContent = '写入连接信息并绑定对应能力，只需密钥；也可稍后补。';
         main.append(title, desc);
         const control = document.createElement('div');
         control.className = 'extcap-preset-controls';
+        const list = visiblePresets().slice();
+        const groups = new Set(list.map((p: any) => String(p.group || '')).filter(Boolean));
+        list.sort((a: any, b: any) => String(a.group || '').localeCompare(String(b.group || ''))
+            || String(a.name || a.id).localeCompare(String(b.name || b.id), 'zh-Hans-CN'));
+        const options = (list.length ? list : [{id: '', name: '（没有可用预设）'}]).map((preset: any) => ({
+            value: preset.id,
+            label: groups.size > 1 && preset.group ? preset.group + ' · ' + (preset.name || preset.id) : (preset.name || preset.id),
+        }));
         const select = createSelect({
             className: 'extcap-preset-select',
-            options: (presets.length ? presets : [{id: '', name: '（没有可用预设）'}]).map((preset: any) => ({value: preset.id, label: preset.name})),
+            options,
         });
-        const keyInput = createInput({placeholder: 'API Key（可留空）', type: 'password'});
+        const keyInput = createInput({placeholder: '密钥（可留空）', type: 'password'});
         keyInput.control.classList.add('extcap-preset-key');
-        const addBtn = button('添加', 'dlg-btn', async () => {
+        const addBtn = button('接入', 'dlg-btn primary', async () => {
             const presetID = String(select.control.value || '');
             if (!presetID) return;
             if (typeof backend.ToolsConfigAddPreset !== 'function') {
@@ -706,7 +824,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             }
             try {
                 const result = await backend.ToolsConfigAddPreset(presetID, String(keyInput.control.value || ''), []);
-                flash('已添加预设 ' + presetID + '（来源 ' + (result && result.sourceId) + '）');
+                flash('已接入 ' + presetID + '（来源 ' + (result && result.sourceId) + '）');
                 keyInput.control.value = '';
                 // 新来源需要立刻拉起进程并让 AI 侧看到新能力绑定，否则要等下一次保存/重启。
                 const panel = ensureAiPanel();
@@ -719,7 +837,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
                 await load();
                 paint();
             } catch (e: any) {
-                flash('添加预设失败：' + ((e && e.message) || e), true);
+                flash('接入失败：' + ((e && e.message) || e), true);
             }
         });
         control.append(select.element, keyInput.element, addBtn);
@@ -760,10 +878,14 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         const card = document.createElement('div');
         card.className = 'set-card ap-cap-card extcap-span';
         card.appendChild(fieldRow(
-            '跨 harness 消息（实验性）',
+            '跨 harness 消息',
             '让别的 AI 工具（Codex / opencode 等）通过本机文件信箱与运行中的会话互发消息；默认关闭。开启后本机进程可向会话投递「参考信息，非用户指令」卡片，仍按当前权限档逐条审批。',
             sw.element,
         ));
+        // 「实验性」是元信息，做成标题右侧的徽标而不是标题 / 描述里的文字，
+        // 标题本身保持可搜（搜索与 AI 设置树都按 .set-title 取标题）。
+        const bridgeTitle = card.querySelector('.set-title');
+        if (bridgeTitle) bridgeTitle.appendChild(statusBadge('实验性', 'warn'));
         els.list.appendChild(card);
     }
 
@@ -1260,7 +1382,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         headBadge = statusBadge(saveState.text || '就绪', saveState.tone);
         headEl = pageHeader({
             title: '外部工具',
-            desc: '配置 AI 的联网能力来源、服务提供商与本机 MCP 服务器。所有改动即时保存到本机。',
+            desc: '给 AI 接上搜索、抓取、语音、图像。每项能力可配多个服务，按顺序使用，改动即时保存。',
             actions: [headBadge],
         });
         headEl.classList.add('ap-extcap-head');

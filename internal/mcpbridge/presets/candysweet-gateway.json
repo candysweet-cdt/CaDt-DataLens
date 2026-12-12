@@ -1,4 +1,6 @@
 {
+  "name": "自建网关",
+  "hidden": true,
   "baseUrl": "https://106.13.4.190/v1",
   "auth": {"type": "bearer", "env": "BRIDGE_API_KEY"},
   "tools": {

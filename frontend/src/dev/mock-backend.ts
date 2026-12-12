@@ -3812,6 +3812,16 @@ const mockBackend: any = {
             },
             migrated: false,
             keyStore: false,
+            // 预设列表：与 Go presetInfos() 同构（hidden 的不进下拉）。dev 下给一条真实 id，
+            // 让「一键接入常用平台」在浏览器 mock 里可走完整链路。
+            presets: [
+                {
+                    id: 'deepseek', name: 'DeepSeek', group: '常用平台',
+                    baseUrl: 'https://api.deepseek.com/v1/tools', authEnv: 'BRIDGE_API_KEY',
+                    tools: ['search', 'fetch', 'ocr', 'asr', 'tts'], slots: ['search', 'fetch', 'ocr', 'asr', 'tts'],
+                },
+            ],
+            bridges: {},
         };
     },
     async ToolsConfigAddPreset(presetID: string, apiKey: string, slots: string[]) {

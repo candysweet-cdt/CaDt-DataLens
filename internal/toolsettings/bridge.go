@@ -322,13 +322,17 @@ func (s *Service) bridgeInfos(cfg toolconfig.Config) map[string]map[string]inter
 	return out
 }
 
-// presetInfos 预设列表（前端一键添加下拉）。
+// presetInfos 预设列表（前端一键添加下拉）。hidden 的预设（自建/内部网关）不进下拉，
+// 但文件保留：手动填地址或 AI 管理动作仍可用 PresetByID 拿到。
 func presetInfos() []map[string]interface{} {
 	presets := mcpbridge.Presets()
 	out := make([]map[string]interface{}, 0, len(presets))
 	for _, preset := range presets {
+		if preset.Hidden {
+			continue
+		}
 		out = append(out, map[string]interface{}{
-			"id": preset.ID, "name": preset.DisplayName(), "baseUrl": preset.BaseURL,
+			"id": preset.ID, "name": preset.DisplayName(), "group": preset.Group, "baseUrl": preset.BaseURL,
 			"authEnv": preset.AuthEnv, "tools": preset.Tools, "slots": preset.Slots,
 		})
 	}

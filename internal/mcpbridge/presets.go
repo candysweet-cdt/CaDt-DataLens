@@ -23,6 +23,8 @@ type Preset struct {
 	AuthEnv     string   `json:"authEnv"`
 	Tools       []string `json:"tools"`
 	Slots       []string `json:"slots"`
+	Group       string   `json:"group,omitempty"` // 下拉分组（空 = 「其他」）
+	Hidden      bool     `json:"hidden,omitempty"` // true = 不进前端下拉（自建/内部网关）
 }
 
 // Presets 返回全部预设（按 id 排序）。
@@ -51,7 +53,7 @@ func Presets() []Preset {
 		}
 		sort.Strings(slots)
 		preset := Preset{ID: id, Name: id, Description: "", BaseURL: cfg.BaseURL,
-			Tools: cfg.ToolNames(), Slots: slots}
+			Tools: cfg.ToolNames(), Slots: slots, Group: cfg.Group, Hidden: cfg.Hidden}
 		if cfg.Auth != nil {
 			preset.AuthEnv = cfg.Auth.Env
 		}

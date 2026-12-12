@@ -24,6 +24,13 @@ type Config struct {
 	BaseURL string          `json:"baseUrl"`
 	Auth    *Auth           `json:"auth,omitempty"`
 	Tools   map[string]Tool `json:"tools"`
+
+	// 预设元数据：只随内置预设文件（presets/*.json）下发；AddPreset 把预设原样
+	// 写成 bridge-<id>.json，这些字段随之留在文件头，运行时忽略。Name/group 供
+	// 前端「一键接入」下拉显示与分组，hidden=true 的预设不进下拉（自建/内部网关）。
+	Name   string `json:"name,omitempty"`
+	Group  string `json:"group,omitempty"`
+	Hidden bool   `json:"hidden,omitempty"`
 }
 
 // Auth 鉴权：Key 从子进程环境变量读取（主程序用 dpapi 解密后注入 env）。
@@ -138,6 +145,12 @@ func (c Config) Validate() error {
 	base := strings.TrimSpace(c.BaseURL)
 	if base == "" {
 		return errors.New("bridge.json：缺少 baseUrl")
+	}
+	if len([]rune(c.Name)) > 64 {
+		return errors.New("bridge.json：name 过长（≤64 字符）")
+	}
+	if len([]rune(c.Group)) > 32 {
+		return errors.New("bridge.json：group 过长（≤32 字符）")
 	}
 	if !allowedBaseURL(base) {
 		return fmt.Errorf("bridge.json：baseUrl 只支持 https（本机回环可用 http）：%s", base)

@@ -1,4 +1,6 @@
 {
+  "name": "DeepSeek",
+  "group": "常用平台",
   "baseUrl": "https://api.deepseek.com/v1/tools",
   "auth": {"type": "bearer", "env": "BRIDGE_API_KEY"},
   "tools": {
