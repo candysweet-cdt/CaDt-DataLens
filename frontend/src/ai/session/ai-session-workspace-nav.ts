@@ -18,7 +18,7 @@
 // 本模块只决定「切到谁」。
 
 import {aiTextOf} from '../core/ai-constants.ts';
-import {isWorkspaceEligibleSession, workspaceKey as aiWorkspaceKey} from './ai-session-scope.ts';
+import {isWorkspaceEligibleSession, virginRetargetRootOf, workspaceKey as aiWorkspaceKey} from './ai-session-scope.ts';
 
 export type AISessionWorkspaceNavDeps = {
     el: any;
@@ -30,6 +30,10 @@ export type AISessionWorkspaceNavDeps = {
         current: () => any;
         /** 过滤器后的可见会话（工作区 / 收起状态已应用）。 */
         visible: () => any[];
+        /** 该会话是否有回合在跑 / 正在压缩（空会话改绑时的守卫）。 */
+        isBusy: (id: string) => boolean;
+        /** 「完全没动过的空会话」判定（与「切走即删」同一份，见 session/ai-session-virgin.ts）。 */
+        isVirgin: (session: any) => boolean;
     };
     /** 会话归属的工作区路径（无归属空串）。 */
     workspacePath: (session: any) => string;
@@ -47,6 +51,8 @@ export type AISessionWorkspaceNavDeps = {
         renderList: () => void;
         syncActiveUi: () => void;
         newNoWorkspace: () => void;
+        /** 落盘会话正文（改绑 workspace 属于会话 meta，不是配置）。 */
+        persist: () => void;
     };
 };
 
@@ -166,6 +172,30 @@ export function createAISessionWorkspaceNav(deps: AISessionWorkspaceNavDeps) {
         return true;
     }
 
+    /**
+     * 多工作区「打开 / 切换到新工作区」后把**空会话**改绑到该根，返回是否改绑。
+     *
+     * 会话的 workspace 在创建那一刻固化，而多工作区换根只经 applyViewRoot 换视图、不碰会话
+     * （adoptWorkspaceSession 在多工作区早退）。不改绑的话，「新建后没发消息就打开另一个工作区」
+     * 会让这张空对话仍绑老仓库——在它里面发第一条消息，工具根 / AGENTS.md / 记忆全落在老仓库上。
+     * 判据见 ai-session-scope.ts 的 virginRetargetRootOf（只认没动过的空会话，有内容的不迁）。
+     */
+    function adoptEmptySessionToRoot(root: any): boolean {
+        if (!deps.isMultiWorkspace()) return false;
+        const current = deps.sessions.current();
+        const next = virginRetargetRootOf(current, root, {
+            busy: !!current && deps.sessions.isBusy(current.id),
+            isVirgin: (session: any) => deps.sessions.isVirgin(session),
+        });
+        if (!next) return false;
+        current.workspace = next;
+        deps.actions.persist();
+        // 列表按工作区分组，归属变了要重排；范围芯片 / 标题跟着刷新
+        deps.actions.renderList();
+        deps.actions.syncActiveUi();
+        return true;
+    }
+
     /** 让**当前会话**在列表里可见（切模式后排序规则变了，当前会话可能被排出滚动区）。 */
     function revealActive(): boolean {
         const id = deps.sessions.activeId();
@@ -176,5 +206,5 @@ export function createAISessionWorkspaceNav(deps: AISessionWorkspaceNavDeps) {
         return true;
     }
 
-    return {locateMessage, setDraft, switchToWorkspace, ensureVisible, restoreActive, revealActive};
+    return {locateMessage, setDraft, switchToWorkspace, ensureVisible, restoreActive, revealActive, adoptEmptySessionToRoot};
 }

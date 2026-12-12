@@ -29,9 +29,11 @@ const navSrc = readFileSync(join(SRC, 'ai', 'session', 'ai-session-navigation.ts
 const sessionFactory = read('ai/compose/session-factory.ts');
 
 test('空会话切走即删：只处理正在看的那个会话，且不碰支线/运行中/压缩中', () => {
-    // B42：实现搬进 session/ai-session-virgin.ts，主文件只剩一行转发
+    // B42：实现搬进 session/ai-session-virgin.ts；主文件不再自留转发，调用点直接
+    // sessionVirgin.xxx（2026-12-12：为腾出多工作区空会话改绑的行数预算删掉三个薄转发）
     const virgin = read('ai/session/ai-session-virgin.ts');
-    assert.match(panel, /function discardVirginOnLeave\(session\) \{/);
+    assert.doesNotMatch(panel, /function discardVirginOnLeave\(session\)/);
+    assert.match(panel, /sessionVirgin\.discardIfVirgin\(/);
     // 身份守卫 + virgin 判定：不在内存表里的对象（磁盘重读已替换）一律不碰
     assert.match(virgin, /if \(!session \|\| !deps\.sessions\.list\(\)\.includes\(session\)\) return false;/);
     assert.match(virgin, /if \(!isVirgin\(session\)\) return false;/);
@@ -63,7 +65,7 @@ test('空会话切走即删：switchSession 与 newSession 都先存草稿再删
     // 建会话改用统一入口 makeSessionWithRoot()（多工作区下补视图根，见
     // ai-session-root-binding.test.ts）——形状变了，但「先存草稿 → 删空会话 → 再建」
     // 的顺序必须保持。
-    const newBlock = panel.match(/saveComposerDraft\(current && current\.id\);[\s\S]{0,600}?discardVirginOnLeave\(current\);[\s\S]{0,200}?makeSessionWithRoot\(\)/);
+    const newBlock = panel.match(/saveComposerDraft\(current && current\.id\);[\s\S]{0,600}?sessionVirgin\.discardIfVirgin\(current\);[\s\S]{0,200}?makeSessionWithRoot\(\)/);
     assert.ok(newBlock, 'newSession 新建分支应先存草稿、删空会话，再建新会话（用 makeSessionWithRoot）');
 });
 
@@ -122,6 +124,6 @@ test('图片附件随草稿走：stash 复制附件，回填时恢复', () => {
 });
 
 test('复用当前空会话时也接回工作区草稿，但不覆盖正在写的输入', () => {
-    const reuse = panel.match(/const typing = [\s\S]*?if \(!typing && isVirginSession\(current\)\) loadComposerDraft\(current\.id, current\);/);
+    const reuse = panel.match(/const typing = [\s\S]*?if \(!typing && sessionVirgin\.isVirgin\(current\)\) loadComposerDraft\(current\.id, current\);/);
     assert.ok(reuse, '复用分支应先判断输入框是否已有内容，再把工作区草稿接回来');
 });

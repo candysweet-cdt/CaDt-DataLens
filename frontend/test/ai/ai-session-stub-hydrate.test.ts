@@ -57,8 +57,8 @@ test('S3：newSession 的「空会话复用」不把 _stub 当空会话', () => 
     const fn = sliceFunction(panel, 'function newSession()');
     assert.match(fn, /if \(current && !current\._stub && !current\.archivedAt && !isUnboundSession\(current\) &&/,
         '懒加载占位的 messages 空只是还没读：当成空会话复用 → 点新建会话等于什么都没做');
-    // 列表里的空会话候选同样不能是 stub（isVirginSession 已排除，这里钉住依赖关系）
-    assert.match(fn, /\.filter\(\(item\) => item !== current && isVirginSession\(item\)\)/);
+    // 列表里的空会话候选同样不能是 stub（sessionVirgin.isVirgin 已排除，这里钉住依赖关系）
+    assert.match(fn, /\.filter\(\(item\) => item !== current && sessionVirgin\.isVirgin\(item\)\)/);
     // B42：判定搬进 session/ai-session-virgin.ts
     const virgin = sliceFunction(readFileSync(join(SRC, 'ai/session/ai-session-virgin.ts'), 'utf8'), 'function isVirgin(');
     assert.match(virgin, /if \(session\._stub\) return false;/);

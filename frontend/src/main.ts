@@ -212,7 +212,7 @@ import {bookmarkOverview, formatBookmarkListText} from './editor/bookmarks/bookm
 import {createBookmarkActions} from './editor/bookmarks/bookmark-actions.ts';
 import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from './core/readonly.ts';
 import {listScratchDrafts, isScratchPath, scratchDir} from './core/scratch.ts';
-import {tabKindOf, isStowedBackgroundBrowserDoc} from './core/tab-kinds.ts';
+import {tabKindOf, shouldStowBrowserDocOnClose} from './core/tab-kinds.ts';
 import {APP_PAGES, appPageGroups, appPageOf, setPluginPageResolver} from './core/app-pages.ts';
 import {overlayStack} from './core/ui/overlay-stack.ts';
 import {createDialogDrag} from './core/ui/dialog-drag.ts';
@@ -1146,6 +1146,8 @@ const writingUI = createWritingUI({
     get els() { return els; },
     get elsDialogs() { return elsDialogs; },
     get elsSettings() { return elsSettings; },
+    // 插件中心「插件配置」段的授权卡片开局要按当前配置画一次（面板惰性初始化，见 ensureAiPanel）
+    get ensureAiPanel() { return ensureAiPanel; },
     get file() { return docSvc.file; },
     get flashTimer() { return flashTimer; },
     get getConfirmAction() { return getConfirmAction; },
@@ -2164,6 +2166,14 @@ function browserShouldAutoShow(sessionId: any): boolean {
     }
 }
 
+// 取 AI 面板并在未建时初始化：应用页面（插件中心 / 外部工具）开局要按配置重绘某些组，
+// 而面板是惰性初始化的，直接读 aiPanel 可能拿到 null（用户没开过面板就点开该页）。
+// initAIPanel 自带 if (aiPanel) return 幂等，重复调用不重建面板。
+function ensureAiPanel() {
+    if (!aiPanel) initAIPanel();
+    return aiPanel;
+}
+
 function initAIPanel() {
     if (aiPanel) return;
     const panelEl = els.aiPanel || document.getElementById('ai-panel');
@@ -2245,6 +2255,8 @@ function initAIPanel() {
         // 终端胶囊：有 doc 切过去 / 无 doc 的 mode=background 实例挂成标签页；关闭时兼容无 doc
         get showBrowserTab() { return showBrowserTab; },
         get closeBrowserTab() { return closeBrowserTabById; },
+        // 空会话作用域行点「分支」：打开标题栏的分支弹层，目录由调用方传（会话根）
+        get showBranchMenu() { return showBranchMenu; },
         get openConfirmDialog() { return openConfirmDialog; },
         get openFolderDialog() { return openFolderDialog; },
         get openFolderSmart() { return openFolderSmart; },
@@ -2701,15 +2713,9 @@ const settingsPaneExternalTools = createSettingsPaneExternalTools({
         return () => (aiPanel && typeof aiPanel.getMcpToolDefs === 'function' ? aiPanel.getMcpToolDefs() : []);
     },
     get getAiPanel() { return () => aiPanel; },
-    // 外部工具页要按 mcp.json 渲染 MCP 服务器组：AI 面板是惰性初始化的，直接读 aiPanel
-    // 可能拿到 null（用户没开过面板就点开该页）。与设置页 AI 子页一致地在此兜底初始化
-    // （initAIPanel 自带 if (aiPanel) return 幂等，不会重复建面板）。
-    get ensureAiPanel() {
-        return () => {
-            if (!aiPanel) initAIPanel();
-            return aiPanel;
-        };
-    },
+    // 外部工具页 / 插件中心要按配置渲染某些组：面板惰性初始化，直接读 aiPanel 可能拿到 null，
+    // 与设置页 AI 子页一致地在此兜底初始化（ensureAiPanel 幂等）。
+    get ensureAiPanel() { return ensureAiPanel; },
     get confirmAction() {
         return (message: any, action: any, okLabel: any, title: any, variant: any, options: any) => openConfirmDialog(message, action, okLabel, title, variant, options);
     },
@@ -3864,7 +3870,7 @@ function openBackgroundBrowserTab(url: any, profileKey: any) {
     return {id, name: target, browserUrl: target, browserOpenPromise: promise};
 }
 
-// 用户关闭「mode=background 实例点开成的标签页」= 退回后台：实例离屏保留 + 重新登记后台归属，
+// 用户关闭「AI 会话自建的浏览器标签页」= 退回后台：实例离屏保留 + 重新登记后台归属，
 // 会话 browserTabId 不动，AI 下一次 browser_* 继续在同一个实例上操作。
 // 同步返回 true = 已接管收尾（closeDocNow 不再 BrowserClose）；实例探活失败时按真关收尾。
 function stowAIBrowserTab(doc: any): boolean {
@@ -3922,7 +3928,7 @@ async function closeBrowserTabById(tabId: any) {
     const doc = docSvc.docs.find((d: any) => d.browser && d.id === id);
     if (doc) {
         // 关闭语义由 closeDocNow 内按 doc 归属判定（这里只回报结果，判据保持单一来源）
-        const stowed = isStowedBackgroundBrowserDoc(doc);
+        const stowed = shouldStowBrowserDocOnClose(doc);
         closeDocNow(doc, false);
         return {closed: true, stowed};
     }

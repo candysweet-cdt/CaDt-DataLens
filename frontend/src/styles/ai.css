@@ -1629,15 +1629,16 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 
 /* AI 回答里的 SVG / HTML 可视化卡片（widget.js：内容在 Shadow DOM 内，样式不外泄） */
 .ai-widget {
-    /* 定位上下文：浮条（.ai-widget-actions）挂在卡内、靠 padding-top 预留位浮到卡片上方；
-       卡片 overflow:hidden 会裁掉溢出卡外的部分，故不能用负偏移把条顶到卡外。 */
+    /* 定位上下文：浮条（.ai-widget-actions）绝对定位在卡片右上角，浮在内容之上。
+       卡片不为浮条预留任何行内空间——预留位会变成卡片顶部的一条空行（2026-12-12 作者要求）。 */
     position: relative;
     margin: 8px 0;
-    /* 描边 / 底色来自 .ai-card 基类；圆角回改前 7px */
+    /* 描边来自 .ai-card 基类（圆角回改前 7px）；底色刻意不继承：
+       可视化围栏不自带底色，图直接落在消息区上，否则图外会多出一圈「纸」的色块。 */
     border-radius: var(--r-sm);
+    background: transparent;
     overflow: hidden;
 }
-.ai-widget[data-widget-ready] { padding-top: var(--sp-7); }
 .ai-widget:not([data-widget-ready]) {
     padding: 8px 10px;
     border-style: dashed;
@@ -1697,13 +1698,14 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
         animation: none;
     }
 }
-/* 浮条（通用组件 .block-toolbar）：绝对定位浮在卡片上方预留的间距里、右上角对齐，
-   与表格浮条同款显隐口径——默认隐藏、悬停整卡或键盘聚焦时显形；触屏常驻半透明。
-   条本体（含胶囊底色/阴影）在 app.css 的 .block-toolbar 段，这里只管定位与显隐。 */
+/* 浮条（通用组件 .block-toolbar）：绝对定位浮在卡片右上角的内容之上（内缩 --sp-2），
+   不占文档流、也不压出一行空白；与表格浮条同款显隐口径——默认隐藏、悬停整卡或键盘聚焦时
+   显形；触屏常驻半透明。条本体（含胶囊底色/阴影）在 app.css 的 .block-toolbar 段，
+   这里只管定位与显隐。 */
 .ai-widget-actions {
     position: absolute;
-    top: 0;
-    right: 0;
+    top: var(--sp-2);
+    right: var(--sp-2);
     opacity: 0;
     pointer-events: none;
     transition: opacity var(--dur-1) var(--ease-out);
@@ -2993,6 +2995,42 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     font-size: var(--fs-11);
 }
 .ai-stats.hidden { display: none; }
+/* 空会话作用域行（本地 · 工作区 · 分支）：与统计行同一块位置，互斥显示。
+   左对齐、与统计行同字号同色——它是一条元信息，不是一组控件。 */
+.ai-scope {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 18px;
+    padding: 1px 6px 1px 2px;
+    color: var(--muted);
+    font-size: var(--fs-11);
+}
+.ai-scope.hidden { display: none; }
+.ai-scope-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--fs-11);
+}
+.ai-scope-item > svg { flex: none; display: block; }
+.ai-scope-exec { flex: none; }
+.ai-scope-workspace { max-width: 52%; }
+.ai-scope-branch { max-width: 40%; }
+.ai-scope-branch.hidden { display: none; }
+.ai-scope-btn {
+    flex: 0 1 auto;
+    padding: 1px 5px;
+    border: none;
+    border-radius: var(--r-md);
+    background: transparent;
+    cursor: pointer;
+}
+.ai-scope-btn:hover { background: var(--hover); color: var(--text); }
+.ai-scope-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-stat-btn,
 .ai-ctx-btn {
     flex: none;
@@ -3832,7 +3870,8 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
 }
 /* ===== 过程步骤：引用块样式（设置项 aiToolChainStyle = 'quote'） =====
    竖线由 .ai-chain 画，行本身去掉胶囊壳：一行一步，点击行展开的详情缩进挂在行下。
-   审批 / Env / 子代理 / 生成卡不带 .chain-row，保持卡片外观（交互与缩略图需要壳）。 */
+   思考块与工具行同款（思考也是过程里的一步）；待处理的审批 / Env 卡、子代理卡、生成卡
+   不带 .chain-row，保持卡片外观（交互与缩略图需要壳）。 */
 .ai-tool-chain-quote .ai-chain {
     gap: 1px;
     padding-left: 10px;
@@ -3855,6 +3894,39 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
 .ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row.error { background: none; }
 .ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row.error .ai-tool-verb,
 .ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row.error .ai-tool-state { color: var(--red); }
+/* 行内箭头不常驻：悬停整行才出现，并且用 order 挪到文字后面（跟着内容走，不占行首一格）。
+   用 visibility 而不是 display —— 保留 9px 占位，鼠标划过时行内文字不会左右跳。
+   思考行同一口径（它的 head 也是 flex：箭头 + 标签）。 */
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row .ai-tool-chev,
+.ai-tool-chain-quote .ai-chain .ai-think-chev { order: 9; visibility: hidden; }
+/* 状态字永在最右（order 排在箭头之后）：箭头紧贴文字，状态钉右缘 */
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row .ai-tool-state { order: 10; }
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row .ai-tool-head:hover .ai-tool-chev,
+.ai-tool-chain-quote .ai-chain .ai-think-head:hover .ai-think-chev { visibility: visible; }
+/* 收尾成功的行不再印状态字（完成 / 已应用 / 0.48 s 已执行）：一行一步，状态在这里只是噪声。
+   运行中 / 失败 / 中断照旧显示 —— 那不是噪声，是需要人看见的信号（卡片带 done / running /
+   error 等状态类，见 renderToolMessage 的 cardState）。 */
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row.done:not(.interrupted) .ai-tool-state,
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row.done:not(.interrupted) .ai-tool-stat.duration { display: none; }
+/* 思考行：与工具行同款——去掉描边 / 底色 / 圆角（.ai-card 基类给的壳），hover 才显底色，
+   展开的思考正文缩进挂在行下（作者 2026-12-12：思考也是一步，不该是竖线里的一张卡）。 */
+.ai-tool-chain-quote .ai-think {
+    border: 0;
+    border-radius: 0;
+    background: none;
+    overflow: visible;
+}
+.ai-tool-chain-quote .ai-chain .ai-think { margin: 0; }
+.ai-tool-chain-quote .ai-think-head { padding: 3px 6px; border-radius: var(--r-xs); }
+.ai-tool-chain-quote .ai-think-body {
+    margin: 2px 0 6px 14px;
+    border: 1px solid var(--ai-card-line);
+    border-radius: var(--r-sm);
+}
+/* 链内的助手项只是「思考的宿主」：不摆信息行、正文外壳不占位，避免每行多出空白 */
+.ai-tool-chain-quote .ai-chain .ai-msg.assistant { padding: 0; }
+.ai-tool-chain-quote .ai-chain .ai-msg.assistant > .ai-msg-meta { display: none; }
+.ai-tool-chain-quote .ai-chain .ai-msg.assistant > .ai-bubble > .ai-md:empty { display: none; }
 .ai-cmd-line { display: flex; gap: 6px; align-items: flex-start; }
 .ai-cmd-line.clamped { max-height: 46px; overflow: hidden; }
 .ai-cmd-line.clamped .ai-cmd-text { -webkit-mask-image: linear-gradient(to bottom, currentColor 55%, transparent); mask-image: linear-gradient(to bottom, currentColor 55%, transparent); }
@@ -4403,7 +4475,8 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
 .ai-plugin-tools-bulk-actions { flex: none; display: flex; gap: 6px; }
 .ai-plugin-tools-bulk-actions .dlg-btn { padding: 3px 10px; }
 .ai-plugin-tools-bulk-one { margin-right: 2px; }
-.settings-pane[data-pane="plugin-tools"] .ai-approved-list { max-height: 340px; }
+/* 「插件配置」段里的授权列表（2026-12-12 从设置 pane 并入插件中心）：单列放宽到 340px */
+.pl-sec[data-pl-sec="config"] .ai-approved-list { max-height: 340px; }
 /* 插件工具授权卡片：每个插件一张卡（头 + 工具行 + 只读档二级行）；未允许时整卡降透明度 */
 .ai-pt-group { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--panel2); }
 .ai-pt-group + .ai-pt-group { margin-top: 8px; }

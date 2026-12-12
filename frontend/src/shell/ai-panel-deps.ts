@@ -109,6 +109,8 @@ export interface AIPanelHost {
     selectedText: any;
     sessionPathKey: any;
     setBrowserViewport: any;
+    /** 标题栏分支弹层（shell/titlebar 的 showBranchMenu(anchor, dir)）：AI 空会话作用域行点「分支」用。 */
+    showBranchMenu: any;
     setDragCursor: any;
     settings: any;
     settingsUI: any;
@@ -435,8 +437,13 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
                 return null;
             }
         },
-        // 视图跟随根（多工作区）：面板新建会话 / 复用空会话时用它决定「这条新会话属于谁」。
-        // 单工作区下是窗口工作区，面板内部会自己用 currentWorkspacePath，不会读这个。
+        // 分支弹层（标题栏的 IDEA 式分支管理）：AI 面板空会话作用域行点「分支」时打开。
+        // dir 由面板按**会话根**给出（多工作区下 ≠ 窗口根），缺省才是窗口 git 根。
+        openBranchMenu: (anchor: any, dir: any) => {
+            if (!anchor || !dir) return;
+            host.showBranchMenu(anchor, dir);
+        },
+        // 视图跟随根（多工作区）：面板新建会话 / 复用空会话时用它决定「这条新会话属于谁」。        // 单工作区下是窗口工作区，面板内部会自己用 currentWorkspacePath，不会读这个。
         getViewRoot: () => host.viewRootMod.lastFocusedRoot || '',
         // getScopeRoot 是「没有会话上下文时」的兜底根（composer 超长粘贴落盘 / 可视化卡片
         // 另存为 / 子代理沙箱授权 / 隔离 worktree）。多工作区下 workspaceFolder 恒空，必须走
@@ -528,11 +535,16 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
                 }
                 host.workspaceHiddenCtl.revealOnOpen(path);
                 host.applyViewRoot(path);
-                // 面板会话跟着切到该工作区；没有会话时只提示，不擅自新建。
+                // 面板会话跟着切到该工作区；该工作区还没有会话时，先把**空对话**改绑过去
+                // （有内容的会话不迁，它的归属由用户自己选）；两者都做不到才只提示、不擅自新建。
                 let switched = false;
                 try {
-                    if (host.getPanel() && typeof host.getPanel().bridgeSwitchToWorkspaceSession === 'function') {
-                        switched = !!host.getPanel().bridgeSwitchToWorkspaceSession(path);
+                    const panel = host.getPanel();
+                    if (panel && typeof panel.bridgeSwitchToWorkspaceSession === 'function') {
+                        switched = !!panel.bridgeSwitchToWorkspaceSession(path);
+                    }
+                    if (!switched && panel && typeof panel.bridgeAdoptEmptySessionToRoot === 'function') {
+                        switched = !!panel.bridgeAdoptEmptySessionToRoot(path);
                     }
                 } catch (e) { /* 切会话失败不影响视图已切换 */ }
                 host.flash('已切换到：' + (host.baseNameOf(path) || path) + (switched ? '' : '（该工作区还没有会话）'));

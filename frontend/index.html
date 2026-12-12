@@ -353,7 +353,6 @@
                 <button type="button" class="snav-item" data-pane="orchestration"><span class="snav-ic" data-icon="branch"></span><span>编排</span></button>
                 <div class="snav-section">安全与权限</div>
                 <button type="button" class="snav-item" data-pane="permissions"><span class="snav-ic" data-icon="shield"></span><span>权限</span></button>
-                <button type="button" class="snav-item" data-pane="plugin-tools"><span class="snav-ic" data-icon="puzzle"></span><span>插件工具</span></button>
                 <div class="snav-section">集成与自动化</div>
                 <!-- 插件中心已迁为应用页面标签页：data-open-app-page 由 settings-ui 的点击委托接住
                      （开标签页 + 收起设置弹层）。刻意不带 data-pane——设置树 / 设置搜索只收录
@@ -1030,7 +1029,7 @@
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">随对话更新标题</div><div class="set-desc">实验性：根据全部用户消息生成标题，只在主要任务变化时更新（每 5 条有信息量的消息评估一次，短追问不计；手动改过名的会话不动）</div></div>
+                                <div class="set-main"><div class="set-title">随对话更新标题<span class="mi-badge warn">实验性</span></div><div class="set-desc">根据全部用户消息生成标题，只在主要任务变化时更新（每 5 条有信息量的消息评估一次，短追问不计；手动改过名的会话不动）</div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="ai-opt-auto-title-refresh"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
@@ -1749,34 +1748,6 @@
                                     <button type="button" id="ai-opt-local-clear" class="dlg-btn">清空学习数据</button>
                                     <button type="button" id="ai-opt-local-export" class="dlg-btn">导出分类器数据</button>
                                 </div>
-                            </div>
-                        </div>
-                    </div>
-                    <!-- 插件工具：从权限页拆出的独立页（三层授权：全局总闸 / 插件级 / 工具级） -->
-                    <div class="settings-pane hidden" data-pane="plugin-tools">
-                        <div class="set-group-title" id="setgrp-plugin-tools">授权与下发</div>
-                        <div class="set-card">
-                            <div class="set-row">
-                                <div class="set-main">
-                                    <div class="set-title">允许插件向 AI 提供工具<button type="button" class="info-tip" data-tip="插件代码拥有与本应用相同的权限（可读写本机文件、执行命令）。这里的开关只影响 AI 能否调用插件工具，不会限制插件本身的能力——请只安装可信来源的插件。" aria-label="插件工具说明"></button></div>
-                                    <div class="set-desc">关闭时所有插件工具都不下发；开启后仍需逐个插件、逐个工具授权</div>
-                                </div>
-                                <div class="set-control">
-                                    <label class="set-switch"><input type="checkbox" id="ai-opt-plugin-tools"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                </div>
-                            </div>
-                            <div class="set-row-top ai-plugin-tools-bulk">
-                                <div class="set-main">
-                                    <div class="set-desc" id="ai-plugin-tools-empty">（暂无插件注册 AI 工具）</div>
-                                    <div class="set-desc" id="ai-plugin-tools-summary"></div>
-                                </div>
-                                <div class="ai-plugin-tools-bulk-actions">
-                                    <button type="button" id="ai-plugin-tools-all-on" class="dlg-btn">全选启用</button>
-                                    <button type="button" id="ai-plugin-tools-all-off" class="dlg-btn">全部取消</button>
-                                </div>
-                            </div>
-                            <div class="set-row-top">
-                                <div id="ai-plugin-tools-list" class="ai-approved-list"></div>
                             </div>
                         </div>
                     </div>
@@ -2995,6 +2966,8 @@
                 </div>
             </div>
             <div class="ai-stats-wrap">
+                <!-- 空会话作用域行：本地 · 工作区 · 分支（只在统计行为空时显示，见 ai/chat/ai-scope-row.ts） -->
+                <div id="ai-scope" class="ai-scope hidden"></div>
                 <div id="ai-stats" class="ai-stats hidden">
                     <button type="button" id="ai-stats-session" class="ai-stat-btn" aria-label="会话统计">
                         <svg class="ai-stat-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 4.8V8l2.2 1.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -3218,23 +3191,45 @@
         </div>
     </div>
     <section class="pl-sec" data-pl-sec="installed">
-        <div class="plugin-list" id="plugin-list"></div>
+        <div class="plugin-list plugin-rows" id="plugin-list"></div>
     </section>
-    <!-- 「插件配置」段（2026-12-12）：目录位置、路径与信任提示从「已安装」段搬来——
-         它们属于「这台机器上插件怎么存」，不属于某一次浏览的那份插件清单。
-         节点身份不变：setupPluginsSettings 按 id 绑定的监听器跟着走。 -->
+    <!-- 「插件配置」段（2026-12-12）：目录位置、路径与授权从别处并入——
+         位置 / 路径属于「这台机器上插件怎么存」，不属于某一次浏览的那份插件清单；
+         「授权与下发」整卡从 设置 → 安全与权限 → 插件工具 整页并入（原 pane 已删）。
+         节点身份不变：setupPluginsSettings 按 id 绑定的监听器、ai-permission-settings 的
+         renderPluginToolSettings 按 id 渲染，都跟着搬——只搬节点，不重建。 -->
     <section class="pl-sec hidden" data-pl-sec="config">
         <div class="plc-bar">
-            <span class="plc-dir">
-                <span class="plc-dir-ic" aria-hidden="true"></span>
-                <span class="plc-dir-path" id="plugin-dir-line">插件目录：—</span>
-            </span>
-            <button type="button" id="plugin-open-dir" class="plc-btn"><span class="plc-btn-ic" aria-hidden="true"></span>打开目录</button>
             <div id="plugin-path-mode" aria-label="插件目录位置"></div>
+            <div class="plc-dir">
+                <span class="plc-dir-path" id="plugin-dir-line">插件目录：—</span>
+                <button type="button" id="plugin-open-dir" class="plc-dir-open" data-tip="打开插件目录" aria-label="打开插件目录"></button>
+            </div>
         </div>
-        <div class="plc-notice" id="plugin-trust-notice">
-            <span class="plc-notice-ic" aria-hidden="true"></span>
-            <span class="plc-notice-text">插件代码可读写本机文件、执行命令，仅安装你信任的来源；授权范围可在「AI 工具权限」里逐项收紧。</span>
+        <div class="set-group-title" id="setgrp-plugin-tools">授权与下发</div>
+        <div class="set-card">
+            <div class="set-row">
+                <div class="set-main">
+                    <div class="set-title">允许插件向 AI 提供工具<button type="button" class="info-tip" data-tip="插件代码拥有与本应用相同的权限（可读写本机文件、执行命令）。这里的开关只影响 AI 能否调用插件工具，不会限制插件本身的能力——请只安装可信来源的插件。" aria-label="插件工具说明"></button></div>
+                    <div class="set-desc">关闭时所有插件工具都不下发；开启后仍需逐个插件、逐个工具授权</div>
+                </div>
+                <div class="set-control">
+                    <label class="set-switch"><input type="checkbox" id="ai-opt-plugin-tools"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                </div>
+            </div>
+            <div class="set-row-top ai-plugin-tools-bulk">
+                <div class="set-main">
+                    <div class="set-desc" id="ai-plugin-tools-empty">（暂无插件注册 AI 工具）</div>
+                    <div class="set-desc" id="ai-plugin-tools-summary"></div>
+                </div>
+                <div class="ai-plugin-tools-bulk-actions">
+                    <button type="button" id="ai-plugin-tools-all-on" class="dlg-btn">全选启用</button>
+                    <button type="button" id="ai-plugin-tools-all-off" class="dlg-btn">全部取消</button>
+                </div>
+            </div>
+            <div class="set-row-top">
+                <div id="ai-plugin-tools-list" class="ai-approved-list"></div>
+            </div>
         </div>
     </section>
     <section class="pl-sec hidden" data-pl-sec="market">
@@ -3251,11 +3246,8 @@
     <div class="extcap-tabs" id="extcap-tabs"></div>
 
     <div class="extcap-sec" data-extcap-sec="caps">
-        <div class="set-card extcap-intro">
-            <div class="set-row">
-                <div class="set-main"><div class="set-title">能力后端<button type="button" class="info-tip" data-tip="每个能力是一份有序后端列表：可放内置实现或任意工具来源的已勾选工具；模型可用 model 参数点名某个后端，不传则用第一个可用后端。autoFallback 打开后失败会沿列表往后切（默认关，可能重复计费；单后端时置灰）。搜索 / 抓取 / OCR / 语音识别 / 翻译全档可用；语音合成、生图、视频只在写权限档且非计划模式可用。后端绑定 MCP 工具时按 MCP 审批链放行；请求的文件 / 文本会发往对应服务并可能产生费用。把「网页抓取」设为关闭，AI 也读不了公网图片（read_image 的 URL 通道）。" aria-label="能力后端说明"></button></div><div class="set-desc">每个能力是一份有序后端列表：内置实现，或工具来源里已勾选的工具。</div></div>
-            </div>
-        </div>
+        <!-- 概览条：已启用能力 / 可用服务 / 服务来源 / 可用模板（settings-pane-external-tools.ts 填充） -->
+        <div class="extcap-stats" id="extcap-stats"></div>
         <div id="extcap-list"></div>
     </div>
 

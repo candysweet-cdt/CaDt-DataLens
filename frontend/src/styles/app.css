@@ -226,7 +226,7 @@ select,
 .block-toolbar-btn:active { color: var(--text); background: var(--border); }
 .block-toolbar-btn svg { width: 14px; height: 14px; display: block; }
 /* ===== 通用单选分段控件（core/ui/segmented-control.ts）=====
-   中性浮起式：选中项靠表面抬升、细描边与轻阴影表达，不抢主按钮的强调色。
+   中性浮起式：选中项靠表面抬升与轻阴影表达（不描边、无内发光），不抢主按钮的强调色。
    深浅差异只由 themes.json 的 --seg-ctl-* 令牌承担；宿主可用 className / size / block
    调整布局，图标、徽标、禁用项与回调均由调用方定义。 */
 .seg-ctl {
@@ -3462,15 +3462,6 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
 .ai-session-group-head:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: var(--r-xs); }
 .ai-session-group-head.current .ai-session-group-name,
 .ai-session-group-head.current .ai-session-group-icon { color: var(--accent); }
-.ai-session-group-chev {
-    flex: none;
-    width: 12px;
-    height: 12px;
-    display: grid;
-    place-items: center;
-    transition: transform var(--dur-1) var(--ease-out);
-}
-.ai-session-group-head.expanded .ai-session-group-chev { transform: rotate(90deg); }
 .ai-session-group-icon {
     flex: none;
     width: 14px;
@@ -3607,6 +3598,8 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     border-radius: 50%;
     background: currentColor;
 }
+/* 周期 0.9s 与 frontend/src/ai/core/ai-spin.ts 的 AI_SPIN_PERIOD_MS 同步；
+   会话列表整树重建时由该模块按全局时钟给负 animation-delay，别改成别的写法（会重新归零跳动）。 */
 .ai-session-status-spin {
     width: 11px;
     height: 11px;
@@ -3835,18 +3828,18 @@ html[data-theme="dark"] .sb-row.selected:not(.drop-target)::before {
 }
 .sb-chev svg { width: 12px; height: 12px; transition: transform var(--dur-0) var(--ease-out); }
 .sb-chev.open svg { transform: rotate(90deg); }
-/* 文件树目录图标即展开开关（左侧箭头已移除，展开态靠 open-folder 图标区分） */
-.sb-tree-row.sb-dir .sb-dir-icon { cursor: pointer; }
-.sb-tree-row.sb-dir .sb-dir-icon:hover { color: var(--text); }
+.sb-chev-spacer { flex: none; width: 14px; height: 14px; }
+.sb-tree-row.sb-dir .sb-chev { cursor: pointer; }
+.sb-tree-row.sb-dir .sb-chev:hover { color: var(--text); }
 .sb-icon {
     flex: none;
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
     display: grid;
     place-items: center;
     color: var(--muted);
 }
-.sb-icon svg { width: 16px; height: 16px; }
+.sb-icon svg { width: 14px; height: 14px; }
 .sb-name { flex: none; white-space: nowrap; }
 /* 插件文件树装饰徽标（registerFileDecorator）：行尾小徽标，不占文件名空间 */
 .sb-deco-badge {
@@ -5371,10 +5364,10 @@ a.jsoneditor-poweredBy { display: none !important; }
 .plugin-card {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas: "avatar main side" ". foot foot";
+    grid-template-areas: "avatar main side";
     column-gap: var(--sp-5);
     align-items: start;
-    padding: var(--sp-5) var(--sp-5) var(--sp-4);
+    padding: var(--sp-5);
     background: var(--card-bg);
     border-radius: var(--r-lg);
     box-shadow: inset 0 0 0 1px var(--card-edge);
@@ -5389,14 +5382,11 @@ a.jsoneditor-poweredBy { display: none !important; }
     font-family: var(--font-sans); font-size: var(--fs-14); font-weight: 600; overflow: hidden;
 }
 .plugin-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
-/* 停用态：只降头像与名字，不整卡透明——描述与关键词仍要能读 */
-.plugin-card.off .plugin-avatar { opacity: .45; }
-.plugin-card.off .plugin-name { color: var(--muted); }
 .plugin-main { grid-area: main; min-width: 0; }
 .plugin-title { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; }
 .plugin-name { font-family: var(--font-sans); font-size: var(--fs-14); font-weight: 600; color: var(--text); }
 /* 版本号：名字右侧的等宽小字，不再做成实心 chip（chip 底色留给关键词那一层） */
-.plugin-ver { font-family: var(--font-mono); font-size: var(--fs-11); color: var(--faint); }
+.plugin-ver { font-family: var(--font-mono); font-size: var(--fs-11); color: var(--faint); white-space: nowrap; }
 .plugin-chip {
     padding: 0 var(--sp-3); border-radius: var(--r-xs); line-height: 1.7;
     background: var(--panel2); color: var(--muted);
@@ -5409,7 +5399,7 @@ a.jsoneditor-poweredBy { display: none !important; }
 .plugin-state {
     padding: 0 var(--sp-3); border-radius: var(--r-xs); line-height: 1.7;
     background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn);
-    font-size: var(--fs-11);
+    font-size: var(--fs-11); white-space: nowrap;
 }
 /* L2 描述：两行封顶，全文进 title（悬停可见），不做悬停展开以免整行跳动 */
 .plugin-desc {
@@ -5420,18 +5410,9 @@ a.jsoneditor-poweredBy { display: none !important; }
 /* L4 关键词：与元信息行隔一段更大的间距，表示「换了一组信息」 */
 .plugin-tags { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; margin-top: var(--sp-4); }
 .plugin-tag { padding: 0 var(--sp-3); border-radius: var(--r-full); background: var(--panel2); color: var(--muted); font-size: var(--fs-11); line-height: 1.8; }
-/* 右侧只放总开关（市场卡是主操作按钮），其余动作在 foot */
+/* 右侧只放市场卡的主操作按钮 */
 .plugin-side { grid-area: side; display: flex; align-items: center; gap: var(--sp-3); }
-/* 卡面次级动作行：跨到主信息下方、右对齐；与内容区之间不画线，靠间距分层 */
-.plugin-foot { grid-area: foot; display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-4); margin-top: var(--sp-3); }
-/* 文字链动作（设置）：常态 --faint、hover 上色——与主内容同排的描边按钮会把说明挤成窄缝 */
-.plugin-act {
-    padding: 0; border: none; background: none; cursor: pointer;
-    font-family: var(--font-sans); font-size: var(--fs-11); color: var(--faint);
-    transition: color var(--dur-1) var(--ease-out);
-}
-.plugin-act:hover { color: var(--accent); }
-/* ⋯：透明图标钮，hover 才显底色；与「设置」文字链同属次级层 */
+/* ⋯：透明图标钮，hover 才显底色；与列表行里的次级动作同属一层 */
 .plugin-more {
     display: inline-flex; align-items: center; justify-content: center;
     width: var(--ctl-h-xs); height: var(--ctl-h-xs); padding: 0;
@@ -5451,6 +5432,42 @@ a.jsoneditor-poweredBy { display: none !important; }
 .plugin-meta-repo { font-family: var(--font-mono); color: var(--muted); }
 .plugin-meta-link { color: var(--accent); text-decoration: none; cursor: pointer; }
 .plugin-meta-link:hover { text-decoration: underline; color: var(--text); }
+
+/* ===== 已安装列表：一行摘要 + 详情抽屉（2026-12-12 二次改版）=====
+   卡片式的四层信息在列表里至少占四行，一屏放不下三个插件，而「挑插件 / 开关一下」不需要全量信息。
+   行内只留「头像 + 名称/版本/状态 + 一行描述 + 开关 + ⋯」，详情点行开抽屉看（.plugin-detail）。
+   市场列表仍是卡片——那里要横向比较描述与版本，且没有开关。 */
+.plugin-list.plugin-rows { gap: var(--sp-2); }
+.plugin-row {
+    display: flex; align-items: center; gap: var(--sp-4);
+    padding: 8px var(--sp-4);
+    background: var(--card-bg); border-radius: var(--r-md);
+    box-shadow: inset 0 0 0 1px var(--card-edge);
+    cursor: pointer;
+    transition: box-shadow var(--dur-1) var(--ease-out);
+}
+.plugin-row:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.plugin-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.plugin-row .plugin-avatar { width: 28px; height: 28px; border-radius: var(--r-sm); font-size: var(--fs-12); }
+.plugin-row.off .plugin-avatar { opacity: .45; }
+.plugin-row.off .plugin-name { color: var(--muted); }
+.plugin-row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+/* 单行：名字过长时省略，版本与状态章不换行（换行会把行高顶成两行） */
+.plugin-row-main .plugin-title { flex-wrap: nowrap; min-width: 0; }
+.plugin-row-main .plugin-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-row-desc { font-size: var(--fs-12); color: var(--muted); line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-row-desc.warn { color: var(--warn); }
+.plugin-row-side { flex: none; display: flex; align-items: center; gap: var(--sp-2); }
+
+/* 详情抽屉（点行打开）：头部头像 + 名称/版本/状态，正文描述全文 + 元信息 + 动作 */
+.plugin-detail { display: flex; flex-direction: column; gap: var(--sp-4); }
+.plugin-detail-head { display: flex; align-items: flex-start; gap: var(--sp-4); }
+.plugin-detail-avatar { flex: none; }
+.plugin-detail-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.plugin-detail-by { font-size: var(--fs-12); color: var(--muted); }
+.plugin-detail-desc { font-size: var(--fs-12); color: var(--text-2); line-height: 1.65; }
+.plugin-detail-warn { padding: var(--sp-3) var(--sp-4); border-radius: var(--r-xs); background: var(--warn-weak); color: var(--warn); font-size: var(--fs-11); line-height: 1.5; }
+.plugin-detail .plugin-tags, .plugin-detail .plugin-meta { margin-top: 0; }
 /* 安装 / 更新进度：卡片内一条进度行（轨道 + 文案 + 取消）。进度条本体走 core/ui/progress.ts 的
    .app-progress，这里只定行布局——左轨道吃满、右文案不换行不压缩，窄卡片下文案先截断。 */
 .plugin-progress { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); }

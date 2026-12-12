@@ -135,6 +135,19 @@ test('openFolderWorkspace：多工作区走 applyViewRoot，不写 workspaceFold
     assert.ok(calls.some((c) => c[0] === 'applyViewRoot' && c[1] === 'D:/ws'));
 });
 
+// 多工作区换根后「空对话跟着新根走」：会话的 workspace 在创建时固化，换根只换视图，
+// 不通知面板的话那张空对话仍绑老仓库，在里面发第一条消息工具根就落错了。
+test('openFolderWorkspace / openFolderSmart：多工作区换根后通知面板改绑空会话', async () => {
+    const adopted = [];
+    const aiPanel = {bridgeAdoptEmptySessionToRoot: (dir) => { adopted.push(dir); return true; }};
+    const {deps} = makeWorkspaceOpenDeps({isMultiWorkspace: () => true, aiPanel});
+    const api = createWorkspaceOpen(deps);
+    api.openFolderWorkspace('D:/ws-a');
+    assert.deepEqual(adopted, ['D:/ws-a']);
+    await api.openFolderSmart('D:/ws-b');
+    assert.deepEqual(adopted, ['D:/ws-a', 'D:/ws-b']);
+});
+
 test('openFolderSmart：无工作区时落到 openFolderWorkspace', async () => {
     const {deps, calls, state} = makeWorkspaceOpenDeps({
         backend: {WorkspaceMarkOpened: async () => true},

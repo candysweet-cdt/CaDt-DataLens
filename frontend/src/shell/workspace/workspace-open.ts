@@ -103,6 +103,11 @@ function openFolderWorkspace(dir: string) {
     if (deps.isMultiWorkspace()) {
         deps.rememberRecentOpen(dir, deps.baseNameOf(dir) || dir, true);
         deps.applyViewRoot(dir); // onRootChanged 钩子会发插件 opened 事件
+        // 空白的新对话跟着新根走：会话的 workspace 在创建那一刻固化，而多工作区换根只换视图、
+        // 不碰会话（adoptWorkspaceSession 在多工作区早退）。不对齐的话，这张空对话仍绑老仓库，
+        // 在它里面发第一条消息，工具根 / AGENTS.md / 记忆会全落在老仓库上（实测症状：新对话绑在老工作区下）。
+        // 只改「完全没动过的空会话」，有内容的会话由用户显式选择归属。
+        if (deps.aiPanel && deps.aiPanel.bridgeAdoptEmptySessionToRoot) deps.aiPanel.bridgeAdoptEmptySessionToRoot(dir);
         return;
     }
     if (deps.workspaceFolder && deps.sessionPathKey(dir) !== deps.sessionPathKey(deps.workspaceFolder)) {
@@ -169,6 +174,8 @@ async function openFolderSmart(dir: string) {
     if (deps.isMultiWorkspace()) {
         deps.workspaceHiddenCtl.revealOnOpen(dir);
         deps.applyViewRoot(dir);
+        // 同 openFolderWorkspace 的多工作区分支：空对话跟着新根走，避免它在老仓库上继续对话。
+        if (deps.aiPanel && deps.aiPanel.bridgeAdoptEmptySessionToRoot) deps.aiPanel.bridgeAdoptEmptySessionToRoot(dir);
         deps.flash('已切换到：' + (deps.baseNameOf(dir) || dir));
         return;
     }

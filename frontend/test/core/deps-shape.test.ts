@@ -185,6 +185,9 @@ const BASELINES = {
     // B48：滚动与布局几何（贴底 / 槽宽 / 留白补底 / 浮层定位）。2 个分组端口（el+panel 活引用 /
     // 统计弹层出口）。渲染回调 0——positionStatsPop 在 overlay 组里，是定位出口不是渲染；兄弟域 0。
     'chat/ai-scroll-layout.ts': {keys: 2, render: 0, sibling: 0},
+    // 空会话作用域行（本地 · 工作区 · 分支）：6 键全是窄口——容器 / 取会话 / 取会话根 /
+    // Git 状态探测 / 两个点按出口（工作区菜单与分支弹层，都不在本模块内画）。
+    'chat/ai-scope-row.ts': {keys: 6, render: 0, sibling: 0},
     // 会话命令（改名 / 改分组 / 切会话）：11 键，六类能力皆为窄写口
     'session/ai-session-commands.ts': {keys: 11, render: 0, sibling: 0},
     // 新建会话（focus / 后台两支路）：21 键，两支路各占一半，无渲染回调（走 ui 端口）
@@ -318,6 +321,11 @@ const BASELINES = {
     // 51 → 52（2026-12-12）：+regenerateTitle（右键「更多 → 重新生成标题」直连标题模块的
     // 显式重算入口）。与 renameSession 同类的 E 类宿主动作直传，不写宿主状态、不持 DOM。
     'session/ai-session-list.ts': {keys: 52, render: 3, sibling: 1},
+    // 2026-12-12：会话列表增量更新（结构签名 + 原地刷新）从 ai-session-list.ts 搬出的执行面。
+    // 22 键全是「读宿主状态 / 现查会话」的窄口：容器、会话集合、状态判定、聚焦/排序/过滤读口、
+    // 三张折叠态与分页表（活引用只读）、定时任务与编排看板可用性。无渲染回调（DOM 由本模块建，
+    // 但刷新入口不在 deps 里）、无兄弟域对象；模块内零写宿主状态。
+    'session/ai-session-list-incremental.ts': {keys: 22, render: 0, sibling: 0},
     // 2026-12-06：+activateBrowserTab / closeBrowserTab / revokeBrowserGrant / forgetBrowserTab
     // （HUD「终端」弹层的 AI 浏览器行操作，宿主能力直传）。51 → 55。
     'agent/ai-subagents.ts': {keys: 55, render: 1, sibling: 0},

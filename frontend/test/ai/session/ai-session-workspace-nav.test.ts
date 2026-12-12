@@ -14,7 +14,7 @@ import {stripTypes} from '../../_helpers/source-normalize.ts';
 function makeEnv(over: any = {}) {
     const calls = {
         jump: [], switch: [], reveal: [], setActive: [], invalidate: 0,
-        save: 0, renderList: 0, syncUi: 0, newNoWorkspace: 0, opened: [],
+        save: 0, renderList: 0, syncUi: 0, newNoWorkspace: 0, opened: [], persist: 0,
     };
     const events = [];
     const input = {
@@ -32,6 +32,8 @@ function makeEnv(over: any = {}) {
             activeId: () => over.activeId || '',
             current: () => over.current || null,
             visible: () => over.visible || sessions,
+            isBusy: () => over.busy === true,
+            isVirgin: (s) => (typeof over.isVirgin === 'function' ? over.isVirgin(s) : true),
         },
         workspacePath: (s) => (s && s.workspace) || '',
         windowWorkspace: () => over.windowWorkspace || 'D:/ws',
@@ -45,6 +47,7 @@ function makeEnv(over: any = {}) {
             renderList: () => { calls.renderList += 1; },
             syncActiveUi: () => { calls.syncUi += 1; },
             newNoWorkspace: () => { calls.newNoWorkspace += 1; },
+            persist: () => { calls.persist += 1; },
         },
     };
     return {mod: createAISessionWorkspaceNav(deps), calls, input, events, sessions};
@@ -195,13 +198,37 @@ test('展开当前会话：无 id / 找不到 false，命中则 reveal', () => {
     assert.equal(makeEnv({activeId: 'x', sessions: []}).mod.revealActive(), false);
 });
 
+// ── adoptEmptySessionToRoot（多工作区换根后空会话跟随）───────────────────
+
+test('adoptEmptySessionToRoot：多工作区下把没动过的空会话改绑到新根并落盘', () => {
+    const current = session('s-new', {workspace: 'D:/old'});
+    const {mod, calls} = makeEnv({multi: true, current, sessions: [current]});
+    assert.equal(mod.adoptEmptySessionToRoot('D:/new'), true);
+    assert.equal(current.workspace, 'D:/new');
+    assert.equal(calls.persist, 1, '改绑属于会话 meta，必须落盘');
+    assert.equal(calls.renderList, 1, '归属变了列表要按工作区分组重排');
+    assert.equal(calls.syncUi, 1, '范围芯片 / 标题跟着刷新');
+});
+
+test('adoptEmptySessionToRoot：单工作区 / 忙 / 写过的会话都不改绑', () => {
+    const current = session('s-new', {workspace: 'D:/old'});
+    const single = makeEnv({multi: false, current, sessions: [current]});
+    assert.equal(single.mod.adoptEmptySessionToRoot('D:/new'), false);
+    assert.equal(current.workspace, 'D:/old');
+    const busy = makeEnv({multi: true, current, sessions: [current], busy: true});
+    assert.equal(busy.mod.adoptEmptySessionToRoot('D:/new'), false);
+    const written = makeEnv({multi: true, current, sessions: [current], isVirgin: () => false});
+    assert.equal(written.mod.adoptEmptySessionToRoot('D:/new'), false);
+    assert.equal(current.workspace, 'D:/old');
+});
+
 // ── 接线守卫（B32）─────────────────────────────────────────────────────────
 
-test('B32 接线：六个桥只许一行转发，候选池谓词不再散在两处', async () => {
+test('B32 接线：七个桥只许一行转发，候选池谓词不再散在两处', async () => {
     const {readFileSync} = await import('node:fs');
     const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
     assert.match(panel, /createAISessionWorkspaceNav\(\{/, '面板必须装配导航桥');
-    for (const bridge of ['LocateMessage', 'SetDraft', 'SwitchToWorkspaceSession', 'EnsureVisibleSession', 'RestoreActiveSession', 'RevealActiveSession']) {
+    for (const bridge of ['LocateMessage', 'SetDraft', 'SwitchToWorkspaceSession', 'EnsureVisibleSession', 'RestoreActiveSession', 'RevealActiveSession', 'AdoptEmptySessionToRoot']) {
         assert.match(panel, new RegExp('bridge' + bridge + ': [^\\n]*workspaceNav\\.'),
             'bridge' + bridge + ' 必须一行转发到导航桥');
     }

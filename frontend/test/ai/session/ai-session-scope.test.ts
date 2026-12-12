@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, normalizePath, pickWorkspaceSession, workspaceKey, decideSessionOpen} from '../../../src/ai/session/ai-session-scope.ts';
-import {createSessionBusyProbe, canStartTurn, canSendMessage, isUnboundSession} from '../../../src/ai/session/ai-session-scope.ts';
+import {createSessionBusyProbe, canStartTurn, canSendMessage, isUnboundSession, virginRetargetRootOf} from '../../../src/ai/session/ai-session-scope.ts';
 
 const MINE = 'd:/work/other'; // 本窗口打开的工作区
 const OTHER = 'd:/code/cadt-datalens'; // 上一个窗口（当前会话属于这里）
@@ -319,4 +319,41 @@ test('isUnboundSession：临时会话与会话沙盒都算「不绑定工作区�
     // 只认严格 true：老会话没有这些字段，缺省即普通会话
     assert.equal(isUnboundSession({temp: 'true'}), false);
     assert.equal(isUnboundSession({noWorkspace: 1}), false);
+});
+
+// 多工作区「打开 / 切换到新工作区」后的空会话改绑。症状：新建后没发消息就打开另一个
+// 工作区，这张空对话仍绑老仓库，在里面发第一条消息时工具根落在老仓库上。
+test('virginRetargetRootOf：没动过的空会话改绑到新根', () => {
+    const current = sess('s-new', 'D:\\code\\CaDt-DataLens');
+    const next = virginRetargetRootOf(current, 'D:\\OraSkyC\\Novel\\日记星辰', {isVirgin: () => true});
+    assert.equal(next, 'D:/OraSkyC/Novel/日记星辰');
+});
+
+test('virginRetargetRootOf：已绑同一根（大小写/斜杠归一）不动', () => {
+    const current = sess('s-new', 'D:\\code\\CaDt-DataLens\\');
+    assert.equal(virginRetargetRootOf(current, 'd:/code/cadt-datalens', {isVirgin: () => true}), '');
+});
+
+test('virginRetargetRootOf：写过的会话不迁（归属由用户显式选择）', () => {
+    const current = sess('s-written', 'D:\\code\\CaDt-DataLens');
+    assert.equal(virginRetargetRootOf(current, 'D:\\other', {isVirgin: () => false}), '');
+});
+
+test('virginRetargetRootOf：懒加载占位 / 忙 / 无目标根 / 已归档 / 支线 / 临时 / 沙盒都不改绑', () => {
+    const root = 'D:\\other';
+    const base = {isVirgin: () => true};
+    assert.equal(virginRetargetRootOf(sess('s', 'D:\\a', {_stub: true}), root, base), '');
+    assert.equal(virginRetargetRootOf(sess('s', 'D:\\a'), root, {...base, busy: true}), '');
+    assert.equal(virginRetargetRootOf(sess('s', 'D:\\a'), '', base), '');
+    assert.equal(virginRetargetRootOf(null, root, base), '');
+    assert.equal(virginRetargetRootOf(sess('s', 'D:\\a', {archivedAt: 1}), root, base), '');
+    assert.equal(virginRetargetRootOf(sess('s', 'D:\\a', {sideOf: 'p'}), root, base), '');
+    assert.equal(virginRetargetRootOf(sess('s', 'D:\\a', {temp: true}), root, base), '');
+    assert.equal(virginRetargetRootOf(sess('s', 'D:\\a', {noWorkspace: true}), root, base), '');
+    // 宿主没注入 isVirgin（面板未就绪）：一律不动
+    assert.equal(virginRetargetRootOf(sess('s', 'D:\\a'), root, {}), '');
+});
+
+test('virginRetargetRootOf：空会话此前没有归属时也补绑到新根', () => {
+    assert.equal(virginRetargetRootOf(sess('s', ''), 'D:\\other', {isVirgin: () => true}), 'D:/other');
 });

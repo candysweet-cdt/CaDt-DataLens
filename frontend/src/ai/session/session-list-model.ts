@@ -265,7 +265,8 @@ export function buildSessionMenuItems(session: any, env: any) {
     }
     if (session.sideOf) items.push({label: '提升为独立会话', icon: 'new-window', act: 'promote'});
     if (pending > 0) items.push({label: '清空信箱（' + pending + ' 条）', icon: 'eraser', act: 'clearMailbox'});
-    items.push({sep: true});
+    // 复制类与上面的编辑项同属「这个会话」的一组，不再单独起一条分隔线
+    // （2026-12-12：主菜单原本 4 条线，每 2–3 项就被切开，视觉上碎成一片）。
     items.push({label: '复制会话ID', icon: 'copy', act: 'copyId'});
     if (env.diskStorage) items.push({label: '复制会话路径', icon: 'folder', act: 'copyPath'});
     // 归档紧挨删除、放在它上面（对齐图 2 的底部布局：归档 → 永久删除）
@@ -291,10 +292,15 @@ export function buildSessionMenuItems(session: any, env: any) {
 }
 
 // 工作区分组头「⋯」菜单组装（纯函数，配 ai-session-list.test.ts）：act 是符号动作键，
-// showWorkspaceMenu 负责映射成真实闭包。有 path 的分组给「资源管理器显示 / 复制路径 /
-// 新窗口打开 / 在此新建会话 / 关闭此工作区」；未关联工作区的分组只给「打开文件夹 / 最近打开」。
+// showWorkspaceMenu 负责映射成真实闭包。分组口径（2026-12-12 按作者反馈重排）：
+//   ① 这个工作区 —— 新建会话 / 切到此工作区；
+//   ② 路径 —— 资源管理器显示 / 复制路径；
+//   ③ 列表显示 —— 「分组显示」子菜单（展开/折叠此分组与全部，原先 3 项平铺占三行）；
+//   ④ 打开他处 —— 打开文件夹… / 最近打开（一级子菜单，act=openRecent + arg=path）；
+//   ⑤ 「更多」—— 低频或会带动窗口的动作（在新窗口打开、关闭/取消隐藏）。
+// 所有项都带 icon；不适用的项直接不出现（无 path 的分组没有路径组，也没有关闭项）。
 // 关闭工作区对所有带 path 的分组出现（隐藏是全局语义，不只当前工作区）；已隐藏的分组
-// （env.hidden）给「取消隐藏此工作区」。最近打开以子菜单（act=openRecent + arg=path）给出。
+// （env.hidden）给「取消隐藏此工作区」。
 export function buildWorkspaceMenuItems(group: any, env: any) {
     const path = group && group.path ? group.path : '';
     const isCurrent = !!(group && group.current && path);
@@ -304,37 +310,55 @@ export function buildWorkspaceMenuItems(group: any, env: any) {
     const hidden = !!(env && env.hidden);
     const items: any[] = [];
     if (path) {
-        items.push({label: '在文件资源管理器中显示', act: 'reveal'});
-        items.push({label: '复制工作区路径', act: 'copyPath'});
-        items.push({label: '在新窗口打开此工作区', act: 'openNewWindow', disabled: isCurrent});
-        items.push({sep: true});
         items.push({label: '在此工作区新建会话', icon: 'plus', act: 'newSession'});
         // 「切换到此工作区」只对多工作区有意义：单工作区下换工作区＝开新窗口/换根，
         // 与「在新窗口打开」重复。多工作区下它把视图（树/面包屑/git）切到这个仓库。
-        if (multiRoot) items.push({label: '切换到此工作区', icon: 'folder', act: 'switchHere'});
+        if (multiRoot) items.push({label: '切换到此工作区', icon: 'swap-side', act: 'switchHere'});
         items.push({sep: true});
-        // 「关闭此工作区」= 隐藏该工作区及其会话（单工作区下同时关掉文件夹，见宿主 closeWorkspace）。
-        // 已隐藏时给「取消隐藏」——被隐藏的分组通常已从列表过滤掉，这项主要供未来「隐藏区管理」入口复用。
-        items.push(hidden
-            ? {label: '取消隐藏此工作区', act: 'unhide'}
-            : {label: '关闭此工作区', act: 'close'});
+        items.push({label: '在文件资源管理器中显示', icon: 'open-folder', act: 'reveal'});
+        items.push({label: '复制工作区路径', icon: 'copy', act: 'copyPath'});
+        items.push({sep: true});
     }
-    // 展开 / 折叠：当前分组一个动作（按现状二选一），再加「全部」两个（分组多时省事）
-    items.push(expanded
-        ? {label: '折叠此分组', icon: 'chevron-up', act: 'collapseOne'}
-        : {label: '展开此分组', icon: 'chevron-down', act: 'expandOne'});
-    items.push({label: '展开所有分组', icon: 'chevron-down', act: 'expandAll'});
-    items.push({label: '折叠所有分组', icon: 'chevron-up', act: 'collapseAll'});
+    // 展开 / 折叠：当前分组一个动作（按现状二选一），再加「全部」两个（分组多时省事）。
+    // 三项都是「列表怎么显示」，收进子菜单，主菜单不再被它们占掉三行。
+    items.push({
+        label: '分组显示',
+        icon: 'expand-all',
+        submenu: [
+            expanded
+                ? {label: '折叠此分组', icon: 'chevron-up', act: 'collapseOne'}
+                : {label: '展开此分组', icon: 'chevron-down', act: 'expandOne'},
+            {label: '展开所有分组', icon: 'expand-all', act: 'expandAll'},
+            {label: '折叠所有分组', icon: 'collapse-all', act: 'collapseAll'},
+        ],
+    });
     items.push({sep: true});
-    items.push({label: '打开文件夹…', act: 'openFolder'});
+    items.push({label: '打开文件夹…', icon: 'folder', act: 'openFolder'});
     if (recent.length) {
         items.push({
             label: '最近打开的工作区',
+            icon: 'history',
             submenu: recent.map((entry: any) => ({
                 label: entry.name || env.baseName(entry.path) || entry.path,
+                icon: 'folder',
                 act: 'openRecent',
                 arg: entry.path,
             })),
+        });
+    }
+    if (path) {
+        // 「更多」不另起分隔线：紧跟「最近打开」，作为这一段的收纳尾（点主项只展开、不直达子项）。
+        items.push({
+            label: '更多',
+            icon: 'more',
+            submenu: [
+                {label: '在新窗口打开此工作区', icon: 'new-window', act: 'openNewWindow', disabled: isCurrent},
+                // 「关闭此工作区」= 隐藏该工作区及其会话（单工作区下同时关掉文件夹，见宿主 closeWorkspace）。
+                // 已隐藏时给「取消隐藏」——被隐藏的分组通常已从列表过滤掉，这项主要供未来「隐藏区管理」入口复用。
+                hidden
+                    ? {label: '取消隐藏此工作区', icon: 'eye', act: 'unhide'}
+                    : {label: '关闭此工作区', icon: 'close', act: 'close'},
+            ],
         });
     }
     return items;

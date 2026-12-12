@@ -233,6 +233,31 @@ export function decideSessionForWorkspace(current?: any, ownKey?: any, list?: an
     return next ? {action: 'switch', session: next} : {action: 'create'};
 }
 
+// 多工作区「打开 / 切换到新工作区」后，**空会话**要不要改绑到该根：返回要改绑的目标根，'' = 不动。
+//
+// 背景：会话的 workspace 在创建那一刻固化（session/ai-session-new-data.ts 的 build），而多工作区
+// 换根只经 applyViewRoot 换视图、不碰会话（adoptWorkspaceSession 在多工作区早退）。于是
+// 「新建后没发消息就打开另一个工作区」时，那张空对话仍绑老仓库——在它里面发第一条消息，
+// 工具根 / AGENTS.md / 记忆会全落在老仓库上。空会话没有任何用户数据，改绑零损失，
+// 所以让它跟着新根走；有内容的会话一律不动（归属由用户显式选择，迁移出口另议）。
+//
+// 判据（全部满足才改绑）：有目标根 / 不是懒加载占位 / 属于候选池（非归档、非支线）/
+// 非临时与会话沙盒 / 确实没动过（isVirgin 由宿主注入，与「切走即删」同一份判定）/
+// 有回合在跑 / 已绑同一根（key 归一后比较）。
+export function virginRetargetRootOf(session?: any, root?: any, env?: any) {
+    const e = env || {};
+    const next = normalizePath(aiTextOf(root).trim()).replace(/\/+$/, '');
+    const nextKey = workspaceKey(next);
+    if (!nextKey) return '';
+    // 懒加载占位不能当「没动过」判：正文只是还没读上来
+    if (!session || session._stub) return '';
+    if (e.busy) return '';
+    if (!isWorkspaceEligibleSession(session)) return '';
+    if (typeof e.isVirgin !== 'function' || !e.isVirgin(session)) return '';
+    if (workspaceKey(aiTextOf(session.workspace).trim()) === nextKey) return '';
+    return next;
+}
+
 // 「点别的 AI 会话 → 怎么开」的分支决策（openWorkspaceFolder 的单一来源，纯函数）。
 // 返回 action 语义与 main.js 的 openWorkspaceFolder 返回值一一对应：
 //   invalid  参数不满足（无 dir / 浮窗 / 后端无新窗口能力），等价于 false

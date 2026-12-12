@@ -1075,7 +1075,7 @@ export function createAIPanel(options: AIPanelOptions) {
             // legacy → 只对齐 + 画；失败回退 → 只画（加载态必须退出，不猜工作区）
             onBootLoaded: (outcome: any) => {
                 if (outcome.source === 'disk') {
-                    dedupeVirginSessions();
+                    sessionVirgin.dedupe();
                     adoptWorkspaceSession();
                     refreshSessionUI();
                     hydrateStartupSessions();
@@ -1260,18 +1260,6 @@ export function createAIPanel(options: AIPanelOptions) {
         workspace: {pathOf: (session: any) => sessionWorkspacePath(session), keyOf: (path: any) => aiWorkspaceKey(path)},
     });
 
-    function isVirginSession(session: any) {
-        return sessionVirgin.isVirgin(session);
-    }
-
-    function dedupeVirginSessions() {
-        sessionVirgin.dedupe();
-    }
-
-    function discardVirginOnLeave(session: any) {
-        return sessionVirgin.discardIfVirgin(session);
-    }
-
     // 首次加载：数据部分在持久化控制器（读盘 / 迁移 / 回退 / 置位 loaded）；这里只留同名薄转发，外部调用点与「启动期不提前读盘」的约定不变。
     function bootstrapSessionStorage() {
         return persistence.whenReady();
@@ -1321,7 +1309,7 @@ export function createAIPanel(options: AIPanelOptions) {
             flash: (message: any, isError: any) => flash(message, isError),
             failure: (title: any, detail: any, opts: any) => notifyFailure(title, detail, opts),
         },
-        dedupeVirgins: () => dedupeVirginSessions(),
+        dedupeVirgins: () => sessionVirgin.dedupe(),
         notifySideChats: (sessionId: any) => notifySideChatHosts(sessionId),
         restoreAgentRuns: (session: any) => subagentsMod.restoreAgentRuns(session),
     });
@@ -1900,6 +1888,10 @@ export function createAIPanel(options: AIPanelOptions) {
             flash: (...args: Parameters<typeof flash>) => flash(...args),
             askConfirm: (...args: Parameters<typeof askConfirm>) => askConfirm(...args),
             showContextMenu,
+            // 空会话作用域行的三个入口（引擎在 chat-factory 内装配）：工作区菜单复用会话列表域，分支弹层由宿主注入（按会话根）。
+            workspaceMenu,
+            showWorkspaceMenu: (group: any, x: any, y: any) => sessionListMod.showWorkspaceMenu(group, x, y),
+            openBranchMenu: typeof opts.openBranchMenu === 'function' ? opts.openBranchMenu : null,
             copyText: (...args: Parameters<typeof copyText>) => copyText(...args),
             addMessageQuote: (...args: Parameters<typeof addMessageQuote>) => addMessageQuote(...args),
             dialogs: {
@@ -1987,7 +1979,7 @@ export function createAIPanel(options: AIPanelOptions) {
             setActive: (id: any, reason: any) => commitSessionSelection(id, reason, true), // 导航提交已核验意图
             syncWatch: (id: any) => syncSessionWatch(id),
             syncModel: (session: any) => syncActiveFromSession(session),
-            discardVirgin: (session: any) => discardVirginOnLeave(session),
+            discardVirgin: (session: any) => sessionVirgin.discardIfVirgin(session),
         },
         runtime: {
             streams,
@@ -2035,7 +2027,7 @@ export function createAIPanel(options: AIPanelOptions) {
             workspaceMenu,
             logActivity: (...args: Parameters<typeof logActivity>) => logActivity(...args),
         },
-        composer: {mod: () => composerMod, slash: () => slashMod, isVirgin: (session: any) => isVirginSession(session)},
+        composer: {mod: () => composerMod, slash: () => slashMod, isVirgin: (session: any) => sessionVirgin.isVirgin(session)},
         pending: {
             switchId: {get: () => pendingSwitchId, set: (sid: any) => { pendingSwitchId = sid; }},
             edit: {set: (edit: any) => { pendingEdit = edit; }},
@@ -5589,7 +5581,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
                 // 当前空会话可能就是上次「没发就切走」留下的那个位置：把该工作区暂存的
                 // 草稿接回来。输入框里已经有内容（用户正在写）时不覆盖。
                 const typing = !!(el.input && String(el.input.value || '').trim()) || getAttachments().length > 0;
-                if (!typing && isVirginSession(current)) loadComposerDraft(current.id, current);
+                if (!typing && sessionVirgin.isVirgin(current)) loadComposerDraft(current.id, current);
                 pendingEdit = null;
                 flash('当前会话为空，已复用');
                 if (el.input) el.input.focus();
@@ -5600,7 +5592,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         // 主窗口与悬浮窗进程各建过占位空会话、或空会话不是当前会话时， 旧逻辑会再攒一个「新会话 · 0 条消息」。
         const nowKey = aiWorkspaceKey(viewRoot());
         const spare = sessionList()
-            .filter((item: any) => item !== current && isVirginSession(item))
+            .filter((item: any) => item !== current && sessionVirgin.isVirgin(item))
             // 临时 / 无工作区会话不参与复用：它们没有工作区归属，复用会把会话变成工作区会话
             .filter((item: any) => !isUnboundSession(item))
             .filter((item: any) => {
@@ -5625,7 +5617,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         }
         saveComposerDraft(current && current.id);
         // 当前会话若是没发过消息的空会话，新建即离开：删掉它（草稿已进工作区槽）， 由下面的新会话把草稿接回来。
-        discardVirginOnLeave(current);
+        sessionVirgin.discardIfVirgin(current);
         // 建到当前视图根（多工作区下 createSessionData 不猜根，由统一入口补）。
         const session = makeSessionWithRoot();
         pendingEdit = null;
@@ -5677,7 +5669,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             load: (...args: Parameters<typeof loadComposerDraft>) => loadComposerDraft(...args),
         },
         lifecycle: {
-            discardVirgin: (session: any) => discardVirginOnLeave(session),
+            discardVirgin: (session: any) => sessionVirgin.discardIfVirgin(session),
             create: (...args: Parameters<typeof createSessionData>) => createSessionData(...args),
             backing: (...args: Parameters<typeof sessionBackingWorkspace>) => sessionBackingWorkspace(...args),
         },
@@ -5709,6 +5701,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             activeId: () => activeSessionId(),
             current: () => currentSession(),
             visible: () => getVisibleSessions(),
+            isBusy: (id: any) => isSessionBusy(id),
+            isVirgin: (session: any) => sessionVirgin.isVirgin(session),
         },
         workspacePath: (session: any) => sessionWorkspacePath(session),
         windowWorkspace: () => windowWorkspacePath(),
@@ -5722,6 +5716,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             renderList: () => renderSessionList(),
             syncActiveUi: () => syncActiveSessionUI(),
             newNoWorkspace: () => newNoWorkspaceSession(),
+            persist: () => persistSessions(),
         },
     });
     // 会话生命周期在 session/ai-session-lifecycle.ts：删会话的十项连带清理收口成 cleanup 端口组（漏一项就是内存残留）；
@@ -5801,7 +5796,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         isUnbound: (session: any) => isUnboundSession(session),
         saveDraft: (id: any) => saveComposerDraft(id),
         loadDraft: (id: any, session: any) => loadComposerDraft(id, session),
-        discardVirgin: (session: any) => discardVirginOnLeave(session),
+        discardVirgin: (session: any) => sessionVirgin.discardIfVirgin(session),
     });
     function newNoWorkspaceSession() { return sessionCreateMod.newNoWorkspaceSession(); }
     function showNewSessionMenu() { return sessionCreateMod.showNewSessionMenu(); }
@@ -7671,6 +7666,9 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         }).catch(() => {}),
         // 外部工具页 mount 时按 mcp.json 重绘 MCP 组：refreshSettings 只在设置页触发，没人调 render() 时总开关与列表停在静态初值（「看不到工具」）。
         renderMcpSettings: () => mcpSettingsMod.render(),
+        // 插件中心「插件配置」段里的「授权与下发」卡片同理（2026-12-12 从设置 pane 并入）：
+        // 列表吃运行时插件注册表 + AI 配置，页面自己开局必须按当前配置画一次。
+        renderPluginToolAuth: () => settingsDomain.settingsDialog.renderPluginToolSettings(),
         // AI 群聊域（ai-group-*）薄 API：配置读取 / 渲染链 / 模型解析 / 会话投递 / 弹窗三件套。
         // 方案 docs/finished-plans/ai-group-chat.md §9.3——群聊逻辑全在新模块，面板只给这些面。
         aiGroupApi: {
@@ -7772,8 +7770,11 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         refreshSessionList: () => {
             // 工作区变了（main.js 的 openFolderWorkspace / closeFolder 都调这里）：先按新
             // 工作区对齐当前会话，换过就把面板一起刷，只动列表会把旧对话留在主区
-            if (adoptWorkspaceSession()) refreshSessionUI();
-            else renderSessionList();
+            if (adoptWorkspaceSession()) { refreshSessionUI(); return; }
+            // 多工作区：窗口不绑定工作区，adoptWorkspaceSession 早退；空会话跟着新根走
+            // （覆盖面板惰性初始化：打开文件夹可能发生在面板构造之前）
+            if (isMultiWorkspace() && workspaceNav.adoptEmptySessionToRoot(viewRoot())) return;
+            renderSessionList();
         },
         refreshGitEntry,
         sendAppMessage,
@@ -7973,6 +7974,9 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         // 而树/面包屑已经换到新仓库，两处不一致（用户实测觉得歧义）。
         // 只在该工作区确有会话时才切；没有就返回 false，由调用方提示，不擅自新建。
         bridgeSwitchToWorkspaceSession: (path: any) => workspaceNav.switchToWorkspace(path),
+        // 多工作区「打开 / 切换到新工作区」后把**空会话**改绑到该根（返回是否改绑）。只认没动过的空会话；
+        // 判定与理由见 session/ai-session-scope.ts 的 virginRetargetRootOf。
+        bridgeAdoptEmptySessionToRoot: (path: any) => workspaceNav.adoptEmptySessionToRoot(path),
         // 关闭工作区后：若当前会话归属被隐藏的工作区，切到第一条可见会话；一条可见会话都没有就新建一条「无工作区沙盒」
         // ——绝不 newSession()，否则它的根可能仍是刚隐藏的目录（活动文件父目录 / 多工作区焦点根），建出来立刻又被过滤掉。
         bridgeEnsureVisibleSession: () => workspaceNav.ensureVisible(),

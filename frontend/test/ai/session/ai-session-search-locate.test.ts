@@ -32,6 +32,8 @@ function makeEnv() {
             activeId: () => current.id,
             current: () => current,
             visible: () => [...byId.values()],
+            isBusy: () => false,
+            isVirgin: () => false,
         },
         workspacePath: () => '',
         windowWorkspace: () => '',
@@ -45,6 +47,7 @@ function makeEnv() {
             renderList: () => {},
             syncActiveUi: () => {},
             newNoWorkspace: () => {},
+            persist: () => {},
         },
     });
     const state = {detail: null, switchCalls: []};

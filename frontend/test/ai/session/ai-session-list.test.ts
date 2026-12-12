@@ -8,6 +8,12 @@ import {ICONS} from '../../../src/core/icons.ts';
 
 const baseEnv = {pendingNoticeCount: () => 0, diskStorage: true};
 const labelsOf = (items) => items.filter((item) => item.label).map((item) => item.label);
+// 含子菜单的递归展开与标签收集（工作区菜单有「分组显示 / 最近打开 / 更多」三个子菜单）
+const deepItems = (items) => items.reduce(
+    (acc, item) => acc.concat(item, Array.isArray(item.submenu) ? deepItems(item.submenu) : []),
+    [],
+);
+const allLabelsOf = (items) => labelsOf(deepItems(items));
 
 test('普通会话：不出现「提升为独立会话」「清空信箱」，出现两个复制项', () => {
     const session = {id: 's1', pinned: false};
@@ -95,6 +101,9 @@ test('结构不变量：「更多」收底、删除在其上且 danger、归档�
     for (let i = 1; i < items.length; i++) {
         assert.ok(!(items[i].sep && items[i - 1].sep), '连续两条分隔线');
     }
+    // 分隔线只负责划段（新建 / 会话操作 / 归档与删除 / 更多），不再每 2–3 项切一刀：
+    // 2026-12-12 从 4 条收敛到 3 条，这里锁上限防回涨。
+    assert.equal(items.filter((it) => it.sep).length, 3, '主菜单分隔线不宜再增加');
     assert.equal(items[0].label, '新建会话');
 });
 
@@ -153,7 +162,7 @@ const wsEnv = (recent = [], hidden = false) => ({recent, hidden, baseName: (p) =
 
 test('工作区菜单（有路径，非当前）：完整工作区操作，出现关闭此工作区', () => {
     const items = buildWorkspaceMenuItems({path: 'D:/repos/foo', current: false}, wsEnv());
-    const labels = labelsOf(items);
+    const labels = allLabelsOf(items);
     assert.ok(labels.includes('在文件资源管理器中显示'));
     assert.ok(labels.includes('复制工作区路径'));
     assert.ok(labels.includes('在新窗口打开此工作区'));
@@ -162,31 +171,63 @@ test('工作区菜单（有路径，非当前）：完整工作区操作，出�
     assert.ok(labels.includes('关闭此工作区'), '非当前工作区也应能关闭（隐藏）');
     assert.ok(!labels.includes('关闭当前工作区'), '旧文案不应再出现');
     // 每个非分隔、非子菜单项都要有 act
-    for (const item of items) {
+    for (const item of deepItems(items)) {
         if (!item.sep && !item.submenu) assert.ok(item.act, '缺少 act: ' + JSON.stringify(item));
     }
 });
 
 test('工作区菜单（当前工作区）：新窗口项禁用，关闭此工作区仍出现', () => {
     const items = buildWorkspaceMenuItems({path: 'D:/repos/foo', current: true}, wsEnv());
-    const labels = labelsOf(items);
+    const labels = allLabelsOf(items);
     assert.ok(labels.includes('关闭此工作区'));
-    assert.equal(items.find((it) => it.act === 'openNewWindow').disabled, true);
+    assert.equal(deepItems(items).find((it) => it.act === 'openNewWindow').disabled, true);
 });
 
 test('工作区菜单（已隐藏）：给取消隐藏此工作区，不再给关闭', () => {
     const items = buildWorkspaceMenuItems({path: 'D:/repos/foo', current: false}, wsEnv([], true));
-    const labels = labelsOf(items);
+    const labels = allLabelsOf(items);
     assert.ok(labels.includes('取消隐藏此工作区'));
     assert.ok(!labels.includes('关闭此工作区'));
 });
 
 test('工作区菜单（未关联工作区）：只给打开类，无路径相关项与关闭', () => {
     const items = buildWorkspaceMenuItems({path: '', current: false}, wsEnv());
-    const labels = labelsOf(items);
+    const labels = allLabelsOf(items);
     assert.ok(labels.includes('打开文件夹…'));
     assert.ok(!labels.includes('复制工作区路径'));
     assert.ok(!labels.includes('关闭此工作区'));
+    // 没有 path 就没有「更多」（里面只有窗口类动作）
+    assert.ok(!labels.includes('更多'));
+});
+
+test('工作区菜单：每个项（含子菜单）都有已注册的图标；顶层分隔线不超过 3 条', () => {
+    for (const group of [
+        {path: 'D:/repos/foo', current: false},
+        {path: 'D:/repos/foo', current: true},
+        {path: '', current: false},
+    ]) {
+        const items = buildWorkspaceMenuItems(group, {...wsEnv([{path: 'D:/repos/bar', name: 'bar'}]), multiRoot: true});
+        for (const item of deepItems(items)) {
+            if (item.sep) continue;
+            assert.ok(item.icon, '菜单项缺 icon: ' + item.label);
+            assert.ok(ICONS[item.icon], '图标未注册: ' + item.icon + '（' + item.label + '）');
+        }
+        assert.ok(items.filter((it) => it.sep).length <= 3, '顶层分隔线不宜再增加');
+    }
+});
+
+test('工作区菜单：展开/折叠收进「分组显示」子菜单，主菜单顶层不再出现', () => {
+    const showOf = (expanded) => {
+        const items = buildWorkspaceMenuItems({path: 'D:/repos/foo', current: false}, {...wsEnv(), expanded});
+        const row = items.find((it) => it.label === '分组显示');
+        assert.ok(row && Array.isArray(row.submenu), '应有「分组显示」子菜单');
+        for (const act of ['expandOne', 'collapseOne', 'expandAll', 'collapseAll']) {
+            assert.ok(!items.some((it) => it.act === act), '顶层不应再出现 ' + act);
+        }
+        return row.submenu.map((s) => s.act);
+    };
+    assert.deepEqual(showOf(true), ['collapseOne', 'expandAll', 'collapseAll']);
+    assert.deepEqual(showOf(false), ['expandOne', 'expandAll', 'collapseAll']);
 });
 
 test('工作区菜单：最近打开以子菜单给出，act=openRecent 带路径', () => {
@@ -194,7 +235,7 @@ test('工作区菜单：最近打开以子菜单给出，act=openRecent 带路�
         {path: 'D:/repos/foo', current: true},
         wsEnv([{path: 'D:/repos/bar', name: 'bar'}, {path: 'D:/repos/baz'}]),
     );
-    const recentItem = items.find((it) => it.submenu);
+    const recentItem = items.find((it) => it.label === '最近打开的工作区');
     assert.ok(recentItem, '应有最近打开子菜单');
     assert.equal(recentItem.submenu.length, 2);
     assert.equal(recentItem.submenu[0].label, 'bar');
