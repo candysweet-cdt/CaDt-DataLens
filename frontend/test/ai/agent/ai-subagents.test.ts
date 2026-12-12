@@ -360,6 +360,11 @@ test('resolveSubAgentRounds：配置缺省 → 内置 200；单次缺省 → 配
     assert.equal(resolveSubAgentRounds(undefined, 1), 3, '配置低于下限钳到 3');
     assert.equal(resolveSubAgentRounds('80', 120), 80, '数字字符串照常解析');
     assert.equal(resolveSubAgentRounds('abc', 120), 120, '解析不了回落配置值');
+    // 0 = 不限轮次：只有显式点名才生效（设置项仍收 3–200，默认派单不许变成无界）。
+    assert.equal(resolveSubAgentRounds(0, 120), 0, '显式 0 = 不限轮次');
+    assert.equal(resolveSubAgentRounds('0', 120), 0, '字符串 0 同样是不限');
+    assert.equal(resolveSubAgentRounds(-5, 120), 3, '负数不是不限哨兵，按下限钳');
+    assert.equal(resolveSubAgentRounds(undefined, 0), 3, '设置里的 0 不算不限（会被钳到下限）');
 });
 
 test('subReadScopeOf：读边界退化为纯字段——full 封顶 auto，其余继承，脏数据回 read', () => {

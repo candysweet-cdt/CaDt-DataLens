@@ -41,6 +41,15 @@ test('background：能力快照缺 fs 时按只读兜底（不能报成完全权
     assert.equal(/完全权限/.test(out), false);
 });
 
+test('background：maxRounds=0 的回执说「不限轮次」而不是「轮次上限 0」', async () => {
+    const sub = {id: 'sub-0', name: '长跑', depth: 1, maxRounds: 0, capabilities: {preset: 'host.default', fs: {mode: 'read-only'}}};
+    const {handlers} = make({sub});
+    const out = await handlers.spawn_agent({name: '长跑', task: 't', mode: 'background', maxRounds: 0}, ctx());
+    assert.match(out, /不限轮次/);
+    assert.match(out, /每 200 轮/);
+    assert.equal(/轮次上限 0/.test(out), false);
+});
+
 test('blocking：等结论并把终态拼进回执头', async () => {
     const {handlers, calls} = make({meta: {name: '审查', state: 'stopped', rounds: 2, ms: 1500, tokens: 88}});
     const out = await handlers.spawn_agent({name: '审查', task: 't'}, ctx());

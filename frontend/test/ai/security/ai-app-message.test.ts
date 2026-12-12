@@ -38,6 +38,10 @@ test('旧会话按固定前缀识别应用消息', () => {
     const warn = detectAppMessage('［子代理权限警告］已派出完全权限子代理「跨目录调查」。\n该子代理命令不进沙箱…');
     assert.deepEqual(warn, {kind: 'scope-warning', label: '子代理权限警告', icon: 'warn'});
     assert.equal(appMessageIcon({kind: 'scope-warning'}), 'warn');
+    // 无限轮次里程碑提醒：前缀与 buildRoundWarning 同源，卡片图标走时钟
+    const roundWarn = detectAppMessage('［子代理轮次提醒 · 长跑调查］后台子代理「长跑调查」（id=sub-9）已跑到第 400 轮…');
+    assert.deepEqual(roundWarn, {kind: 'subagent-round', label: '子代理轮次提醒 · 长跑调查', icon: ''});
+    assert.equal(appMessageIcon({kind: 'subagent-round'}), 'clock');
     assert.equal(detectAppMessage('普通用户消息'), null);
     assert.equal(detectAppMessage(''), null);
 });

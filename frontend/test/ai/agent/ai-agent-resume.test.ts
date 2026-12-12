@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
-    encodeAgentRun, normalizeAgentRuns, mergeAgentRun, resumePlanOf, wasInterrupted,
+    encodeAgentRun, normalizeAgentRuns, mergeAgentRun, resumePlanOf, wasInterrupted, clampAgentRounds,
     AI_AGENT_RUN_MAX, AI_AGENT_RUN_MSG_MAX, AI_AGENT_RUN_VERSION,
 } from '../../../src/ai/agent/ai-agent-resume.ts';
 import {serializeCapabilities} from '../../../src/ai/agent/agent-capabilities.ts';
@@ -71,6 +71,19 @@ test('encodeAgentRun：转录超限时首条必留、其余取尾部', () => {
 test('encodeAgentRun：缺 id 返回 null', () => {
     assert.equal(encodeAgentRun(null), null);
     assert.equal(encodeAgentRun({}), null);
+});
+
+test('轮次预算 0 = 不限：编码 / 归一 / 续跑判定都原样保留（不被 1 或 200 吞掉）', () => {
+    const run = encodeAgentRun(makeSub({maxRounds: 0}), 'running');
+    assert.equal(run.maxRounds, 0, '快照保留「不限」哨兵');
+    const restored = normalizeAgentRuns([run])[0];
+    assert.equal(restored.maxRounds, 0, '归一不把 0 压成 1');
+    // 不限轮次没有可判满的预算：500 轮的历史记录仍可续跑（`rounds >= 0` 恒真会永远拒绝）
+    assert.equal(resumePlanOf({...restored, rounds: 500}).ok, true);
+    assert.equal(clampAgentRounds(undefined), 40, '缺字段回落旧默认');
+    assert.equal(clampAgentRounds(0), 0);
+    assert.equal(clampAgentRounds(-3), 40, '负数不是不限哨兵');
+    assert.equal(clampAgentRounds(9999), 200, '有限值仍钳到上限');
 });
 
 test('normalizeAgentRuns：丢坏数据、按 id 去重、按 updatedAt 倒序、封顶', () => {

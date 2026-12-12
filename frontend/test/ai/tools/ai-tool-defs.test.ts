@@ -30,6 +30,10 @@ test('buildSpawnAgentDef：默认轮次取自设置，模型看到的是真实�
     assert.ok(withModel.parameters.properties.model, '有候选要加 model 参数');
     assert.ok(withModel.description.includes('「m1」（便宜模型）'), '候选清单要写进描述');
     assert.ok(withModel.parameters.properties.maxRounds.description.includes('default 60'));
+    // 默认档的语义必须写全：省略模型 = 设置里的默认子代理模型，而该设置未配置时跟随派出方会话
+    // （代码三级优先 ai-subagents.ts 的 pickedModel || subAgentModelTarget() || profileOf(parentSession)）。
+    assert.ok(withModel.description.includes("follows the dispatching session's model when unset"),
+        '描述要写明未配置默认子代理模型时继承派出方会话的模型');
 });
 
 test('buildSpawnAgentDef：def 仍是纯 name/description/parameters 载荷', () => {

@@ -1613,9 +1613,14 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // 子代理请求配置：设置里指定了专用模型（设置 → AI 助手 → 子代理 · 子代理模型）且它仍然存在时用那个模型（连同该账号的
     // 连接信息与条目参数），否则跟随派出方 profile/entry。冷唤醒重放走同一条口径，保证「同一次派单前后用同一个模型」。
-    function subAgentConfigFor(profile: any, entry: any) {
-        const target = resolveModelRefTarget(config.subAgentModel, config.profiles, config.profileGroups);
-        return target ? configForProfile(target.account, target.entry) : configForProfile(profile, entry);
+    // 第三参 target 是派单点已经解析好的模型档（null = 跟随派出方）：给了就地用，避免「pin 进子代理会话的模型」
+    // 与「请求配置」各读一次 config.subAgentModel 而在两次读取之间改了设置时出现会话窗口与真实请求模型不一致。
+    // 省略第三参（冷唤醒 / 兜底路径）才现场解析设置。
+    function subAgentConfigFor(profile: any, entry: any, target?: any) {
+        const resolved = arguments.length >= 3
+            ? target
+            : resolveModelRefTarget(config.subAgentModel, config.profiles, config.profileGroups);
+        return resolved ? configForProfile(resolved.account, resolved.entry) : configForProfile(profile, entry);
     }
 
     // 子代理模型档的目标（null = 跟随派出方）。派遣点用它 pin 子代理会话，让上下文窗口 /
@@ -2015,6 +2020,7 @@ export function createAIPanel(options: AIPanelOptions) {
             archiveSession: (...args: Parameters<typeof lifecycle.archiveSession>) => lifecycle.archiveSession(...args),
             deleteSession: (...args: Parameters<typeof lifecycle.deleteSession>) => lifecycle.deleteSession(...args),
             vacuumSessionArchive: (...args: Parameters<typeof sessionReload.vacuumArchive>) => sessionReload.vacuumArchive(...args),
+            regenerateTitle: (s: any) => autoTitle.refreshTitle(s),
             newSession: (...args: Parameters<typeof newSession>) => newSession(...args),
             newSessionInWorkspace: (...args: Parameters<typeof newSessionInWorkspace>) => newSessionInWorkspace(...args),
             getVisibleSessions: () => getVisibleSessions(),

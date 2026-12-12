@@ -637,11 +637,11 @@ export const AI_TOOL_DEFS = {
             properties: {
                 name: {type: 'string', description: 'Subagent name (2–16 characters, e.g. 「依赖调查」 or 「方案 B 审查」)'},
                 task: {type: 'string', description: 'The complete task description (goal + focus + expected conclusion shape; in isolation mode, spell out the isolation prefix and which files it may change)'},
-                maxRounds: {type: 'integer', description: 'Round limit 3–200, default 200. For nested dispatch (when you are a subagent yourself) omitting it inherits your own limit. Running out forces a wrap-up (summary of current progress, lower quality): give complex read-only exploration or planning tasks plenty (100–200); 5–10 rounds suffice for tiny questions'},
+                maxRounds: {type: 'integer', description: 'Round limit 3–200, default 200; 0 = unlimited (background only — the call fails in blocking mode). Unlimited runs continue until agent_stop, until auto-compact gives up, or until the message cap forces a wrap-up, and they post a progress notice to your inbox every 200 rounds. For nested dispatch (when you are a subagent yourself) omitting it inherits your own limit. Running out forces a wrap-up (summary of current progress, lower quality): give complex read-only exploration or planning tasks plenty (100–200); 5–10 rounds suffice for tiny questions'},
                 mode: {
                     type: 'string',
                     enum: ['blocking', 'background'],
-                    description: 'blocking (default) = wait for its conclusion, and several blocking dispatches run serially; background = return immediately and run in parallel, notified when done. For parallelism (several directions at once) every dispatch must pass background',
+                    description: 'blocking (default) = wait for its conclusion, and several blocking dispatches run serially; background = return immediately and run in parallel, notified when done. For parallelism (several directions at once) every dispatch must pass background. Unlimited rounds (maxRounds=0) require background',
                 },
                 preset: {
                     type: 'string',
@@ -1341,7 +1341,8 @@ export function buildSpawnAgentDef(choices: any, defaultRounds: any) {
             .map((choice: any) => (choice.model ? `「${choice.model}」（${choice.label}）` : `「${choice.label}」`))
             .join(' / ');
         description += ' To pick a model for the subagent, pass one of these candidates — ' + options
-            + '; omitted uses the default subagent model from settings. Prefer a cheap fast model for read-heavy, short-conclusion work such as searching and summarizing; '
+            + '; omitted uses the default subagent model from settings, which follows the dispatching session\'s model when unset. '
+            + 'Prefer a cheap fast model for read-heavy, short-conclusion work such as searching and summarizing; '
             + 'do not downgrade for review or approach evaluation; a value outside the list fails outright.';
         (properties as Record<string, any>).model = {type: 'string', description: 'Which model the subagent uses; see the candidate list in the tool description; omitted = the default'};
     }

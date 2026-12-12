@@ -34,6 +34,18 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
     return Math.max(min, Math.min(max, n));
 }
 
+/**
+ * 轮次预算归一：0 = 不限轮次（与 ai-subagents 的 resolveSubAgentRounds 同口径），必须原样保留——
+ * clampInt(…, 1, 200, …) 会把「不限」压成 1 轮，续跑直接判满、复活后立刻收尾。
+ * 非法值（缺字段 / 负数 / 非数字）回落 fallback；有限值仍按 [1, 200] 钳制。
+ */
+export function clampAgentRounds(value: unknown, fallback = 40): number {
+    if (value === null || value === undefined || value === '') return fallback;
+    const n = Math.round(Number(value));
+    if (!Number.isFinite(n) || n < 0) return fallback;
+    return n === 0 ? 0 : Math.max(1, Math.min(200, n));
+}
+
 // 转录裁剪：首条（派单 task）必留，其余从尾部取，保证「任务是什么」永远可读。
 function trimMessages(messages: unknown): Array<Record<string, unknown>> {
     const list = Array.isArray(messages) ? messages.filter((m) => m && typeof m === 'object') : [];
@@ -76,7 +88,7 @@ export function encodeAgentRun(sub: any, state?: string) {
         grantedAt: capabilities ? capabilities.granted.at : 0,
         parentSessionId: textOf(sub.parentSessionId),
         rootSessionId: textOf(sub.rootSessionId) || textOf(sub.parentSessionId),
-        maxRounds: clampInt(sub.maxRounds, 1, 200, 40),
+        maxRounds: clampAgentRounds(sub.maxRounds, 40),
         baseRound: clampInt(flow.baseRound, 1, 10000, 1),
         rounds: clampInt(flow.roundNo, 0, 10000, 0),
         startedAt: clampInt(sub.startedAt, 0, Number.MAX_SAFE_INTEGER, 0),
@@ -141,7 +153,7 @@ export function normalizeAgentRuns(raw: any): any[] {
             capabilities,
             parentSessionId,
             rootSessionId: textOf(item.rootSessionId) || parentSessionId,
-            maxRounds: clampInt(item.maxRounds, 1, 200, 40),
+            maxRounds: clampAgentRounds(item.maxRounds, 40),
             baseRound: clampInt(item.baseRound, 1, 10000, 1),
             rounds: clampInt(item.rounds, 0, 10000, 0),
             startedAt: clampInt(item.startedAt, 0, Number.MAX_SAFE_INTEGER, 0),
@@ -205,8 +217,9 @@ export function resumePlanOf(run: any): { ok: boolean; reason: string; } {
     if (!textOf(detail.profileId)) return {ok: false, reason: '快照缺少模型账号'};
     if (run.state === 'done') return {ok: false, reason: '已完成，无需续跑'};
     const rounds = clampInt(run.rounds, 0, 10000, 0);
-    const cap = clampInt(run.maxRounds, 1, 200, 40);
-    if (rounds >= cap) return {ok: false, reason: '已用满轮次预算（' + rounds + '/' + cap + '）'};
+    const cap = clampAgentRounds(run.maxRounds, 40);
+    // cap = 0 是「不限轮次」：没有可判满的预算，直接放行（否则 rounds >= 0 恒真，永远拒绝续跑）。
+    if (cap > 0 && rounds >= cap) return {ok: false, reason: '已用满轮次预算（' + rounds + '/' + cap + '）'};
     return {ok: true, reason: ''};
 }
 

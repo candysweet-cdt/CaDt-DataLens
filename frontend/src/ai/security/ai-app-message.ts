@@ -37,6 +37,8 @@ export const APP_MESSAGE_ICONS: Record<string, string> = {
     interrupted: 'refresh',
     // 完全权限子代理警告：预警图标（显式派 full 档子代理时提醒主代理）
     'scope-warning': 'warn',
+    // 无限轮次子代理的里程碑提醒：时钟图标（每 200 轮提醒一次「还在跑」）
+    'subagent-round': 'clock',
 };
 
 export function normalizeAppMessage(raw: unknown): { kind: string; label: string; icon: string; } {
@@ -94,6 +96,9 @@ export function detectAppMessage(content: unknown): { kind: string; label: strin
     if (/^［定时任务权限提醒］/.test(text)) {
         return {kind: 'scope-warning', label: '定时任务 · 完全权限提醒', icon: 'warn'};
     }
+    // 无限轮次子代理的里程碑提醒：前缀与 buildRoundWarning 同源约定
+    const roundWarn = text.match(/^［子代理轮次提醒 · ([^］]+)］/);
+    if (roundWarn) return {kind: 'subagent-round', label: '子代理轮次提醒 · ' + roundWarn[1].trim(), icon: ''};
     const ask = text.match(/^［子代理提问 · ([^］]+)］/);
     if (ask) return {kind: 'subagent-ask', label: '子代理提问 · ' + ask[1].trim(), icon: ''};
     const settled = text.match(/^［子代理通知 · ([^］]+)］/);

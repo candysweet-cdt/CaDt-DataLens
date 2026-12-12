@@ -12,7 +12,7 @@
 // 能力面一句话回执里的 fs 档未知时按「只读」兜底——不能写成「完全权限」，那会让模型
 // 误以为派出去的子代理有写权。
 
-import {aiTextOf} from '../../core/ai-constants.ts';
+import {aiTextOf, AI_SUB_ROUNDS_WARN_EVERY} from '../../core/ai-constants.ts';
 import {agentLevelText} from '../../group/ai-team-model.ts';
 
 export type SpawnBundleDeps = {
@@ -41,8 +41,13 @@ export function createSpawnToolHandlers(deps: SpawnBundleDeps) {
                 const fsMode = caps.fs && caps.fs.mode ? caps.fs.mode : 'read-only';
                 const modeText = fsMode === 'workspace-write' ? '可写'
                     : (fsMode === 'danger-full-access' ? '完全权限' : '只读');
-                return '已在后台并行派出子代理「' + sub.name + '」（id=' + sub.id + '，' + agentLevelText(sub.depth) + '，轮次上限 ' +
-                    sub.maxRounds + '，能力 ' + (caps.preset || 'host.default') + ' · ' + modeText + '）——它正在独立运行、不占用你的回合，同一轮的其他后台派单也与之并行。\n完成后会自动通知你（进你的收件箱）；期间可继续其他工作，需要补充线索就 agent_send' +
+                // 0 = 不限轮次：回执必须说清「不限」以及每 N 轮会提醒一次，模型才知道
+                // 这不是「0 轮」也不是「马上收尾」。
+                const roundsText = Number(sub.maxRounds) > 0
+                    ? '轮次上限 ' + sub.maxRounds
+                    : '不限轮次（每 ' + AI_SUB_ROUNDS_WARN_EVERY + ' 轮向你的收件箱投一条进度提醒）';
+                return '已在后台并行派出子代理「' + sub.name + '」（id=' + sub.id + '，' + agentLevelText(sub.depth) + '，' +
+                    roundsText + '，能力 ' + (caps.preset || 'host.default') + ' · ' + modeText + '）——它正在独立运行、不占用你的回合，同一轮的其他后台派单也与之并行。\n完成后会自动通知你（进你的收件箱）；期间可继续其他工作，需要补充线索就 agent_send' +
                     '（urgent=true 插队）。要停下等回报用 wait_agent；不需要了用 agent_stop 停止并收集记录。';
             }
             const outcome = await deps.run(ctx, input);

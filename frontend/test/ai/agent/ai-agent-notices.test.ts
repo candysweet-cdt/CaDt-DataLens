@@ -4,7 +4,7 @@
 import test, {mock} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning, buildBgJobExitNotice, buildTerminalExitNotice, formatBgDuration, createAIAgentNotices, NOTICE_DEPTH_MAX, NOTICE_RETRY_DELAYS} from '../../../src/ai/agent/ai-agent-notices.ts';
+import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning, buildRoundWarning, buildBgJobExitNotice, buildTerminalExitNotice, formatBgDuration, createAIAgentNotices, NOTICE_DEPTH_MAX, NOTICE_RETRY_DELAYS} from '../../../src/ai/agent/ai-agent-notices.ts';
 import {stripTypes} from '../../_helpers/source-normalize.ts';
 
 test('buildFullScopeWarning：完全权限子代理警告文案带 id 与风险提示，前缀可归类', () => {
@@ -18,6 +18,21 @@ test('buildFullScopeWarning：完全权限子代理警告文案带 id 与风险�
     // 缺省名与无 id 也成立
     const bare = buildFullScopeWarning({});
     assert.match(bare.content, /^［子代理权限警告］/);
+    assert.doesNotMatch(bare.content, /id=/);
+});
+
+test('buildRoundWarning：无限轮次里程碑提醒带 id / 轮次 / 停止指引，前缀可归类', () => {
+    const notice = buildRoundWarning({name: '长跑调查', agentId: 'sub-9', rounds: 400, every: 200});
+    assert.equal(notice.kind, 'subagent-round');
+    assert.match(notice.label, /长跑调查/);
+    assert.match(notice.content, /^［子代理轮次提醒 · 长跑调查］/);
+    assert.match(notice.content, /第 400 轮/);
+    assert.match(notice.content, /sub-9/);
+    assert.match(notice.content, /agent_stop/);
+    // 缺省 every 按 200；轮次非法按 1 兜底，不出现「第 0 轮」
+    const bare = buildRoundWarning({rounds: 0});
+    assert.match(bare.content, /第 1 轮/);
+    assert.match(bare.content, /每 200 轮/);
     assert.doesNotMatch(bare.content, /id=/);
 });
 

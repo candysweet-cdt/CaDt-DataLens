@@ -97,6 +97,25 @@ export function buildFullScopeWarning(info: any) {
     };
 }
 
+// 无限轮次子代理的里程碑提醒（非阻塞）：每到 N 轮投给发起方一次——长任务不能悄无声息地
+// 跑到几百轮。首行前缀「［子代理轮次提醒 · X］」是 detectAppMessage 的归类依据，改动需同步
+// ai-app-message.ts（否则旧会话重放归不了类）。
+export function buildRoundWarning(info: any) {
+    const data = info || {};
+    const name = String(data.name || '子代理').trim() || '子代理';
+    const agentId = String(data.agentId || '').trim();
+    const rounds = Math.max(1, Math.round(Number(data.rounds) || 0));
+    const every = Math.max(1, Math.round(Number(data.every) || 200));
+    const idBit = agentId ? '（id=' + agentId + '）' : '';
+    return {
+        kind: 'subagent-round',
+        label: '子代理轮次提醒 · ' + name,
+        content: '［子代理轮次提醒 · ' + name + '］后台子代理「' + name + '」' + idBit +
+            '已跑到第 ' + rounds + ' 轮（不限轮次，仍在后台运行；每 ' + every + ' 轮提醒一次）。\n' +
+            '不需要它继续就跑 agent_stop 停止并收取结论；要补线索用 agent_send；看进度用 agent_tree。继续跑可以忽略本条。',
+    };
+}
+
 // 后台命令作业退出通知（background_command 的 cmd-exit 事件驱动，非轮询）：
 // 唤醒发起方读输出、汇报结果。首行前缀「［后台命令 · X］」与 detectAppMessage 的归类
 // 正则同源约定（改动必须同步 ai-app-message.js，否则旧会话重放归不了类）。

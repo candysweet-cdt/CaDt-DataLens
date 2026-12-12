@@ -10,11 +10,11 @@ import {createAIBgJobs} from './ai-bg-jobs.ts';
 import {createAITeamView} from '../group/ai-team-view.ts';
 import {agentTreeText} from '../group/ai-team-model.ts';
 import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
-import {aiClampInt, aiNowId, aiTextOf, AI_COMPACT_SYSTEM_PROMPT, AI_SCOPES} from '../core/ai-constants.ts';
+import {aiClampInt, aiNowId, aiTextOf, AI_COMPACT_SYSTEM_PROMPT, AI_SCOPES, AI_SUB_ROUNDS_WARN_EVERY} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
 import {aiStreamRetryBudget, shouldAutoRetryStream} from '../chat/ai-stream-retry.ts';
 import {encodeAgentEvent} from '../session/ai-session-store.ts';
-import {encodeAgentRun, normalizeAgentRuns, resumePlanOf} from './ai-agent-resume.ts';
+import {encodeAgentRun, normalizeAgentRuns, resumePlanOf, clampAgentRounds} from './ai-agent-resume.ts';
 import {presetPromptSections} from './ai-agent-preset.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIAppConfig, AIFlash} from '../core/ai-contract-types.ts';
@@ -35,7 +35,7 @@ import {
 import {AI_TOOL_DEFS, buildSpawnAgentDef} from '../tools/ai-tool-defs.ts';
 import {buildActionApprovalSpec} from '../../core/action-approval-spec.ts';
 import {inspectToolArguments} from '../tools/ai-tool-args.ts';
-import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning, buildBgJobExitNotice, createAIAgentNotices} from './ai-agent-notices.ts';
+import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning, buildRoundWarning, buildBgJobExitNotice, createAIAgentNotices} from './ai-agent-notices.ts';
 import {compactTranscriptOf, computeCompactCutoffByBudget, compactRetainBudget, buildCompactSummary, applyCompactToSession, buildCompactMessages, compactThresholdOf, COMPACT_KEEP_TAIL} from '../chat/ai-compact.ts';
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 // 纯函数改 import（依赖倒置 R1）。
@@ -103,16 +103,22 @@ export const AI_INBOX_WAIT_IDLE_BUDGET_SEC = 900;
 export const AI_SUB_ROUNDS_MIN = 3;
 export const AI_SUB_ROUNDS_MAX = 200;
 export const AI_SUB_ROUNDS_DEFAULT = 200;
+// 无限轮次哨兵（0 = 不限）：与群聊 maxRoundsOf(0) → Infinity 同口径。**只有 spawn_agent
+// 显式点名 0 才生效**——设置项仍收 3–200，避免「默认派单」变成无界任务。
+export const AI_SUB_ROUNDS_UNLIMITED = 0;
 
-// 轮次预算的统一解析：配置值缺省 → 内置默认；单次显式值缺省 → 配置值。
+// 轮次预算的统一解析：配置值缺省 → 内置默认；单次显式值缺省 → 配置值；显式 0 → 不限。
 // 不能直接用 aiClampInt(explicit, min, max, fallback)：它把 null / '' 算成 0 再 clamp 到 3，
-// 于是「没给」会变成「只跑 3 轮」（同 resolveWaitTimeoutSec 的坑）。
+// 于是「没给」会变成「只跑 3 轮」（同 resolveWaitTimeoutSec 的坑）。0 与 null 必须分开判。
 export function resolveSubAgentRounds(explicit: any, configured: any) {
     const base = (configured === null || configured === undefined || configured === '')
         ? AI_SUB_ROUNDS_DEFAULT
         : aiClampInt(configured, AI_SUB_ROUNDS_MIN, AI_SUB_ROUNDS_MAX, AI_SUB_ROUNDS_DEFAULT);
     if (explicit === null || explicit === undefined || explicit === '') return base;
-    return aiClampInt(explicit, AI_SUB_ROUNDS_MIN, AI_SUB_ROUNDS_MAX, base);
+    const n = Math.round(Number(explicit));
+    if (!Number.isFinite(n)) return base;
+    if (n === AI_SUB_ROUNDS_UNLIMITED) return AI_SUB_ROUNDS_UNLIMITED;
+    return aiClampInt(n, AI_SUB_ROUNDS_MIN, AI_SUB_ROUNDS_MAX, base);
 }
 
 // wait_agent 的 timeoutSec 解析（导出供单测——这里是「永久悬挂」的唯一入口）。不能用裸 aiClampInt：
@@ -558,8 +564,8 @@ export type AISubagentsDeps = {
     setChipsPopKind: (kind: string) => void;
     /** 工具 ctx 的键（宿主从不注入）。 */
     stream?: unknown;
-    /** 子代理请求配置（专用模型档；缺省回落 configForProfile）。 */
-    subAgentConfigFor: (profile: unknown, entry?: unknown) => unknown;
+    /** 子代理请求配置（专用模型档；缺省回落 configForProfile）。第三参 = 派单点已解析的模型档（省略才现场读设置）。 */
+    subAgentConfigFor: (profile: unknown, entry?: unknown, target?: SubAgentModelTarget) => unknown;
     /** 自选模型候选清单（spawn_agent 的 def 动态生成）。 */
     subAgentModelChoices: () => unknown[];
     /** 本次派单点名的模型（缺省 () => null = 跟随默认）。 */
@@ -671,6 +677,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 控体量）；子代理轮次预算可在设置里调（AI_SUB_ROUNDS_DEFAULT 是内置默认），撞顶时由强制收尾轮产出结论。
     // AI_SUB_MESSAGES_MAX 是第二道闸门：工具调用多时可能先撞消息数而不是轮次。
     const AI_SUB_MESSAGES_MAX = 400;
+    // 不限轮次时的消息闸门：400 条会把长跑子代理提前收尾（一轮至少 assistant + 工具结果两条），
+    // 所以放宽到 2000。真正的体量控制仍是轮边界的自动压缩（超 token 阈值即压，连续失败两次也会
+    // 走 wrapUp）——这里只是「压缩关掉 / 压不下去」时的最后兜底，防止上下文无界增长。
+    const AI_SUB_MESSAGES_MAX_UNLIMITED = 2000;
     // 终态记录保留上限（LRU）：超出先降级为「仅状态 + 结论摘要、不可续」，再超就删最早的。冷唤醒与子代理
     // 压缩都需要活引用（sub.session / profile / entry），不能 done 即删。
     const AI_SUB_RECORDS_MAX = 20;
@@ -1181,6 +1191,11 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             ? (parentLiveSub ? parentLiveSub.maxRounds : undefined)
             : roundsExplicit;
         const maxRounds = resolveSubAgentRounds(roundsInput, getConfig().subAgentRounds);
+        // 无限轮次只许后台：阻塞派单会一直 await 到子代理自己结束，不限轮次等于把主回合挂死
+        // （只有用户手动停止能解开）。确定性拒绝，不靠提示词自觉——与「ask_user 只在后台挂载」同一口径。
+        if (maxRounds === AI_SUB_ROUNDS_UNLIMITED && mode !== 'background') {
+            throw new Error('maxRounds=0（不限轮次）只能用于 mode=background：阻塞派单会一直等到子代理自己结束，主回合收不回来。请改传 mode="background"');
+        }
         const parentDepth = aiClampInt(ctx && ctx.agentDepth, 0, AI_SUB_DEPTH_MAX, 0);
         const depth = parentDepth + 1;
         // 层级上限 = 全局设置与父快照 delegation.maxDepth 取 min（§3：快照只收窄不放宽）。
@@ -1410,7 +1425,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             stopped: false,
             wrapUp: false,
             toolCalls: new Map(),
-            profileCfg: subAgentConfigFor(profile, entry),
+            profileCfg: subAgentConfigFor(profile, entry, modelTarget),
             systemPrompt: subSystemPromptFor(depth, mode, sub.capabilities, !!sub.worktree),
             usage: null,
         };
@@ -1469,8 +1484,15 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         if (!s.wrapUp) consumeSubInbox(sub);
         // 轮边界压缩（§4.10.2）：顺序固定为「先消费收件箱再判压缩」，否则刚到的指令会被
         // 压进摘要；预算已尽（wrapUp 在即）不再压缩，把剩余轮次留给收尾。
-        if (!s.wrapUp && s.roundNo < sub.maxRounds && maybeStartSubCompact(sub)) return;
-        if (!s.wrapUp && (s.roundNo >= sub.maxRounds || sub.session.messages.length > AI_SUB_MESSAGES_MAX)) {
+        // 不限轮次（maxRounds=0）必须照常压缩：`roundNo < 0` 恒假会把压缩整段跳过，
+        // 长跑子代理就只能一路涨到消息闸门被迫收尾。
+        const unlimitedRounds = !(Number(sub.maxRounds) > 0);
+        if (!s.wrapUp && (unlimitedRounds || s.roundNo < sub.maxRounds) && maybeStartSubCompact(sub)) return;
+        // 两道硬闸：轮次预算（仅有限预算时）与消息条数（不限轮次放宽到 AI_SUB_MESSAGES_MAX_UNLIMITED）。
+        const overRounds = !unlimitedRounds && s.roundNo >= sub.maxRounds;
+        const overMessages = sub.session.messages.length >
+            (unlimitedRounds ? AI_SUB_MESSAGES_MAX_UNLIMITED : AI_SUB_MESSAGES_MAX);
+        if (!s.wrapUp && (overRounds || overMessages)) {
             // 预算用尽不再直接收尾：先跑一轮「无工具强制总结」——探索成果不能扔，占位符只会让主代理拿不到任何
             // 可用结论。收尾轮不下发任何工具：模型只能输出文本（Go 侧空数组不下发 tools 字段）。
             // 万一模型仍幻觉出工具调用，runSubToolRound 直接拒绝并立即收尾——否则「拒绝 → 再请求 → 再幻觉」在收尾轮
@@ -1478,7 +1500,10 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             s.wrapUp = true;
             sub.session.messages.push({
                 role: 'user',
-                content: '轮次预算已用尽。不要再探索、不要调用任何工具：立即基于上面已完成的探索输出最终结论——要点 + 证据（path:line）。这是你返回给主代理的唯一结果。',
+                content: (overRounds
+                    ? '轮次预算已用尽。'
+                    : '上下文消息数已达兜底上限。') +
+                    '不要再探索、不要调用任何工具：立即基于上面已完成的探索输出最终结论——要点 + 证据（path:line）。这是你返回给主代理的唯一结果。',
                 ts: Date.now(),
             });
             const wrapAssistant = newAssistantMessage(sub.profile || profileOf(parentSessionOfSub(sub)), sub.entry || entryOf(parentSessionOfSub(sub)));
@@ -1488,6 +1513,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             return;
         }
         s.roundNo += 1;
+        // 不限轮次：每到 AI_SUB_ROUNDS_WARN_EVERY 的整数倍，向发起方投一条应用消息
+        // （非阻塞，忙则排到它下一轮边界）——长任务不能悄无声息地跑到几百轮。
+        if (unlimitedRounds && s.roundNo % AI_SUB_ROUNDS_WARN_EVERY === 0) warnSubRoundMilestone(sub);
         s.roundId = sub.id + '#' + s.baseRound + '-' + s.roundNo;
         s.toolCalls.clear();
         s.thinkStartedAt = 0;
@@ -1943,6 +1971,19 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         return !!(receipt && receipt.ok);
     }
 
+    // 无限轮次的里程碑提醒：每 AI_SUB_ROUNDS_WARN_EVERY 轮向发起方投一条应用消息。
+    // 投递失败只影响这条提醒本身，绝不打断子代理轮次（提醒是尽力而为）。
+    function warnSubRoundMilestone(sub: any) {
+        const rounds = Number(sub.flow && sub.flow.roundNo) || 0;
+        try {
+            deliverToParent(sub, buildRoundWarning({
+                name: sub.name, agentId: sub.id, rounds, every: AI_SUB_ROUNDS_WARN_EVERY,
+            }));
+        } catch (e) {
+            // 忽略原因：信箱是尽力而为通道，投不出去不能影响子代理继续工作
+        }
+    }
+
     // 孤儿接管：父代理走到终态**不级联**停运行中的下级（done 的下级结论可能还有
     // 价值；agent_stop 才显式级联，见 stopSubTree），但父结死后下级结算时 deliverToParent 会两头落空。终态时把仍在
     // 运行的直属下级改挂到最近的运行中祖先（祖父，收件箱投递可达）；没有运行中祖先就挂根会话（信箱投递可达）。
@@ -2278,7 +2319,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             parentToolMessage: toolMessage,
             name: record.name,
             task: record.task,
-            maxRounds: Number(record.maxRounds) || AI_SUB_ROUNDS_DEFAULT,
+            // 0 = 不限轮次必须原样保留：`Number(x) || 默认` 会把不限吞成 200（冷唤醒后立刻收尾）。
+            maxRounds: clampAgentRounds(record.maxRounds, AI_SUB_ROUNDS_DEFAULT),
             state: 'running',
             startedAt: Date.now(),
             renderTimer: 0,
