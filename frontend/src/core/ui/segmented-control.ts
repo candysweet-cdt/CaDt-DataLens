@@ -1,5 +1,6 @@
 // core/ui/segmented-control.ts：通用单选分段控件（中性浮起式）。
 // 只负责选项渲染、选中态、滑块、键盘导航与回调；图标、计数、禁用和具体业务均由调用方定义。
+// 滑块只跟随选中项：hover 只做文字/图标提亮，不前移滑块——误把「看一眼」当成切换会让控件显得抢手。
 // 视觉本体在 styles/app.css 的 .seg-ctl 段，深浅差异由 themes.json 的 --seg-ctl-* 令牌承担。
 
 import {el} from '../dom.ts';
@@ -119,7 +120,6 @@ class SegmentedControlImpl implements SegmentedControl {
     private thumbReady = false;
     private thumbFrame = 0;
     private thumbObserver: ResizeObserver | null = null;
-    private thumbHover = false;
 
     private readonly options: SegmentedControlOptions;
 
@@ -138,8 +138,6 @@ class SegmentedControlImpl implements SegmentedControl {
         this.renderAll();
         this.scheduleThumb(false);
         this.watchThumb();
-        this.element.addEventListener('pointerover', this.onPointerOver);
-        this.element.addEventListener('pointerleave', this.onPointerLeave);
         this.element.addEventListener('pointerdown', this.onPointerDown);
         this.element.addEventListener('click', this.onClick);
         this.element.addEventListener('keydown', this.onKeydown);
@@ -152,7 +150,6 @@ class SegmentedControlImpl implements SegmentedControl {
         if (value === '' && this.options.allowEmpty) {
             if (this.disabled || this.current === '') return false;
             this.current = '';
-            this.thumbHover = false;
             this.renderAll();
             this.scheduleThumb(true);
             return true;
@@ -161,7 +158,6 @@ class SegmentedControlImpl implements SegmentedControl {
         if (this.disabled || !record || value === this.current) return false;
         const changed = this.current !== value;
         this.current = value;
-        this.thumbHover = false;
         this.renderAll();
         this.scheduleThumb(true);
         if (fire && changed) this.options.onChange?.(value, record.item, event);
@@ -172,7 +168,6 @@ class SegmentedControlImpl implements SegmentedControl {
         this.records = (items || []).map((item) => ({item, button: null}));
         this.element.replaceChildren(this.thumb);
         this.applyRootAttrs();
-        this.thumbHover = false;
         this.current = this.normalizeInitialValue(value !== undefined ? value : this.current);
         this.renderAll();
         this.thumbReady = false;
@@ -196,7 +191,6 @@ class SegmentedControlImpl implements SegmentedControl {
     setDisabled = (next: boolean): void => {
         if (this.disabled === next) return;
         this.disabled = next;
-        this.thumbHover = false;
         this.applyRootAttrs();
         this.renderAll();
         this.scheduleThumb(false);
@@ -210,8 +204,6 @@ class SegmentedControlImpl implements SegmentedControl {
         if (this.options.expose) {
             delete (this.element as HTMLDivElement & { __segmentedControl?: SegmentedControl }).__segmentedControl;
         }
-        this.element.removeEventListener('pointerover', this.onPointerOver);
-        this.element.removeEventListener('pointerleave', this.onPointerLeave);
         this.element.removeEventListener('pointerdown', this.onPointerDown);
         this.element.removeEventListener('click', this.onClick);
         this.element.removeEventListener('keydown', this.onKeydown);
@@ -298,13 +290,8 @@ class SegmentedControlImpl implements SegmentedControl {
         return this.records.find(({item}) => item.value === this.current)?.button || null;
     }
 
-    private hoveredButton(): HTMLButtonElement | null {
-        if (!this.thumbHover) return null;
-        return this.records.find((record) => !record.item.disabled && record.button?.matches(':hover'))?.button || null;
-    }
-
     private thumbTarget(): HTMLButtonElement | null {
-        return this.hoveredButton() || this.selectedButton();
+        return this.selectedButton();
     }
 
     private moveThumb(animate: boolean): void {
@@ -377,20 +364,6 @@ class SegmentedControlImpl implements SegmentedControl {
         else this.scheduleThumb(true);
     }
 
-    private onPointerOver = (event: PointerEvent): void => {
-        const target = event.target as Element | null;
-        const button = target?.closest?.('button[data-value]') as HTMLButtonElement | null;
-        if (!button || !this.element.contains(button) || button.disabled) return;
-        this.thumbHover = true;
-        this.scheduleThumb(true);
-    };
-
-    private onPointerLeave = (): void => {
-        if (!this.thumbHover) return;
-        this.thumbHover = false;
-        this.scheduleThumb(true);
-    };
-
     private onPointerDown = (event: PointerEvent): void => {
         if (!this.options.preserveFocusOnPress || event.button !== 0) return;
         const target = event.target as Element | null;
@@ -405,7 +378,6 @@ class SegmentedControlImpl implements SegmentedControl {
         if (!button || !this.element.contains(button) || button.disabled) return;
         const value = button.dataset.value || '';
         if (value === this.current && !this.options.reselectable) return;
-        this.thumbHover = false;
         if (value === this.current) {
             this.scheduleThumb(true);
             const record = this.records.find(({item}) => item.value === value);

@@ -178,8 +178,8 @@
         "--seg-ctl-track-bg": "var(--surface-1)",
         "--seg-ctl-track-line": "var(--line)",
         "--seg-ctl-active-bg": "var(--surface-3)",
-        "--seg-ctl-active-line": "var(--line-strong)",
-        "--seg-ctl-active-shadow": "inset 0 1px 0 color-mix(in srgb, var(--text) 10%, transparent), 0 1px 2px color-mix(in srgb, var(--bg) 45%, transparent)",
+        "--seg-ctl-active-line": "transparent",
+        "--seg-ctl-active-shadow": "0 1px 2px color-mix(in srgb, var(--bg) 45%, transparent)",
         "--seg-ctl-badge-bg": "color-mix(in srgb, var(--text) 8%, transparent)",
         "--seg-ctl-active-badge-bg": "color-mix(in srgb, var(--text) 12%, transparent)",
 
@@ -395,8 +395,8 @@
         "--seg-ctl-track-bg": "var(--surface-1)",
         "--seg-ctl-track-line": "var(--line)",
         "--seg-ctl-active-bg": "var(--surface-0)",
-        "--seg-ctl-active-line": "var(--line-strong)",
-        "--seg-ctl-active-shadow": "inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent), 0 1px 2px color-mix(in srgb, var(--text) 10%, transparent)",
+        "--seg-ctl-active-line": "transparent",
+        "--seg-ctl-active-shadow": "0 1px 2px color-mix(in srgb, var(--text) 14%, transparent)",
         "--seg-ctl-badge-bg": "color-mix(in srgb, var(--text) 7%, transparent)",
         "--seg-ctl-active-badge-bg": "color-mix(in srgb, var(--text) 10%, transparent)",
 

@@ -172,7 +172,9 @@ const AI_PAIRS: {fg: string; bg: string; min: number; why: string}[] = [
     {fg: '--ai-seg-active-fg', bg: '--ai-seg-thumb-bg', min: 4.5, why: '会话列表分段控件选中文字'},
     {fg: '--text', bg: '--seg-ctl-active-bg', min: 4.5, why: '通用分段控件选中文字'},
     {fg: '--muted', bg: '--seg-ctl-track-bg', min: 4.5, why: '通用分段控件未选中文字'},
-    {fg: '--seg-ctl-active-line', bg: '--seg-ctl-track-bg', min: 3, why: '通用分段控件选中边界'},
+    // 选中面刻意不描边（作者 2026-12-12 定：无内发光、无描边，只靠面差 + 外阴影），
+    // 因此「选中边界」不再有可钉的颜色：浅色主题下选中面 #ffffff 与轨道 #f7f7f8 只差 1.06:1，
+    // 分层完全由 0 1px 2px 外阴影承担，强行按 3:1 钉会逼着把轨道压暗、改掉设计。
 ];
 
 function checkCombos(): {failures: string[]; checked: number} {

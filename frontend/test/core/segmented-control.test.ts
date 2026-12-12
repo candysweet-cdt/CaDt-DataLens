@@ -191,7 +191,7 @@ test('键盘导航：radio 默认激活、tabs 手动激活、Home/End 与禁用
     assert.equal(tabs.getValue(), 'a');
 });
 
-test('滑块：初始定位、点击滑动、hover 预览、离开回弹、尺寸更新与销毁', () => {
+test('滑块：初始定位、点击滑动、hover 不前移、尺寸更新与销毁', () => {
     const control = createSegmentedControl([{value: 'a', label: 'A'}, {value: 'b', label: 'B'}], {value: 'a'});
     const thumb = control.element.children[0] as any;
     const [a, b] = control.getButtons() as any[];
@@ -201,13 +201,11 @@ test('滑块：初始定位、点击滑动、hover 预览、离开回弹、尺�
     assert.equal(thumb.style.transform, 'translate(2px, 2px)');
     assert.equal(thumb.style.opacity, '1');
 
-    b.matches = () => true;
+    // hover 只提亮文字，滑块不动（曾经会做「悬停预览」，误触感强）
     (control.element as any).dispatch('pointerover', {target: {closest: () => b}});
     flushFrame();
-    assert.equal(thumb.style.transform, 'translate(44px, 2px)');
-    (control.element as any).dispatch('pointerleave', {});
-    flushFrame();
-    assert.equal(thumb.style.transform, 'translate(2px, 2px)');
+    assert.equal(thumb.style.transform, 'translate(2px, 2px)', '指针悬停不移动滑块');
+    assert.equal(control.getValue(), 'a', '悬停不改选中值');
 
     click(control, 'b');
     flushFrame();
@@ -223,7 +221,7 @@ test('滑块：初始定位、点击滑动、hover 预览、离开回弹、尺�
     const root = control.element as any;
     assert.deepEqual(root.listeners.click, []);
     assert.deepEqual(root.listeners.keydown, []);
-    assert.deepEqual(root.listeners.pointerover, []);
+    assert.equal(root.listeners.pointerover, undefined, '不再注册 hover 监听（滑块只跟随选中项）');
 });
 
 test('setItems / updateItem 保留当前值并刷新徽标，allowEmpty 支持无选中项', () => {

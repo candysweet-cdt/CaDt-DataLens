@@ -366,10 +366,58 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
     // 直接 removeSlot 会让后面的项往前补一格，肉眼就是一次闪烁。
     function placeSlotAtSource(): void {
         if (!draggedEl) return;
-        const el = ensureSlot(draggedSpan || draggedSize);
+        // 拖动源被 DOM 重建摘掉（parentElement 为 null）时不能再以它作参照：
+        // insertBefore 会抛 NotFoundError。这里交给 resyncAfterRebuild 去重新绑定。
         const parent = draggedEl.parentElement || slotParent();
+        if (draggedEl.parentElement !== parent) {
+            removeSlot();
+            return;
+        }
+        const el = ensureSlot(draggedSpan || draggedSize);
         if (el.parentElement === parent && el.nextSibling === draggedEl) return;
         parent.insertBefore(el, draggedEl);
+    }
+
+    // DOM 重建自愈：拖动中列表被整体重绘（`innerHTML = ''`、换父节点、标签条重排……）时，
+    // 拖动源与占位框会一起被摘出文档——slotEl 变量还指着已摘掉的旧节点、落点 target 又没变，
+    // setTarget 的「没变化」短路不会重画，占位框就再也回不来（肉眼：占位框消失、源行复位）。
+    // 这里按 id 把两样东西重新绑到当前 DOM 上并强制重画一次；只在检测到脱离时动作，
+    // 所以 dragover 高频调用也只是一两次 contains 判定。
+    function resyncAfterRebuild(): boolean {
+        if (destroyed || (!draggingId && !externalId)) return false;
+        let changed = false;
+        // 拖动源被换成了新的同 id 行：继续按住它收起（新节点不继承旧节点的类与内联样式）
+        if (draggedEl && (!draggedEl.isConnected || !container.contains(draggedEl))) {
+            const hit = collectItems().find(([, id]) => id === draggingId);
+            if (!hit) {
+                // 行真的没了（消息被消费 / 删除）：没有源位置可顶，占位框一并撤掉
+                draggedEl = null;
+                removeSlot();
+                return true;
+            }
+            const next = hit[0];
+            const box = next.getBoundingClientRect();
+            if (axis === 'x') {
+                draggedSize = box.width;
+                draggedCross = box.height;
+            } else {
+                draggedSize = box.height;
+                draggedCross = box.width;
+            }
+            next.classList.add(draggingClass);
+            // 与起拖同语义：占位框顶住原位，源行本身收起
+            sourcePrevDisplay = next.style.display;
+            next.style.display = 'none';
+            draggedEl = next;
+            changed = true;
+        }
+        // 占位框被重建掉：丢掉旧引用，让 ensureSlot 重新造一个插回正确位置
+        if (slotEl && (!slotEl.isConnected || !container.contains(slotEl))) {
+            slotEl = null;
+            changed = true;
+        }
+        if (changed) renderShifts();
+        return changed;
     }
 
     function clearShifts(): void {
@@ -608,6 +656,8 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         if (destroyed) return;
         const external = !draggingId && !!externalId;
         if (!draggingId && !externalId) return;
+        // 列表被重建过（行 DOM 换了一批）时先绑回当前节点，落点判定与占位显示才能继续
+        resyncAfterRebuild();
         const next = computeDropTarget(rects, draggingId, contentPointer(event.clientX, event.clientY));
         const rejected = !!(next && draggingId && options.canDrop && !options.canDrop(draggingId, next.targetId, next.before));
         if (rejected) {
@@ -705,7 +755,12 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
 
     let observer: MutationObserver | null = null;
     if (typeof MutationObserver === 'function') {
-        observer = new MutationObserver(() => syncDraggable());
+        observer = new MutationObserver(() => {
+            syncDraggable();
+            // 重建把拖动源 / 占位框一起摘掉时立刻自愈：不等下一次 dragover
+            //（指针不动的话就永远看不到落点，用户只看到占位框凭空消失）
+            resyncAfterRebuild();
+        });
         observer.observe(container, {childList: true, subtree: true});
     }
     syncDraggable();

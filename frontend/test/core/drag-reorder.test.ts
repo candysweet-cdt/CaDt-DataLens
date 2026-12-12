@@ -200,3 +200,26 @@ test('slot 模式：落点插空内容占位框，源位置收起（不复制拖
     assert.ok(src.includes('draggedEl.style.display = sourcePrevDisplay'), 'dragend 要恢复源元素 display');
     assert.ok(src.includes('removeSlot();'), 'cleanup / releaseExternalDrag 都要移除占位框');
 });
+
+test('slot 模式：拖动中 DOM 重建后自愈（占位框与拖动源重新绑回当前节点）', () => {
+    // 背景：列表拖动中被整体重绘（innerHTML='' / 换父节点）时，slotEl 变量还指着已摘掉的节点，
+    // 而 setTarget 对「落点没变」短路、不会重画 —— 占位框就永久消失（实测于 composer 排队消息拖动）。
+    assert.ok(src.includes('function resyncAfterRebuild'), '内核要有 DOM 重建自愈函数');
+    const resync = src.slice(src.indexOf('function resyncAfterRebuild'), src.indexOf('function clearShifts'));
+    assert.ok(resync.includes('container.contains(draggedEl)') && resync.includes('draggedEl.isConnected'),
+        '要检测拖动源是否被重建摘出文档');
+    assert.ok(resync.includes('container.contains(slotEl)') && resync.includes('slotEl.isConnected'),
+        '要检测占位框是否被重建摘出文档');
+    assert.ok(resync.includes('slotEl = null') && resync.includes('renderShifts()'),
+        '占位框失效后要丢引用并强制重画（不能等 setTarget 的差值短路）');
+    assert.ok(resync.includes('draggedEl = next') && resync.includes("next.style.display = 'none'"),
+        '拖动源被换新节点时要重新按住收起，否则源行复位');
+    const dragOver = src.slice(src.indexOf('function handleDragOver'), src.indexOf('function handleDocumentDragOver'));
+    assert.ok(dragOver.includes('resyncAfterRebuild();'), 'dragover 要兜一次自愈（MutationObserver 之外的情况）');
+    assert.ok(src.includes('observer = new MutationObserver(() => {') && src.includes('resyncAfterRebuild();'),
+        'MutationObserver 要在重建当帧自愈，不等指针移动');
+    // 拖动源脱离文档时 placeSlotAtSource 不能再拿它当 insertBefore 参照（会抛 NotFoundError）
+    const atSource = src.slice(src.indexOf('function placeSlotAtSource'), src.indexOf('function resyncAfterRebuild'));
+    assert.ok(atSource.includes('draggedEl.parentElement !== parent'),
+        '源节点不在父节点里时要放弃 insertBefore 参照');
+});
