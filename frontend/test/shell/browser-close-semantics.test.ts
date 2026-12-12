@@ -1,10 +1,10 @@
 // browser-close-semantics.test.ts：浏览器标签页「关闭」语义的接线护栏。
 //
-// 关闭行为按来源分三类，三条都必须保持独立：
-//   · 用户自己开的浏览器 / 个人浏览器          → BrowserClose 真关
-//   · AI 开的前台标签页（不是 mode=background） → 同样真关，AI 下次工具调用发现实例不在而重建
-//   · AI 的 mode=background 实例被点开成标签页  → 退回后台（实例离屏保留、会话 browserTabId 不动）
-//   · AI 主动 close_browser_tab                → 真关（不能套用「用户关标签」的退回后台语义）
+// 关闭行为按来源分两类，必须保持独立：
+//   · 用户自己开的浏览器 / 个人浏览器、用户交给 AI 接管的标签 → BrowserClose 真关
+//   · AI 会话自建的标签页（tab 模式后台创建 / mode=background 实例被点开成标签页）
+//     → 退回后台（实例离屏保留、会话 browserTabId 不动，AI 继续用同一实例）
+//   · AI 主动 close_browser_tab                              → 真关（不能套用「用户关标签」的退回后台语义）
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -21,25 +21,32 @@ function sliceTop(text: string, signature: string) {
     return signature + (next ? rest.slice(0, next.index) : rest);
 }
 
-test('只有「background 实例点开成的标签页」带 browserBgMaterialized 标记', () => {
+test('materializeBrowserTab 打显式标记（background 实例被点开）', () => {
     const ui = src('bridge/bridge-ui.ts');
     const materialized = sliceTop(ui, 'function materializeBrowserTab(');
     assert.match(materialized, /browserBgMaterialized:\s*true/,
         'materializeBrowserTab 必须打标记，否则关标签页会真关掉 AI 的后台实例');
-    // AI 前台标签页（openBrowserTab）不能带这个标记：它关闭时应真关实例
+    // AI 自建标签页的判据是 aiSessionId，不靠这个标记：openBrowserTab 不能顺手打上，
+    // 否则「mode=background 被点开」与「tab 模式后台创建」在语义上分不开
     const opened = sliceTop(ui, 'function openBrowserTab(');
     assert.doesNotMatch(opened, /browserBgMaterialized/,
-        'openBrowserTab 不能打这个标记（AI 前台标签页关闭要真关，AI 收不到「退回后台」待遇）');
+        'openBrowserTab 不能打这个标记（AI 自建标签页的退回后台由 aiSessionId 判据负责）');
 });
 
-test('closeDocNow：只在非强制 + 有标记时退回后台，其余走 BrowserClose', () => {
+test('closeDocNow：只在非强制 + 判据命中时退回后台，其余走 BrowserClose', () => {
     const body = sliceTop(src('editor/editor-groups.ts'),
         'function closeDocNow(doc: any, remember: any = true, opts: any = undefined) {');
     assert.match(body, /opts && opts\.closeBrowserInstance/, 'AI 主动关闭必须能强制真关');
-    assert.match(body, /isStowedBackgroundBrowserDoc\(doc\)/, '退回后台判据走 core 单一来源');
+    assert.match(body, /shouldStowBrowserDocOnClose\(doc\)/, '退回后台判据走 core 单一来源');
     assert.match(body, /deps\.stowAIBrowserTab\(doc\)/, '宿主钩子未接线时退回后台会静默失效');
     assert.match(body, /if \(!stowed && doc\.browser && deps\.backend\.BrowserClose\)/,
         'BrowserClose 必须在「没退回后台」分支里');
+});
+
+test('adopt_browser_tab 打 browserAITakenOver：接管标签关闭仍是真关', () => {
+    const body = sliceTop(src('shell/actions/app-action-browser-memo.ts'), 'adopt_browser_tab: async (p, ctx) => {');
+    assert.match(body, /doc\.browserAITakenOver\s*=\s*true/,
+        '接管标签必须显式排除出「关标签退回后台」（否则用户关自己的标签，实例留在后台跑）');
 });
 
 test('stowAIBrowserTab：重新登记后台归属 + 探活 + 停靠', () => {

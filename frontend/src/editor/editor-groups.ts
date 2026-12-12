@@ -32,7 +32,7 @@ import {formats, detectFormat, defaultMediaMode, isKnownCodeFileName} from '../c
 import {truncateLongLines} from './engine/long-line.ts';
 import {installStickyScroll} from './engine/sticky-scroll.ts';
 
-import {tabKindOf, tabMetaOf, tabIconName, isStowedBackgroundBrowserDoc} from '../core/tab-kinds.ts';
+import {tabKindOf, tabMetaOf, tabIconName, shouldStowBrowserDocOnClose} from '../core/tab-kinds.ts';
 import {showPatchView, disposePatchView} from './patch-view.ts';
 import {legacyPathKey} from '../core/path-key.ts';
 // 宿主注入的宽 deps：只列工厂体实际读取的键；函数键统一签名，值键按实际形态标注。
@@ -2212,11 +2212,11 @@ function closeDocNow(doc: any, remember: any = true, opts: any = undefined) {
             refreshScratchTree();
         }
     }
-    // mode=background 实例被用户点开成标签页后关闭 = 退回后台（实例离屏保留、会话 browserTabId
-    // 不动），AI 继续在同一实例上操作。
-    // 其余浏览器 doc 仍真关（释放 WebView2）：用户自己开的标签、个人浏览器、AI 的前台标签页，
-    // 以及 AI 主动关闭（opts.closeBrowserInstance）。
-    const stowed = !(opts && opts.closeBrowserInstance) && isStowedBackgroundBrowserDoc(doc) &&
+    // AI 会话自建的浏览器标签页关闭 = 退回后台（实例离屏保留、会话 browserTabId 不动），
+    // AI 继续在同一实例上操作；mode=background 实例被点开成的标签页同样走这条。
+    // 其余浏览器 doc 真关（释放 WebView2）：用户自己开的标签、个人浏览器、用户交给 AI 接管的
+    // 标签页，以及 AI 主动关闭（opts.closeBrowserInstance）。
+    const stowed = !(opts && opts.closeBrowserInstance) && shouldStowBrowserDocOnClose(doc) &&
         typeof deps.stowAIBrowserTab === 'function' && deps.stowAIBrowserTab(doc) === true;
     if (!stowed && doc.browser && deps.backend.BrowserClose) {
         deps.backend.BrowserClose(doc.id).catch(() => {});

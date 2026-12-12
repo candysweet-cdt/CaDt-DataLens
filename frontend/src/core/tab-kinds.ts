@@ -133,13 +133,24 @@ export function tabKindByName(kind: string): TabKind | null {
 }
 
 /**
- * 是否为「AI 的 mode=background 实例被用户点开成标签页」的 doc（关闭时应退回后台）。
+ * 关闭这个浏览器 doc 时是否「退回后台」（实例离屏保留）而不是真关（BrowserClose）。
  *
- * 关闭语义按来源分三类：用户自己开的标签页 / 个人浏览器、AI 开的前台标签页 → 真关（BrowserClose）；
- * 只有 background 实例被点开成标签页这一种，关标签页 = 退回后台（实例离屏保留，AI 继续用同一实例）。
- * 判据只看显式标记 browserBgMaterialized（由 bridge 的 materializeBrowserTab 写入），
- * 不用 aiSessionId 推断——AI 的前台标签页也有 aiSessionId，但它关闭时应真关。
+ * 关闭语义按来源分两类：
+ *   · AI 会话自建的浏览器标签页（doc.aiSessionId 非空）——标签页只是会话实例的一个视图。
+ *     AI 以 `mode=background` 建的无标签实例被用户「终端」胶囊点开（bridge 的
+ *     materializeBrowserTab 打 browserBgMaterialized）也算这一类。关闭 = 收起视图，
+ *     实例离屏保留、会话 browserTabId 不动，AI 下一次 browser_* 继续在同一实例上
+ *     （2026-12-12 修订：此前只有 materialize 的实例退回后台，AI 以 tab 模式后台创建的
+ *     标签页关闭会被真关，用户的「点开看一眼再关掉」直接把 AI 正在用的浏览器销毁，
+ *     AI 下次调用只能重建一个 about:blank，页面全丢）。
+ *   · 用户自己的标签页 / 个人浏览器、以及用户交给 AI 接管的标签（adopt 时打
+ *     browserAITakenOver）——真关，释放 WebView2。
+ *
+ * AI 主动关闭（close_browser_tab 工具 / 动作）不经过这条判据：closeDocNow 的
+ * opts.closeBrowserInstance 会强制真关。
  */
-export function isStowedBackgroundBrowserDoc(doc: Record<string, any> | null | undefined): boolean {
-    return !!(doc && doc.browser && doc.browserBgMaterialized === true);
+export function shouldStowBrowserDocOnClose(doc: Record<string, any> | null | undefined): boolean {
+    if (!doc || !doc.browser) return false;
+    if (doc.browserBgMaterialized === true) return true;
+    return !!String(doc.aiSessionId || '').trim() && doc.browserAITakenOver !== true;
 }

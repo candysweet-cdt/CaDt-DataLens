@@ -38,6 +38,8 @@ export function createAppBrowserMemoActions(deps: AppBrowserMemoDeps): Record<st
             if (String(other.aiSessionId || '') !== String(sessionId)) continue;
             other.aiSessionId = '';
             other.aiSessionTitle = '';
+            // 旧标签不再属于 AI：连「用户交给 AI 的标签」标记一起撤掉（关标签语义回到真关）
+            other.browserAITakenOver = false;
         }
     }
     return {
@@ -97,6 +99,9 @@ export function createAppBrowserMemoActions(deps: AppBrowserMemoDeps): Record<st
                 // 接管新标签 = 会话改绑：同会话的无标签后台实例不再可达，先回收
                 await deps.releaseBackgroundBrowser(ctx.callerSessionId);
                 doc.aiSessionId = String(ctx.callerSessionId);
+                // 显式标记「这是用户交给 AI 的标签」：关闭它 = 用户想关掉自己的标签页，
+                // 必须真关实例（关标签退回后台只适用于 AI 自建的标签页，见 tab-kinds 判据）。
+                doc.browserAITakenOver = true;
                 let title = '';
                 try { title = String(deps.sessionTitleOf(doc.aiSessionId) || ''); } catch (e) { title = ''; }
                 doc.aiSessionTitle = title;
