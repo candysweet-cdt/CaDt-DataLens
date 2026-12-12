@@ -443,8 +443,8 @@ async function loadGitBranches(includeRemote?: boolean | undefined) {
     if (gitBranchPopState.open) renderGitBranchPopover();
 }
 
-/** @param {Element | null} anchor 弹层锚点（触发按钮） */
-function showBranchMenu(anchor: Element | null) {
+/** @param {Element | null} anchor 弹层锚点（触发按钮） @param {string} [dirArg] 指定仓库目录（缺省取窗口的 git 根） */
+function showBranchMenu(anchor: Element | null, dirArg?: string) {
     if (!deps.els.gitBranchPop) return;
     if (deps.isToolbarPopOpen(deps.els.gitBranchPop)) {
         closeGitBranchPopover();
@@ -452,7 +452,9 @@ function showBranchMenu(anchor: Element | null) {
     }
     deps.closeProjectPopover();
     if (deps.closeRunConfigPopover) deps.closeRunConfigPopover();
-    const dir = deps.gitRootDir();
+    // dirArg 供非标题栏入口使用（AI 面板空会话的作用域行）：那里按**会话根**取分支，
+    // 多工作区下它与窗口 git 根可以不同；缺省仍是窗口根（标题栏按钮的老行为）。
+    const dir = String(dirArg || deps.gitRootDir());
     if (!dir) {
         deps.flash('请先打开文件或目录', true);
         return;
@@ -723,10 +725,14 @@ syncGitPinButton();
 document.addEventListener('pointerdown', (e) => {
     // 外点判定只做 contains 比较，target 按 Node 收窄（DOM 事件 target 实为 Node）
     const target =  (e.target) as (Node);
+    // 触发按钮（gitBranchPopState.anchor）也算「内点」：非标题栏入口（AI 面板作用域行）不在
+    // wsBranch 里，若不排除，pointerdown 会先关一层再被 click 重新打开，表现为「点了关不掉」。
+    const branchAnchor = gitBranchPopState.anchor;
     if (deps.isToolbarPopOpen(deps.els.projectPop) && !deps.els.projectPop.contains(target) && !deps.els.wsProject.contains(target)) {
         deps.closeProjectPopover();
     }
-    if (deps.isToolbarPopOpen(deps.els.gitBranchPop) && !deps.els.gitBranchPop.contains(target) && !deps.els.wsBranch.contains(target) && !gitBranchPopState.pinned) {
+    if (deps.isToolbarPopOpen(deps.els.gitBranchPop) && !deps.els.gitBranchPop.contains(target)
+        && !deps.els.wsBranch.contains(target) && !(branchAnchor && branchAnchor.contains(target)) && !gitBranchPopState.pinned) {
         closeGitBranchPopover();
     }
     if (deps.isToolbarPopOpen(deps.els.runConfigPop) && deps.els.tbRunConfig && !deps.els.runConfigPop.contains(target) && !deps.els.tbRunConfig.contains(target)) {

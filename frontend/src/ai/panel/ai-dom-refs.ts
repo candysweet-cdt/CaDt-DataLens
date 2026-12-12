@@ -281,6 +281,9 @@ export function createAIDomRefs(panel: any) {
         send: panel.querySelector('#ai-send'),
         stop: panel.querySelector('#ai-stop'),
         statsWrap: panel.querySelector('.ai-stats-wrap'),
+        // 空会话作用域行（本地 / 工作区 / 分支）：由 ai/chat/ai-scope-row.ts 填充，
+        // 只在统计行隐藏时显示（与 renderStats 的 show 取反）。
+        scope: panel.querySelector('#ai-scope'),
         stats: panel.querySelector('#ai-stats'),
         statsTurns: panel.querySelector('#ai-stats-turns'),
         statsSpeed: panel.querySelector('#ai-stats-speed'),
