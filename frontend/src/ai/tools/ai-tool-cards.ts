@@ -566,9 +566,13 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         const cardState = (agentRunning || bgRunning || live) ? 'running' : (message.interrupted ? 'done' : (message.status || 'done'));
         card.className = 'ai-tool-card ' + cardState + (approval ? ' has-approval' : '') + (envAsk ? ' has-approval' : '') + (isCommand ? ' command' : '') + (message.name === 'spawn_agent' ? ' agent' : '') + (message.interrupted ? ' interrupted' : '');
         if ((approval && approval.state === 'pending') || (envAsk && envAsk.state === 'pending')) card.classList.add('approval-pending');
-        // 引用块样式（aiToolChainStyle='quote'）下可压平成「一行一步」的卡。审批 / Env / 子代理 /
-        // 生成卡带交互与缩略图，压平会丢信息，保持胶囊外观；提问卡在上面的 ask 分支已提前返回。
-        if (!approval && !envAsk && message.name !== 'spawn_agent' && !message.gen) card.classList.add('chain-row');
+        // 引用块样式（aiToolChainStyle='quote'）下可压平成「一行一步」的卡。
+        // 只有**待处理**的审批 / Env 询问必须留壳（按钮与勾选项压平就没法点）；已处理完的
+        // 写 / 改 / 删卡照样是一步——「已应用」那行不该永远是个胶囊（作者 2026-12-12 反馈）。
+        // 子代理卡（实时转录）与生成卡（缩略图条）带大块交互内容，压平会丢信息，保持卡片外观。
+        const approvalPending = !!(approval && approval.state === 'pending');
+        const envPending = !!(envAsk && envAsk.state === 'pending');
+        if (!approvalPending && !envPending && message.name !== 'spawn_agent' && !message.gen) card.classList.add('chain-row');
         wrap.appendChild(card);
         // 没有可展开正文的卡（只有「执行中…」/「（无输出）」这类状态占位）不摆折叠箭头：
         // 箭头展开只有一行字，头部状态徽标已经把话说完了。赋值点见下方的通用分支。
@@ -1447,7 +1451,8 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             const storedThink = thinkFoldState.get(thinkKey);
             if (storedThink !== undefined) think.classList.toggle('collapsed', storedThink);
             else think.classList.toggle('collapsed',
-                answerThinkingDefaultCollapsed(!!streaming, expandThinking, settings.aiAlwaysCollapse === true));
+                answerThinkingDefaultCollapsed(!!streaming, expandThinking, settings.aiAlwaysCollapse === true,
+                    settings.aiToolChainStyle === 'quote'));
             // 可访问性：卡头是原生 button（Enter/Space 自带），补 aria-expanded 并与折叠态保持同步
             //（点击路径由 chat-factory 的 toggleThink 统一同步，这里覆盖初始态与每帧重渲染）。
             const thinkHead = think.querySelector('.ai-think-head');

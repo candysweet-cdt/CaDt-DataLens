@@ -65,6 +65,25 @@ test('过程区思考块：只决定默认值，默认模式展开、始终折�
     assert.equal(processThinkingDefaultCollapsed(null), false);
 });
 
+test('引用块样式（quote）：思考默认收成一行，流式中仍展开', () => {
+    // 「一行一步、点击行展开详情」是设置项自己的文案：竖线里不该躺着一整段展开的思考正文。
+    assert.equal(processThinkingDefaultCollapsed(false, true), true);
+    assert.equal(processThinkingDefaultCollapsed(true, true), true);
+    // 回答气泡里的思考：进行中展开（推理在走时要看得见），结束后收成一行
+    assert.equal(answerThinkingDefaultCollapsed(true, false, false, true), false);
+    assert.equal(answerThinkingDefaultCollapsed(false, true, false, true), true);
+    assert.equal(answerThinkingDefaultCollapsed(false, false, false, true), true);
+});
+
+test('接线：两处思考块都把 aiToolChainStyle 传进判定（否则切引用块后思考仍是展开的卡）', () => {
+    const code = read('src/ai/compose/chat-factory.ts');
+    assert.match(code, /processThinkingDefaultCollapsed\(ports\.settings\.aiAlwaysCollapse === true,\s*\n?\s*ports\.settings\.aiToolChainStyle === 'quote'\)/,
+        'renderProcessThinking 没把引用块样式传给判定');
+    const cards = read('src/ai/tools/ai-tool-cards.ts');
+    assert.match(cards, /answerThinkingDefaultCollapsed\(!!streaming, expandThinking, settings\.aiAlwaysCollapse === true,\s*\n?\s*settings\.aiToolChainStyle === 'quote'\)/,
+        'updateAssistantElement 没把引用块样式传给判定');
+});
+
 test('回归：过程区思考块的手动展开记忆优先于 alwaysCollapse（调用处接线）', () => {
     // 纯函数只给默认值；手动记忆（含 false=用户手动展开）必须在调用处优先，
     // 与回答气泡内思考块（storedThink !== undefined）同构。否则手动展开的思考块

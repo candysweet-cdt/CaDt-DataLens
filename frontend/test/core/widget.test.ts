@@ -247,20 +247,22 @@ test('卡头操作钮走通用工具条图标钮：源码/复制/全屏或预览
     assert.match(src, /icon: 'expand-diagonal',\s*\n\s*tip: '在灯箱中放大查看',/, '全屏钮必须是 expand-diagonal 图标钮');
     assert.match(src, /icon: 'save',\s*\n\s*tip: '保存到工作区 \.cadt\/answers\/',/, '另存为钮必须是 save 图标钮');
     assert.ok(!/function widgetButton/.test(src), '旧文字钮工厂 widgetButton 已退役，不得残留');
-    // 卡头不再渲染语言 / 类型标签，工具条挂在卡片根上浮到卡片上方
+    // 卡头不再渲染语言 / 类型标签，工具条挂在卡片根上浮在右上角
     assert.doesNotMatch(src, /ai-widget-bar|ai-widget-tag|ai-widget-label/, '卡头标签已移除');
     assert.match(src, /node\.insertBefore\(actions, node\.firstChild\);/,
-        '浮条必须挂在卡片根节点上（卡片是定位上下文），浮到卡片上方');
+        '浮条必须挂在卡片根节点上（卡片是定位上下文），浮在内容右上角');
 });
 
-test('围栏浮条样式：卡片预留间距、浮条浮在卡片上方、悬停/聚焦显形、触屏常驻', () => {
+test('围栏浮条样式：卡片不自带底色、不预留空行，浮条浮在内容右上角、悬停/聚焦显形', () => {
     const css = readFileSync(new URL('../../src/styles/ai.css', import.meta.url), 'utf8');
     assert.match(css, /\.ai-widget \{[^}]*position: relative;/,
-        '卡片必须是定位上下文，浮条才能浮在卡片上方');
-    assert.match(css, /\.ai-widget\[data-widget-ready\] \{[^}]*padding-top: var\(--sp-7\);/,
-        '已挂载卡片顶部必须预留一条间距，浮条浮在这条间距里、不压卡头标签');
-    assert.match(css, /\.ai-widget-actions \{[^}]*position: absolute;[^}]*top: 0;[^}]*right: 0;/,
-        '浮条必须绝对定位在卡片右上角上方');
+        '卡片必须是定位上下文，浮条才能浮在它右上角');
+    assert.match(css, /\.ai-widget \{[^}]*background: transparent;/,
+        '可视化围栏不自带底色（图直接落在消息区上，不再多出一块「纸」）');
+    assert.doesNotMatch(css, /\.ai-widget\[data-widget-ready\] \{[^}]*padding-top/,
+        '卡片不得为浮条预留行内空间——预留位就是那条空行');
+    assert.match(css, /\.ai-widget-actions \{[^}]*position: absolute;[^}]*top: var\(--sp-2\);[^}]*right: var\(--sp-2\);/,
+        '浮条必须绝对定位在卡片右上角（内缩 --sp-2），浮在内容之上、不占文档流');
     assert.match(css, /\.ai-widget-actions \{[^}]*opacity: 0;[^}]*pointer-events: none;/,
         '浮条默认隐藏');
     assert.match(css, /\.ai-widget:hover > \.ai-widget-actions,\s*\.ai-widget:focus-within > \.ai-widget-actions \{[^}]*opacity: 1;[^}]*pointer-events: auto;/,

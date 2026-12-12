@@ -10,7 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {createAITranscriptBlocks} from '../../../src/ai/chat/ai-transcript-blocks.ts';
+import {createAITranscriptBlocks, processItemKind} from '../../../src/ai/chat/ai-transcript-blocks.ts';
 
 // ---------- 最小假 DOM ----------
 // 假元素只实现本模块用到的那一小撮 API（append / classList / dataset / listeners…），
@@ -445,6 +445,81 @@ test('连续工具消息收进同一条 .ai-chain，中间回复留在链外', w
     assert.equal(body.children[1].className, 'ai-msg assistant', '中间回复不进链');
     assert.equal(body.children[2].className, 'ai-chain');
     assert.equal(body.children[2].children.length, 2, '连续两个工具共用一条链');
+}));
+
+test('过程项分类：无正文的助手项（思考 / 空回合）算步骤，有正文的回复与提问卡算叙述', () => {
+    // 纯函数单测：分组决定竖线裹住哪些块，任何一条判错都会让链条断开或多裹一块。
+    assert.equal(processItemKind({role: 'tool'}), 'step');
+    assert.equal(processItemKind({role: 'tool', ask: {questions: []}}), 'prose', '提问卡是交互卡，不是步骤行');
+    assert.equal(processItemKind({role: 'assistant', reasoning: '想一下'}), 'step', '思考是过程里的一步');
+    // 不思考的模型每个工具轮多一条空 assistant：必须算步骤，否则链条被切成一节一节
+    assert.equal(processItemKind({role: 'assistant', content: ''}), 'step');
+    assert.equal(processItemKind({role: 'assistant', content: '中间回复'}), 'prose');
+    assert.equal(processItemKind({role: 'user'}), 'prose');
+});
+
+test('思考块与工具共用一条链，有正文的中间回复把链切断', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host, live: {startedAt: Date.now()}, blocks: {
+        message: (message, index, _session, parent) => {
+            const node = fakeEl();
+            node.className = 'ai-msg ' + (message.role || '');
+            parent.appendChild(node);
+        },
+        thinking: () => fakeEl(),
+        changesSummary: () => fakeEl(),
+    }});
+    const mod = createAITranscriptBlocks(env.deps);
+    const g = group([
+        {message: toolMsg({status: 'done'}), index: 1},
+        // 只带思考的助手项（工具轮的中间思考）：以前在链外，现在必须和工具同处一条链
+        {message: assistantMsg({status: 'done', content: '', reasoning: '想一想'}), index: 2},
+        {message: toolMsg({status: 'done'}), index: 3},
+        // 有正文的中间回复：叙述，切断链条
+        {message: assistantMsg({status: 'done', content: '中间'}), index: 4},
+        {message: toolMsg({status: 'done'}), index: 5},
+        {message: assistantMsg({status: 'done', content: '答'}), index: 6},
+    ], userMsg());
+    mod.renderTurn(g, {id: 's1', messages: []}, true, host);
+
+    const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
+    const body = fold.children.find((c) => c.className === 'ai-process-body');
+    assert.equal(body.children[0].className, 'ai-chain');
+    assert.equal(body.children[0].children.length, 3, '工具 / 思考 / 工具共用一条链');
+    assert.equal(body.children[1].className, 'ai-msg assistant', '中间回复不进链');
+    assert.equal(body.children[2].className, 'ai-chain');
+    assert.equal(body.children[2].children.length, 1);
+}));
+
+test('最终回答的思考块也挂进步骤链（不留竖线旁的孤卡）', withDom(async () => {
+    const host = fakeEl();
+    const placed = [];
+    const env = makeEnv({host, live: {startedAt: Date.now()}, blocks: {
+        message: (message, index, _session, parent) => {
+            const node = fakeEl();
+            node.className = 'ai-msg ' + (message.role || '');
+            parent.appendChild(node);
+        },
+        thinking: () => {
+            const node = fakeEl();
+            node.className = 'ai-think';
+            placed.push(node);
+            return node;
+        },
+        changesSummary: () => fakeEl(),
+    }});
+    const mod = createAITranscriptBlocks(env.deps);
+    const g = group([
+        {message: toolMsg({status: 'done'}), index: 1},
+        {message: assistantMsg({status: 'done', content: '', reasoning: '边做边想'}), index: 2},
+    ], userMsg());
+    mod.renderTurn(g, {id: 's1', messages: []}, true, host);
+
+    const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
+    const body = fold.children.find((c) => c.className === 'ai-process-body');
+    assert.equal(placed.length, 1, '最终回答的思考块应已渲染');
+    assert.ok(body.children[0].children.includes(placed[0]), '思考块要落在步骤链里');
+    assert.equal(body.children[0].className, 'ai-chain');
 }));
 
 test('提问卡不进步骤链（卡片自带交互，不能被竖线裹住）', withDom(async () => {

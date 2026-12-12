@@ -76,6 +76,24 @@ export type AITranscriptBlocksDeps = {
     ensureArchivedSidecar: (session: SessionLike) => void;
 };
 
+/**
+ * 过程体里的一项属于哪一类（决定它进不进步骤链）：
+ *  'step'  工具行 / 没正文的助手项（思考、流式占位、空回合）——过程里的「一步」，进链；
+ *  'prose' 有正文的中间回复 / 提问卡——叙述与交互卡，留在链外**并切断链条**。
+ *
+ * 为什么空回合也算 step：不思考的模型每个工具轮都会多出一条「无正文无思考」的 assistant，
+ * 若把它当成链外内容，链条就被切成一节一节——竖线看起来像断掉的，而且每步都多一条。
+ * 为什么中间回复不算 step：竖线的语义是「这一串是同一段连续步骤」，把叙述裹进去是错的
+ * （作者 2026-12-10 的分组口径，2026-12-12 把思考并进来）。
+ */
+export function processItemKind(message: any): 'step' | 'prose' {
+    if (!message) return 'prose';
+    if (message.role === 'tool') return message.ask ? 'prose' : 'step';
+    if (message.role !== 'assistant') return 'prose';
+    // 有正文 = 中间回复（正文是给人读的叙述，不是步骤行）
+    return aiTextOf(message.content) ? 'prose' : 'step';
+}
+
 export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
     // ---- 模块自持状态（宿主不再持有）----
     const processFoldState = new Map<string, boolean>();   // 轮次折叠开合记忆
@@ -250,27 +268,31 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
             let body: HTMLElement | null = null;
             const ensureBody = () => {
                 if (body) return body;
-                body = document.createElement('div');
-                body.className = 'ai-process-body';
-                // 连续的工具调用收进一个 .ai-chain 容器：引用块样式（aiToolChainStyle='quote'）
+                const processBody: HTMLElement = document.createElement('div');
+                processBody.className = 'ai-process-body';
+                body = processBody;
+                // 连续的「步骤」收进一个 .ai-chain 容器：引用块样式（aiToolChainStyle='quote'）
                 // 把它画成一条竖线、一行一步；胶囊样式靠它维持原有 8px 行距。**两种样式共用同一份
                 // DOM**——样式差异全在 CSS，渲染分支不看设置，增量挂卡也就只有一条路径。
-                // 提问卡 / 中间回复 / 思考块不并入链条：它们不是「步骤」，也不该被竖线裹住。
                 let chain: HTMLElement | null = null;
+                const ensureChain = () => {
+                    if (chain) return chain;
+                    chain = document.createElement('div');
+                    chain.className = 'ai-chain';
+                    processBody.appendChild(chain);
+                    return chain;
+                };
                 for (const item of processItems) {
-                    const chainable = item.message.role === 'tool' && !item.message.ask;
-                    if (!chainable) chain = null;
-                    else if (!chain) {
-                        chain = document.createElement('div');
-                        chain.className = 'ai-chain';
-                        body.appendChild(chain);
-                    }
+                    const kind = processItemKind(item.message);
+                    // 叙述与提问卡切断链条（竖线的语义是「这一串是连续步骤」），步骤本身进链。
+                    if (kind === 'prose') chain = null;
                     // 过程折叠展开时，中间轮次的思考链也一并展开（与最终回答的思考链保持一致）。
-                    deps.blocks.message(item.message, item.index, session, chain || body, Object.assign({}, turnOptions,
-                        item.message.role === 'assistant' ? {expandThinking: true} : null));
+                    deps.blocks.message(item.message, item.index, session, kind === 'step' ? ensureChain() : processBody,
+                        Object.assign({}, turnOptions, item.message.role === 'assistant' ? {expandThinking: true} : null));
                 }
                 if (segReasoning) {
-                    body.appendChild(deps.blocks.thinking(finalItem.message, finalItem.index, session));
+                    // 最终回答的思考也是过程里的「一步」：挂进链里，别在竖线旁边留一张孤卡。
+                    ensureChain().appendChild(deps.blocks.thinking(finalItem.message, finalItem.index, session));
                 }
                 fold.appendChild(body);
                 return body;

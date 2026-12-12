@@ -17,8 +17,8 @@ import {
 
 test('SHADOW_STYLE 承载主题映射、宿主兼容层与九色身份', () => {
     const style = SHADOW_STYLE;
-    // :host 块先给出卡片底色/文字与字体，随后是映射与兜底声明，最后闭合。
-    assert.ok(style.startsWith(':host{display:block;background:var(--panel2,#fff);color:var(--text,#1f2328);'));
+    // :host 块先给出文字色与字体（不铺底色：围栏卡片本身透明），随后是映射与兜底声明，最后闭合。
+    assert.ok(style.startsWith(':host{display:block;background:transparent;color:var(--text,#1f2328);'));
     assert.ok(style.includes('font:13px/1.6 var(--font-sans,system-ui,"Segoe UI",sans-serif);'));
     // 历史 --color-* 别名继续保留（旧卡片依赖）
     assert.ok(style.includes('--color-text-primary:var(--text,#1f2328);'));

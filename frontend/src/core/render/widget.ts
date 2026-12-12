@@ -353,9 +353,9 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
         });
     }
     const actions = createBlockToolbar(widgetActions, {className: 'ai-widget-actions'});
-    // 卡头不再渲染语言 / 类型标签，操作钮仍浮在卡片上方预留的间距里
+    // 卡头不再渲染语言 / 类型标签，操作钮浮在卡片右上角的内容之上、不占文档流
     // （包层定位与显隐在 styles/ai.css 的 .ai-widget 段；卡片 overflow:hidden
-    // 会裁掉溢出到卡外的部分，故浮条必须挂在卡片内部、靠 padding-top 预留位）。
+    // 会裁掉溢出到卡外的部分，故浮条必须挂在卡片内部，绝对定位在右上角 4px 内缩处）。
 
     const body = document.createElement('div');
     body.className = 'ai-widget-body';

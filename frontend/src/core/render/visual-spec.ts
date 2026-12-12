@@ -82,7 +82,9 @@ const SHADOW_HOST_EXTRA = [
 ];
 
 export const SHADOW_STYLE = [
-    ':host{display:block;background:var(--panel2,#fff);color:var(--text,#1f2328);',
+    // :host 不铺底色：可视化围栏（.ai-widget）刻意没有自己的底色，图直接落在消息区上；
+    // 曾经这里铺 --panel2，卡内卡外同色时看不出来，一旦卡底色变了就多出一块「纸」。
+    ':host{display:block;background:transparent;color:var(--text,#1f2328);',
     'font:13px/1.6 var(--font-sans,system-ui,"Segoe UI",sans-serif);',
     ...SHADOW_ALIAS.map(([alias, v, fb]) => alias + ':var(' + v + ',' + fb + ');'),
     ...HOST_ALIAS.map(([alias, v, fb]) => alias + ':var(' + v + ',' + fb + ');'),

@@ -26,6 +26,8 @@ import {aiTextOf, aiIsCJK, aiEstimateTokens, aiEstimateImageTokens, aiEstimateVi
 import {formatTokenAmount} from '../core/ai-config-model.ts';
 import {archivedTotalOf} from '../panel/pure-metrics.ts';
 import {isTurnBoundaryMessage} from '../session/ai-session-store.ts';
+import {workspaceKey} from '../session/ai-session-scope.ts';
+import {createAIScopeRow} from '../chat/ai-scope-row.ts';
 import {aiFormatCompactTokens} from '../usage/ai-usage-ui.ts';
 import {slimBreakdownParts} from '../chat/ai-context-slim.ts';
 import {lastBuildSavedTokens} from '../chat/ai-build-metrics.ts';
@@ -208,6 +210,10 @@ export type ChatPorts = {
         showContextMenu: ((items: any[], x: number, y: number) => void) | null;
         copyText: (text: string, label?: string) => void;
         addMessageQuote: (opts: any) => void;
+        /** 空会话作用域行（本地 · 工作区 · 分支）的三个入口：工作区菜单能力 / 弹工作区菜单 / 分支弹层。 */
+        workspaceMenu: any;
+        showWorkspaceMenu: (group: any, x: number, y: number) => void;
+        openBranchMenu: ((anchor: any, path: string) => void) | null;
         dialogs: {
             openDialog: (...args: any[]) => void;
             closeDialog: () => void;
@@ -263,6 +269,32 @@ export type ChatDomain = {
 
 export function createChatDomain(ports: ChatPorts): ChatDomain {
     const el = ports.el;
+
+    // 空会话的作用域行（本地 · 工作区 · 分支）：统计行隐藏（还没有消息）时占同一块位置。
+    // 工作区点按复用会话列表域的工作区菜单（同一个入口，不另造一套）；分支点按走宿主注入的
+    // 标题栏分支弹层；分支按**会话根**查（多工作区下 ≠ 窗口根），缓存与竞态见 ai-scope-row.ts。
+    // 桩测试可能不给这三个端口（真实现由 ai-panel 注入，类型上是必填），一律按「没有」降级。
+    const scopeMenu = (ports.host && ports.host.workspaceMenu) || {};
+    const scopeRow = createAIScopeRow({
+        root: el.scope,
+        currentSession: () => ports.currentSession(),
+        scopeRootOf: (session: any) => ports.files.scopeRootOf(session),
+        gitStatusFor: (dir: string) => (ports.files.backend && ports.files.backend.GitStatusFor
+            ? ports.files.backend.GitStatusFor(dir)
+            : null),
+        onWorkspaceClick: (anchor: any, path: string) => {
+            if (!path) {
+                if (typeof scopeMenu.openFolder === 'function') scopeMenu.openFolder();
+                return;
+            }
+            if (typeof ports.host.showWorkspaceMenu !== 'function') return;
+            const rect = anchor.getBoundingClientRect();
+            ports.host.showWorkspaceMenu({path, key: workspaceKey(path), current: true}, rect.left, rect.bottom + 4);
+        },
+        onBranchClick: (anchor: any, path: string) => {
+            if (ports.host.openBranchMenu && path) ports.host.openBranchMenu(anchor, path);
+        },
+    });
 
     const todos = createAITodos({
         el,
@@ -821,9 +853,12 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
     }
 
     function renderStats(): void {
-        if (!el.stats) return;
         const session = ports.currentSession();
         const show = !!(session && ((session.messages && session.messages.length) || (session.archived && session.archived.length)));
+        // 空会话时统计行为空（下面整行隐藏）：同一块位置改画作用域行（本地 · 工作区 · 分支）。
+        // 两者互斥、共用 .ai-stats-wrap 的高度，所以「没有用量」不再是纯空白。
+        scopeRow.render(!show);
+        if (!el.stats) return;
         el.stats.classList.toggle('hidden', !show);
         ports.stats.renderQuotaPill();
         const usageMod = ports.stats.usageModule();
@@ -960,7 +995,8 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         const storedThink = ports.thinkingFold.get(key);
         const collapsed = storedThink !== undefined
             ? storedThink
-            : processThinkingDefaultCollapsed(ports.settings.aiAlwaysCollapse === true);
+            : processThinkingDefaultCollapsed(ports.settings.aiAlwaysCollapse === true,
+                ports.settings.aiToolChainStyle === 'quote');
         if (collapsed) think.classList.add('collapsed');
         const head = document.createElement('button');
         head.type = 'button';

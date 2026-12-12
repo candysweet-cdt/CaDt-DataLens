@@ -117,6 +117,10 @@ function makeDomain(overrides: any = {}) {
             showContextMenu: noop,
             copyText: noop,
             addMessageQuote: noop,
+            // 空会话作用域行的三个入口（本测试不触发点按，只要形状齐全）
+            workspaceMenu: {},
+            showWorkspaceMenu: noop,
+            openBranchMenu: null,
             dialogs: {openDialog: noop, closeDialog: noop, node: () => null, button: () => null},
         },
         stats: {usageModule: () => ({}), renderQuotaPill: noop, promptCache: () => ({}), hasHost: () => true},

@@ -29,7 +29,11 @@ export function turnProcessDefaultExpanded(turnRunning: boolean, finalHasBody: b
  * alwaysCollapse 是否开启始终折叠
  * 默认是否折叠
  */
-export function answerThinkingDefaultCollapsed(streaming: boolean, expandThinking: boolean, alwaysCollapse: boolean): boolean {
+export function answerThinkingDefaultCollapsed(streaming: boolean, expandThinking: boolean, alwaysCollapse: boolean,
+    quoteStyle?: boolean): boolean {
+    // 引用块样式承诺「一行一步、点击行展开详情」：思考默认收成一行。流式中仍展开——
+    // 推理正在走的时候用户要看得到，收起来就只剩一行字在跳。
+    if (quoteStyle === true) return !streaming;
     // expandThinking 是「过程折叠体已展开、里面思考链跟着展开」的显式联动信号，
     // 优先于 alwaysCollapse——否则用户展开过程体后里面的思考链全是收起的，很割裂。
     if (expandThinking) return false;
@@ -39,13 +43,16 @@ export function answerThinkingDefaultCollapsed(streaming: boolean, expandThinkin
 
 /**
  * 过程折叠体内思考块的默认折叠值。
- * 默认模式恒展开；始终折叠模式恒收起。
+ * 默认模式恒展开；始终折叠模式恒收起；引用块样式（aiToolChainStyle='quote'）恒收起。
  * 手动记忆（thinkFoldState）优先于本判定，留在调用处处理——与回答气泡内思考块同构：
  * 用户手动展开过的思考块，即便切始终折叠也不该被强制收起。
  * alwaysCollapse 是否开启始终折叠
+ * quoteStyle 是否引用块样式（「一行一步、点击行展开详情」——思考也必须是一行，
+ *            否则竖线里躺着一段几百字的展开正文，正是作者反馈的「思考没收进去」）
  * 默认是否折叠
  */
-export function processThinkingDefaultCollapsed(alwaysCollapse: boolean): boolean {
+export function processThinkingDefaultCollapsed(alwaysCollapse: boolean, quoteStyle?: boolean): boolean {
+    if (quoteStyle === true) return true;
     return alwaysCollapse === true;
 }
 
