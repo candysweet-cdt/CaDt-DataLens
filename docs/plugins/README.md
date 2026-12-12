@@ -1,6 +1,6 @@
 # CaDt-DataLens 插件开发指南
 
-插件是一个**文件夹**：内含一份 `plugin.json` 清单和一个 JavaScript 入口文件。插件运行在界面（WebView）里，可以通过 `cadt.*` API 注册新的文件格式、工具菜单命令、主题和 AI provider。设置 → 插件 里可以添加、导入、启用/禁用和删除插件。
+插件是一个**文件夹**：内含一份 `plugin.json` 清单和一个 JavaScript 入口文件。插件运行在界面（WebView）里，可以通过 `cadt.*` API 注册新的文件格式、工具菜单命令、主题和 AI provider。**插件中心**（应用页面，也可从 设置 → 插件中心 / 侧栏「应用页面」进入）里可以添加、导入、启用/禁用和删除插件。
 
 > **信任模型（重要）**：插件代码与主界面在同一个页面上下文执行，拥有与应用**相同的权限**——包括读写本机文件、执行命令、访问 AI 会话配置，以及注册 AI provider 后在每轮模型请求里注入请求头与请求体字段。应用对插件不做沙箱隔离，安装/导入插件前请确认来源可信；从仓库地址或插件市场安装时会弹确认框明示该风险。
 
@@ -48,7 +48,7 @@ my-plugin/
 | `minAppVersion` | | 需要的最低应用版本（如 `1.0.2`）；当前应用版本过低时列表会黄字提醒 |
 | `icon` | | 图标文件（相对路径，png/jpg/svg，≤128 KB），显示在插件列表 |
 
-安装方式（设置 → 插件）：**添加插件** 选文件夹；**导入插件(.zip)** 选压缩包（zip 里 `plugin.json` 在根目录或唯一顶层子目录都可以）。插件目录默认在全局应用数据目录 `%APPDATA%\CandySweet\CaDt-DataLens\plugins`，可在设置里切换到 exe 旁的 `plugins\`。
+安装方式（插件中心 → 已安装）：**添加插件** 选文件夹；**导入 .zip** 选压缩包（zip 里 `plugin.json` 在根目录或唯一顶层子目录都可以）。插件目录默认在全局应用数据目录 `%APPDATA%\CandySweet\CaDt-DataLens\plugins`，可在同一页的目录条上用「应用数据 / 程序目录」两段切换（切换后重新打开文件生效，已装插件不会自动迁移）。
 
 ## 插件 API
 
@@ -673,7 +673,7 @@ cadt.registerDbDriver({
 
 ### `cadt.registerSettingsPanel(spec)`
 
-注册一个**插件专属设置面板**：在 设置 → 插件设置 下出现独立导航项，适合放服务开关、状态、日志、说明等自定义内容。
+注册一个**插件专属设置面板**：在**插件中心**里成为该插件的**二级页**——插件卡片右侧的「设置」按钮点进去，页面上方出现「← 已安装 / 面板名」的面包屑，点面包屑回列表。它不再和「已安装 / 市场」挤在标签栏里（插件一多，标签栏会被这些面板名撑成一排），适合放服务开关、状态、日志、说明等自定义内容。
 
 ```js
 cadt.registerSettingsPanel({
@@ -800,7 +800,7 @@ cadt.openVirtualDoc('Git 差异 — main.diff', patchText);  // 扩展名决定�
 
 - 默认（应用数据，全局）：`%APPDATA%\CandySweet\CaDt-DataLens\plugins\<插件 id>\`，与程序安装位置解耦，升级 / 换目录不丢插件，也不会写进 `Program Files` 等只读位置。
 - 可选（便携）：`<exe 目录>\plugins\<插件 id>\`，跟程序走，复制目录即可带走。
-- 在 设置 → 插件 里切换目录模式；切换后列表按新目录展示，已安装插件不会自动迁移。老用户此前保存的便携模式会被保留，不会被默认值覆盖。
+- 在 插件中心 → 已安装 里切换目录模式；切换后列表按新目录展示，已安装插件不会自动迁移。老用户此前保存的便携模式会被保留，不会被默认值覆盖。
 
 ## 发布到插件市场
 
@@ -810,9 +810,31 @@ cadt.openVirtualDoc('Git 差异 — main.diff', patchText);  // 扩展名决定�
 2. `plugin.json` 里 `homepage` / `repository` 指向仓库地址，`minAppVersion` 锁定依赖的应用 API 版本；
 3. 推送后市场列表自动出现，无需登记；更新插件 = 推新版本 tag / 提交并更新清单 `version`；Gitee 与 GitHub 两侧需同步推送（镜像内容保持一致）。
 
-应用内可在 设置 → 插件 → 插件市场 切换「数据源」（默认 Gitee，可选 GitHub）：切换后市场列表、从仓库地址安装的示例地址与 AI 模型配置表的默认同步地址都会跟随所选源；自定义的模型配置表地址（设置 → AI → 模型 → 配置表）优先于数据源默认。
+应用内可在 插件中心 → 市场 切换「数据源」（默认 Gitee，可选 GitHub）：切换后市场列表、从仓库地址安装的示例地址与 AI 模型配置表的默认同步地址都会跟随所选源；自定义的模型配置表地址（设置 → AI → 模型 → 配置表）优先于数据源默认。
 
 参考：[`examples/command-classifier-onnx/README.md`](examples/command-classifier-onnx/README.md) 的上架指引一节。
+
+### 安装 / 更新进度
+
+从市场点「安装」或「更新」时，条目下方会出现一条进度条，分四段：**下载 → 解压 → 安装 → 完成**。下载段带字节数与百分比（`下载 1.2 / 3.4 MB · 36%`），其余段只显示阶段名。
+
+实现要点（改之前先读）：
+
+- **两条取源路互为兜底**，不是单向回退：
+  1. 先下 zip 归档。**三种入参三种走法**（2026-12-11 逐条实测）：
+     - 市场条目 → 前端把服务端拼好的 `zipUrl` 直接传给后端（带仓库真实 `default_branch`），最稳；
+     - Gitee 手填地址 → 换算 `gitee.com/<owner>/<repo>/repository/archive/HEAD.zip`（实测 302 → 200，返回 `application/zip`）；
+     - GitHub 手填地址 → **不换算**：`codeload …/zip/HEAD` 与 `github.com/…/archive/HEAD.zip` 实测都是 404，GitHub 不认 `HEAD` 这个 ref。手填地址没有分支信息，直接走第 2 步。
+  2. 归档失败 → `git clone --depth 1`（私有仓库、归档 404、公司内网 GitLab 都走这条）；
+  3. **git 也失败 → 反向再试一次归档**，但仅当首次归档失败是「可能自己恢复」的类型（5xx / 超时 / 连接断开 / 读到一半断流）。404 / 401 / 403 属确定性失败，重试必然再失败，所以不重试——这条判据在 `internal/plugins/plugins.go` 的 `isTransientArchiveError`，单测 `archive_test.go` 逐条钉住。
+  4. 重试预算比首次短（90 秒 vs 3 分钟），否则最坏等待会被推到 7 分钟以上。
+- 两路都失败时错误信息同时带上两边的原因（`归档下载失败（…）；git 克隆也失败：…`），避免用户只看到 git 的错、以为归档那条路没试过。
+- 进度经 `plugin-install-progress` 事件推送（Go `internal/plugins`）。**Gitee 归档实测不带 `Content-Length`**，所以 Gitee 源下进度条是「不确定光带 + 已下载字节」，拿不到百分比；GitHub codeload 正常会给 `Content-Length`。`percent = -1` 就是这个分支，不是 bug。
+- **可以取消**：进度行右侧有「取消」按钮，走 `CancelPluginInstall(target)`（`target` 与进度事件的 `target` 同值：仓库地址或插件 id）。取消会 kill 掉 `git` 子进程、中断下载，并推 `phase: "canceled"`——它与 `error` 分开，前端文案是「已取消」，且**不会**触发反向重试（`isTransientArchiveError` 明确把 `context.Canceled` 判为非瞬时）。
+- 同一 `target` 不允许两次安装并行（登记表直接拒绝），配合插件目录写锁，避免两条路径同时往一个目录里拷。
+- 之所以不用 `git clone --progress`：它的百分比按**对象数**算，小仓库常常一步跳到 100%，且 `Receiving` / `Resolving` 两段各自 0→100，单条会回退。归档下载才能给出单调的字节进度。
+- 装插件不再要求系统 git——只有归档不可用时的兜底路径才需要它。例外：**GitHub 手填地址**必须走 git（GitHub 不认 `HEAD` 归档；市场条目因为带 `zipUrl` 不受影响）。
+- **AI 的设置树看不到这两项了**：`plugin-path-mode`（目录模式）与市场数据源迁到插件中心页面后，不再落在任何 `.settings-pane` 里，`get_settings_tree` 收录不到、`set_setting_row` 会报「行不存在」。这是迁移的已知代价——这两项本就属「在页面上看一眼再点」的操作，不适合 AI 盲写；需要 AI 感知时请让它先读 `GetPluginsPathMode` / `GetDataSource` 绑定。
 
 ## 安全说明
 

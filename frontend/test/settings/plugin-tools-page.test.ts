@@ -73,11 +73,13 @@ test('settings-ui.js：切到插件工具页时随 AI 设置刷新一次授权�
 });
 
 test('插件页跳转按钮指向新页与新锚点', () => {
-    assert.ok(/setAttribute\('data-open-pane', 'plugin-tools'\)/.test(pluginsPaneSrc),
-        '插件卡片的「AI 工具权限…」按钮须跳 plugin-tools 页');
-    assert.ok(/setAttribute\('data-open-anchor', 'setgrp-plugin-tools'\)/.test(pluginsPaneSrc),
+    // 2026-12-12：「工具权限」从卡面按钮收进 ⋯ 菜单。菜单挂在 body 下，收不到设置对话框
+    // 根容器上的 data-open-pane 点击委托，所以改成直接调 deps.openSettings 并手动做锚点高亮。
+    assert.ok(/deps\.openSettings\('plugin-tools'\)/.test(pluginsPaneSrc),
+        '插件卡片的「工具权限」菜单项须打开 plugin-tools 页');
+    assert.ok(/setgrp-plugin-tools/.test(pluginsPaneSrc),
         '跳转锚点须为新页的 setgrp-plugin-tools');
-    assert.ok(!/setAttribute\('data-open-pane', 'permissions'\)/.test(pluginsPaneSrc),
+    assert.ok(!/data-open-pane', 'permissions'/.test(pluginsPaneSrc),
         '不应再跳旧的 permissions 页');
 });
 

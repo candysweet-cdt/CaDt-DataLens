@@ -123,13 +123,16 @@ var (
 )
 
 type MarketPlugin struct {
-	Id               string `json:"id,omitempty"`
-	Name             string `json:"name"`
-	Version          string `json:"version,omitempty"`
-	Author           string `json:"author,omitempty"`
-	Description      string `json:"description,omitempty"`
-	Repo             string `json:"repo"`
-	Url              string `json:"url"`
+	Id          string `json:"id,omitempty"`
+	Name        string `json:"name"`
+	Version     string `json:"version,omitempty"`
+	Author      string `json:"author,omitempty"`
+	Description string `json:"description,omitempty"`
+	Repo        string `json:"repo"`
+	Url         string `json:"url"`
+	// ZipUrl 仓库 zip 归档直链：安装 / 更新走它（字节级进度，不依赖系统 git）。
+	// 由 market 侧用仓库的 default_branch 拼好——客户端不必再猜分支。
+	ZipUrl           string `json:"zipUrl,omitempty"`
 	UpdatedAt        string `json:"updatedAt,omitempty"`
 	Stars            int    `json:"stars"`
 	MinAppVersion    string `json:"minAppVersion,omitempty"`
@@ -181,6 +184,7 @@ func (pm *Manager) GetPluginMarket() ([]*MarketPlugin, error) {
 			Name:        repo.Name,
 			Description: strings.TrimSpace(repo.Description),
 			Url:         marketRepoURLFor(source, repo.FullName),
+			ZipUrl:      marketArchiveURL(source, repo.FullName, repo.DefaultBranch),
 			UpdatedAt:   repo.UpdatedAt,
 			Stars:       repo.StargazersCount,
 		}
@@ -337,6 +341,21 @@ func (pm *Manager) marketRepoURL(fullName string) string {
 
 func marketRepoURLFor(source, fullName string) string {
 	return "https://" + marketSiteHost(source) + "/" + strings.TrimSuffix(fullName, ".git")
+}
+
+// marketArchiveURL 仓库 zip 归档直链（安装 / 更新走它拿字节级进度）。
+// Gitee：/<owner>/<repo>/repository/archive/<ref>.zip ；GitHub：codeload /<owner>/<repo>/zip/<ref>
+// ref 用仓库自己的 default_branch，拿不到时按数据源兜底——市场侧知道分支，客户端就不必猜。
+func marketArchiveURL(source, fullName, branch string) string {
+	ref := strings.TrimSpace(branch)
+	if ref == "" || !marketBranchPattern.MatchString(ref) {
+		ref = marketDefaultBranch(source)
+	}
+	name := strings.TrimSuffix(fullName, ".git")
+	if normalizeMarketSource(source) == marketSourceGithub {
+		return fmt.Sprintf("https://codeload.github.com/%s/zip/%s", name, ref)
+	}
+	return fmt.Sprintf("https://gitee.com/%s/repository/archive/%s.zip", name, ref)
 }
 
 func marketRepoName(fullName string) string {

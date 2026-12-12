@@ -3381,6 +3381,11 @@ const mockBackend: any = {
         const list = await this.GetPlugins();
         return list[0];
     },
+    // 与 Go 侧同名：返回是否真的取消了某个进行中的安装。
+    // 浏览器 dev 模式没有真实下载，恒 false（真实环境由 internal/plugins 的登记表判定）。
+    async CancelPluginInstall(target: any) {
+        return false;
+    },
     async DeletePlugin(id: any) {
         const st = window.__mockPlugins || (window.__mockPlugins = {present: true, disabled: {}, mode: 'appdata'});
         if (id === 'demo-format') st.present = false;

@@ -342,6 +342,9 @@ func NewApp() *App {
 			watch.BeginQuiet()
 			return watch.EndQuiet
 		},
+		// 安装 / 更新进度（plugin-install-progress）走全局广播：下载是 app 级事实，
+		// 多窗口各画一条自己的进度没有意义，也不该按 sender 过滤。
+		Emit: func(event string, data any) { emitAppEvent(event, data) },
 	}), AppServices: appservices.New(appservices.Deps{Logf: writeAppLog}), Skills: skills.NewSkills(skills.Deps{Logf: writeAppLog, Version: appVersion}), Capturer: screenshot.NewCapturer(screenshot.Deps{
 		ParentForCall: parentForCall,
 		FindParent:    findWailsWindow,

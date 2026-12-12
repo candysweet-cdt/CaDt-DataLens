@@ -1,7 +1,17 @@
 // 设置 → 插件：插件列表与错误、加载/卸载、插件市场（TTL 缓存与列表）。
 // 从 writing-ui.js 拆出；deps.flash / openConfirmDialog / setupFormatSettings / setupLanguageSettings 由宿主注入。
+//
+// 2026-12-11：整页迁为应用页面「插件中心」（core/app-pages.ts 的 plugins）。
+// 设置对话框里不再有 data-pane="plugins" 的 pane；DOM 常驻 index.html 的 #plugin-park，
+// 由本模块的 mountCenter / unmountCenter 搬进 / 搬出内容区标签页容器。
 import {iconSvg} from '../../core/icons.ts';
 import {compareVersion, versionAtLeast} from '../../core/version-compare.ts';
+import {pageHeader} from '../../core/ui-kit.ts';
+import {createProgressBar} from '../../core/ui/progress.ts';
+import {createSegmentedControl, type SegmentedControl} from '../../core/ui/segmented-control.ts';
+import {createSwitch} from '../../core/ui/form-controls.ts';
+import {createContextMenu} from '../../core/ui/contextmenu.ts';
+import {onAppEvent} from '../../core/app-events.ts';
 
 import {formats} from '../../core/formats.ts';
 import {initPluginRuntime, loadPlugins} from '../../plugin/plugins.ts';
@@ -9,7 +19,51 @@ import {PLUGIN_CTX_ORIGINS, pluginCtxBase, withCtx} from '../../plugin/context/p
 import {getPluginSettingsPanel, getPluginSettingsPanels, panelsOfPlugin} from '../../plugin/registries/plugin-settings-panels.ts';
 import {serviceLogs, servicesOfPlugin, serviceStatus, startService, stopService} from '../../plugin/registries/plugin-services.ts';
 
+// 深链入口：设置页把「打开插件中心并落到某段」压进来（原 openSettings('plugins', preset)）。
+// 已挂载 → 立即切段；未挂载 → 先存 pending，由 mountCenter 消费。
+// 之所以做成模块级函数而不是工厂方法：调用方是 settings-ui 的 openSettings，那里没有页面实例，
+// 而 openAppPageTab 只收 pageId、不收第二参数。
+let pendingCenterSegment: string | null = null;
+let applyCenterSegment: ((seg: string) => boolean) | null = null;
+
+/** 请求打开插件中心并切到某段（segment 为空则落到「已安装」）。模块级，不依赖工厂实例。 */
+export function requestPluginCenterSegment(segment?: string) {
+    const seg = String(segment || '').trim();
+    pendingCenterSegment = seg || null;
+    // 已挂载 → 立即切段并吃掉排队项；未挂载时 showCenterSegment 因 centerBody 为空返回 false，
+    // pending 留给 mountCenter 消费（不清空，否则标签页永远落不到目标段）
+    if (applyCenterSegment && applyCenterSegment(seg || 'installed')) {
+        pendingCenterSegment = null;
+    }
+}
+
 export function createSettingsPanePlugins(deps?: any) {
+// ===== 应用页面「插件中心」的状态 =====
+// 单例页面（core/app-pages.ts 未标 perWorkspace）：同一时刻只有一个标签挂在 centerRoot 上。
+// 段 id → section：installed / market 两个来自 #plugin-park，plugin-* 按注册表动态建。
+//
+// 2026-12-12 版式重做后，页内骨架分三层：
+//   head（标题/说明）→ topbar（标签页 + 动作条）→ crumb（插件设置二级页的面包屑，平时隐藏）→ body（各段）
+// 生命周期仍以「搬节点」为准：两段 DOM 与动作条常驻 #plugin-park，mount 搬进来、unmount 搬回去，
+// 节点身份不变，setupPluginsSettings 在模块加载时按 id 绑的事件始终有效。
+let centerRoot: HTMLElement | null = null;
+let centerHead: HTMLElement | null = null;
+let centerTop: HTMLElement | null = null;
+let centerTabBar: SegmentedControl | null = null;
+let centerDock: HTMLElement | null = null;
+let centerCrumb: HTMLElement | null = null;
+let centerCrumbCur: HTMLElement | null = null;
+let centerBody: HTMLElement | null = null;
+let centerSeg = 'installed';
+const centerSegs = new Map<string, HTMLElement>();
+
+function pluginPark(): HTMLElement | null {
+    return document.getElementById('plugin-park');
+}
+
+// 模块级深链入口拿到页面实例的切段能力（未挂载时它会因 centerBody 为空而空转）
+applyCenterSegment = showCenterSegment;
+
 function refreshPluginUI() {
     // 清掉已失效的插件格式导航与面板（插件被禁用/删除后）
     const children = document.querySelector('#snav-formats .snav-children');
@@ -26,71 +80,74 @@ function refreshPluginUI() {
     }
     deps.setupFormatSettings();
     deps.setupLanguageSettings();
-    setupPluginSettingsNav();
-    if (deps.elsDialogs.settings && !deps.elsDialogs.settings.classList.contains('hidden')) {
-        const active: any = document.querySelector('.snav-item.active');
-        if (active && active.dataset.pane === 'plugins') renderPluginsPane();
-    }
+    // 插件设置面板的容器改由插件中心页内重建（设置侧栏不再挂「插件设置」分组）
+    rebuildCenterTabs();
+    // 插件列表已迁到应用页面标签页：标签开着才重绘，关着时 DOM 在停靠区、不白刷
+    if (centerRoot && centerRoot.isConnected) renderPluginsPane();
 }
 
-// 插件专属设置页：动态建导航项与面板容器（仿 settings-pane-lang.js 的范式）。
-// 每次插件重载调用，先清旧节点再按当前注册表重建，禁用/卸载插件的面板随之消失。
-function setupPluginSettingsNav() {
-    const navRoot: any = document.querySelector('button.snav-item[data-pane="plugins"]');
-    const content = document.querySelector('.settings-content');
-    if (!navRoot || !content) return;
+// 标签栏三段：已安装 / 市场 / 插件配置。插件自带的设置面板**不进标签栏**——
+// 插件一多，标签栏会被「命令语义分类器」「离线语音输入」这类长名字撑成一排，
+// 而它们和「已安装 / 市场」根本不是一个层级。现在走二级页 + 面包屑返回。
+const CENTER_TAB_ITEMS = [
+    {value: 'installed', label: '已安装', icon: 'puzzle'},
+    {value: 'market', label: '市场', icon: 'download'},
+    {value: 'config', label: '插件配置', icon: 'gear'},
+];
+
+function ensureCenterTabs() {
+    if (!centerTabBar || !centerBody) return;
+    if (centerTabBar.getButtons().length === CENTER_TAB_ITEMS.length) return;
+    centerTabBar.setItems(CENTER_TAB_ITEMS, centerSeg);
+}
+
+// 每个插件重载调用：摘掉已消失插件的段，按注册表补齐容器。
+// 「已安装」「市场」两段的 DOM 来自 #plugin-park 的 <section>（搬节点不重建——
+// setupPluginsSettings() 在模块加载时按 id 绑过事件，重建会让绑定指向脱离文档的旧节点）。
+function rebuildCenterTabs() {
+    if (!centerTabBar || !centerBody) return;
     const panels = getPluginSettingsPanels();
-    const valid = new Set(panels.map((p?: any) => p.key));
-    for (const nav of document.querySelectorAll<HTMLElement>('.snav-plugin-panel')) {
-        if (!valid.has(nav.dataset.pane || '')) {
-            const pane = content.querySelector(`.settings-pane[data-pane="${nav.dataset.pane}"]`);
-            if (pane) pane.remove();
-            nav.remove();
+    const keys = new Set(panels.map((p?: any) => p.key));
+    for (const [key, sec] of (Array.from(centerSegs) as [string, HTMLElement][])) {
+        if (key.startsWith('plugin-') && !keys.has(key)) {
+            sec.remove();
+            centerSegs.delete(key);
         }
     }
-    let group = document.getElementById('snav-plugin-panels');
-    if (!panels.length) {
-        if (group) group.remove();
-        return;
+    // 已安装 / 市场 / 配置：判断按「在不在 body 里」而不是「有没有登记过」——卸载会把
+    // section 搬回停靠区，重新挂载时必须再搬回来。
+    for (const seg of ['installed', 'market', 'config']) {
+        let sec = centerSegs.get(seg);
+        if (!sec) {
+            const parked = pluginPark()?.querySelector<HTMLElement>('section[data-pl-sec="' + seg + '"]') || null;
+            if (!parked) continue;
+            sec = parked;
+            centerSegs.set(seg, sec);
+        }
+        if (sec.parentElement !== centerBody) centerBody.appendChild(sec);
     }
-    if (!group) {
-        group = document.createElement('div');
-        group.id = 'snav-plugin-panels';
-        group.className = 'snav-group expanded';
-        const parent = document.createElement('button');
-        parent.type = 'button';
-        parent.className = 'snav-item snav-parent';
-        parent.setAttribute('aria-expanded', 'true');
-        // 与静态分组（snav-ai/snav-formats）同构：chev 折叠箭头 + 图标；
-        // 图标直接内联填充——data-icon 注水只在设置弹窗打开时跑一次，动态节点晚于它就永远空白
-        parent.innerHTML = '<span class="snav-chev" aria-hidden="true"></span><span class="snav-ic">' + iconSvg('puzzle', 14) + '</span><span>插件设置</span>';
-        const children = document.createElement('div');
-        children.className = 'snav-children';
-        group.append(parent, children);
-        navRoot.parentNode.insertBefore(group, navRoot.nextSibling);
-    }
-    const children: any = group.querySelector('.snav-children');
     for (const p of panels) {
-        if (!children.querySelector(`[data-pane="${p.key}"]`)) {
-            const nav = document.createElement('button');
-            nav.type = 'button';
-            nav.className = 'snav-item snav-child snav-plugin-panel';
-            nav.dataset.pane = p.key;
-            nav.textContent = p.label;
-            children.appendChild(nav);
-        }
-        if (!content.querySelector(`.settings-pane[data-pane="${p.key}"]`)) {
-            const pane = document.createElement('div');
-            pane.className = 'settings-pane hidden';
-            pane.dataset.pane = p.key;
-            content.appendChild(pane);
+        if (!centerSegs.has(p.key)) {
+            const sec = document.createElement('section');
+            sec.className = 'pl-sec hidden';
+            sec.dataset.plSec = p.key;
+            centerBody.appendChild(sec);
+            centerSegs.set(p.key, sec);
         }
     }
+    ensureCenterTabs();
+    // 用户正停在某个插件设置段、而该插件此刻被禁用/卸载时，上面已经把段删了——
+    // 不落回一个存在段的话，所有 section 都是 hidden，正文一片空白。
+    if (!centerSegs.has(centerSeg)) showCenterSegment('installed');
 }
 
 // 渲染某个插件设置面板；由 settings-ui 的 selectSettingsPane 分支调用。
+// 渲染某个插件设置面板。容器优先取插件中心页内的段（迁移后的唯一入口）；
+// 回落到 .settings-pane[data-pane] 只为兼容「设置对话框里还有该 pane」的旧形态——
+// 设置页已无 plugin-* pane，这条回落正常走不到，但保留它让本函数不依赖页内状态。
 function renderPluginSettingsPane(key?: any) {
-    const pane = document.querySelector(`.settings-pane[data-pane="${key}"]`);
+    const pane = centerSegs.get(String(key || ''))
+        || document.querySelector(`.settings-pane[data-pane="${key}"]`);
     const spec = getPluginSettingsPanel(key);
     if (!pane || !spec) return;
     pane.textContent = '';
@@ -187,13 +244,34 @@ if (deps.elsSettings.fileAssoc) {
     deps.elsSettings.refreshIntegration.addEventListener('click', deps.syncIntegrationStatus);
 }
 
+let pathModeControl: SegmentedControl | null = null;
+let marketSourceControl: SegmentedControl | null = null;
+
 function setupPluginsSettings() {
     const addBtn = document.getElementById('plugin-add');
     const importBtn: any = document.getElementById('plugin-import');
     const cloneBtn: any = document.getElementById('plugin-clone');
     const openDirBtn: any = document.getElementById('plugin-open-dir');
-    const modeSel: any = document.getElementById('plugin-path-mode');
+    const modeSeg: any = document.getElementById('plugin-path-mode');
     if (!addBtn) return;
+    // 动作条 / 目录条上的图标（静态 DOM 里留空位，图标库在这里注水）
+    // 三个安装入口都带图标：只有主按钮有图标时，并排的另两个会显得「不是同一组控件」。
+    const addIcon = document.querySelector('#plugin-add .plc-btn-ic');
+    if (addIcon) addIcon.innerHTML = iconSvg('plus', 12);
+    const importIcon = document.querySelector('#plugin-import .plc-btn-ic');
+    if (importIcon) importIcon.innerHTML = iconSvg('upload', 12);
+    const cloneIcon = document.querySelector('#plugin-clone .plc-btn-ic');
+    if (cloneIcon) cloneIcon.innerHTML = iconSvg('git', 12);
+    const openDirIcon = document.querySelector('#plugin-open-dir .plc-btn-ic');
+    if (openDirIcon) openDirIcon.innerHTML = iconSvg('folder', 12);
+    const searchIcon = document.querySelector('.plc-search-ic');
+    if (searchIcon) searchIcon.innerHTML = iconSvg('search', 12);
+    const dirIcon = document.querySelector('.plc-dir-ic');
+    if (dirIcon) dirIcon.innerHTML = iconSvg('folder', 12);
+    const noticeIcon = document.querySelector('.plc-notice-ic');
+    if (noticeIcon) noticeIcon.innerHTML = iconSvg('warn', 14);
+    const refreshBtn: any = document.getElementById('plugin-market-refresh');
+    if (refreshBtn) refreshBtn.innerHTML = iconSvg('refresh', 14);
     addBtn.addEventListener('click', async () => {
         if (!deps.backend.AddPluginFromFolder) return deps.flash('当前版本不支持插件', true);
         try {
@@ -260,36 +338,56 @@ function setupPluginsSettings() {
             deps.flash('打开插件目录失败：' + e, true);
         }
     });
-    const trustIcon = document.querySelector('.plugin-trust-icon');
-    if (trustIcon) trustIcon.innerHTML = iconSvg('warn', 12);
-    modeSel.addEventListener('change', async () => {
-        try {
-            await deps.backend.SetPluginsPathMode(modeSel.value);
-            await reloadPluginErrors('');
-            deps.flash('插件目录已切换，重新打开文件生效');
-        } catch (e: any) {
-            deps.flash('切换插件目录失败：' + e, true);
-        }
-        renderPluginsPane();
-    });
-    const marketRefresh = document.getElementById('plugin-market-refresh');
-    const sourceSel: any = document.getElementById('plugin-market-source-mode');
-    if (sourceSel) {
-        sourceSel.addEventListener('change', async () => {
-            const next = sourceSel.value === 'github' ? 'github' : 'gitee';
-            try {
-                await deps.backend.SetDataSource(next);
-                marketSourcePref = next;
-                applyMarketSourceUi();
-                pluginMarketCache = null;
-                await renderPluginMarket(true);
-                deps.flash('数据源已切换：' + marketSourceLabel(marketSourcePref));
-            } catch (e: any) {
-                sourceSel.value = marketSourcePref;
-                deps.flash('切换数据源失败：' + e, true);
-                if (deps.addMessage) deps.addMessage({kind: 'error', title: '切换数据源失败', body: String(e)}, {});
-            }
+    // 目录位置是二选一：点一下即切（原来的 select 要「展开 → 再点」两步）
+    if (modeSeg && !pathModeControl) {
+        pathModeControl = createSegmentedControl([
+            {value: 'appdata', label: '应用数据', dataset: {mode: 'appdata'}},
+            {value: 'portable', label: '程序目录', dataset: {mode: 'portable'}},
+        ], {
+            value: 'appdata',
+            ariaLabel: '插件目录位置',
+            semantics: 'radio',
+            onChange: async (next) => {
+                try {
+                    await deps.backend.SetPluginsPathMode(next);
+                    await reloadPluginErrors('');
+                    deps.flash('插件目录已切换，重新打开文件生效');
+                } catch (err: any) {
+                    pathModeControl?.setValue(next === 'portable' ? 'appdata' : 'portable');
+                    deps.flash('切换插件目录失败：' + err, true);
+                }
+                renderPluginsPane();
+            },
         });
+        modeSeg.appendChild(pathModeControl.element);
+    }
+    const marketRefresh = document.getElementById('plugin-market-refresh');
+    const sourceSeg: any = document.getElementById('plugin-market-source-mode');
+    if (sourceSeg && !marketSourceControl) {
+        marketSourceControl = createSegmentedControl([
+            {value: 'gitee', label: 'Gitee', dataset: {source: 'gitee'}},
+            {value: 'github', label: 'GitHub', dataset: {source: 'github'}},
+        ], {
+            value: marketSourcePref,
+            ariaLabel: '插件市场数据源',
+            semantics: 'radio',
+            onChange: async (next) => {
+                try {
+                    await deps.backend.SetDataSource(next);
+                    marketSourcePref = next;
+                    applyMarketSourceUi();
+                    pluginMarketCache = null;
+                    await renderPluginMarket(true);
+                    deps.flash('数据源已切换：' + marketSourceLabel(marketSourcePref));
+                } catch (err: any) {
+                    marketSourceControl?.setValue(marketSourcePref);
+                    applyMarketSourceUi();
+                    deps.flash('切换数据源失败：' + err, true);
+                    if (deps.addMessage) deps.addMessage({kind: 'error', title: '切换数据源失败', body: String(err)}, {});
+                }
+            },
+        });
+        sourceSeg.appendChild(marketSourceControl.element);
     }
     const marketSearch: any = document.getElementById('plugin-market-search');
     if (marketSearch && !marketSearch.dataset.bound) {
@@ -318,190 +416,405 @@ function appVersionValue() {
     return cachedAppVersion;
 }
 
+// ===== 卡片骨架（已安装 / 市场共用）=====
+// 两个列表的条目形状相同：头像 + 信息分层 + 右侧动作。抽成一处，避免两边各写一份
+// 八十行的 DOM 组装（改版前就是两份：改一处忘一处，两边迟早长得不一样）。
+//
+// 2026-12-12 二次重做：四层信息（名称 / 描述 / 元信息 / 关键词）靠字号、颜色与分组间距
+// 拉开层级——改版前 13 / 12 / 11 / 11 四级只差 1px、颜色又落在相邻灰阶上，整卡读起来
+// 是一坨。版本号改成名字右侧的等宽小字（不再是实心 chip），许可证移进元信息行；
+// 卡面次级动作（设置 / ⋯）走 foot，与内容区隔开。
+type PluginCardSpec = {
+    icon?: string;
+    letter?: string;
+    title: string;
+    version?: string;
+    chip?: { text: string; tone: 'ok' | 'line' };
+    stateText?: string;
+    subtitle?: string;
+    desc?: string;
+    tags?: string[];
+    warn?: string;
+    meta?: HTMLElement[];
+    actions: HTMLElement[];
+    foot?: HTMLElement[];
+    children?: HTMLElement[];
+    dim?: boolean;
+    id?: string;
+};
+
+function pluginChip(text: string, tone?: 'ok' | 'line') {
+    const chip = document.createElement('span');
+    chip.className = 'plugin-chip' + (tone ? ' ' + tone : '');
+    chip.textContent = text;
+    return chip;
+}
+
+// 没有 iconData 的插件用名称首字做头像块：比清一色的空方块好认，也不必等美术资源
+function pluginLetter(name?: any) {
+    const s = String(name || '').trim();
+    if (!s) return '·';
+    const first = Array.from(s)[0];
+    return /[a-z]/.test(first) ? first.toUpperCase() : first;
+}
+
+function pluginCard(o: PluginCardSpec): HTMLElement {
+    const card = document.createElement('div');
+    card.className = 'plugin-card' + (o.dim ? ' off' : '');
+    if (o.id) card.dataset.pluginId = o.id;
+
+    const avatar = document.createElement('div');
+    avatar.className = 'plugin-avatar';
+    if (o.icon) {
+        const img = document.createElement('img');
+        img.src = o.icon;
+        img.alt = '';
+        img.draggable = false;
+        avatar.appendChild(img);
+    } else {
+        avatar.textContent = o.letter || pluginLetter(o.title);
+    }
+
+    const main = document.createElement('div');
+    main.className = 'plugin-main';
+
+    // L1：名称 + 版本号 + 状态章。作者 / 许可证 / 关键词一律不进这一行——
+    // 改版前它们和名字挤在同一排、字号只差 1px，读起来没有主次。
+    const titleLine = document.createElement('div');
+    titleLine.className = 'plugin-title';
+    const name = document.createElement('span');
+    name.className = 'plugin-name';
+    name.textContent = o.title;
+    titleLine.appendChild(name);
+    if (o.version) {
+        const ver = document.createElement('span');
+        ver.className = 'plugin-ver';
+        ver.textContent = 'v' + o.version;
+        titleLine.appendChild(ver);
+    }
+    if (o.chip) titleLine.appendChild(pluginChip(o.chip.text, o.chip.tone));
+    if (o.stateText) {
+        const state = document.createElement('span');
+        state.className = 'plugin-state';
+        state.textContent = o.stateText;
+        titleLine.appendChild(state);
+    }
+    main.appendChild(titleLine);
+
+    // L2：描述（两行封顶，全文进 title）
+    if (o.desc) {
+        const desc = document.createElement('div');
+        desc.className = 'plugin-desc';
+        desc.textContent = o.desc;
+        // 全文进 title：悬停由系统提示补全，不做就地展开（整行会跳）
+        desc.title = o.desc;
+        main.appendChild(desc);
+    }
+    if (o.warn) {
+        const warn = document.createElement('div');
+        warn.className = 'plugin-warn';
+        warn.textContent = o.warn;
+        main.appendChild(warn);
+    }
+    // L3：元信息行（作者 + 许可证 / 扩展 / 主页 / 源码）。分隔点由 CSS 的 ::before 画，
+    // 调用方只管按顺序塞元素，不必自己拼「·」。
+    const metaBits: HTMLElement[] = [];
+    if (o.subtitle) {
+        const by = document.createElement('span');
+        by.className = 'plugin-by';
+        by.textContent = o.subtitle;
+        metaBits.push(by);
+    }
+    for (const m of o.meta || []) metaBits.push(m);
+    if (metaBits.length) {
+        const meta = document.createElement('div');
+        meta.className = 'plugin-meta';
+        meta.append(...metaBits);
+        main.appendChild(meta);
+    }
+    // L4：关键词（整卡唯一带底色的文本层，与元信息行靠间距分组）
+    if (o.tags && o.tags.length) {
+        const tags = document.createElement('div');
+        tags.className = 'plugin-tags';
+        for (const kw of o.tags) {
+            const tag = document.createElement('span');
+            tag.className = 'plugin-tag';
+            tag.textContent = kw;
+            tags.appendChild(tag);
+        }
+        main.appendChild(tags);
+    }
+    for (const extra of o.children || []) main.appendChild(extra);
+
+    const side = document.createElement('div');
+    side.className = 'plugin-side';
+    side.append(...o.actions);
+
+    card.append(avatar, main, side);
+    // 次级动作行（设置 / ⋯）：跨到主信息下方右对齐，与内容区隔开一层
+    if (o.foot && o.foot.length) {
+        const foot = document.createElement('div');
+        foot.className = 'plugin-foot';
+        foot.append(...o.foot);
+        card.appendChild(foot);
+    }
+    return card;
+}
+
+// 卡面次级动作：纯文字链（右下角），常态 --faint、hover 才上色——
+// 与主内容同排的描边按钮会把说明挤压成一条窄缝，权重也不该和总开关一样。
+function cardAct(label: string, onClick: () => void, tip?: string) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'plugin-act';
+    btn.textContent = label;
+    if (tip) btn.title = tip;
+    btn.setAttribute('aria-label', label);
+    btn.addEventListener('click', onClick);
+    return btn;
+}
+
+// 页内小按钮：不继承 .dlg-btn 的 84px 最小宽度（列表右侧要收得紧）
+function plcBtn(label: string, onClick?: (() => void) | null, opts?: { primary?: boolean; icon?: string; tip?: string }) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'plc-btn' + (opts && opts.primary ? ' primary' : '') + (opts && opts.icon ? ' icon' : '');
+    if (opts && opts.icon) btn.innerHTML = iconSvg(opts.icon, 14);
+    else btn.textContent = label;
+    if (opts && opts.tip) {
+        btn.dataset.tip = opts.tip;
+        // 纯图标按钮没有可读文字，提示语兼作无障碍名
+        if (!label) btn.setAttribute('aria-label', opts.tip);
+    } else if (label) btn.setAttribute('aria-label', label);
+    if (onClick) btn.addEventListener('click', onClick);
+    return btn;
+}
+
+function pluginEmpty(text: string) {
+    const box = document.createElement('div');
+    box.className = 'plugin-empty';
+    box.textContent = text;
+    return box;
+}
+
+function pluginMetaLink(label: string, url: string) {
+    const link = document.createElement('a');
+    link.className = 'plugin-meta-link';
+    link.textContent = label;
+    link.href = url;
+    link.dataset.url = url;
+    link.title = url;
+    link.addEventListener('click', (e?: any) => {
+        e.preventDefault();
+        if (deps.rt && deps.rt.BrowserOpenURL) deps.rt.BrowserOpenURL(url);
+        else window.open(url, '_blank', 'noopener');
+    });
+    return link;
+}
+
+// 元信息行的纯文本项（许可证 / 扩展）：与链接共用一行，间隔点由 CSS 的 ::before 统一画
+function plainMetaText(text: string) {
+    const span = document.createElement('span');
+    span.textContent = text;
+    return span;
+}
+
+// 卡片右下角的「更多」菜单：删除这类破坏性操作不该和常用操作一样重。
+// 菜单实例懒建一份（createContextMenu 会往 body 挂节点，每次重绘都建会攒一堆）。
+// 图标用横向三点（'more'）：它挨着「设置」排在一行动作里，竖三点会被读成竖排列表。
+let cardMenu: any = null;
+function moreMenuButton(items: any[], tip: string = '更多操作') {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'plugin-more';
+    btn.innerHTML = iconSvg('more', 14);
+    btn.dataset.tip = tip;
+    btn.setAttribute('aria-label', tip);
+    btn.addEventListener('click', () => {
+        if (!cardMenu) cardMenu = createContextMenu();
+        const rect = btn.getBoundingClientRect();
+        cardMenu.open(items, rect.left, rect.bottom + 4, { anchor: btn });
+    });
+    return btn;
+}
+
+function setInstalledTabCount(n: number) {
+    centerTabBar?.updateItem('installed', {badge: n > 0 ? String(n) : ''});
+}
+
+// 打开插件的设置面板（二级页）：按钮画在页内列表上，页面必然已挂载
+function openCenterPanel(key: string) {
+    if (centerSegs.has(key)) showCenterSegment(key);
+    else deps.flash('插件设置面板尚未就绪，请稍后重试', true);
+}
+
+// 删除插件：与设置页其他破坏性操作一致，走统一确认弹窗（不做「再点一次」的就地确认）
+function deletePluginCard(p: any) {
+    deps.openConfirmDialog(
+        '删除插件「' + p.name + '」？插件代码会立即从本机移除。',
+        async () => {
+            try {
+                await deps.backend.DeletePlugin(p.id);
+                await reloadPluginErrors('');
+                deps.flash('插件已删除：' + p.name);
+                deps.activityLog.log('plugin.change', p.id, {op: 'uninstall'});
+            } catch (e: any) {
+                deps.flash('删除失败：' + e, true);
+            }
+            renderPluginsPane();
+        },
+        '删除',
+        '删除插件',
+        'danger'
+    );
+}
+
+// 打开「工具权限」设置页并定位到授权分组。
+// 菜单挂在 body 下，设置对话框根容器上的 data-open-pane 点击委托收不到它，
+// 所以这里直接调 openSettings，再自己做一次锚点高亮（与原来那个按钮同一套视觉）。
+function openToolPermissions() {
+    if (typeof deps.openSettings !== 'function') {
+        deps.flash('当前版本无法打开工具权限设置', true);
+        return;
+    }
+    deps.openSettings('plugin-tools');
+    requestAnimationFrame(() => {
+        const group = document.getElementById('setgrp-plugin-tools');
+        if (!group || !group.isConnected) return;
+        group.scrollIntoView({block: 'center'});
+        group.classList.add('settings-hit');
+        setTimeout(() => group.classList.remove('settings-hit'), 1600);
+    });
+}
+
+// 已安装条目：右侧只留总开关，其余动作分两层——
+//   卡面右下角：「设置」（有设置面板时）+ ⋯；
+//   ⋯ 菜单：工具权限 / 多面板设置 / 撤销写入确认 / 删除插件。
+// 改版前四个描边按钮并排挤在右侧，把名字与描述压成一条窄缝，四者权重还完全一样。
+function installedCard(p: any): HTMLElement {
+    const actions: HTMLElement[] = [];
+    const sw = createSwitch({
+        checked: !!p.enabled,
+        title: p.enabled ? '已启用，点击停用' : '已停用，点击启用',
+        onChange: async () => {
+            try {
+                await deps.backend.SetPluginEnabled(p.id, sw.control.checked);
+                await reloadPluginErrors('');
+                deps.activityLog.log('plugin.change', p.id, {op: sw.control.checked ? 'enable' : 'disable'});
+            } catch (e: any) {
+                deps.flash('切换失败：' + e, true);
+            }
+            renderPluginsPane();
+        },
+    });
+    actions.push(sw.element);
+
+    // 插件自带的设置面板：单面板给卡面「设置」，多面板逐个进菜单
+    //（一排放三四个长名字按钮会把标题挤没，也不适合当默认动作）
+    const myPanels = panelsOfPlugin(p.id);
+    const grantCount = typeof deps.agentPresetGrantCount === 'function' ? deps.agentPresetGrantCount(p.id) : 0;
+
+    const menuItems: any[] = [];
+    if (myPanels.length > 1) {
+        for (const panel of myPanels) {
+            menuItems.push({label: '设置：' + panel.label, icon: 'gear', action: () => openCenterPanel(panel.key)});
+        }
+    }
+    menuItems.push({label: '工具权限', icon: 'shield', action: openToolPermissions});
+    if (grantCount > 0) {
+        menuItems.push({
+            label: '撤销写入确认（' + grantCount + '）',
+            icon: 'undo',
+            action: () => {
+                const n = typeof deps.agentPresetRevokeGrants === 'function' ? deps.agentPresetRevokeGrants(p.id) : 0;
+                try {
+                    deps.activityLog.log('plugin.change', p.id, {op: 'revoke-agent-preset-grants', count: n});
+                } catch (e: any) {}
+                deps.flash('已撤销插件「' + p.name + '」的 ' + n + ' 条子代理写入确认');
+                renderPluginsPane();
+            },
+        });
+    }
+    if (menuItems.length) menuItems.push({sep: true});
+    menuItems.push({label: '删除插件', icon: 'trash', danger: true, action: () => deletePluginCard(p)});
+
+    // 卡面次级动作只留两项：设置（单面板）+ ⋯；工具权限已收进菜单，不再单占一个按钮
+    const foot: HTMLElement[] = [];
+    if (myPanels.length === 1) {
+        foot.push(cardAct('设置', () => openCenterPanel(myPanels[0].key), myPanels[0].label));
+    }
+    foot.push(moreMenuButton(menuItems));
+
+    // 元信息行：作者（subtitle 交给 pluginCard 排首位）· 许可证 · 扩展 · 主页 · 源码
+    const warns: string[] = [];
+    if (!p.entryOk) warns.push('入口文件缺失或过大');
+    if (p.minAppVersion && !versionAtLeast(appVersionValue(), p.minAppVersion)) warns.push('需要应用 ≥ ' + p.minAppVersion);
+
+    const meta: HTMLElement[] = [];
+    if (p.license) meta.push(plainMetaText(p.license));
+    if (p.extensions && p.extensions.length) meta.push(plainMetaText('扩展 ' + p.extensions.join(' / ')));
+    for (const [label, url] of [['主页', p.homepage], ['源码', p.repository]] as [string, string][]) {
+        if (url) meta.push(pluginMetaLink(label, url));
+    }
+
+    return pluginCard({
+        icon: p.iconData,
+        letter: pluginLetter(p.name),
+        title: p.name,
+        version: p.version,
+        stateText: p.enabled ? '' : '已停用',
+        subtitle: p.author ? '作者 ' + p.author : '',
+        desc: p.description || '无描述',
+        tags: (p.keywords || []).slice(0, 6),
+        warn: warns.join(' · '),
+        meta,
+        actions,
+        foot,
+        dim: !p.enabled,
+        id: p.id,
+    });
+}
+
 async function renderPluginsPane() {
     const listEl = document.getElementById('plugin-list');
     if (!listEl) return;
-    const modeSel: any = document.getElementById('plugin-path-mode');
     try {
         if (deps.backend.GetAppVersion) cachedAppVersion = await deps.backend.GetAppVersion();
         const plugins = deps.backend.GetPlugins ? await deps.backend.GetPlugins() : [];
         const dir = deps.backend.GetPluginsDir ? await deps.backend.GetPluginsDir() : '—';
-        if (modeSel && deps.backend.GetPluginsPathMode) {
-            modeSel.value = await deps.backend.GetPluginsPathMode();
-        }
+        if (deps.backend.GetPluginsPathMode) syncPathModeSeg(await deps.backend.GetPluginsPathMode());
         const dirLine = document.getElementById('plugin-dir-line');
-        if (dirLine) {
-            dirLine.textContent = '插件目录：' + dir;
-        }
+        if (dirLine) dirLine.textContent = '插件目录：' + dir;
+        // 市场列表顺手预取：插件更新角标与「已安装」章都吃同一份数据，进页面时同步一次比
+        // 等用户切到市场段再查更快；两边共用 TTL 缓存，不会重复打网络。
         await refreshMarketSource();
         renderPluginMarket(false);
         listEl.textContent = '';
+        setInstalledTabCount(plugins ? plugins.length : 0);
         if (!plugins || !plugins.length) {
-            const empty = document.createElement('div');
-            empty.className = 'plugin-empty';
-            empty.textContent = '暂无插件';
-            listEl.appendChild(empty);
-            fitPluginListBox(listEl);
+            listEl.appendChild(pluginEmpty('还没有安装插件。点「添加插件」选文件夹，或到「市场」里挑一个。'));
             return;
         }
-        for (const p of plugins) {
-            const item = document.createElement('div');
-            item.className = 'plugin-item';
-            const head = document.createElement('div');
-            head.className = 'plugin-head';
-            if (p.iconData) {
-                const icon = document.createElement('img');
-                icon.className = 'plugin-icon';
-                icon.src = p.iconData;
-                icon.alt = '';
-                icon.draggable = false;
-                head.appendChild(icon);
-            }
-            const name = document.createElement('span');
-            name.className = 'plugin-name';
-            name.textContent = p.name;
-            const ver = document.createElement('span');
-            ver.className = 'plugin-version';
-            ver.textContent = p.version ? 'v' + p.version : '';
-            const author = document.createElement('span');
-            author.className = 'plugin-author';
-            author.textContent = p.author ? '作者：' + p.author : '';
-            const license = document.createElement('span');
-            license.className = 'plugin-license';
-            license.textContent = p.license || '';
-            license.dataset.tip = '许可证';
-            const enabledLabel = document.createElement('label');
-            enabledLabel.className = 'popover-label plugin-enabled';
-            const cb = document.createElement('input');
-            cb.type = 'checkbox';
-            cb.checked = !!p.enabled;
-            cb.addEventListener('change', async () => {
-                try {
-                    await deps.backend.SetPluginEnabled(p.id, cb.checked);
-                    await reloadPluginErrors('');
-                    deps.activityLog.log('plugin.change', p.id, {op: cb.checked ? 'enable' : 'disable'});
-                } catch (e: any) {
-                    deps.flash('切换失败：' + e, true);
-                }
-                renderPluginsPane();
-            });
-            enabledLabel.append(cb, document.createTextNode('启用'));
-            const del = document.createElement('button');
-            del.type = 'button';
-            del.className = 'dlg-btn plugin-del';
-            del.textContent = '删除';
-            del.addEventListener('click', () => {
-                // 与设置页其他破坏性操作一致：走统一确认弹窗，不做「再点一次按钮」的就地确认
-                deps.openConfirmDialog(
-                    '删除插件「' + p.name + '」？插件代码会立即从本机移除。',
-                    async () => {
-                        try {
-                            await deps.backend.DeletePlugin(p.id);
-                            await reloadPluginErrors('');
-                            deps.flash('插件已删除：' + p.name);
-                            deps.activityLog.log('plugin.change', p.id, {op: 'uninstall'});
-                        } catch (e: any) {
-                            deps.flash('删除失败：' + e, true);
-                        }
-                        renderPluginsPane();
-                    },
-                    '删除',
-                    '删除插件',
-                    'danger'
-                );
-            });
-            // 插件专属设置面板入口（每个面板一个按钮）
-            const myPanels = panelsOfPlugin(p.id);
-            for (const panel of myPanels) {
-                const settingsBtn = document.createElement('button');
-                settingsBtn.type = 'button';
-                settingsBtn.className = 'dlg-btn plugin-settings';
-                settingsBtn.textContent = panel.label;
-                settingsBtn.addEventListener('click', () => {
-                    if (deps.openSettings) deps.openSettings(panel.key);
-                    else deps.flash('当前版本不支持插件设置面板', true);
-                });
-                head.append(settingsBtn);
-            }
-            // 正交维度互跳：插件生命周期在这里管，「能否向 AI 提供工具 + 逐工具授权」在独立的插件工具页
-            const permBtn = document.createElement('button');
-            permBtn.type = 'button';
-            permBtn.className = 'dlg-btn plugin-ai-perms';
-            permBtn.setAttribute('data-open-pane', 'plugin-tools');
-            permBtn.setAttribute('data-open-anchor', 'setgrp-plugin-tools');
-            permBtn.textContent = 'AI 工具权限…';
-            // 子代理 preset 写入授权的撤销入口（能力快照方案 §6.3）：该插件有已确认的写授权
-            // 时显示，一键清掉它的全部确认记录——撤销后下次派单会重新弹能力确认卡
-            const grantCount = typeof deps.agentPresetGrantCount === 'function' ? deps.agentPresetGrantCount(p.id) : 0;
-            if (grantCount > 0) {
-                const grantBtn = document.createElement('button');
-                grantBtn.type = 'button';
-                grantBtn.className = 'dlg-btn plugin-grant-revoke';
-                grantBtn.textContent = '撤销写入确认';
-                grantBtn.dataset.tip = '该插件有 ' + grantCount + ' 条子代理写入授权记录：撤销后下次派单会重新弹确认卡';
-                grantBtn.addEventListener('click', () => {
-                    const n = typeof deps.agentPresetRevokeGrants === 'function' ? deps.agentPresetRevokeGrants(p.id) : 0;
-                    try {
-                        deps.activityLog.log('plugin.change', p.id, {op: 'revoke-agent-preset-grants', count: n});
-                    } catch (e: any) {}
-                    deps.flash('已撤销插件「' + p.name + '」的 ' + n + ' 条子代理写入确认');
-                    renderPluginsPane();
-                });
-                head.append(grantBtn);
-            }
-            head.append(name, ver, author, license, enabledLabel, permBtn, del);
-            const desc = document.createElement('div');
-            desc.className = 'plugin-desc';
-            desc.textContent = p.description || '无描述';
-            const meta = document.createElement('div');
-            meta.className = 'plugin-meta';
-            if (p.extensions && p.extensions.length) {
-                const exts = document.createElement('span');
-                exts.textContent = '扩展名：' + p.extensions.join('、');
-                meta.appendChild(exts);
-            }
-            for (const kw of (p.keywords || []).slice(0, 6)) {
-                const chip = document.createElement('span');
-                chip.className = 'plugin-tag';
-                chip.textContent = kw;
-                meta.appendChild(chip);
-            }
-            if (p.minAppVersion && !versionAtLeast(appVersionValue(), p.minAppVersion)) {
-                const warn = document.createElement('span');
-                warn.className = 'plugin-warn';
-                warn.textContent = '需要应用 ≥ ' + p.minAppVersion;
-                meta.appendChild(warn);
-            }
-            for (const [label, url] of [['主页', p.homepage], ['源码', p.repository]]) {
-                if (!url) continue;
-                const link = document.createElement('a');
-                link.className = 'plugin-link';
-                link.textContent = label;
-                link.href = url;
-                link.dataset.url = url;
-                link.dataset.tip = url;
-                link.addEventListener('click', (e?: any) => {
-                    e.preventDefault();
-                    if (deps.rt && deps.rt.BrowserOpenURL) deps.rt.BrowserOpenURL(url);
-                    else window.open(url, '_blank', 'noopener');
-                });
-                meta.appendChild(link);
-            }
-            if (!p.entryOk) {
-                const warn = document.createElement('span');
-                warn.className = 'plugin-warn';
-                warn.textContent = '入口文件缺失或过大';
-                meta.appendChild(warn);
-            }
-            item.append(head, desc, meta);
-            listEl.appendChild(item);
-        }
-        fitPluginListBox(listEl);
+        for (const p of plugins) listEl.appendChild(installedCard(p));
     } catch (e: any) {
         deps.flash('读取插件失败：' + e, true);
     }
 }
 
+// 「插件配置」段：目录路径 + 位置档位。进段时刷一次——
+// 停靠区里的值是上次打开时写的，用户可能在别处改过目录位置。
+async function renderPluginConfig() {
+    try {
+        if (deps.backend.GetPluginsDir) {
+            const dir = await deps.backend.GetPluginsDir();
+            const dirLine = document.getElementById('plugin-dir-line');
+            if (dirLine) dirLine.textContent = '插件目录：' + dir;
+        }
+        if (deps.backend.GetPluginsPathMode) syncPathModeSeg(await deps.backend.GetPluginsPathMode());
+    } catch (e: any) {
+        deps.logFrontend('warn', '读取插件目录失败：' + e);
+    }
+}
 let pluginMarketCache: any = null;
 const PLUGIN_MARKET_TTL = 5 * 60 * 1000;
 // 数据源（gitee/github）：插件市场与模型配置表的远端来源，默认 Gitee。
@@ -513,8 +826,7 @@ function marketSourceLabel(source?: any) {
 }
 
 function applyMarketSourceUi() {
-    const sel: any = document.getElementById('plugin-market-source-mode');
-    if (sel) sel.value = marketSourcePref;
+    marketSourceControl?.setValue(marketSourcePref);
     const org = 'cadt-datalens-plugins';
     const url = marketSourcePref === 'github'
         ? 'https://github.com/organizations/' + org + '/repositories'
@@ -523,14 +835,14 @@ function applyMarketSourceUi() {
     if (link) {
         link.href = url;
         link.dataset.url = url;
-        link.textContent = marketSourceLabel(marketSourcePref) + ' · CaDt-DataLens 插件市场';
+        const text = link.querySelector('.plc-link-text');
+        if (text) text.textContent = marketSourceLabel(marketSourcePref) + ' · 插件市场';
     }
-    const desc = document.getElementById('plugin-market-source-desc');
-    if (desc) {
-        desc.textContent = marketSourcePref === 'github'
-            ? 'GitHub 组织公开仓库（Gitee 镜像），数据源同时影响插件市场与模型配置表'
-            : 'Gitee 组织公开仓库，推送即上架；数据源同时影响插件市场与模型配置表';
-    }
+}
+
+// 目录位置档位与后端同步（两段按钮，不是 select）
+function syncPathModeSeg(mode?: any) {
+    pathModeControl?.setValue(mode === 'portable' ? 'portable' : 'appdata');
 }
 
 async function refreshMarketSource() {
@@ -555,16 +867,178 @@ function notifyMarketItems(items?: any) {
     }
 }
 
+// ===== 安装 / 更新进度条（2026-12-11） =====
+// Go 侧插件安装改走 zip 归档下载后能给出字节级进度，事件体形状与桌面端安装一致
+// （phase / stage / percent）。这里按 target（仓库地址或插件 id）把事件路由到对应条目，
+// 就地更新进度条——不整块重绘列表：重绘会打断 width 过渡，也让同值跳过失效。
+
+type PluginProgressUi = {
+    update: (payload: any) => void;
+    fail: (message: string) => void;
+    canceled: () => void;
+    done: () => void;
+};
+
+const installProgressUi = new Map<string, PluginProgressUi>();
+let installProgressBound = false;
+
+function formatBytes(n?: any) {
+    const v = Number(n);
+    if (!Number.isFinite(v) || v <= 0) return '';
+    if (v >= 1 << 20) return (v / (1 << 20)).toFixed(1) + ' MB';
+    if (v >= 1 << 10) return Math.round(v / (1 << 10)) + ' KB';
+    return Math.round(v) + ' B';
+}
+
+// 阶段文案：下载段带字节与百分比，其余段只有一句（总量未知时不编百分比）
+function progressText(payload: any) {
+    const stage = String(payload.stage || '');
+    const received = formatBytes(payload.received);
+    const total = formatBytes(payload.total);
+    const percent = typeof payload.percent === 'number' ? payload.percent : -1;
+    if (stage === 'clone') return '克隆仓库…（该仓库未提供归档，改走 git）';
+    if (stage === 'extract') return '解压归档…';
+    if (stage === 'install') return '安装到插件目录…';
+    if (stage === 'download') {
+        const size = total ? received + ' / ' + total : (received || '0 B');
+        return percent >= 0 ? '下载 ' + size + ' · ' + percent + '%' : '下载 ' + size + '（大小未知）';
+    }
+    return '处理中…';
+}
+
+// 在条目尾部挂一条进度行；句柄登记进 installProgressUi 后由事件驱动。
+// 在卡片里挂一条进度行；句柄登记进 installProgressUi 后由事件驱动。
+// 落点是卡片的 .plugin-main（描述下方），不是卡片本身——卡片是「头像 | 内容 | 动作」三段横排，
+// 直接往卡片里 append 会变成第四个 flex 子项，整行被挤歪。
+function attachInstallProgress(item: HTMLElement, target: string): PluginProgressUi {
+    // 同一条目重复点（先失败再试）只留一条进度行
+    const old = item.querySelector('.plugin-progress');
+    if (old) old.remove();
+    const row = document.createElement('div');
+    row.className = 'plugin-progress';
+    const bar = createProgressBar({percent: 0});
+    const text = document.createElement('span');
+    text.className = 'plugin-progress-text';
+    text.textContent = '准备下载…';
+    // 取消：安装最长几分钟，只给一个禁用按钮让人干等不合理。
+    // target 与进度事件的 target 同值，原样传回 Go 的 CancelPluginInstall。
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'plugin-progress-cancel';
+    cancel.textContent = '取消';
+    row.append(bar.element, text, cancel);
+    const slot = item.querySelector('.plugin-main') || item;
+    slot.appendChild(row);
+
+    const ui: PluginProgressUi = {
+        update(payload: any) {
+            text.textContent = progressText(payload);
+            const percent = typeof payload.percent === 'number' ? payload.percent : -1;
+            if (percent < 0) {
+                // 总量未知（Gitee 归档不给 Content-Length）：切成不确定态——填充压成一段光带
+                // 靠 CSS 动画平移。别再 setPercent(2) 了：那条子从头到尾停在 2%，正是
+                // 「条不动 = 卡死」的观感，而这次改动就是要消灭它。
+                // 宽度用 important 压过 createProgressBar 写的内联 width（它只服务确定性百分比）。
+                row.classList.add('unknown');
+                bar.fill.style.setProperty('width', '34%', 'important');
+                return;
+            }
+            row.classList.remove('unknown');
+            bar.fill.style.removeProperty('width');
+            bar.setPercent(percent);
+        },
+        fail(message: string) {
+            row.classList.add('error');
+            row.classList.remove('unknown');
+            text.textContent = message;
+            cancel.remove();
+            setTimeout(() => { if (row.isConnected) row.remove(); }, 2500);
+        },
+        canceled() {
+            row.classList.remove('unknown');
+            bar.fill.style.removeProperty('width');
+            bar.setPercent(0);
+            text.textContent = '已取消';
+            cancel.remove();
+            setTimeout(() => { if (row.isConnected) row.remove(); }, 1200);
+        },
+        done() {
+            row.classList.remove('unknown');
+            bar.fill.style.removeProperty('width');
+            text.textContent = '完成';
+            bar.setPercent(100);
+            cancel.remove();
+            // 完成态由列表重绘接管（安装成功会刷已安装列表 + 市场列表），这里稍后自清
+            setTimeout(() => { if (row.isConnected) row.remove(); }, 1200);
+        },
+    };
+    cancel.addEventListener('click', () => {
+        if (cancel.disabled) return;
+        cancel.disabled = true;
+        cancel.textContent = '取消中…';
+        text.textContent = '正在取消…';
+        try {
+            const req = deps.backend && deps.backend.CancelPluginInstall
+                ? deps.backend.CancelPluginInstall(target)
+                : Promise.resolve(false);
+            // Go 返回 false = 已经结束（事件可能已在路上），这里不额外处理，交给事件收尾
+            Promise.resolve(req).catch(() => {});
+        } catch (e: any) {
+            // 旧版本后端没有这个方法：恢复按钮，让用户至少能等着
+            cancel.disabled = false;
+            cancel.textContent = '取消';
+            text.textContent = '当前版本不支持取消';
+        }
+        // 兜底：若 Go 侧已结束且不再发相位（比如正好在收尾），别让按钮永远停在「取消中…」
+        setTimeout(() => {
+            if (!row.isConnected) return;
+            if (installProgressUi.get(target) !== ui) return;
+            installProgressUi.delete(target);
+            row.remove();
+        }, 4000);
+    });
+    installProgressUi.set(target, ui);
+    return ui;
+}
+
+// 事件订阅只装一次：页面会被反复 mount / unmount，事件在 event-scope 里登记为 app 级，
+// 订阅常驻比逐次 add/remove 更稳（未挂载时 map 为空，回调空转）
+function bindInstallProgressEvent() {
+    if (installProgressBound) return;
+    installProgressBound = true;
+    onAppEvent('plugin-install-progress', (payload: any) => {
+        if (!payload || typeof payload !== 'object') return;
+        const target = String(payload.target || '');
+        if (!target) return;
+        const ui = installProgressUi.get(target);
+        if (!ui) return;
+        const phase = String(payload.phase || 'running');
+        if (phase === 'error') {
+            installProgressUi.delete(target);
+            // 文案不带「安装」二字：更新失败也走这条（install / update 共用一套进度行）
+            ui.fail('失败：' + String(payload.error || '未知错误'));
+            return;
+        }
+        if (phase === 'canceled') {
+            installProgressUi.delete(target);
+            ui.canceled();
+            return;
+        }
+        if (phase === 'done') {
+            installProgressUi.delete(target);
+            ui.done();
+            return;
+        }
+        ui.update(payload);
+    });
+}
+
 async function renderPluginMarket(force?: any) {
     const listEl = document.getElementById('plugin-market-list');
     if (!listEl) return;
     if (!deps.backend.GetPluginMarket) {
         listEl.textContent = '';
-        const unsupported = document.createElement('div');
-        unsupported.className = 'plugin-empty';
-        unsupported.textContent = '当前版本不支持插件市场。';
-        listEl.appendChild(unsupported);
-        fitPluginListBox(listEl);
+        listEl.appendChild(pluginEmpty('当前版本不支持插件市场。'));
         return;
     }
     if (!force && pluginMarketCache && Date.now() - pluginMarketCache.at < PLUGIN_MARKET_TTL) {
@@ -573,11 +1047,7 @@ async function renderPluginMarket(force?: any) {
         return;
     }
     listEl.textContent = '';
-    const loading = document.createElement('div');
-    loading.className = 'plugin-empty';
-    loading.textContent = force ? '正在刷新插件市场…' : '正在读取插件市场…';
-    listEl.appendChild(loading);
-    fitPluginListBox(listEl);
+    listEl.appendChild(pluginEmpty(force ? '正在刷新插件市场…' : '正在读取插件市场…'));
     try {
         const items = (await deps.backend.GetPluginMarket()) || [];
         pluginMarketCache = {at: Date.now(), items};
@@ -585,11 +1055,9 @@ async function renderPluginMarket(force?: any) {
         notifyMarketItems(items);
     } catch (e: any) {
         listEl.textContent = '';
-        const err = document.createElement('div');
-        err.className = 'plugin-empty plugin-market-error';
-        err.textContent = '插件市场加载失败：' + e + '（点「刷新」重试）';
+        const err = pluginEmpty('插件市场加载失败：' + e + '（点刷新重试）');
+        err.classList.add('plugin-market-error');
         listEl.appendChild(err);
-        fitPluginListBox(listEl);
         deps.logFrontend('error', '插件市场加载失败：' + e);
         if (deps.addMessage) deps.addMessage({kind: 'error', title: '插件市场加载失败', body: String(e)}, {});
     }
@@ -604,163 +1072,260 @@ function renderPluginMarketList(listEl?: any, items?: any) {
     }
     listEl.textContent = '';
     if (!items.length) {
-        const empty = document.createElement('div');
-        empty.className = 'plugin-empty';
-        empty.textContent = keyword ? '没有匹配「' + keyword + '」的插件。' : '插件市场暂无公开插件。';
-        listEl.appendChild(empty);
-        fitPluginListBox(listEl);
+        listEl.appendChild(pluginEmpty(keyword ? '没有匹配「' + keyword + '」的插件。' : '插件市场暂无公开插件。'));
         return;
     }
-    for (const m of items) {
-        const item = document.createElement('div');
-        item.className = 'plugin-item';
-        const head = document.createElement('div');
-        head.className = 'plugin-head';
-        const name = document.createElement('span');
-        name.className = 'plugin-name';
-        name.textContent = m.name || m.repo;
-        const ver = document.createElement('span');
-        ver.className = 'plugin-version';
-        ver.textContent = m.version ? 'v' + m.version : '';
-        const author = document.createElement('span');
-        author.className = 'plugin-author';
-        author.textContent = m.author ? '作者：' + m.author : '';
-        head.append(name, ver, author);
-        const installedVersion = m.installedVersion || '';
-        const updateAvailable = m.installed && installedVersion && m.version && compareVersion(m.version, installedVersion) > 0;
-        if (updateAvailable) {
-            const update = document.createElement('button');
-            update.type = 'button';
-            update.className = 'dlg-btn primary plugin-market-action';
-            update.textContent = '更新';
-            update.dataset.tip = '当前 v' + installedVersion + ' → v' + m.version;
-            update.addEventListener('click', async () => {
-                update.disabled = true;
-                update.textContent = '更新中…';
-                try {
-                    const pluginId = m.id || (m.repo || '').split('/').pop();
-                    // Windows 会锁定运行中的插件引擎，先停服务再替换安装目录。
-                    await Promise.all(servicesOfPlugin(pluginId).map(({shortId}) => stopService(pluginId, shortId)));
-                    const updated = await deps.backend.UpdatePluginFromUrl(pluginId, m.url);
-                    if (!updated) throw new Error('更新失败');
-                    m.installed = true;
-                    m.installedVersion = m.version;
-                    await reloadPluginErrors('');
-                    renderPluginsPane();
-                    deps.flash('已更新插件：' + (updated.name || m.name) + (m.version ? ' v' + m.version : ''));
-                } catch (e: any) {
-                    update.disabled = false;
-                    update.textContent = '更新';
-                    deps.flash('更新失败：' + e, true);
-                }
-            });
-            head.appendChild(update);
-        } else if (m.installed) {
-            const tag = document.createElement('span');
-            tag.className = 'plugin-market-installed';
-            tag.textContent = '已安装' + (installedVersion ? ' v' + installedVersion : '');
-            head.appendChild(tag);
-        } else if (m.minAppVersion && !versionAtLeast(appVersionValue(), m.minAppVersion)) {
-            const warn = document.createElement('span');
-            warn.className = 'plugin-warn plugin-market-action';
-            warn.textContent = '需要应用 ≥ ' + m.minAppVersion;
-            head.appendChild(warn);
-        } else {
-            const install = document.createElement('button');
-            install.type = 'button';
-            install.className = 'dlg-btn plugin-market-action';
-            install.textContent = '安装';
-            install.addEventListener('click', () => {
-                deps.openConfirmDialog('插件代码以与应用相同的权限运行，可读写本机文件、执行命令。仅安装你信任的来源：' + (m.name || m.url), async () => {
-                    install.disabled = true;
-                    install.textContent = '安装中…';
-                    try {
-                        const installed = await deps.backend.InstallPluginFromUrl(m.url);
-                        if (!installed) throw new Error('仓库地址为空');
-                        m.installed = true;
-                        await reloadPluginErrors('');
-                        renderPluginsPane();
-                        deps.flash('已安装插件：' + (installed.name || m.name));
-                        deps.activityLog.log('plugin.change', (installed.id || installed.name || m.url), {op: 'install-url'});
-                    } catch (e: any) {
-                        install.disabled = false;
-                        install.textContent = '安装';
-                        deps.flash('安装失败：' + e, true);
-                    }
-                }, '继续安装', '安装第三方插件');
-            });
-            head.appendChild(install);
-        }
-        const desc = document.createElement('div');
-        desc.className = 'plugin-desc';
-        desc.textContent = m.description || '无描述';
-        const meta = document.createElement('div');
-        meta.className = 'plugin-meta';
-        const repo = document.createElement('span');
-        repo.textContent = m.repo;
-        meta.appendChild(repo);
-        const date = marketDate(m.updatedAt);
-        if (date) {
-            const updated = document.createElement('span');
-            updated.textContent = '更新于 ' + date;
-            meta.appendChild(updated);
-        }
-        if (m.stars > 0) {
-            const stars = document.createElement('span');
-            stars.className = 'market-stars';
-            stars.innerHTML = iconSvg('star', 12) + '<span>' + m.stars + '</span>';
-            meta.appendChild(stars);
-        }
-        if (!m.manifestOk) {
-            const warn = document.createElement('span');
-            warn.className = 'plugin-warn';
-            warn.textContent = '未读取到插件清单';
-            meta.appendChild(warn);
-        }
-        const link = document.createElement('a');
-        link.className = 'plugin-link';
-        link.textContent = '主页';
-        link.href = m.url;
-        link.dataset.url = m.url;
-        link.dataset.tip = m.url;
-        link.addEventListener('click', (e?: any) => {
-            e.preventDefault();
-            if (deps.rt && deps.rt.BrowserOpenURL) deps.rt.BrowserOpenURL(m.url);
-            else window.open(m.url, '_blank', 'noopener');
-        });
-        meta.appendChild(link);
-        item.append(head, desc, meta);
-        listEl.appendChild(item);
-    }
-    fitPluginListBox(listEl);
+    for (const m of items) listEl.appendChild(marketCard(m));
 }
 
-// 列表外层框最多显示三格，超出的内容在框内滚动。
-function fitPluginListBox(listEl?: any, maxItems: any = 3) {
-    const box = listEl && listEl.parentElement;
-    if (!box || !box.classList.contains('plugin-list-box')) return;
-    const items: any[] = Array.from(listEl.children);
-    if (!items.length || !items[0].offsetHeight) {
-        box.style.maxHeight = '';
-        return;
+// 市场条目：右侧只放一个主动作，由状态决定（安装 / 更新 / 已安装章）。
+// 安装中把描述位换成进度行——重绘不整块发生，progress 句柄按 target 就地更新。
+function marketCard(m: any): HTMLElement {
+    const installedVersion = m.installedVersion || '';
+    const updateAvailable = m.installed && installedVersion && m.version && compareVersion(m.version, installedVersion) > 0;
+    const tooOld = m.minAppVersion && !versionAtLeast(appVersionValue(), m.minAppVersion);
+
+    let card: HTMLElement | null = null;
+    const actions: HTMLElement[] = [];
+
+    if (updateAvailable) {
+        const btn = plcBtn('更新', async () => {
+            if (!card) return;
+            btn.disabled = true;
+            btn.textContent = '更新中…';
+            const pluginId = m.id || (m.repo || '').split('/').pop();
+            // 进度按插件 id 路由（Go 侧 UpdatePluginFromUrl 的 target 就是 id）
+            attachInstallProgress(card, pluginId);
+            try {
+                // Windows 会锁定运行中的插件引擎，先停服务再替换安装目录。
+                await Promise.all(servicesOfPlugin(pluginId).map(({shortId}) => stopService(pluginId, shortId)));
+                // 有归档直链就传它（服务端已按真实 default_branch 拼好），没有则传仓库地址。
+                const updated = await deps.backend.UpdatePluginFromUrl(pluginId, m.zipUrl || m.url);
+                if (!updated) throw new Error('更新失败');
+                m.installed = true;
+                m.installedVersion = m.version;
+                await reloadPluginErrors('');
+                renderPluginsPane();
+                // 市场列表同步重绘：否则按钮停在「更新中…」、版本章也不跟着变
+                const marketList: any = document.getElementById('plugin-market-list');
+                if (marketList && pluginMarketCache) renderPluginMarketList(marketList, pluginMarketCache.items);
+                deps.flash('已更新插件：' + (updated.name || m.name) + (m.version ? ' v' + m.version : ''));
+            } catch (e: any) {
+                btn.disabled = false;
+                btn.textContent = '更新';
+                deps.flash('更新失败：' + e, true);
+            }
+        });
+        btn.dataset.tip = '当前 v' + installedVersion + ' → v' + m.version;
+        actions.push(btn);
+    } else if (!m.installed && !tooOld) {
+        const btn = plcBtn('安装', () => {
+            deps.openConfirmDialog('插件代码以与应用相同的权限运行，可读写本机文件、执行命令。仅安装你信任的来源：' + (m.name || m.url), async () => {
+                if (!card) return;
+                btn.disabled = true;
+                btn.textContent = '安装中…';
+                // 优先用市场给的归档直链（服务端按真实 default_branch 拼好，比客户端猜 HEAD 稳）；
+                // 没有就退回仓库地址，由 Go 侧换算。进度按同一个入参路由，两边必须同源。
+                const src = m.zipUrl || m.url;
+                attachInstallProgress(card, src);
+                try {
+                    const installed = await deps.backend.InstallPluginFromUrl(src);
+                    if (!installed) throw new Error('仓库地址为空');
+                    m.installed = true;
+                    await reloadPluginErrors('');
+                    renderPluginsPane();
+                    // 市场列表同步重绘：按钮要变成「已安装」章，不能停在「安装中…」
+                    const marketList: any = document.getElementById('plugin-market-list');
+                    if (marketList && pluginMarketCache) renderPluginMarketList(marketList, pluginMarketCache.items);
+                    deps.flash('已安装插件：' + (installed.name || m.name));
+                    deps.activityLog.log('plugin.change', (installed.id || installed.name || m.url), {op: 'install-url'});
+                } catch (e: any) {
+                    btn.disabled = false;
+                    btn.textContent = '安装';
+                    deps.flash('安装失败：' + e, true);
+                }
+            }, '继续安装', '安装第三方插件');
+        }, {primary: true});
+        actions.push(btn);
     }
-    const listStyle = getComputedStyle(listEl);
-    const gap = parseFloat(listStyle.rowGap || listStyle.gap) || 0;
-    let height = 0;
-    const visible = Math.min(items.length, maxItems);
-    for (let i = 0; i < visible; i += 1) {
-        height += items[i].offsetHeight;
-        if (i > 0) height += gap;
+
+    const meta: HTMLElement[] = [];
+    const repo = document.createElement('span');
+    repo.className = 'plugin-meta-repo';
+    repo.textContent = m.repo;
+    meta.push(repo);
+    const date = marketDate(m.updatedAt);
+    if (date) {
+        const updated = document.createElement('span');
+        updated.textContent = '更新于 ' + date;
+        meta.push(updated);
     }
-    const boxStyle = getComputedStyle(box);
-    height += (parseFloat(boxStyle.paddingTop) || 0) + (parseFloat(boxStyle.paddingBottom) || 0);
-    height += (parseFloat(boxStyle.borderTopWidth) || 0) + (parseFloat(boxStyle.borderBottomWidth) || 0);
-    box.style.maxHeight = Math.ceil(height) + 'px';
+    if (m.stars > 0) {
+        const stars = document.createElement('span');
+        stars.className = 'market-stars';
+        stars.innerHTML = iconSvg('star', 12) + '<span>' + m.stars + '</span>';
+        meta.push(stars);
+    }
+    if (!m.manifestOk) {
+        const warn = document.createElement('span');
+        warn.className = 'plugin-warn';
+        warn.textContent = '未读取到插件清单';
+        meta.push(warn);
+    }
+    meta.push(pluginMetaLink('主页', m.url));
+
+    card = pluginCard({
+        letter: pluginLetter(m.name || m.repo),
+        title: m.name || m.repo,
+        version: m.version,
+        chip: m.installed && !updateAvailable
+            ? {text: '已安装' + (installedVersion ? ' v' + installedVersion : ''), tone: 'ok'}
+            : undefined,
+        subtitle: m.author ? '作者 ' + m.author : '',
+        desc: m.description || '无描述',
+        warn: tooOld ? '需要应用 ≥ ' + m.minAppVersion : '',
+        meta,
+        actions,
+        id: m.id || undefined,
+    });
+    return card;
 }
+
 
 function marketDate(iso?: any) {
     const match = /^(\d{4}-\d{2}-\d{2})/.exec(String(iso || ''));
     return match ? match[1] : '';
+}
+
+// ===== 应用页面「插件中心」：装载 =====
+
+// 切段：hidden 切换 + tab 高亮 + 动作条换组 + 面包屑 + 按需渲染。
+// 市场数据的拉取有两条路：切进市场段（这里），以及 renderPluginsPane 里的预取——后者沿用
+// 设置页既有行为（打开即拉，进「已安装」段时市场数据也已在缓存里）。两条共用 TTL 缓存，
+// 所以不会重复请求网络。
+// 返回是否真的切了（未挂载时 false）：深链排队靠它决定「立即生效」还是「留给 mount 消费」。
+function showCenterSegment(id?: any): boolean {
+    if (!centerBody) return false;
+    let key = String(id || '');
+    if (!centerSegs.has(key)) key = 'installed';
+    centerSeg = key;
+    for (const [seg, sec] of (Array.from(centerSegs) as [string, HTMLElement][])) {
+        sec.classList.toggle('hidden', seg !== key);
+    }
+    if (centerTabBar && centerTabBar.getValue() !== key) centerTabBar.setValue(key);
+    syncCenterActions(key);
+    syncCenterCrumb(key);
+    if (key === 'installed') renderPluginsPane();
+    else if (key === 'market') renderPluginMarket(false);
+    else if (key === 'config') renderPluginConfig();
+    else renderPluginSettingsPane(key);
+    return true;
+}
+
+// 动作条跟着段走：已安装给三个安装入口，市场给搜索 / 数据源 / 刷新，
+// 插件配置与插件设置二级页都不给（前者的控件在段内，后者是插件自己的内容）。
+function syncCenterActions(key: string) {
+    if (!centerDock) return;
+    const want = key === 'installed' ? 'installed' : (key === 'market' ? 'market' : '');
+    for (const group of Array.from(centerDock.querySelectorAll<HTMLElement>('[data-act-for]'))) {
+        group.classList.toggle('hidden', group.dataset.actFor !== want);
+    }
+}
+
+// 插件设置面板从标签栏挪出来后，靠这条面包屑表明「现在在哪、怎么回去」
+function syncCenterCrumb(key: string) {
+    if (!centerCrumb) return;
+    const spec = key.startsWith('plugin-') ? getPluginSettingsPanel(key) : null;
+    centerCrumb.classList.toggle('hidden', !spec);
+    if (spec && centerCrumbCur) centerCrumbCur.textContent = spec.label;
+}
+
+// 挂到宿主容器（bridge-app-page-view 经 main.ts 的 appPageMounters 调用）。
+// opts.segment：深链入口指定初始段（如语音输入选「离线模型」直接落到该插件的设置段）。
+function mountCenter(root: HTMLElement, opts?: { segment?: string }) {
+    if (!root) return null;
+    if (centerRoot && centerRoot !== root) unmountCenter();
+    centerRoot = root;
+    root.classList.add('plc-root');
+    // 首次进页面时装进度事件订阅（只装一次；卸载不解绑，见 bindInstallProgressEvent 注释）
+    bindInstallProgressEvent();
+
+    // 页面骨架每次挂载重建：head / topbar / crumb / body 都是轻量容器，
+    // 真正要保身份的只有两段 section 与动作条（搬节点，见下）。
+    centerHead = pageHeader({
+        title: '插件中心',
+        desc: '安装、启停与授权插件，或从市场挑一个。插件代码以应用同等权限运行，仅装你信任的来源。',
+    });
+    centerHead.classList.add('plc-head');
+
+    centerTop = document.createElement('div');
+    centerTop.className = 'plc-topbar';
+    centerTabBar = createSegmentedControl(CENTER_TAB_ITEMS, {
+        value: centerSeg,
+        ariaLabel: '插件中心视图',
+        className: 'plc-tabs',
+        onChange: (value) => showCenterSegment(value),
+    });
+    centerTop.appendChild(centerTabBar.element);
+    // 动作条从停靠区搬来（节点身份不变 → setupPluginsSettings 按 id 绑的监听器跟着走）
+    const parkedDock = pluginPark()?.querySelector<HTMLElement>('#plugin-action-dock') || null;
+    centerDock = parkedDock;
+    if (parkedDock) centerTop.appendChild(parkedDock);
+
+    centerCrumb = document.createElement('div');
+    centerCrumb.className = 'plc-crumb hidden';
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'plc-crumb-back';
+    back.innerHTML = iconSvg('chevron-left', 12);
+    back.appendChild(document.createTextNode('已安装'));
+    back.addEventListener('click', () => showCenterSegment('installed'));
+    const sep = document.createElement('span');
+    sep.className = 'plc-crumb-sep';
+    sep.textContent = '/';
+    centerCrumbCur = document.createElement('span');
+    centerCrumbCur.className = 'plc-crumb-cur';
+    centerCrumb.append(back, sep, centerCrumbCur);
+
+    centerBody = document.createElement('div');
+    centerBody.className = 'plc-body';
+
+    root.append(centerHead, centerTop, centerCrumb, centerBody);
+    rebuildCenterTabs();
+    // 初始段：显式参数 > 深链排队 > 上次停留的段
+    const want = (opts && opts.segment) || pendingCenterSegment || centerSeg;
+    pendingCenterSegment = null;
+    showCenterSegment(want);
+    return unmountCenter;
+}
+
+// 卸载：停靠区来的三段与动作条搬回 #plugin-park（保持节点身份），
+// 插件设置段与页骨架一并拆掉（下次 mount 重建）。
+function unmountCenter() {
+    const park = pluginPark();
+    for (const seg of ['installed', 'market', 'config']) {
+        const sec = centerSegs.get(seg);
+        if (sec && park && sec.parentElement !== park) park.appendChild(sec);
+    }
+    for (const [key, sec] of (Array.from(centerSegs) as [string, HTMLElement][])) {
+        if (key === 'installed' || key === 'market' || key === 'config') continue;
+        sec.remove();
+        centerSegs.delete(key);
+    }
+    // 先搬动作条再拆 topbar：topbar 是它的父节点，顺序反了会连按钮一起拆掉
+    if (centerDock && park && centerDock.parentElement !== park) park.appendChild(centerDock);
+    if (centerHead) { centerHead.remove(); centerHead = null; }
+    if (centerTop) { centerTop.remove(); centerTop = null; }
+    if (centerCrumb) { centerCrumb.remove(); centerCrumb = null; }
+    if (centerBody) { centerBody.remove(); centerBody = null; }
+    centerTabBar?.destroy();
+    centerTabBar = null;
+    centerDock = null;
+    centerCrumbCur = null;
+    centerRoot = null;
+    // 进度句柄一起丢：它们指向的条目 DOM 已随标签页销毁，留着只会在 done/error 事件里
+    // 对脱离节点做无效更新；事件万一丢失（进程被杀）也是靠这里兜底，不会永久攒着。
+    installProgressUi.clear();
 }
 
 setupPluginsSettings();
@@ -768,5 +1333,10 @@ setupPluginsSettings();
 // ---- 设置：环境变量（私密值注入终端/命令桥；AI 只见名称与描述） ----
 
 
-return {pluginMarketCache, refreshPluginUI, renderPluginMarket, renderPluginMarketList, renderPluginsPane, renderPluginSettingsPane, setupPluginsSettings, setupPluginSettingsNav};
+return {
+    pluginMarketCache, refreshPluginUI, renderPluginMarket, renderPluginMarketList,
+    renderPluginsPane, renderPluginSettingsPane, setupPluginsSettings,
+    // 应用页面「插件中心」的挂载面（main.ts 的 appPageMounters 调 mountCenter）
+    mountCenter, unmountCenter, showCenterSegment,
+};
 }

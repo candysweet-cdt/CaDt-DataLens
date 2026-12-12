@@ -46,6 +46,9 @@ export const EVENT_SCOPES = Object.freeze({
     // 版本更新下载进度（Go 侧 internal/update 的 UpdateProgressEvent）：全局事件——
     // 所有窗口的更新面板都该看到同一份进度，别在多窗口下各说一套
     'app-update-progress': 'app',
+    // 插件安装 / 更新进度（Go 侧 internal/plugins 的 plugin-install-progress）：全局事件——
+    // 下载是 app 级事实，多窗口各画一条自己的进度没有意义，也不该按 sender 过滤
+    'plugin-install-progress': 'app',
 
     // 工作区 / 资源
     'workspace-changed': 'workspace',

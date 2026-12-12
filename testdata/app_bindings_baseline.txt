@@ -138,6 +138,7 @@ BrowserState
 BrowserStop
 BrowserStopPick
 BrowserStow
+CancelPluginInstall
 CancelReadingSearch
 CancelUpdateDownload
 CaptureAppScreenshot

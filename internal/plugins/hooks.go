@@ -23,10 +23,11 @@ type ConfigStore interface {
 	Save(Config) error
 }
 
-// Deps 是宿主注入的引擎依赖。三个都可以为空：
+// Deps 是宿主注入的引擎依赖。四个都可以为空：
 //   - Logf 为空表示不记诊断日志；
 //   - Config 为空表示「没有可读写的配置」，按默认值（portable + gitee）工作且不落盘；
-//   - OnBulkMutate 为空表示不通知批量变更（工作区 watcher 会照常记账）。
+//   - OnBulkMutate 为空表示不通知批量变更（工作区 watcher 会照常记账）；
+//   - Emit 为空表示不推送安装进度（操作照常完成，只是前端收不到进度事件）。
 type Deps struct {
 	Logf func(level, format string, args ...any)
 	// OnBulkMutate 应用自身对插件目录的整目录增删（更新替换 / 卸载）前后回调，
@@ -35,6 +36,9 @@ type Deps struct {
 	// 工作区破坏防护误判成大范围消失（插件更新误报实录）。
 	OnBulkMutate func() (done func())
 	Config       ConfigStore
+	// Emit 推送 plugin-install-progress 事件（形状照 desktopmcp 的 mcp-desktop-install：
+	// phase/stage/percent）。安装与更新都经它报进度，前端据此画进度条。
+	Emit func(event string, data any)
 }
 
 func (pm *Manager) logf(level, format string, args ...any) {
