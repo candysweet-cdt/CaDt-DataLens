@@ -1,11 +1,14 @@
 // 设置搜索：左栏顶部搜索框，跨面板检索设置项并跳转。
 // 从 settings-ui.js 拆出；设置项跳转经 selectSettingsPane，应用页面跳转经 openAppPageTab。
 
-// 搜索索引条目（pane 定位 + 命中文案 + 可选的行内元素 / 应用页面跳转）。
+// 搜索索引条目（pane 定位 + 标题文案 + 可选的行内元素 / 应用页面跳转）。
+// text 只放标题（设置项标题 / 分组标题 / 子标题），描述不进索引（见 buildSettingsSearchIndex）；
+// group 是条目所属分组/子标题名，参与检索并在结果行内显示为「分组 · 标题」。
 type SettingsSearchEntry = {
     pane: string;
     text: string;
     el: Element | null;
+    group?: string;
     appPage?: string;
     nav?: string;
 };
@@ -51,26 +54,45 @@ function buildSettingsSearchIndex() {
             navSections[ (el.dataset.pane) as (string)] = currentSection;
         });
     }
+    // 只收标题不收描述：设置项标题 / 分组标题 / 子标题可搜可显示；描述（.set-desc、ⓘ 气泡
+    // data-tip、控件区文本）不进索引，否则搜一个词会炸出整段说明的噪声（2026-12-12 收口）。
+    // 标题取 .set-title / .popover-label，取不到再退回整行首段截断（无标题行的老结构兜底）。
+    const rowTitle = (row: Element): string => {
+        const t = row.querySelector('.set-title, .popover-label');
+        const s = ((t ? t.textContent : row.textContent) || '').replace(/\s+/g, ' ').trim();
+        return s.length > 64 ? s.slice(0, 64) + '…' : s;
+    };
     for (const paneEl of ( (document.querySelectorAll('.settings-pane')) as (NodeListOf<HTMLElement>))) {
         // .settings-pane 均带 data-pane（nav 跳转目标），按 string 取值
         const pane =  (paneEl.dataset.pane) as (string);
         // 动态面板（数据格式 / 编程语言子页）打开前没有内容，跳过，用下面的静态条目兜底
         if (paneEl.classList.contains('hidden') && (pane.startsWith('fmt-') || pane.startsWith('lang-'))) continue;
-        for (const row of paneEl.querySelectorAll('.set-row, .popover-row, .fmt-pane-title, .fmt-pane-sub, .settings-section-title')) {
-            let text = (row.textContent || '').replace(/\s+/g, ' ').trim();
-            // ⓘ 气泡里的长说明也参与检索（data-tip 不在 textContent 里）
-            const tip = row.querySelector ?  (row.querySelector('.info-tip[data-tip]')) as (HTMLElement | null) : null;
-            if (tip) text = (text + ' ' + tip.dataset.tip).replace(/\s+/g, ' ').trim();
-            if (text) entries.push({pane, text, el: row});
+        // 分组/子标题：顺序走过 paneEl 的标题类元素，给后续条目记所属分组（搜分组名时组内条目一并命中）
+        let group = '';
+        const els = ( (paneEl.querySelectorAll('.set-group-title, .settings-section-title, .fmt-pane-title, .set-row, .popover-row')) as (NodeListOf<HTMLElement>));
+        for (const row of els) {
+            if (row.classList.contains('set-group-title') || row.classList.contains('settings-section-title') || row.classList.contains('fmt-pane-title')) {
+                const title = (row.textContent || '').replace(/\s+/g, ' ').trim();
+                if (!title) continue;
+                group = title;
+                entries.push({pane, text: title, el: row});
+                continue;
+            }
+            const text = rowTitle(row);
+            if (text) entries.push({pane, text, el: row, group: group || undefined});
         }
     }
     for (const f of deps.allFormatDefs()) {
-        entries.push({pane: 'fmt-' + f.id, text: f.name + '：编码 / 缩进 / 保存换行 / 默认视图', el: null});
+        entries.push({pane: 'fmt-' + f.id, text: f.name + ' 文件', el: null});
+        // 子标题（编码 / 缩进 / 保存换行 / 默认视图）单独成条：搜「缩进」直达对应格式页
+        for (const sub of ['编码', '缩进', '保存换行', '默认视图']) {
+            entries.push({pane: 'fmt-' + f.id, text: sub, el: null, group: f.name + ' 文件'});
+        }
     }
     for (const l of deps.LANG_DEFS) {
-        entries.push({pane: 'lang-' + l.id, text: l.name + '：环境检测（路径 / 版本）', el: null});
+        entries.push({pane: 'lang-' + l.id, text: l.name, el: null});
         for (const t of l.tools || []) {
-            entries.push({pane: 'lang-' + l.id, text: l.name + ' · ' + t.name, el: null});
+            entries.push({pane: 'lang-' + l.id, text: t.name, el: null, group: l.name});
         }
     }
     // 应用页面不在任何 .settings-pane 里，单独纳入索引；点击走 openAppPageTab 而非切 pane。
@@ -79,7 +101,7 @@ function buildSettingsSearchIndex() {
         if (page.visibleWhen && !(deps.settings && deps.settings[page.visibleWhen] === true)) continue;
         entries.push({
             pane: 'app-pages',
-            text: page.label + '：' + page.desc,
+            text: page.label || '',
             el: null,
             appPage: page.id,
             nav: '应用页面 · ' + (page.group || ''),
@@ -102,7 +124,8 @@ function renderSettingsSearch(query?: string | null) {
     
     const hits: SettingsSearchEntry[] = [];
     for (const e of entries) {
-        const hay = (navLabels[e.pane] || '') + ' ' + e.text;
+        // 命中面：导航名 + 分组/子标题 + 条目标题（描述不参与，见 buildSettingsSearchIndex）
+        const hay = (navLabels[e.pane] || '') + ' ' + (e.group || '') + ' ' + e.text;
         if (hay.toLowerCase().includes(q)) hits.push(e);
         if (hits.length >= 12) break;
     }
@@ -119,12 +142,12 @@ function renderSettingsSearch(query?: string | null) {
             row.className = 'settings-search-item';
             const nav = document.createElement('span');
             nav.className = 'settings-search-nav';
-            // 带 section 路径消歧：导航标签显示「<pane 名> · <所属 section>」（如「上下文注入 · AI」），
-            // 同名组（如两处「环境变量」）则靠条目 text 里的组名区分。
+            // 带 section 路径消歧：导航标签显示「<pane 名> · <所属 section>」（如「上下文注入 · AI」）。
             nav.textContent = hit.nav || ((navLabels[hit.pane] || hit.pane) + (navSections[hit.pane] ? ' · ' + navSections[hit.pane] : ''));
             const text = document.createElement('span');
             text.className = 'settings-search-text';
-            text.textContent = hit.text.length > 64 ? hit.text.slice(0, 64) + '…' : hit.text;
+            // 只显示标题路径（分组 · 标题），描述不回显——结果区保持一行一条、不被长文撑爆
+            text.textContent = hit.group ? hit.group + ' · ' + hit.text : hit.text;
             row.append(nav, text);
             row.addEventListener('click', () => {
                 box.classList.add('hidden');

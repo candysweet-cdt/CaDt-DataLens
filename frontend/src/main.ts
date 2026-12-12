@@ -1012,7 +1012,8 @@ const settingsUI = createSettingsUI({
         fmtTable: () => renderFmtTable(),
         formatPane: (id: any) => renderFormatPane(id),
         langPane: (id: any) => renderLangPane(id),
-        plugins: () => renderPluginsPane(),
+        // 原 plugins: 已删——插件中心迁为应用页面（appPageMounters 的 'plugins'），
+        // 设置侧不再有该 pane，selectSettingsPane 也不会再调到它
         pluginSettingsPane: (pane: any) => (writingUI && writingUI.renderPluginSettingsPane
             ? writingUI.renderPluginSettingsPane(pane) : undefined),
         run: () => renderRunPane(),
@@ -2541,6 +2542,10 @@ const appPageMounters = {
     },
     // 外部工具的 DOM 停靠在 #extcap-park，mount 搬进 / 卸载搬出（settings-pane-external-tools.js）
     'external-tools': (root: any) => settingsPaneExternalTools.mount(root),
+    // 插件中心：DOM 停靠在 #plugin-park，mount 搬进 / 卸载搬出（settings-pane-plugins.ts）。
+    // 页面实例在 writingUI 闭包里（插件 pane 从 writing-ui 拆出时留下的历史归属），这里直取。
+    'plugins': (root: any) => (writingUI && typeof writingUI.mountCenter === 'function'
+        ? writingUI.mountCenter(root) : null),
     // 认知索引：纯组件重建型（不依赖 aiPanel 闭包，无需兜底初始化）；入口条件可见（visibleWhen=aiCognition）
     // 每个标签页一个独立实例，交给 WeakMap 记录以便按标签刷新。
     'cognition': (root: any, ws: any) => {

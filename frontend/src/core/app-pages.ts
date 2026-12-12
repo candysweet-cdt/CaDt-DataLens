@@ -25,21 +25,26 @@ type AppPage = {
 // group 名刻意不与设置侧栏 section（界面与编辑 / 安全与权限 / 集成与自动化 / 维护与诊断）撞名：
 // 同一词在两处指代不同集合会让用户困惑。这里按「页面对象」命名，侧栏按「作用域」命名。
 export const APP_PAGES: readonly AppPage[] = [
-    {id: 'usage-stats', label: '使用统计', icon: 'chart', group: '统计', desc: 'Token 用量、热力图、模型分布与请求日志'},
     // 编排：跨会话按依赖图执行的生产线（不是群聊讨论、也不是子代理临时工）。
     // 看板是长时间停留、要并列对照的重面板，因此是一个应用页面 + 独立虚拟标签族。
     {id: 'orchestration', label: '编排', icon: 'branch', group: 'AI 工具', perWorkspace: true, desc: '按工作区的批次依赖、文件所有权、验收/终审与仲裁生产线'},
     {id: 'external-tools', label: '外部工具', icon: 'globe', group: 'AI 工具', desc: 'AI 联网能力来源矩阵、服务提供商、MCP 服务器与桌面控制'},
     {id: 'agents', label: '智能体', icon: 'agents', group: 'AI 工具', desc: '群聊（圆桌讨论）成员管理：模型绑定、人设与职责'},
-    // 认知索引 / 补丁库的数据物理上就在各个工作区里（.cadt/cognition、.cadt/patches），
+    // 认知索引的数据物理上就在各个工作区里（.cadt/cognition），
     // 所以按工作区开多份才有意义——用户能并排看两个仓库的索引，而不是来回切换再点刷新。
     {id: 'cognition', label: '认知索引', icon: 'tree', group: 'AI 工具', visibleWhen: 'aiCognition', perWorkspace: true, desc: '浏览工作区认知索引：路径地图、条目 FRAS 详情与治理状态'},
-    {id: 'schedules', label: '定时任务', icon: 'clock', group: '定时', desc: '按时间自动触发会话，可查看下次运行与最近结果'},
+    // 插件中心：原「设置 → 插件」整页迁出。插件列表被设置弹窗的高度压成「最多三格内滚」，
+    // 而它本身是启停 / 权限 / 删除 / 市场浏览并列的重面板——正是本表的适用判据。
+    // 设置侧栏仍留一个入口（data-open-app-page），点它开这个标签页。
+    // 「扩展」分组：插件与数据 / 接口工具页（docs/unfinished-plans/http-debug-client.md、codec-toolbox.md）
+    {id: 'plugins', label: '插件中心', icon: 'puzzle', group: '扩展', desc: '已安装插件的启停与权限、插件市场的浏览安装与更新'},
+    {id: 'http-client', label: '接口调试', icon: 'http', group: '扩展', desc: '发送 HTTP 请求并调试接口，响应以 JSON / 表格 / JSONPath 视图打开'},
+    {id: 'codec-toolbox', label: '工具箱', icon: 'toolbox', group: '扩展', desc: '时间戳 / Base64 / URL / Hex / Unicode / JWT 等轻量转换'},
+    {id: 'usage-stats', label: '使用统计', icon: 'chart', group: '记录', desc: 'Token 用量、热力图、模型分布与请求日志'},
+    {id: 'schedules', label: '定时任务', icon: 'clock', group: '记录', desc: '按时间自动触发会话，可查看下次运行与最近结果'},
     {id: 'activity', label: '操作记录', icon: 'history', group: '记录', desc: '按月的操作留痕，可按来源与关键词筛选、导出'},
-    {id: 'patches', label: '补丁库', icon: 'git', group: '补丁', perWorkspace: true, desc: '.cadt/patches 的补丁列表、审阅与删除'},
-    // 「开发」分组：数据 / 接口工具页（docs/unfinished-plans/http-debug-client.md、codec-toolbox.md）
-    {id: 'http-client', label: '接口调试', icon: 'http', group: '开发', desc: '发送 HTTP 请求并调试接口，响应以 JSON / 表格 / JSONPath 视图打开'},
-    {id: 'codec-toolbox', label: '工具箱', icon: 'toolbox', group: '开发', desc: '时间戳 / Base64 / URL / Hex / Unicode / JWT 等轻量转换'},
+    // 补丁库的数据物理上就在各个工作区里（.cadt/patches），同认知索引按工作区开多份才有意义。
+    {id: 'patches', label: '补丁库', icon: 'git', group: '记录', perWorkspace: true, desc: '.cadt/patches 的补丁列表、审阅与删除'},
 ];
 
 /**

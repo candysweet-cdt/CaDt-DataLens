@@ -68,6 +68,9 @@ export const PROTECTED_SETTING_IDS = new Set([
 ]);
 
 // 高风险：安全姿态 / 执行权限 / 第三方代码 / 系统级注册。
+// 注：`plugin-path-mode` 的控件与「市场数据源」已随插件中心迁为应用页面标签页，
+// 不再出现在 buildSettingsTree 的扫描范围里（树只扫 .snav-item[data-pane] + .settings-pane）。
+// 分级保留是有意的：一旦这些 id 以别的形态回到设置树，仍按高风险审批。
 const HIGH_RISK_IDS = new Set([
     'ai-opt-default-scope', 'ai-opt-app-control', 'ai-opt-worklog',
     'ai-opt-auto-classifier', 'ai-opt-classifier-model',

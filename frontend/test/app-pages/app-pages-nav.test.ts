@@ -164,11 +164,11 @@ test('createAppPagesNav.render：部分命中只留命中分组/页面行（rend
     const allGroups = root.children.filter((c) => c.className === 'app-pages-nav-group').map((c) => c.textContent);
     assert.ok(allGroups.length >= 3, '空词下有多个分组');
 
-    // 输入只命中「定时」分组的词 → render 后只剩该分组
+    // 输入只命中「记录」分组的词 → render 后只剩该分组
     input.value = '定时';
     input.dispatch('input');
     const groups = root.children.filter((c) => c.className === 'app-pages-nav-group').map((c) => c.textContent);
-    assert.deepEqual(groups, ['定时'], '部分命中只保留命中分组，空组被丢弃');
+    assert.deepEqual(groups, ['记录'], '部分命中只保留命中分组，空组被丢弃');
     const items = root.children.filter((c) => c.className === 'app-pages-nav-item');
     assert.equal(items.length, 1, '只剩一条命中的页面行');
     assert.equal(items[0].dataset.pageId, 'schedules');

@@ -27,6 +27,9 @@ import {SCROLL_STYLES} from '../core/scroll-styles.ts';
 import {keymap} from '../core/keymap.ts';
 import {mergeSettingsInto, stripPerWindowLayout} from './runtime/settings-sync.ts';
 import {createVoiceInputSettings} from './panes/voice-input-settings.ts';
+// 插件中心已迁为应用页面：openSettings('plugins', …) 的深链要先把目标段压进页面入口队列。
+// 只 import 模块级函数（不碰工厂），不构成循环依赖——该模块不 import settings-ui。
+import {requestPluginCenterSegment} from './panes/settings-pane-plugins.ts';
 
 // ===== 契约类型（与 main.js 组合根的实际接线一一对应；探针见 docs/finished-plans/frontend-typescript.md）=====
 
@@ -182,7 +185,7 @@ export type SettingsPanesApi = {
     fmtTable(): any;
     formatPane(id: string): any;
     langPane(id: string): any;
-    plugins(): any;
+    // 原 plugins(): 已删——插件中心迁为应用页面，设置侧不再有该 pane
     pluginSettingsPane?: (pane: string) => void;
     run(): any;
     lifecycle(): any;
@@ -674,7 +677,8 @@ function selectSettingsPane(pane: string) {
     if (pane === 'formats') deps.panes.fmtTable();
     else if (String(pane).startsWith('fmt-')) deps.panes.formatPane(pane.slice(4));
     else if (String(pane).startsWith('lang-')) deps.panes.langPane(pane.slice(5));
-    else if (pane === 'plugins') deps.panes.plugins();
+    // 原 `pane === 'plugins'` 分支已删：插件中心是应用页面标签页，设置侧不再有该 pane。
+    // `plugin-*` 前缀仍保留——插件设置面板的容器在页面内，仍可能被本函数按 key 触发。
     else if (String(pane).startsWith('plugin-') && deps.panes.pluginSettingsPane) deps.panes.pluginSettingsPane(pane);
     else if (pane === 'run') deps.panes.run();
     else if (pane === 'lifecycle' && typeof deps.panes.lifecycle === 'function') deps.panes.lifecycle();
@@ -703,18 +707,27 @@ function selectSettingsPane(pane: string) {
 function openSettings(pane: string = 'general', preset?: string) {
     // 方案 C：打开设置前先从 localStorage 重读一次，兜住事件广播错过的变更。
     reloadSettingsFromDisk();
+    // 插件中心已迁为应用页面标签页（2026-12-11）：设置侧不再有 plugins pane。
+    // 这里把原入口转成「开标签页 + 落到市场段」，preset 仍是市场搜索词
+    // （语音输入选「离线模型」就是靠它把 offline-voice-input 搜出来）。
+    if (pane === 'plugins') {
+        requestPluginCenterSegment('market');
+        deps.host.openAppPageTab?.('plugins');
+        dlgMod.closeDialogs();
+        if (preset) {
+            requestAnimationFrame(() => {
+                const search = (document.getElementById('plugin-market-search')) as (HTMLInputElement | null);
+                if (!search) return;
+                search.value = preset;
+                search.dispatchEvent(new Event('input', {bubbles: true}));
+                search.scrollIntoView({block: 'start'});
+            });
+        }
+        return;
+    }
     dlgMod.openDialogEl( (elsDialogs.settings) as (HTMLElement));
     searchMod.resetSettingsSearch();
     selectSettingsPane(pane);
-    // 插件入口带搜索词跳转时，把安装列表滚进视口。
-    if (pane === 'plugins' && preset) {
-        const search =  (document.getElementById('plugin-market-search')) as (HTMLInputElement | null);
-        if (search) {
-            search.value = preset;
-            search.dispatchEvent(new Event('input', {bubbles: true}));
-            requestAnimationFrame(() => search.scrollIntoView({block: 'start'}));
-        }
-    }
     // 左栏逐项图标：按 data-icon 用 iconSvg 填充（唯一图标来源，只填一次）
     if (deps.ui.iconSvg) {
         ( (document.querySelectorAll('.snav-ic[data-icon]')) as (NodeListOf<HTMLElement>)).forEach((el) => {
@@ -782,8 +795,13 @@ function configureVoiceSource(source: Parameters<typeof voiceInput.selectSource>
         return;
     }
     deps.host.openAppPageTab?.('external-tools');
-    const anchorId = source === 'mcp' ? 'ai-opt-mcp-add' : 'extcap-provider';
-    requestAnimationFrame(() => document.getElementById(anchorId)?.scrollIntoView({block: 'center'}));
+    if (source === 'mcp') {
+        // MCP 组在外部工具页的「MCP 服务器」分段里：先切到该分段，再滚到「添加服务器」。
+        requestAnimationFrame(() => {
+            document.querySelector<HTMLElement>('[data-extcap-tab="mcp"]')?.click();
+            document.getElementById('ai-opt-mcp-add')?.scrollIntoView({block: 'center'});
+        });
+    }
 }
 
 const searchDeps = Object.create(deps);
