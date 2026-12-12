@@ -135,6 +135,15 @@
     --z-toast: 6000;
     --z-tooltip: 9999;
 
+    /* ---- 控件边界 --ctl-line ----
+       **定义在 core/theme/themes.json**（dark / light 各一条，值 = var(--line-strong)），
+       不写在这里：它是对主题色的别名，必须与 --line-strong 落在同一个元素上。
+       曾写在 :root —— 那时 --ctl-line 在 html 上就把 var(--line-strong) 替换掉，
+       主题变量一旦挂在别的层（子层主题、隔离的渲染容器）两者不同源，边框会解析成空值
+       并整条消失，而且不报错（实测：核对页里所有控件描边集体消失）。
+       语义不变：全部控件只用这一枚描边档；取 --line-strong 是为了过非文本 3:1
+       （test/core/contrast.test.ts 钉死该令牌），--border 只有 1.2–1.9:1，属分隔线档。 */
+
     /* ---- 按下态表面 --surface-pressed（方案 §4「状态态」，P2 补）----
        用途：按钮 / 图标按钮 / 菜单项 / 列表行的 :active 态。
        「表面阶下沉一档」：hover 抬到 --surface-3，按下再往黑压 12%——深浅两套都变暗，

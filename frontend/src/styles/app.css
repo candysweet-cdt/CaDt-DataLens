@@ -25,7 +25,7 @@
     content: attr(data-drop-hint);
     position: absolute;
     inset: 0;
-    z-index: 30;
+    z-index: var(--z-bar);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -193,6 +193,125 @@ select,
 .mi-badge.warn, .ap-badge-warn, .ai-mcp-badge-warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
 .mi-badge.danger, .ap-badge-danger, .ai-mcp-badge-stale { color: var(--danger); background: color-mix(in srgb, var(--danger) 16%, transparent); }
 .mi-badge.muted, .ap-badge-neutral { color: var(--text-2); background: color-mix(in srgb, var(--text-2) 16%, transparent); }
+/* ===== 块浮动工具条（core/ui/block-toolbar.ts）：浮在内容块右上角上方的一排图标钮 =====
+   纯渲染组件的视觉本体：胶囊条 + 图标钮。浮动定位由宿主包层决定
+   （如 .ai-table-wrap 把它 absolute 到表格上方），这里只管条与钮的形态；
+   显隐同样归宿主包层（hover/focus-within 时显形），条自身不藏。 */
+.block-toolbar {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    padding: var(--sp-1);
+    border: 1px solid var(--border);
+    border-radius: var(--r-full);
+    background: var(--panel2);
+    box-shadow: var(--shadow);
+    user-select: none;
+    -webkit-user-select: none;
+}
+.block-toolbar-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--ctl-h-sm);
+    height: var(--ctl-h-sm);
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-full);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+}
+.block-toolbar-btn:hover { color: var(--text); background: var(--hover); }
+.block-toolbar-btn:active { color: var(--text); background: var(--border); }
+.block-toolbar-btn svg { width: 14px; height: 14px; display: block; }
+/* ===== 通用单选分段控件（core/ui/segmented-control.ts）=====
+   中性浮起式：选中项靠表面抬升、细描边与轻阴影表达，不抢主按钮的强调色。
+   深浅差异只由 themes.json 的 --seg-ctl-* 令牌承担；宿主可用 className / size / block
+   调整布局，图标、徽标、禁用项与回调均由调用方定义。 */
+.seg-ctl {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    width: max-content;
+    max-width: 100%;
+    padding: var(--sp-1);
+    border: 1px solid var(--seg-ctl-track-line);
+    border-radius: var(--r-md);
+    background: var(--seg-ctl-track-bg);
+    box-sizing: border-box;
+    vertical-align: middle;
+}
+.seg-ctl-block { display: flex; width: 100%; }
+.seg-ctl-block > .seg-ctl-item { flex: 1 1 0; justify-content: center; }
+.seg-ctl-thumb {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 0;
+    pointer-events: none;
+    border: 1px solid var(--seg-ctl-active-line);
+    border-radius: var(--r-sm);
+    background: var(--seg-ctl-active-bg);
+    box-shadow: var(--seg-ctl-active-shadow);
+    opacity: 0;
+    transition: transform var(--dur-2) var(--ease-out), width var(--dur-2) var(--ease-out), height var(--dur-2) var(--ease-out), opacity var(--dur-1) var(--ease-out);
+    will-change: transform, width;
+}
+.seg-ctl-item {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-3);
+    min-width: 0;
+    height: var(--ctl-h-md);
+    padding: 0 var(--sp-5);
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-sans);
+    font-size: var(--fs-12);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+.seg-ctl-item:hover:not(:disabled) { color: var(--text); }
+.seg-ctl-item.active { color: var(--text); background: transparent; }
+.seg-ctl-item:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.seg-ctl-item:disabled { opacity: .45; cursor: not-allowed; }
+.seg-ctl-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.seg-ctl-icon svg { display: block; }
+.seg-ctl-label { min-width: 0; }
+.seg-ctl-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--ctl-h-xs);
+    height: var(--ctl-h-xs);
+    padding: 0 var(--sp-2);
+    border-radius: var(--r-full);
+    background: var(--seg-ctl-badge-bg);
+    color: var(--muted);
+    font-size: var(--fs-11);
+    line-height: 1;
+}
+.seg-ctl-item.active .seg-ctl-badge { color: var(--text); background: var(--seg-ctl-active-badge-bg); }
+.seg-ctl-sm { padding: var(--sp-1); border-radius: var(--r-sm); }
+.seg-ctl-sm > .seg-ctl-item { height: var(--ctl-h-sm); padding: 0 var(--sp-4); font-size: var(--fs-11); }
+.seg-ctl-sm > .seg-ctl-thumb { border-radius: var(--r-sm); }
+.seg-ctl-lg > .seg-ctl-item { height: var(--ctl-h-lg); padding: 0 var(--sp-6); font-size: var(--fs-13); }
+.seg-ctl-icon-only > .seg-ctl-item { width: var(--ctl-h-md); padding: 0; }
+.seg-ctl-icon-only.seg-ctl-sm > .seg-ctl-item { width: var(--ctl-h-sm); }
+.seg-ctl-icon-only.seg-ctl-lg > .seg-ctl-item { width: var(--ctl-h-lg); }
+@media (prefers-reduced-motion: reduce) {
+    .seg-ctl-thumb { transition: none; }
+}
 .menu-item .ctx-arrow {
     flex: none;
     margin-left: 4px;
@@ -233,6 +352,10 @@ select,
 .ctx-item .ctx-arrow svg { width: 10px; height: 10px; }
 .ctx-item:hover .ctx-arrow { color: var(--text); }
 .ctx-item.danger .mi-label { color: var(--red); }
+/* 危险项的图标必须与文字同色：`.menu-item:hover .mi-icon`（上面第 146 行）会把图标刷成 --text，
+   红字 + 黑图标看起来像只染了一半。 */
+.ctx-item.danger .mi-icon,
+.ctx-item.danger:hover .mi-icon { color: var(--red); }
 .ctx-item.ctx-rich { align-items: flex-start; padding: 7px 8px; gap: 9px; }
 .ctx-rich .mi-icon { margin-top: 1px; }
 .ctx-rich .mi-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -648,7 +771,7 @@ select,
 }
 .gs-preview mark {
     padding: 0 1px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     background: var(--find-match-bg);
     color: var(--text);
 }
@@ -1355,14 +1478,16 @@ select,
 .gb-tag .gb-row-icon { color: var(--warn); }
 
 /* ===== 按钮统一规格（方案 §4「按钮」，P2 收口）=====
-   三变体：secondary（基类，带 --line-strong 描边）/ primary（--accent-fill）/ danger（--danger-fill）；
+   三变体：secondary（基类，带 --ctl-line 描边）/ primary（--accent-fill）/ danger（--danger-fill）；
    ghost 由各图标按钮自带（透明底 + hover 上浮一档）。
    高度走 --ctl-h-*，圆角一律 --r-sm，字号按所在上下文取 --fs-13（正文档）或 --fs-12（密集档）。
-   描边用 --line-strong：控件边界要 ≥3:1（WCAG 1.4.11），--border 只有 1.2–1.9:1。 */
+   描边一律 var(--ctl-line)（= --line-strong：控件边界要 ≥3:1，见 tokens.css 该令牌注释）。
+   `.tb-btn` 与 `.dlg-btn` 是同一套外观的两份实现（历史遗留），**新增按钮用 .dlg-btn**；
+   两者的描边 / 圆角 / 高度必须同步改，别再各写一枚色值。 */
 .tb-btn {
     background: var(--panel2);
     color: var(--text);
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--ctl-line);
     border-radius: var(--r-sm);
     min-height: var(--ctl-h-md);
     padding: 4px 14px;
@@ -1594,7 +1719,7 @@ html.about-night .about-banner-img.is-dark { display: block; }
     padding: 5px 14px;
     background: var(--panel2);
     color: var(--text);
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--ctl-line);
     border-radius: var(--r-sm);
     font: inherit;
     font-size: var(--fs-13);
@@ -1950,6 +2075,10 @@ body.cursor-ns { cursor: ns-resize; }
 .tb-view.active { background: var(--seg-active-bg); color: var(--seg-active-fg); }
 .tb-view.disabled { opacity: .4; cursor: not-allowed; }
 .tb-view.disabled:hover { background: none; color: var(--muted); }
+.tb-tools > .tb-view-seg { background: transparent; border-color: transparent; padding: 0; gap: 0; }
+.tb-tools > .tb-view-seg > .seg-ctl-item { width: var(--ctl-h-sm); height: var(--ctl-h-sm); padding: 0; border: none; }
+.tb-tools > .tb-view-seg > .seg-ctl-item.active { background: transparent; }
+.tb-tools > .tb-view-seg > .seg-ctl-thumb { background: var(--seg-active-bg); border-color: transparent; box-shadow: none; }
 .tb-spacer { flex: none; }
 /* 设置：标签页关闭按钮显示方式 */
 html[data-tab-close="always"] .tab .tab-close { visibility: visible; }
@@ -3075,7 +3204,8 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
 }
 .ai-session-action-btn:hover { border-color: var(--accent); }
 .ai-session-action-btn svg { flex: none; width: 13px; height: 13px; display: block; color: var(--muted); }
-.ai-session-action-btn:hover svg { color: var(--accent); }
+/* 只亮按钮自己的图标：内部（chev）的箭头由它自己的 :hover 控制，避免整颗一起亮 */
+.ai-session-action-btn:hover > svg { color: var(--accent); }
 /* 新建会话是分体按钮：主体占满剩余宽度，右侧「⋯」只开更多新建方式的菜单 */
 .ai-session-action-split { display: flex; gap: 4px; }
 .ai-session-action-split .ai-session-action-btn { flex: 1; min-width: 0; }
@@ -3095,8 +3225,20 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     color: var(--muted);
     cursor: pointer;
 }
-.ai-session-action-chev:hover { color: var(--accent); }
+/* 箭头自身的 hover：分隔线与内部的 svg 都要亮——`.ai-session-action-btn svg`
+   给内层 svg 直接赋了 muted，光改 span 的 color 传不下去（原先就是这么失效的）。 */
+.ai-session-action-chev:hover { border-left-color: var(--accent); }
+.ai-session-action-chev:hover,
+.ai-session-action-chev:hover svg { color: var(--accent); }
 .ai-session-action-chev svg { display: block; width: 11px; height: 11px; }
+/* 悬浮箭头区时不把整颗按钮描边成 accent：文字区（当前根新建）与箭头区（选工作区新建）
+   是两个动作，视觉上也要分开——只有箭头和它左边的分隔线亮。 */
+.ai-session-action-split .ai-session-action-btn:has(.ai-session-action-chev:hover) {
+    border-color: var(--border);
+}
+.ai-session-action-split .ai-session-action-btn:has(.ai-session-action-chev:hover) > svg {
+    color: var(--muted);
+}
 .ai-session-action-more {
     flex: none;
     display: grid;
@@ -3693,18 +3835,18 @@ html[data-theme="dark"] .sb-row.selected:not(.drop-target)::before {
 }
 .sb-chev svg { width: 12px; height: 12px; transition: transform var(--dur-0) var(--ease-out); }
 .sb-chev.open svg { transform: rotate(90deg); }
-.sb-chev-spacer { flex: none; width: 14px; height: 14px; }
-.sb-tree-row.sb-dir .sb-chev { cursor: pointer; }
-.sb-tree-row.sb-dir .sb-chev:hover { color: var(--text); }
+/* 文件树目录图标即展开开关（左侧箭头已移除，展开态靠 open-folder 图标区分） */
+.sb-tree-row.sb-dir .sb-dir-icon { cursor: pointer; }
+.sb-tree-row.sb-dir .sb-dir-icon:hover { color: var(--text); }
 .sb-icon {
     flex: none;
-    width: 15px;
-    height: 15px;
+    width: 16px;
+    height: 16px;
     display: grid;
     place-items: center;
     color: var(--muted);
 }
-.sb-icon svg { width: 14px; height: 14px; }
+.sb-icon svg { width: 16px; height: 16px; }
 .sb-name { flex: none; white-space: nowrap; }
 /* 插件文件树装饰徽标（registerFileDecorator）：行尾小徽标，不占文件名空间 */
 .sb-deco-badge {
@@ -5222,66 +5364,131 @@ a.jsoneditor-poweredBy { display: none !important; }
 .settings-content option { background: var(--bg); color: var(--text); }
 /* 增强后触发器是 div，原来的标签选择器不再命中，这里把 wrap 一并算进来 */
 .settings-pane .popover-row :is(select, .set-select) { width: 200px; flex: none; }
-.plugin-toolbar { display: flex; gap: 8px; flex-wrap: wrap; }
-.plugin-trust-hint { display: flex; align-items: flex-start; gap: 6px; }
-.plugin-trust-icon { display: inline-flex; flex: none; margin-top: 1px; color: var(--warn, #d9a441); }
-.plugin-list { display: flex; flex-direction: column; gap: 8px; }
-.plugin-item {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    padding: 9px 11px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
-    background: var(--bg);
+/* ===== 插件卡片（插件中心的已安装 / 市场列表）=====
+   2026-12-12 重做：原来「卡片里再套一层列表行」有两层边框，名字 / 版本 / 作者 / 许可证 / 四个按钮
+   全挤在一行。现在一条一张卡：左侧首字块（或插件自带图标）+ 中间信息分层 + 右侧动作。 */
+.plugin-list { display: flex; flex-direction: column; gap: var(--sp-3); }
+.plugin-card {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "avatar main side" ". foot foot";
+    column-gap: var(--sp-5);
+    align-items: start;
+    padding: var(--sp-5) var(--sp-5) var(--sp-4);
+    background: var(--card-bg);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--card-edge);
+    transition: box-shadow var(--dur-1) var(--ease-out);
 }
-.plugin-head { display: flex; align-items: center; gap: 8px; }
-.plugin-icon { width: 20px; height: 20px; border-radius: var(--r-xs); flex: none; object-fit: cover; }
-.plugin-name { font-weight: 600; color: var(--text); font-size: var(--fs-13); }
-.plugin-version { color: var(--muted); font-size: var(--fs-11); }
-.plugin-author { color: var(--muted); font-size: var(--fs-11); }
-.plugin-license {
-    color: var(--muted);
+.plugin-card:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.plugin-avatar {
+    grid-area: avatar;
+    width: 40px; height: 40px; border-radius: var(--r-lg);
+    display: flex; align-items: center; justify-content: center;
+    background: var(--panel2); color: var(--muted);
+    font-family: var(--font-sans); font-size: var(--fs-14); font-weight: 600; overflow: hidden;
+}
+.plugin-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* 停用态：只降头像与名字，不整卡透明——描述与关键词仍要能读 */
+.plugin-card.off .plugin-avatar { opacity: .45; }
+.plugin-card.off .plugin-name { color: var(--muted); }
+.plugin-main { grid-area: main; min-width: 0; }
+.plugin-title { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; }
+.plugin-name { font-family: var(--font-sans); font-size: var(--fs-14); font-weight: 600; color: var(--text); }
+/* 版本号：名字右侧的等宽小字，不再做成实心 chip（chip 底色留给关键词那一层） */
+.plugin-ver { font-family: var(--font-mono); font-size: var(--fs-11); color: var(--faint); }
+.plugin-chip {
+    padding: 0 var(--sp-3); border-radius: var(--r-xs); line-height: 1.7;
+    background: var(--panel2); color: var(--muted);
+    font-family: var(--font-mono); font-size: var(--fs-11);
+}
+/* 许可证这类「非数值」章走描边，与版本章（等宽实心）区分开 */
+.plugin-chip.line { background: none; box-shadow: inset 0 0 0 1px var(--border); font-family: var(--font-sans); }
+.plugin-chip.ok { background: var(--success-weak); color: var(--success); font-family: var(--font-sans); }
+/* 状态章（已停用）：淡警示底，一句话读清状态，不靠整卡透明度 */
+.plugin-state {
+    padding: 0 var(--sp-3); border-radius: var(--r-xs); line-height: 1.7;
+    background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn);
     font-size: var(--fs-11);
-    border: 1px solid var(--border);
-    border-radius: var(--r-xs);
-    padding: 0 4px;
-    line-height: 1.5;
 }
-.plugin-enabled { margin-left: auto; font-size: var(--fs-12); cursor: pointer; }
-.plugin-del { min-width: 64px; }
-.plugin-desc { color: var(--muted); font-size: var(--fs-12); line-height: 1.6; }
-.plugin-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: var(--fs-11); color: var(--faint); }
-.market-stars { display: inline-flex; align-items: center; gap: 3px; color: #e2b33d; }
+/* L2 描述：两行封顶，全文进 title（悬停可见），不做悬停展开以免整行跳动 */
+.plugin-desc {
+    margin-top: var(--sp-2);
+    font-size: var(--fs-12); color: var(--muted); line-height: 1.6;
+    overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+/* L4 关键词：与元信息行隔一段更大的间距，表示「换了一组信息」 */
+.plugin-tags { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; margin-top: var(--sp-4); }
+.plugin-tag { padding: 0 var(--sp-3); border-radius: var(--r-full); background: var(--panel2); color: var(--muted); font-size: var(--fs-11); line-height: 1.8; }
+/* 右侧只放总开关（市场卡是主操作按钮），其余动作在 foot */
+.plugin-side { grid-area: side; display: flex; align-items: center; gap: var(--sp-3); }
+/* 卡面次级动作行：跨到主信息下方、右对齐；与内容区之间不画线，靠间距分层 */
+.plugin-foot { grid-area: foot; display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-4); margin-top: var(--sp-3); }
+/* 文字链动作（设置）：常态 --faint、hover 上色——与主内容同排的描边按钮会把说明挤成窄缝 */
+.plugin-act {
+    padding: 0; border: none; background: none; cursor: pointer;
+    font-family: var(--font-sans); font-size: var(--fs-11); color: var(--faint);
+    transition: color var(--dur-1) var(--ease-out);
+}
+.plugin-act:hover { color: var(--accent); }
+/* ⋯：透明图标钮，hover 才显底色；与「设置」文字链同属次级层 */
+.plugin-more {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: var(--ctl-h-xs); height: var(--ctl-h-xs); padding: 0;
+    border: none; background: none; border-radius: var(--r-xs);
+    color: var(--faint); cursor: pointer;
+    transition: color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+}
+.plugin-more:hover { background: var(--panel2); color: var(--text); }
+/* L3 元信息行：作者 · 许可证 · 扩展 · 主页 · 源码。分隔点由 ::before 统一画，
+   调用方只管按顺序塞元素（原来各调用点自己拼「 · 」字符串，两处写法迟早不一致）。 */
+.plugin-meta {
+    display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4);
+    margin-top: var(--sp-3); font-size: var(--fs-11); color: var(--faint);
+}
+.plugin-meta > * + *::before { content: "·"; margin-right: var(--sp-3); opacity: .55; }
+.plugin-by { color: var(--muted); }
+.plugin-meta-repo { font-family: var(--font-mono); color: var(--muted); }
+.plugin-meta-link { color: var(--accent); text-decoration: none; cursor: pointer; }
+.plugin-meta-link:hover { text-decoration: underline; color: var(--text); }
+/* 安装 / 更新进度：卡片内一条进度行（轨道 + 文案 + 取消）。进度条本体走 core/ui/progress.ts 的
+   .app-progress，这里只定行布局——左轨道吃满、右文案不换行不压缩，窄卡片下文案先截断。 */
+.plugin-progress { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); }
+.plugin-progress > .app-progress { flex: 1 1 auto; min-width: 60px; }
+.plugin-progress-text {
+    flex: 0 1 auto; min-width: 0;
+    font-size: var(--fs-11); color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.plugin-progress.error > .app-progress { background: var(--danger-weak); }
+.plugin-progress.error > .app-progress-fill { background: var(--danger); }
+.plugin-progress.error .plugin-progress-text { color: var(--danger); }
+.plugin-progress > .plugin-progress-cancel {
+    flex: none; padding: 0; border: none; background: none; cursor: pointer;
+    color: var(--muted); font-family: var(--font-sans); font-size: var(--fs-11);
+}
+.plugin-progress > .plugin-progress-cancel:hover { color: var(--text); }
+.plugin-progress > .plugin-progress-cancel:disabled { opacity: .6; cursor: default; }
+/* 未知总量（Gitee 归档不给 Content-Length）：填充条变成来回平移的一段光带。
+   宽度由 JS 用 important 压成 34%（createProgressBar 写的是确定性百分比的内联 width）。
+   1.2s 循环属「环境类循环」，按动效护栏的 ≥400ms 例外不进交互动效档。 */
+.plugin-progress.unknown > .app-progress-fill {
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    animation: plugin-progress-slide 1.2s linear infinite;
+}
+@keyframes plugin-progress-slide {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(300%); }
+}
+.market-stars { display: inline-flex; align-items: center; gap: var(--sp-1); color: #e2b33d; }
 .market-stars svg { display: block; }
-.plugin-tag {
-    color: var(--muted);
-    border: 1px solid var(--border);
-    border-radius: var(--r-xs);
-    padding: 0 5px;
-    font-size: var(--fs-11);
-    line-height: 1.6;
+.plugin-warn { color: var(--warn); font-size: var(--fs-11); margin-top: var(--sp-2); }
+.plugin-empty {
+    padding: var(--sp-6) var(--sp-5); border-radius: var(--r-lg);
+    background: var(--panel2);
+    color: var(--muted); font-size: var(--fs-12); line-height: 1.7; text-align: center;
 }
-.plugin-warn { color: #e8a13c; }
-.plugin-link { color: var(--accent); cursor: pointer; text-decoration: none; }
-.plugin-link:hover { text-decoration: underline; color: var(--text); }
-.plugin-empty { color: var(--muted); font-size: var(--fs-12); padding: 10px 2px; line-height: 1.7; }
-.plugin-section-title { font-size: var(--fs-13); font-weight: 600; color: var(--text); margin-top: 2px; }
-.plugin-market { display: flex; flex-direction: column; gap: 8px; }
-.plugin-market-head { display: flex; align-items: center; gap: 10px; }
-.plugin-list-box {
-    padding: 6px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
-    background: var(--panel);
-    overflow-y: auto;
-}
-.plugin-market-title { font-size: var(--fs-13); font-weight: 600; color: var(--text); }
-.plugin-market-src { font-size: var(--fs-11); }
-.plugin-market-head .dlg-btn { margin-left: auto; }
-.plugin-market-action { margin-left: auto; min-width: 88px; }
-.plugin-market-installed { margin-left: auto; color: var(--muted); font-size: var(--fs-12); }
-.plugin-market-error { color: var(--red); }
+.plugin-market-error { color: var(--danger); }
 /* 浏览器使用标签页：内容区内嵌 WebView2（工具条在主 WebView，网页区域留给原生控件） */
 .browser-pane { inset: 0; }
 .browser-view {

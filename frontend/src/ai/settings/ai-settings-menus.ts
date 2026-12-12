@@ -276,8 +276,8 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
         if (!floatWindow) {
             items.push(
                 {label: '显示方式', icon: 'layout-dock', submenu: [
-                    {label: '停靠分屏（无文件时占满）', checked: deps.layout.mode() === 'dock', action: () => deps.layout.setMode('dock')},
-                    {label: '全屏（仅覆盖文件内容区）', checked: deps.layout.mode() === 'fullscreen', action: () => deps.layout.setMode('fullscreen')},
+                    {label: '停靠分屏', checked: deps.layout.mode() === 'dock', action: () => deps.layout.setMode('dock')},
+                    {label: '全屏', checked: deps.layout.mode() === 'fullscreen', action: () => deps.layout.setMode('fullscreen')},
                     {label: '在独立悬浮窗打开', action: () => deps.layout.setMode('float')},
                     {sep: true},
                     {label: '过程区始终折叠', checked: settings.aiAlwaysCollapse === true, action: () => {
@@ -286,8 +286,8 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
                         if (isOpen() && currentSession()) renderMessages(true);
                     }},
                     {label: '过程步骤样式', icon: 'list', submenu: [
-                        {label: '胶囊卡片（每步一张）', checked: settings.aiToolChainStyle !== 'quote', action: () => setToolChainStyle('card')},
-                        {label: '引用块（一行一步）', checked: settings.aiToolChainStyle === 'quote', action: () => setToolChainStyle('quote')},
+                        {label: '胶囊卡片', checked: settings.aiToolChainStyle !== 'quote', action: () => setToolChainStyle('card')},
+                        {label: '引用块', checked: settings.aiToolChainStyle === 'quote', action: () => setToolChainStyle('quote')},
                     ]},
                 ]},
             );

@@ -1503,44 +1503,96 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 }
 .ai-code-copy:hover { color: var(--text); background: var(--hover); }
 .ai-code-copy:active { color: var(--text); background: var(--border); }
-/* 表格复制钮：绝对定位悬浮在表头右上角，不占文档流（包层不留白）；
-   默认隐藏、悬停整张表或键盘聚焦时显形，底色与表头同色故压住文字也不突兀 */
+/* 表格浮动工具条：包层顶部预留一条间距（--sp-7），工具条绝对定位浮在这条间距的
+   右上角——在表格上方、不压表头文字（旧版是压在表头右上角的单钮，作者反馈难看）。
+   工具条本体是通用组件 .block-toolbar（core/ui/block-toolbar.ts），这里只管定位与显隐：
+   默认隐藏、悬停整张表或键盘聚焦时显形；触屏无 hover 则常驻半透明。 */
 .ai-table-wrap {
     position: relative;
+    padding-top: var(--sp-7);
 }
 .ai-table-wrap:first-child { margin-top: 0; }
 .ai-table-wrap:last-child { margin-bottom: 0; }
-.ai-table-copy {
+.ai-table-wrap > .block-toolbar {
     position: absolute;
-    top: 2px;
-    right: 2px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--ctl-h-xs);
-    height: var(--ctl-h-xs);
-    padding: 0;
-    border: 0;
-    border-radius: var(--r-xs);
-    /* 悬浮在表头上：底色与表头（--panel2）同色，遮住下面半行文字也不露底 */
-    background: var(--panel2);
-    color: var(--muted);
-    cursor: pointer;
+    top: 0;
+    right: 0;
     opacity: 0;
     pointer-events: none;
-    -webkit-user-select: none;
-    user-select: none;
+    transition: opacity var(--dur-1) var(--ease-out);
 }
-.ai-table-wrap:hover .ai-table-copy,
-.ai-table-wrap:focus-within .ai-table-copy {
+.ai-table-wrap:hover > .block-toolbar,
+.ai-table-wrap:focus-within > .block-toolbar {
     opacity: 1;
     pointer-events: auto;
 }
-.ai-table-copy:hover { color: var(--text); background: var(--hover); }
-.ai-table-copy:active { color: var(--text); background: var(--border); }
 @media (hover: none) {
-    .ai-table-copy { opacity: .55; pointer-events: auto; }
+    .ai-table-wrap > .block-toolbar { opacity: .55; pointer-events: auto; }
 }
+/* 表格全屏查看层（ai-table-fullscreen）：铺满宿主容器的表格大图层，Esc/关闭收口
+   overlayStack（lightbox 档）。z-index 由弹层栈分配，这里不写。 */
+.ai-table-fullscreen {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: color-mix(in srgb, var(--bg) 94%, transparent);
+    color: var(--text);
+}
+.ai-table-fullscreen.hidden { display: none; }
+.ai-table-fullscreen-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    min-height: 34px;
+    padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-5);
+    background: color-mix(in srgb, var(--panel) 55%, transparent);
+    border-bottom: 1px solid var(--border);
+}
+.ai-table-fullscreen-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fs-12);
+    font-weight: 600;
+}
+.ai-table-fullscreen-close {
+    flex: none;
+    width: var(--ctl-h-sm);
+    height: var(--ctl-h-sm);
+    display: grid;
+    place-items: center;
+    border: none;
+    border-radius: var(--r-xs);
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+}
+.ai-table-fullscreen-close:hover { background: #e81123; color: #fff; }
+.ai-table-fullscreen-close svg { width: 14px; height: 14px; display: block; }
+.ai-table-fullscreen-stage {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: var(--sp-5);
+}
+.ai-table-fullscreen-stage table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--fs-13);
+}
+.ai-table-fullscreen-stage th,
+.ai-table-fullscreen-stage td {
+    border: 1px solid var(--border);
+    padding: var(--sp-2) var(--sp-4);
+    text-align: left;
+}
+.ai-table-fullscreen-stage th { background: var(--panel2); font-weight: 600; }
 /* 代码区：卡片负责边框与圆角，pre 只负责排版与滚动（复层边框会在圆角处露出双线） */
 .ai-code-body pre {
     margin: 0;
@@ -1577,11 +1629,15 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 
 /* AI 回答里的 SVG / HTML 可视化卡片（widget.js：内容在 Shadow DOM 内，样式不外泄） */
 .ai-widget {
+    /* 定位上下文：浮条（.ai-widget-actions）挂在卡内、靠 padding-top 预留位浮到卡片上方；
+       卡片 overflow:hidden 会裁掉溢出卡外的部分，故不能用负偏移把条顶到卡外。 */
+    position: relative;
     margin: 8px 0;
     /* 描边 / 底色来自 .ai-card 基类；圆角回改前 7px */
     border-radius: var(--r-sm);
     overflow: hidden;
 }
+.ai-widget[data-widget-ready] { padding-top: var(--sp-7); }
 .ai-widget:not([data-widget-ready]) {
     padding: 8px 10px;
     border-style: dashed;
@@ -1641,45 +1697,37 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
         animation: none;
     }
 }
-.ai-widget-bar {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    padding: 5px 8px;
-    border-bottom: 1px solid var(--border);
-    /* 卡头用消息区同款灰、卡体白：卡片内部再分一层，白卡不至整块平涂 */
-    background: var(--chat-bg);
+/* 浮条（通用组件 .block-toolbar）：绝对定位浮在卡片上方预留的间距里、右上角对齐，
+   与表格浮条同款显隐口径——默认隐藏、悬停整卡或键盘聚焦时显形；触屏常驻半透明。
+   条本体（含胶囊底色/阴影）在 app.css 的 .block-toolbar 段，这里只管定位与显隐。 */
+.ai-widget-actions {
+    position: absolute;
+    top: 0;
+    right: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-1) var(--ease-out);
 }
-.ai-widget-tag {
-    padding: 1px 5px;
-    border-radius: var(--r-xs);
-    background: var(--chip-bg);
-    color: var(--muted);
-    font-size: var(--fs-11);
-    letter-spacing: .04em;
+.ai-widget:hover > .ai-widget-actions,
+.ai-widget:focus-within > .ai-widget-actions {
+    opacity: 1;
+    pointer-events: auto;
 }
-.ai-widget-label { color: var(--muted); font-size: var(--fs-11); }
-.ai-widget-actions { display: flex; gap: 5px; margin-left: auto; }
-.ai-widget-btn {
-    height: 20px;
-    padding: 0 7px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-xs);
-    background: var(--panel2);
-    color: var(--muted);
-    font: inherit;
-    font-size: var(--fs-11);
-    line-height: 18px;
-    cursor: pointer;
-    user-select: none;
-    -webkit-user-select: none;
+@media (hover: none) {
+    .ai-widget-actions { opacity: .55; pointer-events: auto; }
 }
-.ai-widget-btn:hover { color: var(--text); background: var(--hover); }
 .ai-widget-body {
-    max-height: 560px;
     padding: 10px 12px;
-    overflow: auto;
     contain: paint;
+}
+/* HTML 围栏卡片按内容自然撑开；只有 SVG / 引擎产物保留一层内联滚动预览。 */
+.ai-widget[data-widget-lang="html"] .ai-widget-body,
+.ai-widget[data-widget-lang="htm"] .ai-widget-body {
+    overflow: visible;
+}
+.ai-widget:not([data-widget-lang="html"]):not([data-widget-lang="htm"]) .ai-widget-body {
+    max-height: 420px;
+    overflow: auto;
 }
 .ai-widget-loading {
     display: flex;
@@ -3147,10 +3195,10 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     flex: 0 1 320px;
     min-width: 0;
     padding: 4px 7px;
-    border: 1px solid var(--border);
-    /* 卡内输入统一 --r-sm */
+    /* 描边与全站控件同一枚（--ctl-line）；原先写 --border，比旁边设置页输入框浅一档 */
+    border: 1px solid var(--ctl-line);
     border-radius: var(--r-sm);
-    background: var(--bg);
+    background: var(--panel2);
     color: var(--text);
     font: inherit;
     font-size: var(--fs-12);
@@ -3642,6 +3690,20 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     color: var(--muted);
     cursor: pointer;
 }
+.img-lightbox-btn {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    border: none;
+    border-radius: var(--r-xs);
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+}
+.img-lightbox-btn:hover { background: var(--hover); color: var(--text); }
+.img-lightbox-btn svg { width: 14px; height: 14px; display: block; }
 .img-lightbox-close:hover { background: #e81123; color: #fff; }
 .img-lightbox-close svg { width: 14px; height: 14px; display: block; }
 .img-lightbox-stage {
@@ -5390,29 +5452,6 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
 .ai-model-picker-check { flex: none; display: grid; place-items: center; color: var(--accent); min-width: 14px; }
 .ai-model-picker-check svg { width: 13px; height: 13px; display: block; }
 .ai-model-picker-empty { padding: 14px 8px; color: var(--muted); font-size: var(--fs-12); text-align: center; }
-/* 连体分段控件：思考等级档位条（行内展开）与上下文上限行共用 */
-.ai-model-picker-seggroup {
-    display: flex;
-    gap: 2px;
-    padding: 2px;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
-}
-.ai-model-picker-seg {
-    flex: 1;
-    min-width: 0;
-    padding: 3px 4px;
-    border: none;
-    border-radius: var(--r-sm);
-    background: none;
-    color: var(--muted);
-    font: inherit;
-    font-size: var(--fs-11);
-    cursor: pointer;
-}
-.ai-model-picker-seg:hover { color: var(--text); background: var(--hover); }
-.ai-model-picker-seg.active { color: var(--accent); background: var(--accent-weak); }
 /* 行内展开的档位条：缩进到模型名之下（组头/行内边距对齐） */
 .ai-model-picker-quick { margin: 2px 8px 5px 22px; }
 .ai-model-picker-limits {
@@ -5423,7 +5462,6 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     border-top: 1px solid var(--border);
 }
 .ai-model-picker-limits-label { flex: none; color: var(--muted); font-size: var(--fs-11); }
-.ai-model-picker-limits .ai-model-picker-seggroup { flex: 1; min-width: 0; }
 /* 上下文上限滑动条：标题显示当前档位文案，滑杆从左到右窗口递增、最右 = 默认（用满窗口） */
 .ai-ctx-slider { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; padding: 0 2px; }
 .ai-ctx-slider-title { color: var(--accent); font-size: var(--fs-11); font-weight: 600; text-align: center; }
@@ -5675,23 +5713,6 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
 .ai-usage-enable-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ai-usage-enable-label { font-size: var(--fs-13); font-weight: 600; }
 .ai-usage-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.ai-usage-chip {
-    padding: 3px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-full);
-    background: var(--bg);
-    color: var(--muted);
-    font: inherit;
-    font-size: var(--fs-12);
-    cursor: pointer;
-}
-.ai-usage-chip:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
-.ai-usage-chip.active {
-    background: var(--accent-fill);
-    border-color: var(--accent-fill);
-    color: var(--on-accent-fill);
-    font-weight: 600;
-}
 .ai-usage-field { display: flex; flex-direction: column; gap: 3px; }
 .ai-usage-field-label { font-size: var(--fs-12); color: var(--muted); }
 .ai-usage-field-hint { font-size: var(--fs-11); color: var(--muted); }

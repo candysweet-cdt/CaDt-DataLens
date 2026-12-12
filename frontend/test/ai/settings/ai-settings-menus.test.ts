@@ -246,7 +246,7 @@ test('更多菜单（停靠档）：显示方式三项 + 过程区折叠 + 管�
     assert.equal(modeMenu.submenu[1].checked, false);
     const styleItem = modeMenu.submenu.find((x) => x.label === '过程步骤样式');
     assert.ok(styleItem && Array.isArray(styleItem.submenu), '缺「过程步骤样式」二级菜单');
-    assert.deepEqual(styleItem.submenu.map((x) => x.label), ['胶囊卡片（每步一张）', '引用块（一行一步）']);
+    assert.deepEqual(styleItem.submenu.map((x) => x.label), ['胶囊卡片', '引用块']);
     // 设置页两个出口各带页签参数
     items.find((item) => item.label === '个性化设置…').action();
     items.find((item) => item.label === '模型设置…').action();

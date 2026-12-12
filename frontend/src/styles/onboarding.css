@@ -366,7 +366,7 @@ body:has(#onboarding-view:not(.hidden)) > :not(#app, #app-splash),
 .ob-setting-detail { color: var(--muted); font-size: var(--fs-12); line-height: 1.5; }
 .ob-feedback { min-height: var(--ctl-h-lg); margin: 0; color: var(--muted); font-size: var(--fs-13); }
 .ob-seg { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-.ob-seg button {
+.ob-seg > button {
     min-height: var(--ctl-h-md);
     padding: 0 var(--sp-4);
     border: 1px solid var(--line);
@@ -377,8 +377,10 @@ body:has(#onboarding-view:not(.hidden)) > :not(#app, #app-splash),
     font-size: var(--fs-12);
     cursor: pointer;
 }
-.ob-seg button:hover { color: var(--text); border-color: var(--line-strong); }
-.ob-seg button[aria-pressed="true"] { background: var(--accent-weak); border-color: var(--accent); color: var(--text); }
+.ob-seg > button:hover { color: var(--text); border-color: var(--line-strong); }
+.ob-seg > button[aria-pressed="true"] { background: var(--accent-weak); border-color: var(--accent); color: var(--text); }
+/* 向导设置行的分段选择在真实 DOM 中由 core/ui/segmented-control.ts 接管；
+   静态按钮保留作无 JS / 测试桩回退。 */
 .ob-sw {
     flex: none;
     display: flex;

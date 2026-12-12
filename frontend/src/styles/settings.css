@@ -160,7 +160,10 @@
    自身不滚动；内层 .apppage-scroll 承担滚动。抽屉（.ap-drawer, absolute top/bottom:0）挂到
    pane 上即固定在可视区，不再随列表内容滚走（认知索引 / 补丁库等所有应用页面抽屉同此）。 */
 .apppage-pane { padding: 0; overflow: hidden; }
-.apppage-scroll { position: absolute; inset: 0; overflow: auto; }
+/* 页面底走 --apppage-bg（浅色 #f7f7f8 / 深色仍是编辑器底 #1e1f22）：设置页「浅灰底 + 白卡」
+   的阶差要一路铺到应用页面标签页，否则浅色主题下白卡压白底，卡片和分组整个消失
+   （2026-12-11 用户截图：外部工具页浅色下找不到卡片边界）。深色主题该令牌就是 --bg，像素无变化。 */
+.apppage-scroll { position: absolute; inset: 0; overflow: auto; background: var(--apppage-bg); }
 .jsoneditor-pane.active.apppage-pane { display: block; }
 /* 内边距与宽度都由宿主统一给：max-width 收住版面 + margin auto 整体居中（2026-11-22 用户反馈：
    左对齐贴边非常难看）。各页骨架 class（us-root / extcap-root）只管纵向节奏，不得自带内边距——
@@ -173,6 +176,84 @@
    纵向节奏沿用设置 pane 的 flex + gap 12px；组头收边同 .settings-pane 的首组头规则 */
 .apppage-root .agents-root { display: flex; flex-direction: column; gap: 12px; }
 .apppage-root .agents-root > .set-group-title:first-child { margin-top: 2px; }
+/* ===== 插件中心（应用页面 → 插件中心，2026-12-11 从设置 → 插件整页迁出）=====
+   2026-12-12 重做版式：不再用「设置页卡片套列表」，改成
+   页头 →（标签页 + 动作条）→ 目录条 / 提示条 → 卡片列表。
+   页面 padding / max-width 仍由 .apppage-root 统一给，这里只管纵向节奏与控件外观。 */
+.apppage-root.plc-root { display: flex; flex-direction: column; gap: var(--sp-4); }
+/* 页头自带 14px 下边距（.ap-head 定义在本文件更后，同特异性会盖掉单类写法），
+   这里用三段选择器压过它——纵向节奏交给 .plc-root 的 gap，否则会多出一段空隙 */
+.apppage-root.plc-root .plc-head { margin-bottom: 0; }
+/* 标签页与动作条同一行左右分置；窗口窄时动作条整组折到下一行（不挤压标签） */
+.plc-topbar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; }
+/* 动作条：内容由当前标签页决定（已安装 = 三个安装入口；市场 = 搜索 + 数据源 + 刷新） */
+.plc-actions { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.plc-act-group { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.plc-act-group.hidden { display: none; }
+/* 页内按钮：视觉与设置页的 .dlg-btn 完全同源——同一套底色 / 描边 / 字号 / 圆角 / hover 语言，
+   只是不继承 84px 最小宽度（动作条里三个并排会被撑得过宽）。
+   **改这里必须同步 app.css:1625 的 .dlg-btn**：两套样式各自复制，靠这条注释对齐。 */
+.plc-btn {
+    display: inline-flex; align-items: center; gap: var(--sp-3);
+    padding: 5px var(--sp-5);
+    border: 1px solid var(--ctl-line); border-radius: var(--r-sm); background: var(--panel2);
+    color: var(--text); font-family: var(--font-sans); font-size: var(--fs-13);
+    cursor: pointer; white-space: nowrap;
+    transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.plc-btn:hover:not(:disabled) { background: var(--surface-3); border-color: var(--accent); }
+.plc-btn:active:not(:disabled) { background: var(--surface-pressed); }
+.plc-btn:disabled { opacity: .4; cursor: not-allowed; }
+.plc-btn.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent-fill); box-shadow: var(--btn-primary-shadow); }
+.plc-btn.primary:hover:not(:disabled) { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
+.plc-btn.primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent-fill) 86%, #000); }
+.plc-btn.icon { width: var(--ctl-h-lg); padding: 0; justify-content: center; }
+.plc-btn-ic { display: inline-flex; flex: none; }
+/* 搜索框：自己画盒子（原 .ai-settings-input 面向设置页的窄行，放动作条里过窄且高亮态不同）
+   高度与同行动作按钮同档（--ctl-h-lg） */
+.plc-search {
+    display: inline-flex; align-items: center; gap: var(--sp-3);
+    min-height: var(--ctl-h-lg); box-sizing: border-box; padding: 0 var(--sp-4);
+    width: 232px; max-width: 100%;
+    border-radius: var(--r-sm); background: var(--panel2);
+    box-shadow: inset 0 0 0 1px var(--border);
+    color: var(--muted);
+    transition: box-shadow var(--dur-1) var(--ease-out);
+}
+.plc-search:focus-within { box-shadow: inset 0 0 0 1px var(--accent); }
+.plc-search-ic { display: inline-flex; flex: none; }
+.plc-search input {
+    flex: 1 1 auto; min-width: 0; align-self: stretch; padding: 0;
+    border: none; outline: none; background: transparent;
+    color: var(--text); font-family: var(--font-sans); font-size: var(--fs-13);
+}
+.plc-search input::placeholder { color: var(--placeholder); }
+/* 二选一档位由 core/ui/segmented-control.ts 渲染，这里只保留链接与目录条布局。 */
+.plc-link { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-11); text-decoration: none; white-space: nowrap; }
+.plc-link:hover { color: var(--accent); }
+/* 目录条：等宽路径 + 打开目录 + 位置档位（三者同高，否则一行里一高一矮） */
+.plc-bar { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.plc-dir { display: inline-flex; align-items: center; gap: var(--sp-3); min-width: 0; min-height: var(--ctl-h-lg); box-sizing: border-box; padding: 0 var(--sp-4); border-radius: var(--r-sm); background: var(--panel2); color: var(--muted); }
+.plc-dir-ic { display: inline-flex; flex: none; }
+.plc-dir-path { font-family: var(--font-mono); font-size: var(--fs-11); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
+/* 信任提示：告警底色 + 图标，独立成条（不再是卡片里的一个「行」） */
+.plc-notice { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-radius: var(--r-md); background: var(--warn-weak); }
+.plc-notice-ic { display: inline-flex; flex: none; margin-top: var(--sp-1); color: var(--warn); }
+.plc-notice-text { font-size: var(--fs-12); line-height: 1.55; color: var(--text-2); }
+/* 插件设置面板的二级页：面包屑返回，不再和「已安装 / 市场」抢标签栏 */
+.plc-crumb { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-12); color: var(--muted); }
+.plc-crumb.hidden { display: none; }
+.plc-crumb-back {
+    display: inline-flex; align-items: center; gap: var(--sp-2);
+    border: none; background: none; padding: 0; cursor: pointer;
+    color: var(--muted); font-family: var(--font-sans); font-size: var(--fs-12);
+}
+.plc-crumb-back:hover { color: var(--text); }
+.plc-crumb-sep { color: var(--faint); }
+.plc-crumb-cur { color: var(--text); }
+.plc-body { display: flex; flex-direction: column; gap: var(--sp-5); }
+.pl-sec { display: flex; flex-direction: column; gap: var(--sp-4); }
+.pl-sec.hidden { display: none; }
 /* 设置 → 页面 → 应用页面：目录行，整行可点。
    hover 色块圆角内收（负 margin 换呼吸空间）+ 去掉行分隔线——贴边直角大色块压着
    分隔线是难看的根源；选择器带 .set-row 前缀压过基础行样式（.set-row 定义在本文件更后）。 */
@@ -278,7 +359,9 @@
 .extcap-backend-list { display: flex; flex-direction: column; gap: 6px; }
 .extcap-backend {
     padding: 5px 8px; border-radius: var(--r-md);
-    background: color-mix(in srgb, var(--panel2) 55%, transparent);
+    /* 不画底色：2026-12-11 曾给这里加 --surface-1 当「行容器」，结果一张卡里出现
+       卡片 / 行块 / 输入框 三层灰（下拉又恰好是卡片色，成了块里的亮色矩形）。
+       行的归属交给控件自身的 --ctl-fill 与 6px 行距，不再叠第二层背景。 */
 }
 .extcap-backend-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .extcap-backend-handle {
@@ -293,8 +376,12 @@
     flex: none; max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font-family: var(--font-mono, monospace); font-size: var(--fs-11); color: var(--muted);
 }
+/* 行内按钮的高度必须与同行下拉同档：原先写死 26px，下拉是 --ctl-h-md(28)，
+   同一行底边不齐、外框像「被啃掉两像素」。高度回归令牌，只保留横向紧凑。 */
 .extcap-backend-row > .dlg-btn {
-    flex: none; box-sizing: border-box; height: 26px; min-width: 0;
+    /* 高度交给作用域档（设置类页面 = --ctl-h-lg），只保留横向紧凑；
+       写死高度会让同行下拉（32）与按钮（28）底边错开。 */
+    flex: none; box-sizing: border-box; min-width: 0;
     padding: 0 9px; font-size: var(--fs-12); line-height: 1;
 }
 .extcap-backend-advanced { display: flex; flex-direction: column; gap: 8px; padding: 8px 2px 4px 28px; }
@@ -306,7 +393,6 @@
 /* 卡底：添加后端在左；槽内选项（搜索条数）靠右并带文字标签。 */
 .extcap-cap-foot { display: flex; align-items: center; gap: 8px; padding-top: 8px; }
 .extcap-cap-foot > .dlg-btn { flex: none; }
-.extcap-cap-empty { padding: 0 2px; }
 .extcap-count { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--muted); }
 /* 预设卡：说明在上、控件整行在下方（原先与能力卡共用 set-row 右栏，三件控件挤成竖排）。 */
 .extcap-preset-card { gap: 10px; }
@@ -314,6 +400,28 @@
 .extcap-preset-controls .extcap-preset-select { flex: 0 1 220px; min-width: 140px; width: auto; max-width: none; }
 .extcap-preset-controls .extcap-preset-key { flex: 1 1 180px; min-width: 120px; }
 .extcap-preset-controls .dlg-btn { flex: none; }
+
+/* ===== 外部工具页结构重排（2026-12-12）=====
+   四个分区（能力来源 / HTTP 工具桥 / MCP 服务器 / 桌面控制）收进顶部分段条，页面只显示当前段：
+   原先四段连排成一长页，「HTTP 工具桥」没有桥时还留着一个空标题。分段条复用插件中心的
+   plc-tabs 视觉，这里只补分区自身的纵向节奏与跨列块。 */
+.extcap-tabs { margin-bottom: 2px; }
+.extcap-sec { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.extcap-sec[hidden] { display: none; }
+.extcap-sec > .set-card { margin-bottom: 0; }
+.extcap-intro .set-row { padding: 10px 0; }
+/* 整行块：未配置清单 / 预设卡 / 跨 harness 卡横跨网格全部列（它们不是单个能力）。 */
+.extcap-span { grid-column: 1 / -1; }
+/* 未配置的能力：一张卡里排成单行条目（名称 + 档位 + 添加），不再每项一张空卡。 */
+.extcap-off-head { display: flex; align-items: center; gap: 8px; padding: 2px 0 4px; }
+.extcap-off-list { display: flex; flex-direction: column; }
+.extcap-off-row { display: flex; align-items: center; gap: 12px; padding: 7px 0; min-width: 0; }
+.extcap-off-name { flex: 1 1 auto; min-width: 0; font-size: var(--fs-13); color: var(--text); }
+.extcap-off-tier { flex: none; font-size: var(--fs-11); color: var(--muted); white-space: nowrap; }
+.extcap-off-row > .dlg-btn { flex: none; }
+/* 行内图标按钮与同行下拉同档高（.dlg-icon-btn 默认 --ctl-h-sm，比作用域档矮一截会底边错开）。 */
+.extcap-backend-row > .dlg-icon-btn { flex: none; height: var(--ctl-h-lg); min-width: var(--ctl-h-lg); }
+.extcap-backend-row > .dlg-icon-btn.active { color: var(--accent); background: var(--accent-weak); }
 
 .patch-store-list { display: flex; flex-direction: column; }
 .patch-store-empty { padding: 12px 8px; color: var(--muted); font-size: var(--fs-12); text-align: center; }
@@ -998,26 +1106,6 @@
     padding: 8px 12px;
     border-bottom: 1px solid var(--border);
 }
-.memo-seg {
-    flex: none;
-    display: inline-flex;
-    padding: 2px;
-    border-radius: var(--r-md);
-    background: var(--panel2);
-    border: 1px solid var(--border);
-}
-.memo-seg-btn {
-    appearance: none;
-    border: 0;
-    background: transparent;
-    color: var(--muted);
-    font-size: var(--fs-12);
-    line-height: 1;
-    padding: 5px 12px;
-    border-radius: var(--r-sm);
-    cursor: pointer;
-}
-.memo-seg-btn.active { background: var(--hover); color: var(--text); }
 .memo-top-spacer { flex: 1; }
 .memo-readonly-banner {
     flex: none;
@@ -2204,34 +2292,6 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
     border-radius: var(--r-xs);
     font-size: var(--fs-11);
 }
-/* 接管补丁卡的应用模式：两段式切换钮（替代裸 select） */
-.patch-mode-group {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    border: 1px solid var(--border);
-    border-radius: var(--r-sm);
-    overflow: hidden;
-}
-.patch-mode-opt {
-    flex: none;
-    border: none;
-    background: var(--panel2);
-    color: var(--muted);
-    font: inherit;
-    font-size: var(--fs-11);
-    padding: 3px 10px;
-    cursor: pointer;
-    white-space: nowrap;
-}
-.patch-mode-opt + .patch-mode-opt { border-left: 1px solid var(--border); }
-.patch-mode-opt:hover { color: var(--text); }
-.patch-mode-opt.active {
-    background: var(--accent-weak);
-    color: var(--accent);
-    font-weight: 600;
-}
-.patch-mode-opt:focus-visible { outline: 1px solid var(--accent); }
 .patch-subbar {
     flex: none;
     display: flex;
@@ -2381,14 +2441,22 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 /* ============ 设置页行式布局组件（重构：标题 + 一句话说明 + 右侧控件；长说明收进 ⓘ 气泡） ============
    2026-12-07 观感对齐 WorkBuddy 设置页：整块浅灰底 + 无描边白卡 + 行间不用分隔线，
    靠行内边距拉开呼吸感（WorkBuddy 卡片里两行之间只有留白，没有 1px 线）。
-   卡片边界靠「表面阶差」（--card-bg 高于页面底）而不是描边，所以 .set-card 不再画 border。 */
+   卡片边界靠「表面阶差」（--card-bg 高于页面底）而不是描边，所以 .set-card 不再画 border。
+   2026-12-11 补：这层阶差成立的前提是**页面底必须是浅灰**（--apppage-bg）。应用页面标签页
+   原先直接坐在编辑器白底上，浅色主题下白卡压白底等于没有卡片（深色主题没事，所以长期没暴露）。 */
 /* 分组标题的用法（2026-12-07 定）：只给「多行卡片」当节标题，且文字要说明这张卡是什么。
    卡片里只有一行时不要加标题——概念名直接做那一行的 .set-title，否则同一个概念会被写两遍
    （反例：组标题「额度显示」+ 行标题「显示额度胶囊」、组标题「模型」+ 导航项「模型」）。
    单行卡片之间靠 .settings-pane 的 gap(12) + .set-card 的 margin-bottom(16) 分隔，够用。 */
 .set-group-title { font-size: var(--fs-13); font-weight: 500; color: var(--muted); margin: 22px 2px 2px; }
 .settings-pane > .set-group-title:first-child { margin-top: 2px; }
-.set-card { background: var(--card-bg); border: none; border-radius: var(--r-lg); padding: 4px 18px; margin-bottom: 16px; }
+/* 卡片边界 = 表面阶差 + 一枚极淡细边（--card-edge）。
+   2026-12-11 实测：浅色 #f7f7f8 页面底 vs #ffffff 白卡只有 **1.07:1**，白块看得出但极淡；
+   深色 #303236 卡 on #1e1f22 底是 1.28:1，本来够。所以细边只在浅色启用（深色该令牌 = transparent，
+   像素零变化），做的是「补浅色缺的那点边界」，不是推翻「靠阶差不靠描边」的定调。
+   细边色 #dcdfe4 = 对白卡 1.34:1 / 对页面底 1.25:1：看得见，又明显弱于控件描边 --ctl-line（3.43:1），
+   层级不会打架。用 inset 阴影而不是 border：不改盒模型，深色主题下卡片尺寸零位移。 */
+.set-card { background: var(--card-bg); border: none; border-radius: var(--r-lg); padding: 4px 18px; margin-bottom: 16px; box-shadow: inset 0 0 0 1px var(--card-edge); }
 .set-row { display: flex; align-items: center; gap: 16px; padding: 15px 0; min-height: 46px; }
 /* 行分隔线取消：WorkBuddy 的设置卡内不画线（保留选择器是为了说明「刻意不画」，别再补回来） */
 .set-row + .set-row { border-top: none; }
@@ -2513,16 +2581,22 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 .set-switch input:checked ~ .set-switch-thumb { left: 18px; background: var(--on-accent); }
 .set-switch input:focus-visible ~ .set-switch-track { outline: 1px solid var(--accent); outline-offset: 1px; }
 /* 禁用态（方案 §4「状态态」，P2 补；此前完全没有 disabled 规则，禁用开关与可用开关长得一模一样）：
-   track 走 --text-disabled 描边 + 灰底，thumb 降到 --text-disabled，两态（关/开）都能一眼看出不可点。
+   2026-12-11 修（作者反馈「禁用态看不清」）：原实现只写 border-color，而轨道基规则是 border:none，
+   描边压根不渲染；再叠 opacity:.4 把填充一起压掉，浅色主题下整个开关在白底上近乎隐形。
+   现在轮廓交给 1px 描边、填充落回近背景的灰槽、滑块用实心灰——「禁用」靠无彩与不发亮表达，
+   不再整体降透明度；开启态也去掉亮绿（禁止把禁用开关误读成可用）。
    只改视觉，不改 pointer-events——input 仍接收事件，键盘/读屏语义与原生 disabled 一致。 */
 .set-switch input:disabled { cursor: not-allowed; }
 .set-switch input:disabled ~ .set-switch-track {
     background: var(--surface-1);
-    border-color: var(--text-disabled);
-    opacity: .4;
+    border: 1px solid var(--line-strong);
 }
-.set-switch input:disabled ~ .set-switch-thumb { background: var(--text-disabled); opacity: .4; }
-.set-switch input:disabled:checked ~ .set-switch-track { background: var(--switch-on-bg); border-color: var(--text-disabled); }
+.set-switch input:disabled ~ .set-switch-thumb { background: var(--muted); }
+/* 禁用 + 开启：轨道比关闭态更实一档（--surface-3），钮位置照旧由 :checked 的 left 表达 */
+.set-switch input:disabled:checked ~ .set-switch-track {
+    background: var(--surface-3);
+    border-color: var(--line-strong);
+}
 
 /* ⓘ 说明气泡：悬浮 / 键盘聚焦 / 点击（触屏）均展开，点击收起 */
 /* ⓘ 说明圆点：气泡由 core/tooltip.js 全局运行时渲染（data-tip 驱动），这里只保留圆点形态 */
@@ -2595,12 +2669,12 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 .set-control input.ai-font-size-num { width: 64px; }
 
 /* ============ core/form-controls.js 的 fc- 工厂控件：数字步进 / 滑杆 / 路径输入 ============ */
-/* 输入类控件统一规格：高度 --ctl-h-md、圆角 --r-sm、描边 --line-strong、字号 --fs-13。 */
+/* 输入类控件统一规格：高度 --ctl-h-md、圆角 --r-sm、描边 --ctl-line、字号 --fs-13。 */
 /* 数字步进：[- 输入 +] 一体框，unit 挂框外右侧 */
 .fc-number { display: inline-flex; align-items: center; flex: none; }
 .fc-number-box {
     display: inline-flex; align-items: stretch; min-height: var(--ctl-h-md);
-    background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--r-sm); overflow: hidden;
+    background: var(--panel2); border: 1px solid var(--ctl-line); border-radius: var(--r-sm); overflow: hidden;
 }
 .fc-number-box:has(.fc-number-input:focus) { border-color: var(--accent); }
 .fc-number-btn {
@@ -2612,7 +2686,7 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 .fc-number-btn:disabled { opacity: .4; cursor: not-allowed; }
 .fc-number-input {
     width: 62px; text-align: center; border: none;
-    border-left: 1px solid var(--line-strong); border-right: 1px solid var(--line-strong);
+    border-left: 1px solid var(--ctl-line); border-right: 1px solid var(--ctl-line);
     background: transparent; color: var(--text);
     font: inherit; font-size: var(--fs-13); padding: 3px 0; outline: none;
 }
@@ -2636,7 +2710,7 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 .fc-path-btn {
     flex: none; display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box;
     min-height: var(--ctl-h-md); padding: 3px 11px; background: var(--panel2);
-    border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+    border: 1px solid var(--ctl-line); border-radius: var(--r-sm);
     color: var(--muted); font: inherit; font-size: var(--fs-13); cursor: default;
     transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
@@ -2703,21 +2777,23 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
    并在 fixtures/style-token-baseline.txt 的例外说明里登记。 */
 .run-profile-select .set-select-btn { height: 22px; min-height: 22px; padding: 0 5px; font-size: var(--fs-11); }
 .set-select-native { display: none !important; }
-/* 触发器常态描边走 --border（浅色 #e6e7eb、与 .env-select / .mcfg-select 同档）。
-   2026-12-07 作者要求贴近参考图的浅灰细描边，故由 --line-strong 降档；边界可发现性改由
-   hover 加深 + 展开 / 聚焦的 --accent 描边承担。 */
+/* 触发器常态描边走 --ctl-line（与按钮 / 输入 / 步进同一枚，2026-12-11 统一）：
+   此前单独降到 --border 求「浅灰细线」，结果同一行里下拉最浅、输入与按钮深一截，
+   深浅两套观感差了 6 个亮度档。边界可发现性仍由 hover 加深 + 展开 / 聚焦的 --accent 承担。 */
 .set-select-btn {
     display: inline-flex; align-items: center; justify-content: space-between; gap: 10px;
     width: 100%; min-width: 0; max-width: none; box-sizing: border-box;
-    min-height: var(--ctl-h-md); padding: 3px 10px; border: 1px solid var(--border); border-radius: var(--r-sm);
+    min-height: var(--ctl-h-md); padding: 3px 10px; border: 1px solid var(--ctl-line); border-radius: var(--r-sm);
+    /* 底色 = 卡片色（--panel2）+ 极浅描边：2026-12-07「一开始那版 picker」的基调，
+       2026-12-11 全站对齐到它——字段与按钮同底，深浅两套同一范式，只靠描边与留白成形。 */
     background: var(--panel2); color: var(--text); font: inherit; font-size: var(--fs-13);
     line-height: 1.35; text-align: left; cursor: default;
     transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
 }
+/* hover 与 .dlg-btn 同一门语言：底色抬到 --surface-3、描边加深一档（不是换 --accent，
+   展开 / 聚焦才用强调色，避免一排控件全都亮蓝）。 */
 .set-select-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--panel2) 88%, var(--hover)); }
-/* hover 的描边加深跟着常态描边一起调淡（原 60% → 40%）：基准从 --line-strong 降到 --border 后，
-   60% 会一步跳到接近旧常态描边的深灰，hover 看着像「突然加了一圈黑框」。 */
-.set-select-btn:hover:not(:disabled, :focus-visible) { border-color: color-mix(in srgb, var(--muted) 40%, var(--border)); }
+.set-select-btn:hover:not(:disabled, :focus-visible) { border-color: color-mix(in srgb, var(--ctl-line) 55%, var(--muted)); }
 .set-select.open .set-select-btn:not(:focus-visible) { border-color: var(--accent); }
 .set-select-btn:active:not(:disabled) { background: var(--surface-pressed); }
 .set-select-btn:disabled { opacity: .4; cursor: not-allowed; }
@@ -2743,7 +2819,7 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 /* 面板内部三段：搜索框（常驻）/ 列表（唯一滚动区）/ 脚注（多选）。 */
 .ss-search {
     flex: none; width: 100%; box-sizing: border-box; margin-bottom: var(--sp-2);
-    padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--r-sm);
+    padding: 4px 8px; border: 1px solid var(--ctl-line); border-radius: var(--r-sm);
     background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-12);
 }
 .ss-search:focus { outline: none; border-color: var(--accent); }
@@ -2762,7 +2838,7 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 }
 .ss-count { flex: 1 1 auto; min-width: 0; font-size: var(--fs-11); color: var(--muted); }
 .ss-clear, .ss-all {
-    flex: none; padding: 2px 10px; border: 1px solid var(--border); border-radius: var(--r-sm);
+    flex: none; padding: 2px 10px; border: 1px solid var(--ctl-line); border-radius: var(--r-sm);
     background: var(--panel); color: var(--text); font-size: var(--fs-11); cursor: default;
 }
 .ss-clear:hover, .ss-all:hover { border-color: var(--accent); color: var(--accent); }
@@ -2940,16 +3016,16 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
    `.dlg-input` 的唯一定义就在这里（方案 §4「输入 / 下拉」，P2 合并）：原先 app.css 还写了一份
    （5px 圆角 / 6px 9px 内边距 / width:100% / user-select:text），靠本文件后导入赢层叠——
    两份并存时改任何一处都可能只改到「输的那份」，静默不生效。合并后 app.css 只留注释指向这里。
-   规格：高度 --ctl-h-md、圆角 --r-sm、描边 --line-strong、字号 --fs-13、占位符 --text-3；
+   规格：高度 --ctl-h-md、圆角 --r-sm、描边 --ctl-line（全部控件同一枚）、字号 --fs-13、占位符 --text-3；
    聚焦改单层焦点环，单行输入保留极淡底色。 */
 .settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input)),
 .settings-content textarea,
 .dlg-input {
     box-sizing: border-box;
     min-height: var(--ctl-h-md);
-    background-color: var(--bg);
+    background-color: var(--panel2);
     color: var(--text);
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--ctl-line);
     border-radius: var(--r-sm);
     padding: 3px 10px;
     font: inherit;
@@ -2962,14 +3038,14 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 .dlg-input { width: 100%; user-select: text; }
 .settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input)):hover:not(:disabled, :focus-visible),
 .settings-content textarea:hover:not(:disabled, :focus-visible),
-.dlg-input:hover:not(:disabled, :focus-visible) { border-color: color-mix(in srgb, var(--muted) 60%, var(--border)); }
+.dlg-input:hover:not(:disabled, :focus-visible) { border-color: color-mix(in srgb, var(--ctl-line) 50%, var(--muted)); }
 .settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input)):focus,
 .dlg-input:focus {
     border-color: var(--accent);
     /* 聚焦底色只染一层极淡的主题色作提示：此前整块铺 --field-focus-bg（= --hover），
        深色主题下 --hover 比 --bg 亮一大截，聚焦瞬间整个框像被点亮（2026-11-16 用户反馈）。
        焦点环统一走文件末尾的 --focus-ring 规格。 */
-    background-color: color-mix(in srgb, var(--accent) 7%, var(--bg));
+    background-color: color-mix(in srgb, var(--accent) 7%, var(--panel2));
 }
 /* 多行文本框聚焦连淡染底色也不要：单行一行字的那点提示搬到 120px 高的系统提示词
    编辑框就是一整片染色，视觉压迫感强。背景保持常态，聚焦反馈交给焦点环。
@@ -2977,7 +3053,7 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
 .settings-content textarea:focus,
 textarea.dlg-input:focus {
     border-color: var(--accent);
-    background-color: var(--bg);
+    background-color: var(--panel2);
 }
 .settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input))::placeholder,
 .settings-content textarea::placeholder,
@@ -2994,7 +3070,7 @@ textarea.dlg-input:focus {
 /* 命名对话框的多行模式（偏好正文这类长文本）：静态 textarea 加 .dlg-name-multiline。
    Enter 换行不提交、Ctrl+Enter 提交、打开时不抢焦点（settings-dialogs.ts）。 */
 textarea.dlg-name-multiline { resize: vertical; min-height: 110px; }
-.settings-content input.run-template-input { height: 30px; padding: 4px 10px; font-family: var(--font-mono); font-size: var(--fs-12); }
+.settings-content input.run-template-input { height: var(--ctl-h-md); padding: 4px 10px; font-family: var(--font-mono); font-size: var(--fs-12); }
 
 /* ===== MCP 服务器设置（ai-mcp-settings.js）===== */
 .ai-mcp-server-row { display: flex; align-items: center; gap: 8px; padding: 4px 8px; }
@@ -3060,7 +3136,6 @@ textarea.dlg-name-multiline { resize: vertical; min-height: 110px; }
 .memo-jump-row:focus-visible,
 .app-tip-link:focus-visible,
 .ai-stop-options-btn:focus-visible,
-.patch-mode-opt:focus-visible,
 .set-switch input:focus-visible ~ .set-switch-track,
 :where(input[type="checkbox"]:not(:is(.set-switch input)), input[type="radio"]):focus-visible {
     outline: 2px solid var(--focus-ring);
@@ -3081,35 +3156,33 @@ textarea.dlg-input:focus-visible,
     outline-offset: 1px;
 }
 
-/* ============ 设置对话框控件统一规格（2026-12-07，对齐 WorkBuddy 参考图） ============
-   参考图的控件是 34px 高、8px 圆角、浅灰描边，下拉 / 输入框 / 按钮在同一行等高。本应用整体
-   密度更低（--ctl-h-md 28 为默认），设置页属于「阅读 + 配置」场景，统一抬到 --ctl-h-lg(32)
-   并把描边降到装饰级 --line：既保留「浅灰细边 + 白底」的观感，也不会出现一行里下拉比按钮高
-   4px 的错位。**作用域限定 .dialog-settings**，其它对话框（属性、重命名等）仍是 28px 基准。
-   焦点态不在这里改：文件末尾的 :focus-visible 规则把描边换成 --focus-ring，仍然生效。 */
-.dialog-settings .settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input)),
-.dialog-settings .settings-content textarea,
-.dialog-settings .settings-content select,
-.dialog-settings .opt-select,
-.dialog-settings .set-select-btn,
-.dialog-settings .dlg-btn,
-.dialog-settings .fc-number-box {
+/* ============ 设置类页面控件统一规格（对齐 WorkBuddy 设置页参考图） ============
+   参考图（2026-12-11 作者三张截图）：控件约 32px 高、8px 圆角、**极浅描边**、白底，
+   下拉 / 输入框 / 按钮在同一行严格等高；只读字段是灰槽、开关是绿色胶囊。
+   2026-12-07 先把这套只压在 `.dialog-settings` 上，导致「设置对话框 32/8/浅边」与
+   「应用页面 28/6/深边」两套并存——2026-12-11 作者定调：**照参考图抄，一套推广到全站设置面**。
+   作用域：设置对话框内容区（.dialog-settings .settings-content）+ 应用页面（.apppage-root）。
+   工具栏 / 表格内的紧凑控件不在范围内（仍 28px 基准），那里密度优先。
+   焦点态不在这里改：文件末尾的 :focus-visible 规则把描边换成 --focus-ring，仍然生效。
+   描边色不在这里写：浅色走 --ctl-line(=--border 极浅)、深色走 --ctl-line(=--line-strong)，
+   由主题令牌决定，避免出现「某个作用域里另写一枚色」。 */
+:is(.dialog-settings .settings-content, .apppage-root) :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input)),
+:is(.dialog-settings .settings-content, .apppage-root) textarea,
+:is(.dialog-settings .settings-content, .apppage-root) select,
+:is(.dialog-settings, .apppage-root) .opt-select,
+:is(.dialog-settings, .apppage-root) .set-select-btn,
+:is(.dialog-settings, .apppage-root) .dlg-btn,
+:is(.dialog-settings, .apppage-root) .plc-btn,
+:is(.dialog-settings, .apppage-root) .fc-number-box {
     min-height: var(--ctl-h-lg);
     border-radius: var(--r-md);
 }
-.dialog-settings .settings-content :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="url"], input[type="email"], input[type="tel"], input:not([type])):where(:not(.fc-number-input)),
-.dialog-settings .settings-content select,
-.dialog-settings .settings-content textarea,
-.dialog-settings .opt-select,
-.dialog-settings .dlg-btn:not(.primary),
-/* 数字步进：外框与内部分隔线都跟输入框同级，否则同一张表单里步进器比旁边的输入框黑一档 */
-.dialog-settings .fc-number-box {
-    border-color: var(--border);
-}
-/* 步进框的分隔竖线是 --line-strong，外框降档后若不一起降，中间两条线仍是全页最深的一笔。 */
-.dialog-settings .fc-number-input {
-    border-left-color: var(--border);
-    border-right-color: var(--border);
+/* 只读 / 展示型字段：灰槽 + 无描边（参考图里的路径字段就是这个形态）。
+   可编辑字段保持白底 + 极浅描边，两者一眼可分。 */
+:is(.dialog-settings .settings-content, .apppage-root) :is(input, textarea).dlg-input[readonly] {
+    background: var(--surface-3);
+    border-color: transparent;
+    color: var(--muted);
 }
 
 /* 格式面板（fmt-*，由 settings-pane-lang.ts 的 renderFormatPane 生成）：标题 + 若干 popover 行 + 说明，
@@ -3120,6 +3193,7 @@ textarea.dlg-input:focus-visible,
     border-radius: var(--r-lg);
     padding: 16px 18px 14px;
     gap: 6px;
+    box-shadow: inset 0 0 0 1px var(--card-edge);
 }
 
 /* 关于页（about）：整页居中一张卡，横幅 + 版本信息都落在卡里（此前直接铺在页面底上，
@@ -3128,6 +3202,7 @@ textarea.dlg-input:focus-visible,
     background: var(--card-bg);
     border-radius: var(--r-lg);
     padding: 20px 18px 22px;
+    box-shadow: inset 0 0 0 1px var(--card-edge);
 }
 /* 例外：行内紧凑图标钮（新建菜单的上下移按钮 26×26）与操作记录分页（24px）保持原尺寸，
    否则上面 32px 的 min-height 会把它们拉成细高条（min-height 优先于显式 height）。 */

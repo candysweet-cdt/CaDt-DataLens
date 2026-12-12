@@ -355,7 +355,10 @@
                 <button type="button" class="snav-item" data-pane="permissions"><span class="snav-ic" data-icon="shield"></span><span>权限</span></button>
                 <button type="button" class="snav-item" data-pane="plugin-tools"><span class="snav-ic" data-icon="puzzle"></span><span>插件工具</span></button>
                 <div class="snav-section">集成与自动化</div>
-                <button type="button" class="snav-item" data-pane="plugins"><span class="snav-ic" data-icon="download"></span><span>插件</span></button>
+                <!-- 插件中心已迁为应用页面标签页：data-open-app-page 由 settings-ui 的点击委托接住
+                     （开标签页 + 收起设置弹层）。刻意不带 data-pane——设置树 / 设置搜索只收录
+                     [data-pane]，带上会指向一个已不存在的 pane（白页）。 -->
+                <button type="button" class="snav-item" data-open-app-page="plugins"><span class="snav-ic" data-icon="download"></span><span>插件中心</span></button>
                 <button type="button" class="snav-item" data-pane="lifecycle"><span class="snav-ic" data-icon="lifecycle"></span><span>生命周期</span></button>
                 <button type="button" class="snav-item" data-pane="run"><span class="snav-ic" data-icon="play"></span><span>运行</span></button>
                 <button type="button" class="snav-item" data-pane="envvars"><span class="snav-ic" data-icon="code"></span><span>环境变量</span></button>
@@ -861,8 +864,8 @@
                                 <div class="set-main"><div class="set-title">显示方式</div><div class="set-desc">默认停靠分屏；独立悬浮窗也可从面板 [...] 菜单打开</div></div>
                                 <div class="set-control">
                                     <select id="ai-opt-display-mode" data-app-select class="opt-select">
-                                        <option value="dock">停靠分屏（无文件时占满内容区）</option>
-                                        <option value="fullscreen">全屏（仅覆盖文件内容区）</option>
+                                        <option value="dock">停靠分屏</option>
+                                        <option value="fullscreen">全屏</option>
                                         <option value="float">在独立悬浮窗打开</option>
                                     </select>
                                 </div>
@@ -915,7 +918,7 @@
                                 <div class="set-control">
                                     <select id="ai-opt-tool-chain-style" data-app-select class="opt-select">
                                         <option value="card">胶囊卡片</option>
-                                        <option value="quote">引用块（一行一步）</option>
+                                        <option value="quote">引用块</option>
                                     </select>
                                 </div>
                             </div>
@@ -1024,6 +1027,12 @@
                                 <div class="set-main"><div class="set-title">自动生成会话标题</div><div class="set-desc">首次回复后用首条消息生成短标题</div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="ai-opt-auto-title"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">随对话更新标题</div><div class="set-desc">实验性：根据全部用户消息生成标题，只在主要任务变化时更新（每 5 条有信息量的消息评估一次，短追问不计；手动改过名的会话不动）</div></div>
+                                <div class="set-control">
+                                    <label class="set-switch"><input type="checkbox" id="ai-opt-auto-title-refresh"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
                             </div>
                             <div class="set-row">
@@ -1976,65 +1985,8 @@
                             </div>
                         </div>
                     </div>
-                    <div class="settings-pane hidden" data-pane="plugins">
-                        <div class="set-group-title">插件</div>
-                        <div class="set-card">
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">安装来源</div><div class="set-desc">扩展新的文件格式、工具菜单命令与主题；之后打开的文件生效</div></div>
-                                <div class="set-control">
-                                    <button type="button" id="plugin-add" class="dlg-btn">添加插件…</button>
-                                    <button type="button" id="plugin-import" class="dlg-btn">导入(.zip)…</button>
-                                    <button type="button" id="plugin-clone" class="dlg-btn">从仓库地址…</button>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">插件目录</div><div class="set-desc" id="plugin-dir-line">插件目录：—</div></div>
-                                <div class="set-control">
-                                    <select id="plugin-path-mode" data-app-select class="opt-select">
-                                        <option value="appdata">应用数据目录（%APPDATA%，默认）</option>
-                                        <option value="portable">程序目录（exe 旁 plugins）</option>
-                                    </select>
-                                    <button type="button" id="plugin-open-dir" class="dlg-btn">打开目录</button>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-desc plugin-trust-hint"><span class="plugin-trust-icon" aria-hidden="true"></span>插件代码以与应用相同的权限运行（可读写本机文件、执行命令），仅安装用户信任的来源。</div></div>
-                            </div>
-                            <div class="set-row-top">
-                                <div class="plugin-list-box">
-                                    <div class="plugin-list" id="plugin-list"></div>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="set-group-title">插件市场</div>
-                        <div class="set-card">
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">数据源</div><div class="set-desc" id="plugin-market-source-desc">Gitee 组织公开仓库，推送即上架</div></div>
-                                <div class="set-control">
-                                    <select id="plugin-market-source-mode" data-app-select class="opt-select">
-                                        <option value="gitee">Gitee（默认）</option>
-                                        <option value="github">GitHub</option>
-                                    </select>
-                                    <a class="plugin-link plugin-market-src" id="plugin-market-source"
-                                       href="https://gitee.com/organizations/cadt-datalens-plugins/projects"
-                                       data-url="https://gitee.com/organizations/cadt-datalens-plugins/projects"
-                                       target="_blank" rel="noopener">Gitee · CaDt-DataLens 插件市场</a>
-                                    <button type="button" id="plugin-market-refresh" class="dlg-btn">刷新</button>
-                                </div>
-                            </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">搜索</div></div>
-                                <div class="set-control">
-                                    <input id="plugin-market-search" class="ai-settings-input" type="text" spellcheck="false" autocomplete="off" placeholder="搜索插件（名称 / 描述 / 作者）…">
-                                </div>
-                            </div>
-                            <div class="set-row-top">
-                                <div class="plugin-list-box">
-                                    <div class="plugin-list" id="plugin-market-list"></div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+                    <!-- 插件中心已迁为内容区标签页（应用页面 → 插件中心）：整段 DOM 停靠在文末
+                         #plugin-park，由 settings-panes/settings-pane-plugins.ts 的 mount/unmount 搬运。 -->
                     <div class="settings-pane hidden" data-pane="developer">
                         <div class="set-group-title">日志</div>
                         <div class="set-card">
@@ -2691,8 +2643,8 @@
             <div class="sb-head" data-files-view="files">
                 <span id="sb-title" class="sb-title">资源</span>
                 <div class="sb-tools">
-                    <button type="button" id="sb-mode-list" class="sb-tool" data-tip="文件列表" aria-label="文件列表" aria-pressed="false"></button>
-                    <button type="button" id="sb-mode-tree" class="sb-tool" data-tip="文件树" aria-label="文件树" aria-pressed="true"></button>
+                    <span id="sb-mode-list"></span>
+                    <span id="sb-mode-tree" hidden></span>
                     <button type="button" id="sb-filter-btn" class="sb-tool" data-tip="过滤文件名" aria-label="过滤文件名" aria-pressed="false"></button>
                     <button type="button" id="sb-reveal" class="sb-tool" data-tip="定位当前文件" aria-label="定位当前文件"></button>
                     <button type="button" id="sb-refresh" class="sb-tool" data-tip="刷新" aria-label="刷新"></button>
@@ -3236,48 +3188,109 @@
     </footer>
 </div>
 <div id="app-toasts" class="app-toasts" aria-live="polite"></div>
+<!-- 「插件中心」应用页面（core/app-pages.ts 的 plugins）的内容停靠区：
+     原「设置 → 插件」整段迁出到这里，DOM 常驻（隐藏），由
+     settings/panes/settings-pane-plugins.ts 的 mount/unmount 搬进 / 搬出标签页容器。
+     搬运保持节点身份：setupPluginsSettings() 在模块加载时按 id 捕获按钮引用并绑事件，
+     搬动前后引用与绑定始终有效——所以这里只能搬节点，不能重建。
+     两个 <section> 是页面内的分段（已安装 / 市场），由 mount 后的 tab 切换显隐。 -->
+<div id="plugin-park" hidden>
+    <!-- 动作条跟着标签页走（已安装 / 市场各一组），mount 时整体搬进页头动作位。
+         按钮留在这里而不是动态建：setupPluginsSettings 在模块加载时按 id 绑定，
+         动态建的话那时 document.getElementById 还是 null，整页事件会全部失效。 -->
+    <div id="plugin-action-dock" class="plc-actions">
+        <div class="plc-act-group" data-act-for="installed">
+            <button type="button" id="plugin-add" class="plc-btn primary"><span class="plc-btn-ic" aria-hidden="true"></span>添加插件</button>
+            <button type="button" id="plugin-import" class="plc-btn"><span class="plc-btn-ic" aria-hidden="true"></span>导入 .zip</button>
+            <button type="button" id="plugin-clone" class="plc-btn"><span class="plc-btn-ic" aria-hidden="true"></span>从仓库地址</button>
+        </div>
+        <div class="plc-act-group hidden" data-act-for="market">
+            <label class="plc-search">
+                <span class="plc-search-ic" aria-hidden="true"></span>
+                <input id="plugin-market-search" class="ai-settings-input" type="text" spellcheck="false" autocomplete="off" placeholder="搜索插件（名称 / 描述 / 作者）">
+            </label>
+            <div id="plugin-market-source-mode" aria-label="插件市场数据源"></div>
+            <a class="plc-link" id="plugin-market-source"
+               href="https://gitee.com/organizations/cadt-datalens-plugins/projects"
+               data-url="https://gitee.com/organizations/cadt-datalens-plugins/projects"
+               target="_blank" rel="noopener"><span class="plc-link-text">Gitee · 插件市场</span></a>
+            <button type="button" id="plugin-market-refresh" class="plc-btn icon" data-tip="刷新市场" aria-label="刷新"></button>
+        </div>
+    </div>
+    <section class="pl-sec" data-pl-sec="installed">
+        <div class="plugin-list" id="plugin-list"></div>
+    </section>
+    <!-- 「插件配置」段（2026-12-12）：目录位置、路径与信任提示从「已安装」段搬来——
+         它们属于「这台机器上插件怎么存」，不属于某一次浏览的那份插件清单。
+         节点身份不变：setupPluginsSettings 按 id 绑定的监听器跟着走。 -->
+    <section class="pl-sec hidden" data-pl-sec="config">
+        <div class="plc-bar">
+            <span class="plc-dir">
+                <span class="plc-dir-ic" aria-hidden="true"></span>
+                <span class="plc-dir-path" id="plugin-dir-line">插件目录：—</span>
+            </span>
+            <button type="button" id="plugin-open-dir" class="plc-btn"><span class="plc-btn-ic" aria-hidden="true"></span>打开目录</button>
+            <div id="plugin-path-mode" aria-label="插件目录位置"></div>
+        </div>
+        <div class="plc-notice" id="plugin-trust-notice">
+            <span class="plc-notice-ic" aria-hidden="true"></span>
+            <span class="plc-notice-text">插件代码可读写本机文件、执行命令，仅安装你信任的来源；授权范围可在「AI 工具权限」里逐项收紧。</span>
+        </div>
+    </section>
+    <section class="pl-sec hidden" data-pl-sec="market">
+        <div class="plugin-list" id="plugin-market-list"></div>
+    </section>
+</div>
 <!-- 「外部工具」应用页面（core/app-pages.js external-tools）的内容停靠区：
      设置 → AI → 外部工具 已迁为内容区标签页，这段 DOM 常驻此处（隐藏），
      由 settings/settings-pane-external-tools.js 的 mount/unmount 搬进 / 搬出标签页容器。
      搬运保持节点身份：ai-mcp-settings.js 启动时按 id 捕获的引用与事件绑定始终有效。 -->
 <div id="extcap-park" hidden>
-    <div class="set-group-title">能力来源</div>
-    <div class="set-card">
-        <div class="set-row">
-            <div class="set-main"><div class="set-title">能力后端</div><div class="set-desc">每个能力是一份有序后端列表：可放内置实现或任意工具来源的已勾选工具；模型可用 model 参数点名某个后端，不传则用第一个可用后端。autoFallback 打开后失败会沿列表往后切（默认关，可能重复计费；单后端时置灰）。搜索 / 抓取 / OCR / 语音识别 / 翻译全档可用；语音合成、生图、视频只在写权限档且非计划模式可用。后端绑定 MCP 工具时按 MCP 审批链放行；请求的文件 / 文本会发往对应服务并可能产生费用。把「网页抓取」设为关闭，AI 也读不了公网图片（read_image 的 URL 通道）。</div></div>
-        </div>
-    </div>
-    <div id="extcap-list"></div>
+    <!-- 分段条容器：四个分区由 settings-pane-external-tools.ts 用通用分段控件渲染。
+         切换按 data-extcap-tab / data-extcap-sec 驱动。 -->
+    <div class="extcap-tabs" id="extcap-tabs"></div>
 
-    <div class="set-group-title">HTTP 工具桥</div>
-    <div id="extcap-bridges"></div>
-
-    <div class="set-group-title">MCP 服务器</div>
-    <div class="set-card">
-        <div class="set-row">
-            <div class="set-main"><div class="set-title">MCP 客户端<button type="button" class="info-tip" data-tip="连接本机 MCP 服务器（stdio），把远端工具并入 AI 工具表。服务器命令在本机执行，等同于用户自己运行它；子进程环境自动过滤疑似密钥变量。不配置则零开销。" aria-label="MCP 客户端说明"></button></div><div class="set-desc">把外部工具并入 AI 工具表；不配置则零开销</div></div>
-            <div class="set-control">
-                <label class="set-switch"><input type="checkbox" id="ai-opt-mcp-enabled"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+    <div class="extcap-sec" data-extcap-sec="caps">
+        <div class="set-card extcap-intro">
+            <div class="set-row">
+                <div class="set-main"><div class="set-title">能力后端<button type="button" class="info-tip" data-tip="每个能力是一份有序后端列表：可放内置实现或任意工具来源的已勾选工具；模型可用 model 参数点名某个后端，不传则用第一个可用后端。autoFallback 打开后失败会沿列表往后切（默认关，可能重复计费；单后端时置灰）。搜索 / 抓取 / OCR / 语音识别 / 翻译全档可用；语音合成、生图、视频只在写权限档且非计划模式可用。后端绑定 MCP 工具时按 MCP 审批链放行；请求的文件 / 文本会发往对应服务并可能产生费用。把「网页抓取」设为关闭，AI 也读不了公网图片（read_image 的 URL 通道）。" aria-label="能力后端说明"></button></div><div class="set-desc">每个能力是一份有序后端列表：内置实现，或工具来源里已勾选的工具。</div></div>
             </div>
         </div>
-        <div class="set-row">
-            <div class="set-main"><div class="set-title">服务器</div><div class="set-desc">工具勾选决定 AI 能看到哪些远端工具，默认全不勾；也可在「能力来源」里绑定为搜索 / OCR / 语音等能力的来源。也可以让 AI 代填命令与参数（环境变量值与工具授权仍由用户完成，每次保存都会确认本机命令）</div></div>
-            <div class="set-control">
-                <button type="button" id="ai-opt-mcp-add" class="dlg-btn">添加服务器</button>
-            </div>
-        </div>
-        <div id="ai-opt-mcp-list"></div>
-        <div class="set-row">
-            <div class="set-main"><div class="set-title">内置示例</div><div class="set-desc">Windows 语音合成（SAPI）/ Windows OCR / whisper.cpp 语音识别；脚本随应用内嵌，安装时释放并注册为 MCP 服务器。运行引擎与模型仍由系统 / 用户提供（不随 exe 打包）。</div></div>
-            <div class="set-control">
-                <button type="button" id="ai-opt-mcp-samples" class="dlg-btn">查看示例</button>
-            </div>
-        </div>
-        <div id="ai-opt-mcp-samples-list" class="hidden"></div>
+        <div id="extcap-list"></div>
     </div>
 
-    <div class="set-group-title">桌面控制</div>
-    <div class="set-card" id="extcap-desktop"></div>
+    <div class="extcap-sec" data-extcap-sec="bridges">
+        <div id="extcap-bridges"></div>
+    </div>
+
+    <div class="extcap-sec" data-extcap-sec="mcp">
+        <div class="set-card">
+            <div class="set-row">
+                <div class="set-main"><div class="set-title">MCP 客户端<button type="button" class="info-tip" data-tip="连接本机 MCP 服务器（stdio），把远端工具并入 AI 工具表。服务器命令在本机执行，等同于用户自己运行它；子进程环境自动过滤疑似密钥变量。不配置则零开销。" aria-label="MCP 客户端说明"></button></div><div class="set-desc">把外部工具并入 AI 工具表；不配置则零开销</div></div>
+                <div class="set-control">
+                    <label class="set-switch"><input type="checkbox" id="ai-opt-mcp-enabled"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
+                </div>
+            </div>
+            <div class="set-row">
+                <div class="set-main"><div class="set-title">服务器</div><div class="set-desc">工具勾选决定 AI 能看到哪些远端工具，默认全不勾；也可在「能力来源」里绑定为搜索 / OCR / 语音等能力的来源。也可以让 AI 代填命令与参数（环境变量值与工具授权仍由用户完成，每次保存都会确认本机命令）</div></div>
+                <div class="set-control">
+                    <button type="button" id="ai-opt-mcp-add" class="dlg-btn">添加服务器</button>
+                </div>
+            </div>
+            <div id="ai-opt-mcp-list"></div>
+            <div class="set-row">
+                <div class="set-main"><div class="set-title">内置示例</div><div class="set-desc">Windows 语音合成（SAPI）/ Windows OCR / whisper.cpp 语音识别；脚本随应用内嵌，安装时释放并注册为 MCP 服务器。运行引擎与模型仍由系统 / 用户提供（不随 exe 打包）。</div></div>
+                <div class="set-control">
+                    <button type="button" id="ai-opt-mcp-samples" class="dlg-btn">查看示例</button>
+                </div>
+            </div>
+            <div id="ai-opt-mcp-samples-list" class="hidden"></div>
+        </div>
+    </div>
+
+    <div class="extcap-sec" data-extcap-sec="desktop">
+        <div class="set-card" id="extcap-desktop"></div>
+    </div>
 </div>
 <div id="agents-park" hidden>
     <div class="agents-root hidden" data-pane="agents">

@@ -1598,8 +1598,6 @@ body.preview-only #enc-popover { display: none !important; }
 .db-tab-views { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .db-tab-views-bar { display: flex; align-items: center; gap: 4px; padding: 4px 10px; border-bottom: 1px solid var(--border); background: var(--bg-soft, transparent); }
 .db-tab-views-label { color: var(--muted); font-size: var(--fs-11); margin-right: 2px; }
-.dlg-btn.db-tab-view-btn { padding: 2px 10px; font-size: var(--fs-12); }
-.db-tab-view-btn.active { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent-fill); }
 .db-tab-views-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .db-tab-view-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* 兜底：.hidden 与上面的 display:flex 同特异性且位置更靠前，单靠 .hidden 藏不住表格 */
@@ -1908,11 +1906,11 @@ aside[data-sidebar-view="maven"] #maven-panel { display: flex; flex: 1; min-heig
 .extcap-desktop-progress-text { font-size: var(--fs-12); color: var(--muted); word-break: break-all; }
 .extcap-desktop-progress-text.is-error { color: var(--red); }
 
-/* 桌面工具开关列表：一工具一行（名字 + 风险标注 + 说明 + 开关） */
-.extcap-desktop-tools { display: flex; flex-direction: column; gap: 2px; margin: 6px 0 2px; }
-.extcap-desktop-tool { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; }
-.extcap-desktop-tool-name { display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-13); color: var(--text); min-width: 0; }
-.extcap-desktop-tool-risk { font-size: var(--fs-11); color: var(--orange); flex: none; }
+/* 桌面工具开关列表：一工具一行（名字 + 风险标注 + 说明 + 开关）。
+   2026-12-12：单列 12 行铺满整屏改为自适应多列（宽屏两列），高危项由橙色小字改为徽标。 */
+.extcap-desktop-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 2px 20px; margin: 6px 0 2px; }
+.extcap-desktop-tool { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; min-width: 0; }
+.extcap-desktop-tool-name { display: flex; align-items: center; gap: 8px; font-size: var(--fs-13); color: var(--text); min-width: 0; }
 .extcap-desktop-tool-note { font-size: var(--fs-12); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 
