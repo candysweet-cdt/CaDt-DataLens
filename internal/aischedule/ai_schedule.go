@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -449,9 +450,20 @@ func (sch *Scheduler) tick() {
 	}
 	sch.mu.Unlock()
 	for _, p := range fired {
-		sch.deps.emit("sched-fire", p)
-		sch.deps.logf("info", "AI 定时任务触发（%s · %s · 第 %d 次）", p.ScheduleId, p.Name, p.RunNo)
+		sch.emitFired(p)
 	}
+}
+
+func (sch *Scheduler) emitFired(p AIScheduleFirePayload) {
+	// 前端投递从 ticker goroutine 发起，不能依赖 Wails 绑定的 panic 边界。
+	defer func() {
+		if failure := recover(); failure != nil {
+			sch.deps.logf("error", "AI 定时任务投递 panic（任务=%s，第 %d 次）：%v\n%s",
+				p.ScheduleId, p.RunNo, failure, debug.Stack())
+		}
+	}()
+	sch.deps.emit("sched-fire", p)
+	sch.deps.logf("info", "AI 定时任务触发（%s · %s · 第 %d 次）", p.ScheduleId, p.Name, p.RunNo)
 }
 
 func (sch *Scheduler) emitChanged() {

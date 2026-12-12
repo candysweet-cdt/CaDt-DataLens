@@ -78,7 +78,7 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 	}
 
 	ctx, cancel := context.WithCancelCause(context.Background())
-	entry := &aiStreamEntry{cancel: cancel}
+	entry := &aiStreamEntry{ctx: ctx, cancel: cancel}
 
 	aiStreams.Lock()
 	if old := aiStreams.entries[sessionId]; old != nil {
@@ -88,6 +88,7 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 	aiStreams.Unlock()
 
 	go func() {
+		defer c.recoverStream(sessionId)
 		defer func() {
 			aiStreams.Lock()
 			if aiStreams.entries[sessionId] == entry {
@@ -96,7 +97,6 @@ func (c *Chat) AISendChat(sessionId string, cfg aitransport.Config, messages []a
 			aiStreams.Unlock()
 			cancel(context.Canceled)
 		}()
-		defer c.recoverStream(sessionId)
 
 		started := time.Now()
 		c.logf("info", "AI 请求：provider=%s host=%s model=%s messages=%d tools=%d",
@@ -180,7 +180,7 @@ func (c *Chat) sendPredict(sessionId string, cfg aitransport.Config, messages []
 		cancelCause(err)
 		cancelTimeout()
 	})
-	entry := &aiStreamEntry{cancel: cancel}
+	entry := &aiStreamEntry{ctx: ctx, cancel: cancel}
 
 	aiStreams.Lock()
 	if old := aiStreams.entries[sessionId]; old != nil {
@@ -190,6 +190,7 @@ func (c *Chat) sendPredict(sessionId string, cfg aitransport.Config, messages []
 	aiStreams.Unlock()
 
 	go func() {
+		defer c.recoverStream(sessionId)
 		started := time.Now()
 		defer func() {
 			aiStreams.Lock()
@@ -199,7 +200,6 @@ func (c *Chat) sendPredict(sessionId string, cfg aitransport.Config, messages []
 			aiStreams.Unlock()
 			cancel(context.Canceled)
 		}()
-		defer c.recoverStream(sessionId)
 		emit := func(event string, payload any) {
 			c.emit(sessionId, event, payload)
 		}

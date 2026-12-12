@@ -14,6 +14,7 @@ import (
 )
 
 type aiStreamEntry struct {
+	ctx      context.Context
 	cancel   context.CancelCauseFunc
 	watchdog *time.Timer
 	// idle 是本次请求实际生效的空闲超时：AITouchStream 用它重置看门狗，
@@ -26,14 +27,23 @@ var aiStreams = struct {
 	entries map[string]*aiStreamEntry
 }{entries: make(map[string]*aiStreamEntry)}
 
-// AttachWatchdog 把空闲看门狗挂到会话的流条目上（transport 在流开始时回调）。
-func AttachWatchdog(id string, watchdog *time.Timer, idle time.Duration) {
+// AttachWatchdog 为当前请求挂载空闲看门狗，并返回解除本次挂载的函数。
+func AttachWatchdog(ctx context.Context, id string, watchdog *time.Timer, idle time.Duration) func() {
 	aiStreams.Lock()
-	if entry := aiStreams.entries[id]; entry != nil {
-		entry.watchdog = watchdog
-		entry.idle = idle
+	defer aiStreams.Unlock()
+	entry := aiStreams.entries[id]
+	if entry == nil || entry.ctx != ctx {
+		return nil
 	}
-	aiStreams.Unlock()
+	entry.watchdog = watchdog
+	entry.idle = idle
+	return func() {
+		aiStreams.Lock()
+		defer aiStreams.Unlock()
+		if aiStreams.entries[id] == entry && entry.watchdog == watchdog {
+			entry.watchdog = nil
+		}
+	}
 }
 
 var errStreamPanic = errors.New("AI 请求内部异常，请查看运行日志")

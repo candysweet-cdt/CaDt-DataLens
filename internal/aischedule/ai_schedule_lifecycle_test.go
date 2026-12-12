@@ -7,8 +7,10 @@ package aischedule
 // 全部 t.TempDir()，不碰真实应用数据目录。
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -82,4 +84,46 @@ func TestSchedulerStartFailsOnUnusableDataDir(t *testing.T) {
 		t.Fatal("AppData 不可用时 Start 应返回错误")
 	}
 	sch.Shutdown()
+}
+
+func TestSchedulerContainsFirePanic(t *testing.T) {
+	t.Setenv("AppData", t.TempDir())
+	var fired []string
+	var diagnostics []string
+	sch := NewScheduler(Deps{
+		Emit: func(event string, data any) {
+			if event != "sched-fire" {
+				return
+			}
+			p := data.(AIScheduleFirePayload)
+			if p.Name == "first" {
+				panic("test dispatch panic")
+			}
+			fired = append(fired, p.Name)
+		},
+		Logf: func(level, format string, args ...any) {
+			if level == "error" {
+				diagnostics = append(diagnostics, fmt.Sprintf(format, args...))
+			}
+		},
+	})
+	t.Cleanup(sch.Shutdown)
+	for _, name := range []string{"first", "second"} {
+		if _, err := sch.AIScheduleCreate(AIScheduleInput{
+			Name: name, Kind: "interval", IntervalMinutes: 5, Prompt: "x",
+		}); err != nil {
+			t.Fatalf("创建 %s: %v", name, err)
+		}
+	}
+	for _, task := range sch.items {
+		task.NextRunAt = time.Now().Add(-time.Second).UnixMilli()
+	}
+	sch.tick()
+	if len(fired) != 1 || fired[0] != "second" {
+		t.Fatalf("同批其余任务应照常投递，实际 %v", fired)
+	}
+	if len(diagnostics) != 1 || !strings.Contains(diagnostics[0], "test dispatch panic") ||
+		!strings.Contains(diagnostics[0], "goroutine") {
+		t.Fatalf("应记录原始 panic 和堆栈，实际 %v", diagnostics)
+	}
 }

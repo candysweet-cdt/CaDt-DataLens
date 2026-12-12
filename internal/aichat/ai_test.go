@@ -1,6 +1,7 @@
 package aichat
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,54 @@ func newTestChat(deps Deps) *Chat {
 		deps.Transport = aitransport.New(aitransport.Deps{})
 	}
 	return New(deps)
+}
+
+func TestWatchdogBelongsToCurrentRequest(t *testing.T) {
+	const id = "watchdog-owner"
+	oldCtx, cancelOld := context.WithCancel(t.Context())
+	defer cancelOld()
+	newCtx, cancelNew := context.WithCancel(t.Context())
+	defer cancelNew()
+	oldEntry := &aiStreamEntry{ctx: oldCtx}
+	newEntry := &aiStreamEntry{ctx: newCtx}
+	setEntry := func(entry *aiStreamEntry) {
+		aiStreams.Lock()
+		aiStreams.entries[id] = entry
+		aiStreams.Unlock()
+	}
+	t.Cleanup(func() {
+		aiStreams.Lock()
+		delete(aiStreams.entries, id)
+		aiStreams.Unlock()
+	})
+	oldTimer := time.AfterFunc(time.Hour, func() {})
+	newTimer := time.AfterFunc(time.Hour, func() {})
+	t.Cleanup(func() {
+		oldTimer.Stop()
+		newTimer.Stop()
+	})
+
+	setEntry(oldEntry)
+	detachOld := AttachWatchdog(oldCtx, id, oldTimer, time.Minute)
+	if detachOld == nil {
+		t.Fatal("旧请求在被替换前应能挂载计时器")
+	}
+	setEntry(newEntry)
+	detachNew := AttachWatchdog(newCtx, id, newTimer, 2*time.Minute)
+	if detachNew == nil {
+		t.Fatal("新请求应能挂载计时器")
+	}
+	if late := AttachWatchdog(oldCtx, id, oldTimer, time.Minute); late != nil {
+		t.Fatal("旧请求迟到的挂载应被忽略")
+	}
+	detachOld()
+	if newEntry.watchdog != newTimer || newEntry.idle != 2*time.Minute {
+		t.Fatal("旧请求的挂载或清理影响了新请求")
+	}
+	detachNew()
+	if newEntry.watchdog != nil {
+		t.Fatal("解除挂载后心跳不能再重置计时器")
+	}
 }
 
 func TestAIListModelsOpenAI(t *testing.T) {
@@ -227,10 +276,11 @@ func TestAISendChatContainsStreamPanic(t *testing.T) {
 			id := "panic-test-" + test.name + "#0"
 			failureEvents := make(chan aitransport.ErrorPayload, 1)
 			logged := make(chan string, 1)
-			transport := aitransport.New(aitransport.Deps{AttachWatchdog: func(string, *time.Timer, time.Duration) {
+			transport := aitransport.New(aitransport.Deps{AttachWatchdog: func(context.Context, string, *time.Timer, time.Duration) func() {
 				if test.event == "" {
 					panic(marker)
 				}
+				return nil
 			}})
 			chat := New(Deps{Transport: transport, Emit: func(event string, payload any) {
 				if event == test.event {

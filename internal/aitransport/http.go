@@ -34,7 +34,9 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 	touch := func() { watchdog.Reset(idleTimeout) }
 	// 登记到流条目：工具执行/用户输入等长时间无网络数据时，前端经 AITouchStream 重置看门狗。
 	if t.deps.AttachWatchdog != nil {
-		t.deps.AttachWatchdog(id, watchdog, idleTimeout)
+		if detach := t.deps.AttachWatchdog(ctx, id, watchdog, idleTimeout); detach != nil {
+			defer detach()
+		}
 	}
 
 	// 参数型 400（如 max_tokens 超过模型上限）是确定性故障：按服务端给的上界
