@@ -1018,12 +1018,17 @@ function showExplorerMenu(info: any, x: any, y: any) {
             disabled: !!deps.settings.readOnlyMode,
             submenu: newFileMenuItems(info.path),
         });
-        items.push({label: '作为书籍阅读', icon: 'doc', action: () => deps.readingMode && deps.readingMode.openBook(info.path)});
+        // 目录的低频项一律下沉到菜单底部的「更多…」（2026-12-12 作者口径：
+        // 目录菜单主层只留新建 / 打开 / 剪贴板 / 重命名删除 / 定位 / 属性）。
+        moreItems.push({label: '作为书籍阅读', icon: 'doc', action: () => deps.readingMode && deps.readingMode.openBook(info.path)});
         items.push({label: '用默认应用打开', icon: 'open-folder', action: () => deps.openWithDefaultApp(info.path)});
     } else {
         items.push({label: '打开', icon: 'open-folder', action: () => deps.openPath(info.path)});
-        items.push({label: '以只读打开', icon: 'open-folder', action: () => deps.openPath(info.path, {readOnly: true})});
         items.push({label: '用默认应用打开', icon: 'open-folder', action: () => deps.openWithDefaultApp(info.path)});
+        // 「以只读打开」与 AI「引用该文件」都是旁路入口，随其余低频项下沉到「更多…」
+        // （2026-12-12 作者口径：主层只留「打开」与默认应用两个常规出口）。
+        moreItems.push({label: '以只读打开', icon: 'lock', action: () => deps.openPath(info.path, {readOnly: true})});
+        moreItems.push(...deps.aiReferenceFileMenuItems({path: info.path, name: info.name}));
         moreItems.push({label: '在新窗口中打开', icon: 'new-window', action: () => deps.openInNewWindows([info.path])});
         // 轻量查看窗（辅助窗第二批）：只读、不占工作区归属，双击即看的正路
         if (deps.backend && deps.backend.OpenLightView) {
@@ -1034,7 +1039,6 @@ function showExplorerMenu(info: any, x: any, y: any) {
         if (deps.readingMode && /\.(md|markdown|mdx|txt|docx|epub)$/i.test(info.name || '')) {
             moreItems.push({label: '阅读此文件', icon: 'doc', action: () => deps.readingMode.openSingleFile(info.path)});
         }
-        items.push(...deps.aiReferenceFileMenuItems({path: info.path, name: info.name}));
         if (deps.gitStateCache.map.get(info.path.replace(/\\/g, '/'))) {
             items.push({label: 'Git：查看差异', icon: 'diff', action: () => deps.showGitDiff(info.path)});
         }
@@ -1082,8 +1086,10 @@ function showExplorerMenu(info: any, x: any, y: any) {
     });
     items.push({sep: true});
     if (isDir) {
-        items.push({label: '设为文件树根目录', icon: 'folder', action: () => deps.openFolderWorkspace(info.path)});
-        items.push({
+        // 「设为文件树根目录」「结构化目录」与「复制路径」都是低频的路径/域操作，随「更多…」下沉；
+        // 结构化目录自带「复制 / 导出」两个动作，保持为「更多…」下的子菜单（点主项只展开）。
+        moreItems.push({label: '设为文件树根目录', icon: 'folder', action: () => deps.openFolderWorkspace(info.path)});
+        moreItems.push({
             label: '结构化目录',
             iconHtml: iconSvg('structured-dir'),
             submenu: [
@@ -1091,7 +1097,6 @@ function showExplorerMenu(info: any, x: any, y: any) {
                 {label: '导出…', icon: 'save', action: () => deps.exportStructuredDir(info.path)},
             ],
         });
-        items.push({sep: true});
     }
     items.push({
         label: '重命名…',
@@ -1108,7 +1113,9 @@ function showExplorerMenu(info: any, x: any, y: any) {
         action: () => deleteExplorerEntries(targets),
     });
     // 主从菜单默认子项：点「复制路径」直达上次选过的形式（首次默认绝对路径），悬停展开可换。
-    items.push({label: '复制路径', icon: 'copy', defaultSubKey: 'explorer-copy-path', defaultSub: 'absolute', submenu: copyPathMenuItems(targets)});
+    // 目录把它随其余路径操作一起下沉到「更多…」；文件留在主层（看文件时复制路径是高频动作）。
+    const copyPathItem = {label: '复制路径', icon: 'copy', defaultSubKey: 'explorer-copy-path', defaultSub: 'absolute', submenu: copyPathMenuItems(targets)};
+    (isDir ? moreItems : items).push(copyPathItem);
     items.push({label: '在文件管理器中显示', icon: 'folder', action: () => deps.showPathInFolder(info.path)});
     // 计算哈希（候选功能路线图 §4.5）：单文件动作，一次读盘四算法（下载校验 / 文件比对）
     if (!isDir && targets.length === 1 && deps.backend && typeof deps.backend.ComputeFileHash === 'function') {
