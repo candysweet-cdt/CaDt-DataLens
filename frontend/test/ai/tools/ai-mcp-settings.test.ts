@@ -114,6 +114,7 @@ function fakeEl(tag): any {
         addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
         append(...nodes) { this.children.push(...nodes); },
         appendChild(node) { this.children.push(node); return node; },
+        replaceChildren(...nodes) { this.children = nodes; },
         querySelector() { return null; },
         querySelectorAll() { return []; },
         closest() { return null; },

@@ -3,6 +3,7 @@
 // 宿主分发器 updateComposerTakeover 经 extras 注入（构造期分发器未定义，惰性箭头延迟解析）。
 // 函数体逐字搬移；el0 随唯一消费域迁入本模块。
 import {el as domEl} from '../../core/dom.ts';
+import {createSegmentedControl} from '../../core/ui/segmented-control.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {aiNowId} from '../core/ai-constants.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
@@ -212,23 +213,21 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
         const modeLabel = document.createElement('label');
         const modeText = document.createElement('span');
         modeText.textContent = '应用模式：';
-        // 两段式切换钮（对齐接管卡按钮观感；裸 select 已按表单控件规范移除）
-        const modeGroup = document.createElement('div');
-        modeGroup.className = 'patch-mode-group';
-        for (const [value, label] of [['partial', '允许部分成功'], ['atomic', '整体成功']]) {
-            const opt = document.createElement('button');
-            opt.type = 'button';
-            opt.className = 'patch-mode-opt' + (approval.mode === value ? ' active' : '');
-            opt.textContent = label;
-            opt.setAttribute('aria-pressed', String(approval.mode === value));
-            opt.addEventListener('click', () => {
-                if (approval.mode === value) return;
+        // 两段式切换钮：选项与业务回调由补丁卡定义，通用组件只负责渲染和选中态。
+        const modeGroup = createSegmentedControl([
+            {value: 'partial', label: '允许部分成功'},
+            {value: 'atomic', label: '整体成功'},
+        ], {
+            value: approval.mode,
+            ariaLabel: '补丁应用模式',
+            semantics: 'radio',
+            size: 'sm',
+            onChange: (value) => {
                 approval.mode = value;
                 persistSessions();
                 updateComposerTakeover(true);
-            });
-            modeGroup.appendChild(opt);
-        }
+            },
+        }).element;
         modeLabel.append(modeText, modeGroup);
         modeRow.appendChild(modeLabel);
         body.appendChild(modeRow);

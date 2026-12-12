@@ -5,6 +5,7 @@
 import {iconSvg} from '../../core/icons.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {createInput} from '../../core/ui/form-controls.ts';
+import {createSegmentedControl} from '../../core/ui/segmented-control.ts';
 import type {AIAppConfig, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AISettingsModelEntry, AISettingsProfile, AIUsageSnapshotPort} from './ai-settings-shapes.ts';
@@ -62,10 +63,13 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
     const usageQuota = typeof ctx.usageQuota === 'function' ? ctx.usageQuota : null;
 
     let modelPickerEl: HTMLElement | null = null;
+    let quickBarControl: ReturnType<typeof createSegmentedControl> | null = null;
     // 浮层的弹层栈条目（页面级 body 浮层，popover 档）：Esc 与外点关闭都由栈处理
     let modelPickerStackHandle: { dispose: Function } | null = null;
 
     function closeModelPicker() {
+        quickBarControl?.destroy();
+        quickBarControl = null;
         if (modelPickerStackHandle) {
             modelPickerStackHandle.dispose();
             modelPickerStackHandle = null;
@@ -273,6 +277,8 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         }
 
         function renderList() {
+            quickBarControl?.destroy();
+            quickBarControl = null;
             // 重画前重算会话模型引用：切子账户后会话 pin 已变，圆环 / 高亮要落到新成员上
             sessionRef = sessionModelRef(currentSession());
             const query = search.value.trim().toLowerCase();
@@ -397,24 +403,29 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             if (bar && bar.scrollIntoView) bar.scrollIntoView({block: 'nearest'});
         }
 
-        // 思考等级档位条：连体分段控件，点档写该模型条目（不关弹层、徽标即时刷新）
+        // 思考等级档位条：选项与写回由模型选择器定义，通用组件只负责分段渲染。
         function buildQuickBar(account: any, entry: any) {
             const info = reasoningLevelInfo(account, entry);
             const bar = document.createElement('div');
-            bar.className = 'ai-model-picker-quick ai-model-picker-seggroup';
-            for (const [value, label] of info.options) {
-                const chip = document.createElement('button');
-                chip.type = 'button';
-                chip.className = 'ai-model-picker-seg' + (info.value === value ? ' active' : '');
-                chip.textContent = label;
-                chip.addEventListener('click', () => {
-                    setReasoningLevelFor(account, entry, value);
-                    flash('已更新 ' + (entry.model || '未命名模型') + ' 思考等级：' + reasoningLevelInfo(account, entry).label);
-                    expandedKey = account.id + '|' + entry.id;
-                    renderList();
-                });
-                bar.appendChild(chip);
-            }
+            bar.className = 'ai-model-picker-quick';
+            const control = createSegmentedControl(
+                info.options.map(([value, label]) => ({value, label})),
+                {
+                    value: info.value,
+                    ariaLabel: '思考等级',
+                    size: 'sm',
+                    block: true,
+                    semantics: 'radio',
+                    onChange: (value) => {
+                        setReasoningLevelFor(account, entry, value);
+                        flash('已更新 ' + (entry.model || '未命名模型') + ' 思考等级：' + reasoningLevelInfo(account, entry).label);
+                        expandedKey = account.id + '|' + entry.id;
+                        renderList();
+                    },
+                },
+            );
+            bar.appendChild(control.element);
+            quickBarControl = control;
             return bar;
         }
 

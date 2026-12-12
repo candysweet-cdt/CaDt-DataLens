@@ -5,6 +5,7 @@
 import {iconSvg} from '../../core/icons.ts';
 import {copyImageUrlToClipboard, dataUrlToFile} from '../../core/image-clipboard.ts';
 import {createInput, createTextarea} from '../../core/ui/form-controls.ts';
+import {createSegmentedControl} from '../../core/ui/segmented-control.ts';
 import {createVirtualTabDoc} from '../views/virtual-tab-doc.ts';
 import {escapeHtml} from '../../core/escape.ts';
 import {kvGet, kvSet} from '../../core/kv-store.ts';
@@ -146,6 +147,8 @@ function createMemoView(doc: any) {
         disposed: false,
         focusedItem: null,  // 粘贴目标：最后点过的条目 id
         lastEditItem: null, // 智能插入锚点：最近一次编辑过的条目 id
+        scopeControl: null as ReturnType<typeof createSegmentedControl> | null,
+        scopeControlCleanup: null as (() => void) | null,
     };
     views.add(view);
 
@@ -181,6 +184,7 @@ function createMemoView(doc: any) {
 
     doc.tabUnmount = () => {
         view.disposed = true;
+        (view as any).scopeControlCleanup?.();
         closeJumpPanel(); // 浮层挂 body，关标签时程序化收口（不会触发外点）
         unsubscribe();
         root.removeEventListener('paste', onPaste);
@@ -243,6 +247,7 @@ function render(view: any) {
     if (view.disposed || !view.root.isConnected) return;
     closeJumpPanel(); // 重建 DOM 前先收掉搜索浮层，旧锚点随之作废
     const root = view.root;
+    (view as any).scopeControlCleanup?.();
     // 全量重建会换掉 .memo-body 滚动容器，导致任何改动后跳回顶部。
     // 重建前记下滚动位置，重建后原地还原（切作用域/首次加载时 body 不存在，记 0）。
     const prevBody = root.querySelector('.memo-body');
@@ -489,19 +494,24 @@ function buildTopBar(view: any) {
     const bar = document.createElement('div');
     bar.className = 'memo-top';
 
-    const seg = document.createElement('div');
-    seg.className = 'memo-seg';
-    seg.setAttribute('role', 'tablist');
-    [['workspace', '工作区'], ['global', '全局']].forEach(([key, label]) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'memo-seg-btn' + (view.scope === key ? ' active' : '');
-        btn.textContent = label;
-        btn.setAttribute('aria-selected', view.scope === key ? 'true' : 'false');
-        onButton(btn, () => switchScope(view, key));
-        seg.appendChild(btn);
+    const scopeControl = createSegmentedControl([
+        {value: 'workspace', label: '工作区'},
+        {value: 'global', label: '全局'},
+    ], {
+        value: view.scope,
+        ariaLabel: '快捷便签作用域',
+        size: 'sm',
+        preserveFocusOnPress: true,
+        onChange: (next) => {
+            // 组件先更新选中态；保存 / 让出写权失败时由 switchScope 回滚。
+            switchScope(view, next).then((changed: boolean) => {
+                if (!changed) scopeControl.setValue(view.scope);
+            });
+        },
     });
-    bar.appendChild(seg);
+    bar.appendChild(scopeControl.element);
+    (view as any).scopeControl = scopeControl;
+    (view as any).scopeControlCleanup = () => scopeControl.destroy();
 
     // 状态点已换成自定义标签，不再有完成/进行中三态统计。
     const spacer = document.createElement('div');
@@ -600,16 +610,16 @@ function smartInsertTarget(view: any) {
     return last ? {blockId: last.id, afterId: ''} : null;
 }
 
-function switchScope(view: any, next: any) {
-    if (view.scope === next) return;
+function switchScope(view: any, next: any): Promise<boolean> {
+    if (view.scope === next) return Promise.resolve(false);
     // 切走前先提交正在输入的行内编辑，再冲掉未保存的修改（flush 内部清定时器并立即保存；
     // 冲突已在 store 侧重载广播）。冲盘失败时不切、保持写权，避免把半成品让出去。
     if (view.activeCommit) view.activeCommit();
     const old = view.scope;
-    store.flush(old).then((res: any) => {
+    return store.flush(old).then((res: any) => {
         if (res && !res.ok) {
             if (deps.flash) deps.flash('快捷便签 保存失败：' + res.error, true);
-            return;
+            return false;
         }
         return store.releaseLease(old).then((rel: any) => {
             if (rel && !rel.ok && deps.flash) deps.flash('快捷便签 让出写权失败：' + rel.error, true);
@@ -621,11 +631,13 @@ function switchScope(view: any, next: any) {
             } else {
                 render(view);
             }
+            return true;
         });
     }).catch(() => {
         view.scope = next;
         setCurrentScope(next);
         render(view);
+        return true;
     });
 }
 

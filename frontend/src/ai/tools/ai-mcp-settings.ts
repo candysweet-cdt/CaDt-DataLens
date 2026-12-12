@@ -5,6 +5,8 @@
 // readOnlyHint 是服务器自填的 hint，绝不作为安全判断——批量勾选只是省点击，授权动作是用户点按钮本身。
 import {aiEstimateTokens} from '../core/ai-constants.ts';
 import {createInput, createNumber, createTextarea} from '../../core/ui/form-controls.ts';
+import {createSegmentedControl} from '../../core/ui/segmented-control.ts';
+import {renderEmptyState} from '../../core/ui/empty-state.ts';
 import {DESKTOP_MCP_SERVER} from './ai-desktop-control.ts';
 import {escapeHtml} from '../../core/escape.ts';
 
@@ -152,39 +154,21 @@ export type AIMcpSettingsDeps = {
     openExternalUrl?: (url: string) => any;
 };
 
-// segmentedToggle：弹层内的二选一切换（传输类型 / 鉴权方式）。用按钮而不是原生 select——
-// 选项只有两个，分段按钮比下拉更快；也避开「业务层不得裸建 select」的工厂守卫。
-// 返回 {element, getValue, setValue}：element 挂进弹层，getValue 读当前值。
+// segmentedToggle：弹层内的二选一切换（传输类型 / 鉴权方式）。保留旧工厂签名，
+// 视觉与交互统一委托通用分段控件；业务只提供选项和回调。
 export function segmentedToggle(options: Array<{value: string; label: string}>, initial: string, onChange?: (value: string) => void) {
-    let current = initial;
-    const wrap = document.createElement('div');
-    wrap.className = 'ai-seg-toggle';
-    const buttons: Array<{btn: HTMLButtonElement; value: string}> = [];
-    const sync = () => {
-        for (const item of buttons) {
-            // 用 className 拼而不是 classList.toggle：测试 DOM 桩没有 classList（与 createInput 同口径）
-            item.btn.className = 'dlg-btn ai-seg-btn' + (item.value === current ? ' is-on' : '');
-            item.btn.setAttribute('aria-pressed', item.value === current ? 'true' : 'false');
-        }
+    const control = createSegmentedControl(options, {
+        value: initial,
+        ariaLabel: '选项',
+        semantics: 'radio',
+        onChange: (value) => onChange?.(value),
+    });
+    return {
+        element: control.element,
+        getValue: control.getValue,
+        setValue: (value: string) => control.setValue(value),
+        destroy: control.destroy,
     };
-    for (const opt of options) {
-        const btn = document.createElement('button') as HTMLButtonElement;
-        btn.type = 'button';
-        btn.className = 'dlg-btn ai-seg-btn';
-        btn.textContent = opt.label;
-        btn.addEventListener('click', () => {
-            if (current === opt.value) return;
-            current = opt.value;
-            sync();
-            if (onChange) onChange(current);
-        });
-        wrap.appendChild(btn);
-        buttons.push({btn, value: opt.value});
-    }
-    const getValue = () => current;
-    const setValue = (v: string) => { current = v; sync(); };
-    sync();
-    return {element: wrap, getValue, setValue};
 }
 
 // renderRegistryResults：把 Registry 候选渲染成可点列表。只做展示与「填充」，不写盘。
@@ -403,7 +387,12 @@ export function createAIMcpSettings(ctx: AIMcpSettingsDeps) {
         }
         const names = Object.keys(config.mcpServers).filter((name: any) => name !== DESKTOP_MCP_SERVER);
         if (!names.length) {
-            el.list.innerHTML = '<div class="fmt-hint hint-indent">尚未配置服务器。npx / uvx 型命令首次启动可能需要下载依赖，稍慢属正常。</div>';
+            el.list.textContent = '';
+            el.list.appendChild(renderEmptyState({
+                icon: 'tray',
+                title: '尚未配置 MCP 服务器',
+                hint: 'npx / uvx 型命令首次启动可能需要下载依赖，稍慢属正常。',
+            }));
             restoreTop();
             return;
         }

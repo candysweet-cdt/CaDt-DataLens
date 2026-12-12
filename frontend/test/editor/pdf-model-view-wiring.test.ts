@@ -195,7 +195,8 @@ test('3D 围栏「预览」：卡片按钮 + 只读标签页 + 围栏文本渲�
     assert.match(bridge, /extra: \{modelText: text\}/);
     const widget = src('core/render/widget.ts');
     assert.match(widget, /lang === 'model' && typeof opts\.openModelPreview === 'function'/);
-    assert.match(widget, /widgetButton\('预览'/);
+    assert.match(widget, /icon: 'eye',\s*\n\s*tip: '在标签页中打开可旋转缩放的三维预览',/,
+        '3D 预览钮走通用工具条图标钮（eye 图标）');
     assert.match(src('ai/tools/ai-tool-cards.ts'), /openModelPreview,/);
 });
 

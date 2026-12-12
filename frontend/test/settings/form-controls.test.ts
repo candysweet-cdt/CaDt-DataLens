@@ -31,3 +31,18 @@ test('原生 checkbox / radio / 无 class select 有全局零特异性兜底，�
     assert.ok(css.includes(':where(select:not([class]))'), '缺少无 class select 全局兜底');
     assert.ok(css.includes(':not(:is(.set-switch input))'), '必须排除已自绘的 .set-switch input');
 });
+
+test('禁用态开关用实体描边标轮廓，不拿 opacity 整体压平', () => {
+    // 事故（2026-12-11 作者反馈「禁用态看不清」）：轨道基规则是 border:none，
+    // 禁用态只写 border-color → 描边压根不渲染；再叠 opacity:.4 把填充一起压掉，
+    // 浅色主题下轨道对白底只剩 1.03:1，整个开关近乎隐形。
+    const track = css.match(/\.set-switch input:disabled ~ \.set-switch-track\s*\{([\s\S]*?)\}/);
+    assert.ok(track, '缺少禁用态轨道规则');
+    assert.match(track[1], /border:\s*1px solid var\(--line-strong\)/, '禁用态必须用实体描边标出轮廓');
+    assert.ok(!/opacity\s*:/.test(track[1]), '轨道不得靠 opacity 降透明（会把轮廓一起抹掉）');
+
+    const thumb = css.match(/\.set-switch input:disabled ~ \.set-switch-thumb\s*\{([\s\S]*?)\}/);
+    assert.ok(thumb, '缺少禁用态滑块规则');
+    assert.match(thumb[1], /background:\s*var\(--muted\)/, '滑块要用在轨道上看得清的灰');
+    assert.ok(!/opacity\s*:/.test(thumb[1]), '滑块同样不得整片降透明度');
+});

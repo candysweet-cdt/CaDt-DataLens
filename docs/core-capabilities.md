@@ -29,6 +29,7 @@
 | 附件 → 起轮载荷分组 | `ai/chat/ai-quote.ts` `groupAttachmentsForTurn` | 把附件拆成 `images` / `videos` / `texts`（媒体分组、引用与 null 不进文本附件），喂给 `startSessionTurn` | 手动发送 / 排队冲刷 / 原地编辑各写一份 `filter(kind === 'image')` 分组（2026-11-27 收口，护栏 `ai-quote.test.ts`） |
 | 可过滤下拉 | `core/ui/combo-select.ts` `createComboSelect` | 输入过滤 + 候选面板的 combobox（过滤复用 `core/ui/completion.ts` 的 `scoreMatch`、副标题降权；面板 body 挂载 + placePopover；外点/Esc 归 overlay-stack） | 复制 settings-select 的 Portal DOM、自挂外点/Esc 监听、再写一份过滤打分 |
 | 胶囊徽标 | `core/ui/badge.ts` `createBadge` | 五档语义色小标记（`.mi-badge` + tone 类，基类即 accent 档） | 新写一份同形异名徽标 CSS 类；业务代码手拼 `mi-badge` 加色值 |
+| 单选分段控件 | `core/ui/segmented-control.ts` `createSegmentedControl` | 二/多选一的视图或模式切换（中性浮起滑块、可选图标/徽标、tabs/radio 语义、键盘导航） | 各域自绘 `seg/segment` 按钮组、手写 active 切换与滑块动画；文档标签页、菜单、独立开关不在此列 |
 | 空状态占位 | `core/ui/empty-state.ts` `renderEmptyState` | 「无会话/无文件/无结果/无记录」占位（icon 圈 + 标题 + 提示 + 可选动作按钮） | 各域手绘空态 DOM、新写一份 empty 样式类 |
 | 进度条 | `core/ui/progress.ts` `createProgressBar` | 轨道 + 填充的完成度条（0–100 钳制、同值不重排、同步 `aria-valuenow`；标签文案与行布局留给调用方自拼） | 各域再写一套 track/fill 的空 div 并手改 `style.width`（批量转换、桌面安装进度与更新下载已收编。阅读模式的 `.rd-progress-*` 不算重复：它吃阅读模式专属配色、轨道还能点击跳转，是另一种东西） |
 | 网页元素拾取脚本 | `editor/views/browser-element-pick-script.ts` `buildPickScript` / `buildPollScript` | 内置浏览器的拾取态（高亮框 + 信息卡 + iframe/shadow 深入 + 多选/框选 + `postMessage` 回传） | 另写一份注入脚本；改回传前缀却不同步 `internal/browser/browser_pick_windows.go` 与测试 |

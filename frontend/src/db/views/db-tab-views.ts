@@ -4,6 +4,7 @@
 
 import {iconSvg} from '../../core/icons.ts';
 import {createTextarea} from '../../core/ui/form-controls.ts';
+import {createSegmentedControl} from '../../core/ui/segmented-control.ts';
 import {createDbQueryEditor} from '../query/db-query-editor.ts';
 import {createDbTablePane} from '../grid/db-table-grid.ts';
 import {createDbRedisKeyPane} from './db-redis-view.ts';
@@ -153,7 +154,8 @@ function createDbTableViewsHost(deps?: any, t?: any, session?: any, paneEl?: any
 
     let active = 'table';
     let mounted: any = null; // {wrap, handle}
-    const buttons = new Map();
+    let viewControl: ReturnType<typeof createSegmentedControl> | null = null;
+    let viewSyncDepth = 0;
 
     async function runQuery(sql?: any, limit?: any) {
         const text = String(sql == null ? '' : sql).trim();
@@ -424,9 +426,8 @@ function createDbTableViewsHost(deps?: any, t?: any, session?: any, paneEl?: any
     }
 
     function syncButtons() {
-        for (const [id, btn] of buttons) {
-            btn.classList.toggle('active', id === active);
-        }
+        if (viewSyncDepth) return;
+        viewControl?.setValue(active);
     }
 
     function destroyMounted() {
@@ -474,27 +475,33 @@ function createDbTableViewsHost(deps?: any, t?: any, session?: any, paneEl?: any
         syncButtons();
     }
 
-    function addButton(id?: any, label?: any, onClick?: any) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'dlg-btn sm db-tab-view-btn';
-        btn.textContent = label;
-        btn.dataset.view = id;
-        btn.addEventListener('click', onClick);
-        bar.appendChild(btn);
-        buttons.set(id, btn);
-        return btn;
-    }
-
     bar.appendChild(Object.assign(document.createElement('span'), {
         className: 'db-tab-views-label',
         textContent: '视图',
     }));
-    addButton('table', '表格', showTable);
-    for (const view of views) {
-        addButton(view.id, view.label, () => showView(view));
-    }
-    syncButtons();
+    const viewItems = [{value: 'table', label: '表格'}];
+    for (const view of views) viewItems.push({value: view.id, label: view.label});
+    viewControl = createSegmentedControl(viewItems, {
+        value: active,
+        ariaLabel: '数据表视图',
+        size: 'sm',
+        semantics: 'radio',
+        onChange: (value) => {
+            viewSyncDepth++;
+            try {
+                if (value === 'table') showTable();
+                else {
+                    const view = views.find((candidate: any) => candidate.id === value);
+                    if (view) showView(view);
+                    else viewControl?.setValue(active);
+                }
+            } finally {
+                viewSyncDepth--;
+                viewControl?.setValue(active);
+            }
+        },
+    });
+    bar.appendChild(viewControl.element);
 
     // 查询输入框放在视图栏之上：表格与图两档共用，随时能跑一条临时查询
     let queryBar: any = null;
@@ -530,6 +537,7 @@ function createDbTableViewsHost(deps?: any, t?: any, session?: any, paneEl?: any
     return {
         el: root,
         destroy() {
+            viewControl?.destroy();
             destroyMounted();
             // 查询框：置位后在途响应一律丢弃，不再写已脱离 DOM 的容器
             if (queryBar && typeof queryBar.__destroy === 'function') {

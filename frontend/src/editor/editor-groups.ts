@@ -8,6 +8,7 @@ import {bindDocComposition} from './engine/doc-auto-save.ts';
 import DOMPurify from 'dompurify';
 import {iconSvg} from '../core/icons.ts';
 import {createDragReorder} from '../core/ui/drag-reorder.ts';
+import {createSegmentedControl, type SegmentedControl} from '../core/ui/segmented-control.ts';
 import type {DragReorderHandle} from '../core/ui/drag-reorder.ts';
 import {isDocReadOnly, isDocHeavy, isTabReadOnlyFixed, isTabReadOnlyLocked} from '../core/readonly.ts';
 import {isBlankDraftText} from '../core/scratch.ts';
@@ -243,6 +244,12 @@ let tabDragSession: {docId: any; gid: any; span: number} | null = null;
 function disposeTabReorders() {
     for (const entry of tabReorders) entry.handle.destroy();
     tabReorders = [];
+    // 视图分段挂在标签条 DOM 上；重建前经暴露的句柄销毁，避免把观察器留在脱离节点上。
+    const host = deps.els.tabsHost as HTMLElement | undefined;
+    const nodes = host?.querySelectorAll<HTMLElement>('.tb-view-seg');
+    for (const node of Array.from(nodes || [])) {
+        (node as HTMLElement & { __segmentedControl?: SegmentedControl }).__segmentedControl?.destroy();
+    }
     tabDragSession = null;
 }
 
@@ -969,27 +976,52 @@ function buildGroupTools(gid: any) {
     const tools = document.createElement('div');
     tools.className = 'tb-tools';
     const activeMode = doc.splitActive ? 'split' : doc.mode;
-    for (const [mode, label] of deps.viewOptionsFor(doc.format, doc, { toolbar: true })) {
-        // 不可用的视图不显示（IDEA 只列可用视图），不摆灰态占位
-        if (viewDisabledFor(doc, mode)) continue;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        // SQL 是覆盖层：选中态独立于当前视图（开着才亮），底层视图按钮保持自己的选中态
-        const on = mode === 'sql' ? !!doc.sqlActive : (activeMode === mode);
-        btn.className = 'tb-view' + (on ? ' active' : '');
-        (btn as HTMLElement).dataset.mode = mode;
-        btn.dataset.tip = label;
-        btn.innerHTML = viewIconFor(mode);
-        btn.addEventListener('click', async () => {
+    const viewItems = deps.viewOptionsFor(doc.format, doc, { toolbar: true })
+        .filter(([mode]: any) => mode !== 'sql' && !viewDisabledFor(doc, mode))
+        .map(([mode, label]: any) => ({
+            value: mode,
+            label,
+            icon: (item: any) => {
+                const icon = document.createElement('span');
+                icon.innerHTML = viewIconFor(item.value);
+                return icon;
+            },
+            title: label,
+            ariaLabel: label,
+            className: 'tb-view',
+            dataset: {mode},
+        }));
+    const viewControl = createSegmentedControl(viewItems, {
+        value: activeMode,
+        ariaLabel: '文档视图',
+        allowEmpty: true,
+        size: 'sm',
+        iconOnly: true,
+        className: 'tb-view-seg',
+        expose: true,
+        onChange: async (mode) => {
             if (deps.file !== doc) await activateDoc(doc);
-            if (mode === 'sql') {
-                deps.switchMode('sql');
-            } else if (doc.splitActive || deps.currentMode !== mode) {
-                deps.switchMode(mode);
-            }
+            if (doc.splitActive || deps.currentMode !== mode) deps.switchMode(mode);
+            renderTabs();
+        },
+    });
+    tools.appendChild(viewControl.element);
+    // SQL 是覆盖层：不属于单选视图组，保持独立按钮，可与底层视图同时高亮。
+    if (deps.viewOptionsFor(doc.format, doc, { toolbar: true }).some(([mode]: any) => mode === 'sql')) {
+        const sqlBtn = document.createElement('button');
+        sqlBtn.type = 'button';
+        sqlBtn.className = 'tb-view' + (doc.sqlActive ? ' active' : '');
+        sqlBtn.dataset.mode = 'sql';
+        sqlBtn.dataset.tip = 'SQL';
+        sqlBtn.setAttribute('aria-label', 'SQL');
+        sqlBtn.setAttribute('aria-pressed', String(!!doc.sqlActive));
+        sqlBtn.innerHTML = viewIconFor('sql');
+        sqlBtn.addEventListener('click', async () => {
+            if (deps.file !== doc) await activateDoc(doc);
+            deps.switchMode('sql');
             renderTabs();
         });
-        tools.appendChild(btn);
+        tools.appendChild(sqlBtn);
     }
     const more = document.createElement('button');
     more.type = 'button';
@@ -1011,10 +1043,12 @@ function syncTabViewTools() {
         const g = groupById((wrap as HTMLElement).dataset.gid);
         const doc = g ? (deps.docs.find((d: any) => d.id === g.activeId) || groupDocs(g)[0]) : null;
         const activeMode = doc ? (doc.splitActive ? 'split' : doc.mode) : '';
-        for (const btn of wrap.querySelectorAll('.tb-view[data-mode]')) {
-            const isSql = (btn as HTMLElement).dataset.mode === 'sql';
-            btn.classList.toggle('active', isSql ? !!(doc && doc.sqlActive) : (btn as HTMLElement).dataset.mode === activeMode);
+        for (const btn of wrap.querySelectorAll<HTMLElement>('.tb-view[data-mode="sql"]')) {
+            btn.classList.toggle('active', !!(doc && doc.sqlActive));
+            btn.setAttribute('aria-pressed', String(!!(doc && doc.sqlActive)));
         }
+        const viewControl = (wrap.querySelector('.tb-view-seg') as (HTMLElement & { __segmentedControl?: SegmentedControl }) | null)?.__segmentedControl;
+        viewControl?.setValue(activeMode);
     }
 }
 

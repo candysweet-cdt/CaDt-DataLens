@@ -14,8 +14,9 @@
 | 单选下拉 | `createSelect()`，返回完整触发器与选项浮层 | `<select data-app-select>`，应用启动时挂载 |
 | 单行输入 | `createInput()` | `input.dlg-input` / `input.ai-settings-input` |
 | 多行输入 | `createTextarea()` | `textarea.dlg-input` / `textarea.ai-settings-input.ai-settings-textarea` |
+| 单选分段 | `createSegmentedControl()` | 容器空节点，挂载时由通用组件渲染 |
 
-工厂在 `frontend/src/core/ui/form-controls.ts`，返回 `{element, control}`：`element` 是要 append 进 DOM 的节点，`control` 是值真源（读 `.value` / `.checked` 用它）。下拉的 `control` 保留原生值与事件，页面挂载 `element`。
+工厂在 `frontend/src/core/ui/form-controls.ts`，返回 `{element, control}`：`element` 是要 append 进 DOM 的节点，`control` 是值真源（读 `.value` / `.checked` 用它）。下拉的 `control` 保留原生值与事件，页面挂载 `element`。单选分段由 `core/ui/segmented-control.ts` 提供，返回 `{element, getValue, setValue, setItems, updateItem, destroy}`：组件只负责选项、滑块、选中态与无障碍，不定义业务。
 
 动态原生下拉节点由 `core/ui/form-controls.ts` 内部构造。
 
@@ -63,6 +64,9 @@ const prompt = createTextarea({id: 'foo-prompt', rows: 5, spellcheck: false});
 - 下拉由 `core/ui/controls/select-dropdown.ts` 提供触发器和全局选项浮层。选择会更新原生值源并派发 `input` / `change`，Esc 由弹层栈处理。动态下拉可传 `variant: 'compact'`，业务类追加到布局容器。
 - **浮层宽度策略**：默认与触发器同宽，超长选项单行省略号 + 悬停补全（旧行为）。需要让浮层比触发器宽（触发器窄、选项是长句）时显式开启：动态 `createSelect({popWiden: true, popWidenMax: 1.5})`（`popWiden` 直接传数字即倍数），静态 `<select data-app-select data-pop-widen data-pop-widen-max="1.5" class="opt-select">`。开启后浮层按选项内容量宽，上限为触发器宽度 × 倍数（默认 1.5），超出部分改为**多行显示**而不是省略号截断；最终宽度仍受视口边界约束。
 - `.dlg-input` / `.ai-settings-input`：统一边框、圆角、常态与聚焦背景、外发光。
+- **描边只有一枚：`--ctl-line`**（定义在 `themes.json`，与 `--line-strong` 同层；曾写在 `tokens.css` 的 `:root`，跨层时别名会解析成空值、边框整条消失且不报错）。按钮 / 输入 / 多行输入 / 下拉触发器 / 数字步进 / 路径输入 / 浮层内搜索框与「清空·全选」全部吃它：**浅色 `var(--border)`（极浅，照 WorkBuddy 设置页参考图）、深色 `var(--line-strong)`**。**禁止**给单个控件另写描边色；`--border` 只用于分隔线与容器轮廓。
+- **设置类页面统一口径 = 参考图口径**：`(.dialog-settings .settings-content, .apppage-root)` 下的输入 / 下拉 / 按钮 / 步进统一 `--ctl-h-lg`(32) 高、`--r-md`(8) 圆角；工具栏与表格内保持 28/6 紧凑档。只读字段走灰槽（`--surface-3`）无描边。
+- **卡片边界 = 表面阶差 + 一枚极淡细边 `--card-edge`**：设置页 / 应用页面标签页的页面底走 `--apppage-bg`（浅色 `#f7f7f8`、深色 = 编辑器底），卡片靠阶差叠在上面；但浅色阶差只有 **1.07:1**（深色 1.28:1 够用），所以浅色额外给 `.set-card` 补 `inset 0 0 0 1px var(--card-edge)`（`#dcdfe4`，对白卡 1.34:1、对页面底 1.25:1），深色该令牌为 `transparent`（像素零变化）。细边刻意弱于控件描边（3.43:1），层级不打架。应用页面容器漏铺 `--apppage-bg` 时，浅色主题下白卡压白底，卡片和分组会整体消失（2026-12-11 外部工具页事故）。
 - 设置页等固定宽度表单区的控件宽度走 `--ctl-w-*` 令牌（`tokens.css`：`--ctl-w-xs` 148 / `--ctl-w-md` 190 默认 / `--ctl-w-lg` 320 长地址）。单选下拉与多选触发器在 `.set-control` 下统一 `--ctl-w-md` 等宽对齐，不再按内容收缩或写裸 px；表格列、工具栏等自适应宽度不套令牌。
 - `.ai-settings-textarea`：多行编辑器的字体、行高、最小高度；聚焦保持常态背景，不整块铺色。
 - `--field-focus-bg` 统一取 `var(--hover)`（中性、随主题协调），11 个主题不许再各写硬编码色值。

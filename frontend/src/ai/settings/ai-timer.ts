@@ -21,6 +21,7 @@ import type {Backend} from '../../types/backend.d.ts';
 import {el as domEl} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createInput, createSelect} from '../../core/ui/form-controls.ts';
+import {createSegmentedControl} from '../../core/ui/segmented-control.ts';
 import {createDateTimePicker, FIELDS_DATETIME} from './ai-datetime-picker.ts';
 
 const AI_TIMER_SESSION_MAX = 5; // 单会话同时运行上限（应用总上限 30 在 Go 侧 aiTimerMaxActive）
@@ -228,10 +229,6 @@ export function createAITimer(ctx: AITimerDeps) {
             '.ai-timer-create-err { font-size: 11px; color: var(--red); min-height: 14px; }',
             // 统一创建弹层：分段切换 + 复用定时任务行式布局
             '.ai-timer-editor { display: flex; flex-direction: column; gap: 6px; min-width: 440px; }',
-            '.ai-timer-mode-switch { display: inline-flex; align-self: flex-start; padding: 2px; gap: 2px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel); margin-bottom: 6px; }',
-            '.ai-timer-mode-btn { border: none; border-radius: 5px; background: none; color: var(--muted); font: inherit; font-size: 12px; padding: 5px 18px; cursor: pointer; }',
-            '.ai-timer-mode-btn:hover { color: var(--text); background: var(--hover); }',
-            '.ai-timer-mode-btn.active { background: var(--accent-fill); color: var(--on-accent-fill); }',
             '.ai-timer-section { display: flex; flex-direction: column; gap: 2px; }',
             '.ai-timer-section.hidden { display: none; }',
             '.ai-timer-editor .ai-sched-field > label { width: 72px; }',
@@ -546,13 +543,21 @@ export function createAITimer(ctx: AITimerDeps) {
         const node: (tag?: any, cls?: any, text?: any) => any = (tag, cls, text) => (ctx.dialogNode ? ctx.dialogNode(tag, cls, text) : domEl(tag, cls, text));
         const errEl = node('div', 'ai-timer-create-err', '');
 
-        // 顶部分段切换：倒计时 / 正计时
-        const switchEl = node('div', 'ai-timer-mode-switch');
-        const cdBtn = node('button', 'ai-timer-mode-btn', '倒计时');
-        cdBtn.type = 'button';
-        const cuBtn = node('button', 'ai-timer-mode-btn', '正计时');
-        cuBtn.type = 'button';
-        switchEl.append(cdBtn, cuBtn);
+        // 顶部分段切换：倒计时 / 正计时。
+        const modeControl = createSegmentedControl([
+            {value: 'countdown', label: '倒计时'},
+            {value: 'countup', label: '正计时'},
+        ], {
+            value: mode,
+            ariaLabel: '计时器模式',
+            className: 'ai-timer-mode-switch',
+            onChange: (value) => {
+                mode = value;
+                syncUI();
+            },
+        });
+        const switchEl = modeControl.element;
+        createModeControl = modeControl;
 
         // 共用的计时目的
         const labelField = createInput({maxLength: 60, placeholder: '计时目的（必填，如「等待构建完成」）', spellcheck: false});
@@ -594,8 +599,7 @@ export function createAITimer(ctx: AITimerDeps) {
 
         function syncUI() {
             const isCd = mode === 'countdown';
-            cdBtn.classList.toggle('active', isCd);
-            cuBtn.classList.toggle('active', !isCd);
+            modeControl.setValue(mode);
             cdSection.classList.toggle('hidden', !isCd);
             cuSection.classList.toggle('hidden', isCd);
             submitBtn.textContent = isCd ? '启动' : '开始计时';
@@ -605,8 +609,6 @@ export function createAITimer(ctx: AITimerDeps) {
                 cdTimeRow.classList.toggle('hidden', !byDatetime);
             }
         }
-        cdBtn.addEventListener('click', () => { mode = 'countdown'; syncUI(); });
-        cuBtn.addEventListener('click', () => { mode = 'countup'; syncUI(); });
         waySelect.control.addEventListener('change', syncUI);
         syncUI();
 
@@ -667,7 +669,11 @@ export function createAITimer(ctx: AITimerDeps) {
         labelField.control.focus();
     }
 
+    let createModeControl: ReturnType<typeof createSegmentedControl> | null = null;
+
     function closeCreateDialog() {
+        createModeControl?.destroy();
+        createModeControl = null;
         if (typeof ctx.closeDialog === 'function') ctx.closeDialog();
     }
 

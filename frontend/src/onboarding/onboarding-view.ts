@@ -4,6 +4,7 @@ import {escapeHtml} from '../core/escape.ts';
 import {iconSvg} from '../core/icons.ts';
 import {themeRegistry} from '../core/theme/theme-registry.ts';
 import {renderNotificationPreview, renderPreview, type Mode, type NotificationTargets} from './preview.ts';
+import {createSegmentedControl, type SegmentedControl} from '../core/ui/segmented-control.ts';
 
 type SettingValue = string | number | boolean;
 type Font = {id: string; name: string; family: string};
@@ -126,7 +127,7 @@ function settingRow(setting: Setting, value: unknown): string {
     const detailId = `ob-detail-${key}`;
     const described = detail ? ` aria-describedby="${detailId}"` : '';
     const control = choices
-        ? `<div class="ob-seg" role="group" aria-labelledby="${labelId}"${described}>${choices.map(([choice, text], index) =>
+        ? `<div class="ob-seg" id="ob-${key}" data-ob-seg="${key}" role="group" aria-labelledby="${labelId}"${described}>${choices.map(([choice, text], index) =>
             `<button type="button" id="ob-${key}-${index}" data-ob-choice="${index}" aria-pressed="${value === choice}">${escapeHtml(text)}</button>`
         ).join('')}</div>`
         : `<button type="button" class="ob-sw" id="ob-${key}" aria-labelledby="${labelId}" aria-pressed="${Boolean(value)}"${described}><span></span></button>`;
@@ -185,6 +186,7 @@ export function createOnboardingView(deps: OnboardingDeps) {
     let paused = false;
     let saving = false;
     let saveError = false;
+    const settingControls = new Map<string, SegmentedControl>();
 
     const steps = () => mode === 'lite' ? LITE_STEPS : AI_STEPS;
     const currentStep = () => steps()[step];
@@ -324,6 +326,8 @@ export function createOnboardingView(deps: OnboardingDeps) {
     }
 
     function paint({focusId = 'ob-heading', direction}: {focusId?: string; direction?: 'forward' | 'back'} = {}): void {
+        for (const control of settingControls.values()) control.destroy();
+        settingControls.clear();
         const scrollTop = direction ? 0 : (root.querySelector('.ob')?.scrollTop ?? 0);
         const id = currentStep();
         const [title, description, content] = stepContent(id);
@@ -365,14 +369,52 @@ export function createOnboardingView(deps: OnboardingDeps) {
             </footer>
         </div></div>`;
         if (leaving && direction) mountLeaving(leaving, direction);
+        mountSettingControls();
         if (focusId !== 'ob-heading') root.querySelector('.ob')!.scrollTop = scrollTop;
-        root.querySelector<HTMLElement>(`#${focusId}`)?.focus({preventScroll: true});
+        const focusTarget = root.querySelector<HTMLElement>(`#${focusId}`)
+            || root.querySelector<HTMLElement>('[data-ob-seg="' + focusId.replace(/^ob-/, '').replace(/-\d+$/, '') + '"] .seg-ctl-item.active');
+        focusTarget?.focus({preventScroll: true});
+    }
+
+    function mountSettingControls(): void {
+        const fields = fieldsFor(currentStep(), currentValues());
+        for (const field of fields) {
+            if (!field.choices) continue;
+            const host = root.querySelector<HTMLElement>(`[data-ob-seg="${field.key}"]`);
+            if (!host) continue;
+            // 向导测试使用静态 DOM 桩；真实 DOM 才把静态按钮替换成通用分段控件。
+            if (typeof host.replaceChildren !== 'function') continue;
+            host.replaceChildren();
+            const control = createSegmentedControl(
+                field.choices.map(([value, label], index) => ({
+                    value: String(value),
+                    label,
+                    attrs: {id: `ob-${field.key}-${index}`, 'data-ob-choice': String(index)},
+                })),
+                {
+                    value: String(currentValues()[field.key]),
+                    ariaLabel: field.label,
+                    size: 'sm',
+                    semantics: 'radio',
+                    onChange: (value) => {
+                        const choice = field.choices?.find(([candidate]) => String(candidate) === value);
+                        if (!choice) return;
+                        draft[field.key] = choice[0];
+                        paint({focusId: `ob-${field.key}-${field.choices!.indexOf(choice)}`});
+                    },
+                },
+            );
+            host.appendChild(control.element);
+            settingControls.set(field.key, control);
+        }
     }
 
     function close(): void {
         if (!opened) return;
         opened = false;
         paused = false;
+        for (const control of settingControls.values()) control.destroy();
+        settingControls.clear();
         root.innerHTML = '';
         deps.setVisible(false);
     }
@@ -469,6 +511,9 @@ export function createOnboardingView(deps: OnboardingDeps) {
     root.addEventListener('click', (event) => {
         const button = (event.target as Element).closest<HTMLButtonElement>('button');
         if (!opened || paused || saving || !button || button.disabled) return;
+        // 通用分段控件已在自身根节点处理点击并重绘；这里不再按静态按钮回退消费一次。
+        const segmentedRoot = button.closest('.seg-ctl') as Element | null;
+        if (segmentedRoot?.classList?.contains('seg-ctl')) return;
         if ('obMode' in button.dataset) {
             mode = button.dataset.obMode as Mode;
             paint({focusId: button.id});
@@ -490,13 +535,20 @@ export function createOnboardingView(deps: OnboardingDeps) {
         } else if ('obRetry' in button.dataset) {
             loadAISettings();
             paint();
+        } else if ('obChoice' in button.dataset) {
+            // 静态 DOM 桩 / 渐进增强回退：通用控件未接管时仍按原按钮工作。
+            const key = button.closest<HTMLElement>('[data-ob-setting]')?.dataset.obSetting;
+            const fields = fieldsFor(currentStep(), currentValues());
+            const field = fields.find((item) => item.key === key);
+            if (!field?.choices) return;
+            draft[field.key] = field.choices[Number(button.dataset.obChoice)][0];
+            paint({focusId: button.id});
         } else {
             const key = button.closest<HTMLElement>('[data-ob-setting]')?.dataset.obSetting;
             const fields = fieldsFor(currentStep(), currentValues());
             const field = fields.find((item) => item.key === key);
-            if (!field) return;
-            draft[field.key] = field.choices ? field.choices[Number(button.dataset.obChoice)][0]
-                : button.getAttribute('aria-pressed') !== 'true';
+            if (!field || field.choices) return;
+            draft[field.key] = button.getAttribute('aria-pressed') !== 'true';
             paint({focusId: button.id});
         }
     });

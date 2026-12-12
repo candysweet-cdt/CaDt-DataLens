@@ -142,6 +142,8 @@ export function createEditorUtil(deps: EditorUtilDeps) {
         strip.appendChild(spacer);
     }
     const width = tools.offsetWidth + 'px';
+    const viewControl = tools.querySelector('.tb-view-seg') as (HTMLElement & { __segmentedControl?: {refreshThumb: () => void} }) | null;
+    viewControl?.__segmentedControl?.refreshThumb();
     if (spacer.style.width === width) return false;
     spacer.style.width = width;
     return true;

@@ -4,6 +4,7 @@
 // 查询管线在 ai-usage-quota.js，本模块只做表单与落盘。
 import {el as domEl} from '../../core/dom.ts';
 import {createInput, createNumber, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
+import {createSegmentedControl, type SegmentedControl} from '../../core/ui/segmented-control.ts';
 import {normalizeUsageConfig} from '../core/ai-config-model.ts';
 import {
     USAGE_NEWAPI_FIELDS,
@@ -103,6 +104,12 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
 
     // 打开中的编辑态：{profileId, draft}；重开 / 保存后清空
     let state: DialogState | null = null;
+    const choiceControls = new Set<SegmentedControl>();
+
+    function clearChoiceControls(): void {
+        for (const control of choiceControls) control.destroy();
+        choiceControls.clear();
+    }
 
     function dialogNode(tag: string, className?: string, text?: unknown): HTMLElement {
         return domEl(tag, className, text == null ? undefined : String(text));
@@ -124,14 +131,18 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
 
     function chipsRow(items: Array<{value: unknown, label: unknown}>, activeValue: unknown, onPick: (value: unknown) => void): HTMLElement {
         const wrap = dialogNode('div', 'ai-usage-chips');
-        for (const item of items) {
-            const chip = document.createElement('button');
-            chip.type = 'button';
-            chip.className = 'ai-usage-chip' + (item.value === activeValue ? ' active' : '');
-            chip.textContent = String(item.label);
-            chip.addEventListener('click', () => onPick(item.value));
-            wrap.appendChild(chip);
-        }
+        const control = createSegmentedControl(
+            items.map((item) => ({value: String(item.value), label: String(item.label)})),
+            {
+                value: String(activeValue),
+                ariaLabel: '选项',
+                size: 'sm',
+                semantics: 'radio',
+                onChange: (value) => onPick(value),
+            },
+        );
+        choiceControls.add(control);
+        wrap.appendChild(control.element);
         return wrap;
     }
 
@@ -472,6 +483,7 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
         });
         const cancelBtn = dialogButton('取消', 'dlg-btn', () => {
             state = null;
+            clearChoiceControls();
             closeAIDialog();
         });
         const saveBtn = dialogButton('保存配置', 'dlg-btn primary', () => {
@@ -483,6 +495,7 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
             target.usage = normalizeUsageConfig(state!.draft);
             saveAIConfig();
             state = null;
+            clearChoiceControls();
             closeAIDialog();
             extras.refreshSettingsPane();
             extras.renderModelList();
@@ -498,6 +511,7 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
 
     function openDialog(): void {
         if (!state) return;
+        clearChoiceControls();
         const profile = getConfig().profiles.find((item) => item.id === state!.profileId);
         if (!profile) return;
         const nodes = buildDialogNodes();
