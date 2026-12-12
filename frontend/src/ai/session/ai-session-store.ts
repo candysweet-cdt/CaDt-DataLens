@@ -656,6 +656,12 @@ export function buildSessionMeta(session: any) {
         v: AI_SESSION_SCHEMA,
         id: textOf(session && session.id),
         title: textOf(session && session.title),
+        // 标题来源（'user' = 用户手动改名，钉住不允许自动更新；'provider' = 模型生成；
+        // '' = 首条截断的兜底）。随 meta 持久化：重开应用后仍要能认出「这个名字是用户起的」，
+        // 否则「随对话更新标题」会把用户自己改的名字覆盖掉。
+        titleSource: session && (session.titleSource === 'user' || session.titleSource === 'provider')
+            ? session.titleSource
+            : '',
         createdAt: Number(session && session.createdAt) || 0,
         updatedAt: Number(session && session.updatedAt) || 0,
         // 轮次起点（列表排序与时间文案的键）：占位沿用缓存值，已载体的现算——和 messageCount 同理，

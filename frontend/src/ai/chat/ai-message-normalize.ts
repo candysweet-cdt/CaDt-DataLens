@@ -276,6 +276,15 @@ export function normalizeMessage(raw: any) {
         // 信箱折叠注入标记：与 steer 同理随 JSONL 保留——瘦身轮次口径靠它
         // 识别「不是用户发起的轮」（app 标记虽也在，notice 语义更精确）。
         if (raw.notice === true) message.notice = true;
+        // 跨会话来源标记（ai_new_session 从别的会话发来的消息）：随 JSONL 落盘，
+        // 读回必须保留，否则重启后气泡上方的来源标签消失（渲染层只认这两个字段，
+        // 缺来源 id 的非法值不保留，与起轮侧归一口径一致）。
+        if (raw.crossSession && typeof raw.crossSession === 'object' && aiTextOf(raw.crossSession.fromSessionId)) {
+            message.crossSession = {
+                fromSessionId: aiTextOf(raw.crossSession.fromSessionId),
+                fromSessionTitle: aiTextOf(raw.crossSession.fromSessionTitle),
+            };
+        }
         // 历史会话没有 silent 字段：按内容识别机械提醒注入块并回填，旧数据同样隐藏
         message.silent = raw.silent === true || isSilentInjection(message.content);
         message.dedupeKey = aiTextOf(raw.dedupeKey).slice(0, 40);

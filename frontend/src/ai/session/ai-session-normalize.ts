@@ -34,6 +34,9 @@ export function normalizeSession(raw: any, index: any) {
     return {
         id: aiTextOf(raw.id) || aiNowId('session-'),
         title: aiTextOf(raw.title) || ('会话 ' + (index + 1)),
+        // 标题来源：'user' 表示用户手动改过名，自动标题（含「随对话更新」）不得覆盖。
+        // 不写这一行，落盘 / 读回后钉住状态就丢了——重启后用户改的名字会被模型改写。
+        titleSource: raw.titleSource === 'user' || raw.titleSource === 'provider' ? raw.titleSource : '',
         createdAt: Number(raw.createdAt) || Date.now(),
         updatedAt: Number(raw.updatedAt) || Number(raw.createdAt) || Date.now(),
         _recovered: messages.some((message: any) => message && message._recovered),

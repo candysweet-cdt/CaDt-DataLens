@@ -6,7 +6,7 @@
 //
 // 覆盖的是三条最容易在搬迁中悄悄改坏的性质：
 // ① 写盘失败时**保持租约**并按 3 秒退避重排（不是放弃、也不是忙等）
-// ② 同一会话的释放循环只跑一个；后来的调用只登记回调，不重复启动
+// ② 同一会话的释放循环只跑一个，每次调用对应一次持有计数的释放
 // ③ 收尾回调逐个隔离：一个抛错不影响其他回调，也不影响 flushAgentNotices
 //
 // 计时器用 node:test 的 mock timers；Promise 链用 tick() 手工推进（两者互不影响）。
@@ -151,17 +151,34 @@ test('releaseTurnLease：重试若干次后落盘恢复，正常释放并清掉�
     assert.equal(released, 1, '回调执行');
 });
 
-test('releaseTurnLease：同一会话的释放循环只跑一个，后来的调用只登记回调', async () => {
+test('releaseTurnLease：上一轮释放未返回时，下一轮的持有仍会单独释放', async () => {
+    let unblockFirst: () => void;
+    const firstRelease = new Promise<void>((resolve) => { unblockFirst = resolve; });
     const {deps, calls} = makeDeps();
+    let attempts = 0;
+    let holdings = 2;
+    deps.backend.AISessionLeaseRelease = async (id) => {
+        calls.release.push(id);
+        if (++attempts === 1) await firstRelease;
+        holdings--;
+    };
     const lease = createSessionLease(deps);
     const order = [];
 
     lease.releaseTurnLease('s1', () => { order.push('a'); });
+    await tick();
+    assert.deepEqual(calls.release, ['s1']);
     lease.releaseTurnLease('s1', () => { order.push('b'); });
     await tick();
+    assert.deepEqual(calls.release, ['s1'], '同一会话的后端释放串行执行');
+    assert.deepEqual(order, []);
 
-    assert.deepEqual(calls.release, ['s1'], '后端只被调一次——两个回调共用同一个循环');
-    assert.deepEqual(order, ['a', 'b'], '回调按登记顺序执行');
+    unblockFirst();
+    await tick(24);
+    assert.deepEqual(calls.release, ['s1', 's1']);
+    assert.equal(holdings, 0, '两次 acquire 对应两次 release');
+    assert.deepEqual(order, ['a', 'b'], '全部释放后回调按登记顺序执行');
+    assert.deepEqual(calls.flush, ['s1']);
 });
 
 test('收尾回调逐个隔离：一个抛错不影响其他回调与通知投递', async () => {

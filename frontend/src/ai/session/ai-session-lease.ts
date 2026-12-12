@@ -45,8 +45,12 @@ export function createSessionLease(deps: SessionLeaseDeps): SessionLease {
     const {backend, sessions, ui} = deps;
     // 已提示过「会话保存失败」的会话：只提示一次，释放成功再移除。
     const leaseWarned = new Set<string>();
-    // sessionId -> {timer, running, callbacks}
-    const leaseReleaseStates = new Map<string, {timer: any; running: boolean; callbacks: Set<() => void>}>();
+    const leaseReleaseStates = new Map<string, {
+        timer: any;
+        running: boolean;
+        pending: number;
+        callbacks: Set<() => void>;
+    }>();
 
     function releaseTurnLease(sessionId: string, onReleased?: () => void) {
         const id = String(sessionId || '').trim();
@@ -56,16 +60,23 @@ export function createSessionLease(deps: SessionLeaseDeps): SessionLease {
         }
         let state = leaseReleaseStates.get(id);
         if (!state) {
-            state = {timer: 0, running: false, callbacks: new Set()};
+            state = {timer: 0, running: false, pending: 0, callbacks: new Set()};
             leaseReleaseStates.set(id, state);
         }
+        // Go 对同一窗口的每次 acquire 都增加一个持有引用。合并的是循环，释放次数要保留。
+        state.pending += 1;
         if (typeof onReleased === 'function') state.callbacks.add(onReleased);
-        // 已有释放循环或待执行重试时只登记回调，绝不取消旧调用仍需执行的释放。
         if (state.running || state.timer) return;
         state.running = true;
 
         const finish = () => {
             if (leaseReleaseStates.get(id) !== state) return;
+            state!.pending -= 1;
+            if (state!.pending > 0) {
+                // 下一轮可能在上一轮释放期间写入了新终态，逐次等写盘空闲。
+                attempt();
+                return;
+            }
             leaseReleaseStates.delete(id);
             state!.running = false;
             if (state!.timer) clearTimeout(state!.timer);

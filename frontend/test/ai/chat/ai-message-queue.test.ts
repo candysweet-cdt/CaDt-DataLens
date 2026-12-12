@@ -448,6 +448,43 @@ test('起轮失败回插队首、打未读并提示，不丢消息', async () =>
     assert.match(calls.flash[0][0], /上下文/);
 });
 
+test('清空会话或全部队列时取消已有的发送重试', async (t) => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    for (const action of ['clearQueueForSession', 'clearAll']) {
+        const attempted = [];
+        const {ctx} = shellCtx({startSessionTurn: async (_session, text) => {
+            attempted.push(text);
+            return {ok: false, reason: 'busy'};
+        }});
+        const shell = makeQueueShell(ctx);
+        shell.enqueueItem(item({text: '之前的内容'}));
+        await shell.flushMessageQueue('s1');
+
+        shell[action]('s1');
+        shell.enqueueItem(item({text: '清空后新入队的内容'}));
+        t.mock.timers.tick(2500);
+        await Promise.resolve();
+        assert.deepEqual(attempted, ['之前的内容']);
+        assert.equal(shell.itemsForSession('s1').length, 1);
+    }
+});
+
+test('清空期间仍在准备发送的旧条目失败后不会重新入队', async (t) => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const pending = deferred();
+    const {ctx} = shellCtx({startSessionTurn: () => pending.promise});
+    const shell = makeQueueShell(ctx);
+    shell.enqueueItem(item({text: '清空前的内容'}));
+    const first = shell.flushMessageQueue('s1');
+
+    shell.clearQueueForSession('s1');
+    shell.enqueueItem(item({text: '清空后新入队的内容'}));
+    pending.resolve({ok: false, reason: 'busy'});
+    await first;
+    t.mock.timers.tick(2500);
+    assert.deepEqual(shell.itemsForSession('s1').map((queued) => queued.text), ['清空后新入队的内容']);
+});
+
 test('并发 flush：同会话只取一个，重入直接返回', async () => {
     const pending = deferred();
     const {ctx, calls} = shellCtx({

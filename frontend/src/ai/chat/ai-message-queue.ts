@@ -413,7 +413,8 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     // 停止后队列暂停：用户点停止后排队消息不再自动冲刷，等用户点【继续】才发
     // （对齐 ZCode：stop 保留队列 + autoDrain=false + pauseReason=stopped + 显式 resume）。
     const queuePaused = new Set();      // sessionId：该会话的队列处于「停止后暂停」态
-    const flushingSessions = new Set();  // sessionId：该会话正在冲刷，重入直接返回，避免并发取队首
+    const flushingSessions = new Map<string, {cleared: boolean}>();
+    const flushRetries = new Map<string, ReturnType<typeof setTimeout>>();
     // 拖动排序：内核在起拖时快照行几何，拖动中不重绘队列（重绘会换掉行 DOM、打断拖拽）。
     let queueReorder: ReturnType<typeof createDragReorder> | null = null;
     let queueRenderPending = false;
@@ -995,16 +996,31 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
 
     // 起轮失败多为瞬态（回合租约释放 / 写盘排空的时序差）：延 2.5s 自愈重试一次。
     // 既有守卫（忙 / 草稿 / 接管卡）让重试天然防重入；持续失败由下一次自然触发点兜底。
-    function scheduleFlushRetry(sessionId: any, opts: any) {
-        if (opts && opts.fromRetry) return;
-        setTimeout(() => { flushMessageQueue(sessionId, {fromRetry: true}); }, 2500);
+    function scheduleFlushRetry(sessionId: string, opts: any) {
+        if (opts?.fromRetry || flushRetries.has(sessionId)) return;
+        const timer = setTimeout(() => {
+            if (flushRetries.get(sessionId) !== timer) return;
+            flushRetries.delete(sessionId);
+            void flushMessageQueue(sessionId, {fromRetry: true}).catch((error) => {
+                console.warn('排队消息重试失败', error);
+            });
+        }, 2500);
+        flushRetries.set(sessionId, timer);
+    }
+
+    function cancelFlushRetry(sessionId: string) {
+        const timer = flushRetries.get(sessionId);
+        if (timer === undefined) return;
+        clearTimeout(timer);
+        flushRetries.delete(sessionId);
     }
 
     // 排队项 → 内核起轮：**所有会话只有这一条发送路径**（当前会话与后台会话完全等价）。历史上这里分两条：当前会话先把文字灌回
     // 输入区再 submitText 代发，后台会话直接起轮（方案 A）。代发没提供任何发送语义——视图渲染在内核里按 viewed 判定
     // （ai-panel.js startSessionTurnInner），它只多做了「写 UI → 发 → 自己擦掉」的自偿还，并留下「await 窗口里切走会话 →
     // 文字留在别的会话输入框」的隐患。已按方案 B 统一，依据 docs/finished-plans/ai-queue-background-flush.md §4.2 / §10。
-    async function dispatchQueuedItem(session: any, item: any, opts: any) {
+    async function dispatchQueuedItem(session: any, item: any, opts: any, flush: {cleared: boolean}) {
+        if (flush.cleared) return;
         if (!startSessionTurn) {
             // 没接内核（测试桩 / 旧装配）：不发送也不丢，留队等下次触发
             restoreQueuedItem(session, item);
@@ -1026,7 +1042,7 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
         } catch (e) {
             result = {ok: false, reason: 'error', error: ((e as Error)?.message) || String(e)};
         }
-        if (result && result.ok === true) return;
+        if (flush.cleared || result?.ok === true) return;
         restoreQueuedItem(session, item);
         if (result && result.reason === 'over_budget' && onQueueOverBudget) {
             // 消息塞不下：兜底触发一次自动压缩腾地方。消息已退回队列，压缩完成后
@@ -1056,11 +1072,13 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     // opts.fromRetry：失败自动重试的那次调用——防止重试自身失败后再排下一次。
     async function flushMessageQueue(sessionId: any, opts?: any) {
         if (!sessionId || flushingSessions.has(sessionId)) return;
-        flushingSessions.add(sessionId);
+        const flush = {cleared: false};
+        flushingSessions.set(sessionId, flush);
         try {
             const taken = takeQueuedItem(sessionId);
             if (!taken) return;
-            return await dispatchQueuedItem(taken.session, taken.item, opts);
+            cancelFlushRetry(sessionId);
+            return await dispatchQueuedItem(taken.session, taken.item, opts, flush);
         } finally {
             flushingSessions.delete(sessionId);
         }
@@ -1068,6 +1086,9 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
 
 
     function clearQueueForSession(sessionId: any) {
+        const flush = flushingSessions.get(sessionId);
+        if (flush) flush.cleared = true;
+        cancelFlushRetry(sessionId);
         model.clearForSession(sessionId);
         interjectPending.delete(sessionId);
         queuePaused.delete(sessionId);
@@ -1102,6 +1123,9 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
     }
 
     function clearAll() {
+        for (const flush of flushingSessions.values()) flush.cleared = true;
+        for (const timer of flushRetries.values()) clearTimeout(timer);
+        flushRetries.clear();
         model.clearAll();
         interjectPending.clear();
         queuePaused.clear();

@@ -98,6 +98,33 @@ test('占位写盘只写 meta：未改不写，改 unread 只写一次且条数�
     assert.equal(calls.rewrite, 0, '占位绝不能整份重写日志');
 });
 
+test('未改动的占位会话跳过写队列，随后显式保存仍写入新值', async () => {
+    const {store, calls, normalizeSession} = makeStore({a: 3});
+    const [stub] = store.toStubs(await store.loadMetas(), normalizeSession);
+    const unchanged = store.persistSession(stub);
+    stub.title = '改名';
+    await unchanged;
+    assert.deepEqual(calls.meta, []);
+
+    await store.persistSession(stub);
+    assert.equal(calls.meta.length, 1);
+    assert.equal(calls.meta[0].meta.title, '改名');
+});
+
+test('占位写入尚在进行时，改回旧值也会排入写队列', async () => {
+    const {store, calls, normalizeSession} = makeStore({a: 3});
+    const [stub] = store.toStubs(await store.loadMetas(), normalizeSession);
+    const originalTitle = stub.title;
+    stub.title = '临时标题';
+    const first = store.persistSession(stub);
+    await Promise.resolve();
+    assert.equal(calls.meta.length, 1);
+
+    stub.title = originalTitle;
+    await Promise.all([first, store.persistSession(stub)]);
+    assert.deepEqual(calls.meta.map(({meta}) => meta.title), ['临时标题', originalTitle]);
+});
+
 test('归档 / 清空 / 整份重写拒绝占位会话', async () => {
     const {store, normalizeSession} = makeStore({a: 3});
     const stubs = store.toStubs(await store.loadMetas(), normalizeSession);
@@ -194,6 +221,52 @@ test('对话日志：占位 / 正文读取失败的会话不写 md（SaveFile �
     const healthy = {id: 's3', title: 't', messages: [{role: 'user', content: 'hi', ts: 1}], archived: []};
     await log.saveConversationLog(healthy);
     assert.equal(saved.length, 1, '正常会话照常落 md');
+});
+
+test('对话日志：首份写入阻塞时，连续 30 轮只补写最新完整内容', async (t) => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    let releaseFirst = () => {};
+    const firstWrite = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const saved: string[] = [];
+    const log = createAIConversationLog({
+        backend: {
+            SaveFile: async (_path, text) => {
+                saved.push(text);
+                if (saved.length === 1) await firstWrite;
+            },
+            SaveDataURL: async () => {},
+        },
+        getConfig: () => ({logEnabled: true, profiles: []}),
+        ensureLogDir: async () => 'D:/logs',
+        persistSessions: () => {},
+        flash: () => {},
+        notifyFailure: () => {},
+        askStateLabel: () => '',
+        askResultText: () => '',
+        joinPath: (a, b) => a + '/' + b,
+    });
+    const session = {id: 's1', title: 't', messages: [], archived: []};
+    const waitForWrites = () => new Promise<void>((resolve) => setImmediate(resolve));
+    for (let turn = 1; turn <= 30; turn++) {
+        session.messages.push({role: 'user', content: '排队消息 ' + turn, ts: turn});
+        log.queueLogSave(session);
+        if (turn < 30) t.mock.timers.tick(400);
+        if (turn === 1) await waitForWrites();
+    }
+    assert.equal(saved.length, 1);
+    releaseFirst();
+    await waitForWrites();
+    t.mock.timers.tick(400);
+    await waitForWrites();
+    assert.equal(saved.length, 2);
+    assert.deepEqual(saved[1].match(/排队消息 \d+/g), session.messages.map((message) => message.content));
+
+    session.messages.push({role: 'user', content: '新一轮', ts: 31});
+    log.queueLogSave(session);
+    t.mock.timers.tick(400);
+    await waitForWrites();
+    assert.equal(saved.length, 3);
+    assert.match(saved[2], /新一轮/);
 });
 
 test('hydrateSession 读失败：清占位 + 打 _loadError（等于禁止写盘）', async () => {

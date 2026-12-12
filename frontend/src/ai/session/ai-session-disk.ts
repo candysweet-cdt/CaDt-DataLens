@@ -362,15 +362,19 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
         return events;
     }
 
-    async function writeMetaIfChanged(session: any, force: any) {
+    function metaForWrite(session: any) {
         // 缺省兜底值不许覆盖磁盘旧值：会话对象可能来自残缺副本（占位 / 读盘失败 / 重读替换），
         // 而 buildSessionMeta 对每个字段都兜底，直接写会把 scope/profileId/modelId/worktree/
         // archivedUsage 一起写成"合法缺省值"并永久固化（四个字段同时丢）。
-        const meta = preserveSuspiciousMeta(buildSessionMeta(session), session._metaDisk, {
+        return preserveSuspiciousMeta(buildSessionMeta(session), session._metaDisk, {
             session,
             worktreeCleared: session._worktreeCleared === true,
             archivedUsageCleared: session._archivedUsageCleared === true,
         });
+    }
+
+    async function writeMetaIfChanged(session: any, force: any) {
+        const meta = metaForWrite(session);
         const signature = metaSignature(meta);
         if (!force && signature === session._metaSig) return;
         session.updatedAt = Date.now();
@@ -385,6 +389,17 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
         session._metaWrittenAt = Date.now();
         // 落过盘了：面板打开时的 meta 对账靠它区分「新建还没写完」和「别处删了」
         session._unsaved = false;
+    }
+
+    function canSkipStubPersist(session: any) {
+        // 写入未结束时，内存里的签名可能还是旧值。把本次状态交给串行队列复核。
+        if (hasPendingWrite(session.id) || lastErrors.has(textOf(session.id))) return false;
+        try {
+            return metaSignature(metaForWrite(session)) === session._metaSig;
+        } catch {
+            // 元数据异常交给原有写队列记录，避免预检中断其他会话的保存。
+            return false;
+        }
     }
 
     // 增量持久化：按 _mid 找共同前缀，截断后追加新消息。
@@ -403,6 +418,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
         // 懒加载占位会话（正文还没读上来）：内存里的 messages 是空的，走日志重写会把历史抹平。
         // 只允许写 meta（标题 / 未读 / 置顶 / 待办 / 归档态都在里面）。
         if (session._stub) {
+            if (canSkipStubPersist(session)) return Promise.resolve();
             return enqueue(session.id, async () => {
                 // 基线由 toStubs 按读盘时的 meta 记好：没真改过就不写（否则每次 persistSessions
                 // 都会给几十个占位各写一次 meta.json）
@@ -1393,7 +1409,7 @@ export function createAIConversationLog(ctx: AIConversationLogDeps) {
 
     let logSaveErrorShown = false;
     const logTimers = new Map();
-    const logQueues = new Map();
+    const logWriters = new Map<string, {pending: any}>();
 
     function logTimestamp(ts: any) {
         return new Date(Number(ts) || Date.now()).toLocaleString();
@@ -1591,18 +1607,38 @@ export function createAIConversationLog(ctx: AIConversationLogDeps) {
         }
     }
 
+    async function writeQueuedConversationLog(session: any) {
+        if (session._stub || session._loadError) return;
+        const sessionId = session.id;
+        const writer = {pending: session};
+        logWriters.set(sessionId, writer);
+        try {
+            while (writer.pending) {
+                const next = writer.pending;
+                writer.pending = null;
+                await saveConversationLog(next).catch((error) => {
+                    console.warn('对话日志写入任务异常', error);
+                });
+            }
+        } finally {
+            logWriters.delete(sessionId);
+        }
+    }
+
     function queueLogSave(session: any) {
-        if (!getConfig().logEnabled || !session) return;
-        const existing = logTimers.get(session.id);
+        if (!getConfig().logEnabled || !session || session._stub || session._loadError) return;
+        const sessionId = session.id;
+        const active = logWriters.get(sessionId);
+        if (active) {
+            // 每次保存都会重建整份日志，写入期间只保留最新一次待写请求。
+            active.pending = session;
+            return;
+        }
+        const existing = logTimers.get(sessionId);
         if (existing) clearTimeout(existing);
-        logTimers.set(session.id, setTimeout(() => {
-            logTimers.delete(session.id);
-            const previous = logQueues.get(session.id) || Promise.resolve();
-            const next = previous.catch(() => {}).then(() => saveConversationLog(session));
-            logQueues.set(session.id, next);
-            next.finally(() => {
-                if (logQueues.get(session.id) === next) logQueues.delete(session.id);
-            });
+        logTimers.set(sessionId, setTimeout(() => {
+            logTimers.delete(sessionId);
+            void writeQueuedConversationLog(session);
         }, 400));
     }
 

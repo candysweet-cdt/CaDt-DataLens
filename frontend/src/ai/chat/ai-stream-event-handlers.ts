@@ -136,12 +136,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
         current.naturalEnd = payload.naturalEnd === true;
         current.sourceReusable = payload.sourceReusable === true;
         if (payload.thinkingSignature) current.assistant.thinkingSignature = payload.thinkingSignature;
-        if (payload.usage) {
-            current.assistant.usage = payload.usage;
-            // 工具轮会直接 return（不经过 finishStream），每轮都要上报；
-            // 幂等键是 sessionId+消息 ts，finishStream 再报一次也只是 upsert
-            deps.turn.reportUsage(current.sessionId, current.assistant);
-        }
+        if (payload.usage) current.assistant.usage = payload.usage;
         if (payload.finishReason === 'stopped') {
             current.assistant.status = 'stopped';
             deps.turn.finish(current);
@@ -163,6 +158,8 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
             return;
         }
         if (payload.finishReason === 'tool' && calls.length) {
+            // 工具续轮跳过 finishStream，这条请求的用量在这里记。
+            if (payload.usage) deps.turn.reportUsage(current.sessionId, current.assistant);
             current.assistant.status = 'done';
             current.assistant.toolCalls = calls;
             const session = deps.sessions.byId(current.sessionId);
@@ -216,6 +213,7 @@ export function createStreamEventHandlers(deps: StreamEventHandlersDeps): Stream
             if (session) {
                 commitThinkTime(current);
                 current.assistant.status = 'done';
+                if (payload.usage) deps.turn.reportUsage(current.sessionId, current.assistant);
                 const assistant = deps.turn.newAssistantMessage(deps.sessions.profileOf(session), deps.sessions.entryOf(session));
                 assistant.planMode = !!current.plan;
                 session.messages.push(assistant);

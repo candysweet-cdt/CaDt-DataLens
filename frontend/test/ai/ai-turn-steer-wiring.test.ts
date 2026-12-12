@@ -151,10 +151,11 @@ test('wait_agent 档位：全档下发（只读档也等得到插话 / 计时器
 
 test('flushMessageQueue：唯一分派路径走内核起轮，失败自动重试一次（瞬态失败自愈，不无限打转）', () => {
     // 重试逻辑收在 scheduleFlushRetry（唯一发送路径共用），fromRetry 是防无限打转的标记
-    const retry = sliceFunction(queue, 'function scheduleFlushRetry(sessionId: any, opts: any) {');
-    assert.match(retry, /opts && opts\.fromRetry/, '重试那次调用必须带标记');
-    assert.match(retry, /setTimeout\(\(\) => \{ flushMessageQueue\(sessionId, \{fromRetry: true\}\); \}, 2500\)/);
-    const dispatch = sliceBetween(queue, 'async function dispatchQueuedItem(session: any, item: any, opts: any) {',
+    const retry = sliceFunction(queue, 'function scheduleFlushRetry(');
+    assert.match(retry, /opts\?\.fromRetry/, '自动重试不能再排下一次');
+    assert.match(retry, /setTimeout\(\(\) => \{[\s\S]*flushMessageQueue\(sessionId, \{fromRetry: true\}\)[\s\S]*\}, 2500\)/,
+        '失败后仍由同一发送路径自动重试一次');
+    const dispatch = sliceBetween(queue, 'async function dispatchQueuedItem(',
         '// 发送失败要让用户看得见');
     assert.match(dispatch, /scheduleFlushRetry\(session\.id, opts\)/, '起轮失败要排重试');
     // 所有会话（含当前会话）都走内核起轮，不能退回「当前会话灌输入区代发」的第二条路
@@ -165,7 +166,7 @@ test('flushMessageQueue：唯一分派路径走内核起轮，失败自动重试
     // 冲刷只有一条分派：不许再按 currentSession 分叉、也不许再碰 submitText
     const flush = sliceBetween(queue, 'async function flushMessageQueue(sessionId: any, opts?: any) {',
         'function clearQueueForSession');
-    assert.match(flush, /dispatchQueuedItem\(taken\.session, taken\.item, opts\)/);
+    assert.match(flush, /dispatchQueuedItem\(taken\.session, taken\.item, opts, flush\)/);
     assert.equal(flush.includes('submitText'), false, '冲刷不再经过输入区代发');
     assert.equal(/flushThroughComposer|flushInBackground/.test(queue), false, '两条旧发送路径已合并');
 });

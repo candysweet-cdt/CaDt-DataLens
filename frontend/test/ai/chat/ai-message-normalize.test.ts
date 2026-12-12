@@ -44,6 +44,24 @@ test('旧会话没有 silent 字段时，按内容前缀认回机械注入块', 
     assert.equal(normalizeMessage({role: 'user', content: '普通问题'}).silent, false);
 });
 
+test('跨会话来源标记：重启读回仍保留，缺来源 id 的非法值不保留', () => {
+    const m = normalizeMessage({
+        role: 'user', content: '继续',
+        crossSession: {fromSessionId: 'src-1', fromSessionTitle: '源会话'},
+    });
+    assert.deepEqual(m.crossSession, {fromSessionId: 'src-1', fromSessionTitle: '源会话'},
+        '来源标签靠这个字段渲染，读回归一化丢了它重启后标签就消失');
+
+    const noId = normalizeMessage({
+        role: 'user', content: '继续',
+        crossSession: {fromSessionTitle: '无 id'},
+    });
+    assert.equal('crossSession' in noId, false, '没有来源 id 的标记不保留，与起轮侧口径一致');
+
+    const plain = normalizeMessage({role: 'user', content: '普通问题'});
+    assert.equal('crossSession' in plain, false, '普通用户消息不带来源标记');
+});
+
 test('切换模型的留痕行：kind 与四字段都要保住', () => {
     const m = normalizeMessage({
         role: 'user', content: '已切换模型',

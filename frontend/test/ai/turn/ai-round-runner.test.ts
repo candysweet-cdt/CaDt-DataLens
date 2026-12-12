@@ -215,6 +215,26 @@ test('startRound：后端 reject → 走 finishStreamError 统一收尾', async 
     assert.deepEqual(w.calls.released, ['s1'], '错误路径同样要释放租约');
 });
 
+test('前一个请求迟到的拒绝不会收尾同一流的工具续轮', async () => {
+    let rejectOld: (error: Error) => void;
+    const oldRequest = new Promise<void>((_resolve, reject) => { rejectOld = reject; });
+    const w = makeWorld();
+    let sent = 0;
+    w.deps.backend.AISendChat = () => (++sent === 1 ? oldRequest : Promise.resolve());
+    w.runner.startRound(w.s);
+
+    const nextAssistant = {role: 'assistant', content: '', status: 'streaming'};
+    w.session.messages.push(nextAssistant);
+    w.s.assistant = nextAssistant;
+    w.runner.startRound(w.s);
+    rejectOld(new Error('上一个请求的迟到错误'));
+    await Promise.resolve();
+
+    assert.equal(sent, 2);
+    assert.equal(nextAssistant.status, 'streaming');
+    assert.deepEqual(w.calls.released, []);
+});
+
 test('finishStream：停止 → steer 降级排队（不丢用户说过的话）；自然结束同样降级', () => {
     const stopped = makeWorld();
     stopped.s.stopped = true;
@@ -237,6 +257,23 @@ test('finishStream：租约只释放一次，在飞标记清掉，未查看时�
     // 再收一次不会重复释放
     w.runner.finishStream(w.s);
     assert.deepEqual(w.calls.released, ['s1']);
+    assert.equal(w.calls.messages.filter((event) => event[2] === 'close').length, 1);
+});
+
+test('旧工具批次迟到报错时不会清掉新一轮在飞状态', () => {
+    const w = makeWorld();
+    w.runner.finishStream(w.s);
+    const next = {...w.s, finished: false, leaseHeld: true, baseRound: 2};
+    w.deps.streams.get = () => next;
+    w.session.turnInFlight = true;
+    const events = w.calls.ui.length;
+    w.runner.finishStreamError('context length exceeded', w.s);
+
+    assert.equal(w.session.turnInFlight, true);
+    assert.equal(w.calls.ui.length, events);
+    assert.equal(w.calls.messages.filter((event) => event[2] === 'close').length, 1);
+    assert.equal(w.assistant.status, 'done');
+    assert.equal(w.calls.overflow, undefined);
 });
 
 test('finishStream：有排队项就在收尾时冲刷，且先判定 shouldFlush 再冲', () => {

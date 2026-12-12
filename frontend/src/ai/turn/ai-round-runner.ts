@@ -175,6 +175,9 @@ export type AIRoundRunnerDeps = {
 
 // ===== 回合运行器（createAIRoundRunner：startRound 起轮 → finishStream 收尾 / finishStreamError 错误收尾） =====
 export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
+    function ownsTurn(stream: any): boolean {
+        return !!stream && !stream.finished && deps.streams.get(stream.sessionId) === stream;
+    }
     // 三个入口都必带「要处理的那条流」：模块没有「当前流」这个概念，也就不会拿错别人的流。
     function startRound(target: any) {
         const s = target;
@@ -375,10 +378,12 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
     // 单次发送：Promise 拒绝与同步异常都汇入 handleRoundSendError（流开始前的失败才有重发机会——
     // 401/403 在状态行冒泡，此刻本轮尚未发出任何流事件，换成员重发不会截断半截流）。
     function sendRoundRequest(s: any, apiMessages: any[]) {
-        const result = deps.backend.AISendChat(s.roundId, s.profileCfg, apiMessages, s.tools, deps.getConfig().retryMax);
+        const requestId = s.roundId;
+        const result = deps.backend.AISendChat(requestId, s.profileCfg, apiMessages, s.tools, deps.getConfig().retryMax);
         if (result && typeof result.then === 'function') {
             result.catch((e: any) => {
-                if (deps.streams.get(s.sessionId) !== s) return;
+                // 工具续轮沿用同一个流对象，迟到的拒绝还需要按请求 ID 校验归属。
+                if (!ownsTurn(s) || s.roundId !== requestId) return;
                 handleRoundSendError(((e as any) && (e as any).message) || String(e || '请求失败'), s, apiMessages);
             });
         }
@@ -403,7 +408,7 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
 
     function finishStreamError(message: any, target: any) {
         const current = target;
-        if (!current) return;
+        if (!ownsTurn(current)) return;
         // 插桩点 agent/request-error（Cordis waterfall）：请求失败时，插件可改写错误文案；
         // 返回非字符串时忽略原文继续。
         let text = String(message || '请求失败');
@@ -426,7 +431,8 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
     function finishStream(target: any) {
         // 只收尾指定的那条流：别的会话可能还在生成，不能碰它们的注册与 UI。
         const current = target;
-        if (!current) return;
+        if (!ownsTurn(current)) return;
+        current.finished = true;
         // 回合收尾：日志里落一条 turn/close。崩溃路径走不到这里（进程已死），
         // 由载入时的未闭合回合检测补 crash。
         deps.audit.turnEvent(current.sessionId, current.sessionId + '#' + current.baseRound, 'close',
@@ -438,7 +444,6 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             clearTimeout(current.renderTimer);
             current.renderTimer = 0;
         }
-        current.finished = true;
         const wasViewed = !!(deps.currentSession() && deps.currentSession().id === current.sessionId);
         deps.ui.notify({type: 'think-time-commit', stream: current});
         deps.ui.notify({type: 'round-timing-commit', stream: current});

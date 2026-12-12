@@ -169,6 +169,16 @@ test('ai-done（stopped）：清提示条 → 收循环确认卡 → 清渲染�
     assert.equal(current.assistant.finishReason, 'stopped');
 });
 
+test('ai-done（正常结束）：只把用量交给回合收尾写一次', () => {
+    const {handlers, calls, names} = setup();
+    const current = makeStream();
+    const usage = {promptTokens: 12, completionTokens: 3};
+    handlers['ai-done'](current, {finishReason: 'stop', usage}, false);
+    assert.equal(current.assistant.usage, usage);
+    assert.deepEqual(calls.filter((call) => call[0] === 'finish'), [['finish', current]]);
+    assert.ok(!names().includes('reportUsage'));
+});
+
 test('ai-done（tool）：装配 calls 与参数错误表，交给工具批次且不收尾', async () => {
     const session = {id: 's1', messages: []};
     const current = makeStream();
@@ -178,7 +188,7 @@ test('ai-done（tool）：装配 calls 与参数错误表，交给工具批次�
     });
     current.toolCalls.set(0, {id: '', name: 'read_file', arguments: '{"path":"a"}'});
     current.toolCalls.set(1, {id: '', name: 'write_file', arguments: 'not json at all'});
-    handlers['ai-done'](current, {finishReason: 'tool'}, true);
+    handlers['ai-done'](current, {finishReason: 'tool', usage: {completionTokens: 3}}, true);
     await Promise.resolve();
 
     const fired = calls.filter((c) => c[0] === 'handleToolRound');
@@ -193,6 +203,7 @@ test('ai-done（tool）：装配 calls 与参数错误表，交给工具批次�
         'onScreen 且有卡片时才原地刷一次（wrap 由宿主的 querySelector 找到）');
     assert.equal(calls.find((c) => c[0] === 'updateAssistant')[1], 'WRAP');
     assert.equal(names().includes('finish'), false, '工具轮不能收尾（下一轮请求还没发）');
+    assert.equal(names().filter((name) => name === 'reportUsage').length, 1);
     assert.equal(current.assistant.status, 'done');
 });
 
@@ -203,8 +214,9 @@ test('ai-done（stop 空回复）：替换掉空 assistant 并自动续一轮', 
     const {handlers, calls, names} = setup({
         current: session, open: true, sessionFor: (id) => (id === 's1' ? session : null),
     });
-    handlers['ai-done'](current, {finishReason: 'stop'}, true);
-    assert.ok(names().includes('reportUsage'), '被替换掉的那条 assistant 的用量要先记下来');
+    handlers['ai-done'](current, {finishReason: 'stop', usage: {promptTokens: 12}}, true);
+    assert.equal(names().filter((name) => name === 'reportUsage').length, 1,
+        '被替换掉的那条 assistant 的用量只记一次');
     assert.notEqual(current.assistant, assistant, '必须换成新的 assistant 占位');
     assert.equal(current.emptyRetried, true);
     assert.equal(session.messages[session.messages.length - 1], current.assistant);
@@ -224,12 +236,12 @@ test('ai-done（stop 且有待发 steer）：新建占位再起下一轮，不�
         current: session, open: false, steer: true,
         sessionFor: (id) => (id === 's1' ? session : null),
     });
-    handlers['ai-done'](current, {finishReason: 'stop'}, false);
+    handlers['ai-done'](current, {finishReason: 'stop', usage: {completionTokens: 3}}, false);
     assert.equal(assistant.status, 'done');
     assert.ok(assistant.thinkMs >= 0, 'think 时间要落在旧消息上');
     assert.notEqual(current.assistant, assistant);
     assert.equal(current.assistant.planMode, true, '新占位继承本轮的计划模式标记');
-    assert.deepEqual(names(), ['clearRetry', 'clearQueue', 'cancelLoopGuard', 'hasSteer', 'newAssistantMessage',
+    assert.deepEqual(names(), ['clearRetry', 'clearQueue', 'cancelLoopGuard', 'hasSteer', 'reportUsage', 'newAssistantMessage',
         'persist', 'startRound']);
     assert.equal(current.firstTokenAt, 0, '新一轮的首 token 时刻要归零');
 });
