@@ -401,12 +401,14 @@ test('等待 / 协作 / 会话类工具卡头给人话，不摆原始参数 JSON
     }
 });
 
-// 表格「复制原始 Markdown」：enhanceAITables 只认带 data-md-table 的表格（渲染期注入，
-// 见 core/render/markdown.ts 的 table_open 规则），包 .ai-table-wrap + 复制钮，
-// 点击解码 base64 后走 copyText。两条增强链都必须挂：enhanceAnswerBody（子代理详情 / 群聊）
+// 表格浮动工具条：enhanceAITables 只认带 data-md-table 的表格（渲染期注入，
+// 见 core/render/markdown.ts 的 table_open 规则），包 .ai-table-wrap + 通用工具条
+// （core/ui/block-toolbar.ts 纯渲染，复制/全屏动作与回调都在这里决定），
+// 复制钮点击解码 base64 后走 copyText，全屏钮把表格克隆进查看层。
+// 两条增强链都必须挂：enhanceAnswerBody（子代理详情 / 群聊）
 // 与 updateAssistantElement（主消息区手写序列）——只挂前者主消息区就没有按钮。
 // 本模块在 Node 下无法真跑 DOM（工厂依赖庞大），按仓库惯例做源码接线断言 + CSS 断言。
-test('表格复制钮接线：enhanceAITables 定义、两处挂载、去重与解码复制', () => {
+test('表格浮动工具条接线：enhanceAITables 定义、两处挂载、去重、解码复制与全屏', () => {
     const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
     const fn = src.slice(src.indexOf('function enhanceAITables'), src.indexOf('// 流式 ± 行数'));
     assert.ok(fn.length > 100, 'enhanceAITables 源码切片失效');
@@ -414,42 +416,54 @@ test('表格复制钮接线：enhanceAITables 定义、两处挂载、去重与�
         '必须只认带 data-md-table 的表格（没开 aiTableCopy 的渲染面天然无属性、不长按钮）');
     assert.match(fn, /closest\('\.ai-table-wrap'\)/, '增量重渲染必须去重，已包过的不再包第二层');
     assert.match(fn, /wrap\.className = 'ai-table-wrap'/, '必须包 .ai-table-wrap 层');
-    assert.match(fn, /button\.className = 'ai-table-copy'/, '复制钮必须是 .ai-table-copy');
-    assert.match(fn, /button\.dataset\.tip = '复制表格'/, '复制钮必须带 data-tip');
-    assert.match(fn, /button\.setAttribute\('aria-label', '复制表格'\)/, '复制钮必须带 aria-label');
+    assert.match(fn, /createBlockToolbar\(\[/, '工具条必须走通用纯渲染组件（block-toolbar），不自建钮');
+    assert.match(fn, /icon: 'copy',\s*\n\s*tip: '复制表格',/, '复制钮必须在动作列表里声明图标与提示');
+    assert.match(fn, /icon: 'expand-diagonal',\s*\n\s*tip: '全屏查看表格',/, '全屏钮必须在动作列表里声明图标与提示');
     assert.match(fn, /decodeMermaidSource\(table\.dataset\.mdTable/,
-        '点击必须解码 data-md-table（base64）再复制');
+        '复制钮点击必须解码 data-md-table（base64）再复制');
     assert.match(fn, /copyText\(src, '表格'\)/, '必须走 copyText 复制原始 Markdown');
+    assert.match(fn, /onClick: \(\) => openTableFullscreen\(table\)/, '全屏钮点击必须打开表格查看层');
+    assert.match(fn, /function openTableFullscreen\(table: any\)/, '表格查看层函数必须存在');
+    assert.match(fn, /overlayStack\.open\(\{[\s\S]*?id: 'ai-table-fullscreen',\s*\n\s*kind: 'lightbox',/,
+        '查看层必须经弹层栈注册（lightbox 档），Esc 归栈序分发，不自挂监听');
+    assert.match(fn, /table\.cloneNode\(true\)/, '查看层必须克隆原表格节点，不重建 DOM');
     // 两处挂载：enhanceAnswerBody（子代理详情 / 群聊）与 updateAssistantElement（主消息区）
     const answer = src.slice(src.indexOf('function enhanceAnswerBody'), src.indexOf('function enhanceAICodeBlocks'));
-    assert.match(answer, /enhanceAITables\(root\);/, 'enhanceAnswerBody 必须挂 enhanceAITables');
+    assert.match(answer, /enhanceAITables\(root, \{streaming\}\);/,
+        'enhanceAnswerBody 必须挂 enhanceAITables 并把 streaming 透传下去');
     const update = src.slice(src.indexOf('function updateAssistantElement'));
-    assert.match(update, /enhanceAITables\(md\);/, '主消息区 updateAssistantElement 必须挂 enhanceAITables(md)');
+    assert.match(update, /enhanceAITables\(md, \{streaming: !!streaming\}\);/,
+        '主消息区 updateAssistantElement 必须挂 enhanceAITables(md) 并把 streaming 透传下去');
+    // 流式期间整段跳过：流式中正文每 80ms 全量重建，浮条随之重建 → 悬停显隐逐帧重放（按钮疯狂闪动）
+    assert.match(fn, /if \(opts && opts\.streaming\) return;/,
+        '流式期间必须跳过表格工具条（等收尾那次非流式重渲染再挂）');
     // 思考链不挂：enhanceAICodeBlocks 不得顺带调它（思考链的表格不该长按钮）
     const code = src.slice(src.indexOf('function enhanceAICodeBlocks'), src.indexOf('function enhanceAITables'));
-    assert.ok(!/enhanceAITables/.test(code), 'enhanceAICodeBlocks 不得调 enhanceAITables（思考链共用它）');
+    assert.ok(!/enhanceAITables/.test(code), 'enhanceAICodeBlocks 不得顺带调 enhanceAITables（思考链共用它）');
     // 对外导出供接线守卫与外部调用
     assert.match(src, /enhanceAITables,\s*\n\s*enhanceAnswerBody,/, '工厂返回值必须导出 enhanceAITables');
 });
 
-test('表格复制钮样式：悬停显形 + 键盘聚焦显形 + 触屏常驻 + 悬浮不占文档流', () => {
+test('表格浮动工具条样式：包层预留间距、工具条浮在表格上方、悬停/聚焦显形、触屏常驻', () => {
     const css = readAllStyles();
     assert.match(css, /\.ai-table-wrap \{[^}]*position: relative;/,
-        '包层必须是定位上下文，复制钮才能悬浮在表格右上角');
-    assert.ok(!/\.ai-table-wrap \{[^}]*padding-top/.test(css),
-        '包层不得留白占位（旧 padding-top:20px 把按钮顶成单独一行，作者反馈难看）');
-    assert.match(css, /\.ai-table-copy \{[^}]*position: absolute;[^}]*background: var\(--panel2\);/,
-        '复制钮必须绝对定位悬浮，且底色与表头同色（压住表头文字不露底）');
-    assert.match(css, /\.ai-table-copy \{[^}]*opacity: 0;[^}]*pointer-events: none;/,
-        '复制钮默认隐藏');
-    assert.match(css, /\.ai-table-wrap:hover \.ai-table-copy,\s*\.ai-table-wrap:focus-within \.ai-table-copy \{[^}]*opacity: 1;[^}]*pointer-events: auto;/,
+        '包层必须是定位上下文，工具条才能浮在表格上方');
+    assert.match(css, /\.ai-table-wrap \{[^}]*padding-top: var\(--sp-7\);/,
+        '包层顶部必须预留一条间距，工具条浮在这条间距里、不压表头');
+    assert.match(css, /\.ai-table-wrap > \.block-toolbar \{[^}]*position: absolute;[^}]*top: 0;[^}]*right: 0;/,
+        '工具条必须绝对定位在包层右上角上方');
+    assert.match(css, /\.ai-table-wrap > \.block-toolbar \{[^}]*opacity: 0;[^}]*pointer-events: none;/,
+        '工具条默认隐藏');
+    assert.match(css, /\.ai-table-wrap:hover > \.block-toolbar,\s*\.ai-table-wrap:focus-within > \.block-toolbar \{[^}]*opacity: 1;[^}]*pointer-events: auto;/,
         '悬停整张表或键盘聚焦时必须显形（只走 :hover 会伤键盘用户）');
-    assert.match(css, /@media \(hover: none\) \{\s*\.ai-table-copy \{ opacity: \.55;/,
-        '触屏无 hover，按钮必须常驻低透明度显形');
+    assert.match(css, /@media \(hover: none\) \{\s*\.ai-table-wrap > \.block-toolbar \{ opacity: \.55;/,
+        '触屏无 hover，工具条必须常驻低透明度显形');
     assert.match(css, /\.ai-table-wrap:first-child \{ margin-top: 0; \}/,
         '包层后表格不再是 .ai-md 直接子元素，首元素间距规则必须补');
     assert.match(css, /\.ai-table-wrap:last-child \{ margin-bottom: 0; \}/,
         '包层后表格不再是 .ai-md 直接子元素，末元素间距规则必须补');
+    assert.match(css, /\.ai-table-fullscreen \{[^}]*position: absolute;/,
+        '全屏查看层必须存在并铺满宿主');
 });
 
 // S0-1：工具卡折叠偏好归本模块自持（原来由宿主闭包声明、经 ctx 传入）。

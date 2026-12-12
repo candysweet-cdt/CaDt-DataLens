@@ -15,6 +15,9 @@ export function createImageLightbox(host: any, options: any = {}) {
     let img: HTMLImageElement | null = null;
     let titleNode: HTMLElement | null = null;
     let zoomNode: HTMLElement | null = null;
+    let fitBtn: HTMLButtonElement | null = null;
+    let zoomInBtn: HTMLButtonElement | null = null;
+    let zoomOutBtn: HTMLButtonElement | null = null;
     let image: HTMLImageElement | null = null;
     let opened = false;
     let openSeq = 0;
@@ -40,6 +43,9 @@ export function createImageLightbox(host: any, options: any = {}) {
             img = null;
             titleNode = null;
             zoomNode = null;
+            fitBtn = null;
+            zoomInBtn = null;
+            zoomOutBtn = null;
         }
         root = document.createElement('div');
         root!.className = 'img-lightbox hidden';
@@ -57,12 +63,24 @@ export function createImageLightbox(host: any, options: any = {}) {
         hint.dataset.tip = '滚轮缩放 · 拖动平移 · 双击原始大小 · 右键复制 / 另存为';
         zoomNode = document.createElement('span');
         zoomNode!.className = 'img-lightbox-zoom';
+        const makeBtn = (icon: string, label: string, className: string) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = className;
+            button.setAttribute('aria-label', label);
+            button.dataset.tip = label;
+            button.innerHTML = iconSvg(icon, 14);
+            return button;
+        };
+        zoomOutBtn = makeBtn('minus', '缩小', 'img-lightbox-btn');
+        zoomInBtn = makeBtn('plus', '放大', 'img-lightbox-btn');
+        fitBtn = makeBtn('expand-diagonal', '适应窗口', 'img-lightbox-btn');
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
         closeBtn.className = 'img-lightbox-close';
         closeBtn.setAttribute('aria-label', '关闭');
         closeBtn.innerHTML = iconSvg('close', 14);
-        head.append(titleNode, hint, zoomNode, closeBtn);
+        head.append(titleNode, hint, zoomOutBtn, zoomNode, zoomInBtn, fitBtn, closeBtn);
 
         stage = document.createElement('div');
         stage!.className = 'img-lightbox-stage';
@@ -78,6 +96,12 @@ export function createImageLightbox(host: any, options: any = {}) {
         host.appendChild(root);
 
         closeBtn.addEventListener('click', close);
+        zoomInBtn!.addEventListener('click', () => zoomAt(null, null, 1.18));
+        zoomOutBtn!.addEventListener('click', () => zoomAt(null, null, 1 / 1.18));
+        fitBtn!.addEventListener('click', () => {
+            if (!opened || !naturalW || !naturalH) return;
+            computeFit();
+        });
         root!.addEventListener('click', (e: any) => {
             if (!opened) return;
             // 用 pointerdown 记下的原始目标判断「点空白」：指针捕获会把 click.target 重定向到
@@ -150,11 +174,15 @@ export function createImageLightbox(host: any, options: any = {}) {
         // 更晚打开的层自然排在栈顶，不再需要 defaultPrevented / DOM 反查让路特判。
     }
 
-    // 全局监听只装一次：ensureBuilt 会因宿主重建而多次执行，放在里面会重复注册。
-    window.addEventListener('resize', () => {
-        if (!opened || !naturalW || !root || !root.isConnected) return;
+    // 全局 window.resize 只装一次：ensureBuilt 会因宿主重建而多次执行。
+    // 宿主自身的尺寸变化另由 ResizeObserver 在 open 时绑定 stage，关闭即断开。
+    function resizeToFit() {
+        if (!opened || !naturalW || !naturalH || !root || !root.isConnected) return;
         if (Math.abs(scale - fitScale) < 0.01) computeFit();
-    });
+    }
+    window.addEventListener('resize', resizeToFit);
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') resizeObserver = new ResizeObserver(resizeToFit);
     // 主题切换：查看层里的图是打开那一刻的快照（可视化卡片是静态 SVG data URL），
     // 不会随主题重渲染——继续开着就是「浅色遮罩上的深色图」。关掉让用户重开一次，
     // 比在查看层里复制一套 SSR 重渲染管线简单且不会与 widget 的主题逻辑漂移。
@@ -231,6 +259,10 @@ export function createImageLightbox(host: any, options: any = {}) {
         });
         stage!.scrollLeft = 0;
         stage!.scrollTop = 0;
+        if (resizeObserver) {
+            resizeObserver.disconnect();
+            resizeObserver.observe(stage!);
+        }
         // load / error 两条都收：解码失败（坏 data URL、超限图）时不再停在
         // 「既没放大也没提示」的黑屏——缩放开局不可用，右上角明确写「无法显示」。
         // settled 保证成功后只结算一次：load 与 decode() 常常先后都到，重复结算会把用户
@@ -274,6 +306,7 @@ export function createImageLightbox(host: any, options: any = {}) {
         stage!.classList.remove('dragging');
         root!.classList.add('hidden');
         img!.removeAttribute('src');
+        if (resizeObserver) resizeObserver.disconnect();
     }
 
     return {open, close, isOpen: () => opened};

@@ -51,9 +51,9 @@ test('面板级 class：applyPanelSettings 按设置切 ai-tool-chain-quote', ()
 test('更多菜单：显示方式 → 过程步骤样式，两项都绑 checked', () => {
     const menus = read('src/ai/settings/ai-settings-menus.ts');
     assert.match(menus, /label:\s*'过程步骤样式',\s*icon:\s*'list',\s*submenu:/, '缺少「过程步骤样式」二级菜单');
-    assert.match(menus, /label:\s*'胶囊卡片（每步一张）',\s*checked:\s*settings\.aiToolChainStyle !== 'quote'/,
+    assert.match(menus, /label:\s*'胶囊卡片',\s*checked:\s*settings\.aiToolChainStyle !== 'quote'/,
         '胶囊项 checked 未绑定当前值');
-    assert.match(menus, /label:\s*'引用块（一行一步）',\s*checked:\s*settings\.aiToolChainStyle === 'quote'/,
+    assert.match(menus, /label:\s*'引用块',\s*checked:\s*settings\.aiToolChainStyle === 'quote'/,
         '引用块项 checked 未绑定当前值');
     assert.match(menus, /function setToolChainStyle\(style: string\)[\s\S]{0,200}saveSettings\(\)[\s\S]{0,80}deps\.view\.applyPanelSettings\(\)/,
         '菜单切换未保存或未落地面板 class');

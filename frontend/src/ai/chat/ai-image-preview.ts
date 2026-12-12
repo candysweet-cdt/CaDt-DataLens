@@ -156,7 +156,7 @@ export function createAIImagePreview(deps: AIImagePreviewDeps) {
     }
 
     // 可视化卡片「全屏」：把渲染后的静态 SVG 编成 data URL 交给图片灯箱。
-    // SVG 是矢量，放大不失真，正好用于看长流程图的细节；灯箱已有滚轮缩放 / 拖拽平移 / Esc。
+    // SVG 是矢量，放大不失真；灯箱已有滚轮缩放 / 拖拽平移 / 适应窗口 / Esc。
     // 不传 image 对象 → 灯箱右键菜单拿不到 .data 会静默跳过，无副作用。
     /**
      * 静态 SVG 元素

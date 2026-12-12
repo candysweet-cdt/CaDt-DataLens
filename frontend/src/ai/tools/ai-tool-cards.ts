@@ -9,6 +9,8 @@ import {iconSvg} from '../../core/icons.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {enhanceWidgets, parkWidgetsForRerender, restoreParkedWidgets} from '../../core/render/widget.ts';
 import {decodeMermaidSource} from '../../core/render/markdown.ts';
+import {createBlockToolbar} from '../../core/ui/block-toolbar.ts';
+import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
 import {diffNoDigits} from '../chat/ai-diff-view.ts';
@@ -1009,7 +1011,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         if (!root) return 0;
         const streaming = !!(opts && opts.streaming);
         enhanceAICodeBlocks(root);
-        enhanceAITables(root);
+        enhanceAITables(root, {streaming});
         resolveAIImages(root);
         return enhanceWidgets(root, {
             streaming,
@@ -1081,12 +1083,20 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         }
     }
 
-    // 表格卡片：给带 data-md-table 的表格包一层 .ai-table-wrap，右上角放复制钮，
-    // 点击复制原始 Markdown 源码（渲染期切片 + base64，见 core/render/markdown.ts 的
-    // table_open 规则）。只认带属性的表格——没开 aiTableCopy 的渲染面（阅读模式 / 预览）
-    // 天然没有属性、不会长按钮。已包过的不再包第二层（增量重渲染去重）。
-    function enhanceAITables(root: any) {
+    // 表格卡片：给带 data-md-table 的表格包一层 .ai-table-wrap，包层顶部预留间距，
+    // 右上角上方浮一条通用工具条（core/ui/block-toolbar.ts，纯渲染）：复制钮复制原始
+    // Markdown 源码（渲染期切片 + base64，见 core/render/markdown.ts 的 table_open 规则），
+    // 全屏钮把表格克隆进铺满宿主的查看层放大看。只认带属性的表格——没开 aiTableCopy 的
+    // 渲染面（阅读模式 / 预览）天然没有属性、不会长按钮。已包过的不再包第二层（增量重渲染去重）。
+    // 工具条只负责渲染，复制/打开什么、成功后换不换图标都在这里的回调里决定。
+    // opts.streaming：流式期间整段跳过（2026-12-12 修「浮动按钮随对话渲染疯狂闪动」）——
+    // 流式中正文每 80ms 整段 innerHTML 重建（updateAssistantElement 的 mdSig 变化 → 全量重写），
+    // 包层与浮条随之被销毁重建，悬停态与 opacity 过渡逐帧重放，看上去就是按钮疯狂闪。
+    // 表格内容在流式中本来也每帧在变，复制/全屏没有意义；等这一轮收尾那次非流式重渲染
+    // 再挂上来（与思考链流式中不摆代码工具栏、可视化流式中只占位同一口径）。
+    function enhanceAITables(root: any, opts?: any) {
         if (!root) return;
+        if (opts && opts.streaming) return;
         const tables: any[] = [];
         root.querySelectorAll('.ai-md table[data-md-table]').forEach((t: any) => tables.push(t));
         for (const table of tables) {
@@ -1094,34 +1104,98 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             if (!table.parentNode) continue;
             const wrap = document.createElement('div');
             wrap.className = 'ai-table-wrap';
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'ai-table-copy';
-            button.dataset.tip = '复制表格';
-            button.setAttribute('aria-label', '复制表格');
-            button.innerHTML = iconSvg('copy', 14);
-            button.addEventListener('click', (e: any) => {
-                e.preventDefault();
-                e.stopPropagation();
-                let src = '';
-                try { src = decodeMermaidSource(table.dataset.mdTable || ''); } catch { src = ''; }
-                if (!src) return;
-                Promise.resolve(copyText(src, '表格')).then((ok: any) => {
-                    if (ok === false || button.dataset.copied) return;
-                    // 图标按钮没有文字反馈，短暂换成勾号（1s 后由重渲染或定时器复原）
-                    button.dataset.copied = '1';
-                    button.innerHTML = iconSvg('check', 14);
-                    setTimeout(() => {
-                        if (!button.isConnected) return;
-                        delete button.dataset.copied;
-                        button.innerHTML = iconSvg('copy', 14);
-                    }, 1000);
-                }).catch(() => {});
-            });
+            const toolbar = createBlockToolbar([
+                {
+                    icon: 'copy',
+                    tip: '复制表格',
+                    className: 'ai-table-copy',
+                    onClick: (button) => {
+                        let src = '';
+                        try { src = decodeMermaidSource(table.dataset.mdTable || ''); } catch { src = ''; }
+                        if (!src) return;
+                        Promise.resolve(copyText(src, '表格')).then((ok: any) => {
+                            if (ok === false || button.dataset.copied) return;
+                            // 图标按钮没有文字反馈，短暂换成勾号（1s 后由重渲染或定时器复原）
+                            button.dataset.copied = '1';
+                            button.innerHTML = iconSvg('check', 14);
+                            setTimeout(() => {
+                                if (!button.isConnected) return;
+                                delete button.dataset.copied;
+                                button.innerHTML = iconSvg('copy', 14);
+                            }, 1000);
+                        }).catch(() => {});
+                    },
+                },
+                {
+                    icon: 'expand-diagonal',
+                    tip: '全屏查看表格',
+                    className: 'ai-table-fullscreen-btn',
+                    onClick: () => openTableFullscreen(table),
+                },
+            ]);
             table.parentNode.insertBefore(wrap, table);
-            wrap.appendChild(button);
+            wrap.appendChild(toolbar);
             wrap.appendChild(table);
         }
+    }
+
+    // 表格全屏查看层：把表格克隆进铺满宿主容器的查看层放大看（宽表横向滚动）。
+    // 宿主 = 表格所在的面板容器（.ai-md 最近的定位祖先）；找不到就退到表格自身父层。
+    // Esc/关闭一律走 overlayStack（lightbox 档，与图片灯箱同档）：本层自带遮罩，
+    // 点击空白或关闭钮收口到同一条 dispose 路径，不自挂 window 级 Esc 监听。
+    let tableFullscreenHandle: any = null;
+    let tableFullscreenEl: any = null;
+    function closeTableFullscreen() {
+        if (tableFullscreenHandle) {
+            tableFullscreenHandle.dispose();
+            tableFullscreenHandle = null;
+        }
+        if (tableFullscreenEl) {
+            tableFullscreenEl.remove();
+            tableFullscreenEl = null;
+        }
+    }
+    function openTableFullscreen(table: any) {
+        if (!table) return;
+        closeTableFullscreen();
+        const host = (table.closest && table.closest('.ai-md') && table.closest('.ai-md').parentElement) || table.parentElement;
+        if (!host) return;
+        const layer = document.createElement('div');
+        layer.className = 'ai-table-fullscreen hidden';
+        layer.setAttribute('role', 'dialog');
+        layer.setAttribute('aria-modal', 'true');
+        layer.setAttribute('aria-label', '表格全屏查看');
+        const head = document.createElement('div');
+        head.className = 'ai-table-fullscreen-head';
+        const title = document.createElement('span');
+        title.className = 'ai-table-fullscreen-title';
+        title.textContent = '表格';
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'ai-table-fullscreen-close';
+        closeBtn.setAttribute('aria-label', '关闭');
+        closeBtn.innerHTML = iconSvg('close', 14);
+        head.append(title, closeBtn);
+        const stage = document.createElement('div');
+        stage.className = 'ai-table-fullscreen-stage';
+        const clone = table.cloneNode(true);
+        clone.removeAttribute('data-md-table');
+        stage.appendChild(clone);
+        layer.append(head, stage);
+        host.appendChild(layer);
+        tableFullscreenEl = layer;
+        const handle = overlayStack.open({
+            id: 'ai-table-fullscreen',
+            kind: 'lightbox',
+            el: layer,
+            onClose: () => { closeTableFullscreen(); return true; },
+        });
+        tableFullscreenHandle = handle;
+        layer.classList.remove('hidden');
+        closeBtn.addEventListener('click', () => closeTableFullscreen());
+        layer.addEventListener('click', (e: any) => {
+            if (e.target === layer || e.target === stage) closeTableFullscreen();
+        });
     }
 
     // 流式 ± 行数：write_file 用 content-so-far 对磁盘旧文本（基线每条调用异步取一次）diff；
@@ -1410,7 +1484,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     const parked = parkWidgetsForRerender(md);
                     md.innerHTML = ctx.ui.renderMarkdown(content);
                     enhanceAICodeBlocks(md);
-                    enhanceAITables(md);
+                    enhanceAITables(md, {streaming: !!streaming});
                     resolveAIImages(md);
                     if (enhanceAIFileRefs) enhanceAIFileRefs(md);
                     restoreParkedWidgets(parked, md, {streaming: !!streaming});

@@ -55,3 +55,15 @@ test('宿主整段重建后灯箱能重搭 DOM，且全局监听不重复注册'
     assert.ok(!/addEventListener\('resize'/.test(built[0]) && !/MutationObserver/.test(built[0]),
         '全局监听不得放在 ensureBuilt 内，否则每次重建都会重复注册');
 });
+
+test('全屏灯箱提供缩小、放大、适应窗口，并在宿主尺寸变化时保持适配', () => {
+    assert.match(SRC, /makeBtn\('minus', '缩小'/);
+    assert.match(SRC, /makeBtn\('plus', '放大'/);
+    assert.match(SRC, /makeBtn\('expand-diagonal', '适应窗口'/);
+    assert.match(SRC, /zoomInBtn!\.addEventListener\('click', \(\) => zoomAt\(null, null, 1\.18\)\)/);
+    assert.match(SRC, /zoomOutBtn!\.addEventListener\('click', \(\) => zoomAt\(null, null, 1 \/ 1\.18\)\)/);
+    assert.match(SRC, /fitBtn!\.addEventListener\('click'[\s\S]*?computeFit\(\)/);
+    assert.match(SRC, /new ResizeObserver\(resizeToFit\)/, '宿主面板尺寸变化必须触发重算');
+    assert.match(SRC, /resizeObserver\.observe\(stage!\)/, '观察的是实际可视区域 stage');
+    assert.match(SRC, /if \(resizeObserver\) resizeObserver\.disconnect\(\)/, '关闭时断开观察器');
+});
