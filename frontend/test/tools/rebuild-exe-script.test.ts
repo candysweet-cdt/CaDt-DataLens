@@ -1,4 +1,4 @@
-// 一键重建脚本的图标资源与 Shell 缓存刷新护栏。
+// 一键重建脚本的打包入口、图标资源与 Shell 缓存刷新护栏。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -36,6 +36,18 @@ test('rebuild-exe-dev.cmd 是 -Devtools 构建的双击入口', () => {
     // 显式传 -Devtools，否则产物与普通 rebuild-exe.cmd 无异、按钮点了没反应。
     assert.ok(devCmd.includes('rebuild-exe.ps1" -Devtools'), 'dev 入口应调用 rebuild-exe.ps1 -Devtools');
     assert.ok(!devCmd.includes('rebuild-exe.ps1" %*'), 'dev 入口不应是无参数透传的普通入口');
+});
+
+test('rebuild-exe-diagnostic.cmd 使用独立的诊断版产物', () => {
+    const diagnosticCmd = readFileSync(join(root, 'tools', 'rebuild-exe-diagnostic.cmd'), 'utf8');
+    assert.match(diagnosticCmd, /rebuild-exe\.ps1" -Diagnostic %\*/);
+    assert.match(script, /if \(\$Diagnostic\) \{\s+\$binExe = Join-Path \$root "build\\bin\\CaDt-DataLens-diagnostic\.exe"\s+\$target = \$binExe/);
+    assert.match(script, /if \(-not \$Diagnostic\) \{ Update-PortableExe \}/);
+    const preparation = script.split('function Build-AndReplace {')[1].split('    Push-Location $root')[0];
+    const [diagnostic, portable] = preparation.split('} else {');
+    assert.match(diagnostic, /if \(\$Diagnostic\) \{/);
+    assert.doesNotMatch(diagnostic, /Stop-RunningInstances/);
+    assert.match(portable, /if \(-not \$KeepRunning\) \{ Stop-RunningInstances \}/);
 });
 
 test('rebuild-exe 的测试步骤经 Invoke-Logged 归一化，不把 stderr 渲染成 NativeCommandError 噪声', () => {

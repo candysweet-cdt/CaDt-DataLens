@@ -7,10 +7,12 @@
     # 跳过测试门直接构建（测试门失败后选「2 强行构建」走同一条路）
     [switch]$SkipTest,
     # 不停运行中的实例：改用「改名让路」替换（运行中的旧 exe 改名为 datalens.running-old-*.exe）
-    [switch]$KeepRunning
+    [switch]$KeepRunning,
+    # 将当前源码构建为独立的诊断版 exe，供本地排查使用。
+    [switch]$Diagnostic
 )
 
-# rebuild-exe.ps1：一键构建 exe 并替换到仓库根目录的便携副本 datalens.exe（tools\rebuild-exe.cmd 双击入口）。
+# rebuild-exe.ps1：一键构建 exe，常规入口更新根目录便携副本，诊断入口生成独立产物。
 # 流程：先跑测试门（Go + 前端）→ 通过直接构建；未通过则显示失败摘要，可选
 # 「1 复制失败信息到剪贴板（粘贴给 AI 修复）」「2 跳过测试强行构建」「其他退出」。
 # 运行中的 exe 无法覆盖——默认先发 --quit 优雅退出（等 10 秒：各窗口结算 AI 回合并落盘），
@@ -26,6 +28,11 @@ $root = Split-Path -Parent $PSScriptRoot
 $binExe = Join-Path $root "build\bin\CaDt-DataLens.exe"
 $target = Join-Path $root "datalens.exe"
 $testLog = Join-Path $env:TEMP "cadt-rebuild-tests.log"
+if ($Diagnostic) {
+    $binExe = Join-Path $root "build\bin\CaDt-DataLens-diagnostic.exe"
+    $target = $binExe
+    $testLog = Join-Path $env:TEMP "cadt-rebuild-diagnostic-tests.log"
+}
 
 # 结束前的「按任意键退出」：双击场景由控制台 ReadKey 接住；无控制台 stdin（管道/CI）时
 # ReadKey 抛错，回退 ReadLine（EOF 立即返回，不卡）。
@@ -120,13 +127,19 @@ function Stop-RunningInstances {
     Write-Host "已关闭运行中的实例。" -ForegroundColor DarkGray
 }
 
-# ---------- 构建并替换根目录副本 ----------
+# ---------- 构建并发布所选产物 ----------
 function Build-AndReplace {
-    Get-ChildItem -Path $root -Filter "*.running-old*.exe" -File -ErrorAction SilentlyContinue |
-        ForEach-Object {
-            try { Remove-Item $_.FullName -Force -ErrorAction Stop } catch { }
-        }
-    if (-not $KeepRunning) { Stop-RunningInstances }
+    if ($Diagnostic) {
+        $running = Get-Process -Name "CaDt-DataLens-diagnostic" -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -eq $binExe }
+        if ($running) { throw "请退出正在运行的诊断版，然后重新构建：$binExe" }
+    } else {
+        Get-ChildItem -Path $root -Filter "*.running-old*.exe" -File -ErrorAction SilentlyContinue |
+            ForEach-Object {
+                try { Remove-Item $_.FullName -Force -ErrorAction Stop } catch { }
+            }
+        if (-not $KeepRunning) { Stop-RunningInstances }
+    }
 
     Push-Location $root
     try {
@@ -155,7 +168,6 @@ function Build-AndReplace {
         if ($Devtools) { $tags = "production,devtools" }
         if ($IncludeMCP) { $tags = $tags + ",mcp" }
         $syso = Join-Path $root "rsrc_windows_amd64.syso"
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $binExe) | Out-Null
         Write-Host "wails3 generate syso（图标/清单/版本资源）" -ForegroundColor Cyan
         & wails3 generate syso -arch amd64 `
             -icon (Join-Path $root "build\windows\icon.ico") `
@@ -183,7 +195,7 @@ function Build-AndReplace {
             Write-Host ("go build -tags " + $tags + " → " + $binExe) -ForegroundColor Cyan
             & go build -tags $tags -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui" -o $binExe .
             if ($LASTEXITCODE -ne 0) {
-                throw "go build 失败（退出码 $LASTEXITCODE），未替换根目录 exe。"
+                throw "go build 失败（退出码 $LASTEXITCODE）：$binExe"
             }
         } finally {
             Remove-Item $syso -Force -ErrorAction SilentlyContinue
@@ -193,6 +205,26 @@ function Build-AndReplace {
     }
     if (-not (Test-Path $binExe)) { throw "构建产物不存在：$binExe" }
 
+    if (-not $Diagnostic) { Update-PortableExe }
+
+    # exe 未必内嵌版本资源：空则回退读 wails.json 的 productVersion（版本号三处一致之一）
+    $version = (Get-Item $target).VersionInfo.ProductVersion
+    if (-not $version) {
+        try {
+            $wailsJson = Get-Content (Join-Path $root "wails.json") -Raw | ConvertFrom-Json
+            $version = [string]$wailsJson.info.productVersion
+        } catch { }
+    }
+    $sizeMB = [math]::Round((Get-Item $target).Length / 1MB, 1)
+    Write-Host ""
+    Write-Host "完成：$target" -ForegroundColor Green
+    Write-Host ("版本 " + $version + " · " + $sizeMB + " MB · 构建于 " + (Get-Date -Format "HH:mm:ss"))
+    if ($Diagnostic) {
+        Write-Host "切换到诊断版前，请先正常退出当前运行的应用。" -ForegroundColor Yellow
+    }
+}
+
+function Update-PortableExe {
     # Windows 按“路径 + 文件名”缓存 exe 图标；同名覆盖会保留旧白页。先移走旧文件，
     # 让新 datalens.exe 以全新文件身份创建，运行中的 exe 也允许改名。
     $aside = $null
@@ -212,19 +244,6 @@ function Build-AndReplace {
         throw
     }
     Update-ShellIcon $target
-
-    # exe 未必内嵌版本资源：空则回退读 wails.json 的 productVersion（版本号三处一致之一）
-    $version = (Get-Item $target).VersionInfo.ProductVersion
-    if (-not $version) {
-        try {
-            $wailsJson = Get-Content (Join-Path $root "wails.json") -Raw | ConvertFrom-Json
-            $version = [string]$wailsJson.info.productVersion
-        } catch { }
-    }
-    $sizeMB = [math]::Round((Get-Item $target).Length / 1MB, 1)
-    Write-Host ""
-    Write-Host "完成：$target" -ForegroundColor Green
-    Write-Host ("版本 " + $version + " · " + $sizeMB + " MB · 构建于 " + (Get-Date -Format "HH:mm:ss"))
 }
 
 # ---------- 主流程 ----------
@@ -316,7 +335,20 @@ try {
         }
     }
 
-    Build-AndReplace
+    # 各打包入口共用 frontend/dist 和 syso，构建时互斥。
+    $binDir = Split-Path -Parent $binExe
+    New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+    $lockPath = Join-Path $binDir ".rebuild.lock"
+    try {
+        $buildLock = [System.IO.File]::Open($lockPath, "OpenOrCreate", "ReadWrite", "None")
+    } catch [System.IO.IOException] {
+        throw "无法取得构建锁（可能有其他打包任务正在运行）：$($_.Exception.Message)"
+    }
+    try {
+        Build-AndReplace
+    } finally {
+        $buildLock.Dispose()
+    }
 } catch {
     Write-Host ""
     Write-Host "[X] 出错：$($_.Exception.Message)" -ForegroundColor Red
