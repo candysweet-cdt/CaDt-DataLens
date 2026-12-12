@@ -6,7 +6,13 @@ package winutil
 // （console_other / windowhide_other / webview_args_other / cursors_other）。
 // 对应 Windows 实现在 winutil_windows.go。
 
-import "unsafe"
+import (
+	"os"
+	"unsafe"
+)
+
+// BindMissingRuntimeStderr 在非 Windows 平台不接管标准错误流。
+func BindMissingRuntimeStderr(_ *os.File) (bool, error) { return false, nil }
 
 // AttachParentConsole 非 Windows 无 GUI 子系统区分，空操作。
 func AttachParentConsole() {}

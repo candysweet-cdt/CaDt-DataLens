@@ -9,6 +9,7 @@ package winutil
 
 import (
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -30,6 +31,27 @@ var (
 
 // attachParentProcess 是 AttachConsole 的伪参数（ATTACH_PARENT_PROCESS）。
 const attachParentProcess = uintptr(0xFFFFFFFF)
+
+// BindMissingRuntimeStderr 仅在标准错误句柄缺失时绑定进程级兜底。
+// 独立、不可继承的句柄由进程持有至退出，正常日志关闭后仍可记录异常。
+func BindMissingRuntimeStderr(output *os.File) (bool, error) {
+	current, err := windows.GetStdHandle(windows.STD_ERROR_HANDLE)
+	if err != nil && !errors.Is(err, windows.ERROR_INVALID_HANDLE) {
+		return false, err
+	}
+	if current != 0 && current != windows.InvalidHandle {
+		return false, nil
+	}
+	process := windows.CurrentProcess()
+	var handle windows.Handle
+	if err := windows.DuplicateHandle(process, windows.Handle(output.Fd()), process, &handle, 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
+		return false, err
+	}
+	if err := windows.SetStdHandle(windows.STD_ERROR_HANDLE, handle); err != nil {
+		return false, errors.Join(err, windows.CloseHandle(handle))
+	}
+	return true, nil
+}
 
 func bindStdHandle(current *os.File, handle uint32, name string) *os.File {
 	h, err := windows.GetStdHandle(handle)

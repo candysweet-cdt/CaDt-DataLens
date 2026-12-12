@@ -38,8 +38,8 @@ func Dir() string {
 	return filepath.Join(root, "logs")
 }
 
-// Start 为本次运行创建日志文件，并接管标准日志与 Wails 日志。
-func Start() {
+// Start 为本次运行创建日志文件。GUI 可传入系统 stderr 的兜底绑定。
+func Start(bindRuntimeStderr func(*os.File) (bool, error)) {
 	// wails build 生成绑定时会临时运行同名程序，不产生运行日志。
 	if exe, err := os.Executable(); err == nil && strings.Contains(strings.ToLower(filepath.Base(exe)), "wailsbindings") {
 		return
@@ -50,18 +50,30 @@ func Start() {
 	}
 	devMode.Store(appconfig.Read().DeveloperMode)
 	if f := currentFile(); f != nil {
-		log.SetOutput(standardLogWriter{file: f, stderr: os.Stderr})
 		log.SetFlags(log.LstdFlags | log.Lmicroseconds)
-		// 未恢复的 panic / 致命错误默认只写 stderr；GUI 进程没有控制台，症状是
-		// 「进程瞬间消失、日志一行不剩」（打开网页闪退就查不到死因）。
-		// 让 runtime 把崩溃报告复制进本次运行日志；all 档带上全部 goroutine 栈。
-		if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
-			Write("warn", "启用 Go 崩溃堆栈落盘失败：%v", err)
-		}
+		configureRunOutput(f, bindRuntimeStderr)
 		debug.SetTraceback("all")
 	}
 	Write("info", "日志文件：%s", path)
 	Write("info", "开发者模式：%s", OnOff(devMode.Load()))
+}
+
+func configureRunOutput(f *os.File, bindRuntimeStderr func(*os.File) (bool, error)) {
+	if bindRuntimeStderr != nil {
+		bound, err := bindRuntimeStderr(f)
+		if err != nil {
+			Write("warn", "绑定系统标准错误流失败：%v", err)
+		} else if bound {
+			// Windows 原生异常可能只走系统 stderr。两个出口已指向同一份日志，
+			// 标准日志直接写文件，也无需让 SetCrashOutput 再复制一份 Go 堆栈。
+			log.SetOutput(f)
+			return
+		}
+	}
+	log.SetOutput(standardLogWriter{file: f, stderr: os.Stderr})
+	if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
+		Write("warn", "启用 Go 崩溃堆栈落盘失败：%v", err)
+	}
 }
 
 // standardLogWriter 始终尝试写日志文件和控制台。Windows GUI 无控制台时 stderr
@@ -88,8 +100,8 @@ func Stop() {
 
 // OpenAt 在指定目录创建本次运行日志文件并轮转旧文件，返回文件路径。
 //
-// 只应由 Start 调用一次：崩溃报告（debug.SetCrashOutput）绑定的是**第一次**打开的
-// 文件描述符，重复调用会让后续 panic 的堆栈写进已经 close 的旧 fd 而丢失。
+// 只应由 Start 调用一次：崩溃输出绑定的是启动时打开的日志。
+// 重开文件不会重绑系统 stderr 或 debug.SetCrashOutput。
 func OpenAt(dir string) (string, error) {
 	if dir == "" {
 		return "", errors.New("无法定位日志目录")

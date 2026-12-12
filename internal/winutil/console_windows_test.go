@@ -5,14 +5,18 @@ package winutil
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestAttachParentConsoleKeepsRedirectedOutput(t *testing.T) {
@@ -78,4 +82,73 @@ func attachConsoleKeepsStandardFiles() bool {
 	AttachParentConsole()
 	AttachParentConsole()
 	return stdout == os.Stdout && stderr == os.Stderr
+}
+
+func TestBindMissingRuntimeStderr(t *testing.T) {
+	const childMode = "CADT_TEST_RUNTIME_STDERR_MODE"
+	const childPath = "CADT_TEST_RUNTIME_STDERR_PATH"
+	if mode := os.Getenv(childMode); mode != "" {
+		runRuntimeStderrChild(t, mode, os.Getenv(childPath))
+		return
+	}
+
+	for _, mode := range []string{"preserve", "missing"} {
+		t.Run(mode, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "runtime.txt")
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestBindMissingRuntimeStderr$")
+			cmd.Env = append(os.Environ(), childMode+"="+mode, childPath+"="+path)
+			output, runErr := cmd.CombinedOutput()
+			body, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("读取子进程日志失败：%v，进程=%v，输出=%q", err, runErr, output)
+			}
+			if mode == "preserve" {
+				if runErr != nil || len(body) != 0 || !bytes.Contains(output, []byte("original stderr")) {
+					t.Fatalf("已有 stderr 失效：err=%v，文件=%q，子进程输出=%q", runErr, body, output)
+				}
+				return
+			}
+			var exitErr *exec.ExitError
+			if !errors.As(runErr, &exitErr) || exitErr.ExitCode() != 2 {
+				t.Fatalf("应由 Windows 异常结束子进程：%v，输出=%q", runErr, output)
+			}
+			const prefix = "app log before exception\n"
+			if text := string(body); !strings.HasPrefix(text, prefix) || !strings.Contains(text, "Exception 0xe0000206") ||
+				!strings.Contains(text, "runRuntimeStderrChild") {
+				t.Fatalf("同次运行日志应含原始内容和异常堆栈，实际 %q", text)
+			}
+		})
+	}
+}
+
+func runRuntimeStderrChild(t *testing.T, mode, path string) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode == "missing" {
+		if err := windows.SetStdHandle(windows.STD_ERROR_HANDLE, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString("app log before exception\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bound, err := BindMissingRuntimeStderr(f)
+	if err != nil || bound != (mode == "missing") {
+		t.Fatalf("绑定结果 bound=%v, err=%v", bound, err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if mode == "preserve" {
+		_, _ = fmt.Fprintln(os.Stderr, "original stderr")
+		os.Exit(0)
+	}
+	// 只在测试子进程上模拟原生异常，包括应用日志先关闭的退出边界。
+	windows.SetErrorMode(2) // SEM_NOGPFAULTERRORBOX
+	kernel32.NewProc("RaiseException").Call(0xe0000206, 1, 0, 0)
+	t.Fatal("模拟的原生异常意外返回")
 }

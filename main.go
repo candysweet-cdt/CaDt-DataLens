@@ -124,8 +124,13 @@ func main() {
 		os.Exit(mcpbridge.RunCLI(bridgeCfg, appVersion))
 	}
 
+	isAgent := agentcli.IsAgentMode(os.Args[1:])
 	ensureAppDataDir()
-	applog.Start()
+	var bindRuntimeStderr func(*os.File) (bool, error)
+	if !isConvert && !isAgent {
+		bindRuntimeStderr = winutil.BindMissingRuntimeStderr
+	}
+	applog.Start(bindRuntimeStderr)
 	defer applog.Stop()
 	writeAppLog("info", "启动 CaDt-DataLens %s", appVersion)
 	if exe, err := os.Executable(); err == nil {
@@ -133,7 +138,6 @@ func main() {
 	}
 	// agent 无头运行的 argv 里带着用户 prompt，不整体落日志（方案 §3.1 第 4 条：
 	// 诊断只记运行标识、阶段与错误类别）。
-	isAgent := agentcli.IsAgentMode(os.Args[1:])
 	if isAgent {
 		writeAppLog("info", "启动形态：agent 无头运行（参数与 prompt 不进日志）")
 	} else {
