@@ -8,7 +8,7 @@ import {BUILTIN_UI_THEMES} from '../theme/theme-model.ts';
 // 尺寸与数量预算：widget.js 的限额常量与提示词里的数字都从这里取，改一处两处生效。
 export const VISUAL_BUDGET = {
     svgViewBoxWidth: 680,
-    svgMaxHeight: 520,
+    svgMaxHeight: 420,
     minFontSize: 11,
     baseFontSize: 13,
     maxColumns: 2,
@@ -35,15 +35,75 @@ const SHADOW_ALIAS = [
     ['--color-accent', '--accent', '#4f8cff'],
 ];
 
+// 宿主可视化设计系统兼容层（2026-12-11 按作者要求照抄宿主 WorkBuddy 的 widget 规范）：
+// 模型在宿主的引导下习惯写 --foreground / --card / --viz-series-N / c-blue / .arr，
+// 这里把这些名字映射到应用自己的主题槽位。值仍然只有一份真源（themes.json），
+// 只做「名字 → 槽位」的转换，不新增色板，所以换主题、切明暗依旧自动跟随。
+// 唯一语义冲突：宿主的 --muted 指「次级面」，应用的 --muted 是「次级文字」。
+// 这里保留应用语义（历史卡片大量在用），宿主的次级面走 --surface-muted。
+const HOST_ALIAS = [
+    ['--foreground', '--text', '#1f2328'],
+    ['--muted-foreground', '--muted', '#6b7280'],
+    ['--card', '--panel2', '#fff'],
+    ['--card-foreground', '--text', '#1f2328'],
+    ['--secondary', '--panel', '#f4f6f8'],
+    ['--secondary-foreground', '--text', '#1f2328'],
+    ['--background', '--bg', '#eef1f5'],
+    ['--surface-muted', '--panel', '#f4f6f8'],
+    ['--status-info', '--accent', '#4f8cff'],
+    ['--status-success', '--success', '#1a7f37'],
+    ['--status-warning', '--warn', '#bf8700'],
+    ['--status-danger', '--danger', '#cf222e'],
+];
+
+// 节点身份（宿主 c-blue … c-gray 九色）：身份只表达「用哪个系列槽」，面色由系列色与当前主题面
+// 混出来——所以深色主题下节点自然变暗，不需要第二套色值。
+const NODE_IDENTITIES = [
+    ['blue', 1], ['teal', 2], ['coral', 3], ['purple', 4], ['pink', 5],
+    ['amber', 6], ['green', 7], ['red', 8], ['gray', 9],
+];
+
+// :host 上的其余声明：状态面、圆角、节点默认色，以及常见自造变量名的宽容映射。
+// 宽容映射的来由：模型会顺手写 --text-1 / --bg-2 这类「带序号」的名字，这些名字在本应用不存在，
+// 不接住就永远落到 var() 里的浅色兜底——浅色主题看着正常，深色主题就是白块 + 看不见的字。
+const SHADOW_HOST_EXTRA = [
+    '--status-info-surface:var(--accent-weak,rgba(47,111,235,.10));',
+    '--status-success-surface:var(--success-weak,rgba(26,127,55,.12));',
+    '--status-warning-surface:var(--warn-weak,rgba(138,93,0,.12));',
+    '--status-danger-surface:var(--danger-weak,rgba(207,34,46,.12));',
+    '--border-radius-md:var(--r-md,8px);',
+    '--border-radius-lg:var(--r-lg,12px);',
+    '--border-radius-xl:var(--r-xl,16px);',
+    '--node-bg:var(--panel,#f4f6f8);--node-border:var(--border,rgba(0,0,0,.14));',
+    '--node-text:var(--text,#1f2328);--node-text-sub:var(--muted,#6b7280);',
+    '--text-1:var(--text,#1f2328);--text-2:var(--muted,#6b7280);--text-3:var(--muted,#6b7280);',
+    '--bg-1:var(--panel2,#fff);--bg-2:var(--panel,#f4f6f8);--bg-3:var(--bg,#eef1f5);',
+    '--border-1:var(--border,rgba(0,0,0,.14));--border-2:var(--line-strong,rgba(0,0,0,.24));',
+];
+
 export const SHADOW_STYLE = [
     ':host{display:block;background:var(--panel2,#fff);color:var(--text,#1f2328);',
-    'font:13px/1.6 var(--ui-font,system-ui,"Segoe UI",sans-serif);',
-    ...SHADOW_ALIAS.map(([alias, v, fb], i) =>
-        alias + ':var(' + v + ',' + fb + ')' + (i === SHADOW_ALIAS.length - 1 ? ';}' : ';')),
+    'font:13px/1.6 var(--font-sans,system-ui,"Segoe UI",sans-serif);',
+    ...SHADOW_ALIAS.map(([alias, v, fb]) => alias + ':var(' + v + ',' + fb + ');'),
+    ...HOST_ALIAS.map(([alias, v, fb]) => alias + ':var(' + v + ',' + fb + ');'),
+    ...SHADOW_HOST_EXTRA,
+    '}',
     '*,*::before,*::after{box-sizing:border-box}',
     'img,svg,canvas{max-width:100%}',
     'svg{height:auto;max-height:' + VISUAL_BUDGET.svgMaxHeight + 'px}',
     'table{border-collapse:collapse}',
+    // 宿主预置类：模型照抄宿主模板时这些 class 直接可用；作者自己的 <style> 在其后插入，
+    // 同优先级下会覆盖这里（fillShadow 的拼装顺序保证）。
+    '.t{font:400 14px/1.4 var(--font-sans,system-ui,sans-serif);fill:var(--text)}',
+    '.ts{font:400 12px/1.4 var(--font-sans,system-ui,sans-serif);fill:var(--muted)}',
+    '.th{font:500 14px/1.4 var(--font-sans,system-ui,sans-serif);fill:var(--text)}',
+    '.box{fill:var(--surface-muted);stroke:var(--border);stroke-width:.5}',
+    '.arr{fill:none;stroke:var(--muted);stroke-width:1.5;marker-end:url(#arrowhead)}',
+    '.leader{fill:none;stroke:var(--muted);stroke-width:.5;stroke-dasharray:3 3}',
+    ...NODE_IDENTITIES.map(([name, n]) =>
+        '.c-' + name + '{--node-bg:color-mix(in srgb,var(--viz-series-' + n + ') 16%,var(--panel2));' +
+        '--node-border:color-mix(in srgb,var(--viz-series-' + n + ') 45%,var(--border));' +
+        '--node-text:var(--text);--node-text-sub:var(--muted)}'),
     'input[type=checkbox]{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:14px;height:14px;margin:0 6px 0 0;vertical-align:-2px;border:1.5px solid var(--border);border-radius:4px;background:var(--bg);cursor:pointer;transition:background-color .15s ease,border-color .15s ease}',
     'input[type=checkbox]:checked{background:var(--color-accent);border-color:var(--color-accent);box-shadow:0 1px 3px color-mix(in srgb,var(--color-accent) 38%,transparent)}',
     'input[type=checkbox]::after{content:"";position:absolute;left:3px;top:1px;width:4px;height:7px;border:solid #fff;border-width:0 2px 2px 0;border-radius:1px;transform:rotate(45deg) scale(0);transition:transform .16s ease}',
@@ -103,7 +163,12 @@ const CHART_COLOR_SLOTS = [
     ['diagramHighlight', '--diagram-highlight'],
 ];
 
-export const VISUAL_TOKENS = {shadowAlias: SHADOW_ALIAS, colorSlots: THEME_COLOR_SLOTS};
+export const VISUAL_TOKENS = {
+    shadowAlias: SHADOW_ALIAS,
+    hostAlias: HOST_ALIAS,
+    nodeIdentities: NODE_IDENTITIES,
+    colorSlots: THEME_COLOR_SLOTS,
+};
 
 // ===== 主题色解析（currentVisualStyles / resolveThemeColors / resolveChartColors） =====
 // resolveThemeColors 读取当前主题的具体色值（getComputedStyle 解析 var() 后的结果）。
@@ -200,18 +265,23 @@ const INLINE_VISUAL_BASE = [
     '',
     '## 5. 颜色必须跟主题走',
     '',
-    '卡片活在应用主题里，写死颜色会在另一种主题下刺眼。优先用应用变量：',
+    '卡片活在应用主题里，写死颜色会在另一种主题下刺眼。变量清单只有这一份：名字写错不会报错，只会静默落到 var() 逗号后的兜底浅色——浅色主题看着正常，深色主题就是白块加看不见的字。',
     '',
-    '- 文字 --text、次要文字 --muted、卡片底色 --panel2、次级底色 --panel、页面底 --bg、边框 --border、强调 --accent、强调上的字 --on-accent。',
+    '- 应用原生：文字 --text、次要文字 --muted、卡片底 --panel2、次级底 --panel、页面底 --bg、边框 --border、强调 --accent、强调上的字 --on-accent。',
+    '- 宿主同义名（可直接用）：--foreground、--muted-foreground、--card、--card-foreground、--secondary、--background、--surface-muted、--status-info/success/warning/danger 与各自的 -surface、--border-radius-md/lg/xl、--font-sans。',
     '- 也支持通用别名：--color-text-primary、--color-text-secondary、--color-background-primary/secondary/tertiary、--color-border-secondary/tertiary、--color-accent。',
+    '- 九色身份：--viz-series-1…9 依次是蓝、青、珊瑚、紫、粉、琥珀、绿、红、灰。数据和分类标记只用这九个槽，一个槽一个含义，不要写 --viz-series-10。',
+    '- 节点身份：<g class="c-blue"> 包住节点（c-blue … c-gray 九种），形状引用 --node-bg / --node-border / --node-text / --node-text-sub；不要在 c-* 内部把字色换成别的。',
+    '- 预置类：.t（14px 正文）、.ts（12px 次要）、.th（14px 中等）、.box（中性框）、.arr（1.5px 箭头，需在 defs 里放 id="arrowhead" 的 marker）、.leader（虚线引导线）。',
+    '- 一个语义差异要记住：--muted 在本应用是「次要文字」；要次级面用 --panel 或 --surface-muted（宿主里 --muted 是面）。',
     '- 每个变量都带兜底：fill="var(--text,#1f2328)"。',
     '- 不要用 prefers-color-scheme：应用主题由用户手选，不跟系统走，媒体查询会判断错。',
     '- 语义色可用 var(--green) / var(--red) / var(--warn)；需要浅色块时用 color-mix(in srgb, var(--accent) 14%, transparent)。',
-    '- 自检：交稿前扫一遍自己写的颜色——凡是不在 var() 兜底位置上的 hex、rgb、white、black 都换成变量。大面积白底 / 浅灰底是暗色主题下最常见的翻车点，模拟「应用 UI」的卡片（标题条、按钮、标签）同样只用变量画，不要凭记忆复刻浅色界面。',
+    '- 自检两遍：一、凡是不在 var() 兜底位置上的 hex、rgb、white、black 都换成变量；二、把写下的每个 var(--x) 与上面的清单对一遍——--text-1、--bg-2、--node-fill 这类名字不在清单里，写了就是深色主题下的白块与隐形字。',
     '',
     '## 6. 尺寸与排版',
     '',
-    '- svg 必须有 viewBox（如 0 0 680 360），不要写死 width/height；卡片会按容器宽度缩放，最大高度 520px。',
+    '- svg 必须有 viewBox（如 0 0 680 360），不要写死 width/height；卡片会按容器宽度缩放，内联预览最高 420px，超出可滚动；需要看细节时点右上角全屏，支持缩放 / 拖拽 / 适应窗口。',
     '- 卡片宽度大约等于面板宽度（常见 380–600px）：最多两列，栅格用 repeat(auto-fit,minmax(220px,1fr))。',
     '- 字号 13–14px，注释 ≥11px；一个节点最多两行字，标签 ≤10 个字。',
     '- 宁可字少、箭头清楚；解释性文字放到卡片外面的正文里。',
@@ -228,8 +298,8 @@ const INLINE_VISUAL_BASE = [
     '  <style>',
     '    .flow-node{fill:var(--diagram-node,#edf1f7);stroke:var(--chart-axis,#8b97a9)}',
     '    .flow-key{fill:var(--diagram-highlight,#e2ebff);stroke:var(--accent,#2f6feb);stroke-width:1.5}',
-    '    .flow-title,.flow-detail{font-family:var(--ui-font,system-ui),sans-serif;text-anchor:middle}',
-    '    .flow-title{fill:var(--text,#1f2328);font-size:17px;font-weight:600}',
+    '    .flow-title,.flow-detail{font-family:var(--font-sans,system-ui),sans-serif;text-anchor:middle}',
+    '    .flow-title{fill:var(--text,#1f2328);font-size:17px;font-weight:500}',
     '    .flow-detail{fill:var(--muted,#6b7280);font-size:14px}',
     '    .flow-edge{stroke:var(--chart-axis,#8b97a9);stroke-width:1.8;fill:none}',
     '  </style>',
@@ -253,6 +323,33 @@ const INLINE_VISUAL_BASE = [
     '```',
     '',
     '保持节点等宽等高，箭头留出端点间距。优先用蓝色标出一个关键节点，仅在内容确有状态含义时使用语义色。节点多或标签长时改为纵向布局。',
+    '',
+    '### A2. 宿主风格节点（九色身份，推荐）',
+    '',
+    'c-* 只标身份、不写颜色，配色随主题；文字交给预置类。节点看起来就是应用自己的组件。',
+    '',
+    '```svg',
+    '<svg viewBox="0 0 560 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="读取与渲染两步">',
+    '  <defs>',
+    '    <marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">',
+    '      <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+    '    </marker>',
+    '  </defs>',
+    '  <g class="c-blue">',
+    '    <rect x="20" y="34" width="180" height="52" rx="12" fill="var(--node-bg)" stroke="var(--node-border)"/>',
+    '    <text class="th" x="110" y="56" text-anchor="middle">读取文件</text>',
+    '    <text class="ts" x="110" y="74" text-anchor="middle">按格式分发</text>',
+    '  </g>',
+    '  <line class="arr" x1="206" y1="60" x2="268" y2="60"/>',
+    '  <g class="c-green">',
+    '    <rect x="276" y="34" width="180" height="52" rx="12" fill="var(--node-bg)" stroke="var(--node-border)"/>',
+    '    <text class="th" x="366" y="56" text-anchor="middle">渲染</text>',
+    '    <text class="ts" x="366" y="74" text-anchor="middle">卡片挂载后显示</text>',
+    '  </g>',
+    '</svg>',
+    '```',
+    '',
+    'c-* 只写在 <g> 或共同父级上，形状再引用 --node-* 三个变量；要箭头就必须带 #arrowhead 标记。',
     '',
     '### B. HTML 对比 / 要点卡',
     '',

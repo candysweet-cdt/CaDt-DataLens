@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createMermaidConfig} from '../../src/core/render/mermaid-render.ts';
+import {BUILTIN_UI_THEMES} from '../../src/core/theme/theme-model.ts';
 import {
     SHADOW_STYLE,
     VISUAL_BUDGET,
@@ -14,28 +15,47 @@ import {
     svgSanitizeConfig,
 } from '../../src/core/render/visual-spec.ts';
 
-test('SHADOW_STYLE 与历史字符串逐字节一致（阶段 1 纯重构红线）', () => {
-    assert.equal(SHADOW_STYLE, [
-        ':host{display:block;background:var(--panel2,#fff);color:var(--text,#1f2328);',
-        'font:13px/1.6 var(--ui-font,system-ui,"Segoe UI",sans-serif);',
-        '--color-text-primary:var(--text,#1f2328);',
-        '--color-text-secondary:var(--muted,#6b7280);',
-        '--color-background-primary:var(--panel2,#fff);',
-        '--color-background-secondary:var(--panel,#f4f6f8);',
-        '--color-background-tertiary:var(--bg,#eef1f5);',
-        '--color-border-tertiary:var(--border,rgba(0,0,0,.14));',
-        '--color-border-secondary:var(--border,rgba(0,0,0,.24));',
-        '--color-accent:var(--accent,#4f8cff);}',
-        '*,*::before,*::after{box-sizing:border-box}',
-        'img,svg,canvas{max-width:100%}',
-        'svg{height:auto;max-height:520px}',
-        'table{border-collapse:collapse}',
-        'input[type=checkbox]{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:14px;height:14px;margin:0 6px 0 0;vertical-align:-2px;border:1.5px solid var(--border);border-radius:4px;background:var(--bg);cursor:pointer;transition:background-color .15s ease,border-color .15s ease}',
-        'input[type=checkbox]:checked{background:var(--color-accent);border-color:var(--color-accent);box-shadow:0 1px 3px color-mix(in srgb,var(--color-accent) 38%,transparent)}',
-        'input[type=checkbox]::after{content:"";position:absolute;left:3px;top:1px;width:4px;height:7px;border:solid #fff;border-width:0 2px 2px 0;border-radius:1px;transform:rotate(45deg) scale(0);transition:transform .16s ease}',
-        'input[type=checkbox]:checked::after{transform:rotate(45deg) scale(1)}',
-        'a{color:var(--accent,#4f8cff)}',
-    ].join(''));
+test('SHADOW_STYLE 承载主题映射、宿主兼容层与九色身份', () => {
+    const style = SHADOW_STYLE;
+    // :host 块先给出卡片底色/文字与字体，随后是映射与兜底声明，最后闭合。
+    assert.ok(style.startsWith(':host{display:block;background:var(--panel2,#fff);color:var(--text,#1f2328);'));
+    assert.ok(style.includes('font:13px/1.6 var(--font-sans,system-ui,"Segoe UI",sans-serif);'));
+    // 历史 --color-* 别名继续保留（旧卡片依赖）
+    assert.ok(style.includes('--color-text-primary:var(--text,#1f2328);'));
+    assert.ok(style.includes('--color-border-secondary:var(--border,rgba(0,0,0,.24));'));
+    // 宿主语义名（照抄 WorkBuddy widget 规范）
+    for (const [alias, variable] of VISUAL_TOKENS.hostAlias) {
+        assert.ok(style.includes(alias + ':var(' + variable), alias + ' 必须映射到 ' + variable);
+    }
+    // 宿主次级面走 --surface-muted，不覆盖应用的 --muted（文字语义）
+    assert.ok(style.includes('--surface-muted:var(--panel,'));
+    assert.ok(style.includes('--status-danger-surface:var(--danger-weak,'));
+    // 常见自造名接住到语义槽，避免落到 var() 的浅色兜底
+    assert.ok(style.includes('--text-1:var(--text,'));
+    assert.ok(style.includes('--bg-2:var(--panel,'));
+    // 宿主预置类与九色身份
+    assert.ok(style.includes('.t{font:400 14px/1.4 var(--font-sans'));
+    assert.ok(style.includes('.arr{fill:none;stroke:var(--muted)'));
+    assert.ok(style.includes('marker-end:url(#arrowhead)'));
+    for (const [name, n] of VISUAL_TOKENS.nodeIdentities) {
+        assert.ok(style.includes('.c-' + name + '{--node-bg:color-mix(in srgb,var(--viz-series-' + n + ') 16%,var(--panel2))'));
+        assert.ok(style.includes('--node-border:color-mix(in srgb,var(--viz-series-' + n + ') 45%,var(--border))'));
+    }
+});
+
+test('内置明暗主题都提供九色 --viz-series-1…9', () => {
+    for (const id of ['light', 'dark']) {
+        const theme = BUILTIN_UI_THEMES.find(item => item.id === id);
+        assert.ok(theme, id + ' 主题必须存在');
+        for (let n = 1; n <= 9; n++) {
+            const value = theme.vars['--viz-series-' + n];
+            assert.match(String(value || ''), /^#[0-9a-f]{6}$/i, id + ' 缺 --viz-series-' + n);
+        }
+    }
+    // 九色槽各自不同，避免两个身份撞成一个颜色
+    const light = BUILTIN_UI_THEMES.find(item => item.id === 'light').vars;
+    const values = Array.from({length: 9}, (_, i) => String(light['--viz-series-' + (i + 1)]).toLowerCase());
+    assert.equal(new Set(values).size, 9);
 });
 
 test('VISUAL_BUDGET 数值与历史限额一致', () => {
@@ -43,7 +63,7 @@ test('VISUAL_BUDGET 数值与历史限额一致', () => {
     assert.equal(VISUAL_BUDGET.maxPerMessage, 8);
     assert.equal(VISUAL_BUDGET.maxPerMessageRecommended, 3);
     assert.equal(VISUAL_BUDGET.maxCssChars, 24 * 1024);
-    assert.equal(VISUAL_BUDGET.svgMaxHeight, 520);
+    assert.equal(VISUAL_BUDGET.svgMaxHeight, 420);
     assert.equal(VISUAL_BUDGET.svgViewBoxWidth, 680);
     assert.equal(VISUAL_BUDGET.minFontSize, 11);
     assert.equal(VISUAL_BUDGET.maxColumns, 2);

@@ -203,6 +203,18 @@ test('widget.js 长图兜底只覆盖 max-height，不碰作者显式高度', ()
         '作者显式高度/max-height 视为自管，跳过');
 });
 
+test('卡片高度：HTML 自然展开，SVG / 引擎产物只有一层 420px 滚动预览', () => {
+    const css = readFileSync(new URL('../../src/styles/ai.css', import.meta.url), 'utf8');
+    assert.match(css, /\.ai-widget-body \{[^}]*padding: 10px 12px;/,
+        '卡片基础样式不再写死 max-height / overflow');
+    assert.doesNotMatch(css.match(/\.ai-widget-body \{[^}]*\}/s)?.[0] || '', /max-height|overflow: auto/,
+        '基础卡片不能同时限制 HTML 与图表');
+    assert.match(css, /\.ai-widget\[data-widget-lang="html"\] \.ai-widget-body,\s*\.ai-widget\[data-widget-lang="htm"\] \.ai-widget-body \{[^}]*overflow: visible;/,
+        'HTML / HTM 围栏按内容自然展开');
+    assert.match(css, /\.ai-widget:not\(\[data-widget-lang="html"\]\):not\(\[data-widget-lang="htm"\]\) \.ai-widget-body \{[^}]*max-height: 420px;[^}]*overflow: auto;/,
+        '图表只保留一层内联滚动预览');
+});
+
 test('svgToDataUrl 生成可独立加载的 data URL，裸片段补 xmlns', () => {
     const full = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect/></svg>';
     const url = svgToDataUrl(full);
@@ -224,6 +236,37 @@ test('全屏按钮只给 SVG 类卡片，且经 opts.openFullscreen 回调', () 
         '仅 SVG / 异步引擎卡显示全屏按钮');
     assert.match(src, /isSvgLike && typeof opts\.openFullscreen === 'function'/, '有回调才显示');
     assert.match(src, /opts\.openFullscreen\(svg,/, '点击走 openFullscreen 回调');
+});
+
+test('卡头操作钮走通用工具条图标钮：源码/复制/全屏或预览/另存为的图标与回调都在动作列表里', () => {
+    const src = readFileSync(new URL('../../src/core/render/widget.ts', import.meta.url), 'utf8');
+    assert.match(src, /createBlockToolbar\(widgetActions, \{className: 'ai-widget-actions'\}\)/,
+        '卡头操作区必须走通用纯渲染工具条组件');
+    assert.match(src, /icon: 'code',\s*\n\s*tip: '查看 \/ 收起源码',/, '源码钮必须是 code 图标钮');
+    assert.match(src, /icon: 'copy',\s*\n\s*tip: '复制源码',/, '复制钮必须是 copy 图标钮');
+    assert.match(src, /icon: 'expand-diagonal',\s*\n\s*tip: '在灯箱中放大查看',/, '全屏钮必须是 expand-diagonal 图标钮');
+    assert.match(src, /icon: 'save',\s*\n\s*tip: '保存到工作区 \.cadt\/answers\/',/, '另存为钮必须是 save 图标钮');
+    assert.ok(!/function widgetButton/.test(src), '旧文字钮工厂 widgetButton 已退役，不得残留');
+    // 卡头不再渲染语言 / 类型标签，工具条挂在卡片根上浮到卡片上方
+    assert.doesNotMatch(src, /ai-widget-bar|ai-widget-tag|ai-widget-label/, '卡头标签已移除');
+    assert.match(src, /node\.insertBefore\(actions, node\.firstChild\);/,
+        '浮条必须挂在卡片根节点上（卡片是定位上下文），浮到卡片上方');
+});
+
+test('围栏浮条样式：卡片预留间距、浮条浮在卡片上方、悬停/聚焦显形、触屏常驻', () => {
+    const css = readFileSync(new URL('../../src/styles/ai.css', import.meta.url), 'utf8');
+    assert.match(css, /\.ai-widget \{[^}]*position: relative;/,
+        '卡片必须是定位上下文，浮条才能浮在卡片上方');
+    assert.match(css, /\.ai-widget\[data-widget-ready\] \{[^}]*padding-top: var\(--sp-7\);/,
+        '已挂载卡片顶部必须预留一条间距，浮条浮在这条间距里、不压卡头标签');
+    assert.match(css, /\.ai-widget-actions \{[^}]*position: absolute;[^}]*top: 0;[^}]*right: 0;/,
+        '浮条必须绝对定位在卡片右上角上方');
+    assert.match(css, /\.ai-widget-actions \{[^}]*opacity: 0;[^}]*pointer-events: none;/,
+        '浮条默认隐藏');
+    assert.match(css, /\.ai-widget:hover > \.ai-widget-actions,\s*\.ai-widget:focus-within > \.ai-widget-actions \{[^}]*opacity: 1;[^}]*pointer-events: auto;/,
+        '悬停整卡或键盘聚焦时必须显形（只走 :hover 会伤键盘用户）');
+    assert.match(css, /@media \(hover: none\) \{\s*\.ai-widget-actions \{ opacity: \.55;/,
+        '触屏无 hover，浮条必须常驻低透明度显形');
 });
 
 // 背景：mermaid 的 htmlLabels 把节点文字放进 foreignObject，序列化时 `<br/>` 变成 `<br>`

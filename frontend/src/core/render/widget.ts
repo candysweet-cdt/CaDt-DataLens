@@ -11,6 +11,7 @@
 import DOMPurify from 'dompurify';
 import {SHADOW_STYLE, VISUAL_BUDGET, WIDGET_LANGS, svgSanitizeConfig} from './visual-spec.ts';
 import {escapeHtml} from '../escape.ts';
+import {createBlockToolbar} from '../ui/block-toolbar.ts';
 // 限额与 Shadow 基础样式来自 core/visual-spec.js（规范单一来源，代码与提示词共用一份预算）。
 const MAX_WIDGET_CHARS = VISUAL_BUDGET.maxWidgetChars;
 const MAX_WIDGETS_PER_MESSAGE = VISUAL_BUDGET.maxPerMessage;
@@ -159,19 +160,6 @@ export function sanitizeWidgetHtml(code: any, lang: any) {
     return DOMPurify.sanitize(source, svgSanitizeConfig());
 }
 
-function widgetButton(label: any, title: any, onClick: any) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'ai-widget-btn';
-    button.textContent = label;
-    button.addEventListener('click', (event: any) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onClick(button);
-    });
-    return button;
-}
-
 function ensureShadow(host: any) {
     return host.shadowRoot || host.attachShadow({mode: 'open'});
 }
@@ -227,10 +215,8 @@ function fitTinySvg(shadow: any) {
 }
 
 // ---- 竖向长图兜底 ----
-// SHADOW_STYLE 的 svg{max-height:520px} 对横向图无害（按宽度缩放后本就矮），
-// 但 mermaid TD 这类竖向长图会被压成 520px 窄条、节点文字缩到看不清。
-// 高/宽超过阈值时取消 max-height，让图按宽度完整铺开，由 .ai-widget-body 的
-// overflow:auto 承载滚动。横向图与正常比例的图完全不碰。
+// SVG 内联预览统一限制在 420px；竖向长图取消 SVG 自身限高，按宽度完整铺开，
+// 由 .ai-widget-body 的单层 overflow:auto 承载滚动，避免再把图压成窄条。
 const TALL_SVG_RATIO = 1.2;
 
 // 纯函数：viewBox 高/宽是否超过阈值。抽出来给 node 测试覆盖。
@@ -296,67 +282,85 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
     node.dataset.widgetReady = '1';
     const srcPanel = node.querySelector('.ai-widget-src');
 
-    const bar = document.createElement('div');
-    bar.className = 'ai-widget-bar';
-    const tag = document.createElement('span');
-    tag.className = 'ai-widget-tag';
-    tag.textContent = LANG_LABELS[lang] || String(lang).toUpperCase();
-    const label = document.createElement('span');
-    label.className = 'ai-widget-label';
-    label.textContent = KIND_LABELS[kind] || '可视化';
-    const actions = document.createElement('div');
-    actions.className = 'ai-widget-actions';
-
-    const srcButton = widgetButton('源码', '查看 / 收起源码', () => {
-        const show = !!srcPanel && srcPanel.hidden;
-        if (srcPanel) srcPanel.hidden = !show;
-        srcButton.textContent = show ? '收起' : '源码';
-        node.classList.toggle('show-src', show);
-    });
-    const copyButton = widgetButton('复制', '复制源码', () => {
-        if (typeof opts.copyText === 'function') opts.copyText(code, LANG_LABELS[lang] || String(lang).toUpperCase());
-    });
-    actions.append(srcButton, copyButton);
+    // 卡头操作钮走通用浮动工具条（core/ui/block-toolbar.ts，纯渲染图标钮）：
+    // 源码 / 复制 / 全屏或预览 / 另存为，动作与回调都在这里决定，组件只负责渲染。
+    const widgetActions: any[] = [
+        {
+            icon: 'code',
+            tip: '查看 / 收起源码',
+            className: 'ai-widget-src-btn',
+            onClick: (button: HTMLButtonElement) => {
+                const show = !!srcPanel && srcPanel.hidden;
+                if (srcPanel) srcPanel.hidden = !show;
+                button.dataset.tip = show ? '收起源码' : '查看 / 收起源码';
+                button.setAttribute('aria-label', button.dataset.tip);
+                node.classList.toggle('show-src', show);
+            },
+        },
+        {
+            icon: 'copy',
+            tip: '复制源码',
+            className: 'ai-widget-copy-btn',
+            onClick: () => {
+                if (typeof opts.copyText === 'function') opts.copyText(code, LANG_LABELS[lang] || String(lang).toUpperCase());
+            },
+        },
+    ];
     // 全屏 / 预览：svg / 引擎产物进灯箱看大图；3D 卡片换成「预览」——
     // 静态图在灯箱里也只能看，预览在标签页开可旋转缩放的只读视图。
     const isSvgLike = !!ASYNC_RENDERERS[lang] || lang === 'svg';
     if (lang === 'model' && typeof opts.openModelPreview === 'function') {
-        const previewButton = widgetButton('预览', '在标签页中打开可旋转缩放的三维预览', () => {
-            opts.openModelPreview(code, (LANG_LABELS[lang] || '3D') + ' · ' + (KIND_LABELS[kind] || '图示'));
+        widgetActions.push({
+            icon: 'eye',
+            tip: '在标签页中打开可旋转缩放的三维预览',
+            className: 'ai-widget-preview-btn',
+            onClick: () => {
+                opts.openModelPreview(code, (LANG_LABELS[lang] || '3D') + ' · ' + (KIND_LABELS[kind] || '图示'));
+            },
         });
-        actions.append(previewButton);
     } else if (isSvgLike && typeof opts.openFullscreen === 'function') {
-        const fullButton = widgetButton('全屏', '在灯箱中放大查看', () => {
-            const svg = ASYNC_RENDERERS[lang] ? (asyncSvg.get(node) || '') : code;
-            if (!svg) {
-                if (typeof opts.fullscreenPending === 'function') opts.fullscreenPending();
-                return;
-            }
-            opts.openFullscreen(svg, (LANG_LABELS[lang] || 'SVG') + ' · ' + (KIND_LABELS[kind] || '图示'));
+        widgetActions.push({
+            icon: 'expand-diagonal',
+            tip: '在灯箱中放大查看',
+            className: 'ai-widget-fullscreen-btn',
+            onClick: () => {
+                const svg = ASYNC_RENDERERS[lang] ? (asyncSvg.get(node) || '') : code;
+                if (!svg) {
+                    if (typeof opts.fullscreenPending === 'function') opts.fullscreenPending();
+                    return;
+                }
+                opts.openFullscreen(svg, (LANG_LABELS[lang] || 'SVG') + ' · ' + (KIND_LABELS[kind] || '图示'));
+            },
         });
-        actions.append(fullButton);
     }
     // 另存为：异步卡片导出渲染后的 SVG（源码只是文本 / JSON，离线打不开），svg / html 卡导源码。
     // 导出 SVG 时先良构化：文件按 image/svg+xml 由 XML 解析器读，foreignObject 里未闭合的 <br>
     // 会让浏览器只画出第一个错误之前的半张图（见 svgXmlSafe）。
     if (typeof opts.saveAs === 'function') {
-        const saveButton = widgetButton('另存为', '保存到工作区 .cadt/answers/', () => {
-            const isAsync = !!ASYNC_RENDERERS[lang];
-            const ext = (isAsync || lang === 'svg') ? 'svg' : 'html';
-            const raw = isAsync ? (asyncSvg.get(node) || code) : code;
-            const content = ext === 'svg' ? svgXmlSafe(raw) : raw;
-            Promise.resolve(opts.saveAs({lang, kind, ext, content})).catch((e: any) => {
-                // 尽力而为：实现侧已 flash 提示，这里兜住避免 unhandled rejection
-            });
+        widgetActions.push({
+            icon: 'save',
+            tip: '保存到工作区 .cadt/answers/',
+            className: 'ai-widget-save-btn',
+            onClick: () => {
+                const isAsync = !!ASYNC_RENDERERS[lang];
+                const ext = (isAsync || lang === 'svg') ? 'svg' : 'html';
+                const raw = isAsync ? (asyncSvg.get(node) || code) : code;
+                const content = ext === 'svg' ? svgXmlSafe(raw) : raw;
+                Promise.resolve(opts.saveAs({lang, kind, ext, content})).catch((e: any) => {
+                    // 尽力而为：实现侧已 flash 提示，这里兜住避免 unhandled rejection
+                });
+            },
         });
-        actions.append(saveButton);
     }
-    bar.append(tag, label, actions);
+    const actions = createBlockToolbar(widgetActions, {className: 'ai-widget-actions'});
+    // 卡头不再渲染语言 / 类型标签，操作钮仍浮在卡片上方预留的间距里
+    // （包层定位与显隐在 styles/ai.css 的 .ai-widget 段；卡片 overflow:hidden
+    // 会裁掉溢出到卡外的部分，故浮条必须挂在卡片内部、靠 padding-top 预留位）。
 
     const body = document.createElement('div');
     body.className = 'ai-widget-body';
-    node.insertBefore(bar, node.firstChild);
     node.insertBefore(body, srcPanel || null);
+    node.insertBefore(actions, node.firstChild);
     if (ASYNC_RENDERERS[lang]) {
         mountAsyncCard(node, body, lang, code, opts);
         return;
