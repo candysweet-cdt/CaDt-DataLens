@@ -170,6 +170,9 @@ const AI_PAIRS: {fg: string; bg: string; min: number; why: string}[] = [
     {fg: '--ai-ctx-saved', bg: '--surface-1', min: 4.5, why: '上下文「已节省」数值（文本）'},
     {fg: '--ai-row-selected-fg', bg: '--ai-row-selected-bg', min: 4.5, why: '会话行选中标题'},
     {fg: '--ai-seg-active-fg', bg: '--ai-seg-thumb-bg', min: 4.5, why: '会话列表分段控件选中文字'},
+    {fg: '--text', bg: '--seg-ctl-active-bg', min: 4.5, why: '通用分段控件选中文字'},
+    {fg: '--muted', bg: '--seg-ctl-track-bg', min: 4.5, why: '通用分段控件未选中文字'},
+    {fg: '--seg-ctl-active-line', bg: '--seg-ctl-track-bg', min: 3, why: '通用分段控件选中边界'},
 ];
 
 function checkCombos(): {failures: string[]; checked: number} {

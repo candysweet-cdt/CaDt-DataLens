@@ -2,14 +2,13 @@ import {el} from '../core/dom.ts';
 import {iconSvg} from '../core/icons.ts';
 import {INTERNAL_PATHS_MIME, encodeDropPaths} from '../core/drop-mime.ts';
 import {renderEmptyState} from '../core/ui/empty-state.ts';
+import {createSegmentedControl, type SegmentedControl} from '../core/ui/segmented-control.ts';
 
-// 局部键 → 注册表键（原散落 SVG 已收编 core/icons.js）；svg 尺寸由 .sb-chev/.sb-icon/.sb-tool 的 CSS 规则统一
+// 局部键 → 注册表键（原散落 SVG 已收编 core/icons.js）；svg 尺寸由 .sb-icon/.sb-tool 的 CSS 规则统一
 const ICONS = {
-    chevron: iconSvg('chevron-right'),
     folder: iconSvg('folder'),
+    folderOpen: iconSvg('open-folder'),
     scratch: iconSvg('scratch-files'),
-    list: iconSvg('list'),
-    tree: iconSvg('tree'),
     filter: iconSvg('filter'),
     refresh: iconSvg('refresh'),
     reveal: iconSvg('locate'),
@@ -218,6 +217,7 @@ export function createExplorer(options: any) {
     const LIST_SKIP_DIRS = new Set(['.git', 'node_modules', '.svn', '.hg', '__pycache__', '.idea', '.vs']);
     let showCadDir = true;
     let mode = 'tree';
+    let modeControl: SegmentedControl | null = null;
     let visible = false;
     let explicitRoot: any = null;
     let activePath: any = null;
@@ -428,14 +428,7 @@ export function createExplorer(options: any) {
     }
 
     function updateModeButtons() {
-        if (listBtn) {
-            listBtn.classList.toggle('active', mode === 'list');
-            listBtn.setAttribute('aria-pressed', String(mode === 'list'));
-        }
-        if (treeBtn) {
-            treeBtn.classList.toggle('active', mode === 'tree');
-            treeBtn.setAttribute('aria-pressed', String(mode === 'tree'));
-        }
+        modeControl?.setValue(mode);
     }
 
     function emptyState(text: any, buttonText: any, action: any) {
@@ -449,7 +442,6 @@ export function createExplorer(options: any) {
 
     function statusRow(text: any, isError?: any) {
         const row = el('div', 'sb-row sb-tree-row sb-status' + (isError ? ' error' : ''));
-        row.appendChild(el('span', 'sb-chev'));
         row.appendChild(el('span', 'sb-icon'));
         row.appendChild(el('span', 'sb-name', text));
         return row;
@@ -553,7 +545,8 @@ export function createExplorer(options: any) {
             !node.truncated && Array.isArray(node.children) && node.children.length === 0);
     }
 
-    function treeRow(node: any) {
+    // forceOpen：过滤命中的目录即使节点自身未展开也按展开渲染，图标要跟着显示展开态
+    function treeRow(node: any, forceOpen?: any) {
         const row = el('div', 'sb-row sb-tree-row' + (node.root ? ' sb-root' : '') +
             (node.isDir ? ' sb-dir' : '') + (samePath(node.path, activePath) ? ' current' : '') +
             (selectionHas(node.path) ? ' selected' : '') +
@@ -567,23 +560,17 @@ export function createExplorer(options: any) {
         row.dataset.dropDir = node.isDir ? node.path : parentPath(node.path);
         row.tabIndex = -1;
         const emptyDir = isEmptyDirNode(node);
-        const chev = emptyDir
-            ? el('span', 'sb-chev-spacer')
-            : el('span', 'sb-chev' + (node.isDir && node.expanded ? ' open' : ''));
-        if (node.isDir && !emptyDir) {
-            chev.innerHTML = ICONS.chevron;
-            // 不给 tooltip：箭头方向已经把「展开 / 收起」说完了，鼠标在树里移动时冒泡只会烦人
-        }
+        const showOpen = node.isDir && !emptyDir && (node.expanded || forceOpen);
         let icon;
         if (node.isDir) {
             icon = el('span', 'sb-icon sb-dir-icon');
             // 临时文件固定节点用 JetBrains 同款 scratch 图标（横线 + 蓝色时钟徽标），不与普通目录混
-            icon.innerHTML = node.scratch ? ICONS.scratch : ICONS.folder;
+            icon.innerHTML = node.scratch ? ICONS.scratch : (showOpen ? ICONS.folderOpen : ICONS.folder);
         } else {
             icon = createFileIcon(node.name, 'sb-icon');
         }
         const name = el('span', 'sb-name', node.name);
-        row.append(chev, icon, name);
+        row.append(icon, name);
         // 插件文件树装饰（registerFileDecorator）：徽标按路径求值，抛错 / 非对象跳过；
         // decorate 返回 {badge?, icon?}——徽标渲染成行尾小徽标，icon 覆盖文件图标
         try {
@@ -597,10 +584,10 @@ export function createExplorer(options: any) {
         } catch (e) {}
         row.addEventListener('click', (e: any) => {
             row.focus({preventScroll: true});
-            const onChevron = node.isDir && e.target && e.target.closest ? e.target.closest('.sb-chev') : null;
-            if (onChevron) {
-                // 连点箭头每次都即时 toggle：不再用 e.detail>1 吞掉双击窗口内的点击
-                // （浏览器双击间隔 ~500ms，会让快速连续展开/收起明显不跟手）。
+            const onDirIcon = node.isDir && e.target && e.target.closest ? e.target.closest('.sb-dir-icon') : null;
+            if (onDirIcon) {
+                // 文件夹图标即展开开关（箭头已移除）：连点图标每次都即时 toggle，
+                // 不再用 e.detail>1 吞掉双击窗口内的点击（浏览器双击间隔 ~500ms，会让快速连点明显不跟手）。
                 if (!selectionHas(node.path)) selectOnly(node);
                 toggleNode(node);
                 return;
@@ -615,7 +602,7 @@ export function createExplorer(options: any) {
         row.addEventListener('dblclick', (e: any) => {
             e.preventDefault();
             e.stopPropagation();
-            if (e.target && e.target.closest && e.target.closest('.sb-chev')) return;
+            if (e.target && e.target.closest && e.target.closest('.sb-dir-icon')) return;
             if (e.ctrlKey || e.metaKey || e.shiftKey) return;
             if (node.isDir) toggleNode(node);
             else if (typeof openPath === 'function') openPath(node.path);
@@ -681,10 +668,10 @@ export function createExplorer(options: any) {
     }
 
     function appendTreeRows(node: any, parent: any) {
-        parent.appendChild(treeRow(node));
-        if (!node.isDir || isEmptyDirNode(node)) return;
         // 过滤时：命中后代的目录按展开渲染（不改节点自身的折叠状态）
         const expandForFilter = !!filterText && (node.children || []).some((child: any) => treeFilterHit(child));
+        parent.appendChild(treeRow(node, expandForFilter));
+        if (!node.isDir || isEmptyDirNode(node)) return;
         if (!node.expanded && !expandForFilter) return;
         const box = el('div', 'sb-children');
         if (node.loading) {
@@ -1595,13 +1582,26 @@ export function createExplorer(options: any) {
         revealBtn.setAttribute('aria-label', '定位当前文件');
         revealBtn.addEventListener('click', () => revealActiveFile());
     }
-    if (listBtn) {
-        listBtn.innerHTML = ICONS.list;
-        listBtn.addEventListener('click', () => setMode('list'));
-    }
-    if (treeBtn) {
-        treeBtn.innerHTML = ICONS.tree;
-        treeBtn.addEventListener('click', () => setMode('tree'));
+    if (listBtn || treeBtn) {
+        const host = listBtn?.parentElement || treeBtn?.parentElement;
+        const anchor = listBtn || treeBtn;
+        modeControl = createSegmentedControl([
+            {value: 'list', label: '文件列表', icon: 'list', title: '文件列表'},
+            {value: 'tree', label: '文件树', icon: 'tree', title: '文件树'},
+        ], {
+            value: mode,
+            ariaLabel: '资源管理器视图',
+            semantics: 'radio',
+            size: 'sm',
+            iconOnly: true,
+            className: 'sb-mode-seg',
+            onChange: (value) => setMode(value),
+        });
+        if (host && anchor) {
+            host.insertBefore(modeControl.element, anchor);
+            listBtn?.remove();
+            treeBtn?.remove();
+        }
     }
     updateModeButtons();
 

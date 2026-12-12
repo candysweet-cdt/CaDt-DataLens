@@ -279,7 +279,7 @@ test('设置搜索：输入 JSON 可检索到动态格式设置', async () => {
     await page.evaluate("document.querySelector('#settings-search').focus()");
     await page.insertText('JSON');
     await page.waitFor(`Array.from(document.querySelectorAll('#settings-search-results .settings-search-text'))
-        .some(el => el.textContent.includes('JSON：编码'))`);
+        .some(el => el.textContent.includes('JSON 文件'))`);
     assert.deepEqual(await page.evaluate('window.__early || []'), []);
 });
 

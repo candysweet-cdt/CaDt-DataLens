@@ -15,11 +15,11 @@ const read = (rel) => readFileSync(join(here, '../..', rel), 'utf8');
 
 const DEVTOOLS_PAGES = ['http-client', 'codec-toolbox'];
 
-test('APP_PAGES 有「开发」分组的两个页面，icon 都已在注册表登记', () => {
+test('APP_PAGES 有「扩展」分组的两个页面，icon 都已在注册表登记', () => {
     for (const id of DEVTOOLS_PAGES) {
         const page = APP_PAGES.find((p) => p.id === id);
         assert.ok(page, `APP_PAGES 缺 ${id}`);
-        assert.equal(page.group, '开发');
+        assert.equal(page.group, '扩展');
         assert.ok(page.label && page.desc, `${id} 的 label / desc 必填`);
         assert.ok(ICONS[page.icon], `${id} 的图标 ${page.icon} 未在 icons.js 注册`);
     }

@@ -1,13 +1,14 @@
 // explorer-tree-empty-dir.test.ts —— 文件树空目录展开体验的回归护栏。
 //
-// 设计口径（与维护者确认）：**空文件夹不显示展开箭头**（treeRow 用
-// sb-chev-spacer 占位，同 Windows 资源管理器），读到空目录强制折叠回收起态。
+// 设计口径（与维护者确认）：**左侧箭头已移除**，目录的展开 / 收起靠文件夹图标
+// 两态（folder / open-folder）表达；空目录没有可展开内容，图标恒为闭合态且
+// 点击图标不触发展开，读到空目录强制折叠回收起态。
 // 要修的从来不是这个设计，而是它的到达路径：
-// ① 新建目录此刻必然为空，却以「未加载」态入树先渲染假箭头 → 用户点开 →
-// 「加载中…行出现又消失（高度闪一下）→ 箭头被 spacer 顶掉」。
-// 修复 = primeCreatedDir：创建后立刻真实读一次，按已加载空目录落树，箭头从头就不出现。
+// ① 新建目录此刻必然为空，却以「未加载」态入树先渲染成可展开目录 → 用户点开 →
+// 「加载中…行出现又消失（高度闪一下）→ 折叠回收起态」。
+// 修复 = primeCreatedDir：创建后立刻真实读一次，按已加载空目录落树，闭合态从头就是准的。
 // ② 首次加载（无子行）时渲染「加载中…」占位行，读到空目录时该行「出现又消失」
-// 造成高度闪动（外部新建的空目录仍走点开发现路径，这是无箭头设计的固有代价）。
+// 造成高度闪动（外部新建的空目录仍走点开发现路径，这是空目录设计的固有代价）。
 // 修复 = 首次加载不渲染占位行；重载已有目录（子行在原位占高度）照旧显示。
 // mergeChildren 的「清空强制折叠」纯函数行为在 explorer-diff.test.ts 锁定，
 // 这里锁闭包内的渲染/加载逻辑与接线（源码断言，同 explorer-cad-dir.test.ts 惯例）。
@@ -29,17 +30,24 @@ function fnBody(srcText, signature, indent = '    ') {
     return srcText.slice(start, end);
 }
 
-test('treeRow：空目录渲染 spacer 占位，不显示展开箭头（设计口径）', () => {
-    const body = fnBody(src, 'function treeRow(node: any)');
-    assert.match(body, /const emptyDir = isEmptyDirNode\(node\);/);
-    assert.match(body, /emptyDir\s*\n\s*\? el\('span', 'sb-chev-spacer'\)/, '空目录用 spacer 替代箭头');
-    assert.ok(body.includes('node.isDir && !emptyDir'), '只有非空目录才画箭头');
+test('treeRow：目录图标按展开态切两态，不再渲染展开箭头（设计口径）', () => {
+    const body = fnBody(src, 'function treeRow(node: any, forceOpen?: any)');
+    assert.ok(!body.includes('sb-chev'), '文件树行不再渲染展开箭头');
+    assert.match(body, /const showOpen = node\.isDir && !emptyDir && \(node\.expanded \|\| forceOpen\)/,
+        '展开态 = 非空目录且（已展开或过滤强制展开）');
+    assert.match(body, /showOpen \? ICONS\.folderOpen : ICONS\.folder/, '图标按状态切 folder / open-folder');
+});
+
+test('状态行：不再补箭头占位，对齐只留隐藏图标位', () => {
+    const body = fnBody(src, 'function statusRow(text: any, isError?: any)');
+    assert.ok(!body.includes('sb-chev'), '状态行不渲染箭头占位');
+    assert.ok(body.includes("el('span', 'sb-icon')"), '保留隐藏图标位与文件名对齐');
 });
 
 test('loadNode / mergeChildren：读到空目录强制折叠回收起态（设计口径）', () => {
     const body = fnBody(src, 'async function loadNode(node: any, seq: any)');
     assert.ok(body.includes('if (!node.children.length) node.expanded = false;'),
-        '空目录读完必须折叠，配合 spacer 收掉箭头');
+        '空目录读完必须折叠，图标保持闭合态');
     assert.ok(src.includes('if (!next.length && node.expanded)'), 'mergeChildren 差量刷新同样强制折叠');
 });
 
@@ -47,7 +55,7 @@ test('appendTreeRows：首次加载不渲染「加载中…」占位行，重载
     const body = fnBody(src, 'function appendTreeRows(node: any, parent: any)');
     assert.ok(body.includes("if (node.children.length) box.appendChild(statusRow('加载中…'));"),
         'loading 分支以 children.length 为开关：无子行（首次加载）不渲染，杜绝占位行出现又消失');
-    assert.ok(!body.includes("'空文件夹'"), '不引入空目录占位行（设计口径：空目录收起、无箭头）');
+    assert.ok(!body.includes("'空文件夹'"), '不引入空目录占位行（设计口径：空目录以闭合图标呈现）');
 });
 
 test('primeCreatedDir：新建目录立即真实读一次，按已加载空目录落树', () => {

@@ -315,7 +315,9 @@ const BASELINES = {
     // AGENTS.md 占位链接点击打开原文件）。同为只读能力直传。
     // 78 → 79（2026-12-07 既存改动登记：+1 键，与展开编辑功能无关，随该批改动补基线）
     'settings/ai-settings-dialog.ts': {keys: 79, render: 4, sibling: 2},
-    'session/ai-session-list.ts': {keys: 51, render: 3, sibling: 1},
+    // 51 → 52（2026-12-12）：+regenerateTitle（右键「更多 → 重新生成标题」直连标题模块的
+    // 显式重算入口）。与 renameSession 同类的 E 类宿主动作直传，不写宿主状态、不持 DOM。
+    'session/ai-session-list.ts': {keys: 52, render: 3, sibling: 1},
     // 2026-12-06：+activateBrowserTab / closeBrowserTab / revokeBrowserGrant / forgetBrowserTab
     // （HUD「终端」弹层的 AI 浏览器行操作，宿主能力直传）。51 → 55。
     'agent/ai-subagents.ts': {keys: 55, render: 1, sibling: 0},
