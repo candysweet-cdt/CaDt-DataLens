@@ -130,6 +130,8 @@ export type SessionPorts = {
         vacuumSessionArchive: (...args: any[]) => any;
         newSession: (...args: any[]) => any;
         newSessionInWorkspace: (...args: any[]) => any;
+        /** 菜单「更多 → 重新生成标题」：显式重算一次会话标题（不吃自动开关 / 节流 / 钉住）。 */
+        regenerateTitle: (...args: any[]) => any;
         getVisibleSessions: () => any[];
         openOrchestrationTab: (...args: any[]) => any;
     };
@@ -290,6 +292,8 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         deleteSession: ports.actions.deleteSession,
         // 右键「瘦身归档」（≥16 MB）：vacuum 出栈归档 + 内存对账，面板侧统一守卫与提示
         vacuumSessionArchive: (...args: any[]) => ports.actions.vacuumSessionArchive(...args),
+        // 右键「更多 → 重新生成标题」：显式重算一次（返回 false = 暂时无法发起）
+        regenerateTitle: (...args: any[]) => ports.actions.regenerateTitle(...args),
         newSession: ports.actions.newSession,
         newSessionInWorkspace: ports.actions.newSessionInWorkspace,
         showContextMenu: ports.host.showContextMenu,

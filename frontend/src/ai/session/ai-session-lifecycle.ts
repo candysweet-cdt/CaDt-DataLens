@@ -123,6 +123,9 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
         if (!session) return;
         const save = (next: string) => {
             session.title = next.trim().slice(0, 60);
+            // 用户手动改名 = 钉住：自动标题（首条模式与「随对话更新」）此后不得覆盖它。
+            // 随 meta 持久化，重开应用后仍生效。
+            session.titleSource = 'user';
             deps.persist.sessions();
             deps.ui.renderList();
             deps.persist.queueLog(session);

@@ -13,7 +13,8 @@ import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {
-    AI_TITLE_MAX_ATTEMPTS, AI_TITLE_MAX_TOKENS, createAIAutoTitle,
+    AI_TITLE_MAX_ATTEMPTS, AI_TITLE_MAX_TOKENS, AI_TITLE_REFRESH_MSG_CHARS,
+    AI_TITLE_REFRESH_RECENT, AI_TITLE_REFRESH_TOTAL_CHARS, createAIAutoTitle,
 } from '../../../src/ai/session/ai-auto-title.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -251,6 +252,195 @@ test('辅助任务模型：设置有效时用它，缺失 / 失效时回退会�
     const legacy = makeDeps({configForProfile});
     assert.equal(createAIAutoTitle(legacy.deps).maybeAutoTitle(put(legacy.sessions, makeSession())), true);
     assert.equal(legacy.calls.sent[0].cfg.model, 'acc:m1');
+});
+
+// ---------- 随对话更新（autoTitleRefresh，实验性） ----------
+
+// 构造「已经聊了 n 条」的会话：标题来源默认 provider（= 已经不是首条兜底），
+// 首次生成不节流那条分支才不会干扰「5 轮节流」的断言。
+function chattySession(over: any = {}, count = 0) {
+    const messages: any[] = [];
+    for (let i = 1; i <= count; i += 1) messages.push({role: 'user', content: '第' + i + '条有信息量的消息'});
+    return makeSession({title: '模型给的旧标题', titleSource: 'provider', messages, ...over});
+}
+
+const REFRESH_ON = {autoTitle: true, autoTitleRefresh: true};
+
+// 逐条追加消息并各调一次 maybeAutoTitle（ticks 只在调用时按「新消息下标」+1，
+// 一次性塞 5 条再调一次只算 1 条），返回最后一次是否真的发起了请求。
+function chatRounds(mod: any, session: any, texts: string[]) {
+    let fired = false;
+    for (const text of texts) {
+        session.messages.push({role: 'user', content: text});
+        fired = mod.maybeAutoTitle(session);
+    }
+    return fired;
+}
+
+test('随对话更新：默认关 —— 没开开关时仍走首条模式（不因 titleSource 变化而改道）', () => {
+    const {deps, calls, sessions} = makeDeps();
+    const mod = createAIAutoTitle(deps);
+    const session = put(sessions, makeSession({title: '模型给的旧标题', titleSource: 'provider'}));
+    assert.equal(mod.maybeAutoTitle(session), false, '首条模式要求标题仍是兜底，已生成过就跳过');
+    assert.equal(calls.sent.length, 0);
+});
+
+test('随对话更新：首次生成不节流（标题还悬在兜底上时第一条消息就发）', () => {
+    const {deps, calls, sessions} = makeDeps({getConfig: () => REFRESH_ON});
+    const mod = createAIAutoTitle(deps);
+    const session = put(sessions, makeSession({titleSource: ''}));
+    assert.equal(mod.maybeAutoTitle(session), true, '还没出过模型标题 → 立即生成一次');
+    assert.equal(calls.sent.length, 1);
+    // 锚定只在「上一条标题也是模型生成的」时带上；这里没有 currentTitle
+    assert.match(calls.sent[0].messages[1].content, /^Generate the session title from this JSON array/);
+});
+
+test('随对话更新：节流 —— 每 5 条合格消息才评估一次', () => {
+    const {deps, calls, sessions} = makeDeps({getConfig: () => REFRESH_ON});
+    const mod = createAIAutoTitle(deps);
+    const session = put(sessions, chattySession({}, 0));
+    for (let i = 1; i <= 4; i += 1) {
+        session.messages.push({role: 'user', content: '第' + i + '条有信息量的消息'});
+        assert.equal(mod.maybeAutoTitle(session), false, '不满 5 条不发');
+    }
+    assert.equal(calls.sent.length, 0);
+    session.messages.push({role: 'user', content: '第5条有信息量的消息'});
+    assert.equal(mod.maybeAutoTitle(session), true, '第 5 条合格消息触发');
+    assert.equal(calls.sent.length, 1);
+    // 收口后计数清零：再来 4 条不发，第 5 条再发
+    mod.handleStreamEvent('ai-done', {id: calls.sent[0].id});  // 空 buffer → 失败，但不影响节流计数
+    for (let i = 6; i <= 9; i += 1) {
+        session.messages.push({role: 'user', content: '第' + i + '条有信息量的消息'});
+        assert.equal(mod.maybeAutoTitle(session), false);
+    }
+    session.messages.push({role: 'user', content: '第10条有信息量的消息'});
+    assert.equal(mod.maybeAutoTitle(session), true, '下一轮第 5 条再触发');
+});
+
+test('随对话更新：短追问不计入轮次，也不因它本身触发', () => {
+    const {deps, calls, sessions} = makeDeps({getConfig: () => REFRESH_ON});
+    const mod = createAIAutoTitle(deps);
+    const session = put(sessions, chattySession({}, 0));
+    for (const text of ['继续', '谢谢', 'ok', '好的！', '👍']) {
+        session.messages.push({role: 'user', content: text});
+        assert.equal(mod.maybeAutoTitle(session), false, '短追问自身不触发：' + text);
+    }
+    // 四条有信息量的消息仍只累积到 4，不满足 5
+    for (let i = 1; i <= 4; i += 1) {
+        session.messages.push({role: 'user', content: '第' + i + '条有信息量的消息'});
+        assert.equal(mod.maybeAutoTitle(session), false);
+    }
+    assert.equal(calls.sent.length, 0, '短追问没有把计数推到 5');
+    session.messages.push({role: 'user', content: '第5条有信息量的消息'});
+    assert.equal(mod.maybeAutoTitle(session), true, '只有第 5 条合格消息才触发');
+});
+
+test('随对话更新：输入 = 首条 + 最近 N 条，单条与总量都截断', () => {
+    const {deps, calls, sessions} = makeDeps({getConfig: () => REFRESH_ON});
+    const mod = createAIAutoTitle(deps);
+    const first = 'F'.repeat(1000);   // 超单条上限 → 截到 AI_TITLE_REFRESH_MSG_CHARS
+    const messages: any[] = [{role: 'user', content: first}];
+    for (let i = 1; i <= 12; i += 1) messages.push({role: 'user', content: '第' + i + '条：' + 'x'.repeat(100)});
+    // titleSource 空 = 首次生成，不受节流门槛挡住
+    const session = put(sessions, makeSession({titleSource: '', messages}));
+    assert.equal(mod.maybeAutoTitle(session), true);
+    const content = calls.sent[0].messages[1].content;
+    const inputs = JSON.parse(content.slice(content.indexOf('[')));
+    // 首条（截断）+ 最近 6 条 = 7 条
+    assert.equal(inputs.length, AI_TITLE_REFRESH_RECENT + 1);
+    assert.equal(inputs[0].length, AI_TITLE_REFRESH_MSG_CHARS, '首条按单条上限截断');
+    assert.match(inputs[inputs.length - 1], /^第12条/, '尾部保留最新话题');
+    assert.ok(inputs.reduce((n, t) => n + t.length, 0) <= AI_TITLE_REFRESH_TOTAL_CHARS, '总量不超上限');
+});
+
+test('随对话更新：用户手动改名钉住 —— titleSource=user 的会话一律不动', () => {
+    const {deps, calls, sessions} = makeDeps({getConfig: () => REFRESH_ON});
+    const mod = createAIAutoTitle(deps);
+    const session = put(sessions, chattySession({title: '我自己起的名字', titleSource: 'user'}, 10));
+    assert.equal(mod.maybeAutoTitle(session), false);
+    assert.equal(calls.sent.length, 0, '用户起的名字不许被自动覆盖');
+});
+
+test('随对话更新：锚定 —— 模型标题作为 currentTitle 传下去（要求原样保留）', () => {
+    const {deps, calls, sessions} = makeDeps({getConfig: () => REFRESH_ON});
+    const mod = createAIAutoTitle(deps);
+    const session = put(sessions, chattySession({title: '重构解析器'}, 0));
+    assert.equal(chatRounds(mod, session, ['一', '二', '三', '四', '五']), true);
+    const content = calls.sent[0].messages[1].content;
+    assert.match(content, /^Update the session title from this JSON object:/);
+    const payload = JSON.parse(content.slice(content.indexOf('{')));
+    assert.equal(payload.currentTitle, '重构解析器');
+    assert.ok(Array.isArray(payload.messages) && payload.messages.length > 0);
+});
+
+test('随对话更新：模型原样返回旧标题 = 成功（不告警、不重写）', () => {
+    const {deps, calls, sessions} = makeDeps({getConfig: () => REFRESH_ON});
+    const mod = createAIAutoTitle(deps);
+    const session = put(sessions, chattySession({title: '重构解析器'}, 0));
+    assert.equal(chatRounds(mod, session, ['一', '二', '三', '四', '五']), true);
+    mod.handleStreamEvent('ai-chunk', {id: calls.sent[0].id, delta: '重构解析器'});
+    mod.handleStreamEvent('ai-done', {id: calls.sent[0].id});
+    assert.equal(session.title, '重构解析器');
+    assert.deepEqual(calls.warned, [], '原样返回是锚定提示词的正常结果，不算失败');
+    assert.equal(calls.persisted, 0, '标题没变就不写盘');
+});
+
+test('随对话更新：连续失败封顶 —— 失败 3 次后不再白跑请求', () => {
+    const {deps, calls, sessions} = makeDeps({getConfig: () => REFRESH_ON});
+    const mod = createAIAutoTitle(deps);
+    const session = put(sessions, chattySession({}, 0));
+    for (let round = 0; round < 3; round += 1) {
+        const texts: string[] = [];
+        for (let i = 1; i <= 5; i += 1) texts.push('第' + (round * 5 + i) + '条消息');
+        assert.equal(chatRounds(mod, session, texts), true, '第 ' + (round + 1) + ' 次尝试');
+        mod.handleStreamEvent('ai-error', {id: calls.sent[round].id, message: 'boom'});
+    }
+    assert.equal(calls.warned.length, 3);
+    const more: string[] = [];
+    for (let i = 1; i <= 5; i += 1) more.push('第' + (15 + i) + '条消息');
+    assert.equal(chatRounds(mod, session, more), false, '连续失败 3 次后停止刷新');
+    assert.equal(calls.sent.length, 3);
+});
+
+test('随对话更新：压缩后消息下标回退，不会把该会话卡死', () => {
+    const {deps, calls, sessions} = makeDeps({getConfig: () => REFRESH_ON});
+    const mod = createAIAutoTitle(deps);
+    const session = put(sessions, chattySession({}, 0));
+    assert.equal(chatRounds(mod, session, ['一', '二', '三', '四', '五']), true);
+    mod.handleStreamEvent('ai-error', {id: calls.sent[0].id, message: 'boom'});
+    // 压缩 / 重新载入：消息数组被重建，所有下标都变小
+    session.messages = [{role: 'user', content: '压缩后的摘要'}];
+    assert.equal(chatRounds(mod, session, ['新一', '新二', '新三', '新四', '新五']), true, '下标回退后仍按新消息累积');
+});
+
+test('重新生成标题（显式）：关着自动开关也能用，不吃节流与名字钉住', () => {
+    // getConfig 只给 autoTitle（没有 autoTitleRefresh）：显式动作不依赖那个开关
+    const {deps, calls, sessions} = makeDeps();
+    const mod = createAIAutoTitle(deps);
+    // 用户手动改过名（钉住）+ 只有一条消息（不够 5 条节流门槛）
+    const session = put(sessions, makeSession({title: '我自己起的名字', titleSource: 'user'}));
+    assert.equal(mod.refreshTitle(session), true, '显式动作越过钉住与节流');
+    assert.equal(calls.sent.length, 1);
+    mod.handleStreamEvent('ai-chunk', {id: calls.sent[0].id, delta: '解钉后的新标题'});
+    mod.handleStreamEvent('ai-done', {id: calls.sent[0].id});
+    assert.equal(session.title, '解钉后的新标题');
+    assert.equal(session.titleSource, 'provider', '显式重新生成 = 解钉（后续可继续自动更新）');
+});
+
+test('重新生成标题（显式）：在途 / 没有后端 / 没有用户消息都返回 false', () => {
+    const {deps, calls, sessions} = makeDeps();
+    const mod = createAIAutoTitle(deps);
+    const session = put(sessions, makeSession());
+    assert.equal(mod.refreshTitle(session), true);
+    assert.equal(mod.refreshTitle(session), false, '同一会话已有标题请求在途');
+
+    const noBackend = makeDeps({sendChat: undefined});
+    assert.equal(createAIAutoTitle(noBackend.deps).refreshTitle(put(noBackend.sessions, makeSession())), false);
+
+    const empty = makeDeps();
+    const emptySession = put(empty.sessions, makeSession({messages: []}));
+    assert.equal(createAIAutoTitle(empty.deps).refreshTitle(emptySession), false, '没有用户消息无从生成');
+    void calls;
 });
 
 // ---------- 后端契约 ----------

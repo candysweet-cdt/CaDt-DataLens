@@ -244,6 +244,7 @@ export function sessionOverLimitTip(session: any) {
 // 支线才有「提升为独立会话」、信箱有积压才有「清空信箱」、
 // 磁盘存储才有「复制会话路径」（内存/legacy 模式没有磁盘路径可复制）、
 // 磁盘存储 + 正文 ≥16 MB 才有「瘦身归档」（vacuum 提前回收空间，方案 §5.1 S1 触发方式 ②）。
+// 低频项（导出 / 诊断 / 监控 / 重新生成标题）收进底部「更多」子菜单，主菜单只留高频动作。
 export const AI_ARCHIVE_VACUUM_MIN_BYTES = 16 * 1024 * 1024;
 
 // ===== 菜单构建（buildSessionMenuItems / buildWorkspaceMenuItems / buildSubgroupMenuItems） =====
@@ -257,10 +258,6 @@ export function buildSessionMenuItems(session: any, env: any) {
         {label: session.pinned ? '取消置顶' : '置顶会话', icon: 'pin', disabled: archived, act: 'togglePin'},
         {label: '重命名会话…', icon: 'rename', act: 'rename'},
         {label: '设置分组…', icon: 'tag', act: 'setGroup'},
-        {label: '导出会话…', icon: 'export', act: 'export'},
-        {label: '会话数据诊断…', icon: 'chart', act: 'diagnostics'},
-        // 监控窗（辅助窗第一批）：只读镜像，不改会话归属；绑定缺失（旧 mock）时灰置
-        {label: '在独立窗口打开（监控）', icon: 'new-window', act: 'monitor', disabled: !env.canMonitor},
     ];
     if (env.canVacuumArchive &&
         Math.max(0, Number(typeof env.logSizeOf === 'function' ? env.logSizeOf(session) : 0) || 0) >= AI_ARCHIVE_VACUUM_MIN_BYTES) {
@@ -275,6 +272,21 @@ export function buildSessionMenuItems(session: any, env: any) {
     items.push({sep: true});
     items.push({label: archived ? '取消归档' : '归档会话', icon: archived ? 'unarchive' : 'archive', act: 'archive'});
     items.push({label: '删除会话', icon: 'trash', danger: true, act: 'remove'});
+    // 「更多」：收纳低频操作（导出 / 诊断 / 监控 / 重新生成标题）。不声明 defaultSubKey——
+    // 点主项只展开子菜单，绝不直达第一项（2026-12-08 作者口径）。
+    items.push({sep: true});
+    items.push({
+        label: '更多',
+        icon: 'more',
+        submenu: [
+            {label: '导出会话…', icon: 'export', act: 'export'},
+            {label: '会话数据诊断…', icon: 'chart', act: 'diagnostics'},
+            // 监控窗（辅助窗第一批）：只读镜像，不改会话归属；绑定缺失（旧 mock）时灰置
+            {label: '在独立窗口打开（监控）', icon: 'new-window', act: 'monitor', disabled: !env.canMonitor},
+            // 显式重算标题：不受「随对话更新」开关与节流限制，手动改过名的会话也借此解钉
+            {label: '重新生成标题', icon: 'refresh', act: 'regenerateTitle'},
+        ],
+    });
     return items;
 }
 

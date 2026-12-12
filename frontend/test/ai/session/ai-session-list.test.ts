@@ -17,9 +17,16 @@ test('普通会话：不出现「提升为独立会话」「清空信箱」，�
     assert.ok(!labels.some((l) => l.startsWith('清空信箱')), '无积压不应有清空信箱');
     assert.ok(labels.includes('复制会话ID'));
     assert.ok(labels.includes('复制会话路径'));
-    // act 键齐全：每个非 sep 项都能映射到真实动作
+    // act 键齐全：每个非 sep 项都能映射到真实动作（子菜单项同样要带 act）
     for (const item of items) {
-        if (!item.sep) assert.ok(item.act, '菜单项缺少 act 键: ' + JSON.stringify(item));
+        if (item.sep) continue;
+        if (Array.isArray(item.submenu)) {
+            for (const sub of item.submenu) {
+                if (!sub.sep) assert.ok(sub.act, '子菜单项缺少 act 键: ' + JSON.stringify(sub));
+            }
+            continue;
+        }
+        assert.ok(item.act, '菜单项缺少 act 键: ' + JSON.stringify(item));
     }
 });
 
@@ -74,36 +81,69 @@ test('置顶与归档：标签切换、归档会话的置顶项禁用', () => {
     assert.ok(labelsOf(normal).includes('归档会话'));
 });
 
-test('结构不变量：删除会话恒在末尾且 danger；归档紧挨它上面；分隔线不夹空段', () => {
+test('结构不变量：「更多」收底、删除在其上且 danger、归档紧挨删除；分隔线不夹空段', () => {
     const items = buildSessionMenuItems({id: 's6'}, baseEnv);
-    const last = items[items.length - 1];
-    assert.equal(last.label, '删除会话');
-    assert.equal(last.danger, true);
+    const moreIndex = items.findIndex((it) => it.label === '更多');
+    assert.equal(moreIndex, items.length - 1, '「更多」必须是最后一项');
+    assert.ok(Array.isArray(items[moreIndex].submenu) && items[moreIndex].submenu.length > 0, '「更多」必须是子菜单');
+    assert.equal(items[moreIndex - 1].sep, true, '「更多」前应有分隔线');
+    const remove = items[moreIndex - 2];
+    assert.equal(remove.label, '删除会话');
+    assert.equal(remove.danger, true);
     // 归档紧挨删除上方（图 2 的底部布局：归档 → 永久删除）
-    assert.equal(items[items.length - 2].label, '归档会话');
+    assert.equal(items[moreIndex - 3].label, '归档会话');
     for (let i = 1; i < items.length; i++) {
         assert.ok(!(items[i].sep && items[i - 1].sep), '连续两条分隔线');
     }
     assert.equal(items[0].label, '新建会话');
 });
 
-test('归档/取消归档：已归档会话倒数第二项切成「取消归档」且用 unarchive 图标', () => {
+test('归档/取消归档：已归档会话用「取消归档」与 unarchive 图标', () => {
     const items = buildSessionMenuItems({id: 's9', archivedAt: 123}, baseEnv);
-    const archive = items[items.length - 2];
+    const archive = items.find((it) => it.act === 'archive');
+    assert.ok(archive, '归档项应存在');
     assert.equal(archive.label, '取消归档');
     assert.equal(archive.icon, 'unarchive');
     const normal = buildSessionMenuItems({id: 's9'}, baseEnv);
-    assert.equal(normal[normal.length - 2].icon, 'archive');
+    const plain = normal.find((it) => it.act === 'archive');
+    assert.equal(plain.label, '归档会话');
+    assert.equal(plain.icon, 'archive');
 });
 
-test('每个菜单项都有已注册的图标（菜单图标不缺、不拼错）', () => {
+test('「更多」子菜单：导出 / 诊断 / 监控 / 重新生成标题，顺序固定且不再留在顶层', () => {
+    const items = buildSessionMenuItems({id: 's10'}, baseEnv);
+    const more = items.find((it) => it.label === '更多');
+    assert.ok(more && Array.isArray(more.submenu), '「更多」必须是子菜单');
+    assert.deepEqual(more.submenu.map((s) => s.label), [
+        '导出会话…', '会话数据诊断…', '在独立窗口打开（监控）', '重新生成标题',
+    ]);
+    for (const act of ['export', 'diagnostics', 'monitor', 'regenerateTitle']) {
+        assert.ok(!items.some((it) => it.act === act), '顶层不应再有 ' + act);
+        assert.ok(more.submenu.some((s) => s.act === act), '子菜单缺少 ' + act);
+    }
+});
+
+test('「更多」的监控项：绑定缺失时灰置而不是消失', () => {
+    const items = buildSessionMenuItems({id: 's11'}, {pendingNoticeCount: () => 0, diskStorage: false});
+    const monitor = items.find((it) => it.label === '更多').submenu.find((s) => s.act === 'monitor');
+    assert.equal(monitor.disabled, true);
+    const enabled = buildSessionMenuItems({id: 's11'}, {pendingNoticeCount: () => 0, diskStorage: true, canMonitor: true});
+    const live = enabled.find((it) => it.label === '更多').submenu.find((s) => s.act === 'monitor');
+    assert.equal(live.disabled, false);
+});
+
+test('每个菜单项（含「更多」子项）都有已注册的图标（图标不缺、不拼错）', () => {
     for (const session of [{id: 'a'}, {id: 'b', sideOf: 'a'}, {id: 'c', archivedAt: 1}]) {
         const env = {pendingNoticeCount: () => 3, diskStorage: true};
-        for (const item of buildSessionMenuItems(session, env)) {
-            if (item.sep) continue;
-            assert.ok(item.icon, '菜单项缺 icon: ' + item.label);
-            assert.ok(ICONS[item.icon], '图标未注册: ' + item.icon + '（' + item.label + '）');
-        }
+        const walk = (items) => {
+            for (const item of items) {
+                if (item.sep) continue;
+                assert.ok(item.icon, '菜单项缺 icon: ' + item.label);
+                assert.ok(ICONS[item.icon], '图标未注册: ' + item.icon + '（' + item.label + '）');
+                if (Array.isArray(item.submenu)) walk(item.submenu);
+            }
+        };
+        walk(buildSessionMenuItems(session, env));
     }
 });
 

@@ -175,6 +175,8 @@ export type AISessionListDeps = {
     promoteSideChat: (session: SessionLike) => void;
     renameSession: (session: SessionLike) => void;
     renameSessionGroup: (name: string, group: AISessionGroup, archived: boolean) => void;
+    /** 重新生成标题（菜单「更多」）：显式动作，不吃自动开关 / 节流 / 名字钉住；false = 暂时无法发起。 */
+    regenerateTitle?: (session: SessionLike) => boolean | void;
     sessionById: (id: string) => SessionLike | null;
     sessionFilterBtn: HTMLElement;
     sessionFilterInput: HTMLInputElement;
@@ -247,6 +249,8 @@ export function createAISessionList(ctx: AISessionListDeps) {
     };
     const toggleSessionPin = ctx.toggleSessionPin;
     const renameSession = ctx.renameSession;
+    // 重新生成标题（菜单「更多」）：宿主注入；缺省为 null，菜单项点了直接 no-op（浮窗/测试不报错）
+    const regenerateTitle = typeof ctx.regenerateTitle === 'function' ? ctx.regenerateTitle : null;
     // 会话自定义分组：缺省空操作，保证浮窗/测试不报错
     const setSessionGroup = typeof ctx.setSessionGroup === 'function' ? ctx.setSessionGroup : () => {};
     // 子分组头操作：重命名 / 解散 / 在此分组新建（宿主惰性注入，缺省空操作）
@@ -1148,6 +1152,11 @@ export function createAISessionList(ctx: AISessionListDeps) {
             diagnostics: () => showSessionDiagnostics(session),
             promote: () => promoteSideChat(session),
             clearMailbox: () => { clearMailbox(session.id); },
+            // 显式重算标题：不受「随对话更新」开关 / 节流 / 名字钉住限制，失败给一次提示
+            regenerateTitle: () => {
+                if (!regenerateTitle) return;
+                if (regenerateTitle(session) === false) listFlash('暂时无法重新生成标题（会话正忙或未配置模型）', true);
+            },
             // 监控窗（辅助窗第一批）：只读镜像，不改会话归属
             monitor: () => {
                 if (!backend.PopOutSession) return;
@@ -1172,7 +1181,14 @@ export function createAISessionList(ctx: AISessionListDeps) {
             },
             remove: () => deleteSession(session),
         };
-        // act 是符号动作键：菜单结构由纯函数组装（可单测），这里只映射成真实闭包
+        // act 是符号动作键：菜单结构由纯函数组装（可单测），这里只映射成真实闭包。
+        // 子菜单（「更多」）里的项同样带 act，递归映射一遍，别只处理顶层。
+        const resolveItem = (item: any): any => {
+            if (!item) return item;
+            if (Array.isArray(item.submenu)) return {...item, submenu: item.submenu.map(resolveItem)};
+            const action = item.act ? (actions as Record<string, any>)[item.act] : undefined;
+            return action ? {...item, action} : item;
+        };
         const items = buildSessionMenuItems(session, {
             pendingNoticeCount,
             diskStorage: !!sessionUseDisk(),
@@ -1181,7 +1197,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             // 未载入的占位会话没有 stat，先载入再整理）
             canVacuumArchive: !!backend.AISessionVacuum && !!sessionUseDisk(),
             logSizeOf: (target: any) => Math.max(0, Number(target && target._logStat && target._logStat.size) || 0),
-        }).map((item: any) => (item.act && (actions as Record<string, any>)[item.act]) ? {...item, action: (actions as Record<string, any>)[item.act]} : item);
+        }).map(resolveItem);
         showContextMenu(items, x, y);
     }
 

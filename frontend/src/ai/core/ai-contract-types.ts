@@ -149,6 +149,8 @@ export interface AIAppConfig {
     autoCompactThreshold: number;
     autoCompact: boolean;
     autoTitle: boolean;
+    /** 随对话更新标题（实验性，默认关）：按所有用户消息定期重算，只在主要任务变化时改动 */
+    autoTitleRefresh: boolean;
     /** 预测下一句：空闲输入框给出可编辑建议（符合条件时会多发一次模型请求）；默认开 */
     suggestNext: boolean;
     /** 辅助任务模型：'账号id|模型id'；空串 = 跟随当前会话模型（标题 / 摘要等后台小任务用） */

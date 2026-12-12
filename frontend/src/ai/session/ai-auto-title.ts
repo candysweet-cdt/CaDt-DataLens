@@ -9,7 +9,7 @@
 //   T2 失败（请求异常 / ai-error / ai-done 空回复）必须留日志，不许静默吞；
 //   T3 尝试次数封顶且失败**不减计数** —— 减回去会退化成每轮都重试，永远触不到上限。
 import {nextTitleJobId} from '../core/ai-seq.ts';
-import {AI_TITLE_SYSTEM_PROMPT} from '../core/ai-constants.ts';
+import {AI_TITLE_REFRESH_SYSTEM_PROMPT, AI_TITLE_SYSTEM_PROMPT} from '../core/ai-constants.ts';
 import {generatedTitle} from '../panel/pure-imports.ts';
 import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
@@ -23,6 +23,37 @@ export const AI_TITLE_MAX_ATTEMPTS = 2;
  * 对齐同类 harness 的小预算口径（crush 给 40，DSH 按「输出就是一行标题」给）。
  */
 export const AI_TITLE_MAX_TOKENS = 256;
+
+/**
+ * 「随对话更新标题」（实验性，默认关）的调度参数。
+ * - THROTTLE：每 N 条**合格**用户消息才评估一次；短追问不计入（也不因它本身触发）。
+ * - RECENT：输入 = 首条 + 最近 N 条，避免长会话全量灌进去（DSH 是全量 + 4096 字节硬失败，
+ *   长会话直接停更；这里改成尾部截取，保住话题变化的信号）。
+ * - MSG_CHARS / TOTAL_CHARS：单条与总量字符截断（字符不是 token，中文按 1 字≈1 token 估）。
+ * - MAX_FAILURES：连续失败这么多次就停止该会话的刷新，避免每隔 N 轮白跑一次请求。
+ */
+export const AI_TITLE_REFRESH_THROTTLE = 5;
+export const AI_TITLE_REFRESH_RECENT = 6;
+export const AI_TITLE_REFRESH_MSG_CHARS = 400;
+export const AI_TITLE_REFRESH_TOTAL_CHARS = 3000;
+export const AI_TITLE_REFRESH_MAX_FAILURES = 3;
+
+// 短追问白名单：这些消息不携带新话题，不该触发标题重算，也不计入节流轮次。
+// 只认「整条消息就是这句话」（trim + 去尾部标点后精确匹配），「继续把 parser 改了」不算。
+const SHORT_FOLLOWUP_RE = /^(?:继续(?:吧|一下)?|接着(?:来|说吧?)?|下一步|往下|好(?:的|吧)?|行|可以|嗯+|对的?|是的|收到|明白|谢谢|多谢|感谢|辛苦(?:了)?|ok(?:ay)?|k|continue|go on|next|thanks(?: a lot)?|thank you|ty|yes|y|no|n|\+1)$/;
+
+/** 是否「没有新信息的短追问 / 应答」：空消息也算（图片对话之类没文字的情况由调用方另行判定）。 */
+export function isShortFollowUp(text: any): boolean {
+    const value = String(text == null ? '' : text).trim()
+        .replace(/[\s，。！？、,.!?~～…:：；;"'“”‘’()（）]+$/g, '')
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+    if (!value) return true;
+    if (value.length > 12) return false;
+    if (SHORT_FOLLOWUP_RE.test(value)) return true;
+    // 纯表情 / 纯符号（没有字母数字汉字）同样没有新话题
+    return !/[\p{L}\p{N}]/u.test(value);
+}
 
 export type AIAutoTitleDeps = {
     /** 重绘宿主界面（D 类共享端口，见 core/ai-ui-port.ts）：本模块只用 renderSessionList。 */
@@ -53,8 +84,13 @@ export type AIAutoTitleDeps = {
 export function createAIAutoTitle(deps: AIAutoTitleDeps) {
     // ---- 模块自持状态（宿主不再持有这三个容器）----
     const jobs = new Map();       // sessionId -> job（在途）
-    const attempts = new Map();   // sessionId -> 已发起的请求次数
+    const attempts = new Map();   // sessionId -> 已发起的请求次数（首条模式）
     const pending: string[] = [];           // 排队等前一个 job 结束的 sessionId
+
+    // 刷新模式（随对话更新）的每会话节奏：lastIndex 按消息下标去重（起轮 + 收尾各调一次
+    // maybeAutoTitle，同一条消息只能计一次），ticks 是「合格消息」计数，failures 连续失败次数。
+    type RefreshState = {lastIndex: number; ticks: number; failures: number};
+    const refreshStates = new Map<string, RefreshState>();
 
     const warn = deps.warn || ((text: string) => console.warn(text));
     const userTextOf = deps.userTextOf || ((message: any) => {
@@ -65,7 +101,12 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
     // 标题请求失败：计数在发请求时已累加（代表「已尝试次数」），这里不再改动——
     // 保留计数才能形成「最多 AI_TITLE_MAX_ATTEMPTS 次」的封顶；减回去会变成每轮都重试。
     // 失败仍允许下一轮补（除非已达上限），日志留痕，别再静默吞。
+    // 刷新模式没有尝试上限（靠节流），但要记连续失败次数：一直失败就别每隔几轮白跑一次。
     function fail(job: any, reason: string) {
+        if (job.mode === 'refresh') {
+            const state = refreshStates.get(job.sessionId);
+            if (state) state.failures += 1;
+        }
         warn('[AI 标题] 会话 ' + job.sessionId + ' 生成失败（' + reason + '），标题保留为：' + job.titleBase);
     }
 
@@ -73,9 +114,15 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         if (jobs.get(job.sessionId) !== job) return; // 已被取代/清理的过期 job 不落标题
         jobs.delete(job.sessionId);
         const session = deps.sessionById(job.sessionId);
+        if (job.mode === 'refresh') {
+            finishRefresh(job, session);
+            drain();
+            return;
+        }
         const title = session && session.title === job.titleBase ? generatedTitle(job.buffer) : '';
         if (title && title !== session.title) {
             session.title = title;
+            session.titleSource = 'provider';
             deps.persistSessions();
             deps.ui.renderSessionList();
             deps.queueLogSave(session);
@@ -87,6 +134,28 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         }
         // 结束（无论成败）后再处理排队的会话：多会话同时收尾时都能拿到标题
         drain();
+    }
+
+    /** 刷新模式的收口：模型原样返回旧标题算成功（锚定提示词的正常结果），不算失败也不重写。 */
+    function finishRefresh(job: any, session: any) {
+        if (!session) return;
+        const state = refreshStates.get(job.sessionId);
+        const title = generatedTitle(job.buffer);
+        if (session.title !== job.titleBase) {
+            // 生成期间用户 / 别处改过名：不覆盖、不算失败（改名优先于自动生成）
+            return;
+        }
+        if (!title) {
+            fail(job, '未返回有效标题');
+            return;
+        }
+        if (state) state.failures = 0;
+        if (title === session.title) return;
+        session.title = title;
+        session.titleSource = 'provider';
+        deps.persistSessions();
+        deps.ui.renderSessionList();
+        deps.queueLogSave(session);
     }
 
     // 排队的会话不能丢：以前 job 忙时第二个会话的标题会被静默跳过，要等它下一轮才补。
@@ -105,8 +174,11 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
      */
     function maybeAutoTitle(session: any) {
         const config = deps.getConfig() || {};
+        if (!session || typeof deps.sendChat !== 'function') return false;
+        // 「随对话更新标题」（实验性，默认关）开启时接管：首条 + 最近 N 条，节流重算。
+        if (config.autoTitleRefresh === true) return maybeRefreshTitle(session);
+        if (session.archivedAt) return false;
         if (!config.autoTitle) return false;
-        if (!session || session.archivedAt || typeof deps.sendChat !== 'function') return false;
         if ((attempts.get(session.id) || 0) >= AI_TITLE_MAX_ATTEMPTS) return false;
         const user = (session.messages || []).find((m: any) => m && m.role === 'user' && !m.systemNote);
         if (!user) return false;
@@ -128,7 +200,7 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         // 关键：id 不能带「会话id#」前缀，否则 AIStop(会话id) 的前缀匹配（chat.go:129）
         // 会把标题请求一起取消；用独立前缀与主对话流、压缩流、分类器流互相隔离。
         const id = nextTitleJobId();
-        const job = {id, sessionId: session.id, buffer: '', titleBase: session.title};
+        const job = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'first'};
         jobs.set(session.id, job);
         // 任务框架写进用户消息（deepseek-harness 取法）：素材用 JSON 数组包住，弱指令跟随的模型也少答话。
         const requestMessages = [
@@ -136,10 +208,126 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
             {role: 'user', content: 'Generate the session title from this JSON array of human messages:\n'
                 + JSON.stringify([text.slice(0, 4000)])},
         ];
+        return startChat(session, job, ref, requestMessages);
+    }
+
+    /**
+     * 「随对话更新标题」：每 AI_TITLE_REFRESH_THROTTLE 条合格用户消息评估一次。
+     * 合格 = 非 systemNote、有文本、且不是短追问（「继续 / 谢谢 / ok」这类不计入轮次，
+     * 也不因它本身触发一次生成）。用户手动改过名（titleSource === 'user'）的会话钉住不动；
+     * force = 菜单「重新生成标题」，是显式动作：不吃节流与失败封顶，也是唯一的解钉手段。
+     */
+    function maybeRefreshTitle(session: any, force?: boolean) {
+        if (!session) return false;
+        if (session.archivedAt) {
+            refreshStates.delete(session.id);
+            return false;
+        }
+        // 用户手动改名钉住：只有显式「重新生成标题」能越过（与 DSH 的 refresh() 解钉同义）
+        if (!force && session.titleSource === 'user') return false;
+        /** 会话里最后一条用户消息（跳过 systemNote）；index 用于节流去重。 */
+        function latestUserMessage() {
+            const messages = session.messages || [];
+            for (let i = messages.length - 1; i >= 0; i--) {
+                const m = messages[i];
+                if (m && m.role === 'user' && !m.systemNote) {
+                    return {index: i, text: String(userTextOf(m) || '').trim()};
+                }
+            }
+            return null;
+        }
+        const state = refreshStates.get(session.id) || {lastIndex: -1, ticks: 0, failures: 0};
+        refreshStates.set(session.id, state);
+        const latest = latestUserMessage();
+        if (!latest) return false;
+        // 压缩 / 重新载入会重建消息数组，下标可能比上次记录的更小：这时按「新的一轮」重算，
+        // 否则 lastIndex 卡在旧值上，该会话将长时间不再评估标题。
+        if (latest.index < state.lastIndex) state.lastIndex = -1;
+        if (force) {
+            // 显式动作同步推进下标：紧接着的一轮自动评估不会因为同一条消息再发一次
+            state.lastIndex = latest.index;
+            state.failures = 0;
+        } else {
+            if (state.failures >= AI_TITLE_REFRESH_MAX_FAILURES) return false;
+            if (latest.index > state.lastIndex) {
+                state.lastIndex = latest.index;
+                // 短追问：不计数、也不触发（等下一句有信息量的消息）
+                if (isShortFollowUp(latest.text)) return false;
+                state.ticks += 1;
+            }
+            // 首次生成（还没出过模型标题）不节流：节流管的是「重新触发」，标题悬在首条截断
+            // 上等 5 轮体验太差。失败时会靠 failures 封顶停下，不会变成每轮重试。
+            const firstEver = session.titleSource !== 'provider';
+            if (!firstEver && state.ticks < AI_TITLE_REFRESH_THROTTLE) return false;
+        }
+        // 在途：保留计数不动，等这次结束后下一轮立刻补（不排队，避免连发两次）
+        if (jobs.has(session.id)) return false;
+        const inputs = refreshInputTexts(session);
+        if (!inputs.length) return false;
+        const ref = deps.sessionModelRef(session) || {};
+        if (!ref.profile) return false;
+        state.ticks = 0;
+        const id = nextTitleJobId();
+        const job = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'refresh'};
+        jobs.set(session.id, job);
+        // 锚定：只有「上一条标题也是模型生成的」才把它作为 currentTitle 传下去要求原样保留。
+        // fallback（首条截断）与用户标题都不锚——前者值得被改写，后者已被上方钉住。
+        const current = session.titleSource === 'provider' && session.title ? String(session.title) : '';
+        const requestMessages = [
+            {role: 'system', content: AI_TITLE_REFRESH_SYSTEM_PROMPT},
+            {role: 'user', content: current
+                ? 'Update the session title from this JSON object:\n'
+                    + JSON.stringify({currentTitle: current, messages: inputs})
+                : 'Generate the session title from this JSON array of human messages:\n' + JSON.stringify(inputs)},
+        ];
+        return startChat(session, job, ref, requestMessages);
+    }
+
+    /**
+     * 菜单「重新生成标题」：显式重算一次，不看自动开关 / 节流 / 失败封顶 / 名字钉住。
+     * 返回 true 表示已发起（结果经流事件回到 finishRefresh），false 表示暂时无法发起
+     * （没有后端、没有用户消息、没有可用模型、或已有标题请求在途）。
+     */
+    function refreshTitle(session: any) {
+        if (!session || typeof deps.sendChat !== 'function') return false;
+        return maybeRefreshTitle(session, true);
+    }
+
+    /**
+     * 刷新模式的素材：首条 + 最近 N 条，单条与总量都有字符截断。
+     * 不学 DSH「超上限直接失败」——长会话那样会永久停更；这里从尾部丢消息，保住首条基调与最新话题。
+     */
+    function refreshInputTexts(session: any) {
+        const texts: string[] = [];
+        for (const m of session.messages || []) {
+            if (!m || m.role !== 'user' || m.systemNote) continue;
+            const text = String(userTextOf(m) || '').trim();
+            if (text) texts.push(text);
+        }
+        if (!texts.length) return [];
+        const first = texts[0].slice(0, AI_TITLE_REFRESH_MSG_CHARS);
+        const out = [first];
+        const tail = texts.length > 1 ? texts.slice(Math.max(1, texts.length - AI_TITLE_REFRESH_RECENT)) : [];
+        for (const text of tail) {
+            if (text === texts[0]) continue;   // 首条已在最前，别重复
+            out.push(text.slice(0, AI_TITLE_REFRESH_MSG_CHARS));
+        }
+        let total = out.reduce((sum, text) => sum + text.length, 0);
+        while (out.length > 1 && total > AI_TITLE_REFRESH_TOTAL_CHARS) {
+            total -= out.pop()!.length;
+        }
+        return out;
+    }
+
+    /**
+     * 两种模式共用的发请求尾巴：补辅助任务模型路由、把输出压到「一行标题」的预算，同步抛兜底。
+     * 返回 true 表示真的发起了请求。
+     */
+    function startChat(session: any, job: any, ref: any, requestMessages: any[]) {
         // 辅助任务模型（设置 → AI → 辅助任务模型）有效时用它，否则跟随会话自己的模型；
         // 引用失效由 resolveModelRefTarget 归一为 null，这里自动回退默认。
         const helper = typeof deps.helperModelRef === 'function' ? deps.helperModelRef() : null;
-        const requestAccount = helper && helper.account && helper.entry ? helper.account : profile;
+        const requestAccount = helper && helper.account && helper.entry ? helper.account : ref.profile;
         const requestEntry = helper && helper.account && helper.entry ? helper.entry : ref.entry;
         const titleConfig = Object.assign(deps.configForProfile(requestAccount, requestEntry), {
             maxTokens: AI_TITLE_MAX_TOKENS,
@@ -153,8 +341,9 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
             // 由既有的降级重发兜底，不会让标题整体失败。
             reasoningEffort: 'none',
         });
+        const requestId = job.id;
         try {
-            Promise.resolve(deps.sendChat(id, titleConfig, requestMessages)).catch((e: any) => {
+            Promise.resolve(deps.sendChat!(requestId, titleConfig, requestMessages)).catch((e: any) => {
                 if (jobs.get(session.id) === job) {
                     jobs.delete(session.id);
                     fail(job, '请求异常：' + ((e && e.message) || e));
@@ -197,5 +386,5 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         return {inflight: jobs.size, queued: pending.length, attempted: attempts.size};
     }
 
-    return {maybeAutoTitle, handleStreamEvent, snapshot};
+    return {maybeAutoTitle, refreshTitle, handleStreamEvent, snapshot};
 }

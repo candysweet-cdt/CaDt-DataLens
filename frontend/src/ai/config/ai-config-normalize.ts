@@ -153,6 +153,9 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
         autoCompactThreshold: aiClamp(Number(stored.autoCompactThreshold) || 0.8, 0.5, 0.95),
         autoCompact: stored.autoCompact !== false,
         autoTitle: stored.autoTitle !== false,
+        // 随对话更新标题（实验性）：默认关。开启后按所有用户消息定期重算会话标题，
+        // 首条模式（autoTitle）随即让位；手动改过名的会话不受影响。
+        autoTitleRefresh: stored.autoTitleRefresh === true,
         // 预测下一句（主动推荐）：默认开启；关闭时协调器立即取消在途预测并清预览
         suggestNext: stored.suggestNext !== false,
         // 辅助任务模型（设置 → AI → 辅助任务模型）：'账号id|模型id'；空串 = 跟随当前会话模型。

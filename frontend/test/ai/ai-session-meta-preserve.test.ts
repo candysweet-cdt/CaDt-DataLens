@@ -75,13 +75,16 @@ test('/clear：显式清空压缩累计用量要打标记，写盘兜底才放�
 test('写盘：meta 落盘前必须过 preserveSuspiciousMeta，且带上会话对象与显式清空标记', () => {
     const write = diskSrc.match(/async function writeMetaIfChanged\(session: any, force: any\)\s*\{([\s\S]*?)\n    \}/);
     assert.ok(write, '应能定位 writeMetaIfChanged');
-    const body = write[1];
+    assert.ok(/const meta = metaForWrite\(session\);/.test(write[1]), '写盘必须使用已保护的会话元数据');
+    assert.ok(/session\._metaDisk = meta;/.test(write[1]), '写成功后要更新磁盘快照，后续兜底以最新落盘值为准');
+    const build = diskSrc.match(/function metaForWrite\(session: any\)\s*\{([\s\S]*?)\n    \}/);
+    assert.ok(build, '应能定位写盘和占位预检共用的 metaForWrite');
+    const body = build[1];
     assert.ok(/preserveSuspiciousMeta\(buildSessionMeta\(session\), session\._metaDisk/.test(body),
         '写盘必须用磁盘 meta 快照兜底缺省值');
     assert.ok(/session,/.test(body), '必须把会话对象一起传进去（scope 的「缺失 vs 真设 read」只能靠它区分）');
     assert.ok(/worktreeCleared: session\._worktreeCleared === true/.test(body), '隔离区显式丢弃标记要透传');
     assert.ok(/archivedUsageCleared: session\._archivedUsageCleared === true/.test(body), '/clear 标记要透传');
-    assert.ok(/session\._metaDisk = meta;/.test(body), '写成功后要更新磁盘快照，后续兜底以最新落盘值为准');
 });
 
 test('写盘：loadOne / toStubs 都要把磁盘 meta 快照挂到会话上', () => {

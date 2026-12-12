@@ -811,6 +811,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.autoCollapseEditor) opt.autoCollapseEditor.checked = settings.aiAutoCollapseEditor === true;
         if (opt.expandEditorOnTab) opt.expandEditorOnTab.checked = settings.editorExpandOnNewTab !== false;
         if (opt.autoTitle) opt.autoTitle.checked = getConfig().autoTitle !== false;
+        if (opt.autoTitleRefresh) opt.autoTitleRefresh.checked = getConfig().autoTitleRefresh === true;
         if (opt.suggestNext) opt.suggestNext.checked = getConfig().suggestNext !== false;
         if (opt.defaultScope) opt.defaultScope.value = normalizeDefaultScope(getConfig().defaultScope);
         // 新会话默认桌面控制：未安装（MCP 快照里没有 windows 工具）时该项不可选
@@ -1344,6 +1345,11 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.autoTitle) opt.autoTitle.addEventListener('change', () => {
             getConfig().autoTitle = !!opt.autoTitle.checked;
             saveAIConfig();
+        });
+        if (opt.autoTitleRefresh) opt.autoTitleRefresh.addEventListener('change', () => {
+            getConfig().autoTitleRefresh = !!opt.autoTitleRefresh.checked;
+            saveAIConfig();
+            setSettingsStatus('随对话更新标题：' + (getConfig().autoTitleRefresh ? '已开启（每 5 条有信息量的消息评估一次）' : '已关闭'), 'ok');
         });
         if (opt.suggestNext) opt.suggestNext.addEventListener('change', () => {
             getConfig().suggestNext = !!opt.suggestNext.checked;

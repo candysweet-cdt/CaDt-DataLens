@@ -133,6 +133,7 @@ export function createAISettingsDomRefs() {
         autoCollapseEditor: document.getElementById('ai-opt-auto-collapse-editor'),
         expandEditorOnTab: document.getElementById('ai-opt-expand-editor-on-tab'),
         autoTitle: document.getElementById('ai-opt-auto-title'),
+        autoTitleRefresh: document.getElementById('ai-opt-auto-title-refresh'),
         suggestNext: document.getElementById('ai-opt-suggest-next'),
         defaultScope: document.getElementById('ai-opt-default-scope'),
         defaultDesktop: document.getElementById('ai-opt-default-desktop'),
