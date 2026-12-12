@@ -225,6 +225,7 @@ AI 面板内部层级——头部 / 消息区 / 贴底堆叠区三层，`#ai-mes
 | 新的侧栏工具（大纲、书签、TODO） | `#sidebar` + `data-sidebar-view` 加值 + 活动栏按钮 | 布局不用改 |
 | 新的底部工具（日志、问题列表） | `toggleDockView` 加分支 | 四视图共用一个容器，同一时刻只显示一个 |
 | 一次性全屏内容视图（开始页、示例库） | `#layer-host` 加层 + `createContentLayer` 注册 | 由 `content-layer.ts` 控制互斥 |
+| 插件管理 / 插件市场 | 应用页面「插件中心」（`APP_PAGES` 的 `plugins`） | DOM 停在 index.html 的 `#plugin-park`，由 `mountCenter`/`unmountCenter` 搬运；设置侧栏入口用 `data-open-app-page`，**不要**塞回设置对话框（弹窗高度把列表压成三格是迁出的直接原因） |
 | 首次启动向导 | `#app` 直属层 | 通过 `setOnboarding()` 独占工作区 |
 | 常驻的"第三列" | 不建议 | 要重推挤压/滞回收起几何；若坚持，必须与 AI 面板互斥 |
 | 一次性交互（选择、确认、向导卡） | `#dialog-mask` 下的对话框 | 别做成常驻面板 |
