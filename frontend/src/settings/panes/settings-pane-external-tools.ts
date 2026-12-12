@@ -8,8 +8,10 @@
 import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
 import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 import {createProgressBar} from '../../core/ui/progress.ts';
+import {createSegmentedControl, type SegmentedControl} from '../../core/ui/segmented-control.ts';
+import {renderEmptyState} from '../../core/ui/empty-state.ts';
 import {copyTextToClipboard} from '../../core/clipboard.ts';
-import {pageHeader, statusBadge, statusBadgeClass, stateBlock} from '../../core/ui-kit.ts';
+import {iconButton, pageHeader, statusBadge, statusBadgeClass, stateBlock} from '../../core/ui-kit.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {
     EXTERNAL_BUILTIN_IMPLS,
@@ -64,6 +66,8 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         desktop: document.getElementById('extcap-desktop'),
         samples: document.getElementById('ai-opt-mcp-samples'),
         samplesList: document.getElementById('ai-opt-mcp-samples-list'),
+        tabs: document.getElementById('extcap-tabs'),
+        sections: Array.from(document.querySelectorAll<HTMLElement>('[data-extcap-sec]')),
     };
     let config: any = defaultExternalToolsConfig();
     let loading = false;
@@ -78,6 +82,38 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     let saveStamp = 0;            // 最近一次成功保存时间（页头「已保存」副文案）
     let saveSeq = 0;              // 保存竞态序号：只让最后一次结果更新徽标
     let headBadge: any = null;         // 页头保存状态徽标节点
+
+    // ---- 分段（能力来源 / HTTP 工具桥 / MCP 服务器 / 桌面控制）----
+    // 选中段跨 mount 保留（同一会话里切过段，重开标签还在原段）；切换只翻 hidden，不重绘内容。
+    let activeSec = 'caps';
+    let tabsControl: SegmentedControl | null = null;
+    function applySec() {
+        tabsControl?.setValue(activeSec);
+        for (const sec of els.sections) sec.hidden = sec.dataset.extcapSec !== activeSec;
+    }
+    function bindTabs() {
+        tabsControl?.destroy();
+        tabsControl = null;
+        const parked = document.getElementById('extcap-tabs') || els.tabs;
+        const tabHost = parked || els.tabs;
+        if (!tabHost) return;
+        tabHost.replaceChildren();
+        tabsControl = createSegmentedControl([
+            {value: 'caps', label: '能力来源', dataset: {extcapTab: 'caps'}},
+            {value: 'bridges', label: 'HTTP 工具桥', dataset: {extcapTab: 'bridges'}},
+            {value: 'mcp', label: 'MCP 服务器', dataset: {extcapTab: 'mcp'}},
+            {value: 'desktop', label: '桌面控制', dataset: {extcapTab: 'desktop'}},
+        ], {
+            value: activeSec,
+            ariaLabel: '外部工具分区',
+            onChange: (value) => {
+                activeSec = value;
+                applySec();
+            },
+        });
+        tabHost.appendChild(tabsControl.element);
+        applySec();
+    }
 
     function fieldRow(title: any, desc: any, ...controls: any) {
         const row = document.createElement('div');
@@ -294,7 +330,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         return field;
     }
 
-    // 后端行：拖拽手柄 + 后端下拉 + 后端名 + 高级/删除；高级区展开在该行下方、铺满整宽。
+    // 后端行：拖拽手柄 + 后端下拉 + 后端名 + 高级/删除图标钮；高级区展开在该行下方、铺满整宽。
     function backendRow(capKey: string, backend: any, index: number, listEl: HTMLElement) {
         const wrap = document.createElement('div');
         wrap.className = 'extcap-backend';
@@ -333,15 +369,24 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         const advanced = document.createElement('div');
         advanced.className = 'extcap-backend-advanced';
         advanced.hidden = true;
-        const advancedBtn = button('高级', 'dlg-btn', () => {
-            advanced.hidden = !advanced.hidden;
-            advancedBtn.textContent = advanced.hidden ? '高级' : '收起';
+        const advancedBtn = iconButton({
+            icon: 'gear',
+            tip: '高级：后端名 / 入参重命名 / 附加字段',
+            onClick: () => {
+                advanced.hidden = !advanced.hidden;
+                advancedBtn.classList.toggle('active', !advanced.hidden);
+            },
         });
-        const removeBtn = button('删除', 'dlg-btn', () => {
-            void updateSlot(capKey, (slot: any) => {
-                slot.backends = slot.backends.filter((item: any) => item.name !== backend.name);
-                return slot;
-            });
+        const removeBtn = iconButton({
+            icon: 'trash',
+            tip: '删除这个后端',
+            danger: true,
+            onClick: () => {
+                void updateSlot(capKey, (slot: any) => {
+                    slot.backends = slot.backends.filter((item: any) => item.name !== backend.name);
+                    return slot;
+                });
+            },
         });
         row.append(handle, select.element, nameChip, advancedBtn, removeBtn);
         wrap.appendChild(row);
@@ -376,9 +421,28 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         listEl.appendChild(wrap);
     }
 
-    function paintCapabilityCard(cap: any) {
-        const slot = config.capabilities && config.capabilities[cap.key] || {autoFallback: false, backends: []};
-        const backends = Array.isArray(slot.backends) ? slot.backends : [];
+    function tierText(cap: any) {
+        return EXTERNAL_WRITE_CAPABILITIES.includes(cap.key) ? '写权限档 · 非计划模式' : '全档（含只读与计划模式）';
+    }
+
+    // 给槽追加一个后端：取第一个可选来源，名字自动避让已有后端名。
+    function addBackend(capKey: string) {
+        const options = backendOptions(capKey);
+        if (!options.length) {
+            flash('先添加工具来源并勾选工具，或使用下方「添加预设」', true);
+            return;
+        }
+        void updateSlot(capKey, (next: any) => {
+            const used = new Set(next.backends.map((item: any) => item.name));
+            let name = 'backend-' + (next.backends.length + 1);
+            for (let i = 2; used.has(name); i++) name = 'backend-' + (next.backends.length + i);
+            const picked = backendFromValue(options[0].value, capKey, name);
+            if (picked) next.backends = next.backends.concat([picked]);
+            return next;
+        });
+    }
+
+    function paintCapabilityCard(cap: any, slot: any, backends: any[]) {
         const card = document.createElement('div');
         card.className = 'set-card ap-cap-card';
         const head = document.createElement('div');
@@ -389,59 +453,36 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         title.className = 'set-title';
         title.textContent = cap.label;
         title.appendChild(statusBadge(slotModeText(slot), slot.autoFallback && backends.length >= 2 ? 'success' : 'neutral'));
-        const tier = document.createElement('div');
-        tier.className = 'set-desc';
-        tier.textContent = EXTERNAL_WRITE_CAPABILITIES.includes(cap.key) ? '写权限档 · 非计划模式' : '全档（含只读与计划模式）';
-        main.append(title, tier);
+        // 档位说明并进 tooltip：原先每张卡副标题都重复同一句「全档（含只读与计划模式）」。
+        title.appendChild(infoTip(cap.label, '可用档位：' + tierText(cap)));
+        main.appendChild(title);
         head.appendChild(main);
         // 自动回退开关常驻卡头右侧；说明走 tooltip，不再铺一行正文挤在卡中间。
-        if (backends.length) {
-            const fallbackSwitch = createSwitch({
-                checked: slot.autoFallback === true,
-                disabled: backends.length < 2,
-                onChange: (event: any) => {
-                    void updateSlot(cap.key, (next: any) => ({...next, autoFallback: event.target.checked}));
-                },
-            });
-            const fallbackWrap = document.createElement('div');
-            fallbackWrap.className = 'extcap-cap-fallback';
-            fallbackWrap.dataset.tip = backends.length < 2
-                ? '配置第二个后端后才能自动回退'
-                : (slot.autoFallback ? '失败会沿列表切到下一个后端（可能重复计费）' : '失败直接报错，不切换');
-            const fallbackLabel = document.createElement('span');
-            fallbackLabel.className = 'extcap-cap-fallback-label';
-            fallbackLabel.textContent = '自动回退';
-            fallbackWrap.append(fallbackLabel, fallbackSwitch.element);
-            head.appendChild(fallbackWrap);
-        }
+        const fallbackSwitch = createSwitch({
+            checked: slot.autoFallback === true,
+            disabled: backends.length < 2,
+            onChange: (event: any) => {
+                void updateSlot(cap.key, (next: any) => ({...next, autoFallback: event.target.checked}));
+            },
+        });
+        const fallbackWrap = document.createElement('div');
+        fallbackWrap.className = 'extcap-cap-fallback';
+        fallbackWrap.dataset.tip = backends.length < 2
+            ? '配置第二个后端后才能自动回退'
+            : (slot.autoFallback ? '失败会沿列表切到下一个后端（可能重复计费）' : '失败直接报错，不切换');
+        const fallbackLabel = document.createElement('span');
+        fallbackLabel.className = 'extcap-cap-fallback-label';
+        fallbackLabel.textContent = '自动回退';
+        fallbackWrap.append(fallbackLabel, fallbackSwitch.element);
+        head.appendChild(fallbackWrap);
         card.appendChild(head);
 
         const listEl = document.createElement('div');
         listEl.className = 'extcap-backend-list';
         backends.forEach((backend: any, index: number) => backendRow(cap.key, backend, index, listEl));
-        if (!backends.length) {
-            const empty = document.createElement('div');
-            empty.className = 'set-desc extcap-cap-empty';
-            empty.textContent = '未配置后端 = 关闭（不向 AI 下发该工具）。';
-            listEl.appendChild(empty);
-        }
         const addRow = document.createElement('div');
         addRow.className = 'extcap-cap-foot';
-        const addBtn = button('添加后端', 'dlg-btn', () => {
-            const options = backendOptions(cap.key);
-            if (!options.length) {
-                flash('先添加工具来源并勾选工具，或使用下方「添加预设」', true);
-                return;
-            }
-            void updateSlot(cap.key, (next: any) => {
-                const used = new Set(next.backends.map((item: any) => item.name));
-                let name = 'backend-' + (next.backends.length + 1);
-                for (let i = 2; used.has(name); i++) name = 'backend-' + (next.backends.length + i);
-                const picked = backendFromValue(options[0].value, cap.key, name);
-                if (picked) next.backends = next.backends.concat([picked]);
-                return next;
-            });
-        });
+        const addBtn = button('添加后端', 'dlg-btn', () => addBackend(cap.key));
         addRow.appendChild(addBtn);
         // 搜索条数：槽内选项靠右放，带标签（裸数字步进看不出在调什么）。
         if (cap.key === 'search') {
@@ -487,11 +528,53 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         }
     }
 
+    // 未配置的能力：原先每项一张空卡（同一句空态提示重复六遍），
+    // 现在收进一张卡的单行条目里，只留名称 + 档位 + 添加。
+    function paintOffCard(caps: any[]) {
+        if (!els.list) return;
+        const card = document.createElement('div');
+        card.className = 'set-card ap-cap-card extcap-span';
+        const head = document.createElement('div');
+        head.className = 'extcap-off-head';
+        const title = document.createElement('div');
+        title.className = 'set-title';
+        title.textContent = '未配置的能力';
+        title.appendChild(statusBadge(caps.length + ' 项关闭', 'neutral'));
+        head.appendChild(title);
+        const desc = document.createElement('div');
+        desc.className = 'set-desc';
+        desc.textContent = '没有后端的能力不下发给 AI。';
+        card.append(head, desc);
+        const list = document.createElement('div');
+        list.className = 'extcap-off-list';
+        for (const cap of caps) {
+            const row = document.createElement('div');
+            row.className = 'extcap-off-row';
+            const name = document.createElement('span');
+            name.className = 'extcap-off-name';
+            name.textContent = cap.label;
+            const tier = document.createElement('span');
+            tier.className = 'extcap-off-tier';
+            tier.textContent = tierText(cap);
+            row.append(name, tier, button('添加', 'dlg-btn', () => addBackend(cap.key)));
+            list.appendChild(row);
+        }
+        card.appendChild(list);
+        els.list.appendChild(card);
+    }
+
     function paintCapabilities() {
         if (!els.list) return;
         disposeDragHandles();
         els.list.textContent = '';
-        for (const cap of EXTERNAL_CAPABILITIES) paintCapabilityCard(cap);
+        const off: any[] = [];
+        for (const cap of EXTERNAL_CAPABILITIES) {
+            const slot = config.capabilities && config.capabilities[cap.key] || {autoFallback: false, backends: []};
+            const backends = Array.isArray(slot.backends) ? slot.backends : [];
+            if (backends.length) paintCapabilityCard(cap, slot, backends);
+            else off.push(cap);
+        }
+        if (off.length) paintOffCard(off);
         paintPresetsCard();
     }
 
@@ -503,7 +586,14 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     function paintBridgeEditor() {
         if (!els.bridges) return;
         const entries = Object.entries(bridges || {});
-        if (!entries.length) return;
+        if (!entries.length) {
+            els.bridges.appendChild(renderEmptyState({
+                icon: 'tray',
+                title: '尚未配置 HTTP 工具桥',
+                hint: '在「能力来源」用一键添加预设写入桥配置后，桥的 JSON 与密钥会出现在这里。',
+            }));
+            return;
+        }
         for (const [sourceID, info] of entries) {
             const card = document.createElement('div');
             card.className = 'set-card ap-cap-card';
@@ -589,7 +679,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     function paintPresetsCard() {
         if (!els.list) return;
         const card = document.createElement('div');
-        card.className = 'set-card ap-cap-card extcap-preset-card';
+        card.className = 'set-card ap-cap-card extcap-preset-card extcap-span';
         const main = document.createElement('div');
         main.className = 'set-main';
         const title = document.createElement('div');
@@ -668,7 +758,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             onChange: (event: any) => { void toggleBridge(event.target.checked); },
         });
         const card = document.createElement('div');
-        card.className = 'set-card ap-cap-card';
+        card.className = 'set-card ap-cap-card extcap-span';
         card.appendChild(fieldRow(
             '跨 harness 消息（实验性）',
             '让别的 AI 工具（Codex / opencode 等）通过本机文件信箱与运行中的会话互发消息；默认关闭。开启后本机进程可向会话投递「参考信息，非用户指令」卡片，仍按当前权限档逐条审批。',
@@ -1081,10 +1171,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             strong.textContent = name;
             label.appendChild(strong);
             if (DESKTOP_HIGH_RISK_TOOLS.includes(name)) {
-                const risk = document.createElement('span');
-                risk.className = 'extcap-desktop-tool-risk';
-                risk.textContent = '可改系统';
-                label.appendChild(risk);
+                label.appendChild(statusBadge('可改系统', 'warn'));
             }
             if (tool && tool.note) {
                 const note = document.createElement('span');
@@ -1233,7 +1320,9 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     function mount(root: any) {
         if (!root) return null;
         moveParkInto(root);
+        bindTabs();
         ensureHead(root);
+        applySec();
         renderExternalToolsPane().catch((e: any) => console.error('外部工具页面渲染失败', e));
         // MCP 服务器组（总开关 + 服务器列表）的渲染归 ai-panel 的 ai-mcp-settings。
         // 该组已迁出设置弹层，refreshSettings 不再覆盖本页：不在这里补一次按配置渲染，
@@ -1247,6 +1336,8 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             }
         }
         return () => {
+            tabsControl?.destroy();
+            tabsControl = null;
             // 页头是 mount 时新建的、不属于停靠区：单独移除，避免残留到下次挂载。
             if (headEl) {
                 if (headEl.parentNode) headEl.parentNode.removeChild(headEl);
@@ -1260,6 +1351,8 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     }
 
     bindSamples();
+    bindTabs();
+    applySec();
 
     return {mount, renderExternalToolsPane};
 }

@@ -133,7 +133,8 @@ test('settings-pane-app-pages.js：目录行打开页面后关设置弹层', () 
 });
 
 test('外部工具页使用统一下拉，静态工具选择声明应用挂载', () => {
-    assert.match(htmlSrc, /<select id="plugin-path-mode" data-app-select\b/);
+    // 插件中心的两个二选一控件（目录位置 / 市场数据源）已改成两段按钮，
+    // 因此这里不再有 data-app-select 的静态声明——断言见 plugin-center-page.test.ts。
     // v3：后端下拉 / 预设下拉 / 桥编辑器的密钥输入都必须走 form-controls 工厂
     assert.ok(paneSrc.includes('const select = createSelect('), '后端 / 预设下拉必须用 createSelect');
     assert.ok(paneSrc.includes('select.element'), '下拉必须挂到 DOM');
@@ -241,6 +242,30 @@ test('桌面控制：权限面板行 / 标题胶囊 / 跑马灯 / 控制模式�
         '设置页「新会话默认桌面控制」必须接线');
 });
 
+
+// ---- 页面结构重排（2026-12-12）：四段收进分段条 + 未配置能力收成单行条目 ----
+test('外部工具页结构重排：分段条与分区成对，未配置能力不再各占一张空卡', () => {
+    // 分段与分区必须一一对应：漏一个 = 那段永远显示不出来（或点了没反应），两处都不会报错。
+    const tabs = [...paneSrc.matchAll(/value:\s*'(caps|bridges|mcp|desktop)'/g)].map((m) => m[1]);
+    const secs = [...htmlSrc.matchAll(/data-extcap-sec="([a-z]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(tabs, ['caps', 'bridges', 'mcp', 'desktop'], '分段条必须正好四段');
+    assert.deepEqual(secs, tabs, 'data-extcap-sec 必须与 data-extcap-tab 逐个对应');
+    // 切换只翻 hidden、不重绘内容（重绘会把滚动位置与正在编辑的高级区冲掉）。
+    assert.ok(/function applySec\(/.test(paneSrc) && /function bindTabs\(/.test(paneSrc), '必须由 applySec / bindTabs 驱动分段');
+    assert.ok(/sec\.hidden = sec\.dataset\.extcapSec !== activeSec/.test(paneSrc), '分区切换必须翻 hidden');
+    // 未配置的能力：一张卡里的单行条目（名称 + 档位 + 添加），不再六张空卡各写一句「未配置后端 = 关闭」。
+    assert.ok(/function paintOffCard\(/.test(paneSrc), '未配置能力必须收进一张卡的单行条目');
+    assert.ok(!/未配置后端 = 关闭/.test(paneSrc), '空态卡那句重复文案必须删掉');
+    assert.ok(/extcap-span/.test(paneSrc) && /\.extcap-span\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/.test(cssSrc),
+        '未配置清单 / 预设卡 / 跨 harness 卡必须横跨网格全部列');
+    // 桌面控制：工具列表多列，高危项用统一徽标（原先是橙色小字）。
+    assert.ok(/\.extcap-desktop-tools\s*\{[^}]*grid-template-columns/.test(cssSrc), '桌面工具列表必须自适应多列');
+    assert.ok(!/extcap-desktop-tool-risk/.test(cssSrc + paneSrc), '高危标注必须改用 statusBadge 徽标');
+    // 列表空态统一走 core/ui/empty-state（原先是缩进 22px 的 hint，悬在半空不对齐）。
+    const mcpSrc = read('src/ai/tools/ai-mcp-settings.ts');
+    assert.ok(/renderEmptyState\(/.test(mcpSrc), 'MCP 列表空态必须用 core/ui/empty-state');
+    assert.ok(/renderEmptyState\(/.test(paneSrc), 'HTTP 工具桥空态必须用 core/ui/empty-state（否则是空标题）');
+});
 
 // ---- 跨 harness 消息开关（2026-12-09）：真源在 Go 侧，页内必须走 BridgeSetEnabled ----
 test('跨 harness 开关：走 BridgeSetEnabled，且补丁携带 bridgeMailboxEnabled', () => {
