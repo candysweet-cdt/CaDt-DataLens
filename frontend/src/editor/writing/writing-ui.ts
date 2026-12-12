@@ -41,6 +41,7 @@ type WritingUIDeps = {
     editorFonts?: any;
     elsDialogs?: any;
     elsSettings?: any;
+    ensureAiPanel?: any;
     getConfirmAction?: any;
     getFormatSettings?: any;
     markDocDirty?: any;
@@ -435,11 +436,10 @@ plugDeps.flash = flash;
 plugDeps.openConfirmDialog = wmMod.openConfirmDialog;
 plugDeps.setupFormatSettings = langMod.setupFormatSettings;
 plugDeps.setupLanguageSettings = langMod.setupLanguageSettings;
-// main.js 的 deps 对 openSettings / rt 用的是 getter-only 注入——Object.create 链上的普通赋值
+// main.js 的 deps 对 rt 用的是 getter-only 注入——Object.create 链上的普通赋值
 // 在 ESM 严格模式直接 TypeError（Cannot set property ... has only a getter），createWritingUI
 // 一炸整个 main.js 启动链中断。用 defineProperty 建自有属性，绕开原型访问器（读值语义不变）。
 // 注意：deps 的 getter 集以后还会变——给 plugDeps 补自有属性一律用 defineProperty，别用 `=`。
-Object.defineProperty(plugDeps, 'openSettings', {value: deps.openSettings, enumerable: true, writable: true, configurable: true});
 Object.defineProperty(plugDeps, 'rt', {value: deps.rt, enumerable: true, writable: true, configurable: true});
 const plugMod = createSettingsPanePlugins(plugDeps);
 

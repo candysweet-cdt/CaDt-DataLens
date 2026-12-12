@@ -59,7 +59,13 @@ function buildSettingsSearchIndex() {
     // 标题取 .set-title / .popover-label，取不到再退回整行首段截断（无标题行的老结构兜底）。
     const rowTitle = (row: Element): string => {
         const t = row.querySelector('.set-title, .popover-label');
-        const s = ((t ? t.textContent : row.textContent) || '').replace(/\s+/g, ' ').trim();
+        // 标题右侧的徽标（如「实验性」）是元信息，不并进搜索词（不然显示成「随对话更新标题实验性」）。
+        let holder: Element | null = t;
+        if (t && t.querySelector('.mi-badge, .ap-badge')) {
+            holder = t.cloneNode(true) as Element;
+            holder.querySelectorAll('.mi-badge, .ap-badge').forEach((n) => n.remove());
+        }
+        const s = ((holder ? holder.textContent : row.textContent) || '').replace(/\s+/g, ' ').trim();
         return s.length > 64 ? s.slice(0, 64) + '…' : s;
     };
     for (const paneEl of ( (document.querySelectorAll('.settings-pane')) as (NodeListOf<HTMLElement>))) {

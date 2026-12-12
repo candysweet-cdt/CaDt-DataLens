@@ -227,7 +227,7 @@ function apiFor(plugin?: any) {
             return registerPluginAIProvider(plugin.id, spec);
         },
         // 注册 AI 工具：{name, description, parameters?, readOnly?, timeoutMs?, execute(args, ctx)}。
-        // 默认关闭，须用户在 设置 → 安全与权限 → 插件工具 授权后才下发给模型；
+        // 默认关闭，须用户在 插件中心 → 插件配置 → 授权与下发 授权后才下发给模型；
         // 安全模型见 docs/unfinished-plans/plugin-tool-security.md。
         registerTool(spec?: any) {
             try {

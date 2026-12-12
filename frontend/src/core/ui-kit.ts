@@ -19,10 +19,11 @@ import {overlayStack} from './ui/overlay-stack.ts';
 
 /**
  * 页头：标题 + 一句话说明 + 右侧主操作区。
- * @param {{title?:string, desc?:string, actions?:HTMLElement[]}} o 各字段缺省时代码侧有兜底（''）
+ * tip：标题右侧的说明点（图标 + hover 提示），用于放「警示 / 权限」这类不适合常驻正文的说明。
+ * @param {{title?:string, desc?:string, actions?:HTMLElement[], tip?:{text?:string,label?:string,tone?:string,icon?:string}}} o 各字段缺省时代码侧有兜底（''）
  * @returns {HTMLElement}
  */
-export function pageHeader(o: { title?: string; desc?: string; actions?: HTMLElement[]; } = {}): HTMLElement {
+export function pageHeader(o: { title?: string; desc?: string; actions?: HTMLElement[]; tip?: { text?: string; label?: string; tone?: string; icon?: string }; } = {}): HTMLElement {
     const head = document.createElement('div');
     head.className = 'ap-head';
     const main = document.createElement('div');
@@ -30,6 +31,7 @@ export function pageHeader(o: { title?: string; desc?: string; actions?: HTMLEle
     const title = document.createElement('div');
     title.className = 'ap-head-title';
     title.textContent = String(o.title || '');
+    if (o.tip && o.tip.text) title.appendChild(headerTip(o.tip));
     main.appendChild(title);
     if (o.desc) {
         const desc = document.createElement('div');
@@ -45,6 +47,21 @@ export function pageHeader(o: { title?: string; desc?: string; actions?: HTMLEle
         head.appendChild(actions);
     }
     return head;
+}
+
+// 标题旁的说明点：图标按钮 + 全局 [data-tip] 工具提示（不自建浮层）。
+// tone=warn 用警示三角并着色，其余沿用信息图标；图标名可显式指定（须在 core/icons 注册）。
+function headerTip(tip: { text?: string; label?: string; tone?: string; icon?: string }): HTMLElement {
+    const tone = tip.tone === 'warn' ? 'warn' : 'info';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ap-head-tip ap-head-tip-' + tone;
+    btn.dataset.tip = String(tip.text || '');
+    // 与设置页 ⓘ 说明点同档：指到就出（普通 data-tip 要停留 1s，这里用户是特意来求解释的）
+    btn.dataset.tipDelay = '0';
+    btn.setAttribute('aria-label', String(tip.label || (tone === 'warn' ? '警示说明' : '说明')));
+    btn.innerHTML = iconSvg(tip.icon || (tone === 'warn' ? 'warn' : 'info'), 14);
+    return btn;
 }
 
 /**

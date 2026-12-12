@@ -180,6 +180,20 @@ function textOf(el: Element | null): string {
     return el && el.textContent ? el.textContent.replace(/\s+/g, ' ').trim() : '';
 }
 
+/**
+ * 标题文本：去掉标题右侧的徽标（如「实验性」的 .mi-badge），否则设置树里的标题会拼成
+ * 「随对话更新标题实验性」。
+ * @param {Element | null} el
+ * @returns {string}
+ */
+function titleTextOf(el: Element | null): string {
+    if (!el) return '';
+    if (!el.querySelector('.mi-badge, .ap-badge')) return textOf(el);
+    const clone = el.cloneNode(true) as Element;
+    clone.querySelectorAll('.mi-badge, .ap-badge').forEach((n) => n.remove());
+    return textOf(clone);
+}
+
 /** @param {SettingsFormControl | null} control @returns {SettingKind} */
 function controlKind(control: SettingsFormControl | null): SettingKind {
     if (!control) return 'none';
@@ -273,7 +287,7 @@ export function applySettingsValue(kind: SettingKind, control: SettingsFormContr
 function buildRow(pane: string, group: string, rowEl: Element): SettingsRow {
     const titleEl = rowEl.querySelector('.set-main .set-title');
     const descEl = rowEl.querySelector('.set-main .set-desc');
-    const title = textOf(titleEl) || textOf(rowEl).slice(0, 40) || '（未命名）';
+    const title = titleTextOf(titleEl) || textOf(rowEl).slice(0, 40) || '（未命名）';
     const desc = textOf(descEl).slice(0, 160);
     const controlBox = rowEl.querySelector('.set-control');
     const fields = controlBox

@@ -689,9 +689,8 @@ function selectSettingsPane(pane: string) {
         // 开发者页只剩日志与调试控制台；补丁库已迁为内容区标签页（应用页面 → 补丁库）
         // 外部工具同理已迁（应用页面 → 外部工具），AI 子页不再有它
     }
-    // 插件工具页的授权列表来自运行时插件注册表，切进来时随 AI 设置一起刷新一次
     if (pane === 'ai') void voiceInput.refreshTools();
-    if (pane === 'ai' || pane === 'models' || pane === 'gen-models' || pane === 'orchestration' || pane === 'persona' || pane === 'context' || pane === 'preferences' || pane === 'plugin-tools') {
+    if (pane === 'ai' || pane === 'models' || pane === 'gen-models' || pane === 'orchestration' || pane === 'persona' || pane === 'context' || pane === 'preferences') {
         if (!deps.ai.panel) deps.ai.init();
         if (deps.ai.panel && typeof deps.ai.panel.refreshSettings === 'function') {
             try { deps.ai.panel.refreshSettings(); } catch (e) {}

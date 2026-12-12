@@ -231,15 +231,18 @@
 /* 二选一档位由 core/ui/segmented-control.ts 渲染，这里只保留链接与目录条布局。 */
 .plc-link { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-11); text-decoration: none; white-space: nowrap; }
 .plc-link:hover { color: var(--accent); }
-/* 目录条：等宽路径 + 打开目录 + 位置档位（三者同高，否则一行里一高一矮） */
+/* 目录条：左「位置 picker」+ 右「路径条（含打开目录图标）」（2026-12-12 改版）。
+   三者同高，否则一行里一高一矮；路径条吃满剩余宽度，过长省略，完整路径走 hover 提示。 */
 .plc-bar { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
-.plc-dir { display: inline-flex; align-items: center; gap: var(--sp-3); min-width: 0; min-height: var(--ctl-h-lg); box-sizing: border-box; padding: 0 var(--sp-4); border-radius: var(--r-sm); background: var(--panel2); color: var(--muted); }
-.plc-dir-ic { display: inline-flex; flex: none; }
-.plc-dir-path { font-family: var(--font-mono); font-size: var(--fs-11); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
-/* 信任提示：告警底色 + 图标，独立成条（不再是卡片里的一个「行」） */
-.plc-notice { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-radius: var(--r-md); background: var(--warn-weak); }
-.plc-notice-ic { display: inline-flex; flex: none; margin-top: var(--sp-1); color: var(--warn); }
-.plc-notice-text { font-size: var(--fs-12); line-height: 1.55; color: var(--text-2); }
+.plc-dir { display: flex; align-items: center; gap: var(--sp-2); flex: 1 1 260px; min-width: 0; min-height: var(--ctl-h-lg); box-sizing: border-box; padding: 0 var(--sp-2) 0 var(--sp-4); border-radius: var(--r-sm); background: var(--panel2); color: var(--muted); }
+.plc-dir-path { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--fs-11); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 打开目录：路径条右端的图标按钮，平时无描边无底色，hover 才亮 */
+.plc-dir-open { flex: none; display: inline-flex; align-items: center; justify-content: center; width: calc(var(--ctl-h-lg) - 10px); height: calc(var(--ctl-h-lg) - 10px); padding: 0; border: none; border-radius: var(--r-xs); background: transparent; color: var(--muted); cursor: pointer; }
+.plc-dir-open:hover { background: var(--hover); color: var(--text); }
+/* 「插件配置」段里的授权卡片（2026-12-12 从设置 pane 并入）：纵向节奏交给 .pl-sec 的 gap，
+   .set-group-title / .set-card 自带的页面级外边距会叠成多余空隙 */
+.pl-sec[data-pl-sec="config"] > .set-group-title { margin: 0 2px; }
+.pl-sec[data-pl-sec="config"] > .set-card { margin-bottom: 0; }
 /* 插件设置面板的二级页：面包屑返回，不再和「已安装 / 市场」抢标签栏 */
 .plc-crumb { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-12); color: var(--muted); }
 .plc-crumb.hidden { display: none; }
@@ -279,8 +282,14 @@
    也允许 wrap，窗口窄于一行按钮总宽时逐行折。宽屏下 main 独占余量、按钮组仍靠右，视觉不变。 */
 .ap-head { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
 .ap-head-main { flex: 1 1 240px; min-width: 0; }
-.ap-head-title { font-size: var(--fs-16); font-weight: 600; color: var(--text); line-height: 1.4; }
+.ap-head-title { display: flex; align-items: center; gap: 6px; font-size: var(--fs-16); font-weight: 600; color: var(--text); line-height: 1.4; }
 .ap-head-desc { margin-top: 3px; font-size: var(--fs-12); color: var(--muted); line-height: 1.5; }
+/* 标题旁的说明点（ui-kit 的 pageHeader tip）：图标即按钮，hover 出全局 [data-tip] 提示。
+   warn 档用警示三角并着色（插件中心的信任提示走这一档）。 */
+.ap-head-tip { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: none; border-radius: 50%; background: transparent; color: var(--muted); cursor: help; flex: none; }
+.ap-head-tip:hover, .ap-head-tip:focus-visible { background: var(--hover); color: var(--text); }
+.ap-head-tip-warn { color: var(--warn); }
+.ap-head-tip-warn:hover, .ap-head-tip-warn:focus-visible { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
 .ap-head-actions {
     flex: 0 1 auto; min-width: 0;
     display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px;
@@ -349,10 +358,21 @@
     margin: 0; padding: 12px 14px 10px; min-width: 0;
     display: flex; flex-direction: column;
 }
-/* 卡头：标题 + 档位徽标在左，自动回退开关在右。回退说明放 data-tip——
-   上一版把提示文字放进 .set-control 竖排，文字悬在卡片中间且挤压标题。 */
-.extcap-cap-head { display: flex; align-items: flex-start; gap: 12px; padding: 2px 0 8px; }
+/* 卡头：能力图标 + 标题/徽标/摘要在左，自动切换开关在右。说明放 data-tip——
+   不把提示文字铺进卡中间（上一版教训见 .extcap-backend 注释）。 */
+.extcap-cap-head { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-1) 0 var(--sp-2); }
 .extcap-cap-head .set-main { flex: 1; min-width: 0; }
+/* 能力图标块：accent-weak 底 + accent 线稿，尺寸走控件档。 */
+.extcap-cap-ico {
+    flex: none; width: var(--ctl-h-lg); height: var(--ctl-h-lg);
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: var(--r-md); background: var(--accent-weak); color: var(--accent);
+}
+/* 卡头摘要行：列出提供服务者（内置实现名 / 来源·工具），替代原先重复的档位正文。 */
+.extcap-cap-meta {
+    margin-top: var(--sp-1); font-size: var(--fs-11); color: var(--muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .extcap-cap-fallback { flex: none; display: flex; align-items: center; gap: 6px; padding-top: 1px; }
 .extcap-cap-fallback-label { font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
 /* 后端行：手柄 + 下拉 + 后端名 + 高级/删除；高级区展开在该行下方、铺满整宽。 */
@@ -390,35 +410,69 @@
 .extcap-adv-label { font-size: var(--fs-11); color: var(--muted); }
 .extcap-adv-field > input, .extcap-adv-field > textarea { width: 100%; box-sizing: border-box; }
 .extcap-adv-field > textarea { resize: vertical; }
-/* 卡底：添加后端在左；槽内选项（搜索条数）靠右并带文字标签。 */
+/* 卡底：添加服务（虚线幽灵钮）在左；槽内选项（每次结果）靠右并带文字标签。 */
 .extcap-cap-foot { display: flex; align-items: center; gap: 8px; padding-top: 8px; }
 .extcap-cap-foot > .dlg-btn { flex: none; }
+.extcap-add { border-style: dashed; background: transparent; }
+.extcap-add:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-weak); }
 .extcap-count { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--muted); }
-/* 预设卡：说明在上、控件整行在下方（原先与能力卡共用 set-row 右栏，三件控件挤成竖排）。 */
-.extcap-preset-card { gap: 10px; }
+/* 预设条：accent 描边 + 微底色，页面唯一强调块；图标块与能力图标同构。 */
+.extcap-preset-card {
+    flex-direction: row; align-items: center; gap: var(--sp-3);
+    border-color: var(--accent); background: var(--accent-weak);
+}
+.extcap-preset-ico {
+    flex: none; width: var(--ctl-h-lg); height: var(--ctl-h-lg);
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: var(--r-md); background: var(--accent-weak); color: var(--accent);
+}
+.extcap-preset-card .set-main { flex: 1; min-width: 0; }
 .extcap-preset-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .extcap-preset-controls .extcap-preset-select { flex: 0 1 220px; min-width: 140px; width: auto; max-width: none; }
 .extcap-preset-controls .extcap-preset-key { flex: 1 1 180px; min-width: 120px; }
 .extcap-preset-controls .dlg-btn { flex: none; }
 
-/* ===== 外部工具页结构重排（2026-12-12）=====
-   四个分区（能力来源 / HTTP 工具桥 / MCP 服务器 / 桌面控制）收进顶部分段条，页面只显示当前段：
-   原先四段连排成一长页，「HTTP 工具桥」没有桥时还留着一个空标题。分段条复用插件中心的
-   plc-tabs 视觉，这里只补分区自身的纵向节奏与跨列块。 */
+/* ===== 外部工具页结构重排（2026-12-12，v3.1 视觉稿 extcap-redesign-v1）=====
+   四个分区（能力与服务 / 自有接口 / 扩展服务 / 桌面操作）收进顶部分段条，页面只显示当前段。
+   内容区结构：概览条（四格数字）→ 已启用能力卡（两列）→ 未启用 tile（三列）→ 预设强调条。 */
 .extcap-tabs { margin-bottom: 2px; }
 .extcap-sec { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .extcap-sec[hidden] { display: none; }
 .extcap-sec > .set-card { margin-bottom: 0; }
-.extcap-intro .set-row { padding: 10px 0; }
-/* 整行块：未配置清单 / 预设卡 / 跨 harness 卡横跨网格全部列（它们不是单个能力）。 */
+/* 整行块：分区标题 / tile 网格 / 预设条 / 跨 harness 卡横跨网格全部列（它们不是单个能力）。 */
 .extcap-span { grid-column: 1 / -1; }
-/* 未配置的能力：一张卡里排成单行条目（名称 + 档位 + 添加），不再每项一张空卡。 */
-.extcap-off-head { display: flex; align-items: center; gap: 8px; padding: 2px 0 4px; }
-.extcap-off-list { display: flex; flex-direction: column; }
-.extcap-off-row { display: flex; align-items: center; gap: 12px; padding: 7px 0; min-width: 0; }
-.extcap-off-name { flex: 1 1 auto; min-width: 0; font-size: var(--fs-13); color: var(--text); }
-.extcap-off-tier { flex: none; font-size: var(--fs-11); color: var(--muted); white-space: nowrap; }
-.extcap-off-row > .dlg-btn { flex: none; }
+/* 概览条：四格数字，格间细分隔线；数值 tabular 对齐。 */
+.extcap-stats {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-lg);
+    overflow: hidden;
+}
+.extcap-stat { padding: var(--sp-4) var(--sp-6) var(--sp-5); }
+.extcap-stat + .extcap-stat { border-left: 1px solid var(--border); }
+.extcap-stat-n { font-size: var(--fs-16); font-weight: 500; color: var(--text); line-height: 1.35; font-variant-numeric: tabular-nums; }
+.extcap-stat-k { margin-top: var(--sp-1); font-size: var(--fs-11); color: var(--muted); }
+/* 分区标题行：标题 + 右侧弱化说明；详情仍走 info-tip。 */
+.extcap-sec-head { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); }
+.extcap-sec-title { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-13); font-weight: 500; color: var(--text); }
+.extcap-sec-hint { font-size: var(--fs-11); color: var(--faint); }
+/* 未启用 tile：图标 + 标准名词 + 一句说明 + 添加钮；写档能力名后挂锁形标记（说明进 tooltip）。 */
+.extcap-off-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); }
+.extcap-tile {
+    display: flex; align-items: center; gap: var(--sp-3); min-width: 0;
+    padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md);
+    background: var(--panel);
+}
+.extcap-tile:hover { border-color: var(--ctl-line, var(--border)); background: var(--hover); }
+.extcap-tile .extcap-cap-ico {
+    width: var(--ctl-h-md); height: var(--ctl-h-md);
+    border-radius: var(--r-sm); background: var(--chip-bg); color: var(--muted);
+}
+.extcap-tile-main { flex: 1 1 auto; min-width: 0; }
+.extcap-tile-title { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-13); color: var(--text); }
+.extcap-tile-desc { margin-top: var(--sp-1); font-size: var(--fs-11); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.extcap-lock { display: inline-flex; color: var(--faint); }
+.extcap-tile:hover .extcap-lock { color: var(--warn); }
+.extcap-tile > .dlg-icon-btn { flex: none; height: var(--ctl-h-md); min-width: var(--ctl-h-md); }
 /* 行内图标按钮与同行下拉同档高（.dlg-icon-btn 默认 --ctl-h-sm，比作用域档矮一截会底边错开）。 */
 .extcap-backend-row > .dlg-icon-btn { flex: none; height: var(--ctl-h-lg); min-width: var(--ctl-h-lg); }
 .extcap-backend-row > .dlg-icon-btn.active { color: var(--accent); background: var(--accent-weak); }

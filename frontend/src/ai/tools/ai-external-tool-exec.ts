@@ -212,7 +212,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         // 下发时已按授权过滤，这里再判一次：档位可能在回合中途变化、插件可能被卸载、
         // 授权也可能被用户改动——执行前重判是最后一道闸。
         if (!plugin.toolsMod || !plugin.toolsMod.toolIsAvailable(tool, plugin.auth(), scope, !!(session && session.planMode))) {
-            throw new Error('插件工具未授权或当前档位不可用：' + name + '（设置 → 安全与权限 → 插件工具）');
+            throw new Error('插件工具未授权或当前档位不可用：' + name + '（插件中心 → 插件配置 → 授权与下发）');
         }
         const rules = await permissions.projectRules(false);
         const decision = decidePermission({
