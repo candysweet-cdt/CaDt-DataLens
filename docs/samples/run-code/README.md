@@ -4,6 +4,11 @@
 用来人工过一遍 `docs/finished-plans/run-code.md` §11 的 20 条验收清单。全部为合成示例，
 只打印文本、读写本目录内的数据文件，不联网、不改动仓库里的其他文件。
 
+> 本目录带一份独立的 `go.mod`，只为把这份语料从主模块的 `go test ./...` 里摘出去：
+> 同目录的 `.c` 与 `hello.go` 共存，cgo 开启的机器上主模块加载它会报
+> `C source files not allowed when not using cgo or SWIG`。F5 跑 `hello.go`、Ctrl+F5 跑
+> `projects/go/` 都不受影响。
+
 ## 前置条件
 
 - 用「文件 → 打开文件夹…」选中 `docs/samples/run-code/`，或直接拖入单个文件。
