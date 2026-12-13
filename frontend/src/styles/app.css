@@ -3179,7 +3179,11 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     display: flex;
     align-items: flex-start;
     gap: 4px;
-    padding: 6px 5px 6px 8px;
+    /* 缩进分层：--ai-session-indent 由渲染层按层级写入（ai-session-list.ts 的
+       SESSION_INDENT_*）——平铺列表 0；有工作区分组头时对齐组名；有自定义子分组头时
+       再深一级。基线 8px 是条目自身的内边距，缩进在它之上叠加（另有 1px 透明边框，
+       算对齐位时别漏，见 SESSION_INDENT_GROUP 的注释）。 */
+    padding: 6px 5px 6px calc(8px + var(--ai-session-indent, 0px));
     border: 1px solid transparent;
     border-radius: var(--r-sm);
     cursor: pointer;
@@ -3320,10 +3324,11 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
 /* 置顶会话：标题行图钉标记 + 列表顶部的「置顶」分区头 */
 .ai-session-title-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .ai-session-title-row .ai-session-title { flex: 1; min-width: 0; }
-/* 支线对话：缩进一级并带徽标（排序已保证紧跟母会话；母会话删除后回落为普通会话） */
-.ai-session-item.ai-session-branch { padding-left: 20px; }
+/* 支线对话：缩进一级并带徽标（排序已保证紧跟母会话；母会话删除后回落为普通会话）。
+   20px = 基线 8px + 一级 12px；--ai-session-indent 是分组层级缩进，两者叠加。 */
+.ai-session-item.ai-session-branch { padding-left: calc(20px + var(--ai-session-indent, 0px)); }
 /* 编排批次：缩进同支线；父行徽标兼作进度显示，右侧箭头是折叠开关 */
-.ai-session-item.ai-session-orch-batch { padding-left: 20px; }
+.ai-session-item.ai-session-orch-batch { padding-left: calc(20px + var(--ai-session-indent, 0px)); }
 .ai-session-badge.orch {
     color: var(--accent);
     background: color-mix(in srgb, var(--accent) 14%, transparent);
@@ -3733,7 +3738,12 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     color: var(--muted);
     font-size: var(--fs-12);
 }
-.sb-tools { display: flex; gap: 1px; }
+.sb-tools { display: flex; align-items: center; gap: 1px; }
+/* 文件树模式分段控件（sb-mode-seg）：sm 档默认总高 30px 正好撑满 .sb-head，
+   覆盖回原来 .sb-tool 的 22px（18px 项高 + 1px×2 内边距 + 1px×2 边框），
+   否则头部只剩分段控件贴边、其余按钮贴顶。 */
+.sb-mode-seg { height: 22px; padding: 1px; }
+.sb-mode-seg > .seg-ctl-item { height: 18px; }
 .sb-tool {
     width: 22px;
     height: 22px;

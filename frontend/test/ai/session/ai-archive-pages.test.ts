@@ -109,3 +109,66 @@ test('drop：整理把归档搬走后整键作废', async () => {
     pages.drop('s1');
     assert.equal(pages.stateOf('s1'), undefined);
 });
+
+// ---------- fillAll：打开会话时整段重放压缩前原文 ----------
+
+test('fillAll：逐页读到底，中途不重绘、读完只重绘一次', async () => {
+    const calls: any[] = [];
+    let renders = 0;
+    const all = [{_mid: 'a'}, {_mid: 'b'}, {_mid: 'c'}, {_mid: 'd'}, {_mid: 'e'}];
+    const pages = createAIArchivePages({
+        readPage: (id, offset, limit) => {
+            calls.push({offset, limit});
+            return Promise.resolve({messages: all.slice(offset, offset + limit), total: all.length});
+        },
+        pageSize: 2,
+        canRead: () => true,
+        sessions: {isOpen: () => true, currentId: () => 's1'},
+        ui: {renderMessages: () => { renders += 1; }},
+    });
+    const state = await pages.fillAll({id: 's1', _archiveSidecarTotal: 5});
+    assert.equal(state.messages.length, 5, '整段读回，不是只读第一页');
+    assert.equal(calls.length, 3);
+    assert.equal(renders, 1, '中间页不重绘，读完统一次');
+});
+
+test('fillAll：后端不再吐出更多时停手，且不会每次重绘都再打后端', async () => {
+    let reads = 0;
+    const pages = createAIArchivePages({
+        readPage: () => {
+            reads += 1;
+            // total 虚高（99）但第二页返回空：旧后端 / 索引失配的典型形态
+            return Promise.resolve({messages: reads === 1 ? [{_mid: 'a'}] : [], total: 99});
+        },
+        pageSize: 100,
+        canRead: () => true,
+        sessions: {isOpen: () => true, currentId: () => 's1'},
+        ui: {renderMessages: () => {}},
+    });
+    const session = {id: 's1', _archiveSidecarTotal: 99};
+    const state = await pages.fillAll(session);
+    assert.equal(state.messages.length, 1);
+    assert.equal(reads, 2, '一页有增量 + 一页空，立即停');
+    // 消息流再次重绘还会问一次 fillAll：必须立刻返回，不再打后端
+    await pages.fillAll(session);
+    assert.equal(reads, 2);
+});
+
+test('fillAll：读失败不抛错，自动回放不再反复重试（手动读取仍可重试）', async () => {
+    let reads = 0;
+    const pages = createAIArchivePages({
+        readPage: () => { reads += 1; return Promise.reject(new Error('磁盘忙')); },
+        pageSize: 100,
+        canRead: () => true,
+        sessions: {isOpen: () => true, currentId: () => 's1'},
+        ui: {renderMessages: () => {}},
+    });
+    const session = {id: 's1'};
+    const state = await pages.fillAll(session);
+    assert.equal(state.error, '磁盘忙');
+    await pages.fillAll(session);
+    assert.equal(reads, 1, '自动回放失败后不再自动重试');
+    // 手动「读取更多」走 ensure：仍会重试（失败态允许重试）
+    await pages.ensure(session);
+    assert.equal(reads, 2);
+});

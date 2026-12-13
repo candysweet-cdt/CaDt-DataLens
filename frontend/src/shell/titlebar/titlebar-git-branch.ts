@@ -44,6 +44,8 @@ type GitBranchPopState = {
     collapsed: Set<string>;
     anchor: Element | null;
     dir: string;
+    /** 精简模式（AI 面板空会话作用域行入口）：只留「新建分支 + 本地/远程分支」，去掉提交 / 推送 / 标签等操作。 */
+    compact: boolean;
 };
 // 弹层相关的固定元素集（index.html 常驻）。
 type TitlebarGitEls = {
@@ -95,6 +97,7 @@ const gitBranchPopState: GitBranchPopState = {
     collapsed: new Set(),
     anchor: null,
     dir: '',
+    compact: false,
 };
 // 本地分支每次打开都刷新；远程分支列表缓存，只在 fetch 按钮或 push/pull 后重读
 
@@ -126,6 +129,7 @@ function closeGitBranchPopover() {
     gitBranchPopState.active = -1;
     gitBranchPopState.anchor = null;
     gitBranchPopState.dir = '';
+    gitBranchPopState.compact = false;
     gitBranchRows = [];
 }
 
@@ -346,15 +350,24 @@ function renderGitBranchPopover() {
     const q = state.query.trim().toLowerCase();
     /** @param {string | undefined} text @returns {boolean} */
     const matches = (text: string | undefined): boolean => !q || String(text || '').toLowerCase().includes(q);
-    
-    const allActions: Array<{ icon?: string; label?: string; shortcut?: string; run?: () => void; sep?: boolean; }> = [
-        {icon: deps.POP_ICONS.update, label: '更新项目…', shortcut: 'Ctrl+T', run: gitPopUpdateProject},
-        {icon: deps.POP_ICONS.commit, label: '提交…', shortcut: 'Ctrl+K', run: gitPopOpenCommit},
-        {icon: deps.POP_ICONS.push, label: '推送…', shortcut: 'Ctrl+Shift+K', run: gitPopPush},
-        {sep: true},
-        {icon: deps.POP_ICONS.plus, label: '新建分支…', shortcut: 'Ctrl+Alt+N', run: gitPopNewBranch},
-        {icon: deps.POP_ICONS.tag, label: '签出标记或修订…', run: gitPopCheckoutRef},
-    ];
+    const compact = !!state.compact;
+    const localAll = data.local || [];
+    const local = localAll.filter((b) => matches(b.name));
+    const remote = (data.remote || []).filter((b) => matches(b.name));
+    const tags = (data.tags || []).filter((t) => matches(t));
+    const recentNames = new Set(data.recent || []);
+    const recent = localAll.filter((b) => recentNames.has(b.name) && !b.current && matches(b.name));
+    // 精简模式（AI 面板作用域行）：只留新建分支一条操作；完整模式仍是 IDEA 式全套
+    const allActions: Array<{ icon?: string; label?: string; shortcut?: string; run?: () => void; sep?: boolean; }> = compact
+        ? [{icon: deps.POP_ICONS.plus, label: '新建分支…', shortcut: 'Ctrl+Alt+N', run: gitPopNewBranch}]
+        : [
+            {icon: deps.POP_ICONS.update, label: '更新项目…', shortcut: 'Ctrl+T', run: gitPopUpdateProject},
+            {icon: deps.POP_ICONS.commit, label: '提交…', shortcut: 'Ctrl+K', run: gitPopOpenCommit},
+            {icon: deps.POP_ICONS.push, label: '推送…', shortcut: 'Ctrl+Shift+K', run: gitPopPush},
+            {sep: true},
+            {icon: deps.POP_ICONS.plus, label: '新建分支…', shortcut: 'Ctrl+Alt+N', run: gitPopNewBranch},
+            {icon: deps.POP_ICONS.tag, label: '签出标记或修订…', run: gitPopCheckoutRef},
+        ];
     const actions = q ? allActions.filter((action) => !action.sep && matches(action.label)) : allActions;
     for (const action of actions) {
         if (action.sep) addGitBranchSep();
@@ -362,14 +375,9 @@ function renderGitBranchPopover() {
         else addGitBranchAction( (action.icon) as (string),  (action.label) as (string),
              (action.run) as (() => void), action.shortcut);
     }
-    const localAll = data.local || [];
-    const local = localAll.filter((b) => matches(b.name));
-    const remote = (data.remote || []).filter((b) => matches(b.name));
-    const tags = (data.tags || []).filter((t) => matches(t));
-    const recentNames = new Set(data.recent || []);
-    const recent = localAll.filter((b) => recentNames.has(b.name) && !b.current && matches(b.name));
+    if (compact && actions.length && (local.length || remote.length)) addGitBranchSep();
     let groupsRendered = 0;
-    if (recent.length) {
+    if (!compact && recent.length) {
         if (q) addGitBranchGroup('recent', '最近', recent.length, 0, false);
         else addGitBranchGroup('recent', '最近', recent.length, 0, true);
         if (q || !state.collapsed.has('recent')) {
@@ -379,22 +387,22 @@ function renderGitBranchPopover() {
     }
     if (local.length) {
         if (q) {
-            addGitBranchGroup('local', '本地', local.length, 0, false);
+            addGitBranchGroup('local', compact ? '本地分支' : '本地', local.length, 0, false);
             for (const branch of local) addGitBranchRowItem(branch, false, 0);
         } else {
-            addGitBranchGroup('local', '本地', local.length, 0, true);
+            addGitBranchGroup('local', compact ? '本地分支' : '本地', local.length, 0, true);
             if (!state.collapsed.has('local')) gitBranchRenderTree(gitBranchBuildTree(local), 0, '');
         }
         groupsRendered++;
     }
     if (remote.length) {
-        addGitBranchGroup('remote', '远程', remote.length, 0, !q);
+        addGitBranchGroup('remote', compact ? '远程分支' : '远程', remote.length, 0, !q);
         if (q || !state.collapsed.has('remote')) {
             for (const branch of remote) addGitBranchRowItem(branch, true, 0);
         }
         groupsRendered++;
     }
-    if (tags.length) {
+    if (!compact && tags.length) {
         addGitBranchGroup('tags', '标签', tags.length, 0, !q);
         if (q || !state.collapsed.has('tags')) {
             for (const tag of tags) addGitBranchTag(tag);
@@ -402,7 +410,7 @@ function renderGitBranchPopover() {
         groupsRendered++;
     }
     if (!groupsRendered) {
-        addGitBranchState(q ? '没有匹配的分支或操作' : '仓库里还没有可用的分支');
+        addGitBranchState(q ? (compact ? '没有匹配的分支' : '没有匹配的分支或操作') : '仓库里还没有可用的分支');
     }
     deps.positionToolbarPopover(deps.els.gitBranchPop, state.anchor);
 }
@@ -443,8 +451,8 @@ async function loadGitBranches(includeRemote?: boolean | undefined) {
     if (gitBranchPopState.open) renderGitBranchPopover();
 }
 
-/** @param {Element | null} anchor 弹层锚点（触发按钮） @param {string} [dirArg] 指定仓库目录（缺省取窗口的 git 根） */
-function showBranchMenu(anchor: Element | null, dirArg?: string) {
+/** @param {Element | null} anchor 弹层锚点（触发按钮） @param {string} [dirArg] 指定仓库目录（缺省取窗口的 git 根） @param {{ compact?: boolean }} [opts] compact=精简模式（只要新建分支 + 本地/远程分支） */
+function showBranchMenu(anchor: Element | null, dirArg?: string, opts?: { compact?: boolean }) {
     if (!deps.els.gitBranchPop) return;
     if (deps.isToolbarPopOpen(deps.els.gitBranchPop)) {
         closeGitBranchPopover();
@@ -474,8 +482,10 @@ function showBranchMenu(anchor: Element | null, dirArg?: string) {
     gitBranchPopState.active = -1;
     gitBranchPopState.dir = dir;
     gitBranchPopState.anchor = anchor;
+    gitBranchPopState.compact = !!(opts && opts.compact);
     gitBranchRows = [];
     deps.els.gbSearch.value = '';
+    deps.els.gbSearch.placeholder = gitBranchPopState.compact ? '搜索分支' : '搜索分支和操作';
     deps.els.gbBody.textContent = '';
     deps.els.gitBranchPop.classList.remove('hidden');
     // 进全局弹层栈（popover 档）：Esc 由栈按层序退；pinned 时不影响 Esc 语义

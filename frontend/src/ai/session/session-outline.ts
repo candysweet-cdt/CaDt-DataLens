@@ -70,52 +70,67 @@ export function assistantPreviewAfter(messages: ReadonlyArray<SessionOutlineMsg 
     return '';
 }
 
-// 把 session.messages 压成定位项：只留用户真正说过的话 + 用户主动发起的快捷操作。
+// 滑轨的一段：显示顺序由调用方给，indexOf 把段内局部下标映射成全流索引（data-ai-idx）。
+type SessionOutlinePart = {
+    messages: ReadonlyArray<SessionOutlineMsg | null | undefined>;
+    indexOf?: (localIndex: number) => number;
+};
+
+// 把若干段消息压成定位项（段序即显示顺序）：只留用户真正说过的话 + 用户主动发起的快捷操作。
 // 系统注记（systemNote）、静默注入（silent）、非快捷操作的应用注入指令（app）、模型切换
 // 记录都不算一轮；快捷操作（app.kind=git/outline）例外，按用户轮次计入并用卡片 label 作标题。
 // 预览只取正文：开头的 <system-reminder> 宿主环境块随用户消息一起落盘，直接预览会
 // 把整行显示成注记（workspace_context 等）；环境块之后可能还有 <quote> 引用标记，
 // 同样要剥掉只留用户真正说的话（与气泡渲染/编辑重发口径一致），否则整行变成标记原文。
 // 只有环境块和引用、没有正文也没有图片/视频的纯注入消息没有可定位的内容，不占行。
+// 段边界也是轮次边界：assistantPreviewAfter 只在段内向后扫（压缩前后不互相错配）。
 // options.max 限制最多返回多少条（保留最近的），返回里带 total / truncated。
-export function buildSessionOutlineItems(messages: ReadonlyArray<SessionOutlineMsg | null | undefined>, options?: { max?: unknown; } | null | undefined): { total: number; truncated: boolean; items: SessionOutlineItem[]; } {
+export function buildSessionOutlineParts(parts: ReadonlyArray<SessionOutlinePart | null | undefined> | null | undefined,
+        options?: { max?: unknown; } | null | undefined): { total: number; truncated: boolean; items: SessionOutlineItem[]; } {
     const opts = options || {};
     const max = Number(opts.max) > 0 ? Math.round(Number(opts.max)) : MAX_ITEMS;
-    const list = Array.isArray(messages) ? messages : [];
-    
     const all: SessionOutlineItem[] = [];
     let round = 0;
-    for (let i = 0; i < list.length; i += 1) {
-        const message = list[i];
-        if (!message || message.role !== 'user') continue;
-        const shortcut = isShortcutMessage(message);
-        if (!shortcut && (message.systemNote || message.silent || message.app || message.kind === 'model-switch')) continue;
-        const steer = message.steer === true;
-        const withoutReminder = splitTurnReminderPrefix(message.content == null ? '' : String(message.content)).body;
-        // 快捷操作正文是整段提示词，气泡标题用卡片上的 label（如「Git 快捷操作 · 提交并推送」）。
-        const text = shortcut
-            ? String((message.app && message.app.label) || '快捷操作')
-            : splitQuotePrefix(withoutReminder).body.replace(/\s+/g, ' ').trim();
-        const images = Array.isArray(message.images) ? message.images.length : 0;
-        const videos = Array.isArray(message.videos) ? message.videos.length : 0;
-        const media = images ? '（' + images + ' 张图片）' : (videos ? '（' + videos + ' 个视频）' : '');
-        if (!text && !media) continue;
-        // 插话（steer）不是新回合、不占新轮号，但它是用户说过的话：必须可定位，标「插话」。
-        if (!steer) round += 1;
-        all.push({
-            index: i,
-            round: round || 1,
-            ts: Number(message.ts) || Number(message.turnStartedAt) || 0,
-            // 气泡标题走同一套单行截断：超长提示词/粘贴的长文不能整段撑满 tooltip。
-            text: oneLine(text || media),
-            // 导航滑轨气泡的描述行：该轮助手回复正文预览（无回复则空串）。
-            // 与 text 不同，summary 依赖全量 messages，截断后仍按原始 index 取值。
-            summary: assistantPreviewAfter(list, i),
-            steer,
-        });
+    for (const part of Array.isArray(parts) ? parts : []) {
+        const list = part && Array.isArray(part.messages) ? part.messages : [];
+        const indexOf = part && typeof part.indexOf === 'function' ? part.indexOf : (localIndex: number) => localIndex;
+        for (let i = 0; i < list.length; i += 1) {
+            const message = list[i];
+            if (!message || message.role !== 'user') continue;
+            const shortcut = isShortcutMessage(message);
+            if (!shortcut && (message.systemNote || message.silent || message.app || message.kind === 'model-switch')) continue;
+            const steer = message.steer === true;
+            const withoutReminder = splitTurnReminderPrefix(message.content == null ? '' : String(message.content)).body;
+            // 快捷操作正文是整段提示词，气泡标题用卡片上的 label（如「Git 快捷操作 · 提交并推送」）。
+            const text = shortcut
+                ? String((message.app && message.app.label) || '快捷操作')
+                : splitQuotePrefix(withoutReminder).body.replace(/\s+/g, ' ').trim();
+            const images = Array.isArray(message.images) ? message.images.length : 0;
+            const videos = Array.isArray(message.videos) ? message.videos.length : 0;
+            const media = images ? '（' + images + ' 张图片）' : (videos ? '（' + videos + ' 个视频）' : '');
+            if (!text && !media) continue;
+            // 插话（steer）不是新回合、不占新轮号，但它是用户说过的话：必须可定位，标「插话」。
+            if (!steer) round += 1;
+            all.push({
+                index: Number(indexOf(i)),
+                round: round || 1,
+                ts: Number(message.ts) || Number(message.turnStartedAt) || 0,
+                // 气泡标题走同一套单行截断：超长提示词/粘贴的长文不能整段撑满 tooltip。
+                text: oneLine(text || media),
+                // 导航滑轨气泡的描述行：该轮助手回复正文预览（无回复则空串）。
+                // 与 text 不同，summary 依赖段内全量消息，截断后仍按原始 index 取值。
+                summary: assistantPreviewAfter(list, i),
+                steer,
+            });
+        }
     }
     const items = all.length > max ? all.slice(all.length - max) : all;
     return {total: all.length, truncated: all.length > items.length, items};
+}
+
+// 单段版本（既有调用点）：索引就是数组下标。
+export function buildSessionOutlineItems(messages: ReadonlyArray<SessionOutlineMsg | null | undefined>, options?: { max?: unknown; } | null | undefined): { total: number; truncated: boolean; items: SessionOutlineItem[]; } {
+    return buildSessionOutlineParts([{messages}], options);
 }
 
 // ---------- 定位条控制器（方案 M5 从 ai-panel.js 搬入） ----------
@@ -125,7 +140,15 @@ export function buildSessionOutlineItems(messages: ReadonlyArray<SessionOutlineM
 // 控制器依赖（ai-panel 注入；面板侧保留同名转发）。
 type SessionOutlineCtx = {
     el: { messages: HTMLElement | null; };
-    currentSession: () => { id: string; messages: ReadonlyArray<SessionOutlineMsg | null | undefined>; } | null;
+    currentSession: () => {
+        id: string;
+        messages: ReadonlyArray<SessionOutlineMsg | null | undefined>;
+        /** 压缩前的内存归档（渲染时排在当前消息之前的正文）。 */
+        archived?: ReadonlyArray<SessionOutlineMsg | null | undefined>;
+    } | null;
+    /** 侧车归档（vacuum 移入的更早历史）：滑轨要能把它们一并定位。 */
+    sidecarStateOf?: (sessionId: string) =>
+        { messages?: ReadonlyArray<SessionOutlineMsg | null | undefined>; } | null | undefined;
     onPanelStateChange?: () => void;
     renderWindowState: (session: { id: string; }) => { start: number; len: number; };
     renderWindows: { set: (id: string, state: { start: number; len: number; }) => unknown; };
@@ -158,7 +181,19 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
             activeIndexSessionId = session.id;
             activeIndex = -1;
         }
-        const built = buildSessionOutlineItems(session.messages, {max: OUTLINE_MAX_ITEMS});
+        const live = Array.isArray(session.messages) ? session.messages : [];
+        const archived = Array.isArray(session.archived) ? session.archived : [];
+        const sidecar = typeof ctx.sidecarStateOf === 'function' ? ctx.sidecarStateOf(session.id) : null;
+        const sidecarMessages = sidecar && Array.isArray(sidecar.messages) ? sidecar.messages : [];
+        const liveCount = live.length;
+        const archivedCount = archived.length;
+        // 与消息渲染同口径：侧车（更早）→ 内存归档 → 当前消息。
+        // 索引接在 live 之后，与当前消息共用同一个 data-ai-idx 空间（归档即正文，滑轨可直接定位）。
+        const built = buildSessionOutlineParts([
+            {messages: sidecarMessages, indexOf: (i) => liveCount + archivedCount + i},
+            {messages: archived, indexOf: (i) => liveCount + i},
+            {messages: live},
+        ], {max: OUTLINE_MAX_ITEMS});
         return {
             sessionId: session.id,
             total: built.total,
@@ -171,10 +206,11 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
     // 视口顶部所在的那一轮：scrollTop 落在某条用户消息之内时就认为定位到它。
     // 只有滑轨里的消息参与高亮：普通用户消息 + 快捷操作卡片（index 在 items 里）；
     // 定时任务 / 截图 / 通知等应用消息不在 items 里，滚到它们时不高亮任何刻度。
+    // 归档原文与当前消息同属正文（DSH 口径），不排除 .archived——否则压缩前的历史滚过去不亮。
     function activeFromView() {
         if (!el.messages) return -1;
         const valid = new Set(snapshot().items.map((item) => item.index));
-        const nodes = [...( (el.messages.querySelectorAll('.ai-msg.user:not(.archived):not(.model-switch)')) as (NodeListOf<HTMLElement>))]
+        const nodes = [...( (el.messages.querySelectorAll('.ai-msg.user:not(.model-switch)')) as (NodeListOf<HTMLElement>))]
             .filter((node) => valid.has(Number(node.dataset.aiIdx)));
         if (!nodes.length) return -1;
         const top = el.messages.getBoundingClientRect().top;
@@ -211,13 +247,17 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
         }, 140);
     }
 
-    // 跳到某一轮用户消息：目标在窗口之外时先把更早的消息放进来
+    // 跳到某一轮用户消息：目标在窗口之外时先把更早的消息放进来。
+    // 归档原文已整段渲染，索引 >= live 条数，不参与消息窗口（也不必调整窗口起点）。
     function jumpTo(index: unknown): boolean {
         const session = currentSession();
         const idx = Math.round(Number(index));
-        if (!session || !Number.isFinite(idx) || idx < 0 || idx >= session.messages.length) return false;
+        // 归档项的索引在 live 之后（>= live 条数），不能套用「messages 下标」的边界；
+        // 越界与否交给下面的 DOM 查询判定。
+        if (!session || !Number.isFinite(idx) || idx < 0) return false;
+        const liveCount = session.messages.length;
         const state = renderWindowState(session);
-        if (idx < state.start) {
+        if (idx < liveCount && idx < state.start) {
             state.start = Math.max(0, idx - 8);
             state.len = session.messages.length;
             renderWindows.set(session.id, state);

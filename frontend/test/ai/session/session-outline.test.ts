@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {buildSessionOutlineItems, assistantPreviewAfter, isShortcutMessage, createSessionOutlineController} from '../../../src/ai/session/session-outline.ts';
+import {buildSessionOutlineItems, buildSessionOutlineParts, assistantPreviewAfter, isShortcutMessage, createSessionOutlineController} from '../../../src/ai/session/session-outline.ts';
 import {readAllStyles} from '../../_helpers/css.ts';
 
 // 会话结构（用户消息定位条）的数据整理规则：
@@ -79,6 +79,46 @@ test('视觉契约：定位跳转时快捷操作卡片也会闪烁高亮', () =>
 // 控制器：activeIndex 是「某一份快照第 N 轮」的游标，换会话后对新会话毫无意义。
 // 不复位的话，切换瞬间滑轨高亮与轨道滚动位置还停在旧会话的刻度上（
 // 「跳会话后滑轨没变」的观感来源之一）。
+test('分段构建：压缩前原文进滑轨，索引接在 live 之后且轮次连续', () => {
+    const live = [{role: 'user', content: '现在的问题'}];
+    const archived = [{role: 'user', content: '旧问题'}, {role: 'assistant', content: '旧回答'}];
+    const sidecar = [{role: 'user', content: '更早的问题'}, {role: 'assistant', content: '更早的回答'}];
+    const out = buildSessionOutlineParts([
+        {messages: sidecar, indexOf: (i) => live.length + archived.length + i},
+        {messages: archived, indexOf: (i) => live.length + i},
+        {messages: live},
+    ]);
+    assert.deepEqual(out.items.map((item) => item.text), ['更早的问题', '旧问题', '现在的问题']);
+    // 索引与消息渲染同口径：live 0，内存归档接在后面，侧车再后面
+    assert.deepEqual(out.items.map((item) => item.index), [3, 1, 0]);
+    assert.deepEqual(out.items.map((item) => item.round), [1, 2, 3]);
+    // 助手预览只在段内找：压缩前的回复不串到压缩后
+    assert.equal(out.items[0].summary, '更早的回答');
+    assert.equal(out.items[1].summary, '旧回答');
+    assert.equal(out.items[2].summary, '');
+});
+
+test('controller: 滑轨快照把侧车与内存归档一并列入（正文定位，不需区分归档段）', () => {
+    const session = {
+        id: 's-a',
+        messages: [{role: 'user', content: '现在的问题'}],
+        archived: [{role: 'user', content: '旧问题'}, {role: 'assistant', content: '旧回答'}],
+    };
+    // controller 依赖是最小 duck-typed 桩 → 放宽调用点
+    const ctl = (createSessionOutlineController as any)({
+        el: {messages: null},
+        currentSession: () => session,
+        sidecarStateOf: () => ({messages: [{role: 'user', content: '更早的问题'}]}),
+        onPanelStateChange: null,
+        renderWindowState: () => ({start: 0}),
+        renderWindows: new Map(),
+        renderMessages: () => {},
+    });
+    const snap = ctl.snapshot();
+    assert.deepEqual(snap.items.map((item) => item.text), ['更早的问题', '旧问题', '现在的问题']);
+    assert.deepEqual(snap.items.map((item) => item.index), [3, 1, 0]);
+});
+
 test('controller: 换会话复位 activeIndex，同会话保留', () => {
     // 吞掉 jumpTo 的闪烁清理定时器（1600ms），避免拖慢测试退出。
     const realSetTimeout = globalThis.setTimeout;

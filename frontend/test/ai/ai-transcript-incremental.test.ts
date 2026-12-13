@@ -127,7 +127,6 @@ function createHarness() {
         streamOf: () => state.live,
         settings: () => ({}),
         sidecarStateOf: () => null,
-        archivedFlowOpenOf: () => false,
         lastAssistantIndex: () => state.lastAssistant,
         refreshActions: () => {
             state.refreshCalls++;

@@ -97,7 +97,7 @@ test('空会话渲染：本地只读、工作区取会话根末段、分支异�
     assert.equal(nameOf(exec), '本地', '执行位置固定为本地');
     assert.equal(t.dom.root.children.length, 3, '本地 / 工作区 / 分支三个节点');
     assert.equal(nameOf(t.workspaceBtn()), 'CaDt-DataLens');
-    assert.equal(t.workspaceBtn().dataset.tip, 'D:/work/CaDt-DataLens', '全路径放 tooltip');
+    assert.equal(t.workspaceBtn().dataset.tip, undefined, '这一行不挂 tooltip（整行是元信息，不弹气泡）');
     assert.equal(t.branchBtn().classList.contains('hidden'), false);
     assert.equal(nameOf(t.branchBtn()), 'master');
 });

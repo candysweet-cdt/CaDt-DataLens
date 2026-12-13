@@ -459,6 +459,10 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // 7,599 → 8,000（，按用户裁定上调）：基线从「随批压到实际值」改为留余量——
 // 面板是组合根，加接口 / 加端口的正常迭代不该每次都顶红线。401 行余量留给真实功能；
 // 若连续靠上调过关，先回缩减标准（docs/unfinished-plans/ai-panel-reduction-standard.md）找归属迁移。
+// 8,000 不变（2026-12-12 工具指纹批）：工具图片队列（pendingToolImages / queueSessionImage /
+// flushToolImages）与守卫的执行前后指纹采集（附加媒体 + 浏览器页面状态）整体迁进
+// chat/ai-tool-media-snapshot.ts，主文件只留工厂接线与两个方法别名（wc 口径 8,046 → 7,993）。
+// 本批是下调，不动基线；余量因此扩到约 400 行，仍按上面的裁定不收紧。
 const PANEL_BASELINE_LINES = 8000;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
@@ -596,6 +600,12 @@ test('已整体迁出的函数不得在 ai-panel.ts 重新声明（按 function 
         ['showUsagePopover', 'ai/settings/ai-settings-menus.ts'],
         ['closeUsagePopover', 'ai/settings/ai-settings-menus.ts'],
         ['closeModelListPicker', 'ai/settings/ai-settings-menus.ts'],
+ // 2026-12-12 审计批：工具图片队列（批次末落盘）+ 守卫的执行前后指纹采集（附加媒体 / 页面状态）
+ // 整体迁出，宿主只留工厂接线与 queueSessionImage / flushToolImages 两个方法别名。
+        ['queueSessionImage', 'ai/chat/ai-tool-media-snapshot.ts'],
+        ['flushToolImages', 'ai/chat/ai-tool-media-snapshot.ts'],
+        ['snapshotAttachedMedia', 'ai/chat/ai-tool-media-snapshot.ts'],
+        ['snapshotPageState', 'ai/chat/ai-tool-media-snapshot.ts'],
     ];
  // 两种「搬回来」的形态都要抓：function 声明，以及块体箭头 const（`const x = (a) => {…}`）。
  // 后者 审查指出是漏洞：只匹配 function 声明时，写成 const 就两个守卫都放行。

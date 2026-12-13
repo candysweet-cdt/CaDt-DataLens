@@ -67,7 +67,11 @@ function makeEnv(over: any = {}) {
             renderMarkdown: (text) => { calls.push('md:' + text.slice(0, 10)); return '<p>' + text + '</p>'; },
         },
         blocks: {
-            message: (message, index) => calls.push('msg:' + index + ':' + (message.role || message.kind || '')),
+            message: (message, index, session, parent, options) => {
+                const base = options && Number(options.aiIndexBase);
+                calls.push('msg:' + index + ':' + (message.role || message.kind || ''));
+                calls.push('idx:' + (Number.isFinite(base) ? base + index : index));
+            },
             thinking: () => { calls.push('thinking'); return fakeEl(); },
             changesSummary: () => { calls.push('changesSummary'); return fakeEl(); },
         },
@@ -78,7 +82,8 @@ function makeEnv(over: any = {}) {
         thinkFoldState: new Map(),
         noteProgrammaticScroll: (host, top) => calls.push('noteScroll:' + top),
         sidecarStateOf: () => over.sidecarState,
-        ensureArchivedSidecar: () => calls.push('ensureSidecar'),
+        fillArchivedSidecar: () => calls.push('fillSidecar'),
+        openCompactSummary: () => calls.push('openSummary'),
         ...over,
     };
     return {deps, calls};
@@ -300,9 +305,9 @@ test('留痕夹在工具中间时按序切段，工具折叠条照常渲染', wi
     assert.equal(heads.length, 1, '折叠头仍只出一次');
 }));
 
-// ---------- ⑤ 压缩摘要卡 ----------
+// ---------- ⑤ 压缩边界（对齐 DSH：原文是正文，标记只一行） ----------
 
-test('压缩卡：无归档、无侧车、无摘要时什么都不画', withDom(async () => {
+test('压缩边界：无归档、无侧车、无摘要时什么都不画', withDom(async () => {
     const host = fakeEl();
     const env = makeEnv({host});
     const mod = createAITranscriptBlocks(env.deps);
@@ -310,81 +315,90 @@ test('压缩卡：无归档、无侧车、无摘要时什么都不画', withDom(
     assert.deepEqual(host.children, []);
 }));
 
-test('压缩卡：画在消息区顶部，带归档条数与「展开历史」按钮', withDom(async () => {
+test('压缩边界：原文在前、标记行在后，一行带压缩条数（无摘要时不可点）', withDom(async () => {
     const host = fakeEl();
     const env = makeEnv({host});
     const mod = createAITranscriptBlocks(env.deps);
     mod.renderArchivedSummaryCard({
         id: 's1',
         messages: [{role: 'user'}, {role: 'assistant'}],
-        archived: [{role: 'user'}, {role: 'user'}, {role: 'user'}],
+        archived: [{role: 'user', ts: 1}, {role: 'user', ts: 2}, {role: 'assistant', ts: 3}],
     });
-    const card = host.children[0];
-    assert.equal(card.className, 'ai-archived-card');
-    const head = card.children[0];
-    const text = head.children.find((c) => c.className === 'ai-archived-text');
-    assert.equal(text.textContent, '上下文已压缩 · 归档 3 条 · 保留 2 条');
-    const btn = head.children.find((c) => c.className === 'ai-archived-btn');
-    assert.equal(btn.textContent, '展开历史');
+    const marker = host.children[host.children.length - 1];
+    assert.equal(marker.className, 'ai-compact-row', '末尾是一条压缩标记行，不是卡片');
+    assert.equal(marker.disabled, true, '没有摘要时标记不可点');
+    const title = marker.children.find((c) => c.className === 'ai-compact-title');
+    assert.equal(title.textContent, '上下文已压缩');
+    const summary = marker.children.find((c) => c.className === 'ai-compact-summary');
+    assert.equal(summary.textContent, '已压缩 3 条历史记录');
+    assert.ok(env.calls.some((c) => typeof c === 'string' && c.startsWith('msg:')), '归档原文按普通消息渲染');
 }));
 
-test('压缩卡：点展开 → 自持展开态 + 整面重绘', withDom(async () => {
+test('压缩边界：原文索引接在 live 之后（与当前消息共用 data-ai-idx 空间）', withDom(async () => {
     const host = fakeEl();
     const env = makeEnv({host});
     const mod = createAITranscriptBlocks(env.deps);
-    const session = {id: 's1', messages: [{role: 'user'}], archived: [{role: 'user'}]};
-    mod.renderArchivedSummaryCard(session);
-    const btn = host.children[0].children[0].children.find((c) => c.className === 'ai-archived-btn');
-    btn.listeners.click[0]();
-    assert.ok(env.calls.includes('renderMessages:true'), '展开后整面重绘');
-
-    // 展开态由模块自持：重画一次应该直接是展开态
-    const host2 = fakeEl();
-    const env2 = makeEnv({host: host2});
-    const mod2 = createAITranscriptBlocks(env2.deps);
-    void mod2;
-    // 同一实例再画：状态已记住
-    const host3 = fakeEl();
-    env.deps.msgHost = () => host3;
-    mod.renderArchivedSummaryCard(session);
-    assert.equal(host3.children[0].className, 'ai-archived-card open', '展开态被记住');
+    mod.renderArchivedSummaryCard({
+        id: 's1',
+        messages: [{role: 'user'}, {role: 'assistant'}],
+        archived: [{role: 'user', ts: 1}, {role: 'assistant', ts: 2}],
+    });
+    // live 2 条 → 归档从 2 开始，滑轨用同一套索引即可定位压缩前原文
+    assert.ok(env.calls.includes('idx:2'), '归档局部 0 → 全流 2');
+    assert.ok(env.calls.includes('idx:3'), '归档局部 1 → 全流 3');
 }));
 
-test('压缩卡展开：递归渲染归档原文（伪 session id 防折叠记忆串味）', withDom(async () => {
+test('压缩边界：有摘要时标记可点，打开摘要', withDom(async () => {
     const host = fakeEl();
     const env = makeEnv({host});
+    const mod = createAITranscriptBlocks(env.deps);
+    mod.renderArchivedSummaryCard({
+        id: 's1',
+        messages: [{role: 'user'}],
+        archived: [{role: 'user', ts: 1}],
+        summary: {
+            text: '## 摘要',
+            createdAt: Date.now(),
+            trigger: {kind: 'manual', windowSize: 1_000_000, estimate: 764_000, threshold: 0.8, model: 'deepseek-v4.1-flash'},
+        },
+    });
+    const marker = host.children[host.children.length - 1];
+    assert.notEqual(marker.disabled, true, '有摘要时标记可点');
+    assert.match(marker.dataset.tip, /手动触发 · 当时窗口/);
+    marker.listeners.click[0]();
+    assert.ok(env.calls.includes('openSummary'), '点标记打开摘要（只读标签页），不内联铺摘要正文');
+}));
+
+test('压缩边界：侧车原文自动整段读回，并排在内存归档之前', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host, sidecarState: {messages: [{role: 'user', content: '侧车旧问', ts: 1}], total: 2}});
     const mod = createAITranscriptBlocks(env.deps);
     const session = {
         id: 's1',
-        messages: [{role: 'user', content: '现'}],
-        archived: [{role: 'user', content: '旧', ts: 1}, {role: 'assistant', content: '旧答', ts: 2}],
+        messages: [{role: 'user'}],
+        archived: [{role: 'user', content: '内存旧问', ts: 2}],
+        _archiveSidecarTotal: 2,
     };
     mod.renderArchivedSummaryCard(session);
-    const btn = host.children[0].children[0].children.find((c) => c.className === 'ai-archived-btn');
-    btn.listeners.click[0]();   // 展开并重绘（会记状态）
-    host.children.length = 0;
-    mod.renderArchivedSummaryCard(session);   // 再画一次，此时是展开态
-    const body = host.children[0].children.find((c) => c.className === 'ai-archived-body');
-    assert.ok(body, '展开态有 body');
-    const list = body.children.find((c) => c.className === 'ai-archived-list');
-    assert.ok(list, '归档原文列表被渲染');
-    assert.ok(env.calls.some((c) => typeof c === 'string' && c.startsWith('msg:')), '递归调用 renderTurn → renderMessage');
+    const marker = host.children[host.children.length - 1];
+    const summary = marker.children.find((c) => c.className === 'ai-compact-summary');
+    assert.equal(summary.textContent, '已压缩 3 条历史记录');
+    assert.ok(env.calls.includes('fillSidecar'), '侧车没读满时自动整段读回');
+    // 显示顺序：侧车 → 内存归档 → 标记。live 1 条 → 内存归档基址 1、侧车基址 2
+    assert.ok(env.calls.includes('idx:1'), '内存归档接在 live 之后');
+    assert.ok(env.calls.includes('idx:2'), '侧车归档排在内存归档之后（显示上更早）');
 }));
 
-test('压缩卡：侧车历史未载入时给「另有 N 条」提示，展开会触发读回', withDom(async () => {
+test('压缩边界：已读满的侧车不再反复触发读回', withDom(async () => {
     const host = fakeEl();
-    const env = makeEnv({host});
+    const env = makeEnv({host, sidecarState: {messages: [{role: 'user'}, {role: 'assistant'}], total: 2}});
     const mod = createAITranscriptBlocks(env.deps);
-    const session = {id: 's1', messages: [{role: 'user'}], archived: [], _archiveSidecarTotal: 120};
+    const session = {id: 's1', messages: [{role: 'user'}], archived: [], _archiveSidecarTotal: 2};
     mod.renderArchivedSummaryCard(session);
-    const head = host.children[0].children[0];
-    const text = head.children.find((c) => c.className === 'ai-archived-text');
-    assert.equal(text.textContent, '上下文已压缩 · 归档 120 条 · 保留 1 条');
-    head.children.find((c) => c.className === 'ai-archived-btn').listeners.click[0]();
-    assert.ok(env.calls.includes('ensureSidecar'), '展开时按页读回侧车');
+    assert.equal(env.calls.includes('fillSidecar'), false, '已读满时不该再打后端');
 }));
 
-test('压缩卡：存储降级归档单独标注，不冒充上下文压缩', withDom(async () => {
+test('压缩边界：存储降级归档单独标注，不冒充上下文压缩', withDom(async () => {
     const host = fakeEl();
     const env = makeEnv({host});
     const mod = createAITranscriptBlocks(env.deps);
@@ -394,22 +408,9 @@ test('压缩卡：存储降级归档单独标注，不冒充上下文压缩', wi
         archived: [{role: 'user'}],
         storageArchive: {moved: 42},
     });
-    const meta = host.children[0].children.find((c) => c.className === 'ai-archived-meta');
-    assert.match(meta.textContent, /本地存储告急 · 降级归档 42 条（与上下文压缩无关）/);
-}));
-
-test('forgetArchivedFlow：会话删除时清掉展开态', withDom(async () => {
-    const host = fakeEl();
-    const env = makeEnv({host});
-    const mod = createAITranscriptBlocks(env.deps);
-    const session = {id: 's1', messages: [{role: 'user'}], archived: [{role: 'user'}]};
-    mod.renderArchivedSummaryCard(session);
-    host.children[0].children[0].children.find((c) => c.className === 'ai-archived-btn').listeners.click[0]();
-    mod.forgetArchivedFlow('s1');
-    const host2 = fakeEl();
-    env.deps.msgHost = () => host2;
-    mod.renderArchivedSummaryCard(session);
-    assert.equal(host2.children[0].className, 'ai-archived-card', '展开态已清');
+    const marker = host.children[host.children.length - 1];
+    const summary = marker.children.find((c) => c.className === 'ai-compact-summary');
+    assert.match(summary.textContent, /本地存储告急 · 降级归档 42 条（与上下文压缩无关）/);
 }));
 
 // ---------- ⑥ 步骤链分组（.ai-chain） ----------

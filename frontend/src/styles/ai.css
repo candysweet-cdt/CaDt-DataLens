@@ -49,7 +49,6 @@
 .ai-code-card,
 .ai-app-msg-card,
 #ai-todos,
-.ai-archived-card,
 .ai-takeover-bar,
 .ai-widget,
 .ai-ask-option {
@@ -796,90 +795,49 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     cursor: pointer;
 }
 .ai-load-earlier-btn:hover { border-color: var(--accent); color: var(--text); }
-/* 压缩摘要卡：贴在消息流顶部，提示「更早的消息被压缩进归档」，可就地展开回看。 */
-.ai-archived-card {
+/* 压缩标记行（对齐 DSH：被压缩的对话仍在正文上方，标记只报告「模型从哪一刻起看不到它」）。
+   一行界标：图标 + 「上下文已压缩」+ 摘要条数；点它把会话摘要在只读标签页打开。
+   它不是卡片——不围住历史、不给原文加底色，原文就是普通消息。 */
+.ai-compact-row {
     align-self: stretch;
     flex: none;
     display: flex;
-    flex-direction: column;
-    gap: 0;
-    /* 描边 / 底色来自 .ai-card 基类；圆角回改前 8px */
-    border-radius: var(--r-md);
-    overflow: hidden;
-}
-.ai-archived-head {
-    display: flex;
     align-items: center;
     gap: 8px;
-    padding: 7px 11px;
+    width: 100%;
     min-width: 0;
-}
-.ai-archived-dot {
-    flex: none;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--accent);
-    opacity: 0.75;
-}
-.ai-archived-text {
-    flex: 1 1 auto;
-    min-width: 0;
-    color: var(--muted);
-    font-size: var(--fs-11);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-.ai-archived-btn {
-    flex: none;
-    padding: 2px 10px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: transparent;
+    margin: 2px 0;
+    padding: 3px 6px;
+    border: none;
+    border-top: 1px solid var(--border);
+    background: none;
     color: var(--muted);
     font: inherit;
     font-size: var(--fs-11);
+    text-align: left;
     cursor: pointer;
 }
-.ai-archived-btn:hover { border-color: var(--accent); color: var(--text); }
-.ai-archived-meta {
-    padding: 0 11px 8px 25px;
-    color: var(--muted);
-    font-size: var(--fs-11);
-    line-height: 1.5;
-    word-break: break-word;
+.ai-compact-row:disabled { cursor: default; }
+.ai-compact-row:not(:disabled):hover { color: var(--text); background: var(--hover); }
+.ai-compact-icon { flex: none; display: inline-flex; align-items: center; }
+.ai-compact-title { flex: none; }
+.ai-compact-sep {
+    flex: none;
+    width: 2px;
+    height: 2px;
+    border-radius: 50%;
+    background: var(--faint);
 }
-.ai-archived-body {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 0 11px 11px;
-    border-top: 1px solid var(--border);
-    padding-top: 10px;
+.ai-compact-summary {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }
-.ai-archived-summary {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    padding: 9px 11px;
-    border-radius: var(--r-sm);
-    background: var(--panel);
-}
-.ai-archived-summary-title { color: var(--muted); font-size: var(--fs-11); }
-.ai-archived-summary .ai-md { font-size: var(--fs-12); }
-.ai-archived-note { color: var(--muted); font-size: var(--fs-11); }
-/* 归档列表内部滚动，避免上百条历史把输入区挤到视野外。 */
-.ai-archived-list {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    max-height: 60vh;
-    overflow-y: auto;
-    padding: 4px 2px 2px;
-}
-/* 归档消息只读：降饱和 + 不响应操作按钮（按钮本身已被 appendActions 跳过）。 */
-.ai-msg.archived { opacity: 0.82; }
+.ai-compact-note { color: var(--muted); font-size: var(--fs-11); }
+/* 归档消息只读：不参与编辑/重发等操作按钮（按钮本身已被 appendActions 跳过）。
+   视觉上不再降饱和（作者 2026-12-13：归档即正文，对齐 DSH 的 transcript）。 */
 .ai-msg.archived .ai-user-foot { display: none; }
 .ai-msg { max-width: 100%; }
 /* silent 机械提醒（给模型的注入块）：留 DOM 藏视觉。
@@ -1629,15 +1587,18 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 
 /* AI 回答里的 SVG / HTML 可视化卡片（widget.js：内容在 Shadow DOM 内，样式不外泄） */
 .ai-widget {
-    /* 定位上下文：浮条（.ai-widget-actions）绝对定位在卡片右上角，浮在内容之上。
-       卡片不为浮条预留任何行内空间——预留位会变成卡片顶部的一条空行（2026-12-12 作者要求）。 */
+    /* 定位上下文：浮条（.ai-widget-actions）绝对定位浮在卡片上边框之外的上方
+       （负 top，见下方浮条段），元素本身不进文档流、卡内也不预留任何行内空间。
+       故卡片不能设溢出隐藏——那会把浮出卡外的部分裁掉；裁圆角的职责由内容层
+       .ai-widget-body 的 contain:paint 接住（body 只包内容、不包浮条）。
+       2026-12-12 曾把浮条压在图面上，被 body 盖住点不到；2026-12-13 先改卡内预留
+       间距、随后按作者要求改为卡外上方浮动。 */
     position: relative;
     margin: 8px 0;
     /* 描边来自 .ai-card 基类（圆角回改前 7px）；底色刻意不继承：
        可视化围栏不自带底色，图直接落在消息区上，否则图外会多出一圈「纸」的色块。 */
     border-radius: var(--r-sm);
     background: transparent;
-    overflow: hidden;
 }
 .ai-widget:not([data-widget-ready]) {
     padding: 8px 10px;
@@ -1698,14 +1659,18 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
         animation: none;
     }
 }
-/* 浮条（通用组件 .block-toolbar）：绝对定位浮在卡片右上角的内容之上（内缩 --sp-2），
-   不占文档流、也不压出一行空白；与表格浮条同款显隐口径——默认隐藏、悬停整卡或键盘聚焦时
-   显形；触屏常驻半透明。条本体（含胶囊底色/阴影）在 app.css 的 .block-toolbar 段，
-   这里只管定位与显隐。 */
+/* 浮条（通用组件 .block-toolbar）：绝对定位浮在卡片上边框之外的上方（负 top），
+   元素本身不进文档流、卡内不预留空间——这也是它必须留在卡片根上、且卡片不能
+   overflow:hidden 的原因（裁切会把卡外部分切掉）。胶囊高约 --sp-7 + 2×--sp-1
+   （条 padding）+ 1px 描边，负 top 取其相反数让胶囊整条落在卡外；上线后若再调
+   条尺寸，记得同步这里。z-index 抬层（--ai-z-base）防内容层盖住点击。显隐与表格
+   浮条同款：默认隐藏、悬停整卡或键盘聚焦时显形；触屏常驻半透明。条本体（含胶囊
+   底色/阴影）在 app.css 的 .block-toolbar 段，这里只管定位与显隐。 */
 .ai-widget-actions {
     position: absolute;
-    top: var(--sp-2);
-    right: var(--sp-2);
+    top: calc(-1 * (var(--sp-7) + 2 * var(--sp-1) + 1px));
+    right: 0;
+    z-index: var(--ai-z-base);
     opacity: 0;
     pointer-events: none;
     transition: opacity var(--dur-1) var(--ease-out);
@@ -1728,7 +1693,9 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
     overflow: visible;
 }
 .ai-widget:not([data-widget-lang="html"]):not([data-widget-lang="htm"]) .ai-widget-body {
-    max-height: 420px;
+    /* 与 VISUAL_BUDGET.svgMaxHeight 同值（CSS 读不到 TS 常量，靠 widget.test.ts 锁一致）：
+       常态上限 1080px，窗口矮于 540px 时按 200vh 收缩，避免小窗口里卡片占满整屏。 */
+    max-height: min(1080px, 200vh);
     overflow: auto;
 }
 .ai-widget-loading {
@@ -2488,29 +2455,59 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-composer:focus-within {
     white-space: pre-wrap;
     word-break: break-word;
 }
+/* 风险提示块：多条警示合并成一块淡色面板 + 编号清单。
+   原先每条一个整行红底块（padding 7/9 + --red 12% 铺满整行），四条叠起来红色占掉半张卡，
+   反而看不出哪条最关键。现在底色只铺一次，条目之间用细线分隔，红色只当墨水（图标 / 序号 / 标题）。 */
+.ai-action-notes {
+    display: flex;
+    flex-direction: column;
+    flex: none; /* 内容超出时由 .ai-takeover-body 滚动，面板本身不被压扁 */
+    padding: 8px 10px 4px;
+    border-radius: var(--r-md);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.ai-action-notes.danger {
+    background: color-mix(in srgb, var(--red) 10%, transparent);
+}
+.ai-action-notes-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-bottom: 5px;
+    color: var(--accent);
+    font-size: var(--fs-11);
+    font-weight: 600;
+}
+.ai-action-notes.danger .ai-action-notes-head { color: var(--red); }
+.ai-action-notes-icon {
+    flex: none;
+    display: grid;
+    place-items: center;
+}
+.ai-action-notes-icon svg { width: 12px; height: 12px; display: block; }
 .ai-action-note {
     display: flex;
     align-items: flex-start;
-    gap: 7px;
-    padding: 7px 9px;
-    border-radius: var(--r-sm);
-    background: var(--accent-weak);
+    gap: 8px;
+    padding: 5px 0;
+    border-top: 1px solid var(--border);
     color: var(--text);
     font-size: var(--fs-11);
     line-height: 1.65;
 }
-.ai-action-note-icon {
+.ai-action-note-num {
     flex: none;
-    display: grid;
-    place-items: center;
-    margin-top: 1px;
+    min-width: 12px;
     color: var(--accent);
+    font-variant-numeric: tabular-nums;
 }
-.ai-action-note-icon svg { width: 12px; height: 12px; display: block; }
-.ai-action-note.danger {
-    background: color-mix(in srgb, var(--red) 12%, transparent);
+.ai-action-notes.danger .ai-action-note-num { color: var(--red); }
+.ai-action-note-text {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: break-word;
+    word-break: break-word;
 }
-.ai-action-note.danger .ai-action-note-icon { color: var(--red); }
 /* ===== 补丁审批（propose_patch，多文件） ===== */
 .ai-patch-takeover .ai-takeover-title {
     flex: 0 1 auto;
@@ -2996,37 +2993,43 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
 }
 .ai-stats.hidden { display: none; }
 /* 空会话作用域行（本地 · 工作区 · 分支）：与统计行同一块位置，互斥显示。
-   左对齐、与统计行同字号同色——它是一条元信息，不是一组控件。 */
+   左对齐、与统计行同字号同色——它是一条元信息，不是一组控件：
+   整行不画外框、不铺底色，只有两个可点项在 hover 时浮一层浅底（与 .ai-stat-btn 同款）。 */
 .ai-scope {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--sp-1);
     min-height: 18px;
-    padding: 1px 6px 1px 2px;
+    padding: 0;
     color: var(--muted);
     font-size: var(--fs-11);
 }
 .ai-scope.hidden { display: none; }
+/* 三项共用同一套盒子：等高、同内距、同圆角。差异只留给 hover——
+   「本地」是只读文本（无底、默认指针），另两项 hover 出浅底。
+   盒子不一致的后果：hover 一出来，一块浮底贴着一段裸字，像两张皮拼在一起。 */
 .ai-scope-item {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     min-width: 0;
+    height: 18px;
+    padding: 0 5px;
+    border: none;
+    border-radius: var(--r-md);
+    background: transparent;
     color: var(--muted);
     font: inherit;
     font-size: var(--fs-11);
+    line-height: 1;
 }
 .ai-scope-item > svg { flex: none; display: block; }
-.ai-scope-exec { flex: none; }
+.ai-scope-exec { flex: none; cursor: default; }
 .ai-scope-workspace { max-width: 52%; }
 .ai-scope-branch { max-width: 40%; }
 .ai-scope-branch.hidden { display: none; }
 .ai-scope-btn {
     flex: 0 1 auto;
-    padding: 1px 5px;
-    border: none;
-    border-radius: var(--r-md);
-    background: transparent;
     cursor: pointer;
 }
 .ai-scope-btn:hover { background: var(--hover); color: var(--text); }
@@ -3324,37 +3327,7 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
 }
 .ai-live-tool .ai-tool-state { color: var(--accent); }
 
-/* AI：范围切换与附加 chips */
-.ai-scope-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ai-scope {
-    display: flex;
-    flex: none;
-    gap: 1px;
-    padding: 1px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-xs);
-    background: var(--bg);
-}
-.ai-scope button {
-    padding: 2px 8px;
-    border: none;
-    border-radius: var(--r-xs);
-    background: none;
-    color: var(--muted);
-    font: inherit;
-    font-size: var(--fs-11);
-    cursor: pointer;
-}
-.ai-scope button:hover { color: var(--text); background: var(--hover); }
-.ai-scope button.active { color: var(--accent); background: var(--accent-weak); }
-.ai-scope-root {
-    min-width: 0;
-    overflow: hidden;
-    color: var(--muted);
-    font-size: var(--fs-11);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
+/* AI：附加 chips（作用域行的样式见上方 .ai-scope 一组，此处不再重复定义） */
 .ai-attach { display: flex; flex-wrap: wrap; gap: 4px; padding: 1px 0; }
 .ai-attach.hidden { display: none; }
 /* 附件条的 chip 全部收在 .ai-attach 作用域下：settings.css 里还有一个**同名** .ai-chip

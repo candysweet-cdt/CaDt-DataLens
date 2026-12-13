@@ -95,6 +95,7 @@ function makeDomain(overrides: any = {}) {
         session: {
             ensureSessionLoaded: (s) => s, touchHydrated: noop, isSessionBusy: () => false,
             persistSessions: noop, sidecarStateOf: () => null, ensureArchivedSidecar: noop,
+            fillArchivedSidecar: noop, openCompactSummary: noop,
             renderWindows: new Map(),
             loadingEarlier: {get: () => false, set: noop},
         },

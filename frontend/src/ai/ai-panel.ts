@@ -21,6 +21,7 @@ import {kvGet, kvGetJson, kvRemove, kvSet, kvSetJson} from '../core/kv-store.ts'
 
 import {createSessionOutlineController} from './session/session-outline.ts';
 import {createSessionRail} from './session/session-rail.ts';
+import {openCompactSummaryDoc} from './session/ai-compact-summary-doc.ts';
 import {createAISessionWake} from './session/ai-session-wake.ts';
 import {createSessionDiskStore, createAIConversationLog} from './session/ai-session-disk.ts';
 
@@ -58,6 +59,7 @@ import {createApprovalObserve} from './session/ai-approval-observe.ts';
 import {createFileProbe} from './session/ai-file-probe.ts';
 import {createAIBridgeMailbox, sendBridgeMessageFromSession} from './agent/ai-bridge-mailbox.ts';
 import {createAISessionPermissionView} from './session/ai-session-permission-view.ts';
+import {createAIDesktopOpsView} from './desktop/ai-desktop-ops-view.ts';
 import {createAISessionPermissionActions} from './session/ai-session-permission-actions.ts';
 import {createAISessionNewData} from './session/ai-session-new-data.ts';
 import {createAIPlanIo} from './session/ai-plan-io.ts';
@@ -113,6 +115,7 @@ import {
     toolProbeNotice,
 } from './chat/ai-tool-failure-guard.ts';
 import {createToolLoopCardHost} from './chat/ai-tool-loop-card.ts';
+import {createAIToolMedia} from './chat/ai-tool-media-snapshot.ts';
 import {createImagePolicyStore} from './tools/ai-image-policy.ts';
 
 import {createSystemTakeoverHost} from './core/ai-system-takeover.ts';
@@ -646,6 +649,8 @@ export function createAIPanel(options: AIPanelOptions) {
     // 工具定义表与权限档工具清单（阶段 3 拆出：ai-tool-defs.js）
     // MCP 客户端前端逻辑层（ai-mcp.js）：registry 只被 Go 的整代快照替换（§5.4）
     const mcpMod = createMcpModule({backend, flash});
+    // 桌面控制标签页（内容区）的正文视图：下方 permissionActions 建好后赋值，onControlChange 只读它。
+    let desktopOpsView: ReturnType<typeof createAIDesktopOpsView> | null = null;
     // 桌面控制（Computer Use）闸门（ai-desktop-control.js）：会话级启用（session.desktopEnabled）+ 控制模式
     // （windows_control_mode 声明）——授权按会话独立，控制模式只存内存（重启即清空）。
     const desktopMod = createAIDesktopControl({
@@ -654,6 +659,8 @@ export function createAIPanel(options: AIPanelOptions) {
         onControlChange: () => {
             syncDesktopControlUI();
             updateScopeUI();
+            // 标签页开着时立刻把新段 / 「控制中」徽标画出来（不等 1s 指纹轮询）
+            if (desktopOpsView) desktopOpsView.syncAll();
         },
     });
 
@@ -1850,6 +1857,8 @@ export function createAIPanel(options: AIPanelOptions) {
             persistSessions: () => persistSessions(),
             sidecarStateOf: (sessionId: any) => archivePages.stateOf(sessionId),
             ensureArchivedSidecar: (session: any) => { void archivePages.ensure(session); },
+            fillArchivedSidecar: (session: any) => { void archivePages.fillAll(session); },
+            openCompactSummary: (session: any) => { openCompactSummaryDoc(openVirtualDoc, session); },
             // B14：消息懒加载窗口表（宿主 Map，引用传入）与「正在补更早消息」的重入闸
             renderWindows,
             loadingEarlier: {get: () => loadingEarlier, set: (value: any) => { loadingEarlier = value; }},
@@ -2415,6 +2424,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // 优雅退出（--quit）的窗口侧结算：停掉本窗口全部在飞回合与压缩（走既有 stopGeneration
     // 收口：工具卡标中断、终态落盘、释放租约），等写队列排空后由 main.js ack 给 Go。
     async function settleForShutdown() {
+        for (const id of desktopMod.snapshot().sessions) releaseDesktopControl({id});
         try { sessionWatch.dispose(); } catch {}
         try { hydration.dispose(); } catch {}
         try { cancelOneShot(); } catch {}
@@ -2583,6 +2593,8 @@ export function createAIPanel(options: AIPanelOptions) {
     const outlineMod = createSessionOutlineController({
         el,
         currentSession,
+        // 侧车归档也是正文：滑轨把压缩前的原文一并计入定位项（索引接在 live 之后）。
+        sidecarStateOf: (id: any) => archivePages.stateOf(id),
         onPanelStateChange,
         renderWindowState,
         renderWindows,
@@ -3204,8 +3216,8 @@ export function createAIPanel(options: AIPanelOptions) {
         // toolsForScope 反推，自动跟随——不要在别处另加一层桌面过滤（单一判定源约束）
         desktopEnabledOn: (session: any) => desktopMod.enabledOn(session),
         desktopDefsForSession: (session: any) => desktopMod.defsForSession(session),
-        // 入口下发条件：桌面 server 已安装（已连接且有勾选工具）就给 windows_control_mode，
-        // 与会话是否启用无关——否则模型会在工具表里找不到能力，转而用 PowerShell 模拟键鼠绕过
+        desktopGuideFor: (session: any, names: string[]) => desktopMod.guideFor(session, names),
+        // 已安装就给入口，避免未授权时模型找不到能力而转用 PowerShell 模拟键鼠。
         desktopInstalledOn: () => desktopMod.installedCount() > 0,
 
         // 认知索引三件：启用（settings.aiCognition）才下发（默认关，§5.2）
@@ -3994,6 +4006,15 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     const approveExternalProviderUpload = (...args: Parameters<typeof externalToolMod.approveExternalProviderUpload>) => externalToolMod.approveExternalProviderUpload(...args);
     const approveExternalWrite = (...args: Parameters<typeof externalToolMod.approveExternalWrite>) => externalToolMod.approveExternalWrite(...args);
 
+    // 工具媒体（批次末落盘的图片队列 + 守卫的执行前后指纹采集）住在
+    // chat/ai-tool-media-snapshot.ts：队列排到轮边界才 push，采集失败一律降级为无指纹。
+    const toolMedia = createAIToolMedia({
+        persist: () => persistSessions(),
+        browserState: (tabId: any) => (typeof backend.BrowserState === 'function' ? backend.BrowserState(tabId) : null),
+    });
+    const queueSessionImage = toolMedia.queue;
+    const flushToolImages = toolMedia.flush;
+
     // ---------- 生图/视频（generate_image / generate_video / check_gen，ai-gen-models.md §3.4） ----------
     // 执行体（参数归一 → 审批 → 提交/等待 → 回传）在 gen/ai-gen-tool.ts；**switch 与插桩顺序留在本文件**（AGENTS.md 的工具注册表红线），
     // 这里只接依赖。审批按写工具档：read / edit 弹卡、auto / full 直发，项目规则 Write(generate_image) 可覆写；prompt 与参考图会发往
@@ -4020,27 +4041,6 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         rootSessionIdOf: (session: any) => rootSessionIdOf(session),
     });
 
-    // 工具执行期间产生的「图片消息」（read_image / generate_image review）不立即 push：直接插进去会落在 assistant(tool_calls) 与
-    // 后续 tool 结果之间，OpenAI 侧会以「must be followed by tool messages」拒收整轮请求。统一排到工具批次结束再落盘，由
-    // flushToolImages 在轮边界（连同新 assistant 的 renderMessages 一起）挂上。
-    const pendingToolImages = new WeakMap(); // session -> [message]
-
-    function queueSessionImage(session: any, message: any) {
-        if (!session || !message) return;
-        const list = pendingToolImages.get(session);
-        if (list) list.push(message);
-        else pendingToolImages.set(session, [message]);
-    }
-
-    function flushToolImages(session: any) {
-        const list = session && pendingToolImages.get(session);
-        if (!list || !list.length) return 0;
-        pendingToolImages.delete(session);
-        for (const message of list) session.messages.push(message);
-        persistSessions();
-        return list.length;
-    }
-
     // ---- MCP 配置桥（app_control：get_mcp_servers / set_mcp_server / delete_mcp_server）----
     // 与生图条目同构但边界更严：env 键可由 AI 登记（值留空）、env 值不可写、enabledTools 永远由用户勾选；新增/修改/删除每次都要
     // 用户确认本机命令。分发走 compose/tools-factory.ts 的 createMcpConfigRunner（app-bundle 注册表 mcpConfig.run 消费）；
@@ -4048,6 +4048,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     const MCP_CONFIG_ACTIONS = [
         'get_external_tools', 'set_external_source', 'delete_external_source',
         'set_capability_backends', 'add_external_preset', 'set_bridge_config',
+        'set_external_options', 'sync_preset_catalog',
         'list_mcp_samples', 'install_mcp_sample',
         // 旧名（v2）：静默别名
         'get_mcp_servers', 'set_mcp_server', 'delete_mcp_server',
@@ -4144,18 +4145,21 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         }
         const hookCtx = {tool: name, session: ctx && ctx.session};
         await runLifecycle('pre-tool-use', {...hookCtx, blocking: true});
+        // 附加媒体 / 页面状态的执行前基线：截图与浏览器动作的返回文本恒定，守卫签名必须看见
+        // 增量媒体与页面变化（见 chat/ai-tool-media-snapshot.ts）。
+        const toolSnap = toolMedia.begin(ctx && ctx.session);
         let result: any;
         try {
             result = await executeToolInner(name, args, ctx);
         } catch (e) {
             // 抛错与结果型失败走同一个记账入口（失败桶 + 循环桶）
-            toolFailureGuard.recordCall(name, args, null, e, sessionId);
+            toolFailureGuard.recordCall(name, args, null, e, sessionId, ...await toolMedia.attach(name, toolSnap));
             await runLifecycle('post-tool-use-failure', hookCtx);
             throw e;
         }
         // 结果型失败（run_command 非零退出、补丁不落盘、拒绝类 tool:error 都是正常返回而非抛错）：
         // 由 recordCall 内部按 toolResultFailure 分流记失败账，不再一律清零。
-        toolFailureGuard.recordCall(name, args, result, null, sessionId);
+        toolFailureGuard.recordCall(name, args, result, null, sessionId, ...await toolMedia.attach(name, toolSnap));
         await runLifecycle('post-tool-use', hookCtx);
         return result;
     }
@@ -4309,6 +4313,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             lifecycle: (e: any, o: any) => runLifecycle(e, o),
             queueFallbackSteerToQueue: (id: any) => queueMod.fallbackSteerToQueue(id),
             queuePause: (id: any) => queueMod.pauseQueue(id),
+            releaseDesktop: (id: string) => releaseDesktopControl(sessionById(id) || {id}),
             queueResume: (id: any) => queueMod.resumeQueue(id),
             flash: (t: any, e: any) => flash(t, e),
         },
@@ -5007,22 +5012,13 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         },
     });
 
-    function updateScopeUI() {
-        permissionView.refresh();
-    }
+    function updateScopeUI() { permissionView.refresh(); }
 
     // ---- 桌面控制：会话级启用 + 控制模式提示（跑马灯 / 标题胶囊）----
-
-    // 标题胶囊与跑马灯：只在「本会话已启用」/「正在控制模式」时显示。
-    // 控制模式是易失状态（ai-desktop-control.js 只存内存），退出或重启即自动消失。
-    function syncDesktopControlUI() {
-        permissionView.syncDesktop();
-    }
-
+    // 两处提示只在「本会话已启用」/「正在控制模式」时显示；控制模式是易失状态（ai-desktop-control.ts 只存内存）。
+    function syncDesktopControlUI() { permissionView.syncDesktop(); }
     function broadcastDesktopState(session: any) {
-        if (typeof opts.emitAppEvent === 'function' && session && session.id) {
-            opts.emitAppEvent('desktop-grant-changed', {sessionId: session.id, enabled: session.desktopEnabled === true});
-        }
+        if (typeof opts.emitAppEvent === 'function' && session && session.id) opts.emitAppEvent('desktop-grant-changed', {sessionId: session.id, enabled: session.desktopEnabled === true});
     }
 
     // 权限框外观（类名 + 标题图标）：两个 confirm 共用，DOM 细节留在宿主。
@@ -5068,8 +5064,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             availability: () => desktopAvail,
             refreshAvailability: () => refreshDesktopAvailability(),
             exit: (session: any) => desktopMod.exit(session),
-            // 后端没注入（测试 / 极简宿主）就没有钩子可释放，返回 null 让模块跳过
-            restartServer: () => (typeof backend.MCPRestartServer === 'function' ? backend.MCPRestartServer(DESKTOP_MCP_SERVER) : null),
+            restartServer: (id: string) => typeof backend.MCPDesktopControl === 'function' ? backend.MCPDesktopControl(id, false)
+                : (typeof backend.MCPRestartServer === 'function' ? backend.MCPRestartServer(DESKTOP_MCP_SERVER) : null),
         },
         view: {refreshScope: () => updateScopeUI(), syncDesktop: () => syncDesktopControlUI()},
         dialog: {
@@ -5095,44 +5091,27 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         broadcast: {desktopState: (session: any) => broadcastDesktopState(session)},
     });
 
-    function setDesktopControlEnabled(session: any, enabled: any, options: any) {
-        return permissionActions.setDesktopControlEnabled(session, enabled, options);
-    }
+    desktopOpsView = createAIDesktopOpsView({
+        sessionById, currentSession, desktop: {activeOn: desktopMod.activeOn, enabledOn: desktopMod.enabledOn, release: releaseDesktopControl, credentials: {ownerFor: desktopMod.ownerFor, dialog: {node: dialogNode, button: dialogButton, open: openAIDialog, close: closeAIDialog}, keepSecret: (o: string, a: string, r: string, l: string, v: string) => backend.MCPDesktopSecret(o, a, r, l, v), notify: (session: any, notice: any) => deliverAgentNotice(session, notice)}},
+        applyEnabled: (session: any, enabled: boolean) => setDesktopControlEnabled(session, enabled, {}),
+        flash, copyText,
+        openTab: (spec: any) => (typeof opts.openDesktopOpsTab === 'function' ? opts.openDesktopOpsTab(spec) : null),
+        refreshChips: () => syncDesktopControlUI(),
+    });
 
-    function toggleDesktopControlForCurrent() {
-        permissionActions.toggleDesktopControlForCurrent();
-    }
+    function setDesktopControlEnabled(session: any, enabled: any, options: any) { return permissionActions.setDesktopControlEnabled(session, enabled, options); }
+    function toggleDesktopControlForCurrent() { permissionActions.toggleDesktopControlForCurrent(); }
 
-    // 桌面控制进入前的输入闸 desktopInputGuard 已迁 compose/tools-functions-factory.ts（B16 createDesktopInputGuard；安全路径）：旧配置
-    // 缺 --no-control 一律不许进入控制模式；行为测试 test/ai/tools/ai-tools-guards.test.ts（B16 新增）。
+    // 桌面控制进入前的输入闸 desktopInputGuard 已迁 compose/tools-functions-factory.ts（B16；安全路径）：
+    // 旧配置缺 --no-control 一律不许进入控制模式；行为测试 test/ai/tools/ai-tools-guards.test.ts。
 
-    function releaseDesktopControl(session: any) {
-        return permissionActions.releaseDesktopControl(session);
-    }
-
-    function confirmDesktopControl(onConfirm: any, options: any) {
-        permissionActions.confirmDesktopControl(onConfirm, options);
-    }
-
-    function confirmFullPermission(onConfirm: any, options: any) {
-        permissionActions.confirmFullPermission(onConfirm, options);
-    }
-
-    function setScope(scope: any) {
-        permissionActions.setScope(scope);
-    }
-
-    function setPlanMode(on: any, announce: any, force: any, target: any) {
-        return permissionActions.setPlanMode(on, announce, force, target);
-    }
-
-    function togglePlanMode() {
-        permissionActions.togglePlanMode();
-    }
-
-    function handlePlanCommand(arg: any) {
-        permissionActions.handlePlanCommand(arg);
-    }
+    function releaseDesktopControl(session: any) { return permissionActions.releaseDesktopControl(session); }
+    function confirmDesktopControl(onConfirm: any, options: any) { permissionActions.confirmDesktopControl(onConfirm, options); }
+    function confirmFullPermission(onConfirm: any, options: any) { permissionActions.confirmFullPermission(onConfirm, options); }
+    function setScope(scope: any) { permissionActions.setScope(scope); }
+    function setPlanMode(on: any, announce: any, force: any, target: any) { return permissionActions.setPlanMode(on, announce, force, target); }
+    function togglePlanMode() { permissionActions.togglePlanMode(); }
+    function handlePlanCommand(arg: any) { permissionActions.handlePlanCommand(arg); }
 
     // 折叠箭头（ctx 共享给 action-approval-card / ask-cards / patch-card / takeover 兄弟模块）
     const AI_CHEVRON_SVG = iconSvg('chevron-down');
@@ -5299,8 +5278,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
 
     // 函数声明（hoisted）：设置对话框在 settingsDomain 构造期就把 showModelListPicker 当依赖传进来，那时 menusMod 还没求值
     // ——转发壳必须是提升的函数声明，不能改 const。
-    function showModelListPicker(profile: any, list: any) {
-        return menusMod.showModelListPicker(profile, list);
+    function showModelListPicker(profile: any, list: any, opts?: any) {
+        return menusMod.showModelListPicker(profile, list, opts);
     }
     // 其余三个只被面板装配处的惰性箭头与用量查询（await 之后）调用，解构即可， 调用点都晚于本行求值（TDZ 已过）。
     const {showPermissionMenu, showMoreMenu, showUsagePopover} = menusMod;
@@ -6181,7 +6160,6 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
                 session.archivedUsage = null;
                 // 显式清空：写盘兜底据此放行 null（否则归档段旧值会被塞回来）
                 session._archivedUsageCleared = true;
-                transcriptBlocksMod.forgetArchivedFlow(session.id);
                 // 清空要真正抹掉磁盘上的历史，而不是追加 reset 事件继续留着明文。
                 if (sessionUseDisk()) sessionStore.resetSession(session);
                 session._loadError = '';
@@ -6429,7 +6407,11 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             showAttachMenu: () => showAttachMenu(),
             openExpandEditor: () => composerMod.openExpandEditor(),
             showPermissionMenu: () => showPermissionMenu(),
-            toggleDesktopControl: () => toggleDesktopControlForCurrent(),
+            desktopEntry: {
+                toggle: () => toggleDesktopControlForCurrent(),
+                // 标题胶囊改走这里：打开内容区「桌面控制」标签页（跑马灯仍是立即收回）
+                openTab: () => (desktopOpsView ? desktopOpsView.openTabForCurrent() : null),
+            },
             togglePlanMode: () => togglePlanMode(),
             showModelPicker: () => showModelPicker(),
             showSessionListMenu: () => showSessionListMenu(),
@@ -6512,7 +6494,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         // 关窗 / 重载前把还没落盘的会话再冲一次：工具结果、轮次收尾这些消息都是异步追加的，用户刚看到结果就退出时不能只留在内存里
         // （磁盘模式才有意义，legacy 走 localStorage）。留在主文件而不进 panel 工厂：它读的是存储模式与会话加载状态，属持久化策略而非面板绑定。
         window.addEventListener('pagehide', () => {
-            // 磁盘模式的尽力冲刷（模式判定与 flush 都在控制器内；失败不拦退出）
+            for (const id of desktopMod.snapshot().sessions) releaseDesktopControl({id});
             persistence.flushOnPageHide();
         });
         if (el.input) {
@@ -7727,10 +7709,9 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             // connected / failed），不刷新就会一直按旧结论误导用户。
             void refreshDesktopAvailability();
         },
-        // 桌面控制状态广播（desktop-grant-changed）：别的窗口改了同一会话的启用状态时刷新本窗口 UI
-        handleDesktopGrantEvent: () => {
-            syncDesktopControlUI();
-            updateScopeUI();
+        handleDesktopGrantEvent: (payload: any) => {
+            if (payload?.enabled === false && payload.sessionId) releaseDesktopControl({id: payload.sessionId});
+            syncDesktopControlUI(); updateScopeUI();
         },
         // 计时器注册表（调试 / 插件作者可经 window.__lens.aiPanel.timerMod 驱动）
         timerMod,
@@ -7959,6 +7940,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         bridgeSideChatSlash: (id: any, name: any) => sideChatBridge.sideChatSlash(id, name),
         // 输入区展开编辑标签页（转发表在 compose/composer-expand-factory.ts）
         ...composerExpand.bridgeMethods,
+        // 桌面控制标签页（正文视图在 desktop/ai-desktop-ops-view.ts）
+        ...(desktopOpsView ? desktopOpsView.bridgeMethods : {}),
         // 面板切换会话（支线标签页据此判定在位 / 失联）；返回取消订阅
         bridgeOnSessionSwitch: (cb: any) => {
             if (typeof cb !== 'function') return () => {};

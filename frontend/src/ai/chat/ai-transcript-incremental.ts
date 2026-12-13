@@ -27,7 +27,6 @@ export type TranscriptIncrementalDeps = {
     streamOf: (sessionId: string) => any;
     settings: () => {aiShowThinking?: boolean; aiAlwaysCollapse?: boolean};
     sidecarStateOf: (sessionId: string) => {messages?: unknown[]} | null;
-    archivedFlowOpenOf: (sessionId: string) => boolean;
     lastAssistantIndex: (session: SessionLike) => number;
     /** 操作栏全量重刷（busy / 末条助手 / 归档只读态变化时）。 */
     refreshActions: (host: HostLike, session: SessionLike) => void;
@@ -117,8 +116,7 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         const summary = summaryText ? summaryText.length + ':' + summaryText.slice(-32) : '';
         const storage = session && session.storageArchive && session.storageArchive.moved
             ? Number(session.storageArchive.moved) || 0 : 0;
-        const open = deps.archivedFlowOpenOf(sessionIdOf(session)) ? 1 : 0;
-        // 归档卡上的「保留 N 条」随每条新消息变化；只有卡存在时才把它算进签名，
+        // 归档卡上的「已压缩 N 条」随每条新消息变化；只有卡存在时才把它算进签名，
         // 否则每条消息都会把增量压成全量（压缩过的会话在 B5 之前退化为全量）。
         const retained = archived || sidecarTotal || summary
             ? (Array.isArray(session.messages) ? session.messages.length : 0) : 0;
@@ -131,7 +129,7 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         ].join('|') : '';
         // 只读不写：turnInFlight 的清除是 appendInterruptedTurnNotice 的副作用，签名不许触发它。
         const notice = !live && session && (session.turnInFlight || session._interruptNotice) ? 1 : 0;
-        return [Number(start) || 0, archived, sidecarTotal, sidecarLoaded, summary, storage, open, retained, liveSig, notice].join('#');
+        return [Number(start) || 0, archived, sidecarTotal, sidecarLoaded, summary, storage, retained, liveSig, notice].join('#');
     }
 
     /** 操作栏敏感状态：忙闲 / 末条助手 / 归档只读。变化时只重刷操作行，不重建轮次。 */

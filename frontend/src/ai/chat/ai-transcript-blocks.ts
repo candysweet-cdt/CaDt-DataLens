@@ -72,8 +72,16 @@ export type AITranscriptBlocksDeps = {
         /** 读回失败的文案（渲染成红字说明）。 */
         error?: string;
     } | null;
-    /** 按页读回侧车归档（宿主域）。 */
-    ensureArchivedSidecar: (session: SessionLike) => void;
+    /**
+     * 打开当前会话的压缩摘要（只读标签页；宿主注入）。
+     * DSH 口径：摘要不在消息流里铺开，点压缩标记行按需查看。
+     */
+    openCompactSummary: (session: SessionLike) => void;
+    /**
+     * 把侧车归档**整段**读回（逐页读到读完，宿主域）。
+     * 压缩前的原文要像普通消息一样重放出来，不能停在「点展开、再点更多」的占位态。
+     */
+    fillArchivedSidecar: (session: SessionLike) => void;
 };
 
 /**
@@ -98,7 +106,6 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
     // ---- 模块自持状态（宿主不再持有）----
     const processFoldState = new Map<string, boolean>();   // 轮次折叠开合记忆
     const processFoldTouched = new Set<string>();          // 流式中用户手动点过
-    const archivedFlowOpen = new Map<string, boolean>();   // 压缩摘要卡展开态
 
     // 工具消息是否仍在等用户 / 外部事件（审批、回答、后台作业）：
     // 只有这类「组尾是 tool」才真是未完成。工具已执行完的轮次（典型：start_timer
@@ -361,54 +368,51 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         }
     }
 
-    /** 侧车归档（vacuum 移入的历史）：按页读回渲染，时间序在内存归档之前。 */
-    function archivedSidecarSection(session: SessionLike, body: Element, sidecarTotal: number) {
-        const sidecarState = deps.sidecarStateOf(session.id);
-        if (sidecarTotal && (!sidecarState || !sidecarState.messages.length)) {
-            const note = document.createElement('div');
-            note.className = 'ai-archived-note';
-            note.textContent = sidecarState && sidecarState.loading
-                ? '正在读取侧车历史…'
-                : '另有 ' + sidecarTotal + ' 条历史在侧车中，点击「展开历史」读取';
-            body.appendChild(note);
-        }
-        if (!sidecarState || !sidecarState.messages.length) return;
-        const note = document.createElement('div');
-        note.className = 'ai-archived-note';
-        const omitted = Math.max(0, sidecarState.total - sidecarState.messages.length);
-        note.textContent = '以下为侧车中的压缩前原文（已显示 ' + sidecarState.messages.length +
-            (omitted ? ' / ' + sidecarState.total : '') + ' 条），仅供参考，不再发送给模型';
-        body.appendChild(note);
-        const list = document.createElement('div');
-        list.className = 'ai-archived-list';
+    /** 侧车 / 内存归档：与正文同一套消息渲染，索引接在 live 之后（归档即正文，滑轨可定位）。 */
+    function renderArchivedSection(session: SessionLike, host: Element, messages: unknown[],
+            pseudoId: string, aiIndexBase: number) {
+        if (!Array.isArray(messages) || !messages.length) return;
         // 伪 session id：让折叠记忆（processFoldState 以 session.id 为键）不与当前消息串味。
-        const sidecarSession = Object.assign({}, session,
-            {id: session.id + '#archived-sidecar', messages: sidecarState.messages});
-        const groups = groupTurns(sidecarSession, 0);
-        groups.forEach((group: any) => renderTurn(group, sidecarSession, false, list, {archived: true}));
-        if (sidecarState.messages.length < sidecarState.total) {
-            const more = document.createElement('button');
-            more.type = 'button';
-            more.className = 'ai-archived-btn';
-            more.textContent = sidecarState.loading ? '正在读取…' : '读取更多历史（剩 ' +
-                (sidecarState.total - sidecarState.messages.length) + ' 条）';
-            more.addEventListener('click', () => {
-                deps.ensureArchivedSidecar(session);
-            });
-            body.appendChild(more);
+        const archivedSession = Object.assign({}, session, {id: session.id + pseudoId, messages});
+        const groups = groupTurns(archivedSession, 0);
+        groups.forEach((group: any) => renderTurn(group, archivedSession, false, host,
+            {archived: true, aiIndexBase}));
+    }
+
+    /** 压缩标记行（对齐 DSH）：一行界标，原文就在上方正文里，点它看摘要。 */
+    function renderCompactMarker(session: SessionLike, host: Element,
+            info: {summary: string; tip: string; openable: boolean}) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'ai-compact-row';
+        const icon = document.createElement('span');
+        icon.className = 'ai-compact-icon';
+        icon.innerHTML = iconSvg('archive', 14);
+        const title = document.createElement('span');
+        title.className = 'ai-compact-title';
+        title.textContent = '上下文已压缩';
+        const sep = document.createElement('span');
+        sep.className = 'ai-compact-sep';
+        sep.setAttribute('aria-hidden', 'true');
+        const summary = document.createElement('span');
+        summary.className = 'ai-compact-summary';
+        summary.textContent = info.summary;
+        row.append(icon, title, sep, summary);
+        if (info.tip) row.dataset.tip = info.tip;
+        if (info.openable && typeof deps.openCompactSummary === 'function') {
+            row.dataset.tipAction = '点击查看摘要';
+            row.addEventListener('click', () => deps.openCompactSummary(session));
+        } else {
+            row.disabled = true;
+            row.setAttribute('aria-disabled', 'true');
         }
-        if (sidecarState.error) {
-            const err = document.createElement('div');
-            err.className = 'ai-archived-note';
-            err.textContent = '侧车读取失败：' + sidecarState.error;
-            body.appendChild(err);
-        }
-        body.appendChild(list);
+        host.appendChild(row);
     }
 
     /**
-     * 压缩摘要卡：常驻消息流顶部，让「已压缩」这件事看得见、历史可回看。
-     * 压缩本身会砍掉几十上百条消息，原来界面上毫无痕迹，用户只会觉得「对话突然没了」。
+     * 压缩边界（对齐 DSH）：compact 前的原文当正文重放，末尾跟一行标记界标。
+     * DSH 的契约是「被压缩的对话仍留在 transcript 上方，标记只报告模型从哪一刻起看不到它」；
+     * 摘要不在消息流里铺开，点标记按需打开只读标签页。
      *
      * 它会**递归调用 renderTurn** 渲染归档原文（伪 session id 防折叠记忆串味），
      * 并在末尾自行 append 到消息区宿主——这两点是对外契约，别改成「返回节点由调用方挂」。
@@ -418,113 +422,51 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         const sidecarTotal = Math.max(0, Number(session._archiveSidecarTotal) || 0);
         const summaryText = aiTextOf(session && session.summary && session.summary.text).trim();
         if (!archived.length && !sidecarTotal && !summaryText) return;
-        const open = !!archivedFlowOpen.get(session.id);
-
-        const card = document.createElement('div');
-        card.className = 'ai-archived-card' + (open ? ' open' : '');
-
-        const head = document.createElement('div');
-        head.className = 'ai-archived-head';
-
-        const dot = document.createElement('span');
-        dot.className = 'ai-archived-dot';
-        dot.setAttribute('aria-hidden', 'true');
-
-        const text = document.createElement('span');
-        text.className = 'ai-archived-text';
-        const parts = ['上下文已压缩'];
-        const archivedTotal = archived.length + sidecarTotal;
-        if (archivedTotal) parts.push('归档 ' + archivedTotal + ' 条');
-        parts.push('保留 ' + session.messages.length + ' 条');
-        text.textContent = parts.join(' · ');
-        // 触发依据：事后能看出「凭什么压的」——自动/手动、当时窗口、估算占比。
+        const host = deps.msgHost();
+        if (!host) return;
+        const sidecar = deps.sidecarStateOf(session.id);
+        const sidecarMessages = sidecar && Array.isArray(sidecar.messages) ? sidecar.messages : [];
+        // 打开会话即整段读回侧车（消息流反复重绘时 fillAll 自带防抖）。
+        if (sidecarTotal && sidecarMessages.length < sidecarTotal) deps.fillArchivedSidecar(session);
+        const liveCount = Array.isArray(session.messages) ? session.messages.length : 0;
+        // 显示顺序：侧车（更早）→ 内存归档 → 标记 → 当前消息。
+        // 索引接在 live 之后，与当前消息共用同一个 data-ai-idx 空间，滑轨因此能直接定位原文。
+        renderArchivedSection(session, host, sidecarMessages, '#archived-sidecar', liveCount + archived.length);
+        renderArchivedSection(session, host, archived, '#archived', liveCount);
+        if (sidecar && sidecar.error) {
+            const err = document.createElement('div');
+            err.className = 'ai-compact-note';
+            err.textContent = '压缩前原文读取失败：' + sidecar.error;
+            host.appendChild(err);
+        }
+        // 标记行：一行界标（触发依据与时间进 tooltip），摘要按需打开。
         const trigger = session.summary && session.summary.trigger;
         const storageArchive = session.storageArchive;
-        let detailText = '';
-        // 存储降级归档：与上下文压缩无关，单独标注，避免再被误认为「凭空压缩」。
+        const archivedTotal = archived.length + sidecarTotal;
+        const lines: string[] = [];
+        let summary = '';
         if (storageArchive && storageArchive.moved) {
-            detailText = '本地存储告急 · 降级归档 ' + storageArchive.moved + ' 条（与上下文压缩无关）';
-        }
-        if (!detailText && trigger && trigger.windowSize) {
-            const pct = trigger.estimate > 0 ? Math.round(trigger.estimate / trigger.windowSize * 100) : 0;
-            detailText = (trigger.kind === 'auto' ? '自动触发' : trigger.kind === 'ai' ? 'AI 请求' : '手动触发') +
-                ' · 当时窗口 ' + aiFormatCompactTokens(trigger.windowSize) +
-                ' · 估算 ' + aiFormatCompactTokens(trigger.estimate) + '（' + pct + '%）' +
-                (trigger.threshold ? ' · 阈值 ' + Math.round(trigger.threshold * 100) + '%' : '') +
-                (trigger.model ? ' · ' + trigger.model : '');
-        }
-
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'ai-archived-btn';
-        btn.textContent = open ? '收起历史' : '展开历史';
-        btn.addEventListener('click', () => {
-            archivedFlowOpen.set(session.id, !open);
-            deps.ui.renderMessages(true);
-            // 展开时若历史在侧车（vacuum 后内存归档为空）：先按页读回再重绘。
-            if (!open && sidecarTotal && !(deps.sidecarStateOf(session.id) || {messages: []}).messages.length) {
-                deps.ensureArchivedSidecar(session);
+            // 存储降级归档：与上下文压缩无关，单独标注，避免再被误认为「凭空压缩」。
+            summary = '本地存储告急 · 降级归档 ' + storageArchive.moved + ' 条（与上下文压缩无关）';
+        } else if (archivedTotal || summaryText) {
+            const tokens = trigger && Number(trigger.estimate) > 0 ? aiFormatCompactTokens(trigger.estimate) : '';
+            summary = archivedTotal
+                ? '已压缩 ' + archivedTotal + ' 条历史记录' + (tokens ? '（约 ' + tokens + ' tokens）' : '')
+                : '较早的历史已压缩为摘要';
+            if (trigger && trigger.windowSize) {
+                const pct = trigger.estimate > 0 ? Math.round(trigger.estimate / trigger.windowSize * 100) : 0;
+                lines.push((trigger.kind === 'auto' ? '自动触发' : trigger.kind === 'ai' ? 'AI 请求' : '手动触发') +
+                    ' · 当时窗口 ' + aiFormatCompactTokens(trigger.windowSize) +
+                    ' · 估算 ' + aiFormatCompactTokens(trigger.estimate) + '（' + pct + '%）' +
+                    (trigger.threshold ? ' · 阈值 ' + Math.round(trigger.threshold * 100) + '%' : '') +
+                    (trigger.model ? ' · ' + trigger.model : ''));
             }
-        });
-
-        head.append(dot, text, btn);
-        card.appendChild(head);
-
-        const meta = document.createElement('div');
-        meta.className = 'ai-archived-meta';
+        }
         const created = session.summary && session.summary.createdAt
             ? new Date(session.summary.createdAt).toLocaleString() : '';
-        const lines = [];
-        if (detailText) lines.push(detailText);
         if (created) lines.push('压缩于 ' + created);
-        meta.textContent = lines.join(' · ');
-        if (lines.length) card.appendChild(meta);
-
-        if (open) {
-            const body = document.createElement('div');
-            body.className = 'ai-archived-body';
-            if (summaryText) {
-                const sum = document.createElement('div');
-                sum.className = 'ai-archived-summary';
-                const sumTitle = document.createElement('div');
-                sumTitle.className = 'ai-archived-summary-title';
-                sumTitle.textContent = '会话摘要（当前上下文以此代替更早的消息）';
-                const sumBody = document.createElement('div');
-                sumBody.className = 'ai-md';
-                sumBody.innerHTML = deps.ui.renderMarkdown(summaryText);
-                sum.append(sumTitle, sumBody);
-                body.appendChild(sum);
-            }
-            archivedSidecarSection(session, body, sidecarTotal);
-            if (archived.length) {
-                const note = document.createElement('div');
-                note.className = 'ai-archived-note';
-                note.textContent = '以下 ' + archived.length + ' 条为压缩前原文，仅供参考，不再发送给模型';
-                body.appendChild(note);
-                const list = document.createElement('div');
-                list.className = 'ai-archived-list';
-                // 伪 session id：让折叠记忆（processFoldState 以 session.id 为键）不与当前消息串味。
-                const archivedSession = Object.assign({}, session,
-                    {id: session.id + '#archived', messages: archived});
-                const groups = groupTurns(archivedSession, 0);
-                groups.forEach((group: any) => renderTurn(group, archivedSession, false, list, {archived: true}));
-                body.appendChild(list);
-            }
-            card.appendChild(body);
-        }
-        const host = deps.msgHost();
-        if (host) host.appendChild(card);
+        renderCompactMarker(session, host, {summary, tip: lines.join('\n'), openable: !!summaryText});
     }
 
-    /** 会话被删除时清掉它的展开态（宿主的删会话路径调用）。 */
-    function forgetArchivedFlow(sessionId: string) {
-        archivedFlowOpen.delete(sessionId);
-    }
-
-    /** 归档卡展开态（增量渲染的外壳签名需要读它，只读）。 */
-    function archivedFlowOpenOf(sessionId: string): boolean {
-        return !!archivedFlowOpen.get(sessionId);
-    }
-
-    return {renderTurn, renderArchivedSummaryCard, forgetArchivedFlow, archivedFlowOpenOf};
+    return {renderTurn, renderArchivedSummaryCard};
 }

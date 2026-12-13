@@ -188,7 +188,14 @@ test('归档视图：只读标记 + 不写可点击索引', () => {
     const wrap = mod.renderMessage({role: 'user', content: '旧消息'}, 2, SESSION, dom.host, {archived: true});
     assert.ok(String(wrap.className).includes('archived'));
     assert.equal(wrap.dataset.aiArchived, '1');
-    assert.equal(wrap.dataset.aiIdx, undefined, '归档回看不能带索引（会指错消息）');
+    assert.equal(wrap.dataset.aiIdx, undefined, '归档回看不能带「当前 messages」的索引（会指错消息）');
+});
+
+test('归档视图：宿主给 aiIndexBase 时按全流索引定位（会话滑轨要能跳到压缩前原文）', () => {
+    const {dom, mod} = setup();
+    const wrap = mod.renderMessage({role: 'user', content: '旧消息'}, 2, SESSION, dom.host, {archived: true, aiIndexBase: 10});
+    assert.equal(wrap.dataset.aiIdx, '12', '局部下标 + 基址 = 全流唯一索引');
+    assert.equal(wrap.dataset.aiArchived, '1', '只读标记保留');
 });
 
 test('引用块：拆出单独渲染，点击在只读文档里打开全文', () => {

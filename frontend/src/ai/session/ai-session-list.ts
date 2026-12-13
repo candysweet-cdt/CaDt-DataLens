@@ -103,6 +103,19 @@ type AISessionGroup = {
 type AISessionRenderWindow = {start: number; len: number};
 
 /**
+ * 会话条目的层级缩进（px，写到条目的 --ai-session-indent 上，见 app.css 的 .ai-session-item）。
+ *
+ * 取值口径是「让条目标题对齐上一层头部的**文字**起点」，不是随手加的视觉间距：
+ *   · 工作区分组头 = padding-left 7 + 图标 14 + gap 4 → 组名在 25px；条目文字在
+ *     内边距 8px + 1px 透明边框 = 9px，故差 16px；
+ *   · 子分组头在这之上再多 箭头 11 + gap 5 + 图标 11 + gap 5 → 组名在 46px，故差 37px。
+ * 改分组头 / 子分组头的 padding、图标尺寸、gap，或改条目的内边距 / 边框宽度时，这两个数要一起算
+ * （2026-12-13 实测：17/38 会各差 1px，就是漏了那条透明边框）。
+ */
+const SESSION_INDENT_GROUP = 16;
+const SESSION_INDENT_SUBGROUP = 37;
+
+/**
  * 定时任务域的最小面（会话条目上的定时胶囊）。
  *
  * 只借两个动作：按会话取它的定时任务、打开该会话的定时弹层。整份 schedule 模块不进
@@ -701,10 +714,14 @@ export function createAISessionList(ctx: AISessionListDeps) {
         // 支线徽标只在母会话仍存在时显示：母会话删除后回落为普通会话（元数据不追着清，
         // 「带回主对话」会给出明确提示）
         const liveIds = new Set(getSessions().map((item: any) => item.id));
-        const renderItem = (session: any, archived: any) => {
+        // indent：分组层级缩进（px），由调用方按「这条挂在什么头下面」给出。
+        // 写内联变量而不是类名：快路径 refreshItemStates 会整串重写 className，
+        // 类名会被冲掉，内联 style 不会。
+        const renderItem = (session: any, archived: any, indent = 0) => {
             const item = document.createElement('div');
             // 类名单一来源：首次渲染与原地刷新共用 sessionItemClassList（高亮不会留在旧条目）。
             item.className = sessionItemClassList(session, current && current.id ? String(current.id) : '', liveIds, orchChildOf.has(session.id)).join(' ');
+            if (indent) item.style.setProperty('--ai-session-indent', indent + 'px');
             item.dataset.aiSessionId = session.id;
             item.tabIndex = 0;
             item.setAttribute('role', 'button');
@@ -874,9 +891,13 @@ export function createAISessionList(ctx: AISessionListDeps) {
             return groups;
         };
 
+        // 「要不要画工作区分组头」的单一判据：多组、或唯一那组带路径（有归属）才画。
+        // 缩进也吃这个判据（没头就平铺不缩），两处各写一份必然会漂。
+        const groupHeadersShown = (groups: any[]) => groups.length > 1 || !!(groups[0] && groups[0].path);
+
         const renderWorkspaceGroups = (list: any, archived: any, collapsible: any) => {
             const groups = buildWorkspaceGroups(list);
-            const showHeaders = groups.length > 1 || !!(groups[0] && groups[0].path);
+            const showHeaders = groupHeadersShown(groups);
             const firstKey = groups.length ? groups[0].key : '';
             const groupEnv = {
                 override: workspaceGroupOverrides,
@@ -1036,6 +1057,10 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 // 子分组头；否则维持原来的一层列表，不给所有会话凭空加一级。
                 const subgroups = buildWorkspaceSubgroups(group.sessions);
                 const showSubHeaders = subgroups.length > 1;
+                // 条目缩进：有分组头就缩到组名那一列；有子分组头再深一级；都没头（平铺）不缩。
+                const itemIndent = showHeaders
+                    ? (showSubHeaders ? SESSION_INDENT_SUBGROUP : SESSION_INDENT_GROUP)
+                    : 0;
                 const renderBucket = (sub: any, pageKey: any) => {
                     const bucketList = sub.sessions;
                     // 分页只数「顶层会话」：编排批次是父会话的子项，展开/收起不能挤掉
@@ -1060,11 +1085,11 @@ export function createAISessionList(ctx: AISessionListDeps) {
                             // 父行还不在当前页时，子项也不渲染；没有父行（过滤/异常）时保留子项，
                             // 避免当前会话凭空消失。
                             if (parentIndex != null && parentIndex >= visibleTop) continue;
-                            renderItem(session, archived);
+                            renderItem(session, archived, itemIndent);
                             continue;
                         }
                         if (shownTop >= visibleTop) break;
-                        renderItem(session, archived);
+                        renderItem(session, archived, itemIndent);
                         shownTop += 1;
                     }
                     if (visibleTop < topLevel.length) {
@@ -1145,15 +1170,18 @@ export function createAISessionList(ctx: AISessionListDeps) {
         const archivedList = filtered.filter((session: any) => session.archivedAt);
         // 置顶会话固定在列表最上方（不受工作区分组与时间排序影响）
         const pinnedList = activeList.filter((session: any) => session.pinned);
+        const restActive = activeList.filter((session: any) => !session.pinned);
+        // 置顶条目与下方分组条目在视觉上是同一列：下方有分组头时它也跟着缩进一级，
+        // 否则会出现「置顶那几条贴着左边、下面缩进」的错位。判据与下方渲染同源。
+        const pinIndent = groupHeadersShown(buildWorkspaceGroups(restActive)) ? SESSION_INDENT_GROUP : 0;
         if (pinnedList.length) {
             // 分区头只写「置顶」二字（不带条数），与下方「工作区」分区头同级同式
             const pinHead = document.createElement('div');
             pinHead.className = 'ai-session-pin-head';
             pinHead.textContent = '置顶';
             sessionListEl.appendChild(pinHead);
-            for (const session of pinnedList) renderItem(session, false);
+            for (const session of pinnedList) renderItem(session, false, pinIndent);
         }
-        const restActive = activeList.filter((session: any) => !session.pinned);
         if (!restActive.length) {
             // 过滤时这个空态让位：命中只在置顶 / 归档区时它就是一句噪音
             if (!sessionFilterText && !pinnedList.length) {

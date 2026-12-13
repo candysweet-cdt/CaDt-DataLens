@@ -55,11 +55,11 @@ export function createAIScopeRow(deps: AIScopeRowDeps): AIScopeRow {
 
     // ---------- 结构（建一次，之后只改文本与显隐） ----------
 
-    // 「本地」：只读。data-tip 说明当前没有远端执行，后续加 SSH 时这里换成可点项。
+    // 「本地」：只读。不挂 tooltip——这一行是元信息，指针扫过不该弹气泡；
+    // 后续加 SSH 时这里换成可点项。
     const execItem = el('span', 'ai-scope-item ai-scope-exec');
     execItem.innerHTML = iconSvg('local', 12);
     execItem.appendChild(el('span', 'ai-scope-name', '本地'));
-    execItem.dataset.tip = '本机执行（暂不支持远程 / SSH）';
 
     const wsBtn = el('button', 'ai-scope-item ai-scope-btn ai-scope-workspace') as HTMLButtonElement;
     wsBtn.type = 'button';
@@ -94,7 +94,6 @@ export function createAIScopeRow(deps: AIScopeRowDeps): AIScopeRow {
         const text = scopeRowText(path, branch);
         brName.textContent = text.branch;
         brBtn.classList.toggle('hidden', !text.showBranch);
-        brBtn.dataset.tip = text.showBranch ? '当前分支（点击切换 / 新建）' : '';
     }
 
     function hideBranch(): void {
@@ -139,7 +138,6 @@ export function createAIScopeRow(deps: AIScopeRowDeps): AIScopeRow {
             lastPath = path;
             const text = scopeRowText(path, '');
             wsName.textContent = text.workspace;
-            wsBtn.dataset.tip = text.hasWorkspace ? path : '未打开文件夹（点击选择）';
             wsBtn.classList.toggle('ai-scope-empty', !text.hasWorkspace);
             // 换了根先把上一个仓库的分支清掉（异步回来再补），换根必须重查
             hideBranch();

@@ -152,6 +152,10 @@ export type ChatPorts = {
         /** 归档侧车分页（惰性读）。 */
         sidecarStateOf: (sessionId: string) => any;
         ensureArchivedSidecar: (session: any) => void;
+        /** 归档侧车整段读回（打开会话时重放压缩前原文；自带防抖）。 */
+        fillArchivedSidecar: (session: any) => void;
+        /** 打开当前会话的压缩摘要（只读标签页）。 */
+        openCompactSummary: (session: any) => void;
         /**
          * 消息懒加载窗口表（sessionId → 当前渲染起点）。宿主状态：Map 引用传入，
          * 工厂只读写不另存副本（state-ownership 的语义基础不变）。
@@ -339,7 +343,6 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         streamOf: ports.streamOf,
         settings: () => ports.settings,
         sidecarStateOf: ports.session.sidecarStateOf,
-        archivedFlowOpenOf: (id: any) => transcriptBlocks.archivedFlowOpenOf(id),
         lastAssistantIndex: ports.msg.lastAssistantIndex,
         refreshActions: (host: any, session: any) => refreshMessageActions(host, session),
     });
@@ -433,7 +436,8 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
             ports.scroll.resetShrinkBurst();
         },
         sidecarStateOf: ports.session.sidecarStateOf,
-        ensureArchivedSidecar: (session: any) => { ports.session.ensureArchivedSidecar(session); },
+        fillArchivedSidecar: (session: any) => { ports.session.fillArchivedSidecar(session); },
+        openCompactSummary: (session: any) => { ports.session.openCompactSummary(session); },
     });
 
     const messageActions = createAIMessageActions({
