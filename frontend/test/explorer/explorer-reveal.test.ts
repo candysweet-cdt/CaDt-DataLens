@@ -90,13 +90,3 @@ test('reveal_in_explorer 不再先整树刷新（revealPath 自己逐层重读�
         'reveal_in_explorer 不应先调 explorer.refresh()：那会折叠用户已展开的目录');
     assert.match(body, /explorer\(\)\.revealPath\(target\)/, '仍应走 revealPath 展开目标');
 });
-
-test('文件监听溢出的大批量重建保留展开态', () => {
-    const src = readFileSync(new URL('../../src/explorer/explorer.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-    assert.match(src, /async function rebuildTreeKeepingExpansion\(\)/, '缺少保留展开态的重建函数');
-    const start = src.indexOf('if (externalOverflow) {');
-    assert.ok(start > 0, '找不到溢出分支');
-    const body = src.slice(start, src.indexOf('\n        }', start));
-    assert.match(body, /rebuildTreeKeepingExpansion\(\)/, '溢出分支应走保留展开态的重建');
-    assert.doesNotMatch(body, /tree = null;/, '溢出分支不要再直接丢弃整棵树');
-});

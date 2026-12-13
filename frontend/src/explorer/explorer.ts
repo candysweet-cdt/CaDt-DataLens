@@ -231,8 +231,13 @@ export function createExplorer(options: any) {
     let autoRefreshSeconds = -1;
     let autoRefreshTimer: ReturnType<typeof setTimeout> | 0 = 0;
     let autoRefreshBusy = false;
+    // 监听刷新的调度状态（口径见 scheduleExternalRefresh 上方说明）
+    const EXTERNAL_REFRESH_MS = 120;
+    const EXTERNAL_REFRESH_MAX_MS = 1000;
     let externalTimer: ReturnType<typeof setTimeout> | 0 = 0;
     let externalOverflow = false;
+    let externalFlushing = false;
+    let externalDelay: number = EXTERNAL_REFRESH_MS;
     const externalDirs = new Set();
     let dragState: any = null;
     // 「临时草稿」固定节点（JetBrains 的 Scratches and Consoles 同款）：不在 tree.children 里，
@@ -1240,34 +1245,6 @@ export function createExplorer(options: any) {
         }
     }
 
-    // 保留展开态的重建：只有外部大批量变更（文件监听溢出）才需要整树重读，
-    // 但不能让用户刚展开的目录全部折叠——重建后按记录的路径逐层展开回去。
-    // 注意：刷新按钮 / 切工作区仍走各自的路径（前者是用户显式要求重建，后者根变了）。
-    async function rebuildTreeKeepingExpansion() {
-        const expanded = new Set();
-        if (tree) { const nodes: any[] = []; collectExpanded(tree, nodes); nodes.forEach((node: any) => expanded.add(normalizePath(node.path))); }
-        tree = null;
-        treeSeq++;
-        revealSeq++;
-        ensureTree();
-        if (!tree) return;
-        const seq = treeSeq;
-        const restore = async (node: any) => {
-            if (!node || !node.isDir) return;
-            if (node !== tree) node.expanded = expanded.has(normalizePath(node.path));
-            if (!node.expanded) return;
-            if (!node.loaded) await loadNode(node, seq);
-            if (seq !== treeSeq) return;
-            for (const child of node.children || []) await restore(child);
-        };
-        await restore(tree);
-        if (visible && mode === 'tree') {
-            renderTree();
-            // 整树重建同样把已展开目录之外的缓存全丢了：过滤还开着就重新补扫
-            if (filterText) kickFilterScan();
-        }
-    }
-
     async function refreshTreeSilently() {
         if (!tree) return;
         const targets: any[] = [];
@@ -1296,42 +1273,79 @@ export function createExplorer(options: any) {
         autoRefreshTimer = setTimeout(runAutoRefresh, Math.max(0, wait));
     }
 
-    // ---- 文件系统通知：按变化目录局部刷新，溢出时全量重建 ----
+    // ---- 文件系统通知：按变化目录局部刷新，溢出时全量就地刷新 ----
+    //
+    // 刷新风暴的三条纪律（2026-12-13，内置终端 git clone 把文件树卡死的实录）：
+    // ① 单飞：同一时刻只有一轮刷新在飞；飞行期间再来的事件不并发、也不丢，收尾后补跑一轮。
+    // ② 跟不上就退避：一轮收尾时还压着没处理的事件，下一轮的防抖翻倍（封顶 1s），且不低于
+    //    「这一轮耗时 × 2」——整树重绘一次 300ms 的大树不该 120ms 就重绘一回（界面线程
+    //    被占满，连终端都卡）；收尾时没有积压就回到基础间隔，零星改动不受影响。
+    // ③ 溢出不清空：内核丢事件后改成就地重读已展开目录（refreshExpandedInPlace），
+    //    不再 tree = null 整树重建——重建会先把树清成空根，连续溢出时上一轮还没读完
+    //    就被下一轮作废（treeSeq++），树就一直是空的。
+
     function scheduleExternalRefresh() {
         if (externalTimer) return;
-        externalTimer = setTimeout(flushExternalChanges, 120);
+        externalTimer = setTimeout(flushExternalChanges, externalDelay);
     }
 
     async function flushExternalChanges() {
         externalTimer = 0;
+        if (externalFlushing) return;
+        externalFlushing = true;
+        const started = Date.now();
+        try {
+            await applyExternalChanges();
+        } finally {
+            externalFlushing = false;
+            if (externalDirs.size || externalOverflow) {
+                externalDelay = Math.min(EXTERNAL_REFRESH_MAX_MS,
+                    Math.max(EXTERNAL_REFRESH_MS, externalDelay * 2, (Date.now() - started) * 2));
+                // 飞行期间攒下的标脏目录 / 溢出标记 / 没刷成的目录：接着排下一轮
+                scheduleExternalRefresh();
+            } else {
+                externalDelay = EXTERNAL_REFRESH_MS;
+            }
+        }
+    }
+
+    // 一轮刷新的本体：标脏目录逐个重读，溢出则全量就地刷新。早退由外层统一收尾。
+    async function applyExternalChanges() {
+        const dirs = new Set(externalDirs);
+        externalDirs.clear();
+        const overflow = externalOverflow;
+        externalOverflow = false;
         if (!tree) {
-            const hasChanges = externalDirs.size || externalOverflow;
-            externalDirs.clear();
-            externalOverflow = false;
+            const hasChanges = dirs.size || overflow;
             // 差量刷新：内容没变就不重渲染，避免列表闪烁与滚动位置丢失
             if (hasChanges && mode === 'list' && visible && getListState().root) await refreshListSilently();
             return;
         }
-        if (externalOverflow) {
-            externalOverflow = false;
-            externalDirs.clear();
-            await rebuildTreeKeepingExpansion();
+        if (overflow) {
+            await refreshExpandedInPlace();
+            if (mode === 'list' && visible && getListState().root) await refreshListSilently();
             return;
         }
+        // 这一轮重读还没回来的目录：这一笔记着下轮再刷，直接跳过就等于把这次变化丢了
+        // （树会停在旧内容，直到下一次事件或手动刷新）
+        const retry: any[] = [];
         const nodes: any[] = [];
-        for (const dir of externalDirs) {
+        for (const dir of dirs) {
             const node = findLoadedNode(tree, dir);
             if (node && node.isDir) nodes.push(node);
             else if (scratchNode && samePath(scratchNode.path, dir)) nodes.push(scratchNode);
         }
         const listRoot = mode === 'list' ? listRootPath() : null;
         // 只关心扫描范围内（含嵌套）的变化；父目录的事件不再触发整个列表重载
-        const listHit = !!listRoot && [...externalDirs].some((dir: any) => isWithin(listRoot, dir));
-        externalDirs.clear();
+        const listHit = !!listRoot && [...dirs].some((dir: any) => isWithin(listRoot, dir));
         let changed = false;
         await Promise.all(nodes.map(async (node: any) => {
             if (!isNodeAttached(node)) return;
             if (node.expanded || node.root) {
+                if (node.loading || node.loadPromise || node.refreshing) {
+                    retry.push(node.path);
+                    return;
+                }
                 if (await refreshNodeChildren(node, true)) changed = true;
             } else {
                 // 收起状态下不读盘，等下次展开时重新加载
@@ -1340,9 +1354,47 @@ export function createExplorer(options: any) {
                 node.dirMtime = 0;
             }
         }));
+        for (const path of retry) externalDirs.add(path);
         if (listHit && visible && mode === 'list') {
             await refreshListSilently();
         }
+        if (changed && visible && mode === 'tree') renderTree();
+    }
+
+    // 溢出后的全量就地刷新：内核丢了事件，不知道哪些目录变了——把画面上每个已展开的
+    // 目录（含根）重读一遍做差量合并，收起但已缓存的目录作废（下次展开重读，与局部
+    // 刷新同一口径）。节点对象、展开态、滚动位置都不动；结构没变就不重绘。
+    async function refreshExpandedInPlace() {
+        const seq = treeSeq;
+        const targets: any[] = [tree];
+        if (scratchNode && scratchNode.expanded) targets.push(scratchNode);
+        // shown = 这一层是否在画面上：父目录收起后子树不渲染，不读盘、只作废
+        const collect = (node: any, shown: any) => {
+            for (const child of node.children || []) {
+                if (!child.isDir) continue;
+                if (shown && child.expanded) {
+                    targets.push(child);
+                    collect(child, true);
+                } else if (child.loaded && !child.loading && !child.loadPromise && !child.refreshing) {
+                    child.loaded = false;
+                    child.children = [];
+                    child.dirMtime = 0;
+                }
+            }
+        };
+        collect(tree, true);
+        const retry: any[] = [];
+        let changed = false;
+        await Promise.all(targets.map(async (node: any) => {
+            if (node.loading || node.loadPromise || node.refreshing) {
+                retry.push(node.path);
+                return;
+            }
+            if (await refreshNodeChildren(node, true)) changed = true;
+        }));
+        // 读取期间整棵树已换代（切根 / 手动刷新）：这轮结果作废，新树有自己的刷新
+        if (seq !== treeSeq) return;
+        for (const path of retry) externalDirs.add(path);
         if (changed && visible && mode === 'tree') renderTree();
     }
 

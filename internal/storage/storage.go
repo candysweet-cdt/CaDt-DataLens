@@ -70,8 +70,7 @@ type Deps struct {
 	// ActiveBrowserProfiles 返回仍在使用的浏览器配置目录名，清除与统计都跳过它们。
 	ActiveBrowserProfiles func() map[string]bool
 	// KeepWorktreeNames 返回「有会话登记」的 AI 隔离 worktree 绝对路径（.cadt/worktree/<slug>），
-	// 孤儿判定用：登记之外的才算孤儿。nil 时隔离区条目一律不删（宁可不清，也不能把活跃
-	// 会话的草稿当孤儿清掉）。
+	// 回调未注入或返回 nil 表示登记不完整，不能判孤儿；非 nil 空切片才表示确认零登记。
 	KeepWorktreeNames func() []string
 	// BeforeClear 按条目 id 在删除前取门闩/释放本进程句柄；返回的 release 在删除后执行。
 	// 返回 error 表示资源正在使用（例如另一窗口正在编辑便签/跑会话），本轮跳过该条目。
@@ -143,30 +142,27 @@ func (s *Service) blockedBrowserProfiles() map[string]bool {
 	return s.deps.ActiveBrowserProfiles()
 }
 
-// registeredWorktreeNames 有会话登记的隔离 worktree 目录名（小写集合）。路径取 basename
-// 登记——children 过滤按目录名匹配。宿主未注入钩子时返回空集（配合 isOrphanWorktree
-// 的 nil 检查实现 fail-safe：未注入 = 不清理）。
+// registeredWorktreeNames 只对完整快照建索引。nil 不能退化为空集合。
 func (s *Service) registeredWorktreeNames() map[string]bool {
-	out := map[string]bool{}
 	if s.deps.KeepWorktreeNames == nil {
-		return out
+		return nil
 	}
-	for _, path := range s.deps.KeepWorktreeNames() {
-		if path == "" {
-			continue
+	paths := s.deps.KeepWorktreeNames()
+	if paths == nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, path := range paths {
+		if strings.TrimSpace(path) == "" {
+			return nil
 		}
 		out[strings.ToLower(filepath.Base(filepath.Clean(path)))] = true
 	}
 	return out
 }
 
-// orphanWorktreeFilter 孤儿过滤器：宿主未注入会话登记钩子时一律不删（fail-safe——
-// 宁可不清，也不能把活跃会话的隔离区当孤儿清掉）；注入后登记之外的才算孤儿。
-// 登记集合在过滤器创建时取一次：一次扫描/清除期间的会话登记视为不变。
+// 整轮扫描/清理复用一次快照；登记不完整时不列出任何孤儿候选。
 func (s *Service) orphanWorktreeFilter() func(string) bool {
-	if s.deps.KeepWorktreeNames == nil {
-		return func(string) bool { return false }
-	}
 	keep := s.registeredWorktreeNames()
-	return func(name string) bool { return !keep[strings.ToLower(name)] }
+	return func(name string) bool { return keep != nil && !keep[strings.ToLower(name)] }
 }

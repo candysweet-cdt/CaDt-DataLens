@@ -107,24 +107,20 @@ func (w *Watcher) startGitRootWatch(owner, root string) *watchSlot {
 	go func() {
 		defer close(done)
 		w.logf("info", "git 仓库根监听：%s（owner=%s）", root, owner)
-		err := watchDirectory(root, stop, func(events []watchEvent, overflow bool) {
-			paths := make([]string, 0, len(events))
-			for _, e := range events {
-				if skipWorktreeEvent(e.Path) {
-					continue
-				}
-				paths = append(paths, e.Path)
-			}
-			if overflow || len(paths) > 0 {
-				// 事件名写死成字面量：event-contract-guard 从 Go 源码的字面量发射点与前端订阅对账，
-				// 经变量/常量转一手它就抽不出来了。
-				w.emit("git-changed", map[string]interface{}{
-					"root":     root,
-					"paths":    paths,
-					"overflow": overflow,
-				})
-			}
+		// 与工作区监听同一套合并（checkout / 切分支同样是一次几千条通知），只装 paths
+		batch := newEventBatcher(func(b watchBatch) {
+			// 事件名写死成字面量：event-contract-guard 从 Go 源码的字面量发射点与前端订阅对账，
+			// 经变量/常量转一手它就抽不出来了。
+			w.emit("git-changed", map[string]interface{}{
+				"root":     root,
+				"paths":    b.Paths,
+				"overflow": b.Overflow,
+			})
 		})
+		err := watchDirectory(root, stop, func(events []watchEvent, overflow bool) {
+			batch.add(withoutWorktreeEvents(events), overflow)
+		})
+		batch.stop()
 		if err != nil {
 			w.logf("warn", "git 仓库根监听已停止（%s）：%v", root, err)
 		}

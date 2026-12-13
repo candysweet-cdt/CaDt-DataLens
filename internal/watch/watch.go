@@ -116,49 +116,25 @@ func (w *Watcher) startWorkspaceWatch(owner, root string) *watchSlot {
 	go func() {
 		defer close(done)
 		w.logf("info", "文件监听：%s（owner=%s）", root, owner)
-		err := watchDirectory(root, stop, func(events []watchEvent, overflow bool) {
-			filtered := make([]string, 0, len(events))
-			removed := make([]string, 0, len(events))
-			present := make([]string, 0, len(events))
-			// present 同批去重：构建写盘时同一个文件会连着来好几条 MODIFIED，
-			// 前端只关心「这一批里它出现过」，重复项纯属载荷浪费（一次 build 能省一半）。
-			seenPresent := make(map[string]struct{}, len(events))
-			for _, e := range events {
-				if skipWorktreeEvent(e.Path) {
-					continue
-				}
-				filtered = append(filtered, e.Path)
-				if e.Removed {
-					// 「消失」类动作（被删 / rename 走）单独成组：wipe-guard 的删除计数
-					// 只认它——原子写与补丁回灌产生的是 added/renamed_new/modified，
-					// 几十个文件的合法写入不该触发破坏告警。
-					removed = append(removed, e.Path)
-				} else {
-					// 「出现/修改」单独成组同样给 wipe-guard：删除后同路径又出现的
-					// （删目录再复制、temp→rename 落盘）属于替换不是消失，前端据此抵消。
-					if _, dup := seenPresent[e.Path]; dup {
-						continue
-					}
-					seenPresent[e.Path] = struct{}{}
-					present = append(present, e.Path)
-				}
-			}
-			if overflow || len(filtered) > 0 {
-				// 应用自身的批量目录操作期间清空两个判定分组：这些增删由应用主动发起
-				// （插件整目录替换 / 卸载），不是工作区破坏。paths 照常推送。
-				if quietActive() {
-					removed = removed[:0]
-					present = present[:0]
-				}
-				w.emit("workspace-changed", map[string]interface{}{
-					"root":     root,
-					"paths":    filtered,
-					"removed":  removed,
-					"present":  present,
-					"overflow": overflow,
-				})
-			}
+		// 一路监听一个合并器：内核读出的批次先按时间窗合并再推（见 batcher.go）。
+		// paths 照常带全量（UI 刷新用）；removed / present 两个分组给破坏防护的删除计数——
+		// 只认「消失」类动作（原子写与补丁回灌产生的是 added/modified，几十个文件的合法
+		// 写入不该触发告警），present 用来把「删了又建」的替换抵掉。合并、去重与静默门
+		// 都在合并器里，这里只负责把三个分组装进载荷。
+		batch := newEventBatcher(func(b watchBatch) {
+			w.emit("workspace-changed", map[string]interface{}{
+				"root":     root,
+				"paths":    b.Paths,
+				"removed":  b.Removed,
+				"present":  b.Present,
+				"overflow": b.Overflow,
+			})
 		})
+		err := watchDirectory(root, stop, func(events []watchEvent, overflow bool) {
+			batch.add(withoutWorktreeEvents(events), overflow)
+		})
+		// 换根 / 关窗前最后攒下的一批照样发出去
+		batch.stop()
 		if err != nil {
 			w.logf("warn", "文件监听已停止（%s）：%v", root, err)
 		}

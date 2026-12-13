@@ -180,13 +180,19 @@ test('接线：setFilter 在树模式触发 kickFilterScan，渲染链路有扫�
     assert.match(src, /filterScanTruncated = !!\(result && result\.truncated\)/);
 });
 
-test('接线：刷新 / 整树重建 / 切回树模式都会重新补扫', () => {
+test('接线：刷新 / 切回树模式都会重新补扫；溢出不重建所以不用补扫', () => {
     const src = readSrc('src/explorer/explorer.ts');
-    // 树清空重建的三条路径（用户刷新按钮、外部变更溢出重建、列表切回树）都不能漏 kick，
-    // 否则过滤开着但结果只剩根一层
+    // 树清空重建的两条路径（用户刷新按钮、列表切回树）都不能漏 kick，否则过滤开着但
+    // 结果只剩根一层。文件监听溢出曾经是第三条（整树重建）：现在改成就地重读已展开目录
+    // （refreshExpandedInPlace），已加载的缓存原样保留、收起的作废后由扫描按需重读，
+    // 所以不再需要补扫。
     const kickCount = (src.match(/kickFilterScan\(\);/g) || []).length;
-    assert.ok(kickCount >= 4, `setFilter + 三个重建路径都要触发，实际 ${kickCount} 处`);
+    assert.ok(kickCount >= 3, `setFilter + 两个重建路径都要触发，实际 ${kickCount} 处`);
     assert.match(src, /if \(filterText\) kickFilterScan\(\);/, '重建路径统一带 filterText 守卫');
+    const inplaceAt = src.indexOf('async function refreshExpandedInPlace() {');
+    assert.ok(inplaceAt > 0, '缺少溢出后的就地刷新函数');
+    const inplace = src.slice(inplaceAt, src.indexOf('\n    }\n', inplaceAt));
+    assert.doesNotMatch(inplace, /kickFilterScan|tree = null/, '溢出就地刷新不该重建整树或重启扫描');
     // 在途扫描的取消条件：换根（treeSeq）/ 清空过滤 / 切列表模式
     assert.match(src, /const cancelled = \(\) => seq !== treeSeq \|\| !filterText \|\| mode !== 'tree' \|\| !tree;/);
 });

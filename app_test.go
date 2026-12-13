@@ -4,6 +4,7 @@ import (
 	"context"
 	"datalens/internal/windowreg"
 	"encoding/json"
+	"errors"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"testing"
 
 	"datalens/internal/appconfig"
+	"datalens/internal/bridgembox"
+	"datalens/internal/toolsettings"
 )
 
 // ===== 打开模式测试 =====
@@ -198,5 +201,30 @@ func TestZeroValueAppReportsUninitializedScheduler(t *testing.T) {
 	items, err := (&App{}).AIScheduleList()
 	if items != nil || err == nil || err.Error() != "AI 定时任务调度器未初始化" {
 		t.Fatalf("零值 App 的 AIScheduleList = (%v, %v)，期望返回未初始化错误", items, err)
+	}
+}
+
+// 信箱监听注册失败时，失败重试不能反转已持久化的开关。
+// 只用临时配置和永远拒绝的假监听器，不打开实际监听。
+type failedBridgeWatcher struct{}
+
+func (failedBridgeWatcher) Watch(_, _, _, _ string) error { return os.ErrPermission }
+func (failedBridgeWatcher) Unwatch(_, _, _ string)        {}
+
+func TestBridgeEnableFailurePreservesPreviousSetting(t *testing.T) {
+	for _, prior := range []bool{false, true} {
+		root := t.TempDir()
+		settings := toolsettings.New(toolsettings.Deps{Root: func() string { return root }})
+		if err := settings.BridgeSetEnabled(prior); err != nil {
+			t.Fatal(err)
+		}
+		box := bridgembox.New(bridgembox.Config{Root: root, Watcher: failedBridgeWatcher{}})
+		app := &App{toolsettingsService: settings, bridgeBox: box}
+		if err := app.BridgeSetEnabled(context.Background(), true); !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("prior=%t: expected synthetic watcher rejection, got %v", prior, err)
+		}
+		if got, err := settings.BridgeEnabled(); err != nil || got != prior {
+			t.Fatalf("prior=%t: persisted state after failure = %t, err=%v", prior, got, err)
+		}
 	}
 }
