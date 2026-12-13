@@ -7,7 +7,9 @@ import {ensureThree} from './three-loader.ts';
 import {createLruCache} from './render-cache.ts';
 
 const WIDTH = 640;
-const HEIGHT = 420;
+// 与卡片上限 VISUAL_BUDGET.svgMaxHeight 的 1080px 对齐：渲染分辨率即卡片内显示高度，
+// 留在 420 时模型图只占卡片上部一截（卡片已放宽到 min(1080px,200vh)）。
+const HEIGHT = 1080;
 const cache = createLruCache(12);
 
 // 渲染成 data URL 包进 SVG：卡片管线（Shadow DOM / 全屏灯箱）只认静态 SVG。

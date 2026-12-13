@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {createAISessionPermissionActions} from '../../../src/ai/session/ai-session-permission-actions.ts';
+import {createAIDesktopOpsView} from '../../../src/ai/desktop/ai-desktop-ops-view.ts';
 
 function fakeNode(tag, className, text) {
     return {
@@ -190,6 +191,58 @@ test('桌面控制写的是内存里的真身：传进来的副本不会被改',
     assert.equal(live.desktopEnabled, true, '真身被改');
     assert.equal(copy.desktopEnabled, false, '副本不动');
     assert.deepEqual(calls.broadcast, [{id: 's1', enabled: true}]);
+});
+
+test('桌面标签页退出立即释放对应宿主，收到确认后再提示', async () => {
+    const buttons: any[] = [];
+    const fake = () => {
+        const node: any = {dataset:{}, append(){}, addEventListener(_event, handler){this.click=handler;}};
+        buttons.push(node);
+        return node;
+    };
+    const globals = globalThis as any;
+    const {document, window} = globals;
+    globals.document = {createElement: fake};
+    globals.window = {setInterval:()=>1,clearInterval(){}};
+    try {
+        const notices: string[] = [], released: string[] = [];
+        let active = true;
+        let confirm!: () => void;
+        const pending = new Promise<void>(resolve=>{confirm=resolve;});
+        const {actions} = makeEnv({desktop:{
+            exit:()=>{active=false;return {wasActive:true};},
+            restartServer:(id:string)=>{released.push(id);return pending;},
+        }});
+        const view = createAIDesktopOpsView({
+            desktop:{activeOn:()=>active,enabledOn:()=>true,release:actions.releaseDesktopControl},
+            sessionById:id=>({id}),currentSession:()=>({id:'other'}),
+            applyEnabled:()=>false,flash:text=>notices.push(text),copyText(){},openTab(){},refreshChips(){},
+        });
+        view.mount({isConnected:true,replaceChildren(){},append(){}} as any,{sessionId:'owner'});
+        const clicked = buttons.find(b=>b.textContent==='退出控制模式').click();
+        assert.deepEqual(released,['owner']);
+        assert.equal(active,false);
+        assert.deepEqual(notices,[]);
+        confirm();
+        await clicked;
+        assert.deepEqual(notices,['已退出控制模式']);
+    } finally {
+        globals.document=document;
+        globals.window=window;
+    }
+});
+
+test('宿主退出失败可见，调用者收到失败回执', async () => {
+    const {actions,calls}=makeEnv({desktop:{exit:()=>({wasActive:true}),restartServer:async()=>{throw new Error('busy');}}});
+    assert.equal(await actions.releaseDesktopControl({id:'a'}).released,false);
+    assert.match(calls.flash[0].text,/重启执行器/);
+});
+
+test('Go 释放使用本次控制标识而非持久会话 ID', async () => {
+    const owners: string[] = [];
+    const {actions} = makeEnv({desktop:{exit:()=>({wasActive:true,owner:'go:abc'}), restartServer:async id=>owners.push(id)}});
+    await actions.releaseDesktopControl({id:'a'}).released;
+    assert.deepEqual(owners,['go:abc']);
 });
 
 test('releaseDesktopControl：后端不可重启时静默跳过（server 已停本就没钩子）', () => {

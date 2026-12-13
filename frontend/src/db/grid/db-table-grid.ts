@@ -110,6 +110,7 @@ submitBtn.type = 'button';
 submitBtn.className = 'dlg-btn sm';
 submitBtn.innerHTML = iconSvg('check', 14);
 submitBtn.dataset.tip = '提交（点击出预览 · Ctrl+Enter 直接提交）';
+submitBtn.setAttribute('aria-label', submitBtn.dataset.tip);
 const pendingLabel = document.createElement('span');
 pendingLabel.className = 'db-table-pending';
 // 导入/导出（图7）：导出当前结果为 CSV/JSONL；导入 CSV/JSONL 走受控写入链路
@@ -415,6 +416,7 @@ function addOrderRow(initial?: any) {
     rm.type = 'button';
     rm.className = 'dlg-btn sm';
     rm.innerHTML = iconSvg('close', 12);
+    rm.setAttribute('aria-label', '移除排序列');
     colSel.control.addEventListener('change', () => { cond.column = colSel.control.value; loadPage(); });
     dirSel.control.addEventListener('change', () => { cond.desc = dirSel.control.value === 'desc'; loadPage(); });
     rm.addEventListener('click', () => {
@@ -742,6 +744,7 @@ function addFilterRow(initial?: any) {
     rm.type = 'button';
     rm.className = 'dlg-btn sm';
     rm.innerHTML = iconSvg('close', 12);
+    rm.setAttribute('aria-label', '移除筛选条件');
     const syncValue = () => {
         valInput.element.hidden = !filterOpNeedsValue(opSel.control.value);
     };

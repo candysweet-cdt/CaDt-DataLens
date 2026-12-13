@@ -6,9 +6,12 @@
 import {BUILTIN_UI_THEMES} from '../theme/theme-model.ts';
 
 // 尺寸与数量预算：widget.js 的限额常量与提示词里的数字都从这里取，改一处两处生效。
+// svgMaxHeight 是 CSS 长度表达式（不是像素数）：常态下上限 1080px，窗口矮于 540px 时按 200vh 收缩，
+// 避免小窗口里卡片把整屏占满。ai.css 的 .ai-widget-body 同值（CSS 文件读不到本常量，须手动同步，
+// 有 widget.test.ts 锁住两处一致）。
 export const VISUAL_BUDGET = {
     svgViewBoxWidth: 680,
-    svgMaxHeight: 420,
+    svgMaxHeight: 'min(1080px,200vh)',
     minFontSize: 11,
     baseFontSize: 13,
     maxColumns: 2,
@@ -92,7 +95,7 @@ export const SHADOW_STYLE = [
     '}',
     '*,*::before,*::after{box-sizing:border-box}',
     'img,svg,canvas{max-width:100%}',
-    'svg{height:auto;max-height:' + VISUAL_BUDGET.svgMaxHeight + 'px}',
+    'svg{height:auto;max-height:' + VISUAL_BUDGET.svgMaxHeight + '}',
     'table{border-collapse:collapse}',
     // 宿主预置类：模型照抄宿主模板时这些 class 直接可用；作者自己的 <style> 在其后插入，
     // 同优先级下会覆盖这里（fillShadow 的拼装顺序保证）。
@@ -283,7 +286,7 @@ const INLINE_VISUAL_BASE = [
     '',
     '## 6. 尺寸与排版',
     '',
-    '- svg 必须有 viewBox（如 0 0 680 360），不要写死 width/height；卡片会按容器宽度缩放，内联预览最高 420px，超出可滚动；需要看细节时点右上角全屏，支持缩放 / 拖拽 / 适应窗口。',
+    '- svg 必须有 viewBox（如 0 0 680 360），不要写死 width/height；卡片会按容器宽度缩放，内联预览最高 min(1080px, 200vh)，超出可滚动；需要看细节时点右上角全屏，支持缩放 / 拖拽 / 适应窗口。',
     '- 卡片宽度大约等于面板宽度（常见 380–600px）：最多两列，栅格用 repeat(auto-fit,minmax(220px,1fr))。',
     '- 字号 13–14px，注释 ≥11px；一个节点最多两行字，标签 ≤10 个字。',
     '- 宁可字少、箭头清楚；解释性文字放到卡片外面的正文里。',

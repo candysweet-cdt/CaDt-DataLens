@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {decodeMermaidSource, encodeMermaidSource, slugifyHeading, createMarkdownRenderer, tableSourceSlice} from '../../src/core/render/markdown.ts';
+import {decodeMermaidSource, encodeMermaidSource, slugifyHeading, createMarkdownRenderer, resolveHighlightLanguage, tableSourceSlice} from '../../src/core/render/markdown.ts';
 
 test('mermaid 源码 base64 往返无损（含中文与特殊符号）', () => {
     const cases = [
@@ -104,6 +104,49 @@ test('不开 aiTableCopy 时表格不带 data-md-table（共享层隔离：阅�
     const m = /data-md-table="([^"]+)"/.exec(md.render(src + '\n', {aiTableCopy: true, src: src + '\n'}));
     assert.ok(m);
     assert.equal(decodeMermaidSource(m[1]), src);
+});
+
+// hljs common 子集缺 dockerfile / powershell（模型最爱输出的两种）：补注册后必须产出 hljs span，
+// 否则整块走纯文本兜底、没有任何颜色。别名归一（mysql→sql 等）同理。
+test('dockerfile / powershell 等补注册语言的代码块带 hljs span', () => {
+    const {renderMarkdownCodeBlock} = createMarkdownRenderer();
+    const cases: Array<[string, string]> = [
+        ['dockerfile', 'FROM golang:1.26\nWORKDIR /app'],
+        ['powershell', '$files = Get-ChildItem -Path .'],
+        ['ps1', 'Write-Host "hi"'],
+        ['docker', 'FROM alpine'],
+        ['elixir', 'defmodule M do\nend'],
+        ['haskell', 'main = putStrLn "hi"'],
+        ['scala', 'object Main { }'],
+        ['nginx', 'server { listen 80; }'],
+    ];
+    for (const [lang, code] of cases) {
+        const html = renderMarkdownCodeBlock(code, lang, {});
+        assert.ok(/<span class="hljs-/.test(html), lang + ' 应产出 hljs span，实际: ' + html.slice(0, 160));
+    }
+});
+
+test('resolveHighlightLanguage：大小写不敏感、别名归一、未知语言返回空串', () => {
+    assert.equal(resolveHighlightLanguage('Go'), 'go');
+    assert.equal(resolveHighlightLanguage('PYTHON'), 'python');
+    assert.equal(resolveHighlightLanguage('PowerShell'), 'powershell');
+    assert.equal(resolveHighlightLanguage('mysql'), 'sql');
+    assert.equal(resolveHighlightLanguage('sqlite'), 'sql');
+    assert.equal(resolveHighlightLanguage('conf'), 'ini');
+    assert.equal(resolveHighlightLanguage('vue'), 'xml');
+    // hljs 自带别名（golang/ts）getLanguage 直接命中，归一函数原样返回，highlight 时 hljs 自己解析别名
+    assert.equal(resolveHighlightLanguage('golang'), 'golang');
+    assert.equal(resolveHighlightLanguage('ts'), 'ts');
+    assert.equal(resolveHighlightLanguage('unknownlangxyz'), '');
+    assert.equal(resolveHighlightLanguage(''), '');
+});
+
+test('别名语言的代码块经归一后上色（mysql→sql）', () => {
+    const {renderMarkdownCodeBlock} = createMarkdownRenderer();
+    const html = renderMarkdownCodeBlock('SELECT * FROM t WHERE id = 1;', 'mysql', {});
+    assert.ok(/<span class="hljs-/.test(html), 'mysql 应归一到 sql 上色，实际: ' + html.slice(0, 160));
+    // 语言类名仍用原文，信息条显示模型写的语言名
+    assert.ok(html.includes('language-mysql'), 'langClass 应保留原文: ' + html.slice(0, 160));
 });
 
 test('tableSourceSlice 按 0 基行范围切片，越界钳制、空范围返回空串', () => {

@@ -5,8 +5,95 @@
 import MarkdownIt from 'markdown-it';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';
+import dockerfileLang from 'highlight.js/lib/languages/dockerfile';
+import powershellLang from 'highlight.js/lib/languages/powershell';
+import elixirLang from 'highlight.js/lib/languages/elixir';
+import erlangLang from 'highlight.js/lib/languages/erlang';
+import haskellLang from 'highlight.js/lib/languages/haskell';
+import scalaLang from 'highlight.js/lib/languages/scala';
+import clojureLang from 'highlight.js/lib/languages/clojure';
+import dartLang from 'highlight.js/lib/languages/dart';
+import groovyLang from 'highlight.js/lib/languages/groovy';
+import juliaLang from 'highlight.js/lib/languages/julia';
+import matlabLang from 'highlight.js/lib/languages/matlab';
+import nginxLang from 'highlight.js/lib/languages/nginx';
+import apacheLang from 'highlight.js/lib/languages/apache';
+import protobufLang from 'highlight.js/lib/languages/protobuf';
+import vimLang from 'highlight.js/lib/languages/vim';
+import stylusLang from 'highlight.js/lib/languages/stylus';
+import dosLang from 'highlight.js/lib/languages/dos';
+import fsharpLang from 'highlight.js/lib/languages/fsharp';
+import latexLang from 'highlight.js/lib/languages/latex';
+import propertiesLang from 'highlight.js/lib/languages/properties';
+import pgsqlLang from 'highlight.js/lib/languages/pgsql';
 import markdownItKatex from '@vscode/markdown-it-katex';
 import {buildWidgetPlaceholder, widgetKindOf} from './widget.ts';
+
+// hljs common 只带 36 种语言；模型最爱输出的 dockerfile / powershell 不在其中，
+// 整块会走纯文本兜底（无 span、无色）。这里把常见语言补注册进来（各文件 1–8 KB，
+// 远小于全量语言包），别名由各语言定义自带（docker→dockerfile、ps1→powershell 等）。
+// 仍未注册的语言名（vue / svelte / zig…）在 renderMarkdownCodeBlock 里按别名表归一后兜底。
+hljs.registerLanguage('dockerfile', dockerfileLang);
+hljs.registerLanguage('powershell', powershellLang);
+hljs.registerLanguage('elixir', elixirLang);
+hljs.registerLanguage('erlang', erlangLang);
+hljs.registerLanguage('haskell', haskellLang);
+hljs.registerLanguage('scala', scalaLang);
+hljs.registerLanguage('clojure', clojureLang);
+hljs.registerLanguage('dart', dartLang);
+hljs.registerLanguage('groovy', groovyLang);
+hljs.registerLanguage('julia', juliaLang);
+hljs.registerLanguage('matlab', matlabLang);
+hljs.registerLanguage('nginx', nginxLang);
+hljs.registerLanguage('apache', apacheLang);
+hljs.registerLanguage('protobuf', protobufLang);
+hljs.registerLanguage('vim', vimLang);
+hljs.registerLanguage('stylus', stylusLang);
+hljs.registerLanguage('dos', dosLang);
+hljs.registerLanguage('fsharp', fsharpLang);
+hljs.registerLanguage('latex', latexLang);
+hljs.registerLanguage('properties', propertiesLang);
+hljs.registerLanguage('pgsql', pgsqlLang);
+
+// 模型写出的语言名常带方言后缀或近义名，hljs 未注册时按此表归一到已注册语言。
+// 只做「同语言近义」映射，不跨语言猜测；命中不了仍走纯文本兜底。
+const HLJS_LANGUAGE_ALIASES: Record<string, string> = {
+    mysql: 'sql',
+    sqlite: 'sql',
+    postgres: 'pgsql',
+    postgresql: 'pgsql',
+    conf: 'ini',
+    env: 'ini',
+    config: 'ini',
+    containerfile: 'dockerfile',
+    graphqls: 'graphql',
+    rscript: 'r',
+    sass: 'scss',
+    tex: 'latex',
+    asm: 'x86asm',
+    batch: 'dos',
+    bat: 'dos',
+    cmd: 'dos',
+    vue: 'xml',
+    svelte: 'xml',
+    astro: 'xml',
+    prisma: 'graphql',
+    csv: 'plaintext',
+    zig: 'rust',
+};
+
+/**
+ * 把围栏语言名归一到 hljs 已注册语言（大小写不敏感；别名表兜底）。
+ * @param {string} language 原始语言名
+ * @returns {string} 已注册语言名，未命中返回空串
+ */
+export function resolveHighlightLanguage(language: string): string {
+    const raw = String(language || '').trim().toLowerCase();
+    if (!raw) return '';
+    if (hljs.getLanguage(raw)) return raw;
+    const aliased = HLJS_LANGUAGE_ALIASES[raw];
+    return aliased && hljs.getLanguage(aliased) ? aliased : '';
+}
 
 // ---- mermaid 占位源码编解码（UTF-8 安全 base64） ----
 // DOMPurify 3.4.x 会整体丢弃属性值含换行的属性（mXSS 加固），而 mermaid 源码必含换行：
@@ -293,10 +380,13 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
             return mermaidPlaceholder(code);
         }
         const language = infoText.split(/\s+/)[0];
+        // 语言名归一：hljs 未注册的写法（mysql→sql、vue→xml…）先映射到已注册语言，
+        // 否则整块走纯文本兜底、没有任何颜色。langClass 仍用原文，信息条显示模型写的语言名。
+        const highlightLanguage = resolveHighlightLanguage(language);
         let highlighted = '';
-        if (language && hljs.getLanguage(language)) {
+        if (highlightLanguage) {
             try {
-                highlighted = hljs.highlight(code, {language, ignoreIllegals: true}).value;
+                highlighted = hljs.highlight(code, {language: highlightLanguage, ignoreIllegals: true}).value;
             } catch (e) {}
         }
         if (!highlighted) highlighted = markdownRenderer.utils.escapeHtml(code);

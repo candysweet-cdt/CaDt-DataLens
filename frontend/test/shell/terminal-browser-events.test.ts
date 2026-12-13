@@ -6,6 +6,7 @@
 //   2. 浏览器显隐兜底的定时器必须能被卸载——留在组合根里只能永远挂着。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createAppEventBridge} from '../../src/core/app-events.ts';
 import {subscribeTerminalEvents} from '../../src/shell/terminal-events.ts';
 import {subscribeBrowserEvents} from '../../src/shell/browser-events.ts';
 
@@ -140,4 +141,54 @@ test('显隐兜底：注册 resize + 250ms 定时器，卸载时两者都清', (
     dispose();
     assert.equal(listeners.resize, undefined, '卸载后 resize 监听必须移除');
     assert.deepEqual(cleared, [7], '卸载后必须清掉定时器');
+});
+
+test('浏览器卸载只解绑自己的四个事件；重挂后接收本窗和广播各一次', () => {
+    const callbacks = new Map();
+    const appEvents = createAppEventBridge({
+        windowName: 'main',
+        rt: {EventsOn(name, cb) {
+            assert.ok(!callbacks.has(name), '重挂不应重复注册原生订阅：' + name);
+            callbacks.set(name, cb);
+        }},
+    });
+    let peerTitles = 0;
+    const offPeer = appEvents.onWindowOrBroadcast('browser-title', () => { peerTitles++; });
+    function emit(sender: string) {
+        for (const name of ['browser-nav', 'browser-title', 'browser-error', 'browser-pick']) {
+            const data = name === 'browser-nav' ? {id: 'd1', url: 'https://a.test'} : {id: 'd1', title: 'A'};
+            callbacks.get(name)(data, {sender});
+        }
+    }
+    function mount() {
+        const {deps, calls, cleared} = browserHarness({appEvents});
+        const dispose = subscribeBrowserEvents({...deps, onBrowserPick: () => calls.push(['pick'])});
+        calls.length = 0;
+        return {dispose, cleared, take: () => calls.splice(0).map(([kind]) => kind)};
+    }
+
+    const first = mount();
+    const expected = ['nav', 'title', 'flash', 'pick'];
+    emit('main');
+    assert.deepEqual(first.take(), expected);
+    first.dispose();
+    emit('main');
+    assert.deepEqual(first.take(), [], '已卸载的实例不应再收到事件');
+    assert.equal(peerTitles, 2, '同一事件的其他消费者仍在');
+
+    const second = mount();
+    first.dispose();
+    assert.deepEqual(first.cleared, [7], '重复卸载不能再次清定时器');
+    emit('other');
+    assert.deepEqual(second.take(), [], '别的窗口即使有同 ID 标签也不接收');
+    emit('main');
+    assert.deepEqual(second.take(), expected);
+    emit('');
+    assert.deepEqual(second.take(), expected, '无 sender 的广播仍应被接收');
+    assert.deepEqual(first.take(), []);
+    second.dispose();
+    emit('main');
+    assert.deepEqual(second.take(), []);
+    assert.equal(peerTitles, 5);
+    offPeer();
 });

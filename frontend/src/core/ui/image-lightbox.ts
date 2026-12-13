@@ -8,6 +8,10 @@ export function createImageLightbox(host: any, options: any = {}) {
     const onContextMenu = typeof options.onContextMenu === 'function' ? options.onContextMenu : null;
     const MIN_SCALE = 0.05;
     const MAX_SCALE = 8;
+    // 适应窗口时的放大上限（每次 open 可传 fitMaxScale 覆盖）：位图默认 1（放大只会糊）；
+    // 矢量 SVG 全屏入口传 MAX_SCALE 放开，否则小图永远缩在框里、滚轮放大后点「适应窗口」
+    // 又被打回原尺寸（实测围栏全屏）。宿主单例同时服务图片与 SVG，不能在创建时定死。
+    let fitMaxScale = 1;
 
     let root: HTMLElement | null = null;
     let stage: HTMLElement | null = null;
@@ -203,7 +207,7 @@ export function createImageLightbox(host: any, options: any = {}) {
         const rect = stage!.getBoundingClientRect();
         const availW = Math.max(32, rect.width - 24);
         const availH = Math.max(32, rect.height - 24);
-        fitScale = Math.min(availW / naturalW, availH / naturalH, 1);
+        fitScale = Math.min(availW / naturalW, availH / naturalH, fitMaxScale);
         if (!(fitScale > 0)) fitScale = 1;
         scale = fitScale;
         applyScale();
@@ -230,9 +234,11 @@ export function createImageLightbox(host: any, options: any = {}) {
         stage!.scrollTop += (after.top + relY * after.height) - ay;
     }
 
-    function open(targetImage: any, src: any, title: any) {
+    function open(targetImage: any, src: any, title: any, openOptions: any = {}) {
         if (!src) return;
         ensureBuilt();
+        fitMaxScale = (typeof openOptions.fitMaxScale === 'number' && openOptions.fitMaxScale > 0)
+            ? Math.min(openOptions.fitMaxScale, MAX_SCALE) : 1;
         image = targetImage || null;
         opened = true;
         const seq = ++openSeq;

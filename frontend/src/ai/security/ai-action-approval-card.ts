@@ -126,30 +126,40 @@ export function createAIActionApprovalCard(ctx: AIActionApprovalCardDeps, extras
         const ownerTitle = entry.session && entry.session.title ? entry.session.title : '';
         addRow('发起会话', (ownerTitle ? ownerTitle + ' · ' : '') + (owner || '—'), {mono: true});
         body.appendChild(detail);
-        for (const warning of approval.warnings || []) {
-            const note = document.createElement('div');
-            note.className = 'ai-action-note' + (risk === 'high' ? ' danger' : '');
-            const noteIcon = document.createElement('span');
-            noteIcon.className = 'ai-action-note-icon';
-            noteIcon.innerHTML = iconSvg('warn', 12);
-            const noteText = document.createElement('span');
-            noteText.textContent = warning;
-            note.append(noteIcon, noteText);
-            body.appendChild(note);
-        }
+        // 风险提示合并成一块面板 + 编号清单：原先是每条一个整行红底块，四条叠起来红色铺满半张卡，
+        // 反而看不出哪条最关键。现在底色只铺一次（面板），条目之间靠细线分隔，红色只当墨水用。
+        const noteTexts = (approval.warnings || []).map((warning: any) => String(warning));
         if (risk === 'high') {
-            const note = document.createElement('div');
-            note.className = 'ai-action-note danger';
-            const noteIcon = document.createElement('span');
-            noteIcon.className = 'ai-action-note-icon';
-            noteIcon.innerHTML = iconSvg('warn', 12);
-            const noteText = document.createElement('span');
             // 带「记住」勾选框时不能说「不会记住」（M2：文案自相矛盾）；文案跟着 rememberLabel 走
-            noteText.textContent = rememberLabel
+            noteTexts.push(rememberLabel
                 ? '高风险操作：批准后会立即执行；勾选「' + rememberLabel + '」后，同类操作在本会话不再重复询问。'
-                : '高风险操作：批准后会立即执行，且不会记住本次授权。';
-            note.append(noteIcon, noteText);
-            body.appendChild(note);
+                : '高风险操作：批准后会立即执行，且不会记住本次授权。');
+        }
+        if (noteTexts.length) {
+            const notes = document.createElement('div');
+            notes.className = 'ai-action-notes' + (risk === 'high' ? ' danger' : '');
+            const notesHead = document.createElement('div');
+            notesHead.className = 'ai-action-notes-head';
+            const notesIcon = document.createElement('span');
+            notesIcon.className = 'ai-action-notes-icon';
+            notesIcon.innerHTML = iconSvg('warn', 12);
+            const notesLabel = document.createElement('span');
+            notesLabel.textContent = noteTexts.length + (risk === 'high' ? ' 项风险提示' : ' 项提示');
+            notesHead.append(notesIcon, notesLabel);
+            notes.appendChild(notesHead);
+            noteTexts.forEach((text: any, index: number) => {
+                const note = document.createElement('div');
+                note.className = 'ai-action-note';
+                const num = document.createElement('span');
+                num.className = 'ai-action-note-num';
+                num.textContent = String(index + 1);
+                const noteText = document.createElement('span');
+                noteText.className = 'ai-action-note-text';
+                noteText.textContent = text;
+                note.append(num, noteText);
+                notes.appendChild(note);
+            });
+            body.appendChild(notes);
         }
 
         const foot = document.createElement('div');

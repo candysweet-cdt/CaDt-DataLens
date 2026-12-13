@@ -172,6 +172,11 @@ export function createAIUsageUI(ctx: AIUsageUIDeps) {
         row('缓存读取', aiFormatExactCount(cached) + ' tok', true);
         row('缓存写入', aiFormatExactCount(cacheWrite) + ' tok', true);
         row('输出', aiFormatExactCount(completion) + ' tok', true);
+        if (message.desktopToolTokens) {
+            row('桌面工具定义（估算）', aiFormatExactCount(message.desktopToolTokens) + ' tok', true);
+            row('首 Token 等待', aiFormatCompactDuration(message.firstTokenMs), true);
+            row('推理 Token', aiFormatExactCount(usage.reasoningTokens || 0) + ' tok', true);
+        }
         pop.appendChild(rows);
         document.body.appendChild(pop);
 

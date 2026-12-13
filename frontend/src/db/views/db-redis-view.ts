@@ -91,6 +91,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         b.type = 'button';
         b.className = 'dlg-btn sm';
         b.dataset.tip = tip;
+        b.setAttribute('aria-label', tip);
         b.innerHTML = iconSvg(icon, 12);
         return {element: b};
     }

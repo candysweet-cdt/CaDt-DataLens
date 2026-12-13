@@ -63,7 +63,7 @@ test('VISUAL_BUDGET 数值与历史限额一致', () => {
     assert.equal(VISUAL_BUDGET.maxPerMessage, 8);
     assert.equal(VISUAL_BUDGET.maxPerMessageRecommended, 3);
     assert.equal(VISUAL_BUDGET.maxCssChars, 24 * 1024);
-    assert.equal(VISUAL_BUDGET.svgMaxHeight, 420);
+    assert.equal(VISUAL_BUDGET.svgMaxHeight, 'min(1080px,200vh)');
     assert.equal(VISUAL_BUDGET.svgViewBoxWidth, 680);
     assert.equal(VISUAL_BUDGET.minFontSize, 11);
     assert.equal(VISUAL_BUDGET.maxColumns, 2);

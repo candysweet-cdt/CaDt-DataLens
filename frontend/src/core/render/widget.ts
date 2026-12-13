@@ -9,7 +9,7 @@
 //   再放进 Shadow DOM：样式不外泄、主界面不受影响，脚本也不会执行。
 // - 卡片内的链接由外层拦截后交给系统浏览器，其它导航一律阻止。
 import DOMPurify from 'dompurify';
-import {SHADOW_STYLE, VISUAL_BUDGET, WIDGET_LANGS, svgSanitizeConfig} from './visual-spec.ts';
+import {SHADOW_STYLE, VISUAL_BUDGET, WIDGET_LANGS, resolveChartColors, resolveThemeColors, svgSanitizeConfig} from './visual-spec.ts';
 import {escapeHtml} from '../escape.ts';
 import {createBlockToolbar} from '../ui/block-toolbar.ts';
 // 限额与 Shadow 基础样式来自 core/visual-spec.js（规范单一来源，代码与提示词共用一份预算）。
@@ -78,15 +78,65 @@ export function svgXmlSafe(svg: any) {
         .replace(/&nbsp;/gi, '&#160;');
 }
 
+// 独立文档化：把卡片里的 SVG 改造成可脱离宿主独立打开的文档（灯箱 <img> / .svg 文件）。
+// - 补 xmlns：裸片段否则无法独立解析。
+// - 补 width/height：只有 viewBox 的 SVG 没有固有尺寸，浏览器按默认 300×150 给图片尺寸，
+//   灯箱的 fitScale 被钳到 1，图永远放大不了、还缩在小框里（实测 Mermaid 全屏）。
+//   取 viewBox 的宽高为固有尺寸（作者已写 width/height 时尊重原值）。
+// - 注入卡片基础样式：卡片的 SHADOW_STYLE 定义在 :host 上，图片上下文里没有 :host，
+//   var(--node-bg) 等整体失效、落到兜底色上（实测节点发黑、文字看不见）。
+//   把整份 SHADOW_STYLE 的 :host 改写为 :root、并按当前主题的具体色值补齐变量声明，
+//   一并注入 <svg> 内（已有 <style> 则追加到其后，没有则新建）——这样 c-* 身份、
+//   预置类与别名映射在图片里与卡片里完全一致，不维护第二份样式。
+const SVG_SIZE_ATTRS = /\b(?:width|height)\s*=/i;
+
+function svgThemeStyle() {
+    const colors = resolveThemeColors();
+    const decls = Object.entries(colors)
+        .filter(([, v]) => v)
+        .map(([k, v]) => '--' + k + ':' + v);
+    // 系列色不在 resolveThemeColors 里（在 resolveChartColors 的 series 数组），按位补 --viz-series-N
+    const series = resolveChartColors().series || [];
+    series.slice(0, 9).forEach((c: string, i: number) => {
+        if (c) decls.push('--viz-series-' + (i + 1) + ':' + c);
+    });
+    const rootVars = ':root{' + decls.join(';') + '}';
+    // SHADOW_STYLE 的 :host 块在图片文档里对应根元素 <svg>，改写为 :root 后整份注入
+    const base = SHADOW_STYLE.replace(':host{', ':root{');
+    return rootVars + base;
+}
+
+export function svgStandalone(svg: any) {
+    let text = svgXmlSafe(svg);
+    if (!/<svg[\s>]/i.test(text)) return text;
+    // 补 xmlns（只补一次）
+    if (!/xmlns=/i.test(text)) {
+        text = text.replace(/<svg(\s|>)/i, '<svg xmlns="http://www.w3.org/2000/svg"$1');
+    }
+    // 补固有尺寸：从 viewBox 取宽高（无 viewBox 或已写尺寸时不动）
+    const openTag = text.match(/<svg\b[^>]*>/i);
+    if (openTag && !SVG_SIZE_ATTRS.test(openTag[0])) {
+        const vb = openTag[0].match(/viewBox\s*=\s*"([^"]*)"/i) || openTag[0].match(/viewBox\s*=\s*'([^']*)'/i);
+        const nums = vb ? vb[1].trim().split(/[\s,]+/).map(Number) : [];
+        if (nums.length === 4 && nums.every((n: any) => Number.isFinite(n)) && nums[2] > 0 && nums[3] > 0) {
+            const sized = openTag[0].replace(/>$/, ' width="' + Math.round(nums[2]) + '" height="' + Math.round(nums[3]) + '">');
+            text = text.replace(openTag[0], sized);
+        }
+    }
+    // 注入卡片基础样式到首个 <style>（卡片产物通常已有 <style>；没有则插在 <svg …> 之后）
+    const style = svgThemeStyle();
+    if (/<style\b[^>]*>/i.test(text)) {
+        text = text.replace(/<style\b[^>]*>/i, (m: string) => m + style);
+    } else {
+        text = text.replace(/(<svg\b[^>]*>)/i, '$1<style>' + style + '</style>');
+    }
+    return text;
+}
+
 // 可视化卡片「全屏」：把渲染后的静态 SVG 编成可独立加载的 data URL。
-// 抽成纯函数给 node 测试覆盖；先良构化（见 svgXmlSafe），裸片段补 xmlns，
-// 否则 <img> 里的 SVG 无法独立解析。
+// 抽成纯函数给 node 测试覆盖；先独立文档化（见 svgStandalone），再编码。
 export function svgToDataUrl(svg: any) {
-    const text = svgXmlSafe(svg);
-    const doc = /<svg[\s>]/i.test(text) && /xmlns=/i.test(text)
-        ? text
-        : text.replace(/<svg(\s|>)/i, '<svg xmlns="http://www.w3.org/2000/svg"$1');
-    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(doc);
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgStandalone(svg));
 }
 
 // 占位 HTML：由 markdown.js 的 fence 规则插入，增强阶段再从 .ai-widget-src 读回源码。
@@ -215,8 +265,8 @@ function fitTinySvg(shadow: any) {
 }
 
 // ---- 竖向长图兜底 ----
-// SVG 内联预览统一限制在 420px；竖向长图取消 SVG 自身限高，按宽度完整铺开，
-// 由 .ai-widget-body 的单层 overflow:auto 承载滚动，避免再把图压成窄条。
+// SVG 内联预览统一限制在 VISUAL_BUDGET.svgMaxHeight（min(1080px,200vh)）；竖向长图取消 SVG 自身限高，
+// 按宽度完整铺开，由 .ai-widget-body 的单层 overflow:auto 承载滚动，避免再把图压成窄条。
 const TALL_SVG_RATIO = 1.2;
 
 // 纯函数：viewBox 高/宽是否超过阈值。抽出来给 node 测试覆盖。
@@ -334,8 +384,8 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
         });
     }
     // 另存为：异步卡片导出渲染后的 SVG（源码只是文本 / JSON，离线打不开），svg / html 卡导源码。
-    // 导出 SVG 时先良构化：文件按 image/svg+xml 由 XML 解析器读，foreignObject 里未闭合的 <br>
-    // 会让浏览器只画出第一个错误之前的半张图（见 svgXmlSafe）。
+    // 导出 SVG 走 svgStandalone 独立文档化：良构化（foreignObject 里未闭合的 <br> 会让 XML 解析
+    // 只画出第一个错误之前的半张图）+ 补固有尺寸 + 注入卡片基础样式，离线打开与全屏灯箱一致。
     if (typeof opts.saveAs === 'function') {
         widgetActions.push({
             icon: 'save',
@@ -345,7 +395,7 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
                 const isAsync = !!ASYNC_RENDERERS[lang];
                 const ext = (isAsync || lang === 'svg') ? 'svg' : 'html';
                 const raw = isAsync ? (asyncSvg.get(node) || code) : code;
-                const content = ext === 'svg' ? svgXmlSafe(raw) : raw;
+                const content = ext === 'svg' ? svgStandalone(raw) : raw;
                 Promise.resolve(opts.saveAs({lang, kind, ext, content})).catch((e: any) => {
                     // 尽力而为：实现侧已 flash 提示，这里兜住避免 unhandled rejection
                 });
@@ -353,9 +403,10 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
         });
     }
     const actions = createBlockToolbar(widgetActions, {className: 'ai-widget-actions'});
-    // 卡头不再渲染语言 / 类型标签，操作钮浮在卡片右上角的内容之上、不占文档流
-    // （包层定位与显隐在 styles/ai.css 的 .ai-widget 段；卡片 overflow:hidden
-    // 会裁掉溢出到卡外的部分，故浮条必须挂在卡片内部，绝对定位在右上角 4px 内缩处）。
+    // 卡头不再渲染语言 / 类型标签，操作钮浮在卡片上边框之外的上方（绝对定位、不进文档流、
+    // 卡内不预留空间；包层定位与显隐在 styles/ai.css 的 .ai-widget 段）。浮条必须挂在卡片
+    // 根上：挂进 body 会被 body 的 contain:paint 盖住、点击吃不进来；卡片本身也不能
+    // overflow:hidden，否则浮出卡外的部分会被裁掉。
 
     const body = document.createElement('div');
     body.className = 'ai-widget-body';

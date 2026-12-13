@@ -250,12 +250,26 @@ export async function renderWordCloudToSvg(code: any, themeId: any) {
             svg = chart.renderToSVGString();
             // echarts-wordcloud 的逐词排布是 setTimeout 驱动的异步过程（库里 rAF 出现 0 次、
             // setTimeout 3 次），renderToSVGString 是同步快照——setOption 后立刻取图只会
-            // 拿到空场景（实测 233 B、无 <text>）。轮询到产物真画出词再返回，超时退回兜底布局。
-            const deadline = Date.now() + 1500;
-            while (!/<text[\s>]/i.test(svg) && Date.now() < deadline) {
+            // 拿到空场景（实测 233 B、无 <text>）。
+            // 只等「出现 <text>」不够：首帧时词刚被画上、位置还没排开（实测六个词全叠在中心），
+            // 必须等到快照稳定（连续两帧字节相同 = 逐词放置已停）再取，超时退回兜底布局。
+            const deadline = Date.now() + 3000;
+            let stableFrames = 0;
+            let settled = false;
+            while (Date.now() < deadline) {
+                if (/<text[\s>]/i.test(svg)) {
+                    stableFrames++;
+                    if (stableFrames >= 2) { settled = true; break; }
+                } else {
+                    stableFrames = 0;
+                }
                 await new Promise((resolve: any) => setTimeout(resolve, 60));
-                svg = chart.renderToSVGString();
+                const next = chart.renderToSVGString();
+                if (next !== svg) stableFrames = 0;
+                svg = next;
             }
+            // 超时仍在变 = 排布没停稳，宁可退兜底布局也不交一张叠字图
+            if (!settled) throw new Error('词云排布未稳定（超时）');
         } finally {
             chart.dispose();
         }

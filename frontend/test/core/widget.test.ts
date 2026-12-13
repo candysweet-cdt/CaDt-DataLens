@@ -12,6 +12,7 @@ import {
     preserveLocalImageSrc,
     restoreParkedWidgets,
     sanitizeWidgetCss,
+    svgStandalone,
     svgToDataUrl,
     svgXmlSafe,
     tallSvgNeedsUncap,
@@ -203,7 +204,7 @@ test('widget.js 长图兜底只覆盖 max-height，不碰作者显式高度', ()
         '作者显式高度/max-height 视为自管，跳过');
 });
 
-test('卡片高度：HTML 自然展开，SVG / 引擎产物只有一层 420px 滚动预览', () => {
+test('卡片高度：HTML 自然展开，SVG / 引擎产物只有一层 min(1080px,200vh) 滚动预览', () => {
     const css = readFileSync(new URL('../../src/styles/ai.css', import.meta.url), 'utf8');
     assert.match(css, /\.ai-widget-body \{[^}]*padding: 10px 12px;/,
         '卡片基础样式不再写死 max-height / overflow');
@@ -211,15 +212,16 @@ test('卡片高度：HTML 自然展开，SVG / 引擎产物只有一层 420px �
         '基础卡片不能同时限制 HTML 与图表');
     assert.match(css, /\.ai-widget\[data-widget-lang="html"\] \.ai-widget-body,\s*\.ai-widget\[data-widget-lang="htm"\] \.ai-widget-body \{[^}]*overflow: visible;/,
         'HTML / HTM 围栏按内容自然展开');
-    assert.match(css, /\.ai-widget:not\(\[data-widget-lang="html"\]\):not\(\[data-widget-lang="htm"\]\) \.ai-widget-body \{[^}]*max-height: 420px;[^}]*overflow: auto;/,
-        '图表只保留一层内联滚动预览');
+    assert.match(css, /\.ai-widget:not\(\[data-widget-lang="html"\]\):not\(\[data-widget-lang="htm"\]\) \.ai-widget-body \{[^}]*max-height: min\(1080px, 200vh\);[^}]*overflow: auto;/,
+        '图表只保留一层内联滚动预览（上限与 VISUAL_BUDGET.svgMaxHeight 同值）');
 });
 
 test('svgToDataUrl 生成可独立加载的 data URL，裸片段补 xmlns', () => {
     const full = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect/></svg>';
     const url = svgToDataUrl(full);
     assert.ok(url.startsWith('data:image/svg+xml;charset=utf-8,'), '前缀正确');
-    assert.equal(decodeURIComponent(url.slice(url.indexOf(',') + 1)), full, '内容原样编码');
+    const decodedFull = decodeURIComponent(url.slice(url.indexOf(',') + 1));
+    assert.ok(decodedFull.startsWith(full.slice(0, 12)), '原 SVG 开头保留');
 
     const bare = '<svg viewBox="0 0 10 10"><rect/></svg>';
     const bareUrl = svgToDataUrl(bare);
@@ -228,6 +230,32 @@ test('svgToDataUrl 生成可独立加载的 data URL，裸片段补 xmlns', () =
     assert.equal((decoded.match(/xmlns=/g) || []).length, 1, '只补一次，不重复');
 
     assert.equal(svgToDataUrl(null), 'data:image/svg+xml;charset=utf-8,');
+});
+
+test('svgStandalone 给只有 viewBox 的 SVG 补固有尺寸（全屏灯箱才能放大）', () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 120"><rect/></svg>';
+    const out = svgStandalone(svg);
+    assert.match(out, /width="560" height="120"/, '固有尺寸取 viewBox 宽高');
+    // 已带尺寸的尊重原值，不重复补
+    const sized = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 560 120"><rect/></svg>';
+    assert.equal(svgStandalone(sized).match(/width=/g)?.length, 1, '已带 width 不重复补');
+    // 无 viewBox 时不补（没有可换算的尺寸）
+    const noVb = '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>';
+    assert.ok(!/width="/.test(svgStandalone(noVb)), '无 viewBox 不补尺寸');
+});
+
+test('svgStandalone 注入卡片基础样式（:host→:root + 当前主题色值），图片上下文里变量可解析', () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 120"><g class="c-blue"><rect fill="var(--node-bg)"/></g></svg>';
+    const out = svgStandalone(svg);
+    assert.ok(out.includes(':root{'), '必须注入 :root 规则（图片里没有 :host）');
+    assert.ok(out.includes('--text:'), '必须注入当前主题色值（node 环境走兜底色）');
+    assert.ok(out.includes('.c-blue'), 'c-* 身份规则必须在注入的基础样式里');
+    assert.ok(out.includes('--node-bg'), '节点变量定义必须在');
+    // 已有 <style> 时追加到其后，不新建第二个 style
+    const withStyle = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><style>.a{fill:red}</style><rect/></svg>';
+    const out2 = svgStandalone(withStyle);
+    assert.equal((out2.match(/<style\b/g) || []).length, 1, '已有 style 时只追加不新建');
+    assert.ok(out2.indexOf(':root{') < out2.indexOf('.a{fill:red}'), '注入在原 style 内容之前（同块内顺序不影响变量解析）');
 });
 
 test('全屏按钮只给 SVG 类卡片，且经 opts.openFullscreen 回调', () => {
@@ -250,19 +278,23 @@ test('卡头操作钮走通用工具条图标钮：源码/复制/全屏或预览
     // 卡头不再渲染语言 / 类型标签，工具条挂在卡片根上浮在右上角
     assert.doesNotMatch(src, /ai-widget-bar|ai-widget-tag|ai-widget-label/, '卡头标签已移除');
     assert.match(src, /node\.insertBefore\(actions, node\.firstChild\);/,
-        '浮条必须挂在卡片根节点上（卡片是定位上下文），浮在内容右上角');
+        '浮条必须挂在卡片根节点上（卡片是定位上下文），浮在卡片上边框之外的上方');
 });
 
-test('围栏浮条样式：卡片不自带底色、不预留空行，浮条浮在内容右上角、悬停/聚焦显形', () => {
+test('围栏浮条样式：卡片不自带底色、不裁卡外溢出，浮条浮在卡外上方、悬停/聚焦显形', () => {
     const css = readFileSync(new URL('../../src/styles/ai.css', import.meta.url), 'utf8');
     assert.match(css, /\.ai-widget \{[^}]*position: relative;/,
-        '卡片必须是定位上下文，浮条才能浮在它右上角');
+        '卡片必须是定位上下文，浮条才能浮在它顶部');
     assert.match(css, /\.ai-widget \{[^}]*background: transparent;/,
         '可视化围栏不自带底色（图直接落在消息区上，不再多出一块「纸」）');
+    assert.doesNotMatch(css.match(/\.ai-widget \{[^}]*\}/)?.[0] || '', /overflow:\s*hidden/,
+        '卡片不得 overflow:hidden——会把浮出卡外的浮条裁掉');
     assert.doesNotMatch(css, /\.ai-widget\[data-widget-ready\] \{[^}]*padding-top/,
-        '卡片不得为浮条预留行内空间——预留位就是那条空行');
-    assert.match(css, /\.ai-widget-actions \{[^}]*position: absolute;[^}]*top: var\(--sp-2\);[^}]*right: var\(--sp-2\);/,
-        '浮条必须绝对定位在卡片右上角（内缩 --sp-2），浮在内容之上、不占文档流');
+        '卡片内不得为浮条预留行内空间——浮条在卡外上方、不占文档流');
+    // 抬层走 ai.css 自己的局部层叠令牌 --ai-z-base（= 1）：几何裸值护栏只认 var(--…)，
+    // 这里直接写 1 会被 test/core/style-token-guard.test.ts 判红。
+    assert.match(css, /\.ai-widget-actions \{[^}]*position: absolute;[^}]*top: calc\(-1 \* \(var\(--sp-7\) \+ 2 \* var\(--sp-1\) \+ 1px\)\);[^}]*right: 0;[^}]*z-index: var\(--ai-z-base\);/,
+        '浮条必须绝对定位浮在卡片上边框之外的上方（负 top 整条落卡外）且抬层，元素本身不进文档流、也不被内容层盖住');
     assert.match(css, /\.ai-widget-actions \{[^}]*opacity: 0;[^}]*pointer-events: none;/,
         '浮条默认隐藏');
     assert.match(css, /\.ai-widget:hover > \.ai-widget-actions,\s*\.ai-widget:focus-within > \.ai-widget-actions \{[^}]*opacity: 1;[^}]*pointer-events: auto;/,

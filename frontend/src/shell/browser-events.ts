@@ -23,11 +23,11 @@ export interface BrowserEventsDeps {
     clearInterval?: (id: any) => void;
 }
 
-/** 订阅浏览器事件，返回卸载函数（移除 resize 监听并清定时器）。 */
+/** 订阅浏览器事件，返回卸载函数（解绑本次的事件处理器、移除 resize 监听并清定时器）。 */
 export function subscribeBrowserEvents(deps: BrowserEventsDeps): () => void {
     const findDoc = (data: any) => deps.getDocs().find((d: any) => d.id === (data && data.id));
 
-    deps.appEvents.onWindowOrBroadcast('browser-nav', (data: any) => {
+    const offNav = deps.appEvents.onWindowOrBroadcast('browser-nav', (data: any) => {
         const doc = findDoc(data);
         if (!doc) return;
         if (data.loading !== undefined) doc.loading = !!data.loading;
@@ -53,18 +53,18 @@ export function subscribeBrowserEvents(deps: BrowserEventsDeps): () => void {
     // 保留这个订阅是为了将来接 DocumentTitleChanged（SPA 内改 document.title 不触发
     // 导航事件，只能走独立通道）。不要因为「看着像死代码」就删——删了将来要重新找。
     // 也别把它当成标题的常规来源。
-    deps.appEvents.onWindowOrBroadcast('browser-title', (data: any) => {
+    const offTitle = deps.appEvents.onWindowOrBroadcast('browser-title', (data: any) => {
         const doc = findDoc(data);
         if (doc && data && data.title) deps.updateBrowserTitle(doc, data.title);
     });
 
-    deps.appEvents.onWindowOrBroadcast('browser-error', (data: any) => {
+    const offError = deps.appEvents.onWindowOrBroadcast('browser-error', (data: any) => {
         const doc = findDoc(data);
         if (doc) deps.flash('浏览器进程异常，标签页可能需要重新打开', true);
     });
 
     // 页面元素拾取回传（Go 的 MessageCallback → browser-pick）：只把本窗口标签页的载荷交给会话。
-    deps.appEvents.onWindowOrBroadcast('browser-pick', (data: any) => {
+    const offPick = deps.appEvents.onWindowOrBroadcast('browser-pick', (data: any) => {
         const doc = findDoc(data);
         if (!doc) return;
         if (typeof deps.onBrowserPick === 'function') deps.onBrowserPick(doc, data && data.payload);
@@ -78,7 +78,14 @@ export function subscribeBrowserEvents(deps: BrowserEventsDeps): () => void {
         deps.syncAllBrowserTabs();
     }, 250);
 
+    let disposed = false;
     return () => {
+        if (disposed) return;
+        disposed = true;
+        // 同名事件还可能有别的消费者，只移除本次注册的处理器。
+        for (const off of [offNav, offTitle, offError, offPick]) {
+            if (typeof off === 'function') off();
+        }
         clearIntervalFn(timer);
         deps.window.removeEventListener('resize', deps.syncAllBrowserTabs);
     };

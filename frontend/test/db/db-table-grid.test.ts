@@ -5,6 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {createDbTablePane} from '../../src/db/grid/db-table-grid.ts';
+import {byClass, mountDbPaneDom} from '../_helpers/db-pane-dom.ts';
 
 const src = readFileSync(fileURLToPath(new URL('../../src/db/grid/db-table-grid.ts', import.meta.url)), 'utf8');
 
@@ -26,4 +28,27 @@ test('表浏览：每次请求带取消句柄，新请求先取消旧请求', ()
     assert.ok(/queryId: queryID/.test(src), 'DBBrowse 必须带 queryId，后端才能登记到 DBCancel');
     assert.ok(/deps\.backend\.DBCancel\(session\.id, queryID\)/.test(src), '旧浏览请求必须走统一取消入口');
     assert.ok(/let browseRequestSeq = 0/.test(src), '取消句柄必须跨表标签页唯一');
+});
+
+test('数据表：提交、移除筛选与移除排序三个图标按钮在挂载时即有独立名称', (t) => {
+    mountDbPaneDom(t);
+    const pane = createDbTablePane({
+        backend: {DBDescribe: () => new Promise(() => {})},
+        flash() {}, logActivity() {}, copyText() {}, settings: {}, ctxMenu: {open() {}},
+    }, {id: 'sid', editable: true}, 'main', 'sample');
+    const toolbar = byClass(pane.el, 'db-table-toolbar');
+    const actions = Array.from(byClass(toolbar, 'db-table-actions').children) as HTMLButtonElement[];
+    const submit = actions.find(b => b.dataset.tip?.startsWith('提交'));
+    assert.ok(submit);
+    assert.equal(submit.getAttribute('aria-label'), submit.dataset.tip);
+    const filters = byClass(pane.el, 'db-table-filters');
+    const controls = Array.from(filters.children) as HTMLElement[];
+    for (const [label, name] of [['加条件', '移除筛选条件'], ['加排序列', '移除排序列']]) {
+        const add = controls.find(b => b.innerHTML.includes(label));
+        assert.ok(add);
+        add.click();
+        const list = controls[controls.indexOf(add) - 1];
+        const row = byClass(list, 'db-filter-cond');
+        assert.equal(byClass(row, 'dlg-btn').getAttribute('aria-label'), name);
+    }
 });

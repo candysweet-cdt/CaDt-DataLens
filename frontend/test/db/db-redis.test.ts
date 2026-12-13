@@ -3,6 +3,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createDbRedisKeyPane} from '../../src/db/views/db-redis-view.ts';
+import {byClass, mountDbPaneDom} from '../_helpers/db-pane-dom.ts';
 
 import {
     kindLabel, redisPrefixTree, redisGroupPrefix, redisKeyDisplayName, redisTTLLabel, redisTTLDraftAction, REDIS_KEY_SEP,
@@ -88,4 +90,31 @@ test('redisTTLDraftAction：0 必须走删除确认，-1 永久，其余负数�
     assert.equal(redisTTLDraftAction(-2), 'invalid');
     assert.equal(redisTTLDraftAction(Number.NaN), 'invalid');
     assert.equal(redisTTLDraftAction(60), 'set');
+});
+
+test('Redis 键头部：不用悬停或聚焦即可读出三个图标按钮，权限和操作不变', (t) => {
+    mountDbPaneDom(t);
+    for (const editable of [true, false]) {
+        const reads: unknown[][] = [];
+        const prompts: string[] = [];
+        const pane = createDbRedisKeyPane({
+            backend: {DBRedisFetchValue(...args) { reads.push(args); return new Promise(() => {}); }},
+            flash() {}, logActivity() {}, overlayStack: {},
+            openConfirmDialog(message) { prompts.push(message); },
+        }, {id: 'sid', editable}, 0, 'demo');
+        const head = byClass(pane.el, 'db-redis-head');
+        const buttons = Array.from(byClass(head, 'db-redis-headbtns').children) as HTMLButtonElement[];
+        const labels = ['重新读取', '修改 TTL', '删除键'];
+        assert.deepEqual(buttons.map(b => b.getAttribute('aria-label')), labels);
+        assert.deepEqual(buttons.map(b => b.dataset.tip), labels);
+        assert.deepEqual(buttons.map(b => b.hidden), [false, !editable, !editable]);
+        buttons[0].click();
+        assert.deepEqual(reads, [['sid', 0, 'demo'], ['sid', 0, 'demo']]);
+        if (editable) {
+            buttons[2].click();
+            assert.equal(prompts.length, 1);
+            assert.match(prompts[0], /demo/);
+        }
+        pane.dispose();
+    }
 });
