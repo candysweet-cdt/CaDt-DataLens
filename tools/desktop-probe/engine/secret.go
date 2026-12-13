@@ -1,0 +1,132 @@
+//go:build windows
+
+package engine
+
+// secret.go：宿主保管并下发的凭据。模型只拿到引用（cred_1），明文只经宿主到 Worker 的管道，
+// 不进工具参数、会话记录和模型上下文。凭据只能写入受保护的密码框：目标不是密码框就拒绝，
+// 防止把密码填进验证码、搜索框一类的地方。
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+const secretLifetime = 15 * time.Minute
+
+var secretRefName = regexp.MustCompile(`^cred_[1-9][0-9]{0,3}$`)
+
+type secretItem struct {
+	label, value string
+	expires      time.Time
+}
+
+type secretStore struct {
+	mu    sync.Mutex
+	owner string
+	items map[string]secretItem
+}
+
+// secrets 只存在于 Worker 进程内存：空闲回收后自然清空，宿主在每次启动后重新下发。
+var secrets secretStore
+
+// errSecretShape 表示宿主发来的指令不合规。文案里绝不带参数内容。
+var errSecretShape = errors.New("凭据指令无效")
+
+func (s *secretStore) apply(raw json.RawMessage) error {
+	var msg struct {
+		Owner  string `json:"owner"`
+		Action string `json:"action"` // replace：整体替换为本次清单；clear：全部清空
+		Items  []struct {
+			Ref   string `json:"ref"`
+			Label string `json:"label"`
+			Value string `json:"value"`
+		} `json:"items"`
+	}
+	if json.Unmarshal(raw, &msg) != nil {
+		return errSecretShape
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if msg.Action == "clear" {
+		s.owner, s.items = "", nil
+		return nil
+	}
+	// 空清单等价于清空：用户撤回凭据时宿主就是这样下发的。
+	if msg.Action != "replace" || len(msg.Items) > 8 {
+		return errSecretShape
+	}
+	items := map[string]secretItem{}
+	now := time.Now()
+	for _, item := range msg.Items {
+		if !secretRefName.MatchString(item.Ref) || item.Value == "" || len(item.Value) > 1024 || strings.ContainsRune(item.Value, 0) {
+			return errSecretShape
+		}
+		items[item.Ref] = secretItem{label: truncate(strings.TrimSpace(item.Label), 40), value: item.Value, expires: now.Add(secretLifetime)}
+	}
+	s.owner, s.items = strings.TrimSpace(msg.Owner), items
+	return nil
+}
+
+func (s *secretStore) lookup(ref string) (secretItem, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	item, ok := s.items[ref]
+	if !ok || time.Now().After(item.expires) {
+		return secretItem{}, false
+	}
+	return item, true
+}
+
+func (s *secretStore) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, item := range s.items {
+		if time.Now().Before(item.expires) {
+			n++
+		}
+	}
+	return n
+}
+
+// catalog 只列引用与用途，不含值。
+func (s *secretStore) catalog() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var refs []string
+	for ref, item := range s.items {
+		if time.Now().Before(item.expires) {
+			refs = append(refs, ref)
+			if item.label != "" {
+				refs[len(refs)-1] += "(" + item.label + ")"
+			}
+		}
+	}
+	return strings.Join(refs, ", ")
+}
+
+const (
+	writeSecret = "secret"
+	writeText   = "text"
+)
+
+// secretAllowed 决定一次写入是否成立。
+//   - 凭据：目标必须是确认过的密码框，读不到受保护属性同样拒绝。
+//   - 明文：用户没有安全提供过凭据时保持兼容；一旦提供过，密码框就不再接受明文。
+func secretAllowed(mode string, targetPassword, known bool, offered int) error {
+	if mode == writeSecret {
+		if !known || !targetPassword {
+			return errors.New("凭据只能写入受保护的密码框；当前目标不是密码框，未写入。请用 Observe 找到标记 protected 的输入框，再用 Type(secret=引用, protected=序号) 写入")
+		}
+		return nil
+	}
+	if targetPassword && offered > 0 {
+		return fmt.Errorf("密码框不接受明文 text；请改用 secret=引用（可用：%s）", secrets.catalog())
+	}
+	return nil
+}

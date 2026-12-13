@@ -17,11 +17,15 @@ import "encoding/json"
 //   - PrepareServer 空：不做 spawn 前自愈。
 //   - ImageToModel 空：结果里的图只在文本里给路径，不产生 CallResult.Image；
 type Deps struct {
-	ConfigDir     func() string
-	Logf          func(level, format string, args ...any)
-	Version       string
-	ImageSaver    func(mime string, data []byte) (string, error)
-	PrepareServer func(cfg MCPServerConfig)
+	DesktopSchema func() ([]byte, error)
+	RemovePython  func(func() error) error
+	// DesktopOverlay 由宿主持有，跨 Worker 空闲回收。返回关闭方法与事件入口。
+	DesktopOverlay func() (closeOverlay func(), handle func(string, int32, int32), err error)
+	ConfigDir      func() string
+	Logf           func(level, format string, args ...any)
+	Version        string
+	ImageSaver     func(mime string, data []byte) (string, error)
+	PrepareServer  func(cfg MCPServerConfig)
 	// ReadSources 覆盖默认的 mcp.json 读取：v2（tools.json）由宿主翻译成 MCPConfig 后注入。
 	// 给了它，本包就不再直接读 mcp.json——P1 之后运行态的唯一来源是 v2。
 	ReadSources func() (MCPConfig, error)

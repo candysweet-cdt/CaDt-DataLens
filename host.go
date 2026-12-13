@@ -18,7 +18,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -300,28 +299,9 @@ func newPluginsBindings(manager *plugins.Manager) *plugins.Bindings {
 // 宿主侧接线（位置表与删除动作）在 NewApp 的装配段；这里只剩「WebView2 起来之前
 // 执行上次排下待清理项」的入口（main.go 调 app.applyPendingStorageCleanup）。
 
-// registeredWorktreePaths 读全部会话 meta 的 worktree.path（唯一归属凭证；
-// _stub 占位会话的 meta 同样参与判定）。读失败按空处理——孤儿判定宁缺勿滥。
+// registeredWorktreePaths 只接受完整登记。nil 表示本轮不可判断，不是零登记。
 func (a *App) registeredWorktreePaths() []string {
-	paths := []string{}
-	metas, err := a.Service.AISessionList()
-	if err != nil {
-		return paths
-	}
-	for _, raw := range metas {
-		var meta struct {
-			Worktree *struct {
-				Path string `json:"path"`
-			} `json:"worktree"`
-		}
-		if json.Unmarshal([]byte(raw), &meta) != nil || meta.Worktree == nil {
-			continue
-		}
-		if meta.Worktree.Path != "" {
-			paths = append(paths, meta.Worktree.Path)
-		}
-	}
-	return paths
+	return sessionstore.RegisteredWorktreePaths(a.sessionStore)
 }
 
 // storageLocation 报告应用真正写数据的位置。已有构造函数的全部复用，

@@ -69,6 +69,17 @@ func ApplyConfigFromDisk(c *Client) error {
 // MCPWriteConfig 保存配置：写入期校验拒绝坏条目 → 原子落盘 → 应用到运行态
 // （停掉的旧进程等待关闭确认后才替换，见 applyConfig）。
 func (c *Client) MCPWriteConfig(cfg MCPConfig) error {
+	if cfg.DesktopEdit == "uninstall-python" {
+		if c.deps.RemovePython == nil {
+			return errors.New("当前环境不支持卸载")
+		}
+		return c.deps.RemovePython(func() error {
+			if err := c.deps.writeConfig(cfg); err != nil {
+				return err
+			}
+			return ApplyConfigFromDisk(c)
+		})
+	}
 	for name, s := range cfg.MCPServers {
 		if err := ValidateServer(name, s); err != nil {
 			return err
@@ -76,6 +87,10 @@ func (c *Client) MCPWriteConfig(cfg MCPConfig) error {
 	}
 	if err := c.deps.writeConfig(cfg); err != nil {
 		return err
+	}
+	if cfg.DesktopGo || cfg.DesktopEdit != "" {
+		// 以宿主重新构造的命令和白名单为准，绝不直接运行前端传来的合成行。
+		return ApplyConfigFromDisk(c)
 	}
 	if mgr := c.manager(); mgr != nil {
 		mgr.ApplyConfig(cfg)
@@ -143,6 +158,10 @@ func (c *Client) MCPSetServerEnabled(name string, enabled bool) error {
 	}
 	s.Enabled = &enabled
 	cfg.MCPServers[name] = s
+	if cfg.DesktopGo && name == "windows" {
+		cfg.DesktopEdit = "update"
+		return c.MCPWriteConfig(cfg)
+	}
 	if err := c.deps.writeConfig(cfg); err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"desktopprobe/engine"
 	"embed"
 	"fmt"
 	"os"
@@ -65,6 +66,16 @@ func cliUsageText() string {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--desktop-worker" {
+		if len(os.Args) != 2 {
+			os.Exit(2)
+		}
+		if err := engine.RunDesktopWorker(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	disableMiniMenu()
 	// 顶层 --help / --version：纯信息查询，不进单实例转发、不建窗口（在 installercli
 	// 之前判定；--convert / patchcli 各自的子命令 usage 由这里统一拼接，原分支已删）。

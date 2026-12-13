@@ -1,0 +1,366 @@
+{
+  "version": "2026.12.13.5",
+  "source": "内置",
+  "presets": [
+    {
+      "id": "zhipu",
+      "name": "智谱 GLM",
+      "group": "常用平台",
+      "description": "图像生成（GLM-Image）与视频生成（CogVideoX-3，异步）",
+      "baseUrl": "https://open.bigmodel.cn/api/paas/v4",
+      "auth": {"type": "bearer", "env": "ZHIPU_API_KEY"},
+      "tools": {
+        "image": {
+          "path": "/images/generations",
+          "request": "json",
+          "body": {"model": "glm-image", "prompt": "{{prompt}}"},
+          "response": "products",
+          "productsPath": "data",
+          "kind": "image"
+        },
+        "video": {
+          "path": "/videos/generations",
+          "request": "json",
+          "body": {"model": "cogvideox-3", "prompt": "{{prompt}}"},
+          "kind": "video",
+          "async": {
+            "jobIdPath": "id",
+            "poll": {
+              "path": "/async-result/{{jobId}}",
+              "intervalSec": 10,
+              "maxWaitSec": 900,
+              "statusPath": "task_status",
+              "done": ["SUCCESS"],
+              "failed": ["FAIL"]
+            },
+            "fetch": {
+              "path": "/async-result/{{jobId}}",
+              "response": "products",
+              "productsPath": "video_result",
+              "productURL": "url",
+              "saveTo": "{{workspace}}/.cadt/gen/video/"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "siliconflow",
+      "name": "硅基流动",
+      "group": "常用平台",
+      "description": "图像（Kolors）、转写（SenseVoice）与视频（MiniMax H3）",
+      "baseUrl": "https://api.siliconflow.cn/v1",
+      "auth": {"type": "bearer", "env": "SILICONFLOW_API_KEY"},
+      "tools": {
+        "image": {
+          "path": "/images/generations",
+          "request": "json",
+          "body": {"model": "Kwai-Kolors/Kolors", "prompt": "{{prompt}}", "image_size": "1024x1024"},
+          "response": "products",
+          "productsPath": "images",
+          "kind": "image"
+        },
+        "asr": {
+          "path": "/audio/transcriptions",
+          "request": "multipart",
+          "fileField": "file",
+          "fileParam": "path",
+          "fields": {"model": "FunAudioLLM/SenseVoiceSmall"},
+          "result": {"text": "text"},
+          "accept": ["wav", "mp3", "ogg", "opus", "m4a"]
+        },
+        "video": {
+          "path": "/video/submit",
+          "request": "json",
+          "body": {"model": "MiniMaxAI/MiniMax-H3", "prompt": "{{prompt}}", "duration": 5, "resolution": "768p"},
+          "kind": "video",
+          "async": {
+            "jobIdPath": "requestId",
+            "poll": {
+              "path": "/video/status",
+              "method": "POST",
+              "body": {"requestId": "{{jobId}}"},
+              "intervalSec": 10,
+              "maxWaitSec": 1800,
+              "statusPath": "status",
+              "done": ["Succeed"],
+              "failed": ["Failed"]
+            },
+            "fetch": {
+              "path": "/video/status",
+              "method": "POST",
+              "body": {"requestId": "{{jobId}}"},
+              "response": "products",
+              "productsPath": "results.videos",
+              "productURL": "url",
+              "saveTo": "{{workspace}}/.cadt/gen/video/"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "volcengine",
+      "name": "火山方舟",
+      "group": "常用平台",
+      "description": "图像（Seedream，同步）与视频（Seedance，异步任务）",
+      "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+      "auth": {"type": "bearer", "env": "ARK_API_KEY"},
+      "tools": {
+        "image": {
+          "path": "/images/generations",
+          "request": "json",
+          "body": {"model": "doubao-seedream-5-5-261028", "prompt": "{{prompt}}", "size": "2K", "response_format": "url"},
+          "response": "products",
+          "productsPath": "data",
+          "kind": "image"
+        },
+        "video": {
+          "path": "/contents/generations/tasks",
+          "request": "json",
+          "body": {
+            "model": "doubao-seedance-2-0-260128",
+            "content": [{"type": "text", "text": "{{prompt}}"}],
+            "ratio": "16:9",
+            "duration": 5
+          },
+          "kind": "video",
+          "async": {
+            "jobIdPath": "id",
+            "poll": {
+              "path": "/contents/generations/tasks/{{jobId}}",
+              "intervalSec": 10,
+              "maxWaitSec": 1800,
+              "statusPath": "status",
+              "done": ["succeeded"],
+              "failed": ["failed", "cancelled"]
+            },
+            "fetch": {
+              "path": "/contents/generations/tasks/{{jobId}}",
+              "response": "products",
+              "productsPath": "content",
+              "productURL": "video_url",
+              "saveTo": "{{workspace}}/.cadt/gen/video/"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "minimax",
+      "name": "MiniMax",
+      "group": "常用平台",
+      "description": "图像生成（image-01）",
+      "baseUrl": "https://api.minimax.cn/v1",
+      "auth": {"type": "bearer", "env": "MINIMAX_API_KEY"},
+      "tools": {
+        "image": {
+          "path": "/image_generation",
+          "request": "json",
+          "body": {"model": "image-01", "prompt": "{{prompt}}", "aspect_ratio": "1:1", "response_format": "url", "n": 1},
+          "response": "products",
+          "productsPath": "data.image_urls",
+          "kind": "image"
+        }
+      }
+    },
+    {
+      "id": "bailian",
+      "name": "阿里云百炼",
+      "group": "常用平台",
+      "description": "图像生成（Qwen-Image，OpenAI 兼容同步接口）",
+      "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "auth": {"type": "bearer", "env": "DASHSCOPE_API_KEY"},
+      "tools": {
+        "image": {
+          "path": "/images/generations",
+          "request": "json",
+          "body": {"model": "qwen-image-3.0", "prompt": "{{prompt}}", "response_format": "url"},
+          "response": "products",
+          "productsPath": "data",
+          "kind": "image"
+        }
+      }
+    },
+    {
+      "id": "firecrawl",
+      "name": "Firecrawl",
+      "group": "只补搜索与抓取",
+      "description": "网页抓取并转成 Markdown 正文",
+      "baseUrl": "https://api.firecrawl.dev",
+      "auth": {"type": "bearer", "env": "FIRECRAWL_API_KEY"},
+      "tools": {
+        "fetch": {
+          "path": "/v1/scrape",
+          "request": "json",
+          "body": {"url": "{{url}}", "formats": ["markdown"], "onlyMainContent": true},
+          "result": {"text": "data.markdown", "title": "data.metadata.title"}
+        }
+      }
+    },
+    {
+      "id": "jina",
+      "name": "Jina Reader",
+      "group": "只补搜索与抓取",
+      "description": "抓取网页并返回 Markdown 正文",
+      "baseUrl": "https://r.jina.ai",
+      "auth": {"type": "bearer", "env": "JINA_API_KEY"},
+      "tools": {
+        "fetch": {
+          "path": "/{{url}}",
+          "method": "GET",
+          "response": "text"
+        }
+      }
+    },
+    {
+      "id": "tavily",
+      "name": "Tavily",
+      "group": "只补搜索与抓取",
+      "description": "面向 AI 的网页搜索",
+      "baseUrl": "https://api.tavily.com",
+      "auth": {"type": "bearer", "env": "TAVILY_API_KEY"},
+      "tools": {
+        "search": {
+          "path": "/search",
+          "request": "json",
+          "body": {"query": "{{query}}", "max_results": "{{maxResults}}"},
+          "result": {"text": "results"}
+        }
+      }
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "group": "常用平台",
+      "description": "搜索、抓取、OCR、语音转写与朗读（DeepSeek 全家桶应用 API）",
+      "baseUrl": "https://api.deepseek.com/v1/tools",
+      "auth": {"type": "bearer", "env": "BRIDGE_API_KEY"},
+      "tools": {
+        "search": {
+          "path": "/search",
+          "request": "json",
+          "body": {"query": "{{query}}", "count": "{{maxResults}}"},
+          "result": {"text": "results"}
+        },
+        "fetch": {
+          "path": "/fetch",
+          "request": "json",
+          "body": {"url": "{{url}}"},
+          "result": {"text": "content", "title": "title"}
+        },
+        "ocr": {
+          "path": "/ocr",
+          "request": "multipart",
+          "fileField": "file",
+          "fileParam": "path",
+          "fields": {"purpose": "{{purpose}}"},
+          "result": {"text": "pages"},
+          "accept": ["png", "jpg", "jpeg", "webp", "pdf"]
+        },
+        "tts": {
+          "path": "/tts",
+          "request": "json",
+          "body": {"text": "{{text}}", "voice_id": "{{voice}}", "format": "wav", "filter_markdown": true},
+          "response": "binary",
+          "saveTo": "{{workspace}}/.cadt/gen/tts/",
+          "kind": "tts"
+        },
+        "asr": {
+          "path": "/asr",
+          "request": "multipart",
+          "fileField": "file",
+          "fileParam": "path",
+          "result": {"text": "text"},
+          "accept": ["wav", "opus", "ogg", "mp3"]
+        }
+      }
+    },
+    {
+      "id": "candysweet-gateway",
+      "name": "自建网关",
+      "hidden": true,
+      "description": "自建聚合网关（OCR / 朗读 / 转写 / 图像 / 视频）",
+      "baseUrl": "https://106.13.4.190/v1",
+      "auth": {"type": "bearer", "env": "BRIDGE_API_KEY"},
+      "tools": {
+        "ocr": {
+          "path": "/tools/ocr",
+          "request": "multipart",
+          "fileField": "file",
+          "fileParam": "path",
+          "fields": {"mode": "vl"},
+          "result": {"text": "markdown"},
+          "accept": ["png", "jpg", "jpeg", "webp"]
+        },
+        "tts": {
+          "path": "/tools/tts",
+          "request": "json",
+          "body": {"input": "{{text}}", "model": "cosyvoice3", "voice": "{{voice}}"},
+          "response": "binary",
+          "saveTo": "{{workspace}}/.cadt/gen/tts/",
+          "kind": "tts"
+        },
+        "asr": {
+          "path": "/tools/asr",
+          "request": "multipart",
+          "fileField": "file",
+          "fileParam": "path",
+          "result": {"text": "text"},
+          "accept": ["wav", "mp3", "ogg", "opus", "m4a"]
+        },
+        "image": {
+          "path": "/images/generations",
+          "request": "json",
+          "body": {
+            "model": "Qwen/Qwen-Image-2.1",
+            "prompt": "{{prompt}}",
+            "size": "{{size}}",
+            "n": "{{n}}",
+            "seed": "{{seed}}",
+            "response_format": "b64_json"
+          },
+          "response": "products",
+          "productsPath": "data",
+          "kind": "image",
+          "edit": {
+            "path": "/images/edits",
+            "request": "multipart",
+            "fileField": "image",
+            "fileParams": "reference",
+            "fields": {"prompt": "{{prompt}}", "size": "{{size}}"},
+            "response": "products",
+            "productsPath": "data",
+            "kind": "image"
+          }
+        },
+        "video": {
+          "path": "/videos",
+          "request": "json",
+          "body": {
+            "task": "t2va",
+            "prompt": "{{prompt}}",
+            "target": {"short_edge": 480, "duration_seconds": 5}
+          },
+          "kind": "video",
+          "async": {
+            "jobIdPath": "id",
+            "poll": {
+              "path": "/videos/{{jobId}}",
+              "intervalSec": 10,
+              "maxWaitSec": 1800,
+              "statusPath": "status",
+              "done": ["completed", "succeeded"],
+              "failed": ["failed", "error", "canceled"]
+            },
+            "fetch": {
+              "path": "/videos/{{jobId}}/content",
+              "response": "binary",
+              "saveTo": "{{workspace}}/.cadt/gen/video/"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

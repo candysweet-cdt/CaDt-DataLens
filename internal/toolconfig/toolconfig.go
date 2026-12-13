@@ -173,8 +173,16 @@ type CapabilitySlot struct {
 	Backends     []Backend `json:"backends"`
 }
 
+// DesktopGo 仅保存执行器选择和授权，程序路径每次按宿主位置解析。
+type DesktopGo struct {
+	Selected     bool     `json:"selected"`
+	Enabled      bool     `json:"enabled"`
+	EnabledTools []string `json:"enabledTools"`
+}
+
 // Config tools.json 的完整结构。
 type Config struct {
+	DesktopGo    *DesktopGo                `json:"desktopGo,omitempty"`
 	Version      int                       `json:"version"`
 	Enabled      *bool                     `json:"enabled,omitempty"` // MCP 客户端总开关：缺省 = 启用
 	Sources      map[string]Source         `json:"sources"`
@@ -255,6 +263,11 @@ func NormalizeReport(cfg Config) (Config, []string) {
 	out := Default()
 	out.Enabled = cfg.Enabled
 	out.BridgeMailboxEnabled = cfg.BridgeMailboxEnabled
+	if cfg.DesktopGo != nil {
+		pref := *cfg.DesktopGo
+		pref.EnabledTools = append([]string(nil), pref.EnabledTools...)
+		out.DesktopGo = &pref
+	}
 	if cfg.SearchCount > 0 {
 		out.SearchCount = cfg.SearchCount
 	}

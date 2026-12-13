@@ -1,0 +1,315 @@
+//go:build windows
+
+package engine
+
+// worker.go：仅在独立子进程启用的桌面租约、急停和超时边界。
+// 阻塞的第三方 COM 调用不能安全抢占，取消时终止本 Worker，由宿主重建。
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+var workerActive atomic.Bool
+var workerStopping atomic.Bool
+var workerInput atomic.Pointer[inputLease]
+var workerSend sync.Mutex
+var heldInputs = map[uint32]input{}
+
+// DesktopWorkerSchema 与 Worker 握手共用同一工具表，读取时无需初始化 COM。
+func DesktopWorkerSchema() ([]byte, error) { return json.Marshal(workerTools()) }
+
+func workerTools() []toolDef {
+	tools := append([]toolDef(nil), probeTools...)
+	for i := range tools {
+		t := &tools[i]
+		t.InputSchema = maps.Clone(t.InputSchema)
+		props := maps.Clone(t.InputSchema["properties"].(map[string]any))
+		t.InputSchema["properties"] = props
+		delete(props, "save_path")
+		switch t.Name {
+		case "Screenshot":
+			t.Description = "Return a PNG of the screen or window without writing files."
+		case "App":
+			t.Description = "List packages, launch an installed app, resize/switch windows or navigate a browser."
+			props["mode"] = strProp("packages | launch | resize | switch | ensure (unique title or launch once) | navigate (alias, http(s) url)")
+			for _, k := range []string{"executable", "cwd", "args"} {
+				delete(props, k)
+			}
+		}
+		extendDesktopSchema(t, props)
+		shortenWorkerHelp(t, props)
+	}
+	return tools
+}
+
+type inputLease struct {
+	foreground uintptr
+	stamp      atomic.Uint32
+}
+
+func RunDesktopWorker() error {
+	for _, f := range []*os.File{os.Stdin, os.Stdout} {
+		if f == nil {
+			return fmt.Errorf("worker requires stdio")
+		}
+		kind, err := windows.GetFileType(windows.Handle(f.Fd()))
+		if err != nil || kind != windows.FILE_TYPE_PIPE {
+			return fmt.Errorf("worker requires pipes")
+		}
+	}
+	name, _ := windows.UTF16PtrFromString(`Local\CaDt-DataLens-DesktopWorker-v1`)
+	lock, err := windows.CreateMutex(nil, false, name)
+	if lock != 0 {
+		defer windows.CloseHandle(lock)
+	}
+	if err != nil {
+		if err == windows.ERROR_ALREADY_EXISTS {
+			return fmt.Errorf("desktop_worker_busy: 当前 Windows 会话已有桌面执行器，请先退出其他控制任务或测试进程")
+		}
+		return fmt.Errorf("当前桌面已有 Worker 或锁不可用: %w", err)
+	}
+	setDPIAware()
+	workerActive.Store(true)
+	defer workerActive.Store(false)
+	return runMCP()
+}
+
+func stopWorker(reason string) {
+	if !workerStopping.CompareAndSwap(false, true) {
+		return
+	}
+	time.AfterFunc(300*time.Millisecond, func() { os.Exit(74) })
+	workerSend.Lock()
+	releaseHeld()
+	workerSend.Unlock()
+	fmt.Fprintln(os.Stderr, "desktop worker stopped:", reason)
+	os.Exit(73)
+}
+
+func monitorStop() (func(), error) {
+	done, quit := make(chan struct{}), make(chan struct{})
+	ready := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		defer close(done)
+		ok, _, err := user32.NewProc("RegisterHotKey").Call(0, 1, 0x4003, 0x79)
+		if ok == 0 {
+			ready <- fmt.Errorf("无法注册 Ctrl+Alt+F10: %w", err)
+			return
+		}
+		defer user32.NewProc("UnregisterHotKey").Call(0, 1)
+		ready <- nil
+		var msg eventMessage
+		ticker := time.NewTicker(12 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-quit:
+				return
+			case <-ticker.C:
+				if ok, _, _ := peekEventMessage.Call(uintptr(unsafe.Pointer(&msg)), 0, 0x312, 0x312, 1); ok != 0 {
+					stopWorker("Ctrl+Alt+F10")
+					return
+				}
+			}
+		}
+	}()
+	if err := <-ready; err != nil {
+		return nil, err
+	}
+	return func() { close(quit); <-done }, nil
+}
+
+func workerMutation(name string, args map[string]any) bool {
+	switch name {
+	case "Click", "Type", "Shortcut", "Scroll", "Move", "MultiEdit", "MultiSelect", "Act", "Batch":
+		return true
+	case "Find":
+		return args["action"] != nil && args["action"] != "list"
+	case "App":
+		return args["mode"] != "packages"
+	case "Clipboard":
+		return args["mode"] != "get"
+	}
+	return false
+}
+
+func workerLimits(name string, args map[string]any) error {
+	for key, maxVal := range map[string]int{"clicks": 3, "wheel_times": 100, "max_nodes": 5000, "depth": 64} {
+		if _, ok := args[key]; !ok {
+			continue
+		}
+		n, valid := intArgOK(args, key)
+		if !valid || n < 0 || n > maxVal {
+			return fmt.Errorf("%s 超出范围 0..%d", key, maxVal)
+		}
+	}
+	for _, key := range []string{"labels", "locs", "args"} {
+		if a, ok := decodeJSONish(args[key]).([]any); ok && len(a) > 32 {
+			return fmt.Errorf("%s 最多 32 项", key)
+		}
+	}
+	if len(strArg(args, "shortcut")) > 128 || len(strArg(args, "text")) > 65536 {
+		return fmt.Errorf("输入过长")
+	}
+	if name == "Wait" && intArg(args, "duration") > 30 || name == "WaitFor" && floatArg(args, "timeout") > 30 {
+		return fmt.Errorf("等待上限 30 秒")
+	}
+	if workerActive.Load() {
+		if strings.TrimSpace(strArg(args, "save_path")) != "" {
+			return fmt.Errorf("内置 Worker 不直接写入文件")
+		}
+		if name == "App" && strings.EqualFold(strings.TrimSpace(strArg(args, "mode")), "launch_executable") {
+			return fmt.Errorf("请使用带审批的命令工具")
+		}
+	}
+	return nil
+}
+
+type workerFailures struct {
+	count int
+	until time.Time
+}
+
+func (f *workerFailures) record(failed bool, now time.Time) {
+	if !failed {
+		f.count = 0
+		return
+	}
+	f.count++
+	if f.count >= 3 {
+		f.until = now.Add(10 * time.Second)
+		f.count = 0
+	}
+}
+
+func (s *probeServer) guardedCall(name string, args map[string]any) callResult {
+	if name == "ControlStatus" {
+		return appJSON(map[string]any{"worker": workerActive.Load(), "stopping": workerStopping.Load(), "cooldown_ms": max(0, time.Until(s.failures.until).Milliseconds()), "secrets": secrets.count(), "emergency_stop": "Ctrl+Alt+F10 during input"})
+	}
+	if err := workerLimits(name, args); err != nil {
+		return errResult(err.Error())
+	}
+	if !workerActive.Load() || !workerMutation(name, args) {
+		return s.dispatch(name, args)
+	}
+	if time.Now().Before(s.failures.until) {
+		return errResult(cooldownRestMessage + "，请重新观察")
+	}
+	stop, err := monitorStop()
+	if err != nil {
+		return errResult(err.Error())
+	}
+	defer stop()
+	lease := &inputLease{foreground: foregroundWindow()}
+	stamp, err := inputStamp()
+	if err != nil || lease.foreground == 0 {
+		return errResult("无法确认前台输入状态")
+	}
+	lease.stamp.Store(stamp)
+	workerInput.Store(lease)
+	defer workerInput.Store(nil)
+	if hostOverlay.Load() == nil {
+		overlay, err := startControlOverlay("AI 正在控制电脑 · Ctrl+Alt+F10 停止")
+		if err != nil {
+			return errResult(err.Error())
+		}
+		defer overlay.stopOverlay()
+	}
+	if err := checkLease(); err != nil {
+		return errResult(err.Error())
+	}
+	// 只有进入发送阶段后的失败才计入冷却：没找到、参数写错、等待超时都没有动过界面。
+	before := actionSeq.Load()
+	res := s.dispatch(name, args)
+	s.failures.record(res.IsError && actionSeq.Load() != before, time.Now())
+	return res
+}
+
+func checkLease() error {
+	if workerStopping.Load() {
+		return fmt.Errorf("已请求停止")
+	}
+	if l := workerInput.Load(); l != nil {
+		current, err := inputStamp()
+		if err != nil || current != l.stamp.Load() || foregroundWindow() != l.foreground {
+			return errTakenOver
+		}
+	}
+	return nil
+}
+
+// 扫描与执行分离。连接关闭时禁止再开始动作；忙碌时强制结束整个隔离进程。
+var workerBusy atomic.Bool
+var workerDisconnected atomic.Bool
+var outstanding sync.Map
+
+func workerLines(scan func() bool, read func() string) <-chan string {
+	lines := make(chan string, 16)
+	go func() {
+		defer close(lines)
+		for scan() {
+			line := read()
+			if workerActive.Load() {
+				var r rpcRequest
+				if json.Unmarshal([]byte(line), &r) != nil {
+					continue
+				}
+				if r.Method == "notifications/cadt/desktopSecrets" {
+					// 宿主下发或撤回凭据。在扫描协程里直接落库，不能排到正在执行的工具调用后面；
+					// 失败原因不外传，避免把参数内容写进日志。
+					if secrets.apply(r.Params) != nil {
+						fmt.Fprintln(os.Stderr, "desktop worker: 凭据指令无效")
+					}
+					continue
+				}
+				if r.Method == "notifications/cadt/overlaySuspended" {
+					if bridge := hostOverlay.Load(); bridge != nil {
+						bridge.acknowledge(r.Params)
+					}
+					continue
+				}
+				if r.Method == "notifications/cancelled" {
+					var p struct {
+						RequestID json.RawMessage `json:"requestId"`
+					}
+					if json.Unmarshal(r.Params, &p) == nil && len(p.RequestID) > 0 {
+						if _, ok := outstanding.Load(string(p.RequestID)); ok {
+							stopWorker("MCP cancellation")
+						}
+					}
+					continue
+				}
+				if r.Method == "tools/call" && len(r.ID) > 0 {
+					outstanding.Store(string(r.ID), true)
+				}
+			}
+			select {
+			case lines <- line:
+			default:
+				if workerActive.Load() {
+					stopWorker("queue overflow")
+				}
+				lines <- line
+			}
+		}
+		if workerActive.Load() {
+			workerDisconnected.Store(true)
+			if workerBusy.Load() {
+				stopWorker("host disconnected")
+			}
+		}
+	}()
+	return lines
+}

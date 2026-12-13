@@ -40,6 +40,7 @@ const TopLevelUsage = `CaDt-DataLens —— 轻量级多格式数据查看与编
   --quit                   优雅退出已运行的实例（无实例时静默退出，不闪窗）
 
 其他：
+  --desktop-worker         内部桌面执行器，仅接受标准输入输出管道，不启动界面
   --version / -v           打印版本号
   --help / -h              打印本帮助
 

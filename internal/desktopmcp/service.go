@@ -109,6 +109,14 @@ func (s *Service) MCPDesktopInstallStatus() map[string]any {
 
 // MCPDesktopInstall 同步安装（阻塞到完成，无进度事件）。
 func (s *Service) MCPDesktopInstall() InstallResult {
+	desktopInstall.mu.Lock()
+	if desktopInstall.running {
+		desktopInstall.mu.Unlock()
+		return InstallResult{Error: "桌面组件正在安装"}
+	}
+	desktopInstall.running = true
+	desktopInstall.mu.Unlock()
+	defer func() { desktopInstall.mu.Lock(); desktopInstall.running = false; desktopInstall.mu.Unlock() }()
 	ctx, cancel := context.WithTimeout(context.Background(), InstallTimeout)
 	defer cancel()
 	steps, err := Install(ctx, nil)

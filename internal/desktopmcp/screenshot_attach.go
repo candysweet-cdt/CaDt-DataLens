@@ -16,11 +16,33 @@ import (
 var screenshotTools = map[string]bool{"Screenshot": true, "Snapshot": true}
 
 // ImageToModel 是 mcp.Deps.ImageToModel 的实现。三条口径（方案第 4 节）：
-//   - 只认本应用管理的配置行：来源判定看配置是否指向内置 wheel，不看 server 名；
+//   - 只认本应用管理的配置行，来源判定看内置 wheel 或当前应用自身的 Worker 入口。
 //     用户自备的 windows-mcp 照旧只给路径。
-//   - 只认 Screenshot / Snapshot，其余工具的图不自动进上下文。
+//   - 允许 Screenshot / Snapshot。Worker 另允许显式要求视觉兜底的自适应 Observe。
 //   - 带 save_path 的调用不附图：那是存文件，不是看画面。
 func ImageToModel(cfg mcp.MCPServerConfig, rawName string, args json.RawMessage) bool {
+	if mcp.IsDesktopWorker(cfg) {
+		switch rawName {
+		case "App", "Find", "Click", "Type", "Scroll", "Move", "Shortcut", "MultiEdit", "MultiSelect", "Act", "Batch":
+			var fields map[string]any
+			if json.Unmarshal(args, &fields) != nil || hasSavePath(args) {
+				return false
+			}
+			after := fields["after"]
+			if obj, ok := after.(map[string]any); ok {
+				after = obj["observe"]
+			}
+			return after == "vision"
+		}
+		if rawName == "Observe" {
+			var input struct {
+				Vision bool   `json:"vision_if_empty"`
+				Intent string `json:"intent"`
+			}
+			return json.Unmarshal(args, &input) == nil && input.Vision && input.Intent == "adaptive" && !hasSavePath(args)
+		}
+		return screenshotTools[rawName] && !hasSavePath(args)
+	}
 	if !screenshotTools[rawName] || !isOurConfig(cfg) {
 		return false
 	}

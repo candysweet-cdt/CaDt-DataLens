@@ -46,21 +46,21 @@ type MCPServerConfig struct {
 	// 空串等于 stdio 是为了兼容手写 mcp.json 与迁移期：缺字段的老配置本来就是 stdio。
 	Transport string `json:"transport,omitempty"`
 
-	Command          string            `json:"command,omitempty"`
-	Args             []string          `json:"args,omitempty"`
-	Env              map[string]string `json:"env,omitempty"`
-	Cwd              string            `json:"cwd,omitempty"`
+	Command string            `json:"command,omitempty"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	Cwd     string            `json:"cwd,omitempty"`
 
 	// http（Streamable HTTP：单端点、每消息一次 POST）字段，stdio 不使用。
 	URL     string            `json:"url,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
 	Auth    *MCPServerAuth    `json:"auth,omitempty"`
 
-	Enabled          *bool  `json:"enabled,omitempty"`          // 缺省 = 启用；显式 false = 停用但保留条目
-	StartupTimeoutMs int    `json:"startupTimeoutMs,omitempty"` // 0 = 默认 30000
-	CallTimeoutMs    int    `json:"callTimeoutMs,omitempty"`    // 0 = 默认 60000
-	CloseTimeoutMs   int    `json:"closeTimeoutMs,omitempty"`   // 0 = 默认 5000
-	EnabledTools     []string `json:"enabledTools"`             // 显式勾选；空 = 一个都不给（刻意的安全默认，不是 bug）
+	Enabled          *bool    `json:"enabled,omitempty"`          // 缺省 = 启用；显式 false = 停用但保留条目
+	StartupTimeoutMs int      `json:"startupTimeoutMs,omitempty"` // 0 = 默认 30000
+	CallTimeoutMs    int      `json:"callTimeoutMs,omitempty"`    // 0 = 默认 60000
+	CloseTimeoutMs   int      `json:"closeTimeoutMs,omitempty"`   // 0 = 默认 5000
+	EnabledTools     []string `json:"enabledTools"`               // 显式勾选；空 = 一个都不给（刻意的安全默认，不是 bug）
 	// Notes 是用户给这个 server 写的「使用约定」（提交前先校验、分批提交之类），
 	// 原样注入系统提示词的 <mcp_server_notes> 块。纯展示数据：不参与运行态比较，
 	// 改它不会重启 server（见 stripRuntimeFields）。
@@ -70,8 +70,8 @@ type MCPServerConfig struct {
 // MCPServerAuth 远程来源的鉴权配置。TokenRef 指向 dpapi 里的凭据，配置文件中不存明文。
 // 与 toolconfig.Auth 字段一致（v2 → MCPServerConfig 的桥接在 runtime.go）。
 type MCPServerAuth struct {
-	Kind     string `json:"kind"`                // none | bearer | oauth
-	TokenRef string `json:"tokenRef,omitempty"`  // dpapi:<id>
+	Kind     string `json:"kind"`               // none | bearer | oauth
+	TokenRef string `json:"tokenRef,omitempty"` // dpapi:<id>
 }
 
 // isHTTP 判断该条目是否为远程（Streamable HTTP）来源。
@@ -80,9 +80,13 @@ func (s MCPServerConfig) isHTTP() bool {
 }
 
 type MCPConfig struct {
-	Version    int                        `json:"version"`
-	Enabled    *bool                      `json:"enabled,omitempty"` // 客户端总开关：缺省 = 启用；关闭时工具全部移除、进程全部停止
-	MCPServers map[string]MCPServerConfig `json:"mcpServers"`
+	DesktopPythonInstalled bool `json:"desktopPythonInstalled,omitempty"`
+	// DesktopGo 标记运行时合成的 windows 行。DesktopEdit 只随桌面卡片写请求传递。
+	DesktopGo   bool                       `json:"desktopGo,omitempty"`
+	DesktopEdit string                     `json:"desktopEdit,omitempty"`
+	Version     int                        `json:"version"`
+	Enabled     *bool                      `json:"enabled,omitempty"` // 客户端总开关：缺省 = 启用；关闭时工具全部移除、进程全部停止
+	MCPServers  map[string]MCPServerConfig `json:"mcpServers"`
 }
 
 // mcpConfigEnabled：总开关缺省视为启用。没有 server 时本就零进程，默认开无副作用。

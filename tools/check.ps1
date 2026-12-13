@@ -150,7 +150,14 @@ try {
             switch ($Index) {
                 1 { & node scripts/gen-backend-types.mjs --check; $script:stepCode = $LASTEXITCODE }
                 2 { & node scripts/arch-check.mjs; $script:stepCode = $LASTEXITCODE }
-                3 { & go test ./... -timeout 300s; $script:stepCode = $LASTEXITCODE }
+                3 {
+                    & go test ./... -timeout 300s
+                    $script:stepCode = $LASTEXITCODE
+                    if ($script:stepCode -eq 0) {
+                        & go -C tools/desktop-probe test ./... -timeout 120s
+                        $script:stepCode = $LASTEXITCODE
+                    }
+                }
                 4 { & npm test; $script:stepCode = $LASTEXITCODE }
                 # 子进程跑，避免交叉编译脚本里的 exit 影响本脚本作用域
                 5 { & powershell -NoProfile -File (Join-Path $PSScriptRoot 'check-crossbuild.ps1'); $script:stepCode = $LASTEXITCODE }

@@ -241,6 +241,68 @@ func TestAsyncPollUsesGETWithoutSubmitBody(t *testing.T) {
 	}
 }
 
+// 轮询 / 取产物可带请求体：带体时缺省 POST，且 {{jobId}} 要渲染进体里
+// （硅基流动 /video/status 就是 POST {requestId}）。
+func TestAsyncPollAndFetchPostRenderedBody(t *testing.T) {
+	var pollMethod, pollBody, fetchMethod, fetchBody string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/video/submit", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"requestId":"r1"}`))
+	})
+	mux.HandleFunc("/video/status", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		if body["requestId"] != "r1" {
+			t.Errorf("轮询 / 取产物的 requestId 未渲染：%s", string(raw))
+		}
+		if pollMethod == "" {
+			pollMethod, pollBody = r.Method, string(raw)
+			_, _ = w.Write([]byte(`{"status":"Succeed","results":{"videos":[{"url":"` + muxURL + `/file.mp4"}]}}`))
+			return
+		}
+		fetchMethod, fetchBody = r.Method, string(raw)
+		_, _ = w.Write([]byte(`{"status":"Succeed","results":{"videos":[{"url":"` + muxURL + `/file.mp4"}]}}`))
+	})
+	mux.HandleFunc("/file.mp4", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = w.Write([]byte("v"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	muxURL = srv.URL
+
+	cfg := Config{BaseURL: srv.URL, Tools: map[string]Tool{
+		"video": {Path: "/video/submit", Request: "json", Body: map[string]any{"prompt": "{{prompt}}"}, Kind: "video",
+			Async: &Async{JobIDPath: "requestId",
+				Poll: Poll{Path: "/video/status", Body: map[string]any{"requestId": "{{jobId}}"},
+					IntervalSec: 1, MaxWaitSec: 10, StatusPath: "status", Done: []string{"Succeed"}, Failed: []string{"Failed"}},
+				Fetch: &Fetch{Path: "/video/status", Body: map[string]any{"requestId": "{{jobId}}"},
+					Response: "products", ProductsPath: "results.videos", ProductURL: "url",
+					SaveTo: "{{workspace}}/.cadt/gen/video/"}}},
+	}}
+	workspace := t.TempDir()
+	if _, err := ExecuteTool(cfg, "video", map[string]any{"prompt": "cat", "workspace": workspace}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := ExecuteTool(cfg, "video__status", map[string]any{"jobId": "r1", "workspace": workspace}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.Status != "succeeded" {
+		t.Fatalf("应完成并取到产物，实际 %+v", payload)
+	}
+	if pollMethod != "POST" || fetchMethod != "POST" {
+		t.Fatalf("带体的轮询 / 取产物应为 POST，实际 %q / %q", pollMethod, fetchMethod)
+	}
+	if !strings.Contains(pollBody, `"requestId":"r1"`) || !strings.Contains(fetchBody, `"requestId":"r1"`) {
+		t.Fatalf("请求体应带上 jobId：poll=%q fetch=%q", pollBody, fetchBody)
+	}
+}
+
+// muxURL 供异步用例拼产物 URL（httptest 端口在启动后才知道）。
+var muxURL string
+
 func TestMissingPlaceholderIsError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("缺少参数时不应发请求")
@@ -251,6 +313,32 @@ func TestMissingPlaceholderIsError(t *testing.T) {
 	}}
 	if _, err := ExecuteTool(cfg, "echo", map[string]any{}, "test"); err == nil || !strings.Contains(err.Error(), "缺少参数 query") {
 		t.Fatalf("缺少占位符必须报错：%v", err)
+	}
+}
+
+// 纯文本响应（Jina Reader）：原文即结果；路径里的完整 URL 不能被 joinURL 吃掉协议头。
+func TestExecuteTextResponseKeepsEmbeddedURL(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		if r.Method != "GET" {
+			t.Errorf("应为 GET，实际 %s", r.Method)
+		}
+		_, _ = w.Write([]byte("# 标题\n正文"))
+	}))
+	defer srv.Close()
+	cfg := Config{BaseURL: srv.URL, Tools: map[string]Tool{
+		"fetch": {Path: "/{{url}}", Method: "GET", Response: "text"},
+	}}
+	payload, err := ExecuteTool(cfg, "fetch", map[string]any{"url": "https://example.com/a?b=1"}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(payload.Text, "正文") {
+		t.Fatalf("文本响应应原样返回，实际 %q", payload.Text)
+	}
+	if !strings.Contains(gotPath, "https://example.com/a") {
+		t.Fatalf("路径里的完整 URL 被改写：%q", gotPath)
 	}
 }
 

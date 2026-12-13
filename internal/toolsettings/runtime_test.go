@@ -3,12 +3,184 @@ package toolsettings
 
 import (
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"datalens/internal/mcp"
 	"datalens/internal/toolconfig"
 )
+
+func TestDefaultGoPreservesLegacyPythonUntilUninstall(t *testing.T) {
+	svc, r := runtimePair(t, t.TempDir())
+	legacy := mcp.MCPServerConfig{Command: "uvx", EnabledTools: []string{"Find"}}
+	if err := r.MCPServersSave(mcp.MCPConfig{MCPServers: map[string]mcp.MCPServerConfig{"windows": legacy}}); err != nil {
+		t.Fatal(err)
+	}
+	svc.deps.DesktopDefaults = []string{"Observe", "Find"}
+	svc.deps.ManagedPython = func(cmd string, _ []string) bool { return cmd == "uvx" }
+	svc.deps.DesktopWorker = func(names []string) (mcp.MCPServerConfig, error) {
+		return mcp.MCPServerConfig{Command: "self", EnabledTools: names}, nil
+	}
+	cfg, err := r.MCPServers()
+	if err != nil || !cfg.DesktopGo || !cfg.DesktopPythonInstalled || !reflect.DeepEqual(cfg.MCPServers["windows"].EnabledTools, legacy.EnabledTools) {
+		t.Fatal(cfg, err)
+	}
+	cfg.DesktopEdit = "uninstall-python"
+	if err := r.MCPServersSave(cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = r.MCPServers()
+	if err != nil || !cfg.DesktopGo || cfg.DesktopPythonInstalled || cfg.MCPServers["windows"].Command != "self" {
+		t.Fatal(cfg, err)
+	}
+}
+
+func TestDesktopDefaultAndUninstall(t *testing.T) {
+	svc, r := runtimePair(t, t.TempDir())
+	svc.deps.DesktopWorker = func(names []string) (mcp.MCPServerConfig, error) {
+		return mcp.MCPServerConfig{Command: "self", EnabledTools: names}, nil
+	}
+	svc.deps.DesktopDefaults = []string{"Observe", "Find"}
+	svc.deps.ManagedPython = func(cmd string, _ []string) bool { return cmd == "uvx" }
+	read := func() mcp.MCPConfig {
+		cfg, e := r.MCPServers()
+		if e != nil {
+			t.Fatal(e)
+		}
+		return cfg
+	}
+	save := func(cfg mcp.MCPConfig, edit string) {
+		cfg.DesktopEdit = edit
+		if err := r.MCPServersSave(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := read()
+	if !cfg.DesktopGo || *cfg.MCPServers["windows"].Enabled || len(cfg.MCPServers["windows"].EnabledTools) != 2 {
+		t.Fatal(cfg)
+	}
+	save(cfg, "python")
+	cfg = read()
+	if cfg.DesktopGo {
+		t.Fatal("explicit python ignored")
+	}
+	cfg.MCPServers["windows"] = mcp.MCPServerConfig{Command: "custom"}
+	save(cfg, "")
+	if r.MCPServersSave(mcp.MCPConfig{DesktopEdit: "uninstall-python"}) == nil {
+		t.Fatal("deleted custom")
+	}
+	cfg.MCPServers["windows"] = mcp.MCPServerConfig{Command: "uvx"}
+	cfg.MCPServers["other"] = mcp.MCPServerConfig{Command: "keep"}
+	save(cfg, "")
+	if !read().DesktopPythonInstalled {
+		t.Fatal("missing installation")
+	}
+	save(read(), "uninstall-python")
+	cfg = read()
+	if !cfg.DesktopGo || cfg.DesktopPythonInstalled || cfg.MCPServers["other"].Command != "keep" {
+		t.Fatal(cfg)
+	}
+	save(cfg, "python")
+	if _, ok := read().MCPServers["windows"]; ok {
+		t.Fatal("resurrected")
+	}
+}
+
+func TestDesktopSwitchEmptyConfig(t *testing.T) {
+	svc, r := runtimePair(t, t.TempDir())
+	svc.deps.DesktopWorker = func(names []string) (mcp.MCPServerConfig, error) {
+		return mcp.MCPServerConfig{Command: "self.exe", Args: []string{"--desktop-worker"}, EnabledTools: names}, nil
+	}
+	if err := r.MCPServersSave(mcp.MCPConfig{DesktopEdit: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := r.MCPServers()
+	if err != nil || !cfg.DesktopGo {
+		t.Fatal(cfg, err)
+	}
+	w := cfg.MCPServers["windows"]
+	if w.Enabled == nil || *w.Enabled || len(w.EnabledTools) != 0 {
+		t.Fatal(w)
+	}
+	on := true
+	w.Enabled = &on
+	cfg.MCPServers["windows"] = w
+	cfg.DesktopEdit = "update"
+	if r.MCPServersSave(cfg) == nil {
+		t.Fatal("不允许零工具启用")
+	}
+	w.EnabledTools = []string{"Observe"}
+	cfg.MCPServers["windows"] = w
+	if err := r.MCPServersSave(cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.DesktopEdit = "python"
+	if err := r.MCPServersSave(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if orig, err := r.MCPServers(); err != nil || orig.DesktopGo || len(orig.MCPServers) != 0 {
+		t.Fatal(orig, err)
+	}
+}
+
+func TestDesktopSwitchPreservesOriginalSource(t *testing.T) {
+	root := t.TempDir()
+	svc, r := runtimePair(t, root)
+	svc.deps.DesktopWorker = func(names []string) (mcp.MCPServerConfig, error) {
+		row := mcp.MCPServerConfig{Command: "self.exe", Args: []string{"--desktop-worker"}}
+		for _, n := range names {
+			if n == "Find" || n == "Act" {
+				row.EnabledTools = append(row.EnabledTools, n)
+			}
+		}
+		return row, nil
+	}
+	c := mcp.NewClient(mcp.Deps{ReadSources: r.MCPServers, WriteSources: r.MCPServersSave})
+	read := func() mcp.MCPConfig {
+		cfg, err := c.MCPGetConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	save := func(cfg mcp.MCPConfig, edit string) {
+		cfg.DesktopEdit = edit
+		if err := c.MCPWriteConfig(cfg); err != nil {
+			t.Fatal(edit, err)
+		}
+	}
+	base := read()
+	base.MCPServers["windows"] = mcp.MCPServerConfig{Command: "uvx", Args: []string{"--no-control"}, Notes: "mine", Env: map[string]string{"A": "B"}, EnabledTools: []string{"Find", "PowerShell"}}
+	save(base, "")
+	original := read()
+	save(original, "go")
+	goCfg := read()
+	w := goCfg.MCPServers["windows"]
+	if !goCfg.DesktopGo || w.Enabled == nil || *w.Enabled || !reflect.DeepEqual(w.EnabledTools, []string{"Find"}) || len(w.Env) != 0 {
+		t.Fatal(goCfg)
+	}
+	if c.MCPWriteConfig(original) == nil {
+		t.Fatal("旧窗口覆盖了执行器")
+	}
+	on := true
+	w.Enabled = &on
+	w.EnabledTools = []string{"Act"}
+	goCfg.MCPServers["windows"] = w
+	save(goCfg, "update")
+	save(read(), "")
+	if row := read().MCPServers["windows"]; !*row.Enabled || !reflect.DeepEqual(row.EnabledTools, []string{"Act"}) {
+		t.Fatal(row)
+	}
+	save(read(), "python")
+	if after := read(); !reflect.DeepEqual(original, after) {
+		t.Fatal(original, after)
+	}
+	save(read(), "go")
+	if row := read().MCPServers["windows"]; *row.Enabled || !reflect.DeepEqual(row.EnabledTools, []string{"Act"}) {
+		t.Fatal(row)
+	}
+}
 
 // fakeSeal 用前缀模拟 dpapi：Seal 加前缀、Unseal 去前缀，测试不依赖 Windows API。
 func fakeSeal(deps Deps) Deps {

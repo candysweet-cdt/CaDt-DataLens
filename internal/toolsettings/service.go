@@ -20,12 +20,16 @@ import (
 	"sync"
 	"time"
 
+	"datalens/internal/mcp"
 	"datalens/internal/mcpauth"
 	"datalens/internal/toolconfig"
 )
 
 // Deps 服务依赖（全部由根壳注入；必需项在 New 里 fail-fast）。
 type Deps struct {
+	DesktopWorker   func([]string) (mcp.MCPServerConfig, error)
+	DesktopDefaults []string
+	ManagedPython   func(string, []string) bool
 	// Root 返回应用数据目录；不可用时返回空串（读写会给出与 appdata.ErrNoRoot 同口径的错误）。
 	Root func() string
 	// Seal 加密一条明文（dpapi.Protect）；nil = 当前平台不支持加密存储。
@@ -80,12 +84,13 @@ func (s *Service) ToolsConfigGetV2() (map[string]interface{}, error) {
 	}
 	_, statErr := os.Stat(path)
 	return map[string]interface{}{
-		"config":   cfg,
-		"migrated": statErr == nil,
-		"keyStore": s.hasKeyStore(),
-		"diags":    diags,
-		"presets":  presetInfos(),
-		"bridges":  s.bridgeInfos(cfg),
+		"config":        cfg,
+		"migrated":      statErr == nil,
+		"keyStore":      s.hasKeyStore(),
+		"diags":         diags,
+		"presets":       s.presetInfos(),
+		"presetCatalog": s.presetCatalogMeta(),
+		"bridges":       s.bridgeInfos(cfg),
 	}, nil
 }
 

@@ -56,7 +56,7 @@ var goLeafPackages = map[string]bool{
 // goEnginePackages 是引擎包登记表：新增 internal 包必须在这里登记，
 // 逼一次「它属于哪一层」的判断，而不是让包自己悄悄长出来。
 var goEnginePackages = map[string]bool{
-	"activity": true, "agentcli": true, "aiartifact": true, "aibacking": true, "aicatalog": true,
+	"activity": true, "agentcli": true, "aiartifact": true, "aibacking": true, "aicatalog": true, "presetcatalog": true,
 	"aichat": true, "aiconfig": true, "aigen": true, "aigroups": true,
 	"aiimagepolicy": true, "aimemory": true, "aipermissions": true, "aischedule": true,
 	"aitimer": true, "aitransport": true, "aiusage": true, "aiworklog": true,

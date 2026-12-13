@@ -38,12 +38,14 @@ type stdioTransport struct {
 	waitDone   chan struct{}
 	waitErr    error
 
-	conn      *rpcConn
-	stderrLog *mcpRingBuffer
+	conn       *rpcConn
+	stderrLog  *mcpRingBuffer
+	stderrDone chan struct{}
 
 	onToolsChanged func()
 	onLost         func(reason string)
 	closing        atomic.Bool
+	overlay        atomic.Pointer[desktopOverlay]
 
 	protocol string
 }
@@ -91,6 +93,7 @@ func (t *stdioTransport) start(ctx context.Context) error {
 	t.cmd = cmd
 	t.stdin = stdin
 	t.stderrLog = &mcpRingBuffer{limit: mcpStderrRingMax}
+	t.stderrDone = make(chan struct{})
 	if closeJob, jobErr := mcpAttachJob(cmd); jobErr != nil {
 		t.deps.logf("warn", "MCP %s Job Object 附加失败（taskkill 兜底仍在）：%v", t.name, jobErr)
 	} else {
@@ -108,6 +111,7 @@ func (t *stdioTransport) start(ctx context.Context) error {
 		t.conn.shutdown()
 	}()
 	go func() {
+		defer close(t.stderrDone)
 		_, _ = io.Copy(t.stderrLog, stderr)
 	}()
 	go func() {
@@ -121,13 +125,54 @@ func (t *stdioTransport) start(ctx context.Context) error {
 }
 
 func (t *stdioTransport) onNotification(msg *rpcMessage) {
+	if msg.Method == "notifications/cadt/desktopOverlay" {
+		t.onDesktopOverlay(msg.Params)
+		return
+	}
 	if msg.Method == "notifications/tools/list_changed" && t.onToolsChanged != nil {
 		t.onToolsChanged()
 	}
 }
 
+// 只对内置 Worker 绑定反馈层。暂停确认在截图前同步发回，通知不进入工具路由。
+func (t *stdioTransport) onDesktopOverlay(raw json.RawMessage) {
+	o := t.overlay.Load()
+	if o == nil || t.closing.Load() {
+		return
+	}
+	var p struct {
+		Event string
+		X, Y  int32
+		Seq   uint64
+	}
+	if json.Unmarshal(raw, &p) != nil {
+		return
+	}
+	switch p.Event {
+	case "click", "resume":
+		o.handle(p.Event, p.X, p.Y)
+	case "suspend":
+		o.handle(p.Event, 0, 0)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := t.notify(ctx, "notifications/cadt/overlaySuspended", p.Seq); err != nil {
+			t.deps.logf("warn", "桌面截图反馈层暂停确认失败：%v", err)
+		}
+	}
+}
+
 func (t *stdioTransport) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	return t.conn.call(ctx, method, params)
+	result, err := t.conn.call(ctx, method, params)
+	if err != nil && ctx.Err() != nil && method == "tools/call" && IsDesktopWorker(t.cfg) {
+		// 先断开输入让 Worker 松开按键；未退出时由 Job Object 兜底。
+		_ = t.stdin.Close()
+		select {
+		case <-t.waitDone:
+		case <-time.After(500 * time.Millisecond):
+			t.procCancel()
+		}
+	}
+	return result, err
 }
 
 func (t *stdioTransport) notify(ctx context.Context, method string, params any) error {

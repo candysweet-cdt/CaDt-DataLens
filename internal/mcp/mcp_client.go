@@ -65,9 +65,10 @@ type mcpStatus struct {
 }
 
 type mcpClient struct {
-	deps Deps
-	name string // 本地配置键，namespace 的唯一来源
-	cfg  MCPServerConfig
+	desktopOwner string
+	deps         Deps
+	name         string // 本地配置键，namespace 的唯一来源
+	cfg          MCPServerConfig
 
 	// transport 是实际传输（stdio 子进程 / Streamable HTTP）。P2 起会话层不再直接碰
 	// cmd / stdin / conn —— 那些是 stdio 的实现细节。
@@ -241,6 +242,7 @@ func (c *mcpClient) onNotification(msg *rpcMessage) {
 		c.onToolsChanged()
 	}
 }
+
 type CallResult struct {
 	Text    string `json:"text"`
 	IsError bool   `json:"isError"`
@@ -292,6 +294,9 @@ func (c *mcpClient) callTool(ctx context.Context, rawName string, args json.RawM
 		args = json.RawMessage("{}")
 	}
 	params := map[string]any{"name": rawName, "arguments": json.RawMessage(args)}
+	if st, ok := c.transport.(*stdioTransport); ok && st.overlay.Load() != nil {
+		params["_meta"] = map[string]bool{"cadt/hostOverlay": true}
+	}
 	callCtx, cancel := context.WithTimeout(ctx, c.cfg.callTimeout())
 	defer cancel()
 	raw, err := c.transport.call(callCtx, "tools/call", params)

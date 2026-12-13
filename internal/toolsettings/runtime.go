@@ -7,6 +7,7 @@ package toolsettings
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"time"
@@ -41,6 +42,20 @@ func (r *Reader) ReadToolsConfig() (toolconfig.Config, error) {
 	return cfg, nil
 }
 
+func (r *Reader) desktopPreference(cfg *toolconfig.Config) bool {
+	d := r.svc.deps
+	src, exists := cfg.Sources["windows"]
+	managed := exists && d.ManagedPython != nil && d.ManagedPython(src.Command, src.Args)
+	if cfg.DesktopGo == nil && len(d.DesktopDefaults) > 0 && (!exists || managed) {
+		names := d.DesktopDefaults
+		if managed {
+			names = src.EnabledTools
+		}
+		cfg.DesktopGo = &toolconfig.DesktopGo{Selected: true, EnabledTools: names}
+	}
+	return managed
+}
+
 // MCPServers 把 v2 的来源翻译成 MCP 管理器吃的配置——stdio 与 http 都翻（P2 起 http 可用）。
 func (r *Reader) MCPServers() (mcp.MCPConfig, error) {
 	cfg, err := r.ReadToolsConfig()
@@ -48,6 +63,7 @@ func (r *Reader) MCPServers() (mcp.MCPConfig, error) {
 		return mcp.MCPConfig{}, err
 	}
 	out := mcp.MCPConfig{Enabled: cfg.Enabled, MCPServers: map[string]mcp.MCPServerConfig{}}
+	out.DesktopPythonInstalled = r.desktopPreference(&cfg)
 	for name, src := range cfg.Sources {
 		if src.Transport == toolconfig.TransportHTTP {
 			out.MCPServers[name] = mcp.MCPServerConfig{
@@ -78,6 +94,19 @@ func (r *Reader) MCPServers() (mcp.MCPConfig, error) {
 			Notes:            src.Notes,
 		}
 	}
+	if pref := cfg.DesktopGo; pref != nil && pref.Selected {
+		build := r.svc.deps.DesktopWorker
+		if build == nil {
+			return mcp.MCPConfig{}, errors.New("内置桌面执行器不可用")
+		}
+		row, err := build(pref.EnabledTools)
+		if err != nil {
+			return mcp.MCPConfig{}, err
+		}
+		row.Enabled = &pref.Enabled
+		out.DesktopGo = true
+		out.MCPServers["windows"] = row
+	}
 	return out, nil
 }
 
@@ -103,11 +132,47 @@ func (r *Reader) MCPServersSave(mcpCfg mcp.MCPConfig) error {
 	if err != nil {
 		return err
 	}
+	managed := r.desktopPreference(&cfg)
+	active := cfg.DesktopGo != nil && cfg.DesktopGo.Selected
+	if active != mcpCfg.DesktopGo {
+		return errors.New("桌面执行器已在其他窗口切换，请刷新设置")
+	}
+	if mcpCfg.DesktopEdit != "" {
+		if mcpCfg.DesktopEdit == "uninstall-python" {
+			if _, exists := cfg.Sources["windows"]; exists && !managed {
+				return errors.New("自定义桌面服务不能通过内置卸载删除")
+			}
+			if !active {
+				if err := r.editDesktop(&cfg, mcp.MCPConfig{DesktopEdit: "go"}); err != nil {
+					return err
+				}
+			}
+			delete(cfg.Sources, "windows")
+			pruneMissingTools(&cfg)
+			return toolconfig.Write(path, cfg)
+		}
+		if err := r.editDesktop(&cfg, mcpCfg); err != nil {
+			return err
+		}
+		return toolconfig.Write(path, cfg)
+	}
 	next := map[string]toolconfig.Source{}
+	if prev, ok := cfg.Sources["windows"]; active && ok {
+		next["windows"] = prev
+	}
 	for name, server := range mcpCfg.MCPServers {
+		if active && name == "windows" {
+			continue
+		}
 		next[name] = toV2Source(server, cfg.Sources[name])
 	}
 	cfg.Sources = next
+	pruneMissingTools(&cfg)
+	cfg.Enabled = mcpCfg.Enabled
+	return toolconfig.Write(path, cfg)
+}
+
+func pruneMissingTools(cfg *toolconfig.Config) {
 	// 来源可能被删除 / 改名 / 取消勾选工具：同步裁掉引用它的能力后端，否则 Write 的
 	// 严格校验会让整笔保存失败（patch 路径由 ApplyPatch 裁剪，这里是对称补口）。
 	for key, slot := range cfg.Capabilities {
@@ -117,7 +182,7 @@ func (r *Reader) MCPServersSave(mcpCfg mcp.MCPConfig) error {
 				kept = append(kept, backend)
 				continue
 			}
-			src, ok := next[backend.Source]
+			src, ok := cfg.Sources[backend.Source]
 			if ok && sourceEnablesTool(src, backend.Tool) {
 				kept = append(kept, backend)
 			}
@@ -125,8 +190,41 @@ func (r *Reader) MCPServersSave(mcpCfg mcp.MCPConfig) error {
 		slot.Backends = kept
 		cfg.Capabilities[key] = slot
 	}
-	cfg.Enabled = mcpCfg.Enabled
-	return toolconfig.Write(path, cfg)
+}
+
+// 切换只更新偏好。Go 首次选择默认关闭，仅继承同名授权，保留显式空集合。
+func (r *Reader) editDesktop(cfg *toolconfig.Config, req mcp.MCPConfig) error {
+	if req.DesktopEdit == "python" && req.DesktopGo {
+		cfg.DesktopGo.Selected = false
+		return nil
+	}
+	build := r.svc.deps.DesktopWorker
+	if build == nil {
+		return errors.New("内置桌面执行器不可用")
+	}
+	var names []string
+	switch {
+	case req.DesktopEdit == "go" && !req.DesktopGo:
+		names = cfg.Sources["windows"].EnabledTools
+		if cfg.DesktopGo != nil {
+			names = cfg.DesktopGo.EnabledTools
+		}
+	case req.DesktopEdit == "update" && req.DesktopGo:
+		names = req.MCPServers["windows"].EnabledTools
+	default:
+		return errors.New("无效的桌面执行器变更")
+	}
+	row, err := build(names)
+	if err != nil {
+		return err
+	}
+	on := req.MCPServers["windows"].Enabled
+	enabled := req.DesktopEdit == "update" && on != nil && *on
+	if enabled && len(row.EnabledTools) == 0 {
+		return errors.New("请先勾选至少一个 Go 工具")
+	}
+	cfg.DesktopGo = &toolconfig.DesktopGo{Selected: true, Enabled: enabled, EnabledTools: row.EnabledTools}
+	return nil
 }
 
 func sourceEnablesTool(src toolconfig.Source, tool string) bool {

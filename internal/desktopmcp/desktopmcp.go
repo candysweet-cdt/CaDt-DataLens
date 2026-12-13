@@ -223,6 +223,7 @@ var builtinNotes = []string{
 
 // Plan 给设置页与诊断用的只读快照（配置行、工具清单、wheel 状态）。
 type Plan struct {
+	WorkerTools      []ToolInfo `json:"workerTools,omitempty"`
 	Version          string     `json:"version"`
 	ServerName       string     `json:"serverName"`
 	WheelPath        string     `json:"wheelPath"`
@@ -249,6 +250,7 @@ func BuildPlan() Plan {
 	tools := make([]ToolInfo, len(AllTools))
 	copy(tools, AllTools)
 	return Plan{
+		WorkerTools:      workerCatalog(),
 		Version:          Version,
 		ServerName:       ServerName,
 		WheelPath:        path,

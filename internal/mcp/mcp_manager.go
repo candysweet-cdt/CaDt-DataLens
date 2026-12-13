@@ -53,11 +53,13 @@ type mcpServerEntry struct {
 	name string
 	cfg  MCPServerConfig
 
-	status     mcpStatus // 六态（closed/connecting/connected/reconnecting/failed + 预留）
-	client     *mcpClient
-	connecting bool // connectGeneration 进行中（惰性启动去重）
-	blocking   bool // unclosed-generation：禁止替换与探测
-	disposed   bool // 配置已移除该 server，收尾后从表里删掉
+	status        mcpStatus // 六态（closed/connecting/connected/reconnecting/failed + 预留）
+	client        *mcpClient
+	connecting    bool // connectGeneration 进行中（惰性启动去重）
+	blocking      bool // unclosed-generation：禁止替换与探测
+	workerStopped bool // 急停或掉线后仅允许显式重启
+	worker        *desktopRuntime
+	disposed      bool // 配置已移除该 server，收尾后从表里删掉
 
 	registry   []mcpPublicToolDef // 当前世代工具集（nil = 未注册）
 	staleTools []string           // 勾选了但 server 已不存在的工具名（对账提示用）
@@ -157,7 +159,9 @@ func (m *Manager) ApplyConfig(cfg MCPConfig) {
 		}
 		toolsChanged := !reflect.DeepEqual(entry.cfg.EnabledTools, newCfg.EnabledTools)
 		entry.cfg = newCfg
-		if toolsChanged && entry.client != nil {
+		if entry.worker != nil && !entry.workerStopped && !entry.blocking {
+			m.publishDesktopLocked(entry)
+		} else if toolsChanged && entry.client != nil {
 			m.rebuildGenerationLocked(entry, entry.client.currentTools())
 		}
 	}
@@ -218,6 +222,10 @@ func (m *Manager) newEntryLocked(name string, cfg MCPServerConfig) *mcpServerEnt
 	}
 	entry.status.State = "closed" // §9.1：closed = 未启动或已正常关闭
 	m.servers[name] = entry
+	if IsDesktopWorker(cfg) {
+		entry.worker = &desktopRuntime{}
+		m.publishDesktopLocked(entry)
+	}
 	return entry
 }
 
@@ -226,7 +234,7 @@ func (m *Manager) newEntryLocked(name string, cfg MCPServerConfig) *mcpServerEnt
 func (m *Manager) ensureStarted(name string) {
 	m.mu.Lock()
 	entry, ok := m.servers[name]
-	if !ok || !m.enabled || entry.connecting || entry.blocking || entry.disposed || entry.client != nil {
+	if !ok || !m.enabled || entry.worker != nil || entry.connecting || entry.blocking || entry.workerStopped || entry.disposed || entry.client != nil {
 		m.mu.Unlock()
 		return
 	}
@@ -244,7 +252,7 @@ func (m *Manager) LazyStartAll() {
 	m.mu.Lock()
 	names := make([]string, 0, len(m.servers))
 	for name, entry := range m.servers {
-		if !m.enabled || entry.client != nil || entry.connecting || entry.blocking || entry.disposed {
+		if !m.enabled || entry.worker != nil || entry.client != nil || entry.connecting || entry.blocking || entry.disposed {
 			continue
 		}
 		if len(entry.cfg.EnabledTools) == 0 {
@@ -431,6 +439,7 @@ func (m *Manager) onLost(name string, client *mcpClient, reason string) {
 		return // 已换代或已移除：别的路径在处理
 	}
 	entry.client = nil
+	entry.workerStopped = IsDesktopWorker(entry.cfg)
 	if entry.retryTimer != nil {
 		entry.retryTimer.Stop()
 	}
@@ -456,7 +465,15 @@ func (m *Manager) onLost(name string, client *mcpClient, reason string) {
 		m.deps.logf("error", "MCP %s 关闭未确认，阻止重连与替换（需重启应用）：%s", name, cr.CleanupError)
 		return
 	}
-	m.scheduleReconnectLocked(entry, reason)
+	if entry.workerStopped {
+		m.clearToolsLocked(entry)
+		entry.setStatusLocked(func(s *mcpStatus) {
+			s.State, s.Reason = "failed", "desktop-worker-stopped"
+			s.LastError = "桌面执行器已停止，请核对操作结果后显式重启"
+		})
+	} else if !IsDesktopWorker(entry.cfg) {
+		m.scheduleReconnectLocked(entry, reason)
+	}
 	m.emitStatusLocked()
 	m.mu.Unlock()
 }
@@ -513,6 +530,11 @@ func (m *Manager) clearToolsLocked(entry *mcpServerEntry) {
 
 // stopEntry 停止单个 server：关闭连接（等待确认）、注销工具、终止重同步循环。
 func (m *Manager) stopEntry(entry *mcpServerEntry) {
+	if entry.worker != nil {
+		entry.worker.serial.Lock()
+		defer entry.worker.serial.Unlock()
+		entry.worker.reset()
+	}
 	m.mu.Lock()
 	client := entry.client
 	entry.client = nil
@@ -555,12 +577,13 @@ func mcpRedactSecrets(env map[string]string, text string) string {
 func (m *Manager) CallTool(publicName string, args json.RawMessage) (CallResult, error) {
 	m.mu.Lock()
 	route, ok := m.routes[publicName]
+	entry := m.servers[route.Server]
 	var client *mcpClient
 	var env map[string]string
 	var cfg MCPServerConfig
 	state := ""
 	if ok {
-		if entry := m.servers[route.Server]; entry != nil {
+		if entry != nil {
 			client = entry.client
 			state = entry.status.State
 			env = entry.cfg.Env
@@ -570,6 +593,24 @@ func (m *Manager) CallTool(publicName string, args json.RawMessage) (CallResult,
 	m.mu.Unlock()
 	if !ok {
 		return CallResult{}, fmt.Errorf("未知 MCP 工具：%s（可能已被注销或配置变更）", publicName)
+	}
+	if entry != nil && entry.worker != nil {
+		owner, clean := desktopPayload(args)
+		if err := checkDesktopComposition(route.Raw, clean, cfg.EnabledTools); err != nil {
+			return CallResult{}, err
+		}
+		clean, err := scopeDesktopWait(route.Raw, clean, cfg.EnabledTools)
+		if err != nil {
+			return CallResult{}, err
+		}
+		client, err = m.acquireDesktop(entry, owner, publicName)
+		if err != nil {
+			return CallResult{}, err
+		}
+		defer m.finishDesktop(entry, client)
+		args = clean
+	} else if route.Server == "windows" {
+		_, args = desktopPayload(args)
 	}
 	if client == nil {
 		if state == "reconnecting" {
@@ -663,6 +704,9 @@ func (m *Manager) RawToolsForPanel(name string) ([]RemoteTool, error) {
 	if !ok {
 		return nil, fmt.Errorf("服务器 %s 不存在", name)
 	}
+	if entry.worker != nil {
+		return m.desktopTools()
+	}
 	if client != nil {
 		return clientToolsSorted(client), nil
 	}
@@ -704,7 +748,12 @@ func (m *Manager) RestartServer(name string) error {
 		m.mu.Unlock()
 		return fmt.Errorf("上次连接未确认关闭，需重启应用后再试")
 	}
+	if entry.worker != nil {
+		m.mu.Unlock()
+		return m.releaseDesktop(entry, "", true)
+	}
 	oldClient := entry.client
+	entry.workerStopped = false
 	entry.client = nil
 	entry.failedAttempts = 0
 	if entry.retryTimer != nil {
@@ -723,6 +772,7 @@ func (m *Manager) RestartServer(name string) error {
 // closeAll 应用退出：并发关所有 server，总预算 8s；超时的靠 taskkill 兜底。
 func (m *Manager) CloseAll() {
 	m.mu.Lock()
+	m.enabled = false
 	entries := make([]*mcpServerEntry, 0, len(m.servers))
 	for _, entry := range m.servers {
 		entries = append(entries, entry)

@@ -2,7 +2,10 @@ module datalens
 
 go 1.26.0
 
+replace desktopprobe => ./tools/desktop-probe
+
 require (
+	desktopprobe v0.0.0
 	git.sr.ht/~jackmordaunt/go-toast/v2 v2.0.3
 	github.com/aymanbagabas/go-pty v0.2.3
 	github.com/wailsapp/go-webview2 v1.0.22

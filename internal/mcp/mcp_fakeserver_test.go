@@ -91,6 +91,8 @@ func runFakeMCPServer(mode string) {
 		}
 	}
 
+	// 凭据下发的回执：只记次数与形态（动作、条目数），不记内容。宿主用它核对「保管即下发、唤醒后重发、退出即清空」。
+	pushes, lastPush := 0, ""
 	for in.Scan() {
 		var msg rpcMessage
 		if err := json.Unmarshal(in.Bytes(), &msg); err != nil {
@@ -123,7 +125,27 @@ func runFakeMCPServer(mode string) {
 				time.Sleep(30 * time.Second)
 				return
 			}
+		case "notifications/cadt/desktopSecrets":
+			var p struct {
+				Action string           `json:"action"`
+				Items  []map[string]any `json:"items"`
+			}
+			if json.Unmarshal(msg.Params, &p) == nil {
+				pushes++
+				lastPush = fmt.Sprintf("%s:%d", p.Action, len(p.Items))
+			}
 		case "tools/call":
+			var call struct {
+				Arguments map[string]any `json:"arguments"`
+			}
+			_ = json.Unmarshal(msg.Params, &call)
+			if call.Arguments["__pushes"] != nil {
+				writeResult(msg.ID, map[string]any{
+					"content": []map[string]any{{"type": "text", "text": fmt.Sprintf("pushes=%d %s", pushes, lastPush)}},
+					"isError": false,
+				})
+				continue
+			}
 			switch mode {
 			case "toolerr":
 				writeResult(msg.ID, map[string]any{

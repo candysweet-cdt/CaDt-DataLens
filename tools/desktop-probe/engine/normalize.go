@@ -1,0 +1,146 @@
+//go:build windows
+
+package engine
+
+// normalize.go：参数归一化与错误示例。三个模型实测里有一类失败与界面无关——
+// 模型理解了意图，只是书写形式和接口不完全一致：after 写成条件名或 JSON 字符串、
+// 坐标拆成 x 和 y、文本是数字、枚举值带大小写。
+// 这里只收敛无歧义的书写差异；目标、权限和写入内容本身一律不猜。
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+)
+
+// booleanKeys 是声明为布尔的参数；模型把布尔写成 "true" 时在这里转成真布尔。
+var booleanKeys = map[string]bool{
+	"exact": true, "regex": true, "any_match": true, "native_buttons": true, "clear": true,
+	"press_enter": true, "verify_value": true, "use_vision": true, "use_annotation": true,
+	"use_ui_tree": true, "include_offscreen": true, "include_actions": true, "vision_if_empty": true,
+	"changes_only": true, "form_controls": true, "drag": true, "press_ctrl": true, "use_dom": true,
+}
+
+// enumKeys 是取值固定的字符串参数，统一成小写去空白。
+var enumKeys = []string{"action", "mode", "intent", "button", "direction", "type", "caret_position", "observe", "wait", "source", "when", "condition"}
+
+func normalizeFlat(fields map[string]any) {
+	for key, value := range fields {
+		text, isText := value.(string)
+		if !isText {
+			continue
+		}
+		trimmed := strings.TrimSpace(text)
+		if booleanKeys[key] && (strings.EqualFold(trimmed, "true") || strings.EqualFold(trimmed, "false")) {
+			fields[key] = strings.EqualFold(trimmed, "true")
+			continue
+		}
+		for _, enum := range enumKeys {
+			if key == enum {
+				fields[key] = strings.ToLower(trimmed)
+			}
+		}
+	}
+	if n, ok := fields["text"].(float64); ok {
+		fields["text"] = strconv.FormatFloat(n, 'f', -1, 64)
+	}
+	// 只有候选列表、没写 condition：按 any_of 理解。
+	if fields["condition"] == nil {
+		if list, ok := fields["any_of"].([]any); ok && len(list) > 0 {
+			fields["condition"] = "any_of"
+		}
+	}
+}
+
+func normalizeArgs(name string, args map[string]any) {
+	normalizeFlat(args)
+	if raw, ok := args["after"].(string); ok && supportsAfter(name) {
+		trimmed := strings.TrimSpace(raw)
+		if strings.HasPrefix(trimmed, "{") {
+			var obj map[string]any
+			if json.Unmarshal([]byte(trimmed), &obj) == nil {
+				args["after"] = obj
+			}
+		} else if cond, err := normalizeWaitCondition(trimmed); err == nil && cond != "any_of" {
+			// 把等待条件名直接写在 after 里：按等待处理。
+			args["after"] = map[string]any{"wait": cond}
+		}
+	}
+	if after, ok := args["after"].(map[string]any); ok {
+		normalizeFlat(after)
+	}
+	if steps, ok := args["actions"].([]any); ok {
+		for _, raw := range steps {
+			if step, ok := raw.(map[string]any); ok {
+				normalizeFlat(step)
+				for _, nested := range []string{"verify", "wait_for"} {
+					if m, ok := step[nested].(map[string]any); ok {
+						normalizeFlat(m)
+					}
+				}
+				if list, ok := step["any_of"].([]any); ok {
+					for _, sub := range list {
+						if m, ok := sub.(map[string]any); ok {
+							normalizeFlat(m)
+						}
+					}
+				}
+			}
+		}
+	}
+	if list, ok := args["any_of"].([]any); ok {
+		for _, raw := range list {
+			if m, ok := raw.(map[string]any); ok {
+				normalizeFlat(m)
+			}
+		}
+	}
+	// 坐标拆成 x、y 两个数：合成 loc。
+	if args["loc"] == nil {
+		other := false
+		for _, key := range []string{"label", "ref", "image_loc", "from_loc"} {
+			if args[key] != nil {
+				other = true
+			}
+		}
+		x, okX := toInt(args["x"])
+		y, okY := toInt(args["y"])
+		if !other && okX && okY && (args["x"] != nil && args["y"] != nil) {
+			args["loc"] = []any{float64(x), float64(y)}
+			delete(args, "x")
+			delete(args, "y")
+		}
+	}
+}
+
+// examples 是每个工具的最小正确调用。只在参数类错误之后附带，省得模型靠猜。
+var examples = map[string]string{
+	"Click":       `{"loc":[100,200]}、{"ref":"e…"} 或 {"image_loc":[100,200]}`,
+	"Type":        `{"text":"内容","query":"输入框名称"}、{"text":"内容","clear":true,"loc":[100,200]} 或 {"secret":"cred_1"}`,
+	"Scroll":      `{"direction":"down","wheel_times":3} 或 {"mode":"until_visible","target":"错误日志"}`,
+	"Move":        `{"loc":[100,200]} 或 {"loc":[300,400],"drag":true}`,
+	"Find":        `{"query":"保存","exact":true,"action":"click"} 或 {"query":"保存","action":"list"}`,
+	"Snapshot":    `{"use_vision":true,"use_annotation":true}`,
+	"Observe":     `{"intent":"auto"} 或 {"intent":"detail","query":"日志"}`,
+	"WaitFor":     `{"condition":"text_exists","text":"登录成功"} 或 {"condition":"title_contains","text":"首页"}`,
+	"Wait":        `{"duration":2}`,
+	"Shortcut":    `{"shortcut":"ctrl+a"}`,
+	"App":         `{"mode":"ensure","name":"Google Chrome"}、{"mode":"switch","name":"Google Chrome"} 或 {"mode":"navigate","name":"chrome","url":"https://example.com"}`,
+	"Screenshot":  `{} 或 {"window":"标题"}`,
+	"Scrape":      `{"use_dom":true}`,
+	"Clipboard":   `{"mode":"get"} 或 {"mode":"set","text":"内容"}`,
+	"MultiSelect": `{"locs":[[10,20],[30,40]]}`,
+	"MultiEdit":   `{"locs":[[10,20,"内容"],[30,40,"内容"]]}`,
+}
+
+const afterExample = `"after":{"wait":"ui_stable"}、"after":{"observe":"controls"} 或 "after":{"wait":"text_exists","text":"完成","observe":"changes"}`
+
+func exampleFor(name, text string) string {
+	switch {
+	case strings.Contains(text, "after"):
+		return afterExample
+	case strings.Contains(text, "any_of") || strings.Contains(text, "子条件"):
+		return `{"condition":"any_of","any_of":[{"condition":"text_exists","text":"登录成功"},{"condition":"title_contains","text":"首页"}]}`
+	}
+	return examples[name]
+}

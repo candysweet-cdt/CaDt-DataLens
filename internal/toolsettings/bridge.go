@@ -147,7 +147,8 @@ func (s *Service) ToolsConfigClearSourceEnvSecret(sourceID, envKey string) error
 
 // ToolsConfigAddPreset 预设一键添加：写 bridge-<id>.json + 建 stdio 来源 + 可选存 Key + 绑槽。
 func (s *Service) ToolsConfigAddPreset(presetID, apiKey string, slots []string) (map[string]interface{}, error) {
-	preset, raw, err := mcpbridge.PresetByID(presetID)
+	// 走合并目录（内置 + 远端缓存）：远端新增的平台同样能一键接入。
+	preset, raw, err := s.presetByID(presetID)
 	if err != nil {
 		return nil, err
 	}
@@ -322,22 +323,8 @@ func (s *Service) bridgeInfos(cfg toolconfig.Config) map[string]map[string]inter
 	return out
 }
 
-// presetInfos 预设列表（前端一键添加下拉）。hidden 的预设（自建/内部网关）不进下拉，
-// 但文件保留：手动填地址或 AI 管理动作仍可用 PresetByID 拿到。
-func presetInfos() []map[string]interface{} {
-	presets := mcpbridge.Presets()
-	out := make([]map[string]interface{}, 0, len(presets))
-	for _, preset := range presets {
-		if preset.Hidden {
-			continue
-		}
-		out = append(out, map[string]interface{}{
-			"id": preset.ID, "name": preset.DisplayName(), "group": preset.Group, "baseUrl": preset.BaseURL,
-			"authEnv": preset.AuthEnv, "tools": preset.Tools, "slots": preset.Slots,
-		})
-	}
-	return out
-}
+// 预设列表（前端一键接入下拉）已迁到 catalog.go 的 (s *Service).presetInfos：
+// 现在要合并远端目录，必须能读到应用数据目录，包级函数拿不到 root。
 
 func uniqueSourceID(existing map[string]toolconfig.Source, base string) string {
 	if _, ok := existing[base]; !ok {

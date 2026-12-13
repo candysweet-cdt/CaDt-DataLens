@@ -38,7 +38,7 @@ powershell -NoProfile -File tools/check.ps1      # 双击入口：tools/check.cm
 | 0 | 自举 | 见 §3 | 根 | — | 缺件即**中止**，退出码 2，不进入第 1–5 步 |
 | 1 | `[1/5] 绑定类型` | `node scripts/gen-backend-types.mjs --check` | 仓库根 | 无内建（实测 0.2–1.8s） | 退出码 0 |
 | 2 | `[2/5] 前端分层` | `node scripts/arch-check.mjs` | `frontend/` | 无内建（实测 0.3s） | 退出码 0 |
-| 3 | `[3/5] Go 测试` | `go test ./... -timeout 300s` | 仓库根 | 300s（go 自带硬超时，超时由 go 打印 goroutine 栈后非 0） | 退出码 0 |
+| 3 | `[3/5] Go 测试` | `go test ./... -timeout 300s` 通过后执行 `go -C tools/desktop-probe test ./... -timeout 120s` | 仓库根 | 根模块 300s，桌面执行器独立模块 120s | 两次退出码均为 0 |
 | 4 | `[4/5] 前端测试` | `npm test`（`Push-Location frontend` 后执行） | `frontend/` | **无内建超时**（见 §7） | 退出码 0 |
 | 5 | `[5/5] 交叉编译` | `powershell -NoProfile -File tools/check-crossbuild.ps1`（子进程跑，避免脚本内 `exit` 影响门禁作用域） | 仓库根 | 交叉编译脚本自身逐目标无超时（实测 6s） | 退出码 0（linux/amd64、darwin/arm64、darwin/amd64 三目标全过） |
 

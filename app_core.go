@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"datalens/internal/windowreg"
+	"desktopprobe/engine"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"os"
 	"strings"
@@ -61,6 +62,7 @@ import (
 	"datalens/internal/oauthquota"
 	"datalens/internal/orchestration"
 	"datalens/internal/patch"
+	"datalens/internal/presetcatalog"
 	"datalens/internal/plugins"
 	"datalens/internal/previewassets"
 	"datalens/internal/reading"
@@ -113,6 +115,7 @@ type (
 	aiArtifactService    = aiartifact.Service
 	aiBackingService     = aibacking.Service
 	aiCatalogService     = aicatalog.Service
+	presetCatalogService = presetcatalog.Service
 	aiGenService         = aigen.Service
 	aiImagePolicyService = aiimagepolicy.Service
 	aiUsageService       = aiusage.Service
@@ -186,6 +189,7 @@ type App struct {
 	*aiArtifactService                                                     // AI 工具结果大对象落盘区（internal/aiartifact）
 	*aiBackingService                                                      // 会话沙盒工作区（internal/aibacking）
 	*aiCatalogService                                                      // 模型配置表（internal/aicatalog）
+	*presetCatalogService                                                  // 外部工具预设目录（internal/presetcatalog）
 	*aiGenService                                                          // 生图/视频执行通道（internal/aigen）
 	*aiImagePolicyService                                                  // AI 图片三层限制（internal/aiimagepolicy）
 	*aiUsageService                                                        // 余额/用量查询（internal/aiusage）
@@ -223,6 +227,7 @@ type App struct {
 
 	notifyDeps    notify.Deps             // 系统通知依赖（启动登记在 startup 用）
 	resources     *watch.ResourceWatcher  // 资源目录监听（memo / ai-session 共用）
+	bridgeMu      sync.Mutex              // 同一 App 内串行化信箱配置、监听注册与失败回滚
 	bridgeBox     *bridgembox.Service     // 跨 harness 消息信箱引擎（internal/bridgembox，绑定面在 bridge_app.go）
 	storage       *storage.Service        // 存储与清理引擎（组合根装配，Bindings 只做转发）
 	wipeGuard     *wipeguard.Service      // 工作区破坏防护引擎（同上）
@@ -322,8 +327,11 @@ func NewApp() *App {
 	// 而 App 字面量里两者与它同级，没法互相引用——所以先落到局部变量再传进去。
 	// Reader 不是 Service 的方法（不产生 Wails 绑定），执行侧读取口只走它。
 	toolSvc := toolsettings.New(toolsettings.Deps{
-		Root: appDataRoot,
-		Seal: dpapi.Protect,
+		DesktopWorker:   desktopmcp.WorkerConfig,
+		DesktopDefaults: desktopmcp.DefaultWorkerNames(),
+		ManagedPython:   desktopmcp.ManagedDesktopPython,
+		Root:            appDataRoot,
+		Seal:            dpapi.Protect,
 		// dpapi.Unprotect 不带 description（只在加密时写进元数据），这里适配成两参形态。
 		Unseal: func(stored, _ string) (string, error) { return dpapi.Unprotect(stored) },
 		Logf:   writeAppLog,
@@ -353,8 +361,11 @@ func NewApp() *App {
 		Logf:      writeAppLog,
 		Version:   appVersion,
 		// 运行态的 MCP 来源与编辑落盘都走 tools.json（v3）；旧版本 tools.json 留档改名为 .v2.bak。
-		ReadSources:  toolRunner.MCPServers,
-		WriteSources: toolRunner.MCPServersSave,
+		ReadSources:    toolRunner.MCPServers,
+		DesktopSchema:  engine.DesktopWorkerSchema,
+		RemovePython:   desktopmcp.RemoveDesktopPython,
+		DesktopOverlay: engine.StartDesktopOverlay,
+		WriteSources:   toolRunner.MCPServersSave,
 		// 远程来源的 Bearer 令牌：dpapi: 引用 → tool-keys.json 解密（与内置提供方同一条链）。
 		ResolveToken: toolRunner.ResolveToken,
 		// 截图直达模型：内置桌面 server 的 Screenshot / Snapshot 结果图带结构化引用，前端附进对话。
@@ -362,7 +373,7 @@ func NewApp() *App {
 		PrepareServer: func(cfg mcp.MCPServerConfig) {
 			prepareMCPServers(cfg, sampleDeps, mcpDesktopDeps)
 		},
-	}), memoService: memoSvc, activityService: activity.NewService(activity.Deps{Logf: writeAppLog}), usagestatsService: usagestats.New(usagestats.Deps{Logf: writeAppLog}), previewassetsService: &previewassets.Service{}, httpclientService: httpclient.New(httpclient.Deps{AppDataDir: appDataRoot, Logf: writeAppLog}), filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, shellexecService: shellexec.Service{}, clipboardService: clipboard.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: aicatalog.New(aicatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), aiGenService: aigen.New(aigen.Deps{Version: appVersion}), aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: aiusage.New(aiusage.Deps{Version: appVersion}), aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(cognition.Deps{
+	}), memoService: memoSvc, activityService: activity.NewService(activity.Deps{Logf: writeAppLog}), usagestatsService: usagestats.New(usagestats.Deps{Logf: writeAppLog}), previewassetsService: &previewassets.Service{}, httpclientService: httpclient.New(httpclient.Deps{AppDataDir: appDataRoot, Logf: writeAppLog}), filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, shellexecService: shellexec.Service{}, clipboardService: clipboard.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: aicatalog.New(aicatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), presetCatalogService: presetcatalog.New(presetcatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), aiGenService: aigen.New(aigen.Deps{Version: appVersion}), aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: aiusage.New(aiusage.Deps{Version: appVersion}), aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(cognition.Deps{
 		Logf:         func(format string, args ...any) { applog.Write("info", "cognition: "+format, args...) },
 		OwnerForCall: callerWindowName,
 	}), mavenService: &mavenproject.Service{}, sandboxService: &sandbox.Service{}, runProjectService: &runproject.Service{}, sqlviewService: &sqlview.Service{}, updateService: update.New(update.Deps{Version: appVersion, DataDir: appDataRoot(), Emit: func(event string, data any) { emitAppEvent(event, data) }, Logf: writeAppLog, RequestQuit: func() {
@@ -536,7 +547,7 @@ func (a *App) startup(ctx context.Context) {
 	// 系统通知的应用标识必须在发出第一条 Toast 之前登记好，
 	// 否则 Windows 只返回成功、不显示（见 internal/notify 的 ensureToastAppID）。
 	// 点击通知的激活回调随 notify.Deps 在 NewApp 装配（见 app_core.go）。
-	notify.Prepare(a.notifyDeps)
+	notify.Prepare(ctx, a.notifyDeps)
 	sqlview.CleanupTempFiles()
 	reading.CleanupCacheOnStartup()
 	// 会话/群聊 .locks/ 启动回收：死租约对（PID 已死且超 1 小时）与过期删除墓碑

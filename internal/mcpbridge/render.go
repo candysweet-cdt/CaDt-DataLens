@@ -100,7 +100,17 @@ func asyncStatus(cfg Config, tool Tool, args map[string]any, version string) (Pa
 	vars := cloneArgs(args)
 	vars["jobId"] = jobID
 	poll := tool.Async.Poll
-	resp, _, _, err := doRequestWithSpec(cfg, tool, poll.Path, poll.Method, nil, vars, version)
+	// 轮询可带请求体（硅基流动等：POST /video/status {requestId}）。带体时缺省 POST，
+	// 否则维持「派生请求走 GET」的既有口径。
+	var pollBody map[string]any
+	if poll.Body != nil {
+		pollBody = renderObject(poll.Body, vars, 0)
+	}
+	pollMethod := poll.Method
+	if strings.TrimSpace(pollMethod) == "" && pollBody != nil {
+		pollMethod = "POST"
+	}
+	resp, _, _, err := doRequestWithSpec(cfg, tool, poll.Path, pollMethod, pollBody, vars, version)
 	if err != nil {
 		return Payload{}, err
 	}
@@ -137,13 +147,22 @@ func asyncStatus(cfg Config, tool Tool, args map[string]any, version string) (Pa
 		return Payload{OK: true, Status: "succeeded", Text: "任务完成（状态 " + state + "）"}, nil
 	}
 	fetch := tool.Async.Fetch
+	// 取产物同样可带体（与轮询同一个 POST 接口时就这样写）；带体缺省 POST。
+	var fetchBody map[string]any
+	if fetch.Body != nil {
+		fetchBody = renderObject(fetch.Body, vars, 0)
+	}
+	fetchMethod := fetch.Method
+	if strings.TrimSpace(fetchMethod) == "" && fetchBody != nil {
+		fetchMethod = "POST"
+	}
 	merged := Tool{
 		Path: fetch.Path, Method: fetch.Method, Response: fetch.Response,
 		Result: fetch.Result, ProductsPath: fetch.ProductsPath,
 		ProductB64: fetch.ProductB64, ProductURL: fetch.ProductURL,
 		SaveTo: fetch.SaveTo, Kind: tool.Kind, Accept: tool.Accept, Price: tool.Price,
 	}
-	resp2, endpoint2, headers2, err := doRequestWithSpec(cfg, merged, fetch.Path, fetch.Method, nil, vars, version)
+	resp2, endpoint2, headers2, err := doRequestWithSpec(cfg, merged, fetch.Path, fetchMethod, fetchBody, vars, version)
 	if err != nil {
 		return Payload{}, err
 	}
@@ -496,6 +515,14 @@ func handleResponse(cfg Config, tool Tool, resp aigen.HTTPResult, args map[strin
 		return saveBinary(tool, resp, args)
 	case "products":
 		return saveProducts(cfg, tool, resp, args, endpoint, headers, version)
+	case "text":
+		// 纯文本响应（Jina Reader 这类直接返回 Markdown 的服务）：原文即结果，
+		// 不做 JSON 解析；result 映射在这种形态下无意义，忽略。
+		text := strings.TrimSpace(resp.Body)
+		if text == "" {
+			return Payload{}, fmt.Errorf("响应为空")
+		}
+		return Payload{OK: true, Text: text, Price: tool.Price}, nil
 	default:
 		parsed, err := parseBody(resp)
 		if err != nil {
@@ -615,6 +642,14 @@ func saveProducts(cfg Config, tool Tool, resp aigen.HTTPResult, args map[string]
 	}
 	var products []aigen.ProductItem
 	for _, raw := range items {
+		// 字符串条目：部分厂商（MiniMax 的 data.image_urls、七牛一类）直接给 URL 数组，
+		// 没有对象包裹。按 URL 处理，与 {url: …} 等价。
+		if link, ok := raw.(string); ok {
+			if strings.TrimSpace(link) != "" {
+				products = append(products, aigen.ProductItem{Type: "url", URL: link})
+			}
+			continue
+		}
 		obj, _ := raw.(map[string]any)
 		if obj == nil {
 			continue

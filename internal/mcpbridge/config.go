@@ -78,19 +78,21 @@ type Async struct {
 
 // Poll 轮询声明。
 type Poll struct {
-	Path        string   `json:"path"`
-	Method      string   `json:"method,omitempty"`
-	IntervalSec int      `json:"intervalSec,omitempty"`
-	MaxWaitSec  int      `json:"maxWaitSec,omitempty"`
-	StatusPath  string   `json:"statusPath,omitempty"`
-	Done        []string `json:"done,omitempty"`
-	Failed      []string `json:"failed,omitempty"`
+	Path        string         `json:"path"`
+	Method      string         `json:"method,omitempty"` // 缺省 GET；带 body 时缺省 POST
+	Body        map[string]any `json:"body,omitempty"`   // 轮询请求体模板（部分厂商要求 POST {requestId} 查询）
+	IntervalSec int            `json:"intervalSec,omitempty"`
+	MaxWaitSec  int            `json:"maxWaitSec,omitempty"`
+	StatusPath  string         `json:"statusPath,omitempty"`
+	Done        []string       `json:"done,omitempty"`
+	Failed      []string       `json:"failed,omitempty"`
 }
 
 // Fetch 任务完成后的取产物声明（形状与 Tool 的响应面一致）。
 type Fetch struct {
 	Path         string            `json:"path"`
-	Method       string            `json:"method,omitempty"`
+	Method       string            `json:"method,omitempty"` // 缺省 GET；带 body 时缺省 POST
+	Body         map[string]any    `json:"body,omitempty"`   // 取产物的请求体模板（部分厂商与轮询同一 POST 接口）
 	Result       map[string]string `json:"result,omitempty"`
 	Response     string            `json:"response,omitempty"`
 	ProductsPath string            `json:"productsPath,omitempty"`
@@ -202,8 +204,8 @@ func validateTool(name string, t Tool, isEdit bool) error {
 	if resp == "" {
 		resp = "json"
 	}
-	if resp != "json" && resp != "binary" && resp != "products" {
-		return fmt.Errorf("bridge.json：%s 的 response 只支持 json / binary / products", label)
+	if resp != "json" && resp != "binary" && resp != "products" && resp != "text" {
+		return fmt.Errorf("bridge.json：%s 的 response 只支持 json / binary / products / text", label)
 	}
 	if resp == "binary" && strings.TrimSpace(t.SaveTo) == "" {
 		return fmt.Errorf("bridge.json：%s 是 binary 响应但缺少 saveTo", label)
@@ -246,6 +248,16 @@ func validateTool(name string, t Tool, isEdit bool) error {
 		}
 		if t.Async.Poll.IntervalSec < 0 || t.Async.Poll.MaxWaitSec < 0 {
 			return fmt.Errorf("bridge.json：%s.async 的 intervalSec / maxWaitSec 不能为负", label)
+		}
+		// 轮询 / 取产物只允许 GET、POST：它们是派生请求，PUT/DELETE 之类没有语义。
+		methods := []string{t.Async.Poll.Method}
+		if t.Async.Fetch != nil {
+			methods = append(methods, t.Async.Fetch.Method)
+		}
+		for _, m := range methods {
+			if v := strings.ToUpper(strings.TrimSpace(m)); v != "" && v != "GET" && v != "POST" {
+				return fmt.Errorf("bridge.json：%s.async 的 method 只支持 GET / POST（实际 %q）", label, m)
+			}
 		}
 		if t.Async.Fetch != nil {
 			if strings.TrimSpace(t.Async.Fetch.Path) == "" {
