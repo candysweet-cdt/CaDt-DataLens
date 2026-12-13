@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {
     createDesktopScreenshotAttach,
     screenshotAttachDecision,
+    imagePointNote,
     DESKTOP_SCREENSHOT_TOOLS,
     SCREENSHOT_NOT_ATTACHED,
 } from '../../../src/ai/tools/ai-desktop-screenshot.ts';
@@ -55,6 +56,9 @@ const attachOf = (deps) => createDesktopScreenshotAttach(deps).attachScreenshot;
 test('纯判定：只有「有图 + 桌面截图工具 + 无 save_path + 会话在」才往下走多模态门', () => {
     const base = {hasSession: true, image: IMAGE, toolName: TOOL, rawName: 'Screenshot', args: {}, entry: VISION};
     assert.equal(screenshotAttachDecision(base), 'ok');
+    const click = {...base, toolName: 'mcp__windows__Click', rawName:'Click'};
+    assert.equal(screenshotAttachDecision({...click,args:{after:{observe:'vision'}}}), 'ok');
+    assert.equal(screenshotAttachDecision({...click,args:{after:'changes'}}), 'not-desktop');
     assert.equal(screenshotAttachDecision({...base, rawName: 'Snapshot'}), 'ok');
     assert.equal(screenshotAttachDecision({...base, hasSession: false}), 'no-session');
     for (const image of [null, undefined, {path: '', mime: 'image/png', bytes: 1, note: ''}, 'C:\\x.png']) {
@@ -68,7 +72,10 @@ test('纯判定：只有「有图 + 桌面截图工具 + 无 save_path + 会话�
     assert.equal(screenshotAttachDecision({...base, args: {save_path: 'D:\\shots\\a.png'}}), 'save-path');
     assert.equal(screenshotAttachDecision({...base, args: {save_path: '  '}}), 'ok', '空白 save_path 等同没传');
     assert.equal(screenshotAttachDecision({...base, args: 'oops'}), 'ok', '参数不是对象时按没传处理');
-    assert.deepEqual(DESKTOP_SCREENSHOT_TOOLS, new Set(['Screenshot', 'Snapshot']));
+    assert.deepEqual(DESKTOP_SCREENSHOT_TOOLS, new Set(['Screenshot', 'Snapshot', 'Observe']));
+    const observe = {...base, toolName: 'mcp__windows__Observe', rawName: 'Observe'};
+    assert.equal(screenshotAttachDecision(observe), 'not-desktop');
+    assert.equal(screenshotAttachDecision({...observe, args:{intent:'adaptive',vision_if_empty:true}}), 'ok');
 });
 
 test('纯判定：多模态门从严格——只有 modalities.image === true 才附', () => {
@@ -112,6 +119,24 @@ test('附图：文本里找不到那条提示（被截断 / 文案变了）时�
         TOOL, ROUTE, {}, ctxOf());
     assert.equal(calls.queued.length, 1);
     assert.ok(text.startsWith('done\n[画面已随本条结果附在对话里'), text);
+});
+
+test('按图指点位（P28）：说明带上模型收到的那张图的尺寸，拿不到尺寸就不编', async () => {
+    const {deps} = makeDeps();
+    const text = await attachOf(deps)(shot(), TOOL, ROUTE, {}, ctxOf());
+    assert.match(text, /这张图是 800×600/, '尺寸取自归一化之后的图，不是原图');
+    assert.match(text, /image_loc=\[x,y\] 与 image_size=\[800,600\]/);
+    assert.ok(text.indexOf('画面已随本条结果附在对话里') < text.indexOf('这张图是'), '先说图在哪，再说怎么按图指点位');
+
+    const blind = makeDeps({prepareImagePayload: async (source: any) => ({mime: 'image/png', data: String(source).split(',')[1]})});
+    const plain = await attachOf(blind.deps)(shot(), TOOL, ROUTE, {}, ctxOf());
+    assert.doesNotMatch(plain, /image_size/, '归一化没给出尺寸：不给可能算错的坐标指引');
+    assert.match(plain, /画面已随本条结果附在对话里/);
+
+    assert.equal(imagePointNote(0, 600), '');
+    assert.equal(imagePointNote(undefined, null), '');
+    assert.equal(imagePointNote(-5, 10), '', '尺寸为负或为零都不给');
+    assert.match(imagePointNote('2048', '1103.4'), /2048×1103/);
 });
 
 test('附图：路径里带 $ 也不能被当成替换模式', async () => {
@@ -175,6 +200,16 @@ test('生成已停止：不再挂图；授权卡等待期间按下停止同样�
     assert.ok(text.startsWith(TEXT + '\n' + SCREENSHOT_NOT_ATTACHED + '生成已停止'), text);
     assert.deepEqual(stoppedDuring.calls.reads, []);
     assert.deepEqual(stoppedDuring.calls.queued, []);
+});
+
+test('只为已批准且实际入队的图像计算摘要', async () => {
+    const digests: string[] = [];
+    const ctx = {...ctxOf(), desktopImageDigest: (s: string) => digests.push(s)};
+    await attachOf(makeDeps({readPathWithApproval: async () => ({ok:false})}).deps)(shot(), TOOL, ROUTE, {}, ctx);
+    assert.equal(digests.length, 0);
+    await attachOf(makeDeps().deps)(shot(), TOOL, ROUTE, {}, ctx);
+    assert.equal(digests.length, 1);
+    assert.match(digests[0], /^\d+\/-?\d+$/);
 });
 
 test('判定不过：文本原样返回，授权 / 读图 / 入队一次都不发生', async () => {

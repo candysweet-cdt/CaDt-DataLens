@@ -246,6 +246,8 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         // 每轮刷新计划状态、工具集与系统提示：plan_mode 工具可在流中途切换会话状态。
         s.plan = !!session.planMode;
         s.tools = s.bridgeAnswer ? [] : deps.scope.tools(aiScopeOf(session), !!session.planMode, session);
+        const desktopTools = s.tools?.filter((tool: any) => tool.mcpServer === 'windows');
+        if (desktopTools?.length && s.assistant) s.assistant.desktopToolTokens = aiEstimateToolsTokens(desktopTools);
         s.systemPrompt = (s.baseSystemPrompt || AI_DEFAULT_SYSTEM_PROMPT) +
             (session.planMode ? '\n\n' + planModeBlock() : '');
         // 一轮对话固定使用启动时的模型配置：对话中切换模型从下一条消息开始生效，

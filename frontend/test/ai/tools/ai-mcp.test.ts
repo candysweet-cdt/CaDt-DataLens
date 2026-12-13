@@ -85,6 +85,8 @@ test('callToolDetailed：同一次调用带出 isError 与宿主放行的结果�
         image: {path: 'C:\\Temp\\a.png', mime: 'image/png', bytes: 2048, note: '[image 已保存：C:\\Temp\\a.png]'},
     });
     assert.deepEqual(JSON.parse(calls[0].args), {region: [0, 0, 1, 1]}, '参数序列化与 callTool 一致');
+    await mod.callToolDetailed('mcp__windows__Observe', {__cadtDesktopSession:'forged'}, 's1');
+    assert.deepEqual(JSON.parse(calls[1].args), {__cadtDesktopSession:'s1'});
     // 旧后端只有 text：图与 isError 都按「没有」处理
     assert.deepEqual(await mod.callToolDetailed('mcp__s__legacy', null), {text: 'legacy', isError: true, image: null});
     // 形状不对（缺路径）的 image 不交给附图模块
@@ -95,7 +97,7 @@ test('callToolDetailed：同一次调用带出 isError 与宿主放行的结果�
     });
     // callTool 仍是只拿文本的那一个入口
     assert.equal(await mod.callTool('mcp__s__shot', {}), 'taken');
-    assert.equal(calls.length, 5, '每次调用只打一次后端');
+    assert.equal(calls.length, 6, '每次调用只打一次后端');
 });
 
 test('applySnapshot：整代替换的原子性与 enabled 门控', () => {

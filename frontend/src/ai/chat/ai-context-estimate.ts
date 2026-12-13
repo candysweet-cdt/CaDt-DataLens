@@ -6,6 +6,7 @@ import {aiTextOf, aiEstimateTokens, AI_DEFAULT_SYSTEM_PROMPT} from '../core/ai-c
 import {planReferenceBlock} from '../core/ai-plan-file.ts';
 import {formatSteerMessage} from './ai-message-queue.ts';
 import {safeToolArguments} from '../tools/ai-tool-args.ts';
+import {desktopHistoryPlan} from './desktop-history.ts';
 import {isAnchorUsage} from './ai-compact.ts';
 import {
     slimToolResult, recentTurnStart, underContextPressure, recentToolIndexes,
@@ -85,9 +86,11 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
         // 整批退回且已被后续成功重试取代的调用：参数不再发出（判定见 ai-context-slim.js）。
         // 只算一份集合，循环里按 toolCallId 命中即折叠。
         const foldedCallIds = slim ? foldSupersededToolCalls(session.messages, limit) : new Set();
+        const desktop = slim ? desktopHistoryPlan(session.messages, limit) : null;
         for (let i = 0; i < limit; i++) {
             const message = session.messages[i];
             if (!message) continue;
+            if (desktop?.images.has(i)) continue;
             // —— 注入消息的三种寿命（docs/unfinished-plans/message-priority.md R3）——
             // trace     ：纯对话区留痕，永不发给模型（changes-summary / model-switch / slim-note）
             // ephemeral ：只在产生时随下一请求有效，历史不再发（systemNote 且无 dedupeKey）
@@ -115,6 +118,11 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
                 if (!pendingCalls.has(message.toolCallId)) continue;
                 pendingCalls.delete(message.toolCallId);
                 let toolContent = message.content || '';
+                const summary = desktop?.summaries.get(i);
+                if (summary) {
+                    savedTokens.toolPrune += Math.max(0, aiEstimateTokens(toolContent) - aiEstimateTokens(summary));
+                    toolContent = summary;
+                }
                 // 过时的大工具结果修剪（阈值与头尾预算在 ai-context-slim.js，参数对齐 dsh tool-result-pruner；
                 // 命令类尾部预算放宽到 2048）。常规按龄修剪（倒数第 2 轮以前）；窗口吃紧时放宽到「除最近 N 个结果外全部」，
                 // 最近 N 个不动——模型正在用的数据被清掉，它得重跑一遍工具，那比省 token 更贵。

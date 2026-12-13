@@ -41,7 +41,7 @@ const CONTAINER = /^(?:export\s+)?const\s+[A-Za-z_$][\w$]*\s*(?::[^=]+)?=\s*new\
  * 内层函数被写成了**缩进 0**（JS 不依赖缩进，它们仍在 createAIPanel 内）。缩进口径在这种
  * 文件上凑巧算对（113），但只要有人把某个内层函数改回缩进 4，数字就会莫名变化。
  *
- * AST 口径直接问「这个变量声明所在的那层块，是不是某个 create/init 工厂的函数体」——
+ * AST 直接判断变量语句是否直属模块或 create/init 工厂的函数体，
  * 与格式无关。实测三方对账（缩进 / 手写括号匹配 / AST）后以 AST 为准：
  *   ai-panel 113（三方一致）、editor-groups 18、bridge-memo-view 11。
  */
@@ -61,17 +61,14 @@ function countHostState(source, filePath) {
 
     let n = 0;
     const visit = (node) => {
-        if (ts.isVariableDeclaration(node) && node.initializer) {
-            // 往上找到包住它的第一层 Block（或 SourceFile），再看那层 Block 的父是不是工厂
-            // 往上走祖先链的游标：沿途节点种类很多 → 放宽
-            let cursor: any = node.parent;
-            while (cursor && !ts.isBlock(cursor) && !ts.isSourceFile(cursor)) cursor = cursor.parent;
-            const owner = cursor && cursor.parent;
-            if (owner && isFactory(owner)) {
-                // 只在工厂**函数体直接子级**：即 cursor 必须正是 owner.body
-                if (cursor === owner.body) {
-                    const isConst = (node.parent.flags & ts.NodeFlags.Const) !== 0;
-                    if (!isConst || isContainerInit(node)) n += 1;
+        // SourceFile 没有父节点，必须直接识别。只看直属变量语句，排除 for 初始化和 catch 参数。
+        if (ts.isVariableStatement(node)) {
+            const scope = node.parent;
+            if (scope === sf || (ts.isBlock(scope) && isFactory(scope.parent))) {
+                const list = node.declarationList;
+                const isConst = (list.flags & ts.NodeFlags.Const) !== 0;
+                for (const decl of list.declarations) {
+                    if (!isConst || isContainerInit(decl)) n += 1;
                 }
             }
         }
@@ -80,6 +77,42 @@ function countHostState(source, filePath) {
     visit(sf);
     return n;
 }
+
+test('R5 统计模块直属状态：未初始化的 let/var、多声明、四种容器各计一次', () => {
+    const source = `
+        export let backend: unknown, runtime = null;
+        var pending;
+        const cache = new Map<string, string>(), active = new Set();
+        const nodes = new WeakMap(), visited = new WeakSet();
+        const limit = 12;
+    `;
+    assert.equal(countHostState(source, 'host.ts'), 7);
+});
+
+test('R5 同时统计模块和 create/init 工厂的直属状态', () => {
+    const source = `
+        let app = null;
+        function createPanel() {
+            let ready = false;
+            const streams = new Map();
+        }
+        function initShell() { var open = false; }
+    `;
+    assert.equal(countHostState(source, 'host.ts'), 4);
+});
+
+test('R5 不计普通函数、回调、局部块与循环变量', () => {
+    const source = `
+        function createPanel(ready: boolean) {
+            if (ready) { let local = 1; }
+            for (let i = 0; i < 2; i++) { const temp = new Set(); }
+            return () => { let callbackLocal = 1; };
+        }
+        function helper() { let local = 1; const cache = new Map(); }
+        try { let temporary = 1; } catch (err) {}
+    `;
+    assert.equal(countHostState(source, 'host.ts'), 0);
+});
 
 const DECISIONS = new Set(['planned', 'partial', 'exempt']);
 

@@ -52,9 +52,9 @@ export type AISessionPermissionActionsDeps = {
         availability: () => AIDesktopAvailability | null;
         refreshAvailability: () => Promise<unknown>;
         /** 退出控制模式：wasActive 表示刚才真的在控制中（只有它才需要重启 server）。 */
-        exit: (session: SessionLike) => {wasActive?: boolean} | null;
-        /** 重启桌面 server 释放上游键盘钩子；不可用（未注入后端）时返回 null。 */
-        restartServer: () => Promise<unknown> | null;
+        exit: (session: SessionLike) => {wasActive?: boolean; owner?: string} | null;
+        /** 释放 Go 控制会话，Python 则重启以释放键盘钩子。 */
+        restartServer: (id: string) => Promise<unknown> | null;
     };
     /** 渲染半的刷新出口（胶囊 / 计划开关 / 桌面提示）。 */
     view: {
@@ -212,16 +212,21 @@ export function createAISessionPermissionActions(deps: AISessionPermissionAction
         shell(title);
     }
 
-    // 退出控制模式：先清状态，再强制重启桌面 server。只清状态不够——上游低级键鼠钩子活在
-    // server 进程里，重启进程是唯一能让用户键盘立刻恢复的手段（不必关掉整个应用）。
+    // 先撤下会话工具，再由宿主按执行器释放控制权。
     function releaseDesktopControl(session: any): any {
         const result = deps.desktop.exit(session);
-        if (result && result.wasActive) {
-            const restart = deps.desktop.restartServer();
-            // 尽力而为：server 已停 / 未启用时重启会失败，此时本就没有钩子需要释放
-            if (restart) Promise.resolve(restart).catch(() => {});
+        if (!result?.wasActive) return result;
+        return {...result, released: releaseHost(result.owner || session.id)};
+    }
+
+    async function releaseHost(id: string) {
+        try {
+            await deps.desktop.restartServer(id);
+            return true;
+        } catch (error) {
+            deps.ui.flash('未能确认桌面控制已释放，请在外部工具 → 桌面操作中重启执行器。' + String(error), true);
+            return false;
         }
-        return result;
     }
 
     // 用户手动启停（权限面板 / 标题胶囊共用）：开启要二次确认，关闭不弹。

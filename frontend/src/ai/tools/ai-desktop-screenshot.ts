@@ -19,9 +19,10 @@ import {AI_IMAGE_MAX_BASE64, aiNormalizeImage} from '../core/ai-constants.ts';
 import {normalizeAppMessage} from '../security/ai-app-message.ts';
 import {isDesktopToolName} from './ai-desktop-control.ts';
 import {humanSizeBytes} from './ai-file-tools.ts';
+import {desktopDigest} from './desktop-coach.ts';
 
-/** 返回画面本身的两个工具（MCP server 侧的原始名）。 */
-export const DESKTOP_SCREENSHOT_TOOLS: ReadonlySet<string> = new Set(['Screenshot', 'Snapshot']);
+/** 可以返回画面的工具。Observe 另需显式请求视觉兜底。 */
+export const DESKTOP_SCREENSHOT_TOOLS: ReadonlySet<string> = new Set(['Screenshot', 'Snapshot', 'Observe']);
 
 /** 宿主放行的一张结果图（Go 侧 mcp.ImageRef 经绑定过来的形状）。 */
 export type McpImageRef = {path: string; mime: string; bytes: number; note: string};
@@ -39,6 +40,19 @@ export const SCREENSHOT_NOT_ATTACHED = '[画面未自动附加：';
 function attachedNote(image: McpImageRef): string {
     return '[画面已随本条结果附在对话里：直接看图回答，不必再调 read_image。截图文件：' + image.path
         + '（' + (image.mime || 'image/png') + '，' + humanSizeBytes(image.bytes) + '）]';
+}
+
+/**
+ * 按图指点位的说明：模型收到的是归一化之后的图（大屏会被缩小），image_loc 必须按这张图计。
+ * 不把尺寸告诉模型，它只能拿原图尺寸去猜，点会偏出去（三个模型实测里点偏 11–17 像素的来源之一）。
+ * 纯函数：尺寸拿不到（0 / 缺省）时返回空串，不编造。
+ */
+export function imagePointNote(width: unknown, height: unknown): string {
+    const w = Math.round(Number(width) || 0);
+    const h = Math.round(Number(height) || 0);
+    if (!(w > 0 && h > 0)) return '';
+    return '[这张图是 ' + w + '×' + h + '：要在图上某处点击或输入，传 image_loc=[x,y] 与 image_size=[' + w + ',' + h
+        + ']（按你看到的这张图计），换算成屏幕坐标由执行器完成。]';
 }
 
 /**
@@ -60,10 +74,12 @@ export function screenshotAttachDecision(input: {
     if (!input.hasSession) return 'no-session';
     const image = input.image;
     if (!image || typeof image.path !== 'string' || !image.path) return 'no-image';
-    if (!isDesktopToolName(input.toolName) || !DESKTOP_SCREENSHOT_TOOLS.has(String(input.rawName || ''))) {
-        return 'not-desktop';
-    }
     const args = (input.args && typeof input.args === 'object' ? input.args : {}) as Record<string, unknown>;
+    const raw = String(input.rawName || '');
+    const after = typeof args.after === 'object' && args.after ? (args.after as {observe?: unknown}).observe : args.after;
+    const feedback = after === 'vision' && ['App','Find','Click','Type','Scroll','Move','Shortcut','MultiEdit','MultiSelect','Act','Batch'].includes(raw);
+    if (!isDesktopToolName(input.toolName) || (!DESKTOP_SCREENSHOT_TOOLS.has(raw) && !feedback)) return 'not-desktop';
+    if (input.rawName === 'Observe' && (args.intent !== 'adaptive' || args.vision_if_empty !== true)) return 'not-desktop';
     if (typeof args.save_path === 'string' && args.save_path.trim()) return 'save-path';
     const entry = (input.entry && typeof input.entry === 'object' ? input.entry : {}) as {modalities?: {image?: unknown}};
     if (!entry.modalities || entry.modalities.image !== true) return 'text-model';
@@ -143,7 +159,9 @@ export function createDesktopScreenshotAttach(deps: DesktopScreenshotAttachDeps)
             app: normalizeAppMessage({kind: 'read-image', label: '桌面截图', icon: 'image'}),
             ts: Date.now(),
         });
-        const note = attachedNote(image);
+        if (ctx.desktopImageDigest && normalized.data) ctx.desktopImageDigest(desktopDigest(normalized.data));
+        const point = imagePointNote(normalized.width, normalized.height);
+        const note = attachedNote(image) + (point ? '\n' + point : '');
         // 用函数做替换值：路径里可能带 $，直接传字符串会被当成 $& 一类的替换模式。
         return image.note && text.includes(image.note) ? text.replace(image.note, () => note) : withNote(note);
     }

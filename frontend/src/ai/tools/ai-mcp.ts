@@ -128,11 +128,13 @@ export function createAIMcp(ctx: AIMcpDeps) {
 
     // callToolDetailed：与 callTool 同一次调用，把结构化结果一起返回（isError / 宿主放行的那张结果图）。
     // 只有要给模型附图的调用方（ai-desktop-screenshot.ts）用它；其余调用方照旧只拿文本。
-    async function callToolDetailed(name: any, args: any): Promise<McpCallDetail> {
+    async function callToolDetailed(name: any, args: any, sessionId?: string): Promise<McpCallDetail> {
         if (typeof backend.MCPCallTool !== 'function') {
             throw new Error('MCP 客户端不可用（后端未提供 MCPCallTool）');
         }
-        const payload = JSON.stringify(args && typeof args === 'object' ? args : {});
+        const data = args && typeof args === 'object' ? args : {};
+        const payload = JSON.stringify(String(name).startsWith('mcp__windows__')
+            ? {...data, __cadtDesktopSession: sessionId || undefined} : data);
         const result = await backend.MCPCallTool(name, payload);
         const image = result && result.image;
         return {
@@ -159,8 +161,8 @@ export function createAIMcp(ctx: AIMcpDeps) {
 
     // callTool：公开名直通 Go 路由（查表发原始名，公开名绝不发给 server）。
     // isError 是 server 侧业务失败：不当异常，文本原样返回由模型自行收敛。
-    async function callTool(name: any, args: any) {
-        return (await callToolDetailed(name, args)).text;
+    async function callTool(name: any, args: any, sessionId?: string) {
+        return (await callToolDetailed(name, args, sessionId)).text;
     }
 
     // refresh 兜底拉取：初始化/会话恢复后先拉一次，防错过启动早期事件；

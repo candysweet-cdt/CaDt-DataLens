@@ -135,6 +135,11 @@ export function serializeVirtual(doc: Record<string, any>, warn?: (msg: string) 
             // 围栏文本本身就是待渲染的数据（≤200 KB，纯值），随快照保存，恢复时按同一段文本重建。
             spec.modelText = String(doc.modelText || '');
             break;
+        case 'desktopOps':
+            // 桌面控制流水是会话消息的派生视图：只记会话 id，恢复时按同一会话重新聚合。
+            spec.sessionId = String(doc.desktopOps || '');
+            spec.title = doc.name || '';
+            break;
         default:
             break;
     }

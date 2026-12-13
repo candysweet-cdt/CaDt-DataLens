@@ -1082,6 +1082,7 @@ export const AI_TOOL_DEFS = {
             type: 'object',
             properties: {
                 action: {type: 'string', enum: ['enter', 'exit', 'status'], description: 'enter = enter control mode and load the desktop tools; exit = leave and hand control back; status = report the current state'},
+                group: {type: 'string', enum: ['core','web','vision','forms','all'], description: 'Optional Go desktop tool subset. Repeat enter with all for advanced tools. Use web for browsers, forms for batch edits.'},
                 reason: {type: 'string', description: 'For enter: one sentence on what you are about to control (shown to the user, e.g. "type config text into Notepad")'},
             },
             required: ['action'],
@@ -1493,6 +1494,7 @@ export type AIToolDefsDeps = {
     /** 以下均为可缺省注入：模块体按缺省值降级（测试与无宿主上下文的调用走默认口径）。 */
     cognitionOn?: () => boolean;
     desktopDefsForSession?: (session: SessionLike) => ToolDefLike[];
+    desktopGuideFor?: (session: SessionLike, names: string[]) => string;
     desktopEnabledOn?: (session: SessionLike) => boolean;
     desktopInstalledOn?: () => boolean;
     externalToolsOn?: (capability: string, scope: string, planMode: boolean) => boolean;
@@ -1657,11 +1659,16 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
         //     给入口后 enter 会明确回「未启用 → 用 app_control 的 request_desktop_control 申请」。
         //   · 白名单桌面工具（mcp__windows__*）—— 仍只在「已启用 + 已进入控制模式」时注入，
         //     控制模式本身就是动手前的显式闸（取消懒加载揭示层的替代物）。
+        let guidedEntry: ToolDefLike | undefined;
         if (ctx.desktopInstalledOn && AI_WRITE_SCOPES.includes(scope) && !planMode && ctx.desktopInstalledOn()) {
-            list.push(AI_TOOL_DEFS.windows_control_mode);
-            if (ctx.desktopEnabledOn && ctx.desktopEnabledOn(session) && ctx.desktopDefsForSession) {
-                list.push(...ctx.desktopDefsForSession(session));
-            }
+            const defs = ctx.desktopEnabledOn?.(session) ? ctx.desktopDefsForSession?.(session) || [] : [];
+            const entry = AI_TOOL_DEFS.windows_control_mode;
+            // 使用内置入口承载操作指南，不把外部 MCP 描述提升为可信指令。
+            const guide = defs.length ? ctx.desktopGuideFor?.(session, defs.map(d => String(d.name))) : '';
+            // 任务示例随场景改变。将带指南的入口延后，保留桌面工具与其他固定定义的公共前缀。
+            if (guide) guidedEntry = {...entry, description: entry.description + '\n' + guide};
+            else list.push(entry);
+            list.push(...defs);
         }
         // 插件工具：同样是外部来源、能力未知。具体下发条件（全局总闸 + 插件级 + 工具级 +
         // readOnly 的只读档子开关 + 非计划模式）统一由 plugin/plugin-tools.js 判定，
@@ -1699,6 +1706,7 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
             }
             return filterByScopePolicy(list.filter((def: any) => def && allowed.has(def.name)), scope, planMode);
         }
+        if (guidedEntry) list.push(guidedEntry);
         // read_video 已在上方编排裁剪前注入；这里直接返回完整工具表。
         return filterByScopePolicy(list, scope, planMode);
     }
@@ -1797,7 +1805,7 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
             {need: ['app_control'], text: 'App UI: app_control get_state → screenshot to inspect → change views/settings → get_state to confirm'},
             {need: ['app_control'], text: 'Configure an MCP server: skill_use cadt-mcp-config → app_control get_mcp_servers → set_mcp_server (the user confirms the local command) → remind the user to tick tools and fill environment variables'},
             {need: ['app_control'], text: 'Missing local TTS / OCR / ASR: skill_use cadt-mcp-samples → list_mcp_samples → install_mcp_sample (user confirms) → remind the user to bind the capability and fill environment variables'},
-            {need: ['windows_control_mode'], text: 'Operate a third-party native window: windows_control_mode to enter → Find by name when the control is known, else Snapshot of that window (its text lists control names and coordinates; use_vision=True adds a numbered screenshot that label= refers to) → Click / Type / Scroll → Screenshot or Snapshot to confirm → windows_control_mode to exit'},
+            {need: ['windows_control_mode'], text: 'Operate a third-party native window: windows_control_mode to enter → follow the active desktop guide when available. Find by name when the control is known, else use Observe if available or Snapshot of that window (use_vision=True adds a numbered screenshot that label= refers to) → prefer action feedback and verified steps where supported. Only if needed, use Screenshot or Snapshot to confirm → windows_control_mode to exit'},
             {need: ['spawn_agent'], text: 'Parallel investigation: spawn_agent(mode=background) for several directions → keep working → wait_agent for reports (it waits on your own inbox)'},
         ].filter((chain: any) => hasAll(chain.need));
         if (chains.length) {

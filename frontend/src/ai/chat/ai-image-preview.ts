@@ -23,7 +23,7 @@ type PreviewBackend = {
     SaveDataURL?: ((dest: string, src: string) => Promise<void>) | null;
 };
 type ImageLightboxHandle = {
-    open: (image: PreviewImage, src: string, label: string) => void;
+    open: (image: PreviewImage, src: string, label: string, openOptions?: {fitMaxScale?: number}) => void;
     close: () => void;
 };
 type AIImagePreviewDeps = {
@@ -164,7 +164,8 @@ export function createAIImagePreview(deps: AIImagePreviewDeps) {
      */
     function openWidgetFullscreen(svg: unknown, label: string): void {
         if (!svg) return;
-        lightboxForHost(deps.panel()).open(null, svgToDataUrl(svg), label || '可视化');
+        // 矢量放大不失真：fitMaxScale 放开到灯箱上限（8），否则小图在全屏里缩在框中央
+        lightboxForHost(deps.panel()).open(null, svgToDataUrl(svg), label || '可视化', {fitMaxScale: 8});
     }
 
     // 正文 Markdown 图片限高展示，点击进查看层看原图；本地图片仍可右键复制 / 另存为。

@@ -469,6 +469,29 @@ function withAttach(deps: any, detail: any) {
     return log;
 }
 
+test('桌面工具的纯文本和附图调用均带本轮控制标识', async () => {
+    const {deps} = makeDeps({desktopMod: {enabledOn: () => true, activeOn: () => true, ownerFor: () => 'go:abc'}});
+    const owners: string[] = [];
+    const record = async (_name: string, _args: unknown, owner = '') => { owners.push(owner); return 'raw'; };
+    deps.mcp.mod.callTool = record;
+    const call = () => createExternalToolExec(deps).invokeMcpToolWithApproval(DESKTOP_TOOL, {}, {session:{id:'s'}});
+    await call();
+    withAttach(deps, 'raw');
+    Object.assign(deps.mcp.mod, {callToolDetailed: async (...args: Parameters<typeof record>) =>
+        ({text: await record(...args), isError:false})});
+    await call();
+    assert.deepEqual(owners, ['go:abc', 'go:abc']);
+});
+
+test('模型收到原始桌面结果和本地建议，不重复调用 MCP', async () => {
+    const {deps} = makeDeps({desktopMod: {enabledOn: () => true, activeOn: () => true, coachFor: () => () => '只读复核'}});
+    let count = 0;
+    withAttach(deps, () => { count++; return 'raw'; });
+    const result = await createExternalToolExec(deps).invokeMcpToolWithApproval(DESKTOP_TOOL, {}, {session:{id:'s'}});
+    assert.equal(result.text, 'raw\n[桌面操作建议] 只读复核');
+    assert.equal(count, 1);
+});
+
 test('截图直达：桌面截图结果带图 → 经附图模块拿到最终文本，不再走只拿文本的 callTool', async () => {
     const {deps, calls} = makeDeps();
     const detail = SHOT_DETAIL();
@@ -539,4 +562,78 @@ test('截图直达：调用期间桌面授权被撤销 → 不附图（桌面闸
 
     assert.equal(result.text, 'taken', '结果文本照给（里面只有路径），但不往会话里挂图');
     assert.deepEqual(log, []);
+});
+
+// ---------- 桌面回执的失败表达（P25） ----------
+
+const FIND = 'mcp__windows__Find';
+const ACTIVE = {enabledOn: () => true, activeOn: () => true};
+
+test('桌面工具报错：带类别的 tool:error 前缀，留痕记 error，仍是正常返回而不是 denied', async () => {
+    const text = 'No interactive element matches "保存".\n[state=not_sent code=no_match sent=false]';
+    const {deps, calls} = makeDeps({desktopMod: ACTIVE});
+    withAttach(deps, {text, isError: true, image: null});
+
+    const result = await createExternalToolExec(deps).invokeMcpToolWithApproval(FIND, {query: '保存'}, {session: {id: 's'}});
+
+    // denied 表示用户拒绝，会让能力来源路由「不回退、直接作答」；执行器失败不能走那条车道。
+    assert.equal(result.ok, true);
+    assert.equal(result.denied, undefined);
+    assert.equal(result.text, '【tool:error】code=DESKTOP_NO_MATCH retryable=yes\n' + text);
+    assert.equal(calls.mcpLog[0][3], 'error', '留痕如实记失败');
+});
+
+test('桌面回执：结果不明不可重试；只拿得到文本的旧链路也认回执行', async () => {
+    const {deps} = makeDeps({desktopMod: ACTIVE});
+    withAttach(deps, () => ({text: '点击后回读失败\n[state=result_unknown code=target_changed sent=true]', isError: true, image: null}));
+    const result = await createExternalToolExec(deps).invokeMcpToolWithApproval('mcp__windows__Click', {}, {session: {id: 's'}});
+    assert.match(result.text, /^【tool:error】code=DESKTOP_TARGET_CHANGED retryable=no\n点击后回读失败/);
+
+    // 旧后端没有 callToolDetailed：只有文本，isError 丢了，靠末尾的回执行认出失败
+    const legacy = makeDeps({desktopMod: ACTIVE});
+    legacy.deps.mcp.mod.callTool = async () => 'Ambiguous match: 3 interactive elements match "删除".\n[state=not_sent code=ambiguous sent=false]';
+    const old = await createExternalToolExec(legacy.deps).invokeMcpToolWithApproval(FIND, {query: '删除'}, {session: {id: 's'}});
+    assert.match(old.text, /^【tool:error】code=DESKTOP_AMBIGUOUS retryable=yes\nAmbiguous match/);
+    assert.equal(legacy.calls.mcpLog[0][3], 'error');
+});
+
+test('Act / Batch 失败：从逐步 JSON 读结局，JSON 原样留给模型', async () => {
+    const steps = '[{"step":1,"state":"accepted"},{"step":2,"state":"unconfirmed","error":"invoke_failed"}]';
+    const {deps, calls} = makeDeps({desktopMod: ACTIVE});
+    withAttach(deps, () => ({text: steps, isError: true, image: null}));
+    deps.mcp.mod.routeInfo = () => ({server: 'windows', rawName: 'Batch'});
+
+    const result = await createExternalToolExec(deps).invokeMcpToolWithApproval('mcp__windows__Batch', {}, {session: {id: 's'}});
+
+    assert.equal(result.text, '【tool:error】code=DESKTOP_RESULT_UNKNOWN retryable=no\n' + steps);
+    assert.equal(calls.mcpLog[0][3], 'error');
+
+    // 没跑起来的纯文本错误：回执行在末尾，同样带类别
+    deps.mcp.mod.routeInfo = () => ({server: 'windows', rawName: 'Act'});
+    withAttach(deps, {text: '步骤 1: 未知字段 x\n[state=not_sent code=invalid_param sent=false]', isError: true, image: null});
+    const plain = await createExternalToolExec(deps).invokeMcpToolWithApproval('mcp__windows__Act', {}, {session: {id: 's'}});
+    assert.match(plain.text, /^【tool:error】code=DESKTOP_INVALID_PARAM retryable=yes\n步骤 1: 未知字段 x/);
+});
+
+test('桌面失败不附图，建议照给且只看一次；成功路径与原先一致', async () => {
+    let seen = 0;
+    const {deps} = makeDeps({desktopMod: {...ACTIVE, coachFor: () => (name: string, input: any, result: any) => {
+        seen++;
+        return result.isError ? '重新观察' : '';
+    }}});
+    const log = withAttach(deps, () => ({text: '截图中\n[state=not_sent code=window_missing sent=false]', isError: true, image: SHOT_DETAIL().image}));
+
+    const result = await createExternalToolExec(deps).invokeMcpToolWithApproval(DESKTOP_TOOL, {}, {session: {id: 's'}});
+
+    assert.deepEqual(log, [], '失败不往会话里挂图');
+    assert.equal(result.text, '【tool:error】code=DESKTOP_WINDOW_MISSING retryable=yes\n截图中\n[state=not_sent code=window_missing sent=false]\n[桌面操作建议] 重新观察');
+    assert.equal(seen, 1, 'Coach 只看一次，否则它的滑窗会重复记账');
+});
+
+test('桌面工具成功时文本原样返回，不添前缀', async () => {
+    const {deps, calls} = makeDeps({desktopMod: ACTIVE});
+    withAttach(deps, () => ({text: 'Clicked at (3,4)\n[state=accepted code=ok sent=true]', isError: false, image: null}));
+    const result = await createExternalToolExec(deps).invokeMcpToolWithApproval('mcp__windows__Click', {}, {session: {id: 's'}});
+    assert.equal(result.text, 'Clicked at (3,4)\n[state=accepted code=ok sent=true]');
+    assert.equal(calls.mcpLog[0][3], 'ok');
 });

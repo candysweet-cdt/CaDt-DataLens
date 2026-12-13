@@ -201,8 +201,9 @@ const BASELINES = {
     // 消息原地编辑（交互 + 保存流程）：14 键，composer 端口收 6 项附件链能力；
     // 14 → 15（+openTargets：路径引用 chip 点击跳源文件行列，浮窗未注入时降级为只显示悬浮信息）。
     'chat/ai-inline-edit-controller.ts': {keys: 15, render: 0, sibling: 0},
-    // 轮次块渲染（轮次外壳 + 压缩摘要卡）：10 键，块成品收 blocks 端口、重绘走 ui 端口
-    'chat/ai-transcript-blocks.ts': {keys: 10, render: 0, sibling: 0},
+    // 轮次块渲染（轮次外壳 + 压缩边界）：10 → 11（+fillArchivedSidecar：重开会话时把侧车里的
+    // 压缩前原文整段读回，原文直接铺在对话流里；分页读取本身仍在宿主域）。块成品收 blocks 端口、重绘走 ui 端口
+    'chat/ai-transcript-blocks.ts': {keys: 11, render: 0, sibling: 0},
     // 输入框草稿（按会话 / 按工作区）：4 键，两张草稿表随模块自持
     'session/ai-composer-drafts.ts': {keys: 4, render: 0, sibling: 0},
     // 手动导出会话（对话框 → 侧车全量归档 → Markdown 构建）：5 键
@@ -403,6 +404,10 @@ const BASELINES = {
     // （应用消息投递）。渲染回调 0（卡由 ai-takeover 按 spec 渲染，本模块只给文案与结算）；
     // 兄弟域 0（takeover 是能力对象，不撞 Mod$|Guard$|Quota$|Store$）。
     'chat/ai-tool-loop-card.ts': {keys: 9, render: 0, sibling: 0},
+    // 工具媒体（2026-12-12 审计批）：批次末落盘的图片队列 + 守卫的执行前后指纹采集。
+    // 2 个顶层键都是宿主能力出口——persist（flush 后落盘）/ browserState（按标签取页面状态，
+    // 不支持时由宿主返回 null）。渲染回调 0；兄弟域 0（两个键都不撞 Mod$|Guard$|Quota$|Store$）。
+    'chat/ai-tool-media-snapshot.ts': {keys: 2, render: 0, sibling: 0},
     // B10 settings 域菜单与浮层构造器（权限菜单 / 更多菜单 / 用量明细 / 模型列表多选）：
     // 18 个顶层键按宿主能力分组（el / panel / settings / opt / modelCatalog / showContextMenu /
     // currentSession / getConfig / view / layout / permission / worktree / sessionActions / cross /
@@ -440,6 +445,14 @@ const BASELINES = {
     // 不撞 Mod$|Guard$|Quota$|Store$）。纯函数依赖（compactRun / canSendMessage /
     // sessionList 等 12 个）直接 import，不占端口键。
     'compose/turn-factory.ts': {keys: 16, render: 0, sibling: 0},
+    // 桌面控制标签页（内容区）的正文视图：会话读取 / 桌面控制域 / 启用写口 / 剪贴板 /
+    // 标签页 opener / 胶囊刷新 —— 9 键全是窄能力。渲染回调 0（DOM 由视图自己建，
+    // 启用写口改名 applyEnabled 就是为了不被 set* 前缀误判）；兄弟域 0（desktop 是窄状态口）。
+    'desktop/ai-desktop-ops-view.ts': {keys: 9, render: 0, sibling: 0},
+    // 2026-12-13：桌面控制期间安全提供凭据（P24）。4 键：通用对话框端口、宿主保管（keepSecret，
+    // 命名避开 set* 前缀——它是状态写口不是渲染回调）、会话信箱投递、flash。
+    // 没有渲染回调，也不接收兄弟域对象；明文只经 keepSecret 这一条路。
+    'desktop/desktop-credential.ts': {keys: 4, render: 0, sibling: 0},
 };
 
 const RENDER_LIKE = /^(render|update|patch|set)[A-Z]/;

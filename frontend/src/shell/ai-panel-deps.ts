@@ -79,6 +79,8 @@ export interface AIPanelHost {
     mockScenario: any;
     openAgentTab: any;
     openAgentTeamTab: any;
+    // 桌面控制标签页（胶囊点击 → 内容区看本次操作流水）
+    openDesktopOpsTab: any;
     openModelPreview: any;
     openAppPageTab: any;
     openBgTermTab: any;
@@ -230,6 +232,8 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
         openAgentTab: (...args: any[]) => host.openAgentTab(...args),
         // 智能体团队详情：内容区标签页（主代理 + 子代理树）
         openAgentTeamTab: (...args: any[]) => host.openAgentTeamTab(...args),
+        // 桌面控制标签页：胶囊点击后看本会话的操作流水（段列表与复制都在视图里）
+        openDesktopOpsTab: (...args: any[]) => host.openDesktopOpsTab(...args),
         // ```model 围栏卡片的「预览」：内容区标签页开只读 3D 视图（可旋转缩放）
         openModelPreview: (...args: any[]) => host.openModelPreview(...args),
         // 支线对话标签页：完整会话渲染在内容区，面板继续显示主对话
@@ -439,9 +443,11 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
         },
         // 分支弹层（标题栏的 IDEA 式分支管理）：AI 面板空会话作用域行点「分支」时打开。
         // dir 由面板按**会话根**给出（多工作区下 ≠ 窗口根），缺省才是窗口 git 根。
+        // 作用域行空间窄、诉求只有「换分支」，这里走精简模式：只留新建分支 + 本地/远程分支，
+        // 提交 / 推送 / 更新项目 / 标签这些操作仍走标题栏入口（完整模式）。
         openBranchMenu: (anchor: any, dir: any) => {
             if (!anchor || !dir) return;
-            host.showBranchMenu(anchor, dir);
+            host.showBranchMenu(anchor, dir, {compact: true});
         },
         // 视图跟随根（多工作区）：面板新建会话 / 复用空会话时用它决定「这条新会话属于谁」。        // 单工作区下是窗口工作区，面板内部会自己用 currentWorkspacePath，不会读这个。
         getViewRoot: () => host.viewRootMod.lastFocusedRoot || '',

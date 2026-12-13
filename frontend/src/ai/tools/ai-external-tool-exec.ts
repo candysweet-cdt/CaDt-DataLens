@@ -20,8 +20,10 @@
 
 import {matchCommandRule} from '../security/ai-command-rules.ts';
 import {decidePermission} from '../security/ai-permissions.ts';
+import {toolErrorText} from '../chat/ai-tool-failure-guard.ts';
 import {externalAvailableBackends, externalBackendPublicName} from './ai-external-tools.ts';
 import {isDesktopToolName} from './ai-desktop-control.ts';
+import {desktopOutcomeOf, desktopRetryable} from './desktop-receipt.ts';
 import type {McpCallDetail} from './ai-desktop-screenshot.ts';
 import {withCtx, pluginCtxBase, PLUGIN_CTX_ORIGINS} from '../../plugin/context/plugin-ctx.ts';
 
@@ -62,9 +64,9 @@ export type ExternalToolExecDeps = {
         /** MCP 模块（routeInfo / callTool）；未配置时为空。 */
         mod: {
             routeInfo: (publicName: string) => unknown;
-            callTool: (name: string, args: unknown) => Promise<string>;
+            callTool: (name: string, args: unknown, sessionId?: string) => Promise<string>;
             /** 同一次调用连结构化结果一起返回（宿主放行的结果图）；旧后端 / 没接时为空，退回 callTool。 */
-            callToolDetailed?: (name: string, args: unknown) => Promise<McpCallDetail>;
+            callToolDetailed?: (name: string, args: unknown, sessionId?: string) => Promise<McpCallDetail>;
         };
         /** MCP 调用留痕（只记结构不记值）。 */
         logActivity: (route: unknown, name: string, input: unknown, status: string, ms: number) => void;
@@ -92,6 +94,8 @@ export type ExternalToolExecDeps = {
         mod: {
             enabledOn: (session: unknown) => boolean;
             activeOn: (session: unknown) => boolean;
+            ownerFor?: (session: unknown) => string | undefined;
+            coachFor?: (session: unknown) => ((name: string, input: unknown, result: McpCallDetail, image: string) => string) | undefined;
         };
         /**
          * 截图直达模型（ai-desktop-screenshot.ts）：结果带宿主放行的图时把它附进对话，
@@ -129,6 +133,16 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         return null;
     }
 
+    // 桌面工具的失败表达：执行器报错时带上类别的 tool:error 前缀，熔断、重复检测与放弃指引才看得见
+    // （此前附图链路只取 text，isError 被丢掉，「没找到目标」会被当成成功清零）。
+    // 仍然是正常返回：不抛错，更不设 denied——denied 表示用户拒绝，会让能力来源路由直接作答。
+    function desktopFailure(name: string, route: unknown, detail: McpCallDetail): string {
+        if (!isDesktopToolName(name)) return '';
+        const raw = String((route && (route as {rawName?: unknown}).rawName) || '');
+        const outcome = desktopOutcomeOf(raw, detail);
+        return outcome ? toolErrorText('DESKTOP_' + outcome.code.toUpperCase(), detail.text, desktopRetryable(outcome)) : '';
+    }
+
     // 调用 MCP 工具并返回最终给模型的文本。截图直达模型（desktop-mcp-performance 三期）：内置桌面的
     // Screenshot / Snapshot 结果带结构化图引用时，由附图模块走 read_image 同一条授权与归一化链把
     // 画面挂到工具批次之后，并把文本里的「用 read_image 查看」换成「画面已附上」。其余调用、旧后端、
@@ -136,12 +150,26 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
     // 撤销时不往会话里挂图。
     async function callMcpTool(name: string, input: any, ctx: any, route: unknown) {
         const attach = desktop.attachScreenshot;
-        if (!attach || !isDesktopToolName(name) || typeof mcp.mod.callToolDetailed !== 'function') {
-            return mcp.mod.callTool(name, input);
+        const desktopCall = isDesktopToolName(name);
+        const owner = (desktopCall && desktop.mod.ownerFor?.(ctx?.session)) || ctx?.session?.id;
+        if (!attach || !desktopCall || typeof mcp.mod.callToolDetailed !== 'function') {
+            const text = await mcp.mod.callTool(name, input, owner);
+            return (desktopCall && desktopFailure(name, route, {text, isError: false, image: null})) || text;
         }
-        const result = await mcp.mod.callToolDetailed(name, input);
-        if (!result.image || desktopDispatchGate(name, ctx && ctx.session)) return result.text;
-        return attach(result, name, route, input, ctx);
+        const advise = desktop.mod.coachFor?.(ctx?.session);
+        const result = await mcp.mod.callToolDetailed(name, input, owner);
+        if (desktopDispatchGate(name, ctx && ctx.session)) return result.text;
+        const failed = desktopFailure(name, route, result);
+        if (failed) {
+            // 失败不附图；建议仍给一次（Coach 按回执类别做针对性提示）。
+            const tip = advise?.(name, input, result, '');
+            return tip ? failed + '\n[桌面操作建议] ' + tip : failed;
+        }
+        let image = '';
+        const context = advise ? {...ctx, desktopImageDigest: (value: string) => { image = value; }} : ctx;
+        const text = result.image ? await attach(result, name, route, input, context) : result.text;
+        const tip = advise?.(name, input, result, image);
+        return tip ? text + '\n[桌面操作建议] ' + tip : text;
     }
 
     async function invokeMcpToolWithApproval(name: string, input: any, ctx: any, approvalText?: string) {
@@ -189,7 +217,8 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         const route = mcp.mod.routeInfo(name);
         try {
             const text = await callMcpTool(name, input, ctx, route);
-            mcp.logActivity(route, name, input, 'ok', Date.now() - startedAt);
+            // 桌面工具的失败是带前缀的正常返回（见 desktopFailure），留痕要如实记 error。
+            mcp.logActivity(route, name, input, text.startsWith('【tool:error】') ? 'error' : 'ok', Date.now() - startedAt);
             return {ok: true, text};
         } catch (e) {
             mcp.logActivity(route, name, input, 'error', Date.now() - startedAt);
@@ -407,17 +436,18 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         const args = composeBackendArgs(backend, input);
         const startedAt = Date.now();
         const route = mcp.mod.routeInfo(publicName);
+        const owner = (isDesktopToolName(publicName) && desktop.mod.ownerFor?.(ctx?.session)) || ctx?.session?.id;
         try {
             // 能力链必须把 server 的 isError 当失败：否则 autoFallback 永远不触发。
             let text = '';
             if (typeof mcp.mod.callToolDetailed === 'function') {
-                const detailed = await mcp.mod.callToolDetailed(publicName, args);
+                const detailed = await mcp.mod.callToolDetailed(publicName, args, owner);
                 if (detailed && detailed.isError) {
                     throw new Error(String(detailed.text || ('MCP 调用失败：' + publicName)));
                 }
                 text = String((detailed && detailed.text) || '');
             } else {
-                text = await mcp.mod.callTool(publicName, args);
+                text = await mcp.mod.callTool(publicName, args, owner);
             }
             mcp.logActivity(route, publicName, args, 'ok', Date.now() - startedAt);
             return {ok: true, text};

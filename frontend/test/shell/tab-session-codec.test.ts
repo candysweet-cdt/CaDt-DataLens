@@ -42,6 +42,8 @@ test('serializeVirtual：覆盖 TAB_KINDS 每一项，未知类型返回 null �
         dbRedisKey: baseVirtualDoc('dbRedisKey', 'dbRedisKey', {dbRedisKeySpec: {entryId: 'e-3', db: '0', key: 'k'}}),
         // 真实形状：围栏文本本身就是待渲染数据（≤200 KB 纯值），随快照保存
         modelPreview: baseVirtualDoc('modelPreview', 'modelPreview', {modelText: 'solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid s'}),
+        // 真实形状：doc.desktopOps 就是 sessionId（流水由会话消息派生，不存快照）
+        desktopOps: baseVirtualDoc('desktopOps', 'desktopOps', {desktopOpsSpec: {sessionId: 's-9', title: '桌面控制'}}),
     };
     for (const spec of TAB_KINDS) {
         const doc = docs[spec.kind];
@@ -153,6 +155,10 @@ test('serializeVirtual 字段形状对账：用真实创建点形状逐字段断
     assert.equal(db.kind, 'dbTable', 'kind 必须保持虚拟类型');
     assert.equal(db.tableKind, 'view');
     assert.equal(db.table, 'v_users');
+
+    // desktopOps：流水是会话消息的派生视图，只存会话 id（marker 值即身份）
+    const ops = serializeVirtual(baseVirtualDoc('desktopOps', 'desktopOps', {desktopOps: 's-9'}));
+    assert.equal(ops.sessionId, 's-9');
 });
 
 test('normalizeSnapshots 往返：重建后的快照仍通过 validateSnapshot（二次读取不失效）', () => {

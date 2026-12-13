@@ -65,6 +65,20 @@ function basePorts(over: any = {}) {
 
 // ── desktopInputGuard：进入桌面控制模式前的硬闸 ────────────────────────────────
 
+test('desktopInputGuard：Go 只接受宿主标记、精确参数、已启用且有勾选的行', async () => {
+    const row = {command: 'self.exe', args: ['--desktop-worker'], enabled: true, enabledTools: ['Observe']};
+    const check = async (desktopGo, override) => {
+        const guard = createDesktopInputGuard({backend: {MCPDesktopControl: async () => {}, MCPGetConfig: async () =>
+            ({desktopGo, mcpServers: {windows: {...row, ...override}}})}});
+        return (await guard()).ok;
+    };
+    assert.equal(await check(true, {}), true);
+    assert.equal(await check(false, {}), false);
+    for (const bad of [{enabled: false}, {enabledTools: []}, {args: ['--desktop-worker', 'extra']}]) {
+        assert.equal(await check(true, bad), false);
+    }
+});
+
 test('desktopInputGuard：--no-control 齐备 → 放行', async () => {
     const guard = createDesktopInputGuard({
         backend: {MCPGetConfig: async () => ({mcpServers: {[DESKTOP_MCP_SERVER]: {command: 'x', args: ['--no-control']}}})},

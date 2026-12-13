@@ -116,6 +116,8 @@ import privacyText from '../../docs/legal/privacy.md?raw';
 import {createBridgeUI} from './bridge/bridge-ui.ts';
 import {createOrchestrationHost} from './orchestration/orchestration-ui.ts';
 import './orchestration/orchestration.css';
+// 桌面控制标签页（段列表 + 操作流水，每会话一个）
+import './ai/desktop/desktop-ops.css';
 import {createAIGroupWiring} from './ai/group/ai-group-wiring.ts';
 // app_control 代建智能体 / 群聊：数据层纯函数（模型清单/关键词解析/校验/群草稿）+ 唯一 id 生成
 import {agentsUpsert, listModelOptions, resolveModelByKeyword} from './ai/agent/ai-agent-model.ts';
@@ -1357,6 +1359,8 @@ const editorGroupsMod = createEditorGroups({
     get createAgentTeamView() { return createAgentTeamView; },
     get createSideChatView() { return createSideChatView; },
     get createComposerExpandView() { return createComposerExpandView; },
+    // 桌面控制标签页（段列表 + 操作流水，每会话一个）
+    get createDesktopOpsView() { return createDesktopOpsView; },
     get createGroupMemberView() { return createGroupMemberView; },
     get createOrchestrationView() { return createOrchestrationView; },
     get createBgTermView() { return createBgTermView; },
@@ -2247,6 +2251,8 @@ function initAIPanel() {
         get loadPlugins() { return loadPlugins; },
         get openAgentTab() { return openAgentTab; },
         get openAgentTeamTab() { return openAgentTeamTab; },
+        // 桌面控制标签页（胶囊点击 → 内容区看本次操作流水；悬浮窗没有内容区时为 null）
+        get openDesktopOpsTab() { return openDesktopOpsTab; },
         // ```model 围栏卡片的「预览」：在内容区标签页打开可旋转缩放的只读 3D 视图
         get openModelPreview() { return openModelPreviewTab; },
         get openAppPageTab() { return openAppPageTab; },
@@ -3783,6 +3789,7 @@ const {
     createAgentTeamView,
     createSideChatView,
     createComposerExpandView,
+    createDesktopOpsView,
     createGroupMemberView,
     openGroupMemberTab,
     createOrchestrationView,
@@ -3797,6 +3804,7 @@ const {
     notifyAIGitEntry,
     openAgentTab,
     openAgentTeamTab,
+    openDesktopOpsTab,
     openModelPreviewTab,
     openSideChatTab,
     openComposerExpandTab,

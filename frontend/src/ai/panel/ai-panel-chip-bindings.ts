@@ -27,7 +27,8 @@ export type AIPanelChipBindingsDeps = {
     /** 输入区展开编辑入口（右上角 ↙↗，未注入时按钮恒隐藏由 composer 控制）。 */
     openExpandEditor?: () => void;
     showPermissionMenu: () => void;
-    toggleDesktopControl: () => void;
+    /** 桌面控制入口：标题胶囊看本次操作（openTab），跑马灯立即收回（toggle）。悬浮窗没有内容区时缺 openTab。 */
+    desktopEntry: {toggle: () => void; openTab?: () => void};
     togglePlanMode: () => void;
     showModelPicker: () => void;
     showSessionListMenu: () => void;
@@ -56,9 +57,14 @@ export function createAIPanelChipBindings(deps: AIPanelChipBindingsDeps): AIPane
             el.expandBtn.addEventListener('click', () => deps.openExpandEditor!());
         }
         if (el.permission) el.permission.addEventListener('click', () => deps.showPermissionMenu());
-        // 桌面控制有两个入口（头部胶囊 + 输入区上方的跑马灯条），一起转调同一个开关。
-        if (el.chipDesktop) el.chipDesktop.addEventListener('click', () => deps.toggleDesktopControl());
-        if (el.desktopMarquee) el.desktopMarquee.addEventListener('click', () => deps.toggleDesktopControl());
+        // 桌面控制有两个入口：标题胶囊打开「桌面控制」标签页（看本次操作），
+        // 输入区上方的跑马灯保持「点此立即收回」的应急停止语义。
+        if (el.chipDesktop) el.chipDesktop.addEventListener('click', () => {
+            const entry = deps.desktopEntry;
+            if (entry && typeof entry.openTab === 'function') entry.openTab();
+            else if (entry) entry.toggle();
+        });
+        if (el.desktopMarquee) el.desktopMarquee.addEventListener('click', () => deps.desktopEntry.toggle());
         if (el.plan) el.plan.addEventListener('click', () => deps.togglePlanMode());
         if (el.modelChip) el.modelChip.addEventListener('click', () => deps.showModelPicker());
         // 这里原有 promptsBtn / memoryBtn / skillsBtn 三行绑定：对应的 #ai-prompts-btn 等元素

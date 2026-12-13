@@ -43,7 +43,11 @@ function makeEnv(over: any = {}) {
         showMoreMenu: () => calls.push('moreMenu'),
         showAttachMenu: () => calls.push('attachMenu'),
         showPermissionMenu: () => calls.push('permissionMenu'),
-        toggleDesktopControl: () => calls.push('desktop'),
+        // 桌面控制：标题胶囊看本次操作（openTab），跑马灯立即收回（toggle）
+        desktopEntry: {
+            toggle: () => calls.push('desktop'),
+            openTab: over.noDesktopTab ? undefined : () => calls.push('desktopTab'),
+        },
         togglePlanMode: () => calls.push('plan'),
         showModelPicker: () => calls.push('modelPicker'),
         showSessionListMenu: () => calls.push('sessionListMenu'),
@@ -69,7 +73,7 @@ test('放大镜：宿主没注入 onHeadSearch 时只开面板、不报错', () 
     assert.deepEqual(calls, ['ensureOpen']);
 });
 
-test('各气片各自转调（桌面控制两个入口指向同一个开关）', () => {
+test('各气片各自转调（标题胶囊开标签页、跑马灯立即收回）', () => {
     const {calls, el} = makeEnv();
     el.moreBtn.fire('click');
     el.attachBtn.fire('click');
@@ -79,8 +83,14 @@ test('各气片各自转调（桌面控制两个入口指向同一个开关）',
     el.plan.fire('click');
     el.modelChip.fire('click');
     assert.deepEqual(calls, [
-        'moreMenu', 'attachMenu', 'permissionMenu', 'desktop', 'desktop', 'plan', 'modelPicker',
+        'moreMenu', 'attachMenu', 'permissionMenu', 'desktopTab', 'desktop', 'plan', 'modelPicker',
     ]);
+});
+
+test('标题胶囊：宿主没给 openTab（悬浮窗没有内容区）时退回关闭语义', () => {
+    const {calls, el} = makeEnv({noDesktopTab: true});
+    el.chipDesktop.fire('click');
+    assert.deepEqual(calls, ['desktop']);
 });
 
 test('压缩与横幅关闭', () => {
@@ -117,7 +127,7 @@ test('节点缺失时静默（不同窗口形态下这些气片可能不存在�
         sessionMoreBtn: null,
         ensureOpen: () => calls.push('ensureOpen'),
         showMoreMenu: () => {}, showAttachMenu: () => {}, showPermissionMenu: () => {},
-        toggleDesktopControl: () => {}, togglePlanMode: () => {}, showModelPicker: () => {},
+        desktopEntry: {toggle: () => {}}, togglePlanMode: () => {}, showModelPicker: () => {},
         showSessionListMenu: () => {}, startCompact: () => {}, dismissCtxBanner: () => {},
         currentSession: () => null, archiveSession: () => {},
     };

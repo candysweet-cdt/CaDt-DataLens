@@ -111,7 +111,7 @@ test('虚拟标签页卸载走统一契约 doc.tabUnmount', () => {
     const owners = [
         'bridge-terminal-view.ts', 'bridge-agent-view.ts', 'bridge-team-view.ts',
         'bridge-sidechat-view.ts', 'bridge-group-member-view.ts', 'bridge-memo-view.ts',
-        'bridge-database-view.ts',
+        'bridge-database-view.ts', 'bridge-desktop-ops-view.ts',
     ];
     const missing = owners.filter((file) => { const name = Object.keys(bridgeFiles).find((k) => k.endsWith('/' + file) || k === file); return !name || !/doc\.tabUnmount\s*=/.test(bridgeFiles[name]); });
     assert.deepEqual(missing, [], '这些域没挂 doc.tabUnmount：关标签后订阅 / 监听 / DOM 会泄漏');

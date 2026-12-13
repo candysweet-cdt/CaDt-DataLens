@@ -87,6 +87,8 @@ interface EditorGroupsDeps {
     createOrchestrationView: (...args: any[]) => any;
     createSideChatView: (...args: any[]) => any;
     createComposerExpandView: (...args: any[]) => any;
+    /** 桌面控制标签页（段列表 + 操作流水，每会话一个）。 */
+    createDesktopOpsView: (...args: any[]) => any;
     findDocByPath: (...args: any[]) => any;
     flash: (...args: any[]) => any;
     /** 浏览器标签页【AI】胶囊点击：打开 AI 面板并切到绑定会话（main.ts 后段定义，getter 注入）。 */
@@ -518,6 +520,8 @@ const VIRTUAL_TAB_VIEWS = {
     apppage: (doc: any) => deps.createAppPageView(doc),
     // AI 回答里 ```model 围栏的「预览」：只读 3D 视图（可旋转缩放），正文在 doc.modelText
     modelPreview: (doc: any) => modelView.createModelPreviewDoc(doc, deps.els.tabsHost),
+    // 桌面控制（每会话一个标签页）：段列表 + 操作流水，正文在 ai/desktop/ai-desktop-ops-view.ts
+    desktopOps: (doc: any) => deps.createDesktopOpsView(doc),
     // 数据库（侧栏会话树打开，方案 §11.8）：数据表 / 查询控制台 / Redis 键查看器三个标签类型，
     // 分派都在 main.js 注入的同一工厂内部（按 doc.dbTableSpec / doc.dbConsoleSpec / doc.dbRedisKeySpec）
     dbTable: (doc: any) => deps.createDbTabView(doc),

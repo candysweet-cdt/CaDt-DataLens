@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     ENV_ERROR_CODES,
+    EXTERNAL_TOOL_PREFIXES,
     IDENTICAL_CALL_EXEMPT,
     OBSERVE_TOOLS,
     TOOL_FAILURE_GUARD_DEFAULTS,
@@ -14,12 +15,16 @@ import {
     canonicalizeToolArgs,
     createToolFailureGuard,
     envFailureCode,
+    isObserveTool,
+    isRepeatGuardExempt,
     isSelfCorrectableToolError,
     normalizeToolError,
     normalizeToolResult,
     paramKeyOf,
     resolveToolFailureMax,
+    toolAttachedMediaSignature,
     toolCallFingerprint,
+    toolPageStateSignature,
     toolCallSignature,
     toolErrorText,
     toolFailureGiveupText,
@@ -70,6 +75,23 @@ test('toolFailureScope: 按工具 + 路径分桶，命令工具按命令分桶',
     assert.notEqual(toolFailureScope('edit_file', {path: 'a.js'}), toolFailureScope('edit_file', {path: 'b.js'}));
     assert.notEqual(toolFailureScope('run_command', {command: 'npm test'}), toolFailureScope('run_command', {command: 'npm build'}));
     assert.equal(toolFailureScope('list_dir', {}), 'list_dir');
+});
+
+test('toolFailureScope: 浏览器/终端目标键（selector/text/id）进 scope，不同目标不并桶', () => {
+    assert.notEqual(
+        toolFailureScope('browser_click', {selector: '#a'}),
+        toolFailureScope('browser_click', {selector: '#b'}),
+        '不同元素的点击失败不能并进同一个失败桶（5 次不同目标就误熔断）',
+    );
+    assert.notEqual(
+        toolFailureScope('browser_click', {text: '登录'}),
+        toolFailureScope('browser_click', {text: '注册'}),
+    );
+    assert.notEqual(
+        toolFailureScope('terminal', {id: 't1'}),
+        toolFailureScope('terminal', {id: 't2'}),
+    );
+    assert.equal(toolFailureScope('browser_click', {selector: '#a'}), 'browser_click|#a');
 });
 
 test('toolFailureScope: propose_patch 按补丁内容分桶（否则所有补丁共用一个桶）', () => {
@@ -573,6 +595,153 @@ test('观察类工具同参数结果在变，不被参数兜底误杀（且 para
     assert.equal(guard.loopStats()[0].paramCount, 1, '结果变化必须把 paramCount 重置为 1');
 });
 
+test('观察类补名单：页面/终端观察口与清单类工具结果在变时参数计数重置', () => {
+    for (const name of [
+        'browser_snapshot', 'hidden_browser_read', 'terminal', 'browser_wait',
+        'session_list', 'schedule_list', 'orchestration_status', 'cognition_status',
+        'memory_list', 'skill_list', 'preference_list', 'reminder_list', 'env_list',
+    ]) {
+        assert.ok(isObserveTool(name), name + ' 须是观察类（结果随状态变化）');
+    }
+    const guard = createToolFailureGuard();
+    // 页面加载中反复快照是标准用法：文本在变就该重置参数计数、绝不被③拦
+    for (let i = 0; i < PARAM_CAP + 4; i += 1) {
+        guard.recordCall('browser_snapshot', {}, '页面快照第 ' + i + ' 版', null, 's1');
+    }
+    assert.equal(guard.checkCall('browser_snapshot', {}, 's1'), null,
+        '快照结果在变不许被参数兜底误拦');
+    assert.equal(guard.loopStats()[0].paramCount, 1, '结果变化必须把 paramCount 重置为 1');
+});
+
+test('浏览器动作：返回文本恒定但页面在变，不触发重复调用探测', () => {
+    const guard = createToolFailureGuard();
+    const args = {key: 'Enter'};
+    const text = '已派发按键：Enter';
+    // 连按回车确认：每次页面状态都不同（弹窗关闭/翻页/提交），文本却恒定
+    for (let i = 0; i < PARAM_CAP + 4; i += 1) {
+        guard.recordCall('browser_press_key', args, text, null, 's1',
+            undefined, {title: '页 ' + i, url: 'https://e.com/p' + i});
+    }
+    assert.equal(guard.checkCall('browser_press_key', args, 's1'), null,
+        '页面在变就是每次都有新信息，连按回车不许拦');
+});
+
+test('浏览器动作：页面与文本都没变（原地死循环）仍走探测拦截', () => {
+    const guard = createToolFailureGuard();
+    const args = {key: 'Enter'};
+    const text = '已派发按键：Enter';
+    const samePage = {title: '同一页', url: 'https://e.com/same'};
+    for (let i = 0; i < REPEAT; i += 1) {
+        guard.recordCall('browser_press_key', args, text, null, 's1', undefined, samePage);
+    }
+    const probe = guard.checkCall('browser_press_key', args, 's1');
+    assert.ok(probe);
+    assert.equal(probe.kind, 'repeat-result');
+    assert.equal(probe.probe, true, '同页面第 4 次先探测放行');
+    guard.recordCall('browser_press_key', args, text, null, 's1', undefined, samePage);
+    const blocked = guard.checkCall('browser_press_key', args, 's1');
+    assert.ok(blocked);
+    assert.equal(blocked.probe, undefined, '同页面第 5 次硬拦——页面指纹不是无条件豁免');
+});
+
+test('toolPageStateSignature: 页面指纹口径（状态同则同、异则异、无状态为空）', () => {
+    assert.equal(
+        toolPageStateSignature({title: 'T', url: 'https://e.com'}),
+        toolPageStateSignature({title: 'T', url: 'https://e.com'}),
+    );
+    assert.notEqual(
+        toolPageStateSignature({title: 'T', url: 'https://e.com/a'}),
+        toolPageStateSignature({title: 'T', url: 'https://e.com/b'}),
+    );
+    assert.match(toolPageStateSignature({title: 'T', url: 'https://e.com'}), /^page:[0-9a-f]{8}$/);
+    assert.equal(toolPageStateSignature(null), '');
+    assert.equal(toolPageStateSignature(undefined), '');
+    assert.equal(toolPageStateSignature({}), '');
+    assert.equal(toolPageStateSignature(''), '');
+    // 混入签名：缺省第六参时与旧口径逐字一致（老调用方零漂移）
+    const base = toolCallSignature('browser_press_key', {key: 'Enter'}, '', '已派发按键：Enter');
+    assert.equal(toolCallSignature('browser_press_key', {key: 'Enter'}, '', '已派发按键：Enter', undefined, undefined), base);
+    assert.notEqual(
+        toolCallSignature('browser_press_key', {key: 'Enter'}, '', '已派发按键：Enter', undefined, {title: 'T', url: 'https://e.com'}),
+        base,
+    );
+});
+
+test('截图类工具：返回文本恒定但图片在变，不触发重复调用探测', () => {
+    assert.ok(OBSERVE_TOOLS.has('browser_screenshot'), '截图与 read_image 同形态，须是观察类');
+    assert.ok(OBSERVE_TOOLS.has('app_control'), 'app_control screenshot 动作同形态');
+    const guard = createToolFailureGuard();
+    const text = '截图已捕获并作为图片附加到对话（下一轮请求模型可见）。';
+    const shot = (data: string) => [{role: 'user', content: '[浏览器截图]', images: [{mime: 'image/png', data}]}];
+    for (let i = 0; i < PARAM_CAP + 4; i += 1) {
+        guard.recordCall('browser_screenshot', {}, text, null, 's1', shot('img-data-' + i));
+    }
+    assert.equal(guard.checkCall('browser_screenshot', {}, 's1'), null,
+        '每张图都不同就是每次都有新信息，连截不许拦');
+    assert.equal(guard.loopStats()[0].paramCount, 1, '图在变时参数计数须重置（观察类口径）');
+});
+
+test('桌面 MCP 截图：mcp__ 前缀豁免重复检测（图变与同图都不拦），观察类判定保留', () => {
+    assert.equal(isObserveTool('mcp__windows__Screenshot'), true, '桌面 Screenshot 与浏览器截图同形态');
+    assert.equal(isObserveTool('mcp__windows__Snapshot'), true, '桌面 Snapshot 同形态');
+    assert.equal(isObserveTool('mcp__windows__Observe'), true);
+    assert.equal(isObserveTool('mcp__windows__AppRead'), true);
+    assert.equal(isObserveTool('mcp__windows__Click'), false, '只认两个截图工具，不放宽其它桌面工具');
+    assert.equal(isObserveTool('mcp__other__Screenshot'), false, '只认 windows 服务器的截图工具');
+    const guard = createToolFailureGuard();
+    const name = 'mcp__windows__Screenshot';
+    const text = '截图已保存到 C:\\tmp\\shot.png（画面已随本条结果附在对话里）';
+    const shot = (data: string) => [{role: 'user', content: '[桌面截图画面]', images: [{mime: 'image/png', data}]}];
+    for (let i = 0; i < PARAM_CAP + 4; i += 1) {
+        guard.recordCall(name, {}, text, null, 's1', shot('desktop-img-' + i));
+    }
+    assert.equal(guard.checkCall(name, {}, 's1'), null, '外部工具前缀豁免 ②③，同参数连截不拦');
+    assert.deepEqual(guard.loopStats(), [], 'mcp__ 前缀不进循环桶（不再靠观察类重置计数）');
+    // 同图也不再走拦截：对黑盒工具，「同结果」无法区分「原地打转」与「外部状态未变」
+    const same = shot('desktop-same');
+    for (let i = 0; i < REPEAT; i += 1) guard.recordCall(name, {}, text, null, 's1', same);
+    assert.equal(guard.checkCall(name, {}, 's1'), null, '同图连截同样不拦');
+});
+
+test('截图类工具：图片真的完全相同（静态页面反复截）仍走探测拦截', () => {
+    const guard = createToolFailureGuard();
+    const text = '截图已捕获并作为图片附加到对话（下一轮请求模型可见）。';
+    const same = [{role: 'user', content: '[浏览器截图]', images: [{mime: 'image/png', data: 'same-bytes'}]}];
+    for (let i = 0; i < REPEAT; i += 1) {
+        guard.recordCall('browser_screenshot', {}, text, null, 's1', same);
+    }
+    const probe = guard.checkCall('browser_screenshot', {}, 's1');
+    assert.ok(probe);
+    assert.equal(probe.kind, 'repeat-result');
+    assert.equal(probe.probe, true, '同图第 4 次先探测放行');
+    guard.recordCall('browser_screenshot', {}, text, null, 's1', same);
+    const blocked = guard.checkCall('browser_screenshot', {}, 's1');
+    assert.ok(blocked);
+    assert.equal(blocked.probe, undefined, '同图第 5 次硬拦——不给截图开无条件豁免口子');
+});
+
+test('toolAttachedMediaSignature: 内容指纹口径（图同则同、图异则异、无媒体为空）', () => {
+    const msg = (data: string) => ({role: 'user', images: [{mime: 'image/png', data}]});
+    assert.equal(toolAttachedMediaSignature([msg('AAA')]), toolAttachedMediaSignature([msg('AAA')]));
+    assert.notEqual(toolAttachedMediaSignature([msg('AAA')]), toolAttachedMediaSignature([msg('AAB')]));
+    assert.match(toolAttachedMediaSignature([msg('AAA')]), /^media:image\/png:[0-9a-f]{8}$/);
+    // 图片对象数组与消息数组同口径；视频走 videos
+    assert.equal(
+        toolAttachedMediaSignature([{mime: 'image/png', data: 'AAA'}]),
+        toolAttachedMediaSignature([msg('AAA')]),
+    );
+    assert.match(toolAttachedMediaSignature([{videos: [{mime: 'video/mp4', data: 'VVV'}]}]), /^media:video\/mp4:/);
+    // 无 data 时退化为落盘引用；取不到媒体一律空串（签名回到旧口径）
+    assert.match(toolAttachedMediaSignature([{images: [{mime: 'image/png', file: 'images/x.png'}]}]), /ref:images\/x\.png/);
+    assert.equal(toolAttachedMediaSignature([]), '');
+    assert.equal(toolAttachedMediaSignature(null), '');
+    assert.equal(toolAttachedMediaSignature([{role: 'user', content: '纯文本'}]), '');
+    // 混入签名：缺省第五参时与旧口径逐字一致（老调用方零漂移）
+    const base = toolCallSignature('browser_screenshot', {}, '', '截图已捕获');
+    assert.equal(toolCallSignature('browser_screenshot', {}, '', '截图已捕获', []), base);
+    assert.notEqual(toolCallSignature('browser_screenshot', {}, '', '截图已捕获', [msg('AAA')]), base);
+});
+
 test('非观察类同参数第 9 次命中参数兜底', () => {
     const guard = createToolFailureGuard();
     const args = {command: 'npm test'};
@@ -585,6 +754,7 @@ test('非观察类同参数第 9 次命中参数兜底', () => {
 
 test('豁免名单只作用于循环桶，失败桶照常累加', () => {
     assert.ok(IDENTICAL_CALL_EXEMPT.has('wait_agent'));
+    assert.ok(IDENTICAL_CALL_EXEMPT.has('browser_wait'), 'browser_wait 与 wait_agent 同为等待语义');
     const guard = createToolFailureGuard({maxAttempts: 3});
     for (let i = 0; i < 3; i += 1) {
         guard.recordCall('wait_agent', {timeoutSec: 30}, '仍然在跑', null, 's1');
@@ -595,6 +765,79 @@ test('豁免名单只作用于循环桶，失败桶照常累加', () => {
         guard.recordCall('wait_agent', {timeoutSec: 30}, null, new Error('等待超时'), 's1');
     }
     assert.equal(guard.checkCall('wait_agent', {timeoutSec: 30}, 's1')!.kind, 'failure');
+});
+
+// —— 外部工具（MCP / 插件）豁免重复检测、保留失败熔断（2026-12-13） ——
+
+test('isRepeatGuardExempt: 等待类 / 外部工具前缀 / terminal 只读', () => {
+    assert.deepEqual([...EXTERNAL_TOOL_PREFIXES], ['mcp__', 'plugin__']);
+    for (const name of ['mcp__windows__Wait', 'mcp__windows__WaitFor', 'mcp__other__anything', 'plugin__foo']) {
+        assert.equal(isRepeatGuardExempt(name), true, name + ' 是外部工具，豁免 ②③');
+    }
+    for (const name of ['check_command', 'wait_agent', 'check_gen', 'timer_list', 'agent_tree', 'browser_wait']) {
+        assert.equal(isRepeatGuardExempt(name), true, name + ' 是等待类，豁免 ②③');
+    }
+    assert.equal(isRepeatGuardExempt('terminal', {action: 'read'}), true, '读终端尾巴是观察口');
+    assert.equal(isRepeatGuardExempt('terminal', {action: 'send'}), false, '往终端发命令是动作，不豁免');
+    assert.equal(isRepeatGuardExempt('terminal'), false, '缺 action 不猜语义');
+    for (const name of ['read_file', 'run_command', 'browser_click', 'write_file', 'app_control']) {
+        assert.equal(isRepeatGuardExempt(name), false, name + ' 不在豁免面');
+    }
+});
+
+test('MCP 工具：同参数同结果连调不被 ②③ 拦，也不进循环桶', () => {
+    const guard = createToolFailureGuard();
+    const args = {seconds: 2};
+    const text = '已等待 2 秒。';
+    for (let i = 0; i < PARAM_CAP + 4; i += 1) {
+        guard.recordCall('mcp__windows__Wait', args, text, null, 's1');
+    }
+    assert.equal(guard.checkCall('mcp__windows__Wait', args, 's1'), null,
+        '桌面 Wait 返回恒定是设计语义，不许被重复检测拦');
+    assert.deepEqual(guard.loopStats(), [], '外部工具不进循环桶');
+});
+
+test('插件工具：同 MCP 口径豁免重复检测', () => {
+    const guard = createToolFailureGuard();
+    const args = {q: 1};
+    for (let i = 0; i < PARAM_CAP + 4; i += 1) {
+        guard.recordCall('plugin__demo__poll', args, '状态未变', null, 's1');
+    }
+    assert.equal(guard.checkCall('plugin__demo__poll', args, 's1'), null);
+    assert.deepEqual(guard.loopStats(), []);
+});
+
+test('MCP 工具：失败熔断 ① 仍照常生效（豁免只针对 ②③）', () => {
+    const guard = createToolFailureGuard({maxAttempts: 3});
+    const args = {name: '某个窗口'};
+    for (let i = 0; i < 3; i += 1) {
+        guard.recordCall('mcp__windows__Act', args, null, new Error('未找到目标窗口'), 's1');
+    }
+    const hit = guard.checkCall('mcp__windows__Act', args, 's1');
+    assert.ok(hit, '外部工具连续同类失败仍要熔断');
+    assert.equal(hit.kind, 'failure');
+    // 换参数仍给一次探测（A 通道对外部工具一视同仁）
+    const probe = guard.checkCall('mcp__windows__Act', {name: '另一个窗口'}, 's1');
+    assert.ok(probe && probe.probe === true, '换参探测对 MCP 工具同样生效');
+});
+
+test('terminal：只读动作连续读取不被拦，发送/关闭动作仍参与检测', () => {
+    const guard = createToolFailureGuard();
+    for (let i = 0; i < PARAM_CAP + 4; i += 1) {
+        guard.recordCall('terminal', {action: 'read', id: 't1'}, '（无新输出）', null, 's1');
+    }
+    assert.equal(guard.checkCall('terminal', {action: 'read', id: 't1'}, 's1'), null,
+        '等终端输出期间反复读是标准用法');
+    assert.deepEqual(guard.loopStats(), [], '只读动作不进循环桶');
+    // send 是动作：同参数同结果连写 REPEAT 次后按原节奏探测 → 硬拦
+    const send = {action: 'send', id: 't1', text: 'npm test\\r'};
+    for (let i = 0; i < REPEAT; i += 1) {
+        guard.recordCall('terminal', send, '已写入终端', null, 's1');
+    }
+    const probe = guard.checkCall('terminal', send, 's1');
+    assert.ok(probe);
+    assert.equal(probe.kind, 'repeat-result');
+    assert.equal(probe.probe, true, '动作类维持原节奏：第 4 次先探测');
 });
 
 // —— 被拦计数（接管卡的触发依据） ——

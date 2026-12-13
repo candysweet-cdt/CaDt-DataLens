@@ -178,6 +178,9 @@ export function createNamedSessions(depsInput: any) {
                 case 'modelPreview':
                     if (typeof t.openModelPreviewTab === 'function') t.openModelPreviewTab(spec.modelText, spec.name);
                     break;
+                case 'desktopOps':
+                    if (typeof t.openDesktopOpsTab === 'function') t.openDesktopOpsTab({sessionId: spec.sessionId, title: spec.title});
+                    break;
                 case 'orchestration':
                     if (typeof t.openOrchestrationTab === 'function') t.openOrchestrationTab({id: spec.batchId, title: spec.title, workspace: spec.workspace});                    break;
                 case 'dbTable':

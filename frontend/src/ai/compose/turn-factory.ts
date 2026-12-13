@@ -253,6 +253,7 @@ export type TurnPorts = {
          */
         queueFallbackSteerToQueue: (sessionId: string) => void;
         queuePause: (sessionId: string) => void;
+        releaseDesktop: (sessionId: string) => void;
         queueResume: (sessionId: string) => void;
         flash: AIFlash;
     };
@@ -1197,6 +1198,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         // 立即置暂停（横幅即时出现，不等 1.2s 收尾）；finishStream 据 pauseOnce 幂等重置。
         if (byUser === true) {
             current.pauseOnce = true;
+            ports.stop.releaseDesktop(sessionId);
             ports.stop.queuePause(sessionId);
         }
         // Stop：仅 byUser=true（用户主动点停止）才触发；内部守卫/计划/后台停止不算

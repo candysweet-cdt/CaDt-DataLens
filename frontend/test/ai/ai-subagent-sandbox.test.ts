@@ -68,8 +68,22 @@ test('P2 写根优先取快照 fs.workspaceRoot，缺失回退 worktree → 工�
     assert.equal(empty.workspaceRoot, '');
 });
 
-test('P4 host.default 子代理工具表挂命令四件套（run / background / check / stop）', () => {
+// 桌面控制（Computer Use）是主会话独有能力：让子代理也能接管键鼠，等于把「用户逐次确认的那一次授权」
+// 扩散成 N 个看不见的自动化分支。规则是硬约定——子代理工具面里永远不出现桌面工具。
+test('桌面控制工具不下发给子代理：GUI 自动化只属于主会话', () => {
     const text = sourceOf('ai/agent/ai-subagents.ts');
+    const tools = sliceBetween(text, 'function subToolsForCapabilities(', 'function activeSubCount(');
+    // windows_control_mode 是「声明进入控制模式」的唯一入口，不给就没有后续白名单注入
+    assert.ok(!tools.includes('windows_control_mode'), '子代理不得拿到 windows_control_mode');
+    // mcp__windows__* 是 MCP 动态工具（不进静态 AI_TOOL_DEFS 白名单）；白名单不写死就无从下发
+    assert.ok(!tools.includes('mcp__windows__'), '子代理工具面不得出现 mcp__windows__ 前缀');
+    assert.ok(!/AI_TOOL_DEFS\.\w*[Dd]esktop/.test(tools), '子代理工具面不得引用任何桌面工具定义');
+    // 执行守卫兜底：模型幻觉调用也会被同一份白名单拒绝（allowed 集合由 subToolsForCapabilities 生成）
+    const exec = sliceBetween(text, 'const allowed = new Set(subToolsForCapabilities(sub)', 'subToolDenyText(call.name');
+    assert.ok(exec.includes('if (!allowed.has(call.name))'), '越权调用必须走确定性拒绝，不进审批链');
+});
+
+test('P4 host.default 子代理工具表挂命令四件套（run / background / check / stop）', () => {    const text = sourceOf('ai/agent/ai-subagents.ts');
     const tools = sliceBetween(text, 'function subToolsForCapabilities(', 'function activeSubCount(');
     for (const name of ['run_command', 'background_command', 'check_command', 'stop_command']) {
         assert.ok(tools.includes('AI_TOOL_DEFS.' + name), '子代理必须能用 ' + name + '（沙箱档执行）');

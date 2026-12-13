@@ -20,6 +20,8 @@ const htmlSrc = readFileSync(fileURLToPath(new URL('../../index.html', import.me
 const treeSrc = src('settings/runtime/settings-tree.ts');
 const turnSrc = src('ai/compose/turn-factory.ts');
 const cardSrc = stripTypes(src('ai/chat/ai-tool-loop-card.ts'));
+// 工具媒体队列 + 执行前后指纹采集（2026-12-12 审计批从 ai-panel.ts 搬出）
+const mediaSrc = stripTypes(src('ai/chat/ai-tool-media-snapshot.ts'));
 const sessionListSrc = src('ai/session/ai-session-list.ts');
 
 // 截取 executeTool 包装层（到 executeToolInner 定义前），避免被文件里别的同名调用干扰。
@@ -59,10 +61,29 @@ test('executeTool 包装层：探测放行分支必须继续执行（不能 retu
 });
 
 test('executeTool 包装层：抛错与结果都走 recordCall 记账', () => {
-    assert.match(execBlock, /catch \(e\) \{[\s\S]*?toolFailureGuard\.recordCall\(name, args, null, e, sessionId\);[\s\S]*?throw e;/,
+    assert.match(execBlock, /catch \(e\) \{[\s\S]*?toolFailureGuard\.recordCall\(name, args, null, e, sessionId(?:,[\s\S]*?\))?;[\s\S]*?throw e;/,
         '工具抛错必须记失败');
-    assert.match(execBlock, /toolFailureGuard\.recordCall\(name, args, result, null, sessionId\);/,
+    assert.match(execBlock, /toolFailureGuard\.recordCall\(name, args, result, null, sessionId(?:,[\s\S]*?\))?;/,
         '成功 / 结果型失败都必须走同一个记账入口');
+});
+
+test('executeTool 包装层：截图类工具的附加媒体要进守卫签名（否则连截被误判重复）', () => {
+    assert.match(execBlock, /const toolSnap = toolMedia\.begin\(ctx && ctx\.session\);/,
+        '执行前必须记基线（消息数 + 队列长度）');
+    assert.match(execBlock, /\.\.\.await toolMedia\.attach\(name, toolSnap\)/,
+        '抛错与成功两路记账都要把本次新附加的图片/视频交过去');
+    // 采集实现住在 chat/ai-tool-media-snapshot.ts：队列（read_image）与直 push（browser_screenshot / app_control）两条落点都要覆盖
+    assert.match(mediaSrc, /pending\.get\(session\)[\s\S]*?session\.messages/,
+        '采集要同时覆盖队列与直 push 两种落点');
+});
+
+test('executeTool 包装层：浏览器动作的页面状态要进守卫签名（否则连按回车被误判重复）', () => {
+    assert.match(execBlock, /\.\.\.await toolMedia\.attach\(name, toolSnap\)/,
+        '执行后必须采集页面状态再记账（抛错与成功两路都要）');
+    assert.match(mediaSrc, /deps\.browserState\(tabId\)/,
+        '页面状态经 BrowserState 按会话标签取 title+url');
+    assert.match(mediaSrc, /tool !== 'hidden_browser_read'/,
+        '采集范围只限 browser_* 与 hidden_browser_read，不给其它工具白加一次状态查询');
 });
 
 test('拦截阶梯：第 1 次投通知、第 2 次静默、第 3 次弹卡', () => {

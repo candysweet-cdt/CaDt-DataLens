@@ -19,6 +19,9 @@
 // 静默延续。会话启用状态落 session 字段，随会话存档。
 // 判定只认 server 名（def.mcpServer === 'windows'），绝不读 annotations、不猜描述。
 
+import {desktopGuidance, desktopTaskProfile} from './desktop-guidance.ts';
+import {createDesktopCoach} from './desktop-coach.ts';
+
 export const DESKTOP_MCP_SERVER = 'windows';
 
 // 桌面工具公开名前缀：mcp__<server>__<raw>（internal/mcp/mcp_name.go 的纯函数映射）。
@@ -216,6 +219,22 @@ function clipText(text?: any, max?: any) {
     return raw.slice(0, max) + '…';
 }
 
+// 选项已开启不代表子进程已就绪。只使用 MCP 快照，不为了刷新状态触发工具调用。
+export function desktopWorkerStatus(row: any, snapshot: any): string {
+    if (!row?.enabled) return '先勾选需要的工具，再打开开关。每个会话仍需单独授权。';
+    if (snapshot?.enabled === false) return 'MCP 总开关已关闭，请在扩展服务中启用。';
+    const server = snapshot?.servers?.find((s: any) => s.name === DESKTOP_MCP_SERVER);
+    if (server?.reason === 'desktop-worker-stopped') return '执行器已停止。请核对上次操作结果，再手动重启。';
+    if (server?.state === 'standby') return 'Go 执行器待命中，进入控制模式时启动，空闲 60 秒自动退出。';
+    if (server?.state === 'failed' || server?.state === 'reconnecting') {
+        return 'Go 执行器连接异常。' + clipText(server.lastError || '请检查是否已有其他桌面执行器运行。', 180);
+    }
+    if (server?.state === 'connected' && server.toolCount > 0) {
+        return 'Go 执行器已连接，已注册 ' + server.toolCount + ' 项工具。每个会话仍需单独授权。';
+    }
+    return 'Go 执行器已启用，等待连接。';
+}
+
 // desktopAvailability 纯函数：把「配置行 + 快照 server + MCP 总开关」折算成一个态。
 // input: {configRow, server, mcpEnabled, snapshotLoaded, configKnown}
 //   · configRow 来自 MCPGetConfig().mcpServers.windows（读盘失败时传 null + configKnown=false）
@@ -234,6 +253,7 @@ export function desktopAvailability(input?: any) {
     const snapshotLoaded = source.snapshotLoaded !== false;
     const out = {
         kind: DESKTOP_AVAILABILITY.READY,
+        worker: row?.args?.length === 1 && row.args[0] === '--desktop-worker',
         installed: true,
         state,
         toolCount,
@@ -279,10 +299,16 @@ export function desktopAvailabilityMessage(avail?: any) {
     const state = String((avail && avail.state) || 'unknown');
     const errText = clipText((avail && (avail.lastError || avail.reason)) || '', 300);
     const detail = clipText((avail && avail.detail) || '', 120);
-    const where = '应用页面 → 外部工具 → 桌面控制';
+    const where = '应用页面 → 外部工具 → 桌面操作';
+    if (avail?.worker && kind === DESKTOP_AVAILABILITY.STARTING) {
+        return '内置 Go 执行器正在连接，请稍后重试。';
+    }
+    if (avail?.worker && kind === DESKTOP_AVAILABILITY.FAILED) {
+        return 'Go 执行器当前不可用。' + (errText || detail) + ' 请核对上次操作结果后到 ' + where + ' 点「重启执行器」，不要重复发送动作。';
+    }
     if (kind === DESKTOP_AVAILABILITY.NOT_INSTALLED) {
-        return '桌面控制尚未安装：mcp.json 里没有 windows 服务器行。请用户在 ' + where
-            + ' 打开「启用桌面控制」开关（打开即安装内置组件，首次会下载 Python 3.14 与依赖，约 100–190 MB）后再申请。';
+        return '桌面控制尚未配置。请用户在 ' + where
+            + ' 核对工具后打开「启用桌面控制」开关。默认使用内置 Go，Python 首次安装需要下载依赖。';
     }
     if (kind === DESKTOP_AVAILABILITY.DISABLED) {
         return '桌面控制已安装，但当前不会启动（' + (detail || '未启用') + '）。请用户在 ' + where
@@ -303,6 +329,7 @@ export function desktopAvailabilityMessage(avail?: any) {
 export function desktopAvailabilitySummary(avail?: any) {
     const kind = String((avail && avail.kind) || '');
     const state = String((avail && avail.state) || 'unknown');
+    if (avail?.worker && kind === DESKTOP_AVAILABILITY.FAILED) return 'Go 执行器不可用，请在外部工具 → 桌面操作中检查并重启';
     if (kind === DESKTOP_AVAILABILITY.NOT_INSTALLED) {
         return '未安装：先到 应用页面 → 外部工具 → 桌面控制 打开开关';
     }
@@ -340,7 +367,8 @@ export function createAIDesktopControl(ctx?: AIDesktopControlDeps) {
     // ctx: mcpToolDefs（快照 defs 读口）· onControlChange（进入/退出后通知面板重绘跑马灯与胶囊）
     const mcpToolDefs = () => ((ctx && typeof ctx.mcpToolDefs === 'function') ? ctx.mcpToolDefs() : []);
     const onControlChange = (session?: any) => {
-        if (ctx && typeof ctx.onControlChange === 'function') ctx.onControlChange(session);
+        try { ctx?.onControlChange?.(session); }
+        catch (error) { console.warn('桌面控制状态刷新失败', error); }
     };
 
     // 控制模式只存内存：sessionId -> {since, reason}。重启即清空（安全默认）。
@@ -373,42 +401,110 @@ export function createAIDesktopControl(ctx?: AIDesktopControlDeps) {
 
     // 进入控制模式：三道前置（会话启用 / 桌面 server 有工具）任一不满足就返回结构化原因，
     // 由执行层翻译成人话。**不审批**——授权已在启用那一步过过审批卡，这里只是声明。
-    function enter(session?: any, reason?: any) {
+    function enter(session?: any, reason?: any, group?: string, goWorker = false) {
         if (!session || !session.id) return {ok: false, reason: 'no-session'};
         if (!enabledOn(session)) return {ok: false, reason: 'not-enabled'};
         if (!installedCount()) return {ok: false, reason: 'not-installed', tools: []};
         const already = live.has(session.id);
+        if (!already && live.size) return {ok: false, reason: 'desktop-busy'};
         if (!already) {
             live.set(session.id, {since: Date.now(), reason: String(reason || '').trim()});
             onControlChange(session);
         }
-        return {ok: true, already, tools: desktopDefs().map((def?: any) => def.name)};
+        const entry = live.get(session.id);
+        if (group && ['core','web','vision','forms','all'].includes(group)) entry.group = group;
+        if (goWorker) {
+            entry.owner ??= 'go:' + crypto.randomUUID();
+            const profile = desktopTaskProfile(reason || entry.reason, session.messages);
+            if (entry.profile?.web !== profile.web) entry.coach = createDesktopCoach(profile.web);
+            entry.profile = profile;
+        } else {
+            delete entry.profile;
+            delete entry.coach;
+        }
+        return {ok: true, already, owner: entry.owner, tools: defsForSession(session).map((def?: any) => def.name)};
+    }
+
+    // 只为已成功进入的控制轮次续期。挂起的 RPC 不叠发，迟到的响应不影响下一轮。
+    function watch(id: string, owner: string, heartbeat: (owner: string) => Promise<boolean>,
+                   valid: () => boolean, release: () => void) {
+        const entry = live.get(id);
+        if (!entry || entry.owner !== owner || entry.timer != null) return;
+        let pending = false;
+        let confirmed = Date.now();
+        entry.timer = setInterval(async () => {
+            if (live.get(id) !== entry) return;
+            if (!valid() || Date.now() - confirmed >= 60000) return release();
+            if (pending) return;
+            pending = true;
+            try {
+                const ok = await heartbeat(owner);
+                if (live.get(id) !== entry) return;
+                if (!ok) return release();
+                confirmed = Date.now();
+            } catch (error) {
+                console.warn('桌面控制续期失败，将在有效期内重试', error);
+            } finally {
+                pending = false;
+            }
+        }, 10000);
     }
 
     // 退出控制模式：幂等、不审批（用户明确要求 AI 可主动退出）。
     function exit(session?: any) {
         if (!session || !session.id) return {ok: false, reason: 'no-session'};
+        const entry = live.get(session.id);
+        if (entry?.timer != null) clearInterval(entry.timer);
         const had = live.delete(session.id);
         if (had) onControlChange(session);
-        return {ok: true, wasActive: had};
+        return {ok: true, wasActive: had, owner: entry?.owner};
     }
 
     // 会话关闭 / 归档 / 删除时收尾（面板调用）：控制模式不允许留在无人查看的会话上。
     function clearSession(sessionId?: any) {
-        if (sessionId) live.delete(String(sessionId));
+        if (sessionId) exit({id: String(sessionId)});
     }
 
     // toolsForScope 注入口：只有「会话启用 + 正在控制模式 + 写权限档非计划模式」才注入
     // 白名单桌面工具（档位/计划模式判定在 toolsForScope 侧，这里只回答会话态）。
     function defsForSession(session?: any) {
-        return activeOn(session) ? desktopDefs() : [];
+        if (!activeOn(session)) return [];
+        const all = desktopDefs();
+        const group = live.get(session.id)?.group;
+        if (!group || group === 'all') return all;
+        const extra: Record<string,string[]> = {
+            core: [], web: ['Scrape','AppRead','Screenshot','Scroll','Shortcut'],
+            vision: ['Screenshot','Snapshot','Move','Scroll','DisplayInventory'],
+            forms: ['MultiEdit','MultiSelect','Shortcut','Snapshot'],
+        };
+        const selected = new Set(['Observe','Act','Verify','Find','Type','Click','App','Batch','WaitFor','ControlStatus',...extra[group]]);
+        const subset = all.filter((d: any) => selected.has(String(d.name).slice('mcp__windows__'.length)));
+        return subset.length ? subset : all;
+    }
+
+    function guideFor(session: any, names: string[]) {
+        const profile = live.get(session?.id)?.profile;
+        return enabledOn(session) && profile && names.length ? desktopGuidance(profile, names) : '';
+    }
+
+    function coachFor(session: any) {
+        const coach = live.get(session?.id)?.coach;
+        if (!coach) return;
+        return (name: string, input: unknown, result: {text: string; isError: boolean}, image: string) => {
+            if (!enabledOn(session) || live.get(session.id)?.coach !== coach) return '';
+            return coach(name, input, result, image, defsForSession(session).map((d: any) => d.name));
+        };
     }
 
     return {
         installedCount,
+        guideFor,
+        coachFor,
         enabledOn,
         activeOn,
         activeInfo,
+        watch,
+        ownerFor: (session: any) => live.get(session?.id)?.owner,
         enter,
         exit,
         clearSession,

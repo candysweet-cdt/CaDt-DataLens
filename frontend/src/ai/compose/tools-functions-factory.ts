@@ -29,7 +29,7 @@ import {matchCommandRule} from '../security/ai-command-rules.ts';
 import {readRootDirOf} from '../panel/pure-imports.ts';
 import {normalizePath as aiNormalizePath} from '../session/ai-session-scope.ts';
 import {mcpConfigView, mcpServerCommandPreview, mergeMcpServerConfig, planMcpServerDelete} from '../tools/ai-mcp-config.ts';
-import {effectiveExternalMode, externalSlotBackends} from '../tools/ai-external-tools.ts';
+import {PRESET_CATALOG_URL_DEFAULT, effectiveExternalMode, externalSlotBackends} from '../tools/ai-external-tools.ts';
 import {DESKTOP_MCP_SERVER, DESKTOP_AVAILABILITY} from '../tools/ai-desktop-control.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
 
@@ -279,6 +279,74 @@ export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRun
             return result;
         }
 
+        // 全局选项（当前只有「每次结果条数」）：UI 有步进控件，AI 用这条改同一个值。
+        if (action === 'set_external_options') {
+            const session = ctx && ctx.session;
+            if (!session || !ctx.toolMessage) throw new Error('外部工具选项缺少会话上下文');
+            if (session.planMode === true) throw new Error('计划模式不修改外部工具配置；退出计划模式后再操作');
+            const raw = params && (params.searchCount ?? params.search_count);
+            if (raw == null || raw === '') throw new Error('set_external_options 需要 searchCount');
+            const count = Math.round(Number(raw));
+            if (!Number.isFinite(count) || count < 1 || count > 50) throw new Error('searchCount 必须是 1–50 的整数');
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: '把「网页搜索」每次结果条数改为 ' + count + ' 条（1–50）。',
+                cwd: '外部工具选项',
+                tool: 'set_external_options',
+            });
+            if (!answer.approved) return answer.cancelled ? '用户已停止生成，未修改搜索条数。' : '用户未允许修改搜索条数。';
+            if (typeof backend.ToolsConfigPatchV2 !== 'function') throw new Error('当前版本不支持外部工具配置');
+            await backend.ToolsConfigPatchV2(JSON.stringify({searchCount: count}));
+            flash('AI 已把搜索条数改为 ' + count);
+            Promise.resolve(mcp().refresh()).catch(() => {});
+            mcpSettings()?.renderAll();
+            return {searchCount: count};
+        }
+        // 平台预设目录：sync = 拉远端覆盖本地缓存；reset = 删缓存回内置。
+        if (action === 'sync_preset_catalog') {
+            const session = ctx && ctx.session;
+            if (!session || !ctx.toolMessage) throw new Error('预设目录同步缺少会话上下文');
+            if (session.planMode === true) throw new Error('计划模式不修改外部工具配置；退出计划模式后再操作');
+            const mode = aiTextOf(params && params.mode).trim().toLowerCase() === 'reset' ? 'reset' : 'sync';
+            const url = aiTextOf(params && params.url).trim() || PRESET_CATALOG_URL_DEFAULT;
+            const answer = await requestCommandApproval(session, ctx.toolMessage, {
+                command: mode === 'reset'
+                    ? '删除本机缓存，平台预设目录回到随应用内置的那一份。'
+                    : '从远端同步平台预设目录（会发起网络请求，并用远端条目覆盖同 id 的内置条目）：\n' + url,
+                cwd: '平台预设目录',
+                tool: 'sync_preset_catalog',
+            });
+            if (!answer.approved) {
+                return answer.cancelled ? '用户已停止生成，未同步预设目录。' : '用户未允许同步预设目录。';
+            }
+            if (mode === 'reset') {
+                if (typeof backend.ToolsPresetCatalogReset !== 'function') throw new Error('当前版本不支持预设目录复位');
+                await backend.ToolsPresetCatalogReset();
+                flash('AI 已把平台预设目录复位为内置版本');
+                mcpSettings()?.renderAll();
+                return {mode: 'reset'};
+            }
+            if (typeof backend.ToolsPresetCatalogSync !== 'function') throw new Error('当前版本不支持预设目录同步');
+            await backend.ToolsPresetCatalogSync(url);
+            // 同步完把合并结果读回来，让模型知道「现在有哪些平台、多少条」
+            let summary: any = null;
+            if (typeof backend.ToolsConfigGetV2 === 'function') {
+                try {
+                    const latest: any = await backend.ToolsConfigGetV2();
+                    summary = {
+                        catalog: latest && latest.presetCatalog,
+                        presets: (latest && latest.presets || []).map((preset: any) => ({
+                            id: preset.id, name: preset.name, group: preset.group, slots: preset.slots,
+                        })),
+                    };
+                } catch (e) {
+                    // 读回失败不影响同步结果本身
+                }
+            }
+            flash('AI 已同步平台预设目录');
+            mcpSettings()?.renderAll();
+            return summary || {mode: 'sync'};
+        }
+
         if (action === 'list_mcp_samples') {
             if (typeof backend.MCPSamplesList !== 'function') {
                 throw new Error('当前后端版本不支持内置 MCP 示例（请重新构建或更新应用）');
@@ -298,6 +366,7 @@ export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRun
                     return Object.assign({}, view, {
                         capabilities: toolsCfg && toolsCfg.config ? toolsCfg.config.capabilities : undefined,
                         presets: toolsCfg && toolsCfg.presets,
+                        presetCatalog: toolsCfg && toolsCfg.presetCatalog,
                         bridges: toolsCfg && toolsCfg.bridges,
                     });
                 } catch (e) {
@@ -427,6 +496,16 @@ export function createDesktopInputGuard(deps: DesktopInputGuardDeps) {
                 return {ok: false, message: '桌面控制尚未安装：请用户在 应用页面 → 外部工具 → 桌面控制 打开「启用桌面控制」开关（打开即安装内置组件）后再试。'};
             }
             const args = Array.isArray(row.args) ? row.args : [];
+            if (cfg.desktopGo === true) {
+                if (row.enabled === true && args.length === 1 && args[0] === '--desktop-worker'
+                    && Array.isArray(row.enabledTools) && row.enabledTools.length > 0
+                    && typeof backend.MCPDesktopControl === 'function') {
+                    return {ok: true, acquire: (id: string) => backend.MCPDesktopControl(id, true),
+                        cancel: (id: string) => backend.MCPDesktopControl(id, false),
+                        heartbeat: (id: string) => backend.MCPDesktopHeartbeat(id)};
+                }
+                return {ok: false, message: 'Go 桌面执行器未启用或配置无效。请在外部工具的桌面操作页勾选工具并启用。'};
+            }
             if (!args.includes('--no-control')) {
                 return {
                     ok: false,

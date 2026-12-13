@@ -73,6 +73,9 @@ export const TAB_KINDS: readonly TabKind[] = [
     // AI 回答里 ```model 围栏的「预览」：只读 3D 视图（可旋转缩放）。
     // 视图工厂在 editor 域（editor-model-view.ts），正文由 doc.modelText 携带。
     {marker: 'modelPreview', kind: 'modelPreview', icon: 'view-3d', label: '3D 预览'},
+    // 桌面控制（Computer Use）：每会话一个标签页，marker 值 = sessionId。
+    // 段列表与操作流水在 ai/desktop/ai-desktop-ops-view.ts，标签页创建点在 bridge 域。
+    {marker: 'desktopOps', kind: 'desktopOps', icon: 'cursor', label: '桌面控制'},
 ];
 
 /**

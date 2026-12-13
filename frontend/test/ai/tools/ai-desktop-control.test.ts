@@ -22,6 +22,7 @@ import {
     desktopAvailabilitySummary,
     desktopConfigNeedsUpgrade,
     desktopServerConfigRow,
+    desktopWorkerStatus,
     isBuiltinDesktopNotes,
     isDesktopToolDef,
     isDesktopToolName,
@@ -37,6 +38,34 @@ const defs = (names) => names.map((n) => ({
 }));
 
 const session = (id, extra) => Object.assign({id}, extra || {});
+
+test('Go 控制续期单飞，迟到的失效响应不能关闭新一轮，撤权后立即停止续期', async t => {
+    t.mock.timers.enable({apis: ['setInterval']});
+    const mod = createAIDesktopControl({mcpToolDefs: () => defs(['Click']), onControlChange() {}});
+    const s = session('a', {desktopEnabled: true});
+    const enter = () => mod.enter(s, '', undefined, true).owner;
+    const first = enter();
+    assert.equal(enter(), first);
+    let resolve!: (ok: boolean) => void;
+    const pending = new Promise<boolean>(done => { resolve = done; });
+    let calls = 0;
+    const release = () => mod.exit(s);
+    const ping = () => { calls++; return pending; };
+    mod.watch(s.id, first, ping, () => true, release);
+    mod.watch(s.id, first, ping, () => true, release);
+    t.mock.timers.tick(20000);
+    assert.equal(calls, 1);
+    assert.equal(release().owner, first);
+    const second = enter();
+    assert.notEqual(first, second);
+    resolve(false);
+    await Promise.resolve();
+    assert.equal(mod.ownerFor(s), second);
+    mod.watch(s.id, second, ping, () => false, release);
+    t.mock.timers.tick(10000);
+    assert.equal(mod.activeOn(s), false);
+    assert.equal(calls, 1);
+});
 
 function makeCtl(list = defs(['Snapshot', 'Click'])) {
     const changes = [];
@@ -141,6 +170,7 @@ test('控制模式按会话隔离：A 处于控制模式不影响 B；clearSessi
     ctl.enter(a, '');
     assert.equal(ctl.activeOn(a), true);
     assert.equal(ctl.activeOn(b), false);
+    assert.equal(ctl.enter(b, '').reason, 'desktop-busy');
     assert.deepEqual(ctl.defsForSession(b), []);
     assert.deepEqual(ctl.snapshot().sessions, ['a']);
     ctl.clearSession('a');
@@ -388,6 +418,26 @@ test('mergeDesktopConfigRow：notes 仍是内置默认文案时换成当前默�
 // （uv 缺失 / 依赖没下完）时工具数是 0，旧代码据此回「桌面控制尚未安装…点『安装』」，
 // 而卡片自 起是「开关即安装」——界面上根本没有安装按钮，用户被指向死路。
 // 四态判定必须把「没装」与「装了没起来」分开，并带上 state 与失败原因。
+test('Go 卡片区分已启用、已连接、急停和全局停用', () => {
+    const row = {enabled: true};
+    const live = {name:'windows', state:'connected', toolCount:3};
+    assert.match(desktopWorkerStatus(row, null), /等待连接/);
+    assert.match(desktopWorkerStatus(row, {servers:[{...live, state:'standby'}]}), /空闲 60 秒/);
+    assert.match(desktopWorkerStatus(row, {servers:[live]}), /已注册 3/);
+    assert.match(desktopWorkerStatus(row, {enabled:false, servers:[live]}), /总开关/);
+    assert.match(desktopWorkerStatus(row, {servers:[{...live,reason:'desktop-worker-stopped'}]}), /手动重启/);
+    assert.match(desktopWorkerStatus({enabled:false}, {servers:[live]}), /先勾选/);
+});
+
+test('Go 启动及急停提示不引导安装 Python', () => {
+    for (const state of ['connecting', 'failed']) {
+        const status = desktopAvailability({configRow: {args: ['--desktop-worker'], enabledTools: ['Act']}, server: {state}});
+        const message = desktopAvailabilityMessage(status);
+        assert.doesNotMatch(message, /Python|安装依赖/);
+        if (state === 'failed') assert.match(message, /重启执行器/);
+    }
+});
+
 test('desktopAvailability：配置行 + 快照 state 区分未安装 / 未启用 / 启动中 / 启动失败 / 可用', () => {
     const row = (extra) => Object.assign({command: 'uvx', args: ['--from', 'x.whl', 'windows-mcp'], enabledTools: ['Snapshot']}, extra || {});
     const server = (extra) => Object.assign({name: DESKTOP_MCP_SERVER, state: 'connected', toolCount: 3}, extra || {});

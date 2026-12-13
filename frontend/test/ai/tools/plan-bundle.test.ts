@@ -33,8 +33,9 @@ function make(opts: any = {}) {
                 activeOn: () => o.active === true,
                 enabledOn: () => o.enabled === true,
                 enter: () => o.enterResult || {ok: true, tools: ['desktop_click']},
+                exit: () => o.onExit?.(),
             },
-            release: () => ({wasActive: o.wasActive !== false}),
+            release: () => { o.onExit?.(); return {wasActive: o.wasActive !== false}; },
             inputGuard: async () => o.guard || {ok: true},
             refreshAvailability: async () => ({kind: 'READY'}),
             availability: {READY: 'READY', MISSING: 'MISSING'},
@@ -168,6 +169,27 @@ test('windows_control_mode：status 三态与 exit', async () => {
     assert.match(await none.windows_control_mode({action: 'status'}, {session: {}}), /未启用桌面控制/);
     assert.match(await make({wasActive: true}).handlers.windows_control_mode({action: 'exit'}, {session: {}}), /已退出控制模式/);
     assert.match(await make({wasActive: false}).handlers.windows_control_mode({action: 'exit'}, {session: {}}), /当前不在控制模式/);
+});
+
+test('Go Worker 仅在授权进入后启动，启动失败清除控制状态', async () => {
+    const calls: string[] = [];
+    const guard = {ok: true, acquire: async (id: string) => {calls.push(id); throw new Error('busy');}};
+    const ctx = {session: {id: 'fixture'}};
+    const stopped = await make({guard}).handlers.windows_control_mode({action:'enter'}, {...ctx, stream:{stopped:true}});
+    assert.match(stopped, /已取消/);
+    await make({guard, enterResult:{ok:false, reason:'not-enabled'}}).handlers.windows_control_mode({action:'enter'}, ctx);
+    assert.equal(calls.length, 0);
+    const {handlers} = make({guard, active: true, onExit: () => calls.push('exit')});
+    assert.match(await handlers.windows_control_mode({action:'enter'}, ctx), /启动失败/);
+    assert.deepEqual(calls, ['fixture', 'exit']);
+});
+
+test('进入期间退出只释放迟到的旧轮次', async () => {
+    const calls: string[] = [];
+    const guard = {ok: true, acquire: async id => calls.push('enter:' + id), cancel: async id => calls.push('cancel:' + id)};
+    const {handlers} = make({guard, active: false, enterResult: {ok: true, owner: 'go:old'}});
+    assert.match(await handlers.windows_control_mode({action:'enter'}, {session:{id:'fixture'}}), /已取消/);
+    assert.deepEqual(calls, ['enter:go:old', 'cancel:go:old']);
 });
 
 test('windows_control_mode enter：计划模式拦下、键盘钩子闸拦下、未启用引导走审批卡', async () => {

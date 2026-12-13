@@ -11,6 +11,8 @@
 // ② 结果重复——同参数桶内结果签名不变达 3 次后，第 4 次「探测放行」（照常执行、只投提示），
 //    仍相同则第 5 次硬拦。探测是必需的：被拦的调用不执行就永远学不到「文件被别的会话改了」；
 // ③ 参数兜底——非观察类工具同参数累计 8 次硬拦（结果含进度条等噪声、结果层失效时的最后一道）。
+//    ②③ 对「等待类 + 外部工具（mcp__ / plugin__）」豁免（见 isRepeatGuardExempt）：前者重复是
+//    设计语义，后者语义由第三方决定、结果签名只反映返回文本，误判率远高于收益。**① 不受影响**。
 //
 // 双桶不合并是刻意的：失败桶按 scope 分（粗粒度，同路径换 oldString 仍累加，靠测试钉住；
 // 只有「参数真的变了」才给一次换参探测，之后同 scope 一律硬拦），
@@ -59,22 +61,88 @@ export const TOOL_FAILURE_GUARD_DEFAULTS = Object.freeze({
 
 // 循环检测豁免：轮询/等待类工具的重复调用是设计语义（等后台作业、等子代理），
 // 参数相同但每次结果都可能不同，拦了会把正常等待打断。只豁免循环桶，失败桶照常记账。
+// 2026-12-13 补 browser_wait：它是「等元素 / 文本 / URL 出现」，条件未满足时返回恒定，
+// 与 wait_agent 完全同类（早先只进观察类，② 同结果照样会拦）。
 export const IDENTICAL_CALL_EXEMPT = Object.freeze(new Set([
-    'check_command', 'wait_agent', 'check_gen', 'timer_list', 'agent_tree',
+    'check_command', 'wait_agent', 'check_gen', 'timer_list', 'agent_tree', 'browser_wait',
 ]));
+
+// 外部工具（MCP / 插件）：语义由第三方决定，结果签名只反映返回文本——没有页面指纹
+// （browser_* 专属）也没有媒体指纹（静态名单只认桌面截图那几个名）。对「效果落在外部状态」
+// 的工具，同参数同结果几乎必然出现，② 的「原地打转」判据会稳定误判。
+// 2026-12-13 实测：mcp__windows__Wait（固定时长等待）连返相同结果 → 第 5 次被硬拦，
+// 桌面自动化流程被拦断。裁定是「只豁免重复检测、保留失败熔断」：① 按 scope + 错误签名
+// 计数，误伤面窄，对没有自带失败冷却的非桌面 MCP server 仍有价值。
+export const EXTERNAL_TOOL_PREFIXES = Object.freeze(['mcp__', 'plugin__']);
+
+/**
+ * 循环桶（②③）豁免判定：等待类静态名单、外部工具前缀（MCP / 插件），
+ * 以及 terminal 的只读动作（读终端尾巴是观察口；send / signal 是动作，不豁免）。
+ * **失败熔断 ① 不受此判定影响**——两个调用点都在 ① 判定与记账之后。
+ */
+export function isRepeatGuardExempt(name: unknown, args?: unknown): boolean {
+    const tool = String(name == null ? '' : name);
+    if (IDENTICAL_CALL_EXEMPT.has(tool)) return true;
+    if (EXTERNAL_TOOL_PREFIXES.some((prefix) => tool.startsWith(prefix))) return true;
+    if (tool === 'terminal') {
+        const action = args && typeof args === 'object' ? (args as Dict).action : '';
+        if (String(action == null ? '' : action) === 'read') return true;
+    }
+    return false;
+}
 
 // 观察类：结果在变就是每次都有新信息（git status、文件被外部改动），因此结果变化时
 // paramCount 一并重置——拿「同参数 8 次」硬拦它们是纯误杀。宁可漏检，不要误杀。
+// browser_screenshot / app_control（screenshot 动作）与 read_image 同形态：真实结果是
+// 附加到对话的图片，返回文本恒为同一句固定文案，结果变化只能靠附加媒体指纹感知
+// （见 toolAttachedMediaSignature）；列进观察类是让「图在变」时参数计数一并重置。
+// 2026-12-12 审计补齐：browser_snapshot / hidden_browser_read / terminal / browser_wait 是
+// 页面/终端的观察口（页面加载中反复快照、等终端输出都是标准用法），session_list /
+// schedule_list / orchestration_status / cognition_status / memory_list / skill_list /
+// preference_list / reminder_list / env_list 是纯读取清单类——结果随状态变化、文本签名
+// 能感知，但不在观察类时参数计数不重置，同参数连调 8 次会被③参数兜底误拦。
 export const OBSERVE_TOOLS = Object.freeze(new Set([
     'read_file', 'list_dir', 'glob', 'search_text', 'code_outline',
     'read_image', 'read_video', 'web_fetch', 'web_search',
+    'browser_screenshot', 'app_control',
+    'browser_snapshot', 'hidden_browser_read', 'terminal', 'browser_wait',
+    'session_list', 'schedule_list', 'orchestration_status', 'cognition_status',
+    'memory_list', 'skill_list', 'preference_list', 'reminder_list', 'env_list',
 ]));
+
+// 桌面 MCP 的两个截图工具与 browser_screenshot 同形态（真实结果是附加图片、文本带路径），
+// 但公开名是 mcp__windows__Screenshot / Snapshot（MCP 动态下发，静态名单装不下），
+// 故在 isObserveTool 里按名认这两个——只认这两个，不放宽其它 MCP 工具。
+// 判定与 ai-desktop-screenshot.ts 的 DESKTOP_SCREENSHOT_TOOLS / isDesktopToolName 同口径，
+// 这里不 import 工具层（守卫是纯逻辑叶子，依赖方向反了）。
+const DESKTOP_SCREENSHOT_TOOL_NAMES = Object.freeze(new Set([
+    'mcp__windows__Screenshot', 'mcp__windows__Snapshot',
+    'mcp__windows__Observe', 'mcp__windows__AppRead',
+]));
+
+/** 是否观察类工具：静态名单命中，或桌面 MCP 截图工具（动态名）命中，
+ * 或浏览器族（browser_* 前缀，与页面状态采集层 snapshotPageState 同口径）。
+ * 浏览器动作类（click/type/press_key/navigate…）真实效果在页面上、返回文本恒定：
+ * 页面状态指纹让签名随页面变化（②放行），进观察类再让参数计数随结果变化重置（③不拦）；
+ * 页面与文本都没变时仍由②探测拦截，不是无条件豁免。 */
+export function isObserveTool(name: unknown): boolean {
+    const tool = String(name == null ? '' : name);
+    return OBSERVE_TOOLS.has(tool) || DESKTOP_SCREENSHOT_TOOL_NAMES.has(tool)
+        || tool.startsWith('browser_');
+}
 
 // 环境型失败码：换参数、换路径都没用（权限墙 / 没工作区 / 后端不支持），
 // 所以这类失败桶的 key 忽略 scope，让「换 query 撞同一堵墙」能累加。
+// DESKTOP_ 四条来自 Go 桌面执行器的回执（state=blocked / lease）：冷却、用户接管、急停、拿不到输入租约
+// 都与目标无关，换一个控件再试一样会撞上。
 export const ENV_ERROR_CODES = Object.freeze(new Set([
     'DENY', 'NO_WORKSPACE', 'NO_BACKEND', 'NO_SESSION',
+    'DESKTOP_COOLDOWN', 'DESKTOP_INPUT_CHANGED', 'DESKTOP_STOPPED', 'DESKTOP_LEASE',
 ]));
+
+// Go 桌面执行器的公开工具名前缀（与 ai-desktop-control.ts 的 isDesktopToolName 同口径；
+// 守卫是纯逻辑叶子，不 import 工具层）。桌面工具的失败按回执类别表达：code=DESKTOP_<类别>。
+const DESKTOP_TOOL_PREFIX = 'mcp__windows__';
 
 // 写类工具：成功后该会话的循环桶整体作废（世界变了，之前的结果不再可信）。
 // 这是优化而非兜底——兜底是结果层的「探测放行」，它覆盖得了「别人改」。
@@ -283,13 +351,84 @@ function squeezeNoiseWhitespace(text: string): string {
 }
 
 /**
- * 调用签名：hash(工具名 + 语义归一参数 + 失败码 + 归一化结果)。
- * 不含调用 id（每次唯一，含了 hash 永不相等，检测直接失效）。
+ * 附加媒体指纹：截图类工具（browser_screenshot / app_control screenshot / read_image /
+ * read_video / generate_image review）的真实结果是挂到会话上的图片/视频消息，工具
+ * 返回文本只是一句固定文案（如「截图已捕获并作为图片附加到对话…」）——每次调用返回
+ * 文本完全相同、图片却各不相同，只看文本签名必然把连续截图误判成同结果重复调用。
+ * 这里对本次调用新附加的每张图/视频取内容指纹（mime + data 全串哈希；已落盘引用
+ * 无 data 时退化为 file/logFile），拼成签名片段供 toolCallSignature 混入：
+ * 图不同 → 签名不同 → 结果计数重置放行；图真的完全相同（静态页面反复截）→ 签名
+ * 相同 → 照常走探测拦截，不给截图开无条件豁免口子。入参可以是消息数组、单条消息，
+ * 或直接的图片/视频对象数组；取不到任何媒体时返回空串（不改变原签名口径）。
+ * 纯函数：只读字段、绝不抛错（签名在执行热路径上）。
  */
-export function toolCallSignature(name: unknown, args: unknown, failureCode: unknown, result: unknown): string {
+export function toolAttachedMediaSignature(attached: unknown): string {
+    const parts: string[] = [];
+    const pushOne = (item: unknown): void => {
+        if (!item || typeof item !== 'object') return;
+        const o = item as Dict;
+        const mime = String(o.mime || '');
+        const data = typeof o.data === 'string' ? o.data : '';
+        if (data) {
+            parts.push(mime + ':' + fnv1a(data));
+            return;
+        }
+        const ref = String(o.file || o.logFile || '');
+        if (ref) parts.push(mime + ':ref:' + ref);
+    };
+    const pushMessage = (msg: unknown): void => {
+        if (!msg || typeof msg !== 'object') return;
+        const m = msg as Dict;
+        if (Array.isArray(m.images)) for (const img of m.images) pushOne(img);
+        if (Array.isArray(m.videos)) for (const vid of m.videos) pushOne(vid);
+    };
+    if (Array.isArray(attached)) {
+        for (const item of attached) {
+            // 数组元素既可能是消息（带 images/videos），也可能是图片对象本身
+            const before = parts.length;
+            pushMessage(item);
+            if (parts.length === before) pushOne(item);
+        }
+    } else if (attached && typeof attached === 'object') {
+        pushMessage(attached);
+        if (!parts.length) pushOne(attached);
+    }
+    return parts.length ? 'media:' + parts.join(',') : '';
+}
+
+/**
+ * 页面状态指纹：浏览器动作类工具（click/type/press_key/navigate/reload/back/forward…）
+ * 的真实效果在页面上、返回文本恒定（如「已派发按键：Enter」「已重新加载页面。」）——
+ * 连按回车确认、重复点击同一按钮、刷新同一页都是合法操作，只看文本签名必然误判
+ * 同结果重复。这里对执行后页面状态（BrowserState 的 title+url）取指纹拼进签名：
+ * 页面变了 → 签名不同 → 放行；页面与文本都没变（真死循环原地打转）→ 签名相同 →
+ * 照常走探测拦截。入参是状态对象（{title, url}）或已拼好的字符串；取不到返回空串
+ * （不改变原签名口径）。纯函数：只读字段、绝不抛错。
+ */
+export function toolPageStateSignature(state: unknown): string {
+    if (state == null) return '';
+    if (typeof state === 'string') return state ? 'page:' + fnv1a(state) : '';
+    if (typeof state !== 'object') return '';
+    const o = state as Dict;
+    const raw = String(o.title || '') + '\n' + String(o.url || '');
+    return raw.trim() ? 'page:' + fnv1a(raw) : '';
+}
+
+/**
+ * 调用签名：hash(工具名 + 语义归一参数 + 失败码 + 归一化结果 [+ 附加媒体指纹] [+ 页面状态指纹])。
+ * 不含调用 id（每次唯一，含了 hash 永不相等，检测直接失效）。
+ * 第五参 attachedMedia 是本次调用新附加的图片/视频（消息数组或图片数组），
+ * 第六参 pageState 是浏览器动作执行后的页面状态（{title, url} 或字符串）；
+ * 两者缺省时签名与旧口径逐字一致。
+ */
+export function toolCallSignature(name: unknown, args: unknown, failureCode: unknown, result: unknown, attachedMedia?: unknown, pageState?: unknown): string {
+    const mediaSig = attachedMedia == null ? '' : toolAttachedMediaSignature(attachedMedia);
+    const pageSig = pageState == null ? '' : toolPageStateSignature(pageState);
     return fnv1a(
         String(name == null ? '' : name) + '\n' + canonicalizeToolArgs(name, args) + '\n'
-        + String(failureCode == null ? '' : failureCode) + '\n' + normalizeToolResult(result),
+        + String(failureCode == null ? '' : failureCode) + '\n' + normalizeToolResult(result)
+        + (mediaSig ? '\n' + mediaSig : '')
+        + (pageSig ? '\n' + pageSig : ''),
     );
 }
 
@@ -349,13 +488,21 @@ export function resolveToolFailureMax(value: unknown): number {
 // 目标标识取常见路径参数；无路径的工具（run_command 等）退化为命令前缀，
 // 避免不同命令的失败混进同一个计数桶。补丁没有 path/command，按补丁内容 hash 分桶
 // （否则所有补丁共用一个桶）。
+// selector/text/id 是浏览器与终端工具的目标键（browser_click 的 selector、
+// browser_wait 的等待条件、terminal 的会话 id）：不进 scope 时不同目标的失败会
+// 并进同一个桶，5 次不同元素的点击失败就误熔断（2026-12-12 审计）。
 export function toolFailureScope(name: unknown, args: unknown): string {
     const a = args && typeof args === 'object' ? args as Dict : {} as Dict;
     if (String(name) === 'propose_patch') {
         const patch = toSignatureText(a.patch);
         return patch ? 'propose_patch|h:' + fnv1a(patch) : 'propose_patch';
     }
-    const raw = a.path || a.filePath || a.file || a.url || a.target || a.command || '';
+    // 桌面工具的目标是控件 / 窗口 / 引用：不按 query 分桶会把「找五个不同按钮各失败一次」并成一次熔断。
+    // 不取 text：那是输入内容（可能敏感），不该出现在熔断提示与 toast 里。
+    const raw = String(name).startsWith(DESKTOP_TOOL_PREFIX)
+        ? a.query || a.ref || a.url || a.target || a.window_name || a.label || a.action || ''
+        : a.path || a.filePath || a.file || a.url || a.target || a.command
+            || a.selector || a.text || a.id || '';
     const target = String(raw == null ? '' : raw).replace(/\\/g, '/').trim();
     if (!target) return String(name);
     // 展示前缀 + 超长时才追加全串 hash：深路径只在前 80 字符不同时不能并进同一个失败桶
@@ -382,7 +529,8 @@ export function normalizeToolError(error: unknown): string {
 // - read_file：endLine < startLine / 两种窗口全填 / offset+limit 与行窗口混用 / limit < 1
 //   （ai/tools/ai-file-tools.ts 的 normalizeReadWindow）
 // - write_file / edit_file / spawn_agent：缺少必填参数（ai-panel.ts 的 assertRequiredToolParams）
-// - 工具调用参数不是合法 JSON（panel/pure-format.ts 的 toolArgsErrorText）
+// - 工具调用参数不是合法 JSON（ai-panel.ts 的 toolArgsErrorText / panel/pure-format.ts）
+// - 桌面执行器的参数类错误：回执 code=invalid_param，结果末尾自带正确示例（engine/receipt.go）
 // 不属于这一类的（文件不存在、oldString 未找到、权限拒绝）照常计入失败桶——那是「同一堵墙」。
 const SELF_CORRECTABLE_TOOL_ERRORS = Object.freeze([
     '不能小于 startline',
@@ -391,6 +539,7 @@ const SELF_CORRECTABLE_TOOL_ERRORS = Object.freeze([
     'limit 至少为',
     '缺少必填参数',
     '参数不是合法 json',
+    'code desktop_invalid_param',
 ]);
 
 /**
@@ -513,8 +662,8 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
             };
         }
 
-        // 循环桶豁免名单只作用于 ②③
-        if (IDENTICAL_CALL_EXEMPT.has(tool)) return null;
+        // 循环桶豁免（等待类 / 外部工具 / terminal 只读）只作用于 ②③
+        if (isRepeatGuardExempt(tool, args)) return null;
         const loopKey = loopKeyOf(tool, args, sessionId);
         const bucket = loopBuckets.get(loopKey);
         if (!bucket) return null;
@@ -542,7 +691,7 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
         }
 
         // ③ 参数兜底（观察类不参与：结果在变就说明每次都有新信息）
-        if (!OBSERVE_TOOLS.has(tool) && bucket.paramCount >= TOOL_FAILURE_GUARD_DEFAULTS.maxRepeatParamCalls) {
+        if (!isObserveTool(tool) && bucket.paramCount >= TOOL_FAILURE_GUARD_DEFAULTS.maxRepeatParamCalls) {
             return {
                 kind: 'repeat-params',
                 count: bucket.paramCount,
@@ -557,8 +706,12 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
     /**
      * 执行后统一记账：抛错 / 结果型失败 → 失败桶 + 循环桶；成功 → 清失败桶 + 循环桶照常计数。
      * `resultText` 与 `error` 二选一（抛错时 resultText 传 null）。
+     * `attachedMedia`（可选）：本次调用新附加到会话的图片/视频消息数组——截图类工具
+     * 的真实结果在图片里、返回文本恒定，不混入指纹就会把连续截图误判成同结果重复。
+     * `pageState`（可选）：浏览器动作执行后的页面状态（{title, url}）——动作类工具
+     * 返回文本恒定、真实效果在页面上，不混入页面指纹就会把连按回车/重复点击误判重复。
      */
-    function recordCall(name: unknown, args: unknown, resultText: unknown, error: unknown, sessionId: unknown): void {
+    function recordCall(name: unknown, args: unknown, resultText: unknown, error: unknown, sessionId: unknown, attachedMedia?: unknown, pageState?: unknown): void {
         const max = threshold();
         if (max <= 0) return;
         const tool = String(name == null ? '' : name);
@@ -612,10 +765,10 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
             clearBlockedFor(tool, sessionId);
         }
 
-        if (IDENTICAL_CALL_EXEMPT.has(tool)) return;
+        if (isRepeatGuardExempt(tool, args)) return;
         // 失败也用「错误文本」当结果参与签名：同参数换一个错误 = 结果变了 = 重新计数
         const resultInput = error != null ? String((error as Error | null)?.message || error) : resultText;
-        const sig = toolCallSignature(tool, args, failureSig, resultInput);
+        const sig = toolCallSignature(tool, args, failureSig, resultInput, attachedMedia, pageState);
         const loopKey = prefixOf(sessionId) + paramKey;
         // 写类工具成功：该会话所有循环桶作废（世界变了，之前的结果不再可信），
         // 包括刚记的这一笔——所以必须在 upsert 之前清，否则第一次写入时清不掉。
@@ -636,7 +789,7 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
         } else {
             prev.resultCount = 1;
             prev.probed = false;
-            if (OBSERVE_TOOLS.has(tool)) prev.paramCount = 1;
+            if (isObserveTool(tool)) prev.paramCount = 1;
         }
         prev.resultSig = sig;
     }
@@ -687,6 +840,58 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
     return {threshold, checkCall, recordCall, reset, resetBlocked, stats, loopStats};
 }
 
+// 桌面工具连续同类失败后的出路，按执行器回执的类别给（每类至多 4 条，与 ①②③④ 对应）。
+// 类别名与 engine/receipt.go 的 errorClasses 一致；没登记的类别走默认。
+const DESKTOP_FAILURE_ADVICE: Record<string, readonly string[]> = {
+    unknown: [
+        '重新 Observe 或 Snapshot(use_vision=true) 看当前界面的真实状态，再决定下一步；',
+        '按结果里的回执类别与提示调整做法，不要用相同或相近的参数再试；',
+    ],
+    invalid_param: ['按错误文本末尾的「示例」改参数；参数写对之前目标界面没有变化。'],
+    no_match: [
+        '重新 Observe 或 Snapshot 看当前界面的真实控件名称，再用 exact=true 的 query 或 Observe 引用；',
+        '名称可能被截断或带有图标文字：改用更短的一段，或 regex=true；',
+    ],
+    ambiguous: [
+        '先 Find(action=list) 看清多个匹配，再换更完整的名称；',
+        '或从 Observe 结果里取目标那一行的引用，用 ref= 精确指定；',
+    ],
+    stale_ref: ['引用会随界面变化失效：重新 Observe 取新引用；已完成的步骤不要重放。'],
+    combo_container: [
+        '目标是并排放着多个按钮的单元格，点它的中心会落到相邻按钮上；',
+        '改用 Find(query=按钮全名, exact=true, action=click)，或按候选里给出的按钮中心坐标 Click(loc=[x,y])；',
+    ],
+    focus_mismatch: [
+        '目标窗口不在前台或落点没有落进输入框：先 App(mode=ensure 或 switch, name=窗口标题)，或 WaitFor(condition=active_window)；',
+        '输入用 Type(query=输入框名称) 让执行器先点进输入框并核对焦点；',
+    ],
+    target_changed: ['目标在点击前变了：重新观察后再定位，不要沿用旧的坐标与引用。'],
+    window_missing: [
+        '目标窗口不存在或已关闭：用 App(mode=ensure, name=…) 打开，或 ListWindows 核对标题；',
+        '窗口标题可能已经变化：WaitFor(condition=title_contains, text=标题的一部分)；',
+    ],
+    wait_timeout: [
+        '先 Observe 看当前窗口与标题，核对条件里的文字与界面一致；',
+        '页面还在加载时等 ui_stable 或 document_ready，不要用固定时长的 Wait；',
+    ],
+    input_mismatch: [
+        '地址栏里的内容被输入法或自动补全改写，网址没有提交：先 Observe 核对地址栏，切到英文输入法后再试一次 App(mode=navigate)；',
+    ],
+    title_mismatch: [
+        '页面已经打开，但标题与预期不符（网址可能被重定向）：用 Observe 或 Scrape 核对当前页面是不是要去的那个；',
+    ],
+    result_unknown: ['动作可能已经生效：只用只读工具（Observe / Snapshot / Verify）核实当前状态，禁止重发，也不要重放整个批次。'],
+    cooldown: ['执行器正在冷却：等几秒后重新观察，不要连点；连续失败的原因通常是目标定位不对。'],
+    input_changed: ['用户正在操作电脑：停下来，等用户明确示意后再继续。'],
+    stopped: ['用户按了急停（Ctrl+Alt+F10）：停止一切桌面操作，向用户确认后再决定是否继续。'],
+    lease: ['拿不到输入租约（前台状态无法确认）：让目标窗口回到前台后重新观察再试。'],
+    secret_mismatch: [
+        '凭据只能写入受保护的密码框：请用户在「桌面控制」页面点「安全提供凭据」，不要向用户索要明文；',
+        '用 Observe 找到标记 protected 的输入框，再用 Type(secret=引用, protected=序号) 写入；',
+    ],
+    unsupported: ['这个动作当前执行器不支持：换用 Observe 里列出的可用动作，或改用坐标点击。'],
+};
+
 // 熔断强提示全文（AI 面向）：明确禁止重试 + 给出可操作的换策略路径。
 // 作为应用消息（role: user）投递——弱模型对「用户明确指令」的服从度高于工具返回文本。
 export function toolFailureGiveupText(name: unknown, args: unknown, state: GuardState | null | undefined): string {
@@ -703,6 +908,15 @@ export function toolFailureGiveupText(name: unknown, args: unknown, state: Guard
             '② 若必须用补丁，先 read_file 目标文件，按当前内容重写对应 hunk（文件可能已被其他会话改动）；',
             '③ 若仍无法完成，向用户说明卡点并停止本轮，不要继续调用工具。',
         ]).join('\n');
+    }
+    if (String(name).startsWith(DESKTOP_TOOL_PREFIX)) {
+        // 桌面工具没有「重读文件」这条路：出路是重新观察界面。sig 形如 `code desktop_no_match`。
+        const code = String((state && state.sig) || '').replace(/^code desktop_/i, '').replace(/\s.*$/, '').toLowerCase();
+        const advice = DESKTOP_FAILURE_ADVICE[code];
+        return head.concat(['请改用以下方式之一：'],
+            (advice || DESKTOP_FAILURE_ADVICE.unknown).map((line, index) => '①②③④'[index] + ' ' + line),
+            ['若仍无法完成，向用户说明卡点，并调用 windows_control_mode（action=exit）交还控制权。'],
+        ).join('\n');
     }
     return head.concat([
         '请改用以下方式之一：',
