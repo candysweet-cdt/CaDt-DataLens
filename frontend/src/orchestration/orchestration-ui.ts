@@ -60,11 +60,12 @@ export function createOrchestrationDomain(deps: OrchestrationDomainDeps) {
     const confirmAction: (...args: any[]) => any = deps.confirmAction || ((msg: any, action: any) => { action(); });
     const openAppPageTab = deps.openAppPageTab;
     const boards = new Set<any>();
-    const inflightClaims = new Set();
+    const inflightClaims = new Map<string, {sessionId: string, stopped: boolean, next?: any}>();
     const handoffInFlight = new Set();
     // 会话列表投影的请求序号：多次 OrchestrationGet 并发时只让最新一次落表，避免旧快照
     // 后到把批次状态倒回上一轮（实测会出现看板已 done、会话列表还停在 running）。
-    const projectionSeq = new Map();
+    const projectionSeq = new Map<string, number>();
+    let projectionRequest = 0;
 
     function api() {
         if (!backend) throw new Error('后端不可用');
@@ -881,8 +882,14 @@ ${affected}`,
         // 的 90 秒互斥保证只有一个窗口认领，不会重复建会话；不再按当前根把事件丢掉。
         if (!payload || (!acceptsWorkspace(payload.root, getWorkspace()) && !isMultiWorkspace())) return;
         const key = payload.orchestrationId + '#' + payload.batchId;
-        if (inflightClaims.has(key)) return;
-        inflightClaims.add(key);
+        const current = inflightClaims.get(key);
+        if (current) {
+            // AbortStart 可在本次调用返回前触发重派；合并同批广播，稍后让后端重新判定认领资格。
+            current.next = payload;
+            return;
+        }
+        const dispatch: {sessionId: string, stopped: boolean, next?: any} = {sessionId: '', stopped: false};
+        inflightClaims.set(key, dispatch);
         let claim: any = null;
         let ai: any = null;
         let session: any = null;
@@ -922,17 +929,20 @@ ${affected}`,
                 group: o.groupSnapshot || '',
                 modelRef: effectiveModel(view, batch),
             });
+            dispatch.sessionId = session.id;
             start = await call('OrchestrationStartBatch', JSON.stringify({
                 orchestrationId: payload.orchestrationId,
                 batchId: payload.batchId,
                 claimToken: claim.claimToken,
                 sessionId: session.id,
             }));
+            if (dispatch.stopped) throw new Error('编排已停止');
             await ai.bridgeAttachOrchestrationSession(session.id, {
                 id: o.id, batchId: batch.id, attempt: start.attempt, role,
                 parentSessionId: o.parentSessionId, owns: batch.owns || [], generation: 0,
                 order: batchOrder,
             }, start.executionToken);
+            if (dispatch.stopped) throw new Error('编排已停止');
             const turn = await ai.bridgeOrchestrationStartTurn(session.id, start.prompt);
             if (turn && turn.ok === false) {
                 throw new Error('起轮被拒：' + (turn.reason || '未知原因'));
@@ -940,7 +950,7 @@ ${affected}`,
         } catch (e) {
             // claim 之后任何一步失败都必须回滚，否则批次停在 dispatched，90 秒后又重发一次；
             // 连续基础设施失败由后端 AbortStart 计数并最终 blocked，交仲裁者处置。
-            if (claim && claim.ok && claim.claimToken) {
+            if (!dispatch.stopped && claim && claim.ok && claim.claimToken) {
                 const token = (start && start.executionToken) || claim.claimToken;
                 try {
                     await call('OrchestrationAbortStart', JSON.stringify({
@@ -962,9 +972,10 @@ ${affected}`,
             if (session && session.id && ai && ai.bridgeDiscardOrchestrationSession) {
                 ai.bridgeDiscardOrchestrationSession(session.id);
             }
-            notify('编排派发失败：' + (((e as Error)?.message) || e), true);
+            if (!dispatch.stopped) notify('编排派发失败：' + (((e as Error)?.message) || e), true);
         } finally {
             inflightClaims.delete(key);
+            if (dispatch.next) handleEvent('orchestration-dispatch', dispatch.next);
         }
     }
 
@@ -1047,9 +1058,14 @@ ${affected}`,
 
     function handleStop(payload: any) {
         if (!payload || (!isMultiWorkspace() && !acceptsWorkspace(payload.root, getWorkspace()))) return;
+        // Stop 可能先于 StartBatch 回包到达，此时还没有流可停。只取消精确命中的占位会话。
+        const ids = Array.isArray(payload.sessionIds) ? payload.sessionIds : [];
+        for (const dispatch of inflightClaims.values()) {
+            if (dispatch.sessionId && ids.includes(dispatch.sessionId)) dispatch.stopped = true;
+        }
         const ai = aiPanel();
         if (ai && ai.bridgeStopOrchestrationSessions) {
-            ai.bridgeStopOrchestrationSessions(payload.sessionIds || []);
+            ai.bridgeStopOrchestrationSessions(ids);
         }
         refreshBoards(payload.root);
     }
@@ -1069,14 +1085,14 @@ ${affected}`,
         }
     }
 
-    // 会话列表投影：父会话显示进度、批次子项显示状态。事件里的 summary 已够父行用；
-    // 子项状态再拉一次详情（失败静默，下一次事件会补）。
-    // 启动 / 面板初始化后补一次投影：重启后没有历史事件，父会话进度与失败自动展开仍需恢复。
-    function applyViewProjection(view: any) {
+    // 启动、事件和看板轮询使用同一个快照与回包顺序。旧后端没有 summary 时才回落到事件/列表。
+    function applyViewProjection(view: any, seq: number, fallback?: any) {
         const ai = aiPanel();
         const o = view && view.orchestration;
         if (!ai || !ai.bridgeApplyOrchestrationSnapshot || !o || !o.id) return;
-        ai.bridgeApplyOrchestrationSnapshot(o.id, o.parentSessionId || '', null, view.batches || []);
+        if (seq <= (projectionSeq.get(o.id) || 0)) return;
+        projectionSeq.set(o.id, seq);
+        ai.bridgeApplyOrchestrationSnapshot(o.id, o.parentSessionId || '', view.summary || fallback || null, view.batches || []);
     }
 
     async function bootstrapSessionProjections() {
@@ -1086,14 +1102,9 @@ ${affected}`,
             const list = (await call('OrchestrationList')) || [];
             for (const item of list) {
                 try {
-                    const seq = (projectionSeq.get(item.id) || 0) + 1;
-                    projectionSeq.set(item.id, seq);
+                    const seq = ++projectionRequest;
                     const view = await call('OrchestrationGet', item.id);
-                    if (projectionSeq.get(item.id) !== seq) continue;
-                    if (view && view.orchestration) {
-                        ai.bridgeApplyOrchestrationSnapshot(item.id, view.orchestration.parentSessionId || '',
-                            item, view.batches || []);
-                    }
+                    applyViewProjection(view, seq, item);
                 } catch (e) {}
             }
         } catch (e) {}
@@ -1103,13 +1114,9 @@ ${affected}`,
         if (!payload || !payload.orchestrationId) return;
         const ai = aiPanel();
         if (!ai || !ai.bridgeApplyOrchestrationSnapshot) return;
-        const seq = (projectionSeq.get(payload.orchestrationId) || 0) + 1;
-        projectionSeq.set(payload.orchestrationId, seq);
-        let view: any = null;
-        try { view = await call('OrchestrationGet', payload.orchestrationId); } catch (e) {}
-        if (!view || projectionSeq.get(payload.orchestrationId) !== seq) return;
-        const o = view.orchestration || {};
-        ai.bridgeApplyOrchestrationSnapshot(payload.orchestrationId, o.parentSessionId || '', payload.summary || null, view.batches || []);
+        const seq = ++projectionRequest;
+        const view = await call('OrchestrationGet', payload.orchestrationId);
+        applyViewProjection(view, seq, payload.summary);
     }
 
     function refreshBoards(root?: any) {
@@ -1254,6 +1261,12 @@ ${affected}`,
                     safe(async () => { await userControl(o.id, 'skip', batch.id); }), '跳过', '跳过批次', 'danger');
                 return;
             }
+            if (action === 'resume' && o.status === 'stopped') {
+                confirmAction('恢复后将重新派发已取消的批次，保留已完成的结果。', safe(async () => {
+                    await userControl(o.id, 'resume');
+                }), '恢复', '恢复已停止的编排');
+                return;
+            }
             if (action === 'pause' || action === 'resume') {
                 await userControl(o.id, action);
                 return;
@@ -1291,7 +1304,7 @@ ${affected}`,
             ...batches.map((b: any) => [
                 b.id, b.status, b.attempts, b.failureReason || '', b.sessionId || '',
                 b.title || '', b.deadline ? Math.max(0, Math.ceil((b.deadline - Date.now()) / 60000)) : 0,
-                b.remainingMs || 0, b.frozen ? 1 : 0,
+                b.remainingMs || 0, b.frozen ? 1 : 0, b.turnWaiting ? 1 : 0,
                 b.question ? (b.question.text || '1') : '',
             ].join(':')),
             lastEvent ? [lastEvent.at, lastEvent.kind, lastEvent.batch || ''].join(':') : '',
@@ -1343,7 +1356,7 @@ ${affected}`,
         const works = (view && view.batches || []).filter((b: any) => b.kind !== 'review');
         if (!works.length) return;
         const policy = o.policy || {};
-        const waves = dependencyWaves(works);
+        const waves = Array.isArray(view.waves) && view.waves.length ? view.waves : dependencyWaves(works);
         const layout = buildExecutionGraph({batches: works}, {waves}, {
             finalReview: policy.finalReview === true,
             finalReviewCount: Number(policy.finalReviewCount) || 1,
@@ -1454,6 +1467,7 @@ ${affected}`,
                 board.detailSelected = '';
                 markBoardSelected(board);
             }
+            const projection = ++projectionRequest;
             let view;
             try {
                 view = await call('OrchestrationGet', board.selected);
@@ -1465,7 +1479,15 @@ ${affected}`,
             if (!root.isConnected || board.selected !== (view.orchestration && view.orchestration.id)) return;
             // 看板轮询本身就是一次最新状态读取：顺手校正会话列表投影，避免漏事件后
             // 列表徽标永远停在旧批次状态。bridgeApply... 内部按字段去重，不会重复重绘。
-            applyViewProjection(view);
+            applyViewProjection(view, projection);
+            if (view.summary && view.summary.id === board.selected) {
+                const corrected = list.map((item: any) => item.id === board.selected ? view.summary : item);
+                const sig = boardListSignature(corrected);
+                if (sig !== board.listSig) {
+                    board.listSig = sig;
+                    renderBoardList(board, corrected);
+                }
+            }
             const detailSig = boardDetailSignature(view);
             if (detailSig === board.detailSig && board.detailSelected === board.selected) return;
             board.detailSig = detailSig;
@@ -1507,11 +1529,11 @@ ${affected}`,
         const paused = o.status === 'paused' || o.status === 'paused_no_window';
         for (const [action, label] of controls) {
             if (action === 'delete' && !terminal) continue;
-            if (action === 'resolve' && !(o.arbitrationQueue || []).some((e: any) => !e.resolved)) continue;
-            // 终态不再显示暂停/恢复/停止；运行中只给暂停+停止，暂停态才给恢复。
-            if (terminal && ['pause', 'resume', 'stop'].includes(action)) continue;
+            if (action === 'resolve' && (terminal || !(o.arbitrationQueue || []).some((e: any) => !e.resolved))) continue;
+            // 已停止的编排只可显式恢复，不让批次动作绕开恢复确认。
+            if (terminal && ['pause', 'stop'].includes(action)) continue;
             if (action === 'pause' && paused) continue;
-            if (action === 'resume' && !paused) continue;
+            if (action === 'resume' && !paused && o.status !== 'stopped') continue;
             bar.appendChild(iconButton(label, action === 'stop' ? 'stop' : (action === 'pause' ? 'pause' : (action === 'export' ? 'copy' : 'play')),
                 'orch-btn' + (action === 'stop' ? ' danger' : ''), () => onBoardAction(board, action, null, view)));
         }
@@ -1622,8 +1644,10 @@ ${affected}`,
         if (b.deadline && ['running', 'reviewing', 'verifying', 'awaiting_user'].includes(b.status)) {
             meta.push('剩余：' + formatElapsed(b.deadline - Date.now()));
         }
+        if (b.turnWaiting) meta.push('等待确认，计时已暂停');
         if (b.sessionId) meta.push('会话：' + b.sessionId);
         row.appendChild(el('div', 'orch-batch-meta', meta.join(' · ')));
+        if (isTerminalStatus(view.orchestration.status)) return row;
         const actions = el('div', 'orch-batch-actions');
         if (b.status === 'awaiting_user') {
             actions.appendChild(iconButton('回答', 'question', 'orch-btn orch-btn-ghost', () => onBoardAction(board, 'answer', b, view)));

@@ -222,3 +222,34 @@ test('批量停：非数组入参返回空（不抛错）', () => {
     assert.deepEqual(mod.stopSessions(null), []);
     assert.deepEqual(mod.stopSessions('a'), []);
 });
+
+test('弃：起轮成功后不许再按占位会话清理，起轮前明确拒绝仍可清理', async () => {
+    for (const ok of [true, false]) {
+        const env = makeEnv({startTurn: async () => ({ok})});
+        const mod = createAIOrchestrationSessions(env.deps);
+        const {id} = await mod.create();
+        await mod.startTurnOn(id, '任务');
+        assert.equal(mod.discard(id), !ok);
+        assert.equal(env.byId.has(id), ok);
+    }
+});
+
+test('停止：懒加载期间尚无流也能取消，不能在读取完成后补发', async () => {
+    const env = seed(makeEnv(), [{id: 's', _stub: true}], '');
+    const mod = createAIOrchestrationSessions(env.deps);
+    const pending = mod.startTurnOn('s', 'test');
+    assert.deepEqual(mod.stopSessions(['s']), [{id: 's', stopped: true}]);
+    assert.deepEqual(await pending, {ok: false, reason: 'cancelled'});
+    assert.deepEqual(env.calls, ['load:s']);
+});
+
+test('停止：会话内核的最后一次起轮检查能看到取消', async () => {
+    const env = seed(makeEnv({startTurn: async (_s, _prompt, {isCancelled}) => {
+        await Promise.resolve();
+        return {ok: !isCancelled()};
+    }}), [{id: 's'}], '');
+    const mod = createAIOrchestrationSessions(env.deps);
+    const pending = mod.startTurnOn('s', 'test');
+    mod.stopSessions(['s']);
+    assert.deepEqual(await pending, {ok: false});
+});

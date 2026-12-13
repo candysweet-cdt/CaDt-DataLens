@@ -451,7 +451,7 @@ func resumeDeadlinesLocked(o *Orchestration) {
 	now := nowMs()
 	for i := range o.Batches {
 		b := &o.Batches[i]
-		if !b.Frozen {
+		if !b.Frozen || b.TurnWaiting {
 			continue
 		}
 		b.Frozen = false
@@ -468,17 +468,20 @@ func resumeDeadlinesLocked(o *Orchestration) {
 }
 
 // applyDeferredStatusLocked 在聚合状态切换时冻结/恢复时限。
-func applyDeferredStatusLocked(o *Orchestration) {
+func (e *Engine) applyDeferredStatusLocked(o *Orchestration) {
 	next := aggregateStatus(o)
 	waiting := next == StatusPaused || next == StatusPausedNoWindow || next == StatusStopped ||
 		next == StatusAwaitingUser || next == StatusAwaitingArbitration || next == StatusBlocked || next == StatusFault
 	if waiting {
-		freezeDeadlinesLocked(o)
-	} else if next == StatusRunning {
+		// 等待回答/仲裁同样不准起轮，不能让在途广播靠超时重试耗尽名额。
+		e.pauseLocked(o, next)
+		return
+	}
+	if next == StatusRunning {
 		resumeDeadlinesLocked(o)
 	}
+	// UpdatedAt 由保存实际变更的调用方维护；空巡检不能让列表重排。
 	o.Status = next
-	o.UpdatedAt = nowMs()
 }
 
 // ===== 护栏与上游摘要 =====

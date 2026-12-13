@@ -260,6 +260,7 @@ type Batch struct {
 	Deadline        int64  `json:"deadline,omitempty"`
 	RemainingMs     int64  `json:"remainingMs,omitempty"`
 	Frozen          bool   `json:"frozen,omitempty"`
+	TurnWaiting     bool   `json:"turnWaiting,omitempty"` // 回合内等待独立于整条编排的暂停。
 
 	WriteLog []WriteLogEntry `json:"writeLog,omitempty"`
 	Report   *Report         `json:"report,omitempty"`
@@ -405,6 +406,8 @@ type Summary struct {
 
 // StatusView 看板/工具查询的详情视图。
 type StatusView struct {
+	Summary       Summary        `json:"summary"`
+	Waves         [][]string     `json:"waves,omitempty"`
 	Orchestration *Orchestration `json:"orchestration"`
 	Batches       []Batch        `json:"batches"`
 	RecentEvents  []LogEntry     `json:"recentEvents,omitempty"`

@@ -51,7 +51,7 @@ export type AIOrchestrationSessionsDeps = {
     /** 补懒加载会话的正文；成功返回 true。 */
     loadSession: (session: SessionLike) => Promise<boolean>;
     /** 起一轮（会话级内核）。 */
-    startTurn: (session: SessionLike, prompt: string) => Promise<any>;
+    startTurn: (session: SessionLike, prompt: string, options: {isCancelled: () => boolean}) => Promise<any>;
     /** 该会话当前在跑的流（没有则 falsy）。 */
     streamOf: (sessionId: string) => any;
     /** 停掉一个流的生成。 */
@@ -59,6 +59,7 @@ export type AIOrchestrationSessionsDeps = {
 };
 
 export function createAIOrchestrationSessions(deps: AIOrchestrationSessionsDeps) {
+    const starting = new Map<string, {cancelled: boolean}>();
     /**
      * 建一个编排执行会话。
      *
@@ -137,7 +138,7 @@ export function createAIOrchestrationSessions(deps: AIOrchestrationSessionsDeps)
         const at = deps.sessionList().findIndex((s) => s && s.id === id);
         if (at < 0) return false;
         const session = deps.sessionList()[at];
-        if (!session._orchestrationDiscardable) return false;
+        if (!session._orchestrationDiscardable || starting.has(id) || deps.streamOf(id) || session.messages?.length) return false;
         deps.removeSession(session);
         deps.persist();
         deps.ui.renderSessionList();
@@ -148,10 +149,20 @@ export function createAIOrchestrationSessions(deps: AIOrchestrationSessionsDeps)
     async function startTurnOn(sessionId: unknown, prompt: unknown) {
         const session = deps.sessionById(String(sessionId || ''));
         if (!session) throw new Error('编排执行会话不存在：' + sessionId);
-        if (session._stub && !(await deps.loadSession(session))) {
-            throw new Error('执行会话正文读取失败：' + (session._loadError || '未知原因'));
+        if (starting.has(session.id)) return {ok: false, reason: 'busy'};
+        const pending = {cancelled: false};
+        starting.set(session.id, pending);
+        try {
+            if (session._stub && !(await deps.loadSession(session))) {
+                throw new Error('执行会话正文读取失败：' + (session._loadError || '未知原因'));
+            }
+            if (pending.cancelled) return {ok: false, reason: 'cancelled'};
+            const result = await deps.startTurn(session, String(prompt || ''), {isCancelled: () => pending.cancelled});
+            if (result?.ok !== false) session._orchestrationDiscardable = false;
+            return result;
+        } finally {
+            starting.delete(session.id);
         }
-        return deps.startTurn(session, String(prompt || ''));
     }
 
     /**
@@ -161,6 +172,8 @@ export function createAIOrchestrationSessions(deps: AIOrchestrationSessionsDeps)
     function stopSessions(sessionIds: unknown) {
         const out: Array<{id: unknown; stopped: boolean}> = [];
         for (const id of (Array.isArray(sessionIds) ? sessionIds : [])) {
+            const pending = starting.get(String(id));
+            if (pending) pending.cancelled = true;
             const target = deps.streamOf(String(id));
             if (target) {
                 try {
@@ -170,7 +183,7 @@ export function createAIOrchestrationSessions(deps: AIOrchestrationSessionsDeps)
                     out.push({id, stopped: false});
                 }
             } else {
-                out.push({id, stopped: false});
+                out.push({id, stopped: !!pending});
             }
         }
         return out;

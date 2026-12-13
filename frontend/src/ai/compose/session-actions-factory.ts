@@ -412,7 +412,7 @@ export function createSessionActionsDomain(ports: SessionActionsPorts): SessionA
         persist: () => ports.persist.sessions(),
         normalizeOrchestration: (value: unknown) => ports.normalizeOrchestration(value),
         loadSession: (session: any) => ports.sessions.load(session),
-        startTurn: (session: any, prompt: string) => ports.turn.start(session, prompt),
+        startTurn: (session: any, prompt: string, options) => ports.turn.start(session, prompt, options),
         streamOf: (sessionId: string) => ports.turn.stream(sessionId),
         stopGeneration: (stream: any) => ports.turn.stop(stream),
     });

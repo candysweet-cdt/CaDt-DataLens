@@ -10,6 +10,7 @@ import {TAB_KINDS, tabKindByName} from '../../src/core/tab-kinds.ts';
 import {EVENT_SCOPES} from '../../src/core/event-scope.ts';
 import {AI_TOOL_CATALOG, AI_TOOL_DEFS, AI_TOOL_GROUPS} from '../../src/ai/tools/ai-tool-defs.ts';
 import {ICONS} from '../../src/core/icons.ts';
+import {createOrchestrationDomain} from '../../src/orchestration/orchestration-ui.ts';
 import {stripTypes} from '../_helpers/source-normalize.ts';
 
 const read = (rel) => readFileSync(new URL('../../src/' + rel, import.meta.url), 'utf8');
@@ -198,4 +199,137 @@ test('仲裁者上下文使用量取最后一次 API 用量，不能累加整会
     // 宿主只转发，不许把实现写回主文件
     const panel = stripTypes(read('ai/ai-panel.ts'));
     assert.match(panel, /bridgeSessionUsage: \(sessionId\) => sessionQueries\.sessionUsage\(sessionId\)/);
+});
+
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test('编排宿主：启动与迟到事件都以同一次详情的父子状态为准', async () => {
+    const applied = [];
+    const summary = {id: 'o', status: 'done', doneWork: 1, totalWork: 1};
+    const stale = {id: 'o', status: 'running', doneWork: 0, totalWork: 1};
+    const domain = createOrchestrationDomain({
+        backend: {
+            OrchestrationList: async () => [stale],
+            OrchestrationGet: async () => ({
+                orchestration: {id: 'o', parentSessionId: 'p', status: 'done'},
+                batches: [{id: 'B', status: 'done'}], summary,
+            }),
+        },
+        getAI: () => ({bridgeApplyOrchestrationSnapshot: (...args) => applied.push(args)}),
+    } as any);
+    await domain.bootstrapSessionProjections();
+    domain.handleEvent('orchestration-changed', {orchestrationId: 'o', summary: stale});
+    await settle();
+    assert.deepEqual(applied.map(([, , parent, [child]]) => [parent.status, parent.doneWork, child.status]),
+        [['done', 1, 'done'], ['done', 1, 'done']]);
+});
+
+test('编排看板：停止后只有显式恢复可继续，执行图沿用后端串行波次', async (t) => {
+    const nodes: any[] = [];
+    const makeNode = (tag: string) => {
+        const children = [];
+        const node: any = {
+            tag, children, classList: {toggle() {}}, dataset: {}, style: {}, isConnected: true,
+            append: (...items) => children.push(...items),
+            appendChild: (item) => children.push(item),
+            addEventListener: (event, fn) => { node[event] = fn; },
+            setAttribute: (key, value) => { node[key] = value; },
+        };
+        nodes.push(node);
+        return node;
+    };
+    const prior = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    Object.defineProperty(globalThis, 'document', {configurable: true, value: {
+        createElement: makeNode, createElementNS: (_, tag) => makeNode(tag),
+        createTextNode: (text) => ({textContent: text}),
+    }});
+    t.after(() => {
+        if (prior) Object.defineProperty(globalThis, 'document', prior);
+        else Reflect.deleteProperty(globalThis, 'document');
+    });
+    const actions = [];
+    const ws = 'D:/mock';
+    const domain = createOrchestrationDomain({
+        getWorkspace: () => ws, getAI: () => null,
+        backend: {
+            OrchestrationList: async () => [{id: 'o', status: 'stopped', workspace: ws}],
+            OrchestrationGet: async () => ({
+                orchestration: {id: 'o', status: 'stopped', policy: {maxParallel: 1}, stats: {}},
+                batches: [{id: 'B', status: 'awaiting_user'}, {id: 'C', status: 'cancelled'}],
+                waves: [['B'], ['C']],
+            }),
+            OrchestrationUserControl: async (json) => { actions.push(JSON.parse(json).action); },
+        },
+    } as any);
+    const unmount = domain.mountBoard(makeNode('div'), ws, {});
+    t.after(unmount);
+    await settle();
+    const button = (label: string) => nodes.find((n) => n.tag === 'button' && n.children.some((c) => c.textContent === label));
+    assert.ok(button('恢复'), '停止后应允许显式恢复');
+    assert.ok(!button('回答') && !button('重派') && !button('暂停'), '停止后不能误点导致暗中恢复');
+    assert.ok(nodes.some((n) => n.textContent === '第 2 波'), '不能把并发上限 1 画成同波并行');
+    await button('恢复').click();
+    await settle();
+    assert.deepEqual(actions, ['resume']);
+});
+
+test('编排派发：起轮回包在统一停止后到达，不启动占位会话', async () => {
+    const started = [];
+    const discarded = [];
+    const ws = 'D:/mock';
+    const payload = {root: ws, orchestrationId: 'o', batchId: 'B', expectedAttempt: 1};
+    const domain = createOrchestrationDomain({
+        getWorkspace: () => ws,
+        getAI: () => ({
+            bridgeCreateOrchestrationSession: async () => ({id: 's'}),
+            bridgeAttachOrchestrationSession: async () => true,
+            bridgeStopOrchestrationSessions: () => {},
+            bridgeDiscardOrchestrationSession: (id) => discarded.push(id),
+            bridgeOrchestrationStartTurn: async (id) => { started.push(id); return {ok: true}; },
+        }),
+        backend: {
+            OrchestrationClaimBatch: async () => ({ok: true, claimToken: 'claim'}),
+            OrchestrationGet: async () => ({orchestration: {id: 'o', workspaces: [ws]}, batches: [{id: 'B'}]}),
+            OrchestrationStartBatch: async () => {
+                domain.handleEvent('orchestration-stop', {root: ws, orchestrationId: 'o', sessionIds: ['s']});
+                return {executionToken: 'mock', attempt: 1, prompt: 'test'};
+            },
+        },
+    } as any);
+    domain.handleEvent('orchestration-dispatch', payload);
+    await settle();
+    assert.deepEqual(started, []);
+    assert.deepEqual(discarded, ['s']);
+});
+
+test('编排派发：回滚返回前的新广播不丢，重复广播只起一个新会话', async () => {
+    const ws = 'D:/mock';
+    const payload = {root: ws, orchestrationId: 'o', batchId: 'B', expectedAttempt: 1};
+    const turns = [];
+    let claims = 0;
+    let creates = 0;
+    const domain = createOrchestrationDomain({
+        getWorkspace: () => ws,
+        getAI: () => ({
+            bridgeCreateOrchestrationSession: async () => {
+                if (++creates === 1) throw new Error('第一次建会话失败');
+                return {id: 's'};
+            },
+            bridgeAttachOrchestrationSession: async () => true,
+            bridgeOrchestrationStartTurn: async (id) => { turns.push(id); return {ok: true}; },
+        }),
+        backend: {
+            OrchestrationClaimBatch: async () => ({ok: ++claims <= 2, claimToken: 'c' + claims}),
+            OrchestrationGet: async () => ({orchestration: {id: 'o', workspaces: [ws]}, batches: [{id: 'B'}]}),
+            OrchestrationAbortStart: async () => {
+                domain.handleEvent('orchestration-dispatch', payload);
+                domain.handleEvent('orchestration-dispatch', payload);
+            },
+            OrchestrationStartBatch: async () => ({executionToken: 'mock', attempt: 1, prompt: 'test'}),
+        },
+    } as any);
+    domain.handleEvent('orchestration-dispatch', payload);
+    await settle();
+    assert.deepEqual(turns, ['s']);
+    assert.equal(claims, 2);
 });

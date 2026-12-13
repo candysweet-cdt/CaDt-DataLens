@@ -215,6 +215,7 @@ func (e *Engine) recoverOnLoadLocked(o *Orchestration) {
 			b.ClaimedBy, b.ClaimedAt, b.DispatchAt = "", 0, 0
 			changed = true
 		case BatchRunning, BatchReviewing:
+			b.TurnWaiting = false
 			reason := ReasonStalled
 			b.FailureReason = reason
 			b.SessionID = ""
@@ -248,7 +249,7 @@ func (e *Engine) recoverOnLoadLocked(o *Orchestration) {
 	}
 	// 没有有效票据的旧会话不能再回报：状态回到可由 supervisor 推进的形态。
 	if o.Status == StatusRunning || o.Status == StatusAwaitingUser || o.Status == StatusAwaitingArbitration || o.Status == StatusBlocked {
-		applyDeferredStatusLocked(o)
+		e.applyDeferredStatusLocked(o)
 		changed = true
 	}
 	if changed {
@@ -477,8 +478,7 @@ func (e *Engine) tickAllInner() {
 		}
 		if !available {
 			if o.Status == StatusRunning {
-				o.Status = StatusPausedNoWindow
-				freezeDeadlinesLocked(o)
+				e.pauseLocked(o, StatusPausedNoWindow)
 				o.UpdatedAt = now
 				if err := e.store.Save(o); err != nil {
 					e.logf("warn", "orchestration: 保存暂停状态失败：%v", err)
@@ -652,7 +652,8 @@ func (e *Engine) tickAllInner() {
 		}
 		// 派发可运行批次。
 		ids := readyBatchIDs(o, true)
-		if len(ids) > 0 && o.Status == StatusRunning {
+		// 停止后立即恢复时，旧验收仍可能在锁外收尾。等它退出再派发，避免新旧写入重叠。
+		if len(ids) > 0 && o.Status == StatusRunning && !e.verifyJobs[o.ID] && !hasUnresolvedArbitration(o) {
 			for _, id := range ids {
 				b := findBatch(o, id)
 				if b == nil {
@@ -672,7 +673,7 @@ func (e *Engine) tickAllInner() {
 				mutated = true
 			}
 		}
-		applyDeferredStatusLocked(o)
+		e.applyDeferredStatusLocked(o)
 		if guardrailHit {
 			o.Status = StatusBlocked
 			freezeDeadlinesLocked(o)
@@ -698,14 +699,6 @@ func (e *Engine) tickAllInner() {
 			if tokens > o.Stats.TokensUsed {
 				o.Stats.TokensUsed = tokens
 			}
-		}
-		if o.Status == StatusDone && !e.doneNotified[o.ID] {
-			e.doneNotified[o.ID] = true
-			emits = append(emits, e.doneEvent(o))
-			toasts = append(toasts, toast{
-				title: "编排完成",
-				body:  fmt.Sprintf("编排「%s」已完成：%d 个批次全部收尾。", o.Title, len(workBatches(o))),
-			})
 		}
 		if mutated || before != o.Status {
 			o.UpdatedAt = now
@@ -893,7 +886,7 @@ func (e *Engine) makeVerifyJob(orchID, batchID string) func() {
 					e.advanceAfterVerifyLocked(o, b, true, "")
 					e.store.AppendLog(o.ID, LogEntry{Kind: "verify", Batch: b.ID, Why: "验收通过"})
 				}
-				applyDeferredStatusLocked(o)
+				e.applyDeferredStatusLocked(o)
 				o.UpdatedAt = nowMs()
 				if err := e.store.Save(o); err != nil {
 					e.logf("warn", "orchestration: 保存验收结果失败：%v", err)
@@ -1062,6 +1055,7 @@ func (e *Engine) endAttemptLocked(o *Orchestration, b *Batch, reason, detail str
 		entry.AutonomousChoice = b.Report.AutonomousChoice
 	}
 	b.History = append(b.History, entry)
+	b.TurnWaiting = false
 	b.FailureReason = reason
 	b.SessionID = ""
 	b.Deadline, b.Frozen, b.RemainingMs = 0, false, 0
@@ -1181,10 +1175,18 @@ func (e *Engine) arbiterPayload(o *Orchestration, ev ArbitrationEvent) map[strin
 }
 
 func (e *Engine) changedEventOf(o *Orchestration) eventOut {
-	return eventOut{changedEventName, map[string]any{
+	// 终审、异步验收、用户裁决都可能在巡检之外收尾；在同一个锁内生成唯一完成事件。
+	payload := map[string]any{
 		"root": workspaceRoot(o), "orchestrationId": o.ID, "status": o.Status,
 		"summary": summarizeOrchestration(o),
-	}}
+	}
+	if o.Status != StatusDone {
+		delete(e.doneNotified, o.ID)
+	} else if !e.doneNotified[o.ID] {
+		e.doneNotified[o.ID] = true
+		payload["done"] = true
+	}
+	return eventOut{changedEventName, payload}
 }
 
 func (e *Engine) dispatchEventOf(o *Orchestration, b *Batch) eventOut {
@@ -1192,13 +1194,6 @@ func (e *Engine) dispatchEventOf(o *Orchestration, b *Batch) eventOut {
 		"root": workspaceRoot(o), "orchestrationId": o.ID, "batchId": b.ID,
 		"expectedAttempt": b.Attempts + 1, "kind": b.Kind, "title": b.Title,
 		"reviewOf": b.ReviewOf,
-	}}
-}
-
-func (e *Engine) doneEvent(o *Orchestration) eventOut {
-	return eventOut{changedEventName, map[string]any{
-		"root": workspaceRoot(o), "orchestrationId": o.ID, "status": o.Status,
-		"summary": summarizeOrchestration(o), "done": true,
 	}}
 }
 
@@ -1384,7 +1379,15 @@ func (e *Engine) Get(id, workspace string) (*StatusView, error) {
 	}
 	clone := deepCopy(o)
 	e.mu.Unlock()
-	return &StatusView{Orchestration: clone, Batches: clone.Batches, RecentEvents: e.store.TailLog(id, 50)}, nil
+	// 详情、父会话进度和执行图都基于同一份快照。波次复用审批预演，不能只按依赖深度分列。
+	plan := PlanRequest{Policy: clone.Policy}
+	for _, b := range workBatches(clone) {
+		plan.Batches = append(plan.Batches, BatchPlan{ID: b.ID, Owns: b.Owns, DependsOn: b.DependsOn})
+	}
+	return &StatusView{
+		Orchestration: clone, Batches: clone.Batches, Summary: summarizeOrchestration(clone),
+		Waves: PlanDryRun(&plan).Waves, RecentEvents: e.store.TailLog(id, 50),
+	}, nil
 }
 
 func deepCopy(o *Orchestration) *Orchestration {
@@ -1414,6 +1417,9 @@ func (e *Engine) ClaimBatch(id, batchID string, expectedAttempt int, window, wor
 	if b == nil {
 		return ClaimResponse{Reason: "批次不存在"}
 	}
+	if o.Status != StatusRunning {
+		return ClaimResponse{Reason: "编排不在运行中"}
+	}
 	if b.Status != BatchDispatched {
 		return ClaimResponse{Reason: "批次已不在待认领状态"}
 	}
@@ -1424,6 +1430,7 @@ func (e *Engine) ClaimBatch(id, batchID string, expectedAttempt int, window, wor
 	if b.ClaimedBy != "" && now-b.ClaimedAt < ClaimTTL {
 		return ClaimResponse{Reason: "已被窗口 " + b.ClaimedBy + " 认领"}
 	}
+	e.releaseClaimLocked(o, b) // 旧认领过期后，迟到的 AbortStart 也不能撤销新认领。
 	tok := newToken("claim-")
 	exp := now + ClaimTTL
 	e.claims[tok] = &claim{
@@ -1454,6 +1461,10 @@ func (e *Engine) StartBatch(req StartRequest, window, workspace string) (StartRe
 	if b == nil {
 		e.mu.Unlock()
 		return StartResponse{}, fmt.Errorf("批次不存在")
+	}
+	if o.Status != StatusRunning {
+		e.mu.Unlock()
+		return StartResponse{}, fmt.Errorf("编排不在运行中")
 	}
 	cl := e.claims[req.ClaimToken]
 	if cl == nil || cl.OrchestrationID != req.OrchestrationID || cl.BatchID != req.BatchID || cl.ExpiresAt < nowMs() {
@@ -1486,6 +1497,8 @@ func (e *Engine) StartBatch(req StartRequest, window, workspace string) (StartRe
 		e.mu.Unlock()
 		return StartResponse{}, fmt.Errorf("缺少执行会话 id")
 	}
+	// Start 只改批次标量字段和统计值。先留一份快照，落盘失败时宿主仍可用原 claim 做 AbortStart。
+	before := copyOrchestration(o)
 	// 终审 spec 在每次派发时按当前工作批次状态重算：work 可能被重派/跳过，
 	// 创建时的旧摘要不能带进新终审。
 	if b.FinalReview {
@@ -1501,38 +1514,39 @@ func (e *Engine) StartBatch(req StartRequest, window, workspace string) (StartRe
 	b.ClaimedAt = now
 	b.DispatchedAt = now
 	b.Deadline = now + effectiveTimeout(o, b)
-	b.RemainingMs, b.Frozen = 0, false
+	b.RemainingMs, b.Frozen, b.TurnWaiting = 0, false, false
 	b.Status = BatchRunning
 	b.Report = nil
 	b.FailureReason = ""
 	b.UserAnswer = ""
-	delete(e.claims, req.ClaimToken)
-	token := newToken("exec-")
-	e.tickets[token] = &ticket{
-		Token: token, OrchestrationID: o.ID, BatchID: b.ID, SessionID: b.SessionID,
-		Role: b.Kind, Window: window, Attempt: b.Attempts, ExpiresAt: now + TicketTTL,
-	}
 	o.Stats.Rounds++
 	model := focusedModel(o, b)
 	scope := o.Policy.Scope
 	if b.Kind == KindReview || len(b.Owns) == 0 {
 		scope = "read"
 	}
-	applyDeferredStatusLocked(o)
+	e.applyDeferredStatusLocked(o)
 	o.UpdatedAt = now
 	if err := e.store.Save(o); err != nil {
+		e.items[o.ID] = before
 		e.mu.Unlock()
 		return StartResponse{}, fmt.Errorf("保存起轮状态失败：%w", err)
 	}
+	delete(e.claims, req.ClaimToken)
+	token := newToken("exec-")
+	e.tickets[token] = &ticket{
+		Token: token, OrchestrationID: o.ID, BatchID: b.ID, SessionID: b.SessionID,
+		Role: b.Kind, Window: window, Attempt: b.Attempts, ExpiresAt: now + TicketTTL,
+	}
 	e.store.AppendLog(o.ID, LogEntry{Kind: "start", Batch: b.ID, Why: "StartBatch 成功，attempts=" + fmt.Sprint(b.Attempts), Decision: model})
-	startRoot, startStatus := workspaceRoot(o), o.Status
-	startSummary := summarizeOrchestration(o)
-	e.mu.Unlock()
-	e.emit(changedEventName, map[string]any{"root": startRoot, "orchestrationId": o.ID, "status": startStatus, "summary": startSummary})
-	return StartResponse{
+	result := StartResponse{
 		ExecutionToken: token, Prompt: prompt, Model: model, Scope: scope,
 		BatchID: b.ID, Attempt: b.Attempts, Kind: b.Kind, ReviewOf: b.ReviewOf,
-	}, nil
+	}
+	event := e.changedEventOf(o)
+	e.mu.Unlock()
+	e.emit(event.name, event.payload)
+	return result, nil
 }
 
 func focusedModel(o *Orchestration, b *Batch) string {
@@ -1634,6 +1648,7 @@ func (e *Engine) AbortStart(req AbortRequest, window, workspace string) error {
 	b.DispatchRetries++
 	b.SessionID = ""
 	b.Deadline, b.DispatchedAt, b.Frozen, b.RemainingMs = 0, 0, false, 0
+	b.TurnWaiting = false
 	b.Report = nil
 	if b.DispatchRetries >= MaxDispatchRetries {
 		b.Status = BatchBlocked
@@ -1646,7 +1661,7 @@ func (e *Engine) AbortStart(req AbortRequest, window, workspace string) error {
 		b.Status = BatchPending
 	}
 	o.UpdatedAt = now
-	applyDeferredStatusLocked(o)
+	e.applyDeferredStatusLocked(o)
 	if err := e.store.Save(o); err != nil {
 		e.mu.Unlock()
 		return err
@@ -1712,7 +1727,7 @@ func (e *Engine) AuthorizeWrite(token, absPath string) WriteResult {
 	return WriteResult{Allowed: true, Rel: rel}
 }
 
-// TurnEvent 回合生命周期事实：只影响失败分类，不参与 deadline 计算。
+// TurnEvent 回合生命周期事实：审批等待与全局暂停独立冻结时限。
 func (e *Engine) TurnEvent(req TurnEventRequest) error {
 	e.mu.Lock()
 	tk := e.tickets[req.Token]
@@ -1740,19 +1755,16 @@ func (e *Engine) TurnEvent(req TurnEventRequest) error {
 		if b.DispatchedAt == 0 {
 			b.DispatchedAt = now
 		}
-		if b.Frozen {
-			// 审批结束 / 回合恢复：按冻结前剩余时限继续，不能从零重算。
-			remaining := b.RemainingMs
-			if remaining <= 0 {
-				remaining = effectiveTimeout(o, b)
-			}
-			b.Deadline = now + remaining
-			b.RemainingMs = 0
-			b.Frozen = false
-		} else if b.Deadline == 0 {
+		// 已冻结的时限交 applyDeferredStatusLocked 恢复，全局仍暂停时不能提前解冻。
+		b.TurnWaiting = false
+		if !b.Frozen && b.Deadline == 0 {
 			b.Deadline = now + effectiveTimeout(o, b)
 		}
 	case "waiting_user", "waiting_approval":
+		if b.Status != BatchRunning && b.Status != BatchReviewing {
+			break
+		}
+		b.TurnWaiting = true
 		if !b.Frozen && b.Deadline > 0 {
 			remaining := b.Deadline - now
 			if remaining < 0 {
@@ -1777,6 +1789,7 @@ func (e *Engine) TurnEvent(req TurnEventRequest) error {
 			b.History = append(b.History, entry)
 			b.Status = BatchBlocked
 			b.FailureReason = ReasonUserStopped
+			b.TurnWaiting = false
 			b.SessionID = ""
 			b.Deadline, b.Frozen = 0, false
 			e.enqueueArbitrationLocked(o, b.ID, ReasonUserStopped, "执行会话被用户停止", now)
@@ -1788,16 +1801,15 @@ func (e *Engine) TurnEvent(req TurnEventRequest) error {
 		e.mu.Unlock()
 		return fmt.Errorf("未知回合事件：%s", req.Kind)
 	}
-	applyDeferredStatusLocked(o)
+	e.applyDeferredStatusLocked(o)
 	o.UpdatedAt = now
 	if err := e.store.Save(o); err != nil {
 		e.mu.Unlock()
 		return err
 	}
-	summary := summarizeOrchestration(o)
-	root := workspaceRoot(o)
+	event := e.changedEventOf(o)
 	e.mu.Unlock()
-	e.emit(changedEventName, map[string]any{"root": root, "orchestrationId": o.ID, "status": o.Status, "summary": summary})
+	e.emit(event.name, event.payload)
 	e.scheduleTick()
 	return nil
 }
@@ -1908,16 +1920,16 @@ func (e *Engine) Report(token string, rawReport string) (ReportResult, error) {
 		e.mu.Unlock()
 		return ReportResult{}, err
 	}
-	applyDeferredStatusLocked(o)
+	b.TurnWaiting = false
+	e.applyDeferredStatusLocked(o)
 	o.UpdatedAt = nowMs()
 	if err := e.store.Save(o); err != nil {
 		e.mu.Unlock()
 		return ReportResult{}, fmt.Errorf("保存回报失败：%w", err)
 	}
-	summary := summarizeOrchestration(o)
-	root := workspaceRoot(o)
+	event := e.changedEventOf(o)
 	e.mu.Unlock()
-	e.emit(changedEventName, map[string]any{"root": root, "orchestrationId": o.ID, "status": o.Status, "summary": summary})
+	e.emit(event.name, event.payload)
 	e.scheduleTick()
 	return ReportResult{Accepted: true, Message: result}, nil
 }
@@ -2058,13 +2070,24 @@ func (e *Engine) control(req ControlRequest, sessionID string, arbiter bool, wor
 			return ControlResult{}, fmt.Errorf("仲裁者 generation 已落后（当前 %d），旧会话不能写入", o.Arbiter.Generation)
 		}
 	}
+	if o.Status == StatusStopped && req.Action != "resume" && req.Action != "delete" && req.Action != "stop" {
+		e.mu.Unlock()
+		return ControlResult{}, fmt.Errorf("编排已停止，请先显式恢复")
+	}
+	if o.Status == StatusFault && req.Action != "delete" {
+		e.mu.Unlock()
+		return ControlResult{}, fmt.Errorf("编排处于故障态，不能继续派发")
+	}
 	now := nowMs()
 	o.Arbiter.Misses = 0
 	result := ControlResult{OK: true}
 	switch req.Action {
 	case "pause":
+		if batchTerminalOrIdle(o) {
+			e.mu.Unlock()
+			return ControlResult{}, fmt.Errorf("已结束的编排不能暂停")
+		}
 		o.Status = StatusPaused
-		freezeDeadlinesLocked(o)
 	case "resume":
 		if o.Status == StatusStopped {
 			for i := range o.Batches {
@@ -2120,9 +2143,9 @@ func (e *Engine) control(req ControlRequest, sessionID string, arbiter bool, wor
 			e.mu.Unlock()
 			return ControlResult{}, fmt.Errorf("批次不存在")
 		}
-		if b.Status == BatchRunning || b.Status == BatchDispatched || b.Status == BatchReviewing {
+		if batchActive(b.Status) {
 			e.mu.Unlock()
-			return ControlResult{}, fmt.Errorf("批次正在执行，不能重派")
+			return ControlResult{}, fmt.Errorf("批次执行或验收中，不能重派")
 		}
 		if b.Kind == KindWork {
 			if err := e.resetFinalReviewsForReworkLocked(o, "retry", now); err != nil {
@@ -2157,7 +2180,7 @@ func (e *Engine) control(req ControlRequest, sessionID string, arbiter bool, wor
 		b.SessionID = ""
 		b.Deadline, b.Frozen = 0, false
 		b.Question, b.AwaitingUntil = nil, 0
-		o.Status = StatusRunning
+		b.TurnWaiting = false
 	case "answer":
 		b := findBatch(o, req.BatchID)
 		if b == nil || b.Status != BatchAwaitingUser {
@@ -2170,7 +2193,6 @@ func (e *Engine) control(req ControlRequest, sessionID string, arbiter bool, wor
 		}
 		b.UserAnswer = truncateRunes(req.Answer, 2000)
 		resumeSameAttemptLocked(b, now)
-		o.Status = StatusRunning
 	case "update_batch":
 		if req.Batch == nil {
 			e.mu.Unlock()
@@ -2279,23 +2301,22 @@ func (e *Engine) control(req ControlRequest, sessionID string, arbiter bool, wor
 			}
 		}
 	}
-	applyDeferredStatusLocked(o)
+	e.applyDeferredStatusLocked(o)
 	pruneResolvedArbitrationLocked(o)
 	o.UpdatedAt = now
 	if err := e.store.Save(o); err != nil {
 		e.mu.Unlock()
 		return ControlResult{}, err
 	}
+	result.Status = o.Status
 	e.store.AppendLog(o.ID, LogEntry{Kind: "control", Batch: req.BatchID, Why: req.Action, Decision: result.Status})
-	status := o.Status
-	root := workspaceRoot(o)
-	summary := summarizeOrchestration(o)
+	event := e.changedEventOf(o)
 	e.mu.Unlock()
-	e.emit(changedEventName, map[string]any{"root": root, "orchestrationId": o.ID, "status": status, "summary": summary})
-	if req.Action == "resume" || req.Action == "retry" || req.Action == "skip" || req.Action == "update_batch" {
+	e.emit(event.name, event.payload)
+	switch req.Action {
+	case "resume", "retry", "skip", "update_batch", "answer", "resolve_arbitration":
 		e.scheduleTick()
 	}
-	result.Status = status
 	return result, nil
 }
 
@@ -2307,15 +2328,29 @@ func batchTerminalOrIdle(o *Orchestration) bool {
 	return false
 }
 
+// 暂停时收回尚未起轮的广播。恢复后重新派发，不扣业务尝试，也不等待原认领超时。
+func (e *Engine) pauseLocked(o *Orchestration, status string) {
+	o.Status = status
+	freezeDeadlinesLocked(o)
+	for i := range o.Batches {
+		b := &o.Batches[i]
+		if b.Status == BatchDispatched {
+			e.releaseClaimLocked(o, b)
+			b.Status, b.DispatchAt = BatchPending, 0
+		}
+	}
+}
+
 func (e *Engine) stopLocked(o *Orchestration, now int64) {
 	o.Status = StatusStopped
 	freezeDeadlinesLocked(o)
 	sessions := make([]string, 0, len(o.Batches))
 	for i := range o.Batches {
 		b := &o.Batches[i]
-		if b.SessionID != "" {
+		if b.SessionID != "" && (batchActive(b.Status) || b.Status == BatchAwaitingUser) {
 			sessions = append(sessions, b.SessionID)
 		}
+		b.TurnWaiting = false
 		switch b.Status {
 		case BatchRunning, BatchDispatched, BatchReviewing, BatchVerifying, BatchPending:
 			b.Status = BatchCancelled
@@ -2436,6 +2471,11 @@ func (e *Engine) notify(title, body, payload string) {
 }
 
 func (e *Engine) emit(name string, payload any) {
+	if p, ok := payload.(map[string]any); ok && name == changedEventName && p["done"] == true {
+		if summary, ok := p["summary"].(Summary); ok {
+			e.notify("编排完成", fmt.Sprintf("编排「%s」已完成：%d 个批次全部收尾。", summary.Title, summary.TotalWork), "")
+		}
+	}
 	if e.deps.Emit != nil {
 		e.deps.Emit(name, payload)
 	}

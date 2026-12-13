@@ -1006,3 +1006,240 @@ func TestStoreLoadAllIgnoresNonOrchJSON(t *testing.T) {
 		t.Fatalf("LoadAll 只该读出 orch- 前缀的编排，实得 %d 条：%v", len(got), ids)
 	}
 }
+
+func dispatchedPlan(t *testing.T, engine *Engine, plan PlanRequest) string {
+	t.Helper()
+	res, err := engine.Create(plan, "win-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.waitTicks()
+	view, err := engine.Get(res.ID, plan.Workspace)
+	if err != nil || view.Batches[0].Status != BatchDispatched {
+		t.Fatalf("初始派发失败：%v / %+v", err, view)
+	}
+	return res.ID
+}
+
+func TestTurnWaitSurvivesTickAndPause(t *testing.T) {
+	ws := testWorkspace(t)
+	e := testEngine(t, Deps{})
+	id := dispatchedPlan(t, e, basePlan(ws, "B1"))
+	start := claimAndStart(t, e, ws, id, "B1", 1)
+	event := func(kind string) {
+		t.Helper()
+		if err := e.TurnEvent(TurnEventRequest{Token: start.ExecutionToken, Kind: kind}); err != nil {
+			t.Fatal(err)
+		}
+		e.waitTicks()
+	}
+	control := func(action string) {
+		t.Helper()
+		if _, err := e.UserControl(ControlRequest{OrchestrationID: id, Action: action}, ws); err != nil {
+			t.Fatal(err)
+		}
+		e.waitTicks()
+	}
+	frozen := func() int64 {
+		t.Helper()
+		v, err := e.Get(id, ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := v.Batches[0]
+		if !b.Frozen || b.Deadline != 0 || b.RemainingMs <= 0 || b.Status != BatchRunning {
+			t.Fatalf("等待应保持冻结，不能判超时或重派：%+v", b)
+		}
+		return b.RemainingMs
+	}
+	event("waiting_approval")
+	remaining := frozen()
+	control("pause")
+	control("resume")
+	e.tickAll()
+	if frozen() != remaining {
+		t.Fatal("恢复编排不应解冻还在等待的批次")
+	}
+	control("pause")
+	event("turn_started")
+	frozen()
+	control("resume")
+	v, _ := e.Get(id, ws)
+	if b := v.Batches[0]; b.Frozen || b.Deadline <= nowMs() || b.Deadline > nowMs()+remaining {
+		t.Fatalf("两层等待都结束后应沿用剩余时间：%+v", b)
+	}
+}
+
+func TestPauseWithdrawsUnstartedDispatch(t *testing.T) {
+	ws := testWorkspace(t)
+	e := testEngine(t, Deps{})
+	id := dispatchedPlan(t, e, basePlan(ws, "B1"))
+	old := e.ClaimBatch(id, "B1", 1, "win-1", ws)
+	if !old.OK {
+		t.Fatal(old.Reason)
+	}
+	if _, err := e.UserControl(ControlRequest{OrchestrationID: id, Action: "pause"}, ws); err != nil {
+		t.Fatal(err)
+	}
+	v, _ := e.Get(id, ws)
+	if b := v.Batches[0]; b.Status != BatchPending || b.ClaimedBy != "" || b.Attempts != 0 {
+		t.Fatalf("暂停不能留下未起轮的认领：%+v", b)
+	}
+	if e.ClaimBatch(id, "B1", 1, "win-2", ws).OK {
+		t.Fatal("暂停时不应认领")
+	}
+	if _, err := e.UserControl(ControlRequest{OrchestrationID: id, Action: "resume"}, ws); err != nil {
+		t.Fatal(err)
+	}
+	e.waitTicks()
+	if _, err := e.StartBatch(StartRequest{OrchestrationID: id, BatchID: "B1", ClaimToken: old.ClaimToken, SessionID: "stale"}, "win-1", ws); err == nil {
+		t.Fatal("旧认领不应在恢复后生效")
+	}
+	claimAndStart(t, e, ws, id, "B1", 1)
+}
+
+func TestStopRequiresExplicitResumeBeforeAnswer(t *testing.T) {
+	ws := testWorkspace(t)
+	e := testEngine(t, Deps{})
+	id := dispatchedPlan(t, e, basePlan(ws, "B1"))
+	start := claimAndStart(t, e, ws, id, "B1", 1)
+	if _, err := e.Report(start.ExecutionToken, `{"batchId":"B1","reportId":"ask","status":"awaiting_user","question":{"text":"哪一项？","timeoutAction":"wait"}}`); err != nil {
+		t.Fatal(err)
+	}
+	e.waitTicks()
+	control := func(action string) error {
+		_, err := e.UserControl(ControlRequest{OrchestrationID: id, Action: action, BatchID: "B1", Answer: "A"}, ws)
+		e.waitTicks()
+		return err
+	}
+	if err := control("stop"); err != nil {
+		t.Fatal(err)
+	}
+	if control("answer") == nil || control("retry") == nil {
+		t.Fatal("停止后迟到的回答和重派都不能隐式恢复")
+	}
+	if err := control("resume"); err != nil {
+		t.Fatal(err)
+	}
+	if err := control("pause"); err != nil {
+		t.Fatal(err)
+	}
+	if err := control("answer"); err != nil {
+		t.Fatal(err)
+	}
+	v, _ := e.Get(id, ws)
+	if v.Orchestration.Status != StatusPaused || v.Batches[0].Status != BatchPending {
+		t.Fatalf("暂停中可以登记回答，但不能擅自起轮：%+v", v)
+	}
+	if err := control("resume"); err != nil {
+		t.Fatal(err)
+	}
+	if next := claimAndStart(t, e, ws, id, "B1", 1); !strings.Contains(next.Prompt, "A") {
+		t.Fatal("登记的回答应在恢复后传给同一尝试")
+	}
+}
+
+func TestGetIncludesConsistentSummaryAndPlannedWaves(t *testing.T) {
+	ws := testWorkspace(t)
+	e := testEngine(t, Deps{})
+	plan := basePlan(ws, "B1")
+	plan.Policy.MaxParallel = 2
+	plan.Batches = append(plan.Batches,
+		BatchPlan{ID: "B2", Title: "同目录", Spec: "s", Owns: []string{"src/**"}},
+		BatchPlan{ID: "B3", Title: "文档", Spec: "s", Owns: []string{"docs/**"}},
+		BatchPlan{ID: "B4", Title: "下游", Spec: "s", DependsOn: []string{"B2"}},
+	)
+	id := dispatchedPlan(t, e, plan)
+	v, err := e.Get(id, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Summary Summary    `json:"summary"`
+		Waves   [][]string `json:"waves"`
+	}
+	if err := json.Unmarshal([]byte(mustJSON(t, v)), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Summary != summarizeOrchestration(v.Orchestration) || fmt.Sprint(payload.Waves) != "[[B1 B3] [B2] [B4]]" {
+		t.Fatalf("看板快照必须与实际并发、写域、依赖门控一致：%+v", payload)
+	}
+}
+
+func TestCompletionNotifiedOnceOutsideTick(t *testing.T) {
+	var done atomic.Int32
+	e := testEngine(t, Deps{Emit: func(name string, data any) {
+		if p, ok := data.(map[string]any); ok && name == changedEventName && p["done"] == true {
+			done.Add(1)
+		}
+	}})
+	ws := testWorkspace(t)
+	id := dispatchedPlan(t, e, basePlan(ws, "B1"))
+	for n := int32(1); n <= 2; n++ {
+		if _, err := e.UserControl(ControlRequest{OrchestrationID: id, Action: "skip", BatchID: "B1"}, ws); err != nil {
+			t.Fatal(err)
+		}
+		e.waitTicks()
+		e.tickAll()
+		e.tickAll()
+		if done.Load() != n {
+			t.Fatalf("第 %d 次真正完成后应各通知一次，收到 %d", n, done.Load())
+		}
+		if n == 1 {
+			if _, err := e.UserControl(ControlRequest{OrchestrationID: id, Action: "retry", BatchID: "B1"}, ws); err != nil {
+				t.Fatal(err)
+			}
+			e.waitTicks()
+		}
+	}
+}
+
+func TestWaitingDoesNotBurnSiblingDispatchRetries(t *testing.T) {
+	ws := testWorkspace(t)
+	e := testEngine(t, Deps{})
+	plan := basePlan(ws, "B1")
+	plan.Policy.MaxParallel = 2
+	plan.Batches = append(plan.Batches, BatchPlan{ID: "B2", Title: "文档", Spec: "s", Owns: []string{"docs/**"}})
+	id := dispatchedPlan(t, e, plan)
+	start := claimAndStart(t, e, ws, id, "B1", 1)
+	if _, err := e.Report(start.ExecutionToken, `{"batchId":"B1","reportId":"q","status":"awaiting_user","question":{"text":"哪一项？","timeoutAction":"wait"}}`); err != nil {
+		t.Fatal(err)
+	}
+	e.waitTicks()
+	v, _ := e.Get(id, ws)
+	if b := v.Batches[1]; b.Status != BatchPending || b.DispatchRetries != 0 {
+		t.Fatalf("全局等待时应收回尚未起轮的其他批次：%+v", b)
+	}
+	if _, err := e.UserControl(ControlRequest{OrchestrationID: id, BatchID: "B1", Action: "answer", Answer: "A"}, ws); err != nil {
+		t.Fatal(err)
+	}
+	e.waitTicks()
+	claimAndStart(t, e, ws, id, "B2", 1)
+}
+
+func TestStartSaveFailureDoesNotLeaveRunningSession(t *testing.T) {
+	ws := testWorkspace(t)
+	e := testEngine(t, Deps{})
+	id := dispatchedPlan(t, e, basePlan(ws, "B1"))
+	cl := e.ClaimBatch(id, "B1", 1, "win-1", ws)
+	if !cl.OK {
+		t.Fatal(cl.Reason)
+	}
+	// 仅替换隔离测试存储，不改真实目录或权限。
+	store := e.store
+	e.store = NewStore("", Deps{})
+	_, err := e.StartBatch(StartRequest{OrchestrationID: id, BatchID: "B1", ClaimToken: cl.ClaimToken, SessionID: "placeholder"}, "win-1", ws)
+	e.store = store
+	if err == nil {
+		t.Fatal("未配置存储时不应声称起轮成功")
+	}
+	v, _ := e.Get(id, ws)
+	if b := v.Batches[0]; b.Status != BatchDispatched || b.Attempts != 0 || b.SessionID != "" || v.Orchestration.Stats.Rounds != 0 || len(e.tickets) != 0 {
+		t.Fatalf("写盘失败不能留下幽灵运行会话或消耗业务尝试：%+v", b)
+	}
+	if err := e.AbortStart(AbortRequest{OrchestrationID: id, BatchID: "B1", Token: cl.ClaimToken}, "win-1", ws); err != nil {
+		t.Fatalf("原认领必须仍可由宿主正常清理：%v", err)
+	}
+	e.waitTicks()
+	claimAndStart(t, e, ws, id, "B1", 1)
+}
