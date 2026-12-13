@@ -58,6 +58,7 @@ structuredir -> search
 terminal -> envvars
 toolsettings -> mcp
 toolsettings -> mcpbridge
+toolsettings -> presetcatalog
 webmt -> aigen
 webtools -> aitransport
 webtools -> netguard

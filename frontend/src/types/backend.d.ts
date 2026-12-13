@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，506 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，512 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 318 / 含 unknown 188 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 322 / 含 unknown 190 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -464,8 +464,10 @@ export interface Backend {
     LogFrontend(level: string, message: string): Promise<void>;
     /** @go MCPCallTool(publicName string, args string) → (CallResult, error) // 待补: CallResult */
     MCPCallTool(publicName: string, args: string): Promise<unknown>;
+    MCPDesktopControl(session: string, active: boolean): Promise<void>;
     /** @go MCPDesktopDoctor() → (DoctorResult) // 待补: DoctorResult */
     MCPDesktopDoctor(): Promise<unknown>;
+    MCPDesktopHeartbeat(owner: string): Promise<boolean>;
     /** @go MCPDesktopInstall() → (InstallResult) // 待补: InstallResult */
     MCPDesktopInstall(): Promise<unknown>;
     /** @go MCPDesktopInstallStart() → (InstallStartResult) // 待补: InstallStartResult */
@@ -474,6 +476,7 @@ export interface Backend {
     MCPDesktopInstallStatus(): Promise<Record<string, unknown>>;
     /** @go MCPDesktopPlan() → (Plan) // 待补: Plan */
     MCPDesktopPlan(): Promise<unknown>;
+    MCPDesktopSecret(owner: string, action: string, ref: string, label: string, value: string): Promise<string[]>;
     /** @go MCPGetConfig() → (MCPConfig, error) // 待补: MCPConfig */
     MCPGetConfig(): Promise<unknown>;
     /** @go MCPInstallSample(id string) → (map[string]interface{}, error) */
@@ -712,6 +715,11 @@ export interface Backend {
     ToolsConfigSetSourceEnvSecret(sourceID: string, envKey: string, value: string): Promise<void>;
     ToolsConfigSetSourceToken(sourceID: string, token: string): Promise<void>;
     ToolsConfigValidateV2(configJSON: string): Promise<void>;
+    /** @go ToolsPresetCatalogCached() → (*Blob, error) // 待补: Blob */
+    ToolsPresetCatalogCached(): Promise<unknown>;
+    ToolsPresetCatalogReset(): Promise<void>;
+    /** @go ToolsPresetCatalogSync(rawURL string) → (*Blob, error) // 待补: Blob */
+    ToolsPresetCatalogSync(rawURL: string): Promise<unknown>;
     UnregisterEventOwner(kind: string, id: string): Promise<void>;
     UnwatchAll(): Promise<void>;
     UnwatchWipeguardRoot(root: string): Promise<void>;

@@ -300,11 +300,14 @@ ListLangPackages
 ListTimers
 LogFrontend
 MCPCallTool
+MCPDesktopControl
 MCPDesktopDoctor
+MCPDesktopHeartbeat
 MCPDesktopInstall
 MCPDesktopInstallStart
 MCPDesktopInstallStatus
 MCPDesktopPlan
+MCPDesktopSecret
 MCPGetConfig
 MCPInstallSample
 MCPListServerTools
@@ -473,6 +476,9 @@ ToolsConfigSaveBridge
 ToolsConfigSetSourceEnvSecret
 ToolsConfigSetSourceToken
 ToolsConfigValidateV2
+ToolsPresetCatalogCached
+ToolsPresetCatalogReset
+ToolsPresetCatalogSync
 UnregisterEventOwner
 UnwatchAll
 UnwatchWipeguardRoot

@@ -3822,6 +3822,11 @@ const mockBackend: any = {
                 },
             ],
             bridges: {},
+            // 目录元信息（与 Go presetCatalogMeta 同形）：dev 下只有内置版本，同步走内存镜像。
+            presetCatalog: window.__mockPresetCatalog || {
+                version: '2026.12.13', source: '内置', fetchedAt: 0,
+                builtinVersion: '2026.12.13', path: '', count: 2,
+            },
         };
     },
     async ToolsConfigAddPreset(presetID: string, apiKey: string, slots: string[]) {
@@ -3838,6 +3843,25 @@ const mockBackend: any = {
         }
         window.__mockToolConfigV2 = Object.assign({}, base, {config: cfg, migrated: true});
         return {sourceId: sourceID, config: cfg, keyRef: apiKey ? 'dpapi:mock' : ''};
+    },
+    // 预设目录：dev 无网络，缓存走 window 内存镜像，形状照 presetcatalog.Blob / presetCatalogMeta。
+    async ToolsPresetCatalogCached() {
+        const base = await this.ToolsConfigGetV2();
+        const meta = (base as any).presetCatalog || {};
+        return {text: '{}', fetchedAt: Number(meta.fetchedAt) || 0};
+    },
+    // 预设目录同步：dev 无网络，直接把当前内置目录当成「刚同步」的镜像。
+    async ToolsPresetCatalogSync(_url: string) {
+        const base = await this.ToolsConfigGetV2();
+        const meta = Object.assign({}, (base as any).presetCatalog || {}, {
+            source: '同步', fetchedAt: Math.floor(Date.now() / 1000),
+        });
+        (window as any).__mockPresetCatalog = meta;
+        return {text: '{}', fetchedAt: meta.fetchedAt};
+    },
+    // 预设目录复位：dev 下丢掉内存镜像，回到内置目录元信息。
+    async ToolsPresetCatalogReset() {
+        (window as any).__mockPresetCatalog = null;
     },
     async ToolsConfigSaveBridge(sourceID: string, content: string) {
         JSON.parse(content || '{}');
@@ -5229,6 +5253,21 @@ const mockBackend: any = {
     async MCPCallTool(publicName: any, args: any) {
         // 形状同 Go 的 mcp.CallResult（text / isError / image）：mock 不产生结果图。
         return {text: '(mock) ' + String(publicName) + ' 已收到调用参数：' + String(args || '{}'), isError: false, image: null};
+    },
+    async MCPDesktopControl(session: string, active: boolean) { return null; },
+    async MCPDesktopHeartbeat(_owner: string) { return true; },
+    // 凭据保管：mock 与真实实现同口径，只返回引用与用途，不保存值。
+    // set 保管一条（ref 畁空自动编号），clear 按 ref 撤回、ref 为空全部撤回。
+    async MCPDesktopSecret(_owner: string, action: string, ref: string, label: string, _value: string): Promise<string[]> {
+        const all: string[] = ((window as any).__mockDesktopSecrets = (window as any).__mockDesktopSecrets || []);
+        if (action === 'clear') {
+            const kept = ref ? all.filter((item) => !item.startsWith(ref)) : [];
+            return ((window as any).__mockDesktopSecrets = kept);
+        }
+        const name = ref || 'cred_' + (all.length + 1);
+        const next = all.filter((item) => !item.startsWith(name));
+        next.push(name + (label ? '(' + label + ')' : ''));
+        return ((window as any).__mockDesktopSecrets = next);
     },
     async MCPListServerTools(name: any) { return []; },
     async MCPProbeServer(name: any, cfg: any) {
