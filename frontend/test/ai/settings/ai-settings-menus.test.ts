@@ -365,6 +365,36 @@ test('模型列表多选：锚点缺失时静默不弹（设置页还没渲染�
     });
 });
 
+test('模型列表多选：分组弹窗传 anchor/onAdded —— 用弹窗按钮作锚点、落点写分组清单、加完回调重画', () => {
+    // 分组弹窗是盖在设置页之上的 modal：设置页那个锚点被压住/不可见，只能靠参数换锚点；
+    // 落点必须走分组清单（模型归分组的真源），加完由 onAdded 让弹窗重画自己的 chip 列表。
+    const group = {id: 'g1', name: '池', models: [{id: 'e1', model: 'm-a'}]};
+    const env = makeEnv({
+        getConfig: () => ({autoClassifier: false, localClassifierEnabled: false, profileGroups: [group]}),
+        modelList: {anchor: () => null},
+    });
+    const dialogBtn = fakeEl('button');
+    const added = [];
+    withFakeDom(({body}) => {
+        createAISettingsMenus(env.deps).showModelListPicker({groupId: 'g1'}, ['m-a', 'm-b'],
+            {anchor: dialogBtn as any, onAdded: (count) => added.push(count)});
+        assert.equal(body.children.length, 1, '锚点由参数给出时照样弹（不再被设置页锚点拖死）');
+        const pop = env.handles.listEl;
+        const listBox = pop.children[0];
+        const boxes = listBox.children.map((label) => label.children[0]);
+        assert.deepEqual(boxes.map((box) => box.checked), [true, false], '分组已有的模型默认勾选（只作回显）');
+        boxes[1].checked = true;
+        listBox.listeners.change[0]({target: boxes[1]});
+        const addBtn = pop.children[1].children[1];
+        assert.equal(addBtn.disabled, false);
+        addBtn.listeners.click[0]();
+        assert.deepEqual(group.models.map((entry) => entry.model), ['m-a', 'm-b'], '落点写分组清单');
+        assert.equal((group.models[1] as any).filled, 'm-b', '新增条目仍走 modelCatalog 智能填充');
+        assert.deepEqual(added, [1], '回调收到新增数（弹窗据此重画 chip）');
+        assert.equal(env.calls.list, 1, '设置页列表照旧刷新');
+    });
+});
+
 test('模型列表多选：长列表（>20）出搜索框，输入即过滤条目', () => {
     const env = makeEnv();
     withFakeDom(() => {

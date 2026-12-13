@@ -42,7 +42,7 @@ export const APP_ACTIONS = [
     'get_account_groups', 'create_account_group', 'dissolve_account_group',
     'install_plugin', 'uninstall_plugin',
     'get_external_tools', 'set_external_source', 'delete_external_source', 'set_capability_backends',
-    'add_external_preset', 'set_bridge_config',
+    'add_external_preset', 'set_bridge_config', 'set_external_options', 'sync_preset_catalog',
     // 旧名（v2）：静默别名，历史会话 / 记忆里的调用仍能命中
     'get_mcp_servers', 'list_mcp_samples', 'install_mcp_sample', 'set_mcp_server', 'delete_mcp_server',
     'cognition_toggle',

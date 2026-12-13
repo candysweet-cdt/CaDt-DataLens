@@ -850,26 +850,16 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             head.appendChild(groupDialogNode('span', undefined, '模型'));
             const fetchBtn = dialogButton('拉取模型列表', 'dlg-btn ai-group-dialog-fetch', async () => {
                 if (typeof fetchGroupModels !== 'function') return;
-                const pulled = await fetchGroupModels(editing, {intoGroup: true});
-                if (!pulled || !Array.isArray(pulled.list) || !pulled.list.length) return;
-                // 只增不删：分组还没有的模型补进清单（走配置表智能填充），已有的不动
-                const existing = new Set((editing.models || []).map((e: any) => e.model).filter(Boolean));
-                let added = 0;
-                for (const id of pulled.list) {
-                    if (existing.has(id)) continue;
-                    const entry = normalizeModelEntry({model: id, autoFilled: true}, () => aiNowId('model-'));
-                    if (extras.modelCatalogFill) extras.modelCatalogFill(entry, id);
-                    (editing.models = editing.models || []).push(entry);
-                    added += 1;
-                }
-                if (added) {
-                    saveAIConfig();
-                    renderModelList();
-                    renderGroupModels();
-                }
-                flash(added
-                    ? '已拉取并添加 ' + added + ' 个模型（用账号「' + ((pulled.usedProfile && pulled.usedProfile.name) || '') + '」拉取）'
-                    : '拉取的模型分组里都已有了');
+                // 与账号编辑器「获取列表」同一条多选层：拉回来的模型先勾选、再落盘，
+                // 已有的默认勾选只作回显（只增不删）。锚点用本按钮——设置页那个锚点在弹窗下面。
+                await fetchGroupModels(editing, {
+                    intoGroup: true,
+                    anchor: fetchBtn,
+                    onAdded: (count: number) => {
+                        renderGroupModels();
+                        flash('已添加 ' + count + ' 个模型');
+                    },
+                });
             });
             head.appendChild(fetchBtn);
             modelsBox.appendChild(head);

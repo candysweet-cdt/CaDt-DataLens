@@ -178,6 +178,14 @@ test('桌面控制：开关即安装 + 进度条 + 工具逐项开关，MCP 列�
         'MCP 服务器列表必须过滤 windows 行（桌面控制只在自己的卡片里出现）');
 });
 
+test('桌面控制默认展示 Go，卸载 Python 前确认并检查安装状态', () => {
+    const go = paneSrc.indexOf("label: 'Go（默认）'");
+    assert.ok(go >= 0 && go < paneSrc.indexOf("label: 'Python'", go));
+    assert.match(paneSrc, /desktopPythonInstalled/);
+    assert.match(paneSrc, /button\('卸载 Python 执行器'[\s\S]*?confirmAction\([\s\S]*?changeExecutor\('uninstall-python'\)/);
+    assert.match(paneSrc, /uninstall.disabled = !!desktopBusy \|\| installing/);
+});
+
 test('桌面控制：「更新配置」经 mergeDesktopConfigRow 合并，不冲掉用户自己写的 notes', () => {
     // 旧实现用新行整字段覆盖已有行，只有 enabledTools 被保留：用户写的使用约定每点一次就被冲掉一次。
     assert.ok(/mergeDesktopConfigRow\(desktopRow\(\), desktopPlan\)/.test(paneSrc),
@@ -213,6 +221,9 @@ test('桌面控制：跑马灯是悬浮胶囊（不是横幅），且键盘钩�
     assert.ok(/args\.includes\('--no-control'\)/.test(guardSrc), '校验必须是 args 包含 --no-control');
     assert.ok(/function releaseDesktopControl/.test(panelSrc),
         '退出控制模式必须走 releaseDesktopControl（清状态 + 重启 server 释放钩子）');
+    assert.match(panelSrc, /release: releaseDesktopControl/);
+    assert.match(panelSrc, /releaseDesktop: .*releaseDesktopControl\(sessionById\(id\)/);
+    assert.match(read('src/ai/compose/turn-factory.ts'), /if \(byUser === true\) \{\s*current\.pauseOnce = true;\s*ports\.stop\.releaseDesktop\(sessionId\)/);
     assert.ok(/MCPRestartServer\(DESKTOP_MCP_SERVER\)/.test(panelSrc),
         'releaseDesktopControl 必须重启桌面 server——只清前端状态救不回被吞的键盘');
     // T4 起 windows_control_mode 的执行分支在 tools/bundles/plan-bundle.ts；

@@ -137,8 +137,11 @@ export type AISettingsDialogDeps = {
     configForProfile: (profile: AISettingsProfile | null, entry?: AISettingsModelEntry | null, session?: unknown) => unknown;
     /** 切到指定账号（id 为空 = 回落默认）。 */
     switchProfile: (id: string) => unknown;
-    /** 「获取列表」后的多选弹层：profile 用于回写，list 是模型 id 串数组。 */
-    showModelListPicker: (profile: AISettingsProfile | null, list: string[]) => void;
+    /**
+     * 「获取列表」后的多选弹层：profile 用于回写，list 是模型 id 串数组。
+     * opts.anchor 换锚点（分组弹窗里锚在弹窗按钮上）、opts.onAdded 条目落盘后回调。
+     */
+    showModelListPicker: (profile: AISettingsProfile | null, list: string[], opts?: any) => void;
     /** 账号用量查询（anchor 是用于定位卡片的 DOM 锚点）。 */
     queryUsageForAccount: (profile: unknown, anchor?: unknown) => Promise<unknown>;
     /** 提示词模板按 id 查（找不到返回 null）。 */
@@ -1926,8 +1929,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         openUsageConfigDialog: usageMod.openUsageConfigDialog,
         usageQuota: () => ctx.usageQuota(),
         onUsageQuotaUpdated: ctx.onUsageQuotaUpdated,
-        // 分组弹窗拉取时新增条目的配置表填充（与编辑器「获取列表」同口径）
-        modelCatalogFill: (entry: any, id: string) => modelCatalog.fill(entry, id),
         // 账号卡「更多」菜单里的「测试连接」：复用设置页同一条 AITestConnection 通道
         testConnection: (profile: any) => {
             setSettingsStatus('测试中…');
@@ -1937,8 +1938,8 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         },
         // 组头菜单「拉取模型列表」：分组级拉取（当前成员优先，失败按组内顺序试下一个），
         // 结果只增不删地写进分组清单（多选层回显分组已有模型）。
-        // 可选第二参 opts.intoGroup=true：分组弹窗里拉取——只返回 {list, usedProfile} 不弹多选层，
-        // 由弹窗把新增条目并进分组清单后刷新（多选层锚点在弹窗里不存在）。
+        // 可选第二参 opts.intoGroup=true：分组弹窗里拉取——走**同一条多选层**（勾选后才落盘，
+        // 不再一次全塞进清单），锚点换成弹窗里的按钮（opts.anchor），加完由 opts.onAdded 重画 chip。
         fetchGroupModels: async (groupMeta: any, opts?: any) => {
             const gid = String((groupMeta && groupMeta.id) || '');
             if (!gid) return null;
@@ -1970,7 +1971,12 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                     lastError ? 'error' : undefined);
                 return null;
             }
-            if (opts && opts.intoGroup) return {list, usedProfile};
+            if (opts && opts.intoGroup) {
+                // 与账号编辑器「获取列表」同一条多选层：伪 profile 只带 groupId，
+                // 回显与落点都走分组清单（effectiveModelsOf / addBtn 的落点判定都看 groupId）。
+                showModelListPicker({groupId: gid} as any, list, {anchor: opts.anchor, onAdded: opts.onAdded});
+                return {list, usedProfile};
+            }
             setSettingsStatus('可用模型 ' + list.length + ' 个，勾选后添加', 'ok');
             showModelListPicker(usedProfile, list);
             return {list, usedProfile};

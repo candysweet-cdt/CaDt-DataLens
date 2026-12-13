@@ -125,7 +125,7 @@ export type SettingsPorts = {
         sessionModelRef: (session: any) => any;
         setReasoningLevelFor: (profile: any, entry: any, level: string) => void;
         applyCtxLimit: (value: any) => void;
-        showModelListPicker: (profile: any, list: any[]) => void;
+        showModelListPicker: (profile: any, list: any[], opts?: any) => void;
         usageQuota: () => any;
         queryUsageForAccount: (profile: any, anchor: any) => any;
         /** 内联 modelChoices 用（let config 的 getter，工厂不存副本）。 */

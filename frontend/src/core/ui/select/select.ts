@@ -704,6 +704,10 @@ export function adoptNativeSelect(sel: HTMLSelectElement, wrap: HTMLElement): Se
     const multiple = sel.multiple || sel.size > 1;
     const widen = widenRatioOf(sel);
     const widthRatio = parseFloat(String(sel.getAttribute('data-pop-width') || ''));
+    // 搜索框：由 data-searchable 声明（form-controls 的 createSelect 会把 searchable 落到这里）。
+    // 未声明时保持旧行为（不装搜索框），存量 60+ 处调用点不受影响。
+    const searchableAttr = String(sel.getAttribute('data-searchable') || '');
+    const searchPlaceholder = String(sel.getAttribute('data-search-placeholder') || '');
     const o: SelectOptions = {
         items,
         multiple,
@@ -714,6 +718,8 @@ export function adoptNativeSelect(sel: HTMLSelectElement, wrap: HTMLElement): Se
         title: sel.getAttribute('aria-label') || sel.title || undefined,
         ...(widen > 1 ? {widen} : {}),
         ...(Number.isFinite(widthRatio) && widthRatio > 0 ? {widthRatio} : {}),
+        ...(searchableAttr === 'auto' ? {searchable: 'auto' as const} : (searchableAttr ? {searchable: true} : {})),
+        ...(searchPlaceholder ? {searchPlaceholder} : {}),
     };
     wrap.className = 'set-select' + (sel.className ? ' ' + sel.className : '');
     return createCore(o, sel, wrap.className, wrap);

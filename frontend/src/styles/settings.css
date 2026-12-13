@@ -353,9 +353,11 @@
 /* 外部工具页：能力矩阵网格 + 页头（各页定制骨架，共用 token） */
 .apppage-root.extcap-root { gap: 10px; }
 .ap-extcap-head { margin-bottom: 2px; }
-#extcap-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 8px; }
+#extcap-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--sp-5); }
+/* 能力卡：四周等距内边距（2026-12-13 反馈「上 12 / 下 10、左右 14」看起来不对称）。
+   与 tile / 预设条统一到 --sp-5，卡与卡之间也用它，网格看起来才是一个整体。 */
 .ap-cap-card {
-    margin: 0; padding: 12px 14px 10px; min-width: 0;
+    margin: 0; padding: var(--sp-5); min-width: 0;
     display: flex; flex-direction: column;
 }
 /* 卡头：能力图标 + 标题/徽标/摘要在左，自动切换开关在右。说明放 data-tip——
@@ -416,21 +418,28 @@
 .extcap-add { border-style: dashed; background: transparent; }
 .extcap-add:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-weak); }
 .extcap-count { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--muted); }
-/* 预设条：accent 描边 + 微底色，页面唯一强调块；图标块与能力图标同构。 */
+/* 预设条：accent 描边 + 微底色，页面唯一强调块。块级两层——标题行（图标 + 文案）
+   与控件行各自独占一行，不依赖 grid 覆盖 .ap-cap-card 的 display。 */
 .extcap-preset-card {
-    flex-direction: row; align-items: center; gap: var(--sp-3);
+    display: flex; flex-direction: column; gap: var(--sp-3);
     border-color: var(--accent); background: var(--accent-weak);
 }
+.extcap-preset-head { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.extcap-preset-head .set-main { flex: 1 1 auto; min-width: 0; }
 .extcap-preset-ico {
     flex: none; width: var(--ctl-h-lg); height: var(--ctl-h-lg);
     display: inline-flex; align-items: center; justify-content: center;
     border-radius: var(--r-md); background: var(--accent-weak); color: var(--accent);
 }
-.extcap-preset-card .set-main { flex: 1; min-width: 0; }
-.extcap-preset-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.extcap-preset-controls .extcap-preset-select { flex: 0 1 220px; min-width: 140px; width: auto; max-width: none; }
-.extcap-preset-controls .extcap-preset-key { flex: 1 1 180px; min-width: 120px; }
+.extcap-preset-controls {
+    display: flex; align-items: center; justify-content: flex-end;
+    gap: var(--sp-2); flex-wrap: wrap; min-width: 0;
+}
+.extcap-preset-controls .extcap-preset-select { flex: 0 1 200px; min-width: 150px; width: auto; max-width: none; }
+.extcap-preset-controls .extcap-preset-key { flex: 1 1 200px; min-width: 140px; max-width: var(--ctl-w-lg); }
 .extcap-preset-controls .dlg-btn { flex: none; }
+/* 目录状态：版本 / 已同步日期，弱化到标题右侧（不占正文行）。 */
+.extcap-preset-status { margin-left: var(--sp-2); font-size: var(--fs-11); font-weight: 400; color: var(--faint); }
 
 /* ===== 外部工具页结构重排（2026-12-12，v3.1 视觉稿 extcap-redesign-v1）=====
    四个分区（能力与服务 / 自有接口 / 扩展服务 / 桌面操作）收进顶部分段条，页面只显示当前段。
@@ -441,16 +450,26 @@
 .extcap-sec > .set-card { margin-bottom: 0; }
 /* 整行块：分区标题 / tile 网格 / 预设条 / 跨 harness 卡横跨网格全部列（它们不是单个能力）。 */
 .extcap-span { grid-column: 1 / -1; }
-/* 概览条：四格数字，格间细分隔线；数值 tabular 对齐。 */
+/* 概览条（V2）：单行紧凑条——环形进度 + 2/8 + 三段弱化指标 + 「N 项未启用」。
+   不做四格数字卡：配置页要的是"状态"，不是 KPI 看板。 */
 .extcap-stats {
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    display: flex; align-items: center; gap: var(--sp-5);
+    padding: var(--sp-4) var(--sp-6);
     background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-lg);
-    overflow: hidden;
 }
-.extcap-stat { padding: var(--sp-4) var(--sp-6) var(--sp-5); }
-.extcap-stat + .extcap-stat { border-left: 1px solid var(--border); }
-.extcap-stat-n { font-size: var(--fs-16); font-weight: 500; color: var(--text); line-height: 1.35; font-variant-numeric: tabular-nums; }
-.extcap-stat-k { margin-top: var(--sp-1); font-size: var(--fs-11); color: var(--muted); }
+.extcap-ring { display: inline-flex; flex: none; }
+.extcap-ring-bg { fill: none; stroke-width: 3; stroke: var(--chip-bg); }
+.extcap-ring-fg { fill: none; stroke-width: 3; stroke: var(--accent); stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; }
+.extcap-stat-lead { display: inline-flex; align-items: baseline; gap: var(--sp-1); margin-right: var(--sp-5); }
+.extcap-stat-lead b { font-size: var(--fs-14); font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; }
+.extcap-stat-lead span { font-size: var(--fs-11); color: var(--faint); }
+.extcap-stat {
+    display: inline-flex; align-items: baseline; gap: var(--sp-2);
+    padding-left: var(--sp-5); border-left: 1px solid var(--border);
+}
+.extcap-stat b { font-size: var(--fs-12); font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; }
+.extcap-stat span { font-size: var(--fs-11); color: var(--faint); }
+.extcap-stat-more { margin-left: auto; font-size: var(--fs-11); color: var(--faint); white-space: nowrap; }
 /* 分区标题行：标题 + 右侧弱化说明；详情仍走 info-tip。 */
 .extcap-sec-head { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); }
 .extcap-sec-title { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-13); font-weight: 500; color: var(--text); }
@@ -461,12 +480,19 @@
     display: flex; align-items: center; gap: var(--sp-3); min-width: 0;
     padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md);
     background: var(--panel);
+    transition: border-color var(--dur-1) var(--ease-out);
 }
-.extcap-tile:hover { border-color: var(--ctl-line, var(--border)); background: var(--hover); }
+/* hover 只点亮「可交互的三处」——描边、图标底、加号；**不铺整块底色**：
+   深色底上大面积提亮会变成一块脏色，还会把 tile 自己的 1px 描边糊掉（2026-12-13 反馈）。 */
+.extcap-tile:hover { border-color: color-mix(in srgb, var(--ctl-line) 55%, var(--muted)); }
+.extcap-tile:hover .extcap-tile-title { color: var(--text); }
+.extcap-tile:hover > .dlg-icon-btn { color: var(--accent); background: var(--accent-weak); border-color: transparent; }
 .extcap-tile .extcap-cap-ico {
     width: var(--ctl-h-md); height: var(--ctl-h-md);
     border-radius: var(--r-sm); background: var(--chip-bg); color: var(--muted);
+    transition: color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
 }
+.extcap-tile:hover .extcap-cap-ico { color: var(--accent); background: var(--accent-weak); }
 .extcap-tile-main { flex: 1 1 auto; min-width: 0; }
 .extcap-tile-title { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-13); color: var(--text); }
 .extcap-tile-desc { margin-top: var(--sp-1); font-size: var(--fs-11); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

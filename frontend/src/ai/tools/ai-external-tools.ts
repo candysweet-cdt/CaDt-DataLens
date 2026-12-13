@@ -37,7 +37,11 @@ export const EXTERNAL_BUILTIN_IMPLS: Record<string, string[]> = {
 };
 
 export const OCR_TEXT_BUDGET = 40000;
-export const TTS_MAX_CHARS = 5000;   // 单次朗读上限：text_to_speech 的执行体与工具描述都以此为准
+
+// 预设目录（平台清单）的远端地址：与 model-catalog 同构的单文件仓库。
+// 内置一份随 exe 走；同步只是覆盖。设置页「同步」按钮与 app_control 的
+// sync_preset_catalog 动作共用这一个默认值，避免两处漂移。
+export const PRESET_CATALOG_URL_DEFAULT = 'https://gitee.com/cadt-datalens-data/preset-catalog/raw/main/catalog.json';export const TTS_MAX_CHARS = 5000;   // 单次朗读上限：text_to_speech 的执行体与工具描述都以此为准
 // 来源条数上限（与 Go internal/toolconfig MaxSources 同口径）：前端提前拦下，
 // 免得用户加到第 33 个保存后被 Go 静默截断却以为已保存。
 export const MAX_SOURCES = 32;

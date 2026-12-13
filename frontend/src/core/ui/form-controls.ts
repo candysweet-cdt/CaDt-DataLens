@@ -142,6 +142,12 @@ export function createSelect(o: Record<string, any> = {}) {
         control.setAttribute('data-pop-widen', '');
         if (Number.isFinite(ratio) && ratio > 1) control.setAttribute('data-pop-widen-max', String(ratio));
     }
+    // 搜索框开关：镜像落 data 属性，由 adoptNativeSelect 读回核心选项
+    // （原生 select 是唯一真源，选项多时（来源 · 工具、平台列表）靠搜索定位）。
+    if (o.searchable === true || o.searchable === 'auto') {
+        control.setAttribute('data-searchable', o.searchable === 'auto' ? 'auto' : '1');
+    }
+    if (o.searchPlaceholder) control.setAttribute('data-search-placeholder', String(o.searchPlaceholder));
     const element = document.createElement('div');
     element.appendChild(control);
     const setValue = (value: string | number) => { control.value = String(value); };

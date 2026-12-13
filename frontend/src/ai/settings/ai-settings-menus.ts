@@ -350,8 +350,13 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
         }
     }
 
-    function showModelListPicker(profile: any, list: any[]) {
-        const anchor = deps.modelList.anchor();
+    // 模型列表多选（账号编辑器「获取列表」与分组弹窗「拉取模型列表」共用同一条）：
+    // opts.anchor 换锚点——分组弹窗里的按钮在弹窗卡片上，设置页那个锚点被弹窗盖住/不可见；
+    // opts.onAdded 在条目落盘后回调（分组弹窗拿它重画自己的 chip 列表）。
+    // 落点仍按 profile.groupId 判定：组内成员写分组清单（真源），散账号写自己的。
+    function showModelListPicker(profile: any, list: any[],
+        opts: {anchor?: HTMLElement | null; onAdded?: (count: number) => void} = {}) {
+        const anchor = opts.anchor || deps.modelList.anchor();
         if (!anchor) return;
         closeModelListPicker();
         const pop = document.createElement('div');
@@ -447,6 +452,8 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
             deps.modelList.refreshPane();
             deps.modelList.renderList();
             if (picked.length) deps.modelList.status('已添加 ' + picked.length + ' 个模型条目', 'ok');
+            // 宿主自己的列表（分组弹窗的 chip）不在 modelList 三处刷新里，交给回调重画
+            if (picked.length && opts.onAdded) opts.onAdded(picked.length);
         });
         foot.append(count, addBtn);
         pop.append(listBox, foot);
