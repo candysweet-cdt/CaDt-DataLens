@@ -315,6 +315,7 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
             case 'browser_back': return {verb: '后退', icon: 'back'};
             case 'browser_forward': return {verb: '前进', icon: 'forward'};
             case 'browser_reload': return {verb: '刷新页面', icon: 'refresh'};
+            case 'browser_batch': return {verb: '浏览器批量操作', icon: 'browser'};
             case 'browser_snapshot': return {verb: '页面快照', icon: 'doc'};
             case 'browser_screenshot': return {verb: '截图', icon: 'camera'};
             case 'browser_click': return {verb: '点击', icon: 'cursor'};
@@ -380,6 +381,7 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
                 return {primary: aiTextOf(args.url).trim() || '—', dir: ''};
             case 'hidden_browser_read':
                 return {primary: aiTextOf(args.url).trim() || '—', dir: ''};
+            case 'browser_batch': return {primary: (Array.isArray(args.steps) ? args.steps.length : 0) + ' 步 · 依次执行', dir: ''};
             case 'browser_click': case 'browser_type':
                 return {primary: aiTextOf(args.selector).trim() || (aiTextOf(args.text).trim() ? '「' + aiTextOf(args.text).trim().slice(0, 40) + '」' : '—'), dir: ''};
             case 'browser_hover': case 'browser_select':

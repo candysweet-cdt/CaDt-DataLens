@@ -130,6 +130,18 @@ async function showBrowserMoreMenu(doc?: any, anchor?: any) {
     const url = target ? browserTargetUrl(target) : '';
     const rect = anchor.getBoundingClientRect();
     await hideBrowserBeforeMenu(doc);
+    let operations:any=null;
+    try {
+        if (deps.backend.BrowserConfigureActions && deps.backend.BrowserState)
+            operations=await Promise.race([deps.backend.BrowserState(doc.id),
+                new Promise(resolve=>setTimeout(()=>resolve(null),BROWSER_MENU_HIDE_TIMEOUT))]);
+    } catch { /* Older hosts keep their ordinary menu. */ }
+    const configure=async(batch:boolean,cursor:boolean)=>{
+        try {
+            await deps.backend.BrowserConfigureActions(doc.id,batch,cursor);
+            deps.flash?.('本标签：批量操作'+(batch?'开启':'关闭')+'，页内光标'+(cursor?'开启':'关闭'));
+        } catch { deps.flash?.('网页已切换或当前版本不支持此设置',true); }
+    };
     deps.ctxMenu.open([
         {label: '用默认浏览器打开', icon: 'browser', disabled: !url, action: () => openBrowserExternally(doc)},
         {label: '复制网页地址', icon: 'copy', disabled: !target, action: () => deps.copyText(target, '网页地址')},
@@ -138,6 +150,13 @@ async function showBrowserMoreMenu(doc?: any, anchor?: any) {
         {label: '刷新页面', icon: 'refresh', action: () => deps.backend.BrowserReload(doc.id).catch(() => {})},
         {label: '停止加载', icon: 'close', disabled: !doc.loading, action: () => deps.backend.BrowserStop(doc.id).catch(() => {})},
         {sep: true},
+        ...(operations?.pageEpoch ? [
+            {label:'允许 AI 批量筛选（仅此标签）',checked:operations.batchEnabled!==false,
+                action:()=>configure(operations.batchEnabled===false,!!operations.actionCursor)},
+            {label:'显示 AI 页内光标（仅此标签）',icon:'cursor',checked:!!operations.actionCursor,
+                action:()=>configure(operations.batchEnabled!==false,!operations.actionCursor)},
+            {sep:true},
+        ]:[]),
         // 后台刷新（行为偏好，全局同步）：勾选态即当前设置，点一下切换
         {
             label: '后台刷新非活动标签',
@@ -391,7 +410,7 @@ function createBrowserView(doc?: any) {
         b.className = 'browser-btn';
         // 项目统一走全局 tooltip（data-tip 驱动），别用原生 title——此前 title 参数
         // 收了却没写上去，导致后退/前进/刷新/更多等按钮悬停都没提示。
-        if (title) b.dataset.tip = title;
+        if (title) {b.dataset.tip = title; b.setAttribute?.('aria-label', title);}
         // 气泡往上弹：工具栏下方紧贴 WebView2 原生控件（独立 HWND 恒盖主 WebView，
         // DOM 的 z-index 压不过），默认往下弹会被网页整块盖住看不见。
         b.dataset.tipPlacement = 'top';

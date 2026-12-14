@@ -182,10 +182,15 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     async function ensureBrowserTab(session: any, options?: {mode?: 'tab' | 'background'}) {
         if (!view) throw new Error('浏览器宿主不可用');
         if (session.browserTabId) {
+            const boundId=session.browserTabId;
+            const adopted=!!session.browserTabAdopted;
             try {
-                const st = await backend.BrowserState(session.browserTabId);
-                if (st && st.id) return {id: session.browserTabId, state: st};
+                const st = await backend.BrowserState(boundId);
+                if (st && st.id===boundId && session.browserTabId===boundId && !!session.browserTabAdopted===adopted) {
+                    return {id: boundId, state: st};
+                }
             } catch (e) { /* 标签页可能已被用户手动关闭：下面重建 */ }
+            if (session.browserTabId!==boundId || !!session.browserTabAdopted!==adopted) throw new Error('浏览器绑定已变化');
             session.browserTabId = '';
         }
         if (session[stewardTarget]) throw new Error('管家专属网页未就绪，不自动重开');

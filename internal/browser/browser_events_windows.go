@@ -135,6 +135,7 @@ type browserEventHandler struct {
 	iid      windows.GUID
 	logf     func(level, format string, args ...any)
 	onInvoke func(sender, args uintptr)
+	onArgs   func(args unsafe.Pointer) // callback-scoped COM argument, never retained
 }
 
 var browserEventVtblStatic = browserEventVtbl{
@@ -176,8 +177,7 @@ func browserEventHandlerQueryInterface(this, refiid, object uintptr) uintptr {
 	return 0
 }
 
-func browserEventHandlerInvoke(this, sender, args uintptr) uintptr {
-	h := (*browserEventHandler)(unsafe.Pointer(this))
+func browserEventHandlerInvoke(h *browserEventHandler, sender uintptr, args unsafe.Pointer) uintptr {
 	defer func() {
 		if r := recover(); r != nil {
 			if h.logf != nil {
@@ -185,8 +185,10 @@ func browserEventHandlerInvoke(this, sender, args uintptr) uintptr {
 			}
 		}
 	}()
-	if h.onInvoke != nil {
-		h.onInvoke(sender, args)
+	if h.onArgs != nil {
+		h.onArgs(args)
+	} else if h.onInvoke != nil {
+		h.onInvoke(sender, uintptr(args))
 	}
 	return 0
 }

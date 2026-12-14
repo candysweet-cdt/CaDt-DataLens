@@ -113,10 +113,13 @@ BridgeEnabled
 BridgeOutbound
 BridgeSetEnabled
 BridgeTake
+BrowserAction
 BrowserCallCDP
+BrowserCancelAction
 BrowserCaptureScreenshot
 BrowserClose
 BrowserCloseByOwner
+BrowserConfigureActions
 BrowserEnsureZ
 BrowserEval
 BrowserFocus

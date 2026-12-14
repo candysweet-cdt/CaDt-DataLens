@@ -46,6 +46,7 @@ export type AppBundleDeps = {
     appControlOn: () => boolean;
     /** 宿主动作桥 + 已注册动作名。 */
     host: {
+        releaseBrowserActions?: (id:string)=>Promise<void>;
         /** 执行宿主动作（不存在 = 当前宿主不支持）；第 5 参是高危动作的审批发起口。 */
         run: (action: string, params: Record<string, unknown>, scope: string, sessionId: string,
             approve: (spec: unknown) => Promise<unknown>) => Promise<HostActionResult | string>;
@@ -295,10 +296,17 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
             if (ctx && ctx.session && (action === 'open_browser_tab' || action === 'adopt_browser_tab' || action === 'close_browser_tab')) {
                 const nextId = resolveSessionBrowserTabId(action, params, result, ctx.session.browserTabId);
                 const nextAdopted = resolveBrowserTabAdoption(action, result, ctx.session.browserTabAdopted);
+                const previous=ctx.session.browserTabId;
                 if (nextId !== ctx.session.browserTabId || nextAdopted !== ctx.session.browserTabAdopted) {
                     ctx.session.browserTabId = nextId;
                     ctx.session.browserTabAdopted = nextAdopted;
                     deps.persistSessions();
+                    // A pending receipt must never continue into an adopted tab.
+                    for (const id of new Set([previous,nextAdopted?nextId:null])) {
+                        if (id && deps.host.releaseBrowserActions)
+                            // 忽略原因：清理旧标签页的待处理回执是尽力而为，失败不阻断新标签页接管。
+                            await deps.host.releaseBrowserActions(id).catch(()=>{});
+                    }
                 }
             }
             return result === undefined ? 'OK' : (typeof result === 'string' ? result : JSON.stringify(result));

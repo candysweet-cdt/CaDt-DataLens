@@ -2901,6 +2901,9 @@ const mockBackend: any = {
         const placeInfo = (window.__mockBrowserPlace && window.__mockBrowserPlace.get(id)) || {place: 'detached', visible: false};
         return {id, url: tab.url, title: tab.title, canGoBack: false, canGoForward: false, loading: false, ...placeInfo};
     },
+    async BrowserAction() { return {status: 'not_sent', reason: 'native_browser_required'}; },
+    async BrowserCancelAction() {},
+    async BrowserConfigureActions() {throw new Error('需要原生浏览器');},
     async BrowserEval(id: any, script: any) {
         const s = String(script);
         // browser_wait / scroll / hover / select / 按文本点击都靠 JSON.stringify({ok:...}) 回执：
@@ -3143,6 +3146,9 @@ const mockBackend: any = {
             // rev 是内容指纹，没变时前端跳过整轮重贴。mock 的条目固定，指纹只随分支变。
             head: 'mock-head',
             rev: 'mock:' + branch,
+            changesTotal: 5,
+            untrackedTotal: 1,
+            truncated: false,
             entries: [
                 {path: dir + '\\sample.json', state: 'modified'},
                 {path: dir + '\\sample.yaml', state: 'added'},
@@ -3272,8 +3278,8 @@ const mockBackend: any = {
         throw new Error('mock 环境不读取视频');
     },
     // read_image 的网图通道：dev 下给一张 8×8 png 占位，不真联网
-    async WebFetchImage(url: any) {
-        window.__mockWebFetchImage = {url};
+    async WebFetchImage(url: any, timeoutMs: any) {
+        window.__mockWebFetchImage = {url, timeoutMs};
         return {
             url,
             finalUrl: url,
@@ -3758,8 +3764,8 @@ const mockBackend: any = {
     async WebMTTranslate(text: string, targetLang: string, sourceLang: string, engine: string) {
         return {text: '（mock 翻译）' + String(text || ''), engine: engine || 'webmt-google', targetLang, sourceLang};
     },
-    async WebSearch(query: any, maxResults: any) {
-        window.__mockWebSearch = {query, maxResults};
+    async WebSearch(query: any, maxResults: any, timeoutMs: any) {
+        window.__mockWebSearch = {query, maxResults, timeoutMs};
         return {
             query,
             engine: 'bing',
@@ -3780,8 +3786,8 @@ const mockBackend: any = {
             ].slice(0, maxResults || 8),
         };
     },
-    async WebFetch(url: any, maxChars: any) {
-        window.__mockWebFetch = {url, maxChars};
+    async WebFetch(url: any, maxChars: any, timeoutMs: any) {
+        window.__mockWebFetch = {url, maxChars, timeoutMs};
         return {
             url,
             finalUrl: url,
@@ -4023,7 +4029,7 @@ const mockBackend: any = {
         }
         mcpServers.windows = {command: 'C:\\mock\\CaDt-DataLens.exe', args: ['--desktop-worker'], enabled: true,
             enabledTools: ['Observe', 'Act', 'Verify', 'Batch', 'Snapshot', 'Screenshot', 'Find', 'Click', 'Type']};
-        return {version: 1, desktopGo: true, mcpServers};
+        return {version: 1, desktopGo: true, desktopOverlay: (window as any).__mockDesktopOverlay !== false, mcpServers};
     },
     // MCP 运行态快照：mock 没有真实 server 进程，返回空列表 + enabled=true，
     // 让 getState().loaded=true，桌面判定不会因「快照没拉到」误报。
@@ -5233,7 +5239,7 @@ const mockBackend: any = {
         window.__mockPatches = (window.__mockPatches || []).filter((p: any) => p.id !== id);
     },
     // ---- MCP：接真实服务器的通道一律显式报错，其余给可信空壳 ----
-    async MCPCallTool(publicName: any, args: any) {
+    async MCPCallTool(publicName: any, args: any, timeoutMs: any) {
         // 形状同 Go 的 mcp.CallResult（text / isError / image）：mock 不产生结果图。
         return {text: '(mock) ' + String(publicName) + ' 已收到调用参数：' + String(args || '{}'), isError: false, image: null};
     },
@@ -5258,7 +5264,10 @@ const mockBackend: any = {
     },
     async MCPRestartServer(name: any) { return null; },
     async MCPSetServerEnabled(name: any, enabled: any) { return null; },
-    async MCPWriteConfig(cfg: any) { return null; },
+    async MCPWriteConfig(cfg: any) {
+        if (cfg && typeof cfg.desktopOverlay === 'boolean') (window as any).__mockDesktopOverlay = cfg.desktopOverlay;
+        return null;
+    },
     // P4：Registry 浏览（dev：静态候选，足够冒烟搜索→点选→填字段链路）。
     async MCPRegistrySearch(query: any, limit: any) {
         const q = String(query || '').toLowerCase();

@@ -6,17 +6,27 @@ export type Model = {key:string; account:string; modelId:string; provider:string
 export type Grant = {id:string; root:string; version:string; scope:'read'|'edit'};
 export type Tool = {name:string; description:string; parameters:Record<string,unknown>};
 export type Call = {id:string; name:string; arguments:string};
-export type Ticket = {id:string; owner:string; state:string; tab:string; profile:string; at:number; target:string};
+export type Ticket = {id:string; owner:string; state:string; tab:string; profile:string; at:number; target:string; taskId?:string; questionId?:string};
+export type Limits={parallel:number; children:number; rounds:number; daily:number; tokens:number};
+export type Work={id:string; ticket:string; call:Call; tool:Tool};
+export type Note={id:string; text:string; at:number; source:string; kind?:string; due?:number;
+    archived?:boolean; deleted?:boolean; previous?:string; notified?:boolean};
 export type Task = {
+    root?:string; parent?:string; requestId?:string; host?:string; summary?:string;
+    prompt?:{id:string; text:string; options?:string[]; reportId?:string; handoff?:string};
+    steps?:{at:number;kind:string;ref:string}[]; agentRoute?:Model;
     id:string; at:number; route:Model; user:string; answer:string; status:string; reason?:string;
-    targets:Grant[]; rounds:number; tokens:number; browser:boolean;
+    targets:Grant[]; rounds:number; tokens:number; browser:boolean; webActions?:boolean;
     evidence:{name:string; target:string; state:string; at:number}[];
 };
 export type Snapshot = {
+    work?:Work[]; limits:Limits; candidates?:Model[];
+    notices?:{id:string;at:number;text:string;ref:string;unread:boolean}[];
+    attempts?:{rootTaskId:string;agentId?:string;callKind:string;model:string;ts:number;charged:number;known:boolean;requestState:string;statusCode:number}[];
     watches?:import('./watch.ts').Watch[];
     owner:string; revision:number; identity:{id:string; sessionId:string; name:string};
     grants:Grant[]; tasks:Task[]; models?:Model[]; binding?:Model; calls?:Call[];
-    notes:{id:string; text:string; at:number; source:string}[];
+    notes:Note[];
     browser:string; browsers?:Ticket[]; taskId?:string; ticket?:Ticket; rules?:unknown;
 };
 export type Command = (op:string, values?:Record<string,unknown>)=>Promise<Snapshot>;
@@ -34,7 +44,7 @@ export type Host = {
 };
 export type Review = {title:string; detail:string; targets?:Grant[]; label:string; deny:string};
 export type Ask = (info:Review)=>Promise<{yes:boolean; target?:string}>;
-export const running = (t:Task) => ['queued','thinking','waiting','executing'].includes(t.status);
+export const running = (t:Task) => ['queued','thinking','waiting','executing','joining'].includes(t.status);
 
 // 执行 facade：把管家任务的一个授权目标包装成宿主工具链（toolsForScope / executeTool）
 // 认得的 session 形状——它是本模块与 ai-panel 的隐式契约，不是普通会话。
@@ -66,6 +76,7 @@ export function catalog(host: Pick<Host,'toolsForScope'>, task:Task, sessions:Ma
     for (const session of sessions.values()) {
         const defs = host.toolsForScope(session.scope,!!session.planMode,session);
         for (const def of defs) {
+            if (def.name==='browser_batch') continue;
             const browser = def.name.startsWith('browser_');
             if (session[stewardTarget].id==='browser' && !browser) continue;
             if ((browser || def.name==='hidden_browser_read') && !task.browser) continue;
@@ -76,6 +87,7 @@ export function catalog(host: Pick<Host,'toolsForScope'>, task:Task, sessions:Ma
 }
 
 export function checkAction(host: Pick<Host,'getWindowWorkspaceForScope'>, session:any, name:string, args:any) {
+    if(name==='browser_batch') throw new Error('管家请使用逐项授权的浏览器工具');
     const root=session[stewardTarget].root;
     if(!root && !name.startsWith('browser_')) throw new Error('此操作必须选择工作区');
     if(name==='app_control') {

@@ -180,6 +180,8 @@ export function buildTextClickScript(text: unknown): string {
         ' if (!cands.length) return JSON.stringify({ok: false, message: "未找到包含该文本的可见可点击元素"});' +
         ' cands.sort((a, b) => textOf(a).length - textOf(b).length || a.children.length - b.children.length);' +
         ' const el = cands[0];' +
+        ' if (cands.some(other => other!==el && textOf(other).length===textOf(el).length && !other.contains(el) && !el.contains(other))) return JSON.stringify({ok:false,message:"有多个同名目标，请改用唯一选择器"});' +
+        ' if (el.matches(":disabled,[aria-disabled=true]")) return JSON.stringify({ok:false,message:"元素不可用"});' +
         ' el.scrollIntoView({block: "center", inline: "nearest"});' +
         ' el.click();' +
         ' return JSON.stringify({ok: true, tag: el.tagName, text: textOf(el).slice(0, 60)});' +

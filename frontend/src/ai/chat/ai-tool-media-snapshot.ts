@@ -74,10 +74,10 @@ export function createAIToolMedia(deps: AIToolMediaDeps): AIToolMedia {
         return out;
     }
 
-    // 只对 browser_* 与 hidden_browser_read 取（动作/观察口），不给其它工具白加一次状态查询。
+    // 隐藏只读实例与可见标签没有关联，绝不把用户当前页面拼到隐藏读取的回执中。
     async function snapshotPageState(toolName: any, session: any): Promise<any> {
         const tool = String(toolName || '');
-        if (!tool.startsWith('browser_') && tool !== 'hidden_browser_read') return null;
+        if (!tool.startsWith('browser_')) return null;
         const tabId = session && session.browserTabId;
         if (!tabId) return null;
         try {
@@ -90,6 +90,7 @@ export function createAIToolMedia(deps: AIToolMediaDeps): AIToolMedia {
     }
 
     async function attach(toolName: any, base: AIToolMediaBaseline): Promise<[any[], any]> {
+        if (toolName === 'hidden_browser_read') return [[], null];
         return [snapshotAttachedMedia(base), await snapshotPageState(toolName, base && base.session)];
     }
 

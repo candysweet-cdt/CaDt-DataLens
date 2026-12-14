@@ -68,6 +68,7 @@ func (h *Host) BrowserStartPick(id string, script string) error {
 		}
 		inst.pickScriptID = scriptID
 		inst.picking = true
+		clearBrowserCue(inst, false)
 		// 已存在的顶层文档不会触发 document created：立刻注入一次。
 		// 先置 picking 再执行——脚本可能马上回传（例如页面已经有点击在途）。
 		handler, err := wvCallExecScriptStart(inst.webview, script)

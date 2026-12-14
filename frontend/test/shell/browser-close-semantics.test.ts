@@ -106,7 +106,8 @@ test('真实管家端口 → 应用动作：专属 profile 只按需打开，普
     const ticket: Ticket = {id: 'lease', owner: 'win', state: 'opening', tab: '',
         profile: 'steward-' + 'a'.repeat(40), target: 'web', at: 0};
     const snapshot: Snapshot = {owner: 'win', revision: 1, identity: {id: 'i', name: 'T', sessionId: 's'},
-        grants: [], tasks: [], notes: [], browser: '', browsers: []};
+        grants: [], tasks: [], notes: [], browser: '', browsers: [],
+        limits:{parallel:3,children:3,rounds:8,tokens:120000,daily:48}};
     const docs = [{id: 'old', browser: true, aiSessionId: 's', browserProfile: 'sess-s'}];
     const released: string[] = [];
     const unused = () => assert.fail('不能借用个人标签或走其他动作');

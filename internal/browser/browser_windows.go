@@ -255,6 +255,7 @@ const (
 )
 
 type browserInstance struct {
+	ops        browserOperations
 	deps       Deps
 	id         string
 	profileKey string
@@ -526,9 +527,15 @@ func browserCreateOnHost(inst *browserInstance, hwnd uintptr) error {
 	c.DataPath = inst.profileDir()
 	c.NavigationCompletedCallback = func(sender *edge.ICoreWebView2, args *edge.ICoreWebView2NavigationCompletedEventArgs) {
 		browserCallbackGuard(inst, "NavigationCompleted", func() {
+			if inst.ops.navID != 0 {
+				if id, err := wvNavCompletedID(args); err == nil && id != inst.ops.navID {
+					return // A 的迟到完成事件不能解除 B 的导航屏障。
+				}
+			}
+			inst.ops.epoch++
 			inst.loading = false
 			if ok, status := wvNavCompletedStatus(args); !ok {
-				inst.logf("WARN", "browser-%s：页面加载失败（WebErrorStatus=%d，url=%s）", inst.id, status, inst.url)
+				inst.logf("WARN", "browser-%s：页面加载失败（WebErrorStatus=%d）", inst.id, status)
 			}
 			browserRefreshState(inst)
 			// 导航会重置页面缩放，固定视口必须重放一次，否则新页面回到 100% 后被可视框裁掉
@@ -584,6 +591,7 @@ func browserCreateOnHost(inst *browserInstance, hwnd uintptr) error {
 	}
 	inst.controller = ctrl
 	inst.webview = wv
+	installBrowserOperations(inst)
 	if err := wvInitScript(wv, `window.__cadtHost = 'datalens';`); err != nil {
 		return err
 	}
@@ -632,6 +640,13 @@ func (h *Host) BrowserOpen(ctx context.Context, id, url, profileKey string) (map
 	if browserInstances[id] != nil {
 		browserMu.Unlock()
 		return nil, fmt.Errorf("浏览器标签页 %s 已存在", id)
+	}
+	// 不同 id 经目录字符清洗、截断、大小写折叠后也可能共享一份登录态。
+	for _, existing := range browserInstances {
+		if strings.EqualFold(sanitizeBrowserProfileKey(id+"_"+profileKey), sanitizeBrowserProfileKey(existing.id+"_"+existing.profileKey)) {
+			browserMu.Unlock()
+			return nil, fmt.Errorf("浏览器分区已占用，请重新创建标签页")
+		}
 	}
 	inst := &browserInstance{deps: h.deps, id: id, profileKey: profileKey, url: url, emit: h.emit}
 	browserInstances[id] = inst
@@ -701,7 +716,7 @@ func (h *Host) BrowserNavigate(id string, url string) error {
 		if taskErr = wvNavigate(inst.webview, url); taskErr != nil {
 			return
 		}
-		inst.logf("INFO", "browser-%s：导航 %s", id, url)
+		inst.logf("INFO", "browser-%s：发起导航", id)
 		// 让前端立刻拿到 loading=true（「停止加载」可用），完成回调会再发一次 loading=false
 		browserNotifyLoading(inst)
 		// 任务内泵等导航完成（回调依赖宿主线程泵）；超时不视为错误，状态事件照发
@@ -810,6 +825,8 @@ func (h *Host) BrowserState(id string) (map[string]interface{}, error) {
 			// 呈现状态：attached=挂在当前内容区 / stowed=后台离屏渲染 / detached=隐藏。
 			// HUD「终端」弹层据此显示「后台运行 / 你正在查看」。
 			"place": inst.place, "visible": inst.visible,
+			"pageEpoch": inst.ops.version(), "picking": inst.picking,
+			"batchEnabled": !inst.ops.disableBatch, "actionCursor": inst.ops.cursor,
 		}
 	})
 	if jobErr != nil {
@@ -864,6 +881,16 @@ func (h *Host) BrowserCaptureScreenshot(id string) (string, error) {
 			taskErr = browserWrapErr(id, nil)
 			return
 		}
+		if inst.ops.capturing {
+			taskErr = fmt.Errorf("页面正在抓取")
+			return
+		}
+		inst.ops.capturing = true
+		defer func() { inst.ops.capturing = false }()
+		if !clearBrowserCue(inst, true) || browserGet(id) != inst {
+			taskErr = fmt.Errorf("页面尚未完成干净重绘，请稍后重新截图")
+			return
+		}
 		wasHidden := !inst.visible
 		if wasHidden {
 			// 保留当前固定视口，只把控件挪到屏外并 Show
@@ -901,7 +928,16 @@ func (h *Host) BrowserSnapshot(id string) (string, error) {
 		if inst == nil || inst.webview == nil || !inst.visible || inst.place != browserPlaceAttached {
 			return
 		}
-		shot, err := wvCaptureScreenshot(inst.webview, browserSnapshotTimeout)
+		if inst.ops.capturing {
+			return
+		}
+		inst.ops.capturing = true
+		defer func() { inst.ops.capturing = false }()
+		deadline := time.Now().Add(browserSnapshotTimeout)
+		if !clearBrowserCue(inst, true) || browserGet(id) != inst || time.Now().After(deadline) {
+			return
+		}
+		shot, err := wvCaptureScreenshot(inst.webview, time.Until(deadline))
 		if err != nil || browserCaptureLooksBlank(shot) {
 			return
 		}
@@ -1021,6 +1057,7 @@ func browserPickZAnchor(inst *browserInstance) uintptr {
 // 固定为该尺寸；传 0 / 负数表示自适应（清除固定视口，ZoomFactor 复位为 1），
 // 物理尺寸沿用最近一次摆位，没有历史尺寸时用默认 1280×800。
 func browserStowControl(inst *browserInstance, viewportWidth int, viewportHeight int) {
+	clearBrowserCue(inst, false)
 	if inst == nil || inst.chromium == nil || inst.controller == nil {
 		return
 	}
@@ -1121,6 +1158,7 @@ const browserResizeNudgeDelay = 120 * time.Millisecond
 // browserDetachControl 显式隐藏控件（异常路径 / 兼容旧 BrowserSetVisible 绑定）。
 // 后台标签不走这里——它们停在客户区外继续渲染。
 func browserDetachControl(inst *browserInstance) {
+	clearBrowserCue(inst, false)
 	if inst == nil || inst.chromium == nil {
 		return
 	}
@@ -1315,6 +1353,10 @@ func browserDestroyOnHost(inst *browserInstance) {
 		}
 		inst.controller = nil
 		inst.webview = nil
+	}
+	if inst.ops.nav != nil {
+		browserHandlerReleaseAll([]*browserEventHandler{inst.ops.nav})
+		inst.ops.nav = nil
 	}
 }
 

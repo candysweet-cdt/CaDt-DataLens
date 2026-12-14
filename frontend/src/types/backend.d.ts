@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，522 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，525 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 332 / 含 unknown 190 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 334 / 含 unknown 191 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -213,10 +213,14 @@ export interface Backend {
     BridgeSetEnabled(enabled: boolean): Promise<void>;
     /** @go BridgeTake(ownedSessionIDs []string) → ([]bridgembox.Message, error) // 待补: Message */
     BridgeTake(ownedSessionIDs: string[]): Promise<unknown[]>;
+    /** @go BrowserAction(ctx context.Context, id string, epoch string, opID string, request string, timeoutMs int) → (map[string]any, error) */
+    BrowserAction(id: string, epoch: string, opID: string, request: string, timeoutMs: number): Promise<Record<string, unknown>>;
     BrowserCallCDP(id: string, method: string, paramsJSON: string): Promise<string>;
+    BrowserCancelAction(id: string, opID: string): Promise<void>;
     BrowserCaptureScreenshot(id: string): Promise<string>;
     BrowserClose(id: string): Promise<void>;
     BrowserCloseByOwner(hwnd: number): Promise<number>;
+    BrowserConfigureActions(id: string, batch: boolean, cursor: boolean): Promise<void>;
     BrowserEnsureZ(id: string): Promise<void>;
     BrowserEval(id: string, script: string): Promise<string>;
     BrowserFocus(id: string): Promise<void>;
@@ -324,18 +328,18 @@ export interface Backend {
     ExportDebugConsoleLog(defaultName: string, content: string): Promise<string>;
     ExportStructureDir(dir: string): Promise<string>;
     ExportStructureText(defaultName: string, content: string): Promise<string>;
-    /** @go ExternalASR(name string, path string, wavBase64 string) → (map[string]interface{}, error) */
-    ExternalASR(name: string, path: string, wavBase64: string): Promise<Record<string, unknown>>;
-    /** @go ExternalASRRecording(baseURL string, wavBase64 string) → (map[string]interface{}, error) */
-    ExternalASRRecording(baseURL: string, wavBase64: string): Promise<Record<string, unknown>>;
-    /** @go ExternalFetch(rawURL string, maxChars int) → (map[string]interface{}, error) */
-    ExternalFetch(rawURL: string, maxChars: number): Promise<Record<string, unknown>>;
-    /** @go ExternalOCR(path string, purpose string) → (map[string]interface{}, error) */
-    ExternalOCR(path: string, purpose: string): Promise<Record<string, unknown>>;
-    /** @go ExternalSearch(query string, maxResults int) → (map[string]interface{}, error) */
-    ExternalSearch(query: string, maxResults: number): Promise<Record<string, unknown>>;
-    /** @go ExternalTTS(workspace string, text string, voice string) → (map[string]interface{}, error) */
-    ExternalTTS(workspace: string, text: string, voice: string): Promise<Record<string, unknown>>;
+    /** @go ExternalASR(name string, path string, wavBase64 string, timeoutMs int) → (map[string]interface{}, error) */
+    ExternalASR(name: string, path: string, wavBase64: string, timeoutMs: number): Promise<Record<string, unknown>>;
+    /** @go ExternalASRRecording(baseURL string, wavBase64 string, timeoutMs int) → (map[string]interface{}, error) */
+    ExternalASRRecording(baseURL: string, wavBase64: string, timeoutMs: number): Promise<Record<string, unknown>>;
+    /** @go ExternalFetch(rawURL string, maxChars int, timeoutMs int) → (map[string]interface{}, error) */
+    ExternalFetch(rawURL: string, maxChars: number, timeoutMs: number): Promise<Record<string, unknown>>;
+    /** @go ExternalOCR(path string, purpose string, timeoutMs int) → (map[string]interface{}, error) */
+    ExternalOCR(path: string, purpose: string, timeoutMs: number): Promise<Record<string, unknown>>;
+    /** @go ExternalSearch(query string, maxResults int, timeoutMs int) → (map[string]interface{}, error) */
+    ExternalSearch(query: string, maxResults: number, timeoutMs: number): Promise<Record<string, unknown>>;
+    /** @go ExternalTTS(workspace string, text string, voice string, timeoutMs int) → (map[string]interface{}, error) */
+    ExternalTTS(workspace: string, text: string, voice: string, timeoutMs: number): Promise<Record<string, unknown>>;
     /** @go ExtractDocumentText(path string) → (*ReadingDocumentText, error) // 待补: ReadingDocumentText */
     ExtractDocumentText(path: string): Promise<unknown>;
     /** @go FindFiles(root string, pattern string, maxResults int) → (*FindFilesResult, error) // 待补: FindFilesResult */
@@ -470,8 +474,8 @@ export interface Backend {
     /** @go ListTimers() → ([]Info, error) // 待补: Info */
     ListTimers(): Promise<unknown[]>;
     LogFrontend(level: string, message: string): Promise<void>;
-    /** @go MCPCallTool(publicName string, args string) → (CallResult, error) // 待补: CallResult */
-    MCPCallTool(publicName: string, args: string): Promise<unknown>;
+    /** @go MCPCallTool(publicName string, args string, timeoutMs int) → (CallResult, error) // 待补: CallResult */
+    MCPCallTool(publicName: string, args: string, timeoutMs: number): Promise<unknown>;
     MCPDesktopControl(session: string, active: boolean): Promise<void>;
     MCPDesktopHeartbeat(owner: string): Promise<boolean>;
     /** @go MCPDesktopPlan() → (Plan) // 待补: Plan */
@@ -740,14 +744,14 @@ export interface Backend {
     WatchWipeguardRoot(root: string): Promise<void>;
     WatchWorkspace(root: string): Promise<void>;
     WatchWorkspaceFor(owner: string, root: string): Promise<void>;
-    /** @go WebFetch(rawURL string, maxChars int) → (map[string]interface{}, error) */
-    WebFetch(rawURL: string, maxChars: number): Promise<Record<string, unknown>>;
-    /** @go WebFetchImage(rawURL string) → (map[string]interface{}, error) */
-    WebFetchImage(rawURL: string): Promise<Record<string, unknown>>;
+    /** @go WebFetch(rawURL string, maxChars int, timeoutMs int) → (map[string]interface{}, error) */
+    WebFetch(rawURL: string, maxChars: number, timeoutMs: number): Promise<Record<string, unknown>>;
+    /** @go WebFetchImage(rawURL string, timeoutMs int) → (map[string]interface{}, error) */
+    WebFetchImage(rawURL: string, timeoutMs: number): Promise<Record<string, unknown>>;
     /** @go WebMTTranslate(text string, targetLang string, sourceLang string, engine string) → (webmt.Result, error) // 待补: Result */
     WebMTTranslate(text: string, targetLang: string, sourceLang: string, engine: string): Promise<unknown>;
-    /** @go WebSearch(query string, maxResults int) → (map[string]interface{}, error) */
-    WebSearch(query: string, maxResults: number): Promise<Record<string, unknown>>;
+    /** @go WebSearch(query string, maxResults int, timeoutMs int) → (map[string]interface{}, error) */
+    WebSearch(query: string, maxResults: number, timeoutMs: number): Promise<Record<string, unknown>>;
     WindowActivate(): Promise<void>;
     WindowFocusByName(name: string): Promise<boolean>;
     WindowList(): Promise<Record<string, string>[]>;

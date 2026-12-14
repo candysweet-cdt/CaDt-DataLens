@@ -5,6 +5,7 @@
 // 新增工具的完整接线清单见 AGENTS.md「AI 工具增删改」；漏接线的守卫是
 // frontend/test/ai/ai-tool-wiring.test.ts（目录 ↔ 档位下发 ↔ executeTool 分支 ↔ 工具卡元数据 ↔ 图标注册）。
 // appControlOn（设置 → AI → 权限 → AI 工具权限开关）与 mcpToolDefs（ai-mcp.js 缓存快照）经 ctx 注入。
+import {stewardTarget} from '../steward/context.ts';
 import {AI_WRITE_SCOPES} from '../core/ai-constants.ts';
 import {capabilityOfTool, resolveScopePolicy} from '../security/permission-policy.ts';
 // 显式 shell 的取值清单与审批口径同源：shellScriptPolicy 就按这份清单判定哪些值意味着
@@ -534,7 +535,7 @@ export const AI_TOOL_DEFS = {
     },
     run_command: {
         name: 'run_command',
-        description: "Run one command in the terminal and return the exit code, stdout, and stderr. Default shell priority: Git Bash → PowerShell 7 → Windows PowerShell → cmd; pass shell to force one. Use it for tests, builds, git inspection; interactive or long-running programs belong in background_command, and waits belong in start_timer countdown (never sleep or ping). Each command runs in its own process with cwd as its working directory (default the scope root; an isolated session defaults inside its isolation area — pass . for the main root); cd does not carry over, so pass cwd instead of probing with cd / pwd / echo. Output is captured already — do not redirect logs into files and read them back (a compound command cannot be analyzed statically and goes to manual approval). Approval: read-only commands and known low-risk command families run directly, dangerous ones (rm -rf, git reset --hard) ask once, the rest follow the project rules per command; a command with an explicit shell is treated as a script (destructive traits ask once, read-only scripts go to the classifier). Full access asks nothing. Git guard: in repositories the user registered in config.json gitGuard.roots, whole-file revert commands (any `git checkout`, `git restore` without --staged) are refused before a process starts — approval does not override it, and if the guard itself cannot run the command is refused too; reach for git switch / git stash -u / git show HEAD:<path> / git restore --staged instead.",
+        description: "Run one command in the terminal and return the exit code, stdout, and stderr. Default shell priority: Git Bash → PowerShell 7 → Windows PowerShell → cmd; pass shell to force one. Use it for tests, builds, git inspection; interactive or long-lived programs belong in background_command, and waits belong in start_timer countdown (never sleep or ping). Each command runs in its own process with cwd as its working directory (default the scope root; an isolated session defaults inside its isolation area — pass . for the main root); cd does not carry over, so pass cwd instead of probing with cd / pwd / echo. Output is captured already — do not redirect logs into files and read them back (a compound command cannot be analyzed statically and goes to manual approval). Approval: read-only commands and known low-risk command families run directly, dangerous ones (rm -rf, git reset --hard) ask once, the rest follow the project rules per command; a command with an explicit shell is treated as a script (destructive traits ask once, read-only scripts go to the classifier). Full access asks nothing. Git guard: in repositories the user registered in config.json gitGuard.roots, whole-file revert commands (any `git checkout`, `git restore` without --staged) are refused before a process starts — approval does not override it, and if the guard itself cannot run the command is refused too; reach for git switch / git stash -u / git show HEAD:<path> / git restore --staged instead.",
         parameters: {
             type: 'object',
             properties: {
@@ -853,8 +854,25 @@ export const AI_TOOL_DEFS = {
     },
     browser_snapshot: {
         name: 'browser_snapshot',
-        description: 'Read a structured snapshot of the current page: title, URL, a visible-text summary, and the links and interactive elements (inputs / buttons). This is the main way to learn what a page contains.',
-        parameters: {type: 'object', properties: {}},
+        description: 'Read visible page text and controls; no form values. Reuse snapshot as since with mode=changes, same root and cursor. Re-read after navigation or stale refs.',
+        parameters: {type:'object', properties:{
+            mode:{type:'string',description:'Content projection; default summary',enum:['summary','controls','text','links','changes']},
+            root:{type:'string',description:'Unique CSS selector'}, since:{type:'string',description:'Previous snapshot id'},
+            cursor:{type:'integer',description:'Next offset from snapshot',minimum:0,maximum:1000}, limit:{type:'integer',description:'Controls or links per page',minimum:1,maximum:30},
+        }},
+    },
+    browser_batch: {
+        name: 'browser_batch',
+        description: '1–8 ordered steps in your own existing tab, stopping on failure. Only ordinary page filters/search outside forms. Target a snapshot ref or unique #id; verify by newly visible #id. No navigation, scripts, credentials, account changes, submission, sending or payments. Never replay uncertain steps.',
+        parameters: {type:'object',additionalProperties:false,required:['steps'],properties:{
+            steps:{type:'array',description:'Unique step ids; type uses text, select uses value, scroll uses byPx, wait needs #id selector',minItems:1,maxItems:8,items:{type:'object',additionalProperties:false,required:['id','action'],properties:{
+                id:{type:'string'},action:{type:'string',enum:['type','select','click','hover','scroll','wait']},
+                selector:{type:'string'},ref:{type:'string'},text:{type:'string'},value:{type:'string'},
+                byPx:{type:'integer'},state:{type:'string',enum:['present','visible','enabled','hidden']},
+                timeoutMs:{type:'integer'},verify:{type:'string'},
+            }}},
+            after:{type:'string',description:'Final observation, default snapshot',enum:['snapshot','changes','none']},
+        }},
     },
     browser_screenshot: {
         name: 'browser_screenshot',
@@ -863,7 +881,7 @@ export const AI_TOOL_DEFS = {
     },
     browser_click: {
         name: 'browser_click',
-        description: 'Click a page element: pass selector to click the first element matching the CSS selector, or text to click by visible text (the smallest visible clickable element whose text equals or contains it — use it when a selector is hard to write). selector and text are mutually exclusive. Requires ask-every-time or above.',
+        description: 'Click a unique visible, enabled target by selector or text, not both. Use a unique CSS selector for ambiguous labels.',
         parameters: {
             type: 'object',
             properties: {
@@ -907,6 +925,7 @@ export const AI_TOOL_DEFS = {
             type: 'object',
             properties: {
                 selector: {type: 'string', description: 'CSS selector: wait for it to appear'},
+                state: {type: 'string', description: 'Required selector state, default present', enum: ['present','visible','hidden','enabled']},
                 text: {type: 'string', description: 'Visible text fragment: wait for it to appear'},
                 url: {type: 'string', description: 'Address fragment: wait until location.href contains it'},
                 timeoutMs: {type: 'integer', description: 'Timeout in ms (200–60000, default 5000)'},
@@ -1392,6 +1411,7 @@ export const AI_TOOL_CATALOG = {
     browser_back: {group: 'browser', blurb: 'Open and navigate'},
     browser_forward: {group: 'browser', blurb: 'Open and navigate'},
     browser_reload: {group: 'browser', blurb: 'Open and navigate'},
+    browser_batch: {group: 'browser', blurb: 'Run a bounded sequence of same-page filter actions with per-step authorization'},
     browser_snapshot: {group: 'browser', blurb: 'Read page structure: title, text, inputs, links'},
     browser_screenshot: {group: 'browser', blurb: 'Screenshot the page (attached to the conversation)'},
     browser_click: {group: 'browser', blurb: 'Select, type, press keys'},
@@ -1625,6 +1645,7 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
                 AI_TOOL_DEFS.browser_click, AI_TOOL_DEFS.browser_type, AI_TOOL_DEFS.browser_press_key,
                 AI_TOOL_DEFS.browser_hover, AI_TOOL_DEFS.browser_select,
                 AI_TOOL_DEFS.browser_resize);
+            if (!session?.[stewardTarget] && !session?.browserTabAdopted) list.push(AI_TOOL_DEFS.browser_batch);
         }
         // 补丁：计划模式下只给「预检」形态（dry_run，不落盘、不弹卡），批准计划后再真正出补丁；
         // 写权限档非计划模式保持原行为

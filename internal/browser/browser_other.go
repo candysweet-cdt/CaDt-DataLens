@@ -32,9 +32,21 @@ func (h *Host) BrowserEval(id string, script string) (string, error) {
 	return "", browserUnsupported()
 }
 
+func (h *Host) BrowserAction(ctx context.Context, id, epoch, opID, request string, timeoutMs int) (map[string]any, error) {
+	return nil, browserUnsupported()
+}
+
+func (h *Host) BrowserConfigureActions(ctx context.Context, id string, batch, cursor bool) error {
+	return browserUnsupported()
+}
+
+func (h *Host) BrowserCancelAction(ctx context.Context, id, opID string) error {
+	return browserUnsupported()
+}
+
 // BrowserStartPick / BrowserStopPick：页面元素拾取仅 Windows 可用。
 func (h *Host) BrowserStartPick(id string, script string) error { return browserUnsupported() }
-func (h *Host) BrowserStopPick(id string) error                { return browserUnsupported() }
+func (h *Host) BrowserStopPick(id string) error                 { return browserUnsupported() }
 
 func (h *Host) BrowserCallCDP(id string, method string, paramsJSON string) (string, error) {
 	return "", browserUnsupported()

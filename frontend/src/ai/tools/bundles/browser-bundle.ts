@@ -33,6 +33,8 @@ import {
     formatHiddenRead,
     WAIT_POLL_MS,
 } from '../ai-browser-tools.ts';
+import {browserPause,createBrowserSnapshots,isBrowserStopped,nativeBrowserOperation,pinnedPage,serialBrowserTools,waitOnPage} from '../browser-runtime.ts';
+import {createBrowserBatch} from '../browser-batch.ts';
 import {normalizeFileUrlTarget} from '../ai-file-tools.ts';
 import {normalizeAppMessage} from '../../security/ai-app-message.ts';
 import {
@@ -83,6 +85,7 @@ export type BrowserBundleDeps = {
     };
     /** 会话落盘（截图追加、标签页身份变更）。 */
     persistSessions: () => void;
+    queueImage?: (session:any, message:any) => void;
     /** 宿主 app_control 动作（close 走 close_browser_tab，带宿主侧 protectedId 守卫）。 */
     runHostAppAction: ((action: string, params: any) => Promise<any>) | null;
     /**
@@ -102,7 +105,24 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
         ? deps.onHiddenBrowserActivity
         : null;
 
-    return {
+    const snapshot=createBrowserSnapshots(deps);
+    const batch=createBrowserBatch(deps,snapshot);
+    // The cursor is deliberately optional. Only an explicit opt-in in this
+    // tab's toolbar can enable it. A grant never follows a page change.
+    async function recheck(ctx:any,tab:any,selector='') {
+        if (isBrowserStopped(ctx) || ctx.session.planMode) throw new Error('已停止，页面动作未发送');
+        if (!tab.state?.pageEpoch) return;
+        const now=await pinnedPage(deps,ctx,{id:tab.id});
+        if(now.pageEpoch!==tab.state.pageEpoch || now.url!==tab.state.url || deps.gate.scopeOf(ctx.session)==='read')
+            throw new Error('页面或权限已变化，操作未发送');
+        if (!selector || !tab.state.actionCursor || ctx.session.browserTabAdopted) return;
+        await nativeBrowserOperation(deps,ctx,now,'cursor',{selector},650);
+        const after=await pinnedPage(deps,ctx,{id:tab.id});
+        if(after.pageEpoch!==now.pageEpoch || after.url!==now.url || ctx.session.planMode || deps.gate.scopeOf(ctx.session)==='read')
+            throw new Error('页面或权限已变化，操作未发送');
+    }
+    return serialBrowserTools(deps, {
+        browser_batch: async (input:any,ctx:any) => batch(input,ctx),
         browser_navigate: async (input: any, ctx: any) => {
             let url = aiTextOf(input.url).trim();
             if (/^file:/i.test(url)) {
@@ -131,7 +151,8 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
                 mode: aiTextOf(input.mode).trim().toLowerCase() === 'background' ? 'background' : 'tab',
             });
             await backend.BrowserNavigate(tab.id, url);
-            await new Promise((resolve) => setTimeout(resolve, 400));
+            // BrowserNavigate already waits for NavigationCompleted (up to 3 s).
+            if (isBrowserStopped(ctx)) throw new Error('导航已发送，后续操作已停止');
             let st = null;
             try { st = await backend.BrowserState(tab.id); } catch (e) {}
             return '已导航：' + url + (st ? (String.fromCharCode(10) + '当前页面：' + (st.title || '（加载中）') + ' — ' + (st.url || url)) : '');
@@ -157,20 +178,24 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
 
         browser_snapshot: async (input: any, ctx: any) => {
             const tab = await tabs.ensure(ctx.session);
+            if (backend.BrowserAction && (tab as any).state?.pageEpoch) {
+                return snapshot(ctx,await pinnedPage(deps,ctx,tab),input);
+            }
+            if (Object.keys(input).length) throw new Error('当前内核不支持增量快照');
             const script = [
                 'JSON.stringify({',
                 'title: document.title,',
-                'url: location.href,',
+                'url: location.origin + location.pathname,',
                 'text: document.body ? document.body.innerText.slice(0, 4000) : "",',
                 'inputs: [...document.querySelectorAll("input,textarea,select,button,[role=button]")].slice(0, 30).map((el, i) => ({',
                 'tag: el.tagName,',
                 'type: el.type || "",',
                 'name: el.name || "",',
                 'id: el.id || "",',
-                'value: el.tagName === "INPUT" && el.type === "password" ? "(password)" : String(el.value || "").slice(0, 40),',
-                'selector: el.id ? ("#" + el.id) : (el.name ? ("[name=" + el.name + "]") : (el.tagName.toLowerCase() + ":nth-of-type(" + (i + 1) + ")"))',
+                'value: "",',
+                'selector: el.id ? ("#" + el.id) : (el.name ? ("[name=" + el.name + "]") : "")',
                 '})),',
-                'links: [...document.querySelectorAll("a")].slice(0, 30).map((a) => ({text: a.innerText.trim().slice(0, 60), href: a.href}))',
+                'links: [...document.querySelectorAll("a")].slice(0, 30).map((a) => ({text: a.innerText.trim().slice(0, 60), href: a.origin+a.pathname}))',
                 '})',
             ].join(' ');
             const raw = await backend.BrowserEval(tab.id, script);
@@ -191,8 +216,10 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
                 app: normalizeAppMessage({kind: 'browser', label: '浏览器截图', icon: 'camera'}),
                 ts: Date.now(),
             };
-            ctx.session.messages.push(imageMessage);
-            persistSessions();
+            if (isBrowserStopped(ctx) || (ctx.session.browserTabId && ctx.session.browserTabId!==tab.id))
+                throw new Error('已停止或页面切换，未附加截图');
+            if (deps.queueImage) deps.queueImage(ctx.session, {...imageMessage, sourceToolCallId:ctx.toolMessage?.toolCallId});
+            else {ctx.session.messages.push(imageMessage); persistSessions();}
             return '截图已捕获并作为图片附加到对话（下一轮请求模型可见）。';
         },
 
@@ -204,10 +231,11 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             const tab = await tabs.ensure(ctx.session);
             const actGate = await gate.act(ctx, 'browser_click', input, tab);
             if (actGate) return actGate;
+            await recheck(ctx,tab,selector);
             // 文本模式走「最小可点击元素」查找（选择器难写时更稳），选择器模式保持原行为
             const script = clickText
                 ? buildTextClickScript(clickText)
-                : '(() => { const el = document.querySelector(' + JSON.stringify(selector) + '); if (!el) return JSON.stringify({ok: false, message: "未找到元素"}); el.scrollIntoView({block: "center"}); el.click(); return JSON.stringify({ok: true, tag: el.tagName, text: String(el.innerText || "").slice(0, 60)}); })()';
+                : '(() => { const targets = document.querySelectorAll(' + JSON.stringify(selector) + '); const el=targets[0]; if (targets.length!==1 || !el.getClientRects().length || el.matches(":disabled,[aria-disabled=true]")) return JSON.stringify({ok:false,message:"需要唯一可见且可用的目标"}); el.scrollIntoView({block: "center"}); el.click(); return JSON.stringify({ok: true, tag: el.tagName, text: String(el.innerText || "").slice(0, 60)}); })()';
             const raw = await backend.BrowserEval(tab.id, script);
             const result = browserEvalObject(raw);
             if (!result || result.ok === false) throw new Error(result && result.message ? result.message : '点击失败');
@@ -221,7 +249,8 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             const tab = await tabs.ensure(ctx.session);
             const actGate = await gate.act(ctx, 'browser_type', input, tab);
             if (actGate) return actGate;
-            const script = '(() => { const el = document.querySelector(' + JSON.stringify(selector) + '); if (!el) return JSON.stringify({ok: false, message: "未找到元素"}); el.focus(); el.value = ' + JSON.stringify(text) + '; el.dispatchEvent(new Event("input", {bubbles: true})); el.dispatchEvent(new Event("change", {bubbles: true})); return JSON.stringify({ok: true, tag: el.tagName}); })()';
+            await recheck(ctx,tab,selector);
+            const script = '(() => { const targets = document.querySelectorAll(' + JSON.stringify(selector) + '); const el=targets[0]; if (targets.length!==1 || !el.getClientRects().length || el.matches(":disabled,[aria-disabled=true]") || el.readOnly || el.type==="file") return JSON.stringify({ok:false,message:"需要唯一可见且可写的输入框"}); const wanted=' + JSON.stringify(text) + '; el.focus(); el.value=wanted; el.dispatchEvent(new Event("input", {bubbles: true})); el.dispatchEvent(new Event("change", {bubbles: true})); if (!el.isConnected || el.value!==wanted) return JSON.stringify({ok:false,message:"已派发，值未保留，先检查页面再决定"}); return JSON.stringify({ok: true, tag: el.tagName}); })()';
             const raw = await backend.BrowserEval(tab.id, script);
             const result = browserEvalObject(raw);
             if (!result || result.ok === false) throw new Error(result && result.message ? result.message : '填入失败');
@@ -233,6 +262,7 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             const tab = await tabs.ensure(ctx.session);
             const actGate = await gate.act(ctx, 'browser_press_key', input, tab);
             if (actGate) return actGate;
+            await recheck(ctx,tab);
             const raw = await backend.BrowserEval(tab.id, buildPressKeyScript(key, input.modifiers));
             browserEvalObject(raw);
             return '已派发按键：' + describeKeyCombo(key, input.modifiers);
@@ -249,6 +279,14 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             const probe = buildWaitProbe(cond);
             const tab = await tabs.ensure(ctx.session);
             const startedAt = Date.now();
+            if (input.state && (!selector || !['present','visible','hidden','enabled'].includes(input.state)))
+                throw new Error('等待状态需要 selector 和有效的 state');
+            if (backend.BrowserAction && (tab as any).state?.pageEpoch && !(tab as any).state.loading && !urlPart) {
+                const ok=await waitOnPage(deps,ctx,await pinnedPage(deps,ctx,tab),{...cond,state:input.state},timeoutMs);
+                if (!ok) throw new Error('等待条件未满足、已取消或页面已切换，请重新读取');
+                return '已满足等待条件（'+(Date.now()-startedAt)+'ms）。';
+            }
+            if (input.state && input.state!=='present') throw new Error('带状态等待需要稳定页面，请先等待导航结束');
             let lastError = '';
             while (true) {
                 let ok = false;
@@ -267,7 +305,7 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
                         (lastError ? '；期间脚本报错：' + lastError : '') +
                         '。可先用 browser_snapshot 看当前页面状态，或加大 timeoutMs。');
                 }
-                await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS));
+                await browserPause(ctx, WAIT_POLL_MS);
             }
         },
 
@@ -285,6 +323,7 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             const tab = await tabs.ensure(ctx.session);
             const actGate = await gate.act(ctx, 'browser_hover', input, tab);
             if (actGate) return actGate;
+            await recheck(ctx,tab,selector);
             const result = browserEvalObject(await backend.BrowserEval(tab.id, script));
             if (!result || result.ok === false) throw new Error(result && result.message ? result.message : '悬停失败');
             return '已悬停：' + (result.tag || '元素') + (result.text ? '（' + result.text + '）' : '') +
@@ -297,6 +336,7 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             const tab = await tabs.ensure(ctx.session);
             const actGate = await gate.act(ctx, 'browser_select', input, tab);
             if (actGate) return actGate;
+            await recheck(ctx,tab,selector);
             const result = browserEvalObject(await backend.BrowserEval(tab.id, script));
             if (!result || result.ok === false) {
                 const options = Array.isArray(result && result.options)
@@ -360,6 +400,7 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             const tab = await tabs.ensure(ctx.session);
             const actGate = await gate.act(ctx, 'browser_resize', input, tab);
             if (actGate) return actGate;
+            await recheck(ctx,tab);
             const applied = tabs.host && typeof tabs.host.applyViewport === 'function'
                 ? await tabs.host.applyViewport(tab.id, {mode: 'fixed', width, height})
                 : null;
@@ -432,6 +473,7 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             const askWait = Number.isFinite(waitMs) && waitMs > 0 ? waitMs : 0;
             const askChars = Number.isFinite(maxChars) && maxChars > 0 ? maxChars : 0;
             // 通知 HUD 立刻催一次状态查询（实例可能还在排队 / 创建，HUD 会按节奏跟踪到出现）
+            if(isBrowserStopped(ctx) || ctx.session.id!==sessionId) throw new Error('隐藏读取已停止');
             if (onHiddenBrowserActivity) onHiddenBrowserActivity('start');
             let page;
             try {
@@ -439,7 +481,8 @@ export function createBrowserToolHandlers(deps: BrowserBundleDeps) {
             } finally {
                 if (onHiddenBrowserActivity) onHiddenBrowserActivity('end');
             }
+            if(isBrowserStopped(ctx) || ctx.session.id!==sessionId) throw new Error('隐藏读取已停止，结果已丢弃');
             return formatHiddenRead(page, url, {waitMs: askWait, maxChars: askChars});
         },
-    };
+    });
 }
