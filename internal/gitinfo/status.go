@@ -17,6 +17,8 @@ package gitinfo
 
 import (
 	"hash/fnv"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -64,6 +66,20 @@ func StatusFor(dir string) (*GitTreeStatus, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		status.Reason = "没有打开的目录"
+		return status, nil
+	}
+	// Plain workspaces also receive background explorer/status refreshes.
+	// Do not start a process to discover that there is no executable or
+	// no repository. GitRepoRoot includes ancestor and linked-tree markers.
+	if _, err := exec.LookPath("git"); err != nil {
+		status.Reason = gitProbeReason(dir, err)
+		return status, nil
+	}
+	if GitRepoRoot(dir) == "" {
+		status.Reason = "不在 git 仓库内"
+		if _, err := os.Stat(dir); err != nil {
+			status.Reason = gitProbeReason(dir, err)
+		}
 		return status, nil
 	}
 	root, branch, reason, err := repoProbe(dir)

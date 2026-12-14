@@ -1,5 +1,7 @@
 package gitinfo
 
+import "datalens/internal/isolation"
+
 // service.go：Wails 绑定承载类型（原根 gitinfo_app.go，37 条 Git 绑定）。
 // App 匿名嵌入 *Service 后方法自动进 *App 方法集，前端 FQN 仍是 main.App.Git<x>。
 // 工作树写静默钩子随 Deps 在构造期注入（不再是包级变量）。
@@ -7,16 +9,17 @@ package gitinfo
 
 // Service 是 Git 浅集成的绑定承载类型。
 type Service struct {
-	deps     Deps
-	status   *statusCache
-	headText *headTextCache
+	snapshots *isolation.Manager
+	deps      Deps
+	status    *statusCache
+	headText  *headTextCache
 	// run 是执行 git 的入口（gitRunOut 形态）；测试替换它来断言「命中缓存时不再拉起 git 进程」。
 	run func(dir string, args []string, timeoutMs int) (stdout, stderr string, code int, err error)
 }
 
 // New 构造绑定承载类型。
 func New(deps Deps) *Service {
-	return &Service{deps: deps, status: newStatusCache(), headText: newHeadTextCache(), run: gitRunOut}
+	return &Service{snapshots: isolation.New(), deps: deps, status: newStatusCache(), headText: newHeadTextCache(), run: gitRunOut}
 }
 
 // touch 标记一次会改动仓库状态的操作：前后各让状态缓存失效一次。
@@ -142,8 +145,8 @@ func (s *Service) GitPatchID(diffText string) (string, error) {
 
 // GitWorktreeMergeApply 审批通过后的应用换轨（S2）：按三方合并结果把选中文件写回主根
 // 工作区。与预检共用同一引擎（runMergeCore），应用瞬间重新跑合并保证一致性；不碰 index。
-func (s *Service) GitWorktreeMergeApply(dir, name, baseSha string, paths []string) (*GitWorktreeMergeApplyResult, error) {
-	return WorktreeMergeApply(dir, name, baseSha, paths)
+func (s *Service) GitWorktreeMergeApply(dir, name, baseSha string, paths []string, mode string) (*GitWorktreeMergeApplyResult, error) {
+	return WorktreeMergeApply(dir, name, baseSha, paths, mode)
 }
 
 // GitWorktreeSnapshotPatch discard 保底快照（S3）：隔离区当前 diff 原样落盘 .cadt/patches/，

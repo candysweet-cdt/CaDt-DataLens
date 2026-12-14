@@ -260,7 +260,7 @@ func TestWorktreeMergeApply(t *testing.T) {
 
 	res, err := WorktreeMergeApply(dir, added.Name, added.BaseSha, []string{
 		"a.txt", "conflict.txt", "already.txt", "new.txt", "del.txt", "../outside.txt",
-	})
+	}, "partial")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,6 +326,77 @@ func TestWorktreeMergeApply(t *testing.T) {
 	}
 	if !strings.Contains(res.Message, "冲突") {
 		t.Fatalf("应有冲突汇总消息：%q", res.Message)
+	}
+}
+
+// TestWorktreeMergeApplyAtomic 整体成功模式：所选文件存在真冲突时一个都不写（含本可应用的），
+// applied=0；未阻塞的文件标 skipped，冲突文件照常标 conflict。
+func TestWorktreeMergeApplyAtomic(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("未安装 git")
+	}
+	if !gitVersionAtLeast(mergeTreeMinMajor, mergeTreeMinMinor) {
+		t.Skip("git 版本过低，跳过")
+	}
+	dir := worktreeTestRepo(t)
+	// 扩充 base：a.txt 多行 + conflict.txt
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\nb\nc\nd\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "conflict.txt"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitTestCmd(t, dir, "add", "-A")
+	gitTestCmd(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "base")
+	added, err := WorktreeAdd(dir, "atomic test", "session-abcdef1234", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := added.Path
+	write := func(base, rel, content string) {
+		if err := os.WriteFile(filepath.Join(base, rel), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// theirs：改 a.txt（可应用）、新增 new.txt（可应用）、改 conflict.txt（冲突）
+	write(wt, "a.txt", "a\nb\nC-wt\nd\n")
+	write(wt, "new.txt", "brand new\n")
+	write(wt, "conflict.txt", "wt\n")
+	// ours：主根异改 conflict.txt → 与 theirs 真冲突
+	write(dir, "conflict.txt", "main\n")
+	aBefore, _ := os.ReadFile(filepath.Join(dir, "a.txt"))
+
+	res, err := WorktreeMergeApply(dir, added.Name, added.BaseSha, []string{"a.txt", "new.txt", "conflict.txt"}, "atomic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Mode != "atomic" {
+		t.Fatalf("mode = %q, want atomic", res.Mode)
+	}
+	if res.Applied != 0 {
+		t.Fatalf("atomic 下存在冲突仍写了 %d 个文件", res.Applied)
+	}
+	byPath := map[string]GitMergeApplyFile{}
+	for _, f := range res.Files {
+		byPath[f.RelPath] = f
+	}
+	if f := byPath["conflict.txt"]; f.Status != "conflict" {
+		t.Fatalf("conflict.txt 应 conflict：%+v", f)
+	}
+	if f := byPath["a.txt"]; f.Status != "skipped" {
+		t.Fatalf("atomic 中止后 a.txt 应 skipped（未写入）：%+v", f)
+	}
+	if f := byPath["new.txt"]; f.Status != "skipped" {
+		t.Fatalf("atomic 中止后 new.txt 应 skipped（未写入）：%+v", f)
+	}
+	if aAfter, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(aAfter) != string(aBefore) {
+		t.Fatalf("atomic 中止后 a.txt 不应被写：before=%q after=%q", aBefore, aAfter)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "new.txt")); !os.IsNotExist(err) {
+		t.Fatal("atomic 中止后 new.txt 不应存在")
+	}
+	if !strings.Contains(res.Message, "整体成功") {
+		t.Fatalf("应有整体成功中止说明：%q", res.Message)
 	}
 }
 

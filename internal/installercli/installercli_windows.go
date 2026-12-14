@@ -53,19 +53,37 @@ func parseIntegrationArgs(args []string) (string, []string) {
 	return mode, actions
 }
 
+// 在做任何系统写入前验证整条请求，不能边修改边发现后面的参数不合法。
+func validateIntegration(args, actions []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("系统集成必须单独调用，多个集成项请用逗号分隔")
+	}
+	if len(actions) == 0 {
+		return fmt.Errorf("没有可执行的集成项（--integrate= 为空或全是分隔符）")
+	}
+	for _, action := range actions {
+		switch action {
+		case "assoc", "menu", "path", "skill":
+		default:
+			return fmt.Errorf("未知集成项 %q", action)
+		}
+	}
+	return nil
+}
+
 // Run 处理安装包调用的集成命令；返回 true 表示已处理并应直接退出。
 func Run(args []string) bool {
 	mode, actions := parseIntegrationArgs(args)
 	if mode == "" {
 		return false
 	}
-	if len(actions) == 0 {
-		fmt.Fprintf(os.Stderr, "integration %s failed: 没有可执行的集成项（--integrate= 为空或全是分隔符）\n", mode)
-		return true
+	if err := validateIntegration(args, actions); err != nil {
+		fmt.Fprintf(os.Stderr, "integration %s failed: %v\n", mode, err)
+		os.Exit(2)
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		fmt.Printf("integration failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "integration failed: %v\n", err)
 		os.Exit(2)
 	}
 	enabled := mode == "install"
@@ -95,7 +113,7 @@ func Run(args []string) bool {
 			err = fmt.Errorf("未知集成项 %q", action)
 		}
 		if err != nil {
-			fmt.Printf("%s %s failed: %v\n", mode, action, err)
+			fmt.Fprintf(os.Stderr, "%s %s failed: %v\n", mode, action, err)
 			os.Exit(2)
 		}
 	}

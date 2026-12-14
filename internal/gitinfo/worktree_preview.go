@@ -572,7 +572,8 @@ func numstatBaseTree(root, base, tree string) map[string][2]int {
 		return m
 	}
 	for _, rec := range strings.Split(out, "\x00") {
-		rec = strings.TrimSpace(rec)
+		// 只对 add/rem 两列去空白；path 原样保留（含首尾空格的文件名是合法的，
+		// 早先整条 TrimSpace 会把这类文件名截坏）。
 		if rec == "" {
 			continue
 		}
@@ -599,13 +600,76 @@ func treeBlobExists(root, treeSha, path string) bool {
 	return err == nil && code == 0
 }
 
+// treeEntryMode 读取合并结果 tree 中某路径的 mode（100644 / 100755 / 120000 …），
+// 路径不在 tree 里返回 ""。ls-tree 单行格式 "<mode> <type> <oid>\t<path>"。
+func treeEntryMode(root, treeSha, path string) string {
+	out, code, err := gitRun(root, []string{"ls-tree", "-z", treeSha, "--", path}, 10000)
+	if err != nil || code != 0 {
+		return ""
+	}
+	line := strings.TrimRight(out, "\x00\n")
+	if i := strings.IndexByte(line, '\t'); i >= 0 {
+		line = line[:i]
+	}
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return ""
+	}
+	return fields[0]
+}
+
+// applyMergeOne 把合并 tree 里的单个路径写回主根（del=true 时同步删除），并保留文件类型与
+// 权限位：100755 写后 chmod 0755（可执行位不回灌会在 core.fileMode=true 的仓库残留 mode diff）；
+// 120000 重建符号链接（blob 内容即链接目标；Windows 无链接权限时回退普通文件，不阻塞回灌）。
+func applyMergeOne(root, treeSha, path string, del bool) error {
+	target := filepath.Join(root, filepath.FromSlash(path))
+	if del {
+		if rmErr := os.Remove(target); rmErr != nil && !os.IsNotExist(rmErr) {
+			return fmt.Errorf("删除失败：%v", rmErr)
+		}
+		return nil
+	}
+	content, _, bErr := gitRun(root, []string{"cat-file", "blob", treeSha + ":" + path}, 60000)
+	if bErr != nil {
+		return fmt.Errorf("读取合并结果失败：%v", bErr)
+	}
+	if mkErr := os.MkdirAll(filepath.Dir(target), 0o755); mkErr != nil {
+		return fmt.Errorf("创建目录失败：%v", mkErr)
+	}
+	switch treeEntryMode(root, treeSha, path) {
+	case "120000":
+		_ = os.Remove(target)
+		if lErr := os.Symlink(content, target); lErr == nil {
+			return nil
+		}
+		// Windows 无链接权限 / 目标被占：回退为普通文件（与旧行为一致，不阻塞回灌）。
+		if wErr := os.WriteFile(target, []byte(content), 0o644); wErr != nil {
+			return fmt.Errorf("写入失败：%v", wErr)
+		}
+		return nil
+	case "100755":
+		if wErr := os.WriteFile(target, []byte(content), 0o755); wErr != nil {
+			return fmt.Errorf("写入失败：%v", wErr)
+		}
+		return nil
+	default:
+		if wErr := os.WriteFile(target, []byte(content), 0o644); wErr != nil {
+			return fmt.Errorf("写入失败：%v", wErr)
+		}
+		return nil
+	}
+}
+
 // WorktreeMergeApply 把选中的文件按三方合并结果写回主根工作区（S2 应用换轨）。
 // paths 来自补丁审批卡的勾选集（相对主根的 slash 路径）；冲突文件不写入，只报 status。
 // 重新跑 runMergeCore（不用预检缓存）：审批有间隔，主根可能又变——保证应用瞬间的一致性。
-func WorktreeMergeApply(root, name, baseSha string, paths []string) (*GitWorktreeMergeApplyResult, error) {
+func WorktreeMergeApply(root, name, baseSha string, paths []string, mode string) (*GitWorktreeMergeApplyResult, error) {
 	root = strings.TrimSpace(root)
 	baseSha = strings.TrimSpace(baseSha)
 	res := &GitWorktreeMergeApplyResult{Mode: "partial", Files: []GitMergeApplyFile{}}
+	if mode == "atomic" {
+		res.Mode = "atomic"
+	}
 	wtPath, err := worktreePathOf(root, strings.TrimSpace(name))
 	if err != nil {
 		return nil, err
@@ -622,7 +686,16 @@ func WorktreeMergeApply(root, name, baseSha string, paths []string) (*GitWorktre
 	res.Supported = true
 	res.TreeSha = core.treeSha
 	nums := numstatBaseTree(root, baseSha, core.treeSha)
-	conflictCount := 0
+
+	// 阶段一：只分类不写盘——atomic 需要先全检查再决定是否写入（整体成功 = 任一文件
+	// 无法应用则一个都不写）。plan.apply 表示合并结果需要写回；plan.del 表示同步删除。
+	type plan struct {
+		entry GitMergeApplyFile
+		apply bool
+		del   bool
+	}
+	plans := make([]plan, 0, len(paths))
+	blocked := false // 任一 selected 文件无法成功应用（atomic 拦路条件）
 	for _, raw := range paths {
 		p := strings.TrimSpace(raw)
 		if p == "" {
@@ -634,53 +707,75 @@ func WorktreeMergeApply(root, name, baseSha string, paths []string) (*GitWorktre
 			res.Added += cnt[0]
 			res.Removed += cnt[1]
 		}
+		pl := plan{entry: entry}
 		switch {
 		case !gitPathInRoot(root, p):
 			entry.Status = "failed"
 			entry.Reason = "路径越界：" + p
+			blocked = true
 		case !core.changedSet[p]:
 			entry.Status = "failed"
 			entry.Reason = "不在隔离区改动集（相对基准无差异）"
+			blocked = true
 		case core.conflictedSet[p]:
-			conflictCount++
 			entry.Status = "conflict"
 			if rs := conflictReasons(p, core.messages); len(rs) > 0 {
 				entry.Reason = rs[0]
 			} else {
 				entry.Reason = "三方合并冲突"
 			}
+			blocked = true
 		case !core.differSet[p]:
 			entry.Status = "skipped"
 			entry.Reason = "主根已包含该改动（已应用），无需重做"
-			res.Skipped++
 		default:
-			target := filepath.Join(root, filepath.FromSlash(p))
-			if !treeBlobExists(root, core.treeSha, p) {
-				// 合并结果里没有 → theirs 删除且 ours 未恢复 → 主根同步删除
-				if rmErr := os.Remove(target); rmErr != nil && !os.IsNotExist(rmErr) {
-					entry.Status = "failed"
-					entry.Reason = "删除失败：" + rmErr.Error()
-				} else {
-					entry.Status = "applied"
-					entry.Deleted = true
-					entry.Reason = "隔离区删除该文件，主根同步删除"
-					res.Applied++
-				}
-			} else if content, _, bErr := gitRun(root, []string{"cat-file", "blob", core.treeSha + ":" + p}, 60000); bErr != nil {
-				entry.Status = "failed"
-				entry.Reason = "读取合并结果失败：" + bErr.Error()
-			} else if mkErr := os.MkdirAll(filepath.Dir(target), 0o755); mkErr != nil {
-				entry.Status = "failed"
-				entry.Reason = "创建目录失败：" + mkErr.Error()
-			} else if wErr := os.WriteFile(target, []byte(content), 0o644); wErr != nil {
-				entry.Status = "failed"
-				entry.Reason = "写入失败：" + wErr.Error()
+			pl.apply = true
+			pl.del = !treeBlobExists(root, core.treeSha, p)
+			entry.Status = "pending" // 阶段二填实际结果
+		}
+		pl.entry = entry
+		plans = append(plans, pl)
+	}
+
+	// 整体成功模式：存在无法应用的文件时不写入任何文件（含本可应用的），语义上等价于
+	// atomic 回滚；已应用（skipped）的文件无需重做，照常显示。
+	if res.Mode == "atomic" && blocked {
+		for _, pl := range plans {
+			e := pl.entry
+			if e.Status == "pending" {
+				e.Status = "skipped"
+				e.Reason = "整体成功模式下存在无法应用的文件，本次未写入任何文件"
+			}
+			res.Files = append(res.Files, e)
+		}
+		res.Message = "整体成功模式：所选文件中有无法应用项，未写入任何文件（修正后在隔离区重做并重新 export）。"
+		return res, nil
+	}
+
+	// 阶段二：执行写回
+	conflictCount := 0
+	for _, pl := range plans {
+		e := pl.entry
+		switch e.Status {
+		case "conflict":
+			conflictCount++
+		case "pending":
+			if aErr := applyMergeOne(root, core.treeSha, e.RelPath, pl.del); aErr != nil {
+				e.Status = "failed"
+				e.Reason = aErr.Error()
 			} else {
-				entry.Status = "applied"
+				e.Status = "applied"
+				e.Deleted = pl.del
+				if pl.del {
+					e.Reason = "隔离区删除该文件，主根同步删除"
+				}
 				res.Applied++
 			}
 		}
-		res.Files = append(res.Files, entry)
+		if e.Status == "skipped" {
+			res.Skipped++
+		}
+		res.Files = append(res.Files, e)
 	}
 	if conflictCount > 0 {
 		res.Message = strconv.Itoa(conflictCount) + " 个文件三方合并冲突，未写入主根（原因见各文件行与预检报告）——在隔离区重做后重新 export。"

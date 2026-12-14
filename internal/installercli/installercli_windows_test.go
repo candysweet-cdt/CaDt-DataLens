@@ -25,6 +25,18 @@ func TestSplitIntegrationActions(t *testing.T) {
 	}
 }
 
+func TestValidateIntegrationBeforeWrites(t *testing.T) {
+	for _, args := range [][]string{{"--integrate="}, {"--integrate=,,"}, {"--integrate=path,bad"}, {"--integrate=assoc", "--unintegrate=menu"}} {
+		_, actions := parseIntegrationArgs(args)
+		if validateIntegration(args, actions) == nil {
+			t.Fatalf("应拒绝：%v", args)
+		}
+	}
+	if err := validateIntegration([]string{"--integrate=all"}, splitIntegrationActions("all")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestParseIntegrationArgs(t *testing.T) {
 	mode, actions := parseIntegrationArgs([]string{
 		`C:\Program Files\CaDt-DataLens\datalens.exe`,
