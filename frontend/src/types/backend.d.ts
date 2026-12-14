@@ -456,14 +456,14 @@ export interface Backend {
     IsDebugConsoleWindow(): Promise<boolean>;
     IsTerminalWindow(): Promise<boolean>;
     IsWorkspaceOpen(dir: string): Promise<boolean>;
-    IsolationApply(dir: string, id: string, plan: string, paths: string[]): Promise<import('./isolation').SnapshotResult>;
+    IsolationApply(dir: string, id: string, plan: string, paths: string[]): Promise<import('./wire/isolation').SnapshotResult>;
     IsolationArchive(dir: string, id: string): Promise<string>;
-    IsolationCreate(dir: string, owner: string): Promise<import('./isolation').SnapshotInfo>;
+    IsolationCreate(dir: string, owner: string): Promise<import('./wire/isolation').SnapshotInfo>;
     IsolationDetail(dir: string, id: string, path: string): Promise<string>;
-    IsolationList(dir: string): Promise<import('./isolation').SnapshotInfo[]>;
+    IsolationList(dir: string): Promise<import('./wire/isolation').SnapshotInfo[]>;
     IsolationMode(dir: string): Promise<string>;
-    IsolationPreview(dir: string, id: string): Promise<import('./isolation').SnapshotPreview>;
-    IsolationStatus(dir: string, id: string): Promise<import('./isolation').SnapshotPreview>;
+    IsolationPreview(dir: string, id: string): Promise<import('./wire/isolation').SnapshotPreview>;
+    IsolationStatus(dir: string, id: string): Promise<import('./wire/isolation').SnapshotPreview>;
     ListHttpCollections(): Promise<string>;
     /** @go ListLangPackages(kind string, scope string, target string) → (*LangPackageList, error) // 待补: LangPackageList */
     ListLangPackages(kind: string, scope: string, target: string): Promise<unknown>;

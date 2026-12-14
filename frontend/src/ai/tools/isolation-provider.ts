@@ -1,7 +1,7 @@
 // Both entry points (session and agent) use this provider adapter. Session
 // identity, not availability of Git after restart, drives subsequent actions.
 import type {Backend} from '../../types/backend.d.ts';
-import type {SnapshotPreview} from '../../types/isolation.d.ts';
+import type {SnapshotPreview} from '../../types/wire/isolation.d.ts';
 import {evaluatePermissionRules, writeRuleSubject} from '../security/ai-permissions.ts';
 type AgentBackend = Pick<Backend, 'GitWorktreeAdd'|'IsolationCreate'|'IsolationMode'>;
 export type Mode = 'snapshot'|'git';
