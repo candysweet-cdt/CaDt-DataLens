@@ -19,6 +19,7 @@ import "encoding/json"
 type Deps struct {
 	DesktopSchema func() ([]byte, error)
 	// DesktopOverlay 由宿主持有，跨 Worker 空闲回收。返回关闭方法与事件入口。
+	// MCPConfig.DesktopOverlay 为 false 时不会调用它：宿主改挂空反馈层占位。
 	DesktopOverlay func() (closeOverlay func(), handle func(string, int32, int32), err error)
 	ConfigDir      func() string
 	Logf           func(level, format string, args ...any)

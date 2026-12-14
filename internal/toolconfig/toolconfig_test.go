@@ -67,6 +67,64 @@ func TestNormalizeDropsInvalidSources(t *testing.T) {
 	}
 }
 
+func TestSlotTimeoutNormalizeAndValidate(t *testing.T) {
+	// 读路径宽容：0 = 用默认，越界夹取。
+	cases := []struct {
+		name string
+		in   int
+		want int
+	}{
+		{"零表示默认", 0, 0},
+		{"负数归一为默认", -5, 0},
+		{"低于下限夹取", 1200, MinSlotTimeoutMs},
+		{"合法值原样", 30000, 30000},
+		{"超上限夹取", 900000, MaxSlotTimeoutMs},
+	}
+	for _, c := range cases {
+		out := Normalize(Config{Capabilities: map[string]CapabilitySlot{
+			"search": {TimeoutMs: c.in, Backends: []Backend{{Name: "bing", Builtin: BuiltinBing}}},
+		}})
+		if got := out.Capabilities["search"].TimeoutMs; got != c.want {
+			t.Fatalf("%s：归一后 = %d，期望 %d", c.name, got, c.want)
+		}
+	}
+
+	// 写路径严格：显式越界直接报错，不做静默夹取。
+	base := Default()
+	slot := base.Capabilities["search"]
+	slot.TimeoutMs = 1000
+	base.Capabilities["search"] = slot
+	if err := Validate(base); err == nil || !strings.Contains(err.Error(), "超时") {
+		t.Fatalf("越界超时应在写路径报错：%v", err)
+	}
+	slot.TimeoutMs = MaxSlotTimeoutMs + 1
+	base.Capabilities["search"] = slot
+	if err := Validate(base); err == nil || !strings.Contains(err.Error(), "超时") {
+		t.Fatalf("超上限应在写路径报错：%v", err)
+	}
+	slot.TimeoutMs = 0
+	base.Capabilities["search"] = slot
+	if err := Validate(base); err != nil {
+		t.Fatalf("0（用默认）应合法：%v", err)
+	}
+	slot.TimeoutMs = 30000
+	base.Capabilities["search"] = slot
+	if err := Validate(base); err != nil {
+		t.Fatalf("合法超时不应报错：%v", err)
+	}
+
+	// 补丁：整槽覆盖时 timeoutMs 跟随新槽（沿用旧值不该发生）。
+	patched, err := ApplyPatch(base, Patch{Capabilities: map[string]CapabilitySlot{
+		"search": {TimeoutMs: 45000, Backends: []Backend{{Name: "bing", Builtin: BuiltinBing}}},
+	}})
+	if err != nil {
+		t.Fatalf("补丁失败：%v", err)
+	}
+	if got := patched.Capabilities["search"].TimeoutMs; got != 45000 {
+		t.Fatalf("补丁后超时 = %d，期望 45000", got)
+	}
+}
+
 func TestNormalizeSlotBackends(t *testing.T) {
 	cfg := Config{
 		Sources: map[string]Source{"src": {

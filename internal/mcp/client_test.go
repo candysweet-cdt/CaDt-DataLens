@@ -15,7 +15,7 @@ func TestClientNotInitialized(t *testing.T) {
 	if snap.Servers == nil {
 		t.Fatal("未初始化时 Servers 应为空数组而非 nil")
 	}
-	if _, err := c.MCPCallTool("t", "{}"); err == nil {
+	if _, err := c.MCPCallTool("t", "{}", 0); err == nil {
 		t.Fatal("未初始化时调用应报错")
 	}
 	if _, err := c.MCPListServerTools("s"); err == nil {
@@ -41,7 +41,7 @@ func TestClientInitAndInvalidArgs(t *testing.T) {
 	if c.manager() == nil {
 		t.Fatal("初始化后管理器不应为 nil")
 	}
-	if _, err := c.MCPCallTool("t", "{bad"); err == nil {
+	if _, err := c.MCPCallTool("t", "{bad", 0); err == nil {
 		t.Fatal("非法 JSON 参数应报错")
 	}
 	if err := c.MCPSetServerEnabled("missing", true); err == nil {

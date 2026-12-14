@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestNormalizeConfigDefaults(t *testing.T) {
@@ -437,7 +438,7 @@ func TestProviderSearchMapping(t *testing.T) {
 		]}`)
 	}))
 	defer server.Close()
-	result, err := ProviderSearch(providerTestProvider(t, server.URL), "golang", 2)
+	result, err := ProviderSearch(providerTestProvider(t, server.URL), "golang", 2, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +465,7 @@ func TestProviderFetchMapping(t *testing.T) {
 		_, _ = io.WriteString(w, `{"title":"Example","content":"# Title\n\nHello **world**"}`)
 	}))
 	defer server.Close()
-	result, err := ProviderFetch(providerTestProvider(t, server.URL), "https://example.com/a", 5)
+	result, err := ProviderFetch(providerTestProvider(t, server.URL), "https://example.com/a", 5, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,7 +483,7 @@ func TestProviderFetchMapping(t *testing.T) {
 func TestProviderFetchRejectsNonPublic(t *testing.T) {
 	p := providerTestProvider(t, "http://127.0.0.1:1")
 	for _, raw := range []string{"http://localhost/x", "http://127.0.0.1/x", "ftp://example.com/x"} {
-		if _, err := ProviderFetch(p, raw, 1000); err == nil {
+		if _, err := ProviderFetch(p, raw, 1000, 0); err == nil {
 			t.Fatalf("%s 应被拒绝", raw)
 		}
 	}
@@ -517,7 +518,7 @@ func TestProviderOCRMultipart(t *testing.T) {
 	if err := os.WriteFile(path, []byte("fake-image"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	result, err := ProviderOCR(providerTestProvider(t, server.URL), path, "rich_layout_recognition")
+	result, err := ProviderOCR(providerTestProvider(t, server.URL), path, "rich_layout_recognition", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -553,7 +554,7 @@ func TestProviderTTSWritesFile(t *testing.T) {
 	}))
 	defer server.Close()
 	workspace := t.TempDir()
-	result, err := ProviderTTS(providerTestProvider(t, server.URL), workspace, "你好", "tide")
+	result, err := ProviderTTS(providerTestProvider(t, server.URL), workspace, "你好", "tide", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -594,7 +595,7 @@ func TestProviderASRAndAudioBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := ProviderASR(providerTestProvider(t, server.URL), "clip.wav", audio)
+	result, err := ProviderASR(providerTestProvider(t, server.URL), "clip.wav", audio, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -630,7 +631,7 @@ func TestProviderRecordingStaysAtConfirmedEndpoint(t *testing.T) {
 		{"redirected audio", server.URL + "/redirect", server.URL + "/redirect", "307"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := transcribeProviderRecording(providerTestProvider(t, tt.current), tt.consent, wav)
+			result, err := transcribeProviderRecording(providerTestProvider(t, tt.current), tt.consent, wav, 0)
 			if tt.errorText != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.errorText) {
 					t.Fatalf("错误 = %v，期望包含 %q", err, tt.errorText)
@@ -653,7 +654,7 @@ func TestProviderHTTPError(t *testing.T) {
 		_, _ = io.WriteString(w, `{"error":{"message":"invalid api key"}}`)
 	}))
 	defer server.Close()
-	_, err := ProviderSearch(providerTestProvider(t, server.URL), "x", 1)
+	_, err := ProviderSearch(providerTestProvider(t, server.URL), "x", 1, 0)
 	if err == nil || !strings.Contains(err.Error(), "401") || !strings.Contains(err.Error(), "invalid api key") {
 		t.Fatalf("错误透传不足：%v", err)
 	}
@@ -676,5 +677,27 @@ func TestReadAudioDataURL(t *testing.T) {
 	_ = os.WriteFile(txt, []byte("x"), 0o644)
 	if _, err := ReadAudioDataURL(txt); err == nil {
 		t.Fatal("非音频扩展名应被拒绝")
+	}
+}
+
+// TestProviderSearchTimeout：能力级超时必须真的中断请求（硬取消），
+// 而不是把等待甩给客户端 10 分钟兜底。
+func TestProviderSearchTimeout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	defer server.Close()
+
+	started := time.Now()
+	_, err := ProviderSearch(providerTestProvider(t, server.URL), "q", 1, 120*time.Millisecond)
+	elapsed := time.Since(started)
+	if err == nil {
+		t.Fatal("超出预算的搜索应报错")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("能力级超时没有中断请求，耗时 %v", elapsed)
 	}
 }

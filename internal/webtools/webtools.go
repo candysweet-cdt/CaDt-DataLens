@@ -38,9 +38,12 @@ const (
 	// 图片单独一档上限：网页 4 MB 是按文本估的，常见照片 3–8 MB 会被误判成「截断」。
 	webImageMaxBytes  = 16 << 20
 	webRequestTimeout = 25 * time.Second
-	webMaxRedirects   = 6
-	webMaxLinks       = 40
-	webUserAgent      = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	// webRequestMaxTimeout 是 http.Client 的总超时兜底：实际时长由调用方 ctx 决定
+	// （能力槽超时 / 25 秒默认）。这里只防「传了没有 deadline 的 ctx」时无限挂住。
+	webRequestMaxTimeout = 10 * time.Minute
+	webMaxRedirects      = 6
+	webMaxLinks          = 40
+	webUserAgent         = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
 var (
@@ -107,8 +110,14 @@ type webResponse struct {
 	Truncated   bool
 }
 
-// WebSearch 用 Bing RSS 搜索公开网页，返回标题、链接、摘要与日期。
+// Search 用 Bing RSS 搜索公开网页，返回标题、链接、摘要与日期。
+// 无 ctx 版本沿用 25 秒默认预算；要按能力配超时用 SearchCtx。
 func Search(query string, maxResults int) (map[string]interface{}, error) {
+	return SearchCtx(context.Background(), query, maxResults)
+}
+
+// SearchCtx 同 Search，超时由 ctx 决定（无 deadline 时回落 webRequestTimeout）。
+func SearchCtx(ctx context.Context, query string, maxResults int) (map[string]interface{}, error) {
 	started := time.Now()
 	q := strings.TrimSpace(query)
 	if q == "" {
@@ -133,9 +142,14 @@ func Search(query string, maxResults int) (map[string]interface{}, error) {
 	var parseErr error
 	for attempt := 0; attempt < webSearchBodyAttempts; attempt++ {
 		if attempt > 0 {
-			time.Sleep(webSearchRetryDelay)
+			// 重试与首试共享同一个 ctx 预算：等待阶段也要能被取消打断。
+			select {
+			case <-ctx.Done():
+				return nil, fmt.Errorf("搜索已取消：%w", ctx.Err())
+			case <-time.After(webSearchRetryDelay):
+			}
 		}
-		resp, err = webRequest(endpoint, webSearchMaxBytes, "application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.5")
+		resp, err = webRequest(ctx, endpoint, webSearchMaxBytes, "application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.5")
 		if err != nil {
 			return nil, err
 		}
@@ -159,8 +173,14 @@ func Search(query string, maxResults int) (map[string]interface{}, error) {
 	}, nil
 }
 
-// WebFetch 抓取一个公开网页并返回标题、正文纯文本与页面链接。
+// Fetch 抓取一个公开网页并返回标题、正文纯文本与页面链接。
+// 无 ctx 版本沿用 25 秒默认预算；要按能力配超时用 FetchCtx。
 func Fetch(rawURL string, maxChars int) (map[string]interface{}, error) {
+	return FetchCtx(context.Background(), rawURL, maxChars)
+}
+
+// FetchCtx 同 Fetch，超时由 ctx 决定（无 deadline 时回落 webRequestTimeout）。
+func FetchCtx(ctx context.Context, rawURL string, maxChars int) (map[string]interface{}, error) {
 	started := time.Now()
 	limit := maxChars
 	if limit <= 0 {
@@ -169,7 +189,7 @@ func Fetch(rawURL string, maxChars int) (map[string]interface{}, error) {
 	if limit > webFetchMaxChars {
 		limit = webFetchMaxChars
 	}
-	resp, err := webRequest(rawURL, webFetchMaxBytes, "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,text/plain;q=0.7,*/*;q=0.5")
+	resp, err := webRequest(ctx, rawURL, webFetchMaxBytes, "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,text/plain;q=0.7,*/*;q=0.5")
 	if err != nil {
 		return nil, err
 	}
@@ -240,8 +260,13 @@ func Fetch(rawURL string, maxChars int) (map[string]interface{}, error) {
 // 与 Fetch 共用同一套 URL 校验（仅公网 http/https、逐跳校验重定向、超时与体积上限），
 // 区别只在于按图片处理：更大的体积上限、只信魔数、不做正文抽取。
 func FetchImage(rawURL string) (map[string]interface{}, error) {
+	return FetchImageCtx(context.Background(), rawURL)
+}
+
+// FetchImageCtx 同 FetchImage，超时由 ctx 决定（无 deadline 时回落 webRequestTimeout）。
+func FetchImageCtx(ctx context.Context, rawURL string) (map[string]interface{}, error) {
 	started := time.Now()
-	resp, err := webRequest(rawURL, webImageMaxBytes,
+	resp, err := webRequest(ctx, rawURL, webImageMaxBytes,
 		"image/avif,image/webp,image/png,image/jpeg,image/gif,image/bmp,image/svg+xml;q=0.9,image/*;q=0.8,*/*;q=0.5")
 	if err != nil {
 		return nil, err
@@ -358,7 +383,8 @@ func webClient() *http.Client {
 		transport.DialContext = netguard.Dialer().DialContext
 	}
 	return &http.Client{
-		Timeout:   webRequestTimeout,
+		// 兜底上限（10 分钟）：实际时长由每个请求的 ctx 决定，见 webRequest。
+		Timeout:   webRequestMaxTimeout,
 		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= webMaxRedirects {
@@ -372,9 +398,20 @@ func webClient() *http.Client {
 	}
 }
 
-func webRequest(rawURL string, maxBytes int64, accept string) (*webResponse, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), webRequestTimeout)
-	defer cancel()
+// webRequest 发一次 GET 并读完响应体。
+//
+// 超时口径：**由调用方 ctx 决定**（能力槽超时 / 25 秒默认）。ctx 没有 deadline 时
+// 这里补上 webRequestTimeout，保证任何调用路径都不会无限挂住；client 自己的
+// 10 分钟总超时只作最后兜底。body 读取与 ctx 绑定，到期即中断（硬取消）。
+func webRequest(ctx context.Context, rawURL string, maxBytes int64, accept string) (*webResponse, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, webRequestTimeout)
+		defer cancel()
+	}
 	u, err := webValidateURL(ctx, rawURL)
 	if err != nil {
 		return nil, err

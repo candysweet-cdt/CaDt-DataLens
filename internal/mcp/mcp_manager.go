@@ -201,6 +201,7 @@ func (m *Manager) ApplyConfig(cfg MCPConfig) {
 		}
 		m.ensureStarted(name)
 	}
+	m.syncDesktopOverlayPreference()
 	m.emitTools()
 }
 
@@ -575,6 +576,15 @@ func mcpRedactSecrets(env map[string]string, text string) string {
 // callTool 按公开名查表路由（绝不字符串反解），转发到对应 server 的原始名。
 // 失败路径文本经 env 值脱敏（args 可能把密钥带进错误回显）。
 func (m *Manager) CallTool(publicName string, args json.RawMessage) (CallResult, error) {
+	return m.CallToolContext(context.Background(), publicName, args)
+}
+
+// CallToolContext 同 CallTool，超时由 ctx 决定（能力级 timeoutMs 由绑定层建 ctx）。
+// mcpClient.callTool 会再叠加来源的 callTimeoutMs，两者取更早者，所以这里只会收紧。
+func (m *Manager) CallToolContext(ctx context.Context, publicName string, args json.RawMessage) (CallResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	m.mu.Lock()
 	route, ok := m.routes[publicName]
 	entry := m.servers[route.Server]
@@ -623,7 +633,7 @@ func (m *Manager) CallTool(publicName string, args json.RawMessage) (CallResult,
 	if m.deps.imageToModel(cfg, route.Raw, args) {
 		call = client.CallToolWithImage
 	}
-	result, err := call(context.Background(), route.Raw, args)
+	result, err := call(ctx, route.Raw, args)
 	if err != nil {
 		return CallResult{}, fmt.Errorf("%s", mcpRedactSecrets(env, err.Error()))
 	}

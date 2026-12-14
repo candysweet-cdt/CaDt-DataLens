@@ -1,7 +1,9 @@
 package webtools
 
 import (
+	"context"
 	"errors"
+	"time"
 
 	"datalens/internal/webmt"
 )
@@ -34,59 +36,82 @@ func (s *Service) resolveProvider(capability string) (Provider, error) {
 	return s.deps.Provider(capability)
 }
 
+// timeoutOfMs 把前端传来的毫秒转成引擎预算；0 = 用引擎默认值（内置 25 秒 / 服务商 10 分钟兜底）。
+func timeoutOfMs(ms int) time.Duration {
+	if ms <= 0 {
+		return 0
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+// webCallContext 给内置搜索 / 抓取建立超时 ctx。0 时返回无 deadline 的 ctx，
+// 由 webRequest 回落默认 25 秒——保证「未配置」与旧行为完全一致。
+func webCallContext(ms int) (context.Context, context.CancelFunc) {
+	if ms <= 0 {
+		return context.Background(), func() {}
+	}
+	return context.WithTimeout(context.Background(), timeoutOfMs(ms))
+}
+
 // WebSearch 内置 Bing RSS 搜索。
-func (s *Service) WebSearch(query string, maxResults int) (map[string]interface{}, error) {
-	return Search(query, maxResults)
+func (s *Service) WebSearch(query string, maxResults int, timeoutMs int) (map[string]interface{}, error) {
+	ctx, cancel := webCallContext(timeoutMs)
+	defer cancel()
+	return SearchCtx(ctx, query, maxResults)
 }
 
 // WebFetch 公网网页抓取（SSRF 与重定向校验在引擎内）。
-func (s *Service) WebFetch(rawURL string, maxChars int) (map[string]interface{}, error) {
-	return Fetch(rawURL, maxChars)
+func (s *Service) WebFetch(rawURL string, maxChars int, timeoutMs int) (map[string]interface{}, error) {
+	ctx, cancel := webCallContext(timeoutMs)
+	defer cancel()
+	return FetchCtx(ctx, rawURL, maxChars)
 }
 
 // WebFetchImage 抓取公网图片并转成 data URL（AI 的 read_image 看网图走这条通道）。
-func (s *Service) WebFetchImage(rawURL string) (map[string]interface{}, error) {
-	return FetchImage(rawURL)
+func (s *Service) WebFetchImage(rawURL string, timeoutMs int) (map[string]interface{}, error) {
+	ctx, cancel := webCallContext(timeoutMs)
+	defer cancel()
+	return FetchImageCtx(ctx, rawURL)
 }
 
 // ExternalSearch 走服务提供商的搜索。
-func (s *Service) ExternalSearch(query string, maxResults int) (map[string]interface{}, error) {
+func (s *Service) ExternalSearch(query string, maxResults int, timeoutMs int) (map[string]interface{}, error) {
 	provider, err := s.resolveProvider("search")
 	if err != nil {
 		return nil, err
 	}
-	return ProviderSearch(provider, query, maxResults)
+	return ProviderSearch(provider, query, maxResults, timeoutOfMs(timeoutMs))
 }
 
 // ExternalFetch 走服务提供商的抓取。
-func (s *Service) ExternalFetch(rawURL string, maxChars int) (map[string]interface{}, error) {
+func (s *Service) ExternalFetch(rawURL string, maxChars int, timeoutMs int) (map[string]interface{}, error) {
 	provider, err := s.resolveProvider("fetch")
 	if err != nil {
 		return nil, err
 	}
-	return ProviderFetch(provider, rawURL, maxChars)
+	return ProviderFetch(provider, rawURL, maxChars, timeoutOfMs(timeoutMs))
 }
 
 // ExternalOCR 走服务提供商的 OCR（按页计费）。
-func (s *Service) ExternalOCR(path, purpose string) (map[string]interface{}, error) {
+func (s *Service) ExternalOCR(path, purpose string, timeoutMs int) (map[string]interface{}, error) {
 	provider, err := s.resolveProvider("ocr")
 	if err != nil {
 		return nil, err
 	}
-	return ProviderOCR(provider, path, purpose)
+	return ProviderOCR(provider, path, purpose, timeoutOfMs(timeoutMs))
 }
 
 // ExternalTTS 语音合成落盘到 <workspace>/.cadt/gen/tts/，返回绝对路径与字节数。
-func (s *Service) ExternalTTS(workspace, text, voice string) (map[string]interface{}, error) {
+func (s *Service) ExternalTTS(workspace, text, voice string, timeoutMs int) (map[string]interface{}, error) {
 	provider, err := s.resolveProvider("tts")
 	if err != nil {
 		return nil, err
 	}
-	return ProviderTTS(provider, workspace, text, voice)
+	return ProviderTTS(provider, workspace, text, voice, timeoutOfMs(timeoutMs))
 }
 
 // ExternalASR 语音识别。wavBase64 非空时用转码后的音频，否则直接读 path（wav/opus）。
-func (s *Service) ExternalASR(name, path, wavBase64 string) (map[string]interface{}, error) {
+func (s *Service) ExternalASR(name, path, wavBase64 string, timeoutMs int) (map[string]interface{}, error) {
 	provider, err := s.resolveProvider("asr")
 	if err != nil {
 		return nil, err
@@ -95,16 +120,16 @@ func (s *Service) ExternalASR(name, path, wavBase64 string) (map[string]interfac
 	if err != nil {
 		return nil, err
 	}
-	return ProviderASR(provider, name, audio)
+	return ProviderASR(provider, name, audio, timeoutOfMs(timeoutMs))
 }
 
 // ExternalASRRecording 只向录音前确认的服务地址上传。校验和发请求使用同一份配置。
-func (s *Service) ExternalASRRecording(baseURL, wavBase64 string) (map[string]interface{}, error) {
+func (s *Service) ExternalASRRecording(baseURL, wavBase64 string, timeoutMs int) (map[string]interface{}, error) {
 	provider, err := s.resolveProvider("asr")
 	if err != nil {
 		return nil, err
 	}
-	return transcribeProviderRecording(provider, baseURL, wavBase64)
+	return transcribeProviderRecording(provider, baseURL, wavBase64, timeoutOfMs(timeoutMs))
 }
 
 // ReadAudioDataURL 读取本地音频 data URL（前端 WebAudio 转码的输入）。

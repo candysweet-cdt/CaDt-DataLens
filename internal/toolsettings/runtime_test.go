@@ -135,6 +135,58 @@ func TestDesktopUpdateOnFreshConfig(t *testing.T) {
 	}
 }
 
+// 控制反馈层开关随桌面偏好保存：默认开启（nil）；其他桌面写入不能冲掉它。
+func TestDesktopOverlayPreferenceRoundTrip(t *testing.T) {
+	svc, r := runtimePair(t, t.TempDir())
+	svc.deps.DesktopDefaults = []string{"Observe"}
+	svc.deps.DesktopWorker = func(names []string) (mcp.MCPServerConfig, error) {
+		return mcp.MCPServerConfig{Command: "self.exe", Args: []string{"--desktop-worker"}, EnabledTools: names}, nil
+	}
+	c := mcp.NewClient(mcp.Deps{ReadSources: r.MCPServers, WriteSources: r.MCPServersSave})
+	read := func() mcp.MCPConfig {
+		cfg, err := c.MCPGetConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	save := func(cfg mcp.MCPConfig) {
+		cfg.DesktopEdit = "update"
+		if err := c.MCPWriteConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := read()
+	if !cfg.DesktopGo || cfg.DesktopOverlay != nil {
+		t.Fatal("叠层开关缺省应开启（nil）：", cfg)
+	}
+	off := false
+	cfg.DesktopOverlay = &off
+	save(cfg)
+	if got := read(); got.DesktopOverlay == nil || *got.DesktopOverlay {
+		t.Fatal("关闭叠层未保存：", got)
+	}
+	// 启用开关/工具勾选的写入不带 desktopOverlay 时，必须保留已保存的叠层设置。
+	cfg = read()
+	cfg.DesktopOverlay = nil
+	on := true
+	w := cfg.MCPServers["windows"]
+	w.Enabled = &on
+	w.EnabledTools = []string{"Observe"}
+	cfg.MCPServers["windows"] = w
+	save(cfg)
+	if got := read(); got.DesktopOverlay == nil || *got.DesktopOverlay {
+		t.Fatal("叠层开关被其他桌面写入冲掉：", got)
+	}
+	cfg = read()
+	allow := true
+	cfg.DesktopOverlay = &allow
+	save(cfg)
+	if got := read(); got.DesktopOverlay == nil || !*got.DesktopOverlay {
+		t.Fatal("开启叠层未保存：", got)
+	}
+}
+
 // 偏好更新不动 tools.json 里留着的那一行；别的窗口拿旧卡片写入会被拒。
 func TestDesktopUpdateKeepsStoredSource(t *testing.T) {
 	svc, r := runtimePair(t, t.TempDir())

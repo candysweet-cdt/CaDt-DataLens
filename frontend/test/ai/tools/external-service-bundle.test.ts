@@ -173,3 +173,23 @@ test('translate_text：内置 webmt 引擎执行；缺目标语言拒绝', async
     });
     assert.equal(await handlers.translate_text({text: 'hi', targetLang: 'zh-CN'}, {}), '你好');
 });
+
+test('能力槽超时：内置与 MCP 后端都拿到该能力的超时预算', async () => {
+    // 内置分支：超时作为第三个参数传给 WebSearch（Go 侧据此建 ctx，硬取消）。
+    let seen: any = null;
+    const builtin = make({
+        backend: {
+            WebSearch: async (_query: any, _max: any, timeoutMs: any) => {
+                seen = timeoutMs;
+                return {results: []};
+            },
+        },
+    });
+    await builtin.handlers.web_search({query: 'q'}, {});
+    assert.equal(seen, 30000, '未配置时用能力默认 30 秒');
+
+    // MCP 分支：预算随 input 下发，执行侧据此给 MCPCallTool 建 ctx。
+    const mcp = make({chain: {backends: [mcpBackend('ctx7')], autoFallback: false}});
+    await mcp.handlers.web_search({query: 'q'}, {});
+    assert.equal(mcp.calls.backends[0].input.timeoutMs, 30000);
+});

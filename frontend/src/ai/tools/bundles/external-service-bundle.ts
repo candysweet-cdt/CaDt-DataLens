@@ -12,7 +12,7 @@
 //   - 审批一次覆盖整条链：否则用户批的是 A、数据进了 B，知情权落空。
 import {aiTextOf} from '../../core/ai-constants.ts';
 import {toolErrorText} from '../../chat/ai-tool-failure-guard.ts';
-import {defaultSearchCount, externalErrorSwitchable, TTS_MAX_CHARS} from '../ai-external-tools.ts';
+import {defaultSearchCount, externalErrorSwitchable, externalSlotTimeoutMs, TTS_MAX_CHARS} from '../ai-external-tools.ts';
 import {formatWebFetchOutput, formatWebSearchOutput} from '../../panel/pure-format.ts';
 import {webToolLimit} from '../../panel/pure-misc.ts';
 
@@ -72,8 +72,10 @@ export function createExternalServiceToolHandlers(deps: ExternalServiceBundleDep
     const {backend} = deps;
 
     // 统一执行链：选起点 → 链级审批 → 依次尝试（autoFallback）→ 归一结果。
+    // 超时按能力取（槽 timeoutMs，缺省用该能力默认值），对本链每个候选后端生效：
+    // 一个后端超时（硬取消，Go 侧 ctx 到期断连接）后按 autoFallback 继续下一个。
     async function runCapability(capability: string, input: any, ctx: any,
-        runBuiltin: (backend: any, input: any) => Promise<string>) {
+        runBuiltin: (backend: any, input: any, timeoutMs: number) => Promise<string>) {
         // 配置预载由各 handler 首行完成（查表发生在主文件预载之前），这里不重复预载。
         const chain = deps.capabilityChain(capability);
         const backends: any[] = chain.backends || [];
@@ -96,16 +98,20 @@ export function createExternalServiceToolHandlers(deps: ExternalServiceBundleDep
         const failures: string[] = [];
         const notes: string[] = [];
         const workspace = deps.sessionScopeRoot(ctx && ctx.session);
+        const timeoutMs = externalSlotTimeoutMs(deps.config(), capability);
         for (let i = 0; i < candidates.length; i++) {
             const current = candidates[i];
             try {
                 let text: string;
                 if (current.builtin) {
-                    text = await runBuiltin(current, input);
+                    text = await runBuiltin(current, input, timeoutMs);
                 } else {
                     const routed = await deps.invokeBackend(current, {
                         ...input,
                         model: undefined,
+                        // 能力级超时随入参下发：执行侧据它给 MCP 调用建 ctx，
+                        // composeBackendArgs 会把它删掉，不会发给远端工具。
+                        timeoutMs,
                         workspace,
                     }, ctx);
                     if (!routed || routed.ok === false) {
@@ -135,11 +141,11 @@ export function createExternalServiceToolHandlers(deps: ExternalServiceBundleDep
             const query = aiTextOf(input.query).trim();
             if (!query) throw new Error('搜索词为空');
             const maxResults = webToolLimit(input.maxResults, 1, 10, defaultSearchCount(deps.config()));
-            return runCapability('search', {query, maxResults, model: input.model}, ctx, async (current: any) => {
+            return runCapability('search', {query, maxResults, model: input.model}, ctx, async (current: any, _input: any, timeoutMs: number) => {
                 if (current.builtin !== 'bing' || !backend.WebSearch) {
                     throw new Error('内置搜索实现不可用（请重新构建或更新应用）');
                 }
-                const result = await backend.WebSearch(query, maxResults);
+                const result = await backend.WebSearch(query, maxResults, timeoutMs);
                 return formatWebSearchOutput(query, result);
             });
         },
@@ -151,11 +157,11 @@ export function createExternalServiceToolHandlers(deps: ExternalServiceBundleDep
             const blocked = await deps.gateWebTarget(target, ctx, 'web_fetch');
             if (blocked) return blocked;
             const maxChars = webToolLimit(input.maxChars, 1000, 60000, 12000);
-            return runCapability('fetch', {url: target, maxChars, model: input.model}, ctx, async (current: any) => {
+            return runCapability('fetch', {url: target, maxChars, model: input.model}, ctx, async (current: any, _input: any, timeoutMs: number) => {
                 if (current.builtin !== 'fetcher' || !backend.WebFetch) {
                     throw new Error('内置抓取实现不可用（请重新构建或更新应用）');
                 }
-                const result = await backend.WebFetch(target, maxChars);
+                const result = await backend.WebFetch(target, maxChars, timeoutMs);
                 return formatWebFetchOutput(result);
             });
         },

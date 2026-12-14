@@ -226,6 +226,48 @@ func TestDesktopOverlayFailure(t *testing.T) {
 	}
 }
 
+func TestDesktopOverlayPreference(t *testing.T) {
+	m, _, _ := newTestManager(t)
+	defer m.CloseAll()
+	starts, stops := 0, 0
+	m.deps.DesktopOverlay = func() (func(), func(string, int32, int32), error) {
+		starts++
+		return func() { stops++ }, func(string, int32, int32) {}, nil
+	}
+	m.deps.DesktopSchema = func() ([]byte, error) { return []byte(`[{"name":"alpha"}]`), nil }
+	row := mcpTestServerConfig(t, "ok", func(s *MCPServerConfig) {
+		s.Args = []string{"--desktop-worker"}
+		s.EnabledTools = []string{"alpha"}
+	})
+	off := false
+	cfg := MCPConfig{DesktopGo: true, DesktopOverlay: &off, MCPServers: map[string]MCPServerConfig{"windows": row}}
+	m.ApplyConfig(cfg)
+	e := m.servers["windows"]
+	if _, err := m.acquireDesktop(e, "a", ""); err != nil {
+		t.Fatal(err)
+	}
+	if starts != 0 || e.worker.overlay == nil || !e.worker.overlay.disabled {
+		t.Fatal("关闭叠层时不应创建窗口：", starts, e.worker.overlay)
+	}
+	// 空反馈层占位仍要挂到传输上：Worker 靠 _meta 判定由宿主接管，否则会自己拉起叠层。
+	st, ok := e.client.transport.(*stdioTransport)
+	if !ok || st.overlay.Load() == nil {
+		t.Fatal("关闭叠层时未向 Worker 声明宿主接管")
+	}
+	on := true
+	cfg.DesktopOverlay = &on
+	m.ApplyConfig(cfg)
+	if starts != 1 || e.worker.overlay == nil || e.worker.overlay.disabled || st.overlay.Load() != e.worker.overlay {
+		t.Fatal("控制进行中打开叠层应即时创建：", starts, e.worker.overlay)
+	}
+	offAgain := false
+	cfg.DesktopOverlay = &offAgain
+	m.ApplyConfig(cfg)
+	if stops != 1 || e.worker.overlay == nil || !e.worker.overlay.disabled || st.overlay.Load() != e.worker.overlay {
+		t.Fatal("控制进行中关闭叠层应即时撤下：", stops, e.worker.overlay)
+	}
+}
+
 func TestDesktopOverlayProtocol(t *testing.T) {
 	st := &stdioTransport{}
 	peer, cleanup := newRPCConnForTest(st.onNotification)

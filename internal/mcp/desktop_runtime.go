@@ -33,6 +33,95 @@ type desktopRuntime struct {
 type desktopOverlay struct {
 	close  func()
 	handle func(string, int32, int32)
+	// disabled 表示用户关掉了控制反馈层：宿主仍挂一个空反馈层，
+	// 让 Worker 知道不必自己拉起本地叠层，截图暂停通知也能立即确认。
+	disabled bool
+}
+
+func disabledDesktopOverlay() *desktopOverlay {
+	return &desktopOverlay{
+		close:    func() {},
+		handle:   func(string, int32, int32) {},
+		disabled: true,
+	}
+}
+
+// desktopOverlayEnabled 读配置里的控制反馈层开关：缺省（nil）= 开启。
+func (m *Manager) desktopOverlayEnabled() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.config.DesktopOverlay == nil || *m.config.DesktopOverlay
+}
+
+// newDesktopOverlay 按偏好创建本次控制会话的反馈层；关闭时返回空反馈层占位。
+// 宿主未提供 DesktopOverlay（如测试或平台桩）时保持 nil，与原行为一致。
+func (m *Manager) newDesktopOverlay() (*desktopOverlay, error) {
+	if m.deps.DesktopOverlay == nil {
+		return nil, nil
+	}
+	if !m.desktopOverlayEnabled() {
+		return disabledDesktopOverlay(), nil
+	}
+	return m.newEnabledDesktopOverlay()
+}
+
+func (m *Manager) newEnabledDesktopOverlay() (*desktopOverlay, error) {
+	closeOverlay, handle, err := m.deps.DesktopOverlay()
+	if err != nil {
+		return nil, err
+	}
+	return &desktopOverlay{close: closeOverlay, handle: handle}, nil
+}
+
+// replaceDesktopOverlay 在控制会话进行中切换反馈层（调用方持有 worker.serial）。
+func (m *Manager) replaceDesktopOverlay(e *mcpServerEntry, next *desktopOverlay) {
+	old := e.worker.overlay
+	e.worker.overlay = next
+	m.mu.Lock()
+	client := e.client
+	m.mu.Unlock()
+	if client != nil {
+		if st, ok := client.transport.(*stdioTransport); ok {
+			st.overlay.Store(next)
+		}
+	}
+	if old != nil && old.close != nil {
+		old.close()
+	}
+}
+
+// syncDesktopOverlayPreference 让正在进行的控制会话立即跟随开关，不必等下次进入控制。
+func (m *Manager) syncDesktopOverlayPreference() {
+	want := m.desktopOverlayEnabled()
+	if m.deps.DesktopOverlay == nil {
+		return
+	}
+	m.mu.Lock()
+	entries := make([]*mcpServerEntry, 0, len(m.servers))
+	for _, e := range m.servers {
+		if e.worker != nil {
+			entries = append(entries, e)
+		}
+	}
+	m.mu.Unlock()
+	for _, e := range entries {
+		w := e.worker
+		w.serial.Lock()
+		switch {
+		case w.overlay == nil:
+			// 没在控制中：下次进入控制时会按新偏好创建。
+		case !want && !w.overlay.disabled:
+			m.replaceDesktopOverlay(e, disabledDesktopOverlay())
+		case want && w.overlay.disabled:
+			ov, err := m.newEnabledDesktopOverlay()
+			if err != nil {
+				m.deps.logf("warn", "开启桌面控制反馈层失败：%v", err)
+			} else {
+				m.replaceDesktopOverlay(e, ov)
+			}
+		}
+		w.serial.Unlock()
+	}
 }
 
 func (w *desktopRuntime) endControl() {
@@ -240,12 +329,12 @@ func (m *Manager) acquireDesktop(e *mcpServerEntry, owner, tool string) (*mcpCli
 			m.pushDesktopSecrets(e, owner)
 		}
 	}
-	if w.overlay == nil && m.deps.DesktopOverlay != nil {
-		closeOverlay, handle, err := m.deps.DesktopOverlay()
+	if w.overlay == nil {
+		overlay, err := m.newDesktopOverlay()
 		if err != nil {
 			return nil, errors.Join(err, m.retireDesktop(e))
 		}
-		w.overlay = &desktopOverlay{close: closeOverlay, handle: handle}
+		w.overlay = overlay
 	}
 	if st, ok := client.transport.(*stdioTransport); ok {
 		st.overlay.Store(w.overlay)

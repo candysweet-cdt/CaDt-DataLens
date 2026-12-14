@@ -412,8 +412,9 @@
 .extcap-cap-ico:is([data-cap="ocr"], [data-cap="asr"], [data-cap="tts"], [data-cap="image"], [data-cap="video"]) {
     --cap-color: color-mix(in srgb, var(--accent) 66%, var(--red));
 }
-.extcap-cap-fallback { flex: none; display: flex; align-items: center; gap: var(--sp-3); }
-.extcap-cap-fallback-label, .extcap-count { font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
+/* 卡头动作组：＋ 添加服务 / ⚙ 能力设置（参数收进模态，卡面只留动作） */
+.extcap-cap-actions { flex: none; margin-left: auto; display: flex; align-items: center; gap: var(--sp-3); }
+.extcap-cap-actions .dlg-icon-btn { height: var(--ctl-h-lg); min-width: var(--ctl-h-lg); }
 
 .extcap-backend-list { display: flex; flex-direction: column; gap: var(--sp-3); }
 .extcap-backend-row { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
@@ -432,16 +433,18 @@
 }
 .extcap-backend-row > .dlg-icon-btn { flex: none; height: var(--ctl-h-lg); min-width: var(--ctl-h-lg); }
 .extcap-backend-row > .dlg-icon-btn.active { color: var(--accent); background: var(--accent-weak); }
-.extcap-backend-advanced { display: flex; flex-direction: column; gap: 8px; padding: 8px 2px 4px 28px; }
-.extcap-backend-advanced[hidden] { display: none; }
 .extcap-adv-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .extcap-adv-label { font-size: var(--fs-11); color: var(--muted); }
 .extcap-adv-field > input, .extcap-adv-field > textarea { width: 100%; box-sizing: border-box; }
 .extcap-adv-field > textarea { resize: vertical; }
-.extcap-cap-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-top: auto; }
-.extcap-cap-foot .extcap-add { background: transparent; border-color: transparent; color: var(--accent); padding: 0 var(--sp-2); box-shadow: none; }
-.extcap-cap-foot .extcap-add:hover { background: var(--accent-weak); color: var(--accent); border-color: transparent; }
-.extcap-count { margin-left: auto; display: inline-flex; align-items: center; gap: var(--sp-3); }
+
+/* 能力设置 / 服务高级模态：左标题 + 说明、右控件的一行式布局 */
+.extcap-cfg-body { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; }
+.extcap-cfg-row { display: flex; align-items: center; gap: var(--sp-5); }
+.extcap-cfg-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.extcap-cfg-title { font-size: var(--fs-13); color: var(--text); }
+.extcap-cfg-desc { font-size: var(--fs-12); color: var(--muted); line-height: 1.45; }
+.extcap-cfg-modal { width: 440px; max-width: calc(100vw - 48px); }
 
 .extcap-off-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-5); }
 .extcap-tile {
@@ -453,6 +456,7 @@
 .extcap-tile:is(:hover, :focus-within) > .dlg-icon-btn { color: var(--accent); background: var(--accent-weak); }
 .extcap-tile-main { flex: 1 1 auto; min-width: 0; }
 .extcap-tile-title { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-13); font-weight: 600; color: var(--text); }
+.extcap-tile-title .extcap-tile-count { margin-left: var(--sp-1); }
 .extcap-tile-desc { margin-top: var(--sp-1); font-size: var(--fs-12); color: var(--muted); }
 .extcap-lock { display: inline-flex; color: var(--muted); }
 .extcap-lock:hover { color: var(--warn); }
@@ -499,7 +503,6 @@
     #extcap-list > .ap-cap-card { padding: var(--sp-5); }
     .extcap-cap-head { flex-wrap: wrap; }
     .extcap-cap-head .set-main { flex-basis: 150px; }
-    .extcap-cap-fallback { margin-left: auto; }
     .extcap-backend-row { gap: var(--sp-1); }
     .extcap-stats { gap: var(--sp-2); }
     .extcap-stat { padding-left: var(--sp-2); }

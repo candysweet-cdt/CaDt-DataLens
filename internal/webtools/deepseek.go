@@ -4,6 +4,7 @@ package webtools
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -26,6 +27,8 @@ import (
 )
 
 const (
+	// providerTimeout 是 http.Client 的总超时兜底：实际时长由每次调用的 ctx 决定
+	// （能力槽 timeoutMs → providerBudget；未配置时回落这个值）。
 	providerTimeout       = 10 * time.Minute
 	providerMaxResponse   = 32 << 20
 	providerAudioMax      = 64 << 20
@@ -87,8 +90,10 @@ type providerASRResponse struct {
 
 // ===== 搜索与抓取 =====
 // ProviderSearch 调 DeepSeek 网页搜索，返回与内置搜索一致的 results 结构。
-func ProviderSearch(p Provider, query string, maxResults int) (map[string]interface{}, error) {
+func ProviderSearch(p Provider, query string, maxResults int, timeout time.Duration) (map[string]interface{}, error) {
 	started := time.Now()
+	ctx, cancel := providerBudget(context.Background(), timeout)
+	defer cancel()
 	q := strings.TrimSpace(query)
 	if q == "" {
 		return nil, errors.New("搜索词为空")
@@ -109,7 +114,7 @@ func ProviderSearch(p Provider, query string, maxResults int) (map[string]interf
 	var resp struct {
 		Results []providerSearchItem `json:"results"`
 	}
-	if err := providerPostJSON(p, "search", map[string]interface{}{"query": q, "count": n}, &resp); err != nil {
+	if err := providerPostJSON(ctx, p, "search", map[string]interface{}{"query": q, "count": n}, &resp); err != nil {
 		return nil, err
 	}
 	results := make([]map[string]string, 0, len(resp.Results))
@@ -145,8 +150,10 @@ func ProviderSearch(p Provider, query string, maxResults int) (map[string]interf
 }
 
 // ProviderFetch 调 DeepSeek 网页抓取，Markdown 正文映射到 web_fetch 既有结构。
-func ProviderFetch(p Provider, rawURL string, maxChars int) (map[string]interface{}, error) {
+func ProviderFetch(p Provider, rawURL string, maxChars int, timeout time.Duration) (map[string]interface{}, error) {
 	started := time.Now()
+	ctx, cancel := providerBudget(context.Background(), timeout)
+	defer cancel()
 	limit := maxChars
 	if limit <= 0 {
 		limit = webFetchDefaultChars
@@ -162,7 +169,7 @@ func ProviderFetch(p Provider, rawURL string, maxChars int) (map[string]interfac
 		Title   string `json:"title"`
 		Content string `json:"content"`
 	}
-	if err := providerPostJSON(p, "fetch", map[string]interface{}{"url": target}, &resp); err != nil {
+	if err := providerPostJSON(ctx, p, "fetch", map[string]interface{}{"url": target}, &resp); err != nil {
 		return nil, err
 	}
 	text := strings.ReplaceAll(resp.Content, "\r\n", "\n")
@@ -188,8 +195,10 @@ func ProviderFetch(p Provider, rawURL string, maxChars int) (map[string]interfac
 
 // ===== OCR / TTS / ASR 能力 =====
 // ProviderOCR 上传文件做 OCR / 文件解析，按页返回文本。
-func ProviderOCR(p Provider, path, purpose string) (map[string]interface{}, error) {
+func ProviderOCR(p Provider, path, purpose string, timeout time.Duration) (map[string]interface{}, error) {
 	started := time.Now()
+	ctx, cancel := providerBudget(context.Background(), timeout)
+	defer cancel()
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return nil, errors.New("没有文件路径")
@@ -216,7 +225,7 @@ func ProviderOCR(p Provider, path, purpose string) (map[string]interface{}, erro
 		return nil, err
 	}
 	var resp providerOCRResponse
-	if err := providerMultipartPost(p, "ocr", "file", filepath.Base(path), raw, map[string]string{"purpose": purpose}, &resp); err != nil {
+	if err := providerMultipartPost(ctx, p, "ocr", "file", filepath.Base(path), raw, map[string]string{"purpose": purpose}, &resp); err != nil {
 		return nil, err
 	}
 	pages := make([]map[string]interface{}, 0, len(resp.Pages))
@@ -244,8 +253,10 @@ func ProviderOCR(p Provider, path, purpose string) (map[string]interface{}, erro
 
 // ProviderTTS 调 DeepSeek 语音合成，音频流边读边写临时文件，完成后原子改名到
 // <workspace>/.cadt/gen/tts/。
-func ProviderTTS(p Provider, workspace, text, voice string) (map[string]interface{}, error) {
+func ProviderTTS(p Provider, workspace, text, voice string, timeout time.Duration) (map[string]interface{}, error) {
 	started := time.Now()
+	ctx, cancel := providerBudget(context.Background(), timeout)
+	defer cancel()
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return nil, errors.New("朗读文本为空")
@@ -286,7 +297,7 @@ func ProviderTTS(p Provider, workspace, text, voice string) (map[string]interfac
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(rawPayload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(rawPayload))
 	if err != nil {
 		return nil, fmt.Errorf("请求创建失败：%w", err)
 	}
@@ -351,8 +362,10 @@ func ProviderTTS(p Provider, workspace, text, voice string) (map[string]interfac
 }
 
 // ProviderASR 上传音频做语音识别。音频应为 16 位 PCM WAV 或 Ogg Opus。
-func ProviderASR(p Provider, name string, audio []byte) (map[string]interface{}, error) {
+func ProviderASR(p Provider, name string, audio []byte, timeout time.Duration) (map[string]interface{}, error) {
 	started := time.Now()
+	ctx, cancel := providerBudget(context.Background(), timeout)
+	defer cancel()
 	if len(audio) == 0 {
 		return nil, errors.New("音频为空")
 	}
@@ -364,7 +377,7 @@ func ProviderASR(p Provider, name string, audio []byte) (map[string]interface{},
 		name = "audio.wav"
 	}
 	var resp providerASRResponse
-	if err := providerMultipartPost(p, "asr", "file", name, audio, nil, &resp); err != nil {
+	if err := providerMultipartPost(ctx, p, "asr", "file", name, audio, nil, &resp); err != nil {
 		return nil, err
 	}
 	return map[string]interface{}{
@@ -377,7 +390,7 @@ func ProviderASR(p Provider, name string, audio []byte) (map[string]interface{},
 	}, nil
 }
 
-func transcribeProviderRecording(provider Provider, baseURL, wavBase64 string) (map[string]interface{}, error) {
+func transcribeProviderRecording(provider Provider, baseURL, wavBase64 string, timeout time.Duration) (map[string]interface{}, error) {
 	endpoint, err := providerEndpoint(provider, "asr")
 	if err != nil {
 		return nil, err
@@ -390,7 +403,7 @@ func transcribeProviderRecording(provider Provider, baseURL, wavBase64 string) (
 	if err != nil {
 		return nil, err
 	}
-	return ProviderASR(provider, "voice-input.wav", audio)
+	return ProviderASR(provider, "voice-input.wav", audio, timeout)
 }
 
 // ===== 音频输入处理 =====
@@ -488,6 +501,7 @@ func providerEndpoint(p Provider, op string) (string, error) {
 
 func providerClient() *http.Client {
 	return &http.Client{
+		// 兜底上限（10 分钟）：实际时长由请求的 ctx 决定（见 providerBudget）。
 		Timeout: providerTimeout,
 		Transport: &http.Transport{
 			Proxy:                 aitransport.SystemProxy(),
@@ -499,13 +513,27 @@ func providerClient() *http.Client {
 	}
 }
 
+// providerBudget 给一次服务商调用建立预算（硬取消：ctx 到期即断连接）。
+//
+// timeout <= 0 时回落到 providerTimeout（未配置能力超时的老调用方行为不变）；
+// context.WithTimeout 取更早的 deadline，所以能力级超时只收紧、不放宽。
+func providerBudget(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if timeout <= 0 {
+		timeout = providerTimeout
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
 func providerSetHeaders(req *http.Request, p Provider) {
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(p.APIKey))
 	req.Header.Set("User-Agent", webUserAgent)
 	req.Header.Set("Accept", "application/json")
 }
 
-func providerPostJSON(p Provider, op string, payload interface{}, out interface{}) error {
+func providerPostJSON(ctx context.Context, p Provider, op string, payload interface{}, out interface{}) error {
 	endpoint, err := providerEndpoint(p, op)
 	if err != nil {
 		return err
@@ -514,7 +542,7 @@ func providerPostJSON(p Provider, op string, payload interface{}, out interface{
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return fmt.Errorf("请求创建失败：%w", err)
 	}
@@ -541,7 +569,7 @@ func providerPostJSON(p Provider, op string, payload interface{}, out interface{
 	return nil
 }
 
-func providerMultipartPost(p Provider, op, fileField, filename string, fileData []byte, fields map[string]string, out interface{}) error {
+func providerMultipartPost(ctx context.Context, p Provider, op, fileField, filename string, fileData []byte, fields map[string]string, out interface{}) error {
 	endpoint, err := providerEndpoint(p, op)
 	if err != nil {
 		return err
@@ -563,7 +591,7 @@ func providerMultipartPost(p Provider, op, fileField, filename string, fileData 
 	if err := writer.Close(); err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodPost, endpoint, &buf)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &buf)
 	if err != nil {
 		return fmt.Errorf("请求创建失败：%w", err)
 	}

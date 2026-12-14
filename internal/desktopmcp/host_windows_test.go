@@ -128,7 +128,7 @@ func TestDesktopHost(t *testing.T) {
 			t.Fatal(err)
 		}
 		image = nil
-		result, err := client.MCPCallTool(req.Name, string(raw))
+		result, err := client.MCPCallTool(req.Name, string(raw), 0)
 		if err != nil {
 			t.Fatal(err)
 		}

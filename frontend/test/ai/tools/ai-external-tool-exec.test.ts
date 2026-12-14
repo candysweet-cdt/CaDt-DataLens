@@ -637,3 +637,30 @@ test('桌面工具成功时文本原样返回，不添前缀', async () => {
     assert.equal(result.text, 'Clicked at (3,4)\n[state=accepted code=ok sent=true]');
     assert.equal(calls.mcpLog[0][3], 'ok');
 });
+
+test('能力级超时：预算传给 MCP 调用，且不把 timeoutMs 当业务参数发给远端工具', async () => {
+    const seen: any[] = [];
+    const {deps} = makeDeps({
+        mcpMod: {
+            routeInfo: () => ({server: 'srv', rawName: 'search'}),
+            callTool: async () => 'text',
+            callToolDetailed: async (name: any, args: any, _sessionId: any, timeoutMs: any) => {
+                seen.push({name, args, timeoutMs});
+                return {text: 'ok', isError: false, image: null};
+            },
+        },
+        externalMcpToolNames: () => ['mcp__srv__search'],
+    });
+    const exec = createExternalToolExec(deps);
+    const out = await exec.invokeBackend(
+        {source: 'srv', tool: 'search', publicName: 'mcp__srv__search'},
+        {query: 'q', model: 'x', timeoutMs: 45000, workspace: 'D:/ws'},
+        {session: {id: 's'}},
+    );
+    assert.equal(out.ok, true);
+    assert.equal(seen.length, 1, '一次调用只发一次 MCP 请求');
+    assert.equal(seen[0].timeoutMs, 45000, '超时必须作为独立预算传给调用层');
+    assert.equal('timeoutMs' in seen[0].args, false, 'timeoutMs 是调度参数，绝不发给远端工具');
+    assert.equal('model' in seen[0].args, false, 'model 同样只在本地用于点名');
+    assert.equal(seen[0].args.query, 'q');
+});

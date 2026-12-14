@@ -38,6 +38,23 @@ export const EXTERNAL_BUILTIN_IMPLS: Record<string, string[]> = {
 
 export const OCR_TEXT_BUDGET = 40000;
 
+// 能力级超时的默认值（毫秒）：只在槽显式配置缺失（0）时生效。
+// 这是 UI 展示与执行侧共用的**唯一真源**——Go 侧 toolconfig 只管 0/5000–600000 的
+// 合法性夹取，不存默认值；前端不传（0）时引擎回落自己的兜底（内置 25 秒 / 服务商 10 分钟）。
+// 与 Go 的 MinSlotTimeoutMs（5000）/ MaxSlotTimeoutMs（600000）保持一致。
+export const EXTERNAL_TIMEOUT_MIN_MS = 5000;
+export const EXTERNAL_TIMEOUT_MAX_MS = 600000;
+export const EXTERNAL_CAPABILITY_DEFAULT_TIMEOUT_MS: Record<string, number> = {
+    search: 30000,
+    fetch: 30000,
+    translate: 30000,
+    ocr: 120000,
+    tts: 120000,
+    asr: 300000,
+    image: 300000,
+    video: 300000,
+};
+
 // 预设目录（平台清单）的远端地址：与 model-catalog 同构的单文件仓库。
 // 内置一份随 exe 走；同步只是覆盖。设置页「同步」按钮与 app_control 的
 // sync_preset_catalog 动作共用这一个默认值，避免两处漂移。
@@ -196,6 +213,14 @@ function normalizeBackend(raw: any, capKey: string, sources: Record<string, any>
     return {name, source: sourceId, tool, ...(rename ? {rename} : {}), ...(extra ? {extra} : {})};
 }
 
+// normalizeSlotTimeout：槽超时归一（与 Go clampSlotTimeout 同口径）。
+// 0 / 非法 = 用默认；非 0 但低于下限的上抬到 5 秒、超上限的压到 600 秒。
+function normalizeSlotTimeout(value: any) {
+    const n = clampInt(value, 0, EXTERNAL_TIMEOUT_MAX_MS, 0);
+    if (n <= 0) return 0;
+    return Math.max(EXTERNAL_TIMEOUT_MIN_MS, n);
+}
+
 function normalizeSlot(raw: any, capKey: string, sources: Record<string, any>) {
     const entry = raw && typeof raw === 'object' ? raw : {};
     const backends: any[] = [];
@@ -208,7 +233,20 @@ function normalizeSlot(raw: any, capKey: string, sources: Record<string, any>) {
         seen.add(backend.name);
         backends.push(backend);
     }
-    return {autoFallback: entry.autoFallback === true, backends};
+    return {
+        autoFallback: entry.autoFallback === true,
+        timeoutMs: normalizeSlotTimeout(entry.timeoutMs),
+        backends,
+    };
+}
+
+// externalSlotTimeoutMs：某能力的实际超时（毫秒）。槽显式值优先，否则取能力默认。
+// 执行侧每次调用都用它算预算；UI 用它显示「未配置时的默认值」。
+export function externalSlotTimeoutMs(cfg?: any, capability?: any) {
+    const slot = cfg && cfg.capabilities && cfg.capabilities[capability];
+    const explicit = normalizeSlotTimeout(slot && slot.timeoutMs);
+    if (explicit > 0) return explicit;
+    return EXTERNAL_CAPABILITY_DEFAULT_TIMEOUT_MS[String(capability)] || 30000;
 }
 
 // normalizeExternalToolsConfig：把 Go 的 v3 配置（可能包在 {config} 里）归一成稳定形状。
@@ -331,10 +369,14 @@ function slotEqual(a: any, b: any) {
 
 function toWireSlot(slot: any) {
     const backends = Array.isArray(slot && slot.backends) ? slot.backends : [];
-    return {
+    const out: any = {
         autoFallback: !!(slot && slot.autoFallback),
         backends: backends.map(toWireBackend),
     };
+    // 0 省略（Go 侧 omitempty 同口径）：旧配置不会因为多一个 0 字段被判成「改过了」。
+    const timeoutMs = normalizeSlotTimeout(slot && slot.timeoutMs);
+    if (timeoutMs > 0) out.timeoutMs = timeoutMs;
+    return out;
 }
 
 function toWireBackend(backend: any) {

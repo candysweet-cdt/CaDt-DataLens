@@ -123,6 +123,7 @@ func (r *Reader) MCPServers() (mcp.MCPConfig, error) {
 		}
 		row.Enabled = &pref.Enabled
 		out.DesktopGo = true
+		out.DesktopOverlay = pref.Overlay
 		out.MCPServers["windows"] = row
 	}
 	return out, nil
@@ -216,7 +217,15 @@ func (r *Reader) editDesktop(cfg *toolconfig.Config, req mcp.MCPConfig) error {
 	if enabled && len(row.EnabledTools) == 0 {
 		return errors.New("请先勾选至少一个工具")
 	}
-	cfg.DesktopGo = &toolconfig.DesktopGo{Selected: true, Enabled: enabled, EnabledTools: row.EnabledTools}
+	overlay := (*bool)(nil)
+	if cfg.DesktopGo != nil {
+		overlay = cfg.DesktopGo.Overlay
+	}
+	if req.DesktopOverlay != nil {
+		v := *req.DesktopOverlay
+		overlay = &v
+	}
+	cfg.DesktopGo = &toolconfig.DesktopGo{Selected: true, Enabled: enabled, EnabledTools: row.EnabledTools, Overlay: overlay}
 	return nil
 }
 

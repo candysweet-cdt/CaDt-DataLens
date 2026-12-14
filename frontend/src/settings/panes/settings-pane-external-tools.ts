@@ -6,6 +6,7 @@
 // 配置读写走 v3（ToolsConfigGetV2 / ToolsConfigPatchV2 增量补丁 / AddPreset / SaveBridge /
 // Set/ClearSourceEnvSecret；明文密钥只经 dpapi 加密）。
 import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
+import {createBadge, openModal} from '../../core/ui/public.ts';
 import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 import {createSegmentedControl, type SegmentedControl} from '../../core/ui/segmented-control.ts';
 import {renderEmptyState} from '../../core/ui/empty-state.ts';
@@ -14,10 +15,13 @@ import {iconSvg} from '../../core/icons.ts';
 import {
     EXTERNAL_BUILTIN_IMPLS,
     EXTERNAL_CAPABILITIES,
+    EXTERNAL_TIMEOUT_MAX_MS,
+    EXTERNAL_TIMEOUT_MIN_MS,
     EXTERNAL_WRITE_CAPABILITIES,
     PRESET_CATALOG_URL_DEFAULT,
     buildExternalToolsPatch,
     defaultExternalToolsConfig,
+    externalSlotTimeoutMs,
     normalizeExternalToolsConfig,
 } from '../../ai/tools/ai-external-tools.ts';
 
@@ -78,7 +82,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     let samplesOpen = false;
     let sampleInstalling = '';
     let desktopMcpConfig: any = null;  // MCPConfig（懒加载，仅桌面卡片用）
-    let desktopBusy = '';         // 'toggle' | 'tool' | 'restart' 进行中标记
+    let desktopBusy = '';         // 'toggle' | 'tool' | 'restart' | 'overlay' 进行中标记
     let saveState = {text: '', tone: 'neutral'}; // 保存反馈（页头徽标）
     let saveStamp = 0;            // 最近一次成功保存时间（页头「已保存」副文案）
     let saveSeq = 0;              // 保存竞态序号：只让最后一次结果更新徽标
@@ -375,16 +379,10 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         const rawName = String(backend.name || '');
         nameChip.textContent = /^backend-\d+$/.test(rawName) ? '服务 ' + rawName.slice('backend'.length + 1) : rawName;
         nameChip.dataset.tip = '服务名：模型可用 model 参数点名这个服务';
-        const advanced = document.createElement('div');
-        advanced.className = 'extcap-backend-advanced';
-        advanced.hidden = true;
         const advancedBtn = iconButton({
             icon: 'gear',
             tip: '高级：服务名 / 入参重命名 / 附加字段',
-            onClick: () => {
-                advanced.hidden = !advanced.hidden;
-                advancedBtn.classList.toggle('active', !advanced.hidden);
-            },
+            onClick: () => openBackendAdvancedModal(capKey, backend),
         });
         const removeBtn = iconButton({
             icon: 'trash',
@@ -399,34 +397,6 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         });
         row.append(handle, select.element, nameChip, advancedBtn, removeBtn);
         wrap.appendChild(row);
-
-        const nameInput = createInput({value: backend.name || '', placeholder: '后端名（模型用 model 参数点名）'});
-        const renameInput = createTextarea({rows: 2, value: JSON.stringify(backend.rename || {}), placeholder: '{"query":"q"}（规范入参名 → 远端字段名）'});
-        const extraInput = createTextarea({rows: 2, value: JSON.stringify(backend.extra || {}), placeholder: '{"engine":"google"}（固定附加字段）'});
-        advanced.append(
-            advField('后端名（模型用 model 参数点名）', nameInput.element),
-            advField('入参重命名（规范入参名 → 远端字段名，JSON）', renameInput.element),
-            advField('附加字段（固定附加，JSON）', extraInput.element),
-        );
-        wrap.appendChild(advanced);
-        // 高级区的提交：name / rename / extra 一起写回
-        const commit = () => {
-            const name = String(nameInput.control.value || '').trim();
-            if (!name) return;
-            let rename: any = {};
-            let extra: any = {};
-            try { rename = JSON.parse(String(renameInput.control.value || '{}') || '{}'); } catch (e) { flash('rename 不是合法 JSON', true); return; }
-            try { extra = JSON.parse(String(extraInput.control.value || '{}') || '{}'); } catch (e) { flash('extra 不是合法 JSON', true); return; }
-            void updateSlot(capKey, (slot: any) => {
-                slot.backends = slot.backends.map((item: any) => item.name === backend.name
-                    ? {...item, name, rename: Object.keys(rename || {}).length ? rename : undefined, extra: Object.keys(extra || {}).length ? extra : undefined}
-                    : item);
-                return slot;
-            });
-        };
-        nameInput.control.addEventListener('change', commit);
-        renameInput.control.addEventListener('change', commit);
-        extraInput.control.addEventListener('change', commit);
         listEl.appendChild(wrap);
     }
 
@@ -578,6 +548,117 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         });
     }
 
+    // 能力设置模态：自动切换 / 超时时长 /（仅搜索）每次结果。
+    // 全部收进弹层后，卡面只剩「＋」与「⚙」两个动作，卡片高度不再随展开跳动。
+    // 超时是硬取消：Go 侧 ctx 到期即断连接（见 internal/webtools 的 webRequest / providerBudget）。
+    function openCapabilitySettingsModal(cap: any, slot: any, backends: any[]) {
+        const body = document.createElement('div');
+        body.className = 'extcap-cfg-body';
+
+        const fallbackRow = cfgRow('自动切换', backends.length < 2
+            ? '配置第二个服务后才能自动切换'
+            : (slot.autoFallback ? '失败会沿列表切到下一个服务（可能重复计费）' : '失败直接报错，不切换'));
+        fallbackRow.append(createSwitch({
+            checked: slot.autoFallback === true,
+            disabled: backends.length < 2,
+            onChange: (event: any) => {
+                void updateSlot(cap.key, (next: any) => ({...next, autoFallback: event.target.checked}));
+            },
+        }).element);
+        body.appendChild(fallbackRow);
+
+        const currentMs = externalSlotTimeoutMs(config, cap.key);
+        const timeoutRow = cfgRow('超时时长', '到点即中断请求（硬取消）；服务商请求已发出时仍可能计费');
+        const timeoutInput = createNumber({
+            value: Math.round(currentMs / 1000),
+            min: EXTERNAL_TIMEOUT_MIN_MS / 1000,
+            max: EXTERNAL_TIMEOUT_MAX_MS / 1000,
+            step: 5,
+            unit: '秒',
+        });
+        timeoutInput.control.addEventListener('change', () => {
+            const seconds = Math.max(EXTERNAL_TIMEOUT_MIN_MS / 1000,
+                Math.min(EXTERNAL_TIMEOUT_MAX_MS / 1000, Math.round(Number(timeoutInput.control.value) || 0)));
+            timeoutInput.control.value = String(seconds);
+            void updateSlot(cap.key, (next: any) => ({...next, timeoutMs: seconds * 1000}));
+        });
+        timeoutRow.append(timeoutInput.element);
+        body.appendChild(timeoutRow);
+
+        if (cap.key === 'search') {
+            const countRow = cfgRow('每次结果', '单次搜索返回的条数上限（1–50）');
+            const countInput = createNumber({value: config.searchCount || 10, min: 1, max: 50});
+            countInput.control.addEventListener('change', () => {
+                const value = Math.max(1, Math.min(50, Math.round(Number(countInput.control.value) || 10)));
+                void save({searchCount: value});
+            });
+            countRow.append(countInput.element);
+            body.appendChild(countRow);
+        }
+
+        let modal: any = null;
+        const done = button('完成', 'dlg-btn primary', () => modal && modal.close());
+        modal = openModal(
+            {id: 'extcap-cfg-' + cap.key, mask: 'auto', cardClass: ['extcap-cfg-modal']},
+            {title: '能力设置 · ' + cap.label, icon: 'gear', body, footer: [done]},
+        );
+    }
+
+    // cfgRow 模态里的一行：左侧标题 + 说明，右侧控件（由调用方 append）。
+    function cfgRow(title: string, desc: string) {
+        const row = document.createElement('div');
+        row.className = 'extcap-cfg-row';
+        const text = document.createElement('div');
+        text.className = 'extcap-cfg-text';
+        const name = document.createElement('div');
+        name.className = 'extcap-cfg-title';
+        name.textContent = title;
+        const note = document.createElement('div');
+        note.className = 'extcap-cfg-desc';
+        note.textContent = desc;
+        text.append(name, note);
+        row.appendChild(text);
+        return row;
+    }
+
+    // 服务高级模态：后端名 / 入参重命名 / 附加字段。
+    // 原先在行下方内联展开（高级按钮切 hidden），改成模态后卡片高度恒定。
+    function openBackendAdvancedModal(capKey: string, backend: any) {
+        const body = document.createElement('div');
+        body.className = 'extcap-cfg-body';
+        const nameInput = createInput({value: backend.name || '', placeholder: '后端名（模型用 model 参数点名）'});
+        const renameInput = createTextarea({rows: 2, value: JSON.stringify(backend.rename || {}), placeholder: '{"query":"q"}（规范入参名 → 远端字段名）'});
+        const extraInput = createTextarea({rows: 2, value: JSON.stringify(backend.extra || {}), placeholder: '{"engine":"google"}（固定附加字段）'});
+        body.append(
+            advField('后端名（模型用 model 参数点名）', nameInput.element),
+            advField('入参重命名（规范入参名 → 远端字段名，JSON）', renameInput.element),
+            advField('附加字段（固定附加，JSON）', extraInput.element),
+        );
+
+        let modal: any = null;
+        const cancel = button('取消', 'dlg-btn', () => modal && modal.close());
+        const saveAdvanced = () => {
+            const name = String(nameInput.control.value || '').trim();
+            if (!name) { flash('后端名不能为空', true); return; }
+            let rename: any = {};
+            let extra: any = {};
+            try { rename = JSON.parse(String(renameInput.control.value || '{}') || '{}'); } catch (e) { flash('rename 不是合法 JSON', true); return; }
+            try { extra = JSON.parse(String(extraInput.control.value || '{}') || '{}'); } catch (e) { flash('extra 不是合法 JSON', true); return; }
+            void updateSlot(capKey, (slot: any) => {
+                slot.backends = slot.backends.map((item: any) => item.name === backend.name
+                    ? {...item, name, rename: Object.keys(rename || {}).length ? rename : undefined, extra: Object.keys(extra || {}).length ? extra : undefined}
+                    : item);
+                return slot;
+            });
+            modal && modal.close();
+        };
+        const saveBtn = button('保存', 'dlg-btn primary', saveAdvanced);
+        modal = openModal(
+            {id: 'extcap-backend-' + backend.name, mask: 'auto', cardClass: ['extcap-cfg-modal']},
+            {title: '服务高级 · ' + (backend.name || ''), icon: 'gear', body, footer: [cancel, saveBtn]},
+        );
+    }
+
     function paintCapabilityCard(cap: any, slot: any, backends: any[]) {
         const card = document.createElement('div');
         card.className = 'set-card ap-cap-card';
@@ -595,49 +676,25 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         title.appendChild(infoTip(cap.label, summary + '\n可用档位：' + tierText(cap)));
         main.appendChild(title);
         head.appendChild(main);
-        // 自动切换开关常驻卡头右侧；说明走 tooltip，不铺正文。
-        const fallbackSwitch = createSwitch({
-            checked: slot.autoFallback === true,
-            disabled: backends.length < 2,
-            onChange: (event: any) => {
-                void updateSlot(cap.key, (next: any) => ({...next, autoFallback: event.target.checked}));
-            },
-        });
-        const fallbackWrap = document.createElement('div');
-        fallbackWrap.className = 'extcap-cap-fallback';
-        fallbackWrap.dataset.tip = backends.length < 2
-            ? '配置第二个服务后才能自动切换'
-            : (slot.autoFallback ? '失败会沿列表切到下一个服务（可能重复计费）' : '失败直接报错，不切换');
-        const fallbackLabel = document.createElement('span');
-        fallbackLabel.className = 'extcap-cap-fallback-label';
-        fallbackLabel.textContent = '自动切换';
-        fallbackWrap.append(fallbackLabel, fallbackSwitch.element);
-        head.appendChild(fallbackWrap);
+        // 卡头动作：＋ 添加服务 / ⚙ 能力设置（自动切换、超时时长、每次结果都收进模态）。
+        // 卡头只留动作，参数收进弹层后卡片高度恒定，不再随展开跳动。
+        const actions = document.createElement('div');
+        actions.className = 'extcap-cap-actions';
+        actions.append(
+            iconButton({icon: 'plus', tip: '添加服务', onClick: () => addBackend(cap.key)}),
+            iconButton({
+                icon: 'gear',
+                tip: '能力设置：自动切换 / 超时时长' + (cap.key === 'search' ? ' / 每次结果' : ''),
+                onClick: () => openCapabilitySettingsModal(cap, slot, backends),
+            }),
+        );
+        head.appendChild(actions);
         card.appendChild(head);
 
         const listEl = document.createElement('div');
         listEl.className = 'extcap-backend-list';
         backends.forEach((backend: any, index: number) => backendRow(cap.key, backend, index, listEl));
-        const addRow = document.createElement('div');
-        addRow.className = 'extcap-cap-foot';
-        const addBtn = button('＋ 添加服务', 'dlg-btn extcap-add', () => addBackend(cap.key));
-        addRow.appendChild(addBtn);
-        // 搜索条数：槽内选项靠右放，带标签（裸数字步进看不出在调什么）。
-        if (cap.key === 'search') {
-            const countWrap = document.createElement('span');
-            countWrap.className = 'extcap-count';
-            const countLabel = document.createElement('span');
-            countLabel.textContent = '每次结果';
-            const countInput = createNumber({value: config.searchCount || 10, min: 1, max: 50});
-            countInput.control.addEventListener('change', () => {
-                const value = Math.max(1, Math.min(50, Math.round(Number(countInput.control.value) || 10)));
-                void save({searchCount: value});
-            });
-            countWrap.append(countLabel, countInput.element);
-            addRow.appendChild(countWrap);
-        }
         card.appendChild(listEl);
-        card.appendChild(addRow);
         if (els.list) els.list.appendChild(card);
 
         if (backends.length > 1) {
@@ -681,6 +738,15 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             const title = document.createElement('div');
             title.className = 'extcap-tile-title';
             title.textContent = cap.label;
+            // 可选服务数 = 内置实现 + 各来源已勾选工具（与「＋」打开的那份列表同源）。
+            // 0 不渲染：不显示灰 0、也不占位，只有存在候选的能力才出现数字。
+            const candidates = backendOptions(cap.key);
+            if (candidates.length > 0) {
+                const count = createBadge({text: candidates.length});
+                count.classList.add('extcap-tile-count');
+                count.dataset.tip = '可选服务（' + candidates.length + '）：' + candidates.map((o: any) => o.label).join('、');
+                title.appendChild(count);
+            }
             if (isWriteCap(cap.key)) {
                 const lock = document.createElement('span');
                 lock.className = 'extcap-lock';
@@ -1273,6 +1339,40 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         }
     }
 
+    // 控制反馈层（屏幕边框 / 虚拟光标 / 涟漪 / 顶部提示）开关：默认开启，
+    // 随桌面偏好存进 tools.json（desktopGo.overlay）；修改会即时作用到进行中的控制会话。
+    async function setDesktopOverlay(on: any) {
+        if (desktopBusy) return;
+        if (typeof backend.MCPWriteConfig !== 'function' || !desktopMcpConfig) {
+            flash('当前后端版本不支持写入 MCP 配置', true);
+            return;
+        }
+        desktopBusy = 'overlay';
+        paintDesktop();
+        try {
+            const base = await freshConfig();
+            if (!base) {
+                flash('读取 MCP 配置失败', true);
+                return;
+            }
+            if (!base.desktopGo) {
+                flash('内置桌面执行器未接管时无法保存叠层设置', true);
+                return;
+            }
+            const next = Object.assign({}, base, {version: 1, desktopEdit: 'update', desktopOverlay: !!on});
+            await backend.MCPWriteConfig(next);
+            desktopMcpConfig = await backend.MCPGetConfig();
+            refreshPanelSnapshot();
+            flash(on ? '已开启桌面控制叠加层' : '已关闭桌面控制叠加层');
+        } catch (e) {
+            flash('保存失败：' + ((e as Error)?.message || e), true);
+            await loadDesktop();
+        } finally {
+            desktopBusy = '';
+            paintDesktop();
+        }
+    }
+
     // 仅在停用期间允许清空选择。启用时至少要有一项工具。
     async function setDesktopToolEnabled(name: any, on: any) {
         if (desktopBusy) return;
@@ -1366,6 +1466,16 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         els.desktop.appendChild(enabledRow);
         desktopDescEl = enabledRow.querySelector('.set-desc');
         if (!go) return;
+        const overlaySw = createSwitch({
+            checked: desktopMcpConfig?.desktopOverlay !== false,
+            disabled: busy,
+            onChange: (event: any) => void setDesktopOverlay(event.target.checked),
+        });
+        els.desktop.appendChild(fieldRow(
+            '显示控制叠加层',
+            '进入控制模式时在屏幕四周显示边框、虚拟光标与顶部提示；关闭后仅保留 AI 面板内的控制提示。',
+            overlaySw.element,
+        ));
         if (!workerTools.length) {
             const hint = document.createElement('div');
             hint.className = 'extcap-desktop-progress-text';

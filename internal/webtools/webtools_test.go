@@ -384,3 +384,18 @@ func TestWebLargeFormNotDropped(t *testing.T) {
 		t.Fatalf("大 form 包裹的正文被误删：%q", text)
 	}
 }
+
+// TestWebRequestHonorsContext：ctx 必须真的贯穿到请求层（硬取消）。
+// 已取消的 ctx 应立即失败，而不是照常发起一次真实网络请求。
+func TestWebRequestHonorsContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := webRequest(ctx, "https://example.com/", 1024, "*/*")
+	if err == nil {
+		t.Fatal("已取消的 ctx 不应完成请求")
+	}
+	// 错误来自 ctx（预检的 DNS 也会被同一条 ctx 打断），不是「参数非法」这类前置拒绝。
+	if !errors.Is(err, context.Canceled) && !strings.Contains(err.Error(), "context") {
+		t.Fatalf("错误应体现 ctx 取消：%v", err)
+	}
+}

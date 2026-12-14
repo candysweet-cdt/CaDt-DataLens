@@ -49,6 +49,11 @@ const (
 	MaxEnabledTools = 256
 	// MaxBackends 单个能力槽的后端条数上限。
 	MaxBackends = 16
+	// MinSlotTimeoutMs / MaxSlotTimeoutMs 能力槽超时（slot.timeoutMs）的合法区间：
+	// 0 = 用该能力的默认值（真源在前端 externalSlotTimeoutMs），显式值不得小于 5 秒
+	// （低于这个数几乎所有真实请求都会失败，属明显误配），上限与来源级 MaxTimeoutMs 同口径。
+	MinSlotTimeoutMs = 5000
+	MaxSlotTimeoutMs = MaxTimeoutMs
 	// MaxRenameEntries / MaxExtraEntries 单个后端的字段映射 / 固定附加字段条数上限。
 	MaxRenameEntries = 16
 	MaxExtraEntries  = 16
@@ -168,8 +173,13 @@ type Backend struct {
 //	autoFallback=true 且列表 ≥2 → 回退模式：失败沿列表从当前位置往后切，每个后端最多一次。
 //
 // 空列表 = 关闭（工具不下发）。
+//
+// TimeoutMs 是该能力的调用超时（毫秒）：0 = 用前端按能力给的默认值，显式值
+// 夹在 MinSlotTimeoutMs–MaxSlotTimeoutMs。它只收紧、不放宽——MCP 来源自己的
+// callTimeoutMs 仍可能更早到期（两者取更早者）。
 type CapabilitySlot struct {
 	AutoFallback bool      `json:"autoFallback"`
+	TimeoutMs    int       `json:"timeoutMs,omitempty"`
 	Backends     []Backend `json:"backends"`
 }
 
@@ -181,6 +191,9 @@ type DesktopGo struct {
 	Selected     bool     `json:"selected"`
 	Enabled      bool     `json:"enabled"`
 	EnabledTools []string `json:"enabledTools"`
+	// Overlay 是控制反馈层（屏幕边框 / 虚拟光标 / 涟漪 / 顶部提示）开关。
+	// 缺省（nil）= 开启；显式 false 时控制期间不显示任何叠加层。
+	Overlay *bool `json:"overlay,omitempty"`
 }
 
 // Config tools.json 的完整结构。
@@ -349,7 +362,11 @@ func capabilityLabel(key string) string {
 
 // normalizeSlotWithSources 归一能力槽（需要来源表校验工具勾选）。
 func normalizeSlotWithSources(key string, raw CapabilitySlot, sources map[string]Source) CapabilitySlot {
-	out := CapabilitySlot{AutoFallback: raw.AutoFallback, Backends: make([]Backend, 0, len(raw.Backends))}
+	out := CapabilitySlot{
+		AutoFallback: raw.AutoFallback,
+		TimeoutMs:    clampSlotTimeout(raw.TimeoutMs),
+		Backends:     make([]Backend, 0, len(raw.Backends)),
+	}
 	seen := map[string]bool{}
 	for _, item := range raw.Backends {
 		if len(out.Backends) >= MaxBackends {
@@ -366,6 +383,21 @@ func normalizeSlotWithSources(key string, raw CapabilitySlot, sources map[string
 		out.Backends = append(out.Backends, backend)
 	}
 	return out
+}
+
+// clampSlotTimeout 把能力槽超时夹进合法区间：0 保持 0（= 用该能力默认值），
+// 非 0 一律夹到 MinSlotTimeoutMs–MaxSlotTimeoutMs（读路径宽容，写路径由 Validate 拒绝）。
+func clampSlotTimeout(ms int) int {
+	if ms <= 0 {
+		return 0
+	}
+	if ms < MinSlotTimeoutMs {
+		return MinSlotTimeoutMs
+	}
+	if ms > MaxSlotTimeoutMs {
+		return MaxSlotTimeoutMs
+	}
+	return ms
 }
 
 // normalizeBackend 归一单个后端，返回丢弃原因（空 = 合法）。
@@ -624,6 +656,10 @@ func Validate(cfg Config) error {
 
 func validateSlot(key string, slot CapabilitySlot, sources map[string]Source) error {
 	label := capabilityLabel(key)
+	// 0 = 用默认；显式值必须落在合法区间（写路径严格，不做静默夹取）。
+	if slot.TimeoutMs != 0 && (slot.TimeoutMs < MinSlotTimeoutMs || slot.TimeoutMs > MaxSlotTimeoutMs) {
+		return fmt.Errorf("「%s」的超时必须在 0（用默认）或 %d–%d 毫秒之间", label, MinSlotTimeoutMs, MaxSlotTimeoutMs)
+	}
 	if len(slot.Backends) > MaxBackends {
 		return fmt.Errorf("「%s」的后端超过上限 %d 个", label, MaxBackends)
 	}

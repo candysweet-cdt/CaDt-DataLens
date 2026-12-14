@@ -64,9 +64,9 @@ export type ExternalToolExecDeps = {
         /** MCP 模块（routeInfo / callTool）；未配置时为空。 */
         mod: {
             routeInfo: (publicName: string) => unknown;
-            callTool: (name: string, args: unknown, sessionId?: string) => Promise<string>;
+            callTool: (name: string, args: unknown, sessionId?: string, timeoutMs?: number) => Promise<string>;
             /** 同一次调用连结构化结果一起返回（宿主放行的结果图）；旧后端 / 没接时为空，退回 callTool。 */
-            callToolDetailed?: (name: string, args: unknown, sessionId?: string) => Promise<McpCallDetail>;
+            callToolDetailed?: (name: string, args: unknown, sessionId?: string, timeoutMs?: number) => Promise<McpCallDetail>;
         };
         /** MCP 调用留痕（只记结构不记值）。 */
         logActivity: (route: unknown, name: string, input: unknown, status: string, ms: number) => void;
@@ -371,6 +371,8 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
     function composeBackendArgs(backend: any, input: any) {
         const out: Record<string, any> = {...(input || {})};
         delete out.model;
+        // model / timeoutMs / workspace 都是执行侧调度参数，绝不发给远端 MCP 工具。
+        delete out.timeoutMs;
         for (const [from, to] of Object.entries(backend && backend.rename || {})) {
             if (Object.prototype.hasOwnProperty.call(out, from)) {
                 out[String(to)] = out[from];
@@ -434,6 +436,8 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         const gate = desktopDispatchGate(publicName, ctx && ctx.session);
         if (gate) return {ok: false, denied: true, message: gate};
         const args = composeBackendArgs(backend, input);
+        // 能力级超时（毫秒）：0 = 沿用来源自己的 callTimeoutMs。
+        const timeoutMs = Math.max(0, Math.round(Number(input && input.timeoutMs) || 0));
         const startedAt = Date.now();
         const route = mcp.mod.routeInfo(publicName);
         const owner = (isDesktopToolName(publicName) && desktop.mod.ownerFor?.(ctx?.session)) || ctx?.session?.id;
@@ -441,13 +445,13 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
             // 能力链必须把 server 的 isError 当失败：否则 autoFallback 永远不触发。
             let text = '';
             if (typeof mcp.mod.callToolDetailed === 'function') {
-                const detailed = await mcp.mod.callToolDetailed(publicName, args, owner);
+                const detailed = await mcp.mod.callToolDetailed(publicName, args, owner, timeoutMs);
                 if (detailed && detailed.isError) {
                     throw new Error(String(detailed.text || ('MCP 调用失败：' + publicName)));
                 }
                 text = String((detailed && detailed.text) || '');
             } else {
-                text = await mcp.mod.callTool(publicName, args, owner);
+                text = await mcp.mod.callTool(publicName, args, owner, timeoutMs);
             }
             mcp.logActivity(route, publicName, args, 'ok', Date.now() - startedAt);
             return {ok: true, text};

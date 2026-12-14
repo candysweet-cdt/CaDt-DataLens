@@ -5,6 +5,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    EXTERNAL_CAPABILITY_DEFAULT_TIMEOUT_MS,
+    EXTERNAL_TIMEOUT_MAX_MS,
+    EXTERNAL_TIMEOUT_MIN_MS,
     buildExternalToolsPatch,
     defaultExternalToolsConfig,
     defaultSearchCount,
@@ -12,6 +15,7 @@ import {
     externalAvailableBackends,
     externalCapabilityUsable,
     externalSlotBackends,
+    externalSlotTimeoutMs,
     externalToolsAvailability,
     formatAsrOutput,
     formatMcpSourceLine,
@@ -253,4 +257,35 @@ test('结果文案中性化：无厂商名、无写死单价；只有 result.pri
     assert.doesNotMatch(asr, /DeepSeek|¥0\.0007/);
     assert.match(asr, /你好/);
     assert.match(formatMcpSourceLine('mcp__srv__tool'), /^来源：mcp__srv__tool$/);
+});
+
+test('能力槽超时：归一夹取、0 省略、默认值回落', () => {
+    // 读路径宽容：0 / 非法 = 0（用默认）；低于 5 秒上抬到 5 秒；超 600 秒压到 600 秒。
+    const cfg = normalizeExternalToolsConfig({
+        capabilities: {
+            search: {autoFallback: false, timeoutMs: 1200, backends: [{name: 'bing', builtin: 'bing'}]},
+            fetch: {autoFallback: false, timeoutMs: 900000, backends: [{name: 'fetcher', builtin: 'fetcher'}]},
+            ocr: {autoFallback: false, timeoutMs: 'bad', backends: []},
+        },
+    });
+    assert.equal(cfg.capabilities.search.timeoutMs, EXTERNAL_TIMEOUT_MIN_MS);
+    assert.equal(cfg.capabilities.fetch.timeoutMs, EXTERNAL_TIMEOUT_MAX_MS);
+    assert.equal(cfg.capabilities.ocr.timeoutMs, 0);
+
+    // 实际预算：显式值优先，缺省回落该能力的默认值（UI 与执行侧共用同一份）。
+    assert.equal(externalSlotTimeoutMs(cfg, 'search'), EXTERNAL_TIMEOUT_MIN_MS);
+    assert.equal(externalSlotTimeoutMs(cfg, 'ocr'), EXTERNAL_CAPABILITY_DEFAULT_TIMEOUT_MS.ocr);
+    assert.equal(externalSlotTimeoutMs(cfg, 'asr'), 300000);
+
+    // 线格式：显式值随槽下发；未配置时不产生 capabilities 补丁（旧配置不会被判成改过）。
+    const changed = buildExternalToolsPatch(
+        {capabilities: {search: {autoFallback: false, backends: [{name: 'bing', builtin: 'bing'}]}}},
+        {capabilities: {search: {autoFallback: false, timeoutMs: 45000, backends: [{name: 'bing', builtin: 'bing'}]}}},
+    );
+    assert.equal(changed.capabilities.search.timeoutMs, 45000);
+    const same = buildExternalToolsPatch(
+        {capabilities: {search: {autoFallback: false, backends: [{name: 'bing', builtin: 'bing'}]}}},
+        {capabilities: {search: {autoFallback: false, backends: [{name: 'bing', builtin: 'bing'}]}}},
+    );
+    assert.equal('capabilities' in same, false);
 });

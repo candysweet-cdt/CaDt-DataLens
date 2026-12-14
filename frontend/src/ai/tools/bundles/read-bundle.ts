@@ -347,7 +347,7 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             try {
                 if (remote) {
                     if (!backend.WebFetchImage) throw new Error('当前版本不支持读取网络图片（请重新构建或更新应用）');
-                    const fetched = await backend.WebFetchImage(target);
+                    const fetched = await backend.WebFetchImage(target, 0);
                     dataURL = aiTextOf(fetched && fetched.dataUrl).trim();
                     if (!dataURL) throw new Error('没有取到图片内容');
                     label = aiTextOf(fetched && fetched.name).trim() || '网络图片';

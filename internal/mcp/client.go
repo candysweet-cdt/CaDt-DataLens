@@ -9,6 +9,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"time"
 
 	"datalens/internal/mcpregistry"
 )
@@ -98,7 +99,9 @@ func (c *Client) MCPSnapshot() Snapshot {
 }
 
 // MCPCallTool 转发一次工具调用。args 是 JSON 对象文本（空串视为 {}）。
-func (c *Client) MCPCallTool(publicName, args string) (CallResult, error) {
+// timeoutMs > 0 时作为本次调用的能力级预算（硬取消：到期即中断传输）；
+// 0 = 沿用该来源自己的 callTimeoutMs。两者取更早者。
+func (c *Client) MCPCallTool(publicName, args string, timeoutMs int) (CallResult, error) {
 	mgr := c.manager()
 	if mgr == nil {
 		return CallResult{}, errors.New("MCP 客户端未启用")
@@ -110,7 +113,13 @@ func (c *Client) MCPCallTool(publicName, args string) (CallResult, error) {
 		}
 		raw = json.RawMessage(args)
 	}
-	return mgr.CallTool(publicName, raw)
+	ctx := context.Background()
+	if timeoutMs > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
+		defer cancel()
+	}
+	return mgr.CallToolContext(ctx, publicName, raw)
 }
 
 // MCPListServerTools 工具勾选面板用：拉取该 server 的原始工具清单。

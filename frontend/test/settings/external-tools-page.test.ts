@@ -81,12 +81,12 @@ test('外部工具页打开时按 mcp.json 渲染 MCP 服务器组（开关 / �
     const panelSrc = stripTypes(read('src/ai/ai-panel.ts'));
     assert.ok(/renderMcpSettings:\s*\(\)\s*=>\s*mcpSettingsMod\.render\(\)/.test(panelSrc),
         'ai-panel 必须暴露 renderMcpSettings，且内部走 mcpSettingsMod.render（含 loadConfig，不是 renderAll）');
-    assert.ok(/get ensureAiPanel\(\)/.test(mainSrc),
+    assert.ok(/getAiPanel: \(\) => aiPanel, ensureAiPanel,/.test(mainSrc) && /\.\.\.ports\.tools/.test(read('src/settings/panes/settings-window-panes.ts')),
         'main.js 必须注入 ensureAiPanel（未建面板时初始化后再返回）');
 });
 
 test('main.js：挂载器登记 external-tools，事件刷新不再找设置 pane', () => {
-    assert.ok(/'external-tools': \(root[^)]*\) => settingsPaneExternalTools\.mount\(root\)/.test(mainSrc),
+    assert.ok(/'external-tools': \(root[^)]*\) => ports\.externalTools\.mount\(root\)/.test(mainSrc),
         'appPageMounters 必须登记 external-tools（漏了 = 标签页只显示「界面尚未就绪」）');
     assert.ok(!mainSrc.includes('.settings-pane[data-pane="external-tools"]'),
         'refreshExternalToolsPaneIfVisible 不得再查设置 pane（子页已删，永远查不到）');
@@ -169,6 +169,10 @@ test('桌面控制：内置执行器无需安装，卡片只有开关与工具�
     assert.match(paneSrc, /if \(tool\.risk === 'high'\) \{\s*label\.appendChild\(statusBadge\('可改系统', 'warn'\)\);/,
         '可改系统的高危项要有徽标');
     assert.ok(/setDesktopEnabled/.test(paneSrc), '开关走 setDesktopEnabled（只切 enabled）');
+    // 控制反馈层（叠加层）：默认开启，可在「桌面操作」卡片关闭。
+    assert.ok(/setDesktopOverlay/.test(paneSrc), '叠层开关必须走独立的 setDesktopOverlay');
+    assert.ok(/desktopMcpConfig\?\.desktopOverlay !== false/.test(paneSrc), '叠层开关缺省（undefined / true）都算开启');
+    assert.ok(paneSrc.includes('显示控制叠加层'), '桌面卡片必须渲染叠加层开关行');
     // 执行器状态变化只更新说明行；急停或异常断开后由用户显式重启。
     assert.match(paneSrc, /onAppEvent\('mcp-status-changed', updateWorkerStatus\)/);
     assert.match(paneSrc, /onAppEvent\('mcp-tools-changed', updateWorkerStatus\)/);
@@ -221,7 +225,9 @@ test('桌面控制：权限面板行 / 标题胶囊 / 跑马灯 / 控制模式�
     const panelSrc = stripTypes(read('src/ai/ai-panel.ts')) + '\n' + read('src/ai/settings/ai-settings-menus.ts');
     assert.ok(/label: '桌面控制'/.test(panelSrc), '权限面板必须有「桌面控制」行');
     assert.ok(/function confirmDesktopControl/.test(panelSrc), '用户手动开启必须二次确认（完全权限同款）');
-    assert.ok(/request_desktop_control/.test(panelSrc), 'AI 申请通道必须在 app_control 里拦截处理');
+    assert.match(panelSrc, /runRequestDesktopControl, runRequestBridgeMailbox\} = approvals\.actions;/);
+    assert.match(read('src/ai/approval/approval-workflow.ts'), /const actions = createActionRequests\(/);
+    assert.match(read('src/ai/approval/action-requests.ts'), /await requestActionApproval\(session, ctx\.toolMessage, buildActionApprovalSpec\('request_desktop_control'/, 'AI 申请必须通过审批工作流');
     assert.ok(/function syncDesktopControlUI/.test(panelSrc), '标题胶囊与跑马灯统一由 syncDesktopControlUI 驱动');
     assert.ok(/windows_control_mode: async \(input: any, ctx: any\) =>/.test(read('src/ai/tools/bundles/plan-bundle.ts')),
         '必须实现 windows_control_mode 执行分支（T4 起在 plan-bundle）');

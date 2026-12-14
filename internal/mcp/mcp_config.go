@@ -82,11 +82,13 @@ func (s MCPServerConfig) isHTTP() bool {
 type MCPConfig struct {
 	// DesktopGo 标记运行时合成的内置桌面执行器行。DesktopEdit 只随桌面卡片的写请求传递
 	//（取值 update：把请求里该行的开关与工具勾选存进偏好）。
-	DesktopGo   bool                       `json:"desktopGo,omitempty"`
-	DesktopEdit string                     `json:"desktopEdit,omitempty"`
-	Version     int                        `json:"version"`
-	Enabled     *bool                      `json:"enabled,omitempty"` // 客户端总开关：缺省 = 启用；关闭时工具全部移除、进程全部停止
-	MCPServers  map[string]MCPServerConfig `json:"mcpServers"`
+	DesktopGo   bool   `json:"desktopGo,omitempty"`
+	DesktopEdit string `json:"desktopEdit,omitempty"`
+	// DesktopOverlay 是内置桌面执行器的控制反馈层开关；缺省（nil）= 开启。
+	DesktopOverlay *bool                      `json:"desktopOverlay,omitempty"`
+	Version        int                        `json:"version"`
+	Enabled        *bool                      `json:"enabled,omitempty"` // 客户端总开关：缺省 = 启用；关闭时工具全部移除、进程全部停止
+	MCPServers     map[string]MCPServerConfig `json:"mcpServers"`
 }
 
 // mcpConfigEnabled：总开关缺省视为启用。没有 server 时本就零进程，默认开无副作用。
