@@ -82,30 +82,47 @@ func globMatchPath(pattern, relPath, name string) bool {
 }
 
 // globRegexpCache 缓存「模式 → 编译好的正则」：globMatchPath 按候选文件逐个调用，
-// 每次重新 regexp.Compile 会让一次目录遍历付出成千上万次编译。上限之外简单清空
-// （个人使用量级，模式数通常只有个位数）。
+// 每次重新 regexp.Compile 会让一次目录遍历付出成千上万次编译。
+//
+// 用两代分段缓存而不是「满了整表清空」：`.gitignore` 被当作降权规则时，模式数等于
+// 它的行数——实测某个仓库 6106 行（逐文件列出 node_modules），旧实现（上限 256、
+// 满即清空）让每个文件都重新编译数千条正则，单文件耗时 0.31s、整次搜索要跑几十分钟。
+// 每代容量取 8192，足以装下这种逐文件列举式 ignore；超过时只淘汰最老的一代，
+// 正在用的模式经 promote 回到年轻代，不会抖动。
 var (
-	globRegexpMu    sync.Mutex
-	globRegexpCache = map[string]*regexp.Regexp{}
+	globRegexpMu  sync.Mutex
+	globRegexpCur = map[string]*regexp.Regexp{} // 年轻代：最近使用
+	globRegexpOld = map[string]*regexp.Regexp{} // 老年代：上一代，命中时提升
 )
 
-const globRegexpCacheMax = 256
+const globRegexpCacheMax = 8192
 
 func globRegexp(expr string) *regexp.Regexp {
 	globRegexpMu.Lock()
 	defer globRegexpMu.Unlock()
-	if re, ok := globRegexpCache[expr]; ok {
+	if re, ok := globRegexpCur[expr]; ok {
+		return re
+	}
+	if re, ok := globRegexpOld[expr]; ok {
+		globPromoteLocked(expr, re)
 		return re
 	}
 	re, err := regexp.Compile(expr)
 	if err != nil {
 		return nil
 	}
-	if len(globRegexpCache) >= globRegexpCacheMax {
-		globRegexpCache = map[string]*regexp.Regexp{}
-	}
-	globRegexpCache[expr] = re
+	globPromoteLocked(expr, re)
 	return re
+}
+
+// globPromoteLocked 把模式放进年轻代；满时年轻代降为老年代、旧老年代整体丢弃。
+// 调用方必须持有 globRegexpMu。
+func globPromoteLocked(expr string, re *regexp.Regexp) {
+	if len(globRegexpCur) >= globRegexpCacheMax {
+		globRegexpOld = globRegexpCur
+		globRegexpCur = make(map[string]*regexp.Regexp, globRegexpCacheMax)
+	}
+	globRegexpCur[expr] = re
 }
 
 // FindFiles 遍历工作区列出匹配通配的文件（相对 root，按路径排序）。

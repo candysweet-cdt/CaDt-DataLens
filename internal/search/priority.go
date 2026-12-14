@@ -164,9 +164,25 @@ func (s *searchSpec) gitIgnored(name, rel string) bool {
 	return s.git != nil && s.git.shouldSkip(name, filepath.ToSlash(rel))
 }
 
+// tierRank 单文件的档位与降权分（searchSpec.tierCache 的一项）。
+type tierRank struct {
+	tier    int
+	penalty int
+}
+
 // pathTier 组合判定：给一个文件路径算出档位与降权分。两条扫描路径共用这一处口径。
 // 档位决定「进哪一趟扫描」，分数决定「同一档内的先后」。
+// 结果按相对路径缓存在 spec 上：同一次检索里收集阶段与文件名兜底扫描会重复问同一个
+// 文件，而 .gitignore 规则数可能上千（逐文件列举式），不缓存等于把整表匹配跑两遍。
 func (s *searchSpec) pathTier(name, rel string) (tier, penalty int) {
+	if cached, ok := s.tierCache[rel]; ok {
+		return cached.tier, cached.penalty
+	}
 	penalty = pathPenalty(rel, s.gitIgnored(name, rel))
-	return penaltyTier(penalty), penalty
+	tier = penaltyTier(penalty)
+	if s.tierCache == nil {
+		s.tierCache = make(map[string]tierRank, 64)
+	}
+	s.tierCache[rel] = tierRank{tier: tier, penalty: penalty}
+	return tier, penalty
 }

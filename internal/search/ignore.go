@@ -31,11 +31,28 @@ type ignoreRule struct {
 	negate  bool
 	byName  bool
 	pattern string
+	// order 规则在文件里的原始序号（1 起）。解析时赋值，用于「按首段分桶后仍按原顺序
+	// 判定」——取反覆盖语义依赖顺序。手工构造的规则（测试）order 全 0，索引会自动禁用。
+	order int
 }
 
 // IgnoreRules 解析后的用户排除表。nil 表示无自定义规则。
 type IgnoreRules struct {
 	rules []ignoreRule
+
+	// index 按「路径规则的首段」分桶：逐文件列举式 .gitignore（如 6106 行
+	// /node_modules/xxx）里绝大多数规则只可能命中某个特定首段，普通文件不该为它们
+	// 逐条跑正则。首次使用时惰性构建，规则集不可信（order 缺失）时退化为全量扫描。
+	indexOnce sync.Once
+	index     *ignoreIndex
+}
+
+// ignoreIndex 路径规则的首段索引；general 是按名字匹配的规则与首段带通配的规则
+// （它们对任何路径都可能命中），bySeg 是首段可确定的路径规则。
+type ignoreIndex struct {
+	disabled bool
+	general  []ignoreRule
+	bySeg    map[string][]ignoreRule
 }
 
 type cachedIgnore struct {
@@ -62,6 +79,7 @@ func LoadIgnoreRules(root string) *IgnoreRules {
 	}
 	root = strings.TrimSpace(root)
 	if root == "" {
+		renumberRules(merged.rules)
 		return merged
 	}
 	// 用户部分来自缓存实例：拼接到新 slice，绝不 append 到缓存实例本身（避免污染缓存、
@@ -69,7 +87,16 @@ func LoadIgnoreRules(root string) *IgnoreRules {
 	if user := LoadIgnoreRulesAt(filepath.Join(root, filepath.FromSlash(ignoreRelPath))); user != nil {
 		merged.rules = append(merged.rules, user.rules...)
 	}
+	renumberRules(merged.rules)
 	return merged
+}
+
+// renumberRules 按合并后的最终顺序重编 order（默认规则在前、用户规则在后），
+// 保证索引分桶后仍能还原「后匹配覆盖先匹配」的判定顺序。
+func renumberRules(rules []ignoreRule) {
+	for i := range rules {
+		rules[i].order = i + 1
+	}
 }
 
 // LoadIgnoreRulesAt 读取并解析任意路径的 gitignore 简化版排除文件；不存在、是目录或读失败返回
@@ -110,6 +137,7 @@ func LoadIgnoreRulesAt(path string) *IgnoreRules {
 		}
 		r.byName = !strings.Contains(line, "/")
 		r.pattern = line
+		r.order = len(rules.rules) + 1
 		rules.rules = append(rules.rules, r)
 	}
 	ignoreCache.items[path] = &cachedIgnore{modTime: mt, rules: rules}
@@ -150,12 +178,106 @@ func (rs *IgnoreRules) shouldSkip(name, rel string) bool {
 		return false // 根自身永不跳过
 	}
 	excluded := false
-	for _, r := range rs.rules {
+	for _, r := range rs.candidates(rel) {
 		if r.match(name, rel) {
 			excluded = !r.negate
 		}
 	}
 	return excluded
+}
+
+// candidates 返回对本次路径可能命中的规则（保持原顺序）。按名字匹配与首段带通配的
+// 规则对所有路径都可能命中，进 general；路径规则的首段是字面量时只可能命中首段相同的
+// 路径，按首段分桶——逐文件列举式 .gitignore（6106 行 /node_modules/...）因此对普通
+// 文件几乎零成本。
+func (rs *IgnoreRules) candidates(rel string) []ignoreRule {
+	rs.ensureIndex()
+	if rs.index.disabled {
+		return rs.rules
+	}
+	seg := rel
+	if i := strings.IndexByte(rel, '/'); i >= 0 {
+		seg = rel[:i]
+	}
+	seg = strings.ToLower(seg)
+	extra := rs.index.bySeg[seg]
+	if len(extra) == 0 {
+		return rs.index.general
+	}
+	return mergeIgnoreRules(rs.index.general, extra)
+}
+
+// ensureIndex 惰性构建首段索引。只有「解析出来的规则」才建：order 必须严格递增，
+// 手工构造的规则（测试）没有 order，直接禁用索引、退回全量扫描，语义不变。
+func (rs *IgnoreRules) ensureIndex() {
+	rs.indexOnce.Do(func() {
+		idx := &ignoreIndex{disabled: true}
+		ok := len(rs.rules) == 0
+		last := 0
+		if len(rs.rules) > 0 {
+			ok = true
+			for _, r := range rs.rules {
+				if r.order <= last {
+					ok = false
+					break
+				}
+				last = r.order
+			}
+		}
+		if !ok {
+			rs.index = idx
+			return
+		}
+		idx.disabled = false
+		idx.general = make([]ignoreRule, 0, len(rs.rules))
+		idx.bySeg = make(map[string][]ignoreRule, 8)
+		for _, r := range rs.rules {
+			if seg, literal := ruleFirstSegment(r); literal {
+				idx.bySeg[seg] = append(idx.bySeg[seg], r)
+				continue
+			}
+			idx.general = append(idx.general, r)
+		}
+		rs.index = idx
+	})
+}
+
+// ruleFirstSegment 取路径规则首段的字面量小写值；byName 规则与首段含通配的规则返回
+// false（它们对任意路径都可能命中，不能按首段短路）。
+func ruleFirstSegment(r ignoreRule) (string, bool) {
+	if r.byName {
+		return "", false
+	}
+	pat := strings.TrimPrefix(r.pattern, "/")
+	if pat == "" {
+		return "", false
+	}
+	seg := pat
+	if i := strings.IndexByte(pat, '/'); i >= 0 {
+		seg = pat[:i]
+	}
+	if seg == "" || strings.ContainsAny(seg, "*?[") {
+		return "", false
+	}
+	return strings.ToLower(seg), true
+}
+
+// mergeIgnoreRules 归并两段按 order 升序的规则（general 与某个首段桶）。
+func mergeIgnoreRules(a, b []ignoreRule) []ignoreRule {
+	out := make([]ignoreRule, 0, len(a)+len(b))
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		if a[i].order <= b[j].order {
+			out = append(out, a[i])
+			i++
+			continue
+		}
+		out = append(out, b[j])
+		j++
+	}
+	out = append(out, a[i:]...)
+	out = append(out, b[j:]...)
+	return out
 }
 
 // ShouldSkipDir / ShouldSkipFile 供搜索三路径与目录树调用，语义一致。

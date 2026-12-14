@@ -30,7 +30,8 @@ const (
 	searchHardMaxResults = 1000
 	searchMaxPerFile     = 30
 	searchBudget         = 3500 * time.Millisecond
-	searchArchiveBudget  = 900 * time.Millisecond // 归档档（被 .gitignore 忽略）补扫的独立子预算
+	searchArchiveBudget  = 900 * time.Millisecond  // 归档档（被 .gitignore 忽略）补扫的独立子预算
+	searchNameBudget     = 1500 * time.Millisecond // 文件名兜底扫描的独立预算（含整树遍历与打分）
 	searchPreviewBefore  = 60
 	searchPreviewAfter   = 140
 	searchMaxContext     = 3
@@ -432,6 +433,11 @@ type searchSpec struct {
 	includeIgnored bool         // 本次临时放行全部目录忽略规则（不写配置）
 	ignore         *IgnoreRules // 用户自定义排除表（search-ignore），按扫描根加载
 	git            *IgnoreRules // 根 .gitignore，只用于降权打分（不是排除依据）
+	// tierCache 同一次检索内「相对路径 → 档位/降权分」的缓存。收集阶段与
+	// appendWorkspaceNameHits 会对同一个文件各算一遍，.gitignore 是逐文件列举式
+	// （行数 = 规则数）时第二遍纯重复。只由 searchWorkspace 主 goroutine 与
+	// runRgPass 单趟写入；scanSearchJobs 的 worker 不调用 pathTier，故不加锁。
+	tierCache map[string]tierRank
 }
 
 func newSearchSpec(query string, opts SearchOptions) (*searchSpec, error) {
@@ -754,9 +760,9 @@ func sortHitsByTier(hits []SearchHit) {
 
 // appendWorkspaceNameHits 内容命中之外的文件名兜底：文件名含查询词（模糊模式按子序列）且没有内容命中的文件补一条 nameOnly 命中——搜 "icons.js" 也能找到 core/icons.js 本身，二进制文件（logo.png）同样能按名找到。过滤口径与内容扫描一致（skip 目录 / AI worktree / 用户排除表 / filePattern / excludePattern），但不按二进制扩展名排除——文件名命中不读内容。
 // rg 路径不产出扫描文件清单，所以统一在两条路径之后走一次只读目录的快速遍历；追加在结果尾部（按路径排序、上限 nameHitMax），内容命中的既有排序与档位不受扰动。放在 applyOutputMode 之前，files/count 模式同样能看到文件名命中。
-func appendWorkspaceNameHits(root string, spec *searchSpec, res *SearchResult) {
+func appendWorkspaceNameHits(root string, spec *searchSpec, res *SearchResult, deadline time.Time) bool {
 	if res == nil || spec.needle == "" {
-		return
+		return false
 	}
 	covered := make(map[string]bool, len(res.Hits))
 	for i := range res.Hits {
@@ -764,11 +770,21 @@ func appendWorkspaceNameHits(root string, spec *searchSpec, res *SearchResult) {
 	}
 	rootInfo, err := os.Stat(root)
 	if err != nil {
-		return
+		return false
 	}
 	rootIsFile := !rootInfo.IsDir()
 	var hits []SearchHit
+	timedOut := false
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+		if timedOut {
+			return filepath.SkipAll
+		}
+		// 兜底扫描同样受墙钟约束：整树遍历 + 每个文件打分同样可能被大规则集拖死，
+		// 超预算就停下并把结果标记为不完整，而不是让一次搜索无限期转圈。
+		if time.Now().After(deadline) {
+			timedOut = true
+			return filepath.SkipAll
+		}
 		if walkErr != nil {
 			return nil
 		}
@@ -825,8 +841,8 @@ func appendWorkspaceNameHits(root string, spec *searchSpec, res *SearchResult) {
 		}
 		return nil
 	})
-	if walkErr != nil || len(hits) == 0 {
-		return
+	if len(hits) == 0 || (walkErr != nil && walkErr != filepath.SkipAll) {
+		return timedOut
 	}
 	// 档内 nameExact 优先，其后按路径；档位先于 nameExact——归档目录里的
 	// plan-session-*.md 不该因为文件名精确就压过源码命中。
@@ -846,6 +862,7 @@ func appendWorkspaceNameHits(root string, spec *searchSpec, res *SearchResult) {
 	// 按档归位（稳定排序，档内顺序不变）：内容命中排在文件名兜底之前，
 	// 归档档整体沉到最底，不再靠「文件名精确」窜到源码之前。
 	sortHitsByTier(res.Hits)
+	return timedOut
 }
 
 // nameHitRank 文件名兜底命中的档位与降权分：文件根（FileOnly）不参与分档，与内容扫描同口径。
@@ -1048,7 +1065,9 @@ func (s *Searcher) searchWorkspace(root, query string, spec *searchSpec) (*Searc
 	spec.git = loadGitIgnore(gitRoot)
 	if !spec.fuzzy && os.Getenv("DATALENS_NO_RG") == "" {
 		if res, ok := searchWithRipgrep(root, spec); ok {
-			appendWorkspaceNameHits(root, spec, res)
+			if appendWorkspaceNameHits(root, spec, res, time.Now().Add(searchNameBudget)) {
+				res.Truncated = true
+			}
 			applyOutputMode(res, spec)
 			applyPagination(res, spec)
 			return res, nil
@@ -1058,7 +1077,9 @@ func (s *Searcher) searchWorkspace(root, query string, spec *searchSpec) (*Searc
 	if err != nil {
 		return nil, err
 	}
-	appendWorkspaceNameHits(root, spec, result)
+	if appendWorkspaceNameHits(root, spec, result, time.Now().Add(searchNameBudget)) {
+		result.Truncated = true
+	}
 	applyOutputMode(result, spec)
 	applyPagination(result, spec)
 	return result, nil
@@ -1114,10 +1135,18 @@ func (s *Searcher) scanWorkspaceBuiltin(root string, spec *searchSpec) (*SearchR
 	fuzzy := spec.fuzzy
 	maxResults := spec.maxResults
 	deadline := time.Now().Add(searchBudget)
+	collectTimedOut := false
 	srcJobs := make([]searchFileJob, 0, 256)
 	artJobs := make([]searchFileJob, 0, 32)
 	arcJobs := make([]searchFileJob, 0, 32)
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+		// 收集阶段（整树遍历 + 每文件分档）同样吃墙钟预算：.gitignore 是逐文件列举式时
+		// 单文件打分可达数百毫秒，不设截止会让「收集」先跑几十分钟，内容扫描的
+		// searchBudget 根本没机会生效。超时按已收集的作业继续扫，结果标记为不完整。
+		if time.Now().After(deadline) {
+			collectTimedOut = true
+			return filepath.SkipAll
+		}
 		if walkErr != nil {
 			return nil
 		}
@@ -1199,7 +1228,9 @@ func (s *Searcher) scanWorkspaceBuiltin(root string, spec *searchSpec) (*SearchR
 	// 三阶段扫描：源码档先占预算，未被挤满才补产物档，最后才补归档档
 	//（被 .gitignore 忽略 / 归档命名 / 深路径）。三趟共享同一个绝对 deadline，
 	// 前一趟被截断就不再补——结果已不完整，继续扫只会拖长等待。
-	srcHits, srcScanned, truncated := scanSearchJobs(srcJobs, spec, deadline, maxResults)
+	srcHits, srcScanned, contentTruncated := scanSearchJobs(srcJobs, spec, deadline, maxResults)
+	// 收集阶段被墙钟截断时结果已经不完整，不再补产物/归档档。
+	truncated := collectTimedOut || contentTruncated
 	sortSearchTier(srcHits, needle, caseSensitive, fuzzy)
 	result := &SearchResult{Hits: srcHits, Files: srcScanned}
 	if len(result.Hits) < maxResults && !truncated {
