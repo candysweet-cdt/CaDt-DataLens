@@ -3,7 +3,7 @@
     [int]$MaxSeconds = 900
 )
 
-# fixture.ps1：内置桌面 MCP 验收台用的夹具窗口（tools/desktop-mcp-e2e/e2e.py 的对端）。
+# fixture.ps1：内置桌面执行器验收用的夹具窗口（tools/desktop-mcp-e2e/e2e.py 的对端）。
 #
 # 开两个 WinForms 窗口 A 与 B，窗口标题带 CDT-E2E-FIXTURE 字样，供 Snapshot(window=…) / Find(window=…)
 # 按标题限定。按钮被点击时只往状态文件里记一行，不做任何别的事——模型点错了也不会有后果。

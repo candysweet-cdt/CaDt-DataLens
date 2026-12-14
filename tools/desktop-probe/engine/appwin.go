@@ -45,6 +45,9 @@ func windowTitle(hwnd uintptr) string {
 }
 
 func shellExecute(verb, target, args, cwd string, showCmd uintptr) (uintptr, error) {
+	if err := sealed(); err != nil {
+		return 0, err
+	}
 	verbPtr, _ := windows.UTF16PtrFromString(verb)
 	targetPtr, _ := windows.UTF16PtrFromString(target)
 	var argsPtr, cwdPtr *uint16
@@ -219,6 +222,9 @@ func ensureForeground(hwnd uintptr) error {
 	if foregroundWindow() == hwnd {
 		return nil
 	}
+	if err := sealed(); err != nil {
+		return err
+	}
 	if iconic, _, _ := procIsIconic.Call(hwnd); iconic != 0 {
 		procShowWindow.Call(hwnd, swRestore)
 	}
@@ -258,6 +264,9 @@ func resizeApp(name string, loc, size []int) (string, error) {
 			return "", err
 		}
 		hwnd, title = win.HWND, win.Title
+	}
+	if err := sealed(); err != nil {
+		return "", err
 	}
 	if iconic, _, _ := procIsIconic.Call(hwnd); iconic != 0 {
 		procShowWindow.Call(hwnd, swRestore)

@@ -1,20 +1,23 @@
-"""ab_e2e.py —— Go 探针 vs Python wheel 的夹具 A/B。
+"""ab_e2e.py —— 内置 Go 桌面执行器的夹具验收。
 
-复用 tools/desktop-mcp-e2e 的夹具与 Server，不重复实现窗口与 MCP 客户端。
+复用 tools/desktop-mcp-e2e 的夹具与 stdio MCP 客户端，不重复实现窗口与客户端。
+同目录的其余验收脚本（bench_* / test_contract / worker_check / probe_stability）都从这里
+取 e2e、summarize 与 activate_fixture。
 
-用法（仓库根）：
-  python tools/desktop-probe/ab_e2e.py [--count 20] [--stress 300] [--buttons] [--chrome]
+用法（仓库根；先在 tools/desktop-probe 下 go build -o desktop-probe.exe .）：
+  python tools/desktop-probe/ab_e2e.py [--count 20] [--stress 300] [--buttons] [--chrome] [--extras]
+      [--baseline <另一份探针可执行文件>]
 
 测量：
-  · A（普通窗口）/ C（300 按钮）上的 Snapshot / Find 往返 P50/P95 与坐标对照；
+  · A（普通窗口）/ C（300 按钮）上的 Snapshot / Find 往返 P50/P95；带 --baseline 时与另一份
+    可执行文件逐轮交替对照，给出比值；
   · --buttons 逐个核对 C 的原生按钮坐标，测原生标题查询和静态差异输出长度；
-  · --chrome 使用独立用户目录和本地页面，测 UIA 正文、Snapshot 和 Find；
-  · --extras 才会测试剪贴板和实际输入，含 DisplayInventory、WaitFor、MultiSelect、MultiEdit。
+  · --chrome 使用独立用户目录和本地页面，测 Scrape 正文、Snapshot 和 Find；
+  · --extras 才会测试实际输入，含 MultiSelect、MultiEdit。
 夹具窗口会出现在屏幕左上角，脚本结束自动关闭。
 """
 
 import argparse
-import ast
 import json
 import os
 import re
@@ -52,11 +55,14 @@ def summarize(values):
 
 
 def paired(servers, window, query, count):
-    """同一客户端、同一参数、两次预热、逐轮交替先后。错误结果不允许计成加速。"""
+    """同一参数、两次预热、逐轮交替先后。错误结果不允许计成耗时样本。
+
+    servers 至少有 "go"；再给一份 "baseline" 可执行文件时两者对照。"""
     report = {}
     for tool, args in (("Snapshot", {"window": window}),
                        ("Find", {"window": window, "query": query, "action": "list", "exact": True})):
         samples = {key: [] for key in servers}
+        live = ""
         for turn in range(count + 2):
             points = []
             order = list(servers)
@@ -78,7 +84,8 @@ def paired(servers, window, query, count):
             if points and len(set(points)) != 1:
                 raise RuntimeError(f"坐标不同: {points}")
         stats = {key: summarize(values) for key, values in samples.items()}
-        stats["ratio"] = round(stats["go"]["p50"] / stats["python"]["p50"], 3)
+        if "baseline" in stats:
+            stats["ratio"] = round(stats["go"]["p50"] / stats["baseline"]["p50"], 3)
         stats["samples_ms"] = samples
         report[tool] = stats
     # 历史帧查询不混入实时 Find 的分位数。对账同一静态夹具上的完整候选列表。
@@ -103,7 +110,6 @@ def probe_find_rect(probe, window, name):
     )
     if result.returncode != 0:
         return None
-    import re
     match = re.search(r"rect=\((-?\d+),(-?\d+),(-?\d+),(-?\d+)\)", result.stdout)
     if not match:
         return None
@@ -134,96 +140,8 @@ def activate_fixture(fixture, window="A"):
         raise RuntimeError(f"无法把夹具窗口 {window} 切到前台")
 
 
-def parse_python_value(text):
-    """FastMCP 可能把结构化返回值渲染成 JSON，也可能渲染成 Python repr（单引号）。"""
-    try:
-        return json.loads(text)
-    except ValueError:
-        return ast.literal_eval(text)
-
-
-def python_display_list(server):
-    """按 content 块收集 DisplayInventory：一块可能是数组，也可能是单个 dict。"""
-    response = server.request("tools/call", {"name": "DisplayInventory", "arguments": {}})
-    displays = []
-    for item in response.get("content", []):
-        if item.get("type") != "text":
-            continue
-        value = parse_python_value(item.get("text", ""))
-        if isinstance(value, dict):
-            displays.append(value)
-        elif isinstance(value, list):
-            displays.extend(value)
-    return displays
-
-
-def compare_displays(server, probe):
-    python_displays = python_display_list(server)
-    go_displays = json.loads(run_probe(probe, ["displays"]))
-    py_primary = next((d for d in python_displays if d.get("primary")), None)
-    go_primary = next((d for d in go_displays if d.get("primary")), None)
-    return {
-        "python_count": len(python_displays),
-        "go_count": len(go_displays),
-        "python_primary": py_primary,
-        "go_primary": go_primary,
-        "match": bool(
-            py_primary and go_primary
-            and py_primary.get("bounds") == go_primary.get("bounds")
-            and py_primary.get("resolution") == go_primary.get("resolution")
-            and py_primary.get("device") == go_primary.get("device")),
-    }
-
-
-def compare_clipboard(server, probe):
-    original = None
-    try:
-        current = server.call("Clipboard", {"mode": "get"})
-        if not current.is_error and current.text.startswith("Clipboard content:\n"):
-            original = current.text[len("Clipboard content:\n"):]
-    except Exception:
-        pass
-    marker = f"ab-clip-{int(time.time() * 1000)}"
-    result = {"marker": marker}
-    try:
-        run_probe(probe, ["clipboard", "set", "--text", marker])
-        py_text = e2e.tool_text(server.call("Clipboard", {"mode": "get"}))
-        result["go_to_python"] = marker in py_text
-
-        py_marker = marker + "-python"
-        server.call("Clipboard", {"mode": "set", "text": py_marker})
-        go_text = run_probe(probe, ["clipboard", "get"])
-        result["python_to_go"] = go_text.strip() == py_marker
-    finally:
-        if original is not None:
-            try:
-                server.call("Clipboard", {"mode": "set", "text": original})
-            except Exception:
-                pass
-    return result
-
-
-def compare_waitfor(server, probe, fixture):
-    activate_fixture(fixture, "A")
-    py_result = server.call("WaitFor", {
-        "condition": "active_window", "window_name": e2e.TITLE_A, "timeout": 3, "interval": 0.05,
-    })
-    go_text = run_probe(probe, [
-        "waitfor", "--condition", "active_window", "--window-name", e2e.TITLE_A,
-        "--timeout", "3", "--interval", "0.05",
-    ])
-    match = re.search(r"用时 ([\d.]+)s，轮询 (\d+) 次", go_text)
-    return {
-        "python_rpc_ms": round(py_result.elapsed, 1),
-        "python_text": py_result.text[:120],
-        "go_ms": round(float(match.group(1)) * 1000, 1) if match else None,
-        "go_polls": int(match.group(2)) if match else None,
-        "go_text": go_text,
-    }
-
-
 def run_go_smoke(probe, fixture):
-    """MultiSelect / MultiEdit 的真实点击与输入（只看 Go 探针，不要求 Python 在场）。"""
+    """MultiSelect / MultiEdit 的真实点击与输入。"""
     fixture.reset()
     activate_fixture(fixture, "A")
     result = {}
@@ -397,7 +315,7 @@ def scrape_check(server, count):
     return {"verified_rows": e2e.DENSE_CONTROLS, "elapsed_ms": summarize(elapsed), "samples_ms": elapsed}
 
 
-def chrome_pair(servers, fixture, workdir, count):
+def chrome_check(servers, workdir, count):
     web = e2e.WebFixture(workdir)
     if not web.available or e2e.windows_titled(e2e.WEB_TITLE):
         raise RuntimeError("Chrome 不可用或已有同名夹具")
@@ -417,10 +335,7 @@ def chrome_pair(servers, fixture, workdir, count):
             if not e2e.wait_until(lambda: "Web-Unique" in servers["go"].call("Snapshot", {"window": e2e.WEB_TITLE}).text, 5):
                 raise RuntimeError("Chrome 测试页未就绪")
             scrape = scrape_check(servers["go"], count)
-        if not e2e.expose_web_content(servers["python"], fixture):
-            raise RuntimeError("Chrome 网页未进入 UIA 树")
-        # P1 基线仅用于原生窗口，其 400 节点预算无法覆盖网页夹具。
-        report = paired({k: servers[k] for k in ("python", "go")}, e2e.WEB_TITLE, "Web-Unique", count)
+        report = paired(servers, e2e.WEB_TITLE, "Web-Unique", count)
         if scrape:
             report["scrape"] = scrape
         return report
@@ -433,11 +348,9 @@ def main():
     parser.add_argument("--buttons", action="store_true", help="检查全部按钮坐标，单列原生标题查询与增量快照")
     parser.add_argument("--baseline", help="同时测另一份 Go MCP 可执行文件")
     parser.add_argument("--chrome", action="store_true", help="额外测隔离配置的 Chrome 本地夹具")
-    parser.add_argument("--extras", action="store_true", help="额外测试剪贴板及夹具输入")
+    parser.add_argument("--extras", action="store_true", help="额外测试夹具输入")
     parser.add_argument("--count", type=int, default=20, help="每项测量次数")
     parser.add_argument("--stress", type=int, default=300, help="窗口 C 的按钮数")
-    parser.add_argument("--wheel", default=os.path.join(
-        REPO, "docs", "mcp-desktop", "windows_mcp-0.8.9+p5-py3-none-any.whl"))
     parser.add_argument("--probe", default=os.path.join(HERE, "desktop-probe.exe"))
     args = parser.parse_args()
 
@@ -451,11 +364,9 @@ def main():
     workdir = tempfile.mkdtemp(prefix="ab-", dir=root)
     print(f"[ab] workdir: {workdir}")
     fixture = e2e.Fixture(workdir)
-    servers = {key: e2e.Server(args.wheel, workdir) for key in ("python", "go")}
-    servers["go"].command = [os.path.abspath(args.probe), "mcp"]
+    servers = {"go": e2e.Server(args.probe, workdir)}
     if args.baseline:
-        servers["baseline"] = e2e.Server(args.wheel, workdir)
-        servers["baseline"].command = [os.path.abspath(args.baseline), "mcp"]
+        servers["baseline"] = e2e.Server(args.baseline, workdir)
     report = {"count": args.count, "stress": args.stress, "workdir": workdir, "timer": "stdio MCP round trip"}
     try:
         fixture.start()
@@ -477,15 +388,9 @@ def main():
         if args.chrome or args.extras:
             fixture.stress(0)
         if args.chrome:
-            report["chrome"] = chrome_pair(servers, fixture, workdir, args.count)
+            report["chrome"] = chrome_check(servers, workdir, args.count)
         if args.extras:
-            server = servers["python"]
-            report["extras"] = {
-                "displays": compare_displays(server, args.probe),
-                "clipboard": compare_clipboard(server, args.probe),
-                "waitfor": compare_waitfor(server, args.probe, fixture),
-                "smoke": run_go_smoke(args.probe, fixture),
-            }
+            report["extras"] = {"smoke": run_go_smoke(args.probe, fixture)}
         with open(os.path.join(workdir, "report.json"), "x", encoding="utf-8") as output:
             json.dump(report, output, ensure_ascii=False, indent=2)
         print(json.dumps(report, ensure_ascii=False, indent=2))

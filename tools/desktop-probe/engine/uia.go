@@ -84,7 +84,10 @@ const (
 	sElemCurrentProcessId         = 20
 )
 
+// IUIAutomationTreeWalker 的槽位：GetParentElementBuildCache(9) 之后依次是首子、末子、
+// 下一兄弟、上一兄弟的 BuildCache 版本。
 const (
+	sWalkParentBuildCache      = 9
 	sWalkFirstChildBuildCache  = 10
 	sWalkNextSiblingBuildCache = 12
 )
@@ -296,6 +299,15 @@ func nextSibling(walker, element, cache obj) (obj, error) {
 	var p uintptr
 	if err := call(walker, sWalkNextSiblingBuildCache, uintptr(element), uintptr(cache), uintptr(unsafe.Pointer(&p))); err != nil {
 		return 0, wrapOp("GetNextSiblingElementBuildCache", err)
+	}
+	return obj(p), nil
+}
+
+// parentElement 取控制视图里的父元素并带出属性；到根时返回 0。
+func parentElement(walker, element, cache obj) (obj, error) {
+	var p uintptr
+	if err := call(walker, sWalkParentBuildCache, uintptr(element), uintptr(cache), uintptr(unsafe.Pointer(&p))); err != nil {
+		return 0, wrapOp("GetParentElementBuildCache", err)
 	}
 	return obj(p), nil
 }

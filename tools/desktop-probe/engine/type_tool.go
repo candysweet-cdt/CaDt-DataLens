@@ -5,11 +5,12 @@ package engine
 // type_tool.go：Type 工具。定位方式与 Click 相同（query / ref / label / loc / image_loc），
 // 都不给时输入到当前焦点。点击之后先过焦点校验，再清空、输入。
 // 凭据（secret）只写进受保护的密码框，不回读、不回显；普通文本输入后回读一次，
-// 对不上就在回执里提醒，不回显读到的值。
+// 对不上就在回执里提醒，不回显读到的值。回执带出实际落进的控件，点偏了一眼能看出来。
 
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 func (s *probeServer) toolType(args map[string]any) callResult {
@@ -59,7 +60,11 @@ func (s *probeServer) toolType(args map[string]any) callResult {
 			return errResult("protected 必须是从 1 起的序号")
 		}
 		if secret == "" {
-			return errResult("protected 仅与 secret 一起使用")
+			// 实机：模型被拒后改用 loc 把同一段明文投了出去，第一次还点偏进了账号框。
+			// 这里把话说明白——指路安全入口，并记下摘要供后续拦截（见 secret.go）。
+			rememberRefusedSecret(text)
+			return paramError("密码这类敏感内容不要用 text 明文传，protected 仅与 secret 一起使用：明文会留在工具参数和会话记录里。" +
+				"正确做法：" + secretGuidance() + "；密码框唯一时不必写 protected，有多个时加 protected=序号。不要改用 loc 或坐标去输同一段明文")
 		}
 		at, win, err = s.focusProtected(c, ordinal)
 		clicked = true
@@ -200,6 +205,19 @@ func (s *probeServer) typeInto(c *uiaClient, win windowInfo, at located, args ma
 		res.code = "secret_mismatch"
 		return res
 	}
+	if mode == writeText && text != "" && !fact.password && secretRefusedRecently(text) {
+		// 刚被拒的密码明文现在要进一个不是密码框的控件：一个字都不发。
+		res := errResult(fmt.Sprintf("没有输入：这次的内容与刚才被拒的密码明文相同，而当前焦点是 %s，不是密码框。"+
+			"密码只应写进密码框：重新 Observe 找到标 protected 的输入框；%s；有多个密码框时加 protected=序号",
+			describe(fact.focus), secretGuidance()))
+		res.code = "secret_mismatch"
+		return res
+	}
+	note := at.via
+	if mode == writeText && fact.password {
+		// 用户没有安全提供过凭据时保持兼容，但要把代价说清楚。
+		note += "warning: 明文写入了密码框，它会留在工具参数与会话记录里；更稳妥的做法是" + secretGuidance() + "；"
+	}
 	switch strings.ToLower(strings.TrimSpace(strArg(args, "caret_position"))) {
 	case "start":
 		if err := sendKeyChord("home"); err != nil {
@@ -225,7 +243,6 @@ func (s *probeServer) typeInto(c *uiaClient, win windowInfo, at located, args ma
 			return errResult("输入失败：" + err.Error())
 		}
 	}
-	note := at.via
 	if mode == writeSecret {
 		return textResult(note + fmt.Sprintf("Typed %s into protected field (%d,%d)", strings.TrimSpace(strArg(args, "secret")), at.x, at.y))
 	}
@@ -236,12 +253,18 @@ func (s *probeServer) typeInto(c *uiaClient, win windowInfo, at located, args ma
 		}
 	}
 	if boolArg(args, "verify_value") {
+		// 先等输入落定再核对：长文本紧跟着读会只读到一半。
+		c.awaitFocusedValue(text, 1200*time.Millisecond)
 		if err := c.verifyFocused(text); err != nil {
 			return errResult(err.Error())
 		}
-	} else if text != "" {
+		res := textResult(note + success)
+		res.verified = true
+		return res
+	}
+	if text != "" {
 		// 默认回读一次：对不上只提醒，不改判成败（有些控件会自动格式化输入内容）。
-		if current, ok := c.focusedValue(); ok && strings.TrimSpace(current) != strings.TrimSpace(text) {
+		if current, ok := c.awaitFocusedValue(text, time.Second); ok && strings.TrimSpace(current) != strings.TrimSpace(text) {
 			note += "warning: 输入后读回的值与输入不一致，请核对是否填进了正确的输入框；"
 		}
 	}
@@ -252,8 +275,19 @@ func (s *probeServer) typeInto(c *uiaClient, win windowInfo, at located, args ma
 	}
 	if !verdict.certain && verdict.reason != "" {
 		success += "；" + verdict.reason
+	} else {
+		// 报出实际落进的那个控件：按坐标输入点偏一行时，模型不必再截图就能发现填错了地方。
+		success += " → " + focusLabel(fact)
 	}
 	return textResult(note + success)
+}
+
+// focusLabel：输入实际落到的控件。受保护的输入框不返回名称。
+func focusLabel(fact focusFact) string {
+	if fact.password {
+		return "edit protected（密码框）"
+	}
+	return describe(fact.focus)
 }
 
 // focusByQuery：按确切名称找到唯一的输入框，点击并复查后返回落点。

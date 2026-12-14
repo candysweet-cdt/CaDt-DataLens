@@ -75,6 +75,9 @@ func sendInputs(inputs []input) error {
 func sendPart(part []input) error {
 	workerSend.Lock()
 	defer workerSend.Unlock()
+	if err := sealed(); err != nil {
+		return err
+	}
 	if err := checkLease(); err != nil {
 		releaseHeld()
 		return err

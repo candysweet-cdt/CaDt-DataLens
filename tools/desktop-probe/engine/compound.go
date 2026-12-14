@@ -109,6 +109,42 @@ func (s *probeServer) scrollUntil(args map[string]any) callResult {
 	}
 	return errResult("未发现目标")
 }
+
+// valueSettle：读回的值连续这么久不变，就认为输入已经落定。
+const valueSettle = 250 * time.Millisecond
+
+// awaitFocusedValue：输入之后读回焦点控件的值，等它落定。
+func (c *uiaClient) awaitFocusedValue(want string, wait time.Duration) (string, bool) {
+	return awaitValue(c.focusedValue, want, wait, time.Now, time.Sleep)
+}
+
+// awaitValue：读到期望值立即返回；一直对不上但已经稳定不变也算落定；到时限仍在变就按当时的值算。
+// 一次都读不到值（密码框、没有 Value 的控件）就不再等，返回空串和 false。
+// 时钟与休眠由调用方注入，输入到一半的竞态可以用假读取器复现。
+func awaitValue(read func() (string, bool), want string, wait time.Duration, now func() time.Time, pause func(time.Duration)) (string, bool) {
+	deadline := now().Add(wait)
+	last, since := "\x00", now()
+	for {
+		value, ok := read()
+		if !ok {
+			return "", false
+		}
+		if strings.TrimSpace(value) == strings.TrimSpace(want) {
+			return value, true
+		}
+		current := now()
+		if value != last {
+			last, since = value, current
+		} else if current.Sub(since) >= valueSettle {
+			return value, true
+		}
+		if current.After(deadline) {
+			return value, true
+		}
+		pause(40 * time.Millisecond)
+	}
+}
+
 func (c *uiaClient) verifyFocused(text string) error {
 	return c.do(func() error {
 		e, err := c.auto.focusedElement()

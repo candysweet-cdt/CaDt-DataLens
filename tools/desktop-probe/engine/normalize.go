@@ -131,12 +131,22 @@ var examples = map[string]string{
 	"Clipboard":   `{"mode":"get"} 或 {"mode":"set","text":"内容"}`,
 	"MultiSelect": `{"locs":[[10,20],[30,40]]}`,
 	"MultiEdit":   `{"locs":[[10,20,"内容"],[30,40,"内容"]]}`,
+	"Act":         `{"action":"invoke","query":"按钮全名","window":"标题"} 或 {"action":"set_value","query":"输入框名称","text":"内容","window":"标题"}；按坐标点击用 Click 或 Find(action=click)`,
+	"Batch":       `{"window":"标题","actions":[{"action":"invoke","query":"保存"}]}`,
+	"Verify":      `{"window":"标题","query":"控件名称","condition":"enabled"}`,
 }
 
 const afterExample = `"after":{"wait":"ui_stable"}、"after":{"observe":"controls"} 或 "after":{"wait":"text_exists","text":"完成","observe":"changes"}`
 
 func exampleFor(name, text string) string {
 	switch {
+	case strings.Contains(text, "安全提供凭据"):
+		// 凭据类错误只给 secret 的写法：带 loc 的通用示例等于教模型绕过受保护字段。
+		return `{"secret":"cred_1"} 或 {"secret":"cred_1","protected":2}`
+	case strings.Contains(text, "timeout_ms"):
+		return `"after":{"wait":"ui_stable","timeout_ms":500}`
+	case strings.Contains(text, "native_buttons"):
+		return `{"window":"标题","native_buttons":true}`
 	case strings.Contains(text, "after"):
 		return afterExample
 	case strings.Contains(text, "any_of") || strings.Contains(text, "子条件"):

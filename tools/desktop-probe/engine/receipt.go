@@ -65,7 +65,7 @@ var errorClasses = []struct {
 	{"secret_mismatch", []string{"只能写入受保护的密码框", "密码框不接受明文", "凭据 "}},
 	{"stale_ref", []string{"引用无效", "无效，请先调用 snapshot", "已过期", "游标无效", "引用尚未绑定", "唯一确认引用", "label ", "控件已变化或不可用", "目标身份已变化"}},
 	{"ambiguous", []string{"ambiguous match", "多个可操作目标", "不唯一", "多个窗口匹配", "存在多个"}},
-	{"window_missing", []string{"没有标题匹配", "没有标题包含", "没有目标窗口", "没有前台窗口", "窗口已关闭"}},
+	{"window_missing", []string{"没有标题匹配", "没有标题包含", "没有目标窗口", "没有前台窗口", "窗口已关闭", "已最小化的窗口"}},
 	{"no_match", []string{"no interactive element matches", "未找到", "没有匹配", "未发现目标", "没有找到", "无法唯一定位", "未读取到正文", "未发现"}},
 	{"wait_timeout", []string{"超时"}},
 	{"truncated", []string{"truncated", "不完整", "未完成"}},
@@ -150,10 +150,25 @@ func outcomeOf(name string, args map[string]any, res callResult, sent bool) (sta
 	if !workerMutation(name, args) || name == "Batch" || name == "Act" {
 		return "", ""
 	}
-	if strings.Contains(text, "verified=true") {
+	// 后置条件已确认（after.wait 已满足、verify_value 回读成立）才算 verified，否则只是 accepted。
+	if res.verified || strings.Contains(text, "verified=true") {
 		return stateVerified, codeOK
 	}
 	return stateAccepted, codeOK
+}
+
+// paramError：参数写错的统一出口。回执归类不必依赖错误文案里的字眼，末尾会附上正确示例。
+func paramError(text string) callResult {
+	res := errResult(text)
+	res.code = "invalid_param"
+	return res
+}
+
+// sideNote：动作后的等待条件已经满足，只是附带的观察没取到（页面正在跳转、界面读不完整）。
+// 与 appendNote 区分开：那种情况动作结果未确认，要提醒模型不要重发。
+func sideNote(r callResult, note string) callResult {
+	r.Content = append(r.Content, contentItem{Type: "text", Text: "after observe skipped: " + note})
+	return r
 }
 
 func receiptLine(state, code string, sent bool) string {

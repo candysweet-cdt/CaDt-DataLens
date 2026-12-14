@@ -46,9 +46,10 @@ type contentItem struct {
 }
 
 type callResult struct {
-	Content []contentItem `json:"content"`
-	IsError bool          `json:"isError,omitempty"`
-	code    string        // 显式错误类别（见 receipt.go）；为空时按文本归类。不下发
+	Content  []contentItem `json:"content"`
+	IsError  bool          `json:"isError,omitempty"`
+	code     string        // 显式错误类别（见 receipt.go）；为空时按文本归类。不下发
+	verified bool          // 后置条件已确认（after.wait 已满足、verify_value 回读成立）。不下发，回执记 verified
 }
 
 type toolDef struct {

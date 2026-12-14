@@ -5,16 +5,19 @@ from bench_model import model_summary
 
 class SummaryTest(unittest.TestCase):
     def test_scenarios(self):
-        rows = [dict(variant=v, run=0, scenario=s, success=s!="S3", clicks=[], refused=0,
+        rows = [dict(variant="go", run=0, scenario=s, success=s!="S3", clicks=[], refused=0,
                      unexpected_clicks=False, rounds=2, total_s=1, mcp_s=.125)
-                for v in ("python", "go") for s in ("S1", "S2", "S3", "S4")]
+                for s in ("S1", "S2", "S3", "S4")]
         report = model_summary(rows, 1)
         self.assertTrue(report["complete"])
         self.assertEqual(report["go"]["passed"], 3)
         self.assertEqual(report["go"]["no_click"], 1)
-        self.assertEqual(report["python"]["mcp_ms"]["p50"], 125)
+        self.assertEqual(report["go"]["mcp_ms"]["p50"], 125)
+        self.assertNotIn("python", report)
+        # 变体名写错的样本不算数。
+        mislabeled = [dict(r, variant="python") if i == 0 else r for i, r in enumerate(rows)]
+        self.assertFalse(model_summary(mislabeled, 1)["complete"])
         self.assertFalse(model_summary(rows[:-1], 1)["complete"])
-        self.assertFalse(model_summary(rows + [rows[-1]], 1)["complete"])
         rows[-2].update(clicks=["dup0"], unexpected_clicks=True)
         report = model_summary(rows, 1)
         self.assertEqual(report["go"]["no_click"], 0)

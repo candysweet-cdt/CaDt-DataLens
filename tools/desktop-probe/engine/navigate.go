@@ -248,8 +248,8 @@ func (s *probeServer) toolNavigate(args map[string]any) callResult {
 	if err := typeText(url); err != nil {
 		return navigateFail("input_mismatch", "输入网址失败：%s", err.Error())
 	}
-	// 提交之前读回一次：输入法或自动补全可能改写了内容。
-	if value, ok := c.focusedValue(); ok && !addressMatches(value, url) {
+	// 提交之前读回一次：输入法或自动补全可能改写了内容。先等输入落定，紧跟着读会只读到前半截。
+	if value, ok := c.awaitFocusedValue(url, 1500*time.Millisecond); ok && !addressMatches(value, url) {
 		return navigateFail("input_mismatch", "地址栏里的内容与网址不一致，未提交。读回：%q", truncate(strings.TrimSpace(value), 120))
 	}
 	if err := sendKeyChord("enter"); err != nil {

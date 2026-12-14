@@ -37,15 +37,16 @@ func (s *probeServer) actOnMatch(c *uiaClient, win windowInfo, target Node, args
 		return s.typeInto(c, win, at, map[string]any{"text": strArg(args, "text")}, strArg(args, "text"),
 			fmt.Sprintf("Typed into %q (clicked %d,%d)", target.Name, x, y))
 	}
-	return verifyAction(c, win, verify, fmt.Sprintf("Clicked %q at (%d,%d)", target.Name, x, y))
+	return verifyAction(c, win, verify, s.clickReceipt(x, y, at, fmt.Sprintf("Clicked %q at (%d,%d)", target.Name, x, y)))
 }
 
-// clickReceipt 给点击回执补上落点上的元素，让模型看见自己点中了什么。
+// clickReceipt 给点击回执补上落点上的元素，让模型看见自己点中了什么（实机反馈：点进单元格却
+// 只看到 parent 名时，模型要再截一张 1:1 的图才找准按钮）。元素说明跟在动作后面。
 func (s *probeServer) clickReceipt(x, y int32, at located, text string) string {
 	note := at.via
 	if c, err := s.client(); err == nil {
 		if n, err := c.hitRow(screenPoint{x, y}); err == nil && n.Role != "" && n.Role != "unknown" {
-			note += fmt.Sprintf(" → %s", describe(n))
+			text += " → " + describe(n)
 		}
 	}
 	return note + text

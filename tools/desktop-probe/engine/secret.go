@@ -7,6 +7,7 @@ package engine
 // 防止把密码填进验证码、搜索框一类的地方。
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -129,4 +130,42 @@ func secretAllowed(mode string, targetPassword, known bool, offered int) error {
 		return fmt.Errorf("密码框不接受明文 text；请改用 secret=引用（可用：%s）", secrets.catalog())
 	}
 	return nil
+}
+
+// secretGuidance：凭据的正确来路。拒收、提醒、告警都用这一句，口径只有一处。
+func secretGuidance() string {
+	return "请用户在「桌面控制」页面点「安全提供凭据」保管，再用 Type(secret=cred_N) 写入"
+}
+
+// refusedSecretMemory：被拒的密码明文在内存里留一个摘要的时长。只存哈希，不存内容。
+const refusedSecretMemory = 2 * time.Minute
+
+type refusedSecretNote struct {
+	mu    sync.Mutex
+	hash  [sha256.Size]byte
+	until time.Time
+}
+
+var refusedSecret refusedSecretNote
+
+// rememberRefusedSecret：Type(protected=…, text=明文) 被拒之后记下明文的摘要。
+// 模型随后把同一段明文改用坐标投到别处，多半是点偏了一行（实机：密码进了账号框）。
+func rememberRefusedSecret(text string) {
+	if text == "" {
+		return
+	}
+	refusedSecret.mu.Lock()
+	refusedSecret.hash, refusedSecret.until = sha256.Sum256([]byte(text)), time.Now().Add(refusedSecretMemory)
+	refusedSecret.mu.Unlock()
+}
+
+// secretRefusedRecently：这段明文是不是刚才被拒的那一个密码。
+// 模型把它改投到非密码框时调用方据此拒发：密码落进账号框会显示在界面上，还会随后的回读进对话。
+func secretRefusedRecently(text string) bool {
+	if text == "" {
+		return false
+	}
+	refusedSecret.mu.Lock()
+	defer refusedSecret.mu.Unlock()
+	return time.Now().Before(refusedSecret.until) && refusedSecret.hash == sha256.Sum256([]byte(text))
 }

@@ -62,6 +62,9 @@ func clipboardGetText() (string, bool, error) {
 }
 
 func clipboardSetText(text string) error {
+	if err := sealed(); err != nil {
+		return err
+	}
 	if err := checkLease(); err != nil {
 		return err
 	}

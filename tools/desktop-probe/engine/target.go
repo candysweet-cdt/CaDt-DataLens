@@ -40,6 +40,8 @@ func inspectWindow(hwnd uintptr) (windowInfo, error) {
 }
 
 // MCP 的 window 参数对齐 p5 的不区分大小写正则；多个窗口不替用户猜测。
+// 最小化的窗口不算匹配（实机：window="时空纪元" 命中了一个最小化的夸克窗口，截回 237×39 的空白）；
+// 只有最小化窗口匹配时点名报错并列出可见窗口。
 func toolWindow(pattern string) (windowInfo, error) {
 	if strings.TrimSpace(pattern) == "" {
 		return inspectWindow(foregroundWindow())
@@ -48,9 +50,13 @@ func toolWindow(pattern string) (windowInfo, error) {
 	if err != nil {
 		return windowInfo{}, fmt.Errorf("窗口正则无效：%w", err)
 	}
-	var hit windowInfo
+	var hit, iconic windowInfo
 	for _, w := range listWindows() {
 		if !re.MatchString(w.Title) {
+			continue
+		}
+		if minimizedWindow(w) {
+			iconic = w
 			continue
 		}
 		if hit.HWND != 0 {
@@ -59,6 +65,10 @@ func toolWindow(pattern string) (windowInfo, error) {
 		hit = w
 	}
 	if hit.HWND == 0 {
+		if iconic.HWND != 0 {
+			return hit, fmt.Errorf("匹配 %q 的只有已最小化的窗口「%s」，无法观察或操作；请改用可见窗口的标题（当前可见：%s）",
+				pattern, truncate(iconic.Title, 60), visibleTitles(iconic.HWND, 8))
+		}
 		return hit, fmt.Errorf("没有标题匹配 %q 的可见窗口", pattern)
 	}
 	return hit, nil
@@ -145,7 +155,8 @@ func (r targetRef) semantic(c *uiaClient, action, value string) error {
 	})
 }
 
-// 命中复查和语义调用在同一 UIA 线程完成。执行后窗口可能已关闭，不重复操作。
+// withTarget：在 UIA 线程上取落点元素并复查身份（见 kinship.go），通过后才交给 act。
+// 执行后窗口可能已关闭，不重复操作。
 func (r targetRef) withTarget(c *uiaClient, act func(obj) error) error {
 	if err := r.checkWindow(); err != nil {
 		return err
@@ -162,14 +173,21 @@ func (r targetRef) withTarget(c *uiaClient, act func(obj) error) error {
 			return err
 		}
 		defer fresh.release()
-		if !r.matches(c.rowCore(fresh, 0)) {
-			return fmt.Errorf("目标控件已变化或不可用，请重新观察")
+		target, landed, err := c.resolveAt(fresh, r.node)
+		if err != nil {
+			return err
 		}
-		if r.node.runtimeID != "" && elementRuntimeID(fresh) != r.node.runtimeID {
+		if target == 0 {
+			return fmt.Errorf("目标控件已变化或不可用：落点 (%d,%d) 上是 %s，不是目标 %s，请重新观察", x, y, landed, describe(r.node))
+		}
+		if target != fresh {
+			defer target.release()
+		}
+		if r.node.runtimeID != "" && elementRuntimeID(target) != r.node.runtimeID {
 			return fmt.Errorf("目标身份已变化，请重新 Observe")
 		}
 		if act != nil {
-			return act(fresh)
+			return act(target)
 		}
 		return nil
 	})
@@ -177,6 +195,27 @@ func (r targetRef) withTarget(c *uiaClient, act func(obj) error) error {
 		return err
 	}
 	return r.checkWindow()
+}
+
+// toolWindow 的候选里最小化的窗口不参与：截到的是空白，也没法操作。
+func minimizedWindow(w windowInfo) bool {
+	iconic, _, _ := procIsIconic.Call(w.HWND)
+	return iconic != 0
+}
+
+// visibleTitles：给「只匹配到最小化窗口」的报错附上当前可见的窗口标题，省得模型再猜一轮。
+func visibleTitles(skip uintptr, limit int) string {
+	var titles []string
+	for _, w := range listWindows() {
+		if w.HWND == skip || minimizedWindow(w) || w.Rect.width() <= 0 || w.Rect.height() <= 0 {
+			continue
+		}
+		titles = append(titles, fmt.Sprintf("%q", truncate(w.Title, 40)))
+		if len(titles) >= limit {
+			break
+		}
+	}
+	return strings.Join(titles, "、")
 }
 
 func (s *probeServer) checkedLabel(id int) (targetRef, error) {

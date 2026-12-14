@@ -101,7 +101,7 @@ func (s *probeServer) beforeRows(w windowInfo) ([]string, error) {
 func (s *probeServer) withAfter(name string, args map[string]any) callResult {
 	p, err := parseAfter(args["after"])
 	if err != nil {
-		return errResult(err.Error())
+		return paramError(err.Error())
 	}
 	p.win, err = inspectWindow(foregroundWindow())
 	if err != nil && name != "App" {
@@ -109,7 +109,7 @@ func (s *probeServer) withAfter(name string, args map[string]any) callResult {
 	}
 	if p.mode == "changes" {
 		if name == "App" {
-			return errResult("App 切换窗口不支持 changes")
+			return paramError("App 切换窗口不支持 changes")
 		}
 		p.before, err = s.beforeRows(p.win)
 		if err != nil {
@@ -118,7 +118,7 @@ func (s *probeServer) withAfter(name string, args map[string]any) callResult {
 	}
 	if p.wait != nil && p.wait.Condition == "content_changed" {
 		if name == "App" {
-			return errResult("跨窗口不能比较变化")
+			return paramError("跨窗口不能比较变化")
 		}
 		c, e := s.client()
 		if e != nil {
@@ -159,6 +159,15 @@ func appendNote(r callResult, note string) callResult {
 }
 func (s *probeServer) collectAfter(p afterPlan, r callResult, start time.Time) callResult {
 	w := p.win
+	// 等待条件满足之后，附带的观察取不到只是少了一次观察，不能再说「动作结果未确认」：
+	// 实机里点击后页面跳转、观察读不完整，模型看到「已满足」又看到「不要重发」，多截了三张图去核实。
+	waited := false
+	note := func(text string) callResult {
+		if !waited {
+			return appendNote(r, text)
+		}
+		return sideNote(r, text+"；等待条件已满足，需要看界面请重新 Observe 或 Screenshot")
+	}
 	if !sameWaitWindow(w) || foregroundWindow() != w.HWND {
 		return appendNote(r, "前台窗口已变化")
 	}
@@ -172,11 +181,12 @@ func (s *probeServer) collectAfter(p afterPlan, r callResult, start time.Time) c
 		if err != nil {
 			return appendNote(r, err.Error())
 		}
+		waited, r.verified = true, true
 		r.Content = append(r.Content, contentItem{Type: "text", Text: msg})
 	}
 	now, err := inspectWindow(w.HWND)
 	if err != nil || now.PID != w.PID || foregroundWindow() != w.HWND {
-		return appendNote(r, "目标已变化")
+		return note("观察前窗口已变化")
 	}
 	var obs callResult
 	switch p.mode {
@@ -187,12 +197,12 @@ func (s *probeServer) collectAfter(p afterPlan, r callResult, start time.Time) c
 	case "vision":
 		img, origin, e := (captureScope{}).capture(w.HWND)
 		if e != nil {
-			return appendNote(r, e.Error())
+			return note(e.Error())
 		}
 		s.shots.add(int32(img.Bounds().Dx()), int32(img.Bounds().Dy()), origin.Left, origin.Top, w.HWND)
 		data, e := pngBytes(img)
 		if e != nil {
-			return appendNote(r, e.Error())
+			return note(e.Error())
 		}
 		obs = callResult{Content: []contentItem{pngContent(data)}}
 	case "changes":
@@ -204,7 +214,7 @@ func (s *probeServer) collectAfter(p afterPlan, r callResult, start time.Time) c
 		obs = s.observeBound(now, p.mode)
 	}
 	if obs.IsError || foregroundWindow() != w.HWND || !sameWaitWindow(w) {
-		return appendNote(r, "观察失败或窗口变化")
+		return note("界面观察未完成（页面可能正在跳转）")
 	}
 	r.Content = append(r.Content, contentItem{Type: "text", Text: fmt.Sprintf("after=%s elapsed_ms=%d (untrusted)", p.mode, time.Since(start).Milliseconds())})
 	r.Content = append(r.Content, obs.Content...)

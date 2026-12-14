@@ -63,7 +63,7 @@ func clickVerified(c *uiaClient, e obj, r targetRef, deadline time.Time, sent *a
 	if err := mouseMoveTo(x, y); err != nil {
 		return err
 	}
-	// 悬停可以弹出浮层或改变布局，再次核对落点对应的 UIA 元素。
+	// 悬停可以弹出浮层或改变布局，再次核对落点对应的 UIA 元素（亲缘关系同样算对上，见 kinship.go）。
 	hit, err := c.auto.elementAt(x, y)
 	if err != nil {
 		return err
@@ -74,7 +74,14 @@ func clickVerified(c *uiaClient, e obj, r targetRef, deadline time.Time, sent *a
 		return err
 	}
 	defer fresh.release()
-	if elementRuntimeID(fresh) != id || !r.matches(c.rowCore(fresh, 0)) {
+	target, _, err := c.resolveAt(fresh, r.node)
+	if err != nil {
+		return err
+	}
+	if target != fresh {
+		defer target.release()
+	}
+	if target == 0 || elementRuntimeID(target) != id {
 		return fmt.Errorf("滑行后目标已变化，请重新观察")
 	}
 	if err := r.checkWindow(); err != nil {

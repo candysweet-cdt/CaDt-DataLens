@@ -123,7 +123,12 @@ func minTime(a, b time.Time) time.Time {
 
 func executeStep(c *uiaClient, r targetRef, step batchStep, deadline time.Time) batchResult {
 	if !step.supports(r.node.Role) {
-		return batchResult{State: "not_sent", Detail: "控件与动作类型不匹配"}
+		// 实机：模型想点菜单项时用了 Act(action=invoke)，只得到「类型不匹配」，又试了两轮才换工具。
+		verb := step.action
+		if verb == "verify" {
+			verb = "verify " + step.condition
+		}
+		return batchResult{State: "not_sent", Detail: fmt.Sprintf("%s 不支持 %s；点击用 Click(ref=…) 或 Find(query=全名, exact=true, action=click)", r.node.Role, verb)}
 	}
 	var sent atomic.Bool
 	var skipped atomic.Bool
