@@ -95,7 +95,7 @@ import {BUILTIN_FILE_TYPES, defaultNewFileMenu, fileTypeMenuItem, normalizeNewFi
 import {queryJsonPath} from './core/json/jsonpath.ts';
 import {unifiedDiff} from './core/diff.ts';
 import {validateJsonSchema} from './core/json/jsonschema.ts';
-import {getPluginCommands, getPluginCommandClassifiers, getPluginHookBus, getPluginLoadErrors, loadPlugins} from './plugin/plugins.ts';
+import {getPluginCommands, getPluginCommandClassifiers, getSemanticReadiness, getPluginHookBus, getPluginLoadErrors, loadPlugins} from './plugin/plugins.ts';
 import {commandAppliesTo, evalCommandWhen, matchCommandShortcut} from './plugin/commands/plugin-commands-model.ts';
 import * as pluginToolsMod from './plugin/registries/plugin-tools.ts';
 import {createServiceWriteAttribution, offlineVoiceEngine} from './plugin/registries/plugin-services.ts';
@@ -139,6 +139,7 @@ import {createSessionRestore} from './shell/sessions/session-restore.ts';
 import {createNamedSessionStore} from './shell/sessions/named-session-store.ts';
 import {createNamedSessions} from './shell/sessions/named-sessions.ts';
 import {createNamedSessionUI} from './shell/sessions/named-session-ui.ts';
+import {createSessionBrowserController} from './shell/sessions/session-browser-controller.ts';
 import {createBrowserTabRestore} from './shell/sessions/browser-tab-restore.ts';
 import {decideSessionOpen} from './ai/session/ai-session-scope.ts';
 import {createAppActions} from './shell/actions/app-actions.ts';
@@ -214,7 +215,7 @@ import {bookmarkOverview, formatBookmarkListText} from './editor/bookmarks/bookm
 import {createBookmarkActions} from './editor/bookmarks/bookmark-actions.ts';
 import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from './core/readonly.ts';
 import {listScratchDrafts, isScratchPath, scratchDir} from './core/scratch.ts';
-import {tabKindOf, shouldStowBrowserDocOnClose} from './core/tab-kinds.ts';
+import {tabKindOf} from './core/tab-kinds.ts';
 import {APP_PAGES, appPageGroups, appPageOf, setPluginPageResolver} from './core/app-pages.ts';
 import {overlayStack} from './core/ui/overlay-stack.ts';
 import {createDialogDrag} from './core/ui/dialog-drag.ts';
@@ -1321,11 +1322,26 @@ if (aboutOnboardingBtn) {
     });
 }
 
+// 只注入惰性访问器：编辑器和 bridge 比会话浏览器控制器晚完成装配。
+const sessionBrowser = createSessionBrowserController({
+    backend,
+    isFloat: () => !!window.__aiFloatWindow,
+    hasFile: () => !!docSvc.file,
+    isEditorCollapsed: () => isEditorCollapsed(),
+    getPanel: () => aiPanel,
+    findDoc: (id) => docSvc.docs.find((doc: any) => doc.browser && doc.id === id),
+    activateDoc: (doc) => activateDoc(doc),
+    reveal: (id) => editorGroupsMod?.revealTabById?.(id),
+    materialize: (id, info) => materializeBrowserTab(id, info),
+    closeDoc: (doc) => closeDocNow(doc, false),
+    flash: (text, isErr) => flash(text, isErr),
+});
+
 const editorGroupsMod = createEditorGroups({
     // 浏览器工具栏的准星按钮（editor 域）→ 组合根的拾取入口
     pickBrowserElement: (doc: any) => pickBrowserElement(doc),
     // mode=background 实例被点开成标签页后关闭时退回后台（实例离屏保留，AI 不断链）
-    get stowAIBrowserTab() { return stowAIBrowserTab; },
+    get stowAIBrowserTab() { return sessionBrowser.stowAIBrowserTab; },
     get setContentLayer() { return setContentLayer; },
     set currentMode(v) { docSvc.currentMode = v; },
     set dirty(v) { docSvc.dirty = v; },
@@ -2153,23 +2169,6 @@ function ensureOrchestrationHost() {
     return orchestrationHost;
 }
 
-// AI 浏览器标签页「首次创建是否切前台」的唯一判定：内容区为空（没有当前文档 / 编辑区收起）
-// 且 AI 面板正开着发起工具的会话。browser_*（ensureBrowserTab）与 app_control open_browser_tab
-// 共用它；只在新建标签页时调用一次，之后 AI 操作不再抢焦点。
-function browserShouldAutoShow(sessionId: any): boolean {
-    if (window.__aiFloatWindow) return false;
-    try {
-        if (docSvc.file && !isEditorCollapsed()) return false;
-        const panel = aiPanel;
-        if (!panel || typeof panel.isOpen !== 'function' || !panel.isOpen()) return false;
-        const list = typeof panel.bridgeListSessions === 'function' ? panel.bridgeListSessions() : [];
-        const active = Array.isArray(list) ? list.find((s: any) => s && s.active) : null;
-        return !!active && String(active.id) === String(sessionId);
-    } catch (e) {
-        return false;
-    }
-}
-
 // 取 AI 面板并在未建时初始化：应用页面（插件中心 / 外部工具）开局要按配置重绘某些组，
 // 而面板是惰性初始化的，直接读 aiPanel 可能拿到 null（用户没开过面板就点开该页）。
 // initAIPanel 自带 if (aiPanel) return 幂等，重复调用不重建面板。
@@ -2189,7 +2188,7 @@ function initAIPanel() {
         get isEditorCollapsed() { return isEditorCollapsed; },
         get setEditorCollapsed() { return setEditorCollapsed; },
         // AI 浏览器首次创建是否切前台（browser_* 与 app_control 共用同一判定）
-        get browserShouldAutoShow() { return browserShouldAutoShow; },
+        get browserShouldAutoShow() { return sessionBrowser.browserShouldAutoShow; },
         get aiGroupRuntime() { return aiGroupRuntime; },
         get aiGroupSidebar() { return aiGroupSidebar; },
         get aiGroupView() { return aiGroupView; },
@@ -2259,8 +2258,8 @@ function initAIPanel() {
         get openBgTermTab() { return openBgTermTab; },
         get openBrowserTab() { return openBrowserTab; },
         // 终端胶囊：有 doc 切过去 / 无 doc 的 mode=background 实例挂成标签页；关闭时兼容无 doc
-        get showBrowserTab() { return showBrowserTab; },
-        get closeBrowserTab() { return closeBrowserTabById; },
+        get showBrowserTab() { return sessionBrowser.showBrowserTab; },
+        get closeBrowserTab() { return sessionBrowser.closeBrowserTabById; },
         // 空会话作用域行点「分支」：打开标题栏的分支弹层，目录由调用方传（会话根）
         get showBranchMenu() { return showBranchMenu; },
         get openConfirmDialog() { return openConfirmDialog; },
@@ -2285,9 +2284,9 @@ function initAIPanel() {
         get updateAiWidthWidget() { return updateAiWidthWidget; },
         get openTargets() { return openTargets; },
         get aiPromptCacheService() { return aiPromptCacheSvc; },
-        // 窗口提问服务（B21）：get 在组合根这一处发生，域模块只收实例（R6）。
-        get userQuestions() { return services.get('ai-user-questions'); },
+        get userQuestions() { return services.get('ai-user-questions'); }, // B21：仅在组合根取服务（R6）
         get getPluginCommandClassifiers() { return getPluginCommandClassifiers; },
+        get getSemanticReadiness() { return getSemanticReadiness; },
         get getPluginLoadErrors() { return getPluginLoadErrors; },
         get renderMermaidBlocks() { return renderMermaidBlocks; },
     });
@@ -3832,119 +3831,6 @@ const {
 // 成员详情标签页出口回填（aiGroupView 的 openMemberTab 闭包在创建期引用本 hook，避免 TDZ）
 openGroupMemberTabHook = openGroupMemberTab;
 
-// ---- mode=background：不占标签页的会话浏览器实例 ----
-// 只创建 Go 侧常驻实例（离屏渲染），不建 doc、不进标签栏；会话 browserTabId 指向它，
-// 终端胶囊据此显示；用户点胶囊行再 materializeBrowserTab 把它挂成可见标签页。
-let backgroundBrowserSeq = 0;
-// 无标签后台实例的归属（instance id → session id）：用于会话改绑 / 关闭时回收，
-// 否则一个会话先后建多个 mode=background 实例会留下看不见的孤儿实例。
-const backgroundBrowserSessions = new Map<string, string>();
-function releaseBackgroundBrowserForSession(sessionId: any) {
-    const sid = String(sessionId || '');
-    if (!sid) return Promise.resolve();
-    const targets: string[] = [];
-    for (const [id, owner] of backgroundBrowserSessions) {
-        if (owner === sid) targets.push(id);
-    }
-    for (const id of targets) {
-        backgroundBrowserSessions.delete(id);
-        // 忽略原因：实例可能已被用户关闭 / 内核错误隔离，回收失败不影响新绑定
-        if (backend.BrowserClose) Promise.resolve(backend.BrowserClose(id)).catch(() => {});
-    }
-    return Promise.resolve();
-}
-function openBackgroundBrowserTab(url: any, profileKey: any) {
-    if (!backend.BrowserOpen) {
-        flash('当前环境不支持内嵌浏览器', true);
-        throw new Error('当前环境不支持内嵌浏览器');
-    }
-    backgroundBrowserSeq += 1;
-    const id = 'browser-bg-' + Date.now().toString(36) + '-' + backgroundBrowserSeq;
-    const target = String(url || '').trim() || 'about:blank';
-    const profile = String(profileKey || '').trim() || ('tab-' + id);
-    const sessionMatch = /^sess-(.+)$/.exec(profile);
-    if (sessionMatch) backgroundBrowserSessions.set(id, sessionMatch[1]);
-    const promise = backend.BrowserOpen(id, target, profile).then((info: any) => ({
-        id,
-        url: (info && info.url) || target,
-        title: (info && info.title) || '',
-        name: (info && info.title) || (target !== 'about:blank' ? target : '后台浏览器'),
-    })).catch((e: any) => {
-        backgroundBrowserSessions.delete(id);
-        flash('后台浏览器打开失败：' + ((e && e.message) || e), true);
-        throw e;
-    });
-    promise.catch(() => {});
-    return {id, name: target, browserUrl: target, browserOpenPromise: promise};
-}
-
-// 用户关闭「AI 会话自建的浏览器标签页」= 退回后台：实例离屏保留 + 重新登记后台归属，
-// 会话 browserTabId 不动，AI 下一次 browser_* 继续在同一个实例上操作。
-// 同步返回 true = 已接管收尾（closeDocNow 不再 BrowserClose）；实例探活失败时按真关收尾。
-function stowAIBrowserTab(doc: any): boolean {
-    const id = String((doc && doc.id) || '').trim();
-    const sid = String((doc && doc.aiSessionId) || '').trim();
-    if (!id || !sid) return false;
-    backgroundBrowserSessions.set(id, sid);
-    // 停靠带 doc 的固定视口（与 editor-browser-tab 的 browserStowViewport 同口径）：
-    // 只发 0x0 会让固定视口标签页的 media query 跟物理尺寸漂
-    const vp = doc && doc.browserViewport;
-    const fixed = !!(vp && vp.mode === 'fixed' && vp.width > 0 && vp.height > 0);
-    const stow = () => (backend.BrowserStow
-        // 忽略原因：停靠失败不影响关闭成功（实例仍在，下次激活标签会重新挂载）
-        ? Promise.resolve(backend.BrowserStow(id, fixed ? Math.round(vp.width) : 0, fixed ? Math.round(vp.height) : 0)).catch(() => undefined)
-        : Promise.resolve());
-    // 实例可能已不存在（打开失败回滚 / 内核错误隔离）：先探活，不在就照原样真关并撤登记
-    const probe = backend.BrowserState ? Promise.resolve(backend.BrowserState(id)).catch(() => null) : Promise.resolve(null);
-    Promise.resolve(probe).then((st: any) => {
-        if (st && st.id) return stow();
-        backgroundBrowserSessions.delete(id);
-        // 忽略原因：实例本就不在，关闭失败不影响用户关标签
-        if (backend.BrowserClose) return Promise.resolve(backend.BrowserClose(id)).catch(() => {});
-        return undefined;
-    });
-    return true;
-}
-
-// 终端胶囊点击：有 doc 就切过去；没有（mode=background 创建的无标签实例）就把它挂成标签页。
-function showBrowserTab(tabId: any, info: any = undefined) {
-    const id = String(tabId || '').trim();
-    if (!id) return null;
-    const existing = docSvc.docs.find((d: any) => d.browser && d.id === id);
-    if (existing) {
-        activateDoc(existing);
-        if (editorGroupsMod && typeof editorGroupsMod.revealTabById === 'function') editorGroupsMod.revealTabById(id);
-        return existing;
-    }
-    const doc = materializeBrowserTab(id, info);
-    // 会话归属兜底：HUD 传来的 info 可能没有会话 id（浮窗 / 会话刚切走），用后台实例登记补上，
-    // 否则关闭该标签页时 stowAIBrowserTab 拿不到归属、后台登记也回填不了
-    if (doc && !doc.aiSessionId) {
-        const owner = backgroundBrowserSessions.get(id);
-        if (owner) doc.aiSessionId = owner;
-    }
-    // 挂成标签页后不再是无标签实例，后续会话改绑时不能把它当孤儿关掉
-    backgroundBrowserSessions.delete(id);
-    return doc;
-}
-
-// 终端胶囊关闭：有 doc 走统一关闭（AI 会话实例按归属退回后台，其余含 browser tabUnmount 的
-// BrowserClose）；无 doc 的后台实例直接调 Go 绑定关闭。会话绑定按返回值决定是否清。
-async function closeBrowserTabById(tabId: any) {
-    const id = String(tabId || '').trim();
-    if (!id) return {closed: false, stowed: false};
-    const doc = docSvc.docs.find((d: any) => d.browser && d.id === id);
-    if (doc) {
-        // 关闭语义由 closeDocNow 内按 doc 归属判定（这里只回报结果，判据保持单一来源）
-        const stowed = shouldStowBrowserDocOnClose(doc);
-        closeDocNow(doc, false);
-        return {closed: true, stowed};
-    }
-    backgroundBrowserSessions.delete(id);
-    if (backend.BrowserClose) await backend.BrowserClose(id);
-    return {closed: true, stowed: false};
-}
-
 // 数据库虚拟标签页入口（editor-groups 的 deps getter 指到 bridge 的挂载函数；
 // db 域工厂的分派在 bridgeUI 的 dbTabMounter 内）
 configureDbSessions({
@@ -4067,10 +3953,10 @@ const appActionRegistry = createAIToolRegistry([
         memoListResultOf, memoListFilterOf, closeDocNow,
         memoApi: () => memoApi, docs: () => docSvc.docs,
         // AI 直接经 app_control 建标签时与 browser_* 共用「首次创建是否切前台」判定
-        shouldAutoShowBrowser: (sessionId: any) => browserShouldAutoShow(sessionId),
-        openBackgroundBrowser: (url: any, profileKey: any) => openBackgroundBrowserTab(url, profileKey),
+        shouldAutoShowBrowser: (sessionId: any) => sessionBrowser.browserShouldAutoShow(sessionId),
+        openBackgroundBrowser: (url: any, profileKey: any) => sessionBrowser.openBackgroundBrowserTab(url, profileKey),
         // 会话改绑新标签 / 接管新标签前，先回收同会话的无标签后台实例（避免看不见的孤儿）
-        releaseBackgroundBrowser: (sessionId: any) => releaseBackgroundBrowserForSession(sessionId),
+        releaseBackgroundBrowser: (sessionId: any) => sessionBrowser.releaseBackgroundBrowserForSession(sessionId),
         // 接管标签时写【AI】胶囊的会话标题快照（面板列表是唯一真源；面板未建 / 会话已删返回空串）
         sessionTitleOf: (id: any) => {
             try {

@@ -9,6 +9,7 @@ import {createAIHeadHud} from './ai-head-hud.ts';
 import {createAIBgJobs} from './ai-bg-jobs.ts';
 import {createAITeamView} from '../group/ai-team-view.ts';
 import {agentTreeText} from '../group/ai-team-model.ts';
+import {createAgentIsolation, isSnapshot, snapshotMeta} from '../tools/isolation-provider.ts';
 import {normalizeWorktreeState} from '../tools/ai-worktree.ts';
 import {aiClampInt, aiNowId, aiTextOf, AI_COMPACT_SYSTEM_PROMPT, AI_SCOPES, AI_SUB_ROUNDS_WARN_EVERY} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
@@ -894,8 +895,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 + '要向上汇报请写在最终结论里，主代理会收到。';
         }
         if (hasWorktree) {
-            text += '\n你有一个隔离 git worktree 作为草稿工作区：所有文件改动写到 .cadt/worktree/<slug>/…（相对范围根，路径见派单信息），写操作自动应用（隔离区即审批边界）。'
-                + '\n不要 commit 到隔离分支；完成后在结论里列出你改动的文件清单，由主代理决定是否导出补丁回灌主根。';
+            text += '\n你有一个隔离工作区（目录快照或 Git worktree）作为草稿工作区：所有文件改动写到 .cadt/worktree/<slug>/…（相对范围根，路径见派单信息），写操作自动应用（隔离区即审批边界）。'
+                + '\n不要执行 Git 初始化、提交或绕过隔离直接写主目录；完成后在结论里列出你改动的文件清单，由主代理决定是否导出补丁回灌主根。';
         }
         if (commandOn) {
             // 命令通道（沙箱档）：shell 是 PowerShell，模型必须提前知道，否则会照着 bash 习惯写
@@ -1361,17 +1362,12 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         // 写进主根，违背隔离承诺。label 用子代理名（Go 侧 slugify + sub.id 尾段保证唯一）。
         // getScopeRoot 读工厂闭包（工具 ctx 没有它，见上方遮蔽注释）。
         if (String(aiTextOf(input && input.isolation)).trim() === 'worktree') {
-            const root = getScopeRoot ? aiTextOf(getScopeRoot()) : '';
-            if (!root) throw new Error('当前没有工作区范围：隔离 worktree 建在主根的 .cadt/worktree/ 下，请先打开文件夹');
-            let added;
             try {
-                // Backend 声明里 GitWorktreeAdd 返回 unknown（待补 GitWorktreeAddResult），这里按实际字段收窄
-                added = await backend.GitWorktreeAdd(root, sub.name, sub.id, false) as
-                    {name: string; branch: string; path: string; baseSha: string};
+                sub.worktree = await createAgentIsolation(backend, parentSession, () => getScopeRoot?.() || '',
+                    sub.name, sub.id, input?.provider === 'snapshot');
             } catch (e) {
                 throw new Error('创建子代理隔离 worktree 失败：' + (((e as Error)?.message) || e));
             }
-            sub.worktree = {name: added.name, branch: added.branch, path: added.path, baseSha: added.baseSha, createdAt: Date.now()};
             sub.session.worktree = sub.worktree;
         }
         // 能力快照合成（§3 / §10.3）：preset × 派单参数 × 父级约束在派单时一次算死，运行期
@@ -2990,9 +2986,9 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const collect = (sub: any) => {
             const wt = sub && sub.worktree;
             const owner = sub && (sub.parentSessionId || sub.rootSessionId);
-            if (wt && wt.name && wt.baseSha && owner === sessionId && !seen.has(wt.name)) {
+            if (wt && wt.name && (wt.baseSha || isSnapshot(wt)) && owner === sessionId && !seen.has(wt.name)) {
                 seen.add(wt.name);
-                out.push({name: wt.name, baseSha: wt.baseSha});
+                out.push({name: wt.name, baseSha: wt.baseSha, ...snapshotMeta(wt), ...(isSnapshot(wt) ? {path: wt.path} : {})});
             }
         };
         for (const sub of subAgents.values()) collect(sub);

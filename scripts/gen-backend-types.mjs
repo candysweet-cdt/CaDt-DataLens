@@ -260,6 +260,9 @@ function goTypeToTs(goType, named) {
         // 已登记的无歧义结构体：用真 interface 名，不再记 unknown。
         // 取末段匹配——Go 签名里常带包名（*plugins.PluginInfo → t="plugins.PluginInfo"）。
         ts = t.split('.').pop();
+    } else if (/^isolation\.(Info|Preview|Result)$/.test(t)) {
+        // Qualify common Go struct names so other packages remain unaffected.
+        ts = "import('./isolation').Snapshot" + t.slice('isolation.'.length);
     } else if (t === 'onboarding.State') {
         // 包限定的具名结构体：末段 "State" 太泛（多包同名会误配），按全名登记才安全。
         ts = 'OnboardingState';

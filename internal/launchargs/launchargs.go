@@ -2,6 +2,7 @@
 package launchargs
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -46,8 +47,52 @@ const TopLevelUsage = `CaDt-DataLens —— 轻量级多格式数据查看与编
 
 裸启动（无参数）以当前目录为工作区打开；双击 exe 启动走欢迎页。
 程序已在运行时，GUI 参数经单实例转发到现有窗口。
-headless 子命令：--convert（格式互转）、--check-patch / --apply-patch / --revert-patch（补丁）、
+headless 子命令：agent（AI 回合与配置查询）、mcp-bridge（工具桥）、--convert（格式互转）、--check-patch / --apply-patch / --revert-patch（补丁）、
 --integrate / --unintegrate（安装包系统集成，由安装包调用）。`
+
+// ValidateGUIFlags 仅用于首次命令行分发；内部转发仍使用宽松的 ParseOpenTargets。
+func ValidateGUIFlags(args []string) error {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		key, value, inline := strings.Cut(arg, "=")
+		switch key {
+		case "-l", "-c", "--line", "--column":
+			if inline && (key == "-l" || key == "-c") {
+				return fmt.Errorf("%s 需要用空格传值", key)
+			}
+			if !inline {
+				i++
+				if i >= len(args) {
+					return fmt.Errorf("%s 缺少取值", key)
+				}
+				value = args[i]
+			}
+			if positiveInt(value) == 0 {
+				return fmt.Errorf("%s 需要正整数", key)
+			}
+		case "--open-settings", "--ai-session", "--memo":
+			if !inline || strings.TrimSpace(value) == "" {
+				return fmt.Errorf("%s 需要用等号传入非空值", key)
+			}
+		case "--goto", "-g", "--new-window", "--ai-float", "--debug-console", "--harness", "--quit":
+			if inline {
+				return fmt.Errorf("%s 不接受附加值", key)
+			}
+		default:
+			return fmt.Errorf("未知参数：%s，请用 --help 查看用法", key)
+		}
+	}
+	if HasFlag(args, "--quit") && len(args) > 1 {
+		return fmt.Errorf("--quit 必须单独使用")
+	}
+	if HasFlag(args, "--ai-float") && HasFlag(args, "--debug-console") {
+		return fmt.Errorf("--ai-float 与 --debug-console 不能同时使用")
+	}
+	return nil
+}
 
 // ParseOpenSettingsArg 解析 --open-settings=<pane>，没有则返回空串。
 func ParseOpenSettingsArg(args []string) string {

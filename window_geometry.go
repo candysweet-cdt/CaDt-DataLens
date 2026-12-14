@@ -12,9 +12,7 @@ package main
 
 import (
 	"datalens/internal/windowreg"
-	"fmt"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -27,8 +25,6 @@ import (
 const (
 	// windowGeometrySaveDelay：拖拽/缩放停止后多久落盘（移动事件本身已有 50ms 防抖）。
 	windowGeometrySaveDelay = 500 * time.Millisecond
-	// windowCascadeStep：额外主窗口相对上一扇的错位。
-	windowCascadeStep = 28
 )
 
 type windowGeometryManager struct {
@@ -103,25 +99,11 @@ func (g *windowGeometryManager) initialGeometry(reg *windowreg.Registry[*applica
 	}
 	areas, primary := screenWorkAreas()
 	saved, ok := g.stateStore().Get(key)
-	if !ok {
-		if cascade == 0 {
-			// 首次运行：沿用默认居中，等第一次移动/关闭时再记下来。
-			return windowgeom.Rect{}, false
-		}
-		if !primary.Valid() {
-			return windowgeom.Rect{}, false
-		}
-		base := windowgeom.Center(defaultW, defaultH, primary)
-		r := windowgeom.Offset(base, cascade*windowCascadeStep, cascade*windowCascadeStep)
-		return windowgeom.Normalize(r, minW, minH, areas, primary), true
-	}
-
-	// 最大化只对主窗口角色有意义；级联出来的窗口一律以普通尺寸出现。
-	if cascade > 0 {
-		saved.Maximised = false
-	}
-	r := windowgeom.Offset(saved, cascade*windowCascadeStep, cascade*windowCascadeStep)
-	return windowgeom.Normalize(r, minW, minH, areas, primary), true
+	return windowgeom.ComputeInitial(windowgeom.InitialInput{
+		Saved: saved, HasSaved: ok, Cascade: cascade,
+		DefaultW: defaultW, DefaultH: defaultH, MinW: minW, MinH: minH,
+		Areas: areas, Primary: primary,
+	})
 }
 
 // capture 把当前窗口几何写进内存并安排落盘；最小化/全屏/最大化时保留还原矩形。
@@ -244,14 +226,6 @@ const (
 	screenWatchSettle = 1500 * time.Millisecond
 )
 
-func screenAreasSignature(areas []windowgeom.Rect) string {
-	parts := make([]string, 0, len(areas))
-	for _, a := range areas {
-		parts = append(parts, fmt.Sprintf("%d,%d,%d,%d", a.X, a.Y, a.Width, a.Height))
-	}
-	return strings.Join(parts, "|")
-}
-
 // startScreenWatch 启动显示器布局看护：布局变化后把可见窗口按新布局收敛一次
 // （只平移不缩放，见 windowgeom.ClampVisible）。不还原最大化/全屏/收起态的窗口。
 func (a *App) startScreenWatch() {
@@ -263,7 +237,7 @@ func (a *App) startScreenWatch() {
 				continue
 			}
 			areas, _ := screenWorkAreas()
-			sig := screenAreasSignature(areas)
+			sig := windowgeom.ScreenAreasSignature(areas)
 			if sig == last {
 				continue
 			}

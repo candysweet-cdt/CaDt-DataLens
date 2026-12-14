@@ -49,7 +49,7 @@ export type ExternalToolExecDeps = {
         /** 当前会话权限档。 */
         scopeOf: (session: unknown) => AIScope;
         /** 项目权限规则（带缓存，false = 不强制重读）。 */
-        projectRules: (force: boolean) => Promise<AIPermissionRules>;
+        projectRules: (force: boolean, session?: unknown) => Promise<AIPermissionRules>;
         /** 会话级命令规则表（命令族 / 精确匹配的来源）。 */
         commandRulesFor: (session: unknown) => unknown;
         /** 审批判定落留痕（allow/deny 才写活动日志，ask 只是弹窗）。 */
@@ -180,7 +180,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         const gate = desktopDispatchGate(name, session);
         if (gate) return {ok: false, denied: true, message: gate};
         const scope = permissions.scopeOf(session);
-        const rules = await permissions.projectRules(false);
+        const rules = await permissions.projectRules(false, session);
         const decision = decidePermission({
             scope,
             kind: 'write',
@@ -243,7 +243,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         if (!plugin.toolsMod || !plugin.toolsMod.toolIsAvailable(tool, plugin.auth(), scope, !!(session && session.planMode))) {
             throw new Error('插件工具未授权或当前档位不可用：' + name + '（插件中心 → 插件配置 → 授权与下发）');
         }
-        const rules = await permissions.projectRules(false);
+        const rules = await permissions.projectRules(false, session);
         const decision = decidePermission({
             scope,
             kind: 'write',
@@ -392,7 +392,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
             ? '内置 ' + backend.builtin
             : backend.source + '/' + backend.tool).join(' → ');
         const subject = remote[0].publicName || publicNameOfBackend(remote[0]);
-        const rules = await permissions.projectRules(false);
+        const rules = await permissions.projectRules(false, session);
         const sessionRule = session
             ? (matchCommandRule(permissions.commandRulesFor(session), subject, 'MCP 工具')
                 || matchCommandRule(permissions.commandRulesFor(session), targets, '外部能力'))
@@ -484,7 +484,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         const session = ctx && ctx.session;
         const capability = toolName === 'transcribe_audio' ? 'asr' : toolName;
         const host = mcp.providerHost(capability);
-        const rules = await permissions.projectRules(false);
+        const rules = await permissions.projectRules(false, session);
         const sessionRule = session
             ? matchCommandRule(permissions.commandRulesFor(session), host, aiPathKey('网络请求'))
             : null;
@@ -516,7 +516,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
     // TTS 产物写工作区：审批按写工具档（read/edit 弹卡、auto/full 直发），与生图同口径。
     async function approveExternalWrite(toolName: string, ctx: any, command: string) {
         const session = ctx && ctx.session;
-        const rules = await permissions.projectRules(false);
+        const rules = await permissions.projectRules(false, session);
         const sessionRule = session
             ? matchCommandRule(permissions.commandRulesFor(session), toolName, aiPathKey('生成请求'))
             : null;

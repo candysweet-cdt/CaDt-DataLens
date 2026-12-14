@@ -314,3 +314,24 @@ test('register / get / table / values：补丁卡与状态条的窄门面一致'
     assert.equal(env.registry.table().size, 1);
     assert.deepEqual([...env.registry.values()], [entry]);
 });
+
+test('代号失效：原人工卡仍可明确批准或拒绝，不回流、不保存授权', async () => {
+    for (const approved of [true, false]) {
+        const {registry, calls} = makeEnv({config: {localClassifierPersonalize: true},
+            classifier: {recordDecision() {assert.fail('失效审批不得学习');}}});
+        const session = makeSession(), tool = makeTool();
+        const approval: any = {state: 'pending', kind: 'command', command: 'sample_alpha', classifyScore: 0.1,
+            classifyInfo: {verdicts: {linear: 'allow', plugin: 'ask'}}};
+        tool.approval = approval;
+        const settled = new Promise<any>(resolve => registry.register(tool.toolCallId, {
+            session, toolMessage: tool, resolve, approval, evidenceCurrent: () => false,
+        }));
+        registry.decide(tool, approved, 'project');
+        assert.equal((await settled).approved, approved);
+        assert.equal(approval.manualRequired, true);
+        assert.equal(approval.singleUse, true);
+        assert.equal(approval.classifyInfo, null);
+        assert.equal(approval.classifyScore, null);
+        assert.ok(!calls.some(c => /^(commandRule|projectRule):/.test(c)));
+    }
+});

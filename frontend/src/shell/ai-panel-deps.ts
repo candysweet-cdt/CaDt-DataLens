@@ -9,6 +9,7 @@
 //
 // host 用 any：它装的是 main.js 的顶层状态与函数，那些本身还没有类型。
 // 收紧顺序是先给 host 定义接口，再逐个消 any——但那要在所有域边界清晰之后。
+import type {SessionBrowserController} from './sessions/session-browser-controller.ts';
 import type {AIUserQuestionsService} from '../state/ai-user-questions-service.ts';
 
 /**
@@ -59,12 +60,13 @@ export interface AIPanelHost {
     /** 编辑区收起/展开（main.ts 的 editorCollapse.setEditorCollapsed：挤压收起该侧时记 manual）。 */
     setEditorCollapsed: any;
     /** AI 浏览器首次创建是否切前台（main.ts 的 browserShouldAutoShow：内容区空 + 面板在本会话）。 */
-    browserShouldAutoShow: any;
+    browserShouldAutoShow: SessionBrowserController['browserShouldAutoShow'];
     /** 终端胶囊点击浏览器行：有 doc 切过去 / 无 doc 的后台实例挂成可见标签页。 */
-    showBrowserTab: any;
+    showBrowserTab: SessionBrowserController['showBrowserTab'];
     /** 终端胶囊关闭浏览器行：有 doc 走统一关闭 / 无 doc 直接关 Go 实例。 */
-    closeBrowserTab: any;
+    closeBrowserTab: SessionBrowserController['closeBrowserTabById'];
     getPluginCommandClassifiers: any;
+    getSemanticReadiness?: () => {pending?: boolean; expectedIds?: readonly string[]; generation?: number};
     getPluginHookBus: any;
     getPluginLoadErrors: any;
     gitRollbackPaths: any;
@@ -209,6 +211,7 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
         get activity() { return host.activityLog; },
         // 插件注册的命令分类器（plugins.js 域状态，端侧分类器聚合时读取）
         getPluginCommandClassifiers: host.getPluginCommandClassifiers,
+        getSemanticReadiness: host.getSemanticReadiness,
         // 行式下拉增强器：设置页弹窗（生图条目编辑器）里的 select 也要同样的浮层
         enhanceSelect: (sel: any) => host.settingsUI.enhanceSelect(sel),
         getPluginLoadErrors: host.getPluginLoadErrors,

@@ -176,7 +176,7 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
             const box = document.createElement('input');
             box.type = 'checkbox';
             box.checked = approval.selected.includes(f.relPath);
-            box.disabled = f.status !== 'ok' && approval.mode === 'atomic';
+            box.disabled = f.status !== 'ok' && (preview.provider === 'snapshot' || approval.mode === 'atomic');
             box.addEventListener('change', () => {
                 const set = new Set(approval.selected);
                 if (box.checked) set.add(f.relPath);
@@ -193,12 +193,18 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
             statEl.append(domEl('span', 'add', '+' + (f.added || 0)), domEl('span', 'del', '−' + (f.removed || 0)));
             const badge = document.createElement('span');
             badge.className = 'ai-patch-badge ' + (f.status || '');
-            badge.textContent = ({ok: '可应用', conflict: '冲突', blocked: '不可用', unsupported: '不支持'} as Record<string, any>)[f.status] || f.status;
+            badge.textContent = ({ok: '可应用', skipped: '已包含', conflict: '冲突', blocked: '不可用', unsupported: '不支持'} as Record<string, any>)[f.status] || f.status;
             row.append(box, path);
             if (f.kind === 'add') row.appendChild(domEl('span', 'ai-patch-kind', '新建'));
             else if (f.kind === 'delete') row.appendChild(domEl('span', 'ai-patch-kind danger', '删除'));
             row.append(statEl, badge);
             list.appendChild(row);
+            if (preview.provider === 'snapshot' && f.detail) {
+                const view = document.createElement('details');
+                view.append(domEl('summary', 'ai-patch-reason', '审阅三方合并结果'),
+                    domEl('pre', 'ai-patch-reason', f.detail));
+                list.appendChild(view);
+            }
             if (f.reason) {
                 const reason = document.createElement('div');
                 reason.className = 'ai-patch-reason';
@@ -230,7 +236,7 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
         }).element;
         modeLabel.append(modeText, modeGroup);
         modeRow.appendChild(modeLabel);
-        body.appendChild(modeRow);
+        if (preview.provider !== 'snapshot') body.appendChild(modeRow);
         card.appendChild(body);
 
         const foot = document.createElement('div');
@@ -244,7 +250,7 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
         detail.addEventListener('click', () => {
             if (approval.patchPath) openPath(approval.patchPath);
         });
-        foot.appendChild(detail);
+        if (preview.provider !== 'snapshot') foot.appendChild(detail);
         const actions = document.createElement('div');
         actions.className = 'ai-approval-actions';
         const deny = document.createElement('button');
@@ -306,7 +312,7 @@ export function createAIPatchCard(ctx: AIPatchCardDeps, extras?: any) {
         }
         const box = domEl('div', 'ai-approval-result ' + (res.applied > 0 ? 'approved' : 'failed'));
         if (res.applied > 0) {
-            box.textContent = '已应用 ' + res.applied + ' 个文件' + (res.skipped ? '，跳过 ' + res.skipped + ' 个' : '') + (res.mode === 'partial' && res.skipped ? '（可在补丁视图里撤销）' : '');
+            box.textContent = '已应用 ' + res.applied + ' 个文件' + (res.skipped ? '，跳过 ' + res.skipped + ' 个' : '') + (approval.patchPath && res.mode === 'partial' && res.skipped ? '（可在补丁视图里撤销）' : '');
         } else {
             box.textContent = '未应用任何更改' + (res.message ? '：' + res.message : '');
         }

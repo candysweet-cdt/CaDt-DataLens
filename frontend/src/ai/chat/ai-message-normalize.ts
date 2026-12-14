@@ -59,13 +59,31 @@ function inferApprovalActor(raw: any, state: any) {
     return 'user';
 }
 
+// 缺票没有数值；保留旧记录中的有效零分，绝不将 null、布尔量或空白当作零。
+export function approvalScore(value: unknown): number | null {
+    if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return null;
+    const numeric = Number(value);
+    return Number.isFinite(numeric) && numeric >= 0 && numeric <= 1 ? numeric : null;
+}
+
+export function normalizeApprovalEvidence(raw: any) {
+    const manualRequired = raw.manualRequired === true;
+    return {
+        manualRequired,
+        classifyNote: aiTextOf(raw.classifyNote),
+        askSource: aiTextOf(raw.askSource),
+        classifyScore: manualRequired ? null : approvalScore(raw.classifyScore),
+        classifyInfo: manualRequired ? null : normalizeClassifyInfo(raw.classifyInfo),
+    };
+}
+
 export function normalizeClassifyInfo(raw: any) {
     if (!raw || typeof raw !== 'object') return null;
     const verdictValue = (v: any) => (v === 'allow' || v === 'ask' ? v : null);
     const rawVerdicts = raw.verdicts && typeof raw.verdicts === 'object' ? raw.verdicts : {};
     return {
         engine: aiTextOf(raw.engine),
-        score: Math.min(1, Math.max(0, Number(raw.score) || 0)),
+        score: approvalScore(raw.score),
         threshold: Math.max(0, Number(raw.threshold) || 0),
         aiReason: aiTextOf(raw.aiReason),
         aiVerdict: verdictValue(raw.aiVerdict) || '',
@@ -161,11 +179,8 @@ export function normalizeApproval(raw: any) {
         danger: raw.danger && typeof raw.danger === 'object' && raw.danger.ruleId
             ? {ruleId: aiTextOf(raw.danger.ruleId), label: aiTextOf(raw.danger.label)}
             : null,
-        singleUse: !!raw.singleUse,
-        classifyNote: aiTextOf(raw.classifyNote),
-        askSource: aiTextOf(raw.askSource),
-        classifyScore: Math.min(1, Math.max(0, Number(raw.classifyScore) || 0)),
-        classifyInfo: normalizeClassifyInfo(raw.classifyInfo),
+        singleUse: !!raw.singleUse || raw.manualRequired === true,
+        ...normalizeApprovalEvidence(raw),
         denyRule: aiTextOf(raw.denyRule),
     };
 }

@@ -12,6 +12,7 @@
 //   ③ 「本地」暂时只读：当前只有本机执行，远端 / SSH 是后续能力，不给一个点了没反应的按钮。
 
 import {el} from '../../core/dom.ts';
+import {isSnapshot} from '../tools/isolation-provider.ts';
 import {iconSvg} from '../../core/icons.ts';
 
 export type AIScopeRowDeps = {
@@ -142,6 +143,13 @@ export function createAIScopeRow(deps: AIScopeRowDeps): AIScopeRow {
             // 换了根先把上一个仓库的分支清掉（异步回来再补），换根必须重查
             hideBranch();
             lastBranchAt = 0;
+        }
+        if (isSnapshot(session.worktree)) {
+            // Invalidate a late Git status when switching within the same root.
+            seq += 1;
+            lastBranchAt = 0;
+            hideBranch();
+            return;
         }
         const now = Date.now();
         if (now - lastBranchAt >= BRANCH_MIN_INTERVAL_MS) {

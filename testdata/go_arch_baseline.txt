@@ -32,10 +32,13 @@ desktopmcp -> mcp
 envvars -> dpapi
 fsops -> search
 gitguard -> envvars
+gitinfo -> isolation
 httpclient -> dpapi
 httpclient -> sessionlock
 installercli -> integration
 installercli -> skills
+isolation -> aipermissions
+isolation -> sessionlock
 mcp -> mcpregistry
 mcp -> netguard
 mcpbridge -> aigen
@@ -53,6 +56,7 @@ sessionstore -> fileio
 sessionstore -> fsops
 sessionstore -> resourcelease
 sessionstore -> sessionlock
+steward -> aitransport
 storage -> aiartifact
 structuredir -> search
 terminal -> envvars

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -75,29 +76,76 @@ func replaceFileExt(path, ext string) string {
 }
 
 func expandInputs(args []string) ([]string, error) {
-	out := make([]string, 0, len(args))
+	var out []string
 	for _, arg := range args {
-		if strings.ContainsAny(arg, "*?[") {
-			matches, err := filepath.Glob(arg)
-			if err != nil {
-				return nil, fmt.Errorf("通配符无效：%s", arg)
+		// Windows 允许真实文件名含方括号，不能先当成 glob。
+		if info, err := os.Stat(arg); err == nil {
+			if info.IsDir() {
+				return nil, fmt.Errorf("输入是目录：%s", arg)
 			}
-			if len(matches) == 0 {
-				return nil, fmt.Errorf("没有匹配的文件：%s", arg)
-			}
-			out = append(out, matches...)
+			out = append(out, arg)
 			continue
+		} else if !strings.ContainsAny(arg, "*?[") {
+			return nil, fmt.Errorf("无法读取输入：%s：%w", arg, err)
 		}
-		info, err := os.Stat(arg)
+		matches, err := filepath.Glob(arg)
 		if err != nil {
-			return nil, fmt.Errorf("无法读取输入：%s", arg)
+			return nil, fmt.Errorf("通配符无效：%s", arg)
 		}
-		if info.IsDir() {
-			return nil, fmt.Errorf("输入是目录：%s", arg)
+		before := len(out)
+		for _, match := range matches {
+			info, err := os.Stat(match)
+			if err != nil {
+				return nil, fmt.Errorf("无法读取输入：%w", err)
+			}
+			if !info.IsDir() {
+				out = append(out, match)
+			}
 		}
-		out = append(out, arg)
+		if len(out) == before {
+			return nil, fmt.Errorf("没有匹配的文件：%s", arg)
+		}
 	}
 	return out, nil
+}
+
+func destinationKey(path string) string {
+	path = filepath.Clean(path)
+	if runtime.GOOS == "windows" {
+		path = strings.ToLower(strings.TrimRight(path, " ."))
+	}
+	return path
+}
+
+func checkDestinations(jobs []Job, force bool) error {
+	seen := make(map[string]string, len(jobs))
+	for _, job := range jobs {
+		if job.Output == "" {
+			continue
+		}
+		key := destinationKey(job.Output)
+		if prev, found := seen[key]; found {
+			return fmt.Errorf("同批输出路径冲突：%s 和 %s 均指向 %s，请分目录转换", prev, job.Input, job.Output)
+		}
+		seen[key] = job.Input
+	}
+	for _, job := range jobs {
+		if job.Output == "" {
+			continue
+		}
+		info, err := os.Lstat(job.Output)
+		switch {
+		case os.IsNotExist(err):
+			continue
+		case err != nil:
+			return fmt.Errorf("无法检查输出路径：%w", err)
+		case info.IsDir():
+			return fmt.Errorf("目标是目录：%s", job.Output)
+		case !force:
+			return fmt.Errorf("输出文件已存在：%s（加 --force 覆盖）", job.Output)
+		}
+	}
+	return nil
 }
 
 // ParseArgs 解析 --convert 参数；isConvert=false 表示普通 GUI 启动。
@@ -111,46 +159,58 @@ func ParseArgs(args []string) (*Options, bool, error) {
 			break
 		}
 	}
+	if !isConvert {
+		return nil, false, nil
+	}
 	var inputs []string
-	to := ""
-	out := ""
-	stdout := false
-	force := false
+	var to, out string
+	var stdout, force bool
+	seen := map[string]bool{}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		if !strings.HasPrefix(arg, "-") {
+			inputs = append(inputs, arg)
+			continue
+		}
+		key, val, inline := strings.Cut(arg, "=")
+		switch key {
+		case "-o":
+			key = "--out"
+		case "-t":
+			key = "--to"
+		}
+		if seen[key] {
+			return nil, true, fmt.Errorf("重复参数：%s", key)
+		}
+		seen[key] = true
 		switch {
 		case arg == "--convert":
-		case arg == "--to" || arg == "-t":
-			i++
-			if i >= len(args) {
-				return nil, true, errors.New("--to 缺少格式名")
+		case key == "--to" || key == "--out":
+			if !inline {
+				i++
+				if i >= len(args) || strings.HasPrefix(args[i], "-") {
+					return nil, true, fmt.Errorf("%s 缺少参数", key)
+				}
+				val = args[i]
 			}
-			to = args[i]
-		case strings.HasPrefix(arg, "--to="):
-			to = strings.TrimPrefix(arg, "--to=")
-		case arg == "--out" || arg == "-o":
-			i++
-			if i >= len(args) {
-				return nil, true, errors.New("--out 缺少路径")
+			if strings.TrimSpace(val) == "" {
+				return nil, true, fmt.Errorf("%s 取值不能为空", key)
 			}
-			out = args[i]
-		case strings.HasPrefix(arg, "--out="):
-			out = strings.TrimPrefix(arg, "--out=")
+			if key == "--to" {
+				to = val
+			} else {
+				out = val
+			}
 		case arg == "--stdout":
 			stdout = true
 		case arg == "--force":
 			force = true
-		case strings.HasPrefix(arg, "-"):
-			if !isConvert {
-				continue
-			}
-			return nil, true, fmt.Errorf("未知参数：%s", arg)
 		default:
-			inputs = append(inputs, arg)
+			return nil, true, fmt.Errorf("未知参数：%s", arg)
 		}
 	}
-	if !isConvert {
-		return nil, false, nil
+	if stdout && out != "" {
+		return nil, true, errors.New("--stdout 和 --out 不能同时使用")
 	}
 	if to == "" {
 		return nil, true, errors.New("缺少 --to 目标格式\n" + Usage)
@@ -167,23 +227,27 @@ func ParseArgs(args []string) (*Options, bool, error) {
 		return nil, true, err
 	}
 	for i, input := range expanded {
-		if abs, err := filepath.Abs(input); err == nil {
-			expanded[i] = abs
+		expanded[i], err = filepath.Abs(input)
+		if err != nil {
+			return nil, true, fmt.Errorf("无法解析输入路径：%w", err)
 		}
 	}
 	if stdout && len(expanded) > 1 {
 		return nil, true, errors.New("--stdout 只能用于单个输入文件")
 	}
-	if out != "" {
-		if abs, err := filepath.Abs(out); err == nil {
-			out = abs
-		}
-	}
 	outIsDir := false
 	if out != "" {
-		if info, err := os.Stat(out); err == nil && info.IsDir() {
-			outIsDir = true
-		} else if strings.HasSuffix(out, string(os.PathSeparator)) || strings.HasSuffix(out, "/") {
+		dirIntent := strings.HasSuffix(out, string(os.PathSeparator)) || strings.HasSuffix(out, "/")
+		out, err = filepath.Abs(out)
+		if err != nil {
+			return nil, true, fmt.Errorf("无法解析输出路径：%w", err)
+		}
+		info, statErr := os.Stat(out)
+		if statErr != nil && !os.IsNotExist(statErr) {
+			return nil, true, fmt.Errorf("无法读取输出路径：%w", statErr)
+		}
+		outIsDir = statErr == nil && info.IsDir()
+		if dirIntent && !outIsDir {
 			return nil, true, fmt.Errorf("输出目录不存在：%s", out)
 		}
 	}
@@ -202,22 +266,20 @@ func ParseArgs(args []string) (*Options, bool, error) {
 			default:
 				output = replaceFileExt(input, targetExt)
 			}
-			if !force && output != "" {
-				if _, err := os.Stat(output); err == nil {
-					return nil, true, fmt.Errorf("输出文件已存在：%s（加 --force 覆盖）", output)
-				}
-			}
 		}
 		jobs = append(jobs, Job{Input: input, Output: output})
+	}
+	if err := checkDestinations(jobs, force); err != nil {
+		return nil, true, err
 	}
 	return &Options{Jobs: jobs, To: targetID, Stdout: stdout, Force: force}, true, nil
 }
 
 // Usage 是 --convert 的帮助文本。
 const Usage = `用法：
-  CaDt-DataLens.exe --convert <输入...> --to/-t <格式> [--out/-o <文件|目录>] [--stdout] [--force]
+  CaDt-DataLens.exe --convert <输入...> --to/-t <格式> [--out/-o <文件|目录> | --stdout] [--force]
 
-格式：json、jsonl、yaml、xml、csv、toml、ini
+格式：json、jsonl（ndjson）、yaml（yml）、xml、csv、toml、ini。--force 不允许同批输出重名。
 示例：
   CaDt-DataLens.exe --convert a.json --to yaml
   CaDt-DataLens.exe --convert logs\*.jsonl --to csv --out dist\

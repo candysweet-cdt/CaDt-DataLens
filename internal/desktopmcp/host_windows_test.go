@@ -58,14 +58,10 @@ func TestDesktopStandbyCatalog(t *testing.T) {
 }
 
 func TestDesktopHost(t *testing.T) {
-	variant := os.Getenv("CADT_E2E_DESKTOP")
-	if variant != "go" && variant != "python" {
+	if os.Getenv("CADT_E2E_DESKTOP") != "go" {
 		t.Skip("由桌面验收台启动")
 	}
 	root := t.TempDir()
-	previous := testRootOverride
-	testRootOverride = root
-	defer func() { testRootOverride = previous }()
 	reader := toolsettings.RuntimeReader(toolsettings.New(toolsettings.Deps{Root: func() string { return root }, DesktopWorker: WorkerConfig}))
 	var image []byte
 	client := mcp.NewClient(mcp.Deps{DesktopSchema: engine.DesktopWorkerSchema, ReadSources: reader.MCPServers, WriteSources: reader.MCPServersSave, ImageToModel: ImageToModel,
@@ -80,50 +76,24 @@ func TestDesktopHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer mcp.CloseClient(client)
-	if variant == "go" {
-		if err := client.MCPWriteConfig(mcp.MCPConfig{DesktopEdit: "go"}); err != nil {
-			t.Fatal(err)
-		}
-		cfg, err := client.MCPGetConfig()
-		if err != nil {
-			t.Fatal(err)
-		}
-		row := cfg.MCPServers[ServerName]
-		enabled := true
-		row.Enabled = &enabled
-		row.EnabledTools = []string{"Observe", "Act", "Screenshot"}
-		if os.Getenv("CADT_E2E_READONLY") == "1" {
-			row.EnabledTools = []string{"Snapshot", "Find", "ControlStatus"}
-		}
-		cfg.MCPServers[ServerName] = row
-		cfg.DesktopEdit = "update"
-		if err = client.MCPWriteConfig(cfg); err != nil {
-			t.Fatal(err)
-		}
-		if err = client.MCPDesktopControl("fixture", true); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		data, err := os.ReadFile(os.Getenv("CADT_E2E_WHEEL"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = os.MkdirAll(WheelDir(), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err = os.WriteFile(WheelPath(), data, 0600); err != nil {
-			t.Fatal(err)
-		}
-		row := ServerConfig(WheelPath())
-		row.Args = append([]string{"--offline"}, row.Args...)
-		row.Env["WINDOWS_MCP_SCREENSHOT_SCALE"] = "1.0"
-		row.EnabledTools = []string{"Snapshot", "Find", "Screenshot"}
-		if os.Getenv("CADT_E2E_READONLY") == "1" {
-			row.EnabledTools = []string{"Snapshot", "Find", "ControlStatus"}
-		}
-		if err = client.MCPWriteConfig(mcp.MCPConfig{MCPServers: map[string]mcp.MCPServerConfig{ServerName: row}}); err != nil {
-			t.Fatal(err)
-		}
+	cfg, err := client.MCPGetConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := cfg.MCPServers[ServerName]
+	enabled := true
+	row.Enabled = &enabled
+	row.EnabledTools = []string{"Observe", "Act", "Screenshot"}
+	if os.Getenv("CADT_E2E_READONLY") == "1" {
+		row.EnabledTools = []string{"Snapshot", "Find", "ControlStatus"}
+	}
+	cfg.MCPServers[ServerName] = row
+	cfg.DesktopEdit = "update"
+	if err = client.MCPWriteConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err = client.MCPDesktopControl("fixture", true); err != nil {
+		t.Fatal(err)
 	}
 	enc := json.NewEncoder(os.Stdout)
 	deadline := time.Now().Add(45 * time.Second)

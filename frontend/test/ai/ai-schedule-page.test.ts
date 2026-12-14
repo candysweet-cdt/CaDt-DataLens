@@ -5,6 +5,7 @@
 
 import {readImpls} from '../_helpers/src-read.ts';
 import test from 'node:test';
+import {inBrowser} from '../_helpers/ui-browser.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -30,11 +31,62 @@ test('定时任务应用页：筛选 chips + 搜索 + 空态 CTA', () => {
     assert.ok(/新建第一个任务/.test(scheduleSrc), '空态必须有创建 CTA');
 });
 
-test('定时任务应用页：行操作补 tooltip/aria-label（消除无语义图标按钮）', () => {
-    assert.ok(/toggle\.dataset\.tip = s\.enabled \? '暂停任务' : '启用任务'/.test(scheduleSrc),
-        '启停按钮必须有 data-tip');
-    assert.ok(/remove\.setAttribute\('aria-label', '删除任务'\)/.test(scheduleSrc),
-        '删除按钮必须有 aria-label');
+test('定时任务应用页：原生焦点、切换、停用试跑、编辑回填和确认删除', t => {
+    inBrowser(t, ['./src/ai/settings/ai-schedule.ts', './src/core/ui/public.ts'], async (api, check) => {
+        const {createAISchedule, createButton, IconButton} = api;
+        let refused = false;
+        try { IconButton({icon: 'trash', accessibleName: ' ', tip: '删除'}); } catch { refused = true; }
+        check(refused, 'tooltip 不能代替可访问名');
+        const disabled = createButton({label: '提交', variant: 'danger', size: 'sm', disabled: true, className: 'extra'});
+        check(disabled.className === 'dlg-btn danger sm extra' && disabled.disabled, '保留基础类、危险态与禁用');
+        const session = {id: 'test-session', title: '测试', scope: 'read'};
+        const task = {id: 'n1', sessionId: session.id, name: '巡检', prompt: '合成样本', enabled: true,
+            kind: 'interval', intervalMin: 30, nextRunAt: 1800000000000, scope: 'read'};
+        const notices = [], toggles = [], removed = [], messages = [], confirm = [];
+        let editor;
+        const data = createAISchedule({
+            opt: {}, el: {dialog: {}}, sessionTitleById: () => session.title,
+            getConfig: () => ({defaultScope: 'read'}), getSessions: () => [session], currentSession: () => session,
+            writeScope: () => false, closeAIDialog() {}, flash: text => messages.push(text),
+            deliverAgentNotice: (target, notice) => { notices.push({target, notice}); return {ok: true}; },
+            askConfirm: (text, yes) => confirm.push({text, yes}),
+            openAIDialog: (title, [body]) => { editor = {title, body}; },
+            backend: {
+                AIScheduleList: () => [{...task}], AIScheduleCreate() {},
+                AIScheduleToggle: (id, enabled) => { toggles.push([id, enabled]); task.enabled = enabled; },
+                AIScheduleDelete: id => removed.push(id),
+            },
+        });
+        const host = document.createElement('main');
+        document.body.append(host);
+        const unmount = data.mountSchedules(host);
+        const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+        await tick();
+        const buttons = () => [...host.querySelectorAll<HTMLButtonElement>('.ap-sched-actions > button')];
+        const names = ['暂停任务', '立即执行一次（不改下次触发时间）', '编辑任务', '删除任务'];
+        check(buttons().length === 4, 'mountSchedules 未挂载四项操作: ' + host.textContent);
+        buttons().forEach((button, i) => {
+            button.focus();
+            check(document.activeElement === button && button.type === 'button', '可聚焦且不提交表单');
+            check(button.dataset.tip === names[i] && button.getAttribute('aria-label') === names[i], names[i]);
+            check(button.classList.contains('ap-icon-btn-danger') === (i === 3), '仅删除有危险态');
+        });
+        buttons()[0].click(); await tick();
+        check(buttons()[0].getAttribute('aria-label') === '启用任务' && messages.includes('已停用：巡检'), '停用后重新渲染');
+        buttons()[1].click(); await tick();
+        check(notices.length === 1 && notices[0].target === session && notices[0].notice.content.includes(task.prompt)
+            && !task.enabled && task.nextRunAt === 1800000000000, '停用时仍能投递一次且排程不动');
+        buttons()[0].click(); await tick();
+        check(JSON.stringify(toggles) === '[["n1",false],["n1",true]]' && messages.includes('已启用：巡检'), '再次启用');
+        buttons()[2].click();
+        check(editor?.title === '编辑定时任务' && editor.body.querySelector('textarea').value === task.prompt, '编辑上下文');
+        buttons()[3].click(); await tick();
+        check(confirm.shift()?.text.includes(task.name) && removed.length === 0, '不确认不删除');
+        buttons()[3].click();
+        confirm.shift().yes(); await tick();
+        check(removed.join() === task.id && messages.includes('已删除定时任务：巡检'), '确认才删除并提示');
+        unmount();
+    });
 });
 
 test('编辑器改用 form-controls 工厂，不再裸建 input/select/textarea', () => {

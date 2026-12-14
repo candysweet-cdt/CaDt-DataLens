@@ -36,7 +36,7 @@ func (a *App) FinishConvert(payload string) error {
 		a.finishConvert(1)
 		return err
 	}
-	exitCode, err := convertcli.WriteConversionResults(data, os.Stdout, os.Stderr)
+	exitCode, err := a.convert.Finish(data, os.Stdout, os.Stderr)
 	a.finishConvert(exitCode)
 	return err
 }

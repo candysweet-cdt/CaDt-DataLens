@@ -51,6 +51,9 @@ func ListModelRefs() ([]ModelRef, error) {
 
 // parseModelRefs 是纯函数（测试不需要真配置与 DPAPI）。
 func parseModelRefs(plain string) ([]ModelRef, error) {
+	if strings.TrimSpace(plain) == "" {
+		return nil, ErrNoProfiles
+	}
 	var file modelRefsFile
 	if err := json.Unmarshal([]byte(plain), &file); err != nil {
 		return nil, fmt.Errorf("AI 配置不是合法 JSON：%w", err)

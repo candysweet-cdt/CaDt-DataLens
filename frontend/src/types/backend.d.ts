@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，512 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，522 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 322 / 含 unknown 190 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 332 / 含 unknown 190 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -435,8 +435,8 @@ export interface Backend {
     GitWorktreeDiffSinceBase(dir: string, baseSha: string, path: string, maxLines: number): Promise<string>;
     /** @go GitWorktreeList(dir string) → (*GitWorktreeListResult, error) // 待补: GitWorktreeListResult */
     GitWorktreeList(dir: string): Promise<unknown>;
-    /** @go GitWorktreeMergeApply(dir string, name string, baseSha string, paths []string) → (*GitWorktreeMergeApplyResult, error) // 待补: GitWorktreeMergeApplyResult */
-    GitWorktreeMergeApply(dir: string, name: string, baseSha: string, paths: string[]): Promise<unknown>;
+    /** @go GitWorktreeMergeApply(dir string, name string, baseSha string, paths []string, mode string) → (*GitWorktreeMergeApplyResult, error) // 待补: GitWorktreeMergeApplyResult */
+    GitWorktreeMergeApply(dir: string, name: string, baseSha: string, paths: string[], mode: string): Promise<unknown>;
     /** @go GitWorktreeMergePreview(dir string, name string, baseSha string) → (*GitWorktreeMergePreviewResult, error) // 待补: GitWorktreeMergePreviewResult */
     GitWorktreeMergePreview(dir: string, name: string, baseSha: string): Promise<unknown>;
     GitWorktreePrune(dir: string): Promise<void>;
@@ -456,6 +456,14 @@ export interface Backend {
     IsDebugConsoleWindow(): Promise<boolean>;
     IsTerminalWindow(): Promise<boolean>;
     IsWorkspaceOpen(dir: string): Promise<boolean>;
+    IsolationApply(dir: string, id: string, plan: string, paths: string[]): Promise<import('./isolation').SnapshotResult>;
+    IsolationArchive(dir: string, id: string): Promise<string>;
+    IsolationCreate(dir: string, owner: string): Promise<import('./isolation').SnapshotInfo>;
+    IsolationDetail(dir: string, id: string, path: string): Promise<string>;
+    IsolationList(dir: string): Promise<import('./isolation').SnapshotInfo[]>;
+    IsolationMode(dir: string): Promise<string>;
+    IsolationPreview(dir: string, id: string): Promise<import('./isolation').SnapshotPreview>;
+    IsolationStatus(dir: string, id: string): Promise<import('./isolation').SnapshotPreview>;
     ListHttpCollections(): Promise<string>;
     /** @go ListLangPackages(kind string, scope string, target string) → (*LangPackageList, error) // 待补: LangPackageList */
     ListLangPackages(kind: string, scope: string, target: string): Promise<unknown>;
@@ -465,15 +473,7 @@ export interface Backend {
     /** @go MCPCallTool(publicName string, args string) → (CallResult, error) // 待补: CallResult */
     MCPCallTool(publicName: string, args: string): Promise<unknown>;
     MCPDesktopControl(session: string, active: boolean): Promise<void>;
-    /** @go MCPDesktopDoctor() → (DoctorResult) // 待补: DoctorResult */
-    MCPDesktopDoctor(): Promise<unknown>;
     MCPDesktopHeartbeat(owner: string): Promise<boolean>;
-    /** @go MCPDesktopInstall() → (InstallResult) // 待补: InstallResult */
-    MCPDesktopInstall(): Promise<unknown>;
-    /** @go MCPDesktopInstallStart() → (InstallStartResult) // 待补: InstallStartResult */
-    MCPDesktopInstallStart(): Promise<unknown>;
-    /** @go MCPDesktopInstallStatus() → (map[string]any) */
-    MCPDesktopInstallStatus(): Promise<Record<string, unknown>>;
     /** @go MCPDesktopPlan() → (Plan) // 待补: Plan */
     MCPDesktopPlan(): Promise<unknown>;
     MCPDesktopSecret(owner: string, action: string, ref: string, label: string, value: string): Promise<string[]>;
@@ -582,6 +582,15 @@ export interface Backend {
     /** @go PatchSave(root string, summary string, text string) → (*PatchPreview, error) // 待补: PatchPreview */
     PatchSave(root: string, summary: string, text: string): Promise<unknown>;
     PatchStoreDir(root: string): Promise<string>;
+    /** @go PeerRoomCreate(title string, names []string) → (Room, error) // 待补: Room */
+    PeerRoomCreate(title: string, names: string[]): Promise<unknown>;
+    /** @go PeerRooms() → ([]Room, error) // 待补: Room */
+    PeerRooms(): Promise<unknown[]>;
+    /** @go PeerSend(s Send) → (Receipt, error) // 待补: Send, Receipt */
+    PeerSend(s: unknown): Promise<unknown>;
+    /** @go PeerSnapshot(room string, after int64) → (Snapshot, error) // 待补: Snapshot */
+    PeerSnapshot(room: string, after: number): Promise<unknown>;
+    PeerStop(room: string, id: string): Promise<void>;
     PopOutMemo(scope: string, workspace: string): Promise<void>;
     PopOutSession(sessionID: string, kind: string, workspace: string): Promise<void>;
     PopOutTerminal(termID: string): Promise<void>;
@@ -672,6 +681,7 @@ export interface Backend {
     StartCommand(id: string, exe: string, args: string[], cwd: string): Promise<void>;
     /** @go StartTimer(mode string, seconds int, label string) → (StartResult, error) // 待补: StartResult */
     StartTimer(mode: string, seconds: number, label: string): Promise<unknown>;
+    StewardCommand(raw: string): Promise<string>;
     StopCommand(id: string): Promise<void>;
     /** @go StopTimer(id string) → (StopResult, error) // 待补: StopResult */
     StopTimer(id: string): Promise<unknown>;

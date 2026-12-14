@@ -56,6 +56,8 @@ export type BrowserHostDeps = {
 // 原本定义在 createAiBrowserHost 工厂内部，靠 deps 传给 browser-bundle。
 // 两者都不读闭包状态：一个解 JSON 包装，一个把快照渲染成给模型看的文本。
 /** ExecuteScript 返回 {result:{value:"<json>"}}；把脚本结果对象解出来。 */
+import {stewardTarget} from '../steward/context.ts';
+
 export function browserEvalObject(raw: any) {
     // WebView2 ExecuteScript 的返回就是「脚本结果值的 JSON 序列化」——不是 CDP
     // Runtime.evaluate 的 {result:{value}} 包装（CallCDP 通道已禁用，见
@@ -186,7 +188,8 @@ export function createBrowserHost(deps: BrowserHostDeps) {
             } catch (e) { /* 标签页可能已被用户手动关闭：下面重建 */ }
             session.browserTabId = '';
         }
-        // 只在**新建标签页**时判定一次是否切前台；已有标签页只校验状态、不抢焦点。
+        if (session[stewardTarget]) throw new Error('管家专属网页未就绪，不自动重开');
+        // 仅普通会话可惰性新建。
         // 判定失败一律按后台处理（宁可少抢一次焦点，也不要在用户正看文件时突然跳走）。
         let activate = false;
         try {
@@ -196,9 +199,9 @@ export function createBrowserHost(deps: BrowserHostDeps) {
         const opened = await appActions.run('open_browser_tab', {
             url: 'about:blank',
             profileKey: 'sess-' + session.id,
-            // 后台标签页不出现在内容区，但实例常驻离屏渲染：浏览器工具继续在它上面操作
+            // 普通 AI 标签页或离屏实例。
             activate,
-            // background = 连标签页都不建（不进标签栏），仍会出现在 AI 面板「终端」胶囊
+            // background 不进入标签栏。
             mode,
             aiSessionId: session.id,
             aiSessionTitle: session.title || '',

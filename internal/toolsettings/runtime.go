@@ -42,18 +42,34 @@ func (r *Reader) ReadToolsConfig() (toolconfig.Config, error) {
 	return cfg, nil
 }
 
-func (r *Reader) desktopPreference(cfg *toolconfig.Config) bool {
+// desktopPreference 折算内置桌面执行器的偏好（写进传入配置的 DesktopGo），折算之后
+// Selected 恰好表示「内置执行器是否接管 windows 这个名字」。
+//
+// 用户自备的 windows 来源不算内置执行器的配置：没有偏好时保持没有，不接管。
+//   - 没有偏好、也没有自备来源：按默认清单预选内置执行器（开关仍是关的）。旧配置里已移除的
+//     Python 执行器留下的那一行不算自备来源，它勾选过的同名工具照旧继承过来；
+//   - 偏好带着 selected=false：那是 Python 执行器还在时「切回 Python」留下的。没有自备来源
+//     就落到内置执行器，开关与工具勾选沿用已保存的；有自备来源则保持不接管。
+//
+// 只改内存里的副本，是否落盘由调用方决定。
+func (r *Reader) desktopPreference(cfg *toolconfig.Config) {
 	d := r.svc.deps
 	src, exists := cfg.Sources["windows"]
 	managed := exists && d.ManagedPython != nil && d.ManagedPython(src.Command, src.Args)
-	if cfg.DesktopGo == nil && len(d.DesktopDefaults) > 0 && (!exists || managed) {
+	custom := exists && !managed
+	switch {
+	case cfg.DesktopGo == nil:
+		if custom || len(d.DesktopDefaults) == 0 {
+			break
+		}
 		names := d.DesktopDefaults
 		if managed {
 			names = src.EnabledTools
 		}
 		cfg.DesktopGo = &toolconfig.DesktopGo{Selected: true, EnabledTools: names}
+	case !cfg.DesktopGo.Selected && !custom:
+		cfg.DesktopGo.Selected = true
 	}
-	return managed
 }
 
 // MCPServers 把 v2 的来源翻译成 MCP 管理器吃的配置——stdio 与 http 都翻（P2 起 http 可用）。
@@ -63,7 +79,7 @@ func (r *Reader) MCPServers() (mcp.MCPConfig, error) {
 		return mcp.MCPConfig{}, err
 	}
 	out := mcp.MCPConfig{Enabled: cfg.Enabled, MCPServers: map[string]mcp.MCPServerConfig{}}
-	out.DesktopPythonInstalled = r.desktopPreference(&cfg)
+	r.desktopPreference(&cfg)
 	for name, src := range cfg.Sources {
 		if src.Transport == toolconfig.TransportHTTP {
 			out.MCPServers[name] = mcp.MCPServerConfig{
@@ -94,6 +110,8 @@ func (r *Reader) MCPServers() (mcp.MCPConfig, error) {
 			Notes:            src.Notes,
 		}
 	}
+	// 内置执行器接管「windows」这个名字：命令由宿主按当前可执行文件合成，配置里的那一行
+	//（自备服务或旧 Python 行）这时不进运行态。
 	if pref := cfg.DesktopGo; pref != nil && pref.Selected {
 		build := r.svc.deps.DesktopWorker
 		if build == nil {
@@ -132,25 +150,12 @@ func (r *Reader) MCPServersSave(mcpCfg mcp.MCPConfig) error {
 	if err != nil {
 		return err
 	}
-	managed := r.desktopPreference(&cfg)
+	r.desktopPreference(&cfg)
 	active := cfg.DesktopGo != nil && cfg.DesktopGo.Selected
 	if active != mcpCfg.DesktopGo {
 		return errors.New("桌面执行器已在其他窗口切换，请刷新设置")
 	}
 	if mcpCfg.DesktopEdit != "" {
-		if mcpCfg.DesktopEdit == "uninstall-python" {
-			if _, exists := cfg.Sources["windows"]; exists && !managed {
-				return errors.New("自定义桌面服务不能通过内置卸载删除")
-			}
-			if !active {
-				if err := r.editDesktop(&cfg, mcp.MCPConfig{DesktopEdit: "go"}); err != nil {
-					return err
-				}
-			}
-			delete(cfg.Sources, "windows")
-			pruneMissingTools(&cfg)
-			return toolconfig.Write(path, cfg)
-		}
 		if err := r.editDesktop(&cfg, mcpCfg); err != nil {
 			return err
 		}
@@ -192,36 +197,24 @@ func pruneMissingTools(cfg *toolconfig.Config) {
 	}
 }
 
-// 切换只更新偏好。Go 首次选择默认关闭，仅继承同名授权，保留显式空集合。
+// 桌面卡片的写请求（update）：开关与工具勾选存进偏好，请求里带上 windows 行的 enabled 与
+// enabledTools；程序路径不存，每次由宿主解析。清空勾选只在停用期间有意义——启用时至少留一项。
 func (r *Reader) editDesktop(cfg *toolconfig.Config, req mcp.MCPConfig) error {
-	if req.DesktopEdit == "python" && req.DesktopGo {
-		cfg.DesktopGo.Selected = false
-		return nil
+	if req.DesktopEdit != "update" {
+		return errors.New("无效的桌面执行器变更")
 	}
 	build := r.svc.deps.DesktopWorker
 	if build == nil {
 		return errors.New("内置桌面执行器不可用")
 	}
-	var names []string
-	switch {
-	case req.DesktopEdit == "go" && !req.DesktopGo:
-		names = cfg.Sources["windows"].EnabledTools
-		if cfg.DesktopGo != nil {
-			names = cfg.DesktopGo.EnabledTools
-		}
-	case req.DesktopEdit == "update" && req.DesktopGo:
-		names = req.MCPServers["windows"].EnabledTools
-	default:
-		return errors.New("无效的桌面执行器变更")
-	}
-	row, err := build(names)
+	row, err := build(req.MCPServers["windows"].EnabledTools)
 	if err != nil {
 		return err
 	}
 	on := req.MCPServers["windows"].Enabled
-	enabled := req.DesktopEdit == "update" && on != nil && *on
+	enabled := on != nil && *on
 	if enabled && len(row.EnabledTools) == 0 {
-		return errors.New("请先勾选至少一个 Go 工具")
+		return errors.New("请先勾选至少一个工具")
 	}
 	cfg.DesktopGo = &toolconfig.DesktopGo{Selected: true, Enabled: enabled, EnabledTools: row.EnabledTools}
 	return nil

@@ -62,8 +62,9 @@ import (
 	"datalens/internal/oauthquota"
 	"datalens/internal/orchestration"
 	"datalens/internal/patch"
-	"datalens/internal/presetcatalog"
+	"datalens/internal/peerchat"
 	"datalens/internal/plugins"
+	"datalens/internal/presetcatalog"
 	"datalens/internal/previewassets"
 	"datalens/internal/reading"
 	"datalens/internal/run"
@@ -77,6 +78,7 @@ import (
 	"datalens/internal/shellexec"
 	"datalens/internal/skills"
 	"datalens/internal/sqlview"
+	"datalens/internal/steward"
 	"datalens/internal/storage"
 	"datalens/internal/structuredir"
 	"datalens/internal/terminal"
@@ -101,6 +103,7 @@ const appVersion = "v1.4.5"
 // 一次，而 App 已经有 *sessionstore.Service（字段名 Service）；每个域一个未导出
 // 别名，字段名互不相同，方法提升与绑定名都不受影响。
 type (
+	stewardService       = steward.Service
 	memoService          = memo.Service
 	sessionindexService  = sessionindex.Service
 	activityService      = activity.Service
@@ -174,8 +177,10 @@ type App struct {
 	*integration.Registrar                                                 // Windows 文件关联 / 右键菜单 / PATH（internal/integration）
 	*mcpsamples.Samples                                                    // 内置 MCP 示例（internal/mcpsamples）
 	*sessionstore.Service                                                  // AI 会话磁盘存储（internal/sessionstore）
+	*peerchat.Hub                                                          // 平等群聊，首次开启时才创建隔离试用库
 	*aigroups.GroupStore                                                   // AI 群聊磁盘存储（internal/aigroups），提升方法即 AIGroup* 绑定
 	*mcp.Client                                                            // MCP 客户端与子进程管理（internal/mcp）
+	*stewardService                                                        // 全局 AI 管家，不挂载工作区会话
 	*memoService                                                           // 快捷便签存储（internal/memo），提升方法即 Memo* 绑定
 	*sessionindexService                                                   // AI 会话搜索索引（internal/sessionindex）
 	*activityService                                                       // 操作留痕（internal/activity）
@@ -279,11 +284,16 @@ func NewApp() *App {
 	// 内嵌浏览器：事件 / 日志 / 窗口解析全部随 Deps 注入（不再是 init 钩子）。
 	// 后四项是隐藏式只读浏览器（BrowserReadHidden）的依赖：地址预检、回环代理、进程身份核验。
 	// 走注入而不让 browser 直接 import：不新增引擎之间的跨域边（TestGoArchPolicy 基线不动）。
+	var stewardHost *steward.Service
 	browserDeps := browser.Deps{
-		Emit:          func(event string, data any) { routeOwnedEvent(winReg, "browser", event, data) },
-		Logf:          writeAppLog,
-		ParentForCall: parentForCall,
-		FindParent:    findWailsWindow,
+		ClaimStewardProfile: func(ctx context.Context, tab, profile string) string {
+			return steward.ClaimProfile(stewardHost, ctx, tab, profile)
+		},
+		CloseStewardProfile: func(tab, profile string) { steward.DropProfile(stewardHost, tab, profile) },
+		Emit:                func(event string, data any) { routeOwnedEvent(winReg, "browser", event, data) },
+		Logf:                writeAppLog,
+		ParentForCall:       parentForCall,
+		FindParent:          findWailsWindow,
 		ValidateURL: func(ctx context.Context, rawURL string) error {
 			_, err := netguard.ValidatePublicURL(ctx, rawURL)
 			return err
@@ -301,11 +311,6 @@ func NewApp() *App {
 	// 内置 MCP 示例的依赖：字面量里就要用（Samples 与 mcp.Deps.PrepareServer 共用一份）。
 	sampleDeps := mcpsamples.Deps{Logf: writeAppLog, Version: appVersion}
 	watchDeps := watch.Deps{
-		Emit: func(event string, data any) { emitAppEvent(event, data) },
-		Logf: writeAppLog,
-	}
-	// 桌面控制：安装进度事件 + 自愈日志（prepareMCPServers 共用一份）。
-	mcpDesktopDeps := desktopmcp.Deps{
 		Emit: func(event string, data any) { emitAppEvent(event, data) },
 		Logf: writeAppLog,
 	}
@@ -363,15 +368,14 @@ func NewApp() *App {
 		// 运行态的 MCP 来源与编辑落盘都走 tools.json（v3）；旧版本 tools.json 留档改名为 .v2.bak。
 		ReadSources:    toolRunner.MCPServers,
 		DesktopSchema:  engine.DesktopWorkerSchema,
-		RemovePython:   desktopmcp.RemoveDesktopPython,
 		DesktopOverlay: engine.StartDesktopOverlay,
 		WriteSources:   toolRunner.MCPServersSave,
 		// 远程来源的 Bearer 令牌：dpapi: 引用 → tool-keys.json 解密（与内置提供方同一条链）。
 		ResolveToken: toolRunner.ResolveToken,
-		// 截图直达模型：内置桌面 server 的 Screenshot / Snapshot 结果图带结构化引用，前端附进对话。
+		// 截图直达模型：内置桌面执行器的 Screenshot / Snapshot 结果图带结构化引用，前端附进对话。
 		ImageToModel: desktopmcp.ImageToModel,
 		PrepareServer: func(cfg mcp.MCPServerConfig) {
-			prepareMCPServers(cfg, sampleDeps, mcpDesktopDeps)
+			mcpsamples.EnsureServerScript(cfg, sampleDeps)
 		},
 	}), memoService: memoSvc, activityService: activity.NewService(activity.Deps{Logf: writeAppLog}), usagestatsService: usagestats.New(usagestats.Deps{Logf: writeAppLog}), previewassetsService: &previewassets.Service{}, httpclientService: httpclient.New(httpclient.Deps{AppDataDir: appDataRoot, Logf: writeAppLog}), filehashService: &filehash.Service{}, imageinfoService: &imageinfo.Service{}, shellexecService: shellexec.Service{}, clipboardService: clipboard.Service{}, aiArtifactService: &aiartifact.Service{}, aiBackingService: &aibacking.Service{}, aiCatalogService: aicatalog.New(aicatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), presetCatalogService: presetcatalog.New(presetcatalog.Deps{AppDataDir: appDataRoot, Version: appVersion}), aiGenService: aigen.New(aigen.Deps{Version: appVersion}), aiImagePolicyService: &aiimagepolicy.Service{}, aiUsageService: aiusage.New(aiusage.Deps{Version: appVersion}), aiWorklogService: aiworklog.New(aiworklog.Deps{Logf: writeAppLog}), aiMemoryService: &aimemory.Service{}, aiPermissionsService: &aipermissions.Service{}, workspaceMarkService: &workspacemark.Service{}, cognitionBindings: cognition.NewBindings(cognition.Deps{
 		Logf:         func(format string, args ...any) { applog.Write("info", "cognition: "+format, args...) },
@@ -390,8 +394,12 @@ func NewApp() *App {
 	}), dbclientService: dbclient.New(dbclient.Deps{Logf: writeAppLog}), gitinfoService: gitinfo.New(gitinfo.Deps{OnMutateWorktree: func() func() {
 		watch.BeginQuiet()
 		return watch.EndQuiet
-	}}), desktopmcpService: desktopmcp.NewService(mcpDesktopDeps), winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
+	}}), desktopmcpService: desktopmcp.NewService(), winutilService: &winutil.Service{}, orchestrationService: &orchestration.Service{}, oauthQuotaService: &oauthquota.Service{}, aiTimerService: aitimer.NewService(func(event string, data any) { emitAppEvent(event, data) })}
 
+	a.Hub = peerchat.New(peerchat.Deps{
+		Root: appDataRoot, Provider: peerchat.Demo{},
+		Notify: func(room string) { emitAppEvent("peerchat:changed", room) },
+	})
 	// App 已建好：把更新引擎的「安装后请本程序退出」接到窗口侧的优雅退出。
 	requestUpdateQuit = a.beginGracefulQuit
 
@@ -521,6 +529,10 @@ func NewApp() *App {
 	a.geom = &windowGeometryManager{reg: winReg}
 	a.notifyDeps = notifyDeps
 	toastActivation = a.onToastActivation
+	a.stewardService = steward.New(steward.Deps{Root: appDataRoot, Config: aiconfig.Read, Owner: callerWindowName, Transport: transport,
+		Warn: func(message string) { writeAppLog("warn", "%s", message) },
+	})
+	stewardHost = a.stewardService
 	a.pluginsBindings = newPluginsBindings(a.Manager)
 	a.storageBindings = storage.NewBindings(a.storage)
 	a.wipeguardBindings = wipeguard.NewBindings(a.wipeGuard)

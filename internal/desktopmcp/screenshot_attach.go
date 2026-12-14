@@ -16,37 +16,35 @@ import (
 var screenshotTools = map[string]bool{"Screenshot": true, "Snapshot": true}
 
 // ImageToModel 是 mcp.Deps.ImageToModel 的实现。三条口径（方案第 4 节）：
-//   - 只认本应用管理的配置行，来源判定看内置 wheel 或当前应用自身的 Worker 入口。
-//     用户自备的 windows-mcp 照旧只给路径。
-//   - 允许 Screenshot / Snapshot。Worker 另允许显式要求视觉兜底的自适应 Observe。
+//   - 只认内置执行器的来源行（mcp.IsDesktopWorker）；用户自备的桌面服务照旧只给路径。
+//   - 允许 Screenshot / Snapshot。另允许显式要求视觉反馈的动作（after.observe=vision）
+//     与显式要求视觉兜底的自适应 Observe。
 //   - 带 save_path 的调用不附图：那是存文件，不是看画面。
 func ImageToModel(cfg mcp.MCPServerConfig, rawName string, args json.RawMessage) bool {
-	if mcp.IsDesktopWorker(cfg) {
-		switch rawName {
-		case "App", "Find", "Click", "Type", "Scroll", "Move", "Shortcut", "MultiEdit", "MultiSelect", "Act", "Batch":
-			var fields map[string]any
-			if json.Unmarshal(args, &fields) != nil || hasSavePath(args) {
-				return false
-			}
-			after := fields["after"]
-			if obj, ok := after.(map[string]any); ok {
-				after = obj["observe"]
-			}
-			return after == "vision"
-		}
-		if rawName == "Observe" {
-			var input struct {
-				Vision bool   `json:"vision_if_empty"`
-				Intent string `json:"intent"`
-			}
-			return json.Unmarshal(args, &input) == nil && input.Vision && input.Intent == "adaptive" && !hasSavePath(args)
-		}
-		return screenshotTools[rawName] && !hasSavePath(args)
-	}
-	if !screenshotTools[rawName] || !isOurConfig(cfg) {
+	if !mcp.IsDesktopWorker(cfg) || hasSavePath(args) {
 		return false
 	}
-	return !hasSavePath(args)
+	switch rawName {
+	case "Screenshot", "Snapshot":
+		return true
+	case "App", "Find", "Click", "Type", "Scroll", "Move", "Shortcut", "MultiEdit", "MultiSelect", "Act", "Batch":
+		var fields map[string]any
+		if json.Unmarshal(args, &fields) != nil {
+			return false
+		}
+		after := fields["after"]
+		if obj, ok := after.(map[string]any); ok {
+			after = obj["observe"]
+		}
+		return after == "vision"
+	case "Observe":
+		var input struct {
+			Vision bool   `json:"vision_if_empty"`
+			Intent string `json:"intent"`
+		}
+		return json.Unmarshal(args, &input) == nil && input.Vision && input.Intent == "adaptive"
+	}
+	return false
 }
 
 // hasSavePath 看 tools/call 的参数里 save_path 是否非空（空串等于没传）。

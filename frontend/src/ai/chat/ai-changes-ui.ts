@@ -1,6 +1,7 @@
 // ai-changes-ui.js：变更记录 UI（按钮徽标 / 弹层 / 轮尾文件改动汇总卡 / 审阅虚拟 diff）。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // 依赖（opts 常量、const Map、面板函数）均引用稳定，经 ctx 注入。
+import {isSnapshot} from '../tools/isolation-provider.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {iconSvg} from '../../core/icons.ts';
@@ -96,7 +97,10 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
 
     // 撤销本轮编辑的文件：未跟踪（AI 新建的）文件走删除，已跟踪的 checkout 回 HEAD。
     // root 无 Git / 状态查询失败时按「已跟踪」处理（回滚会报错并 flash，不静默）。
+    function inSnapshot() { return isSnapshot(currentSession()?.worktree); }
+
     async function rollbackChangeFiles(files: any) {
+        if (inSnapshot()) return;
         if (!rollbackGitPaths) return;
         const root = (scopeRootOf ? scopeRootOf(currentSession()) : '') || getScopeRoot();
         let untrackedSet: any = null;
@@ -286,7 +290,7 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         const actions = document.createElement('div');
         actions.className = 'ai-changes-card-actions';
         // 撤销：整轮回滚到 HEAD（新建文件删除；已跟踪 checkout），排在「审阅」之前
-        if (rollbackGitPaths) {
+        if (rollbackGitPaths && !inSnapshot()) {
             const rollbackAllBtn = document.createElement('button');
             rollbackAllBtn.type = 'button';
             rollbackAllBtn.className = 'ai-changes-card-rollback';
@@ -327,7 +331,7 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
             fDel.textContent = '−' + file.removed;
             nums.append(fAdd, fDel);
             row.append(createFileIcon(file.relPath, 'ai-tool-fileicon'), name, nums);
-            if (rollbackGitPaths) {
+            if (rollbackGitPaths && !inSnapshot()) {
                 // 行尾「撤销」：回滚该文件到 HEAD（AI 新建文件则删除）。span 承载避免按钮嵌套
                 const undo = document.createElement('span');
                 undo.className = 'ai-changes-card-undo';
@@ -375,6 +379,16 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
     // 纯解析：不预检、不生成计划、没有应用 / 撤销入口；撤销仍走汇总卡文件行的「撤销」按钮（gitRollbackPaths）。
     // 没有 Git 差异的文件（未跟踪 / 与 HEAD 一致）单独列在视图顶部的说明里。
     async function reviewChangesSummary(changes: any) {
+        if (inSnapshot()) {
+            // A Git HEAD diff is not a directory snapshot diff, and after
+            // merging its rollback button could destroy independent edits.
+            if (openVirtualDoc) {
+                openVirtualDoc('目录快照 · 本轮文件.txt', changes.map((file: any) =>
+                    file.relPath + '  （+' + file.added + ' −' + file.removed + '）').join('\n')
+                    + '\n\n请通过 worktree_manage(action=export) 预览待合并差异。', {readOnly: true, readOnlyFixed: true});
+            } else for (const file of changes) openPath(file.path || file.relPath);
+            return;
+        }
         if (!openVirtualDoc) {
             for (const file of changes) openPath(file.path || file.relPath);
             return;

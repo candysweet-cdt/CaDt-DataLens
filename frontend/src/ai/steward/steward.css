@@ -1,0 +1,32 @@
+#ai-panel.steward-active > :not(.steward-pane):not(.ai-resize) { display:none !important; }
+.st-entry-button { flex:none; margin-inline:4px; }
+.steward-pane {
+    display:flex; flex:1; flex-direction:column; gap:10px;
+    min-height:0; min-width:0; padding:14px 12px 12px;
+    font-size:var(--fs-13); color:var(--text); background:var(--chat-bg);
+    overflow-wrap:anywhere; line-height:1.55;
+}
+.steward-pane [hidden], .steward-pane[hidden] { display:none !important; }
+.steward-pane .st-title { flex:1; font-size:var(--fs-14); }
+.steward-pane .st-row,.steward-pane .st-tabs { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.steward-pane .st-tabs .dlg-btn { flex:1; }
+.steward-pane .st-meta { color:var(--muted); font-size:var(--fs-12); flex:1; }
+.steward-pane .st-scroll { flex:1; min-height:0; overflow:auto; padding:0 3px; }
+.steward-pane h3 { margin:18px 0 4px; font-size:var(--fs-14); }
+.steward-pane h3:first-child { margin-top:6px; }
+.steward-pane .st-scroll > * { margin-bottom:10px; }
+.steward-pane .st-entry { display:flex; flex-direction:column; align-items:flex-start; gap:8px; padding-block:6px; }
+.steward-pane .st-user,.steward-pane .st-answer,.steward-pane .st-detail { white-space:pre-wrap; max-width:100%; user-select:text; }
+.steward-pane .st-user { align-self:flex-end; padding:8px 12px; border-radius:var(--r-lg); background:var(--accent-weak); }
+.steward-pane .st-answer { font-size:var(--fs-14); line-height:1.75; }
+.steward-pane .st-compose { display:flex; flex-direction:column; gap:7px; border-top:1px solid var(--border); padding-top:8px; }
+.steward-pane .st-compose textarea,.steward-pane .st-scroll > input,.steward-pane .st-scroll > textarea { box-sizing:border-box; width:100%; resize:vertical; }
+.steward-pane .st-scope { max-height:22vh; overflow:auto; }
+.steward-pane summary { cursor:pointer; color:var(--muted); }
+.steward-pane .set-check { display:flex; gap:6px; padding:6px 0; white-space:normal; height:auto; }
+.steward-pane .st-review { padding:10px; max-height:50%; overflow:auto; border:1px solid var(--accent); background:var(--panel); border-radius:var(--r-md); }
+.steward-pane .st-review .st-row { margin-top:10px; }
+.steward-pane .st-detail { font:var(--fs-12) var(--editor-font-family); }
+.steward-pane .st-report { display:flex; flex-direction:column; gap:6px; }
+.steward-pane .st-error { color:var(--red); max-height:100px; overflow:auto; }
+.steward-pane:has(.st-review:not([hidden])) .st-compose { display:none; }

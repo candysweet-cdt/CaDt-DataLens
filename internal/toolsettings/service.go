@@ -27,9 +27,13 @@ import (
 
 // Deps 服务依赖（全部由根壳注入；必需项在 New 里 fail-fast）。
 type Deps struct {
+	// DesktopWorker 按勾选清单生成内置桌面执行器的来源行；DesktopDefaults 是它默认勾选的工具
+	// （非 Windows 平台为空，表示没有这个入口）。
 	DesktopWorker   func([]string) (mcp.MCPServerConfig, error)
 	DesktopDefaults []string
-	ManagedPython   func(string, []string) bool
+	// ManagedPython 识别 tools.json 里已移除的 Python 执行器留下的来源行：它与用户自备的
+	// windows 服务要区别对待，前者由内置执行器接管，后者照旧按用户配置运行。
+	ManagedPython func(string, []string) bool
 	// Root 返回应用数据目录；不可用时返回空串（读写会给出与 appdata.ErrNoRoot 同口径的错误）。
 	Root func() string
 	// Seal 加密一条明文（dpapi.Protect）；nil = 当前平台不支持加密存储。

@@ -69,17 +69,6 @@ func ApplyConfigFromDisk(c *Client) error {
 // MCPWriteConfig 保存配置：写入期校验拒绝坏条目 → 原子落盘 → 应用到运行态
 // （停掉的旧进程等待关闭确认后才替换，见 applyConfig）。
 func (c *Client) MCPWriteConfig(cfg MCPConfig) error {
-	if cfg.DesktopEdit == "uninstall-python" {
-		if c.deps.RemovePython == nil {
-			return errors.New("当前环境不支持卸载")
-		}
-		return c.deps.RemovePython(func() error {
-			if err := c.deps.writeConfig(cfg); err != nil {
-				return err
-			}
-			return ApplyConfigFromDisk(c)
-		})
-	}
 	for name, s := range cfg.MCPServers {
 		if err := ValidateServer(name, s); err != nil {
 			return err

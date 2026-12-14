@@ -24,7 +24,7 @@ test('失败表达：tool:error 前缀带执行器类别，熔断认得出；成
     assert.equal(toolResultFailure(FIND, text), 'code DESKTOP_NO_MATCH');
     assert.match(text, /retryable=yes/);
     assert.equal(toolResultFailure(FIND, '2 match(es)\n[state=verified code=ok sent=true]'), null);
-    assert.equal(toolResultFailure(FIND, '2 match(es)'), null, 'Python 适配器没有回执行，照旧当成功');
+    assert.equal(toolResultFailure(FIND, '2 match(es)'), null, '自备的桌面服务没有回执行，照旧当成功');
 });
 
 test('作用域：桌面工具按目标（query / ref / 窗口）分桶，输入内容不进桶键', () => {

@@ -66,6 +66,9 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 			return fmt.Errorf("请求 AI 接口失败：%w", err)
 		}
 
+		if cfg.BoundRoute {
+			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		}
 		resp, err := client.Do(req)
 		if err != nil {
 			client.CloseIdleConnections()
@@ -116,6 +119,10 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 			errBody, _ := io.ReadAll(io.LimitReader(resp.Body, aiErrorBodyLimit))
 			_ = resp.Body.Close()
 			client.CloseIdleConnections()
+			if cfg.BoundRoute {
+				// Strict route: never log endpoint error bodies or silently adjust the user's settings.
+				return fmt.Errorf("指定账号请求失败：HTTP %d", resp.StatusCode)
+			}
 			t.dumpRequestDiagnostics(cfg, messages, tools, resp.StatusCode, errBody)
 			// 参数型 400/422：服务端把允许范围写回错误体时，按上界收敛 max_tokens 再试一次。
 			// 只在「实际发送值确实超过上界」时降档，鉴权/内容类 4xx 与其它字段不会误命中；

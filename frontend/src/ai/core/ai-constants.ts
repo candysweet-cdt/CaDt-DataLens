@@ -413,7 +413,7 @@ export const AI_COMMANDS = [
     {name: '/init', desc: '生成 AGENTS.md 模板（走写审批）'},
     {name: '/patch', desc: '把改动做成 .patch 补丁待审批（可带需求）'},
     {name: '/diff', desc: '只看本次改动的差异，不写文件'},
-    {name: '/worktree', desc: '直接创建隔离 git worktree（可带用途名，如 /worktree 重构解析器）；之后改动都落在隔离区'},
+    {name: '/worktree', desc: '创建隔离工作区（普通目录无需 Git；仓库可用 /worktree --snapshot 强制快照）'},
 ];
 
 // ===== 数值与文本工具 =====

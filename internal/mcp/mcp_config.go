@@ -80,8 +80,8 @@ func (s MCPServerConfig) isHTTP() bool {
 }
 
 type MCPConfig struct {
-	DesktopPythonInstalled bool `json:"desktopPythonInstalled,omitempty"`
-	// DesktopGo 标记运行时合成的 windows 行。DesktopEdit 只随桌面卡片写请求传递。
+	// DesktopGo 标记运行时合成的内置桌面执行器行。DesktopEdit 只随桌面卡片的写请求传递
+	//（取值 update：把请求里该行的开关与工具勾选存进偏好）。
 	DesktopGo   bool                       `json:"desktopGo,omitempty"`
 	DesktopEdit string                     `json:"desktopEdit,omitempty"`
 	Version     int                        `json:"version"`

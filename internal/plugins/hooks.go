@@ -36,8 +36,8 @@ type Deps struct {
 	// 工作区破坏防护误判成大范围消失（插件更新误报实录）。
 	OnBulkMutate func() (done func())
 	Config       ConfigStore
-	// Emit 推送 plugin-install-progress 事件（形状照 desktopmcp 的 mcp-desktop-install：
-	// phase/stage/percent）。安装与更新都经它报进度，前端据此画进度条。
+	// Emit 推送 plugin-install-progress 事件（phase/stage/percent）。
+	// 安装与更新都经它报进度，前端据此画进度条。
 	Emit func(event string, data any)
 }
 

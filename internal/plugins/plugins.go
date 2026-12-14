@@ -570,8 +570,8 @@ const (
 // 对几 MB 的插件仓库太紧（弱网会稳定超时），这里靠 ctx 控总时长。
 var pluginArchiveClient = &http.Client{}
 
-// PluginInstallProgress 插件安装 / 更新的进度事件体。字段形状照 desktopmcp 的
-// mcp-desktop-install（phase / stage / percent），前端同一套渲染思路。
+// PluginInstallProgress 插件安装 / 更新的进度事件体：phase / stage / percent 加下载字节，
+// 前端据此画进度条。
 type PluginInstallProgress struct {
 	Phase    string `json:"phase"`            // running / done / error
 	Stage    string `json:"stage,omitempty"`  // download / extract / clone
@@ -587,7 +587,7 @@ func (pm *Manager) emitInstallProgress(p PluginInstallProgress) {
 		return
 	}
 	// 事件名写死在这里：前端 core/event-scope.ts 登记为 app 级，而契约测试按「Go 发射点
-	// 行内的字面量」扫描发射集合——抽成常量会让扫描器认不出（mcp-desktop-install 就踩过）。
+	// 行内的字面量」扫描发射集合——抽成常量会让扫描器认不出（桌面组件的安装进度事件就踩过）。
 	pm.deps.Emit("plugin-install-progress", p)
 }
 

@@ -33,7 +33,7 @@ export type AICommandGateDeps = {
     note: (sessionId: string, text: string) => void;
     scopeOf: (session: SessionLike) => string;
     scopeRootOf: (session: SessionLike) => string;
-    ensureProjectRules: () => Promise<any>;
+    ensureProjectRules: (session?: SessionLike) => Promise<any>;
     managedEnvVarNames: () => Promise<string[]>;
     matchCommandApproval: (session: SessionLike, command: string, cwd: string) => any;
     gitFlowTokenFor: (sessionId: string) => any;
@@ -44,8 +44,9 @@ export type AICommandGateDeps = {
     refreshToolWrap: (session: SessionLike, toolMessage: ToolMessageLike) => void;
     /** 端侧分类器（linear + 插件，保守合并取 max）；未启用返回 null。 */
     classifyLocal: (command: string, ctx: {cwd: string; toolName: string; sessionId: string; workspace: string}) => Promise<any>;
-    /** 远程 AI 分类器复核。 */
-    classifyRemote: (session: SessionLike, command: string, cwd: string, hint?: any) => Promise<{allow: boolean; reason?: string}>;
+    getSemanticReadiness?: () => {generation?: number};
+    /** 本机有效性信息仅用于缓存隔离与撤回过期结论，不随远程请求发送。 */
+    classifyRemote: (session: SessionLike, command: string, cwd: string, hint?: any, evidence?: {generation: number; current: () => boolean}) => Promise<{allow: boolean; reason?: string}>;
     markAutoApproved: (
         session: SessionLike, toolMessage: ToolMessageLike, command: string, cwd: string,
         toolName: string, source: string, note: string, shell: string,
@@ -67,7 +68,7 @@ export function createAICommandGate(deps: AICommandGateDeps): AICommandGate {
         // 判定胶囊一律按会话归属投递：后台会话在跑命令时，别的会话不该冒出它的放行/转人工提示。
         const note = (text: string) => deps.note(session && session.id, text);
         const scope = deps.scopeOf(session);
-        const rules = await deps.ensureProjectRules();
+        const rules = await deps.ensureProjectRules(session);
         // 显式 shell（pwsh / powershell / cmd）：命令是那个 shell 的脚本，argv 级分析看不见内容。与「解释器 + 内联代码」
         // 同口径：只读判定作废、不套会话与命令族授权、不走 Git 快捷豁免，否则等于用一个新参数换来更松的审批。
         // 危险与否先由脚本特征表判（命中即单次确认），没命中才交分类器——且端侧分类器对脚本档只拦不放（见下方 classify 分支）。
@@ -129,6 +130,26 @@ export function createAICommandGate(deps: AICommandGateDeps): AICommandGate {
                 // 插件分类器的 ctx 也走基座：workspace 与会话同源（同技能 / 认知 / 记忆）
                 workspace: deps.scopeRootOf(session) || '',
             });
+            // 无可用证据不是低分。必须在读取 score、远程复核或写入学习依据之前回到单次人工。
+            // 静态 deny / 既有用户规则已在前面裁定；不给本次缺票伪造层间分歧或永久授权。
+            const generation = local?.semanticGeneration;
+            const evidence = generation == null ? undefined : {generation, current: () => {
+                try { return deps.getSemanticReadiness?.()?.generation === generation; }
+                catch { return false; }
+            }};
+            const manual = (reason: string) => {
+                const explanation = String(reason || '端侧分类器无法完整判定').slice(0, 160);
+                deps.logPermission('command', command, 'ask', 'local-classifier', explanation);
+                note('端侧分类器需人工复核：' + explanation);
+                return deps.requestApproval(session, toolMessage, {
+                    command, cwd, shell, tool: toolName || 'run_command',
+                    source: 'local-classifier', askSource: 'local-classifier',
+                    manualRequired: true, singleUse: true, classifyNote: explanation,
+                });
+            };
+            const changed = '语义分类器已重载，本次判定失效';
+            if (local?.manualRequired === true) return manual(local.reason);
+            if (evidence && !evidence.current()) return manual(changed);
             // 调试探针：端侧分类器各层结果（线性 / 语义插件）输出到调试控制台。
             // 排查「端侧判险但远程放行」时看这里：每层 score、allow、以及聚合后的 final。
             if (local) {
@@ -171,7 +192,8 @@ export function createAICommandGate(deps: AICommandGateDeps): AICommandGate {
                         threshold: local.threshold,
                         reason: local.reason,
                     };
-                    const verdict = await deps.classifyRemote(session, command, cwd, hint);
+                    const verdict = await deps.classifyRemote(session, command, cwd, hint, evidence);
+                    if (evidence && !evidence.current()) return manual(changed);
                     // 调试探针：远程 AI 分类器复核结果输出到调试控制台。
                     // 端侧判险但这里 allow 时，就是「端侧拦截、远程放行」的现场。
                     console.debug('[classifier:ai] cmd=' + commandText(command).slice(0, 120) +
@@ -205,7 +227,7 @@ export function createAICommandGate(deps: AICommandGateDeps): AICommandGate {
                             verdicts: local.verdicts || {},
                         },
                         askSource: 'local-classifier',
-                        classifyScore: local.score,
+                        classifyScore: local.score, evidenceCurrent: evidence?.current,
                     });
                 }
                 deps.logPermission('command', command, 'ask', 'local-classifier', 'score=' + local.score.toFixed(2) + ' ≥ ' + local.threshold);
@@ -226,7 +248,7 @@ export function createAICommandGate(deps: AICommandGateDeps): AICommandGate {
                         verdicts: local.verdicts || {},
                     },
                     askSource: 'local-classifier',
-                    classifyScore: local.score,
+                    classifyScore: local.score, evidenceCurrent: evidence?.current,
                 });
             }
             toolMessage.content = '等待 AI 分类器判定…';

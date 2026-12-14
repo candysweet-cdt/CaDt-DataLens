@@ -7,6 +7,17 @@ import (
 	"testing"
 )
 
+func TestValidateGUIFlags(t *testing.T) {
+	if err := ValidateGUIFlags([]string{"--new-window", "-g", "示例 文档", "--line=2", "-c", "4", "--open-settings=ai"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--typo"}, {"--line", "-1"}, {"--column="}, {"--memo"}, {"--quit", "file.txt"}, {"--ai-float", "--debug-console"}} {
+		if ValidateGUIFlags(args) == nil {
+			t.Fatalf("应拒绝：%v", args)
+		}
+	}
+}
+
 func TestParseOpenTargets(t *testing.T) {
 	dir := t.TempDir()
 	a := filepath.Join(dir, "a.json")

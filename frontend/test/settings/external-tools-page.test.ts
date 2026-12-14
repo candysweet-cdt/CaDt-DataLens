@@ -155,43 +155,27 @@ test('style.css：外部工具页纵向节奏 + 目录行 hover 圆角内收', (
         '能力矩阵必须改为响应式网格（自动适配列数），不再是单列堆叠');
 });
 
-test('桌面控制：开关即安装 + 进度条 + 工具逐项开关，MCP 列表不出现 windows 行', () => {
+test('桌面控制：内置执行器无需安装，卡片只有开关与工具逐项开关，MCP 列表不出现 windows 行', () => {
     assert.ok(/createSwitch\(\{/.test(paneSrc), '启用开关与工具开关都必须走 form-controls 的 createSwitch');
-    // 开关即安装：未安装时打开开关直接进安装流程，不再有独立的「安装…」按钮
-    assert.ok(/startDesktopInstall/.test(paneSrc) && /MCPDesktopInstallStart/.test(paneSrc),
-        '开关必须调 backend.MCPDesktopInstallStart（异步安装，进度走事件）');
-    assert.ok(/onAppEvent\('mcp-desktop-install'/.test(paneSrc),
-        '必须订阅 mcp-desktop-install 事件来画进度条');
-    assert.ok(/MCPDesktopInstallStatus/.test(paneSrc),
-        '页面重建要能把正在跑的安装进度接回来');
-    assert.ok(/MCPDesktopPlan/.test(paneSrc),
-        'wheel 路径与上游工具清单来自 backend.MCPDesktopPlan');
-    // 工具逐项开关：默认全选、可取消，写回 enabledTools
+    // 执行器内置于应用（同一个 exe 起的子进程）：卡片上不再有安装、安装进度与「更新配置」。
+    for (const gone of ['MCPDesktopInstall', 'mcp-desktop-install', 'startDesktopInstall', '更新配置',
+        'mergeDesktopConfigRow', '卸载 Python', 'uninstall-python', 'uvx', 'Python']) {
+        assert.ok(!paneSrc.includes(gone), '桌面卡片不应再出现 ' + gone);
+    }
+    assert.ok(/MCPDesktopPlan/.test(paneSrc), '工具清单来自 backend.MCPDesktopPlan');
+    // 工具逐项开关：写回 enabledTools
     assert.ok(/setDesktopToolEnabled/.test(paneSrc), '工具开关必须走独立的 setDesktopToolEnabled');
-    assert.ok(/desktopToolsNode/.test(paneSrc) && /DESKTOP_HIGH_RISK_TOOLS/.test(paneSrc),
-        '工具列表要按后端清单渲染，并标注可改系统的高危项');
-    assert.ok(!/writeDesktopServerRow/.test(paneSrc), '旧的两段式写入已删除（安装一步到位）');
-    assert.ok(!/runDesktopDoctor/.test(paneSrc), 'doctor 检测按钮已从卡片移除');
-    assert.ok(/setDesktopEnabled/.test(paneSrc), '已安装时开关走 setDesktopEnabled（只切 enabled）');
+    assert.ok(/desktopToolsNode/.test(paneSrc), '工具列表要按后端清单渲染');
+    assert.match(paneSrc, /if \(tool\.risk === 'high'\) \{\s*label\.appendChild\(statusBadge\('可改系统', 'warn'\)\);/,
+        '可改系统的高危项要有徽标');
+    assert.ok(/setDesktopEnabled/.test(paneSrc), '开关走 setDesktopEnabled（只切 enabled）');
+    // 执行器状态变化只更新说明行；急停或异常断开后由用户显式重启。
+    assert.match(paneSrc, /onAppEvent\('mcp-status-changed', updateWorkerStatus\)/);
+    assert.match(paneSrc, /onAppEvent\('mcp-tools-changed', updateWorkerStatus\)/);
+    assert.match(paneSrc, /button\('重启执行器', 'dlg-btn', \(\) => void restartWorker\(\)\)/);
     const mcpSrc = read('src/ai/tools/ai-mcp-settings.ts');
     assert.ok(/name !== DESKTOP_MCP_SERVER/.test(mcpSrc),
         'MCP 服务器列表必须过滤 windows 行（桌面控制只在自己的卡片里出现）');
-});
-
-test('桌面控制默认展示 Go，卸载 Python 前确认并检查安装状态', () => {
-    const go = paneSrc.indexOf("label: 'Go（默认）'");
-    assert.ok(go >= 0 && go < paneSrc.indexOf("label: 'Python'", go));
-    assert.match(paneSrc, /desktopPythonInstalled/);
-    assert.match(paneSrc, /button\('卸载 Python 执行器'[\s\S]*?confirmAction\([\s\S]*?changeExecutor\('uninstall-python'\)/);
-    assert.match(paneSrc, /uninstall.disabled = !!desktopBusy \|\| installing/);
-});
-
-test('桌面控制：「更新配置」经 mergeDesktopConfigRow 合并，不冲掉用户自己写的 notes', () => {
-    // 旧实现用新行整字段覆盖已有行，只有 enabledTools 被保留：用户写的使用约定每点一次就被冲掉一次。
-    assert.ok(/mergeDesktopConfigRow\(desktopRow\(\), desktopPlan\)/.test(paneSrc),
-        '安装 / 更新配置写回的行必须经 mergeDesktopConfigRow（保留用户勾选与自写 notes）');
-    assert.ok(!/existing \|\| \{\}, desktopServerConfigRow\(/.test(paneSrc),
-        '不能再把 desktopServerConfigRow 的新行直接盖到已有行上');
 });
 
 test('桌面控制：跑马灯是悬浮胶囊（不是横幅），且键盘钩子有两道护栏', () => {
@@ -253,6 +237,18 @@ test('桌面控制：权限面板行 / 标题胶囊 / 跑马灯 / 控制模式�
         '设置页「新会话默认桌面控制」必须接线');
 });
 
+
+test('外部工具页概览跟随能力分区，分屏按页面可用宽度折列', () => {
+    assert.match(paneSrc, /tabHost\.appendChild\(els\.stats\)/);
+    assert.match(paneSrc, /els\.stats\.hidden = activeSec !== 'caps'/);
+    assert.match(cssSrc, /\.extcap-stats\[hidden\]\s*\{\s*display: none/);
+    assert.match(cssSrc, /\.apppage-root\.extcap-root\s*\{[^}]*container: extcap \/ inline-size/);
+    for (const grid of ['#extcap-list', '.extcap-off-grid']) {
+        assert.ok(cssSrc.split('@container extcap').slice(1).some(block =>
+            block.split('\n}')[0].includes(grid + ' { grid-template-columns: minmax(0, 1fr)')),
+        grid + ' 在窄窗下应收为单列');
+    }
+});
 
 // ---- 页面结构重排（2026-12-12）：四段收进分段条 + 未配置能力收成单行条目 ----
 test('外部工具页结构重排：分段条与分区成对，未配置能力不再各占一张空卡', () => {

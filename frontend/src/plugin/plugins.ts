@@ -50,7 +50,54 @@ let commands: any[] = [];
 // 命令风险分类器（docs/finished-plans/local-command-classifier.md §4）：
 // 插件可注册 {id, label, classify(command, ctx) → {score, reason}}（可返回 Promise）。
 // score = 危险概率 [0,1]；无 deny 权——判定统一由 AI 面板按严格度阈值转 allow/ask。
-const commandClassifiers = new Map();
+let commandClassifiers = new Map<string, any>();
+const ONNX_PLUGIN = 'command-classifier-onnx';
+const ONNX_CLASSIFIER = ONNX_PLUGIN + ':onnx-semantics';
+let classifierGeneration = 0;
+let registryPending = true;
+let expectedClassifiers = new Set<string>();
+
+// 加载代只保留在本机内存。未知不等于未安装；只有已有安装或注册证据才形成所需票。
+export function getSemanticReadiness() {
+    return {generation: classifierGeneration, pending: registryPending, expectedIds: [...expectedClassifiers]};
+}
+
+type ClassifierStage = {
+    generation: number;
+    registrations: Map<string, any>;
+    expected: Set<string>;
+    unavailable: Set<string>;
+    open: boolean;
+};
+
+async function readClassifierInventory(backend: any, stage: ClassifierStage) {
+    if (typeof backend?.GetPlugins !== 'function') return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        const rows = await Promise.race([
+            backend.GetPlugins(),
+            new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error('读取插件状态超时')), 1500);
+            }),
+        ]);
+        if (stage.generation !== classifierGeneration) return;
+        if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string'
+            || typeof row.enabled !== 'boolean' || typeof row.entryOk !== 'boolean')) {
+            throw new Error('插件清单状态缺失');
+        }
+        const owners = new Map<string, any>(rows.map(row => [row.id, row]));
+        for (const id of stage.expected) {
+            const owner = owners.get(id.split(':', 1)[0]);
+            if (!owner?.enabled) stage.expected.delete(id);
+        }
+        for (const row of rows) {
+            if (!row.enabled || !row.entryOk) stage.unavailable.add(row.id);
+            if (row.enabled && row.id === ONNX_PLUGIN) stage.expected.add(ONNX_CLASSIFIER);
+        }
+    } finally {
+        clearTimeout(timer);
+    }
+}
 // 文档格式转换器（通用 doc 能力）：插件注册 Word/PDF 等重格式生成器，任何核心
 // 导出场景（便签面板、AI 回答另存、阅读导出……）按需消费——重依赖全在插件侧，
 // 核心 exe 保持零依赖。ctx 由消费方组装（title/html/images + 落盘原语）。
@@ -137,7 +184,7 @@ function requireHookBus() {
 }
 
 // ===== 插件 API 构造 =====
-function apiFor(plugin?: any) {
+function apiFor(plugin: any, stage: ClassifierStage) {
     return {
         // 注册自定义文件格式：{id, name, extensions, parse(text), stringify(value), aceMode?, rawOnly?, table?, parseTable?, stringifyTable?}
         registerFormat(driver?: any) {
@@ -199,7 +246,10 @@ function apiFor(plugin?: any) {
                 throw pluginError(plugin, '分类器缺少 classify 函数');
             }
             const fullId = `${plugin.id}:${id}`;
-            if (commandClassifiers.has(fullId)) {
+            // 旧代晚到、被禁用、入口无效的回调绝不能写入新表。
+            if (!stage.open || stage.generation !== classifierGeneration || stage.unavailable.has(plugin.id)) return;
+            stage.expected.add(fullId);
+            if (stage.registrations.has(fullId)) {
                 throw pluginError(plugin, `分类器 ${id} 已注册`);
             }
             // 存一层包装：插件能拿到自己的身份（ctx.plugin）与 origin:'classifier'，宿主传的
@@ -207,17 +257,24 @@ function apiFor(plugin?: any) {
             // 身份恒取基座）。fn 先取出来再调，保持原有的「this 不指向注册对象」语义
             // ——旧实现是直接存 spec.classify，别让这次包装悄悄改掉插件的 this。
             const classifyFn = spec.classify;
-            commandClassifiers.set(fullId, {
+            const supportsPreview = spec.supportsPreview === true;
+            stage.registrations.set(fullId, {
                 id: fullId,
                 pluginId: plugin.id,
                 label: String(spec.label || id).trim().slice(0, 40),
-                classify: (command?: any, runtimeCtx?: any) => classifyFn(command, withCtx(pluginCtxBase({
-                    pluginId: plugin.id,
-                    pluginName: plugin.name,
-                    workspace: runtimeCtx && runtimeCtx.workspace,
-                    sessionId: runtimeCtx && runtimeCtx.sessionId,
-                    origin: PLUGIN_CTX_ORIGINS.classifier,
-                }), runtimeCtx)),
+                // 设置页预览只向明确声明支持只读诊断的插件投递。旧接口仍可用于正式分类。
+                classify: (command?: any, runtimeCtx?: any) => {
+                    if (runtimeCtx?.preview === true && !supportsPreview) {
+                        return {abstain: true, reason: '该插件未声明支持只读预览'};
+                    }
+                    return classifyFn(command, withCtx(pluginCtxBase({
+                        pluginId: plugin.id,
+                        pluginName: plugin.name,
+                        workspace: runtimeCtx && runtimeCtx.workspace,
+                        sessionId: runtimeCtx && runtimeCtx.sessionId,
+                        origin: PLUGIN_CTX_ORIGINS.classifier,
+                    }), runtimeCtx));
+                },
             });
         },
         // 注册可插拔 AI provider：{id, name, account, models, prepare(ctx)}。
@@ -455,12 +512,19 @@ function notifyPluginsLoaded() {
 let pluginLoadQueue = Promise.resolve();
 
 export function loadPlugins(backend?: any) {
-    const run = pluginLoadQueue.catch(() => {}).then(() => reloadPlugins(backend));
+    const generation = ++classifierGeneration;
+    // 在排队、dispose 和清表之前撤回旧票；同会话预期保留到下一次有依据的禁用/卸载。
+    registryPending = true;
+    commandClassifiers = new Map();
+    const run = pluginLoadQueue.catch(() => {}).then(() => reloadPlugins(backend, generation));
     pluginLoadQueue = run.then(() => {}, () => {});
     return run;
 }
 
-async function reloadPlugins(backend?: any) {
+async function reloadPlugins(backend: any, generation: number) {
+    const stage: ClassifierStage = {generation, expected: new Set(expectedClassifiers),
+        registrations: new Map(), unavailable: new Set(), open: true};
+    if (generation === classifierGeneration) expectedClassifiers = stage.expected;
     // 换代前先把上一轮的容器与总线整体拆掉：等待中的 inject 会被拒（不会永远悬着），
     // 插件注册的 dispose 逐个执行，监听器随总线一起丢弃。顺序在 clear* 之前——否则
     // dispose 回调里若读注册表会读到已被清空的状态。
@@ -485,7 +549,6 @@ async function reloadPlugins(backend?: any) {
     clearAllPlatformExtensions();
     bindServiceBackend(backend);
     commands = [];
-    commandClassifiers.clear();
     docConverters.clear();
     lastLoadErrors = [];
     ensurePlatformPrimitives();
@@ -498,7 +561,18 @@ async function reloadPlugins(backend?: any) {
     }
     let sources: any[] = [];
     try {
-        sources = (await backend.GetPluginSources()) || [];
+        // 每一代至多查询一次，评分路径无 IPC。先验明启用状态再执行入口。
+        const inventory = readClassifierInventory(backend, stage).then(() => true, () => false);
+        const loaded = await Promise.resolve().then(() => backend.GetPluginSources()).then(
+            rows => ({ok: true as const, rows}), () => ({ok: false as const, rows: null}));
+        if (!await inventory) {
+            lastLoadErrors.push('无法核实已安装插件状态，保留已知分类器预期');
+        }
+        if (!loaded.ok || !Array.isArray(loaded.rows)) throw new Error('无法读取插件源列表');
+        sources = loaded.rows;
+        if (!stage.unavailable.has(ONNX_PLUGIN) && sources.some(source => source.id === ONNX_PLUGIN)) {
+            stage.expected.add(ONNX_CLASSIFIER);
+        }
     } catch (e: any) {
         lastLoadErrors = [`读取插件失败：${e}`];
         log.info('读取插件源失败：' + lastLoadErrors[0]);
@@ -506,14 +580,14 @@ async function reloadPlugins(backend?: any) {
         notifyPluginsLoaded();
         return [...lastLoadErrors];
     }
-    const errors: any[] = [];
+    const errors: any[] = [...lastLoadErrors];
     // 依赖声明（S7）：manifest 的 dependencies 决定执行顺序——被依赖者先执行，否则它
     // 提供的服务在对方 apply 时还不存在，inject 只能等超时。排序失败（循环 / 缺依赖）
     // 记一条错误并把该插件跳过，不阻断其余插件。
     const ordered = orderByDependencies(sources, errors) as Array<{ id: string; name?: string; dir?: string; code?: string }>;
     for (const source of ordered) {
         try {
-            const api = apiFor({id: source.id, name: source.name, dir: source.dir || ''});
+            const api = apiFor({id: source.id, name: source.name, dir: source.dir || ''}, stage);
             // Cordis 风格：插件可以 `return {apply(ctx)}`、`module.exports = {apply(ctx)}`，
             // 也可以继续用纯脚本式的 cadt.xxx() 直接注册（老插件零改动）。三种写法可共存。
             // module / exports 是给 CommonJS 写法准备的薄壳：没有它，插件里写 module.exports
@@ -537,8 +611,13 @@ async function reloadPlugins(backend?: any) {
                 }
             }
         } catch (e: any) {
+            // 失败插件的既有命令保持原语义，但不能发布已被 dispose 的分类能力。
+            stage.unavailable.add(source.id);
+            for (const [id, item] of stage.registrations) {
+                if (item.pluginId === source.id) stage.registrations.delete(id);
+            }
             themeRegistry.removePluginThemes(source.id);
-            // 只撤本轮新增的平台侧注册（服务 / 钩子）。命令、分类器、转换器等「已成功的部分」
+            // 只撤本轮新增的平台侧注册（服务 / 钩子）。命令、转换器等「已成功的部分」
             // 按既有契约保留到下一次全局 clear*——plugin-commands 的集成测试钉住了这个语义
             // （半个插件失败时，先前那条命令仍可用），改它会静默改变用户可见行为。
             // agent preset 是例外：按 owner 撤（能力面 fail-closed——半个插件失败时，它已
@@ -550,6 +629,11 @@ async function reloadPlugins(backend?: any) {
             const message = `${source.name || source.id}：${(e && e.message) || e}`;
             errors.push(message);
         }
+    }
+    stage.open = false;
+    if (generation === classifierGeneration) {
+        commandClassifiers = stage.registrations;
+        registryPending = false;
     }
     // 所有插件重放完成后，一次性把服务声明推给 Go：新增/变更的自启服务拉起，
     // 被禁用/卸载插件的服务停止。Sync 失败只记诊断，不阻断插件加载。

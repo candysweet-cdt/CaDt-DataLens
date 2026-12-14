@@ -8,6 +8,13 @@ import {MOCK_DB_CONNECTIONS_KEY, MOCK_SAVE_KEY} from '../core/storage-keys.ts';
 import {legacyPathKey} from '../core/path-key.ts';
 import {pathWithin} from '../ai/agent/agent-capabilities.ts';
 
+import {peerPreview} from './peerchat/preview.ts';
+import type {Send as PeerCommand} from '../types/peerchat/protocol.ts';
+const mockPeer = peerPreview(id=>{
+    if (window.runtime?.EventsOn) mockRt.EventsEmit('peerchat:changed',id);
+    else window.dispatchEvent(new CustomEvent('peerchat:preview',{detail:id}));
+});
+
 const mockScenario = new URLSearchParams(location.search);
 
 // dev mock 的 id 自增器：AICommandStart / AIScheduleCreate 用。此前 JS 里直接调用
@@ -681,7 +688,7 @@ function mockActivityEntries() {
     });
     return [
         mk(0, 'ai', 'ai.tool', 'read_file {"path":"internal/search/glob.go"}', {status: 'done', ms: 12}),
-        mk(1, 'ai', 'ai.approve', 'grep -n "runDesktopInstall\\|setDesktop" docs/mcp-desktop/', {kind: 'command', rule: null}),
+        mk(1, 'ai', 'ai.approve', 'grep -n "paintDesktop\\|setDesktop" frontend/src/settings/panes/settings-pane-external-tools.ts', {kind: 'command', rule: null}),
         mk(2, 'user', 'tab.switch', '操作记录'),
         mk(3, 'user', 'tab.close', '定时任务'),
         mk(4, 'user', 'file.open', 'D:\\Projects\\CaDt-DataLens\\docs\\reports\\incident-2026-11-18-workspace-wipe.md'),
@@ -873,6 +880,9 @@ function mockUsageRequests() {
 // mock 对象刻意用动态属性（this._calls / __mockXxx 钩子、分节覆盖方法），标注 any 让
 // dev mock 的自由形态不触发 tsc 的属性检查；生产包不含本模块。
 const mockBackend: any = {
+    async StewardCommand(_raw: string): Promise<string> {
+        throw new Error('全局管家需要桌面宿主，请在 DataLens 桌面版中打开。');
+    },
     async AIConfigRead() {
         return mockAIConfigText;
     },
@@ -2586,6 +2596,11 @@ const mockBackend: any = {
     async GetStartupDiff() { return null; },
     async GetStartupLight() { return window.__mockAuxWindowKind === 'light' ? {path: ''} : null; },
     async GetStartupPreview() { return window.__mockAuxWindowKind === 'preview' ? {path: '', origin: ''} : null; },
+    async PeerRoomCreate(title: string,names: string[]) { return mockPeer.PeerRoomCreate(title,names); },
+    async PeerRooms() { return mockPeer.PeerRooms(); },
+    async PeerSend(command: PeerCommand) { return mockPeer.PeerSend(command); },
+    async PeerSnapshot(room: string,after: number) { return mockPeer.PeerSnapshot(room,after); },
+    async PeerStop(room: string,id: string) { return mockPeer.PeerStop(room,id); },
     // 群讨论租约（multi-instance-sync P6）：mock 恒成功（dev 单窗口）
     async GroupLeaseAcquire(id: any, label: any) { this._calls.push('group-lease-acquire:' + id); return {acquired: true}; },
     async GroupLeaseRelease(id: any) { this._calls.push('group-lease-release:' + id); },
@@ -2985,6 +3000,15 @@ const mockBackend: any = {
         return null;
     },
     async BrowserHiddenRelease(sessionID: any) { return null; },
+    // Browser mock has no real local filesystem. Never report an unperformed write.
+    async IsolationMode() { return mockScenario.has('gitmock') ? 'git' as const : 'snapshot' as const; },
+    async IsolationList() { return []; },
+    async IsolationCreate(): Promise<never> { throw new Error('目录快照需要桌面端'); },
+    async IsolationStatus(): Promise<never> { throw new Error('目录快照需要桌面端'); },
+    async IsolationPreview(): Promise<never> { throw new Error('目录快照需要桌面端'); },
+    async IsolationApply(): Promise<never> { throw new Error('目录快照需要桌面端'); },
+    async IsolationDetail(): Promise<never> { throw new Error('目录快照需要桌面端'); },
+    async IsolationArchive(): Promise<never> { throw new Error('目录快照需要桌面端'); },
     async GitWorktreeList(dir: any) {
         const items = (window.__mockWorktrees || []).map((w: any) => ({
             path: dir + '\\.cadt\\worktree\\' + w.name,
@@ -3982,8 +4006,9 @@ const mockBackend: any = {
         return {installed: true, id, publicToolName: 'mcp__' + id + '__' + id, note: 'mock 安装完成'};
     },
     // MCP 配置读口（桌面控制可用性判定 + 外部工具页共用）：mock 维护一份最小配置，
-    // 已装的内置示例/桌面组件写进对应行，让 dev 模式的「装没装」判定走真实路径——
+    // 已装的内置示例写进对应行，让 dev 模式的「装没装」判定走真实路径——
     // 缺这个方法时 refreshDesktopAvailability 会把 configKnown=false、判定退化成 FAILED。
+    // 桌面行与后端一致：desktopGo=true，windows 是运行时合成的内置执行器行。
     async MCPGetConfig() {
         const installed = window.__mockMcpInstalled || new Set();
         const mcpServers: Record<string, any> = {};
@@ -3996,10 +4021,9 @@ const mockBackend: any = {
         if (installed.has('asr_whisper')) {
             mcpServers.asr_whisper = {command: 'python', args: ['-u', 'C:\\mock\\asr-whisper.py'], enabledTools: ['asr_whisper']};
         }
-        if (window.__mockDesktopInstall && window.__mockDesktopInstall.done) {
-            mcpServers.windows = {command: 'uvx', args: ['--from', 'C:\\mock\\windows_mcp.whl', 'windows-mcp', 'serve', '--no-control'], enabledTools: ['Snapshot']};
-        }
-        return {version: 1, mcpServers};
+        mcpServers.windows = {command: 'C:\\mock\\CaDt-DataLens.exe', args: ['--desktop-worker'], enabled: true,
+            enabledTools: ['Observe', 'Act', 'Verify', 'Batch', 'Snapshot', 'Screenshot', 'Find', 'Click', 'Type']};
+        return {version: 1, desktopGo: true, mcpServers};
     },
     // MCP 运行态快照：mock 没有真实 server 进程，返回空列表 + enabled=true，
     // 让 getState().loaded=true，桌面判定不会因「快照没拉到」误报。
@@ -4012,76 +4036,35 @@ const mockBackend: any = {
     async MCPTranscribeRecording() {
         throw new Error('mock 环境没有 MCP 转写服务器');
     },
-    // 桌面控制「安装…」：mock 只回成功步骤（真装依赖要下载 uv / Python，dev 环境不跑）
-    async MCPDesktopInstall() {
-        return {ok: true, steps: ['uv 已就绪', '预热 windows-mcp 依赖']};
-    },
-    // 桌面控制安装计划：与 Go 侧 internal/desktopmcp.BuildPlan 同形（21 个工具 + 内置 wheel 路径）
+    // 内置桌面执行器的工具清单：与 Go 侧 internal/desktopmcp.workerCatalog 同形。
     async MCPDesktopPlan() {
-        const tools = [
-            {name: 'Snapshot', note: '屏幕截图 + 可交互元素树'},
-            {name: 'Screenshot', note: '纯截图，不提取元素'},
-            {name: 'DisplayInventory', note: '显示器清单与坐标系'},
-            {name: 'Click', note: '点击 / 双击 / 右键'},
-            {name: 'Type', note: '输入文本（可按元素编号定位）'},
-            {name: 'Scroll', note: '滚动'},
-            {name: 'Move', note: '移动指针 / 拖拽'},
-            {name: 'Shortcut', note: '键盘快捷键'},
-            {name: 'Wait', note: '固定时长等待'},
-            {name: 'WaitFor', note: '等元素 / 窗口 / 文本出现'},
-            {name: 'Find', note: '按名字找元素并直接点击 / 输入'},
-            {name: 'Clipboard', risk: 'high', note: '读写系统剪贴板'},
-            {name: 'Scrape', note: '抓取网页正文（可选当前页 DOM）'},
-            {name: 'MultiSelect', note: '批量点选'},
-            {name: 'MultiEdit', risk: 'high', note: '批量填充输入框'},
-            {name: 'App', risk: 'high', note: '启动程序 / 切换与调整窗口'},
-            {name: 'Notification', risk: 'high', note: '弹系统通知'},
-            {name: 'Process', risk: 'high', note: '进程列表与结束进程'},
-            {name: 'PowerShell', risk: 'high', note: '执行任意 PowerShell 脚本'},
-            {name: 'FileSystem', risk: 'high', note: '读写任意路径文件'},
-            {name: 'Registry', risk: 'high', note: '读写注册表'},
-            {name: 'ControlStatus', note: '上游的接管状态查询'},
-        ];
-        const wheelPath = 'C:\\mock\\builtin-desktop-mcp\\0.8.9\\windows_mcp-0.8.9-py3-none-any.whl';
         return {
-            version: '0.8.9',
             serverName: 'windows',
-            wheelPath,
-            wheelReady: true,
-            command: 'uvx',
-            args: ['--from', wheelPath, 'windows-mcp', 'serve', '--no-control'],
-            enabledTools: tools.map((tool) => tool.name),
-            startupTimeoutMs: 600000,
-            notes: '桌面控制（Computer Use）：mock 环境的使用约定。',
-            builtinNotes: ['桌面控制（Computer Use）：mock 环境的使用约定。'],
-            tools,
-        };
-    },
-    // 异步安装：mock 分三段推事件后收尾（不真下载）
-    async MCPDesktopInstallStart() {
-        // 不要用局部 const rt = window.__wailsRuntime：mock 环境里 __wailsRuntime
-        // 从不赋值（恒 undefined），而且它会遮蔽模块级别名 rt（= mockRt），
-        // 结果三条进度事件全部空转，界面进度条不实时刷新。
-        const emit = (payload: any) => {
-            if (rt && rt.EventsEmit) rt.EventsEmit('mcp-desktop-install', payload);
-        };
-        window.__mockDesktopInstall = {running: true, percent: 1, stage: 'release', detail: '准备安装'};
-        setTimeout(() => emit({phase: 'running', stage: 'release', detail: '释放内置桌面组件', percent: 10}), 20);
-        setTimeout(() => emit({phase: 'running', stage: 'warm', detail: '下载 Python 与依赖', percent: 45, line: 'Resolving packages…'}), 120);
-        setTimeout(() => {
-            window.__mockDesktopInstall = {running: false, done: true, percent: 100, stage: 'done', detail: '安装完成'};
-            emit({phase: 'done', stage: 'done', detail: '安装完成', percent: 100, steps: ['释放内置组件 windows-mcp 0.8.9', 'uv 已就绪', '预热 windows-mcp 依赖']});
-        }, 260);
-        return {started: true};
-    },
-    async MCPDesktopInstallStatus() {
-        const st = window.__mockDesktopInstall || {running: false, done: false, percent: 0, stage: '', detail: ''};
-        return {
-            running: !!st.running,
-            done: !!st.done,
-            failed: false,
-            error: '',
-            progress: {stage: st.stage || '', detail: st.detail || '', percent: st.percent || 0},
+            workerTools: [
+                {name: 'Observe', note: '精简观察与控件引用，可显式请求视觉兜底'},
+                {name: 'Act', risk: 'high', note: '操作前台唯一控件'},
+                {name: 'Verify', note: '只读复核操作结果'},
+                {name: 'Batch', risk: 'high', note: '连续执行最多 8 步，失败即停'},
+                {name: 'AppRead', note: '只读获取前台资源管理器、浏览器或 Excel 内容'},
+                {name: 'ListWindows', note: '列出可见窗口'},
+                {name: 'Snapshot', note: '屏幕截图 + 可交互元素树'},
+                {name: 'Screenshot', note: '纯截图，不提取元素'},
+                {name: 'DisplayInventory', note: '显示器清单与坐标系'},
+                {name: 'Click', note: '点击 / 双击 / 右键'},
+                {name: 'Type', note: '输入文本（可按元素编号定位）'},
+                {name: 'Scroll', note: '滚动'},
+                {name: 'Move', note: '移动指针 / 拖拽'},
+                {name: 'Shortcut', note: '键盘快捷键'},
+                {name: 'Wait', note: '固定时长等待'},
+                {name: 'WaitFor', note: '等元素 / 窗口 / 文本出现'},
+                {name: 'Find', note: '按名字找元素并直接点击 / 输入'},
+                {name: 'Clipboard', risk: 'high', note: '读写系统剪贴板'},
+                {name: 'Scrape', note: '读取浏览器可访问性树中的页面正文'},
+                {name: 'MultiSelect', note: '批量点选'},
+                {name: 'MultiEdit', risk: 'high', note: '批量填充输入框'},
+                {name: 'App', risk: 'high', note: '启动已登记应用、切换或调整窗口'},
+                {name: 'ControlStatus', note: '查看急停键与失败冷却时间'},
+            ],
         };
     },
     async ExternalSearch() { throw new Error('mock 环境不调用外部服务'); },
@@ -5285,9 +5268,6 @@ const mockBackend: any = {
         ];
         return all.filter((c: any) => !q || String(c.name).toLowerCase().includes(q) || String(c.description).toLowerCase().includes(q));
     },
-    async MCPDesktopDoctor() {
-        return {ok: false, message: 'dev mock 不检查桌面控制安装状态', items: []};
-    },
     // ---- git 隔离区回灌（需真实仓库，按 gitmock 场景开关）----
     async GitPatchID(diffText: any) { return 'mock' + String(diffText || '').length; },
     async GitWorktreeDiffSinceBase(dir: any, baseSha: any, path: any, maxLines: any) {
@@ -5301,11 +5281,11 @@ const mockBackend: any = {
         }
         return {supported: true, clean: true, applicable: ['sample.js'], alreadyApplied: [], conflicted: [], messages: ['mock: 预检通过（无冲突）']};
     },
-    async GitWorktreeMergeApply(dir: any, name: any, baseSha: any, paths: any) {
+    async GitWorktreeMergeApply(dir: any, name: any, baseSha: any, paths: any, mode: any) {
         if (!mockScenario.has('gitmock')) throw new Error('mock 无 git');
         const list = Array.isArray(paths) ? paths : [];
         return {
-            supported: true, mode: 'apply', applied: list.length, skipped: 0,
+            supported: true, mode: mode === 'atomic' ? 'atomic' : 'partial', applied: list.length, skipped: 0,
             added: list.length, removed: 0,
             files: list.map((relPath: any) => ({relPath, status: 'applied', added: 1, removed: 0})),
             message: 'mock 已回灌',
@@ -5364,6 +5344,7 @@ const mockRt: any = {
     _events: {},
     EventsOn(name: any, cb: any) {
         (this._events[name] = this._events[name] || []).push(cb);
+        return () => { this._events[name] = (this._events[name] || []).filter((fn: unknown) => fn !== cb); };
     },
     EventsEmit(name: any, data: any) {
         (this._events[name] || []).slice().forEach((cb: any) => cb(data));

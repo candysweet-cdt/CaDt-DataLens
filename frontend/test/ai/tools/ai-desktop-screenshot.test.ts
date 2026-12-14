@@ -124,9 +124,11 @@ test('附图：文本里找不到那条提示（被截断 / 文案变了）时�
 test('按图指点位（P28）：说明带上模型收到的那张图的尺寸，拿不到尺寸就不编', async () => {
     const {deps} = makeDeps();
     const text = await attachOf(deps)(shot(), TOOL, ROUTE, {}, ctxOf());
-    assert.match(text, /这张图是 800×600/, '尺寸取自归一化之后的图，不是原图');
+    assert.match(text, /这张图发给你时是 800×600/, '尺寸取自归一化之后的图，不是原图');
     assert.match(text, /image_loc=\[x,y\] 与 image_size=\[800,600\]/);
-    assert.ok(text.indexOf('画面已随本条结果附在对话里') < text.indexOf('这张图是'), '先说图在哪，再说怎么按图指点位');
+    // 实机反馈：结果第一行是原始尺寸，模型拿它去换算后点偏。说明里要把这条路堵死。
+    assert.match(text, /不要拿结果第一行的原始尺寸自己换算/);
+    assert.ok(text.indexOf('画面已随本条结果附在对话里') < text.indexOf('这张图发给你时是'), '先说图在哪，再说怎么按图指点位');
 
     const blind = makeDeps({prepareImagePayload: async (source: any) => ({mime: 'image/png', data: String(source).split(',')[1]})});
     const plain = await attachOf(blind.deps)(shot(), TOOL, ROUTE, {}, ctxOf());

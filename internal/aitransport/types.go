@@ -172,6 +172,8 @@ type Config struct {
 	// 传输层据此启用单次发送、禁用工具、清除缓存断点与小输出预算；请求 ID 必须以
 	// PredictIDPrefix 开头。普通请求恒为 false，行为与改动前完全一致。
 	PredictNext bool `json:"predictNext,omitempty"`
+	// BoundRoute: host-pinned endpoint; never follow redirects or dump request data.
+	BoundRoute bool `json:"-"`
 	// PredictSourceFragile 由绑定层在来源请求发生清洗/改写时置位：来源内容已与实际发出的
 	// 请求不一致，本次主请求的完成事件不携带 SourceReusable。只用于主请求，不进 JSON。
 	PredictSourceFragile bool `json:"-"`

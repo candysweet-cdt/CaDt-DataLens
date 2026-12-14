@@ -120,7 +120,7 @@ export type AISlashDeps = {
     /** `/context`：上下文占用摘要文案。 */
     contextSummaryText: () => Promise<string>;
     /** `/worktree`：按标签建隔离工作区（面板直连，不经模型回合）；null = 未创建。 */
-    createWorktree: (label: string) => Promise<{name?: string; branch?: string} | null>;
+    createWorktree: (label: string, opts?: {provider: 'snapshot'}) => Promise<{name?: string; branch?: string; provider?: string} | null>;
     el: AIDomRefs;
     /** `/export`：导出当前会话。 */
     exportSession: () => unknown;
@@ -480,9 +480,12 @@ export function createAISlash(ctx: AISlashDeps) {
             case '/worktree': {
                 // 隔离 worktree：面板直接创建（不经过模型回合，确定性入口）。
                 // 确认卡在 createWorktree 内部按当前档位出（full 免）；成功后会出胶囊。
-                const added = await ctx.createWorktree(argText.trim());
+                const args = argText.trim();
+                const added = /^--snapshot(?:\s|$)/.test(args)
+                    ? await ctx.createWorktree(args.slice('--snapshot'.length).trim(), {provider: 'snapshot'})
+                    : await ctx.createWorktree(args);
                 showNote(added
-                    ? '隔离区已创建：' + added.name + '（分支 ' + added.branch + '）。之后让 AI 在 .cadt/worktree/' + added.name + '/ 下改代码，完成后 export 审阅回灌。'
+                    ? '隔离区已创建：' + added.name + (added.provider === 'snapshot' ? '（目录快照）' : '（分支 ' + added.branch + '）') + '。之后让 AI 在 .cadt/worktree/' + added.name + '/ 下改代码，完成后 export 审阅回灌。'
                     : '未创建隔离区（已有隔离区、用户取消或失败，详见提示）。');
                 break;
             }

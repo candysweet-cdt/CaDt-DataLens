@@ -43,12 +43,16 @@ test('打开网址的示例走 App(mode=navigate)；指引写明回执、引用�
     assert.match(guide, /直接传 ref=/);
     assert.match(guide, /image_loc=\[x,y\], image_size=\[宽,高\]/);
     assert.match(guide, /「安全提供凭据」/);
+    // 实机反馈回写：回执的 verified 含义、不要拿原始尺寸换算、密码不走 loc / 坐标明文
+    assert.match(guide, /verified 表示你要求的后置条件已确认/);
+    assert.match(guide, /不要用结果第一行的原始尺寸自己换算/);
+    assert.match(guide, /不要用 text 明文传密码（loc \/ 坐标也一样）/);
     // 对应能力没启用时一个字都不提
     const lean = desktopGuidance(desktopTaskProfile('x'), [prefix + 'Observe', prefix + 'WaitFor']);
     assert.doesNotMatch(lean, /image_loc|secret=|navigate/);
 });
 
-test('控制期动态注入一次，不改快照，退出、重新进入与 Python 隔离', () => {
+test('控制期动态注入一次，不改快照，退出与重新进入互不影响，自备的桌面服务不注入', () => {
     const defs = tools.map(name => Object.freeze({name, mcpServer:'windows', description:'base'}));
     const mod = createAIDesktopControl({mcpToolDefs:()=>defs, onControlChange:()=>undefined});
     const s = {id:'a',desktopEnabled:true};
@@ -107,6 +111,10 @@ test('重复模式、限频、恢复与截图摘要', () => {
     assert.match(run('Batch','[{"error":"result_unknown"}]'),/禁止重发/);
     assert.equal(run('Scrape','[{"error":"result_unknown"}]'),'');
     assert.match(run('Click','ok\nafter unavailable; do not repeat action: timeout','',{after:'controls'}),/禁止重发/);
+    // 等待条件已满足、只是附带的观察没取到：引擎给的是旁注，不再提示「动作可能已生效」
+    const coach2 = createDesktopCoach(true);
+    const soft = {text:'Clicked\n已满足 content_changed：界面采样；用时 0.12s\nafter observe skipped: 界面观察未完成', isError:false};
+    assert.equal(coach2(prefix+'Click', {after:{wait:'content_changed'}}, soft, '', tools), '');
 });
 
 test('不把变化的画面当作相同，不推荐未启用能力', () => {

@@ -30,6 +30,8 @@ export type AIPendingApprovalEntry = {
     toolMessage: ToolMessageLike;
     resolve: ((decision: {approved: boolean; remember?: string; cancelled?: boolean; permanent?: boolean}) => void) | null;
     approval: ApprovalLike;
+    /** 只存在于本机等待表，不序列化到审批记录中。 */
+    evidenceCurrent?: () => boolean;
 };
 
 export type AIPendingRegistryDeps = {
@@ -147,6 +149,15 @@ export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingR
         // 审批已决定：丢弃接管卡的收起状态（下一条审批恢复默认展开）
         deps.resetTakeoverState();
         const approval = entry.approval;
+        if (approval.kind === 'command' && entry.evidenceCurrent && !entry.evidenceCurrent()) {
+            // 用户当次明确裁定仍有效；失效的分类依据不可用于长期记忆或个性化学习。
+            approval.manualRequired = true;
+            approval.singleUse = true;
+            approval.classifyScore = null;
+            approval.classifyInfo = null;
+            approval.classifyNote = '语义分类器已重载，本次判定失效';
+        }
+        if (approval.kind === 'command' && approval.manualRequired) remember = '';
         approval.state = approved ? 'approved' : 'denied';
         approval.actor = 'user';
         approval.remember = typeof remember === 'string' ? remember : '';
@@ -240,7 +251,7 @@ export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingR
         // 预期行为）不学——否则一次性授权会被学成永久放行。模型蒸馏路径不变（云端结论 / 语义结论随时可学）。
         const classifier = deps.localClassifier ? deps.localClassifier() : null;
         // 开关关闭时不回流：个性化学习是显式开启的能力，默认关（2026-11 作者口径）。
-        if (approval.kind === 'command' && deps.config().localClassifierPersonalize === true && classifier) {
+        if (approval.kind === 'command' && !approval.manualRequired && deps.config().localClassifierPersonalize === true && classifier) {
             const info = approval.classifyInfo || {};
             const verdicts = {
                 linear: (info.verdicts && info.verdicts.linear) || null,

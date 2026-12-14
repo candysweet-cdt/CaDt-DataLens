@@ -13,6 +13,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import {scopeUpgradedToFull} from '../../../src/ai/security/ai-permissions.ts';
 import {createAICommandGate} from '../../../src/ai/approval/command-run-gate.ts';
 
 console.debug = () => {};
@@ -224,4 +225,73 @@ test('Git 快捷豁免只对 auto 档生效，且不适用于 terminal 通道', 
     });
     const out = await run(terminal.gate, 'git push origin main', {toolName: 'terminal'});
     assert.equal(out.approved, false, 'terminal 的 cwd 是「终端 <id>」，不能靠偶然事实挡住豁免');
+});
+
+test('端侧缺票无云端改判；等待期间切到 full 仍只询问一次，不生成学习证据', async () => {
+    for (const score of [null, 0.01]) {
+        let scope = 'auto';
+        let pending;
+        const {gate, calls} = makeGate({
+            scopeOf: () => scope,
+            autoClassifier: () => true,
+            classifyLocal: async () => {
+                await Promise.resolve();
+                scope = 'full';
+                return {manualRequired: true, allow: false, score, reason: '模型未就绪'};
+            },
+            classifyRemote: () => assert.fail('强制人工不做远程复核'),
+            requestApproval: async (_session, _message, info) => {
+                pending = info;
+                if (scopeUpgradedToFull(scope, info.source, info.manualRequired)) return {approved: true};
+                return {approved: false, cancelled: true};
+            },
+        });
+        const result = await run(gate, 'sample_alpha');
+        assert.equal(result.approved, false);
+        assert.equal(pending.manualRequired, true);
+        assert.equal(pending.singleUse, true);
+        assert.equal(pending.classifyInfo, undefined);
+        assert.equal(pending.classifyScore, undefined);
+        assert.equal(scopeUpgradedToFull(scope, pending.source), true, '普通流程不改');
+        assert.ok(!calls.some(c => c.startsWith('auto:')));
+    }
+});
+
+test('强制人工不改变更早的项目禁止或健康票的原流程', async () => {
+    const no = makeGate({
+        autoClassifier: () => true,
+        ensureProjectRules: async () => ({command: {deny: ['sample_alpha'], ask: [], allow: []}}),
+        classifyLocal: () => assert.fail('项目禁止必须优先'),
+    });
+    assert.equal((await run(no.gate, 'sample_alpha')).denied, true);
+    assert.ok(!no.calls.some(c => c.startsWith('ask:')));
+    const yes = makeGate({
+        autoClassifier: () => true,
+        classifyLocal: async () => ({allow: true, manualRequired: false, score: 0.01, threshold: 0.15, sourceLabel: '测试', layers: []}),
+    });
+    assert.equal((await run(yes.gate, 'sample_alpha')).approved, true);
+    assert.ok(yes.calls.includes('auto:local-classifier'));
+});
+
+test('代号失效：远程等待中更迭后不能批准或再次请求，单次人工无可学习票', async () => {
+    let generation = 6, requests = 0, card;
+    const {gate, calls} = makeGate({
+        autoClassifier: () => true,
+        getSemanticReadiness: () => ({generation}),
+        classifyLocal: async () => ({allow: false, semanticGeneration: 6, score: 0.5, threshold: 0.15, layers: []}),
+        classifyRemote: async (_session, _text, _cwd, _hint, evidence) => {
+            requests++;
+            assert.equal(evidence.current(), true);
+            await Promise.resolve();
+            generation++;
+            return {allow: true};
+        },
+        requestApproval: async (_session, _tool, info) => {card = info; return {approved: false};},
+    });
+    assert.equal((await run(gate, 'sample_alpha')).approved, false);
+    assert.equal(requests, 1);
+    assert.equal(card.manualRequired, true);
+    assert.equal(card.singleUse, true);
+    assert.equal(card.classifyInfo, undefined);
+    assert.ok(!calls.some(c => c.startsWith('auto:')));
 });

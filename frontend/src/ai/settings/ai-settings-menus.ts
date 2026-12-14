@@ -213,7 +213,7 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
                     ? '生成中不能切换，请先停止当前轮次'
                     : (worktree
                         ? '改动落在 ' + worktreeRelPath(worktree.name) + '/；点此查看路径与改动统计（可丢弃）'
-                        : '在独立 git worktree 里试改，主根零改动；导出补丁审阅后回灌'),
+                        : '在目录快照或 Git 工作树内试改；完成后逐文件审批回灌'),
                 icon: 'folder',
                 selected: !!worktree,
                 disabled: running,

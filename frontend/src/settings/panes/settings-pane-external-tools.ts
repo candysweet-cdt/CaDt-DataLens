@@ -7,10 +7,8 @@
 // Set/ClearSourceEnvSecret；明文密钥只经 dpapi 加密）。
 import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
 import {createDragReorder} from '../../core/ui/drag-reorder.ts';
-import {createProgressBar} from '../../core/ui/progress.ts';
 import {createSegmentedControl, type SegmentedControl} from '../../core/ui/segmented-control.ts';
 import {renderEmptyState} from '../../core/ui/empty-state.ts';
-import {copyTextToClipboard} from '../../core/clipboard.ts';
 import {iconButton, pageHeader, statusBadge, statusBadgeClass, stateBlock} from '../../core/ui-kit.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {
@@ -23,9 +21,8 @@ import {
     normalizeExternalToolsConfig,
 } from '../../ai/tools/ai-external-tools.ts';
 
-// 桌面控制（Computer Use）的配置行构造（desktop-mcp.md §5.3/§13.5 P2 降级：
-// 复制安装命令 + 一键写入 mcp.json 行 + doctor 只读诊断；不做自动安装依赖）
-import {DESKTOP_MCP_SERVER, DESKTOP_ALL_TOOLS, DESKTOP_HIGH_RISK_TOOLS, desktopServerConfigRow, desktopConfigNeedsUpgrade, desktopWorkerStatus, isDesktopToolDef, mergeDesktopConfigRow} from '../../ai/tools/ai-desktop-control.ts';
+// 桌面控制（Computer Use）：来源名与执行器状态文案。
+import {DESKTOP_MCP_SERVER, desktopWorkerStatus} from '../../ai/tools/ai-desktop-control.ts';
 import {onAppEvent} from '../../core/app-events.ts';
 // 确认框契约（跨域真源）：implementation 是 writing-mode 的 openConfirmDialog（6 参）
 import type {ConfirmDialogFn} from '../../types/dialogs.d';
@@ -81,7 +78,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     let samplesOpen = false;
     let sampleInstalling = '';
     let desktopMcpConfig: any = null;  // MCPConfig（懒加载，仅桌面卡片用）
-    let desktopBusy = '';         // 'toggle' | 'install' 进行中标记
+    let desktopBusy = '';         // 'toggle' | 'tool' | 'restart' 进行中标记
     let saveState = {text: '', tone: 'neutral'}; // 保存反馈（页头徽标）
     let saveStamp = 0;            // 最近一次成功保存时间（页头「已保存」副文案）
     let saveSeq = 0;              // 保存竞态序号：只让最后一次结果更新徽标
@@ -93,6 +90,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     let tabsControl: SegmentedControl | null = null;
     function applySec() {
         tabsControl?.setValue(activeSec);
+        if (els.stats) els.stats.hidden = activeSec !== 'caps';
         for (const sec of els.sections) sec.hidden = sec.dataset.extcapSec !== activeSec;
     }
     function bindTabs() {
@@ -116,6 +114,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             },
         });
         tabHost.appendChild(tabsControl.element);
+        if (els.stats) tabHost.appendChild(els.stats);
         applySec();
     }
 
@@ -453,7 +452,8 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     function capIconNode(capKey: string) {
         const wrap = document.createElement('span');
         wrap.className = 'extcap-cap-ico';
-        wrap.innerHTML = iconSvg(CAP_ICON_NAMES[capKey] || 'circle', 16);
+        wrap.dataset.cap = capKey;
+        wrap.innerHTML = iconSvg(CAP_ICON_NAMES[capKey] || 'circle', 20);
         return wrap;
     }
 
@@ -474,12 +474,13 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     }
 
     // 分区标题行（进 #extcap-list 网格，需通栏）。
-    function sectionHead(title: string, hint: string, tipText?: string) {
+    function sectionHead(title: string, count: number, hint: string, tipText?: string) {
         const head = document.createElement('div');
         head.className = 'extcap-sec-head extcap-span';
         const label = document.createElement('div');
         label.className = 'extcap-sec-title';
         label.textContent = title;
+        label.appendChild(statusBadge(String(count), 'neutral'));
         if (tipText) label.appendChild(infoTip(title, tipText));
         const hintEl = document.createElement('span');
         hintEl.className = 'extcap-sec-hint';
@@ -558,10 +559,6 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             cell.append(n, k);
             els.stats.appendChild(cell);
         }
-        const more = document.createElement('span');
-        more.className = 'extcap-stat-more';
-        more.textContent = (total - on) + ' 项未启用';
-        els.stats.appendChild(more);
     }
 
     // 给槽追加一个后端：取第一个可选来源，名字自动避让已有后端名。
@@ -594,12 +591,9 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         title.textContent = cap.label;
         title.appendChild(statusBadge(slotModeText(slot), slot.autoFallback && backends.length >= 2 ? 'success' : 'neutral'));
         // 档位说明并进 tooltip：正文不再重复「可用档位」一句。
-        title.appendChild(infoTip(cap.label, '可用档位：' + tierText(cap)));
+        const summary = capSummary(cap.key, backends) || cap.desc || '';
+        title.appendChild(infoTip(cap.label, summary + '\n可用档位：' + tierText(cap)));
         main.appendChild(title);
-        const meta = document.createElement('div');
-        meta.className = 'extcap-cap-meta';
-        meta.textContent = capSummary(cap.key, backends) || cap.desc || '';
-        main.appendChild(meta);
         head.appendChild(main);
         // 自动切换开关常驻卡头右侧；说明走 tooltip，不铺正文。
         const fallbackSwitch = createSwitch({
@@ -676,7 +670,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     // 权限说明进 tooltip，不占正文——原先是 6 行重复的档位文案）。
     function paintOffCard(caps: any[]) {
         if (!els.list) return;
-        els.list.appendChild(sectionHead('未启用', '未配置的能力不会提供给 AI'));
+        els.list.appendChild(sectionHead('未启用', caps.length, '未配置的能力不会提供给 AI'));
         const grid = document.createElement('div');
         grid.className = 'extcap-off-grid extcap-span';
         for (const cap of caps) {
@@ -721,8 +715,9 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             const slot = config.capabilities && config.capabilities[cap.key] || {autoFallback: false, backends: []};
             const backends = Array.isArray(slot.backends) ? slot.backends : [];
             (backends.length ? on : off).push({cap, slot, backends});
-        }        if (on.length) {
-            els.list.appendChild(sectionHead('已启用', '失败时按顺序换下一个',
+        }
+        if (on.length) {
+            els.list.appendChild(sectionHead('已启用', on.length, '开启自动切换后，失败时按顺序切换服务',
                 '每个能力是一份有序服务列表：可放内置实现或任意来源已勾选的工具；模型可用 model 参数点名某个服务，'
                 + '不传则用第一个可用。失败沿列表往后切（可能重复计费）。语音合成、图像、视频只在写权限档且非计划模式可用；'
                 + '绑定外部来源时，请求的文件 / 文本会发往对应服务并可能产生费用。'));
@@ -884,10 +879,9 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         if (status.textContent) title.appendChild(status);
         const desc = document.createElement('div');
         desc.className = 'set-desc';
-        desc.textContent = '写入连接信息并绑定对应能力，只需密钥；也可稍后补。';
+        desc.textContent = '自动绑定对应能力，密钥可稍后补充。';
         main.append(title, desc);
-        // 头部单独包一层：卡片本身用 flex 列（不依赖 grid 覆盖 .ap-cap-card），
-        // 任何 display 基线变化都不会把「标题行 / 控件行」揉成一行。
+        // 说明与操作区分别成组，窄窗时整组换行。
         const headRow = document.createElement('div');
         headRow.className = 'extcap-preset-head';
         headRow.append(ico, main);
@@ -920,7 +914,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
                 flash('在「自有接口」里粘贴厂商的连接配置即可（可参考已有桥的 JSON 形状）');
             },
         });
-        const keyInput = createInput({placeholder: '密钥（可留空）', type: 'password'});
+        const keyInput = createInput({placeholder: '密钥（可留空）', type: 'password', tabFillPlaceholder: false});
         keyInput.control.classList.add('extcap-preset-key');
         const addBtn = button('接入', 'dlg-btn primary', async () => {
             const presetID = String(select.control.value || '');
@@ -947,7 +941,23 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
                 flash('接入失败：' + ((e && e.message) || e), true);
             }
         });
-        control.append(select.element, keyInput.element, addBtn);
+        const keyField = document.createElement('div');
+        keyField.className = 'extcap-key-field';
+        function setKeyVisible(show: boolean) {
+            keyInput.control.type = show ? 'text' : 'password';
+            reveal.setAttribute('aria-pressed', String(show));
+            reveal.dataset.tip = show ? '隐藏密钥' : '显示密钥';
+        }
+        const reveal = iconButton({
+            icon: 'eye', tip: '显示密钥',
+            onClick: () => setKeyVisible(keyInput.control.type === 'password'),
+        });
+        reveal.setAttribute('aria-pressed', 'false');
+        keyField.addEventListener('focusout', (event) => {
+            if (!keyField.contains(event.relatedTarget as Node | null)) setKeyVisible(false);
+        });
+        keyField.append(keyInput.element, reveal);
+        control.append(select.element, keyField, addBtn);
         // 同步按钮：拉远端平台目录（加平台只改远端 JSON，不用发版）。
         const syncBtn = iconButton({
             icon: 'refresh',
@@ -1113,19 +1123,16 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     }
 
     // ===== 桌面控制（Computer Use）卡片 =====
-    // 形态（用户二次裁决，取代「开关 + 安装按钮」两件套）：
-    //   ① 开关即安装——打开开关就装依赖，首次在开关下面显示进度条 + 上游日志；
-    //   ② 装好后在开关下面列出上游**全部工具**（Go 侧 internal/desktopmcp.AllTools），
-    //      默认全选，用户可逐项取消。
-    // mcp.json 的 enabledTools 是唯一的工具可见性闸（空数组 = 一个都不给，server 也不启动）；
-    // 会话授权与控制模式是另外两道闸，不在这张卡片上。
+    // 执行器内置于应用（同一个 exe 以 --desktop-worker 起的子进程），不需要安装。卡片上只有
+    // 一个开关和一份逐项可勾的工具清单：工具清单来自后端 MCPDesktopPlan，开关与勾选经
+    // MCPWriteConfig 的 desktopEdit=update 存进 tools.json 的偏好（desktopGo）。
+    // 工具勾选是唯一的工具可见性闸（空集合 = 一个都不给，执行器也不启动）；会话授权与
+    // 控制模式是另外两道闸，不在这张卡片上。
+    // 用户自备的 windows 工具来源不算内置执行器：后端不接管它，卡片只替它转一下开关，
+    // 工具勾选与重启在「工具来源」里做。
 
-    let desktopPlan: any = null;   // MCPDesktopPlan() 快照（wheel 路径、上游工具清单、notes）
-    let desktopInstall = {running: false, percent: 0, stage: '', detail: '', line: '', error: '', done: false};
-    // 进度条句柄：安装中的进度事件只就地更新这一小块（重建节点会打断 width 过渡、让同值跳过失效）。
-    // 与 desktopInstall 一起声明在 paintDesktop 的首次调用点之前，避免声明晚于使用的时序陷阱。
-    // desktopDescEl 是卡片说明行：它由 detail 派生，就地更新时必须一起改，否则上下两行会显示不同阶段。
-    let desktopProgressUi: {bar: ReturnType<typeof createProgressBar>; text: HTMLElement} | null = null;
+    let desktopPlan: any = null;   // MCPDesktopPlan() 快照（内置工具清单）
+    // 卡片说明行：执行器状态变化时就地更新，不整块重绘。
     let desktopDescEl: HTMLElement | null = null;
     let desktopSnapshot: any = null;
 
@@ -1135,22 +1142,14 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             desktopDescEl.textContent = desktopWorkerStatus(desktopRow(), snapshot);
         }
     }
-    let installStarting = false; // 安装作业启动中（await 链期间也要挡住重复点击）
 
     function desktopRow() {
         return (desktopMcpConfig && desktopMcpConfig.mcpServers && desktopMcpConfig.mcpServers[DESKTOP_MCP_SERVER]) || null;
     }
 
-    // 桌面工具计数：MCP 快照里 windows server 已注册的工具数（0 = 未就绪 / 未启动 / 未勾选）
-    function desktopToolCount() {
-        return getMcpToolDefs().filter(isDesktopToolDef).length;
-    }
-
-    // 工具清单优先用后端 plan（真相在上游 wheel），拿不到时退到前端常量（浏览器 mock）
+    // 工具清单只认后端 plan；拿不到时为空，卡片提示待后端就绪。
     function desktopToolList() {
-        if (desktopMcpConfig?.desktopGo) return desktopPlan?.workerTools || [];
-        if (desktopPlan && Array.isArray(desktopPlan.tools) && desktopPlan.tools.length) return desktopPlan.tools;
-        return DESKTOP_ALL_TOOLS.map((name: any) => ({name}));
+        return desktopPlan?.workerTools || [];
     }
 
     function refreshPanelSnapshot() {
@@ -1170,29 +1169,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             const plan = await backend.MCPDesktopPlan();
             desktopPlan = (plan && typeof plan === 'object') ? plan : null;
         } catch (e) {
-            desktopPlan = null; // plan 只用于预览与清单：拿不到就降级，不阻塞卡片
-        }
-    }
-
-    // 页面重建时把正在跑的安装进度接回来（事件只在推送时刻有效）
-    async function loadDesktopInstallStatus() {
-        if (typeof backend.MCPDesktopInstallStatus !== 'function') return;
-        try {
-            const st = await backend.MCPDesktopInstallStatus();
-            if (!st || typeof st !== 'object') return;
-            desktopInstall.running = !!st.running;
-            if (st.error) desktopInstall.error = String(st.error);
-            if (st.done) {
-                desktopInstall.done = true;
-                desktopInstall.percent = 100;
-                desktopInstall.detail = '安装完成';
-            } else if (st.progress && typeof st.progress === 'object') {
-                desktopInstall.percent = Number(st.progress.percent) || 0;
-                desktopInstall.stage = String(st.progress.stage || '');
-                desktopInstall.detail = String(st.progress.detail || '');
-            }
-        } catch (e) {
-            // 状态查询是尽力而为：拿不到就当没有作业，卡片照常显示
+            desktopPlan = null; // plan 只用于清单：拿不到就降级，不阻塞卡片
         }
     }
 
@@ -1206,7 +1183,6 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             desktopMcpConfig = null; // 读取失败不阻塞整页：卡片显示为不可用
         }
         await loadDesktopPlan();
-        await loadDesktopInstallStatus();
         if (desktopMcpConfig?.desktopGo && typeof backend.MCPSnapshot === 'function') {
             try {
                 updateWorkerStatus(await backend.MCPSnapshot());
@@ -1216,46 +1192,29 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         }
     }
 
-    function copyText(text: any) {
-        // 先 Go 绑定再 Web API（core/clipboard.js）；两者都失败才提示
-        copyTextToClipboard(String(text), {goCopy: typeof backend.CopyText === 'function' ? (async (value: string) => { await backend.CopyText!(value); }) : undefined})
-            .then((ok: any) => flash(ok ? '已复制到剪贴板' : '复制失败：剪贴板不可用', !ok));
-    }
-
-    // 写 mcp.json 前**重读一次**：桌面卡片与 ai-mcp-settings 管理同一份
+    // 写配置前**重读一次**：桌面卡片与 ai-mcp-settings 管理同一份
     // 文件的不同 server 行，各自持有快照。用户在本页停留期间若从 MCP 列表增/删了别的 server，
     // 用陈旧快照整文件覆盖会丢掉那些改动。这里以最新磁盘内容为准，只替换 windows 行。
-    // 执行器发生变化时拒绝用旧卡片写入，避免把另一套配置误当作当前行。
+    // 内置执行器是否接管在另一窗口变了的时候，拒绝用旧卡片写入。
     async function freshConfig() {
         const latest = await backend.MCPGetConfig();
         if (!latest?.mcpServers) throw new Error('无法读取最新桌面配置');
         const changed = !!latest.desktopGo !== !!desktopMcpConfig?.desktopGo;
         desktopMcpConfig = latest;
-        if (changed) throw new Error('桌面执行器已在其他窗口切换，请核对后重试');
+        if (changed) throw new Error('桌面控制的配置已在其他窗口变化，请核对后重试');
         return latest;
     }
 
-    async function changeExecutor(value: string) {
-        if (desktopBusy || desktopInstall.running) return;
-        desktopBusy = 'executor';
+    // 重启执行器：急停或异常断开后由用户显式触发。已发送的动作不重放。
+    async function restartWorker() {
+        if (desktopBusy) return;
+        desktopBusy = 'restart';
         paintDesktop();
         try {
             const base = await freshConfig();
-            if (value === 'restart') {
-                if (!base.desktopGo || desktopRow()?.enabled !== true) throw new Error('Go 执行器未启用');
-                await backend.MCPRestartServer(DESKTOP_MCP_SERVER);
-                flash('已请求重启 Go 桌面执行器');
-            } else {
-                await backend.MCPWriteConfig({desktopGo: !!base.desktopGo, desktopEdit: value, mcpServers: {}});
-                desktopMcpConfig = await backend.MCPGetConfig();
-                if (value === 'uninstall-python') {
-                    desktopInstall = {running:false, percent:0, stage:'', detail:'', line:'', error:'', done:false};
-                    await loadDesktopPlan();
-                    flash('已卸载 Python 执行器，当前使用内置 Go');
-                } else {
-                    flash(value === 'go' ? '已切换到 Go，请核对工具后启用' : '已切换到 Python');
-                }
-            }
+            if (!base.desktopGo || desktopRow()?.enabled !== true) throw new Error('桌面控制未启用');
+            await backend.MCPRestartServer(DESKTOP_MCP_SERVER);
+            flash('已请求重启桌面执行器');
             refreshPanelSnapshot();
         } catch (error) {
             flash('桌面执行器操作失败：' + ((error as Error)?.message || error), true);
@@ -1279,51 +1238,16 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         return next;
     }
 
-    // 安装进度事件：Go 侧 desktopmcp.Install 逐阶段推送（release → uv → warm → done/error）
+    // 执行器状态变化只更新说明行，不整块重绘。
     let desktopEventBound = false;
-    function bindDesktopInstallEvent() {
+    function bindDesktopEvents() {
         if (desktopEventBound) return;
         desktopEventBound = true;
         onAppEvent('mcp-status-changed', updateWorkerStatus);
         onAppEvent('mcp-tools-changed', updateWorkerStatus);
-        onAppEvent('mcp-desktop-install', (payload: any) => {
-            if (!payload || typeof payload !== 'object') return;
-            const phase = String(payload.phase || 'running');
-            if (payload.stage) desktopInstall.stage = String(payload.stage);
-            if (typeof payload.detail === 'string') desktopInstall.detail = payload.detail;
-            if (typeof payload.line === 'string') desktopInstall.line = payload.line;
-            if (typeof payload.percent === 'number') desktopInstall.percent = payload.percent;
-            if (phase === 'error') {
-                desktopInstall.running = false;
-                desktopInstall.error = String(payload.error || '安装失败');
-            } else if (phase === 'done') {
-                desktopInstall.running = false;
-                desktopInstall.done = true;
-                desktopInstall.error = '';
-                desktopInstall.percent = 100;
-                desktopInstall.detail = '安装完成';
-                // 装完刷新两处：plan（wheel 就绪）与 MCP 快照（工具出现）
-                void loadDesktopPlan().then(() => {
-                    refreshPanelSnapshot();
-                    paintDesktop();
-                });
-            } else {
-                desktopInstall.running = true;
-                desktopInstall.error = '';
-            }
-            // 安装中：进度块已在屏上时就地更新，别整块重绘（重绘会打断 width 过渡、让同值跳过失效）
-            if (phase !== 'done' && phase !== 'error' && desktopProgressUi && desktopProgressUi.bar.element.isConnected) {
-                desktopProgressUi.bar.setPercent(Math.max(2, Math.min(100, desktopInstall.percent || 0)));
-                desktopProgressUi.text.textContent = desktopProgressText();
-                // 卡片说明行由 detail 派生（见 paintDesktop 的 desc），不跟着改会与下方进度文案显示不同阶段
-                if (desktopDescEl) desktopDescEl.textContent = desktopInstall.detail || '正在安装依赖…';
-                return;
-            }
-            paintDesktop();
-        });
     }
 
-    // 开关「启用」：已安装时只切 enabled；未安装时先写入配置行再启动异步安装。
+    // 开关「启用桌面控制」：只切换启用状态。
     async function setDesktopEnabled(on: any) {
         if (desktopBusy) return;
         if (typeof backend.MCPWriteConfig !== 'function' || !desktopMcpConfig) {
@@ -1349,54 +1273,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         }
     }
 
-    // 安装：写配置行（含内置 wheel 路径与全量工具勾选）→ 起后端异步作业 → 进度走事件。
-    // 已存在时是「更新配置」而不是重装：只覆盖我们管理的字段，保留用户别的自定义项、
-    // 已取消的工具勾选（enabledTools 只在「空」时才补成全量）与自己写的 notes
-    // （notes 仍是内置默认文案时才换成当前默认）。合并规则在 mergeDesktopConfigRow。
-    async function startDesktopInstall() {
-        if (desktopInstall.running || installStarting) {
-            flash('安装正在进行中，请稍候');
-            return;
-        }
-        if (typeof backend.MCPDesktopInstallStart !== 'function') {
-            flash('当前后端版本不支持异步安装（需要重新构建应用）', true);
-            return;
-        }
-        // 竞态守卫：第一次 await 之前就置位（M1）——双击时第二次调用在此处就被挡住，
-        // 不会重复写配置 / 重复 flash。失败或成功启动后再释放。
-        installStarting = true;
-        desktopBusy = 'install';
-        paintDesktop();
-        try {
-            const base = await freshConfig();
-            if (!base) {
-                flash('读取 MCP 配置失败', true);
-                return;
-            }
-            await loadDesktopPlan(); // 拿 wheel 绝对路径、上游工具清单与内置约定历史
-            if (desktopMcpConfig?.desktopGo) throw new Error('Go 执行器无需安装');
-            await writeDesktopRow(mergeDesktopConfigRow(desktopRow(), desktopPlan));
-
-            desktopInstall = {running: true, percent: 1, stage: 'release', detail: '准备安装', line: '', error: '', done: false};
-            installStarting = false; // 后端作业已接手，后续防重交给 desktopInstall.running
-            const res = await backend.MCPDesktopInstallStart();
-            if (res && res.busy) {
-                flash('已有一个安装作业在跑，进度见下方');
-            } else {
-                flash('开始安装：内置组件已就绪，首次会下载 Python 3.14 与依赖（约 100–190 MB）');
-            }
-            refreshPanelSnapshot();
-        } catch (e) {
-            installStarting = false;
-            desktopInstall.running = false;
-            flash('安装失败：' + ((e as Error)?.message || e), true);
-        } finally {
-            desktopBusy = '';
-            paintDesktop();
-        }
-    }
-
-    // 仅在 Go 停用期间允许清空选择。启用时至少要有一项工具。
+    // 仅在停用期间允许清空选择。启用时至少要有一项工具。
     async function setDesktopToolEnabled(name: any, on: any) {
         if (desktopBusy) return;
         desktopBusy = 'tool';
@@ -1410,7 +1287,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
                 ? (current.includes(name) ? current : current.concat([name]))
                 : current.filter((tool: any) => tool !== name);
             if (!next.length && !(base.desktopGo && row.enabled === false)) {
-                flash('至少要保留一个工具：勾选为空时这个服务器不会启动', true);
+                flash('至少要保留一个工具：勾选为空时这个执行器不会启动', true);
                 paintDesktop();
                 return;
             }
@@ -1424,38 +1301,13 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         }
     }
 
-    // 进度区：stage/detail 文本 + 细进度条（百分比是阶段估算，不是字节进度）
-    // 条体只建一次挂进 wrap，句柄见上方 desktopProgressUi；进度事件不再整块重绘，
-    // 只有 done / error 换阶段时才回到 paintDesktop 全量刷新。
-
-    function desktopProgressText(): string {
-        if (desktopInstall.error) return '安装失败：' + desktopInstall.error;
-        const pct = desktopInstall.percent ? desktopInstall.percent + '% · ' : '';
-        const detail = desktopInstall.detail || '安装中…';
-        return pct + detail + (desktopInstall.line ? '（' + desktopInstall.line + '）' : '');
-    }
-
-    function desktopProgressNode() {
-        const wrap = document.createElement('div');
-        wrap.className = 'extcap-desktop-progress';
-        // 阶段估算拿不到字节进度，最低也留 2% 让用户看见「开始了」
-        const bar = createProgressBar({className: 'extcap-desktop-progress-bar',
-            percent: Math.max(2, Math.min(100, desktopInstall.percent || 0))});
-        const text = document.createElement('div');
-        text.className = 'extcap-desktop-progress-text' + (desktopInstall.error ? ' is-error' : '');
-        text.textContent = desktopProgressText();
-        wrap.append(bar.element, text);
-        desktopProgressUi = {bar, text};
-        return wrap;
-    }
-
-    // 工具开关列表：上游全部工具，一工具一行（名字 + 风险标注 + 说明 + 开关）
+    // 工具开关列表：内置执行器的全部工具，一工具一行（名字 + 风险标注 + 说明 + 开关）
     function desktopToolsNode(row: any) {
         const list = document.createElement('div');
         list.className = 'extcap-desktop-tools';
         const enabledTools = Array.isArray(row.enabledTools) ? row.enabledTools : [];
         for (const tool of desktopToolList()) {
-            const name = String((tool && tool.name) || (typeof tool === 'string' ? tool : '') || '');
+            const name = String((tool && tool.name) || '');
             if (!name) continue;
             const line = document.createElement('div');
             line.className = 'extcap-desktop-tool';
@@ -1464,10 +1316,10 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             const strong = document.createElement('span');
             strong.textContent = name;
             label.appendChild(strong);
-            if (DESKTOP_HIGH_RISK_TOOLS.includes(name) || tool.risk === 'high') {
+            if (tool.risk === 'high') {
                 label.appendChild(statusBadge('可改系统', 'warn'));
             }
-            if (tool && tool.note) {
+            if (tool.note) {
                 const note = document.createElement('span');
                 note.className = 'extcap-desktop-tool-note';
                 note.textContent = tool.note;
@@ -1486,94 +1338,42 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
 
     function paintDesktop() {
         if (!els.desktop) return;
-        bindDesktopInstallEvent();
+        bindDesktopEvents();
         els.desktop.textContent = '';
         const row = desktopRow();
         const installed = !!row;
         const enabled = installed && row.enabled !== false;
-        const count = desktopToolCount();
-        const installing = desktopInstall.running;
+        const busy = !!desktopBusy;
         const go = desktopMcpConfig?.desktopGo === true;
-        const needsUpgrade = !go && installed && desktopConfigNeedsUpgrade(row, desktopPlan);
-        const plan = desktopPlan || {};
-        if (plan.workerTools?.length || go) {
-            const disabled = !!desktopBusy || installing || !desktopMcpConfig;
-            const picker = createSegmentedControl([
-                {value: 'go', label: 'Go（默认）', disabled},
-                {value: 'python', label: 'Python', disabled},
-            ], {
-                value: go ? 'go' : 'python', ariaLabel: '桌面执行器', semantics: 'radio',
-                onChange: (value) => {
-                    if ((value === 'go') !== go) void changeExecutor(value);
-                },
-            });
-            els.desktop.appendChild(fieldRow('桌面执行器', go
-                ? '内置于应用，独立进程运行，无需 Python。操作期间按 Ctrl+Alt+F10 急停。切回后恢复原配置。'
-                : '切换会断开当前桌面服务。Go 保留原配置，不提供 PowerShell、注册表、进程、文件系统或通知工具。', picker.element));
-        }
-        const preview = desktopServerConfigRow(desktopPlan);
-        const desc = go ? desktopWorkerStatus(row, desktopSnapshot) : installing
-            ? (desktopInstall.detail || '正在安装依赖…')
-            : (needsUpgrade
-                ? '当前是本应用的旧版配置（缺 --no-control 或仍从 PyPI 拉取）。点「更新配置」升级，不需要重装'
-                : (installed
-                    ? (count
-                        ? 'AI 可操作第三方原生窗口（读取界面 / 点击 / 输入 / 滚动 / 剪贴板）。真正动手前还要进入控制模式，面板顶部会显示提示'
-                        : '已安装；server 启动后工具会出现在下面（首次启动会下载依赖）')
-                    : '打开开关即安装：内置组件随应用分发，首次会下载 Python 3.14 与依赖（约 100–190 MB，需几分钟）'));
+        const workerTools = desktopToolList();
+        let desc: string;
+        if (!desktopMcpConfig) desc = '无法读取 MCP 配置，桌面控制暂不可用。';
+        else if (go) desc = desktopWorkerStatus(row, desktopSnapshot);
+        else if (installed) desc = '「windows」是自备的工具来源，内置桌面执行器没有接管它：这里只切换它的启用状态，工具勾选与重启在「工具来源」里操作。';
+        else desc = '桌面控制仅支持 Windows。';
         const sw = createSwitch({
-            checked: enabled || installing,
-            disabled: !!desktopBusy || installing || (go && !enabled && !row?.enabledTools?.length),
-            onChange: (event: any) => {
-                const on = event.target.checked;
-                if (on && !installed) {
-                    void startDesktopInstall();
-                    return;
-                }
-                void setDesktopEnabled(on);
-            },
+            checked: enabled,
+            disabled: busy || !desktopMcpConfig || (!go && !installed) || (go && !enabled && !row?.enabledTools?.length),
+            onChange: (event: any) => void setDesktopEnabled(event.target.checked),
         });
         const actions: any[] = [];
-        if (desktopMcpConfig?.desktopPythonInstalled || (plan.wheelReady && (go || !installed))) {
-            const uninstall = button('卸载 Python 执行器', 'dlg-btn', () => {
-                confirmAction('将移除本应用的 Python 桌面执行器配置、关联工具绑定及已释放的安装包，使用内置 Go。共享的 uv、Python 和依赖缓存会保留。确认卸载？',
-                    () => { void changeExecutor('uninstall-python'); }, '确认卸载', '卸载 Python 执行器');
-            });
-            uninstall.disabled = !!desktopBusy || installing;
-            actions.push(uninstall);
-        }
-        if (needsUpgrade) {
-            actions.push(button(installing ? '更新中…' : '更新配置', 'dlg-btn', () => void startDesktopInstall()));
-        }
         if (go && enabled) {
-            const restart = button('重启执行器', 'dlg-btn', () => void changeExecutor('restart'));
-            restart.disabled = !!desktopBusy;
+            const restart = button('重启执行器', 'dlg-btn', () => void restartWorker());
+            restart.disabled = busy;
             actions.push(restart);
-        }
-        if (installed && !go) {
-            actions.push(button('复制启动命令', 'dlg-btn', () => copyText(preview.command + ' ' + preview.args.join(' '))));
-        }
-        if (installing && typeof backend.MCPDesktopInstallStart === 'function') {
-            const busy = button('安装中…', 'dlg-btn', () => {});
-            busy.disabled = true;
-            actions.push(busy);
         }
         const enabledRow = fieldRow('启用桌面控制', desc, ...actions, sw.element);
         els.desktop.appendChild(enabledRow);
         desktopDescEl = enabledRow.querySelector('.set-desc');
-        if (!go && (installing || desktopInstall.error)) {
-            els.desktop.appendChild(desktopProgressNode());
+        if (!go) return;
+        if (!workerTools.length) {
+            const hint = document.createElement('div');
+            hint.className = 'extcap-desktop-progress-text';
+            hint.textContent = '工具清单待后端就绪后显示。';
+            els.desktop.appendChild(hint);
+            return;
         }
-        if (installed && !installing) {
-            // 工具清单的光靠 plan：plan 没拿到（旧后端 / mock）时用前端常量降级
-            if (!plan.tools) {
-                const hint = document.createElement('div');
-                hint.className = 'extcap-desktop-progress-text';
-                hint.textContent = '工具清单待后端就绪后显示；当前按已知的 ' + DESKTOP_ALL_TOOLS.length + ' 个工具列出。';
-                els.desktop.appendChild(hint);
-            }
-            els.desktop.appendChild(desktopToolsNode(row));
-        }
+        els.desktop.appendChild(desktopToolsNode(row || {enabledTools: []}));
     }
 
     // 页头：统一标题 + 保存状态徽标。页头节点在 mount 时 prepend 到 root，
@@ -1584,7 +1384,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         headBadge = statusBadge(saveState.text || '改动即时保存', saveState.tone);
         headEl = pageHeader({
             title: '外部工具',
-            desc: '给 AI 接上搜索、抓取、语音、图像。每项能力可配多个服务，按顺序使用，改动即时保存。',
+            desc: '配置 AI 可用的工具与服务，修改后自动保存。',
             actions: [headBadge],
         });
         headEl.classList.add('ap-extcap-head');

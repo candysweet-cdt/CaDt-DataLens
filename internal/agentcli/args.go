@@ -95,11 +95,18 @@ func ParseArgs(args []string, deps Deps) (*Options, bool, error) {
 		return nil
 	}
 
+	seen := map[string]bool{}
 	var prompt string
 	promptGiven := false
 	for i := 1; i < len(args); i++ {
 		arg := args[i]
 		name, value, hasValue := strings.Cut(arg, "=")
+		if strings.HasPrefix(name, "--") {
+			if seen[name] {
+				return nil, true, invalid("重复参数：" + name)
+			}
+			seen[name] = true
+		}
 		switch {
 		case arg == "--stdin":
 			if opts.UseStdin {
@@ -125,7 +132,7 @@ func ParseArgs(args []string, deps Deps) (*Options, bool, error) {
 		case name == "--cwd" || name == "--profile" || name == "--model" || name == "--resume" ||
 			name == "--timeout" || name == "--permission-mode" || name == "--output-format":
 			if !hasValue {
-				if i+1 >= len(args) {
+				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
 					return nil, true, invalid(name + " 缺少取值")
 				}
 				i++
@@ -155,6 +162,12 @@ func ParseArgs(args []string, deps Deps) (*Options, bool, error) {
 		}
 	}
 
+	if opts.ListModels && opts.ShowConfig {
+		return nil, true, invalid("--list-models 和 --show-config 不能同时使用")
+	}
+	if (opts.ListModels || opts.ShowConfig) && (promptGiven || opts.UseStdin) {
+		return nil, true, invalid("配置查询不能同时给出 prompt 或 --stdin")
+	}
 	if err := validateResume(opts); err != nil {
 		return nil, true, err
 	}
@@ -166,6 +179,9 @@ func ParseArgs(args []string, deps Deps) (*Options, bool, error) {
 		case !opts.UseStdin && !promptGiven:
 			return nil, true, invalid("缺少 prompt：给一个位置参数，或用 --stdin 从标准输入读取")
 		case promptGiven:
+			if strings.TrimSpace(prompt) == "" {
+				return nil, true, invalid("prompt 为空")
+			}
 			opts.Prompt = prompt
 		}
 	}

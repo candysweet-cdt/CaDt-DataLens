@@ -55,6 +55,9 @@ var goLeafPackages = map[string]bool{
 
 // goEnginePackages 是引擎包登记表：新增 internal 包必须在这里登记，
 // 逼一次「它属于哪一层」的判断，而不是让包自己悄悄长出来。
+// isolation、steward 与 peerchat 一样属于有状态的引擎，不可登记成免检的叶子。
+// gitinfo 的绑定签名公开 isolation 的 DTO；隔离的权限规则路径和进程锁复用
+// aipermissions / sessionlock；管家复用 aitransport 的流、模型与工具协议。
 var goEnginePackages = map[string]bool{
 	"activity": true, "agentcli": true, "aiartifact": true, "aibacking": true, "aicatalog": true, "presetcatalog": true,
 	"aichat": true, "aiconfig": true, "aigen": true, "aigroups": true,
@@ -66,14 +69,14 @@ var goEnginePackages = map[string]bool{
 	"dpapi": true, "envvars": true, "eventowner": true, "filehash": true,
 	"fileio": true, "fsops": true, "gitguard": true, "gitinfo": true, "httpclient": true,
 	"imageinfo":    true,
-	"installercli": true, "integration": true, "launchargs": true, "mavenproject": true,
+	"installercli": true, "integration": true, "isolation": true, "launchargs": true, "mavenproject": true,
 	"mcp": true, "mcpbridge": true, "mcpauth": true, "mcpregistry": true, "mcpsamples": true, "mcpserver": true, "memo": true, "netguard": true,
-	"notify": true, "oauthquota": true, "orchestration": true, "patch": true,
+	"notify": true, "oauthquota": true, "orchestration": true, "patch": true, "peerchat": true,
 	"patchcli": true, "plugins": true, "previewassets": true, "reading": true,
 	"resourcelease": true, "run": true, "runproject": true, "sandbox": true,
 	"screenshot": true, "search": true, "secondinstance": true, "sessionindex": true,
 	"sessionlock": true, "sessionstore": true, "shellexec": true, "skills": true,
-	"sqlview": true, "storage": true, "structuredir": true, "terminal": true,
+	"sqlview": true, "steward": true, "storage": true, "structuredir": true, "terminal": true,
 	"toolchain": true, "toolsettings": true, "tray": true, "update": true, "usagestats": true,
 	"watch": true, "webmt": true, "webtools": true, "windowgeom": true, "windowreg": true,
 	"winutil": true, "wipeguard": true, "workspacemark": true,

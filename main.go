@@ -81,18 +81,38 @@ func main() {
 	// 之前判定；--convert / patchcli 各自的子命令 usage 由这里统一拼接，原分支已删）。
 	if launchargs.HasFlag(os.Args[1:], "--help") || launchargs.HasFlag(os.Args[1:], "-h") {
 		winutil.AttachParentConsole()
-		fmt.Fprintln(os.Stdout, cliUsageText())
+		help := cliUsageText()
+		if len(os.Args) == 3 {
+			switch os.Args[1] {
+			case "agent":
+				help = agentcli.Usage
+			case "mcp-bridge":
+				help = mcpbridge.Usage
+			case "--convert":
+				help = convertcli.Usage
+			case "--check-patch", "--apply-patch", "--revert-patch":
+				help = patchcli.Usage
+			}
+		}
+		fmt.Fprintln(os.Stdout, help)
 		os.Exit(0)
 	}
-	if launchargs.HasFlag(os.Args[1:], "--version") || launchargs.HasFlag(os.Args[1:], "-v") {
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-v") {
 		winutil.AttachParentConsole()
 		fmt.Fprintf(os.Stdout, "CaDt-DataLens %s\n", appVersion)
 		os.Exit(0)
 	}
-	if installercli.Run(os.Args[1:]) {
+	isAgent := agentcli.IsAgentMode(os.Args[1:])
+	isBridgeCommand := len(os.Args) > 1 && os.Args[1] == "mcp-bridge"
+	// 独立子命令拥有自己的参数；不得把它们的值当作顶层模式或系统集成开关。
+	var topArgs []string
+	if !isAgent && !isBridgeCommand {
+		topArgs = os.Args[1:]
+	}
+	if installercli.Run(topArgs) {
 		return
 	}
-	convertOpts, isConvert, convertErr := convertcli.ParseArgs(os.Args[1:])
+	convertOpts, isConvert, convertErr := convertcli.ParseArgs(topArgs)
 	if isConvert {
 		winutil.AttachParentConsole()
 		if convertErr != nil {
@@ -102,11 +122,10 @@ func main() {
 	}
 
 	// 补丁命令行：不启动窗口、不依赖 AI，处理完直接退出。
-	if patchOpts, isPatch, patchErr := patchcli.ParseArgs(os.Args[1:]); isPatch {
+	if patchOpts, isPatch, patchErr := patchcli.ParseArgs(topArgs); isPatch {
 		winutil.AttachParentConsole()
 		if patchErr != nil {
-			fmt.Fprintln(os.Stderr, patchErr)
-			os.Exit(2)
+			os.Exit(patchcli.ReportParseError(os.Args[1:], patchErr))
 		}
 		// CLI 不建 App，但补丁写入仍要留可恢复备份：显式构造同一套依赖。
 		patchOpts.Deps = patch.Deps{
@@ -122,12 +141,6 @@ func main() {
 	// HTTP 工具桥：同 exe 的 headless 子命令（stdio MCP），不建窗口、不读应用数据目录。
 	if bridgeCfg, isBridge, bridgeErr := mcpbridge.ParseArgs(os.Args[1:]); isBridge {
 		if bridgeErr != nil {
-			// --help 也走这里：打印 usage 后正常退出。
-			if bridgeCfg == "" && len(os.Args) > 1 && (os.Args[len(os.Args)-1] == "--help" || os.Args[len(os.Args)-1] == "-h") {
-				winutil.AttachParentConsole()
-				fmt.Fprintln(os.Stdout, mcpbridge.Usage)
-				os.Exit(0)
-			}
 			winutil.AttachParentConsole()
 			fmt.Fprintln(os.Stderr, bridgeErr)
 			os.Exit(2)
@@ -135,7 +148,13 @@ func main() {
 		os.Exit(mcpbridge.RunCLI(bridgeCfg, appVersion))
 	}
 
-	isAgent := agentcli.IsAgentMode(os.Args[1:])
+	if !isAgent && !isConvert {
+		if err := launchargs.ValidateGUIFlags(topArgs); err != nil {
+			winutil.AttachParentConsole()
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+	}
 	ensureAppDataDir()
 	var bindRuntimeStderr func(*os.File) (bool, error)
 	if !isConvert && !isAgent {
@@ -276,6 +295,10 @@ func main() {
 	// 这里覆盖非关窗退出（托盘退出/外部结束）时防抖计时器还没到点的情况。
 	app.geom.flush()
 	if isConvert {
+		if !app.convertDone.Load() {
+			fmt.Fprintln(os.Stderr, "转换中断：窗口已关闭，但未收到转换结果")
+			os.Exit(1)
+		}
 		os.Exit(app.convertExitCode)
 	}
 	if isAgent {

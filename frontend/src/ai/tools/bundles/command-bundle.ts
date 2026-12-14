@@ -129,7 +129,7 @@ export type CommandBundleDeps = {
     /** 审批链。 */
     approval: {
         /** 项目权限规则（deny 短路）。 */
-        projectRules: (force: boolean) => Promise<Parameters<typeof evaluatePermissionRules>[0]>;
+        projectRules: (force: boolean, session?: unknown) => Promise<Parameters<typeof evaluatePermissionRules>[0]>;
         /** 命令审批（主会话）。 */
         approve: (session: unknown, toolMessage: unknown, command: string, cwd: string, tool: string, shell?: string) => Promise<CommandApprovalDecision>;
         /** await 期间用户按了停止 → 不许再拉起进程。 */
@@ -236,7 +236,7 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
             const sandbox = deps.sandbox.policy(ctx.session, deps.sandbox.scopeRoot(ctx.session));
             if (sandbox) {
                 if (!deps.backend.AICommandStartConfined) throw new Error('当前版本不支持沙箱后台命令');
-                const denyHit = evaluatePermissionRules(await deps.approval.projectRules(false), 'command', command);
+                const denyHit = evaluatePermissionRules(await deps.approval.projectRules(false, ctx?.session), 'command', command);
                 if (denyHit.decision === 'deny') {
                     return '命令被项目权限规则禁止，未启动（规则 ' + denyHit.rule + '）。';
                 }
@@ -403,7 +403,7 @@ export function createCommandToolHandlers(deps: CommandBundleDeps) {
                 if (!deps.backend.AIRunShellCommandConfined) throw new Error('当前版本不支持沙箱执行命令');
                 // 子代理不弹审批（没人可答），但项目里写死的 deny 规则必须照旧生效——
                 // 那是用户的明确禁令，不是「需要人判断」的事。只取 deny：不问、不跑分类器。
-                const denyHit = evaluatePermissionRules(await deps.approval.projectRules(false), 'command', command);
+                const denyHit = evaluatePermissionRules(await deps.approval.projectRules(false, ctx?.session), 'command', command);
                 if (denyHit.decision === 'deny') {
                     return '命令被项目权限规则禁止，未执行（规则 ' + denyHit.rule + '）。';
                 }

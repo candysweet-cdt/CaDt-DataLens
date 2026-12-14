@@ -37,19 +37,26 @@ type Options struct {
 	RevertID    string
 }
 
+func patchAction(arg string) string {
+	switch arg {
+	case "--check-patch":
+		return "check"
+	case "--apply-patch":
+		return "apply"
+	case "--revert-patch":
+		return "revert"
+	}
+	return ""
+}
+
 func ParseArgs(args []string) (*Options, bool, error) {
 	action := ""
-	for _, a := range args {
-		switch a {
-		case "--check-patch":
-			action = "check"
-		case "--apply-patch":
-			action = "apply"
-		case "--revert-patch":
-			action = "revert"
-		}
-		if action != "" {
-			break
+	for _, arg := range args {
+		if a := patchAction(arg); a != "" {
+			if action != "" {
+				return nil, true, fmt.Errorf("只能指定一个补丁操作")
+			}
+			action = a
 		}
 	}
 	if action == "" {
@@ -57,10 +64,11 @@ func ParseArgs(args []string) (*Options, bool, error) {
 	}
 	opts := &Options{Action: action, OnConflict: "abort"}
 	var positional []string
+	modeSeen, conflictSeen := false, false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		next := func() (string, error) {
-			if i+1 >= len(args) {
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") || strings.TrimSpace(args[i+1]) == "" {
 				return "", fmt.Errorf("%s 缺少参数", a)
 			}
 			i++
@@ -74,29 +82,43 @@ func ParseArgs(args []string) (*Options, bool, error) {
 			if err != nil {
 				return nil, true, err
 			}
+			if opts.Dir != "" {
+				return nil, true, fmt.Errorf("--dir 不能重复指定")
+			}
 			opts.Dir = v
 		case a == "--only":
 			v, err := next()
 			if err != nil {
 				return nil, true, err
 			}
+			if action != "apply" {
+				return nil, true, fmt.Errorf("--only 只适用于应用补丁")
+			}
 			for _, part := range strings.Split(v, ",") {
-				if p := strings.TrimSpace(part); p != "" {
-					opts.Only = append(opts.Only, p)
+				p := strings.TrimSpace(part)
+				if p == "" {
+					return nil, true, fmt.Errorf("--only 每项都必须是非空的文件路径")
 				}
+				opts.Only = append(opts.Only, p)
 			}
 		case a == "--on-conflict":
 			v, err := next()
 			if err != nil {
 				return nil, true, err
 			}
+			if action != "revert" || conflictSeen || (v != "abort" && v != "stash") {
+				return nil, true, fmt.Errorf("--on-conflict 仅适用于撤销，取值为 abort 或 stash，不可重复")
+			}
+			conflictSeen = true
 			opts.OnConflict = v
 		case a == "--json":
 			opts.JSON = true
-		case a == "--partial":
-			opts.Partial = true
-		case a == "--atomic":
-			opts.Partial = false
+		case a == "--partial" || a == "--atomic":
+			if modeSeen || action != "apply" {
+				return nil, true, fmt.Errorf("--partial 与 --atomic 二选一，仅适用于应用补丁")
+			}
+			modeSeen = true
+			opts.Partial = a == "--partial"
 		case a == "--yes" || a == "-y":
 			opts.Yes = true
 		case a == "--ignore-whitespace":
@@ -109,14 +131,23 @@ func ParseArgs(args []string) (*Options, bool, error) {
 			positional = append(positional, a)
 		}
 	}
-	if len(positional) == 0 {
-		return nil, true, fmt.Errorf("缺少补丁文件路径")
+	if len(positional) != 1 || strings.TrimSpace(positional[0]) == "" {
+		return nil, true, fmt.Errorf("请指定且仅指定一个补丁文件或撤销 ID")
+	}
+	if action == "revert" && (opts.IgnoreWS || opts.AllowOffset) {
+		return nil, true, fmt.Errorf("撤销不支持空白或偏移匹配选项")
 	}
 	opts.PatchPath = positional[0]
 	if action == "revert" {
-		opts.RevertID = filepath.Base(opts.PatchPath)
+		if filepath.Base(opts.PatchPath) != opts.PatchPath || strings.ContainsAny(opts.PatchPath, "/\\:") {
+			return nil, true, fmt.Errorf("撤销需要补丁 ID，不能使用路径")
+		}
+		opts.RevertID = opts.PatchPath
 		if strings.HasSuffix(strings.ToLower(opts.RevertID), ".patch") {
 			opts.RevertID = strings.TrimSuffix(opts.RevertID, filepath.Ext(opts.RevertID))
+		}
+		if strings.Trim(opts.RevertID, ". ") == "" {
+			return nil, true, fmt.Errorf("撤销 ID 不能为空")
 		}
 	}
 	return opts, true, nil
@@ -125,8 +156,9 @@ func ParseArgs(args []string) (*Options, bool, error) {
 // Usage 是补丁命令行的帮助文本（main.go 顶层 --help 拼接打印；行为细节见文件头注释）。
 const Usage = `补丁命令行（不启动窗口、不依赖 AI，处理完直接退出）：
   CaDt-DataLens.exe --check-patch  x.patch [--dir/-d D:\repo] [--json]
-  CaDt-DataLens.exe --apply-patch  x.patch [--dir/-d D:\repo] [--partial|--atomic] [--only 文件,文件] [--ignore-whitespace] [--allow-offset] [--on-conflict abort|stash] [--json] --yes/-y
-  CaDt-DataLens.exe --revert-patch <补丁id> [--dir/-d D:\repo] --yes/-y
+  CaDt-DataLens.exe --apply-patch  x.patch [--dir/-d D:\repo] [--partial|--atomic] [--only 文件,文件] [--ignore-whitespace] [--allow-offset] [--json] --yes/-y
+  CaDt-DataLens.exe --revert-patch <补丁id> [--dir/-d D:\repo] [--on-conflict abort|stash] [--json] --yes/-y
+  检查和应用默认使用补丁所在目录；撤销默认使用当前目录。建议显式指定 --dir。
 
 退出码：0 成功；1 有文件未应用；2 参数/路径错误；3 内部错误；4 缺少 --yes；5 回滚失败。`
 
@@ -155,6 +187,9 @@ func Run(opts *Options) int {
 }
 
 type patchCLIReport struct {
+	Status     string            `json:"status"`
+	ExitCode   int               `json:"exit_code"`
+	RevertID   string            `json:"revert_id,omitempty"`
 	Mode       string            `json:"mode"`
 	Action     string            `json:"action"`
 	Root       string            `json:"root"`
@@ -164,7 +199,7 @@ type patchCLIReport struct {
 	Applicable int               `json:"applicable"`
 	Total      int               `json:"total"`
 	Files      []patchCLIFileOut `json:"files"`
-	Applied    int               `json:"applied,omitempty"`
+	Applied    int               `json:"applied"`
 	Skipped    int               `json:"skipped,omitempty"`
 	Code       string            `json:"code,omitempty"`
 	Message    string            `json:"message,omitempty"`
@@ -185,20 +220,22 @@ func patchCLIApply(opts *Options) int {
 	if root == "" {
 		root = filepath.Dir(opts.PatchPath)
 	}
+	report := patchCLIReport{Action: opts.Action, Root: root, Patch: opts.PatchPath}
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "无法解析目录：%v\n", err)
-		return 2
+		return patchErrorExit(opts.JSON, report, 2, "无法解析目录："+err.Error())
+	}
+	report.Root = absRoot
+	if info, err := os.Stat(absRoot); err != nil || !info.IsDir() {
+		return patchErrorExit(opts.JSON, report, 2, "补丁目标目录不可用："+absRoot)
 	}
 	text, err := patch.ReadFileText(opts.PatchPath, patch.PatchMaxTextBytes)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s\n", patchErrorText(err))
-		return 2
+		return patchErrorExit(opts.JSON, report, 2, patchErrorText(err))
 	}
 	doc, err := patch.ParsePatchText(text)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s\n", patchErrorText(err))
-		return 2
+		return patchErrorExit(opts.JSON, report, 2, patchErrorText(err))
 	}
 	optsPlan := patch.PatchPlanOptions{
 		AllowOffset:      opts.AllowOffset,
@@ -211,16 +248,28 @@ func patchCLIApply(opts *Options) int {
 	}
 	plan, perr := patch.BuildPatchPlan(doc, absRoot, patch.NewPatchRunID(""), filepath.Base(opts.PatchPath), opts.PatchPath, optsPlan)
 	if perr != nil {
-		fmt.Fprintf(os.Stderr, "%s\n", patchErrorText(perr))
-		return 2
+		return patchErrorExit(opts.JSON, report, 2, patchErrorText(perr))
+	}
+	if len(plan.Files) == 0 {
+		return patchErrorExit(opts.JSON, report, 2, "补丁没有可检查的文件")
+	}
+	if len(opts.Only) > 0 {
+		available := make(map[string]bool, len(plan.Files))
+		for _, f := range plan.Files {
+			available[strings.ToLower(filepath.ToSlash(f.RelPath))] = true
+		}
+		for _, file := range opts.Only {
+			if !available[strings.ToLower(filepath.ToSlash(file))] {
+				return patchErrorExit(opts.JSON, report, 2, "--only 指定的文件不在补丁中："+file)
+			}
+		}
 	}
 	patch.PutPatchPlan(plan)
-
 	mode := "atomic"
 	if opts.Partial {
 		mode = "partial"
 	}
-	report := patchCLIReport{Mode: mode, Action: opts.Action, Root: absRoot, Patch: opts.PatchPath, Added: doc.Added, Removed: doc.Removed, Total: len(plan.Files)}
+	report.Mode, report.Added, report.Removed, report.Total = mode, doc.Added, doc.Removed, len(plan.Files)
 	for _, f := range plan.Files {
 		fo := patchCLIFileOut{Path: f.RelPath, Status: f.Status, Reason: f.Reason, Added: f.Added, Removed: f.Removed}
 		if f.Status == "ok" {
@@ -231,18 +280,19 @@ func patchCLIApply(opts *Options) int {
 	}
 
 	if opts.Action == "check" || !opts.Yes {
+		code := boolToCode(report.Applicable == report.Total)
+		if opts.Action == "apply" {
+			code = 4
+			report.Message = "未写入任何文件。确认无误后加 --yes 真正应用。"
+		}
 		if opts.JSON {
-			return patchCLIExit(report, boolToCode(report.Applicable == len(plan.Files)))
+			return patchCLIExit(report, code)
 		}
 		printPatchReport(report, !opts.Yes)
-		if !opts.Yes && opts.Action == "apply" {
-			pout("\n未写入任何文件。确认无误后加 --yes 真正应用。")
-			return 4
+		if code == 4 {
+			pout("\n%s\n", report.Message)
 		}
-		if report.Applicable == len(plan.Files) {
-			return 0
-		}
-		return 1
+		return code
 	}
 
 	res, err := patch.ApplyPatchPlan(plan, opts.Only, nil, mode, opts.Deps)
@@ -261,6 +311,7 @@ func patchCLIApply(opts *Options) int {
 	if res.Message != "" {
 		report.Message = res.Message
 	}
+	report.RevertID = res.RevertID
 	report.Applied = res.Applied
 	report.Skipped = res.Skipped
 	report.Added = res.Added
@@ -282,7 +333,7 @@ func patchCLIApply(opts *Options) int {
 	code := 0
 	if res.Code == patch.PatchErrRollback {
 		code = 5
-	} else if res.Applied == 0 || res.Skipped > 0 {
+	} else if !res.OK || res.Code != "" || res.Applied == 0 || res.Skipped > 0 {
 		code = 1
 	}
 	if opts.JSON {
@@ -299,44 +350,116 @@ func boolToCode(ok bool) int {
 	return 1
 }
 
-func patchCLIExit(report patchCLIReport, code int) int {
-	b, _ := json.MarshalIndent(report, "", "  ")
-	pout("%s\n", string(b))
+func statusFor(action string, code int) string {
+	if code == 4 {
+		return "confirmation_required"
+	}
+	if code == 2 {
+		return "invalid_args"
+	}
+	if code != 0 {
+		return "failed"
+	}
+	switch action {
+	case "check":
+		return "checked"
+	case "apply":
+		return "applied"
+	case "revert":
+		return "reverted"
+	}
+	return "failed"
+}
+
+// ReportParseError 在进入补丁引擎前就遵守调用方的输出格式。
+func ReportParseError(args []string, err error) int {
+	var r patchCLIReport
+	jsonOut := false
+	for _, arg := range args {
+		if arg == "--json" {
+			jsonOut = true
+		}
+		if a := patchAction(arg); a != "" && r.Action == "" {
+			r.Action = a
+		}
+	}
+	return patchErrorExit(jsonOut, r, 2, err.Error())
+}
+
+func patchErrorExit(jsonOut bool, r patchCLIReport, code int, msg string) int {
+	fmt.Fprintln(os.Stderr, msg)
+	if jsonOut {
+		r.Message = msg
+		return patchCLIExit(r, code)
+	}
 	return code
+}
+
+func writeReport(value any, code int) int {
+	if err := json.NewEncoder(patchWriter()).Encode(value); err != nil {
+		fmt.Fprintln(os.Stderr, "补丁报告写出失败：", err)
+		return 3
+	}
+	return code
+}
+
+func patchCLIExit(report patchCLIReport, code int) int {
+	report.ExitCode = code
+	report.Status = statusFor(report.Action, code)
+	return writeReport(report, code)
 }
 
 func patchCLIRevert(opts *Options) int {
 	root := strings.TrimSpace(opts.Dir)
 	if root == "" {
-		root, _ = os.Getwd()
+		root = "."
 	}
+	r := patchCLIReport{Action: "revert", Root: root, RevertID: opts.RevertID}
 	if !opts.Yes {
-		pout("撤销会还原该补丁应用前的文件内容。确认后加 --yes。\n")
-		return 4
+		return patchErrorExit(opts.JSON, r, 4, "撤销会还原该补丁应用前的文件内容。确认后加 --yes。")
 	}
-	res, err := patch.RevertPatchByID(root, opts.RevertID, opts.OnConflict)
+	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s\n", patchErrorText(err))
-		return 3
+		return patchErrorExit(opts.JSON, r, 2, "无法解析目录："+err.Error())
+	}
+	r.Root = absRoot
+	if info, err := os.Stat(absRoot); err != nil || !info.IsDir() {
+		return patchErrorExit(opts.JSON, r, 2, "补丁目标目录不可用："+absRoot)
+	}
+	res, err := patch.RevertPatchByID(absRoot, opts.RevertID, opts.OnConflict)
+	if err != nil {
+		return patchErrorExit(opts.JSON, r, 3, patchErrorText(err))
+	}
+	code := 0
+	if !res.OK {
+		switch res.Code {
+		case patch.PatchErrConcurrent:
+			code = 1
+		case patch.PatchErrRollback:
+			code = 5
+		default:
+			code = 3
+		}
 	}
 	if opts.JSON {
-		b, _ := json.MarshalIndent(res, "", "  ")
-		pout("%s\n", string(b))
-	} else if res.OK {
+		// 保留撤销响应原有的 ok、files、code、message 字段。
+		return writeReport(struct {
+			*patch.PatchRevertResult
+			Action   string `json:"action"`
+			Status   string `json:"status"`
+			ExitCode int    `json:"exit_code"`
+			Root     string `json:"root"`
+		}{res, "revert", statusFor("revert", code), code, absRoot}, code)
+	}
+	if res.OK {
 		pout("已撤销补丁 %s，恢复 %d 个文件：\n", opts.RevertID, len(res.Files))
 		for _, f := range res.Files {
 			pout("  %s\n", f)
 		}
 	} else {
-		fmt.Fprintf(os.Stderr, "%s\n", res.Message)
+		fmt.Fprintln(os.Stderr, res.Message)
 	}
-	if res.OK {
-		return 0
-	}
-	if res.Code == patch.PatchErrConcurrent {
-		return 1
-	}
-	return 3
+	return code
 }
 
 func printPatchReport(r patchCLIReport, preview bool) {

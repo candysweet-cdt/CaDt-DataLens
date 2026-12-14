@@ -22,7 +22,10 @@ func ParseArgs(args []string) (configPath string, isBridge bool, err error) {
 	for i := 1; i < len(args); i++ {
 		switch args[i] {
 		case "--config", "-c":
-			if i+1 >= len(args) {
+			if path != "" {
+				return "", true, errors.New("--config 不能重复指定")
+			}
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") || strings.TrimSpace(args[i+1]) == "" {
 				return "", true, errors.New("缺少 --config 的路径")
 			}
 			path = strings.TrimSpace(args[i+1])

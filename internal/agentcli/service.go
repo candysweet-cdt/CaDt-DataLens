@@ -135,7 +135,7 @@ func Begin(s *Service, args []string) {
 	}
 	// 列模型与配置诊断都是「问一句就走」：不建私有目录、不起 WebView2、不建窗口，所以排在装配之前。
 	if opts.ListModels {
-		s.emitModelRefs(jsonOut)
+		s.emitModelRefs(runID, jsonOut)
 	}
 	if opts.ShowConfig {
 		s.showConfig(opts.Cwd, jsonOut)
@@ -409,11 +409,15 @@ func (s *Service) cleanup() {
 
 // emitModelRefs 打印可用模型引用后直接退出。文本模式一行一个 ref（可直接喂给
 // --model），JSON 模式一个对象。只输出 id 与名称，凭据字段不参与序列化。
-func (s *Service) emitModelRefs(jsonOut bool) {
+func (s *Service) emitModelRefs(runID string, jsonOut bool) {
 	refs, err := aiconfig.ListModelRefs()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "读取模型列表失败：%v\n", err)
-		os.Exit(StatusConfigError.ExitCode())
+		detail := "读取模型列表失败：" + err.Error()
+		if errors.Is(err, aiconfig.ErrNoProfiles) {
+			detail = "尚未配置可用的 AI 账号，请先在设置中添加模型账号"
+		}
+		abort(s, runID, StatusConfigError, detail, jsonOut)
+		return
 	}
 	if !jsonOut {
 		for _, ref := range refs {

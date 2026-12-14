@@ -173,7 +173,10 @@ type CapabilitySlot struct {
 	Backends     []Backend `json:"backends"`
 }
 
-// DesktopGo 仅保存执行器选择和授权，程序路径每次按宿主位置解析。
+// DesktopGo 内置桌面执行器的开关与工具勾选。程序路径每次按宿主位置解析，不存。
+// Selected 只在 tools.json 里留着用户自备的 windows 来源时才有区别：true 表示内置执行器
+// 接管这个名字。它原本是 Python / Go 二选一的标记；Python 执行器移除后，没有自备来源的
+// 配置读取时一律折算成 true（toolsettings.Reader.desktopPreference），字段只为兼容旧配置保留。
 type DesktopGo struct {
 	Selected     bool     `json:"selected"`
 	Enabled      bool     `json:"enabled"`

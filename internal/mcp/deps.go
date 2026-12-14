@@ -18,7 +18,6 @@ import "encoding/json"
 //   - ImageToModel 空：结果里的图只在文本里给路径，不产生 CallResult.Image；
 type Deps struct {
 	DesktopSchema func() ([]byte, error)
-	RemovePython  func(func() error) error
 	// DesktopOverlay 由宿主持有，跨 Worker 空闲回收。返回关闭方法与事件入口。
 	DesktopOverlay func() (closeOverlay func(), handle func(string, int32, int32), err error)
 	ConfigDir      func() string

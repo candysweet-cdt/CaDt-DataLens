@@ -142,6 +142,11 @@ func TestParseArgsInvalid(t *testing.T) {
 		want string
 	}{
 		{"缺少 prompt", []string{"agent"}, "缺少 prompt"},
+		{"空白 prompt", []string{"agent", "   "}, "为空"},
+		{"两种诊断", []string{"agent", "--list-models", "--show-config"}, "不能同时"},
+		{"查询误带 stdin", []string{"agent", "--list-models", "--stdin"}, "不能同时"},
+		{"取值误吞另一开关", []string{"agent", "--show-config", "--cwd", "--version"}, "缺少取值"},
+		{"重复参数", []string{"agent", "x", "--model=a", "--model", "b"}, "重复参数"},
 		{"多个位置参数", []string{"agent", "a", "b"}, "位置参数只能有一个"},
 		{"prompt 与 stdin 同时", []string{"agent", "x", "--stdin"}, "二选一"},
 		{"stdin 重复", []string{"agent", "--stdin", "--stdin"}, "重复"},

@@ -26,7 +26,7 @@ import {createAISessionWake} from './session/ai-session-wake.ts';
 import {createSessionDiskStore, createAIConversationLog} from './session/ai-session-disk.ts';
 
 import {createAIConfigWriter} from './config/ai-config-writer.ts';
-import {normalizeClassifyInfo} from './chat/ai-message-normalize.ts';
+import {normalizeApprovalEvidence} from './chat/ai-message-normalize.ts';
 import {normalizeSession} from './session/ai-session-normalize.ts';
 import {nextShellRunSeq, nextNoteSeq} from './core/ai-seq.ts';
 import {takeCompactLoopWarnSlot, takeBgReconcileSlot} from './core/ai-throttle.ts';
@@ -121,11 +121,8 @@ import {createImagePolicyStore} from './tools/ai-image-policy.ts';
 import {createSystemTakeoverHost} from './core/ai-system-takeover.ts';
 import {buildNotifyActivationPayload, desktopNotifyTargets} from './core/ai-notify-policy.ts';
 import {prepareImagePayload} from './tools/ai-image-encode.ts';
-import {
-    defaultExternalToolsConfig,
-    externalCapabilityUsable,
-    normalizeExternalToolsConfig,
-} from './tools/ai-external-tools.ts';
+import {externalCapabilityUsable} from './tools/ai-external-tools.ts';
+import {createExternalToolsCache} from './tools/external-tools-cache.ts';
 
 // isArtifactPath / normalizeReadRoot / userNamedPath 已随读授权链迁
 // compose/tools-factory.ts（B11），主文件不再直接使用（import 列表里不许夹注释——
@@ -337,6 +334,8 @@ import {createAgentDomain} from './compose/agent-factory.ts';
 import {createAISidechat} from './chat/ai-sidechat.ts';
 import {forkMessages, forkSettings} from './session/ai-session-fork.ts';
 import {createAISessionSend} from './session/ai-session-send.ts';
+import {createSteward} from './steward/panel.ts';
+import {stewardTarget} from './steward/context.ts';
 import {createAIPlanCleanup} from './session/ai-plan-cleanup.ts';
 import {compactThresholdOf} from './chat/ai-compact.ts';
 import {mcpNotesBlock} from './tools/ai-mcp.ts';
@@ -383,6 +382,7 @@ export function createAIPanel(options: AIPanelOptions) {
     const dockParent = opts.dockParent;
     const overlayParent = opts.overlayParent;
     const backend = opts.backend || {};
+    let steward: ReturnType<typeof createSteward> | undefined;
     // 编排适配器（宿主注入）：工具表裁剪、执行分支、写闸与票据都由它统一处理。
     // 面板不认识 App/会话列表之外的编排内部结构，这保证 ai/ 不反向依赖 orchestration/ 域实现。
     const orchestration = opts.orchestration || null;
@@ -2146,7 +2146,7 @@ export function createAIPanel(options: AIPanelOptions) {
             chipsPopKind: () => chipsPopKind,
             clearMessageQueue: () => queueMod.clearAll(),
             applyTodosCollapseDefault: () => todosMod.applyDefaultCollapse(),
-            localClassifier: () => localClassifierMod,
+            localClassifier: () => ({...localClassifierMod, getSemanticReadiness: opts.getSemanticReadiness}),
             deliverAgentNotice: (...args: Parameters<typeof noticesMod.deliverAgentNotice>) => noticesMod.deliverAgentNotice(...args),
             getAttachments: (...args: Parameters<typeof getAttachments>) => getAttachments(...args),
         },
@@ -2182,6 +2182,8 @@ export function createAIPanel(options: AIPanelOptions) {
             rootOf: (session: any) => sessionScopeRoot(session),
             current: currentSession,
             currentOf: currentScopeOf,
+            snapshotRules: (session: any) => ensureProjectRules(true, session),
+            snapshotDirty: opts.isFileDirty,
         },
         session: {
             list: () => sessionList(),
@@ -2241,6 +2243,7 @@ export function createAIPanel(options: AIPanelOptions) {
         readTextFile,
         getConfig: () => config,
         getPluginClassifiers: getPluginCommandClassifiers,
+        getSemanticReadiness: opts.getSemanticReadiness,
         flash,
     });
 
@@ -2769,6 +2772,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // sessionOverride 可选（批次 E）：会话自己的 workspace 优先，会话可能属于别的仓库， 也可能是无工作区会话的沙盒。
     // 无会话根时保持旧的三级回落（窗口工作区 → 活动文件 父目录 → getScopeRoot），老宿主 / 面板未初始化时行为不变。
     function aiProjectRoot(sessionOverride?: any) {
+        if (sessionOverride?.[stewardTarget]) return sessionOverride[stewardTarget].root;
         const session = sessionOverride || currentSession();
         const root = sessionScopeRoot(session);
         if (root) return root;
@@ -2932,6 +2936,7 @@ export function createAIPanel(options: AIPanelOptions) {
     const sessionBackingWorkspace = (session: any) => backingWsMod.sessionBackingWorkspace(session);
 
     function sessionScopeRoot(session: any) {
+        if (session?.[stewardTarget]) return session[stewardTarget].root;
         return scopeRootOf(session || currentSession(), {
             windowWorkspace: getWindowWorkspaceForScope(),
             activeFileDir: getActiveFileDirForScope(),
@@ -2958,6 +2963,7 @@ export function createAIPanel(options: AIPanelOptions) {
         if (!root) throw new Error('当前没有工作区范围，请先打开文件或文件夹');
         const path = absolute ? aiNormalizePath(rel) : aiNormalizePath(aiJoinPath(root, rel));
         if (!aiPathInside(root, path)) {
+            if (session?.[stewardTarget]) throw new Error('路径超出本次授权目标');
             // 读工具（read_file / list_dir）捕获该标记走授权链 resolveReadPathWithApproval；写工具经 resolveWritePath 捕获后继续走既有 diff 审批管线。
             const err: any = new Error('路径超出工作区范围：' + rel);
             err.outOfWorkspace = true;
@@ -3091,34 +3097,13 @@ export function createAIPanel(options: AIPanelOptions) {
         return config.appControlEnabled !== false;
     }
 
-    // ---- 外部工具来源（应用页面 → 外部工具；config 真源在 Go 的 external-tools.json）----
-    // 工具可见性与执行路由共用这一份缓存：provider 缺 key / MCP 绑定失效都按 off 处理。
-    let externalToolsConfig = defaultExternalToolsConfig();
-    let externalToolsConfigLoaded = false;
-    let externalToolsConfigPending: any = null;
-
-    async function loadExternalToolsConfig(force = false) {
-        if (!force && externalToolsConfigLoaded) return externalToolsConfig;
-        if (!externalToolsConfigPending) {
-            externalToolsConfigPending = (async () => {
-                try {
-                    if (typeof backend.ToolsConfigGetV2 === 'function') {
-                        externalToolsConfig = normalizeExternalToolsConfig(await backend.ToolsConfigGetV2());
-                        externalToolsConfigLoaded = true;
-                    }
-                } catch {
-                    // 读取失败保留默认值（搜索/抓取内置、其余关闭），不阻塞面板
-                } finally {
-                    externalToolsConfigPending = null;
-                }
-                return externalToolsConfig;
-            })();
-        }
-        return externalToolsConfigPending;
+    // 动作、可见性与工具执行统一读窗口级缓存。强制刷新不复用修改前的在途读取。
+    const externalToolsCache = createExternalToolsCache({
+        read: () => backend.ToolsConfigGetV2(),
+    });
+    function loadExternalToolsConfig(force = false) {
+        return externalToolsCache.load(force);
     }
-
-    // 外部能力来源的三个读口经 toolsFunctions（compose/tools-functions-factory.ts）：externalToolsConfig 是 let，
-    // 工厂内仍经 getter 读，用户改绑定的开关立刻生效。
 
     // 桌面控制可用性的真身判定：只看工具数会把「已安装但 server 启动失败」误报成「尚未安装」，
     // 而界面上没有安装按钮（开关即安装）。这里把 mcp.json 的 windows 行与 MCP 快照的 state/lastError 一起看。
@@ -3441,6 +3426,7 @@ export function createAIPanel(options: AIPanelOptions) {
             branch: aiTextOf(info && info.branch),
             stat: aiTextOf(info && info.stat),
             carry: !!(info && info.carry),
+            provider: aiTextOf(info && info.provider),
             slug: aiTextOf(info && info.slug),
             // 必填原因（create / discard）：审批卡首要信息，让用户看到「为什么」而不只是「做什么」
             reason: aiTextOf(info && info.reason),
@@ -3509,7 +3495,7 @@ export function createAIPanel(options: AIPanelOptions) {
         } catch (e) {
             return '开关未改变：' + ((e as Error)?.message || e);
         }
-        externalToolsConfig = normalizeExternalToolsConfig(await backend.ToolsConfigGetV2());
+        await externalToolsCache.refreshAfterWrite();
         return enabled
             ? '用户已批准：跨 harness 消息已开启（应用页面 → 外部工具 可随时关闭）。'
             : '用户已批准：跨 harness 消息已关闭。';
@@ -3602,7 +3588,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         note: (sessionId: any, text: any) => noteForSession(sessionId, text),
         scopeOf: (session: any) => currentScopeOf(session),
         scopeRootOf: (session: any) => sessionScopeRoot(session),
-        ensureProjectRules: () => ensureProjectRules(false),
+        ensureProjectRules: (session?: any) => ensureProjectRules(false, session),
         managedEnvVarNames: () => managedEnvVarNames(),
         matchCommandApproval: (session: any, cmd: any, cwd: any) => matchCommandApproval(session, cmd, cwd),
         gitFlowTokenFor: (sessionId: any) => gitFlowTokenFor(sessionId),
@@ -3611,7 +3597,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         persistApprovalMutation: (...args: Parameters<typeof persistApprovalMutation>) => persistApprovalMutation(...args),
         refreshToolWrap: (...args: Parameters<typeof refreshToolWrap>) => refreshToolWrap(...args),
         classifyLocal: (cmd: any, ctx: any) => localClassifierMod.classifyAll(cmd, ctx),
-        classifyRemote: (session: any, cmd: any, cwd: any, hint: any) => classifyCommandForAuto(session, cmd, cwd, hint),
+        getSemanticReadiness: opts.getSemanticReadiness,
+        classifyRemote: (session, cmd, cwd, hint, evidence) => classifyCommandForAuto(session, cmd, cwd, hint, evidence),
         markAutoApproved: (...args: Parameters<typeof markCommandAutoApproved>) => markCommandAutoApproved(...args),
         requestApproval: (...args: Parameters<typeof requestCommandApproval>) => requestCommandApproval(...args),
     });
@@ -3653,8 +3640,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     });
 
     // 旧名保留给宿主侧调用点（审批链两处 classify、停止生成一处 cancel）：语义一比一转发。
-    function classifyCommandForAuto(session: any, command: any, cwd: any, localContext: any) {
-        return autoClassifier.classify(session, command, cwd, localContext);
+    function classifyCommandForAuto(session: any, command: any, cwd: any, localContext: any, evidence?: any) {
+        return autoClassifier.classify(session, command, cwd, localContext, evidence);
     }
 
     function cancelClassifierJobs(sessionId: any) {
@@ -3699,8 +3686,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         // 否则用户先看到「已停止」，几秒后又冒出待审批卡片。
         if (toolHalted(toolMessage)) return Promise.resolve({approved: false, cancelled: true});
         // 档位竞态：判定发起后、卡片弹出前用户可能已把档位提升到完全权限（分类器最长等 12s）。只有命令通道会带 source
-        // （project / dangerous / classifier / scope…）；项目 ask 规则有意压过 full，其余来源在 full 下一律按当前档位直接放行。
-        if (scopeUpgradedToFull(currentScopeOf(session), info.source)) {
+        // （project / dangerous / classifier / scope…）；项目 ask 和本次分类器强制人工不参与 full 重判。
+        if (scopeUpgradedToFull(currentScopeOf(session), info.source, info.manualRequired === true)) {
             logPermission('command', info.command || '', 'allow', 'full',
                 '审批等待期间已提升到完全权限');
             flash('审批等待期间已切换到完全权限，命令自动放行');
@@ -3721,12 +3708,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             shell: aiTextOf(info.shell),
             remember: '',
             danger,
-            singleUse: info.singleUse === true || !!danger,
-            classifyNote: aiTextOf(info.classifyNote),
-            classifyInfo: normalizeClassifyInfo(info.classifyInfo),
-            // 端侧分类器转人工的来源标记（审计与导出用；用户裁定已不再回流学习）
-            askSource: aiTextOf(info.askSource),
-            classifyScore: Number(info.classifyScore) || 0,
+            singleUse: info.singleUse === true || info.manualRequired === true || !!danger,
+            ...normalizeApprovalEvidence(info),
         };
         toolMessage.approval = approval;
         toolMessage.status = 'pending';
@@ -3734,7 +3717,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         persistSessions();
         refreshToolWrap(session, toolMessage);
         const key = toolMessage.toolCallId || aiNowId('approval-');
-        const entry = {session, toolMessage, resolve: null, approval};
+        const entry = {session, toolMessage, resolve: null, approval, evidenceCurrent: info.evidenceCurrent};
         pendingRegistry.register(key, entry);
         updateComposerTakeover(true);
         renderSessionList();
@@ -3902,7 +3885,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         scopeOf: (session: any) => currentScopeOf(session),
         isFileDirty: (path: any) => isFileDirty(path),
         isAutoWriteRisky: (path: any, session: any) => isAutoWriteRisky(path, session),
-        projectRules: (force: any) => ensureProjectRules(force),
+        projectRules: (force: any, session?: any) => ensureProjectRules(force, session),
         toolHalted: (toolMessage: any) => toolHalted(toolMessage),
         relPathOf: (root: any, path: any) => aiRelPath(root, path),
         scopeRootOf: (session: any) => sessionScopeRoot(session),
@@ -3946,7 +3929,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     // 批准后逐条 DeleteEntryRecycle（一律进回收站，不退化成直删），单条失败不中断；执行协调在 tools/ai-delete-exec.ts。
     const deleteExecMod = createAIDeleteExec({
         scopeOf: (session: any) => currentScopeOf(session),
-        projectRules: (force: any) => ensureProjectRules(force),
+        projectRules: (force: any, session?: any) => ensureProjectRules(force, session),
         toolHalted: (toolMessage: any) => toolHalted(toolMessage),
         scopeRootOf: (session: any) => sessionScopeRoot(session),
         relPathOf: (root: any, path: any) => aiRelPath(root, path),
@@ -3984,8 +3967,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         mcp: {
             mod: mcpMod,
             logActivity: (...args: Parameters<typeof toolsFunctions.mcpLogActivity>) => toolsFunctions.mcpLogActivity(...args),
-            // externalToolsConfig 是 let（用户改绑定要立刻生效）：传 getter 保活引用，不拍快照。
-            config: () => externalToolsConfig,
+            // 用户改绑定要立刻生效：传 getter 保活引用，不拍快照。
+            config: externalToolsCache.current,
             toolNames: (...args: Parameters<typeof toolsFunctions.externalMcpToolNames>) => toolsFunctions.externalMcpToolNames(...args),
             publicNameOf: (...args: Parameters<typeof mcpMod.publicNameOf>) => mcpMod.publicNameOf(...args),
             providerHost: (...args: Parameters<typeof toolsFunctions.externalProviderHost>) => toolsFunctions.externalProviderHost(...args),
@@ -4339,7 +4322,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     // ② streamOf / compactOf / sessionById / refreshToolWrap 这类几十处引用的查询函数，改调用点不划算，留壳 diff 面最小。
     function streamOf(sessionId: any) { return turnDomain.streamOf(sessionId); }
     function compactOf(sessionId: any) { return turnDomain.compactOf(sessionId); }
-    function sessionById(id: any) { return turnDomain.sessionById(id); }
+    function sessionById(id: any) { return steward?.byId(id) || turnDomain.sessionById(id); }
     function syncCtxCompactButton() { turnDomain.syncCtxCompactButton(); }
     function setStreamingUI() { turnDomain.setStreamingUI(); }
     function setCtxGate(next: any) { turnDomain.setCtxGate(next); }
@@ -6120,7 +6103,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         // 斜杠命令只发正文（第二参 ev 是键盘事件，命令路径没有）——deps 声明也只收 text。
         sendComposerMessage: (text: any) => composerMod.sendComposerMessage(text),
         sendBridgeMessage: (participant, content, replyTo) => sendBridgeMessageFromSession({backend, session: currentSession(), pending: sessionsPending(), participant, content, replyTo}),
-        createWorktree: (label: any) => worktreeMod.createForSession(currentSession(), label),
+        createWorktree: (label: string, opts?: {provider: 'snapshot'}) => worktreeMod.createForSession(currentSession(), label, opts),
     });
     const hideSlash = () => slashMod.hideSlash();
     const updateSlash = () => slashMod.updateSlash();
@@ -7015,7 +6998,12 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
 
     // ---------- 初始化 ----------
 
+    steward = createSteward({
+        panel, backend, toolsForScope, executeTool, decideApproval, cancelPendingApprovals,
+        runHostAppAction, showBrowserTab, closeBrowserTab, getWindowWorkspaceForScope,
+    });
     function init() {
+        steward?.mount();
         // 会话还没从磁盘读出来时不要替用户决定「当前会话」：占位列表的第一项不是上次打开的
         // 会话，写进 activeSessionId 会造成启动瞬间串台（真正的会话要等读盘完成才出现）。
         if (!sessionsPending() && (!activeSessionId() || !sessionList().some((s: any) => s.id === activeSessionId()))) {
@@ -7149,8 +7137,8 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         flash,
         mcp: () => mcpMod,
         mcpSettings: () => mcpSettingsMod,
-        // externalToolsConfig / desktopAvail 是 let（用户改动要立刻生效）：getter 保活，不拍快照
-        externalToolsConfig: () => externalToolsConfig,
+        // 外部配置和桌面可用性随设置变化：getter 保活，不拍快照
+        externalToolsConfig: externalToolsCache.current,
         desktopAvail: () => desktopAvail,
         desktopInstalledCount: () => desktopMod.installedCount(),
         requestCommandApproval: (...args: Parameters<typeof requestCommandApproval>) => requestCommandApproval(...args),
@@ -7273,7 +7261,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
             // 外部能力来源（B9 收编五工具）：config 是 let，getter 保活引用不拍快照。
             externalModeOf: toolsFunctions.externalModeOf,
             externalProviderHost: toolsFunctions.externalProviderHost,
-            externalConfig: () => externalToolsConfig,
+            externalConfig: externalToolsCache.current,
             loadExternalConfig: () => loadExternalToolsConfig(),
             invokeExternalMcp: (...args: Parameters<typeof invokeExternalMcp>) => invokeExternalMcp(...args),
             capabilityChain: (...args: Parameters<typeof capabilityChain>) => capabilityChain(...args),
@@ -7378,7 +7366,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
     // 跨 harness 消息信箱（入站消费端）：Go 侧认领 + 回执，这里只把消息送进既有 notices 管道。
     // 开关镜像读 externalToolsConfig；关掉时本分支直接返回，不打后端。
     const bridgeMailbox = createAIBridgeMailbox({
-        enabled: () => externalToolsConfig.bridgeMailboxEnabled === true,
+        enabled: () => externalToolsCache.current().bridgeMailboxEnabled === true,
         ownedSessionIds: () => sessionList().map((s: any) => s.id),
         take: (ids) => backend.BridgeTake(ids),
         ack: (id, status) => backend.BridgeAck(id, status), autoReply: (sid, participant, id, text) => backend.BridgeOutbound(participant, text, id, sid),
@@ -7639,7 +7627,7 @@ async function requestApproval(session: any, toolMessage: any, info: any) {
         },
         // 外部工具（应用页面 → 外部工具 / 能力来源路由）
         getMcpToolDefs: () => mcpMod.mcpToolDefs(),
-        getExternalToolsConfig: () => externalToolsConfig,
+        getExternalToolsConfig: externalToolsCache.current,
         refreshExternalTools: () => loadExternalToolsConfig(true),
         refreshMcpConfig: () => Promise.resolve(mcpMod.refresh()).then(() => {
             // render() 含 loadConfig（重读 mcp.json）：安装示例 / 桌面配置写盘后必须走它，

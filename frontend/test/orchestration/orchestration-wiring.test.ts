@@ -159,7 +159,7 @@ test('harness 跨根事件、看板旧回包与旧 attempt 归档都有防护', 
     assert.match(subscribe, /isMultiWorkspace\(\) && !acceptsWorkspace/, '非 harness 仍需按工作区过滤');
     assert.match(domain, /seq !== refreshSeq/, '看板重叠刷新必须只让最后一次回写');
     assert.match(domain, /b\.title \|\| '', b\.deadline/, '详情签名必须覆盖标题与剩余时间');
-    assert.match(domain, /close\.setAttribute\('aria-label', '关闭'\)/, '弹窗关闭按钮必须有可用名称');
+    // 弹窗关闭按钮、Esc、回焦和可用名称由 test/core/ui-consumers.test.ts 通过 runTool 真 DOM 覆盖。
     const css = read('orchestration/orchestration.css');
     assert.match(css, /@container \(max-width: 1000px\)[\s\S]{0,500}flex: 0 0 auto/,
         '窄宽度目录必须固定内容高度，不能被详情压扁');

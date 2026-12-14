@@ -156,7 +156,7 @@ export function createAIDesktopOpsView(deps: DesktopOpsViewDeps) {
                 if (result.wasActive && await result.released && !deps.desktop.activeOn(session)) deps.flash('已退出控制模式');
             });
             actions.append(exitBtn);
-            // 凭据入口只在本轮控制有归属标识时出现（Python 适配器没有凭据通道）。
+            // 凭据入口只在本轮控制有归属标识时出现（用户自备的桌面服务没有凭据通道）。
             const owner = trackOwner(session, true);
             if (credential && owner) {
                 const refs = credential.refsOf(owner);

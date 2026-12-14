@@ -45,14 +45,15 @@ function attachedNote(image: McpImageRef): string {
 /**
  * 按图指点位的说明：模型收到的是归一化之后的图（大屏会被缩小），image_loc 必须按这张图计。
  * 不把尺寸告诉模型，它只能拿原图尺寸去猜，点会偏出去（三个模型实测里点偏 11–17 像素的来源之一）。
+ * 结果第一行还写着原始尺寸，实机里模型照样拿它去换算——这里把话说死：只认这张图的尺寸。
  * 纯函数：尺寸拿不到（0 / 缺省）时返回空串，不编造。
  */
 export function imagePointNote(width: unknown, height: unknown): string {
     const w = Math.round(Number(width) || 0);
     const h = Math.round(Number(height) || 0);
     if (!(w > 0 && h > 0)) return '';
-    return '[这张图是 ' + w + '×' + h + '：要在图上某处点击或输入，传 image_loc=[x,y] 与 image_size=[' + w + ',' + h
-        + ']（按你看到的这张图计），换算成屏幕坐标由执行器完成。]';
+    return '[这张图发给你时是 ' + w + '×' + h + '：在图上指哪就按这张图量，传 image_loc=[x,y] 与 image_size=[' + w + ',' + h
+        + ']；不要拿结果第一行的原始尺寸自己换算，缩放与原点由执行器处理。]';
 }
 
 /**

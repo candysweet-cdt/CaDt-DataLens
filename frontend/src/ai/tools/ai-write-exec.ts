@@ -83,7 +83,7 @@ export type AIWriteExecDeps = {
     /** 自动写风险合成（路径敏感 / 体量等）。 */
     isAutoWriteRisky: (path: string, session: WriteSession) => boolean;
     /** 项目权限规则（惰性读盘）。 */
-    projectRules: (force?: boolean) => Promise<AIPermissionRules>;
+    projectRules: (force?: boolean, session?: WriteSession) => Promise<AIPermissionRules>;
     /** 轮次是否已被用户停止 / 终止。 */
     toolHalted: (toolMessage: ToolMessageLike) => boolean;
     /** 相对会话根的路径。 */
@@ -136,7 +136,7 @@ export function createAIWriteExec(deps: AIWriteExecDeps) {
         const scope = deps.scopeOf(session);
         const dirty = deps.isFileDirty(info.path);
         const risky = dirty || deps.isAutoWriteRisky(info.path, session);
-        const rules = await deps.projectRules(false);
+        const rules = await deps.projectRules(false, session);
         // 规则 / 审批 await 期间用户可能已按停止：不再落盘（同 run_command 的停止闸门）
         if (deps.toolHalted(toolMessage)) {
             toolMessage.status = 'error';

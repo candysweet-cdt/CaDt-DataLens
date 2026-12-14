@@ -9,7 +9,6 @@ package main
 import (
 	"embed"
 
-	"datalens/internal/desktopmcp"
 	"datalens/internal/gitguard"
 	"datalens/internal/mcp"
 	"datalens/internal/mcpsamples"
@@ -26,11 +25,6 @@ var skillAssets embed.FS
 //go:embed docs/mcp-samples/tts-sapi.ps1 docs/mcp-samples/ocr-windows.ps1 docs/mcp-samples/asr-whisper.py
 var mcpSampleFS embed.FS
 
-// ---- 内置桌面控制组件（原 desktop_mcp.go）----
-
-//go:embed docs/mcp-desktop/windows_mcp-0.8.9+p5-py3-none-any.whl
-var desktopMcpFS embed.FS
-
 // ---- 内置 Git 守卫脚本（与四个 harness 共用同一份规则真源）----
 
 //go:embed tools/hooks/git-guard.mjs
@@ -44,14 +38,10 @@ func init() {
 	gitguard.Embedded = gitGuardFS
 
 	mcpsamples.Embedded = mcpSampleFS
-	// 启动前自愈在 prepareMCPServers 里组合注入（与内置桌面 wheel 共用一个
-	// mcp.PrepareServer 钩子）：脚本被存储清理删掉 / 版本升级换了目录时，按 mcp.json
-	// 里的原路径补回，否则已注册的示例服务器会初始化失败十次后放弃
-	// （见 storage specs 的 builtin-mcp-samples）。
-
-	desktopmcp.Embedded = desktopMcpFS
-	// 内置示例自愈（prepareMCPServers）在 app_core.go 的 NewApp 里随 mcp.Client 注入；
-	// 桌面组件的日志与安装进度事件也随 desktopmcp.Deps 注入（mcpDesktopDeps）。
+	// 启动前自愈在 app_core.go 的 NewApp 里随 mcp.Client 注入（mcp.Deps.PrepareServer）：
+	// 脚本被存储清理删掉 / 版本升级换了目录时，按配置里的原路径补回，否则已注册的示例
+	// 服务器会初始化失败十次后放弃（见 storage specs 的 builtin-mcp-samples）。
+	// 内置桌面执行器是同一个 exe 起的子进程，没有需要释放与自愈的资源。
 }
 
 // MCPInstallSample 覆盖内嵌 *mcpsamples.Samples 的提升方法：释放脚本 + 写盘之后，把 mcp.json
@@ -78,10 +68,4 @@ func (a *App) MCPInstallSample(id string) (map[string]interface{}, error) {
 		writeAppLog("warn", "MCP 示例安装后应用配置失败：%v", err)
 	}
 	return result, nil
-}
-
-// prepareMCPServers 是所有内嵌 MCP 资源家族共用的 spawn 前自愈入口。
-func prepareMCPServers(cfg mcp.MCPServerConfig, deps mcpsamples.Deps, desktopDeps desktopmcp.Deps) {
-	mcpsamples.EnsureServerScript(cfg, deps)
-	desktopmcp.EnsureServerWheel(cfg, desktopDeps)
 }

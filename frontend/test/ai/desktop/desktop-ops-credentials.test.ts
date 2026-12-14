@@ -102,7 +102,7 @@ test('控制中显示入口；保管后工具栏列出引用，通知只含引�
     }
 });
 
-test('拿不到本轮控制标识（Python 适配器）时没有凭据入口', () => {
+test('拿不到本轮控制标识（自备的桌面服务）时没有凭据入口', () => {
     const created: any[] = [];
     const restore = installDom(created);
     try {

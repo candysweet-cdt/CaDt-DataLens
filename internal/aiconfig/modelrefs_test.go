@@ -51,6 +51,9 @@ func TestParseModelRefsOK(t *testing.T) {
 }
 
 func TestParseModelRefsErrors(t *testing.T) {
+	if _, err := parseModelRefs(""); !errors.Is(err, ErrNoProfiles) {
+		t.Fatalf("首次启动未配置：%v", err)
+	}
 	if _, err := parseModelRefs(`{"profiles":[{"id":"","models":[]}]}`); !errors.Is(err, ErrNoProfiles) {
 		t.Errorf("空配置应报 ErrNoProfiles，实际 %v", err)
 	}

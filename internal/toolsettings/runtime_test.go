@@ -11,7 +11,9 @@ import (
 	"datalens/internal/toolconfig"
 )
 
-func TestDefaultGoPreservesLegacyPythonUntilUninstall(t *testing.T) {
+// 旧 Python 执行器留下的来源行：不再启动，由内置执行器接管，同名工具的勾选继承过来；
+// 通用保存不动磁盘上那一行。
+func TestDefaultTakesOverLegacyPythonRow(t *testing.T) {
 	svc, r := runtimePair(t, t.TempDir())
 	legacy := mcp.MCPServerConfig{Command: "uvx", EnabledTools: []string{"Find"}}
 	if err := r.MCPServersSave(mcp.MCPConfig{MCPServers: map[string]mcp.MCPServerConfig{"windows": legacy}}); err != nil {
@@ -23,90 +25,97 @@ func TestDefaultGoPreservesLegacyPythonUntilUninstall(t *testing.T) {
 		return mcp.MCPServerConfig{Command: "self", EnabledTools: names}, nil
 	}
 	cfg, err := r.MCPServers()
-	if err != nil || !cfg.DesktopGo || !cfg.DesktopPythonInstalled || !reflect.DeepEqual(cfg.MCPServers["windows"].EnabledTools, legacy.EnabledTools) {
+	if err != nil || !cfg.DesktopGo || !reflect.DeepEqual(cfg.MCPServers["windows"].EnabledTools, legacy.EnabledTools) {
 		t.Fatal(cfg, err)
 	}
-	cfg.DesktopEdit = "uninstall-python"
+	if row := cfg.MCPServers["windows"]; row.Command != "self" || row.Enabled == nil || *row.Enabled {
+		t.Fatal("旧 Python 行不应再进入运行态，开关默认关闭：", row)
+	}
 	if err := r.MCPServersSave(cfg); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err = r.MCPServers()
-	if err != nil || !cfg.DesktopGo || cfg.DesktopPythonInstalled || cfg.MCPServers["windows"].Command != "self" {
-		t.Fatal(cfg, err)
+	if stored, err := r.ReadToolsConfig(); err != nil || stored.Sources["windows"].Command != "uvx" {
+		t.Fatal("通用保存不应改写磁盘上的来源行：", stored.Sources, err)
 	}
 }
 
-func TestDesktopDefaultAndUninstall(t *testing.T) {
-	svc, r := runtimePair(t, t.TempDir())
-	svc.deps.DesktopWorker = func(names []string) (mcp.MCPServerConfig, error) {
-		return mcp.MCPServerConfig{Command: "self", EnabledTools: names}, nil
+// Python 执行器还在时「切回 Python」留下的偏好（selected=false）：没有自备来源就落到内置
+// 执行器，开关与工具勾选沿用已保存的；有自备来源则保持不接管。
+func TestLegacyPythonChoiceFallsBackToBuiltin(t *testing.T) {
+	root := t.TempDir()
+	svc, r := runtimePair(t, root)
+	// 先在没有内置执行器的依赖下建一份空配置，下面的改写才有文件可读。
+	if err := r.MCPServersSave(mcp.MCPConfig{}); err != nil {
+		t.Fatal(err)
 	}
 	svc.deps.DesktopDefaults = []string{"Observe", "Find"}
 	svc.deps.ManagedPython = func(cmd string, _ []string) bool { return cmd == "uvx" }
-	read := func() mcp.MCPConfig {
-		cfg, e := r.MCPServers()
-		if e != nil {
-			t.Fatal(e)
-		}
-		return cfg
+	svc.deps.DesktopWorker = func(names []string) (mcp.MCPServerConfig, error) {
+		return mcp.MCPServerConfig{Command: "self", EnabledTools: names}, nil
 	}
-	save := func(cfg mcp.MCPConfig, edit string) {
-		cfg.DesktopEdit = edit
-		if err := r.MCPServersSave(cfg); err != nil {
+	setChoice := func(selected bool, sources map[string]mcp.MCPServerConfig) {
+		path := filepath.Join(root, "tools.json")
+		cfg, err := toolconfig.Read(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Sources = map[string]toolconfig.Source{}
+		for name, server := range sources {
+			cfg.Sources[name] = toV2Source(server, toolconfig.Source{})
+		}
+		cfg.DesktopGo = &toolconfig.DesktopGo{Selected: selected, Enabled: true, EnabledTools: []string{"Act"}}
+		if err := toolconfig.Write(path, cfg); err != nil {
 			t.Fatal(err)
 		}
 	}
-	cfg := read()
-	if !cfg.DesktopGo || *cfg.MCPServers["windows"].Enabled || len(cfg.MCPServers["windows"].EnabledTools) != 2 {
-		t.Fatal(cfg)
+
+	setChoice(false, nil)
+	cfg, err := r.MCPServers()
+	if row := cfg.MCPServers["windows"]; err != nil || !cfg.DesktopGo || row.Command != "self" || row.Enabled == nil || !*row.Enabled ||
+		!reflect.DeepEqual(row.EnabledTools, []string{"Act"}) {
+		t.Fatal("应落到内置执行器并沿用已保存的开关与勾选：", cfg, err)
 	}
-	save(cfg, "python")
-	cfg = read()
-	if cfg.DesktopGo {
-		t.Fatal("explicit python ignored")
+
+	custom := map[string]mcp.MCPServerConfig{"windows": {Command: "custom", EnabledTools: []string{"Snapshot"}}}
+	setChoice(false, custom)
+	if cfg, err = r.MCPServers(); err != nil || cfg.DesktopGo || cfg.MCPServers["windows"].Command != "custom" {
+		t.Fatal("有自备来源时保持不接管：", cfg, err)
 	}
-	cfg.MCPServers["windows"] = mcp.MCPServerConfig{Command: "custom"}
-	save(cfg, "")
-	if r.MCPServersSave(mcp.MCPConfig{DesktopEdit: "uninstall-python"}) == nil {
-		t.Fatal("deleted custom")
-	}
-	cfg.MCPServers["windows"] = mcp.MCPServerConfig{Command: "uvx"}
-	cfg.MCPServers["other"] = mcp.MCPServerConfig{Command: "keep"}
-	save(cfg, "")
-	if !read().DesktopPythonInstalled {
-		t.Fatal("missing installation")
-	}
-	save(read(), "uninstall-python")
-	cfg = read()
-	if !cfg.DesktopGo || cfg.DesktopPythonInstalled || cfg.MCPServers["other"].Command != "keep" {
-		t.Fatal(cfg)
-	}
-	save(cfg, "python")
-	if _, ok := read().MCPServers["windows"]; ok {
-		t.Fatal("resurrected")
+	setChoice(true, custom)
+	if cfg, err = r.MCPServers(); err != nil || !cfg.DesktopGo || cfg.MCPServers["windows"].Command != "self" {
+		t.Fatal("偏好里明确选过内置执行器才接管自备来源：", cfg, err)
 	}
 }
 
-func TestDesktopSwitchEmptyConfig(t *testing.T) {
+func TestDesktopUpdateOnFreshConfig(t *testing.T) {
 	svc, r := runtimePair(t, t.TempDir())
 	svc.deps.DesktopWorker = func(names []string) (mcp.MCPServerConfig, error) {
 		return mcp.MCPServerConfig{Command: "self.exe", Args: []string{"--desktop-worker"}, EnabledTools: names}, nil
 	}
-	if err := r.MCPServersSave(mcp.MCPConfig{DesktopEdit: "go"}); err != nil {
-		t.Fatal(err)
-	}
+	svc.deps.DesktopDefaults = []string{"Observe"}
+	// 还没保存过任何配置：内置执行器按默认清单预选，开关关闭。
 	cfg, err := r.MCPServers()
 	if err != nil || !cfg.DesktopGo {
 		t.Fatal(cfg, err)
 	}
 	w := cfg.MCPServers["windows"]
-	if w.Enabled == nil || *w.Enabled || len(w.EnabledTools) != 0 {
+	if w.Enabled == nil || *w.Enabled || !reflect.DeepEqual(w.EnabledTools, []string{"Observe"}) {
 		t.Fatal(w)
 	}
+	cfg.DesktopEdit = "update"
+	// 停用时可以清空勾选。
+	w.Enabled, w.EnabledTools = nil, nil
+	cfg.MCPServers["windows"] = w
+	if err := r.MCPServersSave(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if stored, err := r.ReadToolsConfig(); err != nil || stored.DesktopGo == nil || stored.DesktopGo.Enabled || len(stored.DesktopGo.EnabledTools) != 0 {
+		t.Fatal(stored.DesktopGo, err)
+	}
+	// 启用时至少留一项。
 	on := true
 	w.Enabled = &on
 	cfg.MCPServers["windows"] = w
-	cfg.DesktopEdit = "update"
 	if r.MCPServersSave(cfg) == nil {
 		t.Fatal("不允许零工具启用")
 	}
@@ -115,18 +124,20 @@ func TestDesktopSwitchEmptyConfig(t *testing.T) {
 	if err := r.MCPServersSave(cfg); err != nil {
 		t.Fatal(err)
 	}
-	cfg.DesktopEdit = "python"
-	if err := r.MCPServersSave(cfg); err != nil {
-		t.Fatal(err)
+	if stored, err := r.ReadToolsConfig(); err != nil || stored.DesktopGo == nil || !stored.DesktopGo.Enabled || !reflect.DeepEqual(stored.DesktopGo.EnabledTools, []string{"Observe"}) {
+		t.Fatal(stored.DesktopGo, err)
 	}
-	if orig, err := r.MCPServers(); err != nil || orig.DesktopGo || len(orig.MCPServers) != 0 {
-		t.Fatal(orig, err)
+	// 已没有第二种内置执行器可切。
+	cfg.MCPServers["windows"] = mcp.MCPServerConfig{EnabledTools: []string{"Observe"}}
+	cfg.DesktopEdit = "python"
+	if r.MCPServersSave(cfg) == nil {
+		t.Fatal("不应再接受切换执行器的指令")
 	}
 }
 
-func TestDesktopSwitchPreservesOriginalSource(t *testing.T) {
-	root := t.TempDir()
-	svc, r := runtimePair(t, root)
+// 偏好更新不动 tools.json 里留着的那一行；别的窗口拿旧卡片写入会被拒。
+func TestDesktopUpdateKeepsStoredSource(t *testing.T) {
+	svc, r := runtimePair(t, t.TempDir())
 	svc.deps.DesktopWorker = func(names []string) (mcp.MCPServerConfig, error) {
 		row := mcp.MCPServerConfig{Command: "self.exe", Args: []string{"--desktop-worker"}}
 		for _, n := range names {
@@ -153,14 +164,16 @@ func TestDesktopSwitchPreservesOriginalSource(t *testing.T) {
 	base := read()
 	base.MCPServers["windows"] = mcp.MCPServerConfig{Command: "uvx", Args: []string{"--no-control"}, Notes: "mine", Env: map[string]string{"A": "B"}, EnabledTools: []string{"Find", "PowerShell"}}
 	save(base, "")
-	original := read()
-	save(original, "go")
+	stale := read()
+
+	svc.deps.DesktopDefaults = []string{"Observe"}
+	svc.deps.ManagedPython = func(cmd string, _ []string) bool { return cmd == "uvx" }
 	goCfg := read()
 	w := goCfg.MCPServers["windows"]
 	if !goCfg.DesktopGo || w.Enabled == nil || *w.Enabled || !reflect.DeepEqual(w.EnabledTools, []string{"Find"}) || len(w.Env) != 0 {
 		t.Fatal(goCfg)
 	}
-	if c.MCPWriteConfig(original) == nil {
+	if c.MCPWriteConfig(stale) == nil {
 		t.Fatal("旧窗口覆盖了执行器")
 	}
 	on := true
@@ -172,13 +185,42 @@ func TestDesktopSwitchPreservesOriginalSource(t *testing.T) {
 	if row := read().MCPServers["windows"]; !*row.Enabled || !reflect.DeepEqual(row.EnabledTools, []string{"Act"}) {
 		t.Fatal(row)
 	}
-	save(read(), "python")
-	if after := read(); !reflect.DeepEqual(original, after) {
-		t.Fatal(original, after)
+	// 磁盘上留着的那一行原样未动，偏好里只有开关与工具勾选。
+	stored, err := r.ReadToolsConfig()
+	if err != nil {
+		t.Fatal(err)
 	}
-	save(read(), "go")
-	if row := read().MCPServers["windows"]; *row.Enabled || !reflect.DeepEqual(row.EnabledTools, []string{"Act"}) {
+	if src := stored.Sources["windows"]; src.Command != "uvx" || !reflect.DeepEqual(src.EnabledTools, []string{"Find", "PowerShell"}) || src.Env["A"] != "B" {
+		t.Fatal(src)
+	}
+	if pref := stored.DesktopGo; pref == nil || !pref.Selected || !pref.Enabled || !reflect.DeepEqual(pref.EnabledTools, []string{"Act"}) {
+		t.Fatal(pref)
+	}
+}
+
+// 用户自备的 windows 服务：内置执行器不接管这个名字，照旧按用户配置运行。
+func TestBuiltinLeavesCustomSourceAlone(t *testing.T) {
+	svc, r := runtimePair(t, t.TempDir())
+	custom := mcp.MCPServerConfig{Command: "custom", Args: []string{"serve"}, EnabledTools: []string{"Snapshot"}}
+	servers := map[string]mcp.MCPServerConfig{"windows": custom, "other": {Command: "keep"}}
+	if err := r.MCPServersSave(mcp.MCPConfig{MCPServers: servers}); err != nil {
+		t.Fatal(err)
+	}
+	svc.deps.DesktopWorker = func(names []string) (mcp.MCPServerConfig, error) {
+		return mcp.MCPServerConfig{Command: "self", EnabledTools: names}, nil
+	}
+	svc.deps.DesktopDefaults = []string{"Observe", "Find"}
+	svc.deps.ManagedPython = func(cmd string, _ []string) bool { return cmd == "uvx" }
+	cfg, err := r.MCPServers()
+	if err != nil || cfg.DesktopGo {
+		t.Fatal("有自备的 windows 来源时不应接管：", cfg, err)
+	}
+	if row := cfg.MCPServers["windows"]; row.Command != "custom" || !reflect.DeepEqual(row.Args, custom.Args) ||
+		!reflect.DeepEqual(row.EnabledTools, custom.EnabledTools) {
 		t.Fatal(row)
+	}
+	if cfg.MCPServers["other"].Command != "keep" {
+		t.Fatal(cfg.MCPServers)
 	}
 }
 

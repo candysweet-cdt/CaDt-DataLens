@@ -10,6 +10,7 @@
 //   bootstrapSessionProjections 在 view 之后、memberView 之前调用（原顺序）。
 //
 // 面板 API 一律经 getAiPanel() 动态取：面板可能被重建，捕获快照会指向旧实例。
+import {installPeerChat} from '../peerchat/view.ts';
 import {createAIGroupRuntime} from './ai-group-runtime.ts';
 import {createAIGroupSidebar} from './ai-group-sidebar.ts';
 import {createAIGroupView} from './ai-group-view.ts';
@@ -100,6 +101,7 @@ export function createAIGroupWiring(deps: AIGroupWiringDeps): AIGroupWiring {
             : {},
     });
     sidebar.bindSidebar();
+    installPeerChat(deps.backend);
 
     const view = createAIGroupView({
         runtime,

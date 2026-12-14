@@ -64,7 +64,7 @@ export type AppBundleDeps = {
     };
     /** 权限链：项目规则、权限档、动作审批、读授权。 */
     permissions: {
-        projectRules: (force: boolean) => Promise<unknown>;
+        projectRules: (force: boolean, session?: unknown) => Promise<unknown>;
         scopeOf: (session: unknown) => string;
         requestAction: (session: unknown, toolMessage: unknown, spec: unknown) => Promise<unknown>;
         readPath: (ctx: unknown, toolName: string, path: unknown) => Promise<{ok: boolean; message?: string}>;
@@ -149,7 +149,7 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
             }
             // 权限概览（只读）：现场探针问 decidePermission / 能力表，不维护静态矩阵
             if (action === 'get_permissions') {
-                const rules = await deps.permissions.projectRules(false);
+                const rules = await deps.permissions.projectRules(false, ctx?.session);
                 return deps.reports.permissions.permissionsText(ctx && ctx.session,
                     (input.params && typeof input.params === 'object') ? input.params : {}, rules);
             }

@@ -3,10 +3,9 @@
 // 依赖全部经 deps 注入（AI 面板、事件、确认框、表单控件都由 main 接线），
 // 本模块不 import main.js，也不在模块顶层抓 DOM。真正判定都在 Go Router。
 import {el} from '../core/dom.ts';
-import {createCheckbox, createInput, createTextarea} from '../core/ui/form-controls.ts';
+import {Button, IconButton, createCheckbox, createInput, createTextarea, createModal} from '../core/ui/public.ts';
 import {copyTextToClipboard} from '../core/clipboard.ts';
 import {iconSvg} from '../core/icons.ts';
-import {createModal} from '../core/ui/modal-shell.ts';
 import {isMultiWorkspace} from '../core/root-scope.ts';
 import {
     acceptsWorkspace, batchDoneRatio, batchStatusLabel, buildPlanRequest, computeAuditIdleMs, failureLabel,
@@ -143,9 +142,9 @@ export function createOrchestrationDomain(deps: OrchestrationDomainDeps) {
                     el('div', 'orch-muted', '确认后会立即执行；取消则本次动作不生效。'),
                 );
                 body.appendChild(box);
-                const cancel = iconButton('取消', '', 'dlg-btn', () => api.finish(false));
-                const ok = iconButton('确认执行', 'check', 'dlg-btn ' + (spec.danger ? 'danger' : 'primary'),
-                    () => api.finish(true));
+                const cancel = Button({label: '取消', onClick: () => api.finish(false)});
+                const ok = Button({label: '确认执行', icon: 'check', variant: spec.danger ? 'danger' : 'primary',
+                    onClick: () => api.finish(true)});
                 foot.append(el('span', 'orch-spacer'), cancel, ok);
             },
         };
@@ -178,10 +177,11 @@ export function createOrchestrationDomain(deps: OrchestrationDomainDeps) {
                 }
             });
             dlg.body.appendChild(el('div', 'orch-confirm-text', message));
-            const cancel = iconButton('取消', '', 'orch-btn', () => finish(false));
-            const ok = iconButton(okLabel || '确认', 'check', 'orch-btn ' + (variant === 'danger' ? 'danger' : 'primary'),
-                () => finish(true));
+            const cancel = Button({label: '取消', onClick: () => finish(false)});
+            const ok = Button({label: okLabel || '确认', icon: 'check', variant: variant === 'danger' ? 'danger' : 'primary',
+                onClick: () => finish(true)});
             dlg.foot.append(el('span', 'orch-spacer'), cancel, ok);
+            cancel.focus({preventScroll: true});
         });
     }
 
@@ -197,6 +197,7 @@ export function createOrchestrationDomain(deps: OrchestrationDomainDeps) {
         };
         const modal = createModal({
             id: 'orchestration-dialog',
+            restoreFocus: true,
             mask: 'auto',
             cardClass: ['orch-dialog'],
             onClose: () => { dismiss(); return true; },
@@ -207,9 +208,7 @@ export function createOrchestrationDomain(deps: OrchestrationDomainDeps) {
         const head = modal.el.head!;
         head.classList.add('orch-dialog-head');
         modal.el.title!.classList.add('orch-dialog-title');
-        const close = iconButton('', 'close', 'orch-icon-btn', () => closeDialog());
-        close.setAttribute('aria-label', '关闭');
-        close.dataset.tip = '关闭';
+        const close = IconButton({icon: 'close', accessibleName: '关闭', className: 'orch-icon-btn', onClick: closeDialog});
         head.appendChild(close);
         const body = modal.el.body;
         body.classList.add('orch-dialog-body');
@@ -1194,8 +1193,9 @@ ${affected}`,
             dlg.body.appendChild(el('div', 'orch-muted', message));
             const ta = createTextarea({value: initial || '', rows: 3}).control;
             dlg.body.appendChild(ta);
-            const cancel = iconButton('取消', '', 'orch-btn', () => { finish(''); dlg.close(); });
-            const ok = iconButton('提交', 'check', 'orch-btn primary', () => { const v = ta.value.trim(); finish(v); dlg.close(); });
+            const cancel = Button({label: '取消', onClick: () => { finish(''); dlg.close(); }});
+            const ok = Button({label: '提交', icon: 'check', variant: 'primary',
+                onClick: () => { const v = ta.value.trim(); finish(v); dlg.close(); }});
             dlg.foot.append(el('span', 'orch-spacer'), cancel, ok);
             setTimeout(() => ta.focus(), 0);
         });

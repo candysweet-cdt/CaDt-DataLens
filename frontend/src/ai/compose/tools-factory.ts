@@ -14,6 +14,7 @@
 // （externalToolsConfig / dismissedPlanApproval 等 `let`）只经 getter / setter 读写，不存副本。
 import {createAIMcp} from '../tools/ai-mcp.ts';
 import {createAIWorktree} from '../tools/ai-worktree.ts';
+import type {EditorSafety} from '../tools/isolation-provider.ts';
 import {createAIMcpSettings} from '../tools/ai-mcp-settings.ts';
 import {createExternalToolExec} from '../tools/ai-external-tool-exec.ts';
 import {createDesktopScreenshotAttach} from '../tools/ai-desktop-screenshot.ts';
@@ -66,7 +67,7 @@ export function createMcpModule(ports: McpPorts) {
 // ── 隔离工作区 ────────────────────────────────────────────────────────────────
 export type WorktreePorts = {
     backend: any;
-    scope: {
+    scope: Pick<EditorSafety,'snapshotRules' | 'snapshotDirty'> & {
         rootOf: (session: any) => string;
         current: () => any;
         currentOf: (...args: any[]) => any;
@@ -140,6 +141,8 @@ export function createWorktreeModule(ports: WorktreePorts) {
         getScopeRoot: (session) => getScopeRoot(session),
         currentSession,
         currentScopeOf,
+        snapshotRules: scope.snapshotRules,
+        snapshotDirty: scope.snapshotDirty,
         persistSessions,
         flash,
         requestPatchApproval: (...args: any[]) => requestPatchApproval(...args),

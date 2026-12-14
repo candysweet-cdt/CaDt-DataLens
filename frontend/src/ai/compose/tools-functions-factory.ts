@@ -111,7 +111,7 @@ export function createReadApprovalResolver(ports: ReadApprovalPorts): ReadApprov
         let decision = decidePermission({
             scope,
             kind: 'read',
-            rules: await ensureProjectRules(false),
+            rules: await ensureProjectRules(false, session),
             subject: writeRuleSubject(abs),
             // appdata 敏感路径：文本点名（named）不算授权——模型复述路径就能绕过审批卡；
             // 只认用户通过审批卡记住的读根 / 项目 allow 规则（covered），那是真正审核过的。
@@ -480,20 +480,21 @@ export type DesktopInputGuardDeps = {
 export function createDesktopInputGuard(deps: DesktopInputGuardDeps) {
     const {backend} = deps;
 
-    // 进入控制模式前的硬闸：桌面 server 的启动参数必须带 --no-control。
-    // 上游（windows-mcp 0.8.x）默认 --control，用 WH_KEYBOARD_LL / WH_MOUSE_LL 低级钩子做
-    // 「桌面所有权」：AI 操作期间吞掉全部物理键盘输入，且**只在 server 进程退出时释放**。
-    // 用户实测：AI 主动退出控制模式后键盘仍然失效，必须关掉应用才恢复——
-    // 因为我们的 exit 只清了前端状态，server 进程与它的钩子还挂着。
-    // 因此：旧配置（缺 --no-control）一律不许进入控制模式，先让用户点「更新配置」；
-    // 退出时再强制重启该 server，确保钩子立即释放。
+    // 进入控制模式前的硬闸，只认后端折算过的配置（MCPGetConfig）：
+    //   · 内置执行器（desktopGo=true）：这一行必须已启用、带至少一项勾选，且是宿主合成的
+    //     --desktop-worker 命令。放行的同时把本轮控制的归属交给后端（MCPDesktopControl /
+    //     MCPDesktopHeartbeat）：空闲回收、急停与心跳续期都靠它。
+    //   · 用户自备的 windows 服务：后端不接管，没有归属与心跳。上游 windows-mcp 默认 --control，
+    //     用 WH_KEYBOARD_LL / WH_MOUSE_LL 低级钩子做「桌面所有权」：AI 操作期间吞掉全部物理键盘
+    //     输入，且**只在 server 进程退出时释放**。用户实测：AI 主动退出控制模式后键盘仍然失效，
+    //     必须关掉应用才恢复。所以启动参数必须带 --no-control 才放行。
     return async function desktopInputGuard() {
         if (typeof backend.MCPGetConfig !== 'function') return {ok: true};
         try {
             const cfg = await backend.MCPGetConfig();
             const row = cfg && cfg.mcpServers && cfg.mcpServers[DESKTOP_MCP_SERVER];
             if (!row || !row.command) {
-                return {ok: false, message: '桌面控制尚未安装：请用户在 应用页面 → 外部工具 → 桌面控制 打开「启用桌面控制」开关（打开即安装内置组件）后再试。'};
+                return {ok: false, message: '桌面控制尚未启用：请用户在 应用页面 → 外部工具 → 桌面操作 打开「启用桌面控制」开关后再试。'};
             }
             const args = Array.isArray(row.args) ? row.args : [];
             if (cfg.desktopGo === true) {
@@ -504,14 +505,14 @@ export function createDesktopInputGuard(deps: DesktopInputGuardDeps) {
                         cancel: (id: string) => backend.MCPDesktopControl(id, false),
                         heartbeat: (id: string) => backend.MCPDesktopHeartbeat(id)};
                 }
-                return {ok: false, message: 'Go 桌面执行器未启用或配置无效。请在外部工具的桌面操作页勾选工具并启用。'};
+                return {ok: false, message: '桌面执行器未启用或配置无效。请在外部工具的桌面操作页勾选工具并启用。'};
             }
             if (!args.includes('--no-control')) {
                 return {
                     ok: false,
-                    message: '桌面 server 的启动参数缺 --no-control（旧配置）：上游会启用低级键盘钩子接管物理输入，'
+                    message: '自备的桌面服务启动参数缺 --no-control：上游会启用低级键盘钩子接管物理输入，'
                         + 'AI 操作期间你的键盘会失效，且要等该进程退出才恢复。'
-                        + '请让用户在 应用页面 → 外部工具 → 桌面控制 点「更新配置」，之后重试 enter。',
+                        + '请让用户在 应用页面 → 外部工具 → 工具来源 的 windows 条目里加上这个参数，之后重试 enter。',
                 };
             }
             return {ok: true};
@@ -723,7 +724,7 @@ export function createToolsFunctionsDomain(ports: ToolsFunctionsPorts): ToolsFun
         const subject = isImage ? '读取网络图片' : '网页抓取';
         const hostSubject = webRuleSubject(target);
         if (!hostSubject) return null;
-        const rules = await ensureProjectRules(false);
+        const rules = await ensureProjectRules(false, ctx?.session);
         const session = ctx && ctx.session;
         const sessionRule = session
             ? matchCommandRule(commandRulesFor(session), target, aiPathKey('网络请求'))

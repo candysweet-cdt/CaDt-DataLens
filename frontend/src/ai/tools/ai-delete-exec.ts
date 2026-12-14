@@ -21,7 +21,7 @@ type ToolMessageLike = any;
 
 export type AIDeleteExecDeps = {
     scopeOf: (session: SessionLike) => string;
-    projectRules: (force?: boolean) => Promise<any>;
+    projectRules: (force?: boolean, session?: SessionLike) => Promise<any>;
     toolHalted: (toolMessage: ToolMessageLike) => boolean;
     scopeRootOf: (session: SessionLike) => string;
     relPathOf: (root: string, path: string) => string;
@@ -54,7 +54,7 @@ export function createAIDeleteExec(deps: AIDeleteExecDeps) {
     async function applyDelete(session: SessionLike, toolMessage: ToolMessageLike, info: any) {
         const scope = deps.scopeOf(session);
         const entries = info.entries || [];
-        const rules = await deps.projectRules(false);
+        const rules = await deps.projectRules(false, session);
         const totalEntries = entries.reduce((sum: number, e: any) => sum + (e.impact && e.impact.isDir ? e.impact.entries : 1), 0);
         const totalSize = entries.reduce((sum: number, e: any) => sum + (e.impact && !e.impact.isDir ? (e.impact.size || 0) : 0), 0);
         const anyTruncated = entries.some((e: any) => e.impact && e.impact.truncated);

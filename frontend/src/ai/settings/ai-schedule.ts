@@ -3,7 +3,7 @@
 // sessions 为重赋值 let 且模块内只读，经 getSessions() 访问。
 import {el as domEl} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {createInput, createSelect, createTextarea} from '../../core/ui/form-controls.ts';
+import {createInput, createSelect, createTextarea, IconButton} from '../../core/ui/public.ts';
 import {pageHeader, commandBar, filterChips, statusBadge, stateBlock, relativeTime, copyButton} from '../../core/ui-kit.ts';
 import {describeAISchedule, aiFormatLocalMs, aiClampInt, aiTextOf} from '../core/ai-constants.ts';
 import {kvGet, kvSet} from '../../core/kv-store.ts';
@@ -281,42 +281,22 @@ export function createAISchedule(ctx: AIScheduleDeps) {
         row.appendChild(status);
         const actions = document.createElement('span');
         actions.className = 'ap-sched-actions';
-        const toggle = document.createElement('button');
-        toggle.type = 'button';
-        toggle.className = 'dlg-icon-btn';
-        toggle.dataset.tip = s.enabled ? '暂停任务' : '启用任务';
-        toggle.setAttribute('aria-label', toggle.dataset.tip);
-        toggle.innerHTML = iconSvg(s.enabled ? 'pause' : 'play', 14);
+        const toggle = IconButton({icon: s.enabled ? 'pause' : 'play', accessibleName: s.enabled ? '暂停任务' : '启用任务'});
         toggle.addEventListener('click', () => {
             Promise.resolve(backend.AIScheduleToggle(s.id, !s.enabled)).then(() => {
                 renderScheduleSettings();
                 flash((s.enabled ? '已停用：' : '已启用：') + s.name);
             }).catch((e: any) => flash('操作失败：' + ((e && e.message) || e), true));
         });
-        const runNow = document.createElement('button');
-        runNow.type = 'button';
-        runNow.className = 'dlg-icon-btn';
-        runNow.dataset.tip = '立即执行一次（不改下次触发时间）';
-        runNow.setAttribute('aria-label', runNow.dataset.tip);
-        runNow.innerHTML = iconSvg('zap', 14);
+        const runNow = IconButton({icon: 'zap', accessibleName: '立即执行一次（不改下次触发时间）'});
         runNow.addEventListener('click', () => {
             // runScheduledTurn 内部已 try/catch 并把失败 flash + 送消息中心，这里不会再拒；
             // 用 void 明确「不等结果」，也不写空的 .catch 掩盖可能的意外。
             void runScheduleNow(s, () => renderScheduleSettings());
         });
-        const edit = document.createElement('button');
-        edit.type = 'button';
-        edit.className = 'dlg-icon-btn';
-        edit.dataset.tip = '编辑任务';
-        edit.setAttribute('aria-label', '编辑任务');
-        edit.innerHTML = iconSvg('rename', 14);
+        const edit = IconButton({icon: 'rename', accessibleName: '编辑任务'});
         edit.addEventListener('click', () => openScheduleEditor(s));
-        const remove = document.createElement('button');
-        remove.type = 'button';
-        remove.className = 'dlg-icon-btn ap-icon-btn-danger';
-        remove.dataset.tip = '删除任务';
-        remove.setAttribute('aria-label', '删除任务');
-        remove.innerHTML = iconSvg('trash', 14);
+        const remove = IconButton({icon: 'trash', accessibleName: '删除任务', tone: 'danger'});
         remove.addEventListener('click', () => {
             askConfirm('删除定时任务「' + s.name + '」？', () => {
                 Promise.resolve(backend.AIScheduleDelete(s.id)).then(() => {

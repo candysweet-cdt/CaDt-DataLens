@@ -15,7 +15,7 @@ export type DesktopOutcome = {state: string; code: string; sent: boolean};
 const RECEIPT_LINE = /^\[state=([a-z_]+) code=([a-z_]+) sent=(true|false)\]$/;
 const SETTLED = new Set(['accepted', 'verified']);
 
-/** 结果末尾的回执行。只认最后一行；认不出（旧执行器、Python 适配器、文本被截断）返回 null。 */
+/** 结果末尾的回执行。只认最后一行；认不出（用户自备的桌面服务、文本被截断）返回 null。 */
 export function parseDesktopReceipt(text: unknown): DesktopOutcome | null {
     const lines = String(text == null ? '' : text).trimEnd().split('\n');
     const match = RECEIPT_LINE.exec(lines[lines.length - 1].trim());

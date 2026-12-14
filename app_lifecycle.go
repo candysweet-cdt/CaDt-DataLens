@@ -16,6 +16,8 @@ import (
 
 	"datalens/internal/mcp"
 	"datalens/internal/orchestration"
+	"datalens/internal/peerchat"
+	"datalens/internal/steward"
 	"datalens/internal/usagestats"
 )
 
@@ -56,11 +58,22 @@ func (a *App) appServiceTable() []appService {
 			},
 		},
 		{
+			name:  "steward",
+			start: func() error { return steward.Start(a.stewardService) },
+			stop:  func() { steward.Stop(a.stewardService) },
+		},
+		{
 			// 插件后台服务：启动已声明且 autoStart 的服务（声明由前端加载插件后 Sync 推送；
 			// 此处对空注册表无害，保留以覆盖未来持久化声明的场景）。
 			name:  "plugin-services",
 			start: func() error { a.AppServices.StartAll(); return nil },
 			stop:  a.AppServices.StopAll,
+		},
+		{
+			// 独立试用库按需懒加载，退出时释放生成任务与 SQLite 连接。
+			name:  "peerchat",
+			start: func() error { return nil },
+			stop:  func() { peerchat.Close(a.Hub) },
 		},
 		{
 			// 使用统计：打开派生库并做一次增量扫描（浮窗/调试台/终端窗不拉）。

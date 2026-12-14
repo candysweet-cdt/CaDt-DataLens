@@ -258,6 +258,7 @@ type browserInstance struct {
 	deps       Deps
 	id         string
 	profileKey string
+	stewardDir string
 	chromium   *edge.Chromium
 	controller *edge.ICoreWebView2Controller
 	webview    *edge.ICoreWebView2
@@ -294,6 +295,9 @@ func (i *browserInstance) logf(level, format string, args ...any) {
 // （测试换临时目录），否则 <应用数据根>/ProfileRoot。此前无条件拼真实 AppData，
 // 手动探针与可见浏览器测试把 t-*_test profile 写进了真实目录（463MB 残留）。
 func (i *browserInstance) profileDir() string {
+	if i.stewardDir != "" {
+		return i.stewardDir
+	}
 	root := i.deps.VisibleProfileRoot
 	if root == "" {
 		root = filepath.Join(appdata.Root(), ProfileRoot)
@@ -639,6 +643,17 @@ func (h *Host) BrowserOpen(ctx context.Context, id, url, profileKey string) (map
 		delete(browserInstances, id)
 		browserMu.Unlock()
 		return nil, fmt.Errorf("找不到主窗口")
+	}
+	if strings.HasPrefix(strings.ToLower(profileKey), "steward-") {
+		if h.deps.ClaimStewardProfile != nil && url == "about:blank" {
+			inst.stewardDir = h.deps.ClaimStewardProfile(ctx, id, profileKey)
+		}
+		if inst.stewardDir == "" {
+			browserMu.Lock()
+			delete(browserInstances, id)
+			browserMu.Unlock()
+			return nil, fmt.Errorf("无效或已被占用的管家浏览器分区")
+		}
 	}
 	inst.ownerHWND = hwnd // 控件归属发起窗口：关窗时按它回收（BrowserCloseByOwner）
 	var createErr error
@@ -1281,6 +1296,9 @@ func (h *Host) BrowserFocus(id string) error {
 // browserDestroyOnHost 销毁实例的 WebView2 控件（必须在宿主线程调用）。
 // 正常关闭与创建失败共用同一收口，避免两条路径行为不一致。
 func browserDestroyOnHost(inst *browserInstance) {
+	if inst != nil && inst.stewardDir != "" && inst.deps.CloseStewardProfile != nil {
+		defer inst.deps.CloseStewardProfile(inst.id, inst.profileKey)
+	}
 	if inst == nil {
 		return
 	}

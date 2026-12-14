@@ -13,6 +13,7 @@
 // 载入只把状态标成 interrupted 并标记可续，自动起轮会在用户不知情时消耗 token，且可能重复执行上次未完成的
 // 写操作——续跑必须由用户/主代理显式触发。
 
+import {snapshotMeta} from '../tools/isolation-provider.ts';
 import {serializeCapabilities, parseCapabilities} from './agent-capabilities.ts';
 
 /** 每个会话最多保留多少条运行态快照（与终态记录 LRU 同量级）。 */
@@ -108,6 +109,7 @@ export function encodeAgentRun(sub: any, state?: string) {
                     name: textOf(session.worktree.name),
                     branch: textOf(session.worktree.branch),
                     path: textOf(session.worktree.path),
+                    ...snapshotMeta(session.worktree),
                     baseSha: textOf(session.worktree.baseSha),
                     createdAt: clampInt(session.worktree.createdAt, 0, Number.MAX_SAFE_INTEGER, 0),
                 }
@@ -172,6 +174,7 @@ export function normalizeAgentRuns(raw: any): any[] {
                         name: textOf(run.worktree.name),
                         branch: textOf(run.worktree.branch),
                         path: textOf(run.worktree.path),
+                        ...snapshotMeta(run.worktree),
                         baseSha: textOf(run.worktree.baseSha),
                         createdAt: clampInt(run.worktree.createdAt, 0, Number.MAX_SAFE_INTEGER, 0),
                     }

@@ -27,9 +27,17 @@ import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 // info = {engine: '线性'|'语义'|插件短名, score, threshold, aiReason}。
 // 端侧引擎行只在 engine 有值时输出（分数按危险度着色：≥0.7 红，否则黄）；
 // AI 复核行只在 aiReason 非空时输出。旧会话没有结构化字段时调用方回退拼接文案。
+export function manualClassifierNotice(approval: any): string {
+    if (!approval?.manualRequired) return '';
+    const reason = String(approval.classifyNote || '无法完整判定').trim();
+    return '端侧未评分：' + reason + '。请人工确认，授权仅限本次。';
+}
+
 export function classifyVerdictRows(info: any) {
     const rows: any[] = [];
-    if (info && info.engine) {
+    if (info?.engine && (info.score == null || typeof info.score !== 'number' || !Number.isFinite(info.score))) {
+        rows.push({chip: '端侧·' + String(info.engine), reason: '未评分'});
+    } else if (info && info.engine) {
         const score = Math.min(1, Math.max(0, Number(info.score) || 0));
         const threshold = Math.max(0, Number(info.threshold) || 0);
         rows.push({
@@ -504,7 +512,12 @@ export function createAITakeover(ctx: AITakeoverDeps) {
             line.className = 'ai-command-line ai-command-line-fill';
             line.textContent = approval.command || '';
             body.appendChild(line);
-            if (approval.classifyInfo && !(approval.danger || approval.singleUse)) {
+            if (approval.manualRequired && !approval.danger) {
+                const message = document.createElement('div');
+                message.className = 'ai-approval-more';
+                message.textContent = manualClassifierNotice(approval);
+                body.appendChild(message);
+            } else if (approval.classifyInfo && !(approval.danger || approval.singleUse)) {
                 // 结构化判定区：端侧引擎行 + AI 复核行，取代拼接文案；
                 // 旧会话恢复的审批对象没有该字段，走下方 classifyNote 纯文本回退
                 body.appendChild(buildClassifyVerdict(approval.classifyInfo));
@@ -818,17 +831,23 @@ export function createAITakeover(ctx: AITakeoverDeps) {
             // 原因放第一行：用户先要知道「为什么收尾」，再看后果
             if (approval.reason) addRow('原因', approval.reason, false);
             addRow('位置', approval.relPath || approval.name || '');
-            addRow('分支', approval.branch || '隔离分支');
+            if (approval.provider === 'snapshot') addRow('方式', '目录快照');
+            else addRow('分支', approval.branch || '隔离分支');
             if (approval.stat) addRow('改动', worktreeStatNode(approval.stat));
-            addRow('影响', 'worktree 与分支一并删除；未导出的改动会丢失');
+            addRow('影响', approval.provider === 'snapshot' ? '整体移入 .cadt/isolation-archive/' : 'worktree 与分支一并删除；未导出的改动会丢失');
             body.appendChild(detail);
-            addNote('warn', '删除不可恢复；主根不受影响。', true);
+            if (approval.provider === 'snapshot') addNote('info', '只归档，不删除副本；主目录文件不变。');
+            else addNote('warn', '删除不可恢复；主根不受影响。', true);
         } else {
             // 原因放第一行：这是 AI 主动发起，用户最先要判断的是「该不该隔离」
             if (approval.reason) addRow('原因', approval.reason, false);
             // slug 由后端按「用途名-会话尾号」派生：这里按同一规则预测出真实路径给人看
             // （同名冲突时 Go 会顺延 -2/-3，实际名以工具结果为准）
-            if (approval.slug) {
+            if (approval.provider === 'snapshot') {
+                addRow('方式', '目录快照 · 无需 Git');
+                addRow('位置', '.cadt/worktree/ 下的独立副本');
+                addRow('内容', '当前普通文件；不含内部目录、常见敏感文件和依赖目录', false);
+            } else if (approval.slug) {
                 addRow('位置', worktreeRelPath(approval.slug) + '/');
                 addRow('分支', 'cadt/wt/' + approval.slug);
             } else {
@@ -837,7 +856,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
             if (approval.label) addRow('用途', approval.label, false);
             if (approval.carry) addRow('带入', '主根当前未提交改动 → 快照基准', false);
             body.appendChild(detail);
-            addNote('info', '主根零改动；完成后 AI 经补丁审批卡回灌。拒绝后只能在主根按常规流程继续。');
+            addNote('info', '主目录文件不变；完成后由你审批回灌。拒绝不会自动切换到主目录执行任务。');
         }
 
         const foot = document.createElement('div');
