@@ -317,3 +317,165 @@ test('在写盘队列里等待的防抖请求会被较新的输入取消', async
     assert.equal(await requested[1], true);
     assert.deepEqual(writes, ['第一版', '第三版']);
 });
+
+// 冲突回执、确认与读盘都是独立的异步边界；用门闩控制顺序，不依赖计时。
+function makeConflict(dirty = true) {
+    const {doc, buffer} = makeTextDoc();
+    const events: string[] = [];
+    Object.assign(doc, {dirty, editor: {...doc.editor, destroy: () => events.push('destroy')}});
+    const disk = {path: doc.path, name: doc.name, content: '磁盘版本', format: doc.format, diskMtime: 'm1'};
+    const {deps, calls} = makeDeps({
+        file: doc, docs: [doc],
+        backend: {
+            SaveFileChecked: async (...args: any[]) => {
+                events.push(args[5] ? 'check' : 'overwrite');
+                return {conflict: true};
+            },
+            OpenFile: async () => { events.push('open'); return disk; },
+        },
+        openSaveConflictDialog: async () => { events.push('ask'); return 'reload'; },
+        createDocEditor: target => {
+            target.editor = {getText: () => target.content, destroy: () => {}};
+            target.pane = {classList: {add: () => {}}};
+        },
+        setDirty: value => events.push('dirty:' + value),
+    });
+    return {doc, buffer, deps, events, disk, api: createDocSave(deps),
+        notices: () => calls.filter(([type]) => type === 'flash').map(([, text]) => text)};
+}
+
+test('保存冲突：确认后文件被删或变成目录，不丢编辑内容也不报重载成功', async () => {
+    for (const scenario of ['deleted', 'directory', 'clean-deleted']) {
+        const dirty = scenario !== 'clean-deleted';
+        const {doc, deps, events, api, notices} = makeConflict(dirty);
+        const editor = doc.editor;
+        if (!dirty) deps.backend = {SaveFileChecked: async () => ({conflict: true, deleted: true})};
+        deps.backend = {...deps.backend, OpenFile: async () => {
+            if (scenario === 'directory') return {isDir: true, path: doc.path, name: doc.name};
+            throw new Error('文件不存在');
+        }};
+        assert.equal(await api.save(), false);
+        assert.equal(doc.dirty, dirty);
+        assert.equal(doc.editor, editor);
+        assert.equal(doc.diskMtime, 'm0');
+        assert.equal(doc.staleOnDisk, true);
+        assert.equal(events.includes('destroy'), false);
+        assert.equal(notices().length, 1);
+        assert.match(notices()[0], /重新加载失败/);
+        assert.doesNotMatch(notices()[0], /已重新加载|已保存/);
+    }
+});
+
+test('保存冲突：后台标签不被丢弃或冒充已重载', async () => {
+    for (const dirty of [true, false]) {
+        const {doc, deps, events, api, notices} = makeConflict(dirty);
+        deps.file = makeTextDoc().doc;
+        assert.equal(await api.saveDoc(doc), false);
+        assert.equal(doc.dirty, dirty);
+        assert.equal(doc.staleOnDisk, true);
+        assert.deepEqual(events, ['check']);
+        assert.doesNotMatch(notices().join(''), /已重新加载|已保存/);
+    }
+});
+
+test('保存冲突：弹窗期间改变文档，原确认既不能丢弃新编辑也不能覆盖磁盘', async () => {
+    for (const choice of ['reload', 'overwrite']) {
+        const {doc, buffer, deps, events, api, notices} = makeConflict();
+        const asked = deferred<void>();
+        const answer = deferred<string>();
+        deps.openSaveConflictDialog = () => { asked.resolve(); return answer.promise; };
+        const pending = api.save();
+        await asked.promise;
+        buffer.value = '更新的内容';
+        doc.editRevision++;
+        answer.resolve(choice);
+        assert.equal(await pending, false);
+        assert.deepEqual(events, ['check']);
+        assert.equal(doc.dirty, true);
+        assert.equal(doc.editor.getText(), '更新的内容');
+        assert.doesNotMatch(notices().join(''), /已重新加载|已保存/);
+    }
+});
+
+test('保存冲突：读盘期间切换、关标签、换路径、换编辑器、编辑或组字均废弃旧回执', async () => {
+    for (const change of ['switch', 'close', 'path', 'editor', 'edit', 'ime', 'encoding', 'csv']) {
+        const {doc, buffer, deps, events, disk, api, notices} = makeConflict();
+        const opening = deferred<void>();
+        const read = deferred<typeof disk>();
+        deps.backend = {...deps.backend, OpenFile: () => { opening.resolve(); return read.promise; }};
+        const pending = api.save();
+        await opening.promise;
+        assert.equal(doc.dirty, true, '读完前不可提前清掉未保存状态');
+        if (change === 'switch') deps.file = makeTextDoc().doc;
+        if (change === 'close') deps.docs = [];
+        if (change === 'path') doc.path = 'D:/ws/new.txt';
+        if (change === 'editor') doc.editor = {getText: () => '新编辑器'};
+        if (change === 'edit') { buffer.value = '输入中'; doc.editRevision++; }
+        if (change === 'ime') Object.assign(doc, {composing: true});
+        if (change === 'encoding') doc.enc = 'gbk';
+        if (change === 'csv') doc.csvPendingCell = {value: '未提交'};
+        const editor = doc.editor;
+        read.resolve(disk);
+        assert.equal(await pending, false);
+        assert.equal(doc.dirty, true, change);
+        assert.equal(doc.editor, editor, change);
+        assert.equal(events.includes('destroy'), false, change);
+        assert.doesNotMatch(notices().join(''), /已重新加载|已保存/, change);
+    }
+});
+
+test('保存冲突：成功重载后才清脏，选择丢弃未保存内容不计入写盘成功', async () => {
+    for (const dirty of [true, false]) {
+        const {api, events, doc, notices} = makeConflict(dirty);
+        assert.equal(await api.save(), !dirty);
+        assert.equal(doc.dirty, false);
+        assert.equal(doc.staleOnDisk, false);
+        assert.equal(doc.editor.getText(), '磁盘版本');
+        assert.equal(doc.diskMtime, 'm1');
+        assert.deepEqual(events, ['check', ...(dirty ? ['ask'] : []), 'open', 'destroy', 'dirty:false']);
+        assert.equal(notices().length, 1);
+        assert.match(notices()[0], /已重新加载/);
+    }
+});
+
+test('冲突原样确认覆盖、取消和自动保存分支仍遵守用户选择', async () => {
+    for (const choice of ['cancel', 'overwrite', 'auto']) {
+        const {api, events, doc, deps} = makeConflict();
+        deps.openSaveConflictDialog = async () => { events.push('ask'); return choice; };
+        deps.backend = {
+            SaveFileChecked: async (...args: any[]) => {
+                events.push(args[5] ? 'check' : 'overwrite');
+                return args[5] ? {conflict: true} : {ok: true, mtime: 'm2'};
+            },
+        };
+        const written = choice === 'overwrite';
+        assert.equal(await api.save({auto: choice === 'auto'}), written);
+        assert.equal(doc.dirty, !written);
+        assert.equal(doc.staleOnDisk, !written);
+        assert.equal(doc.diskMtime, written ? 'm2' : 'm0');
+        assert.deepEqual(events, ['check', ...(choice === 'auto' ? [] : ['ask']), ...(written ? ['overwrite', 'dirty:false'] : [])]);
+    }
+});
+
+test('手动重新加载：换标签后旧确认不能误丢弃另一个标签的内容', async () => {
+    const {api, deps, doc, events, notices} = makeConflict();
+    const other = makeTextDoc().doc;
+    let confirm: () => Promise<boolean>;
+    deps.openConfirmDialog = (_msg?: string, action?: () => Promise<boolean>) => { confirm = action; };
+    await api.requestReload();
+    deps.docs.push(other);
+    deps.file = other;
+    assert.equal(await confirm(), false);
+    assert.equal(doc.dirty, true);
+    assert.equal(other.dirty, true);
+    assert.deepEqual(events, []);
+    assert.match(notices()[0], /取消重新加载/);
+});
+
+test('全部保存：冲突时主动重载成功，不误报保存失败也不算写入', async () => {
+    const {api, doc, notices} = makeConflict();
+    await api.saveAll();
+    assert.equal(doc.dirty, false);
+    assert.equal(notices().length, 1);
+    assert.match(notices()[0], /已重新加载/);
+});

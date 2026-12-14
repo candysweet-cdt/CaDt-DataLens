@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs';
+import {inBrowser} from '../_helpers/ui-browser.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import MarkdownIt from 'markdown-it';
@@ -299,4 +301,315 @@ test('表格族元素之间的空白删除', () => {
     const table = el('TABLE', '\n', el('THEAD', '\n', el('TR', '\n', el('TH', '表头'), '\n')), '\n', el('TBODY', el('TR', el('TD', '格'), '\n')), '\n');
     normalize(table);
     assert.equal(snap(table), '<table><thead><tr><th>«表头»</th></tr></thead><tbody><tr><td>«格»</td></tr></tbody></table>');
+});
+
+// 从仓库内的 Ace、预览菜单渲染器和 md-live 入口贯通到 DOM；只使用内存会话与合成事件。
+test('即时编辑入口：光标换块、命令后源码位置、列表、表格和中文连续编辑', t => {
+    const css = readFileSync(new URL('../../src/styles/app.css', import.meta.url), 'utf8');
+    inBrowser(t, ['./public/vendor/jsoneditor.min.js', './src/core/render/markdown.ts',
+        './src/editor/menus/editor-export-menus.ts', './src/editor/views/editor-split-preview.ts',
+        './src/editor/views/markdown-live-keys.ts', './src/core/theme/theme-model.ts',
+        './src/shell/global-keydown.ts', './src/core/keymap.ts'], async (api, check) => {
+        const engine = (window as any).ace;
+        const editor = document.createElement('div');
+        document.body.append(editor);
+        const ace = engine.edit(editor);
+        ace.session.setUseWorker(false);
+        const md = api.createMarkdownRenderer();
+        const menus = api.createEditorExportMenus(md);
+        const failures: string[] = [];
+        const scenario = async (name: string, text: string, run: (body: HTMLElement, live: any) => void | Promise<void>) => {
+            const pane = document.createElement('section');
+            pane.className = 'jsoneditor-pane active';
+            pane.style.cssText = 'position:relative;display:block;width:650px;height:420px';
+            document.body.append(pane);
+            ace.setValue(text, -1);
+            ace.session.getUndoManager().reset();
+            const doc: any = {pane, path: 'D:/demo/note.md', format: {id: 'markdown', preview: true}, bases: {},
+                editor: {aceEditor: ace, getText: () => ace.getValue(), setMode() {}}};
+            const host = api.createEditorSplitPreview({...md, ...menus, file: doc,
+                settings: {}, backend: {SaveDataURL: async () => { throw new Error('模拟保存失败'); }},
+                applyReadOnlyToDoc() {}, updateStatus() {}, updateSearchState() {}, flash(m: string) { notices.push(m); },
+                renderMermaidBlocks() {}, resolveMarkdownImages() {}});
+            const off = () => false;
+            const onKey = api.createGlobalKeydown({
+                keymap: api.createKeymap(), markdownLiveCommand: {dispatch: (e: KeyboardEvent) => api.dispatchMarkdownLiveKey(e, [doc])},
+                isGlobalSearchOpen: off, shiftDoubleTap: {onKeyDown: off}, quickSwitch: {open: false}, palette: {isOpen: off},
+                menuKeyMap: {}, isDialogOpen: off, isGitAvailable: off, isTypingTarget: () => true, isPlainTextEntryTarget: () => true,
+            });
+            try {
+                notices.length = 0;
+                host.enterMarkdownPreview(doc, 'md-live');
+                check(doc.markdownLive && doc.previewBody.offsetWidth && doc.previewBody.contains(document.activeElement),
+                    '挂载：' + notices.join() + ' ' + doc.previewBody.offsetWidth + ' ' + document.activeElement?.className);
+                window.addEventListener('keydown', onKey, true);
+                await run(doc.previewBody, doc.markdownLive);
+            } catch (error) {
+                failures.push(name + '：' + (error as Error).message);
+            } finally {
+                window.removeEventListener('keydown', onKey, true);
+                host.hideMarkdownPreview(doc);
+                pane.remove();
+                document.getSelection()!.removeAllRanges();
+            }
+        };
+        const notices: string[] = [];
+        const key = (key: string, extra: KeyboardEventInit = {}) => {
+            const e = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true, ...extra});
+            document.activeElement!.dispatchEvent(e);
+            return e.defaultPrevented;
+        };
+        const input = (data: string, inputType = 'insertText') => document.activeElement!.dispatchEvent(
+            new InputEvent('beforeinput', {bubbles: true, cancelable: true, inputType, data}));
+        const point = (el: Element, text: string, at: number) => {
+            (el as HTMLElement).click();
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+                if (n.textContent !== text) continue;
+                document.getSelection()!.collapse(n, at);
+                document.dispatchEvent(new Event('selectionchange'));
+                return;
+            }
+            throw new Error('未找到文本：' + text);
+        };
+        const same = (expected: string) => check(ace.getValue() === expected, JSON.stringify(ace.getValue()));
+
+        await scenario('行内语法与跨块', '## 标题\n\n开头 **加粗** 和 [链接](./a.md)\n\n末段', (body, live) => {
+            point(body.querySelector('h2')!, '标题', 2);
+            check(body.querySelector('h2')!.innerText === '标题', '标题不显示井号');
+            check(key('ArrowRight') && live.currentSpan().start === 7, '段尾右键进入下一段');
+            point(body.querySelector('strong')!, '加粗', 1);
+            check(body.querySelector('strong')!.innerText === '**加粗**' && body.querySelector('a')!.innerText === '链接', '只展示光标所在行内标记');
+            point(body.querySelector('a')!, '链接', 1);
+            check(body.querySelector('strong')!.innerText === '加粗' && body.querySelector('a')!.innerText === '[链接](./a.md)', '链接目标随光标显隐');
+            point(body.querySelector('p')!, '开头 ', 0);
+            check(key('ArrowLeft') && live.currentSpan().start === 5, '跳过隐藏空行');
+            same('## 标题\n\n开头 **加粗** 和 [链接](./a.md)\n\n末段');
+        });
+        // dispatchEvent 只触发分发，不会运行默认行为；放行的视觉行由 Chromium 原生 Selection 引擎移动。
+        const verticalStep = (down: boolean, live: any, repeat = false) => {
+            const crossed = key(down ? 'ArrowDown' : 'ArrowUp', {repeat});
+            if (!crossed) {
+                document.getSelection()!.modify('move', down ? 'forward' : 'backward', 'line');
+                document.dispatchEvent(new Event('selectionchange'));
+            }
+            const pos = ace.getCursorPosition();
+            check(live.currentSpan()?.start === ace.session.doc.positionToIndex(pos), 'Ace 未同步：' + JSON.stringify(pos));
+            return {crossed, row: pos.row, column: pos.column};
+        };
+        const narrow = '## 标题抬头\n\n山川湖海云雨清风\n\n短\n\n山川湖海云雨清风\n\n' +
+            '云开🍎春天到来又逢好时光'.repeat(4) + '\n\n明天见  \n再见面\n新的行\n\n最终段';
+        await scenario('窄栏视觉行与记列', narrow, (body, live) => {
+            const pane = body.closest<HTMLElement>('.jsoneditor-pane')!;
+            pane.style.width = '215px';
+            pane.style.height = '120px';
+            point(body.querySelector('h2')!, '标题抬头', 3);
+            check(!key('ArrowUp'), '文首不截获上键');
+            const first = verticalStep(true, live);
+            check(first.crossed && first.row === 2 && first.column > 1, '标题进入首段');
+            check(verticalStep(true, live, true).column === 1, '短行收在行尾');
+            check(verticalStep(true, live, true).column === first.column, '继续下移恢复原目标列');
+            check(verticalStep(true, live).row === 8, '进入折行段');
+            let rows = 0;
+            for (; rows < 20; rows++) {
+                const {crossed, row} = verticalStep(true, live, true);
+                if (crossed) { check(row === 10, '离开折行段'); break; }
+                check(row === 8, '折行中途不可跨块');
+            }
+            check(rows >= 2 && rows < 20, '窄栏应有多行：' + rows);
+            for (const row of [11, 12]) {
+                const move = verticalStep(true, live);
+                check(!move.crossed && move.row === row, '段内硬/软换行交给浏览器：' + row);
+            }
+            check(verticalStep(true, live).row === 14 && !key('ArrowDown'), '尾段与文末');
+            const scroller = body.parentElement!;
+            const caret = document.getSelection()!.getRangeAt(0).getBoundingClientRect();
+            const box = scroller.getBoundingClientRect();
+            check(scroller.scrollTop > 0 && caret.top >= box.top - 1 && caret.bottom <= box.bottom + 1, '尾段光标需可见');
+            let last;
+            for (let i = 0; i < 24; i++) {
+                last = verticalStep(false, live, i > 0);
+                if (last.row === 0) break;
+            }
+            check(last?.row === 0 && last.column === 6, '连续上移回到原标题列：' + JSON.stringify(last));
+            check(!ace.session.getUndoManager().hasUndo(), '导航不产生撤销记录');
+            same(narrow);
+        });
+        const mixed = '~~~js\nabcde\n123456\n~~~\n\n| 甲 | 乙 |\n| --- | --- |\n| 一 | 二 |\n\n末段';
+        await scenario('代码与表格的上下键', mixed, (body, live) => {
+            const code = body.querySelector('.md-live-fence-code')!;
+            point(code, 'abcde\n123456', 1);
+            const second = verticalStep(true, live);
+            check(!second.crossed && second.row === 2, '围栏内移动保持原生');
+            for (const row of [5, 7, 9, 7, 5, 2]) {
+                const move = verticalStep(row > ace.getCursorPosition().row, live);
+                check(move.crossed && move.row === row, '表格同列上下移动：' + JSON.stringify(move));
+                if (row === 5 || row === 7) check(document.activeElement === body.querySelector(row === 5 ? 'th' : 'td'), '第一列');
+            }
+            same(mixed);
+        });
+        const blankFence = '开头\n\n~~~js\n\n两端留白\n\n~~~\n\n最后';
+        await scenario('围栏两端空行', blankFence, (_body, live) => {
+            check(verticalStep(true, live).row === 3, '进入空白行');
+            const inner = verticalStep(true, live);
+            check(!inner.crossed && inner.row === 4, '不能把含空行的围栏当一行跳过');
+            check(verticalStep(true, live).row === 8, '越过闭合围栏');
+            check(verticalStep(false, live).row === 4, '上移进最后一个视觉行');
+            same(blankFence);
+        });
+        await scenario('活动空段可继续上下导航', '首段\n\n尾段', (body, live) => {
+            point(body.querySelector('p')!, '首段', 2);
+            key('Enter');
+            const inserted = ace.getValue();
+            check(verticalStep(true, live).row === 4, '空段下移');
+            check(verticalStep(false, live).row === 0, '跨过隐藏分隔行');
+            same(inserted);
+        });
+        await scenario('保留组字、修饰键、非空选区与只读行为', '首段\n\n尾段', body => {
+            for (const opts of [{shiftKey: true}, {ctrlKey: true}, {altKey: true}, {metaKey: true}, {isComposing: true}]) {
+                check(!key('ArrowDown', opts), '不应拦截 ' + JSON.stringify(opts));
+            }
+            body.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true}));
+            check(!key('ArrowDown'), '组字中不截获');
+            body.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, data: ''}));
+            document.getSelection()!.selectAllChildren(body.querySelector('p')!);
+            check(!key('ArrowDown'), '选区由浏览器处理');
+            point(body.querySelector('p')!, '首段', 1);
+            ace.setReadOnly(true);
+            try { check(!key('ArrowDown'), '只读不截获'); }
+            finally { ace.setReadOnly(false); }
+            same('首段\n\n尾段');
+        });
+        await scenario('从源码进入即时编辑', '## 标题\n\n正文', (body, live) => {
+            check(live.currentSpan()?.start === 3, '初始光标应在井号之后');
+            input('新');
+            same('## 新标题\n\n正文');
+            check(body.querySelector('h2')?.innerText === '新标题', '输入不应破坏标题');
+        });
+        await scenario('从空白文档起笔', '', body => {
+            for (const c of ['#', ' ', '开', '始']) input(c);
+            same('# 开始');
+            check(body.querySelector('h1')?.innerText === '开始', '边写边显示标题');
+            key('Enter');
+            input('下一段');
+            same('# 开始\n\n下一段');
+        });
+        await scenario('段落分裂与硬换行', '甲乙\n\n下一段', body => {
+            point(body.querySelector('p')!, '甲乙', 1);
+            key('Enter');
+            input('新');
+            same('甲\n\n新乙\n\n下一段');
+            const middle = body.querySelectorAll('p')[1];
+            point(middle, '新乙', 2);
+            key('Enter', {shiftKey: true});
+            same('甲\n\n新乙  \n\n\n下一段');
+            check(!body.querySelector('.md-live-source') && body.querySelector('p br'), '硬换行时不闪回源码');
+            input('续行');
+            same('甲\n\n新乙  \n续行\n\n下一段');
+        });
+        await scenario('引用段落', '> 开头', body => {
+            point(body.querySelector('blockquote')!, '开头', 2);
+            key('Enter');
+            same('> 开头\n> ');
+            check(body.querySelector('blockquote br'), '空引用行保持排版');
+            key('Enter');
+            input('正文');
+            same('> 开头\n\n正文');
+        });
+        await scenario('源码边界', '~~~js\n~~~\n\n原文', body => {
+            (body.querySelector('pre') as HTMLElement).click();
+            input('new');
+            same('~~~js\nnew\n~~~\n\n原文');
+            input('!');
+            same('~~~js\nnew!\n~~~\n\n原文');
+        });
+        await scenario('无选区加粗', '甲乙\n\n尾段', body => {
+            point(body.querySelector('p')!, '甲乙', 1);
+            check(key('b', {ctrlKey: true}), 'Ctrl+B');
+            input('重');
+            same('甲**重**乙\n\n尾段');
+            check(body.querySelector('strong')?.textContent === '**重**', '标记完整');
+            point(body.querySelectorAll('p')[1], '尾段', 2);
+            input('。');
+            same('甲**重**乙\n\n尾段。');
+        });
+        await scenario('后续代码和公式', '引言\n\n~~~js\nabc\n~~~\n\n$$\nx+y\n$$\n\n尾段', body => {
+            point(body.querySelector('p')!, '引言', 2);
+            input('新字');
+            (body.querySelector('pre code') as HTMLElement).click();
+            const code = body.querySelector('.md-live-fence-code')!;
+            check(code.textContent === 'abc' && body.querySelector('.md-live-fence-lang')!.textContent === 'js', '围栏范围错位');
+            point(code, 'abc', 3);
+            input('!');
+            (body.querySelector('.katex') as HTMLElement).click();
+            check(body.querySelector('.md-live-math-code')?.textContent === 'x+y', '公式范围错位');
+            same('引言新字\n\n~~~js\nabc!\n~~~\n\n$$\nx+y\n$$\n\n尾段');
+        });
+        for (const [marker, next] of [['- ', '- '], ['9) ', '10) '], ['- [x] ', '- [ ] ']]) {
+            await scenario('列表 ' + marker, marker + '条目\n\n尾段', body => {
+                const li = body.querySelector('li')!;
+                const text = Array.from(li.childNodes).find(n => n.textContent?.endsWith('条目'))!.textContent!;
+                point(li, text, text.length);
+                key('Enter');
+                same(marker + '条目\n' + next + '\n\n尾段');
+                check(document.getSelection()!.anchorNode?.parentElement?.closest('li') === body.querySelectorAll('li')[1] ||
+                    document.getSelection()!.anchorNode === body.querySelectorAll('li')[1], '光标未在空项');
+                key('Enter');
+                input('正文');
+                same(marker + '条目\n\n正文\n\n尾段');
+                check(body.querySelectorAll('li').length === 1 && body.querySelector('p')?.innerText === '正文', '应回到正文');
+            });
+        }
+        const table = '| 甲 | 乙 |\n| --- | --- |\n| 一 | 二 |';
+        await scenario('表格导航与命令', table, body => {
+            (body.querySelector('th') as HTMLElement).click();
+            check(key('Tab') && document.activeElement === body.querySelectorAll('th')[1], 'Tab 只能移动一个单元格');
+            check(key('Tab', {shiftKey: true}) && document.activeElement === body.querySelector('th'), 'Shift+Tab');
+            check(!key('Tab', {shiftKey: true}), '首格允许离开');
+            key('Enter');
+            check(document.activeElement === body.querySelector('td'), 'Enter 下移');
+            point(body.querySelector('td')!, '一', 1);
+            key('b', {ctrlKey: true});
+            input('新');
+            same(table.replace('一', '一**新**'));
+            key('Tab');
+            check(!key('Tab'), '尾格允许离开');
+        });
+        await scenario('中文组字、撤销重做及只读', '首段\n\n尾段', async body => {
+            point(body.querySelector('p')!, '首段', 2);
+            body.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true}));
+            check(!key('Enter', {isComposing: true}), '不吞组字确认');
+            body.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, data: '中文'}));
+            same('首段中文\n\n尾段');
+            input('', 'historyUndo');
+            await Promise.resolve();
+            same('首段\n\n尾段');
+            input('', 'historyRedo');
+            await Promise.resolve();
+            same('首段中文\n\n尾段');
+            ace.setReadOnly(true);
+            try { input('改'); key('Enter'); same('首段中文\n\n尾段'); }
+            finally { ace.setReadOnly(false); }
+        });
+        await scenario('图片保存失败与样式', '原文', async body => {
+            point(body.querySelector('p')!, '原文', 2);
+            const images = new DataTransfer();
+            images.items.add(new File(['fixture'], 'demo.png', {type: 'image/png'}));
+            body.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: images}));
+            await new Promise(resolve => setTimeout(resolve, 120));
+            check(notices.some(msg => msg.includes('图片保存失败')), '失败应提示');
+            same('原文');
+            const panel = body.closest<HTMLElement>('.jsoneditor-pane')!;
+            for (const theme of api.BUILTIN_UI_THEMES) {
+                for (const [k, v] of Object.entries(theme.vars)) document.documentElement.style.setProperty(k, String(v));
+                panel.style.width = '320px';
+                check(parseFloat(getComputedStyle(body).paddingLeft) <= 20 && body.scrollWidth <= body.clientWidth, '窄栏留白过大');
+                panel.style.width = '1000px';
+                document.documentElement.style.setProperty('--md-preview-max', '720px');
+                check(body.offsetWidth <= 720, '不覆盖用户列宽：' + body.offsetWidth + '/' + getComputedStyle(body).maxWidth);
+            }
+        });
+        ace.destroy();
+        check(!failures.length, failures.join('；'));
+    }, css);
 });

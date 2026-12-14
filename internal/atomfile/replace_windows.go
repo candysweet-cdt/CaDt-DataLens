@@ -7,6 +7,14 @@ import "golang.org/x/sys/windows"
 
 // Replace 用 MoveFileExW 原子替换目标文件；不支持跨卷回退。
 func Replace(tmp, dst string) error {
+	return move(tmp, dst, windows.MOVEFILE_REPLACE_EXISTING)
+}
+
+func installNew(tmp, dst string) error {
+	return move(tmp, dst, 0)
+}
+
+func move(tmp, dst string, flags uint32) error {
 	from, err := windows.UTF16PtrFromString(tmp)
 	if err != nil {
 		return err
@@ -15,5 +23,5 @@ func Replace(tmp, dst string) error {
 	if err != nil {
 		return err
 	}
-	return windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+	return windows.MoveFileEx(from, to, flags|windows.MOVEFILE_WRITE_THROUGH)
 }

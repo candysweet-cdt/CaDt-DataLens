@@ -50,17 +50,35 @@ type DocSaveDeps = {
 };
 
 export function createDocSave(deps: DocSaveDeps) {
+// 确认只针对当时那个标签及其缓冲区。编码、换行和未提交单元格不一定推进 editRevision。
+function captureReloadGuard(doc: any, snapshot?: string) {
+    const {path, editor, editRevision, diskMtime, dirty, mode, enc, eol, hasBom, csvPendingCell} = doc;
+    const cellValue = csvPendingCell?.value;
+    return () => deps.file === doc && deps.docs.includes(doc) && doc.path === path && doc.editor === editor &&
+        doc.editRevision === editRevision && doc.diskMtime === diskMtime && doc.dirty === dirty && !doc.composing &&
+        doc.mode === mode && doc.enc === enc && doc.eol === eol && doc.hasBom === hasBom &&
+        doc.csvPendingCell === csvPendingCell && doc.csvPendingCell?.value === cellValue &&
+        (snapshot === undefined || editor.getText() === snapshot);
+}
+
 const requestReload = async (opts: any = {}) => {
     const doc = deps.file;
     if (!doc || !doc.path) return;
+    const guard = captureReloadGuard(doc);
+    const reload = () => reloadActive({...opts, guard});
     if (doc.dirty) {
-        deps.openConfirmDialog('重新加载将丢弃未保存的修改。', () => reloadActive(opts), '丢弃并重新加载', '重新加载', 'danger');
+        deps.openConfirmDialog('重新加载将丢弃未保存的修改。', reload, '丢弃并重新加载', '重新加载', 'danger');
     } else {
-        await reloadActive(opts);
+        await reload();
     }
 }
 
 const reloadActive = async (opts: any = {}) => {
+    const cancelled = () => {
+        if (!opts.quiet) deps.flash('标签或内容已变化，已取消重新加载', true);
+        return false;
+    };
+    if (opts.guard && !opts.guard()) return cancelled();
     const doc = deps.file;
     if (!doc || !doc.path) return false;
     const {path, editor, editRevision, diskMtime} = doc;
@@ -69,6 +87,8 @@ const reloadActive = async (opts: any = {}) => {
         // 新编码（opts.encoding），只在本次重读生效，不改用户的格式偏好。
         const decodeEnc = opts.encoding || deps.getFormatSettings(doc.format.id).encoding;
         const data = await deps.backend.OpenFile(path, decodeEnc);
+        if (opts.guard && !opts.guard()) return cancelled();
+        if (!data || data.isDir || typeof data.content !== 'string') throw new Error('无法读取有效的文件内容');
         if (doc.path !== path || doc.editor !== editor || !deps.docs.includes(doc)) return false;
         if (opts.external && doc.diskMtime !== diskMtime) return false;
         if (deps.file !== doc || (opts.external && (doc.dirty || doc.composing || doc.saveInFlight || doc.editRevision !== editRevision))) {
@@ -228,24 +248,31 @@ const writeDoc = async (doc: any, opts: any) => {
         const tracked = !opts.saveAs && hadPath && !doc.untitled && !!doc.diskMtime && !!deps.backend.SaveFileChecked;
         let saveMtime = 0;
         if (tracked) {
-            let result = await deps.backend.SaveFileChecked(path, text, eol, hasBom, enc, doc.diskMtime);
+            const expectedMtime = doc.diskMtime;
+            const guard = captureReloadGuard(doc, snapshot);
+            let result = await deps.backend.SaveFileChecked(path, text, eol, hasBom, enc, expectedMtime);
             if (result && result.conflict) {
+                // 先标记当前冲突；已经被关闭、另存或重建的标签不能接收旧回执。
+                if (!deps.docs.includes(doc) || doc.path !== path || doc.editor !== editor || doc.diskMtime !== expectedMtime) return false;
+                doc.staleOnDisk = true;
+                deps.syncSavedTab(doc);
                 if (opts.auto) {
-                    doc.staleOnDisk = true;
-                    deps.syncSavedTab(doc);
                     deps.flash('文件已在外部修改，已跳过自动保存：' + doc.name, true);
                     return false;
                 }
-                if (!doc.dirty && !doc.composing && doc.editRevision === editRevision) {
-                    await discardDocAndReload(doc);
-                    deps.flash('文件已在外部修改，已重新加载 ' + doc.name);
-                    return true;
+                if (!guard()) {
+                    deps.flash('文件有冲突，请回到对应标签确认后再保存：' + doc.name, true);
+                    return false;
                 }
+                if (!doc.dirty) return discardDocAndReload(doc, guard);
                 const choice = await deps.openSaveConflictDialog(doc, result.deleted);
-                if (choice === 'cancel') return false;
                 if (choice === 'reload') {
-                    await discardDocAndReload(doc);
-                    deps.flash('已重新加载 ' + doc.name);
+                    await discardDocAndReload(doc, guard);
+                    return false; // 已选择放弃写入，不算保存成功。
+                }
+                if (choice !== 'overwrite') return false;
+                if (!guard()) {
+                    deps.flash('标签或内容已变化，已取消覆盖：' + doc.name, true);
                     return false;
                 }
                 result = await deps.backend.SaveFileChecked(path, text, eol, hasBom, enc, '');
@@ -368,15 +395,9 @@ const save = async (opts: any = {}) => {
     return saveDoc(deps.file, opts);
 }
 
-// 放弃缓冲区修改并以磁盘版本为准：前台标签立即重载，后台标签切换时重载
-const discardDocAndReload = async (doc: any) => {
-    doc.dirty = false;
-    if (doc === deps.file) {
-        await reloadActive({quiet: true});
-        return;
-    }
-    doc.staleOnDisk = true;
-    deps.syncSavedTab(doc);
+// 只在重载真正落到原标签时清脏；重读失败由 reloadActive 直接提示。
+const discardDocAndReload = async (doc: any, guard = captureReloadGuard(doc)) => {
+    return reloadActive({guard});
 }
 
 const saveAs = async () => {
@@ -392,7 +413,7 @@ const saveAll = async () => {
         if (!doc.dirty || !doc.path) continue;
         const ok = await saveDoc(doc, {silent: true});
         if (ok) saved++;
-        else failed = true;
+        else if (doc.dirty) failed = true; // 冲突时主动重载不是写盘失败。
     }
     const skipped = deps.docs.some((d) => d.dirty && !d.path);
     if (saved) {

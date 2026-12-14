@@ -2,9 +2,11 @@
 // 从 bridge-ui.js 拆出。
 import {detectFormat, convertTargetDriver} from '../../core/formats.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
+import {exactJsonOutput} from './cli-json-numbers.ts';
 
 // formats.js 格式驱动的最小面（formats.js 未开检查，推断形状是宽 object）。
 type CliFormatDriver = {
+    id: string;
     name?: string;
     parse: (text: string) => unknown;
     stringify: (value: unknown) => unknown;
@@ -53,7 +55,8 @@ async function maybeRunConvertJob() {
             }
             const value = source.parse(content);
             // targetError 分支在循环内已 throw，走到这里 target 必已就位
-            const output = ( (target) as (CliFormatDriver)).stringify(value);
+            const dest = target as CliFormatDriver;
+            const output = exactJsonOutput(source.id, dest.id, content, value) ?? dest.stringify(value);
             results.push({
                 input: job.input,
                 output: job.output || '',

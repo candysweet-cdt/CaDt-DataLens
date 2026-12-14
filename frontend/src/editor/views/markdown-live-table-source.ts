@@ -61,13 +61,14 @@ export function markdownTableCellRows(source: string, columnCount: number) {
 // 加上行首定界符，避免重新解析时整行跑出表格。
 const blockStart = /^\s*(?:#{1,6}(?:\s|$)|>|<|(?:[-+*]|\d{1,9}[.)])(?:\s|$)|`{3,}|~{3,}|\$\$|(?:-{3,}|\*{3,}|_{3,})(?:\s|$)|\[[^\]]+\]:)/;
 
-export function markdownTableCellChange(source: string, cell: MarkdownTableCellSource, selection: SourceSpan, text: string) {
+export function markdownTableCellChange(source: string, cell: MarkdownTableCellSource, selection: SourceSpan, text: string, caretInInsert = text.length) {
     const raw = source.slice(cell.start, cell.end);
-    const beforeCaret = source.slice(cell.start, selection.start) + text;
+    const left = source.slice(cell.start, selection.start);
     const afterCaret = source.slice(selection.end, cell.end);
     const encode = (part: string) => part.replace(/\r\n?|\n/g, '<br>').replace(/(?<!\\)\|/g, '\\|');
-    const content = encode(beforeCaret + afterCaret);
-    const caret = encode(beforeCaret).length;
+    const content = encode(left + text + afterCaret);
+    // 标记对的插入点可能不在末尾；先切到命令指定的位置，再换算转义后的源码列。
+    const caret = encode(left + text.slice(0, Math.max(0, caretInInsert))).length;
     if (content === raw) return {text: raw, caret: cell.start + caret, range: cell};
     // 删除无外侧竖线的整格时，保留一个可解析的空行。末尾反斜杠也不能吞掉下一个分隔符。
     const empty = !content.trim();

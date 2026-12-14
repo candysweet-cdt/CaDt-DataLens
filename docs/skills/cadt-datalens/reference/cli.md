@@ -1,10 +1,10 @@
 # CaDt-DataLens 命令行完整参考
 
-面向 AI agent 与脚本调用。程序为 Windows GUI 单 exe，启动后常驻，所有调用都应以后台方式启动（见下）。
+面向 AI agent 与脚本调用。Windows 使用同一份 exe；打开 GUI 时后台启动，命令行任务则等待结束并读取退出码。
 
 ## 启动方式（避免阻塞）
 
-GUI 进程不会退出，同步调用会一直等待。请使用：
+打开文件或工作区的 GUI 进程可能长期运行，只有此类操作建议使用：
 
 - PowerShell：`Start-Process -FilePath "<exe>" -ArgumentList "<文件>",...`
 - CMD：`start "" "<exe>" <文件>...`
@@ -30,9 +30,11 @@ GUI 进程不会退出，同步调用会一直等待。请使用：
 | `--help` | `-h` | 打印完整参数帮助 |
 | `--version` | `-v` | 打印版本号 |
 
-headless 子命令（不启动窗口、处理完退出）：`--convert`（格式互转）、`--check-patch` / `--apply-patch` / `--revert-patch`（补丁检查/应用/撤销）。详见 `--help` 输出。
+无可见窗口的命令：`--convert`（格式互转）、`--check-patch` / `--apply-patch` / `--revert-patch`（补丁）、`agent`（单次回合、列模型、配置诊断）。`mcp-bridge` 是持续使用标准输入输出的工具桥，由客户端管理生命周期。详见各自的 `--help`。
 
-未知参数（以 `-` 开头且不匹配已知参数）会被忽略；行号/列号必须为正整数，非法值按 0 处理（即不定位）。
+转换的 `--stdout` 与 `--out` 互斥，批次重名即使带 `--force` 也拒绝。补丁检查和应用默认使用补丁所在目录，撤销默认使用当前目录；请显式传入相同的 `--dir`。
+
+未知开关会报错，行号/列号开关必须使用正整数。
 
 ## `文件:行:列` 语法
 
@@ -71,4 +73,4 @@ Start-Process -FilePath "D:\tools\datalens.exe" -ArgumentList "--new-window","ne
 
 ## 退出码
 
-无特殊退出码；程序常驻时由用户手动关闭。后台启动的调用立即返回。
+仅打开 GUI 时不能用后台启动成功推断文件已打开。转换、补丁与 Agent 自动化都应等待进程退出，区分 stdout 和 stderr；0 表示成功、2 表示参数错误。补丁应用和撤销缺确认返回 4，JSON 的 `checked` 只表示检查成功，`applied` 才是已应用。Agent 还区分配置错误（3）、超时（5）等，详见 `agent --help`。

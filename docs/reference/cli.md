@@ -2,12 +2,16 @@
 
 > 本页是 README 外迁的参考表。
 >
-> 参数解析在 `internal/launchargs`，headless 子命令在 `internal/convertcli` / `internal/patchcli` / `internal/installercli` / `internal/mcpbridge`。`--help` 打印的文本由各段 `Usage` 常量拼接，`cli_help_guard_test.go` 对源码开关字面量与帮助文本做双向对账——**新增开关必须写进对应 `Usage` 常量**，漏写门禁会红。
+> 参数解析在 `internal/launchargs`，headless 子命令在 `internal/convertcli` / `internal/patchcli` / `internal/installercli` / `internal/agentcli` / `internal/mcpbridge`。`--help` 打印的文本由各段 `Usage` 常量拼接，`cli_help_guard_test.go` 对源码开关字面量与帮助文本做双向对账——**新增开关必须写进对应 `Usage` 常量**，漏写门禁会红。
 
 ```bat
 CaDt-DataLens.exe [文件[:行[:列]]...] [开关]
 CaDt-DataLens.exe <headless 子命令>
 ```
+
+安装版的命令名是 `datalens.exe`；设置中注册用户 PATH 后，在新终端输入 `datalens` 即可。下文使用便携构建的文件名。PowerShell 直接运行当前目录中的文件时用 `.\CaDt-DataLens.exe`。脚本应等待命令结束，分开捕获标准输出、错误输出和进程退出码。仅打开窗口时适合后台启动。
+
+使用 `agent --help`、`mcp-bridge --help`、`--convert --help` 或 `--check-patch --help` 查看对应帮助。未知开关、无效行列参数以退出码 2 拒绝，不启动窗口。`--quit` 单独使用。
 
 ## 打开定位
 
@@ -58,15 +62,15 @@ CaDt-DataLens.exe -g "D:\data\sample.json:42"
 隐藏窗口复用前端格式层，处理完直接退出。
 
 ```bat
-CaDt-DataLens.exe --convert <输入...> --to/-t <格式> [--out/-o <文件|目录>] [--stdout] [--force]
+CaDt-DataLens.exe --convert <输入...> --to/-t <格式> [--out/-o <文件|目录> 或 --stdout] [--force]
 ```
 
 | 开关 | 说明 |
 | --- | --- |
-| `--to` / `-t` | 目标格式：`json` / `jsonl` / `yaml` / `xml` / `csv` / `toml` / `ini` |
+| `--to` / `-t` | 目标格式：`json` / `jsonl`（`ndjson`） / `yaml`（`yml`） / `xml` / `csv` / `toml` / `ini` |
 | `--out` / `-o` | 已存在目录时按原文件名批量输出；为文件路径时只允许单个输入 |
 | `--stdout` | 把单个输入的转换内容写到标准输出，可重定向或接管道 |
-| `--force` | 直接输出到文件时默认拒绝覆盖，加该开关才覆盖 |
+| `--force` | 允许覆盖已有输出，但同批任务仍不得写到同一目标 |
 
 ```bat
 CaDt-DataLens.exe --convert a.json --to yaml
@@ -75,7 +79,10 @@ CaDt-DataLens.exe --convert config.yaml --to json --stdout
 CaDt-DataLens.exe --convert config.yaml --to json --stdout > config.json
 ```
 
-退出码：`0` 成功、`1` 转换失败、`2` 参数错误。
+- `--stdout` 与 `--out` 互斥。输出目录须已存在，末尾带路径分隔符始终表示目录。输入先按字面路径匹配，再展开通配符。
+- 输出重名会在写入前整批拒绝，Windows 下忽略大小写。未指定 `--force` 时，预检之后才出现的目标文件也不会被替换。
+- JSON / JSONL 互转保留原始数字字面量，包括嵌套的长整数。若转到其他格式时检测到不安全整数或数值舍入，报错并跳过该文件，不擅自改成字符串。
+- 退出码：`0` 成功、`1` 转换或写入失败、`2` 参数或预检错误。运行期单项失败后继续其余任务；批次可能已有成功的输出。
 
 ## headless：补丁 `--check-patch` / `--apply-patch` / `--revert-patch`
 
@@ -83,20 +90,22 @@ CaDt-DataLens.exe --convert config.yaml --to json --stdout > config.json
 
 ```bat
 CaDt-DataLens.exe --check-patch  x.patch [--dir/-d D:\repo] [--json]
-CaDt-DataLens.exe --apply-patch  x.patch [--dir/-d D:\repo] [--partial|--atomic] [--only 文件,文件] [--ignore-whitespace] [--allow-offset] [--on-conflict abort|stash] [--json] --yes/-y
-CaDt-DataLens.exe --revert-patch <补丁id> [--dir/-d D:\repo] --yes/-y
+CaDt-DataLens.exe --apply-patch  x.patch [--dir/-d D:\repo] [--partial|--atomic] [--only 文件,文件] [--ignore-whitespace] [--allow-offset] [--json] --yes/-y
+CaDt-DataLens.exe --revert-patch <补丁id> [--dir/-d D:\repo] [--on-conflict abort|stash] [--json] --yes/-y
 ```
 
 | 开关 | 说明 |
 | --- | --- |
-| `--dir` / `-d` | 目标仓库目录（缺省为当前目录） |
+| `--dir` / `-d` | 目标仓库目录。保持旧行为：检查和应用默认使用补丁所在目录，撤销默认使用当前目录；建议三者显式指定相同的 `--dir` |
 | `--partial` / `--atomic` | 部分应用 / 原子应用（要么全成功要么全回滚） |
-| `--only 文件,文件` | 只处理指定文件 |
+| `--only 文件,文件` | 仅应用指定文件；清单不能为空，路径必须存在于补丁中 |
 | `--ignore-whitespace` | 忽略空白差异 |
 | `--allow-offset` | 允许 hunk 偏移匹配 |
-| `--on-conflict abort\|stash` | 冲突处理策略 |
+| `--on-conflict abort\|stash` | 仅撤销时有效，默认 `abort` |
 | `--json` | 以 JSON 输出报告 |
 | `--yes` / `-y` | 确认执行（写操作必填） |
+
+每次只允许一个补丁动作和一个补丁文件或 ID。`--json` 在成功或失败时都写一个对象，`exit_code` 与进程退出码一致。`status` 为 `checked`（仅检查）、`applied`、`reverted`、`confirmation_required`、`invalid_args` 或 `failed`。可应用不代表已写入，缺少确认时返回 4 并报告 `applied: 0`。成功应用后可用 `revert_id` 撤销。
 
 退出码：`0` 成功、`1` 有文件未应用、`2` 参数 / 路径错误、`3` 内部错误、`4` 缺少 `--yes`、`5` 回滚失败。
 
@@ -131,7 +140,7 @@ CaDt-DataLens.exe agent "<prompt>" --resume <会话id|latest> [--fork-session]
 | `--cwd <dir>` | 会话作用域根，必须是已存在的目录；缺省为当前目录。路径工具一律按该根判越界 |
 | `--profile <账号id>` | 指定 AI 配置账号；省略 = 用设置里的默认账号 |
 | `--model <模型id>` | 指定模型；也可写完整引用 `"账号\|模型"`（此时不要再给 `--profile`）。**管道符必须引号包住**，否则 cmd / PowerShell 会把它当管道 |
-| `--list-models` | 列出可用模型引用后退出（不建窗口、不建私有目录）。文本模式一行一个，可直接喂给 `--model` |
+| `--list-models` | 列出可用模型引用后退出（不建窗口、不建私有目录）。文本模式一行一个，可直接喂给 `--model`。与 `--show-config` 互斥。首次未配置账号返回 3，并提示如何添加账号；`--json` 输出 `config_error` |
 | `--permission-mode read\|auto\|full` | 缺省 `read`（只读三工具）。`edit` **在无头形态被拒收**：该档位每次写入都弹审批卡，没人点就会干等到超时；要写用 `auto`。`auto` / `full` 必须 `--yes`，`full` 另需环境变量 `CADT_AGENT_ALLOW_FULL=1` |
 | `--yes` | 写档的显式确认（缺 → 退出码 4） |
 | `--allow-commands` | `auto` 档是否开放 `run_command` 的独立开关（写与跑命令分开确认） |
@@ -167,4 +176,4 @@ CaDt-DataLens.exe --unintegrate=all
 | `skill` | Agent Skill |
 | `all` | 展开为以上四项 |
 
-集成项列表为空（如 `--integrate=`）会报错退出，不会静默成功。
+系统集成单独调用；参数为空、集成项未知或混用其他模式，均在执行前拒绝并返回 2。

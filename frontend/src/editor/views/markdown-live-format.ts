@@ -275,7 +275,11 @@ function multilineBlockquote(raw: string, tokens: BlockToken[]): LiveMarkdownNod
         children.push(node('p', withMarkers));
         rawPos = contentEnd;
     }
-    if (rawPos < raw.length) children.push(syntax(raw.slice(rawPos)));
+    if (rawPos < raw.length) {
+        const rest = raw.slice(rawPos);
+        // 新续写的空引用行没有 inline token，给它留下独立的可见光标位。
+        children.push(/\n {0,3}>[ \t]*$/.test(rest) ? node('p', [syntax(rest), node('br', [])]) : syntax(rest));
+    }
     return node('blockquote', children);
 }
 
@@ -286,7 +290,17 @@ export function projectMarkdownLiveBlock(raw: string, parse: ParseLiveMarkdown):
     if (first?.map?.[0] !== 0) return;
     if (first.type === 'bullet_list_open' || first.type === 'ordered_list_open') return flatList(raw, tokens);
     const lines = raw.split('\n').length;
+    // 行尾 Shift+Enter 已写入硬换行，但在下一字输入之前解析器会忽略最后的空行。
+    // 留一个空行的光标占位，避免整个段落瞬间切回裸 Markdown。
+    if (first.type === 'paragraph_open' && tokens.length === 3 && first.map[1] === lines - 1 && raw.endsWith('  \n')) {
+        const paragraph = textBlock(raw, first, second);
+        if (paragraph) paragraph.children.push(node('br', []), node('br', []));
+        return paragraph;
+    }
     if (first.map[1] !== lines) return;
+    if (first.type === 'blockquote_open' && /^ {0,3}>[ \t]*$/.test(raw)) {
+        return node('blockquote', [node('p', [syntax(raw), node('br', [])])]);
+    }
     if (tokens.length === 3 && (first.type === 'paragraph_open' || first.type === 'heading_open')) {
         return textBlock(raw, first, second);
     }

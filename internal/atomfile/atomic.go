@@ -19,12 +19,21 @@ func WriteFileAtomic(path string, data []byte) error {
 
 // WriteFileAtomicMode 同 WriteFileAtomic，可指定权限位。
 func WriteFileAtomicMode(path string, data []byte, mode os.FileMode) error {
+	return writeFile(path, data, mode, Replace)
+}
+
+// CreateFileAtomic 在提交时检查目标不存在；即使预检后有其他写入者抢先，也不覆盖。
+func CreateFileAtomic(path string, data []byte) error {
+	return writeFile(path, data, 0o644, installNew)
+}
+
+func writeFile(path string, data []byte, mode os.FileMode, commit func(string, string) error) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	tmp := fmt.Sprintf("%s.%d.%d.tmp", path, os.Getpid(), time.Now().UnixNano())
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}
@@ -42,7 +51,7 @@ func WriteFileAtomicMode(path string, data []byte, mode os.FileMode) error {
 		os.Remove(tmp)
 		return err
 	}
-	if err := Replace(tmp, path); err != nil {
+	if err := commit(tmp, path); err != nil {
 		os.Remove(tmp)
 		return err
 	}

@@ -6,6 +6,7 @@ package chardec
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"strings"
 	"unicode/utf8"
 
@@ -45,6 +46,37 @@ func DecodeBytes(raw []byte, enc string) (string, string, error) {
 	return string(raw), "utf-8", nil
 }
 
+// DecodeDocumentBytes 对自动打开的文档额外识别 GB18030 四字节字符。
+// GBK 解码器遇到这些字符会返回替换符而不是错误。仅当 GBK 已有损、
+// 且 GB18030 完整回编码逐字节一致时才改判；不干预手动选择的编码。
+func DecodeDocumentBytes(raw []byte, enc string) (string, string, error) {
+	text, used, err := DecodeBytes(raw, enc)
+	if err != nil || (enc != "" && enc != "auto") || used != "gbk" || !strings.ContainsRune(text, utf8.RuneError) {
+		return text, used, err
+	}
+	candidate, _, decodeErr := DecodeBytes(raw, "gb18030")
+	if decodeErr == nil && matchesGB18030(candidate, raw) {
+		return candidate, "gb18030", nil
+	}
+	return text, used, nil
+}
+
+// 分块核对，避免大文件再分配整份回编码副本。
+func matchesGB18030(text string, raw []byte) bool {
+	r := transform.NewReader(strings.NewReader(text), simplifiedchinese.GB18030.NewEncoder())
+	var buf [4096]byte
+	for {
+		n, err := r.Read(buf[:])
+		if n > len(raw) || !bytes.Equal(buf[:n], raw[:n]) {
+			return false
+		}
+		raw = raw[n:]
+		if err != nil {
+			return err == io.EOF && len(raw) == 0
+		}
+	}
+}
+
 // decodeWith 用给定解码器解字节；解码器为 nil 时调用方已先行处理，这里不做兜底。
 func decodeWith(dec *encoding.Decoder, raw []byte) (string, error) {
 	out, _, err := transform.Bytes(dec, raw)
@@ -72,6 +104,10 @@ func encoderFor(enc string) *encoding.Encoder {
 // EncodeString 把文本编码为指定编码字节；未知编码按 UTF-8 原样返回，
 // 无法表示的字符经 ReplaceUnsupported 替换。
 func EncodeString(text, enc string) ([]byte, error) {
+	return encodeString(text, enc, false)
+}
+
+func encodeString(text, enc string, strict bool) ([]byte, error) {
 	if enc == "us-ascii" {
 		for _, r := range text {
 			if r > 0x7F {
@@ -85,7 +121,10 @@ func EncodeString(text, enc string) ([]byte, error) {
 		return []byte(text), nil
 	}
 	var buf bytes.Buffer
-	writer := transform.NewWriter(&buf, encoding.ReplaceUnsupported(encImpl))
+	if !strict {
+		encImpl = encoding.ReplaceUnsupported(encImpl)
+	}
+	writer := transform.NewWriter(&buf, encImpl)
 	if _, err := writer.Write([]byte(text)); err != nil {
 		return nil, err
 	}
@@ -110,11 +149,24 @@ func CanEncode(content, enc string) bool {
 
 // BuildSaveBytes 按目标文件的换行风格 / BOM / 编码把文本转成落盘字节。
 func BuildSaveBytes(content, eol string, hasBom bool, enc string) ([]byte, error) {
+	return buildSaveBytes(content, eol, hasBom, enc, false)
+}
+
+// BuildDocumentBytes 用于编辑器保存。编码时直接拒绝不可表示的字符，
+// 不先预检再转码两遍；其他消费者继续使用 BuildSaveBytes 原有的替换语义。
+func BuildDocumentBytes(content, eol string, hasBom bool, enc string) ([]byte, error) {
+	return buildSaveBytes(content, eol, hasBom, enc, true)
+}
+
+func buildSaveBytes(content, eol string, hasBom bool, enc string, strict bool) ([]byte, error) {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
 	if eol == "crlf" {
 		content = strings.ReplaceAll(content, "\n", "\r\n")
 	}
-	raw, err := EncodeString(content, enc)
+	raw, err := encodeString(content, enc, strict)
+	if strict && err != nil {
+		return nil, fmt.Errorf("当前文本含 %s 无法表示的字符，未写入文件。请改用 UTF-8 保存", strings.ToUpper(enc))
+	}
 	if err != nil {
 		return nil, err
 	}

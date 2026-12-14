@@ -36,21 +36,55 @@ type DocOpenDeps = {
 };
 
 export function createDocOpen(deps: DocOpenDeps) {
+// 同一窗口内的重复单开共用整次操作（包括插件询问和激活时保存上个标签）。
+// 仅合并字面相同的请求。别名/大小写的身份比较由宿主 findDocByPath 决定。
+const opening = new Map<string, {intent: {readOnly: boolean}; done: Promise<void>}>();
 const openPathsHere = async (paths: any, opts: any = {}) => {
     const list = (paths || []).filter(Boolean);
     if (!list.length) return;
-    // 打开文件时就带只读锁：只作用于新建/命中的这个标签，不影响全局锁与其它标签。
-    const readOnly = !!(opts && opts.readOnly);
+    const intent = {readOnly: !!opts?.readOnly};
+    if (list.length > 1) return openList(list, intent);
+    const path = list[0];
+    const active = opening.get(path);
+    if (active) {
+        active.intent.readOnly ||= intent.readOnly;
+        // 读盘已完成、标签仍在激活时，只读意图需要立即补给已注册的文档。
+        if (intent.readOnly) lockOnOpen(deps.findDocByPath(path));
+        return active.done;
+    }
+    const done = openList(list, intent);
+    opening.set(path, {intent, done});
+    try { await done; }
+    finally { opening.delete(path); }
+}
+
+function lockOnOpen(doc: any) {
+    if (!doc || doc.readOnlyLocked) return;
+    setDocReadOnly(doc, true, {silent: true});
+    if (doc.dirty) deps.flash(doc.name + ' 有未保存修改，已设为只读；解锁后可保存');
+}
+
+function openFailureDetail(path: string, error: unknown) {
+    // 状态栏和日志共用这一行。文件名保留后缀，去掉 Go 文件错误里重复的完整路径。
+    const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, ' ').trim();
+    const name = Array.from(clean(baseNameOf(path)));
+    const label = name.length > 32 ? [...name.slice(0, 21), '…', ...name.slice(-10)].join('') : name.join('');
+    const raw = String((error as Error)?.message || error || '');
+    const detail = /[\\/]/.test(path) ? raw.replaceAll(path, '').replace(/^(?:stat|read|open)\s*:\s*/i, '') : raw;
+    const reason = Array.from(clean(detail));
+    const summary = reason.length > 48 ? reason.slice(0, 47).join('') + '…' : reason.join('');
+    return (label || '未命名') + (summary ? '（' + summary + '）' : '');
+}
+
+async function openList(list: string[], intent: {readOnly: boolean}) {
     let target = null;
     let lastNew = null;
-    let lastError = null;
+    let failed = 0;
+    const failures: string[] = [];
     for (const path of list) {
         const existing = deps.findDocByPath(path);
         if (existing) {
-            if (readOnly && !existing.readOnlyLocked) {
-                setDocReadOnly(existing, true, {silent: true});
-                if (existing.dirty) deps.flash(existing.name + ' 有未保存修改，已设为只读；解锁后可保存');
-            }
+            if (intent.readOnly) lockOnOpen(existing);
             target = existing;
             continue;
         }
@@ -71,7 +105,15 @@ const openPathsHere = async (paths: any, opts: any = {}) => {
                 lastNew = imported;
                 continue;
             }
-            const doc = deps.createDoc(readOnly ? {...data, readOnly: true} : data);
+            // 批量打开、拖放或另一种路径拼写可能在两次 await 期间已打开它。
+            // 必须在新建标签前复查，不能用较早读到的磁盘内容替换用户正在编辑的文档。
+            const opened = deps.findDocByPath(data?.path || path);
+            if (opened) {
+                if (intent.readOnly) lockOnOpen(opened);
+                target = opened;
+                continue;
+            }
+            const doc = deps.createDoc(intent.readOnly ? {...data, readOnly: true} : data);
             // 草稿目录里的文件天然是草稿：不管从「新建 → 临时文件」、草稿架还是最近打开进来，
             // 都拿到 doc.draft（静默落盘 / 关闭空草稿自动删只认这个标记）。
             if (deps.isScratchPath(deps.currentRoot(), doc.path)) doc.draft = true;
@@ -86,11 +128,16 @@ const openPathsHere = async (paths: any, opts: any = {}) => {
             target = doc;
             lastNew = doc;
         } catch (e) {
-            lastError = e;
+            failed++;
+            if (failures.length < 2) failures.push(openFailureDetail(path, e));
         }
     }
     if (target) await deps.activateDoc(lastNew || target);
-    if (lastError) deps.flash('打开失败：' + lastError, true);
+    if (failed) {
+        const count = list.length > 1 ? '（' + failed + '/' + list.length + '）' : '';
+        const more = failed > failures.length ? '，另有 ' + (failed - failures.length) + ' 项' : '';
+        deps.flash('打开失败' + count + '：' + failures.join('、') + more, true);
+    }
 }
 
 const openInNewWindows = async (paths: any) => {
@@ -219,32 +266,35 @@ const selectLineInDoc = async (doc: any, line: any, column = 0, opts: any = null
     const ready = await waitUntil(() => doc.pane && doc.pane.querySelector('textarea.jsoneditor-text'));
     if (!ready) return null;
     const textarea = doc.pane.querySelector('textarea.jsoneditor-text');
-    const lines = textarea.value.split('\n');
+    // textarea 与 Ace 均以 1 起算，返回值、选区和历史记录必须落在同一位置。
+    // 只扫描换行偏移，不为每次跳转拆出整张 CSV 的所有行字符串。
+    const text = textarea.value;
     const requestedLine = Math.max(1, Math.round(Number(line) || 1));
-    const index = Math.min(requestedLine - 1, lines.length - 1);
+    const requestedColumn = Math.max(1, Math.round(Number(column) || 1));
+    let lineCount = 1;
     let start = 0;
-    for (let i = 0; i < index; i++) start += lines[i].length + 1;
-    textarea.focus();
-    if (selectLength > 0) {
-        // 高亮命中区间：列 1 基，end 钳在本行行尾（与 global-search 原实现同口径）
-        const selStart = start + Math.max(0, (Math.round(Number(column)) || 1) - 1);
-        const selEnd = Math.min(selStart + selectLength, start + lines[index].length);
-        textarea.setSelectionRange(selStart, Math.max(selStart, selEnd));
-    } else {
-        // 同上：光标落在行首即可，不把整行选成选区
-        textarea.setSelectionRange(start, start);
+    let end = text.length;
+    for (let lf = text.indexOf('\n'); lf >= 0; lf = text.indexOf('\n', lf + 1)) {
+        if (lineCount < requestedLine) start = lf + 1;
+        else if (lineCount === requestedLine) end = lf;
+        lineCount++;
     }
+    const lineNo = Math.min(requestedLine, lineCount);
+    const columnNo = Math.min(requestedColumn, end - start + 1);
+    const caret = start + columnNo - 1;
+    textarea.focus();
+    textarea.setSelectionRange(caret, Math.min(end, caret + selectLength));
     const lineHeight = Number.parseFloat(getComputedStyle(textarea).lineHeight) || 18;
-    textarea.scrollTop = Math.max(0, index * lineHeight - textarea.clientHeight / 2);
-    if (navFrom) deps.navHistory.recordJump(navFrom, {docId: doc.id, path: doc.path || '', line: index + 1, col: 1});
+    textarea.scrollTop = Math.max(0, (lineNo - 1) * lineHeight - textarea.clientHeight / 2);
+    if (navFrom) deps.navHistory.recordJump(navFrom, {docId: doc.id, path: doc.path || '', line: lineNo, col: columnNo});
     return {
         mode: 'text',
-        line: index + 1,
-        column: 0,
-        lineCount: lines.length,
+        line: lineNo,
+        column: columnNo,
+        lineCount,
         requestedLine,
-        requestedColumn: 0,
-        clamped: index + 1 !== requestedLine,
+        requestedColumn,
+        clamped: lineNo !== requestedLine || columnNo !== requestedColumn,
     };
 }
 

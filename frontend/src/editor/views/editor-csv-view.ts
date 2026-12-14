@@ -124,17 +124,17 @@ function ensureCsvView(doc: any) {
 
 const csvCollator = new Intl.Collator('zh-CN', {numeric: true, sensitivity: 'base'});
 
-function csvSortKey(value: any) {
+function csvSortKey(value: unknown, index: number) {
     const text = value == null ? '' : String(value);
     const trimmed = text.trim();
-    if (!trimmed) return {empty: true, kind: 3, num: 0, str: ''};
+    if (!trimmed) return {index, empty: true, kind: 3, num: 0, str: ''};
     const num = Number(trimmed.replace(/,/g, ''));
-    if (trimmed !== '' && Number.isFinite(num)) return {empty: false, kind: 0, num, str: trimmed};
+    if (trimmed !== '' && Number.isFinite(num)) return {index, empty: false, kind: 0, num, str: trimmed};
     if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(trimmed)) {
         const time = Date.parse(trimmed);
-        if (Number.isFinite(time)) return {empty: false, kind: 1, num: time, str: trimmed};
+        if (Number.isFinite(time)) return {index, empty: false, kind: 1, num: time, str: trimmed};
     }
-    return {empty: false, kind: 2, num: 0, str: trimmed};
+    return {index, empty: false, kind: 2, num: 0, str: trimmed};
 }
 
 // 排序/筛选只产生视图索引，绝不改动 doc.tableRows 的原始顺序
@@ -145,7 +145,7 @@ function csvViewIndices(doc: any) {
     const filter = String(view.filter || '').trim().toLowerCase();
     const sortable = view.sortDir !== 0 && view.sortCol >= 0 && view.sortCol < headers.length;
     if (!filter && !sortable) return null;
-    const indices: any[] = [];
+    const indices: number[] = [];
     for (let i = 0; i < rows.length; i++) {
         if (filter) {
             const row = rows[i] || [];
@@ -161,22 +161,24 @@ function csvViewIndices(doc: any) {
         }
         indices.push(i);
     }
-    if (sortable) {
+    if (sortable && indices.length > 1) {
         const col = view.sortCol;
         const dir = view.sortDir;
-        indices.sort((a: any, b: any) => {
-            const ka = csvSortKey((rows[a] || [])[col]);
-            const kb = csvSortKey((rows[b] || [])[col]);
+        // 只给当前命中行建一次键，避免比较器反复转数字和解析日期。排序结束即释放，
+        // 不把键附在文档上，编辑、撤销、重新加载后无需维护缓存失效状态。
+        const keys = indices.map(index => csvSortKey(rows[index]?.[col], index));
+        keys.sort((ka, kb) => {
             if (ka.empty || kb.empty) {
-                if (ka.empty === kb.empty) return a - b;
+                if (ka.empty === kb.empty) return ka.index - kb.index;
                 return ka.empty ? 1 : -1;
             }
             let cmp;
             if (ka.kind === kb.kind && ka.kind !== 2) cmp = ka.num - kb.num;
             else cmp = csvCollator.compare(ka.str, kb.str);
-            if (cmp === 0) cmp = a - b;
+            if (cmp === 0) cmp = ka.index - kb.index;
             return cmp * dir;
         });
+        for (let i = 0; i < keys.length; i++) indices[i] = keys[i].index;
     }
     return indices;
 }
@@ -1046,26 +1048,29 @@ function onCsvCellKeyDown(doc: any, e: any) {
 function focusAdjacentCsvCell(doc: any, td: any, offset: any) {
     if (!doc.tableScroll) return;
     if (doc.csvVirtual && td.dataset.vpos != null) {
-        const targetPos = Number(td.dataset.vpos) + offset;
-        const total = doc.csvViewTotal || 0;
-        if (!(targetPos >= 0) || targetPos >= total) {
+        // offset 与小表一样按单元格计。vpos 是排序/筛选后的视图行号，不是源行号。
+        const cols = doc.tableHeaders.length;
+        const targetIndex = Number(td.dataset.vpos) * cols + Number(td.dataset.col) + offset;
+        const targetPos = Math.floor(targetIndex / cols);
+        const targetCol = targetIndex % cols;
+        if (!(targetPos >= 0 && targetPos < doc.csvViewTotal)) {
             td.blur();
             return;
         }
-        const selector = 'td.csv-cell[data-vpos="' + targetPos + '"]';
-        let target = doc.tableScroll.querySelector(selector);
-        if (!target) {
+        // 行池尾部可能留有隐藏的旧行；只在当前窗口内按行、列定位。
+        const findTarget = () => targetPos >= doc.csvVisibleStart && targetPos < doc.csvVisibleEnd
+            ? doc.csvPool[targetPos - doc.csvVisibleStart]?.cells[targetCol] : null;
+        if (!findTarget()) {
             const rowH = doc.csvRowScreenH || (doc.csvRowLayoutH || CSV_DEFAULT_ROW_LAYOUT_H) * (doc.tableZoom || 1);
             doc.tableScroll.scrollTop = Math.max(0, targetPos * rowH - doc.tableScroll.clientHeight / 2);
             renderCsvVirtualRows(doc, true);
-            target = doc.tableScroll.querySelector(selector);
         }
-        if (!target) {
-            td.blur();
-            return;
-        }
-        target.focus();
-        target.scrollIntoView({block: 'nearest', inline: 'nearest'});
+        // 滚动会使行池重新绑定并触发 blur；在聚焦前先完成这一步，不能继续用旧 td。
+        findTarget()?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+        renderCsvVirtualRows(doc);
+        const target = findTarget();
+        if (target) target.focus({preventScroll: true});
+        else td.blur();
         return;
     }
     const cells = doc.tableScroll.querySelectorAll('td.csv-cell');

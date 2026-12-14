@@ -129,10 +129,10 @@ func (f *Files) OpenFile(path string, enc string) (*FileData, error) {
 		raw = raw[3:]
 	}
 	eol := "lf"
-	if strings.Contains(string(raw), "\r\n") {
+	if bytes.Contains(raw, []byte("\r\n")) {
 		eol = "crlf"
 	}
-	text, usedEnc, err := chardec.DecodeBytes(raw, enc)
+	text, usedEnc, err := chardec.DecodeDocumentBytes(raw, enc)
 	if err != nil {
 		return nil, err
 	}
@@ -460,10 +460,10 @@ func (f *Files) ReadVideoAsDataURL(path string) (string, error) {
 
 // ===== 保存与统计（SaveFile / SaveFileAtomic / FileStatInfo / GetFileStat / SaveFileResult / SaveFileChecked / CheckEncoding） =====
 func (f *Files) SaveFile(path, content, eol string, hasBom bool, enc string) error {
-	if path == "" {
+	if strings.TrimSpace(path) == "" {
 		return fmt.Errorf("没有目标文件")
 	}
-	raw, err := chardec.BuildSaveBytes(content, eol, hasBom, enc)
+	raw, err := chardec.BuildDocumentBytes(content, eol, hasBom, enc)
 	if err != nil {
 		return err
 	}
@@ -499,8 +499,8 @@ type FileStatInfo struct {
 
 // GetFileStat 返回文件当前修改时间（UnixNano 字符串）；文件不存在时 Exists=false。
 func (f *Files) GetFileStat(path string) (*FileStatInfo, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
+	// 与 OpenFile 使用同一路径。全角空格等合法文件名字符只能判空，不能裁掉。
+	if strings.TrimSpace(path) == "" {
 		return nil, fmt.Errorf("缺少文件路径")
 	}
 	info, err := os.Stat(path)
@@ -525,11 +525,10 @@ type SaveFileResult struct {
 // expectMtime 非空且与当前磁盘不一致时不写入并返回 Conflict，避免覆盖外部修改；
 // expectMtime 为空表示不校验（新建 / 另存为 / 用户选择强制覆盖）。
 func (f *Files) SaveFileChecked(path, content, eol string, hasBom bool, enc string, expectMtime string) (*SaveFileResult, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
+	if strings.TrimSpace(path) == "" {
 		return nil, fmt.Errorf("没有目标文件")
 	}
-	raw, err := chardec.BuildSaveBytes(content, eol, hasBom, enc)
+	raw, err := chardec.BuildDocumentBytes(content, eol, hasBom, enc)
 	if err != nil {
 		return nil, err
 	}
