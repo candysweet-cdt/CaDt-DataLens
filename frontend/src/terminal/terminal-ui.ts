@@ -5,9 +5,12 @@
 // 这样既不依赖 main.js 的声明顺序，也不会把 let 状态拍成快照。
 import {iconSvg} from '../core/icons.ts';
 import {createFileIcon} from '../core/fileicons.ts';
+import {createCheckbox, createIconButton} from '../core/ui/public.ts';
 import {createRunUI} from './run-ui.ts';
 import {createTerminalSessions} from './terminal-sessions.ts';
 import {createGitGraph} from '../git-graph/git-graph.ts';
+import {buildGitPanelRows, gitListWindow, splitGitChanges} from './git/git-list-model.ts';
+import type {GitPanelRow} from './git/git-list-model.ts';
 
 // ===== 终端 UI 入口 =====
 type TerminalUIDeps = {
@@ -185,14 +188,228 @@ function openGitMoreMenu(anchor: any) {
     ], rect.left, rect.bottom + 2);
 }
 
-// ===== Git 面板渲染 =====
+// ===== Git 面板渲染（虚拟列表 + 事件委托 + 数据层勾选） =====
+// 大量变更时逐文件建 DOM 行会把主线程卡死：扁平行模型见 git-list-model.ts，
+// 这里只渲染视口附近的行，勾选 / 折叠状态全部留在数据层，跨刷新保留。
+
+type GitPanelSource = {
+    changes: Array<{path: string; state: string}>;
+    untracked: string[];
+    changesTotal: number;
+    untrackedTotal: number;
+    truncated: boolean;
+};
+
+let gitPanelSource: GitPanelSource | null = null;
+let gitPanelRows: GitPanelRow[] = [];
+let gitWindowRenderQueued = false;
+
+function rebuildGitRows(): void {
+    if (!gitPanelSource) {
+        gitPanelRows = [];
+        return;
+    }
+    const unchecked = deps.gitUncheckedFiles as unknown as ReadonlySet<string>;
+    gitPanelRows = buildGitPanelRows({
+        changes: gitPanelSource.changes,
+        untracked: gitPanelSource.untracked,
+        changesTotal: gitPanelSource.changesTotal,
+        untrackedTotal: gitPanelSource.untrackedTotal,
+        truncated: gitPanelSource.truncated,
+        collapsed: {
+            changes: !!deps.gitGroupCollapsed.changes,
+            untracked: !!deps.gitGroupCollapsed.untracked,
+        },
+        unchecked,
+    });
+}
+
+function createGitRowElement(row: GitPanelRow): HTMLElement {
+    if (row.kind === 'group') {
+        const head = document.createElement('div');
+        head.className = 'git-group';
+        head.dataset.group = row.key;
+        // 箭头方向自明，去掉工厂默认的 data-tip；展开态与可访问名走原生属性
+        const chev = createIconButton({
+            icon: row.collapsed ? 'chevron-right' : 'chevron-down',
+            accessibleName: row.title + '（展开或收起）',
+            iconSize: 12,
+            className: 'git-chev',
+        });
+        delete chev.dataset.tip;
+        chev.setAttribute('aria-expanded', String(!row.collapsed));
+        const gcb = createCheckbox({className: 'git-group-cb', checked: row.allChecked}).control as HTMLInputElement;
+        gcb.indeterminate = row.someChecked;
+        const label = document.createElement('span');
+        label.textContent = row.title;
+        head.append(chev, gcb, label);
+        return head;
+    }
+    if (row.kind === 'notice') {
+        const note = document.createElement('div');
+        note.className = 'git-truncate-note';
+        note.textContent = row.text;
+        return note;
+    }
+    const rowEl = document.createElement('div');
+    rowEl.className = 'git-file-row' + (row.path === gitSelectedPath ? ' selected' : '');
+    rowEl.dataset.path = row.path;
+    rowEl.dataset.state = row.state;
+    const cb = createCheckbox({checked: row.checked}).control as HTMLInputElement;
+    cb.dataset.path = row.path;
+    const fileName = row.path.replace(/^.*[\\/]/, '');
+    const icon = createFileIcon(fileName, 'git-ficon');
+    const name = document.createElement('span');
+    name.className = 'git-fname git-st-' + (row.state || 'modified');
+    name.textContent = fileName;
+    rowEl.append(cb, icon, name);
+    // JetBrains 式：文件名后跟一行淡灰小字 = 相对仓库根的父目录
+    const relParent = gitRelParentDir(row.path);
+    if (relParent) {
+        const dirSpan = document.createElement('span');
+        dirSpan.className = 'git-fpath';
+        dirSpan.textContent = relParent;
+        rowEl.append(dirSpan);
+    }
+    rowEl.dataset.tip = row.path;
+    return rowEl;
+}
+
+// 只重建视口附近的行：上下用占位块撑出完整滚动高度，滚动条长度与真实列表一致。
+function renderGitWindow(): void {
+    const host = deps.els.gitChanges as HTMLElement | null | undefined;
+    if (!host || !gitPanelRows.length) return;
+    const scrollTop = host.scrollTop || 0;
+    const viewportHeight = host.clientHeight || 480;
+    const win = gitListWindow(scrollTop, viewportHeight, gitPanelRows.length);
+    const frag = document.createDocumentFragment();
+    if (win.topPad > 0) {
+        const pad = document.createElement('div');
+        pad.className = 'git-vspacer';
+        pad.style.height = win.topPad + 'px';
+        frag.appendChild(pad);
+    }
+    for (let i = win.start; i < win.end; i++) frag.appendChild(createGitRowElement(gitPanelRows[i]));
+    if (win.bottomPad > 0) {
+        const pad = document.createElement('div');
+        pad.className = 'git-vspacer';
+        pad.style.height = win.bottomPad + 'px';
+        frag.appendChild(pad);
+    }
+    host.textContent = '';
+    host.appendChild(frag);
+    if (host.scrollTop !== scrollTop) host.scrollTop = scrollTop;
+}
+
+function queueGitWindowRender(): void {
+    if (gitWindowRenderQueued) return;
+    gitWindowRenderQueued = true;
+    const run = (): void => {
+        gitWindowRenderQueued = false;
+        if (deps.els.gitChanges && gitPanelRows.length) renderGitWindow();
+    };
+    const raf = (globalThis as {requestAnimationFrame?: (cb: () => void) => number}).requestAnimationFrame;
+    if (typeof raf === 'function') raf(run);
+    else setTimeout(run, 16);
+}
+
+function gitRowElement(target: EventTarget | null, selector: string): HTMLElement | null {
+    const el = target as HTMLElement | null;
+    if (!el || typeof el.closest !== 'function') return null;
+    return el.closest(selector) as HTMLElement | null;
+}
+
+function onGitListClick(e: MouseEvent): void {
+    const chev = gitRowElement(e.target, '.git-chev');
+    if (chev) {
+        const group = chev.closest('.git-group') as HTMLElement | null;
+        const key = group && group.dataset.group;
+        if (key === 'changes' || key === 'untracked') {
+            deps.gitGroupCollapsed[key] = !deps.gitGroupCollapsed[key];
+            rebuildGitRows();
+            renderGitWindow();
+        }
+        return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (target && typeof target.matches === 'function' && target.matches('input[type="checkbox"]')) return;
+    const fileRow = gitRowElement(e.target, '.git-file-row');
+    if (fileRow && fileRow.dataset.path) selectGitRow(fileRow.dataset.path);
+}
+
+function onGitListDblClick(e: MouseEvent): void {
+    const target = e.target as HTMLElement | null;
+    if (target && typeof target.matches === 'function' && target.matches('input[type="checkbox"], .git-chev, .git-group-cb')) return;
+    if (gitRowElement(e.target, '.git-group')) return;
+    const fileRow = gitRowElement(e.target, '.git-file-row');
+    if (fileRow && fileRow.dataset.path) deps.showGitDiff(fileRow.dataset.path);
+}
+
+function onGitListContextMenu(e: MouseEvent): void {
+    const fileRow = gitRowElement(e.target, '.git-file-row');
+    if (!fileRow || !fileRow.dataset.path) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const path = fileRow.dataset.path;
+    selectGitRow(path);
+    openGitFileMenu(path, fileRow.dataset.state || '', e.clientX, e.clientY);
+}
+
+// 勾选状态只改数据层与组头态，不重建文件行（避免滚动位置跳动）。
+function refreshGitGroupStates(): void {
+    if (!gitPanelSource || !deps.els.gitChanges) return;
+    rebuildGitRows();
+    const host = deps.els.gitChanges as HTMLElement;
+    const heads = host.querySelectorAll('.git-group') as NodeListOf<HTMLElement>;
+    for (const head of heads) {
+        const key = head.dataset.group;
+        const row = gitPanelRows.find((r) => r.kind === 'group' && r.key === key);
+        if (!row || row.kind !== 'group') continue;
+        const gcb = head.querySelector('.git-group-cb') as HTMLInputElement | null;
+        if (gcb) {
+            gcb.checked = row.allChecked;
+            gcb.indeterminate = row.someChecked;
+        }
+    }
+}
+
+function onGitListChange(e: Event): void {
+    const el = e.target as HTMLInputElement | null;
+    if (!el || typeof el.matches !== 'function') return;
+    if (el.matches('.git-group-cb')) {
+        const head = gitRowElement(el, '.git-group');
+        const key = head && head.dataset.group;
+        if ((key === 'changes' || key === 'untracked') && gitPanelSource) {
+            const paths = key === 'changes'
+                ? gitPanelSource.changes.map((c) => c.path)
+                : gitPanelSource.untracked;
+            for (const p of paths) {
+                if (el.checked) deps.gitUncheckedFiles.delete(p);
+                else deps.gitUncheckedFiles.add(p);
+            }
+            refreshGitGroupStates();
+        }
+        return;
+    }
+    if (el.matches('.git-file-row input[type="checkbox"]')) {
+        const path = el.dataset.path;
+        if (!path) return;
+        if (el.checked) deps.gitUncheckedFiles.delete(path);
+        else deps.gitUncheckedFiles.add(path);
+        refreshGitGroupStates();
+    }
+}
+
 function renderGitPanel() {
     if (!deps.els.gitChanges) return;
+    const host = deps.els.gitChanges as HTMLElement;
     const available = deps.gitStateCache.available && deps.gitStateCache.dir;
     deps.els.gitBranch.textContent = deps.gitStateCache.branch ? '分支：' + deps.gitStateCache.branch : '';
     if (!available) {
         deps.els.gitHint.textContent = deps.gitStateCache.reason || '当前目录不在 git 仓库内';
-        deps.els.gitChanges.innerHTML = '';
+        host.textContent = '';
+        gitPanelSource = null;
+        gitPanelRows = [];
         deps.els.gitCommitBtn.disabled = true;
         deps.els.gitCommitPushBtn.disabled = true;
         return;
@@ -202,130 +419,39 @@ function renderGitPanel() {
     deps.els.gitHint.textContent = stale ? '状态暂时取不到，显示的是上一次的结果' : '';
     deps.els.gitCommitBtn.disabled = false;
     deps.els.gitCommitPushBtn.disabled = false;
-    const changes: any[] = [];
-    const untracked: any[] = [];
-    for (const [path, state] of deps.gitStateCache.map) {
-        if (state === 'untracked') untracked.push(path);
-        else changes.push({path, state});
-    }
-    deps.els.gitChanges.textContent = '';
-    if (!changes.length && !untracked.length) {
+    const split = splitGitChanges(deps.gitStateCache.map as Map<string, string>);
+    gitPanelSource = {
+        changes: split.changes,
+        untracked: split.untracked,
+        changesTotal: typeof deps.gitStateCache.changesTotal === 'number' ? deps.gitStateCache.changesTotal : split.changes.length,
+        untrackedTotal: typeof deps.gitStateCache.untrackedTotal === 'number' ? deps.gitStateCache.untrackedTotal : split.untracked.length,
+        truncated: !!deps.gitStateCache.truncated,
+    };
+    rebuildGitRows();
+    if (!split.changes.length && !split.untracked.length) {
+        host.textContent = '';
         const empty = document.createElement('div');
         empty.className = 'git-empty';
         empty.textContent = stale ? '（暂时取不到工作区状态，稍后自动重试）' : '（工作区干净，没有变更）';
-        deps.els.gitChanges.appendChild(empty);
+        host.appendChild(empty);
         return;
     }
-    const makeRow = (path: any, checked: any, state: any) => {
-        const row = document.createElement('div');
-        row.className = 'git-file-row';
-        row.dataset.path = path;
-        const cb = document.createElement('input');
-        cb.type = 'checkbox';
-        cb.checked = checked;
-        cb.dataset.path = path;
-        // 勾选状态写入共享集合，跨轮询重渲染保留
-        cb.addEventListener('change', () => {
-            if (cb.checked) deps.gitUncheckedFiles.delete(path);
-            else deps.gitUncheckedFiles.add(path);
-        });
-        // 勾选框独立命中区：点它只切勾选，不冒泡到整行的选中 / 双击开 diff
-        cb.addEventListener('click', (e: any) => e.stopPropagation());
-        cb.addEventListener('dblclick', (e: any) => e.stopPropagation());
-        const fileName = path.replace(/^.*[\\/]/, '');
-        const icon = createFileIcon(fileName, 'git-ficon');
-        const name = document.createElement('span');
-        name.className = 'git-fname git-st-' + (state || 'modified');
-        name.textContent = fileName;
-        row.append(cb, icon, name);
-        // JetBrains 式：文件名后跟一行淡灰小字 = 相对仓库根的父目录
-        const relParent = gitRelParentDir(path);
-        if (relParent) {
-            const dirSpan = document.createElement('span');
-            dirSpan.className = 'git-fpath';
-            dirSpan.textContent = relParent;
-            row.append(dirSpan);
-        }
-        row.dataset.tip = path;
-        // 单击：只选中行（不勾选、不开 diff）
-        row.addEventListener('click', (e: any) => {
-            if (e.target === cb) return;
-            selectGitRow(path);
-        });
-        // 双击：打开只读 diff（选中已在单击时完成）
-        row.addEventListener('dblclick', (e: any) => {
-            if (e.target === cb) return;
-            deps.showGitDiff(path);
-        });
-        // 右键：先选中，再开菜单
-        row.addEventListener('contextmenu', (e: any) => {
-            e.preventDefault();
-            e.stopPropagation();
-            selectGitRow(path);
-            openGitFileMenu(path, state, e.clientX, e.clientY);
-        });
-        return row;
-    };
-    // 分组块：组头勾选框 = 全选/全不选该组文件（JetBrains 式，支持半选态）；组头箭头与文件勾选态均跨轮询重渲染保留
-    const makeGroupBlock = (title: any, rows: any, key: any) => {
-        const block = document.createElement('div');
-        block.className = 'git-group-block';
-        const head = document.createElement('div');
-        head.className = 'git-group';
-        const chev = document.createElement('button');
-        chev.type = 'button';
-        chev.className = 'git-chev';
-        // 箭头方向自明，不再挂 data-tip；展开态与可访问名走原生属性
-        chev.setAttribute('aria-label', title + '（展开或收起）');
-        chev.setAttribute('aria-expanded', String(!deps.gitGroupCollapsed[key]));
-        chev.innerHTML = iconSvg(deps.gitGroupCollapsed[key] ? 'chevron-right' : 'chevron-down', 12);
-        const gcb = document.createElement('input');
-        gcb.type = 'checkbox';
-        gcb.className = 'git-group-cb';
-        const label = document.createElement('span');
-        label.textContent = title;
-        head.append(chev, gcb, label);
-        const rowsWrap = document.createElement('div');
-        rowsWrap.className = 'git-group-rows' + (deps.gitGroupCollapsed[key] ? ' collapsed' : '');
-        const rowCbs = (): HTMLInputElement[] => [...rowsWrap.querySelectorAll<HTMLInputElement>('.git-file-row input[type="checkbox"]')];
-        const updateGroupState = () => {
-            const cbs = rowCbs();
-            const checkedCount = cbs.filter((c: any) => c.checked).length;
-            gcb.checked = cbs.length > 0 && checkedCount === cbs.length;
-            gcb.indeterminate = checkedCount > 0 && checkedCount < cbs.length;
-        };
-        gcb.addEventListener('change', () => {
-            for (const c of rowCbs()) {
-                c.checked = gcb.checked;
-                // 组头全选/全不选是程序赋值，不触发行 change 事件，这里手动同步集合
-                if (gcb.checked) deps.gitUncheckedFiles.delete(c.dataset.path);
-                else deps.gitUncheckedFiles.add(c.dataset.path);
-            }
-            updateGroupState();
-        });
-        chev.addEventListener('click', () => {
-            deps.gitGroupCollapsed[key] = !deps.gitGroupCollapsed[key];
-            rowsWrap.classList.toggle('collapsed', deps.gitGroupCollapsed[key]);
-            chev.innerHTML = iconSvg(deps.gitGroupCollapsed[key] ? 'chevron-right' : 'chevron-down', 12);
-        });
-        block.append(head, rowsWrap);
-        for (const row of rows) {
-            rowsWrap.append(row);
-            row.querySelector('input[type="checkbox"]').addEventListener('change', updateGroupState);
-        }
-        updateGroupState();
-        return block;
-    };
-    if (changes.length) {
-        const rows = changes.map((item: any) => makeRow(item.path, !deps.gitUncheckedFiles.has(item.path), item.state));
-        deps.els.gitChanges.appendChild(makeGroupBlock('更改（' + changes.length + ' 个文件）', rows, 'changes'));
-    }
-    if (untracked.length) {
-        const rows = untracked.map((path: any) => makeRow(path, !deps.gitUncheckedFiles.has(path), 'untracked'));
-        deps.els.gitChanges.appendChild(makeGroupBlock('未进行版本管理的文件（' + untracked.length + ' 个文件）', rows, 'untracked'));
-    }
+    renderGitWindow();
     // 轮询重渲染后恢复选中态（DOM 已重建，选中记忆在 gitSelectedPath）
     applyGitSelection();
+}
+
+// 滚动 / 点击 / 勾选 / 右键统一委托在容器上（不为每行挂监听）。
+if (deps.els.gitChanges && typeof deps.els.gitChanges.addEventListener === 'function') {
+    const host = deps.els.gitChanges as HTMLElement;
+    host.addEventListener('scroll', () => {
+        if (!gitPanelRows.length) return;
+        queueGitWindowRender();
+    });
+    host.addEventListener('click', (e) => onGitListClick(e as MouseEvent));
+    host.addEventListener('dblclick', (e) => onGitListDblClick(e as MouseEvent));
+    host.addEventListener('contextmenu', (e) => onGitListContextMenu(e as MouseEvent));
+    host.addEventListener('change', (e) => onGitListChange(e as Event));
 }
 
 // ===== 侧栏视图切换 =====
@@ -488,8 +614,16 @@ deps.els.gitCommitBtn.addEventListener('click', () => runGitCommit(false));
 deps.els.gitCommitPushBtn.addEventListener('click', () => runGitCommit(true));
 
 // ===== Git 提交 =====
+// 勾选态在数据层（gitUncheckedFiles 存「取消勾选」），不从 DOM 收集——
+// 虚拟列表下只有视口附近的行在 DOM 里，按 DOM 收集会漏掉没渲染的文件。
 function collectCheckedPaths() {
-    return [...deps.els.gitChanges.querySelectorAll('.git-file-row input[type="checkbox"]:checked')].map((cb: any) => cb.dataset.path);
+    const unchecked = deps.gitUncheckedFiles as unknown as ReadonlySet<string>;
+    const paths: string[] = [];
+    for (const [path, state] of deps.gitStateCache.map as Map<string, string>) {
+        if (state === 'ignored') continue;
+        if (!unchecked.has(path)) paths.push(path);
+    }
+    return paths;
 }
 
 async function runGitCommit(push: any) {

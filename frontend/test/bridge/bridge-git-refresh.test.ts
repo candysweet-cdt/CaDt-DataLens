@@ -138,6 +138,35 @@ test('首轮刷新落到界面并登记仓库根监听；指纹没变的那一�
     assert.deepEqual([h.calls.crumbs, h.calls.panel, h.calls.aiEntry], [2, 2, 2], '内容变了才重新应用');
 });
 
+test('截断元数据进入缓存：总数与 truncated 保留，旧后端缺字段时按 entries 计数', async (t) => {
+    const h = makeHarness(t, {
+        interval: 0,
+        status: {
+            available: true, root: REPO, branch: 'main', head: 'h1', rev: 'r1',
+            changesTotal: 5000, untrackedTotal: 2000, truncated: true,
+            entries: [
+                {path: REPO_FWD + '/src/a.ts', state: 'modified'},
+                {path: REPO_FWD + '/src/u.ts', state: 'untracked'},
+            ],
+        },
+    });
+    await settle();
+    assert.deepEqual(
+        [h.mod.gitStateCache.changesTotal, h.mod.gitStateCache.untrackedTotal, h.mod.gitStateCache.truncated],
+        [5000, 2000, true],
+    );
+
+    // 旧后端 / mock 没带新字段：按实际 entries 计数，truncated 为 false
+    h.setNext(statusOf([['src/a.ts', 'modified'], ['src/u.ts', 'untracked'], ['build', 'ignored']]));
+    h.touch();
+    mock.timers.tick(400);
+    await settle();
+    assert.deepEqual(
+        [h.mod.gitStateCache.changesTotal, h.mod.gitStateCache.untrackedTotal, h.mod.gitStateCache.truncated],
+        [1, 1, false],
+    );
+});
+
 test('文件事件触发刷新；被忽略条目之下的事件、别的根的事件不触发；overflow 必须刷', async (t) => {
     // 间隔设成「关闭」：没有兜底轮询，下面的计数只反映事件
     const h = makeHarness(t, {status: statusOf([['src/a.ts', 'modified'], ['build', 'ignored']]), interval: 0});

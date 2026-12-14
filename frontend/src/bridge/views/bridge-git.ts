@@ -25,12 +25,16 @@ type BridgeGitState = {
     head: string;
     // 最近一次没取到状态：界面保留着上一份结果。提交面板据此提示「显示的是上一次的结果」。
     stale: boolean;
+    // 完整计数（entries 可能被后端按上限截断）与截断标记；旧后端 / mock 没给时按 entries 现算。
+    changesTotal: number;
+    untrackedTotal: number;
+    truncated: boolean;
 };
 // git 状态行（GitTreeStatus.entries 的值；d.ts 尚为待补 unknown，本地收窄）。
 type BridgeGitEntry = { path: string; state: string; };
 // GitTreeStatus（后端 internal/gitinfo/status.go）：head = HEAD 提交；rev = 内容指纹，
 // 两份结果指纹相同 ⇔ 仓库状态没变；stale = 这次没取到、entries 是上一份好结果。
-type BridgeGitStatus = { available?: boolean; branch?: string; reason?: string; root?: string; head?: string; rev?: string; stale?: boolean; entries?: BridgeGitEntry[]; };
+type BridgeGitStatus = { available?: boolean; branch?: string; reason?: string; root?: string; head?: string; rev?: string; stale?: boolean; entries?: BridgeGitEntry[]; changesTotal?: number; untrackedTotal?: number; truncated?: boolean; };
 // createBridgeGit 依赖（bridge-ui.js 的 git 分域；main.js 组合根传 getter）。
 type BridgeGitDeps = {
     backend: import('../../types/backend.d').Backend;
@@ -55,7 +59,7 @@ export function createBridgeGit(deps: BridgeGitDeps) {
 
 // ===== git 浅集成 =====
 
-const gitStateCache: BridgeGitState = {dir: '', repoRoot: '', map: new Map(), branch: '', available: false, reason: '', untrackedSet: new Set(), ignoredSet: new Set(), head: '', stale: false};
+const gitStateCache: BridgeGitState = {dir: '', repoRoot: '', map: new Map(), branch: '', available: false, reason: '', untrackedSet: new Set(), ignoredSet: new Set(), head: '', stale: false, changesTotal: 0, untrackedTotal: 0, truncated: false};
 const gitGroupCollapsed = {changes: false, untracked: false};
 // 提交面板里被取消勾选的文件（归一化路径）。跨轮询重渲染保留，随文件消失（提交/回滚/外部还原）与工作区切换自动清理
 
@@ -106,6 +110,9 @@ async function refreshGitStatus() {
         gitStateCache.branch = '';
         gitStateCache.head = '';
         gitStateCache.stale = false;
+        gitStateCache.changesTotal = 0;
+        gitStateCache.untrackedTotal = 0;
+        gitStateCache.truncated = false;
         gitRevApplied = '';
         gitIgnoredRel.clear();
         releaseGitRepoWatch();
@@ -118,6 +125,12 @@ async function refreshGitStatus() {
         gitStateCache.dir = root;
         gitStateCache.repoRoot = '';
         gitStateCache.map.clear();
+        gitStateCache.untrackedSet.clear();
+        gitStateCache.ignoredSet.clear();
+        gitStateCache.head = '';
+        gitStateCache.changesTotal = 0;
+        gitStateCache.untrackedTotal = 0;
+        gitStateCache.truncated = false;
         gitUncheckedFiles.clear();
         gitRevApplied = ''; // 换了目录：已应用到界面的那份指纹作废
     }
@@ -125,11 +138,16 @@ async function refreshGitStatus() {
         const status = (await deps.backend.GitStatusFor(root)) as BridgeGitStatus;
         if (!status || !status.available) {
             gitStateCache.map.clear();
+            gitStateCache.untrackedSet.clear();
+            gitStateCache.ignoredSet.clear();
             gitStateCache.branch = '';
             gitStateCache.available = !!status.available;
             gitStateCache.reason = (status && status.reason) || '';
             gitStateCache.head = '';
             gitStateCache.stale = false;
+            gitStateCache.changesTotal = 0;
+            gitStateCache.untrackedTotal = 0;
+            gitStateCache.truncated = false;
             gitStateCache.repoRoot = ''; // 这个目录不再是仓库：事件过滤与回滚都不该再认旧的仓库根
             gitRevApplied = '';
             gitIgnoredRel.clear();
@@ -149,7 +167,16 @@ async function refreshGitStatus() {
                 ensureGitRepoWatch();
                 return;
             }
-            const prevMap = new Map(gitStateCache.map);
+            // 只记已打开文档的旧状态，供色条判断状态是否变了——不再整份复制 Map
+            //（几万条目时这份拷贝本身就是每轮一次的大分配）。
+            const prevDocStates = new Map<string, string>();
+            for (const d of deps.docs) {
+                const p = (d as {path?: string}).path;
+                if (!p) continue;
+                const key = p.replace(/\\/g, '/');
+                const st = gitStateCache.map.get(key);
+                if (st) prevDocStates.set(key, st);
+            }
             const prevHead = gitStateCache.head;
             gitStateCache.available = true;
             gitStateCache.branch = status.branch || '';
@@ -161,6 +188,8 @@ async function refreshGitStatus() {
             gitStateCache.untrackedSet.clear();
             gitStateCache.ignoredSet.clear();
             gitIgnoredRel.clear();
+            let changesCount = 0;
+            let untrackedCount = 0;
             for (const entry of status.entries || []) {
                 const p = entry.path.replace(/\\/g, '/').replace(/\/+$/, '');
                 if (entry.state === 'ignored') {
@@ -169,11 +198,19 @@ async function refreshGitStatus() {
                     continue;
                 }
                 gitStateCache.map.set(p, entry.state);
-                if (entry.state === 'untracked') gitStateCache.untrackedSet.add(p);
+                if (entry.state === 'untracked') {
+                    gitStateCache.untrackedSet.add(p);
+                    untrackedCount++;
+                } else {
+                    changesCount++;
+                }
             }
+            gitStateCache.changesTotal = typeof status.changesTotal === 'number' ? status.changesTotal : changesCount;
+            gitStateCache.untrackedTotal = typeof status.untrackedTotal === 'number' ? status.untrackedTotal : untrackedCount;
+            gitStateCache.truncated = !!status.truncated;
             gitStateCache.head = status.head || '';
             gitRevApplied = status.rev || '';
-            scheduleGutterForChanges(prevMap, prevHead);
+            scheduleGutterForChanges(prevDocStates, prevHead);
         }
     } catch (e) {}
     // 文件已不在变更列表（提交/回滚/外部还原）时同步清理取消勾选记忆
@@ -203,13 +240,13 @@ function setGitStale(stale: boolean): void {
 
 // 行级色条只给「这个文件的状态变了」或「HEAD 变了（对比基线变了）且它本来就是修改态」的文档重排。
 // 以前每轮都给所有打开文档排一遍：数据没变也重算，每个已修改的文档再拉两条 git。
-function scheduleGutterForChanges(prevMap: ReadonlyMap<string, string>, prevHead: string): void {
+function scheduleGutterForChanges(prevDocStates: ReadonlyMap<string, string>, prevHead: string): void {
     const headChanged = gitStateCache.head !== prevHead;
     for (const d of deps.docs) {
         const p = (d as {path?: string}).path;
         if (!p) continue;
         const key = p.replace(/\\/g, '/');
-        const before = prevMap.get(key);
+        const before = prevDocStates.get(key);
         const after = gitStateCache.map.get(key);
         if (before !== after || (headChanged && !!(before || after))) deps.scheduleGitGutter(d, 400);
     }

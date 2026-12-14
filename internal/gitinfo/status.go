@@ -39,6 +39,16 @@ type GitFileState struct {
 	State string `json:"state"` // new / modified / deleted / renamed / conflict
 }
 
+// 列表上限（对齐 JetBrains 的 vcs.unversioned.files.max.intree=1000 思路）：
+// 几十万个变更 / 未跟踪文件时，条目会以 MB 级 JSON 跨进程送到前端，并在 UI 上变成
+// 十万级 DOM 节点把主线程卡死。这里在数据源头截断：多出来的只计数、不返回；
+// 前端按总数与 truncated 标记显示「已截断」提示，列表本身用虚拟滚动承载。
+const (
+	maxStatusChanges   = 2000
+	maxStatusUntracked = 1000
+	maxStatusIgnored   = 1000
+)
+
 type GitTreeStatus struct {
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
@@ -47,13 +57,18 @@ type GitTreeStatus struct {
 	// Head 是 HEAD 指向的提交 oid（一次提交都没有的新仓库为 "(initial)"）。HEAD 变了 =
 	// 行级色条的对比基线变了，前端据此决定要不要重算已打开文件的色条。
 	Head string `json:"head,omitempty"`
-	// Rev 是本结果的内容指纹（根 / 分支 / HEAD / 全部条目）。两份结果 Rev 相同 ⇔ 仓库状态
-	// 完全没变，前端据此跳过重贴角标、重渲面包屑等一整轮后续工作。
+	// Rev 是本结果的内容指纹（根 / 分支 / HEAD / 全部条目 / 总数）。两份结果 Rev 相同 ⇔
+	// 仓库状态完全没变，前端据此跳过重贴角标、重渲面包屑等一整轮后续工作。
 	Rev string `json:"rev,omitempty"`
 	// Stale 为真表示这次没取到状态（超时 / 失败）：条目表不是现状，是 Service 缓存层换入的
 	// 上一份好结果（没有上一份时为空表）。以前这种情况返回「可用 + 空列表」，前端把超时
 	// 显示成「工作区干净」、活动栏圆点消失。
 	Stale bool `json:"stale,omitempty"`
+	// ChangesTotal / UntrackedTotal 是工作区里完整的已跟踪变更 / 未跟踪文件计数；
+	// Entries 受上限约束，可能只是前一部分（此时 Truncated 为真）。
+	ChangesTotal   int  `json:"changesTotal,omitempty"`
+	UntrackedTotal int  `json:"untrackedTotal,omitempty"`
+	Truncated      bool `json:"truncated,omitempty"`
 	// IgnoredMissing 为真表示忽略清单这次没取到（条目表里没有 ignored 项）。只给 Service 的
 	// 缓存层用：它会把上一份好结果里的 ignored 项换回去，所以不出 JSON。
 	IgnoredMissing bool           `json:"-"`
@@ -102,7 +117,8 @@ func StatusFor(dir string) (*GitTreeStatus, error) {
 		status.Stale = true
 		return status, nil
 	}
-	status.Head, status.Entries = parsePorcelainV2(raw, root)
+	status.Head, status.Entries, status.ChangesTotal, status.UntrackedTotal, status.Truncated =
+		parsePorcelainV2WithLimits(raw, root, maxStatusChanges, maxStatusUntracked)
 
 	// 忽略清单只给文件树灰显：取不到不影响上面的结果，记一个标记让缓存层换回上一份。
 	// 从仓库根跑，路径口径才与 status 一致（dir 可能是仓库子目录）。
@@ -110,7 +126,8 @@ func StatusFor(dir string) (*GitTreeStatus, error) {
 	if ierr != nil || icode != 0 {
 		status.IgnoredMissing = true
 	} else {
-		status.Entries = append(status.Entries, parseIgnoredList(ignored, root)...)
+		ignoredEntries, _ := parseIgnoredListLimited(ignored, root, maxStatusIgnored)
+		status.Entries = append(status.Entries, ignoredEntries...)
 	}
 	status.Rev = statusRev(status)
 	return status, nil
@@ -207,7 +224,36 @@ const unbornHead = "(initial)"
 // 已知极限：旧版 git 上一个改名后的新路径恰好以「R100 」这类前缀开头时，首段会被当成
 // 相似度字段剥掉——要同时满足旧版 git 与这种路径名，不作处理。
 func parsePorcelainV2(raw, root string) (head string, entries []GitFileState) {
+	head, entries, _, _, _ = parsePorcelainV2WithLimits(raw, root, 0, 0)
+	return head, entries
+}
+
+// parsePorcelainV2WithLimits 是 parsePorcelainV2 的限流形态：maxChanges / maxUntracked
+// <= 0 表示不限；超过上限的条目只计数不落进 entries（truncated 标记为真）。
+// 遍历仍然走完整份输出，所以总数是精确的。
+func parsePorcelainV2WithLimits(raw, root string, maxChanges, maxUntracked int) (
+	head string, entries []GitFileState, changesTotal, untrackedTotal int, truncated bool) {
 	entries = []GitFileState{}
+	keptChanges, keptUntracked := 0, 0
+	emit := func(path, state string) {
+		if state == "untracked" {
+			untrackedTotal++
+			if maxUntracked > 0 && keptUntracked >= maxUntracked {
+				truncated = true
+				return
+			}
+			keptUntracked++
+			entries = append(entries, absFileState(root, path, state))
+			return
+		}
+		changesTotal++
+		if maxChanges > 0 && keptChanges >= maxChanges {
+			truncated = true
+			return
+		}
+		keptChanges++
+		entries = append(entries, absFileState(root, path, state))
+	}
 	parts := strings.Split(raw, "\x00")
 	for i := 0; i < len(parts); i++ {
 		rec := parts[i]
@@ -221,7 +267,7 @@ func parsePorcelainV2(raw, root string) (head string, entries []GitFileState) {
 			}
 		case '1':
 			if path, ok := v2Path(rec, 8); ok {
-				entries = append(entries, absFileState(root, path, badgeStateV2(rec[2:4])))
+				emit(path, badgeStateV2(rec[2:4]))
 			}
 		case '2':
 			i++ // 改名记录后面还跟着一个 NUL 字段（原路径），跳过
@@ -233,16 +279,16 @@ func parsePorcelainV2(raw, root string) (head string, entries []GitFileState) {
 			} else if path, ok = v2Path(rec, 8); !ok {
 				continue
 			}
-			entries = append(entries, absFileState(root, path, badgeStateV2(rec[2:4])))
+			emit(path, badgeStateV2(rec[2:4]))
 		case 'u':
 			if path, ok := v2Path(rec, 10); ok {
-				entries = append(entries, absFileState(root, path, badgeStateV2(rec[2:4])))
+				emit(path, badgeStateV2(rec[2:4]))
 			}
 		case '?':
-			entries = append(entries, absFileState(root, rec[2:], "untracked"))
+			emit(rec[2:], "untracked")
 		}
 	}
-	return head, entries
+	return head, entries, changesTotal, untrackedTotal, truncated
 }
 
 // v2Path 返回记录里第 n 个空格之后的部分（n 从 1 计）。表头字段都不含空格，所以从第 n 个
@@ -274,14 +320,25 @@ func isRenameScore(field string) bool {
 // 与原来的 status --ignored 相比，这里会多列出「自身没被规则命中、里面只有被忽略文件」的
 // 目录里的文件，以及空的被忽略目录——都是灰显范围的严格超集，不会丢掉任何原来灰显的行。
 func parseIgnoredList(raw, root string) []GitFileState {
-	entries := []GitFileState{}
+	entries, _ := parseIgnoredListLimited(raw, root, 0)
+	return entries
+}
+
+// parseIgnoredListLimited 与 parseIgnoredList 同口径，但最多保留 limit 条（<= 0 不限），
+// 并返回忽略项总数。忽略清单只用于文件树灰显，截断后顶多少灰显一部分，不影响主列表。
+func parseIgnoredListLimited(raw, root string, limit int) (entries []GitFileState, total int) {
+	entries = []GitFileState{}
 	for _, p := range strings.Split(raw, "\x00") {
 		if p == "" {
 			continue
 		}
+		total++
+		if limit > 0 && len(entries) >= limit {
+			continue
+		}
 		entries = append(entries, absFileState(root, strings.TrimSuffix(p, "/"), "ignored"))
 	}
-	return entries
+	return entries, total
 }
 
 // absFileState 把仓库相对路径拼成绝对路径（正斜杠）。root 为空时得到相对路径，
@@ -304,6 +361,13 @@ func statusRev(st *GitTreeStatus) string {
 	writeField(st.Root)
 	writeField(st.Branch)
 	writeField(st.Head)
+	writeField(strconv.Itoa(st.ChangesTotal))
+	writeField(strconv.Itoa(st.UntrackedTotal))
+	if st.Truncated {
+		writeField("truncated")
+	} else {
+		writeField("complete")
+	}
 	for _, e := range st.Entries {
 		writeField(e.Path)
 		writeField(e.State)

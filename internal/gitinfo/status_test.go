@@ -1,6 +1,7 @@
 package gitinfo
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -139,6 +140,53 @@ func TestParseIgnoredList(t *testing.T) {
 	}
 }
 
+func TestParseIgnoredListLimited(t *testing.T) {
+	got, total := parseIgnoredListLimited("build/\x00.cadt/\x00sub/trace.log\x00", "R", 2)
+	if total != 3 || len(got) != 2 {
+		t.Fatalf("total = %d, len = %d，期望 3 / 2", total, len(got))
+	}
+	if got[0].Path != "R/build" || got[1].Path != "R/.cadt" {
+		t.Fatalf("截断后保留的应是前两条：%#v", got)
+	}
+}
+
+// 条目上限：超出上限的不进 entries，但总数仍是完整的；未跟踪与已跟踪分别限额。
+func TestParsePorcelainV2WithLimits(t *testing.T) {
+	raw := strings.Join([]string{
+		"# branch.oid abc123",
+		"1 .M N... 100644 100644 100644 hH hI c1.txt",
+		"1 .M N... 100644 100644 100644 hH hI c2.txt",
+		"1 .M N... 100644 100644 100644 hH hI c3.txt",
+		"? u1.txt",
+		"? u2.txt",
+		"? u3.txt",
+		"? u4.txt",
+		"! ignored.log",
+		"",
+	}, "\x00") + "\x00"
+	head, entries, changesTotal, untrackedTotal, truncated := parsePorcelainV2WithLimits(raw, "R", 2, 1)
+	if head != "abc123" || changesTotal != 3 || untrackedTotal != 4 || !truncated {
+		t.Fatalf("head=%q changes=%d untracked=%d truncated=%v", head, changesTotal, untrackedTotal, truncated)
+	}
+	want := []GitFileState{
+		{Path: "R/c1.txt", State: "modified"},
+		{Path: "R/c2.txt", State: "modified"},
+		{Path: "R/u1.txt", State: "untracked"},
+	}
+	if !reflect.DeepEqual(entries, want) {
+		t.Fatalf("条目 = %#v\n期望 %#v", entries, want)
+	}
+
+	// 上限为 0 / 足够大时不截断（parsePorcelainV2 走这条）
+	head, entries, changesTotal, untrackedTotal, truncated = parsePorcelainV2WithLimits(raw, "R", 0, 0)
+	if truncated || len(entries) != 7 || changesTotal != 3 || untrackedTotal != 4 || head != "abc123" {
+		t.Fatalf("不限流时结果不对：len=%d changes=%d untracked=%d truncated=%v", len(entries), changesTotal, untrackedTotal, truncated)
+	}
+	if _, entries := parsePorcelainV2(raw, "R"); len(entries) != 7 {
+		t.Fatalf("parsePorcelainV2 必须保持不限流语义，实际 %d 条", len(entries))
+	}
+}
+
 func TestStatusRev(t *testing.T) {
 	base := func() *GitTreeStatus {
 		return &GitTreeStatus{Available: true, Root: "r", Branch: "b", Head: "h", Entries: []GitFileState{{Path: "a", State: "modified"}}}
@@ -154,6 +202,8 @@ func TestStatusRev(t *testing.T) {
 		"条目路径变了":    func(st *GitTreeStatus) { st.Entries[0].Path = "a2" },
 		"多了一个条目":    func(st *GitTreeStatus) { st.Entries = append(st.Entries, GitFileState{Path: "c", State: "untracked"}) },
 		"路径相同只差分隔符": func(st *GitTreeStatus) { st.Entries[0].Path = "a\\" },
+		"总数变了":      func(st *GitTreeStatus) { st.ChangesTotal = 9999 },
+		"截断标记变了":    func(st *GitTreeStatus) { st.Truncated = true },
 	}
 	// 无关字段不进指纹：过期标记不该让「内容没变」的结果看起来变了
 	for name, change := range mutate {
@@ -383,6 +433,38 @@ func TestStatusForUnbornHead(t *testing.T) {
 	}
 	if missing, _ := StatusFor(filepath.Join(dir, "missing")); missing.Available || missing.Reason == "" {
 		t.Fatalf("目录不存在应给出原因且不可用：%#v", missing)
+	}
+}
+
+// 未跟踪文件超过上限时：entries 截断到上限，但 UntrackedTotal 仍是精确总数、Truncated 为真。
+func TestStatusForTruncatesUntrackedList(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("未安装 git，跳过状态集成测试")
+	}
+	dir := t.TempDir()
+	gitTestCmd(t, dir, "init")
+	const total = maxStatusUntracked + 5
+	for i := 0; i < total; i++ {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("u-%04d.txt", i)), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := StatusFor(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Available || !st.Truncated || st.ChangesTotal != 0 || st.UntrackedTotal != total {
+		t.Fatalf("截断元数据不对：available=%v truncated=%v changes=%d untracked=%d",
+			st.Available, st.Truncated, st.ChangesTotal, st.UntrackedTotal)
+	}
+	untracked := 0
+	for _, e := range st.Entries {
+		if e.State == "untracked" {
+			untracked++
+		}
+	}
+	if untracked != maxStatusUntracked {
+		t.Fatalf("未跟踪条目 = %d，期望截断到 %d", untracked, maxStatusUntracked)
 	}
 }
 
