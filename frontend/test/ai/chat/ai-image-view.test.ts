@@ -230,12 +230,16 @@ test('strip：非数组 / 空数组 / 全空槽位返回 null（调用方不挂�
 test('B34 接线：面板只留装配与转发，两个实现都在模块里', async () => {
     const {readFileSync} = await import('node:fs');
     const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
-    assert.match(panel, /createAIImageView\(\{/, '面板必须装配图片视图');
-    assert.ok(!/function resolveAIImages|function buildImageStrip/.test(panel), '两个实现已迁出');
-    assert.match(panel, /resolveAIImages: \(root\) => imageViews\.resolve\(root\)/, '只许转发');
-    assert.match(panel, /buildImageStrip: \(images, stripClass, imgClass\) => imageViews\.strip\(images, stripClass, imgClass\)/, '只许转发');
-    // 越界放行闸与附图兜底的依赖都要接线（漏了就是静默 broken）
-    for (const key of ['readRootCovers', 'readRootsOf', 'approvedReadRoots', 'openMarkdownImage', 'showPreview']) {
-        assert.match(panel, new RegExp(key + ': '), 'imageViews 的 ' + key + ' 缺接线');
-    }
+    const content = stripTypes(readFileSync(new URL('../../../src/ai/chat/ai-message-content.ts', import.meta.url), 'utf8'));
+    assert.match(panel, /createAIMessageContent\(\{/);
+    assert.match(content, /createAIImageView\(\{/);
+    assert.doesNotMatch(panel + content, /function resolveAIImages|function buildImageStrip/);
+    assert.match(panel, /resolveAIImages: \(root\) => resolveAIImages\(root\)/, '只许转发');
+    assert.match(content, /resolveAIImages: imageViews\.resolve/);
+    assert.match(content, /const buildImageStrip = imageViews\.strip/);
+    // 会话和批准读根必须从面板接入，读根判定只交由图片模块。
+    assert.match(panel, /readRootsOf, approvedReadRoots: \(\) => config\.approvedReadRoots/);
+    assert.match(content, /\.\.\.images, resolvePath: files\.aiResolveScopePath, readRootCovers: \(roots, raw\) => readRootCoversAny\(roots[\s\S]{0,45}, raw\)/);
+    assert.match(content, /openMarkdownImage: img => openMarkdownImage/);
+    assert.match(content, /showPreview: item => showImagePreview/);
 });

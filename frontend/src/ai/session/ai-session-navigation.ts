@@ -48,7 +48,7 @@ export type AISessionUiPort = {
 };
 
 export type AISessionNavigationDeps = {
-    seq: {next: () => number; isCurrent: (seq: number) => boolean};
+    seq: {next: () => number; isCurrent: (seq: number) => boolean; disposed?: () => boolean};
     sessions: {list: () => SessionLike[]; byId: (id: string) => SessionLike | null; current: () => SessionLike | null};
     /** 懒加载会话补水（切到未水合的会话时先补正文再走切换流程）。 */
     hydrate: (session: SessionLike) => Promise<boolean>;
@@ -128,8 +128,8 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
             // 每次异步返回后先核查意图：被新请求取代时连 flash 都不发（用户看的是新会话）
             if (!deps.seq.isCurrent(seq)) return {stale: true};
             const fresh = deps.sessions.list().find((s) => s.id === id);
-            if (!fresh) return {missing: true};
             if (deps.pendingSwitch.get() === id) deps.pendingSwitch.set('');
+            if (!fresh) return {missing: true};
             if (!ok) {
                 const reason = thrown || String(fresh._loadError || current._loadError || '未知原因');
                 deps.flash('会话正文读取失败：' + reason, true);
@@ -161,7 +161,7 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
         // 界面永远看不到「空对话」；同时避免任何一次写盘把还没读完的历史当成空内容写出去。
         if (target._stub) {
             const loaded = await hydrateIntent(id, seq, target);
-            if ('stale' in loaded) return {outcome: 'stale', id};
+            if (!deps.seq.isCurrent(seq) || 'stale' in loaded) return {outcome: 'stale', id};
             if ('missing' in loaded) return {outcome: 'missing', id};
             if ('failed' in loaded) return {outcome: 'hydrate', id, reason: loaded.reason};
             target = loaded.session;
@@ -172,6 +172,7 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
         try {
             sync = await deps.workspace.syncTo(target);
         } catch (e: any) {
+            if (!deps.seq.isCurrent(seq)) return {outcome: 'stale', id};
             const reason = String((e && (e.message || e)) || '未知原因');
             deps.flash('切换工作区失败：' + reason, true);
             return {outcome: 'error', id, reason};
@@ -180,7 +181,7 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
         // 工作区切换是 sync 的既成副作用（openFolderWorkspace 已落地），这里按新工作区
         // 再对齐一次，避免「面板会话属于 A 仓、工具却按 B 仓解析」的错配。
         if (!deps.seq.isCurrent(seq)) {
-            if (deps.workspace.adopt()) deps.ui.refreshUi();
+            if (!deps.seq.disposed?.() && deps.workspace.adopt()) deps.ui.refreshUi();
             return {outcome: 'stale', id};
         }
         // await 期间目标会话可能被删除、或被磁盘重读换成了同 id 的新对象：
@@ -259,6 +260,7 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
     async function switchTo(id: string, origin?: string): Promise<AISessionSwitchResult> {
         // 一个请求一个世代；补水重试与支线重定向都复用它，不另取新号。
         // 同 id 的两次点击也会拿到不同世代，旧请求 await 回来后无权提交。
+        if (deps.seq.disposed?.()) return {outcome: 'stale', id};
         const seq = deps.seq.next();
         return runSwitch(id, origin, seq);
     }

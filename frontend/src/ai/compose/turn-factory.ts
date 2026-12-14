@@ -7,13 +7,13 @@
 // 那是 AGENTS.md 钉死的安全语义，留在 ai-panel.js。
 //
 // 三条与宿主的约定（与 chat-factory 一致，写在这里免得下次当成 bug「修」掉）：
-//   ① 宿主状态留在主文件：streams / stream 镜像 / ctxGate / startingTurns /
-//      startingTurnTokens / pendingEdit / attachSeq / dismissedPlanApproval /
+//   ① 宿主状态留在主文件：stream 镜像 / ctxGate /
+//      pendingEdit / attachSeq / dismissedPlanApproval /
 //      autoCompactCount / overflowRecoveryCount 全部仍由 ai-panel.js 持有，
 //      本文件经端口读写，不自持副本。
 //   ② 端口里的函数一律惰性箭头：updateAssistantElement / renderMessageQueue /
 //      startSessionTurnInner / inboxWaiters 等是主文件靠后的 const，构造期取值会撞 TDZ。
-//      容器与 const 对象（streams / gate / turnStart 两表 / takeover / backend）引用稳定，直传。
+//      容器与 const 对象（streams / gate / turnStart 生命周期接口 / takeover / backend）引用稳定，直传。
 //   ③ 不 import 其他 compose 工厂（compose-boundary 守卫 ①）；noteForSession 这类
 //      别域能力由主文件经端口传入。
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
@@ -27,7 +27,7 @@ import {sessionList} from '../session/ai-session-list-state.ts';
 import {sessionsPending} from '../panel/pure-imports.ts';
 import {stickBottomOn} from '../chat/ai-scroll-runtime.ts';
 import {canSendMessage} from '../session/ai-session-scope.ts';
-import {nextStartingTurnSeq} from '../session/ai-session-inflight.ts';
+import type {createAITurnRuntime} from '../turn/ai-turn-runtime.ts';
 import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from '../chat/ai-layout-motion.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
@@ -169,8 +169,6 @@ export type TurnPorts = {
         /** 面板级提示条（ai-manage-dialogs 一族的能力）。 */
         showNote: AIFlash;
         persist: () => void;
-        /** 起轮内核（TE4 装配之后才存在，惰性箭头）。 */
-        inner: (session: SessionLike, text: string, options?: unknown, token?: number) => Promise<unknown>;
         /** 起轮失败的统一文案（与手动发送 / 排队冲刷同一张表）。 */
         flashTurnStartFailure: (result: unknown) => void;
     };
@@ -202,8 +200,6 @@ export type TurnPorts = {
     compact: {
         cancelOneShot: () => void;
         autoOnGateBlocked: () => void;
-        /** 两个计数 Map 是宿主 let：getter 取引用，不在工厂存副本。 */
-        counts: {auto: () => Map<string, number>; overflow: () => Map<string, number>};
         /** 读会话上待执行的压缩意图（纯读，不清除；insight 域的 queuedCompactOf）。 */
         queuedOf: (session: SessionLike | null) => unknown;
         /** 登记排队（insight 域 queueCompact）：{ok, merged, message}。 */
@@ -215,12 +211,10 @@ export type TurnPorts = {
     };
     /** 发送门禁（宿主 const 对象，引用稳定，内容实时变化）。 */
     gate: TurnCtxGateRef;
-    /** 起轮门禁的两张表（宿主 const 容器，引用稳定）。 */
-    turnStart: {
-        startingTurns: Set<string>;
-        tokens: Map<string, number>;
-        flushNotices: (sessionId: string) => void;
-    };
+    /** 只暴露起轮 / 取消与所有权查询，不能改注册表。 */
+    turnStart: Pick<ReturnType<typeof createAITurnRuntime>,
+        'beginStartingTurn' | 'endStartingTurn' | 'cancelStartingTurn' | 'startSessionTurn' | 'startingTurns' | 'owns' |
+        'beginStop' | 'scheduleStopFallback'>;
     /** 宿主 let 的读写口（pendingEdit / attachSeq / dismissedPlanApproval）。 */
     editState: {
         pending: () => unknown;
@@ -332,7 +326,6 @@ export type TurnDomain = {
     patchAssistantCard: (session: SessionLike, assistant: unknown, streaming: boolean) => void;
     isPlanApprovalDismissed: (key: string) => boolean;
     dismissPlanApproval: (key: string) => void;
-    clearCompactLoopCounts: (sessionId: string) => void;
     requestLoopGuardTakeover: (stream: TurnStreamRef, assistant: unknown, stats: unknown, onScreen: boolean) => void;
     applyLoopGuardOutcome: (stream: TurnStreamRef, assistant: unknown, outcome: unknown) => void;
     cancelLoopGuardPrompt: (stream: TurnStreamRef, reason: unknown) => void;
@@ -356,7 +349,6 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     const noteForSession = ports.session.note;
     const showNote = ports.session.showNote;
     const persistSessions = ports.session.persist;
-    const startSessionTurnInner = ports.session.inner;
     const flashTurnStartFailure = ports.session.flashTurnStartFailure;
     const updateComposerTakeover = ports.ui.composerTakeover;
     const renderMessageQueue = ports.ui.renderMessageQueue;
@@ -381,9 +373,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     const cancelQueuedCompact = ports.compact.cancelQueue;
     const startCompact = ports.compact.start;
     const ctxGate = ports.gate;
-    const startingTurns = ports.turnStart.startingTurns;
-    const startingTurnTokens = ports.turnStart.tokens;
-    const flushAgentNotices = ports.turnStart.flushNotices;
+    const {startingTurns, beginStartingTurn, endStartingTurn, cancelStartingTurn, startSessionTurn} = ports.turnStart;
     const systemTakeoverHost = ports.stop.takeover;
     const stopSubAgentsOf = ports.stop.subAgents;
     const cancelClassifierJobs = ports.stop.classifierJobs;
@@ -655,7 +645,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         if (!s || s.renderTimer) return;
         s.renderTimer = setTimeout(() => {
             s.renderTimer = 0;
-            if (!isOpen()) return;
+            if (!ports.turnStart.owns(s) || !isOpen()) return;
             const session = currentSession();
             if (!session || session.id !== s.sessionId) return;
             const index = session.messages.indexOf(s.assistant);
@@ -795,27 +785,6 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
 
     // ---------- 起轮门禁（会话级启动内核的登记与判定） ----------
 
-    function beginStartingTurn(sessionId: string): number {
-        if (startingTurns.has(sessionId)) return 0;
-        const token = nextStartingTurnSeq();
-        startingTurns.add(sessionId);
-        startingTurnTokens.set(sessionId, token);
-        return token;
-    }
-
-    function endStartingTurn(sessionId: string, token: number): void {
-        if (startingTurnTokens.get(sessionId) !== token) return;
-        startingTurnTokens.delete(sessionId);
-        startingTurns.delete(sessionId);
-    }
-
-    function cancelStartingTurn(sessionId: string): number {
-        const token = startingTurnTokens.get(sessionId) || 0;
-        startingTurnTokens.delete(sessionId);
-        startingTurns.delete(sessionId);
-        return token;
-    }
-
     // 后台通知 / 定时任务等“外部自动起轮”的统一门禁。比普通 isSessionBusy 多两层：
     // 资源重读中不能写；已有起轮流程在飞时不能并行再起一个。startSessionTurn 自己不能使用
     // 本函数，因为它在入口就会把当前 id 加进 startingTurns，否则会把自己判成忙。
@@ -826,21 +795,6 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         if (ports.session.reloading(id)) return {ok: false, reason: 'reloading'};
         if (startingTurns.has(id)) return {ok: false, reason: 'starting'};
         return {ok: true, reason: ''};
-    }
-
-    async function startSessionTurn(session: any, text: string, options?: any): Promise<any> {
-        const id = session && session.id ? String(session.id) : '';
-        if (!id) return {ok: false, reason: 'no_session'};
-        const token = beginStartingTurn(id);
-        if (!token) return {ok: false, reason: 'starting'};
-        try {
-            return await startSessionTurnInner(session, text, options, token);
-        } finally {
-            // attachStream 之后由 anyStreaming 接管；失败/早退路径在这里兜底清理。
-            endStartingTurn(id, token);
-            // 解除“起轮中”占位后立即恢复后台投递；失败路径也不能等用户手动发消息。
-            try { flushAgentNotices(id); } catch (e) { /* 投递尽力而为，不拦起轮收尾 */ }
-        }
     }
 
     // 原地编辑态（宿主 let）：模块只清空，不持有（TE4）。
@@ -888,6 +842,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     // extra.composerSubmit = 本次提交来自输入区（Enter / 发送按钮）：正文与附件**当场**清空，
     // 起轮失败再按快照回填（见上面两个函数）；其他来源（计划卡 / 编辑重发 / 排队冲刷 / 后台唤醒）
     // 不动输入区，只有非输入区来源沿用「落盘后清输入区」的旧口径。
+    const pendingSubmits = new Map<string | null, symbol>();
     async function submitText(text: any, truncateAt?: any, extra?: any): Promise<boolean> {
         let value = String(text == null ? '' : text).trim();
         // extra.attachments（重试重发）：附件由调用方直传，不经输入区附件条——不读 composer 就
@@ -920,6 +875,9 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         // （上下文组装 / 写盘排空 / 租约 / 钩子）与一次全量消息区重绘之后，用户看到的是
         // 「按了回车没反应」；附件原先还要再等第二次上下文组装，于是两者消失时间还对不上。
         if (fromComposer) clearComposerOnSubmit(sessionId, attachedSnapshot);
+        const submission = Symbol();
+        pendingSubmits.set(sessionId, submission);
+        const ownsSubmission = () => pendingSubmits.get(sessionId) === submission;
         let result: any;
         try {
             result = await startSessionTurn(session, value, {
@@ -935,10 +893,8 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
                 // 落盘之后：输入区提交只作废草稿（正文已在提交时清空，防切会话时草稿复活）；
                 // 非输入区来源沿用旧口径，在这里清输入区。
                 onStarted: () => {
-                    if (fromComposer) {
-                        if (sessionId) dropComposerDraft(sessionId);
-                        return;
-                    }
+                    // 输入区来源已在提交瞬间消费草稿。此时可能已经切到了别处，旧 id 下是用户的新草稿。
+                    if (fromComposer || !ownsSubmission()) return;
                     // 只清理提交时的会话与输入快照；异步起轮期间用户切会话或继续输入时不能误清。
                     if (!canClearComposer()) return;
                     if (el.input) {
@@ -949,10 +905,12 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
                     if (sessionId) dropComposerDraft(sessionId);
                 },
             });
+            if (!ownsSubmission()) return !!result.ok;
         } catch (e) {
-            // 起轮抛错（内核已尽力清租约）：输入区同样要还原，否则正文白丢。
-            if (fromComposer) restoreComposerAfterFailure(sessionId, inputSnapshot, attachedSnapshot);
+            if (fromComposer && ownsSubmission()) restoreComposerAfterFailure(sessionId, inputSnapshot, attachedSnapshot);
             throw e;
+        } finally {
+            if (ownsSubmission()) pendingSubmits.delete(sessionId);
         }
         if (!result.ok) {
             // 早清发生在任何落盘之前，所以失败路径把内容原样还回去。
@@ -996,12 +954,6 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
     }
     function dismissPlanApproval(key: string): void {
         ports.editState.setPlanApproval(key);
-    }
-
-    // 轮末把「自动压缩连击计数」与「溢出恢复计数」清零（两个 Map 留在宿主）。
-    function clearCompactLoopCounts(sessionId: string): void {
-        ports.compact.counts.auto().delete(sessionId);
-        ports.compact.counts.overflow().delete(sessionId);
     }
 
     // ---------- 思考循环守卫 ----------
@@ -1191,8 +1143,8 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             if (compactOf(viewing && viewing.id)) cancelOneShot();
             return;
         }
+        if (!ports.turnStart.beginStop(current)) return;
         const sessionId = current.sessionId;
-        current.stopped = true;
         // 用户主动停止：标记 pauseOnce，finishStream 收尾时据此暂停队列（排队消息不再自动
         // 冲刷，等用户点【继续】）。内部停止（守卫 / 计划 / 后台）不算用户停止，不暂停。
         // 立即置暂停（横幅即时出现，不等 1.2s 收尾）；finishStream 据 pauseOnce 幂等重置。
@@ -1227,8 +1179,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         // 其余标「中断」——此前只在兜底循环里处理且被流守卫挡住，命令卡会一直转圈显示运行中
         stopRunningToolMessages(sessionId, '用户已停止生成');
         // 后端若没有及时回 ai-done，兜底结束，避免界面一直卡在“生成中”。
-        setTimeout(() => {
-            if (ports.streams.get(sessionId) !== current) return;
+        ports.turnStart.scheduleStopFallback(current, () => {
             const session = sessionById(sessionId);
             if (session) {
                 for (const message of session.messages) {
@@ -1244,7 +1195,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
             if (current.assistant.status === 'streaming') current.assistant.status = 'stopped';
             if (session && currentSession() === session) renderMessages(true);
             finishStream(current);
-        }, 1200);
+        });
     }
 
     function retryLast(sessionOverride?: any): void {
@@ -1261,7 +1212,7 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         beginStartingTurn, endStartingTurn, cancelStartingTurn,
         canAutoStartTurn, startSessionTurn, clearPendingEdit,
         submitText, patchAssistantCard,
-        isPlanApprovalDismissed, dismissPlanApproval, clearCompactLoopCounts,
+        isPlanApprovalDismissed, dismissPlanApproval,
         requestLoopGuardTakeover, applyLoopGuardOutcome, cancelLoopGuardPrompt, handleThinkLoopGuard,
         settleInterruptedTool, stopRunningToolMessages, stopGeneration, retryLast,
     };

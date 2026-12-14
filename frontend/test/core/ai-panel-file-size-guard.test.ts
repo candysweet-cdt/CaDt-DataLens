@@ -463,7 +463,9 @@ const panelLines = panel.split('\n').length - (panel.endsWith('\n') ? 1 : 0);
 // flushToolImages）与守卫的执行前后指纹采集（附加媒体 + 浏览器页面状态）整体迁进
 // chat/ai-tool-media-snapshot.ts，主文件只留工厂接线与两个方法别名（wc 口径 8,046 → 7,993）。
 // 本批是下调，不动基线；余量因此扩到约 400 行，仍按上面的裁定不收紧。
-const PANEL_BASELINE_LINES = 8000;
+// P3：审批登记、编辑器与命令卡交给 approval/ 的独立工厂。回归不得把整块接回。
+// P3：消息视图工厂接管宿主、滚动、提示、附件渲染与重新生成。
+const PANEL_BASELINE_LINES = 6490;
 
 // 去掉注释行后再匹配：否则 `// 旧写法：function setPanelView()` 这类说明会误报。
 const panelCode = panel.split('\n')
@@ -671,8 +673,36 @@ test('薄转发必须保持「单行委托」（批准的委托层不许长出�
         ['showModelListPicker', 'menusMod.showModelListPicker('],
     ];
     const problems = [];
+    // 每个委托仍精确核对真实的源文件，且不允许宿主同时保留第二份实现。
+    const owners: Record<string, string> = {
+        renderQuotaPill: 'settings/ai-settings-controls.ts',
+        appendUserImages: 'chat/ai-message-content.ts',
+        appendUserVideos: 'chat/ai-message-content.ts',
+        appendUserAttachmentCards: 'chat/ai-message-content.ts',
+        renderAppMessage: 'chat/ai-message-content.ts',
+        openMarkdownImage: 'chat/ai-message-content.ts',
+        renderMessage: 'chat/ai-message-content.ts',
+        showImagePreview: 'chat/ai-message-content.ts',
+        openWidgetFullscreen: 'chat/ai-message-content.ts',
+        closeHostLightbox: 'chat/ai-message-content.ts',
+        enhanceAIFileRefs: 'chat/ai-message-content.ts',
+        registerPendingApproval: 'approval/approval-workflow.ts',
+        decideApproval: 'approval/approval-workflow.ts',
+        cancelPendingApprovals: 'approval/approval-workflow.ts',
+        approveCommandForRun: 'approval/command-review.ts',
+    };
     for (const [name, delegate] of forwarders) {
-        const fn = findFunction(panelCode, name);
+        const owner = owners[name];
+        const source = owner ? stripTypes(readFileSync(here + '../../src/ai/' + owner, 'utf8')) : panelCode;
+        // 内部回调必须在真实工厂内装配；其余出口仍须由宿主接线。
+        const internal = ['appendUserImages', 'appendUserVideos', 'appendUserAttachmentCards', 'renderAppMessage', 'openMarkdownImage'].includes(name);
+        const wired = internal
+            ? panelCode.includes('createAIMessageContent(') && source.slice(source.indexOf(name) + name.length).includes(name)
+            : panelCode.includes(name);
+        if (owner && (findFunction(panelCode, name) || !wired)) {
+            problems.push(name + ': 迁出后宿主只能接线，不能留第二份实现或失去引用');
+        }
+        const fn = findFunction(source, name);
         if (fn) {
             const codeLines = fn.text.split('\n')
                 .map((l) => l.trim())
@@ -683,7 +713,7 @@ test('薄转发必须保持「单行委托」（批准的委托层不许长出�
         }
  // const 别名形态：单行箭头委托
         const aliasRe = new RegExp('const\\s+' + name + '\\s*=\\s*[^\\n]*' + delegate.replace(/[()]/g, '\\$&'));
-        if (!aliasRe.test(panelCode)) {
+        if (!aliasRe.test(source)) {
             problems.push(name + ': 薄转发消失了（调用点会断）——既没有 function 声明也没有 const 别名委托 ' + delegate.trim());
         }
     }

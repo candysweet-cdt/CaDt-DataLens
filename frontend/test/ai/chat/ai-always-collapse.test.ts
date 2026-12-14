@@ -122,7 +122,7 @@ test('接线：设置页开关四处齐全', () => {
     assert.match(html, /id="ai-opt-always-collapse"/, '设置页缺少开关 DOM');
     assert.match(refs, /alwaysCollapse:\s*document\.getElementById\('ai-opt-always-collapse'\)/, 'opt 表缺条目');
     assert.match(dialog, /opt\.alwaysCollapse\.checked = settings\.aiAlwaysCollapse === true/, '缺回填');
-    assert.match(dialog, /opt\.alwaysCollapse\.addEventListener\('change'/, '缺写入');
+    assert.match(read('src/ai/settings/ai-chat-display-bindings.ts'), /toggle\(opt\.alwaysCollapse,/, '缺写入');
 });
 
 test('接线：ai-panel 两处判定走纯函数 + 显示方式菜单有开关', () => {

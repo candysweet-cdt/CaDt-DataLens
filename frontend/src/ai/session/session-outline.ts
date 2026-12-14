@@ -171,6 +171,8 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
     // 意义——不复位的话，切换瞬间滑轨高亮与轨道滚动位置还停在旧会话的刻度上（
     // 「跳会话后滑轨没变」的观感来源之一），下一帧视口判定才会重新定位。
     let activeIndexSessionId = '';
+    let disposed = false;
+    const flashes = new Map<ReturnType<typeof setTimeout>, HTMLElement>();
     let frame = 0;
     let timer: ReturnType<typeof setTimeout> | 0 = 0;
 
@@ -225,9 +227,10 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
     }
 
     function scheduleSync() {
-        if (frame) return;
+        if (disposed || frame) return;
         frame = requestAnimationFrame(() => {
             frame = 0;
+            if (disposed) return;
             const next = activeFromView();
             if (next === activeIndex) return;
             activeIndex = next;
@@ -238,9 +241,11 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
 
     // 结构面板要跟着变的时机（开合 / 显示方式 / 消息变化）统一从这里通知
     function notify() {
-        if (!onPanelStateChange) return;
+        if (disposed || !onPanelStateChange) return;
         clearTimeout(timer);
         timer = setTimeout(() => {
+            timer = 0;
+            if (disposed) return;
             try {
                 onPanelStateChange();
             } catch (e) {}
@@ -250,6 +255,7 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
     // 跳到某一轮用户消息：目标在窗口之外时先把更早的消息放进来。
     // 归档原文已整段渲染，索引 >= live 条数，不参与消息窗口（也不必调整窗口起点）。
     function jumpTo(index: unknown): boolean {
+        if (disposed) return false;
         const session = currentSession();
         const idx = Math.round(Number(index));
         // 归档项的索引在 live 之后（>= live 条数），不能套用「messages 下标」的边界；
@@ -269,12 +275,28 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
         node.classList.remove('ai-msg-flash');
         void node.offsetWidth;
         node.classList.add('ai-msg-flash');
-        setTimeout(() => node.classList.remove('ai-msg-flash'), 1600);
+        const flash = setTimeout(() => {
+            flashes.delete(flash);
+            if (!disposed) node.classList.remove('ai-msg-flash');
+        }, 1600);
+        flashes.set(flash, node);
         activeIndex = idx;
         if (onActiveChange) onActiveChange(activeIndex);
         notify();
         return true;
     }
 
-    return {snapshot, scheduleSync, notify, jumpTo};
+    function dispose() {
+        if (disposed) return;
+        disposed = true;
+        if (frame) cancelAnimationFrame(frame);
+        clearTimeout(timer);
+        for (const [id, node] of flashes) {
+            clearTimeout(id);
+            node.classList.remove('ai-msg-flash');
+        }
+        flashes.clear();
+    }
+
+    return {snapshot, scheduleSync, notify, jumpTo, dispose};
 }

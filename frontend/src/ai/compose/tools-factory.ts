@@ -610,6 +610,7 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
             runHostAppAction: runHostAppAction,
             // 类型已在 BrowserBundleDeps 上约束；这里不写字符串字面量联合——工具注册表守卫会把
             // 构造块里的单引号串当注册键（'start' / 'end' 会变成幽灵键）。
+            queueImage: (session:any, image:any) => queueSessionImage(session, image),
             onHiddenBrowserActivity: (phase: any) => notifyHiddenBrowserActivity(phase),
         }),
         // 计时器与定时任务 7 个工具（AP-15d）：执行体在 tools/bundles/timer-bundle.ts。
@@ -752,6 +753,9 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
             host: {
                 run: (...args: any[]) => runHostAppAction(...args),
                 names: () => hostAppActions(),
+                releaseBrowserActions: async(id:string) => {
+                    if (backend.BrowserConfigureActions) await backend.BrowserConfigureActions(id,false,false);
+                },
             },
             reports: {
                 insight: mods.insight(),

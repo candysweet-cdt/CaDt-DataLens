@@ -1,3 +1,4 @@
+import type {WindowEvents} from './windows/window-lifetime.ts';
 // shell/terminal-events.ts：终端相关的窗口 / App 事件订阅。
 //
 // 从 main.ts 的 `if (rt) {…}` 大块里拆出的内聚一组：term-out / term-exit /
@@ -50,5 +51,21 @@ export function subscribeTerminalEvents(deps: TerminalEventsDeps): void {
         } catch (e) {
             deps.logFrontend('error', '[term-popout] 接回失败：' + ((((e as any) && ((e as any).stack || (e as any).message))) || e));
         }
+    });
+}
+
+/** 命令表在 terminalUI 创建完成后才可读，不能在窗口订阅时提前取值。 */
+export function subscribeCommandEvents(appEvents: WindowEvents, handlers: {
+    readonly output: ReadonlyMap<string, (stream: string, data: string) => void>;
+    readonly exit: Map<string, (code: number) => void>;
+}) {
+    appEvents.onWindowOrBroadcast('cmd-out', payload => {
+        handlers.output.get(payload.id)?.(payload.stream, payload.data);
+    });
+    appEvents.onWindowOrBroadcast('cmd-exit', payload => {
+        const finish = handlers.exit.get(payload.id);
+        if (!finish) return;
+        handlers.exit.delete(payload.id);
+        finish(Number(payload.code));
     });
 }

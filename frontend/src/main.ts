@@ -1,6 +1,6 @@
 import {createEditorCollapse} from './editor/engine/editor-collapse.ts';
 import {createAiPanelHost} from './shell/ai-panel-host.ts';
-import {createAppPagesHost} from './shell/app-pages-host.ts';
+import {createAppPagesHost, createAppPageMounters} from './shell/app-pages-host.ts';
 import {buildAIPanelDeps} from './shell/ai-panel-deps.ts';
 import 'katex/dist/katex.min.css';
 import {DocService} from './state/doc-service.ts';
@@ -22,7 +22,9 @@ import {createAppTabActions} from './shell/actions/app-action-tabs.ts';
 import {createAppReadActions} from './shell/actions/app-action-read.ts';
 import {createDevWindowModes} from './shell/windows/dev-window-modes.ts';
 import {createStructureTreeActions} from './editor/structure/structure-tree-actions.ts';
-import {installWindowCloseHandlers} from './shell/windows/window-close.ts';
+import {installWindowCloseHandlers, installWindowShutdown} from './shell/windows/window-close.ts';
+import {createWindowLifetime} from './shell/windows/window-lifetime.ts';
+import {installWindowCommands, installWorkspaceEvents} from './shell/windows/window-events.ts';
 import {createQuickSwitchEntries} from './shell/palette/quick-switch-entries.ts';
 import {els} from './shell/windows/dom-refs.ts';
 import {APP_SETTING_RULES} from './core/setting-rules.ts';
@@ -85,6 +87,8 @@ import {mountStaticSelects} from './core/ui/controls/select-dropdown.ts';
 import {createPalette} from './shell/palette/palette.ts';
 import {createPaletteActions} from './shell/palette/palette-actions.ts';
 import {createAIPanel} from './ai/ai-panel.ts';
+import {connectStewardTab} from './ai/steward/entry.ts';
+import {createStewardTabs} from './bridge/views/bridge-steward-view.ts';
 import {createAIWipeguard, WIPEGUARD_NOTIFY_COOLDOWN_MS, WIPEGUARD_SNAPSHOT_INTERVAL_MS, normalizeWsKey} from './ai/security/ai-wipeguard.ts';
 import {decideAutoCollapse, shouldExpandEditorOnTab} from './ai/chat/ai-auto-collapse.ts';
 import {createReadingMode} from './reading/reading.ts';
@@ -143,9 +147,7 @@ import {createSessionBrowserController} from './shell/sessions/session-browser-c
 import {createBrowserTabRestore} from './shell/sessions/browser-tab-restore.ts';
 import {decideSessionOpen} from './ai/session/ai-session-scope.ts';
 import {createAppActions} from './shell/actions/app-actions.ts';
-import {createFileDropRouter} from './shell/drop/file-drop-router.ts';
-import {installDropHighlightFallback} from './shell/drop/file-drop-highlight.ts';
-import {installInternalDrop} from './shell/drop/internal-drop.ts';
+import {installWindowDrop} from './shell/drop/window-drop.ts';
 import {createQuickSwitch} from './shell/palette/quick-switch.ts';
 import {createSchemaPanel} from './editor/tools/schema-panel.ts';
 import {createDiffDialog} from './editor/tools/diff-dialog.ts';
@@ -162,22 +164,13 @@ import {createMessageCenter} from './shell/message-center.ts';
 import {createFailureNotifier} from './shell/failure-notifier.ts';
 import {createPluginTaskRuntime} from './plugin/host/plugin-task-runtime.ts';
 import {createFindBar} from './editor/find-bar.ts';
-import {createActivityPane} from './settings/panes/activity-pane.ts';
+import {createWindowPanes} from './settings/panes/settings-window-panes.ts';
 import {createSettingsPanePatches} from './settings/panes/settings-pane-patches.ts';
-import {createSettingsPaneStorage} from './settings/panes/settings-pane-storage.ts';
-import {createSettingsPaneUsageStats} from './settings/panes/settings-pane-usage-stats.ts';
-import {mountOrchestrationSettings} from './settings/panes/settings-pane-orchestration.ts';
-import {createSettingsPaneAppPages} from './settings/panes/settings-pane-app-pages.ts';
-import {createSettingsPaneWipeguard} from './settings/panes/settings-pane-wipeguard.ts';
-import {createSettingsPanePlanCleanup} from './settings/panes/settings-pane-plan-cleanup.ts';
-import {createSettingsPaneNewFileMenu} from './settings/panes/settings-pane-new-file-menu.ts';
-import {createSettingsPaneLifecycle} from './settings/panes/settings-pane-lifecycle.ts';
 import {createLifecycleHooks} from './shell/lifecycle-hooks.ts';
 import {analyzeDangerousCommand} from './ai/security/ai-command-rules.ts';
 // 「计划文件」区块的纯函数（解析 / 分类 / 总量）从这里注入 settings 域：settings 不 import ai 域
 import * as planCleanupCore from './ai/core/plan-cleanup.ts';
 import {createStorageAutoClean} from './settings/runtime/storage-autoclean.ts';
-import {createSettingsPaneExternalTools} from './settings/panes/settings-pane-external-tools.ts';
 import {createMenuBar} from './shell/titlebar/menu-bar.ts';
 import {installTitlebarWindowControls} from './shell/titlebar/window-controls.ts';
 import {applySessionBadge, applyActivityBarOrder, buildMoreMenuItems, installActivityBarBindings, installActivityBarReorder} from './shell/titlebar/activity-bar.ts';
@@ -185,11 +178,11 @@ import {normalizeActivityBarOrder} from './core/ui/activity-bar-order.ts';
 import {createRunButtonSync} from './shell/titlebar/run-button.ts';
 import {createShortcutRouter} from './shell/palette/shortcut-router.ts';
 import {createGlobalKeydown} from './shell/global-keydown.ts';
-import {subscribeTerminalEvents} from './shell/terminal-events.ts';
+import {subscribeCommandEvents, subscribeTerminalEvents} from './shell/terminal-events.ts';
 import {subscribeBrowserEvents} from './shell/browser-events.ts';
 import {createBrowserElementPickController} from './editor/views/browser-element-pick-controller.ts';
 import {elementAttachmentOf, normalizeElementPayload} from './ai/chat/ai-element-attachment.ts';
-import {subscribeAIPanelEvents} from './shell/ai-panel-events.ts';
+import {createWindowAI} from './shell/windows/window-ai.ts';
 import {createBookmarkUi} from './editor/bookmarks/bookmark-ui.ts';
 import {createWindowModes} from './shell/windows/window-modes.ts';
 import {createRootSwitch} from './shell/windows/root-switch.ts';
@@ -268,7 +261,6 @@ const mockScenario = new URLSearchParams(location.search);
 
 let backend: any;
 let rt: any = null;
-let orchestrationHost: any = null; // 早于事件订阅：host 必须可被懒创建引用
 if (hasWails) {
     rt = createRuntimeAdapter(wailsRuntime);
     backend = createBackendProxy(wailsRuntime.Call);
@@ -294,6 +286,7 @@ const appEvents = createAppEventBridge({
     logf: (msg: any) => console.debug('[app-events]', msg),
 });
 window.__appEvents = appEvents;
+const windowLifetime = createWindowLifetime(window, appEvents);
 // 回放早于桥创建就排队的域模块订阅（run-ui 等在模块顶层 mount）。
 setAppEventBridge(appEvents);
 // 暴露给插件作者与调试：生产环境插件同样可以直接访问 window.go
@@ -681,12 +674,57 @@ function openCtxMenu(items: any, x: any, y: any, options: any) {
 bindEditableContextMenuFallback(openCtxMenu as any, {get backend() { return backend; }});
 let palette: any = null;
 let aiPanel: any = null;
-// AI 群聊域（ai-group-*）：运行时 + 侧栏 + 面板群聊视图 + 成员详情视图；在 initAIPanel 内创建
-// （依赖面板薄 API）。openGroupMemberTabHook 在 bridge 工厂解构后回填（TDZ 规避，memo 钩子同款）。
-let aiGroupRuntime: any = null;
-let aiGroupSidebar: any = null;
-let aiGroupView: any = null;
-let aiGroupMemberView: any = null;
+// 单窗口、单面板。启动器仅保存工厂与晚绑定出口；编排宿主可在面板之前创建。
+const aiStartup = createWindowAI<
+    ReturnType<typeof createAIPanel>, ReturnType<typeof createAIGroupWiring>, ReturnType<typeof createOrchestrationHost>
+>({
+    get panel() { return aiPanel; },
+    set panel(panel) { aiPanel = panel; },
+    createPanel: createWindowPanel,
+    createHost: (getAI, ensureAI) => createOrchestrationHost({
+        backend, getAI, ensureAI, getSettings: () => settings, getWorkspace: () => currentRoot() || '',
+        flash, openAppPageTab: (...args) => (openAppPageTab as any)(...args),
+        openOrchestrationTab: (...args) => (openOrchestrationTab as any)(...args),
+        confirmAction: openConfirmDialog,
+    }),
+    installSessionFollow: () => installSessionFollow(windowLifetime.add),
+    connectPanel: panel => {
+        window.__lens.aiPanel = panel;
+        mountBuiltinVoiceInput({
+            backend, getPanel: () => aiPanel, offline: offlineVoiceEngine,
+            toast: (body, kind) => messageCenter.add({kind, title: '语音输入', body}, {toastOnly: true}),
+            configureSource: settingsUI.configureVoiceSource,
+            openMicrophoneSettings: () => rt.BrowserOpenURL('ms-settings:privacy-microphone'),
+        });
+    },
+    createGroup: bootstrapSessionProjections => createAIGroupWiring({
+        backend, getAiPanel: () => aiPanel, currentRoot, flash,
+        openConfirmDialog: (message, action, okLabel, title, variant, options) =>
+            openConfirmDialog(message, action, okLabel, title, variant, options),
+        notifyFailure: (...args) => (failureNotifier.notifyFailure as any)(...args),
+        openAppPageTab: (...args) => (openAppPageTab as any)(...args),
+        openMemberTab: spec => {
+            if (openGroupMemberTabHook) openGroupMemberTabHook(spec);
+            else flash('成员详情视图不可用：界面尚未就绪');
+        },
+        bootstrapSessionProjections,
+    }),
+    exposeGroup: (group, emit) => {
+        window.__lens.aiGroupRuntime = group.runtime;
+        window.__mockAiEmit = emit;
+        windowLifetime.add(() => { if (window.__mockAiEmit === emit) delete window.__mockAiEmit; });
+    },
+    events: {
+        appEvents: windowLifetime.appEvents, rt, getDocs: () => docSvc.docs,
+        applyRemoteSettings: values => applyRemoteSettings(values),
+        refreshAppPagesNavIfVisible: () => refreshAppPagesNavIfVisible(),
+        refreshCognitionPageIfVisible: () => refreshCognitionPageIfVisible(),
+        refreshExternalToolsPaneIfVisible: () => refreshExternalToolsPaneIfVisible(),
+        getMavenUi: () => mavenUi, querySelector: sel => document.querySelector(sel),
+    },
+});
+const {ensureAiPanel, ensureOrchestrationHost} = aiStartup;
+// 成员页签出口在 bridgeUI 装配后回填。
 let openGroupMemberTabHook: any = null;
 
 // 应用操作桥：AI 面板 app_control 工具的执行端（仅当前窗口，语义化动作，不模拟 DOM 事件）。
@@ -716,7 +754,7 @@ const appActionMod = createAppActionContext({
     findDocByPath: (path: any) => findDocByPath(path),
     currentRoot: () => currentRoot(),
     aiPanel: () => aiPanel,
-    aiGroupRuntime: () => aiGroupRuntime,
+    aiGroupRuntime: () => aiStartup.group?.runtime,
     backend: () => backend,
 });
 const {
@@ -887,7 +925,7 @@ const {switchRootLight} = rootSwitch;
 // AI 面板宿主桥（shell/ai-panel-host.ts）：引用 / 附加 / 草稿 / 形态切换的转发层。
 // 面板所有权仍在组合根（aiPanel 被 240+ 处引用），本模块只经 ensurePanel/getPanel 取。
 const aiPanelHost = createAiPanelHost({
-    ensurePanel: () => { if (!aiPanel) initAIPanel(); return aiPanel; },
+    ensurePanel: ensureAiPanel,
     getPanel: () => aiPanel,
     flash: (msg: any, isErr: any) => flash(msg, isErr),
     getFile: () => docSvc.file,
@@ -918,7 +956,7 @@ function pickBrowserElement(doc?: any) {
 }
 
 const editorCollapse = createEditorCollapse({
-    ensurePanel: () => { if (!aiPanel) initAIPanel(); return aiPanel; },
+    ensurePanel: ensureAiPanel,
     getPanel: () => aiPanel,
     flash: (msg: any, isErr: any) => flash(msg, isErr),
     strip: () => els.editorCollapseStrip,
@@ -1009,8 +1047,8 @@ const settingsUI = createSettingsUI({
     backend,
     // 设置页自己的各 pane：同域兄弟模块，这里只做汇总（不再逐个经组合根转发）
     panes: {
-        activity: () => renderActivityPane(),
-        appPages: () => settingsPaneAppPages.renderAppPagesPane(),
+        activity: () => windowPanes.activity.renderActivityPane(),
+        appPages: () => windowPanes.appPages.renderAppPagesPane(),
         envVars: () => renderEnvVarsPane(),
         fmtTable: () => renderFmtTable(),
         formatPane: (id: any) => renderFormatPane(id),
@@ -1020,23 +1058,14 @@ const settingsUI = createSettingsUI({
         pluginSettingsPane: (pane: any) => (writingUI && writingUI.renderPluginSettingsPane
             ? writingUI.renderPluginSettingsPane(pane) : undefined),
         run: () => renderRunPane(),
-        lifecycle: () => settingsPaneLifecycle.renderLifecyclePane(),
-        usageStats: () => settingsPaneUsageStats.renderUsageStatsPane(),
-        storage: async () => {
-            // storage 条目渲染完追加「工作区防护」区与「计划文件」区（组合根接线，两 pane 不互相 import）
-            await settingsPaneStorage.renderStoragePane();
-            if (settingsPaneWipeguard && typeof settingsPaneWipeguard.renderSection === 'function') {
-                await settingsPaneWipeguard.renderSection();
-            }
-            if (typeof settingsPanePlanCleanup.renderSection === 'function') {
-                await settingsPanePlanCleanup.renderSection();
-            }
-        },
+        lifecycle: () => windowPanes.lifecycle.renderLifecyclePane(),
+        usageStats: () => windowPanes.usageStats.renderUsageStatsPane(),
+        storage: () => windowPanes.renderStorage(),
     },
     // 跨域动作与目录数据：不属于设置域，只能由组合根注入
     host: {
         get readingMode() { return readingMode; },
-        get newFileMenuPane() { return settingsPaneNewFileMenu; },
+        get newFileMenuPane() { return windowPanes.newFileMenu; },
         get allFormatDefs(): any { return allFormatDefs; },
         get appPages(): any { return APP_PAGES; },
         get langDefs() { return LANG_DEFS; },
@@ -1374,6 +1403,7 @@ const editorGroupsMod = createEditorGroups({
     get createAgentView() { return createAgentView; },
     get createAgentTeamView() { return createAgentTeamView; },
     get createSideChatView() { return createSideChatView; },
+    get createStewardView() { return stewardViews.create; },
     get createComposerExpandView() { return createComposerExpandView; },
     // 桌面控制标签页（段列表 + 操作流水，每会话一个）
     get createDesktopOpsView() { return createDesktopOpsView; },
@@ -1463,6 +1493,8 @@ const editorGroupsMod = createEditorGroups({
     get viewOptionsFor() { return viewOptionsFor; },
     get workspaceFolder() { return currentRoot(); },
 });
+const stewardViews = createStewardTabs({get docs(){return docSvc.docs}, get tabs(){return els.tabsHost}, editor:editorGroupsMod});
+connectStewardTab(stewardViews);
 const {
     activateDoc,
     addDocToFocusedGroup,
@@ -2032,7 +2064,7 @@ const {
     focusAISession, handleNotifyActivation, openAISessionHit,
     activeSessionIdNow, restoreActiveSessionAfterModeSwitch,
 } = createAiSessionFocus({
-    aiPanel: () => { if (!aiPanel) initAIPanel(); return aiPanel; },
+    aiPanel: ensureAiPanel,
     getPanel: () => aiPanel,
     flash,
 });
@@ -2153,204 +2185,79 @@ syncWorkspaceWatcher();
 // 与 Go 侧 internal/wipeguard 的 snapshotInterval 同值（护栏 test/core/backend-constants-parity）。
 const wipeguardSnapshotTimer = setInterval(() => wipeguardCtrl.snapshotTick(), WIPEGUARD_SNAPSHOT_INTERVAL_MS);
 window.__lens.wipeguard = wipeguardCtrl;
-void wipeguardSnapshotTimer;
+windowLifetime.add(() => clearInterval(wipeguardSnapshotTimer));
 
 // 活动栏「AI 会话」图标状态点的映射在 shell/titlebar/activity-bar.ts 的 applySessionBadge。
 
-// 编排域唯一创建点（域实现与 AI 适配器都在 orchestration/）。
-function ensureOrchestrationHost() {
-    if (!orchestrationHost) orchestrationHost = createOrchestrationHost({
-        get backend() { return backend; }, getAI: () => aiPanel, getSettings: () => settings,
-        ensureAI: () => { if (!aiPanel) initAIPanel(); return aiPanel; },
-        getWorkspace: () => currentRoot() || '', flash: (...args: any[]) => (flash as any)(...args),
-        openAppPageTab: (...args: any[]) => (openAppPageTab as any)(...args), openOrchestrationTab: (...args: any[]) => (openOrchestrationTab as any)(...args),
-        confirmAction: ((m: any, a: any, ok: any, t: any, v: any, o: any) => openConfirmDialog(m, a, ok, t, v, o)) as any,
-    });
-    return orchestrationHost;
-}
-
-// 取 AI 面板并在未建时初始化：应用页面（插件中心 / 外部工具）开局要按配置重绘某些组，
-// 而面板是惰性初始化的，直接读 aiPanel 可能拿到 null（用户没开过面板就点开该页）。
-// initAIPanel 自带 if (aiPanel) return 幂等，重复调用不重建面板。
-function ensureAiPanel() {
-    if (!aiPanel) initAIPanel();
-    return aiPanel;
-}
-
+// 旧桥接收 void 初始化回调；需要取得面板的调用者统一经 ensureAiPanel。
 function initAIPanel() {
-    if (aiPanel) return;
-    const panelEl = els.aiPanel || document.getElementById('ai-panel');
-    if (!panelEl) return;
+    ensureAiPanel();
+}
+
+// 只在首次请求时组装。静态能力按域传值；可变槽位与晚于本段创建的模块保留惰性 getter。
+function createWindowPanel() {
     const deps = buildAIPanelDeps({
-        get els() { return els; },
-        get pickBrowserElement() { return pickBrowserElement; },
-        getPanel: () => aiPanel,
-        get isEditorCollapsed() { return isEditorCollapsed; },
-        get setEditorCollapsed() { return setEditorCollapsed; },
-        // AI 浏览器首次创建是否切前台（browser_* 与 app_control 共用同一判定）
-        get browserShouldAutoShow() { return sessionBrowser.browserShouldAutoShow; },
-        get aiGroupRuntime() { return aiGroupRuntime; },
-        get aiGroupSidebar() { return aiGroupSidebar; },
-        get aiGroupView() { return aiGroupView; },
-        get applySessionBadge() { return (kind: any) => applySessionBadge(els.abChats, kind); },
+        els, docSvc, wsSvc, hasWails, mockScenario, logFrontend, uiFonts, cjkFonts, editorFonts,
         get backend() { return backend; },
-        get cjkFonts() { return cjkFonts; },
-        get copyText() { return copyText; },
+        get rt() { return rt; },
+        get settings() { return settings; },
         get ctxMenu() { return ctxMenu; },
-        get docSvc() { return docSvc; },
-        get editorFonts() { return editorFonts; },
-        get ensureOrchestrationHost() { return ensureOrchestrationHost; },
-        get failureNotifier() { return failureNotifier; },
-        get findDocByPath() { return findDocByPath; },
-        get hasWails() { return hasWails; },
-        get lifecycleHooksCtl() { return lifecycleHooksCtl; },
-        get logFrontend() { return logFrontend; },
-        get messageCenter() { return messageCenter; },
-        get mockScenario() { return mockScenario; },
+        get wipeguardCtrl() { return wipeguardCtrl; },
+        settingsUI, applySettings, openSettings, openConfirmDialog, openNameDialog,
+        activityLog, messageCenter, failureNotifier, aiPromptCacheService: aiPromptCacheSvc,
+        get userQuestions() { return services.get('ai-user-questions'); },
+
+        // 面板创建后才装配群聊；侧栏和群聊视图始终与运行时成组读取。
+        getPanel: () => aiPanel, ensureOrchestrationHost,
+        get aiGroupRuntime() { return aiStartup.group?.runtime; },
+        get aiGroupSidebar() { return aiStartup.group?.sidebar; },
+        get aiGroupView() { return aiStartup.group?.view; },
+        applySessionBadge: (kind: any) => applySessionBadge(els.abChats, kind),
+        pickBrowserElement, isEditorCollapsed, setEditorCollapsed, applyAutoCollapse,
+        browserViewportLabel, setBrowserViewport, updateAiWidthWidget,
+        get browserShouldAutoShow() { return sessionBrowser.browserShouldAutoShow; },
+        get showBrowserTab() { return sessionBrowser.showBrowserTab; },
+        get closeBrowserTab() { return sessionBrowser.closeBrowserTabById; },
+
+        // 编辑器、工作区与插件。
+        selectedText, findDocByPath, closeDocNow, handleAIWorkspaceFileChanged,
+        renderMarkdownHtml, renderMermaidBlocks, flash, baseNameOf, showBranchMenu,
+        currentRoot, currentSessionScopeRoot, applyViewRoot, viewRootMod, switchRootLight,
+        decideSessionOpen, isMultiWorkspace, workspaceHiddenCtl, openTargets, openPath,
+        openFolderDialog, openFolderSmart, openFolderWorkspace, closeFolder,
+        APP_ACTIONS, appActionDocCaret, appTabViewOf, runAppAction, getPluginHookBus, loadPlugins,
+        pluginHostWiring, pluginToolsMod, getPluginCommandClassifiers, getSemanticReadiness, getPluginLoadErrors,
+        get copyText() { return copyText; },
         get openExternalUrl() { return openExternalUrl; },
         get openGlobalSearch() { return openGlobalSearch; },
-
+        get lifecycleHooksCtl() { return lifecycleHooksCtl; },
         get parentDirOf() { return parentDirOf; },
         get readRecentOpen() { return readRecentOpen; },
-        get rt() { return rt; },
-        get runAppAction() { return runAppAction; },
-        get selectedText() { return selectedText; },
+        get saveSessionNow() { return saveSessionNow; },
+        get sessionPathKey() { return sessionPathKey; },
         get setDragCursor() { return setDragCursor; },
-        get settings() { return settings; },
-        get settingsUI() { return settingsUI; },
-        get switchRootLight() { return switchRootLight; },
-        get uiFonts() { return uiFonts; },
-        get viewRootMod() { return viewRootMod; },
-        get wipeguardCtrl() { return wipeguardCtrl; },
-        get workspaceHiddenCtl() { return workspaceHiddenCtl; },
-        get wsSvc() { return wsSvc; },
-        get APP_ACTIONS() { return APP_ACTIONS; },
-        get activityLog() { return activityLog; },
-        get appActionDocCaret() { return appActionDocCaret; },
-        get appTabViewOf() { return appTabViewOf; },
-        get applyAutoCollapse() { return applyAutoCollapse; },
-        get applySettings() { return applySettings; },
-        get applyViewRoot() { return applyViewRoot; },
-        get baseNameOf() { return baseNameOf; },
-        get browserViewportLabel() { return browserViewportLabel; },
-        get closeDocNow() { return closeDocNow; },
-        get closeFolder() { return closeFolder; },
+
+        // terminalUI 和 bridgeUI 比面板入口晚装配；不能在这里解构或展开这些能力。
         get cmdExitHandlers() { return cmdExitHandlers; },
         get cmdOutHandlers() { return cmdOutHandlers; },
-        get currentRoot() { return currentRoot; },
-        get currentSessionScopeRoot() { return currentSessionScopeRoot; },
-        get decideSessionOpen() { return decideSessionOpen; },
         get fitActiveTerm() { return fitActiveTerm; },
-        get flash() { return flash; },
-        get getPluginHookBus() { return getPluginHookBus; },
+        get terminalHostApi() { return terminalHostApi; },
+        get terminalUI() { return terminalUI; },
         get gitRollbackPaths() { return gitRollbackPaths; },
         get gitStateCache() { return gitStateCache; },
-        get handleAIWorkspaceFileChanged() { return handleAIWorkspaceFileChanged; },
-        get isMultiWorkspace() { return isMultiWorkspace; },
-        get loadPlugins() { return loadPlugins; },
         get openAgentTab() { return openAgentTab; },
         get openAgentTeamTab() { return openAgentTeamTab; },
-        // 桌面控制标签页（胶囊点击 → 内容区看本次操作流水；悬浮窗没有内容区时为 null）
         get openDesktopOpsTab() { return openDesktopOpsTab; },
-        // ```model 围栏卡片的「预览」：在内容区标签页打开可旋转缩放的只读 3D 视图
         get openModelPreview() { return openModelPreviewTab; },
         get openAppPageTab() { return openAppPageTab; },
         get openBgTermTab() { return openBgTermTab; },
         get openBrowserTab() { return openBrowserTab; },
-        // 终端胶囊：有 doc 切过去 / 无 doc 的 mode=background 实例挂成标签页；关闭时兼容无 doc
-        get showBrowserTab() { return sessionBrowser.showBrowserTab; },
-        get closeBrowserTab() { return sessionBrowser.closeBrowserTabById; },
-        // 空会话作用域行点「分支」：打开标题栏的分支弹层，目录由调用方传（会话根）
-        get showBranchMenu() { return showBranchMenu; },
-        get openConfirmDialog() { return openConfirmDialog; },
-        get openFolderDialog() { return openFolderDialog; },
-        get openFolderSmart() { return openFolderSmart; },
-        get openFolderWorkspace() { return openFolderWorkspace; },
-        get openNameDialog() { return openNameDialog; },
         get openOrchestrationTab() { return openOrchestrationTab; },
-        get openPath() { return openPath; },
-        get openSettings() { return openSettings; },
         get openSideChatTab() { return openSideChatTab; },
         get openComposerExpandTab() { return openComposerExpandTab; },
         get openVirtualDoc() { return openVirtualDoc; },
-        get pluginHostWiring() { return pluginHostWiring; },
-        get pluginToolsMod() { return pluginToolsMod; },
-        get renderMarkdownHtml() { return renderMarkdownHtml; },
-        get saveSessionNow() { return saveSessionNow; },
-        get sessionPathKey() { return sessionPathKey; },
-        get setBrowserViewport() { return setBrowserViewport; },
-        get terminalHostApi() { return terminalHostApi; },
-        get terminalUI() { return terminalUI; },
-        get updateAiWidthWidget() { return updateAiWidthWidget; },
-        get openTargets() { return openTargets; },
-        get aiPromptCacheService() { return aiPromptCacheSvc; },
-        get userQuestions() { return services.get('ai-user-questions'); }, // B21：仅在组合根取服务（R6）
-        get getPluginCommandClassifiers() { return getPluginCommandClassifiers; },
-        get getSemanticReadiness() { return getSemanticReadiness; },
-        get getPluginLoadErrors() { return getPluginLoadErrors; },
-        get renderMermaidBlocks() { return renderMermaidBlocks; },
     });
-    if (!deps) return;
-    aiPanel = createAIPanel(deps);
-    // 第二段启动：构造期不渲染、不读盘、不订阅。
-    // initAIPanel 只在启动序列或用户交互路径触发，此组合根已装配完毕，可安全驱动。
-    aiPanel.boot();
-    // 播种一次：面板刚建好时会话可能已读完盘，别等下一次列表刷新才出点
-    if (aiPanel && aiPanel.refreshSessionBadge) aiPanel.refreshSessionBadge();
-    // 多工作区模式：订阅会话切换，让文件树 / 监听跟随聚焦会话的工作区
-    // （视图跟随，不写 workspaceFolder——窗口级工作区在多工作区模式恒为空）。
-    installSessionFollow();
-    window.__lens.aiPanel = aiPanel;
-    mountBuiltinVoiceInput({
-        backend, getPanel: () => aiPanel, offline: offlineVoiceEngine,
-        toast: (body, kind) => messageCenter.add({kind, title: '语音输入', body}, {toastOnly: true}),
-        configureSource: settingsUI.configureVoiceSource,
-        openMicrophoneSettings: () => rt.BrowserOpenURL('ms-settings:privacy-microphone'),
-    });
-    // AI 群聊域：运行时 + 侧栏（面板薄 API aiGroupApi 提供配置/渲染链/弹窗三件套；
-    // ai-* 流事件经下方 EventsOn 循环同时转发给面板与本运行时）
-    // AI 群聊四件套（ai/group/ai-group-wiring.ts）：运行时 / 侧栏 / 群视图 / 成员视图。
-    // 装配顺序与面板 API 的动态取值见该模块文件头。
-    const groupWiring = createAIGroupWiring({
-        backend,
-        getAiPanel: () => aiPanel,
-        flash: (...args: any[]) => (flash as any)(...args),
-        currentRoot: () => currentRoot(),
-        notifyFailure: (...args: any[]) => (failureNotifier.notifyFailure as any)(...args),
-        openConfirmDialog: (message: any, action: any, okLabel: any, title: any, variant: any, options: any) =>
-            openConfirmDialog(message, action, okLabel, title, variant, options),
-        openAppPageTab: (...args: any[]) => (openAppPageTab as any)(...args),
-        openMemberTab: (spec: any) => {
-            if (openGroupMemberTabHook) openGroupMemberTabHook(spec);
-            else flash('成员详情视图不可用：界面尚未就绪');
-        },
-        bootstrapSessionProjections: () => { ensureOrchestrationHost().bootstrapSessionProjections().catch(() => {}); },
-    });
-    aiGroupRuntime = groupWiring.runtime;
-    aiGroupSidebar = groupWiring.sidebar;
-    aiGroupView = groupWiring.view;
-    aiGroupMemberView = groupWiring.memberView;
-    window.__lens.aiGroupRuntime = aiGroupRuntime;
-    window.__mockAiEmit = (name: any, payload: any) => {
-        // dev mock 的 ai-* 事件与真实 Wails EventsOn 同语义：面板与群聊运行时都要认领
-        if (aiPanel) aiPanel.handleEvent(name, payload);
-        if (aiGroupRuntime) aiGroupRuntime.handleEvent(name, payload);
-    };
-    // AI 面板 / 群聊共享的 app 事件订阅（shell/ai-panel-events.ts）：
-    // 8 个 ai-* 流事件必须同时投给面板与群聊运行时，漏投一边只会表现为「群聊不动」。
-    subscribeAIPanelEvents({
-        appEvents,
-        rt,
-        getAiPanel: () => aiPanel,
-        getAiGroupRuntime: () => aiGroupRuntime,
-        getDocs: () => docSvc.docs,
-        applyRemoteSettings: (values: any) => applyRemoteSettings(values),
-        refreshAppPagesNavIfVisible: () => refreshAppPagesNavIfVisible(),
-        refreshCognitionPageIfVisible: () => refreshCognitionPageIfVisible(),
-        refreshExternalToolsPaneIfVisible: () => refreshExternalToolsPaneIfVisible(),
-        getMavenUi: () => mavenUi,
-        querySelector: (sel: string) => document.querySelector(sel),
-    });
+    return deps ? createAIPanel(deps) : null;
 }
 
 function initExplorer() {
@@ -2512,146 +2419,6 @@ bindSettingsControls({
     getCurrentMode: () => docSvc.currentMode,
 });
 
-const activityPane = createActivityPane({
-    get activityLog() { return activityLog; },
-    get applySettings() { return applySettings; },
-    get backend() { return backend; },
-    get elsSettings() { return elsSettings; },
-    get flash() { return flash; },
-    get openConfirmDialog() { return openConfirmDialog; },
-    get settings() { return settings; },
-    // 页内「去设置」：定位到仍留在设置页的启用开关（settings-tree 反射契约不破）
-    get openActivitySettings() {
-        return () => settingsUI.openSettingsAtRow('general', elsSettings.activityLog);
-    },
-});
-const {renderActivityPane} = activityPane;
-// 设置 → AI → 使用统计：只查 Go 派生库；刷新按钮触发增量回填
-const settingsPaneUsageStats = createSettingsPaneUsageStats({
-    get backend() { return backend; },
-    get flash() { return flash; },
-});
-
-// 应用页面标签页的挂载器（键 = core/app-pages.js 的 id，值 = mount(root) → 卸载函数）。
-// 经 deps 注入 bridge 域：bridge/ 不 import settings/ 与 ai/（同级域互相不 import）。
-// 定时任务 / 智能体在面板闭包里（CRUD 后要刷新头部胶囊 / 列表），经 aiPanel 的桥转发。
-// AI 面板是惰性初始化的（initAIPanel 只在面板交互路径触发）：用户没开过面板就点开这两页
-// 时必须先兜底建面板（initAIPanel 自带 if (aiPanel) return 幂等），否则挂载器返回 null、
-// 标签页空白且再激活不自愈（doc.pane 守卫挡住重挂）——兜底与设置页 AI 子页、外部工具页同款。
-pluginHostWiring.initPluginPages(setPluginPageResolver as any);
-const appPageMounters = {
-    ...pluginHostWiring.pluginPageMounters(),
-    'usage-stats': (root: any) => settingsPaneUsageStats.mount(root),
-    // 编排看板：应用页面与独立标签页共用挂载器；域实例惰性创建。
-    'orchestration': (root: any, workspace: any) => ensureOrchestrationHost().mountBoard(root, workspace || currentRoot() || ''),
-    // perWorkspace 页：第二个参数是标签页绑定的固定根（认知索引 / 补丁库）。
-    // 每个标签页新建独立实例——页面模块有模块级状态，共用会让两个标签互相覆盖。
-    'patches': (root: any, ws: any) => appPagesHost.makePatchesPane(ws).mount(root, ws),
-    'activity': (root: any) => activityPane.mount(root),
-    'schedules': (root: any) => {
-        if (!aiPanel) initAIPanel();
-        return aiPanel && aiPanel.bridgeMountSchedules ? aiPanel.bridgeMountSchedules(root) : null;
-    },
-    // 智能体的 DOM 停靠在 #agents-park，mount 搬进 / 卸载搬出（ai/agent/ai-agent-settings.js）
-    'agents': (root: any) => {
-        if (!aiPanel) initAIPanel();
-        return aiPanel && aiPanel.bridgeMountAgents ? aiPanel.bridgeMountAgents(root) : null;
-    },
-    // 外部工具的 DOM 停靠在 #extcap-park，mount 搬进 / 卸载搬出（settings-pane-external-tools.js）
-    'external-tools': (root: any) => settingsPaneExternalTools.mount(root),
-    // 插件中心：DOM 停靠在 #plugin-park，mount 搬进 / 卸载搬出（settings-pane-plugins.ts）。
-    // 页面实例在 writingUI 闭包里（插件 pane 从 writing-ui 拆出时留下的历史归属），这里直取。
-    'plugins': (root: any) => (writingUI && typeof writingUI.mountCenter === 'function'
-        ? writingUI.mountCenter(root) : null),
-    // 认知索引：纯组件重建型（不依赖 aiPanel 闭包，无需兜底初始化）；入口条件可见（visibleWhen=aiCognition）
-    // 每个标签页一个独立实例，交给 WeakMap 记录以便按标签刷新。
-    'cognition': (root: any, ws: any) => {
-        const inst = appPagesHost.makeCognitionPage(ws);
-        appPagesHost.registerCognitionInstance(root, inst);
-        return inst.mount(root, ws);
-    },
-    // 接口调试 / 工具箱（devtools 域）：挂载器与页面实现都在 devtools/，组合根只传 deps getter
-    ...devtoolsPageMounters({
-        get backend() { return backend; },
-        get flash() { return flash; },
-        get openVirtualDoc() { return openVirtualDoc; },
-        get openPath() { return openPath; },
-    }),
-};
-
-// 设置 → 页面 → 应用页面：目录页，一行一个页面，点开在内容区打开对应标签页（顺带关设置弹层）
-const settingsPaneAppPages = createSettingsPaneAppPages({
-    get openAppPageTab() { return openAppPageTab; },
-    get closeSettings() { return closeDialogs; },
-    get iconSvg() { return iconSvg; },
-    // 条件可见页（visibleWhen）按当前设置过滤——设置目录是四个入口之一
-    get settings() { return settings; },
-});
-
-// 侧栏「应用页面」面板：一列页面入口，点行直接在内容区打开标签页。
-// 与设置页目录同源（core/app-pages.js），只是宿主不同——侧栏是常用入口，设置页是发现入口。
-// 侧栏「应用页面」面板底部的一次性动作：不属 APP_PAGES（那是单例功能页，
-// 有身份、会去重），但同属"开个东西看看"的意图，放一起比塞回活动栏更合适。
-// 浏览器多开、带 URL 与 profile，语义上更接近"文件"而不是"功能页"，所以只作动作行。
-const APP_PAGE_ACTIONS = [
-    {id: 'browser', label: '新建浏览器标签页', icon: 'browser', hint: 'Ctrl+Alt+B', run: () => openBrowserTab('about:blank')},
-];
-
-// 渲染 + 关键词搜索拆到 app-pages/app-pages-nav.js（组合根只留接线）；
-// deps 全走函数/闭包惰性求值，避开 openAppPageTab / openBrowserTab 的定义顺序。
-// 应用页面宿主（shell/app-pages-host.ts）：perWorkspace 页工厂 + 侧栏面板 + 条件可见页刷新
-const appPagesHost = createAppPagesHost({
-    nav: () => appPagesNav, // 延迟取：实例在本行之后创建
-    getDocs: () => docSvc.docs,
-    elSidebar: () => els.sidebar,
-    toggleSidebarView: (view: any) => toggleSidebarView(view),
-    currentRoot: () => currentRoot(),
-    backend: () => backend,
-    settings: () => settings,
-    flash: (msg: any, isErr: any) => flash(msg, isErr),
-    openConfirmDialog: (...a: any[]) => (openConfirmDialog as any)(...a),
-    openPath: (p: any) => openPath(p, {}),
-    openSettingsAtRow: (pane: any, row: any) => openSettingsAtRow(pane, row),
-    createPatchesPane: (d: any) => createSettingsPanePatches(d),
-    createCognitionPage: (d: any) => createAICognitionPage(d),
-    externalToolsPane: () => settingsPaneExternalTools,
-});
-// 解构出各入口（调用点按原名使用；registry 方法由 main.js 的 getter 转发）
-const {
-    refreshAppPagesNavIfVisible, refreshCognitionPageIfVisible, refreshExternalToolsPaneIfVisible,
-    renderAppPagesNav, toggleAppPagesPanel,
-} = appPagesHost;
-
-const appPagesNav = createAppPagesNav({
-    settings: () => settings,
-    actions: () => APP_PAGE_ACTIONS,
-    openPage: (id: any) => openAppPageTab(id),
-});
-// 设置 → 存储与清理 → 「工作区防护」区：开关组 / 备份时间线 / 快照清单
-//（ai-wipeguard.ts 的恢复出口；storage pane 渲染完后由 renderStoragePane 包装追加渲染）
-const settingsPaneWipeguard = createSettingsPaneWipeguard({
-    get backend() { return backend; },
-    get root() { return currentRoot() || ''; },
-    get settings() { return settings; },
-    get applySettings() { return applySettings; },
-    get flash() { return flash; },
-    get syncConfig() { return () => wipeguardCtrl.syncConfig(); },
-    get confirmAction() {
-        return (message: any, action: any, okLabel: any, title: any, variant: any, options: any) => openConfirmDialog(message, action, okLabel, title, variant, options);
-    },
-});
-// 设置 → 存储与清理 → 「计划文件（.cadt/plan）」区：扫描 / 预览 / 逐项删除（过期计划清除方案）
-const settingsPanePlanCleanup = createSettingsPanePlanCleanup({
-    get backend() { return backend; },
-    get root() { return currentRoot() || ''; },
-    get aiPanel() { return aiPanel; },
-    get flash() { return flash; },
-    get openVirtualDoc() { return openVirtualDoc; },
-    get planCleanup() { return planCleanupCore; },
-    get confirmAction() {
-        return (message: any, action: any, okLabel: any, title: any, variant: any) => openConfirmDialog(message, action, okLabel, title, variant);
-    },
-});
 // 工作区预指令：打开工作区自动执行（shell/lifecycle-hooks.js 控制器）；写动作无条件动作审批
 const lifecycleHooksCtl = createLifecycleHooks({
     get settings() { return settings; },
@@ -2662,71 +2429,67 @@ const lifecycleHooksCtl = createLifecycleHooks({
     get addMessage() { return (...args: any[]) => (messageCenter.add as any)(...args); },
     get activityLog() { return activityLog; },
 });
-// 设置 → 生命周期：条目列表 + 编辑器（总开关行在 index.html 静态结构，id lifecycle-enabled）
-const settingsPaneLifecycle = createSettingsPaneLifecycle({
-    get settings() { return settings; },
-    get applySettings() { return applySettings; },
-    get flash() { return flash; },
-    get confirmAction() {
-        return (message: any, action: any, okLabel: any, title: any, variant: any, options: any) => openConfirmDialog(message, action, okLabel, title, variant, options);
+
+// 给设置和应用页复用同一批窗口实例。根、设置和后建的桥必须在使用时读取。
+const windowPanes = createWindowPanes({
+    get settings() { return settings; }, backend, flash, applySettings,
+    currentRoot: () => currentRoot() || '',
+    confirmAction: openConfirmDialog,
+    enhanceSetSelects: () => settingsUI.enhanceSetSelects(),
+    activity: {
+        get activityLog() { return activityLog; },
+        get elsSettings() { return elsSettings; },
+        openActivitySettings: () => settingsUI.openSettingsAtRow('general', elsSettings.activityLog),
     },
-    get analyzeDangerousCommand() { return analyzeDangerousCommand; },
-    get sessionPathKey() { return sessionPathKey; },
-    get getWorkspace() { return () => currentRoot() || ''; },
-    get runOnce() { return () => lifecycleHooksCtl.runForWorkspace(currentRoot() || ''); },
-    get runOnceEntry() { return (entryId: any) => lifecycleHooksCtl.runOnceForEntry(entryId, currentRoot() || ''); },
-});
-// 设置 → 数据（缓存 / 数据条目）：设置页里最重的一个 pane，单独成模块。
-// 2026-12 补：工厂 import 了但创建语句漏了，导致 settings 页的「数据」pane
-// 一点开就 ReferenceError（settingsPaneStorage is not defined）。typecheck 之前
-// 看不见——main.js 还是 .js，不参与类型检查。
-const settingsPaneStorage = createSettingsPaneStorage({
-    get settings() { return settings; },
-    get applySettings() { return applySettings; },
-    get backend() { return backend; },
-    get flash() { return flash; },
-    get root() { return () => currentRoot() || ''; },
-    get enhanceSetSelects() { return () => settingsUI.enhanceSetSelects(); },
-    get openConfirmDialog() {
-        return (message: any, action: any, okLabel: any, title: any, variant: any) => openConfirmDialog(message, action, okLabel, title, variant);
+    directory: {openAppPageTab: id => openAppPageTab(id), closeSettings: () => closeDialogs(), iconSvg},
+    hooks: {
+        analyzeDangerousCommand, sessionPathKey: ws => sessionPathKey(ws),
+        runOnce: () => lifecycleHooksCtl.runForWorkspace(currentRoot() || ''),
+        runOnceEntry: entry => lifecycleHooksCtl.runOnceForEntry(entry, currentRoot() || ''),
+    },
+    syncConfig: () => wipeguardCtrl.syncConfig(),
+    cleanup: {planCleanup: planCleanupCore, openVirtualDoc: (...args) => openVirtualDoc(...args)},
+    tools: {
+        getMcpToolDefs: () => aiPanel?.getMcpToolDefs?.() ?? [],
+        getAiPanel: () => aiPanel, ensureAiPanel,
+        openExternalUrl: url => openExternalUrl(url),
     },
 });
-// 设置 → 菜单管理：显隐 / 排序 / 模板，配置只在 settings.newFileMenu 一份
-const settingsPaneNewFileMenu = createSettingsPaneNewFileMenu({
-    get settings() { return settings; },
-    get applySettings() { return applySettings; },
-    get flash() { return flash; },
+windowPanes.start();
+windowLifetime.add(windowPanes.dispose);
+
+pluginHostWiring.initPluginPages(setPluginPageResolver as any);
+const appPagesNav = createAppPagesNav({
+    settings: () => settings,
+    actions: () => [{id: 'browser', label: '新建浏览器标签页', icon: 'browser', hint: 'Ctrl+Alt+B', run: () => openBrowserTab('about:blank')}],
+    openPage: (id: any) => openAppPageTab(id),
 });
-// 先渲染一次，让设置搜索能索引到动态行（之后进「菜单管理」时由 selectSettingsPane 重建）
-settingsPaneNewFileMenu.renderNewFileMenuPane();
-// 设置 → Agent Harness → 编排：跨编排的默认策略（并发 / 尝试上限 / 超时 / 预算 / 终审）。
-// 2026-12 补：24f8bf7c「应用页面宿主搬入 shell/app-pages-host.ts」把这个调用连同相邻的
-// settingsPaneStorage 创建一起误删了（import 还在，调用没了），于是「编排」页只剩一个空的
-// #settings-orchestration-root。与存储页同一类问题：漏的是调用语句，typecheck / 构建都不报。
-// 在这里挂一次即可——搜索索引每次查询都扫实时 DOM，行在启动时就位才能被检索到。
-mountOrchestrationSettings(document.getElementById('settings-orchestration-root'), {
-    getSettings: () => settings,
-    applySettings: () => applySettings(),
+const appPagesHost = createAppPagesHost({
+    nav: () => appPagesNav, getDocs: () => docSvc.docs,
+    elSidebar: () => els.sidebar, toggleSidebarView: view => toggleSidebarView(view),
+    currentRoot: () => currentRoot(), backend: () => backend, settings: () => settings,
+    flash, openConfirmDialog, openPath: p => openPath(p, {}),
+    openSettingsAtRow: (pane, row) => openSettingsAtRow(pane, row),
+    createPatchesPane: d => createSettingsPanePatches(d),
+    createCognitionPage: d => createAICognitionPage(d),
+    externalToolsPane: () => windowPanes.externalTools,
 });
-// 外部工具应用页面：能力来源矩阵 + 服务提供商配置（DOM 停靠 index.html 的 #extcap-park，
-// mount/unmount 搬进搬出标签页；MCP 组绑定仍归 ai-panel）
-const settingsPaneExternalTools = createSettingsPaneExternalTools({
-    get backend() { return backend; },
-    get flash() { return flash; },
-    get enhanceSetSelects() { return settingsUI.enhanceSetSelects; },
-    get getMcpToolDefs() {
-        return () => (aiPanel && typeof aiPanel.getMcpToolDefs === 'function' ? aiPanel.getMcpToolDefs() : []);
-    },
-    get getAiPanel() { return () => aiPanel; },
-    // 外部工具页 / 插件中心要按配置渲染某些组：面板惰性初始化，直接读 aiPanel 可能拿到 null，
-    // 与设置页 AI 子页一致地在此兜底初始化（ensureAiPanel 幂等）。
-    get ensureAiPanel() { return ensureAiPanel; },
-    get confirmAction() {
-        return (message: any, action: any, okLabel: any, title: any, variant: any, options: any) => openConfirmDialog(message, action, okLabel, title, variant, options);
-    },
-    // 该工厂创建时会立即读取 deps.openExternalUrl；用包装函数把真正的 openExternalUrl 读取推迟到点击时
-    get openExternalUrl() { return (url: any) => openExternalUrl(url); },
+const {
+    refreshAppPagesNavIfVisible, refreshCognitionPageIfVisible, refreshExternalToolsPaneIfVisible,
+    renderAppPagesNav, toggleAppPagesPanel,
+} = appPagesHost;
+const appPageMounters = createAppPageMounters(appPagesHost, {
+    activity: windowPanes.activity, usageStats: windowPanes.usageStats, externalTools: windowPanes.externalTools,
+    ensureAiPanel,
+    mountBoard: (root, ws) => ensureOrchestrationHost().mountBoard(root, ws || currentRoot() || '', undefined),
+    mountPlugins: root => writingUI?.mountCenter?.(root) ?? undefined,
+    plugins: pluginHostWiring.pluginPageMounters(),
+    devtools: devtoolsPageMounters({
+        backend, flash, get openVirtualDoc() { return openVirtualDoc; }, get openPath() { return openPath; },
+    }),
 });
+
+
 const debugConsoleBtn = document.getElementById('opt-debug-console');
 if (debugConsoleBtn) debugConsoleBtn.addEventListener('click', () => toggleDockView('debug'));
 
@@ -3323,200 +3086,57 @@ window.addEventListener('keyup', (e: any) => {
     openGlobalSearch();
 }, {capture: true});
 
-for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) {
-    window.addEventListener(type, (e: any) => {
-        // dragover 高频：indexOf 避免 Array.from 每次分配临时数组
-        if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.indexOf('Files') >= 0) {
-            e.preventDefault();
-        }
-    }, true);
-}
-
-// ===== 跨窗口事件接线（appEvents.onWindow：设置 / 打开目标 / 通知 / 便签 / 会话 / 文件投递 / 关窗 / 退出）=====
-if (rt) {
-    appEvents.onWindow('app-open-settings', (pane: any) => {
-        openSettings(String(pane || 'models'));
-    });
-    appEvents.onWindow('open-targets', (targets: any) => openTargets(targets));
-    // 系统通知被点击：Go 侧已把窗口拉回前台，这里按激活参数跳到对应 AI 会话
-    appEvents.onWindow('ai-notify-activate', (payload: any) => handleNotifyActivation(payload));
-    // 事件按「当前根」过滤：多工作区下窗口没有绑定，用裸 workspaceFolder 会永远不匹配，
-    // 文件被外部修改后文件树 / 文档 / 便签完全无感知。
-    appEvents.onWorkspace('workspace-changed', () => currentRoot(), (payload: any) => {
-        const tree = currentExplorer();
-        if (tree && typeof tree.handleExternalChanges === 'function') tree.handleExternalChanges(payload);
-        handleExternalDocChanges(payload);
-        // 写盘归因：补一句「插件 X 的后台服务改的」，不改变任何刷新行为
-        attributePluginServiceWrites(payload);
-        // 快捷便签：其他窗口/外部改了 .cadt/memo/memo.json 时重读（面板开着才生效）
-        if (memoWorkspaceEventHook) memoWorkspaceEventHook(payload);
-        // 插件工作区事件转发进钩子总线（onWorkspaceEvent）
-        pluginHostWiring.emitEvent(getPluginHookBus(), 'changed', currentRoot(), payload);
-    });
-    // 插件后台服务写盘归因（实现下沉 plugin/plugin-services.js）：把「文件已在外部修改」
-    // 补成「插件 X 的服务改的」，归因是尽力而为的提示，不改任何刷新行为
-    const attributePluginServiceWrites = createServiceWriteAttribution({
-        get backend() { return backend; },
-        get flash() { return flash; },
-    });
-    // 工作区破坏防护的事件入口：**不能走 onWorkspace**——那按「payload.root === 本窗口
-    // 工作区」过滤，多根 watcher 里旧根（切走后仍在防护）的事件会被桥直接丢掉，正好是
-    // §4.9.7 F6 的失明场景。改走 app 级订阅 + 自己的「已防护根」白名单：本窗口挂过的根
-    // （当前根 + 切走后还在跑的旧根）全收，别的窗口的根不收。
-    appEvents.onApp('workspace-changed', (payload: any) => {
-        if (!wipeguardCtrl || !payload || !payload.root) return;
-        const key = normalizeWsKey(payload.root);
-        if (!key) return;
-        if (key !== normalizeWsKey(currentWatchRoot()) && !wipeguardRootsMod.hasRoot(key)) return;
-        // watcher 是检测主信号——内核级：AI 工具 / run_command 子进程 / 工具返回后存活的
-        // 进程 / 用户的删除全部可见
-        wipeguardCtrl.handleWorkspaceEvent(payload);
-    });
-    // 多实例资源目录监听（全局便签 / 当前 AI 会话）：只做重读，不做合并。
-    appEvents.onApp('resource-changed', (payload: any) => {
-        if (memoResourceEventHook) memoResourceEventHook(payload);
-        if (aiPanel && typeof aiPanel.handleResourceChange === 'function') aiPanel.handleResourceChange(payload);
-        // 跨 harness 消息信箱：Go 侧 watcher 与周期扫描唤醒都走 kind='bridge-mailbox'，与上一条各按 kind 过滤。
-        if (aiPanel && typeof aiPanel.handleBridgeResourceChange === 'function') aiPanel.handleBridgeResourceChange(payload);
-        // 破坏防护多根监听若由 Go 侧实现成 ResourceWatcher（kind='wipeguard'），事件走这条。
-        // 兼容两种形状：带 removed / present 分组就照用，只带 paths 时主信号（删除计数）
-        // 拿不到——`paths` 无法区分删除与新增，所以首选通道仍是 workspace-changed。
-        if (wipeguardCtrl && payload && payload.kind === 'wipeguard' && payload.key) {
-            wipeguardCtrl.handleWorkspaceEvent({
-                root: payload.key,
-                paths: payload.paths,
-                removed: payload.removed,
-                present: payload.present,
-                overflow: payload.overflow,
-            });
-        }
-    });
-    // 快捷便签定位点跳转：CLI --memo（已在运行时 secondInstance 转发到这里）
-    appEvents.onWindow('app-open-memo', (locator: any) => {
-        if (memoJumpHook) memoJumpHook(locator);
-    });
-    // P2 进程内复用：别的窗口把「打开这个工作区的会话」直接投给本窗口；
-    // 处理完必须回执 reqId，投递方才好区分「已切过去」与「会话已删 → 退化开新窗口」。
-    appEvents.onWindow('app-open-ai-session', (req: any) => {
-        Promise.resolve(handleReuseSessionRequest(req))
-            .then((status: any) => {
-                if (req && req.reqId && backend.WindowReuseResult) {
-                    Promise.resolve(backend.WindowReuseResult(req.reqId, status)).catch(() => {});
-                }
-            })
-            .catch((e: any) => {
-                console.error('app-open-ai-session: 切换会话失败', e);
-                if (req && req.reqId && backend.WindowReuseResult) {
-                    Promise.resolve(backend.WindowReuseResult(req.reqId, 'mismatch')).catch(() => {});
-                }
-            });
-    });
-    // 外部文件拖放：Go 侧把落点信息（data-file-drop-target / data-drop-dir）随事件带回
-    //（window_factory.go + window_drop.go），这里统一按落点分流——
-    // 编辑区打开文件 / 文件树复制进目录 / 数据库面板导入 / AI 面板附加，未标注区域无效果。
-    const dropRouter = createFileDropRouter({
-        get flash() { return flash; },
-        get openPaths() { return openPaths; },
-        get copyIntoDir() { return copyExternalIntoDir; },
-        get workspaceFolder() { return currentRoot(); },
-        get dbDrop() { return (dbPaths: any) => (dbUi && typeof dbUi.handleDropPaths === 'function' ? dbUi.handleDropPaths(dbPaths) : Promise.resolve()); },
-        get aiAttach() { return attachPathsToAI; },
-    });
-    // 兜底清理高亮：Wails runtime 的 dragleave 在「离开窗口」时故意不处理、也没有 dragend，
-    // 拖出窗口/取消时 file-drop-target-active 会永久残留（遮罩一直挂着）。心跳 + 边界事件补一刀。
-    installDropHighlightFallback(window, document);
-    // 应用内拖拽（文件树行 → 编辑区 / AI 面板 / 数据库面板）：走与 OS 外部拖放相同的落点遮罩与路由。
-    // 落点 route 直接喂给 dropRouter（它按 editor/files/db/ai 分派），复用同一套处理器。
-    installInternalDrop(window, document, {
-        onDrop: (paths: any, route: any) => {
-            if (!route) return;
-            dropRouter.handle({filenames: paths, target: route});
-        },
-    });
-    appEvents.onWindow('app-file-drop', (data: any) => {
-        // 真正的 drop 已到，遮罩该立即消失（不等兜底心跳），与路由并行清一次。
-        const routerResult = onboardingView.isOpen() ? undefined : dropRouter.handle(data);
-        try {
-            document.querySelectorAll('.file-drop-target-active').forEach((el: any) => el.classList.remove('file-drop-target-active'));
-        } catch (e) {}
-        return routerResult;
-    });
-// 关窗/退出确认（MB10）：shell/window-close.ts，安装三个窗口事件订阅。
-installWindowCloseHandlers({
-  appEvents, backend, flushCsvCellEditor, openCloseConfirmDialog, openConfirmDialog, applySettings,
-  beforeConfirm: onboardingView.close,
-  get memoFlushHook() { return memoFlushHook; },   // 活引用：赋值在 3694 行（装配之后），裸传会拍到 null
-  get settings() { return settings; },
+// ===== 窗口接线：按归属过滤，非缓存 pagehide 时只摘除本窗口登记的处理器 =====
+installWindowDrop({
+    lifetime: windowLifetime, window, document, runtime: !!rt,
+    onboardingOpen: () => onboardingView.isOpen(), flash, openPaths, copyIntoDir: copyExternalIntoDir,
+    currentRoot, aiAttach: attachPathsToAI, dbDrop: paths => dbUi?.handleDropPaths?.(paths),
 });
-    // 外部优雅退出（--quit 经单实例转发，重建脚本在替换 exe 前调用）：每个窗口结算
-    // 自己的 AI 回合（标中断、落盘、释放租约）后 ack；Go 收齐全部窗口 ack（或 6s
-    // 超时）才 ForceQuitAll。onApp 而非 onWindow：广播不带 sender。
-    appEvents.onApp('app-graceful-quit', async () => {
-        flushCsvCellEditor();
-        if (memoFlushHook) memoFlushHook();
-        try {
-            if (aiPanel && aiPanel.settleForShutdown) await aiPanel.settleForShutdown();
-        } catch (e) {}
-        if (backend.AppGracefulQuitAck) {
-            try { backend.AppGracefulQuitAck(); } catch (e) {}
-        }
+if (rt) {
+    const scopedEvents = windowLifetime.appEvents;
+    installWindowCommands({
+        appEvents: scopedEvents, openSettings, openTargets, handleNotifyActivation, handleReuseSessionRequest,
+        openMemo: locator => memoJumpHook?.(locator),
+        openTerminal: () => toggleDockView('terminal'),
+        reply: (id, status) => backend.WindowReuseResult?.(id, status),
     });
-    // 全局热键 Ctrl+Alt+T：主窗口前置 + 打开终端面板（Go 侧发来）
-    appEvents.onWindow('app-open-terminal', () => {
-        try { toggleDockView('terminal'); } catch (e) {}
+    installWorkspaceEvents({
+        appEvents: scopedEvents, currentRoot, currentExplorer, handleExternalDocChanges,
+        attributePluginServiceWrites: createServiceWriteAttribution({backend, flash}),
+        onMemoChange: payload => memoWorkspaceEventHook?.(payload),
+        onMemoResource: payload => memoResourceEventHook?.(payload),
+        emitPluginChange: (root, payload) => pluginHostWiring.emitEvent(getPluginHookBus(), 'changed', root, payload),
+        panel: () => aiPanel, guard: () => wipeguardCtrl,
+        currentWatchRoot, normalizeWsKey, hasRoot: key => wipeguardRootsMod.hasRoot(key),
     });
-    // AI 回合状态同步给后端（Go 侧 beforeClose 据此决定是否弹关窗确认）
-    let aiRunningLast = false;
-    setInterval(() => {
-        try {
-            const running = !!(aiPanel && aiPanel.hasActiveTurn && aiPanel.hasActiveTurn());
-            if (running === aiRunningLast) return;
-            aiRunningLast = running;
-            if (backend.SetAIRunning) backend.SetAIRunning(running);
-        } catch (e) {}
-    }, 800);
-    // 浏览器标签事件与显隐兜底（shell/browser-events.ts）：返回值是卸载函数，
-    // 卸载会移除 resize 监听并清 250ms 定时器（组合根当前不主动卸载）。
+    installWindowCloseHandlers({
+        appEvents: scopedEvents, backend, flushCsvCellEditor, openCloseConfirmDialog, openConfirmDialog, applySettings,
+        beforeConfirm: onboardingView.close,
+        get memoFlushHook() { return memoFlushHook; },
+        get settings() { return settings; },
+    });
+    installWindowShutdown({
+        lifetime: windowLifetime, backend, flushCsvCellEditor, clock: window,
+        flushMemo: () => memoFlushHook?.(), panel: () => aiPanel,
+    });
     browserElementPickCtl = createBrowserElementPickController({
-        backend,
-        flash: (msg: any, isErr?: boolean) => flash(msg, isErr),
-        onPicked: (doc: any, payload: any, shot: string | null) => {
-            attachBrowserElement(payload, shot);
-        },
+        backend, flash, onPicked: (_doc, payload, shot) => attachBrowserElement(payload, shot),
     });
-    subscribeBrowserEvents({
-        appEvents,
-        getDocs: () => docSvc.docs,
-        getBrowserTabRestore: () => browserTabRestore,
-        updateBrowserTitle: (doc: any, title: string) => updateBrowserTitle(doc, title),
-        flash: (msg: any, isErr?: boolean) => flash(msg, isErr),
-        syncAllBrowserTabs: () => syncAllBrowserTabs(),
-        getActiveElement: () => document.activeElement,
-        window,
-        onBrowserPick: (doc: any, payload: any) => {
-            if (browserElementPickCtl) browserElementPickCtl.deliverLive(doc.id, payload);
-        },
-    });
-    // 终端事件（shell/terminal-events.ts）：输出缓冲/回放、退出标记、独立窗口交还。
+    // 浏览器事件已有独立清理器（含 resize 与轮询），直接登记，不重复收集其解绑函数。
+    windowLifetime.add(subscribeBrowserEvents({
+        appEvents, window, getDocs: () => docSvc.docs, getBrowserTabRestore: () => browserTabRestore,
+        updateBrowserTitle: (doc, title) => updateBrowserTitle(doc, title), flash,
+        syncAllBrowserTabs: () => syncAllBrowserTabs(), getActiveElement: () => document.activeElement,
+        onBrowserPick: (doc, payload) => browserElementPickCtl?.deliverLive(doc.id, payload),
+    }));
     subscribeTerminalEvents({
-        appEvents,
-        getTerminalMod: () => terminalMod,
-        getTerminalUI: () => terminalUI,
-        getAiPanel: () => aiPanel,
-        logFrontend: (level: any, msg: any) => logFrontend(level, msg),
-        getWindowName: () => wailsWindowName,
-        toggleTerminalPanel: (open?: boolean) => toggleTerminalPanel(open as any),
+        appEvents: scopedEvents, getTerminalMod: () => terminalMod, getTerminalUI: () => terminalUI,
+        getAiPanel: () => aiPanel, logFrontend, getWindowName: () => wailsWindowName,
+        toggleTerminalPanel: open => toggleTerminalPanel(open as any),
     });
-    appEvents.onWindowOrBroadcast('cmd-out', (payload: any) => {
-        const h = cmdOutHandlers.get(payload.id);
-        if (h) h(payload.stream, payload.data);
-    });
-    appEvents.onWindowOrBroadcast('cmd-exit', (payload: any) => {
-        const h = cmdExitHandlers.get(payload.id);
-        if (h) {
-            cmdExitHandlers.delete(payload.id);
-            h(Number(payload.code));
-        }
+    subscribeCommandEvents(scopedEvents, {
+        get output() { return cmdOutHandlers; },
+        get exit() { return cmdExitHandlers; },
     });
 }
 
@@ -3712,10 +3332,10 @@ const bridgeUI = createBridgeUI({
     get addDocToFocusedGroup() { return addDocToFocusedGroup; },
     get aiPanel() { return aiPanel; },
     // 群聊域惰性引用：运行时 / 面板群聊视图 / 成员详情视图（创建期 TDZ 规避）
-    get aiGroupRuntime() { return () => aiGroupRuntime; },
-    get aiGroupView() { return () => aiGroupView; },
+    get aiGroupRuntime() { return () => aiStartup.group?.runtime; },
+    get aiGroupView() { return () => aiStartup.group?.view; },
     // 成员详情视图（bridge-group-member-view）：同款惰性 getter
-    get aiGroupMemberView() { return () => aiGroupMemberView; },
+    get aiGroupMemberView() { return () => aiStartup.group?.memberView; },
     get getAIConfig() { return () => (aiPanel && aiPanel.aiGroupApi ? aiPanel.aiGroupApi.getConfig() : null); },
     get applySettings() { return applySettings; },
     get autoCheckUpdateOnStart() { return autoCheckUpdateOnStart; },
@@ -3988,7 +3608,7 @@ const appActionRegistry = createAIToolRegistry([
         loadPlugins, activityLog, buildActionApprovalSpec, appActionAgentSnapshot, appActionAIConfig,
         resolveModelByKeyword, listModelOptions, agentsUpsert, aiNowId, buildGroupDraft,
         appActionGroupBrief, appActionResolveGroup,
-        backend: () => backend, aiPanel: () => aiPanel, aiGroupRuntime: () => aiGroupRuntime, docs: () => docSvc.docs,
+        backend: () => backend, aiPanel: () => aiPanel, aiGroupRuntime: () => aiStartup.group?.runtime, docs: () => docSvc.docs,
     }),
     // 杂项输入/截图七动作（MB7h）：bundle 落 shell/app-action-misc.ts
     createAppMiscActions({
@@ -4004,8 +3624,8 @@ memoFocusHook = () => { if (memoOnWindowFocus) memoOnWindowFocus(); };
 memoJumpHook = (locator: any) => { if (memoApi && memoApi.jumpToLocator) memoApi.jumpToLocator(locator); };
 memoWorkspaceEventHook = (payload: any) => { if (memoOnWorkspaceEvent) memoOnWorkspaceEvent(payload); };
 memoResourceEventHook = (payload: any) => { if (memoOnResourceEvent) memoOnResourceEvent(payload); };
-// 忽略原因：关窗冲刷便签尽力而为，失败不阻断关窗流程
-memoFlushHook = () => { if (memoApi && memoApi.flushAll) memoApi.flushAll().catch(() => {}); };
+// 保留保存 Promise：外部退出需等待便签写入；失败不阻断其余清理。
+memoFlushHook = () => memoApi?.flushAll?.().catch((e: unknown) => console.warn('保存便签失败', e));
 
 // 便签 pending 翻转回调（bridge-memo-view 经 deps 注入取用）：记下标志位并刷新应用关窗脏标记，
 // 让 Go 侧 beforeClose 在防抖窗口内也走 confirm-close 流程而不是静默关窗。
@@ -4015,7 +3635,7 @@ function memoPendingChanged() {
 }
 
 // 编排常驻订阅放到组合根末尾：冷启动恢复可能在 AI 面板未打开时派发，但此时各域常量必须已就绪。
-ensureOrchestrationHost().subscribe(appEvents, () => currentRoot());
+aiStartup.startOrchestration(currentRoot);
 
 // 首次启动：AppData/onboarding.json 不存在或 done=false 就弹（判定在后端，前端只读）。
 try {

@@ -126,9 +126,10 @@ test('uninstall 摘监听并清残留', () => {
 });
 
 test('接线：main.js 安装兜底，并在 app-file-drop 处理末尾同步清一次', () => {
-    const main = read('main.ts');
-    assert.match(main, /import \{installDropHighlightFallback\} from '\.\/shell\/drop\/file-drop-highlight\.ts';/, '引入兜底模块');
-    assert.match(main, /installDropHighlightFallback\(window, document\);/, '启动时安装');
+    assert.match(read('main.ts'), /installWindowDrop\(\{/, '组合根必须接入窗口拖放');
+    const main = read('shell/drop/window-drop.ts');
+    assert.match(main, /import \{installDropHighlightFallback\} from '\.\/file-drop-highlight\.ts';/, '引入兜底模块');
+    assert.match(main, /lifetime\.add\(installDropHighlightFallback\(window, document\)\);/, '启动时安装');
     assert.match(main, /appEvents\.onWindow\('app-file-drop', \(data[^)]*\) => \{/, '事件处理改成函数体（末尾清高亮）');
     // forEach 的回调参数现带类型注解 ((el: any) =>)
     assert.match(main, /querySelectorAll\('\.file-drop-target-active'\)\.forEach\(\(el[^)]*\) => el\.classList\.remove\('file-drop-target-active'\)\)/,

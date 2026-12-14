@@ -38,7 +38,7 @@ type ViewRootExplorerLike = {
 // AI 面板最小形状（真实面板在 ai-panel.js 构造，本层只认会话列表与切换订阅）。
 type ViewRootAIPanelLike = {
     bridgeListSessions?: () => Array<{ id: string; workspace?: unknown; active?: boolean; }>;
-    bridgeOnSessionSwitch?: (cb: (id: string) => void) => void;
+    bridgeOnSessionSwitch?: (cb: (id: string) => void) => void | (() => void);
 };
 // Maven 面板最小形状（真实面板在 maven-panel.js 构造，本层只认触发判定）。
 type ViewRootMavenUiLike = {
@@ -184,15 +184,19 @@ export function createViewRoot(deps: { windowWorkspace: () => string | null; exp
 
     // 订阅面板的会话切换（只装一次）。
     /** @returns {boolean} true = 已装（含装过短路） */
-    function installSessionFollow() {
+    function installSessionFollow(onDispose?: (off: () => void) => void) {
         if (sessionFollowInstalled) return true;
         const aiPanel = deps.aiPanel();
         if (!aiPanel || typeof aiPanel.bridgeOnSessionSwitch !== 'function') {
             deps.logFrontend('warn', '[视图跟随] 面板未就绪或缺少 bridgeOnSessionSwitch，会话跟随未安装');
             return false;
         }
+        const off = aiPanel.bridgeOnSessionSwitch((id) => followSessionWorkspace(id));
         sessionFollowInstalled = true;
-        aiPanel.bridgeOnSessionSwitch((id) => followSessionWorkspace(id));
+        if (typeof off === 'function') onDispose?.(() => {
+            sessionFollowInstalled = false;
+            off();
+        });
         return true;
     }
 

@@ -16,18 +16,20 @@ const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '..', '..', 'src');
 const read = (rel) => readFileSync(join(src, rel), 'utf8');
 
-const main = read('main.ts');
+const main = read('main.ts') + read('settings/panes/settings-window-panes.ts');
 const panel = stripTypes(read('ai/ai-panel.ts'));
 const mock = read('dev/mock-backend.ts');
 const pane = read('settings/panes/settings-pane-plan-cleanup.ts');
 
 test('设置页：storage pane 渲染完追加「计划文件」区块', () => {
-    assert.match(main, /import \{createSettingsPanePlanCleanup\} from '\.\/settings\/panes\/settings-pane-plan-cleanup\.ts';/);
+    assert.match(main, /import \{createSettingsPanePlanCleanup\} from '\.\/settings-pane-plan-cleanup\.ts';/);
+    assert.match(main, /storage: \(\) => windowPanes\.renderStorage\(\)/);
+    assert.match(main, /\.\.\.ports\.cleanup,/);
     const at = main.indexOf('await settingsPaneStorage.renderStoragePane();');
     assert.ok(at > 0, '找不到 storage pane 渲染调用');
     const block = main.slice(at, at + 900);
     assert.match(block, /await settingsPanePlanCleanup\.renderSection\(\);/, '区块必须在 storage pane 渲染后追加');
-    assert.match(main, /get planCleanup\(\) \{ return planCleanupCore; \}/, '纯函数经组合根注入（settings 不 import ai 域）');
+    assert.match(main, /cleanup: \{planCleanup: planCleanupCore,/, '纯函数经组合根注入（settings 不 import ai 域）');
     assert.match(pane, /pane\.appendChild\(host\)/, '区块 append 到 storage pane');
     assert.match(pane, /host\.id = 'plan-cleanup-section'/, '区块 id 固定');
 });

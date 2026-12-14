@@ -1,0 +1,133 @@
+// 面板显示设置。字体定时器只属于这一套控件，不共享模块级状态。
+import {aiClampInt} from '../core/ai-constants.ts';
+
+type FontFace = {id: string; family: string};
+type DisplaySettings = {
+    uiFont?: string; uiCjkFont?: string; editorFontFamily?: string;
+    aiChatFont?: number; aiChatFontEn?: string; aiChatFontCjk?: string; aiChatCodeFont?: string;
+    aiShowThinking?: boolean; aiShowUsage?: boolean; aiInlineWidgets?: boolean;
+    aiAssistantCard?: boolean; aiToolChainStyle?: string;
+};
+export type AISettingsDisplayDeps = {
+    panel: HTMLElement;
+    settings: DisplaySettings;
+    opt: {chatFont?: HTMLElement | null; chatFontVal?: HTMLElement | null};
+    fonts: () => {latin?: FontFace[]; cjk?: FontFace[]; mono?: FontFace[]};
+    saveSettings: () => void;
+    view: {
+        applyPanelSide: () => void;
+        isOpen: () => boolean;
+        renderMessages: (keepScroll: boolean) => void;
+        updateSendState: () => void;
+        positionOverlays: () => void;
+        renderQuotaPill: () => void;
+        refreshSessionRail: () => void;
+        refreshSystemPromptEstimate: (force: boolean) => unknown;
+    };
+};
+
+export function createAISettingsDisplay(deps: AISettingsDisplayDeps) {
+    const {panel, settings, opt, saveSettings} = deps;
+    const {applyPanelSide, isOpen, renderMessages, updateSendState, positionOverlays, renderQuotaPill,
+        refreshSessionRail, refreshSystemPromptEstimate} = deps.view;
+    let fontSaveTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastApplied: {font: number; thinking: boolean | null; usage: boolean | null; widgets: boolean | null} =
+        {font: 0, thinking: null, usage: null, widgets: null};
+
+    function aiFontFace(id: any) {
+        if (!id || id === 'follow') return '';
+        const fonts = deps.fonts() || {};
+        const pick = (list: any, key: any) => {
+            const face = (list || []).find((item: any) => item.id === key);
+            return face ? face.family : '';
+        };
+        if (id.startsWith('ui:')) return pick(fonts.latin, id.slice(3));
+        if (id.startsWith('mono:')) return pick(fonts.mono, id.slice(5));
+        if (id.startsWith('cjk:')) return pick(fonts.cjk, id.slice(4));
+        return '';
+    }
+
+    function aiChatFontStacks() {
+        const fonts = deps.fonts() || {};
+        const faces = (list: any) => list || [];
+        const uiEn = (faces(fonts.latin).find((face: any) => face.id === settings.uiFont) || {}).family || '"Inter"';
+        const editorEn = (faces(fonts.mono).find((face: any) => face.id === settings.editorFontFamily) || {}).family || uiEn;
+        const uiCjk = (faces(fonts.cjk).find((face: any) => face.id === settings.uiCjkFont) || {}).family || '"Microsoft YaHei UI", "微软雅黑"';
+        const en = aiFontFace(settings.aiChatFontEn) || uiEn;
+        const cjk = aiFontFace(settings.aiChatFontCjk) || uiCjk;
+        const code = aiFontFace(settings.aiChatCodeFont) || editorEn;
+        return {
+            chat: en + ', ' + cjk + ', sans-serif',
+            code: code + ', ' + cjk + ', monospace',
+        };
+    }
+
+    function syncChatFontControls() {
+        const value = aiClampInt(settings.aiChatFont, 10, 32, 14);
+        if (opt.chatFont) (opt.chatFont as HTMLInputElement).value = String(value);
+        if (opt.chatFontVal) (opt.chatFontVal as HTMLInputElement).value = String(value);
+    }
+
+    function scheduleFontSave() {
+        if (fontSaveTimer) clearTimeout(fontSaveTimer);
+        fontSaveTimer = setTimeout(() => {
+            fontSaveTimer = null;
+            saveSettings();
+        }, 300);
+    }
+
+    function setAIChatFont(value: string | number, options?: {deferSave?: boolean}) {
+        const next = aiClampInt(value, 10, 32, 14);
+        const current = aiClampInt(settings.aiChatFont, 10, 32, 14);
+        if (next !== current) {
+            settings.aiChatFont = next;
+            applyPanelSettings();
+            syncChatFontControls();
+        }
+        if (options && options.deferSave) scheduleFontSave();
+        else {
+            cancelScheduledSave();
+            saveSettings();
+        }
+    }
+
+    function applyPanelSettings() {
+        if (!panel) return;
+        applyPanelSide();
+        const font = aiClampInt(settings.aiChatFont, 10, 32, 14);
+        panel.style.setProperty('--ai-chat-font', font + 'px');
+        const stacks = aiChatFontStacks();
+        panel.style.setProperty('--ai-chat-font-family', stacks.chat);
+        panel.style.setProperty('--ai-chat-code-font', stacks.code);
+        const thinking = settings.aiShowThinking !== false;
+        const usage = settings.aiShowUsage !== false;
+        const widgets = settings.aiInlineWidgets !== false;
+        panel.classList.toggle('ai-assistant-card', settings.aiAssistantCard === true);
+        // 过程步骤样式：只切面板级 class（分组容器 .ai-chain 两种样式共用，样式本身全在 CSS 里），
+        // 不触发重绘——重绘会重启正在跑的 spinner 相位。
+        panel.classList.toggle('ai-tool-chain-quote', settings.aiToolChainStyle === 'quote');
+        const changed = lastApplied.thinking !== thinking || lastApplied.usage !== usage ||
+            lastApplied.widgets !== widgets;
+        lastApplied = {font, thinking, usage, widgets};
+        if (changed && isOpen()) renderMessages(true);
+        updateSendState();
+        positionOverlays();
+        // 额度胶囊是全局外显开关：设置变化后立即按新开关显示 / 隐藏
+        renderQuotaPill();
+        // 导航滑轨开关 / 面板宽度变化后重绘显隐与刻度（设置变更统一入口）
+        refreshSessionRail();
+        // 注入开关 / 输出语言等设置变化会影响系统提示词：面板可见时按节流重建估算。
+        refreshSystemPromptEstimate(false);
+    }
+
+    function cancelScheduledSave() {
+        if (fontSaveTimer !== null) clearTimeout(fontSaveTimer);
+        fontSaveTimer = null;
+    }
+    function dispose() {
+        if (fontSaveTimer === null) return;
+        cancelScheduledSave();
+        saveSettings();
+    }
+    return {applyPanelSettings, setAIChatFont, dispose};
+}

@@ -73,7 +73,9 @@ export function createAppPagesHost(deps: AppPagesHostDeps) {
 
     // 认知索引页挂载时登记实例（供逐份刷新）
     function registerCognitionInstance(root: any, inst: any) {
-        if (root && typeof root === 'object') cognitionPageInstances.set(root, inst);
+        if (!root || typeof root !== 'object') return () => false;
+        cognitionPageInstances.set(root, inst);
+        return () => cognitionPageInstances.get(root) === inst && cognitionPageInstances.delete(root);
     }
 
     function renderAppPagesNav() {
@@ -120,5 +122,54 @@ export function createAppPagesHost(deps: AppPagesHostDeps) {
         registerCognitionInstance,
         renderAppPagesNav,
         toggleAppPagesPanel,
+    };
+}
+
+// 将跨域的页面实现装到本窗口；目录、标题和可见性只由 core/app-pages.ts 定义。
+// bridge 管理标签页生命周期，并在关闭时调用这里交还的卸载器。
+type Mount = (root: HTMLElement, workspace: string) => (() => void) | void;
+type Dock = {mount: (root: HTMLElement) => ReturnType<Mount> | null};
+type AppPagePorts = {
+    activity: Dock;
+    usageStats: Dock;
+    externalTools: Dock;
+    ensureAiPanel: () => {
+        bridgeMountSchedules(root: HTMLElement): ReturnType<Mount>;
+        bridgeMountAgents(root: HTMLElement): ReturnType<Mount>;
+    } | null;
+    mountBoard: Mount;
+    mountPlugins: (root: HTMLElement) => ReturnType<Mount>;
+    plugins: Record<string, (root: HTMLElement, workspace?: string) => unknown>;
+    devtools: Record<string, Mount>;
+};
+
+export function createAppPageMounters(appPagesHost: ReturnType<typeof createAppPagesHost>, ports: AppPagePorts): Record<string, Mount> {
+    const plugins: Record<string, Mount> = {};
+    for (const [id, mount] of Object.entries(ports.plugins)) {
+        plugins[id] = (root, ws) => {
+            const off = mount(root, ws);
+            return typeof off === 'function' ? () => off() : undefined;
+        };
+    }
+    return {
+        ...plugins,
+        'usage-stats': (root) => ports.usageStats.mount(root) ?? undefined,
+        'orchestration': ports.mountBoard,
+        'patches': (root, ws) => appPagesHost.makePatchesPane(ws).mount(root, ws),
+        'activity': (root) => ports.activity.mount(root) ?? undefined,
+        // 首次进入可能早于面板打开。ensure 只在点击时工作，与窗口的惰性入口共享同一面板。
+        'schedules': (root) => ports.ensureAiPanel()?.bridgeMountSchedules(root),
+        'agents': (root) => ports.ensureAiPanel()?.bridgeMountAgents(root),
+        'external-tools': (root) => ports.externalTools.mount(root) ?? undefined,
+        'plugins': (root) => ports.mountPlugins(root),
+        'cognition': (root, ws) => {
+            const inst = appPagesHost.makeCognitionPage(ws);
+            const unmount = inst.mount(root, ws);
+            const forget = appPagesHost.registerCognitionInstance(root, inst);
+            return () => {
+                if (forget() && typeof unmount === 'function') unmount();
+            };
+        },
+        ...ports.devtools,
     };
 }

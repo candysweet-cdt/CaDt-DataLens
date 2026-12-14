@@ -10,7 +10,7 @@
 //   ② 被顶替 / 已停止的流不再继续批次（每批前后都查身份，停止时还要结算在跑的工具）；
 //   ③ 心跳只为喂 Go 侧的空闲看门狗（用户可配 30–3600s、默认 300s，见 internal/aitransport/types.go），
 //      工具结束必须停（saveToolTiming 里统一收）；周期必须比看门狗短，见 toolHeartbeatIntervalMs。
-import {groupToolCalls, isParallelSpawnCall, isParallelToolCall} from '../tools/ai-tool-schedule.ts'
+import {planToolBatches, resolveToolParallelLimits} from '../tools/ai-tool-schedule.ts'
 import {turnStartAt} from '../session/ai-session-store.ts';
 import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';;
 import {detectFenceToolMisuse, fenceToolMisuseMessage} from '../tools/ai-tool-args.ts';
@@ -153,7 +153,7 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
                 toolMessage.status = 'error';
                 toolMessage.content = invalidArgs;
                 // 操作留痕：参数非法未执行。
-                deps.audit.activity('ai.tool', call.name + ' ' + toolArgsSummary(call.arguments), {status: 'error', ms: 0, error: invalidArgs.slice(0, 120)});
+                deps.audit.activity('ai.tool', call.name + ' ' + (call.name.startsWith('browser_') || call.name==='hidden_browser_read' ? '' : toolArgsSummary(call.arguments)), {status: 'error', ms: 0, error: invalidArgs.slice(0, 120)});
                 deps.audit.toolEvent(session, call.id, call.name, 'end', false);
                 deps.persistSessions();
                 deps.ui.notify({type: 'tool-wrap-refreshed', session, toolMessage});
@@ -194,7 +194,7 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
                 return;
             }
             if (result != null) {
-                toolMessage.status = 'done';
+                toolMessage.status = call.name==='browser_batch' && toolMessage.activityStatus==='error' ? 'error' : 'done';
                 toolMessage.content = String(result);
             }
             // 超阈值的工具结果先落盘：全文进 ai-artifacts/，落盘历史与请求两侧都只发
@@ -221,7 +221,7 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
             // 作业归属拒绝各自成一种 status，优先于 done / error（否则拒绝会被记成普通成功）。
             const logStatus = toolMessage.activityStatus
                 || (toolMessage.status === 'error' ? 'error' : 'done');
-            deps.audit.activity('ai.tool', call.name + ' ' + toolArgsSummary(call.arguments), {
+            deps.audit.activity('ai.tool', call.name + ' ' + (call.name.startsWith('browser_') || call.name==='hidden_browser_read' ? '' : toolArgsSummary(call.arguments)), {
                 status: logStatus,
                 ms: Math.max(0, Date.now() - toolExecStart),
                 error: toolMessage.status === 'error' ? String(toolMessage.content || '').slice(0, 120) : undefined,
@@ -233,25 +233,25 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
             deps.persistSessions();
             deps.ui.notify({type: 'tool-wrap-refreshed', session, toolMessage});
         };
-        // 执行批次：相邻的只读调用并发跑，其余串行。
-        // 并发资格除了工具名，还要看路径——工作区外的读会弹审批卡，两张卡同时弹会互相
-        // 挡住，所以只有「参数能解析且路径在工作区内」的调用才进并发组（判定失败按串行）。
-        const parallelEligible = (call: any) => {
-            // 后台派单（host preset + mode=background）：注册即返回、不弹卡、无顺序依赖，
-            // 可以并发派出，让「同时派多个方向」名副其实；blocking / 插件 preset 仍串行。
-            if (isParallelSpawnCall(call)) return true;
-            if (!isParallelToolCall(call.name)) return false;
+        // 执行批次：资源不冲突的相邻/连续调用并发跑，其余串行（规则见 ai-tool-schedule.ts）。
+        // 审批不再强制串行：pendingRegistry 按插入序排队，composer 接管区一次显示一条、
+        // 裁定后自动显示下一条（pending-registry.ts / ai-takeover.ts 的 updateComposerTakeover）。
+        // 写路径按真实文件资源判冲突（不同路径可并发、同路径/父子路径串行）；工作区外路径
+        // 经越界错误携带的 absPath 仍能解析出资源键；解析不出的调用按 barrier 退回串行。
+        const resolveCallPath = (raw: any) => {
+            const text = String(raw == null ? '' : raw).trim();
+            if (!text) return null;
             try {
-                const args = call.arguments ? JSON.parse(call.arguments) : {};
-                const target = String(args.path || '');
-                if (!target) return false;
-                deps.scope.resolvePath(target, session);
-                return true;
-            } catch (e) {
-                return false;
+                const resolved = deps.scope.resolvePath(text, session);
+                return resolved ? String(resolved) : null;
+            } catch (e: any) {
+                if (e && e.outOfWorkspace && typeof e.absPath === 'string' && e.absPath) return e.absPath;
+                return null;
             }
         };
-        for (const group of groupToolCalls(calls, parallelEligible)) {
+        // 各并发等级的单批上限来自 AI 配置（设置 → AI → 工具并行），缺省/非法值由解析函数回落默认。
+        const parallelLimits = resolveToolParallelLimits(deps.getConfig());
+        for (const group of planToolBatches(calls, resolveCallPath, parallelLimits, !!session.browserTabId && !session.browserTabAdopted)) {
             if (deps.streams.get(s.sessionId) !== s || s.stopped) {
                 saveToolTiming();
                 return;

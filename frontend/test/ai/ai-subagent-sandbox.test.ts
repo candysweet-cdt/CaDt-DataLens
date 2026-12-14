@@ -266,8 +266,29 @@ test('P15 嵌套预算继承：子代理再派单未点名 maxRounds 时继承�
     const fn = sliceBetween(text, 'async function startSubAgent(', 'async function runSubAgent(');
     assert.ok(fn.includes('spawnCallerSession.parentSessionId'), '只有子代理派单才继承（主会话不是子代理）');
     assert.ok(fn.includes('parentLiveSub.maxRounds'), '未点名时继承派出方自己的轮次上限');
-    assert.ok(fn.includes('roundsExplicit'), '显式点名仍优先于继承');
-    assert.ok(fn.includes('resolveSubAgentRounds(roundsInput,'), '继承值也必须过统一钳制');
+    const policy = sourceOf('ai/agent/ai-subagent-launch-policy.ts');
+    assert.match(fn, /resolveSubAgentLaunchRounds\(\{[\s\S]*?explicit: input \? input\.maxRounds : undefined,[\s\S]*?inherited: parentLiveSub \? parentLiveSub\.maxRounds : undefined,/);
+    assert.ok(policy.includes('resolveSubAgentRounds(roundsInput,'), '继承值也必须过统一钳制');
+});
+
+test('派单顺序：父授权与 preset 在预算之前，排队重查活表，两次能力合成不共用快照，先挂等待再启动', () => {
+    const fn = sliceBetween(sourceOf('ai/agent/ai-subagents.ts'), 'async function startSubAgent(', 'async function runSubAgent(');
+    const anchors = [
+        'canSpawn === false', 'resolveSpawnPreset(input, parentSession)', 'resolveSubAgentLaunchRounds(',
+        'resolveSubAgentLaunchDepth(parentDepth, globalMaxDepth, parentCapsMaxDepth)',
+        'subAgentCapacityAction(mode, depth, activeSubCount(), limit)', 'while (activeSubCount() >= limit) await aiDelay(300)',
+        'confirmPresetWriteGrant(', 'composeAgentCapabilities({', "worktreePath: ''", 'await createAgentIsolation(',
+        'sub.capabilities = composeAgentCapabilities({', "worktreePath: sub.worktree ? sub.worktree.path : ''",
+        'subAgents.set(sub.id, sub)', 'agentRegistry.set(sub.key,', 'sub.resolve = resolve;', 'sub.settled = outcomePromise;',
+        'runSubRound(sub);', 'subAgents.delete(sub.id)', 'agentRegistry.delete(sub.key)',
+    ];
+    let previous = -1;
+    for (const anchor of anchors) {
+        const i = fn.indexOf(anchor, previous + 1);
+        assert.ok(i > previous, '启动链缺少或调换了：' + anchor);
+        previous = i;
+    }
+    assert.equal(fn.match(/composeAgentCapabilities\(\{/g)?.length, 2);
 });
 
 test('P16 子代理写判定消费能力快照：deny 规则在前、Go 权威判定在落盘前（§5.2/§5.5）', () => {

@@ -95,10 +95,20 @@ export function createStopOptions(deps: { stopBtn: HTMLElement; stopGeneration: 
     stopBtn.addEventListener('mouseleave', onStopLeave);
     popover.addEventListener('mouseenter', cancelClose);
     popover.addEventListener('mouseleave', onPopLeave);
-    btn.addEventListener('click', () => {
+    function onMainOnly() {
         stopGeneration(undefined, true, {keepBackground: true});
         closeNow();
-    });
+    }
+    btn.addEventListener('click', onMainOnly);
 
-    return {close: closeNow};
+    function dispose() {
+        closeNow();
+        stopBtn.removeEventListener('mouseenter', tryOpen);
+        stopBtn.removeEventListener('mouseleave', onStopLeave);
+        popover.removeEventListener('mouseenter', cancelClose);
+        popover.removeEventListener('mouseleave', onPopLeave);
+        btn.removeEventListener('click', onMainOnly);
+        popover.remove();
+    }
+    return {close: closeNow, dispose};
 }

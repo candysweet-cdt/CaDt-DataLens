@@ -67,7 +67,7 @@ test('工具调用挂 start / end 事件，审批裁定挂 approval 事件', () 
     // 按 runToolCall 函数切片（它前面是 handleToolRound 的其它局部函数，避免误抓别处）。
     // TE3：工具批次在 ai/turn/ai-tool-round.ts（抹掉 deps. 前缀后比对，断言只关心顺序）
     const toolRound = read('../../../src/ai/turn/ai-tool-round.ts');
-    const fn = sliceBetween(toolRound, 'const runToolCall = async (call: any) => {', '// 执行批次：相邻的只读调用并发跑').replace(/deps\./g, '');
+    const fn = sliceBetween(toolRound, 'const runToolCall = async (call: any) => {', 'const resolveCallPath =').replace(/deps\./g, '');
     const startAt = fn.indexOf("audit.toolEvent(session, call.id, call.name, 'start')");
     const endAt = fn.indexOf("audit.toolEvent(session, call.id, call.name, 'end'");
     const approvalAt = fn.indexOf('audit.approvalEvent(session, call.id, toolMessage.approval');

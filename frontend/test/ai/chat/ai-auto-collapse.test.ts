@@ -123,11 +123,12 @@ test('接线：同一文档重新激活也要解开收起态（单例虚拟文�
 test('接线：AI 面板在流注册/注销处广播回合状态', () => {
     const code = stripTypes(read('src/ai/ai-panel.ts'));
     assert.match(code, /const onTurnStateChange = typeof opts\.onTurnStateChange/, '未接宿主回调');
-    // B13：attachStream / detachStream 函数体已迁进 compose/session-factory.ts。
-    const factory = read('src/ai/compose/session-factory.ts');
-    assert.match(factory, /onTurnState\(true, next\.sessionId/, 'attachStream 未广播回合开始');
-    assert.match(factory, /onTurnState\(false, next\.sessionId/, 'detachStream 未广播回合结束');
-    assert.match(code, /onTurnState: \(running, sid, isCurrent\)/, '主文件未把宿主广播回调接进 sessionDomain 端口');
+    const runtime = read('src/ai/turn/ai-turn-runtime.ts');
+    assert.match(runtime, /onTurnState\(true, next\.sessionId/, 'attachStream 未广播回合开始');
+    assert.match(runtime, /onTurnState\(false, next\.sessionId/, 'detachStream 未广播回合结束');
+    assert.match(code, /onTurnState: \(turnRunning, sid, isCurrent\) => onTurnStateChange && onTurnStateChange\(turnRunning, sid, isCurrent\)/, '主文件未把宿主广播回调接进 turnRuntime 端口');
+    assert.match(code, /attach: turnRuntime\.attachStream/);
+    assert.match(code, /detach: turnRuntime\.detachStream/);
 });
 
 test('接线：设置页开关四处齐全', () => {
@@ -139,7 +140,7 @@ test('接线：设置页开关四处齐全', () => {
     assert.match(html, /id="ai-opt-auto-collapse-editor"/, '设置页缺少开关 DOM');
     assert.match(refs, /autoCollapseEditor:\s*document\.getElementById\('ai-opt-auto-collapse-editor'\)/, 'opt 表缺条目');
     assert.match(dialog, /opt\.autoCollapseEditor\.checked = settings\.aiAutoCollapseEditor === true/, '缺回填');
-    assert.match(dialog, /opt\.autoCollapseEditor\.addEventListener\('change'/, '缺写入');
+    assert.match(read('src/ai/settings/ai-chat-display-bindings.ts'), /toggle\(opt\.autoCollapseEditor,/, '缺写入');
 });
 
 // ---- 「新标签页出现 → 取消收起」（settings.editorExpandOnNewTab，默认开）----
@@ -180,5 +181,5 @@ test('接线：新标签页展开设置四处齐全', () => {
     assert.match(html, /id="ai-opt-expand-editor-on-tab"/, '设置页缺少开关 DOM');
     assert.match(refs, /expandEditorOnTab:\s*document\.getElementById\('ai-opt-expand-editor-on-tab'\)/, 'opt 表缺条目');
     assert.match(dialog, /opt\.expandEditorOnTab\.checked = settings\.editorExpandOnNewTab !== false/, '缺回填（缺省即开）');
-    assert.match(dialog, /opt\.expandEditorOnTab\.addEventListener\('change'/, '缺写入');
+    assert.match(read('src/ai/settings/ai-chat-display-bindings.ts'), /toggle\(opt\.expandEditorOnTab,/, '缺写入');
 });

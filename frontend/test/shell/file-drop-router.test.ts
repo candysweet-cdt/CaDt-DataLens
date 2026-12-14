@@ -127,9 +127,11 @@ test('文件树行标注 data-drop-dir；旧 5 秒 pending 目录 hack 已彻底
 
     const appActions = readSrc('shell/actions/app-actions.ts');
     const main = readSrc('main.ts');
+    const entry = readSrc('shell/drop/window-drop.ts');
+    assert.match(main, /installWindowDrop\(\{/, '组合根必须接入窗口拖放');
     assert.doesNotMatch(appActions, /pendingExternalDrop/, 'app-actions 不该再有 pending 目录状态');
-    assert.doesNotMatch(main, /pendingExternalDrop|setPendingExternalDrop|getPendingExternalDrop/,
+    assert.doesNotMatch(main + entry, /pendingExternalDrop|setPendingExternalDrop|getPendingExternalDrop/,
         'main.js 不该再消费 pending 目录');
-    assert.match(main, /appEvents\.onWindow\('app-file-drop', \(data[^)]*\) => \{[\s\S]*?dropRouter\.handle\(data\)[\s\S]*?\}\);/,
+    assert.match(entry, /appEvents\.onWindow\('app-file-drop', \(data[^)]*\) => \{[\s\S]*?dropRouter\.handle\(data\)[\s\S]*?\}\);/,
         '事件应交给路由（函数体里还同步清高亮）');
 });

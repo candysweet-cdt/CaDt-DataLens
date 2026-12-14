@@ -386,7 +386,7 @@ export type AIMessageQueueDeps = {
     /** 停当前流的生成。 */
     stopGeneration: (stream?: unknown, byUser?: boolean) => unknown;
     /** 会话 id → 在跑的流（`has` 判忙，`.get` 取流）。 */
-    streams: Map<string, unknown>;
+    streams: ReadonlyMap<string, unknown>;
     /** 当前查看会话的流镜像（刷新队列壳时先同步一次）。 */
     syncStreamView: () => unknown;
     /** 视频 steer 的协议门禁（与正常发送同源：模型条目未勾选视频输入时不许插话）。 */

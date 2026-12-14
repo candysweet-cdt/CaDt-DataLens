@@ -987,9 +987,10 @@ test('接线：自动起轮门禁同源，压缩退出路径统一收口', () =>
 });
 
 test('接线：起轮单飞、准备态破坏性操作与异步输入快照保护', () => {
-    // B17：beginStartingTurn / startSessionTurn / submitText 迁 compose/turn-factory.ts，断言源并入实现体
+    // 启动登记由 turn-runtime 独占，用户输入快照仍属于 turn-factory。
     const src = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'))
-        + readFileSync(new URL('../../../src/ai/compose/turn-factory.ts', import.meta.url), 'utf8');
+        + readFileSync(new URL('../../../src/ai/compose/turn-factory.ts', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../../src/ai/turn/ai-turn-runtime.ts', import.meta.url), 'utf8');
     // TE4：cutAnchor 等起轮细节在 ai/turn/ai-turn-start.ts
     const turnSrc = readFileSync(new URL('../../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8');
     assert.match(src, /function beginStartingTurn\(sessionId: string\)[\s\S]{0,260}if \(startingTurns\.has\(sessionId\)\) return 0;/);
@@ -1018,8 +1019,13 @@ test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身�
     assert.match(flowMod, /function settleCompact\(current: any, options\?: any\)[\s\S]{0,900}queue\.flush\(current\.sessionId\)/);
     assert.match(flowMod, /function settleCompactPreparation\(sessionId: any, token\?: any\)[\s\S]{0,700}queue\.flush\(sessionId\)/);
     assert.match(lease, /function releaseLeaseNow\(sessionId: string\)[\s\S]{0,900}releaseTurnLease\(id, \(\) => resolve\(true\)\)/);
-    assert.match(src, /const retryAnchor = userMessage \? \{[\s\S]{0,500}retryAfter: retryAnchor/);
-    assert.match(flowMod, /const sameTurn = anchor\.mid[\s\S]{0,500}if \(!sameTurn\) return;/);
+    // 超窗在等待租约之前锁定用户轮；启动和最后真正重发前都要再核对。
+    const policy = readFileSync(new URL('../../../src/ai/session/ai-compact-policy.ts', import.meta.url), 'utf8');
+    const retry = readFileSync(new URL('../../../src/ai/session/ai-compact-retry.ts', import.meta.url), 'utf8');
+    assert.match(src, /recoverOverflow: compactPolicy\.recoverContextOverflow,/);
+    assert.match(policy, /const anchor = compactRetryAnchor\(session\);[\s\S]{0,900}whenSessionLeaseFree\(id,[\s\S]{0,200}!isSameCompactTurn\(session, anchor\)[\s\S]{0,160}retryAfter: anchor/);
+    assert.match(retry, /anchor\.mid && current\.mid !== anchor\.mid[\s\S]{0,280}current\.content === anchor\.content/);
+    assert.match(flowMod, /if \(!isSameCompactTurn\(session, current\.retryAfter\)\) return;\s*deps\.regenerateLast\(session\);/);
     // B8：ai-done 的 case 体（工具批次异常 → 统一错误收尾）迁进 ai-stream-event-handlers.ts。
     // 断言关心的仍是「工具批次抛错必须走统一收尾，释放流与租约」，所以按新位置读——
     // 留在这里用旧正则就是对主文件的文本锚定失效（见 .cadt/memory/guard-text-scan-vs-di.md）。

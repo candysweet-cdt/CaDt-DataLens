@@ -1,15 +1,11 @@
-// ai-session-selection-notify.test.ts：第二批「选择变化只发布一次」的生产接线回归。
-//
-// 发布点、作废规则直接取自 ai-panel.ts 的函数体（不是复刻实现），订阅走与
-// bridgeOnSessionSwitch 同一个 sessionSwitchListeners 集合；切换由真实
-// createAISessionNavigation 驱动。重复通知线若还在，本文件的 A→B 用例会收到两条。
+// 真正的选择、导航与草稿模块，模拟宿主渲染及后端。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 import {createAISessionNavigation} from '../../../src/ai/session/ai-session-navigation.ts';
-import {nextSwitchSeq, isSwitchCurrent} from '../../../src/ai/session/ai-session-inflight.ts';
-import {aiTextOf} from '../../../src/ai/core/ai-constants.ts';
+import {createAISessionSelection} from '../../../src/ai/session/ai-session-selection.ts';
+import {createAIComposerDrafts} from '../../../src/ai/session/ai-composer-drafts.ts';
 import {stripTypes} from '../../_helpers/source-normalize.ts';
 
 const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'));
@@ -32,40 +28,15 @@ function deferred() {
 
 function makeHarness() {
     const hostCalls = [];
-    const listeners = new Set();
-    let lastActiveId = '';
-    let pendingSwitchId = '';
-    const source = [
-        'function activeSessionId() { return lastActiveId; }',
-        sliceFn(panel, 'function setActiveSessionId('),
-        sliceFn(panel, 'function notifySessionSwitchListeners('),
-        sliceFn(panel, 'function invalidatePendingSwitch('),
-        sliceFn(panel, 'function commitSessionSelection('),
-    ].join('\n');
-    const api = new Function(
-        'config', 'activeSessionKey', 'getWorkspaceContext', 'rememberActiveSession',
-        'aiTextOf', 'logActivity', 'notifySideChatHosts', 'sessionSwitchListeners',
-        'nextSwitchSeq', 'pendingSwitchId', 'lastActiveId',
-        source + `
-        return {
-            commitSessionSelection,
-            setActiveSessionId,
-            subscribe(cb) { sessionSwitchListeners.add(cb); return () => sessionSwitchListeners.delete(cb); },
-            currentId() { return lastActiveId; },
-            pendingId() { return pendingSwitchId; },
-            listenerCount() { return sessionSwitchListeners.size; },
-        };`,
-    )(
-        {}, () => 'w', () => ({}),
-        (_cfg, _key, id) => { lastActiveId = String(id); },
-        aiTextOf,
-        (...args) => hostCalls.push(['log', ...args]),
-        (id) => hostCalls.push(['refresh', id]),
-        listeners,
-        nextSwitchSeq,
-        '', '',
-    );
-    return {...api, hostCalls, listeners};
+    const config = {};
+    const api = createAISessionSelection({
+        config: () => config, key: () => 'w', loaded: () => true,
+        suggestion: () => null,
+        refreshSide: (id) => { hostCalls.push(['refresh', id]); },
+        recordAdoption: (id, from) => { hostCalls.push(['log', id, from]); },
+        watch: {backend: {}, useDisk: () => false},
+    });
+    return {...api, currentId: api.activeSessionId, config, hostCalls};
 }
 
 /** @param {ReturnType<typeof makeHarness>} harness */
@@ -78,10 +49,7 @@ function makeNav(harness, options: any = {}) {
     const byId = new Map(sessions.map((s) => [s.id, s]));
     const calls = [];
     const nav = createAISessionNavigation({
-        seq: {
-            next: () => nextSwitchSeq(),
-            isCurrent: (seq) => isSwitchCurrent(seq),
-        },
+        seq: harness.seq,
         sessions: {
             list: () => sessions,
             byId: (id) => byId.get(id) || null,
@@ -94,8 +62,8 @@ function makeNav(harness, options: any = {}) {
             session._stub = false;
             return true;
         },
-        workspace: {syncTo: async () => options.sync || 'current', adopt: () => false},
-        drafts: {
+        workspace: {syncTo: options.syncTo || (async () => options.sync || 'current'), adopt: () => false},
+        drafts: options.drafts || {
             save: (id) => calls.push('saveDraft:' + id),
             load: (id) => calls.push('loadDraft:' + id),
             discardVirgin: (session) => calls.push('discard:' + session.id),
@@ -110,7 +78,7 @@ function makeNav(harness, options: any = {}) {
             viewOf: () => 'session', setPanelView() {}, inlineEditOf: () => null, setInlineEdit() {},
         },
         sideChat: options.noOutlet ? {} : {openTab: () => {}},
-        pendingSwitch: {get: () => '', set: () => {}},
+        pendingSwitch: harness.switchId,
         pendingEdit: {set: () => {}},
         chipsPop: {kind: () => ''},
         persistSessions() {}, saveConfig() {}, logActivity() {}, flash() {},
@@ -143,7 +111,9 @@ test('A → B：支线标签页与多工作区视图各收到一次通知，回�
     assert.deepEqual(view.rows[0], {who: 'view', id: 'B', current: 'B', workspace: 'D:/b'});
     assert.equal(harness.hostCalls.filter((c) => c[0] === 'refresh').length, 0, '改选走订阅，不再显式刷新');
     side.off(); view.off();
-    assert.equal(harness.listenerCount(), 0, '取消订阅保持原有契约');
+    await nav.switchTo('A');
+    assert.equal(side.rows.length, 1, '取消订阅不再收到变化');
+    assert.equal(view.rows.length, 1);
 });
 
 test('重复打开当前会话：不发布选择变化，只显式刷新视图，输入区不动', async () => {
@@ -219,12 +189,13 @@ test('新建 / 删除兜底 / 工作区对齐 / 模式恢复：各提交一次�
 });
 
 test('接线：唯一发布点、无重复转发，主动改选入口都经提交口', () => {
-    const commit = sliceFn(panel, 'function commitSessionSelection(');
+    const selection = stripTypes(readFileSync(new URL('../../../src/ai/session/ai-session-selection.ts', import.meta.url), 'utf8'));
+    const commit = sliceFn(selection, 'function commitSessionSelection(');
     assert.match(commit, /if \(!keepIntent\) invalidatePendingSwitch\(\);/, '主动改选在这里作废旧意图');
     assert.match(commit, /setActiveSessionId\(id, origin\);/, '发布只有一个出口');
-    const write = sliceFn(panel, 'function setActiveSessionId(');
+    const write = sliceFn(selection, 'function setActiveSessionId(');
     assert.match(write, /notifySessionSwitchListeners\(id\);/);
-    assert.match(write, /else if \(id\) \{\s*\/\/ 同 id 重开不发布选择变化[\s\S]*notifySideChatHosts\(id\);/);
+    assert.match(write, /else if \(id\) \{\s*\/\/ 同 id 重开不发布选择变化[\s\S]*deps\.refreshSide\(id\);/);
 
     assert.doesNotMatch(navSrc, /notifySwitch/, '导航收尾的重复广播必须删除');
     assert.doesNotMatch(factorySrc, /switchListeners/, '组合工厂不再转发第二个发布口');
@@ -235,7 +206,93 @@ test('接线：唯一发布点、无重复转发，主动改选入口都经提�
     assert.match(panel, /setActive: \(id\) => commitSessionSelection\(id, undefined, true\)/);
     assert.match(panel, /setActive: \(\.\.\.args\) => commitSessionSelection\(\.\.\.args\)/);
     assert.match(panel, /setActive: \(id\) => commitSessionSelection\(id\)/);
-    assert.match(panel, /commitSessionSelection\(session\.id, 'new-session'\)/);
-    assert.match(panel, /commitSessionSelection\(next\.id\)/);
-    assert.match(panel, /bridgeOnSessionSwitch: \(cb\) => \{[\s\S]*sessionSwitchListeners\.add\(cb\);[\s\S]*return \(\) => sessionSwitchListeners\.delete\(cb\);/);
+    const activation = readFileSync(new URL('../../../src/ai/session/ai-session-activation.ts', import.meta.url), 'utf8');
+    assert.match(panel, /selection: \{commitSessionSelection, setActiveSessionId, invalidatePendingSwitch\}/);
+    assert.match(factorySrc, /selection: ports\.lifecycle\.selection/);
+    assert.match(activation, /selection\.commitSessionSelection\(session\.id, 'new-session'\)/);
+    assert.match(activation, /selection\.commitSessionSelection\(next\.id\)/);
+    assert.match(panel, /bridgeOnSessionSwitch: selection\.subscribe/);
+    assert.match(selection, /sessionSwitchListeners\.add\(cb\);[\s\S]*return \(\) => sessionSwitchListeners\.delete\(cb\);/);
+    assert.doesNotMatch(panel, /function (setActiveSessionId|commitSessionSelection|notifySessionSwitchListeners)\(/);
+});
+
+test('真实选择与草稿：A→B→A 各自保留附件和历史，慢 B 补水不能盖住 A 的新输入', async () => {
+    const harness = makeHarness();
+    let input = {text: 'A1', attachments: [{id: 'a'}]};
+    const drafts = createAIComposerDrafts({
+        readComposer: () => input, applyDraft: (d) => { input = d || {text: '', attachments: []}; },
+        isVirginSession: () => false, workspaceKeyOf: () => 'w',
+    });
+    const sessions = [
+        {id: 'A', messages: [{content: 'history-A'}], _stub: false},
+        {id: 'B', messages: [{content: 'history-B'}], _stub: false},
+    ];
+    const gate = deferred();
+    const {nav} = makeNav(harness, {sessions, hydrateGate: gate, drafts: {...drafts, discardVirgin() {}}});
+    harness.commitSessionSelection('A');
+    await nav.switchTo('B');
+    input = {text: 'B1', attachments: [{id: 'b'}]};
+    await nav.switchTo('A');
+    assert.deepEqual(input, {text: 'A1', attachments: [{id: 'a'}]});
+    sessions[1]._stub = true;
+    const slow = nav.switchTo('B');
+    assert.equal(harness.switchId.get(), 'B');
+    await nav.switchTo('A');
+    assert.equal(harness.switchId.get(), '');
+    input.text = 'A2';
+    gate.resolve();
+    assert.equal((await slow).outcome, 'stale');
+    assert.equal(harness.currentId(), 'A');
+    assert.equal(input.text, 'A2');
+    await nav.switchTo('B');
+    assert.deepEqual(input, {text: 'B1', attachments: [{id: 'b'}]});
+    await nav.switchTo('A');
+    assert.equal(input.text, 'A2');
+    assert.deepEqual(sessions.map(s => s.messages[0].content), ['history-A', 'history-B']);
+    drafts.drop('A'); drafts.drop('B');
+    harness.dispose();
+});
+
+test('选择订阅按同一回调去重，解绑、关窗及迟到同步都不再改选', async () => {
+    const harness = makeHarness();
+    const seen: string[] = [];
+    const listener = (id) => { seen.push(id); };
+    const off = harness.subscribe(listener);
+    harness.subscribe(listener);
+    harness.commitSessionSelection('A');
+    off();
+    harness.commitSessionSelection('C');
+    assert.deepEqual(seen, ['A']);
+    harness.subscribe(listener);
+    const gate = deferred();
+    const {nav} = makeNav(harness, {syncTo: () => gate.promise});
+    const late = nav.switchTo('B');
+    harness.dispose();
+    harness.dispose();
+    gate.resolve('current');
+    assert.equal((await late).outcome, 'stale');
+    assert.equal((await nav.switchTo('A')).outcome, 'stale');
+    harness.commitSessionSelection('B');
+    assert.deepEqual(seen, ['A']);
+    assert.equal(harness.currentId(), 'C');
+});
+
+test('工作区未绑定时只在启动读取全局值，加载后不随别的窗口跳转', () => {
+    let loaded = false;
+    let key = '';
+    let config = {activeSessionId: 'A', activeSessionByWorkspace: {w: 'W'}};
+    const selection = createAISessionSelection({
+        config: () => config, key: () => key, loaded: () => loaded, suggestion: () => null,
+        refreshSide() {}, recordAdoption() {}, watch: {useDisk: () => false, backend: {}},
+    });
+    assert.equal(selection.activeSessionId(), 'A');
+    loaded = true;
+    config = {...config, activeSessionId: 'B'};
+    assert.equal(selection.activeSessionId(), 'A');
+    key = 'w';
+    assert.equal(selection.activeSessionId(), 'W');
+    selection.commitSessionSelection('C', 'new-session');
+    assert.equal(config.activeSessionByWorkspace.w, 'C');
+    assert.equal(config.activeSessionId, 'C');
+    selection.dispose();
 });

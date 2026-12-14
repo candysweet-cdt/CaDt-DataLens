@@ -65,7 +65,9 @@ test('空会话切走即删：switchSession 与 newSession 都先存草稿再删
     // 建会话改用统一入口 makeSessionWithRoot()（多工作区下补视图根，见
     // ai-session-root-binding.test.ts）——形状变了，但「先存草稿 → 删空会话 → 再建」
     // 的顺序必须保持。
-    const newBlock = panel.match(/saveComposerDraft\(current && current\.id\);[\s\S]{0,600}?sessionVirgin\.discardIfVirgin\(current\);[\s\S]{0,200}?makeSessionWithRoot\(\)/);
+    const activation = read('ai/session/ai-session-activation.ts');
+    const newBlock = activation.match(/drafts\.save\(current\.id\);\s*sessions\.discardVirgin\(current\);\s*const session = creation\.makeSessionWithRoot\(\)/);
+    assert.match(panel, /creation: \{\s*makeSessionWithRoot, add: session => sessionRegistry\.add\(session\)/);
     assert.ok(newBlock, 'newSession 新建分支应先存草稿、删空会话，再建新会话（用 makeSessionWithRoot）');
 });
 
@@ -110,9 +112,10 @@ test('草稿只回填给空会话，两个切换入口都要带上会话对象',
 
     // 两个切换入口都经模块的 load（宿主转发层统一）
     assert.match(panel, /const loadComposerDraft = \(\.\.\.args\) => composerDrafts\.load\(\.\.\.args\);/);
-    // 切会话的载草稿在 session/ai-session-navigation.ts，新建的仍在宿主
+    // 切换和新建分别在导航与激活模块；两者共用唯一一份草稿。
     assert.match(navSrc, /deps\.drafts\.load\(id, target\);/);
-    assert.match(panel, /loadComposerDraft\(session\.id, session\);/);
+    assert.match(read('ai/session/ai-session-activation.ts'), /drafts\.load\(session\.id, session\);/);
+    assert.match(sessionFactory, /drafts: composerDrafts,/);
 });
 
 test('图片附件随草稿走：stash 复制附件，回填时恢复', () => {
@@ -124,6 +127,7 @@ test('图片附件随草稿走：stash 复制附件，回填时恢复', () => {
 });
 
 test('复用当前空会话时也接回工作区草稿，但不覆盖正在写的输入', () => {
-    const reuse = panel.match(/const typing = [\s\S]*?if \(!typing && sessionVirgin\.isVirgin\(current\)\) loadComposerDraft\(current\.id, current\);/);
+    assert.match(sessionFactory, /typing: \(\) => [^\n]*el\.input\.value[^\n]*composer\(\)\.getAttachments\(\)\.length > 0/);
+    const reuse = read('ai/session/ai-session-activation.ts').match(/if \(!view\.typing\(\) && sessions\.isVirgin\(current\)\) drafts\.load\(current\.id, current\);/);
     assert.ok(reuse, '复用分支应先判断输入框是否已有内容，再把工作区草稿接回来');
 });

@@ -12,6 +12,9 @@ import {fileURLToPath} from 'node:url';
 import {stripTypes} from '../_helpers/source-normalize.ts';
 
 const src = stripTypes(readFileSync(fileURLToPath(new URL('../../src/ai/ai-panel.ts', import.meta.url)), 'utf8'));
+const presentation = readFileSync(new URL('../../src/ai/session/ai-session-presentation.ts', import.meta.url), 'utf8');
+const activation = readFileSync(new URL('../../src/ai/session/ai-session-activation.ts', import.meta.url), 'utf8');
+const factory = readFileSync(new URL('../../src/ai/compose/session-factory.ts', import.meta.url), 'utf8');
 const cardSrc = readFileSync(fileURLToPath(new URL('../../src/ai/tools/ai-tool-cards.ts', import.meta.url)), 'utf8');
 // AP-17d：消息分发渲染已下沉 chat/ai-message-render.ts，渲染会话透传改在该模块里断言
 const messageRenderSrc = readFileSync(fileURLToPath(new URL('../../src/ai/chat/ai-message-render.ts', import.meta.url)), 'utf8');
@@ -50,16 +53,19 @@ function sliceModuleFn(text, name) {
 
 // 统一入口必须覆盖全部会话级 chrome——以后给面板加新的会话级芯片时，这里的清单要同步补
 test('syncActiveSessionUI：包含全部会话级 chrome 刷新', () => {
-    const body = fnBody('syncActiveSessionUI');
+    const body = sliceModuleFn(presentation, 'syncActiveSessionUI');
+    assert.match(fnBody('syncActiveSessionUI'), /sessionDomain\.presentation\.syncActiveSessionUI\(keepScroll\)/);
+    assert.match(src, /timers: \(\) => timerMod\.render\(\), schedules: \(\) => scheduleMod\.syncChip\(\)/);
+    assert.match(src, /worktree: session => worktreeMod\.syncChip\(session\)/);
     const calls = [
         'syncStreamView()',
         'renderMessages(',
         'updateComposerState()',
         'setStreamingUI()',
         'syncRemindersUI(',
-        'timerMod.render()',
-        'scheduleMod.syncChip()',
-        'worktreeMod.syncChip(',
+        'chrome.timers()',
+        'chrome.schedules()',
+        'chrome.worktree(',
         'refreshSystemPromptEstimate(',
     ];
     for (const call of calls) {
@@ -70,11 +76,16 @@ test('syncActiveSessionUI：包含全部会话级 chrome 刷新', () => {
 // 「当前会话可能变了」的路径：切会话 / 新建 / 删除兜底 / 跨窗口重载兜底 / 启动加载与 init
 test('当前会话可能变化的路径一律走 syncActiveSessionUI', () => {
     for (const name of ['switchSession', 'newSession', 'deleteSession', 'refreshSessionUI', 'applyLoadedSessions', 'init']) {
-        // 切会话的实现已搬进导航模块，删除的兜底切换已搬进 lifecycle 模块（B33），其余仍在本文件
         const body = name === 'switchSession' ? navBody()
             : name === 'deleteSession' ? readFileSync(new URL('../../src/ai/session/ai-session-lifecycle.ts', import.meta.url), 'utf8')
-            : fnBody(name);
-        const call = name === 'switchSession' || name === 'deleteSession' ? 'deps.ui.syncActiveUi(' : 'syncActiveSessionUI(';
+            : name === 'newSession' ? sliceModuleFn(activation, name)
+            : name === 'init' ? fnBody(name) : sliceModuleFn(presentation, name);
+        const call = name === 'switchSession' || name === 'deleteSession' ? 'deps.ui.syncActiveUi('
+            : name === 'newSession' ? 'view.sync(' : 'syncActiveSessionUI(';
+        if (name === 'newSession') {
+            assert.match(factory, /sync: \(\) => presentation\.syncActiveSessionUI\(\)/);
+            assert.match(fnBody('newSession'), /sessionDomain\.activation\.newSession\(\)/);
+        }
         assert.ok(body.includes(call), name + ' 缺少 syncActiveSessionUI 调用');
     }
 });

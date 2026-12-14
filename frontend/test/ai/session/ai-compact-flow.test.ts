@@ -8,6 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAICompactFlow, compactPreparationSessionId, compactStartingOf} from '../../../src/ai/session/ai-compact-flow.ts';
+import {compactRetryAnchor} from '../../../src/ai/session/ai-compact-retry.ts';
 import {compactRun, setCompactRun} from '../../../src/ai/session/ai-compact-run.ts';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -292,4 +293,29 @@ test('cancelOneShot：无任务时退化为取消准备闸；有任务时停流�
     assert.equal(compactRun(), null);
     assert.deepEqual(second.calls.released, ['s1']);
     assert.match(second.calls.notes.at(-1).text, /已取消压缩/);
+});
+
+test('实际压缩成功后等租约：只重发原轮；同 id 替换、编辑、另发一轮均不能再发', async () => {
+    for (const scenario of ['same', 'legacy', 'edited', 'next', 'replaced']) {
+        resetModuleState();
+        const session = makeSession();
+        const user: any = session.messages.at(-2);
+        if (scenario !== 'legacy') user._mid = 'original';
+        const {flow, calls, deps, sessions} = makeFlow(session);
+        let resume!: () => void;
+        deps.lease.releaseFree = (_id, fn) => { resume = fn; };
+        assert.equal(flow.startCompact({session, auto: true, force: true, retryAfter: compactRetryAnchor(session)}), true);
+        await tick();
+        compactRun().buffer = '本轮摘要';
+        flow.finishCompact({});
+        assert.deepEqual(calls.released, ['s1']);
+        assert.equal(calls.regenerated, undefined);
+        if (scenario === 'edited') user.content += ' 改写';
+        if (scenario === 'next') session.messages.push({role: 'user', content: '新消息'});
+        if (scenario === 'replaced') sessions.set(session.id, {...session});
+        const before = JSON.stringify(session);
+        resume();
+        assert.equal(!!calls.regenerated, scenario === 'same' || scenario === 'legacy', scenario);
+        assert.equal(JSON.stringify(session), before, '租约回调不得自己写入消息或多添用户轮');
+    }
 });

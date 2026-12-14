@@ -16,6 +16,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import ts from 'typescript';
 import {stripTypes} from '../_helpers/source-normalize.ts';
 
 const SRC = new URL('../../src/ai/ai-panel.ts', import.meta.url);
@@ -60,7 +61,28 @@ function aliases() {
         const m = line.match(/^    const (\w+) = \(\.\.\.args\) => (\w+)\.(\w+)\(\.\.\.args\);$/);
         if (m) out.push({line: i + 1, alias: m[1], mod: m[2], method: m[3]});
     });
-    return out;
+    // P4 将输入/接管域的单行转发改成直接解构。扫描 createAIPanel 的直属语句：
+    // 避免把事件处理器、回调等子作用域的短命局部变量计作宿主别名。
+    const source = ts.createSourceFile('ai-panel.ts', raw, ts.ScriptTarget.Latest, true);
+    const root = source.statements.find((s): s is ts.FunctionDeclaration =>
+        ts.isFunctionDeclaration(s) && s.name?.text === 'createAIPanel');
+    const direct = [];
+    for (const statement of root?.body?.statements ?? []) {
+        if (!ts.isVariableStatement(statement)) continue;
+        for (const d of statement.declarationList.declarations) {
+            if (!ts.isObjectBindingPattern(d.name) || !d.initializer || !ts.isIdentifier(d.initializer)) continue;
+            const mod = d.initializer.text;
+            if (!/Mod$/.test(mod) && !['inputStack', 'settingsControls', 'settingsLifecycle', 'settingsDisplay'].includes(mod)) continue;
+            for (const item of d.name.elements) {
+                if (!ts.isIdentifier(item.name) || item.dotDotDotToken) continue;
+                direct.push({
+                    line: source.getLineAndCharacterOfPosition(item.getStart(source)).line + 1,
+                    alias: item.name.text, mod, method: item.propertyName?.getText(source) || item.name.text,
+                });
+            }
+        }
+    }
+    return {single: out, direct};
 }
 
 test('金丝雀：剥注释不许吞代码（历史教训：字符串里的 /** 会误开块注释）', () => {
@@ -73,12 +95,17 @@ test('金丝雀：剥注释不许吞代码（历史教训：字符串里的 /** 
 });
 
 test('解析出的别名数量在合理区间（防正则整体失效后「零死别名」的假绿）', () => {
-    const n = aliases().length;
+    const {single, direct} = aliases();
+    assert.ok(single.length >= 80, '单行转发解析失效');
+    assert.ok(direct.length >= 16 && direct.some(d => d.alias === 'flushMessageQueue') &&
+        direct.some(d => d.alias === 'attachSelection'), '队列与输入区解构转发漏扫');
+    const n = single.length + direct.length;
     assert.ok(n > 100, '只解析出 ' + n + ' 个转发别名，正则可能失效了');
 });
 
 test('转发别名必须有人用：定义后零引用的一律删掉', () => {
-    const dead = aliases()
+    const {single, direct} = aliases();
+    const dead = [...single, ...direct]
         .filter((a) => countRefs(a.alias) <= 1)
         .map((a) => 'L' + a.line + ' ' + a.alias + ' → ' + a.mod + '.' + a.method)
         .sort();

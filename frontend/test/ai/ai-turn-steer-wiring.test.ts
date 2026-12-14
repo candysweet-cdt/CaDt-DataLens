@@ -2,6 +2,7 @@
 // 这些行为无法在 node 里跑（依赖 Wails 后端与 DOM），只能锁住接线点与文案：
 // 方案见 docs/finished-plans/ai-turn-steering.md §6.2。改实现时同步改这里。
 import test from 'node:test';
+import {stripTypes} from '../_helpers/source-normalize.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createAIMessageQueue} from '../../src/ai/chat/ai-message-queue.ts';
@@ -434,14 +435,16 @@ test('停止后暂停队列：横幅 + 【继续】按钮 + 用户主动提交�
     assert.match(key, /if \(isTurnBlocked\(String\(\(busySession \|\| \{\}\)\.id\)\)\) \{/);
     // 门禁必须与起轮内核同源（忙 / 压缩准备 / 重读），否则「composer 以为空闲 → 直发 → 内核 busy」
     assert.match(composer, /isTurnBlocked\?: \(sessionId: string\) => boolean;/);
-    assert.match(panel, /isTurnBlocked: \(id\) => \{[\s\S]{0,160}includeCompactStarting: true[\s\S]{0,160}isSessionReloading\(key\)/);
+    const input = stripTypes(read('../../src/ai/chat/ai-input-stack.ts'));
+    assert.match(input, /isTurnBlocked: \(id\) => \{[\s\S]{0,160}includeCompactStarting: true[\s\S]{0,160}isSessionReloading\(key\)/);
     // 用户主动提交（排队 / 插话）解除遗留的暂停态，否则条目进去也不会被冲刷
     assert.match(queue, /releasePauseForSubmit\(session && session\.id\);/);
     assert.match(queue, /releasePauseForSubmit\(session\.id\);/);
 });
 
 test('接线：composer 拿到 preempt，队列壳导出 steer 车道与手势 API', () => {
-    assert.match(panel, /preemptComposerMessage: \(\.\.\.args\) => queueMod\.preemptComposerMessage\(\.\.\.args\)/);
+    const input = stripTypes(read('../../src/ai/chat/ai-input-stack.ts'));
+    assert.match(input, /preemptComposerMessage: \(\.\.\.args\) => queueMod\.preemptComposerMessage\(\.\.\.args\)/);
     const shell = makeShell();
     for (const api of ['preemptComposerMessage', 'preemptQueuedItem', 'interjectComposerMessage', 'enqueueComposerMessage',
         'hasSteer', 'drainSteer', 'restoreItems', 'setDelivery', 'reorderSession', 'fallbackSteerToQueue', 'clearSteer', 'snapshot']) {

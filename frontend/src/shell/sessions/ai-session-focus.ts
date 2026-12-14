@@ -34,7 +34,7 @@ type AiSessionHit = {
 // createAiSessionFocus 依赖（组合根传函数，调用时才取值）。
 type AiSessionFocusDeps = {
     /** switchSession 自本批起返回切换完成 Promise；通知聚焦发起后不等待，但要接住意外 rejection。 */
-    aiPanel: () => AiSessionPanel | null;
+    aiPanel: () => Pick<AiSessionPanel, 'open' | 'switchSession'> | null;
     /** 面板槽位原值（不触发创建）：会话定位族只读它。 */
     getPanel: () => AiSessionPanel | null;
     /** 用户可见提示（搜索命中但未能定位到消息时）。 */

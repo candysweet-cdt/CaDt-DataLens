@@ -184,6 +184,16 @@ export interface AIAppConfig {
     askTimeout: number;
     askTimeoutAction: 'recommended' | 'wait' | 'abort' | 'ai_decide';
     idleTimeoutSec: number;
+    /** 工具并行上限：轻量本地读（read_file / list_dir / code_outline read），默认 12，范围 1–32 */
+    toolParallelLiteRead: number;
+    /** 工具并行上限：工作区重扫描（search_text / glob），默认 2 */
+    toolParallelScan: number;
+    /** 工具并行上限：网络只读（web_search / web_fetch），默认 6 */
+    toolParallelWeb: number;
+    /** 工具并行上限：路径写（write_file / edit_file / delete_path），默认 4 */
+    toolParallelWrite: number;
+    /** 工具并行上限：后台派单（spawn_agent host preset），默认 4 */
+    toolParallelSpawn: number;
     /** 派生自 core/ai-persona.ts 的 normalizePersona（形状随功能演进，不手写） */
     persona: ReturnType<typeof normalizePersona>;
     /** 派生自 agent/ai-agent-model.ts 的 normalizeAgents（AgentModelLike 是私有类型，用推导） */

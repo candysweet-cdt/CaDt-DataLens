@@ -1,0 +1,147 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createAITurnRuntime} from '../../../src/ai/turn/ai-turn-runtime.ts';
+import {createTurnDomain} from '../../../src/ai/compose/turn-factory.ts';
+
+function gate() {
+    let resolve!: (value: any) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<any>((ok, fail) => { resolve = ok; reject = fail; });
+    return {promise, resolve, reject};
+}
+
+function setup() {
+    const a = {id: 'A', messages: []};
+    const b = {id: 'B', messages: []};
+    let viewing = a;
+    const events: unknown[][] = [];
+    const starts: Array<{gate: ReturnType<typeof gate>; options: any}> = [];
+    const runtime = createAITurnRuntime({
+        current: () => viewing as any,
+        clearUnread: (session) => { events.push(['read', session.id]); },
+        syncView: () => { events.push(['sync', viewing.id]); },
+        onTurnState: (...args) => { events.push(['turn', ...args]); },
+        inner: async (_session, _text, options) => {
+            const entry = {gate: gate(), options};
+            starts.push(entry);
+            return entry.gate.promise;
+        },
+        flushNotices: (id) => { events.push(['flush', id]); },
+    });
+    const input = {value: 'old', setSelectionRange() {}};
+    const drafts = new Map<string, string>();
+    const domain = createTurnDomain({
+        turnStart: runtime, gate: {}, el: {input}, editState: {attachSeq: () => 0},
+        session: {current: () => viewing, flashTurnStartFailure: () => {}, syncView: () => runtime.streams.get(viewing.id)},
+        composer: {
+            attachments: () => [], dropDraft: (id: string) => drafts.delete(id),
+            resizeInput() {}, hideSlash() {}, renderAttachments() {},
+        },
+        stop: {inbox: () => null, flash: () => {}},
+        ui: {}, actions: {}, compact: {}, round: {}, cards: {},
+    } as any);
+    return {runtime, a, b, view: (session: typeof a) => { viewing = session; }, events, starts, input, drafts, domain};
+}
+
+test('流路由：切会话后按轮次归属落增量；后台不可操作当前视图，续轮拒收旧回包', () => {
+    const {runtime, events, view, b} = setup();
+    const aStream = runtime.attachStream({sessionId: 'A', roundId: 'A#1', text: ''});
+    const bStream = runtime.attachStream({sessionId: 'B', roundId: 'B#1', text: ''});
+    const visible: string[] = [];
+    const handlers = {'ai-chunk': (stream: any, payload: any, onScreen: boolean) => {
+        stream.text += payload.delta;
+        if (onScreen) visible.push(payload.delta);
+    }};
+    view(b);
+    runtime.deliver('ai-chunk', {id: 'B#1', delta: 'b'}, handlers);
+    runtime.deliver('ai-chunk', {id: 'A#1', delta: 'a'}, handlers);
+    aStream.roundId = 'A#2';
+    runtime.deliver('ai-chunk', {id: 'A#1', delta: 'late'}, handlers);
+    runtime.deliver('ai-chunk', {id: 'A#2', delta: '2'}, handlers);
+    assert.deepEqual([aStream.text, bStream.text, visible], ['a2', 'b', ['b']]);
+    assert.deepEqual(events.filter(([kind]) => kind === 'read'), [['read', 'A']]);
+});
+
+test('停止后的旧定时器、旧停止按钮和迟到增量都不触及替代流或发送虚假停止通知', () => {
+    const {runtime, events, domain} = setup();
+    const old = runtime.attachStream({sessionId: 'A', roundId: 'old'});
+    runtime.detachStream(old);
+    const fresh = runtime.attachStream({sessionId: 'A', roundId: 'new'});
+    const before = events.slice();
+    domain.stopGeneration(old, true);
+    runtime.detachStream(old);
+    runtime.deliver('ai-error', {id: 'old'}, {'ai-error': () => assert.fail('迟到错误')});
+    assert.equal(runtime.streams.get('A'), fresh);
+    assert.equal(fresh.stopped, undefined);
+    assert.deepEqual(events, before);
+    fresh.finished = true;
+    assert.equal(runtime.byRound('new'), null);
+});
+
+test('起轮取消后立即重发：旧 finally 不解新锁、不投递，也不恢复过期输入', async () => {
+    const {runtime, starts, domain, events, input} = setup();
+    const first = domain.submitText('old', null, {composerSubmit: true});
+    const firstToken = runtime.token('A');
+    assert.ok(firstToken);
+    domain.stopGeneration();
+    input.value = 'new';
+    const second = domain.submitText('new', null, {composerSubmit: true});
+    const secondToken = runtime.token('A');
+    assert.ok(secondToken && secondToken !== firstToken);
+    starts[0].gate.resolve({ok: false, reason: 'cancelled'});
+    assert.equal(await first, false);
+    assert.equal(input.value, '');
+    assert.equal(runtime.token('A'), secondToken);
+    assert.deepEqual(events, []);
+    starts[1].gate.resolve({ok: true});
+    assert.equal(await second, true);
+    assert.equal(runtime.startingTurns.has('A'), false);
+    assert.deepEqual(events, [['flush', 'A']]);
+});
+
+test('起轮期间写下一条草稿并切走：迟到 onStarted 不删除已保存的草稿', async () => {
+    const {domain, starts, view, b, drafts, input} = setup();
+    drafts.set('A', 'old');
+    const sending = domain.submitText('old', null, {composerSubmit: true});
+    assert.equal(drafts.has('A'), false);
+    drafts.set('A', 'new');
+    view(b);
+    input.value = 'B input';
+    starts[0].options.onStarted();
+    starts[0].gate.resolve({ok: true});
+    await sending;
+    assert.equal(drafts.get('A'), 'new');
+    assert.equal(input.value, 'B input');
+});
+
+test('当前准备失败：恢复未动过的输入，保留新文字，释放单飞令牌并允许下一次', async () => {
+    const {domain, starts, runtime, input, a} = setup();
+    const first = domain.submitText('old', null, {composerSubmit: true});
+    assert.deepEqual(await runtime.startSessionTurn(a as any, 'duplicate'), {ok: false, reason: 'starting'});
+    starts[0].gate.reject(new Error('send failed'));
+    await assert.rejects(first, /send failed/);
+    assert.equal(input.value, 'old');
+    assert.equal(runtime.startingTurns.has('A'), false);
+    const second = domain.submitText('old', null, {composerSubmit: true});
+    input.value = 'new';
+    starts[1].gate.resolve({ok: false, reason: 'cancelled'});
+    assert.equal(await second, false);
+    assert.equal(input.value, 'new');
+});
+
+test('停止兜底定时器每流一份：正常收尾即清除，晚清理不影响重发，新流未回包时仍兜底', async () => {
+    const {runtime} = setup();
+    const old = runtime.attachStream({sessionId: 'A', roundId: 'A#1'});
+    const settled: string[] = [];
+    assert.ok(runtime.beginStop(old));
+    runtime.scheduleStopFallback(old, () => { settled.push('old'); });
+    runtime.detachStream(old);
+    const next = runtime.attachStream({sessionId: 'A', roundId: 'A#2'});
+    assert.equal(runtime.beginStop(old), false);
+    assert.equal(next.stopped, undefined);
+    assert.ok(runtime.beginStop(next));
+    runtime.scheduleStopFallback(next, () => { settled.push('A#2'); });
+    runtime.scheduleStopFallback(next, () => { settled.push('duplicate'); });
+    await new Promise((ok) => setTimeout(ok, 1220));
+    assert.deepEqual(settled, ['A#2']);
+});

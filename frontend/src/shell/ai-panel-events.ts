@@ -23,6 +23,15 @@ export interface AIPanelEventsDeps {
     querySelector: (selector: string) => any;
 }
 
+type StreamReceiver = {handleEvent(name: string, payload: unknown): void};
+
+// 本地模拟和 Wails 走同一分发；一边渲染抛错时，另一边仍要收到结束/错误事件。
+export function deliverAIStream(panel: StreamReceiver | null, group: StreamReceiver | null | undefined,
+    name: string, payload: unknown) {
+    try { panel?.handleEvent(name, payload); }
+    finally { group?.handleEvent(name, payload); }
+}
+
 export function subscribeAIPanelEvents(deps: AIPanelEventsDeps): void {
     if (!deps.rt) return;
 
@@ -30,10 +39,7 @@ export function subscribeAIPanelEvents(deps: AIPanelEventsDeps): void {
     // （ai-retry 曾长期漏订阅，导致流式状态条的重试提示是死代码）。
     for (const eventName of ['ai-chunk', 'ai-think', 'ai-toolcall', 'ai-done', 'ai-error', 'ai-retry', 'ai-param-adjust', 'ai-queue']) {
         deps.appEvents.onApp(eventName, (payload: any) => {
-            const panel = deps.getAiPanel();
-            const group = deps.getAiGroupRuntime();
-            if (panel) panel.handleEvent(eventName, payload);
-            if (group) group.handleEvent(eventName, payload);
+            deliverAIStream(deps.getAiPanel(), deps.getAiGroupRuntime(), eventName, payload);
         });
     }
 

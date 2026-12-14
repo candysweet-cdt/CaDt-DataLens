@@ -495,9 +495,11 @@ test('B29 接线：面板不再持留痕表，五个入口全是薄转发', asyn
     const panel = stripTypes(readFileSync(PANEL, 'utf8'));
     assert.ok(!/\bpendingModelSwitches\b/.test(panel), '留痕表必须只由 notes 工厂持有');
     assert.ok(!/function recordModelSwitch/.test(panel), 'record 实现已迁出');
-    assert.match(panel, /createAIModelSwitchNotes\(\{/, '面板必须装配留痕工厂');
-    assert.match(panel, /createAIModelActions\(\{/, '面板必须装配动作工厂');
-    assert.match(panel, /return modelNotes\.flush\(session, profile \?/, '起轮 flush 走 notes（唤醒轮带 profile/entry 对账）');
+    const selection = stripTypes(readFileSync(new URL('../../../src/ai/settings/ai-model-selection.ts', import.meta.url), 'utf8'));
+    assert.match(panel, /createAIModelSelection\(\{/);
+    assert.match(selection, /createAIModelSwitchNotes\(\{/, '面板必须装配留痕工厂');
+    assert.match(selection, /createAIModelActions\(\{/, '面板必须装配动作工厂');
+    assert.match(selection, /return modelNotes\.flush\(session, profile \?/, '起轮 flush 走 notes（唤醒轮带 profile/entry 对账）');
     assert.match(panel, /modelNotes\.discard\(session\.id\);/, '丢空会话 / 删除 / 清空走 discard');
     for (const fn of ['renderModelChip', 'switchProfile', 'switchModel', 'setReasoningLevelFor', 'applyCtxLimit']) {
         assert.match(panel, new RegExp('function ' + fn + '\\([^)]*\\) \\{\\s*\\n\\s*return modelActions\\.' + fn + '\\('),

@@ -16,7 +16,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
 import {APP_PAGES, appPageOf, appPageTabTitle} from '../../src/core/app-pages.ts';
-import {createAppPagesHost} from '../../src/shell/app-pages-host.ts';
+import {createAppPagesHost, createAppPageMounters} from '../../src/shell/app-pages-host.ts';
 import {readAllStyles} from '../_helpers/css.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -137,4 +137,43 @@ test('perWorkspace 页工厂收到 backend 对象而非 getter 函数（能力�
         assert.equal(deps.backend, backend, 'backend 必须解包到组合根提供的同一实例');
         assert.equal(typeof deps.backend.CognitionRead, 'function');
     }
+});
+
+test('应用页：首次打开才取面板，按标签隔离工作区并在卸载后撤销刷新', () => {
+    const calls: string[] = [];
+    const docs: {appPage: string; appPageRoot: HTMLElement}[] = [];
+    const host = createAppPagesHost({
+        nav: () => ({render() {}}), getDocs: () => docs, elSidebar: () => null,
+        toggleSidebarView() {}, currentRoot: () => '/active', backend: () => ({}),
+        settings: () => ({}), flash() {}, openConfirmDialog() {}, openPath() {},
+        openSettingsAtRow() {}, externalToolsPane: () => null,
+        createPatchesPane: deps => ({mount() { calls.push('patch:' + deps.root); }}),
+        createCognitionPage: deps => ({
+            mount() {return () => calls.push('off:' + deps.getWorkspace());},
+            refresh() { calls.push('refresh:' + deps.getWorkspace()); },
+        }),
+    });
+    const dock = {mount() {}};
+    const mounts = createAppPageMounters(host, {
+        activity: dock, usageStats: dock, externalTools: dock, mountBoard() {}, mountPlugins() {},
+        plugins: {}, devtools: {'http-client': () => {}, 'codec-toolbox': () => {}},
+        ensureAiPanel() {calls.push('ensure'); return {
+            bridgeMountAgents() {calls.push('agents');},
+            bridgeMountSchedules() {calls.push('schedules');},
+        };},
+    });
+    for (const page of APP_PAGES) assert.equal(typeof mounts[page.id], 'function', page.id);
+    const a = {isConnected: true} as HTMLElement;
+    const b = {isConnected: true} as HTMLElement;
+    docs.push({appPage: 'cognition', appPageRoot: a}, {appPage: 'cognition', appPageRoot: b});
+    const off = mounts.cognition(a, '/A');
+    mounts.cognition(b, '/B');
+    host.refreshCognitionPageIfVisible();
+    if (typeof off !== 'function') throw Error('cognition 无卸载器');
+    off(); off();
+    host.refreshCognitionPageIfVisible();
+    mounts.patches(a, '/A');
+    assert.deepEqual(calls, ['refresh:/A', 'refresh:/B', 'off:/A', 'refresh:/B', 'patch:/A']);
+    mounts.agents(a, ''); mounts.schedules(b, '');
+    assert.deepEqual(calls.slice(-4), ['ensure', 'agents', 'ensure', 'schedules']);
 });

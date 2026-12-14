@@ -156,12 +156,30 @@ test('R5 统计口径有效：ai-panel 的闭包状态必须被数到', () => {
     const panel = SERVICE_TARGETS.find((t) => t.file === 'ai/ai-panel.ts');
     assert.ok(panel, 'SERVICE_TARGETS 里少了 ai/ai-panel.ts');
     const actual = countHostState(readFileSync(join(SRC, panel.file), 'utf8'), join(SRC, panel.file));
-    // 哨兵下限，不是指标：AST 口径实测 83（S0 前 137，S0 后 113，S1–S6 后 83），
-    // B27/B28 迁走 5 个顶层状态后 57；B35（持久化五位）/ B39（权限动作）/ B42（空会话）/
-    // B43（配置启动的 configReady）继续迁走宿主状态后为 49。
-    // 门槛从 50 调到 40：真实重构已经到过 49，再留 50 会误伤——但仍只防「扫描失效数出 0 或个位数」，
-    // 不许为了变绿继续下调。
-    assert.ok(actual >= 40,
-        'ai-panel.ts 只数出 ' + actual + ' 个宿主顶层声明（期望 ≥50）：R5 的统计口径失效了'
-        + '（顶层工厂函数的缩进约定变了？），修扫描，不要下调期望值。');
+    // P3: 原闭包 42 个可变声明中有 3 个跟随审批域迁离（编辑器表、当前卡与折叠标志）。
+    // 哨兵仍按同一组功能的实际 AST 计数，绝不降低 40 的下限；同时单独限制宿主不得回涨。
+    const workflow = join(SRC, 'ai/approval/approval-workflow.ts');
+    const extracted = countHostState(readFileSync(workflow, 'utf8'), workflow);
+    assert.equal(extracted, 3, '审批状态应严格归属一个审批工厂');
+    const hosts = join(SRC, 'ai/chat/ai-message-hosts.ts');
+    const viewport = join(SRC, 'ai/chat/ai-message-viewport.ts');
+    const hostState = countHostState(readFileSync(hosts, 'utf8'), hosts);
+    const viewportState = countHostState(readFileSync(viewport, 'utf8'), viewport);
+    assert.equal(hostState, 2, '消息宿主只有标签表和销毁标记');
+    assert.equal(viewportState, 1, '滑轨实例归属视口');
+    const stateIn = (file: string) => countHostState(readFileSync(join(SRC, file), 'utf8'), join(SRC, file));
+    const display = stateIn('ai/settings/ai-settings-display.ts');
+    const controls = stateIn('ai/settings/ai-settings-controls.ts');
+    const input = stateIn('ai/chat/ai-input-bindings.ts');
+    assert.equal(display, 2, '字体保存与显示快照归属显示域');
+    assert.equal(controls, 5, '两个浮层各有节点及句柄，外加共享销毁标记');
+    assert.equal(input, 4, '组字状态、挂载标志、停止选项及计时器归属输入绑定');
+    const budget = stateIn('ai/chat/ai-context-budget.ts');
+    const compact = stateIn('ai/session/ai-compact-policy.ts');
+    assert.equal(budget, 1, '组装 usage 锚点归属预算域');
+    assert.equal(compact, 2, '自动压缩、实际溢出分别计数，只归属压缩策略');
+    assert.ok(actual <= 27, '不得把迁出的审批、消息、输入、设置和预算状态重新堆回面板');
+    // 只计原有状态，不用新增的生命周期标志冲抵。
+    assert.ok(actual + extracted + (hostState - 1) + viewportState + display + (controls - 1) + (input - 3) + budget + compact >= 40,
+        'ai-panel 与其审批、消息工厂的原闭包声明计数异常：' + actual + '+' + extracted);
 });

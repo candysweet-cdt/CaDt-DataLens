@@ -85,11 +85,17 @@ test('写入口只剩三个提升转发（按就绪写入 / 审批先失效 / �
 });
 
 test('重读结果的宿主收尾仍由 applyLoadedSessions 负责视图与未读', () => {
-    const apply = sliceFunction(panel, 'function applyLoadedSessions(result) {');
+    const projection = read('../../../src/ai/session/ai-session-presentation.ts');
+    const apply = sliceFunction(projection, 'function applyLoadedSessions(');
+    assert.match(panel, /onReloadApplied: result => sessionDomain\.presentation\.applyLoadedSessions\(result\)/);
+    assert.doesNotMatch(sliceFunction(panel, 'function reloadStoredAIState() {'), /applyLoadedSessions\(/,
+        '一次替换不能再从 Promise 链触发第二次投影');
     assert.match(apply, /result\.status !== 'replaced'/, '只有提交过才需要收尾');
     assert.match(apply, /renderSessionList\(\)/);
     assert.match(apply, /syncActiveSessionUI\(true\)/);
-    assert.match(apply, /scheduleEvict\(\)/);
+    assert.match(apply, /sessions\.evict\(\)/);
+    assert.match(factory, /evict: ports\.lifecycle\.evict/);
+    assert.match(panel, /evict: \(\) => scheduleEvict\(\)/);
     assert.doesNotMatch(apply, /sessionRegistry\.replaceAll|mergeLoadedSessions/,
         '合并与提交归控制器；宿主负责的只是视图收尾');
 });

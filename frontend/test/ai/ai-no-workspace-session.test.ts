@@ -12,6 +12,7 @@ import {stripTypes} from '../_helpers/source-normalize.ts';
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const scope = read('../../src/ai/session/ai-session-scope.ts');
 const panel = stripTypes(read('../../src/ai/ai-panel.ts'));
+const activation = read('../../src/ai/session/ai-session-activation.ts');
 // B35：loadLegacySessions 已随旧存储策略迁进 session/ai-session-persistence.ts，按新落点断言。
 const persistence = read('../../src/ai/session/ai-session-persistence.ts');
 // N2 起 normalizeSession 在 session/ai-session-normalize.ts（TS，参数带类型标注）
@@ -75,11 +76,11 @@ test('buildSessionMeta 落盘 noWorkspace（与 temp 同口径，但读盘不过
 // ---- 吸附守卫：不被工作区收养（核心） ----
 
 test('adopt / sync / 起轮三处守卫都含 noWorkspace', () => {
-    const adopt = sliceFunction(panel, 'function adoptWorkspaceSession()');
+    const adopt = sliceFunction(activation, 'function adoptWorkspaceSession()', '\n    async function ');
     // 统一构件 isUnboundSession = isTransientSession || isNoWorkspaceSession（ai-session-scope.js）
     assert.match(adopt, /isUnboundSession\(current\)/, '否则启动会被 bind 收养');
 
-    const sync = sliceFunction(panel, 'async function syncWorkspaceToSession(session)');
+    const sync = sliceFunction(activation, 'async function syncWorkspaceToSession(');
     assert.match(sync, /isUnboundSession\(session\)/, '否则切过去会绑工作区');
 
     // TE4：起轮编排在 ai/turn/ai-turn-start.ts
@@ -93,9 +94,9 @@ test('adopt / sync / 起轮三处守卫都含 noWorkspace', () => {
 });
 
 test('newSession 空会话复用排除 noWorkspace（当前 + 列表两处）', () => {
-    const create = sliceFunction(panel, 'function newSession()');
+    const create = sliceFunction(activation, 'function newSession()');
     assert.match(create, /!isUnboundSession\(current\)/);
-    assert.match(create, /\.filter\(\(item\) => !isUnboundSession\(item\)\)/);
+    assert.match(create, /\.filter\(item => !isUnboundSession\(item\)\)/);
 });
 
 test('legacy 回退不回填 noWorkspace 的工作区；认知预取跳过', () => {

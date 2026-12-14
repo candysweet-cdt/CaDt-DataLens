@@ -94,7 +94,7 @@ const MODULES = [
     },
 ];
 
-const panel = readFileSync(PANEL, 'utf8');
+const panel = readFileSync(PANEL, 'utf8') + '\n' + readFileSync(new URL('../../src/ai/panel/turn-ui.ts', import.meta.url), 'utf8');
 
 function source(mod) {
     return readFileSync(new URL('../../src/ai/' + mod.file, import.meta.url), 'utf8');

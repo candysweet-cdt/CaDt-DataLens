@@ -216,7 +216,9 @@ test('B30b 接线：面板只留两个薄转发，视图与类别表都在模块
         '信箱分组与计数已迁出，宿主不该再自己算');
     assert.ok(!/MAILBOX_KIND_LABEL/.test(panel), '类别标签表已迁进模块');
     assert.ok(!/function mailboxRow/.test(panel), '行构造已迁出');
-    assert.match(panel, /createAIMailboxView\(\{/, '面板必须装配信箱视图');
-    assert.match(panel, /function updateMailboxChip\(\) \{\s*\n\s*return mailboxView\.updateChip\(\);/, '角标只许转发');
-    assert.match(panel, /function renderMailboxPopInto\(host\) \{\s*\n\s*return mailboxView\.renderInto\(host\);/, '弹层内容只许转发');
+    assert.match(panel, /createAIInputStack\(\{/);
+    const input = stripTypes(readFileSync(new URL('../../../src/ai/chat/ai-input-stack.ts', import.meta.url), 'utf8'));
+    assert.match(input, /createAIMailboxView\(\{/, '面板必须装配信箱视图');
+    assert.match(input, /function updateMailboxChip\(\) \{\s*\n\s*return mailboxView\.updateChip\(\);/, '角标只许转发');
+    assert.match(input, /function renderMailboxPopInto\(host\) \{\s*\n\s*return mailboxView\.renderInto\(host\);/, '弹层内容只许转发');
 });

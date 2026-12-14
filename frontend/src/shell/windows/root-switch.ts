@@ -26,7 +26,7 @@ export type RootSwitchDeps = {
     syncWorkspaceWatcher: () => void;
     applySidebarUI: () => void;
     /** git 状态缓存（换根后标脏，不主动跑 git status）。 */
-    gitStateCache: () => {available: boolean; branch: string; map: Map<string, any>; untrackedSet: Set<string>; ignoredSet: Set<string>};
+    gitStateCache: () => {available: boolean; branch: string; map: Map<string, any>; untrackedSet: Set<string>; ignoredSet: Set<string>; changesTotal?: number; untrackedTotal?: number; truncated?: boolean};
     renderWorkspaceCrumbs: () => void;
     updateWindowTitle: () => void;
     aiPanel: () => any;
@@ -71,6 +71,9 @@ export function createRootSwitch(deps: RootSwitchDeps) {
         deps.gitStateCache().map.clear();
         deps.gitStateCache().untrackedSet.clear();
         deps.gitStateCache().ignoredSet.clear();
+        deps.gitStateCache().changesTotal = 0;
+        deps.gitStateCache().untrackedTotal = 0;
+        deps.gitStateCache().truncated = false;
         deps.renderWorkspaceCrumbs();
         deps.updateWindowTitle();
         // 通知 AI 面板：当前根变了（refreshSessionList 内部会按新工作区对齐当前会话，

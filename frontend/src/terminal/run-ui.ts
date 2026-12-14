@@ -154,9 +154,9 @@ function setRunArgs(langId: string, text: string): void {
 
 const runController: RunUI = createRunController({
     backend: deps.backend,
-    onEvent: (name: string, cb: (...args: unknown[]) => void) => {
+    onEvent: (name: string, listener: (...args: unknown[]) => void) => {
         // 事件统一经桥；本模块在模块顶层 mount()，早于 main.js 创建桥，经就绪队列注册。
-        whenAppEvents((bridge: Dict) => bridge.onWindowOrBroadcast(name, cb));
+        whenAppEvents((bridge: Dict) => bridge.onWindowOrBroadcast(name, listener));
     },
     getActiveDoc: () => (deps.file ? {
         path: deps.file.path || '',

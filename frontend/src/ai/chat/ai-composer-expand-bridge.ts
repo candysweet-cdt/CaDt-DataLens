@@ -83,8 +83,15 @@ type ComposerExpandBridgeDeps = {
 export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
     // 已打开展开页的会话集合（仅用于附件变化通知的路由，不存正文/附件副本）
     const openSessions = new Set<string>();
+    let disposed = false;
+    function dispose() {
+        // 即使系统文件选择或读剪贴板尚未返回，销毁后也不再允许写回输入区。
+        disposed = true;
+        openSessions.clear();
+    }
 
     function state(sessionId: string): ExpandState {
+        if (disposed) return { ok: false };
         const cur = deps.currentSession();
         if (!cur || !cur.id) return { ok: false };
         if (String(cur.id) !== sessionId) return { ok: false };
@@ -92,6 +99,7 @@ export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
     }
 
     function isViewing(sessionId: string): boolean {
+        if (disposed) return false;
         const cur = deps.currentSession();
         return !!cur && !!cur.id && String(cur.id) === sessionId;
     }
@@ -114,7 +122,7 @@ export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
 
     // 输入区正文变化：通知展开页对账（切会话守卫在宿主侧；回写引发的触发是对账空操作）
     function notifyTextChanged(sessionId: string): void {
-        if (!sessionId || typeof deps.onComposerTextChanged !== 'function') return;
+        if (disposed || !sessionId || typeof deps.onComposerTextChanged !== 'function') return;
         deps.onComposerTextChanged(sessionId);
     }
 
@@ -204,7 +212,7 @@ export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
     }
 
     function registerOpen(sessionId: string): void {
-        if (sessionId) openSessions.add(sessionId);
+        if (!disposed && sessionId) openSessions.add(sessionId);
     }
 
     function unregisterOpen(sessionId: string): void {
@@ -234,6 +242,7 @@ export function createAIComposerExpandBridge(deps: ComposerExpandBridgeDeps) {
         registerOpen,
         unregisterOpen,
         hasOpen,
+        dispose,
     };
 }
 

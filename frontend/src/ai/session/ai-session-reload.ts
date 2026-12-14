@@ -248,46 +248,63 @@ export type AISessionWatchDeps = {
 };
 
 export function createAISessionWatch(deps: AISessionWatchDeps) {
-    let watchId = '';
-    let ready = false;
-
-    function clear() {
-        if (watchId && deps.backend.AISessionUnwatch) {
-            Promise.resolve(deps.backend.AISessionUnwatch(watchId)).catch(() => {});
-        }
-        watchId = '';
-        ready = false;
+    type Slot = {id: string; ready: boolean; pending: boolean; bound: boolean};
+    let slot: Slot | null = null;
+    let disposed = false;
+    // 后端按窗口 + id 解绑，不识别世代。同一 id 的 watch / unwatch 必须顺序执行；
+    // 不同 id 并行，慢 A 不会挡住 B。解绑只针对实际发给后端的注册。
+    const tails = new Map<string, Promise<void>>();
+    function enqueue(id: string, work: () => Promise<void>) {
+        const previous = tails.get(id);
+        const pending = previous ? previous.then(work) : work();
+        tails.set(id, pending);
+        void pending.then(() => { if (tails.get(id) === pending) tails.delete(id); });
     }
 
-    /**
-     * 对齐当前订阅。三个「应当没有订阅」的入口（内存态 / 空 id / 解绑）走同一条清理，
-     * 避免旧实现两段逐字复制的 unwatch。
-     */
+    function clear() {
+        const old = slot;
+        slot = null;
+        if (old?.bound && deps.backend.AISessionUnwatch) {
+            enqueue(old.id, async () => {
+                try { await deps.backend.AISessionUnwatch(old.id); } catch { /* 关闭时目录可能已移除 */ }
+            });
+        }
+    }
+
     function sync(sessionId: any): void {
+        if (disposed) return;
         const id = String(sessionId || '').trim();
         if (!deps.useDisk() || !id) { clear(); return; }
-        // 已订好同一会话就不重订：重复 AISessionWatch 会让后端多一份 watch。
-        if (watchId === id && ready) return;
-        if (watchId && watchId !== id) clear();
-        watchId = id;
-        ready = false;
-        if (!deps.backend.AISessionWatch) return;
-        Promise.resolve(deps.backend.AISessionWatch(id)).then(() => {
-            // 迟到回执不得把「已切走」的订阅标成就绪：只有 id 仍是它才算。
-            if (watchId === id) ready = true;
-        }).catch(() => {
-            // 新会话目录还没建：等首轮落盘后由 finishStream 再试。
+        if (slot?.id !== id) {
+            clear();
+            slot = {id, ready: false, pending: false, bound: false};
+        }
+        const mine = slot;
+        if (mine.pending || mine.ready || !deps.backend.AISessionWatch) return;
+        mine.pending = true;
+        enqueue(id, async () => {
+            if (mine !== slot) return;
+            mine.bound = true;
+            try {
+                await deps.backend.AISessionWatch(id);
+                if (mine === slot) mine.ready = true;
+            } catch {
+                // 目录尚未建好时允许下一次 sync 重试，但不重复在飞订阅。
+                mine.bound = false;
+            } finally {
+                mine.pending = false;
+            }
         });
     }
 
-    /** 面板关闭 / 窗口退出时解绑（旧实现没有显式出口，靠下一次 sync 的 clear）。 */
     function dispose(): void {
+        disposed = true;
         clear();
     }
 
     /** 订阅状态（测试用；生产只经 sync 对齐）。 */
     function state(): {id: string; ready: boolean} {
-        return {id: watchId, ready};
+        return {id: slot?.id || '', ready: !!slot?.ready};
     }
 
     return {sync, dispose, state};

@@ -10,6 +10,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {subscribeAIPanelEvents} from '../../src/shell/ai-panel-events.ts';
+import {buildAIPanelDeps} from '../../src/shell/ai-panel-deps.ts';
+import {createAIGroupBridge} from '../../src/ai/group/ai-group-bridge.ts';
+import {createWindowAI} from '../../src/shell/windows/window-ai.ts';
+import {createWindowLifetime} from '../../src/shell/windows/window-lifetime.ts';
+import {createAppEventBridge} from '../../src/core/app-events.ts';
 
 function makeHarness(overrides = {}) {
     const handlers = {};
@@ -103,4 +108,117 @@ test('mcp-* 与 desktop-grant-changed：投面板并刷新外部工具面板', (
     assert.equal(calls.filter((c) => c[0] === 'mcp').length, 2);
     assert.equal(calls.filter((c) => c === 'refreshExternalTools').length, 2);
     assert.deepEqual(calls.filter((c) => c[0] === 'grant'), [['grant', {ok: true}]]);
+});
+
+test('群聊挂载：晚到的视图服务接收实际 DOM 容器，停靠和浮窗都只挂一次、切回卸载', () => {
+    const global = globalThis as any;
+    const saved = {window: global.window, document: global.document};
+    try {
+        global.document = {getElementById: () => null};
+        for (const floating of [false, true]) {
+            global.window = {__aiFloatWindow: floating};
+            const panel = {classList: {toggle() {}}} as unknown as HTMLElement;
+            const host = {classList: {toggle() {}}} as unknown as HTMLElement;
+            const shell: any = {
+                els: {aiPanel: panel}, pluginHostWiring: {}, mockScenario: new URLSearchParams(),
+                ensureOrchestrationHost: () => ({adapter: {}}), hasWails: true,
+                get openBrowserTab() { throw Error('不该提前读取尚未创建的 bridgeUI'); },
+            };
+            const opts = buildAIPanelDeps(shell);
+            assert.equal(opts.floatWindow, floating);
+            const bridge = createAIGroupBridge({
+                panel, el: {groupHost: host}, mountGroupChatView: opts.mountGroupChatView,
+                flash: (message) => assert.fail(message), open: () => {},
+            });
+            const calls: string[] = [];
+            shell.aiGroupView = {mountPanel(spec, element) {
+                assert.equal(element, host);
+                calls.push(spec.groupId);
+                return {focus: () => calls.push('focus'), dispose: () => calls.push('dispose')};
+            }};
+            assert.ok(bridge.setPanelView('group', {groupId: 'g1'}));
+            assert.ok(bridge.setPanelView('group', {groupId: 'g1'}));
+            bridge.getGroupViewFocus()?.();
+            bridge.setPanelView('session');
+            assert.deepEqual(calls, ['g1', 'focus', 'dispose']);
+        }
+    } finally {
+        for (const name of Object.keys(saved)) {
+            if (saved[name] === undefined) delete global[name];
+            else global[name] = saved[name];
+        }
+    }
+});
+
+test('编排先行不建面板；无挂载点可重试；boot 重入、设置、群聊共享面板与唯一订阅', () => {
+    const log: string[] = [];
+    const seen: string[] = [];
+    const bus = new Map<string, (payload: unknown) => void>();
+    const raw = createAppEventBridge({rt: {EventsOn: (n, cb) => bus.set(n, cb)}});
+    const lifetime = createWindowLifetime(new EventTarget() as Window, raw);
+    let available = false;
+    let root = 'one';
+    let mockEmit!: (name: string, payload: unknown) => void;
+    const panel = {
+        boot() { log.push('boot'); assert.equal(startup.ensureAiPanel(), panel); },
+        refreshSessionBadge() { log.push('badge'); },
+        handleEvent(name: string) { seen.push('panel:' + name); },
+    };
+    const group = {runtime: {handleEvent(name: string) { seen.push('group:' + name); }}};
+    const startup = createWindowAI({
+        panel: null as typeof panel | null, createPanel: () => available ? panel : null,
+        createHost: (read, ensure) => {
+            assert.equal(read(), null);
+            log.push('host');
+            return {
+                subscribe(events, workspace) {
+                    log.push('subscribe');
+                    events.onApp('orchestration-dispatch', () => {
+                        log.push(workspace());
+                        ensure();
+                    });
+                },
+                async bootstrapSessionProjections() { log.push('project'); },
+            };
+        },
+        installSessionFollow() { log.push('follow'); },
+        connectPanel() { log.push('voice'); },
+        createGroup(bootstrap) { log.push('group'); bootstrap(); return group; },
+        exposeGroup(result, emit) { assert.equal(result, group); mockEmit = emit; },
+        events: {...makeHarness().deps, appEvents: lifetime.appEvents},
+    });
+    assert.deepEqual(log, []);
+    startup.startOrchestration(() => root);
+    startup.startOrchestration(() => 'wrong');
+    assert.deepEqual(log, ['host', 'subscribe']);
+    assert.equal(startup.ensureAiPanel(), null);
+    assert.equal(bus.has('ai-done'), false);
+    available = true;
+    root = 'two';
+    bus.get('orchestration-dispatch')!({});
+    assert.equal(startup.ensureAiPanel(), panel);
+    assert.equal(startup.ensureAiPanel(), panel);
+    assert.equal(startup.group, group);
+    assert.deepEqual(log, ['host', 'subscribe', 'two', 'boot', 'badge', 'follow', 'voice', 'group', 'project']);
+    const names = ['ai-chunk', 'ai-think', 'ai-toolcall', 'ai-done', 'ai-error', 'ai-retry', 'ai-param-adjust', 'ai-queue'];
+    for (const fire of [(name: string) => bus.get(name)!({}), (name: string) => mockEmit(name, {})]) {
+        seen.length = 0;
+        names.forEach(fire);
+        assert.deepEqual(seen, names.flatMap(n => ['panel:' + n, 'group:' + n]));
+    }
+    lifetime.dispose();
+    seen.length = 0;
+    names.forEach(name => bus.get(name)!({}));
+    assert.deepEqual(seen, []);
+    bus.get('orchestration-dispatch')!({});
+    assert.equal(log.at(-1), 'project');
+});
+
+test('面板处理异常也不会吞掉群聊的结束事件', () => {
+    const {deps, handlers, calls} = makeHarness({
+        getAiPanel: () => ({handleEvent() { throw Error('模拟视图错误'); }}),
+    });
+    subscribeAIPanelEvents(deps);
+    assert.throws(() => handlers['ai-done']({id: 1}), /模拟视图错误/);
+    assert.deepEqual(calls, [['group', 'ai-done', {id: 1}]]);
 });

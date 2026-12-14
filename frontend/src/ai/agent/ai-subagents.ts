@@ -4,6 +4,14 @@
 // 块模型纯函数留守（ai-subagents.test.ts）。详情视图挂载点：主窗口是内容区标签页
 // （bridge-agent-view.js），悬浮窗退回面板内覆盖层 #ai-agent-view。
 import {createAIAgentView} from './ai-agent-view.ts';
+import {
+    AI_SUB_DEPTH_MAX, AI_SUB_ROUNDS_DEFAULT, resolveSubAgentRounds, resolveSubAgentLaunchRounds,
+    resolveSubAgentLaunchDepth, subAgentCapacityAction,
+} from './ai-subagent-launch-policy.ts';
+// 保留原导出路径，面板、工具描述和续跑与派单继续共用一个预算口径。
+export {
+    AI_SUB_ROUNDS_MIN, AI_SUB_ROUNDS_MAX, AI_SUB_ROUNDS_DEFAULT, AI_SUB_ROUNDS_UNLIMITED, resolveSubAgentRounds,
+} from './ai-subagent-launch-policy.ts';
 import {createAIHeadHud} from './ai-head-hud.ts';
 // 后台作业的四张表与全部写口（B25 从本文件与 ai-panel 收口到同域兄弟模块）
 import {createAIBgJobs} from './ai-bg-jobs.ts';
@@ -98,29 +106,6 @@ export const AI_INBOX_WAIT_MAX_SEC = 1800;
 // 取 900s：单次调用最长 1800s，预算必须允许「一次长等待」但不许「三次长等待叠加」；
 // 且 900s < 1800s 意味着真需要等更久的任务必须收轮——而收轮正是排队消息送达的时机。
 export const AI_INBOX_WAIT_IDLE_BUDGET_SEC = 900;
-
-// 子代理轮次预算：一轮 = 一次模型请求（一轮里可并行多个工具调用）。默认值可在 设置 → AI 助手 → 子代理 调整，
-// 单次派单用 spawn_agent 的 maxRounds 覆盖。
-export const AI_SUB_ROUNDS_MIN = 3;
-export const AI_SUB_ROUNDS_MAX = 200;
-export const AI_SUB_ROUNDS_DEFAULT = 200;
-// 无限轮次哨兵（0 = 不限）：与群聊 maxRoundsOf(0) → Infinity 同口径。**只有 spawn_agent
-// 显式点名 0 才生效**——设置项仍收 3–200，避免「默认派单」变成无界任务。
-export const AI_SUB_ROUNDS_UNLIMITED = 0;
-
-// 轮次预算的统一解析：配置值缺省 → 内置默认；单次显式值缺省 → 配置值；显式 0 → 不限。
-// 不能直接用 aiClampInt(explicit, min, max, fallback)：它把 null / '' 算成 0 再 clamp 到 3，
-// 于是「没给」会变成「只跑 3 轮」（同 resolveWaitTimeoutSec 的坑）。0 与 null 必须分开判。
-export function resolveSubAgentRounds(explicit: any, configured: any) {
-    const base = (configured === null || configured === undefined || configured === '')
-        ? AI_SUB_ROUNDS_DEFAULT
-        : aiClampInt(configured, AI_SUB_ROUNDS_MIN, AI_SUB_ROUNDS_MAX, AI_SUB_ROUNDS_DEFAULT);
-    if (explicit === null || explicit === undefined || explicit === '') return base;
-    const n = Math.round(Number(explicit));
-    if (!Number.isFinite(n)) return base;
-    if (n === AI_SUB_ROUNDS_UNLIMITED) return AI_SUB_ROUNDS_UNLIMITED;
-    return aiClampInt(n, AI_SUB_ROUNDS_MIN, AI_SUB_ROUNDS_MAX, base);
-}
 
 // wait_agent 的 timeoutSec 解析（导出供单测——这里是「永久悬挂」的唯一入口）。不能用裸 aiClampInt：
 // 它走 Math.round(Number(x))，null / '' / false 全变 0 且都 finite（不走 fallback），而 0 是不限时——
@@ -672,7 +657,6 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // —— 随域迁入的子代理状态与限额常量（原 ai-panel.js 闭包级）——
     const AI_SUB_LIMIT_DEFAULT = 20;
     const AI_SUB_LIMIT_MAX = 20;
-    const AI_SUB_DEPTH_MAX = 20;
     // wait_agent 的默认 / 最短 / 最长时长在模块级（AI_INBOX_WAIT_DEFAULT_SEC / _MIN_SEC / _MAX_SEC），
     // 因为 resolveWaitTimeoutSec 是导出的纯函数，三者必须同一来源。主对话没有逐轮硬上限（靠 auto-compact
     // 控体量）；子代理轮次预算可在设置里调（AI_SUB_ROUNDS_DEFAULT 是内置默认），撞顶时由强制收尾轮产出结论。
@@ -1172,10 +1156,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         const task = aiTextOf(input.task).trim();
         if (!task) throw new Error('task 不能为空');
         rejectLegacySandboxArg(input);
-        // 预算继承：嵌套派单（派出方本身是子代理）未点名
-        // maxRounds 时继承派出方自己的轮次上限，而不是每层都落回设置默认——否则中间层
-        // 预算先耗尽强制收尾，还在跑的下级成孤儿，结论投递两头落空（见 adoptOrphanChildren）。
-        // 主代理派单不继承（主会话不是子代理，走设置默认）；显式点名永远优先。
+        // 嵌套派单才继承派出方的轮次预算；主会话派单回退到设置默认。
         const spawnCallerSession = (ctx && ctx.session) || null;
         const parentSession = ctx.session;
         const parentLiveSub = spawnCallerSession && spawnCallerSession.parentSessionId
@@ -1187,39 +1168,22 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             throw new Error('你的能力快照不允许再派子代理（只读授权）：请自己完成调查并在最终结论中汇报');
         }
         const presetEntry = resolveSpawnPreset(input, parentSession);
-        const roundsExplicit = input ? input.maxRounds : undefined;
-        const roundsInput = (roundsExplicit === null || roundsExplicit === undefined || roundsExplicit === '')
-            ? (parentLiveSub ? parentLiveSub.maxRounds : undefined)
-            : roundsExplicit;
-        const maxRounds = resolveSubAgentRounds(roundsInput, getConfig().subAgentRounds);
-        // 无限轮次只许后台：阻塞派单会一直 await 到子代理自己结束，不限轮次等于把主回合挂死
-        // （只有用户手动停止能解开）。确定性拒绝，不靠提示词自觉——与「ask_user 只在后台挂载」同一口径。
-        if (maxRounds === AI_SUB_ROUNDS_UNLIMITED && mode !== 'background') {
-            throw new Error('maxRounds=0（不限轮次）只能用于 mode=background：阻塞派单会一直等到子代理自己结束，主回合收不回来。请改传 mode="background"');
-        }
+        const maxRounds = resolveSubAgentLaunchRounds({
+            mode,
+            explicit: input ? input.maxRounds : undefined,
+            inherited: parentLiveSub ? parentLiveSub.maxRounds : undefined,
+            configured: getConfig().subAgentRounds,
+        });
         const parentDepth = aiClampInt(ctx && ctx.agentDepth, 0, AI_SUB_DEPTH_MAX, 0);
-        const depth = parentDepth + 1;
         // 层级上限 = 全局设置与父快照 delegation.maxDepth 取 min（§3：快照只收窄不放宽）。
         const parentCapsMaxDepth = (parentLiveSub && parentLiveSub.capabilities
             && Number(parentLiveSub.capabilities.delegation.maxDepth) > 0)
             ? Number(parentLiveSub.capabilities.delegation.maxDepth) : 0;
         const globalMaxDepth = subAgentMaxDepth();
-        const maxDepth = globalMaxDepth && parentCapsMaxDepth
-            ? Math.min(globalMaxDepth, parentCapsMaxDepth)
-            : (globalMaxDepth || parentCapsMaxDepth);
-        // 层号含主代理（主代理 = 第 1 层），depth 从主代理派出的第 1 层子代理开始算。
-        if (maxDepth && depth + 1 > maxDepth) {
-            throw new Error('子代理层级已达上限（最多 ' + maxDepth + ' 层，含主代理）');
-        }
-        // 并发上限覆盖全部层级：主代理派单时等待空位，子代理再派直接拒绝（否则会与祖先互相等待）。
-        // activeSubCount 只数「运行中」，历史记录不计——所以这是**并发**上限，不是累计总数上限。
-        // 后台模式不等待：排到队尾再等空位等于把工具调用变回阻塞，直接让模型稍后重试或改阻塞模式。
+        const depth = resolveSubAgentLaunchDepth(parentDepth, globalMaxDepth, parentCapsMaxDepth);
+        // 只统计仍运行的代理。能排队时每次都读活表，不能把初次采样当成剩余名额。
         const limit = subAgentLimit();
-        if (activeSubCount() >= limit) {
-            if (depth > 1) throw new Error('子代理并发已达上限 ' + limit + '（含各层级运行中的），无法继续派出');
-            if (mode === 'background') {
-                throw new Error('子代理并发已达上限 ' + limit + '，暂时无法派出后台子代理（可等现有子代理完成后再派，或改用阻塞模式排队）');
-            }
+        if (subAgentCapacityAction(mode, depth, activeSubCount(), limit) === 'wait') {
             while (activeSubCount() >= limit) await aiDelay(300);
         }
         // 子代理归属到「根会话」：头部智能体团队 / 后台终端按会话展示时，

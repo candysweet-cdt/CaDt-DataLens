@@ -57,8 +57,11 @@ test('六个页面交互分支都过 browserActGate（漏一个就是 read 档�
 test('「记住」链路：卡片画勾选框、规格透传字段、decideApproval 落会话', () => {
     assert.ok(card.includes('approval.rememberLabel ||'), '卡片要支持通用 rememberLabel');
     assert.ok(card.includes("'data-ai-action-remember': 'session'"));
-    assert.ok(panel.includes('rememberLabel: spec.rememberLabel,'), 'requestActionApproval 必须把 rememberLabel 带进 approval');
-    assert.ok(panel.includes('rememberPayload: spec.rememberPayload,'));
+    const actions = src('ai/approval/action-requests.ts');
+    assert.ok(panel.includes('createApprovalWorkflow({'));
+    assert.ok(src('ai/approval/approval-workflow.ts').includes('const actions = createActionRequests({'));
+    assert.ok(actions.includes('rememberLabel: spec.rememberLabel,'), 'requestActionApproval 必须把 rememberLabel 带进 approval');
+    assert.ok(actions.includes('rememberPayload: spec.rememberPayload,'));
     // 记住策略已迁到 ai/approval：断言「面板把决定权交给它」，
     // 分支细节由 test/ai/approval/remember-plan.test.ts 逐条覆盖（含 browser_act）。
     // 审批登记簿搬迁后，落点从 ai-panel 换到 approval/pending-registry.ts。

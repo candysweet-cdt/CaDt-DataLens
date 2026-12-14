@@ -118,7 +118,10 @@ test('splitTurnReminderPrefix：叠了两层注入块时逐层剥干净（重试
 test('ai-panel：重新生成（重试）重发的是用户正文，不是带环境块的 content', () => {
     // 根因护栏：regenerateLast 直接把 message.content 交给起轮 → 起轮再包一层新环境块，
     // 历史消息越重试块越多、气泡露出旧块。必须经 splitTurnReminderPrefix 取 body。
-    const panelSrc = stripTypes(readFileSync(join(SRC, 'ai', 'ai-panel.ts'), 'utf8'));
+    const host = stripTypes(readFileSync(join(SRC, 'ai', 'ai-panel.ts'), 'utf8'));
+    assert.match(host, /const \{regenerateLast,[^\n]+createAIMessageResubmit\(\{/);
+    assert.doesNotMatch(host, /function regenerateLast\(/);
+    const panelSrc = stripTypes(readFileSync(join(SRC, 'ai', 'chat', 'ai-message-resubmit.ts'), 'utf8'));
     assert.match(panelSrc, /const userText = splitTurnReminderPrefix\(userMessage\.content\)\.body;/);
     assert.doesNotMatch(panelSrc, /const userText = userMessage\.content;/);
     // 剥掉旧环境块后 <attachments> 块会按空清单重建：文本附件快照必须一并带回，

@@ -60,9 +60,12 @@ test('boot() 末尾初始化 HUD（子代理/后台任务的头盔显示）', ()
 // ---------- B2：输入框 keydown 只绑定一处 ----------
 
 test('输入框 keydown 只绑定一处：按一次 Enter 不会发送两条', () => {
-    const hits = [...panel.matchAll(/el\.input\.addEventListener\('keydown'/g)];
+    const input = panel + stripTypes(read('../../src/ai/chat/ai-input-bindings.ts'));
+    assert.match(panel, /inputBindings\.mount\(\)/);
+    assert.match(panel, /inputBindings\.dispose\(\)/);
+    const hits = [...input.matchAll(/el\.input\.addEventListener\('keydown'/g)];
     assert.equal(hits.length, 1, '输入框 keydown 必须只有一处注册（多一处就是两次发送）');
-    assert.match(panel, /el\.input\.addEventListener\('keydown', handleComposerKey\);/,
+    assert.match(input, /el\.input\.addEventListener\('keydown', handleComposerKey\);/,
         '注册的处理函数必须是 composer 的 handleComposerKey');
 });
 

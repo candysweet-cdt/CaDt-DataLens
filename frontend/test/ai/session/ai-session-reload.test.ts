@@ -331,7 +331,7 @@ test('瘦身归档：失败走 flash，不抛给调用方', async () => {
 
 // ── watch ──────────────────────────────────────────────────────────────────
 
-test('watch：已就绪后重复 sync 不重订（后端会多一份 watch）', async () => {
+test('watch：同 id 在飞和已就绪均只订一次', async () => {
     const calls = {watch: [], unwatch: []};
     let resolveFirst;
     const first = new Promise((resolve) => { resolveFirst = resolve; });
@@ -344,14 +344,12 @@ test('watch：已就绪后重复 sync 不重订（后端会多一份 watch）', 
     });
     watch.sync('a');
     assert.deepEqual(calls.watch, ['a']);
-    // 未就绪时重复 sync 会再订一次（原实现的「目录还没建，下次再试」就靠这个），
-    // 这里如实钉住现状；改它属于另一个议题（后端会不会因此多一份 watch）。
     watch.sync('a');
-    assert.deepEqual(calls.watch, ['a', 'a'], '未就绪时允许重试订阅');
+    assert.deepEqual(calls.watch, ['a'], '在飞不能重复订阅');
     resolveFirst(true);
     await tick();
     watch.sync('a');
-    assert.deepEqual(calls.watch, ['a', 'a'], '已就绪不再重订');
+    assert.deepEqual(calls.watch, ['a'], '已就绪不再重订');
 });
 
 test('watch：切走后上一条的迟到回执不把新会话标成就绪', async () => {
@@ -373,16 +371,17 @@ test('watch：切走后上一条的迟到回执不把新会话标成就绪', asy
     });
     watch.sync('a');
     watch.sync('b');
-    assert.deepEqual(calls.unwatch, ['a'], '切走先解绑旧会话');
+    assert.deepEqual(calls.unwatch, [], '等待 A 注册完成再解绑，避免后发注册残留');
     resolveFirst(true);
     await tick();
+    assert.deepEqual(calls.unwatch, ['a']);
     assert.deepEqual(watch.state(), {id: 'b', ready: false}, 'a 的迟到回执不得把 b 标成就绪');
     resolveSecond(true);
     await tick();
     assert.deepEqual(watch.state(), {id: 'b', ready: true}, 'b 自己的回执才置就绪');
 });
 
-test('watch：内存态与空 id 都解绑，dispose 是同一出口', () => {
+test('watch：内存态与空 id 都解绑，dispose 是同一出口', async () => {
     const calls = {unwatch: []};
     let useDisk = true;
     const watch = createAISessionWatch({
@@ -395,15 +394,18 @@ test('watch：内存态与空 id 都解绑，dispose 是同一出口', () => {
     watch.sync('a');
     useDisk = false;
     watch.sync('a');
+    await tick();
     assert.deepEqual(calls.unwatch, ['a'], '内存态没有目录可 watch，必须解绑');
     assert.deepEqual(watch.state(), {id: '', ready: false});
 
     useDisk = true;
     watch.sync('b');
     watch.sync('');
+    await tick();
     assert.deepEqual(calls.unwatch, ['a', 'b']);
     watch.sync('c');
     watch.dispose();
+    await tick();
     assert.deepEqual(calls.unwatch, ['a', 'b', 'c']);
     assert.deepEqual(watch.state(), {id: '', ready: false});
 });
@@ -432,13 +434,16 @@ test('B27 接线：面板不再持有可写重读表，四条入口都经同域�
         '面板里又出现 sessionReloading：重读状态必须只由 inflight 模块的租约表达');
     assert.ok(!/\breloadingSessions\s*\(/.test(panel), 'reloadingSessions 暴露口已删，不许再取容器');
     assert.match(panel, /createAISessionReload\(\{/, '面板必须装配重读模块');
-    assert.match(panel, /createAISessionWatch\(\{/, 'watch 控制器必须装配');
+    const selection = readFileSync(new URL('../../../src/ai/session/ai-session-selection.ts', import.meta.url), 'utf8');
+    assert.match(panel, /createAISessionSelection\(\{/);
+    assert.match(selection, /createAISessionWatch\(deps\.watch\)/, '选择层唯一装配 watch');
     // 四条入口：一个转发 + 三个直接指向模块方法
     assert.match(panel, /return sessionReload\.handleResourceChange\(payload\);/, '资源变更只许转发');
     assert.match(panel, /sessionReload\.retryTidy\(session\)/, '重试整理走模块');
     assert.match(panel, /sessionReload\.forceLoad\(session\)/, '临时加载走模块');
     assert.match(panel, /sessionReload\.vacuumArchive\(\.\.\.args\)/, '瘦身归档走模块');
-    assert.match(panel, /sessionWatch\.dispose\(\)/, '退出时必须解绑 watch');
+    assert.match(panel, /selection\.dispose\(\)/);
+    assert.match(selection, /sessionWatch\.dispose\(\)/, '退出时必须解绑 watch');
 });
 
 test('B27 接线：inflight 只发租约，不再导出可写 Set', async () => {
@@ -455,4 +460,57 @@ test('B27 接线：压缩流的「正在读取变更」也改走查询口', asyn
     const src = readFileSync(COMPACT, 'utf8');
     assert.match(src, /isSessionReloading\(session\.id\)/);
     assert.ok(!/sessionReloading\.has/.test(src), '旧 Set 写法必须清干净');
+});
+
+test('watch：A→B→A 同 id 两代串行，旧回执不能放行新 A，卸载后不复活', async () => {
+    const resolvers: Array<() => void> = [];
+    const events: string[] = [];
+    const watch = createAISessionWatch({
+        useDisk: () => true,
+        backend: {
+            AISessionWatch: (id) => {
+                events.push('+' + id);
+                if (id === 'A') return new Promise<void>((ok) => resolvers.push(ok));
+                return Promise.resolve();
+            },
+            AISessionUnwatch: (id) => { events.push('-' + id); },
+        },
+    });
+    watch.sync('A');
+    watch.sync('B');
+    watch.sync('A');
+    watch.sync('A');
+    await tick();
+    assert.deepEqual(events, ['+A', '+B', '-B']);
+    resolvers[0]();
+    await tick();
+    assert.deepEqual(events, ['+A', '+B', '-B', '-A', '+A']);
+    assert.deepEqual(watch.state(), {id: 'A', ready: false});
+    watch.dispose();
+    watch.dispose();
+    watch.sync('B');
+    resolvers[1]();
+    await tick();
+    assert.deepEqual(watch.state(), {id: '', ready: false});
+    assert.deepEqual(events, ['+A', '+B', '-B', '-A', '+A', '-A']);
+});
+
+test('watch：只有失败已落定才重试，包含后端同步抛错和异步拒绝', async () => {
+    let attempts = 0;
+    const watch = createAISessionWatch({
+        useDisk: () => true,
+        backend: {AISessionWatch() {
+            attempts++;
+            if (attempts === 1) throw new Error('not mounted');
+            if (attempts === 2) return Promise.reject(new Error('no directory'));
+            return Promise.resolve();
+        }},
+    });
+    for (let i = 1; i <= 3; i++) {
+        watch.sync('A');
+        await tick();
+        assert.equal(attempts, i);
+        assert.equal(watch.state().ready, i === 3);
+    }
+    watch.dispose();
 });

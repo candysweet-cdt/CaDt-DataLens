@@ -95,7 +95,7 @@ test('ai-panel.ts：异步提交只清理提交时的输入与附件快照', () 
 });
 
 test('ai-panel.ts：输入框 keydown 只绑定一处，不做重复接线', () => {
-    const src = stripTypes(read('ai/ai-panel.ts'));
+    const src = stripTypes(read('ai/ai-panel.ts') + read('ai/chat/ai-input-bindings.ts'));
     const hits = [...src.matchAll(/el\.input\.addEventListener\('keydown'/g)];
     assert.equal(hits.length, 1, '输入框 keydown 只能挂一处——重复绑定本身就是双发来源');
     assert.match(src, /el\.input\.addEventListener\('keydown', handleComposerKey\)/,

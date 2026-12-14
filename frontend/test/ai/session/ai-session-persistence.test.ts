@@ -445,6 +445,7 @@ test('legacy 重读：内存正文领先旧缓存时标记重写并重新落盘'
     const result = await env.persistence.reloadOnOpen();
     assert.equal(result.status, 'replaced');
     const after = env.listState.list()[0];
+    assert.deepEqual(env.calls.reloadApplied, [result], 'legacy 与磁盘重读都只投影一次');
     assert.equal(after.messages.length, 3, '内存领先的消息不能被旧快照覆盖');
     assert.equal(after._needsRewrite, true, '差异要标记重写');
     const persisted = JSON.parse(String(env.kv.get(AI_SESSIONS_KEY)));

@@ -211,7 +211,7 @@ export type SessionActionsDomain = {
     /** bridgeNewSession。 */
     createCommand: any;
     /** 编排执行会话的建 / 挂 / 弃 / 起轮 / 批量停。 */
-    orchestration: any;
+    orchestration: ReturnType<typeof createAIOrchestrationSessions>;
     /** 无头运行的会话落点解析（--resume <id|latest> / --fork-session）。 */
     cliSessionTarget: any;
 };

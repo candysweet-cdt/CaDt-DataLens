@@ -146,8 +146,9 @@ test('接线：explorer 写 MIME、main 安装内部落点并喂给 dropRouter',
     // @ts-check 类型化后 dataTransfer 可空，dragstart 里收窄成 dt 别名再写 MIME（运行时同一对象）
     assert.match(list, /(e\.dataTransfer|dt)\.setData\(INTERNAL_PATHS_MIME, encodeDropPaths\([^,]*/, '列表行 dragstart 写 MIME');
 
-    const main = read('main.ts');
-    assert.match(main, /import \{installInternalDrop\} from '\.\/shell\/drop\/internal-drop\.ts';/, 'main 引入');
+    assert.match(read('main.ts'), /installWindowDrop\(\{/, '组合根必须接入窗口拖放');
+    const main = read('shell/drop/window-drop.ts');
+    assert.match(main, /import \{installInternalDrop\} from '\.\/internal-drop\.ts';/, 'main 引入');
     assert.match(main, /installInternalDrop\(window, document, \{/, 'main 安装');
     assert.match(main, /dropRouter\.handle\(\{filenames: paths, target: route\}\)/, '落点复用 dropRouter');
 });

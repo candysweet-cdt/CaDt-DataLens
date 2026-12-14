@@ -1,5 +1,5 @@
 // ai-settings-dialog.ts：AI 设置页的壳——ctx 解包装、状态条与表单禁用、整页/聊天设置刷新、
-// 以及 640 行的 bindSettingsPane 事件绑定器。权限 / 偏好 / 模型 / 导入导出四个子域已拆到同目录兄弟模块，
+// 以及 bindSettingsPane 事件绑定器；聊天显示/输入监听由独立绑定器管理。权限 / 偏好 / 模型 / 导入导出四个子域已拆到同目录兄弟模块，
 // 它们与宿主共享同一个 ctx，宿主函数经 extras 注入（不反向 import 本文件）。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // config 为重赋值 let（经 getConfig() 读）；sessions 写经 setSessions；modelEditorState 与
@@ -13,6 +13,7 @@ import {createAIPreferenceSettings} from './ai-preference-settings.ts';
 import {relativeTime} from '../../core/humanize.ts';
 import {createMultiSelect} from '../../core/ui/controls/multi-select.ts';
 import {createAISettingsIO} from './ai-settings-io.ts';
+import {installChatDisplayBindings} from './ai-chat-display-bindings.ts';
 import {clampBudgetKb} from '../core/ai-project-docs.ts';
 import {createAIPersonalizationSettings} from '../core/ai-personalization-ui.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
@@ -33,6 +34,12 @@ import {
 } from '../security/ai-permissions.ts';
 import {matchCommandRule, commandFamilySignature, commandText} from '../security/ai-command-rules.ts';
 import {resolveToolFailureMax} from '../chat/ai-tool-failure-guard.ts';
+import {createNumber} from '../../core/ui/public.ts';
+import {
+    clampToolParallelLimit, TOOL_PARALLEL_LIMIT_CONFIG_KEYS, TOOL_PARALLEL_LIMIT_MAX,
+    TOOL_PARALLEL_LIMIT_MIN, TOOL_PARALLEL_TIERS,
+} from '../tools/ai-tool-schedule.ts';
+import type {ToolParallelTier} from '../tools/ai-tool-schedule.ts';
 import {canAutoFill} from '../core/model-catalog.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
 // 纯函数改 import（依赖倒置 R1）。
@@ -399,6 +406,64 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     // 候选快照，签名比对用来避免每次打开设置页都重建面板。
     let subAgentChoicesControl: ReturnType<typeof createMultiSelect> | null = null;
     let subAgentChoicesItems: {value: string; label: string; group: string}[] = [];
+
+    // 工具并行上限（设置 → AI → 工具并行）：数字步进控件懒建一次，挂进 index.html 的
+    // 语义挂载点（静态页不放裸 input，UI 门禁只放语义节点）。refresh 用 setValue 静默回填，
+    // change 监听只在建控件时挂一次。
+    const toolParallelControls: Partial<Record<ToolParallelTier, ReturnType<typeof createNumber>>> = {};
+    const TOOL_PARALLEL_INPUT_IDS: Record<ToolParallelTier, string> = {
+        'lite-read': 'ai-opt-parallel-lite-read',
+        scan: 'ai-opt-parallel-scan',
+        web: 'ai-opt-parallel-web',
+        write: 'ai-opt-parallel-write',
+        spawn: 'ai-opt-parallel-spawn',
+    };
+    const TOOL_PARALLEL_LABELS: Record<ToolParallelTier, string> = {
+        'lite-read': '轻量本地读', scan: '重扫描', web: '网络只读', write: '路径写', spawn: '后台派单',
+    };
+    const toolParallelMounts: Record<ToolParallelTier, any> = {
+        'lite-read': opt.parallelLiteRead,
+        scan: opt.parallelScan,
+        web: opt.parallelWeb,
+        write: opt.parallelWrite,
+        spawn: opt.parallelSpawn,
+    };
+    function ensureToolParallelControls(): void {
+        if (typeof document === 'undefined') return;
+        for (const tier of TOOL_PARALLEL_TIERS) {
+            if (toolParallelControls[tier]) continue;
+            const mount = toolParallelMounts[tier];
+            if (!mount) continue;
+            const field = TOOL_PARALLEL_LIMIT_CONFIG_KEYS[tier];
+            const cfg = getConfig() as unknown as Record<string, unknown>;
+            const ctl = createNumber({
+                id: TOOL_PARALLEL_INPUT_IDS[tier],
+                value: clampToolParallelLimit(cfg[field], tier),
+                min: TOOL_PARALLEL_LIMIT_MIN,
+                max: TOOL_PARALLEL_LIMIT_MAX,
+                step: 1,
+                attrs: {'aria-label': TOOL_PARALLEL_LABELS[tier] + '并行上限'},
+            });
+            ctl.control.addEventListener('change', () => {
+                const next = clampToolParallelLimit(ctl.control.value, tier);
+                ctl.setValue(next);
+                (getConfig() as unknown as Record<string, unknown>)[field] = next;
+                saveAIConfig();
+                setSettingsStatus('工具并行上限 · ' + TOOL_PARALLEL_LABELS[tier] + '：' + next, 'ok');
+            });
+            mount.appendChild(ctl.element);
+            toolParallelControls[tier] = ctl;
+        }
+    }
+    function refreshToolParallelLimits(): void {
+        ensureToolParallelControls();
+        const cfg = getConfig() as unknown as Record<string, unknown>;
+        for (const tier of TOOL_PARALLEL_TIERS) {
+            const ctl = toolParallelControls[tier];
+            if (!ctl) continue;
+            ctl.setValue(clampToolParallelLimit(cfg[TOOL_PARALLEL_LIMIT_CONFIG_KEYS[tier]], tier));
+        }
+    }
 
 // ===== 状态与表单禁用 =====
     function setSettingsStatus(text: any, kind?: any) {
@@ -842,6 +907,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.askTimeout) opt.askTimeout.value = String(aiClampInt(getConfig().askTimeout, 0, 3600, 300));
         if (opt.askTimeoutAction) opt.askTimeoutAction.value = getConfig().askTimeoutAction || 'recommended';
         if (opt.idleTimeout) opt.idleTimeout.value = String(aiClampInt(getConfig().idleTimeoutSec, 30, 3600, 300));
+        refreshToolParallelLimits();
         if (opt.logPath) {
             opt.logPath.textContent = '统计中…';
             getAILogRoot().then((dir: any) => {
@@ -894,7 +960,10 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     }
 
 // ===== 事件绑定 =====
+    let disposeDisplayBindings: (() => void) | undefined;
     function bindSettingsPane() {
+        disposeDisplayBindings?.();
+        disposeDisplayBindings = undefined;
         if (!opt.name && !opt.modelList) return;
         if (opt.name) opt.name.addEventListener('change', () => {
             const profile = activeProfile();
@@ -1221,129 +1290,23 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             ctx.ui.updateContextCount();
             setSettingsStatus('默认输出语言已更新（下一轮生效）', 'ok');
         });
-        if (opt.sendKey) opt.sendKey.addEventListener('change', () => {
-            settings.aiSendKey = opt.sendKey.value === 'ctrl-enter' ? 'ctrl-enter' : 'enter';
-            saveSettings();
-            ctx.ui.updateSendState();
-        });
-        if (opt.longPaste) opt.longPaste.addEventListener('change', () => {
-            settings.aiLongPaste = ['off', 'attachment'].includes(opt.longPaste.value) ? opt.longPaste.value : 'off';
-            saveSettings();
-            setSettingsStatus('长文本粘贴方式已更新（下次粘贴生效）', 'ok');
-        });
-        // 显示方式：dock/fullscreen 持久化；float 是动作（打开独立窗口），选完回弹到已持久化档位
-        if (opt.displayMode) opt.displayMode.addEventListener('change', () => {
-            setMode(opt.displayMode.value);
-            refreshChatSettings();
-        });
-        if (opt.chatFont) {
-            opt.chatFont.addEventListener('input', () => setAIChatFont(opt.chatFont.value));
-        }
-        if (opt.chatFontVal) {
-            opt.chatFontVal.addEventListener('change', () => setAIChatFont(opt.chatFontVal.value));
-            opt.chatFontVal.addEventListener('keydown', (e: any) => {
-                if (e.key === 'Enter') {
-                    e.preventDefault();
-                    setAIChatFont(opt.chatFontVal.value);
-                }
-            });
-        }
-        const bindChatFontSelect = (node: any, key: any) => {
-            if (!node) return;
-            node.addEventListener('change', () => {
-                settings[key] = node.value || 'follow';
+        disposeDisplayBindings = installChatDisplayBindings({
+            controls: opt,
+            panel,
+            save: (key, value) => {
+                settings[key] = value;
                 saveSettings();
-                applyPanelSettings();
-            });
-        };
-        bindChatFontSelect(opt.chatFontEn, 'aiChatFontEn');
-        bindChatFontSelect(opt.chatFontCjk, 'aiChatFontCjk');
-        bindChatFontSelect(opt.chatFontCode, 'aiChatCodeFont');
-        if (panel) {
-            panel.addEventListener('wheel', (e: any) => {
-                if (!e.ctrlKey || e.altKey || e.metaKey || !e.deltaY) return;
-                e.preventDefault();
-                const step = e.deltaY < 0 ? 1 : -1;
-                setAIChatFont(aiClampInt(settings.aiChatFont, 10, 32, 14) + step, {deferSave: true});
-            }, {passive: false});
-        }
-        if (opt.showThinking) opt.showThinking.addEventListener('change', () => {
-            settings.aiShowThinking = !!opt.showThinking.checked;
-            saveSettings();
-            applyPanelSettings();
-        });
-        if (opt.alwaysCollapse) opt.alwaysCollapse.addEventListener('change', () => {
-            settings.aiAlwaysCollapse = !!opt.alwaysCollapse.checked;
-            saveSettings();
-            if (isOpen() && currentSession()) ctx.ui.renderMessages(true);
-            setSettingsStatus('过程区始终折叠：' + (opt.alwaysCollapse.checked ? '开' : '关'), 'ok');
-        });
-        if (opt.toolChainStyle) opt.toolChainStyle.addEventListener('change', () => {
-            // 只是呈现样式的切换：分组容器（.ai-chain）两种样式共用，改一个面板级 class 即可，
-            // 不需要重绘消息区（重绘会重启在跑的 spinner 相位）。
-            settings.aiToolChainStyle = opt.toolChainStyle.value === 'quote' ? 'quote' : 'card';
-            saveSettings();
-            applyPanelSettings();
-            setSettingsStatus('过程步骤样式：' + (settings.aiToolChainStyle === 'quote' ? '引用块' : '胶囊卡片'), 'ok');
-        });
-        if (opt.showUsage) opt.showUsage.addEventListener('change', () => {
-            settings.aiShowUsage = !!opt.showUsage.checked;
-            saveSettings();
-            applyPanelSettings();
-        });
-        if (opt.sessionRail) opt.sessionRail.addEventListener('change', () => {
-            settings.aiSessionRail = !!opt.sessionRail.checked;
-            saveSettings();
-            applyPanelSettings(); // 统一出口：落盘 + 广播 + 重绘（含滑轨显隐刷新）
-        });
-        if (opt.showQuotaPill) opt.showQuotaPill.addEventListener('change', () => {
-            settings.aiShowQuotaPill = !!opt.showQuotaPill.checked;
-            saveSettings();
-            applyPanelSettings();
-        });
-        if (opt.turnMetaAll) opt.turnMetaAll.addEventListener('change', () => {
-            settings.aiShowEveryTurnMeta = !!opt.turnMetaAll.checked;
-            saveSettings();
-            applyPanelSettings();
-            if (isOpen() && currentSession()) ctx.ui.renderMessages(true);
-        });
-        if (opt.contextSlim) opt.contextSlim.addEventListener('change', () => {
-            settings.aiContextSlim = !!opt.contextSlim.checked;
-            saveSettings();
-            // 瘦身只影响下次组装请求；立即刷新统计让用户看到开关效果
-            ctx.ui.updateContextCount();
-        });
-        if (opt.cognition) opt.cognition.addEventListener('change', () => {
-            settings.aiCognition = !!opt.cognition.checked;
-            saveSettings();
-            // 工具下发 / 注入按活设置读取，下一轮自动生效；守则两态随下一轮系统提示词切换
-            setSettingsStatus('认知索引：' + (opt.cognition.checked ? '已启用（AI 会在编码会话里维护 .cadt/cognition/）' : '已关闭'), 'ok');
-        });
-        if (opt.assistantCard) opt.assistantCard.addEventListener('change', () => {
-            settings.aiAssistantCard = !!opt.assistantCard.checked;
-            saveSettings();
-            applyPanelSettings();
-        });
-        if (opt.inlineWidgets) opt.inlineWidgets.addEventListener('change', () => {
-            settings.aiInlineWidgets = !!opt.inlineWidgets.checked;
-            saveSettings();
-            applyPanelSettings();
-        });
-        if (opt.todosExpanded) opt.todosExpanded.addEventListener('change', () => {
-            settings.aiTodosDefaultExpanded = !!opt.todosExpanded.checked;
-            saveSettings();
-            if (applyTodosCollapseDefault) applyTodosCollapseDefault();
-            setSettingsStatus('任务清单：默认' + (opt.todosExpanded.checked ? '展开' : '收起'), 'ok');
-        });
-        if (opt.autoCollapseEditor) opt.autoCollapseEditor.addEventListener('change', () => {
-            settings.aiAutoCollapseEditor = !!opt.autoCollapseEditor.checked;
-            saveSettings();
-            setSettingsStatus('AI 工作时收起编辑区：' + (opt.autoCollapseEditor.checked ? '开' : '关'), 'ok');
-        });
-        if (opt.expandEditorOnTab) opt.expandEditorOnTab.addEventListener('change', () => {
-            settings.editorExpandOnNewTab = !!opt.expandEditorOnTab.checked;
-            saveSettings();
-            setSettingsStatus('新标签页展开编辑区：' + (opt.expandEditorOnTab.checked ? '开' : '关'), 'ok');
+            },
+            status: setSettingsStatus,
+            // float 是打开独立窗口的动作，随后回填真实档位。
+            chooseMode: (mode) => { setMode(mode); refreshChatSettings(); },
+            fontSize: () => settings.aiChatFont,
+            changeFont: setAIChatFont,
+            apply: applyPanelSettings,
+            redrawIfVisible: () => { if (isOpen() && currentSession()) ctx.ui.renderMessages(true); },
+            refreshContext: () => ctx.ui.updateContextCount(),
+            refreshSend: () => ctx.ui.updateSendState(),
+            refreshTodos: () => { if (applyTodosCollapseDefault) applyTodosCollapseDefault(); },
         });
         if (opt.autoTitle) opt.autoTitle.addEventListener('change', () => {
             getConfig().autoTitle = !!opt.autoTitle.checked;
@@ -1546,6 +1509,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             const sec = getConfig().idleTimeoutSec;
             setSettingsStatus('响应空闲超时：' + (sec >= 60 ? (sec / 60) + ' 分钟' : sec + ' 秒'), 'ok');
         });
+        ensureToolParallelControls();
         if (opt.openLogs) opt.openLogs.addEventListener('click', openAILogDir);
         if (opt.approvedClear) opt.approvedClear.addEventListener('click', () => {
             // 「总是允许」有四个作用域：全局写路径 / 全局读根（工作区外读）/ 会话级压缩授权 /

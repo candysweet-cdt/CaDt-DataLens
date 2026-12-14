@@ -613,7 +613,10 @@ export function createAISessionPersistence(deps: AISessionPersistenceDeps) {
     async function reloadOnOpen(): Promise<AISessionLoadOutcome> {
         if (effectiveMode() === 'legacy') {
             // legacy 的「列表」就是旧缓存全量快照：重读一次并按原规则合并提交
-            return applyLoaded(loadLegacySessions(), 0);
+            const result = applyLoaded(loadLegacySessions(), 0);
+            // 两种存储模式都由控制器在提交时通知一次；面板不再二次消费 replaced。
+            if (result.status === 'replaced') deps.host.onReloadApplied(result);
+            return result;
         }
         if (!isLoaded()) return {status: 'skipped', reason: 'not-loaded'}; // bootstrap 结束后会自行刷新
         if (Date.now() - lastDiskLoadAt < DISK_RELOAD_THROTTLE_MS) return {status: 'unchanged', reason: 'throttled'};

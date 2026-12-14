@@ -60,6 +60,21 @@ const BASELINES = {
     'agent/ai-head-hud.ts': {keys: 23, render: 1, sibling: 0},
     // 提问适配器（B21）：状态在 state/ai-user-questions-service.ts，这里只剩 AI 域语义——
     // 三个视图收敛口（接管区 / 会话列表 / 倒计时）是必需的，其余是持久化 / 通知 / 停流。
+    'approval/approval-workflow.ts': {keys: 8, render: 0, sibling: 0},
+    'approval/command-review.ts': {keys: 4, render: 0, sibling: 0},
+    'approval/action-requests.ts': {keys: 3, render: 0, sibling: 0},
+    'chat/ai-message-hosts.ts': {keys: 4, render: 0, sibling: 0},
+    'chat/ai-message-viewport.ts': {keys: 3, render: 0, sibling: 0},
+    'chat/ai-message-notes.ts': {keys: 4, render: 0, sibling: 0},
+    'chat/ai-message-content.ts': {keys: 6, render: 0, sibling: 0},
+    'chat/ai-message-resubmit.ts': {keys: 7, render: 0, sibling: 0},
+    'chat/ai-input-stack.ts': {keys: 8, render: 0, sibling: 0},
+    'chat/ai-input-takeover.ts': {keys: 7, render: 0, sibling: 0},
+    'chat/ai-input-bindings.ts': {keys: 5, render: 0, sibling: 0},
+    'config/ai-settings-lifecycle.ts': {keys: 7, render: 0, sibling: 0},
+    'settings/ai-settings-controls.ts': {keys: 4, render: 0, sibling: 0},
+    'settings/ai-model-selection.ts': {keys: 8, render: 0, sibling: 0},
+    'settings/ai-settings-display.ts': {keys: 6, render: 0, sibling: 0},
     'approval/ai-user-questions.ts': {keys: 11, render: 3, sibling: 0},
     // 提问卡：草稿随 B21 交给窗口服务，新增 1 个 draftOf 读口（7 → 8）。
     'chat/ai-ask-cards.ts': {keys: 8, render: 0, sibling: 0},
@@ -147,6 +162,10 @@ const BASELINES = {
     'session/ai-session-reload.ts': {keys: 11, render: 0, sibling: 0},
     // B28：补水任务 / LRU 访问表 / 淘汰与列表刷新定时器。顶层 9 键，protect 是 11 个
     // 「活的保护来源」遍历口（根不再算保护集合），ui 组承担全部重绘（render 0）。
+    // 会话激活与展示沿用上批现存端口；登记实际宽度，不允许新增顶层能力。
+    'session/ai-session-activation.ts': {keys: 7, render: 0, sibling: 0},
+    'session/ai-session-presentation.ts': {keys: 4, render: 0, sibling: 0},
+    'session/ai-session-selection.ts': {keys: 7, render: 0, sibling: 0},
     'session/ai-session-hydration-controller.ts': {keys: 9, render: 0, sibling: 0},
     // B35：会话持久化控制器。9 键全是分组端口（store / registry / kv / sessions / guard /
     // host / ui / config / 可选的 listState）——渲染回调 0（UI 刷新经 host.onReloadApplied 转交），
@@ -323,6 +342,7 @@ const BASELINES = {
     // 76 → 78（同日）：+injectionPreview（三张注入卡预览的真实组装抽取）+ openPath（预览框里
     // AGENTS.md 占位链接点击打开原文件）。同为只读能力直传。
     // 78 → 79（2026-12-07 既存改动登记：+1 键，与展开编辑功能无关，随该批改动补基线）
+    'settings/ai-chat-display-bindings.ts': {keys: 12, render: 0, sibling: 0},
     'settings/ai-settings-dialog.ts': {keys: 79, render: 4, sibling: 2},
     // 51 → 52（2026-12-12）：+regenerateTitle（右键「更多 → 重新生成标题」直连标题模块的
     // 显式重算入口）。与 renameSession 同类的 E 类宿主动作直传，不写宿主状态、不持 DOM。
@@ -354,7 +374,8 @@ const BASELINES = {
     // 2026-12-09：+requestBridgeMailbox（跨 harness 开关的宿主执行体，与 requestDesktopControl 同类）。9 → 10。
     'tools/bundles/app-bundle.ts': {keys: 10, render: 0, sibling: 0},
     // 2026-12-06：hidden_browser_read 起止通知（HUD 即时刷新「读取中」行）→ 6 → 7。
-    'tools/bundles/browser-bundle.ts': {keys: 7, render: 0, sibling: 0},
+    // 2026-12-15：+queueImage（截图按会话消息队列顺序追加并带 sourceToolCallId，避免与落盘竞态）→ 7 → 8。
+    'tools/bundles/browser-bundle.ts': {keys: 8, render: 0, sibling: 0},
     'tools/bundles/cognition-bundle.ts': {keys: 5, render: 0, sibling: 1},
     'tools/bundles/command-bundle.ts': {keys: 8, render: 0, sibling: 0},
     'tools/bundles/env-bundle.ts': {keys: 3, render: 0, sibling: 0},
@@ -368,6 +389,7 @@ const BASELINES = {
     // 20 → 21（预测下一句：nextSuggestion 可选端口，未注入时行为不变）。
     // 21 → 22（账号分组轮换：accountRotation 可选端口——发送失败现场换成员重发 + 成功清连击，
     // docs/unfinished-plans/ai-api-key-rotation.md §3.2；未注入时行为不变）。
+    'turn/ai-turn-runtime.ts': {keys: 6, render: 0, sibling: 0},
     'turn/ai-round-runner.ts': {keys: 22, render: 0, sibling: 0},
     // R7：31 → 17（UI 7 事件 + 6 个端口 + 3 个纯函数改 import；getConfig 是新加的 B 类，
     // 模型解析需要它——键数没降到底是因为工具批次本来就读得少）。

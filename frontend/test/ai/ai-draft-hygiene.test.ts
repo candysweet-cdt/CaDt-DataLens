@@ -65,12 +65,13 @@ test('switchSession：同 id 重复切换保持输入区现场（不保存也不
 
 test('面板接线：dropComposerDraft 注入 composer 消费方', () => {
     // composerMod 从 let 改 const（它是句柄不是状态，S4 顺手纠的）
-    const composerCtx = sliceFunction(panel, 'const composerMod = createAIComposer({');
+    const input = stripTypes(read('../../src/ai/chat/ai-input-stack.ts'));
+    const composerCtx = sliceFunction(input, 'const composerMod = createAIComposer({');
     assert.match(composerCtx, /dropComposerDraft: \(sessionId\) => dropComposerDraft\(sessionId\)/);
     // 队列冲刷自方案 B 起不再经过输入区，队列模块也就不再需要草稿作废依赖：
     // 少一个消费方是有意的，不是漏注入
-    const queueCtxStart = panel.indexOf('const queueMod = createAIMessageQueue({');
+    const queueCtxStart = input.indexOf('const queueMod = createAIMessageQueue({');
     assert.notEqual(queueCtxStart, -1);
-    const queueCtx = panel.slice(queueCtxStart, panel.indexOf('});', queueCtxStart));
+    const queueCtx = input.slice(queueCtxStart, input.indexOf('});', queueCtxStart));
     assert.equal(queueCtx.includes('dropComposerDraft'), false, '冲刷不碰输入区，无需草稿补偿');
 });

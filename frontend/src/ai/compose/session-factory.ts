@@ -1,6 +1,6 @@
 // session-factory.ts：session 域的组合工厂（组合工厂改造 B3）。
 //
-// 承接「会话列表 / 前台会话切换 / 会话回退 / 输入框草稿 / 会话历史查询」五个模块的**装配**。
+// 装配列表、常规新建与工作区对齐、界面投影、前台切换、回退、输入框草稿与历史查询。
 // 它们在 `ai-panel.js` 里各自写死一段 deps 字面量（合计 197 行 / 88 个顶层键），其中大半是
 // 「惰性转发的宿主别名」与「解释为什么这样接线」的注释；搬进工厂后主文件只付一次端口成本。
 // **函数体仍在 `session/` 下的模块里**，本批一行不动（判据：一次只动一个变量——先证明装配
@@ -20,13 +20,15 @@
 //      原地编辑态）直接 import——宿主侧本来就是同一份 import，绕一圈只是多一个键。
 import {createAISessionList} from '../session/ai-session-list.ts';
 import {createAISessionNavigation} from '../session/ai-session-navigation.ts';
+import {createAISessionActivation, type AISessionActivationDeps} from '../session/ai-session-activation.ts';
+import {createAISessionPresentation, type AISessionPresentationDeps} from '../session/ai-session-presentation.ts';
 import {createAISessionRewind} from '../session/ai-session-rewind.ts';
 import {createAIComposerDrafts} from '../session/ai-composer-drafts.ts';
 import {createAISessionHistory} from '../session/ai-session-history.ts';
 // 纯函数与模块级状态：直连（与 `ai-panel.js` 用的是同一份实现）。
 import {sessionList} from '../session/ai-session-list-state.ts';
 import {workspaceKey as aiWorkspaceKey} from '../session/ai-session-scope.ts';
-import {nextSwitchSeq, isSwitchCurrent} from '../session/ai-session-inflight.ts';
+import type {createAISessionSelection} from '../session/ai-session-selection.ts';
 import {compactPreparationSessionId} from '../session/ai-compact-flow.ts';
 import {aiWorkspaceName, sessionsPending} from '../panel/pure-imports.ts';
 import {sessionMessageCount} from '../panel/pure-misc.ts';
@@ -63,8 +65,9 @@ export type SessionPorts = {
         windowPath: () => string;
         useDisk: () => boolean;
         viewRoot: () => string;
-        syncTo: (session: any) => any;
-        adopt: () => boolean;
+        open: AISessionActivationDeps['workspace']['open'];
+        multi: () => boolean;
+        errorText: (reason: unknown) => string;
         backing: (...args: any[]) => any;
     };
     /** 面板视图刷新与开关（切换会话后要跟着变的那批 UI）。 */
@@ -75,8 +78,7 @@ export type SessionPorts = {
         chipKind: () => string;
         /** 群聊 / 会话视图切换器（`groupBridge`）。 */
         group: () => any;
-        syncActiveUi: (...args: any[]) => any;
-        refreshUi: () => void;
+        chrome: Omit<AISessionPresentationDeps['chrome'], 'isOpen'>;
         hideChipsPop: () => void;
         setStickBottom: (value: boolean) => void;
     };
@@ -86,13 +88,16 @@ export type SessionPorts = {
         touch: (id: string) => void;
         evict: () => void;
         setActive: (id: string, reason: string) => void;
+        selection: AISessionActivationDeps['selection'];
+        creation: AISessionActivationDeps['creation'];
+        boot: Omit<AISessionPresentationDeps['boot'], 'adopt'>;
         syncWatch: (id: string) => void;
         syncModel: (session: any) => void;
         discardVirgin: (session: any) => void;
     };
     /** 流与压缩运行时：后台轮次的停止入口要靠这一组按会话判定。 */
     runtime: {
-        streams: Map<any, any>;
+        streams: ReadonlyMap<string, unknown>;
         /** 渲染窗口表（{start, len}）：与宿主 re-render 共管，只给一个写口与一个删口。 */
         renderWindows: Map<any, any>;
         stopGeneration: (...args: any[]) => any;
@@ -102,9 +107,6 @@ export type SessionPorts = {
         cancelCompactPreparation: (sessionId: string) => boolean;
         inboxWaiters: () => any;
         /** B13：会话级流的镜像与回合状态广播（宿主持有）。 */
-        syncView: () => any;
-        onTurnState: (running: boolean, sessionId: string, isCurrent: boolean) => void;
-        clearUnread: (session: any) => void;
     };
     /** 写权租约与磁盘日志（回退是安全路径：没有租约就不裁历史）。 */
     lease: {
@@ -155,7 +157,8 @@ export type SessionPorts = {
     };
     /** 待生效状态（宿主自持；切会话的并发守卫靠 `switchId` 的读回）。 */
     pending: {
-        switchId: {get: () => string; set: (id: string) => void};
+        switchId: ReturnType<typeof createAISessionSelection>['switchId'];
+        seq: ReturnType<typeof createAISessionSelection>['seq'];
         edit: {set: (value: any) => void};
     };
     /** 消息队列与通知。 */
@@ -187,12 +190,11 @@ export type SessionDomain = {
     defaultModelEntry: () => any;
     defaultProfile: () => any;
     pushArchivedMessages: (session: any, moved: any[]) => number;
-    notifyTurnState: (running: boolean, sessionId: string, isCurrent: boolean) => void;
-    attachStream: (next: any) => any;
-    detachStream: (next: any) => void;
     flashTurnStartFailure: (result: any, opts?: any) => void;
     sessionList: any;
     sessionNavigation: any;
+    activation: ReturnType<typeof createAISessionActivation>;
+    presentation: ReturnType<typeof createAISessionPresentation>;
     sessionRewind: any;
     composerDrafts: any;
     sessionHistory: any;
@@ -366,10 +368,54 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         },
     });
 
+    // 归属、草稿、订阅和切换只复用本窗口现有端口；构造时不读取面板、输入框或编排视图。
+    const activation = createAISessionActivation({
+        sessions: {
+            pending: sessionsPending, current: ports.sessions.current, visible: ports.actions.getVisibleSessions,
+            busy: id => ports.isBusy(id, {}), isVirgin: ports.composer.isVirgin,
+            discardVirgin: ports.lifecycle.discardVirgin,
+        },
+        workspace: {
+            windowPath: ports.workspace.windowPath, pathOf: ports.workspace.pathOf, viewRoot: ports.workspace.viewRoot,
+            open: ports.workspace.open, multi: ports.workspace.multi, name: aiWorkspaceName, errorText: ports.workspace.errorText,
+        },
+        selection: ports.lifecycle.selection,
+        drafts: composerDrafts,
+        creation: ports.lifecycle.creation,
+        effects: {
+            persist: ports.persist.sessions, saveConfig: ports.persist.config,
+            clearEdit: () => ports.pending.edit.set(null),
+            switchTo: (id, origin) => sessionNav.switchTo(id, origin),
+            logCreation: session => ports.host.logActivity('ai.session', session.id,
+                {op: 'create', title: session.title || ''}, {actor: 'user', source: 'user'}),
+        },
+        view: {
+            showSession: () => {
+                const group = ports.view.group();
+                if (group.getPanelView() !== 'session') group.setPanelView('session');
+            },
+            typing: () => !!(el.input && String(el.input.value || '').trim()) || composer().getAttachments().length > 0,
+            focus: () => el.input?.focus(), flash: ports.host.flash,
+            renderList: () => sessionListMod.renderSessionList(),
+            reveal: session => sessionListMod.revealSession(session.id, session),
+            sync: () => presentation.syncActiveSessionUI(),
+        },
+    });
+
+    const presentation = createAISessionPresentation({
+        ui: ports.ui,
+        sessions: {
+            current: ports.sessions.current, list: ports.sessions.list, activeId: ports.sessions.activeId,
+            syncWatch: ports.lifecycle.syncWatch, evict: ports.lifecycle.evict,
+        },
+        chrome: {...ports.view.chrome, isOpen: ports.view.isOpen},
+        boot: {...ports.lifecycle.boot, adopt: activation.adoptWorkspaceSession},
+    });
+
     // ---------- 前台会话切换（ai-session-navigation）----------
     // 六个切换入口的收口处：世代令牌 / 草稿 / 支线重定向。三个宿主状态走 getter/setter。
     const sessionNav = createAISessionNavigation({
-        seq: {next: () => nextSwitchSeq(), isCurrent: (seq: number) => isSwitchCurrent(seq)},
+        seq: ports.pending.seq,
         sessions: {
             list: () => sessionList(),
             byId: (sid: string) => ports.sessions.byId(sid),
@@ -377,8 +423,8 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         },
         hydrate: (session: any) => ports.lifecycle.ensureLoaded(session),
         workspace: {
-            syncTo: (session: any) => ports.workspace.syncTo(session),
-            adopt: () => ports.workspace.adopt(),
+            syncTo: activation.syncWorkspaceToSession,
+            adopt: activation.adoptWorkspaceSession,
         },
         drafts: {
             save: (sid: string) => composerDrafts.save(sid),
@@ -396,8 +442,8 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         },
         ui: {
             renderList: () => sessionListMod.renderSessionList(),
-            syncActiveUi: () => ports.view.syncActiveUi(),
-            refreshUi: () => ports.view.refreshUi(),
+            syncActiveUi: () => presentation.syncActiveSessionUI(),
+            refreshUi: presentation.refreshSessionUI,
             hideChipsPop: () => ports.view.hideChipsPop(),
             viewOf: () => ports.view.group().getPanelView(),
             setPanelView: (view: string) => ports.view.group().setPanelView(view),
@@ -411,10 +457,7 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
                 return typeof outlet === 'function' ? (info: any) => outlet(info) : undefined;
             },
         },
-        pendingSwitch: {
-            get: () => ports.pending.switchId.get(),
-            set: (sid: string) => { ports.pending.switchId.set(sid); },
-        },
+        pendingSwitch: ports.pending.switchId,
         pendingEdit: {set: (edit: any) => { ports.pending.edit.set(edit); }},
         chipsPop: {kind: () => ports.view.chipKind()},
         persistSessions: () => ports.persist.sessions(),
@@ -482,37 +525,12 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         return overflow;
     }
 
-    function notifyTurnState(running: boolean, sessionId: string, isCurrent: boolean): void {
-        if (!ports.runtime.onTurnState) return;
-        try { ports.runtime.onTurnState(!!running, sessionId || '', !!isCurrent); } catch (e) {}
-    }
-
-    function attachStream(next: any): any {
-        ports.runtime.streams.set(next.sessionId, next);
-        // 正在看的会话开始新一轮：上一轮留下的「已完成未查看」已经没有意义，
-        // 否则列表里会先显示绿点、要等用户再点一次条目才变成运行中。
-        const viewed = ports.sessions.current();
-        if (viewed && viewed.id === next.sessionId) ports.runtime.clearUnread(viewed);
-        ports.runtime.syncView();
-        ports.runtime.onTurnState(true, next.sessionId, !!(viewed && viewed.id === next.sessionId));
-        return next;
-    }
-
-    function detachStream(next: any): void {
-        if (next && ports.runtime.streams.get(next.sessionId) === next) ports.runtime.streams.delete(next.sessionId);
-        ports.runtime.syncView();
-        if (next) {
-            const viewed = ports.sessions.current();
-            ports.runtime.onTurnState(false, next.sessionId, !!(viewed && viewed.id === next.sessionId));
-        }
-    }
-
     function flashTurnStartFailure(result: any, opts?: any): void {
         const text = ports.host.turnStartFailureText(result, opts);
         if (text) ports.host.flash(text, true);
     }
 
-    return {sessionList: sessionListMod, sessionNavigation: sessionNav, sessionRewind, composerDrafts, sessionHistory,
+    return {sessionList: sessionListMod, sessionNavigation: sessionNav, activation, presentation, sessionRewind, composerDrafts, sessionHistory,
         defaultModelEntry, defaultProfile, pushArchivedMessages,
-        notifyTurnState, attachStream, detachStream, flashTurnStartFailure};
+        flashTurnStartFailure};
 }

@@ -22,6 +22,7 @@ export function createAIScrollLayout(deps: AIScrollLayoutDeps) {
     let scrollLastTop = 0;
     // 留白二次校准的帧句柄：底部浮层一次性长高（展开任务清单、审批卡首帧）时，这一帧量到的
     // 盒高可能还没定型，下一帧再校一次。校完没变化就不再排。
+    let disposed = false;
     let underflowResyncRaf = 0;
 
     // 消息区滚动条槽宽交给 CSS：.ai-bottom-stack::before 用它让位。堆叠区 z-index 高于消息区，若铺底整块铺满就会把滚动条
@@ -105,6 +106,7 @@ export function createAIScrollLayout(deps: AIScrollLayoutDeps) {
     // 刷新统一走 positionOverlays （todos/警告条渲染、会话切换、窗口缩放都会调它），打字增行走 input 事件。
     // 不用 ResizeObserver：部分宿主（IAB 节流渲染帧）不派发 RO 回调。
     function syncMessagesUnderflow() {
+        if (disposed) return;
         const {el, panel} = deps.nodes();
         // 头部实测高度写给面板：底部堆叠区的 max-height 以「头部工具行以下」为界，
         // 面板极矮时堆叠区（输入区 + 铺底）不再压住头部（会话标题 / 智能体团队 / 终端）
@@ -138,7 +140,14 @@ export function createAIScrollLayout(deps: AIScrollLayoutDeps) {
         syncScrollbarGutter();
     }
 
+    function dispose() {
+        disposed = true;
+        if (underflowResyncRaf) cancelAnimationFrame(underflowResyncRaf);
+        underflowResyncRaf = 0;
+    }
+
     return {
+        dispose,
         syncScrollbarGutter,
         scrollToBottom,
         messagesBottomGap,

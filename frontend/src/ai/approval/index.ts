@@ -45,3 +45,7 @@ export type {AIUserQuestions, AIUserQuestionsDeps, AIAskEntryView} from './ai-us
 // 命令审批判定链（run_command / terminal 的执行前闸门，安全路径）。
 export {createAICommandGate} from './command-run-gate.ts';
 export type {AICommandGate, AICommandGateDeps} from './command-run-gate.ts';
+
+// 面板的审批组合根；下游只使用领域入口，不依赖内部登记簿实现。
+export {createApprovalWorkflow} from './approval-workflow.ts';
+export type {ApprovalWorkflowDeps} from './approval-workflow.ts';

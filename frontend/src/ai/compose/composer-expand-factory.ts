@@ -38,9 +38,10 @@ export type ComposerExpandFactoryDeps = {
 export function createAIComposerExpandDomain(deps: ComposerExpandFactoryDeps) {
     // 展开编辑标签页宿主表：附件变化时通知重绘（正文以 textarea 为真源，不走此路）
     const hosts = new Map<string, Set<ExpandHost>>();
+    let disposed = false;
 
     function registerHost(sessionId: string, host: ExpandHost): void {
-        if (!sessionId || !host) return;
+        if (disposed || !sessionId || !host) return;
         let set = hosts.get(sessionId);
         if (!set) {
             set = new Set();
@@ -124,5 +125,10 @@ export function createAIComposerExpandDomain(deps: ComposerExpandFactoryDeps) {
         registerHost,
         unregisterHost,
         notifyHosts,
+        dispose: () => {
+            disposed = true;
+            hosts.clear();
+            bridge.dispose();
+        },
     };
 }

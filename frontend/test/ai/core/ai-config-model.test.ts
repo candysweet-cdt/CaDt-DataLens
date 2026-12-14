@@ -397,7 +397,9 @@ test('接线护栏：max_tokens 自动降档事件跨 Go / main.js / ai-panel.ts
         'main.js 必须订阅降档事件，否则 Go 侧 emit 无人接收');
     assert.ok(hasEventBranch(stripTypes(read('../../../src/ai/ai-panel.ts')), readEventHandlers(), 'ai-param-adjust'),
         'ai-panel.ts（case 分支）或 ai-stream-event-handlers.ts（handler 表）缺 ai-param-adjust 的处理体');
-    assert.match(stripTypes(read('../../../src/ai/ai-panel.ts')), /applyOutputWindowLimit\(/,
+    assert.match(stripTypes(read('../../../src/ai/ai-panel.ts')), /handleParamAdjust:\s*createOutputLimitFeedback\(/,
+        '面板要把降档事件交给模型设置反馈端口');
+    assert.match(stripTypes(read('../../../src/ai/config/ai-output-limit-feedback.ts')), /applyOutputWindowLimit\(/,
         '输出窗口回写必须走单一纯函数');
 });
 

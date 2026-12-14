@@ -24,7 +24,9 @@ test('ai-stop-options.js：触发条件同时要求有在飞流 + running backgr
 
 test('ai-stop-options.js：按钮点击只停主会话，透传 keepBackground:true', () => {
     assert.match(mod, /btn\.textContent = '仅停止主会话'/, '实体按钮文案');
-    const click = mod.match(/btn\.addEventListener\('click', \(\) => \{[\s\S]*?\n    \}\);/);
+    assert.match(mod, /btn\.addEventListener\('click', onMainOnly\);/);
+    assert.match(mod, /btn\.removeEventListener\('click', onMainOnly\);/);
+    const click = mod.match(/function onMainOnly\(\) \{[\s\S]*?\n    \}/);
     assert.ok(click, '按钮 click 监听应存在');
     assert.match(click[0], /stopGeneration\(undefined, true, \{keepBackground: true\}\)/,
         'byUser=true 保持 stop 生命周期语义，keepBackground 保留后台子代理');
@@ -49,9 +51,12 @@ test('ai-stop-options.js：悬浮期间摘掉 data-tip，关闭后恢复（避�
 });
 
 test('ai-panel.ts：停止按钮默认点击行为零变化 + 创建悬浮选项（依赖走 getter）', () => {
-    assert.match(panel, /el\.stop\.addEventListener\('click', \(\) => stopGeneration\(undefined, true\)\)/,
-        '默认点击仍是 stopGeneration(undefined, true)，不传第三参');
-    assert.match(panel, /createStopOptions\(\{/, '创建悬浮选项');
+    const bindings = stripTypes(read('../../src/ai/chat/ai-input-bindings.ts'));
+    assert.match(bindings, /el\.stop\.addEventListener\('click', stopAll\)/);
+    assert.match(bindings, /function stopAll\(\) \{ stop\.stopGeneration\(undefined, true\); \}/);
+    assert.match(bindings, /createStopOptions\(\{stopBtn: el\.stop, \.\.\.stop\}/);
+    assert.match(bindings, /el\.stop\?\.removeEventListener\('click', stopAll\)/);
+    assert.match(panel, /stopGeneration: \(\.\.\.args\) => stopGeneration\(\.\.\.args\)/);
     assert.match(panel, /runningBackgroundCountOf: \(id\) => subagentsMod\.runningBackgroundCountOf\(id\)/,
         '后台子代理数经 subagentsMod 惰性转发');
     assert.match(panel, /hasLiveStream: \(\) =>/, '在飞流判定走 getter');

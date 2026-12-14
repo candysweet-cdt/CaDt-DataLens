@@ -245,7 +245,7 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
         openComposerExpandTab: (...args: any[]) => host.openComposerExpandTab(...args),
         // G6 面板化：群聊视图挂载与群切换枢纽。host.aiGroupView 在本函数后段才创建，
         // 用惰性闭包取最新值；groupHub 供面板更多菜单与群聊视图切换弹层共用。
-        mountGroupChatView: (spec: any, host: any) => (host.aiGroupView ? host.aiGroupView.mountPanel(spec, host) : null),
+        mountGroupChatView: (spec: any, container: HTMLElement) => (host.aiGroupView ? host.aiGroupView.mountPanel(spec, container) : null),
         groupHub: {
             list: () => (host.aiGroupRuntime ? host.aiGroupRuntime.groupList() : []),
             open: (groupId: any, title: any) => {
@@ -343,7 +343,7 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
                 : false),
         },
         flash: host.flash,
-        copyText: host.copyText,
+        copyText: (...args: any[]) => host.copyText(...args),
         // AI 消息里的 svg / html 围栏按设置渲染成内联可视化卡片；其它 Markdown 视图不传该开关。
         // opts.widgets=false 供思考链调用：思考里的围栏只是 AI 推理时写的代码示例，不是要渲染的图，
         // 且可视化卡片的 mount 只针对最终回答，思考里的占位永远不会挂载，会一直卡在「正在生成可视化…」。
@@ -356,7 +356,7 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
         }),
         // AI 回答里的 ```mermaid 围栏占位渲染（功能验证报告 §1.3.3：原来占位无人渲染，图直接消失）
         renderMermaidBlocks: host.renderMermaidBlocks,
-        openExternal: host.openExternalUrl,
+        openExternal: (...args: any[]) => host.openExternalUrl(...args),
         // AI 回答正文里的 http(s) 链接用内置浏览器标签页打开（而非 target=_blank 弹裸 WebView2 窗口）。
         // 箭头函数延迟求值：host.openBrowserTab 在 bridgeUI 解构（约 7342 行）后才可用，直接传会 TDZ。
         openBrowserTab: (url: any) => host.openBrowserTab(url, ''),
@@ -374,7 +374,7 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
             }
             host.openSettings(pane, preset);
         },
-        setDragCursor: host.setDragCursor,
+        setDragCursor: (...args: any[]) => host.setDragCursor(...args),
         openVirtualDoc: (...args: any[]) => host.openVirtualDoc(...args),
         commandOutput: (id: any, handlers: any) => {
             const off = () => {

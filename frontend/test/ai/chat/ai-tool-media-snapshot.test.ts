@@ -1,7 +1,7 @@
 // ai-tool-media-snapshot.test.ts：工具图片队列 + 守卫执行前后指纹采集（ai/chat/ai-tool-media-snapshot.ts）。
 // 覆盖四件容易坏的事：① 队列只在 flush 时挂上消息并落盘（提前 push 会被 OpenAI 拒收整轮）；
 // ② 采集同时看得见队列增量与直接 push 的消息增量，且只读不消费（flush 照常把队列挂上）；
-// ③ 页面状态只对 browser_* / hidden_browser_read 取，无标签 / 查询失败一律降级为 null；
+// ③ 页面状态只对可见 browser_* 取，无标签 / 查询失败一律降级为 null；
 // ④ 无会话时 begin/attach 不抛错、返回空指纹（守卫按旧口径记账）。
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -70,7 +70,7 @@ test('采集：无会话时 begin/attach 不抛错，返回空指纹', async () 
     assert.equal(page, null);
 });
 
-test('页面状态：只对 browser_* 与 hidden_browser_read 取，其它工具零查询', async () => {
+test('页面状态：隐藏读取不应取得可见标签状态，其它工具零查询', async () => {
     const calls: any[] = [];
     const {media} = makeMedia(async (tabId: any) => {
         calls.push(tabId);
@@ -82,9 +82,9 @@ test('页面状态：只对 browser_* 与 hidden_browser_read 取，其它工具
     const [, clickPage] = await media.attach('browser_click', base);
     const [, hiddenPage] = await media.attach('hidden_browser_read', base);
     assert.equal(readPage, null, '非浏览器工具不许白加一次状态查询');
-    assert.deepEqual(calls, ['tab-1', 'tab-1'], '只有两个浏览器工具查询了状态');
+    assert.deepEqual(calls, ['tab-1'], '隐藏读取不得查询可见标签状态');
     assert.deepEqual(clickPage, {title: 'T', url: 'https://example.com'});
-    assert.deepEqual(hiddenPage, {title: 'T', url: 'https://example.com'});
+    assert.equal(hiddenPage, null);
 });
 
 test('页面状态：无标签返回 null 不查询；查询抛错也降级为 null（不弄坏工具执行）', async () => {

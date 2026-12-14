@@ -4,7 +4,8 @@
 //   ① 流被顶替 / 已停止 → 不再跑批次，已起跑的要结算（settleInterruptedTool）；
 //   ② 工具执行只走一个入口（executeTool），插桩与白名单判定不在这里重写；
 //   ③ 参数彻底不可修的调用不执行，把错误当工具结果回给模型；
-//   ④ 并发只发生在「只读且路径在工作区内」的相邻调用之间，messages 顺序仍等于调用顺序；
+//   ④ 并发只发生在资源不冲突的连续调用之间（读-读 / 不同路径的读写 / 无路径网络只读可并发，
+//      同路径或父子路径的读写/写写必须串行），messages 顺序仍等于调用顺序；
 //   ⑤ 批次收尾固定顺序：图片消息 → 清单催促 → 通知折叠 → 新占位 → 下一轮请求。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -120,10 +121,10 @@ test('执行中流被停止 → 结算在跑的工具且不再继续批次', asy
         w.s.stopped = true;
         return 'done';
     };
-    // 第二个用写类工具：它会落在独立的串行组里（只读调用才会被并进同一组），
+    // 第二个写同一路径：读写同路径资源冲突，会落在独立的串行组里（不同路径现在是可并发的），
     // 这样「停止后不再进入下一组」才可观测。
     await w.round.handleToolRound(w.s,
-        [call('c1', 'read_file', '{"path":"a.txt"}'), call('c2', 'write_file', '{"path":"b.txt"}')], new Map());
+        [call('c1', 'read_file', '{"path":"a.txt"}'), call('c2', 'write_file', '{"path":"a.txt"}')], new Map());
     assert.equal(w.calls.exec.length, 1, '停止后第二个调用不得再跑');
     assert.equal(w.calls.settled, 'read_file', '在跑的工具要交给 settleInterruptedTool');
     assert.equal(w.calls.started.length, 0, '停止后不再起下一轮');
@@ -135,4 +136,26 @@ test('工具执行抛错 → 记错误结果，不进下一轮（流身份仍在
     const msg = w.session.messages.find((m) => m.role === 'tool');
     assert.equal(msg.status, 'error');
     assert.match(String(msg.content), /boom/);
+});
+
+test('工具批次按 AI 配置的并发等级上限切批', async () => {
+    const probes = {active: 0, maxActive: 0};
+    const slowTool = async (name) => {
+        probes.active += 1;
+        probes.maxActive = Math.max(probes.maxActive, probes.active);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        probes.active -= 1;
+        return 'RESULT-' + name;
+    };
+    const twoReads = [call('c1', 'read_file', '{"path":"a.txt"}'), call('c2', 'read_file', '{"path":"b.txt"}')];
+
+    const limited = makeWorld({getConfig: () => ({toolParallelLiteRead: 1}), executeTool: slowTool});
+    await limited.round.handleToolRound(limited.s, twoReads, new Map());
+    assert.equal(probes.maxActive, 1, '配置上限 1 时两个读必须串行');
+
+    probes.active = 0;
+    probes.maxActive = 0;
+    const unlimited = makeWorld({executeTool: slowTool});
+    await unlimited.round.handleToolRound(unlimited.s, twoReads, new Map());
+    assert.equal(probes.maxActive, 2, '缺省配置下两个读并发');
 });

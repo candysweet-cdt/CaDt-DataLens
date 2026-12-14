@@ -216,7 +216,7 @@ export type AISessionListDeps = {
     showContextMenu: (items: unknown[], x: number, y: number) => void;
     showSessionDiagnostics: (session: SessionLike) => void;
     stopSessionTurn: (sessionId: string) => void;
-    streams: Map<string, unknown>;
+    streams: ReadonlyMap<string, unknown>;
     switchSession: (sessionId: string, reason: string) => Promise<unknown> | void;
     toggleSessionPin: (session: SessionLike) => void;
     vacuumSessionArchive: (session: SessionLike) => void;

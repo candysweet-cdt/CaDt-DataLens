@@ -43,7 +43,9 @@ const MIN_CHECKED = 150;
 
 /** 需要扫描调用点的文件：主文件 + 组合工厂 + 组合根（目录不存在时只有主文件）。 */
 function callSiteFiles() {
-    const files = [PANEL];
+    const files = [PANEL, join(AI_DIR, 'chat', 'ai-input-stack.ts'), join(AI_DIR, 'chat', 'ai-input-takeover.ts')];
+    files.push(join(AI_DIR, 'settings', 'ai-model-selection.ts'), join(AI_DIR, 'settings', 'ai-settings-controls.ts'),
+        join(AI_DIR, 'config', 'ai-settings-lifecycle.ts'));
     if (existsSync(COMPOSE_DIR)) {
         for (const name of readdirSync(COMPOSE_DIR)) {
             if (name.endsWith('.ts') && !name.endsWith('.d.ts') && !name.endsWith('.test.ts')) {
@@ -51,7 +53,7 @@ function callSiteFiles() {
             }
         }
     }
-    files.push(MAIN);
+    files.push(MAIN, join(AI_DIR, 'settings', 'ai-settings-dialog.ts'));
     if (existsSync(EDITOR_GROUPS)) files.push(EDITOR_GROUPS);
     return files;
 }
@@ -332,4 +334,18 @@ test('会话持久化控制器：主文件只构造一次，必填端口逐个�
     for (const key of ['store', 'registry', 'guard']) {
         assert.ok(sites[0].keys.includes(key), '控制器调用点缺少 ' + key + ' 端口');
     }
+});
+
+test('设置页展示绑定：唯一挂载点纳入扫描，缺少保存命令时对账确实失败', () => {
+    const dialog = join(AI_DIR, 'settings', 'ai-settings-dialog.ts');
+    assert.ok(callSiteFiles().includes(dialog));
+    const file = join(AI_DIR, 'settings', 'ai-chat-display-bindings.ts');
+    const contract = collectFactories(file).find((f) => f.name === 'installChatDisplayBindings');
+    assert.ok(contract);
+    const code = strip(readFileSync(dialog, 'utf8'));
+    assert.equal(callSitesOf(code, contract.name).length, 1);
+    const changed = code.replace('save: (key, value)', 'wrongSave: (key, value)');
+    const [broken] = callSitesOf(changed, contract.name);
+    assert.deepEqual(contract.keys.filter((key) => !contract.optional.has(key) && !broken.keys.includes(key)), ['save']);
+    assert.match(code, /disposeDisplayBindings\?\.\(\);[\s\S]*disposeDisplayBindings = installChatDisplayBindings\(/);
 });

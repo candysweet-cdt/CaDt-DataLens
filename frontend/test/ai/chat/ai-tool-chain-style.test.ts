@@ -33,14 +33,15 @@ test('设置页：控件、节点表、回填、写入四处齐全', () => {
     assert.match(html, /<option value="quote">/, '下拉缺少「引用块」选项');
     assert.match(refs, /toolChainStyle:\s*document\.getElementById\('ai-opt-tool-chain-style'\)/, 'opt 表缺条目');
     assert.match(dialog, /opt\.toolChainStyle\.value = settings\.aiToolChainStyle === 'quote' \? 'quote' : 'card'/, '缺回填');
-    assert.match(dialog, /opt\.toolChainStyle\.addEventListener\('change'/, '缺写入');
+    assert.match(read('src/ai/settings/ai-chat-display-bindings.ts'), /select\(opt\.toolChainStyle,/, '缺写入');
 });
 
 // ---- 面板级 class：样式唯一入口 ----
 
 test('面板级 class：applyPanelSettings 按设置切 ai-tool-chain-quote', () => {
     const panel = read('src/ai/ai-panel.ts');
-    assert.match(panel, /classList\.toggle\('ai-tool-chain-quote', settings\.aiToolChainStyle === 'quote'\)/,
+    assert.match(panel, /createAISettingsDisplay\(\{/);
+    assert.match(read('src/ai/settings/ai-settings-display.ts'), /classList\.toggle\('ai-tool-chain-quote', settings\.aiToolChainStyle === 'quote'\)/,
         '面板未按设置切引用块 class（样式会全部失效）');
     assert.match(panel, /view:\s*\{isOpen, renderMessages, saveSettings, applyPanelSettings\}/,
         '菜单域拿不到 applyPanelSettings，菜单里切换不会立即生效');

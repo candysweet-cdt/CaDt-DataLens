@@ -1,0 +1,93 @@
+// 主窗口控制请求和资源变更分别接线。onWindow 只收发给本窗的命令；
+// onWorkspace 只驱动聚焦目录；保护监听不能随聚焦根切走而失效。
+import type {WindowEvents} from './window-lifetime.ts';
+
+type WindowCommandDeps = {
+    appEvents: Pick<WindowEvents, 'onWindow'>;
+    openSettings: (pane: string) => void;
+    openTargets: (targets: any) => void;
+    handleNotifyActivation: (payload: unknown) => void;
+    openMemo: (locator: unknown) => void;
+    openTerminal: () => void;
+    handleReuseSessionRequest: (req: any) => Promise<string>;
+    reply: (id: string, status: 'ok' | 'mismatch') => unknown;
+};
+
+export function installWindowCommands(deps: WindowCommandDeps) {
+    const {appEvents} = deps;
+    appEvents.onWindow('app-open-settings', pane => deps.openSettings(String(pane || 'models')));
+    appEvents.onWindow('open-targets', targets => deps.openTargets(targets));
+    appEvents.onWindow('ai-notify-activate', payload => deps.handleNotifyActivation(payload));
+    appEvents.onWindow('app-open-memo', locator => deps.openMemo(locator));
+    appEvents.onWindow('app-open-terminal', () => deps.openTerminal());
+
+    // reqId 由 Go 每次投递单独分配。只对有回执的复用请求去重：
+    // CLI 启动转发没有 reqId，即使同一会话也要每次都能再次定位。
+    const pending = new Set<string>();
+    const answered = new Set<string>();
+    appEvents.onWindow('app-open-ai-session', async req => {
+        const id = req?.reqId;
+        if (id && (pending.has(id) || answered.has(id))) return;
+        if (id) pending.add(id);
+        let status: 'ok' | 'mismatch' = 'mismatch';
+        try {
+            if (await deps.handleReuseSessionRequest(req) === 'ok') status = 'ok';
+        } catch (e) {
+            console.error('app-open-ai-session: 切换会话失败', e);
+        }
+        if (!id) return;
+        pending.delete(id);
+        // 仅保留最近一小段已完成请求，迟到的重复投递不能再次切走用户的会话。
+        answered.add(id);
+        if (answered.size > 128) answered.delete(answered.values().next().value!);
+        try { await deps.reply(id, status); }
+        catch (e) { console.warn('跨窗会话回执失败', e); }
+    });
+}
+
+type WorkspaceEventsDeps = {
+    appEvents: Pick<WindowEvents, 'onApp' | 'onWorkspace'>;
+    currentRoot: () => string;
+    currentExplorer: () => {handleExternalChanges?: Handler} | null;
+    handleExternalDocChanges: Handler;
+    attributePluginServiceWrites: Handler;
+    onMemoChange: Handler;
+    onMemoResource: Handler;
+    emitPluginChange: (root: string, payload: unknown) => void;
+    panel: () => {handleResourceChange?: Handler; handleBridgeResourceChange?: Handler} | null;
+    guard: () => {handleWorkspaceEvent: Handler} | null;
+    currentWatchRoot: () => string;
+    normalizeWsKey: (root: string) => string;
+    hasRoot: (key: string) => boolean;
+};
+type Handler = (payload: any) => unknown;
+
+export function installWorkspaceEvents(deps: WorkspaceEventsDeps) {
+    const {appEvents} = deps;
+    appEvents.onWorkspace('workspace-changed', deps.currentRoot, payload => {
+        deps.currentExplorer()?.handleExternalChanges?.(payload);
+        deps.handleExternalDocChanges(payload);
+        // 写盘归因只补提示，不能取代文档重载/冲突判定。
+        deps.attributePluginServiceWrites(payload);
+        deps.onMemoChange(payload);
+        deps.emitPluginChange(deps.currentRoot(), payload);
+    });
+    // 防破坏监听还需接收切走后仍在保护的旧根，不接其他窗口的陌生根。
+    appEvents.onApp('workspace-changed', payload => {
+        if (!payload?.root) return;
+        const key = deps.normalizeWsKey(payload.root);
+        if (!key || (key !== deps.normalizeWsKey(deps.currentWatchRoot()) && !deps.hasRoot(key))) return;
+        deps.guard()?.handleWorkspaceEvent(payload);
+    });
+    appEvents.onApp('resource-changed', payload => {
+        deps.onMemoResource(payload);
+        const panel = deps.panel();
+        panel?.handleResourceChange?.(payload);
+        panel?.handleBridgeResourceChange?.(payload);
+        // 独立 ResourceWatcher 直接提供根和增删分类。不可只转发 paths。
+        if (payload?.kind === 'wipeguard' && payload.key) {
+            const {key: root, paths, removed, present, overflow} = payload;
+            deps.guard()?.handleWorkspaceEvent({root, paths, removed, present, overflow});
+        }
+    });
+}

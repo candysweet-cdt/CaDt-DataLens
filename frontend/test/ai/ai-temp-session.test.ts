@@ -12,6 +12,7 @@ import {stripTypes} from '../_helpers/source-normalize.ts';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = stripTypes(read('../../src/ai/ai-panel.ts'));
+const activation = read('../../src/ai/session/ai-session-activation.ts');
 // B35：旧存储（legacy 加载 / 写盘）与磁盘结果合并已迁进 session/ai-session-persistence.ts，按新落点断言。
 const persistence = read('../../src/ai/session/ai-session-persistence.ts');
 // N2 起 normalizeSession 在 session/ai-session-normalize.ts（TS，参数带类型标注）
@@ -148,15 +149,15 @@ test('normalizeSession 读回 temp 标记（只认 === true）', () => {
 });
 
 test('临时会话不被吸附到工作区：adopt / sync / 空会话复用三处守卫', () => {
-    const adopt = sliceFunction(panel, 'function adoptWorkspaceSession()');
+    const adopt = sliceFunction(activation, 'function adoptWorkspaceSession()', '\n    async function ');
     assert.match(adopt, /isUnboundSession\(current\)/, '否则会被 bind 成工作区会话');
 
-    const sync = sliceFunction(panel, 'async function syncWorkspaceToSession(session)');
+    const sync = sliceFunction(activation, 'async function syncWorkspaceToSession(');
     assert.match(sync, /isUnboundSession\(session\)/, '否则切过去会把会话绑到当前工作区');
 
-    const create = sliceFunction(panel, 'function newSession()');
+    const create = sliceFunction(activation, 'function newSession()');
     assert.match(create, /!isUnboundSession\(current\)/, '当前空临时/无工作区会话不能被「新建会话」复用');
-    assert.match(create, /\.filter\(\(item\) => !isUnboundSession\(item\)\)/, '列表里的空临时/无工作区会话不参与复用');
+    assert.match(create, /\.filter\(item => !isUnboundSession\(item\)\)/, '列表里的空临时/无工作区会话不参与复用');
 });
 
 test('磁盘重读不把临时会话弄丢、也不把它当「别处删了」', () => {

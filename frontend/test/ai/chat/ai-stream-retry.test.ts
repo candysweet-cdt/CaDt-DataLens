@@ -2,21 +2,17 @@
 //
 // 背景：重试 / 排队提示原本只存在 DOM 里，切会话 / 换模型触发 renderMessagesInner
 // 的 host.innerHTML='' 后就被抹掉。现在元数据挂在所属 stream 上，建 bar 时按状态重绘，
-// 只有权威事件才清状态。本文件用「源码接线守卫 + 抽取真实函数跑最小 DOM」两层锁定。
+// 只有权威事件才清状态。本文件用「源码接线守卫 + 直接挂载消息提示工厂跑最小 DOM」两层锁定。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {AI_STREAM_RETRY_LIMIT, aiStreamRetryBudget, shouldAutoRetryStream} from '../../../src/ai/chat/ai-stream-retry.ts';
-import {formatWaitDuration, friendlyRetryReason} from '../../../src/ai/tools/ai-terminal-tools.ts';
+import {createAIMessageNotes} from '../../../src/ai/chat/ai-message-notes.ts';
+import {paintRetryNote, tickRetryNote} from '../../../src/ai/panel/pure-metrics.ts';
+import {paintQueueNote} from '../../../src/ai/panel/pure-imports.ts';
 import {stripTypes} from '../../_helpers/source-normalize.ts';
 
-// 指标 / 计时类已搬 ai/panel/pure-metrics.ts（P）；提示族的纯渲染 paintQueueNote
-// 随后又随 ai-panel 瘦身搬进 ai/panel/pure-imports.ts——三处拼起来才是完整的一套。
 const panel = stripTypes(readFileSync(new URL('../../../src/ai/ai-panel.ts', import.meta.url), 'utf8'))
-    + readFileSync(new URL('../../../src/ai/panel/pure-metrics.ts', import.meta.url), 'utf8')
-    + readFileSync(new URL('../../../src/ai/panel/pure-imports.ts', import.meta.url), 'utf8')
-    // 提交 7：renderMessagesInner（建 streaming bar 那一段）搬进渲染器模块。
-    // 拼进来只为了让下面的 slice 找到唯一实现；断言本身仍按 marker 精确切段。
     + readFileSync(new URL('../../../src/ai/chat/ai-transcript-view.ts', import.meta.url), 'utf8');
 
 // ---------- 纯函数：断流重试预算 ----------
@@ -54,15 +50,6 @@ function slice(startMarker, endMarker) {
     return panel.slice(start, end);
 }
 
-// 提示族被拆成三处：paintRetryNote / tickRetryNote 在 pure-metrics，paintQueueNote 在
-// pure-imports，碰闭包状态的 show*/clear* 在 ai-panel.ts 本体。三块拼起来才完整。
-function pureImportsBlock() {
-    return slice('export function paintQueueNote(', 'export function sessionMetaMatches(')
-        .replace(/^export /gm, '')
-        .replace(/([A-Za-z_$][\w$]*)\s*:\s*(any|string|number|boolean)\b/g, '$1')
-        .replace(/\)\s*:\s*(?:any|string|number|boolean|void)\s*\{/g, ') {');
-}
-
 test('建 streaming bar 时按流状态重绘重试 / 排队提示', () => {
     const body = slice('    function renderMessagesInner(', '    return {');
     assert.match(body, /host\.innerHTML = ''/, '前置条件：重绘确实清空了消息区');
@@ -79,11 +66,14 @@ test('建 streaming bar 时按流状态重绘重试 / 排队提示', () => {
 
 test('事件按 roundId 路由后，提示的显示 / 清除针对命中的流', () => {
     const body = slice('    function handleEvent(name, payload) {', 'function settleInterruptedTool');
-    assert.match(body, /candidate\.roundId === payload\.id/, '事件必须按 roundId 精确路由');
+    const runtime = readFileSync(new URL('../../../src/ai/turn/ai-turn-runtime.ts', import.meta.url), 'utf8');
+    assert.match(body, /turnRuntime\.deliver\(name, payload, streamHandlers\)/);
+    assert.match(runtime, /const current = byRound\(payload\?\.id\)/);
+    assert.match(runtime, /candidate\.roundId === roundId/, '事件必须按 roundId 精确路由');
     // B45：归属靠「把 current 一起传下去」，不再有面板级的隐式路由变量
     assert.doesNotMatch(body, /noteRouteTarget/, '不许再引入隐式路由变量（会与 handler 收到的流脱节）');
     assert.doesNotMatch(panel, /noteRouteTarget/, '宿主也不许留着它');
-    assert.match(body, /streamHandlers\[name\][\s\S]{0,160}handler\(current, payload, onScreen\)/,
+    assert.match(runtime, /streamHandlers\[name\][\s\S]{0,160}handler\(current, payload, onScreen\)/,
         'handleEvent 必须按 name 查表，并把命中的流与 onScreen 一起传下去');
     const handlers = readFileSync(new URL('../../../src/ai/chat/ai-stream-event-handlers.ts', import.meta.url), 'utf8');
     assert.match(handlers, /'ai-retry': onRetry,/, 'ai-retry 必须登记在 handler 表里');
@@ -96,7 +86,7 @@ test('事件按 roundId 路由后，提示的显示 / 清除针对命中的流',
     assert.match(panel, /clearRetry: \(stream\) => clearRetryNote\(stream\)/, 'clearRetry 端口接错了');
 });
 
-// ---------- 抽取真实函数跑最小 DOM ----------
+// ---------- 直接挂载消息提示工厂跑最小 DOM ----------
 
 function makeNode(className) {
     const node = {
@@ -141,31 +131,23 @@ function makeNode(className) {
     return node;
 }
 
+const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+test.before(() => {
+    Object.defineProperty(globalThis, 'document', {configurable: true, value: {createElement: () => makeNode('')}});
+});
+test.after(() => {
+    if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+});
+
 function createHarness(viewed) {
-    // 提示族在 P2 被拆到两处：纯渲染/路由（noteRoundId / paintRetryNote /
-    // tickRetryNote）已搬 ai/panel/pure-metrics.ts，碰闭包状态的 show*/clear*/paintQueueNote
-    // 仍留在 ai/panel.js。两者拼起来才是完整的一套（new Function 里函数声明有提升，顺序无关）。
-    // pure-metrics.ts 是 TS，签名带类型注解；new Function 执行前要剥掉
-    const pureBlock = slice('export function noteRoundId(', 'export function loopGuardStatsText')
-        .replace(/^export /gm, '')
-        .replace(/([A-Za-z_$][\w$]*)\s*:\s*any\[\]/g, '$1')
-        .replace(/([A-Za-z_$][\w$]*)\s*:\s*(any|string|number|boolean)\b/g, '$1')
-        .replace(/\)\s*:\s*(?:any|string|number|boolean|void)\s*\{/g, ') {');
-    const stateBlock = slice('    function viewedStream(target)', '    function handleParamAdjust')
-        .replace(/^export /gm, '');
-    const noteBlock = pureBlock + ';' + pureImportsBlock() + ';' + stateBlock;
     const el = {messages: makeNode('ai-messages')};
-    const documentStub = {createElement: () => makeNode('')};
-    const iconSvgStub = () => '<svg></svg>';
-    const currentSession = () => viewed.id === null ? null : {id: viewed.id};
-    const api = new Function(
-        'document', 'iconSvg', 'formatWaitDuration', 'friendlyRetryReason', 'el', 'currentSession',
-        `${noteBlock}
-        return {
-            showRetryNote, showQueueNote, clearRetryNote, clearQueueNote,
-            paintRetryNote, paintQueueNote, tickRetryNote,
-        };`
-    )(documentStub, iconSvgStub, formatWaitDuration, friendlyRetryReason, el, currentSession);
+    const notes = createAIMessageNotes({
+        current: () => viewed.id === null ? null : {id: viewed.id},
+        messages: () => el.messages as unknown as HTMLElement,
+        stickBottomOn: () => false, scrollToBottom() {},
+    });
+    const api = {...notes, paintRetryNote, paintQueueNote, tickRetryNote};
     const makeBar = () => {
         const bar = makeNode('ai-streaming-bar');
         bar.append(makeNode('ai-process-timer'));

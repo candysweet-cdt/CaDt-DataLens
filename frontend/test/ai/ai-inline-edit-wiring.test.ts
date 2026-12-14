@@ -8,6 +8,7 @@
 //     CSS / 气泡附件卡 / openAttachmentDoc）继续留在这里做源码断言。
 // 判据与前几批一致：问「这条断言在实现搬走后还红不红」——不红却重要的留下，红的搬去行为测试。
 import test from 'node:test';
+import {stripTypes} from '../_helpers/source-normalize.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {readAllStyles} from '../_helpers/css.ts';
@@ -15,6 +16,7 @@ import {panelSource} from './_helpers/panel-source.ts';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const panel = panelSource();
+const resubmit = read('../../src/ai/chat/ai-message-resubmit.ts');
 const normSrc = read('../../src/ai/chat/ai-message-normalize.ts');
 const composer = read('../../src/ai/chat/ai-composer.ts');
 const store = read('../../src/ai/session/ai-session-store.ts');
@@ -51,7 +53,8 @@ test('入口：任意一条用户消息都能原地编辑（不再只认最后�
     assert.match(actions, /if \(!sessionBusy && deps\.canInlineEdit\(message, sessionNow\)\) add\('edit', '编辑'\);/);
     assert.doesNotMatch(actions, /index === lastUser && !sessionBusy\) add\('edit'/, '不允许退回「仅最后一条」');
     // 规则本身在模块里（行为测试覆盖），这里只钉「面板确实调模块的判定」
-    assert.match(panel, /const canInlineEdit = \(\.\.\.args\) => inlineEditMod\.canInlineEdit\(\.\.\.args\);/);
+    assert.match(panel, /const \{regenerateLast, canInlineEdit, beginInlineEdit, snapshotInlineEdit, restoreInlineEdit\} = createAIMessageResubmit\(\{/);
+    assert.match(resubmit, /const inlineEditMod = createAIInlineEditController\(\{/);
     const can = sliceFunction(controller, 'function canInlineEdit(');
     assert.match(can, /message\.systemNote \|\| message\.notice \|\| message\.steer \|\| message\.silent/);
     assert.match(can, /return !message\.app;/);
@@ -79,7 +82,8 @@ test('退出：整面重画与切会话都会释放编辑态', () => {
 });
 
 test('宿主只转发，实现不许回填主文件', () => {
-    assert.match(panel, /const beginInlineEdit = \(\.\.\.args\) => inlineEditMod\.beginInlineEdit\(\.\.\.args\);/);
+    assert.match(resubmit, /return \{regenerateLast, \.\.\.inlineEditMod\};/);
+    assert.doesNotMatch(panel + resubmit, /function (?:beginInlineEdit|canInlineEdit|doSaveInlineEdit|renderInlineEditor|renderInlineAttachments)\(/);
     assert.doesNotMatch(panel, /async function doSaveInlineEdit/, '保存流程不许回填');
     assert.doesNotMatch(panel, /function renderInlineEditor/, '编辑器渲染不许回填');
     assert.doesNotMatch(panel, /function renderInlineAttachments/, '附件区渲染不许回填');
@@ -182,7 +186,7 @@ test('用户气泡：文本类附件渲染成卡片，且隐藏纯附件占位�
 });
 
 test('附件预览：openAttachmentDoc 统一处理 content / path，读取失败明确提示', () => {
-    const open = sliceBetween(panel, 'const openAttachmentDoc = async (item) => {', '};');
+    const open = sliceBetween(stripTypes(read('../../src/ai/chat/ai-input-attachments.ts')), 'const openAttachmentDoc = async (item) => {', '};');
     // 落盘粘贴附件必须按 path 读全文，不能拿说明文本当正文
     assert.match(open, /item\.source === 'paste'/);
     // 旧消息没有 source 字段，靠 .cadt/tmp/paste/ 路径特征识别（用户抱怨的「已发送附件」）

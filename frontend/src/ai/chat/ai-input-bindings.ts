@@ -1,0 +1,101 @@
+// 输入栏的事件只在 bindPanelInteractions 后生效。调用两次 mount 不会产生第二组发送/停止事件。
+import {iconSvg} from '../../core/icons.ts';
+import type {AIComposerDeps, createAIComposer} from './ai-composer.ts';
+import {createStopOptions} from './ai-stop-options.ts';
+import {stickBottomOn} from './ai-scroll-runtime.ts';
+
+type StopActions = Omit<Parameters<typeof createStopOptions>[0], 'stopBtn'>;
+export type AIInputBindingsDeps = {
+    el: AIComposerDeps['el'];
+    composer: Pick<ReturnType<typeof createAIComposer>,
+        'resizeInput' | 'handleComposerKey' | 'handleComposerKeyUp' | 'handleInputPaste' | 'submitFromComposer'>;
+    stop: StopActions;
+    layout: {
+        positionOverlays: () => void;
+        scrollToBottom: (smooth: boolean) => void;
+        updateSendState: () => void;
+        updateSlash: () => void;
+        hideSlash: () => void;
+        toggleMailbox: () => void;
+    };
+    invalidateSuggestion: (reason: 'input' | 'composing') => void;
+};
+
+export function createAIInputBindings(deps: AIInputBindingsDeps) {
+    const {el, composer, layout, stop} = deps;
+    let inputComposing = false;
+    let mounted = false;
+    let stopOptions: ReturnType<typeof createStopOptions> | undefined;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    function later(fn: () => void, ms: number) {
+        const timer = setTimeout(() => { timers.delete(timer); fn(); }, ms);
+        timers.add(timer);
+    }
+    function onInput() {
+        // 先登记重排，保持与原先分开的两个 input 监听器相同的时序。
+        later(() => {
+            layout.positionOverlays();
+            if (stickBottomOn()) layout.scrollToBottom(false);
+        }, 0);
+        composer.resizeInput();
+        layout.updateSendState();
+        layout.updateSlash();
+        deps.invalidateSuggestion('input');
+    }
+    function onCompositionStart() {
+        inputComposing = true;
+        deps.invalidateSuggestion('composing');
+    }
+    function onCompositionEnd() { inputComposing = false; }
+    function onBlur() {
+        later(() => { if (document.activeElement !== el.input) layout.hideSlash(); }, 150);
+    }
+    function send(e: MouseEvent) { composer.submitFromComposer(e); }
+    function stopAll() { stop.stopGeneration(undefined, true); }
+    const {handleComposerKey, handleComposerKeyUp, handleInputPaste} = composer;
+
+    function mount() {
+        if (mounted) return;
+        mounted = true;
+        if (el.input) {
+            el.input.addEventListener('input', onInput);
+            el.input.addEventListener('compositionstart', onCompositionStart);
+            el.input.addEventListener('compositionend', onCompositionEnd);
+            el.input.addEventListener('keydown', handleComposerKey);
+            el.input.addEventListener('keyup', handleComposerKeyUp);
+            el.input.addEventListener('paste', handleInputPaste);
+            el.input.addEventListener('blur', onBlur);
+        }
+        el.send?.addEventListener('click', send);
+        if (el.stop) {
+            el.stop.addEventListener('click', stopAll);
+            stopOptions = createStopOptions({stopBtn: el.stop, ...stop});
+        }
+        if (el.chipQueue) {
+            const iconEl = el.chipQueue.querySelector('.ai-chip-icon');
+            if (iconEl) iconEl.innerHTML = iconSvg('list', 14);
+            el.chipQueue.addEventListener('click', layout.toggleMailbox);
+        }
+    }
+    function dispose() {
+        if (!mounted) return;
+        mounted = inputComposing = false;
+        for (const timer of timers) clearTimeout(timer);
+        timers.clear();
+        stopOptions?.dispose();
+        stopOptions = undefined;
+        if (el.input) {
+            el.input.removeEventListener('input', onInput);
+            el.input.removeEventListener('compositionstart', onCompositionStart);
+            el.input.removeEventListener('compositionend', onCompositionEnd);
+            el.input.removeEventListener('keydown', handleComposerKey);
+            el.input.removeEventListener('keyup', handleComposerKeyUp);
+            el.input.removeEventListener('paste', handleInputPaste);
+            el.input.removeEventListener('blur', onBlur);
+        }
+        el.send?.removeEventListener('click', send);
+        el.stop?.removeEventListener('click', stopAll);
+        el.chipQueue?.removeEventListener('click', layout.toggleMailbox);
+    }
+    return {mount, dispose, composing: () => inputComposing};
+}

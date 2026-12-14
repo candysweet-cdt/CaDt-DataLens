@@ -44,10 +44,7 @@ const BASELINE = new Map([
     // 派单路径（本模块是唯一所有者），HUD 拿的是同源活引用的只读面。
     ['ai/agent/ai-head-hud.ts|AIHeadHudDeps|agentRegistry',
         '✅只读：只 for..of 遍历拼 HUD 条目（listAgentsForHud），写入在 ai-subagents 派单路径'],
-    ['ai/session/ai-session-list.ts|AISessionListDeps|streams',
-        '✅只读：只 .has(id) 判「这条会话在不在生成」，流注册归宿主'],
-    ['ai/chat/ai-message-queue.ts|AIMessageQueueDeps|streams',
-        '✅只读：队列只 .has(id) 判会话忙不忙，流的注册与停止都归宿主'],
+    // 列表和消息队列均已改为 ReadonlyMap，不能再豁免可变的 streams 入口。
     ['ai/tools/ai-tool-cards.ts|AIToolCardsDeps|subAgentTranscripts',
         '✅只读：只 .get(agent.key) 展示子代理转写，写入在 ai-agent-view'],
     ['ai/tools/ai-tool-cards.ts|AIToolCardsDeps|thinkFoldState',

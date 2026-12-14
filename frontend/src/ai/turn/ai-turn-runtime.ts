@@ -1,0 +1,123 @@
+// 每面板一个实例。sessionId 管准备权和流槽；roundId 只路由增量，切换视图不转移所有权。
+// 不持有 DOM、审批、持久化和后端服务。发送内核负责租约，round-runner 负责落盘和释放。
+import {nextStartingTurnSeq, startingTurnSessions} from '../session/ai-session-inflight.ts';
+import type {StreamEventHandlers} from '../chat/ai-stream-event-handlers.ts';
+import type {SessionLike} from '../core/ai-contract-types.ts';
+
+export type AITurnRuntimeDeps = {
+    current: () => SessionLike | null;
+    clearUnread: (session: SessionLike) => void;
+    syncView: () => void;
+    onTurnState: (running: boolean, sessionId: string, isCurrent: boolean) => void;
+    inner: (session: SessionLike, text: string, options: unknown, token: number) => Promise<unknown>;
+    flushNotices: (sessionId: string) => void;
+};
+
+export function createAITurnRuntime(deps: AITurnRuntimeDeps) {
+    const streams = new Map<string, any>();
+    const startingTurns = startingTurnSessions();
+    const startingTurnTokens = new Map<string, number>();
+
+    function beginStartingTurn(sessionId: string): number {
+        if (startingTurns.has(sessionId)) return 0;
+        const token = nextStartingTurnSeq();
+        startingTurns.add(sessionId);
+        startingTurnTokens.set(sessionId, token);
+        return token;
+    }
+
+    function endStartingTurn(sessionId: string, token: number): void {
+        if (startingTurnTokens.get(sessionId) !== token) return;
+        startingTurnTokens.delete(sessionId);
+        startingTurns.delete(sessionId);
+    }
+
+    function cancelStartingTurn(sessionId: string): number {
+        const token = startingTurnTokens.get(sessionId) || 0;
+        if (token) endStartingTurn(sessionId, token);
+        return token;
+    }
+
+    async function startSessionTurn(session: any, text: string, options?: any): Promise<any> {
+        const id = session && session.id ? String(session.id) : '';
+        if (!id) return {ok: false, reason: 'no_session'};
+        const token = beginStartingTurn(id);
+        if (!token) return {ok: false, reason: 'starting'};
+        try {
+            return await deps.inner(session, text, options, token);
+        } finally {
+            // 停止准备后可立即重发。过期 finally 不能解新令牌，也不能为新一轮触发通知投递。
+            if (startingTurnTokens.get(id) === token) {
+                endStartingTurn(id, token);
+                try { deps.flushNotices(id); } catch { /* 投递失败不阻塞起轮收尾 */ }
+            }
+        }
+    }
+
+    // 停止的是具体流，不是会话。审批 / 队列 / 子代理策略仍归原端口，超时保底只归该次停止。
+    const stopTimers = new WeakMap<object, ReturnType<typeof setTimeout>>();
+
+    function beginStop(stream: any): boolean {
+        if (!owns(stream) || stream.finished) return false;
+        stream.stopped = true;
+        return true;
+    }
+
+    function scheduleStopFallback(stream: any, settle: () => void) {
+        if (!owns(stream) || stream.finished || stopTimers.has(stream)) return;
+        stopTimers.set(stream, setTimeout(() => {
+            stopTimers.delete(stream);
+            if (owns(stream) && !stream.finished) settle();
+        }, 1200));
+    }
+
+    function owns(stream: any): boolean {
+        return !!stream && streams.get(stream.sessionId) === stream;
+    }
+
+    function attachStream(next: any) {
+        streams.set(next.sessionId, next);
+        const viewed = deps.current();
+        if (viewed && viewed.id === next.sessionId) deps.clearUnread(viewed);
+        deps.syncView();
+        deps.onTurnState(true, next.sessionId, !!viewed && viewed.id === next.sessionId);
+        return next;
+    }
+
+    function detachStream(next: any) {
+        if (!owns(next)) return;
+        const timer = stopTimers.get(next);
+        if (timer !== undefined) {
+            clearTimeout(timer);
+            stopTimers.delete(next);
+        }
+        streams.delete(next.sessionId);
+        deps.syncView();
+        deps.onTurnState(false, next.sessionId, deps.current()?.id === next.sessionId);
+    }
+
+    // 工具回合会更新同一个流的 roundId；不缓存反向索引，避免重试期间同时接受两个 id。
+    function byRound(roundId: unknown) {
+        if (!roundId) return null;
+        for (const candidate of streams.values()) {
+            if (candidate.roundId === roundId && !candidate.finished) return candidate;
+        }
+        return null;
+    }
+
+    function deliver(name: string, payload: any, streamHandlers: StreamEventHandlers) {
+        const current = byRound(payload?.id);
+        if (!current) return;
+        const onScreen = deps.current()?.id === current.sessionId;
+        const handler = streamHandlers[name];
+        if (handler) handler(current, payload, onScreen);
+    }
+
+    return {
+        streams: streams as ReadonlyMap<string, any>,
+        owns, attachStream, detachStream, byRound, deliver, beginStop, scheduleStopFallback,
+        startingTurns: startingTurns as ReadonlySet<string>,
+        token: (id: string) => startingTurnTokens.get(id),
+        beginStartingTurn, endStartingTurn, cancelStartingTurn, startSessionTurn,
+    };
+}

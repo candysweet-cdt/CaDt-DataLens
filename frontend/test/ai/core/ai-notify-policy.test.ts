@@ -129,9 +129,10 @@ test('通知点击跳转的完整链路：四处接线一环不少', () => {
     // 第 4 批：组合根只留工厂接线，面板未初始化时经 hook 创建再返回）
     const mainSrc = read('src/main.ts');
     const focusSrc = read('src/shell/sessions/ai-session-focus.ts');
-    assert.ok(/(?:EventsOn|onWindow)\('ai-notify-activate'/.test(mainSrc), "main.js 必须监听 'ai-notify-activate'（控制命令走事件桥 onWindow）");
+    assert.match(mainSrc, /installWindowCommands\(\{[\s\S]*?handleNotifyActivation,/);
+    assert.ok(/onWindow\('ai-notify-activate'/.test(read('src/shell/windows/window-events.ts')), "main.js 必须监听 'ai-notify-activate'（控制命令走事件桥 onWindow）");
     assert.ok(/createAiSessionFocus\(\{/.test(mainSrc), 'main.js 必须经 createAiSessionFocus 接线 focusAISession');
-    assert.match(mainSrc, /aiPanel: \(\) => \{ if \(!aiPanel\) initAIPanel\(\); return aiPanel; \}/,
+    assert.match(mainSrc, /createAiSessionFocus\(\{\s*aiPanel: ensureAiPanel,/,
         'aiPanel hook 必须先确保面板初始化再返回');
     assert.ok(/panel\.switchSession\(sessionId, 'notify-activate'\)/.test(focusSrc),
         'focusAISession 必须调 panel.switchSession（带 notify-activate 来源）');

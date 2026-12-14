@@ -21,7 +21,7 @@ import {compactRun as compactSlot, setCompactRun} from './ai-compact-run.ts';
 import {AI_COMPACT_SYSTEM_PROMPT, aiTextOf} from '../core/ai-constants.ts';
 import {estimateMessageTokens} from '../chat/ai-token-estimate.ts';
 import {outputReserveOf, resolveSessionModelRef, sessionContextWindow} from './ai-session-model-ref.ts';
-import {lastUserIndex} from './ai-session-store.ts';
+import {isSameCompactTurn} from './ai-compact-retry.ts';
 
 // 压缩对 UI 的影响（R6）：压缩是后台动作，用户能感知的只有「转圈 / 消息区重建 / 计数」三件事。
 // 与 turn 的两个事件表独立——这里的 streaming-ui 带 on 参数（压缩起止各一次）。
@@ -480,17 +480,8 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
             if (current.retryAfter) {
                 // 只重发原来溢出的那一轮；压缩期间用户又发了消息时，最新消息不能被顺带重发。
                 deps.lease.releaseFree(session.id, () => {
-                    if (session.archivedAt) return;
-                    const userIndex = lastUserIndex(session);
-                    const userMessage = userIndex >= 0 ? session.messages[userIndex] : null;
-                    if (!userMessage) return;
-                    const anchor = current.retryAfter;
-                    const sameTurn = anchor.mid
-                        ? userMessage._mid === anchor.mid
-                        : (userMessage.role === anchor.role &&
-                            (Number(userMessage.turnStartedAt) || 0) === anchor.turnStartedAt &&
-                            String(userMessage.content || '') === anchor.content);
-                    if (!sameTurn) return;
+                    if (session.archivedAt || deps.sessions.byId(session.id) !== session) return;
+                    if (!isSameCompactTurn(session, current.retryAfter)) return;
                     deps.regenerateLast(session);
                 }, 8);
             }

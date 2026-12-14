@@ -183,7 +183,8 @@ const main = readFileSync(here + '../../src/main.ts', 'utf8');
 //
 // 若真要继续瘦身，唯一有效的路径是**服务化**那 5 个高频全局（先有 Service 接口，
 // 再把 1045 处裸引用改成 svc.xxx），不是搬代码。那是独立工程，届时基线应随之回落。
-const MAIN_BASELINE_LINES = 3800;
+// 3800 → 3600：窗口事件与 AI 启动迁出，内容行降至 3395；收紧额度，防止职责回流。
+const MAIN_BASELINE_LINES = 3600;
 const mainLines = main.split('\n')
     .filter((line) => !/^\s*[\p{L}\p{N}_$]+,?\s*$/u.test(line))
     .filter((line) => !/^\s*(?:const \{|\} = [\p{L}\p{N}_$]+;|\};)\s*$/u.test(line))
@@ -586,4 +587,38 @@ test('main.ts 内容行只减不增', () => {
         'main.ts 内容行现有 ' + mainLines + ' 行，超过基线 ' + MAIN_BASELINE_LINES + ' 行。\n'
         + '守卫的目的是防止域逻辑写进组合根：新增逻辑请放进对应域模块（拆子模块），'
         + '组合根只保留接线（函数注入 / 事件订阅 / 初始化顺序）。');
+});
+
+test('窗口生命周期与 AI 启动不回流，组合根只接线', () => {
+    assert.match(mainCode, /createWindowLifetime\(window, appEvents\)/);
+    assert.match(mainCode, /installWindowCommands\(\{\s*appEvents: scopedEvents/);
+    assert.match(mainCode, /installWorkspaceEvents\(\{\s*appEvents: scopedEvents/);
+    assert.match(mainCode, /installWindowShutdown\(\{\s*lifetime: windowLifetime/);
+    assert.match(mainCode, /windowLifetime\.add\(subscribeBrowserEvents\(/);
+    assert.match(mainCode, /aiStartup\.startOrchestration\(currentRoot\)/);
+    assert.match(mainCode, /installSessionFollow\(windowLifetime\.add\)/);
+    assert.doesNotMatch(mainCode, /appEvents\.(?:onWindow|onApp|onWorkspace)\('(?:app-open-ai-session|app-graceful-quit|workspace-changed)'/);
+    assert.doesNotMatch(mainCode, /function (?:ensureOrchestrationHost|ensureAiPanel)\(|subscribeAIPanelEvents\(|\.settleForShutdown\(/);
+});
+
+test('视图跟随：晚建面板只订阅一次，窗口析构时退订，可重装', () => {
+    const callbacks = new Set<unknown>();
+    const cleanups: Array<() => void> = [];
+    const register = (off: () => void) => cleanups.push(off);
+    let panel: any = null;
+    const view = createViewRoot(viewDeps({aiPanel: () => panel}));
+    assert.equal(view.installSessionFollow(register), false);
+    panel = {bridgeOnSessionSwitch(listener: unknown) {
+        callbacks.add(listener);
+        return () => { callbacks.delete(listener); };
+    }};
+    assert.equal(view.installSessionFollow(register), true);
+    assert.equal(view.installSessionFollow(register), true);
+    assert.equal(callbacks.size, 1);
+    assert.equal(cleanups.length, 1);
+    cleanups.pop()!();
+    assert.equal(callbacks.size, 0);
+    assert.equal(view.installSessionFollow(register), true);
+    assert.equal(callbacks.size, 1);
+    cleanups.pop()!();
 });
