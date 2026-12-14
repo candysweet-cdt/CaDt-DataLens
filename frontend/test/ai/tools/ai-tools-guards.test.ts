@@ -63,9 +63,10 @@ function basePorts(over: any = {}) {
     return {ports, calls};
 }
 
-// ── desktopInputGuard：进入桌面控制模式前的硬闸 ────────────────────────────────
+// desktopInputGuard：进入桌面控制模式前的硬闸 ────────────────────────────────
 
-test('desktopInputGuard：Go 只接受宿主标记、精确参数、已启用且有勾选的行', async () => {
+// 内置执行器只认后端折算过的行：宿主合成的精确参数、已启用且有勾选。
+test('desktopInputGuard：内置执行器只接受宿主标记、精确参数、已启用且有勾选的行', async () => {
     const row = {command: 'self.exe', args: ['--desktop-worker'], enabled: true, enabledTools: ['Observe']};
     const check = async (desktopGo, override) => {
         const guard = createDesktopInputGuard({backend: {MCPDesktopControl: async () => {}, MCPGetConfig: async () =>
@@ -73,36 +74,41 @@ test('desktopInputGuard：Go 只接受宿主标记、精确参数、已启用且
         return (await guard()).ok;
     };
     assert.equal(await check(true, {}), true);
+    // 没有宿主标记就不是内置执行器：同样一行按自备服务对待，缺 --no-control 不放行。
     assert.equal(await check(false, {}), false);
     for (const bad of [{enabled: false}, {enabledTools: []}, {args: ['--desktop-worker', 'extra']}]) {
         assert.equal(await check(true, bad), false);
     }
 });
 
-test('desktopInputGuard：--no-control 齐备 → 放行', async () => {
+// 用户自备的桌面服务没有归属与心跳，只剩这一道对上游低级键盘钩子的护栏。
+test('desktopInputGuard：自备服务带 --no-control → 放行（无归属、无心跳）', async () => {
     const guard = createDesktopInputGuard({
-        backend: {MCPGetConfig: async () => ({mcpServers: {[DESKTOP_MCP_SERVER]: {command: 'x', args: ['--no-control']}}})},
+        backend: {MCPDesktopControl: async () => {}, MCPGetConfig: async () => ({mcpServers: {[DESKTOP_MCP_SERVER]: {command: 'x', args: ['--no-control']}}})},
     });
     assert.deepEqual(await guard(), {ok: true});
 });
 
-test('desktopInputGuard：旧配置缺 --no-control → 拒绝并指引更新配置', async () => {
+test('desktopInputGuard：自备服务缺 --no-control → 拒绝并指引去工具来源加参数', async () => {
     const guard = createDesktopInputGuard({
         backend: {MCPGetConfig: async () => ({mcpServers: {[DESKTOP_MCP_SERVER]: {command: 'x', args: ['--control']}}})},
     });
     const r = await guard();
     assert.equal(r.ok, false);
     assert.match(r.message, /--no-control/);
-    assert.match(r.message, /更新配置/);
+    assert.match(r.message, /工具来源/);
+    // 桌面卡片上已经没有「更新配置」：指过去是死路。
+    assert.doesNotMatch(r.message, /更新配置/);
 });
 
-test('desktopInputGuard：桌面控制未安装 → 拒绝并指引开关入口', async () => {
+test('desktopInputGuard：桌面控制未启用 → 拒绝并指引开关入口', async () => {
     const guard = createDesktopInputGuard({
         backend: {MCPGetConfig: async () => ({mcpServers: {}})},
     });
     const r = await guard();
     assert.equal(r.ok, false);
     assert.match(r.message, /启用桌面控制/);
+    assert.doesNotMatch(r.message, /安装/, '执行器内置于应用，没有安装入口');
 });
 
 test('desktopInputGuard：旧后端无 MCPGetConfig → 回退放行（不阻塞）', async () => {

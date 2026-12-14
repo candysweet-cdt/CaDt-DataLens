@@ -1,7 +1,7 @@
 // ai-takeover 纯函数测试：审批卡判定区的行描述（classifyVerdictRows）、ask 键盘导航（askNavAction）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {classifyVerdictRows, askNavAction} from '../../../src/ai/chat/ai-takeover.ts';
+import {classifyVerdictRows, askNavAction, manualClassifierNotice} from '../../../src/ai/chat/ai-takeover.ts';
 
 test('classifyVerdictRows：端侧 + AI 复核双层输出两行', () => {
     const rows = classifyVerdictRows({engine: '线性', score: 1.0, threshold: 0.15, aiReason: '联网请求并写入文件，非只读'});
@@ -74,4 +74,13 @@ test('askNavAction：输入框里上下仍可移出到选项；其他键不拦�
     assert.equal(askNavAction('Enter', askCtx(undefined)), null);
     assert.equal(askNavAction('Tab', askCtx(undefined)), null);
     assert.equal(askNavAction('ArrowLeft', null), null);
+});
+
+test('未评分：卡片说明本次人工和原因，不展示零分仪表；正常零分仍显示', () => {
+    const text = manualClassifierNotice({manualRequired: true, classifyNote: '语义未就绪'});
+    assert.match(text, /未评分.*语义未就绪.*人工.*本次/);
+    assert.doesNotMatch(text, /0\.00|高风险/);
+    assert.equal(manualClassifierNotice({}), '');
+    assert.equal(classifyVerdictRows({engine: '语义', score: null})[0].reason, '未评分');
+    assert.equal(classifyVerdictRows({engine: '语义', score: 0})[0].score, 0);
 });

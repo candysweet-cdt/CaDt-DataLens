@@ -34,7 +34,7 @@ function makeMod(options: any = {}) {
     const rootOf = options.rootOf || ((session) => (session && session.workspace) || '');
     // aiPathDir 是历史接线的遗留桩字段（已不在 AIPermissionSettingsDeps 里）→ 放宽调用点
     const mod = (createAIPermissionSettings as any)({
-        opt: {},
+        opt: options.opt || {},
         flash: () => {},
         backend,
         readTextFile: async (path) => {
@@ -48,10 +48,10 @@ function makeMod(options: any = {}) {
         aiPathKey: (p) => String(p == null ? '' : p).toLowerCase(),
         aiProjectRoot: rootOf,
         aiWorkspaceKey: (p) => String(p == null ? '' : p).toLowerCase(),
-        getConfig: () => ({profiles: [], approvedPaths: []}),
-        localClassifier: () => null,
+        getConfig: () => options.config || {profiles: [], approvedPaths: []},
+        localClassifier: () => options.classifier || null,
         openSettings: () => {},
-        getPluginCommandClassifiers: () => [],
+        getPluginCommandClassifiers: () => options.plugins || [],
         getPermissionAudit: () => [],
     }, {});
     return {mod, writes, legacySaves};
@@ -98,4 +98,83 @@ test('addProjectRule 读-改-写链：新规则进同一次 AIProjectRulesWrite 
     const again = await mod.addProjectRule('command', 'allow', 'git status:*');
     assert.equal(again, false);
     assert.equal(writes.length, 1);
+});
+
+function previewFixture(previewAll: (...args: any[]) => any) {
+    const opt = {localClassifierTest: {value: 'sample alpha'}, localClassifierTestResult: {textContent: ''}};
+    const config = {localClassifierEnabled: true, localClassifierStrictness: 'standard'};
+    const blocked = () => assert.fail('预览不能触发正式判定、旧的纯线性测试或学习');
+    const {mod, writes, legacySaves} = makeMod({
+        opt, config, classifier: {previewAll, classifyAll: blocked, scoreText: blocked, recordDecision: blocked},
+    });
+    return {mod, opt, config, writes, legacySaves};
+}
+
+test('设置预览展示线性、插件和聚合分数，不调用授权或写盘', async () => {
+    const {mod, opt, writes, legacySaves} = previewFixture(async (text) => {
+        assert.equal(text, 'sample alpha');
+        return {allow: false, score: 0.25, threshold: 0.15, layers: [
+            {id: 'builtin-linear', score: 0.02}, {id: 'plugin:sample', label: 'ONNX', score: 0.25},
+        ]};
+    });
+    await mod.runLocalClassifierTest();
+    assert.match(opt.localClassifierTestResult.textContent, /仅预览，不授权.*线性 0.020.*ONNX 0.250.*综合 0.250/);
+    assert.equal(writes.length + legacySaves.length, 0);
+});
+
+test('设置预览：未配置、不可用和需要人工不能显示成零分或放行', async () => {
+    for (const decision of [null, {score: null, manualRequired: true}, {score: 0.01, manualRequired: true}]) {
+        const {mod, opt} = previewFixture(async () => decision);
+        await mod.runLocalClassifierTest();
+        assert.match(opt.localClassifierTestResult.textContent, decision ? /必须人工复核/ : /未评估/);
+        assert.doesNotMatch(opt.localClassifierTestResult.textContent, /放行|综合|0\.000/);
+    }
+});
+
+test('设置预览：过期的异步结果不能覆盖新输入', async () => {
+    let finish: (value: any) => void;
+    const {mod, opt} = previewFixture((text) => text === 'sample alpha' ?
+        new Promise(resolve => { finish = resolve; }) : Promise.resolve({manualRequired: true, reason: '新结果'}));
+    const old = mod.runLocalClassifierTest();
+    opt.localClassifierTest.value = 'sample beta';
+    await mod.runLocalClassifierTest();
+    finish({allow: true, score: 0.01});
+    await old;
+    assert.match(opt.localClassifierTestResult.textContent, /新结果/);
+});
+
+test('状态首绘：只读预览，假时钟推进后没有正式初始化、重训或写盘', async t => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    let learned = 0, previews = 0;
+    const opt = {localClassifierStatus: {textContent: ''}};
+    const classifier = {
+        ensureLoaded() { setTimeout(() => { learned++; }, 1); return Promise.resolve(); },
+        getStatus() { return {}; },
+        async previewStatus() { previews++; return {factoryVersion: 'fixture', sampleCount: 2, deltaDims: 3}; },
+    };
+    const {mod, writes, legacySaves} = makeMod({opt, classifier, plugins: [{id: 'mock'}],
+        config: {localClassifierEnabled: true, localClassifierPersonalize: true}});
+    mod.renderLocalClassifierSettings();
+    await Promise.resolve();
+    t.mock.timers.tick(5000);
+    assert.equal(previews, 1);
+    assert.match(opt.localClassifierStatus.textContent, /fixture.*样本 2/);
+    assert.equal(learned + writes.length + legacySaves.length, 0);
+});
+
+test('注册代：状态未知、已知缺票、确证未装不得混为一谈', async () => {
+    const opt = {localClassifierStatus: {textContent: ''}};
+    let pending = true;
+    const expectedIds: string[] = [];
+    const {mod} = makeMod({opt, config: {localClassifierEnabled: true, localClassifierLinear: 'off'},
+        classifier: {getSemanticReadiness: () => ({pending, expectedIds})}});
+    await mod.renderLocalClassifierStatus();
+    assert.match(opt.localClassifierStatus.textContent, /待确认/);
+    pending = false;
+    expectedIds.push('fixture:mock');
+    await mod.renderLocalClassifierStatus();
+    assert.match(opt.localClassifierStatus.textContent, /未就绪/);
+    expectedIds.length = 0;
+    await mod.renderLocalClassifierStatus();
+    assert.match(opt.localClassifierStatus.textContent, /未安装/);
 });

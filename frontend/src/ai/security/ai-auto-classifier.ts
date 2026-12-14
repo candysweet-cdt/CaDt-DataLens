@@ -108,6 +108,10 @@ export function createAIAutoClassifier(deps: AIAutoClassifierDeps) {
             const job = queue.shift();
             if (!job) continue;
             if (job.settled) continue;
+            if (job.evidenceCurrent && !job.evidenceCurrent()) {
+                settle(job, {allow: false, reason: '端侧判定已失效'}, {cache: false, skipPump: true});
+                continue;
+            }
             if (job.cancelled) {
                 settle(job, {allow: false, reason: '已取消分类，改由人工确认'}, {cache: false, skipPump: true});
                 continue;
@@ -164,7 +168,8 @@ export function createAIAutoClassifier(deps: AIAutoClassifierDeps) {
 
     // localContext：端侧分类器未放行时的复核场景（作者拍板的「端侧 + 大模型结合」），
     // 把端侧结果（来源 / score / 阈值 / 理由）注入提示词，供大模型参考后做二次判定。
-    function classify(session: any, command: any, cwd: any, localContext?: any) {
+    function classify(session: any, command: any, cwd: any, localContext?: any,
+        evidence?: {generation: number; current: () => boolean}) {
         const fallback = {allow: false, reason: '分类器不可用'};
         const config = deps.getConfig() || {};
         // 关着 / 没有聊天通道（宿主传 null）都是「不可用」，交人工——与搬动前
@@ -172,7 +177,8 @@ export function createAIAutoClassifier(deps: AIAutoClassifierDeps) {
         if (config.autoClassifier !== true || typeof deps.sendChat !== 'function') return Promise.resolve(fallback);
         const modelRef = modelRefFor(session);
         if (!modelRef || !modelRef.account || !modelRef.entry) return Promise.resolve(fallback);
-        const key = aiTextOf(cwd) + '\u0000' + commandText(command);
+        if (evidence && !evidence.current()) return Promise.resolve(fallback);
+        const key = JSON.stringify([aiTextOf(cwd), commandText(command), evidence?.generation ?? null]);
         const cached = cache.get(key);
         if (cached && now() - cached.at < AI_CLASSIFIER_CACHE_TTL) return Promise.resolve(cached.verdict);
         // 同一条命令已经在判定：共用一次模型调用，只是多挂一个等待方
@@ -218,6 +224,7 @@ export function createAIAutoClassifier(deps: AIAutoClassifierDeps) {
             // 端侧确实转险复核时才带 true：云端蒸馏需要「线性 ask + 云 allow」的分歧语义，
             // 端侧未参与判定（分类器关闭 / 全熔断）时没有对照，不蒸馏（红队链A）
             localReviewed: !!localContext,
+            evidenceCurrent: evidence?.current,
             buffer: '',
             think: '',
             waiters: [],
@@ -262,6 +269,10 @@ export function createAIAutoClassifier(deps: AIAutoClassifierDeps) {
                     console.info('[classifier] 空输出 finish=' + finish + ' thinkChars=' + job.think.length);
                 }
             }
+            if (job.evidenceCurrent && !job.evidenceCurrent()) {
+                settle(job, {allow: false, reason: '端侧判定已失效'}, {cache: false});
+                return true;
+            }
             resolveJob(job, verdict);
             // 云端蒸馏：端侧向大模型的判定学习（开启个性化学习且线性模型参与时）。
             // 只学模型结论，不学用户的允许 / 拒绝——审批是一次性授权语境，回流会把
@@ -271,7 +282,8 @@ export function createAIAutoClassifier(deps: AIAutoClassifierDeps) {
             const config = deps.getConfig() || {};
             if (config.localClassifierPersonalize === true
                 && config.localClassifierEnabled === true && config.localClassifierLinear !== 'off'
-                && job.localReviewed && verdict.allow && job.command && deps.recordLocalDecision) {
+                && job.localReviewed && verdict.allow && job.command && deps.recordLocalDecision
+                && (!job.evidenceCurrent || job.evidenceCurrent())) {
                 Promise.resolve(deps.recordLocalDecision(job.command, true, {source: 'cloud'})).catch(() => {});
             }
         } else if (name === 'ai-error') {

@@ -282,3 +282,29 @@ test('localEngineOf：内置线性叫「线性」，插件用注册短名，缺�
     assert.equal(localEngineOf({}), '插件');
     assert.equal(localEngineOf(null), '插件');
 });
+
+test('代号失效：旧代不能进入缓存或触发学习，代号不出现在请求里', async () => {
+    const {deps, calls} = makeDeps({getConfig: () => ({autoClassifier: true, localClassifierPersonalize: true,
+        localClassifierEnabled: true, profiles: []})});
+    const mod = createAIAutoClassifier(deps);
+    let generation = 917271;
+    const makeEvidence = (id: number) => ({generation: id, current: () => id === generation});
+    const local = {score: 0.3, threshold: 0.15, source: 'fixture'};
+    const first = mod.classify(session, 'sample_alpha', '', local, makeEvidence(generation));
+    assert.equal(calls.sent.length, 1);
+    assert.doesNotMatch(JSON.stringify(calls.sent), /917271|generation|evidenceCurrent/);
+    generation++;
+    const reply = (i: number) => {
+        mod.handleStreamEvent('ai-chunk', {id: calls.sent[i].id, delta: '{"decision":"allow","reason":"fixture"}'});
+        mod.handleStreamEvent('ai-done', {id: calls.sent[i].id});
+    };
+    reply(0);
+    assert.equal((await first).allow, false);
+    assert.equal(calls.learned.length, 0);
+    assert.equal(calls.sent.length, 1, '不得自动重试');
+    const second = mod.classify(session, 'sample_alpha', '', local, makeEvidence(generation));
+    assert.equal(calls.sent.length, 2);
+    reply(1);
+    assert.equal((await second).allow, true);
+    assert.equal(calls.learned.length, 1);
+});

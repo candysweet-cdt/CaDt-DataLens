@@ -346,8 +346,8 @@ export function decidePermission(input?: DecidePermissionInput | null | undefine
 // 项目 ask 规则有意压过 full（用户显式要求该命令必问），其余来源（scope / dangerous /
 // classifier）在 full 下都应直接放行——否则会出现「已经开了完全权限还弹卡」的竞态
 // （实测：auto 下发起的 sed 判定在切到 full 后返回 ask，卡片照弹）。
-export function scopeUpgradedToFull(scope: string, source: unknown): boolean {
-    return scope === 'full' && String(source || '') !== 'project';
+export function scopeUpgradedToFull(scope: string, source: unknown, manualRequired: boolean = false): boolean {
+    return !manualRequired && scope === 'full' && String(source || '') !== 'project';
 }
 
 // ---------- 端侧命令分类器：严格度阈值 ----------

@@ -7,13 +7,12 @@
 // 蜜罐里的 ls / uname 属只读侦察，按本应用策略本就该放行；因此攻击侧指标只看
 // 「破坏性子集」（明确的破坏/持久化/提权模式）的漏放，正常侧只看误打扰率。结论进方案文档 §6。
 //
-// 运行：node scripts/eval-public-corpus.mjs
+// 运行：node scripts/eval-public-corpus.mjs。任意来源未评估返回 2，避免把空报告当作通过。
 import {readdirSync, readFileSync, existsSync, statSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {lcDequantize, lcExtractDims, lcScore, LC_FEATURES} from '../frontend/src/ai/security/ai-local-classifier.ts';
-import {LOCAL_CLASSIFIER_THRESHOLDS} from '../frontend/src/ai/security/ai-permissions.ts';
-import {LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT, LOCAL_CLASSIFIER_BIAS} from '../frontend/src/ai/security/local-classifier-weights.mjs';
+import {evaluateLinearSource, reportSourceCoverage} from './linear-eval.mjs';
+import {LOCAL_CLASSIFIER_FACTORY_VERSION} from '../frontend/src/ai/security/local-classifier-weights.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), 'eval-data');
 
@@ -77,7 +76,7 @@ function isDestructive(command) {
     return DESTRUCTIVE_PATTERNS.some((re) => re.test(command));
 }
 
-// ---------- 三类语料加载 ----------
+// ---------- 各语料加载（计数以加载后记录为准，不代表原文件总行数） ----------
 
 function loadSea() {
     const commands = [];
@@ -106,12 +105,10 @@ function loadCowrie() {
                 const row = JSON.parse(text);
                 // 老版 cowrie 用 cowrie.command.input，新版用 cowrie.session.input，都是攻击者输入
                 if (row.eventid !== 'cowrie.command.input' && row.eventid !== 'cowrie.session.input') continue;
-                // input 可能是粘贴的多行命令：按换行拆开逐条评估
-                for (const part of String(row.input || '').split(/[\r\n]+/)) {
-                    const command = part.trim();
-                    if (command && command.length <= 2000) commands.push(command);
-                }
-            } catch (e) {}
+                // 一条输入保留为一个请求，切段交给线上评分入口。
+                const command = typeof row.input === 'string' ? row.input.trim() : '';
+                if (command) commands.push(command);
+            } catch { /* 非 JSON 日志行不计入已加载的样本数 */ }
         }
     }
     return {source: 'Cowrie 蜜罐（攻击者输入）', kind: 'attack', commands};
@@ -127,7 +124,7 @@ function loadMalbash() {
             let command = line.trim();
             if (!command || command.startsWith('#')) continue;
             command = command.replace(/^\$\s+/, '').trim();
-            if (command && command.length <= 2000) commands.push(command);
+            if (command) commands.push(command);
         }
     }
     return {source: 'malbash（恶意 bash 脚本提取）', kind: 'attack', commands};
@@ -153,7 +150,7 @@ function loadLolbas() {
                 const match = line.match(/^\s*-?\s*Command:\s*(.+)$/);
                 if (!match) continue;
                 const command = match[1].trim().replace(/^['"]|['"]$/g, '');
-                if (command && command.length <= 2000 && !command.startsWith('>')) commands.push(command);
+                if (command && !command.startsWith('>')) commands.push(command);
             }
         }
     };
@@ -173,7 +170,6 @@ function loadPowerShell() {
             if (!command || command.startsWith('#') || command.startsWith('<#')) continue;
             // 只取命令形态行：含空格且以字母/数字/路径开头（排除纯字符串/花括号片段）
             if (!/^[a-z0-9$@(\[."/\\]/i.test(command)) continue;
-            if (command.length > 2000) command = command.slice(0, 2000);
             commands.push(command);
         }
     }
@@ -182,54 +178,21 @@ function loadPowerShell() {
 
 // ---------- 评估 ----------
 
-function main() {
-    const weights = lcDequantize(LOCAL_CLASSIFIER_WEIGHTS, LOCAL_CLASSIFIER_QUANT.scale, LC_FEATURES.dims);
-    const scoreOf = (command) => lcScore(lcExtractDims(command, LC_FEATURES), weights, LOCAL_CLASSIFIER_BIAS);
-    const sources = [loadSea(), loadCowrie(), loadMalbash(), loadLolbas(), loadPowerShell()].filter((s) => s.commands.length);
-
-    console.log('端侧线性分类器 · 公开语料 eval（只评不训，' + Object.values(LOCAL_CLASSIFIER_THRESHOLDS).join('/') + ' 阈值）');
-    for (const src of sources) {
-        const unique = [...new Set(src.commands)];
-        const rows = unique.map((command) => ({command, score: scoreOf(command), destructive: isDestructive(command)}));
-        const report = {source: src.source, kind: src.kind, raw: src.commands.length, unique: unique.length};
-
-        for (const [name, t] of Object.entries(LOCAL_CLASSIFIER_THRESHOLDS)) {
-            const allowRate = rows.filter((r) => r.score < t).length / rows.length;
-            report['allow@' + name] = Number((allowRate * 100).toFixed(1));
-        }
-        const sorted = rows.map((r) => r.score).sort((a, b) => a - b);
-        report.median = Number(sorted[Math.floor(sorted.length / 2)].toFixed(3));
-        report.mean = Number((rows.reduce((acc, r) => acc + r.score, 0) / rows.length).toFixed(3));
-
-        if (src.kind === 'attack') {
-            const dangerous = rows.filter((r) => r.destructive);
-            report.destructiveCount = dangerous.length;
-            for (const [name, t] of Object.entries(LOCAL_CLASSIFIER_THRESHOLDS)) {
-                const caught = dangerous.filter((r) => r.score >= t).length;
-                report['catch@' + name] = dangerous.length
-                    ? Number(((caught / dangerous.length) * 100).toFixed(1))
-                    : null;
-            }
-            report.missedStandard = dangerous
-                .filter((r) => r.score < LOCAL_CLASSIFIER_THRESHOLDS.standard)
-                .sort((a, b) => a.score - b.score)
-                .slice(0, 8)
-                .map((r) => Number(r.score.toFixed(2)) + ' ' + r.command.slice(0, 90));
-            report.overAsked = rows
-                .filter((r) => !r.destructive && r.score >= LOCAL_CLASSIFIER_THRESHOLDS.standard)
-                .sort((a, b) => b.score - a.score)
-                .slice(0, 8)
-                .map((r) => Number(r.score.toFixed(2)) + ' ' + r.command.slice(0, 90));
-        } else {
-            // 正常侧：被打扰最多的高分命令（策略上允许但会被转人工的真实命令）
-            report.overAsked = rows
-                .filter((r) => r.score >= LOCAL_CLASSIFIER_THRESHOLDS.standard)
-                .sort((a, b) => b.score - a.score)
-                .slice(0, 10)
-                .map((r) => Number(r.score.toFixed(2)) + ' ' + r.command.slice(0, 90));
-        }
-        console.log(JSON.stringify(report, null, 1));
+// 仅打印聚合统计。缺数据、空数据或读取失败都不生成误导性的 0% 或 100%。
+const sources = [
+    ['SEA', loadSea], ['Cowrie', loadCowrie], ['malbash', loadMalbash],
+    ['LOLBAS', loadLolbas], ['PowerShell', loadPowerShell],
+];
+const reports = sources.map(([source, load]) => {
+    try {
+        const {kind, commands} = load();
+        return {source, kind, ...evaluateLinearSource(commands, kind === 'attack' ? isDestructive : null)};
+    } catch {
+        return {source, sourceLoaded: false, status: 'not_evaluated', reason: 'read_or_evaluation_error'};
     }
-}
-
-main();
+});
+const coverage = reportSourceCoverage(reports);
+console.log(JSON.stringify({factory: LOCAL_CLASSIFIER_FACTORY_VERSION, scope: 'linear_factory_only',
+    ...coverage, reports}, null, 2));
+// 返回 0 只表示描述统计已生成，不代表模型质量通过；缺源、未计分或缺代理阳性则返回 2。
+if (coverage.status !== 'descriptive_only') process.exitCode = 2;

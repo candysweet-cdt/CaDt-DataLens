@@ -27,6 +27,8 @@ import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
 // 规则表的键类型：PermissionRules 未导出，从归一化函数反推其形状。
 type RuleKind = 'command' | 'write' | 'delete' | 'web' | 'read';
 type RuleBehavior = 'allow' | 'ask' | 'deny';
+import {stewardTarget} from '../steward/context.ts';
+
 type RulesTable = ReturnType<typeof normalizePermissionRules>;
 
 // 「总是允许」的授权清单横跨四个作用域：全局写路径（config.approvedPaths）、全局读根
@@ -134,7 +136,9 @@ window.addEventListener('cadt-plugins-loaded', renderLocalClassifierSettings);
 let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会话一次（见 renderLocalClassifierSettings）
 
     // 测试框输入防抖：原内联在 bindSettingsPane 的监听里，随 runLocalClassifierTest 迁入本域
+    let previewSequence = 0;
     function scheduleLocalClassifierTest() {
+        previewSequence += 1;
         if (localClassifierTestTimer) clearTimeout(localClassifierTestTimer);
         localClassifierTestTimer = setTimeout(runLocalClassifierTest, 250);
     }
@@ -620,7 +624,9 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
         opt.localSemantic.value = wanted;
     }
 
+    let statusSequence = 0;
     function renderLocalClassifierStatus() {
+        const seq = ++statusSequence;
         if (!opt.localClassifierStatus) return;
         const plugins = typeof getPluginCommandClassifiers === 'function' ? getPluginCommandClassifiers() : [];
         const semanticSetting = getConfig().localClassifierSemantic || '';
@@ -635,22 +641,35 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
             opt.localClassifierMarket.classList.toggle('hidden', visibleSemantic.length > 0);
             opt.localClassifierMarket.onclick = () => openSettings('plugins', 'onnx');
         }
+        const mod = typeof localClassifier === 'function' ? localClassifier() : null;
+        const readiness = mod?.getSemanticReadiness?.();
+        const expected = semanticSetting ? [semanticSetting] : readiness?.expectedIds || [];
+        const missing = expected.some((id: string) => !visibleSemantic.some((item: any) => item.id === id));
         let pluginPart;
         if (semanticSetting === 'off') pluginPart = '语义模型已关闭';
+        else if (readiness?.pending) pluginPart = loadErrors.length ? '语义模型状态未知，插件扫描失败' : '语义模型状态待确认';
+        else if (missing) pluginPart = '所选语义模型未就绪';
         else if (visibleSemantic.length) pluginPart = '插件：' + visibleSemantic.map((p: any) => p.label || p.id).join('、');
-        else if (semanticSetting) pluginPart = '语义模型未找到（' + semanticSetting + '）';
         else pluginPart = loadErrors.length ? '插件加载失败：' + loadErrors[0] : '语义模型未安装';
         if (getConfig().localClassifierEnabled !== true) {
             opt.localClassifierStatus.textContent = pluginPart || '未启用';
             return;
         }
-        const mod = typeof localClassifier === 'function' ? localClassifier() : null;
         if (!mod) {
             opt.localClassifierStatus.textContent = pluginPart || '不可用';
             return;
         }
-        mod.ensureLoaded().then(() => {
-            const st = mod.getStatus();
+        // 渲染只读快照；不能因打开设置页而初始化正式模型或排队学习。
+        if (getConfig().localClassifierLinear === 'off') {
+            opt.localClassifierStatus.textContent = '线性已关闭 · ' + pluginPart;
+            return;
+        }
+        if (typeof mod.previewStatus !== 'function') {
+            opt.localClassifierStatus.textContent = '只读状态不可用 · ' + pluginPart;
+            return;
+        }
+        return mod.previewStatus().then((st: any) => {
+            if (seq !== statusSequence) return;
             const bits = [getConfig().localClassifierLinear === 'off' ? '线性已关闭' : '出厂 ' + (st.factoryVersion || '—')];
             if (getConfig().localClassifierPersonalize === true) {
                 bits.push('样本 ' + st.sampleCount);
@@ -662,32 +681,50 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
             if (pluginPart) bits.push(pluginPart);
             opt.localClassifierStatus.textContent = bits.join(' · ');
         }).catch(() => {
-            opt.localClassifierStatus.textContent = '权重加载失败';
+            if (seq === statusSequence) opt.localClassifierStatus.textContent = '权重状态读取失败 · ' + pluginPart;
         });
     }
 
-    function runLocalClassifierTest() {
-        if (!opt.localClassifierTestResult) return;
-        const command = (opt.localClassifierTest.value || '').trim();
-        if (!command) {
-            opt.localClassifierTestResult.textContent = '';
-            return;
-        }
-        if (getConfig().localClassifierEnabled !== true) {
-            opt.localClassifierTestResult.textContent = '端侧分类器未启用';
-            return;
-        }
+    // 只展示本地证据，不调用正式审批/远程分类器，不更新个性化学习或熔断计数。
+    async function runLocalClassifierTest() {
+        const seq = ++previewSequence;
+        const result = opt.localClassifierTestResult;
+        if (!result) return;
+        const command = String(opt.localClassifierTest?.value || '').trim();
+        const cfg = getConfig();
+        const snapshot = () => {
+            const current = getConfig();
+            return [current.localClassifierEnabled, current.localClassifierLinear, current.localClassifierSemantic,
+                current.localClassifierStrictness, current.localClassifierPersonalize].join(':');
+        };
+        const selected = snapshot();
+        if (!command) { result.textContent = ''; return; }
         const mod = typeof localClassifier === 'function' ? localClassifier() : null;
-        if (!mod) return;
-        mod.scoreText(command).then((r: any) => {
-            opt.localClassifierTestResult.textContent = 'score=' + r.score.toFixed(2) + ' → '
-                + (r.verdict.allow ? '放行' : '转人工') + '（' + LOCAL_CLASSIFIER_STRICTNESS_NAMES[normalizeLocalClassifierStrictness(getConfig().localClassifierStrictness)]
-                + ' 阈值 ' + r.verdict.threshold + (r.deltaDims ? ' · delta ' + r.deltaDims + ' 维' : '') + '）';
-        }).catch((e: any) => {
-            opt.localClassifierTestResult.textContent = '打分失败：' + (((e as Error)?.message) || e);
-        });
+        if (typeof mod?.previewAll !== 'function') { result.textContent = '端侧预览不可用'; return; }
+        const render = (text: string) => {
+            if (seq !== previewSequence) return;
+            result.textContent = selected === snapshot() &&
+                command === String(opt.localClassifierTest?.value || '').trim() ? text : '';
+        };
+        result.textContent = '正在预览端侧分类…';
+        try {
+            const r = await mod.previewAll(command, {toolName: 'run_command'});
+            if (!r) { render('未启用可用的端侧分类器（未评估）'); return; }
+            const parts = (r.layers || []).map((layer: any) =>
+                (layer.id === 'builtin-linear' ? '线性' : layer.label || layer.id) + ' ' +
+                (Number.isFinite(layer.score) ? layer.score.toFixed(3) : '无有效分数'));
+            const strictness = LOCAL_CLASSIFIER_STRICTNESS_NAMES[normalizeLocalClassifierStrictness(cfg.localClassifierStrictness)];
+            if (r.manualRequired || !Number.isFinite(r.score)) {
+                parts.push('必须人工复核：' + (r.reason || '缺少有效结果'));
+            } else {
+                parts.push('综合 ' + r.score.toFixed(3) + '（' + strictness + '阈值 ' + r.threshold + '）' +
+                    (r.allow ? '，低于阈值' : '，建议复核'));
+            }
+            render('仅预览，不授权 · ' + parts.join(' · '));
+        } catch {
+            render('端侧预览不可用，未授权');
+        }
     }
-
     // ---- 子代理命令沙箱：授权残留的检查与清理（docs/finished-plans/subagent-sandbox.md §4 阶段 D） ----
     // 授权是跨会话复用的缓存，日常不必清理；这里只为「想还原目录权限」的用户提供出口。
     let sandboxGrantBound = false;
@@ -947,7 +984,10 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
         return projectRulesCache.rules;
     }
 
-    async function ensureProjectRules(force?: any) {
+    async function ensureProjectRules(force?: any, session?: any) {
+        // 管家按操作读取宿主验证过的项目规则；不读写当前窗口的缓存。
+        const target = session?.[stewardTarget];
+        if (target) return normalizePermissionRules(target.rules);
         const key = projectRulesKey();
         const path = projectRulesPath();
         if (!path) {

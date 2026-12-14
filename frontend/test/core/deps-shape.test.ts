@@ -23,6 +23,8 @@ const SRC = fileURLToPath(new URL('../../src/ai/', import.meta.url));
 
 // 文件（相对 src/ai）→ {keys 键数上限, render 渲染回调上限, sibling 兄弟域对象上限}
 const BASELINES = {
+    // 外部工具配置缓存只注入读取真源的函数，授权与写入仍由原有动作负责。
+    'tools/external-tools-cache.ts': {keys: 1, render: 0, sibling: 0},
     // 语音输入只获取宿主能力和可选的离线引擎。
     'voice/voice-input.ts': {keys: 6, render: 0, sibling: 0},
     'config/ai-config-writer.ts': {keys: 6, render: 0, sibling: 0},
@@ -117,7 +119,10 @@ const BASELINES = {
     'chat/ai-reminders.ts': {keys: 8, render: 0, sibling: 0},
     // P2-P4 外部工具来源统一（2026-12-10）：+ openExternalUrl（OAuth 授权用系统浏览器打开，A 类读口）
     'tools/ai-mcp-settings.ts': {keys: 9, render: 0, sibling: 0},
-    'security/ai-local-classifier.ts': {keys: 6, render: 0, sibling: 0},
+    // 2026-12-13：+getSemanticReadiness（可选 A 类读口，返回语义就绪快照 pending/expectedIds/generation，
+    // 供「注册代」判定插件分类器是否加载完成，已被 ai-permission-settings / command-run-gate 共用）。
+    // 不指挥 DOM、非兄弟域对象；6 → 7，render/sibling 仍为 0。
+    'security/ai-local-classifier.ts': {keys: 7, render: 0, sibling: 0},
     // 自动审批分类器的状态簇（job/queue/cache/inflight 自持）：8 必需 + 2 可选
     'security/ai-auto-classifier.ts': {keys: 10, render: 0, sibling: 0},
     // 自动会话标题的生成队列（titleJobs/titleAttempts/pending 自持）：8 必需 + 2 可选

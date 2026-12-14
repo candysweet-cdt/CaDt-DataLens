@@ -263,7 +263,7 @@ test('classifyAll：插件分类器与内置保守合并取 max(score)', async (
     assert.equal(allowed.sourceId, 'builtin-linear');
 });
 
-test('classifyAll：插件分类器抛异常跳过继续，连续 5 次熔断本会话', async () => {
+test('classifyAll：唯一插件异常、熔断均要求人工，连续 5 次失败后本会话停止调用', async () => {
     const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.ts');
     let calls = 0;
     const mod = createAILocalClassifier(createTestCtx({localClassifierEnabled: false}, {
@@ -276,15 +276,14 @@ test('classifyAll：插件分类器抛异常跳过继续，连续 5 次熔断本
             },
         }],
     }));
-    assert.equal(await mod.classifyAll('git status', {}), null, '唯一分类器失败 → null');
-    assert.equal(calls, 1);
-    assert.equal(await mod.classifyAll('git status', {}), null);
-    assert.equal(await mod.classifyAll('git status', {}), null);
-    assert.equal(await mod.classifyAll('git status', {}), null);
-    assert.equal(await mod.classifyAll('git status', {}), null);
-    assert.equal(calls, 5);
-    assert.equal(await mod.classifyAll('git status', {}), null, '第 6 次不再调用（已熔断）');
-    assert.equal(calls, 5, '熔断后插件不再被调用');
+    for (let attempt = 1; attempt <= 6; attempt++) {
+        const r = await mod.classifyAll('合成样本甲', {});
+        assert.equal(r.manualRequired, true);
+        assert.equal(r.allow, false);
+        assert.equal(r.score, null);
+        assert.equal(r.classifierCount, 0);
+        assert.equal(calls, Math.min(attempt, 5), '熔断后插件不再被调用');
+    }
     assert.ok(mod.getStatus().disabled.includes('plugin:bad-plugin'));
 });
 
@@ -297,7 +296,10 @@ test('classifyOne 语义：分类器输出缺 score 视为失败', async () => {
             classify: async () => ({reason: '说不清'}),
         }],
     }));
-    assert.equal(await mod.classifyAll('git status', {}), null);
+    const r = await mod.classifyAll('合成样本乙', {});
+    assert.equal(r.manualRequired, true);
+    assert.equal(r.allow, false);
+    assert.equal(r.score, null);
     assert.equal(mod.getStatus().failures['plugin:no-score'], 1);
 });
 
@@ -319,7 +321,7 @@ test('recordDecision：开关关闭不回流；开启后单样本 SGD 生效且�
     assert.ok(status.trainedAt > 0);
 });
 
-test('recordDecision：蒸馏来源标记进样本（cloud / plugin），用户裁定不再是学习来源', async () => {
+test('recordDecision：模型蒸馏保留 cloud / plugin 来源，不能被误标为 user', async () => {
     const {createAILocalClassifier} = await import('../../../src/ai/security/ai-local-classifier.ts');
     const saved = [];
     const config = {localClassifierEnabled: true, localClassifierStrictness: 'standard', localClassifierPersonalize: true};
@@ -338,7 +340,7 @@ test('recordDecision：蒸馏来源标记进样本（cloud / plugin），用户�
     assert.ok(samplesWrite, '样本应落盘');
     assert.ok(samplesWrite.content.includes('"source":"cloud"'), '云端蒸馏来源应写入样本');
     assert.ok(samplesWrite.content.includes('"source":"plugin"'), '语义插件蒸馏来源应写入样本');
-    assert.ok(!samplesWrite.content.includes('"source":"user"'), '用户裁定不应再作为学习来源出现');
+    assert.ok(!samplesWrite.content.includes('"source":"user"'), '蒸馏样本不应误标为用户裁定');
 });
 
 test('recordDecision：秘密不落样本（脱敏后再存）', async () => {

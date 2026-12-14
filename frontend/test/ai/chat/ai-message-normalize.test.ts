@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {
     normalizeMessage,
     normalizeApproval,
+    normalizeApprovalEvidence,
     normalizeAsk,
     parseAskQuestions,
 } from '../../../src/ai/chat/ai-message-normalize.ts';
@@ -278,4 +279,29 @@ test('normalizeAsk：未知 state 收敛为 cancelled，缺题则整体 null', (
         state: 'weird',
     });
     assert.equal(a.state, 'cancelled');
+});
+
+test('未评分：只保留人工原因和单次标记；序列化不伪造零分或学习票', () => {
+    const input = {manualRequired: true, classifyNote: '证据不完整', askSource: 'local-classifier',
+        classifyInfo: {score: 0, verdicts: {linear: 'allow', plugin: 'ask'}}};
+    const stored = JSON.parse(JSON.stringify({state: 'pending', kind: 'command', ...normalizeApprovalEvidence(input)}));
+    const row = normalizeApproval(stored);
+    assert.equal(row.classifyScore, null);
+    assert.equal(row.classifyInfo, null);
+    assert.equal(row.manualRequired, true);
+    assert.equal(row.singleUse, true);
+    assert.equal(row.classifyNote, input.classifyNote);
+});
+
+test('未评分：旧记录合法零分保留，空缺及异常值不映射为 0', () => {
+    for (const value of [undefined, null, false, '', ' ', [], NaN]) {
+        const row = normalizeApproval({kind: 'command', classifyScore: value, classifyInfo: {score: value}});
+        assert.equal(row.classifyScore, null);
+        assert.equal(row.classifyInfo.score, null);
+    }
+    for (const value of [0, '0', 0.25]) {
+        const row = normalizeApproval({kind: 'command', classifyScore: value, classifyInfo: {score: value}});
+        assert.equal(row.classifyScore, Number(value));
+        assert.equal(row.classifyInfo.score, Number(value));
+    }
 });

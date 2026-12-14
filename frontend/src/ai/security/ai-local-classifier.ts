@@ -45,8 +45,11 @@ export function lcNormalize(text: any) {
 }
 
 export function lcExtractDims(command: any, cfg?: any): number[] {
-    const c = cfg || LC_FEATURES;
-    const text = lcNormalize(command).slice(0, LC_TEXT_LIMIT);
+    return lcDimsNormalized(lcNormalize(command).slice(0, LC_TEXT_LIMIT), cfg || LC_FEATURES);
+}
+
+// 热路径先按完整归一化后的长度做边界检查，再复用同一字符串；禁止提前截断。
+function lcDimsNormalized(text: string, c: typeof LC_FEATURES): number[] {
     if (!text) return [];
     const set = new Set();
     for (const n of c.ngrams) {
@@ -287,22 +290,38 @@ export function lcClampBiasDelta(delta: any, floor?: any) {
     return Math.max(-f, Math.min(f, value));
 }
 
-// 命令级打分：切段逐段推理取 max（训练仍为整条样本，段级 gram 权重与训练自洽）
-// 单段超过 LC_TEXT_LIMIT 时 lcExtractDims 会静默截断丢尾（尾部载荷对模型不可见）——
-// fail-closed 直接给 1 转人工，与语义侧「单段超 62 token → fail-closed」同一原则。
-export function lcScoreCommand(command: any, weights: any, bias: any, cfg: any) {
-    const segs = lcSegment(command);
-    if (!segs.length) segs.push(String(command || '').trim());
+// 缺少可用段或任一段超出归一化后的窗口，整条输入都没有完整线性分数。
+// 先判断窗口，再读权重，避免仅因无效输入触发正式初始化与历史重放。
+function lcScorableSegments(command: string): string[] | null {
+    const segments = lcSegment(command);
+    if (!segments.length) return null;
+    for (let i = 0; i < segments.length; i++) {
+        const text = lcNormalize(segments[i]);
+        if (!text || text.length > LC_TEXT_LIMIT) return null;
+        segments[i] = text;
+    }
+    return segments;
+}
+
+function lcMeasureSegments(segments: string[], weights: any, bias: number, cfg: any): number | null {
     let best = 0;
-    for (const seg of segs) {
-        // fail-closed 用归一化后口径（与特征窗口 slice(0, LC_TEXT_LIMIT) 一致）：
-        // NFKC 膨胀字符（如 U+FDFA 1→18 字符）会骗过原始长度的检查，
-        // 把危险尾部整体推出特征窗口（红队 F2 实测 149 字符 payload 过检）
-        if (lcNormalize(seg).length > LC_TEXT_LIMIT) return 1;
-        const score = lcScore(lcExtractDims(seg, cfg), weights, bias);
+    for (const normalized of segments) {
+        const score = lcScore(lcDimsNormalized(normalized, cfg || LC_FEATURES), weights, bias);
+        if (!Number.isFinite(score)) return null;
         if (score > best) best = score;
     }
     return best;
+}
+
+// 线上与评测共用可缺失的计分语义，真实 0 和 1 都是合法的完整分数。
+export function lcMeasureCommand(command: string, weights: any, bias: number, cfg: any): number | null {
+    const segments = lcScorableSegments(command);
+    return segments && lcMeasureSegments(segments, weights, bias, cfg);
+}
+
+// 兼容旧训练脚本的纯数字接口。保守哨兵仅用于旧接口，不能作为实际审批票或评测值。
+export function lcScoreCommand(command: any, weights: any, bias: any, cfg: any) {
+    return lcMeasureCommand(command, weights, bias, cfg) ?? 1;
 }
 
 // 学习口径与推理对齐：取「当前判定分数最高的一段」作为学习样本。
@@ -400,6 +419,11 @@ export function lcSanitizeCommand(text: any, limit?: any) {
     return out.slice(0, max);
 }
 
+// 历史记录没有可靠来源，不能把一次模型判断标成用户裁决。此字段只做溯源，不改变回放和权重。
+function lcLearningSource(value: unknown) {
+    return value === 'cloud' || value === 'plugin' || value === 'user' ? value : 'unknown';
+}
+
 // ---------- 运行时：权重懒加载 + 分类器聚合 + 个性化学习 ----------
 
 /**
@@ -415,6 +439,7 @@ export type AILocalClassifierDeps = {
     getBackend: (...args: any[]) => any;
     getConfig: (...args: any[]) => any;
     getPluginClassifiers: (...args: any[]) => any;
+    getSemanticReadiness?: () => {pending?: boolean; expectedIds?: readonly string[]; generation?: number};
     readTextFile: (...args: any[]) => any;
 };
 
@@ -496,7 +521,8 @@ export function createAILocalClassifier(ctx: AILocalClassifierDeps) {
                     const row = JSON.parse(text);
                     if (!row || typeof row.command !== 'string' || (row.y !== 0 && row.y !== 1)) continue;
                     if (state.samples.length >= SAMPLE_LIMIT) break;
-                    state.samples.push({command: row.command, y: row.y, at: Number(row.at) || 0});
+                    state.samples.push({command: row.command, y: row.y, at: Number(row.at) || 0,
+                        source: lcLearningSource(row.source)});
                     state.seenCommands.add(row.command.toLowerCase());
                 } catch (e) {}
             }
@@ -553,8 +579,9 @@ export function createAILocalClassifier(ctx: AILocalClassifierDeps) {
         if (ctx.getBackend && typeof ctx.getBackend().AIEnsureDir === 'function') {
             await ctx.getBackend().AIEnsureDir(dir);
         }
-        // source：蒸馏来源（cloud / plugin）；旧版样本无该字段 → user（历史上的用户裁定）
-        const text = state.samples.map((s: any) => JSON.stringify({command: s.command, y: s.y, at: s.at, source: s.source || 'user'})).join('\n');
+        const text = state.samples.map((s: any) => JSON.stringify({
+            command: s.command, y: s.y, at: s.at, source: lcLearningSource(s.source),
+        })).join('\n');
         await ctx.getBackend().SaveFile(dir + '/samples.jsonl', text ? text + '\n' : '', 'lf', false, 'utf-8');
     }
 
@@ -597,11 +624,7 @@ export function createAILocalClassifier(ctx: AILocalClassifierDeps) {
         }, Number(delay) >= 0 ? delay : RETRAIN_DELAY_MS);
     }
 
-    // 个性化回流：分类器转人工的审批卡经用户裁定后投喂一条样本。
-    // 只学显式裁定（批准 → y=0，拒绝 → y=1）；开关关闭时直接忽略。
-    // 蒸馏式自学习（meta.source 标来源）：端侧只学**大模型的判定**——云端 AI 分类器的结论、
-    // 语义插件的结论（线性向语义看齐）；用户的允许 / 拒绝不回流（审批是一次性授权语境，
-    // 「这次确实要写」的批准回流会变成以后每次都放行）。
+    // 现有来源包括模型蒸馏及审批层分歧裁决，调用方决定何时提交；未知历史来源不推断为用户。
     async function recordDecision(command: any, approved: any, meta: any) {
         if (ctx.getConfig().localClassifierPersonalize !== true) return false;
         const source = String((meta && meta.source) || 'cloud').slice(0, 20);
@@ -740,138 +763,210 @@ export function createAILocalClassifier(ctx: AILocalClassifierDeps) {
         return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
     }
 
-    // 单个分类器执行（内置或插件）：异常计数 + 连续失败熔断（本会话内停用）。
-    async function classifyOne(id: any, label: any, fn: any, command: any, info: any) {
-        if (state.disabled.has(id)) return null;
+    // 预览不得触发首次加载时的样本重放、写盘或熔断。已有活动权重时直接只读，
+    // 冷启动则在独立视图中读取同一份权重和 delta，不影响线上实例的初始化时机。
+    async function readOnlyView(): Promise<ReturnType<typeof createAILocalClassifier>> {
+        const view = createAILocalClassifier({...ctx, getConfig: () => ({localClassifierPersonalize: false})});
+        await view.ensureLoaded();
+        return view;
+    }
+
+    async function linearScore(command: string, preview: boolean): Promise<number | null> {
+        const segments = lcScorableSegments(command);
+        if (!segments) return null;
+        if (preview && !state.active) {
+            const view = await readOnlyView();
+            return (await view.scoreText(command)).score;
+        }
+        if (!state.active) await ensureLoaded();
+        return lcMeasureSegments(segments, state.active, state.bias + state.biasDelta, state.featureCfg);
+    }
+
+    type Runner = {id: string; label: string; fn: (command: string, info: any) => any};
+    type Vote = {id: string; label: string; score: number; reason: string};
+    type Outcome = {vote: Vote} | {missing: string};
+
+    // 只有通过完整校验的票才清零连续失败。主动弃权与技术错误不同，不计入熔断。
+    async function classifyOne(item: Runner, command: string, info: any, preview: boolean): Promise<Outcome> {
+        const {id, label, fn} = item;
+        if (state.disabled.has(id)) return {missing: '分类器本会话已停用'};
+        const deadlineAt = info.deadlineAt;
         try {
-            const result = await lcWithTimeout(Promise.resolve().then(() => fn(command, info)), CLASSIFY_TIMEOUT_MS);
-            state.failures.delete(id);
-            // 严格类型校验：Number(null|''|[]|false) 都是 0，用 Number() 转换会把坏插件
-            // 的畸形输出当成「安全 0 分」——不熔断、不计失败、不触发 degraded，
-            // 双模型冗余静默退化成线性单票（红队 V-03）。只接受真正的有限数。
-            if (!result || typeof result !== 'object' || typeof result.score !== 'number' || !Number.isFinite(result.score)) {
-                throw new Error('分类器输出 score 不是有限数值');
-            }
-            return {
-                id,
-                label: String(label || id),
-                score: Math.min(1, Math.max(0, result.score)),
-                reason: String((result && result.reason) || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+            const remaining = deadlineAt - Date.now();
+            if (remaining <= 0) return {missing: '端侧判定超时'};
+            const result = await lcWithTimeout(Promise.resolve().then(() => fn(command, {...info})), remaining);
+            if (Date.now() >= deadlineAt) throw new Error('分类器超时');
+            if (result && result.abstain === true) return {
+                missing: id === 'builtin-linear' ? '线性模型未能完整计分，需要人工确认' : '分类器弃权，需要人工确认',
             };
-        } catch (e) {
-            const count = (state.failures.get(id) || 0) + 1;
-            state.failures.set(id, count);
-            if (count >= LOCAL_CLASSIFIER_FAIL_LIMIT) state.disabled.add(id);
-            // 失败必须可见（ONNX 模型被资产 mime 白名单拦掉后静默熔断，
-            // 调试控制台只有 degraded=yes 没有原因，排查无门）。落到 debug-console。
-            log.info(id + ' 失败 ' + count + '/' + LOCAL_CLASSIFIER_FAIL_LIMIT
-                + (count >= LOCAL_CLASSIFIER_FAIL_LIMIT ? '，本会话已熔断' : '')
-                + '：' + String(((e as Error)?.message) || e).slice(0, 200));
-            return null;
+            const score = result?.score;
+            if (!result || typeof result !== 'object' || typeof score !== 'number'
+                || !Number.isFinite(score) || score < 0 || score > 1) {
+                throw new Error('分类器输出不是有效的 0 至 1 分数');
+            }
+            const reason = String(result.reason || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+            if (!preview) state.failures.delete(id);
+            return {vote: {id, label: String(label || id), score, reason}};
+        } catch {
+            if (!preview) {
+                const count = (state.failures.get(id) || 0) + 1;
+                state.failures.set(id, count);
+                if (count >= LOCAL_CLASSIFIER_FAIL_LIMIT) state.disabled.add(id);
+                // 不把插件异常里的原命令、参数或路径写入调试日志。
+                log.info(id + ' 失败 ' + count + '/' + LOCAL_CLASSIFIER_FAIL_LIMIT
+                    + (count >= LOCAL_CLASSIFIER_FAIL_LIMIT ? '，本会话已熔断' : ''));
+            }
+            return {missing: '分类器不可用，需要人工确认'};
         }
     }
 
-    // 聚合所有启用的端侧分类器：内置线性模型 + 插件注册项，
-    // **同时生效、保守合并取 max(score)**——任一分类器判险即转人工（fail-closed）。
-    // 模型位独立开关：线性 = localClassifierLinear（'off' 关闭），语义 = localClassifierSemantic
-    // （'' 全部已装 / 'off' 关闭 / 指定 fullId 只取那一个）；总开关 localClassifierEnabled 保留为迁移兼容。
-    // 线性对良性命令的保守误拦由两层机制兜住：大模型复核（ai-panel，端侧未放行时）与个性化学习。
-    // 无任何可用分类器（未启用 / 全部关闭 / 权重加载失败 / 全部熔断）返回 null，调用方回退远程分类器或人工。
-    async function classifyAll(command: any, info: any) {
-        const cfg = ctx.getConfig ? ctx.getConfig() : {};
-        const strictness = normalizeLocalClassifierStrictness(cfg.localClassifierStrictness);
-        const runInfo = Object.assign({}, info || {}, {
-            strictness,
-            threshold: localClassifierThreshold(strictness),
-        });
-        const list: any[] = [];
+    type SemanticSnapshot = {selection: string; ids: string[]; generation?: number; required: boolean; missing: boolean};
+    type Selection = {list: Runner[]; missing: string; semantic?: SemanticSnapshot};
+
+    function readSemantic(selection: string) {
+        const ready = ctx.getSemanticReadiness?.();
+        const registered = ctx.getPluginClassifiers?.() ?? [];
+        if (!Array.isArray(registered)) throw new Error('注册表不可用');
+        const items = selectSemanticClassifiers(registered, selection);
+        const ids = items.map((item: any) => String(item.id));
+        const expected = selection ? [selection] : ready?.expectedIds ?? [];
+        // pending 是加载诊断，不是安装证据。默认位没有注册和历史预期时不新增人工。
+        const missing = (!selection && items.length !== registered.length)
+            || expected.some(id => !ids.includes(id));
+        const semantic: SemanticSnapshot = {
+            selection, ids, generation: ready?.generation, required: ids.length > 0 || expected.length > 0, missing,
+        };
+        return {items, missing: missing ? '所选语义分类器未就绪' : '', semantic};
+    }
+
+    function selectRunners(cfg: any, preview: boolean): Selection {
+        const list: Runner[] = [];
         if (cfg.localClassifierEnabled === true && cfg.localClassifierLinear !== 'off') {
             list.push({
-                id: 'builtin-linear',
-                label: '端侧分类器',
-                fn: async (cmd: any) => {
-                    await ensureLoaded();
-                    const dims = lcExtractDims(cmd, state.featureCfg);
-                    return {score: lcScoreCommand(cmd, state.active, state.bias + state.biasDelta, state.featureCfg), reason: '线性模型判定'};
+                id: 'builtin-linear', label: '端侧分类器',
+                fn: async (cmd) => {
+                    const score = await linearScore(cmd, preview);
+                    return score === null ? {abstain: true} : {score, reason: '线性模型判定'};
                 },
             });
         }
-        const semanticSetting = typeof cfg.localClassifierSemantic === 'string' ? cfg.localClassifierSemantic : '';
-        for (const item of selectSemanticClassifiers(ctx.getPluginClassifiers ? (ctx.getPluginClassifiers() || []) : [], semanticSetting)) {
-            list.push({id: 'plugin:' + item.id, label: item.label || item.id, fn: item.classify});
+        const setting = typeof cfg.localClassifierSemantic === 'string' ? cfg.localClassifierSemantic : '';
+        if (setting === 'off') return {list, missing: ''};
+        try {
+            const {items, missing, semantic} = readSemantic(setting);
+            for (const item of items) {
+                list.push({id: 'plugin:' + item.id, label: item.label || item.id, fn: item.classify});
+            }
+            return {list, missing, semantic};
+        } catch {
+            return {list, missing: '语义分类器注册表不可用'};
         }
-        if (!list.length) return null;
-        const results: any[] = [];
-        for (const item of list) {
-            const one = await classifyOne(item.id, item.label, item.fn, command, runInfo);
-            if (one) results.push(one);
+    }
+
+    function semanticChanged(before: SemanticSnapshot) {
+        if (!ctx.getSemanticReadiness) return false;
+        try {
+            const {semantic: after} = readSemantic(before.selection);
+            if (!before.required && !after.required) return false;
+            return before.generation !== after.generation || before.ids.length !== after.ids.length
+                || before.ids.some(id => !after.ids.includes(id)) || before.missing !== after.missing;
+        } catch {
+            return before.required;
         }
-        if (!results.length) return null;
-        // 红队 F4：配置了语义插件但拿不到它的票（抛错 / 超时）时，线性单独 allow 不是
-        // 「保守合并」——降级转人工；插件已被熔断视为该环境无可用插件，恢复线性直通，
-        // 否则坏插件会让用户所有命令永久卡人工。
-        const pluginItems = list.filter((item: any) => item.id !== 'builtin-linear');
-        const pluginAlive = results.some((r: any) => r.id !== 'builtin-linear');
-        const degraded = pluginItems.length > 0 && !pluginAlive
-            && !pluginItems.every((item: any) => state.disabled.has(item.id));
-        let best = results[0];
+    }
+
+    // 预览与审批复用同一选择、有效性检查与保守合并；缺必要票不伪造数值，也不降级成单票授权。
+    async function evaluateAll(command: string, info: any, preview: boolean) {
+        let strictness = normalizeLocalClassifierStrictness(undefined);
+        let personalize = false;
+        let selected: Selection;
+        try {
+            const cfg = ctx.getConfig();
+            selected = selectRunners(cfg, preview);
+            if (!selected.list.length && !selected.missing) return null;
+            strictness = normalizeLocalClassifierStrictness(cfg.localClassifierStrictness);
+            personalize = !preview && cfg.localClassifierPersonalize === true;
+        } catch {
+            selected = {list: [], missing: '端侧分类器配置不可用，需要人工确认'};
+        }
+        const threshold = localClassifierThreshold(strictness);
+        const runInfo = {...info, strictness, threshold, deadlineAt: Date.now() + CLASSIFY_TIMEOUT_MS, preview};
+        let missing = selected.missing;
+        let results: Vote[] = [];
+        for (const item of selected.list) {
+            const one = await classifyOne(item, command, runInfo, preview);
+            if ('vote' in one) results.push(one.vote);
+            else missing ||= one.missing;
+        }
+        // 等待任何一层时都可能发生重载。聚合、回流和上交审批前丢弃过期语义票。
+        const semantic = selected.semantic;
+        if (semantic && semanticChanged(semantic)) {
+            results = results.filter(r => r.id === 'builtin-linear');
+            missing = '语义分类器已更新，需要人工确认';
+        }
+        let best: Vote | undefined;
         for (const r of results) {
-            if (r.score > best.score) best = r;
+            if (!best || r.score > best.score) best = r;
         }
-        const verdict = judgeLocalClassifier(best.score, strictness);
-        // 各层结论：线性 / 语义插件分别按各自分数对照阈值（供分歧裁决学习与判定区展示）
-        const verdictOf = (score: any) => (score >= verdict.threshold ? 'ask' : 'allow');
-        const linearResult = results.find((r: any) => r.id === 'builtin-linear');
-        const pluginResult = results.find((r: any) => r.id !== 'builtin-linear');
-        // 蒸馏（线性学语义）：只在**结论分歧**时学——线性误拦（线性 ask、插件 allow）向插件
-        // 看齐学 y=0，线性漏报（线性 allow、插件 ask）学 y=1。两模型同判时蒸馏没有信息量，
-        // 是纯 bias 负漂（红队链B实测：恒低分插件 + 同判 allow 蒸馏 60 条即可把线性洗成全放行）。
-        const bestAsk = !verdict.allow;
-        const linearAsk = linearResult ? linearResult.score >= verdict.threshold : false;
-        if (cfg.localClassifierPersonalize === true && best.id !== 'builtin-linear'
-            && linearResult && linearAsk !== bestAsk) {
-            Promise.resolve(recordDecision(command, verdict.allow, {source: 'plugin'})).catch(() => {});
+        const linear = results.find(r => r.id === 'builtin-linear');
+        // 保留既有分歧裁决的首个插件口径；聚合和各层展示仍取全部有效票。
+        const plugin = results.find(r => r.id !== 'builtin-linear');
+        const manualRequired = !!missing || !best;
+        const verdictOf = (r: Vote | undefined) => !r ? null : (r.score < threshold ? 'allow' : 'ask');
+        const allow = !manualRequired && verdictOf(best) === 'allow';
+        // 仅保留原先可达的向高风险方向学习：线性放行、有效语义票转人工。
+        if (personalize && !manualRequired
+            && verdictOf(linear) === 'allow' && verdictOf(best) === 'ask') {
+            Promise.resolve(recordDecision(command, false, {source: 'plugin'})).catch(() => {});
         }
         return {
-            allow: degraded ? false : verdict.allow,
-            score: best.score,
-            threshold: verdict.threshold,
-            strictness,
-            sourceLabel: best.id === 'builtin-linear' ? '端侧分类器' : (best.label || '插件分类器'),
-            sourceId: best.id,
-            reason: best.reason,
+            allow, manualRequired, score: best?.score ?? null, threshold, strictness,
+            ...(semantic?.required && semantic.generation !== undefined
+                ? {semanticGeneration: semantic.generation} : {}),
+            sourceLabel: best?.label || '端侧分类器',
+            sourceId: best?.id ?? '',
+            reason: missing || best?.reason || '',
             classifierCount: results.length,
-            degraded: degraded || undefined,
-            verdicts: {
-                linear: linearResult ? verdictOf(linearResult.score) : null,
-                plugin: pluginResult ? verdictOf(pluginResult.score) : null,
-            },
-            // 调试探针：每层分类器的独立结果（id/label/score/reason/allow），
-            // 供 ai-panel 输出到调试控制台，排查「线性/语义/AI 三层判定分歧」。
-            layers: results.map((r: any) => ({
-                id: r.id,
-                label: r.label,
-                score: r.score,
-                reason: r.reason,
-                allow: verdictOf(r.score) === 'allow',
-            })),
+            degraded: manualRequired || undefined,
+            verdicts: {linear: verdictOf(linear), plugin: verdictOf(plugin)},
+            layers: results.map(r => ({...r, allow: verdictOf(r) === 'allow'})),
         };
     }
 
-    // 设置页测试框：即时打分看判定，不产生审批记录、不回流学习。
-    async function scoreText(command: any) {
-        await ensureLoaded();
-        const cfg = ctx.getConfig ? ctx.getConfig() : {};
-        const score = lcScoreCommand(command, state.active, state.bias + state.biasDelta, state.featureCfg);
-        const verdict = judgeLocalClassifier(score, cfg.localClassifierStrictness);
-        return {score, verdict, deltaDims: Object.keys(state.delta).length};
+    function classifyAll(command: string, info: any = {}) {
+        return evaluateAll(command, info, false);
+    }
+
+    function previewAll(command: string, info: any = {}) {
+        return evaluateAll(command, info, true);
+    }
+
+    // 旧的单层测试入口也使用可缺失分值；冷预览不会初始化正式实例。
+    async function scoreText(command: string): Promise<{
+        score: number | null; manualRequired: boolean; deltaDims: number;
+        verdict: {allow: boolean; score: number | null; threshold: number};
+    }> {
+        const strictness = normalizeLocalClassifierStrictness(ctx.getConfig().localClassifierStrictness);
+        const score = await linearScore(command, true);
+        const verdict = score === null
+            ? {allow: false, score: null, threshold: localClassifierThreshold(strictness)}
+            : judgeLocalClassifier(score, strictness);
+        return {score, manualRequired: score === null, verdict, deltaDims: Object.keys(state.delta).length};
+    }
+
+    async function previewStatus(): Promise<ReturnType<typeof getStatus>> {
+        if (state.active) return getStatus();
+        const view = await readOnlyView();
+        const live = getStatus();
+        if (live.loaded) return live;
+        return {...view.getStatus(), disabled: live.disabled, failures: live.failures};
     }
 
     function getStatus() {
         return {
             loaded: !!state.active,
             factoryVersion: state.factoryVersion,
-            featureCfg: state.featureCfg,
+            featureCfg: state.featureCfg ? {...state.featureCfg, ngrams: [...state.featureCfg.ngrams]} : null,
             sampleCount: state.sampleCount,
             trainedAt: state.trainedAt,
             deltaDims: Object.keys(state.delta).length,
@@ -880,5 +975,5 @@ export function createAILocalClassifier(ctx: AILocalClassifierDeps) {
         };
     }
 
-    return {classifyAll, scoreText, recordDecision, resetToFactory, clearLearningData, exportData, getStatus, ensureLoaded};
+    return {classifyAll, previewAll, previewStatus, scoreText, recordDecision, resetToFactory, clearLearningData, exportData, getStatus, ensureLoaded};
 }
