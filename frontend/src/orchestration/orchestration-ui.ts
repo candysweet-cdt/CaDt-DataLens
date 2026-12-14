@@ -40,12 +40,36 @@ function formatWhen(ts: any) {
     try { return new Date(n).toLocaleString(); } catch (e) { return '—'; }
 }
 
+// 编排宿主的消费契约：只读看板所需的摘要，不暴露其它聊天工具、会话写入口或令牌查询。
+// main 用真实 createAIPanel 返回类型校验此处，保持门面和惰性求值；不反向依赖 AI 域。
+type BoardApproval = (session: unknown, message: unknown, editor: unknown) => Promise<{approved?: boolean}>;
+type BoardMember = {id: string; title?: string; scope?: string; messages?: number};
+type BoardAgent = {name?: string; subId?: string; key?: string; state?: string; rounds?: number; tokens?: number; sandboxMode?: string};
+type OrchestrationPanelPort = {
+    bridgeApplyOrchestrationSnapshot: (id: string, parentId: string, summary: unknown, batches: unknown[]) => boolean;
+    bridgeCreateOrchestrationSession: (options: {title: string; callerSessionId: string; workspace: string;
+        scope: string; group?: string; modelRef: string}) => Promise<{id: string}>;
+    bridgeAttachOrchestrationSession: (id: string, info: unknown, token: string) => boolean;
+    bridgeDiscardOrchestrationSession: (id: string) => boolean;
+    bridgeStopOrchestrationSessions: (ids: string[]) => unknown[];
+    bridgeOrchestrationStartTurn: (id: string, prompt: string) => Promise<{ok: boolean; reason?: string}>;
+    bridgeDeliverOrchestrationEvent: (id: string, text: string, eventId: string) => {ok: boolean; reason?: string};
+    bridgeRequestOrchestrationControlApproval: BoardApproval;
+    bridgeRequestOrchestrationPlanApproval: BoardApproval;
+    bridgeAskTimeoutDefaults: () => {timeoutSec: number; timeoutAction: string};
+    bridgeSessionModelRef: (id: string) => {ref: string; label: string} | null;
+    bridgeSessionUsage: (id: string) => {used: number; window: number};
+    bridgeListSessions: (caller: string) => BoardMember[];
+    bridgeSwitchSession: (id: string) => Promise<unknown>;
+    bridgeOrchestrationAgents: (id: string) => BoardAgent[];
+};
+
 type OrchestrationDomainDeps = {
     backend: { [key: string]: (...args: any[]) => Promise<any> };
     confirmAction?: (msg: string, action: () => void, okLabel?: string, title?: string) => void;
     ensureAI: (...args: any[]) => any;
     flash?: (msg: string, error?: boolean) => void;
-    getAI: () => any;
+    getAI: () => OrchestrationPanelPort | null;
     getSettings: () => Record<string, any>;
     getWorkspace: () => string;
     openAppPageTab?: (...args: any[]) => void;

@@ -1,4 +1,4 @@
-// ai-orchestration-sessions.ts：编排执行会话的生命周期（建 / 挂 / 弃 / 起轮 / 批量停）。
+// ai-orchestration-sessions.ts：编排执行会话的生命周期（建 / 挂 / 弃 / 起轮 / 批量停 / 快照写回）。
 //
 // 架构评估提交 4（原 ai-panel.js:15805-15882 + 15971-15982，88 行）。
 //
@@ -14,6 +14,17 @@
 import {AI_SCOPES} from '../core/ai-constants.ts';
 import {SCOPE_RANK} from './ai-session-create-command.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
+import {
+    projectOrchestrationSnapshot, type OrchestrationProjectionInput, type OrchestrationSessionLike,
+    type OrchestrationSessionUpdate,
+} from './ai-orchestration-projection.ts';
+
+type BoardSnapshot = Pick<OrchestrationProjectionInput, 'orchestrationId' | 'parentSessionId' | 'summary' | 'batches'>;
+type ProjectionRuntime = {
+    activeId: () => string;
+    isBusy: (id: string) => boolean;
+    clearMailbox: (id: string) => void;
+};
 
 /** 会话对象（值类型暂标 any：会话模型尚未收口到单一类型）。 */
 type SessionLike = any;
@@ -189,5 +200,44 @@ export function createAIOrchestrationSessions(deps: AIOrchestrationSessionsDeps)
         return out;
     }
 
-    return {create, attach, discard, startTurnOn, stopSessions};
+    // 投影只更新现存会话，不能添加、替换或删除会话。缺字段与显式清空（null）不同。
+    function applyFields(updates: OrchestrationSessionUpdate[]) {
+        if (!updates.length) return;
+        const sessions: OrchestrationSessionLike[] = deps.sessionList();
+        const byId = new Map(sessions.map((s) => [s && s.id, s]));
+        for (const update of updates) {
+            const session = byId.get(update.sessionId);
+            if (!session) continue;
+            if (Object.hasOwn(update, 'summary')) session._orchestrationSummary = update.summary;
+            if (Object.hasOwn(update, 'order') && session.orchestration) session.orchestration.order = update.order;
+            if (Object.hasOwn(update, 'batchStatus')) session._orchestrationBatchStatus = update.batchStatus;
+        }
+    }
+
+    function archiveSuperseded(ids: string[], runtime: ProjectionRuntime) {
+        if (!ids.length) return;
+        const now = Date.now();
+        for (const id of ids) {
+            const session: OrchestrationSessionLike = deps.sessionById(id);
+            if (!session) continue;
+            session.archivedAt = now;
+            session._orchestrationSuperseded = true;
+            // 忽略原因：清信箱是尽力而为的收尾；已归档的会话不会再派发。
+            try { runtime.clearMailbox(id); } catch {}
+        }
+    }
+
+    // 看板是真源。摘要和批次状态只在内存中投影；仅确有归档才持久化。
+    function applySnapshot(snapshot: BoardSnapshot, runtime: ProjectionRuntime): boolean {
+        const result = projectOrchestrationSnapshot({
+            ...snapshot, sessions: deps.sessionList(), activeSessionId: runtime.activeId(), isBusy: runtime.isBusy,
+        });
+        applyFields(result.updates);
+        archiveSuperseded(result.archives, runtime);
+        if (result.archivedAny) deps.persist();
+        if (result.touched) deps.ui.renderSessionList();
+        return result.touched;
+    }
+
+    return {create, attach, discard, startTurnOn, stopSessions, applySnapshot};
 }

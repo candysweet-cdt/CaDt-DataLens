@@ -42,14 +42,18 @@ test('六个编排事件都登记为 workspace 范围', () => {
 test('main.js：常驻订阅、应用页面挂载器、桥视图工厂与 AI 适配器都接上', () => {
     // 装配参数已搬 shell/ai-panel-deps.ts
     const main = read('main.ts') + read('shell/ai-panel-deps.ts');
-    assert.match(main, /ensureOrchestrationHost\(\)\.subscribe\(appEvents/, '主组合根没有登记编排常驻订阅');
+    const startup = read('shell/windows/window-ai.ts');
+    assert.match(main, /aiStartup\.startOrchestration\(currentRoot\)/);
+    assert.match(startup, /ensureOrchestrationHost\(\)\.subscribe\(ports\.events\.appEvents, currentRoot\)/, '主组合根没有登记编排常驻订阅');
     // 挂载器签名现带类型注解 (root: any, workspace: any)
-    assert.match(main, /'orchestration':\s*\(root[^)]*,\s*workspace[^)]*\)/, '应用页面挂载器缺 orchestration 或其工作区参数');
+    assert.match(read('shell/app-pages-host.ts'), /'orchestration': ports\.mountBoard,/);
+    assert.match(main, /mountBoard: \(root, ws\) => ensureOrchestrationHost\(\)\.mountBoard\(root, ws \|\| currentRoot\(\)/, '应用页必须优先用绑定的工作区');
     assert.match(main, /openOrchestrationTab:\s*\(\.\.\.args[^)]*\)/, 'AI 面板缺打开编排标签页的宿主出口');
     assert.match(main, /ensureOrchestrationHost\(\)/, '缺编排域懒创建入口');
     assert.match(main, /createOrchestrationView/, 'editor-groups 依赖没有接编排视图工厂');
     assert.match(main, /orchestration:\s*(?:host\.)?ensureOrchestrationHost\(\)\.adapter/, 'AI 面板没有注入 orchestration 适配器');
-    assert.match(main, /ensureAI:\s*\(\)\s*=>/, '派发宿主需要能惰性初始化 AI 面板');
+    assert.match(main, /createHost: \(getAI, ensureAI\) => createOrchestrationHost\(\{\s*backend, getAI, ensureAI,/);
+    assert.match(startup, /ports\.createHost\(getAiPanel, ensureAiPanel\)/, '派发宿主需要能惰性初始化 AI 面板');
     const bridge = read('bridge/views/bridge-orchestration-view.ts');
     assert.match(bridge, /marker:\s*'orchestration'\s*,\s*key/, '虚拟标签创建点必须成对传 marker + key');
     assert.match(bridge, /doc\.tabUnmount\s*=/, '编排标签页必须挂统一卸载契约');
@@ -177,9 +181,13 @@ test('harness 跨根事件、看板旧回包与旧 attempt 归档都有防护', 
     assert.match(projection, /s\.id === input\.activeSessionId/, '当前查看的会话不归档');
     assert.match(projection, /input\.isBusy\(s\.id\)/, '运行中的会话不归档');
     // 宿主应用：字段更新写回会话、归档写 archivedAt + superseded + 清信箱
-    assert.match(panel, /projectOrchestrationSnapshot\(\{/, '宿主必须调用投影');
-    assert.match(panel, /session\._orchestrationBatchStatus = update\.batchStatus/);
-    assert.match(panel, /session\._orchestrationSuperseded = true/);
+    const owner = read('ai/session/ai-orchestration-sessions.ts');
+    assert.match(panel, /bridgeApplyOrchestrationSnapshot:[\s\S]{0,180}orchestrationSessions\.applySnapshot\(\{/);
+    assert.match(panel, /clearMailbox: \(id\) => noticesMod\.clearMailbox\(id\)/);
+    assert.doesNotMatch(panel, /projectOrchestrationSnapshot|\._orchestrationSuperseded\s*=(?!=)/);
+    assert.match(owner, /projectOrchestrationSnapshot\(\{/, '会话 owner 必须调用投影');
+    assert.match(owner, /session\._orchestrationBatchStatus = update\.batchStatus/);
+    assert.match(owner, /session\._orchestrationSuperseded = true/);
 });
 
 test('仲裁者上下文使用量取最后一次 API 用量，不能累加整会话 token', () => {

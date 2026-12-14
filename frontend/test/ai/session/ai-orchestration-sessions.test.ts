@@ -253,3 +253,61 @@ test('停止：会话内核的最后一次起轮检查能看到取消', async ()
     mod.stopSessions(['s']);
     assert.deepEqual(await pending, {ok: false});
 });
+
+// ---------- ⑥ 编排快照写回：看板只投影，归档才写盘 ----------
+function projectionFixture() {
+    const child = (id: string, attempt: number) => ({id, orchestration: {id: 'plan', batchId: 'b', attempt}});
+    const env = seed(makeEnv(), [{id: 'parent'}, child('old', 1), child('busy', 1), child('shown', 1), child('new', 2)], 'shown');
+    const sessions = createAIOrchestrationSessions(env.deps);
+    const snapshot = {orchestrationId: 'plan', parentSessionId: 'parent', summary: {doneWork: 1},
+        batches: [{id: 'b', sessionId: 'new', attempts: 2, status: 'done'}]};
+    const runtime = {
+        activeId: () => env.state.activeId,
+        isBusy: (id: string) => id === 'busy',
+        clearMailbox: (id: string) => {
+            env.calls.push('clear:' + id);
+            if (id === 'old') throw new Error('模拟信箱清理失败');
+        },
+    };
+    return {...env, apply: sessions.applySnapshot, snapshot, runtime};
+}
+
+test('投影：忙/可见会话不归档，信箱失败不丢归档；相同快照重放无额外写入和刷新', () => {
+    const {apply, snapshot, runtime, calls, byId, sessions, state} = projectionFixture();
+    assert.equal(apply(snapshot, runtime), true);
+    assert.deepEqual(calls, ['clear:old', 'persist', 'renderList']);
+    assert.equal(byId.get('old')._orchestrationSuperseded, true);
+    assert.ok(byId.get('old').archivedAt);
+    for (const id of ['busy', 'shown', 'new']) assert.equal(byId.get(id).archivedAt, undefined);
+    assert.equal(sessions.length, 5);
+    assert.equal(byId.get('parent')._orchestrationSummary, snapshot.summary);
+    assert.equal(byId.get('new')._orchestrationBatchStatus.status, 'done');
+    assert.equal(byId.get('new').orchestration.order, 0);
+    calls.length = 0;
+    assert.equal(apply(snapshot, runtime), false);
+    assert.deepEqual(calls, []);
+    state.activeId = 'parent';
+    assert.equal(apply(snapshot, runtime), true);
+    assert.deepEqual(calls, ['clear:shown', 'persist', 'renderList']);
+});
+
+test('投影：缺省摘要保留旧值；批次消失时清空状态，无归档不写盘', () => {
+    const {apply, snapshot, runtime, calls, byId} = projectionFixture();
+    apply(snapshot, runtime);
+    calls.length = 0;
+    const next = {...snapshot, batches: [], summary: null};
+    assert.equal(apply(next, runtime), true);
+    assert.deepEqual(calls, ['renderList']);
+    assert.equal(byId.get('parent')._orchestrationSummary, snapshot.summary);
+    assert.equal(byId.get('new')._orchestrationBatchStatus, null);
+    assert.equal(apply(next, runtime), false);
+    assert.deepEqual(calls, ['renderList']);
+});
+
+test('投影：同一轮多条旧会话共用时间戳，首条清理失败不打断后续归档', () => {
+    const {apply, snapshot, runtime, calls, byId} = projectionFixture();
+    apply(snapshot, {...runtime, activeId: () => '', isBusy: () => false});
+    assert.deepEqual(calls, ['clear:old', 'clear:busy', 'clear:shown', 'persist', 'renderList']);
+    assert.equal(byId.get('busy').archivedAt, byId.get('old').archivedAt);
+    assert.equal(byId.get('shown').archivedAt, byId.get('old').archivedAt);
+});
