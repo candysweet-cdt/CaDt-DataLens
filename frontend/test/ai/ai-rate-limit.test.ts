@@ -45,9 +45,8 @@ test('Go 侧 Config 接收 rpmLimit，并在发请求前取名额', () => {
 });
 
 test('前端渲染排队提示，并在流有进展时收起', () => {
-    // B8：八个 name 的处理体迁进 ai/chat/ai-stream-event-handlers.ts，提示的渲染 / 清除仍在
-    // ai-panel.ts。两个文件拼起来才是完整的一套（与 ai-stream-retry.test.ts 同口径）。
-    const code = stripTypes(read('src/ai/ai-panel.ts'));
+    // 按 stream 持有的提示归消息域；处理器仍在事件分发表里。
+    const code = stripTypes(read('src/ai/chat/ai-message-notes.ts')) + stripTypes(read('src/ai/ai-panel.ts'));
     const handlers = read('src/ai/chat/ai-stream-event-handlers.ts');
     assert.match(handlers, /'ai-queue': onQueue,/, '未处理 ai-queue 事件');
     assert.match(code, /function showQueueNote/, '缺排队提示渲染');

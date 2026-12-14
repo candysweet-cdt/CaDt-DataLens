@@ -65,7 +65,11 @@ test('接线守卫：ai-panel.ts 有 rank 300 / source label / 合并 / 缓存�
     // skillSourceLabel 已随依赖倒置搬进 ai-skill-scan.ts（原本在 ai-panel 闭包里）
     assert.match(skillSrc, /source === 'plugin'.*?return '插件'/, 'skillSourceLabel 需识别 plugin');
     assert.match(skillSrc, /getPluginSkillList\(/, 'listSkillsRaw 需合并插件技能');
-    assert.match(panelSrc, /addEventListener\('cadt-plugins-loaded'[\s\S]{0,120}invalidateSkillsCache/, '插件加载完成需失效技能缓存');
+    const lifecycle = stripTypes(readFileSync(resolve(here, '../../src/ai/config/ai-settings-lifecycle.ts'), 'utf8'));
+    assert.match(panelSrc, /invalidateSkillsCache: \(\) => invalidateSkillsCache\(\)/);
+    assert.match(lifecycle, /function onSkillsLoaded\(\) \{\s*try \{ invalidateSkillsCache\(\);/, '插件加载完成需失效技能缓存');
+    assert.match(lifecycle, /addEventListener\('cadt-plugins-loaded', onSkillsLoaded\)/);
+    assert.match(lifecycle, /removeEventListener\('cadt-plugins-loaded', onSkillsLoaded\)/);
 });
 
 test('接线守卫：plugins.js 导出 registerSkill/readTextAsset 并在重载时清空技能', () => {

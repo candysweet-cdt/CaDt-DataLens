@@ -59,13 +59,17 @@ test('设置页空容器 pane：宿主 id 必须在 src/ 里被引用（否则�
 
 test('编排设置页：mountOrchestrationSettings 必须真的被调用，且传的是自己的宿主 id', () => {
     const main = readFileSync(join(frontend, 'src', 'main.ts'), 'utf8');
-    assert.match(main, /import \{mountOrchestrationSettings\} from '\.\/settings\/panes\/settings-pane-orchestration\.ts';/,
+    assert.match(main, /const windowPanes = createWindowPanes\(\{/);
+    assert.match(main, /windowPanes\.start\(\);\s*windowLifetime\.add\(windowPanes\.dispose\);/);
+    assert.match(main, /get settings\(\) \{ return settings; \}, backend, flash, applySettings,/);
+    const panes = readFileSync(join(frontend, 'src/settings/panes/settings-window-panes.ts'), 'utf8');
+    assert.match(panes, /import \{mountOrchestrationSettings\} from '\.\/settings-pane-orchestration\.ts';/,
         '缺少 import');
-    assert.match(main, /mountOrchestrationSettings\(document\.getElementById\('settings-orchestration-root'\)/,
+    assert.match(panes, /mountOrchestrationSettings\(document\.getElementById\('settings-orchestration-root'\)/,
         'import 了但没调用：编排设置页会是一个空白容器（2026-12-07 的实际故障）');
     // 两侧都读 settings 同一份真源：getSettings 必须返回 settings 本体，不能是拍下来的快照
-    const at = main.indexOf('mountOrchestrationSettings(');
-    const block = main.slice(at, at + 260);
-    assert.match(block, /getSettings: \(\) => settings/, 'getSettings 必须活引用 settings');
-    assert.match(block, /applySettings: \(\) => applySettings\(\)/, 'applySettings 必须调组合根里的持久化入口');
+    const at = panes.indexOf('mountOrchestrationSettings(');
+    const block = panes.slice(at, at + 260);
+    assert.match(block, /getSettings: \(\) => ports\.settings/, 'getSettings 必须活引用 settings');
+    assert.match(block, /applySettings: \(\) => ports\.applySettings\(\)/, 'applySettings 必须调组合根里的持久化入口');
 });

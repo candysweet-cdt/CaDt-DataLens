@@ -39,7 +39,7 @@ test('设置侧栏的插件入口开标签页，且不带 data-pane', () => {
 });
 
 test('appPageMounters 有 plugins 分派，注册表有对应项', () => {
-    const main = read('src', 'main.ts');
+    const main = read('src', 'main.ts') + read('src', 'shell', 'app-pages-host.ts');
     assert.ok(/['"]plugins['"]\s*:\s*\(root/.test(main), 'main.ts 的 appPageMounters 缺 plugins 分派');
     const pages = read('src', 'core', 'app-pages.ts');
     assert.ok(/id:\s*'plugins'/.test(pages), 'APP_PAGES 缺 plugins 项（侧栏导航与设置搜索都从这张表生成）');

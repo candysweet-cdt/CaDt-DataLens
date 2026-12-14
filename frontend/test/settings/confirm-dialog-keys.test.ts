@@ -59,11 +59,18 @@ test('重新发送确认框显式绑定 Enter', () => {
     assert.match(save, /deps\.askConfirm\('重新发送这条消息？将丢弃它之后的 ' \+ tail \+ ' 条对话。',[\s\S]*?'重新发送', undefined, undefined, \{keys: \['Enter'\]\}\)/);
 });
 
-test('透传链完整：main.js 包装与补丁视图都转发第 6 参', () => {
-    // 群聊装配自 起在 ai/group/ai-group-wiring.ts，第 6 参透传点跟着搬
+test('透传链完整：包装转发的都带第 6 参，直接引用不截断参数', () => {
+    // 群聊装配自 起在 ai/group/ai-group-wiring.ts，第 6 参透传点跟着搬；
+    // 2026-12 窗口装配瘦身后多处改为直接传 openConfirmDialog / deps.openConfirmDialog
+    // （直接引用天然保留 6 参），守卫改为：箭头包装不得吞掉 options，且接线点数量不缩水。
     const main = readImpls(['main', 'ai-group-wiring']);
-    const forwards = [...main.matchAll(/(?:confirm:|openConfirmDialog:|return) \([^)]*variant[^)]*options[^)]*\)\s*=>\s*openConfirmDialog\([^)]*variant[^)]*options\)/g)];
-    assert.ok(forwards.length >= 4, `main.js 的透传包装应全部带 options（实际 ${forwards.length} 处）`);
+    const forwards = [...main.matchAll(/(?:confirm|openConfirmDialog|confirmAction)\s*:\s*(?:\(([^)]*)\)\s*=>\s*openConfirmDialog\(([^)]*)\)|(deps\.openConfirmDialog|openConfirmDialog)\b)/g)];
+    const dropping = forwards
+        .filter((m) => m[1] !== undefined)
+        .filter((m) => !/\boptions\b/.test(m[1]) || !/\boptions\b/.test(m[2]))
+        .map((m) => m[0].replace(/\s+/g, ' '));
+    assert.deepEqual(dropping, [], '这些包装没有转发第 6 参 options，会吞掉触发键');
+    assert.ok(forwards.length >= 4, `main.js 的确认框接线应全部保留第 6 参通道（实际 ${forwards.length} 处）`);
     const groups = read('editor/editor-groups.ts');
     assert.match(groups, /openConfirmDialog: \(message: any, action: any, okLabel: any, title: any, variant: any, options: any\) => deps\.openConfirmDialog\(message, action, okLabel, title, variant, options\)/);
 });

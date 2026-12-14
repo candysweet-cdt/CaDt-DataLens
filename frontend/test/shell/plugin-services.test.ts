@@ -174,13 +174,15 @@ test('写盘归因：runningServicesFor 按 cwd 前缀命中运行中的服务',
 
 test('写盘归因接线（源码守卫）：main.js 在 workspace-changed 分支调用归因', () => {
     const main = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8');
-    assert.match(main, /attributePluginServiceWrites\(payload\)/);
+    const events = readFileSync(new URL('../../src/shell/windows/window-events.ts', import.meta.url), 'utf8');
+    assert.match(main, /installWorkspaceEvents\(\{[\s\S]*?attributePluginServiceWrites: createServiceWriteAttribution\(/);
+    assert.match(events, /onWorkspace\('workspace-changed'[\s\S]*?deps\.attributePluginServiceWrites\(payload\)/);
     // 归因实现下沉 plugin-services.ts（第 4 批）：组合根只留工厂接线
     assert.match(main, /createServiceWriteAttribution\(\{/);
     const svc = readFileSync(new URL('../../src/plugin/registries/plugin-services.ts', import.meta.url), 'utf8');
     assert.match(svc, /runningServicesFor\(root \+ '\/' \+ rel, list\)/);
     // 归因只补提示，不能因此改变重载 / 冲突判定：既有调用必须原样还在
-    assert.match(main, /handleExternalDocChanges\(payload\)/);
+    assert.match(events, /deps\.handleExternalDocChanges\(payload\)/);
 });
 
 test('写盘归因工厂：运行中服务 cwd 前缀命中 → 防抖后 flash 提示', async () => {

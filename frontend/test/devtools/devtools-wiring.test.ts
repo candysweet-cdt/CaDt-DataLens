@@ -32,11 +32,11 @@ test('devtools 页面不是 perWorkspace（全局单例语义）', () => {
     }
 });
 
-test('main.js 以 spread 接线 devtoolsPageMounters，依赖以 getter 注入（不拍快照）', () => {
+test('main.js 接线 devtoolsPageMounters，依赖以 getter 注入（不拍快照）', () => {
     const main = read('src/main.ts');
     assert.match(main, /import \{devtoolsPageMounters\} from '\.\/devtools\/mounters\.ts';/);
-    assert.match(main, /\.\.\.devtoolsPageMounters\(\{/);
-    assert.match(main, /get backend\(\) \{ return backend; \}/);
+    assert.match(main, /devtools: devtoolsPageMounters\(\{/);
+    assert.match(main, /devtoolsPageMounters\(\{[\s\S]*?\bbackend,/);
     assert.match(main, /get openVirtualDoc\(\) \{ return openVirtualDoc; \}/);
     assert.match(main, /get openPath\(\) \{ return openPath; \}/);
     // 域逻辑不进 main.js：main 只允许出现挂载器集合引用，不允许出现页面工厂与 devtools 内部实现符号

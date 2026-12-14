@@ -60,7 +60,7 @@ test('操作记录：每页条数下拉走封装 + 增强后触发器紧凑（�
 test('操作记录应用页：设置项留设置页 + 页内「去设置」跳转', () => {
     assert.ok(/去设置/.test(paneSrc), '页内必须有「去设置」按钮');
     assert.ok(/deps\.openActivitySettings\(\)/.test(paneSrc), '必须调 deps.openActivitySettings 跳转');
-    assert.ok(/openActivitySettings\(\)/.test(mainSrc), 'main.js 必须注入 openActivitySettings');
+    assert.ok(/openActivitySettings: \(\) => settingsUI\.openSettingsAtRow/.test(mainSrc) && /openActivitySettings: ports\.activity\.openActivitySettings/.test(read('src/settings/panes/settings-window-panes.ts')), 'main.js 必须注入 openActivitySettings');
     assert.ok(/openSettingsAtRow\('general', elsSettings\.activityLog\)/.test(mainSrc),
         '跳转必须定位到设置页的 opt-activity-log（settings-tree 反射契约不破）');
 });
