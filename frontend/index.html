@@ -1091,6 +1091,40 @@
                             </div>
                         </div>
 
+                        <div class="set-group-title">工具并行</div>
+                        <div class="set-card">
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">轻量本地读</div><div class="set-desc">read_file / list_dir / code_outline（只读）；默认 12</div></div>
+                                <div class="set-control">
+                                    <span id="ai-opt-parallel-lite-read"></span>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">重扫描</div><div class="set-desc">search_text / glob（抢占 CPU / 磁盘）；默认 2</div></div>
+                                <div class="set-control">
+                                    <span id="ai-opt-parallel-scan"></span>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">网络只读</div><div class="set-desc">web_search / web_fetch；默认 6</div></div>
+                                <div class="set-control">
+                                    <span id="ai-opt-parallel-web"></span>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">路径写</div><div class="set-desc">write_file / edit_file / delete_path（路径不冲突才同批）；默认 4</div></div>
+                                <div class="set-control">
+                                    <span id="ai-opt-parallel-write"></span>
+                                </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">后台派单</div><div class="set-desc">spawn_agent（后台、host preset）；默认 4</div></div>
+                                <div class="set-control">
+                                    <span id="ai-opt-parallel-spawn"></span>
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="set-group-title" id="setgrp-subagents">子代理</div>
                         <div class="set-card">
                             <div class="set-row">

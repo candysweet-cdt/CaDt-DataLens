@@ -18,6 +18,7 @@ import {normalizeAgents} from '../agent/ai-agent-model.ts';
 import {normalizeAgentRuns} from '../agent/ai-agent-resume.ts';
 import {pluginAIAccounts} from '../../plugin/registries/plugin-ai-providers.ts';
 import {alignActiveGroupSelection} from './ai-account-groups.ts';
+import {clampToolParallelLimit} from '../tools/ai-tool-schedule.ts';
 
 export function normalizeProfile(raw: any, index: number): any {
     if (!raw || typeof raw !== 'object') return null;
@@ -216,6 +217,12 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
             : 'recommended',
         // 响应空闲超时：连续 N 秒无数据即中断请求，默认 300 秒（30~3600）。
         idleTimeoutSec: aiClampInt(stored.idleTimeoutSec, IDLE_TIMEOUT_MIN_SEC, IDLE_TIMEOUT_MAX_SEC, IDLE_TIMEOUT_DEFAULT_SEC),
+        // 工具并行等级上限（设置 → AI → 工具并行）：缺省取 PARALLEL_TIER_LIMITS，钳到 1~32。
+        toolParallelLiteRead: clampToolParallelLimit(stored.toolParallelLiteRead, 'lite-read'),
+        toolParallelScan: clampToolParallelLimit(stored.toolParallelScan, 'scan'),
+        toolParallelWeb: clampToolParallelLimit(stored.toolParallelWeb, 'web'),
+        toolParallelWrite: clampToolParallelLimit(stored.toolParallelWrite, 'write'),
+        toolParallelSpawn: clampToolParallelLimit(stored.toolParallelSpawn, 'spawn'),
         // 个性化（身份命名 / 回复风格 / 人设 / 长期指令）：旧配置缺该字段即默认态，升级零迁移
         persona: normalizePersona(stored.persona),
         // 生图/视频生成条目（generate_image / generate_video 工具的服务商配置）：同上零迁移
