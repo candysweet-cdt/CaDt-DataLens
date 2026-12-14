@@ -3,6 +3,8 @@
 > 2026-11-15 定。适用 `frontend/index.html` 与 `frontend/src/` 的应用代码。
 > 起因：项目长期混用自绘控件与浏览器原生控件，深色主题下「新增变量」等对话框冒出系统蓝勾选框、原生下拉；只改某一处样式会不断复发。
 
+**新代码以 [公共 UI 入口与增量检查](frontend-ui-library.md) 为准。** 下表的静态 HTML 列用于识别已有结构，不是新代码的豁免；新增控件走公共工厂，静态页只留语义挂载点。
+
 ## 1. 硬规则
 
 **禁止新增任何裸原生表单控件**：`<input>`（含 checkbox / radio）、`<select>`、`<textarea>`。四类控件一律走封装：
@@ -16,7 +18,7 @@
 | 多行输入 | `createTextarea()` | `textarea.dlg-input` / `textarea.ai-settings-input.ai-settings-textarea` |
 | 单选分段 | `createSegmentedControl()` | 容器空节点，挂载时由通用组件渲染 |
 
-工厂在 `frontend/src/core/ui/form-controls.ts`，返回 `{element, control}`：`element` 是要 append 进 DOM 的节点，`control` 是值真源（读 `.value` / `.checked` 用它）。下拉的 `control` 保留原生值与事件，页面挂载 `element`。单选分段由 `core/ui/segmented-control.ts` 提供，返回 `{element, getValue, setValue, setItems, updateItem, destroy}`：组件只负责选项、滑块、选中态与无障碍，不定义业务。
+业务代码从 `frontend/src/core/ui/public.ts` 导入工厂，返回 `{element, control}`：`element` 是要 append 进 DOM 的节点，`control` 是值真源（读 `.value` / `.checked` 用它）。下拉的 `control` 保留原生值与事件，页面挂载 `element`。单选分段由 `core/ui/segmented-control.ts` 提供，返回 `{element, getValue, setValue, setItems, updateItem, destroy}`：组件只负责选项、滑块、选中态与无障碍，不定义业务。
 
 动态原生下拉节点由 `core/ui/form-controls.ts` 内部构造。
 
@@ -25,7 +27,7 @@
 ### 动态创建
 
 ```js
-import {createSwitch, createCheckbox, createSelect, createInput, createTextarea} from '../core/ui/form-controls.ts';
+import {createSwitch, createCheckbox, createSelect, createInput, createTextarea} from '../core/ui/public.ts';
 
 const enabled = createSwitch({id: 'foo-enabled', checked: true, onChange: save});
 row.appendChild(enabled.element);          // 读值：enabled.control.checked

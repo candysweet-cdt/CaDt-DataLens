@@ -176,6 +176,9 @@ async function main() {
     }
   }
   const r = runArchCheck({changedFiles});
+  // CLI and tools/check.ps1 run the same immutable merge-base guard as test:ui-core.
+  const {enforceUi} = await import('./check-ui.ts');
+  enforceUi();
   const say = (s) => process.stdout.write(s + '\n');
 
   say(`架构检查：扫描 ${r.edges.length} 条跨分区边，违规 ${r.violations.length} 条（基线 ${r.known.length}，新增 ${r.fresh.length}）`);

@@ -5,8 +5,7 @@
 // 主体 .db-preview-body、脚部 .db-preview-foot；遮罩直接用外壳的 .modal-mask（主题变量底色）。
 // 家族 CSS（overlay.css，晚于 app.css 加载）负责压回 .dialog* 的默认值，见 overlay.css 的
 // 「db-preview 外套」注释块；本文件不写样式。
-import {createModal} from '../../core/ui/modal-shell.ts';
-import type {ModalShell} from '../../core/ui/modal-shell.ts';
+import {createModal, type ModalShell} from '../../core/ui/public.ts';
 
 export type DbDialogParts = {
     modal: ModalShell;
@@ -28,6 +27,7 @@ export function openDbDialog(cfg: {
     bodyClass?: string[];
     body: HTMLElement[];
     onClose?: () => boolean | void;
+    restoreFocus?: boolean;
 }): DbDialogParts {
     const modal = createModal({
         id: cfg.id,
@@ -35,6 +35,7 @@ export function openDbDialog(cfg: {
         tier: 'dialog',
         cardClass: ['db-preview', ...(cfg.cardClass || [])],
         onClose: cfg.onClose,
+        restoreFocus: cfg.restoreFocus,
     });
     modal.open({title: cfg.title, showClose: false, body: cfg.body});
     modal.el.head!.classList.add('db-preview-head');

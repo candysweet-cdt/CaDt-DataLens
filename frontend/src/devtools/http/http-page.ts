@@ -10,12 +10,11 @@
 import '../devtools.css';
 import hljs from 'highlight.js/lib/common';
 import {el} from '../../core/dom.ts';
-import {createModal} from '../../core/ui/modal-shell.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {createInput, createTextarea, createNumber, createSwitch, createPathInput} from '../../core/ui/form-controls.ts';
-import {createComboSelect} from '../../core/ui/combo-select.ts';
-import {createBadge} from '../../core/ui/badge.ts';
-import {renderEmptyState} from '../../core/ui/empty-state.ts';
+import {
+    Button, IconButton, createBadge, createComboSelect, createInput, createModal,
+    createNumber, createPathInput, createSwitch, createTextarea, renderEmptyState,
+} from '../../core/ui/public.ts';
 import {copyTextToClipboard} from '../../core/clipboard.ts';
 import {formatBytes, relativeTime} from '../../core/humanize.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
@@ -112,10 +111,10 @@ export function createHttpPage(deps: Record<string, any>) {
             if (state.sendingId) abortRequest();
             if (state.clearTimer) window.clearTimeout(state.clearTimer);
             if (state.dialogClose) state.dialogClose();
-            for (const combo of combos) combo.close();
+            for (const combo of combos) combo.dispose();
             // Body / Auth 区当前存活的 combo（每次重绘重建，不入 combos 常驻表）也要收口
-            if (els.bodyKindCombo) els.bodyKindCombo.close();
-            if (els.authCombos) for (const c of els.authCombos) c.close();
+            if (els.bodyKindCombo) els.bodyKindCombo.dispose();
+            if (els.authCombos) for (const c of els.authCombos) c.dispose();
         };
     }
 
@@ -145,45 +144,41 @@ export function createHttpPage(deps: Record<string, any>) {
             className: 'devtools-http-method-combo',
         }));
         els.method = method;
+        method.control.setAttribute('aria-label', '请求方法');
         method.element.dataset.m = 'GET';
         // 方法变更同步语义色（data-m 供 CSS 着色）
         method.control.addEventListener('change', () => { method.element.dataset.m = method.value; });
         els.url = createInput({
-            attrs: {placeholder: 'https://api.example.com/path?key=value', spellcheck: 'false'},
+            attrs: {'aria-label': '请求地址', placeholder: 'https://api.example.com/path?key=value', spellcheck: 'false'},
         }).control;
         els.url.addEventListener('input', onUrlInput);
-        els.send = el('button', 'devtools-http-send', '发送');
-        els.send.type = 'button';
+        els.send = Button({label: '发送', size: 'sm', className: 'devtools-http-send'});
         els.send.addEventListener('click', () => (state.sendingId ? abortRequest() : sendRequest()));
-        els.toggleHistory = el('button', 'devtools-http-mini-btn', '历史');
-        els.toggleHistory.type = 'button';
+        els.toggleHistory = Button({label: '历史', size: 'sm', className: 'devtools-http-mini-btn'});
         els.toggleHistory.addEventListener('click', () => els.page.classList.toggle('history-collapsed'));
         // 上半区（历史 + 请求）整体折叠：收起后响应区独占整屏
-        els.toggleCompose = el('button', 'devtools-http-mini-btn devtools-http-compose-toggle');
-        els.toggleCompose.type = 'button';
-        els.toggleCompose.innerHTML = iconSvg('chevron-down', 12) + '';
-        els.toggleCompose.append(el('span', '', '收起'));
-        els.toggleCompose.dataset.tip = '折叠 / 展开上半区（历史与请求参数）';
+        els.toggleCompose = Button({label: '收起', icon: 'chevron-down', iconSize: 12, size: 'sm',
+            className: 'devtools-http-mini-btn devtools-http-compose-toggle', tip: '折叠 / 展开上半区（历史与请求参数）'});
+        els.toggleCompose.setAttribute('aria-expanded', 'true');
         els.toggleCompose.addEventListener('click', () => {
             const collapsed = els.page.classList.toggle('compose-collapsed');
+            els.toggleCompose.setAttribute('aria-expanded', String(!collapsed));
             els.toggleCompose.querySelector('span').textContent = collapsed ? '展开' : '收起';
         });
         // 环境选择（v2）：{{var}} 替换的激活环境；管理入口在旁边
         els.envSelect = trackCombo(createComboSelect({items: [{value: '', label: '无环境'}], value: ''}));
+        els.envSelect.control.setAttribute('aria-label', '请求环境');
         els.envSelect.control.addEventListener('change', () => {
             state.activeEnvId = els.envSelect.value;
         });
         els.envWrap = el('span', 'devtools-http-envwrap');
-        const curlBtn = el('button', 'devtools-http-mini-btn', 'cURL');
-        (curlBtn as HTMLButtonElement).type = 'button';
+        const curlBtn = Button({label: 'cURL', size: 'sm', className: 'devtools-http-mini-btn'});
         curlBtn.dataset.tip = '粘贴 cURL 导入';
         curlBtn.addEventListener('click', openCurlDialog);
-        const saveColBtn = el('button', 'devtools-http-mini-btn', '存为收藏');
-        (saveColBtn as HTMLButtonElement).type = 'button';
+        const saveColBtn = Button({label: '存为收藏', size: 'sm', className: 'devtools-http-mini-btn'});
         saveColBtn.dataset.tip = '把当前请求保存进收藏集（秘密值 DPAPI 加密）';
         saveColBtn.addEventListener('click', openSaveCollectionDialog);
-        const envBtn = el('button', 'devtools-http-mini-btn', '环境…');
-        (envBtn as HTMLButtonElement).type = 'button';
+        const envBtn = Button({label: '环境…', size: 'sm', className: 'devtools-http-mini-btn'});
         envBtn.dataset.tip = '管理环境变量（{{var}} 占位）';
         envBtn.addEventListener('click', openEnvDialog);
         els.envWrap.append(els.envSelect.element);
@@ -202,10 +197,8 @@ export function createHttpPage(deps: Record<string, any>) {
         const icon = el('span', 'devtools-http-error-icon');
         icon.innerHTML = iconSvg('info', 14);
         const text = el('span', 'devtools-http-error-text');
-        const close = el('button', 'devtools-http-error-close');
-        (close as HTMLButtonElement).type = 'button';
-        close.dataset.tip = '关闭提示';
-        close.innerHTML = iconSvg('close', 12);
+        const close = IconButton({icon: 'close', iconSize: 12, accessibleName: '关闭提示',
+            className: 'devtools-http-error-close'});
         close.addEventListener('click', clearError);
         bar.append(icon, text, close);
         page.append(bar);
@@ -247,8 +240,7 @@ export function createHttpPage(deps: Record<string, any>) {
         els.historyList = el('div', 'devtools-http-history-list');
         aside.append(els.historyList);
         const footer = el('div', 'devtools-http-history-footer');
-        els.clearBtn = el('button', 'devtools-http-clear', '清空历史');
-        els.clearBtn.type = 'button';
+        els.clearBtn = Button({label: '清空历史', size: 'sm', className: 'devtools-http-clear'});
         els.clearBtn.addEventListener('click', onClearHistory);
         footer.append(els.clearBtn);
         aside.append(footer);
@@ -332,10 +324,8 @@ export function createHttpPage(deps: Record<string, any>) {
         chip.dataset.m = item.method;
         row.append(chip);
         row.append(el('span', 'devtools-http-hist-url', item.name));
-        const del = el('button', 'devtools-http-hist-pin');
-        (del as HTMLButtonElement).type = 'button';
-        del.innerHTML = iconSvg('close', 12);
-        del.dataset.tip = '删除收藏';
+        const del = IconButton({icon: 'close', iconSize: 12, accessibleName: '删除收藏',
+            className: 'devtools-http-hist-pin', tone: 'danger'});
         del.addEventListener('click', async (e: any) => {
             e.stopPropagation();
             if (await deleteStoreItem(deps.backend, item.id)) {
@@ -377,9 +367,8 @@ export function createHttpPage(deps: Record<string, any>) {
         chip.dataset.m = entry.method; // 方法语义色（devtools.css 按 data-m 着色）
         row.append(chip);
         row.append(el('span', 'devtools-http-hist-url', entry.url));
-        const pin = el('button', 'devtools-http-hist-pin');
-        (pin as HTMLInputElement).type = 'button';
-        pin.innerHTML = iconSvg('star', 12);
+        const pin = IconButton({icon: 'star', iconSize: 12, accessibleName: entry.pinned ? '取消置顶' : '置顶历史记录',
+            className: 'devtools-http-hist-pin'});
         pin.addEventListener('click', (e: any) => {
             e.stopPropagation();
             state.history = togglePinned(state.history, entry.id);
@@ -387,9 +376,8 @@ export function createHttpPage(deps: Record<string, any>) {
             renderHistoryList();
         });
         row.append(pin);
-        const del = el('button', 'devtools-http-hist-pin');
-        (del as HTMLButtonElement).type = 'button';
-        del.innerHTML = iconSvg('close', 12);
+        const del = IconButton({icon: 'close', iconSize: 12, accessibleName: '删除历史记录',
+            className: 'devtools-http-hist-pin', tone: 'danger'});
         del.addEventListener('click', (e: any) => {
             e.stopPropagation();
             state.history = removeEntry(state.history, entry.id);
@@ -432,11 +420,8 @@ export function createHttpPage(deps: Record<string, any>) {
         els.reqPanels = [];
         // 建一个标签 + 对应面板，登记到统一切换集合（一次只显示一个面板）
         const addTab = (key: any, label: any, iconName: any, withCount: any) => {
-            const tab = el('button', 'devtools-http-tab'
-                + (state.activeReqTab === key ? ' is-active' : ''));
-            (tab as HTMLButtonElement).type = 'button';
-            tab.innerHTML = iconSvg(iconName, 14);
-            tab.append(el('span', '', label));
+            const tab = Button({label, icon: iconName, size: 'sm',
+                className: 'devtools-http-tab' + (state.activeReqTab === key ? ' is-active' : '')});
             const count = el('span', 'devtools-http-tab-cnt');
             count.hidden = true;
             if (withCount) tab.append(count);
@@ -494,30 +479,28 @@ export function createHttpPage(deps: Record<string, any>) {
     }
 
     function kvAddButton(label: any, onClick: any) {
-        const btn = el('button', 'devtools-http-kv-add', label);
-        (btn as HTMLButtonElement).type = 'button';
-        btn.addEventListener('click', onClick);
-        return btn;
+        return Button({label, size: 'sm', className: 'devtools-http-kv-add', onClick});
     }
 
     function kvDelButton(row: any) {
-        const del = el('button', 'devtools-http-kv-del');
-        (del as HTMLButtonElement).type = 'button';
-        del.innerHTML = iconSvg('close', 12);
+        const del = IconButton({icon: 'close', iconSize: 12, accessibleName: '删除字段',
+            className: 'devtools-http-kv-del', tone: 'danger'});
         del.addEventListener('click', () => {
+            const inQuery = state.queryRows.includes(row);
             row.root.remove();
             state.queryRows = state.queryRows.filter((r: any) => r !== row);
             state.headerRows = state.headerRows.filter((r: any) => r !== row);
             state.bodyRows = state.bodyRows.filter((r: any) => r !== row);
-            refreshReqCounts();
+            if (inQuery) syncUrlFromQuery();
+            else refreshReqCounts();
         });
         return del;
     }
 
     function miniNameValueInputs(row: any) {
-        row.name = createInput({attrs: {placeholder: '名称', spellcheck: 'false'}}).control;
+        row.name = createInput({value: row.name ?? '', attrs: {'aria-label': '字段名称', placeholder: '名称', spellcheck: 'false'}}).control;
         row.name.classList.add('kv-name');
-        row.value = createInput({attrs: {placeholder: '值', spellcheck: 'false'}}).control;
+        row.value = createInput({value: row.value ?? '', attrs: {'aria-label': '字段值', placeholder: '值', spellcheck: 'false'}}).control;
         row.value.classList.add('kv-value');
     }
 
@@ -600,7 +583,7 @@ export function createHttpPage(deps: Record<string, any>) {
         els.bodyArea.textContent = '';
         state.bodyRows = [];
         // 重建前先收掉上一轮的 combo 面板（body 区每次切换类型都会重建）
-        if (els.bodyKindCombo) els.bodyKindCombo.close();
+        if (els.bodyKindCombo) els.bodyKindCombo.dispose();
         const kind = createComboSelect({items: BODY_KINDS, value: state.bodyKind});
         els.bodyKindCombo = kind;
         kind.control.addEventListener('change', () => {
@@ -622,8 +605,7 @@ export function createHttpPage(deps: Record<string, any>) {
         const wrap = el('div', 'devtools-http-body-text');
         wrap.append(els.bodyText);
         const actions = el('div', 'devtools-http-body-actions');
-        const formatBtn = el('button', 'devtools-http-mini-btn', '格式化 JSON');
-        (formatBtn as HTMLButtonElement).type = 'button';
+        const formatBtn = Button({label: '格式化 JSON', size: 'sm', className: 'devtools-http-mini-btn'});
         formatBtn.addEventListener('click', () => {
             const parsed = parseJson(els.bodyText.value, undefined);
             if (parsed === undefined) {
@@ -648,9 +630,8 @@ export function createHttpPage(deps: Record<string, any>) {
     function addBodyPartRow(init: any) {
         const row = {root: el('div', 'devtools-http-kv-row'), ...init};
         miniNameValueInputs(row);
-        const fileBtn = el('button', 'devtools-http-mini-btn');
-        (fileBtn as HTMLButtonElement).type = 'button';
-        fileBtn.innerHTML = iconSvg('folder', 12);
+        const fileBtn = IconButton({icon: 'folder', iconSize: 12, accessibleName: '选择文件字段',
+            className: 'devtools-http-mini-btn'});
         fileBtn.addEventListener('click', async () => {
             const picked = await deps.backend.ShowOpenFileDialog('选择文件字段', '');
             if (picked) {
@@ -723,7 +704,7 @@ export function createHttpPage(deps: Record<string, any>) {
         els.authArea.textContent = '';
         state.authFields = {};
         // 重建前收掉上一轮的 combo 面板（Auth 类型 / position 都会随重绘重建）
-        if (els.authCombos) for (const c of els.authCombos) c.close();
+        if (els.authCombos) for (const c of els.authCombos) c.dispose();
         els.authCombos = [];
         const kind = createComboSelect({items: AUTH_KINDS, value: state.authKind});
         els.authCombos.push(kind);
@@ -917,24 +898,21 @@ export function createHttpPage(deps: Record<string, any>) {
 
     function renderRespActions() {
         els.respActions.textContent = '';
-        const copy = el('button', 'devtools-http-mini-btn', '复制响应体');
-        (copy as HTMLButtonElement).type = 'button';
-        (copy as HTMLButtonElement).disabled = !decodedBodyText(state.response);
+        const copy = Button({label: '复制响应体', size: 'sm', className: 'devtools-http-mini-btn'});
+        copy.disabled = !decodedBodyText(state.response);
         copy.addEventListener('click', () => {
             copyTextToClipboard(decodedBodyText(state.response) || '')
                 .catch(() => deps.flash('复制失败')); // 剪贴板 API 可能被拒（非焦点），提示兜底
         });
-        const openTab = el('button', 'devtools-http-mini-btn', '在新标签页打开');
-        (openTab as HTMLButtonElement).type = 'button';
-        (openTab as HTMLButtonElement).disabled = !decodedBodyText(state.response);
+        const openTab = Button({label: '在新标签页打开', size: 'sm', className: 'devtools-http-mini-btn'});
+        openTab.disabled = !decodedBodyText(state.response);
         openTab.addEventListener('click', () => {
             const resp = state.response;
             if (!resp) return;
             deps.openVirtualDoc(`响应 · ${els.method.value} ${shortUrl()}`.trim(), decodedBodyText(resp) || '', {viewKind: 'document'});
         });
-        const compareBtn = el('button', 'devtools-http-mini-btn', '与上次对比');
-        (compareBtn as HTMLInputElement).type = 'button';
-        (compareBtn as HTMLInputElement).disabled = !state.prevResponse || !state.response
+        const compareBtn = Button({label: '与上次对比', size: 'sm', className: 'devtools-http-mini-btn'});
+        compareBtn.disabled = !state.prevResponse || !state.response
             || !decodedBodyText(state.prevResponse) || !decodedBodyText(state.response);
         compareBtn.dataset.tip = '本次与上一次响应的差异（JSON 走语义 diff，其他走行 diff）';
         compareBtn.addEventListener('click', compareWithPrevious);
@@ -1008,8 +986,7 @@ export function createHttpPage(deps: Record<string, any>) {
         if (body.kind === 'file') {
             const tip = el('div', 'devtools-http-file-tip');
             tip.append(el('span', '', `响应体 ${formatBytes(body.size)} 超过内嵌预览上限，已落盘：`));
-            const openBtn = el('button', 'devtools-http-mini-btn', '打开为文件标签页');
-            (openBtn as HTMLInputElement).type = 'button';
+            const openBtn = Button({label: '打开为文件标签页', size: 'sm', className: 'devtools-http-mini-btn'});
             openBtn.addEventListener('click', () => deps.openPath(body.filePath));
             tip.append(openBtn);
             tip.append(el('span', 'devtools-http-hint', body.filePath || ''));
@@ -1064,9 +1041,8 @@ export function createHttpPage(deps: Record<string, any>) {
         const tabs = el('div', 'devtools-http-tabs');
         els.respTabs = {};
         for (const [key, label] of [['pretty', '美化'], ['raw', '原文'], ['headers', 'Headers']]) {
-            const tab = el('button', 'devtools-http-tab'
-                + (state.respTab === key ? ' is-active' : ''), label);
-            (tab as HTMLButtonElement).type = 'button';
+            const tab = Button({label, size: 'sm',
+                className: 'devtools-http-tab' + (state.respTab === key ? ' is-active' : '')});
             tab.addEventListener('click', () => switchRespTab(key));
             els.respTabs[key] = tab;
             tabs.append(tab);
@@ -1107,10 +1083,8 @@ export function createHttpPage(deps: Record<string, any>) {
     // 因为这一族的遮罩是「顶部对齐 + blur」，不是 .dialog 的 fixed+translate 居中）。
     // 关闭只走「取消 / 确定 / Esc」：这一族刻意不绑点遮罩关闭（保存集合/导入都是长表单）。
     function openPageDialog({id, title, body, onOk, okLabel = '确定'}: any) {
-        const cancelBtn = el('button', 'devtools-http-mini-btn', '取消');
-        (cancelBtn as HTMLInputElement).type = 'button';
-        const okBtn = el('button', 'devtools-http-mini-btn devtools-dialog-ok', okLabel);
-        (okBtn as HTMLInputElement).type = 'button';
+        const cancelBtn = Button({label: '取消', size: 'sm', className: 'devtools-http-mini-btn'});
+        const okBtn = Button({label: okLabel, size: 'sm', variant: 'primary', className: 'devtools-http-mini-btn devtools-dialog-ok'});
         let closed = false;
         const closeDialog = () => {
             if (closed) return;
@@ -1122,6 +1096,7 @@ export function createHttpPage(deps: Record<string, any>) {
             id,
             mask: 'auto',
             cardClass: ['devtools-dialog'],
+            restoreFocus: true,
             extraClass: ['devtools-dialog-mask'],
             onClose: () => { closeDialog(); return true; },
         });
@@ -1138,13 +1113,13 @@ export function createHttpPage(deps: Record<string, any>) {
             // 「先关弹窗再谈成败」，Promise 恒 !== false，用户填的内容随 DOM 销毁丢失（审查 P1）
             const result = onOk();
             if (result && typeof result.then === 'function') {
-                (okBtn as HTMLInputElement).disabled = true;
+                okBtn.disabled = true;
                 result.then((ok: any) => {
                     if (ok !== false) closeDialog();
                 }).catch((err: any) => {
                     deps.flash(`操作失败：${err instanceof Error ? err.message : String(err)}`);
                 }).finally(() => {
-                    (okBtn as HTMLInputElement).disabled = false;
+                    okBtn.disabled = false;
                 });
             } else if (result !== false) {
                 closeDialog();
@@ -1246,8 +1221,7 @@ export function createHttpPage(deps: Record<string, any>) {
         const blocks: any[] = [];
         const listWrap = el('div', 'devtools-env-blocks');
         wrap.append(listWrap);
-        const addBtn = el('button', 'devtools-http-kv-add', '添加环境');
-        (addBtn as HTMLButtonElement).type = 'button';
+        const addBtn = Button({label: '添加环境', size: 'sm', className: 'devtools-http-kv-add'});
         wrap.append(addBtn);
 
         function addBlock(env: any) {
@@ -1257,8 +1231,7 @@ export function createHttpPage(deps: Record<string, any>) {
             const head = el('div', 'devtools-http-auth-row');
             block.nameCtl = createInput({attrs: {placeholder: '环境名称', spellcheck: 'false'}}).control;
             block.nameCtl.value = env?.name || '';
-            const delEnv = el('button', 'devtools-http-mini-btn', '删除环境');
-            (delEnv as HTMLButtonElement).type = 'button';
+            const delEnv = Button({label: '删除环境', size: 'sm', variant: 'danger', className: 'devtools-http-mini-btn'});
             delEnv.addEventListener('click', async () => {
                 if (block.id && !(await deleteStoreItem(deps.backend, block.id))) {
                     deps.flash('删除环境失败');
@@ -1272,13 +1245,12 @@ export function createHttpPage(deps: Record<string, any>) {
             const rowsWrap = el('div', 'devtools-http-section-body');
             function addVarRow(init: any) {
                 const row = {root: el('div', 'devtools-http-kv-row'), ...init};
-                row.key = createInput({attrs: {placeholder: '变量名（如 baseUrl）', spellcheck: 'false'}}).control;
+                row.key = createInput({value: init.key ?? '', attrs: {'aria-label': '变量名', placeholder: '变量名（如 baseUrl）', spellcheck: 'false'}}).control;
                 row.key.classList.add('kv-name');
-                row.value = createInput({attrs: {placeholder: '值', spellcheck: 'false'}}).control;
+                row.value = createInput({value: init.value ?? '', attrs: {'aria-label': '变量值', placeholder: '值', spellcheck: 'false'}}).control;
                 row.value.classList.add('kv-value');
-                const del = el('button', 'devtools-http-kv-del');
-                (del as HTMLButtonElement).type = 'button';
-                del.innerHTML = iconSvg('close', 12);
+                const del = IconButton({icon: 'close', iconSize: 12, accessibleName: '删除变量',
+                    className: 'devtools-http-kv-del', tone: 'danger'});
                 del.addEventListener('click', () => {
                     row.root.remove();
                     block.rows = block.rows.filter((r: any) => r !== row);
@@ -1290,8 +1262,7 @@ export function createHttpPage(deps: Record<string, any>) {
             (env?.vars || []).forEach((v: any) => addVarRow({key: v.key, value: v.value}));
             addBtn.style.display = '';
             block.root.append(head, rowsWrap, (() => {
-                const addVar = el('button', 'devtools-http-kv-add', '添加变量');
-                (addVar as HTMLButtonElement).type = 'button';
+                const addVar = Button({label: '添加变量', size: 'sm', className: 'devtools-http-kv-add'});
                 addVar.addEventListener('click', () => addVarRow({key: '', value: ''}));
                 return addVar;
             })());

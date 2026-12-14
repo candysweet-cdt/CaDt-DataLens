@@ -171,7 +171,7 @@
 .apppage-root { padding: 14px 16px 22px; max-width: 1100px; margin: 0 auto; }
 .apppage-root.empty { padding: 24px 16px; color: var(--muted); font-size: var(--fs-12); }
 /* 外部工具：整段设置卡从停靠区搬进来，沿用设置 pane 的纵向节奏（flex + gap 12px） */
-.apppage-root.extcap-root { display: flex; flex-direction: column; gap: 12px; }
+.apppage-root.extcap-root { display: flex; flex-direction: column; gap: 12px; container: extcap / inline-size; }
 /* 智能体：整段 pane 从停靠区搬进来（.agents-root 在宿主内部，是搬运单元本身，不带内边距），
    纵向节奏沿用设置 pane 的 flex + gap 12px；组头收边同 .settings-pane 的首组头规则 */
 .apppage-root .agents-root { display: flex; flex-direction: column; gap: 12px; }
@@ -350,158 +350,163 @@
 .ap-icon-btn-danger:hover { color: var(--red); }
 .ap-copy-btn { display: inline-flex; align-items: center; gap: 3px; }
 
-/* 外部工具页：能力矩阵网格 + 页头（各页定制骨架，共用 token） */
-.apppage-root.extcap-root { gap: 10px; }
-.ap-extcap-head { margin-bottom: 2px; }
-#extcap-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--sp-5); }
-/* 能力卡：四周等距内边距（2026-12-13 反馈「上 12 / 下 10、左右 14」看起来不对称）。
-   与 tile / 预设条统一到 --sp-5，卡与卡之间也用它，网格看起来才是一个整体。 */
-.ap-cap-card {
-    margin: 0; padding: var(--sp-5); min-width: 0;
-    display: flex; flex-direction: column;
+/* 外部工具按编辑区实际宽度排版，侧栏和分屏变化不依赖窗口断点。 */
+.ap-extcap-head { margin-bottom: 0; }
+.ap-extcap-head .ap-head-main { flex-basis: 150px; }
+.ap-extcap-head .ap-head-title { font-size: var(--fs-20); }
+.ap-extcap-head .ap-badge-success { background: transparent; }
+.ap-extcap-head .ap-badge-success::before { content: '✓'; margin-right: var(--sp-2); }
+
+/* 复用分段控件的键盘导航和选中状态，概览随可用空间换行。 */
+.extcap-tabs {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+    gap: var(--sp-4); border-bottom: 1px solid var(--border);
 }
-/* 卡头：能力图标 + 标题/徽标/摘要在左，自动切换开关在右。说明放 data-tip——
-   不把提示文字铺进卡中间（上一版教训见 .extcap-backend 注释）。 */
-.extcap-cap-head { display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-1) 0 var(--sp-2); }
-.extcap-cap-head .set-main { flex: 1; min-width: 0; }
-/* 能力图标块：accent-weak 底 + accent 线稿，尺寸走控件档。 */
-.extcap-cap-ico {
+.extcap-tabs .seg-ctl {
+    flex-wrap: wrap; padding: 0; gap: 0 var(--sp-5);
+    border: 0; background: transparent;
+}
+.extcap-tabs .seg-ctl-thumb { display: none; }
+.extcap-tabs .seg-ctl-item {
+    flex: none; height: calc(var(--ctl-h-lg) + var(--sp-4)); padding: 0 var(--sp-4);
+    font-size: var(--fs-14); border: 0; border-radius: 0;
+}
+.extcap-tabs .seg-ctl-item.active {
+    color: var(--accent); font-weight: 600; box-shadow: inset 0 -3px var(--accent);
+}
+.extcap-sec { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.extcap-sec[hidden], .extcap-stats[hidden] { display: none; }
+.extcap-sec > .set-card { margin-bottom: 0; }
+.extcap-stats {
+    display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-4);
+    padding: var(--sp-3) 0; color: var(--muted); font-size: var(--fs-12);
+    font-variant-numeric: tabular-nums;
+}
+.extcap-ring { display: inline-flex; flex: none; }
+.extcap-ring svg { width: 22px; height: 22px; }
+.extcap-ring-bg { fill: none; stroke-width: 3; stroke: var(--chip-bg); }
+.extcap-ring-fg { fill: none; stroke-width: 3; stroke: var(--accent); stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; }
+.extcap-stats b { font-weight: 500; color: var(--text); }
+.extcap-stat { display: inline-flex; gap: var(--sp-2); padding-left: var(--sp-4); border-left: 1px solid var(--ctl-line); }
+
+#extcap-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5); }
+.extcap-span { grid-column: 1 / -1; }
+.extcap-sec-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-top: var(--sp-3); }
+.extcap-sec-title { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-16); font-weight: 600; color: var(--text); }
+.extcap-sec-hint { font-size: var(--fs-12); color: var(--muted); }
+#extcap-list > .ap-cap-card {
+    display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0;
+    margin: 0; padding: var(--sp-6); background: var(--card-bg);
+    border: 1px solid var(--border); box-shadow: none;
+}
+.extcap-cap-head, .extcap-preset-head { display: flex; align-items: center; gap: var(--sp-4); min-width: 0; }
+.extcap-cap-head .set-title, .extcap-preset-head .set-title { flex-wrap: wrap; }
+.extcap-cap-ico, .extcap-preset-ico {
+    --cap-color: var(--accent);
     flex: none; width: var(--ctl-h-lg); height: var(--ctl-h-lg);
     display: inline-flex; align-items: center; justify-content: center;
-    border-radius: var(--r-md); background: var(--accent-weak); color: var(--accent);
+    border-radius: var(--r-md); color: color-mix(in srgb, var(--cap-color) 84%, var(--text));
+    background: color-mix(in srgb, var(--cap-color) 16%, transparent);
 }
-/* 卡头摘要行：列出提供服务者（内置实现名 / 来源·工具），替代原先重复的档位正文。 */
-.extcap-cap-meta {
-    margin-top: var(--sp-1); font-size: var(--fs-11); color: var(--muted);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.extcap-cap-ico[data-cap="fetch"] { --cap-color: color-mix(in srgb, var(--success) 65%, var(--accent)); }
+.extcap-cap-ico:is([data-cap="ocr"], [data-cap="asr"], [data-cap="tts"], [data-cap="image"], [data-cap="video"]) {
+    --cap-color: color-mix(in srgb, var(--accent) 66%, var(--red));
 }
-.extcap-cap-fallback { flex: none; display: flex; align-items: center; gap: 6px; padding-top: 1px; }
-.extcap-cap-fallback-label { font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
-/* 后端行：手柄 + 下拉 + 后端名 + 高级/删除；高级区展开在该行下方、铺满整宽。 */
-.extcap-backend-list { display: flex; flex-direction: column; gap: 6px; }
-.extcap-backend {
-    padding: 5px 8px; border-radius: var(--r-md);
-    /* 不画底色：2026-12-11 曾给这里加 --surface-1 当「行容器」，结果一张卡里出现
-       卡片 / 行块 / 输入框 三层灰（下拉又恰好是卡片色，成了块里的亮色矩形）。
-       行的归属交给控件自身的 --ctl-fill 与 6px 行距，不再叠第二层背景。 */
-}
-.extcap-backend-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.extcap-cap-fallback { flex: none; display: flex; align-items: center; gap: var(--sp-3); }
+.extcap-cap-fallback-label, .extcap-count { font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
+
+.extcap-backend-list { display: flex; flex-direction: column; gap: var(--sp-3); }
+.extcap-backend-row { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
 .extcap-backend-handle {
     flex: none; display: inline-flex; align-items: center; justify-content: center;
-    width: 20px; height: 24px; padding: 0; border: 0; border-radius: var(--r-xs);
+    width: 24px; height: var(--ctl-h-lg); padding: 0; border: 0; border-radius: var(--r-xs);
     background: transparent; color: var(--muted); cursor: grab;
 }
 .extcap-backend-handle:hover { color: var(--text); background: var(--hover); }
 .extcap-backend-handle:active { cursor: grabbing; }
+.extcap-backend-list:has(.drag-reorder-src) { background: var(--accent-weak); border-radius: var(--r-md); }
 .extcap-backend-picker { flex: 1 1 120px; width: auto; min-width: 0; max-width: none; }
 .extcap-backend-name {
-    flex: none; max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    flex: none; max-width: min(22%, 88px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font-family: var(--font-mono, monospace); font-size: var(--fs-11); color: var(--muted);
 }
-/* 行内按钮的高度必须与同行下拉同档：原先写死 26px，下拉是 --ctl-h-md(28)，
-   同一行底边不齐、外框像「被啃掉两像素」。高度回归令牌，只保留横向紧凑。 */
-.extcap-backend-row > .dlg-btn {
-    /* 高度交给作用域档（设置类页面 = --ctl-h-lg），只保留横向紧凑；
-       写死高度会让同行下拉（32）与按钮（28）底边错开。 */
-    flex: none; box-sizing: border-box; min-width: 0;
-    padding: 0 9px; font-size: var(--fs-12); line-height: 1;
-}
+.extcap-backend-row > .dlg-icon-btn { flex: none; height: var(--ctl-h-lg); min-width: var(--ctl-h-lg); }
+.extcap-backend-row > .dlg-icon-btn.active { color: var(--accent); background: var(--accent-weak); }
 .extcap-backend-advanced { display: flex; flex-direction: column; gap: 8px; padding: 8px 2px 4px 28px; }
 .extcap-backend-advanced[hidden] { display: none; }
 .extcap-adv-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .extcap-adv-label { font-size: var(--fs-11); color: var(--muted); }
 .extcap-adv-field > input, .extcap-adv-field > textarea { width: 100%; box-sizing: border-box; }
 .extcap-adv-field > textarea { resize: vertical; }
-/* 卡底：添加服务（虚线幽灵钮）在左；槽内选项（每次结果）靠右并带文字标签。 */
-.extcap-cap-foot { display: flex; align-items: center; gap: 8px; padding-top: 8px; }
-.extcap-cap-foot > .dlg-btn { flex: none; }
-.extcap-add { border-style: dashed; background: transparent; }
-.extcap-add:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-weak); }
-.extcap-count { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--muted); }
-/* 预设条：accent 描边 + 微底色，页面唯一强调块。块级两层——标题行（图标 + 文案）
-   与控件行各自独占一行，不依赖 grid 覆盖 .ap-cap-card 的 display。 */
-.extcap-preset-card {
-    display: flex; flex-direction: column; gap: var(--sp-3);
-    border-color: var(--accent); background: var(--accent-weak);
-}
-.extcap-preset-head { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
-.extcap-preset-head .set-main { flex: 1 1 auto; min-width: 0; }
-.extcap-preset-ico {
-    flex: none; width: var(--ctl-h-lg); height: var(--ctl-h-lg);
-    display: inline-flex; align-items: center; justify-content: center;
-    border-radius: var(--r-md); background: var(--accent-weak); color: var(--accent);
-}
-.extcap-preset-controls {
-    display: flex; align-items: center; justify-content: flex-end;
-    gap: var(--sp-2); flex-wrap: wrap; min-width: 0;
-}
-.extcap-preset-controls .extcap-preset-select { flex: 0 1 200px; min-width: 150px; width: auto; max-width: none; }
-.extcap-preset-controls .extcap-preset-key { flex: 1 1 200px; min-width: 140px; max-width: var(--ctl-w-lg); }
-.extcap-preset-controls .dlg-btn { flex: none; }
-/* 目录状态：版本 / 已同步日期，弱化到标题右侧（不占正文行）。 */
-.extcap-preset-status { margin-left: var(--sp-2); font-size: var(--fs-11); font-weight: 400; color: var(--faint); }
+.extcap-cap-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-top: auto; }
+.extcap-cap-foot .extcap-add { background: transparent; border-color: transparent; color: var(--accent); padding: 0 var(--sp-2); box-shadow: none; }
+.extcap-cap-foot .extcap-add:hover { background: var(--accent-weak); color: var(--accent); border-color: transparent; }
+.extcap-count { margin-left: auto; display: inline-flex; align-items: center; gap: var(--sp-3); }
 
-/* ===== 外部工具页结构重排（2026-12-12，v3.1 视觉稿 extcap-redesign-v1）=====
-   四个分区（能力与服务 / 自有接口 / 扩展服务 / 桌面操作）收进顶部分段条，页面只显示当前段。
-   内容区结构：概览条（四格数字）→ 已启用能力卡（两列）→ 未启用 tile（三列）→ 预设强调条。 */
-.extcap-tabs { margin-bottom: 2px; }
-.extcap-sec { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.extcap-sec[hidden] { display: none; }
-.extcap-sec > .set-card { margin-bottom: 0; }
-/* 整行块：分区标题 / tile 网格 / 预设条 / 跨 harness 卡横跨网格全部列（它们不是单个能力）。 */
-.extcap-span { grid-column: 1 / -1; }
-/* 概览条（V2）：单行紧凑条——环形进度 + 2/8 + 三段弱化指标 + 「N 项未启用」。
-   不做四格数字卡：配置页要的是"状态"，不是 KPI 看板。 */
-.extcap-stats {
-    display: flex; align-items: center; gap: var(--sp-5);
-    padding: var(--sp-4) var(--sp-6);
-    background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-lg);
-}
-.extcap-ring { display: inline-flex; flex: none; }
-.extcap-ring-bg { fill: none; stroke-width: 3; stroke: var(--chip-bg); }
-.extcap-ring-fg { fill: none; stroke-width: 3; stroke: var(--accent); stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; }
-.extcap-stat-lead { display: inline-flex; align-items: baseline; gap: var(--sp-1); margin-right: var(--sp-5); }
-.extcap-stat-lead b { font-size: var(--fs-14); font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; }
-.extcap-stat-lead span { font-size: var(--fs-11); color: var(--faint); }
-.extcap-stat {
-    display: inline-flex; align-items: baseline; gap: var(--sp-2);
-    padding-left: var(--sp-5); border-left: 1px solid var(--border);
-}
-.extcap-stat b { font-size: var(--fs-12); font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; }
-.extcap-stat span { font-size: var(--fs-11); color: var(--faint); }
-.extcap-stat-more { margin-left: auto; font-size: var(--fs-11); color: var(--faint); white-space: nowrap; }
-/* 分区标题行：标题 + 右侧弱化说明；详情仍走 info-tip。 */
-.extcap-sec-head { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); }
-.extcap-sec-title { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-13); font-weight: 500; color: var(--text); }
-.extcap-sec-hint { font-size: var(--fs-11); color: var(--faint); }
-/* 未启用 tile：图标 + 标准名词 + 一句说明 + 添加钮；写档能力名后挂锁形标记（说明进 tooltip）。 */
-.extcap-off-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); }
+.extcap-off-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-5); }
 .extcap-tile {
-    display: flex; align-items: center; gap: var(--sp-3); min-width: 0;
-    padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md);
-    background: var(--panel);
-    transition: border-color var(--dur-1) var(--ease-out);
+    display: flex; align-items: center; gap: var(--sp-4); min-width: 0;
+    padding: var(--sp-5); border: 1px solid var(--border); border-radius: var(--r-lg);
+    background: var(--card-bg); transition: border-color var(--dur-1) var(--ease-out);
 }
-/* hover 只点亮「可交互的三处」——描边、图标底、加号；**不铺整块底色**：
-   深色底上大面积提亮会变成一块脏色，还会把 tile 自己的 1px 描边糊掉（2026-12-13 反馈）。 */
-.extcap-tile:hover { border-color: color-mix(in srgb, var(--ctl-line) 55%, var(--muted)); }
-.extcap-tile:hover .extcap-tile-title { color: var(--text); }
-.extcap-tile:hover > .dlg-icon-btn { color: var(--accent); background: var(--accent-weak); border-color: transparent; }
-.extcap-tile .extcap-cap-ico {
-    width: var(--ctl-h-md); height: var(--ctl-h-md);
-    border-radius: var(--r-sm); background: var(--chip-bg); color: var(--muted);
-    transition: color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
-}
-.extcap-tile:hover .extcap-cap-ico { color: var(--accent); background: var(--accent-weak); }
+.extcap-tile:is(:hover, :focus-within) { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
+.extcap-tile:is(:hover, :focus-within) > .dlg-icon-btn { color: var(--accent); background: var(--accent-weak); }
 .extcap-tile-main { flex: 1 1 auto; min-width: 0; }
-.extcap-tile-title { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-13); color: var(--text); }
-.extcap-tile-desc { margin-top: var(--sp-1); font-size: var(--fs-11); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.extcap-lock { display: inline-flex; color: var(--faint); }
-.extcap-tile:hover .extcap-lock { color: var(--warn); }
+.extcap-tile-title { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-13); font-weight: 600; color: var(--text); }
+.extcap-tile-desc { margin-top: var(--sp-1); font-size: var(--fs-12); color: var(--muted); }
+.extcap-lock { display: inline-flex; color: var(--muted); }
+.extcap-lock:hover { color: var(--warn); }
 .extcap-tile > .dlg-icon-btn { flex: none; height: var(--ctl-h-md); min-width: var(--ctl-h-md); }
-/* 行内图标按钮与同行下拉同档高（.dlg-icon-btn 默认 --ctl-h-sm，比作用域档矮一截会底边错开）。 */
-.extcap-backend-row > .dlg-icon-btn { flex: none; height: var(--ctl-h-lg); min-width: var(--ctl-h-lg); }
-.extcap-backend-row > .dlg-icon-btn.active { color: var(--accent); background: var(--accent-weak); }
+
+#extcap-list > .extcap-preset-card {
+    flex-direction: row; align-items: center; gap: var(--sp-6); margin-top: var(--sp-2);
+    background: color-mix(in srgb, var(--accent) 9%, var(--card-bg));
+    border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+}
+.extcap-preset-head { flex: 1 1 280px; }
+.extcap-preset-status { font-size: var(--fs-11); font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
+.extcap-preset-controls {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) auto auto;
+    gap: var(--sp-4); align-items: center; min-width: 0; flex: 2 1 480px;
+}
+.extcap-preset-controls .extcap-preset-select, .extcap-key-field .extcap-preset-key {
+    min-width: 0; width: 100%; max-width: none; box-sizing: border-box;
+}
+.extcap-key-field { position: relative; min-width: 0; }
+.extcap-key-field .extcap-preset-key { padding-right: var(--ctl-h-lg); }
+.extcap-key-field .dlg-icon-btn { position: absolute; right: var(--sp-2); top: 50%; transform: translateY(-50%); }
+.extcap-key-field [aria-pressed="true"] { color: var(--accent); }
+.extcap-preset-controls .primary { min-width: 84px; }
+
+@container extcap (max-width: 820px) {
+    #extcap-list > .extcap-preset-card { flex-direction: column; align-items: stretch; }
+    .extcap-preset-head, .extcap-preset-controls { flex: none; }
+}
+@container extcap (max-width: 760px) {
+    #extcap-list { grid-template-columns: minmax(0, 1fr); }
+    .extcap-off-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .extcap-tabs { gap: 0; }
+    .extcap-tabs .seg-ctl { width: 100%; }
+}
+@container extcap (max-width: 510px) {
+    .extcap-off-grid { grid-template-columns: minmax(0, 1fr); }
+    .extcap-preset-controls { grid-template-columns: minmax(0, 1fr) auto; }
+    .extcap-preset-controls > :is(.extcap-preset-select, .extcap-key-field) { grid-column: 1 / -1; }
+    .extcap-tabs .seg-ctl { column-gap: var(--sp-2); }
+    .extcap-tabs .seg-ctl-item { flex: 1 0 auto; padding: 0 var(--sp-2); font-size: var(--fs-13); }
+}
+@container extcap (max-width: 370px) {
+    #extcap-list > .ap-cap-card { padding: var(--sp-5); }
+    .extcap-cap-head { flex-wrap: wrap; }
+    .extcap-cap-head .set-main { flex-basis: 150px; }
+    .extcap-cap-fallback { margin-left: auto; }
+    .extcap-backend-row { gap: var(--sp-1); }
+    .extcap-stats { gap: var(--sp-2); }
+    .extcap-stat { padding-left: var(--sp-2); }
+}
+@container extcap (max-width: 280px) {
+    .extcap-tabs .seg-ctl-item { flex: 1 0 42%; }
+}
 
 .patch-store-list { display: flex; flex-direction: column; }
 .patch-store-empty { padding: 12px 8px; color: var(--muted); font-size: var(--fs-12); text-align: center; }

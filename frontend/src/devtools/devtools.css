@@ -181,7 +181,8 @@
     opacity: 0;
     transition: opacity var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
-.devtools-http-kv-row:hover .devtools-http-kv-del { opacity: 1; }
+.devtools-http-kv-row:hover .devtools-http-kv-del,
+.devtools-http-kv-del:focus-visible { opacity: 1; }
 .devtools-http-kv-del:hover { color: var(--red); opacity: 1; }
 .devtools-http-kv-add {
     align-self: flex-start;
@@ -287,7 +288,8 @@
     opacity: 0;
     transition: opacity var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
 }
-.devtools-http-hist-row:hover .devtools-http-hist-pin { opacity: 1; }
+.devtools-http-hist-row:hover .devtools-http-hist-pin,
+.devtools-http-hist-pin:focus-visible { opacity: 1; }
 .devtools-http-hist-row.is-pinned .devtools-http-hist-pin { color: var(--accent); opacity: 1; }
 .devtools-http-history-footer { flex: none; display: flex; justify-content: flex-end; }
 .devtools-http-clear {

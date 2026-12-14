@@ -1896,15 +1896,8 @@ aside[data-sidebar-view="maven"] #maven-panel { display: flex; flex: 1; min-heig
     word-break: break-all; }
 .db-redis-editarea { flex: 1; min-height: 260px; resize: vertical; font-family: var(--mono, ui-monospace, Consolas, monospace); }
 
-/* 桌面控制安装进度（外部工具页）：阶段文本 + 细进度条。
-   percent 是阶段估算（uv 下载拿不到字节进度），所以条只是进度感，不宣称精确。 */
-.extcap-desktop-progress { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 2px; }
-.extcap-desktop-progress-bar { background: var(--panel2); }
-/* 本体走 core/ui/progress.ts 的 .app-progress，这里只留本页的方角差异。
-   方角是有意例外：tokens.css 约定进度条用 --r-full，此处沿用旧观感（与 batch-convert 同批同款处理）。 */
-.extcap-desktop-progress-bar, .extcap-desktop-progress-bar .app-progress-fill { border-radius: var(--r-xs); }
+/* 桌面卡片的小字提示（外部工具页）：工具清单未就绪时的一行说明。 */
 .extcap-desktop-progress-text { font-size: var(--fs-12); color: var(--muted); word-break: break-all; }
-.extcap-desktop-progress-text.is-error { color: var(--red); }
 
 /* 桌面工具开关列表：一工具一行（名字 + 风险标注 + 说明 + 开关）。
    2026-12-12：单列 12 行铺满整屏改为自适应多列（宽屏两列），高危项由橙色小字改为徽标。 */

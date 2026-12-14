@@ -2496,6 +2496,19 @@ body.csv-col-resizing .csv-table * {
 /* 顶层块包裹层（复制 md 源码用的行号映射）：布局透明，不参与渲染盒模型 */
 .md-preview .md-block { display: contents; }
 .md-live { cursor: text; outline: none; white-space: normal; }
+/* 即时编辑：窄分栏保留正文空间，末段下方保留输入余量。宽度仍服从用户预览档位。 */
+.md-preview.md-live {
+    box-sizing: border-box;
+    padding-inline: clamp(14px, 5%, 40px);
+    padding-bottom: clamp(80px, 26vh, 240px);
+    caret-color: var(--accent);
+}
+.md-preview.md-live .md-live-cell-active {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    background: var(--bg);
+}
+.md-preview.md-live .md-live-block:first-child > :first-child { margin-top: 0; }
 /* plaintext-only 容器默认保留软换行，渲染块沿用预览的空白折叠。 */
 .md-live :is(.md-live-formatted, .md-live-table) { white-space: normal; }
 .md-live .md-live-formatted a { cursor: text; }

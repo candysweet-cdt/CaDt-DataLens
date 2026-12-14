@@ -64,6 +64,8 @@ export type ModalOptions = {
     onClose?: () => boolean | void;
     /** open 后聚焦的元素（字符串按 card 内的选择器查）。 */
     initialFocus?: HTMLElement | string;
+    /** Opt-in: return keyboard focus to the invoker, unless another surface took focus. */
+    restoreFocus?: boolean;
     /** 弹层档位。默认 'modal'。 */
     tier?: 'modal' | 'dialog';
     /** 卡片额外类名，作用在 card 上而非 root。 */
@@ -163,6 +165,14 @@ export function createModal(opts: ModalOptions): ModalShell {
 
     let isOpen = false;
     let mounted = false;
+    let invoker: HTMLElement | null = null;
+    function restoreInvoker() {
+        const target = invoker;
+        invoker = null;
+        if (target?.isConnected && (document.activeElement === document.body || els.card.contains(document.activeElement))) {
+            target.focus({preventScroll: true});
+        }
+    }
     let stackHandle: ReturnType<typeof overlayStack.open> | null = null;
     let closeBtn: HTMLElement | null = null;
 
@@ -222,17 +232,20 @@ export function createModal(opts: ModalOptions): ModalShell {
             rootEl.classList.add('hidden');
             if (rootEl !== els.card) els.card.classList.add('hidden');
             if (els.maskEl) els.maskEl.classList.add('hidden');
+            restoreInvoker();
             return;
         }
         // 动态建的一次性外壳：整棵摘掉（含遮罩）。mounted 必须复位 —— 否则同一外壳再次 open
         // 时不会再挂载，变成「栈里有这层、文档里没这个节点」的幽灵弹窗（重开只能看到半截）
         (els.root || els.card).remove();
         mounted = false;
+        restoreInvoker();
     }
 
     /** @param {ModalOpenArgs} args @returns {ModalEls} */
     function open(args: ModalOpenArgs): ModalEls {
         if (isOpen) closeNow();
+        if (opts.restoreFocus && document.activeElement instanceof HTMLElement) invoker = document.activeElement;
         if (typeof opts.beforeOpen === 'function') opts.beforeOpen();
 
         // 动态建的外壳挂到 body；复用外壳的 DOM 位置归调用方（index.html / 宿主面板），

@@ -63,7 +63,7 @@ type ComboSelectOptions = {
  *            close: () => void, setItems: (next: ComboItem[]) => void,
  *            setValue: (next: string) => void}}
  */
-export function createComboSelect(o: ComboSelectOptions = {}): { element: HTMLElement; control: HTMLInputElement; value: string; close: () => void; setItems: (next: ComboItem[]) => void; setValue: (next: string) => void; } {
+export function createComboSelect(o: ComboSelectOptions = {}): { element: HTMLElement; control: HTMLInputElement; value: string; close: () => void; dispose: () => void; setItems: (next: ComboItem[]) => void; setValue: (next: string) => void; } {
     // 快照持有：工厂复制调用方的数组，setItems 也整体替换内部列表——
     // 双方互不 Aliasing，调用方数组被外部改动不会串进候选面板
     let items =  (Array.isArray(o.items) ? o.items.slice() : []) as (ComboItem[]);
@@ -240,6 +240,7 @@ export function createComboSelect(o: ComboSelectOptions = {}): { element: HTMLEl
          * Tab 走人会自动收，漏调时下一次 Esc/外点分发也会借 isAlive 把死层剔除。
          */
         close,
+        dispose: close,
         /**
          * 整体替换候选（列表重载场景）；已选值不在新列表里时保留 current，
          * 由调用方决定要不要清（与 AI 模型列表刷新的既有语义一致）。

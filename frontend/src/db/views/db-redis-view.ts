@@ -7,8 +7,7 @@
 // 等价命令文本（§5.4「编辑生成命令预览」）；SET 清 TTL 由 setString op 携带原 TTL 自动补偿。
 // 弹层全部经 overlay-stack 注册（close/onClose 双路径清理，与 db-create-table.js 同款）。
 
-import {iconSvg} from '../../core/icons.ts';
-import {createInput, createNumber, createSelect, createTextarea} from '../../core/ui/form-controls.ts';
+import {Button, IconButton, createInput, createNumber, createSelect, createTextarea} from '../../core/ui/public.ts';
 import {createDbGrid} from '../grid/db-grid-core.ts';
 import {openDbDialog} from './db-modal.ts';
 import {redisTTLLabel, redisTTLDraftAction} from '../model/db-model.ts';
@@ -75,26 +74,16 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
     lenBadge.className = 'db-tree-count';
     const headBtns = document.createElement('span');
     headBtns.className = 'db-redis-headbtns';
-    const refreshBtn = iconBtn('refresh', '重新读取');
-    const ttlBtn = iconBtn('clock', '修改 TTL');
-    const delBtn = iconBtn('trash', '删除键');
+    const refreshBtn = IconButton({icon: 'refresh', accessibleName: '重新读取', variant: 'outlined', iconSize: 12});
+    const ttlBtn = IconButton({icon: 'clock', accessibleName: '修改 TTL', variant: 'outlined', iconSize: 12});
+    const delBtn = IconButton({icon: 'trash', accessibleName: '删除键', variant: 'outlined', iconSize: 12, tone: 'danger'});
     if (!editable) {
-        ttlBtn.element.hidden = true;
-        delBtn.element.hidden = true;
+        ttlBtn.hidden = true;
+        delBtn.hidden = true;
     }
-    headBtns.append(refreshBtn.element, ttlBtn.element, delBtn.element);
+    headBtns.append(refreshBtn, ttlBtn, delBtn);
     head.append(headKey, typeBadge, ttlBadge, lenBadge, headBtns);
     el.appendChild(head);
-
-    function iconBtn(icon: any, tip: any) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'dlg-btn sm';
-        b.dataset.tip = tip;
-        b.setAttribute('aria-label', tip);
-        b.innerHTML = iconSvg(icon, 12);
-        return {element: b};
-    }
 
     // ---------- 内容区 ----------
     const body = document.createElement('div');
@@ -207,12 +196,11 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
             });
             strFormatSel.control.value = v.isBinary ? 'hex' : 'text';
             strFormatSel.control.addEventListener('change', renderStrBody);
-            const editBtn = document.createElement('button');
-            editBtn.type = 'button';
-            editBtn.className = 'dlg-btn sm';
-            editBtn.textContent = '编辑';
+            const editBtn = Button({label: '编辑', size: 'sm'});
             if (editable) {
-                editBtn.addEventListener('click', () => openStringEditor(v));
+                editBtn.addEventListener('click', () => {
+                    if (value?.type === 'string') openStringEditor(value);
+                });
             } else {
                 editBtn.hidden = true;
             }
@@ -321,6 +309,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         }
         // 外壳走 db-modal：卡片保持 .db-preview 家族视觉，行为（遮罩/栈/Esc/点遮罩）归 modal-shell
         const dlg = openDbDialog({
+            restoreFocus: true,
             id: 'db-redis-rowedit',
             title: v.type + ' 行编辑 · ' + key,
             cardClass: ['db-redis-rowedit'],
@@ -330,18 +319,9 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         const panel = dlg.modal.el.card as HTMLDivElement & { _scoreInput?: any };
         if (isZset) panel._scoreInput = scoreInput;
         const foot = dlg.foot;
-        const cancelBtn = document.createElement('button');
-        cancelBtn.type = 'button';
-        cancelBtn.className = 'dlg-btn sm';
-        cancelBtn.textContent = '取消';
-        const saveBtn = document.createElement('button');
-        saveBtn.type = 'button';
-        saveBtn.className = 'dlg-btn sm primary';
-        saveBtn.textContent = '保存…';
-        const delRowBtn = document.createElement('button');
-        delRowBtn.type = 'button';
-        delRowBtn.className = 'dlg-btn sm danger';
-        delRowBtn.textContent = '删除该行';
+        const cancelBtn = Button({label: '取消', size: 'sm'});
+        const saveBtn = Button({label: '保存…', size: 'sm', variant: 'primary'});
+        const delRowBtn = Button({label: '删除该行', size: 'sm', variant: 'danger'});
         foot.append(cancelBtn, delRowBtn, saveBtn);
         const close = dlg.close;
         cancelBtn.addEventListener('click', close);
@@ -376,6 +356,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
             }
         }
         const dlg = openDbDialog({
+            restoreFocus: true,
             id: 'db-redis-apply-preview',
             title: '提交修改（等价命令预览）',
             cardClass: ['db-redis-confirm'],
@@ -383,14 +364,8 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
             body: cmds,
         });
         const foot = dlg.foot;
-        const cancelBtn = document.createElement('button');
-        cancelBtn.type = 'button';
-        cancelBtn.className = 'dlg-btn sm';
-        cancelBtn.textContent = '取消';
-        const okBtn = document.createElement('button');
-        okBtn.type = 'button';
-        okBtn.className = 'dlg-btn sm primary';
-        okBtn.textContent = '确认提交';
+        const cancelBtn = Button({label: '取消', size: 'sm'});
+        const okBtn = Button({label: '确认提交', size: 'sm', variant: 'primary'});
         foot.append(cancelBtn, okBtn);
         const close = dlg.close;
         cancelBtn.addEventListener('click', close);
@@ -418,6 +393,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         const editor = createTextarea({rows: 12, value: v.text || '', spellcheck: false});
         editor.control.className = 'dlg-input db-redis-editarea';
         const dlg = openDbDialog({
+            restoreFocus: true,
             id: 'db-redis-stredit',
             title: '编辑 string · ' + key + (v.truncated ? '（截断预览——保存会以编辑框内容整值覆盖）' : ''),
             cardClass: ['db-redis-stredit'],
@@ -425,14 +401,8 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
             body: [editor.element],
         });
         const foot = dlg.foot;
-        const cancelBtn = document.createElement('button');
-        cancelBtn.type = 'button';
-        cancelBtn.className = 'dlg-btn sm';
-        cancelBtn.textContent = '取消';
-        const saveBtn = document.createElement('button');
-        saveBtn.type = 'button';
-        saveBtn.className = 'dlg-btn sm primary';
-        saveBtn.textContent = '保存…';
+        const cancelBtn = Button({label: '取消', size: 'sm'});
+        const saveBtn = Button({label: '保存…', size: 'sm', variant: 'primary'});
         foot.append(cancelBtn, saveBtn);
         const close = dlg.close;
         cancelBtn.addEventListener('click', close);
@@ -446,7 +416,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
 
     // ---------- TTL 修改 / 删除键 ----------
 
-    ttlBtn.element.addEventListener('click', () => {
+    ttlBtn.addEventListener('click', () => {
         if (!value) return;
         const cur = value.ttl;
         const ttlInput = createNumber({value: cur > 0 ? cur : -1, min: -1}); // -1 = 永久
@@ -456,11 +426,9 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         label.className = 'db-conn-label';
         label.textContent = '秒数（-1 = 永久）';
         line.append(label, ttlInput.element);
-        const persistBtn = document.createElement('button');
-        persistBtn.type = 'button';
-        persistBtn.className = 'dlg-btn sm';
-        persistBtn.textContent = 'PERSIST（改为永久）';
+        const persistBtn = Button({label: 'PERSIST（改为永久）', size: 'sm'});
         const dlg = openDbDialog({
+            restoreFocus: true,
             id: 'db-redis-ttl',
             title: '修改 TTL · ' + key,
             cardClass: ['db-redis-confirm'],
@@ -468,14 +436,8 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
             body: [line, persistBtn],
         });
         const foot = dlg.foot;
-        const cancelBtn = document.createElement('button');
-        cancelBtn.type = 'button';
-        cancelBtn.className = 'dlg-btn sm';
-        cancelBtn.textContent = '取消';
-        const okBtn = document.createElement('button');
-        okBtn.type = 'button';
-        okBtn.className = 'dlg-btn sm primary';
-        okBtn.textContent = '应用';
+        const cancelBtn = Button({label: '取消', size: 'sm'});
+        const okBtn = Button({label: '应用', size: 'sm', variant: 'primary'});
         foot.append(cancelBtn, okBtn);
         const close = dlg.close;
         cancelBtn.addEventListener('click', close);
@@ -512,7 +474,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         });
     });
 
-    delBtn.element.addEventListener('click', () => {
+    delBtn.addEventListener('click', () => {
         if (!deps.openConfirmDialog) return;
         deps.openConfirmDialog(
             '键「' + key + '」将被 DEL 删除，此操作不可撤销。',
@@ -531,7 +493,7 @@ export function createDbRedisKeyPane(deps: RedisKeyPaneDeps, session: any, db: a
         );
     });
 
-    refreshBtn.element.addEventListener('click', () => load());
+    refreshBtn.addEventListener('click', () => load());
 
     load();
 
