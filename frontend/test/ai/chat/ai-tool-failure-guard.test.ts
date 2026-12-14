@@ -626,22 +626,30 @@ test('浏览器动作：返回文本恒定但页面在变，不触发重复调�
         '页面在变就是每次都有新信息，连按回车不许拦');
 });
 
-test('浏览器动作：页面与文本都没变（原地死循环）仍走探测拦截', () => {
-    const guard = createToolFailureGuard();
-    const args = {key: 'Enter'};
-    const text = '已派发按键：Enter';
-    const samePage = {title: '同一页', url: 'https://e.com/same'};
-    for (let i = 0; i < REPEAT; i += 1) {
-        guard.recordCall('browser_press_key', args, text, null, 's1', undefined, samePage);
+test('浏览器动作：同参数同结果连调不触发重复探测（页面指纹只到 title/url，SPA 会误判）', () => {
+    // 2026-12-15 实测：uni-app hash 路由表单三次提交「确定提交」，URL/title 始终不变，
+    // 返回文本恒为「已点击：SPAN（确定提交）」，中间夹着 type/evaluate/wait 仍攒成 3 次同签名
+    // → 第 4 次探测、第 5 次硬拦。动作类与 MCP/插件同口径：只豁免 ②③，①照常。
+    const guard = createToolFailureGuard({maxAttempts: 3});
+    const args = {text: '确定提交'};
+    const text = '已点击：SPAN（确定提交）';
+    const samePage = {title: '数据表单', url: 'http://127.0.0.1:5173/#/pages/form/index?id=110'};
+    for (let i = 0; i < REPEAT + 2; i += 1) {
+        guard.recordCall('browser_click', args, text, null, 's1', undefined, samePage);
+        // 中间穿插其它成功动作（同一表单轮里的输入 / 脚本 / 等待）
+        guard.recordCall('browser_type', {selector: 'input:nth-of-type(1)', text: 'SF35' + i}, '已填入：INPUT', null, 's1', undefined, samePage);
+        guard.recordCall('browser_evaluate', {script: 'click()'}, '脚本结果：clicked', null, 's1', undefined, samePage);
+        guard.recordCall('browser_wait', {text: '表单提交成功'}, '已满足等待条件（12ms）。', null, 's1', undefined, samePage);
     }
-    const probe = guard.checkCall('browser_press_key', args, 's1');
-    assert.ok(probe);
-    assert.equal(probe.kind, 'repeat-result');
-    assert.equal(probe.probe, true, '同页面第 4 次先探测放行');
-    guard.recordCall('browser_press_key', args, text, null, 's1', undefined, samePage);
-    const blocked = guard.checkCall('browser_press_key', args, 's1');
-    assert.ok(blocked);
-    assert.equal(blocked.probe, undefined, '同页面第 5 次硬拦——页面指纹不是无条件豁免');
+    assert.equal(guard.checkCall('browser_click', args, 's1'), null,
+        '同一按钮跨多轮业务重复点击是正常操作，不许探测或硬拦');
+    assert.deepEqual(guard.loopStats(), [], '浏览器动作类不进循环桶');
+    // 失败熔断 ① 保留：同目标连续报错照样熔断
+    for (let i = 0; i < 3; i += 1) {
+        guard.recordCall('browser_click', args, null, new Error('未找到元素'), 's1');
+    }
+    const hit = guard.checkCall('browser_click', args, 's1');
+    assert.ok(hit && hit.kind === 'failure', '浏览器动作失败仍走 ① 失败熔断');
 });
 
 test('toolPageStateSignature: 页面指纹口径（状态同则同、异则异、无状态为空）', () => {
@@ -777,12 +785,36 @@ test('isRepeatGuardExempt: 等待类 / 外部工具前缀 / terminal 只读', ()
     for (const name of ['check_command', 'wait_agent', 'check_gen', 'timer_list', 'agent_tree', 'browser_wait']) {
         assert.equal(isRepeatGuardExempt(name), true, name + ' 是等待类，豁免 ②③');
     }
+    for (const name of ['browser_navigate', 'browser_click', 'browser_type', 'browser_press_key',
+        'browser_scroll', 'browser_hover', 'browser_select', 'browser_evaluate', 'browser_close']) {
+        assert.equal(isRepeatGuardExempt(name), true, name + ' 是浏览器动作类，豁免 ②③');
+    }
+    for (const name of ['browser_snapshot', 'browser_screenshot', 'hidden_browser_read']) {
+        assert.equal(isRepeatGuardExempt(name), false, name + ' 是观察口，保留重复检测');
+    }
     assert.equal(isRepeatGuardExempt('terminal', {action: 'read'}), true, '读终端尾巴是观察口');
     assert.equal(isRepeatGuardExempt('terminal', {action: 'send'}), false, '往终端发命令是动作，不豁免');
     assert.equal(isRepeatGuardExempt('terminal'), false, '缺 action 不猜语义');
-    for (const name of ['read_file', 'run_command', 'browser_click', 'write_file', 'app_control']) {
+    for (const name of ['read_file', 'run_command', 'write_file', 'app_control']) {
         assert.equal(isRepeatGuardExempt(name), false, name + ' 不在豁免面');
     }
+});
+
+test('观察口 browser_snapshot：同参数同文本仍走探测拦截（未豁免）', () => {
+    const guard = createToolFailureGuard();
+    const args = {};
+    const text = '页面：同一页 — https://e.com/same';
+    for (let i = 0; i < REPEAT; i += 1) {
+        guard.recordCall('browser_snapshot', args, text, null, 's1');
+    }
+    const probe = guard.checkCall('browser_snapshot', args, 's1');
+    assert.ok(probe);
+    assert.equal(probe.kind, 'repeat-result');
+    assert.equal(probe.probe, true, '同快照第 4 次先探测放行');
+    guard.recordCall('browser_snapshot', args, text, null, 's1');
+    const blocked = guard.checkCall('browser_snapshot', args, 's1');
+    assert.ok(blocked);
+    assert.equal(blocked.probe, undefined, '同快照第 5 次硬拦');
 });
 
 test('MCP 工具：同参数同结果连调不被 ②③ 拦，也不进循环桶', () => {

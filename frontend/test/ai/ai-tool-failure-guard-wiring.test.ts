@@ -82,8 +82,8 @@ test('executeTool 包装层：浏览器动作的页面状态要进守卫签名�
         '执行后必须采集页面状态再记账（抛错与成功两路都要）');
     assert.match(mediaSrc, /deps\.browserState\(tabId\)/,
         '页面状态经 BrowserState 按会话标签取 title+url');
-    assert.match(mediaSrc, /tool !== 'hidden_browser_read'/,
-        '采集范围只限 browser_* 与 hidden_browser_read，不给其它工具白加一次状态查询');
+    assert.match(mediaSrc, /if \(toolName === 'hidden_browser_read'\) return \[\[\], null\]/,
+        '隐藏读取不能采集无关的可见页面或附件');
 });
 
 test('拦截阶梯：第 1 次投通知、第 2 次静默、第 3 次弹卡', () => {

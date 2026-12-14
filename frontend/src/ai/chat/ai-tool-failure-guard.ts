@@ -11,8 +11,10 @@
 // ② 结果重复——同参数桶内结果签名不变达 3 次后，第 4 次「探测放行」（照常执行、只投提示），
 //    仍相同则第 5 次硬拦。探测是必需的：被拦的调用不执行就永远学不到「文件被别的会话改了」；
 // ③ 参数兜底——非观察类工具同参数累计 8 次硬拦（结果含进度条等噪声、结果层失效时的最后一道）。
-//    ②③ 对「等待类 + 外部工具（mcp__ / plugin__）」豁免（见 isRepeatGuardExempt）：前者重复是
-//    设计语义，后者语义由第三方决定、结果签名只反映返回文本，误判率远高于收益。**① 不受影响**。
+//    ②③ 对「等待类 + 外部工具（mcp__ / plugin__）+ 浏览器动作类」豁免（见 isRepeatGuardExempt）：
+//    等待类重复是设计语义；外部工具语义由第三方决定、结果签名只反映返回文本；浏览器动作的效果
+//    落在页面 DOM（SPA 的 title/url 恒定），页面指纹看不出来，重复点击是正常业务操作，误判率远
+//    高于收益。**① 不受影响**。
 //
 // 双桶不合并是刻意的：失败桶按 scope 分（粗粒度，同路径换 oldString 仍累加，靠测试钉住；
 // 只有「参数真的变了」才给一次换参探测，之后同 scope 一律硬拦），
@@ -75,8 +77,22 @@ export const IDENTICAL_CALL_EXEMPT = Object.freeze(new Set([
 // 计数，误伤面窄，对没有自带失败冷却的非桌面 MCP server 仍有价值。
 export const EXTERNAL_TOOL_PREFIXES = Object.freeze(['mcp__', 'plugin__']);
 
+// 浏览器动作类（改页面状态、返回文本恒定）：② 的「原地打转」判据对它们会稳定误判。
+// 页面指纹只有 {title, url}，hash 路由 SPA / 弹窗 / 表单提交前后都不变；同一按钮在不同轮业务里
+// 被点多次（连续录多条表单点「确定提交」、弹窗反复点「确定」）是正常流程，却会攒成同参数同结果
+// 3 次 → 探测 → 第 5 次硬拦。2026-12-15 实测（session-mxnaz8nskmel3）：同页表单三次提交，
+// 中间夹着 type / evaluate / wait，URL 始终 #/pages/form/index?id=110，触发「重复调用探测」。
+// 与 MCP / 插件同口径：只豁免 ②③，失败熔断 ① 照常按目标分桶（selector / text）计数。
+// 只列动作，不列观察口：browser_snapshot（文本签名字变就变）与 browser_screenshot（图指纹）
+// 仍保留重复检测；browser_wait 已在等待类名单。
+export const BROWSER_ACTION_TOOLS = Object.freeze(new Set([
+    'browser_navigate', 'browser_back', 'browser_forward', 'browser_reload',
+    'browser_click', 'browser_type', 'browser_press_key', 'browser_scroll',
+    'browser_hover', 'browser_select', 'browser_evaluate', 'browser_resize', 'browser_close',
+]));
+
 /**
- * 循环桶（②③）豁免判定：等待类静态名单、外部工具前缀（MCP / 插件），
+ * 循环桶（②③）豁免判定：等待类静态名单、外部工具前缀（MCP / 插件）、浏览器动作类，
  * 以及 terminal 的只读动作（读终端尾巴是观察口；send / signal 是动作，不豁免）。
  * **失败熔断 ① 不受此判定影响**——两个调用点都在 ① 判定与记账之后。
  */
@@ -84,6 +100,7 @@ export function isRepeatGuardExempt(name: unknown, args?: unknown): boolean {
     const tool = String(name == null ? '' : name);
     if (IDENTICAL_CALL_EXEMPT.has(tool)) return true;
     if (EXTERNAL_TOOL_PREFIXES.some((prefix) => tool.startsWith(prefix))) return true;
+    if (BROWSER_ACTION_TOOLS.has(tool)) return true;
     if (tool === 'terminal') {
         const action = args && typeof args === 'object' ? (args as Dict).action : '';
         if (String(action == null ? '' : action) === 'read') return true;
@@ -123,8 +140,8 @@ const DESKTOP_SCREENSHOT_TOOL_NAMES = Object.freeze(new Set([
 /** 是否观察类工具：静态名单命中，或桌面 MCP 截图工具（动态名）命中，
  * 或浏览器族（browser_* 前缀，与页面状态采集层 snapshotPageState 同口径）。
  * 浏览器动作类（click/type/press_key/navigate…）真实效果在页面上、返回文本恒定：
- * 页面状态指纹让签名随页面变化（②放行），进观察类再让参数计数随结果变化重置（③不拦）；
- * 页面与文本都没变时仍由②探测拦截，不是无条件豁免。 */
+ * 它们已按 BROWSER_ACTION_TOOLS 豁免 ②③（页面指纹只有 title/url，SPA 下会误判），
+ * 观察类判定保留给未豁免的观察口（browser_snapshot 等）。 */
 export function isObserveTool(name: unknown): boolean {
     const tool = String(name == null ? '' : name);
     return OBSERVE_TOOLS.has(tool) || DESKTOP_SCREENSHOT_TOOL_NAMES.has(tool)
@@ -180,7 +197,7 @@ export const TOOL_PARAM_REGISTERED = Object.freeze(new Set([
     'background_command', 'check_command', 'stop_command', 'schedule_create', 'schedule_delete',
     'schedule_toggle', 'spawn_agent', 'agent_send', 'agent_stop', 'session_list', 'session_send',
     'agent_compact', 'wait_agent', 'web_search', 'web_fetch', 'generate_image', 'generate_video',
-    'check_gen', 'browser_navigate', 'browser_click', 'browser_type', 'browser_press_key',
+    'check_gen', 'browser_navigate', 'browser_snapshot', 'browser_batch', 'browser_click', 'browser_type', 'browser_press_key',
     'browser_wait', 'browser_scroll', 'browser_hover', 'browser_select', 'browser_evaluate',
     'browser_resize', 'hidden_browser_read', 'env_create', 'ocr', 'translate_text', 'text_to_speech',
     'transcribe_audio', 'terminal', 'windows_control_mode', 'cognition_read', 'cognition_edit',
@@ -397,12 +414,11 @@ export function toolAttachedMediaSignature(attached: unknown): string {
 }
 
 /**
- * 页面状态指纹：浏览器动作类工具（click/type/press_key/navigate/reload/back/forward…）
- * 的真实效果在页面上、返回文本恒定（如「已派发按键：Enter」「已重新加载页面。」）——
- * 连按回车确认、重复点击同一按钮、刷新同一页都是合法操作，只看文本签名必然误判
- * 同结果重复。这里对执行后页面状态（BrowserState 的 title+url）取指纹拼进签名：
- * 页面变了 → 签名不同 → 放行；页面与文本都没变（真死循环原地打转）→ 签名相同 →
- * 照常走探测拦截。入参是状态对象（{title, url}）或已拼好的字符串；取不到返回空串
+ * 页面状态指纹：对执行后页面状态（BrowserState 的 title+url）取指纹拼进签名，让页面导航
+ * （title/url 变化）能改到浏览器族工具的签名。注意它只覆盖 title+url：hash 路由 SPA /
+ * 弹窗 / 表单提交前后都不变，所以动作类工具（click/type/press_key…）现已按
+ * BROWSER_ACTION_TOOLS 整体豁免 ②③（2026-12-15），指纹只服务未豁免的观察口
+ * （browser_snapshot）。入参是状态对象（{title, url}）或已拼好的字符串；取不到返回空串
  * （不改变原签名口径）。纯函数：只读字段、绝不抛错。
  */
 export function toolPageStateSignature(state: unknown): string {
