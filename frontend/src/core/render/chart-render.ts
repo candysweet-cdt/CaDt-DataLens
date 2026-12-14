@@ -310,8 +310,13 @@ function themeSeriesLabels(option: OptNode, colors: ThemeColors): void {
     if (!Array.isArray(series)) return;
     for (const item of series) {
         if (!item || typeof item !== 'object') continue;
-        const label = item.label;
-        if (!label || typeof label !== 'object') continue;
+        // 有些图型（sankey / funnel / treemap 等）默认就显示标签，模型常整段不写 label 对象——
+        // 这时也得建出来，否则默认的 #333 深灰字会原样留在深色卡片上（实测桑基图节点名几乎看不见）。
+        // 只对「默认显示标签」的图型建，避免给不显示标签的图型凭空造出标签。
+        const type = String(item.type || '');
+        const labelDefaultsOn = LABEL_DEFAULT_ON.has(type);
+        const label = item.label && typeof item.label === 'object' ? item.label : (labelDefaultsOn ? ensureObject(item, 'label') : null);
+        if (!label) continue;
         const inside = String(label.position == null ? '' : label.position).toLowerCase().startsWith('inside');
         if (!inside) {
             // 外侧标签默认是「深灰字 + 白色描边」：深色主题下白描边会糊成一团，
@@ -322,6 +327,52 @@ function themeSeriesLabels(option: OptNode, colors: ThemeColors): void {
             // 背景色未知，动了反而可能把白字改成黑字——保持模型给的原样。
             enforceReadableText(label, 'color', colors, colors.text);
         }
+    }
+}
+
+// 默认就显示标签的图型（ECharts 文档里 label.show 默认 true）。
+// 这些图型即使模型没写 label 对象，标签也会被画出来，主题注入必须建出 label 才能改色。
+const LABEL_DEFAULT_ON = new Set(['sankey', 'funnel', 'treemap', 'sunburst', 'gauge', 'graph']);
+
+// markLine / markPoint 的标签：ECharts 默认配色是给白底设计的，深色卡片上会同时翻车——
+// markLine 标签是「深灰字 + 白描边」，且默认 position='end' 落在网格右边界之外：SSR 画布固定
+// 640 宽，实测标签从 x=619 起向右延伸、只剩 21px，文字直接被裁成半截
+// （"ai-panel 守卫基线 8000" 只剩 "ai-p"）；markPoint 标签是深灰字，压在系列色水滴内部，几乎看不见。
+// 处理：markLine 标签默认移到网格内部（insideEndTop，模型显式指定位置则保留），字色走正文色、
+// 描边换成卡片底色；markPoint 标签压在系列色块上，字色走 --chart-on-series（系列色上的字色）。
+// 标签也可能写在 markLine.data[i].label / markPoint.data[i].label 上，一并处理。
+function themeMarkLabel(label: OptNode, colors: ThemeColors, onSeries: boolean): void {
+    if (!label || typeof label !== 'object' || Array.isArray(label)) return;
+    if (onSeries) {
+        if (label.color === undefined) label.color = colors.chartOnSeries;
+        return;
+    }
+    if (label.position === undefined) label.position = 'insideEndTop';
+    if (label.color === undefined) label.color = colors.text;
+    if (label.textBorderColor === undefined) label.textBorderColor = colors.panel2;
+    enforceReadableText(label, 'color', colors, colors.text);
+}
+
+function themeMark(host: OptNode, key: string, colors: ThemeColors, onSeries: boolean): void {
+    const mark = host[key];
+    if (!mark || typeof mark !== 'object' || Array.isArray(mark)) return;
+    // markLine 的标签默认就显示（show 默认 true），模型常整段不写 label 对象——
+    // 这时也得把位置挪进网格内侧，否则照样被画布右边界裁掉。
+    themeMarkLabel(onSeries ? mark.label : ensureObject(mark, 'label'), colors, onSeries);
+    const data = mark.data;
+    if (!Array.isArray(data)) return;
+    for (const item of data) {
+        if (item && typeof item === 'object' && !Array.isArray(item)) themeMarkLabel(item.label, colors, onSeries);
+    }
+}
+
+function themeSeriesMarks(option: OptNode, colors: ThemeColors): void {
+    const series = option.series;
+    if (!Array.isArray(series)) return;
+    for (const item of series) {
+        if (!item || typeof item !== 'object') continue;
+        themeMark(item, 'markLine', colors, false);
+        themeMark(item, 'markPoint', colors, true);
     }
 }
 
@@ -338,6 +389,29 @@ function themeRadar(option: OptNode, colors: ThemeColors): void {
     const area = ensureObject(radar, 'splitArea');
     const areaStyle = area && ensureObject(area, 'areaStyle');
     if (areaStyle && areaStyle.color === undefined) areaStyle.color = [colors.bg, colors.panel];
+    // 雷达系列的填充（series[].areaStyle）默认是半透明蓝，在深色卡片上几乎看不见。
+    // 用系列色 + 透明度生成可见的填充；模型显式指定 areaStyle.color 时保留。
+    const series = option.series;
+    if (!Array.isArray(series)) return;
+    for (const item of series) {
+        if (!item || typeof item !== 'object' || item.type !== 'radar') continue;
+        const s = ensureObject(item, 'areaStyle');
+        if (s && s.color === undefined) {
+            // 取该系列在调色板里的色（option.color 已注入），加透明度
+            const idx = series.indexOf(item);
+            const base = Array.isArray(option.color) ? option.color[idx % option.color.length] : colors.accent;
+            s.color = withAlpha(base, 0.28);
+        }
+    }
+}
+
+// withAlpha 给 #rrggbb 颜色加透明度；解析不了原样返回。
+function withAlpha(color: unknown, alpha: number): string {
+    const text = String(color == null ? '' : color).trim();
+    const m = text.match(/^#([\da-f]{6})$/i);
+    if (!m) return text;
+    const a = Math.round(Math.max(0, Math.min(1, alpha)) * 255).toString(16).padStart(2, '0');
+    return '#' + m[1] + a;
 }
 
 function themeVisualMap(option: OptNode, colors: ThemeColors): void {
@@ -354,12 +428,35 @@ function themeVisualMap(option: OptNode, colors: ThemeColors): void {
     }
 }
 
+// 交互配置：静态 SVG 里全是死配置——tooltip / axisPointer 不输出任何东西（实测 SSR 产物里
+// 连 tooltip 的 DOM 都没有），dataZoom / toolbox / brush / timeline 反而会画出滑块与按钮占掉
+// 绘图区（dataZoom 直接缩小网格）。模型仍会习惯性照抄网页版模板，这里统一剥掉，
+// 让「写不写都一样」变成「写了也不占地方」。
+const INTERACTION_KEYS = ['tooltip', 'dataZoom', 'toolbox', 'brush', 'timeline', 'axisPointer'];
+
+function stripInteraction(option: OptNode): void {
+    for (const key of INTERACTION_KEYS) {
+        if (key in option) delete option[key];
+    }
+    // 坐标轴上的 axisPointer 是 tooltip 的伴生配置，一并清掉。
+    for (const axisKey of ['xAxis', 'yAxis', 'angleAxis', 'radiusAxis', 'singleAxis']) {
+        const value = option[axisKey];
+        if (!value) continue;
+        const list = Array.isArray(value) ? value : [value];
+        for (const axis of list) {
+            if (axis && typeof axis === 'object' && !Array.isArray(axis) && 'axisPointer' in axis) delete axis.axisPointer;
+        }
+    }
+}
+
 // ===== 渲染与应用（applyThemeToOption / resolveVarDeep / renderEchartsToSvg） =====
 // applyThemeToOption 注入主题（纯函数，供测试）：调色板、文本色、强制关动画、透明背景，
-// 并把坐标轴 / 标签 / 图例 / 标题的默认配色换成主题色（模型显式指定的色值保留，只做对比度体检）。
+// 剥掉静态 SVG 里无意义的交互配置，并把坐标轴 / 标签 / 图例 / 标题的默认配色换成主题色
+// （模型显式指定的色值保留，只做对比度体检）。
 export function applyThemeToOption(option: OptNode, {colors, series}: ReturnType<typeof resolveChartColors>): OptNode {
     option.animation = false;
     option.animationDuration = 0;
+    stripInteraction(option);
     if (!option.backgroundColor) option.backgroundColor = 'transparent';
     if (!option.textStyle) option.textStyle = {};
     if (!option.textStyle.color) option.textStyle.color = colors.text;
@@ -371,6 +468,7 @@ export function applyThemeToOption(option: OptNode, {colors, series}: ReturnType
     themeTitle(option, colors);
     themeLegend(option, colors);
     themeSeriesLabels(option, colors);
+    themeSeriesMarks(option, colors);
     themeRadar(option, colors);
     themeVisualMap(option, colors);
     return option;

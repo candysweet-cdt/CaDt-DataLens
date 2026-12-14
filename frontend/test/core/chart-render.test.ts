@@ -127,6 +127,88 @@ test('applyThemeToOption 外侧标签用正文色 + 卡片底色描边，内侧�
     assert.equal(option.series[1].label.color, '#fff', '内侧标签压在色块上，背景色未知，保持原样');
 });
 
+test('applyThemeToOption 剥掉静态 SVG 里无意义的交互配置', () => {
+    const option: any = {
+        tooltip: {trigger: 'axis'},
+        dataZoom: [{type: 'slider', start: 0, end: 50}],
+        toolbox: {feature: {saveAsImage: {}}},
+        brush: {xAxisIndex: 0},
+        timeline: {data: ['a']},
+        xAxis: {type: 'category', data: ['a'], axisPointer: {type: 'shadow'}},
+        yAxis: {type: 'value', axisPointer: {show: true}},
+        series: [{type: 'line', data: [1]}],
+    };
+    applyThemeToOption(option, DARK_PALETTE);
+    for (const key of ['tooltip', 'dataZoom', 'toolbox', 'brush', 'timeline']) {
+        assert.equal(key in option, false, key + ' 应被剥掉');
+    }
+    assert.equal('axisPointer' in option.xAxis, false, '坐标轴上的 axisPointer 一并剥掉');
+    assert.equal('axisPointer' in option.yAxis, false);
+    assert.deepEqual(option.xAxis.data, ['a'], '轴本身保留');
+});
+
+test('applyThemeToOption 把 markLine 标签移进网格内侧并换成主题色', () => {
+    // 实测（ECharts 6.1.0 SSR，640×360）：markLine 标签默认 position='end' 落在网格右边界之外，
+    // 从 x=619 起向右延伸、只剩 21px，"ai-panel 守卫基线 8000" 被裁成 "ai-p"。
+    const option: any = {
+        series: [{type: 'line', data: [1, 2], markLine: {data: [{yAxis: 1.5, name: '基线 1.5'}]}}],
+    };
+    applyThemeToOption(option, DARK_PALETTE);
+    const label = option.series[0].markLine.label;
+    assert.equal(label.position, 'insideEndTop');
+    assert.equal(label.color, DARK.text);
+    assert.equal(label.textBorderColor, DARK.panel2, '默认白描边在深色卡片上会糊成一团');
+});
+
+test('applyThemeToOption markLine 保留模型显式位置，data[i].label 同样体检', () => {
+    const option: any = {
+        series: [{
+            type: 'line', data: [1, 2],
+            markLine: {label: {position: 'insideMiddleTop'}, data: [{yAxis: 1.5, label: {color: '#333'}}]},
+        }],
+    };
+    applyThemeToOption(option, DARK_PALETTE);
+    assert.equal(option.series[0].markLine.label.position, 'insideMiddleTop');
+    assert.equal(option.series[0].markLine.data[0].label.color, DARK.text, '深色主题下 #333 不可读 → 换正文色');
+});
+
+test('applyThemeToOption markPoint 标签用系列色上的字色，不挪位置', () => {
+    const option: any = {
+        series: [{
+            type: 'line', data: [1, 2],
+            markPoint: {symbolSize: 34, label: {formatter: '{c}', fontSize: 11}, data: [{type: 'max'}]},
+        }],
+    };
+    applyThemeToOption(option, DARK_PALETTE);
+    assert.equal(option.series[0].markPoint.label.color, DARK.chartOnSeries, '默认 #333 压在系列色水滴上看不清');
+    assert.equal(option.series[0].markPoint.label.position, undefined, 'markPoint 标签仍压在色块内');
+});
+
+test('applyThemeToOption 给默认显示标签的图型（sankey 等）建出 label 并注入主题色', () => {
+    // 实测：桑基图默认就显示节点名，模型没写 label 对象时默认 #333 深灰字原样留在深色卡片上
+    const option: any = {
+        series: [{type: 'sankey', data: [{name: 'A'}, {name: 'B'}], links: [{source: 'A', target: 'B', value: 1}]}],
+    };
+    applyThemeToOption(option, DARK_PALETTE);
+    assert.ok(option.series[0].label, '默认显示标签的图型必须建出 label');
+    assert.equal(option.series[0].label.color, DARK.text);
+    // 不默认显示标签的图型不凭空造 label
+    const bar: any = {series: [{type: 'bar', data: [1]}]};
+    applyThemeToOption(bar, DARK_PALETTE);
+    assert.equal(bar.series[0].label, undefined, 'bar 默认不显示标签，不该被建出来');
+});
+
+test('applyThemeToOption 给雷达系列补可见的填充色', () => {
+    const option: any = {
+        radar: {indicator: [{name: 'A', max: 100}, {name: 'B', max: 100}]},
+        series: [{type: 'radar', data: [{value: [80, 60]}]}],
+    };
+    applyThemeToOption(option, DARK_PALETTE);
+    const fill = option.series[0].areaStyle.color;
+    assert.match(fill, /^#[0-9a-f]{8}$/i, '系列色 + 透明度');
+    assert.equal(fill.slice(7), '47', '0.28 alpha → 0x47');
+});
+
 test('applyThemeToOption 图例与标题文字走主题色', () => {
     const option: any = {
         title: {text: '标题', subtext: '副标题'},

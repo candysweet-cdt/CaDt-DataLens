@@ -446,8 +446,16 @@ const ECHARTS_TEMPLATE = [
     '- 只写纯 JSON：不要函数、不要注释、不要尾逗号；禁止 rich 字段；formatter 只支持字符串模板（如 "{value} kg"），写函数会被整体拒绝并降级显示源码。',
     '- 不要写 animation 与配色：应用强制关闭动画并注入当前主题色；确需强调可写 var(--text) 这类应用变量，应用会替换成具体色值。',
     '- 坐标轴、轴标签、数值标签、图例、标题的颜色由应用按主题自动注入（深色主题下还会做可读性兜底）：不要写 #333 / #000 / #fff 这类浅底专用色。',
+    '- 画布固定 640×360：文字放在网格内部，不要用 markLine 的默认 position（end 会把标签推到网格右边界外、被裁成半截）；需要贴边就写 insideEndTop。',
+    '- markPoint / markLine 的标签颜色同样由应用注入（markPoint 标签压在系列色上，用系列色上的字色），不要自己写颜色。',
+    '- markPoint 不用写 symbolSize：默认水滴大小已经够大，写死数值反而在小图里显得笨重；要更小就写 24 以下。',
     '- 不要外链图片与 url() 资源；单块不超过 200 KB，超限降级为源码。',
-    '- 静态 SVG 没有 tooltip / dataZoom 等交互，不要写交互配置。',
+    '- 静态 SVG 没有交互：tooltip / dataZoom / toolbox / brush / timeline / axisPointer 会被应用直接剥掉（写了也不生效，dataZoom 还会占掉绘图区），不要写。',
+    '',
+    '图型限制（实测踩过的坑）：',
+    '- 桑基图（sankey）、漏斗图（funnel）、treemap、sunburst、仪表盘（gauge）、关系图（graph）默认就显示标签，不用写 label；标签颜色由应用注入。',
+    '- 雷达图（radar）的系列填充由应用注入半透明系列色；要自定义就写 areaStyle.color。',
+    '- mermaid 的 sankey-beta 与 quadrantChart 解析器不支持中文节点名 / 轴名（会报 Parse error），这两个图型请用英文或拼音；其余 mermaid 图型中文正常。',
 ].join('\n');
 
 

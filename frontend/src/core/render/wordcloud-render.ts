@@ -158,52 +158,14 @@ function escapeText(text: any) {
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-let echartsLoadPromise: any = null;
-// ===== 脚本懒加载与渲染（ensureEcharts / loadScript / renderWordCloudToSvg / layoutWithD3Cloud） =====
-function ensureEcharts() {
-    if ((window as any).echarts) return Promise.resolve((window as any).echarts);
-    if (echartsLoadPromise) return echartsLoadPromise;
-    echartsLoadPromise = new Promise((resolve: any, reject: any) => {
-        const script = document.createElement('script');
-        script.src = '/vendor/echarts/echarts.min.js';
-        script.onload = () => {
-            if (!(window as any).echarts) { echartsLoadPromise = null; reject(new Error('echarts 库加载失败')); return; }
-            resolve((window as any).echarts);
-        };
-        script.onerror = () => { echartsLoadPromise = null; reject(new Error('echarts 库加载失败')); };
-        document.head.appendChild(script);
-    });
-    return echartsLoadPromise;
-}
-
-// 已成功加载过的脚本：插件类脚本没有可靠的全局标记（echarts-wordcloud 只是往
-// echarts 注册 series 类型），只能靠这份集合去重。
-const loadedScripts = new Set();
-
-function loadScript(src: any, globalCheck?: any) {
-    if (loadedScripts.has(src)) return Promise.resolve();
-    if (typeof globalCheck === 'function' && globalCheck()) {
-        loadedScripts.add(src);
-        return Promise.resolve();
-    }
-    return new Promise((resolve: any, reject: any) => {
-        const script = document.createElement('script');
-        script.src = src;
-        script.onload = () => {
-            // 有 globalCheck 就按它判定；没有（插件类）按「脚本执行完即成功」。
-            if (typeof globalCheck === 'function' && !globalCheck()) {
-                reject(new Error(src + ' 加载失败'));
-                return;
-            }
-            loadedScripts.add(src);
-            resolve();
-        };
-        script.onerror = () => reject(new Error(src + ' 加载失败'));
-        document.head.appendChild(script);
-    });
-}
-
-// renderWordCloudToSvg：校验 → SSR 出图（检查含 <text>）→ 失败退 d3-cloud 布局自拼。
+// renderWordCloudToSvg：校验 → d3-cloud 布局自拼 SVG（主路径）→ 纯函数兜底。
+//
+// 为什么不再用 echarts-wordcloud 的 SSR：它的逐词排布依赖 canvas 测量文字宽度，
+// 而 SSR 环境（init(null, null, {ssr:true})）没有真实 canvas，排布算法退化成「全堆中心」——
+// 实测 3 个词在 60ms 首帧就画完，坐标 (320,180)/(314,152)/(330,206) 全挤在画布中心，
+// 且此后 20 帧字节完全不变（不是「还没排开」，是「排不开」）。
+// 旧代码等「连续两帧字节相同」就取图，正好拿到这张叠字图。词云的核心价值就是「不叠」，
+// 所以主路径改为 d3-cloud（有真实的矩形碰撞检测），它不可用时退纯函数螺旋布局。
 export async function renderWordCloudToSvg(code: any, themeId: any) {
     const {ok, words, error} = validateWordCloudSpec(code);
     if (!ok) throw new Error(error);
@@ -212,77 +174,6 @@ export async function renderWordCloudToSvg(code: any, themeId: any) {
     if (hit !== undefined) return hit;
     const colors = resolveThemeColors();
     const sorted = (words || []).slice().sort((a: any, b: any) => b.value - a.value);
-    const palette = paletteFor(sorted, colors);
-    try {
-        const echarts = await ensureEcharts();
-        // echarts-wordcloud 注册 series 类型，没有独立全局可查：以前这里传
-        // () => !!(window as any).echarts，而 ensureEcharts 刚让它为真 → globalCheck 恒真，
-        // 脚本永不注入，setOption 必抛错后落到 d3-cloud 兜底（插件成了死代码）。
-        // 传 undefined 表示「按脚本自身的加载成功判定」，再用 loadedScripts 去重。
-        await loadScript('/vendor/wordcloud/echarts-wordcloud.min.js');
-        // 词多的时候放大画布，避免 echarts 放不下而静默丢词（卡片会按宽度自适应缩放）
-        const canvasW = sorted.length > 40 ? 960 : 640;
-        const canvasH = sorted.length > 40 ? 540 : 360;
-        const chart = echarts.init(null, null, {renderer: 'svg', ssr: true, width: canvasW, height: canvasH});
-        let svg;
-        try {
-            chart.setOption({
-                silent: true,
-                animation: false,
-                series: [{
-                    type: 'wordCloud',
-                    shape: 'circle',
-                    width: '100%',
-                    height: '100%',
-                    sizeRange: [WORDCLOUD_LIMITS.minFont, WORDCLOUD_LIMITS.maxFont],
-                    rotationRange: [0, 0],
-                    gridSize: 4,
-                    layoutAnimation: false,
-                    textStyle: {fontFamily: 'inherit'},
-                    data: sorted.map((w: any) => ({
-                        name: w.text,
-                        value: w.value,
-                        // SSR 产物是静态色值，拿不到 CSS 变量：这里显式注入主题色
-                        textStyle: {color: palette.get(w.text)},
-                    })),
-                }],
-            });
-            svg = chart.renderToSVGString();
-            // echarts-wordcloud 的逐词排布是 setTimeout 驱动的异步过程（库里 rAF 出现 0 次、
-            // setTimeout 3 次），renderToSVGString 是同步快照——setOption 后立刻取图只会
-            // 拿到空场景（实测 233 B、无 <text>）。
-            // 只等「出现 <text>」不够：首帧时词刚被画上、位置还没排开（实测六个词全叠在中心），
-            // 必须等到快照稳定（连续两帧字节相同 = 逐词放置已停）再取，超时退回兜底布局。
-            const deadline = Date.now() + 3000;
-            let stableFrames = 0;
-            let settled = false;
-            while (Date.now() < deadline) {
-                if (/<text[\s>]/i.test(svg)) {
-                    stableFrames++;
-                    if (stableFrames >= 2) { settled = true; break; }
-                } else {
-                    stableFrames = 0;
-                }
-                await new Promise((resolve: any) => setTimeout(resolve, 60));
-                const next = chart.renderToSVGString();
-                if (next !== svg) stableFrames = 0;
-                svg = next;
-            }
-            // 超时仍在变 = 排布没停稳，宁可退兜底布局也不交一张叠字图
-            if (!settled) throw new Error('词云排布未稳定（超时）');
-        } finally {
-            chart.dispose();
-        }
-        // SSR 兼容性检查：产物必须真画出词（含 <text>），否则退 d3-cloud 自拼
-        if (!/<text[\s>]/i.test(svg)) throw new Error('SSR 产物不含文本');
-        if (/<script/i.test(svg)) throw new Error('SSR 产物包含脚本，已拒绝');
-        cache.set(cacheKey, svg);
-        return svg;
-    } catch (e) {
-        // 尽力而为路径：SSR 出图失败/超时（或在缺少 canvas 的环境）才走这里，
-        // d3-cloud 只算布局、应用自拼 SVG
-        log.debug('echarts SSR 不可用，改用布局兜底：', (e as any)?.message || e);
-    }
     const layout = await layoutWithD3Cloud(sorted);
     const svg = assembleWordCloudSvg(layout, colors);
     cache.set(cacheKey, svg);
@@ -293,14 +184,43 @@ export async function renderWordCloudToSvg(code: any, themeId: any) {
 // 注意：public/vendor/wordcloud/d3-cloud.js 是新版 CloudLayout（命令式 API：
 // canvas/size/random/getSprite/place），没有 v1 的 words()/fontSize()/on('end')/start()；
 // 按 v1 调用会直接抛 TypeError。
+//
+// 加载方式同 three-loader：d3-cloud 是 public/ 下的 ES module，Vite 在 dev 模式下会把
+// import('/vendor/wordcloud/…') 当源码模块解析并报错，所以改用 <script type="module">
+// 注入 + 全局变量，浏览器原生加载。
+const D3CLOUD_URL = '/vendor/wordcloud/d3-cloud.js';
+const D3CLOUD_GLOBAL = '__CADT_D3_CLOUD__';
+let d3CloudPromise: Promise<any> | null = null;
+
+function ensureD3Cloud(): Promise<any> {
+    if (d3CloudPromise) return d3CloudPromise;
+    const existing = (window as any)[D3CLOUD_GLOBAL];
+    if (existing) return Promise.resolve(existing);
+    d3CloudPromise = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.type = 'module';
+        script.textContent = 'import * as mod from ' + JSON.stringify(D3CLOUD_URL) + ';' +
+            'window[' + JSON.stringify(D3CLOUD_GLOBAL) + '] = mod;';
+        document.head.appendChild(script);
+        // 轮询全局变量：<script type="module"> 的 onload 在 Vite dev 下不可靠
+        // （模块脚本执行时序与 onload 触发顺序不一致，实测 onload 不触发、全局却已就绪）。
+        const deadline = Date.now() + 5000;
+        const tick = () => {
+            const mod = (window as any)[D3CLOUD_GLOBAL];
+            if (mod) { resolve(mod); return; }
+            if (Date.now() > deadline) { d3CloudPromise = null; reject(new Error('d3-cloud 加载超时')); return; }
+            setTimeout(tick, 30);
+        };
+        tick();
+    });
+    return d3CloudPromise;
+}
+
 async function layoutWithD3Cloud(sorted: any) {
     const words = sizedWords(sorted);
     let CloudLayout: any = null;
     try {
-        // @vite-ignore + 运行时拼接：d3-cloud 是 public/ 下的 ES module（不进 Vite 依赖图），
-        // 字面量 import 会被 Rollup 当构建期依赖解析而构建失败。
-        const url = '/vendor/wordcloud/' + 'd3-cloud.js';
-        const mod = await import(/* @vite-ignore */ url);
+        const mod = await ensureD3Cloud();
         CloudLayout = mod.CloudLayout || mod.default || null;
     } catch (e) {
         CloudLayout = null; // 尽力而为：库加载失败就走纯函数兜底
