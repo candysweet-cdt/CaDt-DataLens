@@ -3,6 +3,7 @@
 // 热力图用 CSS Grid 手写（53 周 × 7 天，每日/每周/累计三种模式）。
 
 import {createSelect} from '../../core/ui/form-controls.ts';
+import {mountStewardUsage} from './steward-usage.ts';
 import {escapeHtml} from '../../core/escape.ts';
 import {
     buildHeatmapModel,
@@ -168,6 +169,9 @@ export function createSettingsPaneUsageStats(deps?: any) {
   <div class="us-mtotals" id="us-model-totals"></div>
   <div class="us-model-trend" id="us-model-trend"></div>
 </section>
+<details class="us-card" id="us-steward">
+  <summary class="us-card-title">管家用量 · 本机全部历史</summary>
+</details>
 <section class="us-card us-log-card">
   <div class="us-card-head">
     <div class="us-card-title">请求日志</div>
@@ -212,6 +216,7 @@ export function createSettingsPaneUsageStats(deps?: any) {
         const refresh = node('us-refresh');
         if (refresh) refresh.addEventListener('click', () => void reload(true));
         bindLogPager();
+        mountStewardUsage(node('us-steward'), deps.backend);
         if (!state.resizeBound) {
             state.resizeBound = true;
             // 容器级观察：覆盖所有「窗口没变但图表变窄」的宽度变化（侧栏/分栏/标签页）。

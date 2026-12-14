@@ -15,7 +15,8 @@ func TestSyntheticWindowBridge(t *testing.T) {
 	if os.Getenv("CADT_STEWARD_FIXTURE") != "local-ui-test" {
 		t.Skip("only for isolated browser smoke test")
 	}
-	f := setup(t)
+	shared, shell := scripted(t), scripted(t)
+	shell.bind()
 	a, b := t.TempDir(), t.TempDir()
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 4096), 4<<20)
@@ -28,6 +29,10 @@ func TestSyntheticWindowBridge(t *testing.T) {
 		if err := json.Unmarshal(in.Bytes(), &req); err != nil {
 			t.Fatal(err)
 		}
+		f := shared
+		if req.Window == "shell" {
+			f = shell
+		}
 		var r request
 		if err := json.Unmarshal([]byte(req.Raw), &r); err != nil {
 			t.Fatal(err)
@@ -37,14 +42,6 @@ func TestSyntheticWindowBridge(t *testing.T) {
 				r.Value = a
 			} else {
 				r.Value = b
-			}
-		}
-		if r.Op == "round" {
-			f.model.needTool = false
-			for _, job := range f.s.state.Tasks {
-				if job.ID == r.ID && job.Rounds == 0 && len(job.Targets) > 0 {
-					f.model.needTool = true
-				}
 			}
 		}
 		ctx := context.WithValue(context.Background(), ownerKey{}, req.Window)

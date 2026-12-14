@@ -61,7 +61,7 @@ export function browserPort(host:Host, rpc:Command, snapshot:()=>Snapshot) {
             return ()=>verify(l);
         }catch(error){busy.delete(target);throw error}
     }
-    async function change(l:Ticket,op:'close'|'take'|'return'|'view') {
+    async function change(l:Ticket,op:'close'|'take'|'return'|'view',request?:{toolId:string;ticketId:string}) {
         if(busy.has(l.target))throw new Error('等当前网页操作结束后再切换控制权');
         if(own(l.target)?.id!==l.id)throw new Error('请在网页所属窗口继续');
         if(op==='close') {
@@ -70,7 +70,7 @@ export function browserPort(host:Host, rpc:Command, snapshot:()=>Snapshot) {
             await rpc('snapshot');
             return;
         }
-        if(op!=='view')await rpc(op,{id:l.id,target:l.target});
+        if(op!=='view')await rpc(op,{id:l.id,target:l.target,...request});
         if(op==='view'||op==='take')await host.showBrowserTab?.(l.tab,{aiSessionTitle:'管家专属浏览器'});
     }
     async function reap() {

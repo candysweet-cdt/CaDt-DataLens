@@ -171,6 +171,45 @@ func TestParseGroupLogLine(t *testing.T) {
 }
 
 // ===== 请求加载与迁移 =====
+func TestStewardAttributionSurvivesReplay(t *testing.T) {
+	root := t.TempDir()
+	dataRoot = func() string { return root }
+	t.Cleanup(func() { Close(); dataRoot = appdata.Root })
+	for _, payload := range []string{
+		`{"sessionId":"sub-1","messageId":"r1","ownerKind":"subagent","rootTaskId":"root","agentId":"sub-1","parentAgentId":"root","depth":1,"callKind":"subagent","requestState":"failed","usage":{}}`,
+		`{"sessionId":"steward","messageId":"r2","ownerKind":"steward","rootTaskId":"root","callKind":"dispatch","requestState":"finished","usage":{"promptTokens":4,"completionTokens":2}}`,
+	} {
+		for i := 0; i < 2; i++ {
+			if err := Record(payload); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	events, err := loadEvents()
+	if err != nil || len(events) != 2 {
+		t.Fatalf("events %v %v", events, err)
+	}
+	rows, total, err := loadRequestRows(0, 10)
+	if err != nil || total != 2 || len(rows) != 2 {
+		t.Fatalf("rows %v %v", rows, err)
+	}
+	for _, e := range events {
+		if e.RootTaskID != "root" || (e.OwnerKind == "subagent" && (e.Depth != 1 || e.AgentID != "sub-1" || e.ParentAgentID != "root" || e.RequestState != "failed")) ||
+			(e.OwnerKind == "steward" && (e.CallKind != "dispatch" || e.TotalTokens != 6)) {
+			t.Fatalf("attribution %+v", e)
+		}
+		matched := false
+		for _, r := range rows {
+			if r.Attribution == e.Attribution {
+				matched = true
+			}
+		}
+		if !matched {
+			t.Fatal("request attribution missing")
+		}
+	}
+}
+
 func TestLoadRequests(t *testing.T) {
 	root := t.TempDir()
 	dataRoot = func() string { return root }

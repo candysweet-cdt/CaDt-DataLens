@@ -50,7 +50,7 @@ export function watchForm(change:(op:string,fields:Record<string,unknown>)=>Prom
             if(w.summary)card.append(text('span',w.summary));
             if(w.last)card.append(text('small','上次检查 '+new Date(w.last).toLocaleString()));
             const actions=text('div','');
-            actions.className='st-row';
+            actions.className='st-dot-row';
             if(w.unread)actions.append(button('已读',()=>change('watch-read',{id:w.id})));
             actions.append(button(w.stopped?'移除':'停止并移除',()=>change('watch-delete',{id:w.id})));
             card.append(actions);

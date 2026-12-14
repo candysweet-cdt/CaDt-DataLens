@@ -1,9 +1,10 @@
 import {aiNowId} from '../core/ai-constants.ts';
 import {catalog, checkAction, execution, running, stewardTarget} from './context.ts';
+import type {Work} from './context.ts';
 import type {Ask, Call, Command, Grant, Host, Snapshot, Task, Tool} from './context.ts';
 import type {browserPort} from './browser.ts';
 
-const webTarget:Grant={id:'browser',root:'',scope:'read',version:''};
+function webTarget(actions=false):Grant{return {id:'browser',root:'',scope:actions?'edit':'read',version:''}}
 const safeText=(v:unknown)=>String(v ?? '')
     .replace(/((?:api[-_]?key|authorization|set-cookie|cookie|password|secret|access[-_]?token)["']?\s*[:=]\s*)[^\n]+/gi,'$1[已隐藏]')
     .replace(/\b(?:Bearer\s+|sk-|ghp_|github_pat_)[\w._~+/-]+/gi,'[已隐藏]');
@@ -19,6 +20,7 @@ export function createRunner(host:Host,rpc:Command,snapshot:()=>Snapshot,ask:Ask
     browser:ReturnType<typeof browserPort>,dismiss:()=>void) {
     const sessions=new Map<string,any>();
     let working='';
+    let ticketId='';
     function cancelLocal() {
         dismiss();
         for(const s of sessions.values()) {
@@ -80,7 +82,7 @@ export function createRunner(host:Host,rpc:Command,snapshot:()=>Snapshot,ask:Ask
         const advertised=defs.find(d=>d.name===call.name);
         if(!advertised)throw new Error('未下发此工具');
         const isWeb=call.name.startsWith('browser_');
-        const eligible=(isWeb && !task.targets.length?[webTarget]:task.targets).filter(g=>{
+        const eligible=(isWeb && !task.targets.length?[webTarget(task.webActions)]:task.targets).filter(g=>{
             const s=sessions.get(g.id);
             return !!s && host.toolsForScope(s.scope,!!s.planMode,s).some(d=>d.name===call.name &&
                 JSON.stringify(d.parameters)===JSON.stringify(advertised.parameters));
@@ -94,7 +96,7 @@ export function createRunner(host:Host,rpc:Command,snapshot:()=>Snapshot,ask:Ask
         const selected=eligible.find(g=>g.id===decision.target) || (eligible.length===1?eligible[0]:null);
         if(!selected)throw new Error('未选择目标，已停止');
         const session=sessions.get(selected.id);
-        const r={id:task.id,toolId:call.id,target:selected.id};
+        const r={id:task.id,toolId:call.id,target:selected.id,ticketId};
         const pre=await rpc('permit',r);
         session[stewardTarget].rules=pre.rules||{};
         if(!decision.yes){
@@ -121,38 +123,35 @@ export function createRunner(host:Host,rpc:Command,snapshot:()=>Snapshot,ask:Ask
         }
     }
 
-    async function start(user:string,targets:string[],memory:string[],useBrowser:boolean) {
-        if(working)throw new Error('此窗口已有管家任务');
-        const state=snapshot();
-        const begun=await rpc('begin',{revision:state.revision,id:state.binding?.key,value:user,targets,memory,useBrowser});
-        const id=begun.taskId!;
-        const task=begun.tasks.find(t=>t.id===id)!;
-        working=id;
-        const pulse=setInterval(()=>{
-            void rpc('heartbeat',{id}).catch(cancelLocal);
-        },20000);
+    async function serve(task:Task,work:Work) {
+        if(working||work.id!==task.id||task.host!==snapshot().owner)throw new Error('请在原窗口确认本次操作');
+        working=task.id;
+        ticketId=work.ticket;
         try{
             for(const grant of task.targets)sessions.set(grant.id,execution(task,grant));
-            if(task.browser && !task.targets.length)sessions.set('browser',execution(task,webTarget));
-            for(;;) {
-                current(task);
-                const tools=catalog(host,task,sessions);
-                const state=await rpc('round',{id,tools});
-                const t=state.tasks.find(item=>item.id===id)!;
-                if(!running(t))return;
-                if(!state.calls?.length)throw new Error('本轮没有可处理的工具请求');
-                for(const call of state.calls)await apply(t,call,tools);
-            }
-        } catch(error) {
-            await rpc('cancel',{id}).catch(()=>{ /* 已撤权或取消，保留第一次失败的具体原因。 */ });
+            if(task.browser && !task.targets.length)sessions.set('browser',execution(task,webTarget(task.webActions)));
+            current(task);
+            await apply(task,work.call,[work.tool]);
+        }catch(error){
+            if(String(error).includes('当前请求仍在等待'))throw error;
+            await rpc('stop-tree',{id:task.id}).catch(()=>{ /* 撤权、停止与迟到回执不得再次派发 */ });
             throw error;
-        } finally {
-            clearInterval(pulse);
-            cancelLocal();
-            sessions.clear();
-            working='';
+        }finally{
+            cancelLocal();sessions.clear();working='';ticketId='';
         }
     }
-    return {start,cancelLocal,byId:(id:string)=>Array.from(sessions.values()).find(s=>s.id===id),
-        taskId:()=>working};
+    return {serve,cancelLocal,byId:(id:string)=>Array.from(sessions.values()).find(s=>s.id===id)};
+}
+
+// Tool definitions are only offers. Execution re-reads the target and
+// permission rules at permit, at the actual call and at native approval.
+export function offeredTools(host:Host,state:Snapshot,targets:string[],web:boolean,agentRoute:string,webActions=false) {
+    const grants=state.grants.filter(g=>targets.includes(g.id));
+    const route=state.candidates?.find(c=>c.key===agentRoute)||state.binding;
+    if(!route)return [];
+    const t:Task={id:'preview',at:0,route,user:'',answer:'',status:'queued',targets:grants,rounds:0,tokens:0,browser:web,webActions,evidence:[]};
+    const sessions=new Map<string,any>();
+    for(const g of grants)sessions.set(g.id,execution(t,g));
+    if(web&&!grants.length)sessions.set('browser',execution(t,webTarget(webActions)));
+    return catalog(host,t,sessions);
 }

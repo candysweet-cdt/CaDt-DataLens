@@ -33,7 +33,7 @@ func contextFor(st *ledger, t task) ([]aitransport.Message, error) {
 	notes := []string{}
 	for _, id := range t.Memory {
 		i := slices.IndexFunc(st.Notes, func(n note) bool { return n.ID == id })
-		if i < 0 {
+		if i < 0 || st.Notes[i].Deleted || st.Notes[i].Archived {
 			return nil, errors.New("所选记忆已不存在")
 		}
 		notes = append(notes, st.Notes[i].Text)
@@ -46,8 +46,8 @@ func contextFor(st *ledger, t task) ([]aitransport.Message, error) {
 	size := 0
 	for i := len(st.Tasks) - 1; i >= 0 && len(history) < 16; i-- {
 		old := st.Tasks[i]
-		if old.Status != "done" || old.Route.Key != t.Route.Key || !slices.Equal(old.Targets, t.Targets) ||
-			old.Browser != t.Browser || old.Browser || len(old.Memory) > 0 || len(old.Evidence) > 0 {
+		if old.Parent != "" || t.Parent != "" || old.Status != "done" || old.Route.Key != t.Route.Key || !slices.Equal(old.Targets, t.Targets) ||
+			old.Browser != t.Browser || old.Browser || len(old.Memory) > 0 || len(old.Evidence) > 0 || len(old.Steps) > 0 || old.AgentRoute != nil {
 			continue
 		}
 		// 按字节封顶（24000）：中文 3 字节/字，同样轮数占用比英文快约 3 倍——
@@ -68,6 +68,8 @@ type completion struct {
 	calls   []aitransport.ToolCall
 	done    bool
 	tokens  int
+	usage   json.RawMessage
+	status  int
 	invalid bool
 	size    int
 }
@@ -103,8 +105,13 @@ func (c *completion) emit(event string, payload any) {
 	case aitransport.EventDone:
 		if v, ok := payload.(aitransport.DonePayload); ok {
 			c.done = v.FinishReason != "length" && v.FinishReason != "max_tokens" && v.FinishReason != "content_filter"
+			c.status = v.StatusCode
 			if v.Usage != nil {
+				c.usage, _ = json.Marshal(v.Usage)
 				c.tokens = v.Usage.TotalTokens
+				if c.tokens <= 0 {
+					c.tokens = max(v.Usage.PromptTokens, 0) + max(v.Usage.CompletionTokens, 0)
+				}
 			}
 		}
 	case aitransport.EventError:
@@ -139,6 +146,10 @@ func (s *Service) round(ctx context.Context, n *ledger, t *task, f *flight, cfg 
 	if s.deps.Transport == nil || aitransport.ValidateMessages(f.prompt) != nil || aitransport.ValidateTools(tools) != nil {
 		return s.stop(n, t, "模型上下文或工具定义无效，未发送")
 	}
+	attemptID := ""
+	if f.managed {
+		attemptID = n.Attempts[len(n.Attempts)-1].ID
+	}
 	t.Rounds++
 	t.Status = "thinking"
 	if err := s.commit(n); err != nil {
@@ -158,6 +169,11 @@ func (s *Service) round(ctx context.Context, n *ledger, t *task, f *flight, cfg 
 		defer s.mu.Lock()
 		return s.deps.Transport.StreamResponse(run, cancel, "steward-"+t.ID, cfg, f.prompt, tools, c.emit, 0)
 	}()
+	if f.managed {
+		if e := s.settle(attemptID, c, err != nil || run.Err() != nil || !c.valid(tools)); e != nil {
+			return e
+		}
+	}
 	if s.active[t.ID] != f {
 		return errors.New("任务已停止，忽略迟到结果")
 	}
@@ -174,13 +190,18 @@ func (s *Service) round(ctx context.Context, n *ledger, t *task, f *flight, cfg 
 		return s.stop(n, t, "模型请求中断或返回不完整，未重试、未换账号")
 	}
 	_, configs := s.models()
-	if _, ok := configs[t.Route.Key]; !ok {
+	if _, ok := configs[t.Route.Key]; !ok || !s.validRoute(n, *t) {
 		return s.stop(n, t, "模型绑定已失效，未执行后续动作")
 	}
 	t.Tokens += c.tokens
 	t.Answer = c.text.String()
-	if len(c.calls) == 0 {
+	if f.managed && len(c.calls) == 0 && len(f.queue) > 0 {
+		t.Status = "queued"
+	} else if len(c.calls) == 0 {
 		t.Status = "done"
+		if t.Blocked {
+			t.Status = "partial"
+		}
 		for _, e := range t.Evidence {
 			if e.State != "returned" {
 				t.Status = "partial"
@@ -188,7 +209,7 @@ func (s *Service) round(ctx context.Context, n *ledger, t *task, f *flight, cfg 
 			}
 		}
 	} else {
-		if t.Rounds >= maxRounds {
+		if !f.managed && t.Rounds >= maxRounds {
 			return s.stop(n, t, "达到轮次上限，待处理工具未执行")
 		}
 		t.Status = "waiting"

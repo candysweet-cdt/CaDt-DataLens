@@ -40,8 +40,14 @@ func (s *Service) configure(n *ledger, r request) error {
 			}
 			if r.Op == "watch-read" {
 				n.Watches[i].Unread = false
+				for j := range n.Notices {
+					if n.Notices[j].Ref == w.ID {
+						n.Notices[j].Unread = false
+					}
+				}
 			} else {
 				n.Watches = append(n.Watches[:i], n.Watches[i+1:]...)
+				n.clearNotices(r.ID)
 			}
 			return s.commit(n)
 		}
@@ -170,6 +176,11 @@ func (s *Service) sweep() error {
 	}
 	now := s.deps.Now()
 	var n *ledger
+	if len(s.state.Notes) > 0 {
+		if updates := s.copy(); updates.dueNotes(now) {
+			n = updates
+		}
+	}
 	for i, rule := range s.state.Watches {
 		if rule.Stopped || now.UnixMilli() < rule.At {
 			continue
@@ -185,6 +196,7 @@ func (s *Service) sweep() error {
 		}
 		if w.Kind == "reminder" {
 			w.Summary = "提醒已到"
+			n.announce(now, w.ID, "提醒："+w.Title)
 			w.Unread = true
 			continue
 		}
@@ -204,6 +216,7 @@ func (s *Service) sweep() error {
 			result = "检查正常"
 		}
 		if w.Summary != result && (len(issues) > 0 || w.Summary != "") {
+			n.announce(now, w.ID, w.Title+"："+result)
 			w.Unread = true
 		}
 		w.Summary = result

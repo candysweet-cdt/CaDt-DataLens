@@ -19,12 +19,14 @@ import (
 )
 
 type Deps struct {
-	Warn      func(string)
-	Root      func() string
-	Owner     func(context.Context) string
-	Config    func() (string, error)
-	Now       func() time.Time
-	Transport interface {
+	legacyProtocol bool // enabled only by v1 compatibility fixtures
+	RecordUsage    func(string) error
+	Warn           func(string)
+	Root           func() string
+	Owner          func(context.Context) string
+	Config         func() (string, error)
+	Now            func() time.Time
+	Transport      interface {
 		StreamResponse(context.Context, context.CancelCauseFunc, string, aitransport.Config, []aitransport.Message, []aitransport.ToolDef, aitransport.Emitter, int) error
 	}
 }
@@ -44,24 +46,37 @@ type identity struct {
 	Name    string `json:"name"`
 }
 type ledger struct {
-	Watches   []watch  `json:"watches,omitempty"`
-	Version   int      `json:"version"`
-	Revision  int64    `json:"revision"`
-	Identity  identity `json:"identity"`
-	Binding   *route   `json:"binding,omitempty"`
-	Browser   string   `json:"browser"`
-	Partition string   `json:"partition,omitempty"`
-	Grants    []grant  `json:"grants"`
-	Tasks     []task   `json:"tasks"`
-	Notes     []note   `json:"notes"`
+	Limits    Limits    `json:"limits"`
+	Notices   []notice  `json:"notices,omitempty"`
+	Attempts  []attempt `json:"attempts,omitempty"`
+	Watches   []watch   `json:"watches,omitempty"`
+	Version   int       `json:"version"`
+	Revision  int64     `json:"revision"`
+	Identity  identity  `json:"identity"`
+	Binding   *route    `json:"binding,omitempty"`
+	Browser   string    `json:"browser"`
+	Partition string    `json:"partition,omitempty"`
+	Grants    []grant   `json:"grants"`
+	Tasks     []task    `json:"tasks"`
+	Notes     []note    `json:"notes"`
 }
 type note struct {
-	ID     string `json:"id"`
-	Text   string `json:"text"`
-	At     int64  `json:"at"`
-	Source string `json:"source"`
+	Kind     string `json:"kind,omitempty"`
+	Previous string `json:"previous,omitempty"`
+	Archived bool   `json:"archived,omitempty"`
+	Deleted  bool   `json:"deleted,omitempty"`
+	Due      int64  `json:"due,omitempty"`
+	Notified bool   `json:"notified,omitempty"`
+	ID       string `json:"id"`
+	Text     string `json:"text"`
+	At       int64  `json:"at"`
+	Source   string `json:"source"`
 }
 type request struct {
+	Limits     Limits                `json:"limits"`
+	AgentRoute string                `json:"agentRoute"`
+	RequestID  string                `json:"requestId"`
+	TicketID   string                `json:"ticketId"`
 	At         int64                 `json:"at"`
 	Daily      bool                  `json:"daily"`
 	File       string                `json:"file"`
@@ -77,9 +92,12 @@ type request struct {
 	ToolID     string                `json:"toolId"`
 	Target     string                `json:"target"`
 	UseBrowser bool                  `json:"useBrowser"`
+	WebActions bool                  `json:"webActions"`
 	Memory     []string              `json:"memory"`
 }
 type reply struct {
+	Candidates []route    `json:"candidates,omitempty"`
+	Work       []workItem `json:"work,omitempty"`
 	*ledger
 	Models   []route                `json:"models,omitempty"`
 	TaskID   string                 `json:"taskId,omitempty"`
@@ -110,13 +128,30 @@ func (s *Service) open() error {
 	s.file = filepath.Join(dir, "state-v1.json")
 	raw, err := os.ReadFile(s.file)
 	if errors.Is(err, os.ErrNotExist) {
-		return s.commit(&ledger{Version: 1, Identity: identity{Kind: "steward_global", ID: rand.Text(), Session: rand.Text(), Name: "甜澄"}, Grants: []grant{}, Tasks: []task{}, Notes: []note{}})
+		return s.commit(&ledger{Version: 2, Limits: defaultLimits(), Identity: identity{Kind: "steward_global", ID: rand.Text(), Session: rand.Text(), Name: "甜澄"}, Grants: []grant{}, Tasks: []task{}, Notes: []note{}})
 	}
 	var st ledger
-	if err != nil || json.Unmarshal(raw, &st) != nil || st.Version != 1 || st.Identity.Kind != "steward_global" || st.Identity.ID == "" || st.Identity.Session == "" {
+	if err != nil || json.Unmarshal(raw, &st) != nil || (st.Version != 1 && st.Version != 2) || st.Identity.Kind != "steward_global" || st.Identity.ID == "" || st.Identity.Session == "" {
 		return errors.New("管家账本无法读取或版本不兼容，已保留原文件")
 	}
 	dirty := false
+	if st.Version == 1 {
+		if err := atomfile.WriteFileAtomicMode(s.file+".pre-dot", raw, 0600); err != nil {
+			return errors.New("原账本备份失败，未迁移")
+		}
+		st.Version = 2
+		st.Limits = defaultLimits()
+		dirty = true
+	}
+	if st.Limits.validate() != nil {
+		return errors.New("管家预算配置无效，已保留原文件")
+	}
+	for i := range st.Attempts {
+		if st.Attempts[i].State == "pending" {
+			st.Attempts[i].State = "unknown"
+			dirty = true
+		}
+	}
 	for i := range st.Tasks {
 		t := &st.Tasks[i]
 		if t.live() {
@@ -125,9 +160,13 @@ func (s *Service) open() error {
 		}
 	}
 	if dirty {
-		return s.commit(&st)
+		if err := s.commit(&st); err != nil {
+			return err
+		}
+	} else {
+		s.state = &st
 	}
-	s.state = &st
+	s.flushUsage()
 	return nil
 }
 func (s *Service) commit(next *ledger) error {
@@ -148,6 +187,8 @@ func (s *Service) copy() *ledger {
 	n.Grants = append([]grant{}, n.Grants...)
 	n.Notes = append([]note{}, n.Notes...)
 	n.Tasks = append([]task{}, n.Tasks...)
+	n.Attempts = append([]attempt(nil), n.Attempts...)
+	n.Notices = append([]notice(nil), n.Notices...)
 	return &n
 }
 func (s *Service) models() ([]route, map[string]aitransport.Config) {
@@ -181,6 +222,11 @@ func (s *Service) StewardCommand(ctx context.Context, raw string) (string, error
 	if err := s.expire(); err != nil {
 		return "", err
 	}
+	if r.Op == "usage" {
+		// The settings pane needs attribution, not conversations, targets or notes.
+		data, err := json.Marshal(s.state.Attempts)
+		return string(data), err
+	}
 	res := reply{Owner: owner}
 	if err := s.run(ctx, r, owner, &res); err != nil {
 		return "", err
@@ -188,6 +234,8 @@ func (s *Service) StewardCommand(ctx context.Context, raw string) (string, error
 	res.ledger = s.state
 	if r.Op == "snapshot" || r.Op == "bind" {
 		res.Models, _ = s.models()
+		res.Candidates = s.candidates()
+		res.Work = s.work(owner)
 	}
 	for _, l := range s.leases {
 		res.Browsers = append(res.Browsers, l)
@@ -199,6 +247,8 @@ func (s *Service) run(ctx context.Context, r request, owner string, out *reply) 
 	switch r.Op {
 	case "snapshot":
 		return nil
+	case "answer", "stop-tree", "queue-message", "compact-tree":
+		return s.control(r, owner)
 	case "round", "permit", "check", "result", "cancel", "heartbeat":
 		return s.advance(ctx, r, owner, out)
 	case "open", "ready", "take", "return", "close", "touch":
@@ -210,6 +260,12 @@ func (s *Service) run(ctx context.Context, r request, owner string, out *reply) 
 	n := s.copy()
 	v := strings.TrimSpace(r.Value)
 	switch r.Op {
+	case "export-legacy":
+		return s.exportLegacy(n)
+	case "dispatch":
+		return s.dispatch(n, r, owner, out)
+	case "limits", "notice-read", "note", "correct", "forget", "purge", "restore", "archive", "defer":
+		return s.organize(n, r)
 	case "watch", "watch-delete", "watch-read":
 		return s.configure(n, r)
 	case "bind":
@@ -252,9 +308,15 @@ func (s *Service) run(ctx context.Context, r request, owner string, out *reply) 
 					}
 				}
 			}
+			stopped := make(map[string]bool)
+			for _, t := range n.Tasks {
+				if t.live() && t.Root != "" && t.has(g.ID) {
+					stopped[t.Root] = true
+				}
+			}
 			for i := range n.Tasks {
 				t := &n.Tasks[i]
-				if t.live() && t.has(g.ID) {
+				if t.live() && (t.has(g.ID) || stopped[t.Root]) {
 					t.interrupt("目标已撤权，未重试")
 				}
 			}
@@ -262,28 +324,13 @@ func (s *Service) run(ctx context.Context, r request, owner string, out *reply) 
 				return err
 			}
 			for id, f := range s.active {
-				if f.has(g.ID) {
+				if f.has(g.ID) || stopped[f.Root] {
 					s.drop(id)
 				}
 			}
 			return nil
 		}
 		return errors.New("目标不存在")
-	case "note":
-		if v == "" || len([]rune(v)) > 500 || len(n.Notes) >= 100 {
-			return errors.New("记忆需为 1–500 字，最多 100 条")
-		}
-		n.Notes = append(n.Notes, note{rand.Text(), v, s.deps.Now().UnixMilli(), "用户手动添加"})
-	case "forget":
-		if len(s.active) > 0 {
-			return errors.New("请先结束在途任务再忘记")
-		}
-		for i, e := range n.Notes {
-			if e.ID == r.ID {
-				n.Notes = append(n.Notes[:i], n.Notes[i+1:]...)
-				break
-			}
-		}
 	case "browser":
 		if len(s.leases) > 0 || len(s.active) > 0 {
 			return errors.New("请先关闭管家网页并结束在途任务")
@@ -296,6 +343,9 @@ func (s *Service) run(ctx context.Context, r request, owner string, out *reply) 
 			n.Browser = v
 		}
 	case "begin":
+		if !s.deps.legacyProtocol {
+			return errors.New("旧版管家已停用，请重新打开主区管家")
+		}
 		return s.begin(n, r, owner, out)
 	default:
 		return errors.New("未知管家操作")

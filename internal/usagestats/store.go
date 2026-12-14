@@ -29,7 +29,14 @@ CREATE TABLE IF NOT EXISTS usage_events (
 	turn_ms INTEGER NOT NULL DEFAULT 0,
 	model_ms INTEGER NOT NULL DEFAULT 0,
 	ttft_ms INTEGER NOT NULL DEFAULT 0,
-	status_code INTEGER NOT NULL DEFAULT 0
+	status_code INTEGER NOT NULL DEFAULT 0,
+	owner_kind TEXT NOT NULL DEFAULT '',
+	root_task_id TEXT NOT NULL DEFAULT '',
+	agent_id TEXT NOT NULL DEFAULT '',
+	parent_agent_id TEXT NOT NULL DEFAULT '',
+	depth INTEGER NOT NULL DEFAULT 0,
+	call_kind TEXT NOT NULL DEFAULT '',
+	request_state TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_usage_events_ts ON usage_events(ts);
 CREATE INDEX IF NOT EXISTS idx_usage_events_session ON usage_events(session_id);
@@ -48,8 +55,8 @@ const upsertEventSQL = `
 INSERT INTO usage_events (
 	id, session_id, ts, model, model_account, account_id, provider,
 	prompt_tokens, completion_tokens, total_tokens, cached_tokens, cache_write_tokens, reasoning_tokens,
-	turn_ms, model_ms, ttft_ms, status_code
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	turn_ms, model_ms, ttft_ms, status_code, owner_kind, root_task_id, agent_id, parent_agent_id, depth, call_kind, request_state
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 	ts = excluded.ts,
 	model = excluded.model,
@@ -65,7 +72,14 @@ ON CONFLICT(id) DO UPDATE SET
 	turn_ms = excluded.turn_ms,
 	model_ms = excluded.model_ms,
 	ttft_ms = excluded.ttft_ms,
-	status_code = excluded.status_code
+	status_code = excluded.status_code,
+	owner_kind = excluded.owner_kind,
+	root_task_id = excluded.root_task_id,
+	agent_id = excluded.agent_id,
+	parent_agent_id = excluded.parent_agent_id,
+	depth = excluded.depth,
+	call_kind = excluded.call_kind,
+	request_state = excluded.request_state
 `
 
 func ensureDB() error {
@@ -109,6 +123,13 @@ func ensureDBLocked() error {
 		`ALTER TABLE usage_events ADD COLUMN reasoning_tokens INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE usage_events ADD COLUMN account_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE usage_events ADD COLUMN provider TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE usage_events ADD COLUMN owner_kind TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE usage_events ADD COLUMN root_task_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE usage_events ADD COLUMN agent_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE usage_events ADD COLUMN parent_agent_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE usage_events ADD COLUMN depth INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE usage_events ADD COLUMN call_kind TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE usage_events ADD COLUMN request_state TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE usage_sync_state ADD COLUMN prefix_hash TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := conn.Exec(stmt); err != nil {
@@ -157,7 +178,7 @@ func upsertEvent(ev Event) error {
 		_, err := conn.Exec(upsertEventSQL,
 			ev.ID, ev.SessionID, ev.Ts, ev.Model, ev.ModelAccount, ev.AccountID, ev.Provider,
 			ev.PromptTokens, ev.CompletionTokens, ev.TotalTokens, ev.CachedTokens, ev.CacheWriteTokens, ev.ReasoningTokens,
-			ev.TurnMs, ev.ModelMs, ev.TtftMs, ev.StatusCode)
+			ev.TurnMs, ev.ModelMs, ev.TtftMs, ev.StatusCode, ev.OwnerKind, ev.RootTaskID, ev.AgentID, ev.ParentAgentID, ev.Depth, ev.CallKind, ev.RequestState)
 		return err
 	})
 }
@@ -169,7 +190,7 @@ func loadEvents() ([]Event, error) {
 	err := withDB(func(conn *sql.DB) error {
 		rows, err := conn.Query(`SELECT id, session_id, ts, model, model_account, account_id, provider,
 			prompt_tokens, completion_tokens, total_tokens, cached_tokens, cache_write_tokens, reasoning_tokens,
-			turn_ms, model_ms, ttft_ms, status_code
+			turn_ms, model_ms, ttft_ms, status_code, owner_kind, root_task_id, agent_id, parent_agent_id, depth, call_kind, request_state
 			FROM usage_events`)
 		if err != nil {
 			return err
@@ -179,7 +200,8 @@ func loadEvents() ([]Event, error) {
 			var ev Event
 			if err := rows.Scan(&ev.ID, &ev.SessionID, &ev.Ts, &ev.Model, &ev.ModelAccount, &ev.AccountID, &ev.Provider,
 				&ev.PromptTokens, &ev.CompletionTokens, &ev.TotalTokens, &ev.CachedTokens, &ev.CacheWriteTokens, &ev.ReasoningTokens,
-				&ev.TurnMs, &ev.ModelMs, &ev.TtftMs, &ev.StatusCode); err != nil {
+				&ev.TurnMs, &ev.ModelMs, &ev.TtftMs, &ev.StatusCode,
+				&ev.OwnerKind, &ev.RootTaskID, &ev.AgentID, &ev.ParentAgentID, &ev.Depth, &ev.CallKind, &ev.RequestState); err != nil {
 				return err
 			}
 			events = append(events, ev)
@@ -202,7 +224,7 @@ func loadRequestRows(offset, limit int) ([]RequestRow, int64, error) {
 		}
 		rows, err := conn.Query(`SELECT ts, model, model_account, account_id, provider,
 			prompt_tokens, completion_tokens, cached_tokens, cache_write_tokens, reasoning_tokens,
-			model_ms, ttft_ms, status_code
+			model_ms, ttft_ms, status_code, owner_kind, root_task_id, agent_id, parent_agent_id, depth, call_kind, request_state
 			FROM usage_events
 			ORDER BY ts DESC, id DESC
 			LIMIT ? OFFSET ?`, limit, offset)
@@ -214,7 +236,7 @@ func loadRequestRows(offset, limit int) ([]RequestRow, int64, error) {
 			var row RequestRow
 			if err := rows.Scan(&row.Ts, &row.Model, &row.ModelAccount, &row.AccountID, &row.Provider,
 				&row.PromptTokens, &row.CompletionTokens, &row.CachedTokens, &row.CacheWriteTokens, &row.ReasoningTokens,
-				&row.ModelMs, &row.TtftMs, &row.StatusCode); err != nil {
+				&row.ModelMs, &row.TtftMs, &row.StatusCode, &row.OwnerKind, &row.RootTaskID, &row.AgentID, &row.ParentAgentID, &row.Depth, &row.CallKind, &row.RequestState); err != nil {
 				return err
 			}
 			items = append(items, row)
@@ -281,7 +303,7 @@ func saveScanResultTx(conn *sql.DB, sessionID string, events []Event, offset, si
 	for _, ev := range events {
 		if _, err := stmt.Exec(ev.ID, ev.SessionID, ev.Ts, ev.Model, ev.ModelAccount, ev.AccountID, ev.Provider,
 			ev.PromptTokens, ev.CompletionTokens, ev.TotalTokens, ev.CachedTokens, ev.CacheWriteTokens, ev.ReasoningTokens,
-			ev.TurnMs, ev.ModelMs, ev.TtftMs, ev.StatusCode); err != nil {
+			ev.TurnMs, ev.ModelMs, ev.TtftMs, ev.StatusCode, ev.OwnerKind, ev.RootTaskID, ev.AgentID, ev.ParentAgentID, ev.Depth, ev.CallKind, ev.RequestState); err != nil {
 			return err
 		}
 	}

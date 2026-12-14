@@ -50,7 +50,8 @@ func setup(t *testing.T) *fixture {
 	root := t.TempDir()
 	f := &fixture{t: t, now: time.Unix(1_800_000_000, 0), config: accounts, model: &fakeTransport{}}
 	f.d = Deps{
-		Root: func() string { return root }, Config: func() (string, error) { return f.config, nil },
+		legacyProtocol: true,
+		Root:           func() string { return root }, Config: func() (string, error) { return f.config, nil },
 		Owner: func(ctx context.Context) string { return ctx.Value(ownerKey{}).(string) },
 		Now:   func() time.Time { return f.now }, Transport: f.model}
 	f.s = New(f.d)

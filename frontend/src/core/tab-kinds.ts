@@ -31,6 +31,7 @@ type TabKind = {
 
 
 export const TAB_KINDS: readonly TabKind[] = [
+    {marker: 'steward', kind: 'steward', icon: 'sparkles', label: '管家'},
     {marker: 'browser', kind: 'browser', icon: 'browser', label: '浏览器'},
     {marker: 'memo', kind: 'memo', icon: 'memo', label: '快捷便签'},
     {marker: 'bgTerm', kind: 'terminal', icon: 'terminal', label: '后台终端'},

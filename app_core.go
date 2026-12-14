@@ -530,6 +530,7 @@ func NewApp() *App {
 	a.notifyDeps = notifyDeps
 	toastActivation = a.onToastActivation
 	a.stewardService = steward.New(steward.Deps{Root: appDataRoot, Config: aiconfig.Read, Owner: callerWindowName, Transport: transport,
+		RecordUsage: usagestats.Record,
 		Warn: func(message string) { writeAppLog("warn", "%s", message) },
 	})
 	stewardHost = a.stewardService

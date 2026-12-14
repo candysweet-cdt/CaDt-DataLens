@@ -48,6 +48,7 @@ const (
 
 // Event 一条 assistant 回复的用量事实（库表 usage_events 的一行）。
 type Event struct {
+	Attribution
 	ID               string `json:"id"`
 	SessionID        string `json:"sessionId"`
 	Ts               int64  `json:"ts"` // unix ms
@@ -62,15 +63,16 @@ type Event struct {
 	CacheWriteTokens int64  `json:"cacheWriteTokens"`
 	// ReasoningTokens 存的是「隐藏推理」量：completionTokens 里 provider 报告的推理子集，
 	// 但思考文本可见时已在写入侧清零（其耗时在生成窗口内、不该从速度分子扣）。
-	ReasoningTokens  int64  `json:"reasoningTokens"`
-	TurnMs           int64  `json:"turnMs"`  // 单轮耗时（assistant 消息的 turnMs，可为 0）
-	ModelMs          int64  `json:"modelMs"` // 单次模型请求耗时（含首字等待）
-	TtftMs           int64  `json:"ttftMs"`  // 首字延迟（请求发出 → 第一个 token）
-	StatusCode       int    `json:"statusCode"`
+	ReasoningTokens int64 `json:"reasoningTokens"`
+	TurnMs          int64 `json:"turnMs"`  // 单轮耗时（assistant 消息的 turnMs，可为 0）
+	ModelMs         int64 `json:"modelMs"` // 单次模型请求耗时（含首字等待）
+	TtftMs          int64 `json:"ttftMs"`  // 首字延迟（请求发出 → 第一个 token）
+	StatusCode      int   `json:"statusCode"`
 }
 
 // RecordInput 前端 AIUsageStatsRecord 的上报载荷。
 type RecordInput struct {
+	Attribution
 	SessionID    string      `json:"sessionId"`
 	MessageID    string      `json:"messageId"`
 	Ts           int64       `json:"ts"`
@@ -175,6 +177,7 @@ type Snapshot struct {
 
 // RequestRow 请求日志的一行（一条 usage 事实的展示字段）。
 type RequestRow struct {
+	Attribution
 	Ts               int64  `json:"ts"`
 	Model            string `json:"model"`
 	ModelAccount     string `json:"modelAccount"`
@@ -330,6 +333,7 @@ func eventFromInput(in RecordInput) (Event, error) {
 		model = unknownModelName
 	}
 	ev := Event{
+		Attribution:      in.Attribution,
 		SessionID:        sessionID,
 		Ts:               ts,
 		Model:            model,

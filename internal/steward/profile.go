@@ -35,6 +35,9 @@ func DropProfile(s *Service, tab, key string) {
 	for id, l := range s.leases {
 		if l.Tab == tab && l.Profile == key {
 			delete(s.leases, id)
+			if f := s.active[l.TaskID]; f != nil && l.QuestionID != "" {
+				s.failTree(f.Root, "接管网页已关闭；未自动重开，请核实结果")
+			}
 		}
 	}
 }

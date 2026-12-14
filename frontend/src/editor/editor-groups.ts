@@ -86,6 +86,7 @@ interface EditorGroupsDeps {
     createMemoView: (...args: any[]) => any;
     createOrchestrationView: (...args: any[]) => any;
     createSideChatView: (...args: any[]) => any;
+    createStewardView: (...args: any[]) => any;
     createComposerExpandView: (...args: any[]) => any;
     /** 桌面控制标签页（段列表 + 操作流水，每会话一个）。 */
     createDesktopOpsView: (...args: any[]) => any;
@@ -512,6 +513,7 @@ const VIRTUAL_TAB_VIEWS = {
     'agent': (doc: any) => deps.createAgentView(doc),
     team: (doc: any) => deps.createAgentTeamView(doc),
     sidechat: (doc: any) => deps.createSideChatView(doc),
+    steward: (doc: any) => deps.createStewardView(doc),
     composerExpand: (doc: any) => deps.createComposerExpandView(doc),
     groupmember: (doc: any) => deps.createGroupMemberView(doc),
     // 编排看板（独立业务对象标签页；列表/应用页面入口共用同一挂载器）

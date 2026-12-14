@@ -5,6 +5,16 @@ import {catalog,checkAction,execution,stewardTarget} from '../../src/ai/steward/
 import type {Grant,Host,Snapshot,Task,Tool} from '../../src/ai/steward/context.ts';
 import {createRunner,preview} from '../../src/ai/steward/runner.ts';
 import {browserPort} from '../../src/ai/steward/browser.ts';
+import {localCommand} from '../../src/ai/steward/local-command.ts';
+
+test('explicit notes and timed reminders stay local, malformed time never falls through to model',()=>{
+    assert.equal(localCommand('普通问题'),undefined);
+    assert.deepEqual(localCommand('记住：简短回答')?.fields,{scope:'preference',value:'简短回答'});
+    assert.equal(localCommand('/记住 事实 周会在周一')?.fields?.scope,'fact');
+    assert.equal(localCommand('/提醒 2030-10-12 15:00 查收稿子')?.op,'watch');
+    assert.throws(()=>localCommand('/提醒 2030-02-30 15:00 无效日期'));
+    assert.throws(()=>localCommand('/提醒 下周五'));
+});
 
 const route={account:'a',modelId:'m',key:'k',label:'mock',host:'model.invalid',model:'model',provider:'openai'};
 const a:Grant={id:'a',root:'D:/a',scope:'read',version:'v1'};
@@ -67,7 +77,8 @@ test('full native catalog: definitions and dynamic provider changes match the no
 });
 test('tool approval remains on exact session, target and provider; one invocation, no repeated send',async()=>{
     const s:Snapshot={owner:'window',identity:{name:'T',id:'i',sessionId:'s'},revision:1,
-        grants:[a,b],notes:[],browser:'',tasks:[],models:[route],binding:route};
+        grants:[a,b],notes:[],browser:'',tasks:[],models:[route],binding:route,
+        limits:{parallel:3,children:3,rounds:8,tokens:120000,daily:48}};
     const dispatched:string[]=[];
     const events:string[]=[];
     const answers:string[]=[];
@@ -89,14 +100,7 @@ test('tool approval remains on exact session, target and provider; one invocatio
     } as unknown as Host;
     const rpc=async(op:string,fields:Record<string,unknown>={})=>{
         events.push(op);
-        if(op==='begin'){s.tasks=[{...task,browser:false}];return {...s,taskId:task.id}}
-        if(op==='round'){
-            if(events.includes('result'))s.tasks[0].status='done';
-            else {
-                s.tasks[0].status='waiting';
-                return {...s,calls:[{id:'c',name:'edit_file',arguments:'{"path":"x"}'}]};
-            }
-        }
+        assert.equal(fields.ticketId,'fixture-ticket');
         if(op==='permit'){assert.equal(fields.target,'b');return {...s,rules:{project:'b'}}}
         if(op==='result'){assert.equal(fields.value,'ok');assert.equal(fields.scope,'returned')}
         return s;
@@ -107,11 +111,15 @@ test('tool approval remains on exact session, target and provider; one invocatio
         if(info.targets)assert.deepEqual(info.targets,[b]);
         return {yes:true,target:'b'};
     },browser,()=>undefined);
-    await runner.start('inspect',['a','b'],[],false);
+    s.tasks=[{...task,host:s.owner,browser:false,status:'waiting'}];
+    await runner.serve(s.tasks[0],{id:task.id,ticket:'fixture-ticket',tool:tool('edit_file'),
+        call:{id:'c',name:'edit_file',arguments:'{"path":"x"}'}});
     assert.deepEqual(dispatched,['edit_file:D:/b']);
     assert.equal(answers.length,3);
     assert.equal(events.filter(x=>x==='result').length,1);
-    assert.equal(events.filter(x=>x==='round').length,2);
+    assert.equal(events.filter(x=>x==='round').length,0);
+    assert.equal(events.filter(x=>x==='permit').length,1);
+    assert.ok(events.filter(x=>x==='check').length>=2);
     assert.equal(runner.byId('steward-task-b'),undefined);
 });
 test('review strips obvious secrets and bounds model tool payload',()=>{
