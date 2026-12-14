@@ -94,6 +94,7 @@ export function createSessionBrowserController(deps: SessionBrowserDeps) {
             deps.flash('后台浏览器打开失败：' + ((e && e.message) || e), true);
             throw e;
         });
+        // 忽略原因：上方 catch 已清理后台登记并 flash 提示；这里只消费 rethrow 的 rejection，避免未处理的 Promise 告警。
         promise.catch(() => {});
         return {id, name: target, browserUrl: target, browserOpenPromise: promise};
     }

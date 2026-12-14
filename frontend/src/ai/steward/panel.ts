@@ -1,17 +1,12 @@
 import './steward.css';
 import {watchForm} from './watch.ts';
+import {el} from '../../core/dom.ts';
 import {createButton, createCheckbox, createInput, createSelect, createTextarea} from '../../core/ui/public.ts';
 import {browserPort} from './browser.ts';
 import {createRunner} from './runner.ts';
 import {running} from './context.ts';
 import type {Ask, Command, Host, Model, Snapshot} from './context.ts';
 
-function el(tag:string,cls='',value='') {
-    const node=document.createElement(tag);
-    node.className=cls;
-    node.textContent=value;
-    return node;
-}
 function row(...items:Node[]){
     const node=el('div','st-row');
     node.append(...items);
