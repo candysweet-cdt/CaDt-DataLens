@@ -10,6 +10,7 @@ import {
     shouldAutoPromptUpdate,
     updatePillLabel,
 } from '../../src/shell/update/update-check-model.ts';
+import {readSrc} from '../_helpers/src-read.ts';
 
 test('updatePillLabel：有更新才给文案，版本号原样带出', () => {
     assert.equal(updatePillLabel(null), '');
@@ -51,4 +52,22 @@ test('formatUpdateProgress：percent 缺失时按字节回算，越界与负数�
     assert.match(formatUpdateProgress({state: 'downloading', received: 3, total: 4}), /75%/);
     assert.match(formatUpdateProgress({state: 'downloading', received: 4, total: 4, percent: 250}), /100%/);
     assert.match(formatUpdateProgress({state: 'downloading', received: -5, total: 0}), /^正在下载/);
+});
+
+// 启动自动检查是后台静默路径：离线 / Gitee 超时属正常瞬时故障，不该在正式版日志冒 E。
+// 手动检查（checkForUpdates / checkForUpdatesInline）仍须保留 error 级日志与错误 UI。
+test('启动自动检查失败记 debug，手动检查失败仍记 error（源码对账）', () => {
+    const src = readSrc('shell/update/update-check.ts');
+    const autoCheck = src.slice(src.indexOf('async function autoCheckUpdateOnStart'), src.indexOf('async function checkForUpdates()'));
+    assert.match(autoCheck, /logFrontend\('debug', '自动检查更新失败：'/,
+        '启动自动检查失败应记 debug（正式版不落日志），不是 error');
+    assert.doesNotMatch(autoCheck, /logFrontend\('error'/,
+        '启动自动检查路径里不该有 error 级日志');
+    for (const fn of ['checkForUpdates()', 'checkForUpdatesInline()']) {
+        const start = src.indexOf('async function ' + fn);
+        assert.ok(start >= 0, '应存在 ' + fn);
+        const body = src.slice(start, start + 1600);
+        assert.match(body, /logFrontend\('error'/,
+            fn + ' 手动检查失败仍应记 error 并给用户错误反馈');
+    }
 });

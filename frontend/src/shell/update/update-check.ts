@@ -350,7 +350,9 @@ async function autoCheckUpdateOnStart() {
         }
         // 已是最新 / 未发布版本 / 检查失败：静默（失败记调试日志）
     } catch (e) {
-        deps.logFrontend('error', '自动检查更新失败：' + e);
+        // 启动静默：离线 / 弱网 / Gitee 超时都是正常瞬时故障，不该在正式版日志冒 E 级报错。
+        // 调试模式下 debug 仍会落日志（见 app_infra.go 的级别门槛），排障可见。
+        deps.logFrontend('debug', '自动检查更新失败：' + e);
     } finally {
         updateChecking = false;
     }
