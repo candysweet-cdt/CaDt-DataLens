@@ -1,0 +1,83 @@
+import {inBrowser} from '../../test/_helpers/ui-browser.ts';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+test('Interior actions — 18 small isolated demos',t=>{
+  inBrowser(t,['./lab/interior/actions.ts'],async({actions},ok)=>{
+    const el = document.createElement('div');
+    el.className='fixture';el.style.width='252px';document.body.append(el);
+    const q=(s)=>el.querySelector(s);
+    const key=(node,k,type='keydown',other={})=>node.dispatchEvent(new KeyboardEvent(type,{bubbles:true,cancelable:true,key:k,...other}));
+    const edit=(input,msg)=>{input.value=msg;input.dispatchEvent(new Event('input',{bubbles:true}));};
+    const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    let writes=0;
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async x=>{ok(x==='report-2026.csv','safe clipboard sample');writes++;}}});
+    let abort;
+    function open(i) {
+      if(abort)abort.abort();abort=new AbortController();
+      el.replaceChildren();
+      actions[i-1].mount(el,{signal:abort.signal,reduced:()=>false,announce:()=>{}});
+      ok(el.firstElementChild,'render demo '+i);
+      ok(el.scrollWidth<=255,'narrow '+i+' '+el.scrollWidth);
+      return q('button');
+    }
+    const copy=open(1), width=copy.offsetWidth;
+    copy.click();copy.click(); await wait(20);
+    ok(copy.textContent==='已复制'&&copy.offsetWidth===width&&writes===1,'copy stable');
+    q('input').click();copy.click();ok(copy.textContent==='复制失败'&&writes===1,'copy fail');
+    const hold=open(3); key(hold,' '); key(hold,'Escape');ok(q('.ac-caption').textContent.includes('取消'),'cancel');
+    const like=open(4); like.click();like.click();ok(like.getAttribute('aria-pressed')==='false','like');
+    const ripple=open(5);ripple.click();ok(q('.ac-ink'),'ripple');
+    const morph=open(6);morph.click();ok(morph.getAttribute('aria-pressed')==='true','morph');
+    const press=open(7);key(press,' ');key(press,' ','keyup');ok(q('output').textContent==='90%','depth');
+    open(8);const reaction=q('.ac-react:nth-child(2)');reaction.focus();reaction.click();
+    ok(reaction===q('.ac-react:first-child') && document.activeElement===reaction,'reaction reorder');
+    open(9).click();q('button:last-child').click();ok(q('.ac-badge').dataset.kind==='error','badge');
+    open(10);edit(q('input'),'abc');ok(q('.ac-count').textContent.includes('3 /'),'counter');
+    open(11);key(q('input'),'Enter');ok(q('input').getAttribute('aria-invalid')==='true','validated');
+    open(12).click();ok(q('[role=meter]').getAttribute('aria-valuenow')==='4','strength');
+    open(13);edit(q('input'),'111111');ok(q('[role=status]').dataset.tone==='error','otp invalid');edit(q('input'),'204815');ok(q('[role=status]').dataset.tone==='ok','otp ok');
+    open(14);edit(q('input'),'test');key(q('input'),'Enter');key(q('input'),'Backspace');key(q('input'),'Backspace');
+    ok(el.querySelectorAll('.ac-tag').length===2,'tags');
+    const search=open(15);search.click();ok(document.activeElement===q('input'),'focus search');key(q('input'),'Escape');ok(document.activeElement===search,'search return');
+    open(16);q('input').click();ok(q('.ac-switch').dataset.on==='true','switch');
+    open(17).click();ok(q('[role=spinbutton]').textContent==='3','stepper');
+    const shortcut=open(18);key(shortcut,'K','keydown',{shiftKey:true});ok(q('.ac-caption').textContent.includes('1'),'keys');
+    const load=open(2), w=load.offsetWidth;
+    q('input').click();load.click();load.click();ok(load.getAttribute('aria-busy')==='true'&&load.offsetWidth===w,'pending state');await wait(1040);
+    ok(load.textContent==='重试'&&load.offsetWidth===w,'retry state');
+    abort.abort();
+  },['shell','actions'].map(x=>readFileSync(new URL('./'+x+'.css',import.meta.url),'utf8')).join('\n'));
+});
+test('Interior actions — reduced motion, early cancellation, deferred writes', t=>{
+    inBrowser(t,['./lab/interior/actions.ts'],async ({actions},ok)=>{
+        document.documentElement.dataset.reduced='true';
+        const mount = n => {
+            const host = document.createElement('div'), controller = new AbortController();
+            document.body.append(host);
+            actions[n-1].mount(host,{signal:controller.signal,reduced:()=>true,announce:()=>{}});
+            return {host,controller,button:host.querySelector('button')};
+        };
+        const succeed = mount(2);
+        succeed.button.click();
+        const cancel = mount(2);
+        cancel.button.click();
+        cancel.controller.abort();
+        const ripple = mount(5);
+        ripple.button.click();
+        ok(!ripple.host.querySelector('.ac-ink'),'reduced ripple');
+        const toggle=mount(9);
+        toggle.button.click();ok(toggle.host.querySelector('.ac-badge').textContent==='待运行','reduced badge visible');
+        const hold = mount(3);
+        hold.button.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+        window.dispatchEvent(new Event('blur'));
+        ok(hold.host.textContent.includes('已取消'),'blur cancels hold');
+        const stepper=mount(17);
+        const number=stepper.host.querySelector('[role=spinbutton]');
+        for(const k of ['End','ArrowRight']) number.dispatchEvent(new KeyboardEvent('keydown',{key:k}));
+        ok(number.textContent==='12','upper limit');
+        await new Promise(resolve=>setTimeout(resolve,1050));
+        ok(succeed.button.textContent==='连接成功','success');
+        ok(cancel.button.textContent==='测试中','no late update on abort');
+        for(const i of [succeed,ripple,hold,stepper,toggle])i.controller.abort();
+    },['shell','actions'].map(x=>readFileSync(new URL('./'+x+'.css',import.meta.url),'utf8')).join('\n'));
+});

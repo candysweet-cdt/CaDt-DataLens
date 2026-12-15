@@ -1,6 +1,8 @@
 // shell/menu-items.ts：菜单条各下拉的菜单项清单（main.js 拆分 MB8）。
 // menuItems(kind) 按 kind 返回文件/编辑/格式/视图/主题/工具/帮助七个下拉的条目树；
 // 纯数据构造（无副作用），所有宿主能力经 deps 注入：值状态走 deps.x()，函数走 deps.x。
+import {INTERIOR_EVALUATION, INTERIOR_PAGE_ID} from '../../core/app-pages.ts';
+
 type AnyFn = (...args: any[]) => any;
 type MenuItemsDeps = {
     currentMode: () => string; file: () => any; docs: () => any[]; workspaceFolder: () => string | null;
@@ -388,6 +390,7 @@ function menuItems(kind: string) {
             // 开发者工具（WebView2 DevTools）不在帮助菜单：调试控制台工具栏右侧的图标按钮
             // （terminal/debugconsole.ts 的 devtools 按钮）才是入口——它只在开发者模式下
             // 可见，且生产构建未带 devtools 标签时 Go 侧会明确报错而不是静默无反应。
+            if (INTERIOR_EVALUATION) items.push({label: '组件交互评测…', icon: 'toolbox', action: () => deps.openAppPageTab(INTERIOR_PAGE_ID)});
             items.push({label: '关于 CaDt-DataLens', icon: 'info', action: () => deps.openSettings('about')});
             return items;
         }

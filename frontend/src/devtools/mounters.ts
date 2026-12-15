@@ -6,6 +6,7 @@
 
 import {createHttpPage} from './http/http-page.ts';
 import {createToolboxPane} from './toolbox-pane.ts';
+import {INTERIOR_EVALUATION, INTERIOR_PAGE_ID} from '../core/app-pages.ts';
 
 /**
  * @param {object} deps
@@ -18,5 +19,25 @@ export function devtoolsPageMounters(deps: object): Record<string, (root: HTMLEl
         'http-client': (root) => createHttpPage(deps).mount(root),
         // 工具箱：转换引擎在 core/codec.js + core/humanize.js（docs/unfinished-plans/codec-toolbox.md）
         'codec-toolbox': (root) => createToolboxPane(deps).mount(root),
+        ...(INTERIOR_EVALUATION ? {[INTERIOR_PAGE_ID]: mountEvaluationOnDemand} : {}),
+    };
+}
+
+function mountEvaluationOnDemand(root: HTMLElement): () => void {
+    let unmount: (() => void) | undefined;
+    let closed = false;
+    root.textContent = '正在加载评测页…';
+    void import('./interior/page.ts').then(({mountEvaluation}) => {
+        if (closed) return;
+        root.replaceChildren();
+        unmount = mountEvaluation(root);
+    }).catch(error => {
+        if (closed) return;
+        root.textContent = '组件评测页未能加载，请关闭后重试。';
+        console.warn('[interior-evaluation]', error);
+    });
+    return () => {
+        closed = true;
+        unmount?.();
     };
 }

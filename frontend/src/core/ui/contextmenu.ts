@@ -3,6 +3,7 @@ import {iconSvg, renderMenuIcon} from '../icons.ts';
 import {kvGet, kvSet} from '../kv-store.ts';
 import {menuDefaultSubKey} from '../storage-keys.ts';
 import {overlayStack} from './overlay-stack.ts';
+import {createButton} from './button.ts';
 
 // 菜单左上角定位（纯函数，便于单测）：anchorAbove 有值时菜单底边贴锚点顶边（留 gap），
 // 否则用调用方给的 x / y；最后统一夹进视口（menus 比视口还大时靠 margin 兜底）。
@@ -89,6 +90,8 @@ export function rememberDefaultSub(parent: any, child: any, store?: {set: (key: 
 
 type CtxOpenOptions = {
     onClose?: () => void;
+    /** Opt in for native keyboard entry and focus restoration to a connected anchor. */
+    focusFirst?: boolean;
     anchor?: Element | null;
     anchorAbove?: boolean;
     ignoreScrollWithin?: string;
@@ -136,7 +139,8 @@ export function createContextMenu() {
     }
 
     function close() {
-        const onClose = openOptions.onClose;
+        const {onClose, anchor, focusFirst} = openOptions;
+        const restore = focusFirst && panels.some(panel => panel.contains(document.activeElement));
         closeDeeper(0);
         if (stackHandle) {
             stackHandle.dispose();
@@ -146,6 +150,7 @@ export function createContextMenu() {
         root.textContent = '';
         isOpen = false;
         openOptions = {};
+        if (restore && anchor instanceof HTMLElement && anchor.isConnected) anchor.focus({preventScroll: true});
         if (typeof onClose === 'function') {
             try { onClose(); } catch (e) {}
         }
@@ -215,7 +220,7 @@ export function createContextMenu() {
         panel.style.top = top + 'px';
     }
 
-    function openSubmenu(anchor: any, items: any, depth: any, parentItem?: any) {
+    function openSubmenu(anchor: HTMLElement, items: any, depth: number, parentItem?: any, focus = false) {
         closeDeeper(depth);
         const panel = el('div', 'ctx-menu ctx-sub');
         // 子菜单压在本实例菜单之上逐层 +1（基准由弹层栈在 open 时分配）
@@ -225,6 +230,7 @@ export function createContextMenu() {
         document.body.appendChild(panel);
         render(panel, items, depth + 1, parentItem);
         placeSubmenu(panel, anchor);
+        if (focus) focusableRows(panel)[0]?.focus({preventScroll: true});
         // 进入子菜单面板：取消该层挂起的延迟收起
         panel.addEventListener('mouseenter', () => cancelPendingClose(depth));
     }
@@ -263,7 +269,27 @@ export function createContextMenu() {
     }
 
     // parentItem：本层是某父项的子菜单时传父项（供子项点击时记住上次选择）；顶层为 null。
-    function render(panel: any, items: any, depth: any, parentItem?: any) {
+    function focusableRows(panel: HTMLElement) {
+        return Array.from(panel.querySelectorAll<HTMLButtonElement>('button.menu-item:not(.disabled):not(:disabled)'));
+    }
+
+    function render(panel: HTMLElement, items: any, depth: number, parentItem?: any) {
+        panel.onkeydown = openOptions.focusFirst ? e => {
+            if (e.isComposing || e.defaultPrevented) return;
+            const rows = focusableRows(panel);
+            const index = rows.findIndex(row => row === document.activeElement);
+            if (e.key === 'ArrowLeft' && depth > 0) {
+                const anchor = (subOpen as Record<number, any>)[depth - 1]?.anchor as HTMLElement | undefined;
+                closeDeeper(depth - 1);
+                anchor?.focus({preventScroll: true});
+            } else if (rows.length && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+                const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1
+                    : (index + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length;
+                rows[next]?.focus();
+            } else return;
+            e.preventDefault();
+            e.stopPropagation();
+        } : null;
         for (const item of items || []) {
             if (item.sep) {
                 panel.appendChild(el('div', 'menu-sep'));
@@ -280,8 +306,9 @@ export function createContextMenu() {
                 const line = el('div', 'menu-btn-row');
                 for (const btn of item.row) {
                     if (!btn || btn.sep) continue;
-                    const b = el('button', 'menu-item menu-btn' + (btn.disabled ? ' disabled' : ''));
-                    (b as HTMLButtonElement).type = 'button';
+                    const b = createButton({label: String(btn.label || '').trim() || '操作', appearance: 'plain',
+                        className: 'menu-item menu-btn' + (btn.disabled ? ' disabled' : ''), disabled: !!btn.disabled});
+                    b.textContent = '';
                     const icon = el('span', 'mi-icon');
                     renderMenuIcon(icon, btn);
                     b.append(icon, el('span', 'mi-label', btn.label));
@@ -300,9 +327,10 @@ export function createContextMenu() {
             }
             const rich = !!item.description;
             const badge = renderBadge(item);
-            const row = el('button', 'menu-item ctx-item' + (rich ? ' ctx-rich' : '') +
-                (item.disabled ? ' disabled' : '') + (item.danger ? ' danger' : ''));
-            (row as HTMLButtonElement).type = 'button';
+            const row = createButton({label: String(item.label || '').trim() || '操作', appearance: 'plain',
+                className: 'menu-item ctx-item' + (rich ? ' ctx-rich' : '') +
+                    (item.disabled ? ' disabled' : '') + (item.danger ? ' danger' : ''), disabled: !!item.disabled});
+            row.textContent = '';
             const icon = el('span', 'mi-icon');
             renderMenuIcon(icon, rich ? {...item, checked: false} : item);
             const label = el('span', 'mi-label', item.label);
@@ -338,8 +366,15 @@ export function createContextMenu() {
                     const hint = el('span', 'mi-default-hint', '· ' + defSub.label);
                     row.insertBefore(hint, key);
                 }
+                row.setAttribute('aria-haspopup', 'true');
                 row.addEventListener('mouseenter', () => {
                     if (!item.disabled) openSubmenu(row, item.submenu, depth, item);
+                });
+                if (openOptions.focusFirst) row.addEventListener('keydown', e => {
+                    if (e.key !== 'ArrowRight' || e.isComposing || item.disabled) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openSubmenu(row, item.submenu, depth, item, true);
                 });
                 row.addEventListener('click', (e: any) => {
                     e.stopPropagation();
@@ -351,7 +386,7 @@ export function createContextMenu() {
                         target.action();
                         return;
                     }
-                    openSubmenu(row, item.submenu, depth, item);
+                    openSubmenu(row, item.submenu, depth, item, openOptions.focusFirst && e.detail === 0);
                 });
             } else {
                 row.addEventListener('mouseenter', (e: any) => maybeCloseDeeper(depth, e));
@@ -383,6 +418,7 @@ export function createContextMenu() {
             onClose: () => { close(); return true; },
         });
         menuBaseZ = Number(root.style.getPropertyValue('z-index')) || overlayStack.tierZ('menu') + 1;
+        if (openOptions.focusFirst) focusableRows(root)[0]?.focus({preventScroll: true});
     }
 
     document.addEventListener('pointerdown', (e: any) => {

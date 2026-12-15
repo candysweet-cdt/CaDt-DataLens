@@ -1,3 +1,9 @@
+/* Shared optional interaction controls; layered before the light theme overrides. */
+@import '../core/ui/interaction-motion.css';
+@import '../core/ui/interaction-data.css';
+@import '../core/ui/interaction-navigation.css';
+@import '../core/ui/interaction-actions.css';
+
 /* app.css
  * 主应用布局：标题栏 / 侧边栏 / 编辑器 / 状态栏 / 拖放反馈
  *
@@ -3332,7 +3338,13 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
        「accent 22% 混表面底 + 无描边 + --text 标题」（浅色观感不变）。 */
     background: var(--ai-row-selected-bg);
 }
-.ai-session-item:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.ai-session-item:has(.ai-session-open:focus-visible) { outline: 1px solid var(--accent); outline-offset: -1px; }
+.ai-session-open, .gc-list-open, .ai-session-header-toggle {
+    appearance: none; border: 0; padding: 0; background: transparent; color: inherit;
+    font: inherit; text-align: left; cursor: pointer;
+}
+.ai-session-open { flex: 1; }
+.ai-session-header-toggle { display: flex; align-items: center; gap: inherit; flex: 1; min-width: 0; }
 .ai-session-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 /* 置顶会话：标题行图钉标记 + 列表顶部的「置顶」分区头 */
 .ai-session-title-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
@@ -3477,7 +3489,7 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     cursor: pointer;
 }
 .ai-session-group-head:hover { color: var(--text); }
-.ai-session-group-head:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: var(--r-xs); }
+.ai-session-group-head:has(.ai-session-header-toggle:focus-visible) { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: var(--r-xs); }
 .ai-session-group-head.current .ai-session-group-name,
 .ai-session-group-head.current .ai-session-group-icon { color: var(--accent); }
 .ai-session-group-icon {
@@ -3552,7 +3564,7 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     text-align: left;
     cursor: pointer;
 }
-.ai-session-subgroup-head:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: var(--r-xs); }
+.ai-session-subgroup-head:has(.ai-session-header-toggle:focus-visible) { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: var(--r-xs); }
 .ai-session-subgroup-chev {
     flex: none;
     width: 11px;
@@ -6631,8 +6643,8 @@ div.jsoneditor-tree textarea { user-select: text; }
 .quick-switch-item:focus-visible,
 .env-browse:focus-visible,
 .ai-session-item:focus-visible,
-.ai-session-group-head:focus-visible,
-.ai-session-subgroup-head:focus-visible,
+.ai-session-group-head:has(.ai-session-header-toggle:focus-visible),
+.ai-session-subgroup-head:has(.ai-session-header-toggle:focus-visible),
 .jsoneditor-tree input[type="checkbox"]:focus-visible,
 .jsoneditor-modal input:where([type="button"], [type="submit"]):focus-visible,
 div.jsoneditor-tree button.jsoneditor-button:focus-visible {

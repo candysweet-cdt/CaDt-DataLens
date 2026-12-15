@@ -93,7 +93,7 @@
 @keyframes gc-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .gc-list-pulse { animation: none; } }
 .gc-list-del { flex: none; border: none; background: none; color: var(--muted); font-size: var(--fs-11); cursor: pointer; padding: 0 2px; visibility: hidden; }
-.gc-list-row:hover .gc-list-del { visibility: visible; }
+.gc-list-row:hover .gc-list-del, .gc-list-row:focus-within .gc-list-del { visibility: visible; }
 .gc-list-del:hover { color: #e06c75; }
 .gc-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
 .gc-dot-lg { width: 10px; height: 10px; flex: none; }
@@ -236,6 +236,8 @@
 .gc-avatar.muted { opacity: .4; }
 /* 议题：默认 1 行省略，点击展开 */
 .gc-topic {
+    border: 0;
+    text-align: left;
     flex: none;
     padding: 5px 12px;
     font-size: var(--fs-12);
@@ -345,7 +347,9 @@
     position: absolute;
     top: -10px;
     right: 0;
-    display: none;
+    display: flex;
+    opacity: 0;
+    pointer-events: none;
     gap: 2px;
     padding: 1px 3px;
     border-radius: var(--r-sm);
@@ -354,7 +358,7 @@
     box-shadow: var(--elev-1);
     z-index: 3;
 }
-.gc-msg:hover .gc-msg-actions { display: flex; }
+.gc-msg:hover .gc-msg-actions, .gc-msg:focus-within .gc-msg-actions { opacity: 1; pointer-events: auto; }
 /* 立场卡 */
 .gc-stance { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 4px; }
 .gc-badge-stance-agree { color: #3aa66a; background: rgba(58, 166, 106, 0.14); }
@@ -1899,12 +1903,42 @@ aside[data-sidebar-view="maven"] #maven-panel { display: flex; flex: 1; min-heig
 /* 桌面卡片的小字提示（外部工具页）：工具清单未就绪时的一行说明。 */
 .extcap-desktop-progress-text { font-size: var(--fs-12); color: var(--muted); word-break: break-all; }
 
-/* 桌面工具开关列表：一工具一行（名字 + 风险标注 + 说明 + 开关）。
-   2026-12-12：单列 12 行铺满整屏改为自适应多列（宽屏两列），高危项由橙色小字改为徽标。 */
-.extcap-desktop-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 2px 20px; margin: 6px 0 2px; }
-.extcap-desktop-tool { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; min-width: 0; }
-.extcap-desktop-tool-name { display: flex; align-items: center; gap: 8px; font-size: var(--fs-13); color: var(--text); min-width: 0; }
-.extcap-desktop-tool-note { font-size: var(--fs-12); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 桌面卡片顶部：启用 / 叠加层两个开关砖块并排（窄容器自动堆叠）。
+   说明文字收进标题旁的 ⓘ tooltip，启用项留一行短状态（圆点颜色跟 data-tone 走）。 */
+.extcap-desktop-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-4); padding: 12px 0 4px; }
+.extcap-desktop-tile {
+    display: flex; align-items: center; gap: var(--sp-4); min-width: 0;
+    padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel);
+}
+.extcap-desktop-tile-main { flex: 1; min-width: 0; }
+.extcap-desktop-tile-title { display: flex; align-items: center; gap: 6px; font-size: var(--fs-14); font-weight: 600; color: var(--text); min-width: 0; }
+.extcap-desktop-status { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: var(--fs-12); color: var(--muted); min-width: 0; }
+.extcap-desktop-status-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.extcap-desktop-status[data-tone="ok"] .extcap-desktop-status-dot { background: var(--success); }
+.extcap-desktop-status[data-tone="warn"] .extcap-desktop-status-dot { background: var(--warn); }
+.extcap-desktop-status[data-tone="danger"] .extcap-desktop-status-dot { background: var(--danger); }
+.extcap-desktop-status-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.extcap-desktop-tile > .set-control { max-width: none; }
+.extcap-desktop-tile .ap-icon-btn { flex: none; }
+
+/* 工具区标题行：小节名 + 已启用计数。 */
+.extcap-desktop-sec-head { display: flex; align-items: center; gap: var(--sp-3); padding: 8px 0 2px; }
+.extcap-desktop-sec-title { font-size: var(--fs-13); font-weight: 600; color: var(--text); }
+.extcap-desktop-count {
+    padding: 1px 7px; border-radius: 999px; font-size: var(--fs-11);
+    color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+/* 桌面工具开关列表：一工具一格（名字 + 风险徽标 + ⓘ 说明 + 开关），说明走 tooltip。
+   2026-12-15：描述从行内挪进 ⓘ，行高变矮后列宽收到 200px（宽屏三列）；已启用行加淡底色。 */
+.extcap-desktop-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 2px 14px; margin: 2px 0 2px; }
+.extcap-desktop-tool {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 5px 8px; border-radius: var(--r-sm); min-width: 0;
+}
+.extcap-desktop-tool.is-on { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.extcap-desktop-tool-name { display: flex; align-items: center; gap: 6px; font-size: var(--fs-13); color: var(--text); min-width: 0; }
+.extcap-desktop-tool-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 
 /* ===== 焦点环：全站唯一规格（--focus-ring 定义在 base.css 的 :root）=====

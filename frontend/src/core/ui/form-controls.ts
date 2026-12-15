@@ -430,7 +430,16 @@ export function createSlider(o: Record<string, any> = {}) {
         for (let i = 0; i <= segments; i++) dots.append(document.createElement('i'));
         element.append(dots);
     }
-    return {element, control, get value() { return real(); }};
+    return {
+        element, control, get value() { return real(); },
+        // 与用户输入共用原生 range 的步进和上下界，不再次派发 input/change。
+        setValue(value: number) {
+            if (!Number.isFinite(value)) return;
+            const n = Math.min(max, Math.max(min, value));
+            control.value = String(segments ? (max > min ? Math.round((n - min) / (max - min) * segments) : 0) : n);
+            if (valueEl) valueEl.textContent = fmt(real());
+        },
+    };
 }
 
 // ── 路径输入（fc-path）───────────────────────────────────────────────

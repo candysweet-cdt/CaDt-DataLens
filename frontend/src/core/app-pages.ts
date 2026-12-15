@@ -11,6 +11,11 @@
 //
 // 新增一个应用页面 = 本表加一项 + 该域提供 mount(root) 入口 + 视图工厂登记一行。
 
+// Opt-in evaluation builds only. These tools and their menu entry tree-shake from shipped builds.
+export const INTERIOR_EVALUATION = import.meta.env?.VITE_CADT_INTERIOR_EVAL === '1'
+    || import.meta.env?.DEV === true;
+export const INTERIOR_PAGE_ID = 'interior-evaluation';
+
 type AppPage = {
     id: string;
     label: string;
@@ -54,6 +59,10 @@ export const APP_PAGES: readonly AppPage[] = [
  */
 export function appPageOf(id: string): AppPage | null {
     const key = String(id || '');
+    // Deliberately not listed among stable application pages. Open through Help on evaluation builds.
+    if (INTERIOR_EVALUATION && key === INTERIOR_PAGE_ID) {
+        return {id: INTERIOR_PAGE_ID, label: '组件交互评测', icon: 'toolbox', group: '评测', desc: '当前控件与交互候选的示例比较'};
+    }
     const builtin = APP_PAGES.find((page) => page.id === key);
     if (builtin) return builtin;
     // 插件页：由宿主经 setPluginPageResolver 注入，core 不 import shell（依赖单向）

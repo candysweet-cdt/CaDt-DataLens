@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>DataLens · 微交互试验台</title>
+<link rel="icon" href="data:,">
+</head>
+<body>
+<header class="bar">
+    <button type="button" id="menu" aria-expanded="false" aria-controls="sidebar">目录</button>
+    <strong class="wordmark"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 2h7c10 0 14 11 8.5 17L15 15c3-4 0-8-5-8H8v10h2c.9 0 2-.1 2.7-.5l3.4 4.1C14.6 21.6 12.6 22 10 22H3Z" fill="currentColor"/><circle cx="11.7" cy="12" r="2" fill="currentColor"/></svg>DataLens</strong>
+    <span class="micro">交互试验台</span>
+    <span class="tools"><button type="button" id="reduce">减弱动效</button><button type="button" id="mode">深色</button></span>
+</header>
+<div class="work">
+<aside id="sidebar">
+    <label class="query"><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></svg>
+    <input id="filter" type="search" autocomplete="off" aria-label="搜索组件" placeholder="搜索组件"><kbd>/</kbd></label>
+    <div class="counts"><span id="result">全部交互</span><span>63</span></div>
+    <nav id="catalog" aria-label="微交互分类"></nav>
+</aside>
+<main>
+    <div class="sheet">
+        <div id="quick" aria-label="快速体验"></div>
+        <div class="crumb"><span id="category"></span><span id="index"></span></div>
+        <div class="headline"><h1 id="name" tabindex="-1"></h1><span id="eng" lang="en"></span><button type="button" id="reset">↻ 重置</button></div>
+        <p id="hint"></p>
+        <section id="stage" aria-labelledby="name"></section>
+        <div class="detail"><span id="scope"></span><span id="difference"></span><a id="reference" target="_blank" rel="noopener noreferrer"></a></div>
+        <section class="step"><button type="button" id="prev"></button><button type="button" id="next"></button></section>
+        <footer>仅供体验 · 本地示例数据，不连接你的工作区</footer>
+    </div>
+</main></div>
+<div id="status" role="status" class="sr-only" aria-atomic="true"></div>
+<script type="module" src="./main.ts"></script>
+</body></html>

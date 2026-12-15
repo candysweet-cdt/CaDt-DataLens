@@ -33,6 +33,7 @@ const COMMENT_LINE_RE = /^\s*(\/\/|\/\*|\*)/;
 // 与键名同前缀、但**不是**持久化键的字面量。每条都写明为什么不是键——
 // 认不出来的就别往这里塞，先确认它到底是不是一个键。
 const NON_STORAGE = new Map([
+    ['cadt-interior', '组件评估页的局部 CSS 类，用于限定样式范围，不是存储键'],
     ['cadt-plugins-loaded', 'window 自定义事件名（插件表加载完成的广播），不是键'],
     ['cadt-voice-input-settings', 'window 自定义事件名（通知语音插件重新读取偏好），不是键'],
     ['cadt-datalens-plugins', '官方插件组织名（Gitee/GitHub 的 org），不是键'],

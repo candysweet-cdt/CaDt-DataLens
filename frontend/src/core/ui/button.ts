@@ -3,6 +3,8 @@ import {iconSvg} from '../icons.ts';
 type ButtonBase = {
     /** Additional layout hooks. They never replace the theme's button classes. */
     className?: string;
+    /** Use the host layout styles instead of the standard dialog chrome. */
+    appearance?: 'plain';
     tip?: string;
     disabled?: boolean;
     onClick?: (event: MouseEvent) => void;
@@ -35,7 +37,7 @@ function makeButton(options: ButtonBase, ...styles: string[]): HTMLButtonElement
 export function createButton(options: ButtonOptions): HTMLButtonElement {
     if (!options.label?.trim()) throw new TypeError('Button requires a visible label');
     const variant = options.variant === 'primary' || options.variant === 'danger' ? options.variant : '';
-    const button = makeButton(options, 'dlg-btn', variant, options.size === 'sm' ? 'sm' : '');
+    const button = makeButton(options, ...(options.appearance === 'plain' ? [] : ['dlg-btn', variant, options.size === 'sm' ? 'sm' : '']));
     if (options.icon) {
         button.innerHTML = iconSvg(options.icon, options.iconSize ?? 14);
         const text = document.createElement('span');
@@ -50,7 +52,7 @@ export function createButton(options: ButtonOptions): HTMLButtonElement {
 export function createIconButton(options: IconButtonOptions): HTMLButtonElement {
     const name = options.accessibleName?.trim();
     if (!name) throw new TypeError('IconButton requires an accessibleName');
-    const base = options.variant === 'outlined' ? 'dlg-btn sm' : 'dlg-icon-btn';
+    const base = options.appearance === 'plain' ? '' : options.variant === 'outlined' ? 'dlg-btn sm' : 'dlg-icon-btn';
     const button = makeButton(options, base, options.tone === 'danger' ? 'ap-icon-btn-danger' : '');
     button.setAttribute('aria-label', name);
     button.dataset.tip = options.tip ?? name;

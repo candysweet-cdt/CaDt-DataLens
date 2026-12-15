@@ -1,0 +1,155 @@
+/* 仅作用于通用反馈/输入控件；所有颜色由宿主主题决定。 */
+:is(.uia-button, .uia-status, .uia-stepper, .uia-switch, .uia-reactions) {
+    --uia-edge: color-mix(in srgb, var(--text) 63%, var(--panel));
+    --uia-focus: color-mix(in srgb, var(--accent) 68%, var(--text));
+    --uia-tint: color-mix(in srgb, var(--accent) 10%, var(--panel));
+    --uia-alert: color-mix(in srgb, var(--red) 42%, var(--text));
+    box-sizing: border-box;
+}
+:is(.uia-button, .uia-status, .uia-stepper, .uia-switch, .uia-reactions)[hidden] { display: none !important; }
+.dlg-btn.uia-button {
+    display: inline-flex;
+    position: relative;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-3);
+    min-height: var(--ctl-h-lg);
+    max-width: 100%;
+    min-width: 0;
+    border-color: var(--uia-edge);
+    color: var(--text);
+    background: var(--panel);
+    overflow-wrap: anywhere;
+    user-select: none;
+}
+.dlg-btn.uia-button:hover:not(:disabled, [aria-disabled=true]) { background: var(--uia-tint); border-color: var(--uia-focus); }
+.dlg-btn.uia-button[aria-pressed=true] { background: var(--uia-tint); border-color: var(--uia-focus); }
+.dlg-btn.uia-button[aria-disabled=true] { cursor: default; }
+.dlg-btn.uia-button:focus-visible, .uia-stepper :focus-visible, .uia-switch.set-switch input:focus-visible ~ .set-switch-track {
+    outline: 2px solid var(--uia-focus);
+    outline-offset: var(--sp-1);
+}
+.uia-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.uia-glyph { display: inline-grid; place-items: center; line-height: 0; flex: none; position: relative; }
+.uia-glyph svg { display: block; }
+.uia-face { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-3); min-width: 0; }
+.dlg-btn.uia-feedback { display: inline-grid; grid-template-columns: minmax(0, 1fr); }
+.uia-feedback .uia-face { grid-area: 1 / 1; }
+.uia-feedback[data-state=pending] .uia-face[aria-hidden=false] .uia-glyph, .uia-status[data-kind=busy] .uia-glyph {
+    animation: uia-spin 1.1s linear infinite;
+}
+@keyframes uia-spin { to { transform: rotate(360deg); } }
+.uia-feedback[data-state=success] .uia-glyph { color: var(--success); }
+.uia-feedback[data-state=error] .uia-glyph, .uia-like[data-state=error] .uia-glyph { color: var(--red); }
+
+.dlg-btn.uia-hold { overflow: hidden; color: var(--uia-alert); border-color: var(--uia-alert); touch-action: none; }
+.uia-hold-label { position: relative; }
+.uia-fill { position: absolute; inset: 0; background: currentColor; opacity: .15; pointer-events: none;
+    transform: scaleX(0); transform-origin: left; transition-property: transform; transition-timing-function: linear; }
+.dlg-btn.uia-like { overflow: visible; }
+.dlg-btn.uia-like[aria-pressed=true] {
+    color: var(--uia-alert); border-color: var(--uia-alert);
+    background: color-mix(in srgb, var(--red) 6%, var(--panel));
+}
+.uia-count { font-variant-numeric: tabular-nums; }
+.uia-speck { position: absolute; pointer-events: none; width: 4px; height: 4px; background: currentColor; border-radius: 50%; }
+.dlg-btn.uia-ripple { overflow: hidden; background: var(--uia-tint); }
+.uia-ink { position: absolute; pointer-events: none; border-radius: 50%; background: currentColor; }
+
+.uia-bars, .uia-play { display: inline-grid; width: 18px; height: 18px; flex: none; position: relative; overflow: hidden; }
+.uia-bars i, .uia-play i {
+    position: absolute; background: currentColor;
+    transition: transform var(--dur-3) var(--ease-out), opacity var(--dur-2) var(--ease-out), clip-path var(--dur-3) var(--ease-out);
+}
+.uia-bars i { inset: 8px 1px; border-radius: var(--r-full); }
+.uia-bars i:first-child { transform: translateY(-5px); }
+.uia-bars i:last-child { transform: translateY(5px); }
+.uia-morph[aria-pressed=true] .uia-bars i:first-child { transform: rotate(45deg); }
+.uia-morph[aria-pressed=true] .uia-bars i:nth-child(2) { opacity: 0; transform: scaleX(0); }
+.uia-morph[aria-pressed=true] .uia-bars i:last-child { transform: rotate(-45deg); }
+.uia-play i { inset: 0; }
+.uia-play i:first-child { clip-path: polygon(19% 6%, 54% 27%, 54% 73%, 19% 94%); }
+.uia-play i:nth-child(2) { clip-path: polygon(53% 26%, 92% 50%, 92% 50%, 53% 74%); }
+.uia-play i:nth-child(3) { display: none; }
+.uia-morph[aria-pressed=true] .uia-play i:first-child { clip-path: polygon(16% 8%, 39% 8%, 39% 92%, 16% 92%); }
+.uia-morph[aria-pressed=true] .uia-play i:nth-child(2) { clip-path: polygon(61% 8%, 84% 8%, 84% 92%, 61% 92%); }
+.dlg-btn.uia-depth {
+    border-radius: var(--r-md); background: linear-gradient(var(--panel), var(--bg)); touch-action: manipulation;
+    box-shadow: 0 4px 0 var(--uia-edge); transform: translateY(-3px);
+    transition: transform var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+.dlg-btn.uia-depth[data-down=true] { transform: translateY(1px); box-shadow: none; }
+.uia-reactions { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
+.dlg-btn.uia-react { border-radius: var(--r-full); padding-inline: var(--sp-4); }
+.uia-react span { display: inline-block; }
+.uia-status {
+    --uia-tone: var(--text);
+    position: relative; display: inline-flex; align-items: center; justify-content: center;
+    min-height: var(--ctl-h-md); padding-inline: var(--sp-4); border-radius: var(--r-md);
+    font-size: var(--fs-13); font-weight: 600; color: var(--text); overflow-wrap: anywhere;
+    background: color-mix(in srgb, var(--uia-tone) 10%, var(--panel));
+    transition: background-color var(--dur-2) var(--ease-out);
+}
+.uia-status .uia-glyph { color: var(--uia-tone); }
+.uia-status[data-kind=busy] { --uia-tone: var(--uia-focus); }
+.uia-status[data-kind=done] { --uia-tone: var(--success); }
+.uia-status[data-kind=error] { --uia-tone: var(--red); }
+
+.uia-switch.set-switch {
+    --uia-throw: 20px;
+    --uia-spring: cubic-bezier(.25, 1.45, .38, 1);
+    position: relative; display: inline-flex; flex: none; border-radius: var(--r-full); cursor: pointer; touch-action: pan-y;
+}
+.uia-switch.set-switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; }
+.uia-switch.set-switch .set-switch-track {
+    width: calc(var(--ctl-h-md) + var(--uia-throw)); height: var(--ctl-h-md); border-radius: inherit;
+    box-shadow: inset 0 0 0 1px var(--uia-edge); background: var(--panel);
+}
+.uia-switch.set-switch input:checked ~ .set-switch-track {
+    background: var(--switch-on-bg); box-shadow: inset 0 0 0 1px var(--uia-edge);
+}
+.uia-switch.set-switch input ~ .set-switch-thumb {
+    left: 3px; top: 3px; position: absolute; pointer-events: none; border-radius: 50%;
+    width: calc(var(--ctl-h-md) - var(--sp-3)); height: calc(var(--ctl-h-md) - var(--sp-3));
+    background: var(--text); transform: translateX(var(--uia-travel, 0px));
+    transition: transform var(--dur-3) var(--uia-spring), background-color var(--dur-2) var(--ease-out);
+}
+.uia-switch.set-switch input:checked ~ .set-switch-thumb {
+    left: 3px; background: var(--on-accent); transform: translateX(var(--uia-travel, var(--uia-throw)));
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--text) 30%, transparent);
+}
+.uia-switch.set-switch[data-drag=true] input ~ .set-switch-thumb { transition: none; }
+.uia-switch:has(:disabled) { opacity: .5; cursor: not-allowed; }
+
+.uia-stepper {
+    display: inline-flex; align-items: stretch; min-width: 0; max-width: 100%; width: fit-content;
+    background: var(--panel); border: 1px solid var(--uia-edge); border-radius: var(--r-md); color: var(--text);
+}
+.uia-stepper .uia-step {
+    display: grid; place-items: center; touch-action: none; user-select: none;
+    width: calc(var(--ctl-h-lg) + var(--sp-4)); min-height: var(--ctl-h-lg); padding: 0;
+    border: 0; background: transparent; border-radius: inherit; cursor: pointer; color: inherit;
+}
+.uia-stepper .uia-step:hover:not([aria-disabled=true]) { background: var(--uia-tint); }
+.uia-stepper .uia-step[aria-disabled=true] { color: var(--muted); opacity: .55; cursor: default; }
+.uia-stepper .uia-value {
+    display: grid; place-items: center; padding-inline: var(--sp-3); min-width: 3ch; overflow-wrap: anywhere;
+    font-size: var(--fs-20); font-weight: 600; font-variant-numeric: tabular-nums;
+    border-inline: 1px solid var(--uia-edge); outline-offset: -2px;
+}
+.dlg-btn.uia-shortcut { gap: var(--sp-3); background: transparent; border: 0; padding: var(--sp-2); flex-wrap: wrap; }
+.uia-shortcut kbd {
+    border-radius: var(--r-sm); font: 500 var(--fs-14) var(--font-mono); padding: var(--sp-3) var(--sp-5);
+    color: var(--text); background: var(--panel); border: 1px solid var(--uia-edge);
+    box-shadow: 0 3px 0 var(--uia-edge);
+    transition: box-shadow var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+}
+.uia-key-plus { color: var(--muted); font: 500 var(--fs-12) var(--font-mono); }
+.uia-shortcut kbd[data-down=true] { transform: translateY(3px); box-shadow: none; background: var(--uia-tint); }
+@media (prefers-reduced-motion: reduce) {
+    :is(.uia-button, .uia-status, .uia-switch), :is(.uia-button, .uia-status, .uia-switch) * {
+        animation: none !important;
+        transition: none !important;
+    }
+    .dlg-btn.uia-depth, .dlg-btn.uia-depth[data-down=true], .uia-shortcut kbd[data-down=true] { transform: none; }
+}

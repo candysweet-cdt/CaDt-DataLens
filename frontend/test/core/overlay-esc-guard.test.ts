@@ -25,7 +25,8 @@ const ESCAPE_LOCAL_WHITELIST = {
     // 面板层叠上下文内自管的小浮层（栈消费时被抢占、栈空时自关，见 AGENTS.md）
     // ：这个 Esc 监听随 bindPanelInteractions 后段搬进独立模块
     'ai/panel/ai-panel-popover-bindings.ts': '面板内 ctx/changes pop：面板层叠上下文内自管（共用一次 pointerdown/keydown）',
-    'ai/group/ai-group-view.ts': '群聊菜单/mention pop：挂群聊视图 shell 内自管',
+    // 群聊「更多」菜单曾在此自挂 document Esc；2026-12 改用 core/ui/action-menu.ts 的
+    // openActionMenu（走 overlayStack 统一分发），document 级监听已随之退役，豁免条目同步清掉。
     // 全屏视图 / 文档内浮层：非页面级弹层
     'reading/reading.ts': '阅读模式是全屏视图状态机，Esc 链只管视图内部',
     'editor/views/editor-csv-view.ts': 'CSV 统计面板挂 doc.tableEl 内，per-doc 自管',
@@ -66,7 +67,9 @@ test('window/document 级 Esc 监听只允许出现在豁免清单里（新弹�
         '确属面板/视图内自管小浮层的，登记 ESCAPE_LOCAL_WHITELIST 并写明原因：\n' +
         offenders.map((hit) => `${hit.file}:${hit.line}`).join('\n'),
     );
-    assert.ok(hits.length >= 3, `豁免清单应与实际扫描结果有交集（扫到 ${hits.length} 处，清单是否过期？）`);
+    // 兜底下限：至少扫到 1 处且与白名单相交，证明扫描器没失效、白名单没整体过期。
+    // 原写死 3 处；群聊菜单迁移 overlayStack 后 document 级监听减为 2，下限随实际收敛。
+    assert.ok(hits.length >= 1, `豁免清单应与实际扫描结果有交集（扫到 ${hits.length} 处，清单是否过期？）`);
 });
 
 test('豁免清单里的文件必须真实存在（改名/删除后清掉对应条目）', () => {

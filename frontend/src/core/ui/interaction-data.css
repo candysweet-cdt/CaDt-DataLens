@@ -1,0 +1,242 @@
+/* 数据交互组件。使用实际窗口主题，宿主不必提供试验页的变量或类名。 */
+.ui-dx {
+    --dx-ink: var(--text);
+    --dx-accent: var(--viz-series-1, var(--accent));
+    --dx-tint: color-mix(in srgb, var(--dx-accent) 12%, var(--surface-1));
+    --dx-focus: var(--focus-ring, var(--accent));
+    --dx-rail: var(--surface-3);
+    color: var(--dx-ink);
+    min-width: 0;
+    max-width: 100%;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.ui-dx .ui-dx-note { font-size: var(--fs-12); color: var(--text-2, var(--muted)); }
+.ui-dx .ui-dx-scroll, .ui-dx.ui-dx-scroll {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+}
+.ui-dx .ui-dx-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--ctl-h-lg);
+    min-width: var(--ctl-h-lg);
+    padding: var(--sp-2);
+    font: inherit;
+    color: var(--dx-ink);
+    background: transparent;
+    border: none;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+}
+.ui-dx .ui-dx-btn:hover:not([aria-disabled=true]) { background: var(--dx-tint); }
+.ui-dx .ui-dx-btn[aria-disabled=true] { opacity: .45; cursor: default; }
+.ui-dx :is(.ui-dx-btn, .ui-dx-trigger, .ui-dx-cells button):focus-visible {
+    outline: 2px solid var(--dx-focus);
+    outline-offset: 1px;
+}
+
+/* 让位与跟手分开；放下时改由节点自身的 FLIP 动画完成交接。 */
+.ui-dx-order { container-type: inline-size; }
+.ui-dx-list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-4);
+    padding: 0;
+    margin: 0;
+    list-style: none;
+    isolation: isolate;
+    overflow-anchor: none;
+}
+.ui-dx-item {
+    display: flex;
+    position: relative;
+    align-items: center;
+    gap: var(--sp-3);
+    padding: var(--sp-4);
+    border: 1px solid var(--line-subtle);
+    border-radius: var(--r-md);
+    background: var(--surface-1);
+    transition: transform var(--dur-2) var(--ease-out);
+}
+.ui-dx-item.is-grabbed {
+    z-index: var(--z-bar);
+    border-color: var(--dx-accent);
+    background: var(--dx-tint);
+    box-shadow: var(--tip-shadow);
+}
+.ui-dx-item.is-following, .ui-dx-list.is-placing .ui-dx-item { transition: none; }
+.ui-dx-list:has(.is-grabbed) > .ui-dx-item:not(.is-grabbed) { border-style: dashed; }
+.ui-dx-rank { font: var(--fs-12) var(--font-mono); color: var(--text-2); }
+.ui-dx-task { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-dx-item > .ui-dx-btn { flex: none; font-size: var(--fs-16); }
+.ui-dx-item > .ui-dx-grip { font-size: var(--fs-20); cursor: grab; touch-action: none; user-select: none; }
+.ui-dx-item.is-grabbed > .ui-dx-grip { cursor: grabbing; }
+.ui-dx-order > .ui-dx-note { margin-top: var(--sp-3); min-height: 1.4em; }
+@container (max-width: 280px) {
+    .ui-dx-item { gap: var(--sp-1); padding: var(--sp-2); }
+    .ui-dx-rank { display: none; }
+}
+@container (max-width: 155px) {
+    .ui-dx-item { flex-wrap: wrap; }
+    .ui-dx-task { flex-basis: calc(100% - var(--ctl-h-lg) - var(--sp-1)); }
+}
+
+.ui-dx-hold .ui-dx-trigger {
+    position: relative;
+    max-inline-size: 100%;
+    min-height: var(--ctl-h-lg);
+    overflow: hidden;
+    touch-action: manipulation;
+    user-select: none;
+    white-space: normal;
+}
+.ui-dx-fill {
+    position: absolute;
+    inset: auto 0 0;
+    height: var(--sp-2);
+    background: var(--dx-accent);
+    transform-origin: left;
+    transform: scaleX(0);
+}
+.ui-dx-fill.is-filling { transform: scaleX(1); transition: transform var(--ui-dx-delay) linear; }
+.ui-dx-preview:not(:empty) { margin-top: var(--sp-4); }
+
+/* 排序仅移动稳定节点；基于可用宽度保留网格占地。 */
+.ui-dx-table { width: 100%; border-spacing: 0; font-size: var(--fs-13); }
+.ui-dx-table :is(th, td) { padding: var(--sp-2); text-align: start; white-space: nowrap; }
+.ui-dx-table td { border-top: 1px solid var(--line-subtle); }
+.ui-dx-table th[aria-sort] button, .ui-dx-table [aria-pressed=true] {
+    color: color-mix(in srgb, var(--dx-accent) 65%, var(--dx-ink));
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.ui-dx-table .is-marked { background: var(--dx-tint); }
+.ui-dx-filters, .ui-dx-heat { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--sp-4); }
+.ui-dx-filters { container-type: inline-size; }
+.ui-dx-filters .seg-ctl { max-width: none; }
+.ui-dx-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: repeat(var(--ui-dx-rows), minmax(4em, auto));
+    gap: var(--sp-4);
+}
+.ui-dx-grid:empty { display: none; }
+.ui-dx-card {
+    display: grid;
+    min-width: 0;
+    align-content: center;
+    padding: var(--sp-4);
+    border-radius: var(--r-md);
+    border: 1px solid var(--line-subtle);
+    background: var(--surface-1);
+}
+.ui-dx-card[hidden] { display: none; }
+@container (max-width: 340px) {
+    .ui-dx-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: repeat(var(--ui-dx-pairs), minmax(4em, auto));
+    }
+}
+@container (max-width: 175px) {
+    .ui-dx-grid {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: repeat(var(--ui-dx-total), minmax(4em, auto));
+    }
+}
+
+/* 趋势不只依赖颜色：正文包含有符号差值、百分比和余量。 */
+.ui-dx-flash {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--sp-2) var(--sp-4);
+    padding: var(--sp-3);
+    border-radius: var(--r-sm);
+    transition: background-color var(--dur-3) var(--ease-out);
+}
+.ui-dx-flash > * { min-width: 0; }
+.ui-dx-flash .ui-dx-note { flex-basis: 100%; }
+.ui-dx-number, .ui-dx-percent { font: 600 var(--fs-20)/1.4 var(--font-mono); }
+.ui-dx-delta, .ui-dx-readout { font: var(--fs-13)/1.45 var(--font-mono); }
+.ui-dx[data-trend=up] { --dx-color: var(--success); }
+.ui-dx[data-trend=down] { --dx-color: var(--danger); }
+.ui-dx[data-trend] { background: color-mix(in srgb, var(--dx-color) 9%, var(--surface-1)); }
+.ui-dx[data-band=normal], .ui-dx-track [data-band=normal] { --dx-color: var(--dx-accent); }
+.ui-dx[data-band=warn], .ui-dx-track [data-band=warn] { --dx-color: var(--warn); }
+.ui-dx[data-band=critical], .ui-dx-track [data-band=critical] { --dx-color: var(--danger); }
+.ui-dx[data-trend] .ui-dx-delta, .ui-dx-status { color: color-mix(in srgb, var(--dx-color) 55%, var(--dx-ink)); }
+.ui-dx-details { display: grid; min-width: 0; gap: var(--sp-2); }
+.ui-dx-segments { display: flex; gap: var(--sp-3); flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.ui-dx-segments > .ui-dx-details { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: var(--sp-4); }
+.ui-dx-track {
+    display: flex;
+    gap: min(var(--sp-1), calc(35% / var(--ui-dx-count)));
+    height: var(--ctl-h-sm);
+    flex-basis: 100%;
+    min-width: 0;
+}
+.ui-dx-track i {
+    flex: 1;
+    min-width: 0;
+    border-radius: calc(var(--r-xs) / 2);
+    background: var(--dx-rail);
+    transition: background-color var(--dur-2) var(--ease-out);
+}
+.ui-dx-track i.is-on { background: var(--dx-color); }
+.ui-dx-quota { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); }
+.ui-dx-ring { position: relative; display: grid; place-items: center; inline-size: min(132px,100%); aspect-ratio: 1; }
+.ui-dx-ring svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    transform: rotate(-90deg);
+    fill: none;
+    stroke: var(--dx-rail);
+    stroke-width: 8;
+}
+.ui-dx-ring circle:last-child {
+    stroke-dasharray: 100;
+    stroke-linecap: round;
+    stroke: var(--dx-color);
+    transition: stroke var(--dur-3) var(--ease-out), stroke-dashoffset .65s var(--ease-out);
+}
+.ui-dx-ring .ui-dx-percent { max-width: 76%; text-align: center; }
+
+/* 每列按天纵排；窄栏仅热图内部横向滚动，不挤扁单元。 */
+.ui-dx-spread, .ui-dx-scale { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
+.ui-dx-spread { justify-content: space-between; }
+.ui-dx-cells {
+    display: grid;
+    grid-template-rows: repeat(var(--ui-dx-height), auto);
+    grid-auto-columns: minmax(16px, var(--ctl-h-md));
+    grid-auto-flow: column;
+    padding: var(--sp-2);
+    gap: var(--sp-2);
+}
+.ui-dx-cells:empty { display: none; }
+.ui-dx-cells button, .ui-dx-scale i {
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    border: none;
+    aspect-ratio: 1;
+    border-radius: var(--r-xs);
+    background: var(--dx-heat);
+}
+.ui-dx-cells button { width: 100%; cursor: pointer; scroll-margin-inline: var(--sp-2); }
+.ui-dx-cells button.is-inspected:not(:focus-visible) { outline: 1px dashed var(--dx-ink); outline-offset: 1px; }
+.ui-dx-scale i { width: var(--sp-5); }
+.ui-dx-heat [data-heat="0"] { --dx-heat: var(--us-heat-0, var(--dx-rail)); }
+.ui-dx-heat [data-heat="1"] { --dx-heat: var(--us-heat-1, color-mix(in srgb, var(--dx-accent) 25%, var(--dx-rail))); }
+.ui-dx-heat [data-heat="2"] { --dx-heat: var(--us-heat-2, color-mix(in srgb, var(--dx-accent) 50%, var(--dx-rail))); }
+.ui-dx-heat [data-heat="3"] { --dx-heat: var(--us-heat-3, color-mix(in srgb, var(--dx-accent) 75%, var(--dx-rail))); }
+.ui-dx-heat [data-heat="4"] { --dx-heat: var(--us-heat-4, var(--dx-accent)); }
+@media (prefers-reduced-motion: reduce) {
+    .ui-dx .ui-dx-item, .ui-dx .ui-dx-fill, .ui-dx-flash,
+    .ui-dx-track i, .ui-dx-ring circle:last-child { transition: none; }
+}

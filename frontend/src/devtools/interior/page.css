@@ -1,0 +1,152 @@
+.cadt-interior {
+    --ink: var(--text);
+    --paper: var(--apppage-bg);
+    --panel: var(--card-bg);
+    /* Card edges intentionally vanish in Dark. Specimen boundaries use separate theme tokens. */
+    --edge: var(--line);
+    --ci-control-edge: var(--line-strong);
+    --ci-control-bg: var(--surface-0);
+    --ci-focus: var(--focus-ring);
+    --ci-accent-text: color-mix(in srgb, var(--accent) 55%, var(--text));
+    --ci-selected-text: var(--text);
+    --ci-on-fill: var(--accent-on);
+    --ci-on-danger: var(--danger-on);
+    --tint: var(--accent-weak, var(--hover));
+    --faint: var(--surface-2);
+    --ok: var(--green);
+    --bad: var(--danger);
+    --shadow: none;
+    display: flex; flex-direction: column; gap: var(--sp-5);
+    container: ci-shell / inline-size;
+}
+.cadt-interior .ap-head { margin: 0; }
+.cadt-interior h1,.cadt-interior h2,.cadt-interior h3,.cadt-interior p,.cadt-interior figure { margin: 0; }
+.cadt-interior [hidden] { display:none!important; }
+.cadt-interior .ci-small,.cadt-interior .ci-en,.cadt-interior .ci-reference-status { color: var(--muted); font-size: var(--fs-12); }
+.cadt-interior .ci-en,.cadt-interior .ci-mono { font-family: var(--font-mono); font-weight: 400; }
+.cadt-interior .ci-mono { color: var(--muted); font-size:var(--fs-11); }
+.cadt-interior .ci-priority {
+    display:flex; align-items:center; flex-wrap:wrap; gap:var(--sp-4);
+    padding:var(--sp-4) var(--sp-5); margin:0;
+}
+.cadt-interior .ci-priority .seg-ctl { max-width:100%; flex-wrap:wrap; }
+.cadt-interior .ci-priority .seg-ctl > button { flex:none; }
+.cadt-interior .ci-frame { display:grid; grid-template-columns: minmax(9rem, 13rem) minmax(0,1fr); gap:var(--sp-5); align-items:start; }
+.cadt-interior .ci-side { display:grid; min-width:0; gap:var(--sp-3); margin:0; padding:var(--sp-4); }
+.cadt-interior .ci-side .dlg-input {
+    width:100%; padding-inline:var(--sp-4);
+    background:var(--ci-control-bg); border-color:var(--ci-control-edge);
+}
+.cadt-interior .ci-side .dlg-input:focus-visible { outline:2px solid var(--ci-focus); outline-offset:1px; }
+.cadt-interior .ci-list { display:grid; gap:var(--sp-1); }
+.cadt-interior .ci-list :is(.ci-group,.ci-entry) {
+    display:flex; align-items:center; gap:var(--sp-3); min-height:var(--ctl-h-md);
+    padding: 0 var(--sp-3); border:0; border-radius:var(--r-sm);
+    background:transparent; color:var(--text); cursor:pointer; text-align:start; font:inherit;
+}
+.cadt-interior .ci-list .ci-group { font-size:var(--fs-12); font-weight:600; }
+.cadt-interior .ci-group svg { flex:none; color:var(--muted); }
+.cadt-interior .ci-rows { display:grid; gap:var(--sp-1); padding-inline-start:var(--sp-4); }
+.cadt-interior .ci-list button:hover { background:var(--hover); }
+.cadt-interior .ci-list button[aria-current=page] {
+    background:var(--tint); color:var(--ci-selected-text); font-weight:600;
+    box-shadow:inset 2px 0 0 var(--ci-focus);
+}
+.cadt-interior .ci-list button:focus-visible { outline:2px solid var(--ci-focus); outline-offset:1px; }
+.cadt-interior .ci-content { display:grid; gap:var(--sp-4); min-width:0; }
+.cadt-interior .ci-case-head { align-items:start; }
+.cadt-interior .ci-case-head .ap-head-title { margin-block: var(--sp-1); }
+.cadt-interior .ci-compare { display:grid; gap:var(--sp-4); align-items:stretch; grid-template-columns:minmax(0,1fr); }
+.cadt-interior .ci-compare[data-comparison=true] { grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); }
+.cadt-interior .ci-card { display:grid; grid-template-rows:auto 1fr; min-width:0; gap:var(--sp-5); margin:0; padding:var(--sp-5); }
+.cadt-interior .ci-card-body { display:grid; place-items:center; grid-template-columns:minmax(0,1fr); min-height:16rem; min-width:0; }
+.cadt-interior .ci-card-body:not(:has(.fixture)) { align-content:center; gap:var(--sp-4); }
+.cadt-interior .ci-card-body code { user-select:text; }
+.cadt-interior .ci-card-body .app-progress { width:100%; }
+.cadt-interior .ci-reference-status { line-height:1.6; text-align:center; }
+.cadt-interior .ci-card-title { color:var(--muted); }
+.cadt-interior .ci-card-title .mi-badge { color:var(--text); }
+.cadt-interior .ci-card-title .mi-badge:not(.muted) { color:color-mix(in srgb,var(--accent) 24%,var(--text)); }
+.cadt-interior .ci-note { min-height:1lh; line-height:1.65; }
+.cadt-interior .ci-motion { white-space:nowrap; }
+.cadt-interior .ci-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+
+.cadt-interior .fixture {
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:var(--sp-5);
+    width:100%; min-width:0; overflow-wrap:anywhere;
+}
+.cadt-interior .fixture>* { max-width:100%; min-width:0; }
+.cadt-interior .fixture dialog:not(.coast-dialog) {
+    position:fixed; inset:0; margin:auto; width:min(28rem,calc(100vw - 2rem)); max-height:calc(100dvh - 2rem);
+    padding:var(--sp-6); border:1px solid var(--border); border-radius:var(--r-lg);
+    color:var(--text); background:var(--panel); box-shadow:var(--shadow-popup); overflow:auto;
+}
+.cadt-interior .fixture dialog:not(.coast-dialog)::backdrop { background:var(--dialog-mask-bg, rgb(9 14 26 / .54)); }
+.cadt-interior .fixture .lab-row { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:var(--sp-3); }
+.cadt-interior .fixture :where(.lab-stack) { display:grid; gap:var(--sp-4); min-width:0; }
+.cadt-interior .fixture .lab-caption { color:var(--muted); font-size:var(--fs-12); line-height:1.5; }
+:where(.cadt-interior .fixture) .lab-button:where(:not(.dlg-btn)) {
+    display:inline-flex; align-items:center; justify-content:center; gap:var(--sp-2);
+    min-height:var(--ctl-h-md); padding:var(--sp-2) var(--sp-4); border-radius:var(--r-sm); border:1px solid var(--ci-control-edge);
+    transition:background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+    line-height:1.4; font:inherit; color:var(--text); background:var(--panel2); cursor:pointer;
+}
+:where(.cadt-interior .fixture) .lab-button:where(:not(.dlg-btn)):where(:hover:not(:disabled):not([aria-disabled=true])) { background:var(--surface-3); }
+:where(.cadt-interior .fixture) .lab-button:where(:not(.dlg-btn)):focus-visible {
+    outline:2px solid var(--ci-focus); outline-offset:1px;
+}
+:where(.cadt-interior .fixture) .lab-button:where(:disabled,[aria-disabled=true]) { cursor:default; }
+:where(.cadt-interior .fixture) .lab-button:where(:not(.dlg-btn)).primary {
+    background:var(--accent-fill); border-color:var(--accent-fill); color:var(--ci-on-fill);
+}
+:where(.cadt-interior .fixture) .lab-button:where(:not(.dlg-btn)).primary:hover:not(:disabled):not([aria-disabled=true]) {
+    background:var(--accent-fill-hover); border-color:var(--accent-fill-hover);
+}
+.cadt-interior .fixture .lab-button:not(.dlg-btn):where(.coast-open,.proof) { display:block; padding:0; border:0; min-height:0; background:transparent; }
+.cadt-interior .fixture .lab-button:not(.dlg-btn):where(.shift,.handle,.mx-thumb) { padding-inline:var(--sp-2); }
+:where(.cadt-interior .fixture) .lab-field {
+    min-width:0; max-width:100%; accent-color:var(--accent);
+}
+:where(.cadt-interior .fixture) .lab-field:focus-visible { outline:2px solid var(--ci-focus); outline-offset:1px; }
+.cadt-interior .fixture :is(.dt-lab,.poster,.mx-paper,.mx-item,.deck-card,.nv-box,.nv-source,.nv-bar,.nv-sample) {
+    background:var(--card-bg); border-radius:var(--r-md); box-shadow:none;
+}
+.cadt-interior .fixture :where(.poster,.dt-lab,.mx-paper) { margin:0; }
+.cadt-interior .fixture :where(.poster) figcaption { gap:var(--sp-3); }
+.cadt-interior .fixture :where(.dt-lab) { padding:var(--sp-5); gap:var(--sp-4); }
+.cadt-interior .fixture .coast-controls .lab-button { background:var(--surface-3); color:var(--text); border-color:var(--ci-control-edge); }
+.cadt-interior .fixture .coast-controls .lab-button:hover:not(:disabled) { background:var(--surface-pressed); }
+.cadt-interior .fixture .coast-controls output { background:var(--surface-2); color:var(--text); border-radius:var(--r-sm); }
+.cadt-interior .fixture .nv-float { z-index:auto; }
+.cadt-interior .ci-ref-image { display:block; width:100%; height:auto; border-radius:var(--r-sm); }
+.cadt-interior .ci-image-base { position:absolute; inset:0; pointer-events:none; }
+.cadt-interior .ci-image-base .img-lightbox { pointer-events:auto; }
+.cadt-interior .ci-ref-note { max-width:100%; overflow-wrap:anywhere; line-height:1.7; }
+.cadt-interior .ci-ref-note summary { cursor:pointer; }
+.cadt-interior .ci-ref-order { display:grid; gap:var(--sp-3); padding:0; margin:0; width:100%; }
+.cadt-interior .ci-ref-item {
+    background:var(--panel2); border:1px solid var(--border); border-radius:var(--r-sm);
+    min-height:var(--ctl-h-lg); padding:var(--sp-3) var(--sp-4); cursor:grab;
+    list-style-position:inside; overflow-wrap:anywhere; transition:transform var(--dur-1) var(--ease-out);
+}
+.cadt-interior[data-reduced=true] *, .cadt-interior[data-reduced=true] *::before, .cadt-interior[data-reduced=true] *::after {
+    animation:none!important; transition:none!important; scroll-behavior:auto!important;
+}
+@container ci-shell (max-width: 45rem) {
+    .cadt-interior .ci-compare[data-comparison=true] { grid-template-columns:minmax(0,1fr); }
+}
+@container ci-shell (max-width: 30rem) {
+    .cadt-interior .ci-frame { grid-template-columns:minmax(0,1fr); }
+    .cadt-interior :is(.ci-frame,.ci-compare) { gap:var(--sp-3); }
+    .cadt-interior :is(.ci-side,.ci-priority,.ci-card) { padding:var(--sp-4); }
+    .cadt-interior .ci-list { max-height:11rem; overflow:auto; scrollbar-gutter:stable; }
+    .cadt-interior .ci-rows { padding-inline-start:var(--sp-2); }
+    .cadt-interior .ci-card-body { min-height:12rem; }
+}
+
+.cadt-interior .ap-head-title { width: fit-content; max-width:100%; flex-wrap:wrap; }
+.cadt-interior .ap-head-title:focus-visible { outline:2px solid var(--focus-ring); outline-offset:1px; border-radius:var(--r-xs); }
+
+/* The specimen translates its thumb; don't also apply the standard track's checked left offset. */
+.cadt-interior .fixture .ac-switch .set-switch-track { visibility:hidden; }
+.cadt-interior .fixture .ac-switch .set-switch-thumb { left:var(--sp-3); transform:translateX(calc(var(--travel) - var(--sp-3) / 2)); }

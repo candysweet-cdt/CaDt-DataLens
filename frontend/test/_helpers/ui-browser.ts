@@ -21,7 +21,7 @@ const browser = [
 /** Bundle only the supplied entry and its imports. The callback runs in the browser without Node globals. */
 export function inBrowser(t: TestContext, modules: string[],
     run: (api: any, check: (truthy: unknown, label: string) => void) => Promise<void>,
-    css = '') {
+    css = '', fixtureHtml = '') {
     if (!browser) {
         if (process.env.CI || process.env.UI_CHROMIUM) assert.fail('Set UI_CHROMIUM to an installed Chromium executable');
         t.skip('No Chromium installed. Set UI_CHROMIUM to run the real-DOM test.');
@@ -42,7 +42,7 @@ export function inBrowser(t: TestContext, modules: string[],
         writeFileSync(join(dir, 'test.js'), js);
         writeFileSync(doc, '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" ' +
             'content="default-src \'none\'; script-src \'self\'; style-src \'unsafe-inline\'"><style>' + css +
-            '</style><body><script src="test.js"></script>');
+            '</style><body>' + fixtureHtml + '<script src="test.js"></script>');
         const output = execFileSync(browser, ['--headless', '--disable-background-networking', '--no-first-run',
             '--no-default-browser-check', '--disable-extensions', '--user-data-dir=' + join(dir, 'profile'),
             '--virtual-time-budget=1500', '--dump-dom', pathToFileURL(doc).href],

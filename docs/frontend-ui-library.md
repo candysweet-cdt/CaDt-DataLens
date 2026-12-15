@@ -24,9 +24,77 @@ trigger.addEventListener('click', () => {
 
 - 按钮返回原生 `HTMLButtonElement`，默认 `type="button"`。文本按钮用 `Button/createButton`，选填 `variant: 'primary' | 'danger'`、`size: 'sm'`、`icon`。图标按钮用 `IconButton/createIconButton`，必须给非空 `accessibleName`，默认同步为提示；可另传 `tip`。危险操作用 `tone: 'danger'`，按钮本身不负责业务确认。布局类通过 `className` 追加，不覆盖基类。
 - 单行、多行、数值、复选、开关、路径、滑块、单选分别用 `createInput/createTextarea/createNumber/createCheckbox/createSwitch/createPathInput/createSlider/createSelect`。业务单选只挂 `element`，读取 `control`，更新选项用 `setOptions`；不要从 `select/select.ts` 引用底层同名函数。
+- 需要保留领域外观（例如会话行、工具卡）时，用 `appearance: 'plain'` 只取消默认按钮外观：按钮仍是原生，并须保留键盘焦点提示。
+- 简单的行内操作菜单用 `openActionMenu`：由公共弹层栈处理退出，负责首项焦点、方向键和回焦；多级上下文菜单继续走宿主注入，不对业务公开菜单服务。
 - 其他出口：`createComboSelect`、`createMultiSelect`、`createSegmentedControl`、`createBadge`、`renderEmptyState`、`createProgressBar`。筛选菜单挂在 body 上，页面卸载时调 `dispose()`，临时收起仍能调 `close()`；分段控件沿用 `destroy()`。
 - 模态框走 `createModal/openModal`。Esc 由每窗口已有弹层栈分发，不在页面再装全局监听。需回焦的页面打开时传 `restoreFocus: true`，关闭时不会从另一个已经获焦的界面抢走焦点。撤销、关闭、Esc 都不能执行确认分支，异步保存失败保留表单。
 - 叶子实现允许创建原生控件，禁止回引公共入口或反向依赖业务、Wails、应用状态。上下文菜单存储、剪贴板、权限、后端调用不经这个入口导出。已有旧版 `ui-kit` 和专有编辑器、终端的原生适配继续工作，不给整个业务目录豁免。
+
+## 已入库的交互组件（40 项）
+
+以下标识与「帮助 → 组件交互评测…」对应。生产业务通过 `frontend/src/core/ui/public.ts` 按需导入。评估样例是对照，不是产品代码；不要从 `frontend/lab` 引用样例或样式。
+
+| 分组 | 评估项 | 公共入口 |
+| --- | --- | --- |
+| 视觉与手势 | `lightbox` | `createFlightLightbox` |
+| 视觉与手势 | `show-more` | `createShowMore` |
+| 视觉与手势 | `blur-up-image` | `createProgressiveImage` |
+| 视觉与手势 | `logo-marquee` | `createLogoMarquee` |
+| 视觉与手势 | `text-reveal` | `createTextReveal` |
+| 视觉与手势 | `slider-detents` | `createDetentSlider` |
+| 视觉与手势 | `swipe-deck` | `createSwipeDeck` |
+| 排序、预览与指标 | `reorder-list` | `createReorderList` |
+| 排序、预览与指标 | `long-press` | `createLongPressPreview` |
+| 排序、预览与指标 | `sortable-table` | `createSortableTable` |
+| 排序、预览与指标 | `filter-grid` | `createFilterGrid` |
+| 排序、预览与指标 | `value-flash` | `createValueFlash` |
+| 排序、预览与指标 | `segment-meter` | `createSegmentMeter` |
+| 排序、预览与指标 | `heat-cells` | `createHeatCells` |
+| 排序、预览与指标 | `quota-ring` | `createQuotaRing` |
+| 滚动、导航与加载 | `sticky-header` | `attachStickyHeader` |
+| 滚动、导航与加载 | `reading-progress` | `createReadingProgress` |
+| 滚动、导航与加载 | `scroll-spy` | `createScrollSpy` |
+| 滚动、导航与加载 | `snap-carousel` | `createSnapCarousel` |
+| 滚动、导航与加载 | `hide-on-scroll` | `attachHideOnScroll` |
+| 滚动、导航与加载 | `accordion` | `createAccordion` |
+| 滚动、导航与加载 | `tabs` | `createTabs` |
+| 滚动、导航与加载 | `segmented-control` | `createSegmentedChoice` |
+| 滚动、导航与加载 | `new-items-pill` | `createNewItemsPill` |
+| 滚动、导航与加载 | `progress-bar` | `createProgressHandoff` |
+| 滚动、导航与加载 | `streaming-text` | `createStreamingText` |
+| 滚动、导航与加载 | `load-more` | `createLoadMore` |
+| 滚动、导航与加载 | `skeleton-swap` | `createSkeletonSwap` |
+| 输入与操作反馈 | `spring-switch` | `createSpringSwitch` |
+| 输入与操作反馈 | `number-stepper` | `createNumberStepper` |
+| 输入与操作反馈 | `shortcut-keys` | `createShortcutKeys` |
+| 输入与操作反馈 | `copy-button` | `createCopyButton` |
+| 输入与操作反馈 | `loading-button` | `createLoadingButton` |
+| 输入与操作反馈 | `hold-to-confirm` | `createHoldToConfirm` |
+| 输入与操作反馈 | `like-burst` | `createLikeBurst` |
+| 输入与操作反馈 | `ripple` | `createRipple` |
+| 输入与操作反馈 | `icon-morph` | `createIconMorph` |
+| 输入与操作反馈 | `press-depth` | `createPressDepth` |
+| 输入与操作反馈 | `reaction-bar` | `createReactionBar` |
+| 输入与操作反馈 | `status-tag` | `createStatusTag` |
+
+- 将调用者的节点、数据、文案、状态和业务回调注入组件。排序回调提供新顺序，调用者决定何时持久化；复制、翻页等异步操作由调用者提供，不把后台或权限服务移入 UI。
+- 页签切换或宿主卸载时，按返回值清理组件的监听、计时、观察器和弹层。不要仅删除带生命周期的组件 DOM。
+- 新版图像灯箱从来源缩略图展开；新版列表拖拽保留评估版的交互。旧的 `createImageLightbox`、`createDragReorder`、`createSegmentedControl`、`createProgressBar` 继续兼容，按业务需要逐处迁移。
+- `styles/app.css` 统一接入组件主题样式；依赖现有 DataLens 令牌、原生浏览器 API 与公共控件。不要从实现文件深引，也不要复制评估样式到业务页。
+
+```ts
+import {createReorderList} from '../core/ui/public.ts';
+
+const queue = createReorderList({
+    label: '任务顺序',
+    items: [{id: 'scan', label: '扫描'}, {id: 'review', label: '校验'}],
+    onChange: (items) => saveOrder(items.map(item => item.id)),
+});
+host.append(queue.element);
+// 外部数据更新时 queue.update(items)；宿主卸载时 queue.dispose()。
+```
+
+发布前验证可运行 `npm run test:ui-interactions`；原生 Windows 验证入口是 `node test/smoke/ui-interaction-wails.mjs`（在 `frontend` 下）。
 
 ## 怎么验证
 

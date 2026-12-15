@@ -166,3 +166,158 @@ test('HTTP 调试页：键盘选单、地址与 Query 联动、异步失败保�
         check(!overlayStack.size() && !select('.devtools-dialog') && sends === 0, '卸载移除孤儿，未发真实请求');
     }, css);
 });
+
+// The desktop card holds the opt-in on the live approval, never on a saved message.
+const shellCss = ['base', 'tokens', 'app', 'ai', 'settings', 'overlay', 'theme-light']
+    .map(name => readFileSync(new URL('../../src/styles/' + name + '.css', import.meta.url), 'utf8')).join('\n');
+
+test('动作审批：白名单默认关闭、仅本卡保留；拒绝不携带授权，过期无批准入口', t => {
+    inBrowser(t, ['./src/ai/security/ai-action-approval-card.ts', './src/ai/desktop/app-approval.ts',
+        './src/core/theme/theme-model.ts'], async (api, check) => {
+        const {createAIActionApprovalCard, buildDesktopApproval, BUILTIN_UI_THEMES} = api;
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const decisions = [];
+        let key = '', folded = false, entry;
+        const card = createAIActionApprovalCard({
+            el: {takeover: host}, AI_CHEVRON_SVG: '',
+            decideApproval: (...args) => decisions.push(args),
+            getApprovalTakeoverKey: () => key, setApprovalTakeoverKey: v => { key = v; },
+            getApprovalTakeoverCollapsed: () => folded, setApprovalTakeoverCollapsed: v => { folded = v; },
+        }, {updateComposerTakeover: () => card.renderActionTakeover(entry)});
+        function show(approval, id) {
+            entry = {approval, toolMessage: {approval, toolCallId: id}};
+            card.renderActionTakeover(entry);
+        }
+        const fresh = () => buildDesktopApproval({name: '测试应用', id: 'fixture', token: 'f'.repeat(48), canAdd: true},
+            'App', {mode: 'switch'}, {id: 'test'}, '', () => true);
+        const box = () => host.querySelector<HTMLInputElement>('[data-ai-action-remember="desktop-app"]');
+        const buttons = () => host.querySelectorAll<HTMLButtonElement>('.ai-approval-actions button');
+        for (const theme of BUILTIN_UI_THEMES.filter(t => t.id === 'dark' || t.id === 'light')) {
+            document.documentElement.dataset.theme = theme.id;
+            for (const [k, v] of Object.entries(theme.vars)) document.documentElement.style.setProperty(k, String(v));
+            decisions.length = 0;
+            const live = fresh();
+            show(live, 'one');
+            check(!box().checked && box().labels[0].textContent.includes('同时加入白名单'), '默认不授权 + 语义标签');
+            const [deny, approve] = buttons();
+            check(deny.type === 'button' && approve.className === 'dlg-btn danger', theme.id + ' 拒绝/批准样式');
+            check(approve.getBoundingClientRect().width > 0 && getComputedStyle(approve).color !==
+                getComputedStyle(approve).backgroundColor, theme.id + ' 批准可见');
+            box().focus(); check(document.activeElement === box(), '可聚焦');
+            box().click();
+            host.querySelector<HTMLButtonElement>('button.ai-takeover-collapse').click();
+            host.querySelector<HTMLButtonElement>('.ai-takeover-bar').click();
+            check(box().checked && !decisions.length, '折叠展开只恢复勾选，不触发授权');
+            buttons()[0].click();
+            check(decisions.length === 1 && decisions[0].length === 2 && !decisions[0][1], '拒绝不携带记住');
+            show(fresh(), 'two');
+            check(!box().checked, '不同审批互不继承');
+            box().click(); buttons()[1].click();
+            check(decisions.length === 2 && decisions[1][1] && decisions[1][2] === 'desktop-app', '明确勾选');
+            show(fresh(), 'three'); buttons()[1].click();
+            check(decisions[2][2] === '', '只允许一次');
+            show({...live}, 'history');
+            check(!box() && buttons()[1].disabled && buttons()[1].textContent === '审批已失效', '失效审批禁用');
+            buttons()[1].click(); check(decisions.length === 3, '失效不可批准');
+            show({rememberLabel: '仅本会话', actionName: 'browser_act', risk: 'medium'}, 'scope');
+            host.querySelector<HTMLInputElement>('[data-ai-action-remember="session"]').click();
+            buttons()[1].click();
+            check(decisions[3][2] === 'session' && buttons()[1].className === 'dlg-btn primary', '会话授权独立');
+        }
+    }, shellCss);
+});
+
+const markup = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+function fixture(from: string, until: string) {
+    const begin = markup.indexOf(from), end = markup.indexOf(until, begin + 1);
+    if (begin < 0 || end < 0) throw Error('Missing UI fixture: ' + from);
+    return markup.slice(begin, end);
+}
+
+test('环境变量：从真实 HTML 挂载按钮；Esc 回焦、Tab 不写占位提示、保存失败可重试、删除仍需确认', t => {
+    const html = fixture('<button type="button" class="snav-item" data-pane="envvars"', '</button>') + '</button>' +
+        fixture('<div class="settings-pane hidden" data-pane="envvars">', '<!-- 插件中心') +
+        fixture('<div id="dlg-env-editor-mask"', '<!-- 通用小对话框');
+    inBrowser(t, ['./src/settings/panes/settings-pane-envvars.ts', './src/settings/runtime/settings-tree.ts',
+        './src/core/ui/overlay-stack.ts', './src/core/theme/theme-model.ts'], async (api, check) => {
+        const {overlayStack, createSettingsPaneEnvvars, BUILTIN_UI_THEMES, findSettingsRow} = api;
+        overlayStack.install(window);
+        const pane = document.querySelector('.settings-pane');
+        pane.classList.remove('hidden');
+        let vars = [], attempts = 0, confirmations = 0;
+        const mod = createSettingsPaneEnvvars({
+            backend: {
+                GetEnvVars: async () => ({vars, encrypted: false, supported: true}),
+                SetEnvVars: async next => { if (!attempts++) throw Error('模拟失败'); vars = next; },
+            },
+            flash() {}, openConfirmDialog: () => { confirmations++; },
+        });
+        mod.setupEnvVarsSettings();
+        await mod.renderEnvVarsPane();
+        const button = (id: string) => document.getElementById(id) as HTMLButtonElement;
+        const add = button('envvar-add'), save = button('dlg-env-save'), close = button('dlg-env-editor-close');
+        const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+        check(findSettingsRow('envvar-add').kind === 'action' && findSettingsRow('envvar-encrypted').kind === 'select', '设置树保留原 id 和类型');
+        check(close.getAttribute('aria-label') === '关闭' && close.dataset.tip === '关闭' && close.querySelector('svg'), '关闭图标可访问名');
+        check(document.querySelectorAll('#dlg-env-save').length === 1 && save.className === 'dlg-btn primary', '重复初始化不重复挂载');
+        for (const theme of BUILTIN_UI_THEMES.filter(t => t.id === 'dark' || t.id === 'light')) {
+            document.documentElement.dataset.theme = theme.id;
+            for (const [k, v] of Object.entries(theme.vars)) document.documentElement.style.setProperty(k, String(v));
+            add.focus(); add.click();
+            const input = document.querySelector<HTMLInputElement>('#env-opt-name-slot input');
+            check(document.activeElement === input && overlayStack.size() === 1, '打开后焦点在名称');
+            check(save.getBoundingClientRect().width > 0 && close.getBoundingClientRect().height > 0, theme.id + ' 按钮可见');
+            for (const field of document.querySelectorAll<HTMLInputElement>('#env-opt-fields input:not([type="checkbox"])')) {
+                field.dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true}));
+                check(!field.value && field.getAttribute('aria-label'), '提示文字不写入变量');
+            }
+            const esc = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true});
+            input.dispatchEvent(esc);
+            check(esc.defaultPrevented && document.activeElement === add && !overlayStack.size(), 'Esc 回焦新增');
+            add.click(); close.click(); check(!overlayStack.size(), '关闭按钮出栈');
+            add.click(); button('dlg-env-cancel').click(); check(!attempts && !overlayStack.size(), '取消不写入');
+        }
+        add.focus(); add.click();
+        const name = document.querySelector<HTMLInputElement>('#env-opt-name-slot input');
+        const value = document.querySelector<HTMLInputElement>('#env-opt-value-slot input');
+        name.value = 'TEST'; value.value = 'fixture';
+        button('env-opt-value-toggle').click(); check(value.type === 'text', '切换显示');
+        save.click(); await tick();
+        check(attempts === 1 && value.value === 'fixture' && overlayStack.size() === 1, '失败保留表单，监听只绑定一次');
+        save.click(); await tick();
+        check(vars.length === 1 && vars[0].value === 'fixture' && !value.value && value.type === 'password', '保存后清空隐藏输入');
+        document.querySelector<HTMLButtonElement>('.envvar-row > button').click();
+        check(name.value === 'TEST' && value.value === 'fixture', '编辑时重新回填');
+        button('dlg-env-cancel').click();
+        document.querySelector<HTMLButtonElement>('.envvar-del').click();
+        check(confirmations === 1 && attempts === 2, '删除只请求确认');
+    }, shellCss, html);
+});
+
+test('AI 设置弹层：顶层打开、默认与危险态按钮、Esc 退出后回到来源控件并还原层级', t => {
+    const html = '<section id="fixture-home">' + fixture('<div id="ai-dialog" class=', '</aside>') + '</section>';
+    inBrowser(t, ['./src/ai/settings/ai-manage-dialogs.ts', './src/core/ui/overlay-stack.ts',
+        './src/core/ui/public.ts'], async (api, check) => {
+        const {overlayStack, createAIManageDialogs, Button, createInput} = api;
+        overlayStack.install(window);
+        const el = {
+            dialog: document.getElementById('ai-dialog'), dialogTitle: document.getElementById('ai-dialog-title'),
+            dialogCard: document.querySelector('.ai-dialog-card'), dialogBody: document.getElementById('ai-dialog-body'),
+            dialogFoot: document.getElementById('ai-dialog-foot'),
+        };
+        const dialogs = createAIManageDialogs({el});
+        const launch = Button({label: '管理'});
+        document.body.append(launch); launch.focus();
+        let saves = 0;
+        const cancel = dialogs.dialogButton('取消', 'dlg-btn', dialogs.closeAIDialog);
+        const save = dialogs.dialogButton('删除', 'dlg-btn danger extra', () => { saves++; });
+        const field = createInput({value: 'fixture'}).control;
+        dialogs.openAIDialog('设置', [field], [cancel, save], {top: true}); field.focus();
+        check(save.className === 'dlg-btn danger extra' && cancel.className === 'dlg-btn', '保留额外布局类');
+        check(el.dialog.parentElement === document.body && overlayStack.size() === 1, '顶部弹窗只占一层');
+        field.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+        check(!saves && !overlayStack.size() && document.activeElement === launch, 'Esc 不提交且恢复焦点');
+        check(el.dialog.parentElement.id === 'fixture-home' && el.dialog.classList.contains('hidden'), '还原原始位置');
+    }, shellCss, html);
+});
