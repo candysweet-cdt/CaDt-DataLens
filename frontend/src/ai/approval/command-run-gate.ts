@@ -23,14 +23,14 @@ import {
     shellScriptPolicy,
 } from '../security/ai-command-rules.ts';
 import {decidePermission} from '../security/ai-permissions.ts';
-import {localEngineOf} from '../security/ai-auto-classifier.ts';
+import {CLASSIFIER_NOTE_TTL, localEngineOf} from '../security/ai-auto-classifier.ts';
 
 type SessionLike = any;
 type ToolMessageLike = any;
 
 export type AICommandGateDeps = {
-    /** 判定胶囊按会话归属投递（后台会话在跑命令时，别的会话不该冒出它的提示）。 */
-    note: (sessionId: string, text: string) => void;
+    /** 判定胶囊按会话归属投递（后台会话在跑命令时，别的会话不该冒出它的提示）；ttlMs > 0 时提示自动消失。 */
+    note: (sessionId: string, text: string, ttlMs?: number) => void;
     scopeOf: (session: SessionLike) => string;
     scopeRootOf: (session: SessionLike) => string;
     ensureProjectRules: (session?: SessionLike) => Promise<any>;
@@ -66,7 +66,7 @@ export type AICommandGate = {
 export function createAICommandGate(deps: AICommandGateDeps): AICommandGate {
     async function approve(session: SessionLike, toolMessage: ToolMessageLike, command: string, cwd: string, toolName: string, shell: string): Promise<any> {
         // 判定胶囊一律按会话归属投递：后台会话在跑命令时，别的会话不该冒出它的放行/转人工提示。
-        const note = (text: string) => deps.note(session && session.id, text);
+        const note = (text: string) => deps.note(session && session.id, text, CLASSIFIER_NOTE_TTL);
         const scope = deps.scopeOf(session);
         const rules = await deps.ensureProjectRules(session);
         // 显式 shell（pwsh / powershell / cmd）：命令是那个 shell 的脚本，argv 级分析看不见内容。与「解释器 + 内联代码」

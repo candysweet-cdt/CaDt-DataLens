@@ -24,8 +24,8 @@ export type AIAutoClassifierDeps = {
     sendChat?: ((id: string, cfg: any, messages: any[]) => any) | null;
     /** 撤在飞请求（真实现是 backend.AIStop）；缺省时超时/取消只做本地结算，不真停。 */
     stopChat?: (id: string) => void;
-    /** 判定中的状态栏提示（真实现是 noteForSession）。 */
-    note?: (sessionId: string, text: string) => void;
+    /** 判定中的状态栏提示（真实现是 noteForSession）；ttlMs > 0 时提示自动消失。 */
+    note?: (sessionId: string, text: string, ttlMs?: number) => void;
     /** 实时读配置（autoClassifier / autoClassifierModel / profiles / localClassifier* 全从这里取）。 */
     getConfig: () => any;
     /** 会话的模型引用：{profile, entry}（真实现是 sessionModelRef）。 */
@@ -60,6 +60,8 @@ export const AI_CLASSIFIER_PROMPT = [
 export const AI_CLASSIFIER_CACHE_LIMIT = 50;
 export const AI_CLASSIFIER_CACHE_TTL = 10 * 60 * 1000;
 export const AI_CLASSIFIER_TIMEOUT = 12000;
+// 判定 / 放行提示是过程反馈：8 秒后自动从消息流消失（放行来源仍记录在工具卡与操作留痕里）。
+export const CLASSIFIER_NOTE_TTL = 8000;
 
 /** 判定区 chip 文案：内置线性 → 「线性」；插件分类器 → 其注册短名（「端侧·」前缀由渲染层拼）。 */
 export function localEngineOf(local: any) {
@@ -117,7 +119,7 @@ export function createAIAutoClassifier(deps: AIAutoClassifierDeps) {
                 continue;
             }
             currentJob = job;
-            if (deps.note) deps.note(job.sessionId, 'AI 分类器判定中：' + job.command.replace(/\s+/g, ' ').slice(0, 80));
+            if (deps.note) deps.note(job.sessionId, 'AI 分类器判定中：' + job.command.replace(/\s+/g, ' ').slice(0, 80), CLASSIFIER_NOTE_TTL);
             job.timer = setTimeout(() => {
                 try { if (deps.stopChat) deps.stopChat(job.id); } catch (e) {}
                 settle(job, {allow: false, reason: '分类器超时'});

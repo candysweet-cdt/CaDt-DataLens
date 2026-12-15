@@ -161,6 +161,22 @@ test('普通提示只保留最近六条、流式条始终居底，上翻时不�
     } finally { restore(); }
 });
 
+test('带 ttl 的判定胶囊到点自动移除，未带 ttl 的系统提示保留', async () => {
+    const restore = replaceGlobal('document', {createElement: node});
+    try {
+        const messages = node();
+        const view = createAIMessageNotes({
+            current: () => ({id: 'A'}), messages: () => messages, stickBottomOn: () => false,
+            scrollToBottom: () => {},
+        });
+        view.showNote('系统提示');
+        view.showNote('AI 分类器判定中：ls', false, 5);
+        assert.deepEqual(messages.children.map((n: any) => n.textContent), ['系统提示', 'AI 分类器判定中：ls']);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        assert.deepEqual(messages.children.map((n: any) => n.textContent), ['系统提示']);
+    } finally { restore(); }
+});
+
 test('消息内容组合根：支线工具消息落在指定宿主并携带所属会话，归档只读索引不串主会话', () => {
     const restore = replaceGlobal('document', {createElement: node});
     try {

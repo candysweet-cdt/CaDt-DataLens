@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-    AI_CLASSIFIER_CACHE_TTL, AI_CLASSIFIER_TIMEOUT, createAIAutoClassifier, localEngineOf,
+    AI_CLASSIFIER_CACHE_TTL, AI_CLASSIFIER_TIMEOUT, CLASSIFIER_NOTE_TTL, createAIAutoClassifier, localEngineOf,
 } from '../../../src/ai/security/ai-auto-classifier.ts';
 
 function makeDeps(over = {}) {
@@ -20,7 +20,7 @@ function makeDeps(over = {}) {
             return Promise.resolve();
         },
         stopChat: (id) => calls.stopped.push(id),
-        note: (sessionId, text) => calls.notes.push({sessionId, text}),
+        note: (sessionId, text, ttlMs) => calls.notes.push({sessionId, text, ttlMs}),
         getConfig: () => ({autoClassifier: true, autoClassifierModel: '', profiles: [], localClassifierStrictness: 'standard'}),
         sessionModelRef: () => ({profile: {id: 'acc'}, entry: {id: 'm1'}}),
         configForProfile: () => ({model: 'x'}),
@@ -219,12 +219,13 @@ test('请求形态：无端侧结果时不带 local_classifier', async () => {
     assert.equal('local_classifier' in payload, false);
 });
 
-test('状态栏提示按会话归属，文案带命令摘要', async () => {
+test('状态栏提示按会话归属，文案带命令摘要，且带自动消失时长', async () => {
     const {deps, calls} = makeDeps();
     void createAIAutoClassifier(deps).classify({id: 's9'}, 'git   push  origin main', 'D:/ws');
     assert.equal(calls.notes.length, 1);
     assert.equal(calls.notes[0].sessionId, 's9');
     assert.match(calls.notes[0].text, /AI 分类器判定中：git push origin main/);
+    assert.equal(calls.notes[0].ttlMs, CLASSIFIER_NOTE_TTL, '判定中提示必须带 TTL，不能永久占消息流');
 });
 
 // ---------- 云端蒸馏门禁 ----------

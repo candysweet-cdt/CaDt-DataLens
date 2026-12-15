@@ -14,6 +14,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {scopeUpgradedToFull} from '../../../src/ai/security/ai-permissions.ts';
+import {CLASSIFIER_NOTE_TTL} from '../../../src/ai/security/ai-auto-classifier.ts';
 import {createAICommandGate} from '../../../src/ai/approval/command-run-gate.ts';
 
 console.debug = () => {};
@@ -23,8 +24,9 @@ const TOOL = {toolCallId: 't1', status: 'idle', content: ''};
 
 function makeGate(overrides = {}) {
     const calls = [];
+    const notes = [];
     const deps = Object.assign({
-        note: (sessionId, text) => calls.push('note:' + text),
+        note: (sessionId, text, ttlMs) => { notes.push({sessionId, text, ttlMs}); calls.push('note:' + text); },
         scopeOf: () => 'auto',
         scopeRootOf: () => 'D:/w',
         ensureProjectRules: async () => null,
@@ -43,7 +45,7 @@ function makeGate(overrides = {}) {
             return {approved: false, cancelled: true};
         },
     }, overrides);
-    return {calls, gate: createAICommandGate(deps)};
+    return {calls, notes, gate: createAICommandGate(deps)};
 }
 
 const run = (gate, command, opts: any = {}) =>
@@ -103,7 +105,7 @@ test('full 档直接放行', async () => {
 // ---------- ④ 端侧分类器：只对非脚本档有放行权 ----------
 
 test('端侧分类器放行（普通命令）', async () => {
-    const {gate, calls} = makeGate({
+    const {gate, calls, notes} = makeGate({
         autoClassifier: () => true,
         classifyLocal: async () => ({allow: true, score: 0.02, threshold: 0.15, sourceLabel: '线性', verdicts: {linear: 'allow'}}),
     });
@@ -111,6 +113,7 @@ test('端侧分类器放行（普通命令）', async () => {
     assert.deepEqual(out, {approved: true});
     assert.ok(calls.some((c) => c === 'auto:local-classifier'));
     assert.ok(calls.some((c) => c.startsWith('note:端侧分类器已放行')));
+    assert.ok(notes.length > 0 && notes.every((n) => n.ttlMs === CLASSIFIER_NOTE_TTL), '判定胶囊必须带自动消失时长');
 });
 
 test('脚本档：端侧判安全也不放行（交远程分类器）', async () => {

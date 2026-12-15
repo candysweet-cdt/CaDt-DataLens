@@ -121,7 +121,7 @@ export type ChatPorts = {
             estimateCurrentTokens: (...args: any[]) => any;
             getBuildAnchor: () => any;
             syncCtxCompactButton: () => void;
-            showNote: (text: string, isError?: boolean) => void;
+            showNote: (text: string, isError?: boolean, ttlMs?: number) => void;
             rememberPrompt: (id: any, bundle: any) => void;
         };
     };
@@ -252,7 +252,7 @@ export type ChatDomain = {
     contextSummaryText: (sessionOverride?: any) => Promise<string>;
     paintCtxPop: (session: any, systemText: string) => void;
     injectionStatusText: (meta: any) => string;
-    noteForSession: (sessionId: string, text: string, isError?: boolean) => void;
+    noteForSession: (sessionId: string, text: string, isError?: boolean, ttlMs?: number) => void;
     /** B14 消息窗口宿主：加载态 / 渲染窗口 / 上滑分页。 */
     renderSessionsLoading: () => void;
     renderWindowState: (session: any) => {start: number; len: number};
@@ -621,10 +621,10 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
     }
 
     // 后台会话（没被查看）的流事件不要往当前消息区塞提示，否则会串台。
-    function noteForSession(sessionId: string, text: string, isError?: boolean): void {
+    function noteForSession(sessionId: string, text: string, isError?: boolean, ttlMs?: number): void {
         const viewing = ports.currentSession();
         if (viewing && sessionId && viewing.id !== sessionId) return;
-        ports.ui.context.showNote(text, isError);
+        ports.ui.context.showNote(text, isError, ttlMs);
     }
 
     // ---------- 消息窗口宿主（B14 从 ai-panel.js 迁入） ----------

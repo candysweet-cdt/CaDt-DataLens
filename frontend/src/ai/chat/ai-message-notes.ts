@@ -80,7 +80,8 @@ export function createAIMessageNotes(deps: AIMessageNotesDeps) {
         if (note) note.remove();
     }
 
-    function showNote(text: any, isError?: any) {
+    // ttlMs > 0 时提示会自动消失：分类器判定这类过程胶囊只是瞬时反馈，不该永久占在消息流里。
+    function showNote(text: any, isError?: any, ttlMs?: any) {
         const messages = deps.messages();
         if (!messages) return;
         // 用户已上滚阅读时不强制拉底（判定胶囊/系统提示出现不该劫持滚动位置）：贴底态才跟随。
@@ -99,6 +100,11 @@ export function createAIMessageNotes(deps: AIMessageNotesDeps) {
         while (messages.querySelectorAll('.ai-note').length > 6) {
             const first = messages.querySelector('.ai-note');
             if (first) first.remove();
+        }
+        if (typeof ttlMs === 'number' && ttlMs > 0) {
+            const timer: any = setTimeout(() => { note.remove(); }, ttlMs);
+            // node 测试里别把进程拖住（与 ai-auto-classifier 的超时计时器同口径）
+            if (timer && typeof timer.unref === 'function') timer.unref();
         }
         if (stick) scrollToBottom(true);
     }

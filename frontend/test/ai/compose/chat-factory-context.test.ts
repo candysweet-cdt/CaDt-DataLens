@@ -151,13 +151,15 @@ test('contextSummaryText：指定会话时不读输入框附件', async () => {
     assert.deepEqual(attached, []);
 });
 
-test('noteForSession：只给当前查看会话塞提示，后台会话丢弃', () => {
+test('noteForSession：只给当前查看会话塞提示，后台会话丢弃，ttl 透传', () => {
     const notes = [];
-    const {domain} = makeDomain({ctx: {showNote: (text, isError) => notes.push([text, isError])}});
+    const {domain} = makeDomain({ctx: {showNote: (text, isError, ttlMs) => notes.push([text, isError, ttlMs])}});
     domain.noteForSession('s2', '后台', true);
     assert.deepEqual(notes, []);
     domain.noteForSession('s1', '前台', false);
-    assert.deepEqual(notes, [['前台', false]]);
+    assert.deepEqual(notes, [['前台', false, undefined]]);
+    domain.noteForSession('s1', '判定提示', false, 8000);
+    assert.deepEqual(notes.at(-1), ['判定提示', false, 8000]);
 });
 
 test('injectionStatusText：无 meta 给占位，有 meta 拼四段状态', () => {
