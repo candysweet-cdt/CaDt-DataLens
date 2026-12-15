@@ -130,13 +130,13 @@ func (s *Service) dispatch(n *ledger, r request, owner string, out *reply) error
 	f := s.active[out.TaskID]
 	f.managed = true
 	f.tools = projectTools(r.Tools, f.task)
-	f.prompt[0].Content += " 你是调度者。执行类动作一律通过 spawn_agent 委派一个明确目标。可在同一轮并行派出多个独立任务，完成报告会自动送回。不得代批、变更账号、扩大范围；需用户决定时用 ask_user。没有派发能力时只做普通对话。"
+	f.prompt[0].Content += " 你是调度者。执行类动作一律通过 spawn_agent 委派一个明确目标。可在同一轮并行派出多个独立任务，完成报告会自动送回。不得代批、变更账号、扩大范围。能自行判断的直接决定并告知；只有确实缺少关键信息或需要用户做不可逆选择时才用 ask_user，不要为确认范围反复追问。没有派发能力时只做普通对话。"
 	if len(f.tools) > 0 {
 		names := []string{}
 		for _, d := range f.tools {
 			names = append(names, d.Name)
 		}
-		f.prompt[0].Content += " 本次可申请的子任务能力：" + strings.Join(names, "，") + "。独立网页且未选项目时 target 为 browser。"
+		f.prompt[0].Content += " 本次可申请的子任务能力：" + strings.Join(names, "，") + "。未选项目时是全局范围（target 为 global），也可以用 target 为 browser 派独立网页子任务。"
 	}
 	s.schedule(out.TaskID)
 	return nil
@@ -180,6 +180,9 @@ func (s *Service) drive(id string, f *flight) {
 			return
 		}
 		for _, g := range t.Targets {
+			if isGlobalGrant(g) {
+				continue
+			}
 			if !slices.Contains(n.Grants, g) || g.check() != nil {
 				s.failTree(t.Root, "项目离线或授权变化，请重新确认")
 				return

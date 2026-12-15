@@ -37,6 +37,9 @@ func readRules(d *os.Root) (json.RawMessage, error) {
 	return raw, nil
 }
 func checkedPolicy(g grant, call aitransport.ToolCall) (json.RawMessage, error) {
+	if isGlobalGrant(g) {
+		return checkedGlobalPolicy(g, call)
+	}
 	d, err := os.OpenRoot(g.Root)
 	if err != nil {
 		return nil, errors.New("无法打开目标项目")

@@ -45,7 +45,7 @@ func (s *Service) browser(r request, owner string, out *reply) error {
 				}
 			}
 		}
-		if r.Target != "browser" {
+		if r.Target != "browser" && !isGlobalID(r.Target) {
 			if _, err := n.targets([]string{r.Target}); err != nil {
 				return err
 			}

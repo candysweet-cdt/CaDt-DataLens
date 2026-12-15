@@ -38,9 +38,9 @@ func projectTools(input []aitransport.ToolDef, t task) []aitransport.ToolDef {
 	return out
 }
 func controlTools(t task, delegation bool) []aitransport.ToolDef {
-	defs := []aitransport.ToolDef{{Name: "ask_user", Description: "Ask a decision as a question with a few short choices. Never an approval.", Parameters: json.RawMessage(`{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}},"required":["question"]}`)}}
+	defs := []aitransport.ToolDef{{Name: "ask_user", Description: "Ask the user one short decision with optional choices. Only for missing information that blocks progress; decide and tell the user for everything else. Never an approval.", Parameters: json.RawMessage(`{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}},"required":["question"]}`)}}
 	if t.Parent == "" && delegation {
-		defs = append(defs, aitransport.ToolDef{Name: "spawn_agent", Description: "Delegate one bounded assignment to one selected target ID. A single call can contain several independent spawns. Reports arrive automatically. The exact model is locked by the user. Use read unless editing was explicitly requested. No further delegation.", Parameters: json.RawMessage(`{"type":"object","properties":{"target":{"type":"string"},"task":{"type":"string"},"preset":{"type":"string","enum":["read","edit","browser"]}},"required":["target","task","preset"]}`)})
+		defs = append(defs, aitransport.ToolDef{Name: "spawn_agent", Description: "Delegate one bounded assignment to one selected target ID. Default global scope uses target global; a browser-only assignment uses target browser. A single call can contain several independent spawns. Reports arrive automatically. The exact model is locked by the user. Use read unless editing was explicitly requested. No further delegation.", Parameters: json.RawMessage(`{"type":"object","properties":{"target":{"type":"string"},"task":{"type":"string"},"preset":{"type":"string","enum":["read","edit","browser"]}},"required":["target","task","preset"]}`)})
 		defs = append(defs, coordinationTools()...)
 	}
 	if t.Browser && t.Parent != "" {
@@ -115,6 +115,9 @@ func (s *Service) spawn(n *ledger, t *task, f *flight, raw string) error {
 			continue
 		}
 		count++
+		if isGlobalID(a.Target) {
+			continue
+		}
 		if job.live() && job.has(a.Target) && (a.Preset == "edit" || job.Targets[0].Scope == "edit") {
 			return denied("同一项目有编辑任务在途")
 		}
@@ -126,16 +129,21 @@ func (s *Service) spawn(n *ledger, t *task, f *flight, raw string) error {
 	if t.AgentRoute != nil {
 		child.Route = *t.AgentRoute
 	}
-	if a.Preset == "browser" && t.Browser {
+	browserOnly := false
+	if a.Preset == "browser" {
+		if !t.Browser {
+			return denied("本次未申请专属网页")
+		}
 		child.Browser = true
 		child.WebActions = t.WebActions
-		if len(t.Targets) == 0 && a.Target != "browser" {
-			return denied("本次只授权无项目专属网页")
-		}
+		browserOnly = a.Target == "browser"
 	} else if a.Preset != "read" && a.Preset != "edit" {
 		return denied("未选定该能力")
 	}
-	if len(t.Targets) > 0 {
+	if !browserOnly {
+		if len(t.Targets) == 0 {
+			return denied("未选择目标")
+		}
 		i := slices.IndexFunc(t.Targets, func(g grant) bool { return g.ID == a.Target })
 		if i < 0 {
 			return denied("目标不在本次范围")
@@ -145,8 +153,6 @@ func (s *Service) spawn(n *ledger, t *task, f *flight, raw string) error {
 			return denied("目标为只读")
 		}
 		child.Targets = []grant{g}
-	} else if !child.Browser {
-		return denied("未选择目标")
 	}
 	tools := projectTools(f.tools, child)
 	tools = slices.DeleteFunc(tools, func(d aitransport.ToolDef) bool {

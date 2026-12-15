@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import {createAIToolDefs} from '../../src/ai/tools/ai-tool-defs.ts';
 import assert from 'node:assert/strict';
-import {catalog,checkAction,execution,stewardTarget} from '../../src/ai/steward/context.ts';
+import {catalog,checkAction,execution,globalTarget,stewardTarget} from '../../src/ai/steward/context.ts';
 import type {Grant,Host,Snapshot,Task,Tool} from '../../src/ai/steward/context.ts';
-import {createRunner,preview} from '../../src/ai/steward/runner.ts';
+import {createRunner,offeredTools,preview} from '../../src/ai/steward/runner.ts';
 import {browserPort} from '../../src/ai/steward/browser.ts';
 import {localCommand} from '../../src/ai/steward/local-command.ts';
 
@@ -33,6 +33,29 @@ test('global persona has no implicit filesystem, even if the window has a projec
     assert.throws(()=>execution(task,{...a,root:''}));
     assert.deepEqual(catalog({toolsForScope},task,new Map([['browser',web]])).map(t=>t.name),['browser_snapshot']);
     assert.deepEqual(catalog({toolsForScope},task,new Map()),[]);
+});
+test('global default target allows disk paths but denies system directories',()=>{
+    const g=globalTarget('C:/Users/me');
+    const s=execution(task,g);
+    assert.equal(s[stewardTarget].global,true);
+    assert.equal(s.workspace,'C:/Users/me');
+    assert.equal(s.scope,'edit');
+    const host={getWindowWorkspaceForScope:()=> 'D:/unrelated'};
+    assert.doesNotThrow(()=>checkAction(host,s,'read_file',{path:'D:/Games/PhantomBladeZero/a.txt'}));
+    assert.doesNotThrow(()=>checkAction(host,s,'read_file',{path:'C:/Users/me/notes.txt'}));
+    assert.throws(()=>checkAction(host,s,'read_file',{path:'C:/Windows/System32/cmd.exe'}),/不允许/);
+    assert.throws(()=>checkAction(host,s,'write_file',{path:'C:/Program Files/x/a.txt'}),/不允许/);
+    assert.throws(()=>checkAction(host,s,'glob',{pattern:'*',path:'C:/'}),/不允许/);
+    assert.throws(()=>checkAction(host,s,'run_command',{command:'dir C:\\\\Windows'}),/不允许/);
+    assert.throws(()=>checkAction(host,s,'app_control',{action:'get_editor',params:{target:'C:/Windows/win.ini'}}),/不允许/);
+    assert.doesNotThrow(()=>checkAction(host,s,'app_control',{action:'get_editor',params:{target:'D:/x/README.md'}}));
+    const state:Snapshot={owner:'w',identity:{name:'T',id:'i',sessionId:'s'},revision:1,grants:[],notes:[],
+        browser:'',tasks:[],models:[route],binding:route,limits:{parallel:3,children:3,rounds:8,tokens:120000,daily:48}};
+    const previewHost={toolsForScope} as unknown as Host;
+    const names=offeredTools(previewHost,state,[],false,'',false,'C:/Users/me').map(t=>t.name);
+    assert.ok(names.includes('read_file')&&names.includes('edit_file'),'global default should offer file tools');
+    assert.ok(!names.includes('browser_snapshot'),'browser tools stay opt-in');
+    assert.ok(offeredTools(previewHost,state,[],true,'',false,'C:/Users/me').map(t=>t.name).includes('browser_snapshot'));
 });
 test('explicit facades keep separate grants and use the actual dynamic registry',()=>{
     const x=execution(task,a),y=execution(task,b);

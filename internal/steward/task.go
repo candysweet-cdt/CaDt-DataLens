@@ -126,9 +126,17 @@ func (s *Service) begin(n *ledger, r request, owner string, out *reply) error {
 	}
 	ids := slices.Clone(r.Targets)
 	slices.Sort(ids)
-	gs, err := n.targets(ids)
-	if err != nil {
-		return err
+	// 未勾选项目时默认使用全局范围：不要求先登记工作区；系统/受保护目录由
+	// checkedGlobalPolicy 与前端路径解析共同拦截。
+	var gs []grant
+	var err error
+	if len(ids) == 0 {
+		gs = []grant{globalGrant()}
+	} else {
+		gs, err = n.targets(ids)
+		if err != nil {
+			return err
+		}
 	}
 	if len(gs) > 16 {
 		return errors.New("单次最多选择 16 个项目")
@@ -138,6 +146,10 @@ func (s *Service) begin(n *ledger, r request, owner string, out *reply) error {
 			return errors.New("此窗口已有任务执行中")
 		}
 		for _, g := range gs {
+			// 全局范围是整套默认目标，不按单一项目串行；每次工具调用仍有逐项确认。
+			if isGlobalGrant(g) {
+				continue
+			}
 			if f.has(g.ID) && g.Scope != "read" {
 				return errors.New("目标有编辑任务在途，请先核实其结果")
 			}
@@ -256,6 +268,9 @@ func (s *Service) advance(ctx context.Context, r request, owner string, out *rep
 		return s.stop(n, t, "指定账号或模型不可用，已暂停")
 	}
 	for _, g := range t.Targets {
+		if isGlobalGrant(g) {
+			continue
+		}
 		if !slices.Contains(n.Grants, g) || g.check() != nil {
 			return s.stop(n, t, "目标已移除或已变化，未继续")
 		}

@@ -305,11 +305,12 @@ import {createAISidechat} from './chat/ai-sidechat.ts';
 import {forkMessages, forkSettings} from './session/ai-session-fork.ts';
 import {createAISessionSend} from './session/ai-session-send.ts';
 import {createSteward} from './steward/panel.ts';
-import {stewardTarget} from './steward/context.ts';
+import {dangerousGlobalPath, isGlobalTarget, stewardTarget} from './steward/context.ts';
 import {createAIPlanCleanup} from './session/ai-plan-cleanup.ts';
 import {createAICompactPolicy} from './session/ai-compact-policy.ts';
 import {mcpNotesBlock} from './tools/ai-mcp.ts';
 import {createAIDesktopControl, DESKTOP_MCP_SERVER, DESKTOP_AVAILABILITY, desktopAvailability, desktopAvailabilityMessage} from './tools/ai-desktop-control.ts'; // summary 随动作半迁走（B39）
+import {createDesktopEmergencyNotifier} from './tools/ai-desktop-emergency.ts';
 // 这四个 MCP 辅助函数由 toolsDomain 提供（compose/tools-factory.ts），主文件不再直接使用。
 
 import {
@@ -742,7 +743,7 @@ export function createAIPanel(options: AIPanelOptions) {
             schedule: (fn, ms) => setTimeout(fn, ms),
         },
         gate: {
-            note: (id, text) => noteForSession(id, text), scopeRootOf: (session) => sessionScopeRoot(session),
+            note: (id, text, ttlMs) => noteForSession(id, text, undefined, ttlMs), scopeRootOf: (session) => sessionScopeRoot(session),
             ensureProjectRules: (session) => ensureProjectRules(false, session),
             managedEnvVarNames: () => managedEnvVarNames(),
             matchCommandApproval: (session, cmd, cwd) => matchCommandApproval(session, cmd, cwd),
@@ -2453,6 +2454,18 @@ export function createAIPanel(options: AIPanelOptions) {
     }
 
     function aiResolveScopePath(value: any, session: any) {
+        const target = session?.[stewardTarget];
+        if (isGlobalTarget(target)) {
+            // 管家全局范围：绝对路径不受工作区限制（系统/受保护目录除外）；相对路径
+            // 以主目录为基准。Go 侧 checkedGlobalPolicy 会在每次调用前再核一遍。
+            const base = aiTextOf(target.root) || '';
+            const rel = aiTextOf(value).trim() || '.';
+            const absolute = aiIsAbsolutePath(rel);
+            if (!absolute && !base) throw new Error('全局范围下没有主目录，请提供绝对路径');
+            const path = absolute ? aiNormalizePath(rel) : aiNormalizePath(aiJoinPath(base, rel));
+            if (dangerousGlobalPath(path)) throw new Error('全局范围不允许访问系统或受保护目录：' + path);
+            return path;
+        }
         const root = sessionScopeRoot(session || currentSession()) || '';
         const rel = aiTextOf(value).trim() || '.';
         const absolute = aiIsAbsolutePath(rel);
@@ -3077,7 +3090,7 @@ export function createAIPanel(options: AIPanelOptions) {
             providerHost: (...args: Parameters<typeof toolsFunctions.externalProviderHost>) => toolsFunctions.externalProviderHost(...args),
         },
         plugin: {toolsMod: pluginToolsMod, auth: (...args: Parameters<typeof pluginToolAuth>) => pluginToolAuth(...args)},
-        desktop: {mod: desktopMod, attachScreenshot: (...args: Parameters<typeof attachDesktopScreenshot>) => attachDesktopScreenshot(...args)},
+        desktop: {mod: desktopMod, hold: registerPendingApproval, flash, attachScreenshot: (...args: Parameters<typeof attachDesktopScreenshot>) => attachDesktopScreenshot(...args)},
         deliverAgentNotice: (...args: Parameters<typeof deliverAgentNotice>) => deliverAgentNotice(...args),
         sessionScopeRoot: (...args: Parameters<typeof sessionScopeRoot>) => sessionScopeRoot(...args),
         aiPathKey: (...args: Parameters<typeof aiPathKey>) => aiPathKey(...args),
@@ -3136,6 +3149,8 @@ export function createAIPanel(options: AIPanelOptions) {
         'set_capability_backends', 'add_external_preset', 'set_bridge_config',
         'set_external_options', 'sync_preset_catalog',
         'list_mcp_samples', 'install_mcp_sample',
+        // 内置桌面执行器操控（开启 / 停止 / 重启 / 状态）
+        'desktop_worker',
         // 旧名（v2）：静默别名
         'get_mcp_servers', 'set_mcp_server', 'delete_mcp_server',
     ];
@@ -5519,6 +5534,15 @@ export function createAIPanel(options: AIPanelOptions) {
     });
     const execMemberTool = (name: any, argsJson: any, workspace: any) => groupMemberTools.execMemberTool(name, argsJson, workspace);
 
+    // 桌面执行器急停 / 异常停止：立即退出控制模式、给会话投递应用消息、通知用户（去重在模块内）。
+    const desktopEmergency = createDesktopEmergencyNotifier({
+        liveSessionIds: () => desktopMod.snapshot().sessions.map((id: any) => String(id)),
+        sessionById: (id: string) => sessionById(id),
+        release: (session: any) => releaseDesktopControl(session),
+        notifySession: (session: any, notice: any) => deliverAgentNotice(session, notice),
+        notifyDesktop: (options: any) => notifyDesktop(options),
+        flash: (text: string, isError?: boolean) => flash(text, isError),
+    });
 
     // 三个会话 / 工作区只读查询（bridge*）、会话命令、新建命令与编排执行会话这四组的装配，都在上文的 createSessionActionsDomain
     // （compose/session-actions-factory.ts，B4）。构造点在返回对象之前即可（模块只读不写状态、事实全部调用时现取），因此统一提前装配。
@@ -5689,6 +5713,8 @@ export function createAIPanel(options: AIPanelOptions) {
             // 快照带 windows server 的 state / lastError：桌面控制文案要跟着变（启动中 →
             // connected / failed），不刷新就会一直按旧结论误导用户。
             void refreshDesktopAvailability();
+            // 用户按 Ctrl+Alt+F10 急停 / 执行器异常停止：立即退出控制模式、通知使用中的会话与用户。
+            try { desktopEmergency.handleSnapshot(snapshot); } catch (e) { console.warn('桌面急停收尾失败', e); }
         },
         handleDesktopGrantEvent: (payload: any) => {
             if (payload?.enabled === false && payload.sessionId) releaseDesktopControl({id: payload.sessionId});

@@ -1,5 +1,5 @@
 import {aiNowId} from '../core/ai-constants.ts';
-import {catalog, checkAction, execution, running, stewardTarget} from './context.ts';
+import {catalog, checkAction, execution, globalTarget, running, stewardTarget} from './context.ts';
 import type {Work} from './context.ts';
 import type {Ask, Call, Command, Grant, Host, Snapshot, Task, Tool} from './context.ts';
 import type {browserPort} from './browser.ts';
@@ -89,6 +89,11 @@ export function createRunner(host:Host,rpc:Command,snapshot:()=>Snapshot,ask:Ask
         });
         if(!eligible.length)throw new Error('可用的工具或目标已经变更');
         const args=JSON.parse(call.arguments);
+        // 系统/受保护目录在这里就拒绝，不先让用户确认一个必然被拒的目标。
+        for(const g of eligible){
+            const s=sessions.get(g.id);
+            if(s)checkAction(host,s,call.name,args);
+        }
         const decision=await ask({title:'确认目标 · '+call.name,detail:
             (task.answer ? task.answer+'\n' : '')+safeText(JSON.stringify(args,null,2)),
             targets:eligible,label:'核对并继续',deny:'拒绝此操作'});
@@ -145,13 +150,14 @@ export function createRunner(host:Host,rpc:Command,snapshot:()=>Snapshot,ask:Ask
 
 // Tool definitions are only offers. Execution re-reads the target and
 // permission rules at permit, at the actual call and at native approval.
-export function offeredTools(host:Host,state:Snapshot,targets:string[],web:boolean,agentRoute:string,webActions=false) {
+export function offeredTools(host:Host,state:Snapshot,targets:string[],web:boolean,agentRoute:string,webActions=false,homeRoot='') {
     const grants=state.grants.filter(g=>targets.includes(g.id));
     const route=state.candidates?.find(c=>c.key===agentRoute)||state.binding;
     if(!route)return [];
-    const t:Task={id:'preview',at:0,route,user:'',answer:'',status:'queued',targets:grants,rounds:0,tokens:0,browser:web,webActions,evidence:[]};
+    // 未勾选任何项目 = 默认全局范围（整台电脑；系统/受保护目录另由权限层拦截）。
+    const list=grants.length?grants:[globalTarget(homeRoot)];
+    const t:Task={id:'preview',at:0,route,user:'',answer:'',status:'queued',targets:list,rounds:0,tokens:0,browser:web,webActions,evidence:[]};
     const sessions=new Map<string,any>();
-    for(const g of grants)sessions.set(g.id,execution(t,g));
-    if(web&&!grants.length)sessions.set('browser',execution(t,webTarget(webActions)));
+    for(const g of list)sessions.set(g.id,execution(t,g));
     return catalog(host,t,sessions);
 }

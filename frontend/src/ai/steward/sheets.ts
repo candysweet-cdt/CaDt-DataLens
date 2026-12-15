@@ -126,7 +126,10 @@ export function tasksSheet(body:HTMLElement,s:Snapshot,act:Action,change:Change,
             meta(t.route.label+' / '+t.route.model+' · '+t.rounds+' 轮 · '+t.tokens+' tokens'+
                 (children.length?' · 含子任务 '+all:'')+' · '+new Date(t.at).toLocaleString()));
         for(const e of t.steps||[])details.append(meta(e.kind+' · '+e.ref));
-        for(const e of t.evidence||[])details.append(meta(e.name+' · '+(t.targets.find(g=>g.id===e.target)?.root||'专属网页')+' · '+(statuses[e.state]||e.state)));
+        for(const e of t.evidence||[]){
+            const target=t.targets.find(g=>g.id===e.target);
+            details.append(meta(e.name+' · '+(target?(target.id==='global'?'全局':target.root):'专属网页')+' · '+(statuses[e.state]||e.state)));
+        }
         for(const a of attempts.filter(a=>(a.agentId||a.rootTaskId)===t.id)){
             details.append(meta(new Date(a.ts).toLocaleTimeString()+' · '+a.callKind+' · '+a.model+' · '+a.requestState+' · '+(a.known?a.charged+' tokens':'预留 '+a.charged)));
         }

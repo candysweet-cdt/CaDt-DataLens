@@ -4,6 +4,11 @@
     margin:var(--sp-3) var(--sp-4);padding:var(--sp-3) var(--sp-4);min-height:36px;
     background:transparent;color:var(--text);border:1px solid transparent;
     border-radius:var(--r-md);font-size:var(--fs-13);text-align:left;justify-content:flex-start;
+    flex:none;
+}
+/* 入口在会话列表滚动区里时与列表项左右对齐（列表自带内边距），不额外加外边距、不被 flex 压缩。 */
+.ai-session-list > .st-sidebar-entry.dlg-btn {
+    width:100%;margin:var(--sp-2) 0 var(--sp-4);box-sizing:border-box;
 }
 .st-entry-caption {margin-inline-start:auto;color:var(--muted);font-size:var(--fs-12)}
 .st-editor-pane.active {display:flex;min-width:0;min-height:0}

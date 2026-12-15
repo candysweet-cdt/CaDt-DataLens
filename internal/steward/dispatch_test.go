@@ -64,6 +64,8 @@ func (dotScript) StreamResponse(ctx context.Context, _ context.CancelCauseFunc, 
 				emit(aitransport.EventToolCall, aitransport.ToolCallPayload{Id: id, Index: i, CallId: g.ID, Name: "spawn_agent", ArgsDelta: string(b)})
 			}
 		}
+	case "global spawn":
+		tool("spawn_agent", map[string]string{"target": "global", "task": "read example", "preset": "read"})
 	case "read example":
 		tool("read_file", map[string]string{"path": "README.md"})
 	case "alpha", "beta":

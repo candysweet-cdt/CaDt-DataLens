@@ -41,10 +41,28 @@ export function createSteward(host:Host){
     const chat=el('div','st-scroll st-chat');
     // A splitter or window resize reflows messages without an incoming event.
     // Keep the last reply in view only if the reader was already at the bottom.
+    // 非活动标签页里 chat 的 clientHeight 为 0：此时不能按 0 宽高推算位置，否则会把
+    // 滚动条重置到顶部；记下意图与上次位置，等重新可见时由 ResizeObserver 恢复。
     let followEnd=true;
-    chat.addEventListener('scroll',()=>{if(chat.clientHeight)followEnd=chat.scrollHeight-chat.clientHeight-chat.scrollTop<32});
+    let lastTop=0;
+    let pendingScroll:number|null=null;
+    let pendingFollow=false;
+    let freshAttach=true;
+    chat.addEventListener('scroll',()=>{
+        // 隐藏期间浏览器钳位触发的滚动事件不是用户意图，恢复完成前不更新贴底状态。
+        if(!chat.clientHeight||pendingScroll!==null)return;
+        lastTop=chat.scrollTop;
+        followEnd=chat.scrollHeight-chat.clientHeight-chat.scrollTop<32;
+    });
     const resize=typeof ResizeObserver==='undefined'?null:new ResizeObserver(()=>{
-        if(followEnd&&chat.clientHeight)chat.scrollTop=chat.scrollHeight;
+        if(!chat.clientHeight)return;
+        if(pendingScroll!==null){
+            chat.scrollTop=pendingFollow?chat.scrollHeight:pendingScroll;
+            pendingScroll=null;pendingFollow=false;
+        }else if(followEnd){
+            chat.scrollTop=chat.scrollHeight;
+        }
+        lastTop=chat.scrollTop;
     });
     const composer=el('footer','st-compose');
     const feedback=el('div','st-error');
@@ -64,7 +82,16 @@ export function createSteward(host:Host){
     const runners=new Map<string,ReturnType<typeof createRunner>>();
     const waiting=new Set<string>();
     let snapshot:Snapshot,models:Model[]=[],candidates:Model[]=[],work:Work[]=[];
+    let homeRoot='';
     let section='',agentRoute='',signature='';
+    async function ensureHome(){
+        if(homeRoot)return;
+        try{
+            homeRoot=String(await (host.backend?.AIHomeDir ? host.backend.AIHomeDir() : '')||'');
+        }catch{
+            // 主目录只是全局范围下相对路径的基准；读取失败不阻断发送，模型仍可用绝对路径。
+        }
+    }
     let webActions=false,useBrowser=false,visible=false,sending=false,refreshing=false;
     let sentSeq=0,seenSeq=0;
     let previousFocus:HTMLElement|null=null;
@@ -177,7 +204,7 @@ export function createSteward(host:Host){
             const review=el('section','st-review');
             review.setAttribute('aria-live','polite');
             const choice=info.targets?createSelect({title:'此操作的目标',options:info.targets.map(g=>({
-                label:(g.root||'专属网页')+' · '+(g.scope==='edit'?'编辑需审批':'只读'),value:g.id,
+                label:(g.id==='global'?'全局':(g.root||'专属网页'))+' · '+(g.scope==='edit'?'编辑需审批':'只读'),value:g.id,
             }))}):undefined;
             let done=false;
             const settle=(yes:boolean)=>{
@@ -239,7 +266,7 @@ export function createSteward(host:Host){
         if(!models.length)body.append(detail('请先在 AI 设置中添加账号及模型，再回到这里选择。'));
         if(snapshot.binding && !models.some(m=>m.key===snapshot.binding!.key))
             body.append(detail('原绑定已失效。请在上方重新选择。'));
-        body.append(el('h3','','工作区授权'),detail('不默认使用当前目录。选择文件夹登记后，每次发送还需勾选目标。'),
+        body.append(el('h3','','工作区授权'),detail('不勾选项目时默认全局范围（整台电脑；系统与受保护目录除外）。登记文件夹后可收窄为只读或审批编辑。'),
             row(btn('添加只读项目',addGrant('read')),btn('添加可编辑项目',addGrant('edit'))));
         for(const g of snapshot.grants)body.append(row(detail((g.scope==='edit'?'审批编辑 · ':'只读 · ')+g.root),
             btn('撤权',()=>change('revoke',{id:g.id}))));
@@ -266,7 +293,7 @@ export function createSteward(host:Host){
         body.append(rollback);
     }
     function scopeItems(){
-        body.append(detail('仅用于下一次交办。未选择时不使用任何项目。'));
+        body.append(detail('仅用于下一次交办。未勾选项目时默认全局范围（整台电脑；系统与受保护目录除外）。'));
         body.append(detail('本机指令：/记住 内容、/提醒 YYYY-MM-DD HH:mm 内容、/称呼 名字。不会发送给模型。'));
         for(const g of snapshot.grants)body.append(toggle((g.scope==='edit'?'审批编辑 · ':'只读 · ')+g.root,
             selected.has(g.id),on=>{if(on)selected.add(g.id);else selected.delete(g.id);summary()}));
@@ -304,7 +331,7 @@ export function createSteward(host:Host){
         for(const id of notes)if(!snapshot.notes.some(n=>n.id===id&&!n.deleted&&!n.archived))notes.delete(id);
         if(!snapshot.browser){useBrowser=false;webActions=false}
         const bits=[];
-        if(selected.size)bits.push(selected.size+' 个项目');
+        if(selected.size)bits.push(selected.size+' 个项目');else bits.push('全局');
         if(useBrowser)bits.push(webActions?'网页交互 · 逐项确认':'查看网页');
         if(notes.size)bits.push(notes.size+' 条记忆');
         if(agentRoute)bits.push('子任务：'+(candidates.find(c=>c.key===agentRoute)?.model||'请重新选择模型'));
@@ -317,8 +344,10 @@ export function createSteward(host:Host){
         const node=el('section','st-ask');
         node.setAttribute('aria-label','待答：'+t.user);
         node.dataset.question=q.id;
-        if(t.parent&&snapshot.tasks.filter(c=>c.parent===t.parent&&c.prompt).length>1)
-            node.append(detail(t.targets[0]?.root||t.user));
+        if(t.parent&&snapshot.tasks.filter(c=>c.parent===t.parent&&c.prompt).length>1){
+            const target=t.targets[0];
+            node.append(detail(target?(target.id==='global'?'全局':target.root):t.user));
+        }
         node.append(el('strong','',q.text));
         if(q.handoff){
             if(t.host!==snapshot.owner)node.append(detail('请在原窗口接管。'));
@@ -365,11 +394,17 @@ export function createSteward(host:Host){
             const child=snapshot.tasks.find(c=>c.id===q.reportId&&c.parent===t.id&&c.route.key!==t.route.key&&c.status==='done');
             if(child)node.insertBefore(el('pre','st-dot-detail',child.answer),choices);
         }
+        // 待答不是硬性阻断：跳过即停止本次任务并撤回问题，避免「x 项待答」无限挂起。
+        const skip=btn('跳过并停止',()=>change('stop-tree',{id:t.id}));
+        skip.classList.add('st-other');skip.title='不回答这个问题，停止本次任务';
+        node.append(skip);
         parent.append(node);
     }
     function transcript(){
-        const follow=chat.scrollHeight-chat.clientHeight-chat.scrollTop<52;
-        const prior=chat.scrollTop;
+        // 隐藏（非活动标签页）时 clientHeight/scrollHeight 为 0，不能据此判定贴底。
+        const measurable=chat.clientHeight>0;
+        const follow=measurable?(freshAttach||chat.scrollHeight-chat.clientHeight-chat.scrollTop<52):followEnd;
+        const prior=measurable?chat.scrollTop:lastTop;
         const focus=document.activeElement instanceof HTMLInputElement?document.activeElement:null;
         const fid=focus?.dataset.ask;
         const blocks:{at:number;node:HTMLElement}[]=[];
@@ -425,7 +460,15 @@ export function createSteward(host:Host){
             field?.focus({preventScroll:true});
             if(focus)field?.setSelectionRange(focus.selectionStart,focus.selectionEnd);
         }
-        chat.scrollTop=follow?chat.scrollHeight:prior;
+        if(measurable){
+            chat.scrollTop=follow?chat.scrollHeight:prior;
+            freshAttach=false;
+            pendingScroll=null;pendingFollow=false;
+            followEnd=follow;
+            lastTop=chat.scrollTop;
+        }else{
+            pendingScroll=prior;pendingFollow=follow;
+        }
     }
     function focusPrompt(question?:string){
         if(section)leave();
@@ -506,7 +549,8 @@ export function createSteward(host:Host){
         if(!models.some(m=>m.key===snapshot.binding?.key)){go('设置');return}
         const targets=[...selected],memory=[...notes],web=useBrowser,route=agentRoute;
         const requestId=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
-        const tools=offeredTools(host,{...snapshot,candidates},targets,web,route,webActions);
+        await ensureHome();
+        const tools=offeredTools(host,{...snapshot,candidates},targets,web,route,webActions,homeRoot);
         const payload={requestId,value:user,targets,memory,useBrowser:web,webActions,tools,agentRoute:route,id:snapshot.binding?.key};
         sending=true;summary();
         try{
@@ -562,13 +606,24 @@ export function createSteward(host:Host){
     }
     const view={element:root,attach(){
         visible=true;section='';shade.hidden=true;chat.inert=false;composer.inert=false;nav.inert=false;
+        freshAttach=true;pendingScroll=null;pendingFollow=false;followEnd=true;
         resize?.observe(chat);
+        void ensureHome();
         void refresh(true).then(()=>{if(!visible)return;render();if(snapshot&&!snapshot.binding)go('设置')});
     },detach(){resize?.disconnect();visible=false;modal.close();section='';shade.hidden=true}};
     function mount(){
-        const anchor=document.querySelector('#ai-sessions-panel .sb-head');
-        if(!anchor||entry.isConnected)return;
-        anchor.after(entry);
+        const panel=document.querySelector('#ai-sessions-panel');
+        if(!panel||entry.isConnected)return;
+        // 入口放进会话列表滚动区顶部，随列表一起滚动；整树重建时由 ai-session-list.ts
+        // 按 data-ai-list-head 标记保留并放回队首。
+        const list=panel.querySelector('#ai-session-list');
+        const actions=panel.querySelector('#ai-session-actions');
+        if(list){
+            entry.dataset.aiListHead='1';
+            list.prepend(entry);
+        }else if(actions)actions.after(entry);
+        else panel.querySelector('.sb-head')?.after(entry);
+        void ensureHome();
         void refresh();
         const interval=setInterval(()=>{void refresh()},2000);
         window.addEventListener('pagehide',()=>{
