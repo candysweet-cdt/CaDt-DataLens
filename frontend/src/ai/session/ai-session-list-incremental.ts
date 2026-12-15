@@ -16,6 +16,7 @@
 import {aiFormatSessionTime} from '../core/ai-constants.ts';
 import {spinPhaseDelayMs} from '../core/ai-spin.ts';
 import {iconSvg} from '../../core/icons.ts';
+import {IconButton} from '../../core/ui/public.ts';
 import {isTransientSession} from './ai-session-scope.ts';
 import {
     orderSessionsWithOrchestration,
@@ -257,12 +258,9 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
 
     /** 后台轮次的停止按钮（hover 才显形；点击由宿主的容器级委托处理）。 */
     function buildStopButton(): HTMLElement {
-        const stopBtn = document.createElement('button');
-        stopBtn.type = 'button';
-        stopBtn.className = 'ai-session-stop';
-        stopBtn.dataset.tip = '停止这个会话的运行';
-        stopBtn.setAttribute('aria-label', '停止会话运行');
-        stopBtn.innerHTML = iconSvg('stop', 12);
+        const stopBtn = IconButton({icon: 'stop', iconSize: 12, accessibleName: '停止会话运行',
+            tip: '停止这个会话的运行', appearance: 'plain', className: 'ai-session-stop'});
+        stopBtn.dataset.aiListFocus = 'stop';
         return stopBtn;
     }
 
@@ -281,8 +279,11 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
         }
         const stop = itemEl.querySelector('.ai-session-stop');
         const needStop = statusKind === 'running' || statusKind === 'pending';
-        if (needStop && !stop) itemEl.appendChild(buildStopButton());
-        else if (!needStop && stop) stop.remove();
+        if (needStop && !stop) itemEl.insertBefore(buildStopButton(), side);
+        else if (!needStop && stop) {
+            if (document.activeElement === stop) itemEl.querySelector<HTMLElement>('.ai-session-open')?.focus({preventScroll: true});
+            stop.remove();
+        }
     }
 
     /**
@@ -306,7 +307,11 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
             if (itemEl.className !== classes.join(' ')) itemEl.className = classes.join(' ');
             const titleEl = itemEl.querySelector('.ai-session-title');
             const titleText = session.title || '新会话';
-            if (titleEl && titleEl.textContent !== titleText) titleEl.textContent = titleText;
+            if (titleEl) {
+                if (titleEl.textContent !== titleText) titleEl.textContent = titleText;
+                if (classes.includes('active')) titleEl.setAttribute('aria-current', 'true');
+                else titleEl.removeAttribute('aria-current');
+            }
             const metaEl = itemEl.querySelector('.ai-session-meta');
             const metaText = sessionMetaText(deps.messageCount(session), archived, aiFormatSessionTime(deps.sessionActivity(session)));
             if (metaEl && metaEl.textContent !== metaText) metaEl.textContent = metaText;
@@ -326,21 +331,26 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
         }
     }
 
-    /** 结构重建前后的键盘焦点锚点（按会话 id 恢复，别让 Tab 用户莫名跳回顶部）。 */
-    function activeItemId(): string {
-        const listEl = deps.listEl();
+    /** 键盘焦点按会话和动作恢复；工作区、子组、归档头同样稳定。 */
+    function activeItemId() {
+        const list = deps.listEl();
         const active = document.activeElement as HTMLElement | null;
-        if (!listEl || !active || !listEl.contains(active)) return '';
-        const item = typeof (active as any).closest === 'function' ? active.closest('.ai-session-item') : null;
-        return item ? String((item as HTMLElement).dataset.aiSessionId || '') : '';
+        if (!list || !active || !list.contains(active)) return null;
+        const key = active.dataset.aiListFocus;
+        if (!key) return null;
+        const item = active.closest<HTMLElement>('.ai-session-item');
+        return {id: item?.dataset.aiSessionId || '', key};
     }
 
-    function restoreItemFocus(id: string): void {
-        const listEl = deps.listEl();
-        if (!listEl || !id) return;
-        const node = Array.from(listEl.querySelectorAll('.ai-session-item'))
-            .find((item: any) => item.dataset.aiSessionId === id) as HTMLElement | undefined;
-        if (node) node.focus({preventScroll: true});
+    function restoreItemFocus(focus: ReturnType<typeof activeItemId>): void {
+        const list = deps.listEl();
+        if (!list || !focus || (document.activeElement && document.activeElement !== document.body)) return;
+        const host = focus.id ? Array.from(list.querySelectorAll<HTMLElement>('.ai-session-item'))
+            .find(item => item.dataset.aiSessionId === focus.id) : list;
+        const node = Array.from(host?.querySelectorAll<HTMLButtonElement>('[data-ai-list-focus]') || [])
+            .find(button => button.dataset.aiListFocus === focus.key && !button.disabled
+                && (!!focus.id || !button.closest('.ai-session-item')));
+        (node || (focus.id ? host?.querySelector<HTMLElement>('.ai-session-open') : null))?.focus({preventScroll: true});
     }
 
     /**

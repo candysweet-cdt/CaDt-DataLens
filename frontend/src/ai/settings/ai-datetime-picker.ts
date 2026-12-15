@@ -7,7 +7,7 @@
 import {iconSvg} from '../../core/icons.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {placePopover} from '../../core/ui/popover-position.ts';
-import {createInput} from '../../core/ui/form-controls.ts';
+import {createInput} from '../../core/ui/public.ts';
 
 const WD = ['日', '一', '二', '三', '四', '五', '六'];
 const pad = (n: number) => String(n).padStart(2, '0');

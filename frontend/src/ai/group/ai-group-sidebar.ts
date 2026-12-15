@@ -3,7 +3,7 @@
 // 表单控件一律走 core/form-controls.js（表单控件硬规范）。
 // 预检纯函数与内置主持人模板在 ai-group-model.js。
 import {el as domEl} from '../../core/dom.ts';
-import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
+import {Button, IconButton, createInput, createNumber, createSelect, createSwitch, createTextarea, renderEmptyState} from '../../core/ui/public.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {relativeTime} from '../../core/humanize.ts';
 import {aiNowId} from '../core/ai-constants.ts';
@@ -52,13 +52,7 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
     const openDialog = dialog.open || (() => {});
     const closeDialog = dialog.close || (() => {});
     const node: (tag: string, className?: any, text?: any) => any = dialog.node || domEl;
-    // 缺省回退到 node 建的 <button>：注入点总传 button，但类型上保持非空，避免逐处判空噪声。
-    const dialogButton: (label: string, className: string, onClick: () => void) => any = dialog.button || ((label, className, onClick) => {
-        const btn = node('button', className, label);
-        btn.type = 'button';
-        btn.addEventListener('click', onClick);
-        return btn;
-    });
+    const dialogButton = (label: string, onClick: () => void, variant?: 'primary') => Button({label, onClick, variant});
     // 弹窗左下角齿轮：直达 应用页面 → 智能体（宿主注入 openAppPageTab）
     const openAppPageTab = typeof deps.openAppPageTab === 'function' ? deps.openAppPageTab : null;
 
@@ -139,11 +133,13 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
 
     function renderGroupList(metas: any) {
         if (!els.groupList) return;
+        const focused = document.activeElement instanceof HTMLElement && els.groupList.contains(document.activeElement)
+            ? {id: document.activeElement.closest<HTMLElement>('[data-gc-group]')?.dataset.gcGroup,
+                key: document.activeElement.dataset.gcAction} : null;
+        const scrollTop = els.groupList.scrollTop;
         els.groupList.innerHTML = '';
         if (!metas || !metas.length) {
-            const empty = node('div', 'gc-list-empty');
-            empty.textContent = '还没有群聊。新建一个圆桌，让多个智能体就一个议题多轮讨论。';
-            els.groupList.appendChild(empty);
+            els.groupList.appendChild(renderEmptyState({title: '还没有群聊', hint: '新建一个圆桌，让多个智能体就一个议题多轮讨论。'}));
             return;
         }
         const config = getAIConfig();
@@ -151,12 +147,22 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         for (const meta of metas) {
             els.groupList.appendChild(groupRow(meta, agents));
         }
+        els.groupList.scrollTop = scrollTop;
+        if (focused?.id && focused.key) {
+            const row = Array.from(els.groupList.querySelectorAll<HTMLElement>('[data-gc-group]')).find(row => row.dataset.gcGroup === focused.id);
+            Array.from(row?.querySelectorAll<HTMLElement>('[data-gc-action]') || [])
+                .find(button => button.dataset.gcAction === focused.key)?.focus({preventScroll: true});
+        }
     }
 
     function groupRow(meta: any, agents: any) {
         const row = node('div', 'ai-session-item gc-list-row' + (meta.id === activeGroupId ? ' active' : ''));
         const head = node('div', 'gc-list-head');
-        head.appendChild(node('span', 'gc-list-title', meta.title || '未命名群聊'));
+        row.dataset.gcGroup = meta.id;
+        const open = Button({label: String(meta.title || '').trim() || '未命名群聊', appearance: 'plain', className: 'gc-list-title gc-list-open'});
+        open.dataset.gcAction = 'open';
+        if (meta.id === activeGroupId) open.setAttribute('aria-current', 'true');
+        head.appendChild(open);
         head.appendChild(node('span', 'gc-badge gc-badge-mode', modeLabel(meta.mode)));
         if (groupRunning(meta)) {
             const pulse = node('span', 'gc-list-pulse');
@@ -180,9 +186,8 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         foot.appendChild(avatars);
         foot.appendChild(node('span', 'gc-list-meta', relativeTime(meta.updatedAt)));
         // 监控窗（辅助窗第一批）：只读镜像群聊时间线，不改群聊归属
-        const pop = node('button', 'gc-list-del', '监控');
-        pop.type = 'button';
-        pop.dataset.tip = '在独立窗口打开（只读监控）';
+        const pop = Button({label: '监控', appearance: 'plain', className: 'gc-list-del', tip: '在独立窗口打开（只读监控）'});
+        pop.dataset.gcAction = 'monitor';
         pop.addEventListener('click', (e: any) => {
             e.stopPropagation();
             const b = deps.backend;
@@ -193,9 +198,8 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
             b.PopOutSession(meta.id, 'group', '').catch((err: any) => flash('打开监控窗失败：' + (((err as Error)?.message) || err), true));
         });
         foot.appendChild(pop);
-        const del = node('button', 'gc-list-del', '删除');
-        del.type = 'button';
-        del.dataset.tip = '删除群聊（回收站可撤销）';
+        const del = Button({label: '删除', appearance: 'plain', className: 'gc-list-del', tip: '删除群聊（回收站可撤销）'});
+        del.dataset.gcAction = 'delete';
         del.addEventListener('click', (e: any) => {
             e.stopPropagation();
             askDeleteGroup(meta);
@@ -307,16 +311,10 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
                 // 接力链序（G7）：勾选顺序 = 链序；徽标 + ▲▼ 只在接力模式勾选后显示
                 const chainOrder = node('span', 'gc-chain-order hidden');
                 item.appendChild(chainOrder);
-                const chainUp = node('button', 'gc-chain-btn hidden');
-                chainUp.type = 'button';
-                chainUp.textContent = '▲';
-                chainUp.dataset.tip = '把该成员在接力链中上移一棒';
-                chainUp.addEventListener('click', () => moveChainMember(agent.id, -1));
-                const chainDown = node('button', 'gc-chain-btn hidden');
-                chainDown.type = 'button';
-                chainDown.textContent = '▼';
-                chainDown.dataset.tip = '把该成员在接力链中下移一棒';
-                chainDown.addEventListener('click', () => moveChainMember(agent.id, 1));
+                const chainUp = IconButton({icon: 'chevron-up', accessibleName: '把该成员在接力链中上移一棒',
+                    iconSize: 12, appearance: 'plain', className: 'gc-chain-btn hidden', onClick: () => moveChainMember(agent.id, -1)});
+                const chainDown = IconButton({icon: 'chevron-down', accessibleName: '把该成员在接力链中下移一棒',
+                    iconSize: 12, appearance: 'plain', className: 'gc-chain-btn hidden', onClick: () => moveChainMember(agent.id, 1)});
                 item.appendChild(chainUp);
                 item.appendChild(chainDown);
                 // 辩论/评审预设的角色输入（勾选后显示；占位按序号给正/反/评审提示）
@@ -387,7 +385,7 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         if (!chairAgentOptions.length) chairAgentOptions = [{value: '', label: '没有主持人智能体'}];
         const chairAgentCtl = createSelect({options: chairAgentOptions});
         chairAgentWrap.appendChild(chairAgentCtl.element);
-        const chairCreateBtn = node('button', 'dlg-btn', '一键创建默认主持人');
+        const chairCreateBtn = Button({label: '一键创建默认主持人'});
         chairCreateBtn.type = 'button';
         chairCreateBtn.addEventListener('click', () => {
             const created = createDefaultChairAgent();
@@ -450,11 +448,11 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         presetCtl.control.addEventListener('change', refreshDerived);
         refreshDerived();
 
-        const cancelBtn = dialogButton('取消', 'dlg-btn', () => {
+        const cancelBtn = dialogButton('取消', () => {
             createControls = null;
             closeDialog();
         });
-        const createBtn = dialogButton('创建群聊', 'dlg-btn primary', async () => {
+        const createBtn = dialogButton('创建群聊', async () => {
             const draft = collectCreateDraft();
             const result = await runtime.createGroup(draft);
             if (!result.ok) {
@@ -463,13 +461,10 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
             }
             createControls = null;
             closeDialog();
-        });
+        }, 'primary');
         // 左下角齿轮：先去应用页面把智能体备齐，再回来建群（开 应用页面 → 智能体 标签页）
-        const settingsBtn = node('button', 'dlg-btn gc-settings-btn');
-        settingsBtn.type = 'button';
-        settingsBtn.dataset.tip = '应用页面 → 智能体';
-        settingsBtn.setAttribute('aria-label', '打开应用页面 · 智能体');
-        settingsBtn.innerHTML = iconSvg('gear', 14);
+        const settingsBtn = IconButton({icon: 'gear', variant: 'outlined', className: 'gc-settings-btn',
+            accessibleName: '打开应用页面 · 智能体', tip: '应用页面 → 智能体'});
         settingsBtn.addEventListener('click', () => {
             if (!openAppPageTab) return;
             createControls = null;
@@ -692,14 +687,8 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         body.appendChild(wrapRow('总时长', minutesCtl.element));
         body.appendChild(node('div', 'gc-est-line', '发言上限 12–200 次；不限轮次时到达上限 / 总时长会自动生成纪要，或点「结束并总结」手动收敛。'));
 
-        const cancelBtn = dialogButton ? dialogButton('取消', 'dlg-btn', () => closeDialog()) : node('button', 'dlg-btn', '取消');
-        if (!dialogButton) cancelBtn.type = 'button';
-        let saveBtn = dialogButton ? dialogButton('保存', 'dlg-btn primary', () => save()) : null;
-        if (!saveBtn) {
-            saveBtn = node('button', 'dlg-btn primary', '保存');
-            saveBtn.type = 'button';
-            saveBtn.addEventListener('click', () => save());
-        }
+        const cancelBtn = dialogButton('取消', closeDialog);
+        const saveBtn = dialogButton('保存', save, 'primary');
 
         function save() {
             const minutes = Math.round(Number(minutesCtl.control.value));

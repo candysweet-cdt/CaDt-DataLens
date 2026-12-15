@@ -7,9 +7,7 @@
 import {iconSvg} from '../../core/icons.ts';
 import {compareVersion, versionAtLeast} from '../../core/version-compare.ts';
 import {pageHeader, detailDrawer, iconButton} from '../../core/ui-kit.ts';
-import {createProgressBar} from '../../core/ui/progress.ts';
-import {createSegmentedControl, type SegmentedControl} from '../../core/ui/segmented-control.ts';
-import {createSwitch} from '../../core/ui/form-controls.ts';
+import {createProgressBar, createSegmentedControl, createSwitch, type SegmentedControl} from '../../core/ui/public.ts';
 import {createContextMenu} from '../../core/ui/contextmenu.ts';
 import {onAppEvent} from '../../core/app-events.ts';
 

@@ -1,8 +1,7 @@
 // ai/group/ai-group-view-parts.ts：群聊视图的纯渲染片段。\n//\n// 从 ai-group-view.ts 搬出（2026-12 P2）。这批函数的共同形态是 **state 当参数**\n// （renderDeleted(state, …) / renderBoard(state, g, …)），不读闭包里的任何东西——\n// 所以搬走零风险，也不需要在两处之间同步状态。
 
-import {createInput, createTextarea} from '../../core/ui/form-controls.ts';
+import {Button, createInput, createTextarea, renderEmptyState} from '../../core/ui/public.ts';
 import {el} from '../../core/dom.ts';
-import {renderEmptyState} from '../../core/ui/empty-state.ts';
 import {createScrollGesture, createShrinkBurst, nextStickState} from '../chat/ai-scroll-follow.ts';
 import {STANCE_LABELS, stripHandoffMarker} from './ai-group-model.ts';
 import {buildRichHtml, memberColorHex, memberInitial} from './ai-group-ui-model.ts';
@@ -39,6 +38,7 @@ export function createGroupViewParts(deps: GroupViewPartsDeps) {
     function renderDeleted(state: any) {
         if (state.deletedShown) return;
         state.deletedShown = true;
+        closeMenu(state);
         state.shell.textContent = '';
         // 空态收编 core/empty-state.js：与其它域的空态同一套观感
         state.shell.appendChild(renderEmptyState({
@@ -49,20 +49,22 @@ export function createGroupViewParts(deps: GroupViewPartsDeps) {
     }
 
     function rebuildAvatars(state: any, meta: any) {
+        const focused = document.activeElement instanceof HTMLElement && state.avatarsEl.contains(document.activeElement)
+            ? document.activeElement.dataset.gcAgentId : undefined;
         state.avatarsEl.textContent = '';
         const config = getAIConfig();
         const agents = (config && Array.isArray(config.agents)) ? config.agents : [];
         const muted = meta.mutedAgentIds || [];
         for (const id of meta.memberIds) {
             const agent = agents.find((item: any) => item && item.id === id);
-            const avatar = el('button', 'gc-avatar');
-            (avatar as HTMLButtonElement).type = 'button';
-            avatar.textContent = memberInitial(agent ? agent.name : '?');
-            avatar.style.background = memberColorHex(agent && agent.color);
             const tips = [agent ? agent.name : '已删除成员'];
             if (meta.roles && meta.roles[id]) tips.push(meta.roles[id]);
             if (muted.includes(id)) tips.push('已静音');
-            avatar.dataset.tip = tips.join(' · ');
+            const avatar = Button({label: memberInitial(agent ? agent.name : '?'), tip: tips.join(' · '),
+                appearance: 'plain', className: 'gc-avatar'});
+            avatar.setAttribute('aria-label', tips.join(' · '));
+            avatar.dataset.gcAgentId = id;
+            avatar.style.background = memberColorHex(agent && agent.color);
             if (muted.includes(id)) avatar.classList.add('muted');
             if (meta.chair && meta.chair.kind === 'member' && meta.chair.agentId === id) avatar.classList.add('chair');
             avatar.addEventListener('click', () => {
@@ -70,6 +72,7 @@ export function createGroupViewParts(deps: GroupViewPartsDeps) {
                 openMemberTab({groupId: state.groupId, agentId: id, name: agent ? agent.name : '', groupTitle: meta.title});
             });
             state.avatarsEl.appendChild(avatar);
+            if (id === focused) avatar.focus({preventScroll: true});
         }
     }
 
@@ -360,9 +363,8 @@ export function createGroupViewParts(deps: GroupViewPartsDeps) {
             for (const item of d.actionItems || []) {
                 const row = el('div', 'gc-drawer-item');
                 row.appendChild(el('span', 'gc-drawer-task-title', `${item.title}（${item.ownerId || '待定'}）`));
-                const cycleBtn = el('button', 'gc-btn gc-task-cycle', (statusLabel as Record<string, string>)[item.status] || item.status);
-                (cycleBtn as HTMLButtonElement).type = 'button';
-                cycleBtn.dataset.tip = '切换状态：待办 → 进行中 → 完成 → 阻塞';
+                const cycleBtn = Button({label: (statusLabel as Record<string, string>)[item.status] || item.status || '状态',
+                    appearance: 'plain', className: 'gc-btn gc-task-cycle'});
                 cycleBtn.addEventListener('click', () => {
                     const next = statusOrder[(statusOrder.indexOf(item.status) + 1) % statusOrder.length];
                     runtime.updateActionItem(state.groupId, item.id, {status: next}).catch((e: any) => flash(((e as Error)?.message) || String(e)));

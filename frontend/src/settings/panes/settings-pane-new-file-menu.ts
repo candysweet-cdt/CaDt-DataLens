@@ -9,7 +9,7 @@
 // 控件一律经 core/form-controls.ts 工厂创建（表单硬规范），权限判定不在这里——
 // readOnlyMode 由 explorer-ops 合成菜单时兜底，配置改了也绕不过去。
 
-import {createSelect, createSwitch} from '../../core/ui/form-controls.ts';
+import {createSelect, createSwitch} from '../../core/ui/public.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 import {

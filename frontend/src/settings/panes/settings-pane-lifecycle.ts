@@ -5,9 +5,9 @@
 // 域间依赖（analyzeDangerousCommand / runOnce / sessionPathKey）一律经 deps 注入。
 // 条目行不用 .set-row 标记类——刻意不进设置树（设置树只暴露总开关一行，见 §7 决策 10）。
 
-import {createInput, createNumber, createSelect, createSwitch} from '../../core/ui/form-controls.ts';
-import {createModal} from '../../core/ui/modal-shell.ts';
-import type {ModalShell} from '../../core/ui/modal-shell.ts';
+import {
+    createInput, createModal, createNumber, createSelect, createSwitch, type ModalShell,
+} from '../../core/ui/public.ts';
 import {
     LIFECYCLE_HOOK_TIMEOUT_DEFAULT,
     LIFECYCLE_HOOK_TIMEOUT_MIN,

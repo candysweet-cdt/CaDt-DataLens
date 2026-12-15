@@ -79,6 +79,11 @@ function installDom() {
     const g = globalThis as any;
     const save = (k: string) => { prev[k] = g[k]; };
     save('document'); save('window'); save('requestAnimationFrame'); save('getComputedStyle');
+    save('HTMLElement');
+    // parts 的 rebuildAvatars 用 `document.activeElement instanceof HTMLElement` 判断焦点头像；
+    // 浏览器里 HTMLElement 恒存在，最小桩里没有，补一个空构造器让 instanceof 走 false 分支即可
+    // （桩节点不继承它，document.activeElement 也恒为 undefined，本组用例不测焦点恢复）。
+    g.HTMLElement = class HTMLElement {};
     const docListeners: Record<string, Array<(...a: any[]) => void>> = {};
     g.document = {
         createElement: (tag: string) => makeEl(tag),

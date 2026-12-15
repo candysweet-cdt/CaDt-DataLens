@@ -16,7 +16,7 @@
 //   ⑤ 跨域对象（gitUiMod / sidechatMod / groupBridge）构造于本模块之后，一律惰性箭头。
 
 import {AI_SCOPES, aiNowId} from '../core/ai-constants.ts';
-import {createInput} from '../../core/ui/form-controls.ts';
+import {createInput} from '../../core/ui/public.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {placePopover} from '../../core/ui/popover-position.ts';

@@ -3,10 +3,8 @@
 // 状态来自 runtime（subscribe + groupById / activeStreamOf / discussionSnapshot）；DOM 只做渲染。
 // 面板切换视图时 dispose（退订/清 timer/摘除文档级监听）；群讨论在 runtime 里继续跑。
 import {createGroupViewParts} from './ai-group-view-parts.ts';
-import {createInput, createTextarea} from '../../core/ui/form-controls.ts';
+import {Button, IconButton, createInput, createTextarea, openActionMenu, type ActionMenuItem} from '../../core/ui/public.ts';
 import {el} from '../../core/dom.ts';
-import {iconSvg} from '../../core/icons.ts';
-import {renderEmptyState} from '../../core/ui/empty-state.ts';
 import {STANCE_LABELS, stripHandoffMarker} from './ai-group-model.ts';
 import {
     buildRichHtml,
@@ -32,12 +30,6 @@ const FLUSH_THROTTLE_MS = 80;
 // 输入框最大可视高度（约 6 行）
 const COMPOSER_MAX_PX = 132;
 const MENTION_ALL = '全体成员';
-
-function icon(name: any, size: any) {
-    const span = el('span', 'gc-icon');
-    span.innerHTML = iconSvg(name, size || 14);
-    return span;
-}
 
 // 工厂依赖：只列实际读取的键；runtime 是同域运行时实例（方法多，保持宽松），其余按使用点收窄。
 interface GroupHub {
@@ -180,41 +172,34 @@ export function createAIGroupView(deps: GroupViewDeps) {
         const shell = state.shell;
         // 顶部工具栏：返回 · 模式/轮次 chips · 状态文案 · 主讨论按钮 · 成员头像堆 · 看板 · ⋯
         const topbar = el('div', 'gc-topbar');
-        const backBtn = el('button', 'gc-icon-btn');
-        (backBtn as HTMLButtonElement).type = 'button';
-        backBtn.dataset.tip = '返回会话';
-        backBtn.setAttribute('aria-label', '返回会话');
-        backBtn.appendChild(icon('back', 15));
+        const backBtn = IconButton({icon: "back", iconSize: 15, accessibleName: "返回会话", appearance: 'plain', className: "gc-icon-btn", tip: "返回会话"});
         backBtn.addEventListener('click', () => { if (showSessions) showSessions(); });
         state.chipsEl = el('div', 'gc-top-chips');
         state.statusEl = el('span', 'gc-top-status');
-        state.actionBtn = el('button', 'gc-btn gc-btn-primary', '开始讨论');
-        state.actionBtn.type = 'button';
+        state.actionBtn = Button({label: '开始讨论', appearance: 'plain', className: 'gc-btn gc-btn-primary'});
         state.actionBtn.addEventListener('click', () => runDiscussionAction(state));
         const topMain = el('div', 'gc-top-main');
         topMain.append(state.chipsEl, state.statusEl);
         const topActions = el('div', 'gc-top-actions');
         state.avatarsEl = el('div', 'gc-avatars');
         topActions.appendChild(state.avatarsEl);
-        const boardBtn = el('button', 'gc-icon-btn');
-        (boardBtn as HTMLInputElement).type = 'button';
-        boardBtn.dataset.tip = '讨论看板';
-        boardBtn.setAttribute('aria-label', '讨论看板');
-        boardBtn.appendChild(icon('list', 15));
+        const boardBtn = IconButton({icon: "list", iconSize: 15, accessibleName: "讨论看板", appearance: 'plain', className: "gc-icon-btn", tip: "讨论看板"});
         boardBtn.addEventListener('click', () => toggleBoard(state));
         state.boardBtn = boardBtn;
-        const moreBtn = el('button', 'gc-icon-btn');
-        (moreBtn as HTMLButtonElement).type = 'button';
-        moreBtn.dataset.tip = '更多操作';
-        moreBtn.setAttribute('aria-label', '更多操作');
-        moreBtn.appendChild(icon('more', 15));
-        moreBtn.addEventListener('click', () => openMoreMenu(state, moreBtn));
+        const moreBtn = IconButton({icon: "more", iconSize: 15, accessibleName: "更多操作", appearance: 'plain', className: "gc-icon-btn", tip: "更多操作"});
+        moreBtn.setAttribute('aria-haspopup', 'true');
+        moreBtn.setAttribute('aria-expanded', 'false');
+        moreBtn.addEventListener('click', () => {
+            if (state.menuEl) closeMenu(state);
+            else openMoreMenu(state, moreBtn);
+        });
         topActions.append(boardBtn, moreBtn);
         topbar.append(backBtn, topMain, state.actionBtn, topActions);
         shell.appendChild(topbar);
 
         // 议题（1 行省略，点击展开）
-        state.topicEl = el('div', 'gc-topic hidden');
+        state.topicEl = Button({label: '议题', appearance: 'plain', className: 'gc-topic hidden'});
+        state.topicEl.setAttribute('aria-expanded', 'false');
         state.topicEl.addEventListener('click', () => {
             const open = state.topicEl.classList.toggle('expanded');
             state.topicEl.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -229,16 +214,12 @@ export function createAIGroupView(deps: GroupViewDeps) {
         const board = el('div', 'gc-board hidden');
         const boardHead = el('div', 'gc-board-head');
         boardHead.appendChild(el('div', 'gc-board-title', '讨论看板'));
-        const boardClose = el('button', 'gc-icon-btn');
-        (boardClose as HTMLButtonElement).type = 'button';
-        boardClose.dataset.tip = '收起看板';
-        boardClose.appendChild(icon('close', 14));
+        const boardClose = IconButton({icon: "close", iconSize: 14, accessibleName: "收起看板", appearance: 'plain', className: "gc-icon-btn", tip: "收起看板"});
         boardClose.addEventListener('click', () => toggleBoard(state, false));
         boardHead.appendChild(boardClose);
         state.boardBody = el('div', 'gc-board-body');
         board.append(boardHead, state.boardBody);
-        const scrollBtn = el('button', 'gc-scroll-btn hidden', '回到底部');
-        (scrollBtn as HTMLButtonElement).type = 'button';
+        const scrollBtn = Button({label: '回到底部', appearance: 'plain', className: 'gc-scroll-btn hidden'});
         scrollBtn.addEventListener('click', () => {
             state.unseen = 0;
             scrollToBottom(state, true);
@@ -261,18 +242,10 @@ export function createAIGroupView(deps: GroupViewDeps) {
         state.composerCtl = createTextarea({rows: 1, placeholder: '发消息，@ 点名成员，@全体成员 全员回应'});
         state.composerCtl.element.classList.add('gc-input');
         state.inputWrap.append(state.inputMirror, state.composerCtl.element);
-        const sendBtn = el('button', 'gc-send-btn');
-        (sendBtn as HTMLInputElement).type = 'button';
-        sendBtn.dataset.tip = '发送 (Enter)';
-        sendBtn.setAttribute('aria-label', '发送');
-        sendBtn.appendChild(icon('forward', 15));
+        const sendBtn = IconButton({icon: "forward", iconSize: 15, accessibleName: "发送", appearance: 'plain', className: "gc-send-btn", tip: "发送 (Enter)"});
         sendBtn.addEventListener('click', () => sendComposer(state));
         state.sendBtn = sendBtn;
-        const stopBtn = el('button', 'gc-send-btn gc-stop-btn hidden');
-        (stopBtn as HTMLButtonElement).type = 'button';
-        stopBtn.dataset.tip = '停止当前发言';
-        stopBtn.setAttribute('aria-label', '停止当前发言');
-        stopBtn.appendChild(icon('stop', 14));
+        const stopBtn = IconButton({icon: "stop", iconSize: 14, accessibleName: "停止当前发言", appearance: 'plain', className: "gc-send-btn gc-stop-btn hidden", tip: "停止当前发言"});
         stopBtn.addEventListener('click', () => {
             const stream = runtime.activeStreamOf(state.groupId);
             if (stream) runtime.stopOne(state.groupId, stream.agentId);
@@ -353,53 +326,12 @@ export function createAIGroupView(deps: GroupViewDeps) {
     // ---------- 成员菜单（更多 / 群切换） ----------
 
 
-    function openPopover(state: any, anchor: any, items: Array<{sep?: boolean; danger?: boolean; title?: string; label?: string; disabled?: boolean; action?: () => void}>) {
+    function openPopover(state: any, anchor: HTMLElement, items: ActionMenuItem[]) {
         closeMenu(state);
-        const menu = el('div', 'gc-menu');
-        for (const item of items) {
-            if (item.sep) {
-                menu.appendChild(el('div', 'gc-menu-sep'));
-                continue;
-            }
-            const row = el('button', 'gc-menu-item' + (item.danger ? ' danger' : '') + (item.title ? ' title' : ''));
-            (row as HTMLButtonElement).type = 'button';
-            row.textContent = item.label || '';
-            if (item.disabled) (row as HTMLButtonElement).disabled = true;
-            row.addEventListener('click', () => {
-                closeMenu(state);
-                if (typeof item.action === 'function') item.action();
-            });
-            menu.appendChild(row);
-        }
-        state.shell.appendChild(menu);
-        // 量尺寸后定位：默认贴锚点下方右对齐，越界翻转
-        menu.style.visibility = 'hidden';
-        requestAnimationFrame(() => {
-            const rect = anchor.getBoundingClientRect();
-            const shellRect = state.shell.getBoundingClientRect();
-            const width = menu.offsetWidth;
-            let left = rect.right - width;
-            if (left < shellRect.left + 6) left = shellRect.left + 6;
-            let top = rect.bottom + 4 - shellRect.top;
-            const bottomOverflow = top + menu.offsetHeight - (shellRect.height - 6);
-            if (bottomOverflow > 0) top = Math.max(6, rect.top - shellRect.top - menu.offsetHeight - 4);
-            menu.style.left = Math.round(left - shellRect.left) + 'px';
-            menu.style.top = Math.round(top) + 'px';
-            menu.style.visibility = '';
-        });
-        state.menuEl = menu;
-        const onDocDown = (e: any) => {
-            if (!menu.contains(e.target) && e.target !== anchor && !anchor.contains(e.target)) closeMenu(state);
-        };
-        // 菜单挂在群聊视图 shell 内（面板层叠上下文），不进全局弹层栈：Esc 自管
-        // （页面级弹层开着时栈先消费并抢占，本监听收不到）。
-        const onDocKey = (e: any) => { if (e.key === 'Escape') closeMenu(state); };
-        document.addEventListener('mousedown', onDocDown, true);
-        document.addEventListener('keydown', onDocKey, true);
-        state.menuCleanup = () => {
-            document.removeEventListener('mousedown', onDocDown, true);
-            document.removeEventListener('keydown', onDocKey, true);
-        };
+        const menu = openActionMenu(state.shell, anchor, items, {className: 'gc-menu', itemClass: 'gc-menu-item',
+            separatorClass: 'gc-menu-sep', onClose: () => { state.menuEl = null; state.menuCleanup = null; }});
+        state.menuEl = menu.element;
+        state.menuCleanup = menu.close;
     }
 
     function openMoreMenu(state: any, anchor: any) {
@@ -576,20 +508,17 @@ export function createAIGroupView(deps: GroupViewDeps) {
         // 纪要卡操作（§3.8 / G4）
         if (isMinutes && meta.minutes) {
             const actions = el('div', 'gc-minutes-actions');
-            const copyBtn = el('button', 'gc-btn', '复制');
-            (copyBtn as HTMLButtonElement).type = 'button';
+            const copyBtn = Button({label: '复制', appearance: 'plain', className: 'gc-btn'});
             copyBtn.addEventListener('click', () => {
                 navigator.clipboard.writeText(meta.minutes.text || '').then(() => flash('纪要已复制')).catch(() => flash('复制失败'));
             });
-            const exportBtn = el('button', 'gc-btn', '导出 Markdown');
-            (exportBtn as HTMLButtonElement).type = 'button';
+            const exportBtn = Button({label: '导出 Markdown', appearance: 'plain', className: 'gc-btn'});
             exportBtn.addEventListener('click', () => {
                 runtime.exportMinutes(state.groupId).then((result: any) => {
                     if (!result.ok && !result.canceled) flash(result.error);
                 }).catch((e: any) => flash(((e as Error)?.message) || String(e)));
             });
-            const backBtn = el('button', 'gc-btn', '带回当前会话');
-            (backBtn as HTMLButtonElement).type = 'button';
+            const backBtn = Button({label: '带回当前会话', appearance: 'plain', className: 'gc-btn'});
             backBtn.dataset.tip = '把纪要投递到当前打开的 AI 会话（出现投递卡）';
             backBtn.addEventListener('click', () => {
                 runtime.bringMinutesBack(state.groupId).then((result: any) => {
@@ -602,19 +531,13 @@ export function createAIGroupView(deps: GroupViewDeps) {
 
         // hover 动作：复制 / @TA / 成员详情
         const hover = el('div', 'gc-msg-actions');
-        const copyAction = el('button', 'gc-icon-btn');
-        (copyAction as HTMLButtonElement).type = 'button';
-        copyAction.dataset.tip = '复制';
-        copyAction.appendChild(icon('copy', 12));
+        const copyAction = IconButton({icon: "copy", iconSize: 12, accessibleName: "复制", appearance: 'plain', className: "gc-icon-btn", tip: "复制"});
         copyAction.addEventListener('click', () => {
             navigator.clipboard.writeText(String(msg.content || '')).then(() => flash('已复制')).catch(() => {});
         });
         hover.appendChild(copyAction);
         if (!isUser && !isMinutes && agent) {
-            const atAction = el('button', 'gc-icon-btn');
-            (atAction as HTMLButtonElement).type = 'button';
-            atAction.dataset.tip = '@TA';
-            atAction.textContent = '@';
+            const atAction = IconButton({icon: "mention", iconSize: 12, accessibleName: "点名该成员", appearance: 'plain', className: "gc-icon-btn", tip: "@TA"});
             atAction.addEventListener('click', () => {
                 if (!state.composerCtl || state.dead) return;
                 const control = state.composerCtl.control;
@@ -757,9 +680,8 @@ export function createAIGroupView(deps: GroupViewDeps) {
         state.mentionOpen = true;
         state.mentionPop.textContent = '';
         candidates.forEach((name: any, index: any) => {
-            const row = el('button', 'gc-mention-item' + (index === 0 ? ' active' : ''));
-            (row as HTMLButtonElement).type = 'button';
-            row.textContent = name === MENTION_ALL ? '@' + name : name;
+            const row = Button({label: name === MENTION_ALL ? '@' + name : name, appearance: 'plain',
+                className: 'gc-mention-item' + (index === 0 ? ' active' : '')});
             row.addEventListener('click', () => applyMentionChoice(state, name));
             state.mentionPop.appendChild(row);
         });

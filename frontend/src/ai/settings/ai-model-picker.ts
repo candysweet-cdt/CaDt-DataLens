@@ -4,8 +4,7 @@
 // 直接复用 ai-config-model.js 的纯函数（单一来源）。
 import {iconSvg} from '../../core/icons.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
-import {createInput} from '../../core/ui/form-controls.ts';
-import {createSegmentedControl} from '../../core/ui/segmented-control.ts';
+import {createInput, createSegmentedControl} from '../../core/ui/public.ts';
 import type {AIAppConfig, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AISettingsModelEntry, AISettingsProfile, AIUsageSnapshotPort} from './ai-settings-shapes.ts';

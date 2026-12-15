@@ -89,6 +89,15 @@ after(async () => {
 
 // 每一条都用同一个已启动的页面；node --test 在文件内按声明顺序串行执行。
 
+test('首次启动：跳过引导后露出已恢复的工作区', async () => {
+    const page = state.page;
+    await page.waitFor("!!document.querySelector('#onboarding-view:not(.hidden) [data-ob-skip]')", {timeoutMs: 10000});
+    assert.equal(await page.evaluate("document.getElementById('tabs-host').classList.contains('hidden')"), true);
+    await page.click('#onboarding-view [data-ob-skip]');
+    await page.waitFor("document.getElementById('onboarding-view').classList.contains('hidden')");
+    await page.waitFor("document.getElementById('tabs-host').getBoundingClientRect().width > 0");
+});
+
 test('启动：启动文件被打开，全程无未捕获异常', async () => {
     const page = state.page;
     // 这一条是整条 smoke 的当家断言：applySettings / terminalMod / pluginToolsMod 一类
@@ -126,7 +135,7 @@ test('渲染：JSONL 落到树视图，状态栏元数据正确', async () => {
 
 test('视图切换：树视图 → 代码视图，Ace 里是原始 JSONL 文本', async () => {
     const page = state.page;
-    await page.clickByTip('代码视图');
+    await page.click('.tb-view[role="tab"][data-mode="code"][aria-label="代码视图"]');
     await page.waitFor(`document.getElementById('st-mode').textContent === 'JSONL · 代码视图'`);
     await page.waitFor(`!!document.querySelector('.ace_content')`);
 
@@ -272,6 +281,26 @@ test('AI 面板启动时恢复已有的本地会话（旧版存储）', async ()
     }
 });
 
+test('会话侧栏：原生 Tab、Shift+F10、Esc 和空格打开操作菜单', async () => {
+    const page = state.page;
+    await page.navigate(state.server.url + '?jsonl&sessionKeyboard');
+    await readBootedAISessions(page);
+    await page.click('#ab-chats');
+    await page.waitFor("document.querySelector('#ai-session-list .ai-session-open')?.getBoundingClientRect().width > 0");
+    await page.evaluate("document.querySelector('#ai-session-list .ai-session-open').focus()");
+    await page.pressKey('Tab', {code: 'Tab', virtualKeyCode: 9});
+    await page.waitFor("document.activeElement.matches('#ai-session-list .ai-session-more')");
+    await page.pressKey('F10', {code: 'F10', modifiers: 8, virtualKeyCode: 121});
+    await page.waitFor("document.activeElement.matches('.ctx-menu:not(.hidden) button')");
+    await page.pressKey('Escape', {code: 'Escape', virtualKeyCode: 27});
+    await page.waitFor("document.activeElement.matches('#ai-session-list .ai-session-more') && !document.querySelector('.ctx-menu:not(.hidden)')");
+    await page.pressKey(' ', {code: 'Space', virtualKeyCode: 32});
+    await page.waitFor("document.activeElement.matches('.ctx-menu:not(.hidden) button')");
+    await page.pressKey('Escape', {code: 'Escape', virtualKeyCode: 27});
+    await page.waitFor("document.activeElement.matches('#ai-session-list .ai-session-more')");
+    assert.deepEqual(await page.evaluate('window.__early || []'), []);
+});
+
 test('设置搜索：输入 JSON 可检索到动态格式设置', async () => {
     const page = state.page;
     await page.evaluate("document.querySelector('#ab-settings').click()");
@@ -280,6 +309,24 @@ test('设置搜索：输入 JSON 可检索到动态格式设置', async () => {
     await page.insertText('JSON');
     await page.waitFor(`Array.from(document.querySelectorAll('#settings-search-results .settings-search-text'))
         .some(el => el.textContent.includes('JSON 文件'))`);
+    assert.deepEqual(await page.evaluate('window.__early || []'), []);
+});
+
+test('设置：环境变量编辑器键盘打开、Tab 移动、Esc 关闭并交还焦点', async () => {
+    const page = state.page;
+    await page.navigate(state.server.url + '?jsonl&envEditor');
+    await page.waitFor("document.getElementById('st-mode').textContent === 'JSONL · 树视图'", {timeoutMs: 20000});
+    await page.click('#ab-settings');
+    await page.waitFor("document.querySelector('#settings-search').getBoundingClientRect().width > 0");
+    await page.click('.snav-item[data-pane="envvars"]');
+    await page.waitFor("document.getElementById('envvar-add')?.getBoundingClientRect().width > 0");
+    await page.evaluate("document.getElementById('envvar-add').focus()");
+    await page.pressKey(' ', {code: 'Space', virtualKeyCode: 32});
+    await page.waitFor("document.activeElement.matches('#env-opt-name-slot input')");
+    await page.pressKey('Tab', {code: 'Tab', virtualKeyCode: 9});
+    assert.equal(await page.evaluate("document.activeElement.matches('#env-opt-desc-slot input')"), true);
+    await page.pressKey('Escape', {code: 'Escape', virtualKeyCode: 27});
+    await page.waitFor("document.activeElement.id === 'envvar-add' && document.getElementById('dlg-env-editor').classList.contains('hidden')");
     assert.deepEqual(await page.evaluate('window.__early || []'), []);
 });
 

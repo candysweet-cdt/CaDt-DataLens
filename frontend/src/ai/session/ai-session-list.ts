@@ -10,7 +10,7 @@
 // 本文件继续转导出 model 的全部符号，既有 import 点零改动；后续可直接从 model 引入。
 
 import {iconSvg} from '../../core/icons.ts';
-import {renderEmptyState} from '../../core/ui/empty-state.ts';
+import {Button, IconButton, renderEmptyState} from '../../core/ui/public.ts';
 import {aiFormatSessionTime, aiFormatBytes, describeAISchedule, AI_SESSION_READ_LIMIT} from '../core/ai-constants.ts';
 import {
     AI_SESSION_GROUP_PAGE,
@@ -213,7 +213,7 @@ export type AISessionListDeps = {
     sessionsPending: () => boolean;
     setSessionGroup: (session: SessionLike) => void;
     setStickBottom: (value: boolean) => void;
-    showContextMenu: (items: unknown[], x: number, y: number) => void;
+    showContextMenu: (items: unknown[], x: number, y: number, options?: {anchor?: HTMLElement; focusFirst?: boolean}) => void;
     showSessionDiagnostics: (session: SessionLike) => void;
     stopSessionTurn: (sessionId: string) => void;
     streams: ReadonlyMap<string, unknown>;
@@ -606,7 +606,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 const moreEl = target.closest('.ai-session-more') as HTMLElement | null;
                 if (!moreEl) return;
                 const rect = moreEl.getBoundingClientRect();
-                showSessionMenu(session, rect.left, rect.bottom + 4);
+                showSessionMenu(session, rect.left, rect.bottom + 4, moreEl);
                 return;
             }
             if (kind === 'sched') {
@@ -632,26 +632,35 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 renderSessionList();
             }
         });
-        sessionListEl.addEventListener('keydown', (e: any) => {
-            const target = e.target as HTMLElement | null;
-            const itemEl = itemOf(target);
-            // 只有焦点正落在条目本身时才响应（内部按钮的 Enter/Space 是自己的语义）。
-            if (!itemEl || target !== itemEl) return;
-            if (e.key !== 'Enter' && e.key !== ' ') return;
-            e.preventDefault();
-            const session = sessionOf(itemEl);
-            if (!session) return;
-            ensureOpen();
-            clearSessionUnread(session);
-            switchFromList(session.id);
+        bindHeaderMenu(sessionListEl, null, (x, y, anchor, target) => {
+            const item = itemOf(target);
+            const session = sessionOf(item);
+            if (!item || !session) return false;
+            showSessionMenu(session, x, y, anchor || item.querySelector<HTMLElement>('.ai-session-open') || undefined);
         });
-        sessionListEl.addEventListener('contextmenu', (e: any) => {
-            const itemEl = itemOf(e.target);
-            if (!itemEl) return;
+    }
+
+    // 只截获真正的上下文菜单快捷键；Enter/Space 留给原生按钮。
+    function bindHeaderMenu(host: HTMLElement, fallback: HTMLElement | null,
+        open: (x: number, y: number, anchor: HTMLElement | undefined, target: EventTarget | null) => false | void) {
+        const anchorOf = (target: EventTarget | null) => (target instanceof Element
+            ? target.closest<HTMLElement>('button') || undefined : undefined) || fallback || undefined;
+        host.addEventListener('keydown', e => {
+            if (e.isComposing || (e.key !== 'ContextMenu' && !(e.key === 'F10' && e.shiftKey))) return;
+            const anchor = anchorOf(e.target);
+            if (!anchor) return;
+            const rect = anchor.getBoundingClientRect();
+            if (open(rect.left, rect.bottom + 4, anchor, e.target) === false) return;
             e.preventDefault();
-            const session = sessionOf(itemEl);
-            if (!session) return;
-            showSessionMenu(session, e.clientX, e.clientY);
+            e.stopPropagation();
+        });
+        host.addEventListener('contextmenu', e => {
+            const anchor = anchorOf(e.target);
+            const rect = anchor?.getBoundingClientRect();
+            const keyboard = e.clientX === 0 && e.clientY === 0 && rect;
+            if (open(keyboard ? rect.left : e.clientX, keyboard ? rect.bottom + 4 : e.clientY, anchor, e.target) === false) return;
+            e.preventDefault();
+            e.stopPropagation();
         });
     }
 
@@ -670,7 +679,12 @@ export function createAISessionList(ctx: AISessionListDeps) {
 
         const focusId = incremental.activeItemId();
         const scrollTop = sessionListEl.scrollTop;
+        // 列表顶部的常驻入口（如侧栏「管家」，带 data-ai-list-head 标记）在滚动区里随列表一起滚：
+        // 整树重建时先摘出来，重建后再放回队首，避免 innerHTML = '' 把它清掉。
+        const keepHead = Array.from(sessionListEl.querySelectorAll<HTMLElement>(':scope > [data-ai-list-head]'));
+        const keepFocused = keepHead.find(node => node.contains(document.activeElement)) || null;
         sessionListEl.innerHTML = '';
+        sessionListEl.append(...keepHead);
         const current = currentSession();
         if (sessionsPending()) {
             // 启动第一个几百毫秒：磁盘会话还在读，占位列表画出来只会闪一下再被替换
@@ -723,8 +737,6 @@ export function createAISessionList(ctx: AISessionListDeps) {
             item.className = sessionItemClassList(session, current && current.id ? String(current.id) : '', liveIds, orchChildOf.has(session.id)).join(' ');
             if (indent) item.style.setProperty('--ai-session-indent', indent + 'px');
             item.dataset.aiSessionId = session.id;
-            item.tabIndex = 0;
-            item.setAttribute('role', 'button');
             const main = document.createElement('div');
             main.className = 'ai-session-main';
             const titleRow = document.createElement('div');
@@ -735,9 +747,9 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 pin.innerHTML = iconSvg('pin', 12);
                 titleRow.appendChild(pin);
             }
-            const title = document.createElement('div');
-            title.className = 'ai-session-title';
-            title.textContent = session.title || '新会话';
+            const title = Button({label: String(session.title || '').trim() || '新会话', appearance: 'plain', className: 'ai-session-title ai-session-open'});
+            title.dataset.aiListFocus = 'open';
+            if (item.classList.contains('active')) title.setAttribute('aria-current', 'true');
             titleRow.appendChild(title);
             if (sideBadgeOn(session, liveIds)) {
                 const badge = document.createElement('span');
@@ -750,13 +762,10 @@ export function createAISessionList(ctx: AISessionListDeps) {
             const schedMod = getScheduleMod();
             const schedTasks = schedMod ? sessionScheduleTasksOf(schedMod.tasksOf(session.id), session.id) : [];
             if (schedTasks.length) {
-                const badge = document.createElement('button');
-                badge.type = 'button';
-                badge.className = 'ai-session-badge sched';
-                badge.innerHTML = iconSvg('clock', 12) + '<span>' + (schedTasks.length > 1 ? '定时 ' + schedTasks.length : '定时') + '</span>';
                 const tip = sessionScheduleTip(schedTasks);
-                badge.dataset.tip = tip;
+                const badge = Button({label: schedTasks.length > 1 ? '定时 ' + schedTasks.length : '定时', icon: 'clock', iconSize: 12, tip, appearance: 'plain', className: 'ai-session-badge sched'});
                 badge.setAttribute('aria-label', tip.replace(/\n/g, '，'));
+                badge.dataset.aiListFocus = 'schedule';
                 // 点击走容器级事件委托（sessionListEl 的 click）：节点会被复用/重建，
                 // 闭包不能捕获 session 实例（见 bindListEvents）。
                 titleRow.appendChild(badge);
@@ -780,21 +789,16 @@ export function createAISessionList(ctx: AISessionListDeps) {
                     || (session._orchestrationSummary && session._orchestrationSummary.id)
                     || (childOrch && childOrch.orchestration && childOrch.orchestration.id) || '';
                 if (openOrchestrationTab && orchId) {
-                    const open = document.createElement('button');
-                    open.type = 'button';
-                    open.className = 'ai-session-orch-open';
-                    open.dataset.tip = '打开编排看板';
-                    open.setAttribute('aria-label', '打开编排看板');
-                    open.innerHTML = iconSvg('new-window', 12);
+                    const open = IconButton({icon: 'new-window', iconSize: 12, accessibleName: '打开编排看板', appearance: 'plain', className: 'ai-session-orch-open'});
+                    open.dataset.aiListFocus = 'orch-open';
                     // 点击走事件委托（现查会话，不吃渲染时的闭包快照）。
                     titleRow.appendChild(open);
                 }
-                const toggle = document.createElement('button');
-                toggle.type = 'button';
-                toggle.className = 'ai-session-orch-toggle';
-                toggle.setAttribute('aria-label', orchExpanded(session) ? '收起编排批次' : '展开编排批次');
-                toggle.dataset.tip = '展开/收起编排批次';
-                toggle.innerHTML = iconSvg(orchExpanded(session) ? 'chevron-up' : 'chevron-down', 12);
+                const expanded = orchExpanded(session);
+                const toggle = IconButton({icon: expanded ? 'chevron-up' : 'chevron-down', iconSize: 12,
+                    accessibleName: expanded ? '收起编排批次' : '展开编排批次', tip: '展开/收起编排批次', appearance: 'plain', className: 'ai-session-orch-toggle'});
+                toggle.dataset.aiListFocus = 'orch-toggle';
+                toggle.setAttribute('aria-expanded', String(expanded));
                 // 点击走事件委托（同上）。
                 titleRow.appendChild(toggle);
             }
@@ -850,15 +854,13 @@ export function createAISessionList(ctx: AISessionListDeps) {
             // 后台轮次的停止（§4.14.2）：只在运行中 / 待确认态出现，hover 才显形（防误触）。
             // streams 按会话隔离，停别人不需要先切过去——「静默跑着的轮次」必须有出口。
             // 点击走事件委托（闭包里不捕获 session 实例）。
-            if (statusKind === 'running' || statusKind === 'pending') item.appendChild(incremental.buildStopButton());
-            const more = document.createElement('button');
-            more.type = 'button';
-            more.className = 'ai-session-more';
-            more.dataset.tip = '会话操作';
-            more.innerHTML = iconSvg('more', 14);
-            // 点击走事件委托（同上）。
+            const more = IconButton({icon: 'more', accessibleName: '会话操作', appearance: 'plain', className: 'ai-session-more'});
+            more.dataset.aiListFocus = 'more';
+            more.setAttribute('aria-haspopup', 'true');
             side.appendChild(more);
-            item.append(main, side);
+            item.appendChild(main);
+            if (statusKind === 'running' || statusKind === 'pending') item.appendChild(incremental.buildStopButton());
+            item.appendChild(side);
             // 条目点击 / 键盘 / 右键都由 sessionListEl 的委托统一处理（bindListEvents）：
             // 节点会在结构变化时被复用或重建，逐节点闭包会捕获废弃的 session 实例。
             sessionListEl.appendChild(item);
@@ -919,14 +921,9 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 wsLabel.textContent = '工作区';
                 const wsActions = document.createElement('span');
                 wsActions.className = 'ai-session-workspace-head-actions';
-                const makeHeadBtn = (icon: string, tip: string, onClick: (e: any) => void) => {
-                    const btn = document.createElement('button');
-                    btn.type = 'button';
-                    btn.className = 'ai-session-workspace-head-action';
-                    btn.dataset.tip = tip;
-                    btn.setAttribute('aria-label', tip);
-                    btn.innerHTML = iconSvg(icon, 14);
-                    btn.addEventListener('click', onClick);
+                const makeHeadBtn = (icon: string, tip: string, onClick: (e: MouseEvent) => void) => {
+                    const btn = IconButton({icon, accessibleName: tip, appearance: 'plain', className: 'ai-session-workspace-head-action', onClick});
+                    btn.dataset.aiListFocus = icon === 'expand-all' || icon === 'collapse-all' ? 'workspace:expand-all' : 'workspace:' + icon;
                     return btn;
                 };
                 // 排序：点开菜单二选一（当前生效方式打勾，含缺省现算值）；选后落盘并重绘。
@@ -947,8 +944,9 @@ export function createAISessionList(ctx: AISessionListDeps) {
                         showContextMenu([
                             modeItem('name', '按名称'),
                             modeItem('recent', '按最近活动'),
-                        ], rect.left, rect.bottom + 4);
+                        ], rect.left, rect.bottom + 4, {anchor: sortBtn, focusFirst: true});
                     });
+                    sortBtn.setAttribute('aria-haspopup', 'true');
                     wsActions.appendChild(sortBtn);
                 }
                 // 展开/收起：全部展开 ↔ 全部折叠切换；图标按真实展开态二选一
@@ -987,30 +985,22 @@ export function createAISessionList(ctx: AISessionListDeps) {
                     // 否则收起的非当前工作区会吞掉匹配的会话。
                     const expanded = !!sessionFilterText || workspaceGroupExpanded(group.key, group, groupEnv);
                     const collapsed = collapsible && !expanded;
-                    // 用 div 承载：头部内含两个真实 button，避免 button 嵌套 button 的非法结构。
                     const head = document.createElement('div');
                     head.className = 'ai-session-group-head' + (group.current ? ' current' : '') + (collapsed ? '' : ' expanded');
-                    if (collapsible) {
-                        head.tabIndex = 0;
-                        head.setAttribute('role', 'button');
-                        head.setAttribute('aria-expanded', String(!collapsed));
-                    }
+                    const label = (group.path ? aiWorkspaceName(group.path) : '未关联工作区') || '工作区';
+                    const key = 'workspace:' + JSON.stringify([archived, group.key]);
                     // 折叠箭头已移除：展开 / 收起靠工作区文件夹图标两态显示
                     const icon = document.createElement('span');
                     icon.className = 'ai-session-group-icon';
                     icon.innerHTML = iconSvg(!group.path ? 'circle' : (collapsed ? 'folder' : 'open-folder'), 14);
                     const name = document.createElement('span');
                     name.className = 'ai-session-group-name';
-                    name.textContent = group.path ? aiWorkspaceName(group.path) : '未关联工作区';
+                    name.textContent = label;
                     // 分组头右侧不再显示会话数：悬浮时才出现「新建会话 / 会话操作」两个图标。
                     const actions = document.createElement('span');
                     actions.className = 'ai-session-group-actions';
-                    const add = document.createElement('button');
-                    add.type = 'button';
-                    add.className = 'ai-session-group-action';
-                    add.dataset.tip = '新建会话';
-                    add.setAttribute('aria-label', '新建会话');
-                    add.innerHTML = iconSvg('plus', 12);
+                    const add = IconButton({icon: 'plus', iconSize: 12, accessibleName: '新建会话', appearance: 'plain', className: 'ai-session-group-action'});
+                    add.dataset.aiListFocus = key + ':add';
                     add.addEventListener('click', (e: any) => {
                         e.stopPropagation();
                         workspaceGroupOverrides.set(group.key, true);
@@ -1018,38 +1008,30 @@ export function createAISessionList(ctx: AISessionListDeps) {
                         newSessionInWorkspace(group);
                         renderSessionList();
                     });
-                    const menu = document.createElement('button');
-                    menu.type = 'button';
-                    menu.className = 'ai-session-group-action';
-                    menu.dataset.tip = '工作区操作';
-                    menu.setAttribute('aria-label', '工作区操作');
-                    menu.innerHTML = iconSvg('more', 12);
+                    const menu = IconButton({icon: 'more', iconSize: 12, accessibleName: '工作区操作', appearance: 'plain', className: 'ai-session-group-action'});
+                    menu.dataset.aiListFocus = key + ':menu';
+                    menu.setAttribute('aria-haspopup', 'true');
                     menu.addEventListener('click', (e: any) => {
                         e.stopPropagation();
                         const rect = menu.getBoundingClientRect();
-                        showWorkspaceMenu(group, rect.left, rect.bottom + 4);
+                        showWorkspaceMenu(group, rect.left, rect.bottom + 4, menu);
                     });
                     actions.append(add, menu);
-                    head.append(icon, name, actions);
-                    // 右键分组头 = 同一个工作区菜单（以前只有悬浮的「⋯」能打开，
-                    // 右键没反应，用户以为列表缺功能）。
-                    head.addEventListener('contextmenu', (e: any) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        showWorkspaceMenu(group, e.clientX, e.clientY);
-                    });
                     if (collapsible) {
-                        const toggle = () => {
+                        const toggle = Button({label, appearance: 'plain', className: 'ai-session-header-toggle'});
+                        toggle.replaceChildren(icon, name);
+                        toggle.dataset.aiListFocus = key;
+                        toggle.setAttribute('aria-expanded', String(!collapsed));
+                        toggle.addEventListener('click', () => {
                             workspaceGroupOverrides.set(group.key, !workspaceGroupExpanded(group.key, group, groupEnv));
                             renderSessionList();
-                        };
-                        head.addEventListener('click', toggle);
-                        head.addEventListener('keydown', (e: any) => {
-                            if (e.target !== head || (e.key !== 'Enter' && e.key !== ' ')) return;
-                            e.preventDefault();
-                            toggle();
                         });
+                        head.append(toggle, actions);
+                        head.addEventListener('click', e => { if (e.target === head) toggle.click(); });
+                    } else {
+                        head.append(icon, name, actions);
                     }
+                    bindHeaderMenu(head, menu, (x, y, anchor) => showWorkspaceMenu(group, x, y, anchor));
                     sessionListEl.appendChild(head);
                     if (collapsed) continue;
                 }
@@ -1094,12 +1076,9 @@ export function createAISessionList(ctx: AISessionListDeps) {
                     }
                     if (visibleTop < topLevel.length) {
                         const remaining = topLevel.length - visibleTop;
-                        const more = document.createElement('button');
-                        more.type = 'button';
-                        more.className = 'ai-session-group-more';
-                        more.innerHTML = iconSvg('more', 14);
                         const moreTip = '还有 ' + remaining + ' 条会话，点击再显示 ' + Math.min(AI_SESSION_GROUP_PAGE, remaining) + ' 条';
-                        more.setAttribute('aria-label', moreTip);
+                        const more = IconButton({icon: 'more', accessibleName: moreTip, appearance: 'plain', className: 'ai-session-group-more'});
+                        more.dataset.aiListFocus = 'page:' + pageKey;
                         more.addEventListener('click', () => {
                             workspaceGroupVisibleCounts.set(pageKey, Math.min(topLevel.length, visibleTop + AI_SESSION_GROUP_PAGE));
                             renderSessionList();
@@ -1115,9 +1094,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                         const subHead = document.createElement('div');
                         subHead.className = 'ai-session-subgroup-head' + (folded ? '' : ' expanded')
                             + (sub.name ? '' : ' ungrouped');
-                        subHead.tabIndex = 0;
-                        subHead.setAttribute('role', 'button');
-                        subHead.setAttribute('aria-expanded', String(!folded));
+                        const label = sub.name || '未分组';
                         const chev = document.createElement('span');
                         chev.className = 'ai-session-subgroup-chev';
                         chev.innerHTML = iconSvg('chevron-right', 12);
@@ -1131,32 +1108,29 @@ export function createAISessionList(ctx: AISessionListDeps) {
                         subCount.className = 'ai-session-subgroup-count';
                         subCount.textContent = String(sub.sessions.length);
                         // 分组头「⋯」：重命名 / 新建 / 解散（悬浮才显形，对齐工作区分组头）
-                        const more = document.createElement('button');
-                        more.type = 'button';
-                        more.className = 'ai-session-subgroup-action';
-                        more.dataset.tip = '分组操作';
-                        more.setAttribute('aria-label', '分组操作：' + (sub.name || '未分组'));
-                        more.innerHTML = iconSvg('more', 12);
+                        const more = IconButton({icon: 'more', iconSize: 12, accessibleName: '分组操作：' + label, tip: '分组操作', appearance: 'plain', className: 'ai-session-subgroup-action'});
+                        more.dataset.aiListFocus = 'subgroup-menu:' + pageKey;
+                        more.setAttribute('aria-haspopup', 'true');
                         more.addEventListener('click', (e: any) => {
                             e.stopPropagation();
                             const rect = more.getBoundingClientRect();
-                            showSubgroupMenu(group, sub, archived, rect.left, rect.bottom + 4);
+                            showSubgroupMenu(group, sub, archived, rect.left, rect.bottom + 4, more);
                         });
                         const actions = document.createElement('span');
                         actions.className = 'ai-session-subgroup-actions';
                         actions.appendChild(more);
-                        subHead.append(chev, subIcon, subName, subCount, actions);
-                        const toggle = () => {
+                        const toggle = Button({label, appearance: 'plain', className: 'ai-session-header-toggle'});
+                        toggle.replaceChildren(chev, subIcon, subName, subCount);
+                        toggle.dataset.aiListFocus = 'subgroup:' + pageKey;
+                        toggle.setAttribute('aria-expanded', String(!folded));
+                        toggle.addEventListener('click', () => {
                             if (subgroupFolded(pageKey, {folded: subgroupFoldedKeys})) subgroupFoldedKeys.delete(pageKey);
                             else subgroupFoldedKeys.add(pageKey);
                             renderSessionList();
-                        };
-                        subHead.addEventListener('click', toggle);
-                        subHead.addEventListener('keydown', (e: any) => {
-                            if (e.target !== subHead || (e.key !== 'Enter' && e.key !== ' ')) return;
-                            e.preventDefault();
-                            toggle();
                         });
+                        subHead.append(toggle, actions);
+                        subHead.addEventListener('click', e => { if (e.target === subHead) toggle.click(); });
+                        bindHeaderMenu(subHead, more, (x, y, anchor) => showSubgroupMenu(group, sub, archived, x, y, anchor));
                         sessionListEl.appendChild(subHead);
                         if (!folded) renderBucket(sub, pageKey);
                     }
@@ -1196,16 +1170,16 @@ export function createAISessionList(ctx: AISessionListDeps) {
         if (archivedList.length) {
             // 过滤时归档区随命中展开（状态位不动，清词后回到用户的显式选择）
             const archivedOpen = archivedExpanded || !!sessionFilterText;
-            const head = document.createElement('button');
-            head.type = 'button';
-            head.className = 'ai-session-arch-head' + (archivedOpen ? ' expanded' : '');
+            const label = '已归档 ' + archivedList.length;
+            const head = Button({label, appearance: 'plain', className: 'ai-session-arch-head' + (archivedOpen ? ' expanded' : '')});
+            head.dataset.aiListFocus = 'archive';
             head.setAttribute('aria-expanded', String(archivedOpen));
             const chev = document.createElement('span');
             chev.className = 'ai-session-arch-chev';
             chev.innerHTML = iconSvg('chevron-right', 12);
-            const label = document.createElement('span');
-            label.textContent = '已归档 ' + archivedList.length;
-            head.append(chev, label);
+            const title = document.createElement('span');
+            title.textContent = label;
+            head.replaceChildren(chev, title);
             head.addEventListener('click', () => {
                 archivedExpanded = !archivedExpanded;
                 renderSessionList();
@@ -1217,9 +1191,12 @@ export function createAISessionList(ctx: AISessionListDeps) {
         }
         sessionListEl.scrollTop = scrollTop;
         incremental.restoreItemFocus(focusId);
+        if (keepFocused && (!document.activeElement || document.activeElement === document.body)) {
+            keepFocused.focus({preventScroll: true});
+        }
     }
 
-    function showSessionMenu(session: any, x: any, y: any) {
+    function showSessionMenu(session: any, x: any, y: any, anchor?: HTMLElement) {
         if (!showContextMenu) return;
         const actions = {
             new: () => { ensureOpen(); newSession(); },
@@ -1277,10 +1254,10 @@ export function createAISessionList(ctx: AISessionListDeps) {
             canVacuumArchive: !!backend.AISessionVacuum && !!sessionUseDisk(),
             logSizeOf: (target: any) => Math.max(0, Number(target && target._logStat && target._logStat.size) || 0),
         }).map(resolveItem);
-        showContextMenu(items, x, y);
+        showContextMenu(items, x, y, {anchor, focusFirst: true});
     }
 
-    function showWorkspaceMenu(group: any, x: any, y: any) {
+    function showWorkspaceMenu(group: any, x: any, y: any, anchor?: HTMLElement) {
         if (!showContextMenu) return;
         const path = group && group.path ? group.path : '';
         const actions = {
@@ -1336,10 +1313,10 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 }
                 return (item.act && (actions as Record<string, any>)[item.act]) ? {...item, action: (actions as Record<string, any>)[item.act]} : item;
             });
-        showContextMenu(items, x, y);
+        showContextMenu(items, x, y, {anchor, focusFirst: true});
     }
 
-    function showSubgroupMenu(group: any, sub: any, archived: any, x: any, y: any) {
+    function showSubgroupMenu(group: any, sub: any, archived: any, x: any, y: any, anchor?: HTMLElement) {
         if (!showContextMenu) return;
         const name = sub && sub.name ? String(sub.name) : '';
         // 重命名/解散必须带 archived 维度：同名分组可同时存在于归档区与进行中区，
@@ -1351,7 +1328,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
         };
         const items = buildSubgroupMenuItems(sub, {archived, groupKey: group && group.key})
             .map((item: any) => (item.act && (actions as Record<string, any>)[item.act]) ? {...item, action: (actions as Record<string, any>)[item.act]} : item);
-        showContextMenu(items, x, y);
+        showContextMenu(items, x, y, {anchor, focusFirst: true});
     }
     // 事件委托只挂一次（节点会被重建/复用，逐节点监听会捕获废弃的会话实例）。
     bindListEvents();

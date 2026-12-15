@@ -3,8 +3,10 @@
 // 走 openAIDialog 动态构建（同 gen-settings 先例），DOM 不进 index.html；
 // 查询管线在 ai-usage-quota.js，本模块只做表单与落盘。
 import {el as domEl} from '../../core/dom.ts';
-import {createInput, createNumber, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
-import {createSegmentedControl, type SegmentedControl} from '../../core/ui/segmented-control.ts';
+import {
+    createInput, createNumber, createSegmentedControl, createSwitch, createTextarea,
+    type SegmentedControl,
+} from '../../core/ui/public.ts';
 import {normalizeUsageConfig} from '../core/ai-config-model.ts';
 import {
     USAGE_NEWAPI_FIELDS,

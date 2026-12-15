@@ -20,13 +20,12 @@ import {
 import {cloneProfileForGroup} from '../config/ai-config-normalize.ts';
 import {alignActiveGroupSelection, groupCurrentMember, groupCurrentMemberId,
     effectiveLastModelIdOf, effectiveModelsOf, rememberEffectiveModelId} from '../config/ai-account-groups.ts';
-import {createInput, createSwitch} from '../../core/ui/form-controls.ts';
+import {createInput, createModal, createSwitch} from '../../core/ui/public.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createDragReorder} from '../../core/ui/drag-reorder.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {el as domEl} from '../../core/dom.ts';
 import {placePopover} from '../../core/ui/popover-position.ts';
-import {createModal} from '../../core/ui/modal-shell.ts';
 import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
 import {usageCompactLine} from '../usage/ai-usage-quota.ts';
 import {kvGetJson, kvSetJson} from '../../core/kv-store.ts';

@@ -2,7 +2,7 @@
 // 展示单个成员的实时流、上下文占用、私有过程（仅你可见）与发言记录，并提供
 // 请发言 / 静音 / 停止 / 打开群聊动作。挂载点由 bridge-group-member-view 提供（内容区标签页）。
 // 数据来自 runtime（subscribe + groupById / activeStreamOf / discussionSnapshot / store.privateRead）。
-import {createInput} from '../../core/ui/form-controls.ts';
+import {Button, createInput} from '../../core/ui/public.ts';
 import {el} from '../../core/dom.ts';
 import {agentCapability} from '../agent/ai-agent-model.ts';
 import {STANCE_LABELS, stripHandoffMarker} from './ai-group-model.ts';
@@ -299,8 +299,7 @@ export function createAIGroupMemberView(deps: MemberViewDeps) {
         head.appendChild(info);
 
         const actions = el('div', 'gm-head-actions');
-        const speakBtn = el('button', 'gc-btn gc-btn-primary', '请发言');
-        (speakBtn as HTMLButtonElement).type = 'button';
+        const speakBtn = Button({label: '请发言', appearance: 'plain', className: 'gc-btn gc-btn-primary'});
         (speakBtn as HTMLButtonElement).dataset.tip = '让这位成员现在发言一次（可先在右侧填焦点）';
         speakBtn.addEventListener('click', () => {
             const focusCtl = view.focusCtl;
@@ -315,8 +314,7 @@ export function createAIGroupMemberView(deps: MemberViewDeps) {
         view.focusCtl = {control: ctl.control, element: ctl.element};
         focusCtlWrap.appendChild(ctl.element);
         actions.appendChild(focusCtlWrap);
-        const muteBtn = el('button', 'gc-btn', muted ? '取消静音' : '静音');
-        (muteBtn as HTMLButtonElement).type = 'button';
+        const muteBtn = Button({label: muted ? '取消静音' : '静音', appearance: 'plain', className: 'gc-btn'});
         muteBtn.addEventListener('click', () => {
             runtime.saveMeta(view.groupId, (meta2: GroupMeta) => {
                 const list = meta2.mutedAgentIds || (meta2.mutedAgentIds = []);
@@ -327,14 +325,12 @@ export function createAIGroupMemberView(deps: MemberViewDeps) {
         });
         actions.appendChild(muteBtn);
         if (speaking) {
-            const stopBtn = el('button', 'gc-btn', '停止');
-            (stopBtn as HTMLButtonElement).type = 'button';
+            const stopBtn = Button({label: '停止', appearance: 'plain', className: 'gc-btn'});
             stopBtn.addEventListener('click', () => runtime.stopOne(view.groupId, view.agentId));
             actions.appendChild(stopBtn);
         }
         if (openGroupView) {
-            const openBtn = el('button', 'gc-btn', '打开群聊');
-            (openBtn as HTMLButtonElement).type = 'button';
+            const openBtn = Button({label: '打开群聊', appearance: 'plain', className: 'gc-btn'});
             openBtn.addEventListener('click', () => openGroupView({groupId: view.groupId, title: view.groupTitle || (g.meta && g.meta.title) || ''}));
             actions.appendChild(openBtn);
         }

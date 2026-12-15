@@ -138,7 +138,7 @@ test('接线：explorer-ops 按配置合成菜单，保留只读判定', () => {
     assert.match(ops, /openSettings\('new-file-menu'\)/);
 });
 
-test('接线：设置页有独立「菜单管理」页、容器与渲染入口，控件走 form-controls', () => {
+test('接线：设置页有独立「菜单管理」页、容器与渲染入口，控件走公共入口', () => {
     assert.match(html, /id="new-file-menu-settings"/);
     // 独立导航项 + 独立 pane；容器不再嵌在通用 pane 内
     assert.match(html, /class="snav-item" data-pane="new-file-menu"/);
@@ -146,7 +146,7 @@ test('接线：设置页有独立「菜单管理」页、容器与渲染入口�
     const ui = src('settings/settings-ui.ts');
     assert.match(ui, /pane === 'new-file-menu' && deps\.host\.newFileMenuPane/);
     const pane = src('settings/panes/settings-pane-new-file-menu.ts');
-    assert.match(pane, /from '(?:\.\.\/)+core\/ui\/form-controls\.ts'/);
+    assert.match(pane, /from '(?:\.\.\/)+core\/ui\/public\.ts'/);
     assert.match(pane, /createSwitch\(/);
     assert.match(pane, /createSelect\(/);
     // 自定义模板已删：面板不再出现模板编辑 / 添加模板入口

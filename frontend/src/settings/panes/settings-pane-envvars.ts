@@ -1,8 +1,7 @@
 // 设置 → 环境变量：列表渲染、行编辑、批量保存（含加密状态）。
 // 从 writing-ui.js 拆出；deps.flash 由宿主注入。
-// 编辑器表单控件走 core/form-controls 工厂（禁裸控件），弹层壳仍是 settings 静态对话框 + 弹层栈。
-import {createModal} from '../../core/ui/modal-shell.ts';
-import {createInput, createCheckbox} from '../../core/ui/form-controls.ts';
+// 表单与按钮只经公共入口挂载，复用 settings 静态对话框 + 弹层栈。
+import {Button, IconButton, createCheckbox, createInput, createModal, type ModalShell} from '../../core/ui/public.ts';
 
 type EnvVar = { name: string; value: string; description?: string; enabled?: boolean; };
 type EnvvarSnapshot = { encrypted: boolean; supported: boolean; vars: EnvVar[] };
@@ -21,7 +20,7 @@ const ENVVAR_NAME_RULE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const envVarState: { vars: EnvVar[]; encrypted: boolean; supported: boolean } = {vars: [], encrypted: false, supported: false};
 let envEditorEditing = '';
 // 编辑器的弹层栈条目：盖在设置窗之上，Esc 由栈先退编辑器再退设置窗
-let envEditorShell: any = null;
+let envEditorShell: ModalShell | null = null;
 // 静态外壳（index.html 的 #dlg-env-editor + 兄弟遮罩）交给 core/ui/modal-shell：
 // 清拖拽残留 / 摘挂 hidden / 点遮罩 / 关闭收口都在外壳里。
 function ensureEnvEditorShell() {
@@ -29,7 +28,7 @@ function ensureEnvEditorShell() {
     const card = document.getElementById('dlg-env-editor') as HTMLElement | null;
     if (!card) return null;
     envEditorShell = createModal({
-        id: 'env-editor', mask: 'auto', keepContent: true,
+        id: 'env-editor', mask: 'auto', keepContent: true, restoreFocus: true,
         reuseEl: {
             card,
             maskEl: (document.getElementById('dlg-env-editor-mask') as HTMLElement | null) || undefined,
@@ -56,6 +55,7 @@ function mountEnvEditorControls() {
         const input = createInput({
             className: 'ai-settings-input', type: 'text',
             spellcheck: false, autocomplete: 'off', placeholder: 'MY_API_KEY',
+            tabFillPlaceholder: false, attrs: {'aria-label': '变量名称'},
             onInput: () => {
                 const warn = document.getElementById('env-opt-name-warn');
                 if (warn) warn.classList.toggle('hidden', input.control.value.trim().toUpperCase() !== 'PATH');
@@ -69,6 +69,7 @@ function mountEnvEditorControls() {
         const input = createInput({
             className: 'ai-settings-input', type: 'text',
             spellcheck: false, autocomplete: 'off', placeholder: '这个变量是什么、用在哪里（AI 可见）',
+            tabFillPlaceholder: false, attrs: {'aria-label': '变量描述'},
         });
         descSlot.replaceChildren(input.element);
         envDescCtl = input.control;
@@ -78,6 +79,7 @@ function mountEnvEditorControls() {
         const input = createInput({
             className: 'ai-settings-input', type: 'password',
             spellcheck: false, autocomplete: 'off', placeholder: '仅保存在本机，不进入 AI 对话',
+            tabFillPlaceholder: false, attrs: {'aria-label': '变量值'},
         });
         valueSlot.replaceChildren(input.element);
         envValueCtl = input.control;
@@ -158,15 +160,8 @@ function buildEnvVarRow(v: any) {
     });
     const enabledLabel = enabled.element;
     enabledLabel.classList.add('envvar-enabled');
-    const editBtn = document.createElement('button');
-    editBtn.type = 'button';
-    editBtn.className = 'dlg-btn';
-    editBtn.textContent = '编辑';
-    editBtn.addEventListener('click', () => openEnvVarEditor(v.name));
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.className = 'dlg-btn envvar-del';
-    del.textContent = '删除';
+    const editBtn = Button({label: '编辑', onClick: () => openEnvVarEditor(v.name)});
+    const del = Button({label: '删除', className: 'envvar-del'});
     del.addEventListener('click', () => {
         const act = async () => {
             try {
@@ -214,7 +209,10 @@ function closeEnvVarEditor() {
     if (mask) mask.classList.add('hidden');
     envEditorEditing = '';
     showEnvEditorError('');
-    if (envValueCtl) envValueCtl.type = 'password';
+    if (envValueCtl) {
+        envValueCtl.type = 'password';
+        envValueCtl.value = '';
+    }
     const toggle = document.getElementById('env-opt-value-toggle');
     if (toggle) toggle.textContent = '显示';
 }
@@ -222,7 +220,6 @@ function closeEnvVarEditor() {
 function openEnvVarEditor(name: any) {
     const dlg = document.getElementById('dlg-env-editor');
     if (!dlg) return;
-    const mask = document.getElementById('dlg-env-editor-mask');
     envEditorEditing = envVarState.vars.some((v: any) => v.name === name) ? name : '';
     const existing = envEditorEditing
         ? envVarState.vars.find((v: any) => v.name === envEditorEditing)
@@ -248,12 +245,11 @@ function openEnvVarEditor(name: any) {
     // 点遮罩关闭与 Esc 收口（onClose = 取消关闭）
     const shell = ensureEnvEditorShell();
     if (shell) shell.open({body: []});
-    setTimeout(() => {
-        if (nameInput) {
-            nameInput.focus();
-            nameInput.select();
-        }
-    }, 50);
+    // Focus before the next keystroke; no delayed callback can steal it back after Esc.
+    if (shell && nameInput) {
+        nameInput.focus({preventScroll: true});
+        nameInput.select();
+    }
 }
 
 async function saveEnvVarEditor() {
@@ -294,27 +290,39 @@ async function saveEnvVarEditor() {
     }
 }
 
+let mounted = false;
 function setupEnvVarsSettings() {
-    const addBtn = document.getElementById('envvar-add');
-    if (!addBtn) return;
-    addBtn.addEventListener('click', () => openEnvVarEditor(''));
-    const saveBtn = document.getElementById('dlg-env-save');
-    if (saveBtn) saveBtn.addEventListener('click', saveEnvVarEditor);
-    const cancelBtn = document.getElementById('dlg-env-cancel');
-    if (cancelBtn) cancelBtn.addEventListener('click', closeEnvVarEditor);
-    const closeBtn = document.getElementById('dlg-env-editor-close');
-    if (closeBtn) closeBtn.addEventListener('click', closeEnvVarEditor);
-    // 编辑器的 Esc 已归全局弹层栈（openEnvVarEditor 注册），不再需要抢跑监听
-    const valueToggle = document.getElementById('env-opt-value-toggle');
-    if (valueToggle) {
-        valueToggle.addEventListener('click', () => {
-            const input = envValueCtl;
-            if (!input) return;
-            const show = input.type === 'password';
-            input.type = show ? 'text' : 'password';
-            valueToggle.textContent = show ? '隐藏' : '显示';
-        });
-    }
+    const addSlot = document.getElementById('envvar-add-slot');
+    const card = document.getElementById('dlg-env-editor');
+    const head = card?.querySelector('.dialog-head');
+    const foot = card?.querySelector('.dialog-footer');
+    const valueRow = document.getElementById('env-opt-value-row');
+    if (mounted || !addSlot || !head || !foot || !valueRow) return;
+    mounted = true;
+
+    const add = Button({label: '新增变量…', variant: 'primary', onClick: () => openEnvVarEditor('')});
+    add.id = 'envvar-add';
+    addSlot.replaceChildren(add);
+    const close = IconButton({icon: 'close', accessibleName: '关闭', className: 'ai-icon-btn', onClick: closeEnvVarEditor});
+    close.id = 'dlg-env-editor-close';
+    head.append(close);
+
+    const valueToggle = Button({label: '显示', tip: '显示 / 隐藏', onClick: () => {
+        const input = envValueCtl;
+        if (!input) return;
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        valueToggle.textContent = show ? '隐藏' : '显示';
+    }});
+    valueToggle.id = 'env-opt-value-toggle';
+    valueToggle.setAttribute('aria-label', '显示 / 隐藏');
+    valueRow.append(valueToggle);
+    const cancel = Button({label: '取消', onClick: closeEnvVarEditor});
+    cancel.id = 'dlg-env-cancel';
+    const save = Button({label: '保存', variant: 'primary', onClick: saveEnvVarEditor});
+    save.id = 'dlg-env-save';
+    foot.replaceChildren(cancel, save);
+
     const sel = document.getElementById('envvar-encrypted') as HTMLSelectElement | null;
     if (sel) {
         sel.addEventListener('change', async () => {

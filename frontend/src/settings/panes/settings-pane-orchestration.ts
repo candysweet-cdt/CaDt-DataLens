@@ -3,7 +3,7 @@
 // 这些是「跨编排的默认值」；单次的模型白名单 / 自主执行 / 快照仍只在审批卡上授权，
 // 不做全局设置。控件全部走 core/form-controls 工厂，静态 HTML 只放空容器。
 import {el} from '../../core/dom.ts';
-import {createCheckbox, createInput} from '../../core/ui/form-controls.ts';
+import {createCheckbox, createInput} from '../../core/ui/public.ts';
 
 /** @param {string} title @param {string} desc @param {HTMLElement} control @returns {HTMLElement} */
 function row(title: string, desc: string, control: HTMLElement): HTMLElement {

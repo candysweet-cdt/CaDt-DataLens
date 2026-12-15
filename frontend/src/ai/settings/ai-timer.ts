@@ -20,8 +20,7 @@ import type {AIFlash} from '../core/ai-contract-types.ts';
 import type {Backend} from '../../types/backend.d.ts';
 import {el as domEl} from '../../core/dom.ts';
 import {iconSvg} from '../../core/icons.ts';
-import {createInput, createSelect} from '../../core/ui/form-controls.ts';
-import {createSegmentedControl} from '../../core/ui/segmented-control.ts';
+import {createInput, createSegmentedControl, createSelect} from '../../core/ui/public.ts';
 import {createDateTimePicker, FIELDS_DATETIME} from './ai-datetime-picker.ts';
 
 const AI_TIMER_SESSION_MAX = 5; // 单会话同时运行上限（应用总上限 30 在 Go 侧 aiTimerMaxActive）

@@ -4,8 +4,7 @@
 // 对话框基建（openAIDialog/closeAIDialog/dialogNode/dialogButton）也归本模块（方案 M4 搬入）；浮动窗折叠状态经 ctx 访问器读写。
 import {aiClamp, aiCtxBannerShow, aiCtxBannerState, aiEstimateTokens, aiEstimateImageTokens, aiEstimateVideoTokens, aiTextOf} from '../core/ai-constants.ts';
 import {estimateApiMessagesContext, estimateApiMessagesTokens, estimateMessageTokens} from '../chat/ai-token-estimate.ts';
-import {createInput, createSelect, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
-import {createModal} from '../../core/ui/modal-shell.ts';
+import {Button, createInput, createModal, createSelect, createSwitch, createTextarea} from '../../core/ui/public.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
 import {el as domEl} from '../../core/dom.ts';
@@ -170,7 +169,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
     function ensureAIDialogShell() {
         if (aiDialogShell || !el.dialog || !el.dialogCard) return aiDialogShell;
         aiDialogShell = createModal({
-            id: 'ai-dialog', mask: 'auto', closeOnOutsideClick: false,
+            id: 'ai-dialog', mask: 'auto', closeOnOutsideClick: false, restoreFocus: true,
             reuseEl: {
                 root: el.dialog as HTMLElement,
                 card: el.dialogCard as HTMLElement,
@@ -210,12 +209,9 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
     }
 
     function dialogButton(label: any, className?: any, onClick?: any) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = className || 'dlg-btn';
-        button.textContent = label;
-        button.addEventListener('click', onClick);
-        return button;
+        // Existing consumers supply a class string. The public factory owns the base class.
+        const classes = String(className || '').split(/\s+/).filter(cls => cls && cls !== 'dlg-btn');
+        return Button({label, className: classes.join(' '), onClick});
     }
 
     async function showPromptDialog() {
