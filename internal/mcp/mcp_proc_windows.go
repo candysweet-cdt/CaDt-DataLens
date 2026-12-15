@@ -26,13 +26,18 @@ func mcpKillTree(cmd *exec.Cmd) error {
 // mcpAttachJob 把子进程放进 KILL_ON_JOB_CLOSE 的 Job，返回释放函数（关句柄 = 杀整组）。
 // 必须在 cmd.Start() 之后调用（要有 PID）；Start 到 attach 之间的极短窗口里拉起的
 // 子进程会逃出 Job——所以 killProcessTree 与 Job 两条路都要，不是二选一。
-func mcpAttachJob(cmd *exec.Cmd) (closeFn func(), err error) {
+// allowBreakaway（仅桌面执行器）：给 Job 加 BREAKAWAY_OK，让 Worker 能按
+// close_with_worker=false 用 CREATE_BREAKAWAY_FROM_JOB 拉起不随执行器关闭的应用。
+func mcpAttachJob(cmd *exec.Cmd, allowBreakaway bool) (closeFn func(), err error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return nil, err
 	}
 	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
 	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if allowBreakaway {
+		info.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK
+	}
 	if _, err := windows.SetInformationJobObject(job,
 		windows.JobObjectExtendedLimitInformation,
 		uintptr(unsafe.Pointer(&info)),

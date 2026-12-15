@@ -150,6 +150,34 @@ func TestDesktopSecretAcrossRecycle(t *testing.T) {
 	pushed("2 clear:0")
 }
 
+// 权限档策略随每次桌面工具调用前下发给 Worker：edit 仍要求凭据通道，auto / full 不强制。
+func TestDesktopPolicyPush(t *testing.T) {
+	m, _, _ := newTestManager(t)
+	defer m.CloseAll()
+	m.deps.DesktopSchema = func() ([]byte, error) { return []byte(`[{"name":"alpha"}]`), nil }
+	c := &Client{mgr: m}
+	cfg := mcpTestServerConfig(t, "ok", func(s *MCPServerConfig) {
+		s.Args = []string{"--desktop-worker"}
+		s.EnabledTools = []string{"alpha"}
+	})
+	m.ApplyConfig(MCPConfig{DesktopGo: true, MCPServers: map[string]MCPServerConfig{"windows": cfg}})
+	m.LazyStartAll()
+	if err := c.MCPDesktopControl("a", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ scope, want string }{
+		{"edit", "policy=true"},
+		{"auto", "policy=false"},
+		{"full", "policy=false"},
+	} {
+		raw := []byte(`{"__cadtDesktopSession":"a","__cadtDesktopScope":"` + tc.scope + `","__policy":true}`)
+		res, err := m.CallTool("mcp__windows__alpha", raw)
+		if err != nil || res.IsError || res.Text != tc.want {
+			t.Fatalf("%s: %q %v", tc.scope, res.Text, err)
+		}
+	}
+}
+
 // 宿主先记下、Worker 再整条拒收会让两边清单不一致：条数上限必须在宿主这一侧拦住。
 func TestDesktopSecretLimit(t *testing.T) {
 	m, _, _ := newTestManager(t)

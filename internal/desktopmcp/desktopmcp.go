@@ -67,7 +67,7 @@ func workerCatalog() []ToolInfo {
 		{Name: "Scrape", Note: "读取浏览器可访问性树中的页面正文"},
 		{Name: "MultiSelect", Note: "批量点选"},
 		{Name: "MultiEdit", Risk: "high", Note: "批量填充输入框"},
-		{Name: "App", Risk: "high", Note: "启动已登记应用、切换或调整窗口"},
+		{Name: "App", Risk: "high", Note: "启动已登记应用、切换或调整窗口（默认不随执行器关闭）"},
 		{Name: "ControlStatus", Note: "查看急停键与失败冷却时间"},
 	}
 }

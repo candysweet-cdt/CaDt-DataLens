@@ -5,6 +5,8 @@ package engine
 // secret.go：宿主保管并下发的凭据。模型只拿到引用（cred_1），明文只经宿主到 Worker 的管道，
 // 不进工具参数、会话记录和模型上下文。凭据只能写入受保护的密码框：目标不是密码框就拒绝，
 // 防止把密码填进验证码、搜索框一类的地方。
+// 「密码只走凭据」的强制规则只在宿主下发的 edit 档生效（relaxedSecretMode=false）；
+// auto / full 档不强制凭据通道，明文与 protected 定位按普通输入处理。
 
 import (
 	"crypto/sha256"
@@ -14,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -116,9 +119,25 @@ const (
 	writeText   = "text"
 )
 
+// relaxedSecretMode：宿主告知当前权限档为 auto / full 时为 true（不强制凭据通道）；
+// 缺省 false，即 edit 档口径（宿主未下发策略的旧路径保持原行为）。
+var relaxedSecretMode atomic.Bool
+
+// applyPolicy 处理宿主下发的权限档策略通知。
+func (s *secretStore) applyPolicy(raw json.RawMessage) error {
+	var msg struct {
+		SecretOnly *bool `json:"secretOnly"`
+	}
+	if json.Unmarshal(raw, &msg) != nil || msg.SecretOnly == nil {
+		return errSecretShape
+	}
+	relaxedSecretMode.Store(!*msg.SecretOnly)
+	return nil
+}
+
 // secretAllowed 决定一次写入是否成立。
 //   - 凭据：目标必须是确认过的密码框，读不到受保护属性同样拒绝。
-//   - 明文：用户没有安全提供过凭据时保持兼容；一旦提供过，密码框就不再接受明文。
+//   - 明文：edit 档下用户提供过凭据后密码框不再接受明文；auto / full 档不拦。
 func secretAllowed(mode string, targetPassword, known bool, offered int) error {
 	if mode == writeSecret {
 		if !known || !targetPassword {
@@ -126,7 +145,7 @@ func secretAllowed(mode string, targetPassword, known bool, offered int) error {
 		}
 		return nil
 	}
-	if targetPassword && offered > 0 {
+	if targetPassword && offered > 0 && !relaxedSecretMode.Load() {
 		return fmt.Errorf("密码框不接受明文 text；请改用 secret=引用（可用：%s）", secrets.catalog())
 	}
 	return nil

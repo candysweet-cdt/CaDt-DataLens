@@ -129,6 +129,38 @@ func (s *probeServer) byImage(args map[string]any) (located, bool, error) {
 	return located{x: p.x, y: p.y, kind: "image", shot: shot.id}, true, nil
 }
 
+// prepareWindowClick：Click(window=…) 的窗口内相对坐标与前置。
+// loc 以目标窗口左上角为原点；窗口不在前台时先切到前台（同一进程的弹窗/菜单算在内），
+// 返回的进程号写进输入租约：这次点击允许落在该进程的窗口与弹窗上。
+func prepareWindowClick(name string, args map[string]any) (uint32, error) {
+	pattern := strings.TrimSpace(strArg(args, "window"))
+	if name != "Click" || pattern == "" {
+		return 0, nil
+	}
+	for _, key := range []string{"label", "ref", "image_loc"} {
+		if args[key] != nil {
+			return 0, fmt.Errorf("window 只能与 loc=[x,y] 一起用（loc 是窗口内相对坐标），不能与 %s 并用", key)
+		}
+	}
+	x, y, ok, err := pointArg(args, "loc")
+	if err != nil || !ok {
+		return 0, fmt.Errorf("window 需要配 loc=[x,y]（相对目标窗口左上角的坐标）；纯屏幕坐标只用 loc")
+	}
+	win, err := toolWindow(pattern)
+	if err != nil {
+		return 0, err
+	}
+	args["loc"] = []any{float64(win.Rect.Left + x), float64(win.Rect.Top + y)}
+	delete(args, "window")
+	if foregroundWindow() != win.HWND && windowPID(foregroundWindow()) != win.PID {
+		if err := ensureForeground(win.HWND); err != nil && windowPID(foregroundWindow()) != win.PID {
+			return 0, fmt.Errorf("无法把窗口「%s」切到前台：%v。可先 Shortcut(alt+tab) 或 App(mode=switch) 切过去后重试",
+				truncate(win.Title, 40), err)
+		}
+	}
+	return win.PID, nil
+}
+
 // byTail 把模型截取的数字对回引用：e443685305140 被写成 5140 时仍能唯一对上。
 // 位数太少或对上多个都不算，不能靠猜。
 func (b *refBook) byTail(digits string) (string, bool) {

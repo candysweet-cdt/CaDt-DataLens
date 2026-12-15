@@ -512,7 +512,7 @@ func newUIAClient() (*uiaClient, error) {
 		c.cacheElem = cacheElem
 		c.cacheChildren = cacheChildren
 		if tracked, err := auto.newCache(treeScopeChildren, false); err == nil {
-			if cacheAddProperty(tracked, propNativeWindow) == nil && cacheAddProperty(tracked, propAutomationId) == nil && cacheAddProperty(tracked, propClassName) == nil {
+			if cacheAddProperty(tracked, propNativeWindow) == nil && cacheAddProperty(tracked, propAutomationId) == nil && cacheAddProperty(tracked, propClassName) == nil && cacheAddProperty(tracked, propHelpText) == nil {
 				c.cacheTracked = tracked
 			} else {
 				tracked.release()

@@ -19,6 +19,7 @@ type desktopRuntime struct {
 	serial          sync.Mutex
 	owner           string
 	overlay         *desktopOverlay
+	hotkey          func() // 宿主级 Ctrl+Alt+F10 急停监听的停止函数；覆盖整个控制会话
 	busy            int
 	idle            *time.Timer
 	generation      uint64
@@ -134,6 +135,11 @@ func (w *desktopRuntime) endControl() {
 	w.owner = ""
 	// 控制结束即忘掉凭据；仍在运行的 Worker 由调用方通知清空。
 	w.secrets, w.secretOwner, w.secretSerial = nil, "", 0
+	if w.hotkey != nil {
+		stop := w.hotkey
+		w.hotkey = nil
+		stop()
+	}
 	if w.overlay != nil {
 		w.overlay.close()
 		w.overlay = nil
@@ -246,6 +252,16 @@ func (m *Manager) publishDesktopLocked(e *mcpServerEntry) {
 	}
 }
 
+// MCPDesktopWorker 是 app_control 的 desktop_worker 动作的绑定入口：
+// action = status（默认）/ start（开启）/ stop（停止）/ restart（重启）。
+func (c *Client) MCPDesktopWorker(action string) (DesktopWorkerInfo, error) {
+	mgr := c.manager()
+	if mgr == nil {
+		return DesktopWorkerInfo{}, errors.New("MCP 客户端未启用")
+	}
+	return mgr.DesktopWorker(action)
+}
+
 // MCPDesktopControl 在前端通过会话授权与控制模式检查后调用。Python 退出仍重启以释放钩子。
 func (c *Client) MCPDesktopControl(session string, active bool) error {
 	m := c.manager()
@@ -339,6 +355,17 @@ func (m *Manager) acquireDesktop(e *mcpServerEntry, owner, tool string) (*mcpCli
 	if st, ok := client.transport.(*stdioTransport); ok {
 		st.overlay.Store(w.overlay)
 	}
+	// 进入控制模式时安装宿主级急停热键监听：整个控制会话都生效（AI 思考、只读调用、
+	// Worker 空闲回收期间均可按 Ctrl+Alt+F10 停止）；注册失败拒绝进入，不静默降级。
+	if tool == "" && w.owner == "" && w.hotkey == nil && m.deps.DesktopHotkey != nil {
+		stopHotkey, err := m.deps.DesktopHotkey(func() { m.emergencyStopDesktop(e) })
+		if err != nil {
+			w.endControl()
+			_ = m.retireDesktop(e)
+			return nil, fmt.Errorf("无法注册 Ctrl+Alt+F10 急停热键：%w", err)
+		}
+		w.hotkey = stopHotkey
+	}
 	w.owner = owner
 	if tool == "" {
 		m.renewDesktopLease(e, desktopLeaseTimeout)
@@ -366,7 +393,14 @@ func (m *Manager) startDesktop(e *mcpServerEntry, owner, tool string) (*mcpClien
 			current := e.client == client
 			m.mu.Unlock()
 			if current {
-				e.worker.reset()
+				if reason == desktopWorkerTimeoutReason {
+					// Worker 自身超时退出：与宿主侧超时回收同口径——只收掉进程与 busy，
+					// 保留控制归属/租约/反馈层与工具世代，下一次合法调用按需启动新 Worker。
+					e.worker.cancelIdle()
+					e.worker.busy = 0
+				} else {
+					e.worker.reset()
+				}
 			}
 			m.onLost(e.name, client, reason)
 		}()
@@ -450,6 +484,211 @@ func (m *Manager) finishDesktop(e *mcpServerEntry, client *mcpClient) {
 		w.busy--
 		m.armDesktop(e)
 	}
+}
+
+// retireDesktopAfterTimeout：桌面工具调用超时/取消后，传输层已主动断开并终止 Worker
+// （释放按住的键）。这里按「空闲回收」而不是「异常掉线」收尾：保留工具世代、控制归属
+// 与反馈层，状态回到待机，下一次合法调用按需启动新的 Worker；不置 workerStopped。
+func (m *Manager) retireDesktopAfterTimeout(e *mcpServerEntry, client *mcpClient) {
+	w := e.worker
+	w.serial.Lock()
+	defer w.serial.Unlock()
+	m.mu.Lock()
+	if e.client != client {
+		m.mu.Unlock()
+		return
+	}
+	e.client = nil
+	w.busy = 0
+	w.cancelIdle()
+	e.status.State = "standby"
+	e.status.Reason = ""
+	e.status.LastError = ""
+	m.emitStatusLocked()
+	m.mu.Unlock()
+	if cr := client.close(); !cr.CloseConfirmed {
+		m.deps.logf("warn", "桌面执行器超时回收后未确认进程退出：%s", cr.CleanupError)
+	}
+}
+
+// emergencyStopDesktop：宿主级 Ctrl+Alt+F10 急停命中时调用（整个控制会话都有效）。
+// 立即撤回控制（关反馈层/结束租约与凭据）、终止 Worker（stdin EOF 让忙碌中的 Worker 先
+// 松开按住的按键再退出）、撤下桌面工具并停在 desktop-worker-stopped；之后需显式重启，
+// 与 Worker 自己按到急停键时的安全语义一致。幂等：已收尾时直接返回。
+func (m *Manager) emergencyStopDesktop(e *mcpServerEntry) {
+	w := e.worker
+	if w == nil {
+		return
+	}
+	w.serial.Lock()
+	defer w.serial.Unlock()
+	m.mu.Lock()
+	if e.disposed || m.servers[e.name] != e || w.owner == "" {
+		m.mu.Unlock()
+		return // 已收尾（正常退出 / onLost 已处理 / 配置切换）或不是控制中
+	}
+	client := e.client
+	m.mu.Unlock()
+
+	w.endControl()
+	if client != nil {
+		// Worker 的 stdin 扫描协程在 EOF 且 busy 时会走 stopWorker("host disconnected")，
+		// 先 releaseHeld() 松开按键再退出；close() 负责等待确认，超时强制终止整棵树。
+		if cr := client.close(); !cr.CloseConfirmed {
+			m.deps.logf("warn", "急停后未确认桌面进程退出：%s", cr.CleanupError)
+		}
+	}
+	w.busy = 0
+	w.cancelIdle()
+
+	m.mu.Lock()
+	e.client = nil
+	e.workerStopped = IsDesktopWorker(e.cfg)
+	m.clearToolsLocked(e)
+	e.setStatusLocked(func(s *mcpStatus) {
+		s.State, s.Reason = "failed", "desktop-worker-stopped"
+		s.LastError = "用户按 Ctrl+Alt+F10 紧急停止；请核对上次操作结果后显式重启"
+	})
+	m.emitStatusLocked()
+	m.mu.Unlock()
+}
+
+// DesktopWorkerInfo 是内置桌面执行器的运行态快照（MCPDesktopWorker 的返回）。
+type DesktopWorkerInfo struct {
+	Action    string `json:"action"`
+	State     string `json:"state"`
+	Reason    string `json:"reason,omitempty"`
+	ToolCount int    `json:"toolCount"`
+	Running   bool   `json:"running"`
+	Control   bool   `json:"control"`
+	Stopped   bool   `json:"stopped,omitempty"`
+	LastError string `json:"lastError,omitempty"`
+}
+
+// normalizeDesktopWorkerAction 把中英文动作名归一为 status / start / stop / restart。
+// 空串视为 status；无法识别返回空串由调用方报错。
+func normalizeDesktopWorkerAction(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "status", "state", "info", "状态", "查看":
+		return "status"
+	case "start", "on", "enable", "begin", "开启", "启动", "打开":
+		return "start"
+	case "stop", "off", "disable", "halt", "停止", "关闭":
+		return "stop"
+	case "restart", "reload", "reset", "重启":
+		return "restart"
+	}
+	return ""
+}
+
+// DesktopWorker 操控内置桌面执行器（app_control 的 desktop_worker 动作）：
+//   - status：只读快照（状态 / 工具数 / 是否运行 / 是否控制中 / 停止标记）；
+//   - start（开启）：清除「执行器已停止」标记并重新发布桌面工具（未运行则待在待机，
+//     下次进入控制模式或调用时按需启动）；
+//   - stop（停止）：结束控制会话并终止现有 Worker 进程（保留工具与配置）；
+//   - restart（重启）：结束控制会话并终止现有 Worker，清停止/失败状态并重新发布工具
+//     （等同界面「重启执行器」）。
+func (m *Manager) DesktopWorker(action string) (DesktopWorkerInfo, error) {
+	op := normalizeDesktopWorkerAction(action)
+	if op == "" {
+		return DesktopWorkerInfo{}, fmt.Errorf("未知动作 %q；可用：status / start / stop / restart（状态 / 开启 / 停止 / 重启）", action)
+	}
+	m.mu.Lock()
+	e := m.servers["windows"]
+	enabled := m.enabled
+	switch {
+	case e == nil:
+		m.mu.Unlock()
+		return DesktopWorkerInfo{}, errors.New("桌面执行器未启用（windows 来源不在运行配置中）；请用户在 应用页面 → 外部工具 → 桌面操作 打开「启用桌面控制」")
+	case e.worker == nil:
+		m.mu.Unlock()
+		return DesktopWorkerInfo{}, errors.New("当前 windows 来源不是内置桌面执行器，本动作无法操控；请用户在 应用页面 → 外部工具 处理")
+	case e.disposed:
+		m.mu.Unlock()
+		return DesktopWorkerInfo{}, errors.New("桌面执行器配置正在切换，请稍后重试")
+	case e.blocking:
+		m.mu.Unlock()
+		return DesktopWorkerInfo{}, errors.New("上次桌面执行器退出未确认（blocking），需要重启应用后再试")
+	case !enabled:
+		m.mu.Unlock()
+		return DesktopWorkerInfo{}, errors.New("MCP 客户端总开关已关闭，请用户先启用")
+	}
+	m.mu.Unlock()
+
+	switch op {
+	case "start":
+		if err := m.startDesktopWorker(e); err != nil {
+			return DesktopWorkerInfo{}, err
+		}
+	case "stop":
+		if err := m.stopDesktopWorker(e); err != nil {
+			return DesktopWorkerInfo{}, err
+		}
+	case "restart":
+		if err := m.RestartServer("windows"); err != nil {
+			return DesktopWorkerInfo{}, err
+		}
+	}
+	return m.desktopWorkerInfo(e, op), nil
+}
+
+// startDesktopWorker：执行器被急停/超时/失败标记停止时，清除停止标记并重新发布工具；
+// 健康的运行中 Worker 不受影响。
+func (m *Manager) startDesktopWorker(e *mcpServerEntry) error {
+	m.mu.Lock()
+	stopped := e.workerStopped
+	needPublish := len(e.registry) == 0 || e.status.State == "failed"
+	disabled := e.disposed || e.blocking || !m.enabled
+	m.mu.Unlock()
+	if stopped {
+		return m.releaseDesktop(e, "", true)
+	}
+	if needPublish {
+		if disabled {
+			return errors.New("桌面执行器不可用")
+		}
+		m.mu.Lock()
+		e.failedAttempts = 0
+		m.publishDesktopLocked(e)
+		m.emitToolsLocked()
+		m.mu.Unlock()
+	}
+	return nil
+}
+
+// stopDesktopWorker：结束控制会话并终止 Worker 进程；不改 workerStopped，也不撤工具。
+func (m *Manager) stopDesktopWorker(e *mcpServerEntry) error {
+	w := e.worker
+	w.serial.Lock()
+	defer w.serial.Unlock()
+	w.endControl()
+	m.pushDesktopSecrets(e, "")
+	if err := m.retireDesktop(e); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.emitStatusLocked()
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *Manager) desktopWorkerInfo(e *mcpServerEntry, action string) DesktopWorkerInfo {
+	w := e.worker
+	w.serial.Lock()
+	m.mu.Lock()
+	info := DesktopWorkerInfo{
+		Action:    action,
+		State:     e.status.State,
+		Reason:    e.status.Reason,
+		ToolCount: e.status.ToolCount,
+		Running:   e.client != nil,
+		Control:   w.owner != "",
+		Stopped:   e.workerStopped,
+		LastError: e.status.LastError,
+	}
+	m.mu.Unlock()
+	w.serial.Unlock()
+	return info
 }
 
 func (m *Manager) releaseDesktop(e *mcpServerEntry, owner string, restart bool) error {

@@ -365,6 +365,10 @@ func (st *walkState) walkCached(parent obj, depth int, allowChildren bool) error
 				row.AutomationID, _ = child.stringProp(sElemCachedAutomationId)
 				row.Class, _ = child.stringProp(sElemCachedClassName)
 				row.parentPath = st.parentPath
+				if row.Name == "" {
+					// 无名称控件补 tooltip（UIA HelpText），Observe 据此区分图标按钮一类的无名控件。
+					row.HelpText = strings.TrimSpace(st.c.str(child, rdHelp))
+				}
 				if h, err := child.hwndProp(sElemCachedNativeWindowHandle); err == nil {
 					row.HWND = h
 				}
@@ -880,6 +884,8 @@ func formatNode(n Node) string {
 	b.WriteString(n.Role)
 	if n.Name != "" {
 		fmt.Fprintf(&b, " %q", n.Name)
+	} else if n.HelpText != "" && n.ItemStatus != "protected" && !n.Password {
+		fmt.Fprintf(&b, " tooltip=%q", truncate(n.HelpText, 80))
 	}
 	if n.AutomationID != "" {
 		fmt.Fprintf(&b, " id=%s", n.AutomationID)

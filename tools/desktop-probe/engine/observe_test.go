@@ -79,6 +79,26 @@ func TestProbeObserve(t *testing.T) {
 	}
 }
 
+func TestObserveTooltipAndAutomationName(t *testing.T) {
+	n := Node{Role: "button", Enabled: true, Rect: Rect{W: 20, H: 20}, HelpText: "按近期活动排序", AutomationID: "btnSort"}
+	rows := compactRows([]Node{n}, []string{"e1"}, "auto", "")
+	if len(rows) != 1 || !strings.Contains(rows[0], `tooltip="按近期活动排序"`) || !strings.Contains(rows[0], "id=btnSort") {
+		t.Fatal(rows)
+	}
+	// 有名称时不重复输出 tooltip / 自动化名。
+	n.Name, n.HelpText = "排序", ""
+	rows = compactRows([]Node{n}, []string{"e1"}, "auto", "")
+	if len(rows) != 1 || strings.Contains(rows[0], "tooltip=") || strings.Contains(rows[0], "id=btnSort") {
+		t.Fatal(rows)
+	}
+	// 受保护输入框不泄露 tooltip / 自动化名。
+	p := Node{Role: "edit", ItemStatus: "protected", Password: true, HelpText: "密码", AutomationID: "pwd", Enabled: true, Rect: Rect{W: 10, H: 10}}
+	rows = compactRows([]Node{p}, []string{"e1"}, "form", "")
+	if len(rows) != 1 || rows[0] != "- edit protected #1" {
+		t.Fatal(rows)
+	}
+}
+
 func TestProbeSemantic(t *testing.T) {
 	for _, tc := range []struct{ action, role, condition string }{
 		{"invoke", "button", ""}, {"set_value", "edit", "value_equals"}, {"select", "listitem", "selected"},

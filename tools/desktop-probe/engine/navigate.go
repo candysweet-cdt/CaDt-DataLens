@@ -21,7 +21,7 @@ var browserExes = map[string]bool{
 
 // appAliases：常见应用的简称 → 进程名与完整名称。只做精确展开，不做模糊匹配。
 var appAliases = map[string][2]string{
-	"chrome": {"chrome.exe", "Google Chrome"}, "谷歌浏览器": {"chrome.exe", "Google Chrome"},
+	"chrome": {"chrome.exe", "Google Chrome"}, "google chrome": {"chrome.exe", "Google Chrome"}, "谷歌浏览器": {"chrome.exe", "Google Chrome"},
 	"edge": {"msedge.exe", "Microsoft Edge"}, "微软浏览器": {"msedge.exe", "Microsoft Edge"},
 	"firefox": {"firefox.exe", "Mozilla Firefox"}, "火狐浏览器": {"firefox.exe", "Mozilla Firefox"},
 	"quark": {"quark.exe", "夸克浏览器"}, "夸克": {"quark.exe", "夸克浏览器"}, "夸克浏览器": {"quark.exe", "夸克浏览器"},
@@ -122,7 +122,7 @@ func addressMatches(value, url string) bool {
 }
 
 // browserFor 找到要导航的浏览器窗口，必要时启动一次。没给名称时，前台已是浏览器就用前台，否则用 Chrome。
-func (s *probeServer) browserFor(name string) (windowInfo, bool, error) {
+func (s *probeServer) browserFor(name string, closeWithWorker bool) (windowInfo, bool, error) {
 	if name == "" {
 		if w, err := inspectWindow(foregroundWindow()); err == nil && browserExes[adapterProcess(w.PID)] {
 			return w, false, nil
@@ -136,7 +136,7 @@ func (s *probeServer) browserFor(name string) (windowInfo, bool, error) {
 		if !workerActive.Load() {
 			return windowInfo{}, false, fmt.Errorf("浏览器 %s 没有在运行；启动应用仅内置执行器支持", name)
 		}
-		if _, err := launchApp(full); err != nil {
+		if _, err := launchApp(full, closeWithWorker); err != nil {
 			return windowInfo{}, false, err
 		}
 		deadline := time.Now().Add(8 * time.Second)
@@ -205,11 +205,12 @@ func (s *probeServer) toolNavigate(args map[string]any) callResult {
 	}
 	for key := range args {
 		switch key {
-		case "mode", "name", "url", "after", "timeout", "text":
+		case "mode", "name", "url", "after", "timeout", "text", "close_with_worker":
 		default:
 			return errResult("navigate 不接受参数 " + key)
 		}
 	}
+	closeWithWorker := boolArg(args, "close_with_worker")
 	timeout := 10.0
 	if args["timeout"] != nil {
 		timeout = floatArg(args, "timeout")
@@ -226,12 +227,19 @@ func (s *probeServer) toolNavigate(args map[string]any) callResult {
 	if args["name"] != nil {
 		name = strings.TrimSpace(strArg(args, "name"))
 	}
-	win, launched, err := s.browserFor(name)
+	win, launched, err := s.browserFor(name, closeWithWorker)
 	if err != nil {
 		return errResult(err.Error())
 	}
 	if err := ensureForeground(win.HWND); err != nil {
 		return errResult(err.Error())
+	}
+	if lease := workerInput.Load(); lease != nil && workerActive.Load() {
+		if err := checkAppWindow(foregroundWindow()); err != nil {
+			return appBlocked(err.Error())
+		}
+		lease.foreground = win.HWND
+		lease.app = activeApp.Load()
 	}
 	if err := checkLease(); err != nil {
 		return errResult(err.Error())

@@ -48,6 +48,9 @@ func workerTools() []toolDef {
 		}
 		extendDesktopSchema(t, props)
 		shortenWorkerHelp(t, props)
+		if t.Name == "App" {
+			props["reason"] = strProp("Purpose; no secrets")
+		}
 	}
 	return tools
 }
@@ -55,6 +58,10 @@ func workerTools() []toolDef {
 type inputLease struct {
 	foreground uintptr
 	stamp      atomic.Uint32
+	// pid 非零表示按窗口指名的操作（Click window=…）：授权范围扩到该进程的窗口与弹窗，
+	// 菜单激活时前台可能是同进程的弹窗窗口，而不是被点名的主窗口。
+	pid uint32
+	app *appPermit
 }
 
 func RunDesktopWorker() error {
@@ -84,16 +91,35 @@ func RunDesktopWorker() error {
 	return runMCP()
 }
 
+const (
+	workerExitStop        = 73
+	workerExitStopDelayed = 74
+	// workerExitTimeout：Worker 因单次工具/UIA 超时自行终止。宿主按「待机可唤醒」回收
+	// （保留桌面工具与控制归属，下次合法调用按需重启 Worker），不当作意外掉线。
+	workerExitTimeout = 75
+)
+
+// stopExitCode：超时类终止返回 75；急停、队列溢出、断线、取消等其余原因返回 73
+// （宿主按异常掉线处理并要求显式重启——急停后不自动恢复的安全语义）。
+func stopExitCode(reason string) int {
+	switch reason {
+	case "call timeout", "UIA timeout":
+		return workerExitTimeout
+	}
+	return workerExitStop
+}
+
 func stopWorker(reason string) {
 	if !workerStopping.CompareAndSwap(false, true) {
 		return
 	}
-	time.AfterFunc(300*time.Millisecond, func() { os.Exit(74) })
+	code := stopExitCode(reason)
+	time.AfterFunc(300*time.Millisecond, func() { os.Exit(code) })
 	workerSend.Lock()
 	releaseHeld()
 	workerSend.Unlock()
 	fmt.Fprintln(os.Stderr, "desktop worker stopped:", reason)
-	os.Exit(73)
+	os.Exit(code)
 }
 
 func monitorStop() (func(), error) {
@@ -164,7 +190,7 @@ func workerLimits(name string, args map[string]any) error {
 		return fmt.Errorf("输入过长")
 	}
 	if name == "Wait" && intArg(args, "duration") > 30 || name == "WaitFor" && floatArg(args, "timeout") > 30 {
-		return fmt.Errorf("等待上限 30 秒")
+		return fmt.Errorf("等待上限 30 秒（内置 Worker 的 timeout 最多 30，默认 10）")
 	}
 	if workerActive.Load() {
 		if strings.TrimSpace(strArg(args, "save_path")) != "" {
@@ -207,15 +233,59 @@ func (s *probeServer) guardedCall(name string, args map[string]any) callResult {
 	if time.Now().Before(s.failures.until) {
 		return errResult(cooldownRestMessage + "，请重新观察")
 	}
+	var permit *appPermit
+	var approvedInput *approvalInput
+	if name != "Clipboard" {
+		if req := s.apps.request; req != nil && req.Token != "" {
+			stamp, err := inputStamp()
+			if err != nil {
+				return errResult(err.Error())
+			}
+			approvedInput = &approvalInput{stamp: stamp, foreground: foregroundWindow(), since: time.Now()}
+		}
+		var blocked *callResult
+		permit, blocked = s.apps.authorize(name, args)
+		if blocked != nil {
+			return *blocked
+		}
+		activeApp.Store(permit)
+		defer activeApp.Store(nil)
+	}
+	delete(args, "reason")
 	stop, err := monitorStop()
 	if err != nil {
 		return errResult(err.Error())
 	}
 	defer stop()
-	lease := &inputLease{foreground: foregroundWindow()}
+	if approvedInput != nil {
+		if err := approvedInput.idle(); err != nil {
+			return errResult(err.Error())
+		}
+	}
+	if permit != nil && permit.bindForeground && foregroundWindow() != permit.hwnd {
+		if s.apps.request.Token == "" || windowPID(foregroundWindow()) != uint32(os.Getppid()) || ensureForeground(permit.hwnd) != nil || foregroundWindow() != permit.hwnd {
+			return appBlocked(errChangedApp.Error())
+		}
+	}
+	scopePID, err := prepareWindowClick(name, args)
+	if err != nil {
+		return errResult(err.Error())
+	}
+	lease := &inputLease{foreground: foregroundWindow(), pid: scopePID}
+	if permit != nil && name != "App" {
+		if err := permit.verify(lease.foreground); err != nil {
+			return appBlocked(err.Error())
+		}
+		lease.app = permit
+	}
 	stamp, err := inputStamp()
 	if err != nil || lease.foreground == 0 {
 		return errResult("无法确认前台输入状态")
+	}
+	// Explicit target restoration may change focus but cannot excuse a new
+	// input tick between approval and entering the ordinary execution lease.
+	if approvedInput != nil && approvedInput.stamp != stamp {
+		return errResult(errTakenOver.Error())
 	}
 	lease.stamp.Store(stamp)
 	workerInput.Store(lease)
@@ -233,6 +303,9 @@ func (s *probeServer) guardedCall(name string, args map[string]any) callResult {
 	// 只有进入发送阶段后的失败才计入冷却：没找到、参数写错、等待超时都没有动过界面。
 	before := actionSeq.Load()
 	res := s.dispatch(name, args)
+	if permit != nil && !res.IsError && s.apps.request.Token != "" && permit.canRemember() {
+		res.ConfirmedApp = permit.id
+	}
 	s.failures.record(res.IsError && actionSeq.Load() != before, time.Now())
 	return res
 }
@@ -243,7 +316,16 @@ func checkLease() error {
 	}
 	if l := workerInput.Load(); l != nil {
 		current, err := inputStamp()
-		if err != nil || current != l.stamp.Load() || foregroundWindow() != l.foreground {
+		if err != nil || current != l.stamp.Load() {
+			return errTakenOver
+		}
+		fg := foregroundWindow()
+		if l.app != nil {
+			if err := l.app.recheckInput(fg); err != nil {
+				return err
+			}
+		}
+		if fg != l.foreground && !(l.pid != 0 && windowPID(fg) == l.pid) {
 			return errTakenOver
 		}
 	}
@@ -271,6 +353,13 @@ func workerLines(scan func() bool, read func() string) <-chan string {
 					// 失败原因不外传，避免把参数内容写进日志。
 					if secrets.apply(r.Params) != nil {
 						fmt.Fprintln(os.Stderr, "desktop worker: 凭据指令无效")
+					}
+					continue
+				}
+				if r.Method == "notifications/cadt/desktopPolicy" {
+					// 权限档策略随每次工具调用前下发；同样在扫描协程里落库，先于随后到达的 tools/call。
+					if secrets.applyPolicy(r.Params) != nil {
+						fmt.Fprintln(os.Stderr, "desktop worker: 权限档策略无效")
 					}
 					continue
 				}

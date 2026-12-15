@@ -34,7 +34,8 @@ var activeControlOverlay atomic.Pointer[controlOverlay]
 // 不能控制下一次创建的反馈层。急停键仍由执行输入的 Worker 注册。
 func StartDesktopOverlay() (func(), func(string, int32, int32), error) {
 	// 远程桌面和整屏共享需要看见反馈。执行器自己的截图仍走 suspend/resume。
-	o, err := startOverlayMode("AI 正在控制电脑 · 操作时 Ctrl+Alt+F10 停止", true)
+	// 宿主对整个控制会话持有 Ctrl+Alt+F10 急停监听（worker 只在写操作期间兜底注册）。
+	o, err := startOverlayMode("AI 正在控制电脑 · Ctrl+Alt+F10 紧急停止", true)
 	if err != nil {
 		return nil, nil, err
 	}

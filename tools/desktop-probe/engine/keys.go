@@ -129,6 +129,11 @@ func parseShortcut(shortcut string) ([]uint16, uint16, error) {
 }
 
 func sendKeyChord(shortcut string) error {
+	if workerActive.Load() {
+		if err := appShortcut(shortcut); err != nil {
+			return err
+		}
+	}
 	mods, key, err := parseShortcut(shortcut)
 	if err != nil {
 		return err

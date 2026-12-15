@@ -14,6 +14,6 @@ func mcpKillTree(cmd *exec.Cmd) error {
 	return nil
 }
 
-func mcpAttachJob(cmd *exec.Cmd) (func(), error) {
+func mcpAttachJob(cmd *exec.Cmd, allowBreakaway bool) (func(), error) {
 	return nil, nil
 }

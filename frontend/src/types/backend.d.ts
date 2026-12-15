@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，525 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，527 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 334 / 含 unknown 191 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 334 / 含 unknown 193 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -476,11 +476,15 @@ export interface Backend {
     LogFrontend(level: string, message: string): Promise<void>;
     /** @go MCPCallTool(publicName string, args string, timeoutMs int) → (CallResult, error) // 待补: CallResult */
     MCPCallTool(publicName: string, args: string, timeoutMs: number): Promise<unknown>;
+    /** @go MCPDesktopApps(action string, data string) → (apppolicy.Rules, error) // 待补: Rules */
+    MCPDesktopApps(action: string, data: string): Promise<unknown>;
     MCPDesktopControl(session: string, active: boolean): Promise<void>;
     MCPDesktopHeartbeat(owner: string): Promise<boolean>;
     /** @go MCPDesktopPlan() → (Plan) // 待补: Plan */
     MCPDesktopPlan(): Promise<unknown>;
     MCPDesktopSecret(owner: string, action: string, ref: string, label: string, value: string): Promise<string[]>;
+    /** @go MCPDesktopWorker(action string) → (DesktopWorkerInfo, error) // 待补: DesktopWorkerInfo */
+    MCPDesktopWorker(action: string): Promise<unknown>;
     /** @go MCPGetConfig() → (MCPConfig, error) // 待补: MCPConfig */
     MCPGetConfig(): Promise<unknown>;
     /** @go MCPInstallSample(id string) → (map[string]interface{}, error) */

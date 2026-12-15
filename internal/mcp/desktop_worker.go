@@ -129,6 +129,14 @@ func IsDesktopWorker(cfg MCPServerConfig) bool {
 	return err == nil && filepath.Clean(cfg.Command) == filepath.Clean(exe)
 }
 
+// desktopWorkerTimeoutExitCode 与 tools/desktop-probe/engine/worker.go 的 workerExitTimeout
+// 约定一致（两个独立模块无法共享常量）：Worker 因单次工具/UIA 超时自行退出。
+// 宿主据此按「待机可唤醒」收尾（不给 workerStopped、不撤工具）；其余退出码走异常掉线。
+const desktopWorkerTimeoutExitCode = 75
+
+// desktopWorkerTimeoutReason 是传输层识别超时退出码后交给管理器的原因文本。
+const desktopWorkerTimeoutReason = "desktop-worker-timeout"
+
 func (c *mcpClient) claimDesktop(owner string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -142,16 +150,27 @@ func (c *mcpClient) claimDesktop(owner string) error {
 	return nil
 }
 
-func desktopPayload(args json.RawMessage) (string, json.RawMessage) {
+// desktopPayload 剥掉前端注入的宿主私有字段（会话归属与控制档位），不让它们进 Worker 参数。
+func desktopPayload(args json.RawMessage) (owner, scope string, clean json.RawMessage) {
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(args, &fields) != nil || fields["__cadtDesktopSession"] == nil {
-		return "", args
+	if json.Unmarshal(args, &fields) != nil {
+		return "", "", args
 	}
-	var owner string
-	if json.Unmarshal(fields["__cadtDesktopSession"], &owner) != nil {
+	_, hasOwner := fields["__cadtDesktopSession"]
+	_, hasScope := fields["__cadtDesktopScope"]
+	_, hasReview := fields["__cadtDesktopReview"]
+	if !hasOwner && !hasScope && !hasReview {
+		return "", "", args
+	}
+	if hasOwner && json.Unmarshal(fields["__cadtDesktopSession"], &owner) != nil {
 		owner = ""
 	}
+	if hasScope && json.Unmarshal(fields["__cadtDesktopScope"], &scope) != nil {
+		scope = ""
+	}
 	delete(fields, "__cadtDesktopSession")
-	clean, _ := json.Marshal(fields)
-	return owner, clean
+	delete(fields, "__cadtDesktopScope")
+	delete(fields, "__cadtDesktopReview")
+	clean, _ = json.Marshal(fields)
+	return owner, scope, clean
 }

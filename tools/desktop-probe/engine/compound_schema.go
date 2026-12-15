@@ -24,9 +24,11 @@ func extendDesktopSchema(t *toolDef, p map[string]any) {
 	case "App":
 		p["url"] = strProp("navigate only: full http(s) URL.")
 		p["text"] = strProp("navigate only: expected page title fragment.")
+	case "Click":
+		p["window"] = strProp("Title regex. With loc: loc is window-relative [x,y]; focuses that window first; its popups stay clickable.")
 	case "WaitFor":
 		t.Description = "Wait via events and polling. text_exists checks UIA names and foreground web document by default. Prefer over fixed sleeps."
-		p["condition"] = strProp(conditions)
+		p["condition"] = strProp(conditions + "; ui_stable: CEF/WebView≈600ms unchanged; prefer text_exists/document_ready")
 		p["source"] = strProp("auto | uia | document")
 		p["use_dom"] = boolProp("Prefer document for text_exists")
 		p["any_of"] = map[string]any{"type": "array", "maxItems": 5, "description": "Example: {\"condition\":\"any_of\",\"any_of\":[{\"condition\":\"text_exists\",\"text\":\"OK\"}]}",
@@ -34,8 +36,8 @@ func extendDesktopSchema(t *toolDef, p map[string]any) {
 	case "Type":
 		p["query"] = strProp("Exact unique foreground edit name; instead of loc/label, focuses before typing")
 		p["verify_value"] = boolProp("Require exact value before Enter. Never use with passwords.")
-		p["secret"] = strProp("Credential reference supplied securely by the user, e.g. cred_1. Fills a protected field only; never ask the user for the password text.")
-		p["protected"] = intProp("With secret: 1-based order of the protected edit in Observe rows (edit protected #n). Required when there are several.")
+		p["secret"] = strProp("Credential reference supplied via the app's secure credential dialog, e.g. cred_1. Fills a protected field only.")
+		p["protected"] = intProp("1-based order of the protected edit in Observe rows (edit protected #n); focuses that field.")
 	case "Find":
 		p["role"] = strProp("Optional UIA role for live lookup, e.g. button")
 	case "Scroll":

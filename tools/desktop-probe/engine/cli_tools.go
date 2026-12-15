@@ -122,7 +122,7 @@ func runApp(argv []string) error {
 		fs := flag.NewFlagSet("app launch", flag.ExitOnError)
 		name := fs.String("name", "", "开始菜单应用名")
 		_ = fs.Parse(argv[1:])
-		message, err := launchApp(*name)
+		message, err := launchApp(*name, false)
 		if err != nil {
 			return err
 		}
@@ -140,7 +140,7 @@ func runApp(argv []string) error {
 				list = append(list, strings.TrimSpace(part))
 			}
 		}
-		message, err := launchExecutable(*exe, list, *cwd)
+		message, err := launchExecutable(*exe, list, *cwd, false)
 		if err != nil {
 			return err
 		}

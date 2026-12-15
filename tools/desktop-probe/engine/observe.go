@@ -75,6 +75,14 @@ func compactRows(nodes []Node, keys []string, intent, query string) []string {
 		row := key + " " + n.Role
 		if n.Name != "" {
 			row += " " + strconv.Quote(truncate(n.Name, 160))
+		} else if n.ItemStatus != "protected" && !n.Password {
+			// 无名称控件：补 tooltip（HelpText）与自动化名，图标按钮一类不再是一行光秃秃的 button。
+			if n.HelpText != "" {
+				row += " tooltip=" + strconv.Quote(truncate(n.HelpText, 80))
+			}
+			if n.AutomationID != "" {
+				row += " id=" + truncate(n.AutomationID, 60)
+			}
 		}
 		if !n.Enabled {
 			row += " disabled"

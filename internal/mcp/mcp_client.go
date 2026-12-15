@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"desktopprobe/apppolicy"
 )
 
 const (
@@ -244,8 +246,12 @@ func (c *mcpClient) onNotification(msg *rpcMessage) {
 }
 
 type CallResult struct {
-	Text    string `json:"text"`
-	IsError bool   `json:"isError"`
+	DesktopReview *apppolicy.Review `json:"desktopReview,omitempty"`
+	AppStatus     string            `json:"appStatus,omitempty"`
+	AppSaved      bool              `json:"appSaved,omitempty"`
+	confirmedApp  string
+	Text          string `json:"text"`
+	IsError       bool   `json:"isError"`
 	// Image 是结果里落了地、且宿主判定可以直接给模型看的那张图（判定在 Deps.ImageToModel）；
 	// 没有图、或宿主没放行时为空，前端照旧只拿文本里的路径。
 	Image *ImageRef `json:"image,omitempty"`
@@ -294,8 +300,17 @@ func (c *mcpClient) callTool(ctx context.Context, rawName string, args json.RawM
 		args = json.RawMessage("{}")
 	}
 	params := map[string]any{"name": rawName, "arguments": json.RawMessage(args)}
+	meta := map[string]any{}
 	if st, ok := c.transport.(*stdioTransport); ok && st.overlay.Load() != nil {
-		params["_meta"] = map[string]bool{"cadt/hostOverlay": true}
+		meta["cadt/hostOverlay"] = true
+	}
+	reviewing := false
+	if req, ok := ctx.Value(appRequestKey{}).(*apppolicy.Request); ok && IsDesktopWorker(c.cfg) {
+		meta["cadt/desktopApps"] = req
+		reviewing = true
+	}
+	if len(meta) > 0 {
+		params["_meta"] = meta
 	}
 	callCtx, cancel := context.WithTimeout(ctx, c.cfg.callTimeout())
 	defer cancel()
@@ -311,7 +326,9 @@ func (c *mcpClient) callTool(ctx context.Context, rawName string, args json.RawM
 	}
 	c.failStreak.Store(0)
 	var resp struct {
-		Content []struct {
+		DesktopReview *apppolicy.Review `json:"desktopReview"`
+		ConfirmedApp  string            `json:"confirmedApp"`
+		Content       []struct {
 			Type     string `json:"type"`
 			Text     string `json:"text"`
 			MimeType string `json:"mimeType"`
@@ -344,7 +361,12 @@ func (c *mcpClient) callTool(ctx context.Context, rawName string, args json.RawM
 			b.WriteString(fmt.Sprintf("[%s 内容略]", item.Type))
 		}
 	}
-	return CallResult{Text: mcpTruncateText(b.String(), mcpResultMaxBytes), IsError: resp.IsError, Image: image}, nil
+	result := CallResult{Text: mcpTruncateText(b.String(), mcpResultMaxBytes), IsError: resp.IsError, Image: image}
+	if reviewing {
+		result.DesktopReview = resp.DesktopReview
+		result.confirmedApp = resp.ConfirmedApp
+	}
+	return result, nil
 }
 
 // CallTool 转发一次工具调用；结果里的图只在文本里给路径（模型自己调 read_image）。

@@ -311,10 +311,12 @@ ListLangPackages
 ListTimers
 LogFrontend
 MCPCallTool
+MCPDesktopApps
 MCPDesktopControl
 MCPDesktopHeartbeat
 MCPDesktopPlan
 MCPDesktopSecret
+MCPDesktopWorker
 MCPGetConfig
 MCPInstallSample
 MCPListServerTools

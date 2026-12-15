@@ -40,19 +40,38 @@ type waitSample struct {
 	since      time.Time
 }
 
+// unstableStableWindow：界面树被判 partial（Chromium/CEF/WebView 类窗口常见：容器多、控件少）
+// 但指纹连续不变这么久，ui_stable 也按「无变化」满足——否则这类窗口永远等不到 stable。
+const unstableStableWindow = 600 * time.Millisecond
+
 func (p *waitSample) match(q pageQuality, change bool) bool {
+	ok, _ := p.matchState(q, change)
+	return ok
+}
+
+// matchState 的第二个返回值表示是否走了「界面树 partial、按无变化降级」的判定。
+func (p *waitSample) matchState(q pageQuality, change bool) (bool, bool) {
 	if p.base.window.HWND == 0 {
 		p.base = q
 	}
 	if change {
-		return p.base.window.HWND == q.window.HWND && p.base.window.PID == q.window.PID && (p.base.window.Title != q.window.Title || p.base.fingerprint != q.fingerprint)
+		return p.base.window.HWND == q.window.HWND && p.base.window.PID == q.window.PID && (p.base.window.Title != q.window.Title || p.base.fingerprint != q.fingerprint), false
 	}
-	if q.state(pageQuality{}) != "stable" || !sameWindow(q.window, p.last.window) || q.fingerprint != p.last.fingerprint {
+	same := sameWindow(q.window, p.last.window) && q.fingerprint == p.last.fingerprint
+	if !same {
 		p.last = q
 		p.since = q.at
-		return false
+		return false, false
 	}
-	return q.at.Sub(p.since) >= 100*time.Millisecond
+	switch q.state(pageQuality{}) {
+	case "stable":
+		return q.at.Sub(p.since) >= 100*time.Millisecond, false
+	case "loading":
+		// 还在加载（loading 文案 / 空树）：继续等，不累计无变化时间。
+		p.since = q.at
+		return false, false
+	}
+	return q.at.Sub(p.since) >= unstableStableWindow, true
 }
 func parseSmartWait(args map[string]any) (waitForOpts, error) {
 	o := waitForOpts{Condition: strArg(args, "condition"), Text: strings.TrimSpace(strArg(args, "text")), WindowName: strings.TrimSpace(strArg(args, "window_name")), Timeout: floatArg(args, "timeout"), Interval: floatArg(args, "interval"), Source: strArg(args, "source"), UseDOM: boolArg(args, "use_dom")}
@@ -186,5 +205,9 @@ func (c *uiaClient) checkSmart(o *waitForOpts, until time.Time) (bool, string) {
 		}
 		return true, "元素已消失"
 	}
-	return o.sample.match(q, o.Condition == "content_changed"), "界面采样"
+	ok, fallback := o.sample.matchState(q, o.Condition == "content_changed")
+	if ok && fallback {
+		return true, fmt.Sprintf("界面无变化约 %dms（界面树 state=%s，按无变化降级判定）", unstableStableWindow/time.Millisecond, q.state(pageQuality{}))
+	}
+	return ok, "界面采样"
 }

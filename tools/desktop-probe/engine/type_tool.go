@@ -59,7 +59,7 @@ func (s *probeServer) toolType(args map[string]any) callResult {
 		if args["protected"] != nil && (!ok || ordinal < 0) {
 			return errResult("protected 必须是从 1 起的序号")
 		}
-		if secret == "" {
+		if secret == "" && !relaxedSecretMode.Load() {
 			// 实机：模型被拒后改用 loc 把同一段明文投了出去，第一次还点偏进了账号框。
 			// 这里把话说明白——指路安全入口，并记下摘要供后续拦截（见 secret.go）。
 			rememberRefusedSecret(text)
@@ -205,7 +205,7 @@ func (s *probeServer) typeInto(c *uiaClient, win windowInfo, at located, args ma
 		res.code = "secret_mismatch"
 		return res
 	}
-	if mode == writeText && text != "" && !fact.password && secretRefusedRecently(text) {
+	if mode == writeText && text != "" && !fact.password && !relaxedSecretMode.Load() && secretRefusedRecently(text) {
 		// 刚被拒的密码明文现在要进一个不是密码框的控件：一个字都不发。
 		res := errResult(fmt.Sprintf("没有输入：这次的内容与刚才被拒的密码明文相同，而当前焦点是 %s，不是密码框。"+
 			"密码只应写进密码框：重新 Observe 找到标 protected 的输入框；%s；有多个密码框时加 protected=序号",
@@ -214,7 +214,7 @@ func (s *probeServer) typeInto(c *uiaClient, win windowInfo, at located, args ma
 		return res
 	}
 	note := at.via
-	if mode == writeText && fact.password {
+	if mode == writeText && fact.password && !relaxedSecretMode.Load() {
 		// 用户没有安全提供过凭据时保持兼容，但要把代价说清楚。
 		note += "warning: 明文写入了密码框，它会留在工具参数与会话记录里；更稳妥的做法是" + secretGuidance() + "；"
 	}
@@ -249,14 +249,21 @@ func (s *probeServer) typeInto(c *uiaClient, win windowInfo, at located, args ma
 	if text != "" {
 		after, err := c.focusedRow()
 		if err != nil || !sameFocus(fact.focus, after, point) {
-			return focusRejected("输入已发送，焦点变化，未提交")
+			reason := "输入已发送，焦点变化，未提交；原焦点 " + controlStateLabel(fact)
+			if err == nil {
+				reason += "，现值 " + describe(after)
+			}
+			return focusRejected(reason)
 		}
 	}
 	if boolArg(args, "verify_value") {
 		// 先等输入落定再核对：长文本紧跟着读会只读到一半。
 		c.awaitFocusedValue(text, 1200*time.Millisecond)
 		if err := c.verifyFocused(text); err != nil {
-			return errResult(err.Error())
+			if fresh, ferr := c.focusFactOf(); ferr == nil {
+				fact = fresh
+			}
+			return errResult(fmt.Sprintf("%v；焦点控件 %s", err, controlStateLabel(fact)))
 		}
 		res := textResult(note + success)
 		res.verified = true
@@ -264,8 +271,12 @@ func (s *probeServer) typeInto(c *uiaClient, win windowInfo, at located, args ma
 	}
 	if text != "" {
 		// 默认回读一次：对不上只提醒，不改判成败（有些控件会自动格式化输入内容）。
-		if current, ok := c.awaitFocusedValue(text, time.Second); ok && strings.TrimSpace(current) != strings.TrimSpace(text) {
-			note += "warning: 输入后读回的值与输入不一致，请核对是否填进了正确的输入框；"
+		if current, ok := c.awaitFocusedValue(text, time.Second); ok {
+			if strings.TrimSpace(current) != strings.TrimSpace(text) {
+				note += readbackNote(fact)
+			}
+		} else if !fact.password {
+			note += "warning: 未能回读核对（焦点控件 " + controlStateLabel(fact) + "）；"
 		}
 	}
 	if boolArg(args, "press_enter") {
@@ -288,6 +299,24 @@ func focusLabel(fact focusFact) string {
 		return "edit protected（密码框）"
 	}
 	return describe(fact.focus)
+}
+
+// controlStateLabel：焦点控件的类型与可编辑状态（能不能写、能不能回读 ValuePattern）。
+func controlStateLabel(fact focusFact) string {
+	if fact.password {
+		return focusLabel(fact)
+	}
+	if fact.writable {
+		return focusLabel(fact) + "（类型 " + fact.focus.Role + "，可编辑，可回读）"
+	}
+	return focusLabel(fact) + "（类型 " + fact.focus.Role + "，不可写：无 ValuePattern 或只读，无法回读核对）"
+}
+
+// readbackNote：输入后回读不一致时的提醒。写明焦点控件的类型与可编辑状态，
+// 让模型能区分「填错控件」与「控件不支持回读 / 自行改写了内容」。
+func readbackNote(fact focusFact) string {
+	return "warning: 输入后读回的值与输入不一致：焦点控件是 " + controlStateLabel(fact) +
+		"，可能填错了输入框或被控件改写内容；请核对落点（改用 Type(query=…) 或 Observe 查看）；"
 }
 
 // focusByQuery：按确切名称找到唯一的输入框，点击并复查后返回落点。

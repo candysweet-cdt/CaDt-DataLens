@@ -94,7 +94,7 @@ func (t *stdioTransport) start(ctx context.Context) error {
 	t.stdin = stdin
 	t.stderrLog = &mcpRingBuffer{limit: mcpStderrRingMax}
 	t.stderrDone = make(chan struct{})
-	if closeJob, jobErr := mcpAttachJob(cmd); jobErr != nil {
+	if closeJob, jobErr := mcpAttachJob(cmd, IsDesktopWorker(t.cfg)); jobErr != nil {
 		t.deps.logf("warn", "MCP %s Job Object 附加失败（taskkill 兜底仍在）：%v", t.name, jobErr)
 	} else {
 		t.jobClose = closeJob
@@ -106,7 +106,7 @@ func (t *stdioTransport) start(ctx context.Context) error {
 			t.deps.logf("warn", "MCP %s 连接读取结束：%v", t.name, err)
 		}
 		if !t.closing.Load() && t.onLost != nil {
-			t.onLost("stdout 读取结束（server 可能已退出）")
+			t.onLost(t.lostReason("stdout 读取结束（server 可能已退出）"))
 		}
 		t.conn.shutdown()
 	}()
@@ -118,10 +118,27 @@ func (t *stdioTransport) start(ctx context.Context) error {
 		t.waitErr = cmd.Wait()
 		close(t.waitDone)
 		if !t.closing.Load() && t.onLost != nil {
-			t.onLost("server 进程退出")
+			t.onLost(t.lostReason("server 进程退出"))
 		}
 	}()
 	return nil
+}
+
+// lostReason：内置桌面 Worker 以约定的超时退出码结束时标记为可恢复的超时回收；
+// 其他情况（急停、异常退出等）保留原原因文本。进程可能尚未退出时等一小段拿退出码。
+func (t *stdioTransport) lostReason(fallback string) string {
+	if !IsDesktopWorker(t.cfg) {
+		return fallback
+	}
+	select {
+	case <-t.waitDone:
+	case <-time.After(500 * time.Millisecond):
+		return fallback
+	}
+	if t.cmd != nil && t.cmd.ProcessState != nil && t.cmd.ProcessState.ExitCode() == desktopWorkerTimeoutExitCode {
+		return desktopWorkerTimeoutReason
+	}
+	return fallback
 }
 
 func (t *stdioTransport) onNotification(msg *rpcMessage) {
@@ -161,16 +178,28 @@ func (t *stdioTransport) onDesktopOverlay(raw json.RawMessage) {
 	}
 }
 
+// desktopCallRetiredError 标记「桌面 Worker 的 tools/call 因超时/取消被传输层主动断开」。
+// Error() 保持原始超时文案；管理器用 errors.As 识别并按待机收尾（不当作异常掉线）。
+type desktopCallRetiredError struct{ err error }
+
+func (e *desktopCallRetiredError) Error() string { return e.err.Error() }
+func (e *desktopCallRetiredError) Unwrap() error { return e.err }
+
 func (t *stdioTransport) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	result, err := t.conn.call(ctx, method, params)
 	if err != nil && ctx.Err() != nil && method == "tools/call" && IsDesktopWorker(t.cfg) {
 		// 先断开输入让 Worker 松开按键；未退出时由 Job Object 兜底。
+		// 这是宿主主动回收进程（阻塞中的 UIA/COM 调用无法安全抢占）：先置 closing
+		// 压掉 onLost，由管理器把连接按「待机可唤醒」收尾——不置 workerStopped、
+		// 不撤工具，下一次合法调用按需起新 Worker。
+		t.closing.Store(true)
 		_ = t.stdin.Close()
 		select {
 		case <-t.waitDone:
 		case <-time.After(500 * time.Millisecond):
 			t.procCancel()
 		}
+		return result, &desktopCallRetiredError{err: err}
 	}
 	return result, err
 }

@@ -164,6 +164,8 @@ func timeoutHint(condition string) string {
 		return "。若变化在等待开始前已经发生，直接 Observe 确认现状，不要再等"
 	case "title_contains", "active_window":
 		return "。页面可能已跳转到别的标题，用 Observe 或 Scrape 核对"
+	case "ui_stable":
+		return "。Chromium/CEF/WebView 窗口的界面树常被判 partial，ui_stable 会降级为约 600ms 无变化判定；网页类优先用 document_ready 或 text_exists"
 	}
 	return ""
 }

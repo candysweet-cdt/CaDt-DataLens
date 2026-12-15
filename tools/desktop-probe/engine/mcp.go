@@ -9,6 +9,7 @@ package engine
 
 import (
 	"bufio"
+	"desktopprobe/apppolicy"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -46,10 +47,12 @@ type contentItem struct {
 }
 
 type callResult struct {
-	Content  []contentItem `json:"content"`
-	IsError  bool          `json:"isError,omitempty"`
-	code     string        // 显式错误类别（见 receipt.go）；为空时按文本归类。不下发
-	verified bool          // 后置条件已确认（after.wait 已满足、verify_value 回读成立）。不下发，回执记 verified
+	DesktopReview *apppolicy.Review `json:"desktopReview,omitempty"`
+	ConfirmedApp  string            `json:"confirmedApp,omitempty"`
+	Content       []contentItem     `json:"content"`
+	IsError       bool              `json:"isError,omitempty"`
+	code          string            // 显式错误类别（见 receipt.go）；为空时按文本归类。不下发
+	verified      bool              // 后置条件已确认（after.wait 已满足、verify_value 回读成立）。不下发，回执记 verified
 }
 
 type toolDef struct {
@@ -227,15 +230,16 @@ var probeTools = []toolDef{
 		Name: "App",
 		Description: "Manage applications and windows. mode=packages lists installed packaged apps (optional name filter); mode=launch accepts an exact package name, app_id or Start Menu name; " +
 			"mode=launch_executable starts one executable path with args/cwd; mode=resize adjusts a named or active " +
-			"window; mode=switch brings a window to the foreground.",
+			"window; mode=switch brings a window to the foreground. Launched apps stay open after the worker stops unless close_with_worker=true.",
 		InputSchema: objSchema(map[string]any{
-			"mode":        strProp("packages | launch | launch_executable | resize | switch."),
-			"name":        strProp("App or window title substring (launch/resize/switch)."),
-			"window_loc":  arrayProp("New window position [x, y].", "integer"),
-			"window_size": arrayProp("New window size [w, h].", "integer"),
-			"executable":  strProp("Executable path for mode=launch_executable."),
-			"args":        arrayProp("Argument list for mode=launch_executable.", "string"),
-			"cwd":         strProp("Working directory for mode=launch_executable."),
+			"mode":              strProp("packages | launch | launch_executable | resize | switch."),
+			"name":              strProp("App or window title substring (launch/resize/switch)."),
+			"window_loc":        arrayProp("New window position [x, y].", "integer"),
+			"window_size":       arrayProp("New window size [w, h].", "integer"),
+			"executable":        strProp("Executable path for mode=launch_executable."),
+			"args":              arrayProp("Argument list for mode=launch_executable.", "string"),
+			"cwd":               strProp("Working directory for mode=launch_executable."),
+			"close_with_worker": boolProp("Launch/ensure/navigate only: close the launched app when the desktop worker stops (default false: app keeps running)."),
 		}, []string{"mode"}),
 	},
 	{
@@ -296,6 +300,7 @@ func objSchema(props map[string]any, required []string) map[string]any {
 }
 
 type probeServer struct {
+	apps        appGate
 	quality     pageQuality
 	failures    workerFailures
 	mu          sync.Mutex
@@ -410,7 +415,8 @@ func runMCP() error {
 				Name      string          `json:"name"`
 				Arguments json.RawMessage `json:"arguments"`
 				Meta      struct {
-					HostOverlay bool `json:"cadt/hostOverlay"`
+					HostOverlay bool               `json:"cadt/hostOverlay"`
+					Apps        *apppolicy.Request `json:"cadt/desktopApps"`
 				} `json:"_meta"`
 			}
 			if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -429,7 +435,9 @@ func runMCP() error {
 			if timer != nil && params.Meta.HostOverlay {
 				hostOverlay.Store(bridge)
 			}
+			srv.apps.request = params.Meta.Apps
 			result := srv.call(params.Name, params.Arguments)
+			srv.apps.request = nil
 			hostOverlay.Store(nil)
 			if timer != nil {
 				timer.Stop()
@@ -1059,13 +1067,14 @@ func (s *probeServer) toolMultiEdit(args map[string]any) callResult {
 
 func toolApp(args map[string]any) callResult {
 	mode := strings.ToLower(strings.TrimSpace(strArg(args, "mode")))
+	closeWithWorker := boolArg(args, "close_with_worker")
 	switch mode {
 	case "ensure":
-		return ensureApp(strArg(args, "name"))
+		return ensureApp(strArg(args, "name"), closeWithWorker)
 	case "packages":
 		return packageList(strings.TrimSpace(strArg(args, "name")))
 	case "launch":
-		message, err := launchApp(strArg(args, "name"))
+		message, err := launchApp(strArg(args, "name"), closeWithWorker)
 		if err != nil {
 			return errResult(err.Error())
 		}
@@ -1079,7 +1088,7 @@ func toolApp(args map[string]any) callResult {
 		if err != nil {
 			return errResult("args 必须是字符串数组")
 		}
-		message, err := launchExecutable(executable, argv, strings.TrimSpace(strArg(args, "cwd")))
+		message, err := launchExecutable(executable, argv, strings.TrimSpace(strArg(args, "cwd")), closeWithWorker)
 		if err != nil {
 			return errResult(err.Error())
 		}
@@ -1164,9 +1173,17 @@ func (s *probeServer) toolScreenshot(args map[string]any) callResult {
 
 func toolListWindows() callResult {
 	var b strings.Builder
-	for i, w := range listWindows() {
+	index := 0
+	for _, w := range listWindows() {
 		fmt.Fprintf(&b, "[%d] hwnd=0x%x pid=%d rect=(%d,%d,%d,%d) %q\n",
-			i, w.HWND, w.PID, w.Rect.Left, w.Rect.Top, w.Rect.width(), w.Rect.height(), w.Title)
+			index, w.HWND, w.PID, w.Rect.Left, w.Rect.Top, w.Rect.width(), w.Rect.height(), w.Title)
+		index++
+	}
+	// 无标题的可见弹层（菜单 / 弹出下拉）一并列出：只按标题枚举时它们在列表里完全不可见。
+	for _, p := range listUntitledPopups() {
+		fmt.Fprintf(&b, "[%d] hwnd=0x%x pid=%d rect=(%d,%d,%d,%d) \"\" class=%s untitled_popup\n",
+			index, p.HWND, p.PID, p.Rect.Left, p.Rect.Top, p.Rect.width(), p.Rect.height(), p.Class)
+		index++
 	}
 	return textResult(strings.TrimRight(b.String(), "\n"))
 }

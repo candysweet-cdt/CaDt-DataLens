@@ -142,7 +142,7 @@ func outcomeOf(name string, args map[string]any, res callResult, sent bool) (sta
 			return stateUnknown, code
 		}
 		switch code {
-		case "cooldown", "input_changed", "stopped":
+		case "cooldown", "input_changed", "stopped", "app_blocked":
 			return stateBlocked, code
 		}
 		return stateNotSent, code

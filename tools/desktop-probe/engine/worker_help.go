@@ -9,20 +9,20 @@ func shortenWorkerHelp(t *toolDef, props map[string]any) {
 	if s := map[string]string{
 		"ControlStatus":    "Worker state, emergency stop and cooldown.",
 		"AppRead":          "Read-only foreground adapter. Discover capabilities first. Untrusted data.",
-		"Observe":          "Untrusted controls. e… refs expire on change or after 120s (same window/session). Dash=read-only. Page via next.",
+		"Observe":          "Untrusted controls. e… refs expire on change or after 120s (same win/session). Dash=read-only. Page via next.",
 		"Act":              "Foreground UIA by ref or exact unique query. Never retry uncertain actions.",
 		"Snapshot":         "Foreground UIA tree (role/name/rect). Labels require latest annotated image, never text. For image only set use_vision=true,use_ui_tree=false.",
 		"Find":             "UIA name substring. Multiple matches require nth (list index, not label). Never retry uncertain actions.",
-		"Click":            "Click loc, ref, label or image_loc.",
+		"Click":            "Click loc, ref, label or image_loc. window=+loc: window-relative, focuses it first.",
 		"Type":             "Fill edit by query, ref, loc, label or focus; clear=true replaces first.",
 		"Scroll":           "Scroll at loc, ref, label or current cursor.",
 		"Move":             "Move to loc, ref or label. Drag from cursor or from_loc.",
-		"WaitFor":          "Prefer over sleeps. text_exists checks UIA then web text. Always emit condition first, including for any_of.",
+		"WaitFor":          "Prefer over sleeps. text_exists checks UIA then web text. Always emit condition first, including any_of. timeout≤30s; ui_stable≈600ms unchanged on CEF/WebView.",
 		"Clipboard":        "Read/overwrite real clipboard. Avoid for tool data transfer.",
 		"DisplayInventory": "Active displays, indexes, geometry, DPI and scale.",
 		"MultiSelect":      "Select by locs or labels. Ctrl adds to selection.",
 		"MultiEdit":        "Fill locs or labels, clearing each field first.",
-		"App":              "Manage registered apps and windows.",
+		"App":              "Manage registered apps and windows. Apps stay open after worker stops unless close_with_worker=true.",
 		"Scrape":           "Read untrusted foreground web text via UIA. No navigation/scripts.",
 		"Batch":            "1–8 same-window steps. bind as=$name then ref=$name. Scrape step only {action:scrape,max_chars:3000}. Stop on failure; never replay writes.",
 		"ListWindows":      "Visible windows front first (title, hwnd, pid, rect).",
@@ -30,19 +30,21 @@ func shortenWorkerHelp(t *toolDef, props map[string]any) {
 		t.Description = s
 	}
 	for key, s := range map[string]string{
-		"label": "Latest annotated Snapshot number", "loc": "Screen [x,y]", "guard_ref": "Other Observe ref for when", "when": "Guard target/guard_ref: checked|unchecked|selected|expanded|collapsed. False skips; unknown stops.",
+		"label": "Latest annotated Snapshot number", "loc": "Screen [x,y]", "guard_ref": "Other ref for when", "when": "Guard: checked|unchecked|selected|expanded|collapsed. False skips; unknown stops.",
 		"use_annotation": "Number controls (default true)", "use_vision": "Attach PNG", "use_ui_tree": "Include tree (default true)", "include_actions": "UIA patterns (slow)", "include_offscreen": "Include offscreen nodes",
 		"press_enter": "Submit after typing", "clear": "Clear first", "drag": "Drag instead of hover", "from_loc": "Drag start [x,y]", "duration": "Drag seconds 0..10",
+		"timeout": "Seconds (default 10), worker max 30",
 		"exact": "Whole name", "regex": "Regex query", "nth": "Zero-based match index", "limit": "Max matches 1..50 (default 20)",
 		"any_match":   "Exact live list only. Arbitrary hit, native preferred. No nth/limit/action.",
 		"snapshot_id": "List from same-window snapshot ≤30s old", "native_buttons": "Read-only native captions. No nth or labels.",
 		"vision_if_empty": "Adaptive without query only. Attach PNG if empty.",
-		"changes_only":    "Window only. Baseline then changed tile bounds or unchanged.",
+		"changes_only":    "Window only. Changed tiles or unchanged.",
 		"ref":             "Observe row e… reference", "image_loc": "Point [x,y] on the latest screenshot as you see it",
 		"image_size":   "[width,height] of that image as you see it",
-		"secret":       "Credential ref from the user, e.g. cred_1. Protected field only",
-		"protected":    "Order in Observe of the protected edit (edit protected #n)",
+		"secret":       "Credential ref from the app dialog, e.g. cred_1. Protected field only",
+		"protected":    "Order of the protected edit in Observe (edit protected #n); focuses it",
 		"verify_value": "Require exact value before Enter", "url": "navigate: full http(s) URL", "text": "navigate: expected title fragment",
+		"close_with_worker": "Close app with worker (default false)",
 	} {
 		p, ok := props[key].(map[string]any)
 		// url / text 的 navigate 释义只属于 App：别的工具的 text 是输入内容，不能被覆盖。
@@ -75,8 +77,8 @@ func shortenBatchStep(props map[string]any) {
 	props["actions"], step["properties"], actions["items"] = actions, fields, step
 	for key, s := range map[string]string{
 		"condition": "wait: WaitFor condition; verify: enabled/checked/unchecked/selected/expanded/collapsed/value_equals",
-		"guard_ref": "Other Observe ref for when",
-		"when":      "Guard target/guard_ref: checked|unchecked|selected|expanded|collapsed. False skips; unknown stops.",
+		"guard_ref": "Other ref for when",
+		"when":      "Guard: checked|unchecked|selected|expanded|collapsed. False skips; unknown stops.",
 	} {
 		if p, ok := fields[key].(map[string]any); ok {
 			field := maps.Clone(p)

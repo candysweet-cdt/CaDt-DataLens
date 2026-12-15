@@ -56,6 +56,48 @@ func TestObservationQuality(t *testing.T) {
 		t.Fatal("change")
 	}
 }
+
+// Chromium/CEF/WebView 的界面树常被判 partial：指纹不变满 600ms 后 ui_stable 也要降级满足，
+// 但 loading 与指纹变化都不能被当成无变化。
+func TestWaitStableFallback(t *testing.T) {
+	w := windowInfo{HWND: 1, PID: 2}
+	pane := Node{Role: "pane", Rect: Rect{W: 100, H: 100}}
+	var nodes []Node
+	for i := 0; i < 16; i++ {
+		nodes = append(nodes, pane)
+	}
+	q := measurePage(w, nodes)
+	if q.state(pageQuality{}) != "partial" {
+		t.Fatal("夹具应为 partial")
+	}
+	var sample waitSample
+	if ok, fb := sample.matchState(q, false); ok || fb {
+		t.Fatal("首帧不应满足")
+	}
+	q.at = q.at.Add(300 * time.Millisecond)
+	if ok, _ := sample.matchState(q, false); ok {
+		t.Fatal("600ms 内不应满足")
+	}
+	q.at = q.at.Add(350 * time.Millisecond)
+	if ok, fb := sample.matchState(q, false); !ok || !fb {
+		t.Fatal("partial 且指纹不变 650ms 应降级满足")
+	}
+	q.fingerprint++
+	q.at = q.at.Add(10 * time.Millisecond)
+	if ok, _ := sample.matchState(q, false); ok {
+		t.Fatal("指纹变化后应重新计时")
+	}
+	load := Node{Role: "text", Name: "加载中", Enabled: true, Rect: Rect{W: 10, H: 10}}
+	lq := measurePage(w, append(nodes, load))
+	var loading waitSample
+	if ok, _ := loading.matchState(lq, false); ok {
+		t.Fatal("loading 不应满足")
+	}
+	lq.at = lq.at.Add(2 * time.Second)
+	if ok, fb := loading.matchState(lq, false); ok || fb {
+		t.Fatal("loading 不累计无变化时间")
+	}
+}
 func TestSmartWaitParse(t *testing.T) {
 	for _, tc := range []struct {
 		args string

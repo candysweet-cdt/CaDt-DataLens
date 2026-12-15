@@ -196,9 +196,16 @@ func checkPointerTarget(x, y int32) error {
 	if l := workerInput.Load(); l != nil {
 		h, _, _ := procWindowFromPoint.Call(pointArgs(x, y)...)
 		root, _, _ := procGetAncestor.Call(h, 2)
-		if root == 0 || root != l.foreground {
+		if root == 0 {
 			return fmt.Errorf("坐标不在授权的前台窗口内，请重新观察")
 		}
+		if l.app != nil && (root != l.app.hwnd || windowPID(h) != l.app.pid) {
+			return errChangedApp
+		}
+		if root == l.foreground || (l.pid != 0 && windowPID(root) == l.pid) {
+			return nil
+		}
+		return fmt.Errorf("坐标不在授权的前台窗口内，请重新观察")
 	}
 	return nil
 }

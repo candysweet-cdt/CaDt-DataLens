@@ -22,7 +22,7 @@ func appCandidate(windows []windowInfo, name string) (windowInfo, error) {
 	}
 	return hit, nil
 }
-func ensureApp(name string) callResult {
+func ensureApp(name string, closeWithWorker bool) callResult {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return errResult("ensure 需要完整应用名称")
@@ -36,7 +36,7 @@ func ensureApp(name string) callResult {
 		if !workerActive.Load() {
 			return errResult("ensure 启动仅允许内置执行器")
 		}
-		if _, err = launchApp(name); err != nil {
+		if _, err = launchApp(name, closeWithWorker); err != nil {
 			return errResult(err.Error())
 		}
 		w, err = findAppWindow(name)
@@ -54,7 +54,7 @@ func ensureApp(name string) callResult {
 		return errResult(err.Error())
 	}
 	now, e := inspectWindow(w.HWND)
-	if e != nil || !sameWindow(w, now) || foregroundWindow() != w.HWND {
+	if e != nil || !sameWindow(w, now) || foregroundWindow() != w.HWND && windowPID(foregroundWindow()) != w.PID {
 		return errResult("无法确认前台应用")
 	}
 	return textResult(fmt.Sprintf("ready=%q launched=%t", w.Title, launched))

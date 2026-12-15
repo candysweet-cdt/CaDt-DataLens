@@ -80,6 +80,45 @@ func TestWorkerLimits(t *testing.T) {
 	}
 }
 
+func TestWorkerLaunchCloseOption(t *testing.T) {
+	found := false
+	for _, tool := range workerTools() {
+		if tool.Name != "App" {
+			continue
+		}
+		found = true
+		props := tool.InputSchema["properties"].(map[string]any)
+		if props["close_with_worker"] == nil {
+			t.Fatal("App schema 缺 close_with_worker")
+		}
+		if !strings.Contains(tool.Description, "close_with_worker") {
+			t.Fatalf("App 描述应说明默认不随执行器关闭：%q", tool.Description)
+		}
+	}
+	if !found {
+		t.Fatal("缺 App 工具")
+	}
+	workerActive.Store(true)
+	defer workerActive.Store(false)
+	if launchAttr(false).CreationFlags&createBreakawayFromJob == 0 {
+		t.Fatal("默认应脱离 Job 启动（执行器关闭后应用存活）")
+	}
+	if launchAttr(true).CreationFlags&createBreakawayFromJob != 0 {
+		t.Fatal("close_with_worker=true 应留在 Job 内")
+	}
+}
+
+func TestWorkerStopExitCodes(t *testing.T) {
+	if stopExitCode("call timeout") != workerExitTimeout || stopExitCode("UIA timeout") != workerExitTimeout {
+		t.Fatal("超时应使用可恢复的退出码 75")
+	}
+	for _, reason := range []string{"Ctrl+Alt+F10", "queue overflow", "host disconnected", "MCP cancellation"} {
+		if stopExitCode(reason) != workerExitStop {
+			t.Fatalf("%s 不应使用超时退出码", reason)
+		}
+	}
+}
+
 func TestWorkerMixedScreenPixels(t *testing.T) {
 	for _, dpi := range []int32{96, 120, 144, 192} {
 		left := int32(-1200) * dpi / 96
@@ -96,6 +135,55 @@ func TestWorkerRefusesOffDesktopPointer(t *testing.T) {
 	defer workerInput.Store(nil)
 	if err := checkPointerTarget(-32000, -32000); err == nil {
 		t.Fatal("越界坐标不应被归一化为屏幕边缘")
+	}
+}
+
+// Worker schema：Click 有 window 参数（窗口内相对坐标），WaitFor 写明 30 秒上限与 ui_stable 降级口径。
+func TestWorkerClickWindowAndWaitCap(t *testing.T) {
+	found := map[string]bool{}
+	for _, tool := range workerTools() {
+		props := tool.InputSchema["properties"].(map[string]any)
+		switch tool.Name {
+		case "Click":
+			found[tool.Name] = true
+			if props["window"] == nil {
+				t.Fatal("Click 缺 window 参数")
+			}
+			if !strings.Contains(tool.Description, "window=") {
+				t.Fatal(tool.Description)
+			}
+		case "WaitFor":
+			found[tool.Name] = true
+			timeout, _ := props["timeout"].(map[string]any)["description"].(string)
+			if !strings.Contains(timeout, "30") {
+				t.Fatalf("timeout 说明没写 30 秒上限：%q", timeout)
+			}
+			cond, _ := props["condition"].(map[string]any)["description"].(string)
+			if !strings.Contains(cond, "600ms") {
+				t.Fatalf("condition 说明没写 ui_stable 降级：%q", cond)
+			}
+			if !strings.Contains(tool.Description, "30s") {
+				t.Fatalf("WaitFor 描述没写 30 秒上限：%q", tool.Description)
+			}
+		}
+	}
+	if !found["Click"] || !found["WaitFor"] {
+		t.Fatal(found)
+	}
+	// 无标题弹层过滤：#32768 菜单、带 owner 的 WS_POPUP 列出，外壳与 tooltip 不列。
+	if !isUntitledPopup("#32768", 0, 0) || !isUntitledPopup("Chrome_WidgetWin_1", 0x80000000, 123) {
+		t.Fatal("菜单 / 带 owner 弹层应列出")
+	}
+	for _, tc := range []struct {
+		class string
+		style uint32
+		owner uintptr
+	}{
+		{"tooltips_class32", 0x80000000, 1}, {"Progman", 0x80000000, 1}, {"Chrome_WidgetWin_1", 0x80000000, 0}, {"Chrome_WidgetWin_1", 0x10000000, 1},
+	} {
+		if isUntitledPopup(tc.class, tc.style, tc.owner) {
+			t.Fatalf("%+v 不应列出", tc)
+		}
 	}
 }
 

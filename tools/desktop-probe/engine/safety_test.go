@@ -191,3 +191,31 @@ func TestSecretAllowed(t *testing.T) {
 		t.Fatal("凭据写错位置应归为 secret_mismatch")
 	}
 }
+
+// 宿主按权限档下发策略：auto / full 档不强制凭据通道，edit 档保持原规则。
+func TestSecretPolicy(t *testing.T) {
+	defer relaxedSecretMode.Store(false)
+	var store secretStore
+	for _, tc := range []struct {
+		raw         string
+		relaxed     bool
+		plaintextOK bool
+	}{
+		{`{"secretOnly":false}`, true, true},
+		{`{"secretOnly":true}`, false, false},
+	} {
+		if err := store.applyPolicy(json.RawMessage(tc.raw)); err != nil {
+			t.Fatalf("%s: %v", tc.raw, err)
+		}
+		if relaxedSecretMode.Load() != tc.relaxed {
+			t.Errorf("%s: relaxed=%v，应为 %v", tc.raw, relaxedSecretMode.Load(), tc.relaxed)
+		}
+		err := secretAllowed(writeText, true, true, 1)
+		if (err == nil) != tc.plaintextOK {
+			t.Errorf("%s: 明文判定 err=%v", tc.raw, err)
+		}
+	}
+	if err := store.applyPolicy(json.RawMessage(`{}`)); err == nil {
+		t.Fatal("缺 secretOnly 的策略应被拒绝")
+	}
+}

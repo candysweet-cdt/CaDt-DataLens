@@ -5,6 +5,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -440,7 +441,8 @@ func (m *Manager) onLost(name string, client *mcpClient, reason string) {
 		return // 已换代或已移除：别的路径在处理
 	}
 	entry.client = nil
-	entry.workerStopped = IsDesktopWorker(entry.cfg)
+	timeoutExit := entry.worker != nil && reason == desktopWorkerTimeoutReason
+	entry.workerStopped = IsDesktopWorker(entry.cfg) && !timeoutExit
 	if entry.retryTimer != nil {
 		entry.retryTimer.Stop()
 	}
@@ -466,7 +468,13 @@ func (m *Manager) onLost(name string, client *mcpClient, reason string) {
 		m.deps.logf("error", "MCP %s 关闭未确认，阻止重连与替换（需重启应用）：%s", name, cr.CleanupError)
 		return
 	}
-	if entry.workerStopped {
+	if timeoutExit {
+		// Worker 因工具/UIA 超时自行退出：按待机可唤醒收尾，工具世代与控制归属保留
+		// （上一代 Worker 的按键已由它自己在退出前释放）。急停/异常掉线仍走下面的 stopped 分支。
+		entry.status.State = "standby"
+		entry.status.Reason = ""
+		entry.status.LastError = ""
+	} else if entry.workerStopped {
 		m.clearToolsLocked(entry)
 		entry.setStatusLocked(func(s *mcpStatus) {
 			s.State, s.Reason = "failed", "desktop-worker-stopped"
@@ -604,8 +612,9 @@ func (m *Manager) CallToolContext(ctx context.Context, publicName string, args j
 	if !ok {
 		return CallResult{}, fmt.Errorf("未知 MCP 工具：%s（可能已被注销或配置变更）", publicName)
 	}
+	var choice desktopDecision
 	if entry != nil && entry.worker != nil {
-		owner, clean := desktopPayload(args)
+		owner, scope, clean := desktopPayload(args)
 		if err := checkDesktopComposition(route.Raw, clean, cfg.EnabledTools); err != nil {
 			return CallResult{}, err
 		}
@@ -618,9 +627,17 @@ func (m *Manager) CallToolContext(ctx context.Context, publicName string, args j
 			return CallResult{}, err
 		}
 		defer m.finishDesktop(entry, client)
+		// 每次调用都按当前权限档刷新 Worker 的凭据策略：档位途中可能变化，Worker 空闲重建后也要重发。
+		m.pushDesktopPolicy(entry, scope)
+		// Load the latest policy after any worker startup, not before it.
+		var appErr error
+		ctx, choice, appErr = desktopAppContext(ctx, m.deps, args, owner, scope)
+		if appErr != nil {
+			return CallResult{}, appErr
+		}
 		args = clean
 	} else if route.Server == "windows" {
-		_, args = desktopPayload(args)
+		_, _, args = desktopPayload(args)
 	}
 	if client == nil {
 		if state == "reconnecting" {
@@ -635,7 +652,21 @@ func (m *Manager) CallToolContext(ctx context.Context, publicName string, args j
 	}
 	result, err := call(ctx, route.Raw, args)
 	if err != nil {
+		var retired *desktopCallRetiredError
+		if errors.As(err, &retired) && entry != nil && entry.worker != nil {
+			// 超时/取消回收：传输层已断开并终止 Worker 释放输入。按「待机可唤醒」收尾
+			// （保留工具与控制归属），下一次合法调用会自动重启执行器；别让一次超时把
+			// 整个桌面 MCP 连接打成必须用户手动重启的 stopped 态。
+			m.retireDesktopAfterTimeout(entry, client)
+			if errors.Is(err, context.DeadlineExceeded) {
+				return CallResult{}, errors.New("桌面工具调用超时：执行器已停止并释放输入（结果未知）。下次调用会按需重启执行器；请先用只读工具核对上次操作结果，不要重放未确认的动作。")
+			}
+			return CallResult{}, errors.New("桌面工具调用已取消：执行器已停止并释放输入（结果未知）。下次调用会按需重启执行器；请先核对上次操作结果，不要重放未确认的动作。")
+		}
 		return CallResult{}, fmt.Errorf("%s", mcpRedactSecrets(env, err.Error()))
+	}
+	if choice.Add && entry != nil && entry.worker != nil {
+		m.rememberDesktopApp(ctx, entry, client, &result)
 	}
 	return result, nil
 }

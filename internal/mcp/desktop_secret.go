@@ -187,3 +187,32 @@ func (m *Manager) pushDesktopSecrets(e *mcpServerEntry, owner string) {
 		m.deps.logf("warn", "桌面凭据下发失败（%T），本次控制内的凭据写入可能失败", err)
 	}
 }
+
+// desktopPolicyPayload 把当前权限档折算成 Worker 的凭据策略：
+// 只有 edit 档仍要求密码走凭据通道；auto / full 档按普通文本输入处理。
+func desktopPolicyPayload(scope string) map[string]any {
+	return map[string]any{"secretOnly": strings.EqualFold(strings.TrimSpace(scope), "edit")}
+}
+
+// pushDesktopPolicy 在每次桌面工具调用前把当前策略告知 Worker（空的 scope 不发送，沿用 Worker 现有策略）。
+// 通知按管道顺序先于随后的 tools/call，Worker 在扫描协程里同步落库。
+func (m *Manager) pushDesktopPolicy(e *mcpServerEntry, scope string) {
+	if strings.TrimSpace(scope) == "" {
+		return
+	}
+	m.mu.Lock()
+	client := e.client
+	m.mu.Unlock()
+	if client == nil {
+		return
+	}
+	st, ok := client.transport.(*stdioTransport)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := st.notify(ctx, "notifications/cadt/desktopPolicy", desktopPolicyPayload(scope)); err != nil {
+		m.deps.logf("warn", "桌面权限档下发失败（%T），本次调用沿用之前的凭据策略", err)
+	}
+}

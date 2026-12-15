@@ -158,6 +158,10 @@ func systemCursorBitmap() (*image.RGBA, int32, int32, error) {
 	if hcur == 0 {
 		return nil, 0, 0, fmt.Errorf("LoadCursorW(IDC_ARROW) 失败：%v", e)
 	}
+	return iconBitmap(hcur)
+}
+
+func iconBitmap(hcur uintptr) (*image.RGBA, int32, int32, error) {
 	var info iconInfo
 	if r, _, _ := procGetIconInfo.Call(hcur, uintptr(unsafe.Pointer(&info))); r == 0 {
 		return nil, 0, 0, fmt.Errorf("GetIconInfo 失败")

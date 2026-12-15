@@ -317,6 +317,305 @@ func TestDesktopOverlayProtocol(t *testing.T) {
 	}
 }
 
+func TestDesktopWorkerCallTimeoutRecovers(t *testing.T) {
+	m, _, _ := newTestManager(t)
+	m.deps.DesktopSchema = func() ([]byte, error) { return []byte(`[{"name":"alpha"}]`), nil }
+	c := &Client{mgr: m}
+	defer m.CloseAll()
+	cfg := mcpTestServerConfig(t, "ok", func(s *MCPServerConfig) {
+		s.Args = []string{"--desktop-worker"}
+		s.EnabledTools = []string{"alpha"}
+		s.CallTimeoutMs = 150
+	})
+	m.ApplyConfig(MCPConfig{DesktopGo: true, MCPServers: map[string]MCPServerConfig{"windows": cfg}})
+	m.LazyStartAll()
+	e := m.servers["windows"]
+	if err := c.MCPDesktopControl("a", true); err != nil {
+		t.Fatal(err)
+	}
+	if e.client == nil {
+		t.Fatal("进入控制模式应启动 Worker")
+	}
+	old := e.client
+	name := "mcp__windows__alpha"
+	_, err := m.CallTool(name, []byte(`{"__cadtDesktopSession":"a","__hang":true}`))
+	if err == nil || !strings.Contains(err.Error(), "超时") || !strings.Contains(err.Error(), "按需重启执行器") {
+		t.Fatalf("超时应返回可恢复提示：%v", err)
+	}
+	e.worker.serial.Lock()
+	m.mu.Lock()
+	stopped, client, toolCount, owner := e.workerStopped, e.client, len(e.registry), e.worker.owner
+	srv := m.snapshotLocked().Servers[0]
+	m.mu.Unlock()
+	e.worker.serial.Unlock()
+	if stopped || client != nil || toolCount != 1 || owner != "a" {
+		t.Fatalf("超时回收应保留工具与控制归属且不进 workerStopped：stopped=%v client=%v tools=%d owner=%q", stopped, client, toolCount, owner)
+	}
+	if srv.State != "standby" || srv.ToolCount != 1 || srv.Reason != "" {
+		t.Fatalf("快照应为待机且工具仍在：%+v", srv)
+	}
+	// 下一次调用按需启动新的 Worker，无需手动重启或重新进入控制模式
+	res, err := m.CallTool(name, []byte(`{"__cadtDesktopSession":"a"}`))
+	if err != nil || !strings.Contains(res.Text, "hello from fake") {
+		t.Fatalf("超时后应自动唤醒新 Worker：%q %v", res.Text, err)
+	}
+	if e.client == nil || e.client == old {
+		t.Fatal("应启动新的 Worker 连接")
+	}
+}
+
+func TestDesktopWorkerSelfTimeoutRecovers(t *testing.T) {
+	m, _, _ := newTestManager(t)
+	m.deps.DesktopSchema = func() ([]byte, error) { return []byte(`[{"name":"alpha"}]`), nil }
+	c := &Client{mgr: m}
+	defer m.CloseAll()
+	cfg := mcpTestServerConfig(t, "ok", func(s *MCPServerConfig) {
+		s.Args = []string{"--desktop-worker"}
+		s.EnabledTools = []string{"alpha"}
+	})
+	m.ApplyConfig(MCPConfig{DesktopGo: true, MCPServers: map[string]MCPServerConfig{"windows": cfg}})
+	m.LazyStartAll()
+	e := m.servers["windows"]
+	if err := c.MCPDesktopControl("a", true); err != nil {
+		t.Fatal(err)
+	}
+	old := e.client
+	name := "mcp__windows__alpha"
+	// 模拟 Worker 自身 40 秒工具超时退出（退出码 75）
+	if _, err := m.CallTool(name, []byte(`{"__cadtDesktopSession":"a","__exit":75}`)); err == nil {
+		t.Fatal("Worker 超时退出时进行中的调用应失败")
+	}
+	mcpWaitFor(t, 5*time.Second, func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return e.client == nil && e.status.State == "standby"
+	}, "Worker 超时退出后未回收为待机")
+	e.worker.serial.Lock()
+	m.mu.Lock()
+	stopped, toolCount, owner := e.workerStopped, len(e.registry), e.worker.owner
+	srv := m.snapshotLocked().Servers[0]
+	m.mu.Unlock()
+	e.worker.serial.Unlock()
+	if stopped || toolCount != 1 || owner != "a" || srv.ToolCount != 1 || srv.Reason != "" {
+		t.Fatalf("超时退出应保留工具与控制归属且不进 workerStopped：stopped=%v tools=%d owner=%q srv=%+v", stopped, toolCount, owner, srv)
+	}
+	// 下一次调用自动拉起新 Worker（无需手动重启或重新进入控制模式）
+	res, err := m.CallTool(name, []byte(`{"__cadtDesktopSession":"a"}`))
+	if err != nil || !strings.Contains(res.Text, "hello from fake") {
+		t.Fatalf("超时退出后应自动唤醒新 Worker：%q %v", res.Text, err)
+	}
+	if e.client == nil || e.client == old {
+		t.Fatal("应启动新的 Worker 连接")
+	}
+}
+
+func TestDesktopWorkerAbnormalExitStillRequiresRestart(t *testing.T) {
+	m, _, _ := newTestManager(t)
+	m.deps.DesktopSchema = func() ([]byte, error) { return []byte(`[{"name":"alpha"}]`), nil }
+	c := &Client{mgr: m}
+	defer m.CloseAll()
+	cfg := mcpTestServerConfig(t, "ok", func(s *MCPServerConfig) {
+		s.Args = []string{"--desktop-worker"}
+		s.EnabledTools = []string{"alpha"}
+	})
+	m.ApplyConfig(MCPConfig{DesktopGo: true, MCPServers: map[string]MCPServerConfig{"windows": cfg}})
+	m.LazyStartAll()
+	e := m.servers["windows"]
+	if err := c.MCPDesktopControl("a", true); err != nil {
+		t.Fatal(err)
+	}
+	name := "mcp__windows__alpha"
+	// 退出码 73（急停 / 异常停止）仍保持「必须有显式重启」的安全语义
+	if _, err := m.CallTool(name, []byte(`{"__cadtDesktopSession":"a","__exit":73}`)); err == nil {
+		t.Fatal("Worker 异常退出时进行中的调用应失败")
+	}
+	mcpWaitFor(t, 5*time.Second, func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return e.workerStopped && e.status.Reason == "desktop-worker-stopped" && len(e.registry) == 0
+	}, "异常退出后应停在 desktop-worker-stopped 并撤下工具")
+	m.mu.Lock()
+	state := e.status.State
+	m.mu.Unlock()
+	if state != "failed" {
+		t.Fatalf("异常退出状态应为 failed，实际 %q", state)
+	}
+	if _, err := m.CallTool(name, []byte(`{"__cadtDesktopSession":"a"}`)); err == nil {
+		t.Fatal("停止态不应自动恢复")
+	}
+	if info, err := c.MCPDesktopWorker("restart"); err != nil || info.Stopped || info.ToolCount != 1 || info.State != "standby" {
+		t.Fatalf("显式重启后应恢复：%+v %v", info, err)
+	}
+}
+
+func TestDesktopHotkeyEmergencyStop(t *testing.T) {
+	m, _, _ := newTestManager(t)
+	m.deps.DesktopSchema = func() ([]byte, error) { return []byte(`[{"name":"alpha"}]`), nil }
+	// 注入假热键：记录注册次数与停止调用，并暴露触发回调。
+	starts, stops := 0, 0
+	var onStop func()
+	m.deps.DesktopHotkey = func(fn func()) (func(), error) {
+		starts++
+		onStop = fn
+		return func() { stops++ }, nil
+	}
+	c := &Client{mgr: m}
+	defer m.CloseAll()
+	cfg := mcpTestServerConfig(t, "ok", func(s *MCPServerConfig) {
+		s.Args = []string{"--desktop-worker"}
+		s.EnabledTools = []string{"alpha"}
+	})
+	m.ApplyConfig(MCPConfig{DesktopGo: true, MCPServers: map[string]MCPServerConfig{"windows": cfg}})
+	m.LazyStartAll()
+	e := m.servers["windows"]
+
+	if err := c.MCPDesktopControl("a", true); err != nil {
+		t.Fatal(err)
+	}
+	if starts != 1 || onStop == nil {
+		t.Fatalf("进入控制模式应安装一次急停热键监听：starts=%d", starts)
+	}
+	// 控制会话进行中（没有活跃写操作）触发急停：结束控制、停 Worker、撤工具、停在 stopped。
+	onStop()
+	if e.workerStopped == false {
+		t.Fatal("急停后应进入 desktop-worker-stopped")
+	}
+	e.worker.serial.Lock()
+	m.mu.Lock()
+	owner, client, toolCount := e.worker.owner, e.client, len(e.registry)
+	srv := m.snapshotLocked().Servers[0]
+	m.mu.Unlock()
+	e.worker.serial.Unlock()
+	if owner != "" || client != nil || toolCount != 0 {
+		t.Fatalf("急停后未清理干净：owner=%q client=%v tools=%d", owner, client, toolCount)
+	}
+	if srv.State != "failed" || srv.Reason != "desktop-worker-stopped" || srv.ToolCount != 0 {
+		t.Fatalf("急停后快照不符：%+v", srv)
+	}
+	if stops != 1 {
+		t.Fatalf("急停收尾应停止热键监听：stops=%d", stops)
+	}
+	// 幂等：同一回调再触发不重复动作
+	onStop()
+	if stops != 1 {
+		t.Fatalf("重复触发不应再次收尾：stops=%d", stops)
+	}
+	// 停止态下桌面工具不可用；显式重启后可重新进入控制模式并重新安装监听
+	if _, err := m.CallTool("mcp__windows__alpha", []byte(`{"__cadtDesktopSession":"a"}`)); err == nil {
+		t.Fatal("急停后不应再能调用桌面工具")
+	}
+	if info, err := c.MCPDesktopWorker("restart"); err != nil || info.Stopped || info.ToolCount != 1 {
+		t.Fatalf("显式重启应恢复工具：%+v %v", info, err)
+	}
+	if err := c.MCPDesktopControl("a", true); err != nil {
+		t.Fatal(err)
+	}
+	if starts != 2 {
+		t.Fatalf("重新进入控制模式应再次安装监听：starts=%d", starts)
+	}
+	// 正常退出控制模式应卸载监听
+	if err := c.MCPDesktopControl("a", false); err != nil {
+		t.Fatal(err)
+	}
+	if stops != 2 {
+		t.Fatalf("退出控制模式应停止监听：stops=%d", stops)
+	}
+}
+
+func TestDesktopHotkeyRegistrationFailureBlocksEnter(t *testing.T) {
+	m, _, _ := newTestManager(t)
+	m.deps.DesktopSchema = func() ([]byte, error) { return []byte(`[{"name":"alpha"}]`), nil }
+	want := errors.New("热键被占用")
+	m.deps.DesktopHotkey = func(fn func()) (func(), error) { return nil, want }
+	c := &Client{mgr: m}
+	defer m.CloseAll()
+	cfg := mcpTestServerConfig(t, "ok", func(s *MCPServerConfig) {
+		s.Args = []string{"--desktop-worker"}
+		s.EnabledTools = []string{"alpha"}
+	})
+	m.ApplyConfig(MCPConfig{DesktopGo: true, MCPServers: map[string]MCPServerConfig{"windows": cfg}})
+	m.LazyStartAll()
+	e := m.servers["windows"]
+	err := c.MCPDesktopControl("a", true)
+	if !errors.Is(err, want) || !strings.Contains(err.Error(), "Ctrl+Alt+F10") {
+		t.Fatalf("急停热键注册失败应拒绝进入控制模式：%v", err)
+	}
+	m.mu.Lock()
+	owner, client := e.worker.owner, e.client
+	m.mu.Unlock()
+	if owner != "" || client != nil {
+		t.Fatalf("注册失败后不应处于控制态：owner=%q client=%v", owner, client)
+	}
+}
+
+func TestDesktopWorkerControlActions(t *testing.T) {
+	m, _, _ := newTestManager(t)
+	m.deps.DesktopSchema = func() ([]byte, error) { return []byte(`[{"name":"alpha"}]`), nil }
+	c := &Client{mgr: m}
+	defer m.CloseAll()
+	cfg := mcpTestServerConfig(t, "ok", func(s *MCPServerConfig) {
+		s.Args = []string{"--desktop-worker"}
+		s.EnabledTools = []string{"alpha"}
+	})
+	m.ApplyConfig(MCPConfig{DesktopGo: true, MCPServers: map[string]MCPServerConfig{"windows": cfg}})
+	m.LazyStartAll()
+	e := m.servers["windows"]
+
+	info, err := c.MCPDesktopWorker("status")
+	if err != nil || info.State != "standby" || info.ToolCount != 1 || info.Running || info.Control || info.Stopped {
+		t.Fatalf("初始状态不符：%+v %v", info, err)
+	}
+	if err := c.MCPDesktopControl("a", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CallTool("mcp__windows__alpha", []byte(`{"__cadtDesktopSession":"a"}`)); err != nil {
+		t.Fatal(err)
+	}
+	info, err = c.MCPDesktopWorker("状态")
+	if err != nil || info.State != "connected" || !info.Running || !info.Control || info.ToolCount != 1 {
+		t.Fatalf("运行中状态不符：%+v %v", info, err)
+	}
+	// 已有健康 Worker 时「开启」不应打断它
+	before := e.client
+	if info, err = c.MCPDesktopWorker("开启"); err != nil || !info.Running || e.client != before {
+		t.Fatalf("健康执行器不应被开启动作打断：%+v %v", info, err)
+	}
+	// 停止：结束控制、终止进程，工具保留
+	info, err = c.MCPDesktopWorker("停止")
+	if err != nil || info.Running || info.Control || info.State != "standby" || info.ToolCount != 1 {
+		t.Fatalf("停止后状态不符：%+v %v", info, err)
+	}
+	if _, err := m.CallTool("mcp__windows__alpha", []byte(`{"__cadtDesktopSession":"a"}`)); err == nil {
+		t.Fatal("停止后旧控制会话不应继续调用")
+	}
+	// 模拟急停后的停止态：工具撤下、workerStopped=true
+	m.mu.Lock()
+	e.workerStopped = true
+	m.clearToolsLocked(e)
+	e.setStatusLocked(func(s *mcpStatus) {
+		s.State, s.Reason = "failed", "desktop-worker-stopped"
+		s.LastError = "桌面执行器已停止"
+	})
+	m.emitStatusLocked()
+	m.mu.Unlock()
+	if info, err = c.MCPDesktopWorker("status"); err != nil || !info.Stopped || info.ToolCount != 0 {
+		t.Fatalf("停止态快照不符：%+v %v", info, err)
+	}
+	if info, err = c.MCPDesktopWorker("开启"); err != nil || info.Stopped || info.State != "standby" || info.ToolCount != 1 || info.Reason != "" {
+		t.Fatalf("开启后应恢复工具：%+v %v", info, err)
+	}
+	// 开启后可以再次进入控制模式并启动新 Worker；重启同样恢复并结束控制
+	if err := c.MCPDesktopControl("b", true); err != nil {
+		t.Fatal(err)
+	}
+	if info, err = c.MCPDesktopWorker("restart"); err != nil || info.Running || info.Control || info.ToolCount != 1 || info.State != "standby" {
+		t.Fatalf("重启后状态不符：%+v %v", info, err)
+	}
+	if _, err := c.MCPDesktopWorker("bogus"); err == nil {
+		t.Fatal("未知动作应报错")
+	}
+}
+
 func TestWorkerLossRequiresExplicitRestart(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -340,9 +639,16 @@ func TestWorkerLossRequiresExplicitRestart(t *testing.T) {
 
 func TestWorkerOwnership(t *testing.T) {
 	var c mcpClient
-	owner, args := desktopPayload([]byte(`{"__cadtDesktopSession":"a","query":"x"}`))
-	if owner != "a" || string(args) != `{"query":"x"}` {
-		t.Fatal(owner, string(args))
+	owner, scope, args := desktopPayload([]byte(`{"__cadtDesktopSession":"a","__cadtDesktopScope":"auto","query":"x"}`))
+	if owner != "a" || scope != "auto" || string(args) != `{"query":"x"}` {
+		t.Fatal(owner, scope, string(args))
+	}
+	// 没有私有字段时原样返回；只有档位时也要剥掉。
+	if o, sc, raw := desktopPayload([]byte(`{"query":"x"}`)); o != "" || sc != "" || string(raw) != `{"query":"x"}` {
+		t.Fatal(o, sc, string(raw))
+	}
+	if _, sc, raw := desktopPayload([]byte(`{"__cadtDesktopScope":"full"}`)); sc != "full" || string(raw) != `{}` {
+		t.Fatal(sc, string(raw))
 	}
 	if c.claimDesktop("") == nil || c.claimDesktop(owner) != nil || c.claimDesktop("b") == nil || c.claimDesktop(owner) != nil {
 		t.Fatal("跨会话互斥失效")

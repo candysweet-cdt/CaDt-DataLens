@@ -93,6 +93,8 @@ func runFakeMCPServer(mode string) {
 
 	// 凭据下发的回执：只记次数与形态（动作、条目数），不记内容。宿主用它核对「保管即下发、唤醒后重发、退出即清空」。
 	pushes, lastPush := 0, ""
+	// 权限档策略通知：记最后一次收到的原文，宿主用它核对调用前是否下发了当前档位。
+	lastPolicy := ""
 	for in.Scan() {
 		var msg rpcMessage
 		if err := json.Unmarshal(in.Bytes(), &msg); err != nil {
@@ -134,14 +136,40 @@ func runFakeMCPServer(mode string) {
 				pushes++
 				lastPush = fmt.Sprintf("%s:%d", p.Action, len(p.Items))
 			}
+		case "notifications/cadt/desktopPolicy":
+			var p struct {
+				SecretOnly *bool `json:"secretOnly"`
+			}
+			if json.Unmarshal(msg.Params, &p) == nil && p.SecretOnly != nil {
+				lastPolicy = fmt.Sprintf("%v", *p.SecretOnly)
+			}
 		case "tools/call":
 			var call struct {
 				Arguments map[string]any `json:"arguments"`
 			}
 			_ = json.Unmarshal(msg.Params, &call)
+			if call.Arguments["__hang"] != nil {
+				time.Sleep(30 * time.Second) // 测超时回收：阻塞到父进程超时并终止本子进程
+				continue
+			}
+			if call.Arguments["__exit"] != nil {
+				// 模拟内置 Worker 自身超时退出（engine.workerExitTimeout = 75）
+				code := 73
+				if n, ok := call.Arguments["__exit"].(float64); ok {
+					code = int(n)
+				}
+				os.Exit(code)
+			}
 			if call.Arguments["__pushes"] != nil {
 				writeResult(msg.ID, map[string]any{
 					"content": []map[string]any{{"type": "text", "text": fmt.Sprintf("pushes=%d %s", pushes, lastPush)}},
+					"isError": false,
+				})
+				continue
+			}
+			if call.Arguments["__policy"] != nil {
+				writeResult(msg.ID, map[string]any{
+					"content": []map[string]any{{"type": "text", "text": "policy=" + lastPolicy}},
 					"isError": false,
 				})
 				continue

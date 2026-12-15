@@ -21,11 +21,15 @@ type Deps struct {
 	// DesktopOverlay 由宿主持有，跨 Worker 空闲回收。返回关闭方法与事件入口。
 	// MCPConfig.DesktopOverlay 为 false 时不会调用它：宿主改挂空反馈层占位。
 	DesktopOverlay func() (closeOverlay func(), handle func(string, int32, int32), err error)
-	ConfigDir      func() string
-	Logf           func(level, format string, args ...any)
-	Version        string
-	ImageSaver     func(mime string, data []byte) (string, error)
-	PrepareServer  func(cfg MCPServerConfig)
+	// DesktopHotkey 为一次控制会话安装宿主级急停热键监听（Ctrl+Alt+F10），覆盖整个
+	// 控制会话（思考、观察、Worker 空闲回收期间都生效）。返回停止函数；nil = 不安装
+	// （测试注入 / 非桌面平台）。root 接 StartDesktopHotkey。
+	DesktopHotkey func(onStop func()) (stop func(), err error)
+	ConfigDir     func() string
+	Logf          func(level, format string, args ...any)
+	Version       string
+	ImageSaver    func(mime string, data []byte) (string, error)
+	PrepareServer func(cfg MCPServerConfig)
 	// ReadSources 覆盖默认的 mcp.json 读取：v2（tools.json）由宿主翻译成 MCPConfig 后注入。
 	// 给了它，本包就不再直接读 mcp.json——P1 之后运行态的唯一来源是 v2。
 	ReadSources func() (MCPConfig, error)
