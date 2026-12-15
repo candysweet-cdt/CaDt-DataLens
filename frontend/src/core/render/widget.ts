@@ -8,10 +8,12 @@
 // - 代码块内容先经 DOMPurify 清洗（去掉 script / 事件属性 / javascript: 协议），
 //   再放进 Shadow DOM：样式不外泄、主界面不受影响，脚本也不会执行。
 // - 卡片内的链接由外层拦截后交给系统浏览器，其它导航一律阻止。
+import {mountDynamicWidget, type DynamicHandle} from './widget-dynamic.ts';
+import type {FenceMeta} from './widget-fence.ts';
 import DOMPurify from 'dompurify';
 import {SHADOW_STYLE, VISUAL_BUDGET, WIDGET_LANGS, resolveChartColors, resolveThemeColors, svgSanitizeConfig} from './visual-spec.ts';
 import {escapeHtml} from '../escape.ts';
-import {createBlockToolbar} from '../ui/block-toolbar.ts';
+import {createBlockToolbar} from '../ui/public.ts';
 // 限额与 Shadow 基础样式来自 core/visual-spec.js（规范单一来源，代码与提示词共用一份预算）。
 const MAX_WIDGET_CHARS = VISUAL_BUDGET.maxWidgetChars;
 const MAX_WIDGETS_PER_MESSAGE = VISUAL_BUDGET.maxPerMessage;
@@ -21,8 +23,8 @@ const MAX_WIDGET_CSS_CHARS = VISUAL_BUDGET.maxCssChars;
 // chart 是 echarts 的兼容别名；显式 kind= 修饰优先于按语言推导的默认形态。
 export const WIDGET_KINDS = new Set(['diagram', 'chart', 'mockup', 'card']);
 const KIND_LABELS: Record<string, any> = {diagram: '图示', chart: '图表', mockup: '示意', card: '卡片'};
-const LANG_LABELS: Record<string, any> = {svg: 'SVG', html: 'HTML', mermaid: 'Mermaid', echarts: 'ECharts', graph: 'Graph', wordcloud: 'WordCloud', model: '3D'};
-const LANG_DEFAULT_KIND: Record<string, any> = {svg: 'diagram', mermaid: 'diagram', echarts: 'chart', graph: 'diagram', wordcloud: 'chart', model: 'diagram', html: 'card'};
+const LANG_LABELS: Record<string, any> = {svg: 'SVG', html: 'HTML', mermaid: 'Mermaid', echarts: 'ECharts', graph: 'Graph', wordcloud: 'WordCloud', model: '3D', allocation: '显存分配'};
+const LANG_DEFAULT_KIND: Record<string, any> = {svg: 'diagram', mermaid: 'diagram', echarts: 'chart', graph: 'diagram', wordcloud: 'chart', model: 'diagram', html: 'card', allocation: 'card'};
 
 // 语言归一化：chart 是 echarts 的兼容别名；不在集合里返回空串。
 function normalizeWidgetLang(lang: any) {
@@ -141,12 +143,16 @@ export function svgToDataUrl(svg: any) {
 
 // 占位 HTML：由 markdown.js 的 fence 规则插入，增强阶段再从 .ai-widget-src 读回源码。
 // 源码放在 pre/code 里（已转义），即使增强失败也能看到原始内容。
-export function buildWidgetPlaceholder(code: any, lang?: any, kind?: any) {
+export function buildWidgetPlaceholder(code: any, lang?: any, kind?: any, meta?: FenceMeta) {
     const text = String(code || '');
     const safeLang = normalizeWidgetLang(lang) || 'html';
     const safeKind = WIDGET_KINDS.has(kind) ? kind : (LANG_DEFAULT_KIND[safeLang] || 'card');
+    const mode = meta?.mode || (safeLang === 'allocation' ? 'allocation' : 'static');
+    const signature = mode === 'static' ? safeLang : safeLang + ':' + mode + ':' + safeKind + ':' + Number(!!meta?.closed);
     return '<div class="ai-widget" data-widget-lang="' + safeLang + '" data-widget-kind="' + safeKind +
-        '" data-widget-key="' + widgetCacheKey(safeLang, text) + '">' +
+        '" data-widget-mode="' + mode + '" data-widget-spec="' + (meta?.specVersion || 0) +
+        '" data-widget-closed="' + (meta?.closed === false ? '0' : '1') +
+        '" data-widget-key="' + widgetCacheKey(signature, text) + '">' +
         '<div class="ai-widget-src" hidden><pre><code class="language-' + safeLang + '">' +
         escapeWidgetText(text) + '</code></pre></div></div>\n';
 }
@@ -329,7 +335,6 @@ function mountShadow(host: any, code: any, lang: any, opts: any) {
 }
 
 function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
-    node.dataset.widgetReady = '1';
     const srcPanel = node.querySelector('.ai-widget-src');
 
     // 卡头操作钮走通用浮动工具条（core/ui/block-toolbar.ts，纯渲染图标钮）：
@@ -374,7 +379,7 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
             tip: '在灯箱中放大查看',
             className: 'ai-widget-fullscreen-btn',
             onClick: () => {
-                const svg = ASYNC_RENDERERS[lang] ? (asyncSvg.get(node) || '') : code;
+                const svg = ASYNC_RENDERERS[lang] ? (cards.get(node)?.svg || '') : code;
                 if (!svg) {
                     if (typeof opts.fullscreenPending === 'function') opts.fullscreenPending();
                     return;
@@ -394,7 +399,8 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
             onClick: () => {
                 const isAsync = !!ASYNC_RENDERERS[lang];
                 const ext = (isAsync || lang === 'svg') ? 'svg' : 'html';
-                const raw = isAsync ? (asyncSvg.get(node) || code) : code;
+                const raw = isAsync ? cards.get(node)?.svg : code;
+                if (!raw) { opts.fullscreenPending?.(); return; }
                 const content = ext === 'svg' ? svgStandalone(raw) : raw;
                 Promise.resolve(opts.saveAs({lang, kind, ext, content})).catch((e: any) => {
                     // 尽力而为：实现侧已 flash 提示，这里兜住避免 unhandled rejection
@@ -417,6 +423,7 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
         return;
     }
     mountShadow(body, code, lang, opts);
+    node.dataset.widgetReady = '1';
     // html 卡片里抄到 data-ai-src 的本地图片：由外层实现（复用 AI 消息的图片解析）换成 data URL。
     if (typeof opts.resolveImages === 'function' && body.shadowRoot) opts.resolveImages(body.shadowRoot);
 }
@@ -430,9 +437,23 @@ const ASYNC_RENDERERS: Record<string, any> = {
     wordcloud: () => import('./wordcloud-render.ts').then((m: any) => m.renderWordCloudToSvg),
     model: () => import('./model-render.ts').then((m: any) => m.renderModelToSvg),
 };
-const asyncCards = new Set<HTMLElement>(); // 已挂载的异步卡片节点，主题切换时逐个重渲染
-const asyncOpts = new Map<HTMLElement, any>();  // node → enhanceWidgets opts（重渲染时复用 openExternal 等）
-const asyncSvg = new Map<HTMLElement, string>();   // node → 最近一次渲染的 SVG（另存为导出用）
+// 同一张卡只保有一条生命周期记录。SVG 直接归属记录；删除记录同时释放图与回调。
+type CardRecord = {
+    owner: string; opts: any; svg?: string; version: number; parked: boolean; attached: boolean;
+    dynamic?: DynamicHandle; controller?: AbortController; finalRetried?: boolean;
+};
+const cards = new Map<HTMLElement, CardRecord>();
+
+function releaseCard(node: HTMLElement) {
+    const record = cards.get(node);
+    if (!record) return;
+    cards.delete(node);
+    record.version++;
+    record.controller?.abort();
+    record.dynamic?.dispose();
+    node.dataset.widgetStatus = 'disposed';
+    delete node.dataset.widgetReady;
+}
 
 // 流式期间可提前挂载的语言：只有 echarts。它的源码是纯 JSON，JSON 解析通过即视为围栏
 // 已写完——半截 JSON 解析失败 → 保持 pending 占位；渲染失败也退回 pending（见 mountAsyncCard）。
@@ -449,15 +470,11 @@ function streamMountable(lang: any, code: any): boolean {
     }
 }
 
-// 消息整段重渲染会销毁旧节点：三张登记表以 node 为键，断连节点在下次 enhanceWidgets 清掉，
-// 避免长会话里持有已销毁 DOM。
-function sweepAsyncMaps() {
-    for (const node of Array.from(asyncCards)) {
-        if (!node.isConnected) {
-            asyncCards.delete(node);
-            asyncOpts.delete(node);
-            asyncSvg.delete(node);
-        }
+// 先增强后接入的 DocumentFragment 并非卸载。观察真实移除，park/restore 之间免清理。
+function sweepCards() {
+    for (const [node, card] of cards) {
+        if (node.isConnected) card.attached = true;
+        else if (card.attached && !card.parked) releaseCard(node);
     }
 }
 
@@ -465,88 +482,106 @@ function currentThemeId() {
     return document.documentElement.dataset.theme || '';
 }
 
-let themeObserver: any = null;
-// 主题切换走 documentElement 的 data-theme 属性（settings-ui 切主题的唯一出口），懒注册监听；
-// 异步引擎产物是具体色值的静态 SVG，主题换了必须重新渲染（缓存按主题区分，旧主题条目自然淘汰）。
+let themeObserver: MutationObserver | undefined;
 function ensureThemeObserver() {
     if (themeObserver || typeof MutationObserver === 'undefined') return;
-    themeObserver = new MutationObserver(() => rerenderAsyncCards());
-    themeObserver.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
-}
-
-async function renderAsyncCard(lang: any, code: any) {
-    const render = await ASYNC_RENDERERS[lang]();
-    return render(code, currentThemeId());
-}
-
-async function mountAsyncCard(node: any, body: any, lang: any, code: any, opts: any) {
-    asyncCards.add(node);
-    asyncOpts.set(node, opts);
-    ensureThemeObserver();
-    body.innerHTML = '<div class="ai-widget-loading">正在渲染可视化…</div>';
-    try {
-        const svg = await renderAsyncCard(lang, code);
-        // 消息整段重渲染会销毁重建卡片节点：任务完成时节点已不在文档里就丢弃（不挂孤儿）。
-        if (!node.isConnected) {
-            asyncCards.delete(node);
-            asyncOpts.delete(node);
-            return;
-        }
-        body.innerHTML = '';
-        mountShadow(body, svg, 'svg', asyncOpts.get(node) || opts);
-        asyncSvg.set(node, svg);
-        if (typeof asyncOpts.get(node)?.resolveImages === 'function' && body.shadowRoot) {
-            asyncOpts.get(node).resolveImages(body.shadowRoot);
-        }
-    } catch (e) {
-        if (!node.isConnected) {
-            asyncCards.delete(node);
-            asyncOpts.delete(node);
-            return;
-        }
-        if (opts && opts.streaming) {
-            // 流式挂载后的渲染失败（vendor 未就绪等）：退回 pending 占位，
-            // 等轮结束的全量重渲染给出真实结果——不在半轮中间甩错误卡。
-            node.classList.add('ai-widget-pending');
-            body.innerHTML = '<div class="ai-widget-loading">正在渲染可视化…</div>';
-            return;
-        }
-        // 失败降级：放出源码，与超限卡片的处理一致。
-        body.innerHTML = '';
-        node.classList.add('ai-widget-error');
-        const srcPanel = node.querySelector('.ai-widget-src');
-        if (srcPanel) srcPanel.hidden = false;
-        const msg = document.createElement('div');
-        msg.className = 'ai-widget-error-text';
-        msg.textContent = '渲染失败，已显示源码：' + (((e as Error)?.message) || e);
-        body.appendChild(msg);
-    }
-}
-
-async function rerenderAsyncCards() {
-    for (const node of Array.from(asyncCards)) {
-        if (!node.isConnected) {
-            asyncCards.delete(node);
-            asyncOpts.delete(node);
-            continue;
-        }
-        const lang = node.getAttribute('data-widget-lang');
-        const body = node.querySelector('.ai-widget-body');
-        if (!lang || !ASYNC_RENDERERS[lang] || !body) continue;
-        const code = node.querySelector('.ai-widget-src code');
-        try {
-            const svg = await renderAsyncCard(lang, code ? (code.textContent || '') : '');
-            if (!node.isConnected) {
-                asyncCards.delete(node);
-                asyncOpts.delete(node);
-                continue;
+    themeObserver = new MutationObserver(events => {
+        if (!cards.size) return;
+        const theme = events.some(e => e.target === document.documentElement && e.attributeName === 'data-theme');
+        if (theme || events.some(e => e.removedNodes.length || e.addedNodes.length)) sweepCards();
+        if (!theme) return;
+        for (const [node, card] of cards) {
+            if (card.parked || node.dataset.widgetStatus === 'fallback') continue;
+            if (card.dynamic) card.dynamic.theme();
+            else if (node.dataset.widgetLang !== 'model' && node.dataset.widgetStatus !== 'retry-on-final') {
+                void renderStatic(node, card);
             }
-            fillShadow(body, svg, 'svg');
-            asyncSvg.set(node, svg);
-        } catch (e) {
-            // 尽力而为路径：重渲染失败保留旧图（旧主题色好过空白），不打断用户。
         }
+    });
+    themeObserver.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+    const tree = new MutationObserver(events => {
+        if (!cards.size) return;
+        if (events.some(e => e.removedNodes.length) || [...cards.values()].some(c => !c.attached)) sweepCards();
+    });
+    tree.observe(document.documentElement, {childList: true, subtree: true});
+}
+
+function retryFinal(node: HTMLElement, card: CardRecord) {
+    if (card.opts.streaming || card.finalRetried || node.dataset.widgetStatus !== 'retry-on-final') return;
+    card.finalRetried = true;
+    node.classList.remove('ai-widget-pending');
+    void renderStatic(node, card);
+}
+
+async function renderStatic(node: HTMLElement, card: CardRecord) {
+    const lang = node.dataset.widgetLang!;
+    const body = node.querySelector<HTMLElement>('.ai-widget-body');
+    if (!body || !ASYNC_RENDERERS[lang]) return;
+    const source = node.querySelector('.ai-widget-src code')?.textContent || '';
+    const version = ++card.version;
+    const streaming = !!card.opts.streaming;
+    card.controller?.abort();
+    card.controller = new AbortController();
+    const signal = card.controller.signal;
+    const theme = currentThemeId();
+    const valid = () => cards.get(node) === card && version === card.version && !card.parked &&
+        (node.isConnected || !card.attached) && (lang === 'model' || currentThemeId() === theme);
+    node.dataset.widgetStatus = 'mounting';
+    if (!card.svg) body.textContent = '正在渲染可视化…';
+    try {
+        const render = await ASYNC_RENDERERS[lang]();
+        if (!valid()) return;
+        const svg = await render(source, theme, signal, node);
+        if (!valid()) return;
+        body.textContent = '';
+        if (body.shadowRoot) fillShadow(body, svg, 'svg');
+        else mountShadow(body, svg, 'svg', card.opts);
+        card.svg = svg;
+        node.dataset.widgetReady = '1';
+        node.dataset.widgetStatus = 'ready';
+        node.classList.remove('ai-widget-error', 'ai-widget-pending');
+        if (body.shadowRoot) card.opts.resolveImages?.(body.shadowRoot);
+    } catch (err) {
+        if (!valid()) return;
+        if (card.svg) { node.dataset.widgetStatus = 'ready'; return; }
+        delete node.dataset.widgetReady;
+        if (streaming) {
+            node.dataset.widgetStatus = 'retry-on-final';
+            node.classList.add('ai-widget-pending');
+            retryFinal(node, card); // 失败回调也可能晚于同键收尾。
+            return;
+        }
+        node.dataset.widgetStatus = 'fallback';
+        node.classList.add('ai-widget-error');
+        const panel = node.querySelector<HTMLElement>('.ai-widget-src');
+        if (panel) panel.hidden = false;
+        body.textContent = '渲染失败，已显示源码：' + (err as Error).message;
     }
+}
+
+function mountAsyncCard(node: HTMLElement, _body: HTMLElement, _lang: string, _code: string, opts: any) {
+    const record = {owner: opts.owner?.key || '', opts, attached: node.isConnected, parked: false, version: 0};
+    cards.set(node, record);
+    ensureThemeObserver();
+    void renderStatic(node, record);
+}
+
+// WeakMap 的生命周期跟随宿主消息；不同窗口天然隔离。仅为预算内的围栏签发令牌。
+type WidgetSlots = {owner: string; count: number; slots: {signature:string; source:string; ticket:object}[]};
+const messageSlots = new WeakMap<object, WidgetSlots>();
+function ticketFor(owner: any, node: HTMLElement, source: string, index: number, count: number) {
+    if (!owner?.message) return {};
+    let group = messageSlots.get(owner.message);
+    if (!group || group.owner !== owner.key || group.count !== count) {
+        group = {owner:owner.key, count, slots:[]};
+        messageSlots.set(owner.message,group);
+    }
+    const signature = ['lang','kind','mode','spec','closed','key'].map(name => node.getAttribute('data-widget-' + name)).join(':');
+    const slot = group.slots[index];
+    if (slot && slot.signature === signature && slot.source === source) return slot.ticket;
+    const ticket = {};
+    group.slots[index] = {signature, source, ticket};
+    return ticket;
 }
 
 // 把 markdown 渲染出的 .ai-widget 占位升级成卡片。
@@ -556,16 +591,36 @@ async function rerenderAsyncCards() {
 // 返回实际挂载的数量。
 export function enhanceWidgets(root: any, opts: any = {}) {
     if (!root || typeof root.querySelectorAll !== 'function') return 0;
-    sweepAsyncMaps();
+    sweepCards();
     const nodes = root.querySelectorAll('.ai-widget[data-widget-lang]');
+    if (opts.owner?.message && !nodes.length) messageSlots.delete(opts.owner.message);
     let mounted = 0;
     nodes.forEach((node: any, index: any) => {
+        const owner = opts.owner?.key || '';
+        const record = cards.get(node);
+        if (record?.owner === owner && record) {
+            record.opts = opts;
+            retryFinal(node, record);
+            return;
+        }
+        if (record) {
+            releaseCard(node);
+            node.querySelector('.ai-widget-actions')?.remove();
+            node.querySelector('.ai-widget-body')?.remove();
+        }
         if (node.dataset.widgetReady === '1') return;
         const lang = node.getAttribute('data-widget-lang') || 'html';
         const kind = node.getAttribute('data-widget-kind') || LANG_DEFAULT_KIND[lang] || 'card';
         const src = node.querySelector('.ai-widget-src code');
         const code = src ? (src.textContent || '') : '';
-        if (!code.trim()) return;
+        if (!code.trim()) {
+            if (!opts.streaming) {
+                node.dataset.widgetStatus = 'fallback';
+                const panel = node.querySelector('.ai-widget-src');
+                if (panel) { panel.hidden = false; panel.prepend('围栏为空，无法显示'); }
+            }
+            return;
+        }
         if (index >= MAX_WIDGETS_PER_MESSAGE || code.length > MAX_WIDGET_CHARS) {
             node.classList.add('ai-widget-oversize');
             // 不渲染卡片，但必须把源码放出来，否则用户只看到一句提示
@@ -574,6 +629,28 @@ export function enhanceWidgets(root: any, opts: any = {}) {
             return;
         }
         node.classList.remove('ai-widget-oversize');
+        const mode = node.dataset.widgetMode || 'static';
+        if (mode !== 'static') {
+            if (node.dataset.widgetClosed !== '1') {
+                if (opts.streaming) node.classList.add('ai-widget-pending');
+                else {
+                    node.dataset.widgetStatus = 'fallback';
+                    node.querySelector('.ai-widget-src').hidden = false;
+                }
+                return;
+            }
+            node.classList.remove('ai-widget-pending');
+            if (node.dataset.widgetSpec !== '1' || mode !== lang || !['allocation','model','echarts'].includes(mode)) {
+                node.dataset.widgetStatus = 'fallback';
+                node.querySelector('.ai-widget-src').hidden = false;
+                return;
+            }
+            ensureThemeObserver();
+            const dynamic = mountDynamicWidget(node, mode, code, opts, ticketFor(opts.owner, node, code, index, nodes.length));
+            cards.set(node, {owner, opts, dynamic, version: 0, attached: node.isConnected, parked: false});
+            mounted++;
+            return;
+        }
         if (opts.streaming && !streamMountable(lang, code)) {
             node.classList.add('ai-widget-pending');
             return;
@@ -611,8 +688,12 @@ export function parkWidgetsForRerender(root: any) {
     for (const node of root.querySelectorAll('.ai-widget[data-widget-lang]')) {
         if (!node) continue;
         parked.push(node);
+        const card = cards.get(node);
+        if (card) { card.parked = true; card.dynamic?.park(true); }
         if (typeof node.remove === 'function') node.remove();
     }
+    // 正文重建为同步过程。异常跳过 restore 时也必须终结未归还的租约。
+    queueMicrotask(() => { for (const node of parked) if (cards.get(node)?.parked) releaseCard(node); });
     return parked;
 }
 
@@ -626,6 +707,10 @@ function widgetKeyOf(node: any) {
 // 节点身份保留（CSS loading 动画连续），源码以当前帧为准——echarts 的流式挂载靠
 // streamMountable 读这份源码判断 JSON 是否已写完，冻结在首帧的旧源码会让它永远挂不上。
 function syncWidgetSource(kept: any, slot: any) {
+    for (const attr of ['lang','kind','mode','spec','closed','key']) {
+        const value = slot.getAttribute?.('data-widget-' + attr);
+        if (value != null) kept.setAttribute?.('data-widget-' + attr, value);
+    }
     const slotCode = slot && slot.querySelector ? slot.querySelector('.ai-widget-src code') : null;
     const keptCode = kept && kept.querySelector ? kept.querySelector('.ai-widget-src code') : null;
     if (!slotCode || !keptCode) return;
@@ -640,29 +725,41 @@ function syncWidgetSource(kept: any, slot: any) {
 // 多出来的旧节点（围栏数减少 / key 变化的已挂载卡）自然淘汰。opts.streaming 决定 pending
 // 占位是否复用（见上）。已挂载的槽（新渲染不会产出）跳过，不占用配对序号。
 export function restoreParkedWidgets(parked: any, newRoot: any, opts: any = {}) {
-    if (!parked || !parked.length || !newRoot || typeof newRoot.querySelectorAll !== 'function') return 0;
-    const streaming = !!opts.streaming;
+    if (!parked?.length) return 0;
     let moved = 0;
-    let i = 0;
-    for (const node of newRoot.querySelectorAll('.ai-widget[data-widget-lang]')) {
-        if (!node || node.dataset.widgetReady === '1') continue;
-        const kept = parked[i++];
-        if (!kept) break;
-        const keptReady = kept.dataset && kept.dataset.widgetReady === '1';
-        if (keptReady) {
-            // 已挂载的卡只在源码没变时复用：省一次重渲染；变了丢弃旧卡，保留带新源码的新占位
-            if (widgetKeyOf(kept) !== widgetKeyOf(node)) continue;
-        } else if (!streaming) {
-            // 轮结束不复用 pending 占位：让带最终源码的新占位留下供 mountCard 渲染
-            continue;
-        } else {
-            // 流式复用 pending 占位：源码同步到当前帧（见 syncWidgetSource）
-            syncWidgetSource(kept, node);
-        }
-        if (typeof node.replaceWith === 'function') {
+    const restored = new Set();
+    try {
+        if (!newRoot?.querySelectorAll) return 0;
+        const slots = [...newRoot.querySelectorAll('.ai-widget[data-widget-lang]')]
+            .filter(node => node && node.dataset.widgetReady !== '1');
+        const same = (a: any, b: any) => widgetKeyOf(a) === widgetKeyOf(b) &&
+            ['lang','kind','mode','spec','closed'].every(attr => a.getAttribute?.('data-widget-' + attr) === b.getAttribute?.('data-widget-' + attr)) &&
+            a.querySelector?.('.ai-widget-src code')?.textContent === b.querySelector?.('.ai-widget-src code')?.textContent;
+        for (const [i, node] of slots.entries()) {
+            const kept = parked[i];
+            if (!kept) break;
+            const card = cards.get(kept);
+            if (card || kept.dataset?.widgetReady === '1') {
+                if (!same(kept, node)) continue;
+                // 有相同内容的卡插删、重排时，不能凭位置交换两个使用者的参数。
+                if (card?.dynamic && (slots.length !== parked.length ||
+                    (slots.some((s,j) => j !== i && same(s, node)) && !slots.every((s,j) => same(parked[j], s))))) continue;
+            } else if (!opts.streaming) continue;
+            else syncWidgetSource(kept, node);
+            if (typeof node.replaceWith !== 'function') continue;
             node.replaceWith(kept);
-            moved += 1;
+            if (card) {
+                card.parked = false;
+                card.attached ||= kept.isConnected;
+                card.opts = {...card.opts, streaming: !!opts.streaming};
+                card.dynamic?.park(false);
+            }
+            restored.add(kept);
+            moved++;
         }
+        return moved;
+    } finally {
+        for (const node of parked) if (!restored.has(node)) releaseCard(node);
     }
-    return moved;
+
 }

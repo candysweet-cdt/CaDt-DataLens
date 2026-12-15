@@ -27,6 +27,7 @@ import latexLang from 'highlight.js/lib/languages/latex';
 import propertiesLang from 'highlight.js/lib/languages/properties';
 import pgsqlLang from 'highlight.js/lib/languages/pgsql';
 import markdownItKatex from '@vscode/markdown-it-katex';
+import {fenceClosed, widgetMode} from './widget-fence.ts';
 import {buildWidgetPlaceholder, widgetKindOf} from './widget.ts';
 
 // hljs common 只带 36 种语言；模型最爱输出的 dockerfile / powershell 不在其中，
@@ -369,12 +370,14 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
      * @param {object} [env] 渲染环境；(env as any).aiWidgets 为真时才启用可视化卡片
      * @returns {string} HTML 片段
      */
-    function renderMarkdownCodeBlock(text: string, info: string, env?: object): string {
+    function renderMarkdownCodeBlock(text: string, info: string, env?: object, token?: any): string {
         const code = String(text || '').replace(/\n$/, '');
         const infoText = String(info || '').trim();
         const widgetInfo = env && (env as any).aiWidgets ? widgetKindOf(infoText) : null;
-        if (widgetInfo && !/\bno-widget\b/i.test(infoText)) {
-            return buildWidgetPlaceholder(code, widgetInfo.lang, widgetInfo.kind);
+        const mode = widgetInfo && widgetMode(infoText, widgetInfo.lang);
+        if (widgetInfo && mode) {
+            const closed = mode === 'static' || fenceClosed(token, (env as any)?.src);
+            return buildWidgetPlaceholder(code, widgetInfo.lang, widgetInfo.kind, {mode, closed, specVersion: mode === 'static' ? 0 : 1});
         }
         if (infoText.toLowerCase() === 'mermaid' && mermaidPlaceholder) {
             return mermaidPlaceholder(code);
@@ -403,7 +406,7 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
     }
 
     markdownRenderer.renderer.rules.fence = (tokens: any, idx: any, options: any, env: any) =>
-        renderMarkdownCodeBlock(tokens[idx].content, tokens[idx].info, env);
+        renderMarkdownCodeBlock(tokens[idx].content, tokens[idx].info, env, tokens[idx]);
     markdownRenderer.renderer.rules.code_block = (tokens: any, idx: any, options: any, env: any) =>
         renderMarkdownCodeBlock(tokens[idx].content, '', env);
     // 原始 HTML：env.allowHtml 才渲染（README 的 <div align="center"> / <img> 徽章），

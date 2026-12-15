@@ -13,7 +13,7 @@ function fixture() {
         chatFontEn: input(), chatFontCjk: input('宋体'), chatFontCode: input('mono'), toolChainStyle: input('quote'),
         alwaysCollapse: input('', true), turnMetaAll: input(), showUsage: input(), sessionRail: input(),
         showThinking: input(), showQuotaPill: input(), contextSlim: input(), cognition: input(), assistantCard: input(),
-        inlineWidgets: input(), todosExpanded: input(), autoCollapseEditor: input(), expandEditorOnTab: input(),
+        inlineWidgets: input(), widgetAllocation: input(), widgetModel: input(), widgetChart: input(), todosExpanded: input(), autoCollapseEditor: input(), expandEditorOnTab: input(),
     };
     const log: string[] = [];
     let size = 16;
@@ -32,6 +32,14 @@ function emit(node: EventTarget, kind = 'change', fields = {}) {
     node.dispatchEvent(event);
     return event.defaultPrevented;
 }
+
+test('可视化三种交互独立保存并刷新，不改历史消息或总开关', () => {
+    const f = fixture();
+    const close = f.install();
+    for (const control of [f.controls.widgetAllocation,f.controls.widgetModel,f.controls.widgetChart]) emit(control);
+    assert.deepEqual(f.log,['aiWidgetAllocation=false','redraw','aiWidgetModel=false','redraw','aiWidgetChart=false','redraw']);
+    close();
+});
 
 test('反复装卸 50 轮；单次操作只保存一次，关掉 A 不影响 B', () => {
     const a = fixture(), b = fixture();

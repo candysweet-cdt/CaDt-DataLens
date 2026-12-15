@@ -317,10 +317,10 @@ test('文件名链接只加在 primary，卡头其余区域照旧展开/折叠�
     const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
     const fn = src.slice(src.indexOf('function renderToolMessage'), src.indexOf('function enhanceAnswerBody'));
     assert.ok(fn.length > 100, 'renderToolMessage 源码切片失效');
-    assert.match(fn, /if \(toolShowsFileLink\(message\) && !info\.remote && openTargets\)/,
+    assert.match(fn, /const target = toolShowsFileLink\(message\) && !info\.remote && openTargets/,
         '文件链接判定必须统一走 toolShowsFileLink（含 write_file / edit_file）');
-    assert.match(fn, /primary\.classList\.add\('ai-tool-link'\)/, '链接类必须加在文件名上');
-    assert.match(fn, /e\.stopPropagation\(\); \/\/ 别冒泡到卡头的折叠 toggle/,
+    assert.match(fn, /primary = Button\(\{[^}]*className: 'ai-tool-primary ai-tool-link'/, '链接类必须加在文件名上');
+    assert.match(fn, /onClick: e => \{\s*e\.stopPropagation\(\);\s*openTargets/,
         '点文件名不能触发卡头折叠');
     // 卡头折叠 toggle 仍在（对其他区域生效）
     assert.match(fn, /head\.addEventListener\('click', \(\) => \{[\s\S]*card\.classList\.toggle\('collapsed'\)/,

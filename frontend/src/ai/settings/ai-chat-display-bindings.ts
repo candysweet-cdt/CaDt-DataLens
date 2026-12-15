@@ -12,11 +12,13 @@ type ChatDisplayValues = {
 };
 type ToggleKey = 'aiShowThinking' | 'aiAlwaysCollapse' | 'aiShowUsage' | 'aiSessionRail' | 'aiShowQuotaPill'
     | 'aiShowEveryTurnMeta' | 'aiContextSlim' | 'aiCognition' | 'aiAssistantCard' | 'aiInlineWidgets'
+    | 'aiWidgetAllocation' | 'aiWidgetModel' | 'aiWidgetChart'
     | 'aiTodosDefaultExpanded' | 'aiAutoCollapseEditor' | 'editorExpandOnNewTab';
 type Preferences = ChatDisplayValues & Record<ToggleKey, boolean>;
 type ControlName = 'sendKey' | 'longPaste' | 'displayMode' | 'chatFontEn' | 'chatFontCjk' | 'chatFontCode' | 'toolChainStyle';
 type ToggleName = 'showThinking' | 'alwaysCollapse' | 'showUsage' | 'sessionRail' | 'showQuotaPill'
     | 'turnMetaAll' | 'contextSlim' | 'cognition' | 'assistantCard' | 'inlineWidgets' | 'todosExpanded'
+    | 'widgetAllocation' | 'widgetModel' | 'widgetChart'
     | 'autoCollapseEditor' | 'expandEditorOnTab';
 type ChatControls = Partial<Record<ControlName, HTMLSelectElement | null>>
     & Partial<Record<ToggleName | 'chatFont' | 'chatFontVal', HTMLInputElement | null>>;
@@ -109,6 +111,9 @@ export function installChatDisplayBindings(deps: ChatDisplayBindingsDeps) {
     });
     toggle(opt.assistantCard, 'aiAssistantCard');
     toggle(opt.inlineWidgets, 'aiInlineWidgets');
+    toggle(opt.widgetAllocation, 'aiWidgetAllocation', deps.redrawIfVisible);
+    toggle(opt.widgetModel, 'aiWidgetModel', deps.redrawIfVisible);
+    toggle(opt.widgetChart, 'aiWidgetChart', deps.redrawIfVisible);
     toggle(opt.todosExpanded, 'aiTodosDefaultExpanded', (on) => {
         deps.refreshTodos();
         deps.status('任务清单：默认' + (on ? '展开' : '收起'), 'ok');

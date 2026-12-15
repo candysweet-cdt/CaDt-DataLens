@@ -133,17 +133,14 @@ test('PDF 兼容层：旧 WebView2 缺的新 API 在 pdf.js 与 worker 之前补
 });
 
 test('3D 取景：几何平移到包围球中心、3/4 视角、双面渲染', () => {
-    const model = src('editor/views/editor-model-view.ts');
+    const model = src('core/render/model-scene.ts');
     assert.match(model, /geometry\.translate\(-sphereCenter\.x, -sphereCenter\.y, -sphereCenter\.z\)/,
         '偏移模型要先平移到包围球中心，否则被推出画面');
     assert.match(model, /side: THREE\.DoubleSide/, '一致缠绕不可靠，单面剔除会让整面消失');
-    assert.match(model, /const MODEL_VIEW_DIR = \[0\.646, 0\.388, 0\.646\];/);
-    assert.match(model, /\* 1\.15 \* \(doc\.modelZoom \|\| 1\)/, '取景要留边距');
-    const mr = src('core/render/model-render.ts');
-    assert.match(mr, /geometry\.translate\(-sphereCenter\.x, -sphereCenter\.y, -sphereCenter\.z\)/);
-    assert.match(mr, /side: THREE\.DoubleSide/);
-    assert.match(mr, /const dist = radius \/ Math\.sin\(\(22\.5 \* Math\.PI\) \/ 180\) \* 1\.15;/);
-    assert.match(mr, /camera\.position\.set\(0\.646 \* dist, 0\.388 \* dist, 0\.646 \* dist\);/);
+    assert.match(model, /camera\.position\.set\(1, \.6, 1\)\.normalize\(\)/);
+    assert.match(model, /1\.15 \* radius \/ Math\.sin\(Math\.min\(vertical, horizontal\)\) \* zoom/);
+    assert.match(src('editor/views/editor-model-view.ts'), /createModelScene\(THREE, positions/);
+    assert.match(src('core/render/model-render.ts'), /createModelScene\(THREE, positions/);
 });
 
 test('PDF 页码框与 3D 资源：页码走 setRange/setValue，隐藏即释放 WebGL 上下文', () => {
@@ -156,8 +153,9 @@ test('PDF 页码框与 3D 资源：页码走 setRange/setValue，隐藏即释放
     const model = src('editor/views/editor-model-view.ts');
     assert.match(model, /function pauseModelInDoc/);
     assert.match(model, /function resumeModelInDoc/);
-    assert.match(model, /forceContextLoss/);
-    assert.match(model, /webglcontextrestored/);
+    assert.match(src('core/render/model-scene.ts'), /forceContextLoss/);
+    assert.match(src('core/render/model-scene.ts'), /webglcontextlost/);
+    assert.match(model, /suspendModel\(doc\)/);
     assert.match(model, /ResizeObserver/);
     assert.match(model, /doc\.modelPositions/, '隐藏期间靠顶点缓存重建');
     const g = src('editor/editor-groups.ts');
@@ -205,8 +203,9 @@ test('围栏：model 语言已注册，渲染走静态图并释放上下文', ()
     assert.match(src('core/render/widget.ts'), /model: \(\) => import\('\.\/model-render\.ts'\)/);
     assert.match(src('core/render/widget.ts'), /model: '3D'/);
     const mr = src('core/render/model-render.ts');
-    assert.match(mr, /toDataURL\('image\/png'\)/);
-    assert.match(mr, /forceContextLoss/);
+    assert.match(mr, /scene\.capture/);
+    assert.match(src('core/render/model-scene.ts'), /toDataURL\('image\/png'\)/);
+    assert.match(mr, /lease\.release\(\)/);
     assert.match(src('core/render/visual-spec.ts'), /## 14\. 3D 模型/);
     const css = readAllStyles();
     assert.match(css, /\.jsoneditor-pane\.pdf-active > \.jsoneditor, \.jsoneditor-pane\.model-active > \.jsoneditor \{ display: none !important; \}/);

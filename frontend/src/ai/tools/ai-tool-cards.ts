@@ -9,7 +9,7 @@ import {iconSvg} from '../../core/icons.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {enhanceWidgets, parkWidgetsForRerender, restoreParkedWidgets} from '../../core/render/widget.ts';
 import {decodeMermaidSource} from '../../core/render/markdown.ts';
-import {createBlockToolbar} from '../../core/ui/block-toolbar.ts';
+import {Button, IconButton, createBlockToolbar} from '../../core/ui/public.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
@@ -415,16 +415,10 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
 
             const actions = document.createElement('div');
             actions.className = 'ai-approval-actions';
-            const deny = document.createElement('button');
-            deny.type = 'button';
-            deny.className = 'dlg-btn';
+            const deny = Button({label: '放弃'});
             deny.dataset.aiApprove = 'deny';
-            deny.textContent = '放弃';
-            const apply = document.createElement('button');
-            apply.type = 'button';
-            apply.className = 'dlg-btn primary';
+            const apply = Button({label: '应用', variant: 'primary'});
             apply.dataset.aiApprove = 'apply';
-            apply.textContent = '应用';
             actions.append(deny, apply);
             container.appendChild(actions);
         } else {
@@ -577,14 +571,17 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         // 没有可展开正文的卡（只有「执行中…」/「（无输出）」这类状态占位）不摆折叠箭头：
         // 箭头展开只有一行字，头部状态徽标已经把话说完了。赋值点见下方的通用分支。
         let statusOnlyBody = false;
-        const head = document.createElement('button');
-        head.type = 'button';
+        const head = document.createElement('div');
         head.className = 'ai-tool-head';
-        // 可访问性：只有真正可折叠的卡头才带 aria-expanded（无正文的卡头不是开关，不加）。
-        // 初值在下方折叠规则跑完后统一同步一次，用户点击开合时再同步一次。
+        const toggle = Button({label: '展开工具输出', appearance: 'plain', className: 'ai-tool-head-toggle'});
+        toggle.textContent = '';
+        head.appendChild(toggle);
         const syncHeadAria = () => {
-            if ((isRead && !isReadLines) || isBuiltinSkill || statusOnlyBody) return;
-            head.setAttribute('aria-expanded', String(!card.classList.contains('collapsed')));
+            toggle.hidden = (isRead && !isReadLines) || isBuiltinSkill || statusOnlyBody;
+            if (toggle.hidden) return;
+            const expanded = !card.classList.contains('collapsed');
+            toggle.setAttribute('aria-expanded', String(expanded));
+            toggle.setAttribute('aria-label', (expanded ? '收起' : '展开') + '工具输出：' + meta.verb + (info.primary ? ' ' + info.primary : ''));
         };
         const chev = document.createElement('span');
         chev.className = 'ai-tool-chev';
@@ -609,24 +606,24 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             head.appendChild(createFileIcon(info.primary, 'ai-tool-fileicon'));
         }
         if (info.primary) {
-            const primary = document.createElement('span');
-            primary.className = 'ai-tool-primary';
-            primary.textContent = info.primary;
-            if (toolShowsFileLink(message) && !info.remote && openTargets) {
-                // 文件名即超链接：hover 下划线、点击在标签页打开。读取带 offset 时跳对应行。
-                // 只对文件名加链接，卡头其余区域（箭头 / 动词 / 目录）照旧展开或折叠。
-                const root = typeof getScopeRoot === 'function' ? getScopeRoot() : '';
-                const target = toolFileOpenTarget(message, info, root);
-                if (target) {
-                    primary.classList.add('ai-tool-link');
-                    primary.dataset.tip = '点击打开文件' + (Number(message.targetLine) > 1 ? '（跳到读取起始行）' : '');
-                    primary.addEventListener('click', (e: any) => {
-                        e.stopPropagation(); // 别冒泡到卡头的折叠 toggle
+            // 文件链接和折叠键是同级按钮，按 Enter 打开文件不触发折叠。
+            const target = toolShowsFileLink(message) && !info.remote && openTargets
+                ? toolFileOpenTarget(message, info, typeof getScopeRoot === 'function' ? getScopeRoot() : '') : '';
+            if (target && openTargets) {
+                const primary = Button({label: String(info.primary).trim() || '打开文件', appearance: 'plain',
+                    className: 'ai-tool-primary ai-tool-link', tip: '点击打开文件' + (Number(message.targetLine) > 1 ? '（跳到读取起始行）' : ''),
+                    onClick: e => {
+                        e.stopPropagation();
                         openTargets([{path: target, line: Number(message.targetLine) || 1, column: 0}]);
-                    });
-                }
+                    },
+                });
+                head.appendChild(primary);
+            } else {
+                const primary = document.createElement('span');
+                primary.className = 'ai-tool-primary';
+                primary.textContent = info.primary;
+                head.appendChild(primary);
             }
-            head.appendChild(primary);
         }
         if (info.range) {
             // read_file 按行读取的行范围徽标：一眼看出这次读的是哪段，不是整个文件
@@ -645,11 +642,8 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         }
         if (message.name === 'submit_plan' && openPlan) {
             // 计划的对话区唯一入口：点开虚拟只读预览（未批准）或 .cadt/plan/ 文件（已批准）
-            const view = document.createElement('button');
-            view.type = 'button';
-            view.className = 'ai-tool-plan-open';
-            view.textContent = '查看计划';
-            view.dataset.tip = '在标签页查看这份计划（未批准为只读预览，批准后是工作区文件）';
+            const view = Button({label: '查看计划', appearance: 'plain', className: 'ai-tool-plan-open',
+                tip: '在标签页查看这份计划（未批准为只读预览，批准后是工作区文件）'});
             view.addEventListener('click', (e: any) => {
                 e.stopPropagation(); // 别冒泡到卡头的折叠 toggle
                 openPlan(session || currentSession());
@@ -803,13 +797,12 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 cmdLine.append(dollar, cmdText);
                 if (command.length > 120 || /\n/.test(command)) {
                     cmdLine.classList.add('clamped');
-                    const more = document.createElement('button');
-                    more.type = 'button';
-                    more.className = 'ai-cmd-more';
-                    more.textContent = '展开命令';
+                    const more = Button({label: '展开命令', appearance: 'plain', className: 'ai-cmd-more'});
+                    more.setAttribute('aria-expanded', 'false');
                     more.addEventListener('click', (e: any) => {
                         e.stopPropagation();
                         const clamped = cmdLine.classList.toggle('clamped');
+                        more.setAttribute('aria-expanded', String(!clamped));
                         more.textContent = clamped ? '展开命令' : '收起命令';
                     });
                     body.append(cmdLine, more);
@@ -844,13 +837,12 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 promptLine.appendChild(promptText);
                 if (genPrompt.length > 120 || /\n/.test(genPrompt)) {
                     promptLine.classList.add('clamped');
-                    const more = document.createElement('button');
-                    more.type = 'button';
-                    more.className = 'ai-cmd-more';
-                    more.textContent = '展开提示词';
+                    const more = Button({label: '展开提示词', appearance: 'plain', className: 'ai-cmd-more'});
+                    more.setAttribute('aria-expanded', 'false');
                     more.addEventListener('click', (e: any) => {
                         e.stopPropagation();
                         const clamped = promptLine.classList.toggle('clamped');
+                        more.setAttribute('aria-expanded', String(!clamped));
                         more.textContent = clamped ? '展开提示词' : '收起提示词';
                     });
                     body.append(promptLine, more);
@@ -867,10 +859,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             else statusLine.textContent = '已完成';
             body.appendChild(statusLine);
             if (gen.status === 'running' && typeof ctx.genStopJob === 'function' && gen.jobId) {
-                const stopBtn = document.createElement('button');
-                stopBtn.type = 'button';
-                stopBtn.className = 'dlg-btn ai-gen-stop';
-                stopBtn.textContent = '停止生成';
+                const stopBtn = Button({label: '停止生成', className: 'ai-gen-stop'});
                 stopBtn.addEventListener('click', (e: any) => {
                     e.stopPropagation();
                     if (ctx.genStopJob(gen.jobId)) flash('已停止生成任务');
@@ -898,10 +887,10 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                         refStrip.appendChild(chip);
                         continue;
                     }
-                    const thumb = document.createElement('button');
-                    thumb.type = 'button';
-                    thumb.className = 'ai-gen-thumb ai-gen-ref-thumb';
-                    thumb.dataset.tip = ref;
+                    const thumb = Button({label: '打开参考图：' + ref.split(/[\\/]/).pop(), tip: ref,
+                        appearance: 'plain', className: 'ai-gen-thumb ai-gen-ref-thumb'});
+                    thumb.setAttribute('aria-label', thumb.textContent || '打开参考图');
+                    thumb.textContent = '';
                     const img = document.createElement('img');
                     img.alt = '参考图';
                     img.loading = 'lazy';
@@ -927,9 +916,10 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 const strip = document.createElement('div');
                 strip.className = 'ai-gen-thumbs';
                 for (const file of imageFiles) {
-                    const thumb = document.createElement('button');
-                    thumb.type = 'button';
-                    thumb.className = 'ai-gen-thumb';
+                    const thumb = Button({label: '打开生成图：' + file.path.split(/[\\/]/).pop(),
+                        appearance: 'plain', className: 'ai-gen-thumb'});
+                    thumb.setAttribute('aria-label', thumb.textContent || '打开生成图');
+                    thumb.textContent = '';
                     const img = document.createElement('img');
                     img.alt = '生成图';
                     img.loading = 'lazy';
@@ -1055,12 +1045,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 const lang = document.createElement('span');
                 lang.className = 'ai-code-lang';
                 lang.textContent = codeBlockLanguage(block) || '文本';
-                const button = document.createElement('button');
-                button.type = 'button';
-                button.className = 'ai-code-copy';
-                button.dataset.tip = '复制代码';
-                button.setAttribute('aria-label', '复制代码');
-                button.innerHTML = iconSvg('copy', 14);
+                const button = IconButton({icon: 'copy', accessibleName: '复制代码', appearance: 'plain', className: 'ai-code-copy'});
                 button.addEventListener('click', (e: any) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -1174,11 +1159,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         const title = document.createElement('span');
         title.className = 'ai-table-fullscreen-title';
         title.textContent = '表格';
-        const closeBtn = document.createElement('button');
-        closeBtn.type = 'button';
-        closeBtn.className = 'ai-table-fullscreen-close';
-        closeBtn.setAttribute('aria-label', '关闭');
-        closeBtn.innerHTML = iconSvg('close', 14);
+        const closeBtn = IconButton({icon: 'close', accessibleName: '关闭表格全屏', appearance: 'plain', className: 'ai-table-fullscreen-close'});
         head.append(title, closeBtn);
         const stage = document.createElement('div');
         stage.className = 'ai-table-fullscreen-stage';
@@ -1383,6 +1364,24 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         }
     }
 
+    // 归属只取宿主窗口、本展示面及会话/消息对象，不信任模型声明中的名称。
+    const answerRevisions = new WeakMap<HTMLElement, {content: string; owner: string}>();
+    const messageKeys = new WeakMap<object, number>();
+    let nextMessage = 0;
+    function answerOwner(message: any, options: any) {
+        const session = options?.session || currentSession?.();
+        if (options?.archived || !session?.id || session !== currentSession?.()) return undefined;
+        if (!messageKeys.has(message)) messageKeys.set(message, ++nextMessage);
+        const workspace = (scopeRootOf ? scopeRootOf(session) : getScopeRoot?.()) || '';
+        const modes = {allocation:settings.aiWidgetAllocation !== false, model:settings.aiWidgetModel !== false,
+            echarts:settings.aiWidgetChart !== false};
+        return {
+            key: JSON.stringify(['main-answer', session.id, messageKeys.get(message), workspace, modes]), modes,
+            workspace, message,
+            valid: () => session === currentSession?.() && workspace === ((scopeRootOf ? scopeRootOf(session) : getScopeRoot?.()) || ''),
+        };
+    }
+
     function updateAssistantElement(wrap: any, message: any, streaming: any, options: any) {
         if (!wrap) return;
         const hideThinking = !!(options && options.hideThinking);
@@ -1422,9 +1421,8 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 think = document.createElement('div');
                 think.className = 'ai-think';
                 think.dataset.thinkKey = thinkKey;
-                const head = document.createElement('button');
-                head.type = 'button';
-                head.className = 'ai-think-head';
+                const head = Button({label: '思考过程', appearance: 'plain', className: 'ai-think-head'});
+                head.textContent = '';
                 const chev = document.createElement('span');
                 chev.className = 'ai-think-chev';
                 chev.innerHTML = iconSvg('chevron-down');
@@ -1467,7 +1465,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         const md = wrap.querySelector('.ai-bubble .ai-md');
         if (md) {
             md.classList.toggle('error-text', message.status === 'error' && !message.content);
-            // 内容签名：流式只追加，长度 + 末尾片段即可识别变化；签名带 streaming，
+            // 长度和尾片段只是快筛；等长改写也必须精确核对正文。签名带 streaming，
             // 保证轮结束（false）时重渲染一次，把可视化占位换成真实卡片。
             // 工具参数接收帧里 content 往往不变，跳过整块 innerHTML 重写可避免
             // 打字点 / 代码块复制钮 / 图片 / widget 每 80ms 重建一次。
@@ -1476,8 +1474,9 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 ? (streaming ? 's' : 'd') + content.length + ':' + content.slice(-64)
                 : (message.status === 'error' && !content ? 'e:' + (message.error || '') :
                     (streaming ? 't' : (message.status === 'stopped' ? 'stop' : 'empty'))));
-            if (md.dataset.renderSig !== mdSig) {
-                md.dataset.renderSig = mdSig;
+            const owner = answerOwner(message, options);
+            const previous = answerRevisions.get(md);
+            if (md.dataset.renderSig !== mdSig || previous?.content !== content || previous?.owner !== (owner?.key || '')) {
                 if (message.status === 'error' && !content) {
                     md.textContent = message.error ? ('请求失败：' + message.error) : '请求失败';
                 } else if (content) {
@@ -1499,6 +1498,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     // svg / html / mermaid / echarts 围栏 → 可视化卡片；流式期间只占位，
                     // echarts 例外（JSON 解析通过即提前挂载），其余整轮结束后再挂载
                     enhanceWidgets(md, {
+                        owner, modes: owner?.modes, notify: flash,
                         streaming: !!streaming,
                         copyText,
                         openExternal,
@@ -1514,6 +1514,8 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 } else {
                     md.textContent = '';
                 }
+                md.dataset.renderSig = mdSig;
+                answerRevisions.set(md, {content, owner: owner?.key || ''});
             }
             // 错误条：只在文本变化时改，别每帧删了又建
             let errorBox = wrap.querySelector('.ai-error-box');
@@ -1546,11 +1548,8 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     truncBox.dataset.signature = signature;
                     truncBox.textContent = truncatedNotice(truncKind);
                     if (sameSession && typeof submitText === 'function') {
-                        const cont = document.createElement('button');
-                        cont.type = 'button';
-                        cont.className = 'ai-truncated-continue';
-                        cont.textContent = '继续';
-                        cont.dataset.tip = '让 AI 从断点接着写，不重复已输出的内容';
+                        const cont = Button({label: '继续', appearance: 'plain', className: 'ai-truncated-continue',
+                            tip: '让 AI 从断点接着写，不重复已输出的内容'});
                         cont.addEventListener('click', async () => {
                             cont.disabled = true;
                             const ok = await submitText(CONTINUATION_PROMPT, null, {preserveScroll: true});

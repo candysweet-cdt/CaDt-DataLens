@@ -1,75 +1,101 @@
-// model-render.ts：```model 围栏的 SSR 渲染（ASCII STL / OBJ 文本 → 一帧 WebGL → 静态图）。
-// 与 echarts / graph / wordcloud 同一条约定：产物是静态图，渲染器用完即 dispose，不持有活动实例。
-// 围栏体只接受数据（STL / OBJ 文本），模型不写 three.js 代码——禁脚本边界不变。
-
+// 围栏封面：按几何内容合并读者，相同几何只生成一次透明 PNG。
+// 每名读者可独立撤销；最后一名离开后撤销排队，拿到租约后才创建渲染器。
 import {parseModelText, MAX_FENCE_TRIANGLES} from './model-parse.ts';
 import {ensureThree} from './three-loader.ts';
-import {createLruCache} from './render-cache.ts';
+import {createModelScene, waitModelCover} from './model-scene.ts';
+import {VISUAL_BUDGET, visualFigure} from './visual-spec.ts';
 
-const WIDTH = 640;
-// 与卡片上限 VISUAL_BUDGET.svgMaxHeight 的 1080px 对齐：渲染分辨率即卡片内显示高度，
-// 留在 420 时模型图只占卡片上部一截（卡片已放宽到 min(1080px,200vh)）。
-const HEIGHT = 1080;
-const cache = createLruCache(12);
-
-// 渲染成 data URL 包进 SVG：卡片管线（Shadow DOM / 全屏灯箱）只认静态 SVG。
-export async function renderModelToSvg(code: unknown, themeId: unknown): Promise<string> {
-    const text = String(code == null ? '' : code);
-    const key = String(themeId || '') + ':' + text;
-    const hit = cache.get(key);
-    if (hit !== undefined) return hit;
-    const positions = parseModelText(text, MAX_FENCE_TRIANGLES);
+const WIDTH = 640, HEIGHT = 1080;
+const cache = new Map<string, string>();
+let bytes = 0;
+type Job = {promise: Promise<string>; readers: number; cancel: AbortController};
+const pending = new Map<string, Job>();
+function geometryKey(positions: Float32Array) {
+    const view = new Uint8Array(positions.buffer, positions.byteOffset, positions.byteLength);
+    let key = '';
+    for (let i = 0; i < view.length; i += 4096) key += String.fromCharCode(...view.subarray(i, i + 4096));
+    return key;
+}
+function cacheCover(key: string, png: string) {
+    cache.set(key, png);
+    bytes += 2 * (key.length + png.length);
+    while (cache.size > VISUAL_BUDGET.modelCovers || bytes > VISUAL_BUDGET.modelCoverBytes) {
+        const [old, value] = cache.entries().next().value!;
+        bytes -= 2 * (old.length + value.length);
+        cache.delete(old);
+    }
+}
+async function createCover(positions: Float32Array, signal: AbortSignal) {
     const THREE = await ensureThree();
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.computeVertexNormals();
-    geometry.computeBoundingSphere();
-    // 与文件视图同一条取景约定：平移到包围球中心为原点，再从 3/4 方向看。
-    if (geometry.boundingSphere) {
-        const sphereCenter = geometry.boundingSphere.center;
-        geometry.translate(-sphereCenter.x, -sphereCenter.y, -sphereCenter.z);
-        geometry.computeBoundingSphere();
-    }
-    const radius = geometry.boundingSphere ? Math.max(0.001, geometry.boundingSphere.radius) : 1;
-    const material = new THREE.MeshStandardMaterial({
-        color: 0x8fa4c8, metalness: 0.15, roughness: 0.75, flatShading: true,
-        // 双面渲染：ASCII STL 常有不一致缠绕，单面剔除会让整面消失。
-        side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(geometry, material);
-    const scene = new THREE.Scene();
-    scene.add(mesh);
-    scene.add(new THREE.AmbientLight(0xffffff, 0.55));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.6);
-    keyLight.position.set(radius, radius * 1.6, radius * 2);
-    scene.add(keyLight);
-    const fill = new THREE.DirectionalLight(0xffffff, 0.5);
-    fill.position.set(-radius, -radius, -radius);
-    scene.add(fill);
-    const camera = new THREE.PerspectiveCamera(45, WIDTH / HEIGHT, radius / 100, radius * 100);
-    const dist = radius / Math.sin((22.5 * Math.PI) / 180) * 1.15;
-    camera.position.set(0.646 * dist, 0.388 * dist, 0.646 * dist);
-    camera.lookAt(0, 0, 0);
-    let renderer: any = null;
-    let dataUrl = '';
+    signal.throwIfAborted();
+    const lease = await waitModelCover(signal);
     try {
-        renderer = new THREE.WebGLRenderer({antialias: true, alpha: true, preserveDrawingBuffer: true});
-        renderer.setPixelRatio(1);
-        renderer.setSize(WIDTH, HEIGHT, false);
-        renderer.render(scene, camera);
-        dataUrl = renderer.domElement.toDataURL('image/png');
-    } finally {
-        try { geometry.dispose(); } catch (e) { /* 忽略原因：几何释放失败不影响围栏渲染结果。 */ }
-        try { material.dispose(); } catch (e) { /* 忽略原因：材质释放失败不影响围栏渲染结果。 */ }
-        if (renderer) {
-            try { renderer.dispose(); } catch (e) { /* 忽略原因：渲染器释放失败不影响围栏渲染结果。 */ }
-            try { renderer.forceContextLoss(); } catch (e) { /* 忽略原因：无扩展时没有上下文可丢。 */ }
-        }
+        signal.throwIfAborted();
+        if (!lease.valid() || document.hidden) throw new Error('封面等待可用的视图');
+        const scene = createModelScene(THREE, positions, () => lease.release());
+        try { return scene.capture(WIDTH, HEIGHT, {yaw: 0, pitch: 0, zoom: 1}, 1); }
+        finally { scene.dispose(); }
+    } finally { lease.release(); }
+}
+export function requestModelCover(positions: Float32Array, signal: AbortSignal): Promise<string> {
+    if (signal.aborted) return Promise.reject(signal.reason);
+    const key = geometryKey(positions);
+    const hit = cache.get(key);
+    if (hit) { cache.delete(key); cache.set(key, hit); return Promise.resolve(hit); }
+    let job = pending.get(key);
+    if (!job) {
+        const cancel = new AbortController();
+        const promise = createCover(positions, cancel.signal).then(png => {
+            if (!cancel.signal.aborted) cacheCover(key, png);
+            return png;
+        }).finally(() => { if (pending.get(key)?.cancel === cancel) pending.delete(key); });
+        job = {promise, cancel, readers: 0};
+        pending.set(key, job);
     }
-    if (!dataUrl) throw new Error('3D 渲染没有产出图像');
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + WIDTH + '" height="' + HEIGHT +
-        '" viewBox="0 0 ' + WIDTH + ' ' + HEIGHT + '"><image width="' + WIDTH + '" height="' + HEIGHT +
-        '" href="' + dataUrl + '"/></svg>';
-    cache.set(key, svg);
-    return svg;
+    const task = job;
+    task.readers++;
+    return new Promise((resolve, reject) => {
+        const stop = () => {
+            if (--task.readers === 0) { task.cancel.abort(); pending.delete(key); }
+            reject(signal.reason);
+        };
+        signal.addEventListener('abort', stop, {once: true});
+        task.promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+    });
+}
+export function modelSvg(png: string, width = WIDTH, height = HEIGHT, bg?: string) {
+    const box = 'width="' + width + '" height="' + height + '"';
+    return visualFigure(width, height,
+        (bg ? '<rect ' + box + ' fill="' + bg + '"/>' : '') + '<image ' + box + ' href="' + png + '"/>');
+}
+
+// 旧静态 model 只在可见时进入队列；离屏撤销，回到视口再试。
+export async function renderModelToSvg(code: unknown, _theme: unknown, signal = new AbortController().signal, node?: HTMLElement): Promise<string> {
+    const positions = parseModelText(String(code || ''), MAX_FENCE_TRIANGLES);
+    if (!node || typeof IntersectionObserver === 'undefined') return modelSvg(await requestModelCover(positions, signal));
+    return new Promise((resolve, reject) => {
+        let task: AbortController | undefined;
+        let visible = false;
+        const io = new IntersectionObserver(entries => { visible = !!entries.at(-1)?.isIntersecting; update(); });
+        const finish = () => {
+            task?.abort();
+            io.disconnect();
+            signal.removeEventListener('abort', stop);
+            document.removeEventListener('visibilitychange', update);
+        };
+        const stop = () => { finish(); reject(signal.reason); };
+        function update() {
+            if (!visible || document.hidden || !node?.isConnected) { task?.abort(); task = undefined; return; }
+            if (task || signal.aborted) return;
+            const own = task = new AbortController();
+            requestModelCover(positions, own.signal).then(png => {
+                if (!own.signal.aborted) { finish(); resolve(modelSvg(png)); }
+            }, error => {
+                if (!own.signal.aborted) { finish(); reject(error); }
+            });
+        }
+        signal.addEventListener('abort', stop, {once: true});
+        document.addEventListener('visibilitychange', update);
+        io.observe(node);
+    });
 }

@@ -145,6 +145,7 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         aiShowQuotaPill: false,
         aiAssistantCard: false,
         aiInlineWidgets: true,
+        aiWidgetAllocation: true, aiWidgetModel: true, aiWidgetChart: true,
         // 任务清单默认展开（默认收起：只占一行进度摘要，设置页可改）
         aiTodosDefaultExpanded: false,
         // AI 回合开始时自动收起编辑区，把内容区位置让给对话（默认关：会改变布局，须主动开启）

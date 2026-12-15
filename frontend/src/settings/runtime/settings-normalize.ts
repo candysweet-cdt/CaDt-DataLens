@@ -199,6 +199,9 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     s.aiAssistantCard = s.aiAssistantCard === true;
     // AI 回答里把 svg / html 围栏渲染成可视化卡片（默认开；关闭后按普通代码块显示）
     s.aiInlineWidgets = s.aiInlineWidgets !== false;
+    s.aiWidgetAllocation = s.aiWidgetAllocation !== false;
+    s.aiWidgetModel = s.aiWidgetModel !== false;
+    s.aiWidgetChart = s.aiWidgetChart !== false;
     // 任务清单默认展开（默认关 = 收起成一行进度摘要）
     s.aiTodosDefaultExpanded = s.aiTodosDefaultExpanded === true;
     // AI 工作时自动收起编辑区（默认关；存量配置缺该键即视为关，不会悄悄改布局）

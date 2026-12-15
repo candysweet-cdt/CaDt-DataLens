@@ -4,6 +4,127 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {createMarkdownRenderer} from '../../src/core/render/markdown.ts';
+import {parseAllocation, allocationValues, allocationSvg} from '../../src/core/render/widget-allocation.ts';
+import {widgetMode} from '../../src/core/render/widget-fence.ts';
+import {acquireModelLease, modelDistance, modelPixelRatio, waitModelCover} from '../../src/core/render/model-scene.ts';
+import {parseInlineModel, modelAngles} from '../../src/core/render/widget-model.ts';
+import {parseLiveChart, initialChartState, chartOption} from '../../src/core/render/widget-chart.ts';
+
+test('3D：竖幅按水平半视角取景，缩放相对值不丢，像素预算不因高 DPI 超标', () => {
+    assert.ok(Math.abs(modelDistance(1, 640, 1080) - 4.82) < .02);
+    assert.equal(modelDistance(1, 1280, 720, 2), 2 * modelDistance(1, 720, 720));
+    assert.throws(() => modelDistance(1, 0, 100));
+    assert.ok(modelPixelRatio(4096, 2160, 4) ** 2 * 4096 * 2160 <= 2000000);
+    assert.equal(modelPixelRatio(320, 240, 4), 2);
+    assert.deepEqual(modelAngles(-1, 94), {yaw:359,pitch:90});
+    assert.deepEqual(modelAngles(721, -91), {yaw:1,pitch:-90});
+});
+test('3D：交互 OBJ 只接受有限内联几何', () => {
+    const obj = 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3';
+    assert.equal(parseInlineModel(obj).positions.length, 9);
+    assert.throws(() => parseInlineModel('mtllib local.mtl\n' + obj));
+    assert.throws(() => parseInlineModel(obj.replace('v 0', 'v 1e888')));
+});
+test('3D：优先级、过期释放、封面排队撤销和移交', async () => {
+    let revokes = 0;
+    const a = acquireModelLease('card', () => revokes++);
+    const b = acquireModelLease('card', () => revokes++);
+    a.release();
+    assert.ok(!a.valid() && b.valid());
+    const c = acquireModelLease('editor', () => revokes++);
+    assert.equal(revokes, 2);
+    assert.equal(acquireModelLease('card', () => {}), null);
+    const ctl = new AbortController();
+    const waiting = waitModelCover(ctl.signal);
+    ctl.abort();
+    await assert.rejects(waiting, /撤销/);
+    const next = waitModelCover(new AbortController().signal);
+    c.release();
+    const d = await next;
+    assert.ok(d.valid());
+    d.release();
+});
+const liveOption = {xAxis:{type:'category',data:['A','B','C']},yAxis:{type:'value'},series:[
+    {type:'line', name:'A',data:[1,2,3]}, {type:'bar', name:'B',data:[4,5,6]}]};
+test('动态 ECharts：严格投影，交互与快照独立、图例和区间一致', () => {
+    const spec = parseLiveChart(JSON.stringify(liveOption));
+    assert.ok(Object.isFrozen(spec.series[0].data));
+    const state = {shown:[true,false],from:1,to:2};
+    const live = chartOption(spec, state, true), image = chartOption(spec,state,false);
+    assert.deepEqual(image.series[0].data,[2,3]);
+    assert.deepEqual(image.xAxis.data,['B','C']);
+    assert.equal(image.legend.selected.B, false);
+    assert.equal(image.tooltip, undefined);
+    assert.equal(live.tooltip.renderMode, 'richText');
+    assert.equal(live.animation,false);
+    assert.equal(live.dataZoom[0].type, 'slider');
+    assert.equal(live.dataZoom[0].startValue,1);
+    assert.throws(() => chartOption(spec,{...state,from:-1},false));
+    assert.throws(() => chartOption(spec,{...state,to:1.5},false));
+    assert.equal(initialChartState(spec).to,2);
+    const numeric = parseLiveChart(JSON.stringify({xAxis:{type:'value'},yAxis:{type:'value'},series:[
+        {name:'S',type:'scatter',data:[[0,1],[.25,3],[.5,2]]}]}));
+    assert.deepEqual(chartOption(numeric, {from:.15,to:.4,shown:[true]}, false).series[0].data, [[.25,3]]);
+});
+test('动态 ECharts：拒绝超额输入、重复标签、无效值、额外字段和不确定的坐标形状', () => {
+    const s = liveOption.series[0];
+    for (const fields of [
+        {tooltip:{renderMode:'html'}}, {title:{text:'demo'}}, {series:[s,s]},
+        {series:[{...s,name:'constructor'}]}, {series:[{...s,name:'a'.repeat(129)}]},
+        {series:[{...s,data:[1,'2',3]}]}, {series:[{...s,type:'scatter'}]},
+        {series:[{...s,formatter:'{c}'}]}, {series:[{...s,data:[1]}]},
+        {series:Array.from({length:9}, (_,i) => ({...s,name:String(i)}))},
+        {xAxis:{type:'category',data:Array(2001).fill('A')},series:[{...s,data:Array(2001).fill(1)}]},
+    ]) assert.throws(() => parseLiveChart(JSON.stringify({...liveOption,...fields})));
+});
+
+test('动态模式：独立标志、别名、冲突和 no-widget', () => {
+    assert.equal(widgetMode('chart interactive kind=chart', 'echarts'), 'echarts');
+    for (const info of ['chart interactive no-widget','chart interactive static','chart interactive version=2','chart interactive interactive']) {
+        assert.equal(widgetMode(info, 'echarts'), null);
+    }
+    assert.equal(widgetMode('allocation', 'allocation'), 'allocation');
+    assert.equal(widgetMode('model', 'model'), 'static');
+    assert.equal(widgetMode('html interactive', 'html'), null);
+});
+
+test('动态卡启用依赖实际 fence 收尾，不能靠 JSON 有效或模型已停止猜测', () => {
+    const {markdownRenderer} = createMarkdownRenderer();
+    for (const f of ['~~~', '```', '~~~~']) {
+        const source = f + 'chart interactive\n{}\n';
+        const render = (s: string, aiWidgets = true) => markdownRenderer.render(s, {src: s, aiWidgets});
+        assert.match(render(source + f + f[0]), /data-widget-closed="1"/);
+        for (const tail of ['', f[0], f + ' more', '    ' + f, '    ' + f + '\n']) {
+            assert.match(render(source + tail), /data-widget-closed="0"/);
+        }
+        assert.doesNotMatch(render(source + f, false), /ai-widget/);
+        assert.doesNotMatch(render(source.replace('interactive', 'interactive no-widget') + f), /ai-widget/);
+        assert.match(render(source.replace('chart interactive', 'allocation') + f), /data-widget-mode="allocation"/);
+        assert.doesNotMatch(render(source.replace('chart interactive', 'json') + f), /ai-widget/);
+    }
+});
+
+const allocation = {version: 1, kind: 'allocation', unit: 'GiB', capacity: 24, allocated: {value: 8, step: .5}};
+test('显存分配：定点档位统一驱动读数、差额与独立 SVG', () => {
+    const spec = parseAllocation(JSON.stringify(allocation));
+    assert.ok(Object.isFrozen(spec));
+    assert.equal(allocationValues(spec, spec.initial).percent, '33.3%');
+    assert.equal(allocationValues(spec, 0).free, '24 GiB');
+    assert.equal(allocationValues(spec, spec.max).free, '0 GiB');
+    assert.deepEqual(allocationValues(spec, 24), {used:'12 GiB', free:'12 GiB', capacity:'24 GiB', fraction:.5, percent:'50%', change:'+4 GiB'});
+    assert.match(allocationSvg(spec, 24), /剩余 12 GiB.*相对初值 \+4 GiB/);
+    assert.throws(() => allocationValues(spec, .1));
+    assert.equal(parseAllocation(JSON.stringify({...allocation, capacity: 1.001, allocated:{value: .003, step:.001}})).max, 1001);
+});
+test('显存分配：拒绝额外绑定、隐式类型转换、错档、越界与不精确数字', () => {
+    for (const fields of [{version: '1'}, {unit: 'GB'}, {capacity: '24'}, {capacity: 0}, {extra: []},
+        ...[0,5,.0001,.001,true,'1'].map(step => ({allocated:{value:8,step}})),
+        ...[-1,25,3.8,null].map(value => ({allocated:{value,step:.5}})), {allocated:{value:0, step:1, label:'x'}}]) {
+        assert.throws(() => parseAllocation(JSON.stringify({...allocation, ...fields})));
+    }
+    assert.throws(() => parseAllocation(JSON.stringify(allocation).replace('24', '24.000000000000000001')));
+});
 import {
     buildWidgetPlaceholder,
     escapeWidgetText,

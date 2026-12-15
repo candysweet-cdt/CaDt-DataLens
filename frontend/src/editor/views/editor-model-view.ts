@@ -7,6 +7,7 @@
 // glTF / GLB 暂不支持（给出明确提示，可切二进制视图）。
 
 import {parseStl, parseObj, parseModelText} from '../../core/render/model-parse.ts';
+import {acquireModelLease, createModelScene} from '../../core/render/model-scene.ts';
 import {ensureThree} from '../../core/render/three-loader.ts';
 
 interface ModelViewDeps {
@@ -22,9 +23,6 @@ interface ModelViewDeps {
 
 // 隐藏期间保留顶点缓存的上限：超过就丢缓存换内存（回视图时重读文件）。
 const MODEL_CACHE_MAX_BYTES = 32 * 1024 * 1024;
-// 3/4 视角方向 normalize(1, 0.6, 1)：正对轴看立方体会退化成一块平面。
-const MODEL_VIEW_DIR = [0.646, 0.388, 0.646];
-
 export function createEditorModelView(deps: ModelViewDeps) {
     function createModelView(doc: any) {
         if (doc.modelEl || !doc.pane) return;
@@ -63,17 +61,11 @@ export function createEditorModelView(deps: ModelViewDeps) {
 
     function renderModel(doc: any) {
         if (!doc || !doc.modelView || !doc.modelRenderer) return;
-        const camera = doc.modelCamera;
-        const mesh = doc.modelMesh;
-        if (!camera || !mesh) return;
-        mesh.rotation.y = doc.modelYaw || 0;
-        mesh.rotation.x = doc.modelPitch || 0;
-        const radius = doc.modelRadius || 1;
-        // 1.15 留边距：只按外接球贴边取景，模型会顶满画面。
-        const dist = radius / Math.sin(((camera.fov / 2) * Math.PI) / 180) * 1.15 * (doc.modelZoom || 1);
-        camera.position.set(MODEL_VIEW_DIR[0] * dist, MODEL_VIEW_DIR[1] * dist, MODEL_VIEW_DIR[2] * dist);
-        camera.lookAt(0, 0, 0);
-        doc.modelRenderer.render(doc.modelScene, camera);
+        const stage = doc.modelStage;
+        if (!doc.modelLease?.valid() || !stage || !doc.modelSceneCore) return;
+        doc.modelSceneCore.draw(stage.clientWidth, stage.clientHeight, {
+            yaw: doc.modelYaw || 0, pitch: doc.modelPitch || 0, zoom: doc.modelZoom || 1,
+        });
         if (doc === deps.file) deps.updateStatus();
     }
 
@@ -113,8 +105,8 @@ export function createEditorModelView(deps: ModelViewDeps) {
             doc.modelZoom = 1;
             renderModel(doc);
         });
-        // 上下文被浏览器回收后 three 会自行重建状态，补一帧把画面画回来。
-        canvas.addEventListener('webglcontextrestored', () => renderModel(doc));
+        canvas.addEventListener('lostpointercapture', stop);
+        canvas.addEventListener('blur', stop);
     }
 
     // 画布被 CSS 拉满，尺寸变化必须同步渲染缓冲与相机宽高比，否则模型会被拉伸变形。
@@ -124,13 +116,10 @@ export function createEditorModelView(deps: ModelViewDeps) {
             if (doc.modelResizeRaf) return;
             doc.modelResizeRaf = requestAnimationFrame(() => {
                 doc.modelResizeRaf = 0;
-                const stage = doc.modelStage;
-                if (!stage || !doc.modelRenderer || !doc.modelCamera) return;
-                const width = Math.max(1, stage.clientWidth);
-                const height = Math.max(1, stage.clientHeight);
-                doc.modelRenderer.setSize(width, height, false);
-                doc.modelCamera.aspect = width / height;
-                doc.modelCamera.updateProjectionMatrix();
+                if (!doc.modelRenderer && doc.modelStage?.clientWidth && doc.modelStage?.clientHeight && !doc.modelLoading) {
+                    void rebuildModel(doc);
+                    return;
+                }
                 renderModel(doc);
             });
         });
@@ -147,21 +136,11 @@ export function createEditorModelView(deps: ModelViewDeps) {
             cancelAnimationFrame(doc.modelResizeRaf);
             doc.modelResizeRaf = 0;
         }
-        try { if (doc.modelGeometry) doc.modelGeometry.dispose(); } catch (e) { /* 忽略原因：几何释放失败不影响节点清理。 */ }
-        try { if (doc.modelMaterial) doc.modelMaterial.dispose(); } catch (e) { /* 忽略原因：材质释放失败不影响节点清理。 */ }
-        if (doc.modelRenderer) {
-            try { doc.modelRenderer.dispose(); } catch (e) { /* 忽略原因：渲染器已失效时 dispose 会抛错。 */ }
-            try { doc.modelRenderer.forceContextLoss(); } catch (e) { /* 忽略原因：扩展不可用时无上下文可丢。 */ }
-            const canvas = doc.modelRenderer.domElement;
-            if (canvas && canvas.parentNode) canvas.parentNode.removeChild(canvas);
-        }
+        doc.modelSceneCore?.dispose();
+        doc.modelSceneCore = null;
+        doc.modelLease?.release();
+        doc.modelLease = null;
         doc.modelRenderer = null;
-        doc.modelScene = null;
-        doc.modelCamera = null;
-        doc.modelMesh = null;
-        doc.modelGeometry = null;
-        doc.modelMaterial = null;
-        doc.modelView = null;
         doc.modelBound = false;
     }
 
@@ -180,66 +159,32 @@ export function createEditorModelView(deps: ModelViewDeps) {
     async function buildRenderer(doc: any, seq: number) {
         const positions = doc.modelPositions;
         if (!positions || !doc.modelStage || doc.modelRenderer) return;
-        const THREE = await ensureThree();
-        if (seq !== doc._modelLoadSeq || !doc.modelStage || !doc.modelEl || doc.modelRenderer) return;
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        geometry.computeVertexNormals();
-        geometry.computeBoundingSphere();
-        // 平移到包围球中心为原点：取景与拖动旋转都以模型自身为中心，
-        // 否则偏移模型（如 0..1 的立方体）会被推出画面，旋转还会绕世界原点甩。
-        if (geometry.boundingSphere) {
-            const sphereCenter = geometry.boundingSphere.center;
-            geometry.translate(-sphereCenter.x, -sphereCenter.y, -sphereCenter.z);
-            geometry.computeBoundingSphere();
-        }
-        const radius = geometry.boundingSphere ? Math.max(0.001, geometry.boundingSphere.radius) : 1;
-        const material = new THREE.MeshStandardMaterial({
-            color: 0x8fa4c8, metalness: 0.15, roughness: 0.75, flatShading: true,
-            // 双面渲染：STL / OBJ 常见面缠绕不一致或开放面，单面剔除会让整面消失。
-            side: THREE.DoubleSide,
-        });
-        const mesh = new THREE.Mesh(geometry, material);
-        const scene = new THREE.Scene();
-        scene.add(mesh);
-        scene.add(new THREE.AmbientLight(0xffffff, 0.55));
-        const key = new THREE.DirectionalLight(0xffffff, 1.6);
-        key.position.set(radius, radius * 1.6, radius * 2);
-        scene.add(key);
-        const fill = new THREE.DirectionalLight(0xffffff, 0.5);
-        fill.position.set(-radius, -radius, -radius);
-        scene.add(fill);
-        let renderer: any;
-        try {
-            renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
-        } catch (err) {
-            try { geometry.dispose(); } catch (e) { /* 忽略原因：创建上下文失败时几何尚未上传 GPU，释放失败无影响。 */ }
-            try { material.dispose(); } catch (e) { /* 忽略原因：同上。 */ }
-            throw err;
-        }
         const stage = doc.modelStage;
-        const width = Math.max(1, stage.clientWidth);
-        const height = Math.max(1, stage.clientHeight);
-        renderer.setPixelRatio(window.devicePixelRatio || 1);
-        renderer.setSize(width, height, false);
-        stage.appendChild(renderer.domElement);
-        const camera = new THREE.PerspectiveCamera(45, width / height, radius / 100, radius * 100);
-        doc.modelTHREE = THREE;
-        doc.modelScene = scene;
-        doc.modelCamera = camera;
-        doc.modelMesh = mesh;
-        doc.modelGeometry = geometry;
-        doc.modelMaterial = material;
-        doc.modelRenderer = renderer;
-        doc.modelView = {THREE};
-        doc.modelRadius = radius;
-        doc.modelYaw = doc.modelYaw || 0;
-        doc.modelPitch = doc.modelPitch || 0;
-        doc.modelZoom = doc.modelZoom || 1;
-        bindModelInteraction(doc);
+        const current = () => seq === doc._modelLoadSeq && !doc.modelPaused && !document.hidden &&
+            doc.modelStage === stage && !!doc.modelEl && doc.pane?.classList.contains('model-active');
+        if (!current()) return;
         observeModelResize(doc);
-        renderModel(doc);
-        setModelMeta(doc);
+        if (!stage.clientWidth || !stage.clientHeight || !stage.isConnected) return;
+        const THREE = await ensureThree();
+        if (!current() || doc.modelRenderer || !stage.isConnected || !stage.clientWidth || !stage.clientHeight) return;
+        const lease = acquireModelLease('editor', () => pauseModelInDoc(doc));
+        if (!lease) return;
+        doc.modelLease = lease;
+        try {
+            const scene = createModelScene(THREE, positions, () => {
+                if (!lease.valid()) return;
+                disposeRenderer(doc);
+                if (doc.modelMeta) doc.modelMeta.textContent = '3D 上下文已释放，切回此标签可重试';
+            });
+            if (!current() || !lease.valid()) { scene.dispose(); lease.release(); return; }
+            doc.modelSceneCore = scene;
+            doc.modelRenderer = scene.renderer;
+            doc.modelView = {THREE};
+            stage.appendChild(scene.canvas);
+            bindModelInteraction(doc);
+            renderModel(doc);
+            setModelMeta(doc);
+        } catch (err) { disposeRenderer(doc); throw err; }
     }
 
     // 重建入口：切回视图时用缓存顶点起渲染器，失败只落到 meta 文案，不抛给宿主。
@@ -298,13 +243,22 @@ export function createEditorModelView(deps: ModelViewDeps) {
             doc.modelLoadFailed = true;
             if (doc.modelMeta) doc.modelMeta.textContent = '无法预览模型：' + ((err && err.message) || err);
         } finally {
-            doc.modelLoading = false;
+            if (seq === doc._modelLoadSeq) doc.modelLoading = false;
         }
     }
 
     function showModelView(doc: any) {
         if (!doc || !doc.model) return;
         createModelView(doc);
+        doc.modelPaused = false;
+        if (!doc.modelVisibility) {
+            doc.modelVisibility = () => {
+                if (doc.modelPaused) return;
+                if (document.hidden) suspendModel(doc);
+                else resumeModelInDoc(doc);
+            };
+            document.addEventListener('visibilitychange', doc.modelVisibility);
+        }
         if (doc.pane) doc.pane.classList.add('model-active');
         if (doc.modelRenderer || doc.modelLoading) return;
         if (doc.modelPositions) void rebuildModel(doc);
@@ -314,6 +268,11 @@ export function createEditorModelView(deps: ModelViewDeps) {
     function hideModelView(doc: any) {
         if (!doc || !doc.pane) return;
         doc.pane.classList.remove('model-active');
+        pauseModelInDoc(doc);
+    }
+
+    function suspendModel(doc: any) {
+        doc.modelLoading = false;
         doc._modelLoadSeq = (doc._modelLoadSeq || 0) + 1;
         disposeRenderer(doc);
         dropOversizeCache(doc);
@@ -321,15 +280,16 @@ export function createEditorModelView(deps: ModelViewDeps) {
 
     // 切标签时对「离开的那一个」调用：面板只是被隐藏，不会自动释放 WebGL 上下文。
     function pauseModelInDoc(doc: any) {
-        if (!doc || !doc.modelRenderer) return;
-        doc._modelLoadSeq = (doc._modelLoadSeq || 0) + 1;
-        disposeRenderer(doc);
-        dropOversizeCache(doc);
+        if (!doc || !doc.model) return;
+        doc.modelPaused = true;
+        suspendModel(doc);
     }
 
     // 切回标签时对「进入的那一个」调用：只有确实停在 3D 视图且此前成功解析过才重建。
     function resumeModelInDoc(doc: any) {
         if (!doc || !doc.model || !doc.pane || !doc.pane.classList.contains('model-active')) return;
+        doc.modelPaused = false;
+        if (document.hidden) return;
         if (doc.modelRenderer || doc.modelLoading) return;
         if (doc.modelPositions) void rebuildModel(doc);
         else if (!doc.modelLoadFailed) void loadModelView(doc);
@@ -356,6 +316,9 @@ export function createEditorModelView(deps: ModelViewDeps) {
     // 关标签：全量拆除——渲染器、顶点缓存与视图节点一起清掉。
     function releaseModel(doc: any) {
         if (!doc) return;
+        if (doc.modelVisibility) document.removeEventListener('visibilitychange', doc.modelVisibility);
+        doc.modelVisibility = null;
+        doc.modelPaused = true;
         doc._modelLoadSeq = (doc._modelLoadSeq || 0) + 1;
         disposeRenderer(doc);
         doc.modelPositions = null;

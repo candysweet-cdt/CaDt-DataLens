@@ -19,11 +19,20 @@ export const VISUAL_BUDGET = {
     maxPerMessage: 8,
     maxWidgetChars: 200 * 1024,
     maxCssChars: 24 * 1024,
+    allocationTicks: 10_000, liveSeries: 8, livePoints: 2000, liveLabel: 128,
+    liveCharts: 2, parkedStates: 128, canvasPixels: 2_000_000, maxDpr: 2,
+    modelCovers: 12, modelCoverBytes: 32 * 1024 * 1024,
 };
 
 // 可视化围栏语言清单（单一来源）：widget.js 的卡片渲染与 AI 工具名的「围栏误用」识别共用。
 // 这些是正文围栏的语言标记，不是可调用工具；模型偶尔会把它们误发成 function_call。
-export const WIDGET_LANGS = new Set(['svg', 'html', 'htm', 'mermaid', 'echarts', 'chart', 'graph', 'wordcloud', 'model']);
+export const WIDGET_LANGS = new Set(['svg', 'html', 'htm', 'mermaid', 'echarts', 'chart', 'graph', 'wordcloud', 'model', 'allocation']);
+
+// 主机自身的数值图和光栅封面共用独立文档壳；content 只能由宿主绘制器提供，不能接收围栏字符串。
+export function visualFigure(width: number, height: number, content: string) {
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height +
+        '" viewBox="0 0 ' + width + ' ' + height + '">' + content + '</svg>';
+}
 
 // Shadow DOM 基础样式的别名表：[--color-* 别名, 应用变量, 兜底色]。
 // 主题自定义属性会穿透 shadow 边界继承，映射一份通用命名让模型按惯例写的图也能拿到主题色。
@@ -253,14 +262,14 @@ const INLINE_VISUAL_BASE = [
     '',
     '## 3. 围栏怎么写',
     '',
-    '- 语言标记只认 svg / html（htm 也行）/ mermaid / echarts / graph / wordcloud / model；写成其它语言就是普通代码块。',
+    '- 语言标记只认 svg / html（htm 也行）/ mermaid / echarts / graph / wordcloud / model / allocation；写成其它语言就是普通代码块。',
     '- 一个围栏 = 一张卡片；一条回答最多 3 张，只留最关键的（单条上限 8 张，单块上限 200 KB）。',
     '- 卡片在整轮回答结束后挂载，流式期间显示「正在生成可视化」；不要为此把一张图拆成多段输出。',
     '- 想让它保持代码形态：围栏信息里加 no-widget，如 ```html no-widget。',
     '',
     '## 4. 硬性边界（写之前先记住）',
     '',
-    '- 没有 JavaScript：<script>、onclick 等事件属性、javascript: 会被清洗，写了等于没写。交互只能靠纯 CSS（:hover、<details>、checkbox 技巧）。',
+    '- 没有 JavaScript：<script>、onclick 等事件属性、javascript: 会被清洗，写了等于没写。普通卡片仅支持纯 CSS（:hover、<details>、checkbox 技巧）；动态特例见第 15 节。',
     '- 没有 <body> / <html>：body{}、html{} 选择器不生效，容器用 :host，其余用 class。也不要依赖 <header>/<footer> 的浏览器默认样式。',
     '- 不引外链：CDN、远程字体、远程图片、@import、url(http…) 都会被去掉；图标用内联 SVG path 或字符。',
     '- 不要 position:fixed（会被降级为 absolute），不要动画、自动播放、表单、弹窗。',
@@ -509,9 +518,28 @@ const MODEL_TEMPLATE = [
     '- 卡片里是一张静态图；点「预览」会在标签页打开可旋转缩放的只读 3D 视图。',
 ].join('\n');
 
+const LIVE_TEMPLATE = [
+    '## 15. 主回答的动态卡片（其他界面仅显示静态图或源码，必须闭合围栏）',
+    '- 仅演示显存分配，不读写设备。固定结构，GiB 数值最多三位小数，容量和初值必须对齐正步长，不超过 ' + VISUAL_BUDGET.allocationTicks + ' 档。',
+    '```allocation',
+    '{"version":1,"kind":"allocation","unit":"GiB","capacity":24,"allocated":{"value":8,"step":1}}',
+    '```',
+    '- 用 ```model interactive 代替普通 model 标记，仍只写 ASCII STL / OBJ。用户点击后可旋转，预览页视角独立。',
+    '- 下例为图例与区间联动的完整允许字段。折线和柱形必须等长；散点图改用双 value 轴和 [x,y] 点对。系列名唯一非空；最多 ' +
+        VISUAL_BUDGET.liveSeries + ' 个系列、' + VISUAL_BUDGET.livePoints + ' 个点；不添加 tooltip、样式、链接或其他 option。',
+    '```echarts interactive',
+    '{"xAxis":{"type":"category","data":["一月","二月","三月"]},"yAxis":{"type":"value"},"series":[{"name":"用量","type":"line","data":[8,12,9]}]}',
+    '```',
+    '- 静态 HTML 的 range 不能连续联动；可用纯 CSS 离散切换：',
+    '```html',
+    '<style>.switch[open]~.base{display:none}.switch[open]{color:var(--color-accent)}</style>',
+    '<details class="switch"><summary>切换高配</summary>12 GiB</details><span class="base">8 GiB</span>',
+    '```',
+].join('\n');
+
 // 组装：inline-visual 一份文本承载全部图型规范（mermaid 速查 + echarts 模板 + graph + 词云 + 3D）。
 export const VISUAL_RULES = {
-    inlineVisual: [INLINE_VISUAL_BASE, MERMAID_SHEET, ECHARTS_TEMPLATE, GRAPH_TEMPLATE, WORDCLOUD_TEMPLATE, MODEL_TEMPLATE].join('\n\n'),
+    inlineVisual: [INLINE_VISUAL_BASE, MERMAID_SHEET, ECHARTS_TEMPLATE, GRAPH_TEMPLATE, WORDCLOUD_TEMPLATE, MODEL_TEMPLATE, LIVE_TEMPLATE].join('\n\n'),
     mermaidSheet: MERMAID_SHEET,
     echartsTemplate: ECHARTS_TEMPLATE,
     graphTemplate: GRAPH_TEMPLATE,

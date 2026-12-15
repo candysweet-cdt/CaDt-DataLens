@@ -11,7 +11,7 @@ import {createAIPermissionSettings} from '../security/ai-permission-settings.ts'
 import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.ts';
 import {createAIPreferenceSettings} from './ai-preference-settings.ts';
 import {relativeTime} from '../../core/humanize.ts';
-import {createMultiSelect} from '../../core/ui/controls/multi-select.ts';
+import {createMultiSelect, createNumber, createSwitch} from '../../core/ui/public.ts';
 import {createAISettingsIO} from './ai-settings-io.ts';
 import {installChatDisplayBindings} from './ai-chat-display-bindings.ts';
 import {clampBudgetKb} from '../core/ai-project-docs.ts';
@@ -34,7 +34,6 @@ import {
 } from '../security/ai-permissions.ts';
 import {matchCommandRule, commandFamilySignature, commandText} from '../security/ai-command-rules.ts';
 import {resolveToolFailureMax} from '../chat/ai-tool-failure-guard.ts';
-import {createNumber} from '../../core/ui/public.ts';
 import {
     clampToolParallelLimit, TOOL_PARALLEL_LIMIT_CONFIG_KEYS, TOOL_PARALLEL_LIMIT_MAX,
     TOOL_PARALLEL_LIMIT_MIN, TOOL_PARALLEL_TIERS,
@@ -311,6 +310,31 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const panel = ctx.panel;
     const opt = ctx.opt;
     const settings = ctx.settings;
+    // 主开关决定是否渲染围栏。三个子开关独立决定是否允许主回答提供交互。
+    const dynamicControls = [
+        ['widgetAllocation', 'aiWidgetAllocation', '显存分配滑块', '仅演示数值，不读取或修改设备'],
+        ['widgetModel', 'aiWidgetModel', '模型卡片内旋转', '点击后激活，独立预览不受影响'],
+        ['widgetChart', 'aiWidgetChart', '图表交互', '支持图例、区间缩放与提示'],
+    ] as const;
+    let afterRow = opt.inlineWidgets?.closest?.('.set-row');
+    for (const [name, key, title, description] of dynamicControls) {
+        if (!afterRow || opt[name]) continue;
+        const row = document.createElement('div'), label = document.createElement('div');
+        const heading = document.createElement('div'), help = document.createElement('div');
+        const control = document.createElement('div');
+        row.className = 'set-row';
+        label.className = 'set-main';
+        heading.className = 'set-title'; heading.textContent = title;
+        help.className = 'set-desc'; help.textContent = description;
+        control.className = 'set-control';
+        const field = createSwitch({checked:settings[key] !== false, attrs:{'aria-label':title}});
+        opt[name] = field.control;
+        control.append(field.element);
+        label.append(heading,help);
+        row.append(label,control);
+        afterRow.after(row);
+        afterRow = row;
+    }
     // 面板显示方式（停靠/全屏/独立悬浮窗）：状态真源在 ai-panel 的 setMode，这里只接线
     const setMode = ctx.setMode;
     const saveSettings = ctx.saveSettings;
@@ -875,6 +899,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.cognition) opt.cognition.checked = settings.aiCognition === true;
         if (opt.assistantCard) opt.assistantCard.checked = settings.aiAssistantCard === true;
         if (opt.inlineWidgets) opt.inlineWidgets.checked = settings.aiInlineWidgets !== false;
+        for (const [name, key] of dynamicControls) if (opt[name]) opt[name].checked = settings[key] !== false;
         if (opt.todosExpanded) opt.todosExpanded.checked = settings.aiTodosDefaultExpanded === true;
         if (opt.autoCollapseEditor) opt.autoCollapseEditor.checked = settings.aiAutoCollapseEditor === true;
         if (opt.expandEditorOnTab) opt.expandEditorOnTab.checked = settings.editorExpandOnNewTab !== false;
