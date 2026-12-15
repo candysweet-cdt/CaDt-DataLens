@@ -270,3 +270,27 @@ func TestSourceTokenSealed(t *testing.T) {
 		t.Fatalf("凭据应经 Seal 处理：%+v", keys)
 	}
 }
+
+func TestMailboxAndPatchPreserveBothFields(t *testing.T) {
+	root := t.TempDir()
+	a, b := newService(t, root), newService(t, root)
+	for i := 0; i < 6; i++ {
+		enabled := i%2 == 0
+		count := 5 + i
+		start := make(chan struct{})
+		errs := make(chan error, 2)
+		patch, _ := json.Marshal(map[string]int{"searchCount": count})
+		go func() { <-start; errs <- a.BridgeSetEnabled(enabled) }()
+		go func() { <-start; _, err := b.ToolsConfigPatchV2(string(patch)); errs <- err }()
+		close(start)
+		for range 2 {
+			if err := <-errs; err != nil {
+				t.Error(err)
+			}
+		}
+		cfg, err := toolconfig.Read(filepath.Join(root, "tools.json"))
+		if err != nil || cfg.BridgeMailboxEnabled != enabled || cfg.SearchCount != count {
+			t.Fatalf("lost update: bridge=%t count=%d error=%v", cfg.BridgeMailboxEnabled, cfg.SearchCount, err)
+		}
+	}
+}

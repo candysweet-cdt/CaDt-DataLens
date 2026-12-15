@@ -18,7 +18,7 @@ package main
 //   - 轻量查看 / 实时预览：只读，磁盘真源。
 //
 // 「同条件窗口已存在就前置」的查找逻辑与作用域归一都在 internal/windowreg
-// （纯 Spec 读取，零 Wails 依赖）；这里只剩窗口创建与绑定方法。
+// （纯 Spec 读取，零 Wails 依赖）；启动参数查询也由该包的 StartupBindings 提供。
 
 import (
 	"context"
@@ -56,28 +56,7 @@ func (a *App) PopOutTerminal(ctx context.Context, termID string) error {
 	return fmt.Errorf("终端会话不存在：%s", termID)
 }
 
-// IsTerminalWindow 当前调用窗口是否是终端独立窗口。
-func (a *App) IsTerminalWindow(ctx context.Context) bool {
-	st := stateForCaller(a.winReg, ctx)
-	return st != nil && st.Startup().Mode == windowModeTerminal
-}
-
-// GetStartupTermID 终端独立窗口的启动会话 id；其他窗口返回空串。
-func (a *App) GetStartupTermID(ctx context.Context) string {
-	st := stateForCaller(a.winReg, ctx)
-	if st == nil || st.Startup().Mode != windowModeTerminal {
-		return ""
-	}
-	return st.Startup().TermID
-}
-
 // ---- AI 浮窗 ----
-
-// IsAIFloatWindow 当前调用窗口是不是 AI 悬浮窗；无窗口上下文时看首个窗口形态。
-func (a *App) IsAIFloatWindow(ctx context.Context) bool {
-	st := stateForCaller(a.winReg, ctx)
-	return st != nil && st.Startup().Mode == windowModeFloat
-}
 
 // OpenAIFloatWindow 打开（或聚焦）AI 浮窗；root 非空时把该工作区作为打开目标。
 // P2 起浮窗是同一进程里的独立窗口（不再是独立进程），窗口名固定 float。
@@ -286,91 +265,6 @@ func (a *App) OpenLivePreview(ctx context.Context, path string) error {
 	return nil
 }
 
-// GetAuxWindowKind 当前调用窗口的辅助窗类型（memo|monitor|diff|light|preview）；其他窗口空串。
-// 终端窗不在这里（沿用 IsTerminalWindow，避免碰已验证的启动分支）。
-func (a *App) GetAuxWindowKind(ctx context.Context) string {
-	st := stateForCaller(a.winReg, ctx)
-	if st == nil {
-		return ""
-	}
-	switch st.Startup().Mode {
-	case windowModeMemo:
-		return "memo"
-	case windowModeMonitor:
-		return "monitor"
-	case windowModeDiff:
-		return "diff"
-	case windowModeLight:
-		return "light"
-	case windowModePreview:
-		return "preview"
-	}
-	return ""
-}
-
-// GetStartupLight 轻量查看窗的启动上下文：文件路径。
-func (a *App) GetStartupLight(ctx context.Context) map[string]string {
-	st := stateForCaller(a.winReg, ctx)
-	if st == nil || st.Startup().Mode != windowModeLight {
-		return nil
-	}
-	return map[string]string{"path": st.Startup().LightPath}
-}
-
-// GetStartupPreview 实时预览窗的启动上下文：源文件路径与发起窗口名。
-func (a *App) GetStartupPreview(ctx context.Context) map[string]string {
-	st := stateForCaller(a.winReg, ctx)
-	if st == nil || st.Startup().Mode != windowModePreview {
-		return nil
-	}
-	spec := st.Startup()
-	return map[string]string{
-		"path":   spec.PreviewPath,
-		"origin": spec.Origin,
-	}
-}
-
-// GetStartupMemo 便签独立窗口的启动上下文：scope + workspace（global 时 workspace 空）。
-func (a *App) GetStartupMemo(ctx context.Context) map[string]string {
-	st := stateForCaller(a.winReg, ctx)
-	if st == nil || st.Startup().Mode != windowModeMemo {
-		return nil
-	}
-	spec := st.Startup()
-	return map[string]string{
-		"scope":     spec.MemoScope,
-		"workspace": spec.Workspace,
-	}
-}
-
-// GetStartupMonitorSession 监控窗的启动上下文：会话 id、类型、工作区与发起窗口名。
-func (a *App) GetStartupMonitorSession(ctx context.Context) map[string]string {
-	st := stateForCaller(a.winReg, ctx)
-	if st == nil || st.Startup().Mode != windowModeMonitor {
-		return nil
-	}
-	spec := st.Startup()
-	return map[string]string{
-		"sessionId": spec.SessionID,
-		"kind":      spec.SessionKind,
-		"workspace": spec.Workspace,
-		"origin":    spec.Origin,
-	}
-}
-
-// GetStartupDiff 对比窗的启动上下文：两个文件路径。
-func (a *App) GetStartupDiff(ctx context.Context) map[string]string {
-	st := stateForCaller(a.winReg, ctx)
-	if st == nil || st.Startup().Mode != windowModeDiff {
-		return nil
-	}
-	spec := st.Startup()
-	return map[string]string{
-		"left":  spec.DiffLeft,
-		"right": spec.DiffRight,
-	}
-}
-
 // ---- 调试控制台窗（原 app_debugconsole.go）----
 //
 // 日志追加与增量读取在 internal/debugconsole；窗口创建在 window_factory.go
@@ -394,12 +288,6 @@ func (a *App) ExportDebugConsoleLog(defaultName, content string) (string, error)
 		return "", err
 	}
 	return path, nil
-}
-
-// IsDebugConsoleWindow 当前调用窗口是否是独立调试控制台窗口。
-func (a *App) IsDebugConsoleWindow(ctx context.Context) bool {
-	st := stateForCaller(a.winReg, ctx)
-	return st != nil && st.Startup().Mode == windowModeDebug
 }
 
 // OpenDebugConsoleWindow 打开（或聚焦）调试控制台窗口（P2：同进程窗口）。

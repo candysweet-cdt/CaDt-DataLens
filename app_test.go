@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"datalens/internal/windowreg"
 	"encoding/json"
 	"errors"
-	"github.com/wailsapp/wails/v3/pkg/application"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -150,10 +148,11 @@ func TestVersionFilesInSync(t *testing.T) {
 
 // ===== 启动设置与默认应用测试 =====
 func TestConsumeStartupSettings(t *testing.T) {
-	winReg := windowreg.New[*application.WebviewWindow]()
+	t.Setenv("AppData", t.TempDir())
+	app := NewApp()
+	winReg := app.winReg
 	state := winReg.Add(windowSpec{Name: "test-startup-settings", Mode: windowModeMain, SettingsPane: "models"})
 	defer winReg.Remove(state.Name())
-	app := &App{winReg: winReg}
 	if got := app.ConsumeStartupSettings(context.Background()); got != "models" {
 		t.Fatalf("first = %q", got)
 	}
@@ -218,7 +217,7 @@ func TestBridgeEnableFailurePreservesPreviousSetting(t *testing.T) {
 		if err := settings.BridgeSetEnabled(prior); err != nil {
 			t.Fatal(err)
 		}
-		box := bridgembox.New(bridgembox.Config{Root: root, Watcher: failedBridgeWatcher{}})
+		box := bridgembox.New(bridgembox.Config{Root: root, Watcher: failedBridgeWatcher{}, Settings: settings})
 		app := &App{toolsettingsService: settings, bridgeBox: box}
 		if err := app.BridgeSetEnabled(context.Background(), true); !errors.Is(err, os.ErrPermission) {
 			t.Fatalf("prior=%t: expected synthetic watcher rejection, got %v", prior, err)
@@ -226,5 +225,21 @@ func TestBridgeEnableFailurePreservesPreviousSetting(t *testing.T) {
 		if got, err := settings.BridgeEnabled(); err != nil || got != prior {
 			t.Fatalf("prior=%t: persisted state after failure = %t, err=%v", prior, got, err)
 		}
+	}
+}
+
+// 走 NewApp 的真实嵌入服务，避免只验证方法集而漏掉未接线的 nil 接收者。
+func TestPatchServiceWired(t *testing.T) {
+	t.Setenv("AppData", t.TempDir())
+	app := NewApp()
+	if app.patchService == nil {
+		t.Fatal("NewApp 未装配补丁服务")
+	}
+	got, err := app.PatchParseText("--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Added != 1 || got.Removed != 1 || got.PlanID != "" {
+		t.Fatalf("PatchParseText = %+v", got)
 	}
 }

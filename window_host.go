@@ -20,9 +20,6 @@ package main
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -86,9 +83,6 @@ func stateForCaller(reg *windowreg.Registry[*application.WebviewWindow], ctx con
 
 // ---- 跨窗口会话复用 ----
 
-// reuseResultBudget 是等待目标窗口回执的总预算（与 v2 信箱投递预算一致）。
-const reuseResultBudget = 2500 * time.Millisecond
-
 // WindowRegister 登记调用方窗口当前工作区（关闭工作区传空串，退出可匹配集合）。
 // 浮窗/调试控制台不参与工作区复用，静默忽略。
 // seq 是前端自增序号（缺省 0 时不做新旧校验）：换手瞬间在途的旧登记（seq 小于等于
@@ -117,34 +111,17 @@ func (a *App) WindowReuseForSession(ctx context.Context, workspace, sessionID st
 	if target == nil {
 		return "", nil
 	}
-	reqID := fmt.Sprintf("reuse-%d-%d", os.Getpid(), a.reuseSeq.Add(1))
-	result := make(chan string, 1)
-	a.reuseWaiters.Store(reqID, result)
-	defer a.reuseWaiters.Delete(reqID)
-
-	deliverOpenSession(target, reqID, workspace, sessionID)
-	select {
-	case status := <-result:
-		if status == "ok" {
-			return target.Name(), nil
-		}
-		return "", nil
-	case <-time.After(reuseResultBudget):
-		return "", nil
+	if a.windowReuse.Request(func(reqID string) {
+		deliverOpenSession(target, reqID, workspace, sessionID)
+	}) {
+		return target.Name(), nil
 	}
+	return "", nil
 }
 
 // WindowReuseResult 目标窗口回执复用结果（status: ok / mismatch）。
 func (a *App) WindowReuseResult(reqID, status string) error {
-	if reqID == "" {
-		return nil
-	}
-	if v, ok := a.reuseWaiters.Load(reqID); ok {
-		select {
-		case v.(chan string) <- status:
-		default: // 已超时/已回执：丢弃，避免阻塞
-		}
-	}
+	a.windowReuse.Resolve(reqID, status)
 	return nil
 }
 

@@ -70,10 +70,12 @@ type Config struct {
 	BatchMax int   // 单次 Take 上限，默认 20
 	SweepMs  int64 // 周期扫描间隔，默认 10s；<=0 = 不起；会被钳到 MaxAgeMs/2
 
-	Watcher DirWatcher             // nil = 不监听（非 Windows），消费退回周期扫描
-	Emit    func(kind, key string) // 扫描命中待处理消息时广播唤醒事件
-	Logf    func(level, format string, args ...any)
-	Now     func() time.Time // 测试注入时钟；nil = time.Now
+	Settings   MailboxSettings        // 仅在窗口恢复和用户切换时读取；不用于决定消息的授权策略。
+	OwnerAlive func(string) bool      // 可选：拒绝已关闭窗口的迟到绑定调用。
+	Watcher    DirWatcher             // nil = 不监听（非 Windows），消费退回周期扫描
+	Emit       func(kind, key string) // 扫描命中待处理消息时广播唤醒事件
+	Logf       func(level, format string, args ...any)
+	Now        func() time.Time // 测试注入时钟；nil = time.Now
 }
 
 // Message 是契约里的一条消息（一个文件）。
@@ -109,10 +111,11 @@ type Service struct {
 
 	enabled atomic.Bool
 
-	mu         sync.Mutex
-	owners     map[string]struct{}
-	sweepStop  chan struct{}
-	sweepAlive bool
+	mu        sync.Mutex
+	owners    map[string]struct{}
+	sweepStop chan struct{}
+	closed    bool
+	scanMu    sync.Mutex // 只串行磁盘扫描，不持锁广播事件。
 }
 
 // New 构造实例并补齐默认值。
@@ -175,48 +178,12 @@ func (s *Service) ensureDirs() error {
 // Enabled 报告当前开关（绑定层据此硬拒绝）。
 func (s *Service) Enabled() bool { return s.enabled.Load() }
 
-// SetEnabled 切开关：建目录 + 为 owner 注册/注销监听 + 起停周期扫描。不落盘。
-func (s *Service) SetEnabled(enabled bool, owner string) error {
-	if enabled {
-		if err := s.ensureDirs(); err != nil {
-			return err
-		}
-		if s.cfg.Watcher != nil {
-			// Watch 内部先 os.Stat，所以上面必须先建目录。
-			if err := s.cfg.Watcher.Watch(owner, Kind, inboxDirName, s.inboxDir()); err != nil {
-				return fmt.Errorf("注册信箱监听: %w", err)
-			}
-		}
-		s.mu.Lock()
-		s.owners[owner] = struct{}{}
-		s.startSweepLocked()
-		s.enabled.Store(len(s.owners) > 0)
-		s.mu.Unlock()
-		return nil
-	}
-
-	if s.cfg.Watcher != nil {
-		s.cfg.Watcher.Unwatch(owner, Kind, inboxDirName)
-	}
-	s.mu.Lock()
-	delete(s.owners, owner)
-	// 开关是全局的，但「关」按 owner 收敛：还有一个窗口持有监听就仍然算启用，
-	// 全部窗口都撤掉之后才真正停（否则先关的窗口会把后开窗口的 mailbox 一起停掉）。
-	if len(s.owners) == 0 {
-		s.stopSweepLocked()
-	}
-	s.enabled.Store(len(s.owners) > 0)
-	s.mu.Unlock()
-	return nil
-}
-
 func (s *Service) startSweepLocked() {
-	if s.cfg.SweepMs <= 0 || s.sweepAlive {
+	if s.cfg.SweepMs <= 0 || s.sweepStop != nil {
 		return
 	}
 	stop := make(chan struct{})
 	s.sweepStop = stop
-	s.sweepAlive = true
 	interval := time.Duration(s.cfg.SweepMs) * time.Millisecond
 	go func() {
 		t := time.NewTicker(interval)
@@ -226,10 +193,9 @@ func (s *Service) startSweepLocked() {
 			case <-stop:
 				return
 			case <-t.C:
-				if !s.enabled.Load() {
-					continue
+				if s.scanPending(stop) && !stopped(stop) {
+					s.cfg.Emit(Kind, "sweep")
 				}
-				s.sweepOnce()
 			}
 		}
 	}()
@@ -240,7 +206,6 @@ func (s *Service) stopSweepLocked() {
 		close(s.sweepStop)
 		s.sweepStop = nil
 	}
-	s.sweepAlive = false
 }
 
 /* ---------- token / 落盘 ---------- */
@@ -304,15 +269,32 @@ func (s *Service) writeNoReplace(dir, name string, data []byte) error {
 
 /* ---------- 周期扫描 ---------- */
 
-// sweepOnce 做两件事：过期回收（先抢 claim）+ 有待处理消息时广播唤醒事件。
-// 它不认领未过期消息——归属判定只能由持有会话的前端做（§5.4）。
-func (s *Service) sweepOnce() {
+func stopped(stop <-chan struct{}) bool {
+	select {
+	case <-stop:
+		return true
+	default:
+		return false
+	}
+}
+
+// 每代轮询有独立的 stop。快速关开不能让旧代扫描复活；广播不持生命周期锁或扫描锁。
+// 不认领未过期消息，归属判定仍由持有会话的前端负责（§5.4）。
+func (s *Service) scanPending(stop <-chan struct{}) bool {
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	if stopped(stop) || !s.enabled.Load() {
+		return false
+	}
 	pending := 0
 	dirs, err := os.ReadDir(s.cadtDir())
 	if err != nil {
-		return
+		return false
 	}
 	for _, d := range dirs {
+		if stopped(stop) {
+			return false
+		}
 		if !d.IsDir() {
 			continue
 		}
@@ -325,6 +307,9 @@ func (s *Service) sweepOnce() {
 			continue
 		}
 		for _, f := range files {
+			if stopped(stop) {
+				return false
+			}
 			if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") {
 				continue
 			}
@@ -336,7 +321,11 @@ func (s *Service) sweepOnce() {
 			if err != nil {
 				continue
 			}
-			if s.isExpired(m) {
+			expired := s.isExpired(m)
+			if stopped(stop) {
+				return false
+			}
+			if expired {
 				ok, cerr := s.claim(id, sid)
 				if cerr != nil || !ok {
 					continue
@@ -348,10 +337,11 @@ func (s *Service) sweepOnce() {
 		}
 	}
 	// 过期回收之外，还要清掉超龄的孤儿 claim（认领者崩溃留下的）。
-	s.reapClaims()
-	if pending > 0 {
-		s.cfg.Emit(Kind, "sweep")
+	if stopped(stop) {
+		return false
 	}
+	s.reapClaims()
+	return pending > 0
 }
 
 func (s *Service) reapClaims() {

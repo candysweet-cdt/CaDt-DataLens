@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -101,6 +102,13 @@ func (s *Service) ToolsConfigGetV2() (map[string]interface{}, error) {
 // readToolsConfig 读取 tools.json；遇到旧版本（v2 / 旧形状）时把文件留档改名，
 // 返回默认配置与诊断。绝不把旧配置解析成半成品——v3 不写迁移函数。
 func (s *Service) readToolsConfig(path string) (toolconfig.Config, []string, error) {
+	toolsWriteMu.Lock()
+	defer toolsWriteMu.Unlock()
+	return s.readToolsConfigLocked(path)
+}
+
+// 读旧版可能会重命名；同一份文件的其他写入不能落在版本判定和留档之间。
+func (s *Service) readToolsConfigLocked(path string) (toolconfig.Config, []string, error) {
 	cfg, err := toolconfig.Read(path)
 	if err == nil {
 		return cfg, nil, nil
@@ -141,7 +149,9 @@ func (s *Service) ToolsConfigPatchV2(patchJSON string) (map[string]interface{}, 
 		return nil, err
 	}
 	path := filepath.Join(root, "tools.json")
-	base, _, err := s.readToolsConfig(path)
+	toolsWriteMu.Lock()
+	defer toolsWriteMu.Unlock()
+	base, _, err := s.readToolsConfigLocked(path)
 	if err != nil {
 		return nil, err
 	}
@@ -201,6 +211,8 @@ func (s *Service) ToolsConfigSetSourceToken(sourceID, token string) error {
 		return err
 	}
 	path := filepath.Join(root, "tools.json")
+	toolsWriteMu.Lock()
+	defer toolsWriteMu.Unlock()
 	cfg, err := toolconfig.Read(path)
 	if err != nil {
 		return err
@@ -244,6 +256,8 @@ func (s *Service) ToolsConfigClearSourceToken(sourceID string) error {
 		return err
 	}
 	path := filepath.Join(root, "tools.json")
+	toolsWriteMu.Lock()
+	defer toolsWriteMu.Unlock()
 	cfg, err := toolconfig.Read(path)
 	if err != nil {
 		return err
@@ -363,6 +377,8 @@ func (s *Service) ToolsConfigOAuthFinish(sourceID, flowID string) (map[string]in
 		return nil, err
 	}
 	path := filepath.Join(root, "tools.json")
+	toolsWriteMu.Lock()
+	defer toolsWriteMu.Unlock()
 	cfg, err := toolconfig.Read(path)
 	if err != nil {
 		return nil, err
@@ -506,20 +522,41 @@ func (s *Service) refreshSourceToken(ctx context.Context, id string) (mcpauth.To
 	if sealed == "" || sealed == tok.AccessToken {
 		return mcpauth.Token{}, errors.New("当前平台不支持加密存储，已拒绝以明文落盘")
 	}
-	store["source-"+id] = sealed
+	var rotated string
 	if strings.TrimSpace(tok.RefreshToken) != "" {
-		sealedRefresh, err := s.deps.Seal(tok.RefreshToken, "CaDt-DataLens OAuth 刷新令牌："+id)
-		if err == nil && sealedRefresh != "" && sealedRefresh != tok.RefreshToken {
-			store["source-"+id+"-refresh"] = sealedRefresh
+		encrypted, err := s.deps.Seal(tok.RefreshToken, "CaDt-DataLens OAuth 刷新令牌："+id)
+		if err == nil && encrypted != "" && encrypted != tok.RefreshToken {
+			rotated = encrypted
 		}
+	}
+	// 相同来源在请求期间已被删除、换绑或重新授权时，不能写回旧结果。
+	toolsWriteMu.Lock()
+	defer toolsWriteMu.Unlock()
+	latest, err := toolconfig.Read(path)
+	if err != nil {
+		return mcpauth.Token{}, err
+	}
+	current, ok := latest.Sources[id]
+	if !ok || current.URL != src.URL || current.Transport != src.Transport || !reflect.DeepEqual(current.Auth, src.Auth) {
+		return mcpauth.Token{}, errors.New("工具来源已变更，请重新刷新")
+	}
+	latestStore, err := readKeyStore(s.keyStorePath())
+	if err != nil {
+		return mcpauth.Token{}, err
+	}
+	ref := "source-" + id
+	if latestStore[ref+"-refresh"] != sealedRefresh || latestStore[ref] != store[ref] {
+		return mcpauth.Token{}, errors.New("工具来源凭据已变更，请重新刷新")
+	}
+	cfg, src, store = latest, current, latestStore
+	store[ref] = sealed
+	if rotated != "" {
+		store[ref+"-refresh"] = rotated
 	}
 	if err := writeKeyStore(s.keyStorePath(), store); err != nil {
 		return mcpauth.Token{}, err
 	}
 	// 到期时间进配置（ResolveToken 的自动刷新按它判断）。
-	if src.Auth == nil {
-		src.Auth = &toolconfig.Auth{Kind: toolconfig.AuthOAuth}
-	}
 	src.Auth.ExpiresAt = tok.ExpiresAt
 	cfg.Sources[id] = src
 	if err := toolconfig.Write(path, cfg); err != nil {
@@ -541,14 +578,15 @@ func (s *Service) BridgeEnabled() (bool, error) {
 	return cfg.BridgeMailboxEnabled, nil
 }
 
-// bridgeToggleMu 开关的读-改-写互斥（进程内）：避免两个窗口同时翻转时互相覆盖。
-// toolconfig.Write 本身是原子落盘，这里再加一层串行化防「后写覆盖先写」。
-var bridgeToggleMu sync.Mutex
+// toolsWriteMu 保护所有进程内 tools.json 写入者（含 MCP、桥接、旧版留档等）的完整读改写。
+// 文件替换本身已原子化，但锁若只保护 Write，旧快照仍可能覆盖其他窗口刚改的字段。
+// OAuth 网络阶段不得持锁；提交前重新读取并校验相关来源，保留其他配置的最新内容。
+var toolsWriteMu sync.Mutex
 
 // BridgeSetEnabled 写 tools.json 的跨 harness 信箱开关。
 func (s *Service) BridgeSetEnabled(enabled bool) error {
-	bridgeToggleMu.Lock()
-	defer bridgeToggleMu.Unlock()
+	toolsWriteMu.Lock()
+	defer toolsWriteMu.Unlock()
 	root, err := s.root()
 	if err != nil {
 		return err

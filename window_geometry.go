@@ -12,8 +12,6 @@ package main
 
 import (
 	"datalens/internal/windowreg"
-	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -22,31 +20,20 @@ import (
 	"datalens/internal/windowgeom"
 )
 
-const (
-	// windowGeometrySaveDelay：拖拽/缩放停止后多久落盘（移动事件本身已有 50ms 防抖）。
-	windowGeometrySaveDelay = 500 * time.Millisecond
-)
-
 type windowGeometryManager struct {
 	reg   *windowreg.Registry[*application.WebviewWindow]
-	once  sync.Once
-	store *windowgeom.Store
-
-	mu    sync.Mutex
-	timer *time.Timer
-	dirty bool
+	state *windowgeom.Persistence
 }
 
-// stateStore 懒加载 window-state.json（应用数据目录不可用时退化为纯内存）。
-func (g *windowGeometryManager) stateStore() *windowgeom.Store {
-	g.once.Do(func() {
-		path := ""
-		if root := appDataRoot(); root != "" {
-			path = filepath.Join(root, "window-state.json")
-		}
-		g.store = windowgeom.Load(path)
-	})
-	return g.store
+func newWindowGeometryManager(reg *windowreg.Registry[*application.WebviewWindow]) *windowGeometryManager {
+	return &windowGeometryManager{
+		reg:   reg,
+		state: windowgeom.NewPersistence(func() string { return appDataChild("window-state.json") }, reportGeometryError),
+	}
+}
+
+func reportGeometryError(err error) {
+	writeAppLog("warn", "窗口几何落盘失败：%v", err)
 }
 
 // screenWorkAreas 返回当前显示器工作区（物理像素）与主屏工作区。
@@ -98,7 +85,7 @@ func (g *windowGeometryManager) initialGeometry(reg *windowreg.Registry[*applica
 		return windowgeom.Rect{}, false
 	}
 	areas, primary := screenWorkAreas()
-	saved, ok := g.stateStore().Get(key)
+	saved, ok := g.state.Get(key)
 	return windowgeom.ComputeInitial(windowgeom.InitialInput{
 		Saved: saved, HasSaved: ok, Cascade: cascade,
 		DefaultW: defaultW, DefaultH: defaultH, MinW: minW, MinH: minH,
@@ -135,7 +122,7 @@ func (g *windowGeometryManager) capture(st *windowState) {
 	var r windowgeom.Rect
 	if w.IsMaximised() {
 		// 最大化时的 Position/Size 是屏幕尺寸，不能当还原矩形；只置标记。
-		prev, ok := g.stateStore().Get(key)
+		prev, ok := g.state.Get(key)
 		if !ok || !prev.Valid() {
 			// 首次运行没移动过就最大化：按默认尺寸在主屏居中合成一条还原记录，
 			// 否则「未移动直接最大化」的偏好永远记不下来（审查 P2-3）。
@@ -143,8 +130,8 @@ func (g *windowGeometryManager) capture(st *windowState) {
 			if !primary.Valid() {
 				return
 			}
-			defW, defH, _, _ := windowSizesFor(spec.Mode)
-			r = windowgeom.Center(defW, defH, primary)
+			policy := windowreg.PolicyFor(spec.Mode)
+			r = windowgeom.Center(policy.Width, policy.Height, primary)
 		} else {
 			r = prev
 		}
@@ -157,48 +144,12 @@ func (g *windowGeometryManager) capture(st *windowState) {
 		}
 		r = windowgeom.Rect{X: x, Y: y, Width: width, Height: height}
 	}
-	if g.stateStore().Put(key, r) {
-		g.scheduleSave()
-	}
+	g.state.Put(key, r)
 }
 
-func (g *windowGeometryManager) scheduleSave() {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.dirty = true
-	if g.timer != nil {
-		g.timer.Stop()
-	}
-	g.timer = time.AfterFunc(windowGeometrySaveDelay, func() {
-		g.mu.Lock()
-		g.timer = nil
-		dirty := g.dirty
-		g.dirty = false
-		g.mu.Unlock()
-		if dirty {
-			g.save()
-		}
-	})
-}
-
-// flush 立即落盘（关窗/退出时调用）；没有变化时是空操作。
 func (g *windowGeometryManager) flush() {
-	g.mu.Lock()
-	if g.timer != nil {
-		g.timer.Stop()
-		g.timer = nil
-	}
-	dirty := g.dirty
-	g.dirty = false
-	g.mu.Unlock()
-	if dirty {
-		g.save()
-	}
-}
-
-func (g *windowGeometryManager) save() {
-	if err := g.stateStore().Save(); err != nil {
-		writeAppLog("warn", "窗口几何落盘失败：%v", err)
+	if err := g.state.Flush(); err != nil {
+		reportGeometryError(err)
 	}
 }
 

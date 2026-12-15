@@ -96,9 +96,7 @@ func (a *App) SetOpenMode(mode string) error {
 	if mode != "window" {
 		mode = "tab"
 	}
-	cfg := appconfig.Read()
-	cfg.OpenMode = mode
-	return appconfig.Save(cfg)
+	return appconfig.Update(func(c *appconfig.Config) { c.OpenMode = mode })
 }
 
 func (a *App) OpenNewWindow() error {

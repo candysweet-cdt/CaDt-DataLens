@@ -295,3 +295,33 @@ func TestOAuthDCRFallbackWhenNoCIMDMetadata(t *testing.T) {
 		t.Fatalf("DCR 应调一次注册：%d", srv.registerHits)
 	}
 }
+
+// 模拟网络请求结束、刷新结果尚未提交时，另一个窗口刚改了信箱开关。
+func TestRefreshPreservesConcurrentMailboxEdit(t *testing.T) {
+	srv := newFakeAS(t, true, false)
+	root := t.TempDir()
+	s := newOAuthService(t, root)
+	other := newService(t, root)
+	patch := "{\"sources\":{\"remote\":{\"transport\":\"http\",\"url\":\"" + srv.server.URL + "/mcp\",\"enabledTools\":[]}}}"
+	if _, err := s.ToolsConfigPatchV2(patch); err != nil {
+		t.Fatal(err)
+	}
+	runOAuthFlow(t, s, "remote")
+	seal := s.deps.Seal
+	edited := false
+	s.deps.Seal = func(plain, description string) (string, error) {
+		if !edited {
+			edited = true
+			if err := other.BridgeSetEnabled(true); err != nil {
+				return "", err
+			}
+		}
+		return seal(plain, description)
+	}
+	if _, err := s.ToolsConfigOAuthRefresh("remote"); err != nil {
+		t.Fatal(err)
+	}
+	if enabled, err := other.BridgeEnabled(); err != nil || !edited || !enabled {
+		t.Fatalf("lost mailbox edit: enabled=%v err=%v", enabled, err)
+	}
+}

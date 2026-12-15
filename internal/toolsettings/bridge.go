@@ -68,6 +68,8 @@ func (s *Service) ToolsConfigSetSourceEnvSecret(sourceID, envKey, value string) 
 		return err
 	}
 	path := filepath.Join(root, "tools.json")
+	toolsWriteMu.Lock()
+	defer toolsWriteMu.Unlock()
 	cfg, err := toolconfig.Read(path)
 	if err != nil {
 		return err
@@ -112,6 +114,8 @@ func (s *Service) ToolsConfigClearSourceEnvSecret(sourceID, envKey string) error
 		return err
 	}
 	path := filepath.Join(root, "tools.json")
+	toolsWriteMu.Lock()
+	defer toolsWriteMu.Unlock()
 	cfg, err := toolconfig.Read(path)
 	if err != nil {
 		return err
@@ -161,6 +165,8 @@ func (s *Service) ToolsConfigAddPreset(presetID, apiKey string, slots []string) 
 		return nil, err
 	}
 	path := filepath.Join(root, "tools.json")
+	toolsWriteMu.Lock()
+	defer toolsWriteMu.Unlock()
 	cfg, err := toolconfig.Read(path)
 	if err != nil {
 		return nil, err
@@ -240,6 +246,8 @@ func (s *Service) ToolsConfigSaveBridge(sourceID, content string) (map[string]in
 		return nil, err
 	}
 	path := filepath.Join(root, "tools.json")
+	toolsWriteMu.Lock()
+	defer toolsWriteMu.Unlock()
 	cfg, err := toolconfig.Read(path)
 	if err != nil {
 		return nil, err

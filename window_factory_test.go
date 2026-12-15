@@ -1,7 +1,7 @@
 package main
 
 // window_factory_test.go：建窗路径里不依赖 Wails/桌面的纯逻辑测试。
-// 目前只有外部拖放载荷收敛（window_factory.go 的 fileDropEventPayload，原 window_drop.go）。
+// 包括外部拖放载荷收敛与窗口策略到 Wails 参数的适配。
 //
 // 关注两件事：① 没有落点信息时不能凭空造 target（前端会因此误判成「编辑区打开」）；
 // ② 只透传 data-drop-* 属性——落点元素常常是 body 或整块面板，别的属性没有理由进 WebView。
@@ -9,6 +9,8 @@ package main
 import (
 	"reflect"
 	"testing"
+
+	"datalens/internal/windowgeom"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -92,5 +94,17 @@ func TestFileDropEventPayloadCopiesFilenames(t *testing.T) {
 	out, _ := got["filenames"].([]string)
 	if out[0] != `D:\a.txt` {
 		t.Fatalf("载荷应复制切片，不受调用方后续修改影响：%v", out)
+	}
+}
+
+func TestWindowModeOptionsAndBounds(t *testing.T) {
+	d := windowOptionsFor(windowSpec{Name: "debug", Mode: windowModeDebug}, windowgeom.Rect{}, false)
+	if !d.Windows.HiddenOnTaskbar || d.AlwaysOnTop || d.Width != 780 || d.Height != 460 {
+		t.Fatalf("debug options: %+v", d)
+	}
+	saved := windowgeom.Rect{X: 12, Y: 30, Width: 650, Height: 720}
+	m := windowOptionsFor(windowSpec{Name: "memo", Mode: windowModeMemo}, saved, true)
+	if !m.AlwaysOnTop || m.Windows.HiddenOnTaskbar || m.MinWidth != 300 || m.MinHeight != 360 || m.InitialPosition != application.WindowXY || m.X != saved.X || m.Y != saved.Y || m.Width != saved.Width || m.Height != saved.Height {
+		t.Fatalf("restored memo: %+v", m)
 	}
 }

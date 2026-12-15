@@ -447,11 +447,13 @@ func (a *App) wireServiceHooks() {
 }
 
 // pluginsConfigStore 把 config.json 适配成 plugins.ConfigStore：只投影插件关心的三项，
-// 写回时整份读取再覆盖（不动其他配置字段）。
+// 在与其他 config.json 写入者共用的 Update 中取投影并修改，禁用列表不能先在锁外合成。
 type pluginsConfigStore struct{}
 
 func (pluginsConfigStore) Load() plugins.Config {
-	cfg := appconfig.Read()
+	return pluginConfigFrom(appconfig.Read())
+}
+func pluginConfigFrom(cfg appconfig.Config) plugins.Config {
 	return plugins.Config{
 		PluginsPathMode: cfg.PluginsPathMode,
 		DisabledPlugins: cfg.DisabledPlugins,
@@ -459,12 +461,14 @@ func (pluginsConfigStore) Load() plugins.Config {
 	}
 }
 
-func (pluginsConfigStore) Save(p plugins.Config) error {
-	cfg := appconfig.Read()
-	cfg.PluginsPathMode = p.PluginsPathMode
-	cfg.DisabledPlugins = p.DisabledPlugins
-	cfg.DataSource = appconfig.NormalizeMarketSource(p.DataSource)
-	return appconfig.Save(cfg)
+func (pluginsConfigStore) Update(change func(*plugins.Config)) error {
+	return appconfig.Update(func(cfg *appconfig.Config) {
+		p := pluginConfigFrom(*cfg)
+		change(&p)
+		cfg.PluginsPathMode = p.PluginsPathMode
+		cfg.DisabledPlugins = p.DisabledPlugins
+		cfg.DataSource = appconfig.NormalizeMarketSource(p.DataSource)
+	})
 }
 
 // newSessionStore 按应用数据目录构造会话存储实例；目录不可用时返回 nil，

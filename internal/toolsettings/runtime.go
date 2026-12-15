@@ -147,6 +147,8 @@ func (r *Reader) MCPServersSave(mcpCfg mcp.MCPConfig) error {
 		return err
 	}
 	path := filepath.Join(root, "tools.json")
+	toolsWriteMu.Lock()
+	defer toolsWriteMu.Unlock()
 	cfg, err := toolconfig.Read(path)
 	if err != nil {
 		return err

@@ -2,7 +2,7 @@ package main
 
 // window_factory.go：一进程多窗口的窗口工厂与投递助手（P2）。
 //
-// 三种窗口：主窗口（可多个，按工作区复用）、AI 浮窗（单例）、调试控制台（单例）。
+// 九种窗口形态的尺寸及展示策略见 internal/windowreg.PolicyFor。
 // 所有窗口共用同一个 App 服务实例；窗口级状态经 windowState 归属（见 window_host.go）。
 
 import (
@@ -29,8 +29,8 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 		// 冷启动/新开主窗口：配置里开着就把本窗口的 mailbox 监听补上（§5.4）。
 		a.ensureBridgeOwner(spec.Name)
 	}
-	width, height, minWidth, minHeight := windowSizesFor(spec.Mode)
-	initialRect, hasInitialRect := a.geom.initialGeometry(a.winReg, spec, width, height, minWidth, minHeight)
+	policy := windowreg.PolicyFor(spec.Mode)
+	initialRect, hasInitialRect := a.geom.initialGeometry(a.winReg, spec, policy.Width, policy.Height, policy.MinWidth, policy.MinHeight)
 	st.SetInitialGeometry(initialRect, hasInitialRect)
 	win := wailsApp.Window.NewWithOptions(windowOptionsFor(spec, initialRect, hasInitialRect))
 	st.SetWindow(win)
@@ -120,80 +120,26 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 	return win
 }
 
-// windowSizesFor 返回窗口类型的默认尺寸与最小尺寸。
-func windowSizesFor(mode windowMode) (width, height, minWidth, minHeight int) {
-	switch mode {
-	case windowModeFloat:
-		return 560, 760, 360, 480
-	case windowModeDebug:
-		return 780, 460, 400, 300
-	case windowModeTerminal:
-		return 900, 600, 480, 320
-	case windowModeMemo:
-		// 便签窗：经典桌面便签的窄长形态，贴屏角落用。
-		return 400, 560, 300, 360
-	case windowModeMonitor:
-		// 会话监控窗：第二屏盯长任务的纵向时间线。
-		return 560, 780, 420, 480
-	case windowModeDiff:
-		return 980, 680, 680, 440
-	case windowModeLight:
-		// 轻量查看窗：一个文件一个窗，默认比主窗口小一号。
-		return 760, 600, 460, 380
-	case windowModePreview:
-		// 实时预览窗：纵向文档形态，适合摆在第二屏跟着写。
-		return 680, 800, 440, 440
-	default:
-		return 1280, 800, 720, 480
-	}
-}
-
 // windowOptionsFor 按窗口类型给出 v3 窗口参数。
 func windowOptionsFor(spec windowSpec, initialRect windowgeom.Rect, hasInitialRect bool) application.WebviewWindowOptions {
-	width, height, minWidth, minHeight := windowSizesFor(spec.Mode)
-	title := "CaDt-DataLens"
-	alwaysOnTop := false
-	hiddenOnTaskbar := false
-	switch spec.Mode {
-	case windowModeFloat:
-		title = "AI 助手 · CaDt-DataLens"
-		alwaysOnTop = true
-	case windowModeDebug:
-		title = "调试控制台 · CaDt-DataLens"
-		// 工具窗口不占任务栏/Alt+Tab：恢复走 quick-switch「窗口」层与 F12。
-		hiddenOnTaskbar = true
-	case windowModeTerminal:
-		title = "终端 · CaDt-DataLens"
-	case windowModeMemo:
-		title = "便签 · CaDt-DataLens"
-		// 桌面便签语义：贴在别的窗口之上（几何记忆与收起逻辑照常）。
-		alwaysOnTop = true
-	case windowModeMonitor:
-		title = "会话监控 · CaDt-DataLens"
-	case windowModeDiff:
-		title = "文件对比 · CaDt-DataLens"
-	case windowModeLight:
-		title = "查看 · CaDt-DataLens"
-	case windowModePreview:
-		title = "实时预览 · CaDt-DataLens"
-	}
+	policy := windowreg.PolicyFor(spec.Mode)
 	opts := application.WebviewWindowOptions{
 		Name:               spec.Name,
-		Title:              title,
-		Width:              width,
-		Height:             height,
-		MinWidth:           minWidth,
-		MinHeight:          minHeight,
+		Title:              policy.Title,
+		Width:              policy.Width,
+		Height:             policy.Height,
+		MinWidth:           policy.MinWidth,
+		MinHeight:          policy.MinHeight,
 		Frameless:          true,
 		Hidden:             true,
-		AlwaysOnTop:        alwaysOnTop,
+		AlwaysOnTop:        policy.AlwaysOnTop,
 		BackgroundColour:   application.NewRGB(30, 31, 36),
 		URL:                "/",
 		EnableFileDrop:     true,
 		ZoomControlEnabled: false,
 		Zoom:               1.0,
 	}
-	if hiddenOnTaskbar {
+	if policy.HiddenOnTaskbar {
 		// Windows 的任务栏隐藏在嵌套选项里（options.Windows.HiddenOnTaskbar）。
 		opts.Windows = application.WindowsWindow{HiddenOnTaskbar: true}
 	}
@@ -222,9 +168,9 @@ func (a *App) windowReady(st *windowState) {
 	if rect, ok := st.TakeInitialGeometry(); ok {
 		// 首个窗口创建于 Run 之前，v3 那时还没枚举显示器；这里按当前屏幕布局
 		// 再收敛一次（窗口仍隐藏，用户看不到跳动）。后续导航重载不重复应用。
-		_, _, minW, minH := windowSizesFor(spec.Mode)
+		policy := windowreg.PolicyFor(spec.Mode)
 		areas, primary := screenWorkAreas()
-		rect = windowgeom.Normalize(rect, minW, minH, areas, primary)
+		rect = windowgeom.Normalize(rect, policy.MinWidth, policy.MinHeight, areas, primary)
 		win.SetPosition(rect.X, rect.Y)
 		win.SetSize(rect.Width, rect.Height)
 		maximised = rect.Maximised

@@ -13,36 +13,12 @@ package main
 
 import (
 	"context"
-	"strings"
 
 	"datalens/internal/appdata"
 	"datalens/internal/appservices"
 	"datalens/internal/memo"
 	"datalens/internal/watch"
 )
-
-// wireResourceWatch 接资源目录监听：ai-session 变更异步标脏派生索引
-// （MarkDirty 走 SQLite，回调必须快，所以丢 goroutine）。
-//
-// 标脏打到 App 持有的索引实例上，包级 init 里拿不到 a.sessionIndex，因此接线放在这里。
-func (a *App) wireResourceWatch() {
-	a.resources.OnEvent = func(kind, key string, paths []string, overflow bool) {
-		if kind != "ai-session" {
-			return
-		}
-		if overflow || len(paths) == 0 {
-			go a.sessionIndex.MarkDirty(key)
-			return
-		}
-		for _, path := range paths {
-			norm := strings.ToLower(strings.ReplaceAll(path, "\\", "/"))
-			if strings.HasSuffix(norm, "session.v1.jsonl") || strings.HasSuffix(norm, "meta.json") {
-				go a.sessionIndex.MarkDirty(key)
-				return
-			}
-		}
-	}
-}
 
 // ==================== 插件后台服务（原 appservices_app.go）====================
 // 引擎只负责声明服务的启停/健康/日志，声明本身由前端插件在加载完成后 Sync 推送。
@@ -181,14 +157,11 @@ func (a *App) releaseWindowOwnedState(owner string) {
 	if n := watch.ReleaseWipeguardRoots(a.Watcher, owner); n > 0 {
 		writeAppLog("info", "窗口关闭摘除 wipe-guard 多根监听：%s ×%d", owner, n)
 	}
+	if a.bridgeBox != nil {
+		a.bridgeBox.ReleaseOwner(owner)
+	}
 	if n := a.resources.UnwatchByOwner(owner); n > 0 {
 		writeAppLog("info", "窗口关闭摘除资源监听：%s ×%d", owner, n)
-	}
-	if a.bridgeBox != nil {
-		// 跨 harness 信箱按 owner 收敛：最后一个持监听的窗口关掉才真正停（§5.6）。
-		if err := a.bridgeBox.SetEnabled(false, owner); err != nil {
-			writeAppLog("warn", "窗口关闭停用跨 harness 信箱失败：%s（%v）", owner, err)
-		}
 	}
 	memo.ReleaseLeaseByOwner(owner)
 	// 回合租约：窗口带着运行中的回合关掉时释放，别的窗口可按交接协议接管

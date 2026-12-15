@@ -1,7 +1,7 @@
 // appconfig：应用配置文件（config.json，打开方式 / 插件目录 / 开发者模式 / 数据源）读写。
 //
 // Read 是「宽容读」：文件缺失、JSON 损坏、字段取值非法一律回落默认值，不向调用方抛错，
-// 保证坏配置不会让应用起不来。Save 是整体覆盖写（非原子），只由设置页在用户确认后调用。
+// 保证坏配置不会让应用起不来。设置变更一律通过 Update 读改写，避免不同窗口用旧快照覆盖彼此。
 package appconfig
 
 import (
@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"datalens/internal/appdata"
 	"datalens/internal/atomfile"
@@ -96,18 +97,27 @@ func Path() string {
 
 // Read 读取配置并归一化；文件缺失或损坏时返回默认值。
 func Read() Config {
+	cfg, _ := readConfig()
+	return cfg
+}
+
+// 读配置允许回落默认值；更新时除了首次创建外，不能把暂时不可读或损坏的原文件覆盖掉。
+func readConfig() (Config, error) {
 	cfg := Default()
 	path := Path()
 	if path == "" {
-		return cfg
+		return cfg, fmt.Errorf("无法定位配置目录")
 	}
 	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return cfg, nil
+	}
 	if err != nil {
-		return cfg
+		return cfg, err
 	}
 	var stored Config
-	if json.Unmarshal(raw, &stored) != nil {
-		return cfg
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return cfg, err
 	}
 	// openMode 只支持 tab：「一个文件一个窗口」在 v3 一进程多窗口下会造成同工作区
 	// 双开（会话/监听/租约按单打开语义设计），用户裁定禁用。
@@ -125,11 +135,31 @@ func Read() Config {
 	// 守卫配置原样透传（语义归 internal/gitguard 判）。不透传的话，设置页任何一次
 	// 「整份读回再写回」都会把用户手写的 gitGuard 静默抹掉。
 	cfg.GitGuard = stored.GitGuard
-	return cfg
+	return cfg, nil
 }
 
-// Save 整体覆盖写回配置（先建目录；os.WriteFile 直接覆盖，非临时文件+改名）。
+var writeMu sync.Mutex
+
+// Update 串行化进程内 config.json 所有字段的读改写。change 只修改当前快照，不执行 I/O 或重入。
+func Update(change func(*Config)) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	cfg, err := readConfig()
+	if err != nil {
+		return err
+	}
+	change(&cfg)
+	return saveLocked(cfg)
+}
+
+// Save 显式替换整份配置；持有旧快照的调用方须改用 Update。
 func Save(cfg Config) error {
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	return saveLocked(cfg)
+}
+
+func saveLocked(cfg Config) error {
 	path := Path()
 	if path == "" {
 		return fmt.Errorf("无法定位配置目录")
@@ -158,7 +188,5 @@ func CloseAction() string {
 
 // SaveCloseAction 只改关闭行为，其余字段按当前磁盘值原样带过去再整份写回。
 func SaveCloseAction(action string) error {
-	cfg := Read()
-	cfg.CloseAction = NormalizeCloseAction(action)
-	return Save(cfg)
+	return Update(func(c *Config) { c.CloseAction = NormalizeCloseAction(action) })
 }

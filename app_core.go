@@ -151,6 +151,7 @@ type (
 	gitguardService      = gitguard.Service
 	agentService         = agentcli.Service
 	aiTimerService       = aitimer.Service
+	startupBindings      = windowreg.StartupBindings
 )
 
 // ===== App 结构与构造 =====
@@ -225,14 +226,14 @@ type App struct {
 	*wipeguardBindings                                                     // 工作区破坏防护（internal/wipeguard）
 	*aiScheduleBindings                                                    // AI 定时任务绑定面（internal/aischedule），提升方法即 AISchedule* 绑定
 	*gitguardService                                                       // AI 起进程前的 Git 守卫（internal/gitguard），提升方法即 GitGuardCheck 绑定
-	reuseSeq               atomic.Uint64                                   // 会话复用请求序号
-	reuseWaiters           sync.Map                                        // reqId -> chan string
+	windowReuse            windowreg.ReuseRequests                         // 会话复用请求与回执，按 App 隔离
 	winReg                 *windowreg.Registry[*application.WebviewWindow] // 进程内窗口集合
+	*startupBindings                                                       // 窗口启动项查询；调用窗口由根上下文定位
 	geom                   *windowGeometryManager                          // 窗口几何采集/落盘（随 App 走）
 
 	notifyDeps    notify.Deps             // 系统通知依赖（启动登记在 startup 用）
 	resources     *watch.ResourceWatcher  // 资源目录监听（memo / ai-session 共用）
-	bridgeMu      sync.Mutex              // 同一 App 内串行化信箱配置、监听注册与失败回滚
+	settingsMu    sync.Mutex              // 串行配对配置写入和运行态更新；UI 操作在锁外执行
 	bridgeBox     *bridgembox.Service     // 跨 harness 消息信箱引擎（internal/bridgembox，绑定面在 bridge_app.go）
 	storage       *storage.Service        // 存储与清理引擎（组合根装配，Bindings 只做转发）
 	wipeGuard     *wipeguard.Service      // 工作区破坏防护引擎（同上）
@@ -256,11 +257,9 @@ type App struct {
 	servicesStarted atomic.Bool // 应用级服务是否已启动（替代原包级 sync.Once）
 	// --quit 优雅退出（外部重建脚本 / 工具）：各窗口结算 AI 回合后 ack，收齐或超时才退出。
 	// 状态见 window_close.go 的 beginGracefulQuit。
-	gracefulQuitStarted atomic.Bool
-	gracefulAcksMu      sync.Mutex
-	gracefulAcks        map[string]bool
-	tray                *tray.Tray
-	trayHintShown       bool
+	gracefulQuit  windowreg.GracefulQuit
+	tray          *tray.Tray
+	trayHintShown bool
 }
 
 // FileData 兼容别名（实现已下沉 internal/fileio）。
@@ -369,6 +368,7 @@ func NewApp() *App {
 		ReadSources:    toolRunner.MCPServers,
 		DesktopSchema:  engine.DesktopWorkerSchema,
 		DesktopOverlay: engine.StartDesktopOverlay,
+		DesktopHotkey:  mcp.StartDesktopHotkey,
 		WriteSources:   toolRunner.MCPServersSave,
 		// 远程来源的 Bearer 令牌：dpapi: 引用 → tool-keys.json 解密（与内置提供方同一条链）。
 		ResolveToken: toolRunner.ResolveToken,
@@ -501,10 +501,12 @@ func NewApp() *App {
 	// 跨 harness 消息信箱：目录监听复用上面的 resources（按窗口 owner 各注册一条），
 	// 落盘真源在 external-tools.json 的 bridgeMailboxEnabled，由 bridge_app.go 的绑定切开关。
 	a.bridgeBox = bridgembox.New(bridgembox.Config{
-		Root:    appdata.Root(),
-		Watcher: a.resources,
-		Emit:    emitBridgeWake,
-		Logf:    writeAppLog,
+		Root:       appdata.Root(),
+		Watcher:    a.resources,
+		Settings:   toolSvc,
+		OwnerAlive: func(name string) bool { return winReg.Get(name) != nil },
+		Emit:       emitBridgeWake,
+		Logf:       writeAppLog,
 	})
 	transport := aitransport.New(aitransport.Deps{
 		Logf:           writeAppLog,
@@ -526,18 +528,19 @@ func NewApp() *App {
 		},
 	})
 	a.winReg = winReg
-	a.geom = &windowGeometryManager{reg: winReg}
+	a.startupBindings = windowreg.NewStartupBindings(winReg, stateForCaller)
+	a.geom = newWindowGeometryManager(winReg)
 	a.notifyDeps = notifyDeps
 	toastActivation = a.onToastActivation
 	a.stewardService = steward.New(steward.Deps{Root: appDataRoot, Config: aiconfig.Read, Owner: callerWindowName, Transport: transport,
 		RecordUsage: usagestats.Record,
-		Warn: func(message string) { writeAppLog("warn", "%s", message) },
+		Warn:        func(message string) { writeAppLog("warn", "%s", message) },
 	})
 	stewardHost = a.stewardService
 	a.pluginsBindings = newPluginsBindings(a.Manager)
 	a.storageBindings = storage.NewBindings(a.storage)
 	a.wipeguardBindings = wipeguard.NewBindings(a.wipeGuard)
-	a.wireResourceWatch()
+	a.resources.OnEvent = a.sessionIndex.ResourceChanged
 	a.wireServiceHooks()
 	return a
 }
@@ -547,7 +550,9 @@ func NewApp() *App {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	// 关闭行为（点 X 退出还是最小化到托盘）：配置在 config.json，前端设置页只负责推过来。
+	a.settingsMu.Lock()
 	a.closeAction = appconfig.CloseAction()
+	a.settingsMu.Unlock()
 	if a.convert != nil {
 		a.waitConvertTimeout()
 		return
@@ -737,67 +742,6 @@ func (a *App) onToastActivation(payload string) {
 			emitWindowEventTo(st.Window(), "ai-notify-activate", payload)
 		}
 	}
-}
-
-// ===== 启动项消费 =====
-// ConsumeStartupSettings 返回该窗口启动时携带的设置页并清空（供前端启动后打开）。
-func (a *App) ConsumeStartupSettings(ctx context.Context) string {
-	st := stateForCaller(a.winReg, ctx)
-	if st == nil {
-		return ""
-	}
-	return st.TakeSettingsPane()
-}
-
-// GetStartupAISession 返回该窗口启动时要打开的 AI 会话 id（软切换新窗口使用）。
-func (a *App) GetStartupAISession(ctx context.Context) string {
-	if st := stateForCaller(a.winReg, ctx); st != nil {
-		return st.Startup().SessionID
-	}
-	return ""
-}
-
-// GetStartupMemoLocator 返回该窗口启动时要跳转的便签定位点（cadt-memo://scope/kind/id）。
-func (a *App) GetStartupMemoLocator(ctx context.Context) string {
-	if st := stateForCaller(a.winReg, ctx); st != nil {
-		return st.Startup().MemoLocator
-	}
-	return ""
-}
-
-// GetWindowHarness 报告调用方窗口是否由 --harness 启动（不恢复上次工作区、根由会话自己绑定）。
-// 前端据此置 window.__harnessWindow（scopeRootOf 的第 3 步），无窗口上下文回 false。
-func (a *App) GetWindowHarness(ctx context.Context) bool {
-	if st := stateForCaller(a.winReg, ctx); st != nil {
-		return st.Startup().Harness
-	}
-	return false
-}
-
-func (a *App) GetStartupTargets(ctx context.Context) []launchargs.OpenTarget {
-	st := stateForCaller(a.winReg, ctx)
-	if st == nil {
-		return []launchargs.OpenTarget{}
-	}
-	targets := st.Startup().Targets
-	if len(targets) == 0 {
-		return launchargs.StartupCwdTarget()
-	}
-	return targets
-}
-
-// ===== 命令行参数读取 =====
-func (a *App) GetStartupFiles(ctx context.Context) []string {
-	st := stateForCaller(a.winReg, ctx)
-	if st == nil {
-		return []string{}
-	}
-	targets := st.Startup().Targets
-	files := make([]string, 0, len(targets))
-	for _, target := range targets {
-		files = append(files, target.Path)
-	}
-	return files
 }
 
 // hasArg 判断启动参数里是否带有某个开关（独立窗口/调试控制台等）。

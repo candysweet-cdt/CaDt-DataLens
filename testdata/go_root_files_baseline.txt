@@ -31,7 +31,6 @@ git_app_test.go	⑤守卫测试：Git 回滚浅集成（临时仓库）
 host.go	②宿主接线：Wails 运行时兼容层 + 事件归属投递 + 各引擎 Deps 注入
 main.go	①应用核心：进程入口（埋点 / 第二实例转发 / CLI 分流）
 mcp_samples_test.go	⑤守卫测试：内置 MCP 示例自愈钩子接线
-patch_test.go	⑤守卫测试：补丁 App 层集成（参数整理与副作用）
 platform_other.go	④平台 glue：非 Windows 宿主桩，对应 platform_windows.go
 platform_windows.go	④平台 glue：依赖 Wails 窗口对象 / Win32 的宿主 glue
 plugins_app_test.go	⑤守卫测试：插件配置钩子 ↔ config.json 接线
@@ -45,5 +44,4 @@ window_factory.go	③窗口宿主：一进程多窗口的建窗工厂与投递�
 window_factory_test.go	⑤守卫测试：外部拖放载荷收敛
 window_geometry.go	③窗口宿主：窗口位置/尺寸记忆
 window_host.go	③窗口宿主：窗口注册表接线与跨窗口会话投递绑定
-window_ime_focus_windows_test.go	⑤守卫测试：激活后是否重送焦点的判定
 wipeguard_watch_test.go	⑤守卫测试：wipe-guard 多根监听与账本的绑定面

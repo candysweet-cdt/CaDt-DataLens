@@ -30,17 +30,7 @@ func (a *App) ensureBridgeOwner(owner string) {
 	if a.bridgeBox == nil || owner == "" {
 		return
 	}
-	a.bridgeMu.Lock()
-	defer a.bridgeMu.Unlock()
-	enabled, err := a.toolsettingsService.BridgeEnabled()
-	if err != nil {
-		writeAppLog("warn", "读取跨 harness 信箱开关失败：%v", err)
-		return
-	}
-	if !enabled {
-		return
-	}
-	if err := a.bridgeBox.SetEnabled(true, owner); err != nil {
+	if err := a.bridgeBox.RestoreOwner(owner); err != nil {
 		writeAppLog("warn", "启用跨 harness 信箱失败（%s）：%v", owner, err)
 	}
 }
@@ -70,32 +60,10 @@ func (a *App) BridgeOutbound(participant, content, replyTo, fromSession string) 
 	return a.bridgeBox.Outbound(participant, content, replyTo, fromSession)
 }
 
-// BridgeSetEnabled 切开关：先落盘（真源 tools.json 的 bridgeMailboxEnabled，v3），
-// 再切本窗口的监听与扫描。落盘成功但监听注册失败时回滚落盘，
-// 避免「配置说开着、实际不工作」。
+// BridgeSetEnabled 必须显式保留带调用方上下文的根绑定，不能暴露嵌入服务的同名配置写入口。
 func (a *App) BridgeSetEnabled(ctx context.Context, enabled bool) error {
 	if a.bridgeBox == nil {
 		return errors.New("跨 harness 信箱未初始化")
 	}
-	owner := callerWindowName(ctx)
-	a.bridgeMu.Lock()
-	defer a.bridgeMu.Unlock()
-	previous, err := a.toolsettingsService.BridgeEnabled()
-	if err != nil {
-		return err
-	}
-	if previous == enabled {
-		// 另一窗口可能已开启全局开关；本窗口仍须注册，失败不能反转配置。
-		return a.bridgeBox.SetEnabled(enabled, owner)
-	}
-	if err := a.toolsettingsService.BridgeSetEnabled(enabled); err != nil {
-		return err
-	}
-	if err := a.bridgeBox.SetEnabled(enabled, owner); err != nil {
-		if rerr := a.toolsettingsService.BridgeSetEnabled(previous); rerr != nil {
-			writeAppLog("warn", "回滚跨 harness 信箱开关失败：%v", rerr)
-		}
-		return err
-	}
-	return nil
+	return a.bridgeBox.Toggle(callerWindowName(ctx), enabled)
 }

@@ -6,7 +6,6 @@ package main
 
 import (
 	"context"
-	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -36,6 +35,8 @@ func shouldHideOnClose(action string, portable bool, force, quitRequested, shutt
 
 // GetCloseAction 返回当前关闭行为（exit / tray），设置页用它回显。
 func (a *App) GetCloseAction() string {
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
 	if a.closeAction == "" {
 		return appconfig.CloseActionExit
 	}
@@ -45,10 +46,15 @@ func (a *App) GetCloseAction() string {
 // SetCloseAction 设置关闭行为并落盘（config.json），下次启动沿用。
 func (a *App) SetCloseAction(action string) error {
 	normalized := appconfig.NormalizeCloseAction(action)
-	if err := appconfig.SaveCloseAction(normalized); err != nil {
+	a.settingsMu.Lock()
+	err := appconfig.SaveCloseAction(normalized)
+	if err == nil {
+		a.closeAction = normalized
+	}
+	a.settingsMu.Unlock()
+	if err != nil {
 		return err
 	}
-	a.closeAction = normalized
 	// 改回「直接退出」时若托盘图标还挂着（理论上窗口可见时不会），顺手撤掉
 	if normalized != appconfig.CloseActionTray && a.tray != nil {
 		a.tray.Hide()
@@ -82,10 +88,11 @@ func (a *App) beforeCloseWindow(st *windowState) bool {
 		return false
 	}
 	isMain := st.Startup().Mode == windowModeMain
+	closeAction := a.GetCloseAction()
 	// 设置里选了「最小化到托盘」：点 X 只是把窗口藏起来，进程与后台任务全部照旧跑。
 	// 主窗口共用托盘图标，恢复时一起找回。
 	if a.convert == nil && !agentcli.Active(a.agentService) && isMain && traySupported() &&
-		shouldHideOnClose(a.closeAction, true, st.ForceClosed(), a.quitRequested.Load(), systemShuttingDown()) {
+		shouldHideOnClose(closeAction, true, st.ForceClosed(), a.quitRequested.Load(), systemShuttingDown()) {
 		setMainWindow(st.Window())
 		a.hideToTray(st.Window())
 		return true
@@ -93,7 +100,7 @@ func (a *App) beforeCloseWindow(st *windowState) bool {
 	// 设置里选了「每次询问」（默认值）：点 X 弹三选一确认框（取消 / 退出应用 / 最小化到托盘）。
 	// 仅主窗口参与；非 Windows 无托盘能力时回落下面的 exit 逻辑（避免「最小化到托盘」藏了找不回）。
 	// 系统关机 / 显式退出 / 强制关闭时不能弹框卡住，直接走下面的放行分支。
-	if a.convert == nil && !agentcli.Active(a.agentService) && isMain && traySupported() && a.closeAction == appconfig.CloseActionAsk &&
+	if a.convert == nil && !agentcli.Active(a.agentService) && isMain && traySupported() && closeAction == appconfig.CloseActionAsk &&
 		!st.ForceClosed() && !a.quitRequested.Load() && !systemShuttingDown() {
 		if w := st.Window(); w != nil {
 			// 风险快照按「退出应用」口径（弹窗的「退出应用」走 ForceQuitAll，带走全部窗口与进程级任务）。
@@ -264,31 +271,23 @@ func (a *App) beginGracefulQuit() {
 	if a.ctx == nil {
 		return
 	}
-	if !a.gracefulQuitStarted.CompareAndSwap(false, true) {
+	targets := a.winReg.List()
+	names := make([]string, 0, len(targets))
+	for _, st := range targets {
+		names = append(names, st.Name())
+	}
+	if !a.gracefulQuit.Begin(names) {
 		return // 重复 --quit：退出已在路上
 	}
-	targets := a.winReg.List()
-	if len(targets) == 0 {
+	if len(names) == 0 {
 		a.ForceQuitAll()
 		return
 	}
-	a.gracefulAcksMu.Lock()
-	a.gracefulAcks = make(map[string]bool, len(targets))
-	for _, st := range targets {
-		a.gracefulAcks[st.Name()] = false
-	}
-	a.gracefulAcksMu.Unlock()
 	emitAppEvent("app-graceful-quit")
 	// 结算通常 1-2 秒（stopGeneration 的兜底 finishStream 在 1.2s 定时器上）；
 	// 超时兜底：某个窗口 JS 卡死也保证进程最终退出。
 	go func() {
-		deadline := time.Now().Add(6 * time.Second)
-		for time.Now().Before(deadline) {
-			if a.gracefulAllAcked() {
-				break
-			}
-			time.Sleep(150 * time.Millisecond)
-		}
+		a.gracefulQuit.Wait()
 		a.ForceQuitAll()
 	}()
 }
@@ -296,29 +295,7 @@ func (a *App) beginGracefulQuit() {
 // AppGracefulQuitAck 前端窗口结算完成后的确认（app-graceful-quit 处理器收尾时调用）；
 // 按窗口名去重，重复 ack 无害。
 func (a *App) AppGracefulQuitAck(ctx context.Context) {
-	name := callerWindowName(ctx)
-	if name == "" {
-		return
-	}
-	a.gracefulAcksMu.Lock()
-	if a.gracefulAcks != nil {
-		a.gracefulAcks[name] = true
-	}
-	a.gracefulAcksMu.Unlock()
-}
-
-func (a *App) gracefulAllAcked() bool {
-	a.gracefulAcksMu.Lock()
-	defer a.gracefulAcksMu.Unlock()
-	if len(a.gracefulAcks) == 0 {
-		return true
-	}
-	for _, ok := range a.gracefulAcks {
-		if !ok {
-			return false
-		}
-	}
-	return true
+	a.gracefulQuit.Ack(callerWindowName(ctx))
 }
 
 // hideWindowsBeforeTeardown 退出收尾前先把全部窗口从屏幕上摘掉。
@@ -349,6 +326,9 @@ func (a *App) teardownAppServices() {
 	// 应用级服务按启动的逆序收口（表在 app_lifecycle.go：MCP 子进程先关，
 	// 编排引擎最后停）。此前这里是手写的五行，与启动侧各写各的。
 	a.stopAppServices()
+	if a.bridgeBox != nil {
+		a.bridgeBox.Close()
+	}
 	a.Watcher.UnwatchAll() // 全部工作区监听槽（按窗口键控，退出时统一收口）
 }
 

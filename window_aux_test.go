@@ -4,6 +4,7 @@ package main
 // 随 terminal_window.go 合并进 window_aux.go 后归到这里）。
 
 import (
+	"context"
 	"testing"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -25,7 +26,8 @@ func TestPopOutTerminalValidation(t *testing.T) {
 
 // GetStartupTermID：非终端窗口（含无窗口上下文回退主窗口）一律空串。
 func TestGetStartupTermIDDefaultsEmpty(t *testing.T) {
-	app := &App{winReg: windowreg.New[*application.WebviewWindow]()}
+	t.Setenv("AppData", t.TempDir())
+	app := NewApp()
 	if got := app.GetStartupTermID(nil); got != "" {
 		t.Fatalf("GetStartupTermID(nil) = %q, want empty", got)
 	}
@@ -33,8 +35,29 @@ func TestGetStartupTermIDDefaultsEmpty(t *testing.T) {
 
 // GetAuxWindowKind：无窗口上下文时回退主窗口，非辅助窗返回空串。
 func TestGetAuxWindowKindDefaultsEmpty(t *testing.T) {
-	app := &App{winReg: windowreg.New[*application.WebviewWindow]()}
+	t.Setenv("AppData", t.TempDir())
+	app := NewApp()
 	if got := app.GetAuxWindowKind(nil); got != "" {
 		t.Fatalf("GetAuxWindowKind(nil) = %q, want empty", got)
+	}
+}
+
+// 真实 Wails 调用上下文，不启动 GUI、导航或事件循环。
+func TestStartupCallerRouting(t *testing.T) {
+	t.Setenv("AppData", t.TempDir())
+	app := NewApp()
+	app.winReg.Add(windowSpec{Name: "main", Mode: windowModeMain, SessionID: "primary", SettingsPane: "models"})
+	app.winReg.Add(windowSpec{Name: "monitor", Mode: windowModeMonitor, SessionID: "secondary", SettingsPane: "tools", Origin: "main"})
+	w := application.NewWindow(application.WebviewWindowOptions{Name: "monitor"})
+	ctx := context.WithValue(context.Background(), application.WindowKey, w)
+	if app.GetStartupAISession(ctx) != "secondary" || app.GetAuxWindowKind(ctx) != "monitor" || app.ConsumeStartupSettings(ctx) != "tools" {
+		t.Fatal("monitor lost its startup context")
+	}
+	if app.GetStartupAISession(nil) != "primary" || app.GetStartupMonitorSession(nil) != nil || app.ConsumeStartupSettings(nil) != "models" {
+		t.Fatal("primary window was affected by monitor")
+	}
+	app.winReg.Remove("monitor")
+	if app.GetStartupAISession(ctx) != "primary" || app.ConsumeStartupSettings(ctx) != "" {
+		t.Fatal("closed caller did not fall back to primary")
 	}
 }

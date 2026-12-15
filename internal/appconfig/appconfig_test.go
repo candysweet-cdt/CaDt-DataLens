@@ -122,3 +122,20 @@ func TestCloseActionIgnoresBrokenStorage(t *testing.T) {
 		t.Fatalf("坏配置必须回落默认值（ask），得到 %q", got)
 	}
 }
+
+func TestUpdatePreservesUnreadableConfig(t *testing.T) {
+	t.Setenv("AppData", t.TempDir())
+	if err := os.MkdirAll(filepath.Dir(Path()), 0755); err != nil {
+		t.Fatal(err)
+	}
+	bad := "{"
+	if err := os.WriteFile(Path(), []byte(bad), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveCloseAction("tray"); err == nil {
+		t.Fatal("bad config silently overwritten")
+	}
+	if b, err := os.ReadFile(Path()); err != nil || string(b) != bad {
+		t.Fatalf("bad config lost: %q %v", b, err)
+	}
+}

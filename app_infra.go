@@ -144,12 +144,15 @@ func (a *App) GetDeveloperMode() bool {
 }
 
 func (a *App) SetDeveloperMode(enabled bool) error {
-	cfg := appconfig.Read()
-	cfg.DeveloperMode = enabled
-	if err := appconfig.Save(cfg); err != nil {
+	a.settingsMu.Lock()
+	err := appconfig.Update(func(c *appconfig.Config) { c.DeveloperMode = enabled })
+	if err == nil {
+		applog.SetDevMode(enabled)
+	}
+	a.settingsMu.Unlock()
+	if err != nil {
 		return err
 	}
-	applog.SetDevMode(enabled)
 	writeAppLog("info", "开发者模式：%s", applog.OnOff(enabled))
 	return nil
 }

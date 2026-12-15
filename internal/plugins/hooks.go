@@ -17,10 +17,10 @@ type Config struct {
 	DataSource string
 }
 
-// ConfigStore 是配置读写口。Load 返回当前配置，Save 整份写回。
+// ConfigStore 是配置读写口；Update 在宿主的读改写临界区内接收最新插件字段。
 type ConfigStore interface {
 	Load() Config
-	Save(Config) error
+	Update(func(*Config)) error
 }
 
 // Deps 是宿主注入的引擎依赖。四个都可以为空：
@@ -55,11 +55,11 @@ func (pm *Manager) config() Config {
 	return pm.deps.Config.Load()
 }
 
-func (pm *Manager) saveConfig(c Config) error {
+func (pm *Manager) updateConfig(change func(*Config)) error {
 	if pm.deps.Config == nil {
 		return nil
 	}
-	return pm.deps.Config.Save(c)
+	return pm.deps.Config.Update(change)
 }
 
 func (pm *Manager) currentPathMode() string {
@@ -76,15 +76,7 @@ func (pm *Manager) disabledPluginList() []string {
 
 // savePathMode 只改目录模式，其余字段按读到的现值回写（整份存盘不丢其他配置）。
 func (pm *Manager) savePathMode(mode string) error {
-	c := pm.config()
-	c.PluginsPathMode = mode
-	return pm.saveConfig(c)
-}
-
-func (pm *Manager) saveDisabledPlugins(ids []string) error {
-	c := pm.config()
-	c.DisabledPlugins = ids
-	return pm.saveConfig(c)
+	return pm.updateConfig(func(c *Config) { c.PluginsPathMode = mode })
 }
 
 func (pm *Manager) currentMarketSource() string {
@@ -92,9 +84,7 @@ func (pm *Manager) currentMarketSource() string {
 }
 
 func (pm *Manager) saveMarketSource(source string) error {
-	c := pm.config()
-	c.DataSource = normalizeMarketSource(source)
-	return pm.saveConfig(c)
+	return pm.updateConfig(func(c *Config) { c.DataSource = normalizeMarketSource(source) })
 }
 
 // beginBulkMutate 打开静默门，返回收尾函数（钩子未注入时是空操作）。

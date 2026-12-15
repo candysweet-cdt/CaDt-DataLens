@@ -1262,42 +1262,46 @@ func (pm *Manager) DeletePlugin(id string) error {
 		return err
 	}
 	done()
-	disabled := pm.disabledPluginList()
-	kept := make([]string, 0, len(disabled))
-	for _, item := range disabled {
-		if item != id {
-			kept = append(kept, item)
+	return pm.updateConfig(func(c *Config) {
+		disabled := c.DisabledPlugins
+		kept := make([]string, 0, len(disabled))
+		for _, item := range disabled {
+			if item != id {
+				kept = append(kept, item)
+			}
 		}
-	}
-	return pm.saveDisabledPlugins(kept)
+		c.DisabledPlugins = kept
+	})
 }
 
 func (pm *Manager) SetPluginEnabled(id string, enabled bool) error {
 	if !pluginIdPattern.MatchString(strings.TrimSpace(id)) {
 		return fmt.Errorf("插件 id 无效：%q", id)
 	}
-	disabled := pm.disabledPluginList()
-	set := map[string]bool{}
-	for _, item := range disabled {
-		set[item] = true
-	}
-	if enabled {
-		delete(set, id)
-	} else {
-		set[id] = true
-	}
-	kept := make([]string, 0, len(set))
-	for _, item := range disabled {
-		if set[item] {
-			kept = append(kept, item)
-			delete(set, item)
+	return pm.updateConfig(func(c *Config) {
+		disabled := c.DisabledPlugins
+		set := map[string]bool{}
+		for _, item := range disabled {
+			set[item] = true
 		}
-	}
-	for item := range set {
-		kept = append(kept, item)
-	}
-	sort.Strings(kept)
-	return pm.saveDisabledPlugins(kept)
+		if enabled {
+			delete(set, id)
+		} else {
+			set[id] = true
+		}
+		kept := make([]string, 0, len(set))
+		for _, item := range disabled {
+			if set[item] {
+				kept = append(kept, item)
+				delete(set, item)
+			}
+		}
+		for item := range set {
+			kept = append(kept, item)
+		}
+		sort.Strings(kept)
+		c.DisabledPlugins = kept
+	})
 }
 
 func (pm *Manager) GetPluginSources() ([]PluginSource, error) {

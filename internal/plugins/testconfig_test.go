@@ -30,7 +30,9 @@ func (testConfigStore) Load() Config {
 	}
 }
 
-func (testConfigStore) Save(c Config) error {
+func (s testConfigStore) Update(change func(*Config)) error {
+	c := s.Load()
+	change(&c)
 	testCfg.pathMode = c.PluginsPathMode
 	testCfg.disabled = append([]string(nil), c.DisabledPlugins...)
 	testCfg.source = NormalizeMarketSource(c.DataSource)
