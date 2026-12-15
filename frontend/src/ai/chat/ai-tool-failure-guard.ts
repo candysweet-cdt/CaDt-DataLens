@@ -879,6 +879,7 @@ const DESKTOP_FAILURE_ADVICE: Record<string, readonly string[]> = {
     ],
     focus_mismatch: [
         '目标窗口不在前台或落点没有落进输入框：先 App(mode=ensure 或 switch, name=窗口标题)，或 WaitFor(condition=active_window)；',
+        '已知窗口标题时用 Click(window=窗口标题, loc=[x,y])：loc 是窗口内相对坐标，执行器会先把该窗口切到前台；',
         '输入用 Type(query=输入框名称) 让执行器先点进输入框并核对焦点；',
     ],
     target_changed: ['目标在点击前变了：重新观察后再定位，不要沿用旧的坐标与引用。'],
@@ -888,7 +889,7 @@ const DESKTOP_FAILURE_ADVICE: Record<string, readonly string[]> = {
     ],
     wait_timeout: [
         '先 Observe 看当前窗口与标题，核对条件里的文字与界面一致；',
-        '页面还在加载时等 ui_stable 或 document_ready，不要用固定时长的 Wait；',
+        '页面还在加载时等 document_ready 或 text_exists；Chromium/CEF/WebView 窗口的 ui_stable 只能按约 600ms 无变化降级判定，别依赖它；不要用固定时长的 Wait；',
     ],
     input_mismatch: [
         '地址栏里的内容被输入法或自动补全改写，网址没有提交：先 Observe 核对地址栏，切到英文输入法后再试一次 App(mode=navigate)；',

@@ -67,7 +67,7 @@ export function messageFingerprint(message: any) {
         message.interrupted === true ? 1 : 0,
         textOf(message.content).length,
         textOf(message.error).length,
-        approval ? textOf(approval.state) + ':' + textOf(approval.source) + ':' + textOf(approval.remember) : '',
+        approval ? textOf(approval.state) + ':' + textOf(approval.source) + ':' + textOf(approval.remember) + (approval.desktopStatus ? ':' + textOf(approval.desktopStatus) : '') : '',
         ask ? textOf(ask.state) + ':' + textOf(ask.source) + ':' + textOf(ask.answer).length : '',
         envAsk ? textOf(envAsk.state) : '',
         agent ? textOf(agent.state) + ':' + (Number(agent.rounds) || 0) + ':' + textOf(agent.summary).length : '',
