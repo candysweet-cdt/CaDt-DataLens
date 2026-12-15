@@ -52,6 +52,33 @@ test('打开网址的示例走 App(mode=navigate)；指引写明回执、引用�
     assert.doesNotMatch(lean, /image_loc|secret=|navigate/);
 });
 
+test('凭据规则只在 edit 档：auto / full 档的指引不再要求走凭据通道', () => {
+    for (const scope of ['auto', 'full']) {
+        const guide = desktopGuidance(desktopTaskProfile('登录网站'), tools, scope);
+        assert.doesNotMatch(guide, /安全提供凭据|secret=引用|不要用 text 明文传密码/, scope + ' 档不该有凭据规则');
+        assert.match(guide, /protected=序号/, scope + ' 档仍提示密码框的定位方式');
+    }
+    const edit = desktopGuidance(desktopTaskProfile('登录网站'), tools, 'edit');
+    assert.match(edit, /安全提供凭据/);
+    assert.match(edit, /不要用 text 明文传密码/);
+    // 宿主注入口按会话权限档切换
+    const defs = tools.map(name => Object.freeze({name, mcpServer:'windows', description:'base'}));
+    const mod = createAIDesktopControl({mcpToolDefs:()=>defs, onControlChange:()=>undefined});
+    const names = defs.map(d => d.name);
+    const editSession = {id:'e1', desktopEnabled:true, scope:'edit'};
+    mod.enter(editSession, '登录', undefined, true);
+    assert.match(mod.guideFor(editSession, names), /安全提供凭据/);
+    mod.exit(editSession);
+    for (const scope of ['auto', 'full']) {
+        const session = {id:'s-' + scope, desktopEnabled:true, scope};
+        mod.enter(session, '登录', undefined, true);
+        const guide = mod.guideFor(session, names);
+        assert.doesNotMatch(guide, /安全提供凭据/);
+        assert.match(guide, /protected=序号/);
+        mod.exit(session);
+    }
+});
+
 test('控制期动态注入一次，不改快照，退出与重新进入互不影响，自备的桌面服务不注入', () => {
     const defs = tools.map(name => Object.freeze({name, mcpServer:'windows', description:'base'}));
     const mod = createAIDesktopControl({mcpToolDefs:()=>defs, onControlChange:()=>undefined});

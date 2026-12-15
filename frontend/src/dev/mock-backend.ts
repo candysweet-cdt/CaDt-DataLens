@@ -4043,6 +4043,18 @@ const mockBackend: any = {
         throw new Error('mock 环境没有 MCP 转写服务器');
     },
     // 内置桌面执行器的工具清单：与 Go 侧 internal/desktopmcp.workerCatalog 同形。
+    async MCPDesktopApps(action: string, data: string) {
+        const state = window as any;
+        const defaults = {revision: 0, allow: ['Microsoft.WindowsNotepad_8wekyb3d8bbwe!App',
+            'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App', 'Microsoft.Paint_8wekyb3d8bbwe!App'], block: []};
+        if (action === 'defaults') return defaults;
+        if (action === 'save') {
+            const next = JSON.parse(data);
+            if ((state.__mockDesktopApps?.revision || 0) !== next.revision) throw new Error('应用名单已更新');
+            state.__mockDesktopApps = {...next, revision: next.revision + 1};
+        }
+        return state.__mockDesktopApps || defaults;
+    },
     async MCPDesktopPlan() {
         return {
             serverName: 'windows',
@@ -5245,6 +5257,14 @@ const mockBackend: any = {
     },
     async MCPDesktopControl(session: string, active: boolean) { return null; },
     async MCPDesktopHeartbeat(_owner: string) { return true; },
+    // 桌面执行器操控（desktop_worker）：mock 只回形状同 Go 的 DesktopWorkerInfo，不启子进程。
+    async MCPDesktopWorker(action: string) {
+        const op = String(action || 'status');
+        return {
+            action: op, state: 'standby', toolCount: 23,
+            running: false, control: false, stopped: false,
+        };
+    },
     // 凭据保管：mock 与真实实现同口径，只返回引用与用途，不保存值。
     // set 保管一条（ref 畁空自动编号），clear 按 ref 撤回、ref 为空全部撤回。
     async MCPDesktopSecret(_owner: string, action: string, ref: string, label: string, _value: string): Promise<string[]> {

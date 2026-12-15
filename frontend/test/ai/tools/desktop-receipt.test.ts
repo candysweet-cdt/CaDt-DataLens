@@ -59,6 +59,9 @@ test('结局折算：成功为空；Act / Batch 只在报错时读 JSON；报错
 
 test('可否再试：没发出去的可以；结果不明、部分完成、被拦下的都不行', () => {
     assert.equal(desktopRetryable({state: 'not_sent', code: 'no_match', sent: false}), true);
+    for (const code of ['input_changed','stopped','app_blocked']) {
+        assert.equal(desktopRetryable({state: 'not_sent', code, sent: false}),false,code);
+    }
     for (const state of ['result_unknown', 'partial', 'blocked']) {
         assert.equal(desktopRetryable({state, code: 'x', sent: true}), false, state);
     }

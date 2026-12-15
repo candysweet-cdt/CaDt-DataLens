@@ -3,7 +3,8 @@
 // 发起会话、来源与危险度（低/中/高）一眼可核对；一次性授权，不提供「记住」。
 // ctx 与 ai-takeover 同源（el / decideApproval / takeover 访问器），分发器经 extras 惰性注入。
 import {iconSvg} from '../../core/icons.ts';
-import {createCheckbox} from '../../core/ui/form-controls.ts';
+import {Button, createCheckbox} from '../../core/ui/public.ts';
+import {desktopAppCard} from '../desktop/app-approval.ts';
 
 const RISK_LABELS = {low: '低风险', medium: '中风险', high: '高风险'};
 
@@ -35,10 +36,12 @@ export function createAIActionApprovalCard(ctx: AIActionApprovalCardDeps, extras
     function renderActionTakeover(entry: any) {
         const toolMessage = entry.toolMessage;
         const approval = entry.approval;
+        const app = desktopAppCard(approval);
+        const staleApp = !app && approval.actionName === 'desktop_application';
         const risk = ['low', 'medium', 'high'].includes(approval.risk) ? approval.risk : 'medium';
         const titleText = approval.actionTitle || '动作审批';
         // 「记住」勾选框文案：调用方给 rememberLabel 时用；旧的脚本审批沿用默认文案
-        const rememberLabel = approval.rememberLabel || (approval.scriptHash ? '本会话允许相同脚本' : '');
+        const rememberLabel = staleApp ? '' : approval.rememberLabel || (approval.scriptHash ? '本会话允许相同脚本' : '');
         const takeoverKey = 'approval:' + (toolMessage.toolCallId || '');
         el.takeover.dataset.takeoverKey = takeoverKey;
         if (getApprovalTakeoverKey() !== takeoverKey) {
@@ -106,16 +109,34 @@ export function createAIActionApprovalCard(ctx: AIActionApprovalCardDeps, extras
             valEl.className = 'ai-action-val' + (options.mono ? ' mono' : '') + (options.scroll ? ' ai-action-script' : '');
             valEl.textContent = value == null || value === '' ? '—' : String(value);
             row.append(keyEl, valEl);
+            if (options.appIcon) {
+                const logo = document.createElement('span');
+                logo.style.cssText = 'display:inline-flex;vertical-align:middle;margin-inline-end:8px';
+                if (app?.icon) {
+                    const image = document.createElement('img');
+                    image.alt = '';
+                    image.width = image.height = 24;
+                    image.src = app.icon;
+                    image.addEventListener('error', () => { logo.innerHTML = iconSvg('shield', 20); });
+                    logo.append(image);
+                } else logo.innerHTML = iconSvg('shield', 20);
+                valEl.prepend(logo);
+            }
             detail.appendChild(row);
         };
-        addRow('动作', approval.actionName === 'set_setting' ? '修改设置'
+        if (app) {
+            addRow('应用', app.name, {appIcon: true});
+            addRow('标识', app.id, {mono: true});
+            addRow('操作', app.operation);
+            addRow('理由', app.reason);
+        } else addRow('动作', approval.actionName === 'set_setting' ? '修改设置'
             : approval.actionName === 'install_plugin' ? '安装插件'
                 : approval.actionName === 'uninstall_plugin' ? '卸载插件'
                     : (approval.actionName || '应用操作'));
         if (approval.scriptHash) {
             // 脚本审批：展示独立的 scriptText 全文（不经 target 截断），与执行的脚本是同一段。
             addRow('脚本', approval.scriptText || '（无内容）', {mono: true, scroll: true});
-        } else if (approval.target) {
+        } else if (!app && approval.target) {
             addRow('目标', approval.target);
         }
         if (approval.oldValue || approval.newValue) {
@@ -129,7 +150,13 @@ export function createAIActionApprovalCard(ctx: AIActionApprovalCardDeps, extras
         // 风险提示合并成一块面板 + 编号清单：原先是每条一个整行红底块，四条叠起来红色铺满半张卡，
         // 反而看不出哪条最关键。现在底色只铺一次（面板），条目之间靠细线分隔，红色只当墨水用。
         const noteTexts = (approval.warnings || []).map((warning: any) => String(warning));
-        if (risk === 'high') {
+        if (staleApp) {
+            noteTexts.push('桌面操作审批已失效。请核对目标窗口后重新发起。');
+        } else if (app) {
+            noteTexts.push(app.canAdd
+                ? '默认只允许本次操作。勾选后，操作成功且身份核验通过才会加入本机白名单，对所有会话生效。中断或失败不会保存；其他权限仍有效。'
+                : '只批准本次操作，不会加入白名单。');
+        } else if (risk === 'high') {
             // 带「记住」勾选框时不能说「不会记住」（M2：文案自相矛盾）；文案跟着 rememberLabel 走
             noteTexts.push(rememberLabel
                 ? '高风险操作：批准后会立即执行；勾选「' + rememberLabel + '」后，同类操作在本会话不再重复询问。'
@@ -173,25 +200,36 @@ export function createAIActionApprovalCard(ctx: AIActionApprovalCardDeps, extras
         if (rememberLabel) {
             const box = createCheckbox({
                 label: rememberLabel,
-                attrs: {'data-ai-action-remember': 'session'},
+                checked: app?.joinRequested === true,
+                attrs: app ? {'data-ai-action-remember': 'desktop-app'} : {'data-ai-action-remember': 'session'},
             });
             sessionBox = box.control;
+            // Keep this explicit choice only on the live challenge (composer
+            // refreshes, collapse/expand). Do not inherit it on the next card.
+            if (app) box.control.addEventListener('change', () => {
+                if (card.isConnected && approval.state === 'pending' && toolMessage.approval === approval && app.current()) {
+                    app.joinRequested = box.control.checked;
+                }
+            });
             foot.appendChild(box.element);
         }
         const actions = document.createElement('div');
         actions.className = 'ai-approval-actions';
-        const readRemember = () => (sessionBox && sessionBox.checked ? 'session' : '');
-        const deny = document.createElement('button');
-        deny.type = 'button';
-        deny.className = 'dlg-btn';
-        deny.textContent = '拒绝';
+        const readRemember = () => (sessionBox && sessionBox.checked ? (app ? 'desktop-app' : 'session') : '');
+        const decide = (yes: boolean) => {
+            if (app && (!card.isConnected || approval.state !== 'pending' || toolMessage.approval !== approval)) return;
+            if (yes && staleApp) return;
+            if (yes) decideApproval(toolMessage, true, readRemember());
+            else decideApproval(toolMessage, false);
+        };
+        const deny = Button({label: '拒绝'});
         // 拒绝不携带 remember：避免审计记录出现「已拒绝 + remember=session」的自相矛盾
-        deny.addEventListener('click', () => decideApproval(toolMessage, false));
-        const apply = document.createElement('button');
-        apply.type = 'button';
-        apply.className = 'dlg-btn ' + (risk === 'high' ? 'danger' : 'primary');
-        apply.textContent = '批准并执行';
-        apply.addEventListener('click', () => decideApproval(toolMessage, true, readRemember()));
+        deny.addEventListener('click', () => decide(false));
+        const apply = Button({
+            label: staleApp ? '审批已失效' : '批准并执行',
+            variant: risk === 'high' ? 'danger' : 'primary', disabled: staleApp,
+        });
+        apply.addEventListener('click', () => decide(true));
         actions.append(deny, apply);
         foot.append(hint, actions);
         card.append(head, body, foot);

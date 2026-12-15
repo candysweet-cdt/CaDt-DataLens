@@ -1,6 +1,8 @@
+import {Button} from '../../core/ui/public.ts';
 // ai/tools/ai-tool-card-parts.ts：工具卡里的独立渲染片段（审批体 / 工具元数据 / diff 渲染）。
 
 import {iconSvg} from '../../core/icons.ts';
+import {desktopApprovalNote} from '../desktop/app-approval.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {enhanceWidgets, parkWidgetsForRerender, restoreParkedWidgets} from '../../core/render/widget.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
@@ -43,8 +45,13 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
     const updateScopeUI = deps.updateScopeUI;
     const notifyFailure = (...args: any[]) => (typeof deps.notifyFailure === 'function' ? deps.notifyFailure(...args) : undefined);
 
+    let widgetSaveSeq = 0;
     async function saveWidgetAs(payload: any) {
-        const root = getScopeRoot();
+        const root = payload.workspace ?? getScopeRoot();
+        const checkOwner = () => {
+            if (payload.valid && (!payload.valid() || root !== getScopeRoot())) throw new Error('卡片或来源工作区已切换');
+        };
+        checkOwner();
         if (!root) {
             flash('没有打开的工作区，无法另存为', true);
             return;
@@ -54,9 +61,12 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
             return;
         }
         const dir = root.replace(/[\\/]+$/, '') + '/.cadt/answers';
-        const path = dir + '/card-' + Date.now().toString(36) + '.' + (payload.ext || 'html');
+        const suffix = globalThis.crypto?.randomUUID?.() || (++widgetSaveSeq).toString(36);
+        const path = dir + '/card-' + Date.now().toString(36) + '-' + suffix + '.' + (payload.ext || 'html');
         await backend.AIEnsureDir(dir);
-        await backend.SaveFileChecked(path, payload.content || '', '\n', false, 'utf-8', '');
+        checkOwner();
+        const result = await backend.SaveFileChecked(path, payload.content || '', '\n', false, 'utf-8', '');
+        if (result?.conflict || result?.ok === false) throw new Error('目标文件已变化，未写入');
         flash('已保存：' + path);
     }
 
@@ -87,16 +97,10 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
         if (approval.state === 'pending') {
             const actions = document.createElement('div');
             actions.className = 'ai-approval-actions';
-            const deny = document.createElement('button');
-            deny.type = 'button';
-            deny.className = 'dlg-btn';
+            const deny = Button({label: '放弃'});
             deny.dataset.aiApprove = 'deny';
-            deny.textContent = '放弃';
-            const apply = document.createElement('button');
-            apply.type = 'button';
-            apply.className = 'dlg-btn primary';
+            const apply = Button({label: '执行', variant: 'primary'});
             apply.dataset.aiApprove = 'apply';
-            apply.textContent = '执行';
             actions.append(deny, apply);
             container.appendChild(actions);
             return;
@@ -153,7 +157,8 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
             renderPendingApprovalPlaceholder(container, approval);
             return;
         }
-        const what = approval.actionTitle || '操作';
+        const desktop = approval.actionName === 'desktop_application';
+        const what = desktop ? ('桌面操作 · ' + (approval.target || '应用')) : approval.actionTitle || '操作';
         const result = document.createElement('div');
         result.className = 'ai-approval-result ' + approval.state;
         result.textContent = approval.state === 'approved'
@@ -163,6 +168,13 @@ export function createToolCardParts(deps: ToolCardPartsDeps) {
                 : (approval.state === 'failed'
                     ? '执行失败：' + (approval.error || what)
                     : '操作已取消：' + what);
+        if (desktop && (approval.state === 'approved' || approval.state === 'failed')) {
+            const note = desktopApprovalNote(approval.desktopStatus, approval.remember === 'desktop-app');
+            if (note) {
+                result.textContent = what + ' · ' + note;
+                if (approval.desktopStatus && approval.desktopStatus !== 'saved') result.className = 'ai-approval-result failed';
+            }
+        }
         container.appendChild(result);
     }
 

@@ -5,11 +5,11 @@
 //（DOM 常驻 #extcap-park 停靠区）。
 // 配置读写走 v3（ToolsConfigGetV2 / ToolsConfigPatchV2 增量补丁 / AddPreset / SaveBridge /
 // Set/ClearSourceEnvSecret；明文密钥只经 dpapi 加密）。
-import {createInput, createNumber, createSelect, createSwitch, createTextarea} from '../../core/ui/form-controls.ts';
-import {createBadge, openModal} from '../../core/ui/public.ts';
+import {
+    createBadge, createInput, createNumber, createSegmentedControl, createSelect, createSwitch,
+    createTextarea, openModal, renderEmptyState, type SegmentedControl,
+} from '../../core/ui/public.ts';
 import {createDragReorder} from '../../core/ui/drag-reorder.ts';
-import {createSegmentedControl, type SegmentedControl} from '../../core/ui/segmented-control.ts';
-import {renderEmptyState} from '../../core/ui/empty-state.ts';
 import {iconButton, pageHeader, statusBadge, statusBadgeClass, stateBlock} from '../../core/ui-kit.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {
@@ -26,7 +26,7 @@ import {
 } from '../../ai/tools/ai-external-tools.ts';
 
 // 桌面控制（Computer Use）：来源名与执行器状态文案。
-import {DESKTOP_MCP_SERVER, desktopWorkerStatus} from '../../ai/tools/ai-desktop-control.ts';
+import {DESKTOP_MCP_SERVER, desktopWorkerBadge, desktopWorkerStatus} from '../../ai/tools/ai-desktop-control.ts';
 import {onAppEvent} from '../../core/app-events.ts';
 // 确认框契约（跨域真源）：implementation 是 writing-mode 的 openConfirmDialog（6 参）
 import type {ConfirmDialogFn} from '../../types/dialogs.d';
@@ -1198,15 +1198,32 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     // 工具勾选与重启在「工具来源」里做。
 
     let desktopPlan: any = null;   // MCPDesktopPlan() 快照（内置工具清单）
-    // 卡片说明行：执行器状态变化时就地更新，不整块重绘。
-    let desktopDescEl: HTMLElement | null = null;
+    // 卡片状态行与 ⓘ 提示：执行器状态变化时就地更新，不整块重绘。
+    let desktopTipEl: HTMLElement | null = null;
+    let desktopStatusEl: HTMLElement | null = null;
     let desktopSnapshot: any = null;
+
+    // 启用项状态行短标签：Go 执行器按桌面快照折算，自备来源 / 不可用时给固定短句。
+    function desktopStatusView(row: any, snapshot: any) {
+        if (!desktopMcpConfig) return {text: '配置不可用', tone: 'danger'};
+        if (desktopMcpConfig.desktopGo === true) return desktopWorkerBadge(row, snapshot);
+        if (row) return {text: '自备来源 · 未由内置执行器接管', tone: 'idle'};
+        return {text: '仅支持 Windows', tone: 'idle'};
+    }
+
+    function applyDesktopStatus() {
+        if (!desktopStatusEl) return;
+        const view = desktopStatusView(desktopRow(), desktopSnapshot);
+        desktopStatusEl.dataset.tone = view.tone;
+        const txt = desktopStatusEl.querySelector('.extcap-desktop-status-text');
+        if (txt) txt.textContent = view.text;
+    }
 
     function updateWorkerStatus(snapshot: any) {
         desktopSnapshot = snapshot;
-        if (desktopDescEl && desktopMcpConfig?.desktopGo) {
-            desktopDescEl.textContent = desktopWorkerStatus(desktopRow(), snapshot);
-        }
+        if (!desktopMcpConfig?.desktopGo) return;
+        if (desktopTipEl) desktopTipEl.dataset.tip = desktopWorkerStatus(desktopRow(), snapshot);
+        applyDesktopStatus();
     }
 
     function desktopRow() {
@@ -1401,7 +1418,8 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         }
     }
 
-    // 工具开关列表：内置执行器的全部工具，一工具一行（名字 + 风险标注 + 说明 + 开关）
+    // 工具开关列表：内置执行器的全部工具，一工具一格（名字 + 风险标注 + ⓘ 说明 + 开关）。
+    // 说明进 ⓘ 的 data-tip（原来行内的说明在窄列里被 ellipsis 截成半句），已启用的行加淡底色。
     function desktopToolsNode(row: any) {
         const list = document.createElement('div');
         list.className = 'extcap-desktop-tools';
@@ -1410,7 +1428,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             const name = String((tool && tool.name) || '');
             if (!name) continue;
             const line = document.createElement('div');
-            line.className = 'extcap-desktop-tool';
+            line.className = 'extcap-desktop-tool' + (enabledTools.includes(name) ? ' is-on' : '');
             const label = document.createElement('div');
             label.className = 'extcap-desktop-tool-name';
             const strong = document.createElement('span');
@@ -1419,12 +1437,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             if (tool.risk === 'high') {
                 label.appendChild(statusBadge('可改系统', 'warn'));
             }
-            if (tool.note) {
-                const note = document.createElement('span');
-                note.className = 'extcap-desktop-tool-note';
-                note.textContent = tool.note;
-                label.appendChild(note);
-            }
+            if (tool.note) label.appendChild(infoTip(name, tool.note));
             const sw = createSwitch({
                 checked: enabledTools.includes(name),
                 disabled: !!desktopBusy,
@@ -1436,10 +1449,91 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         return list;
     }
 
+    async function configureDesktopApps() {
+        try {
+            const load = backend.MCPDesktopApps;
+            if (!load) throw new Error('此版本不支持应用名单，请更新桌面执行器。');
+            const [rules, defaults] = await Promise.all([load('read', ''), load('defaults', '')]);
+            const body = document.createElement('div');
+            body.className = 'extcap-cfg-body';
+            const allow = createTextarea({rows: 6, value: rules.allow.join('\n'), placeholder: '每行一个应用标识'});
+            const block = createTextarea({rows: 4, value: rules.block.join('\n'), placeholder: '黑名单始终优先，包括 Full 权限'});
+            allow.control.setAttribute('aria-label', '桌面应用白名单');
+            block.control.setAttribute('aria-label', '桌面应用黑名单');
+            const help = document.createElement('div');
+            help.className = 'set-desc';
+            help.textContent = '每行填写一个完整的本地 .exe 路径或商店应用 ID，可从审批卡复制。不支持应用简称、窗口标题或通配符。'
+                + '默认白名单包含记事本、计算器和画图；移除后恢复逐次审批。';
+            const feedback = document.createElement('div');
+            feedback.className = 'set-desc';
+            feedback.setAttribute('role', 'alert');
+            body.append(help, advField('白名单 · 免应用审批，其他权限仍有效', allow.element),
+                advField('黑名单 · 所有权限档直接拒绝', block.element), feedback);
+            let modal: ReturnType<typeof openModal>;
+            const reset = button('填入默认白名单', 'dlg-btn', () => {
+                allow.control.value = defaults.allow.join('\n');
+                feedback.textContent = '已填入默认白名单，黑名单不变。保存后生效。';
+            });
+            const cancel = button('取消', 'dlg-btn', () => modal.close());
+            const rows = (value: string) => [...new Set(value.split(/\r?\n/).map(s => s.trim()).filter(Boolean))];
+            const save = button('保存名单', 'dlg-btn primary', async () => {
+                if (save.disabled) return;
+                save.disabled = true;
+                try {
+                    await load('save', JSON.stringify({revision: rules.revision, allow: rows(allow.control.value), block: rows(block.control.value)}));
+                    flash('已保存桌面应用名单');
+                    modal.close();
+                } catch (err: any) {
+                    feedback.textContent = String(err?.message || err);
+                    save.disabled = false;
+                }
+            });
+            modal = openModal(
+                {id: 'extcap-desktop-apps', mask: 'auto', cardClass: ['extcap-cfg-modal']},
+                {title: '桌面应用权限', icon: 'shield', body, footer: [reset, cancel, save]},
+            );
+        } catch (err: any) { flash(String(err?.message || err), true); }
+    }
+
+    // 顶部开关砖块：标题 + ⓘ 说明 + 右侧控件（[重启图标] + switch）。
+    // 说明文字收进 ⓘ 的 tooltip，启用项紧跟一行短状态（具体原因仍经 ⓘ 悬停查看）。
+    function desktopSwitchTile(titleText: string, tipText: string, controls: HTMLElement[], withStatus: boolean) {
+        const tile = document.createElement('div');
+        tile.className = 'extcap-desktop-tile';
+        const main = document.createElement('div');
+        main.className = 'extcap-desktop-tile-main';
+        const title = document.createElement('div');
+        title.className = 'extcap-desktop-tile-title';
+        const label = document.createElement('span');
+        label.textContent = titleText;
+        title.appendChild(label);
+        const tip = infoTip(titleText, tipText);
+        title.appendChild(tip);
+        main.appendChild(title);
+        if (withStatus) {
+            const status = document.createElement('div');
+            status.className = 'extcap-desktop-status';
+            const dot = document.createElement('span');
+            dot.className = 'extcap-desktop-status-dot';
+            const text = document.createElement('span');
+            text.className = 'extcap-desktop-status-text';
+            status.append(dot, text);
+            main.appendChild(status);
+            desktopStatusEl = status;
+        }
+        const box = document.createElement('div');
+        box.className = 'set-control';
+        for (const control of controls) if (control) box.appendChild(control);
+        tile.append(main, box);
+        return {tile, tip};
+    }
+
     function paintDesktop() {
         if (!els.desktop) return;
         bindDesktopEvents();
         els.desktop.textContent = '';
+        desktopTipEl = null;
+        desktopStatusEl = null;
         const row = desktopRow();
         const installed = !!row;
         const enabled = installed && row.enabled !== false;
@@ -1456,25 +1550,39 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             disabled: busy || !desktopMcpConfig || (!go && !installed) || (go && !enabled && !row?.enabledTools?.length),
             onChange: (event: any) => void setDesktopEnabled(event.target.checked),
         });
-        const actions: any[] = [];
+        const enabledControls: HTMLElement[] = [];
         if (go && enabled) {
-            const restart = button('重启执行器', 'dlg-btn', () => void restartWorker());
+            const restart = iconButton({icon: 'refresh', tip: '重启执行器', onClick: () => void restartWorker()});
             restart.disabled = busy;
-            actions.push(restart);
+            enabledControls.push(restart);
         }
-        const enabledRow = fieldRow('启用桌面控制', desc, ...actions, sw.element);
-        els.desktop.appendChild(enabledRow);
-        desktopDescEl = enabledRow.querySelector('.set-desc');
+        enabledControls.push(sw.element);
+        const top = document.createElement('div');
+        top.className = 'extcap-desktop-top';
+        const enabledTile = desktopSwitchTile('启用桌面控制', desc, enabledControls, true);
+        desktopTipEl = enabledTile.tip;
+        top.appendChild(enabledTile.tile);
+        if (go) {
+            const overlaySw = createSwitch({
+                checked: desktopMcpConfig?.desktopOverlay !== false,
+                disabled: busy,
+                onChange: (event: any) => void setDesktopOverlay(event.target.checked),
+            });
+            const overlayTile = desktopSwitchTile(
+                '显示控制叠加层',
+                '进入控制模式时在屏幕四周显示边框、虚拟光标与顶部提示；关闭后仅保留 AI 面板内的控制提示。',
+                [overlaySw.element],
+                false,
+            );
+            top.appendChild(overlayTile.tile);
+        }
+        els.desktop.appendChild(top);
+        applyDesktopStatus();
         if (!go) return;
-        const overlaySw = createSwitch({
-            checked: desktopMcpConfig?.desktopOverlay !== false,
-            disabled: busy,
-            onChange: (event: any) => void setDesktopOverlay(event.target.checked),
-        });
         els.desktop.appendChild(fieldRow(
-            '显示控制叠加层',
-            '进入控制模式时在屏幕四周显示边框、虚拟光标与顶部提示；关闭后仅保留 AI 面板内的控制提示。',
-            overlaySw.element,
+            '应用白名单与黑名单',
+            '启动、切换和操作应用前检查。非 Full 权限下，未列入白名单的应用需要审批；黑名单始终拒绝。',
+            button('管理应用', 'dlg-btn', () => void configureDesktopApps()),
         ));
         if (!workerTools.length) {
             const hint = document.createElement('div');
@@ -1483,6 +1591,18 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             els.desktop.appendChild(hint);
             return;
         }
+        const enabledSet = new Set(Array.isArray(row?.enabledTools) ? row.enabledTools : []);
+        const enabledCount = workerTools.filter((tool: any) => tool && enabledSet.has(tool.name)).length;
+        const head = document.createElement('div');
+        head.className = 'extcap-desktop-sec-head';
+        const headTitle = document.createElement('span');
+        headTitle.className = 'extcap-desktop-sec-title';
+        headTitle.textContent = '工具';
+        const count = document.createElement('span');
+        count.className = 'extcap-desktop-count';
+        count.textContent = '已启用 ' + enabledCount + ' / ' + workerTools.length;
+        head.append(headTitle, count);
+        els.desktop.appendChild(head);
         els.desktop.appendChild(desktopToolsNode(row || {enabledTools: []}));
     }
 

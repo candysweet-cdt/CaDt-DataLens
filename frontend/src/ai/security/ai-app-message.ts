@@ -39,6 +39,8 @@ export const APP_MESSAGE_ICONS: Record<string, string> = {
     'scope-warning': 'warn',
     // 无限轮次子代理的里程碑提醒：时钟图标（每 200 轮提醒一次「还在跑」）
     'subagent-round': 'clock',
+    // 桌面控制急停 / 执行器停止：应用代发的停止通知（警告图标）
+    'desktop-emergency': 'warn',
 };
 
 export function normalizeAppMessage(raw: unknown): { kind: string; label: string; icon: string; } {
@@ -92,6 +94,9 @@ export function detectAppMessage(content: unknown): { kind: string; label: strin
     if (/^［子代理权限警告］/.test(text)) {
         return {kind: 'scope-warning', label: '子代理权限警告', icon: 'warn'};
     }
+    // 桌面控制急停 / 执行器停止通知：前缀与 ai-desktop-emergency.ts 同源约定
+    const desktopEmergency = text.match(/^［桌面控制 · ([^］]+)］/);
+    if (desktopEmergency) return {kind: 'desktop-emergency', label: '桌面控制 · ' + desktopEmergency[1].trim(), icon: 'warn'};
     // 定时任务把会话抬到 full 的提醒：前缀与 ai-schedule.js 的 runScheduledTurn 同源约定
     if (/^［定时任务权限提醒］/.test(text)) {
         return {kind: 'scope-warning', label: '定时任务 · 完全权限提醒', icon: 'warn'};

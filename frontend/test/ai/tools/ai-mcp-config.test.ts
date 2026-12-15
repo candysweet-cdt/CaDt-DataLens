@@ -9,6 +9,7 @@ import {
     mergeMcpServerConfig,
     planMcpServerDelete,
 } from '../../../src/ai/tools/ai-mcp-config.ts';
+import {createMcpConfigRunner} from '../../../src/ai/compose/tools-functions-factory.ts';
 
 const sampleConfig = () => ({
     version: 1,
@@ -110,9 +111,11 @@ test('接线护栏：app_control 拦截 MCP 动作，写操作必须走命令确
         + readFileSync(new URL('../../../src/ai/compose/tools-factory.ts', import.meta.url), 'utf8')
         + readFileSync(new URL('../../../src/ai/compose/tools-functions-factory.ts', import.meta.url), 'utf8');
     for (const action of ['get_external_tools', 'set_external_source', 'delete_external_source',
-        'set_capability_backends', 'add_external_preset', 'set_bridge_config', 'list_mcp_samples', 'install_mcp_sample']) {
+        'set_capability_backends', 'add_external_preset', 'set_bridge_config', 'list_mcp_samples', 'install_mcp_sample',
+        'desktop_worker']) {
         assert.ok(panel.includes("'" + action + "'"), 'MCP 配置动作清单缺少 ' + action);
     }
+    assert.ok(panel.includes('backend.MCPDesktopWorker(op)'), '桌面执行器操控必须走后端绑定');
     // T5 起执行体在 app-bundle，常量经 deps 注入（mcpConfig.actions / permissions.requestAction）
     assert.ok(/MCP_CONFIG_ACTIONS\.includes\(action\)|mcpConfigActions\.includes\(action\)|deps\.mcpConfig\.actions\.includes\(action\)/.test(panel));
     assert.ok(panel.includes('backend.MCPInstallSample(id)'), '安装内置示例必须走后端释放+合并');
@@ -128,6 +131,41 @@ test('接线护栏：app_control 拦截 MCP 动作，写操作必须走命令确
     assert.ok(panel.includes("tool: 'delete_mcp_server'"));
     assert.ok(panel.includes('requestCommandApproval(session, ctx.toolMessage'), 'MCP 配置写操作必须经过审批卡');
     assert.ok(panel.includes('session.planMode === true) throw new Error(\'计划模式不修改 MCP 配置'), '计划模式必须硬拒绝');
+});
+
+test('desktop_worker：状态只读随时可查，开启/停止/重启需会话启用桌面控制', async () => {
+    const calls: string[] = [];
+    const backend = {
+        MCPDesktopWorker: async (op: string) => {
+            calls.push(op);
+            return {action: op, state: 'standby', toolCount: 23, running: false, control: false, stopped: false};
+        },
+    };
+    const runner = createMcpConfigRunner({
+        backend,
+        flash: () => {},
+        mcp: () => ({refresh: async () => {}}),
+        mcpSettings: () => null,
+        externalToolsConfig: () => ({}),
+        requestCommandApproval: async () => ({approved: true}),
+    } as any);
+    const active = {session: {id: 's1', desktopEnabled: true, planMode: false}, toolMessage: {}};
+    for (const [input, want] of [['状态', 'status'], ['开启', 'start'], ['停止', 'stop'], ['重启', 'restart'],
+        ['start', 'start'], ['stop', 'stop'], ['restart', 'restart'], ['', 'status']] as any[]) {
+        const out = await runner.runMcpConfigAction('desktop_worker', input === '' ? {} : {action: input}, active);
+        assert.equal(out.action, want, '动作 ' + JSON.stringify(input) + ' 应归一为 ' + want);
+        assert.ok(out.note, '应带结果说明给模型');
+    }
+    assert.deepEqual(calls, ['status', 'start', 'stop', 'restart', 'start', 'stop', 'restart', 'status']);
+    // 未启用桌面控制的会话只能读状态，不能操控执行器
+    const denied = {session: {id: 's2', desktopEnabled: false, planMode: false}, toolMessage: {}};
+    await assert.rejects(() => runner.runMcpConfigAction('desktop_worker', {action: 'restart'}, denied), /尚未启用桌面控制/);
+    assert.equal((await runner.runMcpConfigAction('desktop_worker', {action: 'status'}, denied)).action, 'status');
+    // 计划模式只允许读状态
+    const plan = {session: {id: 's3', desktopEnabled: true, planMode: true}, toolMessage: {}};
+    assert.equal((await runner.runMcpConfigAction('desktop_worker', {action: 'status'}, plan)).action, 'status');
+    await assert.rejects(() => runner.runMcpConfigAction('desktop_worker', {action: 'stop'}, plan), /计划模式/);
+    await assert.rejects(() => runner.runMcpConfigAction('desktop_worker', {action: 'bogus'}, active), /action 必须是/);
 });
 
 test('mcpServerCommandPreview：审批卡展示完整命令与参数', () => {

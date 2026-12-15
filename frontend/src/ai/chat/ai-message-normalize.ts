@@ -104,6 +104,11 @@ export function normalizeApproval(raw: any) {
         : (raw.kind === 'worktree' ? 'worktree'
             : (raw.kind === 'action' ? 'action'
                 : (raw.kind === 'orchestration' ? 'orchestration' : 'file')));
+    // Preserve the decision (intent) separately from the worker's result.
+    // Data from history cannot recreate a live desktop approval challenge.
+    const desktop = kind === 'action' && (raw.actionName || raw.action) === 'desktop_application';
+    const desktopRequested = desktop && raw.actor === 'user' && (state === 'approved' || state === 'failed')
+        && raw.remember === 'desktop-app';
     // 命令类审批的 tool 只回这三个值；read_image 的网图审批带 web 标记，要按原样留住，
     // 否则会话重开后卡文案退回「在工作目录执行命令」、记住粒度也变成「相同命令」。
     let tool = 'run_command';
@@ -132,8 +137,8 @@ export function normalizeApproval(raw: any) {
         stat: raw.kind === 'worktree' ? aiTextOf(raw.stat) : '',
         carry: raw.kind === 'worktree' ? !!raw.carry : false,
         // 动作审批载荷（kind 非 action 时保持空值；字段见 ai-app-approval.js）
-        actionName: raw.kind === 'action' ? aiTextOf(raw.action) : '',
-        actionTitle: raw.kind === 'action' ? aiTextOf(raw.title) : '',
+        actionName: desktop ? 'desktop_application' : raw.kind === 'action' ? aiTextOf(raw.action) : '',
+        actionTitle: desktop ? '桌面应用操作' : raw.kind === 'action' ? aiTextOf(raw.title) : '',
         target: raw.kind === 'action' ? aiTextOf(raw.target) : '',
         oldValue: raw.kind === 'action' ? aiTextOf(raw.oldValue) : '',
         newValue: raw.kind === 'action' ? aiTextOf(raw.newValue) : '',
@@ -171,7 +176,10 @@ export function normalizeApproval(raw: any) {
                 newLine: Math.max(0, Math.round(Number(line && line.newLine) || 0)),
             })).slice(0, AI_DIFF_PREVIEW_LIMIT + 8)
             : [],
-        remember: ['session', 'always', 'family', 'pre', 'auto', 'project'].includes(raw.remember) ? raw.remember : '',
+        remember: desktop ? (desktopRequested ? 'desktop-app' : '')
+            : ['session', 'always', 'family', 'pre', 'auto', 'project'].includes(raw.remember) ? raw.remember : '',
+        ...(desktop && ['paused','stopped','uncertain','failed','unknown',...(desktopRequested ? ['saved','not-saved'] : [])].includes(raw.desktopStatus)
+            ? {desktopStatus: raw.desktopStatus} : {}),
         autoRule: ['exact', 'family', 'auto', 'readonly', 'classifier', 'session', 'project', 'full', 'dangerous'].includes(raw.autoRule) ? raw.autoRule : '',
         // 旧会话没有 actor：老语义里 autoRule=auto / remember=auto|pre 都是自动放行，
         // autoRule=exact|family 是「用户批准并记住」，其余已批准项按用户批准处理。

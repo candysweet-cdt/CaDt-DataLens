@@ -228,6 +228,8 @@ export type ExternalToolPorts = {
     plugin: {toolsMod: any; auth: (...args: any[]) => any};
     desktop: {
         mod: any;
+        hold?: (...args: any[]) => Promise<any>;
+        flash?: (msg: string, error?: boolean) => void;
         /** 截图直达模型（desktop-mcp-performance 三期）：外部工具执行链的 desktop.attachScreenshot，可选。 */
         attachScreenshot?: (...args: any[]) => any;
     };

@@ -62,5 +62,5 @@ export function desktopOutcomeOf(tool: unknown, detail: {text?: unknown; isError
 
 /** 改了再试是否安全：没发出去的可以；已发出结果不明的只能只读核实；被保护机制拦下的要等或换做法。 */
 export function desktopRetryable(outcome: DesktopOutcome): boolean {
-    return outcome.state === 'not_sent';
+    return outcome.state === 'not_sent' && !['input_changed','stopped','app_blocked'].includes(outcome.code);
 }

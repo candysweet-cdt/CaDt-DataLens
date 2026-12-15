@@ -57,6 +57,11 @@ test('六个页面交互分支都过 browserActGate（漏一个就是 read 档�
 test('「记住」链路：卡片画勾选框、规格透传字段、decideApproval 落会话', () => {
     assert.ok(card.includes('approval.rememberLabel ||'), '卡片要支持通用 rememberLabel');
     assert.ok(card.includes("'data-ai-action-remember': 'session'"));
+    assert.ok(card.includes("app ? {'data-ai-action-remember': 'desktop-app'} : {'data-ai-action-remember': 'session'}"),
+        '桌面应用白名单与浏览器会话授权必须使用不同的勾选框值');
+    assert.ok(card.includes("sessionBox.checked ? (app ? 'desktop-app' : 'session') : ''"));
+    assert.ok(src('ai/tools/ai-external-tool-exec.ts').includes("answer.remember === 'desktop-app' && review.canAdd === true"),
+        '仅明确勾选应用白名单并满足持久授权条件后方可请求写入');
     const actions = src('ai/approval/action-requests.ts');
     assert.ok(panel.includes('createApprovalWorkflow({'));
     assert.ok(src('ai/approval/approval-workflow.ts').includes('const actions = createActionRequests({'));

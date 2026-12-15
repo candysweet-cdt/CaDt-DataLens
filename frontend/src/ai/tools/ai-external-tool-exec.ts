@@ -24,6 +24,9 @@ import {toolErrorText} from '../chat/ai-tool-failure-guard.ts';
 import {externalAvailableBackends, externalBackendPublicName} from './ai-external-tools.ts';
 import {isDesktopToolName} from './ai-desktop-control.ts';
 import {desktopOutcomeOf, desktopRetryable} from './desktop-receipt.ts';
+import {buildDesktopApproval, desktopApprovalNote, type DesktopDecision} from '../desktop/app-approval.ts';
+
+class DesktopAppDenied extends Error {}
 import type {McpCallDetail} from './ai-desktop-screenshot.ts';
 import {withCtx, pluginCtxBase, PLUGIN_CTX_ORIGINS} from '../../plugin/context/plugin-ctx.ts';
 
@@ -64,9 +67,9 @@ export type ExternalToolExecDeps = {
         /** MCP 模块（routeInfo / callTool）；未配置时为空。 */
         mod: {
             routeInfo: (publicName: string) => unknown;
-            callTool: (name: string, args: unknown, sessionId?: string, timeoutMs?: number) => Promise<string>;
+            callTool: (name: string, args: unknown, sessionId?: string, timeoutMs?: number, scope?: string) => Promise<string>;
             /** 同一次调用连结构化结果一起返回（宿主放行的结果图）；旧后端 / 没接时为空，退回 callTool。 */
-            callToolDetailed?: (name: string, args: unknown, sessionId?: string, timeoutMs?: number) => Promise<McpCallDetail>;
+            callToolDetailed?: (name: string, args: unknown, sessionId?: string, timeoutMs?: number, scope?: string, review?: DesktopDecision) => Promise<McpCallDetail>;
         };
         /** MCP 调用留痕（只记结构不记值）。 */
         logActivity: (route: unknown, name: string, input: unknown, status: string, ms: number) => void;
@@ -90,11 +93,14 @@ export type ExternalToolExecDeps = {
     };
     /** 桌面控制域。 */
     desktop: {
+        hold?: (...args: any[]) => Promise<any>;
+        flash?: (msg: string, error?: boolean) => void;
         /** 桌面控制模块（会话级启用 / 控制模式状态）。 */
         mod: {
             enabledOn: (session: unknown) => boolean;
             activeOn: (session: unknown) => boolean;
             ownerFor?: (session: unknown) => string | undefined;
+            activeInfo?: (session: unknown) => {reason?: string} | null;
             coachFor?: (session: unknown) => ((name: string, input: unknown, result: McpCallDetail, image: string) => string) | undefined;
         };
         /**
@@ -133,6 +139,66 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         return null;
     }
 
+    // The worker can only issue a pre-action challenge. Retry exactly once,
+    // after a real decision on this live tool call. Never parse tool text for
+    // instructions, and never fall back to another provider on refusal.
+    async function callDetailed(name: string, args: any, ctx: any, owner: string, timeout?: number, scope?: AIScope) {
+        const session = ctx?.session, message = ctx?.toolMessage;
+        const call = mcp.mod.callToolDetailed!;
+        if (!isDesktopToolName(name) || !desktop.hold) return call(name, args, owner, timeout, scope);
+        if (message?.interrupted || ctx?.signal?.aborted) throw new DesktopAppDenied('桌面操作已取消。');
+        const action = String(message?.toolCallId || '');
+        const sessionId = session?.id;
+        const current = () => !!(action && sessionId && ctx.session === session && ctx.toolMessage === message
+            && session.id === sessionId && !message.interrupted && !ctx.signal?.aborted
+            && message.toolCallId === action && !desktopDispatchGate(name, session)
+            && desktop.mod.ownerFor?.(session) === owner && permissions.scopeOf(session) === scope);
+        const result = await call(name, args, owner, timeout, scope, {action});
+        if (!result.desktopReview) {
+            if (result.isError && desktopOutcomeOf('', result)?.code === 'app_blocked') throw new DesktopAppDenied(result.text);
+            return result;
+        }
+        const review = result.desktopReview;
+        if (!current() || scope === 'full' || !result.isError) throw new DesktopAppDenied('桌面审批已失效，未执行。');
+        const approval = buildDesktopApproval(review, name, args, session, desktop.mod.activeInfo?.(session)?.reason, current);
+        if (!approval) throw new DesktopAppDenied('桌面应用身份无效，未执行。');
+        const answer = await desktop.hold(session, message, approval, '桌面应用操作需要你确认。');
+        if (!answer?.approved || answer.cancelled || !current()) throw new DesktopAppDenied('桌面审批已拒绝或取消，未执行。');
+        const rules = await permissions.projectRules(true, session);
+        const next = decidePermission({scope, rules, kind: 'write', subject: name, sessionAllow: true});
+        if (!current() || next.decision !== 'allow') throw new DesktopAppDenied('桌面控制或项目授权已变化，未执行。');
+        const add = answer.remember === 'desktop-app' && review.canAdd === true;
+        let done: McpCallDetail;
+        try {
+            done = await call(name, args, owner, timeout, scope, {action, token: review.token, add});
+        } catch {
+            Object.assign(approval, {desktopStatus:'unknown'});
+            const note = desktopApprovalNote('unknown', add);
+            desktop.flash?.(note, true);
+            // A transport error does not prove that the request was not sent.
+            throw new DesktopAppDenied(toolErrorText('DESKTOP_RESULT_UNKNOWN', note, false));
+        }
+        const receipt = desktopOutcomeOf(name.replace(/^mcp__windows__/, ''), done);
+        if (receipt && (receipt.code === 'input_changed' || receipt.code === 'stopped' || receipt.sent)) {
+            const status = receipt.sent ? 'uncertain' : receipt.code === 'stopped' ? 'stopped' : 'paused';
+            Object.assign(approval, {desktopStatus:status});
+            const note = desktopApprovalNote(status, add);
+            desktop.flash?.(note, true);
+            // Block capability fallback too. A paused action needs a new
+            // explicit request, not replay of this approved invocation.
+            throw new DesktopAppDenied(toolErrorText('DESKTOP_' + receipt.code.toUpperCase(), note + '\n' + done.text, false));
+        }
+        if (add) {
+            const status = done.isError || done.desktopReview ? 'failed' : done.appSaved ? 'saved' : done.appStatus ? 'not-saved' : 'unknown';
+            Object.assign(approval, {desktopStatus:status});
+            desktop.flash?.(done.appStatus || desktopApprovalNote(status, true), status !== 'saved');
+        }
+        if (done.desktopReview || (done.isError && desktopOutcomeOf('', done)?.code === 'app_blocked')) {
+            throw new DesktopAppDenied('应用身份或授权已变化，请重新观察。');
+        }
+        return done;
+    }
+
     // 桌面工具的失败表达：执行器报错时带上类别的 tool:error 前缀，熔断、重复检测与放弃指引才看得见
     // （此前附图链路只取 text，isError 被丢掉，「没找到目标」会被当成成功清零）。
     // 仍然是正常返回：不抛错，更不设 denied——denied 表示用户拒绝，会让能力来源路由直接作答。
@@ -152,12 +218,13 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         const attach = desktop.attachScreenshot;
         const desktopCall = isDesktopToolName(name);
         const owner = (desktopCall && desktop.mod.ownerFor?.(ctx?.session)) || ctx?.session?.id;
-        if (!attach || !desktopCall || typeof mcp.mod.callToolDetailed !== 'function') {
-            const text = await mcp.mod.callTool(name, input, owner);
+        const scope = desktopCall ? permissions.scopeOf(ctx?.session) : undefined;
+        if ((!attach && !desktop.hold) || !desktopCall || typeof mcp.mod.callToolDetailed !== 'function') {
+            const text = await mcp.mod.callTool(name, input, owner, undefined, scope);
             return (desktopCall && desktopFailure(name, route, {text, isError: false, image: null})) || text;
         }
         const advise = desktop.mod.coachFor?.(ctx?.session);
-        const result = await mcp.mod.callToolDetailed(name, input, owner);
+        const result = await callDetailed(name, input, ctx, owner, undefined, scope);
         if (desktopDispatchGate(name, ctx && ctx.session)) return result.text;
         const failed = desktopFailure(name, route, result);
         if (failed) {
@@ -167,7 +234,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         }
         let image = '';
         const context = advise ? {...ctx, desktopImageDigest: (value: string) => { image = value; }} : ctx;
-        const text = result.image ? await attach(result, name, route, input, context) : result.text;
+        const text = result.image && attach ? await attach(result, name, route, input, context) : result.text;
         const tip = advise?.(name, input, result, image);
         return tip ? text + '\n[桌面操作建议] ' + tip : text;
     }
@@ -222,6 +289,7 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
             return {ok: true, text};
         } catch (e) {
             mcp.logActivity(route, name, input, 'error', Date.now() - startedAt);
+            if (e instanceof DesktopAppDenied) return {ok: false, denied: true, message: e.message};
             throw e;
         }
     }
@@ -441,22 +509,24 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         const startedAt = Date.now();
         const route = mcp.mod.routeInfo(publicName);
         const owner = (isDesktopToolName(publicName) && desktop.mod.ownerFor?.(ctx?.session)) || ctx?.session?.id;
+        const scope = isDesktopToolName(publicName) ? permissions.scopeOf(ctx?.session) : undefined;
         try {
             // 能力链必须把 server 的 isError 当失败：否则 autoFallback 永远不触发。
             let text = '';
             if (typeof mcp.mod.callToolDetailed === 'function') {
-                const detailed = await mcp.mod.callToolDetailed(publicName, args, owner, timeoutMs);
+                const detailed = await callDetailed(publicName, args, ctx, owner, timeoutMs, scope);
                 if (detailed && detailed.isError) {
                     throw new Error(String(detailed.text || ('MCP 调用失败：' + publicName)));
                 }
                 text = String((detailed && detailed.text) || '');
             } else {
-                text = await mcp.mod.callTool(publicName, args, owner, timeoutMs);
+                text = await mcp.mod.callTool(publicName, args, owner, timeoutMs, scope);
             }
             mcp.logActivity(route, publicName, args, 'ok', Date.now() - startedAt);
             return {ok: true, text};
         } catch (e) {
             mcp.logActivity(route, publicName, args, 'error', Date.now() - startedAt);
+            if (e instanceof DesktopAppDenied) return {ok: false, denied: true, message: e.message};
             throw e;
         }
     }

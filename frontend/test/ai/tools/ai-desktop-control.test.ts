@@ -17,6 +17,7 @@ import {
     desktopAvailability,
     desktopAvailabilityMessage,
     desktopAvailabilitySummary,
+    desktopWorkerBadge,
     desktopWorkerStatus,
     isDesktopToolDef,
     isDesktopToolName,
@@ -205,6 +206,19 @@ test('Go 卡片区分已启用、已连接、急停和全局停用', () => {
     assert.match(desktopWorkerStatus(row, {enabled:false, servers:[live]}), /总开关/);
     assert.match(desktopWorkerStatus(row, {servers:[{...live,reason:'desktop-worker-stopped'}]}), /手动重启/);
     assert.match(desktopWorkerStatus({enabled:false}, {servers:[live]}), /先勾选/);
+});
+
+// 卡片开关砖块里的短状态标签：只留一句短词，tone 决定圆点颜色（完整原因在 desktopWorkerStatus）。
+test('Go 卡片短状态标签按状态给出文字与 tone', () => {
+    const row = {enabled: true};
+    const live = {name:'windows', state:'connected', toolCount:3};
+    assert.deepEqual(desktopWorkerBadge({enabled:false}, {servers:[live]}), {text: '未启用', tone: 'idle'});
+    assert.deepEqual(desktopWorkerBadge(row, {enabled:false, servers:[live]}), {text: 'MCP 总开关已关闭', tone: 'danger'});
+    assert.deepEqual(desktopWorkerBadge(row, {servers:[{...live, reason:'desktop-worker-stopped'}]}), {text: '执行器已停止', tone: 'danger'});
+    assert.deepEqual(desktopWorkerBadge(row, {servers:[{...live, state:'standby'}]}), {text: '待命中 · 空闲 60 秒自动退出', tone: 'ok'});
+    assert.deepEqual(desktopWorkerBadge(row, {servers:[{...live, state:'failed'}]}), {text: '执行器连接异常', tone: 'danger'});
+    assert.deepEqual(desktopWorkerBadge(row, {servers:[live]}), {text: '已连接 · 3 项工具', tone: 'ok'});
+    assert.deepEqual(desktopWorkerBadge(row, null), {text: '等待连接', tone: 'warn'});
 });
 
 // 执行器内置于应用，没有「安装」这回事：启动中与急停后的提示只能指向「重启执行器」。

@@ -13,6 +13,7 @@
 //   ② 裁定里先落授权（config / 会话字段 / 项目规则）再结算 Promise：调用方拿到 approved 时授权必须已经生效，否则后续工具会按旧权限跑；
 //   ③ 取消时先结案再失效消息：sessionStore.invalidateMessage 读到的是已改写的 status。
 import {planRemember} from './remember-plan.ts';
+import {desktopAppCard} from '../desktop/app-approval.ts';
 import {notifyPermissionLifecycle} from './permission-lifecycle.ts';
 // 包内模块之间允许直接 import 内部文件（守卫只约束包外）；对外统一由 index.ts 转出本模块。
 import {
@@ -112,6 +113,10 @@ export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingR
         await notifyPermissionLifecycle(
             (approval && (approval.tool || approval.actionName || (approval.action ? 'worktree:' + approval.action : ''))) || '',
             session);
+        const app = desktopAppCard(approval);
+        if (app && (!app.current() || !toolMessage.toolCallId || table.has(toolMessage.toolCallId))) {
+            return {approved: false, cancelled: true};
+        }
         toolMessage.approval = approval;
         toolMessage.status = 'pending';
         toolMessage.content = '等待用户审批…';
@@ -142,6 +147,12 @@ export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingR
         const key = toolMessage.toolCallId;
         const entry = table.get(key);
         if (!entry) return;
+        const app = desktopAppCard(entry.approval);
+        if (app) {
+            if (entry.toolMessage !== toolMessage || toolMessage.approval !== entry.approval) return;
+            approved = !!approved && app.current() && !deps.toolHalted(toolMessage);
+            remember = approved && app.canAdd && remember === 'desktop-app' ? 'desktop-app' : '';
+        }
         table.delete(key);
         if (entry.approval && entry.approval.kind === 'orchestration' && deps.dropOrchestrationEditor) {
             deps.dropOrchestrationEditor(key);

@@ -48,6 +48,8 @@ export const APP_ACTIONS = [
     'cognition_toggle',
     // 桌面控制授权：执行体在 AI 面板（需要会话上下文与审批卡通道），这里登记以保持动作对账
     'request_desktop_control',
+    // 操控内置桌面执行器（开启 / 停止 / 重启 / 状态）：分发走 MCP_CONFIG_ACTIONS
+    'desktop_worker',
     // 跨 harness 消息信箱开关：同上，执行体在 AI 面板（要审批卡 + 开关落盘 + 镜像刷新）
     'request_bridge_mailbox',
 ];

@@ -28,7 +28,10 @@ export const DESKTOP_SCREENSHOT_TOOLS: ReadonlySet<string> = new Set(['Screensho
 export type McpImageRef = {path: string; mime: string; bytes: number; note: string};
 
 /** 一次 MCP 调用的结构化结果：text 是给模型的文本，image 是宿主放行的结果图（没有则 null）。 */
-export type McpCallDetail = {text: string; isError: boolean; image: McpImageRef | null};
+export type McpCallDetail = {text: string; isError: boolean; image: McpImageRef | null;
+    desktopReview?: import('../desktop/app-approval.ts').DesktopReview;
+    appStatus?: string; appSaved?: boolean;
+};
 
 /** 附不附图的结论。ok 以外的每一种都对应「只保留文本路径」的一个原因。 */
 export type ScreenshotAttachReason =

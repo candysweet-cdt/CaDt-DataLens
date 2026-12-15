@@ -37,7 +37,7 @@ const buttonNamed = (root: any, label: string) => findAll(root, (n) => n.tag ===
 function makeView(options, created) {
     const calls: any = {set: [], notices: [], flashes: []};
     const state = {active: true, opened: null as any};
-    const session = {id: 's1', title: '登录', messages: [], desktopEnabled: true};
+    const session = {id: 's1', title: '登录', messages: [], desktopEnabled: true, scope: options.scope || 'edit'};
     const view = createAIDesktopOpsView({
         sessionById: () => session, currentSession: () => session,
         desktop: {
@@ -97,6 +97,23 @@ test('控制中显示入口；保管后工具栏列出引用，通知只含引�
         state.active = false;
         view.syncAll();
         assert.doesNotMatch(textOf(root), /cred_1|安全提供凭据/, '退出控制后宿主已清除，清单与入口一起消失');
+    } finally {
+        restore();
+    }
+});
+
+test('auto / full 档不显示凭据入口，切回 edit 档后出现', () => {
+    const created: any[] = [];
+    const restore = installDom(created);
+    try {
+        for (const scope of ['auto', 'full']) {
+            const {view, root, session} = makeView({scope}, created);
+            assert.equal(buttonNamed(root, '安全提供凭据'), undefined, scope + ' 档不该有凭据入口');
+            assert.ok(buttonNamed(root, '退出控制模式'), scope + ' 档其余工具栏不受影响');
+            session.scope = 'edit';
+            view.syncAll();
+            assert.ok(buttonNamed(root, '安全提供凭据'), '切回 edit 档后入口出现');
+        }
     } finally {
         restore();
     }

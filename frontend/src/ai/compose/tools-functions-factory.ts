@@ -211,6 +211,43 @@ export function createMcpConfigRunner(ports: McpConfigRunnerPorts): McpConfigRun
         };
         action = renamed[action] || action;
 
+        // 内置桌面执行器（Go Worker）：状态只读随时可查；开启 / 停止 / 重启需要本会话已启用
+        // 桌面控制（session.desktopEnabled），与 windows_control_mode 的权限口径一致。
+        if (action === 'desktop_worker') {
+            const raw = aiTextOf(params && params.action).trim();
+            const key = raw.toLowerCase();
+            const ops: Record<string, string> = {
+                '': 'status', status: 'status', state: 'status', info: 'status', '状态': 'status', '查看': 'status',
+                start: 'start', on: 'start', enable: 'start', begin: 'start', '开启': 'start', '启动': 'start', '打开': 'start',
+                stop: 'stop', off: 'stop', disable: 'stop', halt: 'stop', '停止': 'stop', '关闭': 'stop',
+                restart: 'restart', reload: 'restart', reset: 'restart', '重启': 'restart',
+            };
+            const op = ops[key];
+            if (!op) throw new Error('desktop_worker 的 action 必须是 status / start / stop / restart（状态 / 开启 / 停止 / 重启）');
+            if (op !== 'status') {
+                const session = ctx && ctx.session;
+                if (!session) throw new Error('desktop_worker 缺少会话上下文');
+                if (session.desktopEnabled !== true) {
+                    throw new Error('本会话尚未启用桌面控制：请先调用 app_control 的 request_desktop_control 向用户申请（批准后本会话才能操控桌面执行器）；状态查询用 desktop_worker {action:"status"} 不需要授权。');
+                }
+                if (session.planMode === true) throw new Error('计划模式不操控桌面执行器；退出计划模式后再操作');
+            }
+            if (typeof backend.MCPDesktopWorker !== 'function') {
+                throw new Error('当前后端版本不支持桌面执行器控制（请重新构建或更新应用）');
+            }
+            const info: any = await backend.MCPDesktopWorker(op);
+            // 忽略原因：刷新 MCP 快照是尽力而为，Go 侧事件也会推送最新状态。
+            Promise.resolve(mcp().refresh()).catch(() => {});
+            mcpSettings()?.renderAll();
+            const notes: Record<string, string> = {
+                status: '桌面执行器状态已读取。',
+                start: '已开启桌面执行器：停止/失败标记已清除并重新发布桌面工具，未运行时会按需启动 Worker。若控制模式之前已被回收，请重新调用 windows_control_mode(action=enter)。',
+                stop: '已停止桌面执行器：控制会话已结束、Worker 进程已终止（工具与配置保留，可再次开启或进入控制模式）。',
+                restart: '已重启桌面执行器：旧进程已终止、停止/失败标记已清除、桌面工具已重新发布。请重新调用 windows_control_mode(action=enter) 建立控制会话，并先重新观察界面；不要重放未确认的动作。',
+            };
+            return Object.assign({}, info, {note: notes[op]});
+        }
+
         // 能力槽 / 预设 / 桥配置：v3 新增的管理面（数据动作，不新增 AI 工具）。
         if (action === 'set_capability_backends') {
             const capability = aiTextOf(params && params.capability).trim();

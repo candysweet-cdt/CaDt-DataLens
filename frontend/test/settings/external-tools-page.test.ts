@@ -173,10 +173,20 @@ test('桌面控制：内置执行器无需安装，卡片只有开关与工具�
     assert.ok(/setDesktopOverlay/.test(paneSrc), '叠层开关必须走独立的 setDesktopOverlay');
     assert.ok(/desktopMcpConfig\?\.desktopOverlay !== false/.test(paneSrc), '叠层开关缺省（undefined / true）都算开启');
     assert.ok(paneSrc.includes('显示控制叠加层'), '桌面卡片必须渲染叠加层开关行');
-    // 执行器状态变化只更新说明行；急停或异常断开后由用户显式重启。
+    // 执行器状态变化只更新说明行；急停或异常断开后由用户显式重启（顶部只留 refresh 图标按钮）。
     assert.match(paneSrc, /onAppEvent\('mcp-status-changed', updateWorkerStatus\)/);
     assert.match(paneSrc, /onAppEvent\('mcp-tools-changed', updateWorkerStatus\)/);
-    assert.match(paneSrc, /button\('重启执行器', 'dlg-btn', \(\) => void restartWorker\(\)\)/);
+    assert.match(paneSrc, /iconButton\(\{icon: 'refresh', tip: '重启执行器', onClick: \(\) => void restartWorker\(\)\}\)/,
+        '重启执行器改为 refresh 图标按钮');
+    // 顶部两个开关并排（.extcap-desktop-top），说明收进 ⓘ tooltip，工具说明同理。
+    assert.ok(/extcap-desktop-top/.test(paneSrc) && /extcap-desktop-tile/.test(paneSrc),
+        '启用桌面控制与显示控制叠加层必须并排成两块开关砖块');
+    assert.match(cssSrc, /\.extcap-desktop-top\s*\{[^}]*grid-template-columns/,
+        '顶部开关砖块必须自适应多列（窄容器堆叠）');
+    assert.ok(/infoTip\(titleText, tipText\)/.test(paneSrc), '顶部说明必须走标题旁的 ⓘ tooltip');
+    assert.match(paneSrc, /if \(tool\.note\) label\.appendChild\(infoTip\(name, tool\.note\)\);/,
+        '工具说明必须走 ⓘ tooltip，不再行内截断');
+    assert.ok(!/extcap-desktop-tool-note/.test(cssSrc + paneSrc), '工具行内说明样式必须随 tooltip 改造移除');
     const mcpSrc = read('src/ai/tools/ai-mcp-settings.ts');
     assert.ok(/name !== DESKTOP_MCP_SERVER/.test(mcpSrc),
         'MCP 服务器列表必须过滤 windows 行（桌面控制只在自己的卡片里出现）');

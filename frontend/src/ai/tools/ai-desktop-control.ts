@@ -63,7 +63,7 @@ export function desktopWorkerStatus(row: any, snapshot: any): string {
     if (!row?.enabled) return '先勾选需要的工具，再打开开关。每个会话仍需单独授权。';
     if (snapshot?.enabled === false) return 'MCP 总开关已关闭，请在扩展服务中启用。';
     const server = snapshot?.servers?.find((s: any) => s.name === DESKTOP_MCP_SERVER);
-    if (server?.reason === 'desktop-worker-stopped') return '执行器已停止。请核对上次操作结果，再手动重启。';
+    if (server?.reason === 'desktop-worker-stopped') return '执行器已停止。请核对上次操作结果，再手动重启（AI 可调用 app_control 的 desktop_worker {action:"restart"}，或点下方「重启执行器」）。';
     if (server?.state === 'standby') return 'Go 执行器待命中，进入控制模式时启动，空闲 60 秒自动退出。';
     if (server?.state === 'failed' || server?.state === 'reconnecting') {
         return 'Go 执行器连接异常。' + clipText(server.lastError || '请检查是否已有其他桌面执行器运行。', 180);
@@ -72,6 +72,19 @@ export function desktopWorkerStatus(row: any, snapshot: any): string {
         return 'Go 执行器已连接，已注册 ' + server.toolCount + ' 项工具。每个会话仍需单独授权。';
     }
     return 'Go 执行器已启用，等待连接。';
+}
+
+// 卡片状态行的短标签：完整原因（含失败详情与操作指引）仍在 desktopWorkerStatus 里，经 ⓘ 悬停查看。
+// tone 对应面板的 .extcap-desktop-status[data-tone]：ok / warn / danger / idle。
+export function desktopWorkerBadge(row: any, snapshot: any): { text: string; tone: string } {
+    if (!row?.enabled) return {text: '未启用', tone: 'idle'};
+    if (snapshot?.enabled === false) return {text: 'MCP 总开关已关闭', tone: 'danger'};
+    const server = snapshot?.servers?.find((s: any) => s.name === DESKTOP_MCP_SERVER);
+    if (server?.reason === 'desktop-worker-stopped') return {text: '执行器已停止', tone: 'danger'};
+    if (server?.state === 'standby') return {text: '待命中 · 空闲 60 秒自动退出', tone: 'ok'};
+    if (server?.state === 'failed' || server?.state === 'reconnecting') return {text: '执行器连接异常', tone: 'danger'};
+    if (server?.state === 'connected' && server.toolCount > 0) return {text: '已连接 · ' + server.toolCount + ' 项工具', tone: 'ok'};
+    return {text: '等待连接', tone: 'warn'};
 }
 
 // desktopAvailability 纯函数：把「配置行 + 快照 server + MCP 总开关」折算成一个态。
@@ -142,7 +155,7 @@ export function desktopAvailabilityMessage(avail?: any) {
         return '内置桌面执行器正在启动，请稍后重试。';
     }
     if (avail?.worker && kind === DESKTOP_AVAILABILITY.FAILED) {
-        return '桌面执行器当前不可用。' + (errText || detail) + ' 请核对上次操作结果后到 ' + where + ' 点「重启执行器」，不要重复发送动作。';
+        return '桌面执行器当前不可用。' + (errText || detail) + ' 请核对上次操作结果后调用 app_control 的 desktop_worker {action:"restart"}（等同到 ' + where + ' 点「重启执行器」），不要重复发送动作。';
     }
     if (kind === DESKTOP_AVAILABILITY.NOT_INSTALLED) {
         return '桌面控制尚未启用。请用户在 ' + where + ' 打开「启用桌面控制」开关。';
@@ -319,7 +332,7 @@ export function createAIDesktopControl(ctx?: AIDesktopControlDeps) {
 
     function guideFor(session: any, names: string[]) {
         const profile = live.get(session?.id)?.profile;
-        return enabledOn(session) && profile && names.length ? desktopGuidance(profile, names) : '';
+        return enabledOn(session) && profile && names.length ? desktopGuidance(profile, names, session?.scope) : '';
     }
 
     function coachFor(session: any) {

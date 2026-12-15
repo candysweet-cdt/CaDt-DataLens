@@ -97,6 +97,9 @@ const BASELINES = {
     // 无渲染回调、无兄弟域对象。
     'config/ai-group-host.ts': {keys: 9, render: 0, sibling: 0},
     'tools/ai-desktop-control.ts': {keys: 2, render: 0, sibling: 0},
+    // 桌面急停/执行器停止收尾：6 个窄口（live 会话清单、会话查找、退出控制、投递应用消息、
+    // 桌面通知、状态栏 flash），无渲染回调、无兄弟域对象。
+    'tools/ai-desktop-emergency.ts': {keys: 6, render: 0, sibling: 0},
     // 11 → 12（账号分组轮换：followAccountGroup 可选端口——组头「跟随此组」动作，
     // docs/unfinished-plans/ai-api-key-rotation.md §3.5；「跟随中」态由选择器本地判定不占键）。
     'settings/ai-model-picker.ts': {keys: 12, render: 1, sibling: 1},

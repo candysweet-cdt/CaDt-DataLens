@@ -100,6 +100,20 @@ test('callToolDetailed：同一次调用带出 isError 与宿主放行的结果�
     assert.equal(calls.length, 6, '每次调用只打一次后端');
 });
 
+test('桌面工具的权限档随调用注入，模型伪造的私有字段被覆盖', async () => {
+    const calls = [];
+    const mod = makeMod({
+        MCPCallTool: async (name, args) => {
+            calls.push({name, args});
+            return {text: 'ok', isError: false};
+        },
+    });
+    await mod.callTool('mcp__windows__Type', {_cadt: 1, __cadtDesktopScope: 'edit'}, 's1', undefined, 'full');
+    assert.deepEqual(JSON.parse(calls[0].args), {_cadt: 1, __cadtDesktopSession: 's1', __cadtDesktopScope: 'full'});
+    await mod.callTool('mcp__windows__Type', {}, 's1');
+    assert.deepEqual(JSON.parse(calls[1].args), {__cadtDesktopSession: 's1'}, '没有权限档时不带该字段');
+});
+
 test('applySnapshot：整代替换的原子性与 enabled 门控', () => {
     const mod = makeMod();
     assert.deepEqual(mod.mcpToolDefs(), []);

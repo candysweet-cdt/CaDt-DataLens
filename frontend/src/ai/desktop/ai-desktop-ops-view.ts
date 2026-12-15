@@ -29,6 +29,8 @@ type DesktopOpsSessionLike = {
     title?: string;
     messages?: any[];
     desktopEnabled?: boolean;
+    /** 权限档：凭据入口只在 edit 档出现（auto / full 档密码按普通输入处理）。 */
+    scope?: string;
 };
 
 export type DesktopOpsViewDeps = {
@@ -100,9 +102,10 @@ export function createAIDesktopOpsView(deps: DesktopOpsViewDeps) {
         const live = !!(session && deps.desktop.activeOn(session));
         const enabled = !!(session && deps.desktop.enabledOn(session));
         const messages = Array.isArray(session && session.messages) ? session!.messages! : [];
-        // 本轮保管的凭据清单也进指纹：保管 / 撤回之后，工具栏上的徽标要跟着变。
+        // 本轮保管的凭据清单与权限档也进指纹：保管 / 撤回、切档之后工具栏要跟着变。
         const owner = session && credentialPort ? (credentialPort.ownerFor(session) || '') : '';
-        return (live ? '1' : '0') + (enabled ? '1' : '0') + '|' + (owner && credential ? credential.refsOf(owner).join(',') : '') + '|'
+        return (live ? '1' : '0') + (enabled ? '1' : '0') + '|' + String(session?.scope || '') + '|'
+            + (owner && credential ? credential.refsOf(owner).join(',') : '') + '|'
             + messages.filter((message) => message && message.role === 'tool'
                 && (message.name === 'windows_control_mode' || String(message.name || '').startsWith('mcp__windows__')))
                 .map((message) => message.name + ':' + String(message.status || '') + ':' + String(message.content || '').length).join('|');
@@ -156,9 +159,10 @@ export function createAIDesktopOpsView(deps: DesktopOpsViewDeps) {
                 if (result.wasActive && await result.released && !deps.desktop.activeOn(session)) deps.flash('已退出控制模式');
             });
             actions.append(exitBtn);
-            // 凭据入口只在本轮控制有归属标识时出现（用户自备的桌面服务没有凭据通道）。
+            // 凭据入口只在本轮控制有归属标识时出现（用户自备的桌面服务没有凭据通道）；
+            // 并且只在 edit 档出现——auto / full 档不要求密码走凭据通道。
             const owner = trackOwner(session, true);
-            if (credential && owner) {
+            if (credential && owner && session.scope === 'edit') {
                 const refs = credential.refsOf(owner);
                 if (refs.length) actions.append(domEl('span', 'do-badge', '凭据 ' + refs.join('、')));
                 const keyBtn = domEl('button', 'do-btn', '安全提供凭据') as HTMLButtonElement;
