@@ -164,7 +164,9 @@ export function createDesktopScreenshotAttach(deps: DesktopScreenshotAttachDeps)
             ts: Date.now(),
         });
         if (ctx.desktopImageDigest && normalized.data) ctx.desktopImageDigest(desktopDigest(normalized.data));
-        const point = imagePointNote(normalized.width, normalized.height);
+        const scoped = route?.rawName === 'Snapshot' && typeof input === 'object' && input && typeof (input as {scope?: unknown}).scope === 'string';
+        const point = scoped ? '[分区图只接受当前有效编号。不按画面坐标或区域中心点击；没有编号时先用 Observe 或请用户接管。]'
+            : imagePointNote(normalized.width, normalized.height);
         const note = attachedNote(image) + (point ? '\n' + point : '');
         // 用函数做替换值：路径里可能带 $，直接传字符串会被当成 $& 一类的替换模式。
         return image.note && text.includes(image.note) ? text.replace(image.note, () => note) : withNote(note);

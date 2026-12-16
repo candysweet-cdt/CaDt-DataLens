@@ -1,5 +1,5 @@
 // app-action-catalog.ts：app_control 动作的结构化单一来源。
-// 101 条动作的分组 / 摘要 / 完整描述 / 关键词都在这里；app-operations 技能索引、query_app_action
+// 107 条动作的分组 / 摘要 / 完整描述 / 关键词都在这里；app-operations 技能索引、query_app_action
 // 查询工具、动作三方对账守卫都从本模块派生，避免「改一处忘多处」。detail 逐字取自原技能表，
 // 是模型判断参数与边界的唯一依据，改动前先读 ai-app-actions.test.ts 的按行断言。
 
@@ -43,6 +43,12 @@ export const APP_ACTION_SPECS: AppActionSpec[] = [
     {name: 'get_patch', group: 'inspect', summary: '补丁视图状态', detail: 'get_patch {target?}：补丁视图状态（只读）——目标目录、建议目录（suggestedRoot/Hits/Needed）、外部补丁标记、应用模式与勾选、逐文件 kind/status/reason、hunk 状态与落点、最近一次应用结果；尚未预检时会先自动预检。target = 索引/路径，默认活动标签。', keywords: ['补丁状态', 'get patch']},
     {name: 'patch_set_root', group: 'inspect', summary: '更换补丁目标目录', detail: 'patch_set_root {target?, root}：更换补丁目标目录并重新预检（只读，不写工作区）；root 可传绝对路径或相对工作区根的路径。目标文件缺失、建议目录出现时用这个动作切换。', keywords: ['补丁目录', 'patch set root']},
     {name: 'patch_repreview', group: 'inspect', summary: '按选项重新预检补丁', detail: 'patch_repreview {target?, ignoreWhitespace?, allowOffset?}：按选项重新预检补丁（只读）；未传的选项沿用当前值。', keywords: ['重新预检', 'patch repreview']},
+    {name: 'list_light_windows', group: 'inspect', summary: '列出本主窗可见的轻量编辑窗', detail: 'list_light_windows {}：按最近聚焦排序，仅返回本主窗所辖、已就绪且本会话有权查看的元数据，不会读取正文或发起审批。', keywords: ['轻量窗', '轻量编辑', 'light windows']},
+    {name: 'get_light_window', group: 'inspect', summary: '查询轻量窗当前文档和位置', detail: 'get_light_window {windowId}：查询可见文件、document 文档代数、revision 编辑版本、编码、换行、光标、选区范围、视口、只读与脏状态。没有正文；get_content 只读主窗，磁盘内容用 read_file/read_image。', keywords: ['轻量窗', '光标', '选区', 'light window']},
+    {name: 'open_light_window', group: 'window', summary: '打开或复用轻量编辑窗', detail: 'open_light_window {path, line?, column?}：在本主窗下按读权限打开文件或前置已有轻量窗，行列从 1 开始。检查 opened/reused 和 window.windowId；unconfirmed 时先查询，勿自动重试。计划模式禁用。', keywords: ['轻量窗', '轻量编辑', '打开轻量窗', 'light window']},
+    {name: 'focus_light_window', group: 'window', summary: '前置轻量窗并可定位行列', detail: 'focus_light_window {windowId, line?, column?}：前置本主窗下的可见轻量窗；行列从 1 开始，指定列也要传行。计划模式禁用。', keywords: ['轻量窗', '定位', 'light window']},
+    {name: 'switch_light_window_file', group: 'window', summary: '在轻量窗中切换文件', detail: 'switch_light_window_file {windowId, path, line?, column?, expectedDocument?}：核验原文件与目标路径权限，建议携带 get_light_window 的 document。冲突时先核对现窗，脏修改由用户决定；needs_user/unconfirmed 不代表完成，不要自动重试。计划模式禁用。', keywords: ['轻量窗', '换文件', 'light window']},
+    {name: 'close_light_window', group: 'window', summary: '请求正常关闭轻量窗', detail: 'close_light_window {windowId, expectedDocument?}：建议传当前 document。脏修改由用户决定，不能代存、丢弃或强关。仅 closed/already_closed 表示已关闭；needs_user/declined/unconfirmed 不得当作已关闭。计划模式禁用。', keywords: ['轻量窗', '关闭', 'light window']},
     {name: 'open_file', group: 'window', summary: '在标签页打开文件', detail: 'open_file {path}：在本窗口打开文件（标签页）。', keywords: ['打开文件', 'open file']},
     {name: 'open_folder', group: 'window', summary: '切换工作区目录', detail: 'open_folder {dir}：本窗口切换工作区目录（绝不会开新窗口）。', keywords: ['打开文件夹', '切换工作区', 'open folder']},
     {name: 'activate_tab', group: 'window', summary: '切换到指定标签', detail: 'activate_tab {id|index|path}：切换到某标签。id 是 get_state 的 tabs 返回的稳定唯一 id，优先用 id——多分屏、同名文件、无路径的虚拟标签（浏览器/便签/应用页面等）靠 index/path 可能选错；index（0 起）与 path 保留兼容旧调用。', keywords: ['切换标签', '激活标签', 'activate tab']},
@@ -156,14 +162,14 @@ export function queryAppActions(query: string, group?: string, limit: number = 8
 const SKILL_HEAD = [
     '# 应用操作（app-operations）',
     '',
-    '通过 app_control 工具调用动作，仅作用于当前窗口；不改工作区文件，所有权限档可用。操作前先 get_state 了解现状，改完再 get_state 确认。',
+    '通过 app_control 工具调用动作，仅作用于当前主窗及其所辖轻量编辑窗；不改工作区文件，所有权限档可用。操作前先 get_state 了解现状，改完再 get_state 确认。',
     '',
     '## 动作表',
     '',
     '（下面是精简索引；完整参数、边界与用法用 query_app_action {query} 查询——可按动作名 / 中文 / 英文关键词搜，传 group 可整域浏览：window / settings / ai-session / group / external / inspect）',
     '',
 ];
-const SKILL_BOUNDARY = ['## 边界（刻意不提供）', '', ...["- 不保存/不另存为、不删除/不重命名文件（写文件走 write_file/edit_file 审批，或让用户手动）。","- 不应用/撤销补丁：app_control 只读取补丁视图、换目标目录、重新预检；补丁应用走 propose_patch 审批卡或用户手动点「应用」，撤销由用户在补丁视图操作。","- 不跨窗口：多窗口模式的新开窗口、其他窗口的状态都不可触达。","- 鼠标只模拟单击（click，仅完全权限档，计划模式下拒绝）：派发 pointer/mouse 事件、不移动系统鼠标；拖拽 / 滚轮 / 长按 / 悬停不提供，内嵌浏览器页面内部用 browser_click。键盘模拟只有 type_text/press_key。","- 生成条目的 API Key 不可读写：AI 代填配置时密钥永远留空（已填的保留），由用户在设置里填写。","- MCP 服务器：AI 可代填 command/args/cwd/超时，但 env 值不可写（envKeys 只登记键名）、工具授权（enabledTools）不可设置；新增/修改/删除每次都要用户确认本机命令，已配环境变量的服务器 AI 不可改/删。内置示例只内置脚本，不内置 Python / whisper 模型 / OCR 引擎。","- 插件：安装/卸载按独立权限矩阵（full 直通；auto 仅官方市场直通；edit 一律审批；read 拒绝），卸单一律审批（full 除外）；插件代码以应用权限运行，非官方来源在审批卡里带「未知来源」红警。API Key、环境变量值、工具授权仍不可由 AI 写。","- 设置：布局形态（AI 面板显示方式等）永久不可由 AI 写；中/高风险设置要过动作审批卡，批准后立即生效且不记住授权。"]];
+const SKILL_BOUNDARY = ['## 边界（刻意不提供）', '', ...["- 不保存/不另存为、不删除/不重命名文件（写文件走 write_file/edit_file 审批，或让用户手动）。","- 不应用/撤销补丁：app_control 只读取补丁视图、换目标目录、重新预检；补丁应用走 propose_patch 审批卡或用户手动点「应用」，撤销由用户在补丁视图操作。","- 不跨主窗：仅可管理本主窗所辖的轻量编辑窗，不能读取轻量窗的未保存正文或操作其它主窗。","- 鼠标只模拟单击（click，仅完全权限档，计划模式下拒绝）：派发 pointer/mouse 事件、不移动系统鼠标；拖拽 / 滚轮 / 长按 / 悬停不提供，内嵌浏览器页面内部用 browser_click。键盘模拟只有 type_text/press_key。","- 生成条目的 API Key 不可读写：AI 代填配置时密钥永远留空（已填的保留），由用户在设置里填写。","- MCP 服务器：AI 可代填 command/args/cwd/超时，但 env 值不可写（envKeys 只登记键名）、工具授权（enabledTools）不可设置；新增/修改/删除每次都要用户确认本机命令，已配环境变量的服务器 AI 不可改/删。内置示例只内置脚本，不内置 Python / whisper 模型 / OCR 引擎。","- 插件：安装/卸载按独立权限矩阵（full 直通；auto 仅官方市场直通；edit 一律审批；read 拒绝），卸单一律审批（full 除外）；插件代码以应用权限运行，非官方来源在审批卡里带「未知来源」红警。API Key、环境变量值、工具授权仍不可由 AI 写。","- 设置：布局形态（AI 面板显示方式等）永久不可由 AI 写；中/高风险设置要过动作审批卡，批准后立即生效且不记住授权。"]];
 
 export function appActionSkillText(): string {
     const lines = [...SKILL_HEAD];

@@ -266,6 +266,10 @@ test('代码块工具条：思考链走 noBar 不建「语言 + 复制」栏，�
     assert.ok(barBlock, 'bar 的创建必须被 if (!noBar) 门住');
     assert.match(barBlock[0], /ai-code-bar/, '门住的应是工具栏本体');
     assert.match(barBlock[0], /ai-code-copy/, '复制按钮也要在门内');
+    assert.match(barBlock[0], /createCopyButton\(\{/, '复制按钮走公共 createCopyButton');
+    assert.match(barBlock[0], /iconOnly:\s*true/, '代码块复制按钮只显示图标、不显示文字');
+    assert.equal(/IconButton\(\{icon: 'copy'/.test(barBlock[0]), false, '不再自写图标按钮与手切 innerHTML 反馈');
+    assert.equal(/setTimeout\(/.test(barBlock[0]), false, '复位计时由组件管理，不在业务里手写');
     // noBar 卡仍带代码区（高亮/边框/滚动照旧），只是没有条
     assert.match(fn, /card\.appendChild\(body\)/);
     // 正文增强链默认不传 noBar → 主回答区/子代理详情仍有工具条可复制
@@ -384,6 +388,25 @@ test('读取展开区用 diff 同款背景框结构，行号独立成列', () =>
     assert.match(box, /background: var\(--bg\)/, '读取框底色须与 diff 一致用 --bg（不是贴近卡片的 --panel2）');
     const no = css.slice(css.indexOf('.ai-read-no {'), css.indexOf('.ai-read-text'));
     assert.match(no, /white-space: nowrap/, '行号列禁止折行');
+});
+
+// diff / read_file 片段的长行必须在文本列内折行，不能撑出横向滚动条：
+// 横滚会让所有行一起左移——短行的文字滚出视野后只剩空色块，行号与 ± 号也一并消失（用户截图反馈）。
+test('diff 与读取片段的长行折行，不做横向滚动', () => {
+    const css = readAllStyles();
+    const diffLine = css.slice(css.indexOf('.ai-diff-line {'), css.indexOf('.ai-diff-line.add'));
+    assert.match(diffLine, /width: 100%/, 'diff 行宽固定为容器宽');
+    assert.doesNotMatch(diffLine, /max-content/, 'diff 行不得用 max-content 撑宽');
+    const diffText = css.slice(css.indexOf('.ai-diff-text {'), css.indexOf('.ai-diff-text {') + 200);
+    assert.match(diffText, /white-space: pre-wrap/, 'diff 长行须折行');
+    assert.match(diffText, /min-width: 0/, 'diff 文本列须可收窄才能折行');
+    assert.match(diffText, /flex: 1 1 auto/, 'diff 文本列占据行号 / ± 列之外的剩余宽');
+    const readLine = css.slice(css.indexOf('.ai-read-line {'), css.indexOf('.ai-read-no {'));
+    assert.match(readLine, /width: 100%/, '读取行宽固定为容器宽');
+    assert.doesNotMatch(readLine, /max-content/, '读取行不得用 max-content 撑宽');
+    const readText = css.slice(css.indexOf('.ai-read-text {'), css.indexOf('.ai-read-note {'));
+    assert.match(readText, /white-space: pre-wrap/, '读取片段长行须折行');
+    assert.match(readText, /min-width: 0/, '读取文本列须可收窄才能折行');
 });
 
 // （截图里就是「等待新输入 {"timeoutSec":300}」），各自给一句人话。

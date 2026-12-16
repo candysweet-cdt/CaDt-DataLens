@@ -120,3 +120,26 @@ test('edit_file：缺 newString 明确拒绝（不能按空串静默删掉旧文
     assert.equal(out, '已应用更改');
     assert.equal(log.writes[0].content, ' beta');
 });
+
+test('edit_file：兼容匹配命中时回执注明匹配方式（且只在落盘后追加）', async () => {
+    // 文件是弯引号，模型按 ASCII 引号写 oldString → 归一化命中
+    const {handlers, log} = make({file: {exists: true, text: 'const s = \u201C你好\u201D;', data: {eol: '\n', enc: 'utf-8', mtime: 'm'}}});
+    const out = await handlers.edit_file({path: 'a.txt', oldString: 'const s = "你好";', newString: 'const s = "世界";'}, ctx());
+    assert.match(out, /已应用更改/);
+    assert.match(out, /匹配方式：按引号\/空白变体归一化命中/);
+    assert.equal(log.writes[0].content, 'const s = "世界";');
+
+    // 被权限拒绝时 msg 是拒绝说明，不能拼「匹配方式」
+    const blocked = make({
+        file: {exists: true, text: 'const s = \u201C你好\u201D;', data: {eol: '\n', enc: 'utf-8', mtime: 'm'}},
+        writeReply: '被权限策略拒绝',
+    }).handlers;
+    const denied = await blocked.edit_file({path: 'a.txt', oldString: 'const s = "你好";', newString: 'const s = "世界";'}, ctx());
+    assert.equal(denied, '被权限策略拒绝');
+
+    // 行尾空白差异命中
+    const lt = make({file: {exists: true, text: 'alpha  \nbeta\t\n', data: {eol: '\n', enc: 'utf-8', mtime: 'm'}}});
+    const out2 = await lt.handlers.edit_file({path: 'a.txt', oldString: 'alpha\nbeta', newString: 'A\nB'}, ctx());
+    assert.match(out2, /匹配方式：忽略行尾空白命中/);
+    assert.equal(lt.log.writes[0].content, 'A\nB\n');
+});

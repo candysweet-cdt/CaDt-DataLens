@@ -134,30 +134,181 @@ export function readWindowOf(text?: any, params?: any) {
 
 // —— edit_file ——
 
-// 定位 oldString：默认要求恰好命中一处；CRLF 文件且精确匹配失败时按文件换行重试一次。
-// replaceAll=true 时多处命中改为全量替换。返回 {next, count} 或 {error}。
+// 编辑匹配的降级策略：精确优先，失败才逐级降级（见 locateEditTarget 注释）。
+export type EditMatchStrategy = 'exact' | 'crlf' | 'normalized' | 'line-trim';
+
+// 字符变体折叠表：弯引号 / 破折号 / 不换行空格等 Unicode 变体 → ASCII 对应字符。
+// 必须是「单字符 → 单字符」的等长映射，折叠后的命中偏移才能直接映射回原文。
+const EDIT_FOLD_CHARS: Record<string, string> = {
+    '\u2018': "'", '\u2019': "'", '\u201A': "'", '\u201B': "'", '\u2032': "'",
+    '\u201C': '"', '\u201D': '"', '\u201E': '"', '\u201F': '"', '\u2033': '"',
+    '\u2010': '-', '\u2011': '-', '\u2012': '-', '\u2013': '-', '\u2014': '-', '\u2015': '-', '\u2212': '-',
+    '\u00A0': ' ', '\u2000': ' ', '\u2001': ' ', '\u2002': ' ', '\u2003': ' ', '\u2004': ' ', '\u2005': ' ',
+    '\u2006': ' ', '\u2007': ' ', '\u2008': ' ', '\u2009': ' ', '\u200A': ' ', '\u202F': ' ', '\u205F': ' ', '\u3000': ' ',
+};
+const EDIT_FOLD_RE = /[\u2018\u2019\u201A\u201B\u2032\u201C\u201D\u201E\u201F\u2033\u2010-\u2015\u2212\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
+const EDIT_FOLD_TEST_RE = /[\u2018\u2019\u201A\u201B\u2032\u201C\u201D\u201E\u201F\u2033\u2010-\u2015\u2212\u00A0\u2000-\u200A\u202F\u205F\u3000]/;
+
+/** 把引号/破折号/空格的 Unicode 变体折叠成 ASCII。等长替换，不改变长度与换行。 */
+export function foldEditChars(value?: any): string {
+    const text = String(value == null ? '' : value);
+    if (!EDIT_FOLD_TEST_RE.test(text)) return text;
+    return text.replace(EDIT_FOLD_RE, (ch) => EDIT_FOLD_CHARS[ch] || ch);
+}
+
+function findEditOccurrences(hay: string, needle: string): number[] {
+    const out: number[] = [];
+    if (!needle) return out;
+    let at = hay.indexOf(needle);
+    while (at >= 0) {
+        out.push(at);
+        at = hay.indexOf(needle, at + needle.length);
+    }
+    return out;
+}
+
+// 按升序偏移逐个替换（倒序拼接，偏移不会互相影响）。
+function spliceEditMatches(source: string, offsets: number[], needleLength: number, replacement: string): string {
+    let out = source;
+    for (let i = offsets.length - 1; i >= 0; i--) {
+        const at = offsets[i];
+        out = out.slice(0, at) + replacement + out.slice(at + needleLength);
+    }
+    return out;
+}
+
+type EditTextLine = {start: number; end: number; contentEnd: number; text: string};
+
+// 按物理行切分（保留每行起止偏移；text 不含行尾的 \r\n / \n）。
+function splitEditLines(text: string): EditTextLine[] {
+    const lines: EditTextLine[] = [];
+    let start = 0;
+    while (start < text.length) {
+        const nl = text.indexOf('\n', start);
+        const hasNl = nl >= 0;
+        const end = hasNl ? nl + 1 : text.length;
+        let contentEnd = hasNl ? nl : text.length;
+        if (contentEnd > start && text[contentEnd - 1] === '\r') contentEnd--;
+        lines.push({start, end, contentEnd, text: text.slice(start, contentEnd)});
+        if (!hasNl) break;
+        start = end;
+    }
+    return lines;
+}
+
+// 行尾空白归一化候选：要求整行块逐行相等（字符变体折叠 + trimEnd），
+// 返回原文偏移区间列表（重叠候选去重）。
+function findLineTrimCandidates(text: string, oldString: string): Array<{start: number; end: number}> {
+    const trailingNewline = oldString.endsWith('\n');
+    const expected = oldString.split(/\r?\n/);
+    if (trailingNewline) expected.pop();
+    if (!expected.length || (expected.length === 1 && expected[0] === '')) return [];
+    const want = expected.map((line) => foldEditChars(line).replace(/\s+$/, ''));
+    const lines = splitEditLines(text);
+    const raw: Array<{start: number; end: number}> = [];
+    for (let i = 0; i + want.length <= lines.length; i++) {
+        let ok = true;
+        for (let j = 0; j < want.length; j++) {
+            const actual = foldEditChars(lines[i + j].text).replace(/\s+$/, '');
+            if (actual !== want[j]) {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok) continue;
+        const first = lines[i];
+        const last = lines[i + want.length - 1];
+        raw.push({start: first.start, end: trailingNewline ? last.end : last.contentEnd});
+    }
+    const out: Array<{start: number; end: number}> = [];
+    for (const candidate of raw) {
+        const prev = out[out.length - 1];
+        if (prev && candidate.start < prev.end) continue;
+        out.push(candidate);
+    }
+    return out;
+}
+
+// 定位 oldString 并返回替换后的全文。精确匹配优先；精确失败才按「保守降级」逐级尝试：
+//   ① CRLF：文件是 CRLF、oldString 只写了 LF 时按文件换行重试（既有行为）；
+//   ② 字符变体归一化：弯引号 / 破折号 / 不换行空格等 Unicode 变体折叠成 ASCII 后寻址
+//      （等长折叠，命中偏移映射回原文，只替换命中的原文区间）；
+//   ③ 行尾空白归一化：整行块逐行 trimEnd 后比较，忽略行尾多/少的空格与制表符。
+// 降级匹配同样要求唯一命中（replaceAll=true 才允许多处，但行尾空白归一化不参与 replaceAll
+// 批量替换，避免匹配面被悄悄放大）；命中后通过 strategy 告知调用方在回执里注明匹配方式。
+// 默认要求恰好命中一处。返回 {next, count, needle, replacement, strategy} 或 {error}。
 export function locateEditTarget(text?: any, oldString?: any, newString?: any, replaceAll?: any) {
-    let needle = oldString;
-    let replacement = newString;
-    let first = text.indexOf(needle);
-    if (first < 0 && text.includes('\r\n') && !oldString.includes('\r')) {
-        needle = oldString.replace(/\r?\n/g, '\r\n');
-        replacement = newString.replace(/\r?\n/g, '\r\n');
-        first = text.indexOf(needle);
+    const source = String(text == null ? '' : text);
+    const oldText = String(oldString == null ? '' : oldString);
+    const newText = String(newString == null ? '' : newString);
+    const tryExact = (needle: string, replacement: string, strategy: EditMatchStrategy) => {
+        const offsets = findEditOccurrences(source, needle);
+        if (!offsets.length) return null;
+        if (offsets.length > 1 && !replaceAll) {
+            return {error: 'oldString 多处命中（' + offsets.length + ' 处），请提供更长的唯一上下文，或传 replaceAll=true 全部替换'};
+        }
+        return {
+            next: spliceEditMatches(source, offsets, needle.length, replacement),
+            count: offsets.length,
+            needle: source.slice(offsets[0], offsets[0] + needle.length),
+            replacement,
+            strategy,
+        };
+    };
+    const exact = tryExact(oldText, newText, 'exact');
+    if (exact) return exact;
+    const textHasCrlf = source.includes('\r\n');
+    const crlfNeedle = textHasCrlf && !oldText.includes('\r') ? oldText.replace(/\r?\n/g, '\r\n') : oldText;
+    const crlfReplacement = textHasCrlf && !oldText.includes('\r') ? newText.replace(/\r?\n/g, '\r\n') : newText;
+    if (crlfNeedle !== oldText) {
+        const crlf = tryExact(crlfNeedle, crlfReplacement, 'crlf');
+        if (crlf) return crlf;
     }
-    if (first < 0) {
-        return {error: '未找到 oldString，请先 read_file 并逐字复制（注意缩进与换行）'};
+    const foldedSource = foldEditChars(source);
+    const tryFolded = (needle: string, replacement: string) => {
+        const foldedNeedle = foldEditChars(needle);
+        if (!foldedNeedle) return null;
+        // 两边都没有可折叠字符时这一步与精确匹配完全等价，跳过省一次全量扫描
+        if (foldedNeedle === needle && foldedSource === source) return null;
+        const offsets = findEditOccurrences(foldedSource, foldedNeedle);
+        if (!offsets.length) return null;
+        if (offsets.length > 1 && !replaceAll) {
+            return {error: 'oldString 经引号/空白变体归一化后多处命中（' + offsets.length + ' 处），请提供更长的唯一上下文，或传 replaceAll=true 全部替换'};
+        }
+        return {
+            next: spliceEditMatches(source, offsets, foldedNeedle.length, replacement),
+            count: offsets.length,
+            needle: source.slice(offsets[0], offsets[0] + foldedNeedle.length),
+            replacement,
+            strategy: 'normalized' as EditMatchStrategy,
+        };
+    };
+    const normalized = tryFolded(oldText, newText);
+    if (normalized) return normalized;
+    if (crlfNeedle !== oldText) {
+        const normalizedCrlf = tryFolded(crlfNeedle, crlfReplacement);
+        if (normalizedCrlf) return normalizedCrlf;
     }
-    let count = 1;
-    let at = first;
-    while ((at = text.indexOf(needle, at + needle.length)) >= 0) count++;
-    if (count > 1 && !replaceAll) {
-        return {error: 'oldString 多处命中（' + count + ' 处），请提供更长的唯一上下文，或传 replaceAll=true 全部替换'};
+    if (oldText) {
+        const candidates = findLineTrimCandidates(source, oldText);
+        if (candidates.length) {
+            if (replaceAll) {
+                return {error: 'oldString 仅在忽略行尾空白后命中（' + candidates.length + ' 处），replaceAll 不支持空白归一化批量替换，请按原文逐字复制后重试'};
+            }
+            if (candidates.length > 1) {
+                return {error: 'oldString 经行尾空白归一化后多处命中（' + candidates.length + ' 处），请提供更长的唯一上下文'};
+            }
+            const hit = candidates[0];
+            return {
+                next: source.slice(0, hit.start) + crlfReplacement + source.slice(hit.end),
+                count: 1,
+                needle: source.slice(hit.start, hit.end),
+                replacement: crlfReplacement,
+                strategy: 'line-trim' as EditMatchStrategy,
+            };
+        }
     }
-    const next = replaceAll
-        ? text.split(needle).join(replacement)
-        : text.slice(0, first) + replacement + text.slice(first + needle.length);
-    return {next, count, needle, replacement};
+    return {error: '未找到 oldString，请先 read_file 并逐字复制（注意缩进与换行）（已尝试精确匹配、引号/空白变体与行尾空白归一化）'};
 }
 
 // —— list_dir ——

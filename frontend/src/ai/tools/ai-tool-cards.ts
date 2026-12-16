@@ -9,13 +9,14 @@ import {iconSvg} from '../../core/icons.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {enhanceWidgets, parkWidgetsForRerender, restoreParkedWidgets} from '../../core/render/widget.ts';
 import {decodeMermaidSource} from '../../core/render/markdown.ts';
-import {Button, IconButton, createBlockToolbar} from '../../core/ui/public.ts';
+import {Button, IconButton, createBlockToolbar, createCopyButton} from '../../core/ui/public.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
 import {diffNoDigits} from '../chat/ai-diff-view.ts';
 import {agentLevelText} from '../group/ai-team-model.ts';
 import {formatCommandDuration} from './ai-terminal-tools.ts';
+import {hasSensitiveStepArgs, quoteStepOutcome, quoteStepPrimary} from '../chat/ai-step-trace.ts';
 import {answerThinkingDefaultCollapsed} from '../chat/ai-always-collapse.ts';
 import {CONTINUATION_PROMPT, truncatedNotice} from '../chat/ai-truncation.ts';
 import '../core/ai-plan-file.ts';
@@ -581,7 +582,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             if (toggle.hidden) return;
             const expanded = !card.classList.contains('collapsed');
             toggle.setAttribute('aria-expanded', String(expanded));
-            toggle.setAttribute('aria-label', (expanded ? '收起' : '展开') + '工具输出：' + meta.verb + (info.primary ? ' ' + info.primary : ''));
+            toggle.setAttribute('aria-label', (expanded ? '收起' : '展开') + '工具输出：' + meta.verb + (quoteName ? ' ' + quoteName : ''));
         };
         const chev = document.createElement('span');
         chev.className = 'ai-tool-chev';
@@ -589,6 +590,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         // 动作词 + 图标 + 主参数（ZCode 风格）
         const meta = toolMeta(message.name, approval);
         const info = toolPrimary(message);
+        const quoteName = quoteStepPrimary(String(message.name || ''), String(info.primary || ''));
         const icon = document.createElement('span');
         icon.className = 'ai-tool-icon';
         icon.innerHTML = iconSvg(meta.icon, 14);
@@ -623,6 +625,15 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 primary.className = 'ai-tool-primary';
                 primary.textContent = info.primary;
                 head.appendChild(primary);
+                if (quoteName !== info.primary) {
+                    primary.classList.add('ai-step-card-only');
+                    if (quoteName) {
+                        const short = document.createElement('span');
+                        short.className = 'ai-tool-primary ai-step-quote-only';
+                        short.textContent = quoteName;
+                        head.appendChild(short);
+                    }
+                }
             }
         }
         if (info.range) {
@@ -703,6 +714,15 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         state.className = 'ai-tool-state';
         state.textContent = toolStateText(message);
         head.append(state);
+        const outcome = quoteStepOutcome(message, state.textContent);
+        card.dataset.stepTone = outcome.tone;
+        if (state.textContent !== outcome.label) {
+            state.classList.add('ai-step-card-only');
+            const alt = document.createElement('span');
+            alt.className = 'ai-tool-state ai-step-quote-only';
+            alt.textContent = outcome.label;
+            head.appendChild(alt);
+        }
         if ((!isRead || isReadLines) && !isBuiltinSkill) {
             head.addEventListener('click', () => {
                 if (statusOnlyBody) return; // 无正文可展开，别把它当折叠开关
@@ -795,9 +815,19 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 cmdText.textContent = command;
                 cmdText.dataset.tip = command;
                 cmdLine.append(dollar, cmdText);
+                // 仅对已落下的命令卡生效；待批命令仍由上面的审批区显示原始操作。
+                const compact = hasSensitiveStepArgs(command);
+                if (compact) {
+                    cmdLine.classList.add('ai-step-card-only');
+                    const line = document.createElement('div');
+                    line.className = 'ai-step-quote-only';
+                    line.textContent = '$ ' + quoteName + ' …（参数已隐藏）';
+                    body.appendChild(line);
+                }
                 if (command.length > 120 || /\n/.test(command)) {
                     cmdLine.classList.add('clamped');
                     const more = Button({label: '展开命令', appearance: 'plain', className: 'ai-cmd-more'});
+                    if (compact) more.classList.add('ai-step-card-only');
                     more.setAttribute('aria-expanded', 'false');
                     more.addEventListener('click', (e: any) => {
                         e.stopPropagation();
@@ -1045,23 +1075,20 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 const lang = document.createElement('span');
                 lang.className = 'ai-code-lang';
                 lang.textContent = codeBlockLanguage(block) || '文本';
-                const button = IconButton({icon: 'copy', accessibleName: '复制代码', appearance: 'plain', className: 'ai-code-copy'});
-                button.addEventListener('click', (e: any) => {
+                // 公共复制按钮（仅图标、不显示文字）：点击/成功/失败图标切换与防重在组件内，宽度不跳
+                const copy = createCopyButton({
+                    iconOnly: true,
+                    appearance: 'plain',
+                    className: 'ai-code-copy',
+                    label: '复制代码',
+                    text: () => code.textContent || '',
+                    copy: async (text: string) => (await Promise.resolve(copyText(text, '代码'))) !== false,
+                });
+                copy.element.addEventListener('click', (e: any) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    Promise.resolve(copyText(code.textContent || '', '代码')).then((ok: any) => {
-                        if (ok === false || button.dataset.copied) return;
-                        // 图标按钮没有文字反馈，短暂换成勾号（1s 后由重渲染或定时器复原）
-                        button.dataset.copied = '1';
-                        button.innerHTML = iconSvg('check', 14);
-                        setTimeout(() => {
-                            if (!button.isConnected) return;
-                            delete button.dataset.copied;
-                            button.innerHTML = iconSvg('copy', 14);
-                        }, 1000);
-                    }).catch(() => {});
                 });
-                bar.append(lang, button);
+                bar.append(lang, copy.element);
                 card.appendChild(bar);
             }
             const body = document.createElement('div');
@@ -1428,7 +1455,9 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 chev.innerHTML = iconSvg('chevron-down');
                 const label = document.createElement('span');
                 label.className = 'ai-think-label';
-                head.append(chev, label);
+                const compact = document.createElement('span');
+                compact.className = 'ai-quote-think-label';
+                head.append(chev, label, compact);
                 head.addEventListener('click', () => toggleThink(think));
                 const body = document.createElement('div');
                 body.className = 'ai-think-body';
@@ -1437,9 +1466,16 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             }
             think.dataset.thinkKey = thinkKey;
             think.classList.toggle('thinking', !!streaming);
+            // 流式阶段只展示已有进度，不把空占位或正在接收的工具参数误报为思考。
+            const hasLiveTools = !!(streaming && options?.liveTools?.length);
+            think.classList.toggle('ai-step-waiting', !message.reasoning && hasLiveTools);
+            const answering = !!streaming && !!message.reasoning && (!!message.content || hasLiveTools);
+            think.classList.toggle('ai-step-answered', answering);
             const label = think.querySelector('.ai-think-label');
             if (label) {
-                label.textContent = aiThinkLabel(message, !!streaming);
+                setTextIfChanged(label, aiThinkLabel(message, !!streaming));
+                const compact = think.querySelector('.ai-quote-think-label');
+                if (compact) setTextIfChanged(compact, answering ? aiThinkLabel(message, false) : '');
                 const guardState = message.guard && message.guard.state;
                 label.classList.toggle('ai-think-guard',
                     guardState === 'warned' || guardState === 'pending' ||
@@ -1447,6 +1483,8 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             }
             ctx.ui.renderThinkBody(think.querySelector('.ai-think-body'), message, !!streaming);
             const storedThink = thinkFoldState.get(thinkKey);
+            if (storedThink === undefined && !streaming) think.dataset.stepDefault = expandThinking ? 'open' : 'closed';
+            else delete think.dataset.stepDefault;
             if (storedThink !== undefined) think.classList.toggle('collapsed', storedThink);
             else think.classList.toggle('collapsed',
                 answerThinkingDefaultCollapsed(!!streaming, expandThinking, settings.aiAlwaysCollapse === true,

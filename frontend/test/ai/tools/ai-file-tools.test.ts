@@ -192,6 +192,58 @@ test('locateEditTarget: 未命中报错', () => {
     assert.match(r.error, /未找到 oldString/);
 });
 
+test('locateEditTarget: 引号/破折号/不换行空格变体归一化后唯一命中（strategy=normalized）', () => {
+    // 文件里是弯引号 + NBSP + em dash，模型按 ASCII 写出 oldString
+    const text = 'const s = \u201Chello\u00A0world\u201D \u2014 ok;';
+    const r = locateEditTarget(text, 'const s = "hello world" - ok;', 'const s = "hi" - done;', false);
+    assert.equal(r.error, undefined);
+    assert.equal(r.strategy, 'normalized');
+    assert.equal(r.next, 'const s = "hi" - done;');
+    assert.equal(r.count, 1);
+});
+
+test('locateEditTarget: 精确匹配优先，不因可归一化而改走降级', () => {
+    const r = locateEditTarget('"x" \u201Cx\u201D', '"x"', 'y', false);
+    assert.equal(r.strategy, 'exact');
+    assert.equal(r.next, 'y \u201Cx\u201D');
+});
+
+test('locateEditTarget: 归一化后多处命中报错；replaceAll 才全量替换', () => {
+    const amb = locateEditTarget('\u201Cfoo\u201D and \u201Cfoo\u201D', '"foo"', 'bar', false);
+    assert.match(amb.error, /归一化后多处命中（2 处）/);
+    const all = locateEditTarget('\u201Cfoo\u201D and \u201Cfoo\u201D', '"foo"', 'bar', true);
+    assert.equal(all.error, undefined);
+    assert.equal(all.strategy, 'normalized');
+    assert.equal(all.next, 'bar and bar');
+    assert.equal(all.count, 2);
+});
+
+test('locateEditTarget: CRLF 文件 + 引号变体也能归一化命中', () => {
+    const r = locateEditTarget('a\r\n\u201Cq\u201D\r\nb', '\n"q"\n', '\n"Q"\n', false);
+    assert.equal(r.error, undefined);
+    assert.equal(r.strategy, 'normalized');
+    assert.equal(r.next, 'a\r\n"Q"\r\nb');
+});
+
+test('locateEditTarget: 行尾空白归一化（strategy=line-trim）唯一命中', () => {
+    const r = locateEditTarget('line1  \nline2\t\nline3\n', 'line1\nline2', 'L1\nL2', false);
+    assert.equal(r.error, undefined);
+    assert.equal(r.strategy, 'line-trim');
+    assert.equal(r.next, 'L1\nL2\nline3\n');
+    assert.equal(r.count, 1);
+    // CRLF 文件里替换文本按文件换行写回
+    const crlf = locateEditTarget('line1  \r\nline2\t\r\nline3\r\n', 'line1\nline2', 'L1\nL2', false);
+    assert.equal(crlf.strategy, 'line-trim');
+    assert.equal(crlf.next, 'L1\r\nL2\r\nline3\r\n');
+});
+
+test('locateEditTarget: 行尾空白归一化多处命中报错，且 replaceAll 不支持该降级', () => {
+    const amb = locateEditTarget('a \nb\t\na \nb \n', 'a\nb', 'X', false);
+    assert.match(amb.error, /行尾空白归一化后多处命中（2 处）/);
+    const all = locateEditTarget('a \nb\t\n', 'a\nb', 'X', true);
+    assert.match(all.error, /replaceAll 不支持空白归一化/);
+});
+
 // —— humanSizeBytes ——
 
 test('humanSizeBytes: 分级与尾零去除', () => {

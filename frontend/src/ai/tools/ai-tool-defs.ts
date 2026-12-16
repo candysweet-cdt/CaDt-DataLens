@@ -431,7 +431,7 @@ export const AI_TOOL_DEFS = {
     },
     app_control: {
         name: 'app_control',
-        description: "Operate and read the current window like a human would: operate tabs, views, theme, settings, sidebar / terminal / AI panel, AI sessions and groups, editor groups, settings tree with dangerous-row approvals, plugin install / uninstall, MCP server setup, window or region screenshots, a synthetic click under full access; read settings, editor state, in-memory content, Git status, explorer, plugins, terminal output, the activity log, patch view state, and read / write the user's 「快捷便签」 memos (get_memo / add_memo / update_memo / remove_memo) and line bookmarks (list_bookmarks / add_bookmark / remove_bookmark / clear_bookmarks / goto_bookmark). Current window only; it never writes workspace files (applying a patch is not part of this tool). Load the app-operations skill with skill_use for the action index, then use query_app_action to look up an action's full parameters and caveats — do not guess action names.",
+        description: "Operate and read the current window like a human would: operate tabs, views, theme, settings, sidebar / terminal / AI panel, AI sessions and groups, editor groups, settings tree with dangerous-row approvals, plugin install / uninstall, MCP server setup, window or region screenshots, a synthetic click under full access; read settings, editor state, in-memory content, Git status, explorer, plugins, terminal output, the activity log, patch view state, and read / write the user's 「快捷便签」 memos (get_memo / add_memo / update_memo / remove_memo) and line bookmarks (list_bookmarks / add_bookmark / remove_bookmark / clear_bookmarks / goto_bookmark). Current window and its own light editors only (list_light_windows for authorized metadata, never unsaved light-editor text); it never writes workspace files (applying a patch is not part of this tool). Load the app-operations skill with skill_use for the action index, then use query_app_action to look up an action's full parameters and caveats — do not guess action names.",
         parameters: {
             type: 'object',
             properties: {
@@ -486,7 +486,7 @@ export const AI_TOOL_DEFS = {
     },
     edit_file: {
         name: 'edit_file',
-        description: 'Replace oldString with newString in a workspace file. oldString must be copied verbatim (never include the line-number prefix from read_file) and must match exactly once by default; multiple matches raise an error, so pass replaceAll=true to replace every hit. The write shows a diff first: the ask-every-time tier asks, auto-approve / full access apply directly. Paths outside the workspace go through the same approval card in every non-full tier (never auto-applied; remembering covers that single file); full access applies directly. The app data directory is refused in the read-only tier and asks for approval in the edit/auto tiers (full writes it directly). Needs a write tier.',
+        description: 'Replace oldString with newString in a workspace file. oldString must be copied verbatim (never include the line-number prefix from read_file) and must match exactly once by default; multiple matches raise an error, so pass replaceAll=true to replace every hit. If exact matching fails, conservative quote/whitespace normalization is retried (still unique-only) and the result notes when it matched that way. Several separate changes to one file, or edits to several files: emit multiple edit_file calls in the same response instead of serializing them across turns (same-file calls apply in order). The write shows a diff first: the ask-every-time tier asks, auto-approve / full access apply directly. Paths outside the workspace go through the same approval card in every non-full tier (never auto-applied; remembering covers that single file); full access applies directly. The app data directory is refused in the read-only tier and asks for approval in the edit/auto tiers (full writes it directly). Needs a write tier.',
         parameters: {
             type: 'object',
             properties: {
@@ -1803,7 +1803,7 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
             'Dispatch rules:',
             '- Check before answering: when files, code, or data are involved, read first and then conclude; never invent contents, line numbers, or command output.',
             '- Huge files or cross-language source: locate sections and symbols with code_outline first, then read_file precisely; read small files directly.',
-            '- Read in parallel, write sequentially: independent read-only calls can go in one turn (several files, several keywords); order dependent calls by their results.',
+            '- Parallel calls: independent read-only calls can go in one turn (several files, several keywords); order dependent calls by their results. For multiple changes to one file (or edits to several files), emit the edit_file calls together in one response — calls to the same file apply in order.',
             '- Use the dedicated tool for directories / reading / searching / finding files, and pass regex:true to search_text for regex (do not shell out to grep through run_command).',
             '- Use the embedded browser for web interaction; use app_control to operate or inspect the app itself.',
             '- Keep changes minimal and reversible; after finishing, state what changed and how it was verified.',
@@ -1818,7 +1818,7 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
             {need: ['code_outline'], text: 'Maintain a file outline: code_outline read for symbols → group into 5~10 semantic sections → code_outline maintain writes the section comments (large files only, goes through approval)'},
             {need: ['read_image'], text: 'See a picture: screenshots / charts / mockups / photos all go through read_image straight into the conversation (read_file errors on binary); public image URLs too (web_fetch reads text only)'},
             {need: ['read_video'], text: 'Watch a video: to understand a local mp4 (demo / screen recording) attach it with read_video (≤16 MB; use read_image for pictures)'},
-            {need: ['read_file', 'edit_file'], text: 'Edit a file: read_file to confirm the text → edit_file for a minimal replacement → run_command to run tests/build'},
+            {need: ['read_file', 'edit_file'], text: 'Edit a file: read_file to confirm the text → edit_file for a minimal replacement (several changes: send several edit_file calls in one response) → run_command to run tests/build'},
             {need: ['write_file'], text: 'Create a file: write_file → run_command to verify as needed'},
             {need: ['web_search'], text: 'External material: web_search for sources → web_fetch for the body (hidden_browser_read when scripts render it) → cite the URL'},
             {need: ['ocr'], text: 'Text from scans / PDF / images: ocr → page text; plain text files still use read_file'},

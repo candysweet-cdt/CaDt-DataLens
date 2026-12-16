@@ -62,7 +62,8 @@ export function createDesktopCoach(web: boolean) {
         actions = mergeable ? actions + 1 : 0;
         // 形态只记「这次在做什么」，当场由参数判出标记，参数本身不进窗口。
         const tag = tool === 'Shortcut' && String(input?.shortcut || '').replace(/\s+/g, '').toLowerCase() === 'ctrl+l'
-            ? 'address' : tool === 'Type' && /^https?:\/\//i.test(String(input?.text || '')) ? 'url' : '';
+            ? 'address' : tool === 'Type' && /^https?:\/\//i.test(String(input?.text || '')) ? 'url'
+                : (tool === 'Click' || tool === 'Type') && Array.isArray(input?.image_loc) ? 'image-point' : '';
         recent.push({tool, failed, code, tag});
         if (recent.length > windowSize) recent.shift();
         const count = (pred: (mark: Mark) => boolean) => recent.filter(pred).length;
@@ -73,7 +74,7 @@ export function createDesktopCoach(web: boolean) {
             shown.set(rule, serial);
             return message;
         };
-        if (code === 'result_unknown' || (input?.after && result.text.includes('\nafter unavailable; do not repeat action:'))) {
+        if (code === 'result_unknown' || receipt?.state === 'result_unknown' || (input?.after && result.text.includes('\nafter unavailable; do not repeat action:'))) {
             return '动作可能已生效。只读核实，禁止重发或重放整个批次。';
         }
         if (stale >= 2) return hint('ref', '引用多次失效。重新观察，核对唯一目标后用实时 query，勿重放已完成步骤。');
@@ -83,6 +84,7 @@ export function createDesktopCoach(web: boolean) {
             const again = (rule: string) => count((mark) => mark.failed && mark.code === rule) >= 2;
             const rules: Array<[string, string, string]> = [
                 ['ambiguous', '名称对应多个控件。先 Find(action=list) 看清匹配，再换更完整的名称或用 Observe 引用。', 'Find'],
+                ['window_missing', '不要继续猜页面标题。ListWindows 重新绑定 window=win@…；若不在前台，先 App(mode=focus)（若提供），再重新观察。不要沿用旧图编号。', 'ListWindows'],
                 ['wait_timeout', '等待的条件一直没出现。先 Observe 看当前窗口与标题，核对条件文字；目标不在前台时先 App(mode=ensure)。', ''],
                 ['no_match', '找不到目标。重新 Observe 或 Snapshot(use_vision=true) 看当前界面的真实名称，不要凭印象猜。', ''],
                 ['focus_mismatch', '输入没有落进输入框。用 Type(query=输入框名称) 让执行器先点进输入框，或先 Observe 取引用再 Type(ref=)。', 'Observe'],
@@ -101,6 +103,12 @@ export function createDesktopCoach(web: boolean) {
             if (repeats >= 2 && has('WaitFor')) tips.push('连续画面摘要相同，等待变化可用 WaitFor(condition=content_changed)。');
             if (web && has('Scrape')) tips.push('提取网页正文优先用 Scrape(use_dom=true)。');
             if (tips.length) return hint('shot', tips.join(''));
+        }
+        const alternating = recent.slice(-4);
+        if (has('Snapshot') && alternating.length >= 4
+            && alternating.every((mark, i) => i % 2 === 0 ? mark.tool === 'Screenshot' : (mark.tool === 'Click' || mark.tool === 'Type') && mark.tag === 'image-point')) {
+            const tip = hint('visual-loop', '停止截图与点位交替。新取 Snapshot(use_vision=true,scope=auto)，用本次编号或 Observe 引用；动作带 after 反馈。当前区域没有唯一控件时不要点中心。');
+            if (tip) return tip;
         }
         if (tree && repeats >= 2) return hint('tree', '观察内容重复。复用最新结果，页面变化后再定位。');
         if (has('Scroll') && fine((mark) => mark.tool === 'Scroll') >= 3 && fine((mark) => looking.has(mark.tool)) >= 3

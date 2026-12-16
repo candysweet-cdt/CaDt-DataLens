@@ -587,7 +587,7 @@ test('桌面回执：结果不明不可重试；只拿得到文本的旧链路�
     const {deps} = makeDeps({desktopMod: ACTIVE});
     withAttach(deps, () => ({text: '点击后回读失败\n[state=result_unknown code=target_changed sent=true]', isError: true, image: null}));
     const result = await createExternalToolExec(deps).invokeMcpToolWithApproval('mcp__windows__Click', {}, {session: {id: 's'}});
-    assert.match(result.text, /^【tool:error】code=DESKTOP_TARGET_CHANGED retryable=no\n点击后回读失败/);
+    assert.match(result.text, /^【tool:error】code=DESKTOP_RESULT_UNKNOWN retryable=no\n点击后回读失败/);
 
     // 旧后端没有 callToolDetailed：只有文本，isError 丢了，靠末尾的回执行认出失败
     const legacy = makeDeps({desktopMod: ACTIVE});
@@ -663,4 +663,17 @@ test('能力级超时：预算传给 MCP 调用，且不把 timeoutMs 当业务�
     assert.equal('timeoutMs' in seen[0].args, false, 'timeoutMs 是调度参数，绝不发给远端工具');
     assert.equal('model' in seen[0].args, false, 'model 同样只在本地用于点名');
     assert.equal(seen[0].args.query, 'q');
+});
+
+test('desktop transport disconnect after write dispatch does not fall back or invite replay', async () => {
+    const {deps,calls} = makeDeps({desktopMod:ACTIVE});
+    let rpc=0;
+    withAttach(deps, () => { rpc++; throw new Error('MCP connection closed'); });
+    const result = await createExternalToolExec(deps).invokeMcpToolWithApproval(
+        'mcp__windows__Click', {label:3}, {session:{id:'private-synthetic'}});
+    assert.equal(rpc,1);
+    assert.equal(result.ok,false);
+    assert.equal(result.denied,true);
+    assert.match(result.message,/DESKTOP_RESULT_UNKNOWN retryable=no.*\n.*不得重发/);
+    assert.equal(calls.mcpLog[0][3], 'error');
 });

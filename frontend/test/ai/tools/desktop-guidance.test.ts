@@ -196,3 +196,20 @@ test('滑窗模式：滚动找目标、点地址栏开网页、同类失败连�
     for (let i = 0; i < 8; i++) coach(prefix+'Observe', {i}, {text: 'row'+i, isError: false}, '', full);
     assert.equal(coach(prefix+'Find', {query: 'a'}, fail('ambiguous'), '', full), '');
 });
+
+test('window-title churn and screenshot point loop prefer a verified scoped target', () => {
+    const all = [...tools, prefix+'ListWindows', prefix+'Snapshot'];
+    const coach = createDesktopCoach(true);
+    const lost = {text:'missing\n[state=not_sent code=window_missing sent=false]', isError:true};
+    assert.equal(coach(prefix+'Screenshot', {}, lost, '', all), '');
+    assert.match(coach(prefix+'Scrape', {}, lost, '', all), /ListWindows.*win@.*focus/);
+    const cycle = createDesktopCoach(true);
+    for (let i=0;i<2;i++) {
+        cycle(prefix+'Screenshot', {}, ok, String(i), all);
+        const hint=cycle(prefix+'Click', {image_loc:[4,5]}, ok, '', all);
+        if (i===1) assert.match(hint, /scope=auto.*不要点中心/);
+    }
+    assert.match(cycle(prefix+'Click', {}, {
+        text:'connection closed\n[state=result_unknown code=focus_mismatch sent=true]', isError:true,
+    }, '', all), /禁止重发/);
+});

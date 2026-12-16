@@ -753,6 +753,7 @@ export function createToolsDomain(ports: ToolsPorts): ToolsDomain {
         createAppControlToolHandlers({
             appControlOn: () => appControlOn(),
             host: {
+                lightWindows: functions.lightWindows,
                 run: (...args: any[]) => runHostAppAction(...args),
                 names: () => hostAppActions(),
                 releaseBrowserActions: async(id:string) => {

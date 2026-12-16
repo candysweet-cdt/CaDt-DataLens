@@ -27,6 +27,15 @@ import {desktopOutcomeOf, desktopRetryable} from './desktop-receipt.ts';
 import {buildDesktopApproval, desktopApprovalNote, type DesktopDecision} from '../desktop/app-approval.ts';
 
 class DesktopAppDenied extends Error {}
+
+// A transport closure is not a not_sent receipt; deny capability fallback.
+function desktopWriteMayBeInFlight(name: string, input: any) {
+    const raw = name.replace(/^mcp__windows__/, '');
+    if (raw === 'App') return String(input?.mode || '').toLowerCase() !== 'packages';
+    if (raw === 'Find') return !!input?.action && String(input.action).toLowerCase() !== 'list';
+    if (raw === 'Clipboard') return String(input?.mode || '').toLowerCase() !== 'get';
+    return ['Click','Type','Scroll','Move','Shortcut','Act','Batch','MultiEdit','MultiSelect'].includes(raw);
+}
 import type {McpCallDetail} from './ai-desktop-screenshot.ts';
 import {withCtx, pluginCtxBase, PLUGIN_CTX_ORIGINS} from '../../plugin/context/plugin-ctx.ts';
 
@@ -206,7 +215,12 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         if (!isDesktopToolName(name)) return '';
         const raw = String((route && (route as {rawName?: unknown}).rawName) || '');
         const outcome = desktopOutcomeOf(raw, detail);
-        return outcome ? toolErrorText('DESKTOP_' + outcome.code.toUpperCase(), detail.text, desktopRetryable(outcome)) : '';
+        if (!outcome) return '';
+        if (outcome.state === 'result_unknown' || outcome.sent) {
+            return toolErrorText('DESKTOP_RESULT_UNKNOWN', raw === 'Act' || raw === 'Batch'
+                ? detail.text : detail.text + '\n动作可能已派发；只能只读核验，禁止重发。', false);
+        }
+        return toolErrorText('DESKTOP_' + outcome.code.toUpperCase(), detail.text, desktopRetryable(outcome));
     }
 
     // 调用 MCP 工具并返回最终给模型的文本。截图直达模型（desktop-mcp-performance 三期）：内置桌面的
@@ -290,6 +304,10 @@ export function createExternalToolExec(deps: ExternalToolExecDeps) {
         } catch (e) {
             mcp.logActivity(route, name, input, 'error', Date.now() - startedAt);
             if (e instanceof DesktopAppDenied) return {ok: false, denied: true, message: e.message};
+            if (isDesktopToolName(name) && desktopWriteMayBeInFlight(name, input)) {
+                return {ok: false, denied: true, message: toolErrorText('DESKTOP_RESULT_UNKNOWN',
+                    '桌面执行器未返回动作回执。无法确认是否已派发；不得重发。若已急停或用户接管，保持停止，等待用户确认。', false)};
+            }
             throw e;
         }
     }

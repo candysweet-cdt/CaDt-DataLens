@@ -11,7 +11,8 @@
 //   · wipe-guard 写前快照必须在**落盘之前**完成，且是尽力而为（失败不阻断写入）——
 //     否则备份下来的是写后的内容。
 //   · edit_file 的「已替换 N 处」只在真正落盘后补：被权限闸拦下时 msg 是拒绝说明，
-//     拼上去会变成「已拒绝（已替换 3 处）」这种自相矛盾的话。
+//     拼上去会变成「已拒绝（已替换 3 处）」这种自相矛盾的话。兼容降级匹配（引号/空白
+//     归一化、行尾空白）命中时同样只在落盘后追加「匹配方式」说明，提示模型核对。
 //   · delete_path 的整单失败语义：任一条解析失败就整单拒绝、不发卡——用户批准的是完整清单，
 //     部分有效会造成「批的卡和删的东西不一致」。
 //
@@ -25,6 +26,12 @@ import {assertNotCognitionPath} from '../../settings/ai-cognition.ts';
 import {checkWriteFresh} from '../../security/ai-write-guard.ts';
 import {computeLineDiff, diffStats, buildDiffPreview} from '../../chat/ai-diff-view.ts';
 import {locateEditTarget, collectDeleteTargets} from '../ai-file-tools.ts';
+
+// 非精确命中时回执里追加的说明（只在真正落盘后拼；exact / crlf 是既有行为不另加说明）。
+const EDIT_MATCH_NOTES: Record<string, string> = {
+    normalized: '（匹配方式：按引号/空白变体归一化命中，请核对改动）',
+    'line-trim': '（匹配方式：忽略行尾空白命中，请核对改动）',
+};
 
 export type FileWriteBundleDeps = {
     /** 路径解析与受限读：越界判定、相对化、可写上限、读现有文件、会话作用域根。 */
@@ -148,11 +155,11 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
                 });
             }
             const located = locateEditTarget(text, oldString, newString, !!input.replaceAll);
-            // 依赖倒置后接的是真类型：locateEditTarget 返回 {error} | {next,count,needle,replacement}
+            // 依赖倒置后接的是真类型：locateEditTarget 返回 {error} | {next,count,needle,replacement,strategy}
             // 两个分支的联合让 TS 认为 count 可能缺失。这里的 throw 已把失败分支排除，
             // 显式收窄一次（原来的 deps 签名是 (...args:any[])=>any，把这个问题遮住了）。
             if (located.error) throw new Error(located.error);
-            const locatedOk = located as {next: string; count: number};
+            const locatedOk = located as {next: string; count: number; strategy?: string};
             const next = locatedOk.next;
             if (next === text) return '文件内容未变化：' + relPath;
             const ops = computeLineDiff(text, next);
@@ -176,8 +183,14 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
                 truncated: preview.truncated,
                 diff: preview.lines,
             });
-            // 只在真正落盘后补「替换 N 处」——被权限/隔离闸拦下时 msg 是拒绝说明
-            return (locatedOk.count > 1 && msg.startsWith('已应用更改')) ? msg + '（已替换 ' + locatedOk.count + ' 处）' : msg;
+            // 只在真正落盘后补「替换 N 处」与匹配方式——被权限/隔离闸拦下时 msg 是拒绝说明，
+            // 拼上这些后缀会变成「已拒绝（已替换 3 处）」这种自相矛盾的话。
+            if (!msg.startsWith('已应用更改')) return msg;
+            let reply = msg;
+            if (locatedOk.count > 1) reply += '（已替换 ' + locatedOk.count + ' 处）';
+            const note = locatedOk.strategy ? EDIT_MATCH_NOTES[locatedOk.strategy] : '';
+            if (note) reply += note;
+            return reply;
         },
         delete_path: async (input: any, ctx: any) => {
             if (!ctx || !ctx.session || !ctx.toolMessage) throw new Error('删除操作缺少会话上下文');

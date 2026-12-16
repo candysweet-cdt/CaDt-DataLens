@@ -32,6 +32,7 @@ import {mcpConfigView, mcpServerCommandPreview, mergeMcpServerConfig, planMcpSer
 import {PRESET_CATALOG_URL_DEFAULT, effectiveExternalMode, externalSlotBackends} from '../tools/ai-external-tools.ts';
 import {DESKTOP_MCP_SERVER, DESKTOP_AVAILABILITY} from '../tools/ai-desktop-control.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
+import {createLightWindowDomain} from '../tools/ai-light-windows.ts';
 
 // ── 工作区外读授权链（B11 自 ai-panel.js 迁入，B16 自 tools-factory 移到本文件）────────
 //
@@ -93,6 +94,7 @@ export function createReadApprovalResolver(ports: ReadApprovalPorts): ReadApprov
             abs = err.absPath;
         }
         const appDir = await getAIAppDir();
+        if (opts?.lightWindow && !appDir && scope !== 'full') return {ok: false};
         // 应用数据目录档位裁决必须先于「在范围内」提前返回：full 档下 appdata 路径
         // inScope=true，read 档下若工作区恰好是 appdata 的祖先也会 inScope=true，漏了顺序就绕开。
         const verdict = appDataAccessVerdict(scope, abs, appDir, 'read', opts);
@@ -122,6 +124,9 @@ export function createReadApprovalResolver(ports: ReadApprovalPorts): ReadApprov
         if (isAppDataAsk && decision.decision === 'allow' && decision.source === 'auto') {
             decision = {decision: 'ask', source: 'appdata', rule: ''};
         }
+        // 持有窗号不代表有权读路径。查询、摘要与动作前复核遇到需审批的文件直接跳过，
+        // 不弹卡、也不把路径写入模型可见的错误或审计。开放目标路径仍走原审批链。
+        if (opts?.metadataOnly) return decision.decision === 'allow' ? {ok: true, path: abs} : {ok: false};
         if (decision.decision === 'deny') {
             logPermission('read', abs, 'deny', decision.source, decision.rule);
             return {ok: false, message: '项目权限规则禁止读取该路径（' + decision.rule + '）。'};
@@ -581,8 +586,12 @@ export type ToolsFunctionsPorts = {
     aiResolveScopePath: (value: any, session: any) => string;
     /** 应用数据根（宿主缓存的 Promise）。 */
     getAIAppDir: () => Promise<string>;
-    /** config.approvedReadRoots 活引用（读授权链用）。 */
-    approvedReadRoots: () => any;
+    /** 路径可见性：全局已授权读根、应用操作开关与对模型的脱敏显示共用宿主口径。 */
+    readAccess: {
+        approvedReadRoots: () => unknown;
+        appControlOn: () => boolean;
+        aiDisplayPath: (path: string, root: string) => string;
+    };
     /** 审批卡登记（读授权链用）。 */
     registerPendingApproval: (...args: any[]) => any;
     ensureProjectRules: (...args: any[]) => any;
@@ -605,6 +614,7 @@ export type ToolsFunctionsPorts = {
 };
 
 export type ToolsFunctionsDomain = {
+    lightWindows: ReturnType<typeof createLightWindowDomain>;
     resolveReadPathWithApproval: (...args: any[]) => Promise<any>;
     runMcpConfigAction: (...args: any[]) => Promise<any>;
     externalMcpToolNames: (...args: any[]) => any;
@@ -625,8 +635,9 @@ export type ToolsFunctionsDomain = {
 };
 
 export function createToolsFunctionsDomain(ports: ToolsFunctionsPorts): ToolsFunctionsDomain {
+    const {approvedReadRoots, appControlOn, aiDisplayPath} = ports.readAccess;
     const {backend, flash, mcp, mcpSettings, externalToolsConfig, requestCommandApproval,
-        currentScopeOf, sessionById, aiResolveScopePath, getAIAppDir, approvedReadRoots,
+        currentScopeOf, sessionById, aiResolveScopePath, getAIAppDir,
         registerPendingApproval, ensureProjectRules, logPermission, sessionScopeRoot,
         commandRulesFor, aiPathKey, activity, desktopAvail, desktopInstalledCount,
         notices, subagents} = ports;
@@ -849,6 +860,12 @@ export function createToolsFunctionsDomain(ports: ToolsFunctionsPorts): ToolsFun
     }
 
     return {
+        lightWindows: createLightWindowDomain({
+            manage: (...args) => backend.ManageLightEditor(...args),
+            enabled: () => appControlOn() && typeof backend?.ManageLightEditor === 'function',
+            scope: currentScopeOf, root: sessionScopeRoot, sessionById, approvedRoots: approvedReadRoots,
+            readPath: resolveReadPathWithApproval, displayPath: aiDisplayPath,
+        }),
         resolveReadPathWithApproval,
         runMcpConfigAction,
         externalMcpToolNames,

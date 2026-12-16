@@ -7,8 +7,8 @@ import {
 } from '../../../src/ai/core/app-action-catalog.ts';
 import {SLIM_PRUNE_THRESHOLD} from '../../../src/ai/chat/ai-context-slim.ts';
 
-test('APP_ACTION_SPECS：101 条、名字唯一、分组都在清单里、detail 非空', () => {
-    assert.equal(APP_ACTION_SPECS.length, 101, '动作条数应为 101（增减动作要同步本断言）');
+test('APP_ACTION_SPECS：107 条、名字唯一、分组都在清单里、detail 非空', () => {
+    assert.equal(APP_ACTION_SPECS.length, 107, '动作条数应为 107（增减动作要同步本断言）');
     const names = APP_ACTION_SPECS.map((s) => s.name);
     assert.equal(new Set(names).size, names.length, '动作名不能重复');
     const groups = new Set(APP_ACTION_GROUPS.map((g) => g.key));
@@ -26,6 +26,14 @@ test('queryAppActions：按动作名精确/包含命中', () => {
     assert.ok(byName.includes('ai_new_session'), '名字包含命中');
     assert.ok(byName.indexOf('ai_new_session') < byName.indexOf('compact_session') || !byName.includes('compact_session'),
         '名字命中优先级应高于描述命中');
+});
+
+test('轻量窗：模型可发现六个动作，未保存内容不在能力边界内', () => {
+    const matches = queryAppActions('轻量窗').map(s => s.name);
+    assert.deepEqual(matches.sort(), ['close_light_window', 'focus_light_window', 'get_light_window', 'list_light_windows',
+        'open_light_window', 'switch_light_window_file']);
+    assert.match(appActionSkillText(), /不能读取轻量窗的未保存正文/);
+    assert.ok(!APP_ACTION_SPECS.some(s => s.name === 'read_light_window_buffer'));
 });
 
 test('queryAppActions：中文关键词命中', () => {

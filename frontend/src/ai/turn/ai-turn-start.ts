@@ -19,7 +19,7 @@ import {modelVideoInputEnabled} from '../core/ai-config-model.ts';
 import {resolveSessionModelRef, sessionContextWindow} from '../session/ai-session-model-ref.ts';
 import {estimateApiMessagesContext} from '../chat/ai-token-estimate.ts';
 import {checkRequestBudget} from '../tools/ai-image-policy.ts';
-import {canStartTurn, isUnboundSession} from '../session/ai-session-scope.ts';
+import {canStartTurn, isNoWorkspaceSession} from '../session/ai-session-scope.ts';
 import type {BridgeModelAnswer} from '../agent/ai-bridge-mailbox.ts';
 
 // 起轮对 UI 的全部影响（R5-2）：模块报事件，宿主分派到具体渲染。
@@ -144,7 +144,8 @@ export type TurnStartRequestCfgPort = {
 // 提示词域：系统提示词组装 / 本轮动态块 / 记住 bundle 供设置页回显 / 预热认知缓存。
 export type TurnStartPromptPort = {
     assemble: (session: any, attachments: any[]) => Promise<any>;
-    turnBundle: (session: any, attachments: any[]) => any;
+    turnBundle: (session: any, attachments: any[], light?: string) => any;
+    lightWindows?: (session: any) => Promise<string>;
     remember: (sessionId: any, bundle: any) => void;
     prefetch: (session: any) => any;
     /**
@@ -249,12 +250,12 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             const gate = canStartTurn(session, {busy: deps.lease.busy(session.id, {includeCompactStarting: true})});
             if (!gate.ok) return gate;
         }
-        // 临时 / 无工作区会话不绑工作区：这里曾把空 workspace 的会话回填成当前工作区——发第一条
-        // 消息就会走到这，等于把会话收进工作区分组；临时会话还会在重启后被当成该工作区的会话恢复。
+        // 会话沙盒不绑工作区：这里曾把空 workspace 的会话回填成当前工作区——发第一条
+        // 消息就会走到这，等于把会话收进工作区分组。
         // 多工作区下**不**做这个回填：windowWorkspacePath 此时为空，回落值会取「活动文件所在目录」——
         // 那个文件完全可能属于别的仓库，于是无关会话被悄悄绑到错误工作区（工具根也随之跑偏）。
         // 无根会话本身就是合法状态（见 noWorkspace / 会话沙盒），要绑由新建流程补 viewRoot。
-        if (!session.workspace && !deps.workspace.multi() && !isUnboundSession(session)) {
+        if (!session.workspace && !deps.workspace.multi() && !isNoWorkspaceSession(session)) {
             const current = deps.workspace.windowPath();
             if (current) session.workspace = current;
         }
@@ -451,6 +452,14 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         // UserPromptSubmit：每一轮起轮前阻塞执行（与 session-start 的区别是每轮都触发，
         // 不只空会话第一轮）；订阅通知唤醒的空会话也走这里，与「提交用户输入」语义一致。
         if (!bridgeAnswer) await deps.lifecycle.run('user-prompt-submit', {session, blocking: true});
+        // 仅真实前台起轮读取本主窗最新元数据。后台唤醒、跨会话投递、预算预览不窥探窗口。
+        // 预取在改写消息之前，等完再做取消检查，避免租约交接/停止后仍落盘。
+        let light = '';
+        if (!bridgeAnswer && !opts.app && !opts.crossSession && !inheritedCross && !isNoWorkspaceSession(session)
+            && deps.prompt.lightWindows && !isCancelled()) {
+            try { light = await deps.prompt.lightWindows(session); }
+            catch { light = ''; } // 轻量窗不可用，不丢主窗上下文
+        }
         const cancelledBeforeWrite = await abortIfCancelled();
         if (cancelledBeforeWrite) return cancelledBeforeWrite;
 
@@ -477,9 +486,9 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         if (!bridgeAnswer) try {
             // 认知索引 overview 预取（本地文件读，≈1–2ms）：bundle 只同步消费缓存、不自己调
             // 后端（§5.3 注入落点约束）。未启用时零开销；失败按无索引处理（内部吞错）。
-            // 临时 / 无工作区会话不注入认知索引，也就不必预取。
-            if (!isUnboundSession(session)) await deps.prompt.prefetch(session);
-            turnBlock = deps.prompt.turnBundle(session, textAttachments).text;
+            // 会话沙盒不注入认知索引，也就不必预取。
+            if (!isNoWorkspaceSession(session)) await deps.prompt.prefetch(session);
+            turnBlock = deps.prompt.turnBundle(session, textAttachments, light).text;
         } catch (e) {
             // 尽力而为路径：环境块生成失败时按无块发送，下一轮会重建
         }

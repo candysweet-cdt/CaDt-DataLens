@@ -25,6 +25,7 @@ import {aiTextOf} from '../../core/ai-constants.ts';
 // prepareImagePayload 不在此列——它触 canvas（DOM），不是纯函数，仍是依赖。
 import {aiNormalizeImage} from '../../core/ai-constants.ts';
 import {normalizeFileUrlTarget} from '../ai-file-tools.ts';
+import {isLightWindowAction, type createLightWindowDomain} from '../ai-light-windows.ts';
 import {normalizeAppMessage} from '../../security/ai-app-message.ts';
 import {checkRequestBudget} from '../ai-image-policy.ts';
 import {resolveSessionBrowserTabId, resolveBrowserTabAdoption} from '../ai-browser-tools.ts';
@@ -46,6 +47,7 @@ export type AppBundleDeps = {
     appControlOn: () => boolean;
     /** 宿主动作桥 + 已注册动作名。 */
     host: {
+        lightWindows?: Pick<ReturnType<typeof createLightWindowDomain>, 'run'>;
         releaseBrowserActions?: (id:string)=>Promise<void>;
         /** 执行宿主动作（不存在 = 当前宿主不支持）；第 5 参是高危动作的审批发起口。 */
         run: (action: string, params: Record<string, unknown>, scope: string, sessionId: string,
@@ -101,6 +103,11 @@ export function createAppControlToolHandlers(deps: AppBundleDeps) {
             if (typeof deps.host.run !== 'function') throw new Error('当前宿主不支持应用操作桥');
             const action = aiTextOf(input.action).trim();
             if (!action) throw new Error('action 为空；先用 skill_use 加载 app-operations 获取动作索引，或用 query_app_action 查动作');
+            // 与 MCP 配置一样在 AI 域内分发：会话授权、取消和审批不能靠宿主焦点反推。
+            if (isLightWindowAction(action)) {
+                if (!deps.host.lightWindows) throw new Error('当前宿主不支持轻量编辑窗。');
+                return deps.host.lightWindows.run(action, input.params, ctx);
+            }
             // 快捷便签的写动作：用户可见的面板，批准计划前写入会误导用户（get_memo 只读不受限）
             if (ctx && ctx.session && ctx.session.planMode === true &&
                 (action === 'add_memo' || action === 'update_memo' || action === 'remove_memo')) {

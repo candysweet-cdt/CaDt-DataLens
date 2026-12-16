@@ -44,7 +44,7 @@ function basePorts(over: any = {}) {
             return String(value);
         },
         getAIAppDir: async () => over.appDir || '',
-        approvedReadRoots: () => over.approvedRoots || [],
+        readAccess: {approvedReadRoots: () => over.approvedRoots || [], appControlOn: () => false, aiDisplayPath: path => path},
         registerPendingApproval: (ses, toolMessage, approval, notifyBody) => {
             calls.approvals.push({approval, notifyBody});
             return over.readAnswer || {approved: true};

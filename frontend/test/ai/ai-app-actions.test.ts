@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {APP_ACTION_SPECS} from '../../src/ai/core/app-action-catalog.ts';
+import {LIGHT_WINDOW_ACTIONS} from '../../src/ai/tools/ai-light-windows.ts';
 import {createAccountGroupAppActions} from '../../src/ai/config/ai-account-group-bridge.ts';
 import {createSessionAppActions} from '../../src/ai/session/ai-session-app-actions.ts';
 import {createAppStateActions} from '../../src/shell/actions/app-action-context.ts';
@@ -229,7 +230,12 @@ const UNDOCUMENTED = {
 
 const skill = skillActions();
 const registered = listedActions(appActionCtxSrc);
-const dispatched = [...dispatchedActions(mainSrc), ...registryKeys, ...mcpActions(panelSrc)];
+// 轻量窗在 app_control 中按调用会话分发，只有运行入口及权限域均已接线才算注册。
+const lightKeys = read('ai/tools/bundles/app-bundle.ts').includes('deps.host.lightWindows.run(action, input.params, ctx)')
+    && read('ai/compose/tools-factory.ts').includes('lightWindows: functions.lightWindows')
+    && read('ai/compose/tools-functions-factory.ts').includes('lightWindows: createLightWindowDomain(')
+    ? Object.keys(LIGHT_WINDOW_ACTIONS) : [];
+const dispatched = [...dispatchedActions(mainSrc), ...registryKeys, ...mcpActions(panelSrc), ...lightKeys];
 
 test('技能动作表 ↔ APP_ACTIONS 双向一致', () => {
     const notInApp = skill.filter((action) => !registered.includes(action));
