@@ -22,12 +22,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"datalens/internal/launchargs"
+	"datalens/internal/lightedit"
 	"datalens/internal/windowreg"
 )
 
@@ -294,4 +297,112 @@ func (a *App) ExportDebugConsoleLog(defaultName, content string) (string, error)
 func (a *App) OpenDebugConsoleWindow() error {
 	a.ensureDebugWindow()
 	return nil
+}
+
+// 轻量编辑窗：Wails 只负责可信调用方、原生选择器和窗口适配。切换与关闭状态机在 internal/lightedit。
+func (a *App) lightHost() lightedit.Host {
+	return lightedit.Host{
+		Windows: &a.light,
+		Get: func(name string) lightedit.View {
+			if st := a.winReg.Get(name); st != nil {
+				return st
+			}
+			return nil
+		},
+		Exiting:  func() bool { return systemShuttingDown() || a.quitRequested.Load() || a.teardownDone.Load() },
+		NextName: func() string { return a.winReg.NextName(windowreg.ModeLightEdit) },
+		Create: func(name, owner string) {
+			a.createWindow(windowSpec{Name: name, Mode: windowreg.ModeLightEdit, Origin: owner})
+		},
+		Activate: func(st lightedit.View) { activateWindow(st.(*windowState).Window()) },
+		Emit: func(st lightedit.View, event, token string) {
+			emitWindowEventTo(st.(*windowState).Window(), event, token)
+		},
+		Close: func(st lightedit.View) { closeWindow(st.(*windowState).Window()) },
+		Quit:  a.forceQuitNow,
+		Warn:  func(format string, args ...any) { writeAppLog("warn", format, args...) },
+		Deliver: func(st lightedit.View, path string, line, col int) {
+			t := launchargs.OpenTarget{Path: path, Line: line, Column: col}
+			if st == nil {
+				a.openMainWindow(windowSpec{Targets: []launchargs.OpenTarget{t}})
+				return
+			}
+			deliverOpenTargets(st.(*windowState), []any{t})
+		},
+	}
+}
+
+func (a *App) lightCaller(ctx context.Context, mode windowreg.Mode) (*windowState, error) {
+	w := callerWindow(ctx)
+	if w != nil && a.winReg != nil {
+		if st := a.winReg.Get(w.Name()); st != nil && st.Window() == w && st.Startup().Mode == mode && !st.ForceClosed() {
+			return st, nil
+		}
+	}
+	return nil, errors.New("当前窗口不允许执行此操作")
+}
+
+func (a *App) OpenLightEditor(ctx context.Context, path string) error {
+	parent, err := a.lightCaller(ctx, windowreg.ModeMain)
+	if err != nil {
+		return err
+	}
+	return a.lightHost().Open(ctx, parent, filepath.Join(a.GetAppDataDir(), "light-edit-drafts"), pathKeyForCompare(parent.Workspace()), path)
+}
+
+// LightEditor dispatches a deliberately closed set of operations. An empty
+// caller, another kind of window, or a prior page generation never inherits
+// the primary window's file capabilities.
+func (a *App) LightEditor(ctx context.Context, command string, generation, revision int, text string) (*lightedit.Reply, error) {
+	st, err := a.lightCaller(ctx, windowreg.ModeLightEdit)
+	if err != nil {
+		return nil, err
+	}
+	var picked string
+	if command == "choose" {
+		picked, err = a.ShowOpenFileDialog(ctx, "在此轻量窗口打开", "")
+	} else if command == "copy" {
+		picked, err = a.ShowSaveFileDialog(ctx, "保存 UTF-8 副本（仅新文件）", "副本.txt", "")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return a.lightHost().Command(st, command, generation, revision, text, picked)
+}
+
+// External cold/hot launches are not Wails bindings. Match the most specific
+// main workspace; only an actual absence of main windows permits host ownership.
+func (a *App) externalLightEditor(t launchargs.OpenTarget) error {
+	st := a.winReg.Get(a.winReg.RouteWindowForPath(t.Path))
+	if st == nil {
+		st = a.winReg.Primary()
+	}
+	var parent lightedit.View
+	owner := ""
+	if st != nil {
+		parent = st
+		owner = pathKeyForCompare(st.Workspace())
+	}
+	_, err := a.lightHost().Launch(context.Background(), parent, filepath.Join(a.GetAppDataDir(), "light-edit-drafts"), owner, t.Path, t.Line, t.Column, false)
+	return err
+}
+
+// Signal only after the main renderer has installed its directed command listeners.
+func (a *App) WindowRoutesReady(ctx context.Context) error {
+	st, err := a.lightCaller(ctx, windowreg.ModeMain)
+	if err != nil {
+		return err
+	}
+	a.light.Launches.Ready(st.Name())
+	return nil
+}
+
+// ManageLightEditor is main-window scoped. The AI controller separately applies
+// the current session's path, mode and approval policy to every action.
+func (a *App) ManageLightEditor(ctx context.Context, action, windowID, path string, line, column, expectedDocument int) (*lightedit.Result, error) {
+	parent, err := a.lightCaller(ctx, windowreg.ModeMain)
+	if err != nil {
+		return nil, err
+	}
+	return a.lightHost().Manage(ctx, parent, filepath.Join(a.GetAppDataDir(), "light-edit-drafts"), pathKeyForCompare(parent.Workspace()), action, windowID, path, line, column, expectedDocument), nil
 }

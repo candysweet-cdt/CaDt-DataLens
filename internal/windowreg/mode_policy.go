@@ -23,6 +23,8 @@ func PolicyFor(mode Mode) ModePolicy {
 		return ModePolicy{Title: "会话监控 · CaDt-DataLens", Width: 560, Height: 780, MinWidth: 420, MinHeight: 480}
 	case ModeDiff:
 		return ModePolicy{Title: "文件对比 · CaDt-DataLens", Width: 980, Height: 680, MinWidth: 680, MinHeight: 440}
+	case ModeLightEdit:
+		return ModePolicy{Title: "轻量编辑 · CaDt-DataLens", Width: 840, Height: 650, MinWidth: 450, MinHeight: 330}
 	case ModeLight:
 		return ModePolicy{Title: "查看 · CaDt-DataLens", Width: 760, Height: 600, MinWidth: 460, MinHeight: 380}
 	case ModePreview:

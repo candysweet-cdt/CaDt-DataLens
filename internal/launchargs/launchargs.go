@@ -29,7 +29,9 @@ const TopLevelUsage = `CaDt-DataLens —— 轻量级多格式数据查看与编
   --line N / -l N          行号（作用于紧随其后的那个路径；其后无路径时作用于最后一个路径）
   --column N / -c N        列号（同上）
   --goto / -g              VS Code 风格标记，仅作兼容可省略
-  --new-window             强制新窗口（默认复用已有窗口加标签页）
+  --new-window             强制新完整窗口（默认复用已有窗口加标签页）
+  --light                  轻量编辑窗口；仅接受一个本地普通文件，不与其他专用入口组合
+  --full                   此次使用完整界面，覆盖单文件默认设置
   --open-settings=<pane>   打开设置页指定 pane（如 --open-settings=ai）
   --ai-session=<id>        打开指定 AI 会话；运行中转发到会话所属工作区的窗口
   --memo=<locator>         打开便签定位点（cadt-memo://<workspace|global>/<block|item>/<id>）
@@ -52,6 +54,17 @@ headless 子命令：agent（AI 回合与配置查询）、mcp-bridge（工具�
 
 // ValidateGUIFlags 仅用于首次命令行分发；内部转发仍使用宽松的 ParseOpenTargets。
 func ValidateGUIFlags(args []string) error {
+	if err := validateGUIFlags(args); err != nil {
+		return err
+	}
+	if HasFlag(args, "--light") {
+		_, _, err := selectLightTarget(args, "", "")
+		return err
+	}
+	return nil
+}
+
+func validateGUIFlags(args []string) error {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !strings.HasPrefix(arg, "-") {
@@ -77,12 +90,26 @@ func ValidateGUIFlags(args []string) error {
 			if !inline || strings.TrimSpace(value) == "" {
 				return fmt.Errorf("%s 需要用等号传入非空值", key)
 			}
-		case "--goto", "-g", "--new-window", "--ai-float", "--debug-console", "--harness", "--quit":
+		case "--goto", "-g", "--new-window", "--ai-float", "--debug-console", "--harness", "--quit", "--light", "--full":
 			if inline {
 				return fmt.Errorf("%s 不接受附加值", key)
 			}
 		default:
 			return fmt.Errorf("未知参数：%s，请用 --help 查看用法", key)
+		}
+	}
+	light, full := HasFlag(args, "--light"), HasFlag(args, "--full")
+	if light && full {
+		return fmt.Errorf("--light 与 --full 不能同时使用")
+	}
+	if light {
+		if flag := dedicatedLaunchFlag(args, false); flag != "" {
+			return fmt.Errorf("--light 与 %s 不能同时使用", flag)
+		}
+	}
+	if full {
+		if flag := dedicatedLaunchFlag(args, true); flag != "" {
+			return fmt.Errorf("--full 与 %s 不能同时使用", flag)
 		}
 	}
 	if HasFlag(args, "--quit") && len(args) > 1 {
@@ -142,7 +169,7 @@ func positiveInt(value string) int {
 //     的目标照样进 targets 由前端报「文件不存在」，错误里是干净文件名而不是
 //     带着 ":42" 后缀的原始串。仅当字面路径真实存在时走不到这里（调用方先
 //     stat 整串），Windows 文件名不允许冒号，不会误拆。
-func splitPathLine(arg string) (string, int, int, bool) {
+func splitPathLine(arg string, exists func(string) bool) (string, int, int, bool) {
 	lastColon := strings.LastIndex(arg, ":")
 	if lastColon <= 0 {
 		return "", 0, 0, false
@@ -152,7 +179,7 @@ func splitPathLine(arg string) (string, int, int, bool) {
 		return "", 0, 0, false
 	}
 	prefix := arg[:lastColon]
-	if _, err := os.Stat(prefix); err == nil {
+	if exists(prefix) {
 		return prefix, line, 0, true
 	}
 	prevColon := strings.LastIndex(prefix, ":")
@@ -167,13 +194,28 @@ func splitPathLine(arg string) (string, int, int, bool) {
 // ParseOpenTargets 把命令行参数解析成打开目标列表（支持 path:line[:column] 与
 // --line/--column/--goto 三种写法）。不存在的路径不再静默丢弃：照常进 targets，
 // 由前端 openPaths 的「打开失败」flash 反馈——agent 调用打错路径时必须有失败信号。
-func ParseOpenTargets(args []string) []OpenTarget {
+func ParseOpenTargets(args []string) []OpenTarget { return ParseOpenTargetsAt(args, "") }
+
+// ParseOpenTargetsAt resolves relative paths and checks suffixes using the
+// sender's working directory, not the already-running host's directory.
+func ParseOpenTargetsAt(args []string, workingDir string) []OpenTarget {
+	return parseOpenTargetsAt(args, workingDir, false)
+}
+
+func parseOpenTargetsAt(args []string, workingDir string, localOnly bool) []OpenTarget {
+	exists := func(name string) bool {
+		if path, ok := pathAt(name, workingDir); ok && (!localOnly || localSinglePath(path)) {
+			_, err := os.Stat(path)
+			return err == nil
+		}
+		return false
+	}
 	exe, _ := os.Executable()
 	targets := []OpenTarget{}
 	pendingLine, pendingColumn := 0, 0
 	for i := 0; i < len(args); i++ {
-		arg := strings.TrimSpace(args[i])
-		if arg == "" || strings.EqualFold(arg, exe) || arg == "--new-window" {
+		arg := args[i]
+		if strings.TrimSpace(arg) == "" || strings.EqualFold(arg, exe) || arg == "--new-window" {
 			continue
 		}
 		if arg == "--goto" || arg == "-g" {
@@ -206,14 +248,17 @@ func ParseOpenTargets(args []string) []OpenTarget {
 		}
 		path := arg
 		line, column := pendingLine, pendingColumn
-		if _, err := os.Stat(path); err != nil {
-			if p, l, c, ok := splitPathLine(arg); ok {
+		if !exists(path) {
+			if p, l, c, ok := splitPathLine(arg, exists); ok {
 				path = p
 				line = l
 				if c > 0 {
 					column = c
 				}
 			}
+		}
+		if absolute, ok := pathAt(path, workingDir); ok {
+			path = absolute
 		}
 		targets = append(targets, OpenTarget{Path: path, Line: line, Column: column})
 		pendingLine, pendingColumn = 0, 0
@@ -232,13 +277,17 @@ func ParseOpenTargets(args []string) []OpenTarget {
 
 // StartupCwdTarget 裸启动（无参数）时把当前目录作为工作区打开；
 // 双击 exe 启动时 CWD 等于 exe 目录，此时返回空（走欢迎页）。
-func StartupCwdTarget() []OpenTarget {
-	wd, err := os.Getwd()
-	if err != nil || strings.TrimSpace(wd) == "" {
+func StartupCwdTarget() []OpenTarget { return StartupCwdTargetAt("") }
+
+func StartupCwdTargetAt(wd string) []OpenTarget {
+	if wd == "" {
+		wd, _ = os.Getwd()
+	}
+	if !filepath.IsAbs(wd) {
 		return nil
 	}
 	if exe, exeErr := os.Executable(); exeErr == nil && exe != "" {
-		if strings.EqualFold(filepath.Dir(exe), wd) {
+		if strings.EqualFold(filepath.Dir(exe), filepath.Clean(wd)) {
 			return nil
 		}
 	}

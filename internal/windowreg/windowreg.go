@@ -26,15 +26,16 @@ import (
 type Mode string
 
 const (
-	ModeMain     Mode = "main"
-	ModeFloat    Mode = "float"
-	ModeDebug    Mode = "debug"
-	ModeTerminal Mode = "terminal"
-	ModeMemo     Mode = "memo"
-	ModeMonitor  Mode = "monitor"
-	ModeDiff     Mode = "diff"
-	ModeLight    Mode = "light"
-	ModePreview  Mode = "preview"
+	ModeMain      Mode = "main"
+	ModeFloat     Mode = "float"
+	ModeDebug     Mode = "debug"
+	ModeTerminal  Mode = "terminal"
+	ModeMemo      Mode = "memo"
+	ModeMonitor   Mode = "monitor"
+	ModeDiff      Mode = "diff"
+	ModeLight     Mode = "light"
+	ModeLightEdit Mode = "light-edit"
+	ModePreview   Mode = "preview"
 )
 
 // Spec 是创建窗口时的启动上下文（等价 v2 的进程启动参数）。
@@ -260,6 +261,8 @@ func (r *Registry[W]) NextName(mode Mode) string {
 			return "diff"
 		}
 		return fmt.Sprintf("diff-%d", r.seq)
+	case ModeLightEdit:
+		return fmt.Sprintf("light-edit-%d", r.seq)
 	case ModeLight:
 		if _, ok := r.states["light"]; !ok {
 			return "light"

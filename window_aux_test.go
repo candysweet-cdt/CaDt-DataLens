@@ -61,3 +61,15 @@ func TestStartupCallerRouting(t *testing.T) {
 		t.Fatal("closed caller did not fall back to primary")
 	}
 }
+
+func TestLightEditorRequiresRegisteredCaller(t *testing.T) {
+	a := &App{}
+	if err := a.OpenLightEditor(context.Background(), "dummy"); err == nil {
+		t.Fatal("unregistered caller opened window")
+	}
+	for _, op := range []string{"boot", "edit", "save", "discard-commit", "copy", "approve", "full"} {
+		if r, err := a.LightEditor(context.Background(), op, 1, 1, "unused"); err == nil || r != nil {
+			t.Fatal("unregistered caller accepted", op)
+		}
+	}
+}

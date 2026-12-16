@@ -14,6 +14,7 @@ import (
 
 	"datalens/internal/appconfig"
 	"datalens/internal/launchargs"
+	"datalens/internal/windowreg"
 )
 
 func (a *App) SetDirty(ctx context.Context, dirty bool) {
@@ -82,6 +83,23 @@ func uniqueIDForLaunch() string {
 		return v
 	}
 	return "cadt-datalens-7f3a9c21"
+}
+
+func (a *App) GetSingleFileLaunchMode(ctx context.Context) (string, error) {
+	if _, err := a.lightCaller(ctx, windowreg.ModeMain); err != nil {
+		return "", err
+	}
+	return appconfig.SingleFileLaunchMode(), nil
+}
+
+func (a *App) SetSingleFileLaunchMode(ctx context.Context, mode string) error {
+	if _, err := a.lightCaller(ctx, windowreg.ModeMain); err != nil {
+		return err
+	}
+	if mode != "full" && mode != "light" {
+		return fmt.Errorf("无效的单文件打开方式")
+	}
+	return appconfig.SaveSingleFileLaunchMode(mode)
 }
 
 func (a *App) GetOpenMode() string {

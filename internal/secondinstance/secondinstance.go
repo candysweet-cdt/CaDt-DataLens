@@ -21,13 +21,15 @@ package secondinstance
 
 import (
 	"errors"
+	"fmt"
+	"path/filepath"
 
 	"datalens/internal/launchargs"
 )
 
 // Plan 是转发决策结果；窗口操作语义由根的 secondInstance 执行。
-	type Plan struct {
-	Kind      string                  // quit | float | debug | settings | memo | sessionOpen | newWindow | harnessWindow | deliver | show
+type Plan struct {
+	Kind      string                  // quit | float | debug | settings | memo | sessionOpen | newWindow | harnessWindow | lightEdit | deliver | show
 	Targets   []launchargs.OpenTarget // float：浮窗打开目标；settings/memo：随事件投递的打开目标
 	Groups    []Group                 // deliver：按路由窗口分组的打开目标（缺陷 E）
 	SessionID string                  // sessionOpen/deliver/newWindow：目标 AI 会话
@@ -52,6 +54,34 @@ type Deps struct {
 
 // Decide 把第二实例的转发参数解析成动作计划。
 func Decide(args []string, deps Deps) Plan {
+	return decide(args, launchargs.ParseOpenTargets(args), "", deps)
+}
+
+// DecideWithLaunch reuses the same light-mode selector as cold launch while
+// keeping the old relay behavior for settings, sessions, and full windows.
+func DecideWithLaunch(args []string, workingDir, defaultMode string, deps Deps) (Plan, error) {
+	target, light, err := launchargs.LightTarget(args, workingDir, defaultMode)
+	if err != nil {
+		return Plan{}, err
+	}
+	if light {
+		return Plan{Kind: "lightEdit", Targets: []launchargs.OpenTarget{target}}, nil
+	}
+	if workingDir != "" && !filepath.IsAbs(workingDir) {
+		return Plan{}, fmt.Errorf("启动工作目录必须是绝对路径")
+	}
+	targets := launchargs.ParseOpenTargetsAt(args, workingDir)
+	if workingDir != "" {
+		for _, target := range targets {
+			if !filepath.IsAbs(target.Path) {
+				return Plan{}, fmt.Errorf("无法以启动工作目录解析相对文件路径：%q", target.Path)
+			}
+		}
+	}
+	return decide(args, targets, workingDir, deps), nil
+}
+
+func decide(args []string, targets []launchargs.OpenTarget, workingDir string, deps Deps) Plan {
 	resolve := deps.ResolveSessionWorkspace
 	if resolve == nil {
 		resolve = func(string) (string, error) { return "", errors.New("resolveSessionWorkspace 未注入") }
@@ -64,16 +94,15 @@ func Decide(args []string, deps Deps) Plan {
 	case launchargs.HasFlag(args, "--quit"):
 		return Plan{Kind: "quit"}
 	case launchargs.HasFlag(args, "--ai-float"):
-		return Plan{Kind: "float", Targets: launchargs.ParseOpenTargets(args)}
+		return Plan{Kind: "float", Targets: targets}
 	case launchargs.HasFlag(args, "--debug-console"):
 		return Plan{Kind: "debug"}
 	case launchargs.HasFlag(args, "--harness"):
 		// harness 是一个**新窗口形态**，不是「投递给现有窗口」：已有实例时若不特判，
 		// 会落到下面的 deliver 分支——把启动目录投给主窗口，harness 窗口根本不开。
 		// 与 --new-window 一样必须自己开一个，区别只是窗口形态（不恢复工作区、根跟会话）。
-		return Plan{Kind: "harnessWindow", Harness: true, Targets: launchargs.ParseOpenTargets(args)}
+		return Plan{Kind: "harnessWindow", Harness: true, Targets: targets}
 	}
-	targets := launchargs.ParseOpenTargets(args)
 	sessionID := launchargs.ParseAISessionArg(args)
 	sessionNoRoute := false
 	if sessionID != "" && len(targets) == 0 {
@@ -95,7 +124,7 @@ func Decide(args []string, deps Deps) Plan {
 		if sessionNoRoute {
 			return Plan{Kind: "show"}
 		}
-		targets = launchargs.StartupCwdTarget()
+		targets = launchargs.StartupCwdTargetAt(workingDir)
 		if len(targets) == 0 {
 			return Plan{Kind: "show"}
 		}

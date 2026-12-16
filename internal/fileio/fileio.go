@@ -56,6 +56,8 @@ type FileData struct {
 	IsDir    bool   `json:"isDir"`
 	HexShown int64  `json:"hexShown,omitempty"`
 	Mtime    string `json:"mtime,omitempty"`
+	Version  string `json:"version,omitempty"`
+	readOnly string
 }
 
 func (f *Files) OpenFile(path string, enc string) (*FileData, error) {
@@ -70,13 +72,27 @@ func (f *Files) OpenFile(path string, enc string) (*FileData, error) {
 		}
 		return &FileData{Path: path, Name: name, IsDir: true}, nil
 	}
-	if info.Size() > maxFileBytes {
-		return nil, fmt.Errorf("文件超过 100 MB，拒绝打开：%s", filepath.Base(path))
-	}
-	raw, err := os.ReadFile(path)
+	s, err := readSnapshot(path, true)
 	if err != nil {
 		return nil, err
 	}
+	data, err := decodeFile(path, enc, s.info, s.raw)
+	if err != nil {
+		return nil, err
+	}
+	data.Version = s.version
+	if !s.single {
+		data.readOnly = "文件存在硬链接，不能安全替换，请另存为"
+	} else if s.info.Mode().Perm()&0222 == 0 {
+		data.readOnly = "文件为只读"
+	}
+	return data, nil
+}
+
+// EditIssue reports source restrictions that should not become extra bindings.
+func EditIssue(data *FileData) string { return data.readOnly }
+
+func decodeFile(path, enc string, info os.FileInfo, raw []byte) (*FileData, error) {
 	name := filepath.Base(path)
 	ext := strings.ToLower(filepath.Ext(path))
 	imageFile := isImageFile(path, raw)
@@ -467,12 +483,16 @@ func (f *Files) SaveFile(path, content, eol string, hasBom bool, enc string) err
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, raw, 0644)
+	result, err := saveChecked(path, raw, "")
+	if err == nil && !result.OK {
+		return ErrFileChanged
+	}
+	return err
 }
 
-// SaveFileAtomic 与 SaveFile 相同，但用原子替换落盘（同目录临时文件 + fsync + Replace）。
-// 只用于应用内务文件（.cadt/**）：用户文档的保存仍走 SaveFile——目标被其它编辑器打开时
-// Windows 的 ReplaceFile 可能失败，改变既有保存语义是不必要的风险。
+// SaveFileAtomic 是应用内文件的原子替换入口（同目录临时文件 + fsync + Replace）。
+// 只用于应用内务文件（.cadt/**）；用户文档经共享的受检保存入口，
+// 在应用内串行并校验文件身份。
 func (f *Files) SaveFileAtomic(path, content, eol string, hasBom bool, enc string) error {
 	if path == "" {
 		return fmt.Errorf("没有目标文件")
@@ -519,9 +539,10 @@ type SaveFileResult struct {
 	Conflict bool   `json:"conflict"`
 	Deleted  bool   `json:"deleted,omitempty"`
 	Mtime    string `json:"mtime,omitempty"`
+	Version  string `json:"version,omitempty"`
 }
 
-// SaveFileChecked 与 SaveFile 相同，但写入前校验磁盘 mtime：
+// SaveFileChecked 接受 OpenFile / 上次保存的 version，也兼容旧客户端的 mtime：
 // expectMtime 非空且与当前磁盘不一致时不写入并返回 Conflict，避免覆盖外部修改；
 // expectMtime 为空表示不校验（新建 / 另存为 / 用户选择强制覆盖）。
 func (f *Files) SaveFileChecked(path, content, eol string, hasBom bool, enc string, expectMtime string) (*SaveFileResult, error) {
@@ -532,26 +553,7 @@ func (f *Files) SaveFileChecked(path, content, eol string, hasBom bool, enc stri
 	if err != nil {
 		return nil, err
 	}
-	if expect := strings.TrimSpace(expectMtime); expect != "" {
-		info, statErr := os.Stat(path)
-		if statErr != nil {
-			if os.IsNotExist(statErr) {
-				return &SaveFileResult{Conflict: true, Deleted: true}, nil
-			}
-			return nil, statErr
-		}
-		if formatFileMtime(info.ModTime()) != expect {
-			return &SaveFileResult{Conflict: true, Mtime: formatFileMtime(info.ModTime())}, nil
-		}
-	}
-	if err := os.WriteFile(path, raw, 0644); err != nil {
-		return nil, err
-	}
-	result := &SaveFileResult{OK: true}
-	if info, statErr := os.Stat(path); statErr == nil {
-		result.Mtime = formatFileMtime(info.ModTime())
-	}
-	return result, nil
+	return saveChecked(path, raw, strings.TrimSpace(expectMtime))
 }
 
 func (f *Files) CheckEncoding(content string, enc string) bool {

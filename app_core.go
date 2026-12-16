@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"datalens/internal/lightedit"
 	"datalens/internal/windowreg"
 	"desktopprobe/engine"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -227,6 +228,7 @@ type App struct {
 	*aiScheduleBindings                                                    // AI 定时任务绑定面（internal/aischedule），提升方法即 AISchedule* 绑定
 	*gitguardService                                                       // AI 起进程前的 Git 守卫（internal/gitguard），提升方法即 GitGuardCheck 绑定
 	windowReuse            windowreg.ReuseRequests                         // 会话复用请求与回执，按 App 隔离
+	light                  lightedit.Windows                               // 窗口登记与单文件交接（internal/lightedit）
 	winReg                 *windowreg.Registry[*application.WebviewWindow] // 进程内窗口集合
 	*startupBindings                                                       // 窗口启动项查询；调用窗口由根上下文定位
 	geom                   *windowGeometryManager                          // 窗口几何采集/落盘（随 App 走）
@@ -604,14 +606,38 @@ func (a *App) startup(ctx context.Context) {
 
 // ===== AI 服务与二实例 =====
 
-func (a *App) secondInstance(args []string) {
-	plan := secondinstance.Decide(args, secondinstance.Deps{
+func (a *App) secondInstance(args []string, workingDir string) {
+	plan, err := secondinstance.DecideWithLaunch(args, workingDir, appconfig.SingleFileLaunchMode(), secondinstance.Deps{
 		ResolveSessionWorkspace: a.ResolveSessionWorkspace,
 		RouteWindowForPath:      a.winReg.RouteWindowForPath,
 		Warnf: func(format string, args ...any) {
 			writeAppLog("warn", format, args...)
 		},
 	})
+	if err != nil {
+		writeAppLog("warn", "二实例启动参数无效：%v", err)
+		return
+	}
+	if plan.Kind == "lightEdit" {
+		a.clearTrayState()
+		target := plan.Targets[0]
+		if err := a.externalLightEditor(target); err != nil {
+			writeAppLog("warn", "轻量打开失败：%v", err)
+		}
+		return
+	}
+	if a.winReg.Primary() == nil && a.light.HasUnowned() {
+		switch plan.Kind {
+		case "settings", "memo", "show":
+			a.openMainWindow(windowSpec{Targets: plan.Targets, SettingsPane: plan.Pane, MemoLocator: plan.Locator})
+			return
+		case "deliver":
+			if len(plan.Groups) == 0 {
+				a.openMainWindow(windowSpec{})
+				return
+			}
+		}
+	}
 	switch plan.Kind {
 	case "quit":
 		// --quit：外部（重建脚本等）请求优雅退出。绕开一切确认框：先让各窗口结算 AI

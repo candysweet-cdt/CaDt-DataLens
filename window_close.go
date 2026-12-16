@@ -109,6 +109,9 @@ func (a *App) beforeCloseWindow(st *windowState) bool {
 		}
 	}
 	scope := a.windowCloseScope(st)
+	if st.Startup().Mode == windowreg.ModeLightEdit && !st.ForceClosed() {
+		return a.pendingLightReview(st)
+	}
 	// 应用退出会终止进程级的终端会话和后台命令，把它们计入确认。
 	terms, bgJobs := 0, 0
 	if scope.exitsApp {
@@ -122,6 +125,9 @@ func (a *App) beforeCloseWindow(st *windowState) bool {
 		aiRunning = aiRunning || a.winReg.AnyAIRunning()
 	}
 	if st.ForceClosed() || (!dirty && !aiRunning && terms == 0 && bgJobs == 0) {
+		if !st.ForceClosed() && a.pendingLightReview(st) {
+			return true
+		}
 		a.teardownForWindowClose(st, scope)
 		return false
 	}
@@ -136,6 +142,9 @@ func (a *App) beforeCloseWindow(st *windowState) bool {
 func (a *App) ForceClose(ctx context.Context) {
 	st := stateForCaller(a.winReg, ctx)
 	if st == nil {
+		return
+	}
+	if a.pendingLightReview(st) {
 		return
 	}
 	st.MarkForceClose()
@@ -220,6 +229,12 @@ func (a *App) QuitApp() {
 // ForceQuitAll 前端确认退出后调用：关闭全部窗口。应用级服务在这里先收口一次
 // （幂等），不依赖最后一个窗口的钩子跑在前面。
 func (a *App) ForceQuitAll() {
+	if !a.lightHost().ReviewClose(nil, true) {
+		a.forceQuitNow()
+	}
+}
+
+func (a *App) forceQuitNow() {
 	a.quitRequested.Store(true)
 	states := a.winReg.List()
 	if len(states) == 0 {
@@ -288,7 +303,7 @@ func (a *App) beginGracefulQuit() {
 	// 超时兜底：某个窗口 JS 卡死也保证进程最终退出。
 	go func() {
 		a.gracefulQuit.Wait()
-		a.ForceQuitAll()
+		a.forceQuitNow()
 	}()
 }
 
@@ -433,4 +448,11 @@ func (a *App) secondInstanceShow() {
 		a.tray.Hide()
 	}
 	showMainWindow()
+}
+
+func (a *App) pendingLightReview(st *windowState) bool {
+	if st.Startup().Mode != windowreg.ModeMain && st.Startup().Mode != windowreg.ModeLightEdit {
+		return false
+	}
+	return a.lightHost().ReviewClose(st, a.windowCloseScope(st).lastMain)
 }

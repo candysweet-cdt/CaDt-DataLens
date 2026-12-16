@@ -18,12 +18,13 @@ import (
 
 // Config 是 config.json 的磁盘结构。
 type Config struct {
-	OpenMode        string   `json:"openMode"`
-	CloseAction     string   `json:"closeAction,omitempty"`
-	PluginsPathMode string   `json:"pluginsPathMode,omitempty"`
-	DisabledPlugins []string `json:"disabledPlugins,omitempty"`
-	DeveloperMode   bool     `json:"developerMode,omitempty"`
-	DataSource      string   `json:"dataSource,omitempty"`
+	OpenMode             string   `json:"openMode"`
+	SingleFileLaunchMode string   `json:"singleFileLaunchMode,omitempty"`
+	CloseAction          string   `json:"closeAction,omitempty"`
+	PluginsPathMode      string   `json:"pluginsPathMode,omitempty"`
+	DisabledPlugins      []string `json:"disabledPlugins,omitempty"`
+	DeveloperMode        bool     `json:"developerMode,omitempty"`
+	DataSource           string   `json:"dataSource,omitempty"`
 	// GitGuard 是「起进程前的 Git 守卫」的本机启用面（nil = 未启用）。三项语义、取值合法性
 	// 与钳制都由 internal/gitguard 自己判定：本包只管磁盘形状，不解释守卫规则。
 	//
@@ -40,6 +41,25 @@ type GitGuard struct {
 	Roots []string `json:"roots,omitempty"`
 	// TimeoutMs 守卫子进程时间预算；越界由守卫钳制。
 	TimeoutMs int `json:"timeoutMs,omitempty"`
+}
+
+// SingleFileLaunchFull is the default for both old installs and new profiles.
+const (
+	SingleFileLaunchFull  = "full"
+	SingleFileLaunchLight = "light"
+)
+
+func NormalizeSingleFileLaunchMode(mode string) string {
+	if mode == SingleFileLaunchLight {
+		return SingleFileLaunchLight
+	}
+	return SingleFileLaunchFull
+}
+
+func SingleFileLaunchMode() string { return Read().SingleFileLaunchMode }
+
+func SaveSingleFileLaunchMode(mode string) error {
+	return Update(func(c *Config) { c.SingleFileLaunchMode = NormalizeSingleFileLaunchMode(mode) })
 }
 
 // 点窗口关闭按钮（X）时的行为。
@@ -83,7 +103,7 @@ func NormalizeMarketSource(source string) string {
 // 插件目录默认走全局应用数据目录（appdata），不落在 exe 旁——避免便携目录下
 // 插件随程序复制/升级而丢失，也避免写入 Program Files 等只读位置。
 func Default() Config {
-	return Config{OpenMode: "tab", CloseAction: CloseActionAsk, PluginsPathMode: "appdata", DataSource: MarketSourceGitee}
+	return Config{OpenMode: "tab", SingleFileLaunchMode: SingleFileLaunchFull, CloseAction: CloseActionAsk, PluginsPathMode: "appdata", DataSource: MarketSourceGitee}
 }
 
 // Path 返回 config.json 的绝对路径（应用数据根目录不可用时返回空串）。
@@ -115,7 +135,10 @@ func readConfig() (Config, error) {
 	if err != nil {
 		return cfg, err
 	}
-	var stored Config
+	var stored struct {
+		Config
+		SingleFileLaunchMode json.RawMessage `json:"singleFileLaunchMode"`
+	}
 	if err := json.Unmarshal(raw, &stored); err != nil {
 		return cfg, err
 	}
@@ -123,6 +146,10 @@ func readConfig() (Config, error) {
 	// 双开（会话/监听/租约按单打开语义设计），用户裁定禁用。
 	// 旧配置里的 window 值一律回落 tab。
 	cfg.CloseAction = NormalizeCloseAction(stored.CloseAction)
+	// A malformed value only resets this setting, not the entire config.
+	var mode string
+	_ = json.Unmarshal(stored.SingleFileLaunchMode, &mode)
+	cfg.SingleFileLaunchMode = NormalizeSingleFileLaunchMode(mode)
 	// 两种合法模式都认，尊重老用户显式保存的 portable（exe 旁）；其余取值回落默认 appdata。
 	if stored.PluginsPathMode == "appdata" || stored.PluginsPathMode == "portable" {
 		cfg.PluginsPathMode = stored.PluginsPathMode
@@ -167,6 +194,7 @@ func saveLocked(cfg Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
+	cfg.SingleFileLaunchMode = NormalizeSingleFileLaunchMode(cfg.SingleFileLaunchMode)
 	raw, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

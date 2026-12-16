@@ -39,6 +39,7 @@ installercli -> integration
 installercli -> skills
 isolation -> aipermissions
 isolation -> sessionlock
+lightedit -> fileio
 mcp -> mcpregistry
 mcp -> netguard
 mcpbridge -> aigen

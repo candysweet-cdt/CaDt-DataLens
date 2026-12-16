@@ -69,7 +69,7 @@ var goEnginePackages = map[string]bool{
 	"dpapi": true, "envvars": true, "eventowner": true, "filehash": true,
 	"fileio": true, "fsops": true, "gitguard": true, "gitinfo": true, "httpclient": true,
 	"imageinfo":    true,
-	"installercli": true, "integration": true, "isolation": true, "launchargs": true, "mavenproject": true,
+	"installercli": true, "integration": true, "isolation": true, "launchargs": true, "lightedit": true, "mavenproject": true,
 	"mcp": true, "mcpbridge": true, "mcpauth": true, "mcpregistry": true, "mcpsamples": true, "mcpserver": true, "memo": true, "netguard": true,
 	"notify": true, "oauthquota": true, "orchestration": true, "patch": true, "peerchat": true,
 	"patchcli": true, "plugins": true, "previewassets": true, "reading": true,

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"datalens/internal/appconfig"
 	"desktopprobe/engine"
 	"embed"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"datalens/internal/patch"
 	"datalens/internal/patchcli"
 	"datalens/internal/previewassets"
+	"datalens/internal/windowreg"
 	"datalens/internal/winutil"
 	"datalens/internal/wipeguard"
 )
@@ -148,10 +150,19 @@ func main() {
 		os.Exit(mcpbridge.RunCLI(bridgeCfg, appVersion))
 	}
 
+	var lightTarget launchargs.OpenTarget
+	var lightLaunch bool
 	if !isAgent && !isConvert {
 		if err := launchargs.ValidateGUIFlags(topArgs); err != nil {
 			winutil.AttachParentConsole()
 			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		var launchErr error
+		lightTarget, lightLaunch, launchErr = launchargs.LightTarget(os.Args[1:], "", appconfig.SingleFileLaunchMode())
+		if launchErr != nil {
+			winutil.AttachParentConsole()
+			fmt.Fprintln(os.Stderr, launchErr)
 			os.Exit(2)
 		}
 	}
@@ -201,7 +212,14 @@ func main() {
 				if len(args) > 0 {
 					args = args[1:]
 				}
-				app.secondInstance(args)
+				app.light.Launches.Submit(func() {
+					defer func() {
+						if r := recover(); r != nil {
+							writeAppLog("error", "二次启动投递失败：%T", r)
+						}
+					}()
+					app.secondInstance(args, data.WorkingDir)
+				})
 			},
 		}
 	}
@@ -252,6 +270,9 @@ func main() {
 	if isAgent {
 		primary = windowSpec{Name: "agent", Mode: windowModeMain, Harness: true}
 	}
+	if lightLaunch {
+		primary.Mode = windowreg.ModeLightEdit
+	}
 	// 崩溃自愈 + 会话存活标记：必须放在 application.New 之后——转发场景在 New 里就
 	// os.Exit，绝不能让转发进程抢走遗留标记去清理（运行中的主实例还占着这些缓存）。
 	// 自愈可能把 webview-cache 转成 pending，随即在 WebView2 起来前执行掉。
@@ -270,9 +291,15 @@ func main() {
 		// os.Exit 了；走到这里说明本进程成了主实例而目标应用没在跑——不建窗口，
 		// 短定时器直接退出，避免冷启动闪一个完整窗口再被脚本强杀。
 		time.AfterFunc(300*time.Millisecond, wailsApp.Quit)
+	} else if lightLaunch {
+		if err := app.externalLightEditor(lightTarget); err != nil {
+			writeAppLog("warn", "轻量启动失败，改用主窗口：%v", err)
+			app.openMainWindow(windowSpec{Name: "main", Targets: []launchargs.OpenTarget{lightTarget}})
+		}
 	} else {
 		app.createWindow(primary)
 	}
+	app.light.Launches.Start()
 
 	// 进出主消息循环各留一条带时间戳的日志：进程若在 Run 内部被原生层硬终止
 	// （WebView2/Chromium OOM、外部强杀），只有「进入」没有「返回」，据此可区分

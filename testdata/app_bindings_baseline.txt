@@ -56,6 +56,7 @@ AISessionAppend
 AISessionArchiveClear
 AISessionDelete
 AISessionDeleteAll
+AISessionHistory
 AISessionIndexPath
 AISessionIndexStats
 AISessionLeaseAcquire
@@ -235,6 +236,7 @@ GetPlugins
 GetPluginsDir
 GetPluginsPathMode
 GetRunTempDir
+GetSingleFileLaunchMode
 GetStartupAISession
 GetStartupDiff
 GetStartupFiles
@@ -306,6 +308,7 @@ IsolationList
 IsolationMode
 IsolationPreview
 IsolationStatus
+LightEditor
 ListHttpCollections
 ListLangPackages
 ListTimers
@@ -329,6 +332,7 @@ MCPSetServerEnabled
 MCPSnapshot
 MCPTranscribeRecording
 MCPWriteConfig
+ManageLightEditor
 MarkTimer
 MavenData
 MavenProjectInfo
@@ -354,6 +358,7 @@ OpenFilesDialog
 OpenFolderDialog
 OpenHarnessWindow
 OpenInNewWindows
+OpenLightEditor
 OpenLightView
 OpenLivePreview
 OpenLogDir
@@ -455,6 +460,7 @@ SetOpenMode
 SetPathRegistered
 SetPluginEnabled
 SetPluginsPathMode
+SetSingleFileLaunchMode
 SetWindowBg
 SetWindowCollapsed
 ShowInFolder
@@ -514,6 +520,7 @@ WindowList
 WindowRegister
 WindowReuseForSession
 WindowReuseResult
+WindowRoutesReady
 WipeGuardAlarm
 WipeGuardBackup
 WipeGuardClear
