@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -543,7 +544,9 @@ func (s *Store) VideoPath(id, name string) (string, error) {
 
 // ===== 会话列表与读写 =====
 // list 只读各会话的 meta.json，不触碰正文；meta 缺失/损坏时用正文 header 兜底。
-func (s *Store) List() ([]string, error) {
+func (s *Store) List() ([]string, error) { return s.list(false) }
+
+func (s *Store) list(includeHistoryHint bool) ([]string, error) {
 	if err := s.EnsureRoot(); err != nil {
 		return nil, err
 	}
@@ -557,7 +560,11 @@ func (s *Store) List() ([]string, error) {
 			if !entry.IsDir() || !ValidSessionID(entry.Name()) {
 				continue
 			}
-			raw := s.sessionMetaRaw(filepath.Join(s.Root, entry.Name()), entry.Name())
+			at := filepath.Join(s.Root, entry.Name())
+			raw := s.sessionMetaRaw(at, entry.Name())
+			if includeHistoryHint && len(raw) != 0 {
+				raw = withHistoryHint(raw, at)
+			}
 			if len(raw) == 0 {
 				continue
 			}
@@ -584,7 +591,11 @@ func (s *Store) List() ([]string, error) {
 			if !entry.IsDir() || !ValidSessionID(entry.Name()) {
 				continue
 			}
-			raw := s.sessionMetaRaw(filepath.Join(s.Root, bucket.Name(), entry.Name()), entry.Name())
+			at := filepath.Join(s.Root, bucket.Name(), entry.Name())
+			raw := s.sessionMetaRaw(at, entry.Name())
+			if includeHistoryHint && len(raw) != 0 {
+				raw = withHistoryHint(raw, at)
+			}
 			if len(raw) == 0 {
 				continue
 			}
@@ -592,6 +603,26 @@ func (s *Store) List() ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// withHistoryHint enriches only the Wails list payload; it never rewrites meta.
+func withHistoryHint(raw []byte, dir string) []byte {
+	var bytes int64
+	for _, name := range []string{aiSessionLogName, aiSessionArchiveName} {
+		if st, err := os.Stat(filepath.Join(dir, name)); err == nil && st.Mode().IsRegular() {
+			bytes += st.Size()
+		}
+	}
+	var meta map[string]json.RawMessage
+	if json.Unmarshal(raw, &meta) != nil || meta == nil {
+		return raw
+	}
+	meta["_historyBytes"] = json.RawMessage(strconv.FormatInt(bytes, 10))
+	result, err := json.Marshal(meta)
+	if err != nil {
+		return raw
+	}
+	return result
 }
 
 // sessionMetaRaw 读单个会话目录的 meta.json；meta 丢失/损坏时用正文首行 header 兜底，
@@ -708,6 +739,7 @@ func (s *Store) AppendWithCreate(id string, payload string, allowCreate bool) er
 		if err != nil {
 			return err
 		}
+		proof := prepareHistoryAppend(dir, path, payload, before)
 		// O_APPEND 写：多窗口并发追加也由文件系统保证写到当前末尾。
 		af, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0o644)
 		if err != nil {
@@ -723,6 +755,12 @@ func (s *Store) AppendWithCreate(id string, payload string, allowCreate bool) er
 			_ = af.Truncate(before)
 			return err
 		}
+		// Close before sampling Windows' final write/change timestamp.
+		if err := af.Close(); err != nil {
+			clearHistoryCache(dir)
+			return err
+		}
+		finishHistoryAppend(dir, path, proof, len(payload))
 		return nil
 	})
 }
@@ -748,7 +786,11 @@ func workspaceFromHeader(payload string) string {
 // rewrite 原子替换整个正文（迁移、清空、状态与日志不一致时的兜底）。
 func (s *Store) Rewrite(id string, payload string) error {
 	return s.withSessionLock(id, "", false, func(dir string) error {
-		return atomfile.WriteFileAtomic(filepath.Join(dir, aiSessionLogName), []byte(payload))
+		if err := atomfile.WriteFileAtomic(filepath.Join(dir, aiSessionLogName), []byte(payload)); err != nil {
+			return err
+		}
+		clearHistoryCache(dir)
+		return nil
 	})
 }
 

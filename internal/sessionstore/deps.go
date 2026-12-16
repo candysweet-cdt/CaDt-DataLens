@@ -39,11 +39,12 @@ type Deps struct {
 
 // Service 是 AI 会话存储的绑定入口；每个方法成功后通知 Hooks（派生索引标脏）。
 type Service struct {
-	deps Deps
+	deps        Deps
+	historyGate chan struct{}
 }
 
 // NewService 构造绑定入口。包内已有 New(root) 返回 *Store，故这里用 NewService 区分。
-func NewService(deps Deps) *Service { return &Service{deps: deps} }
+func NewService(deps Deps) *Service { return &Service{deps: deps, historyGate: make(chan struct{}, 1)} }
 
 func (s *Service) store() (*Store, error) {
 	if s.deps.Store == nil {

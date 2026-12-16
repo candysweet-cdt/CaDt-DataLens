@@ -78,12 +78,12 @@ type vacuumEntry struct {
 // vacuumPlan 是第一遍流式重放的产物：主文件新形状的全部材料。
 // meta/header 行很小直接缓冲；归档条目只记行号（正文在第二遍重解析）。
 type vacuumPlan struct {
-	headerLine  []byte   // 最后一条 header 的原始行（最后一头为准，与前端重放一致）
-	metaLines   [][]byte // 按序保留的 meta 事件原始行
+	headerLine []byte   // 最后一条 header 的原始行（最后一头为准，与前端重放一致）
+	metaLines  [][]byte // 按序保留的 meta 事件原始行
 	// extLines：审计事件（turn / tool / approval / agent，前端 S5）的原始行，按序保留。
 	// 它们不参与消息物化（既不是 live 也不是 archived），但**必须原样留在主文件**——
 	// 旧实现把未知类型计 issue 后整条丢掉，等于整理一次就把审计记录抹平。
-	extLines [][]byte
+	extLines    [][]byte
 	live        []vacuumEntry
 	archived    []vacuumEntry // 重放序（= 时间序）：先 a:1 直归档、后 archive 标记移入
 	summaryJSON []byte        // 最终 summary 的原始 JSON（nil = 无）
@@ -245,6 +245,7 @@ func (s *Store) applyVacuum(dir, id string, force bool, threshold int64, result 
 	_ = os.Remove(statePath)
 	_ = os.Remove(tmpMain)
 
+	clearHistoryCache(dir)
 	result.Changed = true
 	after, err := os.Stat(mainPath)
 	if err != nil {
@@ -1033,6 +1034,7 @@ func (s *Store) ClearArchive(id string) error {
 	return s.withSessionLock(id, "", false, func(dir string) error {
 		_ = os.Remove(filepath.Join(dir, aiSessionArchiveName))
 		_ = os.Remove(filepath.Join(dir, aiSessionVacuumState))
+		clearHistoryCache(dir)
 		removeVacuumTmp(dir)
 		return nil
 	})

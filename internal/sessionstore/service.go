@@ -33,7 +33,7 @@ func (s *Service) AISessionList() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return store.List()
+	return store.list(true)
 }
 
 // ResolveSessionWorkspace 解析会话归属工作区（meta.workspace 为真源）。CLI

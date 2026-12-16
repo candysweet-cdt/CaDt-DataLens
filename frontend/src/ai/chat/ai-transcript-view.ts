@@ -96,6 +96,7 @@ export type AITranscriptViewDeps = {
     restoreInlineEdit: (snap: unknown) => void;
     /** 懒加载会话的补水（渲染期顺手触发，完成回调自己重绘）。 */
     ensureSessionLoaded: (session: SessionLike) => Promise<boolean>;
+    renderPagedHistory?: (host: HTMLElement, session: SessionLike, full: () => Promise<boolean>) => boolean;
     touchHydrated: (id: string) => void;
     personaText: (text: string) => string;
     /** 斜杠命令面板：整面重绘时收起。 */
@@ -204,6 +205,16 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         // 全量重建会把 scrollTop 钳到 0；keepScroll=true 时记录并在重建后恢复，
         // 否则像切换计划模式这类重渲染会把当前对话弹到顶部。
         const prevTop = host.scrollTop;
+        if (forPanel && session?._stub && deps.renderPagedHistory?.(host,session, async () => {
+            const ok = await deps.ensureSessionLoaded(session);
+            if (!ok && deps.currentSession() === session && !session._stub) renderMessages(true);
+            return ok;
+        })) {
+            deps.transcriptIncremental.forget(host);
+            shellLedgers.delete(host);
+            finishPanelRender(true);
+            return;
+        }
         // 清空退场动画未结束就被别的操作（切会话 / 新消息）触发重绘时撤掉淡出态，
         // 否则新消息会带着 opacity:0 画出来（190ms 后 doClear 才移除，中间会闪一下）
         host.classList.remove('ai-clearing');
