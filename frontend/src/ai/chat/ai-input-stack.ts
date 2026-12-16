@@ -79,7 +79,7 @@ export function createAIInputStack(deps: AIInputStackDeps) {
         preemptComposerMessage: (...args: Parameters<typeof queueMod.preemptComposerMessage>) => queueMod.preemptComposerMessage(...args),
         entryOf,
         imageLimits,
-        // 超长粘贴落盘：写到工作区 .cadt/tmp/paste/（无工作区时退化为截断附件）
+        // 超长粘贴落盘：写到工作区 .cadt/tmp/paste/（无可写会话根时提示重试，不发截断附件）
         getScopeRoot,
         // 排队消息的读写一律经队列模块（所有权在 ai-message-queue.js，阶段 A 迁移）
         queue: {
@@ -194,7 +194,11 @@ export function createAIInputStack(deps: AIInputStackDeps) {
         removeAttachmentById: composerMod.removeAttachmentById,
         attachmentsFromDataTransfer: composerMod.attachmentsFromDataTransfer,
         pickAttachmentFiles: composerMod.pickAttachmentFiles,
-        clipboardAttachmentItems: composerMod.attachmentItemsFromClipboard,
+        clipboard: {
+            files: composerMod.attachmentItemsFromClipboard,
+            text: composerMod.routePastedText,
+            menu: composerMod.showAIEditMenu,
+        },
         openAttachmentDoc, showImagePreview, openVirtualDoc, openTargets,
         renderAttachmentsInto: composerMod.renderAttachmentsInto,
     };

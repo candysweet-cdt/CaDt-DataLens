@@ -19,7 +19,11 @@ export type ComposerExpandFactoryDeps = {
     addAttachment: (item: unknown) => boolean;
     removeAttachmentById: (id: unknown) => void;
     attachmentsFromDataTransfer: (data: unknown) => Promise<unknown[]>;
-    clipboardAttachmentItems: (opts?: { currentImages?: unknown[] }) => Promise<unknown[]>;
+    clipboard: {
+        files: (opts?: { currentImages?: unknown[] }) => Promise<unknown[]>;
+        menu: (e: MouseEvent, input: HTMLTextAreaElement, isCurrent: () => boolean) => void;
+        text: (text: string, input: HTMLTextAreaElement, isCurrent: () => boolean) => Promise<boolean> | null;
+    };
     pickAttachmentFiles: (opts?: { currentImages?: unknown[] }) => Promise<unknown[]>;
     openAttachmentDoc: (item: unknown) => void;
     showImagePreview: (item: unknown) => void;
@@ -73,7 +77,7 @@ export function createAIComposerExpandDomain(deps: ComposerExpandFactoryDeps) {
         addAttachment: deps.addAttachment,
         removeAttachmentById: deps.removeAttachmentById,
         attachmentsFromDataTransfer: deps.attachmentsFromDataTransfer,
-        clipboardAttachmentItems: deps.clipboardAttachmentItems,
+        clipboardAttachmentItems: deps.clipboard.files,
         pickAttachmentFiles: deps.pickAttachmentFiles,
         openAttachmentDoc: deps.openAttachmentDoc,
         showImagePreview: deps.showImagePreview,
@@ -107,6 +111,14 @@ export function createAIComposerExpandDomain(deps: ComposerExpandFactoryDeps) {
         bridgeComposerExpandRenderAttachments: (id: string, container: HTMLElement) => bridge.renderAttachmentsInto(id, container),
         bridgeComposerExpandAttachFromDataTransfer: (id: string, data: unknown) => bridge.attachFromDataTransfer(id, data),
         bridgeComposerExpandAttachClipboard: (id: string) => bridge.attachFromClipboard(id),
+        bridgeComposerExpandEditMenu: (id: string, e: MouseEvent, input: HTMLTextAreaElement) => {
+            const isCurrent = () => bridge.state(id).ok && input.isConnected && !input.disabled;
+            if (isCurrent()) deps.clipboard.menu(e, input, isCurrent);
+        },
+        bridgeComposerExpandPasteText: (id: string, text: string, input: HTMLTextAreaElement) => {
+            const isCurrent = () => bridge.state(id).ok;
+            return isCurrent() ? deps.clipboard.text(text, input, isCurrent) : Promise.resolve(false);
+        },
         bridgeComposerExpandAddAttachment: (id: string, item: unknown) => bridge.addAttachment(id, item),
         bridgeComposerExpandRemoveAttachment: (id: string, attId: unknown) => bridge.removeAttachment(id, attId),
         bridgeComposerExpandPickFiles: (id: string) => bridge.pickFiles(id),

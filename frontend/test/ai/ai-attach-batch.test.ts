@@ -98,7 +98,7 @@ test('接线：composer 的 Ctrl+V 与右键「粘贴」都先读系统剪贴板
     assert.ok(paste, 'handleInputPaste 应存在');
     assert.match(paste[0], /if \(await attachClipboardFiles\(\)\) return;/, 'Ctrl+V：粘贴文件先按路径附加');
 
-    const menu = src.match(/async function pasteIntoEditable\(target: any\) \{[\s\S]*?\n    \}/);
+    const menu = src.match(/async function pasteIntoEditable\(target: any, isCurrent\?: \(\) => boolean\) \{[\s\S]*?\n    \}/);
     assert.ok(menu, 'pasteIntoEditable 应存在');
     assert.match(menu[0], /target === el\.input && await attachClipboardFiles\(\)/,
         '右键「粘贴」：无文字时先读文件列表（复制图片文件时 GetClipboardImage 读不到）');

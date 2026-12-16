@@ -58,7 +58,7 @@ export function installChatDisplayBindings(deps: ChatDisplayBindingsDeps) {
         deps.refreshSend();
     });
     select(opt.longPaste, (value) => {
-        deps.save('aiLongPaste', value === 'attachment' ? 'attachment' : 'off');
+        deps.save('aiLongPaste', value === 'off' ? 'off' : 'attachment');
         deps.status('长文本粘贴方式已更新（下次粘贴生效）', 'ok');
     });
     select(opt.displayMode, deps.chooseMode);

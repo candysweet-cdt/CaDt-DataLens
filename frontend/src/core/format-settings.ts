@@ -121,8 +121,8 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         // 会话消息导航滑轨：面板够宽时显示用户消息刻度（默认开启，用户可在设置 → AI → 界面关闭）
         aiSessionRail: true,
         aiSendKey: 'enter',
-        // 长文本粘贴模式：off 原样键入（默认）/ attachment 转附件
-        aiLongPaste: 'off',
+        // 长文本粘贴模式：off 优先原样键入 / attachment 转附件（默认）
+        aiLongPaste: 'attachment',
         aiChatFont: 14,
         aiChatFontEn: 'follow',
         aiChatFontCjk: 'follow',

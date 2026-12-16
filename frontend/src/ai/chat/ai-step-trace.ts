@@ -1,0 +1,106 @@
+// ai-step-trace.ts：引用块只投影可见的活动类型和终态，绝不从思考正文推断标题。
+// 收尾摘要按实际工具记录统计，不按 assistant.toolCalls 或 DOM 数量去猜。
+
+type Step = {
+    role?: string; name?: string; status?: string; interrupted?: boolean; activityStatus?: string;
+    ask?: unknown; approval?: {state?: string}; envAsk?: {state?: string};
+    agent?: {state?: string}; bg?: {state?: string; code?: string | number}; gen?: {status?: string};
+};
+type Outcome = {tone: 'done' | 'running' | 'attention' | 'error'; label: string};
+
+export function quoteStepOutcome(m: Step, fallback: string): Outcome {
+    const gate = m.approval?.state || m.envAsk?.state;
+    const task = m.agent?.state || m.bg?.state || m.gen?.status;
+    if (m.interrupted) return {tone: 'attention', label: '中断 · 结果未知'};
+    if (gate === 'pending') return {tone: 'running', label: m.envAsk ? '等待确认' : '等待审批'};
+    if (gate === 'denied' || m.activityStatus === 'denied') return {tone: 'attention', label: '已拒绝'};
+    if (gate === 'cancelled' || m.status === 'cancelled') return {tone: 'attention', label: '已取消'};
+    if (task === 'stopped' || m.status === 'stopped') return {tone: 'attention', label: '已停止'};
+    if (m.bg?.state === 'exited' && m.bg.code != null && Number(m.bg.code) !== 0) {
+        if (!/^-?\d{1,11}$/.test(String(m.bg.code))) return {tone: 'error', label: '异常退出'};
+        return {tone: 'error', label: '退出码 ' + String(m.bg.code).slice(0, 12)};
+    }
+    if (gate === 'failed' || task === 'error' || task === 'failed' || m.status === 'error' || m.status === 'failed') {
+        return {tone: 'error', label: '失败'};
+    }
+    if (task === 'running' || m.status === 'running' || m.status === 'pending') {
+        return {tone: 'running', label: task === 'running' ? '运行中' : fallback};
+    }
+    return {tone: 'done', label: fallback};
+}
+
+function activity(name: string): string {
+    switch (name) {
+        case 'read_file': case 'code_outline': case 'list_dir': case 'read_image': case 'read_video': return '查看';
+        case 'search_text': case 'glob': case 'web_search': return '搜索';
+        case 'write_file': case 'edit_file': case 'delete_file': return '文件操作';
+        case 'run_command': case 'background_command': return '命令';
+        case 'web_fetch': case 'hidden_browser_read': return '网页';
+        case 'spawn_agent': case 'wait_agent': case 'agent_send': return '子代理';
+        default: return name.startsWith('browser_') ? '浏览器' : name.startsWith('desktop_') ? '桌面' : '工具';
+    }
+}
+
+/** 只在收尾时生成，不扫描或解码 arguments、正文或输出；一个批次工具只算一次。 */
+export function quoteStepSummary(items: Array<{message: Step}>): string {
+    const counts = new Map<string, number>();
+    let calls = 0, errors = 0, interrupted = 0, denied = 0;
+    for (const {message} of items) {
+        if (message.role !== 'tool' || message.ask) continue;
+        const label = activity(String(message.name || ''));
+        counts.set(label, (counts.get(label) || 0) + 1);
+        const outcome = quoteStepOutcome(message, '');
+        if (outcome.tone === 'error') errors++;
+        if (outcome.tone === 'attention') {
+            if (outcome.label === '已拒绝') denied++;
+            else interrupted++;
+        }
+        calls++;
+    }
+    if (!calls) return '';
+    // 轮次有最终回复并不代表所有工具都成功；异常比操作分类更值得在收起时保留。
+    if (errors || interrupted || denied) {
+        return [calls + ' 次调用', errors && errors + ' 次失败', denied && denied + ' 次拒绝',
+            interrupted && interrupted + ' 次未完成'].filter(Boolean).join(' · ');
+    }
+    if (counts.size > 3 || counts.has('工具')) return calls + ' 次工具调用';
+    return [...counts].map(([label, n]) => label + ' ' + n + ' 次').join(' · ');
+}
+
+// 仅用于显示已执行命令。命中后整行省略，避免只遮住引号内的第一个词；不改变审批原文。
+export function hasSensitiveStepArgs(value: string): boolean {
+    return /(?:bearer\s+|(?:token|password|passwd|pwd|api[-_]?key|secret|authorization|credential|private[-_]?key|cookie)["']?(?:\s*[=:]|\s+\S)|https?:\/\/[^/\s]+@)/i.test(value);
+}
+
+/** 使用现有显示名而非解析原始 arguments，限制敏感类型在自动展开的时间线里的内容。 */
+export function quoteStepPrimary(name: string, display: string): string {
+    if (name === 'run_command' || name === 'background_command') {
+        // 只显示已知工具及公开子命令；未知程序和被引号包裹的私有路径不猜。
+        const parts = display.trim().split(/\s+/, 3);
+        if (!/^(?:git|node|npm|pnpm|yarn|bun|deno|python3?|go|cargo|dotnet|pwsh|powershell|bash|cmd|sh|rg|ls|cat|tsc|make)(?:\.exe)?$/i.test(parts[0])) return '终端命令';
+        const safe = [parts[0]];
+        for (const part of parts.slice(1)) {
+            if (!/^(?:run|test|build|check|status|diff|show|log|vet|list|fmt|version|typecheck|lint|install|dev|start|format|restore|compile|--version|--help)$/.test(part)) break;
+            safe.push(part);
+        }
+        return safe.join(' ');
+    }
+    // 未识别工具通常把截断的原始参数当成主标题。引用块不复用它，也不复述输入、脚本、提示词。
+    if (/^\s*[\[{]/.test(display)) return '';
+    switch (name) {
+        case 'web_fetch': case 'browser_navigate': case 'hidden_browser_read':
+            try {return new URL(display).hostname;} catch {return '';}
+        case 'read_file': case 'write_file': case 'edit_file': case 'delete_file': case 'list_dir':
+        case 'code_outline': case 'read_image': case 'read_video': case 'ocr': case 'transcribe_audio':
+        case 'search_text': case 'web_search': case 'glob':
+        case 'spawn_agent': case 'wait_agent': case 'agent_send': case 'agent_stop':
+        case 'skill_use': case 'browser_batch': case 'browser_resize': case 'plan_mode': case 'submit_plan':
+        case 'app_control': case 'schedule_list': case 'timer_list': case 'memory_list':
+            if (/^https?:\/\//i.test(display)) {
+                try {return new URL(display).hostname;} catch {return '';}
+            }
+            if (hasSensitiveStepArgs(display)) return '';
+            return display;
+        default: return '';
+    }
+}

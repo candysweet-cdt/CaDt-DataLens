@@ -1,6 +1,7 @@
 // ai-agent-view.js：子代理详情视图（内容区标签页 / 悬浮窗覆盖层的正文渲染与输入行）。
 // 从 ai-subagents.js 拆出（frontend-split-phase3 A4a，同域兄弟模块）；ctx 与宿主同源，
 // 块模型纯函数与运行态注册表（const Map 活引用）、运行时动作经 extras 注入。函数体逐字搬移。
+import {quoteStepPrimary} from '../chat/ai-step-trace.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createTextarea} from '../../core/ui/form-controls.ts';
 import {agentLevelText} from '../group/ai-team-model.ts';
@@ -126,9 +127,12 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
         const chev = document.createElement('span');
         chev.className = 'ai-agv-tool-chev';
         chev.innerHTML = iconSvg('chevron-down', 12);
-        head.append(icon, verb, label, chev);
+        const compact = document.createElement('span');
+        compact.className = 'ai-agv-tool-name ai-step-quote-only';
+        label.classList.add('ai-step-card-only');
+        head.append(icon, verb, label, compact, chev);
         head.addEventListener('click', () => {
-            row.classList.toggle('collapsed');
+            head.setAttribute('aria-expanded', String(!row.classList.toggle('collapsed')));
             // 展开后内容变高：贴底态下补一次底（按所属 view 找滚动状态，多挂载点互不串扰）
             const owner = toolRowOwner.get(row);
             if (owner) refollowAfterToolToggle(owner);
@@ -139,6 +143,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
         body.appendChild(pre);
         row.append(head, body);
         if (agvToolDefaultCollapsed(block.name, block.text)) row.classList.add('collapsed');
+        head.setAttribute('aria-expanded', String(!row.classList.contains('collapsed')));
         fillAgentToolRow(row, block || {});
         return row;
     }
@@ -160,6 +165,12 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
             const suffix = failed ? ' · 失败' : '';
             label.textContent = (block.arg ? block.arg : (block.name || 'tool')) + suffix;
             label.dataset.tip = block.name || 'tool';
+        }
+        const compact = row.querySelector('.ai-step-quote-only');
+        if (compact) {
+            const name = String(block.name || 'tool');
+            compact.textContent = (quoteStepPrimary(name, String(block.arg || '')) || (meta?.verb ? '' : name))
+                + (failed ? ' · 失败' : '');
         }
         const pre = row.querySelector('pre');
         if (!pre) return;

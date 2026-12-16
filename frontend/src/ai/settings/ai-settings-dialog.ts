@@ -13,6 +13,7 @@ import {createAIPreferenceSettings} from './ai-preference-settings.ts';
 import {relativeTime} from '../../core/humanize.ts';
 import {createMultiSelect, createNumber, createSwitch} from '../../core/ui/public.ts';
 import {createAISettingsIO} from './ai-settings-io.ts';
+import {normalizePasteMode} from '../chat/ai-paste.ts';
 import {installChatDisplayBindings} from './ai-chat-display-bindings.ts';
 import {clampBudgetKb} from '../core/ai-project-docs.ts';
 import {createAIPersonalizationSettings} from '../core/ai-personalization-ui.ts';
@@ -870,7 +871,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     function refreshChatSettings() {
         if (opt.displayMode) opt.displayMode.value = settings.aiFloatMode === 'fullscreen' ? 'fullscreen' : 'dock';
         if (opt.sendKey) opt.sendKey.value = settings.aiSendKey === 'ctrl-enter' ? 'ctrl-enter' : 'enter';
-        if (opt.longPaste) opt.longPaste.value = ['off', 'attachment'].includes(settings.aiLongPaste) ? settings.aiLongPaste : 'off';
+        if (opt.longPaste) opt.longPaste.value = normalizePasteMode(settings.aiLongPaste);
         if (opt.outputLang) opt.outputLang.value = ['zh', 'en', 'auto'].includes(getConfig().outputLanguage) ? getConfig().outputLanguage : 'zh';
         const chatFont = aiClampInt(settings.aiChatFont, 10, 32, 14);
         if (opt.chatFont) opt.chatFont.value = String(chatFont);
@@ -909,7 +910,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.defaultScope) opt.defaultScope.value = normalizeDefaultScope(getConfig().defaultScope);
         // 新会话默认桌面控制：未安装（MCP 快照里没有 windows 工具）时该项不可选
         if (opt.defaultDesktop) {
-            opt.defaultDesktop.checked = getConfig().defaultDesktopControl === true;
+            opt.defaultDesktop.checked = getConfig().defaultDesktopControl !== false;
             opt.defaultDesktop.disabled = typeof desktopInstalled === 'function' ? !desktopInstalled() : false;
         }
         if (opt.logEnabled) opt.logEnabled.checked = getConfig().logEnabled !== false;

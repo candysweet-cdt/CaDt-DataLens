@@ -106,6 +106,19 @@ export function createAISettingsDisplay(deps: AISettingsDisplayDeps) {
         // 过程步骤样式：只切面板级 class（分组容器 .ai-chain 两种样式共用，样式本身全在 CSS 里），
         // 不触发重绘——重绘会重启正在跑的 spinner 相位。
         panel.classList.toggle('ai-tool-chain-quote', settings.aiToolChainStyle === 'quote');
+        // 支线对话、子代理详情都是面板外的独立宿主，不能只依赖 #ai-panel。
+        const quote = settings.aiToolChainStyle === 'quote';
+        const doc = panel.ownerDocument;
+        if (doc?.documentElement) doc.documentElement.classList.toggle('ai-step-hide-thinking', !thinking);
+        if (doc?.documentElement && quote !== doc.documentElement.classList.contains('ai-tool-chain-quote')) {
+            doc.documentElement.classList.toggle('ai-tool-chain-quote', quote);
+            // 切换已渲染的历史记录，仅同步没被手动点过的思考项，不重建会话或打断流式动画。
+            for (const step of doc.querySelectorAll<HTMLElement>('.ai-think[data-step-default]')) {
+                const closed = quote || step.dataset.stepDefault === 'closed';
+                step.classList.toggle('collapsed', closed);
+                step.querySelector('.ai-think-head')?.setAttribute('aria-expanded', String(!closed));
+            }
+        }
         const changed = lastApplied.thinking !== thinking || lastApplied.usage !== usage ||
             lastApplied.widgets !== widgets;
         lastApplied = {font, thinking, usage, widgets};

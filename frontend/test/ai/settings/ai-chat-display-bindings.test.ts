@@ -65,11 +65,13 @@ test('键盘、粘贴、悬浮窗动作：非法值回退；回弹不保存 floa
     c.sendKey.value = 'ctrl-enter';
     emit(c.sendKey);
     emit(c.longPaste);
+    c.longPaste.value = 'off';
+    emit(c.longPaste);
     c.longPaste.value = 'attachment';
     emit(c.longPaste);
     c.displayMode.value = 'float';
     emit(c.displayMode);
-    assert.deepEqual(log, ['aiSendKey=enter','send','aiSendKey=ctrl-enter','send','aiLongPaste=off','status',
+    assert.deepEqual(log, ['aiSendKey=enter','send','aiSendKey=ctrl-enter','send','aiLongPaste=attachment','status','aiLongPaste=off','status',
         'aiLongPaste=attachment','status','mode:float']);
     off();
 });

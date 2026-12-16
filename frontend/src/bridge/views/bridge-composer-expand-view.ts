@@ -48,6 +48,8 @@ type ExpandAIPanelLike = {
     bridgeComposerExpandAttachFromDataTransfer?: (sessionId: string, data: unknown) => Promise<unknown[]>;
     /** 从系统剪贴板的文件列表附加（资源管理器复制 / 剪切）；true = 已接管这次粘贴。 */
     bridgeComposerExpandAttachClipboard?: (sessionId: string) => Promise<boolean>;
+    bridgeComposerExpandEditMenu?: (sessionId: string, e: MouseEvent, input: HTMLTextAreaElement) => void;
+    bridgeComposerExpandPasteText?: (sessionId: string, text: string, input: HTMLTextAreaElement) => Promise<boolean> | null;
     bridgeComposerExpandAddAttachment?: (sessionId: string, item: unknown) => boolean;
     bridgeComposerExpandRemoveAttachment?: (sessionId: string, id: unknown) => void;
     bridgeComposerExpandPickFiles?: (sessionId: string) => Promise<unknown[]>;
@@ -227,17 +229,25 @@ export function createBridgeComposerExpand(deps: BridgeComposerExpandDeps) {
             panel.bridgeComposerExpandWrite(doc.composerExpand, input.value);
         });
 
+        // 共享菜单的默认插入不会触发 paste；在展开页也必须走 composer 分派。
+        input.addEventListener('contextmenu', e => {
+            const panel = api();
+            if (disposed || input.disabled || !panel?.bridgeComposerExpandEditMenu) return;
+            e.preventDefault();
+            panel.bridgeComposerExpandEditMenu(doc.composerExpand, e, input);
+        });
+
         input.addEventListener('paste', async (e: ClipboardEvent) => {
             const data = e.clipboardData;
             if (!data) return;
-            const hasFile = Array.from(data.items || []).some((item) => item && item.kind === 'file');
-            if (!hasFile) return;
-            e.preventDefault();
-            // 同步抓走 File 快照：下面要 await 回读剪贴板文件列表，DataTransfer 在那之后就失效了
-            // （贴图内容没有文件列表，只能靠这份快照）。
-            const pasted = snapshotPasteFiles(data);
             const panel = api();
-            if (!panel) return;
+            if (disposed || !panel || input.readOnly || input.disabled) return;
+            const text = data.getData('text/plain');
+            const hasFile = Array.from(data.items || []).some((item) => item && item.kind === 'file');
+            const pasted = hasFile ? snapshotPasteFiles(data) : null;
+            const pending = text && panel.bridgeComposerExpandPasteText?.(doc.composerExpand, text, input);
+            if (pending || (hasFile && !text)) e.preventDefault();
+            if (!pasted) return;
             // 剪贴板里是文件列表（资源管理器复制 / 剪切）就先按路径附加：DataTransfer 的 File
             // 拿不到路径，非图片 / 视频会被附件通道整批丢掉（与面板输入区同一口径）。
             // 贴图内容没有文件列表，attachClipboard 返回 false，继续走快照通道。

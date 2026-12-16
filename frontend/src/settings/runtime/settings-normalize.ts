@@ -180,8 +180,8 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     // AI 面板停靠侧（dock 分屏模式下与内容区互换左右）
     s.aiPanelSide = s.aiPanelSide === 'left' ? 'left' : 'right';
     s.aiSendKey = s.aiSendKey === 'ctrl-enter' ? 'ctrl-enter' : 'enter';
-    // 长文本粘贴模式（两档，非法值含存量 collapse 回落 off）
-    s.aiLongPaste = ['off', 'attachment'].includes(s.aiLongPaste) ? s.aiLongPaste : 'off';
+    // 长文本粘贴模式（两档，非法值含存量 collapse 回落 attachment）
+    s.aiLongPaste = s.aiLongPaste === 'off' ? 'off' : 'attachment';
     // 出厂字号调整（编辑器 13 → 15、聊天 13 → 14）：存量配置里仍停在旧出厂值的各跟一次，
     // 用户显式选过别的值不动；迁移只跑一次（flag 落进 localStorage，之后不再干预）。
     if (s.fontDefaults15Migrated !== true) {

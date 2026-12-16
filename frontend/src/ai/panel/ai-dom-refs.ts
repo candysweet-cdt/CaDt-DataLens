@@ -17,6 +17,8 @@
 // 而不是运行时状态——判空只会把问题从「渲染异常」变成「某处静默无反应」。保持 null
 // 原样传给调用方，谁用谁决定（与搬出前逐字一致）。
 
+import {createSelect} from '../../core/ui/public.ts';
+
 /** 面板 DOM 引用表。键名即宿主的 `el.<key>`，选择器即元素来源。 */
 export type AIDomRefs = ReturnType<typeof createAIDomRefs>;
 
@@ -28,6 +30,18 @@ export type AIDomRefs = ReturnType<typeof createAIDomRefs>;
  * 仍然是构造期读一次、之后只读（节点身份不变），所以调用点 `opt.xxx` 一处未改。
  */
 export function createAISettingsDomRefs() {
+    // 浮窗未必挂载设置页；重复创建面板时保留原控件、选中值和已绑定的监听器。
+    const host = document.getElementById('ai-opt-long-paste-host');
+    if (host && !document.getElementById('ai-opt-long-paste')) {
+        const {element} = createSelect({
+            id: 'ai-opt-long-paste', title: '长文本粘贴',
+            options: [
+                {value: 'off', label: '原样键入（最多 8192 字符）'},
+                {value: 'attachment', label: '转为附件（默认）', selected: true},
+            ],
+        });
+        host.appendChild(element);
+    }
     return {
         modelList: document.getElementById('ai-model-list'),
         modelCreate: document.getElementById('ai-model-create'),
@@ -236,7 +250,6 @@ export function createAIDomRefs(panel: any) {
         chipQueue: panel.querySelector('#ai-chip-queue'),
         chipSchedules: panel.querySelector('#ai-chip-schedules'),
         chipWorktree: panel.querySelector('#ai-chip-worktree'),
-        headSearch: panel.querySelector('#ai-head-search'),
         chipsPop: panel.querySelector('#ai-chips-pop'),
         agentView: panel.querySelector('#ai-agent-view'),
         groupHost: panel.querySelector('#ai-group-host'),

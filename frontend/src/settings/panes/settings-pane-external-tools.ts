@@ -704,6 +704,14 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
                 handleSelector: '.extcap-backend-handle',
                 axis: 'y',
                 mode: 'shift',
+                // 键盘排序：手柄是原生 button，可 Tab 聚焦；播报用后端名
+                keyboard: {
+                    labelOf: (id: string) => {
+                        const row = backends[Number(id)];
+                        const value = row ? backendValue(row) : '';
+                        return String(value || '后端');
+                    },
+                },
                 onDrop: (draggedId: string, targetId: string, before: boolean) => {
                     const from = Number(draggedId);
                     const to = Number(targetId);

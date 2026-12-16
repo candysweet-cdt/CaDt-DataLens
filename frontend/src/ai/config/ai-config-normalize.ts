@@ -137,9 +137,9 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
         // 新会话默认权限档（设置 → AI → 权限 → 新会话）；只对新建会话生效，历史会话保持各自设置
         defaultScope: resolveStoredDefaultScope(stored.defaultScope, defaultScopeExplicit),
         defaultScopeExplicit,
-        // 新会话默认桌面控制（设置 → AI → 权限 → 新会话下方）：默认关。开启前用户要过
-        // 二次确认；桌面服务器未安装时该设置项在设置页呈禁用态（installedCount()===0）。
-        defaultDesktopControl: stored.defaultDesktopControl === true,
+        // 新会话默认桌面控制（设置 → AI → 权限 → 新会话下方）：默认开启（computer use 默认可用的
+        // 一部分）；只有显式关闭过的配置才落 false。桌面服务器未安装时该设置项在设置页呈禁用态。
+        defaultDesktopControl: stored.defaultDesktopControl !== false,
         approvedPaths: Array.isArray(stored.approvedPaths) ? stored.approvedPaths : [],
         // 全局「总是允许」的工作区外读根（读审批卡「总是」档；判定见 ai-read-roots.js）
         approvedReadRoots: normalizeReadRoots(stored.approvedReadRoots),

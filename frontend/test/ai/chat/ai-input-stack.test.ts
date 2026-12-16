@@ -49,7 +49,7 @@ test('附件预览：普通附件用快照，粘贴附件用原文，超限不�
     assert.equal(log.length, 5);
 });
 
-function fixture() {
+function fixture(opts: {backend?: object; settings?: object; root?: string; menu?: (items: any[]) => void; flash?: (msg: string) => void} = {}) {
     const noop = () => {};
     let current = {id: 'A'};
     let busy = false;
@@ -57,9 +57,9 @@ function fixture() {
     const input = Object.assign(new EventTarget(), {style: {}, value: '你好', focus: noop, scrollHeight: 40});
     const el: any = {input, send: new EventTarget()};
     const stack = createAIInputStack({
-        view: {el, ui: new Proxy({}, {get: () => noop}), settings: {}, flash: noop,
+        view: {el, ui: new Proxy({}, {get: () => noop}), settings: opts.settings || {}, flash: opts.flash || noop, showContextMenu: opts.menu,
             updateSendState: noop, updateContextCount: noop, positionOverlays: noop},
-        files: {backend: {}, nextAttachSeq: () => 1},
+        files: {backend: opts.backend || {}, getScopeRoot: () => opts.root || '', nextAttachSeq: () => 1},
         commands: {slashState: {open: false}, hideSlash: noop},
         pending: {hasPendingAsk: () => false, planApprovalMessage: () => null, getDismissedPlanApproval: () => ''},
         mailbox: {notices: {listPending: () => []}, popKind: () => ''},
@@ -152,4 +152,91 @@ test('展开宿主在文件选择中销毁：晚到附件、写入和刷新都�
     assert.equal(refresh, 1);
     assert.equal(input.value, '你好');
     assert.equal(stack.composerMod.getAttachments().length, 0);
+});
+
+function pasteEvent(text: string, items?: unknown[]) {
+    const clipboardData = {getData: (kind: string) => kind === 'text/plain' ? text : '', items};
+    return Object.assign(new Event('paste', {cancelable: true}), {clipboardData});
+}
+
+test('主输入粘贴：无 items、混文件、旧版 off、替换选区和同步拦截', t => {
+    const settings = {aiLongPaste: 'attachment'};
+    const {stack, bindings, input, sent} = fixture({settings});
+    bindings.mount();
+    t.after(bindings.dispose);
+    const composer = stack.composerMod;
+    assert.equal(input.dispatchEvent(pasteEvent('字'.repeat(1000))), true);
+    const value = '字'.repeat(1001);
+    assert.equal(input.dispatchEvent(pasteEvent(value)), false);
+    assert.equal(composer.getAttachments()[0].content, value);
+    assert.equal(input.value, '你好');
+    settings.aiLongPaste = 'off';
+    assert.equal(input.dispatchEvent(pasteEvent(value)), true);
+    const large = '文件正文'.repeat(3000);
+    assert.equal(input.dispatchEvent(pasteEvent(large, [{kind: 'file', getAsFile: () => null}])), false);
+    assert.equal(composer.getAttachments()[1].content, large);
+    input.value = 'A'.repeat(100000);
+    Object.assign(input, {selectionStart: 0, selectionEnd: 2});
+    assert.equal(input.dispatchEvent(pasteEvent('AB')), true);
+    assert.equal(input.dispatchEvent(pasteEvent('ABC')), false);
+    assert.equal(composer.getAttachments()[2].content, 'ABC');
+    assert.equal(input.value.length, 100000);
+    assert.deepEqual(sent, []);
+});
+
+test('落盘：全文只写一次、发送不抢跑，失败/切会话不挂断件、不送正文', async () => {
+    const text = '正文\r\n'.repeat(30000);
+    const writes: string[] = [], warnings: string[] = [];
+    const backend = {AIEnsureDir: async () => {}, SaveFileAtomic: async (_: string, raw: string) => { writes.push(raw); }};
+    const {stack, input, select, sent} = fixture({backend, root: 'mock://safe', flash: m => warnings.push(m)});
+    const composer = stack.composerMod;
+    const event = pasteEvent(text);
+    const pending = composer.handleInputPaste(event);
+    assert.ok(event.defaultPrevented);
+    assert.equal(await composer.sendComposerMessage('原文'), false);
+    await pending;
+    assert.deepEqual(writes, [text]);
+    const [item] = composer.getAttachments();
+    assert.match(item.path, /^mock:\/\/safe\/\.cadt\/tmp\/paste\//);
+    assert.match(item.content, /120000 字符 \/ 30000 行/);
+    assert.ok(item.content.length < 300);
+    assert.equal(input.value, '你好');
+    const late = composer.handleInputPaste(pasteEvent(text));
+    select('B');
+    await late;
+    assert.equal(composer.getAttachments().length, 1);
+    backend.SaveFileAtomic = async () => { throw Error('offline'); };
+    await composer.handleInputPaste(pasteEvent(text));
+    assert.equal(await composer.sendComposerMessage(text), false);
+    assert.equal(composer.getAttachments().length, 1);
+    assert.ok(warnings.some(m => m.includes('未截断')));
+    assert.deepEqual(sent, []);
+});
+
+test('右键、展开编辑和挂起的写入共用转附件规则，失效宿主不再写回', async () => {
+    let paste: () => Promise<void>;
+    const text = 'x'.repeat(1001);
+    const {stack, input} = fixture({
+        backend: {GetClipboardText: async () => text, AIEnsureDir: async () => {}, SaveFileAtomic: async () => {}},
+        root: 'mock://safe',
+        menu: items => { paste = items.find(i => i.label === '粘贴').action; },
+    });
+    const target = Object.assign(input, {selectionStart: 0, selectionEnd: 1});
+    const edit = {clientX: 0, clientY: 0} as MouseEvent;
+    stack.composerMod.showAIEditMenu(edit, target);
+    await paste!();
+    assert.equal(stack.composerMod.getAttachments()[0].content, text);
+    const domain = createAIComposerExpandDomain(stack.expanded);
+    const expanded = {...target, focus: () => {}, isConnected: true} as unknown as HTMLTextAreaElement;
+    const route = domain.bridgeMethods.bridgeComposerExpandPasteText;
+    assert.equal(route('A', 'short', expanded), null);
+    assert.equal(await route('B', text, expanded), false);
+    assert.equal(await route('A', text, expanded), true);
+    domain.bridgeMethods.bridgeComposerExpandEditMenu('A', edit, expanded);
+    await paste!();
+    const pending = route('A', 'z'.repeat(70000), expanded);
+    domain.dispose();
+    assert.equal(await pending, false);
+    assert.equal(stack.composerMod.getAttachments().length, 3);
+    assert.equal(input.value, '你好');
 });

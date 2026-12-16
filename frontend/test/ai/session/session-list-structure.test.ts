@@ -74,8 +74,8 @@ test('结构键：置顶区在前，分区变化换键', () => {
     assert.notEqual(keyOf(plain), keyOf(pinned), '置顶会搬动节点，必须换键');
     // 置顶徽标（条目标题行的针）也计入条目 token
     assert.notEqual(
-        itemStructureToken({pinned: true, archived: false, sideBadge: false, transient: false, overLimit: false, schedIds: [], orchParent: null, orchChild: null}),
-        itemStructureToken({pinned: false, archived: false, sideBadge: false, transient: false, overLimit: false, schedIds: [], orchParent: null, orchChild: null}),
+        itemStructureToken({pinned: true, archived: false, sideBadge: false, overLimit: false, schedIds: [], orchParent: null, orchChild: null}),
+        itemStructureToken({pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: [], orchParent: null, orchChild: null}),
     );
 });
 
@@ -195,13 +195,12 @@ test('结构键：条目内容（标题）不进键——标题变化走快路�
 });
 
 test('itemStructureToken：每类徽标都计入，无徽标为空串', () => {
-    const none = {pinned: false, archived: false, sideBadge: false, transient: false, overLimit: false, schedIds: [] as string[], orchParent: null, orchChild: null};
+    const none = {pinned: false, archived: false, sideBadge: false, overLimit: false, schedIds: [] as string[], orchParent: null, orchChild: null};
     assert.equal(itemStructureToken(none), '');
     const once = (patch: Record<string, unknown>) => itemStructureToken({...none, ...patch});
     assert.notEqual(once({pinned: true}), '');
     assert.notEqual(once({archived: true}), '');
     assert.notEqual(once({sideBadge: true}), '');
-    assert.notEqual(once({transient: true}), '');
     assert.notEqual(once({overLimit: true}), '');
     assert.notEqual(once({schedIds: ['t1']}), once({schedIds: ['t1', 't2']}), '定时任务数量影响「定时 N」文案');
     assert.notEqual(

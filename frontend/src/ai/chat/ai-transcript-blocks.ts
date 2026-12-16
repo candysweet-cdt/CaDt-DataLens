@@ -20,6 +20,7 @@ import {aiFormatDuration} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {turnDurationMs} from '../panel/pure-imports.ts';
 import {groupTurns, turnStartMs} from '../panel/pure-metrics.ts';
+import {quoteStepSummary} from './ai-step-trace.ts';
 import {anchorScrollDelta} from './ai-scroll-follow.ts';
 import {shouldEnsureBody, turnProcessDefaultExpanded} from './ai-always-collapse.ts';
 import {aiFormatCompactTokens} from '../usage/ai-usage-ui.ts';
@@ -319,6 +320,15 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                 // 流式时计时器在底部状态条（.ai-streaming-bar），fold 头只显示状态文本
                 label.textContent = turnRunning ? '处理中' : processFoldLabel(group, finalItem, turnRunning, live);
                 head.append(chev, label);
+                if (hasBody) head.setAttribute('aria-expanded', String(expanded));
+                // 只汇总已收尾的调用，流式增量追加不应留下过期计数。纯 CSS 切换时也能直接显示。
+                const summary = !turnRunning && hasBody ? quoteStepSummary(processAll) : '';
+                if (summary) {
+                    const detail = document.createElement('span');
+                    detail.className = 'ai-quote-summary';
+                    detail.textContent = summary;
+                    head.appendChild(detail);
+                }
                 head.addEventListener('click', () => {
                     if (!hasBody) return;
                     // 以用户点的折叠头为锚：开合会改变消息区高度（同一轮被提问卡隔开的续段
@@ -327,6 +337,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     const scrollBefore = scrollHost.scrollTop;
                     const next = fold.classList.contains('collapsed');
                     processFoldState.set(key, next);
+                    head.setAttribute('aria-expanded', String(next));
                     // 轮次还在跑时记下「用户手动碰过」，等轮次结束后丢弃这条记忆。
                     if (turnRunning) processFoldTouched.add(key);
                     else processFoldTouched.delete(key);

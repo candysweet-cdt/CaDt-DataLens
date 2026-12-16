@@ -262,7 +262,7 @@ type ComposerSlashStateRef = {
 
 /** 输入区只读的两项设置（写侧与其他键归设置域；脏值在各自消费处归一）。 */
 type ComposerSettingsRef = {
-    /** 长文本粘贴策略（`normalizePasteMode` 把脏值归成 off）。 */
+    /** 长文本粘贴策略（`normalizePasteMode` 把脏值归成 attachment）。 */
     aiLongPaste?: unknown;
     /** 发送键：`'ctrl-enter'` 时 Ctrl/Cmd+Enter 才发送。 */
     aiSendKey?: string;
@@ -431,7 +431,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
     const pickFiles = ctx.pickFiles;
     const readTextFile = ctx.readTextFile;
     const settings = ctx.settings;
-    // 工作区根：超长粘贴落盘时用（未注入时落盘路径不可用，退化为截断附件）。
+    // 工作区根：超长粘贴落盘时用（未注入时不得静默发送残缺附件）。
     const getScopeRoot = typeof ctx.getScopeRoot === 'function' ? ctx.getScopeRoot : () => '';
     // 附件只读预览：面板注入，输入区 chip 与已发送卡片共用同一实现（ai-panel.js 的 openAttachmentDoc）。
     const openAttachmentDoc = typeof ctx.openAttachmentDoc === 'function' ? ctx.openAttachmentDoc : null;
@@ -485,7 +485,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
         return !sessionId || composerSessionId() === sessionId;
     }
 
-    // 当前粘贴模式（每次读，设置改了下次粘贴即生效）。未注入 settings 时走默认 off。
+    // 当前粘贴模式（每次读，设置改了下次粘贴即生效）。未注入 settings 时默认转附件。
     function pasteMode() {
         return normalizePasteMode(settings && settings.aiLongPaste);
     }
@@ -515,7 +515,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
         const now = new Date();
         const pad = (n: any) => String(n).padStart(2, '0');
         const stamp = '' + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + '-' +
-            pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
+            pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds()) + '-' + now.getMilliseconds();
         const dir = scopePath(root, PASTE_TMP_REL);
         const path = scopePath(dir, 'paste-' + stamp + '-' + (++pasteFileSeq) + '.txt');
         try {
@@ -525,7 +525,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             else await backend.SaveFile(path, text, 'lf', false, 'utf-8');
             return path;
         } catch (e: any) {
-            // 落盘失败不致命：调用方退化为截断附件（内容仍能发出去，只是会明说截断）
+            // 交由调用方提示失败，保留已有草稿与剪贴板
             return '';
         }
     }
@@ -539,10 +539,11 @@ export function createAIComposer(ctx: AIComposerDeps) {
         if (value.length <= PASTE_ATTACH_MAX_CHARS) {
             return sameComposerSession(sessionId) && addAttachment({
                 kind: 'file', label, content: value, source: 'paste', previewKind: 'text',
-            });
+            }, opts);
         }
         const path = await writePasteTempFile(value);
         if (!sameComposerSession(sessionId)) return false;
+        if (opts?.isCurrent && !opts.isCurrent()) return false;
         if (path) {
             const name = path.split(/[\\/]/).pop() || label;
             return addAttachment({
@@ -554,12 +555,30 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 previewKind: 'text',
                 // 真实正文在 path 指向的文件里，content 只是给模型的说明文本；
                 // openAttachmentDoc 见 source='paste' 且有 path 时按 path 读全文。
-            });
+            }, opts);
         }
-        // 没有工作区 / 写盘失败：只能截断（addAttachment 内部按 64KB 截），但要明说，不静默丢。
-        const ok = addAttachment({kind: 'file', label, content: value, source: 'paste', previewKind: 'text'});
-        if (ok) flash('粘贴内容过长，已截断到 64KB 附加（未找到可落盘的工作区）', true);
-        return ok;
+        flash('长文本未能保存为附件，未截断或发送。请打开可写工作区后重试，或分段粘贴。', true);
+        return false;
+    }
+
+    // 同步返回 null = 原生插入（保留选区、撤销和输入法）；Promise = 必须在 paste 同步阶段
+    // 阻止浏览器插入。主输入、右键菜单和展开编辑共享此口，附件不回填 textarea 或抢焦点。
+    const pendingPastes = new Map<string, number>();
+    function routePastedText(text: string, target: HTMLTextAreaElement, isCurrent?: () => boolean): Promise<boolean> | null {
+        if (!text) return null;
+        const selected = Math.max(0, (target.selectionEnd || 0) - (target.selectionStart || 0));
+        const retainedChars = (target.textLength ?? target.value?.length ?? 0) - selected;
+        const action = decidePasteAction(text, {mode: pasteMode(), retainedChars});
+        if (action === 'inline') return null;
+        const id = composerSessionId();
+        const pending = attachPastedText(text, {keepFocus: false, isCurrent});
+        if (action !== 'file') return pending;
+        pendingPastes.set(id, (pendingPastes.get(id) || 0) + 1);
+        return pending.finally(() => {
+            const remaining = (pendingPastes.get(id) || 1) - 1;
+            if (remaining) pendingPastes.set(id, remaining);
+            else pendingPastes.delete(id);
+        });
     }
 
     // 发送前兜底：正文超过单条消息上限（手打过长等）时整段转附件，
@@ -605,6 +624,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
         });
         ctx.ui.updateContextCount();
         ctx.ui.updateSendState();
+        if (notifyExpandPage) notifyExpandPage(composerSessionId());
         // 附件增删都在这里收口：预测建议按「输入框空且无附件」显示，必须等 attachments 真正
         // 改完再重画。以前在 addAttachment 开头就 invalidate，那时数组还是空的——同步判定
         // 反而把建议显示了，随后 push 进去没人再算一遍，于是引用 / 附件和覆盖层叠在一起。
@@ -882,10 +902,12 @@ export function createAIComposer(ctx: AIComposerDeps) {
 
     // 剪贴板里的文件直接附加进输入区（Ctrl+V / 右键「粘贴」）：拿到真实路径后走与拖放 /
     // 文件对话框同一条 attachPaths——图片降采样、文本读正文、视频原样通道、张数与体积预算
-    // 全部一致（长文本粘贴的三档设置只管文本，不涉及文件附件）。
+    // 全部一致（长文本粘贴的两档设置只管文本，不涉及文件附件）。
     // 返回 true = 剪贴板里的文件已被本函数接管（调用方不要再走 DataTransfer 分支）。
     async function attachClipboardFiles(): Promise<boolean> {
+        const sessionId = composerSessionId();
         const paths = await clipboardFilePaths();
+        if (!sameComposerSession(sessionId)) return true;
         if (!paths.length) return false;
         await attachPaths(paths);
         return true;
@@ -893,35 +915,22 @@ export function createAIComposer(ctx: AIComposerDeps) {
 
     async function handleInputPaste(e: any) {
         const data = e.clipboardData;
-        if (!data || !data.items) return;
-        const hasFile = Array.from(data.items).some((item: any) => item && item.kind === 'file');
-        if (hasFile) {
-            // 文件优先：图片/视频仍走附件通道，不受三档设置影响。
-            const fileText = data.getData('text/plain');
-            // 同步抓走 File 快照：下面要 await 回读剪贴板文件列表，DataTransfer 在那之后就失效了
-            // （贴图内容没有文件列表，只能靠这份快照；少这一行 = 复制图片后 Ctrl+V 彻底失效）。
-            const pasted = snapshotPasteFiles(data);
-            if (!fileText) e.preventDefault();
-            // 剪贴板里是文件列表（资源管理器复制 / 剪切）就按路径附加，见 attachClipboardFiles。
-            // 贴图内容（CF_DIB，没有文件列表）与网页 / 文档里「连文字带图」的混合粘贴拿到
-            // 空列表，照旧走下面的快照通道，正文不受影响。
+        if (!data || !el.input) return;
+        const sessionId = composerSessionId();
+        const text = data.getData('text/plain');
+        const hasFile = Array.from(data.items || []).some((item: any) => item && item.kind === 'file');
+        const pasted = hasFile ? snapshotPasteFiles(data) : null;
+        const pending = routePastedText(text, el.input);
+        if (pending || (hasFile && !text)) e.preventDefault();
+        // 图文混贴分别处理；短文本仍走原生插入，长文本不能因为还带文件就绕过上限。
+        if (pasted) {
+            // 先同步取快照，再回读文件列表。纯贴图没有文件路径，需要保留 DataTransfer 的 File。
             if (await attachClipboardFiles()) return;
-            const sessionId = composerSessionId();
             const added = await attachmentsFromFiles(pasted);
             if (!sameComposerSession(sessionId)) return;
             for (const item of added) addAttachment(item);
-            return;
         }
-        // 纯文本：按两档设置 + 正文上限分派（超过上限的即使 off 档也转附件，否则必然发不出去）。
-        const text = data.getData('text/plain');
-        if (!text) return;
-        const action = decidePasteAction(text, {mode: pasteMode()});
-        if (action === 'inline') return; // off 档且未超上限：浏览器默认原样全文插入。
-        e.preventDefault();
-        // attachment：整段转文本附件；
-        // file：超过附件单件上限，落盘到工作区临时文件、附件只带路径。
-        const ok = await attachPastedText(text);
-        if (ok && action === 'file') flash('内容超过单条消息上限，已作为附件附加', true);
+        if (pending) await pending;
     }
 
     async function attachmentTextFromPath(path: any) {
@@ -1378,12 +1387,17 @@ export function createAIComposer(ctx: AIComposerDeps) {
     async function sendComposerMessage(text: any, ev?: any) {
         if (!el.input) return false;
         const sessionId = composerSessionId();
+        if (pendingPastes.has(sessionId)) {
+            flash('正在保存粘贴的长文本，请在附件出现后再发送。', true);
+            return false;
+        }
         // 发送开始时建议就该消失：空输入框上的预览不能跟着这条消息一起发出去。
         if (suggestion) suggestion.invalidate('send');
         // 超长兜底：正文超过单条消息上限（手打过长）时整段转附件，正文换成一句占位。
         // 放在排队分派之前，排队路径也不会带着超长正文入队。
         const absorbed = await absorbOverflowText(text);
         if (!sameComposerSession(sessionId)) return false;
+        if (absorbed == null && String(text || '').length > PASTE_INLINE_MAX_CHARS) return false;
         if (absorbed != null) {
             text = absorbed;
             el.input.value = text;
@@ -1596,6 +1610,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
     // 右键菜单的「粘贴」拿不到 paste 事件（菜单点击不会触发剪贴板事件），
     // 图片只能请后端回读系统剪贴板，再走和 Ctrl+V 一样的附件流程。
     async function pasteImageFromClipboard() {
+        const sessionId = composerSessionId();
         if (!backend.GetClipboardImage) return false;
         let dataUrl = '';
         try {
@@ -1610,14 +1625,15 @@ export function createAIComposer(ctx: AIComposerDeps) {
             const prepared = await prepareImageAttachment(file);
             prepared.kind = 'image';
             prepared.label = prepared.name;
-            return addAttachment(prepared);
+            return sameComposerSession(sessionId) && addAttachment(prepared);
         } catch (err: any) {
             flash('图片处理失败：' + ((err && err.message) || err), true);
             return false;
         }
     }
 
-    async function pasteIntoEditable(target: any) {
+    async function pasteIntoEditable(target: any, isCurrent?: () => boolean) {
+        const sessionId = composerSessionId();
         let text = '';
         try {
             if (backend.GetClipboardText) text = String((await backend.GetClipboardText()) || '');
@@ -1627,7 +1643,9 @@ export function createAIComposer(ctx: AIComposerDeps) {
                 text = await navigator.clipboard.readText();
             } catch (e: any) {}
         }
+        if (!sameComposerSession(sessionId) || (isCurrent && !isCurrent())) return;
         if (!text) {
+            if (target !== el.input) return;
             // 剪贴板里是文件（资源管理器复制 / 剪切）→ 先按路径附加，与 Ctrl+V 同一条链路。
             // 只对输入区 textarea 生效：面板里其它输入框（搜索 / 过滤）不该长出附件。
             // 复制「图片文件」时 GetClipboardImage 读不到东西（剪贴板里只有 CF_HDROP，没有位图），
@@ -1637,17 +1655,12 @@ export function createAIComposer(ctx: AIComposerDeps) {
             await pasteImageFromClipboard();
             return;
         }
-        // 与 Ctrl+V 同一分派：文本附件 / 超长落盘；短文本与 off 档原样插入。
-        // 右键粘贴只作用于输入区 textarea（菜单粘贴在编辑器里时不走这里）。
-        const action = decidePasteAction(text, {mode: pasteMode()});
-        if (action === 'attach' || action === 'file') {
-            target.focus();
-            if (await attachPastedText(text)) {
-                if (action === 'file') flash('内容超过单条消息上限，已作为附件附加', true);
-            }
+        target.focus();
+        const pending = target === el.input || isCurrent ? routePastedText(text, target, isCurrent) : null;
+        if (pending) {
+            await pending;
             return;
         }
-        target.focus();
         // execCommand('insertText') 会进 undo 栈（菜单粘贴也能 Ctrl+Z 撤销）；不可用时回退 setRangeText
         let ok = false;
         try {
@@ -1663,10 +1676,10 @@ export function createAIComposer(ctx: AIComposerDeps) {
         }
     }
 
-    function showAIEditMenu(event: any, target: any) {
+    function showAIEditMenu(event: any, target: any, isCurrent?: () => boolean) {
         // 菜单结构在 shell/edit-menu.js（全局兜底共用）；粘贴走 composer 专属流程
         //（无文字时按图片粘贴进附件），覆盖共享版默认粘贴。
-        openEditMenu(showContextMenu, event, target, {paste: () => pasteIntoEditable(target)});
+        openEditMenu(showContextMenu, event, target, {paste: () => pasteIntoEditable(target, isCurrent)});
     }
 
     return {
@@ -1696,6 +1709,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
         captureComposerMessage,
         editQueuedMessage,
         handleInputPaste,
+        routePastedText,
         attachmentsFromDataTransfer,
         attachmentItemsFromClipboard,
         attachCurrentFile,
