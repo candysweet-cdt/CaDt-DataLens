@@ -269,6 +269,15 @@ test('启动补水：当前会话优先，其余按活动时间取最近的，�
     assert.deepEqual(targets.map((s) => s.id).slice(0, 4), ['s3', 's20', 's19', 's18'], '其余按活动时间从新到旧');
 });
 
+test('启动完整加载当前大会话，其他大会话仍按需加载', async () => {
+    const active = session('visible-big', {_stub: true, _historyBytes: 5 * 1024 * 1024});
+    const background = session('background-big', {_stub: true, _msgCount: 161});
+    const small = session('small', {_stub: true});
+    const {mod, calls} = makeEnv({sessions: [background, small, active], activeId: active.id});
+    await mod.hydrateStartup();
+    assert.deepEqual(calls.hydrateSessions[0].map((item) => item.id), [active.id, small.id]);
+});
+
 test('启动补水：没有 stub 时不发 IPC', async () => {
     const {mod, calls} = makeEnv({sessions: [session('s1')]});
     await mod.hydrateStartup();

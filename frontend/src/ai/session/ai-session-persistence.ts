@@ -41,7 +41,7 @@ import {
 } from '../core/ai-constants.ts';
 import {normalizeSession} from './ai-session-normalize.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
-import {isNoWorkspaceSession, isTransientSession} from './ai-session-scope.ts';
+import {isNoWorkspaceSession} from './ai-session-scope.ts';
 import {buildSessionMeta, sessionActivityTs} from './ai-session-store.ts';
 import {mergeLoadedSessions, metasDiffer, overlayHydrated} from './ai-session-merge.ts';
 import {inferSessionWorkspace} from '../panel/pure-imports.ts';
@@ -94,7 +94,7 @@ type AISessionPersistenceRecord = SessionLike & {
 export type AISessionPersistenceDeps = {
     /** 本窗口唯一的磁盘 store（正文 / 写队列 / 迁移重写都在它手里）。 */
     store: {
-        /** 只读 meta 列表（includeTemp 默认 false：临时会话不读回来）。meta 是 JSON 对象，形状未验。 */
+        /** 只读 meta 列表（includeTemp 默认 false：历史临时会话档案不读回来）。meta 是 JSON 对象，形状未验。 */
         loadMetas: (opts?: {includeTemp?: boolean}) => Promise<Record<string, unknown>[]>;
         /** meta → 占位会话（normalize 由调用方给，保证与启动读盘同一套字段归一）。 */
         toStubs: (
@@ -259,7 +259,7 @@ export function createAISessionPersistence(deps: AISessionPersistenceDeps) {
     }
 
     /**
-     * 旧缓存归一化：保留正文与归档，临时会话过滤、重复 id 去重、超限裁剪、
+     * 旧缓存归一化：保留正文与归档，历史临时会话档案过滤、重复 id 去重、超限裁剪、
      * 老会话无工作区时温和回填（无工作区会话不被收养）。
      */
     function loadLegacySessions(rawList?: any): any[] {
@@ -267,11 +267,11 @@ export function createAISessionPersistence(deps: AISessionPersistenceDeps) {
         const out: any[] = [];
         const seen = new Set<string>();
         raw.forEach((item, index) => {
+            // 历史临时会话档案（temp，功能已移除）读盘/旧缓存一律隐藏：磁盘侧由 keepMeta 滤掉，
+            // legacy / 回退模式同样不能把它们带回来，否则旧档案会在升级后复活。
+            if (item && typeof item === 'object' && item.temp === true) return;
             const session = normalizeSession(item, index);
             if (!session) return;
-            // 临时会话只在本次运行内可见（磁盘侧由 keepMeta 滤掉）：legacy / 回退模式同样不能
-            // 把它们带回来，否则「关掉应用就没了」不成立，而且下面会把空 workspace 的会话回填成工作区。
-            if (isTransientSession(session)) return;
             let id = session.id;
             let suffix = 2;
             while (seen.has(id)) id = session.id + '-' + suffix++;
@@ -288,7 +288,7 @@ export function createAISessionPersistence(deps: AISessionPersistenceDeps) {
             if (session.workspace && !knownWorkspaces.includes(session.workspace)) knownWorkspaces.push(session.workspace);
         }
         for (const session of out) {
-            // 无工作区会话要持久保留，但不能在 legacy 回填里被收养进工作区（临时会话已在上面滤掉）
+            // 无工作区会话要持久保留，但不能在 legacy 回填里被收养进工作区（历史临时会话已在上面滤掉）
             if (!session.workspace && !isNoWorkspaceSession(session)) {
                 session.workspace = inferSessionWorkspace(session, knownWorkspaces);
             }
@@ -556,8 +556,7 @@ export function createAISessionPersistence(deps: AISessionPersistenceDeps) {
      * 保住四类内存事实：
      *   · 读盘期间写过的 meta（mergeLoadedSessions 按 _metaWrittenAt 保留）；
      *   · 起轮中的同一对象（流还没注册，anyStreaming 看不见它）；
-     *   · 当前会话内存领先的正文、消息 mid 与待重写标记；
-     *   · 本窗口的临时会话（磁盘按 meta.temp 滤掉了它们）。
+     *   · 当前会话内存领先的正文、消息 mid 与待重写标记。
      */
     function applyLoaded(next: any[], readStartedAt: number): AISessionLoadOutcome {
         if (!next || !next.length) return {status: 'unchanged', reason: 'empty'};
@@ -591,10 +590,7 @@ export function createAISessionPersistence(deps: AISessionPersistenceDeps) {
             diskActive._needsRewrite = true;
             needsRewrite = true;
         }
-        // 临时会话只在本次运行的内存里：整份替换时必须补回来，否则一次重读就把它们弄丢。
-        const keptTransient = memory.filter((session) => isTransientSession(session)
-            && !next.some((item) => item.id === session.id));
-        deps.registry.replaceAll(keptTransient.length ? next.concat(keptTransient) : next);
+        deps.registry.replaceAll(next);
         if (!deps.registry.list().some((session) => session.id === deps.sessions.activeId())) {
             // 兜底改指（原会话已不在磁盘列表）：走第二批的选择提交（作废在飞切换）
             deps.host.commitSelection(deps.registry.list()[0] ? deps.registry.list()[0].id : '');

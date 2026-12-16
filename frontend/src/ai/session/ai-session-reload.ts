@@ -51,6 +51,8 @@ export type AISessionReloadDeps = {
     ensureLoaded: (session: any) => Promise<boolean>;
 };
 
+import {prefersPagedHistory} from './ai-paged-history.ts';
+
 /** 一次重读的收尾：释放租约后再冲刷信箱（顺序与旧实现一致）。 */
 type ReloadRelease = () => void;
 
@@ -118,7 +120,7 @@ export function createAISessionReload(deps: AISessionReloadDeps) {
         }
         // 基线在 stat 返回后重取：入口捕获的 before 可能已被本轮 refreshStat 推进。
         const baseline = target._logStat || null;
-        if (deps.store.sameLogStat(baseline, stat)) return;
+        if (deps.store.sameLogStat(baseline, stat) || prefersPagedHistory(target)) return;
         // reload 会整份替换 messages：再查一次忙，避免覆盖刚起的新一轮。
         if (deps.isBusy(id) || isSessionReloading(id)) return;
         const done = enter(target);

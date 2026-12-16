@@ -94,13 +94,6 @@ test('空会话判定：归档会话不算', () => {
     assert.equal(virgin.isVirgin(emptySession('a', {archivedAt: 123})), false);
 });
 
-test('空会话判定：临时会话的默认标题「临时会话」也认，但只对真临时会话', () => {
-    const {virgin} = makeEnv();
-    assert.equal(virgin.isVirgin(emptySession('a', {title: '临时会话', temp: true})), true);
-    assert.equal(virgin.isVirgin(emptySession('a', {title: '临时会话', temp: false})), false,
-        '标题撞名的普通会话不能当成没动过，否则切走会被静默删掉');
-});
-
 test('去重：少于两个空会话时不动', () => {
     const {virgin, calls, state} = makeEnv();
     state.list = [emptySession('a')];

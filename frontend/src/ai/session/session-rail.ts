@@ -4,6 +4,7 @@
 // 数据筛选、当前位置判定、跳转全部复用 createSessionOutlineController，本模块只做呈现与交互。
 // 显隐同时考虑设置开关、面板宽度和当前会话轮次。
 import {el} from '../../core/dom.ts';
+import {createMarkerButton} from '../../core/ui/public.ts';
 
 // 正文理想宽度：低于这个宽度时，贴着左缘的滑轨会盖到正文上（滑轨是 absolute 浮层，
 // 不会推挤内容，只能靠「面板够不够宽」决定要不要出现）。
@@ -60,19 +61,15 @@ export function railTicks(snapshot?: any, trackHeight?: any, maxTicks?: any, cen
     return {ticks, contentHeight, gap};
 }
 
-// 滚轮步进：小滚轮逐项，大滚轮/触控板按可视高度翻页；返回夹在内容范围内的新 scrollTop。
-export function nextRailScroll(scrollTop?: any, deltaY?: any, viewportHeight?: any, contentHeight?: any) {
-    const top = Math.max(0, Number(scrollTop) || 0);
-    const viewport = Math.max(1, Number(viewportHeight) || 1);
-    const content = Math.max(viewport, Number(contentHeight) || viewport);
-    const max = content - viewport;
-    if (!max) return 0;
-    const delta = Number(deltaY) || 0;
-    if (!delta) return top;
-    const unit = Math.abs(delta) >= viewport ? viewport : TICK_GAP_PX;
-    const step = Math.max(1, Math.round(Math.abs(delta) / unit)) * unit;
-    return Math.max(0, Math.min(max, top + Math.sign(delta) * step));
+// 像素滚轮保留触控板细步，行模式按一格，页模式按视口；不把每次 1px 移动强制取整成 8px。
+export function nextRailScroll(top: number, delta: number, viewport: number, content: number, mode = 0) {
+    const scale = mode === 1 ? TICK_GAP_PX : mode === 2 ? viewport : 1;
+    return Math.max(0, Math.min(content - viewport, top + delta * scale));
 }
+
+type RailItem = {index: number; round: number; text: string; summary: string; steer: boolean};
+type RailSnapshot = {sessionId: string; activeIndex: number; items: RailItem[]};
+type RailTick = RailItem & {top: number; active: boolean};
 
 // ctx: {panel, snapshot(), onJump(index)}
 // 返回 {render(snapshot), syncActive(activeIndex), syncVisibility(enabled, panelWidth), dispose()}
@@ -99,28 +96,39 @@ export function createSessionRail(ctx: SessionRailDeps) {
     root.appendChild(track);
     panel.appendChild(root);
 
-    let currentSnapshot: any = null;
-    let ticks: any[] = [];
+    let currentSnapshot: RailSnapshot | null = null;
+    let ticks: RailTick[] = [];
+    const nodes = new Map<number, HTMLButtonElement>();
     let contentHeight = 0;
     let activeIndex = -1;
     let disposed = false;
+    let lastHeight = -1;
+    let lastCenter = -1;
+    let wheelFrame = 0;
+    let wheelTarget: number | null = null;
+    let remainder = 0;
 
-    function tickNode(tick?: any) {
-        const node: any = el('button', 'ai-rail-tick' + (tick.active ? ' ai-rail-tick-active' : '') + (tick.steer ? ' ai-rail-tick-steer' : ''));
-        node.type = 'button';
-        node.style.top = tick.top + 'px';
+    function tickNode(tick: RailTick) {
+        const index = tick.index;
+        const node = createMarkerButton({
+            className: 'ai-rail-tick', accessibleName: '第 ' + tick.round + ' 轮',
+            onClick: () => ctx.onJump(index),
+        });
         node.dataset.index = String(tick.index);
-        // 两段式气泡经全局 tooltip：data-tip-title=标题，data-tip=描述（均 textContent 写入，不执行 HTML）
-        // data-tip-delay=0：会话滑轨是明确来查内容的，悬停立即显示，不走全局 1 秒停留窗口。
         node.setAttribute('data-tip-delay', '0');
         node.setAttribute('data-tip-placement', 'right');
+        node.setAttribute('data-tip-scrub', '');
+        return node;
+    }
+
+    function updateNode(node: HTMLButtonElement, tick: RailTick, old?: RailTick) {
+        if (old?.top !== tick.top) node.style.top = tick.top + 'px';
+        if (old?.steer !== tick.steer) node.classList.toggle('ai-rail-tick-steer', tick.steer);
+        if (old?.active !== tick.active) node.classList.toggle('ai-rail-tick-active', tick.active);
+        if (old?.text === tick.text && old.summary === tick.summary && old.round === tick.round) return;
         node.setAttribute('data-tip-title', tick.text);
         node.setAttribute('data-tip', tick.summary || tick.text);
         node.setAttribute('aria-label', '第 ' + tick.round + ' 轮：' + tick.text + (tick.summary ? '，' + tick.summary : ''));
-        node.addEventListener('click', () => {
-            if (typeof ctx.onJump === 'function') ctx.onJump(tick.index);
-        });
-        return node;
     }
 
     function measureBottom() {
@@ -140,39 +148,70 @@ export function createSessionRail(ctx: SessionRailDeps) {
         return Math.max(0, panel.clientHeight / 2 - (trackRect.top - panelRect.top));
     }
 
-    function render(snapshot?: any) {
+    // 同一会话按消息索引原地更新，避免流式刷新抢走焦点、预览和滚轮浏览位置。
+    function render(snapshot: RailSnapshot) {
         if (disposed) return;
-        currentSnapshot = snapshot || null;
-        activeIndex = Number(currentSnapshot && currentSnapshot.activeIndex) || -1;
+        const changed = currentSnapshot?.sessionId !== snapshot.sessionId;
+        if (changed) {
+            stopWheel();
+            track.replaceChildren();
+            nodes.clear();
+            ticks = [];
+        }
+        currentSnapshot = snapshot;
+        activeIndex = snapshot.activeIndex;
         measureBottom();
-        const layout = railTicks(currentSnapshot, track.clientHeight, 0, railCenterY());
+        lastHeight = track.clientHeight;
+        lastCenter = railCenterY();
+        const layout = railTicks(snapshot, lastHeight, 0, lastCenter);
+        const previous = new Map(ticks.map(tick => [tick.index, tick]));
         ticks = layout.ticks;
-        contentHeight = layout.contentHeight;
-        track.textContent = '';
-        track.style.setProperty('--ai-rail-content-height', contentHeight + 'px');
-        const frag = document.createDocumentFragment();
-        for (const tick of ticks) frag.appendChild(tickNode(tick));
-        track.appendChild(frag);
-        // 新会话/新渲染不继承上一段会话的浏览位置。
-        track.scrollTop = 0;
-        ensureActiveVisible(false);
+        if (contentHeight !== layout.contentHeight) {
+            contentHeight = layout.contentHeight;
+            track.style.setProperty('--ai-rail-content-height', contentHeight + 'px');
+        }
+        // 到达 400 条上限时先移除出窗的旧刻度，否则第一项移位会连带搬动后面所有 DOM。
+        const keep = new Set(ticks.map(tick => tick.index));
+        for (const [index, node] of nodes) {
+            if (keep.has(index)) continue;
+            node.remove();
+            nodes.delete(index);
+        }
+        let reference = track.firstElementChild;
+        for (const tick of ticks) {
+            const old = previous.get(tick.index);
+            const node = nodes.get(tick.index) ?? tickNode(tick);
+            updateNode(node, tick, old);
+            if (!old) nodes.set(tick.index, node);
+            if (node !== reference) track.insertBefore(node, reference);
+            reference = node.nextElementSibling;
+        }
+        if (changed) {
+            track.scrollTop = 0;
+            followActive();
+        }
     }
 
-    // 轨道高度变了（面板切形态 / 拖宽 / 窗口缩放 / 从隐藏变可见）时只重排刻度位置，
-    // 不重建节点、不重置滚动位置——刻度块要随轨道重新垂直居中。
     function reflow() {
         if (disposed || !currentSnapshot || !ticks.length) return;
-        if (track.clientHeight <= 0) return;
         measureBottom();
-        const layout = railTicks(currentSnapshot, track.clientHeight, 0, railCenterY());
-        ticks = layout.ticks;
+        const height = track.clientHeight;
+        if (!height) return;
+        const center = railCenterY();
+        if (height === lastHeight && center === lastCenter) return;
+        lastHeight = height;
+        lastCenter = center;
+        const layout = railTicks(currentSnapshot, height, 0, center);
+        for (let i = 0; i < ticks.length; i++) {
+            const top = layout.ticks[i].top;
+            if (ticks[i].top === top) continue;
+            ticks[i].top = top;
+            const node = nodes.get(ticks[i].index);
+            if (node) node.style.top = top + 'px';
+        }
         contentHeight = layout.contentHeight;
         track.style.setProperty('--ai-rail-content-height', contentHeight + 'px');
-        const nodes: any[] = [...track.querySelectorAll('.ai-rail-tick')];
-        for (let i = 0; i < nodes.length && i < ticks.length; i += 1) {
-            nodes[i].style.top = ticks[i].top + 'px';
-        }
-        ensureActiveVisible(false);
+        followActive();
     }
 
     const resizeObserver = typeof ResizeObserver === 'function'
@@ -180,56 +219,66 @@ export function createSessionRail(ctx: SessionRailDeps) {
         : null;
     if (resizeObserver) resizeObserver.observe(track);
 
-    function visibleNodes() {
-        return [...track.querySelectorAll<HTMLElement>('.ai-rail-tick')];
+    function reveal(node: HTMLElement) {
+        const half = TICK_GAP_PX / 2;
+        const top = Number.parseFloat(node.style.top);
+        const viewport = track.clientHeight;
+        const scroll = track.scrollTop;
+        if (top - half < scroll) track.scrollTop = top - half;
+        else if (top + half > scroll + viewport) track.scrollTop = top + half - viewport;
     }
 
-    function focusNode(node?: any) {
+    function focusNode(node?: HTMLElement) {
         if (!node) return;
+        stopWheel();
+        reveal(node);
         node.focus({preventScroll: true});
-        const top = Number.parseFloat(node.style.top) || 0;
-        const half = node.offsetHeight / 2;
+    }
+
+    function followActive() {
+        const node = nodes.get(activeIndex);
+        if (!node || root.classList.contains('hidden') || wheelFrame || track.matches(':hover') ||
+            (track.contains(document.activeElement) && document.activeElement?.matches(':focus-visible'))) return;
+        // 正文已逐帧滚动，不再为每个中间刻度发起一段会被下一帧打断的平滑追滚。
+        reveal(node);
+    }
+
+    function syncActive(index: number) {
+        if (disposed || !currentSnapshot || index === activeIndex) return;
+        nodes.get(activeIndex)?.classList.remove('ai-rail-tick-active');
+        activeIndex = index;
+        nodes.get(activeIndex)?.classList.add('ai-rail-tick-active');
+        followActive();
+    }
+
+    function stopWheel() {
+        if (wheelFrame) cancelAnimationFrame(wheelFrame);
+        wheelFrame = 0;
+        wheelTarget = null;
+        remainder = 0;
+    }
+
+    function onWheel(e: WheelEvent) {
+        if (!ticks.length || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
         const viewport = track.clientHeight;
-        if (top - half < track.scrollTop) track.scrollTop = Math.max(0, top - half);
-        else if (top + half > track.scrollTop + viewport) track.scrollTop = top + half - viewport;
-    }
-
-    function ensureActiveVisible(smooth: any = true) {
-        const hit = visibleNodes().find((node?: any) => Number(node.dataset.index) === activeIndex);
-        if (!hit) return;
-        const top = Number.parseFloat(hit.style.top) || 0;
-        const half = hit.offsetHeight / 2;
-        const viewport = track.clientHeight;
-        const max = Math.max(0, contentHeight - viewport);
-        let next = track.scrollTop;
-        if (top - half < next) next = Math.max(0, top - half);
-        else if (top + half > next + viewport) next = Math.min(max, top + half - viewport);
-        if (next !== track.scrollTop) {
-            if (smooth && track.scrollTo) track.scrollTo({top: next, behavior: 'smooth'});
-            else track.scrollTop = next;
-        }
-    }
-
-    function syncActive(index?: any) {
-        if (disposed || !currentSnapshot) return;
-        activeIndex = Number(index);
-        currentSnapshot = {...currentSnapshot, activeIndex};
-        const nodes = visibleNodes();
-        const hit = nodes.find((node?: any) => Number(node.dataset.index) === activeIndex);
-        for (const node of nodes) node.classList.toggle('ai-rail-tick-active', node === hit);
-        ensureActiveVisible();
-    }
-
-    function onWheel(e?: any) {
-        if (!ticks.length || contentHeight <= track.clientHeight) return;
-        if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; // 横向滚动不劫持
+        if (contentHeight <= viewport || !e.deltaY) return;
         e.preventDefault();
         e.stopPropagation();
-        track.scrollTop = nextRailScroll(track.scrollTop, e.deltaY, track.clientHeight, contentHeight);
+        wheelTarget = nextRailScroll(wheelTarget ?? track.scrollTop + remainder,
+            e.deltaY, viewport, contentHeight, e.deltaMode);
+        if (wheelFrame) return;
+        wheelFrame = requestAnimationFrame(() => {
+            wheelFrame = 0;
+            if (disposed || wheelTarget == null) return;
+            track.scrollTop = wheelTarget;
+            remainder = wheelTarget - track.scrollTop;
+            wheelTarget = null;
+        });
     }
 
-    function onKeyDown(e?: any) {
-        const nodes = visibleNodes();
+    function onKeyDown(e: KeyboardEvent) {
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' '].includes(e.key)) return;
+        const nodes = Array.from(track.children) as HTMLElement[];
         if (!nodes.length) return;
         const current = nodes.indexOf(document.activeElement as HTMLElement);
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -251,16 +300,24 @@ export function createSessionRail(ctx: SessionRailDeps) {
 
     function syncVisibility(enabled?: any, panelWidth?: any) {
         if (disposed) return;
-        root.classList.toggle('hidden', !shouldShowRail(enabled, panelWidth, currentSnapshot));
-        if (!root.classList.contains('hidden')) {
+        const hidden = !shouldShowRail(enabled, panelWidth, currentSnapshot);
+        const wasHidden = root.classList.contains('hidden');
+        root.classList.toggle('hidden', hidden);
+        if (hidden) {
+            stopWheel();
+            return;
+        }
+        if (wasHidden) {
             reflow();
-            ensureActiveVisible(false);
+            followActive();
         }
     }
 
     function dispose() {
         if (disposed) return;
         disposed = true;
+        stopWheel();
+        nodes.clear();
         track.removeEventListener('wheel', onWheel);
         track.removeEventListener('keydown', onKeyDown);
         if (resizeObserver) resizeObserver.disconnect();

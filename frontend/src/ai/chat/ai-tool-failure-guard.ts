@@ -879,13 +879,13 @@ const DESKTOP_FAILURE_ADVICE: Record<string, readonly string[]> = {
     ],
     focus_mismatch: [
         '目标窗口不在前台或落点没有落进输入框：先 App(mode=ensure 或 switch, name=窗口标题)，或 WaitFor(condition=active_window)；',
-        '已知窗口标题时用 Click(window=窗口标题, loc=[x,y])：loc 是窗口内相对坐标，执行器会先把该窗口切到前台；',
+        '已有窗口引用时先 App(mode=focus, window=win@…)（若可用），再重新观察；不要靠试点切换焦点。',
         '输入用 Type(query=输入框名称) 让执行器先点进输入框并核对焦点；',
     ],
     target_changed: ['目标在点击前变了：重新观察后再定位，不要沿用旧的坐标与引用。'],
     window_missing: [
         '目标窗口不存在或已关闭：用 App(mode=ensure, name=…) 打开，或 ListWindows 核对标题；',
-        '窗口标题可能已经变化：WaitFor(condition=title_contains, text=标题的一部分)；',
+        '页面标题会变：ListWindows 获取或刷新 win@… 引用并重新观察，旧页面的目标不能复用；',
     ],
     wait_timeout: [
         '先 Observe 看当前窗口与标题，核对条件里的文字与界面一致；',
@@ -900,7 +900,7 @@ const DESKTOP_FAILURE_ADVICE: Record<string, readonly string[]> = {
     result_unknown: ['动作可能已经生效：只用只读工具（Observe / Snapshot / Verify）核实当前状态，禁止重发，也不要重放整个批次。'],
     cooldown: ['执行器正在冷却：等几秒后重新观察，不要连点；连续失败的原因通常是目标定位不对。'],
     input_changed: ['用户正在操作电脑：停下来，等用户明确示意后再继续。'],
-    stopped: ['用户按了急停（Ctrl+Alt+F10）：停止一切桌面操作，向用户确认后再决定是否继续。'],
+    stopped: ['用户按了急停（Ctrl+Alt+F10）：停止一切桌面操作，不要重放；向用户说明进度与未知结果，等待确认后可调用 app_control 的 desktop_worker {action:"restart"} 重启执行器，再 windows_control_mode(action=enter) 重新进入控制模式并先重新观察。'],
     lease: ['拿不到输入租约（前台状态无法确认）：让目标窗口回到前台后重新观察再试。'],
     secret_mismatch: [
         '凭据只能写入受保护的密码框：请用户在「桌面控制」页面点「安全提供凭据」，不要向用户索要明文；',

@@ -33,6 +33,7 @@ function makeDom() {
                 el.lastChild = kid;
                 return kid;
             },
+            replaceChildren(...kids) { el.children = []; for (const kid of kids) el.appendChild(kid); },
             setAttribute(k, v) { el.attrs[k] = v; },
             addEventListener(t, fn) { (el.listeners[t] = el.listeners[t] || []).push(fn); },
             fire(t, ev = {}) { for (const fn of el.listeners[t] || []) fn(ev); },

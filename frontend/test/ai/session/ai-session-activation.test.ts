@@ -97,7 +97,7 @@ test('复用当前空会话也作废 B 的迟到补水意图，不覆盖已有�
 });
 
 test('复用列表空会话仅取可见、同根、常规会话；重绑模型后交给原导航，不抢写选择', () => {
-    const others = [{sideOf: 'orig'}, {temp: true}, {noWorkspace: true}, {_stub: true}, {hidden: true},
+    const others = [{sideOf: 'orig'}, {archivedAt: 5}, {noWorkspace: true}, {_stub: true}, {hidden: true},
         {workspace: 'D:/b'}, {archivedAt: 10}, {updatedAt: 1}, {updatedAt: 2}]
         .map((extra, i) => ({id: String(i), messages: [], workspace: 'D:/a', updatedAt: 99, ...extra}));
     const {activation, calls} = make({id: 'a', messages: [{}]}, {others});
@@ -105,8 +105,8 @@ test('复用列表空会话仅取可见、同根、常规会话；重绑模型�
     assert.deepEqual(calls, ['session', 'save:a', 'repin:8', 'clear', 'switch:8:new-session', 'flash', 'focus']);
 });
 
-test('工作区双向对齐：临时/沙盒、多根、未就绪、忙；不会擅自把活动文件目录当工作区', async () => {
-    for (const extra of [{temp: true}, {noWorkspace: true}]) {
+test('工作区双向对齐：沙盒、多根、未就绪、忙；不会擅自把活动文件目录当工作区', async () => {
+    for (const extra of [{noWorkspace: true}]) {
         const s = {id: 'a', workspace: '', ...extra};
         const {activation, calls} = make(s);
         assert.equal(activation.adoptWorkspaceSession(), false);

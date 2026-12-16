@@ -12,6 +12,7 @@
 // 决定时机，并把「谁正拿着正文」的聚合放在一处。根只提供**活的保护来源**（容器 / 遍历口），
 // 不再提供「已算好的保护集合」——否则每加一处保护都要改根。
 
+import {prefersPagedHistory} from './ai-paged-history.ts';
 import {pickEvictable} from './ai-session-hydration.ts';
 import {sessionActivityTs} from './ai-session-store.ts';
 
@@ -152,11 +153,12 @@ export function createAISessionHydration(deps: AISessionHydrationDeps) {
         const out: any[] = [];
         const list = deps.sessions.list();
         const active = list.find((session) => session.id === deps.sessions.activeId());
+        // 当前会话走正常完整加载；只限制未打开大会话的后台预读。
         if (active && active._stub) out.push(active);
         const recent = list.slice().sort((a, b) => sessionActivityTs(b) - sessionActivityTs(a));
         for (const session of recent) {
             if (out.length >= STARTUP_HYDRATE) break;
-            if (session._stub && !out.includes(session)) out.push(session);
+            if (session._stub && !prefersPagedHistory(session) && !out.includes(session)) out.push(session);
         }
         return out;
     }

@@ -78,10 +78,9 @@ test('classifyPlanEntry：原始 id 含特殊字符时 slug 匹配仍命中（�
     assert.deepEqual(entry.sessionIds, ['session:with/slashes']);
 });
 
-test('classifyPlanEntry：temp / pending / stale 三种都不默认勾选', () => {
-    // 表驱动用例的 session 是三种不同形状的鸭子对象 → 数组放宽
+test('classifyPlanEntry：pending / stale 两种都不默认勾选', () => {
+    // 表驱动用例的 session 是两种不同形状的鸭子对象 → 数组放宽
     const cases: any[] = [
-        [{id: 't1', temp: true, title: '临时'}, 'temp'],
         [{id: 'p1', activePlan: {status: 'pending', title: '待批'}}, 'pending'],
         [{id: 's1', title: '没有计划'}, 'stale'],
     ];
@@ -93,8 +92,8 @@ test('classifyPlanEntry：temp / pending / stale 三种都不默认勾选', () =
     }
 });
 
-test('classifyPlanEntry：temp 与普通会话 slug 撞车时按「有可见会话」处理', () => {
-    // 清洗不可逆：两个不同 id 可能撞成同一 slug。只要有一个可见会话在用，就不算临时会话。
+test('classifyPlanEntry：历史 temp 档案不参与索引，同 slug 的普通会话仍按在用处理', () => {
+    // 清洗不可逆：两个不同 id 可能撞成同一 slug。历史 temp 档案被跳过，普通会话照常命中。
     const sessions = [
         {id: 'a:1', temp: true, title: '临时'},
         {id: 'a-1', activePlan: {status: 'approved', title: '在用'}},
@@ -103,6 +102,16 @@ test('classifyPlanEntry：temp 与普通会话 slug 撞车时按「有可见会�
     const entry = classifyPlanEntry(file(name, 2), {slugIndex: planSlugIndex(sessions), now: NOW});
     assert.equal(entry.slug, 'a-1');
     assert.equal(entry.kind, 'active');
+    assert.equal(planSlugIndex([sessions[0]]).size, 0, '历史 temp 档案不参与索引');
+});
+
+test('classifyPlanEntry：仅历史 temp 档案在用的计划文件按孤儿处理（默认勾选）', () => {
+    const sessions = [{id: 't1', temp: true, title: '临时'}];
+    const name = planFileRelPath('t1').split('/').pop();
+    const entry = classifyPlanEntry(file(name, 1), {slugIndex: planSlugIndex(sessions), now: NOW});
+    assert.equal(entry.kind, 'orphan');
+    assert.equal(entry.defaultChecked, true);
+    assert.deepEqual(entry.sessionIds, []);
 });
 
 test('classifyPlanEntry：mtime 阈值边界（默认 30 天，恰好到期算过期）', () => {
@@ -144,15 +153,18 @@ test('buildPlanCleanupList：默认勾选在前，同类按 mtime 从旧到新',
         {name: 'stray.txt', mtimeMs: NOW - 60 * DAY, size: 1},
     ];
     const list = buildPlanCleanupList({files, sessions, now: NOW});
+    // temp-1 是历史 temp 档案 → 计划文件归孤儿（默认勾选），与其它孤儿按 mtime 从旧到新排
     assert.deepEqual(list.map((e) => e.name), [
         'plan-orphan-old.md',
-        'plan-orphan-new.md',
         planFileRelPath('temp-1').split('/').pop(),
+        'plan-orphan-new.md',
         planFileRelPath('live-1').split('/').pop(),
         'stray.txt',
     ]);
     assert.equal(list[0].expired, true, '40 天前的孤儿标过期');
-    assert.equal(list[1].expired, false);
+    assert.equal(list[1].kind, 'orphan', '历史 temp 档案的计划文件按孤儿处理');
+    assert.equal(list[1].defaultChecked, true);
+    assert.equal(list[2].expired, false);
 });
 
 test('planCleanupTotals：清单与勾选汇总', () => {

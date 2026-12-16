@@ -88,6 +88,8 @@ test('写盘：meta 落盘前必须过 preserveSuspiciousMeta，且带上会话�
 });
 
 test('写盘：loadOne / toStubs 都要把磁盘 meta 快照挂到会话上', () => {
-    const hits = diskSrc.match(/session\._metaDisk = meta;/g) || [];
+    // 右值变量名不固定：toStubs 会先剔除 _historyBytes 再挂快照（diskMeta），
+    // 护栏只钉「三处都给 _metaDisk 赋了磁盘快照」这个事实，不绑死变量名。
+    const hits = diskSrc.match(/session\._metaDisk = \w+;/g) || [];
     assert.ok(hits.length >= 3, '至少 loadOne、toStubs、writeMetaIfChanged 三处记录 _metaDisk，实际 ' + hits.length);
 });

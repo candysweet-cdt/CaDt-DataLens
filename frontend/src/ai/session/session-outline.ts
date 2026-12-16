@@ -33,9 +33,16 @@ type SessionOutlineItem = {
 
 // 单行预览：把换行、连续空白压成空格，避免行高被撑开
 function oneLine(text: unknown): string {
-    const s = String(text || '').replace(/\s+/g, ' ').trim();
-    if (s.length <= MAX_TEXT) return s;
-    return s.slice(0, MAX_TEXT) + '…';
+    // 预览只要前 160 字；长粘贴、长回复不要为了一行气泡每次都压平整篇正文。
+    // 前缀全是空格时扩大窗口，直到能准确判定省略号；不能先硬截断再去空白。
+    const raw = String(text ?? '');
+    let end = Math.min(raw.length, MAX_TEXT * 2);
+    for (;;) {
+        const s = raw.slice(0, end).replace(/\s+/g, ' ').trim();
+        if (s.length > MAX_TEXT) return s.slice(0, MAX_TEXT) + '…';
+        if (end === raw.length) return s;
+        end = Math.min(raw.length, end * 2);
+    }
 }
 
 // 快捷操作（Git 快捷操作 + 其他快捷操作：维护认知索引 / 生成更新日志 / 维护文件大纲）
@@ -65,7 +72,7 @@ export function assistantPreviewAfter(messages: ReadonlyArray<SessionOutlineMsg 
         const m = list[i];
         if (!m || isInjected(m)) continue;
         if (m.role === 'user') break; // 下一轮（含插话）开始，本轮没有可归属的助手回复
-        if (m.role === 'assistant') return oneLine(m.content == null ? '' : String(m.content));
+        if (m.role === 'assistant') return oneLine(m.content);
     }
     return '';
 }
@@ -100,11 +107,11 @@ export function buildSessionOutlineParts(parts: ReadonlyArray<SessionOutlinePart
             const shortcut = isShortcutMessage(message);
             if (!shortcut && (message.systemNote || message.silent || message.app || message.kind === 'model-switch')) continue;
             const steer = message.steer === true;
-            const withoutReminder = splitTurnReminderPrefix(message.content == null ? '' : String(message.content)).body;
+            const withoutReminder = splitTurnReminderPrefix(String(message.content ?? '')).body;
             // 快捷操作正文是整段提示词，气泡标题用卡片上的 label（如「Git 快捷操作 · 提交并推送」）。
-            const text = shortcut
+            const text = oneLine(shortcut
                 ? String((message.app && message.app.label) || '快捷操作')
-                : splitQuotePrefix(withoutReminder).body.replace(/\s+/g, ' ').trim();
+                : splitQuotePrefix(withoutReminder).body);
             const images = Array.isArray(message.images) ? message.images.length : 0;
             const videos = Array.isArray(message.videos) ? message.videos.length : 0;
             const media = images ? '（' + images + ' 张图片）' : (videos ? '（' + videos + ' 个视频）' : '');
@@ -116,7 +123,7 @@ export function buildSessionOutlineParts(parts: ReadonlyArray<SessionOutlinePart
                 round: round || 1,
                 ts: Number(message.ts) || Number(message.turnStartedAt) || 0,
                 // 气泡标题走同一套单行截断：超长提示词/粘贴的长文不能整段撑满 tooltip。
-                text: oneLine(text || media),
+                text: text || media,
                 // 导航滑轨气泡的描述行：该轮助手回复正文预览（无回复则空串）。
                 // 与 text 不同，summary 依赖段内全量消息，截断后仍按原始 index 取值。
                 summary: assistantPreviewAfter(list, i),
@@ -171,6 +178,13 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
     // 意义——不复位的话，切换瞬间滑轨高亮与轨道滚动位置还停在旧会话的刻度上（
     // 「跳会话后滑轨没变」的观感来源之一），下一帧视口判定才会重新定位。
     let activeIndexSessionId = '';
+    // 轮次索引只在正文重绘、切会话时更新，滚动帧不再重新拆提示词 / 摘要。
+    let validIndices: Set<number> | null = null;
+    let jumpTarget: HTMLElement | null = null;
+    let jumpUntil = 0;
+    function releaseJump() { jumpTarget = null; }
+    const interrupts = ['wheel', 'pointerdown', 'touchstart', 'keydown'];
+    for (const event of interrupts) el.messages?.addEventListener?.(event, releaseJump, {passive: true});
     let disposed = false;
     const flashes = new Map<ReturnType<typeof setTimeout>, HTMLElement>();
     let frame = 0;
@@ -178,8 +192,15 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
 
     function snapshot() {
         const session = currentSession();
-        if (!session) return {sessionId: '', items: [], activeIndex: -1};
+        if (!session) {
+            activeIndexSessionId = '';
+            activeIndex = -1;
+            validIndices = null;
+            releaseJump();
+            return {sessionId: '', items: [], activeIndex: -1};
+        }
         if (session.id !== activeIndexSessionId) {
+            releaseJump();
             activeIndexSessionId = session.id;
             activeIndex = -1;
         }
@@ -196,6 +217,7 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
             {messages: archived, indexOf: (i) => liveCount + i},
             {messages: live},
         ], {max: OUTLINE_MAX_ITEMS});
+        validIndices = new Set(built.items.map(item => item.index));
         return {
             sessionId: session.id,
             total: built.total,
@@ -211,19 +233,47 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
     // 归档原文与当前消息同属正文（DSH 口径），不排除 .archived——否则压缩前的历史滚过去不亮。
     function activeFromView() {
         if (!el.messages) return -1;
-        const valid = new Set(snapshot().items.map((item) => item.index));
-        const nodes = [...( (el.messages.querySelectorAll('.ai-msg.user:not(.model-switch)')) as (NodeListOf<HTMLElement>))]
-            .filter((node) => valid.has(Number(node.dataset.aiIdx)));
+        const id = currentSession()?.id;
+        if (!id) return -1;
+        if (id !== activeIndexSessionId || !validIndices) snapshot();
+        const valid = validIndices;
+        if (!valid?.size) return -1;
+        // 懒加载 / 增量更新会替换消息节点。现查已挂载的节点，不缓存可能脱离页面的 DOM；
+        // 按视觉顺序二分，不能按索引排（侧车与归档索引比当前消息大）。
+        const nodes = Array.from(el.messages.querySelectorAll<HTMLElement>('.ai-msg.user:not(.model-switch)'))
+            .filter(node => valid.has(Number(node.dataset.aiIdx)));
         if (!nodes.length) return -1;
-        const top = el.messages.getBoundingClientRect().top;
-        const pick = (node: HTMLElement) => {
-            const idx = Number(node.dataset.aiIdx);
-            return Number.isFinite(idx) ? idx : -1;
-        };
-        for (const node of nodes) {
-            if (node.getBoundingClientRect().bottom > top + 4) return pick(node);
+        const top = el.messages.getBoundingClientRect().top + 4;
+        let lo = 0;
+        let hi = nodes.length - 1;
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            const rect = nodes[mid].getBoundingClientRect();
+            // 隐藏行的零矩形会破坏有序性，只有遇到这种退化情况才走线性兜底。
+            if (!rect.height && !rect.width) {
+                const hit = nodes.find(node => node.getBoundingClientRect().bottom > top);
+                return Number((hit ?? nodes[nodes.length - 1]).dataset.aiIdx);
+            }
+            if (rect.bottom > top) hi = mid;
+            else lo = mid + 1;
         }
-        return pick(nodes[nodes.length - 1]);
+        return Number(nodes[lo].dataset.aiIdx);
+    }
+
+    // 点击定位按视口居中；平滑滑过的中间轮次不应反过来拉动滑轨。
+    // 用户主动滚动立即解除，程序滚离目标或目标被重绘后也要恢复跟随。
+    function holdingJump() {
+        const host = el.messages;
+        if (!host || !jumpTarget?.isConnected || activeIndexSessionId !== currentSession()?.id) return false;
+        const rect = jumpTarget.getBoundingClientRect();
+        const middle = host.getBoundingClientRect().top + host.clientHeight / 2;
+        const offset = rect.top + rect.height / 2 - middle;
+        if (Math.abs(offset) <= 1 || (offset < 0 && host.scrollTop <= 1)
+            || (offset > 0 && host.scrollTop + host.clientHeight >= host.scrollHeight - 1)) {
+            jumpUntil = 0;
+            return true;
+        }
+        return performance.now() < jumpUntil;
     }
 
     function scheduleSync() {
@@ -231,6 +281,8 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
         frame = requestAnimationFrame(() => {
             frame = 0;
             if (disposed) return;
+            if (holdingJump()) return;
+            releaseJump();
             const next = activeFromView();
             if (next === activeIndex) return;
             activeIndex = next;
@@ -271,7 +323,10 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
         }
         const node = el.messages ? ( (el.messages.querySelector('.ai-msg[data-ai-idx="' + idx + '"]')) as (HTMLElement | null)) : null;
         if (!node) return false;
-        if (node.scrollIntoView) node.scrollIntoView({block: 'center', behavior: 'smooth'});
+        const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+        jumpTarget = node;
+        jumpUntil = reduce ? 0 : performance.now() + 1400;
+        if (node.scrollIntoView) node.scrollIntoView({block: 'center', behavior: reduce ? 'instant' : 'smooth'});
         node.classList.remove('ai-msg-flash');
         void node.offsetWidth;
         node.classList.add('ai-msg-flash');
@@ -289,6 +344,9 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
     function dispose() {
         if (disposed) return;
         disposed = true;
+        for (const event of interrupts) el.messages?.removeEventListener?.(event, releaseJump);
+        releaseJump();
+        validIndices = null;
         if (frame) cancelAnimationFrame(frame);
         clearTimeout(timer);
         for (const [id, node] of flashes) {

@@ -30,7 +30,6 @@ import {
     aiNowId,
     aiSafeFileStem,
 } from '../core/ai-constants.ts';
-import {isTransientSession} from './ai-session-scope.ts';
 import {newId} from '../../core/id.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {normalizeMessage} from '../chat/ai-message-normalize.ts';
@@ -818,12 +817,11 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
         return session;
     }
 
-    // 临时会话（meta.temp）：落盘只作留档，列表里不该出现——启动加载与磁盘重读一律滤掉，
-    // 这样才能做到「关闭应用就没了」。会话本体还活在内存里（用户删它走正常删除路径），
-    // 所以调用方需要时传 includeTemp 才读得回来（诊断 / 测试用）。
+    // 历史临时会话档案（meta.temp，功能已移除）：落盘只作留档，列表里不该出现——启动加载与
+    // 磁盘重读一律滤掉，否则旧档案会在升级后重新冒出来。仍保留 includeTemp 诊断出口（测试用）。
     function keepMeta(meta: any, includeTemp: any) {
         if (!meta || !meta.id) return false;
-        if (!includeTemp && isTransientSession({temp: meta.temp})) return false;
+        if (!includeTemp && meta.temp === true) return false;
         return true;
     }
 
@@ -899,7 +897,10 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
             if (!session) continue;
             session._stub = true;
             // 占位会话只有 meta：它就是磁盘现状，写盘兜底以它为准（见 writeMetaIfChanged）
-            session._metaDisk = meta;
+            // 日志尺寸来自本次列表 stat，不属于持久化 meta。
+            const {_historyBytes, ...diskMeta} = meta;
+            session._metaDisk = diskMeta;
+            session._historyBytes = Math.max(0,Number(_historyBytes) || 0);
             session._msgCount = Math.max(0, Number(meta.messageCount) || 0);
             session._archivedCount = Math.max(0, Number(meta.archivedCount) || 0);
             // 排序键缓存：占位没有正文，列表的时间与顺序只能读 meta 里的结束时间 / 轮次起点
@@ -934,6 +935,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
         delete session._recovered;
         delete session._logMeta;
         delete session._logCreated;
+        session._historyBytes = (Number(session._logStat?.size) || 0) + (Number(session._logStat?.archiveSize) || 0);
         delete session._logStat;
         delete session._needsRewrite;
         delete session._loadError;

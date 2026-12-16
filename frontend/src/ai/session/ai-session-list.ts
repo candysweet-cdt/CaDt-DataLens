@@ -25,7 +25,6 @@ import {
     sideBadgeOn,
 } from './ai-session-list-incremental.ts';
 import {sessionActivityTs} from './ai-session-store.ts';
-import {isTransientSession} from './ai-session-scope.ts';
 import {isMultiWorkspace} from '../../core/root-scope.ts';
 import {kvGet, kvSet} from '../../core/kv-store.ts';
 import {SESSION_WORKSPACE_SORT_KEY} from '../../core/storage-keys.ts';
@@ -372,8 +371,8 @@ export function createAISessionList(ctx: AISessionListDeps) {
         });
     }
 
-    // 把某个工作区分组显式展开（新建临时会话时用：它归「未关联工作区」分组，
-    // 那个分组默认收起——不展开的话用户点完「新建临时会话」在列表里看不到它）。
+    // 把某个工作区分组显式展开（新建会话沙盒时用：它归「未关联工作区」分组，
+    // 那个分组默认收起——不展开的话用户点完「新建会话沙盒」在列表里看不到它）。
     function expandWorkspaceGroup(key: any) {
         workspaceGroupOverrides.set(String(key || ''), true);
     }
@@ -816,17 +815,6 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 badge.textContent = (orc.batchId || '批次') + (st.status ? ' · ' + ((labels as Record<string, any>)[st.status] || st.status) : '');
                 titleRow.appendChild(badge);
             }
-            // 临时会话：一次性对话（默认只读 / 不绑工作区 / 不注入工作区与记忆）。
-            // 磁盘只留档，重启后不再出现——徽标就是「这条不会留到下次」的唯一提示。
-            if (isTransientSession(session)) {
-                const badge = document.createElement('span');
-                badge.className = 'ai-session-badge temp';
-                badge.textContent = '临时';
-                badge.dataset.tip = '临时会话：默认只读、不绑定工作区、不注入 AGENTS.md 与记忆；关闭应用后不再显示';
-                badge.setAttribute('role', 'img');
-                badge.setAttribute('aria-label', badge.dataset.tip);
-                titleRow.appendChild(badge);
-            }
             // 超限会话：正文越过旧版 64 MB 上限（判定线，事故会话的物种）。
             // 胶囊帮用户把消息中心里「共 N 个会话读取失败」和 200 MB 级大家伙对上号；
             // 悬浮说明按两道线（64 MB / 256 MB）分级给动作指引。
@@ -989,10 +977,14 @@ export function createAISessionList(ctx: AISessionListDeps) {
                     head.className = 'ai-session-group-head' + (group.current ? ' current' : '') + (collapsed ? '' : ' expanded');
                     const label = (group.path ? aiWorkspaceName(group.path) : '未关联工作区') || '工作区';
                     const key = 'workspace:' + JSON.stringify([archived, group.key]);
-                    // 折叠箭头已移除：展开 / 收起靠工作区文件夹图标两态显示
+                    // 折叠箭头已移除：展开 / 收起靠分组图标两态显示
+                    //（工作区 folder ↔ open-folder；未关联工作区 circle ↔ circle-dot）
                     const icon = document.createElement('span');
                     icon.className = 'ai-session-group-icon';
-                    icon.innerHTML = iconSvg(!group.path ? 'circle' : (collapsed ? 'folder' : 'open-folder'), 14);
+                    const groupIcon = !group.path
+                        ? (collapsed ? 'circle' : 'circle-dot')
+                        : (collapsed ? 'folder' : 'open-folder');
+                    icon.innerHTML = iconSvg(groupIcon, 14);
                     const name = document.createElement('span');
                     name.className = 'ai-session-group-name';
                     name.textContent = label;

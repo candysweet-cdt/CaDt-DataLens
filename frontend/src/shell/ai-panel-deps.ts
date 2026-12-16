@@ -194,7 +194,7 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
         // 前端诊断日志（调试台 / 运行日志）：面板内「预期内的等待」只留痕不打扰用户，
         // 例如后台通知因目标忙而退回队列。缺了它会退化成 console.debug（面板仍可用）。
         logFrontend: (...args: any[]) => host.logFrontend(...args),
-        // 头部放大镜：开全局搜索并只勾选「AI 会话」分类（会话搜索框已并入这里）
+        // 搜索会话入口（会话列表「⋯」→ 搜索会话；原头部放大镜按钮已删）：开全局搜索并只勾选「AI 会话」分类
         onHeadSearch: () => host.openGlobalSearch({aiOnly: true}),
         // 汇总卡「撤销」：回滚本轮编辑的文件到 HEAD（Git checkout / 删除新建文件）。
         // root 是可选的第三参（会话根）：harness 下会话根可能与窗口 Git 根不同，
@@ -593,11 +593,6 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
             return !!(doc && doc.dirty);
         },
         onFileChanged: (path: any) => host.handleAIWorkspaceFileChanged(path),
-        collapseSidebar: () => {
-            if (!host.settings.showSidebar) return;
-            host.settings.showSidebar = false;
-            host.applySettings();
-        },
         onLayout: () => {
             host.updateAiWidthWidget();
             if (host.docSvc.editor && host.docSvc.editor.resize) {

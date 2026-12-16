@@ -59,5 +59,5 @@ test('右键菜单不放撤销/重做（2026-11-29 定：菜单只留操作，�
     assert.doesNotMatch(src, /label: '撤销'/, '右键菜单不应有撤销');
     assert.doesNotMatch(src, /label: '重做'/, '右键菜单不应有重做');
     const composer = read('ai/chat/ai-composer.ts');
-    assert.match(composer, /openEditMenu\(showContextMenu, event, target, \{paste: \(\) => pasteIntoEditable\(target\)\}\)/);
+    assert.match(composer, /openEditMenu\(showContextMenu, event, target, \{paste: \(\) => pasteIntoEditable\(target, isCurrent\)\}\)/);
 });

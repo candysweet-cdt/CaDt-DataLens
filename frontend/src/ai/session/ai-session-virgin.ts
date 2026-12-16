@@ -1,7 +1,7 @@
 // 空会话的生命周期（B42）：判定 / 存量去重 / 切走即删。
 //
 // 「空会话」= 没发过消息、没有待办/变更/提醒/摘要、标题还是默认的会话。它有三处规则：
-//   ① 判定（isVirgin）——懒加载占位不算空（正文只是没读）；临时会话的默认标题也要认；
+//   ① 判定（isVirgin）——懒加载占位不算空（正文只是没读）；
 //   ② 存量去重（dedupe）——主窗口与悬浮窗各自启动都会落一个占位，磁盘上会攒出多个
 //      「新会话 · 0 条」，按工作区分组每组只留最新一个（当前正在看的优先保留）；
 //   ③ 切走即删（discard）——新建后没发消息就去了别处，先把输入区草稿转存到工作区槽，
@@ -10,7 +10,7 @@
 // 三者共享同一个判定与同一份清理清单，所以放在一个模块里；宿主只提供能力，不复制规则。
 
 import {aiTextOf} from '../core/ai-constants.ts';
-import {AI_TEMP_SESSION_TITLE, isTransientSession, isNoWorkspaceSession, workspaceKey} from './ai-session-scope.ts';
+import {isNoWorkspaceSession, workspaceKey} from './ai-session-scope.ts';
 
 export type AISessionVirginDeps = {
     sessions: {
@@ -73,9 +73,6 @@ export function createAISessionVirgin(deps: AISessionVirginDeps): AISessionVirgi
         if ((session.todos || []).length || (session.changes || []).length || (session.reminders || []).length) return false;
         if (session.summary) return false;
         const title = aiTextOf(session.title).trim();
-        // 临时会话的默认标题是「临时会话」而不是「新会话」：同样算「没动过」，否则
-        // discardIfVirgin 对临时会话永远返回 false（空会话切走后一直挂在列表里）。
-        if (title === AI_TEMP_SESSION_TITLE) return isTransientSession(session);
         return !title || title === '新会话';
     }
 

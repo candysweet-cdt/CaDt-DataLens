@@ -55,6 +55,27 @@ export function isShortFollowUp(text: any): boolean {
     return !/[\p{L}\p{N}]/u.test(value);
 }
 
+/** 统计 CJK（汉字 / 假名 / 谚文）与拉丁字母数：判断消息的主要书写系统。 */
+function scriptCounts(text: any) {
+    const value = String(text == null ? '' : text);
+    return {
+        cjk: (value.match(/[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/g) || []).length,
+        latin: (value.match(/[A-Za-z]/g) || []).length,
+    };
+}
+
+/**
+ * 标题语言与消息主要书写系统是否冲突：消息以 CJK 为主（CJK 数至少是拉丁字母的 1/3）
+ * 而标题一个 CJK 都没有。2026-12-16 实测：中文消息「我电脑上现在运行这39个终端，除了这个
+ * 全杀了」被小模型给成 "Kill All Other 39 Termin"——英文提示词把输出语言带偏。提示词已加
+ * 置顶语言规则，这里再拦一道确定性校验：命中按「未返回有效标题」处理，保留兜底标题 / 下轮重试。
+ */
+export function titleLanguageMismatch(sourceText: any, title: any): boolean {
+    const src = scriptCounts(sourceText);
+    if (src.cjk === 0 || src.cjk * 3 < src.latin) return false;
+    return scriptCounts(title).cjk === 0;
+}
+
 export type AIAutoTitleDeps = {
     /** 重绘宿主界面（D 类共享端口，见 core/ai-ui-port.ts）：本模块只用 renderSessionList。 */
     ui: AIUiPort;
@@ -120,7 +141,10 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
             return;
         }
         const title = session && session.title === job.titleBase ? generatedTitle(job.buffer) : '';
-        if (title && title !== session.title) {
+        if (title && titleLanguageMismatch(job.sourceText, title)) {
+            // 语言不一致的标题不落库：保留兜底标题，允许下一轮重试
+            fail(job, '标题语言与消息不一致：' + title);
+        } else if (title && title !== session.title) {
             session.title = title;
             session.titleSource = 'provider';
             deps.persistSessions();
@@ -147,6 +171,10 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         }
         if (!title) {
             fail(job, '未返回有效标题');
+            return;
+        }
+        if (titleLanguageMismatch(job.sourceText, title)) {
+            fail(job, '标题语言与消息不一致：' + title);
             return;
         }
         if (state) state.failures = 0;
@@ -200,7 +228,7 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         // 关键：id 不能带「会话id#」前缀，否则 AIStop(会话id) 的前缀匹配（chat.go:129）
         // 会把标题请求一起取消；用独立前缀与主对话流、压缩流、分类器流互相隔离。
         const id = nextTitleJobId();
-        const job = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'first'};
+        const job = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'first', sourceText: text};
         jobs.set(session.id, job);
         // 任务框架写进用户消息（deepseek-harness 取法）：素材用 JSON 数组包住，弱指令跟随的模型也少答话。
         const requestMessages = [
@@ -268,7 +296,7 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         if (!ref.profile) return false;
         state.ticks = 0;
         const id = nextTitleJobId();
-        const job = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'refresh'};
+        const job = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'refresh', sourceText: inputs.join('\n')};
         jobs.set(session.id, job);
         // 锚定：只有「上一条标题也是模型生成的」才把它作为 currentTitle 传下去要求原样保留。
         // fallback（首条截断）与用户标题都不锚——前者值得被改写，后者已被上方钉住。

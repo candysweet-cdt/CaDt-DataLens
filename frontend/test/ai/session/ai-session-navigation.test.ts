@@ -11,6 +11,33 @@ import assert from 'node:assert/strict';
 import {createAISessionNavigation} from '../../../src/ai/session/ai-session-navigation.ts';
 import {setStickBottom} from '../../../src/ai/chat/ai-scroll-runtime.ts';
 
+test('长日志列表与工具桥都用完整会话，已补水的只读一次', async () => {
+    const b = makeSession('b', {_stub:true,_msgCount:121});
+    const env = makeEnv({sessions:[makeSession('a'),b]});
+    let hydrates = 0;
+    env.deps.hydrate = async (session) => { hydrates++; session._stub = false; return true; };
+    assert.equal((await env.nav.switchTo('b','list-click')).outcome,'local');
+    assert.equal(b._stub,false);
+    assert.equal(hydrates,1);
+    assert.equal((await env.nav.switchTo('b','bridge')).outcome,'local');
+    assert.equal(hydrates,1);
+    assert.equal(b._stub,false);
+});
+
+test('低条数大文件与小会话都完整载入', async () => {
+    const b = makeSession('b',{_stub:true,_msgCount:2,_historyBytes:5*1024*1024});
+    const small=makeSession('c',{_stub:true,_msgCount:2,_historyBytes:1024});
+    const env=makeEnv({sessions:[makeSession('a'),b,small]});
+    let hydrates=0;
+    env.deps.hydrate=async s=>{ hydrates++;s._stub=false;return true; };
+    assert.equal((await env.nav.switchTo('b','list-click')).outcome,'local');
+    assert.equal(hydrates,1);
+    assert.equal(b._stub,false);
+    assert.equal((await env.nav.switchTo('c','list-click')).outcome,'local');
+    assert.equal(hydrates,2);
+    assert.equal(small._stub,false);
+});
+
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function deferred() {
@@ -113,6 +140,47 @@ function makeEnv(options: any = {}) {
     const invalidate = () => { deps.seq.next(); state.pendingSwitchId = ''; };
     return {calls, deps, state, sessions, nav: createAISessionNavigation(deps), invalidate};
 }
+
+test('会话列表打开大会话：先完整回放才选中，已加载后不重复读正文', async () => {
+    const full = Array.from({length: 142}, (_, i) => ({role: i % 2 ? 'assistant' : 'user', content: 'msg-' + i}));
+    const b = makeSession('b', {_stub: true, _historyBytes: 5 * 1024 * 1024, _msgCount: full.length});
+    const {nav, calls, state, deps} = makeEnv({sessions: [makeSession('a'), b], currentId: 'a'});
+    const gate = deferred();
+    deps.hydrate = async (target) => {
+        calls.push('read:' + target.id);
+        await gate.promise;
+        target.messages = full;
+        target._stub = false;
+        return true;
+    };
+    const pending = nav.switchTo('b', 'list-click');
+    assert.equal(state.currentId, 'a', '不能把未载入的大会话当作可对话对象');
+    gate.resolve();
+    await pending;
+    assert.equal(state.currentId, 'b');
+    assert.equal(b.messages.length, 142);
+    assert.equal(b.messages[0].content, 'msg-0');
+    assert.equal(b.messages.at(-1).content, 'msg-141');
+    await nav.switchTo('b', 'list-click');
+    assert.equal(calls.filter((call) => call === 'read:b').length, 1);
+});
+
+test('大会话完整载入晚于下一次列表选择时，不把面板和草稿切回旧会话', async () => {
+    const b = makeSession('b', {_stub: true, _msgCount: 160});
+    const {nav, state, deps, calls} = makeEnv({sessions: [makeSession('a'), b, makeSession('c')], currentId: 'a'});
+    const gate = deferred();
+    deps.hydrate = async (target) => {
+        await gate.promise;
+        target._stub = false;
+        return true;
+    };
+    const first = nav.switchTo('b', 'list-click');
+    await nav.switchTo('c', 'list-click');
+    gate.resolve();
+    assert.equal((await first).outcome, 'stale');
+    assert.equal(state.currentId, 'c');
+    assert.ok(!calls.includes('loadDraft:b'));
+});
 
 test('目标会话不存在：一个副作用都不发生', async () => {
     const {nav, calls} = makeEnv();

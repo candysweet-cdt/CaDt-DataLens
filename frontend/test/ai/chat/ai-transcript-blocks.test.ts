@@ -551,3 +551,26 @@ test('提问卡不进步骤链（卡片自带交互，不能被竖线裹住）',
     assert.equal(chains[1].children.length, 1);
     assert.ok(body.children.some((c) => c.className === 'ai-msg tool'), '提问卡直接挂在 body 上');
 }));
+
+test('引用块过程汇总：已收尾轮次只汇总一次；展开 / 收起同步 aria-expanded，流式不留过期数字', withDom(async () => {
+    const items = [
+        {message: toolMsg({name: 'read_file', status: 'done'}), index: 1},
+        {message: toolMsg({name: 'search_text', status: 'done'}), index: 2},
+        {message: assistantMsg({status: 'done'}), index: 3},
+    ];
+    const render = (live = null) => {
+        const host = fakeEl();
+        const {deps} = makeEnv({host, live});
+        createAITranscriptBlocks(deps).renderTurn(group(items, userMsg()), {id: 'quote', messages: []}, true, host);
+        return host.children.find((n) => n.className.includes('ai-process'))
+            .children.find((n) => n.className === 'ai-process-head');
+    };
+    const head = render();
+    assert.equal(head.children.find((n) => n.className === 'ai-quote-summary').textContent, '查看 1 次 · 搜索 1 次');
+    assert.equal(head.getAttribute('aria-expanded'), 'false');
+    head.listeners.click[0]();
+    assert.equal(head.getAttribute('aria-expanded'), 'true');
+    head.listeners.click[0]();
+    assert.equal(head.getAttribute('aria-expanded'), 'false');
+    assert.equal(render({startedAt: Date.now()}).children.some((n) => n.className === 'ai-quote-summary'), false);
+}));

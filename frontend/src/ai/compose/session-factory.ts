@@ -272,7 +272,7 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
             const sess = id ? sessionList().find((s) => s.id === id) : null;
             const own = ports.workspace.pathOf(sess);
             if (own) return own;
-            // 当前会话没有工作区（沙盒 / 临时 / 尚未就绪）→ 退回视图根，再不行交给调用方兜底
+            // 当前会话没有工作区（沙盒 / 尚未就绪）→ 退回视图根，再不行交给调用方兜底
             return ports.workspace.viewRoot();
         },
         isOpen: ports.view.isOpen,

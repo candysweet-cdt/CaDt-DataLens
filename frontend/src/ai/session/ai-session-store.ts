@@ -676,10 +676,7 @@ export function buildSessionMeta(session: any) {
             : sessionEndTs(session),
         workspace: textOf(session && session.workspace),
         scope: ['read', 'edit', 'auto', 'full'].includes(session && session.scope) ? session.scope : 'read',
-        // 临时会话：磁盘只作留档，启动加载据它把这些会话滤掉（见 ai-session-disk 的 keepMeta）。
-        // 只认严格 true——与 isTransientSession 同一口径，脏值不能把普通会话变成一次性的。
-        temp: (session && session.temp) === true,
-        // 无工作区会话：持久保留、不绑工作区。读盘不过滤（与 temp 的区别）。
+        // 无工作区会话：持久保留、不绑工作区。
         noWorkspace: (session && session.noWorkspace) === true,
         profileId: textOf(session && session.profileId),
         modelId: textOf(session && session.modelId),

@@ -240,21 +240,19 @@ test('onChanged 抛错不拦写：会话已经写进去了，通知失败不该�
 
 // ---------- 组合场景（对应现有调用点的真实用法）----------
 
-test('场景：切走的临时会话从列表里删掉，常规会话保留', () => {
-    const host = makeHost([s('normal'), s('t1', {temp: true}), s('t2', {temp: true})]);
+test('场景：removeWhere 按谓词从列表里删掉指定会话，其余保留', () => {
+    const host = makeHost([s('normal'), s('a1'), s('a2')]);
 
-    host.registry.removeWhere((x) => x.temp === true && x.id === 't1');
+    host.registry.removeWhere((x) => x.id === 'a1');
 
-    assert.deepEqual(host.raw().map((x) => x.id), ['normal', 't2']);
+    assert.deepEqual(host.raw().map((x) => x.id), ['normal', 'a2']);
 });
 
-test('场景：磁盘合并 = 常规会话整体替换 + 临时会话接回尾部', () => {
-    const host = makeHost([s('old-1'), s('t1', {temp: true})]);
+test('场景：replaceAll 整份替换后按新列表顺序排列', () => {
+    const host = makeHost([s('old-1'), s('old-2')]);
     const fromDisk = [s('new-1'), s('new-2')];
-    const keptTransient = host.registry.list().filter((x) => x.temp);
 
+    host.registry.replaceAll(fromDisk);
 
-    host.registry.replaceAll(fromDisk.concat(keptTransient));
-
-    assert.deepEqual(host.raw().map((x) => x.id), ['new-1', 'new-2', 't1']);
+    assert.deepEqual(host.raw().map((x) => x.id), ['new-1', 'new-2']);
 });

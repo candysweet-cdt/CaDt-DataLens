@@ -58,7 +58,7 @@ const renderWorkspaceCrumbs = () => {
     const name = deps.baseNameOf(root) || root;
     deps.els.wsProjectName.textContent = name;
     deps.els.wsProjectBadge.textContent = deps.projectBadgeText(name);
-    // 「借来的根」：多工作区下聚焦会话本身没有工作区（沙盒 / 临时会话），文件树保留了上一次
+    // 「借来的根」：多工作区下聚焦会话本身没有工作区（沙盒），文件树保留了上一次
     // 的目录（清空更糟，实测像「什么都没了」）。但名字照旧显示会让人以为会话绑在这个仓库上，
     // 所以标一句提示——树能用，但它不是当前会话的根。
     //
@@ -75,7 +75,7 @@ const renderWorkspaceCrumbs = () => {
     // index.html 里原有的 data-tip，把原来的「工作区」提示也弄丢了）。
     // 非 orphan 时恢复默认文案，否则切回普通会话后仍挂着旧说明。
     deps.els.wsProject.dataset.tip = orphan
-        ? '当前会话没有工作区（会话沙盒 / 临时会话）；文件树保留上次浏览的目录，AI 的工作范围按会话自身解析'
+        ? '当前会话没有工作区（会话沙盒）；文件树保留上次浏览的目录，AI 的工作范围按会话自身解析'
         : '工作区';
     let branch = '';
     try { branch = (deps.gitStateCache.available && deps.gitStateCache.branch) || ''; } catch (e) {}

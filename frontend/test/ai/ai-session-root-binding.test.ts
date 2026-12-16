@@ -11,7 +11,7 @@
 //   2. 归档/删除最后一条会话后的兜底新建——同样找不到
 //
 // 修法是把「新建 + 补根」收成 makeSessionWithRoot() 一个入口。本守卫锁住这个纪律：
-// 除「临时会话 / 会话沙盒 / 显式设根 / 分支继承」这四类，不许再裸调 createSessionData()。
+// 除「会话沙盒 / 显式设根 / 分支继承」这三类，不许再裸调 createSessionData()。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -27,7 +27,7 @@ test('存在 makeSessionWithRoot，且它才负责补根', () => {
     assert.ok(start > 0, '缺少 makeSessionWithRoot：新建会话的补根逻辑必须收成一处');
     const body = panel.slice(start, start + 800);
     assert.match(body, /createSessionData\(/, '它内部应当调 createSessionData');
-    assert.match(body, /isUnboundSession\(session\)/, '临时会话 / 沙盒不该补根');
+    assert.match(body, /isNoWorkspaceSession\(session\)/, '会话沙盒不该补根');
     // 根来源优先级：调用方会话 > 视图根。后台场景下 caller 与视图根可以不是同一个仓库，
     // 新会话必须落在 caller 的仓库里（否则工具根 / AGENTS.md / 记忆全跟视图跑偏）。
     assert.match(body, /sessionWorkspacePath\(baseSession\)\s*\|\|\s*viewRoot\(\)/,
@@ -54,15 +54,15 @@ test('bridgeNewSession 把调用方会话传给补根入口', () => {
         '工厂必须把 createSession 原样转给宿主的 makeSessionWithRoot，不许自己造会话');
 });
 
-test('裸 createSessionData() 只允许四类免补根场景', () => {
+test('裸 createSessionData() 只允许三类免补根场景', () => {
     const lines = panel.split('\n');
     const offenders = [];
     lines.forEach((line, i) => {
         const m = line.match(/=\s*createSessionData\(/) || line.match(/createSessionData\(\);/);
         if (!m) return;
         if (line.includes('function createSessionData')) return;
-        // 允许：临时会话、会话沙盒（本来无根）
-        if (/transient:\s*true/.test(line) || /noWorkspace:\s*true/.test(line)) return;
+        // 允许：会话沙盒（本来无根）
+        if (/noWorkspace:\s*true/.test(line)) return;
         // 允许：紧接着显式设根（session.workspace = path）——看后 3 行
         const near = lines.slice(i, i + 4).join('\n');
         if (/\.workspace\s*=/.test(near)) return;

@@ -4,8 +4,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, isTransientSession, normalizePath, pickWorkspaceSession, workspaceKey, decideSessionOpen} from '../../../src/ai/session/ai-session-scope.ts';
-import {createSessionBusyProbe, canStartTurn, canSendMessage, isUnboundSession, virginRetargetRootOf} from '../../../src/ai/session/ai-session-scope.ts';
+import {decideSessionForWorkspace, activeSessionIdFor, activeSessionKey, activeIdAfterConfigReload, rememberActiveSession, normalizePath, pickWorkspaceSession, workspaceKey, decideSessionOpen} from '../../../src/ai/session/ai-session-scope.ts';
+import {createSessionBusyProbe, canStartTurn, canSendMessage, isNoWorkspaceSession, virginRetargetRootOf} from '../../../src/ai/session/ai-session-scope.ts';
 
 const MINE = 'd:/work/other'; // 本窗口打开的工作区
 const OTHER = 'd:/code/cadt-datalens'; // 上一个窗口（当前会话属于这里）
@@ -51,17 +51,6 @@ test('老会话没有工作区归属：绑定到当前工作区，不换会话',
     const current = sess('s-legacy', '');
     const d = decideSessionForWorkspace(current, OWN_KEY, [current], keyOf);
     assert.equal(d.action, 'bind');
-});
-
-// 临时会话（isTransientSession）：只认严格的 temp === true——老会话没有这个字段就是普通会话。
-// 这条判定同时是「不绑工作区」与「读盘列表滤掉」两处的单一来源，门一旦放宽就会把
-// 普通会话误判成一次性会话（关掉应用就再也看不到）。
-test('isTransientSession 只认严格 true', () => {
-    assert.equal(isTransientSession({id: 's', temp: true}), true);
-    assert.equal(isTransientSession({id: 's'}), false);
-    assert.equal(isTransientSession({id: 's', temp: 'true'}), false);
-    assert.equal(isTransientSession({id: 's', temp: 1}), false);
-    assert.equal(isTransientSession(null), false);
 });
 
 test('当前窗口没有工作区（欢迎页）：不做任何切换', () => {
@@ -311,14 +300,14 @@ test('canSendMessage：忙不禁用（生成中点击是排队 / 插话 / 抢占
     assert.equal(canSendMessage({id: 's1'}, {sessionsPending: true}).reason, 'sessions_pending');
 });
 
-test('isUnboundSession：临时会话与会话沙盒都算「不绑定工作区」，脏值不算', () => {
-    assert.equal(isUnboundSession({temp: true}), true);
-    assert.equal(isUnboundSession({noWorkspace: true}), true);
-    assert.equal(isUnboundSession({}), false);
-    assert.equal(isUnboundSession(null), false);
+test('isNoWorkspaceSession：会话沙盒算「不绑定工作区」，脏值不算（temp 不再是判据）', () => {
+    assert.equal(isNoWorkspaceSession({temp: true}), false, '历史 temp 字段不再触发无工作区判定');
+    assert.equal(isNoWorkspaceSession({noWorkspace: true}), true);
+    assert.equal(isNoWorkspaceSession({}), false);
+    assert.equal(isNoWorkspaceSession(null), false);
     // 只认严格 true：老会话没有这些字段，缺省即普通会话
-    assert.equal(isUnboundSession({temp: 'true'}), false);
-    assert.equal(isUnboundSession({noWorkspace: 1}), false);
+    assert.equal(isNoWorkspaceSession({temp: 'true'}), false);
+    assert.equal(isNoWorkspaceSession({noWorkspace: 1}), false);
 });
 
 // 多工作区「打开 / 切换到新工作区」后的空会话改绑。症状：新建后没发消息就打开另一个
@@ -339,7 +328,7 @@ test('virginRetargetRootOf：写过的会话不迁（归属由用户显式选择
     assert.equal(virginRetargetRootOf(current, 'D:\\other', {isVirgin: () => false}), '');
 });
 
-test('virginRetargetRootOf：懒加载占位 / 忙 / 无目标根 / 已归档 / 支线 / 临时 / 沙盒都不改绑', () => {
+test('virginRetargetRootOf：懒加载占位 / 忙 / 无目标根 / 已归档 / 支线 / 沙盒都不改绑', () => {
     const root = 'D:\\other';
     const base = {isVirgin: () => true};
     assert.equal(virginRetargetRootOf(sess('s', 'D:\\a', {_stub: true}), root, base), '');
@@ -348,7 +337,6 @@ test('virginRetargetRootOf：懒加载占位 / 忙 / 无目标根 / 已归档 / 
     assert.equal(virginRetargetRootOf(null, root, base), '');
     assert.equal(virginRetargetRootOf(sess('s', 'D:\\a', {archivedAt: 1}), root, base), '');
     assert.equal(virginRetargetRootOf(sess('s', 'D:\\a', {sideOf: 'p'}), root, base), '');
-    assert.equal(virginRetargetRootOf(sess('s', 'D:\\a', {temp: true}), root, base), '');
     assert.equal(virginRetargetRootOf(sess('s', 'D:\\a', {noWorkspace: true}), root, base), '');
     // 宿主没注入 isVirgin（面板未就绪）：一律不动
     assert.equal(virginRetargetRootOf(sess('s', 'D:\\a'), root, {}), '');

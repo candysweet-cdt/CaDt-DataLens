@@ -3,7 +3,7 @@
 // 这里不测「有没有调用某个函数」，而是按任务书三组行为跑真实控制器：
 //   1) 旧缓存迁移：首次迁移 / 已有磁盘 id / 迁移记录 / 重启重跑 / 部分写失败补齐 / 到期清理；
 //   2) 失败回退：首次磁盘读失败、迁移写失败、旧缓存配额错误、启动期待写与显式 legacy 启动；
-//   3) 重读不丢数据：起轮对象、已补水正文、内存领先消息与 mid、临时会话、较晚 meta、两次读盘交错。
+//   3) 重读不丢数据：起轮对象、已补水正文、内存领先消息与 mid、较晚 meta、两次读盘交错。
 //
 // 夹具口径：磁盘用内存 meta 表 + 正文表模拟（toStubs 按 store 同名字段构造），KV 用 Map 模拟
 // 现有存储键，注册表用真实 createSessionRegistry。列表状态注入隔离实例——生产仍直连
@@ -351,6 +351,18 @@ test('显式 legacy 启动：不读磁盘；恢复磁盘后下一次启动正常
     assert.equal(next.persistence.useDisk(), true);
 });
 
+test('legacy 旧缓存里的历史 temp 档案不复活（启动加载过滤）', async () => {
+    const env = makeEnv({
+        kv: {
+            [AI_STORAGE_MODE_KEY]: 'legacy',
+            [AI_SESSIONS_KEY]: [legacySession({id: 'L1'}), legacySession({id: 'T1', temp: true})],
+        },
+    });
+    await env.boot();
+    assert.deepEqual(env.listState.list().map((session) => session.id), ['L1'],
+        '历史临时会话档案不能从旧缓存带回来');
+});
+
 test('磁盘成功分支消化启动期待写：替换后按真实列表写一次', async () => {
     const env = makeEnv({metas: [diskMeta()]});
     env.listState.init(env.persistence.loadInitialSessions());
@@ -383,7 +395,7 @@ test('打开面板：meta 没变不触发整份替换', async () => {
     assert.equal(env.calls.flush, 0, 'meta 快速比较通过后不该走 flush 重路');
 });
 
-test('打开面板：起轮对象、已补水正文、领先消息与 mid、临时会话、较晚 meta 全部保住', async (t) => {
+test('打开面板：起轮对象、已补水正文、领先消息与 mid、较晚 meta 全部保住', async (t) => {
     t.mock.timers.enable({apis: ['Date'], now: 500_000});
     const env = makeEnv({metas: [diskMeta({id: 'D1'}), diskMeta({id: 'D2', title: '起轮中'})]});
     await env.boot();
@@ -406,9 +418,6 @@ test('打开面板：起轮对象、已补水正文、领先消息与 mid、临�
     // D2：正在起轮（流尚未注册），替换时必须保留同一对象
     const starting = hydratedFrom(env, 'D2', {messages: [{_mid: 's1', role: 'user', content: '起轮消息'}], _mids: ['s1']});
     env.guard.starting.add('D2');
-    // 本窗口临时会话（磁盘按 meta.temp 滤掉）
-    const temp = {id: 'T1', temp: true, title: '临时会话', messages: [], archived: [], updatedAt: 1};
-    env.listState.replace(env.listState.list().concat([temp]));
 
     const result = await env.persistence.reloadOnOpen();
 
@@ -423,7 +432,6 @@ test('打开面板：起轮对象、已补水正文、领先消息与 mid、临�
     const d2 = after.find((session) => session.id === 'D2');
     assert.equal(d2, starting, '起轮中的会话必须还是同一对象');
     assert.equal(d2.messages.length, 1);
-    assert.ok(after.includes(temp), '临时会话必须补回内存表');
     // 磁盘链里已补水会话由 overlay 保留同一对象，正文本身不会被覆盖；
     // 「差异补写」发生在 legacy 重读与磁盘会话退回占位的场景（下一条用例直接验证）。
     assert.equal(env.calls.reloadApplied.length, 1, '提交结果要交给宿主收尾');

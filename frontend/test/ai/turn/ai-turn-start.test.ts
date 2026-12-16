@@ -163,6 +163,47 @@ test('成功路径：先落用户消息 + 占位，再注册流，最后发首�
     assert.equal(w.calls.pinned, true, '非回落值要把模型 pin 到会话');
 });
 
+test('轻量窗只在普通用户发送时预取一次；预算预检、后台唤醒与跨会话不带入窗口', async () => {
+    for (const [opts, flags, count] of [
+        [{}, {}, 1],
+        [{app: {kind: 'app'}}, {}, 0],
+        [{crossSession: {fromSessionId: 'elsewhere'}}, {}, 0],
+        [{}, {noWorkspace: true}, 0],
+    ] as const) {
+        const w = makeWorld();
+        Object.assign(w.session, flags);
+        let reads = 0;
+        w.deps.streams.get = () => w.stream;
+        Object.assign(w.deps.prompt, {
+            lightWindows: async session => { reads++; assert.equal(session, w.session); return '<light_windows/>'; },
+            turnBundle: (_session, _a, light) => ({text: light || ''}),
+        });
+        const result = await w.turnStart.startSessionTurnInner(w.session, '正文', opts, 'tok-1');
+        assert.equal(result.ok, true);
+        assert.equal(reads, count);
+        assert.equal(w.session.messages[0].content, count ? '<light_windows/>\n\n正文' : '正文');
+    }
+});
+
+test('轻量窗预取失败保留主窗上下文；预取时取消则不写用户消息并归还租约', async () => {
+    const w = makeWorld();
+    w.deps.streams.get = () => w.stream;
+    Object.assign(w.deps.prompt, {
+        lightWindows: async () => { throw new Error('old host'); },
+        turnBundle: () => ({text: 'main-context'}),
+    });
+    assert.equal((await w.turnStart.startSessionTurnInner(w.session, '发送', {}, 'tok-1')).ok, true);
+    assert.equal(w.session.messages[0].content, 'main-context\n\n发送');
+    const stopped = makeWorld();
+    Object.assign(stopped.deps.prompt, {
+        lightWindows: async () => { stopped.deps.sessions.turnToken = () => 'tok-other'; return 'stale'; },
+    });
+    const result = await stopped.turnStart.startSessionTurnInner(stopped.session, '不落盘', {}, 'tok-1');
+    assert.deepEqual(result, {ok: false, reason: 'cancelled'});
+    assert.equal(stopped.session.messages.length, 0);
+    assert.deepEqual(stopped.calls.released, ['s1']);
+});
+
 test('后台唤醒轮把 profile/entry 与 autonomous 标记传给留痕端口', async () => {
     const seen: any[] = [];
     const w = makeWorld();

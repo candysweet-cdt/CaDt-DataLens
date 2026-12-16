@@ -42,8 +42,6 @@ export function normalizeSession(raw: any, index: any) {
         _recovered: messages.some((message: any) => message && message._recovered),
         scope: AI_SCOPES.includes(raw.scope) ? raw.scope : 'read',
         workspace: aiTextOf(raw.workspace),
-        // 临时会话标记：只在本次运行内可见，启动加载按它过滤（磁盘里仍留着正文作留档）
-        temp: raw.temp === true,
         // 无工作区会话标记：持久保留，不绑工作区、不注入工作区知识
         noWorkspace: raw.noWorkspace === true,
         profileId: aiTextOf(raw.profileId),

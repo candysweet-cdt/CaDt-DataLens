@@ -15,6 +15,7 @@ import {fileURLToPath} from 'node:url';
 import {
     AI_TITLE_MAX_ATTEMPTS, AI_TITLE_MAX_TOKENS, AI_TITLE_REFRESH_MSG_CHARS,
     AI_TITLE_REFRESH_RECENT, AI_TITLE_REFRESH_TOTAL_CHARS, createAIAutoTitle,
+    titleLanguageMismatch,
 } from '../../../src/ai/session/ai-auto-title.ts';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -172,6 +173,40 @@ test('思考链先剥掉再取首行（部分网关把思维链写进正文）',
     mod.handleStreamEvent('ai-chunk', {id: calls.sent[0].id, delta: '<think>先想想叫什么</think>收紧审批'});
     mod.handleStreamEvent('ai-done', {id: calls.sent[0].id});
     assert.equal(session.title, '收紧审批');
+});
+
+// ---------- 语言校验（2026-12-16 实测：中文消息被给成英文标题） ----------
+
+test('titleLanguageMismatch：中文消息要求中文标题，英文消息不受限', () => {
+    assert.equal(titleLanguageMismatch('我电脑上现在运行这39个终端，除了这个全杀了', 'Kill All Other 39 Terminals'), true);
+    assert.equal(titleLanguageMismatch('你好', 'Greeting'), true);
+    assert.equal(titleLanguageMismatch('帮我改一下 getUserName 变量名', 'Rename getUserName'), true);
+    assert.equal(titleLanguageMismatch('我电脑上现在运行这39个终端，除了这个全杀了', '结束其他 39 个终端'), false);
+    assert.equal(titleLanguageMismatch('Fix login bug', 'Fix login bug'), false);
+    assert.equal(titleLanguageMismatch('', 'Greeting'), false, '没有素材不做语言判定');
+});
+
+test('语言校验：中文消息被给成英文标题 → 不落库、留痕，下轮返回中文标题才落', () => {
+    const {deps, calls, sessions} = makeDeps();
+    const mod = createAIAutoTitle(deps);
+    const text = '我电脑上现在运行这39个终端，除了这个全杀了';
+    const fallback = text.slice(0, 24);
+    const session = put(sessions, makeSession({
+        title: fallback,
+        messages: [{role: 'user', content: text}],
+    }));
+    assert.equal(mod.maybeAutoTitle(session), true);
+    mod.handleStreamEvent('ai-chunk', {id: calls.sent[0].id, delta: 'Kill All Other 39 Terminals'});
+    mod.handleStreamEvent('ai-done', {id: calls.sent[0].id});
+    assert.equal(session.title, fallback, '英文标题不落库，保留兜底中文标题');
+    assert.equal(calls.persisted, 0);
+    assert.match(calls.warned[0], /标题语言与消息不一致/);
+    // 第二次重试返回中文标题 → 正常落库（失败不占满 2 次上限之前仍可重试）
+    assert.equal(mod.maybeAutoTitle(session), true);
+    mod.handleStreamEvent('ai-chunk', {id: calls.sent[1].id, delta: '结束其他 39 个终端'});
+    mod.handleStreamEvent('ai-done', {id: calls.sent[1].id});
+    assert.equal(session.title, '结束其他 39 个终端');
+    assert.equal(calls.persisted, 1);
 });
 
 // ---------- 排队 ----------
@@ -383,6 +418,18 @@ test('随对话更新：模型原样返回旧标题 = 成功（不告警、不�
     assert.equal(session.title, '重构解析器');
     assert.deepEqual(calls.warned, [], '原样返回是锚定提示词的正常结果，不算失败');
     assert.equal(calls.persisted, 0, '标题没变就不写盘');
+});
+
+test('随对话更新：刷新返回英文标题（中文消息）→ 不覆盖旧标题并留痕', () => {
+    const {deps, calls, sessions} = makeDeps({getConfig: () => REFRESH_ON});
+    const mod = createAIAutoTitle(deps);
+    const session = put(sessions, chattySession({title: '重构解析器'}, 0));
+    assert.equal(chatRounds(mod, session, ['一', '二', '三', '四', '五']), true);
+    mod.handleStreamEvent('ai-chunk', {id: calls.sent[0].id, delta: 'Refactor Parser'});
+    mod.handleStreamEvent('ai-done', {id: calls.sent[0].id});
+    assert.equal(session.title, '重构解析器', '语言不一致不覆盖');
+    assert.equal(calls.persisted, 0);
+    assert.match(calls.warned[0], /标题语言与消息不一致/);
 });
 
 test('随对话更新：连续失败封顶 —— 失败 3 次后不再白跑请求', () => {

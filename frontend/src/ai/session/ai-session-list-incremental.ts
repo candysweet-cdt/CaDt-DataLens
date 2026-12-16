@@ -17,7 +17,6 @@ import {aiFormatSessionTime} from '../core/ai-constants.ts';
 import {spinPhaseDelayMs} from '../core/ai-spin.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {IconButton} from '../../core/ui/public.ts';
-import {isTransientSession} from './ai-session-scope.ts';
 import {
     orderSessionsWithOrchestration,
     orderSessionsWithSides,
@@ -185,7 +184,6 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
             pinned: !!(session.pinned && !archived),
             archived: !!archived,
             sideBadge: sideBadgeOn(session, env.liveIds),
-            transient: isTransientSession(session),
             overLimit: sessionOverLimitOf(session),
             schedIds: (sessionScheduleTasksOf(schedTasks, session.id) as any[]).map((task: any) => String((task && task.id) || '')),
             orchParent,

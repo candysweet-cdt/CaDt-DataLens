@@ -21,7 +21,7 @@ const store = read('../../src/ai/session/ai-session-store.ts');
 const fork = read('../../src/ai/session/ai-session-fork.ts');
 const sidechat = read('../../src/ai/chat/ai-sidechat.ts');
 const systemCtx = read('../../src/ai/core/ai-system-context.ts');
-// B15 起「新建会话」入口族（含会话沙盒 / 临时会话两支）的函数体搬进组合工厂：
+// B15 起「新建会话」入口族（含会话沙盒一支）的函数体搬进组合工厂：
 // 断言读工厂，宿主侧只留提升转发壳与端口接线（只认面板文件会假红）。
 const sessionCreate = read('../../src/ai/compose/session-create-factory.ts');
 
@@ -40,7 +40,7 @@ test('isNoWorkspaceSession：只认严格 true', async () => {
     assert.equal(mod.isNoWorkspaceSession({noWorkspace: false}), false);
     assert.equal(mod.isNoWorkspaceSession({}), false);
     assert.equal(mod.isNoWorkspaceSession(null), false);
-    assert.equal(mod.isNoWorkspaceSession({temp: true}), false, 'temp 会话不是无工作区会话');
+    assert.equal(mod.isNoWorkspaceSession({temp: true}), false, '历史 temp 档案不是无工作区会话');
 });
 
 // ---- 数据层：产生 / 归一 / 落盘 ----
@@ -50,12 +50,12 @@ test('createSessionData：noWorkspace = 只读 + 空 workspace + 标记 + 默认
     const newData = read('../../src/ai/session/ai-session-new-data.ts');
     const fn = sliceFunction(newData, 'function build(');
     assert.match(fn, /const noWorkspace = !!\(sessionOpts && sessionOpts\.noWorkspace === true\);/);
-    assert.match(fn, /scope: \(transient \|\| noWorkspace\) \? 'read' : \(AI_SCOPES\.includes\(scopeOverride\)/);
+    assert.match(fn, /scope: noWorkspace \? 'read' : \(AI_SCOPES\.includes\(scopeOverride\)/);
     // 多工作区下默认 workspace 也留空：windowWorkspacePath 那时为空、或退化成「活动文件
     // 所在目录」（可能属于别的仓库），猜出来的根比空更难排查。真正的根由调用方补 viewRoot。
-    assert.match(fn, /workspace: \(transient \|\| noWorkspace \|\| deps\.multiWorkspace\(\)\) \? '' : deps\.workspace\(\)/);
+    assert.match(fn, /workspace: \(noWorkspace \|\| deps\.multiWorkspace\(\)\) \? '' : deps\.workspace\(\)/);
     assert.match(fn, /noWorkspace,/);
-    assert.match(fn, /desktopEnabled: !transient && !noWorkspace && /);
+    assert.match(fn, /desktopEnabled: !noWorkspace && /);
     // 默认标题回落「新会话」：标题正常生成的前提
     assert.match(fn, /title: title \|\| '新会话'/);
 });
@@ -65,11 +65,12 @@ test('normalizeSession 读回 noWorkspace（只认 === true）', () => {
     assert.match(fn, /noWorkspace: raw\.noWorkspace === true,/);
 });
 
-test('buildSessionMeta 落盘 noWorkspace（与 temp 同口径，但读盘不过滤）', () => {
+test('buildSessionMeta 落盘 noWorkspace；读盘只隐藏历史 temp 档案、不滤 noWorkspace', () => {
     assert.match(store, /noWorkspace: \(session && session\.noWorkspace\) === true,/);
-    // 读盘过滤只认 temp，不能把 noWorkspace 也滤掉（否则就不是持久会话了）
+    assert.doesNotMatch(store, /temp: \(session && session\.temp\) === true/, '不再写 temp 字段');
+    // 读盘过滤只认历史临时会话档案（meta.temp），不能把 noWorkspace 也滤掉（否则就不是持久会话了）
     const disk = read('../../src/ai/session/ai-session-disk.ts');
-    assert.match(disk, /isTransientSession\(\{temp: meta\.temp\}\)/);
+    assert.match(disk, /!includeTemp && meta\.temp === true/);
     assert.doesNotMatch(disk, /isNoWorkspaceSession\(\{noWorkspace: meta\.noWorkspace\}\)/);
 });
 
@@ -77,16 +78,15 @@ test('buildSessionMeta 落盘 noWorkspace（与 temp 同口径，但读盘不过
 
 test('adopt / sync / 起轮三处守卫都含 noWorkspace', () => {
     const adopt = sliceFunction(activation, 'function adoptWorkspaceSession()', '\n    async function ');
-    // 统一构件 isUnboundSession = isTransientSession || isNoWorkspaceSession（ai-session-scope.js）
-    assert.match(adopt, /isUnboundSession\(current\)/, '否则启动会被 bind 收养');
+    assert.match(adopt, /isNoWorkspaceSession\(current\)/, '否则启动会被 bind 收养');
 
     const sync = sliceFunction(activation, 'async function syncWorkspaceToSession(');
-    assert.match(sync, /isUnboundSession\(session\)/, '否则切过去会绑工作区');
+    assert.match(sync, /isNoWorkspaceSession\(session\)/, '否则切过去会绑工作区');
 
     // TE4：起轮编排在 ai/turn/ai-turn-start.ts
     const turnSrc = readFileSync(new URL('../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8').replace(/deps\./g, '');
     const turn = sliceFunction(turnSrc, 'async function startSessionTurnInner(', '\n    async function ');
-    assert.match(turn, /!session\.workspace[\s\S]{0,140}?!isUnboundSession\(session\)/, '否则发第一条消息会被回填工作区');
+    assert.match(turn, /!session\.workspace[\s\S]{0,140}?!isNoWorkspaceSession\(session\)/, '否则发第一条消息会被回填工作区');
     // 多工作区下连「回填」这一步都不走：那时 windowWorkspacePath 会退化成活动文件所在目录，
     // 无关会话会被悄悄绑到别的仓库（工具根、记忆、AGENTS.md 全跟着错）。
     assert.match(turn, /!session\.workspace && !workspace\.multi\(\)/,
@@ -95,8 +95,8 @@ test('adopt / sync / 起轮三处守卫都含 noWorkspace', () => {
 
 test('newSession 空会话复用排除 noWorkspace（当前 + 列表两处）', () => {
     const create = sliceFunction(activation, 'function newSession()');
-    assert.match(create, /!isUnboundSession\(current\)/);
-    assert.match(create, /\.filter\(item => !isUnboundSession\(item\)\)/);
+    assert.match(create, /!isNoWorkspaceSession\(current\)/);
+    assert.match(create, /\.filter\(item => !isNoWorkspaceSession\(item\)\)/);
 });
 
 test('legacy 回退不回填 noWorkspace 的工作区；认知预取跳过', () => {
@@ -104,7 +104,7 @@ test('legacy 回退不回填 noWorkspace 的工作区；认知预取跳过', () 
     assert.match(legacy, /!session\.workspace && !isNoWorkspaceSession\(session\)/, 'legacy 回填不能收养无工作区会话');
     // TE4：认知预取在起轮内核
     const turnSrc2 = readFileSync(new URL('../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8').replace(/deps\./g, '');
-    assert.match(turnSrc2, /if \(!isUnboundSession\(session\)\) await prompt\.prefetch\(session\)/);
+    assert.match(turnSrc2, /if \(!isNoWorkspaceSession\(session\)\) await prompt\.prefetch\(session\)/);
 });
 
 test('派生：分支 / 支线继承 noWorkspace 且清空 workspace', () => {
@@ -112,20 +112,21 @@ test('派生：分支 / 支线继承 noWorkspace 且清空 workspace', () => {
     const branchFn = readFileSync(new URL('../../src/ai/session/ai-session-lifecycle.ts', import.meta.url), 'utf8');
     assert.match(branchFn, /isUnbound\(branch\)\) branch\.workspace = ''/);
     assert.match(fork, /noWorkspace: src\.noWorkspace === true,/);
-    assert.match(sidechat, /isUnboundSession\(child\)\) child\.workspace = ''/);
+    assert.doesNotMatch(fork, /temp: src\.temp === true/, 'forkSettings 不再继承 temp');
+    assert.match(sidechat, /isNoWorkspaceSession\(child\)\) child\.workspace = ''/);
 });
 
 // ---- 上下文：不注入工作区知识 + 独立定性块 ----
 
-test('系统上下文：判定扩展 + noWorkspace 独立定性块（不含「关闭应用后消失」）', () => {
-    assert.match(systemCtx, /import \{isTransientSession, isNoWorkspaceSession, isUnboundSession\}/);
-    assert.match(systemCtx, /const transient = isUnboundSession\(session\);/);
-    assert.match(systemCtx, /if \(transientOnly\) \{/);
+test('系统上下文：noWorkspace 独立定性块（不含已移除的 transient_session 块）', () => {
+    assert.match(systemCtx, /import \{isNoWorkspaceSession\} from/);
+    assert.match(systemCtx, /const unbound = isNoWorkspaceSession\(session\);/);
     assert.match(systemCtx, /<no_workspace_session>/);
     assert.match(systemCtx, /这是一条不绑定工作区的持久会话/);
     assert.match(systemCtx, /重启应用后仍可继续/);
-    // 「关闭应用后不再显示」只属于临时会话块，不能出现在无工作区块里
-    const block = sliceFunction(systemCtx, '} else if (noWorkspaceOnly) {', '\n        // 支线定性块');
+    assert.doesNotMatch(systemCtx, /<transient_session>/);
+    assert.doesNotMatch(systemCtx, /transientOnly/);
+    const block = sliceFunction(systemCtx, 'if (unbound) {', '\n        // 支线定性块');
     assert.doesNotMatch(block, /关闭应用后不再显示/);
 });
 
@@ -163,10 +164,10 @@ test('dedupe：无工作区空会话用独立 key，避免跨窗口误删', () =
     assert.match(fn, /'\\u0000no-workspace'/, '哨兵含不可能字符，避免与真实工作区 key 撞名');
 });
 
-test('会话列表不给无工作区会话加「临时」徽标', () => {
+test('会话列表不再有「临时」徽标', () => {
     const list = read('../../src/ai/session/ai-session-list.ts');
-    // 徽标判定只认 isTransientSession：新类型不设 temp，不会命中，无需改列表代码
-    assert.match(list, /if \(isTransientSession\(session\)\) \{/);
-    assert.match(list, /badge\.textContent = '临时';/);
-    assert.doesNotMatch(list, /isNoWorkspaceSession/, '列表不该为新类型加任何徽标判定');
+    assert.doesNotMatch(list, /ai-session-badge temp/);
+    assert.doesNotMatch(list, /badge\.textContent = '临时';/);
+    assert.doesNotMatch(list, /isTransientSession/);
+    assert.doesNotMatch(list, /isNoWorkspaceSession/, '列表不该为无工作区会话加任何徽标判定');
 });

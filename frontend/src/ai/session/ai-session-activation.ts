@@ -1,7 +1,7 @@
 // ai-session-activation.ts：窗口与会话双向对齐、常规新建与空会话复用。
 // 不缓存活动会话、草稿或视图根。显式切换交给导航，其他改选仍走唯一选择提交口。
 import type {AIFlash} from '../core/ai-contract-types.ts';
-import {decideSessionForWorkspace, isUnboundSession, workspaceKey} from './ai-session-scope.ts';
+import {decideSessionForWorkspace, isNoWorkspaceSession, workspaceKey} from './ai-session-scope.ts';
 import type {createAISessionSelection} from './ai-session-selection.ts';
 import type {createAIComposerDrafts} from './ai-composer-drafts.ts';
 
@@ -65,7 +65,7 @@ export function createAISessionActivation(deps: AISessionActivationDeps) {
         const ownKey = workspaceKey(path);
         if (!ownKey) return false;
         const current = sessions.current();
-        if (!current || isUnboundSession(current)) return false;
+        if (!current || isNoWorkspaceSession(current)) return false;
         const decision = decideSessionForWorkspace(current, ownKey, sessions.visible(), keyOf, {busy: sessions.busy(current.id)});
         if (decision.action === 'bind') {
             current.workspace = path;
@@ -83,7 +83,7 @@ export function createAISessionActivation(deps: AISessionActivationDeps) {
 
     // 会话 → 窗口。跨窗口软切换只通知导航短路，不能把本窗口也切过去。
     async function syncWorkspaceToSession(session: Session) {
-        if (!session || isUnboundSession(session) || workspace.multi()) return '';
+        if (!session || isNoWorkspaceSession(session) || workspace.multi()) return '';
         const target = workspace.pathOf(session);
         const current = workspace.windowPath();
         if (!target) {
@@ -117,8 +117,8 @@ export function createAISessionActivation(deps: AISessionActivationDeps) {
         const current = sessions.current();
         const root = workspace.viewRoot();
         const rootKey = workspaceKey(root);
-        // 占位会话还没读到正文，不能因 messages 为空就复用。临时/沙盒不属于常规会话。
-        if (current && !current._stub && !current.archivedAt && !isUnboundSession(current) &&
+        // 占位会话还没读到正文，不能因 messages 为空就复用。沙盒不属于常规会话。
+        if (current && !current._stub && !current.archivedAt && !isNoWorkspaceSession(current) &&
             !current.sideOf && !(current.messages || []).length) {
             const target = workspace.pathOf(current);
             if (!target || !root || workspaceKey(target) === rootKey) {
@@ -139,7 +139,7 @@ export function createAISessionActivation(deps: AISessionActivationDeps) {
         // 主窗与浮窗可能各建了占位。仅复用最近的同根/未绑根空会话，支线有独立的宿主。
         const spare = sessions.visible()
             .filter(item => item !== current && !item.sideOf && sessions.isVirgin(item))
-            .filter(item => !isUnboundSession(item))
+            .filter(item => !isNoWorkspaceSession(item))
             .filter(item => {
                 const key = keyOf(item);
                 return !key || !rootKey || key === rootKey;

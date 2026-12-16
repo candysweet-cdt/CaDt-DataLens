@@ -792,8 +792,7 @@
 | 18023 | function | `invalidatePendingSwitch` |
 | 18031 | function | `switchSession` |
 | 18137 | function | `newSession` |
-| 18225 | function | `newTempSession` |
-| 18261 | function | `newNoWorkspaceSession` |
+| 18225 | function | `newNoWorkspaceSession` |
 | 18297 | function | `showNewSessionMenu` |
 | 18316 | function | `newSessionInWorkspace` |
 | 18354 | function | `recentSessionWorkspaces` |

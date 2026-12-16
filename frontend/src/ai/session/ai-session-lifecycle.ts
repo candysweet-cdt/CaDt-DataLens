@@ -93,7 +93,7 @@ export type AISessionLifecycleDeps = {
         createData: (title: string, opts?: {group: string}) => SessionLike;
         /** 消息快照深拷贝：ok=false 表示快照失败（不抛，由调用方给文案）。 */
         forkMessages: (session: SessionLike, index: number) => {ok: boolean; messages: unknown[]};
-        /** 分支要继承的设置（授权凭据 / 模型 / temp / noWorkspace 等），由 Object.assign 并入。 */
+        /** 分支要继承的设置（授权凭据 / 模型 / noWorkspace 等），由 Object.assign 并入。 */
         forkSettings: (session: SessionLike) => Record<string, unknown>;
         viewRoot: () => string;
     };
@@ -341,8 +341,8 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
             ? source.title : '';
         const branch = deps.create.createData(sourceTitle ? '分支 · ' + sourceTitle : '分支');
         Object.assign(branch, deps.create.forkSettings(source));
-        // 临时 / 无工作区会话的分支仍是同类：别让它悄悄变成会注入 AGENTS.md / 记忆、绑定工作区
-        // 的普通会话（forkSettings 已带 temp/noWorkspace，这里清掉兜底绑上的工作区）。
+        // 会话沙盒的分支仍是同类：别让它悄悄变成会注入 AGENTS.md / 记忆、绑定工作区
+        // 的普通会话（forkSettings 已带 noWorkspace，这里清掉兜底绑上的工作区）。
         if (isUnbound(branch)) branch.workspace = '';
         // 母会话本就带 workspace（forkSettings 已拷）时用它；否则**多工作区下保持无根**：这里的
         // 回落会取「活动文件所在目录」，那文件完全可能属于别的仓库，分出来一条绑错仓库的分支

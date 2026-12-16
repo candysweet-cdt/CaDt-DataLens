@@ -78,7 +78,7 @@ export function unhideWorkspace(workspace: string) {
 
 /**
  * 按隐藏集合过滤会话列表（纯函数，便于单测）。
- * keyOf(session) 返回会话归属工作区的归一 key；空 key（未关联/临时/沙盒会话）恒可见。
+ * keyOf(session) 返回会话归属工作区的归一 key；空 key（未关联/沙盒会话）恒可见。
  * sessions
  * hidden
  * [keyOf]

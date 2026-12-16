@@ -97,7 +97,7 @@ export function createViewRoot(deps: { windowWorkspace: () => string | null; exp
             return false;
         }
         if (followingSessionWorkspace) return false;
-        // 空根：**保持现在的树不动**（会话沙盒 / 临时会话 / 未关联工作区）。
+        // 空根：**保持现在的树不动**（会话沙盒 / 未关联工作区）。
         // 清空树会让用户点几个会话后觉得「什么都没了」（实测反馈）。树的用途是浏览文件，
         // 无根会话本来就没有对应目录；AI 的工具根不受影响（它按会话自身解析）。
         if (!next) {

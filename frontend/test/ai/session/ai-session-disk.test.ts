@@ -414,12 +414,12 @@ test('新会话首落盘 allowCreate=true；已有会话追加 allowCreate=false
     assert.deepEqual(calls, [true, false], '首落盘必须允许建目录，之后的追加必须是扇出写');
 });
 
-// 临时会话（meta.temp）：磁盘只作留档，读盘列表一律滤掉——「关闭应用就没了」靠的就是这一层。
-// 会话本体活在内存里，所以过滤只发生在读盘侧，写盘侧照旧（留档）。
-test('临时会话不进食盘列表：loadMetas / loadAll 默认滤掉，显式 includeTemp 才读回来', async () => {
+// 历史临时会话档案（meta.temp，功能已移除）：磁盘只作留档，读盘列表一律隐藏，
+// 否则旧档案会在升级后重新冒出来。过滤只在读盘侧，写盘侧照旧（留档）。
+test('历史 temp 档案不进食盘列表：loadMetas / loadAll 默认滤掉，显式 includeTemp 才读回来', async () => {
     const metas = [
         buildSessionMeta({id: 'normal', title: 'T-normal', workspace: 'D:/w', createdAt: 1000, updatedAt: 2000, messages: msgsOf(2)}),
-        buildSessionMeta({id: 'tmp', title: 'T-tmp', temp: true, createdAt: 1000, updatedAt: 2000, messages: msgsOf(1)}),
+        {...buildSessionMeta({id: 'tmp', title: 'T-tmp', createdAt: 1000, updatedAt: 2000, messages: msgsOf(1)}), temp: true},
     ];
     const reads = [];
     const store = createDiskStore({
@@ -435,13 +435,13 @@ test('临时会话不进食盘列表：loadMetas / loadAll 默认滤掉，显式
     });
 
     const normalOnly = await store.loadMetas();
-    assert.deepEqual(normalOnly.map((meta) => meta.id), ['normal'], '临时会话不能出现在会话列表');
+    assert.deepEqual(normalOnly.map((meta) => meta.id), ['normal'], '历史 temp 档案不能出现在会话列表');
 
     const withTemp = await store.loadMetas({includeTemp: true});
     assert.deepEqual(withTemp.map((meta) => meta.id), ['normal', 'tmp'], 'includeTemp 是诊断/测试用的显式出口');
 
     const loaded = await store.loadAll((raw) => ({...raw, messages: [], archived: []}));
-    assert.deepEqual(loaded.map((session) => session.id), ['normal'], '整份重读同样不能把临时会话带回来');
+    assert.deepEqual(loaded.map((session) => session.id), ['normal'], '整份重读同样不能把历史 temp 档案带回来');
     assert.equal(reads.includes('tmp'), false, '被滤掉的会话不读正文');
 });
 

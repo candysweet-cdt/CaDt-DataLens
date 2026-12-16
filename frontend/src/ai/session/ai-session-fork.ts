@@ -42,11 +42,6 @@ export function forkSettings(source?: unknown): Record<string, unknown> {
         // 自定义分组随支线继承：母会话在某分组下，派生支线默认同一分组
         group: src.group || '',
         scope: src.scope || 'read',
-        // 临时会话派生出来的会话仍是临时会话：语义（一次性、不绑工作区、不注入工作区知识）
-        // 不能因为「分了个支 / 开了个支线」就漂移成重启后还留着的普通会话。
-        // 调用方要在 assign 之后把它的 workspace 清空（见 ai-panel 的 branchSessionAt /
-        // ai-sidechat 的 openSideChat）。
-        temp: src.temp === true,
         // 无工作区会话派生出来的会话同样不绑工作区；语义不能因分支/支线漂移成工作区会话。
         noWorkspace: src.noWorkspace === true,
         profileId: src.profileId || '',

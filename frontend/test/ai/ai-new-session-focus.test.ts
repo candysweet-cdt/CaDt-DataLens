@@ -112,7 +112,7 @@ test('createSessionData 接受 scope/model/group 覆盖，省略仍走继承', (
     // 宿主只留一行转发，不许把实现写回来（写回来就会出现两份形状）
     assert.match(panel, /function createSessionData\(title, sessionOpts\) \{\n        return sessionNewData\.build\(title, sessionOpts\);/);
     assert.match(create, /profileId: modelTarget \? /);
-    assert.match(create, /scope: \(transient \|\| noWorkspace\) \? 'read' : \(AI_SCOPES\.includes\(scopeOverride\)/);
+    assert.match(create, /scope: noWorkspace \? 'read' : \(AI_SCOPES\.includes\(scopeOverride\)/);
     assert.match(create, /group: normalizeSessionGroup\(groupOverride\),/);
 });
 

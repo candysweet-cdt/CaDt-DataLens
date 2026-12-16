@@ -2,8 +2,7 @@
 //
 // 只处理 `plan-<会话 slug>.md`（ai-plan-file.js 的固定命名），不碰仓库 `docs/*-plans/`
 // 与 `.cadt/tmp/`。分类口径（docs/finished-plans/expired-plan-cleanup.md §3.2 + 附录 B2）：
-//   · 孤儿（orphan）= 文件名里的 slug 找不到任何会话 → 唯一默认勾选的类别；
-//   · 临时会话（temp）= 命中 `meta.temp` 会话：磁盘留档但会话列表不可见，仍可能在用；
+//   · 孤儿（orphan）= 文件名里的 slug 找不到任何会话 → 唯一默认勾选的类别（历史临时会话档案不参与索引，其计划归此类）；
 //   · pending = 命中会话的计划未批准却已落盘（历史遗留 / 手工放置）；
 //   · active = 命中会话的计划已批准（文件即在用版本）；
 //   · stale = 命中会话仍在但会话里已无计划（磁盘残留）。
@@ -25,14 +24,13 @@ const PLAN_SLUG_RE = /^[A-Za-z0-9._-]+$/;
 
 export const PLAN_KIND_LABELS = {
     orphan: '孤儿',
-    temp: '临时会话',
     pending: '未批准',
     stale: '残留',
     active: '在用',
     invalid: '未识别',
 };
 
-export const PLAN_KIND_ORDER = {orphan: 0, temp: 1, pending: 2, stale: 3, active: 4, invalid: 5};
+export const PLAN_KIND_ORDER = {orphan: 0, pending: 1, stale: 2, active: 3, invalid: 4};
 
 /**
  * 分类排序权重（未知分类排最后）。
@@ -76,7 +74,6 @@ type PlanSessionRef = {
     id: string;
     sessionTitle: string;
     planTitle: string;
-    temp: boolean;
     status: '' | 'pending' | 'approved';
 };
 
@@ -112,6 +109,8 @@ export function planSlugIndex(sessions: unknown[]): Map<string, PlanSessionRef[]
         const src =  (raw) as ({ id?: unknown; title?: unknown; temp?: unknown; activePlan?: unknown; });
         const id = String(src.id == null ? '' : src.id);
         if (!id) continue;
+        // 历史临时会话档案（temp，功能已移除）：磁盘留档但永不加载，不参与索引，其计划文件按孤儿处理。
+        if (src.temp === true) continue;
         const plan = src.activePlan && typeof src.activePlan === 'object'
             ?  (src.activePlan) as ({ title?: unknown; status?: unknown; })
             : null;
@@ -121,7 +120,6 @@ export function planSlugIndex(sessions: unknown[]): Map<string, PlanSessionRef[]
             id,
             sessionTitle: String(src.title == null ? '' : src.title),
             planTitle: plan && plan.title ? String(plan.title) : '',
-            temp: src.temp === true,
             status,
         };
         const slug = planSessionSlug(id);
@@ -164,19 +162,12 @@ export function classifyPlanEntry(file: PlanFileRef, context?: { slugIndex?: Map
     entry.sessionIds = matched.map((sess) => sess.id);
     const titled = matched.find((sess) => sess.planTitle) || matched.find((sess) => sess.sessionTitle);
     if (titled) entry.title = titled.planTitle || titled.sessionTitle;
-    // 临时会话：磁盘留档、列表不可见，但可能还活着（子代理 / 群聊成员），不默认清理
-    const visible = matched.filter((sess) => sess.temp !== true);
-    if (!visible.length) {
-        entry.kind = 'temp';
-        entry.reason = '对应会话是临时会话（列表不可见，可能仍在用）';
-        return entry;
-    }
-    if (visible.some((sess) => sess.status === 'approved')) {
+    if (matched.some((sess) => sess.status === 'approved')) {
         entry.kind = 'active';
         entry.reason = '对应会话仍在，计划已批准（文件即当前版本）';
         return entry;
     }
-    if (visible.some((sess) => sess.status === 'pending')) {
+    if (matched.some((sess) => sess.status === 'pending')) {
         entry.kind = 'pending';
         entry.reason = '计划未批准却已落盘（历史遗留或手工放置）';
         return entry;

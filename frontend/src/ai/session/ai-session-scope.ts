@@ -158,12 +158,6 @@ export function isSideChat(session?: any) {
     return !!(session && String(session.sideOf || '').trim());
 }
 
-// 不绑定工作区的会话：临时会话 + 会话沙盒。两者都不注入工作区知识，也都不属于
-// 任何工作区（workspace 恒空）。原先 8+ 处逐字重复 `isTransient || isNoWorkspace`。
-export function isUnboundSession(session?: any) {
-    return isTransientSession(session) || isNoWorkspaceSession(session);
-}
-
 // 能成为「面板当前会话」的候选：未归档、非支线（支线有独立标签页承载）。
 // 注意**不排** stub / loadError：占位会话仍要在列表里显示（点开时补水），
 // 排掉会让列表在懒加载阶段空一片。
@@ -173,28 +167,16 @@ function isCandidate(session?: any) {
 }
 
 // 能进「按工作区挑当前会话」候选池的会话：满足 isCandidate 且确实绑定了工作区。
-// 与 isCandidate 的区别就是那一句 isUnboundSession——临时会话 / 会话沙盒的 workspace
-// 恒空，本可按 key 过滤掉，但显式排除更稳（将来若它们带上 workspace 也不会误入）。
+// 与 isCandidate 的区别就是那一句 !isNoWorkspaceSession——会话沙盒的 workspace
+// 恒空，本可按 key 过滤掉，但显式排除更稳（将来若它带上 workspace 也不会误入）。
 export function isWorkspaceEligibleSession(session?: any) {
-    return isCandidate(session) && !isUnboundSession(session);
-}
-
-// 临时会话：一次性会话（侧栏「新建会话」右侧「⋯」→ 新建临时会话）。
-// 语义：默认只读、不绑定工作区、不注入 AGENTS.md / 记忆 / 认知索引等环境知识；
-// 磁盘只作为留档（meta.temp 标记），启动加载时一律滤掉——对用户来说关掉应用就没了。
-// 判定只认严格 true：读盘回来的老会话没有这个字段，缺省即普通会话。
-/** 临时会话的默认标题：创建时写、判定「没动过」时读，必须同一份（原先两处各写一份字面量）。 */
-export const AI_TEMP_SESSION_TITLE = '临时会话';
-
-export function isTransientSession(session?: any) {
-    return !!(session && session.temp === true);
+    return isCandidate(session) && !isNoWorkspaceSession(session);
 }
 
 // 会话沙盒（侧栏「新建会话」右侧「⋯」→ 新建会话沙盒）：持久会话，但不绑定工作区——
 // 它的根是应用数据下的沙盒目录（Go 侧 AIBackingWorkspace，见 scopeRootOf 第 2 步）；
-// 不注入 AGENTS.md / 记忆 / 认知索引等工作区知识。与临时会话的区别：标题正常生成、
-// 不显示「临时」徽标、重启后仍留在会话列表里（磁盘不按它过滤）。判定只认严格 true。
-// 独立的 noWorkspace 标记而非复用 temp——temp 与「读盘过滤后消失」强绑定，语义不同。
+// 不注入 AGENTS.md / 记忆 / 认知索引等工作区知识，标题正常生成、重启后仍留在会话列表里。
+// 判定只认严格 true。
 export function isNoWorkspaceSession(session?: any) {
     return !!(session && session.noWorkspace === true);
 }
@@ -242,7 +224,7 @@ export function decideSessionForWorkspace(current?: any, ownKey?: any, list?: an
 // 所以让它跟着新根走；有内容的会话一律不动（归属由用户显式选择，迁移出口另议）。
 //
 // 判据（全部满足才改绑）：有目标根 / 不是懒加载占位 / 属于候选池（非归档、非支线）/
-// 非临时与会话沙盒 / 确实没动过（isVirgin 由宿主注入，与「切走即删」同一份判定）/
+// 非会话沙盒 / 确实没动过（isVirgin 由宿主注入，与「切走即删」同一份判定）/
 // 有回合在跑 / 已绑同一根（key 归一后比较）。
 export function virginRetargetRootOf(session?: any, root?: any, env?: any) {
     const e = env || {};

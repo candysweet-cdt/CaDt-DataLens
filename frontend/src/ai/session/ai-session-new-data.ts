@@ -1,10 +1,10 @@
 // 新会话的数据形状（B40）。
 //
 // `createSessionData` 原先在 ai-panel.js 闭包里，但它只读配置与工作区事实、不写任何宿主状态，
-// 却因为「在哪定义」而只能靠源码切片断言：临时会话是否只读、无工作区是否留空、多工作区下
-// 是否刻意不猜根、桌面控制默认值是否被临时会话挡掉——这些规则一条都跑不起来。
+// 却因为「在哪定义」而只能靠源码切片断言：会话沙盒是否只读、无工作区是否留空、多工作区下
+// 是否刻意不猜根、桌面控制默认值是否被只读会话挡掉——这些规则一条都跑不起来。
 //
-// 三类会话（普通 / 临时 / 无工作区）的差异只在这一处收口；模型继承也在这里，因为「新会话
+// 两类会话（普通 / 无工作区）的差异只在这一处收口；模型继承也在这里，因为「新会话
 // 用哪个账号哪个条目」与「空会话被复用时重新 pin」必须同一口径。
 
 import {AI_SCOPES, aiTextOf, aiNowId} from '../core/ai-constants.ts';
@@ -67,10 +67,8 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
         // 继承而不是留空等回落——留空会让 sessionModelRef 走「无 pin」分支，chip 直接吃到 models[0]。
         // 分支会话随后会被 forkSettings 覆盖成母会话的选择，不受此处影响。
         const inherited = inheritModelRef();
-        // 临时会话（侧栏新建会话右侧「⋯」）：不绑定工作区、默认只读，落盘只作留档
-        //（meta.temp），启动加载时滤掉。opts 只在这里用，其余入口不传即普通会话。
-        const transient = !!(sessionOpts && sessionOpts.transient === true);
-        // 无工作区会话：同样不绑工作区、默认只读，但持久保留（不设 temp），标题正常生成。
+        // 无工作区会话（会话沙盒）：不绑工作区、默认只读，持久保留，标题正常生成。
+        // opts 只在这里用，其余入口不传即普通会话。
         const noWorkspace = !!(sessionOpts && sessionOpts.noWorkspace === true);
         // app_control ai_new_session 的可选覆盖：scope/model/group 都由调用方（bridge）校验过，
         // 这里只落值。model 是 {account, entry}（与 subAgentModelPick 同款），没传走继承值。
@@ -86,15 +84,13 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
             updatedAt: Date.now(),
             pinned: false,
             unread: '',
-            // 新会话取「设置 → AI → 权限 → 新会话默认读写权限」；缺省回退每次询问（edit）。临时 / 无工作区会话固定只读
+            // 新会话取「设置 → AI → 权限 → 新会话默认读写权限」；缺省回退每次询问（edit）。无工作区会话固定只读
             // （无工作区、不注入工作区知识）。scopeOverride 由 ai_new_session 传入（已校验「不比调用方宽」），只在这里落值。
-            scope: (transient || noWorkspace) ? 'read' : (AI_SCOPES.includes(scopeOverride) ? scopeOverride : normalizeDefaultScope(config.defaultScope)),
+            scope: noWorkspace ? 'read' : (AI_SCOPES.includes(scopeOverride) ? scopeOverride : normalizeDefaultScope(config.defaultScope)),
             // 多工作区下**不猜根**：窗口绑定工作区此时为空，或退化成「活动文件所在目录」（那个文件可能属于别的仓库）。
             // 猜出来的根比空更难排查——工具根、记忆、AGENTS.md 全跟着错。真正的根由调用方补（newSession /
             // newSessionInWorkspace 都用 viewRoot）；兜底新建（删光会话后）保持无根，这与 noWorkspace 会话的合法状态一致。
-            workspace: (transient || noWorkspace || deps.multiWorkspace()) ? '' : deps.workspace(),
-            // 临时会话标记（见 ai-session-scope.js 的 isTransientSession）
-            temp: transient,
+            workspace: (noWorkspace || deps.multiWorkspace()) ? '' : deps.workspace(),
             // 无工作区会话标记（持久、不绑工作区；见 isNoWorkspaceSession）
             noWorkspace,
             profileId: modelTarget ? (modelTarget.account ? modelTarget.account.id : '') : inherited.profileId,
@@ -111,9 +107,9 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
             // 会话自定义分组（工作区内归类）：空 = 未分组
             group: normalizeSessionGroup(groupOverride),
             planMode: false,
-            // 新会话的桌面控制默认值（设置 → AI → 权限 → 新会话）：默认关；只有用户在设置里开启且桌面服务器已安装时才置真。
-            // AI 仍要 windows_control_mode 才动手。临时 / 无工作区会话是只读会话：桌面控制一律从关开始（用户仍可自己点亮「桌面」）。
-            desktopEnabled: !transient && !noWorkspace && config.defaultDesktopControl === true && deps.desktopInstalled() > 0,
+            // 新会话的桌面控制默认值（设置 → AI → 权限 → 新会话）：默认开启（用户显式关闭后为关），且要求桌面服务器已安装。
+            // AI 仍要 windows_control_mode 才动手。无工作区会话是只读会话：桌面控制一律从关开始（用户仍可自己点亮「桌面」）。
+            desktopEnabled: !noWorkspace && config.defaultDesktopControl === true && deps.desktopInstalled() > 0,
             round: 0,
             todos: [],
             reminders: [],

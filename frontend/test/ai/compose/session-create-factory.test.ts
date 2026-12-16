@@ -8,7 +8,11 @@
 // 与 deps-contract 的分工：那个守卫管「必填键有没有给全」，本文件管「给了之后真的调到」。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {createSessionCreateDomain} from '../../../src/ai/compose/session-create-factory.ts';
+import {stripTypes} from '../../_helpers/source-normalize.ts';
+
+const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
 /** 造一个会记账的最小宿主：calls 里按顺序记下每个宿主动作。 */
 function makeDomain(overrides: any = {}) {
@@ -59,7 +63,6 @@ function makeDomain(overrides: any = {}) {
             saveConfig: push('saveConfig'),
         },
         nodes: {newMore: null, newBtn: null, moreBtn: null},
-        tempSessionTitle: '临时会话',
         ...overrides.ports,
     };
     return {domain: createSessionCreateDomain(ports), calls, madeSession, currentSession};
@@ -67,30 +70,6 @@ function makeDomain(overrides: any = {}) {
 
 const names = (calls) => calls.map((c) => c.name);
 const argOf = (calls, name) => (calls.find((c) => c.name === name) || {}).args;
-
-test('newTempSession：transient 建会话 + 存草稿 + 不接工作区草稿 + 落盘留痕 + 展开分组', () => {
-    const {domain, calls, madeSession} = makeDomain();
-    domain.newTempSession();
-    assert.deepEqual(argOf(calls, 'createSession'), ['临时会话', {transient: true}]);
-    assert.deepEqual(argOf(calls, 'draftSave'), ['cur'], '切走前先存当前会话的草稿');
-    assert.deepEqual(argOf(calls, 'draftLoad'), [madeSession.id, null], '临时会话不吃工作区草稿');
-    assert.deepEqual(argOf(calls, 'registryAdd'), [madeSession], '加进列表走会话注册表');
-    assert.deepEqual(argOf(calls, 'setActive'), [madeSession.id, 'new-session']);
-    assert.deepEqual(argOf(calls, 'log'), ['ai.session', madeSession.id, {op: 'create', title: '', temp: true}, {actor: 'user', source: 'user'}]);
-    assert.deepEqual(argOf(calls, 'reveal'), [madeSession.id, madeSession], '展开「未关联工作区」分组');
-    assert.ok(names(calls).includes('saveConfig'), 'activeSessionId 立刻落盘，否则被别的工作区带回去');
-    assert.ok(names(calls).includes('persist'));
-    assert.ok(names(calls).includes('discardVirgin'), '离开的空会话要顺手清掉');
-    // 旧意图作废已收进宿主的 setActive 提交口：登记后紧接着提交选择，回调才会看到新会话
-    assert.ok(names(calls).indexOf('registryAdd') < names(calls).indexOf('setActive'));
-});
-
-test('newTempSession：当前已是空临时会话时只复用，不新建', () => {
-    const {domain, calls} = makeDomain({currentSession: {id: 't1', title: '临时会话', temp: true, messages: []}});
-    domain.newTempSession();
-    assert.deepEqual(names(calls), ['clearEdit', 'flash', 'focus']);
-    assert.match(String(argOf(calls, 'flash')), /已复用/);
-});
 
 test('newNoWorkspaceSession：noWorkspace 造会话 + 空标题 + 预取沙盒根', () => {
     const {domain, calls, madeSession} = makeDomain();
@@ -115,13 +94,51 @@ test('showNewSessionMenu：没有宿主菜单时退化成直接新建', () => {
     assert.deepEqual(names(calls), ['newSession']);
 });
 
-test('showNewSessionMenu：三项入口都在（常规 / 临时 / 沙盒）', () => {
+test('showNewSessionMenu：两项入口都在（常规 / 沙盒），临时会话入口已移除', () => {
     const anchor = {getBoundingClientRect: () => ({left: 10, bottom: 20})};
     const {domain, calls} = makeDomain({ports: {nodes: {newMore: anchor, newBtn: null, moreBtn: null}}});
     domain.showNewSessionMenu();
     const items = argOf(calls, 'contextMenu')[0];
-    assert.deepEqual(items.map((item) => item.label), ['新建会话', '新建临时会话', '新建会话沙盒']);
+    assert.deepEqual(items.map((item) => item.label), ['新建会话', '新建会话沙盒']);
     assert.ok(items.every((item) => item.icon && !item.svg), '图标只给键名（icon-guard 规则）');
+});
+
+test('侧栏「新建会话」按钮最右边有「⋯」分体按钮，且排在「自动化」之前', () => {
+    const html = read('../../../index.html');
+    const split = html.indexOf('class="ai-session-action-split"');
+    const main = html.indexOf('id="ai-session-action-new"');
+    const more = html.indexOf('id="ai-session-action-more"');
+    const auto = html.indexOf('id="ai-session-action-auto"');
+    assert.ok(split > 0 && main > split && more > main && auto > more,
+        '结构应为 split > 新建会话 > ⋯ > 自动化');
+    assert.ok(more - main < 900, '「⋯」必须紧跟在新建会话按钮里（同一个分体容器）');
+    const between = html.slice(main, more);
+    assert.ok(between.includes('新建会话'));
+    assert.ok(html.indexOf('</button>', main) < more, '⋯ 必须位于主体按钮之外（不能嵌套 button）');
+});
+
+test('「新建会话」按钮内部右侧有 ⌄（选工作区），且是 span 不是嵌套 button', () => {
+    const html = read('../../../index.html');
+    const main = html.indexOf('id="ai-session-action-new"');
+    const chev = html.indexOf('id="ai-session-action-chev"');
+    const closeMain = html.indexOf('</button>', main);
+    assert.ok(chev > main, '⌄ 必须在主体按钮内');
+    assert.ok(chev < closeMain, '⌄ 必须嵌在主体按钮内部（不是独立胶囊）');
+    const chevTag = html.slice(chev - 60, chev);
+    assert.ok(!/<button[^>]*$/.test(chevTag.replace(/<span[^>]*$/, '')), '⌄ 不能是 button（非法嵌套）');
+    assert.ok(/<span id="ai-session-action-chev"/.test(html), '⌄ 必须是 span');
+});
+
+test('⋯ 按钮绑定 showNewSessionMenu，菜单不再给出临时会话入口', () => {
+    const panel = stripTypes(read('../../../src/ai/ai-panel.ts'));
+    assert.match(panel, /const sessionActionNewMoreBtn = document\.getElementById\('ai-session-action-more'\);/);
+    const chrome = read('../../../src/ai/panel/ai-panel-chrome-bindings.ts');
+    assert.match(chrome, /if \(nodes\.sessionActionNewMoreBtn\) \{\s*\n\s*nodes\.sessionActionNewMoreBtn\.addEventListener\('click', \(\) => \{\s*\n\s*deps\.ensureOpen\(\);\s*\n\s*deps\.sessionActions\.showMenu\(\);/);
+    const create = read('../../../src/ai/compose/session-create-factory.ts');
+    assert.match(create, /label: '新建会话'/);
+    assert.match(create, /label: '新建会话沙盒'/);
+    assert.doesNotMatch(create, /新建临时会话/);
+    assert.doesNotMatch(panel, /新建临时会话/);
 });
 
 test('requestNewSession：有根就建常规会话，没根就建沙盒', () => {

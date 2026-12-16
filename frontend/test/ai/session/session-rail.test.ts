@@ -98,17 +98,17 @@ test('railTicks：插话项保留 steer 标记', () => {
     assert.deepEqual(ticks.map((t) => t.steer), [false, true]);
 });
 
-test('nextRailScroll：小滚轮逐项滚动并夹在边界内', () => {
-    assert.equal(nextRailScroll(0, 1, 40, 796), 8);
-    assert.equal(nextRailScroll(20, -1, 40, 796), 12);
+test('nextRailScroll：触控板逐像素（含小数），行和页模式按各自单位', () => {
+    assert.equal(nextRailScroll(0, 1, 40, 796), 1);
+    assert.equal(nextRailScroll(20, -0.25, 40, 796), 19.75);
+    assert.equal(nextRailScroll(20, -1, 40, 796, 1), 12);
+    assert.equal(nextRailScroll(20, 3, 40, 796, 2), 140);
     assert.equal(nextRailScroll(0, -100, 40, 796), 0);
     assert.equal(nextRailScroll(740, 100, 40, 796), 756);
-});
-
-test('nextRailScroll：大滚轮按可视高度翻页，不可滚动时保持零', () => {
-    assert.equal(nextRailScroll(20, 120, 40, 796), 140, '120px 滚轮按三个可视高度步进');
-    assert.equal(nextRailScroll(20, -120, 40, 796), 0);
     assert.equal(nextRailScroll(12, 100, 40, 40), 0);
+    let top = 0;
+    for (let i = 0; i < 40; i++) top = nextRailScroll(top, 1, 40, 796);
+    assert.equal(top, 40);
 });
 
 test('railTicks：centerY 可把刻度块的居中基准推下面板级中心', () => {
@@ -134,13 +134,14 @@ test('视觉契约：短横线、即时 tooltip、隐藏滑轨滚动条且固定
     assert.ok(!/rotate\(45deg\)/.test(css.slice(css.indexOf('.ai-rail-tick'), css.indexOf('.ai-resize'))),
         '插话刻度也用横线，不再用菱形');
     assert.match(css, /\.ai-rail-track \{[^}]*overflow-y:\s*scroll;[^}]*scrollbar-width:\s*none/s, '滑轨内容必须可滚动但不显示第二条滚动条');
-    assert.match(css, /\.ai-rail-tick::before \{[^}]*transition:[^}]*width[^}]*\}/s,
-        '聚光灯渐变要有过渡动画');
-    assert.match(css, /\.ai-rail-tick:hover::before,\s*\.ai-rail-tick:focus-visible::before,\s*\.ai-rail-tick-active::before \{\s*width:\s*16px/s,
+    assert.match(css, /\.ai-rail-tick::before \{[^}]*transition:\s*transform[^}]*\}/s,
+        '聚光灯只缩放横线，不逐帧改变布局宽度');
+    assert.match(rail, /node\.setAttribute\('data-tip-scrub', ''\)/);
+    assert.match(css, /\.ai-rail-tick:hover::before,\s*\.ai-rail-tick:focus-visible::before,\s*\.ai-rail-tick-active::before \{\s*transform:\s*scaleX\(calc\(16 \/ 12\)\)/s,
         'hover 项与当前轮同一档突出，不额外加粗');
     assert.match(css, /\.ai-rail-track:hover \.ai-rail-tick-active:not\(:hover\):not\(:focus-visible\)::before/s,
         '鼠标浏览滑轨时当前轮高亮要取消，只留 hover 聚光灯');
-    assert.match(css, /\.ai-rail-track:hover \.ai-rail-tick:hover \+ \.ai-rail-tick::before[^}]*width:\s*14px/s,
+    assert.match(css, /\.ai-rail-track:hover \.ai-rail-tick:hover \+ \.ai-rail-tick::before[^}]*transform:\s*scaleX\(calc\(14 \/ 12\)\)/s,
         'hover 项下一相邻刻度要适度变长');
     assert.match(css, /:has\(\+ \.ai-rail-tick:hover\)::before/s, 'hover 项上一相邻刻度也要适度变长');
     // 相邻项只变长不变亮：规则块里不得出现 background / opacity 提亮

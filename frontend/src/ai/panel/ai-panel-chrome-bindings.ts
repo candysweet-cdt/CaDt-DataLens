@@ -118,7 +118,7 @@ export function createAIPanelChromeBindings(deps: AIPanelChromeBindingsDeps): AI
                 deps.sessionActions.requestNewHere(nodes.sessionActionNewChev);
             });
         }
-        // 右侧「⋯」：其它新建方式（临时会话等）。
+        // 右侧「⋯」：其它新建方式（会话沙盒等）。
         if (nodes.sessionActionNewMoreBtn) {
             nodes.sessionActionNewMoreBtn.addEventListener('click', () => {
                 deps.ensureOpen();

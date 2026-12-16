@@ -17,7 +17,6 @@ import {renderEmptyState} from '../../core/ui/empty-state.ts';
 import {aiTextOf, aiFormatSessionTime, aiFormatBytes, describeAISchedule, AI_SESSION_READ_LIMIT} from '../core/ai-constants.ts';
 import {sessionActivityTs} from './ai-session-store.ts';
 import {planAwaitingUserReply} from '../core/ai-plan-file.ts';
-import {isTransientSession} from './ai-session-scope.ts';
 import {isMultiWorkspace} from '../../core/root-scope.ts';
 import {formatCount} from '../../core/humanize.ts';
 import {isWorkspaceHidden} from './hidden-workspaces.ts';

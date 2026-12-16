@@ -14,7 +14,6 @@
 // 内存正文当成新版写回去。
 
 import {BODY_DERIVED_KEYS} from './ai-session-hydration.ts';
-import {isTransientSession} from './ai-session-scope.ts';
 import {sessionMetaMatches} from '../panel/pure-imports.ts';
 
 // 回退成占位（stub）后不该被磁盘 meta 覆盖的会话内部键：它们描述「已经水合的正文」，
@@ -74,8 +73,7 @@ export function mergeLoadedSessions(memory: Array<Record<string, any>> | null, n
  */
 /**
  * 判断磁盘 meta 列表与内存表是否已经分叉（决定要不要走全量读 + 合并的重路）。
- * B32 自 ai-panel.js 迁出：内存里正文可能领先磁盘，那不算「变了」；临时会话本来就不在
- * 磁盘列表里，也不是「别处删了它」。
+ * B32 自 ai-panel.js 迁出：内存里正文可能领先磁盘，那不算「变了」。
  */
 export function metasDiffer(metas: Array<any>, sessions: Array<any>): boolean {
     const diskIds = new Set<string>();
@@ -87,8 +85,6 @@ export function metasDiffer(metas: Array<any>, sessions: Array<any>): boolean {
     }
     for (const session of sessions) {
         if (diskIds.has(session.id)) continue;
-        // 临时会话本来就不在磁盘列表里（读盘按 meta.temp 滤掉），不是「别处删了它」
-        if (isTransientSession(session)) continue;
         // 磁盘上没有：还没落过盘的新会话不算差异；其余说明别处删了它，得重读
         if (!session._unsaved) return true;
     }

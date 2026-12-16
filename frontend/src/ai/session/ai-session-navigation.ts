@@ -159,6 +159,7 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
         if (deps.ui.viewOf() !== 'session') deps.ui.setPanelView('session');
         // 懒加载会话：正文还没读上来（启动只补了当前会话 + 最近若干条）。先补正文再走切换流程，
         // 界面永远看不到「空对话」；同时避免任何一次写盘把还没读完的历史当成空内容写出去。
+        // 大会话也先完整重放；分页投影不作为可交互会话。
         if (target._stub) {
             const loaded = await hydrateIntent(id, seq, target);
             if (!deps.seq.isCurrent(seq) || 'stale' in loaded) return {outcome: 'stale', id};

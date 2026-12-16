@@ -1,10 +1,11 @@
 // 「过程步骤样式」（aiToolChainStyle: card / quote）的接线护栏。
 //
-// 这个开关没有任何判定逻辑，全部价值都在**接线齐全**上：设置默认值 / 存量归一 / 设置页控件 /
+// 除活动摘要、状态和脱敏标题的行为测试，还要钉住设置接线：设置默认值 / 存量归一 / 设置页控件 /
 // 面板级 class / 分组容器 / 压平豁免名单，掉任何一处都表现为「切了没反应」或「审批卡被压扁」。
 // 行为面（分组与链内挂卡）由 ai-transcript-blocks / ai-transcript-incremental 的测试覆盖，
-// 这里只钉接线与样式入口。
+// 以下同时测试流式、回放共用的摘要投影。
 import test from 'node:test';
+import {hasSensitiveStepArgs, quoteStepOutcome, quoteStepPrimary, quoteStepSummary} from '../../../src/ai/chat/ai-step-trace.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
@@ -128,4 +129,52 @@ test('分组：工具与思考进 .ai-chain，中间回复与提问卡留在链�
     // 最终回答的思考也算一步，必须挂进链里
     assert.match(blocks, /ensureChain\(\)\.appendChild\(deps\.blocks\.thinking\(/,
         '最终回答的思考块没挂进步骤链（会在竖线旁留一张孤卡）');
+});
+
+test('引用块状态：传输结束并不等于执行成功；审批、取消、后台、退出码分别呈现', () => {
+    const state = (extra) => quoteStepOutcome({status: 'done', ...extra}, '完成');
+    assert.deepEqual(state({}), {tone: 'done', label: '完成'});
+    assert.deepEqual(state({approval: {state: 'denied'}}), {tone: 'attention', label: '已拒绝'});
+    assert.equal(state({approval: {state: 'pending'}}).label, '等待审批');
+    assert.equal(state({envAsk: {state: 'pending'}}).label, '等待确认');
+    assert.equal(state({approval: {state: 'cancelled'}}).label, '已取消');
+    assert.equal(state({activityStatus: 'denied'}).label, '已拒绝');
+    assert.equal(state({agent: {state: 'running'}}).tone, 'running');
+    assert.equal(state({gen: {status: 'failed'}}).tone, 'error');
+    assert.equal(state({bg: {state: 'exited', code: 0}}).tone, 'done');
+    assert.equal(state({bg: {state: 'exited', code: 1}}).label, '退出码 1');
+    assert.equal(state({bg: {state: 'exited', code: 'opaque'}}).label, '异常退出');
+    assert.equal(state({interrupted: true, approval: {state: 'approved'}}).label, '中断 · 结果未知');
+});
+
+test('引用块摘要：按工具记录计数；跳过提问和模型消息，失败优先，不读取正文与参数', () => {
+    const item = (name, props = {}) => ({message: {name, role: 'tool', ...props,
+        get arguments() { throw new Error('不应访问原始参数'); },
+        get content() { throw new Error('不应访问内容'); },
+    }});
+    const messages = [item('reader', {role: 'assistant'}), item('ask_user', {ask: {}})];
+    assert.equal(quoteStepSummary(messages), '');
+    messages.push(item('read_file'), item('list_dir'), item('browser_batch'));
+    assert.equal(quoteStepSummary(messages), '查看 2 次 · 浏览器 1 次');
+    assert.equal(quoteStepSummary([...messages, item('plugin__custom')]), '4 次工具调用');
+    assert.equal(quoteStepSummary([...messages, item('run_command', {status: 'error'}),
+        item('write_file', {approval: {state: 'denied'}})]), '5 次调用 · 1 次失败 · 1 次拒绝');
+});
+
+test('引用块缩略标题：不复述脚本、提示词、输入内容、网址参数和未知工具原始参数', () => {
+    assert.equal(hasSensitiveStepArgs('npm run build'), false);
+    assert.equal(hasSensitiveStepArgs('git status --short'), false);
+    assert.equal(hasSensitiveStepArgs('git log https://user:pw@example.com'), true);
+    assert.equal(hasSensitiveStepArgs('test --api-key "a b"'), true);
+    assert.equal(hasSensitiveStepArgs('Authorization: Basic abc'), true);
+    assert.equal(quoteStepPrimary('run_command', 'npm run test --token=private'), 'npm run test');
+    assert.equal(quoteStepPrimary('background_command', 'git status -s'), 'git status');
+    assert.equal(quoteStepPrimary('run_command', 'unknownapp private'), '终端命令');
+    assert.equal(quoteStepPrimary('web_fetch', 'https://a:b@example.com/private?token=1'), 'example.com');
+    assert.equal(quoteStepPrimary('web_fetch', 'file://'), '');
+    assert.equal(quoteStepPrimary('read_file', 'theme.ts'), 'theme.ts');
+    assert.equal(quoteStepPrimary('search_text', 'password=private'), '');
+    for (const name of ['browser_type', 'browser_evaluate', 'generate_image', 'plugin__demo', 'mcp__x', 'custom']) {
+        assert.equal(quoteStepPrimary(name, 'private'), '');
+    }
 });

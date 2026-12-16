@@ -1,6 +1,6 @@
 // session-create-factory.ts：session 域「新建会话」入口族的函数体（组合工厂改造 B15）。
 //
-// 承接 ai-panel.js「会话管理」分节里的六种新建方式：常规（当前根）/ 临时 / 会话沙盒 /
+// 承接 ai-panel.js「会话管理」分节里的新建方式：常规（当前根）/ 会话沙盒 /
 // 指定工作区 / 分组内 / ⌄ 选择器（最近工作区 · 打开文件夹 · 会话沙盒）。它们原本是一组
 // 互相调用的函数声明，散在宿主闭包里；搬进工厂后同一份闭包内互调不再付 deps 键
 // （这正是长尾批唯一能真正压行数的原因，见 compose/README.md）。
@@ -16,11 +16,10 @@
 //      取值），这里只经 `actions.newSession` 调宿主那一份——所以「新建会话」的行为链一个字没变。
 //   ③ `sessionStore.flush()` 的「有就冲、没有就算了」判定留在宿主（端口 storeFlush 里是那段
 //      三元），本文件只当它是「落盘后回调」。
-//   ④ 纯函数直接 import（isTransientSession / isNoWorkspaceSession / aiNormalizePath /
+//   ④ 纯函数直接 import（isNoWorkspaceSession / aiNormalizePath /
 //      aiWorkspaceKey / aiTextOf / isMultiWorkspace / showNewSessionPicker），不占端口键。
 import {
     isNoWorkspaceSession,
-    isTransientSession,
     normalizePath as aiNormalizePath,
     workspaceKey as aiWorkspaceKey,
 } from '../session/ai-session-scope.ts';
@@ -91,12 +90,9 @@ export type SessionCreatePorts = {
         newBtn: any;
         moreBtn: any;
     };
-    /** 临时会话标题（宿主常量 AI_TEMP_SESSION_TITLE）。 */
-    tempSessionTitle: string;
 };
 
 export type SessionCreateDomain = {
-    newTempSession: () => void;
     newNoWorkspaceSession: () => void;
     showNewSessionMenu: () => void;
     newSessionInWorkspace: (group: any) => void;
@@ -132,49 +128,15 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
     const saveConfig = () => ports.actions.saveConfig();
     const groupBridge = {getPanelView: () => ports.view.kind()};
 
-    // 临时会话（侧栏「新建会话」右侧「⋯」→ 新建临时会话）：一次性对话。语义：默认只读、不绑定工作区、不注入 AGENTS.md /
-    // 记忆 / 认知索引等工作区知识；落盘只作留档（meta.temp），重启后启动加载一律滤掉——对用户来说关掉应用就没了。
-    // 不复用空会话、不接管工作区草稿：它就该是一张干净的白纸。
-    function newTempSession(): void {
-        if (groupBridge.getPanelView() !== 'session') setPanelView('session');
-        const current = currentSession();
-        // 当前就是一张没写过的临时会话：直接复用（连点不刷一堆空临时会话）
-        if (isTransientSession(current) && !current.archivedAt && !(current.messages || []).length) {
-            clearPendingEdit();
-            flash('当前临时会话为空，已复用');
-            if (el.input) el.input.focus();
-            return;
-        }
-        saveComposerDraft(current && current.id);
-        // 离开的会话若也是「没写过」的空会话（普通或临时）就顺手删掉，别在列表里留占位；
-        // discardVirginOnLeave 自带 active / 支线 / 运行中守卫，对写过的会话是空操作。
-        discardVirginOnLeave(current);
-        const session = createSessionData(ports.tempSessionTitle, {transient: true});
-        clearPendingEdit();
-        // 同 newSession：setActive 是选择提交口，新建会在这里统一作废在飞的切换意图
-        sessionRegistry.add(session);
-        setActiveSessionId(session.id, 'new-session');
-        // 立刻落盘，理由同 newSession：别的工作区那条老会话不能把面板带回去
-        saveConfig();
-        // 不接工作区草稿（第二个参数传 null 跳过「空会话接工作区草稿」分支）
-        loadComposerDraft(session.id, null);
-        persistSessions();
-        logActivity('ai.session', session.id, {op: 'create', title: session.title || '', temp: true}, {actor: 'user', source: 'user'});
-        // 临时会话归「未关联工作区」分组：展开并滚到可见，否则点完看不到它
-        revealSession(session.id, session);
-        syncActiveSessionUI();
-        if (el.input) el.input.focus();
-    }
-
     // 会话沙盒（侧栏「新建会话」右侧「⋯」→ 新建会话沙盒）：持久会话。语义：不绑定工作区，根是应用数据下的会话沙盒目录
     // （批次 F4 的 backing workspace）；不注入 AGENTS.md / 记忆 / 认知索引等工作区知识，默认只读（用户可自行提权）。
-    // 与临时会话的区别：标题正常生成、不显示「临时」徽标、重启后仍留在会话列表里。
+    // 标题正常生成、重启后仍留在会话列表里。
     function newNoWorkspaceSession(): void {
         if (groupBridge.getPanelView() !== 'session') setPanelView('session');
         const current = currentSession();
         // 当前就是一张没写过的会话沙盒：直接复用（连点不刷一堆空会话）。
         // 排除 _stub：会话沙盒持久保留，重启后会被懒加载成占位（messages 空但正文未读），
-        // 复用它会提示「已复用」却不新建——临时会话读盘被滤、永不成为 _stub，没有这个问题。
+        // 复用它会提示「已复用」却不新建。
         if (isNoWorkspaceSession(current) && !current._stub && !current.archivedAt && !(current.messages || []).length) {
             clearPendingEdit();
             flash('当前会话沙盒为空，已复用');
@@ -203,7 +165,7 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
         if (el.input) el.input.focus();
     }
 
-    // 侧栏「新建会话」右侧的「⋯」：新建方式的菜单（常规 / 临时 / 会话沙盒）
+    // 侧栏「新建会话」右侧的「⋯」：新建方式的菜单（常规 / 会话沙盒）
     function showNewSessionMenu(): void {
         if (!ports.showContextMenu) {
             newSession();
@@ -214,7 +176,6 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
         const rect = anchor.getBoundingClientRect();
         ports.showContextMenu([
             {label: '新建会话', icon: 'plus', description: '绑定当前工作区，权限取「新会话默认读写权限」', action: () => { ensureOpen(); requestNewSession(); }},
-            {label: '新建临时会话', icon: 'clock', description: '只读 · 不绑工作区 · 不注入 AGENTS.md 与记忆，关闭应用后不再显示', action: () => { ensureOpen(); newTempSession(); }},
             {label: '新建会话沙盒', icon: 'circle', description: '不绑工作区 · 根是应用数据下的会话沙盒 · 不注入 AGENTS.md 与记忆，重启后仍保留在会话列表', action: () => { ensureOpen(); newNoWorkspaceSession(); }},
         ], rect.left - 120, rect.bottom + 4);
     }
@@ -340,7 +301,6 @@ export function createSessionCreateDomain(ports: SessionCreatePorts): SessionCre
     }
 
     return {
-        newTempSession,
         newNoWorkspaceSession,
         showNewSessionMenu,
         newSessionInWorkspace,

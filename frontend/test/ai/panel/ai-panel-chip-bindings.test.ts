@@ -1,9 +1,8 @@
-// ai-panel-chip-bindings.test.ts —— 头顶气片（放大镜 / 更多 / 附件 / 权限 / 桌面 / 计划 / 模型 / 压缩 / 取消归档）。
+// ai-panel-chip-bindings.test.ts —— 头顶气片（更多 / 附件 / 权限 / 桌面 / 计划 / 模型 / 压缩 / 取消归档）。
 //
-// 从 bindPanelInteractions 中段搬出（12 条绑定）。
-// 断言重点是两条容易在搬家途中被"顺手改掉"的语义：
-//   ① 放大镜先 ensureOpen 再交给宿主开全局搜索，且宿主没注入时不许炸；
-//   ② 取消归档只在当前会话确实归档时才动（否则会在普通会话上误触发一次落盘）。
+// 从 bindPanelInteractions 中段搬出。
+// 断言重点是容易在搬家途中被"顺手改掉"的语义：
+//   取消归档只在当前会话确实归档时才动（否则会在普通会话上误触发一次落盘）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -23,7 +22,6 @@ function fakeEl(extra = {}) {
 function makeEnv(over: any = {}) {
     const calls = [];
     const el = {
-        headSearch: fakeEl(),
         moreBtn: fakeEl(),
         attachBtn: fakeEl(),
         permission: fakeEl(),
@@ -39,7 +37,6 @@ function makeEnv(over: any = {}) {
         el,
         sessionMoreBtn: fakeEl(),
         ensureOpen: () => calls.push('ensureOpen'),
-        onHeadSearch: over.noHeadSearch ? undefined : () => calls.push('headSearch'),
         showMoreMenu: () => calls.push('moreMenu'),
         showAttachMenu: () => calls.push('attachMenu'),
         showPermissionMenu: () => calls.push('permissionMenu'),
@@ -60,18 +57,6 @@ function makeEnv(over: any = {}) {
     createAIPanelChipBindings(deps).bind();
     return {calls, el, deps};
 }
-
-test('放大镜：先开面板再交宿主开全局搜索', () => {
-    const {calls, el} = makeEnv();
-    el.headSearch.fire('click');
-    assert.deepEqual(calls, ['ensureOpen', 'headSearch']);
-});
-
-test('放大镜：宿主没注入 onHeadSearch 时只开面板、不报错', () => {
-    const {calls, el} = makeEnv({noHeadSearch: true});
-    assert.doesNotThrow(() => el.headSearch.fire('click'));
-    assert.deepEqual(calls, ['ensureOpen']);
-});
 
 test('各气片各自转调（标题胶囊开标签页、跑马灯立即收回）', () => {
     const {calls, el} = makeEnv();
@@ -133,4 +118,16 @@ test('节点缺失时静默（不同窗口形态下这些气片可能不存在�
     };
     assert.doesNotThrow(() => createAIPanelChipBindings(deps).bind());
     assert.deepEqual(calls, []);
+});
+
+test('展开编辑按钮挂真实 SVG，按下不抢焦点，点击打开一次', () => {
+    const expandBtn = Object.assign(fakeEl(), {innerHTML: ''});
+    let opened = 0;
+    makeEnv({deps: {el: {expandBtn}, openExpandEditor: () => opened++}});
+    assert.match(expandBtn.innerHTML, /<svg[^>]*aria-hidden="true"[^>]*>.*<path/);
+    let prevented = false;
+    expandBtn.fire('mousedown', {preventDefault: () => { prevented = true; }});
+    expandBtn.fire('click');
+    assert.equal(prevented, true);
+    assert.equal(opened, 1);
 });

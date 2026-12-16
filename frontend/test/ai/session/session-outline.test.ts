@@ -326,3 +326,125 @@ test('截断后 summary 仍按原始 index 取值，不随 items 切片错配', 
     const out = buildSessionOutlineItems(messages, {max: 2});
     assert.deepEqual(out.items.map((item) => item.summary), ['回复 3', '回复 4']);
 });
+
+test('长会话滚动复用索引、按 DOM 顺序二分；重绘与切换后立即使用新索引', () => {
+    const original = globalThis.requestAnimationFrame;
+    let pending: FrameRequestCallback | undefined;
+    globalThis.requestAnimationFrame = fn => {
+        assert.equal(pending, undefined, '同一帧不得重复排队');
+        pending = fn;
+        return 1;
+    };
+    let reads = 0, probes = 0, active = -1;
+    let id = 'a', scroll = 0;
+    const records = Array.from({length: 400}, (_, index) => ({
+        role: 'user', get content() { reads++; return '消息 ' + index; },
+    }));
+    const row = (idx: number, order: number) => ({
+        dataset: {aiIdx: String(idx)},
+        getBoundingClientRect() {
+            probes++;
+            return {height: 20, width: 10, bottom: (order + 1) * 20 - scroll};
+        },
+    });
+    let rows = records.map((_, i) => row(i, i));
+    const messages = {
+        getBoundingClientRect: () => ({top: 0}),
+        querySelectorAll: () => rows,
+    } as unknown as HTMLElement;
+    const ctl = createSessionOutlineController({
+        el: {messages}, currentSession: () => ({id, messages: id === 'a' ? records : records.slice(0, 1)}),
+        renderWindowState: () => ({start: 0, len: records.length}), renderWindows: new Map(),
+        renderMessages() {}, onActiveChange: i => { active = i; },
+    });
+    function sync() {
+        ctl.scheduleSync();
+        ctl.scheduleSync();
+        const fn = pending;
+        pending = undefined;
+        assert.ok(fn);
+        fn(0);
+    }
+    try {
+        ctl.snapshot();
+        reads = 0;
+        for (const index of [0, 1, 27, 290, 399]) {
+            scroll = index * 20;
+            probes = 0;
+            sync();
+            assert.equal(active, index);
+            assert.ok(probes <= 9);
+        }
+        assert.equal(reads, 0, '滚动不应再次解析正文');
+        scroll = 20;
+        rows = [row(220, 0), row(82, 1), row(0, 2)];
+        sync();
+        assert.equal(active, 82, '重新挂载的非递增索引按 DOM 顺序判定');
+        id = 'b';
+        sync();
+        assert.equal(active, 0, '只保留当前会话可定位的消息');
+        assert.ok(reads > 0);
+    } finally {
+        ctl.dispose();
+        if (original) globalThis.requestAnimationFrame = original;
+        else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
+    }
+});
+
+test('跳到未挂载首轮后保持第 0 轮高亮；减少动态效果时直接居中，主动滚动即释放', () => {
+    const raf = globalThis.requestAnimationFrame;
+    const match = globalThis.matchMedia;
+    let frame: FrameRequestCallback | undefined;
+    globalThis.requestAnimationFrame = fn => {frame = fn; return 1;};
+    globalThis.matchMedia = (query => ({matches: query.includes('prefers-reduced-motion')})) as typeof matchMedia;
+    const host = new EventTarget();
+    let active = -1, renders = 0;
+    const state = {start: 5, len: 6};
+    const target = {
+        isConnected: true,
+        getBoundingClientRect: () => ({top: 45, height: 10}),
+        classList: {remove() {}, add() {}},
+        scrollIntoView(args: ScrollIntoViewOptions) {
+            assert.deepEqual(args, {behavior: 'instant', block: 'center'});
+        },
+    };
+    const messages = Object.assign(host, {
+        clientHeight: 100, getBoundingClientRect: () => ({top: 0}),
+        querySelector: () => state.start === 0 ? target : null,
+        querySelectorAll: () => [{dataset: {aiIdx: '2'}}],
+    }) as unknown as HTMLElement;
+    const ctl = createSessionOutlineController({
+        el: {messages},
+        currentSession: () => ({id: 'lazy', messages: Array(6).fill({role: 'user', content: '消息'})}),
+        renderWindowState: () => state, renderWindows: new Map(),
+        renderMessages() { renders++; }, onActiveChange(i) {active = i;},
+    });
+    try {
+        ctl.snapshot();
+        assert.equal(ctl.jumpTo(0), true);
+        assert.equal(renders, 1);
+        ctl.scheduleSync();
+        frame?.(0);
+        assert.equal(active, 0);
+        host.dispatchEvent(new Event('wheel'));
+        ctl.scheduleSync();
+        frame?.(1);
+        assert.equal(active, 2);
+    } finally {
+        ctl.dispose();
+        if (raf) globalThis.requestAnimationFrame = raf;
+        else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
+        if (match) globalThis.matchMedia = match;
+        else Reflect.deleteProperty(globalThis, 'matchMedia');
+    }
+});
+
+test('长正文预览先压空白再截断，不能漏掉长空白后的字或误加省略号', () => {
+    const gap = ' \t\n'.repeat(2400);
+    for (const raw of [gap, '首词' + gap + '末词', '甲'.repeat(160) + gap, '甲'.repeat(160) + gap + '乙',
+        '甲'.repeat(158) + gap + '末词', '开头 ' + '长文'.repeat(10000)]) {
+        const normalized = raw.replace(/\s+/g, ' ').trim();
+        const expected = normalized.length > 160 ? normalized.slice(0, 160) + '…' : normalized;
+        assert.equal(assistantPreviewAfter([{role: 'user'}, {role: 'assistant', content: raw}], 0), expected);
+    }
+});

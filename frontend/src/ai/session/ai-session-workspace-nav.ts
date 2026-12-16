@@ -9,9 +9,9 @@
 //   · revealActive           让当前会话在列表里可见（切模式后排序变了）
 //
 // 两条跨入口共用的语义在这里收口：
-//   ① 候选池谓词 `eligible`（isWorkspaceEligibleSession：**排归档、排支线、排临时/沙盒**）——
+//   ① 候选池谓词 `eligible`（isWorkspaceEligibleSession：**排归档、排支线、排无工作区/沙盒**）——
 //     switchToWorkspace 与 restoreActive 曾各写一套条件，各漏一截（一处漏归档与支线、
-//     一处漏临时/沙盒）。同一语义两套条件，漏的那一侧就是静默错误。
+//     一处漏无工作区/沙盒）。同一语义两套条件，漏的那一侧就是静默错误。
 //   ② 排序口径：都取「最近活动」（updatedAt 降序），与列表排序同源。
 //
 // 切换本体仍走 session/ai-session-navigation.ts 的 switchTo（切会话的唯一写入口），
@@ -109,8 +109,8 @@ export function createAISessionWorkspaceNav(deps: AISessionWorkspaceNavDeps) {
     function switchToWorkspace(path: any): boolean {
         const key = aiWorkspaceKey(aiTextOf(path));
         if (!key) return false;
-        // 用统一的候选池谓词：**排归档、排支线、排临时/沙盒**。早先这里只排了 transient/noWorkspace
-        // （且因为 workspace 恒空，那两句本来就是冗余的），漏了归档与支线——可能切到一条已归档的
+        // 用统一的候选池谓词：**排归档、排支线、排无工作区/沙盒**。早先这里只排了
+        // noWorkspace（且因为 workspace 恒空，那句本来就是冗余的），漏了归档与支线——可能切到一条已归档的
         // 会话，或切到支线（支线有独立标签页承载，不该当主会话）。
         const pool = (deps.sessions.list() || []).filter((s: any) =>
             isWorkspaceEligibleSession(s) && aiWorkspaceKey(deps.workspacePath(s)) === key);
@@ -152,7 +152,7 @@ export function createAISessionWorkspaceNav(deps: AISessionWorkspaceNavDeps) {
         const sid = String(id || '');
         if (!sid) return false;
         const sess = (deps.sessions.list() || []).find((s: any) => s.id === sid);
-        // 与「切换到此工作区」共用同一个候选池谓词。早先这里排了归档与支线、漏了临时/沙盒，
+        // 与「切换到此工作区」共用同一个候选池谓词。早先这里排了归档与支线、漏了无工作区/沙盒，
         // 两处条件各缺一截（同一语义两套条件正是「判定散落」的典型——漏的那一侧就是静默错误）。
         if (!sess || !isWorkspaceEligibleSession(sess)) return false;
         if (!deps.isMultiWorkspace()) {

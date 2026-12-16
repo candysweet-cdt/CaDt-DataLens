@@ -11,7 +11,7 @@ import {isReadableImagePath} from '../tools/ai-image-encode.ts';
 import {isReadableVideoPath} from './ai-constants.ts';
 import {wrapTurnReminder} from '../chat/ai-turn-reminder.ts';
 import {cognitionRulesText} from '../settings/ai-cognition.ts';
-import {isTransientSession, isNoWorkspaceSession, isUnboundSession} from '../session/ai-session-scope.ts';
+import {isNoWorkspaceSession} from '../session/ai-session-scope.ts';
 // 路径归属判定与 aiPathInside 同口径（大小写不敏感、只认完整目录段）——<workspace_context>
 // 按工作区分层渲染时用它把「本会话根下」与「其它工作区」分开，不另写一份比较。
 import {readRootCovers} from '../security/ai-read-roots.ts';
@@ -114,7 +114,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
             aiTextOf(session && session.id), aiTextOf(session && session.sideOf),
             aiTextOf(session && session.scope), !!(session && session.planMode),
             !!(session && session.worktree && session.worktree.name),
-            isUnboundSession(session), isTransientSession(session), isNoWorkspaceSession(session),
+            isNoWorkspaceSession(session),
             sessionRoot(session),
         ]);
         // 预算是数值项（上面的 flags 只映射布尔开关），必须单列进 digest：调大 / 调小时稳定区要重算。
@@ -176,13 +176,15 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
                 ...(planMode ? [] : [
                     '- Before modifying a file, read it with read_file; never construct oldString from memory.',
                     '- Tools starting with mcp__ come from third-party MCP servers the user configured: their arguments are sent to that server. Never put keys, tokens, or sensitive text in them.',
-                    '- edit_file requires oldString copied verbatim and matching exactly once. On multiple matches, extend the context to make it unique; on no match, re-read the file.',
+                    '- edit_file requires oldString copied verbatim and matching exactly once. On multiple matches, extend the context to make it unique; on no match, re-read the file. If exact matching fails, conservative quote/whitespace normalization is retried (still unique-only) and the result notes when it matched that way — verify the change when it does.',
+                    '- Several changes to one file, or edits to several files: emit the edit_file calls together in ONE response instead of serializing them across turns. Calls to the same file apply in order; edits to different files may run concurrently.',
                     '- Never modify version-control internals such as .git.',
                     '- ' + WORKTREE_RULE_TEXT + ' call worktree_manage(action=create) first, then write every file change under the prefix given in the <worktree> block; do not edit the main root directly. Do not create one when the user is only discussing the worktree plan document.',
                     '- run_command / background_command run in this machine\'s Git Bash by default. When you need PowerShell syntax (cmdlets, $variables, $_), pass shell="pwsh" (or "powershell") and write the PowerShell statement directly in command — do not wrap it as powershell -Command "…": bash expands double-quoted $variables first, so they become empty strings (symptoms: non-zero exit code, or a stderr fragment with the variable eaten). shell="cmd" likewise takes the raw cmd command. A command given an explicit shell is approved as a script: destructive traits (delete / write files / iex / change services) ask once; read-only scripts go to the classifier under auto-approve.',
                 ]),
                 '- For multi-step work, plan with todo_write and update it as each step completes (todo_write is this session\'s todo list; the user\'s 「快捷便签」 panel is a different memo panel — record notes and status changes there via app_control memo actions, never put the execution plan in the memo panel).',
                 ...(planMode ? [] : ['- To operate **another application** (click / type / read its UI), use desktop control: call windows_control_mode(action=enter) first; if it reports the session is not enabled, request it with app_control request_desktop_control. **Never simulate mouse or keyboard with run_command PowerShell / Add-Type / SendKeys / user32** — that bypasses the visible control notice and its approval flow, and counts as evading authorization. This app\'s own UI uses app_control; web pages use the embedded browser tools.']),
+                ...(planMode ? [] : ['- If desktop control has been stopped (Ctrl+Alt+F10 emergency stop or the desktop worker exited: the mcp__windows__ tools disappear), stop all desktop actions and never replay anything; report progress and which results are unknown, wait for the user to confirm, then call app_control desktop_worker {action:"restart"} to restart the worker, re-enter with windows_control_mode(action=enter), and re-observe the screen first.']),
                 ...(full && !planMode ? ['- Under full access there is no approval safety net (terminal commands included): explain destructive operations before running them.'] : []),
                 ...(!full && !planMode ? ['- When the user declines a write, adjust the approach to their intent; do not resend the same change.'] : []),
             ] : []),
@@ -286,11 +288,11 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
     // 以 <system-reminder> 前缀落盘——系统提示词因此完全稳定、历史追加式增长，服务商前缀缓存
     // 才能整段命中；块内容在起轮时冻结一份（与旧 baseSystemPrompt 快照同等新鲜度）。
     // 同步实现（数据全在内存里），起轮路径可在落盘前调用；无任何子块时返回空串（不生成空包装）。
-    function turnContextBundle(session: any, attachmentList: any) {
+    function turnContextBundle(session: any, attachmentList: any, light = '') {
         const blocks: any[] = [];
-        // 临时 / 无工作区会话不注入工作区知识（活动文件 / 已打开文件 / 认知索引卷 / 维护提醒）：
-        // 它们都是「没绑工作区」的会话，只带会话自身的清单、提醒、计划状态与附件。
-        const transient = isUnboundSession(session);
+        // 会话沙盒不注入工作区知识（活动文件 / 已打开文件 / 认知索引卷 / 维护提醒）：
+        // 它不绑工作区，只带会话自身的清单、提醒、计划状态与附件。
+        const unbound = isNoWorkspaceSession(session);
         const meta: Record<string, any> = {
             workspace: {loaded: false, files: 0},
             attachments: {count: 0, chars: 0},
@@ -359,7 +361,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         }
 
         // 工作区状态（活动文件 / 光标 / 选区 / 可见范围 / 已打开文件）
-        if (!transient) {
+        if (!unbound) {
             const context = ctx.getWorkspaceContext() || {};
             const root = sessionRoot(session) || '';
             const contextParts: any[] = [];
@@ -457,6 +459,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
                 meta.workspace = {loaded: true, files: injectedFiles, views: injectedViews};
                 if (otherFiles) meta.workspace.otherFiles = otherFiles;
             }
+            if (light) blocks.push(light);
         }
 
         if (attachmentList && attachmentList.length) {
@@ -473,7 +476,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         // 认知索引（可选启用，默认关）：overview 每会话注入一次（压缩裁掉历史块后重注是预期
         // 恢复行为）+ 维护提醒。缓存由 prefetchTurnCache 在起轮前刷新，这里只同步消费缓存、
         // 不自己调后端（§5.3 注入落点约束：卷是可变内容，进系统提示词稳定区会击穿前缀缓存）。
-        if (!transient && typeof ctx.cognitionTurnBlocks === 'function') {
+        if (!unbound && typeof ctx.cognitionTurnBlocks === 'function') {
             const cog = ctx.cognitionTurnBlocks(session);
             if (cog && cog.index) {
                 blocks.push(cog.index);
@@ -524,11 +527,9 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
     async function assembleSystemContext(session: any, attachmentList: any) {
         const base = ctx.effectiveSystemPrompt(session);
         const parts = [base];
-        // 临时 / 无工作区会话：不注入工作区知识——AGENTS.md、记忆、认知索引守则一律跳过。
+        // 会话沙盒：不注入工作区知识——AGENTS.md、记忆、认知索引守则一律跳过。
         // 身份 / 人设 / 偏好 / 技能 / 环境变量是应用级能力，照旧保留。
-        const transient = isUnboundSession(session);
-        const transientOnly = isTransientSession(session);
-        const noWorkspaceOnly = isNoWorkspaceSession(session);
+        const unbound = isNoWorkspaceSession(session);
         const meta: Record<string, any> = {
             agents: {loaded: false, chars: 0, path: ''},
             memory: {loaded: false, chars: 0, path: '', mode: ''},
@@ -543,17 +544,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
 
         // 定性块：紧跟 base——它是「这次对话是什么」的前提，先说清才不会让模型拿默认的
         // 工作区假设去解释后面的一切（没注入 AGENTS.md / 记忆 / 认知索引，也没有工作区归属）。
-        // 临时会话与无工作区会话文案分开：后者是持久会话，绝不能说「关闭应用后消失」。
-        if (transientOnly) {
-            parts.push([
-                '<transient_session>',
-                '这是一条临时会话：默认只读、不绑定工作区；没有注入 AGENTS.md、记忆、认知索引等工作区知识。',
-                '不要假定工作区上下文（用户说的「这个文件 / 这里」需要先问清路径）；文件与命令类工具按只读权限判定。',
-                '临时会话只在本次运行内可见：磁盘仅作留档，关闭应用后不再出现在会话列表里。',
-                '</transient_session>',
-            ].join('\n'));
-            meta.transient = {workspace: '', scope: aiTextOf(session && session.scope)};
-        } else if (noWorkspaceOnly) {
+        if (unbound) {
             parts.push([
                 '<no_workspace_session>',
                 '这是一条不绑定工作区的持久会话：它的根是应用数据下的「会话沙盒」目录（相对路径落在沙盒里，是会话自己的草稿区，不是用户的项目）；' +
@@ -604,7 +595,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
             };
         }
 
-        if (!transient && ctx.settings.aiInjectAgentsMd !== false) {
+        if (!unbound && ctx.settings.aiInjectAgentsMd !== false) {
             // 项目根跟会话走：多工作区下 A 会话不该读到 B 仓库的 AGENTS.md
             //（aiProjectRoot 批次 E 起接受可选 session；旧宿主零参签名忽略多余实参 = 旧行为）
             const project = ctx.aiProjectRoot(session);
@@ -627,7 +618,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
             }
         }
 
-        if (!transient && ctx.settings.aiInjectMemory !== false) {
+        if (!unbound && ctx.settings.aiInjectMemory !== false) {
             try {
                 const mem = await ctx.resolveMemoryDir(session);
                 const memPath = mem.mode === 'workspace' ? ctx.aiDisplayPath(mem.dir, sessionRoot(session)) : '(app data)/ai-memory';
@@ -748,8 +739,8 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         if (rules) parts.push(rules);
         // 认知索引守则（两态固定文案，属稳定区——变的是卷不是守则，§5.4）：存在性判断交给
         // 动态块（<cognition_index> 只在有卷时出现），这里只描述「有索引怎么做 / 没有怎么开」。
-        // 临时会话不注入（没有工作区归属，卷本身也读不到）。
-        if (!transient && typeof ctx.cognitionEnabled === 'function') {
+        // 会话沙盒不注入（没有工作区归属，卷本身也读不到）。
+        if (!unbound && typeof ctx.cognitionEnabled === 'function') {
             parts.push(cognitionRulesText(ctx.cognitionEnabled()));
         }
         parts.push(outputLanguageRuleText());

@@ -146,6 +146,7 @@ export type ChatPorts = {
     /** 会话生命周期与通知。 */
     session: {
         ensureSessionLoaded: (session: any) => any;
+        renderPagedHistory?: Parameters<typeof createAITranscriptView>[0]['renderPagedHistory'];
         touchHydrated: (id: string) => void;
         isSessionBusy: (sessionId: string) => boolean;
         persistSessions: () => void;
@@ -395,6 +396,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         snapshotInlineEdit: ports.inlineEdit.snapshotInlineEdit,
         restoreInlineEdit: ports.inlineEdit.restoreInlineEdit,
         ensureSessionLoaded: ports.session.ensureSessionLoaded,
+        renderPagedHistory: ports.session.renderPagedHistory,
         touchHydrated: ports.session.touchHydrated,
         personaText: ports.ui.personaText,
         resetSlash: ports.ui.resetSlash,
@@ -974,6 +976,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         think.classList.toggle('collapsed', collapsed);
         const key = think.dataset.thinkKey;
         if (key) ports.thinkingFold.set(key, collapsed);
+        delete think.dataset.stepDefault; // 显式偏好优先于后续的样式切换
         // 可访问性：卡头是原生 button，展开态同步给 aria-expanded（主消息区与过程思考块共用本函数）。
         const head = think.querySelector('.ai-think-head');
         if (head) head.setAttribute('aria-expanded', String(!collapsed));
@@ -1002,6 +1005,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
             : processThinkingDefaultCollapsed(ports.settings.aiAlwaysCollapse === true,
                 ports.settings.aiToolChainStyle === 'quote');
         if (collapsed) think.classList.add('collapsed');
+        if (storedThink === undefined) think.dataset.stepDefault = ports.settings.aiAlwaysCollapse ? 'closed' : 'open';
         const head = document.createElement('button');
         head.type = 'button';
         head.className = 'ai-think-head';

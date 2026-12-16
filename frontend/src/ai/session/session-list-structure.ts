@@ -64,8 +64,6 @@ export type ItemTokenInput = {
     archived: boolean;
     /** 支线且母会话仍存在（`.ai-session-branch` + 「支线」徽标）。 */
     sideBadge: boolean;
-    /** 临时会话（「临时」徽标）。 */
-    transient: boolean;
     /** 超限会话（「超限」徽标）。 */
     overLimit: boolean;
     /** 绑定该会话的定时任务 id（数量与「定时 N」文案同源）。 */
@@ -109,7 +107,6 @@ export function itemStructureToken(input: ItemTokenInput): string {
     if (input.pinned) parts.push('pin');
     if (input.archived) parts.push('arch');
     if (input.sideBadge) parts.push('side');
-    if (input.transient) parts.push('temp');
     if (input.overLimit) parts.push('over');
     if (input.schedIds.length) parts.push('sched' + input.schedIds.length);
     if (input.orchParent) {

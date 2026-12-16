@@ -88,7 +88,7 @@ import {createAISkillScan} from './skills/ai-skill-scan.ts';
 import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady} from './session/ai-session-list-state.ts';
 import {buildGuardNotice, WIPEGUARD_AI_ACTIVE_MS} from './security/ai-wipeguard.ts';
 import {registerAgentRun, unregisterAgentRun, agentRunDenial, agentRunTurnState, agentTurnBaseline} from './session/ai-agent-run-guard.ts';
-import {activeSessionKey, activeIdAfterConfigReload, isTransientSession, isNoWorkspaceSession, isUnboundSession, AI_TEMP_SESSION_TITLE, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn} from './session/ai-session-scope.ts';
+import {activeSessionKey, activeIdAfterConfigReload, isNoWorkspaceSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn} from './session/ai-session-scope.ts';
 
 import {createAIContextBudget} from './chat/ai-context-budget.ts';
 
@@ -560,7 +560,7 @@ export function createAIPanel(options: AIPanelOptions) {
 
     const sessionListEl = document.getElementById('ai-session-list');
     // 会话侧栏顶部操作区（标题栏的 [+] 已并入）： 主体 = 直接在**当前根**新建；
-    // 内部 ⌄ = 选工作区新建（最近工作区 / 打开文件夹 / 会话沙盒）； 右侧「⋯」= 其它新建方式（临时会话等）
+    // 内部 ⌄ = 选工作区新建（最近工作区 / 打开文件夹 / 会话沙盒）； 右侧「⋯」= 其它新建方式
     const sessionActionNewBtn = document.getElementById('ai-session-action-new');
     const sessionActionNewChev = document.getElementById('ai-session-action-chev');
     const sessionActionNewMoreBtn = document.getElementById('ai-session-action-more');
@@ -855,8 +855,8 @@ export function createAIPanel(options: AIPanelOptions) {
     });
 
 
-    // 新会话的数据形状与模型继承归 session/ai-session-new-data.ts（B40）：临时 / 无工作区 /
-    // 多工作区不猜根 / 桌面默认这四条规则第一次能在 node 里跑。下面两个同名函数是提升转发
+    // 新会话的数据形状与模型继承归 session/ai-session-new-data.ts（B40）：会话沙盒只读 /
+    // 多工作区不猜根 / 桌面默认这几条规则第一次能在 node 里跑。下面两个同名函数是提升转发
     // （端口在更早或更晚的字面量里按名取值，改成 const 解构会撞 TDZ）。
     const sessionNewData = createAISessionNewData({
         config: () => config,
@@ -878,7 +878,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // 分组里看不到它（实测两次回归：ai_new_session 后台新建、归档/删除最后一条会话后的兜底新建）。
     function makeSessionWithRoot(title?: any, sessionOpts?: any, baseSession?: any) {
         const session = createSessionData(title, sessionOpts);
-        if (isUnboundSession(session) || sessionWorkspacePath(session)) return session;
+        if (isNoWorkspaceSession(session) || sessionWorkspacePath(session)) return session;
         const ws = sessionWorkspacePath(baseSession) || viewRoot();
         if (ws) session.workspace = ws;
         return session;
@@ -1761,7 +1761,6 @@ export function createAIPanel(options: AIPanelOptions) {
         const rect = sessionMoreBtn.getBoundingClientRect();
         showContextMenu([
             {label: '新建会话', icon: 'plus', action: () => { ensureOpen(); requestNewSession(); }},
-            {label: '新建临时会话', icon: 'clock', action: () => { ensureOpen(); newTempSession(); }},
             {label: '新建会话沙盒', icon: 'circle', action: () => { ensureOpen(); newNoWorkspaceSession(); }},
             {sep: true},
             {label: '自动化（定时任务）', icon: 'lifecycle', action: () => { ensureOpen(); openSchedulesPage(); }},
@@ -3522,7 +3521,8 @@ export function createAIPanel(options: AIPanelOptions) {
             followingId: session => accountGroupMod.followingGroup(session),
         },
         prompt: {
-            assemble: assembleSystemContext, turnBundle: (x, a) => systemCtxMod.turnContextBundle(x, a),
+            assemble: assembleSystemContext, turnBundle: (x, a, light) => systemCtxMod.turnContextBundle(x, a, light),
+            lightWindows: x => toolsFunctions.lightWindows.snapshot(x, settings),
             remember: (id, b) => promptSvc.remember(id, b), prefetch: x => cognitionMod.prefetchTurnCache(x),
             // 预算预检读缓存，避免为估算再组装一次系统提示词。
             cachedText: id => promptSvc.textOf(id),
@@ -4143,10 +4143,8 @@ export function createAIPanel(options: AIPanelOptions) {
             saveConfig: () => cfgWriter.save(),
         },
         nodes: {newMore: sessionActionNewMoreBtn, newBtn: sessionActionNewBtn, moreBtn: sessionMoreBtn},
-        tempSessionTitle: AI_TEMP_SESSION_TITLE,
     });
-    function newTempSession() { return sessionCreateMod.newTempSession(); }
-    // 工作区导航桥在 session/ai-session-workspace-nav.ts：候选池谓词（排归档 / 支线 / 临时）与「最近活动」排序收口，
+    // 工作区导航桥在 session/ai-session-workspace-nav.ts：候选池谓词（排归档 / 支线 / 无工作区）与「最近活动」排序收口，
     // 切换本体仍走 sessionNav（切会话的唯一写入口）。
     const workspaceNav = createAISessionWorkspaceNav({
         el,
@@ -4248,7 +4246,7 @@ export function createAIPanel(options: AIPanelOptions) {
     lifecycle.bind({
         switch: (id: any, reason: any) => switchSession(id, reason),
         setActive: (id: any) => commitSessionSelection(id, undefined, true), // 生命周期改选前已显式作废旧意图
-        isUnbound: (session: any) => isUnboundSession(session),
+        isUnbound: (session: any) => isNoWorkspaceSession(session),
         saveDraft: (id: any) => saveComposerDraft(id),
         loadDraft: (id: any, session: any) => loadComposerDraft(id, session),
         discardVirgin: (session: any) => sessionVirgin.discardIfVirgin(session),
@@ -4674,9 +4672,7 @@ export function createAIPanel(options: AIPanelOptions) {
                 // 浮窗：只重读配置（不动会话），主窗口改完设定后切回来就能拿到新名字 / 新风格
                 reloadAIConfigFromDisk();
             }
-            if (window.innerWidth < 900 && settings.showSidebar && typeof opts.collapseSidebar === 'function') {
-                opts.collapseSidebar();
-            }
+            // 打开 AI 不改变用户选择的侧栏；窄窗仍可由活动栏或收起按钮手动切换。
             panel.classList.remove('hidden');
             applyMode(mode, false);
             if (groupBridge.getPanelView() === 'group') {
@@ -4809,7 +4805,6 @@ export function createAIPanel(options: AIPanelOptions) {
             dismissCtxBanner: () => dialogsMod.dismissCtxBanner(),
             archiveSession: (session: any, archived: any) => lifecycle.archiveSession(session, archived),
             showGitMenu: () => showGitMenu(),
-            onHeadSearch: typeof opts.onHeadSearch === 'function' ? () => opts.onHeadSearch() : undefined,
         },
         popovers: {
             quota: {
@@ -4935,7 +4930,7 @@ export function createAIPanel(options: AIPanelOptions) {
         files: {
             backend, getSelection, getWorkspaceContext, listSkills, pickFiles, readTextFile,
             readVideoFile: path => toolsFunctions.readVideoFile(path), showImagePreview: item => showImagePreview(item as Parameters<typeof showImagePreview>[0]),
-            imageLimits, getScopeRoot, nextAttachSeq: () => ++attachSeq, openVirtualDoc, openTargets,
+            imageLimits, getScopeRoot: currentSessionScopeRoot, nextAttachSeq: () => ++attachSeq, openVirtualDoc, openTargets,
         },
         turn: {
             compactOf, currentSession, sessionById, syncStreamView, stopGeneration, entryOf,
@@ -5139,8 +5134,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // B16：tools 域**函数体**工厂（读授权链 / MCP 配置动作 / 外部模式判定 / 联网闸 / 扫描根 / 桌面闸 / agent 分发等实现都在这里）。
     // 构造先于 createToolsDomain：工厂之间零 import（compose-boundary ①），成品经 `functions` 端口传进装配工厂。
     const toolsFunctions = createToolsFunctionsDomain({
-        backend,
-        flash,
+        backend, flash,
         mcp: () => mcpMod,
         mcpSettings: () => mcpSettingsMod,
         // 外部配置和桌面可用性随设置变化：getter 保活，不拍快照
@@ -5153,7 +5147,7 @@ export function createAIPanel(options: AIPanelOptions) {
         // 闭包函数，bare 引用即活引用（B11 口径沿用）
         aiResolveScopePath,
         getAIAppDir,
-        approvedReadRoots: () => config.approvedReadRoots,
+        readAccess: {appControlOn, aiDisplayPath, approvedReadRoots: () => config.approvedReadRoots},
         registerPendingApproval,
         ensureProjectRules,
         logPermission,
