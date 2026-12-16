@@ -44,6 +44,14 @@ function dropLegacyKatexFonts() {
 
 export default defineConfig({
     plugins: [injectBuiltInThemes(), dropLegacyKatexFonts()],
+    build: {
+        rollupOptions: {
+            input: {
+                main: fileURLToPath(new URL('./index.html', import.meta.url)),
+                lightEdit: fileURLToPath(new URL('./light-edit.html', import.meta.url)),
+            },
+        },
+    },
     resolve: {
         alias: [{
             find: /^highlight\.js\/lib\/common$/,

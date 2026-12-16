@@ -1,7 +1,8 @@
 // explorer-menu-more.test.ts —— 文件/目录右键菜单瘦身：
 // 文件：低频项（以只读打开 / 引用该文件 / 在新窗口打开 / 独立窗口查看 / 阅读此文件 / 计算哈希）
 // 收进底部「更多…」二级菜单，主层只留「打开 / 用默认应用打开」两个常规出口；
-// 目录：作为书籍阅读 / 设为文件树根目录 / 结构化目录 / 复制路径 收进「更多…」（2026-12-12 作者口径）；
+// 目录：作为书籍阅读 / 设为文件树根目录 / 结构化目录 收进「更多…」（2026-12-12 作者口径）；
+// 「复制路径」文件与目录都留在主层（2026-12-16 作者口径：目录的复制路径也是高频动作）。
 // 文件树右键不再提供「刷新」（外部变更走文件系统通知差量刷新，显式全量重建仍是工具栏按钮）。
 // 文件的「复制路径」保留主从菜单默认子项：点主项直达绝对路径（defaultSub: 'absolute'）。
 
@@ -76,30 +77,30 @@ test('文件菜单：不再提供「刷新」', () => {
     assert.equal(labels(more.submenu).includes('刷新'), false);
 });
 
-test('目录菜单：四项收进底部「更多…」，顶层不再平铺，也没有「刷新」', () => {
+test('目录菜单：三项收进底部「更多…」，顶层不再平铺，也没有「刷新」', () => {
     const items = menuFor({path: 'D:/ws/sub', name: 'sub', isDir: true}, {
         readingMode: {openBook: () => {}},
     });
     const top = labels(items);
-    for (const label of ['作为书籍阅读', '设为文件树根目录', '结构化目录', '复制路径']) {
+    for (const label of ['作为书籍阅读', '设为文件树根目录', '结构化目录']) {
         assert.equal(top.includes(label), false, '顶层不应再平铺「' + label + '」');
     }
     assert.equal(top.includes('刷新'), false);
     const more = items.find((i) => i.label === '更多…');
     assert.ok(more, '目录菜单也应有「更多…」');
     assert.equal(items[items.length - 1], more, '「更多…」应是菜单最后一项');
-    assert.deepEqual(labels(more.submenu), ['作为书籍阅读', '设为文件树根目录', '结构化目录', '复制路径']);
+    assert.deepEqual(labels(more.submenu), ['作为书籍阅读', '设为文件树根目录', '结构化目录']);
     // 结构化目录仍带「复制 / 导出」两个动作（作为「更多…」下的子菜单）
     const structured = more.submenu.find((i: any) => i.label === '结构化目录');
     assert.ok(structured && Array.isArray(structured.submenu), '结构化目录应保留子菜单');
     assert.deepEqual(structured.submenu.map((s: any) => s.label), ['复制', '导出…']);
-    // 目录的主层仍保留高频项
-    for (const label of ['新建', '用默认应用打开', '复制', '剪切', '粘贴', '重命名…', '删除', '在文件管理器中显示', '属性…']) {
+    // 目录的主层仍保留高频项（含「复制路径」）
+    for (const label of ['新建', '用默认应用打开', '复制', '剪切', '粘贴', '重命名…', '删除', '复制路径', '在文件管理器中显示', '属性…']) {
         assert.ok(top.includes(label), '目录主层应保留「' + label + '」');
     }
 });
 
-test('「复制路径」仍是主从菜单默认项：文件在主层直达绝对路径，目录在「更多…」里', () => {
+test('「复制路径」是主从菜单默认项：文件与目录都在主层直达绝对路径', () => {
     const fileItems = menuFor({path: 'D:/ws/a.json', name: 'a.json', isDir: false});
     const copyPath = fileItems.find((i) => i.label === '复制路径');
     assert.ok(copyPath, '文件菜单应有「复制路径」主项');
@@ -109,7 +110,9 @@ test('「复制路径」仍是主从菜单默认项：文件在主层直达绝�
     assert.equal(copyPath.submenu[0].label, '绝对路径');
 
     const dirItems = menuFor({path: 'D:/ws/sub', name: 'sub', isDir: true});
-    const dirCopyPath = dirItems.find((i) => i.label === '更多…').submenu.find((i: any) => i.label === '复制路径');
-    assert.ok(dirCopyPath, '目录的「复制路径」应位于「更多…」里');
+    const dirCopyPath = dirItems.find((i) => i.label === '复制路径');
+    assert.ok(dirCopyPath, '目录的「复制路径」应位于主层');
     assert.equal(dirCopyPath.defaultSubKey, 'explorer-copy-path');
+    assert.equal(dirCopyPath.defaultSub, 'absolute');
+    assert.equal(dirCopyPath.submenu[0].subId, 'absolute');
 });

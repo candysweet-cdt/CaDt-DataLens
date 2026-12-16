@@ -28,8 +28,13 @@ export function createShowMore(options: ShowMoreOptions) {
     const button = createButton({label: options.expandLabel || '展开全文', appearance: 'plain'});
     button.setAttribute('aria-controls', mask.id);
     function reflow() {
-        if (lifetime.signal.aborted || !copy.getClientRects().length) return;
-        const line = parseFloat(getComputedStyle(copy).lineHeight) || parseFloat(getComputedStyle(copy).fontSize) * 1.6;
+        if (lifetime.signal.aborted) return;
+        if (typeof copy.getClientRects !== 'function' || !copy.getClientRects().length) return;
+        // 无样式 / 无布局环境（单测桩）：量不到行高就不强行收折，保持全文可见
+        if (typeof getComputedStyle !== 'function') return;
+        const computed = getComputedStyle(copy);
+        const line = parseFloat(computed.lineHeight) || parseFloat(computed.fontSize) * 1.6;
+        if (!(line > 0)) return;
         const limit = line * lines, total = copy.scrollHeight;
         button.hidden = total <= limit + 1;
         mask.toggleAttribute('data-collapsed', !expanded && !button.hidden);
@@ -61,11 +66,11 @@ export function createShowMore(options: ShowMoreOptions) {
     element.append(mask, button);
     setContent(options.content);
     paint();
-    const watch = new ResizeObserver(reflow);
-    watch.observe(copy);
+    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(reflow) : null;
+    watch?.observe(copy);
     return {
         element, button, setExpanded, setContent, refresh: reflow, get expanded() { return expanded; },
-        dispose() { lifetime.abort(); watch.disconnect(); element.remove(); },
+        dispose() { lifetime.abort(); watch?.disconnect(); element.remove(); },
     };
 }
 

@@ -196,6 +196,14 @@ function mountReorder(card: HTMLElement) {
         handleSelector: '.nfm-drag',
         axis: 'y',
         mode: 'slot',
+        keyboard: {
+            labelOf: (id: string) => {
+                const title = card.querySelector('.nfm-row[data-nfm-id="' + CSS.escape(id) + '"] .set-title');
+                return ((title && title.textContent) || '').trim() || '菜单项';
+            },
+        },
+        pointer: true,
+        pointerPreview: true,
         onDrop: (draggedId: string, targetId: string, before: boolean) => {
             const next = reorderMenuItem(currentConfig(), draggedId, targetId, !before);
             // 内核先收尾再重绘：save 会整页重建行 DOM（含销毁本实例）

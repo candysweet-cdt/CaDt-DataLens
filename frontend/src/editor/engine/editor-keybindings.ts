@@ -11,6 +11,7 @@
 
 import {EDITOR_KEY_BINDINGS, editorKeyListFor, CUSTOM_EXEC} from '../../core/editor-keybindings.ts';
 import {DEFAULT_KEY_STYLE} from '../../core/keybindings.ts';
+import {aceKeyForPlatform} from '../../core/platform/accel.ts';
 
 // Ace 编辑器/命令对象是外部库动态形态，按本模块用到的成员收窄。
 type Dict = Record<string, any>;
@@ -179,7 +180,9 @@ export function createEditorKeybindings(deps: Dict) {
         const claimed = new Set<string>();
         const register: Array<{name: string, exec: (...args: any[]) => void, keys: string[]}> = [];
         for (const b of EDITOR_KEY_BINDINGS) {
-            const keys = editorKeyListFor(b, style);
+            // mac 上 Ace 的主修饰键是 Command-（metaKey），表里写的 Ctrl- 要按平台转写：
+            // 解绑与重绑用同一组平台键，才不会误摘 Ace 原生 Ctrl 绑定。
+            const keys = editorKeyListFor(b, style).map((k) => aceKeyForPlatform(k));
             for (const k of keys) claimed.add(k);
             if (!keys.length) continue;
             const exec = execFor(b.aceCommand, commands);

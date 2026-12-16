@@ -12,6 +12,8 @@
 // 空数组表示该风格下不启用这个动作。exec 为 'custom:*' 时由运行时模块提供实现。
 
 import {KEY_STYLES, DEFAULT_KEY_STYLE} from './keybindings.ts';
+import {displayAccel} from './platform/accel.ts';
+import {IS_MAC} from './platform/platform.ts';
 
 export const CUSTOM_EXEC = {
     SELECT_NEXT_MATCH: 'custom:selectNextMatch',
@@ -100,20 +102,21 @@ export function editorBindingsForStyle(style = DEFAULT_KEY_STYLE) {
     }));
 }
 
-// 展示文案：Ace 写法 'Ctrl-Shift-Alt-Down' → 'Ctrl+Shift+Alt+↓'，多组合用 ' / ' 连接。
-/** @param {string} combo */
-export function formatAceKey(combo: string) {
-    return String(combo || '')
+// 展示文案：Ace 写法 'Ctrl-Shift-Alt-Down' → 'Ctrl+Shift+Alt+↓'（mac 上 Ctrl→⌘），多组合用 ' / ' 连接。
+/** @param {string} combo @param {boolean} [isMac=IS_MAC] */
+export function formatAceKey(combo: string, isMac: boolean = IS_MAC) {
+    const formatted = String(combo || '')
         .replace(/-Down$/i, '+↓').replace(/-Up$/i, '+↑')
         .replace(/-Left$/i, '+←').replace(/-Right$/i, '+→')
         .replace(/-/g, '+');
+    return displayAccel(formatted, isMac);
 }
 
-/** @param {string} id @param {string} [style] */
-export function getEditorShortcut(id: string, style: string = DEFAULT_KEY_STYLE) {
+/** @param {string} id @param {string} [style] @param {boolean} [isMac=IS_MAC] */
+export function getEditorShortcut(id: string, style: string = DEFAULT_KEY_STYLE, isMac: boolean = IS_MAC) {
     const binding = EDITOR_KEY_BINDINGS.find((b) => b.id === id);
     if (!binding) return '';
-    return editorKeyListFor(binding, style).map(formatAceKey).join(' / ');
+    return editorKeyListFor(binding, style).map((k) => formatAceKey(k, isMac)).join(' / ');
 }
 
 // 同一风格内两个动作抢同一组合 → 冲突清单（正常应为空）。供测试守卫。
@@ -144,16 +147,17 @@ export function editorStyleVariants(id: string) {
     
     const out: Record<string, string> = {};
     for (const s of KEY_STYLES) {
-        out[s.id] = editorKeyListFor(binding, s.id).map(formatAceKey).join(' / ');
+        out[s.id] = editorKeyListFor(binding, s.id).map((k) => formatAceKey(k)).join(' / ');
     }
     return out;
 }
 
 // 生成设置页「编辑器内键位」表格片段（追加在全局快捷键表下方）。
-export function renderEditorShortcutsTable(style = DEFAULT_KEY_STYLE) {
+/** @param {string} [style=DEFAULT_KEY_STYLE] @param {boolean} [isMac=IS_MAC] */
+export function renderEditorShortcutsTable(style = DEFAULT_KEY_STYLE, isMac: boolean = IS_MAC) {
     let html = '<div class="settings-section-title">编辑器内键位（代码 / 文本视图）</div>';
     for (const row of editorBindingsForStyle(style)) {
-        const key = row.keys.map(formatAceKey).join(' / ') || '—';
+        const key = row.keys.map((k) => formatAceKey(k, isMac)).join(' / ') || '—';
         html += '<div><span>' + row.label + '</span><span class="kbd">' + key + '</span></div>';
     }
     return html;

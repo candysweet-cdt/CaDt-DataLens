@@ -880,7 +880,7 @@ function buildItem(view: any, block: any, item: any, derived: any, fontTier: any
             const src = img.getAttribute('src') || '';
             if (normalizeMemoRel(rel) || src) {
                 e.stopPropagation();
-                openThumbLightbox(view, item, rel, src);
+                openThumbLightbox(view, item, rel, src, img);
                 return;
             }
         }
@@ -1017,7 +1017,7 @@ function buildThumb(view: any, item: any, rel: any) {
     box.dataset.rel = rel;
     const img = document.createElement('img');
     img.alt = '贴图';
-    img.addEventListener('click', () => openThumbLightbox(view, item, rel));
+    img.addEventListener('click', () => openThumbLightbox(view, item, rel, undefined, img));
     box.appendChild(img);
     const del = document.createElement('button');
     del.type = 'button';
@@ -1256,7 +1256,7 @@ function appendEditableItem(view: any, blockId: any) {
     }).catch(() => {});
 }
 
-function openThumbLightbox(view: any, item: any, rel: any, fallbackSrc?: any) {
+function openThumbLightbox(view: any, item: any, rel: any, fallbackSrc?: any, origin?: any) {
     if (!view || view.disposed) return;
     const known = normalizeMemoRel(rel);
     const label = (item && item.text) || '贴图';
@@ -1269,7 +1269,7 @@ function openThumbLightbox(view: any, item: any, rel: any, fallbackSrc?: any) {
                 onContextMenu: (target: any, x: any, y: any) => openLightboxMenu(target, x, y),
             });
         }
-        lightbox.open(null, src, short + (name ? ' · ' + name : ''));
+        lightbox.open(null, src, short + (name ? ' · ' + name : ''), origin instanceof HTMLImageElement ? {origin} : {});
     };
     if (known) {
         resolveImage(view, known).then((url: any) => {

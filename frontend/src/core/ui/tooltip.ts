@@ -62,6 +62,58 @@ let lastPointer: any = null; // 最近一次指针位置：滚动/重渲染后�
 let lastUserScrollGestureAt = 0; // 最近一次用户滚动手势（wheel/touchmove/翻页键）
 let suppressedAnchor: any = null; // 点击压制的锚点：同次点击的获焦 focusin 不许复活气泡（见文件头）
 let installed = false;
+let described: HTMLElement | null = null;
+let scrubFrame = 0;
+let scrubRetarget = false;
+let scrubObserver: MutationObserver | undefined;
+
+// 只有 data-tip-scrub 标记的密集刻度使用跟手预览。普通气泡、键盘、动作链接保持原时机。
+function cancelScrub() {
+    if (scrubFrame) cancelAnimationFrame(scrubFrame);
+    scrubFrame = 0;
+    scrubRetarget = false;
+}
+
+function describe(target: HTMLElement | null) {
+    if (described === target) return;
+    if (described?.getAttribute('aria-describedby') === BUBBLE_ID) described.removeAttribute('aria-describedby');
+    scrubObserver?.disconnect();
+    described = target;
+    if (target) target.setAttribute('aria-describedby', BUBBLE_ID);
+    // 同轮流式补齐回复时锚点不再被替换；只观察正在预览的一枚，静止指针也能读到新摘要。
+    if (target?.hasAttribute('data-tip-scrub') && typeof MutationObserver === 'function') {
+        scrubObserver ??= new MutationObserver(() => {
+            if (anchor !== described || !anchor?.isConnected || !bubbleVisible()) return;
+            if (bubble.classList.contains('app-tip-scrub')) scheduleScrub();
+            else showFor(anchor);
+        });
+        scrubObserver.observe(target, {attributes: true, attributeFilter: ['data-tip', 'data-tip-title']});
+    }
+}
+
+function scheduleScrub(retarget = false) {
+    scrubRetarget ||= retarget;
+    if (scrubFrame) return;
+    scrubFrame = requestAnimationFrame(() => {
+        scrubFrame = 0;
+        // 滚轮移动轨道时鼠标可能静止，不能依赖下一次 mouseover 才换内容。
+        const target = scrubRetarget ? tipAtPointer() : anchor;
+        scrubRetarget = false;
+        if (!target?.isConnected || !target.hasAttribute('data-tip-scrub') || !lastPointer) {
+            hideNow();
+            return;
+        }
+        const rect = target.getBoundingClientRect();
+        if (!rect.width || !rect.height) { hideNow(); return; }
+        if (target !== described || !bubble?.classList.contains('app-tip-scrub') ||
+            bubble.firstElementChild?.textContent !== target.getAttribute('data-tip-title') ||
+            bubble.lastElementChild?.textContent !== target.getAttribute('data-tip')) showFor(target, true);
+        // 先读锚点、后写文案和位移。气泡的实际高度与边界钳制交给 CSS，避免写后强制布局。
+        if (!bubble || described !== target) return;
+        bubble.style.setProperty('--tip-scrub-x', Math.round(rect.right + GAP) + 'px');
+        bubble.style.setProperty('--tip-scrub-y', Math.round(lastPointer.y) + 'px');
+    });
+}
 
 // ===== 气泡管理 =====
 function ensureBubble() {
@@ -87,6 +139,7 @@ function bubbleVisible() {
 // 不许把气泡复活（点按钮弹层时气泡会盖在弹层上）；mouseout/focusout 时解除，
 // Tab 走开再回来照常立即出。压制只挡 focusin 立即显示，悬停停留路径不受影响。
 function hideNow(warm?: any, suppress?: any) {
+    cancelScrub();
     clearTimeout(showTimer);
     clearTimeout(hideTimer);
     showTimer = 0;
@@ -95,10 +148,8 @@ function hideNow(warm?: any, suppress?: any) {
     // 真的显示过才记热窗口：没露过面的待显示被撤销，不该让下一次秒出
     if (warm === true && bubbleVisible()) lastHiddenAt = Date.now();
     if (suppress === true) suppressedAnchor = anchor || showTimerTarget;
-    if (anchor) {
-        if (anchor.getAttribute('aria-describedby') === BUBBLE_ID) anchor.removeAttribute('aria-describedby');
-        anchor = null;
-    }
+    describe(null);
+    anchor = null;
     if (bubble) bubble.classList.remove('app-tip-on', 'app-tip-interactive');
     // 焦点别留在已隐藏的气泡里：Tab 会落到看不见的动作链接上
     const active: any = document.activeElement;
@@ -234,12 +285,19 @@ function renderTipContent(el: any, target: any, tip: any) {
     }
 }
 
-function showFor(target: any) {
+function showFor(target: any, scrub = false) {
+    cancelScrub();
     const tip = target && target.getAttribute ? target.getAttribute('data-tip') : null;
     // 锚点已离文档（流式重渲染换掉）就不弹：getBoundingClientRect 全 0，气泡会飞到左上角
     if (!tip || !target.isConnected) return;
     const el = ensureBubble();
-    renderTipContent(el, target, tip);
+    if (scrub && el.classList.contains('app-tip-scrub') && el.childElementCount === 2) {
+        el.firstElementChild.textContent = target.getAttribute('data-tip-title');
+        el.lastElementChild.textContent = tip;
+    } else {
+        renderTipContent(el, target, tip);
+    }
+    el.classList.toggle('app-tip-scrub', scrub);
     const actions = parseTipActions(target.getAttribute('data-tip-actions'));
     renderTipActions(el, actions);
     // 只有交互气泡（sticky / 带动作链接）才收指针事件；默认 pointer-events:none，
@@ -247,9 +305,12 @@ function showFor(target: any) {
     el.classList.toggle('app-tip-interactive', target.hasAttribute('data-tip-sticky') || actions.length > 0);
     el.classList.add('app-tip-on');
     ensureAccessibleName(target);
-    target.setAttribute('aria-describedby', BUBBLE_ID);
+    describe(target);
     anchor = target;
-    positionBubble();
+    if (scrub) {
+        el.style.left = '0px';
+        el.style.top = '0px';
+    } else positionBubble();
 }
 
 // ===== 动作解析 =====
@@ -390,6 +451,7 @@ export function installTooltip() {
             }
             return;
         }
+        if (!target.hasAttribute('data-tip-scrub')) cancelScrub();
         if (target === anchor) {
             // 120ms 隐藏窗口内快速回到同一锚点：撤掉待隐藏，别「回来了又消失」
             clearTimeout(hideTimer);
@@ -416,7 +478,8 @@ export function installTooltip() {
         ensureAccessibleName(target);
         const delay = showDelayFor(target, bubbleVisible());
         if (delay <= 0) {
-            showFor(target);
+            if (target.hasAttribute('data-tip-scrub')) scheduleScrub();
+            else showFor(target);
             return;
         }
         showTimer = setTimeout(() => {
@@ -438,6 +501,7 @@ export function installTooltip() {
         // sticky：气泡属于悬停区域，移进去 / 在里面挪动都不隐藏。
         // 非交互气泡 pointer-events:none，related 落不进来，此判空转。
         if (related && bubble && bubble.contains(related)) return;
+        if (anchor.hasAttribute('data-tip-scrub') && !closestTip(related)?.hasAttribute('data-tip-scrub')) cancelScrub();
         scheduleHide(HIDE_DELAY_MS);
     });
 
@@ -445,7 +509,8 @@ export function installTooltip() {
     // 气泡会一直挂在离文档的旧锚点上——指针一动就重新对位。
     document.addEventListener('pointermove', (e: any) => {
         lastPointer = {x: e.clientX, y: e.clientY};
-        if (anchor && !anchor.isConnected && !retetherAfterReplacement()) hideNow(true);
+        if (anchor?.hasAttribute('data-tip-scrub') && anchor === e.target) scheduleScrub();
+        else if (anchor && !anchor.isConnected && !retetherAfterReplacement()) hideNow(true);
     }, {passive: true});
 
     // 键盘聚焦立即显示：Tab 走查时不该还要等停留
@@ -481,7 +546,18 @@ export function installTooltip() {
 
     // 滚动处置见 resolveScrollAction：用户滚动照旧立即隐藏（气泡不跟手滚动）；
     // 程序滚动（AI 流式贴底、布局补偿）不掐 tooltip——跟随重摆 / 原地换锚 / 挪出指针下才隐藏。
-    window.addEventListener('scroll', () => {
+    window.addEventListener('scroll', (e) => {
+        if (anchor?.hasAttribute('data-tip-scrub')) {
+            if (e.target === anchor.parentElement) {
+                if (anchor === document.activeElement && anchor.matches(':focus-visible')) positionBubble();
+                else scheduleScrub(true);
+                return;
+            }
+            // 相邻正文流式贴底，不会移动滑轨，也不应重排或熄灭预览。
+            if (e.target instanceof Element && !e.target.contains(anchor)) return;
+            hideNow();
+            return;
+        }
         const action = resolveScrollAction({
             userGesture: Date.now() - lastUserScrollGestureAt <= USER_SCROLL_GRACE_MS,
             bubbleVisible: bubbleVisible(),

@@ -244,13 +244,29 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         return !!((cardReorder && cardReorder.isDragging()) || groupReorders.some((handle) => handle.isDragging()));
     }
 
+    function profileNameOf(id: string): string {
+        const found = ((getConfig().profiles || []) as any[]).find((entry?: any) => entry && entry.id === id);
+        return (found && found.name) || '';
+    }
+
+    function dragLabelOf(id: string): string {
+        if (id.startsWith('group:')) {
+            const meta = groupMetaOf(id.slice(6));
+            return (meta && meta.name) || '分组';
+        }
+        return profileNameOf(id) || '账号';
+    }
+
     function mountGroupReorder(block: HTMLElement) {
         groupReorders.push(createDragReorder({
             container: block,
             itemSelector: '.ai-model-card-member[data-profile-id]',
             handleSelector: '.ai-model-grip',
             axis: 'y',
-            mode: 'slot',
+            // 原样排序（让位模式，不留空占位框）；指针拖动时带随手移动的克隆
+            keyboard: {labelOf: (id: string) => profileNameOf(id) || '账号'},
+            pointer: true,
+            pointerPreview: true,
             onDrop: (draggedId: string, targetId: string, before: boolean) => {
                 // 只改数组；落盘与重绘留到 dragend（拖动中不能动 DOM）
                 reorderProfiles(draggedId, targetId, before);
@@ -289,8 +305,10 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             // 成员卡上的拖动交给组内内核，外层不接管
             ignoreSelector: '.ai-model-card-member',
             axis: 'y',
-            // 插入位占位框：拖散账号 / 整组块时，落点显示同尺寸空框（组块按块高）
-            mode: 'slot',
+            // 原样排序（让位模式，平移中间项腾出槽位、不留空占位框）；组块与散账号高度不一也精确
+            keyboard: {labelOf: dragLabelOf},
+            pointer: true,
+            pointerPreview: true,
             idOf: dragIdOf,
             canDrop: (draggedId: string, targetId: string) => {
                 const draggedGid = groupOfDragId(draggedId);

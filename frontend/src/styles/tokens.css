@@ -32,8 +32,11 @@
        --font-sans 优先取它；没注入时用下面这份默认栈，首帧不会没有字体。
        字体与配色无关（同一字体在深浅两套外观下必须一致），所以这套令牌落在 L0 几何层，
        不进 themes.json。 */
-    --font-sans: var(--ui-font, "Inter", "Microsoft YaHei UI", "微软雅黑", "Segoe UI", system-ui, sans-serif);
-    --font-mono: "JetBrains Mono", "Cascadia Mono", "Fira Code", Consolas, "Courier New", monospace;
+    /* macOS 系统回落在 Inter 之后、Windows 字体之前（-apple-system / PingFang SC）：
+       mac 上没有微软雅黑 / Segoe UI，缺了回落会掉到浏览器默认字体。Windows 上这些名字
+       不存在会被跳过，不影响既有排序。 */
+    --font-sans: var(--ui-font, "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "微软雅黑", "Segoe UI", system-ui, sans-serif);
+    --font-mono: "JetBrains Mono", "Cascadia Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace;
     --font-serif: "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", SimSun, "宋体", serif;
     --mono: var(--font-mono);
 

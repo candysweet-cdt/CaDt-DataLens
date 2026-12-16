@@ -34,8 +34,35 @@ test('从图片预览对话框点图进全屏前先关对话框，避免 modal �
     // 对话框会盖在灯箱上挡住大图。点图进全屏必须先 closeAIDialog 再 showImageFullscreen。
     // AP-17e：预览对话框/灯箱已下沉 chat/ai-image-preview.ts，断言不变、只换读取文件
     const PREVIEW = readFileSync(join(ROOT, 'src', 'ai', 'chat', 'ai-image-preview.ts'), 'utf8');
-    const click = PREVIEW.match(/img\.addEventListener\('click', \(\) => \{[\s\S]{0,300}?closeAIDialog\(\);[\s\S]{0,300}?showImageFullscreen\(image\);/);
+    const click = PREVIEW.match(/img\.addEventListener\('click', \(\) => \{[\s\S]{0,300}?closeAIDialog\(\);[\s\S]{0,300}?showImageFullscreen\(image(?:,\s*\w+)?\);/);
     assert.ok(click, '预览图 click 应先 closeAIDialog() 再 showImageFullscreen(image)');
+    assert.ok(/showImageFullscreen\(image,\s*img\)/.test(PREVIEW), '点预览图进全屏要把来源 img 传给灯箱做原位展开');
+    assert.ok(/open\(image,\s*src,[^\n]+,\s*\{origin:\s*img\}\)/.test(PREVIEW), '正文 Markdown 图点击也要传来源 img');
+});
+
+test('原位展开 / 缩回飞行：来源缩略图从 openOptions.origin 取，关闭先飞回再收尾', () => {
+    assert.match(SRC, /import \{createLightboxFlight\} from '\.\/image-lightbox-flight\.ts';/);
+    assert.match(SRC, /openOptions && openOptions\.origin instanceof HTMLImageElement/);
+    assert.match(SRC, /flight = createLightboxFlight\(root!\)/, 'ensureBuilt 时重建飞行层');
+    const open = SRC.slice(SRC.indexOf('function open('), SRC.indexOf('function startOpenFlight'));
+    assert.ok(open.includes('startOpenFlight()'), '图加载完成后从来源缩略图展开');
+    const close = SRC.slice(SRC.indexOf('function close('), SRC.indexOf('return {open, close'));
+    assert.ok(close.includes('flight.play(') && close.includes('out: true'), '关闭走缩回飞行');
+    assert.ok(close.includes('onDone: () => {') && close.includes('finalizeClose()'), '飞行结束才真正收尾');
+    assert.ok(close.includes('if (!opened || closing) return;'), '关闭中重复触发不重复播放');
+    assert.ok(close.includes('origin.isConnected'), '来源已脱离 DOM 时不飞回');
+});
+
+test('飞行模块：宿主矩形内裁剪、减弱动效跳过、超时兜底与清理', () => {
+    const FLIGHT = readFileSync(join(ROOT, 'src', 'core', 'ui', 'image-lightbox-flight.ts'), 'utf8');
+    assert.ok(FLIGHT.includes('photoGeometry(request.origin, view)'), '来源几何按灯箱宿主矩形裁剪');
+    assert.ok(FLIGHT.includes('photoMask(from, box)') && FLIGHT.includes('photoTransform(from, box, clone)'), '复用几何模块的 mask/transform');
+    assert.ok(FLIGHT.includes("matchMedia('(prefers-reduced-motion: reduce)')") && FLIGHT.includes('request.onDone()'), '减弱动效直接收尾');
+    assert.ok(FLIGHT.includes('timer = window.setTimeout(done, duration + 80)'), 'WebView 后台/丢帧时超时兜底');
+    assert.ok(FLIGHT.includes('.finished.then(done, done)'), '动画结束或取消都收尾');
+    assert.ok(FLIGHT.includes('layer.hidden = true') && FLIGHT.includes("clone.removeAttribute('src')"), 'clear 收回克隆层');
+    assert.ok(FLIGHT.includes("hiddenImg.style.visibility = ''"), '被隐藏的灯箱图在收尾恢复');
+    assert.ok(FLIGHT.includes('if (token !== generation) return;'), '过期飞行回调不得收尾新的飞行');
 });
 
 test('缩放锚点基于图片实际渲染框（getBoundingClientRect），不拿 stage 可视区硬算', () => {

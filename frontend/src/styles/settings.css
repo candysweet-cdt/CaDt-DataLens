@@ -702,10 +702,9 @@
 .ai-head-compact .ai-title { max-width: 120px; }
 /* 宽度不足：换侧收进「更多」菜单 */
 .ai-head-compact #ai-side-btn { display: none; }
-/* 宽度不足：Git / 变更 / 会话搜索一并收起（Git 在「更多」菜单补回；变更看消息流轮尾汇总卡，搜索走全局搜索切换范围） */
+/* 宽度不足：Git / 变更一并收起（Git 在「更多」菜单补回；变更看消息流轮尾汇总卡） */
 .ai-head-compact #ai-git,
-.ai-head-compact #ai-changes,
-.ai-head-compact #ai-head-search { display: none; }
+.ai-head-compact #ai-changes { display: none; }
 /* 中等宽度（420–560）：先收「变更 N」徽标——它最宽且会折成「变 / 更 N」两行。
    改动汇总在消息流轮尾卡片里仍可见；Git / 搜索留到 .ai-head-compact 档再收。 */
 .ai-head-tight #ai-changes { display: none; }
@@ -2709,6 +2708,13 @@ body.bgterm-dragging { cursor: row-resize; user-select: none; }
     pointer-events: none; opacity: 0; transition: opacity var(--dur-1) var(--ease-out);
 }
 .app-tip.app-tip-on { opacity: 1; }
+/* 密集滑轨：标题随指针连续移动，变长的回复向下铺开；用自身尺寸钳制边界，不反复量 offset。 */
+.app-tip.app-tip-scrub {
+    width: min(380px, 100vw - 16px);
+    transform: translate3d(
+        clamp(8px, var(--tip-scrub-x), calc(100vw - 8px - 100%)),
+        clamp(8px, calc(var(--tip-scrub-y) - 18px), calc(100vh - 8px - 100%)), 0);
+}
 /* 两段式气泡（data-tip-title，见 core/tooltip.js）：标题加粗 + 描述弱化，用于会话导航滑轨 */
 .app-tip-title { font-weight: 600; color: var(--text); margin-bottom: 3px; }
 .app-tip-body { font-weight: 400; color: var(--muted); }

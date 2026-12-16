@@ -80,6 +80,10 @@ trigger.addEventListener('click', () => {
 - 将调用者的节点、数据、文案、状态和业务回调注入组件。排序回调提供新顺序，调用者决定何时持久化；复制、翻页等异步操作由调用者提供，不把后台或权限服务移入 UI。
 - 页签切换或宿主卸载时，按返回值清理组件的监听、计时、观察器和弹层。不要仅删除带生命周期的组件 DOM。
 - 新版图像灯箱从来源缩略图展开；新版列表拖拽保留评估版的交互。旧的 `createImageLightbox`、`createDragReorder`、`createSegmentedControl`、`createProgressBar` 继续兼容，按业务需要逐处迁移。
+- `createDragReorder` 内核提供可选体验层（默认关闭，业务逐处 opt-in）：`keyboard`（Space/Enter 拾起、方向键 / Home / End 移动、Esc / Tab / 失焦取消、`role="status"` 播报，开启时给非原生可聚焦手柄补 `tabindex`）、`pointer`（Pointer Capture 拖动，仅单容器，开启后不再设 `draggable`，跨容器仍走 HTML5）、`settle`（松手后的 FLIP 落位过渡）。标签条等跨容器场景不开 `pointer`。
+- `createImageLightbox` 的 `open` 第四参支持 `{origin}`（来源缩略图元素）：传入后大图从缩略图原位展开、关闭时缩回原位（复用 `interaction-motion-geometry.ts` 的飞行几何，裁剪限定在灯箱宿主面板内，不越出面板；减少动态效果 / 来源脱离或不可见时直接退回打开，不播动画）；不传时与旧行为一致。飞行实现独立在 `core/ui/image-lightbox-flight.ts`。
+- `createShowMore`（`show-more`）已接入 AI 面板用户超长消息折叠（`ai/chat/ai-user-fold.ts`）；`createShowMore` 的 `reflow` 在无布局/无样式环境（单测桩）安静跳过、`ResizeObserver` 缺失不抛错。
+- `createCopyButton` / `createLoadingButton` 支持 `iconOnly: true`（仅显示状态图标、不渲染可见文字；`label` 作 `aria-label` 与缺省 `tip`，状态经 `aria-label` 与隐藏 `.uia-live` 文本播报）与 `className` / `appearance: 'plain'` 透传；已用于 AI 回复代码块复制按钮（`ai/tools/ai-tool-cards.ts`，保留 `.ai-code-copy` 样式类）。
 - `styles/app.css` 统一接入组件主题样式；依赖现有 DataLens 令牌、原生浏览器 API 与公共控件。不要从实现文件深引，也不要复制评估样式到业务页。
 
 ```ts

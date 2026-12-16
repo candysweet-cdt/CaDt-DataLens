@@ -19,6 +19,14 @@
 // kind：
 //   - 'key'  真实键盘组合，参与风格内冲突检测；**在风格间有差异时必须能被 keymap 分发**
 //   - 'text' 描述性文本（鼠标手势 / 菜单路径 / 多键组合说明），不参与冲突检测
+//
+// 平台化：表里的 'Ctrl+' 是规范写法（Windows / Linux 的 Control 键，mac 上由
+// core/keymap.ts 归一成 Cmd）。**显示文案一律走本文件的 getShortcut /
+// shortcutsByGroup / renderShortcutsTable（内部经 core/platform/accel.ts 的 displayAccel），
+// 不要在业务代码里手拼 'Ctrl+' 字符串**——mac 上那样会显示错。
+
+import {displayAccel} from './platform/accel.ts';
+import {IS_MAC} from './platform/platform.ts';
 
 // 一条快捷键绑定。keys 按风格 id 索引（三套风格），数组里每项都能独立触发。
 type KeyBinding = {
@@ -152,16 +160,16 @@ export function keyListFor(binding: KeyBinding | null | undefined, style: string
     return Array.isArray(list) ? list : [list];
 }
 
-// 展示用文案：多组合用 ' / ' 连接（'Ctrl+Y / Ctrl+Shift+Z'）。
-/** @param {string} id @param {string} [style=DEFAULT_KEY_STYLE] @returns {string} */
-export function getShortcut(id: string, style: string = DEFAULT_KEY_STYLE): string {
+// 展示用文案：多组合用 ' / ' 连接（'Ctrl+Y / Ctrl+Shift+Z'）；mac 上显示为 '⌘+Y / ⌘+Shift+Z'。
+/** @param {string} id @param {string} [style=DEFAULT_KEY_STYLE] @param {boolean} [isMac=IS_MAC] @returns {string} */
+export function getShortcut(id: string, style: string = DEFAULT_KEY_STYLE, isMac: boolean = IS_MAC): string {
     const binding = KEY_BINDINGS.find((b) => b.id === id);
     if (!binding) return '';
-    return keyListFor(binding, style).join(' / ');
+    return displayAccel(keyListFor(binding, style).join(' / '), isMac);
 }
 
-/** @param {string} [style=DEFAULT_KEY_STYLE] @returns {Map<string, Array<{id: string, label: string, key: string}>>} */
-export function shortcutsByGroup(style: string = DEFAULT_KEY_STYLE): Map<string, Array<{ id: string; label: string; key: string; }>> {
+/** @param {string} [style=DEFAULT_KEY_STYLE] @param {boolean} [isMac=IS_MAC] @returns {Map<string, Array<{id: string, label: string, key: string}>>} */
+export function shortcutsByGroup(style: string = DEFAULT_KEY_STYLE, isMac: boolean = IS_MAC): Map<string, Array<{ id: string; label: string; key: string; }>> {
     
     const groups: Map<string, Array<{ id: string; label: string; key: string; }>> = new Map(KEY_GROUPS.map((g) => [g, []]));
     for (const binding of KEY_BINDINGS) {
@@ -173,17 +181,17 @@ export function shortcutsByGroup(style: string = DEFAULT_KEY_STYLE): Map<string,
         rows.push({
             id: binding.id,
             label: binding.label,
-            key: keyListFor(binding, style).join(' / '),
+            key: displayAccel(keyListFor(binding, style).join(' / '), isMac),
         });
     }
     return groups;
 }
 
 // 生成设置页「快捷键」表格内容（.popover-shortcuts 的内部 HTML）。
-/** @param {string} [style=DEFAULT_KEY_STYLE] @returns {string} */
-export function renderShortcutsTable(style: string = DEFAULT_KEY_STYLE): string {
+/** @param {string} [style=DEFAULT_KEY_STYLE] @param {boolean} [isMac=IS_MAC] @returns {string} */
+export function renderShortcutsTable(style: string = DEFAULT_KEY_STYLE, isMac: boolean = IS_MAC): string {
     let html = '';
-    for (const [group, rows] of shortcutsByGroup(style)) {
+    for (const [group, rows] of shortcutsByGroup(style, isMac)) {
         if (!rows.length) continue;
         html += '<div class="settings-section-title">' + group + '</div>';
         for (const row of rows) {

@@ -35,6 +35,25 @@ test('复制与异步：即时取值，失败重试、单飞、宽度稳定、�
         copy.dispose();
         check(!copy.element.isConnected, 'dispose 未移除自建节点');
 
+        // 仅图标模式（代码块复制按钮）：不显示文字，可访问名与状态播报走 aria-label / 隐藏 live 文本
+        const iconCopy = api.createCopyButton({
+            iconOnly: true, label: '复制代码', text: '内容', copy: () => true, resetMs: 30,
+        });
+        document.body.append(iconCopy.element);
+        check(iconCopy.element.getAttribute('aria-label') === '复制代码', '仅图标按钮以 label 作可访问名');
+        check(iconCopy.element.querySelectorAll('.uia-face > span:not(.uia-glyph):not(.uia-live)').length === 0,
+            '仅图标模式不渲染可见文字标签');
+        check(iconCopy.element.querySelectorAll('.uia-face > .uia-glyph').length === 4, '每阶段一个状态图标');
+        const iconWidth = iconCopy.element.getBoundingClientRect().width;
+        iconCopy.element.click();
+        await Promise.resolve();
+        check(iconCopy.state === 'success' && iconCopy.element.getAttribute('aria-label') === '已复制',
+            '状态经 aria-label 反馈');
+        check(iconCopy.element.getBoundingClientRect().width === iconWidth, '图标反馈不改变按钮宽度');
+        await new Promise(resolve => setTimeout(resolve, 60));
+        check(iconCopy.element.getAttribute('aria-label') === '复制代码', '状态复位后可访问名还原');
+        iconCopy.dispose();
+
         let runs = 0, cancelled = false;
         let complete!: () => void;
         const task = api.createLoadingButton({

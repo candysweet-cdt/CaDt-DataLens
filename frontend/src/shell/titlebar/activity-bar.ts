@@ -208,6 +208,20 @@ export function installActivityBarReorder(deps: ActivityBarReorderDeps): void {
             canDrag: (el: HTMLElement) => !el.classList.contains('ab-sep'),
             axis: 'y',
             mode: 'slot',
+            keyboard: {
+                labelOf: (id: string) => {
+                    if (id.startsWith(AB_SEP + ':')) return '分隔线';
+                    const btn = deps.root.querySelector('.ab-btn#' + CSS.escape(id));
+                    if (btn instanceof HTMLElement) {
+                        const label = btn.getAttribute('aria-label') || btn.dataset.tip || btn.getAttribute('title') || '';
+                        if (label.trim()) return label.trim();
+                    }
+                    return id;
+                },
+            },
+            pointer: true,
+            pointerPreview: true,
+            settle: true,
             onDrop: (draggedId: string, targetId: string, before: boolean) => {
                 // 内核只移动占位框，按钮本身没动：这里按落点真正搬一次节点，
                 // 微任务里做——内核的 cleanup（移除占位框）先跑完，读到的 DOM 顺序才是干净的。

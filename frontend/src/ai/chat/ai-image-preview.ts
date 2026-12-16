@@ -23,7 +23,11 @@ type PreviewBackend = {
     SaveDataURL?: ((dest: string, src: string) => Promise<void>) | null;
 };
 type ImageLightboxHandle = {
-    open: (image: PreviewImage, src: string, label: string, openOptions?: {fitMaxScale?: number}) => void;
+    open: (image: PreviewImage, src: string, label: string, openOptions?: {
+        fitMaxScale?: number;
+        /** 来源缩略图：灯箱从原位展开 / 关闭时缩回 */
+        origin?: HTMLElement | null;
+    }) => void;
     close: () => void;
 };
 type AIImagePreviewDeps = {
@@ -106,7 +110,7 @@ export function createAIImagePreview(deps: AIImagePreviewDeps) {
             // 预览对话框是 modal 档（z 3100），灯箱是 lightbox 档（z 1100）：两者同时开着时
             // 对话框会盖在灯箱上、挡住大图。点图进全屏就先收掉这个中间态对话框，只留灯箱。
             deps.closeAIDialog();
-            showImageFullscreen(image);
+            showImageFullscreen(image, img);
         });
         img.addEventListener('contextmenu', (e) => {
             e.preventDefault();
@@ -149,10 +153,11 @@ export function createAIImagePreview(deps: AIImagePreviewDeps) {
     /**
      * 图片对象
      */
-    function showImageFullscreen(image: PreviewImage): void {
+    function showImageFullscreen(image: PreviewImage, origin?: HTMLElement | null): void {
         if (!image || !image.data) return;
         lightboxForHost(deps.panel()).open(image, aiImageSrc(image), ((image && image.name) || '图片') +
-            (image.width && image.height ? ' · ' + image.width + '×' + image.height : ''));
+            (image.width && image.height ? ' · ' + image.width + '×' + image.height : ''),
+            origin ? {origin} : {});
     }
 
     // 可视化卡片「全屏」：把渲染后的静态 SVG 编成 data URL 交给图片灯箱。
@@ -178,7 +183,7 @@ export function createAIImagePreview(deps: AIImagePreviewDeps) {
         const image = aiImageFromSrc(src, img.dataset.aiLocalName || img.alt);
         const size = img.naturalWidth && img.naturalHeight ? ' · ' + img.naturalWidth + '×' + img.naturalHeight : '';
         const host = (img.closest('.agentview-pane') as HTMLElement | null) || deps.panel();
-        lightboxForHost(host).open(image, src, ((image && image.name) || '图片') + size);
+        lightboxForHost(host).open(image, src, ((image && image.name) || '图片') + size, {origin: img});
     }
 
     // copyPreviewImage / savePreviewImage 也导出：右鍵菜单与预览对话框之外，

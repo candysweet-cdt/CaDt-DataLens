@@ -263,6 +263,67 @@ test('标题栏：窗口按钮通过运行时执行最小化、最大化和关�
     assert.deepEqual(await page.evaluate(`window.__early || []`), []);
 });
 
+test('主窗最窄时菜单仍单行，窗控、活动栏、状态栏互不遮挡，键盘可逐层退出', async () => {
+    const {cdp, evaluate, click, pressKey, waitFor} = state.page;
+    const key = (name: string, virtualKeyCode: number) => pressKey(name, {code: name, virtualKeyCode});
+    const esc = () => key('Escape', 27);
+    // mock 默认无窗口运行时，会隐藏三个窗控；winctl 走桌面版的真实接线。
+    await state.page.navigate(state.server.url + '?jsonl&winctl');
+    await waitFor("document.getElementById('st-mode').textContent === 'JSONL · 树视图' && document.getElementById('wc-max').dataset.tip === '最大化'");
+    await click('.tb-view[role="tab"][data-mode="code"][aria-label="代码视图"]');
+    await waitFor("document.getElementById('st-mode').textContent === 'JSONL · 代码视图'");
+    await evaluate('document.activeElement?.blur()');
+    await pressKey('f', {code: 'KeyF', virtualKeyCode: 70, modifiers: 2});
+    await waitFor("!!document.querySelector('#find-bar:not(.hidden)')", {timeoutMs: 5000});
+    try {
+        const originalHeight = await evaluate('document.querySelector("#toolbar").getBoundingClientRect().height');
+        await click('#tb-menu');
+        await click('[data-menu="file"] .menu-label');
+        // 下拉打开时连续缩窄，再拉宽，不能只在首次打开时算一次高度。
+        for (const [width, height] of [[1040, 720], [880, 660], [800, 600], [720, 480], [880, 660], [720, 480]]) {
+            await cdp.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 1.5, mobile: false});
+            await waitFor('innerWidth === ' + width + ' && innerHeight === ' + height);
+            const layout = await evaluate(`(() => {
+                const get = selector => document.querySelector(selector);
+                const rect = selector => get(selector).getBoundingClientRect();
+                const hit = el => {
+                    const r = el.getBoundingClientRect();
+                    const btn = document.elementFromPoint(r.left + r.width/2, r.top + r.height/2)?.closest('button');
+                    return el === btn && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+                };
+                const targets = document.querySelectorAll('#win-controls button, #ws-mode, #tb-ai, #editor-collapse-strip, .menu-label, #ab-about, #ab-settings, #btn-sidebar');
+                return {
+                    misses: [...targets].filter(el => !hit(el)).map(el => el.id || el.textContent),
+                    height: rect('#toolbar').height, dropdown: rect('.menu.open .dropdown').bottom,
+                    run: rect('#tb-run-widget').width > 0, name: rect('#ws-mode-name').width > 0,
+                    accessible: get('#ws-mode').getAttribute('aria-label'),
+                    gap: rect('#statusbar').top - rect('#ab-about').bottom,
+                };
+            })()`);
+            assert.deepEqual(layout.misses, [], '真实命中 ' + width);
+            assert.ok(Math.abs(layout.height - originalHeight) <= 1 && layout.dropdown <= height && layout.gap >= 0);
+            assert.equal(layout.run, width >= 880);
+            assert.equal(layout.name, width > 720);
+            assert.match(layout.accessible, /窗口模式/);
+        }
+        await evaluate('document.querySelector(".menu.open .menu-label").focus()');
+        await key('ArrowDown', 40);
+        await key('ArrowRight', 39);
+        await waitFor('document.activeElement.matches("body > .ctx-menu:not(.hidden) button")');
+        await esc();
+        assert.equal(await evaluate('document.activeElement.matches(".menu.open .menu-item:not(:disabled)")'), true);
+        await esc();
+        assert.equal(await evaluate('document.activeElement.matches("#menubar .menu-label")'), true);
+        await esc();
+        assert.equal(await evaluate('document.activeElement.id'), 'tb-menu');
+        assert.equal(await evaluate('!!document.querySelector("#find-bar:not(.hidden)")'), true);
+        assert.equal(await evaluate('document.querySelector("#tb-run-widget").offsetWidth > 0 && document.querySelector("#ws-mode-name").offsetWidth > 0'), true);
+    } finally {
+        await click('#toolbar .spacer');
+        await cdp.send('Emulation.clearDeviceMetricsOverride');
+    }
+});
+
 test('AI 面板启动时恢复已有的本地会话（旧版存储）', async () => {
     const page = state.page;
     const saved = {id: 'startup-legacy', title: '已保存的会话', messages: [{role: 'user', content: '保留正文'}]};
@@ -399,4 +460,115 @@ test('Git 图谱：三个筛选器共用浮层，分支回填静默，选中和 
     await page.click(portal + ' .ss-opt:nth-of-type(3)');
     assert.equal(await page.textOf(date + ' .ss-label'), '最近 7 天');
     assert.equal(await page.evaluate('!!document.querySelector("#set-select-pop.open")'), false);
+});
+
+test('活动栏：单击/微抖只开面板，拖影跟手，Esc/越界不落盘', async () => {
+    const page = state.page;
+    await page.navigate(state.server.url + '?jsonl&activityReorder');
+    await page.waitFor('!document.documentElement.classList.contains("app-booting")');
+    if (await page.evaluate("!!document.querySelector('#onboarding-view:not(.hidden) [data-ob-skip]')")) {
+        await page.click('#onboarding-view [data-ob-skip]');
+    }
+    await page.waitFor("document.querySelector('#activity-bar').clientWidth > 0");
+    await page.evaluate("document.querySelector('#ab-chats').classList.add('dot-pending')");
+    const ghost = '.drag-reorder-pointer-ghost';
+    const slot = '#activity-bar .drag-reorder-slot';
+    const noDrag = `!document.querySelector('${ghost}, ${slot}')`;
+    const pressed = () => page.evaluate("document.querySelector('#ab-chats').getAttribute('aria-pressed')");
+    const order = () => page.evaluate("[...document.querySelectorAll('#activity-bar .ab-top .ab-btn')].map(n=>n.id)");
+    const center = (selector: string) => page.evaluate(`(() => {
+        const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+        return {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)};
+    })()`);
+    const readGhost = () => page.evaluate(`(() => {
+        const el = document.querySelector('${ghost}');
+        const svg = el.querySelector('svg').getBoundingClientRect();
+        const dot = el.querySelector('.ab-dot');
+        const box = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return {
+            x: box.x, y: box.y, svgWidth: svg.width, svgHeight: svg.height,
+            dotVisible: !!dot?.getBoundingClientRect().width && getComputedStyle(dot).visibility === 'visible',
+            visible: !!box.width && cs.display !== 'none' && cs.visibility === 'visible' && Number(cs.opacity) > 0,
+            pointerEvents: cs.pointerEvents, inert: el.inert, hidden: el.getAttribute('aria-hidden'),
+            ids: Number(!!el.id) + el.querySelectorAll('[id]').length,
+            sourceIds: document.querySelectorAll('#ab-chats').length,
+            sourceVisible: Number(getComputedStyle(document.querySelector('#ab-chats')).opacity) > 0,
+            slotVisible: !!document.querySelector('${slot}')?.getBoundingClientRect().width,
+        };
+    })()`);
+    const mouse = (type: string, xy: {x: number; y: number}, down = false) =>
+        page.cdp.send('Input.dispatchMouseEvent', {
+            ...xy, type, button: type === 'mouseMoved' && !down ? 'none' : 'left',
+            buttons: down ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1, pointerType: 'mouse',
+        });
+    const pressCenter = async () => {
+        const start = await center('#ab-chats');
+        await mouse('mouseMoved', start);
+        await mouse('mousePressed', start, true);
+        return start;
+    };
+    const waitFrame = () => page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
+    const original = await order();
+    const prior = await pressed();
+    const saved = () => page.evaluate("JSON.parse(localStorage.getItem('datalens-settings') || '{}').activityBarTop || []");
+    const originalSaved = await saved();
+
+    // Don't give the browser .click(): native pointerdown/pointerup must produce the click.
+    const first = await pressCenter();
+    await waitFrame();
+    assert.equal(await page.evaluate(noDrag), true, '按下但没移动不显示拖影和占位');
+    await mouse('mouseReleased', first);
+    assert.notEqual(await pressed(), prior, '单击会切换 AI 会话侧栏');
+    assert.equal(await page.evaluate("document.activeElement.id"), 'ab-chats', '单击保留按键焦点');
+    const second = await pressCenter();
+    const jitter = {x: second.x + 2, y: second.y + 2};
+    await mouse('mouseMoved', jitter, true);
+    await waitFrame();
+    assert.equal(await page.evaluate(noDrag), true, '微抖动仍属于单击');
+    await mouse('mouseReleased', jitter);
+    assert.equal(await pressed(), prior);
+    assert.deepEqual(await order(), original);
+
+    const firstDrag = await pressCenter();
+    const p1 = {x: firstDrag.x, y: firstDrag.y - 11};
+    await mouse('mouseMoved', p1, true);
+    await page.waitFor(`!!document.querySelector('${ghost}') && getComputedStyle(document.querySelector('#ab-chats')).position === 'absolute'`);
+    const g1 = await readGhost();
+    assert.ok(g1.visible && g1.dotVisible && g1.svgWidth > 0 && g1.svgHeight > 0 && g1.slotVisible);
+    assert.deepEqual([g1.pointerEvents, g1.inert, g1.hidden, g1.ids, g1.sourceIds, g1.sourceVisible], ['none', true, 'true', 0, 1, false]);
+    const p2 = {x: p1.x + 3, y: p1.y - 17};
+    await mouse('mouseMoved', p2, true);
+    const g2 = await readGhost();
+    assert.ok(Math.abs(g2.x - g1.x - 3) < 1 && Math.abs(g2.y - g1.y + 17) < 1, '拖影随鼠标移动');
+    await page.pressKey('Escape', {code: 'Escape', virtualKeyCode: 27});
+    await page.waitFor(noDrag);
+    await mouse('mouseReleased', p2);
+    assert.deepEqual(await order(), original, '取消不改顺序');
+    assert.equal(await pressed(), prior, '松手不额外触发打开');
+    assert.deepEqual(await saved(), originalSaved, 'Esc 不改保存的顺序');
+
+    const outsideStart = await pressCenter();
+    const outside = {x: outsideStart.x + 115, y: outsideStart.y - 21};
+    await mouse('mouseMoved', outside, true);
+    await page.waitFor(`!!document.querySelector('${ghost}')`);
+    await mouse('mouseReleased', outside);
+    await page.waitFor(noDrag);
+    assert.deepEqual(await order(), original, '拖出活动栏松手不改顺序');
+    assert.equal(await pressed(), prior);
+
+    // 拖到本分区第一个按钮上沿并松手，列表视图不应被激活。
+    const target = await center('#ab-files');
+    await pressCenter();
+    const destination = {x: target.x, y: target.y - 7};
+    await mouse('mouseMoved', destination, true);
+    await page.waitFor(`!!document.querySelector('${ghost}')`);
+    await mouse('mouseReleased', destination);
+    await page.waitFor(noDrag);
+    assert.equal((await order())[0], 'ab-chats');
+    assert.equal((await saved())[0], 'ab-chats', '有效拖动只持久化新顺序');
+    assert.equal(await pressed(), prior);
+    await page.navigate(state.server.url + '?jsonl&activityReorderReload');
+    await page.waitFor('!document.documentElement.classList.contains("app-booting")');
+    assert.equal((await order())[0], 'ab-chats', '重启页面仍按保存的顺序显示');
 });

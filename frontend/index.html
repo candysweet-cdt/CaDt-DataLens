@@ -388,6 +388,13 @@
                                 </div>
                             </div>
                             <div class="set-row">
+                                <div class="set-main">
+                                    <div class="set-title">外部单文件打开方式</div>
+                                    <div class="set-desc">从资源管理器或命令行打开单个文件时使用。目录和多文件仍用完整界面。</div>
+                                </div>
+                                <div class="set-control" id="single-file-launch-control"></div>
+                            </div>
+                            <div class="set-row">
                                 <div class="set-main"><div class="set-title">窗口置顶</div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="opt-always-on-top"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
@@ -1004,13 +1011,8 @@
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">长文本粘贴</div><div class="set-desc">超过 1000 字符的纯文本粘贴方式；超过单条消息上限（10 万字符）时一律转为附件</div></div>
-                                <div class="set-control">
-                                    <select id="ai-opt-long-paste" data-app-select class="opt-select">
-                                        <option value="off">原样键入（默认）</option>
-                                        <option value="attachment">转为附件：整段作为文件附件，正文不留位置</option>
-                                    </select>
-                                </div>
+                                <div class="set-main"><div class="set-title">长文本粘贴</div><div class="set-desc">默认超过 1000 字符转为附件。选择原样键入时，超过 8192 字符或正文剩余容量也转为附件，避免输入框卡顿。超过 65536 字符的附件保存在工作区临时目录。</div></div>
+                                <div class="set-control" id="ai-opt-long-paste-host"></div>
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">默认输出语言</div><div class="set-desc">不改变代码、命令与路径；下一轮生效</div></div>
@@ -2912,9 +2914,6 @@
                             <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="3" width="11.2" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M6.2 3v10" stroke="currentColor" stroke-width="1.1"/><path class="ai-side-arrow" d="M9.6 6.6 11.4 8.4 9.6 10.2" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
                         </button>
                         <button type="button" id="ai-changes" class="ai-chip-btn hidden" data-tip="本会话的工作区文件改动" aria-label="本会话的工作区文件改动">变更 <span id="ai-changes-count">0</span></button>
-                        <button type="button" id="ai-head-search" class="ai-icon-btn" data-tip="搜索 AI 会话（全局搜索可切换范围）" aria-label="搜索 AI 会话（全局搜索可切换范围）">
-                            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M10.2 10.2l3 3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
-                        </button>
                         <button type="button" id="ai-more" class="ai-icon-btn" data-tip="更多工具与设置" aria-label="更多工具与设置">
                             <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="8" r="1.15" fill="currentColor"/><circle cx="8" cy="8" r="1.15" fill="currentColor"/><circle cx="12" cy="8" r="1.15" fill="currentColor"/></svg>
                         </button>

@@ -10,6 +10,8 @@
 // - 每个 handler 只做三件事：读控件 → 写 settings 字段 → applySettings()；
 //   非必需的副作用（预览重绘、文件树刷新、后端落盘）由 deps 显式执行，
 //   不在这里偷偷补逻辑。
+import {createSelect} from '../../core/ui/public.ts';
+
 export interface SettingsBindingsDeps {
     els: any;
     getSettings: () => any;
@@ -156,6 +158,7 @@ export function bindSettingsControls(deps: SettingsBindingsDeps): void {
     }
 
     // ── 第二段：窗口/字体/文件树/写作 ──────────────────────────────────
+    bindSingleFileLaunch(deps);
     els.openMode.addEventListener('change', () => {
         deps.getSettings().openMode = els.openMode.value;
         deps.applySettings();
@@ -258,4 +261,48 @@ export function bindSettingsControls(deps: SettingsBindingsDeps): void {
         deps.getSettings().writingDailyGoal = Math.max(0, Number(els.writingDailyGoal.value) || 0);
         deps.applySettings();
     });
+}
+
+// Stored in Go config.json, not in the WebView's local settings. Refresh on
+// activation so different main windows cannot replay a stale value on startup.
+function bindSingleFileLaunch({els, backend, flash}: SettingsBindingsDeps) {
+    const host=els.openMode?.ownerDocument?.getElementById('single-file-launch-control');
+    if (!host || !backend?.GetSingleFileLaunchMode || !backend.SetSingleFileLaunchMode) return;
+    const {element,control,setValue}=createSelect({
+        id:'opt-single-file-launch', title:'外部单文件打开方式',
+        options:[{value:'full',label:'完整界面'},{value:'light',label:'轻量编辑窗口'}],
+    });
+    host.replaceChildren(element);
+    let revision=0, writing=false, saved='full';
+    async function refresh() {
+        if (writing || !host.isConnected) return;
+        const id=++revision;
+        try {
+            const mode=await backend.GetSingleFileLaunchMode();
+            if (id!==revision) return;
+            saved=mode==='light' ? 'light' : 'full';
+            setValue(saved);
+        } catch (e) {
+            if(id===revision) flash('未能读取单文件打开方式：'+e,true);
+        }
+    }
+    control.addEventListener('change',async()=>{
+        if(writing) return;
+        ++revision;
+        const mode=control.value==='light' ? 'light':'full';
+        writing=true;
+        control.disabled=true;
+        try {
+            await backend.SetSingleFileLaunchMode(mode);
+            saved=mode;
+        } catch(e) {
+            flash('单文件打开方式未保存：'+e,true);
+        } finally {
+            writing=false;
+            control.disabled=false;
+            setValue(saved);
+        }
+    });
+    window.addEventListener('focus',refresh);
+    void refresh();
 }

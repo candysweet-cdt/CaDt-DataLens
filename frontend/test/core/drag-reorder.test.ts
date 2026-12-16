@@ -223,3 +223,14 @@ test('slot 模式：拖动中 DOM 重建后自愈（占位框与拖动源重新�
     assert.ok(atSource.includes('draggedEl.parentElement !== parent'),
         '源节点不在父节点里时要放弃 insertBefore 参照');
 });
+
+test('可选体验层默认关闭：keyboard / pointer / settle 不传就不启用', () => {
+    assert.ok(src.includes("import {bindKeyboardReorder, nextKeyboardTarget, type KeyboardMove} from './drag-reorder-keyboard.ts';"));
+    assert.ok(src.includes("import {bindPointerReorder} from './drag-reorder-pointer.ts';"));
+    assert.ok(src.includes("import {captureSettleSnapshot, playSettle, type SettleRect} from './drag-reorder-settle.ts';"));
+    assert.ok(src.includes('if (keyboardOption) {'), 'keyboard 缺省不绑定键盘外壳');
+    assert.ok(src.includes('if (options.pointer) {'), 'pointer 缺省不绑定指针外壳');
+    assert.ok(src.includes('if (!options.pointer) {'), '默认（pointer 未开）仍给元素设 draggable');
+    assert.ok(src.includes('options.settle && id'), 'settle 缺省不捕获 / 不播放');
+    assert.ok(src.includes('if (before) playSettle(container, itemSelector, idOf, before);'), '只在 settle 开启且有记录时播放');
+});

@@ -49,6 +49,15 @@ export function createButton(options: ButtonOptions): HTMLButtonElement {
     return button;
 }
 
+// CSS 绘制的刻度/定位点不需要逐个插入文字或 SVG，但必须有可访问名称。
+export function createMarkerButton(options: ButtonBase & {className: string; accessibleName: string}): HTMLButtonElement {
+    const name = options.accessibleName?.trim();
+    if (!name) throw new TypeError('MarkerButton requires an accessibleName');
+    const button = makeButton(options);
+    button.setAttribute('aria-label', name);
+    return button;
+}
+
 export function createIconButton(options: IconButtonOptions): HTMLButtonElement {
     const name = options.accessibleName?.trim();
     if (!name) throw new TypeError('IconButton requires an accessibleName');

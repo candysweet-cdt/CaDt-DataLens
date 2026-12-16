@@ -21,6 +21,7 @@ import {listModelOptions} from '../../ai/agent/ai-agent-model.ts';
 // ai-app-actions.test.ts 改读本文件。加动作先在这里登记，再落分发（switch case
 // 或 main.js 构造区 appActionRegistry bundle）。
 export const APP_ACTIONS = [
+    'open_light_window', 'list_light_windows', 'get_light_window', 'focus_light_window', 'switch_light_window_file', 'close_light_window',
     'get_state', 'screenshot', 'open_file', 'open_folder', 'activate_tab', 'close_tab', 'reopen_closed_tab', 'move_tab',
     'set_view', 'goto_line', 'list_bookmarks', 'add_bookmark', 'remove_bookmark', 'clear_bookmarks', 'goto_bookmark',
     'toggle_sidebar', 'set_sidebar_view', 'toggle_terminal', 'set_dock_view', 'toggle_ai_panel',

@@ -12,7 +12,8 @@ function position(value: string, delta: number) {
 }
 
 const cut = /^(hidden|clip|auto|scroll|overlay)$/;
-export function photoGeometry(img: HTMLImageElement): PhotoGeometry | null {
+/** viewport 缺省为整个窗口；容器内灯箱传入宿主矩形，把裁剪限定在宿主范围内。 */
+export function photoGeometry(img: HTMLImageElement, viewport?: Rect): PhotoGeometry | null {
     if (!img.isConnected || !img.getClientRects().length) return null;
     const bounds = img.getBoundingClientRect(), style = getComputedStyle(img);
     if (!bounds.width || !bounds.height || style.visibility !== 'visible') return null;
@@ -25,8 +26,9 @@ export function photoGeometry(img: HTMLImageElement): PhotoGeometry | null {
     const [x, y] = style.objectPosition.split(/\s+/);
     const image = {left: bounds.left + position(x, bounds.width - width),
         top: bounds.top + position(y, bounds.height - height), width, height};
-    let l = Math.max(0, bounds.left, image.left), r = Math.min(innerWidth, bounds.right, image.left + width);
-    let t = Math.max(0, bounds.top, image.top), b = Math.min(innerHeight, bounds.bottom, image.top + height);
+    const view = viewport || {left: 0, top: 0, width: innerWidth, height: innerHeight};
+    let l = Math.max(view.left, bounds.left, image.left), r = Math.min(view.left + view.width, bounds.right, image.left + width);
+    let t = Math.max(view.top, bounds.top, image.top), b = Math.min(view.top + view.height, bounds.bottom, image.top + height);
     let radius = parseFloat(style.borderTopLeftRadius) || 0;
     for (let node = img.parentElement; node; node = node.parentElement) {
         const s = getComputedStyle(node);

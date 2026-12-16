@@ -39,10 +39,10 @@ const labels = (items) => items.filter((i) => i && i.label).map((i) => i.label);
 
 const MORE_LABELS = [
     '只读锁定本标签', '与另一个标签页比较…', '引用该文件',
-    '移动到分组', '合并分组', '在新窗口中打开', '重新打开关闭的标签页',
+    '移动到分组', '合并分组', '在新窗口中打开', '在轻量编辑窗口打开', '重新打开关闭的标签页',
 ];
 
-test('标签菜单：七项收进底部「更多…」，顶层留关闭组与复制·默认应用·打开位置四项', () => {
+test('标签菜单：八项收进底部「更多…」，顶层留关闭组与复制·默认应用·打开位置四项', () => {
     const doc = {id: 3, name: 'sample.json', path: 'D:/data/sample.json'};
     const items = tabMenuFor(doc);
     const top = labels(items);
@@ -78,4 +78,5 @@ test('标签菜单：固定只读说明也收在「更多…」里', () => {
     assert.equal(locks.length, 1);
     assert.match(locks[0].label, /不可解锁/);
     assert.equal(locks[0].disabled, true);
+    assert.equal(more.submenu.find(i=>i.label==='在轻量编辑窗口打开')?.disabled, true);
 });

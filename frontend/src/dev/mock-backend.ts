@@ -9,6 +9,7 @@ import {legacyPathKey} from '../core/path-key.ts';
 import {pathWithin} from '../ai/agent/agent-capabilities.ts';
 
 import {peerPreview} from './peerchat/preview.ts';
+import {mockSessionHistory, replayMockSession} from './session/history.ts';
 import type {Send as PeerCommand} from '../types/peerchat/protocol.ts';
 const mockPeer = peerPreview(id=>{
     if (window.runtime?.EventsOn) mockRt.EventsEmit('peerchat:changed',id);
@@ -1011,6 +1012,9 @@ const mockBackend: any = {
         }
         return item ? item.log : '';
     },
+    async AISessionHistory(id: string, generation: string, offset: number, limit: number) {
+        return mockSessionHistory(mockAISessions.get(String(id)), generation, offset, limit);
+    },
     async AISessionAppend(id: any, lines: any, allowCreate: any) {
         const key = String(id);
         const existing = mockAISessions.get(key);
@@ -1112,42 +1116,6 @@ const mockBackend: any = {
         return null;
     },
     // —— 会话数据整形 mock（vacuum / 侧车读回 / 临时加载 / 侧车清理，随 Go 绑定同名）——
-    // dev mock 的极简重放：只认 msg（含 a:1）/ truncate / archive / reset / meta.summary，
-    // 坏行按 issues 计数跳过。dedupeKey 折叠与 torn 细节不在 dev 演示范围。
-    __mockVacuumPlan(log: any) {
-        const lines = log.split('\n');
-        const live: any[] = [];
-        const archived = [];
-        let summary = null;
-        let issues = 0;
-        for (const raw of lines) {
-            const line = raw.trim();
-            if (!line) continue;
-            let event = null;
-            try { event = JSON.parse(line); } catch (e) { issues++; continue; }
-            if (!event || typeof event !== 'object' || (Number(event.v) || 0) > 1) { issues++; continue; }
-            if (event.t === 'msg' && event.m && typeof event.m === 'object') {
-                const message = Object.assign({}, event.m, {_mid: String(event.mid == null ? '' : event.mid)});
-                (event.a ? archived : live).push(message);
-            } else if (event.t === 'truncate') {
-                live.length = Math.max(0, Math.min(live.length, Number(event.keep) || 0));
-            } else if (event.t === 'archive') {
-                const keep = Math.max(0, Math.min(live.length, Number(event.keep) || 0));
-                archived.push(...live.slice(0, keep));
-                // 语义对齐 replaySessionLog：移走 [0,keep)，保留尾部 slice(keep)。
-                live.splice(0, keep);
-                if (event.summary && typeof event.summary === 'object') summary = event.summary;
-            } else if (event.t === 'reset') {
-                live.length = 0;
-                archived.length = 0;
-                summary = null;
-            } else if (event.t === 'meta' && event.patch && typeof event.patch === 'object' &&
-                Object.prototype.hasOwnProperty.call(event.patch, 'summary')) {
-                summary = (event.patch.summary && typeof event.patch.summary === 'object') ? event.patch.summary : null;
-            }
-        }
-        return {live, archived, summary, issues};
-    },
     async AISessionVacuum(id: any, force: any) {
         const key = String(id);
         const item = mockAISessions.get(key);
@@ -1158,7 +1126,7 @@ const mockBackend: any = {
             sidecarLines: 0, sidecarAppendedLines: 0, liveDominant: false,
         };
         if (!item) { result.skipped = true; return result; }
-        const plan = this.__mockVacuumPlan(item.log);
+        const plan = replayMockSession(item.log);
         result.issues = plan.issues;
         if (!plan.archived.length) {
             result.skipped = true;
@@ -2589,6 +2557,16 @@ const mockBackend: any = {
     async PopOutMemo(scope: any, workspace: any) { this._calls.push('popout-memo:' + scope + ':' + (workspace || '')); },
     async PopOutSession(sessionId: any, kind: any, workspace: any) { this._calls.push('popout-session:' + kind + ':' + sessionId); },
     async OpenDiffWindow(pathA: any, pathB: any) { this._calls.push('open-diff:' + pathA + '|' + pathB); },
+    async GetSingleFileLaunchMode() {return localStorage.getItem('mock-single-file-launch')==='light'?'light':'full';},
+    async SetSingleFileLaunchMode(mode: string) {localStorage.setItem('mock-single-file-launch',mode==='light'?'light':'full');},
+    async WindowRoutesReady() {return;},
+    async ManageLightEditor(action:string,_windowId:string,_path:string,_line:number,_column:number,_expectedDocument:number) {
+        return action==='list_light_windows'?{status:'listed',windows:[]}:{status:'unconfirmed'};
+    },
+    async OpenLightEditor(path: string) { this._calls.push('light-editor:' + path); },
+    async LightEditor(_cmd: string, _generation: number, _revision: number, _text: string) {
+        throw new Error('请在原生窗口使用轻量编辑');
+    },
     async OpenLightView(path: any) { this._calls.push('open-light:' + path); },
     async OpenLivePreview(path: any) { this._calls.push('open-preview:' + path); },
     async GetStartupMemo() { return window.__mockAuxWindowKind === 'memo' ? {scope: 'global', workspace: ''} : null; },

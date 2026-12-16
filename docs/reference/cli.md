@@ -21,6 +21,8 @@ CaDt-DataLens.exe "D:\data\sample.json:42:8"
 CaDt-DataLens.exe "D:\data\sample.json" --line 42
 CaDt-DataLens.exe --line 42 "D:\data\sample.json"
 CaDt-DataLens.exe -g "D:\data\sample.json:42"
+CaDt-DataLens.exe --light "D:\data\sample.json:42:8"
+CaDt-DataLens.exe --full "D:\data\sample.json"
 ```
 
 | 开关 | 说明 |
@@ -30,7 +32,7 @@ CaDt-DataLens.exe -g "D:\data\sample.json:42"
 | `--column N` / `-c N` | 列号，作用域同上 |
 | `--goto` / `-g` | VS Code 风格标记，仅作兼容，可省略 |
 
-- 打开后切到代码视图（CSV 为文本视图）并整行选中。
+- 默认用完整界面打开；「常规 → 外部单文件打开方式」仅影响单个已有文件，不影响目录、多文件、裸启动或专用入口。轻量窗在源码中定位，图片等按只读处理；完整界面定位时切到代码视图（CSV 为文本视图）并整行选中。
 - 可一次传多个文件；图片与二进制文件忽略行号。
 - **不存在的路径不会被静默丢弃**：窗口照常置前并提示「打开失败」，打错路径时拿得到明确反馈。
 
@@ -38,6 +40,8 @@ CaDt-DataLens.exe -g "D:\data\sample.json:42"
 
 | 开关 | 说明 |
 | --- | --- |
+| `--light` | 仅对一个存在的本地文件显式打开轻量编辑窗；可指定行、列。与 `--full`、`--new-window` 和专用入口互斥。 |
+| `--full` | 使用完整界面，覆盖「常规 → 外部单文件打开方式」设置；与 `--new-window` 可组合。 |
 | `--new-window` | 强制新窗口（默认复用已有窗口加标签页） |
 | `--open-settings=<pane>` | 直接打开设置页指定 pane（如 `--open-settings=ai`、`models`、`run`） |
 | `--ai-session=<id>` | 打开指定 AI 会话；运行中转发到会话所属工作区的窗口 |

@@ -17,6 +17,7 @@ import {
     KEY_BINDINGS, KEY_STYLES, DEFAULT_KEY_STYLE, DOUBLE_SHIFT,
     keyListFor, isValidKeyStyleId,
 } from './keybindings.ts';
+import {IS_MAC} from './platform/platform.ts';
 
 // 物理键位 → 组合串里的主键名（只列有专门写法的；其余走 e.key）
 
@@ -29,10 +30,13 @@ const CODE_TOKENS: Record<string, string> = {
 /**
  * 把键盘事件归一化成组合串（'Ctrl+Shift+P' / 'F5' / 'Alt+1'）。
  * 字母与数字优先取 e.code（物理键位），中文输入法态下也能稳定命中。
+ * mac 上把 Command（metaKey）归一化成表内的 'Ctrl' 位（主修饰键 = accel，见 core/platform/accel.ts）；
+ * 物理 Control 键不参与，避免与系统快捷键混淆。
  * @param {KeyboardEvent} e 键盘事件
+ * @param {boolean} [isMac=IS_MAC] 是否按 macOS 键位归一化
  * @returns {string} 组合串；无法识别时返回空串
  */
-export function comboFromEvent(e: KeyboardEvent): string {
+export function comboFromEvent(e: KeyboardEvent, isMac: boolean = IS_MAC): string {
     if (!e) return '';
     const code = e.code || '';
     let key = '';
@@ -46,10 +50,14 @@ export function comboFromEvent(e: KeyboardEvent): string {
     else if (typeof e.key === 'string' && e.key) key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
     if (!key) return '';
     const parts = [];
-    if (e.ctrlKey) parts.push('Ctrl');
+    if (isMac) {
+        if (e.metaKey) parts.push('Ctrl');  // mac：Cmd 归一化到 accel 位
+    } else {
+        if (e.ctrlKey) parts.push('Ctrl');
+    }
     if (e.altKey) parts.push('Alt');
     if (e.shiftKey) parts.push('Shift');
-    if (e.metaKey) parts.push('Meta');
+    if (!isMac && e.metaKey) parts.push('Meta');
     parts.push(key);
     return parts.join('+');
 }

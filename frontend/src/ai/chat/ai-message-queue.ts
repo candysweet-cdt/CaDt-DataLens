@@ -490,6 +490,15 @@ export function createAIMessageQueue(ctx: AIMessageQueueDeps) {
             axis: 'y',
             // 插入位占位框：拖动行原位收起，落点显示同尺寸空框
             mode: 'slot',
+            // 键盘排序：聚焦手柄 Space 拾起、方向键移动、Esc 取消；播报用消息摘要
+            keyboard: {
+                labelOf: (id: string) => {
+                    const item = currentQueueItems().find((entry: any) => entry && entry.id === id);
+                    const text = String((item && item.text) || '').replace(/\s+/g, ' ').trim();
+                    if (!text) return '排队消息';
+                    return text.length > 24 ? text.slice(0, 24) + '…' : text;
+                },
+            },
             canDrop: (draggedId: string, targetId: string) => sameQueueLane(draggedId, targetId),
             onDrop: (draggedId: string, targetId: string, before: boolean) => {
                 if (!sameQueueLane(draggedId, targetId)) {

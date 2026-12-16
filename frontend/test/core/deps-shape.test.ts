@@ -64,7 +64,7 @@ const BASELINES = {
     'approval/command-review.ts': {keys: 4, render: 0, sibling: 0},
     'approval/action-requests.ts': {keys: 3, render: 0, sibling: 0},
     'chat/ai-message-hosts.ts': {keys: 4, render: 0, sibling: 0},
-    'chat/ai-message-viewport.ts': {keys: 3, render: 0, sibling: 0},
+    'chat/ai-message-viewport.ts': {keys: 4, render: 0, sibling: 0},
     'chat/ai-message-notes.ts': {keys: 4, render: 0, sibling: 0},
     'chat/ai-message-content.ts': {keys: 6, render: 0, sibling: 0},
     'chat/ai-message-resubmit.ts': {keys: 7, render: 0, sibling: 0},
@@ -243,7 +243,7 @@ const BASELINES = {
     // 后者是「活动实例」的只读探针，不持有浮层）。渲染回调 13（已知形状：本模块**就是**渲染器，
     // 「画到哪」必须知道 todos / 改动汇总 / 计数 / 滚动钮 / 接管区 / 状态条这些宿主单例；
     // 后续把它们收成一个 ui 端口对象时这 13 会一起降到 1）
-    'chat/ai-transcript-view.ts': {keys: 41, render: 13, sibling: 0},
+    'chat/ai-transcript-view.ts': {keys: 42, render: 14, sibling: 0},
     // B2 轮次增量执行器：8 键。renderTurn 是整轮绘制出口（唯一的渲染回调），
     // 其余是活水签名（stream/settings/sidecar/归档流）与增量登记所需的只读探针。
     // +1（并行功能线 createChain，2026-12-10）：转录增量链路的链式回调口
@@ -454,13 +454,13 @@ const BASELINES = {
     'tools/bundles/spawn-bundle.ts': {keys: 2, render: 0, sibling: 0},
     // B9: 生图 / 视频 / 查作业执行体（执行体实例一个键，工具名 → kind 的映射在模块内）
     'tools/bundles/gen-bundle.ts': {keys: 1, render: 0, sibling: 0},
-    // B15 session 域「新建会话入口族」的函数体（常规 / 临时 / 沙盒 / 指定工作区 / 分组内 /
-    // ⌄ 选择器 六个入口）。13 个顶层键按宿主能力分组（el / ui / backend / showContextMenu /
-    // view / sessions / drafts / lifecycle / scope / pending / actions / nodes / tempSessionTitle）。
+    // B15 session 域「新建会话入口族」的函数体（常规 / 沙盒 / 指定工作区 / 分组内 / ⌄ 选择器）。
+    // 12 个顶层键按宿主能力分组（el / ui / backend / showContextMenu /
+    // view / sessions / drafts / lifecycle / scope / pending / actions / nodes）。
     // 渲染回调 0：`setActive` 在 sessions 组内（不进顶层口径），刷新出口没有新增；
     // 兄弟域 0：组名是能力组，不撞 Mod$|Guard$|Quota$|Store$。
     // 另起文件而不是并进 session-factory.ts：那是 B3 的落点、并行长尾批还在改（同 B4 口径）。
-    'compose/session-create-factory.ts': {keys: 13, render: 0, sibling: 0},
+    'compose/session-create-factory.ts': {keys: 12, render: 0, sibling: 0},
     // B16 tools 域**函数体**工厂（tools-factory 875 行撞装配/实现分界后拆出）：四份契约合计
     // 37 顶层键——ReadApprovalPorts（8，读授权链）+ McpConfigRunnerPorts（6，MCP 配置动作）
     // + DesktopInputGuardDeps（1，桌面闸独立小工厂，行为测试直接构造）

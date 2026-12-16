@@ -6,7 +6,9 @@
 
 import {iconSvg, renderMenuIcon} from '../../core/icons.ts';
 import {resolveDefaultSub} from '../../core/ui/contextmenu.ts';
+import {createButton} from '../../core/ui/public.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
+import {displayAccel} from '../../core/platform/accel.ts';
 
 // Ace 编辑器实例的最小面（仅格式化整段替换用到）。
 type MenuBarAceLike = {
@@ -76,13 +78,28 @@ const toolbarEl = document.getElementById('toolbar') as HTMLElement;
 const menuKeyMap = {KeyF: 'file', KeyE: 'edit', KeyO: 'format', KeyV: 'view', KeyU: 'tools', KeyT: 'theme', KeyH: 'help'};
 let openMenuEl: HTMLElement | null = null;
 
+let menuBarHandle: ReturnType<typeof overlayStack.open> | null = null;
+
 function showMenuBar() {
+    if (menuBarHandle) return;
     toolbarEl.classList.add('menu-active');
     menuBar.classList.remove('hidden');
+    // 仅注册逻辑层，沿用现有下拉/子菜单的 z 序。最后一次 Esc 还原标题栏。
+    menuBarHandle = overlayStack.open({
+        id: 'menubar', kind: 'menu',
+        onClose: () => {
+            hideMenuBar();
+            tbMenu.focus({preventScroll: true});
+            return true;
+        },
+    });
+    menuBar.querySelector<HTMLElement>('.menu-label')?.focus({preventScroll: true});
 }
 
 function hideMenuBar() {
     closeAllMenus();
+    menuBarHandle?.dispose();
+    menuBarHandle = null;
     toolbarEl.classList.remove('menu-active');
     menuBar.classList.add('hidden');
 }
@@ -90,7 +107,10 @@ function hideMenuBar() {
 /** @param {string} kind */
 function openMenuByKind(kind: string) {
     const menuEl = menuBar.querySelector('.menu[data-menu="' + kind + '"]');
-    if (menuEl) openMenu(menuEl);
+    if (menuEl) {
+        menuEl.querySelector<HTMLElement>('.menu-label')?.focus({preventScroll: true});
+        openMenu(menuEl);
+    }
 }
 
 tbMenu.addEventListener('click', (e) => {
@@ -201,9 +221,14 @@ function renderDropdown(menuEl: any) {
             dd.appendChild(s);
             continue;
         }
-        const row = document.createElement('button');
-        row.type = 'button';
-        row.className = 'menu-item' + (it.disabled ? ' disabled' : '');
+        const row = createButton({
+            label: it.label,
+            appearance: 'plain',
+            disabled: !!it.disabled,
+            className: 'menu-item' + (it.disabled ? ' disabled' : ''),
+        });
+        // 菜单行把可见标签放回 .mi-label，便于图标、标签、快捷键分别布局。
+        row.textContent = '';
         const icon = document.createElement('span');
         icon.className = 'mi-icon' + (it.iconClass ? ' ' + it.iconClass : '');
         renderMenuIcon(icon, it);
@@ -212,7 +237,7 @@ function renderDropdown(menuEl: any) {
         label.textContent = it.label;
         const key = document.createElement('span');
         key.className = 'mi-key';
-        key.textContent = it.shortcut || '';
+        key.textContent = displayAccel(it.shortcut || '');
         row.append(icon, label, key);
         if (it.submenu) {
             const arrow = document.createElement('span');
@@ -227,8 +252,16 @@ function renderDropdown(menuEl: any) {
                 hint.textContent = '· ' + defSub.label;
                 row.insertBefore(hint, key);
             }
+            row.setAttribute('aria-haspopup', 'true');
             row.addEventListener('mouseenter', () => {
                 if (!it.disabled) openDropdownSubmenu(row, it.submenu);
+            });
+            row.addEventListener('keydown', e => {
+                if (e.key !== 'ArrowRight' || e.isComposing || e.defaultPrevented || it.disabled ||
+                    e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+                e.preventDefault();
+                e.stopPropagation();
+                openDropdownSubmenu(row, it.submenu, true);
             });
             row.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -240,7 +273,7 @@ function renderDropdown(menuEl: any) {
                     target.action();
                     return;
                 }
-                openDropdownSubmenu(row, it.submenu);
+                openDropdownSubmenu(row, it.submenu, e.detail === 0);
             });
         } else {
             row.addEventListener('mouseenter', (e) => {
@@ -290,12 +323,13 @@ let dropdownSubCloseTimer: any = 0;
 // 下拉的弹层栈条目：Esc 由栈按层序退（closeAllMenus 的每条路径都要出栈）
 let menubarPopHandle: any = null;
 
-function openDropdownSubmenu(anchor: any, items: any[] | null | undefined) {
+function openDropdownSubmenu(anchor: HTMLElement, items: any[] | null | undefined, focusFirst = false) {
     if (!deps.ctxMenu() || !items || !items.length) return;
     const rect = anchor.getBoundingClientRect();
     clearTimeout(dropdownSubCloseTimer);
     // open() 会先跑上一个菜单的 onClose（把 dropdownSubAnchor 清掉），锚点必须在 open 之后再记
     deps.ctxMenu().open(wrapMenuActions(items), rect.right + 2, rect.top - 4, {
+        anchor, focusFirst,
         onClose: () => { dropdownSubAnchor = null; },
     });
     dropdownSubAnchor = anchor;
@@ -319,23 +353,44 @@ function openMenu(menuEl: any): void {
     renderDropdown(menuEl);
     const dd = menuEl.querySelector('.dropdown') as HTMLElement;
     dd.classList.remove('hidden');
-    dd.style.maxHeight = '';
-    dd.style.overflowY = '';
-    // 窗口高度不够时限制在视口内并内部滚动（IDEA 同款），不再被底边截断
-    const rect = dd.getBoundingClientRect();
-    const available = window.innerHeight - rect.top - 8;
-    if (rect.height > available && available > 120) {
-        dd.style.maxHeight = available + 'px';
-        dd.style.overflowY = 'auto';
-    }
+    // 高度改用视口单位：展开后继续拖小窗口，也能滚到末项。
+    dd.style.maxHeight = 'calc(100vh - ' + (dd.getBoundingClientRect().top + 8) + 'px)';
+    dd.style.overflowY = 'auto';
     menuEl.classList.add('open');
     setOpenMenuEl(menuEl);
     // 下拉进全局弹层栈：Esc 由栈按层序退；z-index 也由栈分配（menu 档）
     menubarPopHandle = overlayStack.open({
         id: 'menubar-dropdown', kind: 'menu', el: dd,
-        onClose: () => { closeAllMenus(); return true; },
+        onClose: () => {
+            closeAllMenus();
+            menuEl.querySelector('.menu-label')?.focus({preventScroll: true});
+            return true;
+        },
     });
 }
+
+// 限于主菜单内，不拦截编辑区和独立子菜单的快捷键。
+menuBar.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const menu = (e.target as HTMLElement).closest<HTMLElement>('.menu');
+    if (!menu) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (getOpenMenuEl() !== menu) openMenu(menu);
+        const items = [...menu.querySelectorAll<HTMLElement>('.menu-item:not(.disabled):not(:disabled)')];
+        if (!items.length) return;
+        const current = items.indexOf(document.activeElement as HTMLElement);
+        const next = e.key === 'ArrowDown' ? current + 1 : current <= 0 ? items.length - 1 : current - 1;
+        items[next % items.length]?.focus();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        const menus = [...menuBar.querySelectorAll<HTMLElement>('.menu')];
+        const step = e.key === 'ArrowRight' ? 1 : -1;
+        const next = menus[(menus.indexOf(menu) + step + menus.length) % menus.length];
+        next.querySelector<HTMLElement>('.menu-label')?.focus({preventScroll: true});
+        if (getOpenMenuEl()) openMenu(next);
+    }
+});
 
 // 菜单条在静止鼠标下唤出时会补发 mouseenter，坐标与上次真实移动相同则不算悬停切换
 let lastMouseX = -1, lastMouseY = -1;

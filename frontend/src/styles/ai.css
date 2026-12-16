@@ -410,7 +410,6 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
 #ai-panel.ai-group-mode #ai-new-session,
 #ai-panel.ai-group-mode #ai-changes,
 #ai-panel.ai-group-mode #ai-git,
-#ai-panel.ai-group-mode #ai-head-search,
 #ai-panel.ai-group-mode #ai-more { display: none; }
 #ai-panel.ai-dock {
     flex: none;
@@ -527,6 +526,40 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     outline: none;
 }
 .ai-rail-track::-webkit-scrollbar { width: 0; height: 0; display: none; }
+.ai-paged-history {
+    isolation: isolate;
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 0 11px;
+}
+.ai-history-header {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-bar);
+    display: grid;
+    gap: var(--sp-2, 8px);
+    padding: var(--sp-2, 8px) 0;
+    background: var(--bg);
+    border-bottom: 1px solid var(--line-subtle);
+}
+.ai-history-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2, 8px); }
+.ai-history-action {
+    color: var(--text);
+    background: var(--panel2);
+    border: 1px solid var(--line-subtle);
+    border-radius: var(--r-sm);
+    padding: 4px 8px;
+}
+.ai-history-action:disabled { opacity: .55; }
+.ai-history-card {
+    padding: 12px 6px;
+    border-bottom: 1px solid var(--line-subtle);
+    scroll-margin-top: 64px;
+}
+.ai-history-selected { outline: 1px solid var(--accent); }
+.ai-history-author { display: block; margin-bottom: var(--sp-2, 8px); }
+.ai-history-caption { color: var(--muted); }
+.ai-history-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* 没有轨道底线：只在有消息刻度的地方显示短横线，不留一条从上到下的细线。
    命中盒 = 整格 8px（与间距相同），刻度之间的空隙也命中，鼠标沿滑轨滑动时不会断触。
    可见的短横线由 ::before 画，命中盒本身透明。 */
@@ -551,20 +584,20 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     /* P3c 判定：**保留字面 1px**。tokens.css 的圆角只收敛到 --r-xs(4)/sm(6)/md(8)/lg(12)/
        xl(16)/full(999) 六档，没有 1px 档；--sp-1 是间距令牌，拿来当圆角用违反令牌分组约定
        （且 2px 半径在 2px 高的横线上会被 CSS 钳回 1px，等于换个写法骗护栏）。
-       JS 依赖：session-rail.ts 只读 .ai-rail-tick 自身的 offsetHeight（命中盒 8px）与
+       JS 依赖：session-rail.ts 用固定间距 TICK_GAP_PX（命中盒 8px）与
        track / panel 的 rect，::before 的圆角不参与任何几何计算——保留字面值无风险。
        契约见 test/ai/session/session-rail.test.ts「刻度必须是短横线」。 */
     border-radius: 1px;
     background: var(--muted);
     opacity: .55;
-    /* 聚光灯渐变：hover 项与上下相邻项的长度变化全靠这条 transition 平滑过渡 */
-    transition: width var(--dur-1) var(--ease-out), opacity var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out);
+    /* 只缩放 12px 横线，不让 grid 逐帧重排，8px 命中格固定不动。 */
+    transition: transform var(--dur-1) var(--ease-out), opacity var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
 }
 /* 当前轮靠长度和不透明度区分，悬停或键盘聚焦时再提高颜色对比。 */
 .ai-rail-tick:hover::before,
 .ai-rail-tick:focus-visible::before,
 .ai-rail-tick-active::before {
-    width: 16px;
+    transform: scaleX(calc(16 / 12));
     opacity: 1;
 }
 .ai-rail-tick:hover::before,
@@ -574,7 +607,7 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
 .ai-rail-tick:focus-visible { outline: none; }
 /* 鼠标浏览滑轨时当前轮高亮让位给 hover 聚光灯；hover/focus 到当前轮本身时仍突出 */
 .ai-rail-track:hover .ai-rail-tick-active:not(:hover):not(:focus-visible)::before {
-    width: 12px;
+    transform: none;
     background: var(--muted);
     opacity: .55;
 }
@@ -582,13 +615,13 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
    亮色只留给 hover 项本身。+ 选下一项、:has(+ :hover) 选上一项。 */
 .ai-rail-track:hover .ai-rail-tick:hover + .ai-rail-tick::before,
 .ai-rail-track:hover .ai-rail-tick:has(+ .ai-rail-tick:hover)::before {
-    width: 14px;
+    transform: scaleX(calc(14 / 12));
 }
 /* 插话刻度默认略宽以区分常规轮次；hover 时与常规 hover 同档（16px） */
-.ai-rail-tick-steer::before { width: 14px; }
+.ai-rail-tick-steer::before { transform: scaleX(calc(14 / 12)); }
 .ai-rail-tick-steer:hover::before,
 .ai-rail-tick-steer:focus-visible::before,
-.ai-rail-tick-steer.ai-rail-tick-active::before { width: 16px; }
+.ai-rail-tick-steer.ai-rail-tick-active::before { transform: scaleX(calc(16 / 12)); }
 
 /* 停靠分屏手柄占据两块面板间的留白，描边与侧栏手柄共用样式。 */
 #ai-dock-resize {
@@ -934,30 +967,8 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
-/* 用户超长消息默认折叠：只露出开头一段，尾部渐隐；展开按钮贴在气泡内底部 */
-.ai-user-text.foldable.folded {
-    max-height: 9em;
-    overflow: hidden;
-    -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
-    mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
-}
-.ai-user-fold-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    margin-top: 5px;
-    padding: 1px 4px;
-    border: none;
-    background: none;
-    color: var(--accent);
-    font: inherit;
-    font-size: var(--fs-11);
-    line-height: 1.4;
-    cursor: pointer;
-    border-radius: var(--r-xs);
-}
-.ai-user-fold-btn:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.ai-user-fold-btn svg { width: 12px; height: 12px; display: block; transition: transform var(--dur-1) var(--ease-out); }
+/* 用户超长消息折叠：展开按钮等外观由公共组件 .ui-more（core/ui/interaction-motion.css）提供 */
+.ai-user-fold { margin-top: 2px; }
 .ai-user-foot {
     display: flex;
     align-items: center;
@@ -1461,6 +1472,8 @@ html:is([data-theme="light"], [data-theme="dark"]) :is(.ai-msg-meta .ai-model, .
 }
 .ai-code-copy:hover { color: var(--text); background: var(--hover); }
 .ai-code-copy:active { color: var(--text); background: var(--border); }
+/* 公共反馈按钮的状态图标默认 16px；代码条沿用原 14px 图标 */
+.ai-code-copy .uia-glyph svg { width: 14px; height: 14px; }
 /* 表格浮动工具条：包层顶部预留一条间距（--sp-7），工具条绝对定位浮在这条间距的
    右上角——在表格上方、不压表头文字（旧版是压在表头右上角的单钮，作者反馈难看）。
    工具条本体是通用组件 .block-toolbar（core/ui/block-toolbar.ts），这里只管定位与显隐：
@@ -3779,6 +3792,27 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     user-select: none;
     -webkit-user-drag: none;
 }
+/* 原位展开 / 缩回飞行：克隆层铺满灯箱宿主，裁剪在宿主内（不越出面板） */
+.img-lightbox[data-flight] { animation: none; }
+.img-lightbox-flight {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+}
+.img-lightbox-flight[hidden] { display: none; }
+.img-lightbox-flight-clone {
+    display: block;
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    object-fit: fill;
+    transform-origin: 0 0;
+}
 .ai-attach-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .ai-attach-btn {
     padding: 1px 6px;
@@ -3887,8 +3921,8 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
    思考块与工具行同款（思考也是过程里的一步）；待处理的审批 / Env 卡、子代理卡、生成卡
    不带 .chain-row，保持卡片外观（交互与缩略图需要壳）。 */
 .ai-tool-chain-quote .ai-chain {
-    gap: 1px;
-    padding-left: 10px;
+    gap: 0;
+    padding-left: 8px;
     border-left: 2px solid var(--ai-card-line);
 }
 .ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row {
@@ -3941,6 +3975,139 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
 .ai-tool-chain-quote .ai-chain .ai-msg.assistant { padding: 0; }
 .ai-tool-chain-quote .ai-chain .ai-msg.assistant > .ai-msg-meta { display: none; }
 .ai-tool-chain-quote .ai-chain .ai-msg.assistant > .ai-bubble > .ai-md:empty { display: none; }
+
+/* 同一份消息树，三条到达路径：参数流 / 已落卡片 / 子代理速览。
+   Rail 在箭头正下方，图标对齐动词，只有需要人介入的状态始终留在右侧。 */
+.ai-tool-chain-quote.ai-step-hide-thinking .ai-agent-view-body .ai-agv-think { display: none; }
+.ai-tool-chain-quote .ai-agent-view-body { gap: 0; }
+.ai-tool-chain-quote .ai-agent-view-body > :not(.ai-agv-tool,.ai-agv-think) { margin-block: 5px; }
+.ai-quote-summary, .ai-step-quote-only, .ai-quote-think-label { display: none; }
+.ai-tool-chain-quote .ai-step-card-only,
+.ai-tool-chain-quote .ai-think.ai-step-waiting,
+.ai-tool-chain-quote .ai-think.thinking .ai-think-body:empty,
+.ai-tool-chain-quote .ai-think.thinking:has(> .ai-think-body:empty) .ai-think-chev,
+.ai-tool-chain-quote .ai-think.ai-step-answered .ai-think-label { display: none; }
+.ai-tool-chain-quote .ai-step-quote-only,
+.ai-tool-chain-quote .ai-think.ai-step-answered .ai-quote-think-label { display: block; }
+.ai-tool-chain-quote .ai-think.ai-step-answered .ai-think-head { color: var(--muted); }
+.ai-tool-chain-quote .ai-process-head {
+    max-width: 100%;
+    min-height: 26px;
+    gap: 7px;
+    line-height: 1.55;
+    font-size: var(--fs-12);
+    font-variant-numeric: tabular-nums;
+}
+.ai-tool-chain-quote .ai-process-label { flex: none; }
+.ai-tool-chain-quote .ai-quote-summary {
+    display: block;
+    min-width: 0;
+    padding-inline-start: 8px;
+    border-inline-start: 1px solid var(--border);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ai-tool-chain-quote .ai-process-body { padding-left: 6px; margin-top: 2px; }
+/* 气泡的常规「回复卡片」开关不应给每个思考步骤再套一层壳。 */
+#ai-panel.ai-assistant-card.ai-tool-chain-quote .ai-chain > .ai-msg.assistant {
+    padding: 0;
+    border: 0;
+    background: none;
+}
+.ai-tool-chain-quote .ai-msg.assistant:not(.ai-chain > .assistant) > .ai-think,
+.ai-tool-chain-quote .ai-live-tools,
+.ai-tool-chain-quote .ai-msg.tool:not(.ai-chain > .tool):has(> .ai-tool-card.chain-row),
+.ai-tool-chain-quote .ai-agent-view-body :is(.ai-agv-tool,.ai-agv-think) {
+    padding: 0 0 0 8px;
+    margin: 0 0 0 6px;
+    gap: 0;
+    border: 0;
+    border-left: 2px solid var(--ai-card-line);
+    border-radius: 0;
+    background: none;
+    min-width: 0;
+}
+.ai-tool-chain-quote .ai-process-body > .ai-msg.assistant > .ai-think { margin: 0 0 6px; }
+.ai-tool-chain-quote .ai-msg.assistant > .ai-think + .ai-bubble > .ai-md:has(> .ai-typing:only-child),
+.ai-tool-chain-quote .ai-bubble:has(> .ai-live-tools) > .ai-md:has(> .ai-typing:only-child) { display: none; }
+.ai-tool-chain-quote .ai-msg.assistant > .ai-think + .ai-bubble > .ai-md:not(:empty) { margin-top: 6px; }
+.ai-tool-chain-quote .ai-msg.tool .ai-tool-card.chain-row,
+.ai-tool-chain-quote .ai-live-tool {
+    border: 0;
+    border-radius: 0;
+    background: none;
+    overflow: visible;
+}
+.ai-tool-chain-quote .ai-msg.tool .ai-tool-card.chain-row .ai-tool-head,
+.ai-tool-chain-quote .ai-live-tool,
+.ai-tool-chain-quote .ai-agent-view-body .ai-agv-tool-head,
+.ai-tool-chain-quote .ai-think-head {
+    box-sizing: border-box;
+    min-height: 27px;
+    gap: 6px;
+    padding: 3px 6px;
+    line-height: 1.55;
+    font-size: var(--fs-12);
+    border-radius: var(--r-xs);
+    font-variant-numeric: tabular-nums;
+}
+.ai-tool-chain-quote .ai-msg.tool .ai-tool-head:has(.ai-tool-head-toggle[hidden]) { cursor: default; }
+.ai-tool-chain-quote .ai-tool-head:focus-within,
+.ai-tool-chain-quote .ai-agent-view-body .ai-agv-tool-head:hover { background: var(--hover); }
+.ai-tool-chain-quote :is(.ai-think-head,.ai-process-head,.ai-agv-tool-head):focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+}
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row .ai-tool-head:focus-within .ai-tool-chev,
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row:not(.collapsed) .ai-tool-chev,
+.ai-tool-chain-quote .ai-chain .ai-think-head:focus-visible .ai-think-chev,
+.ai-tool-chain-quote .ai-chain .ai-think:not(.collapsed) .ai-think-chev { visibility: visible; }
+.ai-tool-chain-quote .ai-tool-card.chain-row .ai-tool-chev,
+.ai-tool-chain-quote .ai-think-chev { order: 9; }
+.ai-tool-chain-quote .ai-tool-card.chain-row .ai-tool-state { order: 10; }
+.ai-tool-chain-quote .ai-tool-card.chain-row .ai-tool-body,
+.ai-tool-chain-quote .ai-think .ai-think-body {
+    padding: 7px 10px;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: color-mix(in srgb, var(--muted) 7%, transparent);
+    color: var(--text);
+    box-sizing: border-box;
+    min-width: 0;
+}
+.ai-tool-chain-quote :is(.chain-row > .ai-tool-head,.ai-live-tool) .ai-tool-fileicon,
+.ai-tool-chain-quote :is(.chain-row > .ai-tool-head,.ai-live-tool):has(.ai-tool-spinner) .ai-tool-icon { display: none; }
+.ai-tool-chain-quote :is(.chain-row > .ai-tool-head,.ai-live-tool) :is(.ai-tool-spinner,.ai-tool-icon) { width: 14px; }
+.ai-tool-chain-quote :is(.chain-row > .ai-tool-head,.ai-live-tool) .ai-tool-verb {
+    flex: 0 1 auto;
+    min-width: 2em;
+    max-width: 42%;
+    color: var(--muted);
+    font-weight: 500;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+}
+.ai-tool-chain-quote :is(.chain-row > .ai-tool-head,.ai-live-tool) .ai-tool-primary { max-width: 76%; }
+.ai-tool-chain-quote .ai-tool-card.chain-row.command .ai-tool-primary { font-family: var(--ai-chat-code-font, var(--editor-font-family)); }
+.ai-tool-chain-quote :is(.chain-row > .ai-tool-head,.ai-live-tool) .ai-tool-dir { flex-shrink: 4; }
+.ai-tool-chain-quote :is(.chain-row > .ai-tool-head,.ai-live-tool) .ai-tool-tag { padding: 0; background: none; }
+.ai-tool-chain-quote :is(.chain-row > .ai-tool-head,.ai-live-tool) .ai-tool-state {
+    max-width: 48%;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+}
+.ai-tool-chain-quote .ai-tool-card.chain-row[data-step-tone="done"] .ai-tool-state,
+.ai-tool-chain-quote .ai-tool-card.chain-row .ai-tool-stat.duration { display: none; }
+/* status=done 是传输完成，不等于任务成功：拒绝、取消、后台非零退出码都需要保留。 */
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row[data-step-tone]:not([data-step-tone="done"]) .ai-tool-state:not(.ai-step-card-only) { display: block; }
+.ai-tool-chain-quote .ai-tool-card[data-step-tone="error"] :is(.ai-tool-state,.ai-tool-icon,.ai-tool-verb),
+.ai-tool-chain-quote .ai-agent-view-body .ai-agv-tool.error .ai-agv-tool-verb { color: var(--red); }
+.ai-tool-chain-quote .ai-tool-card[data-step-tone="attention"] :is(.ai-tool-state,.ai-tool-icon) { color: var(--warn); }
+.ai-tool-chain-quote .ai-tool-card[data-step-tone="running"] .ai-tool-state { color: var(--accent); }
+
 .ai-cmd-line { display: flex; gap: 6px; align-items: flex-start; }
 .ai-cmd-line.clamped { max-height: 46px; overflow: hidden; }
 .ai-cmd-line.clamped .ai-cmd-text { -webkit-mask-image: linear-gradient(to bottom, currentColor 55%, transparent); mask-image: linear-gradient(to bottom, currentColor 55%, transparent); }
@@ -4346,7 +4513,10 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     font-size: var(--fs-11);
     line-height: 1.5;
 }
-.ai-diff-line { display: flex; width: max-content; min-width: 100%; padding: 0 5px; }
+/* diff 行不做横向滚动：长行在文本列内折行（行号 / ± 列固定不动）。
+   此前 width: max-content + 文本 white-space: pre 会撑出横向滚动条，横滚时所有行一起左移——
+   短行的文字滚出视野后只剩空色块，行号与 ± 号也一并消失，看起来像「diff 内容丢了」。 */
+.ai-diff-line { display: flex; align-items: flex-start; width: 100%; padding: 0 5px; box-sizing: border-box; }
 .ai-diff-line.add { background: color-mix(in srgb, var(--green) 13%, transparent); color: var(--green); }
 .ai-diff-line.del { background: color-mix(in srgb, var(--red) 13%, transparent); color: var(--red); }
 .ai-diff-line.ctx { color: var(--muted); }
@@ -4361,7 +4531,7 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     user-select: none;
 }
 .ai-diff-sign { flex: none; width: 12px; opacity: .8; }
-.ai-diff-text { white-space: pre; }
+.ai-diff-text { flex: 1 1 auto; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* read_file 展开的读取片段：与 .ai-diff 同一套「背景框 + 行号列 + 代码列」视觉语义，
    让「AI 读了哪几行」和「AI 改了哪几行」在对话里长得一样——都是代码块，不是摊在卡片上的裸文本。 */
 .ai-read-body {
@@ -4379,7 +4549,8 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     line-height: 1.5;
     tab-size: 4;
 }
-.ai-read-line { display: flex; width: max-content; min-width: 100%; padding: 0 5px; }
+/* 同 .ai-diff-line：长行在代码列内折行，不撑横向滚动条（否则短行文字会被滚出视野） */
+.ai-read-line { display: flex; align-items: flex-start; width: 100%; padding: 0 5px; box-sizing: border-box; }
 .ai-read-no {
     flex: none;
     width: max(22px, var(--ai-read-no-w, 0ch));
@@ -4388,7 +4559,7 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     opacity: .8;
     user-select: none;
 }
-.ai-read-text { white-space: pre; color: var(--text); }
+.ai-read-text { flex: 1 1 auto; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
 .ai-read-note {
     color: color-mix(in srgb, var(--muted) 55%, transparent);
     font-size: var(--fs-12);

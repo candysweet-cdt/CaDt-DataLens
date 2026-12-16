@@ -2,6 +2,7 @@ import {el} from '../dom.ts';
 import {iconSvg, renderMenuIcon} from '../icons.ts';
 import {kvGet, kvSet} from '../kv-store.ts';
 import {menuDefaultSubKey} from '../storage-keys.ts';
+import {displayAccel} from '../platform/accel.ts';
 import {overlayStack} from './overlay-stack.ts';
 import {createButton} from './button.ts';
 
@@ -312,8 +313,8 @@ export function createContextMenu() {
                     const icon = el('span', 'mi-icon');
                     renderMenuIcon(icon, btn);
                     b.append(icon, el('span', 'mi-label', btn.label));
-                    if (btn.shortcut) b.appendChild(el('span', 'mi-key', btn.shortcut));
-                    b.title = btn.shortcut ? btn.label + '（' + btn.shortcut + '）' : btn.label;
+                    if (btn.shortcut) b.appendChild(el('span', 'mi-key', displayAccel(btn.shortcut)));
+                    b.title = btn.shortcut ? btn.label + '（' + displayAccel(btn.shortcut) + '）' : btn.label;
                     b.addEventListener('click', (e: any) => {
                         e.stopPropagation();
                         if (btn.disabled) return;
@@ -334,7 +335,7 @@ export function createContextMenu() {
             const icon = el('span', 'mi-icon');
             renderMenuIcon(icon, rich ? {...item, checked: false} : item);
             const label = el('span', 'mi-label', item.label);
-            const key = el('span', 'mi-key', item.shortcut || '');
+            const key = el('span', 'mi-key', displayAccel(item.shortcut || ''));
             if (rich) {
                 const text = el('span', 'mi-text');
                 if (badge) {

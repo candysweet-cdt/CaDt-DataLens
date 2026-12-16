@@ -3119,6 +3119,7 @@ if (rt) {
         lifetime: windowLifetime, backend, flushCsvCellEditor, clock: window,
         flushMemo: () => memoFlushHook?.(), panel: () => aiPanel,
     });
+    void backend.WindowRoutesReady?.().catch((e: Error) => console.warn('启动路由回执失败',e));
     browserElementPickCtl = createBrowserElementPickController({
         backend, flash, onPicked: (_doc, payload, shot) => attachBrowserElement(payload, shot),
     });

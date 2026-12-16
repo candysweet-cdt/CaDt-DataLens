@@ -21,24 +21,39 @@ type FeedbackOptions = {
     resetMs?: number;
     disabled?: boolean;
     onError?: (err: unknown) => void;
+    /** 仅显示图标：不渲染可见文字标签，label 作可访问名，状态变化经 aria-label 与隐藏 live 文本播报。 */
+    iconOnly?: boolean;
+    /** 悬停提示；iconOnly 缺省取 label（仅图标按钮没有可见文案）。 */
+    tip?: string;
+    /** 追加到按钮上的布局类（不覆盖基类）。 */
+    className?: string;
+    /** 不套用默认对话框按钮外观（业务自带样式时用）。 */
+    appearance?: 'plain';
 };
 type LoadingOptions = FeedbackOptions & {label: string; run: (signal: AbortSignal) => Result};
 type FeedbackPhase = 'idle' | 'pending' | 'success' | 'error';
 
 function feedbackButton(o: LoadingOptions, copy: boolean) {
-    const element = createButton({label: o.label, className: 'uia-button uia-feedback', disabled: o.disabled});
+    const classes = ['uia-button', 'uia-feedback'];
+    if (o.iconOnly) classes.push('uia-icon-only');
+    if (o.className) classes.push(o.className);
+    const element = createButton({
+        label: o.label, className: classes.join(' '), disabled: o.disabled, appearance: o.appearance,
+        tip: o.tip ?? (o.iconOnly ? o.label : undefined),
+    });
     const {signal, animate, dispose} = actionScope(element);
     const labels = {
         idle: o.label, pending: o.pendingLabel ?? (copy ? '复制中' : '处理中'),
         success: o.successLabel ?? (copy ? '已复制' : '已完成'), error: o.errorLabel ?? (copy ? '复制失败' : '重试'),
     };
-    // 同格叠放，长标签也不使周围工具栏来回跳。
+    // 同格叠放，长标签也不使周围工具栏来回跳；iconOnly 只放图标，文字收进视觉隐藏的 live 文本。
     const faces = new Map<FeedbackPhase, HTMLElement>();
     for (const phase of Object.keys(labels) as FeedbackPhase[]) {
         const face = el('span', 'uia-face');
         const icon = phase === 'success' ? 'check' : phase === 'error' ? 'close' :
             phase === 'idle' && copy ? 'copy' : 'refresh';
-        face.append(glyph(icon), el('span', '', labels[phase]));
+        if (o.iconOnly) face.append(glyph(icon), el('span', 'uia-live', labels[phase]));
+        else face.append(glyph(icon), el('span', '', labels[phase]));
         faces.set(phase, face);
     }
     element.replaceChildren(...faces.values());
@@ -50,6 +65,8 @@ function feedbackButton(o: LoadingOptions, copy: boolean) {
         element.dataset.state = next;
         element.setAttribute('aria-busy', String(next === 'pending'));
         element.setAttribute('aria-disabled', String(next === 'pending' || element.disabled));
+        // 仅图标模式没有可见文案：按钮可访问名跟随阶段，读屏才拿得到「已复制 / 复制失败」
+        if (o.iconOnly) element.setAttribute('aria-label', labels[next]);
         for (const [key, face] of faces) {
             face.style.visibility = next === key ? 'visible' : 'hidden';
             face.setAttribute('aria-hidden', String(next !== key));
@@ -75,7 +92,10 @@ function feedbackButton(o: LoadingOptions, copy: boolean) {
     return {element, dispose, get state() { return phase; }};
 }
 
-/** copy 可直接传宿主的 copyTextToClipboard；按点击时的值复制，不提前取值。 */
+/**
+ * copy 可直接传宿主的 copyTextToClipboard；按点击时的值复制，不提前取值。
+ * 传 iconOnly: true 时只显示状态图标（不渲染可见文字），label 作可访问名。
+ */
 export function createCopyButton(o: FeedbackOptions & {
     label?: string; text: string | (() => string); copy: (text: string) => boolean | Promise<boolean>;
 }) {

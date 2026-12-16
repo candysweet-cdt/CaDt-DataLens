@@ -1030,6 +1030,10 @@ function showExplorerMenu(info: any, x: any, y: any) {
         moreItems.push({label: '以只读打开', icon: 'lock', action: () => deps.openPath(info.path, {readOnly: true})});
         moreItems.push(...deps.aiReferenceFileMenuItems({path: info.path, name: info.name}));
         moreItems.push({label: '在新窗口中打开', icon: 'new-window', action: () => deps.openInNewWindows([info.path])});
+        if (deps.backend?.OpenLightEditor) {
+            moreItems.push({label: '在轻量编辑窗口打开', icon: 'new-window', action: () =>
+                deps.backend.OpenLightEditor(info.path).catch((e: Error) => deps.flash?.('轻量编辑：' + (e.message || e), true))});
+        }
         // 轻量查看窗（辅助窗第二批）：只读、不占工作区归属，双击即看的正路
         if (deps.backend && deps.backend.OpenLightView) {
             moreItems.push({label: '在独立窗口查看（轻量）', icon: 'new-window', action: () => {
@@ -1086,7 +1090,7 @@ function showExplorerMenu(info: any, x: any, y: any) {
     });
     items.push({sep: true});
     if (isDir) {
-        // 「设为文件树根目录」「结构化目录」与「复制路径」都是低频的路径/域操作，随「更多…」下沉；
+        // 「设为文件树根目录」与「结构化目录」是低频的路径/域操作，随「更多…」下沉；
         // 结构化目录自带「复制 / 导出」两个动作，保持为「更多…」下的子菜单（点主项只展开）。
         moreItems.push({label: '设为文件树根目录', icon: 'folder', action: () => deps.openFolderWorkspace(info.path)});
         moreItems.push({
@@ -1113,9 +1117,9 @@ function showExplorerMenu(info: any, x: any, y: any) {
         action: () => deleteExplorerEntries(targets),
     });
     // 主从菜单默认子项：点「复制路径」直达上次选过的形式（首次默认绝对路径），悬停展开可换。
-    // 目录把它随其余路径操作一起下沉到「更多…」；文件留在主层（看文件时复制路径是高频动作）。
+    // 文件与目录都留在主层（2026-12-16 作者口径：目录的复制路径是高频动作，不再随其余路径操作下沉）。
     const copyPathItem = {label: '复制路径', icon: 'copy', defaultSubKey: 'explorer-copy-path', defaultSub: 'absolute', submenu: copyPathMenuItems(targets)};
-    (isDir ? moreItems : items).push(copyPathItem);
+    items.push(copyPathItem);
     items.push({label: '在文件管理器中显示', icon: 'folder', action: () => deps.showPathInFolder(info.path)});
     // 计算哈希（候选功能路线图 §4.5）：单文件动作，一次读盘四算法（下载校验 / 文件比对）
     if (!isDir && targets.length === 1 && deps.backend && typeof deps.backend.ComputeFileHash === 'function') {

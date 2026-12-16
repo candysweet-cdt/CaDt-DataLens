@@ -76,6 +76,11 @@ export const EVENT_SCOPES = Object.freeze({
     // 文件拖放：Go 侧收下 v3 drop 后转成窗口事件（window_factory.go），按窗口消费
     'app-file-drop': 'window',
     'open-targets': 'window',
+    'light-editor-drop': 'window',
+    'light-editor-goto': 'window',
+    'light-window-action': 'window',
+    'light-close-request': 'window',
+    'light-close-cancel': 'window',
     'app-open-settings': 'window',
     'app-open-memo': 'window',
     'app-open-ai-session': 'window',

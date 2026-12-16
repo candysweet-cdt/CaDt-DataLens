@@ -93,6 +93,32 @@ select,
 #toolbar.menu-active #tb-menu,
 #toolbar.menu-active #filename,
 #toolbar.menu-active #ws-crumbs { display: none; }
+/* 主菜单只借用标题栏，不改变它的高度。常规单行约需 977px，紧凑后约 851px；
+   为可拖动空白另留一个小控件宽度。长配置名只在自己的按钮内省略，不挤走窗控。 */
+#toolbar .spacer { min-width: var(--ctl-h-sm); }
+#toolbar #tb-run-widget { flex-shrink: 1; min-width: 0; }
+#menubar { flex-shrink: 0; }
+#menubar .menu-label {
+    display: block;
+    white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+@media (max-width: 1000px) {
+    #toolbar.menu-active { gap: var(--sp-2); }
+    #toolbar.menu-active .menu-label { padding-inline: var(--sp-2); }
+}
+/* 仅主菜单展开时借位，运行仍可从“工具”菜单和快捷键进入。 */
+@media (max-width: 860px) {
+    #toolbar.menu-active #tb-run-widget { display: none; }
+    #menubar { min-width: 0; flex-shrink: 1; }
+    #menubar .menu { min-width: 0; }
+}
+@media (max-width: 750px) {
+    /* 按钮、模式图标、下拉箭头和随模式更新的 aria-label 都保留。 */
+    #toolbar.menu-active #ws-mode-name { display: none; }
+}
 .menu { position: relative; }
 .menu-label {
     background: none;
@@ -1941,6 +1967,19 @@ input[type="range"]:disabled { opacity: .4; cursor: not-allowed; }
     opacity: 0.85;
     will-change: transform;
 }
+.drag-reorder-ghost.drag-reorder-pointer-ghost {
+    left: 0;
+    z-index: var(--z-toast);
+    background: var(--surface-1);
+    box-shadow: var(--shadow);
+}
+.drag-reorder-pointer-ghost.ab-btn.active { background: var(--accent-weak); }
+.drag-reorder-pointer-ghost, .drag-reorder-pointer-ghost * { pointer-events: none; }
+[data-drag-mode="slot"] .drag-reorder-pointer-slot-source {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
 /* 拖拽排序·插入位占位框（mode='slot'）：同尺寸的空框，拖动项原位收起 */
 .drag-reorder-slot {
     flex: none;
@@ -1968,6 +2007,20 @@ input[type="range"]:disabled { opacity: .4; cursor: not-allowed; }
 .drag-reorder-after::after { left: 0; right: 0; bottom: -1px; height: 2px; }
 [data-drag-axis="x"] .drag-reorder-before::before { top: 0; bottom: 0; left: -1px; right: auto; width: 2px; height: auto; }
 [data-drag-axis="x"] .drag-reorder-after::after { top: 0; bottom: 0; right: -1px; left: auto; width: 2px; height: auto; }
+/* Pointer Capture 拖拽手柄：不让浏览器抢手势 / 选中文本 */
+[data-drag-pointer="1"] { touch-action: none; user-select: none; }
+/* 键盘排序播报区（role="status"）：视觉隐藏，只给读屏 */
+.drag-reorder-live {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
 .tab-icon { flex: none; width: 15px; height: 15px; display: grid; place-items: center; opacity: 0.82; }
 .tab-icon svg { width: 14px; height: 14px; }
 .tab:hover .tab-icon, .tab.active .tab-icon { opacity: 1; }
@@ -3005,12 +3058,23 @@ html[data-theme="dark"] .md-preview .hljs-comment { font-style: normal; }
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 5px 0 7px;
+    min-height: 0;
+    container: activity / size;
     background: var(--surface-1);
     border-right: 1px solid var(--line-subtle);
     user-select: none;
 }
+/* 按活动栏实际可用高度（查找条也会占高）收紧空隙。底组固定，上组独立滚动；
+   隐藏项恢复、拖动插槽或额外分隔线都不能压缩按钮或侵入状态栏。 */
 .ab-group { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 100%; }
+.ab-group > :is(.ab-btn, .ab-sep) { flex: none; }
+.ab-group.ab-top { min-height: 0; padding-top: 5px; overflow-y: auto; scrollbar-width: thin; }
+.ab-group.ab-bottom { flex: none; padding-bottom: 7px; }
+@container activity (max-height: 490px) {
+    .ab-group { gap: var(--sp-1); }
+    .ab-group.ab-top { padding-top: var(--sp-1); }
+    .ab-group.ab-bottom { padding-bottom: var(--sp-1); }
+}
 .ab-spacer { flex: 1; }
 .ab-btn {
     width: var(--ctl-h-md);
@@ -3313,7 +3377,7 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     font-size: var(--fs-11);
     cursor: pointer;
 }
-/* 会话搜索框及其结果样式已删：搜索入口并入 AI 面板头部放大镜 → 全局搜索「AI 会话」分类 */
+/* 会话搜索框及其结果样式已删：搜索入口并入全局搜索「AI 会话」分类（会话列表「⋯」→ 搜索会话） */
 .ai-msg-jump { box-shadow: 0 0 0 2px var(--accent); border-radius: var(--r-sm); transition: box-shadow var(--dur-3) var(--ease-out); }
 .ai-diagnostic-pre {
     max-height: 52vh;
@@ -3403,8 +3467,6 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     white-space: nowrap;
 }
 .ai-session-pin { flex: none; display: grid; place-items: center; color: var(--accent); }
-/* 临时会话：一次性会话（默认只读、不绑工作区、不注入工作区与记忆，关闭应用后不再出现在列表） */
-.ai-session-badge.temp { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 /* 超限会话：正文越过读取上限（打开自动整理；live 主导出「临时加载」卡片） */
 .ai-session-badge.over-limit { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
 /* 定时胶囊：绑定该会话且启用的定时任务（与头部定时胶囊同源口径）。button 复位浏览器默认样式。 */
@@ -6631,6 +6693,8 @@ div.jsoneditor-tree textarea { user-select: text; }
    被这一条覆盖——本文件内所有 `outline: none` 的可聚焦元素都列在这里。
    非可聚焦容器（.quick-switch 浮层壳）不加环。 */
 #tb-menu:focus-visible,
+#menubar .menu-label:focus-visible,
+#menubar .menu-item:focus-visible,
 .update-browser-link:focus-visible,
 .banner-close:focus-visible,
 .ab-btn:focus-visible,

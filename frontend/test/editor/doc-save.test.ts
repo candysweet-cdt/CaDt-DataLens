@@ -479,3 +479,16 @@ test('全部保存：冲突时主动重载成功，不误报保存失败也不�
     assert.equal(notices().length, 1);
     assert.match(notices()[0], /已重新加载/);
 });
+
+test('主窗：受检写入优先使用内容版本，保存后同时更新版本与时间', async () => {
+    const {doc} = makeTextDoc();
+    Object.assign(doc,{diskVersion:'v0'});
+    const versions = [];
+    const {deps}=makeDeps({file:doc,docs:[doc],backend:{
+        SaveFileChecked:async (...args: any[])=>{ versions.push(args.at(-1)); return {mtime:'m1',version:'v1'}; }
+    }});
+    assert.equal(await createDocSave(deps).save({auto:true}),true);
+    assert.deepEqual(versions,['v0']);
+    assert.equal(doc.diskMtime,'m1');
+    assert.equal(Reflect.get(doc,'diskVersion'),'v1');
+});

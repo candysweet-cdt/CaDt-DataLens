@@ -230,6 +230,9 @@ function showTabMenu(doc: Dict, x: number, y: number): void {
         }))},
         {sep: true},
         {label: '在新窗口中打开', shortcut: 'Shift+F4', icon: 'new-window', disabled: !hasPath, action: () => deps.openInNewWindows([doc.path])},
+        {label: '在轻量编辑窗口打开', icon: 'new-window', disabled: !hasPath || !!doc.untitled || isTabReadOnlyFixed(doc) || !deps.backend?.OpenLightEditor,
+            title: '打开磁盘版本；本标签未保存的更改仍留在这里',
+            action: () => deps.backend.OpenLightEditor(doc.path).catch((e: Error) => deps.flash('轻量编辑：' + (e.message || e), true))},
         {label: '重新打开关闭的标签页', shortcut: 'Ctrl+Shift+T', icon: 'undo', disabled: !deps.closedTabs.length, action: deps.reopenClosedTab},
     ];
     deps.ctxMenu.open([

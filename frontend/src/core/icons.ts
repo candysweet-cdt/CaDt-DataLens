@@ -36,6 +36,9 @@ const rawIcons: Record<string, string> = {
     'forward': '<path d="M3 8h9.6"/><path d="M8.6 3.6L12.6 8l-4 4.4"/>',
     'globe': '<circle cx="8" cy="8" r="5.6"/><path d="M2.4 8h11.2"/><path d="M8 2.4c1.8 1.6 2.7 3.4 2.7 5.6S9.8 12 8 13.6C6.2 12 5.3 10.2 5.3 8S6.2 4 8 2.4z"/>',
     'circle': '<circle cx="8" cy="8" r="4.4"/>',
+    // 展开态「未关联工作区」（会话列表分组头）：同 circle 外环 + 中心实心点，
+    // 与 folder / open-folder 的「收起空轮廓 / 展开有填充」双态同一视觉语言
+    'circle-dot': '<circle cx="8" cy="8" r="4.4"/><circle cx="8" cy="8" r="1.9" fill="currentColor" stroke="none"/>',
     'warn': '<path d="M8 2.6L14 12.8H2L8 2.6z"/><path d="M8 6.6v2.8"/><path d="M8 11.5v.1"/>',
     'minimize': '<path d="M2.5 8.5h11"/>',
     'maximize': '<rect x="2.9" y="2.9" width="10.2" height="10.2" rx="0.8"/>',

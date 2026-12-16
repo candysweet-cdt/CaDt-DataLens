@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，527 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，534 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 334 / 含 unknown 193 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 338 / 含 unknown 196 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -139,6 +139,8 @@ export interface Backend {
     AISessionArchiveClear(id: string): Promise<void>;
     AISessionDelete(id: string): Promise<void>;
     AISessionDeleteAll(): Promise<void>;
+    /** @go AISessionHistory(ctx context.Context, id string, generation string, offset int, limit int) → (HistoryPage, error) // 待补: HistoryPage */
+    AISessionHistory(id: string, generation: string, offset: number, limit: number): Promise<unknown>;
     AISessionIndexPath(): Promise<string>;
     /** @go AISessionIndexStats() → (IndexStats, error) // 待补: IndexStats */
     AISessionIndexStats(): Promise<unknown>;
@@ -379,6 +381,7 @@ export interface Backend {
     GetPluginsDir(): Promise<string>;
     GetPluginsPathMode(): Promise<string>;
     GetRunTempDir(): Promise<string>;
+    GetSingleFileLaunchMode(): Promise<string>;
     GetStartupAISession(): Promise<string>;
     GetStartupDiff(): Promise<Record<string, string>>;
     GetStartupFiles(): Promise<string[]>;
@@ -468,6 +471,8 @@ export interface Backend {
     IsolationMode(dir: string): Promise<string>;
     IsolationPreview(dir: string, id: string): Promise<import('./wire/isolation').SnapshotPreview>;
     IsolationStatus(dir: string, id: string): Promise<import('./wire/isolation').SnapshotPreview>;
+    /** @go LightEditor(ctx context.Context, command string, generation int, revision int, text string) → (*lightedit.Reply, error) // 待补: Reply */
+    LightEditor(command: string, generation: number, revision: number, text: string): Promise<unknown>;
     ListHttpCollections(): Promise<string>;
     /** @go ListLangPackages(kind string, scope string, target string) → (*LangPackageList, error) // 待补: LangPackageList */
     ListLangPackages(kind: string, scope: string, target: string): Promise<unknown>;
@@ -505,6 +510,8 @@ export interface Backend {
     MCPTranscribeRecording(publicName: string, wavBase64: string): Promise<string>;
     /** @go MCPWriteConfig(cfg MCPConfig) → (error) // 待补: MCPConfig */
     MCPWriteConfig(cfg: unknown): Promise<void>;
+    /** @go ManageLightEditor(ctx context.Context, action string, windowID string, path string, line int, column int, expectedDocument int) → (*lightedit.Result, error) // 待补: Result */
+    ManageLightEditor(action: string, windowID: string, path: string, line: number, column: number, expectedDocument: number): Promise<unknown>;
     /** @go MarkTimer(id string, note string) → (Info, error) // 待补: Info */
     MarkTimer(id: string, note: string): Promise<unknown>;
     MavenData(workspaceRoot: string, mvnPath: string, timeoutMs: number, kind: string, moduleRelPath: string): Promise<string>;
@@ -536,6 +543,7 @@ export interface Backend {
     OpenFolderDialog(defaultDir: string): Promise<string>;
     OpenHarnessWindow(): Promise<void>;
     OpenInNewWindows(paths: string[]): Promise<void>;
+    OpenLightEditor(path: string): Promise<void>;
     OpenLightView(path: string): Promise<void>;
     OpenLivePreview(path: string): Promise<void>;
     OpenLogDir(): Promise<void>;
@@ -681,6 +689,7 @@ export interface Backend {
     SetPathRegistered(enabled: boolean): Promise<void>;
     SetPluginEnabled(id: string, enabled: boolean): Promise<void>;
     SetPluginsPathMode(mode: string): Promise<void>;
+    SetSingleFileLaunchMode(mode: string): Promise<void>;
     SetWindowBg(r: number, g: number, b: number): Promise<void>;
     SetWindowCollapsed(collapsed: boolean): Promise<void>;
     ShowInFolder(path: string): Promise<void>;
@@ -762,6 +771,7 @@ export interface Backend {
     WindowRegister(workspace: string, seq: number): Promise<void>;
     WindowReuseForSession(workspace: string, sessionID: string): Promise<string>;
     WindowReuseResult(reqID: string, status: string): Promise<void>;
+    WindowRoutesReady(): Promise<void>;
     WipeGuardAlarm(level: string, reason: string, detail: string): Promise<void>;
     /** @go WipeGuardBackup(call BackupCall) → (BackupResult, error) // 待补: BackupCall, BackupResult */
     WipeGuardBackup(call: unknown): Promise<unknown>;

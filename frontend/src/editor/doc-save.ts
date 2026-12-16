@@ -247,10 +247,11 @@ const writeDoc = async (doc: any, opts: any) => {
         // 写前冲突检测：磁盘 mtime 与打开 / 上次保存时不一致时不静默覆盖外部修改
         const tracked = !opts.saveAs && hadPath && !doc.untitled && !!doc.diskMtime && !!deps.backend.SaveFileChecked;
         let saveMtime = 0;
+        let diskVersion = '';
         if (tracked) {
             const expectedMtime = doc.diskMtime;
             const guard = captureReloadGuard(doc, snapshot);
-            let result = await deps.backend.SaveFileChecked(path, text, eol, hasBom, enc, expectedMtime);
+            let result = await deps.backend.SaveFileChecked(path, text, eol, hasBom, enc, doc.diskVersion || expectedMtime);
             if (result && result.conflict) {
                 // 先标记当前冲突；已经被关闭、另存或重建的标签不能接收旧回执。
                 if (!deps.docs.includes(doc) || doc.path !== path || doc.editor !== editor || doc.diskMtime !== expectedMtime) return false;
@@ -279,6 +280,7 @@ const writeDoc = async (doc: any, opts: any) => {
                 if (!result || result.conflict) return false;
             }
             saveMtime = (result && result.mtime) || 0;
+            diskVersion = result?.version || '';
         } else {
             await deps.backend.SaveFile(path, text, eol, hasBom, enc);
         }
@@ -298,7 +300,7 @@ const writeDoc = async (doc: any, opts: any) => {
         }
         // 重载或关闭已经换掉缓冲区，旧回执不再修改它的状态。
         if (doc.editor === editor && (doc.path || '') === origPath) {
-            applySaveResult(doc, {path, snapshot, text, enc, savedMode, saveMtime, editRevision,
+            applySaveResult(doc, {path, snapshot, text, enc, savedMode, saveMtime, diskVersion, editRevision,
                 originalEol, originalEnc, hasBom});
         }
         if (!opts.auto && !opts.silent) deps.flash('已保存 ' + doc.name);
@@ -326,6 +328,7 @@ type SavedDocument = {
     enc: string;
     savedMode: string;
     saveMtime: string | number;
+    diskVersion: string;
     editRevision?: number;
     originalEol?: string;
     originalEnc?: string;
@@ -345,6 +348,7 @@ function applySaveResult(doc: any, result: SavedDocument) {
     const encodingChanged = doc.enc === originalEnc && doc.enc !== enc;
 
     doc.diskMtime = saveMtime || '';
+    doc.diskVersion = result.diskVersion;
     doc.staleOnDisk = false;
     if (encodingChanged) doc.enc = enc;
     if (identityChanged) {

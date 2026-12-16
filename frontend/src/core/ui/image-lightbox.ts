@@ -1,5 +1,6 @@
 import {iconSvg} from '../icons.ts';
 import {overlayStack} from './overlay-stack.ts';
+import {createLightboxFlight} from './image-lightbox-flight.ts';
 
 // 容器内图片查看层：铺满宿主容器（不越出该面板），把图片放大到整个内容区。
 // 关闭：Esc（全局弹层栈按层序退）/ 点击空白 / 右上角按钮；滚轮缩放、拖拽平移、双击在「适应区域」与 100% 间切换。
@@ -34,6 +35,10 @@ export function createImageLightbox(host: any, options: any = {}) {
     let drag: any = null;
     let dragMoved = false;
     let downTarget: EventTarget | null = null;
+    // 原位展开 / 缩回飞行：来源缩略图在 open 时记下，关闭时飞回（仍连接且可见才播）
+    let flight: ReturnType<typeof createLightboxFlight> | null = null;
+    let flightOrigin: HTMLImageElement | null = null;
+    let closing = false;
 
     function ensureBuilt() {
         // 宿主容器可能被整段重建（editor-groups 的 renderEditorLayout 会 textContent=''），
@@ -50,6 +55,10 @@ export function createImageLightbox(host: any, options: any = {}) {
             fitBtn = null;
             zoomInBtn = null;
             zoomOutBtn = null;
+        }
+        if (flight) {
+            flight.stop();
+            flight = null;
         }
         root = document.createElement('div');
         root!.className = 'img-lightbox hidden';
@@ -98,6 +107,7 @@ export function createImageLightbox(host: any, options: any = {}) {
         stage!.appendChild(canvas);
         root!.append(head, stage);
         host.appendChild(root);
+        flight = createLightboxFlight(root!);
 
         closeBtn.addEventListener('click', close);
         zoomInBtn!.addEventListener('click', () => zoomAt(null, null, 1.18));
@@ -237,6 +247,12 @@ export function createImageLightbox(host: any, options: any = {}) {
     function open(targetImage: any, src: any, title: any, openOptions: any = {}) {
         if (!src) return;
         ensureBuilt();
+        if (closing) {
+            closing = false;
+            flight?.stop();
+        }
+        flightOrigin = openOptions && openOptions.origin instanceof HTMLImageElement ? openOptions.origin : null;
+        flight?.stop();
         fitMaxScale = (typeof openOptions.fitMaxScale === 'number' && openOptions.fitMaxScale > 0)
             ? Math.min(openOptions.fitMaxScale, MAX_SCALE) : 1;
         image = targetImage || null;
@@ -281,6 +297,7 @@ export function createImageLightbox(host: any, options: any = {}) {
             if (naturalW && naturalH) {
                 settled = true;
                 computeFit();
+                startOpenFlight();
                 return;
             }
             img!.style.width = '';
@@ -299,7 +316,18 @@ export function createImageLightbox(host: any, options: any = {}) {
         }
     }
 
-    function close() {
+    function startOpenFlight() {
+        if (!flight || !flightOrigin || !img || !opened) return;
+        flight.play({
+            origin: flightOrigin,
+            stageImg: img,
+            src: img.src,
+            out: false,
+            onDone: () => {},
+        });
+    }
+
+    function finalizeClose() {
         if (!opened) return;
         opened = false;
         openSeq++;
@@ -313,6 +341,30 @@ export function createImageLightbox(host: any, options: any = {}) {
         root!.classList.add('hidden');
         img!.removeAttribute('src');
         if (resizeObserver) resizeObserver.disconnect();
+    }
+
+    function close() {
+        if (!opened || closing) return;
+        const origin = flightOrigin;
+        if (flight && img && origin && origin.isConnected && naturalW && naturalH && img.isConnected) {
+            closing = true;
+            flightOrigin = null;
+            flight.play({
+                origin,
+                stageImg: img,
+                src: img.src,
+                out: true,
+                onDone: () => {
+                    closing = false;
+                    flight?.stop();
+                    finalizeClose();
+                },
+            });
+            return;
+        }
+        flightOrigin = null;
+        flight?.stop();
+        finalizeClose();
     }
 
     return {open, close, isOpen: () => opened};

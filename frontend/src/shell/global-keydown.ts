@@ -12,6 +12,8 @@
 // 不拦截默认行为，但也不会再让后面的 file/view 分支生效。
 //
 // 依赖全部经 deps 注入：本模块不读 window / document 全局，便于在 node 里测。
+import {isAccel} from '../core/platform/accel.ts';
+
 export interface GlobalKeydownDeps {
     // ── 前置判定 ──
     isGlobalSearchOpen: () => boolean;
@@ -177,22 +179,22 @@ export function createGlobalKeydown(deps: GlobalKeydownDeps): (e: any) => void {
     // ── 段 2：Git 与运行 ────────────────────────────────────────────────
     function handleGitAndRun(e: any, kb: any, key: string): SegResult {
         if (!deps.isDialogOpen() && deps.isGitAvailable() && !deps.isPlainTextEntryTarget()) {
-            if (e.ctrlKey && !e.altKey && !e.shiftKey && key === 'k') {
+            if (isAccel(e) && !e.altKey && !e.shiftKey && key === 'k') {
                 stop(e);
                 deps.gitPopOpenCommit();
                 return 'consumed';
             }
-            if (e.ctrlKey && !e.altKey && !e.shiftKey && key === 't') {
+            if (isAccel(e) && !e.altKey && !e.shiftKey && key === 't') {
                 stop(e);
                 deps.gitPopUpdateProject();
                 return 'consumed';
             }
-            if (e.ctrlKey && e.shiftKey && !e.altKey && key === 'k') {
+            if (isAccel(e) && e.shiftKey && !e.altKey && key === 'k') {
                 stop(e);
                 deps.gitPopPush();
                 return 'consumed';
             }
-            if (e.ctrlKey && e.altKey && !e.shiftKey && key === 'n') {
+            if (isAccel(e) && e.altKey && !e.shiftKey && key === 'n') {
                 stop(e);
                 deps.gitPopNewBranch();
                 return 'consumed';
@@ -374,7 +376,7 @@ export function createGlobalKeydown(deps: GlobalKeydownDeps): (e: any) => void {
 
     // ── 段 7：缩放与 Escape（原链尾段）──────────────────────────────────
     function handleZoomAndEscape(e: any, kb: any): SegResult {
-        if (e.ctrlKey && (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd' ||
+        if (isAccel(e) && (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd' ||
             e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract')) {
             const vplus = e.key === '+' || e.key === '=' || e.code === 'NumpadAdd';
             const file = deps.getFile();

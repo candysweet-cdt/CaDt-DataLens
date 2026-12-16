@@ -2,6 +2,10 @@
 // 起拖时一次性快照各项几何，拖动中只按指针位置算落点、drop 消费记录的意图；
 // 让位用 transform 平移、不参与判定——避免「让位动画把目标从指针下推开」造成的抖动与错位。
 
+import {bindKeyboardReorder, nextKeyboardTarget, type KeyboardMove} from './drag-reorder-keyboard.ts';
+import {bindPointerReorder} from './drag-reorder-pointer.ts';
+import {captureSettleSnapshot, playSettle, type SettleRect} from './drag-reorder-settle.ts';
+
 export type DragAxis = 'x' | 'y';
 
 /** 一项在滚动内容坐标系里的区间（start = 起点，size = 尺寸；横轴按左/宽，纵轴按上/高）。 */
@@ -76,6 +80,28 @@ export interface DragReorderOptions {
     scrollEdge?: number;
     /** dragstart 写入的 MIME，默认 application/x-cadt-reorder（不用 text/plain，避免拖到编辑器插入文本）。 */
     mime?: string;
+    /**
+     * 键盘排序（可选，默认关闭）：聚焦手柄后 Space/Enter 拾起、方向键 / Home / End 移动、
+     * Space/Enter 放下、Esc / Tab / 失焦取消；开启时自动给非原生可聚焦的手柄补 tabindex。
+     * labelOf 返回播报用的可读名，缺省取手柄的 aria-label / 文本。
+     */
+    keyboard?: boolean | {
+        labelOf?: (id: string) => string;
+        focusSelector?: string;
+    };
+    /**
+     * Pointer Capture 驱动（可选，默认关闭）：从按下位置移动超过阈值后才开始排序并捕获指针；
+     * 单击不受影响。Esc / pointercancel / 捕获丢失 / 窗口失焦取消。
+     * 仅用于单容器内排序——开启后容器内不再设 draggable，跨容器外部拖动仍用 HTML5（不要同时开）。
+     */
+    pointer?: boolean;
+    /** 指针拖拽时随指针显示源控件的视觉克隆（可选）。 */
+    pointerPreview?: boolean;
+    /**
+     * 松手后的 FLIP 落位过渡（可选，默认关闭）：清理拖动视觉前按 id 记录各项视觉位置，
+     * 下一帧对新布局播放 145ms 平移动画；宿主整页重建后 id 不再对应时自然跳过。
+     */
+    settle?: boolean;
 }
 
 export interface DragReorderHandle {
@@ -218,6 +244,8 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
     let slotEl: HTMLElement | null = null;
     let sourcePrevDisplay = '';
     let ghostEl: HTMLElement | null = null;
+    let ghostGrabX = 0;
+    let ghostGrabY = 0;
     let rects: DragAxisRect[] = [];
     let target: DragDropTarget | null = null;
     let dropped = false;
@@ -229,6 +257,12 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
     const shifted = new Set<HTMLElement>();
     let indicatedEl: HTMLElement | null = null;
     let destroyed = false;
+    // 键盘拾起中（与 HTML5 拖动互斥，共用 draggingId 状态机）
+    let keyboardDragging = false;
+    let keyboard: ReturnType<typeof bindKeyboardReorder> | null = null;
+    // Pointer Capture 拖动中（同上，共用 draggingId 状态机）
+    let pointerDragging = false;
+    let pointer: ReturnType<typeof bindPointerReorder> | null = null;
     // 外部拖动：本次拖动由别的容器发起，本容器只作为落点参与判定
     let externalId = '';
     let externalSpan = 0;
@@ -242,6 +276,17 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
     function handleOf(node: EventTarget | null): Element | null {
         if (!handleSelector) return null;
         return node instanceof Element ? node.closest(handleSelector) : null;
+    }
+
+    // 焦点 / 指针目标 → 可拖项（嵌套列表由 ignoreSelector 拦截，不可拖项由 canDrag 拦截）
+    function locateDragTarget(node: HTMLElement): {itemEl: HTMLElement; id: string} | null {
+        if (ignoreSelector && node.closest(ignoreSelector)) return null;
+        const item = itemOf(node);
+        if (!item) return null;
+        const id = idOf(item);
+        if (!id) return null;
+        if (options.canDrag && !options.canDrag(item, id)) return null;
+        return {itemEl: item, id};
     }
 
     function collectItems(): Array<[HTMLElement, string]> {
@@ -407,7 +452,8 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
             next.classList.add(draggingClass);
             // 与起拖同语义：占位框顶住原位，源行本身收起
             sourcePrevDisplay = next.style.display;
-            next.style.display = 'none';
+            if (pointerDragging) next.classList.add('drag-reorder-pointer-slot-source');
+            else next.style.display = 'none';
             draggedEl = next;
             changed = true;
         }
@@ -537,13 +583,19 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
     function cleanup(): void {
         const id = draggingId;
         const wasDropped = dropped;
+        // FLIP 落位：在清掉让位 transform / 占位框之前记录当前视觉位置
+        const before: Map<string, SettleRect> | null = options.settle && id
+            ? captureSettleSnapshot(container, itemSelector, idOf, id, slotEl)
+            : null;
         draggingId = '';
         dropped = false;
+        keyboardDragging = false;
+        pointerDragging = false;
         cancelScroll();
         clearShifts();
         removeSlot();
         if (draggedEl) {
-            draggedEl.classList.remove(draggingClass);
+            draggedEl.classList.remove(draggingClass, 'drag-reorder-pointer-slot-source');
             if (sourcePrevDisplay !== undefined && sourcePrevDisplay !== '') {
                 draggedEl.style.display = sourcePrevDisplay;
             } else if (draggedEl.style.display === 'none') {
@@ -564,6 +616,226 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
         container.removeAttribute('data-drag-axis');
         container.removeAttribute('data-drag-mode');
         if (id) onDragEnd?.(id, wasDropped);
+        if (before) playSettle(container, itemSelector, idOf, before);
+    }
+
+    // ---- 键盘排序（keyboard 选项控制） ----
+    // 与指针拖动共用 draggingId / target / renderShifts / cleanup 状态机：
+    // isDragging()、onDrop、onDragEnd 与宿主「拖动中延迟渲染」逻辑对两种通道完全一致。
+
+    function keyboardLabel(id: string): string {
+        const kb = options.keyboard && typeof options.keyboard === 'object' ? options.keyboard : {};
+        const custom = kb.labelOf ? kb.labelOf(id) : '';
+        if (custom) return custom;
+        const item = draggedEl || collectItems().find(([, itemId]) => itemId === id)?.[0];
+        const text = item ? (item.getAttribute('aria-label') || item.textContent || '') : '';
+        return text.trim() || id;
+    }
+
+    function revealItem(el: HTMLElement): void {
+        if (mode === 'slot') {
+            revealSlot();
+            return;
+        }
+        const box = scroller.getBoundingClientRect();
+        const rect = el.getBoundingClientRect();
+        const pad = 8;
+        if (axis === 'x') {
+            if (rect.left < box.left + pad) scroller.scrollLeft -= (box.left + pad - rect.left);
+            else if (rect.right > box.right - pad) scroller.scrollLeft += rect.right - (box.right - pad);
+            return;
+        }
+        if (rect.top < box.top + pad) scroller.scrollTop -= (box.top + pad - rect.top);
+        else if (rect.bottom > box.bottom - pad) scroller.scrollTop += rect.bottom - (box.bottom - pad);
+    }
+
+    function beginKeyboardDrag(item: HTMLElement, id: string): {index: number; total: number} | null {
+        if (destroyed || draggingId) return null;
+        draggingId = id;
+        draggedEl = item;
+        dropped = false;
+        keyboardDragging = true;
+        clearShifts();
+        container.setAttribute('data-drag-axis', axis);
+        container.setAttribute('data-drag-mode', mode);
+        measure();
+        draggedSpan = options.spanOf ? Number(options.spanOf(id)) || 0 : 0;
+        const selfRect = rects.find((rect) => rect.id === id);
+        draggedSize = selfRect ? selfRect.size : 0;
+        const selfBox = item.getBoundingClientRect();
+        draggedCross = axis === 'x' ? selfBox.height : selfBox.width;
+        if (!selfRect) {
+            draggingId = '';
+            draggedEl = null;
+            keyboardDragging = false;
+            draggedSpan = 0;
+            draggedSize = 0;
+            draggedCross = 0;
+            container.removeAttribute('data-drag-axis');
+            container.removeAttribute('data-drag-mode');
+            return null;
+        }
+        item.classList.add(draggingClass);
+        if (mode === 'slot') {
+            // 与 handleDragStart 同口径：占位框顶上原位与源收起在同一帧完成
+            const sourceEl = item;
+            sourcePrevDisplay = sourceEl.style.display;
+            requestAnimationFrame(() => {
+                if (draggedEl !== sourceEl) return;
+                if (!slotEl) placeSlotAtSource();
+                sourceEl.style.display = 'none';
+            });
+        }
+        return {index: rects.findIndex((rect) => rect.id === id) + 1, total: rects.length};
+    }
+
+    function handleKeyboardMove(move: KeyboardMove): {index: number; total: number} | null {
+        if (!keyboardDragging || !draggingId) return null;
+        const next = nextKeyboardTarget(rects, draggingId, target, move, options.canDrop);
+        if (!next) return null;
+        setTarget(next);
+        const rest = rects.filter((rect) => rect.id !== draggingId);
+        const at = rest.findIndex((rect) => rect.id === next.targetId);
+        const slot = at < 0 ? rest.length : at + (next.before ? 0 : 1);
+        const hitEl = collectItems().find(([, id]) => id === next.targetId)?.[0];
+        if (hitEl) revealItem(hitEl);
+        else revealSlot();
+        return {index: slot + 1, total: rects.length};
+    }
+
+    function handleKeyboardDrop(): {index: number; total: number; label: string; changed: boolean} | null {
+        if (!keyboardDragging || !draggingId) return null;
+        const id = draggingId;
+        const label = keyboardLabel(id);
+        const total = rects.length;
+        const rest = rects.filter((rect) => rect.id !== id);
+        const originalSlot = Math.max(0, rects.findIndex((rect) => rect.id === id));
+        let hit = target;
+        if (hit && options.canDrop && !options.canDrop(id, hit.targetId, hit.before)) hit = null;
+        let slot = originalSlot;
+        if (hit && hit.targetId !== id) {
+            const at = rest.findIndex((rect) => rect.id === hit.targetId);
+            if (at >= 0) slot = at + (hit.before ? 0 : 1);
+        }
+        const changed = !!hit && slot !== originalSlot;
+        if (changed && hit) {
+            dropped = true;
+            try {
+                onDrop(id, hit.targetId, hit.before);
+            } catch (err) {
+                console.warn('drag-reorder: onDrop 回调失败', err);
+            }
+        }
+        cleanup();
+        return {index: slot + 1, total, label, changed};
+    }
+
+    function handleKeyboardCancel(): {index: number; label: string} | null {
+        if (!keyboardDragging || !draggingId) return null;
+        const id = draggingId;
+        const label = keyboardLabel(id);
+        const index = Math.max(0, rects.findIndex((rect) => rect.id === id)) + 1;
+        cleanup();
+        return {index, label};
+    }
+
+    // ---- Pointer Capture 排序（pointer 选项控制） ----
+    function movePointerPreview(x: number, y: number): void {
+        if (ghostEl) ghostEl.style.transform = `translate3d(${x - ghostGrabX}px, ${y - ghostGrabY}px, 0)`;
+    }
+
+    function showPointerPreview(item: HTMLElement, box: DOMRect, x: number, y: number): void {
+        const ghost = item.cloneNode(true) as HTMLElement;
+        ghost.classList.remove(draggingClass);
+        ghost.classList.add('drag-reorder-ghost', 'drag-reorder-pointer-ghost');
+        // 只留同一视觉，不加入命中测试、Tab 顺序、工具提示或业务选择器。
+        for (const node of [ghost, ...ghost.querySelectorAll('[id], [tabindex], [data-tip], [data-drag-pointer]')]) {
+            for (const attr of ['id', 'tabindex', 'data-tip', 'data-drag-pointer']) node.removeAttribute(attr);
+        }
+        ghost.inert = true;
+        ghost.setAttribute('aria-hidden', 'true');
+        ghost.style.width = box.width + 'px';
+        ghost.style.height = box.height + 'px';
+        ghostGrabX = Math.max(0, Math.min(box.width, x - box.left));
+        ghostGrabY = Math.max(0, Math.min(box.height, y - box.top));
+        ghostEl = ghost;
+        movePointerPreview(x, y);
+        document.body.appendChild(ghost);
+    }
+    function beginPointerDrag(item: HTMLElement, id: string, clientX: number, clientY: number): boolean {
+        if (destroyed || draggingId) return false;
+        draggingId = id;
+        draggedEl = item;
+        dropped = false;
+        pointerDragging = true;
+        clearShifts();
+        container.setAttribute('data-drag-axis', axis);
+        container.setAttribute('data-drag-mode', mode);
+        measure();
+        draggedSpan = options.spanOf ? Number(options.spanOf(id)) || 0 : 0;
+        const selfRect = rects.find((rect) => rect.id === id);
+        draggedSize = selfRect ? selfRect.size : 0;
+        const selfBox = item.getBoundingClientRect();
+        draggedCross = axis === 'x' ? selfBox.height : selfBox.width;
+        if (!selfRect) {
+            draggingId = '';
+            draggedEl = null;
+            pointerDragging = false;
+            draggedSpan = 0;
+            draggedSize = 0;
+            draggedCross = 0;
+            container.removeAttribute('data-drag-axis');
+            container.removeAttribute('data-drag-mode');
+            return false;
+        }
+        if (options.pointerPreview) showPointerPreview(item, selfBox, clientX, clientY);
+        item.classList.add(draggingClass);
+        if (mode === 'slot') {
+            // 与 handleDragStart 同口径：占位框顶上原位与源收起在同一帧完成
+            const sourceEl = item;
+            sourcePrevDisplay = sourceEl.style.display;
+            requestAnimationFrame(() => {
+                if (draggedEl !== sourceEl) return;
+                if (!slotEl) placeSlotAtSource();
+                // 脱离布局但不 display:none：保持鼠标按下时聚焦的控件和后续指针捕获。
+                sourceEl.classList.add('drag-reorder-pointer-slot-source');
+            });
+        }
+        updateTarget(clientX, clientY);
+        return true;
+    }
+
+    function handlePointerMove(clientX: number, clientY: number): void {
+        if (!pointerDragging || !draggingId) return;
+        movePointerPreview(clientX, clientY);
+        updateTarget(clientX, clientY);
+        if (autoScroll) {
+            scrollDir = edgeSpeed(axis === 'x' ? clientX : clientY);
+            if (scrollDir) ensureScroll();
+            else cancelScroll();
+        }
+    }
+
+    function handlePointerEnd(commit: boolean): void {
+        if (!pointerDragging) return;
+        if (!commit) {
+            cleanup();
+            return;
+        }
+        const id = draggingId;
+        let hit = target;
+        if (hit && options.canDrop && !options.canDrop(id, hit.targetId, hit.before)) hit = null;
+        const from = rects.findIndex(rect => rect.id === id);
+        const to = hit ? rects.filter(rect => rect.id !== id).findIndex(rect => rect.id === hit?.targetId) : -1;
+        if (hit && to >= 0 && to + (hit.before ? 0 : 1) !== from) {
+            dropped = true;
+            try {
+                onDrop(id, hit.targetId, hit.before);
+            } catch (err) {
+                console.warn('drag-reorder: onDrop 回调失败', err);
+            }
+        }
+        cleanup();
     }
 
     function releaseExternalDrag(): void {
@@ -747,10 +1019,57 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
 
     function syncDraggable(): void {
         if (destroyed) return;
-        const selector = handleSelector || itemSelector;
-        for (const node of container.querySelectorAll(selector)) {
-            if (node instanceof HTMLElement && !node.draggable) node.draggable = true;
+        if (!options.pointer) {
+            const selector = handleSelector || itemSelector;
+            for (const node of container.querySelectorAll(selector)) {
+                if (node instanceof HTMLElement && !node.draggable) node.draggable = true;
+            }
         }
+        keyboard?.syncFocusTargets();
+        pointer?.syncHandles();
+    }
+
+    const keyboardOption = options.keyboard;
+    if (keyboardOption) {
+        const kbOpts = keyboardOption && typeof keyboardOption === 'object' ? keyboardOption : {};
+        const focusSelector = kbOpts.focusSelector || handleSelector || itemSelector;
+        keyboard = bindKeyboardReorder({
+            container,
+            axis,
+            focusSelector,
+            isGrabbed: () => keyboardDragging,
+            isPointerDragging: () => !!draggingId && !keyboardDragging,
+            locate: (focusEl) => locateDragTarget(focusEl),
+            acceptsFocus: (focusEl) => !!locateDragTarget(focusEl),
+            labelOf: (id, itemEl) => {
+                const custom = kbOpts.labelOf ? kbOpts.labelOf(id) : '';
+                if (custom) return custom;
+                return ((itemEl.getAttribute('aria-label') || itemEl.textContent || '').trim()) || id;
+            },
+            pick: (itemEl, id) => beginKeyboardDrag(itemEl, id),
+            move: handleKeyboardMove,
+            drop: handleKeyboardDrop,
+            cancel: handleKeyboardCancel,
+        });
+    }
+
+    if (options.pointer) {
+        pointer = bindPointerReorder({
+            container,
+            selector: handleSelector || itemSelector,
+            isBusy: () => !!draggingId || !!externalId,
+            locate: (target) => {
+                if (!(target instanceof Element)) return null;
+                const handle = target.closest(handleSelector || itemSelector);
+                if (!(handle instanceof HTMLElement) || !container.contains(handle)) return null;
+                const hit = locateDragTarget(handle);
+                return hit ? {handle, itemEl: hit.itemEl, id: hit.id} : null;
+            },
+            acceptsHandle: (handle) => !!locateDragTarget(handle),
+            start: beginPointerDrag,
+            move: handlePointerMove,
+            end: handlePointerEnd,
+        });
     }
 
     let observer: MutationObserver | null = null;
@@ -789,6 +1108,10 @@ export function createDragReorder(options: DragReorderOptions): DragReorderHandl
             if (destroyed) return;
             destroyed = true;
             cleanup();
+            keyboard?.destroy();
+            keyboard = null;
+            pointer?.destroy();
+            pointer = null;
             if (observer) observer.disconnect();
             container.removeEventListener('dragstart', handleDragStart);
             container.removeEventListener('dragover', handleDragOver);

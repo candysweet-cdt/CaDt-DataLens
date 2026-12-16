@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>轻量编辑 · CaDt-DataLens</title>
+    <script>
+        try {
+            const theme = JSON.parse(localStorage.getItem('datalens-settings') || '{}').theme;
+            if (typeof theme === 'string' && /^[a-z0-9-]+$/i.test(theme))
+                document.documentElement.dataset.theme = window.__CADT_THEME_BOOTSTRAP__?.legacyThemes?.[theme] || theme;
+        } catch {}
+    </script>
+    <script src="/vendor/jsoneditor.min.js"></script>
+    <script type="module" src="/src/editor/light/light-edit.ts"></script>
+</head>
+<body data-file-drop-target="editor">
+    <nav aria-label="轻量编辑工具栏"></nav>
+    <main id="content" aria-label="当前文件"><div class="hint">正在打开…</div></main>
+    <footer><span id="message" role="status"></span><span id="format"></span><span id="position"></span></footer>
+</body>
+</html>

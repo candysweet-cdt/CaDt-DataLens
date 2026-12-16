@@ -33,8 +33,16 @@
 .uia-glyph { display: inline-grid; place-items: center; line-height: 0; flex: none; position: relative; }
 .uia-glyph svg { display: block; }
 .uia-face { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-3); min-width: 0; }
-.dlg-btn.uia-feedback { display: inline-grid; grid-template-columns: minmax(0, 1fr); }
+.uia-button.uia-feedback { display: inline-grid; grid-template-columns: minmax(0, 1fr); }
 .uia-feedback .uia-face { grid-area: 1 / 1; }
+.uia-feedback.uia-icon-only .uia-face { gap: 0; }
+/* 仅图标模式（非 plain）：方形图标按钮；plain 时由业务类自行定尺寸 */
+.dlg-btn.uia-feedback.uia-icon-only {
+    width: var(--ctl-h-lg);
+    height: var(--ctl-h-lg);
+    min-height: 0;
+    padding: 0;
+}
 .uia-feedback[data-state=pending] .uia-face[aria-hidden=false] .uia-glyph, .uia-status[data-kind=busy] .uia-glyph {
     animation: uia-spin 1.1s linear infinite;
 }

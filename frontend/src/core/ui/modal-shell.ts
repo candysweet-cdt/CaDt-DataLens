@@ -36,7 +36,14 @@ export type ModalEls = {
     foot?: HTMLElement;
 };
 
+/** Entry pages without the full shell still need the shared Escape handler. */
+export function installModalStack(target: Window) {
+    overlayStack.install(target);
+}
+
 export type ModalOptions = {
+    /** Opt-in accessible name for modal surfaces that manage background inertness. */
+    ariaLabel?: string;
     id: string;
     /** 遮罩。'auto' = 按 root/maskEl 形态装配；'none' = 不要遮罩。必填。 */
     mask: 'auto' | 'none';
@@ -114,6 +121,11 @@ function toArray(body: HTMLElement[] | HTMLElement): HTMLElement[] {
 /** @param {ModalOptions} opts @returns {{els: ModalEls, headMain: HTMLElement}} */
 function buildEls(opts: ModalOptions): { els: ModalEls; headMain: HTMLElement } {
     const card = el('div', 'dialog');
+    if (opts.ariaLabel) {
+        card.setAttribute('role', 'dialog');
+        card.setAttribute('aria-modal', 'true');
+        card.setAttribute('aria-label', opts.ariaLabel);
+    }
     if (opts.cardClass && opts.cardClass.length) card.classList.add(...opts.cardClass);
     const head = el('div', 'dialog-head');
     // 头部主轴：图标 / 标题 / 追加位都落在这里，关闭按钮留在主轴之外（与既有 .dialog 同构）

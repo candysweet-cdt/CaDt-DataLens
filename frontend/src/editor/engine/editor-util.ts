@@ -400,6 +400,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
         savedText: data.content,
         bookmarks: new Set(),
         diskMtime: data.mtime || '',
+        diskVersion: data.version || '',
         // 标签页只读锁：只作用于本 doc；全局锁在 settings.readOnlyMode（判定统一走 core/readonly.js）
         // readOnlyFixed = 固定只读（审阅快照），不可解锁
         readOnlyLocked: !!data.readOnly,
