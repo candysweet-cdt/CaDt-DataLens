@@ -72,8 +72,8 @@ func workerCatalog() []ToolInfo {
 	}
 }
 
-// DefaultWorkerNames 默认勾选的工具：清单里的全部。桌面控制的总开关默认仍是关闭，
-// 所以这里全选只是让用户打开开关后即可用，再按需逐项取消。
+// DefaultWorkerNames 默认勾选的工具：清单里的全部。桌面控制的总开关默认开启
+//（没有偏好时折算 Enabled=true），用户可逐项取消或在外部工具页关掉总开关。
 func DefaultWorkerNames() []string {
 	var names []string
 	for _, t := range workerCatalog() {

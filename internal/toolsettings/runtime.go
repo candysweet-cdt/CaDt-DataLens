@@ -46,8 +46,9 @@ func (r *Reader) ReadToolsConfig() (toolconfig.Config, error) {
 // Selected 恰好表示「内置执行器是否接管 windows 这个名字」。
 //
 // 用户自备的 windows 来源不算内置执行器的配置：没有偏好时保持没有，不接管。
-//   - 没有偏好、也没有自备来源：按默认清单预选内置执行器（开关仍是关的）。旧配置里已移除的
-//     Python 执行器留下的那一行不算自备来源，它勾选过的同名工具照旧继承过来；
+//   - 没有偏好、也没有自备来源：按默认清单预选内置执行器，开关默认开启（用户显式关过会
+//     写入 enabled=false，之后按保存值走）。旧配置里已移除的 Python 执行器留下的那一行不算
+//     自备来源，它勾选过的同名工具照旧继承过来；
 //   - 偏好带着 selected=false：那是 Python 执行器还在时「切回 Python」留下的。没有自备来源
 //     就落到内置执行器，开关与工具勾选沿用已保存的；有自备来源则保持不接管。
 //
@@ -66,7 +67,7 @@ func (r *Reader) desktopPreference(cfg *toolconfig.Config) {
 		if managed {
 			names = src.EnabledTools
 		}
-		cfg.DesktopGo = &toolconfig.DesktopGo{Selected: true, EnabledTools: names}
+		cfg.DesktopGo = &toolconfig.DesktopGo{Selected: true, Enabled: true, EnabledTools: names}
 	case !cfg.DesktopGo.Selected && !custom:
 		cfg.DesktopGo.Selected = true
 	}

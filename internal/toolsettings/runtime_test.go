@@ -28,8 +28,8 @@ func TestDefaultTakesOverLegacyPythonRow(t *testing.T) {
 	if err != nil || !cfg.DesktopGo || !reflect.DeepEqual(cfg.MCPServers["windows"].EnabledTools, legacy.EnabledTools) {
 		t.Fatal(cfg, err)
 	}
-	if row := cfg.MCPServers["windows"]; row.Command != "self" || row.Enabled == nil || *row.Enabled {
-		t.Fatal("旧 Python 行不应再进入运行态，开关默认关闭：", row)
+	if row := cfg.MCPServers["windows"]; row.Command != "self" || row.Enabled == nil || !*row.Enabled {
+		t.Fatal("旧 Python 行不应再进入运行态，开关默认开启：", row)
 	}
 	if err := r.MCPServersSave(cfg); err != nil {
 		t.Fatal(err)
@@ -93,13 +93,13 @@ func TestDesktopUpdateOnFreshConfig(t *testing.T) {
 		return mcp.MCPServerConfig{Command: "self.exe", Args: []string{"--desktop-worker"}, EnabledTools: names}, nil
 	}
 	svc.deps.DesktopDefaults = []string{"Observe"}
-	// 还没保存过任何配置：内置执行器按默认清单预选，开关关闭。
+	// 还没保存过任何配置：内置执行器按默认清单预选，开关默认开启。
 	cfg, err := r.MCPServers()
 	if err != nil || !cfg.DesktopGo {
 		t.Fatal(cfg, err)
 	}
 	w := cfg.MCPServers["windows"]
-	if w.Enabled == nil || *w.Enabled || !reflect.DeepEqual(w.EnabledTools, []string{"Observe"}) {
+	if w.Enabled == nil || !*w.Enabled || !reflect.DeepEqual(w.EnabledTools, []string{"Observe"}) {
 		t.Fatal(w)
 	}
 	cfg.DesktopEdit = "update"
@@ -111,6 +111,11 @@ func TestDesktopUpdateOnFreshConfig(t *testing.T) {
 	}
 	if stored, err := r.ReadToolsConfig(); err != nil || stored.DesktopGo == nil || stored.DesktopGo.Enabled || len(stored.DesktopGo.EnabledTools) != 0 {
 		t.Fatal(stored.DesktopGo, err)
+	}
+	// 用户显式关过（enabled=false 已保存）：默认开启不能把它盖回来。
+	offCfg, err := r.MCPServers()
+	if row, ok := offCfg.MCPServers["windows"]; err != nil || !ok || row.Enabled == nil || *row.Enabled {
+		t.Fatal("已保存的关闭状态必须保持：", row, err)
 	}
 	// 启用时至少留一项。
 	on := true
@@ -222,7 +227,7 @@ func TestDesktopUpdateKeepsStoredSource(t *testing.T) {
 	svc.deps.ManagedPython = func(cmd string, _ []string) bool { return cmd == "uvx" }
 	goCfg := read()
 	w := goCfg.MCPServers["windows"]
-	if !goCfg.DesktopGo || w.Enabled == nil || *w.Enabled || !reflect.DeepEqual(w.EnabledTools, []string{"Find"}) || len(w.Env) != 0 {
+	if !goCfg.DesktopGo || w.Enabled == nil || !*w.Enabled || !reflect.DeepEqual(w.EnabledTools, []string{"Find"}) || len(w.Env) != 0 {
 		t.Fatal(goCfg)
 	}
 	if c.MCPWriteConfig(stale) == nil {

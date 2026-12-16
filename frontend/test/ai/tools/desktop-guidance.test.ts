@@ -50,6 +50,14 @@ test('打开网址的示例走 App(mode=navigate)；指引写明回执、引用�
     // 对应能力没启用时一个字都不提
     const lean = desktopGuidance(desktopTaskProfile('x'), [prefix + 'Observe', prefix + 'WaitFor']);
     assert.doesNotMatch(lean, /image_loc|secret=|navigate/);
+    // 行为准则（参考 dsh computer-use）：非 UI 路由优先、由轻到重、不可逆动作先确认、不点撤销/剪切、验证码交用户
+    assert.match(guide, /先看有没有不用界面的做法/);
+    assert.match(guide, /由轻到重/);
+    assert.match(guide, /对外或不可逆动作前先向用户确认/);
+    assert.match(guide, /不要用复制\/剪切\/撤销快捷键/);
+    assert.match(guide, /验证码与系统\/授权提示由用户本人处理/);
+    assert.match(lean, /先看有没有不用界面的做法/);
+    assert.doesNotMatch(lean, /复制\/剪切\/撤销|验证码/);
 });
 
 test('凭据规则只在 edit 档：auto / full 档的指引不再要求走凭据通道', () => {
