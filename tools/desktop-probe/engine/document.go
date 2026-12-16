@@ -71,7 +71,7 @@ func (s *probeServer) toolScrape(args map[string]any, bound ...windowInfo) callR
 		}
 		limit = n
 	}
-	win, err := toolWindow(strArg(args, "window"))
+	win, err := s.toolWindow(strArg(args, "window"))
 	if err != nil {
 		return errResult(err.Error())
 	}

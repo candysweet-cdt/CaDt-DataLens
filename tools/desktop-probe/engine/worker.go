@@ -41,7 +41,7 @@ func workerTools() []toolDef {
 			t.Description = "Return a PNG of the screen or window without writing files."
 		case "App":
 			t.Description = "List packages, launch an installed app, resize/switch windows or navigate a browser."
-			props["mode"] = strProp("packages | launch | resize | switch | ensure (unique title or launch once) | navigate (alias, http(s) url)")
+			props["mode"] = strProp("packages | launch | resize | switch | ensure (unique title or launch once) | navigate (alias, http(s) url) | focus (window, no input)")
 			for _, k := range []string{"executable", "cwd", "args"} {
 				delete(props, k)
 			}
@@ -60,8 +60,9 @@ type inputLease struct {
 	stamp      atomic.Uint32
 	// pid 非零表示按窗口指名的操作（Click window=…）：授权范围扩到该进程的窗口与弹窗，
 	// 菜单激活时前台可能是同进程的弹窗窗口，而不是被点名的主窗口。
-	pid uint32
-	app *appPermit
+	pid    uint32
+	app    *appPermit
+	visual *targetFrame // validated again at the first actionable SendInput
 }
 
 func RunDesktopWorker() error {
@@ -227,6 +228,9 @@ func (s *probeServer) guardedCall(name string, args map[string]any) callResult {
 	if err := workerLimits(name, args); err != nil {
 		return errResult(err.Error())
 	}
+	if name == "App" && strArg(args, "mode") == "focus" && (!strings.HasPrefix(strArg(args, "window"), windowIDPrefix) || strArg(args, "name") != "") {
+		return paramError("App(mode=focus) 需要 ListWindows 返回的 window=win@...，不能提供应用名")
+	}
 	if !workerActive.Load() || !workerMutation(name, args) {
 		return s.dispatch(name, args)
 	}
@@ -262,12 +266,13 @@ func (s *probeServer) guardedCall(name string, args map[string]any) callResult {
 			return errResult(err.Error())
 		}
 	}
-	if permit != nil && permit.bindForeground && foregroundWindow() != permit.hwnd {
+	focusOnly := name == "App" && strArg(args, "mode") == "focus"
+	if !focusOnly && permit != nil && permit.bindForeground && foregroundWindow() != permit.hwnd {
 		if s.apps.request.Token == "" || windowPID(foregroundWindow()) != uint32(os.Getppid()) || ensureForeground(permit.hwnd) != nil || foregroundWindow() != permit.hwnd {
 			return appBlocked(errChangedApp.Error())
 		}
 	}
-	scopePID, err := prepareWindowClick(name, args)
+	scopePID, err := prepareWindowClick(name, args, s.toolWindow)
 	if err != nil {
 		return errResult(err.Error())
 	}

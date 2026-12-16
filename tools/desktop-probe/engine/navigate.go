@@ -291,7 +291,9 @@ func (s *probeServer) toolNavigate(args map[string]any) callResult {
 		note = " launched=true"
 	}
 	// 页面就绪（要求了标题时连同标题）已经确认：按已验证记，回执是 verified。
-	return textResult(fmt.Sprintf("Navigated：title=%q；%s；用时 %.1fs%s verified=true", truncate(current.Title, 80), checked, time.Since(started).Seconds(), note))
+	r := textResult(fmt.Sprintf("Navigated：title=%q；%s；用时 %.1fs%s verified=true", truncate(current.Title, 80), checked, time.Since(started).Seconds(), note))
+	r.verified = true
+	return r
 }
 
 // navigateFail：导航各阶段的失败带上明确类别。前面几步已经发过按键，回执会按发送过的失败

@@ -142,7 +142,7 @@ func (s *probeServer) withAfter(name string, args map[string]any) callResult {
 	}
 	if name == "App" {
 		mode := strArg(args, "mode")
-		if mode != "ensure" && mode != "switch" && mode != "navigate" {
+		if mode != "ensure" && mode != "switch" && mode != "navigate" && mode != "focus" {
 			return appendNote(r, "请用 App.ensure 绑定新窗口后观察")
 		}
 		p.win, err = inspectWindow(foregroundWindow())
@@ -195,11 +195,15 @@ func (s *probeServer) collectAfter(p afterPlan, r callResult, start time.Time) c
 	case "document":
 		obs = s.toolScrape(map[string]any{"use_dom": true, "max_chars": 4000.0}, now)
 	case "vision":
+		var stamp targetFrame
+		if workerActive.Load() {
+			stamp = s.frame(now)
+		}
 		img, origin, e := (captureScope{}).capture(w.HWND)
 		if e != nil {
 			return note(e.Error())
 		}
-		s.shots.add(int32(img.Bounds().Dx()), int32(img.Bounds().Dy()), origin.Left, origin.Top, w.HWND)
+		s.shots.add(int32(img.Bounds().Dx()), int32(img.Bounds().Dy()), origin.Left, origin.Top, w.HWND, stamp)
 		data, e := pngBytes(img)
 		if e != nil {
 			return note(e.Error())

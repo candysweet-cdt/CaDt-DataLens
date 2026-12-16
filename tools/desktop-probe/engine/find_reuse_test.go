@@ -33,7 +33,7 @@ func TestSnapshotReuseOptions(t *testing.T) {
 func TestButtonRefresh(t *testing.T) {
 	high := uintptr(110)
 	high <<= 32
-	sink := watchSink{make(chan struct{}, 1), new(changeBatch)}
+	sink := watchSink{changes: make(chan struct{}, 1), dirty: new(changeBatch)}
 	sink.notify(high|0x800c, high|1, 0, high)
 	_, tracked := sink.dirty.take()[high|1]
 	if len(sink.changes) != 0 || !tracked {
@@ -48,7 +48,7 @@ func TestButtonRefresh(t *testing.T) {
 		{0x8000, 1, 0, 0, false}, {0x8001, 1, 0, 0, false}, {0x800c, 1, 1, -4, true},
 		{0x800c, 0, 0, 0, true}, {0x800c, 1, 0, -9, true}, {0x800b, 1, 0, 0, false},
 	} {
-		s := watchSink{make(chan struct{}, 1), new(changeBatch)}
+		s := watchSink{changes: make(chan struct{}, 1), dirty: new(changeBatch)}
 		s.notify(0x800c, 1, -4, 0)
 		s.notify(tc.event, tc.hwnd, tc.obj, tc.child)
 		if (len(s.changes) > 0) != tc.full || len(s.dirty.take()) == 0 {

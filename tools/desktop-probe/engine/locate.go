@@ -23,6 +23,7 @@ type located struct {
 	target *targetRef
 	via    string // 额外说明，例如按引用解析了 label
 	shot   int    // image 来源的截图编号
+	frame  *targetFrame
 }
 
 var pointKeys = []string{"loc", "label", "ref", "image_loc"}
@@ -64,7 +65,7 @@ func (s *probeServer) byLabel(args map[string]any) (located, bool, error) {
 		// 字符串形式的引用或数字。
 		if n, err := strconv.ParseInt(strings.TrimSpace(key), 10, 32); err == nil {
 			number, isNumber = int(n), true
-		} else if strings.HasPrefix(strings.TrimSpace(key), "e") {
+		} else if !workerActive.Load() && strings.HasPrefix(strings.TrimSpace(key), "e") {
 			return s.byRef(strings.TrimSpace(key), fmt.Sprintf("label 传的是 Observe 引用，已按 ref=%s 处理；", strings.TrimSpace(key)))
 		}
 	}
@@ -77,10 +78,12 @@ func (s *probeServer) byLabel(args map[string]any) (located, bool, error) {
 	ref, err := s.checkedLabel(number)
 	if err == nil {
 		x, y := ref.node.Rect.Center()
-		return located{x: x, y: y, kind: "label", target: &ref}, true, nil
+		return located{x: x, y: y, kind: "label", target: &ref, frame: &s.labels.frame}, true, nil
 	}
-	if key, unique := s.refs.byTail(strconv.Itoa(number)); unique {
-		return s.byRef(key, fmt.Sprintf("label %d 不是截图编号，按 Observe 引用 %s 解析；", number, key))
+	if !workerActive.Load() {
+		if key, unique := s.refs.byTail(strconv.Itoa(number)); unique {
+			return s.byRef(key, fmt.Sprintf("label %d 不是截图编号，按 Observe 引用 %s 解析；", number, key))
+		}
 	}
 	return located{}, false, fmt.Errorf("%v%s", err, labelHelp)
 }
@@ -102,7 +105,7 @@ func (s *probeServer) byRef(key, via string) (located, bool, error) {
 		return located{}, false, err
 	}
 	x, y := ref.node.Rect.Center()
-	return located{x: x, y: y, kind: "ref", target: &ref, via: via}, true, nil
+	return located{x: x, y: y, kind: "ref", target: &ref, via: via, frame: &s.refs.frame}, true, nil
 }
 
 func (s *probeServer) byImage(args map[string]any) (located, bool, error) {
@@ -126,32 +129,62 @@ func (s *probeServer) byImage(args map[string]any) (located, bool, error) {
 	if err != nil {
 		return located{}, false, err
 	}
-	return located{x: p.x, y: p.y, kind: "image", shot: shot.id}, true, nil
+	at := located{x: p.x, y: p.y, kind: "image", shot: shot.id}
+	if workerActive.Load() {
+		ref, err := s.imageTarget(shot.frame, p)
+		if err != nil {
+			return located{}, false, err
+		}
+		at.target = &ref
+		at.frame = &shot.frame
+	}
+	return at, true, nil
 }
 
 // prepareWindowClick：Click(window=…) 的窗口内相对坐标与前置。
 // loc 以目标窗口左上角为原点；窗口不在前台时先切到前台（同一进程的弹窗/菜单算在内），
 // 返回的进程号写进输入租约：这次点击允许落在该进程的窗口与弹窗上。
-func prepareWindowClick(name string, args map[string]any) (uint32, error) {
+func prepareWindowClick(name string, args map[string]any, selectors ...func(string) (windowInfo, error)) (uint32, error) {
+	lookup := toolWindow
+	if len(selectors) != 0 {
+		lookup = selectors[0]
+	}
 	pattern := strings.TrimSpace(strArg(args, "window"))
 	if name != "Click" || pattern == "" {
 		return 0, nil
 	}
+	scoped := strings.HasPrefix(pattern, windowIDPrefix)
 	for _, key := range []string{"label", "ref", "image_loc"} {
 		if args[key] != nil {
-			return 0, fmt.Errorf("window 只能与 loc=[x,y] 一起用（loc 是窗口内相对坐标），不能与 %s 并用", key)
+			if scoped {
+				w, err := lookup(pattern)
+				if err != nil {
+					return 0, err
+				}
+				if fg := foregroundWindow(); fg != w.HWND {
+					return 0, fmt.Errorf("目标不在前台；用 App(mode=focus, window=win@...) 并重新观察")
+				}
+				return 0, nil // view/ref still verify foreground and identity before input
+			}
+			return 0, fmt.Errorf("标题形式的 window 只能与 loc=[x,y] 一起用；label/ref/image_loc 可与 win@... 一起核对窗口，或省略 window")
 		}
 	}
 	x, y, ok, err := pointArg(args, "loc")
 	if err != nil || !ok {
 		return 0, fmt.Errorf("window 需要配 loc=[x,y]（相对目标窗口左上角的坐标）；纯屏幕坐标只用 loc")
 	}
-	win, err := toolWindow(pattern)
+	win, err := lookup(pattern)
 	if err != nil {
 		return 0, err
 	}
 	args["loc"] = []any{float64(win.Rect.Left + x), float64(win.Rect.Top + y)}
 	delete(args, "window")
+	if scoped {
+		if foregroundWindow() != win.HWND {
+			return 0, fmt.Errorf("目标不在前台；先聚焦并重新观察")
+		}
+		return 0, nil // do not widen the input lease to arbitrary same-PID windows
+	}
 	if foregroundWindow() != win.HWND && windowPID(foregroundWindow()) != win.PID {
 		if err := ensureForeground(win.HWND); err != nil && windowPID(foregroundWindow()) != win.PID {
 			return 0, fmt.Errorf("无法把窗口「%s」切到前台：%v。可先 Shortcut(alt+tab) 或 App(mode=switch) 切过去后重试",
@@ -179,4 +212,11 @@ func (b *refBook) byTail(digits string) (string, bool) {
 		hit = key
 	}
 	return hit, hit != ""
+}
+
+func (at located) armVisual() {
+	if lease := workerInput.Load(); lease != nil && at.frame != nil && at.frame.events != nil {
+		frame := *at.frame
+		lease.visual = &frame
+	}
 }

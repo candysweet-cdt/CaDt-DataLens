@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
 	"os"
 	"strings"
 	"sync"
@@ -300,6 +301,8 @@ func objSchema(props map[string]any, required []string) map[string]any {
 }
 
 type probeServer struct {
+	windows     windowBook
+	changes     windowEvents
 	apps        appGate
 	quality     pageQuality
 	failures    workerFailures
@@ -343,6 +346,8 @@ func runMCP() error {
 	out := bufio.NewWriter(os.Stdout)
 	defer out.Flush()
 	srv := &probeServer{}
+	defer srv.changes.start()()
+	srv.apps.window = srv.toolWindow
 	tools := probeTools
 	if workerActive.Load() {
 		tools = workerTools()
@@ -509,6 +514,11 @@ func (s *probeServer) dispatch(name string, args map[string]any) callResult {
 	case "Click":
 		return s.toolClick(args)
 	case "Type":
+		if w := strArg(args, "window"); w != "" {
+			if _, err := s.foregroundTarget(w); err != nil {
+				return errResult(err.Error())
+			}
+		}
 		return s.toolType(args)
 	case "Scroll":
 		if mode := strArg(args, "mode"); mode == "until_visible" {
@@ -534,6 +544,9 @@ func (s *probeServer) dispatch(name string, args map[string]any) callResult {
 	case "MultiEdit":
 		return s.toolMultiEdit(args)
 	case "App":
+		if strArg(args, "mode") == "focus" {
+			return s.focusWindow(args)
+		}
 		if strings.EqualFold(strings.TrimSpace(strArg(args, "mode")), "navigate") {
 			return s.toolNavigate(args)
 		}
@@ -543,7 +556,7 @@ func (s *probeServer) dispatch(name string, args map[string]any) callResult {
 	case "Scrape":
 		return s.toolScrape(args)
 	case "ListWindows":
-		return toolListWindows()
+		return s.toolListWindows()
 	default:
 		return errResult("未知工具：" + name)
 	}
@@ -551,6 +564,11 @@ func (s *probeServer) dispatch(name string, args map[string]any) callResult {
 
 func (s *probeServer) toolSnapshot(args map[string]any) callResult {
 	s.labels.refs = nil
+	if workerActive.Load() && args["scope"] != nil {
+		// A failed new scoped corroboration must not silently authorize an
+		// older ordinary screenshot's default coordinate reference.
+		s.shots.items = nil
+	}
 	if raw, given := args["form_controls"]; given {
 		enabled, ok := raw.(bool)
 		if !ok {
@@ -570,7 +588,7 @@ func (s *probeServer) toolSnapshot(args map[string]any) callResult {
 		}
 		if native {
 			s.reuse.clear()
-			return nativeInventory(args)
+			return nativeInventory(args, s.toolWindow)
 		}
 	}
 	age, err := snapshotReuseAge(args)
@@ -589,6 +607,13 @@ func (s *probeServer) toolSnapshot(args map[string]any) callResult {
 	if err != nil {
 		return errResult(err.Error())
 	}
+	scopeName := strArg(args, "scope")
+	if args["scope"] != nil && (scopeName == "" || !boolArg(args, "use_vision") || !workerActive.Load() || !s.changes.ready() || args["region"] != nil ||
+		args["display"] != nil || args["save_path"] != nil || args["max_age_ms"] != nil ||
+		(args["use_ui_tree"] != nil && !boolArg(args, "use_ui_tree")) ||
+		(args["use_annotation"] != nil && !boolArg(args, "use_annotation"))) {
+		return paramError("scope 需要实时 UIA 与 use_vision=true 的带编号快照，不能与 region/display/save_path 等合用")
+	}
 	useTree := true
 	if _, ok := args["use_ui_tree"]; ok {
 		useTree = boolArg(args, "use_ui_tree")
@@ -601,13 +626,18 @@ func (s *probeServer) toolSnapshot(args map[string]any) callResult {
 	}
 	var win windowInfo
 	if window != "" || useTree {
-		win, err = toolWindow(window)
+		win, err = s.toolWindow(window)
 		if err != nil {
 			return errResult(err.Error())
 		}
 	}
 	blocks := make([]contentItem, 0, 3)
 	var snapNodes []Node
+	var scopePreview string
+	var stamp targetFrame
+	if win.HWND != 0 && workerActive.Load() {
+		stamp = s.frame(win)
+	}
 	indexable := false
 	if useTree {
 		c, err := s.client()
@@ -615,9 +645,10 @@ func (s *probeServer) toolSnapshot(args map[string]any) callResult {
 			return errResult("UIA 初始化失败：" + err.Error())
 		}
 		opts := walkOpts{
-			MaxDepth: intArg(args, "depth"),
-			MaxNodes: intArg(args, "max_nodes"),
-			Actions:  boolArg(args, "include_actions"),
+			MaxDepth:      intArg(args, "depth"),
+			MaxNodes:      intArg(args, "max_nodes"),
+			Actions:       boolArg(args, "include_actions"),
+			TrackControls: scopeName != "" || useVision && workerActive.Load(),
 		}
 		var snap snapResult
 		if age > 0 {
@@ -631,7 +662,34 @@ func (s *probeServer) toolSnapshot(args map[string]any) callResult {
 		indexable = snap.Stop == "" && len(scope.parts) == 0 && !opts.Actions && !boolArg(args, "include_offscreen")
 		snap.Nodes = scope.filter(snap.Nodes)
 		snapNodes = snap.Nodes
-		blocks = append(blocks, contentItem{Type: "text", Text: formatSnapshot(snap, win.Title)})
+
+		if scopeName != "" {
+			if snap.Stop != "" {
+				return errResult("控件树不完整，请用 Observe 或限定 Find；不签发编号")
+			}
+			if foregroundWindow() != win.HWND {
+				return errResult("目标不在前台；用 App(mode=focus, window=win@...) 或请用户切换")
+			}
+			selected, nodes, bounds, err := scopedTargets(scopeName, nativeClass(win.HWND) == "#32770",
+				webDocument(adapterProcess(win.PID), "", ""), snap.Nodes, pixels(win.Rect))
+			if err != nil {
+				if scopeName != "auto" {
+					return errResult(err.Error())
+				}
+				// UIA didn't expose a unique document/dialog. Give a view
+				// to the planner, but no coordinate or label authority.
+				scopePreview = err.Error()
+				selected, nodes, bounds = "read-only", nil, pixels(win.Rect)
+			}
+			if bounds.Empty() {
+				return errResult("未找到可用区域；先 Observe 核对前台")
+			}
+			scopeName, snapNodes = selected, nodes
+			scope = captureScope{bounds, []image.Rectangle{bounds}}
+			indexable = false
+		} else {
+			blocks = append(blocks, contentItem{Type: "text", Text: formatSnapshot(snap, win.Title)})
+		}
 	}
 	if useVision {
 		useAnnotation := true
@@ -639,18 +697,33 @@ func (s *probeServer) toolSnapshot(args map[string]any) callResult {
 			useAnnotation = boolArg(args, "use_annotation")
 		}
 		var hwnd uintptr
-		if window != "" {
+		if window != "" || scopeName != "" || workerActive.Load() && win.HWND != 0 {
 			hwnd = win.HWND
 		}
 		img, origin, err := scope.capture(hwnd)
 		if err != nil {
 			return errResult("截图失败：" + err.Error())
 		}
-		shot := s.shots.add(int32(img.Bounds().Dx()), int32(img.Bounds().Dy()), origin.Left, origin.Top, win.HWND)
+		var shot shotGeometry
+		if scopeName != "" {
+			s.shots.items = nil // label-only crops cannot be repurposed as coordinates
+		} else {
+			shot = s.shots.add(int32(img.Bounds().Dx()), int32(img.Bounds().Dy()), origin.Left, origin.Top, win.HWND, stamp)
+		}
 		var drawn []Node
 		if useAnnotation && len(snapNodes) > 0 {
-			s.labels.number(snapNodes)
-			drawn = drawLabels(img, snapNodes, origin.Left, origin.Top)
+			if workerActive.Load() {
+				snapNodes = scopedLabelNodes(snapNodes)
+			}
+			if stamp.current(s.ownerKey()) == nil {
+				s.labels.number(snapNodes)
+				drawn = drawLabels(img, snapNodes, origin.Left, origin.Top)
+			}
+		}
+		if scopeName != "" {
+			if err := stamp.current(s.ownerKey()); err != nil {
+				return errResult(err.Error())
+			}
 		}
 		annotated := len(drawn)
 		if savePath != "" {
@@ -668,8 +741,13 @@ func (s *probeServer) toolSnapshot(args map[string]any) callResult {
 				return errResult("PNG 编码失败：" + err.Error())
 			}
 			s.labels.issue(win, drawn)
+			s.labels.frame = stamp
 			note := fmt.Sprintf("screenshot %dx%d origin=(%d,%d)", img.Bounds().Dx(), img.Bounds().Dy(), origin.Left, origin.Top) + shot.note()
-			if annotated > 0 {
+			if scopePreview != "" {
+				note = "scope=read-only window=" + s.windowID(win) + " " + scopePreview
+			} else if scopeName != "" {
+				note = "scope=" + scopeName + " window=" + s.windowID(win) + labelList(drawn)
+			} else if annotated > 0 {
 				note += fmt.Sprintf(", %d interactive elements annotated", annotated)
 			}
 			blocks = append(blocks,
@@ -704,7 +782,7 @@ func (s *probeServer) toolFind(args map[string]any) callResult {
 	if query == "" {
 		return errResult("query 不能为空")
 	}
-	win, err := toolWindow(strArg(args, "window"))
+	win, err := s.toolWindow(strArg(args, "window"))
 	if err != nil {
 		return errResult(err.Error())
 	}
@@ -855,6 +933,11 @@ func (s *probeServer) toolFind(args map[string]any) callResult {
 }
 
 func (s *probeServer) toolClick(args map[string]any) callResult {
+	if w := strArg(args, "window"); strings.HasPrefix(w, windowIDPrefix) {
+		if _, err := s.foregroundTarget(w); err != nil {
+			return errResult(err.Error())
+		}
+	}
 	at, ok, err := s.locate(args)
 	if err != nil {
 		return errResult(err.Error())
@@ -876,6 +959,7 @@ func (s *probeServer) toolClick(args map[string]any) callResult {
 	if clicks < 0 {
 		return errResult("clicks 必须 >= 0")
 	}
+	at.armVisual()
 	if err := mouseClickN(at.x, at.y, button, clicks); err != nil {
 		return errResult("点击失败：" + err.Error())
 	}
@@ -1134,7 +1218,11 @@ func (s *probeServer) toolScreenshot(args map[string]any) callResult {
 			if len(args) != 2 || strings.TrimSpace(strArg(args, "window")) == "" {
 				return errResult("changes_only 仅允许指定 window")
 			}
-			return s.visual.changedWindow(strArg(args, "window"))
+			w, err := s.toolWindow(strArg(args, "window"))
+			if err != nil {
+				return errResult(err.Error())
+			}
+			return s.visual.changedWindow(w)
 		}
 	}
 	scope, err := scopeFor(args)
@@ -1142,18 +1230,26 @@ func (s *probeServer) toolScreenshot(args map[string]any) callResult {
 		return errResult(err.Error())
 	}
 	var hwnd uintptr
+	var frame targetFrame
 	if window := strings.TrimSpace(strArg(args, "window")); window != "" {
-		win, err := toolWindow(window)
+		win, err := s.toolWindow(window)
 		if err != nil {
 			return errResult(err.Error())
 		}
 		hwnd = win.HWND
+		if workerActive.Load() {
+			frame = s.frame(win)
+		}
+	} else if workerActive.Load() {
+		if win, err := inspectWindow(foregroundWindow()); err == nil {
+			frame = s.frame(win)
+		}
 	}
 	img, origin, err := scope.capture(hwnd)
 	if err != nil {
 		return errResult("截图失败：" + err.Error())
 	}
-	shot := s.shots.add(int32(img.Bounds().Dx()), int32(img.Bounds().Dy()), origin.Left, origin.Top, hwnd)
+	shot := s.shots.add(int32(img.Bounds().Dx()), int32(img.Bounds().Dy()), origin.Left, origin.Top, hwnd, frame)
 	savePath := strings.TrimSpace(strArg(args, "save_path"))
 	if savePath != "" {
 		if err := saveNewPNG(img, savePath); err != nil {
@@ -1171,18 +1267,26 @@ func (s *probeServer) toolScreenshot(args map[string]any) callResult {
 	}}
 }
 
-func toolListWindows() callResult {
+func (s *probeServer) toolListWindows() callResult {
 	var b strings.Builder
 	index := 0
 	for _, w := range listWindows() {
-		fmt.Fprintf(&b, "[%d] hwnd=0x%x pid=%d rect=(%d,%d,%d,%d) %q\n",
-			index, w.HWND, w.PID, w.Rect.Left, w.Rect.Top, w.Rect.width(), w.Rect.height(), w.Title)
+		id := ""
+		if !minimizedWindow(w) && w.Rect.width() > 0 && w.Rect.height() > 0 {
+			id = s.windowID(w)
+		}
+		fmt.Fprintf(&b, "[%d] hwnd=0x%x pid=%d rect=(%d,%d,%d,%d) %q window=%s foreground=%t\n",
+			index, w.HWND, w.PID, w.Rect.Left, w.Rect.Top, w.Rect.width(), w.Rect.height(), w.Title, id, w.HWND == foregroundWindow())
 		index++
 	}
 	// 无标题的可见弹层（菜单 / 弹出下拉）一并列出：只按标题枚举时它们在列表里完全不可见。
 	for _, p := range listUntitledPopups() {
-		fmt.Fprintf(&b, "[%d] hwnd=0x%x pid=%d rect=(%d,%d,%d,%d) \"\" class=%s untitled_popup\n",
-			index, p.HWND, p.PID, p.Rect.Left, p.Rect.Top, p.Rect.width(), p.Rect.height(), p.Class)
+		id := ""
+		if w, e := inspectWindow(p.HWND); e == nil {
+			id = s.windowID(w)
+		}
+		fmt.Fprintf(&b, "[%d] hwnd=0x%x pid=%d rect=(%d,%d,%d,%d) \"\" class=%s untitled_popup window=%s foreground=%t\n",
+			index, p.HWND, p.PID, p.Rect.Left, p.Rect.Top, p.Rect.width(), p.Rect.height(), p.Class, id, p.HWND == foregroundWindow())
 		index++
 	}
 	return textResult(strings.TrimRight(b.String(), "\n"))

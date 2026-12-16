@@ -73,6 +73,7 @@ func (s *probeServer) toolType(args map[string]any) callResult {
 		if err == nil && at.kind != "" {
 			if win, err = inspectWindow(foregroundWindow()); err == nil {
 				clicked = true
+				at.armVisual()
 				if err = mouseClick(at.x, at.y, "left"); err != nil {
 					err = fmt.Errorf("点击失败：%w", err)
 				}

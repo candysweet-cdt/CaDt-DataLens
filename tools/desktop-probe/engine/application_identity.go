@@ -87,6 +87,73 @@ func processPackage(h windows.Handle) (string, error) {
 	return pkg, nil
 }
 
+// uwpHostedApp：打包应用（UWP）的顶层窗口由共享的 ApplicationFrameHost.exe 承载，
+// 宿主进程本身不是可授权的身份（多个应用共用一个宿主）。真正属于该窗口的应用是它下面的
+// Windows.UI.Core.CoreWindow 子窗口所属的进程；身份只认内核按进程句柄分配的包身份
+// （GetPackageFamilyName / GetApplicationUserModelId），不读窗口标题，也不信任窗口属性里
+// 可以伪造的 AUMID。找不到唯一打包子进程、或该进程没有包身份时一律拒绝。
+type uwpChildScan struct {
+	host, child uint32
+	conflict    bool
+}
+
+var uwpChildProbe uwpChildScan
+
+var uwpChildProbeCallback = windows.NewCallback(func(ch, _ uintptr) uintptr {
+	if nativeClass(ch) != "windows.ui.core.corewindow" {
+		return 1
+	}
+	p := windowPID(ch)
+	if p == 0 || p == uwpChildProbe.host {
+		return 1
+	}
+	if uwpChildProbe.child != 0 && uwpChildProbe.child != p {
+		uwpChildProbe.conflict = true
+		return 0
+	}
+	uwpChildProbe.child = p
+	return 1
+})
+
+// MCP 请求串行处理，EnumChildWindows 在调用线程同步回调（同 native_buttons.go 的约定）。
+func uwpHostedApp(hwnd uintptr, hostPID uint32, hostCreated windows.Filetime) (appTarget, error) {
+	uwpChildProbe = uwpChildScan{host: hostPID}
+	probeEnumChildren.Call(hwnd, uwpChildProbeCallback, 0)
+	childPID, conflict := uwpChildProbe.child, uwpChildProbe.conflict
+	uwpChildProbe = uwpChildScan{}
+	if conflict || childPID == 0 {
+		return appTarget{}, errUnknownApp
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, childPID)
+	if err != nil {
+		return appTarget{}, errUnknownApp
+	}
+	defer windows.CloseHandle(h)
+	var path [1025]uint16
+	n := uint32(len(path))
+	if windows.QueryFullProcessImageName(h, 0, &path[0], &n) != nil {
+		return appTarget{}, errUnknownApp
+	}
+	a, err := localImage(windows.UTF16ToString(path[:n]))
+	if err != nil {
+		return appTarget{}, errUnknownApp
+	}
+	// 非打包可执行文件借宿主窗口呈现时没有系统分配的包身份，仍然拒绝。
+	id, err := processPackage(h)
+	if err != nil || id == "" {
+		return appTarget{}, errUnknownApp
+	}
+	var created, exit, k, u windows.Filetime
+	if windows.GetProcessTimes(h, &created, &exit, &k, &u) != nil || windowPID(hwnd) != hostPID {
+		return appTarget{}, errChangedApp
+	}
+	a.id = id
+	// stamp 串上子进程 PID 与创建时间：同一宿主窗口若改由同包的新进程承载，verify 会因 stamp 变化拒绝旧引用。
+	a.stamp = fmt.Sprintf("%s/%d/%d", a.stamp, childPID, created.Nanoseconds())
+	a.hwnd, a.pid, a.created = hwnd, hostPID, hostCreated
+	return a, nil
+}
+
 func windowApp(hwnd uintptr) (appTarget, error) {
 	pid := windowPID(hwnd)
 	if pid == 0 {
@@ -102,8 +169,16 @@ func windowApp(hwnd uintptr) (appTarget, error) {
 	if windows.QueryFullProcessImageName(h, 0, &path[0], &n) != nil {
 		return appTarget{}, errUnknownApp
 	}
-	a, err := localImage(windows.UTF16ToString(path[:n]))
-	if err != nil || strings.EqualFold(a.name, "ApplicationFrameHost.exe") {
+	exe := windows.UTF16ToString(path[:n])
+	if strings.EqualFold(filepath.Base(exe), "ApplicationFrameHost.exe") {
+		var hostCreated, exit, k, u windows.Filetime
+		if windows.GetProcessTimes(h, &hostCreated, &exit, &k, &u) != nil || windowPID(hwnd) != pid {
+			return appTarget{}, errChangedApp
+		}
+		return uwpHostedApp(hwnd, pid, hostCreated)
+	}
+	a, err := localImage(exe)
+	if err != nil {
 		return appTarget{}, errUnknownApp
 	}
 	var exit, k, u windows.Filetime

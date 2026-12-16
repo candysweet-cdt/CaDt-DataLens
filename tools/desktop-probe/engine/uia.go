@@ -128,6 +128,7 @@ const (
 const (
 	propBoundingRectangle = 30001
 	propControlType       = 30003
+	propLocalizedCtrlType = 30004
 	propName              = 30005
 	propHasKeyboardFocus  = 30008
 	propIsKeyboardFocus   = 30009
@@ -512,7 +513,7 @@ func newUIAClient() (*uiaClient, error) {
 		c.cacheElem = cacheElem
 		c.cacheChildren = cacheChildren
 		if tracked, err := auto.newCache(treeScopeChildren, false); err == nil {
-			if cacheAddProperty(tracked, propNativeWindow) == nil && cacheAddProperty(tracked, propAutomationId) == nil && cacheAddProperty(tracked, propClassName) == nil && cacheAddProperty(tracked, propHelpText) == nil {
+			if cacheAddProperty(tracked, propNativeWindow) == nil && cacheAddProperty(tracked, propAutomationId) == nil && cacheAddProperty(tracked, propClassName) == nil && cacheAddProperty(tracked, propHelpText) == nil && cacheAddProperty(tracked, propLocalizedCtrlType) == nil {
 				c.cacheTracked = tracked
 			} else {
 				tracked.release()

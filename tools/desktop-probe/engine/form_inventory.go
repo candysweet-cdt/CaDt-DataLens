@@ -192,7 +192,7 @@ func (s *probeServer) formInventory(args map[string]any) callResult {
 			return errResult("window 必须是字符串")
 		}
 	}
-	win, err := toolWindow(strArg(args, "window"))
+	win, err := s.toolWindow(strArg(args, "window"))
 	if err != nil {
 		return errResult(err.Error())
 	}

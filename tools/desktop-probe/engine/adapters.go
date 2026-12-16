@@ -69,7 +69,7 @@ func (s *probeServer) toolAppRead(args map[string]any) callResult {
 		}
 		return errResult("不支持的参数 " + k)
 	}
-	win, err := toolWindow(pattern)
+	win, err := s.toolWindow(pattern)
 	if err != nil || foregroundWindow() != win.HWND {
 		return errResult("必须唯一匹配当前前台窗口")
 	}

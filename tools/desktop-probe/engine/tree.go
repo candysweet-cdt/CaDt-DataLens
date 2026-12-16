@@ -66,6 +66,7 @@ type Node struct {
 	HWND         uintptr  `json:"hwnd,omitempty"`
 	runtimeID    string   // UIA 身份只留在进程内，不能当作模型可填写参数
 	parentPath   string
+	dialog       bool // provider-described dialog, used only for snapshot grouping
 }
 
 type snapResult struct {
@@ -364,6 +365,10 @@ func (st *walkState) walkCached(parent obj, depth int, allowChildren bool) error
 			if st.opts.TrackControls && st.childrenCache == st.c.cacheTracked {
 				row.AutomationID, _ = child.stringProp(sElemCachedAutomationId)
 				row.Class, _ = child.stringProp(sElemCachedClassName)
+				if row.Role == "pane" || row.Role == "group" || row.Role == "window" {
+					local, _ := child.stringProp(sElemCachedLocalizedCtrlType)
+					row.dialog = strings.EqualFold(local, "dialog") || local == "对话框" || local == "對話方塊"
+				}
 				row.parentPath = st.parentPath
 				if row.Name == "" {
 					// 无名称控件补 tooltip（UIA HelpText），Observe 据此区分图标按钮一类的无名控件。

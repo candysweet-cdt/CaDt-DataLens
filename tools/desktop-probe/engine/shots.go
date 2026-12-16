@@ -20,6 +20,7 @@ type shotGeometry struct {
 	left, top int32
 	window    uintptr
 	at        time.Time
+	frame     targetFrame
 }
 
 type shotBook struct {
@@ -27,9 +28,12 @@ type shotBook struct {
 	items []shotGeometry
 }
 
-func (b *shotBook) add(w, h, left, top int32, window uintptr) shotGeometry {
+func (b *shotBook) add(w, h, left, top int32, window uintptr, stamps ...targetFrame) shotGeometry {
 	b.next++
 	g := shotGeometry{id: b.next, w: w, h: h, left: left, top: top, window: window, at: time.Now()}
+	if len(stamps) != 0 {
+		g.frame = stamps[0]
+	}
 	b.items = append(b.items, g)
 	if len(b.items) > shotMemory {
 		b.items = b.items[len(b.items)-shotMemory:]

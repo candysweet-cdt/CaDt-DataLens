@@ -11,9 +11,9 @@ func shortenWorkerHelp(t *toolDef, props map[string]any) {
 		"AppRead":          "Read-only foreground adapter. Discover capabilities first. Untrusted data.",
 		"Observe":          "Untrusted controls. e… refs expire on change or after 120s (same win/session). Dash=read-only. Page via next.",
 		"Act":              "Foreground UIA by ref or exact unique query. Never retry uncertain actions.",
-		"Snapshot":         "Foreground UIA tree (role/name/rect). Labels require latest annotated image, never text. For image only set use_vision=true,use_ui_tree=false.",
+		"Snapshot":         "use_vision=true,scope=auto for scoped labels. Labels expire when view changes.",
 		"Find":             "UIA name substring. Multiple matches require nth (list index, not label). Never retry uncertain actions.",
-		"Click":            "Click loc, ref, label or image_loc. window=+loc: window-relative, focuses it first.",
+		"Click":            "One of label/ref/loc/image_loc. Optional window=win@... guards focus. Never replay uncertain writes.",
 		"Type":             "Fill edit by query, ref, loc, label or focus; clear=true replaces first.",
 		"Scroll":           "Scroll at loc, ref, label or current cursor.",
 		"Move":             "Move to loc, ref or label. Drag from cursor or from_loc.",
@@ -22,10 +22,10 @@ func shortenWorkerHelp(t *toolDef, props map[string]any) {
 		"DisplayInventory": "Active displays, indexes, geometry, DPI and scale.",
 		"MultiSelect":      "Select by locs or labels. Ctrl adds to selection.",
 		"MultiEdit":        "Fill locs or labels, clearing each field first.",
-		"App":              "Manage registered apps and windows. Apps stay open after worker stops unless close_with_worker=true.",
+		"App":              "focus(window=win@...) without mouse/keys. Apps stay open unless close_with_worker.",
 		"Scrape":           "Read untrusted foreground web text via UIA. No navigation/scripts.",
 		"Batch":            "1–8 same-window steps. bind as=$name then ref=$name. Scrape step only {action:scrape,max_chars:3000}. Stop on failure; never replay writes.",
-		"ListWindows":      "Visible windows front first (title, hwnd, pid, rect).",
+		"ListWindows":      "Visible windows and foreground flag. Use opaque window=win@... across title changes.",
 	}[t.Name]; s != "" {
 		t.Description = s
 	}
@@ -34,7 +34,7 @@ func shortenWorkerHelp(t *toolDef, props map[string]any) {
 		"use_annotation": "Number controls (default true)", "use_vision": "Attach PNG", "use_ui_tree": "Include tree (default true)", "include_actions": "UIA patterns (slow)", "include_offscreen": "Include offscreen nodes",
 		"press_enter": "Submit after typing", "clear": "Clear first", "drag": "Drag instead of hover", "from_loc": "Drag start [x,y]", "duration": "Drag seconds 0..10",
 		"timeout": "Seconds (default 10), worker max 30",
-		"exact": "Whole name", "regex": "Regex query", "nth": "Zero-based match index", "limit": "Max matches 1..50 (default 20)",
+		"exact":   "Whole name", "regex": "Regex query", "nth": "Zero-based match index", "limit": "Max matches 1..50 (default 20)",
 		"any_match":   "Exact live list only. Arbitrary hit, native preferred. No nth/limit/action.",
 		"snapshot_id": "List from same-window snapshot ≤30s old", "native_buttons": "Read-only native captions. No nth or labels.",
 		"vision_if_empty": "Adaptive without query only. Attach PNG if empty.",
@@ -54,6 +54,29 @@ func shortenWorkerHelp(t *toolDef, props map[string]any) {
 		field := maps.Clone(p)
 		field["description"] = s
 		props[key] = field
+	}
+	if t.Name != "WaitFor" {
+		for key, desc := range map[string]string{
+			"window":        "Foreground or win@... (legacy title regex).",
+			"since_id":      "Previous complete tree ID (30s).",
+			"form_controls": "Native fields only; no values or labels.",
+			"max_age_ms":    "Allow UIA cache, 1–3000ms.",
+			"snapshot_id":   "List from same-window tree ≤30s old.",
+			"region":        "Screen [left,top,right,bottom].",
+			"display":       "DisplayInventory indexes.",
+			"scope":         "Labeled crop: auto|document|chrome|dialog|window.",
+			"max_nodes":     "UIA visit limit.",
+			"relocate":      "Read-only unique native ref replacement.",
+			"intent":        "auto|adaptive|form|detail|buttons|status|context.",
+			"budget":        "Text limit.",
+			"cursor":        "Previous next cursor.",
+		} {
+			if p, ok := props[key].(map[string]any); ok && !(key == "window" && (t.Name == "Click" || t.Name == "Type" || t.Name == "App" || t.Name == "AppRead")) {
+				copy := maps.Clone(p)
+				copy["description"] = desc
+				props[key] = copy
+			}
+		}
 	}
 	shortenBatchStep(props)
 }

@@ -33,12 +33,17 @@ var (
 type watchSink struct {
 	changes chan struct{}
 	dirty   *changeBatch
+	event   func(uintptr, uintptr, int32, uintptr)
+	failed  func()
 }
 
 func (s watchSink) notify(event, hwnd uintptr, object int32, child uintptr) {
 	// WinUser.h 的 event 是 DWORD，idChild 是 LONG。x64 参数槽的高 32 位可能有残值。
 	event = uintptr(uint32(event))
 	child = uintptr(uint32(child))
+	if s.event != nil {
+		s.event(event, hwnd, object, child)
+	}
 	if s.dirty != nil && hwnd != 0 && child == 0 && (object == 0 || object == -4) && s.dirty.record(hwnd, event) {
 		return
 	}
@@ -78,6 +83,10 @@ func watchWait(condition, window string) (<-chan struct{}, func()) {
 }
 
 func watchEvents(lo, hi uintptr, pid uint32, dirty *changeBatch) (<-chan struct{}, func()) {
+	return watchWithSink(lo, hi, pid, watchSink{dirty: dirty})
+}
+
+func watchWithSink(lo, hi uintptr, pid uint32, sink watchSink) (<-chan struct{}, func()) {
 	quit, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
 		return nil, func() {}
@@ -97,13 +106,17 @@ func watchEvents(lo, hi uintptr, pid uint32, dirty *changeBatch) (<-chan struct{
 			return
 		}
 		defer removeEventHook.Call(h)
-		waitSignals.Store(h, watchSink{changes, dirty})
+		sink.changes = changes
+		waitSignals.Store(h, sink)
 		defer waitSignals.Delete(h)
 		ready <- true
 		for {
 			// 可等待的退出事件避免消息队列满时 PostThreadMessage 失败导致卡死。
 			result, _, _ := waitEventMessage.Call(1, uintptr(unsafe.Pointer(&quit)), 0xffffffff, 0x04ff, 4)
 			if result != 1 {
+				if sink.failed != nil {
+					sink.failed()
+				}
 				// 监听中断也视为一次变化，禁止复用未受监控的树。
 				select {
 				case changes <- struct{}{}:

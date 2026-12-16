@@ -119,7 +119,7 @@ func (scan *buttonScan) enumerate() error {
 }
 
 // 原生清单不推断 UIA 层级、顺序或唯一性。超预算时拒绝返回部分清单。
-func nativeInventory(args map[string]any) callResult {
+func nativeInventory(args map[string]any, selectors ...func(string) (windowInfo, error)) callResult {
 	for key := range args {
 		if key != "window" && key != "native_buttons" {
 			return errResult("原生按钮清单仅接受 window 和 native_buttons")
@@ -130,7 +130,11 @@ func nativeInventory(args map[string]any) callResult {
 			return errResult("window 必须为字符串")
 		}
 	}
-	win, err := toolWindow(strArg(args, "window"))
+	lookup := toolWindow
+	if len(selectors) != 0 {
+		lookup = selectors[0]
+	}
+	win, err := lookup(strArg(args, "window"))
 	if err != nil {
 		return errResult(err.Error())
 	}

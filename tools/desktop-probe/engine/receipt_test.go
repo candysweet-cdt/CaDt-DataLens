@@ -92,7 +92,7 @@ func TestReceiptOutcome(t *testing.T) {
 		{"带图的结果原样返回", nil, callResult{Content: []contentItem{{Type: "text"}, {Type: "image"}}}, false, "", true},
 		{"悬停没有发出动作", nil, textResult("Hovered at (1,2)"), false, "[state=accepted code=ok sent=false]", false},
 		{"已发送", nil, textResult("Clicked"), true, "[state=accepted code=ok sent=true]", false},
-		{"回读成立", nil, textResult("Typed executed=true verified=true"), true, "[state=verified code=ok sent=true]", false},
+		{"回读成立", nil, callResult{Content: []contentItem{{Type: "text", Text: "Typed"}}, verified: true}, true, "[state=verified code=ok sent=true]", false},
 		{"发送前失败", click, errResult("No interactive element matches \"x\""), false, "[state=not_sent code=no_match sent=false]", false},
 		{"发送后失败只能核实", click, errResult("点击后输入焦点已变化，停止输入"), true, "[state=result_unknown code=target_changed sent=true]", false},
 		{"冷却拦截", nil, errResult(cooldownRestMessage), false, "[state=blocked code=cooldown sent=false]", false},

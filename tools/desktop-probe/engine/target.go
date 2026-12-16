@@ -81,8 +81,9 @@ type targetRef struct {
 
 // runMCP 串行处理请求，仅成功返回的标注图能签发编号。编号不跨快照复用。
 type labelCache struct {
-	next int
-	refs map[int]targetRef
+	next  int
+	refs  map[int]targetRef
+	frame targetFrame
 }
 
 func (l *labelCache) number(nodes []Node) {
@@ -219,6 +220,9 @@ func visibleTitles(skip uintptr, limit int) string {
 }
 
 func (s *probeServer) checkedLabel(id int) (targetRef, error) {
+	if err := s.labels.frame.current(s.ownerKey()); err != nil {
+		return targetRef{}, err
+	}
 	ref, err := s.labels.lookup(id)
 	if err != nil {
 		return ref, err

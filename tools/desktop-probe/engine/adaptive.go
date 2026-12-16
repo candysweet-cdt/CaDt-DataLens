@@ -53,12 +53,16 @@ func (s *probeServer) emptyVision(w windowInfo, out callResult) callResult {
 	if foregroundWindow() != w.HWND {
 		return errResult("视觉回退要求前台窗口")
 	}
+	var stamp targetFrame
+	if workerActive.Load() {
+		stamp = s.frame(w)
+	}
 	img, origin, err := (captureScope{}).capture(w.HWND)
 	now, e := inspectWindow(w.HWND)
 	if err != nil || e != nil || now != w || foregroundWindow() != w.HWND {
 		return errResult("视觉回退失败或窗口变化")
 	}
-	s.shots.add(int32(img.Bounds().Dx()), int32(img.Bounds().Dy()), origin.Left, origin.Top, w.HWND)
+	s.shots.add(int32(img.Bounds().Dx()), int32(img.Bounds().Dy()), origin.Left, origin.Top, w.HWND, stamp)
 	data, err := pngBytes(img)
 	if err != nil {
 		return errResult(err.Error())

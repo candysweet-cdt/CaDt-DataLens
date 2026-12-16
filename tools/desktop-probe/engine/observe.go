@@ -199,7 +199,7 @@ func (s *probeServer) observe(args map[string]any, bound *windowInfo) callResult
 	if age > 0 && (intent == "status" || intent == "buttons" || intent == "adaptive" || intent == "context") {
 		return errResult("该观察模式只支持实时读取")
 	}
-	win, err := toolWindow(strArg(args, "window"))
+	win, err := s.toolWindow(strArg(args, "window"))
 	if err != nil {
 		return errResult(err.Error())
 	}
@@ -226,6 +226,10 @@ func (s *probeServer) observe(args map[string]any, bound *windowInfo) callResult
 		return textResult(fmt.Sprintf("window=%s foreground=%t rect=(%d,%d,%d,%d)", title, foregroundWindow() == win.HWND, win.Rect.Left, win.Rect.Top, win.Rect.width(), win.Rect.height()))
 	}
 	now := time.Now()
+	var frame targetFrame
+	if workerActive.Load() {
+		frame = s.frame(win)
+	}
 	var nodes []Node
 	var keys []string
 	source := "live"
@@ -276,12 +280,29 @@ func (s *probeServer) observe(args map[string]any, bound *windowInfo) callResult
 		}
 		nodes = snap.Nodes
 		if source != "caption preview" {
-			keys = s.refs.bind(win, nodes, now)
+			if workerActive.Load() {
+				if frame.current(s.ownerKey()) != nil || !at.IsZero() {
+					s.refs.refs = nil
+				} else {
+					if s.refs.frame.events != nil && (s.refs.frame.epoch != frame.epoch || s.refs.frame.owner != frame.owner) {
+						s.refs.refs = nil
+					}
+					s.refs.frame = frame
+					s.refs.owner = s.ownerKey
+					keys = s.refs.bind(win, nodes, now)
+				}
+			} else {
+				keys = s.refs.bind(win, nodes, now)
+			}
 		}
 	}
 	lines, expanded := observationRows(nodes, keys, intent, strArg(args, "query"))
 	if expanded {
 		source += " fallback=detail"
+	}
+	token := s.windowID(win)
+	if token != "" {
+		title = "window=" + token + " " + title
 	}
 	s.observation = observation{win: win, at: now, header: fmt.Sprintf("%s %s %s", intent, source, title), lines: lines}
 	out := s.observation.page(budget)

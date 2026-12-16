@@ -115,12 +115,12 @@ func normalizeArgs(name string, args map[string]any) {
 
 // examples 是每个工具的最小正确调用。只在参数类错误之后附带，省得模型靠猜。
 var examples = map[string]string{
-	"Click":       `{"loc":[100,200]}、{"ref":"e…"}、{"image_loc":[100,200]} 或 {"window":"标题","loc":[10,20]}（窗口内相对坐标）`,
+	"Click":       `{"loc":[100,200]}、{"ref":"e…"}、{"image_loc":[100,200]} 或 {"window":"win@...","label":3}（当前快照的唯一编号）`,
 	"Type":        `{"text":"内容","query":"输入框名称"}、{"text":"内容","clear":true,"loc":[100,200]} 或 {"secret":"cred_1"}`,
 	"Scroll":      `{"direction":"down","wheel_times":3} 或 {"mode":"until_visible","target":"错误日志"}`,
 	"Move":        `{"loc":[100,200]} 或 {"loc":[300,400],"drag":true}`,
 	"Find":        `{"query":"保存","exact":true,"action":"click"} 或 {"query":"保存","action":"list"}`,
-	"Snapshot":    `{"use_vision":true,"use_annotation":true}`,
+	"Snapshot":    `{"use_vision":true,"scope":"auto"}`,
 	"Observe":     `{"intent":"auto"} 或 {"intent":"detail","query":"日志"}`,
 	"WaitFor":     `{"condition":"text_exists","text":"登录成功"} 或 {"condition":"title_contains","text":"首页"}`,
 	"Wait":        `{"duration":2}`,

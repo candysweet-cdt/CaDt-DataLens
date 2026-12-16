@@ -19,13 +19,17 @@ func extendDesktopSchema(t *toolDef, p map[string]any) {
 	if t.Name == "Click" || t.Name == "Type" {
 		p["image_loc"] = arrayProp("Point [x,y] on the latest screenshot as you see it. Scaling and origin are handled for you.", "integer")
 		p["image_size"] = arrayProp("[width,height] of that image as delivered to you. Omit when unchanged.", "integer")
+		p["shot"] = intProp("Screenshot ID (default latest); accepted only while the same view and foreground still match.")
 	}
 	switch t.Name {
 	case "App":
+		p["window"] = strProp("focus: ListWindows win@...")
 		p["url"] = strProp("navigate only: full http(s) URL.")
 		p["text"] = strProp("navigate only: expected page title fragment.")
 	case "Click":
-		p["window"] = strProp("Title regex. With loc: loc is window-relative [x,y]; focuses that window first; its popups stay clickable.")
+		p["window"] = strProp("win@... guards the foreground. Title regex only with window-relative loc.")
+	case "Snapshot":
+		p["scope"] = strProp("With use_vision=true return a bounded labeled crop: auto (document/dialog before chrome), document, chrome, dialog, or window. Click only issued labels.")
 	case "WaitFor":
 		t.Description = "Wait via events and polling. text_exists checks UIA names and foreground web document by default. Prefer over fixed sleeps."
 		p["condition"] = strProp(conditions + "; ui_stable: CEF/WebView≈600ms unchanged; prefer text_exists/document_ready")
@@ -34,6 +38,7 @@ func extendDesktopSchema(t *toolDef, p map[string]any) {
 		p["any_of"] = map[string]any{"type": "array", "maxItems": 5, "description": "Example: {\"condition\":\"any_of\",\"any_of\":[{\"condition\":\"text_exists\",\"text\":\"OK\"}]}",
 			"items": objSchema(map[string]any{"condition": strProp("Same conditions except any_of"), "text": strProp("substring"), "window_name": strProp("title"), "source": strProp("text source")}, []string{"condition"})}
 	case "Type":
+		p["window"] = strProp("Optional win@... guard; window must already be in foreground.")
 		p["query"] = strProp("Exact unique foreground edit name; instead of loc/label, focuses before typing")
 		p["verify_value"] = boolProp("Require exact value before Enter. Never use with passwords.")
 		p["secret"] = strProp("Credential reference supplied via the app's secure credential dialog, e.g. cred_1. Fills a protected field only.")

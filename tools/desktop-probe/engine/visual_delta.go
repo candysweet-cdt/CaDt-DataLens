@@ -49,11 +49,7 @@ func (b visualBase) compare(img *image.RGBA, w windowInfo, origin rect, now time
 	return next, diff
 }
 
-func (b *visualBase) changedWindow(pattern string) callResult {
-	w, err := toolWindow(pattern)
-	if err != nil {
-		return errResult(err.Error())
-	}
+func (b *visualBase) changedWindow(w windowInfo) callResult {
 	img, origin, err := (captureScope{}).capture(w.HWND)
 	if err != nil {
 		return errResult(err.Error())

@@ -63,7 +63,9 @@ func verifyAction(c *uiaClient, w windowInfo, o *waitForOpts, success string) ca
 	if err != nil {
 		return errResult("executed=true verified=false；动作已发出，请检查状态，勿重放。" + err.Error())
 	}
-	return textResult(success + " executed=true verified=true")
+	r := textResult(success + " executed=true verified=true")
+	r.verified = true
+	return r
 }
 
 type batchStep struct {
@@ -149,7 +151,7 @@ func (s *probeServer) toolBatch(args map[string]any) callResult {
 	if err != nil {
 		return errResult(err.Error())
 	}
-	win, err := toolWindow(strArg(args, "window"))
+	win, err := s.toolWindow(strArg(args, "window"))
 	if err != nil {
 		return errResult(err.Error())
 	}

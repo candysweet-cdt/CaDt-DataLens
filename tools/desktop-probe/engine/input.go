@@ -96,6 +96,16 @@ func sendPart(part []input) error {
 			}
 		}
 	}
+
+	if lease := workerInput.Load(); lease != nil && lease.visual != nil && carriesAction(part) {
+		if err := lease.visual.current(lease.visual.owner); err != nil {
+			return err
+		}
+		// Later packets finish this same gesture and still go through the
+		// ordinary human-input and foreground lease checks. Our own action
+		// may legitimately focus a field and bump the observation epoch.
+		lease.visual = nil
+	}
 	n, _, e := procSendInput.Call(uintptr(len(part)), uintptr(unsafe.Pointer(&part[0])), unsafe.Sizeof(input{}))
 	if carriesAction(part[:n]) {
 		markSent()

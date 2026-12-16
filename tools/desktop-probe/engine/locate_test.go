@@ -186,7 +186,7 @@ func TestTitleWaitCondition(t *testing.T) {
 	if state, code := outcomeOf("App", map[string]any{"mode": "navigate"}, fail, true); state != stateUnknown || code != "input_mismatch" {
 		t.Fatal(state, code)
 	}
-	if state, code := outcomeOf("App", map[string]any{"mode": "navigate"}, textResult("Navigated：title=x verified=true"), true); state != stateVerified || code != codeOK {
+	if state, code := outcomeOf("App", map[string]any{"mode": "navigate"}, callResult{verified: true}, true); state != stateVerified || code != codeOK {
 		t.Fatal(state, code)
 	}
 }

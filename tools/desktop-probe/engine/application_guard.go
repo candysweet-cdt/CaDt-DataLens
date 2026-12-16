@@ -32,6 +32,7 @@ type appTicket struct {
 	foreground    bool
 }
 type appGate struct {
+	window  func(string) (windowInfo, error)
 	request *apppolicy.Request   // set by this call's private RPC metadata
 	tickets map[string]appTicket // accessed only by the serial RPC dispatch loop
 }
@@ -87,11 +88,21 @@ func (g *appGate) consume(now time.Time, digest [32]byte) (appTicket, error) {
 	return t, nil
 }
 
-func appSelector(tool string, args map[string]any, fg uintptr) (appTarget, bool, error) {
+func (g *appGate) appSelector(tool string, args map[string]any, fg uintptr) (appTarget, bool, error) {
+	lookup := g.window
+	if lookup == nil {
+		lookup = toolWindow
+	}
 	name := strings.TrimSpace(strArg(args, "name"))
 	mode := strings.ToLower(strings.TrimSpace(strArg(args, "mode")))
 	var hwnd uintptr
-	if tool == "App" {
+	if tool == "App" && mode == "focus" {
+		w, err := lookup(strArg(args, "window"))
+		if err != nil {
+			return appTarget{}, false, err
+		}
+		hwnd = w.HWND
+	} else if tool == "App" {
 		switch mode {
 		case "switch", "ensure", "navigate", "launch", "resize":
 		default:
@@ -125,12 +136,12 @@ func appSelector(tool string, args map[string]any, fg uintptr) (appTarget, bool,
 		}
 	} else {
 		hwnd = fg
-		if pattern := strings.TrimSpace(strArg(args, "window")); pattern != "" && (tool == "Click" || tool == "Find" || tool == "Batch" || tool == "Act") {
-			w, err := toolWindow(pattern)
+		if pattern := strings.TrimSpace(strArg(args, "window")); pattern != "" && (tool == "Click" || tool == "Type" || tool == "Find" || tool == "Batch" || tool == "Act") {
+			w, err := lookup(pattern)
 			if err != nil {
 				return appTarget{}, false, err
 			}
-			if tool != "Click" && w.HWND != fg {
+			if (tool != "Click" || strings.HasPrefix(pattern, windowIDPrefix)) && w.HWND != fg {
 				return appTarget{}, false, errChangedApp
 			}
 			hwnd = w.HWND
@@ -260,7 +271,12 @@ func (g *appGate) authorizeAt(name string, args map[string]any, fg uintptr) (*ap
 			fg = old.target.hwnd
 		}
 	}
-	target, front, err := appSelector(name, args, fg)
+	target, front, err := g.appSelector(name, args, fg)
+	if errors.Is(err, errWindowRef) {
+		res := errResult(err.Error())
+		res.code = "window_missing"
+		return nil, &res
+	}
 	if err != nil {
 		return reject(err)
 	}

@@ -67,6 +67,8 @@ type refBook struct {
 	parents map[string]uintptr
 	prefix  string
 	serial  uint64
+	frame   targetFrame
+	owner   func() string
 }
 
 // 固定会话前缀 + 单调编号。十进制串通常比随机十六进制串占用更少的模型 token。
@@ -129,6 +131,11 @@ func (b *refBook) bind(win windowInfo, nodes []Node, at time.Time) []string {
 }
 
 func (b *refBook) lookup(win windowInfo, key string, now time.Time) (Node, error) {
+	if b.owner != nil {
+		if err := b.frame.current(b.owner()); err != nil {
+			return Node{}, err
+		}
+	}
 	n, ok := b.refs[key]
 	if !ok || !sameWindow(b.win, win) || now.Sub(b.at) >= refLifetime {
 		return Node{}, fmt.Errorf("引用无效、过期或窗口已变化，请重新 Observe")
@@ -170,6 +177,9 @@ func (b *refBook) resolve(c *uiaClient, win windowInfo, key string) (targetRef, 
 		if err != nil || scan.Stop != "" {
 			return targetRef{}, fmt.Errorf("未能唯一确认引用")
 		}
+		if len(exact) == 0 && b.frame.events != nil {
+			return targetRef{}, fmt.Errorf("目标身份已变化，请重新 Observe")
+		}
 		if len(exact) == 0 && len(fallback) > 0 {
 			for otherKey, other := range b.refs {
 				if key != otherKey && refCandidate(prev, other) {
@@ -177,13 +187,17 @@ func (b *refBook) resolve(c *uiaClient, win windowInfo, key string) (targetRef, 
 				}
 			}
 		}
+
 		n, err = chooseRef(prev, exact, fallback)
 		if err != nil {
 			return targetRef{}, err
 		}
+		if b.frame.events != nil && n.Rect != prev.Rect {
+			return targetRef{}, fmt.Errorf("目标引用已过期或控件位置已变化，请重新 Observe")
+		}
 		return targetRef{win, n}, nil
 	}
-	if err != nil || !sameControl(prev, n) || !interactiveNode(n) {
+	if err != nil || !sameControl(prev, n) || !interactiveNode(n) || (b.frame.events != nil && n.Rect != prev.Rect) {
 		return targetRef{}, fmt.Errorf("控件已变化或不可用，请重新 Observe")
 	}
 	return targetRef{win, n}, nil
