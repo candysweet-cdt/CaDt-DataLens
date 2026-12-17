@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"datalens/internal/mcp"
+	"datalens/internal/toolconfig"
 )
 
 func init() { Embedded = os.DirFS("../..") }
@@ -51,13 +52,13 @@ func TestBuiltinMCPSamples(t *testing.T) {
 	if _, err := os.Stat(scriptPath); err != nil {
 		t.Fatalf("脚本未释放：%v", err)
 	}
-	cfg, err := mcp.ReadConfigAt(appdata.Root())
+	cfg, err := toolconfig.Read(filepath.Join(appdata.Root(), "tools.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, ok := cfg.MCPServers["tts_sapi"]
+	server, ok := cfg.Sources["tts_sapi"]
 	if !ok {
-		t.Fatal("mcp.json 未写入 tts_sapi")
+		t.Fatal("tools.json 未写入 tts_sapi 来源")
 	}
 	if len(server.EnabledTools) != 1 || server.EnabledTools[0] != "tts_sapi" {
 		t.Fatalf("示例工具未授权：%+v", server.EnabledTools)
@@ -66,7 +67,7 @@ func TestBuiltinMCPSamples(t *testing.T) {
 		t.Fatalf("服务器参数未指向释放的脚本：%+v", server.Args)
 	}
 	if _, err := app.MCPInstallSample("tts_sapi"); err == nil {
-		t.Fatal("同名服务器已存在时应拒绝安装")
+		t.Fatal("同名来源已存在时应拒绝安装")
 	}
 
 	asr, err := app.MCPInstallSample("asr_whisper")
@@ -76,11 +77,11 @@ func TestBuiltinMCPSamples(t *testing.T) {
 	if keys, _ := asr["envKeys"].([]string); len(keys) != 2 {
 		t.Fatalf("ASR 示例应登记两个环境变量键：%+v", asr["envKeys"])
 	}
-	cfg, err = mcp.ReadConfigAt(appdata.Root())
+	cfg, err = toolconfig.Read(filepath.Join(appdata.Root(), "tools.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	asrServer := cfg.MCPServers["asr_whisper"]
+	asrServer := cfg.Sources["asr_whisper"]
 	for _, key := range []string{"WHISPER_CLI", "WHISPER_MODEL"} {
 		if value, ok := asrServer.Env[key]; !ok || value != "" {
 			t.Fatalf("环境变量 %s 应存在且为空：%+v", key, asrServer.Env)
@@ -191,11 +192,11 @@ func TestMCPInstallSampleRepairsWhenScriptMissing(t *testing.T) {
 	if _, err := app.MCPInstallSample("tts_sapi"); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := mcp.ReadConfigAt(appdata.Root())
+	cfg, err := toolconfig.Read(filepath.Join(appdata.Root(), "tools.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := cfg.MCPServers["tts_sapi"].Args
+	args := cfg.Sources["tts_sapi"].Args
 	script := args[len(args)-1]
 	if err := os.Remove(script); err != nil {
 		t.Fatal(err)
@@ -212,11 +213,11 @@ func TestMCPInstallSampleRepairsWhenScriptMissing(t *testing.T) {
 		t.Fatalf("脚本未补回：%v", err)
 	}
 	// 用户改过的授权不能被覆盖
-	after, err := mcp.ReadConfigAt(appdata.Root())
+	after, err := toolconfig.Read(filepath.Join(appdata.Root(), "tools.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(after.MCPServers["tts_sapi"].EnabledTools) != 1 {
-		t.Fatalf("修复不该改配置：%+v", after.MCPServers["tts_sapi"])
+	if len(after.Sources["tts_sapi"].EnabledTools) != 1 {
+		t.Fatalf("修复不该改配置：%+v", after.Sources["tts_sapi"])
 	}
 }

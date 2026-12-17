@@ -11,11 +11,17 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"datalens/internal/appdata"
 	"datalens/internal/atomfile"
 	"datalens/internal/mcp"
+	"datalens/internal/toolconfig"
 )
+
+// samplesWriteMu 串行化对 tools.json 的读-改-写（与 toolsettings 的 toolsWriteMu 分属两包，
+// 但都只在 UI 触发的短写路径里用；这里至少防同一进程内两次安装并发覆盖）。
+var samplesWriteMu sync.Mutex
 
 // Samples 内置 MCP 示例的列出与安装。
 // Deps 是宿主注入的引擎依赖。
@@ -158,21 +164,51 @@ func mcpSampleCommandPreview(def mcpSampleDef, scriptPath string) string {
 	return strings.Join(parts, " ")
 }
 
-func mcpSampleServerConfig(def mcpSampleDef, scriptPath string) mcp.MCPServerConfig {
+// mcpSampleSource 把示例写成 tools.json 的工具来源（v3 唯一配置源）。
+// 以前写的是 mcp.json——v3 起运行态与设置页都只读 tools.json，写旧文件的结果是
+// 页面显示「已安装」但服务器列表里没有、进程也起不来。
+func mcpSampleSource(def mcpSampleDef, scriptPath string) toolconfig.Source {
 	args := append([]string{}, def.PrepArgs...)
 	args = append(args, scriptPath)
-	server := mcp.MCPServerConfig{
+	source := toolconfig.Source{
+		Transport:    toolconfig.TransportStdio,
 		Command:      def.Command,
 		Args:         args,
 		EnabledTools: []string{def.ToolName},
+		Notes:        "内置示例：" + def.Name,
 	}
 	if len(def.EnvKeys) > 0 {
-		server.Env = make(map[string]string, len(def.EnvKeys))
+		source.Env = make(map[string]string, len(def.EnvKeys))
 		for _, key := range def.EnvKeys {
-			server.Env[key] = ""
+			source.Env[key] = ""
 		}
 	}
-	return server
+	return source
+}
+
+// samplesConfigPath 返回 tools.json 路径（内置示例的配置只落这里）。
+func samplesConfigPath() (string, error) {
+	root := mcpSamplesRoot()
+	if root == "" {
+		return "", appdata.ErrNoRoot
+	}
+	return filepath.Join(root, "tools.json"), nil
+}
+
+func readSamplesConfig() (toolconfig.Config, error) {
+	path, err := samplesConfigPath()
+	if err != nil {
+		return toolconfig.Config{}, err
+	}
+	return toolconfig.Read(path)
+}
+
+func writeSamplesConfig(cfg toolconfig.Config) error {
+	path, err := samplesConfigPath()
+	if err != nil {
+		return err
+	}
+	return toolconfig.Write(path, cfg)
 }
 
 func materializeMCPSample(def mcpSampleDef, version string) (string, error) {
@@ -205,12 +241,16 @@ func writeSampleScript(def mcpSampleDef, path string) (string, error) {
 // 只认 <应用数据>/builtin-mcp-samples/ 下的同名文件：用户在别处自备一份同名脚本时
 // （README 也支持单独分发），绝不去覆盖它。
 func sampleScriptInConfig(def mcpSampleDef, cfg mcp.MCPServerConfig) string {
+	return sampleScriptInArgs(def, cfg.Args)
+}
+
+func sampleScriptInArgs(def mcpSampleDef, args []string) string {
 	root := mcpSamplesRoot()
 	if root == "" {
 		return ""
 	}
 	base := filepath.Join(root, "builtin-mcp-samples")
-	for _, arg := range cfg.Args {
+	for _, arg := range args {
 		raw := strings.TrimSpace(arg)
 		if raw == "" || !strings.EqualFold(filepath.Base(raw), def.File) {
 			continue
@@ -254,9 +294,9 @@ func (d Deps) logf(level, format string, args ...any) {
 	}
 }
 
-// MCPSamplesList 列出内置示例；只读，不释放脚本。
+// MCPSamplesList 列出内置示例；只读，不释放脚本。Installed 看 tools.json 是否有同名来源。
 func (s *Samples) MCPSamplesList() ([]MCPSampleInfo, error) {
-	cfg, err := mcp.ReadConfigAt(appdata.Root())
+	cfg, err := readSamplesConfig()
 	if err != nil {
 		return nil, err
 	}
@@ -264,44 +304,47 @@ func (s *Samples) MCPSamplesList() ([]MCPSampleInfo, error) {
 	for _, def := range mcpSampleDefs {
 		path := mcpSampleScriptPath(def, s.deps.Version)
 		_, statErr := os.Stat(path)
-		_, installed := cfg.MCPServers[def.ServerName()]
+		_, installed := cfg.Sources[def.ServerName()]
 		out = append(out, MCPSampleInfo{
 			ID: def.ID, Name: def.Name, Description: def.Description, Capability: def.Capability,
 			ServerName: def.ServerName(), ToolName: def.ToolName, PublicToolName: mcpSamplePublicToolName(def),
 			Prerequisites: def.Prerequisites, EnvKeys: def.EnvKeys,
 			Installed: installed, ScriptPath: path, ScriptExists: statErr == nil,
 			CommandPreview: mcpSampleCommandPreview(def, path),
-			ClientEnabled:  cfg.Enabled == nil || *cfg.Enabled,
+			ClientEnabled:  toolconfig.EnabledState(cfg),
 		})
 	}
 	return out, nil
 }
 
-// MCPInstallSample 释放示例脚本并合并进 mcp.json（同名服务器已存在时拒绝，不覆盖用户配置）。
-// 会释放脚本并在本机注册服务器；调用方（设置页 / AI 审批卡）必须先向用户确认命令。
+// MCPInstallSample 释放示例脚本并写进 tools.json 的工具来源（v3 唯一配置源；同名来源已存在时
+// 拒绝，不覆盖用户配置）。会释放脚本并在本机注册服务器；调用方（设置页 / AI 审批卡）
+// 必须先向用户确认命令。
 func (s *Samples) MCPInstallSample(id string) (map[string]interface{}, error) {
 	def, ok := mcpSampleByID(id)
 	if !ok {
 		return nil, errors.New("未知内置示例：" + id)
 	}
-	cfg, err := mcp.ReadConfigAt(appdata.Root())
+	samplesWriteMu.Lock()
+	defer samplesWriteMu.Unlock()
+	cfg, err := readSamplesConfig()
 	if err != nil {
 		return nil, err
 	}
-	if cfg.MCPServers == nil {
-		cfg.MCPServers = map[string]mcp.MCPServerConfig{}
+	if cfg.Sources == nil {
+		cfg.Sources = map[string]toolconfig.Source{}
 	}
-	if _, exists := cfg.MCPServers[def.ServerName()]; exists {
+	if src, exists := cfg.Sources[def.ServerName()]; exists {
 		// 已注册但脚本被清掉了（存储清理 / 版本升级）：只补回脚本，不动用户改过的
-		// EnabledTools / Env——否则这里一律报「已存在同名服务器」，用户没有出路，
+		// EnabledTools / Env——否则这里一律报「已存在同名来源」，用户没有出路，
 		// 只能先删条目再重装，等于配置永久失效。
-		if missing := sampleScriptInConfig(def, cfg.MCPServers[def.ServerName()]); missing != "" {
+		if missing := sampleScriptInArgs(def, src.Args); missing != "" {
 			if _, statErr := os.Stat(missing); statErr != nil {
 				if _, err := writeSampleScript(def, missing); err != nil {
 					return nil, err
 				}
 				note := "已存在同名服务器，但脚本缺失：已按原路径补回脚本，服务器配置未改动。"
-				if cfg.Enabled != nil && !*cfg.Enabled {
+				if !toolconfig.EnabledState(cfg) {
 					note += " MCP 客户端总开关当前是关闭的，需要用户开启。"
 				}
 				return map[string]interface{}{
@@ -325,19 +368,19 @@ func (s *Samples) MCPInstallSample(id string) (map[string]interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg.MCPServers[def.ServerName()] = mcpSampleServerConfig(def, path)
+	cfg.Sources[def.ServerName()] = mcpSampleSource(def, path)
 	if cfg.Version == 0 {
-		cfg.Version = 1
+		cfg.Version = toolconfig.Version
 	}
-	if err := mcp.WriteConfigAt(appdata.Root(), cfg); err != nil {
+	if err := writeSamplesConfig(cfg); err != nil {
 		return nil, err
 	}
-	note := "示例已释放并写入 MCP 配置。"
+	note := "示例已释放并写入工具来源（tools.json）。"
 	if len(def.EnvKeys) > 0 {
 		note += "请让用户在 设置 → AI → 外部工具 → MCP 服务器 → 编辑 里填写环境变量值（" + strings.Join(def.EnvKeys, "、") + "）。"
 	}
 	note += "需要把它作为外部能力来源时，在「能力来源」把对应能力绑定到 " + mcpSamplePublicToolName(def) + "。"
-	if cfg.Enabled != nil && !*cfg.Enabled {
+	if !toolconfig.EnabledState(cfg) {
 		note += " MCP 客户端总开关当前是关闭的，需要用户开启。"
 	}
 	return map[string]interface{}{
