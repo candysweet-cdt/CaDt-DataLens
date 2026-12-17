@@ -263,6 +263,11 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
         // 同 id 的两次点击也会拿到不同世代，旧请求 await 回来后无权提交。
         if (deps.seq.disposed?.()) return {outcome: 'stale', id};
         const seq = deps.seq.next();
+        // A → 慢 B → 点回 A：即使面板尚在 A，也必须先作废 B。不要重绘 A 或覆盖输入区。
+        if (origin === 'list-click') {
+            const current = deps.sessions.current();
+            if (current && current.id === id && !current._stub) return {outcome: 'local', id, session: current};
+        }
         return runSwitch(id, origin, seq);
     }
 

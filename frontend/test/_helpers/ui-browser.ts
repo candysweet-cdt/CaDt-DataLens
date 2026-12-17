@@ -21,7 +21,7 @@ const browser = [
 /** Bundle only the supplied entry and its imports. The callback runs in the browser without Node globals. */
 export function inBrowser(t: TestContext, modules: string[],
     run: (api: any, check: (truthy: unknown, label: string) => void) => Promise<void>,
-    css = '', fixtureHtml = '') {
+    css = '', fixtureHtml = '', opts: {strict?: boolean} = {}) {
     if (!browser) {
         if (process.env.CI || process.env.UI_CHROMIUM) assert.fail('Set UI_CHROMIUM to an installed Chromium executable');
         t.skip('No Chromium installed. Set UI_CHROMIUM to run the real-DOM test.');
@@ -33,8 +33,12 @@ export function inBrowser(t: TestContext, modules: string[],
         '\nconst report = text => document.body.replaceChildren(Object.assign(document.createElement("pre"), {textContent: text}));' +
         '\nrun(Object.assign({}, ' + modules.map((_, i) => 'm' + i).join(',') +
         '), check).then(() => report("UI_OK"), e => report(String(e.stack || e)));';
+    // strict：把产物整体置为严格模式。esbuild 的 IIFE 默认是**非严格**的，而 ES 模块在
+    // 真实浏览器里恒为严格——「给只读 getter 赋值」（如 `el.children.length = 0`）在非严格
+    // 模式下静默失败、在严格模式下抛 TypeError。要守住这类只读写入必须显式打开它。
     const js = buildSync({stdin: {contents: source, resolveDir: root, loader: 'ts'}, write: false,
-        platform: 'browser', bundle: true, loader: {'.css': 'empty'}, format: 'iife'}).outputFiles[0].text;
+        platform: 'browser', bundle: true, loader: {'.css': 'empty'}, format: 'iife',
+        banner: opts.strict ? {js: '"use strict";'} : undefined}).outputFiles[0].text;
     const parent = resolve(tmpdir());
     const dir = mkdtempSync(join(parent, 'datalens-ui-'));
     try {

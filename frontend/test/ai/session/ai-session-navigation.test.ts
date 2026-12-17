@@ -182,6 +182,21 @@ test('大会话完整载入晚于下一次列表选择时，不把面板和草�
     assert.ok(!calls.includes('loadDraft:b'));
 });
 
+test('列表 A → 补水中的 B → 点回仍在显示的 A：取消 B，不重画 A，不碰输入区', async () => {
+    const a = makeSession('a');
+    const b = makeSession('b', {_stub: true});
+    const {nav, state, deps, calls} = makeEnv({sessions: [a, b], currentId: 'a'});
+    const gate = deferred();
+    deps.hydrate = async () => { await gate.promise; b._stub = false; return true; };
+    const pending = nav.switchTo('b', 'list-click');
+    const before = calls.length;
+    assert.deepEqual(await nav.switchTo('a', 'list-click'), {outcome: 'local', id: 'a', session: a});
+    gate.resolve();
+    assert.equal((await pending).outcome, 'stale');
+    assert.equal(state.currentId, 'a');
+    assert.deepEqual(calls.slice(before), ['seq']);
+});
+
 test('目标会话不存在：一个副作用都不发生', async () => {
     const {nav, calls} = makeEnv();
     await nav.switchTo('missing');

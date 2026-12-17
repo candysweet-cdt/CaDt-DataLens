@@ -377,7 +377,6 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
         function renderItems(query: string) {
             const q = query.trim().toLowerCase();
             listBox.innerHTML = '';
-            (listBox as any).children.length = 0;
             for (const id of list) {
                 if (q !== '' && !String(id).toLowerCase().includes(q)) continue;
                 const label = document.createElement('label');

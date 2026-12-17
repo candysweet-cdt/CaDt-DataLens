@@ -591,8 +591,8 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 if (!session) return;
                 ensureOpen();
                 clearSessionUnread(session);
-                const current = currentSession();
-                if (!current || current.id !== session.id) switchFromList(session.id);
+                // 即便点回当前项也需把意图送到导航层，否则仍在读取的上一项会抢走面板。
+                switchFromList(session.id);
                 return;
             }
             if (!session) return;

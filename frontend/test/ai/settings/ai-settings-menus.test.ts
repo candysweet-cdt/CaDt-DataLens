@@ -24,7 +24,13 @@ function fakeEl(tag = 'div') {
         tagName: tag,
         className: '',
         type: '',
-        innerHTML: '',
+        // innerHTML 必须模拟真实语义：赋值即**替换全部子节点**（赋空串 = 清空）。
+        // 写成普通属性会让 `innerHTML = ''` 什么都不做，重渲染时子节点不断累加
+        // （实测过滤后条目数 25 → 35 而不是 10）。只读 getter 的坑见
+        // ai-model-list-pop-dom.test.ts：那条守卫用真 DOM，桩永远测不出只读写入。
+        _html: '',
+        get innerHTML() { return el._html; },
+        set innerHTML(v) { el._html = String(v); el.children.length = 0; },
         disabled: false,
         checked: false,
         hidden: false,
