@@ -103,10 +103,19 @@ func (b *StartupBindings) IsDebugConsoleWindow(ctx context.Context) bool {
 func (b *StartupBindings) GetAuxWindowKind(ctx context.Context) string {
 	spec, _ := b.snapshot(ctx)
 	switch spec.Mode {
-	case ModeMemo, ModeMonitor, ModeDiff, ModeLight, ModePreview:
+	case ModeMemo, ModeMonitor, ModeDiff, ModeLight, ModePreview, ModeSettings:
 		return string(spec.Mode)
 	}
 	return ""
+}
+
+// GetSettingsWindowRoute never exposes another window's workspace to its caller.
+func (b *StartupBindings) GetSettingsWindowRoute(ctx context.Context) map[string]string {
+	spec, ok := b.snapshot(ctx)
+	if !ok || spec.Mode != ModeSettings {
+		return nil
+	}
+	return map[string]string{"workspace": spec.Workspace, "pane": spec.SettingsPane, "row": spec.SettingsRow}
 }
 
 func (b *StartupBindings) GetStartupLight(ctx context.Context) map[string]string {

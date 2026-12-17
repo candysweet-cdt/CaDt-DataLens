@@ -73,22 +73,64 @@ func (a *App) OpenAIFloatWindow(root string) error {
 	return nil
 }
 
-// OpenSettingsInMainWindow 请求主窗口打开设置页（悬浮窗使用）。
-// 无主窗口（浮窗单独运行）时回退发到浮窗自身——设置对话框在浮窗形态可见
-// （与 v2 的单实例转发等价，审查 P2-1）；前端 flash 文案由调用窗口自己出。
+// OpenSettingsInMainWindow 保留旧浮窗绑定名；入口统一落在独立设置窗。
 func (a *App) OpenSettingsInMainWindow(pane string) error {
-	if strings.TrimSpace(pane) == "" {
+	if pane == "" {
 		pane = "models"
 	}
-	st := a.winReg.Primary()
-	if st == nil {
-		st = a.winReg.Get("float")
+	return a.OpenSettingsWindow(nil, pane, "")
+}
+
+// OpenSettingsWindow 只接受普通 DOM 路由键；调用方与工作区从窗口登记表取，不信任 JS 传路径。
+func (a *App) OpenSettingsWindow(ctx context.Context, pane, row string) error {
+	if wailsApp == nil {
+		return errors.New("窗口服务尚未就绪")
 	}
-	if st == nil {
+	if pane == "" {
+		pane = "general"
+	}
+	if !windowreg.SettingsKey(pane) || row != "" && !windowreg.SettingsKey(row) {
+		return errors.New("无效的设置页或设置项")
+	}
+	a.settingsOpenMu.Lock()
+	defer a.settingsOpenMu.Unlock()
+	owner := stateForCaller(a.winReg, ctx)
+	origin, ws := "", ""
+	if owner != nil && owner.Startup().Mode == windowModeMain {
+		origin, ws = owner.Name(), owner.Workspace()
+	} else if p := a.winReg.Primary(); p != nil {
+		origin, ws = p.Name(), p.Workspace()
+	}
+	if st := a.winReg.Get("settings"); st != nil {
+		st.SetSettingsRoute(origin, ws, pane, row)
+		if w := st.Window(); w != nil {
+			emitWindowEventTo(w, "settings-window-navigate", nil)
+			activateWindow(w)
+		}
 		return nil
 	}
-	emitWindowEventTo(st.Window(), "app-open-settings", pane)
-	activateWindow(st.Window())
+	a.createWindow(windowSpec{Name: "settings", Mode: windowreg.ModeSettings, Origin: origin, Workspace: ws, SettingsPane: pane, SettingsRow: row})
+	return nil
+}
+
+// OpenSettingsOwnerPage delivers a fixed UI request to the originating editor, never to an arbitrary window.
+func (a *App) OpenSettingsOwnerPage(ctx context.Context, page string) error {
+	if !windowreg.SettingsKey(page) {
+		return errors.New("无效页面")
+	}
+	st := stateForCaller(a.winReg, ctx)
+	if st == nil || st.Startup().Mode != windowreg.ModeSettings {
+		return errors.New("仅设置窗口可跳转")
+	}
+	owner := a.winReg.Get(st.Startup().Origin)
+	if owner == nil || owner.Startup().Mode != windowModeMain {
+		owner = a.winReg.Primary()
+	}
+	if owner == nil || owner.Window() == nil {
+		return errors.New("没有可接收此页面的编辑窗口")
+	}
+	emitWindowEventTo(owner.Window(), "settings-owner-page", page)
+	activateWindow(owner.Window())
 	return nil
 }
 

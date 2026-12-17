@@ -13,6 +13,8 @@ func PolicyFor(mode Mode) ModePolicy {
 	switch mode {
 	case ModeFloat:
 		return ModePolicy{Title: "AI 助手 · CaDt-DataLens", Width: 560, Height: 760, MinWidth: 360, MinHeight: 480, AlwaysOnTop: true}
+	case ModeSettings:
+		return ModePolicy{Title: "设置 · CaDt-DataLens", Width: 980, Height: 720, MinWidth: 620, MinHeight: 460}
 	case ModeDebug:
 		return ModePolicy{Title: "调试控制台 · CaDt-DataLens", Width: 780, Height: 460, MinWidth: 400, MinHeight: 300, HiddenOnTaskbar: true}
 	case ModeTerminal:

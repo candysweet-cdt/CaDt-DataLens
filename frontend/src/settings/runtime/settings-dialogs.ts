@@ -54,6 +54,7 @@ type NameDialogOptions = {
 // createSettingsDialogs 依赖（settings-ui 以 Object.create 委托原 deps）。
 // 按 2026-12 服务化后的分组取：跨域动作在 deps.host，AI 域在 deps.ai（不再是平权的 deps.aiPanel）。
 type SettingsDialogsDeps = {
+    onClosed?: () => void;
     elsDialogs: SettingsDialogsEls;
     openSettings: (pane?: string) => void;
     host?: { syncAllBrowserTabs?: () => void; };
@@ -140,6 +141,7 @@ function closeTopDialog() {
 }
 
 function closeDialogs() {
+    const wasOpen = !deps.elsDialogs.mask.classList.contains('hidden');
     // 常规路径下模型编辑器由弹层栈挡在设置窗之前（Esc 先退它）；这里保留防御联动，
     // 兜住非 Esc 的 closeDialogs 调用方（如切换工作区时的强制收场）。
     const aiPanel = deps.ai && deps.ai.panel;
@@ -167,6 +169,7 @@ function closeDialogs() {
     deps.host?.syncAllBrowserTabs?.();
     nameSubmit = null;
     nameBusy = false;
+    if (wasOpen) deps.onClosed?.();
 }
 
 function openAbout() {

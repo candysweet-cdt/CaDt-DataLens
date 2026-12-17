@@ -28,6 +28,7 @@ export const EVENT_SCOPES = Object.freeze({
     // 设置变更广播（多窗口）：任一窗口改设置后发全量快照，其他窗口原地合并内存副本并重绘。
     // app 级不按 sender 过滤——发出的窗口自己也收，接收方按值比较，无变化即跳过（幂等）。
     'settings-changed': 'app',
+    'settings-window-closed': 'app',
     // 「关闭工作区」隐藏集合变更（全局）：payload 为归一后的 workspace key 数组。
     // 所有窗口都更新自己的隐藏集合并刷新会话列表；发送方自己也收，按值比较幂等。
     'workspace-hidden-changed': 'app',
@@ -81,7 +82,8 @@ export const EVENT_SCOPES = Object.freeze({
     'light-window-action': 'window',
     'light-close-request': 'window',
     'light-close-cancel': 'window',
-    'app-open-settings': 'window',
+    'settings-window-navigate': 'window',
+    'settings-owner-page': 'window',
     'app-open-memo': 'window',
     'app-open-ai-session': 'window',
     'ai-notify-activate': 'window',

@@ -13,6 +13,7 @@ func TestModePolicy(t *testing.T) {
 		{ModeFloat, "AI 助手 · CaDt-DataLens", 560, 760, 360, 480, true, false},
 		{ModeDebug, "调试控制台 · CaDt-DataLens", 780, 460, 400, 300, false, true},
 		{ModeTerminal, "终端 · CaDt-DataLens", 900, 600, 480, 320, false, false},
+		{ModeSettings, "设置 · CaDt-DataLens", 980, 720, 620, 460, false, false},
 		{ModeMemo, "便签 · CaDt-DataLens", 400, 560, 300, 360, true, false},
 		{ModeMonitor, "会话监控 · CaDt-DataLens", 560, 780, 420, 480, false, false},
 		{ModeDiff, "文件对比 · CaDt-DataLens", 980, 680, 680, 440, false, false},

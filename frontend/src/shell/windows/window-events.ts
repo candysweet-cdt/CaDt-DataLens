@@ -4,7 +4,7 @@ import type {WindowEvents} from './window-lifetime.ts';
 
 type WindowCommandDeps = {
     appEvents: Pick<WindowEvents, 'onWindow'>;
-    openSettings: (pane: string) => void;
+    openSettingsOwnerPage: (page: unknown) => void;
     openTargets: (targets: any) => void;
     handleNotifyActivation: (payload: unknown) => void;
     openMemo: (locator: unknown) => void;
@@ -15,7 +15,7 @@ type WindowCommandDeps = {
 
 export function installWindowCommands(deps: WindowCommandDeps) {
     const {appEvents} = deps;
-    appEvents.onWindow('app-open-settings', pane => deps.openSettings(String(pane || 'models')));
+    appEvents.onWindow('settings-owner-page', page => deps.openSettingsOwnerPage(page));
     appEvents.onWindow('open-targets', targets => deps.openTargets(targets));
     appEvents.onWindow('ai-notify-activate', payload => deps.handleNotifyActivation(payload));
     appEvents.onWindow('app-open-memo', locator => deps.openMemo(locator));

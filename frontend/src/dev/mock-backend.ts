@@ -5005,6 +5005,9 @@ const mockBackend: any = {
         return path;
     },
     async OpenAIFloatWindow(root: any) { window.__mockAIFloatRoot = root; return null; },
+    async OpenSettingsWindow(pane: string, row: string) { this._calls.push('settings-window:' + pane + ':' + row); },
+    async GetSettingsWindowRoute() { return {pane: window.__mockStartupSettings || 'general', workspace: '', row: ''}; },
+    async OpenSettingsOwnerPage(page: string) { this._calls.push('settings-owner-page:' + page); },
     async OpenSettingsInMainWindow(pane: any) { window.__mockOpenSettingsInMain = pane; return null; },
     async ConsumeStartupSettings() { const pane = window.__mockStartupSettings || ''; window.__mockStartupSettings = ''; return pane; },
     async AIEnsureDir(path: any) {

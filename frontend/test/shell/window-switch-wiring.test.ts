@@ -62,7 +62,7 @@ test('定向事件只给目标窗口，复用请求同一 reqId 只执行和应�
         const view = windowHarness(name);
         installWindowCommands({
             appEvents: view.appEvents,
-            openSettings: pane => log.push(name + ':' + pane), openTargets: paths => log.push(name + ':' + paths),
+            openSettingsOwnerPage: page => log.push(name + ':' + page), openTargets: paths => log.push(name + ':' + paths),
             handleNotifyActivation: id => log.push(name + ':' + id), openMemo: () => log.push(name + ':memo'),
             openTerminal: () => log.push(name + ':term'),
             handleReuseSessionRequest: async req => {
@@ -75,8 +75,8 @@ test('定向事件只给目标窗口，复用请求同一 reqId 只执行和应�
         return view;
     });
     const send = (type: string, value: any, sender?: string) => views.forEach(v => v.emit(type, value, sender));
-    send('app-open-settings', '');
-    send('app-open-settings', '', 'B');
+    send('settings-owner-page', 'plugins');
+    send('settings-owner-page', 'plugins', 'B');
     send('open-targets', ['file'], 'A');
     send('ai-notify-activate', 'notify', 'B');
     send('app-open-terminal', null, 'A');
@@ -90,10 +90,10 @@ test('定向事件只给目标窗口，复用请求同一 reqId 只执行和应�
     send('app-open-ai-session', {sessionId: 'x'}, 'B');
     send('app-open-ai-session', {sessionId: 'x'}, 'B');
     await tick();
-    assert.deepEqual(log, ['B:models', 'A:file', 'B:notify', 'A:term', 'B:memo', 'A:switch:x',
+    assert.deepEqual(log, ['B:plugins', 'A:file', 'B:notify', 'A:term', 'B:memo', 'A:switch:x',
         'A:id-1=ok', 'B:switch:gone', 'B:switch:x', 'B:switch:x', 'B:id-2=mismatch']);
     views.forEach(v => v.lifetime.dispose());
-    send('app-open-settings', '', 'B');
+    send('settings-owner-page', 'onboarding', 'B');
     assert.equal(log.length, 11);
 });
 

@@ -3316,3 +3316,15 @@ textarea.dlg-input:focus-visible,
 .dialog-settings .act-pager > .dlg-btn {
     min-height: 0;
 }
+
+/* Native settings uses the same real panels; other overlay roots stay available to nested dialogs. */
+body.settings-window #app > :not(#dialog-mask) { display: none !important; }
+body.settings-window #dialog-mask { inset: 0; background: var(--panel); }
+body.settings-window #dlg-settings { position: fixed; inset: 0; animation: none; transform: none; width: 100%; height: 100%; max-height: none; max-width: none; border: 0; border-radius: 0; box-shadow: none; }
+body.settings-window #dlg-settings > .dialog-head { --wails-draggable: drag; cursor: default; }
+body.settings-window #dlg-settings > .dialog-head button { --wails-draggable: no-drag; }
+body.settings-window .settings-caption-action { display:grid; place-items:center; width:32px; height:28px; border:0; background:transparent; color:inherit; cursor:pointer; }
+body.settings-window .settings-caption-action:hover { background:var(--hover); }
+body.settings-window .settings-caption-action::before { content:''; display:block; width:10px; border-bottom:1px solid currentColor; }
+body.settings-window .settings-caption-action[data-glyph=max]::before { height:9px; border:1px solid currentColor; }
+body.settings-window .settings-local-hint { display:block; color:var(--muted); margin-top:3px; }

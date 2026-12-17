@@ -372,12 +372,6 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         confirm: host.openConfirmDialog,
         nameDialog: host.openNameDialog,
         openSettings: (pane: any, preset: any) => {
-            if (window.__aiFloatWindow && host.backend.OpenSettingsInMainWindow) {
-                Promise.resolve(host.backend.OpenSettingsInMainWindow(pane || 'models'))
-                    .then(() => host.flash('已在主窗口打开设置'))
-                    .catch((e: any) => host.flash('打开主窗口设置失败：' + ((e && e.message) || e), true));
-                return;
-            }
             host.openSettings(pane, preset);
         },
         setDragCursor: (...args: any[]) => host.setDragCursor(...args),

@@ -236,6 +236,7 @@ GetPlugins
 GetPluginsDir
 GetPluginsPathMode
 GetRunTempDir
+GetSettingsWindowRoute
 GetSingleFileLaunchMode
 GetStartupAISession
 GetStartupDiff
@@ -365,6 +366,8 @@ OpenLogDir
 OpenNewWindow
 OpenPluginsDir
 OpenSettingsInMainWindow
+OpenSettingsOwnerPage
+OpenSettingsWindow
 OpenWithDefaultApp
 OpenWorkspaceForConversation
 OrchestrationAbortStart

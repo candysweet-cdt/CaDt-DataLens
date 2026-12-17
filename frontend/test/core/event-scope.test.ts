@@ -9,9 +9,9 @@ test('范围表：Go 发射的事件全部有分类', () => {
         'ai-chunk', 'ai-think', 'ai-toolcall', 'ai-done', 'ai-error', 'ai-retry',
         'ai-param-adjust', 'ai-queue',
         'sched-fire', 'schedules-changed', 'mcp-tools-changed', 'mcp-status-changed', 'settings-changed',
-        'ai-timer-fired', 'ai-timer-stopped',
+        'ai-timer-fired', 'ai-timer-stopped', 'settings-window-closed',
         'workspace-changed', 'resource-changed', 'git-changed',
-        'confirm-close', 'open-targets', 'app-open-settings', 'app-open-memo', 'app-open-ai-session', 'ai-notify-activate',
+        'confirm-close', 'open-targets', 'settings-window-navigate', 'settings-owner-page', 'app-open-memo', 'app-open-ai-session', 'ai-notify-activate',
         'term-out', 'term-exit', 'cmd-out', 'cmd-exit', 'run-out', 'run-exit',
         'browser-nav', 'browser-title', 'browser-error', 'reading-search-progress',
     ];

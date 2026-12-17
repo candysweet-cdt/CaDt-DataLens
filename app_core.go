@@ -155,6 +155,7 @@ type (
 
 // ===== App 结构与构造 =====
 type App struct {
+	settingsOpenMu         sync.Mutex                                      // serialize singleton creation and navigation
 	*reading.Reader                                                        // 阅读模式引擎（internal/reading），提升方法即 Wails 绑定
 	*run.Runner                                                            // 运行代码引擎（internal/run）
 	*browser.Host                                                          // 内嵌浏览器引擎（internal/browser）
@@ -643,17 +644,11 @@ func (a *App) secondInstance(args []string, workingDir string) {
 	a.clearTrayState()
 	switch plan.Kind {
 	case "settings":
-		// 无主窗口形态回退浮窗（与 OpenSettingsInMainWindow 同构，审查 P2-1）。
-		st := a.winReg.Primary()
-		if st == nil {
-			st = a.winReg.Get("float")
+		if st := a.winReg.Primary(); st != nil && len(plan.Targets) > 0 {
+			deliverOpenTargets(st, openTargetsAny(plan.Targets))
 		}
-		if st != nil {
-			emitWindowEventTo(st.Window(), "app-open-settings", plan.Pane)
-			if st.Startup().Mode == windowModeMain && len(plan.Targets) > 0 {
-				deliverOpenTargets(st, openTargetsAny(plan.Targets))
-			}
-			activateWindow(st.Window())
+		if err := a.OpenSettingsWindow(nil, plan.Pane, ""); err != nil {
+			writeAppLog("warn", "打开设置失败：%v", err)
 		}
 	case "memo":
 		st := a.winReg.Primary()

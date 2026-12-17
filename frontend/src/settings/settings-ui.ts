@@ -3,6 +3,7 @@
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构。
 // 对话框族、行式下拉、设置搜索已拆到同目录兄弟模块，经 Object.create 委托同一 deps。
+import {inSettingsWindow, rowTarget, serializeSettingsSnapshot} from './runtime/standalone-host.ts';
 import {createActivityLog} from '../core/activity-log.ts';
 import {iconSvg} from '../core/icons.ts';
 import {kvGetJson} from '../core/kv-store.ts';
@@ -237,6 +238,7 @@ export type SettingsAiApi = {
  *   · ai —— AI 域
  */
 type SettingsUiDeps = {
+    nativeWindow?: boolean;
     // 宿主实际传入、接口原先漏声明（2026-12 按调用点对账补齐）
     activity?: any;
     appPages?: any;
@@ -563,7 +565,7 @@ function applySettings() {
     }
     applyCodeWrap();
     applyCodeGuides();
-    applyAlwaysOnTop();
+    if (!inSettingsWindow()) applyAlwaysOnTop();
     applyReadOnlyMode();
     // 补全设置热生效：live/总开关变更即时应用到已开编辑器（依赖 main.js 注入的组合根回调）
     if (typeof deps.host.applyCompletionSettingsToAll === 'function') {
@@ -577,7 +579,7 @@ function applySettings() {
         try { deps.host.readingMode.applyReadingSettings(); } catch (e) {}
     }
     try {
-        localStorage.setItem(deps.settings.key, JSON.stringify(deps.settings.value));
+        saveCurrentSettings();
     } catch (e) {}
     // 设置变更留痕：首次调用（启动恢复）只建快照，不记变更。
     try {
@@ -605,9 +607,13 @@ function broadcastSettings() {
 // 供拖分割线、草稿扩展名记忆这类高频/局部小改动用：它们同样改了 settings 对象，
 // 漏广播会让别的窗口内存副本停在旧值；走 applySettings 的全量重绘对它们又是浪费。
 // 布局键进广播无害：接收方 applyRemoteSettings 会剥掉（PER_WINDOW_LAYOUT_KEYS）。
+function saveCurrentSettings() {
+    const aux = inSettingsWindow();
+    localStorage.setItem(deps.settings.key, serializeSettingsSnapshot(deps.settings.value, aux ? localStorage.getItem(deps.settings.key) : null, aux));
+}
 function persistSettingsLight() {
     try {
-        localStorage.setItem(deps.settings.key, JSON.stringify(deps.settings.value));
+        saveCurrentSettings();
     } catch (e) {}
     broadcastSettings();
 }
@@ -625,7 +631,7 @@ function applyRemoteSettings(values: unknown) {
         // 这里是广播与方案 C 重读（reloadSettingsFromDisk）的共同必经点，别处不要再直并。
         const changed = mergeSettingsInto(deps.settings.value, stripPerWindowLayout(values));
         if (!changed.length) return; // 同源回声（发出的窗口自己也收）：值没变，不重绘
-        try { localStorage.setItem(deps.settings.key, JSON.stringify(deps.settings.value)); } catch (e) {}
+        try { saveCurrentSettings(); } catch (e) {}
         applySettings();
     } finally {
         applyingRemoteSettings = false;
@@ -704,7 +710,16 @@ function selectSettingsPane(pane: string) {
 }
 
 /** @param {string} [pane='general'] @param {string} [preset] */
+function routeToSettingsWindow(pane: string, row: string, fallback: () => void) {
+    if (pane === 'plugins' || inSettingsWindow() || !deps.nativeWindow || !deps.backend.OpenSettingsWindow) return false;
+    Promise.resolve(deps.backend.OpenSettingsWindow(pane, row)).catch(() => fallback());
+    return true;
+}
 function openSettings(pane: string = 'general', preset?: string) {
+    if (routeToSettingsWindow(pane, '', () => showLocalSettings(pane, preset))) return;
+    showLocalSettings(pane, preset);
+}
+function showLocalSettings(pane: string, preset?: string) {
     // 方案 C：打开设置前先从 localStorage 重读一次，兜住事件广播错过的变更。
     reloadSettingsFromDisk();
     // 插件中心已迁为应用页面标签页（2026-12-11）：设置侧不再有 plugins pane。
@@ -758,7 +773,11 @@ function openSettings(pane: string = 'general', preset?: string) {
 // 传控件元素（如开关 input），向上找 .set-row；行不存在（pane 不对/已改名）静默跳过。
 /** @param {string} pane @param {HTMLElement | null} controlEl */
 function openSettingsAtRow(pane: string, controlEl: HTMLElement | null) {
-    openSettings(pane);
+    const local = () => focusLocalRow(pane, controlEl);
+    if (!routeToSettingsWindow(pane, rowTarget(controlEl), local)) local();
+}
+function focusLocalRow(pane: string, controlEl: HTMLElement | null) {
+    showLocalSettings(pane);
     const row = controlEl && controlEl.closest ? controlEl.closest('.set-row') : null;
     if (!row) return;
     requestAnimationFrame(() => {
@@ -773,6 +792,7 @@ function openSettingsAtRow(pane: string, controlEl: HTMLElement | null) {
 // 三个兄弟模块：对话框族 / 行式下拉 / 设置搜索。经 Object.create 委托原 deps（getter 惰性），只补宿主能力
 const dlgDeps = Object.create(deps);
 dlgDeps.elsDialogs = elsDialogs;
+dlgDeps.onClosed = () => { if (inSettingsWindow()) deps.ui.rt?.WindowClose?.(); };
 dlgDeps.openSettings = openSettings;
 const dlgMod = createSettingsDialogs(dlgDeps);
 

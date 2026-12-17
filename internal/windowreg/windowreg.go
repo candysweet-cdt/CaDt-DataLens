@@ -29,6 +29,7 @@ const (
 	ModeMain      Mode = "main"
 	ModeFloat     Mode = "float"
 	ModeDebug     Mode = "debug"
+	ModeSettings  Mode = "settings"
 	ModeTerminal  Mode = "terminal"
 	ModeMemo      Mode = "memo"
 	ModeMonitor   Mode = "monitor"
@@ -46,6 +47,7 @@ type Spec struct {
 	Targets      []launchargs.OpenTarget
 	SessionID    string
 	SettingsPane string
+	SettingsRow  string
 	MemoLocator  string
 	// TermID / Origin：终端独立窗口（ModeTerminal）——弹出的会话 id 与
 	// 发起弹出的窗口名（关窗时把会话交还给它）。
@@ -149,6 +151,13 @@ func (s *State[W]) Startup() Spec {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.spec
+}
+
+// SetSettingsRoute atomically replaces the owner and target. The slot is kept across WebView reloads.
+func (s *State[W]) SetSettingsRoute(owner, workspace, pane, row string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.spec.Origin, s.spec.Workspace, s.spec.SettingsPane, s.spec.SettingsRow = owner, workspace, pane, row
 }
 
 // TakeSettingsPane 取出并清空「启动时要打开的设置页」（前端启动后消费一次）。

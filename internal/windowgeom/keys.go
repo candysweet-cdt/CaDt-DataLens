@@ -14,6 +14,11 @@ package windowgeom
 // key 为空表示该窗口不参与几何记忆（如非首个浮窗）。
 func RestoreKey(mode, name string, modeCount int) (key string, cascade int) {
 	switch mode {
+	case "settings":
+		if name == "settings" {
+			return "settings", 0
+		}
+		return "", 0
 	case "float":
 		if name == "float" {
 			return "float", 0
@@ -39,6 +44,10 @@ func RestoreKey(mode, name string, modeCount int) (key string, cascade int) {
 // 额外主窗口（非当前 primary）只参与显示，不覆盖 main 的位置。
 func PersistKey(mode, name string, isPrimary bool) string {
 	switch mode {
+	case "settings":
+		if name == "settings" {
+			return "settings"
+		}
 	case "float":
 		if name == "float" {
 			return "float"

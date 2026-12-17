@@ -189,6 +189,7 @@ import {createTitlebarPopovers} from './shell/titlebar/titlebar-popovers.ts';
 import {createSettingsUI} from './settings/settings-ui.ts';
 import {uiFonts, editorFonts, cjkFonts} from './settings/controls/settings-fonts.ts';
 import {normalizeSettings} from './settings/runtime/settings-normalize.ts';
+import {startStandaloneSettings, inSettingsWindow} from './settings/runtime/standalone-host.ts';
 import {bindSettingsControls} from './settings/runtime/settings-bindings.ts';
 import {CODE_STYLE_AUTO} from './settings/controls/code-styles.ts';
 import {createWritingUI} from './editor/writing/writing-ui.ts';
@@ -237,7 +238,7 @@ mountStaticSelects();
 // 对话框头部拖动（从 writing-mode.js 抽出）：事件委托覆盖静态 .dialog 族与动态创建的 AI 弹窗。
 // .dialog 靠 translate(-50%,-50%) 居中，按下时需清 transform；AI 弹窗卡片靠 flex 居中，无需清。
 createDialogDrag([
-    {handle: '.dialog-head', exclude: '.dialog-close', clearTransform: true},
+    {handle: '.dialog-head:not([data-settings-caption])', exclude: '.dialog-close', clearTransform: true},
     {handle: '.ai-dialog-head', exclude: 'button'},
 ]).install(window);
 
@@ -1036,7 +1037,13 @@ const uiSvc = new UiShellService({
 // 兜底提示词由这里注入——服务是 state/ 层的纯状态所有者，不认识 AI 文案。
 const aiPromptCacheSvc = new AIPromptCacheService({defaultPrompt: AI_DEFAULT_SYSTEM_PROMPT});
 
+function settingsPageInOwner(page: string) {
+    if (!inSettingsWindow()) return openAppPageTab(page);
+    void backend.OpenSettingsOwnerPage(page).catch((err: unknown) => flash(String(err), true));
+    return null;
+}
 const settingsUI = createSettingsUI({
+    nativeWindow: hasWails,
     doc: docSvc,
     workspace: wsSvc,
     settings: settingsSvc,
@@ -1081,7 +1088,7 @@ const settingsUI = createSettingsUI({
         applyActivityBarOrder: () => applyActivityBarOrder(els.activityBar, settings),
         updateStatus: () => updateStatus(),
         updateWritingStats: () => updateWritingStats(),
-        openAppPageTab: (pageId: any) => openAppPageTab(pageId),
+        openAppPageTab: (pageId: string) => settingsPageInOwner(pageId),
     },
     ai: {
         get panel() { return aiPanel; },
@@ -1332,11 +1339,12 @@ function resumeOnboardingWhenSettingsClosed(): void {
         onboardingView.resume();
         return;
     }
+    let off: (() => void) | undefined;
+    const done = () => { observer.disconnect(); off?.(); onboardingView.resume(); };
     const observer = new MutationObserver(() => {
-        if (!mask.classList.contains('hidden')) return;
-        observer.disconnect();
-        onboardingView.resume();
+        if (mask.classList.contains('hidden')) done();
     });
+    if (hasWails) off = appEvents.onApp('settings-window-closed', done);
     observer.observe(mask, {attributes: true, attributeFilter: ['class']});
 }
 
@@ -1344,6 +1352,7 @@ function resumeOnboardingWhenSettingsClosed(): void {
 const aboutOnboardingBtn = document.getElementById('about-onboarding');
 if (aboutOnboardingBtn) {
     aboutOnboardingBtn.addEventListener('click', () => {
+        if (inSettingsWindow()) { void backend.OpenSettingsOwnerPage('onboarding'); closeDialogs(); return; }
         closeDialogs();
         onboardingView.open();
     });
@@ -2438,7 +2447,7 @@ const windowPanes = createWindowPanes({
         get elsSettings() { return elsSettings; },
         openActivitySettings: () => settingsUI.openSettingsAtRow('general', elsSettings.activityLog),
     },
-    directory: {openAppPageTab: id => openAppPageTab(id), closeSettings: () => closeDialogs(), iconSvg},
+    directory: {openAppPageTab: id => settingsPageInOwner(id), closeSettings: () => closeDialogs(), iconSvg},
     hooks: {
         analyzeDangerousCommand, sessionPathKey: ws => sessionPathKey(ws),
         runOnce: () => lifecycleHooksCtl.runForWorkspace(currentRoot() || ''),
@@ -3091,8 +3100,15 @@ installWindowDrop({
 });
 if (rt) {
     const scopedEvents = windowLifetime.appEvents;
+    scopedEvents.onApp('settings-changed', (payload: {values?: unknown}) => {
+        if (!aiPanel) applyRemoteSettings(payload?.values);
+    });
     installWindowCommands({
-        appEvents: scopedEvents, openSettings, openTargets, handleNotifyActivation, handleReuseSessionRequest,
+        appEvents: scopedEvents, openTargets, handleNotifyActivation, handleReuseSessionRequest,
+        openSettingsOwnerPage: page => {
+            if (typeof page === 'string' && APP_PAGES.some(item => item.id === page)) openAppPageTab(page);
+            else if (page === 'onboarding') onboardingView.open();
+        },
         openMemo: locator => memoJumpHook?.(locator),
         openTerminal: () => toggleDockView('terminal'),
         reply: (id, status) => backend.WindowReuseResult?.(id, status),
@@ -3354,6 +3370,13 @@ const bridgeUI = createBridgeUI({
     get terminalWindowMode() { return terminalWindowMode; },
     get aiFloatWindowMode() { return aiFloatWindowMode; },
     get auxWindowKind() { return auxWindowKind; },
+    get startSettingsWindowMode() { return () => startStandaloneSettings({
+        getRoute: () => backend.GetSettingsWindowRoute(), workspace: path => { wsSvc.folder = path; },
+        onNavigate: fn => { windowLifetime.appEvents.onWindow('settings-window-navigate', fn); },
+        apply: applySettings, open: openSettings, locate: openSettingsAtRow,
+        minimize: () => rt?.WindowMinimise?.(),
+        maximize: () => rt?.WindowToggleMaximise?.(),
+    }); },
     get startMemoWindowMode() { return auxWindowModes.startMemoWindowMode; },
     get startMonitorWindowMode() { return auxWindowModes.startMonitorWindowMode; },
     get startDiffWindowMode() { return auxWindowModes.startDiffWindowMode; },
@@ -3633,16 +3656,19 @@ function memoPendingChanged() {
 }
 
 // 编排常驻订阅放到组合根末尾：冷启动恢复可能在 AI 面板未打开时派发，但此时各域常量必须已就绪。
-aiStartup.startOrchestration(currentRoot);
+// 设置辅助窗复用编辑器壳，但不拥有编排订阅或首次引导；引导会遮住独立设置。
+if (await auxWindowKind !== 'settings') {
+    aiStartup.startOrchestration(currentRoot);
 
-// 首次启动：AppData/onboarding.json 不存在或 done=false 就弹（判定在后端，前端只读）。
-try {
-    const obState = backend && typeof (backend as any).GetOnboarding === 'function'
-        ? await (backend as any).GetOnboarding()
-        : null;
-    // 版本升级会让 done 变假，但 mode 会被带出来——重走时上次选的模式预选着。
-    if (!obState || !obState.done) onboardingView.open(obState && obState.mode);
-} catch (e) {
-    // 读不到 = 当作没走过。宁可见一次引导，也别让首次用户对着空白发愣。
-    onboardingView.open();
+    // 首次启动：AppData/onboarding.json 不存在或 done=false 就弹（判定在后端，前端只读）。
+    try {
+        const obState = backend && typeof (backend as any).GetOnboarding === 'function'
+            ? await (backend as any).GetOnboarding()
+            : null;
+        // 版本升级会让 done 变假，但 mode 会被带出来——重走时上次选的模式预选着。
+        if (!obState || !obState.done) onboardingView.open(obState && obState.mode);
+    } catch (e) {
+        // 读不到 = 当作没走过。宁可见一次引导，也别让首次用户对着空白发愣。
+        onboardingView.open();
+    }
 }
