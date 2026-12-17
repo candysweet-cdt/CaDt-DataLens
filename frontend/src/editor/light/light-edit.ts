@@ -56,7 +56,7 @@ function ask(title: string, detail: string, choices: [string, string][], input?:
             if (closeQuestion !== finish) return;
             closeQuestion = undefined;
             modal.close();
-            for (const node of [nav, el('content')]) node.inert = false;
+            for (const node of [el('toolbar'), nav, el('content')]) node.inert = false;
             resolve(choice);
         };
         const buttons = choices.map(([key, label], i) =>
@@ -66,7 +66,7 @@ function ask(title: string, detail: string, choices: [string, string][], input?:
             initialFocus: input || buttons.find(b => b.textContent === '取消') || buttons[buttons.length - 1]});
         modal.open({title, body, footer: buttons, showClose: false});
         closeQuestion = finish;
-        for (const node of [nav, el('content')]) node.inert = true;
+        for (const node of [el('toolbar'), nav, el('content')]) node.inert = true;
         if (input) {
             input.onkeydown = e => {
                 if (!e.isComposing && e.key === 'Enter') finish('go');
@@ -123,9 +123,17 @@ async function prepareStage(reply: Reply): Promise<Stage> {
     return stage;
 }
 
-async function run() {
+type InstallWindow = (runtime: ReturnType<typeof createRuntimeAdapter>) => void;
+
+export function startLightEditor(installWindow: InstallWindow) {
+    void run(installWindow).catch(e => notify(errorText(e), true));
+}
+
+async function run(installWindow: InstallWindow) {
     const rt = await loadWailsRuntime();
     if (!rt) throw new Error('请从文件树或文件标签打开轻量编辑窗口。');
+    const runtime = createRuntimeAdapter(rt);
+    installWindow(runtime);
     const name = await rt.Window.Name();
     let stage: Stage | undefined;
     let timer = 0;
@@ -145,6 +153,8 @@ async function run() {
         if (!stage) return;
         const title = (state.dirty ? '● ' : '') + stage.file.name + ' · 轻量编辑';
         document.title = title;
+        el('filename').textContent = title;
+        el('filename').title = stage.file.path;
         void rt!.Window.SetTitle(title);
         el('content').title = '';
         el('format').title = stage.file.path;
@@ -391,7 +401,7 @@ async function run() {
             else controls.get(id)?.click();
         }
     },true);
-    const bridge = createAppEventBridge({rt:createRuntimeAdapter(rt), windowName:name});
+    const bridge = createAppEventBridge({rt:runtime, windowName:name});
     const subscriptions = [
         bridge.onWindow('light-window-action',async (token: unknown)=>{
             if (typeof token!=='string' || !token) return;
@@ -444,4 +454,3 @@ async function run() {
         el('content').replaceChildren(createButton({label:'重新打开',onClick:()=>location.reload()}));
     }
 }
-void run().catch(e=>notify(errorText(e),true));

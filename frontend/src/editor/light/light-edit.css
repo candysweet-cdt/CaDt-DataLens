@@ -1,8 +1,20 @@
 * { box-sizing: border-box; }
 body {
-    margin: 0; height: 100vh; display: grid; grid-template-rows: auto minmax(0,1fr) auto;
+    margin: 0; height: 100vh; display: grid; grid-template-rows: auto auto minmax(0,1fr) auto; grid-template-columns:minmax(0,1fr);
     background: var(--editor-bg); color: var(--text); font: var(--fs-13)/1.5 var(--font-sans);
 }
+#toolbar {
+    display:flex; align-items:center; gap:var(--sp-2); padding-left:var(--sp-5);
+    background:var(--panel); user-select:none; --wails-draggable:drag;
+}
+#filename { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#win-controls { display:flex; flex:none; --wails-draggable:no-drag; }
+#win-controls button {
+    display:grid; place-content:center; width:2.75rem; height:var(--ctl-h-lg); padding:0;
+    border-radius:0; color:var(--muted); outline-offset:-3px;
+}
+#win-controls button:hover { background:var(--hover); color:var(--text); }
+#win-controls #wc-close:hover { background:var(--danger-fill); color:var(--on-danger-fill); }
 nav, footer, .dialog-footer { display:flex; align-items:center; gap:4px; padding:6px 10px; }
 nav { border-bottom:1px solid var(--border); background:var(--panel); }
 button {
@@ -16,7 +28,8 @@ button.primary { color:var(--on-accent); background:var(--accent); }
 button[data-action="choose"] { margin-left:auto; }
 button[data-action="full"] { color:var(--accent); }
 main { min-width:0; min-height:0; position:relative; overflow:hidden; }
-main > div { position:absolute; inset:0; }
+/* Ace 默认 .ace_editor 为相对定位。编辑层均脱离文档流，必须用 ID 选择器覆盖，否则正文高度为零。 */
+#content > div { position:absolute; inset:0; }
 main .hint { display:grid; place-content:center; color:var(--muted); padding:32px; }
 main img { display:block; margin:auto; height:100%; width:100%; object-fit:contain; }
 footer { border-top:1px solid var(--border); color:var(--muted); font-size:var(--fs-12); padding-block:4px; gap:12px; }
@@ -41,6 +54,10 @@ footer span { white-space:nowrap; font-variant-numeric:tabular-nums; }
 #content .ace_string { color:var(--syn-attr-value); }
 #content .ace_comment { color:var(--syn-comment); }
 #content .ace_meta.ace_tag { color:var(--syn-tag); }
+#content .ace_heading { color:var(--syn-heading, var(--accent)); font-weight:600; }
+#content .ace_list { color:var(--editor-text, var(--text)); }
+#content .ace_markup.ace_list { color:var(--accent); }
+#content .ace_markup.ace_underline { color:var(--accent); text-decoration:underline; }
 #content .ace_search { color:var(--text); background:var(--panel); border-color:var(--border); }
 #content .ace_search input { color:var(--text); background:var(--editor-bg); }
 #content .ace_searchbtn { color:var(--text); background:var(--panel2); border-color:var(--border); }

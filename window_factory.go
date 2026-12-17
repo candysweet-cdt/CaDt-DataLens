@@ -153,7 +153,6 @@ func windowOptionsFor(spec windowSpec, initialRect windowgeom.Rect, hasInitialRe
 	}
 	if spec.Mode == windowreg.ModeLightEdit {
 		opts.URL = "/light-edit.html"
-		opts.Frameless = false
 	}
 	if policy.HiddenOnTaskbar {
 		// Windows 的任务栏隐藏在嵌套选项里（options.Windows.HiddenOnTaskbar）。

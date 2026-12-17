@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"datalens/internal/windowgeom"
+	"datalens/internal/windowreg"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -94,6 +95,13 @@ func TestFileDropEventPayloadCopiesFilenames(t *testing.T) {
 	out, _ := got["filenames"].([]string)
 	if out[0] != `D:\a.txt` {
 		t.Fatalf("载荷应复制切片，不受调用方后续修改影响：%v", out)
+	}
+}
+
+func TestLightEditorUsesCustomFrame(t *testing.T) {
+	l := windowOptionsFor(windowSpec{Name: "light-1", Mode: windowreg.ModeLightEdit}, windowgeom.Rect{}, false)
+	if !l.Frameless || l.URL != "/light-edit.html" || l.Windows.HiddenOnTaskbar || !l.EnableFileDrop {
+		t.Fatalf("light editor options: %+v", l)
 	}
 }
 

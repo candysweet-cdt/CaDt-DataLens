@@ -12,9 +12,13 @@
         } catch {}
     </script>
     <script src="/vendor/jsoneditor.min.js"></script>
-    <script type="module" src="/src/editor/light/light-edit.ts"></script>
+    <script type="module" src="/src/shell/titlebar/light-edit-window.ts"></script>
 </head>
 <body data-file-drop-target="editor">
+    <header id="toolbar">
+        <span id="filename">轻量编辑</span>
+        <div id="win-controls" role="group" aria-label="窗口控制"></div>
+    </header>
     <nav aria-label="轻量编辑工具栏"></nav>
     <main id="content" aria-label="当前文件"><div class="hint">正在打开…</div></main>
     <footer><span id="message" role="status"></span><span id="format"></span><span id="position"></span></footer>
