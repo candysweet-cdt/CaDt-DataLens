@@ -56,7 +56,6 @@ export type BrowserHostDeps = {
 // 原本定义在 createAiBrowserHost 工厂内部，靠 deps 传给 browser-bundle。
 // 两者都不读闭包状态：一个解 JSON 包装，一个把快照渲染成给模型看的文本。
 /** ExecuteScript 返回 {result:{value:"<json>"}}；把脚本结果对象解出来。 */
-import {stewardTarget} from '../steward/context.ts';
 
 export function browserEvalObject(raw: any) {
     // WebView2 ExecuteScript 的返回就是「脚本结果值的 JSON 序列化」——不是 CDP
@@ -193,7 +192,6 @@ export function createBrowserHost(deps: BrowserHostDeps) {
             if (session.browserTabId!==boundId || !!session.browserTabAdopted!==adopted) throw new Error('浏览器绑定已变化');
             session.browserTabId = '';
         }
-        if (session[stewardTarget]) throw new Error('管家专属网页未就绪，不自动重开');
         // 仅普通会话可惰性新建。
         // 判定失败一律按后台处理（宁可少抢一次焦点，也不要在用户正看文件时突然跳走）。
         let activate = false;

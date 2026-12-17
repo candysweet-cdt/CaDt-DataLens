@@ -468,7 +468,6 @@ ShowOpenFileDialog
 ShowSaveFileDialog
 StartCommand
 StartTimer
-StewardCommand
 StopCommand
 StopTimer
 StorageClear

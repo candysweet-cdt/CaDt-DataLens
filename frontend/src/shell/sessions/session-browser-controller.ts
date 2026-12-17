@@ -1,5 +1,5 @@
 // 每个窗口独立管理 AI 会话的后台浏览器。实例的原生创建与探活走宿主端口，
-// 文档归编辑器，管家专属 profile 归租约服务：这里只接管已知的会话归属。
+// 文档归编辑器；这里只接管归属已知的会话实例。
 import {shouldStowBrowserDocOnClose} from '../../core/tab-kinds.ts';
 import type {Backend} from '../../types/backend.d.ts';
 

@@ -3,6 +3,7 @@
 package browser
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,5 +35,17 @@ func TestVisibleProfileDirDefaultRoot(t *testing.T) {
 	got := inst.profileDir()
 	if !strings.HasSuffix(got, filepath.Join(ProfileRoot, sanitizeBrowserProfileKey("tab1_default"))) {
 		t.Fatalf("默认 profileDir 应以 %s 结尾，实际 %q", ProfileRoot, got)
+	}
+}
+
+func TestRetiredProfileRejectedBeforeClaim(t *testing.T) {
+	h := NewHost(Deps{ParentForCall: func(context.Context) uintptr {
+		t.Fatal("retired profile reached host")
+		return 0
+	}})
+	for _, key := range []string{"steward-old", "  STEWARD-old  "} {
+		if _, err := h.BrowserOpen(context.Background(), "retired-profile-probe", "about:blank", key); err == nil || !strings.Contains(err.Error(), "已停用") {
+			t.Fatalf("unexpected result for retired profile: %q: %v", key, err)
+		}
 	}
 }

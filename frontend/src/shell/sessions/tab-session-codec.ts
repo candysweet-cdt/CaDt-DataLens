@@ -140,9 +140,6 @@ export function serializeVirtual(doc: Record<string, any>, warn?: (msg: string) 
             spec.sessionId = String(doc.desktopOps || '');
             spec.title = doc.name || '';
             break;
-        case 'steward':
-            // 全局管家标签是单例（doc.steward === true），无额外重建参数；恢复由视图侧打开。
-            break;
         default:
             break;
     }

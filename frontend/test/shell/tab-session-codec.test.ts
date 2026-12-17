@@ -44,8 +44,6 @@ test('serializeVirtual：覆盖 TAB_KINDS 每一项，未知类型返回 null �
         modelPreview: baseVirtualDoc('modelPreview', 'modelPreview', {modelText: 'solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid s'}),
         // 真实形状：doc.desktopOps 就是 sessionId（流水由会话消息派生，不存快照）
         desktopOps: baseVirtualDoc('desktopOps', 'desktopOps', {desktopOpsSpec: {sessionId: 's-9', title: '桌面控制'}}),
-        // 真实形状：全局管家标签是单例，标记位为 true，无额外重建字段
-        steward: baseVirtualDoc('steward', 'steward', {steward: true}),
     };
     for (const spec of TAB_KINDS) {
         const doc = docs[spec.kind];
@@ -61,6 +59,7 @@ test('serializeVirtual：覆盖 TAB_KINDS 每一项，未知类型返回 null �
         }
     }
     assert.equal(serializeVirtual({id: 'z', name: '未知', weird: true}, warn), null);
+    assert.equal(serializeVirtual({id: 'old', steward: true}, warn), null, '退役虚拟标签不能再创建可恢复的入口');
     assert.ok(warns.length >= 1, '未知类型应记 warn');
 });
 

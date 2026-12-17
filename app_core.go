@@ -79,7 +79,6 @@ import (
 	"datalens/internal/shellexec"
 	"datalens/internal/skills"
 	"datalens/internal/sqlview"
-	"datalens/internal/steward"
 	"datalens/internal/storage"
 	"datalens/internal/structuredir"
 	"datalens/internal/terminal"
@@ -104,7 +103,6 @@ const appVersion = "v1.4.5"
 // 一次，而 App 已经有 *sessionstore.Service（字段名 Service）；每个域一个未导出
 // 别名，字段名互不相同，方法提升与绑定名都不受影响。
 type (
-	stewardService       = steward.Service
 	memoService          = memo.Service
 	sessionindexService  = sessionindex.Service
 	activityService      = activity.Service
@@ -182,7 +180,6 @@ type App struct {
 	*peerchat.Hub                                                          // 平等群聊，首次开启时才创建隔离试用库
 	*aigroups.GroupStore                                                   // AI 群聊磁盘存储（internal/aigroups），提升方法即 AIGroup* 绑定
 	*mcp.Client                                                            // MCP 客户端与子进程管理（internal/mcp）
-	*stewardService                                                        // 全局 AI 管家，不挂载工作区会话
 	*memoService                                                           // 快捷便签存储（internal/memo），提升方法即 Memo* 绑定
 	*sessionindexService                                                   // AI 会话搜索索引（internal/sessionindex）
 	*activityService                                                       // 操作留痕（internal/activity）
@@ -285,16 +282,11 @@ func NewApp() *App {
 	// 内嵌浏览器：事件 / 日志 / 窗口解析全部随 Deps 注入（不再是 init 钩子）。
 	// 后四项是隐藏式只读浏览器（BrowserReadHidden）的依赖：地址预检、回环代理、进程身份核验。
 	// 走注入而不让 browser 直接 import：不新增引擎之间的跨域边（TestGoArchPolicy 基线不动）。
-	var stewardHost *steward.Service
 	browserDeps := browser.Deps{
-		ClaimStewardProfile: func(ctx context.Context, tab, profile string) string {
-			return steward.ClaimProfile(stewardHost, ctx, tab, profile)
-		},
-		CloseStewardProfile: func(tab, profile string) { steward.DropProfile(stewardHost, tab, profile) },
-		Emit:                func(event string, data any) { routeOwnedEvent(winReg, "browser", event, data) },
-		Logf:                writeAppLog,
-		ParentForCall:       parentForCall,
-		FindParent:          findWailsWindow,
+		Emit:          func(event string, data any) { routeOwnedEvent(winReg, "browser", event, data) },
+		Logf:          writeAppLog,
+		ParentForCall: parentForCall,
+		FindParent:    findWailsWindow,
 		ValidateURL: func(ctx context.Context, rawURL string) error {
 			_, err := netguard.ValidatePublicURL(ctx, rawURL)
 			return err
@@ -534,11 +526,6 @@ func NewApp() *App {
 	a.geom = newWindowGeometryManager(winReg)
 	a.notifyDeps = notifyDeps
 	toastActivation = a.onToastActivation
-	a.stewardService = steward.New(steward.Deps{Root: appDataRoot, Config: aiconfig.Read, Owner: callerWindowName, Transport: transport,
-		RecordUsage: usagestats.Record,
-		Warn:        func(message string) { writeAppLog("warn", "%s", message) },
-	})
-	stewardHost = a.stewardService
 	a.pluginsBindings = newPluginsBindings(a.Manager)
 	a.storageBindings = storage.NewBindings(a.storage)
 	a.wipeguardBindings = wipeguard.NewBindings(a.wipeGuard)

@@ -304,8 +304,6 @@ import {createAgentDomain} from './compose/agent-factory.ts';
 import {createAISidechat} from './chat/ai-sidechat.ts';
 import {forkMessages, forkSettings} from './session/ai-session-fork.ts';
 import {createAISessionSend} from './session/ai-session-send.ts';
-import {createSteward} from './steward/panel.ts';
-import {dangerousGlobalPath, isGlobalTarget, stewardTarget} from './steward/context.ts';
 import {createAIPlanCleanup} from './session/ai-plan-cleanup.ts';
 import {createAICompactPolicy} from './session/ai-compact-policy.ts';
 import {mcpNotesBlock} from './tools/ai-mcp.ts';
@@ -357,7 +355,6 @@ export function createAIPanel(options: AIPanelOptions) {
     const dockParent = opts.dockParent;
     const overlayParent = opts.overlayParent;
     const backend = opts.backend || {};
-    let steward: ReturnType<typeof createSteward> | undefined;
     // 编排适配器（宿主注入）：工具表裁剪、执行分支、写闸与票据都由它统一处理。
     // 面板不认识 App/会话列表之外的编排内部结构，这保证 ai/ 不反向依赖 orchestration/ 域实现。
     const orchestration = opts.orchestration || null;
@@ -2321,7 +2318,6 @@ export function createAIPanel(options: AIPanelOptions) {
     // sessionOverride 可选（批次 E）：会话自己的 workspace 优先，会话可能属于别的仓库， 也可能是无工作区会话的沙盒。
     // 无会话根时保持旧的三级回落（窗口工作区 → 活动文件 父目录 → getScopeRoot），老宿主 / 面板未初始化时行为不变。
     function aiProjectRoot(sessionOverride?: any) {
-        if (sessionOverride?.[stewardTarget]) return sessionOverride[stewardTarget].root;
         const session = sessionOverride || currentSession();
         const root = sessionScopeRoot(session);
         if (root) return root;
@@ -2444,7 +2440,6 @@ export function createAIPanel(options: AIPanelOptions) {
     const sessionBackingWorkspace = (session: any) => backingWsMod.sessionBackingWorkspace(session);
 
     function sessionScopeRoot(session: any) {
-        if (session?.[stewardTarget]) return session[stewardTarget].root;
         return scopeRootOf(session || currentSession(), {
             windowWorkspace: getWindowWorkspaceForScope(),
             activeFileDir: getActiveFileDirForScope(),
@@ -2461,18 +2456,6 @@ export function createAIPanel(options: AIPanelOptions) {
     }
 
     function aiResolveScopePath(value: any, session: any) {
-        const target = session?.[stewardTarget];
-        if (isGlobalTarget(target)) {
-            // 管家全局范围：绝对路径不受工作区限制（系统/受保护目录除外）；相对路径
-            // 以主目录为基准。Go 侧 checkedGlobalPolicy 会在每次调用前再核一遍。
-            const base = aiTextOf(target.root) || '';
-            const rel = aiTextOf(value).trim() || '.';
-            const absolute = aiIsAbsolutePath(rel);
-            if (!absolute && !base) throw new Error('全局范围下没有主目录，请提供绝对路径');
-            const path = absolute ? aiNormalizePath(rel) : aiNormalizePath(aiJoinPath(base, rel));
-            if (dangerousGlobalPath(path)) throw new Error('全局范围不允许访问系统或受保护目录：' + path);
-            return path;
-        }
         const root = sessionScopeRoot(session || currentSession()) || '';
         const rel = aiTextOf(value).trim() || '.';
         const absolute = aiIsAbsolutePath(rel);
@@ -2483,7 +2466,6 @@ export function createAIPanel(options: AIPanelOptions) {
         if (!root) throw new Error('当前没有工作区范围，请先打开文件或文件夹');
         const path = absolute ? aiNormalizePath(rel) : aiNormalizePath(aiJoinPath(root, rel));
         if (!aiPathInside(root, path)) {
-            if (session?.[stewardTarget]) throw new Error('路径超出本次授权目标');
             // 读工具（read_file / list_dir）捕获该标记走授权链 resolveReadPathWithApproval；写工具经 resolveWritePath 捕获后继续走既有 diff 审批管线。
             const err: any = new Error('路径超出工作区范围：' + rel);
             err.outOfWorkspace = true;
@@ -3465,7 +3447,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // ② streamOf / compactOf / sessionById / refreshToolWrap 这类几十处引用的查询函数，改调用点不划算，留壳 diff 面最小。
     function streamOf(sessionId: any) { return turnDomain.streamOf(sessionId); }
     function compactOf(sessionId: any) { return turnDomain.compactOf(sessionId); }
-    function sessionById(id: any) { return steward?.byId(id) || turnDomain.sessionById(id); }
+    function sessionById(id: any) { return turnDomain.sessionById(id); }
     function syncCtxCompactButton() { turnDomain.syncCtxCompactButton(); }
     function setStreamingUI() { turnDomain.setStreamingUI(); }
     function setCtxGate(next: any) { turnDomain.setCtxGate(next); }
@@ -3866,7 +3848,7 @@ export function createAIPanel(options: AIPanelOptions) {
     function handlePlanCommand(arg: any) { permissionActions.handlePlanCommand(arg); }
 
     // ---------- 普通聊天设置：选择与留痕、账号用量、设置菜单 ----------
-    // 普通会话的模型选择与切换留痕共用配置写入口；独立管家不经过这里。
+    // 普通会话的模型选择与切换留痕共用配置写入口。
     const {modelActions, modelNotes, flushModelSwitchNote} = createAIModelSelection({
         el, getConfig: () => config, appendNote: (session, note) => appendModelSwitchNote(session, note),
         session: {current: () => currentSession(), persist: () => persistSessions(), isOpen: () => isOpen()},
@@ -5012,12 +4994,7 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // ---------- 初始化 ----------
 
-    steward = createSteward({
-        panel, backend, toolsForScope, executeTool, decideApproval, cancelPendingApprovals,
-        runHostAppAction, showBrowserTab, closeBrowserTab, getWindowWorkspaceForScope,
-    });
     function init() {
-        steward?.mount();
         // 会话还没从磁盘读出来时不要替用户决定「当前会话」：占位列表的第一项不是上次打开的
         // 会话，写进 activeSessionId 会造成启动瞬间串台（真正的会话要等读盘完成才出现）。
         if (!sessionsPending() && (!activeSessionId() || !sessionList().some((s: any) => s.id === activeSessionId()))) {

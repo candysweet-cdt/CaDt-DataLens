@@ -17,7 +17,6 @@ import (
 	"datalens/internal/mcp"
 	"datalens/internal/orchestration"
 	"datalens/internal/peerchat"
-	"datalens/internal/steward"
 	"datalens/internal/usagestats"
 )
 
@@ -56,11 +55,6 @@ func (a *App) appServiceTable() []appService {
 					a.scheduler.Shutdown()
 				}
 			},
-		},
-		{
-			name:  "steward",
-			start: func() error { return steward.Start(a.stewardService) },
-			stop:  func() { steward.Stop(a.stewardService) },
 		},
 		{
 			// 插件后台服务：启动已声明且 autoStart 的服务（声明由前端加载插件后 Sync 推送；

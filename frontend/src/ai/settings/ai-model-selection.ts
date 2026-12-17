@@ -1,4 +1,4 @@
-// 普通聊天的模型选择：切换只写当前会话及普通窗口默认。独立管家的模型不经此入口。
+// 普通聊天的模型选择：切换只写当前会话及普通窗口默认。
 import type {SessionLike} from '../core/ai-contract-types.ts';
 import type {AISettingsProfile, AISettingsModelEntry} from './ai-settings-shapes.ts';
 import {rememberEffectiveModelId} from '../config/ai-account-groups.ts';

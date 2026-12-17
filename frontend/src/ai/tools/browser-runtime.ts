@@ -1,7 +1,6 @@
 // Per physical tab, not per session. Aliases share a queue; absolute caps also
 // apply to requests that never reach WebView (e.g. awaiting user approval).
 import type {BrowserBundleDeps} from './bundles/browser-bundle.ts';
-import {stewardTarget} from '../steward/context.ts';
 
 export function isBrowserStopped(ctx: any) {
     return !!(ctx.stream?.stopped || ctx.signal?.aborted || ctx.stream?.signal?.aborted || ctx.browserLive?.() === false);
@@ -161,7 +160,7 @@ export function createBrowserSnapshots(deps:BrowserBundleDeps) {
 
 export function batchTargetValid(deps:BrowserBundleDeps,ctx:any) {
     const s=ctx.session;
-    if(!s?.id || !s.browserTabId || s[stewardTarget] || s.browserTabAdopted || s.planMode || ctx.agentDepth>0 ||
+    if(!s?.id || !s.browserTabId || s.browserTabAdopted || s.planMode || ctx.agentDepth>0 ||
        !['edit','auto','full'].includes(deps.gate.scopeOf(s)) || isBrowserStopped(ctx) || !ctx.browserHook)
         throw new Error('批量仅限执行模式下本会话自建的浏览器，其他目标请用逐条工具');
     const key=identityOf(deps,ctx);

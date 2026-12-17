@@ -87,8 +87,6 @@ import {mountStaticSelects} from './core/ui/controls/select-dropdown.ts';
 import {createPalette} from './shell/palette/palette.ts';
 import {createPaletteActions} from './shell/palette/palette-actions.ts';
 import {createAIPanel} from './ai/ai-panel.ts';
-import {connectStewardTab} from './ai/steward/entry.ts';
-import {createStewardTabs} from './bridge/views/bridge-steward-view.ts';
 import {createAIWipeguard, WIPEGUARD_NOTIFY_COOLDOWN_MS, WIPEGUARD_SNAPSHOT_INTERVAL_MS, normalizeWsKey} from './ai/security/ai-wipeguard.ts';
 import {decideAutoCollapse, shouldExpandEditorOnTab} from './ai/chat/ai-auto-collapse.ts';
 import {createReadingMode} from './reading/reading.ts';
@@ -1403,7 +1401,6 @@ const editorGroupsMod = createEditorGroups({
     get createAgentView() { return createAgentView; },
     get createAgentTeamView() { return createAgentTeamView; },
     get createSideChatView() { return createSideChatView; },
-    get createStewardView() { return stewardViews.create; },
     get createComposerExpandView() { return createComposerExpandView; },
     // 桌面控制标签页（段列表 + 操作流水，每会话一个）
     get createDesktopOpsView() { return createDesktopOpsView; },
@@ -1493,8 +1490,6 @@ const editorGroupsMod = createEditorGroups({
     get viewOptionsFor() { return viewOptionsFor; },
     get workspaceFolder() { return currentRoot(); },
 });
-const stewardViews = createStewardTabs({get docs(){return docSvc.docs}, get tabs(){return els.tabsHost}, editor:editorGroupsMod});
-connectStewardTab(stewardViews);
 const {
     activateDoc,
     addDocToFocusedGroup,

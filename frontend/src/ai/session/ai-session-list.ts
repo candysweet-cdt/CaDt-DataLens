@@ -678,12 +678,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
 
         const focusId = incremental.activeItemId();
         const scrollTop = sessionListEl.scrollTop;
-        // 列表顶部的常驻入口（如侧栏「管家」，带 data-ai-list-head 标记）在滚动区里随列表一起滚：
-        // 整树重建时先摘出来，重建后再放回队首，避免 innerHTML = '' 把它清掉。
-        const keepHead = Array.from(sessionListEl.querySelectorAll<HTMLElement>(':scope > [data-ai-list-head]'));
-        const keepFocused = keepHead.find(node => node.contains(document.activeElement)) || null;
         sessionListEl.innerHTML = '';
-        sessionListEl.append(...keepHead);
         const current = currentSession();
         if (sessionsPending()) {
             // 启动第一个几百毫秒：磁盘会话还在读，占位列表画出来只会闪一下再被替换
@@ -1183,9 +1178,6 @@ export function createAISessionList(ctx: AISessionListDeps) {
         }
         sessionListEl.scrollTop = scrollTop;
         incremental.restoreItemFocus(focusId);
-        if (keepFocused && (!document.activeElement || document.activeElement === document.body)) {
-            keepFocused.focus({preventScroll: true});
-        }
     }
 
     function showSessionMenu(session: any, x: any, y: any, anchor?: HTMLElement) {

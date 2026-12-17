@@ -881,9 +881,6 @@ function mockUsageRequests() {
 // mock 对象刻意用动态属性（this._calls / __mockXxx 钩子、分节覆盖方法），标注 any 让
 // dev mock 的自由形态不触发 tsc 的属性检查；生产包不含本模块。
 const mockBackend: any = {
-    async StewardCommand(_raw: string): Promise<string> {
-        throw new Error('全局管家需要桌面宿主，请在 DataLens 桌面版中打开。');
-    },
     async AIConfigRead() {
         return mockAIConfigText;
     },

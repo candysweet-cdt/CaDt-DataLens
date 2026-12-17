@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，535 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，534 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 338 / 含 unknown 197 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 337 / 含 unknown 197 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -698,7 +698,6 @@ export interface Backend {
     StartCommand(id: string, exe: string, args: string[], cwd: string): Promise<void>;
     /** @go StartTimer(mode string, seconds int, label string) → (StartResult, error) // 待补: StartResult */
     StartTimer(mode: string, seconds: number, label: string): Promise<unknown>;
-    StewardCommand(raw: string): Promise<string>;
     StopCommand(id: string): Promise<void>;
     /** @go StopTimer(id string) → (StopResult, error) // 待补: StopResult */
     StopTimer(id: string): Promise<unknown>;

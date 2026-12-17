@@ -5,7 +5,6 @@
 // 新增工具的完整接线清单见 AGENTS.md「AI 工具增删改」；漏接线的守卫是
 // frontend/test/ai/ai-tool-wiring.test.ts（目录 ↔ 档位下发 ↔ executeTool 分支 ↔ 工具卡元数据 ↔ 图标注册）。
 // appControlOn（设置 → AI → 权限 → AI 工具权限开关）与 mcpToolDefs（ai-mcp.js 缓存快照）经 ctx 注入。
-import {stewardTarget} from '../steward/context.ts';
 import {AI_WRITE_SCOPES} from '../core/ai-constants.ts';
 import {capabilityOfTool, resolveScopePolicy} from '../security/permission-policy.ts';
 // 显式 shell 的取值清单与审批口径同源：shellScriptPolicy 就按这份清单判定哪些值意味着
@@ -1646,7 +1645,7 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
                 AI_TOOL_DEFS.browser_click, AI_TOOL_DEFS.browser_type, AI_TOOL_DEFS.browser_press_key,
                 AI_TOOL_DEFS.browser_hover, AI_TOOL_DEFS.browser_select,
                 AI_TOOL_DEFS.browser_resize);
-            if (!session?.[stewardTarget] && !session?.browserTabAdopted) list.push(AI_TOOL_DEFS.browser_batch);
+            if (!session?.browserTabAdopted) list.push(AI_TOOL_DEFS.browser_batch);
         }
         // 补丁：计划模式下只给「预检」形态（dry_run，不落盘、不弹卡），批准计划后再真正出补丁；
         // 写权限档非计划模式保持原行为

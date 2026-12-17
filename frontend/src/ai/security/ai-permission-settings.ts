@@ -27,7 +27,6 @@ import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
 // 规则表的键类型：PermissionRules 未导出，从归一化函数反推其形状。
 type RuleKind = 'command' | 'write' | 'delete' | 'web' | 'read';
 type RuleBehavior = 'allow' | 'ask' | 'deny';
-import {stewardTarget} from '../steward/context.ts';
 
 type RulesTable = ReturnType<typeof normalizePermissionRules>;
 
@@ -985,11 +984,8 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
     }
 
     async function ensureProjectRules(force?: any, session?: any) {
-        // 管家按操作读取宿主验证过的项目规则；不读写当前窗口的缓存。
-        const target = session?.[stewardTarget];
-        if (target) return normalizePermissionRules(target.rules);
-        const key = projectRulesKey();
-        const path = projectRulesPath();
+        const key = projectRulesKey(session);
+        const path = projectRulesPath(session);
         if (!path) {
             projectRulesCache = {key, rules: emptyPermissionRules(), at: Date.now()};
             return projectRulesCache.rules;

@@ -12,9 +12,6 @@ import (
 
 // Deps 是宿主注入的引擎依赖。
 type Deps struct {
-	// Private profile paths are resolved by a host-issued lease, never a renderer path.
-	ClaimStewardProfile func(ctx context.Context, tab, profile string) string
-	CloseStewardProfile func(tab, profile string)
 	// Emit 前端事件推送（根壳注入按窗口路由的 browser-* 事件出口）。
 	Emit func(event string, data any)
 	// Logf 诊断日志（根壳注入 writeAppLog）。

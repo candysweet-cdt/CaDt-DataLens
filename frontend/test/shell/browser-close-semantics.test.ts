@@ -15,9 +15,6 @@ const src = (rel: string) => readFileSync(fileURLToPath(new URL('../../src/' + r
 import {createSessionBrowserController} from '../../src/shell/sessions/session-browser-controller.ts';
 import type {SessionBrowserDoc} from '../../src/shell/sessions/session-browser-controller.ts';
 import {shouldStowBrowserDocOnClose} from '../../src/core/tab-kinds.ts';
-import {createAppBrowserMemoActions} from '../../src/shell/actions/app-action-browser-memo.ts';
-import {browserPort} from '../../src/ai/steward/browser.ts';
-import type {Host, Snapshot, Ticket} from '../../src/ai/steward/context.ts';
 
 // 切出顶层函数体：签名到下一个顶格 function 之前
 function sliceTop(text: string, signature: string) {
@@ -97,53 +94,9 @@ test('文档来源决定关闭语义，不能仅凭有无会话或标题推断',
         [{browser: true, browserPersist: true}, false],
         [{browser: true, aiSessionId: 's', browserAITakenOver: true}, false],
         [{browser: true, aiSessionId: 's'}, true],
-        [{browser: true, aiSessionId: 'steward-ticket', browserProfile: 'steward-example'}, true],
+        [{browser: true, aiSessionId: 'aux', browserProfile: 'sess-aux'}, true],
         [{browser: true, browserBgMaterialized: true}, true],
     ] as const) assert.equal(shouldStowBrowserDocOnClose(doc), shouldStow, JSON.stringify(doc));
-});
-
-test('真实管家端口 → 应用动作：专属 profile 只按需打开，普通会话换绑不会清管家归属', async () => {
-    const ticket: Ticket = {id: 'lease', owner: 'win', state: 'opening', tab: '',
-        profile: 'steward-' + 'a'.repeat(40), target: 'web', at: 0};
-    const snapshot: Snapshot = {owner: 'win', revision: 1, identity: {id: 'i', name: 'T', sessionId: 's'},
-        grants: [], tasks: [], notes: [], browser: '', browsers: [],
-        limits:{parallel:3,children:3,rounds:8,tokens:120000,daily:48}};
-    const docs = [{id: 'old', browser: true, aiSessionId: 's', browserProfile: 'sess-s'}];
-    const released: string[] = [];
-    const unused = () => assert.fail('不能借用个人标签或走其他动作');
-    const actions = createAppBrowserMemoActions({
-        openBrowserTab: (_url: string, profile: string, opts: {aiSessionId: string}) => {
-            const doc = {id: 'tab-' + docs.length, browser: true, aiSessionId: opts.aiSessionId, browserProfile: profile};
-            docs.push(doc);
-            return doc;
-        },
-        docs: () => docs, releaseBackgroundBrowser: (id: string) => released.push(id),
-        openBackgroundBrowser: unused, shouldAutoShowBrowser: unused, closeDocNow: unused, memoApi: unused,
-        appActionFindBrowserDoc: unused, buildActionApprovalSpec: unused, sessionTitleOf: unused,
-        memoListFilterOf: unused, memoListResultOf: unused,
-    });
-    const host = {backend: {BrowserState: async (id: string) => ({id})},
-        runHostAppAction: (action: string, params: unknown) => actions[action](params, {})} as Host;
-    const port = browserPort(host, async (op, values) => {
-        if (op === 'open') return {...snapshot, ticket};
-        assert.equal(op, 'ready');
-        ticket.tab = String(values?.value);
-        ticket.state = 'ready';
-        snapshot.browsers = [ticket];
-        return {...snapshot, ticket};
-    }, () => snapshot);
-    assert.equal(docs.length, 1);
-    const [one, two] = await Promise.all([port.open('web'), port.open('web')]);
-    assert.equal(one.tab, two.tab);
-    assert.equal(docs.length, 2);
-    assert.equal(docs[0].aiSessionId, 's');
-    await actions.open_browser_tab({aiSessionId: 's', activate: false, profileKey: 'sess-s'}, {});
-    assert.deepEqual(docs.map(d => d.browserProfile), ['sess-s', ticket.profile, 'sess-s']);
-    assert.deepEqual(docs.map(d => d.aiSessionId), ['', 'steward-lease', 's']);
-    assert.deepEqual(released, ['steward-lease', 's']);
-    assert.equal((await port.open('web')).tab, one.tab);
-    snapshot.owner = 'another-window';
-    await assert.rejects(port.change(ticket, 'take'), /所属窗口/);
 });
 
 function windowHarness(options: {
@@ -181,21 +134,21 @@ function windowHarness(options: {
     return {controller, ui, docs, activated, stowed, closed, opened};
 }
 
-test('实例句柄同步返回；跨窗口、跨会话以及管家专属 profile 不随当前会话一起回收', async () => {
+test('实例句柄同步返回；跨窗口、跨会话及已收起的其他会话标签不随当前会话一起回收', async () => {
     const a = windowHarness(), b = windowHarness();
     const first = a.controller.openBackgroundBrowserTab('', 'sess-normal');
     const other = a.controller.openBackgroundBrowserTab('', 'sess-other');
     const separate = b.controller.openBackgroundBrowserTab('', 'sess-normal');
     await Promise.all([first.browserOpenPromise, other.browserOpenPromise, separate.browserOpenPromise]);
     assert.deepEqual(a.opened, ['sess-normal', 'sess-other']);
-    const stewardDoc = {id: 'dedicated', browser: true, aiSessionId: 'steward-lease', browserProfile: 'steward-xxx'};
-    assert.equal(a.controller.stowAIBrowserTab(stewardDoc), true);
+    const auxDoc = {id: 'dedicated', browser: true, aiSessionId: 'aux', browserProfile: 'sess-aux'};
+    assert.equal(a.controller.stowAIBrowserTab(auxDoc), true);
     await a.controller.releaseBackgroundBrowserForSession('normal');
     assert.deepEqual(a.closed, [first.id]);
     assert.deepEqual(b.closed, []);
     await a.controller.releaseBackgroundBrowserForSession('other');
     assert.deepEqual(a.closed, [first.id, other.id]);
-    assert.equal(a.controller.showBrowserTab(stewardDoc.id)?.aiSessionId, 'steward-lease');
+    assert.equal(a.controller.showBrowserTab(auxDoc.id)?.aiSessionId, 'aux');
     await b.controller.releaseBackgroundBrowserForSession('normal');
     assert.deepEqual(b.closed, [separate.id]);
 });
