@@ -106,28 +106,41 @@ test('活动栏按钮只绑定一次点击（不重复触发）', () => {
     assert.equal(calls.length, 2);
 });
 
-test('「更多」弹层 = 视图菜单 + 应用页面子菜单：组间加分隔线，点行打开对应的应用页面标签', () => {
+test('「更多」弹层分层：顶层只留快捷项 + 面板/编辑器/窗口子菜单 + AI 项 + 应用页面子菜单', () => {
     const opened = [];
+    const sections = {
+        quick: [{label: '快速切换…', action: () => {}}, {label: '书签总览', action: () => {}}],
+        panels: [{label: '文件侧边栏'}, {sep: true}, {label: '终端面板'}],
+        editor: [{label: '自动换行'}, {sep: true}, {label: '收起编辑区'}],
+        window: [{label: '全屏'}, {label: '窗口置顶'}],
+        ai: [{label: 'AI 助手面板'}, {label: '指向网页元素…'}],
+    };
     const items = buildMoreMenuItems({
-        viewMenuItems: () => [{label: '侧栏', action: () => {}}, {label: '终端', action: () => {}}],
+        viewSections: () => sections,
         settings: {},
         openAppPageTab: (pageId) => opened.push(pageId),
     });
-    assert.deepEqual(items.slice(0, 2).map((it) => it.label), ['侧栏', '终端'], '视图菜单原样在前');
-    assert.equal(items[2].sep, true, '视图菜单与应用页面之间有一条分隔线');
-    assert.equal(items[3].label, '应用页面');
-    const groups = appPageGroups({});
-    // 子菜单与 APP_PAGES 的分组一一对应：组内保持登记顺序，分隔线只出现在组与组之间
     assert.deepEqual(
-        items[3].submenu.map((it) => (it.sep ? '|' : it.label)),
+        items.map((it) => (it.sep ? '|' : it.label)),
+        ['快速切换…', '书签总览', '|', '面板', '编辑器', '窗口', '|', 'AI 助手面板', '指向网页元素…', '|', '应用页面'],
+        '顶层：面板/编辑器/窗口收进子菜单，「视图模式」与「AI 面板显示方式」不在更多弹层里',
+    );
+    assert.equal(items.find((it) => it.label === '面板').submenu, sections.panels, '面板子菜单取 viewSections.panels');
+    assert.equal(items.find((it) => it.label === '编辑器').submenu, sections.editor, '编辑器子菜单取 viewSections.editor');
+    assert.equal(items.find((it) => it.label === '窗口').submenu, sections.window, '窗口子菜单取 viewSections.window');
+    // 子菜单与 APP_PAGES 的分组一一对应：组内保持登记顺序，分隔线只出现在组与组之间
+    const groups = appPageGroups({});
+    const appPages = items[items.length - 1];
+    assert.equal(appPages.label, '应用页面');
+    assert.deepEqual(
+        appPages.submenu.map((it) => (it.sep ? '|' : it.label)),
         groups.flatMap((group, index) => [...(index ? ['|'] : []), ...group.pages.map((page) => page.label)]),
     );
     const first = groups[0].pages[0];
-    items[3].submenu.find((it) => it.label === first.label).action();
+    appPages.submenu.find((it) => it.label === first.label).action();
     assert.deepEqual(opened, [first.id]);
     // 条件可见页按传入的 settings 过滤：认知索引只在 aiCognition 开启时出现（漏传 settings 会永远隐藏）
-    // 视图菜单为空时条目是 [分隔线, 应用页面]，按标签取而不是按下标
-    const labelsOf = (settings) => buildMoreMenuItems({viewMenuItems: () => [], settings, openAppPageTab: () => {}})
+    const labelsOf = (settings) => buildMoreMenuItems({viewSections: () => sections, settings, openAppPageTab: () => {}})
         .find((it) => it.label === '应用页面').submenu.map((it) => it.label);
     assert.equal(labelsOf({}).includes('认知索引'), false);
     assert.equal(labelsOf({aiCognition: true}).includes('认知索引'), true);

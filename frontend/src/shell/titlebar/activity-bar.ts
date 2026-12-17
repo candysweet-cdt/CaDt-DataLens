@@ -242,19 +242,42 @@ export function installActivityBarReorder(deps: ActivityBarReorderDeps): void {
     }
 }
 
+/** 活动栏「更多」弹层取的分组（shell/titlebar/menu-items.ts 的 createMenuItems().viewMoreSections）。 */
+export type MoreMenuViewSections = {
+    /** 顶层直接展开的快捷项：快速切换… / 书签总览。 */
+    quick: any[];
+    /** 「面板 ▸」子菜单（含分隔线）。 */
+    panels: any[];
+    /** 「编辑器 ▸」子菜单（含分隔线）。 */
+    editor: any[];
+    /** 「窗口 ▸」子菜单。 */
+    window: any[];
+    /** 顶层平铺的 AI 项：AI 助手面板 / 指向网页元素…（不含 AI 面板显示方式）。 */
+    ai: any[];
+};
+
 /**
- * 「更多」弹层的条目：视图菜单 + 应用页面子菜单（给鼠标党的直达入口；菜单「工具」与命令面板另有入口）。
+ * 「更多」弹层的条目（分层版）：视图与工具窗口的鼠标快捷入口。
+ * 顶层 = 快速切换… / 书签总览 +「面板 / 编辑器 / 窗口」三个子菜单 + AI 两项 +「应用页面」子菜单。
+ * 「视图模式」与「AI 面板显示方式」不在这里（主菜单「视图」/ 快速切换里仍有）；
  * 应用页面是内容区标签页，按 APP_PAGES 的分组列出，分组之间加分隔线。
  */
 export function buildMoreMenuItems(deps: {
-    /** 视图菜单的条目树（shell/titlebar/menu-items.ts 的 menuItems('view')）。 */
-    viewMenuItems: () => any[];
+    /** 视图菜单分组（shell/titlebar/menu-items.ts 的 viewMoreSections()）。 */
+    viewSections: () => MoreMenuViewSections;
     /** 当前设置：条件可见页按它的 visibleWhen 过滤。 */
     settings: Record<string, any> | undefined;
     openAppPageTab: (pageId: string) => void;
 }): any[] {
+    const sections = deps.viewSections();
     return [
-        ...deps.viewMenuItems(),
+        ...sections.quick,
+        {sep: true},
+        {label: '面板', submenu: sections.panels},
+        {label: '编辑器', submenu: sections.editor},
+        {label: '窗口', submenu: sections.window},
+        {sep: true},
+        ...sections.ai,
         {sep: true},
         {
             label: '应用页面',

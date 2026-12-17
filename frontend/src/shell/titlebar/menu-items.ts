@@ -97,8 +97,101 @@ type MenuItemsDeps = {
 };
 
 export function createMenuItems(deps: MenuItemsDeps) {
+/** 结构树相关条目（排序 / 变换 / 展开收起）是否可用：仅结构树视图、且不是 rawOnly 格式。 */
+function treeModeActive() {
+    return deps.currentMode() === 'tree' && !!deps.file() && !(deps.file().format && deps.file().format.rawOnly);
+}
+
+/**
+ * 「视图」分组条目（单一来源）：主菜单「视图」按既有顺序平铺这些分组；
+ * 活动栏「更多」弹层（activity-bar.ts 的 buildMoreMenuItems）取其中 panels / editor / window / ai
+ * 四组做分层。两边共用同一份定义，视图菜单增删项只改这里，不会再出现两处清单漂移。
+ */
+function viewMenuParts(tree: boolean) {
+    const splitActive = !!(deps.file() && deps.file().splitActive);
+    const viewModes = deps.viewOptionsFor(deps.file() && deps.file().format, deps.file()).map(([mode, label]: any[]) => ({
+        label,
+        checked: mode === 'split' ? splitActive
+            : (mode === 'sql' ? !!(deps.file() && deps.file().sqlActive) : (!splitActive && deps.currentMode() === mode)),
+        disabled: deps.viewDisabled(mode),
+        action: () => deps.switchMode(mode),
+    }));
+    return {
+        quick: [
+            {label: '快速切换…', shortcut: 'Ctrl+`', icon: 'select-all', action: deps.openQuickSwitch},
+            {label: '书签总览', shortcut: deps.getShortcut('edit.bookmarkList', deps.keymap().style), action: deps.openBookmarkList},
+        ],
+        viewModes,
+        terminal: {label: '终端面板', shortcut: 'Alt+F12', checked: deps.terminalUI().open && deps.getDockView() === 'terminal', action: () => deps.toggleDockView('terminal')},
+        debugConsole: deps.developerMode()
+            ? [{label: '调试控制台', shortcut: 'F12', checked: deps.terminalUI().open && deps.getDockView() === 'debug', action: () => deps.toggleDockView('debug')}]
+            : [],
+        sidebar: {label: '文件侧边栏', shortcut: 'Ctrl+B', checked: !!deps.settings().showSidebar, action: () => deps.toggleSidebar()},
+        fileList: {label: '文件列表', checked: deps.settings().sidebarMode === 'list', action: () => deps.setSidebarMode('list')},
+        fileTree: {label: '文件树', checked: deps.settings().sidebarMode === 'tree', action: () => deps.setSidebarMode('tree')},
+        structure: {label: '结构视图', shortcut: 'Alt+7', checked: !!deps.settings().showSidebar && deps.currentSidebarView() === 'structure', action: () => deps.toggleSidebarView('structure')},
+        chats: {label: 'AI 会话', shortcut: 'Alt+8', checked: !!deps.settings().showSidebar && deps.currentSidebarView() === 'chats', action: () => deps.toggleSidebarView('chats')},
+        codeWrap: {label: '自动换行', checked: !!deps.settings().codeWrap, action: deps.toggleCodeWrap},
+        writingMode: {label: '写作模式', checked: !!deps.settings().writingMode, action: deps.toggleWritingMode},
+        readingMode: {label: '阅读模式', checked: !!(deps.readingMode() && deps.readingMode().isActive()), action: () => deps.readingMode() && deps.readingMode().toggle()},
+        expandAll: {label: '展开全部', shortcut: 'Ctrl+Shift+=', disabled: !tree, action: () => deps.file() && deps.expandAllWithGuard(deps.file())},
+        collapseAll: {label: '收起全部', shortcut: 'Ctrl+Shift+-', disabled: !tree, action: () => deps.editor() && deps.editor().collapseAll()},
+        fullscreen: {label: '全屏', checked: !!deps.rtFullscreen(), action: deps.toggleFullscreen},
+        alwaysOnTop: {label: '窗口置顶', checked: !!deps.settings().alwaysOnTop, action: deps.toggleAlwaysOnTop},
+        aiPanel: {
+            label: 'AI 助手面板',
+            shortcut: 'Alt+9',
+            checked: deps.aiPanel() ? deps.aiPanel().isOpen() : !!deps.settings().aiPanelOpen,
+            action: () => deps.toggleAIPanel(),
+        },
+        pickBrowserElement: {
+            label: '指向网页元素…',
+            shortcut: deps.getShortcut('ai.pickBrowserElement', deps.keymap().style),
+            icon: 'scan',
+            action: () => deps.pickBrowserElement(),
+        },
+        aiPanelMode: {
+            label: 'AI 面板显示方式',
+            submenu: [
+                {label: '停靠', checked: deps.settings().aiFloatMode === 'dock', action: () => deps.setAIPanelMode('dock')},
+                {label: '全屏', checked: deps.settings().aiFloatMode === 'fullscreen', action: () => deps.setAIPanelMode('fullscreen')},
+                {label: '悬浮', action: () => deps.setAIPanelMode('float')},
+            ],
+        },
+        collapseEditor: {label: '收起编辑区', checked: deps.isEditorCollapsed(), action: deps.toggleEditorCollapsed},
+    };
+}
+
+/**
+ * 活动栏「更多」弹层用的视图分组（与主菜单「视图」同源）。
+ * 刻意不含「视图模式」与「AI 面板显示方式」：前者留在主菜单「视图」/ 快速切换 / 目标工具栏，
+ * 后者留在主菜单「视图」——「更多」只留分层后的高频开关。
+ */
+function viewMoreSections() {
+    const p = viewMenuParts(treeModeActive());
+    return {
+        quick: p.quick,
+        panels: [
+            p.sidebar, p.fileList, p.fileTree,
+            {sep: true},
+            p.structure, p.chats,
+            {sep: true},
+            p.terminal, ...p.debugConsole,
+        ],
+        editor: [
+            p.codeWrap, p.writingMode, p.readingMode,
+            {sep: true},
+            p.expandAll, p.collapseAll,
+            {sep: true},
+            p.collapseEditor,
+        ],
+        window: [p.fullscreen, p.alwaysOnTop],
+        ai: [p.aiPanel, p.pickBrowserElement],
+    };
+}
+
 function menuItems(kind: string) {
-    const tree = deps.currentMode() === 'tree' && !!deps.file() && !(deps.file().format && deps.file().format.rawOnly);
+    const tree = treeModeActive();
     const canSave = !!deps.file() && !deps.file().large && !deps.file().binary;
     const hasPath = !!(deps.file() && deps.file().path);
     const hasDirty = deps.docs().some((d) => d.dirty);
@@ -199,62 +292,34 @@ function menuItems(kind: string) {
                 {label: '变换…', disabled: !tree, action: () => deps.clickEditorButton('.jsoneditor-transform')},
             ];
         case 'view': {
-            const structured = !!deps.file() && !!deps.file().treeAvailable;
-            const items: any[] = [
-                {label: '快速切换…', shortcut: 'Ctrl+`', icon: 'select-all', action: deps.openQuickSwitch},
-                {label: '书签总览', shortcut: deps.getShortcut('edit.bookmarkList', deps.keymap().style), action: deps.openBookmarkList},
+            const p = viewMenuParts(tree);
+            return [
+                ...p.quick,
                 {sep: true},
+                ...p.viewModes,
+                {sep: true},
+                p.terminal,
+                ...p.debugConsole,
+                p.sidebar,
+                p.fileList,
+                p.fileTree,
+                p.structure,
+                p.chats,
+                {sep: true},
+                p.codeWrap,
+                p.writingMode,
+                p.readingMode,
+                p.expandAll,
+                p.collapseAll,
+                {sep: true},
+                p.fullscreen,
+                p.alwaysOnTop,
+                {sep: true},
+                p.aiPanel,
+                p.pickBrowserElement,
+                p.aiPanelMode,
+                p.collapseEditor,
             ];
-            const splitActive = !!(deps.file() && deps.file().splitActive);
-            items.push(...deps.viewOptionsFor(deps.file() && deps.file().format, deps.file()).map(([mode, label]: any[]) => ({
-                label,
-                checked: mode === 'split' ? splitActive
-                    : (mode === 'sql' ? !!(deps.file() && deps.file().sqlActive) : (!splitActive && deps.currentMode() === mode)),
-                disabled: deps.viewDisabled(mode),
-                action: () => deps.switchMode(mode),
-            })));
-            items.push(
-                {sep: true},
-                {label: '终端面板', shortcut: 'Alt+F12', checked: deps.terminalUI().open && deps.getDockView() === 'terminal', action: () => deps.toggleDockView('terminal')},
-                ...(deps.developerMode() ? [{label: '调试控制台', shortcut: 'F12', checked: deps.terminalUI().open && deps.getDockView() === 'debug', action: () => deps.toggleDockView('debug')}] : []),
-                {label: '文件侧边栏', shortcut: 'Ctrl+B', checked: !!deps.settings().showSidebar, action: () => deps.toggleSidebar()},
-                {label: '文件列表', checked: deps.settings().sidebarMode === 'list', action: () => deps.setSidebarMode('list')},
-                {label: '文件树', checked: deps.settings().sidebarMode === 'tree', action: () => deps.setSidebarMode('tree')},
-                {label: '结构视图', shortcut: 'Alt+7', checked: !!deps.settings().showSidebar && deps.currentSidebarView() === 'structure', action: () => deps.toggleSidebarView('structure')},
-                {label: 'AI 会话', shortcut: 'Alt+8', checked: !!deps.settings().showSidebar && deps.currentSidebarView() === 'chats', action: () => deps.toggleSidebarView('chats')},
-                {sep: true},
-                {label: '自动换行', checked: !!deps.settings().codeWrap, action: deps.toggleCodeWrap},
-                {label: '写作模式', checked: !!deps.settings().writingMode, action: deps.toggleWritingMode},
-                {label: '阅读模式', checked: !!(deps.readingMode() && deps.readingMode().isActive()), action: () => deps.readingMode() && deps.readingMode().toggle()},
-                {label: '展开全部', shortcut: 'Ctrl+Shift+=', disabled: !tree, action: () => deps.file() && deps.expandAllWithGuard(deps.file())},
-                {label: '收起全部', shortcut: 'Ctrl+Shift+-', disabled: !tree, action: () => deps.editor() && deps.editor().collapseAll()},
-                {sep: true},
-                {label: '全屏', checked: !!deps.rtFullscreen(), action: deps.toggleFullscreen},
-                {label: '窗口置顶', checked: !!deps.settings().alwaysOnTop, action: deps.toggleAlwaysOnTop},
-                {sep: true},
-                {
-                    label: 'AI 助手面板',
-                    shortcut: 'Alt+9',
-                    checked: deps.aiPanel() ? deps.aiPanel().isOpen() : !!deps.settings().aiPanelOpen,
-                    action: () => deps.toggleAIPanel(),
-                },
-                {
-                    label: '指向网页元素…',
-                    shortcut: deps.getShortcut('ai.pickBrowserElement', deps.keymap().style),
-                    icon: 'scan',
-                    action: () => deps.pickBrowserElement(),
-                },
-                {
-                    label: 'AI 面板显示方式',
-                    submenu: [
-                        {label: '停靠', checked: deps.settings().aiFloatMode === 'dock', action: () => deps.setAIPanelMode('dock')},
-                        {label: '全屏', checked: deps.settings().aiFloatMode === 'fullscreen', action: () => deps.setAIPanelMode('fullscreen')},
-                        {label: '悬浮', action: () => deps.setAIPanelMode('float')},
-                    ],
-                },
-                {label: '收起编辑区', checked: deps.isEditorCollapsed(), action: () => deps.toggleEditorCollapsed()},
-            );
-            return items;
         }
         case 'theme': {
             const items: any[] = [];
@@ -398,5 +463,5 @@ function menuItems(kind: string) {
             return [];
     }
 }
-    return menuItems;
+    return {menuItems, viewMoreSections};
 }

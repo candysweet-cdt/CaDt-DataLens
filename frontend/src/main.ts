@@ -2044,11 +2044,13 @@ function initActivityBar() {
     if (els.tbRunConfig) els.tbRunConfig.addEventListener('click', () => showRunConfigMenu(els.tbRunConfig));
     // 浏览器入口已从活动栏移到「应用页面」侧栏面板与文件菜单：
     // 活动栏只留面板开关，一次性动作不该和开关抢位置。
-    // 「更多」= 视图菜单 + 应用页面（条目组装在 activity-bar.ts 的 buildMoreMenuItems；点击绑定留组合根）
+    // 「更多」= 分层视图快捷入口（快速切换/书签总览 + 面板/编辑器/窗口/AI + 应用页面）：
+    // 条目组装在 activity-bar.ts 的 buildMoreMenuItems，分组来自 menu-items.ts 的 viewMoreSections；
+    // 视图模式与 AI 面板显示方式只在主菜单「视图」/ 快速切换里。点击绑定留组合根。
     if (els.abMore) els.abMore.addEventListener('click', () => {
         if (!ctxMenu) return;
         const rect = els.abMore.getBoundingClientRect();
-        ctxMenu.open(buildMoreMenuItems({viewMenuItems: () => menuItems('view'), settings, openAppPageTab}), rect.right + 6, rect.top - 4);
+        ctxMenu.open(buildMoreMenuItems({viewSections: () => viewMoreSections(), settings, openAppPageTab}), rect.right + 6, rect.top - 4);
     });
     applySidebarUI();
     updateLockButton();
@@ -2934,7 +2936,7 @@ const paletteActions = createPaletteActions({
 // ===== 菜单栏构造（menuItems 各分类 + renderDropdown + 下拉浮层开关）=====
 // 菜单条各下拉的菜单项清单（MB8）：shell/menu-items.ts。
 // 全部 deps 延迟求值：本文件的创建点早于多数被调用符号的定义，裸引用会在模块求值期 TDZ 崩溃。
-const menuItems = createMenuItems({
+const {menuItems, viewMoreSections} = createMenuItems({
     pickBrowserElement: () => pickBrowserElement(),
     currentMode: () => docSvc.currentMode, file: () => docSvc.file, docs: () => docSvc.docs, workspaceFolder: () => wsSvc.folder,
     closedTabs: () => docSvc.closedTabs, settings: () => settings, terminalUI: () => terminalUI, developerMode: () => developerMode,
