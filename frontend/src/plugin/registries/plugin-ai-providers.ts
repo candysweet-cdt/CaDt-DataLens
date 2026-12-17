@@ -11,6 +11,8 @@
 // - 上限与 Go 侧 aiMaxExtraHeaders / aiMaxExtraBodyKeys / aiMaxExtraBodyBytes 对齐；
 //   本模块是纯逻辑、无 DOM 依赖，注册表只由 loadPlugins 重建。
 
+import {normalizeReasoningEffortForMode, normalizeReasoningMode} from '../../core/reasoning/levels.ts';
+
 export const AI_PROVIDER_ACCOUNT_PREFIX = 'pluginai:';
 export const AI_PROVIDER_MAX_HEADERS = 8;
 export const AI_PROVIDER_MAX_MODELS = 50;
@@ -66,13 +68,17 @@ function normalizeModel(raw: any, index: any) {
         const n = Math.round(Number(value));
         return Number.isFinite(n) && n > 0 ? n : fallback;
     };
+    const reasoningMode = normalizeReasoningMode(src.reasoningMode);
+    const reasoningCustom = typeof src.reasoningCustom === 'string' ? src.reasoningCustom.slice(0, 65536) : '';
     return {
         id: `m${index + 1}`,
         model,
         contextWindow: windowOf(src.contextWindow, 128000),
         outputWindow: windowOf(src.outputWindow, 4096),
         modalities: {text: true, image: true, video: false, audio: false},
-        reasoningEffort: ['low', 'medium', 'high'].includes(src.reasoningEffort) ? src.reasoningEffort : '',
+        reasoningMode,
+        reasoningEffort: normalizeReasoningEffortForMode(reasoningMode, src.reasoningEffort, reasoningCustom),
+        reasoningCustom,
         thinking: src.thinking === true,
         thinkingBudget: windowOf(src.thinkingBudget, 8000),
         autoFilled: false,

@@ -6,7 +6,7 @@ export {createBlockToolbar, type BlockToolbarAction} from './block-toolbar.ts';
 // This is the business control with {element, control}, not the lower-level select.
 export {
     createCheckbox, createInput, createNumber, createPathInput, createSelect,
-    createSlider, createSwitch, createTextarea,
+    createSlider, createSwitch, createTextarea, setSelectOptions,
 } from './form-controls.ts';
 export {createComboSelect} from './combo-select.ts';
 export {createMultiSelect} from './controls/multi-select.ts';

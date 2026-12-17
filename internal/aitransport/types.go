@@ -146,6 +146,9 @@ type Config struct {
 	ThinkingBudget int            `json:"thinkingBudget,omitempty"`
 	// ReasoningEffort 仅用于 OpenAI 兼容协议，按 reasoning_effort 原样发送。
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
+	// ReasoningBody 是自定义推理模式的请求体补丁（选中档位的 body）；在请求体构造后合并，
+	// 骨架字段（model/messages/stream 等）由 aiApplyReasoningBody 拒绝覆盖。
+	ReasoningBody map[string]any `json:"reasoningBody,omitempty"`
 	// RPMLimit 是手动设置的每分钟请求数上限（0 = 不限）。按 baseURL+model 统计，
 	// 超出就在客户端排队，避免并发把接口打到 429。见 ratelimit.go。
 	RPMLimit int `json:"rpmLimit,omitempty"`

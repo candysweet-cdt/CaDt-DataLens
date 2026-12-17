@@ -116,6 +116,11 @@ function selectOptionNode(option: SelectOption) {
     return item;
 }
 
+/** 就地重建已存在 select 的选项（静态 data-app-select 增强后同样适用；不改选中值）。 */
+export function setSelectOptions(select: HTMLSelectElement, options: readonly SelectOption[]) {
+    select.replaceChildren(...options.map(selectOptionNode));
+}
+
 /** 单选下拉。element 包含触发器与值真源，程序化更新保持静默。 */
 export function createSelect(o: Record<string, any> = {}) {
     const control = document.createElement('select');

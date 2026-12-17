@@ -18,6 +18,20 @@ export function aiIsAbsolutePath(value: any): boolean {
     return /^[A-Za-z]:[\\/]/.test(text) || text.startsWith('/') || text.startsWith('\\\\') || text.startsWith('mock://');
 }
 
+/**
+ * 长路径的展示形态：只保留末尾 keepSegments 段，前面折叠成 `…`（分隔符风格跟随输入）。
+ * 用于设置页目录条这类窄容器，完整路径另挂 title 悬停提示。
+ */
+export function aiShortenPathForDisplay(value: any, keepSegments: number = 3): string {
+    const text = aiTextOf(value);
+    if (!text) return '';
+    const sep = text.includes('\\') ? '\\' : '/';
+    const parts = text.split(/[\\/]+/).filter(Boolean);
+    const keep = Math.max(1, Number(keepSegments) || 3);
+    if (parts.length <= keep) return text;
+    return '…' + sep + parts.slice(-keep).join(sep);
+}
+
 /** 取父目录（末尾无分隔符时去掉最后一段）。 */
 export function aiPathDir(value: any): string {
     return aiTextOf(value).replace(/[\\/][^\\/]*$/, '');

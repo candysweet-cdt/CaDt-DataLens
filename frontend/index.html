@@ -1067,8 +1067,10 @@
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">日志目录</div><div class="set-desc">粘贴的图片保存在 ai-logs/images/ 子目录</div></div>
                                 <div class="set-control">
-                                    <span id="ai-opt-log-path" class="set-desc"></span>
-                                    <button type="button" id="ai-opt-open-logs" class="dlg-btn">打开目录</button>
+                                    <div class="plc-dir">
+                                        <span class="plc-dir-path" id="ai-opt-log-path"></span>
+                                        <button type="button" id="ai-opt-open-logs" class="dlg-btn">打开目录</button>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -1293,34 +1295,20 @@
                         </div>
 
                         <div class="set-group-title">语音输入</div>
-                        <div class="set-card">
+                        <div class="set-card voice-input-options">
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">开启语音输入</div><div class="set-desc">在 AI 草稿旁显示麦克风。</div></div>
                                 <div class="set-control">
                                     <label class="set-switch"><input type="checkbox" id="ai-opt-voice-enabled" aria-label="开启语音输入"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
                             </div>
-                            <div class="set-row">
-                                <div class="set-main"><div class="set-title">转写方式</div><div class="set-desc" id="ai-voice-offline-model">Whisper Base，支持简体中文和英文。</div></div>
-                                <div class="set-control">
-                                    <select id="ai-opt-voice-source" data-app-select class="opt-select" aria-label="转写方式">
-                                        <option value="offline">离线模型</option>
-                                        <option value="mcp">本地 MCP</option>
-                                        <option value="provider">服务商（DeepSeek 工具 API）</option>
-                                    </select>
-                                    <button type="button" class="dlg-btn" id="ai-voice-open-market">查看离线插件</button>
-                                </div>
+                            <div class="set-row voice-source-row">
+                                <div class="set-main"><div class="set-title">转写方式</div><div class="set-desc" id="ai-voice-source-detail"></div></div>
+                                <div class="set-control" id="ai-voice-source-controls"></div>
                             </div>
                             <div class="set-row hidden" id="ai-voice-mcp-row">
                                 <div class="set-main"><div class="set-title">MCP 转写工具</div><div class="set-desc" id="ai-voice-mcp-status"></div></div>
-                                <div class="set-control">
-                                    <select id="ai-opt-voice-mcp-tool" data-app-select class="opt-select" aria-label="MCP 转写工具"></select>
-                                    <button type="button" class="dlg-btn" data-open-app-page="external-tools">管理 MCP</button>
-                                </div>
-                            </div>
-                            <div class="set-row hidden" id="ai-voice-provider-row">
-                                <div class="set-main"><div class="set-title">服务商转写</div><div class="set-desc">在外部工具页配置 API Key 和基础地址，并把语音识别来源设为服务提供商。停录后会上传该段音频，可能产生费用。</div></div>
-                                <div class="set-control"><button type="button" class="dlg-btn" data-open-app-page="external-tools">配置服务商</button></div>
+                                <div class="set-control" id="ai-voice-mcp-controls"></div>
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">显示录音声波</div></div>
@@ -1601,9 +1589,9 @@
                                 </div>
                             </div>
                             <div class="set-row">
-                                <div class="set-main"><div class="set-title">默认桌面控制</div><div class="set-desc">默认开启，仅对新建会话生效；桌面服务器不可用时不可选。关闭后新会话不再自动启用</div></div>
+                                <div class="set-main"><div class="set-title">默认桌面控制</div><div class="set-desc">仅对新建会话生效；需先在外部工具页安装桌面控制，否则不可选。开启时需二次确认</div></div>
                                 <div class="set-control">
-                                    <button type="button" class="dlg-btn" data-open-app-page="external-tools">去设置…</button>
+                                    <span id="ai-default-desktop-install"></span>
                                     <label class="set-switch"><input type="checkbox" id="ai-opt-default-desktop"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
                                 </div>
                             </div>
@@ -2297,6 +2285,13 @@
                             </div>
                         </div>
                     </div>
+                    <div id="ai-opt-reasoning-mode-group" class="mcfg-row hidden">
+                        <label class="mcfg-label" for="ai-opt-reasoning-mode">推理模式</label>
+                        <div class="mcfg-control">
+                            <div id="ai-opt-reasoning-mode-host"></div>
+                            <p class="mcfg-hint">决定推理强度如何映射成请求参数；选「自定义 JSON」可直接填写档位映射。</p>
+                        </div>
+                    </div>
                     <div id="ai-opt-reasoning-group" class="mcfg-row hidden">
                         <label class="mcfg-label" for="ai-opt-reasoning">推理强度</label>
                         <div class="mcfg-control">
@@ -2307,6 +2302,13 @@
                                 <option value="high">高</option>
                             </select>
                             <p class="mcfg-hint">越高越愿意先推理再回答，简单任务保持「自动」即可。</p>
+                        </div>
+                    </div>
+                    <div id="ai-opt-reasoning-custom-group" class="mcfg-row hidden">
+                        <label class="mcfg-label" for="ai-opt-reasoning-custom">自定义映射</label>
+                        <div class="mcfg-control">
+                            <div id="ai-opt-reasoning-custom-host"></div>
+                            <p class="mcfg-hint" id="ai-opt-reasoning-custom-hint">JSON 需含 levels 数组，每档给出 id / label / body；body 会合并进请求体。</p>
                         </div>
                     </div>
                     <div id="ai-opt-thinking-group" class="mcfg-row hidden">

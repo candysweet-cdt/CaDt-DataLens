@@ -66,6 +66,26 @@ func ValidateEndpoint(cfg Config) error {
 			return fmt.Errorf("请求体补丁超过 %d 字节", aiMaxExtraBodyBytes)
 		}
 	}
+	if len(cfg.ReasoningBody) > aiMaxExtraBodyKeys {
+		return fmt.Errorf("推理映射补丁最多 %d 个字段", aiMaxExtraBodyKeys)
+	}
+	if len(cfg.ReasoningBody) > 0 {
+		encoded, err := json.Marshal(cfg.ReasoningBody)
+		if err != nil {
+			return fmt.Errorf("推理映射补丁不是合法 JSON：%w", err)
+		}
+		if len(encoded) > aiMaxExtraBodyBytes {
+			return fmt.Errorf("推理映射补丁超过 %d 字节", aiMaxExtraBodyBytes)
+		}
+		for key := range cfg.ReasoningBody {
+			if strings.TrimSpace(key) == "" {
+				return errors.New("推理映射补丁含空字段名")
+			}
+			if aiReasoningBodyKeyReserved(key) {
+				return fmt.Errorf("推理映射补丁不能覆盖请求字段：%s", key)
+			}
+		}
+	}
 	for name, value := range cfg.ExtraHeaders {
 		name = strings.TrimSpace(name)
 		if name == "" {

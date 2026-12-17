@@ -13,6 +13,7 @@ import {subAgentModelChoicesFrom, resolveModelId, resolveModelRef, normalizeUsag
 import {normalizePersona} from '../core/ai-persona.ts';
 import {normalizeReadRoots} from '../security/ai-read-roots.ts';
 import {resolveStoredDefaultScope, normalizeLocalClassifierStrictness} from '../security/ai-permissions.ts';
+import {normalizeReasoningEffortForMode, normalizeReasoningMode} from '../../core/reasoning/levels.ts';
 import {resolveToolFailureMax} from '../chat/ai-tool-failure-guard.ts';
 import {normalizeAgents} from '../agent/ai-agent-model.ts';
 import {normalizeAgentRuns} from '../agent/ai-agent-resume.ts';
@@ -22,6 +23,8 @@ import {clampToolParallelLimit} from '../tools/ai-tool-schedule.ts';
 
 export function normalizeProfile(raw: any, index: number): any {
     if (!raw || typeof raw !== 'object') return null;
+    const reasoningMode = normalizeReasoningMode(raw.reasoningMode);
+    const reasoningCustom = typeof raw.reasoningCustom === 'string' ? raw.reasoningCustom.slice(0, 65536) : '';
     const account = {
         id: aiTextOf(raw.id) || aiNowId('profile-'),
         name: aiTextOf(raw.name) || ('配置 ' + (index + 1)),
@@ -44,7 +47,9 @@ export function normalizeProfile(raw: any, index: number): any {
         maxTokens: aiClampInt(raw.maxTokens, 1, 393216, 4096),
         thinking: raw.thinking === true,
         thinkingBudget: aiClampInt(raw.thinkingBudget, 1024, 393215, 8000),
-        reasoningEffort: ['low', 'medium', 'high'].includes(raw.reasoningEffort) ? raw.reasoningEffort : '',
+        reasoningMode,
+        reasoningEffort: normalizeReasoningEffortForMode(reasoningMode, raw.reasoningEffort, reasoningCustom),
+        reasoningCustom,
         contextWindow: aiClampInt(raw.contextWindow, 2048, 1048576, 128000),
         // 账号分组（方案 docs/unfinished-plans/ai-api-key-rotation.md）：成员关系标记，
         // 只透传不校验——指向不存在的组在 normalizeAIConfig 末尾统一回收为普通账号
@@ -137,9 +142,9 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
         // 新会话默认权限档（设置 → AI → 权限 → 新会话）；只对新建会话生效，历史会话保持各自设置
         defaultScope: resolveStoredDefaultScope(stored.defaultScope, defaultScopeExplicit),
         defaultScopeExplicit,
-        // 新会话默认桌面控制（设置 → AI → 权限 → 新会话下方）：默认开启（computer use 默认可用的
-        // 一部分）；只有显式关闭过的配置才落 false。桌面服务器未安装时该设置项在设置页呈禁用态。
-        defaultDesktopControl: stored.defaultDesktopControl !== false,
+        // 新会话默认桌面控制（设置 → AI → 权限 → 新会话下方）：默认关。开启前用户要过
+        // 二次确认；桌面服务器未安装时该设置项在设置页呈禁用态（installedCount()===0）。
+        defaultDesktopControl: stored.defaultDesktopControl === true,
         approvedPaths: Array.isArray(stored.approvedPaths) ? stored.approvedPaths : [],
         // 全局「总是允许」的工作区外读根（读审批卡「总是」档；判定见 ai-read-roots.js）
         approvedReadRoots: normalizeReadRoots(stored.approvedReadRoots),

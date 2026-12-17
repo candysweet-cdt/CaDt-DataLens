@@ -18,6 +18,9 @@ import {
     aiNowId,
 } from '../core/ai-constants.ts';
 import {cloneProfileForGroup} from '../config/ai-config-normalize.ts';
+import {
+    normalizeReasoningEffortForMode, normalizeReasoningMode, parseReasoningCustom,
+} from '../../core/reasoning/levels.ts';
 import {alignActiveGroupSelection, groupCurrentMember, groupCurrentMemberId,
     effectiveLastModelIdOf, effectiveModelsOf, rememberEffectiveModelId} from '../config/ai-account-groups.ts';
 import {createInput, createModal, createSwitch} from '../../core/ui/public.ts';
@@ -1223,7 +1226,7 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         // 协议 / 代理 / 推理下拉与设置页同款浮层：原生 select 展开会露出系统菜单，
         // 和弹窗里的自绘控件像两套。enhanceSelect 幂等，重复调用顺带同步触发器文本。
         if (enhanceSelect) {
-            for (const node of [opt.provider, opt.proxy, opt.reasoning]) {
+            for (const node of [opt.provider, opt.proxy, opt.reasoningMode, opt.reasoning]) {
                 if (node) enhanceSelect(node);
             }
         }
@@ -1244,6 +1247,19 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             extras.setSettingsStatus('至少需要一个模型 ID', 'error');
             if (opt.model) opt.model.focus();
             return null;
+        }
+        for (const entry of entries) {
+            const mode = normalizeReasoningMode(entry.reasoningMode);
+            entry.reasoningMode = mode;
+            if (mode === 'custom') {
+                const parsed = parseReasoningCustom(entry.reasoningCustom);
+                if (parsed.error) {
+                    extras.setSettingsStatus('自定义推理映射：' + parsed.error, 'error');
+                    return null;
+                }
+            }
+            entry.reasoningEffort = normalizeReasoningEffortForMode(
+                mode, entry.reasoningEffort, entry.reasoningCustom);
         }
         return entries;
     }

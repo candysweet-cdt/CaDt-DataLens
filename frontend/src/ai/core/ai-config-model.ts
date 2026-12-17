@@ -5,6 +5,12 @@
 // 旧版本 exe 回滚后仍能读到一份可用配置；新逻辑一律以 models[] 为准。
 import {USAGE_OAUTH_PROVIDER_IDS, USAGE_PLAN_IDS, USAGE_TEMPLATE_KEYS} from '../usage/ai-usage-templates.ts';
 import {newId} from '../../core/id.ts';
+import {
+    OPENAI_REASONING_LEVELS, isExplicitAutoReasoning, isOpenAIReasoningLevel,
+    isReasoningLevel, normalizeReasoningEffortForMode, normalizeReasoningMode, openaiReasoningLabel,
+    openaiReasoningTone, parseReasoningCustom, reasoningEffortWireFor, reasoningLevelLabel,
+    reasoningLevelsForModel, reasoningLevelTone, resolveReasoningLevel,
+} from '../../core/reasoning/levels.ts';
 
 export const CONTEXT_WINDOW_MIN = 2048;
 export const CONTEXT_WINDOW_MAX = 8388608; // 8M tokens
@@ -150,6 +156,9 @@ export function modelVideoInputEnabled(profile: any, entry: any) {
 
 export function normalizeModelEntry(raw: any, idGen: any) {
     const source = raw && typeof raw === 'object' ? raw : {};
+    // 推理模式（default / openai / custom）决定档位解释与请求映射；旧条目无此字段 = default。
+    const reasoningMode = normalizeReasoningMode(source.reasoningMode);
+    const reasoningCustom = typeof source.reasoningCustom === 'string' ? source.reasoningCustom.slice(0, 65536) : '';
     return {
         id: String(source.id || '').trim() || (idGen ? idGen() : 'model-' + Date.now().toString(36)),
         model: String(source.model || '').trim(),
@@ -158,7 +167,9 @@ export function normalizeModelEntry(raw: any, idGen: any) {
             source.outputWindow != null ? source.outputWindow : source.maxTokens,
             OUTPUT_WINDOW_MIN, OUTPUT_WINDOW_MAX, 65536),
         modalities: normalizeModalities(source.modalities),
-        reasoningEffort: ['low', 'medium', 'high'].includes(source.reasoningEffort) ? source.reasoningEffort : '',
+        reasoningMode,
+        reasoningEffort: normalizeReasoningEffortForMode(reasoningMode, source.reasoningEffort, reasoningCustom),
+        reasoningCustom,
         thinking: source.thinking === true,
         thinkingBudget: clampNumber(source.thinkingBudget, THINKING_BUDGET_MIN, THINKING_BUDGET_MAX, 8000),
         // 每分钟请求数上限（0 = 不限）：超出在 Go 侧排队，避免并发把接口打到 429。
@@ -233,7 +244,9 @@ export function migrateAccountModels(account: any, activeModelId: any, idGen: an
             model: account.model,
             contextWindow: account.contextWindow,
             outputWindow: account.maxTokens,
+            reasoningMode: account.reasoningMode,
             reasoningEffort: account.reasoningEffort,
+            reasoningCustom: account.reasoningCustom,
             thinking: account.thinking,
             thinkingBudget: account.thinkingBudget,
         }, idGen)];
@@ -243,7 +256,9 @@ export function migrateAccountModels(account: any, activeModelId: any, idGen: an
     account.model = mirror.model;
     account.maxTokens = mirror.outputWindow;
     account.contextWindow = mirror.contextWindow;
+    account.reasoningMode = mirror.reasoningMode;
     account.reasoningEffort = mirror.reasoningEffort;
+    account.reasoningCustom = mirror.reasoningCustom;
     account.thinking = mirror.thinking;
     account.thinkingBudget = mirror.thinkingBudget;
     return models;
@@ -251,35 +266,93 @@ export function migrateAccountModels(account: any, activeModelId: any, idGen: an
 
 // ===== 推理等级与配置 =====
 // 模型条目的思考等级单一来源（模型选择器行内徽标 / 档位条 / chip 文案共用）：
-// 非 Anthropic 按 reasoningEffort 推导（空串 = 自动），Anthropic 按 thinking/thinkingBudget
-// 反推档位（沿用旧边界：≤2048 低、≤10000 中、其余高）。返回当前档位值、中文标签、
-// 该协议的候选档位表与徽标配色档（tone：auto=灰、low=蓝、mid=黄、high=紫红，
-// 驱动 style.css 的 --ai-lv-* 分色徽标）。
+// 非 Anthropic 按 reasoningEffort + 模型族的档位表推导（空串 = 自动；模型不支持的
+// 档位向下归一到最近一档），Anthropic 按 thinking/thinkingBudget 反推档位
+// （沿用旧边界：≤2048 低、≤10000 中、其余高）。档位表与映射在 core/reasoning-levels.ts；
+// tone 驱动 ai.css 的 --ai-lv-* 分色徽标（auto=灰）。
 export function reasoningLevelInfo(account: any, entry: any) {
     const anthropic = !!(account && account.provider === 'anthropic');
-    const options = anthropic
-        ? [['off', '关'], ['low', '低'], ['medium', '中'], ['high', '高']]
-        : [['auto', '自动'], ['low', '低'], ['medium', '中'], ['high', '高']];
-    let value;
+    const model = entry && entry.model;
     if (anthropic) {
+        const options = [['off', '关'], ['low', '低'], ['medium', '中'], ['high', '高']];
+        let value;
         if (!entry || entry.thinking !== true) {
             value = 'off';
         } else {
             const budget = Number(entry.thinkingBudget) || 8000;
             value = budget <= 2048 ? 'low' : (budget <= 10000 ? 'medium' : 'high');
         }
-    } else {
-        value = entry && ['low', 'medium', 'high'].includes(entry.reasoningEffort) ? entry.reasoningEffort : 'auto';
+        const label = value === 'off' ? '关' : reasoningLevelLabel(value);
+        return {value, label, options, tone: reasoningLevelTone(value)};
     }
-    const labels: Record<string, any> = {auto: '自动', off: '关', low: '低', medium: '中', high: '高'};
-    const tones: Record<string, any> = {auto: 'auto', off: 'auto', low: 'low', medium: 'mid', high: 'high'};
-    return {value, label: labels[value] || '自动', options, tone: tones[value] || 'auto'};
+    const mode = normalizeReasoningMode(entry && entry.reasoningMode);
+    const rawEffort = entry && entry.reasoningEffort;
+    const explicitAuto = isExplicitAutoReasoning(rawEffort);
+    if (mode === 'openai') {
+        const options = [['auto', '不设'], ...OPENAI_REASONING_LEVELS.map((id) => [id, openaiReasoningLabel(id)])];
+        // 未设置 / 空串 / 非法值都按「不设」：不发送推理参数，由服务商自己决定。
+        const value = explicitAuto ? 'auto' : (isOpenAIReasoningLevel(rawEffort) ? rawEffort : 'auto');
+        const label = value === 'auto' ? '不设' : openaiReasoningLabel(value);
+        return {value, label, options, tone: value === 'auto' ? 'auto' : openaiReasoningTone(value)};
+    }
+    if (mode === 'custom') {
+        const parsed = parseReasoningCustom(entry && entry.reasoningCustom);
+        const levels = parsed.error ? [] : parsed.levels;
+        const options = [['auto', '自动'], ...levels.map((level) => [level.id, level.label])];
+        const hit = explicitAuto ? null : (levels.find((level) => level.id === rawEffort) || null);
+        const value = hit ? hit.id : 'auto';
+        const label = hit ? hit.label : '自动';
+        let tone = 'auto';
+        if (hit) {
+            const builtinTone = reasoningLevelTone(hit.id);
+            if (builtinTone !== 'auto') {
+                tone = builtinTone;
+            } else if (levels.length === 1) {
+                tone = 'mid';
+            } else {
+                const index = levels.indexOf(hit);
+                const tones = ['low', 'mid', 'high', 'max'];
+                tone = tones[Math.min(tones.length - 1, Math.round(index * (tones.length - 1) / (levels.length - 1)))];
+            }
+        }
+        return {value, label, options, tone};
+    }
+    const options = [['auto', '自动'], ...reasoningLevelsForModel(model).map((id) => [id, reasoningLevelLabel(id)])];
+    // 未设置 / 空串 / 非法值都按「自动」：不发送推理参数，由服务商自己决定。
+    const resolved = explicitAuto ? '' : resolveReasoningLevel(rawEffort, model);
+    const value = resolved || 'auto';
+    const label = value === 'auto' ? '自动' : reasoningLevelLabel(value);
+    return {value, label, options, tone: reasoningLevelTone(value)};
 }
 
 // 组装发请求用的 AIConfig：连接类字段取账号，模型类字段取条目。
 // idleTimeoutSec 为全局「响应空闲超时」（秒），缺省 300；Go 侧会再钳到 [30, 3600]。
 export function configForModel(account: any, entry: any, idleTimeoutSec?: any) {
     const provider = ['anthropic', 'responses'].includes(account && account.provider) ? account.provider : 'openai';
+    // 推理映射：default 走模型族内置映射；openai 预设直接用原生档位值；custom 取选中档位的 body。
+    let reasoningEffort = '';
+    let reasoningBody: Record<string, unknown> = {};
+    if (provider !== 'anthropic' && entry) {
+        const mode = normalizeReasoningMode(entry.reasoningMode);
+        const rawEffort = entry.reasoningEffort;
+        const explicitAuto = isExplicitAutoReasoning(rawEffort);
+        if (mode === 'openai') {
+            // 未设置 / 空串 / 非法值 = 不设（不发送推理参数）。
+            reasoningEffort = explicitAuto ? '' : (isOpenAIReasoningLevel(rawEffort) ? rawEffort : '');
+        } else if (mode === 'custom') {
+            const parsed = parseReasoningCustom(entry.reasoningCustom);
+            if (!parsed.error && !explicitAuto) {
+                const target = String(rawEffort || '').trim();
+                const hit = target ? (parsed.levels.find((level) => level.id === target) || null) : null;
+                if (hit && hit.body) reasoningBody = {...hit.body};
+            }
+        } else if (explicitAuto) {
+            reasoningEffort = '';
+        } else {
+            // 未设置 / 空串 = 自动，不发 reasoning_effort。
+            reasoningEffort = reasoningEffortWireFor(rawEffort, entry.model);
+        }
+    }
     return {
         provider,
         baseURL: account ? String(account.baseURL || '') : '',
@@ -297,7 +370,9 @@ export function configForModel(account: any, entry: any, idleTimeoutSec?: any) {
             ? account.extraBody : {},
         thinking: provider === 'anthropic' && !!entry && entry.thinking === true,
         thinkingBudget: entry ? entry.thinkingBudget : 8000,
-        reasoningEffort: provider === 'anthropic' ? '' : (entry ? (entry.reasoningEffort || '') : ''),
+        reasoningEffort,
+        // 自定义 JSON 选中档位的请求体补丁（Go 侧合并进请求体；空对象 = 不发）
+        reasoningBody,
         // 限流阈值随请求下发到 Go 侧（Config.RPMLimit），0 = 不限
         rpmLimit: entry ? (Number(entry.rpm) || 0) : 0,
         // 分组轮换的限流分桶标识（Config.AccountID，值 = 成员 profile id，非密钥）：

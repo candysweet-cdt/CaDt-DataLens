@@ -11,7 +11,8 @@ import {createAIPermissionSettings} from '../security/ai-permission-settings.ts'
 import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.ts';
 import {createAIPreferenceSettings} from './ai-preference-settings.ts';
 import {relativeTime} from '../../core/humanize.ts';
-import {createMultiSelect, createNumber, createSwitch} from '../../core/ui/public.ts';
+import {iconSvg} from '../../core/icons.ts';
+import {createButton, createMultiSelect, createNumber, createSwitch, setSelectOptions} from '../../core/ui/public.ts';
 import {createAISettingsIO} from './ai-settings-io.ts';
 import {normalizePasteMode} from '../chat/ai-paste.ts';
 import {installChatDisplayBindings} from './ai-chat-display-bindings.ts';
@@ -24,8 +25,8 @@ import {
 } from '../core/ai-constants.ts';
 import {
     CONTEXT_WINDOW_MAX, CONTEXT_WINDOW_MIN, OUTPUT_WINDOW_MAX, OUTPUT_WINDOW_MIN,
-    accountModelsOf, configForModel, formatTokenAmount, modelEntryOf, modelRefLabel, resolveModelRef, resolveModelRefTarget,
-    subAgentModelChoicesFrom, windowValue,
+    accountModelsOf, configForModel, formatTokenAmount, modelEntryOf, modelRefLabel, reasoningLevelInfo,
+    resolveModelRef, resolveModelRefTarget, subAgentModelChoicesFrom, windowValue,
 } from '../core/ai-config-model.ts';
 import {fillModelSelect} from '../core/ai-model-options.ts';
 import {
@@ -41,9 +42,12 @@ import {
 } from '../tools/ai-tool-schedule.ts';
 import type {ToolParallelTier} from '../tools/ai-tool-schedule.ts';
 import {canAutoFill} from '../core/model-catalog.ts';
+import {
+    normalizeReasoningEffortForMode, normalizeReasoningMode, parseReasoningCustom,
+} from '../../core/reasoning/levels.ts';
 import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
 // 纯函数改 import（依赖倒置 R1）。
-import {aiJoinPath, aiPathDir} from '../core/ai-path.ts';
+import {aiJoinPath, aiPathDir, aiShortenPathForDisplay} from '../core/ai-path.ts';
 import {normalizeProfile} from '../config/ai-config-normalize.ts';
 import {accountGroupMembers, groupCurrentMember} from '../config/ai-account-groups.ts';
 import type {AIAppConfig, AIAppPrompt, AIFlash, AIPathFn, SessionLike} from '../core/ai-contract-types.ts';
@@ -505,7 +509,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     }
 
     function settingsFormDisabled(disabled: any) {
-        for (const node of [opt.name, opt.provider, opt.baseURL, opt.fullUrl, opt.apiKey, opt.model, opt.temp, opt.maxTokens, opt.rpm, opt.reasoning, opt.thinking, opt.budget, opt.contextWindow, opt.proxy, opt.proxyURL, opt.headers, opt.extraBody, opt.test, opt.models, opt.entryAdd]) {
+        for (const node of [opt.name, opt.provider, opt.baseURL, opt.fullUrl, opt.apiKey, opt.model, opt.temp, opt.maxTokens, opt.rpm, opt.reasoningMode, opt.reasoning, opt.reasoningCustom, opt.thinking, opt.budget, opt.contextWindow, opt.proxy, opt.proxyURL, opt.headers, opt.extraBody, opt.test, opt.models, opt.entryAdd]) {
             if (node) node.disabled = !!disabled;
         }
         if (opt.modalities) {
@@ -516,6 +520,42 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     }
 
 // ===== 思考预算与可见性 =====
+    // 推理强度下拉的候选项随「推理模式」与模型族变化：选项、选中值与标签都取自
+    // reasoningLevelInfo（档位表 / 模式映射 / 自定义 JSON 在 core/reasoning/levels.ts），
+    // 避免 HTML 里的静态列表与映射表漂移；映射后的非法档位也在这里被归一显示。
+    function syncReasoningOptions(profile: any, entry: any) {
+        if (!opt.reasoning) return;
+        const info = reasoningLevelInfo(profile, entry);
+        // 未设置 / 空串 = 自动；只有用户主动选档位才存对应 id（选「自动 / 不设」存 'auto'）。
+        const items = info.options.map(([value, label]: any) => [value, label]);
+        const sig = items.map(([value, label]: any) => value + '\u0000' + label).join('\u0001');
+        if (opt.reasoning.dataset.optionsSig !== sig) {
+            setSelectOptions(opt.reasoning, items.map(([value, label]: any) => ({value, label})));
+            opt.reasoning.dataset.optionsSig = sig;
+        }
+        opt.reasoning.value = info.value;
+    }
+
+    // 自定义 JSON 的实时提示：合法显示解析出的档位数，非法标红原因。
+    function refreshReasoningCustomHint(entry: any) {
+        const hint = opt.reasoningCustomHint as HTMLElement | null;
+        if (!hint) return;
+        const mode = normalizeReasoningMode(entry && entry.reasoningMode);
+        if (mode !== 'custom') {
+            hint.classList.remove('is-error');
+            hint.textContent = 'JSON 需含 levels 数组，每档给出 id / label / body；body 会合并进请求体。';
+            return;
+        }
+        const parsed = parseReasoningCustom(entry && entry.reasoningCustom);
+        if (parsed.error) {
+            hint.classList.add('is-error');
+            hint.textContent = parsed.error;
+            return;
+        }
+        hint.classList.remove('is-error');
+        hint.textContent = 'JSON 合法：已解析 ' + parsed.levels.length + ' 个档位，可在上方「推理强度」选择。';
+    }
+
     function refreshThinkingVisibility() {
         const profile = activeProfile();
         const entry = modelMod.editorEntryOf(profile);
@@ -525,9 +565,24 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         // 反过来说，表里写支持也不会让 Anthropic 账号冒出 reasoning_effort。
         const reasoningSupport = modelCatalog.support(model, 'reasoningEffort');
         const thinkingSupport = modelCatalog.support(model, 'thinking');
+        const reasoningVisible = !!profile && !anthropic && reasoningSupport !== false;
+        const mode = normalizeReasoningMode(entry && entry.reasoningMode);
         if (opt.thinkingGroup) opt.thinkingGroup.classList.toggle('hidden', !anthropic || thinkingSupport === false);
-        if (opt.reasoningGroup) opt.reasoningGroup.classList.toggle('hidden', !profile || anthropic || reasoningSupport === false);
-        if (opt.reasoning && entry) opt.reasoning.value = entry.reasoningEffort || '';
+        if (opt.reasoningModeGroup) opt.reasoningModeGroup.classList.toggle('hidden', !reasoningVisible);
+        if (opt.reasoningGroup) opt.reasoningGroup.classList.toggle('hidden', !reasoningVisible);
+        if (opt.reasoningCustomGroup) {
+            opt.reasoningCustomGroup.classList.toggle('hidden', !reasoningVisible || mode !== 'custom');
+        }
+        if (opt.reasoningMode && entry) opt.reasoningMode.value = mode;
+        if (opt.reasoningCustom && entry && document.activeElement !== opt.reasoningCustom) {
+            const text = String(entry.reasoningCustom || '');
+            if (opt.reasoningCustom.value !== text) opt.reasoningCustom.value = text;
+        }
+        refreshReasoningCustomHint(entry);
+        if (opt.reasoning && entry) {
+            if (anthropic) opt.reasoning.value = entry.reasoningEffort || '';
+            else syncReasoningOptions(profile, entry);
+        }
     }
 
     function clampThinkingBudget(account: any, entry: any, editedField: any) {
@@ -740,7 +795,9 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             if (opt.tempVal) opt.tempVal.textContent = '0.7';
             if (opt.maxTokens) opt.maxTokens.value = '';
             if (opt.rpm) opt.rpm.value = '';
+            if (opt.reasoningMode) opt.reasoningMode.value = 'default';
             if (opt.reasoning) opt.reasoning.value = '';
+            if (opt.reasoningCustom) opt.reasoningCustom.value = '';
             if (opt.thinking) opt.thinking.checked = false;
             if (opt.budget) opt.budget.value = '8000';
             if (opt.contextWindow) opt.contextWindow.value = '';
@@ -772,7 +829,15 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.model) opt.model.value = entry.model;
         if (opt.temp) opt.temp.value = String(profile.temperature);
         if (opt.tempVal) opt.tempVal.textContent = String(profile.temperature);
-        if (opt.reasoning) opt.reasoning.value = entry.reasoningEffort || '';
+        if (opt.reasoningMode) opt.reasoningMode.value = normalizeReasoningMode(entry.reasoningMode);
+        if (opt.reasoningCustom && document.activeElement !== opt.reasoningCustom) {
+            opt.reasoningCustom.value = String(entry.reasoningCustom || '');
+        }
+        if (opt.reasoning && entry) {
+            if (profile.provider === 'anthropic') opt.reasoning.value = entry.reasoningEffort || '';
+            else syncReasoningOptions(profile, entry);
+        }
+        refreshReasoningCustomHint(entry);
         if (opt.thinking) opt.thinking.checked = entry.thinking === true;
         if (opt.budget) opt.budget.value = String(entry.thinkingBudget);
         syncModelFieldsFromEntry(entry);
@@ -910,8 +975,16 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.defaultScope) opt.defaultScope.value = normalizeDefaultScope(getConfig().defaultScope);
         // 新会话默认桌面控制：未安装（MCP 快照里没有 windows 工具）时该项不可选
         if (opt.defaultDesktop) {
-            opt.defaultDesktop.checked = getConfig().defaultDesktopControl !== false;
+            opt.defaultDesktop.checked = getConfig().defaultDesktopControl === true;
             opt.defaultDesktop.disabled = typeof desktopInstalled === 'function' ? !desktopInstalled() : false;
+            // 「去安装…」按钮走 UI 工厂生成，data-open-app-page 交给 settings-ui 点击委托。
+            // replaceChildren 保证重复打开设置不叠加按钮。
+            const slot = opt.defaultDesktopInstall;
+            if (slot) {
+                const installBtn = createButton({label: '去安装…', size: 'sm'});
+                installBtn.setAttribute('data-open-app-page', 'external-tools');
+                slot.replaceChildren(installBtn);
+            }
         }
         if (opt.logEnabled) opt.logEnabled.checked = getConfig().logEnabled !== false;
         if (opt.worklog) opt.worklog.checked = getConfig().worklogEnabled !== false;
@@ -936,10 +1009,17 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         refreshToolParallelLimits();
         if (opt.logPath) {
             opt.logPath.textContent = '统计中…';
+            opt.logPath.title = '';
             getAILogRoot().then((dir: any) => {
-                if (opt.logPath) opt.logPath.textContent = dir;
+                if (opt.logPath) {
+                    opt.logPath.textContent = aiShortenPathForDisplay(dir);
+                    opt.logPath.title = dir;
+                }
             }).catch(() => {
-                if (opt.logPath) opt.logPath.textContent = '不可用';
+                if (opt.logPath) {
+                    opt.logPath.textContent = '不可用';
+                    opt.logPath.title = '';
+                }
             });
         }
         if (opt.memoryMode) opt.memoryMode.value = getConfig().memoryMode === 'app' ? 'app' : 'workspace';
@@ -1119,11 +1199,38 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             saveAIConfig();
             ctx.ui.renderModelChip();
         });
+        if (opt.reasoningMode) opt.reasoningMode.addEventListener('change', () => {
+            const profile = activeProfile();
+            const entry = modelMod.editorEntryOf(profile);
+            if (!profile || !entry) return;
+            entry.reasoningMode = normalizeReasoningMode(opt.reasoningMode.value);
+            // 切模式后旧档位 id 在新模式里不保证存在，统一回到「自动/不设」避免跨模式残留。
+            entry.reasoningEffort = '';
+            saveAIConfig();
+            refreshThinkingVisibility();
+            ctx.ui.renderModelChip();
+        });
+        if (opt.reasoningCustom) {
+            opt.reasoningCustom.addEventListener('input', () => {
+                const profile = activeProfile();
+                const entry = modelMod.editorEntryOf(profile);
+                if (!profile || !entry) return;
+                entry.reasoningCustom = String(opt.reasoningCustom.value || '');
+                saveAIConfig();
+                refreshThinkingVisibility();
+                ctx.ui.renderModelChip();
+            });
+        }
         if (opt.reasoning) opt.reasoning.addEventListener('change', () => {
             const profile = activeProfile();
             const entry = modelMod.editorEntryOf(profile);
             if (!profile || !entry) return;
-            entry.reasoningEffort = opt.reasoning.value || '';
+            if (profile.provider === 'anthropic') {
+                entry.reasoningEffort = opt.reasoning.value || '';
+            } else {
+                entry.reasoningEffort = normalizeReasoningEffortForMode(
+                    entry.reasoningMode, opt.reasoning.value || '', entry.reasoningCustom);
+            }
             saveAIConfig();
             ctx.ui.renderModelChip();
         });
@@ -1536,7 +1643,16 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             setSettingsStatus('响应空闲超时：' + (sec >= 60 ? (sec / 60) + ' 分钟' : sec + ' 秒'), 'ok');
         });
         ensureToolParallelControls();
-        if (opt.openLogs) opt.openLogs.addEventListener('click', openAILogDir);
+        if (opt.openLogs) {
+            // 目录条右端的图标按钮：沿用原静态 <button> 节点（UI 守卫按静态形态记账），
+            // 在这里换成图标样式并补无障碍名——不新增静态按钮债。
+            opt.openLogs.classList.remove('dlg-btn');
+            opt.openLogs.classList.add('plc-dir-open');
+            opt.openLogs.setAttribute('data-tip', '打开日志目录');
+            opt.openLogs.setAttribute('aria-label', '打开日志目录');
+            opt.openLogs.innerHTML = iconSvg('open-folder', 14);
+            opt.openLogs.addEventListener('click', openAILogDir);
+        }
         if (opt.approvedClear) opt.approvedClear.addEventListener('click', () => {
             // 「总是允许」有四个作用域：全局写路径 / 全局读根（工作区外读）/ 会话级压缩授权 /
             // 会话级后台浏览器授权。判据与清空都走 pane 的同一组纯函数——读根曾经只写不撤，

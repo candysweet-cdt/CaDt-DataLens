@@ -50,8 +50,12 @@ export interface AISettingsProfile {
 export interface AISettingsModelEntry {
     id: string;
     model: string;
-    /** 推理强度档位 id，空串 = 不设 */
+    /** 推理模式：'default'（内置规则）/ 'openai'（原生档位）/ 'custom'（自定义 JSON）；缺省 = default */
+    reasoningMode?: string;
+    /** 推理强度档位 id（当前模式的档位 id），空串 = 不设 */
     reasoningEffort: string;
+    /** 自定义 JSON 映射原文（仅 custom 模式使用；切模式保留） */
+    reasoningCustom?: string;
     /** 扩展思考（仅 Anthropic 原生） */
     thinking: boolean;
     /** 思考预算（**token**，不是毫秒/秒；clampThinkingBudget 的上下界 1024–393215） */

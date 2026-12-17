@@ -109,6 +109,7 @@ test('normalizeModelEntry：字段 clamp 与回退', () => {
     assert.deepEqual(entry.modalities, {text: true, image: false, video: false, audio: false});
     assert.equal(entry.reasoningEffort, '');
     assert.equal(entry.thinkingBudget, 1024);
+    assert.equal(normalizeModelEntry({model: 'gpt-6.3-astra', reasoningEffort: 'xhigh'}, undefined).reasoningEffort, 'xhigh');
     const fallback = normalizeModelEntry(null, () => 'gen-2');
     assert.equal(fallback.id, 'gen-2');
     assert.equal(fallback.contextWindow, 262144, '读不到配置表时兜底 256K 上下文');
@@ -225,21 +226,132 @@ test('configForModel：idleTimeoutSec 随请求下发，缺省 300 秒', () => {
     assert.equal(configForModel(account, entry, 'bad').idleTimeoutSec, 300);
 });
 
-test('reasoningLevelInfo：openai 系按 reasoningEffort 推导，非法/缺省归自动', () => {
+test('reasoningLevelInfo：openai 系按 reasoningEffort 推导；缺省 / 未设置按自动', () => {
     const account = {provider: 'openai'};
     assert.deepEqual(
         {...reasoningLevelInfo(account, {reasoningEffort: 'medium'})},
         {value: 'medium', label: '中', options: [['auto', '自动'], ['low', '低'], ['medium', '中'], ['high', '高']], tone: 'mid'});
     assert.equal(reasoningLevelInfo(account, {reasoningEffort: 'low'}).label, '低');
     assert.equal(reasoningLevelInfo(account, {reasoningEffort: 'high'}).tone, 'high');
-    assert.equal(reasoningLevelInfo(account, {reasoningEffort: ''}).value, 'auto');
-    assert.equal(reasoningLevelInfo(account, {reasoningEffort: 'ultra'}).value, 'auto');
+    assert.equal(reasoningLevelInfo(account, {reasoningEffort: ''}).value, 'auto', '空串 / 未设置按自动');
+    assert.equal(reasoningLevelInfo(account, {reasoningEffort: 'ultra'}).value, 'auto', '非法值也回自动');
+    assert.equal(reasoningLevelInfo(account, {reasoningEffort: 'auto'}).value, 'auto');
     assert.equal(reasoningLevelInfo(account, {reasoningEffort: 'auto'}).label, '自动');
     assert.equal(reasoningLevelInfo(account, {reasoningEffort: 'auto'}).tone, 'auto');
     assert.equal(reasoningLevelInfo(account, null).value, 'auto', '无条目兜底自动');
     assert.equal(reasoningLevelInfo(null, null).value, 'auto', '无账号兜底自动');
     // Responses 协议同 openai 系
     assert.equal(reasoningLevelInfo({provider: 'responses'}, {reasoningEffort: 'high'}).value, 'high');
+});
+
+test('reasoningLevelInfo：GPT 新系多一档「极高」，非 GPT 模型的极高归一到高', () => {
+    const account = {provider: 'openai'};
+    const gpt = reasoningLevelInfo(account, {model: 'gpt-6.3-astra', reasoningEffort: 'xhigh'});
+    assert.equal(gpt.value, 'xhigh');
+    assert.equal(gpt.label, '极高');
+    assert.equal(gpt.tone, 'max');
+    assert.deepEqual(gpt.options, [
+        ['auto', '自动'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '极高'],
+    ]);
+    const deepseek = reasoningLevelInfo(account, {model: 'deepseek-v4-pro', reasoningEffort: 'xhigh'});
+    assert.equal(deepseek.value, 'high', '模型不支持的档位向下取最近一档');
+    assert.equal(deepseek.label, '高');
+    assert.deepEqual(deepseek.options, [['auto', '自动'], ['low', '低'], ['medium', '中'], ['high', '高']]);
+});
+
+test('configForModel：推理强度按模型族映射下发值', () => {
+    const openai = {provider: 'openai', baseURL: '', apiKey: ''};
+    const gpt = configForModel(openai, {model: 'gpt-6.3-astra', outputWindow: 4096, reasoningEffort: 'xhigh'}, undefined);
+    assert.equal(gpt.reasoningEffort, 'xhigh');
+    const deepseek = configForModel(openai, {model: 'deepseek-v4-pro', outputWindow: 4096, reasoningEffort: 'xhigh'}, undefined);
+    assert.equal(deepseek.reasoningEffort, 'high', '不支持的极高降级为高，不发未知值');
+    const unset = configForModel(openai, {model: 'deepseek-v4-pro', outputWindow: 4096, reasoningEffort: ''}, undefined);
+    assert.equal(unset.reasoningEffort, '', '未设置按自动，不发字段');
+    const auto = configForModel(openai, {model: 'deepseek-v4-pro', outputWindow: 4096, reasoningEffort: 'auto'}, undefined);
+    assert.equal(auto.reasoningEffort, '', '显式自动也不发字段');
+});
+
+const CUSTOM_REASONING_JSON = JSON.stringify({
+    levels: [
+        {id: 'low', label: '低', body: {reasoning_effort: 'low'}},
+        {id: 'deep', label: '深', body: {thinking: {type: 'enabled', budget_tokens: 16000}}},
+    ],
+});
+
+test('normalizeModelEntry：推理模式与自定义 JSON 归一', () => {
+    const legacy = normalizeModelEntry({model: 'old', reasoningEffort: 'high'}, undefined);
+    assert.equal(legacy.reasoningMode, 'default', '旧条目缺 mode = default');
+    assert.equal(legacy.reasoningEffort, 'high');
+    assert.equal(legacy.reasoningCustom, '');
+    const openai = normalizeModelEntry({model: 'gpt-6.3-astra', reasoningMode: 'openai', reasoningEffort: 'minimal'}, undefined);
+    assert.equal(openai.reasoningMode, 'openai');
+    assert.equal(openai.reasoningEffort, 'minimal', 'OpenAI 原生档位 minimal 保留');
+    const custom = normalizeModelEntry({
+        model: 'thinking-model', reasoningMode: 'custom', reasoningCustom: CUSTOM_REASONING_JSON, reasoningEffort: 'deep',
+    }, undefined);
+    assert.equal(custom.reasoningMode, 'custom');
+    assert.equal(custom.reasoningEffort, 'deep');
+    assert.equal(custom.reasoningCustom, CUSTOM_REASONING_JSON);
+    assert.equal(normalizeModelEntry({reasoningMode: 'custom', reasoningCustom: '{bad', reasoningEffort: 'deep'}, undefined).reasoningEffort, '');
+    assert.equal(normalizeModelEntry({reasoningMode: 'custom', reasoningCustom: CUSTOM_REASONING_JSON, reasoningEffort: 'high'}, undefined).reasoningEffort, '');
+    assert.equal(normalizeModelEntry({reasoningMode: 'bogus', reasoningEffort: 'high'}, undefined).reasoningMode, 'default');
+});
+
+test('reasoningLevelInfo：OpenAI 原生模式与自定义 JSON 模式的选项 / 选中值', () => {
+    const account = {provider: 'openai'};
+    const openai = reasoningLevelInfo(account, {model: 'm', reasoningMode: 'openai', reasoningEffort: 'minimal'});
+    assert.equal(openai.value, 'minimal');
+    assert.equal(openai.label, '极低');
+    assert.equal(openai.tone, 'low');
+    assert.deepEqual(openai.options, [
+        ['auto', '不设'], ['minimal', '极低'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '极高'],
+    ]);
+    const openaiAuto = reasoningLevelInfo(account, {model: 'm', reasoningMode: 'openai', reasoningEffort: 'auto'});
+    assert.equal(openaiAuto.value, 'auto');
+    assert.equal(openaiAuto.label, '不设');
+    assert.equal(openaiAuto.tone, 'auto');
+    const openaiUnset = reasoningLevelInfo(account, {model: 'm', reasoningMode: 'openai', reasoningEffort: ''});
+    assert.equal(openaiUnset.value, 'auto', '未设置按自动（不设）');
+    assert.equal(openaiUnset.label, '不设');
+    const custom = reasoningLevelInfo(account, {
+        model: 'm', reasoningMode: 'custom', reasoningCustom: CUSTOM_REASONING_JSON, reasoningEffort: 'deep',
+    });
+    assert.equal(custom.value, 'deep');
+    assert.equal(custom.label, '深');
+    assert.deepEqual(custom.options, [['auto', '自动'], ['low', '低'], ['deep', '深']]);
+    const broken = reasoningLevelInfo(account, {model: 'm', reasoningMode: 'custom', reasoningCustom: '{bad', reasoningEffort: 'deep'});
+    assert.equal(broken.value, 'auto');
+    assert.deepEqual(broken.options, [['auto', '自动']]);
+});
+
+test('configForModel：OpenAI 预设走原生档位，自定义 JSON 走 reasoningBody', () => {
+    const account = {provider: 'openai', baseURL: '', apiKey: ''};
+    const openai = configForModel(account, {
+        model: 'gpt-6.3-astra', outputWindow: 4096, reasoningMode: 'openai', reasoningEffort: 'minimal',
+    }, undefined);
+    assert.equal(openai.reasoningEffort, 'minimal');
+    assert.deepEqual(openai.reasoningBody, {});
+    const openaiUnset = configForModel(account, {
+        model: 'gpt-6.3-astra', outputWindow: 4096, reasoningMode: 'openai', reasoningEffort: '',
+    }, undefined);
+    assert.equal(openaiUnset.reasoningEffort, '', '未设置默认不设，不发送');
+    const openaiAuto = configForModel(account, {
+        model: 'gpt-6.3-astra', outputWindow: 4096, reasoningMode: 'openai', reasoningEffort: 'auto',
+    }, undefined);
+    assert.equal(openaiAuto.reasoningEffort, '', '显式自动不发送');
+    const custom = configForModel(account, {
+        model: 'm', outputWindow: 4096, reasoningMode: 'custom', reasoningCustom: CUSTOM_REASONING_JSON, reasoningEffort: 'deep',
+    }, undefined);
+    assert.equal(custom.reasoningEffort, '', '自定义模式不额外发 reasoning_effort');
+    assert.deepEqual(custom.reasoningBody, {thinking: {type: 'enabled', budget_tokens: 16000}});
+    const noMatch = configForModel(account, {
+        model: 'm', outputWindow: 4096, reasoningMode: 'custom', reasoningCustom: CUSTOM_REASONING_JSON, reasoningEffort: 'high',
+    }, undefined);
+    assert.deepEqual(noMatch.reasoningBody, {});
+    const broken = configForModel(account, {
+        model: 'm', outputWindow: 4096, reasoningMode: 'custom', reasoningCustom: '{bad', reasoningEffort: 'deep',
+    }, undefined);
+    assert.deepEqual(broken.reasoningBody, {}, '非法 JSON 绝不发请求补丁');
 });
 
 test('reasoningLevelInfo：anthropic 按 thinking/thinkingBudget 反推档位，档位表含「关」', () => {

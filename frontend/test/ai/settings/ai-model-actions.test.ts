@@ -418,9 +418,31 @@ test('推理档：非 Anthropic 写 reasoningEffort，非法值清空', () => {
     const entry = profile.models[0];
     mod.setReasoningLevelFor(profile, entry, 'high');
     assert.equal(entry.reasoningEffort, 'high');
+    mod.setReasoningLevelFor(profile, entry, 'xhigh');
+    assert.equal(entry.reasoningEffort, 'xhigh', '极高也是合法档位');
     mod.setReasoningLevelFor(profile, entry, 'bogus');
     assert.equal(entry.reasoningEffort, '');
     assert.equal(calls.clamp.length, 0, '非 Anthropic 不碰思考预算');
+});
+
+test('推理档：openai 预设与自定义 JSON 模式按各自档位校验', () => {
+    globalThis.document = makeDoc();
+    const {mod} = makeActions();
+    const profile = makeConfig().profiles[0];
+    const entry = profile.models[0];
+    entry.reasoningMode = 'openai';
+    mod.setReasoningLevelFor(profile, entry, 'minimal');
+    assert.equal(entry.reasoningEffort, 'minimal');
+    mod.setReasoningLevelFor(profile, entry, 'xhigh');
+    assert.equal(entry.reasoningEffort, 'xhigh');
+    mod.setReasoningLevelFor(profile, entry, 'deep');
+    assert.equal(entry.reasoningEffort, '', 'openai 模式不接受自定义档位');
+    entry.reasoningMode = 'custom';
+    entry.reasoningCustom = JSON.stringify({levels: [{id: 'deep', label: '深'}, {id: 'fast', label: '快'}]});
+    mod.setReasoningLevelFor(profile, entry, 'deep');
+    assert.equal(entry.reasoningEffort, 'deep');
+    mod.setReasoningLevelFor(profile, entry, 'high');
+    assert.equal(entry.reasoningEffort, '', '自定义模式只接受 JSON 声明的档位');
 });
 
 test('推理档：Anthropic off 关思考，low / high 换算预算并过夹取', () => {
@@ -481,7 +503,7 @@ test('chip：显示模型名 / 档位 / 上下文上限徽标与 tooltip', () =>
     const chip = el.modelChip;
     const texts = chip.children.map((n) => n.textContent);
     assert.ok(texts.includes('deepseek-chat'), '模型名');
-    assert.ok(texts.includes('自动'), '推理档位（deepseek 未设 reasoningEffort → 自动）');
+    assert.ok(texts.includes('自动'), '推理档位（deepseek 未设 reasoningEffort → 默认自动）');
     assert.equal(chip.dataset.tip, '模型：deepseek-chat · 自动');
     assert.equal(chip.attrs['aria-label'], chip.dataset.tip, '窄档只显示图标时靠 aria-label 兜底');
 });

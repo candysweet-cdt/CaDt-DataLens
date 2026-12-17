@@ -393,6 +393,9 @@ func (t *Transport) buildChatRequest(ctx context.Context, cfg Config, messages [
 	if err != nil {
 		return nil, err
 	}
+	// 自定义推理映射（reasoningBody）先合并，再由插件 provider 的请求体补丁覆盖；
+	// 骨架字段由 aiApplyReasoningBody 拒绝。
+	aiApplyReasoningBody(payload, cfg.ReasoningBody)
 	// 插件 provider 的每轮请求体补丁统一在这里合并；stream 恒为 true，SSE 解码依赖流式响应。
 	aiApplyBodyPatch(payload, cfg.ExtraBody)
 	// 预测请求在补丁之后落最终约束并回读校验：补丁不能覆盖工具开关、输出预算与缓存策略。
@@ -521,6 +524,45 @@ func aiApplyBodyPatch(body, patch map[string]any) {
 		body[key] = value
 	}
 	body["stream"] = true
+}
+
+// aiReservedReasoningBodyKeys 是自定义推理映射（reasoningBody）不能覆盖的请求骨架字段；
+// 与前端 core/reasoning/levels.ts 的 REASONING_CUSTOM_RESERVED_KEYS 对齐。
+var aiReservedReasoningBodyKeys = map[string]bool{
+	"model":                 true,
+	"messages":              true,
+	"input":                 true,
+	"instructions":          true,
+	"system":                true,
+	"stream":                true,
+	"stream_options":        true,
+	"tools":                 true,
+	"tool_choice":           true,
+	"max_tokens":            true,
+	"max_completion_tokens": true,
+	"max_output_tokens":     true,
+	"temperature":           true,
+	"top_p":                 true,
+	"n":                     true,
+	"stop":                  true,
+}
+
+func aiReasoningBodyKeyReserved(key string) bool {
+	return aiReservedReasoningBodyKeys[strings.ToLower(strings.TrimSpace(key))]
+}
+
+// aiApplyReasoningBody 合并自定义推理模式的请求体补丁（选中档位的 body）：只覆盖非骨架字段，
+// 让 GLM thinking / Qwen enable_thinking / OpenAI reasoning_effort 等任意异型写法都能下发。
+func aiApplyReasoningBody(body, patch map[string]any) {
+	if len(body) == 0 || len(patch) == 0 || len(patch) > aiMaxExtraBodyKeys {
+		return
+	}
+	for key, value := range patch {
+		if strings.TrimSpace(key) == "" || aiReasoningBodyKeyReserved(key) {
+			continue
+		}
+		body[key] = value
+	}
 }
 
 // aiRejectsStreamOptions：4xx 错误体点名 stream_options / include_usage，说明网关把

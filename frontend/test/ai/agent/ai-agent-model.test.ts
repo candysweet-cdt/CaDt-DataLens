@@ -32,7 +32,7 @@ const profiles = [
     {
         id: 'p1', name: '账号一', provider: 'openai', baseURL: '', apiKey: '',
         models: [
-            {id: 'm1', model: 'gpt-x', contextWindow: 1048576, outputWindow: 8192, reasoningEffort: '', thinking: false, thinkingBudget: 8000, rpm: 0},
+            {id: 'm1', model: 'gpt-x', contextWindow: 1048576, outputWindow: 8192, reasoningEffort: 'auto', thinking: false, thinkingBudget: 8000, rpm: 0},
             {id: 'm2', model: 'o-x', contextWindow: 262144, outputWindow: 4096, reasoningEffort: 'medium', thinking: false, thinkingBudget: 8000, rpm: 0},
         ],
     },
@@ -159,7 +159,12 @@ test('agentThinkingTier：reasoningEffort / anthropic thinking / slowTier 覆盖
     assert.equal(agentThinkingTier(withReasoning, profiles), 'thinking');
     const anthropic = {id: 't', name: 'T', modelRef: 'p2|m1'};
     assert.equal(agentThinkingTier(anthropic, profiles), 'thinking');
-    assert.equal(agentThinkingTier(agents[0], profiles), 'standard');
+    assert.equal(agentThinkingTier(agents[0], profiles), 'standard', '显式 auto 不算思考档');
+    const unsetProfiles = [{id: 'p3', name: '未设置', provider: 'openai', models: [
+        {id: 'm3', model: 'gpt-x', contextWindow: 128000, outputWindow: 4096, reasoningEffort: ''},
+    ]}];
+    assert.equal(agentThinkingTier({id: 'u', name: 'U', modelRef: 'p3|m3'}, unsetProfiles), 'standard',
+        '未设置按自动默认，不算思考档');
     const slowMarked = {id: 's', name: 'S', modelRef: 'p1|m1', slowTier: true};
     assert.equal(agentThinkingTier(slowMarked, profiles), 'thinking');
     // 模型失效时手动标注仍生效（兼容端点探测不到能力）

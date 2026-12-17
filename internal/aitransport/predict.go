@@ -67,7 +67,7 @@ func CheckPredictSupported(cfg Config) error {
 	}
 	// 思考配置会让 96 token 的预算失去意义（思考链先吃掉预算，正文为空或截断），
 	// 而首版又要求沿用来源的思考配置与历史——两者无法同时满足，直接跳过。
-	if cfg.Thinking || strings.TrimSpace(cfg.ReasoningEffort) != "" {
+	if cfg.Thinking || strings.TrimSpace(cfg.ReasoningEffort) != "" || len(cfg.ReasoningBody) > 0 {
 		return errors.New("来源启用了思考，预测的小输出预算不可用")
 	}
 	return nil

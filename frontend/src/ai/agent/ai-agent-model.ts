@@ -296,7 +296,8 @@ export function agentThinkingTier(agent: Partial<AgentModelLike> | null | undefi
     const resolved = resolveAgentModel(agent, profiles);
     if (!resolved) return agent && agent.slowTier ? 'thinking' : 'standard';
     const entry = resolved.entry;
-    const thinking = entry.thinking === true || (entry.reasoningEffort || '') !== '';
+    // 只有显式选了档位（非空且不是 auto）才算启用了思考；未设置 / auto 走服务商默认。
+    const thinking = entry.thinking === true || (!!entry.reasoningEffort && entry.reasoningEffort !== 'auto');
     return (thinking || !!(agent && agent.slowTier)) ? 'thinking' : 'standard';
 }
 
@@ -319,7 +320,7 @@ export function agentCapability(agent: Partial<AgentModelLike> | null | undefine
         available: true,
         contextWindow: entry.contextWindow || 0,
         outputWindow: entry.outputWindow || 0,
-        thinking: entry.thinking === true || (entry.reasoningEffort || '') !== '',
+        thinking: entry.thinking === true || (!!entry.reasoningEffort && entry.reasoningEffort !== 'auto'),
         slowTier: !!(agent && agent.slowTier),
         tier: agentThinkingTier(agent, profiles),
         label: modelRefLabel(resolved.account, resolved.entry) || (entry.model || '模型'),

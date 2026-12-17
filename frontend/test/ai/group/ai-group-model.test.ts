@@ -23,12 +23,12 @@ import {agentsUpsert, normalizeAgents} from '../../../src/ai/agent/ai-agent-mode
 const profiles = [
     {
         id: 'p1', name: '大窗账号', provider: 'openai', models: [
-            {id: 'm1', model: 'big-1m', contextWindow: 1048576, outputWindow: 8192, reasoningEffort: '', thinking: false},
+            {id: 'm1', model: 'big-1m', contextWindow: 1048576, outputWindow: 8192, reasoningEffort: 'auto', thinking: false},
         ],
     },
     {
         id: 'p2', name: '小窗账号', provider: 'openai', models: [
-            {id: 'm1', model: 'small-32k', contextWindow: 32768, outputWindow: 4096, reasoningEffort: '', thinking: false},
+            {id: 'm1', model: 'small-32k', contextWindow: 32768, outputWindow: 4096, reasoningEffort: 'auto', thinking: false},
         ],
     },
 ];
@@ -299,7 +299,7 @@ test('memberTimeouts：标准档 / 思考档（首活动翻倍）/ slowTier 覆�
     assert.equal(plain.tier, 'standard');
     assert.equal(plain.firstActivityMs, 45000);
     assert.equal(plain.totalMs, 180000);
-    // 本文件 profiles 无 reasoning 条目；思考档用本地条目验证推导与放宽
+    // 本文件 profiles 用显式 auto 不算思考档；思考档用本地条目验证推导与放宽
     const reasoningProfiles = [{id: 'p3', name: 'r', models: [{id: 'm1', model: 'r', contextWindow: 262144, outputWindow: 4096, reasoningEffort: 'medium', thinking: false}]}];
     const reasoning = memberTimeouts(groupMeta, {id: 'y', name: 'Y', modelRef: 'p3|m1'}, reasoningProfiles);
     assert.equal(reasoning.tier, 'thinking');

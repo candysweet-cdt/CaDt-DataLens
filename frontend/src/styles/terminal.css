@@ -466,6 +466,8 @@ input[type="password"]::-ms-clear { display: none; }
 .mcfg-note { flex: none; color: var(--muted); font-size: var(--fs-12); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mcfg-unit { flex: none; color: var(--muted); font-size: var(--fs-11); }
 .mcfg-hint { margin: 0; color: var(--muted); font-size: var(--fs-12); line-height: 1.55; }
+.mcfg-hint.is-error { color: var(--red); }
+#ai-opt-reasoning-custom { font-family: ui-monospace, Consolas, monospace; font-size: var(--fs-11); line-height: 1.5; resize: vertical; }
 .mcfg-foot { padding: 0 2px; color: var(--muted); font-size: var(--fs-11); line-height: 1.5; overflow-wrap: anywhere; }
 
 /* 输入能力：可勾选的胶囊，未支持项虚线弱化 */

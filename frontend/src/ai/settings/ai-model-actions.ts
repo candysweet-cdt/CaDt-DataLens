@@ -20,6 +20,7 @@ import {appendModelSwitchNote, pinSessionModel} from '../panel/pure-misc.ts';
 import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';
 import {effectiveLastModelIdOf, effectiveModelsOf} from '../config/ai-account-groups.ts';
 import {iconSvg} from '../../core/icons.ts';
+import {normalizeReasoningEffortForMode, normalizeReasoningMode} from '../../core/reasoning/levels.ts';
 
 const CHEVRON_SVG = iconSvg('chevron-down');
 
@@ -319,7 +320,8 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
     function setReasoningLevelFor(profile: any, entry: any, level: string): void {
         if (!profile || !entry) return;
         if (profile.provider !== 'anthropic') {
-            entry.reasoningEffort = ['low', 'medium', 'high'].includes(level) ? level : '';
+            const mode = normalizeReasoningMode(entry.reasoningMode);
+            entry.reasoningEffort = normalizeReasoningEffortForMode(mode, level, entry.reasoningCustom);
         } else if (level === 'off') {
             entry.thinking = false;
         } else {

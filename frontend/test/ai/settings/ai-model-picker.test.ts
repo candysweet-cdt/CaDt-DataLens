@@ -31,3 +31,18 @@ test('备注：进搜索 + 有备注才渲染行内小字节点', () => {
         '有备注才在模型名后插 note 小字');
     assert.match(css, /\.ai-model-picker-note \{[^}]*font-size:\s*var\(--fs-11\)/s, '备注是小字档');
 });
+
+test('上下文胶囊展开段落选会话上下文；底部常驻段落改思考强度', () => {
+    // 行内上下文徽标是可点胶囊，点击展开上下文档位条
+    assert.match(js, /ai-model-picker-ctx/, '上下文徽标应是可点胶囊');
+    assert.match(js, /toggleContextQuickBar/, '点击上下文胶囊展开/收起档位条');
+    assert.match(js, /ariaLabel: '上下文上限'/, '上下文档位条的语义标签');
+    assert.match(js, /applyCtxLimit\(Number\(value\) \|\| 0\)/, '选档写回会话上下文上限');
+    // 底部原上下文滑杆位置改为「思考强度」分段
+    assert.doesNotMatch(js, /type: 'range'/, '底部不再使用滑杆');
+    assert.match(js, /ariaLabel: '思考强度'/, '底部分段是思考强度');
+    assert.match(js, /label\.textContent = '思考强度'/, '底部带思考强度标签');
+    assert.match(js, /setReasoningLevelFor\(profile, entry, value\)/, '底部分段写回当前模型思考档位');
+    // 思考强度徽标不再是点击入口（段位条已专用于上下文）
+    assert.doesNotMatch(js, /effort\.addEventListener\('click'/, '强度徽标只做展示');
+});

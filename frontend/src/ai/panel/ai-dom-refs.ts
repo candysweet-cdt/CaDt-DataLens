@@ -17,7 +17,8 @@
 // 而不是运行时状态——判空只会把问题从「渲染异常」变成「某处静默无反应」。保持 null
 // 原样传给调用方，谁用谁决定（与搬出前逐字一致）。
 
-import {createSelect} from '../../core/ui/public.ts';
+import {createSelect, createTextarea} from '../../core/ui/public.ts';
+import {REASONING_MODES} from '../../core/reasoning/levels.ts';
 
 /** 面板 DOM 引用表。键名即宿主的 `el.<key>`，选择器即元素来源。 */
 export type AIDomRefs = ReturnType<typeof createAIDomRefs>;
@@ -41,6 +42,31 @@ export function createAISettingsDomRefs() {
             ],
         });
         host.appendChild(element);
+    }
+    // 推理模式下拉：静态页只留挂载点，控件经公共工厂创建（表单控件门禁）。
+    const reasoningModeHost = document.getElementById('ai-opt-reasoning-mode-host');
+    if (reasoningModeHost && !document.getElementById('ai-opt-reasoning-mode')) {
+        const {element} = createSelect({
+            id: 'ai-opt-reasoning-mode',
+            title: '推理模式',
+            className: 'mcfg-select',
+            attrs: {'aria-label': '推理模式'},
+            options: REASONING_MODES.map((mode: any) => ({value: mode.id, label: mode.label})),
+        });
+        reasoningModeHost.appendChild(element);
+    }
+    // 自定义 JSON 映射输入框：同样经工厂挂载（避免静态裸 textarea 越过控件门禁）。
+    const reasoningCustomHost = document.getElementById('ai-opt-reasoning-custom-host');
+    if (reasoningCustomHost && !document.getElementById('ai-opt-reasoning-custom')) {
+        const {element} = createTextarea({
+            id: 'ai-opt-reasoning-custom',
+            className: 'mcfg-input mcfg-textarea',
+            rows: 4,
+            placeholder: '{"levels":[{"id":"low","label":"低","body":{"reasoning_effort":"low"}}]}',
+            spellcheck: false,
+            autocomplete: 'off',
+        });
+        reasoningCustomHost.appendChild(element);
     }
     return {
         modelList: document.getElementById('ai-model-list'),
@@ -84,8 +110,13 @@ export function createAISettingsDomRefs() {
         rpm: document.getElementById('ai-opt-rpm'),
         note: document.getElementById('ai-opt-note'),
         contextHuman: document.getElementById('ai-opt-context-human'),
+        reasoningModeGroup: document.getElementById('ai-opt-reasoning-mode-group'),
+        reasoningMode: document.getElementById('ai-opt-reasoning-mode'),
         reasoningGroup: document.getElementById('ai-opt-reasoning-group'),
         reasoning: document.getElementById('ai-opt-reasoning'),
+        reasoningCustomGroup: document.getElementById('ai-opt-reasoning-custom-group'),
+        reasoningCustom: document.getElementById('ai-opt-reasoning-custom'),
+        reasoningCustomHint: document.getElementById('ai-opt-reasoning-custom-hint'),
         thinkingGroup: document.getElementById('ai-opt-thinking-group'),
         thinking: document.getElementById('ai-opt-thinking'),
         thinkingHint: document.getElementById('ai-opt-thinking-hint'),
@@ -151,6 +182,9 @@ export function createAISettingsDomRefs() {
         suggestNext: document.getElementById('ai-opt-suggest-next'),
         defaultScope: document.getElementById('ai-opt-default-scope'),
         defaultDesktop: document.getElementById('ai-opt-default-desktop'),
+        // 桌面控制未安装时的「去安装…」按钮容器：按钮由 createButton 工厂生成（UI 边界），
+        // 保留 data-open-app-page 交给 settings-ui 的点击委托。
+        defaultDesktopInstall: document.getElementById('ai-default-desktop-install'),
         logEnabled: document.getElementById('ai-opt-log-enabled'),
         worklog: document.getElementById('ai-opt-worklog'),
         appControl: document.getElementById('ai-opt-app-control'),

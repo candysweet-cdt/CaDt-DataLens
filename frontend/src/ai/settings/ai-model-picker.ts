@@ -4,11 +4,13 @@
 // 直接复用 ai-config-model.js 的纯函数（单一来源）。
 import {iconSvg} from '../../core/icons.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
-import {createInput, createSegmentedControl} from '../../core/ui/public.ts';
+import {createButton, createInput, createSegmentedControl} from '../../core/ui/public.ts';
 import type {AIAppConfig, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AISettingsModelEntry, AISettingsProfile, AIUsageSnapshotPort} from './ai-settings-shapes.ts';
-import {ctxLimitTiersFor, formatTokenAmount, normalizeCtxLimit, reasoningLevelInfo} from '../core/ai-config-model.ts';
+import {
+    ctxLimitTiersFor, effectiveContextWindow, formatTokenAmount, normalizeCtxLimit, reasoningLevelInfo,
+} from '../core/ai-config-model.ts';
 import {groupCurrentMemberId, effectiveModelsOf} from '../config/ai-account-groups.ts';
 import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
 import {formatUsageCompactText, usageTightSummary} from '../usage/ai-usage-quota.ts';
@@ -63,12 +65,16 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
 
     let modelPickerEl: HTMLElement | null = null;
     let quickBarControl: ReturnType<typeof createSegmentedControl> | null = null;
+    // 底部常驻「思考强度」分段控件（原上下文滑杆位置）
+    let effortBarControl: ReturnType<typeof createSegmentedControl> | null = null;
     // 浮层的弹层栈条目（页面级 body 浮层，popover 档）：Esc 与外点关闭都由栈处理
     let modelPickerStackHandle: { dispose: Function } | null = null;
 
     function closeModelPicker() {
         quickBarControl?.destroy();
         quickBarControl = null;
+        effortBarControl?.destroy();
+        effortBarControl = null;
         if (modelPickerStackHandle) {
             modelPickerStackHandle.dispose();
             modelPickerStackHandle = null;
@@ -191,21 +197,27 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                     note.className = 'ai-model-picker-note';
                     note.textContent = noteText;
                 }
-                // 思考等级徽标：每个模型条目自己的等级（分色见 --ai-lv-*），
-                // 点击在行下展开档位条直接改该模型 —— 弹层不关，可连续配置多个
+                // 思考强度徽标：静态显示每模型自己的等级（分色见 --ai-lv-*），
+                // 调整入口在弹层底部常驻分段控件。
                 const info = reasoningLevelInfo(account, entry);
-                const effort = document.createElement('button');
-                effort.type = 'button';
+                const effort = document.createElement('span');
                 effort.className = 'ai-model-picker-effort';
                 effort.dataset.tone = info.tone;
                 effort.textContent = info.label;
-                effort.addEventListener('click', (e: any) => {
-                    e.stopPropagation();
-                    toggleQuickBar(account, entry);
+                // 上下文胶囊：点击在行下展开分段选上下文上限（本次会话级）。
+                const baseWindow = entry.contextWindow || 128000;
+                const sessionLimit = isActive ? normalizeCtxLimit(currentSession() && currentSession()!.ctxLimit) : 0;
+                const win = createButton({
+                    appearance: 'plain',
+                    className: 'ai-model-picker-ctx',
+                    label: formatTokenAmount(sessionLimit > 0 ? effectiveContextWindow(baseWindow, sessionLimit) : baseWindow),
+                    tip: '选择本次会话的上下文上限',
+                    onClick: (e: any) => {
+                        e.stopPropagation();
+                        toggleContextQuickBar(account, entry);
+                    },
                 });
-                const win = document.createElement('span');
-                win.className = 'ai-model-picker-win';
-                win.textContent = formatTokenAmount(entry.contextWindow || 128000);
+                win.setAttribute('aria-label', '上下文上限');
                 const check = document.createElement('span');
                 check.className = 'ai-model-picker-check';
                 check.innerHTML = isActive ? iconSvg('check', 14) : '';
@@ -216,8 +228,11 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 });
                 flatItems.push(item);
                 container.appendChild(item);
-                // 档位条是 item 的兄弟节点（按钮不能嵌套），展开态单开
-                if (account.id + '|' + entry.id === expandedKey) container.appendChild(buildQuickBar(account, entry));
+                // 上下文档位条是 item 的兄弟节点（按钮不能嵌套），展开态单开
+                if (account.id + '|' + entry.id === expandedKey) {
+                    const bar = buildContextQuickBar(account, entry);
+                    if (bar) container.appendChild(bar);
+                }
             }
         }
 
@@ -393,31 +408,58 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             navIndex = -1;
         }
 
-        // 展开 / 收起某模型行下的思考等级档位条（同弹层内只开一个）
-        function toggleQuickBar(account: any, entry: any) {
+        // 上下文档位（本次会话上限）：比模型窗口小的固定档 + 末尾「默认」（value=0 用满窗口）。
+        function contextStepsFor(entry: any) {
+            const base = (entry && entry.contextWindow) || 128000;
+            const tiers = ctxLimitTiersFor(base).slice().sort((a: any, b: any) => a - b);
+            const steps = tiers.map((tier: any) => ({
+                value: String(tier),
+                label: formatTokenAmount(tier),
+            }));
+            if (steps.length) steps.push({value: '0', label: formatTokenAmount(base) + '·默认'});
+            return {base, steps};
+        }
+
+        // 展开 / 收起某模型行下的上下文档位条（同弹层内只开一个）
+        function toggleContextQuickBar(account: any, entry: any) {
             const key = account.id + '|' + entry.id;
-            expandedKey = expandedKey === key ? '' : key;
+            if (expandedKey === key) {
+                expandedKey = '';
+                renderList();
+                return;
+            }
+            const {steps} = contextStepsFor(entry);
+            if (!steps.length) {
+                flash((entry.model || '该模型') + '没有可选的上下文档位');
+                return;
+            }
+            expandedKey = key;
             renderList();
-            const bar = expandedKey ? listBox.querySelector('.ai-model-picker-quick') : null;
+            const bar = listBox.querySelector('.ai-model-picker-quick');
             if (bar && bar.scrollIntoView) bar.scrollIntoView({block: 'nearest'});
         }
 
-        // 思考等级档位条：选项与写回由模型选择器定义，通用组件只负责分段渲染。
-        function buildQuickBar(account: any, entry: any) {
-            const info = reasoningLevelInfo(account, entry);
+        // 上下文容量档位条：选项与写回由模型选择器定义，通用组件只负责分段渲染。
+        function buildContextQuickBar(account: any, entry: any) {
+            const {steps} = contextStepsFor(entry);
+            if (!steps.length) return null;
+            const session = currentSession();
+            const currentLimit = normalizeCtxLimit(session && session.ctxLimit);
+            const selected = currentLimit > 0 && steps.some((step: any) => step.value === String(currentLimit))
+                ? String(currentLimit)
+                : '0';
             const bar = document.createElement('div');
             bar.className = 'ai-model-picker-quick';
             const control = createSegmentedControl(
-                info.options.map(([value, label]) => ({value, label})),
+                steps,
                 {
-                    value: info.value,
-                    ariaLabel: '思考等级',
+                    value: selected,
+                    ariaLabel: '上下文上限',
                     size: 'sm',
                     block: true,
                     semantics: 'radio',
                     onChange: (value) => {
-                        setReasoningLevelFor(account, entry, value);
-                        flash('已更新 ' + (entry.model || '未命名模型') + ' 思考等级：' + reasoningLevelInfo(account, entry).label);
+                        applyCtxLimit(Number(value) || 0);
                         expandedKey = account.id + '|' + entry.id;
                         renderList();
                     },
@@ -436,59 +478,43 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             if (target && target.scrollIntoView) target.scrollIntoView({block: 'nearest'});
         }
 
-        // 本次会话上下文上限（会话级，不动模型条目）：档位只列 < 模型窗口的固定档
-        //（CTX_LIMIT_TIERS），模型窗口不大于最小档（如上限就 256K 的模型）时整行隐藏。
-        // 用滑动条代替一排按钮：从左到右窗口递增，最右 = 默认（用满模型窗口）。
-        // 默认停在最右（不设限），用户按需往左收窄；拖动即时生效并回写会话。
+        // 底部常驻「思考强度」分段（原上下文滑杆的位置）：改当前会话模型的思考档位。
+        // 未设置 / 空串 = 自动（不发送推理参数），由 reasoningLevelInfo 归一出选中值。
         function renderLimits() {
-            const session = currentSession();
-            const entry = entryOf(session);
-            const base = (entry && entry.contextWindow) || 128000;
-            const tiers = ctxLimitTiersFor(base);
+            effortBarControl?.destroy();
+            effortBarControl = null;
             limitRow.innerHTML = '';
-            if (!session || !entry || !tiers.length) {
+            const session = currentSession();
+            const ref = sessionModelRef(session);
+            const profile = ref.profile;
+            const entry = ref.entry;
+            if (!session || !entry || !profile) {
                 limitRow.style.display = 'none';
                 return;
             }
             limitRow.style.display = '';
-
-            // 档位从小到大排列，末尾追加「默认」（value=0，用满模型窗口）。
-            // 这样滑块最右 = 最大上下文，符合「默认划到最右」的直觉。
-            const steps = tiers.slice().sort((a: any, b: any) => a - b).map((tier: any) => ({
-                value: tier,
-                label: formatTokenAmount(tier) + ' 上下文',
-            }));
-            steps.push({value: 0, label: formatTokenAmount(base) + ' 上下文 · 默认'});
-
-            const wrap = document.createElement('div');
-            wrap.className = 'ai-ctx-slider';
-            const title = document.createElement('div');
-            title.className = 'ai-ctx-slider-title';
-            title.textContent = steps[steps.length - 1].label;
-            const range = createInput({
-                type: 'range',
-                className: 'ai-ctx-slider-range',
-                min: 0,
-                max: steps.length - 1,
-                step: 1,
-                value: steps.length - 1,
-                tabFillPlaceholder: false,
-            }).control;
-            // 当前会话已设上限时，滑块落在对应档位（找不到精确档就停最右的「默认」）。
-            const currentLimit = normalizeCtxLimit(session.ctxLimit);
-            const currentIdx = currentLimit > 0
-                ? steps.findIndex((step: any) => step.value === currentLimit)
-                : steps.length - 1;
-            range.value = String(currentIdx < 0 ? steps.length - 1 : currentIdx);
-
-            const apply = () => {
-                const step = steps[Number(range.value)] || steps[steps.length - 1];
-                title.textContent = step.label;
-                applyCtxLimit(step.value);
-            };
-            range.addEventListener('input', apply);
-            wrap.append(title, range);
-            limitRow.appendChild(wrap);
+            const info = reasoningLevelInfo(profile, entry);
+            const label = document.createElement('span');
+            label.className = 'ai-model-picker-limits-label';
+            label.textContent = '思考强度';
+            const control = createSegmentedControl(
+                info.options.map(([value, text]: any) => ({value, label: text})),
+                {
+                    value: info.value,
+                    ariaLabel: '思考强度',
+                    size: 'sm',
+                    block: true,
+                    semantics: 'radio',
+                    onChange: (value) => {
+                        setReasoningLevelFor(profile, entry, value);
+                        flash('已更新 ' + (entry.model || '未命名模型') + ' 思考强度：' + reasoningLevelInfo(profile, entry).label);
+                        renderList();
+                        renderLimits();
+                    },
+                },
+            );
+            limitRow.append(label, control.element);
+            effortBarControl = control;
         }
 
         search.addEventListener('input', () => {
