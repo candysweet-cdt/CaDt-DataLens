@@ -5,6 +5,9 @@ package notify
 import (
 	"context"
 	"encoding/xml"
+	"errors"
+	"image"
+	"image/png"
 	"io"
 	"os"
 	"strconv"
@@ -110,47 +113,62 @@ try {
 	}
 }
 
-const toastAppKeyPathForTest = `SOFTWARE\Classes\AppUserModelId\` + toastAppID
-
-// 守住「应用标识必须真的写进注册表」这件事：未登记的 AppID 上 Windows 返回成功但静默丢弃通知，
-// 这正是系统通知长期失效的根因，且没有任何运行时错误可以断言。
+// Use a unique, non-AUMID HKCU fixture. Never register an app, clean legacy keys,
+// or let a stale real-user IconUri influence the result of a unit test.
 func TestEnsureToastAppIDRegisters(t *testing.T) {
-	existing, existedErr := registry.OpenKey(registry.CURRENT_USER, toastAppKeyPathForTest, registry.QUERY_VALUE)
-	preExisting := existedErr == nil
-	if preExisting {
-		existing.Close()
-	}
-	if err := ensureToastAppID(Deps{}); err != nil {
-		t.Fatalf("ensureToastAppID(Deps{}) 失败：%v", err)
-	}
-	key, err := registry.OpenKey(registry.CURRENT_USER, toastAppKeyPathForTest, registry.QUERY_VALUE)
-	if err != nil {
-		t.Fatalf("登记后读不到键 %s：%v", toastAppKeyPathForTest, err)
-	}
-	defer key.Close()
-	name, _, err := key.GetStringValue("DisplayName")
-	if err != nil {
-		t.Fatalf("DisplayName 缺失：%v", err)
-	}
-	if name != toastDisplayName {
-		t.Fatalf("DisplayName = %q，期望 %q", name, toastDisplayName)
-	}
-	// IconUri 提供通知头部「应用名左边」的小图标，写成 exe 路径不生效，必须是真实图片文件。
-	// 测试二进制没有 rsrc 图标资源（渲染必然失败、不写 IconUri），所以只在存在时校验它指向的文件。
-	if uri, _, uriErr := key.GetStringValue("IconUri"); uriErr == nil {
-		if uri == "" {
-			t.Fatal("IconUri 存在但为空")
-		}
-		if _, statErr := os.Stat(uri); statErr != nil {
-			t.Fatalf("IconUri 指向的文件不可用：%s（%v）", uri, statErr)
-		}
-	}
-	// 测试自己建的键收尾删掉，别在开发机上留下痕迹（正式运行时启动会自动登记）。
-	if !preExisting {
-		key.Close()
-		if err := registry.DeleteKey(registry.CURRENT_USER, toastAppKeyPathForTest); err != nil {
-			t.Logf("清理测试键失败（不影响结论）：%v", err)
-		}
+	for _, iconAvailable := range []bool{false, true} {
+		t.Run(strconv.FormatBool(iconAvailable), func(t *testing.T) {
+			path := `SOFTWARE\CaDtDataLensNotifyFixture-` + strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+			key, existed, err := registry.CreateKey(registry.CURRENT_USER, path, registry.QUERY_VALUE)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if existed {
+				key.Close()
+				t.Fatal("test registry key unexpectedly exists")
+			}
+			t.Cleanup(func() {
+				key.Close()
+				if err := registry.DeleteKey(registry.CURRENT_USER, path); err != nil {
+					t.Error(err)
+				}
+			})
+			icon := ""
+			if iconAvailable {
+				f, err := os.CreateTemp(t.TempDir(), "notify-icon-*.png")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := png.Encode(f, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+					f.Close()
+					t.Fatal(err)
+				}
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
+				icon = f.Name()
+			}
+			if err := registerToastAt(path, icon); err != nil {
+				t.Fatal(err)
+			}
+			name, _, err := key.GetStringValue("DisplayName")
+			if err != nil || name != toastDisplayName {
+				t.Fatalf("DisplayName = %q, err=%v", name, err)
+			}
+			uri, _, err := key.GetStringValue("IconUri")
+			if !iconAvailable {
+				if !errors.Is(err, registry.ErrNotExist) {
+					t.Fatalf("empty icon must be absent: %q %v", uri, err)
+				}
+				return
+			}
+			if err != nil || uri != icon {
+				t.Fatalf("IconUri = %q, err=%v", uri, err)
+			}
+			if _, err := os.Stat(uri); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

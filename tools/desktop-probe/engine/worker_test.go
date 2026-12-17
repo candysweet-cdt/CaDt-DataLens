@@ -149,8 +149,9 @@ func TestWorkerClickWindowAndWaitCap(t *testing.T) {
 			if props["window"] == nil {
 				t.Fatal("Click 缺 window 参数")
 			}
-			if !strings.Contains(tool.Description, "window=") {
-				t.Fatal(tool.Description)
+			window, _ := props["window"].(map[string]any)["description"].(string)
+			if !strings.Contains(window, "win@") || !strings.Contains(window, "foreground") || !strings.Contains(window, "window-relative loc") {
+				t.Fatalf("Click window parameter must document both the foreground guard and relative location: %q", window)
 			}
 		case "WaitFor":
 			found[tool.Name] = true

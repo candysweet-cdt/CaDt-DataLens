@@ -177,7 +177,7 @@ func TestWriteBoundaryCheckVolumeRoot(t *testing.T) {
 		t.Fatalf("盘根下的路径应放行: %v", err)
 	}
 	// 卷外形态（UNC）不在盘根内
-	if _, err := new(FS).WriteBoundaryCheck(mustJSON(t, []string{vol}), `\server\share\x.txt`); err == nil {
+	if _, err := new(FS).WriteBoundaryCheck(mustJSON(t, []string{vol}), `\\127.0.0.1\datalens_nonexistent_test_share\x.txt`); err == nil {
 		t.Fatal("UNC 路径不应在盘根内")
 	}
 }

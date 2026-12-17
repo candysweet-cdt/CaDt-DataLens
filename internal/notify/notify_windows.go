@@ -126,8 +126,18 @@ func ensureToastAppID(deps Deps) error {
 	}
 	// 图标先渲染好：IconUri 指向的必须是真实存在的图片文件。
 	icon := toastIconPath(deps.IconID)
-	key, _, err := registry.CreateKey(registry.CURRENT_USER,
-		`SOFTWARE\Classes\AppUserModelId\`+toastAppID, registry.SET_VALUE)
+	if err := registerToastAt(`SOFTWARE\Classes\AppUserModelId\`+toastAppID, icon); err != nil {
+		return err
+	}
+	toastRegOK = true
+	cleanupLegacyToastAppIDs()
+	return nil
+}
+
+// Separate key registration from process-wide state and legacy cleanup. Tests can
+// exercise the real Windows registry API without touching the installed app's key.
+func registerToastAt(path, icon string) error {
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, path, registry.SET_VALUE)
 	if err != nil {
 		return fmt.Errorf("登记通知应用标识失败：%w", err)
 	}
@@ -139,8 +149,6 @@ func ensureToastAppID(deps Deps) error {
 	if icon != "" {
 		_ = key.SetStringValue("IconUri", icon)
 	}
-	toastRegOK = true
-	cleanupLegacyToastAppIDs()
 	return nil
 }
 
