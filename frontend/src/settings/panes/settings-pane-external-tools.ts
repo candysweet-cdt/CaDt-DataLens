@@ -49,6 +49,15 @@ type ExternalToolsDeps = {
 };
 // 预设目录的远端地址复用于 ai-external-tools.ts（设置页与 app_control 动作同一份默认值）。
 
+// 与插件中心的深链一致：首次打开由 mount 消费；已打开时直接定位。
+// 能力卡片随配置异步绘制，不依赖下一帧就能找到按钮。
+let pendingVoiceSection: 'caps' | 'mcp' | null = null;
+let locateVoiceSection: (() => void) | null = null;
+export function requestExternalVoiceConfig(section: 'caps' | 'mcp') {
+    pendingVoiceSection = section;
+    locateVoiceSection?.();
+}
+
 export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     const backend = (deps && deps.backend) || {};
     const flash = (deps && deps.flash) || (() => {});
@@ -97,6 +106,22 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         if (els.stats) els.stats.hidden = activeSec !== 'caps';
         for (const sec of els.sections) sec.hidden = sec.dataset.extcapSec !== activeSec;
     }
+    function revealVoiceConfig() {
+        if (!pendingVoiceSection || !pageScroller()) return;
+        activeSec = pendingVoiceSection;
+        applySec();
+        const target = activeSec === 'mcp' ? document.getElementById('ai-opt-mcp-add')
+            : els.list?.querySelector('[data-cap="asr"]')?.closest<HTMLElement>('.ap-cap-card, .extcap-tile');
+        if (!target && !errorText) return;
+        pendingVoiceSection = null;
+        if (!target) return;
+        requestAnimationFrame(() => {
+            if (!target.isConnected || !target.getClientRects().length) return;
+            target.scrollIntoView({block: 'center'});
+            target.classList.add('settings-hit');
+            setTimeout(() => target.classList.remove('settings-hit'), 1600);
+        });
+    }
     function bindTabs() {
         tabsControl?.destroy();
         tabsControl = null;
@@ -113,6 +138,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             value: activeSec,
             ariaLabel: '外部工具分区',
             onChange: (value) => {
+                pendingVoiceSection = null;
                 activeSec = value;
                 applySec();
             },
@@ -703,7 +729,11 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
                 itemSelector: '.extcap-backend',
                 handleSelector: '.extcap-backend-handle',
                 axis: 'y',
-                mode: 'shift',
+                // 行内含下拉 / 图标钮，高度随控件状态变化：用插入位占位框而不是让位平移，
+                // 并用 Pointer Capture 驱动（不走 HTML5 DnD，避免按钮 / 下拉抢手势与拖影错位）。
+                mode: 'slot',
+                pointer: true,
+                pointerPreview: true,
                 // 键盘排序：手柄是原生 button，可 Tab 聚焦；播报用后端名
                 keyboard: {
                     labelOf: (id: string) => {
@@ -809,15 +839,55 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     let presetCatalog: any = null;
     let bridges: Record<string, any> = {};
 
+    // 新建自定义接口：只建来源 + 最小桥骨架，具体 baseUrl / tools 由用户在编辑器里改。
+    function openAddBridgeModal() {
+        const body = document.createElement('div');
+        body.className = 'extcap-cfg-body';
+        const nameInput = createInput({placeholder: '接口名（字母数字下划线连字符，如 myapi）'});
+        body.append(advField('接口名（来源名与配置文件按它生成：bridge-<名字>）', nameInput.element));
+
+        let modal: any = null;
+        const cancel = button('取消', 'dlg-btn', () => modal && modal.close());
+        const createBtn = button('创建', 'dlg-btn primary', async () => {
+            const name = String(nameInput.control.value || '').trim();
+            if (!name) { flash('接口名不能为空', true); return; }
+            if (typeof backend.ToolsConfigAddBridge !== 'function') {
+                flash('当前后端版本不支持新建接口（请重新构建或更新应用）', true);
+                return;
+            }
+            try {
+                const result = await backend.ToolsConfigAddBridge(name);
+                modal && modal.close();
+                flash('已新增接口 ' + ((result && result.sourceId) || name) + '，改好 JSON 后保存并重连');
+                await load();
+                paint();
+            } catch (e: any) {
+                flash('新建接口失败：' + ((e && e.message) || e), true);
+            }
+        });
+        modal = openModal(
+            {id: 'extcap-bridge-new', mask: 'auto', cardClass: ['extcap-cfg-modal']},
+            {title: '新建自定义接口', icon: 'plus', body, footer: [cancel, createBtn]},
+        );
+    }
+
     // ---- 桥配置编辑器：JSON + 保存并重连 + env 密钥（dpapi 掩码）----
     function paintBridgeEditor() {
         if (!els.bridges) return;
         const entries = Object.entries(bridges || {});
+        const headCard = document.createElement('div');
+        headCard.className = 'set-card';
+        headCard.appendChild(fieldRow(
+            '自定义接口',
+            '每个接口 = 一份 HTTP 工具桥配置（bridge-<名称>.json）+ 一个工具来源，可建多个。',
+            button('新建接口', 'dlg-btn primary', () => openAddBridgeModal()),
+        ));
+        els.bridges.appendChild(headCard);
         if (!entries.length) {
             els.bridges.appendChild(renderEmptyState({
                 icon: 'tray',
                 title: '尚未配置 HTTP 工具桥',
-                hint: '在「能力与服务」用一键接入写入桥配置后，桥的 JSON 与密钥会出现在这里。',
+                hint: '点「新建接口」手写一份桥配置，或在「能力与服务」用一键接入写入预设桥。',
             }));
             return;
         }
@@ -985,7 +1055,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
                 activeSec = 'bridges';
                 applySec();
                 select.setValue(firstValue);
-                flash('在「自有接口」里粘贴厂商的连接配置即可（可参考已有桥的 JSON 形状）');
+                flash('在「自有接口」点「新建接口」，再粘贴厂商的连接配置即可（可参考已有桥的 JSON 形状）');
             },
         });
         const keyInput = createInput({placeholder: '密钥（可留空）', type: 'password', tabFillPlaceholder: false});
@@ -1664,6 +1734,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
     async function renderExternalToolsPane() {
         await Promise.all([load(), loadSamples(), loadDesktop()]);
         paint();
+        revealVoiceConfig();
     }
 
     // ---- 应用页面标签页装载（bridge-app-page-view.js 经 main.js 的 appPageMounters 调用）----
@@ -1684,6 +1755,8 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
         moveParkInto(root);
         bindTabs();
         ensureHead(root);
+        locateVoiceSection = revealVoiceConfig;
+        if (pendingVoiceSection) activeSec = pendingVoiceSection;
         applySec();
         renderExternalToolsPane().catch((e: any) => console.error('外部工具页面渲染失败', e));
         // MCP 服务器组（总开关 + 服务器列表）的渲染归 ai-panel 的 ai-mcp-settings。
@@ -1698,6 +1771,8 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             }
         }
         return () => {
+            locateVoiceSection = null;
+            pendingVoiceSection = null;
             tabsControl?.destroy();
             tabsControl = null;
             // 页头是 mount 时新建的、不属于停靠区：单独移除，避免残留到下次挂载。

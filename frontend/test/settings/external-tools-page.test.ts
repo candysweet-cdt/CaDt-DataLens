@@ -113,6 +113,17 @@ test('外部工具页现代化：页头保存反馈 + 能力有效性徽标 + �
         'renderToolsPanel 必须先移除旧 panel 节点再新建，否则每次叠加一组监听器');
 });
 
+test('自有接口：提供「新建接口」入口（可建多个桥，不再只能编辑预设生成的那一个）', () => {
+    assert.ok(/function openAddBridgeModal\(/.test(paneSrc),
+        '自有接口页必须有新建接口弹层（缺了 = 页面只能编辑已存在的桥）');
+    assert.ok(/backend\.ToolsConfigAddBridge\(/.test(paneSrc),
+        '新建接口必须调用后端 ToolsConfigAddBridge（写 bridge-<来源>.json + 建来源）');
+    assert.ok(/button\('新建接口'/.test(paneSrc),
+        '自有接口页必须有「新建接口」按钮');
+    assert.ok(/ToolsConfigAddBridge\(name: string\)/.test(read('src/types/backend.d.ts')),
+        'backend.d.ts 必须登记 ToolsConfigAddBridge 绑定类型');
+});
+
 test('settings-ui.js：不再渲染 external-tools 子页', () => {
     // 只查 selectSettingsPane 函数体：configureVoiceSource 里 openAppPageTab('external-tools')
     // 是打开「应用页面」的合法跳转，不是设置子页分支，不能当作残留误判。

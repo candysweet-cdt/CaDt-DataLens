@@ -1,4 +1,7 @@
 // 主程序的语音输入：录制、权限、会话草稿与生命周期独立于转写来源。
+import {createButton} from '../../core/ui/public.ts';
+import {createVoiceDialogs} from './voice-setup.ts';
+import type {VoiceSource} from '../../core/voice-source.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {VOICE_UPLOAD_ORIGIN_KEY} from '../../core/storage-keys.ts';
 import {drawWaveform, maxRecordingMs, monitorMicrophone, observeSilence, recordingDuration, sampleRms} from './voice-audio.ts';
@@ -13,7 +16,7 @@ type VoicePanel = {
     bridgeComposerExpandState(sessionId: string): {ok?: boolean} | null;
 };
 type VoicePreferences = {
-    enabled?: boolean; source?: 'offline' | 'mcp' | 'provider'; mcpTool?: string;
+    enabled?: boolean; source?: VoiceSource; mcpTool?: string;
     waveform?: boolean; chinesePunctuation?: boolean; holdToRecord?: boolean;
 };
 export type BuiltinVoiceDeps = {
@@ -31,8 +34,6 @@ type VoiceJob = {
     transcribeWav?: WavTranscriber; providerHost?: string; hasWaveform?: boolean; sessionChanged?: boolean;
     stopRecording?: () => void; stopMonitoring?: () => void;
 };
-type VoiceDialogAction = {heading: string; message: string; action: string; cancel: string};
-type VoiceSource = NonNullable<VoicePreferences['source']>;
 const voiceShortcut = 'Ctrl+Shift+Space';
 const micIcon = iconSvg('microphone', 16);
 const stopIcon = iconSvg('stop', 16);
@@ -69,24 +70,6 @@ function insertDraft(input: HTMLTextAreaElement, anchor: DraftAnchor, text: stri
     }
 }
 
-function requestVoiceAction(dialog: HTMLDialogElement, {heading, message, action, cancel}: VoiceDialogAction, signal: AbortSignal) {
-    if (signal.aborted) return Promise.resolve(false);
-    dialog.querySelector('h2')!.textContent = heading;
-    dialog.querySelector('p')!.textContent = message;
-    dialog.querySelector('[value="yes"]')!.textContent = action;
-    dialog.querySelector('[value="no"]')!.textContent = cancel;
-    dialog.returnValue = '';
-    return new Promise<boolean>(resolve => {
-        const abort = () => dialog.close('no');
-        signal.addEventListener('abort', abort, {once: true});
-        dialog.addEventListener('close', () => {
-            signal.removeEventListener('abort', abort);
-            resolve(!signal.aborted && dialog.returnValue === 'yes');
-        }, {once: true});
-        dialog.showModal();
-    });
-}
-
 function voiceConsent() {
     // 每个 WebView 配置只记最近同意的来源。设置切换至其他来源时重新确认。
     let cached = '';
@@ -108,50 +91,6 @@ function voiceConsent() {
             }
         },
     };
-}
-
-function createVoiceDialog() {
-    const dialog = document.createElement('dialog');
-    dialog.className = 'offline-voice-dialog';
-    dialog.setAttribute('aria-labelledby', 'offline-voice-dialog-title');
-    dialog.setAttribute('aria-describedby', 'offline-voice-dialog-message');
-    dialog.innerHTML = [
-        '<h2 id="offline-voice-dialog-title"></h2><p id="offline-voice-dialog-message"></p>',
-        '<form method="dialog"><button class="dlg-btn" value="no" autofocus></button>',
-        '<button class="dlg-btn primary" value="yes"></button></form>',
-    ].join('');
-    dialog.querySelector<HTMLButtonElement>('[value="yes"]')!.addEventListener('click', event => {
-        if (!event.isTrusted) event.preventDefault();
-    });
-    document.body.appendChild(dialog);
-    return dialog;
-}
-
-function createVoiceSetupDialog() {
-    const dialog = document.createElement('dialog');
-    dialog.id = 'ai-voice-setup';
-    dialog.className = 'offline-voice-dialog';
-    dialog.setAttribute('aria-labelledby', 'ai-voice-setup-title');
-    dialog.innerHTML = `
-        <h2 id="ai-voice-setup-title">选择语音转写方式</h2>
-        <form method="dialog" class="ai-voice-setup-actions">
-            <button class="dlg-btn" value="offline">下载插件</button>
-            <button class="dlg-btn" value="mcp">配置 MCP</button>
-            <button class="dlg-btn" value="provider">配置服务商</button>
-            <button class="dlg-btn ai-voice-setup-close" value="" autofocus>关闭</button>
-        </form>`;
-    document.body.appendChild(dialog);
-    return dialog;
-}
-
-function showVoiceSetup(dialog: HTMLDialogElement, configure: BuiltinVoiceDeps['configureSource']) {
-    if (dialog.open) return;
-    dialog.returnValue = '';
-    dialog.addEventListener('close', () => {
-        const source = dialog.returnValue;
-        if (source === 'offline' || source === 'mcp' || source === 'provider') configure(source);
-    }, {once: true});
-    dialog.showModal();
 }
 
 function handleRecording(stream: MediaStream, job: VoiceJob, handlers: {
@@ -185,30 +124,28 @@ function handleRecording(stream: MediaStream, job: VoiceJob, handlers: {
 }
 
 function createVoiceControls(button: HTMLButtonElement) {
-    const copy = document.createElement('button');
-    const settings = document.createElement('button');
+    const copy = createButton({label: '复制转写', className: 'ai-pill', appearance: 'plain'});
+    const settings = createButton({label: '打开麦克风设置', className: 'ai-pill', appearance: 'plain'});
     const wave = document.createElement('canvas');
     const duration = document.createElement('span');
-    button.type = copy.type = settings.type = 'button';
-    button.className = copy.className = settings.className = 'ai-pill';
+    button.type = 'button';
+    button.className = 'ai-pill';
     wave.id = 'ai-voice-waveform';
     wave.setAttribute('aria-hidden', 'true');
-    copy.textContent = '复制转写';
-    settings.textContent = '打开麦克风设置';
     duration.className = 'offline-voice-status';
     duration.id = 'ai-voice-duration';
     duration.dataset.tip = '已录音时长';
     duration.setAttribute('aria-hidden', 'true');
     button.before(copy, settings, duration, wave);
-    const dialog = createVoiceDialog();
-    const setupDialog = createVoiceSetupDialog();
-    return {button, copy, settings, wave, duration, dialog, setupDialog, dispose: () => {
-        for (const element of [copy, settings, duration, wave, dialog, setupDialog]) element.remove();
+    const dialog = createVoiceDialogs();
+    return {button, copy, settings, wave, duration, dialog, dispose: () => {
+        dialog.dispose();
+        for (const element of [copy, settings, duration, wave]) element.remove();
     }};
 }
 
 async function prepareTranscriber(job: VoiceJob, deps: BuiltinVoiceDeps,
-    dialog: HTMLDialogElement, consent: ReturnType<typeof voiceConsent>): Promise<WavTranscriber | null> {
+    dialog: ReturnType<typeof createVoiceDialogs>, consent: ReturnType<typeof voiceConsent>): Promise<WavTranscriber | null> {
     const {prefs, controller: {signal}} = job;
     if (prefs.source === 'mcp') {
         return prepareMcpRecording(prefs, deps.backend);
@@ -217,13 +154,8 @@ async function prepareTranscriber(job: VoiceJob, deps: BuiltinVoiceDeps,
         const provider = await prepareProviderRecording(deps.backend);
         signal.throwIfAborted();
         if (consent.get() !== provider.origin) {
-            const accepted = await requestVoiceAction(dialog, {
-                heading: '允许向服务商上传录音？',
-                message: `停录后会将整段音频发送到 ${provider.origin} 转写，可能产生服务费。本次同意将用于该服务商的后续录音。`,
-                action: '同意并录音',
-                cancel: '取消',
-            }, signal);
-            if (!accepted) return null;
+            const accepted = await dialog.confirmTransfer(provider.origin, signal);
+            if (!accepted || signal.aborted) return null;
             consent.remember(provider.origin);
         }
         job.providerHost = provider.host;
@@ -270,10 +202,10 @@ function renderVoiceControls(controls: ReturnType<typeof createVoiceControls>, a
     const label = phase ? {
         preparing: '正在准备语音引擎，点击取消',
         recording: active?.providerHost
-            ? `正在录音，停录后上传至 ${active.providerHost} 转写`
+            ? `正在录音，停录后发送至 ${active.providerHost} 转写`
             : '正在录音，停录后转写',
         transcribing: '正在转写，点击取消',
-    }[phase] : {mcp: 'MCP 语音输入', provider: '服务商语音输入，停录后上传音频', offline: '离线语音输入'}[prefs.source || 'offline'];
+    }[phase] : {mcp: 'MCP 语音输入', provider: '跟随外部工具，停录后发送录音转写', offline: '离线语音输入'}[prefs.source || 'offline'];
     button.innerHTML = recording ? stopIcon : phase ? busyIcons : micIcon;
     const keys = prefs.holdToRecord === true ? `${voiceShortcut} / 按住 Ctrl+Alt` : voiceShortcut;
     button.dataset.tip = phase ? label : `${label}（${keys}）`;
@@ -299,7 +231,7 @@ export function mountBuiltinVoiceInput(deps: BuiltinVoiceDeps) {
 function bindBuiltinVoiceInput(input: HTMLTextAreaElement, mic: HTMLButtonElement, deps: BuiltinVoiceDeps) {
     const panel = input.closest('#ai-panel');
     const controls = createVoiceControls(mic);
-    const {button, copy, settings, dialog, setupDialog} = controls;
+    const {button, copy, settings, dialog} = controls;
     const lifetime = new AbortController();
     const on = {signal: lifetime.signal};
     const consent = voiceConsent();
@@ -355,7 +287,7 @@ function bindBuiltinVoiceInput(input: HTMLTextAreaElement, mic: HTMLButtonElemen
         }
     }
 
-    const canUseVoice = () => !composing && !dialog.open && !setupDialog.open && !input.disabled && !input.readOnly
+    const canUseVoice = () => !composing && !dialog.open && !input.disabled && !input.readOnly
         && recordingPreferences().enabled !== false && deps.getPanel()?.isOpen() === true;
 
     async function start(hold = false) {
@@ -398,7 +330,7 @@ function bindBuiltinVoiceInput(input: HTMLTextAreaElement, mic: HTMLButtonElemen
             if (active !== job) return;
             if (error instanceof VoiceSetupRequired) {
                 end(job);
-                showVoiceSetup(setupDialog, deps.configureSource);
+                dialog.choose(deps.configureSource);
                 return;
             }
             const name = error instanceof Error ? error.name : '';

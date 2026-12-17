@@ -26,6 +26,7 @@ import {renderEditorShortcutsTable} from '../core/editor-keybindings.ts';
 import {SCROLL_STYLES} from '../core/scroll-styles.ts';
 import {keymap} from '../core/keymap.ts';
 import {mergeSettingsInto, stripPerWindowLayout} from './runtime/settings-sync.ts';
+import {requestExternalVoiceConfig} from './panes/settings-pane-external-tools.ts';
 import {createVoiceInputSettings} from './panes/voice-input-settings.ts';
 // 插件中心已迁为应用页面：openSettings('plugins', …) 的深链要先把目标段压进页面入口队列。
 // 只 import 模块级函数（不碰工厂），不构成循环依赖——该模块不 import settings-ui。
@@ -783,24 +784,24 @@ const voiceInput = createVoiceInputSettings({
     read: () => deps.settings.value.voiceInput,
     write: (prefs) => { deps.settings.value.voiceInput = prefs; persistSettingsLight(); },
     listMcpTools: () => deps.backend.MCPRecordingTools(),
-    openMarket: () => openSettings('plugins', 'offline-voice-input'),
+    openSource: openVoiceSource,
     refreshSelect: selMod.enhanceSelect,
 });
 
 function configureVoiceSource(source: Parameters<typeof voiceInput.selectSource>[0]) {
     voiceInput.selectSource(source);
+    openVoiceSource(source);
+}
+
+function openVoiceSource(source: Parameters<typeof voiceInput.selectSource>[0]) {
     if (source === 'offline') {
         openSettings('plugins', 'offline-voice-input');
         return;
     }
-    deps.host.openAppPageTab?.('external-tools');
-    if (source === 'mcp') {
-        // MCP 组在外部工具页的「MCP 服务器」分段里：先切到该分段，再滚到「添加服务器」。
-        requestAnimationFrame(() => {
-            document.querySelector<HTMLElement>('[data-extcap-tab="mcp"]')?.click();
-            document.getElementById('ai-opt-mcp-add')?.scrollIntoView({block: 'center'});
-        });
-    }
+    if (!deps.host.openAppPageTab) return;
+    requestExternalVoiceConfig(source === 'mcp' ? 'mcp' : 'caps');
+    deps.host.openAppPageTab('external-tools');
+    dlgMod.closeDialogs();
 }
 
 const searchDeps = Object.create(deps);

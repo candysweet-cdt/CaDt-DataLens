@@ -1,4 +1,4 @@
-// 录音转写适配器。离线引擎是可选能力，MCP 和服务商直接使用宿主绑定。
+// 录音转写适配器。离线引擎是可选能力，指定 MCP 与跟随外部工具均使用宿主的授权通道。
 import type {Backend} from '../../types/backend';
 import {externalBackendPublicName, externalSlotBackends, normalizeExternalToolsConfig} from '../tools/ai-external-tools.ts';
 import {encodeWav, hasRecordingSpeech, recordingToWav} from './voice-audio.ts';

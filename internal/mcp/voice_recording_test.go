@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -65,7 +66,13 @@ func TestTranscribeRecordingRemovesTemporaryWAV(t *testing.T) {
 		name   string
 		result CallResult
 		err    error
-	}{{"text", CallResult{Text: " 测试 "}, nil}, {"tool error", CallResult{IsError: true}, nil}, {"transport error", CallResult{}, errors.New("disconnected")}} {
+		want   string
+	}{
+		{"text", CallResult{Text: " 测试 "}, nil, "测试"},
+		{"json text", CallResult{Text: `{"ok":true,"text":"What's the problem?"}`}, nil, "What's the problem?"},
+		{"tool error", CallResult{IsError: true}, nil, ""},
+		{"transport error", CallResult{}, errors.New("disconnected"), ""},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var path string
 			text, err := transcribeRecording(wav, func(args json.RawMessage) (CallResult, error) {
@@ -83,11 +90,44 @@ func TestTranscribeRecordingRemovesTemporaryWAV(t *testing.T) {
 				return tc.result, tc.err
 			})
 			failed := tc.result.IsError || tc.err != nil
-			if (err != nil) != failed || (!failed && text != "测试") {
-				t.Fatalf("transcribeRecording = %q, %v", text, err)
+			if (err != nil) != failed || (!failed && text != tc.want) {
+				t.Fatalf("transcribeRecording = %q, %v, want %q", text, err, tc.want)
 			}
 			if _, e := os.Stat(path); !errors.Is(e, os.ErrNotExist) {
 				t.Fatalf("录音临时文件未清理: %v", e)
+			}
+		})
+	}
+}
+
+func TestTranscriptionText(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		raw     string
+		want    string
+		wantErr string
+	}{
+		{"plain", "测试转写", "测试转写", ""},
+		{"json compact", `{"ok":true,"text":"What's the problem?"}`, "What's the problem?", ""},
+		{"json spaced", `{"ok": true, "text": "你好啊。 "}`, "你好啊。", ""},
+		{"json no ok", `{"text":"仅有文本"}`, "仅有文本", ""},
+		{"json transcript key", `{"transcript":"英文转写"}`, "英文转写", ""},
+		{"json empty text", `{"ok":true,"text":""}`, "", ""},
+		{"json failure", `{"ok":false,"error":"quota exceeded"}`, "", "quota exceeded"},
+		{"concatenated objects", "{\"ok\":true,\"text\":\"第一段\"}\n{\"ok\": true, \"text\": \"第二段\"}", "第一段\n第二段", ""},
+		{"json without text", `{"segments":[{"start":0}]}`, `{"segments":[{"start":0}]}`, ""},
+		{"broken json", `{not json`, `{not json`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := transcriptionText(tc.raw)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("transcriptionText = %q, %v, want error containing %q", got, err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("transcriptionText = %q, %v, want %q", got, err, tc.want)
 			}
 		})
 	}

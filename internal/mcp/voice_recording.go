@@ -112,5 +112,68 @@ func transcribeRecording(wav []byte, call func(json.RawMessage) (CallResult, err
 	if result.IsError {
 		return "", errors.New("MCP 转写工具返回错误，请在外部工具页检查所选服务器")
 	}
-	return strings.TrimSpace(result.Text), nil
+	return transcriptionText(result.Text)
+}
+
+// transcriptionText 提取 MCP 转写工具返回的正文：不少工具把结果包成 JSON
+// （如 {"ok":true,"text":"…"}，MCP 多段 content 还可能按行拼成多个对象），
+// 原样交给输入框会露出 JSON 原文。非 JSON 文本原样返回；ok:false 视为工具失败。
+func transcriptionText(raw string) (string, error) {
+	text := strings.TrimSpace(raw)
+	if !strings.HasPrefix(text, "{") {
+		return text, nil
+	}
+	decoder := json.NewDecoder(strings.NewReader(text))
+	parts := make([]string, 0, 1)
+	found := false
+	for decoder.More() {
+		var object map[string]json.RawMessage
+		if decoder.Decode(&object) != nil {
+			return text, nil
+		}
+		part, ok, err := transcriptionFromObject(object)
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			found = true
+			if part != "" {
+				parts = append(parts, part)
+			}
+		}
+	}
+	if !found {
+		return text, nil
+	}
+	return strings.Join(parts, "\n"), nil
+}
+
+func transcriptionFromObject(object map[string]json.RawMessage) (string, bool, error) {
+	if raw, ok := object["ok"]; ok {
+		var success bool
+		if json.Unmarshal(raw, &success) == nil && !success {
+			return "", true, errors.New(transcriptionFailureText(object))
+		}
+	}
+	for _, key := range []string{"text", "transcription", "transcript"} {
+		if raw, ok := object[key]; ok {
+			var value string
+			if json.Unmarshal(raw, &value) == nil {
+				return strings.TrimSpace(value), true, nil
+			}
+		}
+	}
+	return "", false, nil
+}
+
+func transcriptionFailureText(object map[string]json.RawMessage) string {
+	for _, key := range []string{"error", "message", "text"} {
+		if raw, ok := object[key]; ok {
+			var value string
+			if json.Unmarshal(raw, &value) == nil && strings.TrimSpace(value) != "" {
+				return "MCP 转写工具返回失败：" + strings.TrimSpace(value)
+			}
+		}
+	}
+	return "MCP 转写工具返回失败，请在外部工具页检查所选服务器"
 }
