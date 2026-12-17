@@ -8,6 +8,7 @@ package engine
 //	label=n           最新一张带编号截图上的编号
 //	ref=e…            Observe 行引用，取中心，执行前复查身份
 //	image_loc=[x,y]   在模型看到的那张截图上指的点，由执行器换算缩放与原点
+//	relative_loc     仅内置 Worker；[0..999,0..999] 对应 shot_ref 指定的窗图
 //
 // 模型把引用截成一串数字当作 label 传进来时，只要能唯一对回一个引用，就按引用处理。
 
@@ -15,6 +16,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type located struct {
@@ -26,9 +28,23 @@ type located struct {
 	frame  *targetFrame
 }
 
-var pointKeys = []string{"loc", "label", "ref", "image_loc"}
+var pointKeys = []string{"loc", "label", "ref", "image_loc", "relative_loc"}
 
 func (s *probeServer) locate(args map[string]any) (located, bool, error) {
+	if wantsRelativePoint(args) {
+		if !workerActive.Load() {
+			return located{}, false, fmt.Errorf("relative_loc 仅支持内置桌面控制")
+		}
+		token, p, err := relativePointArgs(args)
+		if err != nil {
+			return located{}, false, err
+		}
+		shot, point, err := s.shots.relativePoint(token, s.ownerKey(), p, time.Now())
+		if err != nil {
+			return located{}, false, err
+		}
+		return s.atImagePoint(shot, point)
+	}
 	given := 0
 	for _, key := range pointKeys {
 		if args[key] != nil {
@@ -77,6 +93,9 @@ func (s *probeServer) byLabel(args map[string]any) (located, bool, error) {
 	}
 	ref, err := s.checkedLabel(number)
 	if err == nil {
+		if err := s.labels.frame.checkActivity(workerInput.Load()); err != nil {
+			return located{}, false, err
+		}
 		x, y := ref.node.Rect.Center()
 		return located{x: x, y: y, kind: "label", target: &ref, frame: &s.labels.frame}, true, nil
 	}
@@ -104,6 +123,9 @@ func (s *probeServer) byRef(key, via string) (located, bool, error) {
 	if err := ref.check(c); err != nil {
 		return located{}, false, err
 	}
+	if err := s.refs.frame.checkActivity(workerInput.Load()); err != nil {
+		return located{}, false, err
+	}
 	x, y := ref.node.Rect.Center()
 	return located{x: x, y: y, kind: "ref", target: &ref, via: via, frame: &s.refs.frame}, true, nil
 }
@@ -129,6 +151,10 @@ func (s *probeServer) byImage(args map[string]any) (located, bool, error) {
 	if err != nil {
 		return located{}, false, err
 	}
+	return s.atImagePoint(shot, p)
+}
+
+func (s *probeServer) atImagePoint(shot shotGeometry, p screenPoint) (located, bool, error) {
 	at := located{x: p.x, y: p.y, kind: "image", shot: shot.id}
 	if workerActive.Load() {
 		ref, err := s.imageTarget(shot.frame, p)
@@ -154,7 +180,7 @@ func prepareWindowClick(name string, args map[string]any, selectors ...func(stri
 		return 0, nil
 	}
 	scoped := strings.HasPrefix(pattern, windowIDPrefix)
-	for _, key := range []string{"label", "ref", "image_loc"} {
+	for _, key := range pointKeys[1:] {
 		if args[key] != nil {
 			if scoped {
 				w, err := lookup(pattern)
@@ -166,7 +192,7 @@ func prepareWindowClick(name string, args map[string]any, selectors ...func(stri
 				}
 				return 0, nil // view/ref still verify foreground and identity before input
 			}
-			return 0, fmt.Errorf("标题形式的 window 只能与 loc=[x,y] 一起用；label/ref/image_loc 可与 win@... 一起核对窗口，或省略 window")
+			return 0, fmt.Errorf("标题形式的 window 只能与 loc=[x,y] 一起用；label/ref/image_loc/relative_loc 可与 win@... 一起核对窗口，或省略 window")
 		}
 	}
 	x, y, ok, err := pointArg(args, "loc")

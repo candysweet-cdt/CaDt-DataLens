@@ -98,7 +98,7 @@ func normalizeArgs(name string, args map[string]any) {
 	// 坐标拆成 x、y 两个数：合成 loc。
 	if args["loc"] == nil {
 		other := false
-		for _, key := range []string{"label", "ref", "image_loc", "from_loc"} {
+		for _, key := range []string{"label", "ref", "image_loc", "relative_loc", "from_loc"} {
 			if args[key] != nil {
 				other = true
 			}

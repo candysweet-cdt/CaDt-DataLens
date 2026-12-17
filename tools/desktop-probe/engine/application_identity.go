@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"desktopprobe/apppolicy"
@@ -29,6 +30,7 @@ type appTarget struct {
 	hwnd                   uintptr
 	pid                    uint32
 	created                windows.Filetime
+	hosted                 hostedWindow
 }
 
 func localImage(path string) (appTarget, error) {
@@ -94,36 +96,47 @@ func processPackage(h windows.Handle) (string, error) {
 // 可以伪造的 AUMID。找不到唯一打包子进程、或该进程没有包身份时一律拒绝。
 type uwpChildScan struct {
 	host, child uint32
+	core        uintptr
 	conflict    bool
 }
+
+func (s *uwpChildScan) record(hwnd uintptr, pid uint32) bool {
+	if s.core != 0 || pid == 0 || pid == s.host {
+		s.conflict = true
+		return false
+	}
+	s.core, s.child = hwnd, pid
+	return true
+}
+
+var uwpChildProbeMu sync.Mutex
 
 var uwpChildProbe uwpChildScan
 
 var uwpChildProbeCallback = windows.NewCallback(func(ch, _ uintptr) uintptr {
-	if nativeClass(ch) != "windows.ui.core.corewindow" {
-		return 1
-	}
-	p := windowPID(ch)
-	if p == 0 || p == uwpChildProbe.host {
-		return 1
-	}
-	if uwpChildProbe.child != 0 && uwpChildProbe.child != p {
-		uwpChildProbe.conflict = true
+	if nativeClass(ch) == coreWindowClass && !uwpChildProbe.record(ch, windowPID(ch)) {
 		return 0
 	}
-	uwpChildProbe.child = p
 	return 1
 })
 
 // MCP 请求串行处理，EnumChildWindows 在调用线程同步回调（同 native_buttons.go 的约定）。
-func uwpHostedApp(hwnd uintptr, hostPID uint32, hostCreated windows.Filetime) (appTarget, error) {
+func findHostedCore(hwnd uintptr, hostPID uint32) uwpChildScan {
+	uwpChildProbeMu.Lock()
+	defer uwpChildProbeMu.Unlock()
 	uwpChildProbe = uwpChildScan{host: hostPID}
 	probeEnumChildren.Call(hwnd, uwpChildProbeCallback, 0)
-	childPID, conflict := uwpChildProbe.child, uwpChildProbe.conflict
+	found := uwpChildProbe
 	uwpChildProbe = uwpChildScan{}
-	if conflict || childPID == 0 {
-		return appTarget{}, errUnknownApp
+	return found
+}
+
+func uwpHostedApp(hwnd uintptr, hostPID uint32, hostCreated windows.Filetime) (appTarget, error) {
+	found := findHostedCore(hwnd, hostPID)
+	if found.conflict || found.core == 0 {
+		return appTarget{}, errors.New("无法核验宿主窗口的唯一应用包，未执行。请确认目标应用窗口后重新观察")
 	}
+	childPID := found.child
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, childPID)
 	if err != nil {
 		return appTarget{}, errUnknownApp
@@ -148,8 +161,10 @@ func uwpHostedApp(hwnd uintptr, hostPID uint32, hostCreated windows.Filetime) (a
 		return appTarget{}, errChangedApp
 	}
 	a.id = id
-	// stamp 串上子进程 PID 与创建时间：同一宿主窗口若改由同包的新进程承载，verify 会因 stamp 变化拒绝旧引用。
-	a.stamp = fmt.Sprintf("%s/%d/%d", a.stamp, childPID, created.Nanoseconds())
+	a.hosted = hostedWindow{core: found.core, pid: childPID, created: created}
+	if !a.hosted.belongsTo(hwnd) || findHostedCore(hwnd, hostPID) != found {
+		return appTarget{}, errHostedChanged
+	}
 	a.hwnd, a.pid, a.created = hwnd, hostPID, hostCreated
 	return a, nil
 }
@@ -171,6 +186,11 @@ func windowApp(hwnd uintptr) (appTarget, error) {
 	}
 	exe := windows.UTF16ToString(path[:n])
 	if strings.EqualFold(filepath.Base(exe), "ApplicationFrameHost.exe") {
+		dir, dirErr := windows.GetSystemDirectory()
+		img, imageErr := localImage(exe)
+		if dirErr != nil || imageErr != nil || !strings.EqualFold(filepath.Join(dir, "ApplicationFrameHost.exe"), img.id) {
+			return appTarget{}, errUnknownApp
+		}
 		var hostCreated, exit, k, u windows.Filetime
 		if windows.GetProcessTimes(h, &hostCreated, &exit, &k, &u) != nil || windowPID(hwnd) != pid {
 			return appTarget{}, errChangedApp

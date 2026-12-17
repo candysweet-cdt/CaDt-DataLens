@@ -284,7 +284,7 @@ func (s *probeServer) observe(args map[string]any, bound *windowInfo) callResult
 				if frame.current(s.ownerKey()) != nil || !at.IsZero() {
 					s.refs.refs = nil
 				} else {
-					if s.refs.frame.events != nil && (s.refs.frame.epoch != frame.epoch || s.refs.frame.owner != frame.owner) {
+					if s.refs.frame.events != nil && (s.refs.frame.epoch != frame.epoch || s.refs.frame.owner != frame.owner || s.refs.frame.activity != frame.activity || s.refs.frame.dpi != frame.dpi) {
 						s.refs.refs = nil
 					}
 					s.refs.frame = frame

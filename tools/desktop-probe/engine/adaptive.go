@@ -62,12 +62,12 @@ func (s *probeServer) emptyVision(w windowInfo, out callResult) callResult {
 	if err != nil || e != nil || now != w || foregroundWindow() != w.HWND {
 		return errResult("视觉回退失败或窗口变化")
 	}
-	s.shots.add(int32(img.Bounds().Dx()), int32(img.Bounds().Dy()), origin.Left, origin.Top, w.HWND, stamp)
+	shot := s.shots.add(int32(img.Bounds().Dx()), int32(img.Bounds().Dy()), origin.Left, origin.Top, w.HWND, stamp)
 	data, err := pngBytes(img)
 	if err != nil {
 		return errResult(err.Error())
 	}
-	out.Content = append(out.Content, pngContent(data))
+	out.Content = append(out.Content, contentItem{Type: "text", Text: "window image" + shot.note()}, pngContent(data))
 	return out
 }
 

@@ -17,9 +17,15 @@ func extendDesktopSchema(t *toolDef, p map[string]any) {
 		p["ref"] = strProp("Observe row reference (e…): targets its center.")
 	}
 	if t.Name == "Click" || t.Name == "Type" {
-		p["image_loc"] = arrayProp("Point [x,y] on the latest screenshot as you see it. Scaling and origin are handled for you.", "integer")
-		p["image_size"] = arrayProp("[width,height] of that image as delivered to you. Omit when unchanged.", "integer")
-		p["shot"] = intProp("Screenshot ID (default latest); accepted only while the same view and foreground still match.")
+		p["image_loc"] = arrayProp("Point on the model-visible screenshot.", "integer")
+		p["image_size"] = arrayProp("Model-visible image [width,height].", "integer")
+		p["shot"] = intProp("For image_loc: shot number; defaults to latest.")
+		p["relative_loc"] = map[string]any{
+			"type": "array", "minItems": 2, "maxItems": 2,
+			"items":       map[string]any{"type": "integer", "minimum": 0, "maximum": 999},
+			"description": "[x,y] on the exact window image; requires shot_ref.",
+		}
+		p["shot_ref"] = strProp("Fresh shot_ref from that window image; only with relative_loc.")
 	}
 	switch t.Name {
 	case "App":

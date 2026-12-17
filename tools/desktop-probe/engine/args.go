@@ -64,6 +64,9 @@ func (s *probeServer) multiPoints(args map[string]any) ([]screenPoint, batchGuar
 		return nil, nil, nil
 	}
 
+	if err := s.guardLabelBatch(); err != nil {
+		return nil, nil, err
+	}
 	points := make([]screenPoint, 0, len(rawLabels))
 	refs := make([]targetRef, len(rawLabels))
 	for i, item := range rawLabels {
@@ -116,6 +119,9 @@ func (s *probeServer) multiEditEntries(args map[string]any) ([]editPoint, batchG
 		return nil, nil, nil
 	}
 
+	if err := s.guardLabelBatch(); err != nil {
+		return nil, nil, err
+	}
 	entries := make([]editPoint, 0, len(rawLabels))
 	refs := make([]targetRef, len(rawLabels))
 	for i, item := range rawLabels {

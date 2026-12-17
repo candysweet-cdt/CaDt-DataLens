@@ -4,6 +4,10 @@ import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 
 const prefix = 'mcp__windows__';
 const scenarios = [
+    {match: /计算器|calculator/i, needs: ['Batch','Observe'],
+        title: '计算器：观察确认同窗控件后，确定的按键用一批', tool: 'Batch', args: {window:'^计算器$', actions: [
+            {action:'invoke', query:'一'}, {action:'invoke', query:'加'}, {action:'invoke', query:'二'}, {action:'invoke', query:'等于'},
+        ], after:'changes'}},
     {match: /日志|详情|明细|表格|记录|表单列表|table|detail|logs?\b/i, needs: ['Batch','Observe','Click','WaitFor','Scrape'],
         title: '查详情，先确认目标行与按钮唯一', tool: 'Batch', args: {window:'错误日志 - Google Chrome', actions: [
             {action:'bind', query:'查看详情', as:'$detail'}, {action:'click', ref:'$detail'},
@@ -56,14 +60,14 @@ export function desktopGuidance(profile: ReturnType<typeof desktopTaskProfile>, 
         has('Find') && '名称明确用 Find(exact=true,action=click)，多个匹配先 list 核对。',
         has('Observe') && [...allowed].some(n => ['Find','Click','Type','Act'].includes(n)) && 'Observe 行的 e… 引用直接传 ref=，它不是截图编号 label。',
         has('Click','Screenshot') && '按截图指点位用 Click(image_loc=[x,y], image_size=[宽,高])，坐标按你收到的那张图量，不要用结果第一行的原始尺寸自己换算；回执里的「→ 控件」是实际落点上的元素。',
-        has('Click') && '同一个落点只传 label/ref/image_loc/loc 之一；已有 win@… 可以另外核对前台，旧标题与按图坐标不能并传。',
+        has('Click') && (has('Screenshot') || has('Snapshot') || has('Observe')) && '窗图响应若有 shot_ref，可用 Click(relative_loc=[x,y],shot_ref=该值)，0 到 999 对应图的两端。只用当前目标的最新窗图，不和其他点位混传；更优先用 ref 或编号。检测到新活动就重新观察，不重放已发送操作。',
         has('Type') && (secretOnly
             ? '输入用 Type(query)，回执里的「→ 控件」是实际落进的输入框。密码只走凭据：请用户在「桌面控制」页面点「安全提供凭据」，随后用 Type(secret=引用) 写入，不要用 text 明文传密码（loc / 坐标也一样），也不要让用户把密码发到对话里。'
             : '输入用 Type(query)，回执里的「→ 控件」是实际落进的输入框。密码框可用 protected=序号 定位后直接输入。'),
         has('WaitFor') && '用 WaitFor 等条件，避免固定等待；超时最多 30 秒；Chromium/CEF/WebView 窗口的 ui_stable 只能按约 600ms 无变化降级判定，网页类优先 document_ready 或 text_exists。',
         has('WaitFor','Observe') && [...allowed].some(n => ['Find','Click','Type','App','Act'].includes(n)) && '动作带 after 等待并取反馈，勿重复观察。',
         has('Verify') && '用 Verify 复核状态。',
-        has('Batch') && '同窗、步骤确定才用 Batch（最多8步），需判断或切窗时分开，失败检查已执行步骤。',
+        has('Batch') && 'Observe 确认同一前台窗口及唯一控件后，若接下来 2–8 步均已确定且无新审批，优先用一次串行 Batch；按钮优先 invoke（ref 或完整名称 query），不要逐个 Act。需看中间结果再选择、切窗或新审批时分开，重新观察再继续；失败即停，核对收据，不重放已发出的步骤。',
         has('Scrape') && '网页正文用 Scrape(use_dom=true)。',
         has('Screenshot') && '无障碍信息不足再用 Screenshot。',
     ];

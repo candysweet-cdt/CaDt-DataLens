@@ -132,9 +132,9 @@ test('桌面控制默认值：配置关闭或未安装都为 false，两者齐�
     assert.equal(both.data.build('x').desktopEnabled, true);
 });
 
-test('桌面控制默认值：配置缺省时为开（computer use 默认开启），显式关闭才落 false', () => {
-    assert.equal(normalizeAIConfig({}).defaultDesktopControl, true, '未存过设置时默认开启');
-    assert.equal(normalizeAIConfig({defaultDesktopControl: false}).defaultDesktopControl, false, '显式关闭必须保留');
+test('桌面控制默认值：会话级默认关（应用级开关默认开，但新会话仍需用户显式开启或申请）', () => {
+    assert.equal(normalizeAIConfig({}).defaultDesktopControl, false, '未存过设置时会话级默认关');
+    assert.equal(normalizeAIConfig({defaultDesktopControl: true}).defaultDesktopControl, true, '显式开启必须保留');
 });
 
 test('分组归一：trim 后落值，纯空白归未分组', () => {

@@ -943,7 +943,7 @@ func (s *probeServer) toolClick(args map[string]any) callResult {
 		return errResult(err.Error())
 	}
 	if !ok {
-		return errResult("需要 loc=[x,y]、label、ref 或 image_loc")
+		return errResult("需要 loc、label、ref、image_loc 或 relative_loc")
 	}
 	if guard := s.guardTarget(at); guard != nil {
 		return *guard

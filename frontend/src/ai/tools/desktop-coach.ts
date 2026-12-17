@@ -63,7 +63,7 @@ export function createDesktopCoach(web: boolean) {
         // 形态只记「这次在做什么」，当场由参数判出标记，参数本身不进窗口。
         const tag = tool === 'Shortcut' && String(input?.shortcut || '').replace(/\s+/g, '').toLowerCase() === 'ctrl+l'
             ? 'address' : tool === 'Type' && /^https?:\/\//i.test(String(input?.text || '')) ? 'url'
-                : (tool === 'Click' || tool === 'Type') && Array.isArray(input?.image_loc) ? 'image-point' : '';
+                : (tool === 'Click' || tool === 'Type') && (Array.isArray(input?.image_loc) || Array.isArray(input?.relative_loc)) ? 'image-point' : '';
         recent.push({tool, failed, code, tag});
         if (recent.length > windowSize) recent.shift();
         const count = (pred: (mark: Mark) => boolean) => recent.filter(pred).length;

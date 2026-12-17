@@ -203,12 +203,12 @@ func (s *probeServer) collectAfter(p afterPlan, r callResult, start time.Time) c
 		if e != nil {
 			return note(e.Error())
 		}
-		s.shots.add(int32(img.Bounds().Dx()), int32(img.Bounds().Dy()), origin.Left, origin.Top, w.HWND, stamp)
+		shot := s.shots.add(int32(img.Bounds().Dx()), int32(img.Bounds().Dy()), origin.Left, origin.Top, w.HWND, stamp)
 		data, e := pngBytes(img)
 		if e != nil {
 			return note(e.Error())
 		}
-		obs = callResult{Content: []contentItem{pngContent(data)}}
+		obs = callResult{Content: []contentItem{{Type: "text", Text: "window image" + shot.note()}, pngContent(data)}}
 	case "changes":
 		obs = s.observeBound(now, "auto")
 		if !obs.IsError {

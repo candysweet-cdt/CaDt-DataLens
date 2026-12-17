@@ -29,6 +29,19 @@ func validatePoints(points []screenPoint) error {
 
 type batchGuard func(int, bool) error
 
+// Check once before any batch input so the worker's own actions cannot make
+// following entries fail the observation-activity check.
+func (s *probeServer) guardLabelBatch() error {
+	if lease := workerInput.Load(); lease != nil {
+		frame := s.labels.frame
+		if err := frame.current(s.ownerKey()); err != nil {
+			return err
+		}
+		return frame.checkActivity(lease)
+	}
+	return nil
+}
+
 func (s *probeServer) batchCheck(refs []targetRef) batchGuard {
 	return func(i int, focus bool) error {
 		c, err := s.client()

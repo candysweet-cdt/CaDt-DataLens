@@ -42,6 +42,8 @@ test('打开网址的示例走 App(mode=navigate)；指引写明回执、引用�
     assert.match(guide, /\[state=… code=… sent=…\]/);
     assert.match(guide, /直接传 ref=/);
     assert.match(guide, /image_loc=\[x,y\], image_size=\[宽,高\]/);
+    assert.match(guide, /relative_loc=\[x,y\],shot_ref=该值/);
+    assert.match(guide, /检测到新活动就重新观察，不重放已发送操作/);
     assert.match(guide, /「安全提供凭据」/);
     // 实机反馈回写：回执的 verified 含义、不要拿原始尺寸换算、密码不走 loc / 坐标明文
     assert.match(guide, /verified 表示你要求的后置条件已确认/);
@@ -220,4 +222,19 @@ test('window-title churn and screenshot point loop prefer a verified scoped targ
     assert.match(cycle(prefix+'Click', {}, {
         text:'connection closed\n[state=result_unknown code=focus_mismatch sent=true]', isError:true,
     }, '', all), /禁止重发/);
+});
+
+test('计算器只在有 Batch 和 Observe 时给出串行示例，并保留重新观察与审批边界', () => {
+    const profile = desktopTaskProfile('用计算器计算 123+456');
+    const guide = desktopGuidance(profile, [prefix+'Batch', prefix+'Observe', prefix+'Act']);
+    assert.match(guide, /优先用一次串行 Batch；按钮优先 invoke/);
+    assert.match(guide, /切窗或新审批时分开，重新观察再继续/);
+    assert.match(guide, /失败即停，核对收据，不重放已发出的步骤/);
+    const example = guide.split('\n').find(line => line.includes(prefix+'Batch '));
+    assert.ok(example);
+    const batch = JSON.parse(example.slice(example.indexOf('{')));
+    assert.deepEqual(batch.actions.map(a => [a.action, a.query]), [
+        ['invoke','一'], ['invoke','加'], ['invoke','二'], ['invoke','等于'],
+    ]);
+    assert.doesNotMatch(desktopGuidance(profile, [prefix+'Observe']), /计算器：|串行 Batch/);
 });

@@ -882,7 +882,7 @@ const DESKTOP_FAILURE_ADVICE: Record<string, readonly string[]> = {
         '已有窗口引用时先 App(mode=focus, window=win@…)（若可用），再重新观察；不要靠试点切换焦点。',
         '输入用 Type(query=输入框名称) 让执行器先点进输入框并核对焦点；',
     ],
-    target_changed: ['目标在点击前变了：重新观察后再定位，不要沿用旧的坐标与引用。'],
+    target_changed: ['目标窗口、界面或上次观察后的输入状态变了：先只读重新观察，不沿用旧坐标、截图引用或控件引用。已发送的步骤不要重放。'],
     window_missing: [
         '目标窗口不存在或已关闭：用 App(mode=ensure, name=…) 打开，或 ListWindows 核对标题；',
         '页面标题会变：ListWindows 获取或刷新 win@… 引用并重新观察，旧页面的目标不能复用；',

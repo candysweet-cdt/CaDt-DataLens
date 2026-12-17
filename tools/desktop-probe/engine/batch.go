@@ -142,6 +142,19 @@ func runBatch(steps []batchStep, run func(batchStep) batchResult) callResult {
 	return textResult(string(data))
 }
 
+func batchWindowCurrent(current, bound windowInfo, foreground uintptr) bool {
+	return sameWindow(current, bound) && foreground == bound.HWND
+}
+
+func batchUsesObservations(steps []batchStep) bool {
+	for _, step := range steps {
+		if step.guard != "" || (step.ref != "" && !strings.HasPrefix(step.ref, "$")) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *probeServer) toolBatch(args map[string]any) callResult {
 	steps, err := parseBatch(args)
 	if err != nil {
@@ -170,6 +183,13 @@ func (s *probeServer) toolBatch(args map[string]any) callResult {
 			return errResult(fmt.Sprintf("步骤 %d 引用无效或类型不匹配，未执行", i+1))
 		}
 	}
+	// Check the observation once at admission, not between our own steps.
+	// Subsequent steps keep the existing per-input lease and live checks.
+	if batchUsesObservations(steps) {
+		if err := s.refs.frame.checkActivity(workerInput.Load()); err != nil {
+			return errResult(err.Error())
+		}
+	}
 	c, err := s.client()
 	if err != nil {
 		return errResult(err.Error())
@@ -188,8 +208,11 @@ func (s *probeServer) toolBatch(args map[string]any) callResult {
 	result := runBatch(steps, func(step batchStep) batchResult {
 		step.input = stamp
 		current, err := inspectWindow(win.HWND)
-		if err != nil || !sameWindow(current, win) || foregroundWindow() != win.HWND || time.Now().After(deadline) {
+		if err != nil || !batchWindowCurrent(current, win, foregroundWindow()) || time.Now().After(deadline) {
 			return stoppedWindow(win)
+		}
+		if lease := workerInput.Load(); lease != nil && lease.app != nil && lease.app.hosted.core != 0 && lease.app.verify(win.HWND) != nil {
+			return batchResult{State: "not_sent", Code: "target_changed", Detail: errHostedChanged.Error()}
 		}
 		if current != win && step.ref == "" {
 			return stoppedWindow(win)

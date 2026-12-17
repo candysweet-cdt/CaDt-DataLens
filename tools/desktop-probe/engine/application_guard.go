@@ -40,6 +40,7 @@ type appPermit struct {
 	appTarget
 	rules          apppolicy.Rules
 	bindForeground bool
+	hostedEpoch    hostedEpoch
 }
 
 // The dispatch loop is single-threaded; the UIA worker may check a lease.
@@ -310,6 +311,9 @@ func (p *appPermit) verify(hwnd uintptr) error {
 	if err != nil || !strings.EqualFold(p.id, a.id) || (p.hwnd != 0 && p.appTarget != a) || a.deniedByAlias(p.rules) {
 		return errChangedApp
 	}
+	if p.hostedEpoch.events != nil && !p.hostedEpoch.matches(hwnd, p.hosted.core) {
+		return errHostedChanged
+	}
 	// A newly opened window may belong to a different process. Bind it only
 	// after matching the actual executable/package, before the first input.
 	if p.hwnd == 0 {
@@ -340,6 +344,9 @@ func (p *appPermit) recheckInput(hwnd uintptr) error {
 	defer windows.CloseHandle(h)
 	if windows.GetProcessTimes(h, &created, &exit, &k, &u) != nil || created != p.created {
 		return errChangedApp
+	}
+	if p.hosted.core != 0 && (!p.hostedEpoch.matches(hwnd, p.hosted.core) || !p.hosted.belongsTo(hwnd) || !p.hosted.sameProcess()) {
+		return errHostedChanged
 	}
 	return nil
 }

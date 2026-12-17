@@ -173,6 +173,14 @@ func workerMutation(name string, args map[string]any) bool {
 }
 
 func workerLimits(name string, args map[string]any) error {
+	if wantsRelativePoint(args) {
+		if (name != "Click" && name != "Type") || !workerActive.Load() {
+			return fmt.Errorf("relative_loc 和 shot_ref 仅支持内置 Click 或 Type")
+		}
+		if _, _, err := relativePointArgs(args); err != nil {
+			return err
+		}
+	}
 	for key, maxVal := range map[string]int{"clicks": 3, "wheel_times": 100, "max_nodes": 5000, "depth": 64} {
 		if _, ok := args[key]; !ok {
 			continue
@@ -279,6 +287,9 @@ func (s *probeServer) guardedCall(name string, args map[string]any) callResult {
 	lease := &inputLease{foreground: foregroundWindow(), pid: scopePID}
 	if permit != nil && name != "App" {
 		if err := permit.verify(lease.foreground); err != nil {
+			return appBlocked(err.Error())
+		}
+		if err := permit.bindHostedLifetime(&s.changes); err != nil {
 			return appBlocked(err.Error())
 		}
 		lease.app = permit

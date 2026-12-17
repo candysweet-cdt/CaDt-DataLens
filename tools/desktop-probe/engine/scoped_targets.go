@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"sort"
@@ -18,12 +19,58 @@ type targetFrame struct {
 	created  time.Time
 	identity windowIdentity
 	closed   uint64
+	activity targetActivity
+	dpi      uint32
+}
+
+// Private, coarse Windows-session input marker. Sample only at observation
+// and guarded reuse; never collect content or attribute it to a window/person.
+type targetActivity struct {
+	stamp uint32
+	known bool
+}
+
+var procTopWindowDPI = user32.NewProc("GetDpiForWindow")
+
+func windowDPI(hwnd uintptr) uint32 {
+	if procTopWindowDPI.Find() != nil {
+		return 0
+	}
+	value, _, _ := procTopWindowDPI.Call(hwnd)
+	return uint32(value)
+}
+
+var errTargetActivity = errors.New("目标变化：上次观察后系统输入状态变化或无法确认，来源未知。请对当前窗口重新 Observe 或取新截图；不要重放已发送的动作")
+
+func (a targetActivity) check(current uint32, err error) error {
+	if !a.known || err != nil || current != a.stamp {
+		return errTargetActivity
+	}
+	return nil
+}
+
+// Worker owns an authorized foreground lease here. Do not sample on read-only
+// use, for the legacy probe, or while looking at a different target.
+func (f targetFrame) checkActivity(lease *inputLease) error {
+	if f.events == nil || lease == nil {
+		return nil
+	}
+	if f.window.HWND != lease.foreground || f.window.HWND != foregroundWindow() {
+		return errTargetActivity
+	}
+	return f.activity.check(inputStamp())
 }
 
 func (s *probeServer) frame(w windowInfo) targetFrame {
 	id, _ := identifyWindow(w)
-	return targetFrame{events: &s.changes, window: w, owner: s.ownerKey(), epoch: s.changes.epoch(w.HWND), created: time.Now(),
+	f := targetFrame{events: &s.changes, window: w, owner: s.ownerKey(), epoch: s.changes.epoch(w.HWND), created: time.Now(),
 		identity: id, closed: s.changes.destroyed(w.HWND)}
+	if id.hwnd != 0 && w.HWND == foregroundWindow() {
+		stamp, err := inputStamp()
+		f.activity = targetActivity{stamp, err == nil}
+		f.dpi = windowDPI(w.HWND)
+	}
+	return f
 }
 
 func (f targetFrame) current(owner string) error {
@@ -37,6 +84,9 @@ func (f targetFrame) current(owner string) error {
 	current, err := inspectWindow(f.window.HWND)
 	if err != nil || current != f.window {
 		return fmt.Errorf("目标引用已过期或窗口已变化；重新观察")
+	}
+	if f.dpi != 0 && windowDPI(f.window.HWND) != f.dpi {
+		return fmt.Errorf("目标变化：窗口缩放已变化，请重新观察")
 	}
 	id, ok := identifyWindow(current)
 	if !ok || id != f.identity {
@@ -197,6 +247,9 @@ func (s *probeServer) imageTarget(frame targetFrame, p screenPoint) (targetRef, 
 		return targetRef{}, fmt.Errorf("截图没有可安全复核的前台身份；重新取得带编号快照")
 	}
 	if err := frame.current(s.ownerKey()); err != nil {
+		return targetRef{}, err
+	}
+	if err := frame.checkActivity(workerInput.Load()); err != nil {
 		return targetRef{}, err
 	}
 	h, _, _ := procWindowFromPoint.Call(pointArgs(p.x, p.y)...)

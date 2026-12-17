@@ -7,6 +7,7 @@ package engine
 // image_loc + image_size 把这一步交给执行器。
 
 import (
+	"crypto/rand"
 	"errors"
 	"strconv"
 	"time"
@@ -16,6 +17,7 @@ const shotMemory = 4
 
 type shotGeometry struct {
 	id        int
+	ref       string // bounded window capture only; not the legacy numerical shot selector
 	w, h      int32
 	left, top int32
 	window    uintptr
@@ -33,6 +35,10 @@ func (b *shotBook) add(w, h, left, top int32, window uintptr, stamps ...targetFr
 	g := shotGeometry{id: b.next, w: w, h: h, left: left, top: top, window: window, at: time.Now()}
 	if len(stamps) != 0 {
 		g.frame = stamps[0]
+		if w > 0 && h > 0 && window != 0 && g.frame.window.HWND == window && g.frame.owner != "" &&
+			g.frame.events != nil && g.frame.activity.known && g.frame.dpi != 0 {
+			g.ref = "s" + rand.Text()
+		}
 	}
 	b.items = append(b.items, g)
 	if len(b.items) > shotMemory {
@@ -98,5 +104,9 @@ func imagePointToScreen(shot shotGeometry, p screenPoint, view [2]int32) (screen
 
 // note 是给模型看的换算说明，拼在截图说明后面。
 func (g shotGeometry) note() string {
-	return " shot=" + strconv.Itoa(g.id)
+	note := " shot=" + strconv.Itoa(g.id)
+	if g.ref != "" {
+		note += " shot_ref=" + g.ref
+	}
+	return note
 }

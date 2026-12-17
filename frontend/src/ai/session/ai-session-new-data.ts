@@ -107,7 +107,7 @@ export function createAISessionNewData(deps: AISessionNewDataDeps): AISessionNew
             // 会话自定义分组（工作区内归类）：空 = 未分组
             group: normalizeSessionGroup(groupOverride),
             planMode: false,
-            // 新会话的桌面控制默认值（设置 → AI → 权限 → 新会话）：默认开启（用户显式关闭后为关），且要求桌面服务器已安装。
+            // 新会话的桌面控制默认值（设置 → AI → 权限 → 新会话）：默认关；只有用户在设置里开启且桌面服务器已安装时才置真。
             // AI 仍要 windows_control_mode 才动手。无工作区会话是只读会话：桌面控制一律从关开始（用户仍可自己点亮「桌面」）。
             desktopEnabled: !noWorkspace && config.defaultDesktopControl === true && deps.desktopInstalled() > 0,
             round: 0,

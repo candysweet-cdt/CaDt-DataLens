@@ -209,8 +209,16 @@ func checkPointerTarget(x, y int32) error {
 		if root == 0 {
 			return fmt.Errorf("坐标不在授权的前台窗口内，请重新观察")
 		}
-		if l.app != nil && (root != l.app.hwnd || windowPID(h) != l.app.pid) {
-			return errChangedApp
+		if l.app != nil {
+			if err := l.app.checkPointerWindow(root, h); err != nil {
+				return err
+			}
+			// Identity verification can take time; do not let the mouse land
+			// on a window that replaced or covered the target in the meantime.
+			again, _, _ := procWindowFromPoint.Call(pointArgs(x, y)...)
+			if again != h {
+				return errPointerChanged
+			}
 		}
 		if root == l.foreground || (l.pid != 0 && windowPID(root) == l.pid) {
 			return nil

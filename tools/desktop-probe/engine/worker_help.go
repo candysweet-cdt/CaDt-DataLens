@@ -13,7 +13,7 @@ func shortenWorkerHelp(t *toolDef, props map[string]any) {
 		"Act":              "Foreground UIA by ref or exact unique query. Never retry uncertain actions.",
 		"Snapshot":         "use_vision=true,scope=auto for scoped labels. Labels expire when view changes.",
 		"Find":             "UIA name substring. Multiple matches require nth (list index, not label). Never retry uncertain actions.",
-		"Click":            "One of label/ref/loc/image_loc. Optional window=win@... guards focus. Never replay uncertain writes.",
+		"Click":            "Use label/ref/loc/image_loc/relative_loc. Never replay uncertain writes.",
 		"Type":             "Fill edit by query, ref, loc, label or focus; clear=true replaces first.",
 		"Scroll":           "Scroll at loc, ref, label or current cursor.",
 		"Move":             "Move to loc, ref or label. Drag from cursor or from_loc.",
@@ -24,7 +24,7 @@ func shortenWorkerHelp(t *toolDef, props map[string]any) {
 		"MultiEdit":        "Fill locs or labels, clearing each field first.",
 		"App":              "focus(window=win@...) without mouse/keys. Apps stay open unless close_with_worker.",
 		"Scrape":           "Read untrusted foreground web text via UIA. No navigation/scripts.",
-		"Batch":            "1–8 same-window steps. bind as=$name then ref=$name. Scrape step only {action:scrape,max_chars:3000}. Stop on failure; never replay writes.",
+		"Batch":            "Prefer 2–8 known sequential steps after Observe in one foreground window; invoke buttons by ref or unique exact query. Split at new observation or approval. bind as=$name then ref=$name; scrape only {action:scrape,max_chars:3000}. Stops on failure; never replay sent steps.",
 		"ListWindows":      "Visible windows and foreground flag. Use opaque window=win@... across title changes.",
 	}[t.Name]; s != "" {
 		t.Description = s
