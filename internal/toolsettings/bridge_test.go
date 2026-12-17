@@ -81,6 +81,73 @@ func TestAddPreset(t *testing.T) {
 	}
 }
 
+func TestAddBridgeCreatesSourceAndFile(t *testing.T) {
+	root := t.TempDir()
+	s := newService(t, root)
+	out, err := s.ToolsConfigAddBridge("myapi")
+	if err != nil {
+		t.Fatalf("新增接口失败：%v", err)
+	}
+	if out["sourceId"] != "bridge-myapi" {
+		t.Fatalf("来源 id 应为 bridge-myapi：%+v", out)
+	}
+	bridgePath := filepath.Join(root, "bridge-myapi.json")
+	if _, err := os.Stat(bridgePath); err != nil {
+		t.Fatalf("桥文件未写入：%v", err)
+	}
+	cfg, err := toolconfig.Read(filepath.Join(root, "tools.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, ok := cfg.Sources["bridge-myapi"]
+	if !ok || src.Transport != toolconfig.TransportStdio {
+		t.Fatalf("来源未写入：%+v", cfg.Sources)
+	}
+	if len(src.Args) < 3 || src.Args[0] != "mcp-bridge" || src.Args[2] != bridgePath {
+		t.Fatalf("来源参数未指向桥文件：%+v", src.Args)
+	}
+	if len(src.EnabledTools) == 0 || src.EnabledTools[0] != "ping" {
+		t.Fatalf("enabledTools 应来自模板桥：%+v", src.EnabledTools)
+	}
+	// 同名再建走后缀，且各写各的文件（不能互相覆盖）。
+	out2, err := s.ToolsConfigAddBridge("myapi")
+	if err != nil {
+		t.Fatalf("同名再建失败：%v", err)
+	}
+	if out2["sourceId"] != "bridge-myapi-2" {
+		t.Fatalf("第二次来源名应加后缀：%+v", out2)
+	}
+	if _, err := os.Stat(filepath.Join(root, "bridge-myapi-2.json")); err != nil {
+		t.Fatalf("第二次桥文件未写入：%v", err)
+	}
+	if _, err := s.ToolsConfigAddBridge("bad name!"); err == nil {
+		t.Fatal("非法接口名必须拒绝")
+	}
+}
+
+func TestAddPresetDuplicateKeepsSeparateBridgeFiles(t *testing.T) {
+	root := t.TempDir()
+	s := newService(t, root)
+	first, err := s.ToolsConfigAddPreset("candysweet-gateway", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.ToolsConfigAddPreset("candysweet-gateway", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id1, _ := first["sourceId"].(string)
+	id2, _ := second["sourceId"].(string)
+	if id1 == id2 || id2 == "" {
+		t.Fatalf("重复接入应生成不同来源名：%q / %q", id1, id2)
+	}
+	for _, id := range []string{id1, id2} {
+		if _, err := os.Stat(filepath.Join(root, id+".json")); err != nil {
+			t.Fatalf("来源 %s 的桥文件缺失（不应共用同一个文件）：%v", id, err)
+		}
+	}
+}
+
 func TestSaveBridgeValidatesAndSyncsTools(t *testing.T) {
 	root := t.TempDir()
 	s := newService(t, root)

@@ -5,6 +5,7 @@
 package toolsettings
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -19,6 +20,85 @@ import (
 )
 
 var envKeyRule = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// bridgeNameRule 新建自定义接口时的名字：只允许字母数字下划线连字符，避免拼出怪文件名。
+var bridgeNameRule = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+
+// bridgeTemplate 新接口的初始 JSON：最小但能通过 mcpbridge.ParseConfig 的骨架，
+// 保存前用户随手改 baseUrl / tools 即可。
+func bridgeTemplate(name string) ([]byte, error) {
+	doc := map[string]any{
+		"name":    name,
+		"baseUrl": "https://api.example.com/v1",
+		"auth":    map[string]string{"type": "bearer", "env": "BRIDGE_API_KEY"},
+		"tools": map[string]any{
+			"ping": map[string]any{
+				"path":    "/ping",
+				"method":  "POST",
+				"request": "json",
+				"body":    map[string]any{"echo": "{{text}}"},
+				"result":  map[string]string{"text": "text"},
+			},
+		},
+	}
+	return json.MarshalIndent(doc, "", "  ")
+}
+
+// ToolsConfigAddBridge 新建一个自定义 HTTP 工具桥：写 bridge-<sourceID>.json + 建 stdio 来源。
+// 「自有接口」页此前只能编辑预设一键接入生成的桥，没有新增入口（页面看起来只能写一个）。
+func (s *Service) ToolsConfigAddBridge(name string) (map[string]interface{}, error) {
+	clean := strings.TrimSpace(name)
+	if !bridgeNameRule.MatchString(clean) {
+		return nil, errors.New("接口名只能用字母数字下划线连字符，最长 32")
+	}
+	root, err := s.root()
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(root, "tools.json")
+	toolsWriteMu.Lock()
+	defer toolsWriteMu.Unlock()
+	cfg, _, err := s.readToolsConfigLocked(path)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Sources == nil {
+		cfg.Sources = map[string]toolconfig.Source{}
+	}
+	sourceID := uniqueSourceID(cfg.Sources, "bridge-"+clean)
+	bridgePath := filepath.Join(root, sourceID+".json")
+	raw, err := bridgeTemplate(clean)
+	if err != nil {
+		return nil, err
+	}
+	bridgeCfg, err := mcpbridge.ParseConfig(raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeFilePrivate(bridgePath, raw); err != nil {
+		return nil, err
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("无法定位程序路径：%w", err)
+	}
+	cfg.Sources[sourceID] = toolconfig.Source{
+		Transport:    toolconfig.TransportStdio,
+		Command:      executable,
+		Args:         []string{"mcp-bridge", "--config", bridgePath},
+		Env:          map[string]string{"BRIDGE_API_KEY": ""},
+		EnabledTools: bridgeCfg.ToolNames(),
+		Notes:        "HTTP 工具桥（自定义）",
+	}
+	if err := toolconfig.Write(path, cfg); err != nil {
+		return nil, err
+	}
+	return map[string]interface{}{
+		"config":     cfg,
+		"sourceId":   sourceID,
+		"bridgePath": bridgePath,
+	}, nil
+}
 
 // envRefID 为某个来源的某个 env 键生成稳定的 dpapi 引用 id（配置里只出现引用）。
 func envRefID(sourceID, envKey string) string {
@@ -160,10 +240,6 @@ func (s *Service) ToolsConfigAddPreset(presetID, apiKey string, slots []string) 
 	if err != nil {
 		return nil, err
 	}
-	bridgePath := filepath.Join(root, "bridge-"+preset.ID+".json")
-	if err := writeFilePrivate(bridgePath, raw); err != nil {
-		return nil, err
-	}
 	path := filepath.Join(root, "tools.json")
 	toolsWriteMu.Lock()
 	defer toolsWriteMu.Unlock()
@@ -171,7 +247,13 @@ func (s *Service) ToolsConfigAddPreset(presetID, apiKey string, slots []string) 
 	if err != nil {
 		return nil, err
 	}
+	// 同一平台重复接入时来源名会加 -2/-3 后缀：桥文件必须跟着来源名走，
+	// 否则两个来源指向同一个 bridge-<preset>.json，编辑一个等于改另一个。
 	sourceID := uniqueSourceID(cfg.Sources, "bridge-"+preset.ID)
+	bridgePath := filepath.Join(root, sourceID+".json")
+	if err := writeFilePrivate(bridgePath, raw); err != nil {
+		return nil, err
+	}
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("无法定位程序路径：%w", err)

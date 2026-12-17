@@ -3852,6 +3852,28 @@ const mockBackend: any = {
         window.__mockToolConfigV2 = Object.assign({}, base, {config: cfg, migrated: true});
         return {sourceId: sourceID, config: cfg, keyRef: apiKey ? 'dpapi:mock' : ''};
     },
+    // 自定义接口：与 Go ToolsConfigAddBridge 同构（建 stdio 来源 + bridge-<id>.json 骨架）。
+    async ToolsConfigAddBridge(name: string) {
+        const base = await this.ToolsConfigGetV2();
+        const cfg: any = Object.assign({}, base.config);
+        const sourceID = 'bridge-' + name;
+        const bridgePath = sourceID + '.json';
+        cfg.sources = Object.assign({}, cfg.sources || {}, {
+            [sourceID]: {
+                transport: 'stdio', command: 'datalens.exe', args: ['mcp-bridge', '--config', bridgePath],
+                env: {BRIDGE_API_KEY: ''}, enabledTools: ['ping'],
+            },
+        });
+        const bridges = Object.assign({}, (base as any).bridges || {}, {
+            [sourceID]: {
+                path: bridgePath,
+                content: JSON.stringify({baseUrl: 'https://api.example.com/v1', auth: {type: 'bearer', env: 'BRIDGE_API_KEY'}, tools: {ping: {path: '/ping', method: 'POST', request: 'json', result: {text: 'text'}}}}, null, 2),
+                tools: ['ping'],
+            },
+        });
+        window.__mockToolConfigV2 = Object.assign({}, base, {config: cfg, bridges, migrated: true});
+        return {sourceId: sourceID, bridgePath, config: cfg};
+    },
     // 预设目录：dev 无网络，缓存走 window 内存镜像，形状照 presetcatalog.Blob / presetCatalogMeta。
     async ToolsPresetCatalogCached() {
         const base = await this.ToolsConfigGetV2();

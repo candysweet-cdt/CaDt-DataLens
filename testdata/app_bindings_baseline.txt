@@ -485,6 +485,7 @@ TermRead
 TermResize
 TermShells
 TermWrite
+ToolsConfigAddBridge
 ToolsConfigAddPreset
 ToolsConfigClearSourceEnvSecret
 ToolsConfigClearSourceToken
