@@ -263,7 +263,7 @@ export type ChatDomain = {
     copyMessage: (message: any) => void;
     showAIMessageContextMenu: (event: any) => void;
     /** B14 统计行 / 上下文弹层。 */
-    renderStats: () => void;
+    renderStats: (estimate?: {percent: number}) => void;
     renderCtxPopover: (refreshSystem?: boolean) => Promise<void>;
     /** B14 思考链（折叠态 / 思考体 / 过程区思考块）。 */
     aiThinkKey: (message: any, index: number, session?: any) => string;
@@ -858,7 +858,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         node.classList.toggle('hidden', !text);
     }
 
-    function renderStats(): void {
+    function renderStats(estimate?: {percent: number}): void {
         const session = ports.currentSession();
         const show = !!(session && ((session.messages && session.messages.length) || (session.archived && session.archived.length)));
         // 空会话时统计行为空（下面整行隐藏）：同一块位置改画作用域行（本地 · 工作区 · 分支）。
@@ -881,7 +881,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         const tokenVisible = totals.total > 0 || totals.prompt > 0 || totals.completion > 0;
         if (el.statsTokenBtn) el.statsTokenBtn.classList.toggle('hidden', !tokenVisible);
         if (el.statsSep) el.statsSep.classList.toggle('hidden', !tokenVisible);
-        const {percent} = ports.ui.context.estimateCurrentTokens();
+        const {percent} = estimate ?? ports.ui.context.estimateCurrentTokens();
         const pct = Math.max(0, Math.round(percent * 100));
         if (el.statsCtxPct) el.statsCtxPct.textContent = pct + '%';
         if (el.ctxRing) el.ctxRing.style.setProperty('--ctx-pct', String(Math.min(100, pct)));

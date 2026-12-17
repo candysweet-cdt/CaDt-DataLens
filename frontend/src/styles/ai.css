@@ -256,7 +256,9 @@ body.console-only .dbg-head select { --wails-draggable: no-drag; }
 
 /* ===== AI 助手面板 ===== */
 #ai-panel {
-    --ai-chat-font: var(--fs-14);
+    /* 兜底档：设置里的 aiChatFont 由 ai-settings-display 写到面板内联样式，这里只在
+       面板还没应用设置时（首帧）生效。2026-12-17 默认 14 → 15（--fs-15 是 15px 档）。 */
+    --ai-chat-font: var(--fs-15);
     position: relative;
     z-index: var(--ai-z-panel);
     display: flex;
@@ -3297,7 +3299,7 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
 .ai-settings-input:focus { border-color: var(--accent); }
 .ai-settings-key { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
 .ai-settings-key .ai-settings-input { flex: 1 1 260px; }
-#ai-opt-log-path { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; word-break: break-all; }
+/* 日志目录：路径与打开按钮收进通用目录条（.plc-dir / .plc-dir-path / .plc-dir-open，定义在 settings.css） */
 #ai-opt-mcp-samples-list.hidden { display: none; }
 /* 「测试连接」按钮在 .mcfg-control 的 column flex 里默认被拉满整列宽度，收成内容宽度 */
 #ai-opt-test { align-self: flex-start; }
@@ -3551,7 +3553,7 @@ html:is([data-theme="light"], [data-theme="dark"]) .ai-input::placeholder { colo
     background: var(--bg);
     color: var(--text);
     font: inherit;
-    font-size: var(--ai-chat-font, var(--fs-14));
+    font-size: var(--ai-chat-font, var(--fs-15));
     line-height: 1.6;
     resize: none;
     overflow-y: auto;
@@ -3981,7 +3983,7 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
 .ai-tool-chain-quote.ai-step-hide-thinking .ai-agent-view-body .ai-agv-think { display: none; }
 .ai-tool-chain-quote .ai-agent-view-body { gap: 0; }
 .ai-tool-chain-quote .ai-agent-view-body > :not(.ai-agv-tool,.ai-agv-think) { margin-block: 5px; }
-.ai-quote-summary, .ai-step-quote-only, .ai-quote-think-label { display: none; }
+.ai-quote-summary, .ai-step-quote-only, .ai-quote-think-label, .ai-think-ticker { display: none; }
 .ai-tool-chain-quote .ai-step-card-only,
 .ai-tool-chain-quote .ai-think.ai-step-waiting,
 .ai-tool-chain-quote .ai-think.thinking .ai-think-body:empty,
@@ -3990,6 +3992,31 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
 .ai-tool-chain-quote .ai-step-quote-only,
 .ai-tool-chain-quote .ai-think.ai-step-answered .ai-quote-think-label { display: block; }
 .ai-tool-chain-quote .ai-think.ai-step-answered .ai-think-head { color: var(--muted); }
+/* 引用块流式思考：整张卡只占一行，思考文本在行内跑马灯右滚（只滚最新一截，点击行才展开全文）。
+   收起（默认）时显示跑马灯，用户点开看正文后让位给正文。 */
+.ai-tool-chain-quote .ai-think.thinking:not(.ai-step-answered) .ai-think-ticker { display: block; }
+.ai-tool-chain-quote .ai-think.thinking:not(.ai-step-answered):not(.collapsed) .ai-think-ticker { display: none; }
+.ai-think-ticker {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+}
+.ai-think-ticker-track {
+    display: inline-flex;
+    width: max-content;
+    animation: ai-think-ticker-run 20s linear infinite;
+}
+.ai-think-ticker-seg { flex: none; padding-inline-end: 3em; }
+@keyframes ai-think-ticker-run {
+    from { transform: translateX(-50%); }
+    to { transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .ai-think-ticker-track { animation: none; transform: translateX(0); }
+}
 .ai-tool-chain-quote .ai-process-head {
     max-width: 100%;
     min-height: 26px;
@@ -4015,7 +4042,13 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     border: 0;
     background: none;
 }
-.ai-tool-chain-quote .ai-msg.assistant:not(.ai-chain > .assistant) > .ai-think,
+/* 折叠体外的最终回答思考（流式时答案上方的「正在思考…」）不属于步骤链，不画独立竖线——
+   否则折叠体下面会多出第三截竖线，看起来像引用块断了。 */
+.ai-tool-chain-quote .ai-msg.assistant:not(.ai-chain > .assistant) > .ai-think {
+    padding: 0;
+    margin: 0 0 0 9px;
+    border: 0;
+}
 .ai-tool-chain-quote .ai-live-tools,
 .ai-tool-chain-quote .ai-msg.tool:not(.ai-chain > .tool):has(> .ai-tool-card.chain-row),
 .ai-tool-chain-quote .ai-agent-view-body :is(.ai-agv-tool,.ai-agv-think) {
@@ -5427,23 +5460,27 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     white-space: nowrap;
     flex: 0 0 auto;
 }
-.offline-voice-dialog {
-    box-sizing: border-box;
-    max-width: min(360px, calc(100vw - 24px));
-    padding: 16px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
-    background: var(--panel);
-    color: var(--text);
+.ai-voice-dialog { display: flex; flex-direction: column; max-height: calc(100vh - 32px); }
+.ai-voice-dialog .dialog-body { min-height: 0; max-height: none; }
+.ai-voice-dialog :is(.dialog-head, .dialog-footer) { flex: none; }
+.ai-voice-choices { display: grid; gap: 8px; }
+.ai-voice-choice {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr) 14px;
+    align-items: center;
+    gap: 3px 10px;
+    padding: 12px;
+    text-align: start;
+    line-height: 1.45;
     overflow-wrap: anywhere;
 }
-.offline-voice-dialog::backdrop { background: rgb(0 0 0 / .35); }
-.offline-voice-dialog h2 { font-size: var(--fs-14); margin: 0 0 8px; }
-.offline-voice-dialog p { font-size: var(--fs-12); margin: 0 0 16px; line-height: 1.55; }
-.offline-voice-dialog form { display: flex; justify-content: flex-end; gap: 8px; }
-.offline-voice-dialog .ai-voice-setup-actions { display: grid; }
-.ai-voice-setup-actions .dlg-btn { text-align: start; }
-.ai-voice-setup-actions .ai-voice-setup-close { justify-self: end; margin-top: 4px; }
+.ai-voice-choice > svg { grid-row: 1 / 3; justify-self: center; color: var(--accent); }
+.ai-voice-choice > span:first-of-type { font-weight: 600; }
+.ai-voice-hint { grid-column: 2; font-size: var(--fs-12); color: var(--muted); }
+.ai-voice-next { grid-area: 1 / 3 / 3 / 4; display: flex; color: var(--muted); }
+.ai-voice-choice:is(:hover, :focus-visible) .ai-voice-next { color: var(--accent); }
+.ai-voice-dialog button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.ai-voice-consent { line-height: 1.65; overflow-wrap: anywhere; }
 .ai-model-pill { margin-left: auto; }
 
 /* 单行模型 chip：图标 + 模型名 + 推理等级 + 展开箭头 */
@@ -5677,8 +5714,30 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     color: var(--muted);
     font-size: var(--fs-11);
 }
-/* 思考等级徽标（每模型行内，分色取 --ai-lv-*；自动/关不着色走 muted） */
+/* 思考等级标记（每模型行内）：圆点 + tone 色文字，不描边不着底；自动/关走 muted */
 .ai-model-picker-effort {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+    color: var(--muted);
+    font-size: var(--fs-11);
+    line-height: 15px;
+}
+.ai-model-picker-effort::before {
+    content: '';
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: var(--r-full);
+    background: currentColor;
+}
+.ai-model-picker-effort[data-tone="low"] { color: var(--ai-lv-low); }
+.ai-model-picker-effort[data-tone="mid"] { color: var(--ai-lv-mid); }
+.ai-model-picker-effort[data-tone="high"] { color: var(--ai-lv-high); }
+.ai-model-picker-effort[data-tone="max"] { color: var(--ai-lv-max, var(--ai-lv-high)); }
+/* 上下文胶囊：可点，点击在行下展开档位条 */
+.ai-model-picker-ctx {
     flex: none;
     padding: 0 6px;
     border: 1px solid var(--border);
@@ -5690,22 +5749,7 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
     background: none;
     cursor: pointer;
 }
-.ai-model-picker-effort:hover { border-color: var(--accent); color: var(--text); }
-.ai-model-picker-effort[data-tone="low"] {
-    border-color: color-mix(in srgb, var(--ai-lv-low) 55%, var(--border));
-    color: var(--ai-lv-low);
-    background: color-mix(in srgb, var(--ai-lv-low) 12%, transparent);
-}
-.ai-model-picker-effort[data-tone="mid"] {
-    border-color: color-mix(in srgb, var(--ai-lv-mid) 55%, var(--border));
-    color: var(--ai-lv-mid);
-    background: color-mix(in srgb, var(--ai-lv-mid) 12%, transparent);
-}
-.ai-model-picker-effort[data-tone="high"] {
-    border-color: color-mix(in srgb, var(--ai-lv-high) 55%, var(--border));
-    color: var(--ai-lv-high);
-    background: color-mix(in srgb, var(--ai-lv-high) 12%, transparent);
-}
+.ai-model-picker-ctx:hover { border-color: var(--accent); color: var(--text); }
 .ai-model-picker-win { flex: none; color: var(--muted); font-size: var(--fs-11); }
 .ai-model-picker-check { flex: none; display: grid; place-items: center; color: var(--accent); min-width: 14px; }
 .ai-model-picker-check svg { width: 13px; height: 13px; display: block; }
@@ -5715,11 +5759,24 @@ body.console-only #app > :not(#dialog-mask) { display: none !important; }
 .ai-model-picker-limits {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 8px 12px 10px;
+    gap: 6px;
+    padding: 6px 10px 8px;
     border-top: 1px solid var(--border);
 }
 .ai-model-picker-limits-label { flex: none; color: var(--muted); font-size: var(--fs-11); }
+/* 底栏是常驻的轻量切换：去掉分段控件的轨道框，选中项用强调浅底表达 */
+.ai-model-picker-limits .seg-ctl {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+}
+.ai-model-picker-limits .seg-ctl-thumb {
+    border-color: transparent;
+    background: var(--accent-weak);
+    box-shadow: none;
+}
 /* 上下文上限滑动条：标题显示当前档位文案，滑杆从左到右窗口递增、最右 = 默认（用满窗口） */
 .ai-ctx-slider { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; padding: 0 2px; }
 .ai-ctx-slider-title { color: var(--accent); font-size: var(--fs-11); font-weight: 600; text-align: center; }

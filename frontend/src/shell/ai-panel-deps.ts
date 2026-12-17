@@ -353,6 +353,8 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
             // 按钮在 ai-tool-cards 的 enhanceAITables 里挂。思考链不挂按钮（同 widgets=false
             // 口径），但属性无害——关掉省一次切片与 DOM 体积。
             aiTableCopy: !(opts && opts.widgets === false),
+            deferCodeHighlight: !!opts?.deferCodeHighlight,
+            highlightCache: opts?.highlightCache,
         }),
         // AI 回答里的 ```mermaid 围栏占位渲染（功能验证报告 §1.3.3：原来占位无人渲染，图直接消失）
         renderMermaidBlocks: host.renderMermaidBlocks,

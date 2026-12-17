@@ -9,13 +9,17 @@
 
 /**
  * 轮级过程条的默认展开值。
- * 默认模式：流式中展开、结束后按「最终回答有无正文」决定；始终折叠模式恒收起。
+ * 默认模式：流式中展开、结束后按「最终回答有无正文」决定；始终折叠模式恒收起；
+ * 引用块样式恒收起（「一行一步、点击折叠头展开」——流式中也先收成折叠头，状态在底部流式条上）。
  * turnRunning 轮次是否进行中
  * finalHasBody 最终回答是否有正文（流式/出错/停止都算）
  * alwaysCollapse 是否开启始终折叠
+ * quoteStyle 是否引用块样式（aiToolChainStyle='quote'）
  * 默认是否展开
  */
-export function turnProcessDefaultExpanded(turnRunning: boolean, finalHasBody: boolean, alwaysCollapse: boolean): boolean {
+export function turnProcessDefaultExpanded(turnRunning: boolean, finalHasBody: boolean, alwaysCollapse: boolean,
+    quoteStyle?: boolean): boolean {
+    if (quoteStyle === true) return false;
     if (alwaysCollapse) return false;
     return turnRunning ? true : !finalHasBody;
 }
@@ -31,9 +35,9 @@ export function turnProcessDefaultExpanded(turnRunning: boolean, finalHasBody: b
  */
 export function answerThinkingDefaultCollapsed(streaming: boolean, expandThinking: boolean, alwaysCollapse: boolean,
     quoteStyle?: boolean): boolean {
-    // 引用块样式承诺「一行一步、点击行展开详情」：思考默认收成一行。流式中仍展开——
-    // 推理正在走的时候用户要看得到，收起来就只剩一行字在跳。
-    if (quoteStyle === true) return !streaming;
+    // 引用块样式承诺「一行一步、点击行展开详情」：思考恒默认收成一行（流式中也是——
+    // 单行里跑马灯滚动最新思考文本，点击该行才展开正文）。
+    if (quoteStyle === true) return true;
     // expandThinking 是「过程折叠体已展开、里面思考链跟着展开」的显式联动信号，
     // 优先于 alwaysCollapse——否则用户展开过程体后里面的思考链全是收起的，很割裂。
     if (expandThinking) return false;
@@ -58,13 +62,15 @@ export function processThinkingDefaultCollapsed(alwaysCollapse: boolean, quoteSt
 
 /**
  * 流式过程中是否要预建折叠体 body（R1 护栏）。
- * 折叠只是 CSS display:none；始终折叠模式下流式仍建 body，增量更新才找得到节点，
+ * 折叠只是 CSS display:none；始终折叠 / 引用块样式下流式仍建 body，增量更新才找得到节点，
  * 用户中途点开折叠头也能看到「当前」内容而非空白或旧签名。
  * expanded 当前是否展开
  * turnRunning 轮次是否进行中
  * alwaysCollapse 是否开启始终折叠
+ * quoteStyle 是否引用块样式（同样默认折叠，流式中也要预建 body）
  * 是否调用 ensureBody
  */
-export function shouldEnsureBody(expanded: boolean, turnRunning: boolean, alwaysCollapse: boolean): boolean {
-    return expanded || (alwaysCollapse === true && turnRunning === true);
+export function shouldEnsureBody(expanded: boolean, turnRunning: boolean, alwaysCollapse: boolean,
+    quoteStyle?: boolean): boolean {
+    return expanded || ((alwaysCollapse === true || quoteStyle === true) && turnRunning === true);
 }

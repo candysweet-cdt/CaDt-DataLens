@@ -8,7 +8,7 @@ export {planApprovalInstruction, toolIsLive};
 import {iconSvg} from '../../core/icons.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {enhanceWidgets, parkWidgetsForRerender, restoreParkedWidgets} from '../../core/render/widget.ts';
-import {decodeMermaidSource} from '../../core/render/markdown.ts';
+import {createCodeHighlightCache, decodeMermaidSource} from '../../core/render/markdown.ts';
 import {Button, IconButton, createBlockToolbar, createCopyButton} from '../../core/ui/public.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
@@ -18,6 +18,7 @@ import {agentLevelText} from '../group/ai-team-model.ts';
 import {formatCommandDuration} from './ai-terminal-tools.ts';
 import {hasSensitiveStepArgs, quoteStepOutcome, quoteStepPrimary} from '../chat/ai-step-trace.ts';
 import {answerThinkingDefaultCollapsed} from '../chat/ai-always-collapse.ts';
+import {aiThinkTickerText} from '../panel/pure-format.ts';
 import {CONTINUATION_PROMPT, truncatedNotice} from '../chat/ai-truncation.ts';
 import '../core/ai-plan-file.ts';
 // 纯函数改 import（依赖倒置 R1）。
@@ -1392,7 +1393,9 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
     }
 
     // 归属只取宿主窗口、本展示面及会话/消息对象，不信任模型声明中的名称。
-    const answerRevisions = new WeakMap<HTMLElement, {content: string; owner: string}>();
+    const answerRevisions = new WeakMap<HTMLElement, {
+        content: string; owner: string; highlightCache?: ReturnType<typeof createCodeHighlightCache>;
+    }>();
     const messageKeys = new WeakMap<object, number>();
     let nextMessage = 0;
     function answerOwner(message: any, options: any) {
@@ -1457,7 +1460,19 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 label.className = 'ai-think-label';
                 const compact = document.createElement('span');
                 compact.className = 'ai-quote-think-label';
-                head.append(chev, label, compact);
+                // 引用块样式的流式思考只占一行：思考文本在这一行里跑马灯滚动（两份同文本无缝衔接）。
+                const ticker = document.createElement('span');
+                ticker.className = 'ai-think-ticker';
+                const track = document.createElement('span');
+                track.className = 'ai-think-ticker-track';
+                for (let i = 0; i < 2; i++) {
+                    const seg = document.createElement('span');
+                    seg.className = 'ai-think-ticker-seg';
+                    if (i) seg.setAttribute('aria-hidden', 'true');
+                    track.appendChild(seg);
+                }
+                ticker.appendChild(track);
+                head.append(chev, label, compact, ticker);
                 head.addEventListener('click', () => toggleThink(think));
                 const body = document.createElement('div');
                 body.className = 'ai-think-body';
@@ -1467,8 +1482,10 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             think.dataset.thinkKey = thinkKey;
             think.classList.toggle('thinking', !!streaming);
             // 流式阶段只展示已有进度，不把空占位或正在接收的工具参数误报为思考。
+            // 未收到思考 token 时这张卡只是「等待模型响应」占位（不是步骤）：引用块下整行隐藏
+            // （等待状态归底部流式状态条 / 限流提示），胶囊样式照旧显示占位。
             const hasLiveTools = !!(streaming && options?.liveTools?.length);
-            think.classList.toggle('ai-step-waiting', !message.reasoning && hasLiveTools);
+            think.classList.toggle('ai-step-waiting', !message.reasoning);
             const answering = !!streaming && !!message.reasoning && (!!message.content || hasLiveTools);
             think.classList.toggle('ai-step-answered', answering);
             const label = think.querySelector('.ai-think-label');
@@ -1476,6 +1493,14 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 setTextIfChanged(label, aiThinkLabel(message, !!streaming));
                 const compact = think.querySelector('.ai-quote-think-label');
                 if (compact) setTextIfChanged(compact, answering ? aiThinkLabel(message, false) : '');
+                const ticker = think.querySelector('.ai-think-ticker');
+                if (ticker) {
+                    const tickerText = aiThinkTickerText(message.reasoning);
+                    if (ticker.dataset.text !== tickerText) {
+                        ticker.dataset.text = tickerText;
+                        for (const seg of ticker.querySelectorAll('.ai-think-ticker-seg')) seg.textContent = tickerText;
+                    }
+                }
                 const guardState = message.guard && message.guard.state;
                 label.classList.toggle('ai-think-guard',
                     guardState === 'warned' || guardState === 'pending' ||
@@ -1513,8 +1538,11 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 : (message.status === 'error' && !content ? 'e:' + (message.error || '') :
                     (streaming ? 't' : (message.status === 'stopped' ? 'stop' : 'empty'))));
             const owner = answerOwner(message, options);
+            const ownerKey = owner?.key || '';
             const previous = answerRevisions.get(md);
-            if (md.dataset.renderSig !== mdSig || previous?.content !== content || previous?.owner !== (owner?.key || '')) {
+            if (md.dataset.renderSig !== mdSig || previous?.content !== content || previous?.owner !== ownerKey) {
+                let highlightCache = previous?.owner === ownerKey ? previous.highlightCache : undefined;
+                if (streaming && content.length >= 4096 && !highlightCache) highlightCache = createCodeHighlightCache();
                 if (message.status === 'error' && !content) {
                     md.textContent = message.error ? ('请求失败：' + message.error) : '请求失败';
                 } else if (content) {
@@ -1524,7 +1552,13 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     // 写完移植回同序槽位。流式期间复用 pending 占位；轮结束只复用 key 没变的
                     // 已挂载卡，pending 占位让位给带最终源码的新占位供 mountCard 渲染。
                     const parked = parkWidgetsForRerender(md);
-                    md.innerHTML = ctx.ui.renderMarkdown(content);
+                    if (!streaming && options?.deferCodeHighlight) {
+                        md.innerHTML = ctx.ui.renderMarkdown(content, {deferCodeHighlight: true});
+                    } else if (highlightCache) {
+                        md.innerHTML = ctx.ui.renderMarkdown(content, {highlightCache});
+                    } else {
+                        md.innerHTML = ctx.ui.renderMarkdown(content);
+                    }
                     enhanceAICodeBlocks(md);
                     enhanceAITables(md, {streaming: !!streaming});
                     resolveAIImages(md);
@@ -1553,7 +1587,8 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     md.textContent = '';
                 }
                 md.dataset.renderSig = mdSig;
-                answerRevisions.set(md, {content, owner: owner?.key || ''});
+                // 收尾时可读最后一次结果，但不把缓存留在历史消息；切换宿主由 WeakMap 回收。
+                answerRevisions.set(md, {content, owner: ownerKey, highlightCache: streaming ? highlightCache : undefined});
             }
             // 错误条：只在文本变化时改，别每帧删了又建
             let errorBox = wrap.querySelector('.ai-error-box');

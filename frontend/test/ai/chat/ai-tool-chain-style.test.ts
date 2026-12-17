@@ -6,6 +6,7 @@
 // 以下同时测试流式、回放共用的摘要投影。
 import test from 'node:test';
 import {hasSensitiveStepArgs, quoteStepOutcome, quoteStepPrimary, quoteStepSummary} from '../../../src/ai/chat/ai-step-trace.ts';
+import {aiThinkTickerText} from '../../../src/ai/panel/pure-format.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
@@ -117,6 +118,47 @@ test('行内细节：箭头只在悬停时出现且跟在文字后，成功行�
         '成功行未隐藏耗时徽标');
     assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-tool-card\.chain-row \.ai-tool-state \{ order: 10; \}/,
         '状态字未固定在最右（非成功行的箭头会被挤到状态字之后）');
+});
+
+// ---- 引用块流式思考：等待占位不进引用块 + 单行跑马灯 ----
+
+test('等待模型响应占位：未收到思考 token 时在引用块下隐藏（交给底部流式状态条）', () => {
+    const cards = read('src/ai/tools/ai-tool-cards.ts');
+    assert.match(cards, /think\.classList\.toggle\('ai-step-waiting', !message\.reasoning\)/,
+        '等待占位判定没覆盖所有无思考的流式占位（引用块里会露出一行「等待模型响应…」）');
+    const css = read('src/styles/ai.css');
+    assert.match(css, /\.ai-tool-chain-quote \.ai-think\.ai-step-waiting,/, '引用块下未隐藏等待占位行');
+});
+
+test('引用块流式思考：只占一行，思考文本在行内向右滚（跑马灯），点击才展开', () => {
+    const cards = read('src/ai/tools/ai-tool-cards.ts');
+    assert.match(cards, /ticker\.className = 'ai-think-ticker'/, '思考行缺少跑马灯容器');
+    assert.match(cards, /track\.className = 'ai-think-ticker-track'/, '思考行缺少跑马灯轨道');
+    assert.match(cards, /aiThinkTickerText\(message\.reasoning\)/, '跑马灯文本未按思考内容更新');
+    const css = read('src/styles/ai.css');
+    assert.match(css,
+        /\.ai-tool-chain-quote \.ai-think\.thinking:not\(\.ai-step-answered\) \.ai-think-ticker \{ display: block; \}/,
+        '跑马灯应在引用块流式思考时显示（默认收起才看得见）');
+    assert.match(css,
+        /\.ai-tool-chain-quote \.ai-think\.thinking:not\(\.ai-step-answered\):not\(\.collapsed\) \.ai-think-ticker \{ display: none; \}/,
+        '点开看正文后跑马灯应隐藏');
+    // 折叠体外的最终回答思考不画独立竖线（否则引用块下方多出第三截断线）
+    assert.match(css, /\.ai-tool-chain-quote \.ai-msg\.assistant:not\(\.ai-chain > \.assistant\) > \.ai-think \{\s*padding: 0;\s*margin: 0 0 0 9px;\s*border: 0;\s*\}/,
+        '最终回答的思考卡仍画独立竖线，引用块会断裂');
+    assert.match(css, /@keyframes ai-think-ticker-run \{\s*from \{ transform: translateX\(-50%\); \}\s*to \{ transform: translateX\(0\); \}/,
+        '跑马灯应向右滚（作者口径：一直右滚）');
+    assert.match(css, /\.ai-quote-summary, \.ai-step-quote-only, \.ai-quote-think-label, \.ai-think-ticker \{ display: none; \}/,
+        '跑马灯默认隐藏（胶囊样式不出现）');
+});
+
+test('跑马灯文本：压成单行，只保留最新一截', () => {
+    assert.equal(aiThinkTickerText(''), '');
+    assert.equal(aiThinkTickerText(undefined), '');
+    assert.equal(aiThinkTickerText('  a\nb\t c  '), 'a b c');
+    const out = aiThinkTickerText('x'.repeat(300) + '尾部');
+    assert.equal(out.startsWith('…'), true);
+    assert.equal(out.endsWith('尾部'), true);
+    assert.equal(out.length <= 181, true);
 });
 
 // ---- 分组口径：步骤进链，叙述与提问卡不进 ----

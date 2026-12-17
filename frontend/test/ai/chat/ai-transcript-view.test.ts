@@ -61,6 +61,7 @@ globalThis.document = globalThis.document || ({
         const fragment: any = {
             __isFragment: true,
             childNodes: [],
+            querySelectorAll: () => [],
             appendChild(node: any) {
                 node.parentNode = fragment;
                 fragment.childNodes.push(node);
@@ -102,8 +103,9 @@ function makeEnv(options: any = {}) {
         renderWindowState: () => ({start: 0}),
         renderArchivedSummaryCard: () => calls.push('archivedCard'),
         renderLoadEarlier: () => calls.push('loadEarlier'),
-        groupTurns: () => [{turn: 1}],
-        renderTurn: () => {
+        groupTurns: () => options.groups || [{turn: 1}],
+        renderTurn: (_group, _session, _last, _host, renderOptions) => {
+            options.onTurn?.(renderOptions);
             calls.push('renderTurn');
             if (options.renderTurnThrows) throw new Error('render boom');
         },
@@ -154,6 +156,34 @@ function makeEnv(options: any = {}) {
     };
     return {calls, view: createAITranscriptView(deps), panelHost, session, options, forgetsOf: () => forgets};
 }
+
+test('长会话只推迟主面板旧轮的代码着色；切换后释放观察器，支线和末轮照常同步', () => {
+    const original = globalThis.IntersectionObserver;
+    const flags: boolean[] = [];
+    let disconnected = 0;
+    globalThis.IntersectionObserver = class {
+        disconnect() { disconnected++; }
+    } as unknown as typeof IntersectionObserver;
+    try {
+        const {view, session} = makeEnv({
+            groups: Array.from({length: 32}, (_, i) => ({turn: i + 1})),
+            onTurn: (opts) => flags.push(!!opts.deferCodeHighlight),
+        });
+        view.renderMessages();
+        assert.deepEqual(flags, [...Array(31).fill(true), false]);
+        flags.length = 0;
+        view.renderSideChatInto(makeEl(), 's1');
+        assert.deepEqual(flags, Array(32).fill(false));
+        assert.equal(disconnected, 0);
+        session.id = 's2';
+        session.messages = [];
+        view.renderMessages();
+        assert.equal(disconnected, 1);
+    } finally {
+        if (original) globalThis.IntersectionObserver = original;
+        else Reflect.deleteProperty(globalThis, 'IntersectionObserver');
+    }
+});
 
 test('没有渲染目标时画到面板消息区、取当前会话', () => {
     const {view, panelHost, session} = makeEnv();

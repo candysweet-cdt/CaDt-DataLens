@@ -84,6 +84,14 @@ export function aiThinkLabel(message: any, streaming: any) {
     return '已深度思考' + (time ? ' · ' + time : '') + ' · ' + chars + ' 字' + suffix;
 }
 
+// 引用块样式思考行的跑马灯文本：压成单行，只留最新一截（旧内容滚走不回看，展开详情看全文）。
+const AI_THINK_TICKER_CHARS = 180;
+export function aiThinkTickerText(reasoning: any) {
+    const flat = String(reasoning || '').replace(/\s+/g, ' ').trim();
+    if (flat.length <= AI_THINK_TICKER_CHARS) return flat;
+    return '…' + flat.slice(-AI_THINK_TICKER_CHARS);
+}
+
 export function formatAskAnswers(ask: any, answers: any, prefix: any) {
     const lines = [prefix];
     ask.questions.forEach((question: any, index: any) => {

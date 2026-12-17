@@ -186,6 +186,16 @@ test('renderStats：有消息时按用量合计写四格，并按打开的弹层
     assert.deepEqual(calls.filter((c) => c === 'quota').length, 2, '额度胶囊画两次（首尾各一次）');
 });
 
+test('renderStats 只使用本次同步刷新传入的估算；独立刷新时重新计算', () => {
+    const {domain, el} = makeDomain({
+        ports: {currentSession: () => ({id: 's1', messages: [{role: 'assistant', content: 'x'}]})},
+    });
+    domain.renderStats({percent: 0.734});
+    assert.equal(el.statsCtxPct.textContent, '73%');
+    domain.renderStats();
+    assert.equal(el.statsCtxPct.textContent, '0%', '独立刷新不复用旧预算，切换会话也不会沿用');
+});
+
 test('showAIMessageContextMenu：菜单项顺序固定为 复制所选 → 引用 → 全选，sep 在末项前', () => {
     const items = [];
     const {domain, el, viewing, calls} = makeDomain({

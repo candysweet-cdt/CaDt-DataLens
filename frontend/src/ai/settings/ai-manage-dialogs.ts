@@ -656,7 +656,8 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
 
     function updateCtxBanner() {
         if (!el.ctxBanner) return;
-        const {tokens, windowSize, percent} = estimateCurrentTokens();
+        const estimate = estimateCurrentTokens();
+        const {tokens, windowSize, percent} = estimate;
         const threshold = aiClamp(Number(getConfig().autoCompactThreshold) || 0.8, 0.5, 0.95);
         const session = currentSession();
         const dismissedAt = session ? ctxBannerDismissed.get(session) : null;
@@ -688,6 +689,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
         el.ctxBanner.classList.toggle('is-over', show && view.state === 'over');
         if (wasHidden !== !show) positionOverlays();
         if (show && el.ctxBannerText) el.ctxBannerText.textContent = view.text;
+        return estimate;
     }
 
     // 点 × 关闭提醒：记下当前百分比（会话内），上下文再涨 5% 才重新出现

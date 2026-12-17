@@ -2269,8 +2269,8 @@ export function createAIPanel(options: AIPanelOptions) {
     // ---------- Composer 统计行 / 上下文弹层 ----------
 
     function updateContextCount() {
-        updateCtxBanner();
-        renderStats();
+        // 横幅与统计读的是同一刻的会话和附件；只在这次同步刷新中共享估算。
+        renderStats(updateCtxBanner());
     }
 
     // aiFormatCompactTokens / aiFormatExactCount / aiFormatCompactDuration 收编进 ai-usage-ui.js（import 进来，调用点零改动）。

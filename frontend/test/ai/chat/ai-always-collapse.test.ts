@@ -37,6 +37,13 @@ test('始终折叠模式：四种组合全部收起', () => {
     assert.equal(turnProcessDefaultExpanded(false, false, true), false);
 });
 
+test('引用块样式：过程条默认折叠（流式中也收成折叠头）', () => {
+    assert.equal(turnProcessDefaultExpanded(true, false, false, true), false);
+    assert.equal(turnProcessDefaultExpanded(true, true, false, true), false);
+    assert.equal(turnProcessDefaultExpanded(false, true, false, true), false);
+    assert.equal(turnProcessDefaultExpanded(false, false, false, true), false);
+});
+
 // ---- 回答气泡内思考块默认折叠 ----
 
 test('默认模式思考块：流式 / expandThinking 展开，其余收起', () => {
@@ -65,12 +72,12 @@ test('过程区思考块：只决定默认值，默认模式展开、始终折�
     assert.equal(processThinkingDefaultCollapsed(null), false);
 });
 
-test('引用块样式（quote）：思考默认收成一行，流式中仍展开', () => {
+test('引用块样式（quote）：思考恒默认收成一行（流式中也是，单行跑马灯），点击才展开', () => {
     // 「一行一步、点击行展开详情」是设置项自己的文案：竖线里不该躺着一整段展开的思考正文。
     assert.equal(processThinkingDefaultCollapsed(false, true), true);
     assert.equal(processThinkingDefaultCollapsed(true, true), true);
-    // 回答气泡里的思考：进行中展开（推理在走时要看得见），结束后收成一行
-    assert.equal(answerThinkingDefaultCollapsed(true, false, false, true), false);
+    // 回答气泡里的思考：流式中也只占一行，结束后收成一行
+    assert.equal(answerThinkingDefaultCollapsed(true, false, false, true), true);
     assert.equal(answerThinkingDefaultCollapsed(false, true, false, true), true);
     assert.equal(answerThinkingDefaultCollapsed(false, false, false, true), true);
 });
@@ -103,6 +110,9 @@ test('body 预建：展开时必建；始终折叠 + 流式也要建（点开才
     assert.equal(shouldEnsureBody(false, true, true), true);
     // 始终折叠但轮次已结束：不必预建，点开时按需懒建即可
     assert.equal(shouldEnsureBody(false, false, true), false);
+    // 引用块样式默认折叠：流式中同样预建，轮次结束后按需懒建
+    assert.equal(shouldEnsureBody(false, true, false, true), true);
+    assert.equal(shouldEnsureBody(false, false, false, true), false);
 });
 
 // ---- 接线护栏 ----
@@ -133,6 +143,13 @@ test('接线：ai-panel 两处判定走纯函数 + 显示方式菜单有开关',
     const blocksCode = read('src/ai/chat/ai-transcript-blocks.ts');
     assert.match(blocksCode, /turnProcessDefaultExpanded\(/, 'renderTurn 未走纯函数判定');
     assert.match(blocksCode, /shouldEnsureBody\(/, 'R1 护栏：未预建流式折叠体 body');
+    // 引用块样式同样默认折叠（流式也收成折叠头），两处判定都必须把样式传进去
+    assert.match(blocksCode, /const quoteStyle = deps\.settings\.aiToolChainStyle === 'quote';/,
+        'renderTurn 没取引用块样式');
+    assert.match(blocksCode, /turnProcessDefaultExpanded\(turnRunning, finalHasBody, deps\.settings\.aiAlwaysCollapse === true, quoteStyle\)/,
+        '过程条默认展开判定没传引用块样式');
+    assert.match(blocksCode, /shouldEnsureBody\(expanded, turnRunning, deps\.settings\.aiAlwaysCollapse === true, quoteStyle\)/,
+        '流式 body 预建判定没传引用块样式（引用块默认折叠后点开会是空白）');
     // B14 起 renderProcessThinking 在 compose/chat-factory.ts（上面已把工厂拼进 code）
     assert.match(code, /processThinkingDefaultCollapsed\(/, 'renderProcessThinking 未走纯函数判定');
     // 精确钉住菜单项：不能只搜「始终折叠」（注释里也有这词，会自证式假阳性）。

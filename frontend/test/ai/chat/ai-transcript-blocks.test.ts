@@ -457,6 +457,12 @@ test('过程项分类：无正文的助手项（思考 / 空回合）算步骤�
     assert.equal(processItemKind({role: 'assistant', content: ''}), 'step');
     assert.equal(processItemKind({role: 'assistant', content: '中间回复'}), 'prose');
     assert.equal(processItemKind({role: 'user'}), 'prose');
+    // 隐藏的机械注入（.msg-silent）不能切断竖线：留在链内当隐藏节点（2026-12-17 断裂修复）
+    assert.equal(processItemKind({role: 'user', silent: true, content: '待办检查'}), 'step');
+    assert.equal(processItemKind({role: 'user', systemNote: true, content: '轮次提醒'}), 'step');
+    assert.equal(processItemKind({role: 'assistant', systemNote: true, content: '提示'}), 'step');
+    assert.equal(processItemKind({role: 'user', systemNote: true, kind: 'model-switch'}), 'prose');
+    assert.equal(processItemKind({role: 'user', systemNote: true, kind: 'slim-note'}), 'prose');
 });
 
 test('思考块与工具共用一条链，有正文的中间回复把链切断', withDom(async () => {

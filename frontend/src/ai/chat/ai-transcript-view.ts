@@ -13,6 +13,7 @@
 //   ② 会话变了就贴底：`keepScroll` 只对「同一会话的重绘」有意义，程序化改指路径传 true 时若会话已变，旧 scrollTop 会写到
 //      新会话 DOM 上（跳会话 bug 的第二个症状）；
 //   ③ 面板外壳单例只在 `forPanel` 时刷新；外部宿主自己管滚动与状态条。
+import {observeCodeHighlights} from '../../core/render/markdown.ts';
 import {aiFormatLiveDuration} from '../core/ai-constants.ts';
 import {phrasesForPhase, mascotPhraseIndex, randomMascotSalt} from '../core/ai-mascot-phrases.ts';
 import {restoreThinkScrolls, snapshotThinkScrolls} from './ai-think-scroll.ts';
@@ -119,6 +120,11 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
     let renderTarget: {container: HostLike; session: SessionLike} | null = null;
     // 面板上次画进消息区的是哪个会话。只由 forPanel 的绘制推进。
     let lastRenderedId = '';
+    let highlights: ReturnType<typeof observeCodeHighlights> | null = null;
+    function clearHighlights() {
+        highlights?.disconnect();
+        highlights = null;
+    }
     // 每个宿主的「外壳清单」（B5）：归档卡 / 加载更早入口 / 中断横幅 / 流式状态条。
     // 轮次由执行器登记，外壳由视图自己增删；签名不变就不动它们。
     const shellLedgers = new WeakMap<object, {sig: string; nodes: HostLike[]}>();
@@ -146,6 +152,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         // 首次读盘未完成：此时 sessions 只是占位（老快照 / 一个空会话），任何来源的重绘
         // 都只会画出一个错误会话再被替换。统一压成加载态，读盘结束后 refreshSessionUI 画真内容。
         if (deps.sessionsPending()) {
+            clearHighlights();
             deps.transcriptIncremental.forget(deps.panelHost());
             shellLedgers.delete(deps.panelHost());
             deps.renderSessionsLoading();
@@ -199,6 +206,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         // ——视口停在工具卡 / 助手消息中部，「滑轨没变、看不到用户消息」（跳会话 bug 的第二个症状）。会话变了就与 switchSession
         // 同口径：贴底 + 复位贴底跟随。
         const sessionChanged = forPanel && lastRenderedId !== (session ? session.id : '');
+        if (sessionChanged) clearHighlights();
         // 面板视图落点：配置从磁盘读回后据此判断要不要把视图切到真正的当前会话
         //（支线标签页借用同一套渲染，不能覆盖这个标记）
         if (forPanel) lastRenderedId = session ? session.id : '';
@@ -258,6 +266,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
             pendingInlineRestore = deps.snapshotInlineEdit(deps.inlineEditOf());
             deps.setInlineEdit(null);
         }
+        if (forPanel) clearHighlights();
         // 卡片内部的滚动条也会被 innerHTML='' 一起清掉：按 thinkKey 快照位置与跟随态，
         // 重建后写回新节点（消息区自身的 scrollTop 由下面的 prevTop 负责）。
         const thinkScrollSnap = snapshotThinkScrolls(host);
@@ -431,6 +440,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         } else {
             host.scrollTop = prevTop;
         }
+        highlights?.highlightVisible();
         deps.updateContextCount();
         deps.updateScrollButton();
         deps.updateComposerTakeover();
@@ -442,9 +452,17 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
      */
     function renderTurnsTracked(host: HostLike, session: SessionLike, groups: unknown[]): unknown[][] {
         const nodesByIndex: unknown[][] = [];
+        // 短会话、支线及当前轮照常即时着色。旧轮的成千上万高亮节点只在接近视口时生成。
+        if (!renderTarget && groups.length >= 24 && typeof IntersectionObserver === 'function') {
+            highlights = observeCodeHighlights(host);
+        }
+        const observer = renderTarget ? null : highlights;
         groups.forEach((group: any, groupIndex: number) => {
             const fragment = document.createDocumentFragment();
-            deps.renderTurn(group, session, groupIndex === groups.length - 1, fragment, {foldScope: host, scrollHost: host});
+            const last = groupIndex === groups.length - 1;
+            const options = {foldScope: host, scrollHost: host, ...(observer && !last ? {deferCodeHighlight: true} : {})};
+            deps.renderTurn(group, session, last, fragment, options);
+            if (observer && !last) fragment.querySelectorAll('pre > code[data-ai-highlight]').forEach(el => observer.observe(el));
             const nodes = Array.from(fragment.childNodes);
             host.appendChild(fragment);
             nodesByIndex.push(nodes);
@@ -458,6 +476,6 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         renderMessages,
         renderSideChatInto,
         lastRenderedId: () => lastRenderedId,
-        resetRendered: () => { lastRenderedId = ''; },
+        resetRendered: () => { clearHighlights(); lastRenderedId = ''; },
     };
 }

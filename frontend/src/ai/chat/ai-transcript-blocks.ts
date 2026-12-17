@@ -52,9 +52,8 @@ export type AITranscriptBlocksDeps = {
     streamOf: (sessionId: string) => {assistant?: unknown; startedAt?: number} | null;
     /** 面板当前查看的会话（思考体的 key 用它的 id）。 */
     currentSession: () => SessionLike | null;
-    /** 实时设置（aiShowThinking / aiAlwaysCollapse）。 */
-    /** 实时设置（两项折叠偏好；别的键本模块不读）。 */
-    settings: {aiShowThinking?: boolean; aiAlwaysCollapse?: boolean};
+    /** 实时设置（折叠偏好 + 过程步骤样式；别的键本模块不读）。 */
+    settings: {aiShowThinking?: boolean; aiAlwaysCollapse?: boolean; aiToolChainStyle?: string};
     /** 思考体折叠记忆（宿主持有：别处也读）。 */
     thinkFoldState: Map<string, unknown>;
     /**
@@ -97,6 +96,10 @@ export type AITranscriptBlocksDeps = {
  */
 export function processItemKind(message: any): 'step' | 'prose' {
     if (!message) return 'prose';
+    // 隐藏的机械注入（.msg-silent → display:none：待办检查 / 轮次提醒等 silent、systemNote）
+    // 不是可见的叙述，不能把步骤竖线切成几截——留在链内当隐藏节点，竖线保持连续。
+    // 与 ai-message-render 的 .msg-silent 口径一致：model-switch / slim-note 走留痕分隔线，不在此列。
+    if (message.silent || (message.systemNote && message.kind !== 'model-switch' && message.kind !== 'slim-note')) return 'step';
     if (message.role === 'tool') return message.ask ? 'prose' : 'step';
     if (message.role !== 'assistant') return 'prose';
     // 有正文 = 中间回复（正文是给人读的叙述，不是步骤行）
@@ -269,9 +272,10 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                 processFoldState.delete(key);
             }
             const stored = processFoldState.has(key) ? processFoldState.get(key) : undefined;
+            const quoteStyle = deps.settings.aiToolChainStyle === 'quote';
             const expanded = stored !== undefined
                 ? stored
-                : turnProcessDefaultExpanded(turnRunning, finalHasBody, deps.settings.aiAlwaysCollapse === true);
+                : turnProcessDefaultExpanded(turnRunning, finalHasBody, deps.settings.aiAlwaysCollapse === true, quoteStyle);
             fold.classList.toggle('collapsed', !expanded);
             let body: HTMLElement | null = null;
             const ensureBody = () => {
@@ -361,7 +365,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
             }
             // 始终折叠 + 流式：即使默认收起也预建 body，增量更新才找得到节点，
             // 用户中途点开折叠头看到的是当前内容而非空白/旧签名（R1 护栏）。
-            if (hasBody && shouldEnsureBody(expanded, turnRunning, deps.settings.aiAlwaysCollapse === true)) ensureBody();
+            if (hasBody && shouldEnsureBody(expanded, turnRunning, deps.settings.aiAlwaysCollapse === true, quoteStyle)) ensureBody();
             host.appendChild(fold);
         });
         if (finalItem) {

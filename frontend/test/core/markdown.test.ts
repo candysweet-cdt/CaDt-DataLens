@@ -4,8 +4,81 @@
 // 用法：npm test（package.json 的 test 脚本里显式列出本文件）
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {inBrowser} from '../_helpers/ui-browser.ts';
 
-import {decodeMermaidSource, encodeMermaidSource, slugifyHeading, createMarkdownRenderer, resolveHighlightLanguage, tableSourceSlice} from '../../src/core/render/markdown.ts';
+import {createCodeHighlightCache, decodeMermaidSource, encodeMermaidSource, slugifyHeading, createMarkdownRenderer, resolveHighlightLanguage, tableSourceSlice} from '../../src/core/render/markdown.ts';
+
+test('长历史围栏可延迟着色，正文先完整转义，行号、别名、普通预览不受影响', () => {
+    const source = 'const html = "<i>例子</i>";\nlet x = 1;';
+    for (const numbered of [false, true]) {
+        const {renderMarkdownCodeBlock} = createMarkdownRenderer({mdLineNumbers: () => numbered});
+        const deferred = renderMarkdownCodeBlock(source, 'typescript', {deferCodeHighlight: true});
+        assert.match(deferred, /data-ai-highlight="typescript"/);
+        assert.match(deferred, /&lt;i&gt;例子&lt;\/i&gt;/);
+        assert.match(deferred, /\nlet x = 1;/);
+        assert.doesNotMatch(deferred, /<span|<i>/);
+        assert.equal(deferred.includes('md-code-gutter'), numbered);
+        assert.match(renderMarkdownCodeBlock(source, 'typescript', {}), /hljs-keyword/);
+        assert.match(renderMarkdownCodeBlock('SELECT 1', 'mysql', {deferCodeHighlight: true}), /data-ai-highlight="sql"/);
+        assert.doesNotMatch(renderMarkdownCodeBlock(source, 'no-such-lang', {deferCodeHighlight: true}), /data-ai-highlight/);
+    }
+});
+
+test('远跳首帧前着色；原文、几何、选区保持且释放后不再改 DOM', t => {
+    inBrowser(t, ['./src/core/render/markdown.ts'], async (api, check) => {
+        const {renderMarkdownCodeBlock} = api.createMarkdownRenderer();
+        const host = document.createElement('section');
+        host.style.cssText = 'height:120px;width:460px;overflow:auto';
+        document.body.append(host);
+        const source = 'const html = "<b>保留原文</b>";\nlet x = 1;';
+        host.innerHTML = [0, 1, 2, 3].map(() => '<div style="height:1700px"></div>' +
+            renderMarkdownCodeBlock(source, 'ts', {deferCodeHighlight: true})).join('');
+        const blocks = host.querySelectorAll('code');
+        const highlighter = api.observeCodeHighlights(host);
+        blocks.forEach(block => highlighter.observe(block));
+        const height = host.scrollHeight;
+        const jump = (index: number) => {
+            const block = blocks[index];
+            host.scrollTop += block.getBoundingClientRect().top - host.getBoundingClientRect().top - 12;
+            // 真实 scroll 事件也在本帧 rAF 前；显式派发用于 headless 虚拟时钟的同步检查。
+            host.dispatchEvent(new Event('scroll'));
+            return block;
+        };
+        const target = jump(1);
+        check(target.querySelector('.hljs-keyword') && target.textContent === source, '跳转同步着色而不改原文');
+        check(host.scrollHeight === height && target.getBoundingClientRect().top - host.getBoundingClientRect().top === 12, '高度及落点不变');
+        const selection = document.getSelection()!;
+        selection.selectAllChildren(blocks[2]);
+        const selected = jump(2);
+        check(!selected.querySelector('.hljs-keyword') && selection.toString() === source, '保留正在操作的选区');
+        selection.removeAllRanges();
+        document.dispatchEvent(new Event('selectionchange'));
+        check(selected.querySelector('.hljs-keyword') && selected.textContent === source, '选区结束补色且不改原文');
+        highlighter.disconnect();
+        check(!jump(3).querySelector('.hljs-keyword'), '释放后不再处理滚动');
+    });
+});
+
+test('流式着色缓存按语言及完整原文复用，等长修改不命中，且限制总大小', () => {
+    const highlightCache = createCodeHighlightCache();
+    const {renderMarkdownCodeBlock} = createMarkdownRenderer({mdLineNumbers: () => true});
+    const a = 'const a = "<em>字</em>";\n// 结尾不变';
+    const b = a.replace('const', 'while');
+    const first = renderMarkdownCodeBlock(a, 'typescript', {});
+    assert.equal(renderMarkdownCodeBlock(a, 'typescript', {highlightCache}), first);
+    assert.equal(renderMarkdownCodeBlock(a, 'typescript', {highlightCache}), first);
+    assert.notEqual(renderMarkdownCodeBlock(b, 'typescript', {highlightCache}), first);
+    assert.equal(renderMarkdownCodeBlock(b, 'typescript', {highlightCache}), renderMarkdownCodeBlock(b, 'typescript', {}));
+    assert.equal(renderMarkdownCodeBlock(a, 'xml', {highlightCache}), renderMarkdownCodeBlock(a, 'xml', {}));
+
+    let count = 0;
+    const render = () => { count++; return 'x'.repeat(300 * 1024); };
+    highlightCache('ts', 'fits', render);
+    highlightCache('ts', 'too much', render);
+    highlightCache('ts', 'fits', render);
+    highlightCache('ts', 'too much', render);
+    assert.equal(count, 3);
+});
 
 test('mermaid 源码 base64 往返无损（含中文与特殊符号）', () => {
     const cases = [

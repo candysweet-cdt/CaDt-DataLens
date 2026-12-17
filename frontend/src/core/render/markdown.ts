@@ -96,6 +96,124 @@ export function resolveHighlightLanguage(language: string): string {
     return aliased && hljs.getLanguage(aliased) ? aliased : '';
 }
 
+// 长历史只推迟围栏的着色。代码从首帧即完整可选、可搜、可复制，也能按真实行高贴底。
+// 这里只接收语法高亮产生的 span；不重新解读 Markdown，更不把原始代码当 HTML 插回。
+export function observeCodeHighlights(host: HTMLElement) {
+    const margin = 800;
+    const pending = new Set<Element>();
+    const selectionBlocked = new Set<Element>();
+    let lastTop = 0;
+    const observer = new IntersectionObserver(entries => {
+        for (const {target, isIntersecting} of entries) {
+            if (isIntersecting) highlight(target);
+        }
+    }, {root: host, rootMargin: `${margin}px 0px`});
+
+    function forget(target: Element) {
+        observer.unobserve(target);
+        pending.delete(target);
+        selectionBlocked.delete(target);
+    }
+    function highlight(target: Element) {
+        if (!pending.has(target)) return;
+        if (!target.isConnected || !host.contains(target)) {
+            forget(target);
+            return;
+        }
+        const selection = host.ownerDocument.getSelection();
+        if (selection && !selection.isCollapsed && selection.containsNode(target, true)) {
+            // 不替换正在选择的节点；下次选区改变时再尝试。
+            selectionBlocked.add(target);
+            return;
+        }
+        forget(target);
+        const language = resolveHighlightLanguage(target.getAttribute('data-ai-highlight') || '');
+        target.removeAttribute('data-ai-highlight');
+        if (!language) return;
+        const text = target.textContent || '';
+        try {
+            const html = hljs.highlight(text, {language, ignoreIllegals: true}).value;
+            const fragment = DOMPurify.sanitize(html, {
+                ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'], RETURN_DOM_FRAGMENT: true,
+            });
+            if (fragment.textContent === text) target.replaceChildren(fragment);
+        } catch { /* 不支持的语法保持已转义的完整代码 */ }
+    }
+    function highlightVisible() {
+        if (!pending.size) return;
+        lastTop = host.scrollTop;
+        const {top, bottom} = host.getBoundingClientRect();
+        if (bottom <= top) return;
+        const visible: Element[] = [];
+        // 先读几何，再批量写 DOM，避免一次定位触发多次同步排版。
+        for (const target of pending) {
+            if (!host.contains(target)) {
+                forget(target);
+                continue;
+            }
+            const rect = target.getBoundingClientRect();
+            if (rect.height > 0 && rect.top < bottom && rect.bottom > top) visible.push(target);
+        }
+        for (const target of visible) highlight(target);
+    }
+    function onScroll() {
+        if (!pending.size) return;
+        const top = host.scrollTop;
+        // 普通滚动由 IO 的预取范围覆盖。滑轨、拖滚动条或快速跳页可能绕过预取区；
+        // scroll 事件先于本帧 requestAnimationFrame，及时补上跳转后已经在眼前的代码块。
+        if (Math.abs(top - lastTop) > margin / 2) highlightVisible();
+        lastTop = top;
+    }
+    function onSelectionChange() {
+        // 只重试之前被选区挡住的块，不在每次选区移动时扫描历史。
+        for (const target of selectionBlocked) highlight(target);
+    }
+    let listening = false;
+    return {
+        observe(target: Element) {
+            if (!listening) {
+                listening = true;
+                host.addEventListener('scroll', onScroll, {passive: true});
+                host.ownerDocument.addEventListener('selectionchange', onSelectionChange);
+            }
+            pending.add(target);
+            observer.observe(target);
+        },
+        highlightVisible,
+        disconnect() {
+            observer.disconnect();
+            pending.clear();
+            selectionBlocked.clear();
+            if (listening) {
+                listening = false;
+                host.removeEventListener('scroll', onScroll);
+                host.ownerDocument.removeEventListener('selectionchange', onSelectionChange);
+            }
+        },
+    };
+}
+
+// 仅供流式回答复用确定不变的代码着色，保留完整 Markdown 解析和净化。
+// 一条回答最多缓存 32 块及 384 Ki 个 UTF-16 码元；放不下就照常计算，不拖慢旧块连续命中。
+export function createCodeHighlightCache() {
+    const limit = 384 * 1024;
+    const entries = new Map<string, string>();
+    let units = 0;
+    return (language: string, code: string, render: () => string) => {
+        if (code.length > limit) return render();
+        const key = language + '\0' + code;
+        const cached = entries.get(key);
+        if (cached !== undefined) return cached;
+        const value = render();
+        const size = key.length + value.length;
+        if (entries.size < 32 && units + size <= limit) {
+            entries.set(key, value);
+            units += size;
+        }
+        return value;
+    };
+}
+
 // ---- mermaid 占位源码编解码（UTF-8 安全 base64） ----
 // DOMPurify 3.4.x 会整体丢弃属性值含换行的属性（mXSS 加固），而 mermaid 源码必含换行：
 // 明文存 data-src 会被 sanitize 静默剥掉，占位永远空白且无报错。base64 值不含换行可存活，
@@ -367,16 +485,16 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
      * 渲染单个代码块：可视化围栏 → 卡片占位，mermaid → 占位函数，其余走 hljs + 可选行号栏。
      * @param {string} text 代码正文（去掉尾换行）
      * @param {string} info 围栏信息串（语言与 no-widget 等标记）
-     * @param {object} [env] 渲染环境；(env as any).aiWidgets 为真时才启用可视化卡片
+     * @param {object} [env] aiWidgets 启用可视化卡片，deferCodeHighlight 仅为已挂载观察器的长历史启用
      * @returns {string} HTML 片段
      */
-    function renderMarkdownCodeBlock(text: string, info: string, env?: object, token?: any): string {
+    function renderMarkdownCodeBlock(text: string, info: string, env?: {aiWidgets?: boolean; deferCodeHighlight?: boolean; highlightCache?: ReturnType<typeof createCodeHighlightCache>; src?: string}, token?: any): string {
         const code = String(text || '').replace(/\n$/, '');
         const infoText = String(info || '').trim();
-        const widgetInfo = env && (env as any).aiWidgets ? widgetKindOf(infoText) : null;
+        const widgetInfo = env?.aiWidgets ? widgetKindOf(infoText) : null;
         const mode = widgetInfo && widgetMode(infoText, widgetInfo.lang);
         if (widgetInfo && mode) {
-            const closed = mode === 'static' || fenceClosed(token, (env as any)?.src);
+            const closed = mode === 'static' || fenceClosed(token, env?.src);
             return buildWidgetPlaceholder(code, widgetInfo.lang, widgetInfo.kind, {mode, closed, specVersion: mode === 'static' ? 0 : 1});
         }
         if (infoText.toLowerCase() === 'mermaid' && mermaidPlaceholder) {
@@ -386,22 +504,25 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
         // 语言名归一：hljs 未注册的写法（mysql→sql、vue→xml…）先映射到已注册语言，
         // 否则整块走纯文本兜底、没有任何颜色。langClass 仍用原文，信息条显示模型写的语言名。
         const highlightLanguage = resolveHighlightLanguage(language);
+        const pending = env?.deferCodeHighlight && highlightLanguage
+            ? ' data-ai-highlight="' + markdownRenderer.utils.escapeHtml(highlightLanguage) + '"' : '';
         let highlighted = '';
-        if (highlightLanguage) {
+        if (highlightLanguage && !pending) {
             try {
-                highlighted = hljs.highlight(code, {language: highlightLanguage, ignoreIllegals: true}).value;
+                const highlight = () => hljs.highlight(code, {language: highlightLanguage, ignoreIllegals: true}).value;
+                highlighted = env?.highlightCache ? env.highlightCache(highlightLanguage, code, highlight) : highlight();
             } catch (e) {}
         }
         if (!highlighted) highlighted = markdownRenderer.utils.escapeHtml(code);
         const langClass = language ? ' language-' + language.replace(/[^A-Za-z0-9_+.-]/g, '') : '';
         if (!getLineNumbers()) {
-            return '<pre><code class="hljs' + langClass + '">' + highlighted + '</code></pre>\n';
+            return '<pre><code class="hljs' + langClass + '"' + pending + '>' + highlighted + '</code></pre>\n';
         }
         const lineCount = Math.max(1, code.split('\n').length);
         const numbers = Array.from({length: lineCount}, (_: any, i: any) => String(i + 1)).join('\n');
         return '<div class="md-code-frame">' +
             '<pre class="md-code-gutter" aria-hidden="true">' + numbers + '</pre>' +
-            '<pre class="md-code-pre"><code class="hljs' + langClass + '">' + highlighted + '</code></pre>' +
+            '<pre class="md-code-pre"><code class="hljs' + langClass + '"' + pending + '>' + highlighted + '</code></pre>' +
             '</div>\n';
     }
 
