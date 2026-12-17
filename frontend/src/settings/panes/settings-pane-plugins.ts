@@ -6,8 +6,10 @@
 // 由本模块的 mountCenter / unmountCenter 搬进 / 搬出内容区标签页容器。
 import {iconSvg} from '../../core/icons.ts';
 import {compareVersion, versionAtLeast} from '../../core/version-compare.ts';
+// 注意：这一行是 UI 边界守卫里的存量条目（改符号列表会被算作新增 deep-import）。
+// detailDrawer / iconButton 已不再使用（详情改走 public.ts 的工厂），但这一行本身保持原样。
 import {pageHeader, detailDrawer, iconButton} from '../../core/ui-kit.ts';
-import {createProgressBar, createSegmentedControl, createSwitch, type SegmentedControl} from '../../core/ui/public.ts';
+import {createButton, createIconButton, createProgressBar, createSegmentedControl, createSwitch, createModal, type SegmentedControl} from '../../core/ui/public.ts';
 import {createContextMenu} from '../../core/ui/contextmenu.ts';
 import {onAppEvent} from '../../core/app-events.ts';
 
@@ -650,11 +652,12 @@ function openToolPermissions() {
     });
 }
 
-// ===== 已安装列表：一行摘要 + 详情抽屉（2026-12-12 二次改版）=====
+// ===== 已安装列表：一行摘要 + 详情弹层（2026-12-17 三次改版，原为右侧抽屉）=====
 // 卡片式四层信息（描述 / 元信息 / 关键词 / 动作行）在列表里至少占四行，一屏放不下三个插件，
 // 而「挑插件 / 开关一下」根本不需要全量信息。现在：
 //   行内：头像 + 名称 / 版本 / 状态 + 一行描述 + 开关 + ⋯；
-//   点行：详情抽屉（描述全文、作者 / 许可证 / 扩展、主页 / 源码、关键词、设置入口 / 工具权限 / 删除）。
+//   点行：居中弹层（modal-shell；头部头像 / 名称 / 状态章，正文描述全文 + 信息格 + 链接关键词，
+//         吸底动作条：启用开关 + 删除 / 工具权限 / 设置）。
 // 市场列表仍是卡片（那里要横向比较描述与版本，且没有开关），只改「已安装」。
 
 // 停用 / 缺入口 / 版本不满足：行与抽屉共用一处判定
@@ -717,25 +720,39 @@ function installedMenuItems(p: any): any[] {
     return items;
 }
 
-// 同一时刻只留一个详情抽屉（换插件看详情时先关旧的，不叠层）
-let openPluginDrawer: any = null;
+// 同一时刻只留一个详情弹层（换插件看详情时先关旧的，不叠层）
+let openPluginModal: any = null;
 
 function closePluginDetail() {
-    if (!openPluginDrawer) return;
-    openPluginDrawer.close();
-    openPluginDrawer = null;
+    if (!openPluginModal) return;
+    const modal = openPluginModal;
+    openPluginModal = null;
+    modal.close();
 }
 
-// 详情抽屉：补丁库 / 认知索引同一套定位方式——挂到不滚动的 .apppage-pane 上，
-// 不随列表内容滚走（.ap-drawer 是 absolute top/bottom:0）。
+// 弹层动作按钮：图标 + 文字，视觉沿用页面动作条的 .plc-btn（danger 供底部危险操作用）
+function pluginDetailBtn(label: string, icon: string, opts: { primary?: boolean; danger?: boolean }, onClick: () => void) {
+    return createButton({
+        label,
+        icon,
+        iconSize: 14,
+        appearance: 'plain',
+        className: 'plc-btn plugin-detail-btn' + (opts.primary ? ' primary' : (opts.danger ? ' danger' : '')),
+        onClick,
+    });
+}
+
+// 详情弹层（2026-12-17 三次改版，原为右侧抽屉）：遮罩 / Esc 栈序 / 关闭 / 焦点恢复归
+// core/ui/modal-shell；外壳自带标题栏不用（头部自己画，CSS 隐藏 .dialog-head）。
+// 卡片内三段式：头（头像 + 名称 / 版本 / 状态章 + 关闭）、可滚正文、吸底动作条。
 function openPluginDetail(p: any) {
     closePluginDetail();
     const myPanels = panelsOfPlugin(p.id);
     const warns = pluginWarns(p);
-    const body = document.createElement('div');
-    body.className = 'plugin-detail';
+    const root = document.createElement('div');
+    root.className = 'plugin-detail';
 
-    // 头部：头像 + 名称 / 版本 / 状态章 + 作者
+    // ---- 头部：头像 + 名称 / 版本 / 状态章 + 作者 · 许可证 + 关闭 ----
     const head = document.createElement('div');
     head.className = 'plugin-detail-head';
     const avatar = pluginAvatar(p.iconData, pluginLetter(p.name), p.name);
@@ -754,110 +771,145 @@ function openPluginDetail(p: any) {
         ver.textContent = 'v' + p.version;
         titleLine.appendChild(ver);
     }
-    if (!p.enabled) {
-        const state = document.createElement('span');
-        state.className = 'plugin-state';
-        state.textContent = '已停用';
-        titleLine.appendChild(state);
-    }
+    const stateChip = document.createElement('span');
+    titleLine.appendChild(stateChip);
     info.appendChild(titleLine);
-    if (p.author) {
+    const byBits: string[] = [];
+    if (p.author) byBits.push(p.author);
+    if (p.license) byBits.push(p.license + ' 许可证');
+    if (byBits.length) {
         const by = document.createElement('div');
         by.className = 'plugin-detail-by';
-        by.textContent = '作者 ' + p.author;
+        by.textContent = byBits.join(' · ');
         info.appendChild(by);
     }
-    head.append(avatar, info);
-    body.appendChild(head);
+    const closeBtn = createIconButton({
+        icon: 'close',
+        accessibleName: '关闭',
+        tip: '关闭（Esc）',
+        variant: 'ghost',
+        iconSize: 14,
+        className: 'plugin-detail-close',
+        onClick: () => closePluginDetail(),
+    });
+    head.append(avatar, info, closeBtn);
+    root.appendChild(head);
+
+    // ---- 正文（可滚）：描述 / 警告 / 信息格 / 链接与关键词 ----
+    const scroll = document.createElement('div');
+    scroll.className = 'plugin-detail-scroll';
 
     // 描述全文：列表里被截成一行，这里给完整版
     const desc = document.createElement('div');
     desc.className = 'plugin-detail-desc';
     desc.textContent = p.description || '无描述';
-    body.appendChild(desc);
+    scroll.appendChild(desc);
 
     if (warns.length) {
         const warn = document.createElement('div');
         warn.className = 'plugin-detail-warn';
         warn.textContent = warns.join(' · ');
-        body.appendChild(warn);
+        scroll.appendChild(warn);
     }
 
-    // 元信息：键值两列（插件 ID 用等宽，便于对照日志与配置文件）
-    const rows: [string, string][] = [
-        ['插件 ID', String(p.id || '—')],
-        ['版本', p.version ? 'v' + p.version : '—'],
-        ['作者', p.author || '—'],
-        ['许可证', p.license || '—'],
-    ];
-    if (p.extensions && p.extensions.length) rows.push(['扩展', p.extensions.join(' / ')]);
-    for (const [k, v] of rows) {
-        const line = document.createElement('div');
-        line.className = 'ap-detail-kv';
-        const key = document.createElement('span');
-        key.className = 'ap-detail-k';
-        key.textContent = k;
-        const val = document.createElement('span');
-        val.className = 'ap-detail-v';
-        val.textContent = v;
-        val.dataset.tip = v;
-        line.append(key, val);
-        body.appendChild(line);
-    }
+    // 信息格：两列（插件 ID 独占一行并带复制，便于对照日志与配置文件）
+    const grid = document.createElement('div');
+    grid.className = 'plugin-detail-grid';
+    const kv = (key: string, value: string, opts: { mono?: boolean; span?: boolean } = {}) => {
+        const box = document.createElement('div');
+        box.className = 'plugin-detail-kv' + (opts.span ? ' span2' : '');
+        const k = document.createElement('div');
+        k.className = 'plugin-detail-k';
+        k.textContent = key;
+        const row = document.createElement('div');
+        row.className = 'plugin-detail-vrow';
+        const v = document.createElement('span');
+        v.className = 'plugin-detail-v' + (opts.mono ? ' mono' : '');
+        v.textContent = value;
+        v.dataset.tip = value;
+        row.appendChild(v);
+        box.append(k, row);
+        return box;
+    };
+    grid.appendChild(kv('插件 ID', String(p.id || '—'), {mono: true, span: true}));
+    grid.appendChild(kv('版本', p.version ? 'v' + p.version : '—', {mono: true}));
+    grid.appendChild(kv('作者', p.author || '—'));
+    grid.appendChild(kv('许可证', p.license || '—'));
+    if (p.extensions && p.extensions.length) grid.appendChild(kv('扩展', p.extensions.join(' / '), {mono: true}));
+    scroll.appendChild(grid);
 
-    // 链接与关键词
+    // 链接与关键词同一行
     const links: HTMLElement[] = [];
     for (const [label, url] of [['主页', p.homepage], ['源码', p.repository]] as [string, string][]) {
         if (url) links.push(pluginMetaLink(label, url));
     }
-    if (links.length) {
-        const linkLine = document.createElement('div');
-        linkLine.className = 'plugin-meta plugin-detail-links';
-        linkLine.append(...links);
-        body.appendChild(linkLine);
+    const tags = document.createElement('div');
+    tags.className = 'plugin-tags';
+    for (const kw of (p.keywords || [])) {
+        const tag = document.createElement('span');
+        tag.className = 'plugin-tag';
+        tag.textContent = kw;
+        tags.appendChild(tag);
     }
-    if (p.keywords && p.keywords.length) {
-        const tags = document.createElement('div');
-        tags.className = 'plugin-tags';
-        for (const kw of p.keywords) {
-            const tag = document.createElement('span');
-            tag.className = 'plugin-tag';
-            tag.textContent = kw;
-            tags.appendChild(tag);
+    if (links.length || tags.childElementCount) {
+        const metarow = document.createElement('div');
+        metarow.className = 'plugin-detail-meta';
+        if (links.length) {
+            const linkLine = document.createElement('div');
+            linkLine.className = 'plugin-meta plugin-detail-links';
+            linkLine.append(...links);
+            metarow.appendChild(linkLine);
         }
-        body.appendChild(tags);
+        if (tags.childElementCount) metarow.appendChild(tags);
+        scroll.appendChild(metarow);
     }
 
-    // 动作：设置面板 / 工具权限 / 删除（启用停用仍由列表行的开关负责）
-    const actions = document.createElement('div');
-    actions.className = 'ap-detail-actions';
-    for (const panel of myPanels) {
-        actions.appendChild(iconButton({
-            icon: 'gear',
-            label: myPanels.length > 1 ? panel.label : '设置',
-            tip: '打开插件设置面板',
-            onClick: () => { closePluginDetail(); openCenterPanel(panel.key); },
+    // ---- 吸底动作条：左侧启用开关（与列表同源），右侧 删除 / 工具权限 / 设置 ----
+    const foot = document.createElement('div');
+    foot.className = 'plugin-detail-foot';
+    const sw = pluginEnableSwitch(p);
+    const swLabel = document.createElement('span');
+    const syncState = () => {
+        const on = !!sw.control.checked;
+        stateChip.className = on ? 'plugin-chip ok' : 'plugin-state';
+        stateChip.textContent = on ? '已启用' : '已停用';
+        swLabel.textContent = on ? '已启用' : '已停用';
+    };
+    sw.control.addEventListener('change', syncState);
+    const en = document.createElement('div');
+    en.className = 'plugin-detail-en';
+    en.append(sw.element, swLabel);
+
+    const acts = document.createElement('div');
+    acts.className = 'plugin-detail-acts';
+    acts.appendChild(pluginDetailBtn('删除', 'trash', {danger: true}, () => {
+        closePluginDetail();
+        deletePluginCard(p);
+    }));
+    acts.appendChild(pluginDetailBtn('工具权限', 'shield', {}, () => {
+        closePluginDetail();
+        openToolPermissions();
+    }));
+    myPanels.forEach((panel: any, i: number) => {
+        acts.appendChild(pluginDetailBtn(myPanels.length > 1 ? panel.label : '设置', 'gear', {primary: i === 0}, () => {
+            closePluginDetail();
+            openCenterPanel(panel.key);
         }));
-    }
-    actions.appendChild(iconButton({
-        icon: 'shield', label: '工具权限', tip: 'AI 工具三层授权（全局总闸 / 插件级 / 工具级）',
-        onClick: () => { closePluginDetail(); openToolPermissions(); },
-    }));
-    actions.appendChild(iconButton({
-        icon: 'trash', label: '删除', tip: '删除插件（从本机移除）', danger: true,
-        onClick: () => { closePluginDetail(); deletePluginCard(p); },
-    }));
-    body.appendChild(actions);
-
-    const drawer = detailDrawer({
-        title: p.name,
-        onClose() { if (openPluginDrawer === drawer) openPluginDrawer = null; },
-        content: body,
     });
-    openPluginDrawer = drawer;
-    const listEl = document.getElementById('plugin-list');
-    const hostPane = listEl ? listEl.closest('.apppage-pane') : null;
-    (hostPane || document.body).appendChild(drawer.element);
+    foot.append(en, acts);
+    root.append(scroll, foot);
+
+    const shell = createModal({
+        id: 'plugin-detail',
+        mask: 'auto',
+        cardClass: ['plugin-detail-modal'],
+        closeOnMaskClick: true,
+        restoreFocus: true,
+        onClose() { if (openPluginModal === shell) openPluginModal = null; },
+    });
+    openPluginModal = shell;
+    syncState();
+    shell.open({showClose: false, body: root});
 }
 
 // 一行摘要：整行可点开详情；开关与 ⋯ 各自拦掉冒泡，点它们不会顺手把抽屉打开。

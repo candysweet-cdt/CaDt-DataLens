@@ -68,28 +68,33 @@ test('深链入口与卡片式版式的几条硬结构都还在', () => {
         '插件设置面板必须走二级页 + 面包屑（塞回标签栏会被插件名撑爆）');
 });
 
-test('已安装列表：一行摘要 + 点行开详情抽屉', () => {
+test('已安装列表：一行摘要 + 点行开详情弹层', () => {
     const src = read('src', 'settings', 'panes', 'settings-pane-plugins.ts');
     const html = read('index.html');
     // 容器：行间距比卡片更紧（plugin-rows），市场列表仍是卡片
     assert.ok(/class="plugin-list plugin-rows" id="plugin-list"/.test(html),
         '已安装列表容器缺 plugin-rows（行间距与卡片列表不同）');
-    // 行：整行可点开详情，开关与 ⋯ 拦冒泡（否则点开关会顺手弹出抽屉）
+    // 行：整行可点开详情，开关与 ⋯ 拦冒泡（否则点开关会顺手弹出弹层）
     const rowAt = src.indexOf('function installedRow(');
     assert.ok(rowAt > 0, 'installedRow 缺失：已安装列表必须是一行摘要，不是整张卡片');
     const rowBody = src.slice(rowAt, src.indexOf('\n}', rowAt));
-    assert.ok(/openPluginDetail\(p\)/.test(rowBody), '行点击必须打开详情抽屉');
+    assert.ok(/openPluginDetail\(p\)/.test(rowBody), '行点击必须打开详情弹层');
     assert.ok(/stopPropagation\(\)/.test(rowBody), '开关与 ⋯ 必须拦掉冒泡，不能触发开详情');
     assert.ok(/role', 'button'|setAttribute\('role'/.test(rowBody), '行是点击面，必须有 button 语义');
-    // 详情：抽屉经 overlay-stack（detailDrawer），挂到不滚动的 apppage-pane
+    // 详情：居中弹层经 modal-shell（createModal）生成，不再用右侧抽屉 / 挂 apppage-pane
     const detailAt = src.indexOf('function openPluginDetail(');
     assert.ok(detailAt > 0, 'openPluginDetail 缺失');
     const detailBody = src.slice(detailAt, src.indexOf('\n}\n', detailAt));
-    assert.ok(/detailDrawer\(/.test(detailBody), '详情必须是抽屉（overlay-stack 注册），不是自建浮层');
-    assert.ok(/closest\('\.apppage-pane'\)/.test(detailBody),
-        '抽屉要挂到不滚动的 .apppage-pane（absolute 定位锚，否则随列表滚走）');
-    assert.ok(/ap-detail-actions/.test(detailBody) && /iconButton\(/.test(detailBody),
-        '详情抽屉要有动作行（设置 / 工具权限 / 删除）');
+    assert.ok(/createModal\(/.test(detailBody), '详情必须走 core/ui/modal-shell 的 createModal，不自建浮层');
+    assert.ok(/'plugin-detail-modal'/.test(detailBody), '弹层卡片缺 plugin-detail-modal 类（尺寸 / 三段式样式挂在它下面）');
+    assert.ok(/mask:\s*'auto'/.test(detailBody), '弹层必须经外壳带遮罩（mask: auto）');
+    assert.ok(/showClose:\s*false/.test(detailBody), '外壳标题栏已隐藏，关闭钮必须由头部自建（showClose: false）');
+    assert.ok(!/detailDrawer\(/.test(detailBody), '详情已改弹层，不应再走 detailDrawer 抽屉');
+    assert.ok(!/closest\('\.apppage-pane'\)/.test(detailBody), '弹层由外壳挂到 body，不再挂 apppage-pane');
+    assert.ok(/plugin-detail-acts/.test(detailBody) && /pluginDetailBtn\(/.test(detailBody),
+        '弹层底部要有动作行（删除 / 工具权限 / 设置）');
+    assert.ok(/plugin-detail-foot/.test(detailBody) && /pluginEnableSwitch\(p\)/.test(detailBody),
+        '弹层底部要有启用开关（与列表同源）');
     // 列表渲染走行，不再走卡片
     assert.ok(/listEl\.appendChild\(installedRow\(p\)\)/.test(src),
         'renderPluginsPane 仍用卡片渲染已安装列表');
