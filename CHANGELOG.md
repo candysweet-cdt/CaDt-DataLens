@@ -4,6 +4,9 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 
 ## 未发布
 
+### 设置独立窗口
+- 编辑窗口的设置入口与 CLI 现在打开同一个独立设置窗，再次打开可切到指定页面和行。编辑窗口保持可用，主题等全局偏好即时同步，布局和几何记忆彼此独立。
+
 ### 轻量编辑
 
 - 文件树与标签「更多」支持独立单文件源码编辑窗，可定位、查找替换、保存、另存 UTF-8 副本、切回完整界面。草稿在本机防抖保存，冲突时保留编辑并提示；同文件受检保存加锁，主窗与轻量窗新入口带文件版本。
@@ -11,6 +14,9 @@ CaDt-DataLens 的重要变更记录。版本号采用 `vMAJOR.MINOR.PATCH`，与
 
 ### AI 助手与工具
 
+- **思考强度档位改由模型配置表驱动**：模型配置表（`model-catalog`）新增可选字段 `reasoningLevels`（该模型接受的 effort 档位，由低到高）。命中配置表就按表里的档位展示 / 校验 / 下发，表里没有的模型继续按模型族默认（GPT 新系多一档「极高」，其余低/中/高）。档位词汇补齐到 OpenAI 兼容端点的完整集合：`关`（`none`）/`极低`（`minimal`）/`低`/`中`/`高`/`极高`（`xhigh`）/`最大`（`max`），「关」不参与档位降级。内置表按 OpenCode 模型元数据端点与阿里百炼文档补全了 60+ 条模型的档位（如 DeepSeek-V4-Pro 高/最大、GLM-5.3 低/高/最大、GPT-6.3 低…最大、Qwen3.8 关/低/中/极高），并新增 `gpt-6.3-astra`、`gpt-6.2-sol`、`gpt-6.2-astra`、`gemini-4-neon`、`qwen4-35b-a3b` 等条目；修正 qwen4/qwen3.8 系列（改为支持 reasoning_effort、`qwen3.8-max` / `qwen3.6-plus` / `qwen3.5-plus` 上下文 1M、`qwen3.8-omni-flash` 窗口 1M/128K 且全模态、`qwen4-max` 输出 256K、`qwen4-flash` 不存在改为 `qwen4-35b-a3b`）、`claude-sonnet-4-6` 输出 128K、`kimi-k3.1-pro` 输出 1M。
+- **配置表支持预发布条目**：新增可选字段 `preview`——型号尚未上线、按同族已发布型号预置数据，模型编辑器命中时注明「预发布，按同族型号预置」，避免误当已发布。已预置 `qwen4-flash`（继承 `qwen3.8-flash`）与 `gpt-6.3-sol`（继承 `gpt-6.2-sol`）。
+- **补登 OpenAI 官方已发布但此前漏登的型号**：按官方模型文档新增 `gpt-6-cyber`（1.05M/128K，需 Daybreak Red 组织权限）、`gpt-5.6-cyber`（400K/128K，安全研究专用）、`gpt-5.2-pro`（400K/128K，档位仅 medium/high/xhigh，仅 Responses API）、`gpt-oss-120b` / `gpt-oss-20b`（131K/131K，档位 low/medium/high）；修正 `gpt-6.1-terra`（上下文 1M → 1.05M、补图片模态、档位含 `none`）。
 - **模型选择器：上下文改由胶囊展开分段选择，底部常驻思考强度**：行内的上下文胶囊（如 `1M`）点击后在行下展开分段控件选择本次会话的上下文上限（沿用原滑杆的固定档 + 默认）；底部原滑杆位置改为「思考强度」分段，直接调整当前会话模型的推理档位。思考强度未设置时默认「自动」（不发送推理参数，由服务商决定）；只有显式选了档位才发送。行内思考等级徽标改为圆点 + 等级色文字（不再描边着底），底部分段去掉轨道框、选中项用强调浅底表达。
 - **推理模式可选，并支持自定义 JSON 映射**：模型编辑器的推理设置独立成「推理模式」一行——默认（内置模型族规则，GPT 新系多一档「极高」）、OpenAI 原生（`minimal` / `low` / `medium` / `high` / `xhigh`）与自定义 JSON（`levels[].body` 合并进请求体，可表达任意服务商的异型字段）。下方「推理强度」下拉随模式与模型变化；自定义 JSON 实时校验并标红（8 KB / 最多 12 档 / 不允许覆盖 `model`、`messages`、`stream`、`tools` 等请求骨架字段），非法时不发请求并阻止保存。模型选择器的档位条与徽标同步跟随模式；Go 传输层新增 `reasoningBody` 合并与校验。
 - **HTTP 工具桥的 JSON 请求带上 `Content-Type: application/json`**：此前只有 multipart 请求设置了 `Content-Type`，走 JSON 请求体的工具（如外部 TTS）会被部分服务端直接拒绝（`HTTP 400 Content-Type must be application/json`）。现在凡带 JSON 请求体的提交 / POST 轮询都自动补上标准请求头；鉴权头返回与产物下载不受影响。
