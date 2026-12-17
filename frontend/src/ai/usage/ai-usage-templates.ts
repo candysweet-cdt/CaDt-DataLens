@@ -510,6 +510,7 @@ export const USAGE_VAR_HINTS = [
 // extractor 返回格式说明（弹窗 <details> 折叠展示）。
 export const USAGE_SCRIPT_HELP = [
     '配置格式：({ request: { url, method, headers, body }, extractor: function (response) { return {...} } })',
+    '一次要查多个地址：顶层写 requests: [ { name?, url, method, headers, body }, … ]（最多 8 个）；extractor(response, request, index) 会对每个响应各调一次，返回值合并成一个列表。单个查询仍用 request',
     'extractor 返回字段（均可选）：isValid 布尔 · invalidMessage 失效说明 · remaining/total/used 数字 · unit 单位（如 USD / CNY / %）· planName 套餐名 · extra 附加文本；返回数组表示多套餐',
     '变量 {{baseUrl}} {{apiKey}} 与 extraFields 自定义键（如 {{accessToken}}）会在发送前替换',
     'extractor 在隔离 Worker 沙箱执行：没有网络与宿主 API，只有响应数据；语法错误在「测试脚本」时报出',

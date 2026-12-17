@@ -153,37 +153,49 @@ export function buildUsageWorkerScript() {
         "  delete Object.getPrototypeOf(navigator).sendBeacon;",
         "} catch (_) {}",
         'let _cfg = null;',
+        'let _rawRequests = null;',
         'self.onmessage = (event) => {',
         '  const data = event.data || {};',
         '  try {',
         "    if (data.type === 'run') {",
         "      _cfg = new Function('return (' + data.code + ')')();",
         "      if (!_cfg || typeof _cfg !== 'object' || Array.isArray(_cfg)) throw new Error('脚本顶层必须是对象字面量');",
-        '      const req = _cfg.request;',
-        "      if (!req || typeof req !== 'object') throw new Error('缺少 request 配置');",
-        "      if (typeof req.url !== 'string' || !req.url.trim()) throw new Error('缺少 request.url');",
-        "      const url = req.url.trim().toLowerCase();",
-        "      if (!url.startsWith('http://') && !url.startsWith('https://')) throw new Error('request.url 必须以 http(s):// 开头');",
-        '      const headers = {};',
-        '      if (req.headers != null && typeof req.headers === \'object\') {',
-        '        for (const [name, value] of Object.entries(req.headers)) {',
-        "          if (typeof value !== 'string' && typeof value !== 'number') throw new Error('request.headers 的值必须是字符串');",
-        '          headers[String(name)] = String(value);',
+        '      const rawList = Array.isArray(_cfg.requests) ? _cfg.requests : (Array.isArray(_cfg.request) ? _cfg.request : (_cfg.request ? [_cfg.request] : null));',
+        "      if (!Array.isArray(rawList) || !rawList.length) throw new Error('缺少 request 配置');",
+        "      if (rawList.length > 8) throw new Error('requests 最多 8 个查询');",
+        '      _rawRequests = rawList;',
+        '      const normalized = [];',
+        '      for (let index = 0; index < rawList.length; index++) {',
+        '        const req = rawList[index];',
+        "        if (!req || typeof req !== 'object' || Array.isArray(req)) throw new Error('第 ' + (index + 1) + ' 个 request 配置必须是对象');",
+        "        if (typeof req.url !== 'string' || !req.url.trim()) throw new Error('缺少 request.url');",
+        '        const url = req.url.trim().toLowerCase();',
+        "        if (!url.startsWith('http://') && !url.startsWith('https://')) throw new Error('request.url 必须以 http(s):// 开头');",
+        '        const headers = {};',
+        '        if (req.headers != null && typeof req.headers === \'object\') {',
+        '          for (const [name, value] of Object.entries(req.headers)) {',
+        "            if (typeof value !== 'string' && typeof value !== 'number') throw new Error('request.headers 的值必须是字符串');",
+        '            headers[String(name)] = String(value);',
+        '          }',
         '        }',
+        '        let body = \'\';',
+        '        if (req.body != null) body = typeof req.body === \'string\' ? req.body : JSON.stringify(req.body);',
+        "        const method = typeof req.method === 'string' && req.method.trim() ? req.method.trim().toUpperCase() : 'GET';",
+        '        normalized.push({ url: req.url.trim(), method, headers, body });',
         '      }',
-        '      let body = \'\';',
-        '      if (req.body != null) body = typeof req.body === \'string\' ? req.body : JSON.stringify(req.body);',
-        "      const method = typeof req.method === 'string' && req.method.trim() ? req.method.trim().toUpperCase() : 'GET';",
-        "      self.postMessage({ type: 'request', request: { url: req.url.trim(), method, headers, body } });",
+        '      if (normalized.length === 1) self.postMessage({ type: \'request\', request: normalized[0] });',
+        '      else self.postMessage({ type: \'requests\', requests: normalized });',
         "    } else if (data.type === 'response') {",
         "      if (!_cfg || typeof _cfg.extractor !== 'function') throw new Error('缺少 extractor 函数');",
         '      const resp = data.response || {};',
+        '      const reqIndex = typeof data.index === \'number\' ? data.index : 0;',
         '      let parsed = resp.body;',
         '      try { parsed = JSON.parse(resp.body); } catch (_) { /* 非 JSON 响应原样传字符串 */ }',
-        '      const raw = _cfg.extractor(parsed);',
+        '      const meta = _rawRequests && _rawRequests[reqIndex] ? _rawRequests[reqIndex] : null;',
+        '      const raw = _cfg.extractor(parsed, meta, reqIndex);',
         '      let safe;',
         '      try { safe = JSON.parse(JSON.stringify(raw)); } catch (_) { throw new Error(\'extractor 返回值无法序列化（含函数或循环引用）\'); }',
-        "      self.postMessage({ type: 'result', raw: safe });",
+        "      self.postMessage({ type: 'result', raw: safe, index: reqIndex });",
         '    }',
         "  } catch (err) { self.postMessage({ type: 'error', error: String((err && err.message) || err) }); }",
         '};',
@@ -671,13 +683,14 @@ export function createAIUsageQuota(deps: UsageQuotaDeps) {
         return vars;
     }
 
-    // 沙箱单阶段通信：发消息 → 等对应回包，超时 terminate。
-    function workerPhase(worker: any, message: any, wantType: any, phaseLabel: any): Promise<{raw?: unknown; request?: {url?: string} & Record<string, unknown>}> {
+    // 沙箱单阶段通信：发消息 → 等对应回包，超时 terminate。wantType 可为数组（如 request / requests）。
+    function workerPhase(worker: any, message: any, wantType: any, phaseLabel: any): Promise<{raw?: unknown; request?: {url?: string} & Record<string, unknown>; requests?: Array<Record<string, unknown>>}> {
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
                 cleanup();
                 reject(new Error(phaseLabel + '超时（沙箱已终止）'));
             }, USAGE_WORKER_TIMEOUT_MS);
+            const wants = Array.isArray(wantType) ? wantType : [wantType];
             const onMessage = (event: any) => {
                 const data = event.data || {};
                 if (data.type === 'error') {
@@ -685,7 +698,7 @@ export function createAIUsageQuota(deps: UsageQuotaDeps) {
                     reject(new Error(data.error || '沙箱执行失败'));
                     return;
                 }
-                if (data.type !== wantType) return;
+                if (!wants.includes(data.type)) return;
                 cleanup();
                 resolve(data);
             };
@@ -718,25 +731,56 @@ export function createAIUsageQuota(deps: UsageQuotaDeps) {
         try {
             // Worker 构造也可能同步抛（极端环境无 Worker 构造器），放进 try 才能保证 blob 释放
             worker = makeWorker(blobURL);
-            const {request} = await workerPhase(worker, {type: 'run', code: rendered}, 'request', '脚本解析');
-            if (!request) throw new Error('沙箱没有解析出请求');
-            const result = isOAuth
-                ? await backendRef.AIOAuthQuotaFetch(usage.planProvider, String(profile.id || ''), String(request.url || ''))
-                : await backendRef.AIUsageHTTPRequest(JSON.stringify(buildUsageSpec(request, profile, usage)));
-            if (!result || typeof result !== 'object') throw new Error('查询通道无返回');
-            const resp = result as {error?: string; status?: number; body?: string};
-            if (resp.error && !resp.status) throw new Error(resp.error);
-            if (Number(resp.status) >= 400) {
-                const snippet = usageErrorSnippet(resp.body);
-                throw new Error('HTTP ' + resp.status + (snippet ? '：' + snippet : ''));
+            const parsedMsg = await workerPhase(worker, {type: 'run', code: rendered}, ['request', 'requests'], '脚本解析');
+            const requests: Array<Record<string, any>> = Array.isArray(parsedMsg.requests)
+                ? parsedMsg.requests
+                : (parsedMsg.request ? [parsedMsg.request] : []);
+            if (!requests.length) throw new Error('沙箱没有解析出请求');
+            if (isOAuth && requests.length > 1) throw new Error('OAuth 模板只支持单个请求');
+            const raws: unknown[] = [];
+            for (let index = 0; index < requests.length; index++) {
+                const request = requests[index];
+                let result;
+                try {
+                    result = isOAuth
+                        ? await backendRef.AIOAuthQuotaFetch(usage.planProvider, String(profile.id || ''), String(request.url || ''))
+                        : await backendRef.AIUsageHTTPRequest(JSON.stringify(buildUsageSpec(request, profile, usage)));
+                } catch (err) {
+                    const reason = (err as Error)?.message || String(err);
+                    throw new Error(requests.length > 1 ? '第 ' + (index + 1) + ' 个查询：' + reason : reason);
+                }
+                if (!result || typeof result !== 'object') throw new Error('查询通道无返回');
+                const resp = result as {error?: string; status?: number; body?: string};
+                if (resp.error && !resp.status) {
+                    throw new Error((requests.length > 1 ? '第 ' + (index + 1) + ' 个查询：' : '') + resp.error);
+                }
+                if (Number(resp.status) >= 400) {
+                    const snippet = usageErrorSnippet(resp.body);
+                    throw new Error((requests.length > 1 ? '第 ' + (index + 1) + ' 个查询：' : '') +
+                        'HTTP ' + resp.status + (snippet ? '：' + snippet : ''));
+                }
+                let extracted;
+                try {
+                    extracted = await workerPhase(
+                        worker,
+                        {type: 'response', index, response: {status: resp.status, body: String(resp.body || '')}},
+                        'result',
+                        '响应提取',
+                    );
+                } catch (err) {
+                    const reason = (err as Error)?.message || String(err);
+                    throw new Error(requests.length > 1 ? '第 ' + (index + 1) + ' 个查询：' + reason : reason);
+                }
+                raws.push(extracted.raw);
             }
-            const extracted = await workerPhase(
-                worker,
-                {type: 'response', response: {status: resp.status, body: String(resp.body || '')}},
-                'result',
-                '响应提取',
-            );
-            return normalizeUsageResult(extracted.raw);
+            if (raws.length === 1) return normalizeUsageResult(raws[0]);
+            const combined: unknown[] = [];
+            for (const raw of raws) {
+                if (raw == null) continue;
+                if (Array.isArray(raw)) combined.push(...raw);
+                else combined.push(raw);
+            }
+            return normalizeUsageResult(combined);
         } finally {
             if (worker) worker.terminate();
             URL.revokeObjectURL(blobURL);

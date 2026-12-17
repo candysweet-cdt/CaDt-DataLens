@@ -253,6 +253,10 @@ func Login(p Provider, accountID, username, password string) (grant, error) {
 	}, useProxy)
 }
 
+// ErrInvalidGrant 表示 token 端点判定 refresh token 无效（OAuth invalid_grant：
+// 过期、被吊销或已被轮转掉）。调用方据此清掉本地失效凭据并提示重新登录。
+var ErrInvalidGrant = errors.New("登录已失效，请重新登录")
+
 // Refresh 用 refresh token 换新 token 对（Hydra 会轮转 refresh token，必须回写新值）。
 // useProxy 从该账号已存凭据读（续期时凭据一定存在）。
 func Refresh(p Provider, accountID, refreshToken string) (grant, error) {
@@ -295,6 +299,9 @@ func exchangeToken(p Provider, form url.Values, useProxy bool) (grant, error) {
 		}
 		if detail == "" {
 			detail = snippet(string(raw))
+		}
+		if reply.Error == "invalid_grant" {
+			return grant{}, fmt.Errorf("%w：token 端点拒绝（HTTP %d）：%s", ErrInvalidGrant, resp.StatusCode, detail)
 		}
 		return grant{}, fmt.Errorf("token 端点拒绝（HTTP %d）：%s", resp.StatusCode, detail)
 	}

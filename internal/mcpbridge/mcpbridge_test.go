@@ -92,6 +92,9 @@ func TestResolveSaveTargetRejectsEscape(t *testing.T) {
 
 func TestExecuteSyncJSON(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Content-Type"); got != "application/json" {
+			t.Errorf("JSON 请求体必须带 Content-Type: application/json，实际 %q", got)
+		}
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		if body["q"] != "hi" {

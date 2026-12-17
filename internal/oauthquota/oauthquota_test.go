@@ -7,12 +7,17 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"datalens/internal/appdata"
 )
@@ -273,6 +278,111 @@ func TestProxyPreferenceSurvivesGrantRewriteAndLogout(t *testing.T) {
 	}
 	if after.RefreshToken != "" || after.AccessToken != "" {
 		t.Fatalf("登出应清空 token：%+v", after)
+	}
+}
+
+// refresh 被 token 端点判 invalid_grant 时，必须清掉本地失效凭据（保留代理偏好），
+// 状态回到未登录；否则界面会一直显示「已登录 · 到期自动续期」而每次查询都再打一次无效续期。
+func TestRefreshInvalidGrantClearsCredential(t *testing.T) {
+	if appdata.Root() == "" {
+		t.Skip("定位不到应用数据目录，跳过凭据落盘用例")
+	}
+	t.Setenv("AppData", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"refresh token is invalid, expired, revoked"}`))
+	}))
+	defer srv.Close()
+
+	p := Provider{ID: "test-invalid-grant", TokenURL: srv.URL, Scope: "openid offline offline_access", UserAgent: "test"}
+	if err := SaveCredential(p.ID, "acc", storedGrant{
+		Username:     "tester",
+		AccessToken:  "expired-at",
+		RefreshToken: "dead-rt",
+		ExpiresAt:    time.Now().Add(-time.Hour).Unix(),
+		UseProxy:     true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := freshAccessToken(p, "acc")
+	if !errors.Is(err, ErrInvalidGrant) {
+		t.Fatalf("应报 ErrInvalidGrant：%v", err)
+	}
+	stored, loadErr := LoadCredential(p.ID, "acc")
+	if loadErr == nil && (stored.RefreshToken != "" || stored.AccessToken != "") {
+		t.Fatalf("失效凭据应已清空：%+v", stored)
+	}
+	if loadErr == nil && !stored.UseProxy {
+		t.Fatal("清掉失效凭据时不应顺带丢掉代理偏好")
+	}
+}
+
+// 并发续期只能有一个真正打到 token 端点：Hydra 轮转 refresh token，
+// 第二个拿旧 token 去换必被拒（invalid_grant）。
+func TestConcurrentRefreshSingleFlight(t *testing.T) {
+	if appdata.Root() == "" {
+		t.Skip("定位不到应用数据目录，跳过凭据落盘用例")
+	}
+	t.Setenv("AppData", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.Form.Get("grant_type") != "refresh_token" || r.Form.Get("refresh_token") != "rt-1" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+			return
+		}
+		atomic.AddInt32(&hits, 1)
+		time.Sleep(50 * time.Millisecond) // 拉长窗口，让并发调用真的撞在一起
+		_, _ = w.Write([]byte(`{"access_token":"at-2","refresh_token":"rt-2","expires_in":10800}`))
+	}))
+	defer srv.Close()
+
+	p := Provider{ID: "test-singleflight", TokenURL: srv.URL, Scope: "openid offline offline_access", UserAgent: "test"}
+	if err := SaveCredential(p.ID, "acc", storedGrant{
+		AccessToken:  "at-1",
+		RefreshToken: "rt-1",
+		ExpiresAt:    time.Now().Add(-time.Hour).Unix(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tok, err := freshAccessToken(p, "acc")
+			if err != nil {
+				errs <- err
+				return
+			}
+			if tok != "at-2" {
+				errs <- fmt.Errorf("token = %q", tok)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("并发续期失败：%v", err)
+	}
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		t.Fatalf("token 端点应只被请求 1 次，实际 %d 次", got)
+	}
+	stored, err := LoadCredential(p.ID, "acc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.RefreshToken != "rt-2" {
+		t.Fatalf("轮转后的 refresh token 没回写：%+v", stored)
 	}
 }
 

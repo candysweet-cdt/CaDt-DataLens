@@ -48,15 +48,21 @@ function fakeWorkerFactory(): any {
                     try {
                         if (msg.type === 'run') {
                             cfg = new Function('return (' + msg.code + ')')();
-                            const req = cfg.request;
-                            emit({type: 'request', request: {
+                            const list = Array.isArray(cfg.requests) ? cfg.requests
+                                : (Array.isArray(cfg.request) ? cfg.request : [cfg.request]);
+                            const normalized = list.map((req) => ({
                                 url: String(req.url), method: String(req.method || 'GET'),
                                 headers: req.headers || {}, body: '',
-                            }});
+                            }));
+                            if (normalized.length === 1) emit({type: 'request', request: normalized[0]});
+                            else emit({type: 'requests', requests: normalized});
                         } else if (msg.type === 'response') {
                             let parsed;
                             try { parsed = JSON.parse(msg.response.body); } catch (_) { parsed = msg.response.body; }
-                            emit({type: 'result', raw: cfg.extractor(parsed)});
+                            const index = typeof msg.index === 'number' ? msg.index : 0;
+                            const meta = Array.isArray(cfg.requests) ? cfg.requests[index]
+                                : (Array.isArray(cfg.request) ? cfg.request[index] : cfg.request);
+                            emit({type: 'result', raw: cfg.extractor(parsed, meta, index), index});
                         }
                     } catch (err) {
                         emit({type: 'error', error: String((err && err.message) || err)});
@@ -84,11 +90,16 @@ function runPreludeStages(code, responseBody) {
     const ctx = vm.createContext({self: fakeSelf, navigator: {}, Object, Function, JSON, String, Number, Array, Error, Date, isFinite});
     vm.runInContext(buildUsageWorkerScript(), ctx);
     onmessage({data: {type: 'run', code}});
-    const requestMsg = messages.find((m) => m.type === 'request' || m.type === 'error');
-    if (!requestMsg || requestMsg.type === 'error' || !responseBody) return {requestMsg, resultMsg: null, messages};
-    onmessage({data: {type: 'response', response: {status: 200, body: responseBody}}});
-    const resultMsg = messages.find((m) => m.type === 'result' || (m.type === 'error' && messages.indexOf(m) > messages.indexOf(requestMsg)));
-    return {requestMsg, resultMsg, messages};
+    const requestMsg = messages.find((m) => m.type === 'request' || m.type === 'requests' || m.type === 'error');
+    if (!requestMsg || requestMsg.type === 'error' || responseBody == null) return {requestMsg, resultMsg: null, resultMsgs: [], messages};
+    const bodies = Array.isArray(responseBody) ? responseBody : [responseBody];
+    for (let index = 0; index < bodies.length; index++) {
+        onmessage({data: {type: 'response', index: Array.isArray(responseBody) ? index : undefined, response: {status: 200, body: bodies[index]}}});
+    }
+    const requestAt = messages.indexOf(requestMsg);
+    const resultMsgs = messages.filter((m, i) => i > requestAt && (m.type === 'result' || m.type === 'error'));
+    const resultMsg = resultMsgs[0] || null;
+    return {requestMsg, resultMsg, resultMsgs, messages};
 }
 
 test('Worker prelude 真实执行：run 解析脚本 → request，response 跑 extractor → result', () => {
@@ -119,6 +130,29 @@ test('Worker prelude 真实执行：顶层非对象 / 非法 URL / extractor 缺
     const noExtractor = runPreludeStages('({request: {url: "https://x.com"}})', '{}');
     assert.equal(noExtractor.resultMsg.type, 'error');
     assert.match(noExtractor.resultMsg.error, /extractor/);
+});
+
+test('Worker prelude 真实执行：requests 数组发多个请求，extractor 按响应逐个取 meta / index', () => {
+    const code = `({
+      requests: [
+        { name: "A", url: "https://a.test/usage", method: "GET", headers: {} },
+        { name: "B", url: "https://b.test/usage", method: "GET", headers: {} }
+      ],
+      extractor: function (response, request, index) {
+        return [{planName: request.name + " · " + index, used: response.v, unit: "%"}];
+      }
+    })`;
+    const out = runPreludeStages(code, ['{"v": 1}', '{"v": 2}']);
+    assert.equal(out.requestMsg.type, 'requests');
+    assert.equal(out.requestMsg.requests.length, 2);
+    assert.equal(out.requestMsg.requests[1].url, 'https://b.test/usage');
+    assert.equal(out.resultMsgs.length, 2);
+    assert.equal(out.resultMsgs[0].raw[0].planName, 'A · 0');
+    assert.equal(out.resultMsgs[1].raw[0].planName, 'B · 1');
+
+    // requests 必须是非空数组、每项是对象（空数组不再是合法脚本）
+    const empty = runPreludeStages('({requests: [], extractor: function(){}})', null);
+    assert.equal(empty.requestMsg.type, 'error');
 });
 
 test('normalizeUsageResult：对象折成单条、数组多套餐、缺数值判失败', () => {
@@ -442,6 +476,64 @@ test('createAIUsageQuota：查询写缓存、失败是快照不抛错、测试�
     const snap = await bad.queryAccountUsage({...profile, id: 'p2'}, {force: true});
     assert.equal(snap.state, 'error');
     assert.match(snap.error, /net down/);
+});
+
+test('createAIUsageQuota：requests 多请求脚本一次查询多个账号并合并条目', async () => {
+    const calls: any[] = [];
+    const quota = createAIUsageQuota({
+        workerFactory: fakeWorkerFactory(),
+        backend: () => ({
+            async AIUsageHTTPRequest(specJSON) {
+                const spec = JSON.parse(specJSON);
+                calls.push(spec);
+                const token = spec.headers.Authorization;
+                return {
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify(token === 'Bearer t1' ? {used_percent: 10} : {used_percent: 20}),
+                    bytes: 20,
+                };
+            },
+        } as any),
+    });
+    const profile = {
+        id: 'multi',
+        baseURL: 'http://127.0.0.1:8787/v1',
+        usage: normalizeUsageConfig({
+            enabled: true,
+            template: 'custom',
+            code: `({
+              requests: [
+                { name: "账号A", url: "https://chatgpt.com/backend-api/wham/usage", method: "GET", headers: { Authorization: "Bearer t1" } },
+                { name: "账号B", url: "https://chatgpt.com/backend-api/wham/usage", method: "GET", headers: { Authorization: "Bearer t2" } }
+              ],
+              extractor: function (response, request) {
+                return { planName: request.name + " · 5 小时", poolName: request.name, used: response.used_percent, unit: "%" };
+              }
+            })`,
+        }),
+    };
+    const snapshot = await quota.queryAccountUsage(profile, {force: true});
+    assert.equal(snapshot.state, 'ok', snapshot.error);
+    assert.equal(calls.length, 2);
+    assert.equal(snapshot.items.length, 2);
+    assert.deepEqual(snapshot.items.map((item) => item.planName), ['账号A · 5 小时', '账号B · 5 小时']);
+    assert.deepEqual(snapshot.items.map((item) => item.used), [10, 20]);
+
+    // 任一请求失败 → 整次失败并带上是第几个查询
+    const failing = createAIUsageQuota({
+        workerFactory: fakeWorkerFactory(),
+        backend: () => ({
+            async AIUsageHTTPRequest(specJSON) {
+                const spec = JSON.parse(specJSON);
+                if (spec.headers.Authorization === 'Bearer t2') return {status: 401, body: 'token expired', bytes: 12};
+                return {status: 200, body: '{"used_percent": 10}', bytes: 20};
+            },
+        } as any),
+    });
+    const failed = await failing.queryAccountUsage(profile, {force: true});
+    assert.equal(failed.state, 'error');
+    assert.match(failed.error, /第 2 个查询：HTTP 401/);
 });
 
 test('createAIUsageQuota：官方模板走 AIUsageQuery，白名单外不自动查询', async () => {

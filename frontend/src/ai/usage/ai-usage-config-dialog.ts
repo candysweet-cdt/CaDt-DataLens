@@ -107,6 +107,8 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
     // 打开中的编辑态：{profileId, draft}；重开 / 保存后清空
     let state: DialogState | null = null;
     const choiceControls = new Set<SegmentedControl>();
+    // OAuth 登录状态行的刷新入口：测试失败（如 refresh token 已失效被服务端清掉）后重读状态
+    let refreshOAuthStatus: (() => Promise<OAuthStatus | null>) | null = null;
 
     function clearChoiceControls(): void {
         for (const control of choiceControls) control.destroy();
@@ -325,6 +327,7 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
         const row = dialogNode('div', 'ai-usage-secret');
         row.append(loginBtn, logoutBtn, refreshBtn);
         box.appendChild(row);
+        refreshOAuthStatus = refreshStatus;
         refreshStatus(); // 打开时异步读状态（不阻塞 UI 构建）
         return box;
     }
@@ -476,8 +479,11 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
             testBtn.disabled = true;
             testBtn.textContent = '测试中…';
             try {
-                const snapshot = await extras.testUsageConfig(profile, state!.draft);
-                renderStatus(statusNode, snapshot as TestSnapshot | null | undefined);
+                const snapshot = await extras.testUsageConfig(profile, state!.draft) as TestSnapshot | null | undefined;
+                renderStatus(statusNode, snapshot);
+                // 失败可能是登录已失效（token 端点 invalid_grant）：后端会清掉失效凭据，
+                // 重读状态让「控制台登录」一行如实显示未登录，而不是继续显示「到期自动续期」。
+                if (snapshot && snapshot.state === 'error' && refreshOAuthStatus) void refreshOAuthStatus();
             } finally {
                 testBtn.disabled = false;
                 testBtn.textContent = '测试脚本';
@@ -514,6 +520,7 @@ export function createAIUsageConfigDialog(ctx: UsageDialogCtx, extras: UsageDial
     function openDialog(): void {
         if (!state) return;
         clearChoiceControls();
+        refreshOAuthStatus = null;
         const profile = getConfig().profiles.find((item) => item.id === state!.profileId);
         if (!profile) return;
         const nodes = buildDialogNodes();

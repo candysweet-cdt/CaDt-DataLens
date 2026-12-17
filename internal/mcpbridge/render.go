@@ -355,6 +355,11 @@ func doRequestWithSpec(cfg Config, tool Tool, pathOverride, methodOverride strin
 			return aigen.HTTPResult{}, "", nil, fmt.Errorf("缺少参数 %s（请求体占位符未渲染）", name)
 		}
 		spec.Body = string(raw)
+		// JSON 请求体必须带 Content-Type，不少服务端（如 TTS）缺它直接 400。
+		// 只改本次请求的副本：返回给调用方的 headers 仍只有鉴权头，不会混进产物下载。
+		specHeaders := cloneHeaders(headers)
+		specHeaders["Content-Type"] = "application/json"
+		spec.Headers = specHeaders
 	}
 	resp := aigen.HTTPRequest(mustJSON(spec), version)
 	return resp, endpoint, headers, nil

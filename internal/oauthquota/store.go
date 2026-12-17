@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"datalens/internal/appdata"
@@ -167,9 +168,29 @@ func ClearCredential(providerID, accountID string) error {
 	return err
 }
 
+// accountLocks 按「provider + 账号」串行化续期：Hydra 每次 refresh 都会轮转 refresh token，
+// 两个并发请求拿同一个旧 refresh token 去换，后到的会被判 invalid_grant 并可能连带吊销整条授权。
+var accountLocks sync.Map // key string → *sync.Mutex
+
+// lockAccount 取得该账号的续期锁，返回解锁函数。
+func lockAccount(providerID, accountID string) func() {
+	key := providerID + "\x00" + accountID
+	entry, _ := accountLocks.LoadOrStore(key, &sync.Mutex{})
+	mu := entry.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 // freshAccessToken 返回可用 access token：缓存新鲜则直接用，否则 refresh 轮转并回写。
 // 401 由调用方收到后调 invalidateAndRefresh 强制续期。
 func freshAccessToken(p Provider, accountID string) (string, error) {
+	unlock := lockAccount(p.ID, accountID)
+	defer unlock()
+	return freshAccessTokenLocked(p, accountID)
+}
+
+// freshAccessTokenLocked 是 freshAccessToken 的锁内版本（调用方已持有该账号的续期锁）。
+func freshAccessTokenLocked(p Provider, accountID string) (string, error) {
 	stored, err := LoadCredential(p.ID, accountID)
 	if err != nil {
 		return "", err
@@ -182,10 +203,17 @@ func freshAccessToken(p Provider, accountID string) (string, error) {
 	}
 	refreshed, err := Refresh(p, accountID, stored.RefreshToken)
 	if err != nil {
+		if errors.Is(err, ErrInvalidGrant) {
+			// refresh token 已被服务端判为失效：清掉失效凭据（保留代理偏好），
+			// 状态回到「未登录」，避免每次查询都拿死 token 再打一次 token 端点。
+			_ = ClearCredential(p.ID, accountID)
+		}
 		return "", err
 	}
 	stored.AccessToken = refreshed.AccessToken
-	stored.RefreshToken = refreshed.RefreshToken
+	if refreshed.RefreshToken != "" {
+		stored.RefreshToken = refreshed.RefreshToken
+	}
 	stored.ExpiresAt = refreshed.ExpiresAt.Unix()
 	if err := SaveCredential(p.ID, accountID, stored); err != nil {
 		return "", err
@@ -195,6 +223,8 @@ func freshAccessToken(p Provider, accountID string) (string, error) {
 
 // invalidateAndRefresh 在 401/403 时强制丢弃当前 access token 再续期一次。
 func invalidateAndRefresh(p Provider, accountID string) (string, error) {
+	unlock := lockAccount(p.ID, accountID)
+	defer unlock()
 	stored, err := LoadCredential(p.ID, accountID)
 	if err != nil {
 		return "", err
@@ -203,5 +233,5 @@ func invalidateAndRefresh(p Provider, accountID string) (string, error) {
 	if err := SaveCredential(p.ID, accountID, stored); err != nil {
 		return "", err
 	}
-	return freshAccessToken(p, accountID)
+	return freshAccessTokenLocked(p, accountID)
 }
