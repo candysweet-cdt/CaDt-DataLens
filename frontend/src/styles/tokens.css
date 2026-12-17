@@ -15,8 +15,9 @@
 :root {
     /* ---- 字体族 --font-sans / --font-mono / --font-serif ----
        用途：**所有** font-family 一律引用这三个令牌，不要再写字面字体栈。
-       栈首的 Inter / JetBrains Mono / Fira Code 是**随包分发**的 woff2（见 base.css 的 @font-face），
-       所以排在最前；后面跟系统栈兜底，字体文件缺失时不会掉到浏览器默认字体。
+       UI 栈先走系统原生（Windows: Segoe UI + 微软雅黑 UI；mac: -apple-system + 苹方）——
+       与 Codex 桌面端同一口径；Inter 虽随包分发（base.css 的 @font-face），但它的拉丁字面
+       比微软雅黑宽高一档，中英混排时英文/数字看着比中文大一号，所以只在设置里选 Inter 时用。
 
        分工（按内容源判断，不按组件判断）：
          --font-sans    UI 文本：标签 / 菜单 / 按钮 / 对话框 / 说明文案
@@ -32,10 +33,10 @@
        --font-sans 优先取它；没注入时用下面这份默认栈，首帧不会没有字体。
        字体与配色无关（同一字体在深浅两套外观下必须一致），所以这套令牌落在 L0 几何层，
        不进 themes.json。 */
-    /* macOS 系统回落在 Inter 之后、Windows 字体之前（-apple-system / PingFang SC）：
-       mac 上没有微软雅黑 / Segoe UI，缺了回落会掉到浏览器默认字体。Windows 上这些名字
-       不存在会被跳过，不影响既有排序。 */
-    --font-sans: var(--ui-font, "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "微软雅黑", "Segoe UI", system-ui, sans-serif);
+    /* 排序：Segoe UI（Windows 拉丁 + 中文落微软雅黑 UI）→ -apple-system / PingFang SC
+       （mac 上没有 Segoe UI，回落 SF + 苹方；Windows 上这些名字不存在会被跳过）→
+       微软雅黑 UI。Windows 原生配对是 Segoe UI + 微软雅黑，别把拉丁字体排到中文之前就成。 */
+    --font-sans: var(--ui-font, "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "微软雅黑", system-ui, sans-serif);
     --font-mono: "JetBrains Mono", "Cascadia Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace;
     --font-serif: "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", SimSun, "宋体", serif;
     --mono: var(--font-mono);
@@ -77,6 +78,7 @@
     --fs-12: 12px;
     --fs-13: 13px;
     --fs-14: 14px;
+    --fs-15: 15px;
     --fs-16: 16px;
     --fs-20: 20px;
 

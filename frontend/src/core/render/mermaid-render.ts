@@ -70,7 +70,7 @@ export function createMermaidConfig({colors, darkMode, series}: ReturnType<typeo
         startOnLoad: false,
         securityLevel: 'strict',
         theme: 'base',
-        fontFamily: 'Inter, "Microsoft YaHei UI", sans-serif',
+        fontFamily: '"Segoe UI", "Microsoft YaHei UI", sans-serif',
         themeVariables: {
             darkMode,
             background,

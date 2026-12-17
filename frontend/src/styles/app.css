@@ -3521,17 +3521,19 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
 .ai-session-workspace-head-action:focus-visible { background: var(--hover); color: var(--text); outline: 1px solid var(--accent); outline-offset: -1px; }
 .ai-session-workspace-head-action:disabled { opacity: .45; cursor: default; }
 .ai-session-workspace-head-action:disabled:hover { background: transparent; color: var(--muted); }
+/* 会话标题 13px（2026-12-17 作者要求「左边会话列表字体大一号」）：12 → 13，与正文同档；
+   元信息行同步 11 → 12（见下方 .ai-session-meta），两行保持一档落差。 */
 .ai-session-title {
     overflow: hidden;
     color: var(--text);
-    font-size: var(--fs-12);
+    font-size: var(--fs-13);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 .ai-session-item.active .ai-session-title { color: var(--ai-row-selected-fg); }
 .ai-session-meta {
     color: var(--muted);
-    font-size: var(--fs-11);
+    font-size: var(--fs-12);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
@@ -5471,14 +5473,18 @@ a.jsoneditor-poweredBy { display: none !important; }
     transition: box-shadow var(--dur-1) var(--ease-out);
 }
 .plugin-card:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
+/* 头像块：flex / grid 两处共用。flex:none 防止在行内被长文字按比例压缩；
+   img 用 contain + 内留白，非正方形的 logo 不再被 cover 裁掉两边；文字首字与图片共用同一圈描边。 */
 .plugin-avatar {
     grid-area: avatar;
+    flex: none;
     width: 40px; height: 40px; border-radius: var(--r-lg);
     display: flex; align-items: center; justify-content: center;
-    background: var(--panel2); color: var(--muted);
-    font-family: var(--font-sans); font-size: var(--fs-14); font-weight: 600; overflow: hidden;
+    background: var(--panel2); color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--border);
+    font-family: var(--font-sans); font-size: var(--fs-14); font-weight: 600; line-height: 1; overflow: hidden;
 }
-.plugin-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.plugin-avatar img { display: block; width: 100%; height: 100%; object-fit: contain; padding: 3px; box-sizing: border-box; }
 .plugin-main { grid-area: main; min-width: 0; }
 .plugin-title { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; }
 .plugin-name { font-family: var(--font-sans); font-size: var(--fs-14); font-weight: 600; color: var(--text); }
@@ -5545,7 +5551,8 @@ a.jsoneditor-poweredBy { display: none !important; }
 }
 .plugin-row:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
 .plugin-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.plugin-row .plugin-avatar { width: 28px; height: 28px; border-radius: var(--r-sm); font-size: var(--fs-12); }
+.plugin-row .plugin-avatar { flex: none; width: 28px; height: 28px; border-radius: var(--r-sm); font-size: var(--fs-12); }
+.plugin-row .plugin-avatar img { padding: 2px; }
 .plugin-row.off .plugin-avatar { opacity: .45; }
 .plugin-row.off .plugin-name { color: var(--muted); }
 .plugin-row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -5556,15 +5563,75 @@ a.jsoneditor-poweredBy { display: none !important; }
 .plugin-row-desc.warn { color: var(--warn); }
 .plugin-row-side { flex: none; display: flex; align-items: center; gap: var(--sp-2); }
 
-/* 详情抽屉（点行打开）：头部头像 + 名称/版本/状态，正文描述全文 + 元信息 + 动作 */
-.plugin-detail { display: flex; flex-direction: column; gap: var(--sp-4); }
-.plugin-detail-head { display: flex; align-items: flex-start; gap: var(--sp-4); }
-.plugin-detail-avatar { flex: none; }
-.plugin-detail-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+/* 详情弹层（点行打开，2026-12-17 三次改版）：从右侧抽屉改为居中弹层。
+   遮罩 / Esc 栈序 / 关闭 / 焦点恢复归 core/ui/modal-shell（cardClass 加 .plugin-detail-modal），
+   卡片内是自造的三段式：头（头像 + 名称 / 版本 / 状态章 + 关闭）、可滚正文、吸底动作条。
+   外壳自带的标题栏不用（头部自己画），见下面的 .dialog-head 隐藏。 */
+.plugin-detail-modal {
+    width: min(480px, calc(100vw - 48px));
+    padding: 0;
+    overflow: hidden;
+}
+.plugin-detail-modal > .dialog-head { display: none; }
+.plugin-detail-modal > .dialog-body {
+    padding: 0; gap: 0;
+    max-height: calc(100vh - 48px);
+    overflow: hidden;
+}
+.plugin-detail { display: flex; flex-direction: column; min-height: 0; max-height: calc(100vh - 48px); }
+.plugin-detail-head {
+    flex: none;
+    display: flex; align-items: flex-start; gap: var(--sp-4);
+    padding: 16px 16px 14px;
+    border-bottom: 1px solid var(--border);
+}
+.plugin-detail-avatar { flex: none; width: 44px; height: 44px; border-radius: var(--r-lg); font-size: var(--fs-16); }
+.plugin-detail-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.plugin-detail-head .plugin-title { align-items: center; flex-wrap: wrap; }
 .plugin-detail-by { font-size: var(--fs-12); color: var(--muted); }
-.plugin-detail-desc { font-size: var(--fs-12); color: var(--text-2); line-height: 1.65; }
+.plugin-detail .plugin-detail-close {
+    flex: none; width: 28px; height: 28px; min-width: 0; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    margin: -2px -4px 0 0;
+    border: none; background: none; border-radius: var(--r-xs);
+    color: var(--muted); cursor: pointer;
+}
+.plugin-detail .plugin-detail-close:hover { background: var(--panel2); color: var(--text); }
+.plugin-detail-scroll {
+    flex: 1 1 auto; min-height: 0; overflow: auto;
+    display: flex; flex-direction: column; gap: var(--sp-4);
+    padding: 14px 16px 16px;
+}
+.plugin-detail-desc { font-size: var(--fs-13); color: var(--text); line-height: 1.7; }
 .plugin-detail-warn { padding: var(--sp-3) var(--sp-4); border-radius: var(--r-xs); background: var(--warn-weak); color: var(--warn); font-size: var(--fs-11); line-height: 1.5; }
-.plugin-detail .plugin-tags, .plugin-detail .plugin-meta { margin-top: 0; }
+.plugin-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
+.plugin-detail-kv {
+    min-width: 0; display: flex; flex-direction: column; gap: 2px;
+    padding: 7px 10px; border-radius: var(--r-sm);
+    background: var(--panel); border: 1px solid var(--border);
+}
+.plugin-detail-kv.span2 { grid-column: 1 / -1; }
+.plugin-detail-k { font-size: var(--fs-11); color: var(--muted); }
+.plugin-detail-v { font-size: var(--fs-12); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-detail-v.mono { font-family: var(--font-mono); }
+.plugin-detail-vrow { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.plugin-detail-vrow .plugin-detail-v { flex: 1 1 auto; }
+.plugin-detail-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; }
+.plugin-detail-links { display: flex; align-items: center; gap: var(--sp-4); margin: 0; }
+.plugin-detail .plugin-tags { margin-top: 0; }
+.plugin-detail-foot {
+    flex: none;
+    display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4);
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+    background: color-mix(in srgb, var(--panel) 55%, var(--panel2));
+}
+.plugin-detail-en { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-12); color: var(--muted); }
+.plugin-detail-acts { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-2); flex-wrap: wrap; }
+/* 底部动作：沿用 .plc-btn 的视觉，只压高度并补一个危险样式（删除） */
+.plugin-detail-foot .plc-btn { height: 30px; padding: 0 10px; gap: 5px; border-radius: var(--r-sm); }
+.plugin-detail-foot .plc-btn.danger { background: none; border-color: color-mix(in srgb, var(--danger) 35%, transparent); color: var(--danger); }
+.plugin-detail-foot .plc-btn.danger:hover:not(:disabled) { background: var(--danger-weak); border-color: var(--danger); }
 /* 安装 / 更新进度：卡片内一条进度行（轨道 + 文案 + 取消）。进度条本体走 core/ui/progress.ts 的
    .app-progress，这里只定行布局——左轨道吃满、右文案不换行不压缩，窄卡片下文案先截断。 */
 .plugin-progress { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-2); }

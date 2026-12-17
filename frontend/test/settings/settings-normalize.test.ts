@@ -124,6 +124,39 @@ test('时间快照注入开关：缺键补默认开，显式 false 保留', () =
     assert.equal(normalizeSettings(d2).aiInjectTimeContext, false, '用户显式关闭必须保留');
 });
 
+test('界面字体出厂默认迁移：inter → system 只跑一次，之后用户选回 Inter 不被覆盖', () => {
+    const {deps} = makeDeps({stored: {uiFont: 'inter'}});
+    const s = normalizeSettings(deps);
+    assert.equal(s.uiFont, 'system', '停在旧出厂值 inter 的配置应跟到新默认 Segoe UI');
+    assert.equal(s.uiFontSegoeDefaultMigrated, true);
+
+    // 迁移过的配置里用户显式选回 Inter：不得再被翻回 system
+    const again = normalizeSettings({...deps, stored: {...s, uiFont: 'inter'}});
+    assert.equal(again.uiFont, 'inter', '迁移只一次，用户显式选择必须保留');
+
+    // 非法值回落新默认
+    const {deps: d2} = makeDeps({stored: {uiFont: 'not-a-font'}});
+    assert.equal(normalizeSettings(d2).uiFont, 'system');
+});
+
+test('AI 面板字号出厂默认迁移：14 → 15 只跑一次，显式选别的值不动', () => {
+    const {deps} = makeDeps({stored: {aiChatFont: 14}});
+    const s = normalizeSettings(deps);
+    assert.equal(s.aiChatFont, 15, '停在旧出厂值 14 的配置应跟到新默认 15');
+    assert.equal(s.aiChatFont15Migrated, true);
+
+    const {deps: d2} = makeDeps({stored: {aiChatFont: 18}});
+    assert.equal(normalizeSettings(d2).aiChatFont, 18, '用户显式选过的字号必须保留');
+
+    // 迁移过的配置里用户显式选回 14：不得再被翻回 15
+    const again = normalizeSettings({...deps, stored: {...s, aiChatFont: 14}});
+    assert.equal(again.aiChatFont, 14, '迁移只一次，用户显式选择必须保留');
+
+    // 缺键回落新默认
+    const {deps: d3} = makeDeps({stored: {}});
+    assert.equal(normalizeSettings(d3).aiChatFont, 15);
+});
+
 test('formatSettings：保留用户自定义并补齐每个格式的默认键', () => {
     const {deps} = makeDeps({stored: {formatSettings: {csv: {view: 'text'}}}});
     const s = normalizeSettings(deps);

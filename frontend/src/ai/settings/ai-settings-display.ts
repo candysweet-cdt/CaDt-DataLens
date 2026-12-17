@@ -50,7 +50,7 @@ export function createAISettingsDisplay(deps: AISettingsDisplayDeps) {
     function aiChatFontStacks() {
         const fonts = deps.fonts() || {};
         const faces = (list: any) => list || [];
-        const uiEn = (faces(fonts.latin).find((face: any) => face.id === settings.uiFont) || {}).family || '"Inter"';
+        const uiEn = (faces(fonts.latin).find((face: any) => face.id === settings.uiFont) || {}).family || '"Segoe UI"';
         const editorEn = (faces(fonts.mono).find((face: any) => face.id === settings.editorFontFamily) || {}).family || uiEn;
         const uiCjk = (faces(fonts.cjk).find((face: any) => face.id === settings.uiCjkFont) || {}).family || '"Microsoft YaHei UI", "微软雅黑"';
         const en = aiFontFace(settings.aiChatFontEn) || uiEn;

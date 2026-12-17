@@ -48,7 +48,7 @@ const DIMENSION_MODES = [
 // 图表系列色：与主题无关的中饱和色板，深浅主题下都可读。
 const SERIES_COLORS = ['#548af7', '#26a641', '#cf8e6d', '#c77dbb', '#2aacb8', '#e5c07b', '#f75464', '#7f8cff'];
 
-const CHART_FONT = '"Inter", "Microsoft YaHei UI", sans-serif';
+const CHART_FONT = '"Segoe UI", "Microsoft YaHei UI", sans-serif';
 
 const LOG_PAGE_SIZES = [10, 20, 50];
 

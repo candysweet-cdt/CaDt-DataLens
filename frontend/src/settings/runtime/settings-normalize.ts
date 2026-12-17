@@ -87,7 +87,14 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
         s.theme = legacyThemeMigration.theme;
         s.codeStyle = legacyThemeMigration.codeStyle;
     }
-    if (!deps.uiFonts.some((f) => f.id === s.uiFont)) s.uiFont = 'inter';
+    if (!deps.uiFonts.some((f) => f.id === s.uiFont)) s.uiFont = 'system';
+    // 界面字体出厂默认调整（Inter → Segoe UI）：Inter 的拉丁字面与微软雅黑比例不搭（英文看着比中文
+    // 大一号），出厂改为 Windows 原生「Segoe UI + 微软雅黑」。存量配置仍停在旧出厂值 inter 的跟一次，
+    // 用户显式选过别的档不动；迁移只跑一次（flag 落进配置，之后不再干预）。
+    if (s.uiFontSegoeDefaultMigrated !== true) {
+        if (s.uiFont === 'inter') s.uiFont = 'system';
+        s.uiFontSegoeDefaultMigrated = true;
+    }
     // 快捷键风格：非法值回落默认，并把运行时索引切到生效风格（按键链查表用）。
     if (!isValidKeyStyleId(s.keyStyle)) s.keyStyle = DEFAULT_KEY_STYLE;
     deps.setKeyStyle(s.keyStyle);
@@ -189,7 +196,13 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
         if (Number(s.aiChatFont) === 13) s.aiChatFont = 14;
         s.fontDefaults15Migrated = true;
     }
-    s.aiChatFont = Math.min(32, Math.max(10, Number(s.aiChatFont) || 14));
+    s.aiChatFont = Math.min(32, Math.max(10, Number(s.aiChatFont) || 15));
+    // AI 面板字号出厂默认 14 → 15：停在旧出厂值 14 的存量配置跟一次（与上面 fontDefaults15Migrated
+    // 同一口径：用户显式选过别的值不动，flag 只跑一次）。
+    if (s.aiChatFont15Migrated !== true) {
+        if (Number(s.aiChatFont) === 14) s.aiChatFont = 15;
+        s.aiChatFont15Migrated = true;
+    }
     for (const key of ['aiChatFontEn', 'aiChatFontCjk', 'aiChatCodeFont']) {
         if (typeof s[key] !== 'string' || !s[key]) s[key] = 'follow';
     }

@@ -138,7 +138,7 @@ test('tokens.css 定义齐全且自身零裸值', () => {
     const required = [
         '--sp-1', '--sp-2', '--sp-3', '--sp-4', '--sp-5', '--sp-6', '--sp-7', '--sp-8',
         '--r-xs', '--r-sm', '--r-md', '--r-lg', '--r-xl', '--r-full',
-        '--fs-11', '--fs-12', '--fs-13', '--fs-14', '--fs-16', '--fs-20',
+        '--fs-11', '--fs-12', '--fs-13', '--fs-14', '--fs-15', '--fs-16', '--fs-20',
         '--ctl-h-xs', '--ctl-h-sm', '--ctl-h-md', '--ctl-h-lg',
         '--ctl-w-xs', '--ctl-w-md', '--ctl-w-lg',
         '--dur-1', '--dur-2', '--dur-3', '--ease-out',
