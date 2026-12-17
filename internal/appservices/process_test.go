@@ -6,11 +6,17 @@ package appservices
 // created with CommandContext）。这里用测试二进制自身当子进程，零外部依赖、毫秒级退出。
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -91,5 +97,158 @@ func TestStartCwdIsFileFails(t *testing.T) {
 	err := r.Start("svc")
 	if err == nil || !strings.Contains(err.Error(), "不是目录") {
 		t.Fatalf("应报工作目录不是目录：%v", err)
+	}
+}
+
+func TestPumpOutputLineSemantics(t *testing.T) {
+	r := New(Deps{})
+	svc := newService(Spec{LogCapBytes: 4096})
+	r.pumpOutput(svc, strings.NewReader("\r\n\n从这里开始\r\n带有\r内部字符\r\r\n末尾没有换行\r"))
+	want := []string{"从这里开始", "带有\r内部字符", "末尾没有换行"}
+	if !slices.Equal(svc.logs, want) {
+		t.Fatalf("logs = %q, want %q", svc.logs, want)
+	}
+}
+
+type serviceLogReader struct {
+	remaining int
+	fill      byte
+	end       error
+}
+
+func (r *serviceLogReader) Read(p []byte) (int, error) {
+	n := min(r.remaining, len(p))
+	for i := range p[:n] {
+		p[i] = r.fill
+	}
+	r.remaining -= n
+	if r.remaining == 0 {
+		return n, r.end
+	}
+	return n, nil
+}
+
+func TestPumpOutputKeepsBoundedUTF8PrefixAndContinues(t *testing.T) {
+	r := New(Deps{})
+	// One partial rune leaves two bytes for the following ASCII line.
+	const capBytes = 63
+	svc := newService(Spec{LogCapBytes: capBytes})
+	src := io.MultiReader(
+		strings.NewReader(strings.Repeat("星", 19)),
+		&serviceLogReader{remaining: 4 << 20, fill: 'x', end: io.EOF},
+		strings.NewReader("\r\nz"),
+	)
+	r.pumpOutput(svc, src)
+	if len(svc.logs) != 2 || svc.logs[1] != "z" {
+		t.Fatalf("expected ordered truncated line and later EOF line, got %q", svc.logs)
+	}
+	first := svc.logs[0]
+	if !utf8.ValidString(first) || !strings.HasPrefix(first, "星星") || !strings.HasSuffix(first, serviceLogTruncated) {
+		t.Fatalf("want valid UTF-8 and visible marker, got %q", first)
+	}
+	wantBytes := len(first) + len(svc.logs[1]) + 2
+	if svc.logBytes != wantBytes || wantBytes > capBytes {
+		t.Fatalf("retained %d payload bytes, expected %d (budget %d)", svc.logBytes, wantBytes, capBytes)
+	}
+}
+
+func TestPumpOutputSingleReadRecordLimitAndErrors(t *testing.T) {
+	r := New(Deps{})
+	svc := newService(Spec{LogCapBytes: 2 * maxServiceLogRecordBytes})
+	r.pumpOutput(svc, &serviceLogReader{remaining: 4 << 20, fill: 'x', end: errors.New("fixture read error")})
+	if len(svc.logs) != 1 || len(svc.logs[0]) != maxServiceLogRecordBytes || !strings.HasSuffix(svc.logs[0], serviceLogTruncated) {
+		t.Fatalf("long final line not handled: count=%d bytes=%d", len(svc.logs), svc.logBytes)
+	}
+
+	svc = newService(Spec{LogCapBytes: 1})
+	r.pumpOutput(svc, strings.NewReader("not enough space\n"))
+	if len(svc.logs) != 0 || svc.logBytes != 0 {
+		t.Fatalf("budget cannot accommodate a nonempty line: %q", svc.logs)
+	}
+
+	svc = newService(Spec{LogCapBytes: 32})
+	r.pumpOutput(svc, io.MultiReader(strings.NewReader("ok"), &serviceLogReader{remaining: 8192, fill: '\r', end: io.EOF}, strings.NewReader("\n")))
+	if !slices.Equal(svc.logs, []string{"ok"}) {
+		t.Fatalf("trailing CR never counts as truncated text: %q", svc.logs)
+	}
+}
+
+type noProgressLogReader struct{}
+
+func (noProgressLogReader) Read([]byte) (int, error) { return 0, nil }
+
+func TestPumpOutputNoProgress(t *testing.T) {
+	r := New(Deps{})
+	svc := newService(Spec{LogCapBytes: 32})
+	r.pumpOutput(svc, io.MultiReader(strings.NewReader("partial"), noProgressLogReader{}))
+	if !slices.Equal(svc.logs, []string{"partial"}) {
+		t.Fatalf("pending bytes should flush on no progress: %q", svc.logs)
+	}
+}
+
+func TestAppendServiceLogHardByteLimit(t *testing.T) {
+	svc := newService(Spec{LogCapBytes: 16})
+	svc.appendLog("initial")
+	svc.appendLog(strings.Repeat("海", 1000))
+	if len(svc.logs) != 1 || !strings.HasSuffix(svc.logs[0], serviceLogTruncated) || !utf8.ValidString(svc.logs[0]) || svc.logBytes > 16 {
+		t.Fatalf("a single oversized record escaped the budget: %q, %d bytes", svc.logs, svc.logBytes)
+	}
+	svc.appendLog("abc")
+	svc.appendLog("def")
+	svc.appendLog("ghi")
+	if !slices.Equal(svc.logs, []string{"abc", "def", "ghi"}) || svc.logBytes != 12 {
+		t.Fatalf("should keep newest complete records, got %q (%d bytes)", svc.logs, svc.logBytes)
+	}
+
+	tiny := newService(Spec{LogCapBytes: 2})
+	tiny.appendLog("中文")
+	if !slices.Equal(tiny.logs, []string{"."}) || tiny.logBytes != 2 {
+		t.Fatalf("tiny budget must never split UTF-8: %q (%d bytes)", tiny.logs, tiny.logBytes)
+	}
+}
+
+func TestPumpOutputConcurrentStreamsStayBounded(t *testing.T) {
+	r := New(Deps{})
+	svc := newService(Spec{LogCapBytes: 8192})
+	var wg sync.WaitGroup
+	for _, source := range []string{"stdout", "stderr"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var input strings.Builder
+			for i := 0; i < 200; i++ {
+				fmt.Fprintf(&input, "%s-%03d\n", source, i)
+			}
+			r.pumpOutput(svc, strings.NewReader(input.String()))
+		}()
+	}
+	wg.Wait()
+	if len(svc.logs) != 400 || svc.logBytes > svc.spec.LogCapBytes {
+		t.Fatalf("lost lines or exceeded budget: count=%d bytes=%d", len(svc.logs), svc.logBytes)
+	}
+	expected := map[string]int{}
+	for _, line := range svc.logs {
+		tag, _, _ := strings.Cut(line, "-")
+		if want := fmt.Sprintf("%s-%03d", tag, expected[tag]); line != want {
+			t.Fatalf("lost order in %s: got %q want %q", tag, line, want)
+		}
+		expected[tag]++
+	}
+	if expected["stdout"] != 200 || expected["stderr"] != 200 {
+		t.Fatalf("missing stream: %v", expected)
+	}
+}
+
+func BenchmarkPumpUnterminatedServiceLog(b *testing.B) {
+	for _, size := range []int{512 << 10, 4 << 20} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			r := New(Deps{})
+			b.SetBytes(int64(size))
+			b.ReportAllocs()
+			for b.Loop() {
+				svc := newService(Spec{LogCapBytes: 4096})
+				r.pumpOutput(svc, &serviceLogReader{remaining: size, fill: 'x', end: io.EOF})
+			}
+		})
 	}
 }

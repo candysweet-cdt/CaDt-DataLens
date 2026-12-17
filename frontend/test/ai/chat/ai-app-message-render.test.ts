@@ -64,7 +64,7 @@ const byClass = (name) => (el) => String(el.className).split(' ').includes(name)
 // 且在 DOM 里排在前面，直接按类名找会拿错。
 const mainToggle = (card) => card.find((el) => byClass('ai-app-msg-toggle')(el) && !byClass('ai-app-msg-view-toggle')(el));
 
-function setup() {
+function setup(htmlBudget?: number) {
     const dom = makeDom();
     const mdCalls = [];
     const mod = createAIAppMessageRender({
@@ -81,7 +81,7 @@ function setup() {
             return strip;
         },
         renderMarkdown: (text) => { mdCalls.push(text); return '<p>' + text + '</p>'; },
-    });
+    }, htmlBudget);
     return {dom, mdCalls, mod};
 }
 
@@ -214,4 +214,45 @@ test('宿主环境块（system-reminder）原文弱化展示，不参与 Markdow
     // 环境块被剥离后剩下的正文才进 markdown
     const md = card.find(byClass('ai-md'));
     assert.equal(md.innerHTML, '<p>## 结论</p>');
+});
+
+test('HTML LRU：不同卡淘汰后按需重算，折叠态和正在显示的内容不变', () => {
+    const {dom, mdCalls, mod} = setup(1100);
+    function show(text: string, id: string, open = false) {
+        const host = dom.make('div');
+        mod.renderAppMessage(host, appMsg({kind: 'subagent'}, text), 0, {id});
+        const card = host.find(byClass('ai-app-msg-card'));
+        if (open) mainToggle(card).click();
+        return card;
+    }
+    const a = '甲'.repeat(200);
+    const b = '乙'.repeat(200);
+    const first = show(a, 's1', true);
+    assert.equal(show(a, 's1').find(byClass('ai-md')).innerHTML, '<p>' + a + '</p>');
+    assert.deepEqual(mdCalls, [a]);
+    show(b, 's2', true);
+    const replay = show(a, 's1');
+    assert.ok(!replay.find(byClass('ai-app-msg-body')).classList.contains('hidden'));
+    assert.equal(replay.find(byClass('ai-md')).innerHTML, '<p>' + a + '</p>');
+    assert.equal(first.find(byClass('ai-md')).innerHTML, '<p>' + a + '</p>');
+    assert.deepEqual(mdCalls, [a, b, a]);
+});
+
+test('同会话同槽同时间改写：显示新的 Markdown；删除会话和销毁面板清状态', () => {
+    const {dom, mdCalls, mod} = setup();
+    function draw(id: string, text: string) {
+        const wrap = dom.make('div');
+        mod.renderAppMessage(wrap, appMsg({kind: 'sidechat'}, text), 2, {id});
+        return wrap.find(byClass('ai-app-msg-card'));
+    }
+    mainToggle(draw('s1', '**旧结论**')).click();
+    mainToggle(draw('s2', '**保留我**')).click();
+    assert.equal(draw('s1', '**新结论**').find(byClass('ai-md')).innerHTML, '<p>**新结论**</p>');
+    mod.forgetAppMessages('s1');
+    assert.ok(draw('s1', '**新结论**').find(byClass('ai-app-msg-body')).classList.contains('hidden'));
+    mainToggle(draw('s1', '**新结论**')).click();
+    assert.equal(mdCalls.filter(text => text === '**新结论**').length, 2);
+    assert.ok(!draw('s2', '**保留我**').find(byClass('ai-app-msg-body')).classList.contains('hidden'));
+    mod.clearAppMessages();
+    assert.ok(draw('s2', '**保留我**').find(byClass('ai-app-msg-body')).classList.contains('hidden'));
 });

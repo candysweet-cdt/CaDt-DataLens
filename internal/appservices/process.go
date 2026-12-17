@@ -5,6 +5,7 @@ package appservices
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"datalens/internal/envvars"
 	"datalens/internal/executil"
@@ -158,30 +160,86 @@ func (r *Registry) stopLocked(svc *service) {
 	r.logf("info", "后台服务 %s 已停止", svc.spec.ID)
 }
 
-// pumpOutput 按行读取子进程输出，写进环形日志缓冲。
+const (
+	// 单条记录也有独立上限：即使插件将整个环形缓冲配得很大，也不能让一次
+	// 长时间无换行的输出在 stdout / stderr 读取协程里积攒任意多字节。
+	maxServiceLogRecordBytes = 256 << 10
+	serviceLogTruncated      = "… [截断]"
+)
+
+func serviceLogPayloadLimit(capacity int) int {
+	if capacity <= 1 {
+		return 0
+	}
+	return min(capacity-1, maxServiceLogRecordBytes) // 留出每条记录的换行开销
+}
+
+// pumpOutput 按行读取子进程输出。用 ReadSlice 消费固定大小的片段，保留有界
+// 前缀；超出的尾部仍及时排空，不阻塞子进程，也不把同一行误报成多条日志。
 func (r *Registry) pumpOutput(svc *service, reader io.Reader) {
 	br := bufio.NewReader(reader)
+	limit := serviceLogPayloadLimit(svc.spec.LogCapBytes)
+	var line []byte
+	truncated := false
 	for {
-		line, err := br.ReadString('\n')
-		if text := strings.TrimRight(line, "\r\n"); text != "" {
-			svc.appendLog(text)
+		fragment, err := br.ReadSlice('\n')
+		if n := len(fragment); n > 0 && fragment[n-1] == '\n' {
+			fragment = fragment[:n-1]
+		}
+		keep := min(len(fragment), limit-len(line))
+		line = append(line, fragment[:keep]...)
+		// 仅溢出行末 CR 不算丢失内容：保留原先剥离 CR/LF 的行为。
+		truncated = truncated || len(bytes.TrimLeft(fragment[keep:], "\r")) > 0
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if truncated && limit > 0 {
+			svc.appendLog(formatTruncatedServiceLog(string(line), limit))
+		} else if text := bytes.TrimRight(line, "\r"); len(text) != 0 {
+			svc.appendLog(string(text))
 		}
 		if err != nil {
-			return
+			return // EOF 或读错误前的最后一段已处理
 		}
+		line = line[:0]
+		truncated = false
 	}
 }
 
+func formatTruncatedServiceLog(prefix string, limit int) string {
+	if limit < len(serviceLogTruncated) {
+		return "..."[:min(limit, 3)]
+	}
+	prefix = prefix[:min(len(prefix), limit-len(serviceLogTruncated))]
+	for len(prefix) > 0 {
+		r, size := utf8.DecodeLastRuneInString(prefix)
+		if r != utf8.RuneError || size > 1 {
+			break
+		}
+		// 不把被截在中间的 UTF-8 字符残片展示给用户。
+		prefix = prefix[:len(prefix)-1]
+	}
+	return prefix + serviceLogTruncated
+}
+
 func (s *service) appendLog(line string) {
+	limit := serviceLogPayloadLimit(s.spec.LogCapBytes)
+	if limit == 0 || line == "" {
+		return
+	}
+	if len(line) > limit {
+		line = formatTruncatedServiceLog(line, limit)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	size := len(line) + 1
-	s.logs = append(s.logs, line)
-	s.logBytes += size
-	for s.logBytes > s.spec.LogCapBytes && len(s.logs) > 1 {
+	for s.logBytes > s.spec.LogCapBytes-size {
 		s.logBytes -= len(s.logs[0]) + 1
+		s.logs[0] = "" // 解除底层切片对已淘汰字符串的引用
 		s.logs = s.logs[1:]
 	}
+	s.logs = append(s.logs, line)
+	s.logBytes += size
 }
 
 // watchProcess 等待进程退出：自然退出（非主动停止）标记 failed；主动停止的收尾由 stopLocked 完成。

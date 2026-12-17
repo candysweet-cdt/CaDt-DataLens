@@ -1,9 +1,9 @@
 // ai-app-message-render.ts：应用注入消息卡的渲染（AP-17a 自 ai-panel.js 拆出）——Git 快捷操作 / 定时任务 / 浏览器截图 /
 // 会话投递等「不是用户手打」的消息用全宽卡片展示：来源标识 + 指令全文默认收起 + 「查看指令 / 查看渲染」切换 + 长卡片懒渲染。
-// 三份内存态（展开集合 / 原文视图集合 / Markdown HTML 缓存）随模块走：它们只服务本渲染器，宿主不读也不清（按消息 key 记住，
-// 重渲染后不弹回；重放时直接取缓存、不重跑 markdown）。
+// 展开和原文视图状态与派生 Markdown 缓存独立：淘汰 HTML 不改变折叠状态，重放需要时重新渲染。
 // deps：appendUserVideos / buildImageStrip（宿主里与用户消息共用的媒体挂载）/ renderMarkdown（宿主构造期注入的渲染器，懒加载 mermaid 等由它自己管）。
 import {iconSvg} from '../../core/icons.ts';
+import {createStringByteCache} from '../../core/render/string-byte-cache.ts';
 import {aiTextOf, aiFormatTime} from '../core/ai-constants.ts';
 import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
 import {appMessageIcon, appMessageMarkdownEligible} from '../security/ai-app-message.ts';
@@ -30,13 +30,13 @@ type AIAppMessageRenderDeps = {
 /**
  * deps
  */
-export function createAIAppMessageRender(deps: AIAppMessageRenderDeps) {
+export function createAIAppMessageRender(deps: AIAppMessageRenderDeps, htmlBudget = 1024 * 1024) {
     // 应用消息默认收起指令全文；展开状态按消息 key 记住，避免重渲染后弹回。
     const appMsgExpanded = new Set<string>();
     // 「查看原文」切换：记住哪些卡片被用户切到原文视图（默认 Markdown 视图）。
     const appMsgRawView = new Set<string>();
     // 渲染好的 Markdown HTML 缓存：卡片正文内容不变，重放时直接取缓存，不重跑 markdown。
-    const appMsgHtmlCache = new Map<string, string>();
+    const appMsgHtmlCache = createStringByteCache(htmlBudget);
 
     /**
      * 消息
@@ -163,10 +163,13 @@ export function createAIAppMessageRender(deps: AIAppMessageRenderDeps) {
 
             ensureMd = () => {
                 if (mdView.dataset.rendered) return;
-                let html = appMsgHtmlCache.get(key);
-                if (html == null) {
-                    html = deps.renderMarkdown(bodyText as string);
-                    appMsgHtmlCache.set(key, html);
+                // Slots can be reused by edit/truncate/replay. Never return HTML for old text.
+                const source = bodyText as string;
+                const cacheKey = key + ':' + source;
+                let html = appMsgHtmlCache.get(cacheKey);
+                if (html === undefined) {
+                    html = deps.renderMarkdown(source);
+                    appMsgHtmlCache.set(cacheKey, html);
                 }
                 mdView.innerHTML = html;
                 mdView.dataset.rendered = '1';
@@ -215,5 +218,18 @@ export function createAIAppMessageRender(deps: AIAppMessageRenderDeps) {
         wrap.appendChild(card);
     }
 
-    return {appMessageKey, renderAppMessage};
+    function forgetAppMessages(sessionId: string) {
+        const prefix = sessionId + ':';
+        for (const key of appMsgExpanded) if (key.startsWith(prefix)) appMsgExpanded.delete(key);
+        for (const key of appMsgRawView) if (key.startsWith(prefix)) appMsgRawView.delete(key);
+        appMsgHtmlCache.deleteWhere(key => key.startsWith(prefix));
+    }
+
+    function clearAppMessages() {
+        appMsgExpanded.clear();
+        appMsgRawView.clear();
+        appMsgHtmlCache.clear();
+    }
+
+    return {appMessageKey, renderAppMessage, forgetAppMessages, clearAppMessages};
 }

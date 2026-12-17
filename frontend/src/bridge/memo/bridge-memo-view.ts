@@ -35,6 +35,7 @@ import {
     updateById,
 } from './memo-model.ts';
 import {createMemoStore} from './memo-store.ts';
+import {createMemoImageCache, type MemoImageScope} from './memo-image-cache.ts';
 import {createMemoTerm, formatTermStatus} from './memo-term.ts';
 
 export function createBridgeMemoView(deps: any) {
@@ -82,8 +83,18 @@ const term = createMemoTerm({
     },
 } as any);
 
-// 图片 data URL 缓存：key = scope + '|' + 相对路径，重渲染不发重复请求。
-const imageDataUrls = new Map();
+const memoImages = createMemoImageCache({
+    workspace: workspaceRootOf,
+    root: memoRootDirFor,
+    read: (path) => deps.backend.ReadImageAsDataURL(path),
+});
+store.onChange(scope => {
+    if (scope !== 'workspace' && scope !== 'global') return;
+    const doc = store.cached(scope);
+    if (!doc) return;
+    const refs = new Set(Array.from(collectImageRefs(doc), normalizeMemoRel));
+    memoImages.prune(memoImages.capture(scope), refs);
+});
 
 // 当前作用域：每窗口记住上次用哪个（重启面板回到原作用域）。
 function currentScope() {
@@ -152,7 +163,7 @@ function createMemoView(doc: any) {
     };
     views.add(view);
 
-    const unsubscribe = store.onChange((scope: any) => {
+    const unsubscribe = store.onChange((scope) => {
         if (scope === view.scope && !view.disposed) render(view);
     });
     const onPaste = (e: any) => { handlePaste(view, e); };
@@ -190,6 +201,7 @@ function createMemoView(doc: any) {
         root.removeEventListener('paste', onPaste);
         root.removeEventListener('contextmenu', onContextMenu);
         views.delete(view);
+        if (!Array.from(views).some(other => other.scope === view.scope)) memoImages.invalidate(view.scope);
         // 终端条目输出是会话内存态：关面板停掉仍在跑的运行并清空（下次开面板重新运行）
         term.stopAll().catch(() => {});
         if ((view as any).watchingGlobal && deps.backend && deps.backend.MemoUnwatch) {
@@ -211,6 +223,8 @@ function createMemoView(doc: any) {
 // pagehide 兜底：页面被销毁前尽力 flush + 释放；进程退出时内核还会兜底。
 if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('pagehide', () => {
+        memoImages.invalidate('workspace');
+        memoImages.invalidate('global');
         store.flushAll().then(() => store.releaseAll()).catch(() => {});
     });
 }
@@ -287,7 +301,7 @@ function render(view: any) {
     if (!doc.blocks.length) {
         body.appendChild(hintBox('还没有分组。新建一个块开始记录，或直接粘贴图片。'));
     }
-    doc.blocks.forEach((block: any) => body.appendChild(buildBlock(view, block, derived, fontTier)));
+    doc.blocks.forEach((block) => body.appendChild(buildBlock(view, block, derived, fontTier)));
     root.appendChild(body);
     // buildItem 在入树之前就测量 .memo-body（那时 querySelector 恒 null，只能用
     // window.innerHeight，中等长度长条目就不折叠）。这里补测一次真实高度存起来，
@@ -395,7 +409,7 @@ function renderJumpResults(view: any, rows: any) {
             el.appendChild(snip);
         }
         // 统一走 jumpToLocator：折叠展开 + 滚动高亮与 CLI/AI 路径同一套内核。
-        el.addEventListener('mousedown', (e: any) => e.preventDefault()); // 不抢输入焦点
+        el.addEventListener('mousedown', (e) => e.preventDefault()); // 不抢输入焦点
         el.addEventListener('click', () => {
             closeJumpPanel();
             jumpToLocator(memoLocator(view.scope, row.kind, row.id));
@@ -522,7 +536,7 @@ function buildTopBar(view: any) {
     // 新条目的落点智能判断——正在编辑某条目时插到它后面，否则加到最后一个块的末尾。
     const quick = document.createElement('div');
     quick.className = 'memo-quick';
-    [['text', '文本'], ['md', 'Markdown'], ['block', '新分组']].forEach(([kind, label], i: any) => {
+    [['text', '文本'], ['md', 'Markdown'], ['block', '新分组']].forEach(([kind, label], i) => {
         if (i) {
             const divider = document.createElement('span');
             divider.className = 'memo-quick-sep';
@@ -586,7 +600,7 @@ function quickAdd(view: any, kind: any) {
         }).catch(() => {});
         return;
     }
-    store.mutate(view.scope, (doc: any) =>
+    store.mutate(view.scope, (doc) =>
         addItem(doc, target ? target.blockId : '', '', {allowEmpty: true, kind, afterId: target ? target.afterId : ''})
     ).then((res: any) => {
         if (res?.ok) requestAnimationFrame(() => startItemTextEdit(view, res.id));
@@ -601,7 +615,7 @@ function smartInsertTarget(view: any) {
     if (!doc) return null;
     if (view.lastEditItem) {
         for (const block of doc.blocks) {
-            if (block.items.some((it: any) => it.id === view.lastEditItem)) {
+            if (block.items.some((it) => it.id === view.lastEditItem)) {
                 return {blockId: block.id, afterId: view.lastEditItem};
             }
         }
@@ -754,7 +768,7 @@ function openTagMenu(view: any, itemId: any, x: any, y: any) {
         });
     };
     // 已勾选只靠 checked 让行首画对勾图标：label 里再拼 '✓ ' 会出现两个对勾
-    const presetItems = TAG_PRESETS.map((tag: any) => ({
+    const presetItems = TAG_PRESETS.map((tag) => ({
         label: tag,
         checked: tags.indexOf(tag) >= 0,
         action: toggle(tag),
@@ -791,12 +805,12 @@ function startTagInlineEdit(view: any, itemId: any) {
             if (!res?.ok) deps.flash(res.error, true);
         });
     };
-    editor.element.addEventListener('keydown', (e: any) => {
+    editor.element.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commit(); }
         else if (e.key === 'Escape') { e.preventDefault(); if (editor.element.isConnected) editor.element.remove(); }
     });
     editor.element.addEventListener('blur', commit);
-    editor.element.addEventListener('click', (e: any) => e.stopPropagation());
+    editor.element.addEventListener('click', (e) => e.stopPropagation());
     wrap.appendChild(editor.element);
     editor.element.focus();
 }
@@ -804,7 +818,7 @@ function startTagInlineEdit(view: any, itemId: any) {
 // quickAddToBlock 在指定分组末尾新建条目（kind: 'text' | 'md' | 'term'）并进入编辑。
 function quickAddToBlock(view: any, blockId: any, kind: any) {
     commitActive(view);
-    store.mutate(view.scope, (doc: any) => addItem(doc, blockId, '', {allowEmpty: true, kind})).then((res: any) => {
+    store.mutate(view.scope, (doc) => addItem(doc, blockId, '', {allowEmpty: true, kind})).then((res: any) => {
         if (res?.ok) requestAnimationFrame(() => startItemTextEdit(view, res.id));
         else deps.flash(res.error, true);
     }).catch(() => {});
@@ -842,7 +856,7 @@ function buildItem(view: any, block: any, item: any, derived: any, fontTier: any
         titleEl.className = 'memo-item-title';
         titleEl.textContent = item.title;
         titleEl.setAttribute('data-tip', '点击编辑标题');
-        titleEl.addEventListener('click', (e: any) => {
+        titleEl.addEventListener('click', (e) => {
             e.stopPropagation();
             startItemTitleEdit(view, item.id);
         });
@@ -909,7 +923,7 @@ function buildItem(view: any, block: any, item: any, derived: any, fontTier: any
             (toggle!.firstElementChild as HTMLElement).style.transform = 'rotate(' + (folded ? '0' : '180') + 'deg)';
         };
         syncToggle();
-        toggle.addEventListener('click', (e: any) => {
+        toggle.addEventListener('click', (e) => {
             e.stopPropagation(); // 别触发 text 的编辑
             const nowFolded = text.classList.contains('folded');
             if (nowFolded) itemFoldExpanded.add(foldKey);
@@ -945,8 +959,6 @@ function buildItem(view: any, block: any, item: any, derived: any, fontTier: any
     row.addEventListener('mousedown', () => { view.focusedItem = item.id; });
     return row;
 }
-
-function imageKey(scope: any, rel: any) { return scope + '|' + rel; }
 
 // leaveTermRun 终端条目转出 kind（转为文本/Markdown）或删除时调用：停掉运行并清掉
 // 内存态输出——否则进程继续跑到超时、run-exit 到达时还会给非终端条目就地插结果块。
@@ -1030,40 +1042,34 @@ function buildThumb(view: any, item: any, rel: any) {
     });
     box.appendChild(del);
     // 贴图右键菜单：复制 / 另存为
-    box.addEventListener('contextmenu', (e: any) => {
+    box.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         e.stopPropagation(); // 别让条目菜单抢开
         openThumbMenu(view, item, rel, e.clientX, e.clientY);
     });
 
-    const cached = imageDataUrls.get(imageKey(view.scope, rel));
+    const scope: MemoImageScope = view.scope;
+    const imageContext = memoImages.capture(scope);
+    const cached = memoImages.get(imageContext, normalizeMemoRel(rel));
     if (cached) {
         img.src = cached;
     } else {
-        resolveImage(view, rel).then((url: any) => {
-            if (!url || view.disposed) return;
-            const found = view.root.querySelector('.memo-thumb[data-rel="' + cssEscape(rel) + '"] img');
-            if (found) found.src = url;
+        resolveImage(view, rel).then(url => {
+            // Assign only the requesting node, never a new DOM node with the same rel.
+            if (url && !view.disposed && view.scope === scope && memoImages.current(imageContext) && img.isConnected) {
+                img.src = url;
+            }
         }).catch(() => {});
     }
     return box;
 }
 
 async function resolveImage(view: any, rel: any) {
-    return resolveImageForScope(view.scope, rel);
-}
-
-// resolveImageForScope 按作用域解析贴图 data URL（与视图渲染共用缓存，不重复读盘）。
-// memoApi.list 给 AI 注入图片时没有 view 实例，直接按 scope 走这条链。
-async function resolveImageForScope(scope: any, rel: any) {
-    const key = imageKey(scope, rel);
-    if (imageDataUrls.has(key)) return imageDataUrls.get(key);
-    const rootDir = await memoRootDir(scope);
-    if (!rootDir) return '';
-    const abs = rootDir.replace(/[\\/]+$/, '') + '/' + rel.replace(/[\\/]+/g, '/');
-    const url = await deps.backend.ReadImageAsDataURL(abs);
-    if (url) imageDataUrls.set(key, url);
-    return url || '';
+    const scope: MemoImageScope = view.scope;
+    const ctx = memoImages.capture(scope);
+    const ref = normalizeMemoRel(rel);
+    const url = ref ? await memoImages.read(ctx, ref) : '';
+    return !view.disposed && view.scope === scope && memoImages.current(ctx) ? url : '';
 }
 
 
@@ -1071,7 +1077,7 @@ async function resolveImageForScope(scope: any, rel: any) {
 // renderTextWithImages 文本条目的轻量渲染：整段转义（原始 HTML 不执行）后，
 // 把贴图占位符替换成内联 <img>（data-memo-img 标记，随后异步换 data URL）。换行交给 pre-wrap。
 function renderTextWithImages(content: any) {
-    return escapeHtml(content).replace(/!\[([^\]\n]*)\]\((img\/[^)\s]+)\)/g, (m: any, alt: any, rel: any) =>
+    return escapeHtml(content).replace(/!\[([^\]\n]*)\]\((img\/[^)\s]+)\)/g, (m, alt: any, rel: any) =>
         '<img class="memo-inline-img" alt="' + alt + '" data-memo-img="' + rel + '">');
 }
 
@@ -1081,18 +1087,14 @@ function loadInlineImages(view: any, scopeEl: any, attr: any) {
     scopeEl.querySelectorAll('img[' + attr + ']').forEach((img: any) => {
         const rel = normalizeMemoRel(img.getAttribute(attr) || '');
         if (!rel) return;
-        resolveImage(view, rel).then((url: any) => {
-            if (url) img.src = url;
+        resolveImage(view, rel).then(url => {
+            if (url && img.isConnected) img.src = url;
         }).catch(() => {});
     });
 }
 
-// memoRootDir 作用域根目录（贴图绝对路径 = 根 + 相对引用）：
+// 作用域根目录（贴图绝对路径 = 根 + 相对引用）：
 // 工作区 = <ws>/.cadt/memo；全局 = <应用数据>/memo（AIAppDir 绑定取应用数据根）。
-async function memoRootDir(scope: any) {
-    return memoRootDirFor(scope, workspaceRootOf());
-}
-
 // memoRootDirFor 用显式 workspace（贴图 GC 必须用缓存捕获的旧根，换过工作区才不会删错地方）。
 async function memoRootDirFor(scope: any, workspace: any) {
     if (scope === 'workspace') {
@@ -1117,7 +1119,7 @@ function actionButton(label: any, onClick: any, tip: any) {
 // ===== 行内编辑 =====
 function startBlockTitleEdit(view: any, blockId: any) {
     const doc = store.cached(view.scope);
-    const block = doc && doc.blocks.find((b: any) => b.id === blockId);
+    const block = doc && doc.blocks.find((b) => b.id === blockId);
     const head = view.root.querySelector('.memo-block[data-block-id="' + cssEscape(blockId) + '"] .memo-block-head');
     if (!block || !head) return;
     const titleEl = head.querySelector('.memo-block-title');
@@ -1250,7 +1252,7 @@ function findItemIn(doc: any, itemId: any) {
 
 // appendEditableItem 新建一条空条目并立即进入编辑（提交空则删行，见 startItemTextEdit）。
 function appendEditableItem(view: any, blockId: any) {
-    store.mutate(view.scope, (doc: any) => addItem(doc, blockId, '', {allowEmpty: true})).then((res: any) => {
+    store.mutate(view.scope, (doc) => addItem(doc, blockId, '', {allowEmpty: true})).then((res: any) => {
         if (res?.ok) requestAnimationFrame(() => startItemTextEdit(view, res.id));
         else deps.flash(res.error, true);
     }).catch(() => {});
@@ -1340,9 +1342,9 @@ function openLightboxMenu(target: any, x: any, y: any) {
 // ===== 菜单 =====
 function openBlockMenu(view: any, blockId: any, x: any, y: any) {
     const doc = store.cached(view.scope);
-    const block = doc && doc.blocks.find((b: any) => b.id === blockId);
+    const block = doc && doc.blocks.find((b) => b.id === blockId);
     if (!block) return;
-    const idx = doc.blocks.findIndex((b: any) => b.id === blockId);
+    const idx = doc.blocks.findIndex((b) => b.id === blockId);
     deps.ctxMenu.open([
         {label: '添加条目', icon: 'plus', action: () => appendEditableItem(view, blockId)},
         {label: '重命名', icon: 'rename', action: () => startBlockTitleEdit(view, blockId)},
@@ -1377,11 +1379,11 @@ function openItemMenu(view: any, itemId: any, x: any, y: any) {
     if (!doc) return;
     let hostBlock = null, item = null, idx = -1;
     for (const block of doc.blocks) {
-        const i = block.items.findIndex((it: any) => it.id === itemId);
+        const i = block.items.findIndex((it) => it.id === itemId);
         if (i >= 0) { hostBlock = block; item = block.items[i]; idx = i; break; }
     }
     if (!hostBlock) return;
-    const otherBlocks = doc.blocks.filter((b: any) => b.id !== hostBlock.id);
+    const otherBlocks = doc.blocks.filter((b) => b.id !== hostBlock.id);
     deps.ctxMenu.open([
         {label: '编辑', icon: 'rename', action: () => startItemTextEdit(view, itemId)},
         {label: item!.title ? '编辑标题' : '添加标题', icon: 'rename', action: () => {
@@ -1422,7 +1424,7 @@ function openItemMenu(view: any, itemId: any, x: any, y: any) {
             run(view, (doc2: any) => updateById(doc2, itemId, {index: idx + 1}));
         }},
         {label: '移到其他块…', icon: 'folder', disabled: !otherBlocks.length, action: () => {
-            deps.ctxMenu.open(otherBlocks.map((b: any) => ({
+            deps.ctxMenu.open(otherBlocks.map((b) => ({
                 label: b.title,
                 action: () => run(view, (doc2: any) => moveItemToBlock(doc2, itemId, b.id)).then((res: any) => {
                     if (!res?.ok) deps.flash(res.error, true);
@@ -1504,7 +1506,7 @@ function resolveFocusedItemId(view: any) {
     const doc = store.cached(view.scope);
     if (!doc) return null;
     if (view.focusedItem && findItemIn(doc, view.focusedItem)) return view.focusedItem;
-    const candidates = doc.blocks.filter((b: any) => !b.collapsed);
+    const candidates = doc.blocks.filter((b) => !b.collapsed);
     const block = candidates.length ? candidates[candidates.length - 1] : null;
     if (!block || !block.items.length) return null;
     return block.items[block.items.length - 1].id;
@@ -1538,11 +1540,11 @@ async function attachImagePayload(view: any, itemId: any, payload: any) {
     let targetId = itemId;
     if (!targetId || !findItemIn(doc, targetId)) {
         // 没有可挂的条目：建一条占位条目再挂图
-        const added = await store.mutate(view.scope, (doc2: any) => addItem(doc2, '', '（贴图便签）')) as any;
+        const added = await store.mutate(view.scope, (doc2) => addItem(doc2, '', '（贴图便签）')) as any;
         if (!added?.ok) { deps.flash(added!.error, true); return; }
         targetId = added!.id;
     }
-    const res = await store.mutate(view.scope, (doc2: any) => attachImage(doc2, targetId, rel)) as any;
+    const res = await store.mutate(view.scope, (doc2) => attachImage(doc2, targetId, rel)) as any;
     if (!res?.ok) deps.flash(res!.error, true);
 }
 
@@ -1665,7 +1667,7 @@ function buildMemoHtml(doc: any, scopeLabel: any, urls: any) {
                 ? '<strong>' + escapeHtml(item.title) + '</strong> ' : '';
             const tagText = item.tags && item.tags.length
                 ? '<span style="color:#548af7">{' + item.tags.map(escapeHtml).join('/') + '}</span> ' : '';
-            let body = escapeHtml(item.text || '').replace(/!\[([^\]\n]*)\]\((img\/[^)\s]+)\)/g, (m: any, alt: any, rel: any) =>
+            let body = escapeHtml(item.text || '').replace(/!\[([^\]\n]*)\]\((img\/[^)\s]+)\)/g, (m, alt: any, rel: any) =>
                 (!urls || urls.has(rel)) ? '<img alt="' + alt + '" src="' + src(rel) + '">' : '');
             for (const rel of item.images) {
                 if ((urls && !urls.has(rel)) || body.indexOf('"' + src(rel) + '"') >= 0) continue;
@@ -1841,7 +1843,7 @@ async function jumpToLocator(locator: any) {
 
     let el: HTMLElement | null = null;
     if (kind === 'block') {
-        const block = res.doc.blocks.find((b: any) => b.id === id);
+        const block = res.doc.blocks.find((b) => b.id === id);
         if (!block) { deps.flash('定位点指向的块不存在（可能已被删除）', true); return '块不存在'; }
         if (block.collapsed) {
             const r = await run(view, (d: any) => updateById(d, id, {collapsed: false}));
@@ -1851,7 +1853,7 @@ async function jumpToLocator(locator: any) {
     } else {
         const item = findItemIn(res.doc, id);
         if (!item) { deps.flash('定位点指向的条目不存在（可能已被删除）', true); return '条目不存在'; }
-        const host = res.doc.blocks.find((b: any) => b.items.includes(item));
+        const host = res.doc.blocks.find((b) => b.items.includes(item));
         if (host && host.collapsed) {
             const r = await run(view, (d: any) => updateById(d, host.id, {collapsed: false}));
             if (!r?.ok) deps.flash(r!.error, true);
@@ -1885,7 +1887,8 @@ const memoApi = {
         // 纯读接口不改调用方传入的 filter：先做浅副本再 trim，避免共享 filter 被污染。
         const f = filter && typeof filter === 'object' ? {...filter} : {};
         if (f.blockId != null && typeof f.blockId === 'string') f.blockId = f.blockId.trim();
-        const res = await store.load(s);
+        const imageContext = memoImages.capture(s);
+        const res = await store.load(s, {workspace: imageContext.workspace});
         if (res.error) throw new Error(res.error);
         const out = formatMemoForAIStructured(res.doc, s === 'global' ? '全局快捷便签' : '工作区快捷便签', f);
         const images: any[] = [];
@@ -1894,36 +1897,40 @@ const memoApi = {
             // 单张读失败（文件被删 / 超过后端 32MB 预览上限）不能拖垮整次 get_memo：
             // 记进 missingImages，由 ai-panel 转成文本提示，让模型改用 read_image 定点查看。
             try {
-                const dataUrl = await resolveImageForScope(s, rel);
+                const ref = normalizeMemoRel(rel);
+                const dataUrl = ref ? await memoImages.read(imageContext, ref) : '';
                 if (dataUrl) images.push({rel, dataUrl});
                 else missingImages.push(rel);
             } catch (e) {
                 missingImages.push(rel);
             }
         }
+        if (!memoImages.current(imageContext)) {
+            throw new Error('快捷便签已更新或切换工作区，请重新读取');
+        }
         return {text: out.text, images, missingImages};
     },
     async add(scope: any, kind: any, blockId: any, text: any, tags: any, title: any) {
         const s = this.normalizeScope(scope);
         if (kind === 'block') {
-            const res = await store.mutate(s, (doc: any) => addBlock(doc, text), {temporary: true}) as any;
+            const res = await store.mutate(s, (doc) => addBlock(doc, text), {temporary: true}) as any;
             if (!res?.ok) throw new Error(res!.error);
             return '已新建分组，id：' + res!.id + '。' + countsText(res!.doc);
         }
         if (kind !== 'item') throw new Error('kind 只支持 item（条目）或 block（分组）');
-        const res = await store.mutate(s, (doc: any) => addItem(doc, blockId || '', text, {tags, title}), {temporary: true}) as any;
+        const res = await store.mutate(s, (doc) => addItem(doc, blockId || '', text, {tags, title}), {temporary: true}) as any;
         if (!res?.ok) throw new Error(res!.error);
         return '已添加条目，id：' + res!.id + '（所在块 ' + res!.blockId + '）。' + countsText(res!.doc);
     },
     async update(scope: any, id: any, patch: any) {
         const s = this.normalizeScope(scope);
-        const res = await store.mutate(s, (doc: any) => updateById(doc, id, patch || {}), {temporary: true}) as any;
+        const res = await store.mutate(s, (doc) => updateById(doc, id, patch || {}), {temporary: true}) as any;
         if (!res?.ok) throw new Error(res!.error);
         return '已更新 ' + id + (res!.kind === 'block' ? '（块，text 即标题）' : '（条目）') + '。' + countsText(res!.doc);
     },
     async remove(scope: any, id: any) {
         const s = this.normalizeScope(scope);
-        const res = await store.mutate(s, (doc: any) => removeById(doc, id), {temporary: true}) as any;
+        const res = await store.mutate(s, (doc) => removeById(doc, id), {temporary: true}) as any;
         if (!res?.ok) throw new Error(res!.error);
         return '已删除 ' + id + (res!.removedItems > 1 ? '（连带 ' + res!.removedItems + ' 条条目）' : '') + '。' + countsText(res!.doc);
     },
@@ -1954,12 +1961,10 @@ function findOpenView() {
 // 重读（其他窗口/外部改动），内容没变时 store 内部静默。
 function memoOnWorkspaceEvent(payload: any) {
     const paths = payload && Array.isArray(payload.paths) ? payload.paths : [];
-    if (!paths.length) return;
-    const hit = paths.some((p: any) => {
-        const norm = String(p).replace(/[\\/]+/g, '/').toLowerCase();
-        return norm.endsWith('/.cadt/memo/memo.json');
-    });
-    if (hit) {
+    const memoPaths = paths.map((p: unknown) => String(p).replace(/[\\/]+/g, '/').toLowerCase());
+    const imagesChanged = !!payload?.overflow || memoPaths.some((p: string) => /(?:^|\/)\.cadt\/memo\/img(?:\/|$)/.test(p));
+    if (imagesChanged) memoImages.invalidate('workspace');
+    if (imagesChanged || memoPaths.some((p: string) => p.endsWith('/.cadt/memo/memo.json'))) {
         const view = findOpenView();
         if (view && view.scope === 'workspace' && store.state('workspace').readOnly) {
             store.retryAcquire('workspace').then((res: any) => {
@@ -1974,7 +1979,9 @@ function memoOnWorkspaceEvent(payload: any) {
             }).catch(() => {});
             return;
         }
-        store.reloadExternal('workspace').catch(() => {});
+        store.reloadExternal('workspace').then(() => {
+            if (imagesChanged && view && view.scope === 'workspace' && !view.disposed) render(view);
+        }).catch(() => {});
     }
 }
 
@@ -2003,6 +2010,10 @@ function memoOnResourceEvent(payload: any) {
     const view = findOpenView();
     if (!view || view.disposed) return;
     if (view.scope !== 'global' || payload.key !== 'global') return;
+    const paths = Array.isArray(payload.paths) ? payload.paths : [];
+    const imagesChanged = !!payload.overflow || paths.some((p: unknown) =>
+        /(?:^|\/)img(?:\/|$)/i.test(String(p).replace(/\\/g, '/')));
+    if (imagesChanged) memoImages.invalidate('global');
     if (store.state('global').readOnly) {
         store.retryAcquire('global').then((res: any) => {
             if (res && res.ok) {
@@ -2015,11 +2026,14 @@ function memoOnResourceEvent(payload: any) {
         }).catch(() => {});
         return;
     }
-    store.reloadExternal('global').catch(() => {});
+    store.reloadExternal('global').then(() => {
+        if (imagesChanged && view.scope === 'global' && !view.disposed) render(view);
+    }).catch(() => {});
 }
 
 // memoWorkspaceChanged：工作区切换/关闭——丢弃工作区缓存并重渲染（防串工作区）。
 function memoWorkspaceChanged() {
+    memoImages.invalidate('workspace');
     store.forgetWorkspace();
     const view = findOpenView();
     if (view && view.scope === 'workspace') render(view);
@@ -2047,7 +2061,7 @@ return {
 // 放在 createBridgeMemoView 之外是为了可直接单测（frontend/test/bridge/memo-image.test.ts）。
 export function normalizeMemoRel(rel: any) {
     const raw = String(rel || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
-    return raw.indexOf('img/') === 0 ? raw : '';
+    return raw.startsWith('img/') && !raw.split('/').includes('..') ? raw : '';
 }
 
 // imageExtFromSrc 从 data URL 的 mime 推扩展名：另存为的默认文件名要与真实字节对得上

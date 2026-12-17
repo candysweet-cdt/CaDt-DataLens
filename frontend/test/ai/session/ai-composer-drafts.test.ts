@@ -289,3 +289,17 @@ test('stashWorkspace：没有草稿 / 空会话对象时不动', withKv(async ({
     mod.stashWorkspace(sess('none'));
     assert.equal(kv.mem.size, 0);
 }));
+
+test('支线带回：追加正文保留可见的未保存文字与图片，不触发发送', withKv(async ({env, sess}) => {
+    const mod = createAIComposerDrafts(env.deps);
+    const a = sess('a'), other = sess('other');
+    env.composer.text = '主对话写到一半';
+    env.composer.attachments = [{kind: 'image', name: 'local.png'}];
+    mod.appendText(a.id, '旁路结论', true);
+    assert.equal(env.composer.text, '主对话写到一半\n\n旁路结论');
+    assert.deepEqual(env.composer.attachments, [{kind: 'image', name: 'local.png'}]);
+    mod.setDraft(other.id, '另一条草稿');
+    mod.appendText(other.id, '追加', false);
+    assert.equal(mod.readText(other.id), '另一条草稿\n\n追加');
+    assert.equal(env.composer.text, '主对话写到一半\n\n旁路结论');
+}));

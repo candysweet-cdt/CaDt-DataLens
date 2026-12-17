@@ -49,3 +49,8 @@ test('拿不到 mime 时不给扩展名（由调用方回落 .png）', () => {
     assert.equal(imageExtFromSrc('https://example.com/a.png'), '');
     assert.equal(imageExtFromSrc('data:image/tiff;base64,AAA'), '');
 });
+
+test('带 img 前缀不允许使用上级目录段', () => {
+    assert.equal(normalizeMemoRel('img/../elsewhere.png'), '');
+    assert.equal(normalizeMemoRel('img/sub/../../elsewhere.png'), '');
+});

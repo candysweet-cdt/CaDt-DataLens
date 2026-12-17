@@ -118,15 +118,28 @@ export function createAIComposerDrafts(deps: AIComposerDraftsDeps) {
         return draft;
     }
 
-    // 给「还没切过去」的会话预填草稿（支线对话的引用块）：写内存 + localStorage，
-    // 切换时的 load 会照常恢复。
+    function readText(sessionId: string): string {
+        return drafts.get(sessionId)?.text ?? textOnly(draftLSKey(sessionId));
+    }
+
+    // Writing only text must not discard pending images or other attachments.
     function setDraft(sessionId: string, text: unknown) {
         if (!sessionId) return;
-        const value = String(text == null ? '' : text);
-        drafts.set(sessionId, {text: value, attachments: []});
+        const value = String(text ?? '');
+        const attachments = drafts.get(sessionId)?.attachments || [];
+        if (value || attachments.length) drafts.set(sessionId, {text: value, attachments});
+        else drafts.delete(sessionId);
         if (value.trim()) kvSetJson(draftLSKey(sessionId), {text: value});
         else kvRemove(draftLSKey(sessionId));
     }
 
-    return {save, load, drop, stashWorkspace, takeWorkspace, setDraft};
+    function appendText(sessionId: string, text: string, active: boolean) {
+        if (!sessionId || !text.trim()) return;
+        if (active) save(sessionId);
+        const previous = readText(sessionId);
+        setDraft(sessionId, previous + (previous ? '\n\n' : '') + text);
+        if (active) deps.applyDraft(drafts.get(sessionId) || null);
+    }
+
+    return {save, load, drop, stashWorkspace, takeWorkspace, setDraft, readText, appendText};
 }
