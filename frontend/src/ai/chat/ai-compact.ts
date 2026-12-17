@@ -5,7 +5,7 @@
 //   - 子代理：只做内存裁剪，转录（subAgentTranscripts）是展示层、独立于 messages，
 //     所以详情视图全程可看（展示与上下文分离）。
 // 压缩请求的组装（system prompt + 转录）也在本模块，避免两处各写一份提示词。
-import {aiTextOf} from '../core/ai-constants.ts';
+import {aiEstimateTokens, aiTextOf} from '../core/ai-constants.ts';
 import {addArchivedUsage} from '../session/ai-session-store.ts';
 import {isRealUserTurn} from './ai-context-slim.ts';
 
@@ -147,15 +147,47 @@ export function compactTranscriptOf(session?: any, maxChars?: any) {
 
 // 压缩请求的消息体（system = 摘要器约束；user = 转录 + 可选焦点指令）。
 export function buildCompactMessages(session?: any, systemPrompt?: any, instruction?: any, maxTranscriptChars?: any) {
-    const focus = aiTextOf(instruction).slice(0, 500);
-    return [
-        {role: 'system', content: systemPrompt},
-        {
-            role: 'user',
-            content: '请压缩以下对话记录：\n\n' + compactTranscriptOf(session, maxTranscriptChars) +
-                (focus ? '\n\n用户压缩指令（摘要须优先落实）：' + focus : ''),
-        },
-    ];
+    return compactEnvelope(systemPrompt, compactTranscriptOf(session, maxTranscriptChars), aiTextOf(instruction).slice(0, 500));
+}
+
+function compactEnvelope(system: string, transcript: string, focus: string) {
+    return [{role: 'system', content: system}, {role: 'user',
+        content: '请压缩以下对话记录：\n\n' + transcript + (focus ? '\n\n用户压缩指令（摘要须优先落实）：' + focus : '')}];
+}
+
+/** 安排单次辅助摘要的输入/输出预算。旧摘要与显式焦点不丢；没有足够空间就不发。
+ * 使用产品同一套本地 token 估算，不承诺等同于供应商分词器。
+ */
+export function fitHelperCompactRequest(session: Parameters<typeof compactTranscriptOf>[0], system: string, focus: string,
+    transcriptCap: number, windowSize: number, configuredMax: number) {
+    const transcript = compactTranscriptOf(session, transcriptCap);
+    const messages = compactEnvelope(system, transcript, focus);
+    const framing = Math.max(32, Math.ceil(windowSize * 0.03));
+    const usable = windowSize - framing;
+    const configured = Number.isFinite(configuredMax) && configuredMax > 0 ? Math.floor(configuredMax) : Math.min(4096, Math.floor(windowSize / 4));
+    const estimate = aiEstimateTokens(system) + aiEstimateTokens(messages[1].content);
+    if (estimate + configured <= usable) return {messages, maxTokens: configured};
+    const maxTokens = Math.min(configured, Math.max(1, Math.floor(windowSize / 4)));
+    if (estimate + maxTokens <= usable) return {messages, maxTokens};
+    const prior = aiTextOf(session?.summary?.text).trim();
+    const prefix = prior ? '此前摘要：\n' + prior + '\n\n' : '';
+    const marker = '…（较早内容已截断）\n\n';
+    let recent = transcript.slice(prefix.length);
+    if (recent.startsWith(marker)) recent = recent.slice(marker.length);
+    const fixed = compactEnvelope(system, prefix + marker, focus);
+    const remaining = usable - maxTokens - aiEstimateTokens(system) - aiEstimateTokens(fixed[1].content) - 2;
+    if (remaining < 1 || !recent.trim()) return null;
+    // 二分只扫已经截取的转录（至多 120K 字符），不反复展开原会话。
+    let lo = 0, hi = recent.length;
+    while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (aiEstimateTokens(recent.slice(-mid)) <= remaining) lo = mid;
+        else hi = mid - 1;
+    }
+    if (!lo) return null;
+    const suffix = recent.slice(-lo).replace(/^[\uDC00-\uDFFF]/, '');
+    if (!suffix.trim()) return null;
+    return {messages: compactEnvelope(system, prefix + marker + suffix, focus), maxTokens};
 }
 
 // 自动压缩阈值（0.5–0.95，默认 0.8）：主会话与子代理共用同一口径。

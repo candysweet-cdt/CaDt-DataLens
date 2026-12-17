@@ -118,14 +118,17 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
     /** 来源快照：主轮发请求前提交，轮末检查点消费。按会话各留一份。 */
     const candidates = new Map<string, AINextSuggestionSnapshot & {source: SourceSignature}>();
     /** 在途预测：key 是会话 id（同一会话同时只有一个）。 */
-    const jobs = new Map<string, {
+    type PredictionJob = {
         id: string;
         sessionId: string;
         roundId: string;
         source: SourceSignature;
         buffer: string;
-        timer: any;
-    }>();
+        assistantText: string;
+        cancelRequested: boolean;
+        timer: ReturnType<typeof setTimeout> | number;
+    };
+    const jobs = new Map<string, PredictionJob>();
     /**
      * 已生成的建议：key 是会话 id。**常驻**——不清 TTL，只由该会话开新一轮 / 来源变化 /
      * 设置关闭 / 会话消失来作废。显示与否看 sync() 的那几条（面板、输入区）。
@@ -201,11 +204,12 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
 
 // ===== 显示层（sync / clearShown / adopt）：记录常驻，显示按需 =====
     /** 只取消该会话的在途预测（请求本身已经没有意义了）。 */
-    function endJob(job: any, cancel: boolean) {
+    function endJob(job: PredictionJob, cancel: boolean) {
         if (!job) return;
         cancelTimerOf(job.timer);
         if (jobs.get(job.sessionId) === job) jobs.delete(job.sessionId);
         if (cancel) {
+            job.cancelRequested = true;
             // 忽略原因：取消失败只会让请求多跑一会儿，20 秒期限会兜住。
             try { deps.cancelChat(job.id); } catch (e) {}
         }
@@ -330,6 +334,9 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             return;
         }
         candidates.delete(sessionId);
+        // 从记住来源到轮末，账号、端点或开关可能已变。不要先发出旧上下文再在发布时丢弃。
+        const session = deps.sessionById(sessionId);
+        if (!enabled() || !session || !sameSignature(snapshot.source, sourceSignature(session))) return;
         if (meta.stopped || meta.status !== 'done' || meta.finishReason !== 'stop') {
             skip('本轮不是自然结束', 'status=' + String(meta.status) + ' finish=' + String(meta.finishReason) + ' stopped=' + String(!!meta.stopped));
             return;
@@ -372,7 +379,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             cfg = helper && helper.account && helper.entry
                 ? deps.configForProfile(helper.account, helper.entry)
                 : {...snapshot.profileCfg};
-            cfg = Object.assign(cfg, {predictNext: true, maxTokens: AI_SUGGEST_MAX_TOKENS});
+            cfg = Object.assign({}, cfg, {predictNext: true, maxTokens: AI_SUGGEST_MAX_TOKENS});
         } catch (e: any) {
             skip('请求配置组装失败', (e && e.message) || String(e));
             return;
@@ -404,7 +411,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             if (oldest === undefined) break;
             sent.delete(oldest);
         }
-        const job: any = {
+        const job: PredictionJob = {
             id,
             sessionId: String(snapshot.sessionId),
             roundId: snapshot.roundId,
@@ -412,6 +419,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
             buffer: '',
             // 来源回复正文：清洗时用来判「抄了回复最后一句」这种复述。
             assistantText: String(assistant.content || ''),
+            cancelRequested: false,
             timer: 0,
         };
         job.timer = schedule(() => {
@@ -426,7 +434,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
                 result.then(() => {
                     // 绑定层登记流与 Promise 决议之间有窗口：决议前用户开了新一轮会把 job 清掉，
                     // 此刻再补一次取消，避免 Go 侧孤儿请求占住 20 秒期限与预测名额。
-                    if (jobs.get(job.sessionId) === job) return;
+                    if (!job.cancelRequested) return;
                     try { deps.cancelChat(id); } catch (e) { /* 忽略原因：请求已经结束，补取消失败无副作用。 */ }
                 }).catch((e: any) => {
                     if (jobs.get(job.sessionId) !== job) return;
@@ -502,9 +510,8 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
      * `opts.truncated`（请求被 length 截断）时更保守：只接受以句末标点收尾的完整一句，
      * 半句宁可不要。返回是否真的发布了（调用方据此决定日志）。
      */
-    function publish(job: any, opts?: {truncated?: boolean}) {
+    function publish(job: PredictionJob, opts?: {truncated?: boolean}) {
         const text = cleanSuggestion(job.buffer, job.assistantText);
-        if (!text) endJob(job, false);
         if (!text) {
             skip('模型输出无法作为建议', '原始 ' + String(job.buffer || '').length + ' 字（含标签 / JSON / 超长 / 助手口吻 / 复述回复）');
             return false;
@@ -537,7 +544,7 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
     function handleStreamEvent(name: string, payload: any) {
         const id = payload && payload.id;
         if (typeof id !== 'string' || !id.startsWith(AI_SUGGEST_ID_PREFIX)) return false;
-        let job: any = null;
+        let job: PredictionJob | null = null;
         for (const item of jobs.values()) {
             if (item.id === id) { job = item; break; }
         }
@@ -554,6 +561,8 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
                 endJob(job, true);
                 return true;
             case 'ai-done':
+                // 收到终态即释放。请求登记的 Promise 可能晚于 done，只有真正的取消才补发 AIStop。
+                endJob(job, false);
                 if (payload.naturalEnd !== true) {
                     // 注意：这里说的是**预测请求自己**的终态，与主轮无关（主轮此时已自然结束，
                     // 否则根本不会发起预测）。最常见的是 finishReason=length——输出预算被思考链
@@ -565,7 +574,6 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
                         return true;
                     }
                     skip('预测请求被截断（不是主轮的问题）', reasonText);
-                    endJob(job, false);
                     return true;
                 }
                 publish(job);

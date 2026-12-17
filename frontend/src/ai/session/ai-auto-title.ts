@@ -102,11 +102,13 @@ export type AIAutoTitleDeps = {
     userTextOf?: (message: any) => string;
 };
 
+type TitleJob = {id: string; sessionId: string; mode: 'first' | 'refresh'; buffer: string; titleBase: string; sourceText: string};
+
 export function createAIAutoTitle(deps: AIAutoTitleDeps) {
     // ---- 模块自持状态（宿主不再持有这三个容器）----
-    const jobs = new Map();       // sessionId -> job（在途）
-    const attempts = new Map();   // sessionId -> 已发起的请求次数（首条模式）
-    const pending: string[] = [];           // 排队等前一个 job 结束的 sessionId
+    const jobs = new Map<string, TitleJob>();       // sessionId -> job（在途）
+    const attempts = new Map<string, number>();   // sessionId -> 已发起的请求次数（首条模式）
+    const pending = new Set<string>();           // 排队等前一个 job 结束的 sessionId
 
     // 刷新模式（随对话更新）的每会话节奏：lastIndex 按消息下标去重（起轮 + 收尾各调一次
     // maybeAutoTitle，同一条消息只能计一次），ticks 是「合格消息」计数，failures 连续失败次数。
@@ -123,7 +125,7 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
     // 保留计数才能形成「最多 AI_TITLE_MAX_ATTEMPTS 次」的封顶；减回去会变成每轮都重试。
     // 失败仍允许下一轮补（除非已达上限），日志留痕，别再静默吞。
     // 刷新模式没有尝试上限（靠节流），但要记连续失败次数：一直失败就别每隔几轮白跑一次。
-    function fail(job: any, reason: string) {
+    function fail(job: TitleJob, reason: string) {
         if (job.mode === 'refresh') {
             const state = refreshStates.get(job.sessionId);
             if (state) state.failures += 1;
@@ -131,13 +133,13 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         warn('[AI 标题] 会话 ' + job.sessionId + ' 生成失败（' + reason + '），标题保留为：' + job.titleBase);
     }
 
-    function finish(job: any) {
+    function finish(job: TitleJob) {
         if (jobs.get(job.sessionId) !== job) return; // 已被取代/清理的过期 job 不落标题
         jobs.delete(job.sessionId);
         const session = deps.sessionById(job.sessionId);
         if (job.mode === 'refresh') {
             finishRefresh(job, session);
-            drain();
+            drain(job.sessionId);
             return;
         }
         const title = session && session.title === job.titleBase ? generatedTitle(job.buffer) : '';
@@ -157,11 +159,11 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
             fail(job, '未返回有效标题');
         }
         // 结束（无论成败）后再处理排队的会话：多会话同时收尾时都能拿到标题
-        drain();
+        drain(job.sessionId);
     }
 
     /** 刷新模式的收口：模型原样返回旧标题算成功（锚定提示词的正常结果），不算失败也不重写。 */
-    function finishRefresh(job: any, session: any) {
+    function finishRefresh(job: TitleJob, session: any) {
         if (!session) return;
         const state = refreshStates.get(job.sessionId);
         const title = generatedTitle(job.buffer);
@@ -186,14 +188,11 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         deps.queueLogSave(session);
     }
 
-    // 排队的会话不能丢：以前 job 忙时第二个会话的标题会被静默跳过，要等它下一轮才补。
-    function drain() {
-        while (pending.length) {
-            const nextId = pending.shift();
-            if (!nextId) continue;
-            const session = deps.sessionById(nextId);
-            if (session) maybeAutoTitle(session);
-        }
+    // 只唤醒刚腾出槽的会话。取出别的在途会话再入队会在同一 JS tick 死循环。
+    function drain(sessionId: string) {
+        if (jobs.has(sessionId) || !pending.delete(sessionId)) return;
+        const session = deps.sessionById(sessionId);
+        if (session) maybeAutoTitle(session);
     }
 
     /**
@@ -221,14 +220,14 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         if (!profile) return false;
         // 同一会话已有标题任务在途：排队等它结束（同会话连发多条消息时常见）
         if (jobs.has(session.id)) {
-            if (!pending.includes(session.id)) pending.push(session.id);
+            pending.add(session.id);
             return false;
         }
         attempts.set(session.id, (attempts.get(session.id) || 0) + 1);
         // 关键：id 不能带「会话id#」前缀，否则 AIStop(会话id) 的前缀匹配（chat.go:129）
         // 会把标题请求一起取消；用独立前缀与主对话流、压缩流、分类器流互相隔离。
         const id = nextTitleJobId();
-        const job = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'first', sourceText: text};
+        const job: TitleJob = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'first', sourceText: text};
         jobs.set(session.id, job);
         // 任务框架写进用户消息（deepseek-harness 取法）：素材用 JSON 数组包住，弱指令跟随的模型也少答话。
         const requestMessages = [
@@ -296,7 +295,7 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         if (!ref.profile) return false;
         state.ticks = 0;
         const id = nextTitleJobId();
-        const job = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'refresh', sourceText: inputs.join('\n')};
+        const job: TitleJob = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'refresh', sourceText: inputs.join('\n')};
         jobs.set(session.id, job);
         // 锚定：只有「上一条标题也是模型生成的」才把它作为 currentTitle 传下去要求原样保留。
         // fallback（首条截断）与用户标题都不锚——前者值得被改写，后者已被上方钉住。
@@ -351,38 +350,38 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
      * 两种模式共用的发请求尾巴：补辅助任务模型路由、把输出压到「一行标题」的预算，同步抛兜底。
      * 返回 true 表示真的发起了请求。
      */
-    function startChat(session: any, job: any, ref: any, requestMessages: any[]) {
-        // 辅助任务模型（设置 → AI → 辅助任务模型）有效时用它，否则跟随会话自己的模型；
-        // 引用失效由 resolveModelRefTarget 归一为 null，这里自动回退默认。
-        const helper = typeof deps.helperModelRef === 'function' ? deps.helperModelRef() : null;
-        const requestAccount = helper && helper.account && helper.entry ? helper.account : ref.profile;
-        const requestEntry = helper && helper.account && helper.entry ? helper.entry : ref.entry;
-        const titleConfig = Object.assign(deps.configForProfile(requestAccount, requestEntry), {
-            maxTokens: AI_TITLE_MAX_TOKENS,
-            temperature: 0.3,
-            thinking: false,
-            // 空串 = 不下发该字段 = 服务端默认（对默认开思考的模型就是「开着」）。
-            // 标题没有推理价值，显式压到最低档：各家 harness 一致——claude-code 写死
-            // thinking disabled、crush 拼 /no_think、DSH 取路由最小档、codex 给 low。
-            // 方言由 Go 侧翻译：OpenAI 兼容 → reasoning_effort，Responses → reasoning.effort；
-            // Anthropic 不发该字段（不下发 thinking 即不思考）。网关不认这个字段时会 400，
-            // 由既有的降级重发兜底，不会让标题整体失败。
-            reasoningEffort: 'none',
-        });
-        const requestId = job.id;
+    function startChat(session: any, job: TitleJob, ref: any, requestMessages: any[]) {
         try {
+            // 辅助任务模型（设置 → AI → 辅助任务模型）有效时用它，否则跟随会话自己的模型；
+            // 引用失效由 resolveModelRefTarget 归一为 null，这里自动回退默认。
+            const helper = typeof deps.helperModelRef === 'function' ? deps.helperModelRef() : null;
+            const requestAccount = helper && helper.account && helper.entry ? helper.account : ref.profile;
+            const requestEntry = helper && helper.account && helper.entry ? helper.entry : ref.entry;
+            const titleConfig = Object.assign({}, deps.configForProfile(requestAccount, requestEntry), {
+                maxTokens: AI_TITLE_MAX_TOKENS,
+                temperature: 0.3,
+                thinking: false,
+                // 空串 = 不下发该字段 = 服务端默认（对默认开思考的模型就是「开着」）。
+                // 标题没有推理价值，显式压到最低档：各家 harness 一致——claude-code 写死
+                // thinking disabled、crush 拼 /no_think、DSH 取路由最小档、codex 给 low。
+                // 方言由 Go 侧翻译：OpenAI 兼容 → reasoning_effort，Responses → reasoning.effort；
+                // Anthropic 不发该字段（不下发 thinking 即不思考）。网关不认这个字段时会 400，
+                // 由既有的降级重发兜底，不会让标题整体失败。
+                reasoningEffort: 'none',
+            });
+            const requestId = job.id;
             Promise.resolve(deps.sendChat!(requestId, titleConfig, requestMessages)).catch((e: any) => {
                 if (jobs.get(session.id) === job) {
                     jobs.delete(session.id);
                     fail(job, '请求异常：' + ((e && e.message) || e));
                 }
-                drain();
+                drain(job.sessionId);
             });
         } catch (e: any) {
             // 同步抛（后端桩缺失 / 配置炸）：按请求异常处理，别让它冒到起轮流程里
             jobs.delete(session.id);
             fail(job, '请求异常：' + ((e && e.message) || e));
-            drain();
+            drain(job.sessionId);
             return false;
         }
         return true;
@@ -394,7 +393,7 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
      */
     function handleStreamEvent(name: string, payload: any): boolean {
         if (!payload || !payload.id) return false;
-        let job: any = null;
+        let job: TitleJob | null = null;
         for (const candidate of jobs.values()) {
             if (candidate.id === payload.id) { job = candidate; break; }
         }
@@ -404,14 +403,14 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         else if (name === 'ai-error') {
             jobs.delete(job.sessionId);
             fail(job, '服务端返回错误：' + (String((payload && payload.message) || '').slice(0, 120) || '未知'));
-            drain();
+            drain(job.sessionId);
         }
         return true;
     }
 
     /** 只读快照（测试与诊断用）。 */
     function snapshot() {
-        return {inflight: jobs.size, queued: pending.length, attempted: attempts.size};
+        return {inflight: jobs.size, queued: pending.size, attempted: attempts.size};
     }
 
     return {maybeAutoTitle, refreshTitle, handleStreamEvent, snapshot};

@@ -497,3 +497,38 @@ test('AIStop 仍按「会话id#」前缀取消：本模块 id 命名依据', () 
     assert.match(chatGo, /strings\.HasPrefix\(id, sessionId\+"#"\)/,
         '若 AIStop 不再按前缀取消，本模块 id 命名的依据消失，可重新评估');
 });
+
+test('并发标题：A 收尾不消费 B 的在途补跑，B 收尾后才处理自己的排队', () => {
+    const h = makeDeps();
+    let lookups = 0;
+    h.deps.sessionById = (id: string) => {
+        assert.ok(++lookups < 12, '发现对仍在途会话的同步空转');
+        return h.sessions.get(id);
+    };
+    const mod = createAIAutoTitle(h.deps);
+    const a = put(h.sessions, makeSession());
+    const b = put(h.sessions, makeSession({id: 's2'}));
+    mod.maybeAutoTitle(a); mod.maybeAutoTitle(b); mod.maybeAutoTitle(b);
+    mod.handleStreamEvent('ai-error', {id: h.calls.sent[0].id});
+    assert.equal(mod.snapshot().queued, 1);
+    assert.equal(h.calls.sent.length, 2);
+    mod.handleStreamEvent('ai-error', {id: h.calls.sent[1].id});
+    assert.equal(h.calls.sent.length, 3);
+    assert.equal(mod.snapshot().queued, 0);
+});
+
+test('辅助标题配置抛错也释放在途槽，不改变共享的模型配置', () => {
+    const shared = {maxTokens: 4000, temperature: 0.7, thinking: true};
+    let broken = true;
+    const h = makeDeps({configForProfile: () => {
+        if (broken) throw new Error('mock invalid config');
+        return shared;
+    }});
+    const mod = createAIAutoTitle(h.deps);
+    const s = put(h.sessions, makeSession());
+    assert.equal(mod.maybeAutoTitle(s), false);
+    assert.equal(mod.snapshot().inflight, 0);
+    broken = false;
+    assert.equal(mod.maybeAutoTitle(s), true);
+    assert.deepEqual(shared, {maxTokens: 4000, temperature: 0.7, thinking: true});
+});

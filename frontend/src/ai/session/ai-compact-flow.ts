@@ -14,7 +14,7 @@
 //   ③ deps 全部按箭头透传接线：宿主不少依赖（flushMessageQueue / flushAgentNotices /
 //      updateComposerTakeover）在原文件 16k 行之后才初始化，构造期做值快照会撞 TDZ。
 import {
-    buildCompactMessages, buildCompactSummary, compactRetainBudget, compactThresholdOf,
+    buildCompactMessages, buildCompactSummary, fitHelperCompactRequest, compactRetainBudget, compactThresholdOf,
     computeCompactCutoffByBudget, applyCompactToSession, COMPACT_KEEP_TAIL,
 } from '../chat/ai-compact.ts';
 import {compactRun as compactSlot, setCompactRun} from './ai-compact-run.ts';
@@ -327,8 +327,14 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
             notify(auto ? '上下文接近上限，正在自动压缩…' : '正在压缩上下文…');
             deps.ui.notify({type: 'streaming-ui', on: true});
             deps.ui.notify({type: 'send-state-dirty'});
-            const messages = buildCompactMessages(session, AI_COMPACT_SYSTEM_PROMPT, instruction, transcriptCap);
-            Promise.resolve(deps.backend.AISendChat(id, deps.requestCfg.forProfile(summaryAccount, summaryEntry), messages, [], deps.getConfig().retryMax)).catch((e) => {
+            const cfg = deps.requestCfg.forProfile(summaryAccount, summaryEntry);
+            const budgeted = useHelper && summaryWindow > 0;
+            const fitted = budgeted ? fitHelperCompactRequest(session, AI_COMPACT_SYSTEM_PROMPT, instruction,
+                transcriptCap, summaryWindow, Number(cfg.maxTokens)) : null;
+            if (budgeted && !fitted) throw new Error('辅助模型窗口不足以容纳旧摘要、焦点和近期对话；请选更大窗口的辅助模型或跟随会话模型。原记录未变更。');
+            const messages = fitted?.messages ?? buildCompactMessages(session, AI_COMPACT_SYSTEM_PROMPT, instruction, transcriptCap);
+            const requestConfig = fitted ? {...cfg, maxTokens: fitted.maxTokens} : cfg;
+            Promise.resolve(deps.backend.AISendChat(id, requestConfig, messages, [], deps.getConfig().retryMax)).catch((e) => {
                 if (!compactRun() || compactRun().id !== id) return;
                 const message = ((e as any) && (e as any).message) || String(e);
                 const failed = compactRun();

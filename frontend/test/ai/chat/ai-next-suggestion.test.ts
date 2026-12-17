@@ -538,3 +538,31 @@ test('子代理会话（parentSessionId）：不建候选', () => {
     h.suggestion.complete(h.meta());
     assert.equal(h.sent.length, 0);
 });
+
+test('预测自然或截断收尾后立即放行下一轮，迟到绑定回执不误取消', async () => {
+    for (const truncated of [false, true]) {
+        const h = makeHarness();
+        const req = sendOnce(h);
+        h.suggestion.handleStreamEvent('ai-chunk', {id: req.id, delta: '补上测试。'});
+        h.suggestion.handleStreamEvent('ai-done', {id: req.id, naturalEnd: !truncated, finishReason: truncated ? 'length' : 'stop'});
+        assert.equal(h.suggestion.snapshot().inflight, 0);
+        assert.equal(h.state.timers.size, 0);
+        await Promise.resolve();
+        h.fireTimers();
+        assert.deepEqual(h.cancelled, []);
+        h.suggestion.remember(h.snapshot({roundId: 's1#2'}));
+        h.suggestion.complete(h.meta({roundId: 's1#2'}));
+        assert.equal(h.sent.length, 2);
+    }
+});
+
+test('来源或开关在排队期间变化，不向旧账号发下一句请求', () => {
+    for (const change of ['endpoint', 'disabled']) {
+        const h = makeHarness();
+        h.suggestion.remember(h.snapshot());
+        if (change === 'endpoint') h.state.source.account.baseURL = 'https://other.invalid/v1';
+        else h.config.suggestNext = false;
+        h.suggestion.complete(h.meta());
+        assert.equal(h.sent.length, 0);
+    }
+});

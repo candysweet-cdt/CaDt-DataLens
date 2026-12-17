@@ -319,3 +319,40 @@ test('实际压缩成功后等租约：只重发原轮；同 id 替换、编辑�
         assert.equal(JSON.stringify(session), before, '租约回调不得自己写入消息或多添用户轮');
     }
 });
+
+test('2K 辅助模型压缩长中文：按实际请求估算留出输出，不动会话原文', async () => {
+    resetModuleState();
+    const session = makeSession('small', 12);
+    for (const m of session.messages) m.content = '春风'.repeat(1400);
+    session.messages.at(-1)!.content += '最后的事实';
+    const before = JSON.stringify(session.messages);
+    const h = makeFlow(session);
+    const shared = {maxTokens: 12000};
+    h.deps.requestCfg = {forProfile: () => shared, currentTokens: () => ({tokens: 30000}),
+        helperTarget: () => ({account: {id: 'small'}, entry: {id: 'text', contextWindow: 2048}})};
+    h.flow.startCompact();
+    await tick();
+    const sent = h.calls.sent[0];
+    h.flow.finishCompact({});
+    const {estimateApiMessagesTokens} = await import('../../../src/ai/chat/ai-token-estimate.ts');
+    assert.ok(estimateApiMessagesTokens(sent.messages) + sent.cfg.maxTokens <= 2048);
+    assert.match(sent.messages[1].content, /最后的事实/);
+    assert.equal(JSON.stringify(session.messages), before);
+    assert.equal(shared.maxTokens, 12000);
+});
+
+test('旧摘要自身已装不进辅助窗口：说明原因，不发送、不归档、不留槽', async () => {
+    resetModuleState();
+    const session = {...makeSession('prior'), summary: {text: '旧摘要'.repeat(3800)}};
+    const h = makeFlow(session);
+    h.deps.requestCfg = {forProfile: () => ({maxTokens: 1600}), currentTokens: () => ({tokens: 30000}),
+        helperTarget: () => ({account: {id: 'small'}, entry: {id: 'text', contextWindow: 2048}})};
+    h.flow.startCompact();
+    await tick();
+    const outstanding = compactRun();
+    if (outstanding) h.flow.finishCompact({});
+    assert.equal(h.calls.sent.length, 0);
+    assert.equal(h.calls.archives.length, 0);
+    assert.equal(outstanding, null);
+    assert.ok(h.calls.notes.some((n) => n.text.includes('旧摘要')));
+});
