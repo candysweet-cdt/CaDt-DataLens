@@ -70,6 +70,8 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     let dragStart: LiveBlock | undefined;
     let verticalX: number | undefined;
     let applying = false;
+    let externalPending = false;
+    let refreshQueued = false;
 
     body.classList.add('md-live');
     body.tabIndex = 0;
@@ -79,14 +81,15 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     body.setAttribute('aria-multiline', 'true');
     body.spellcheck = false;
 
-    function render(caret?: number, blockStart?: number, goal?: number) {
+    function render(caret?: number, blockStart?: number, goal?: number, snapshot?: string) {
         const scrollTop = scroller?.scrollTop;
         active = undefined;
         activeCell = undefined;
         activeFence = undefined;
         focusedBounds = undefined;
         placedCaret = undefined;
-        source = lf(session.getValue());
+        source = snapshot ?? lf(session.getValue());
+        externalPending = false;
         const template = owner.createElement('template');
         template.innerHTML = renderHtml(source);
         // plaintext-only 宿主被引擎强制 pre-wrap，渲染 HTML 的块间换行会变成幽灵空行，进 DOM 前先清洗。
@@ -549,12 +552,10 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         syncAceCaret(change.caret);
     }
 
-    function replace({start, end}: SourceSpan, insert: string, focus = true, caretOverride?: number) {
+    function replace({start, end}: SourceSpan, insert: string, focus = true, caretOverride?: number, reparseBlocks = false) {
         if (ace.getReadOnly()) return;
-        if (source !== lf(session.getValue())) {
-            render();
-            return;
-        }
+        // 当前 DOM 选区属于当前快照，不能用旧偏移修改更新后的文档。
+        if (externalPending && refresh()) return;
         insert = lf(insert);
         const cell = activeCell?.cell.source;
         if (active && cell && start >= cell.start && end <= cell.end) {
@@ -567,7 +568,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
             start === activeFence.body.end && source[start - 1] === '\n' && source[start] !== '\n' &&
             (active?.fence?.terminated || active?.math?.terminated)) insert += '\n';
         writeSource({start, end}, insert);
-        if (active && !activeCell && !insert.includes('\n\n') && start >= active.start && end <= active.end &&
+        if (!reparseBlocks && active && !activeCell && !insert.includes('\n\n') && start >= active.start && end <= active.end &&
             !(insert.trim() && active.element.classList.contains('md-live-gap'))) {
             const scrollTop = scroller?.scrollTop;
             source = lf(session.getValue());
@@ -585,7 +586,8 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     function handleDelete(event: InputEvent, span: SourceSpan) {
         if (span.start !== span.end) return replace(span, '');
         const backward = event.inputType.endsWith('Backward');
-        const bounds = activeCell?.cell.source;
+        // 正文、语言栏及公式都各自只编辑一个字段，边缘单字删除不能吃掉字段外的换行/定界符。
+        const bounds = activeFence ? (activeFence.zone === 'lang' ? activeFence.info : activeFence.body) : activeCell?.cell.source;
         const text = backward ? source.slice(bounds?.start ?? 0, span.start) : source.slice(span.end, bounds?.end);
         if (!text) return;
         const segment = graphemes.segment(text).containing(backward ? text.length - 1 : 0);
@@ -629,6 +631,8 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         if (!composing) return;
         const {span, caret} = composing;
         composing = undefined;
+        // 组字期间延迟外部刷新；确认和取消都要协调最新源文，不能把旧选区写回。
+        if (externalPending && refresh()) return;
         if (!active) return;
         if (ace.getReadOnly()) return render();
         if (committed) return replace(span, committed, focus);
@@ -694,7 +698,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         const marker = active.kind === 'blockquote' ? /^ {0,3}>[ \t]*$/
             : /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]+(?:\[[ xX]\][ \t]*)?)?$/;
         if (!marker.test(line)) return false;
-        if (source !== lf(session.getValue())) { render(); return true; }
+        if (externalPending && refresh()) return true;
         // 只替换当前空项。两侧已有的换行必须保留，段落之间不足一行时才补齐。
         const before = lineStart && source[lineStart - 2] !== '\n' ? '\n' : '';
         const after = lineEnd < source.length && source[lineEnd + 1] !== '\n' ? '\n' : '';
@@ -832,7 +836,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
             // 剪贴板带图片时优先落盘插入（文本与图片并存以图片为准，Typora 同口径）；
             // 文件读取与写盘异步进行，完成后在光标处插入引用
             const imageItem = Array.from(event.clipboardData.items ?? [])
-                .find((item: any) => item.type.startsWith('image/'));
+                .find((item) => item.type.startsWith('image/'));
             if (imageItem) {
                 if (!saveImage) return;
                 const file = imageItem.getAsFile();
@@ -852,7 +856,10 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
             }
             const span = selected();
             if (span && event.clipboardData.types.includes('text/plain')) {
-                replace(span, event.clipboardData.getData('text/plain'));
+                const text = event.clipboardData.getData('text/plain');
+                // 多行粘贴可以在没有空行时分出标题、段落、列表等不同块；不沿用旧的单块边界。
+                // 围栏与单元格仍走字段内编辑，保持普通文本和表格转义语义。
+                replace(span, text, true, undefined, !activeFence && !activeCell && /[\r\n]/.test(text));
             }
             return;
         }
@@ -864,16 +871,24 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     }
 
     function refresh() {
-        if (events.signal.aborted || composing) return;
+        if (events.signal.aborted || composing || !externalPending) return false;
+        externalPending = false;
         const text = lf(session.getValue());
-        if (source === text) return;
+        if (source === text) return false;
         const cursor = ace.getCursorPosition();
         const caret = active && body.contains(owner.activeElement) ? markdownSourceOffset(text, cursor.row, cursor.column) : undefined;
-        render(caret);
+        render(caret, undefined, undefined, text);
+        return true;
     }
 
     const options = {signal: events.signal};
-    const changed = () => { if (!applying) queueMicrotask(refresh); };
+    const changed = () => {
+        if (applying) return;
+        externalPending = true;
+        if (refreshQueued) return;
+        refreshQueued = true;
+        queueMicrotask(() => { refreshQueued = false; refresh(); });
+    };
     session.on('change', changed);
     body.addEventListener('pointerdown', event => {
         verticalX = undefined;
@@ -912,7 +927,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         if (!region || composing || !body.contains(owner.activeElement)) return;
         const span = selected();
         // 原生上下移动没有 beforeinput，Ace 也需要跟随，否则切回源码时仍在上一行。
-        if (verticalX !== undefined && !ace.getReadOnly() && span && span.start === span.end && span.start !== placedCaret?.source &&
+        if (!ace.getReadOnly() && span && span.start === span.end && span.start !== placedCaret?.source &&
             region.element.contains(owner.getSelection()?.anchorNode ?? null)) syncAceCaret(span.start);
         revealMarkdownLiveSyntax(region.element, span?.start === span?.end && span ? span.start - region.start : undefined);
     }, options);
@@ -981,7 +996,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
     /** 执行一条 Markdown 命令；spanOverride 供右键菜单传打开菜单时保存的范围。 */
     function runCommand(command: string, args?: any, spanOverride?: SourceSpan): boolean {
         if (ace.getReadOnly() || composing) return false;
-        if (source !== lf(session.getValue())) render();
+        if (externalPending && refresh() && spanOverride) return false;
         // 上方 / 下方段落：按块边界插入空行（键盘用活动块，菜单用 focusAt 保存的边界），
         // 走整篇重绘让新空行成为可编辑的间隙块
         if (command === 'paragraph-above' || command === 'paragraph-below') {

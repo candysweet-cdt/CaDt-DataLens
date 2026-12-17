@@ -145,3 +145,107 @@ test('实际 md-live：列表中间连续输入、标记、粘贴、中文组字
         ace.destroy();
     }, css);
 });
+
+test('即时编辑审查：独立编辑字段的删除边界、源码同步和中文组合取消', t => {
+    inBrowser(t, ['./public/vendor/jsoneditor.min.js', './src/core/render/markdown.ts',
+        './src/editor/menus/editor-export-menus.ts', './src/editor/views/editor-split-preview.ts'], async (api, check) => {
+        const editor = document.body.appendChild(document.createElement('div'));
+        const ace = (window as any).ace.edit(editor);
+        ace.session.setUseWorker(false);
+        const md = api.createMarkdownRenderer();
+        const pane = document.body.appendChild(document.createElement('section'));
+        pane.className = 'jsoneditor-pane active';
+        const base = ['前段', '', '~~~js', 'A👩‍💻B', '~~~', '', '$$x$$', '', '尾段'].join('\n');
+        const doc: any = {pane, path: 'D:/demo/check.md', format: {id: 'markdown', preview: true}, bases: {},
+            editor: {aceEditor: ace, getText: () => ace.getValue(), setMode() {}}};
+        const host = api.createEditorSplitPreview({...md, ...api.createEditorExportMenus(md), file: doc,
+            settings: {}, backend: {}, applyReadOnlyToDoc() {}, updateStatus() {}, updateSearchState() {},
+            flash(msg) {throw Error(msg);}, renderMermaidBlocks() {}, resolveMarkdownImages() {}});
+        function mount(text: string) {
+            if (doc.markdownLive) host.hideMarkdownPreview(doc);
+            ace.setValue(text, -1);
+            ace.session.getUndoManager().reset();
+            host.enterMarkdownPreview(doc, 'md-live');
+            return doc.previewBody as HTMLElement;
+        }
+        const problems: string[] = [];
+        for (const [selector, raw] of [['.md-live-fence-code', '~~~'], ['.md-live-fence-lang', '~~~'], ['.md-live-math-code', '$$']]) {
+            for (const backward of [true, false]) {
+                const body = mount(base);
+                const block = Array.from(body.querySelectorAll<HTMLElement>('.md-live-block')).find(el =>
+                    raw === '~~~' ? el.querySelector('pre') : el.querySelector('.katex') || el.textContent?.includes('$$'));
+                check(block, '预览中应有对应块 ' + selector);
+                block!.click();
+                const field = body.querySelector<HTMLElement>(selector)!;
+                check(field, '激活专用编辑区 ' + selector);
+                field.focus();
+                const node = field.firstChild!;
+                document.getSelection()!.collapse(node, backward ? 0 : node.textContent!.length);
+                field.dispatchEvent(new InputEvent('beforeinput', {bubbles: true, cancelable: true,
+                    inputType: backward ? 'deleteContentBackward' : 'deleteContentForward'}));
+                if (ace.getValue() !== base) problems.push(selector + (backward ? ':backspace' : ':delete'));
+            }
+        }
+        const body = mount(base);
+        const p = body.querySelector<HTMLElement>('p')!;
+        p.click();
+        document.getSelection()!.collapse(p.firstChild, 1);
+        body.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true}));
+        ace.session.insert({row: 0, column: 0}, '外部修改');
+        await Promise.resolve();
+        body.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, data: ''}));
+        await Promise.resolve();
+        if (!body.textContent!.includes('外部修改')) problems.push('取消组字后视图仍显示旧文件');
+        const multiline = mount('原文');
+        const para = multiline.querySelector('p')!;
+        para.click();
+        document.getSelection()!.selectAllChildren(para);
+        const data = new DataTransfer();
+        const insert = '## 标题\n段落\n- 第一条\n- 第二条';
+        data.setData('text/plain', insert);
+        multiline.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: data}));
+        if (ace.getValue() !== insert || !multiline.querySelector('h2') || multiline.querySelectorAll('li').length !== 2) {
+            problems.push('一次粘贴的标题、段落和列表未即时解析为独立块');
+        }
+        multiline.dispatchEvent(new InputEvent('beforeinput', {bubbles: true, cancelable: true, inputType: 'historyUndo'}));
+        await Promise.resolve();
+        check(ace.getValue() === '原文', '结构化粘贴只占一次撤销');
+        multiline.dispatchEvent(new InputEvent('beforeinput', {bubbles: true, cancelable: true, inputType: 'historyRedo'}));
+        await Promise.resolve();
+        check(ace.getValue() === insert, '重做恢复完整原文');
+        const tail = mount('标题\n\n段落');
+        const last = tail.querySelectorAll('p')[1]!;
+        last.click();
+        document.getSelection()!.collapse(last.firstChild, 1);
+        document.dispatchEvent(new Event('selectionchange'));
+        const pos = ace.getCursorPosition();
+        if (pos.row !== 2 || pos.column !== 1) problems.push('块内原生移动后源码光标未同步');
+        const lines = mount('甲\r\n\r\n乙');
+        const initial = ace.getValue();
+        check(initial.includes('\r\n'), '夹具使用真实 CRLF 会话');
+        const section = lines.querySelector('p')!;
+        section.click();
+        document.getSelection()!.collapse(section.firstChild, 1);
+        const clip = new DataTransfer();
+        clip.setData('text/plain', '\r\n## 多行\r\n内容👩‍💻');
+        lines.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: clip}));
+        const expected = initial.replace('甲', '甲\r\n## 多行\r\n内容👩‍💻');
+        check(doc.editor.getText() === expected && lines.querySelector('h2'), '保存读取的 Ace 原文保留 CRLF、emoji、块级排版');
+        lines.dispatchEvent(new InputEvent('beforeinput', {bubbles: true, cancelable: true, inputType: 'historyUndo'}));
+        await Promise.resolve();
+        check(doc.editor.getText() === initial, '撤销后精确恢复 CRLF');
+        const many = Array.from({length: 500}, (_, i) => '段落 '+i).join('\n\n');
+        mount(many);
+        let reads = 0;
+        const getValue = ace.session.getValue;
+        ace.session.getValue = function () { reads++; return getValue.call(this); };
+        for (let i=0; i<32; i++) ace.session.insert({row:0,column:0}, '字');
+        await Promise.resolve();
+        ace.session.getValue = getValue;
+        if (reads !== 1) problems.push('32 个同步增量全文读取 '+reads+' 次');
+        check(body.textContent!.includes('字'.repeat(32)+'段落 0'), '批量变更不能漏更新');
+        host.hideMarkdownPreview(doc);
+        ace.destroy();
+        check(!problems.length, problems.join(' / '));
+    });
+});
