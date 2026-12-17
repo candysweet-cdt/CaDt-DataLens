@@ -86,6 +86,13 @@ test('实际 md-live：列表中间连续输入、标记、粘贴、中文组字
         pane.style.cssText = 'position:relative;display:block;width:640px;height:380px';
         const listText = Array.from({length: 80}, (_, i) => '- 内容' + i + ' **示例**').join('\n');
         const before = listText + '\n\n[远处][ref]\n\n[ref]: ./docs.md\n\n<div onclick="return true">片段</div>';
+        // 预览读整个文件解析引用；分类与可编辑投影只单独解析列表一次。
+        let blockParses = 0;
+        const parse = md.markdownRenderer.parse.bind(md.markdownRenderer);
+        md.markdownRenderer.parse = (text: string, env: unknown) => {
+            if (text === listText) blockParses++;
+            return parse(text, env);
+        };
         ace.setValue(before, -1);
         ace.session.getUndoManager().reset();
         const doc: any = {pane, path: 'D:/demo/note.md', format: {id: 'markdown', preview: true}, bases: {},
@@ -94,6 +101,7 @@ test('实际 md-live：列表中间连续输入、标记、粘贴、中文组字
             settings: {}, backend: {}, applyReadOnlyToDoc() {}, updateStatus() {}, updateSearchState() {},
             flash(msg) { throw new Error(msg); }, renderMermaidBlocks() {}, resolveMarkdownImages() {}});
         host.enterMarkdownPreview(doc, 'md-live');
+        check(blockParses === 1, '完整挂载共享单块解析');
         const body: HTMLElement = doc.previewBody;
         const row = (i: number) => body.querySelectorAll('li')[i];
         const point = (i: number) => {

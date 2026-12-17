@@ -103,28 +103,30 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
             // 渲染内容可以包含原生 HTML，浏览器只编辑活动源码块。
             element.querySelectorAll('[contenteditable]').forEach(el => el.removeAttribute('contenteditable'));
             element.contentEditable = 'false';
+            const raw = source.slice(start, end);
             if (block === null) {
-                const raw = source.slice(start, end);
                 element.classList.add(raw.trim() ? 'md-live-raw' : 'md-live-gap');
                 if (raw.trim()) element.textContent = raw;
             }
             const entry: LiveBlock = {start, end, element};
+            // 单块分类与可编辑投影用同一次解析；全文预览仍负责跨块引用和净化。
+            let tokens: ReturnType<ParseLiveMarkdown> | undefined;
+            const parseBlock = () => tokens ??= parse(raw);
             const table = element.querySelector<HTMLTableElement>(':scope > table');
             if (table) element.classList.add('md-live-table');
-            if (table && parse(source.slice(start, end))[0]?.type === 'table_open') {
-                entry.table = mapMarkdownLiveTable(table, source.slice(start, end), start);
+            if (table && parseBlock()[0]?.type === 'table_open') {
+                entry.table = mapMarkdownLiveTable(table, raw, start);
             }
             if (!entry.table) {
                 // 代码围栏与公式块非活动时沿用预览（高亮 / KaTeX），进入后再挂专用编辑区
-                const raw = source.slice(start, end);
                 entry.fence = parseMarkdownFence(raw, start);
                 if (!entry.fence) entry.math = parseMathBlock(raw, start);
-                if (!entry.fence && !entry.math && parse(raw)[0]?.type === 'html_block') {
+                if (!entry.fence && !entry.math && parseBlock()[0]?.type === 'html_block') {
                     entry.html = true;
                     element.classList.add('md-live-html');
                 }
             }
-            if (!entry.table) formatBlock(entry, true);
+            if (!entry.table) formatBlock(entry, true, parseBlock);
             return entry;
         });
         body.replaceChildren(...blocks.map(block => block.element));
@@ -141,9 +143,9 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         if (scroller && scrollTop !== undefined) scroller.scrollTop = scrollTop;
     }
 
-    function formatBlock(block: LiveBlock, preservePreviewLinks = false) {
+    function formatBlock(block: LiveBlock, preservePreviewLinks = false, parseBlock = parse) {
         const raw = source.slice(block.start, block.end);
-        const projected = projectMarkdownLiveBlock(raw, parse);
+        const projected = projectMarkdownLiveBlock(raw, parseBlock);
         block.kind = undefined;
         if (typeof projected !== 'object') return false;
         const previous = !preservePreviewLinks && block.element.childNodes.length === 1 ? block.element.firstElementChild : null;
