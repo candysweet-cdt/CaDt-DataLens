@@ -13,6 +13,8 @@
 // 边界：这里只管「声明与作用域」，不读文件、不碰 DOM、不解析 YAML——YAML→对象的解析由宿主负责（本仓库不打包 YAML
 // 解析器，插件可直接传 JS 对象）。纯函数便于单测，无副作用。
 
+import {aiClampText} from '../core/ai-text.ts';
+
 /** preset 字段上限：防止一份恶意声明把上下文撑爆。 */
 export const PRESET_NAME_MAX = 64;
 export const PRESET_PERSONA_MAX = 4096;
@@ -33,10 +35,6 @@ function textOf(value: unknown): string {
     return typeof value === 'string' ? value : (value == null ? '' : String(value));
 }
 
-function clampText(value: unknown, max: number): string {
-    return textOf(value).slice(0, max);
-}
-
 /** realm 名规则：点分命名空间，与容器服务名 / 钩子事件名同口径。 */
 const REALM_RULE = /^[a-z0-9][a-z0-9._:/-]*$/i;
 
@@ -54,23 +52,23 @@ const REALM_RULE = /^[a-z0-9][a-z0-9._:/-]*$/i;
  */
 export function normalizeAgentPreset(raw: any) {
     const source = raw && typeof raw === 'object' ? raw : {};
-    const id = clampText(source.id, PRESET_NAME_MAX).trim();
-    const realmRaw = clampText(source.realm, PRESET_REALM_MAX).trim();
+    const id = aiClampText(source.id, PRESET_NAME_MAX).trim();
+    const realmRaw = aiClampText(source.realm, PRESET_REALM_MAX).trim();
     const realm = REALM_RULE.test(realmRaw) ? realmRaw : '';
     const sections = [];
     if (Array.isArray(source.promptSections)) {
         for (const item of source.promptSections.slice(0, PRESET_SECTION_MAX)) {
             if (!item || typeof item !== 'object') continue;
-            const sid = clampText(item.id, PRESET_NAME_MAX).trim();
+            const sid = aiClampText(item.id, PRESET_NAME_MAX).trim();
             if (!sid) continue;
-            sections.push({id: sid, text: clampText(item.text, PRESET_SECTION_TEXT_MAX)});
+            sections.push({id: sid, text: aiClampText(item.text, PRESET_SECTION_TEXT_MAX)});
         }
     }
     
     const tools: string[] = [];
     if (Array.isArray(source.tools)) {
         for (const name of source.tools) {
-            const t = clampText(name, PRESET_NAME_MAX).trim();
+            const t = aiClampText(name, PRESET_NAME_MAX).trim();
             if (t && !tools.includes(t) && tools.length < PRESET_TOOLS_MAX) tools.push(t);
         }
     }
@@ -80,9 +78,9 @@ export function normalizeAgentPreset(raw: any) {
         let count = 0;
         for (const [key, value] of Object.entries(source.variables)) {
             if (count >= PRESET_VARS_MAX) break;
-            const k = clampText(key, PRESET_NAME_MAX).trim();
+            const k = aiClampText(key, PRESET_NAME_MAX).trim();
             if (!k) continue;
-            variables[k] = clampText(value, PRESET_SECTION_TEXT_MAX);
+            variables[k] = aiClampText(value, PRESET_SECTION_TEXT_MAX);
             count += 1;
         }
     }
@@ -96,7 +94,7 @@ export function normalizeAgentPreset(raw: any) {
     };
     if (Array.isArray(fsSource.writableRoots)) {
         for (const root of fsSource.writableRoots) {
-            const r = clampText(root, 520).trim();
+            const r = aiClampText(root, 520).trim();
             if (r && fs.writableRoots.length < PRESET_ROOTS_MAX) fs.writableRoots.push(r);
         }
     }
@@ -113,8 +111,8 @@ export function normalizeAgentPreset(raw: any) {
     const interaction = {askParent: interactionSource.askParent !== false};
     return {
         id,
-        name: clampText(source.name, PRESET_NAME_MAX).trim() || id || '未命名预设',
-        persona: clampText(source.persona, PRESET_PERSONA_MAX),
+        name: aiClampText(source.name, PRESET_NAME_MAX).trim() || id || '未命名预设',
+        persona: aiClampText(source.persona, PRESET_PERSONA_MAX),
         promptSections: sections,
         tools,
         realm,
@@ -136,7 +134,7 @@ export function normalizeAgentPreset(raw: any) {
  */
 export function presetPromptSections(preset: ReturnType<typeof normalizeAgentPreset>) {
     const sections = preset && Array.isArray(preset.promptSections) ? preset.promptSections : [];
-    return sections.map((s) => clampText(s && s.text, PRESET_SECTION_TEXT_MAX)).filter(Boolean).join('\n\n');
+    return sections.map((s) => aiClampText(s && s.text, PRESET_SECTION_TEXT_MAX)).filter(Boolean).join('\n\n');
 }
 
 /**

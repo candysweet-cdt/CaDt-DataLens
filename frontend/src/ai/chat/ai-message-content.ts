@@ -72,5 +72,7 @@ export function createAIMessageContent(deps: AIMessageContentDeps) {
     return {
         renderMessage, showImagePreview, openWidgetFullscreen, closeHostLightbox,
         enhanceAIFileRefs, resolveAIImages: imageViews.resolve,
+        forgetAppMessages: appMessageRenderMod.forgetAppMessages,
+        clearAppMessages: appMessageRenderMod.clearAppMessages,
     };
 }

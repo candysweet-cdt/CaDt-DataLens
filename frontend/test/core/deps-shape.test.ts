@@ -73,7 +73,7 @@ const BASELINES = {
     'chat/ai-input-bindings.ts': {keys: 5, render: 0, sibling: 0},
     'config/ai-settings-lifecycle.ts': {keys: 7, render: 0, sibling: 0},
     'settings/ai-settings-controls.ts': {keys: 4, render: 0, sibling: 0},
-    'settings/ai-model-selection.ts': {keys: 8, render: 0, sibling: 0},
+    'settings/ai-model-selection.ts': {keys: 9, render: 0, sibling: 0},
     'settings/ai-settings-display.ts': {keys: 6, render: 0, sibling: 0},
     'approval/ai-user-questions.ts': {keys: 11, render: 3, sibling: 0},
     // 提问卡：草稿随 B21 交给窗口服务，新增 1 个 draftOf 读口（7 → 8）。
@@ -102,13 +102,17 @@ const BASELINES = {
     'tools/ai-desktop-emergency.ts': {keys: 6, render: 0, sibling: 0},
     // 11 → 12（账号分组轮换：followAccountGroup 可选端口——组头「跟随此组」动作，
     // docs/unfinished-plans/ai-api-key-rotation.md §3.5；「跟随中」态由选择器本地判定不占键）。
-    'settings/ai-model-picker.ts': {keys: 12, render: 1, sibling: 1},
+    // 12 → 13（2026-12-17 配置表驱动思考档位）：+modelCatalog（只读 match().reasoningLevels，
+    // 档位选项按模型配置表走，未命中回落模型族默认；非渲染回调、非兄弟域对象）。
+    'settings/ai-model-picker.ts': {keys: 13, render: 1, sibling: 1},
     // B29：模型动作 + 留痕（同文件两个类型，键数合并计）。动作 10 键里 config 是只读 getter、
     // setWindowModel / rememberModel 是两个窄写口；留痕 2 键（当前会话 + 落记录）。
     // 12 → 14（2026-12-08 分组两层选中解耦）：+applyWindowGroup（外部选中组）+ setGroupMember
     //（组内当前成员）两个窄写口，与既有 applyWindowModel / rememberModel 同类（A 类配置写口）；
     // render +1 仅因 setGroupMember 命中 set 前缀启发式，实际是配置写口不是重绘。
-    'settings/ai-model-actions.ts': {keys: 14, render: 1, sibling: 0},
+    // 14 → 16（2026-12-17 配置表驱动思考档位）：留痕与动作各 +catalogMatch（只读 match().reasoningLevels，
+    // 决定 chip / 留痕里的档位标签；两个 Deps 类型各 1 键，合并计数 +2）。
+    'settings/ai-model-actions.ts': {keys: 16, render: 1, sibling: 0},
     // B30b：信箱胶囊与弹层。8 键里 renderPop 是真重绘、setChipCount 是角标写口（都算渲染面）；
     // 其余是通知只读记录、会话查询、弹层生命周期与点击跳转。
     'chat/ai-mailbox-view.ts': {keys: 8, render: 2, sibling: 0},

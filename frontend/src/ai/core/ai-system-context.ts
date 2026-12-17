@@ -106,7 +106,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
             'aiInjectPersona', 'aiInjectAgentsMd', 'aiInjectMemory', 'aiInjectPreferences',
             'aiInjectSkills', 'aiInjectEnvVars', 'aiInjectRoot',
         ];
-        const flags = keys.map((k: any) => k + '=' + (settings[k] !== false ? 1 : 0)).join(',');
+        const flags = keys.map((k) => k + '=' + (settings[k] !== false ? 1 : 0)).join(',');
         const persona = ctx.config && ctx.config.persona ? ctx.config.persona : {};
         const personaSig = JSON.stringify([persona.replyStyle, persona.instructions,
             (ctx.config && ctx.config.outputLanguage) || '', (ctx.config && ctx.config.preferences) || []]);
@@ -252,7 +252,8 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
             '这是一条支线对话' + (ownerTitle ? '（主对话：「' + escapeXmlText(ownerTitle) + '」）' : '') +
                 '：上面的历史是主对话在分叉那一刻的快照，此后主对话的进展你看不到，也不要假设你已看过。',
             '需要主对话的最新信息时，请用户把内容引用或投递进来；不要凭这段快照推测后续。',
-            '你的结论要回到主对话：用户会点「带回主对话」；也可以按需用会话投递把要点送回去。',
+            session?.sideChatMode === 'ask' ? '这是讨论，不提供工具：只依据来源处的有限文字快照和本支线的消息作答，缺材料请说明，不声称执行过操作。' : '此旧支线沿用原权限。',
+            '不要自动投递到主对话。仅当用户操作时把结论追加到主对话草稿，由用户决定是否发送。',
             '不要再开新的支线对话；需要并行试别的方向时由用户从主对话发起。',
             '</side_chat>',
         ].join('\n');

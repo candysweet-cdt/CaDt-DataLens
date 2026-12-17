@@ -240,7 +240,7 @@ export function createAISessionSend(ctx: AISessionSendDeps) {
             listBox.textContent = '';
             const items = visible();
             if (cursor >= items.length) cursor = Math.max(0, items.length - 1);
-            items.forEach((row: any, index: any) => {
+            items.forEach((row: any, index) => {
                 const kind = stateOf(row);
                 const item = document.createElement('button');
                 item.type = 'button';
@@ -308,7 +308,7 @@ export function createAISessionSend(ctx: AISessionSendDeps) {
             cursor = 0;
             renderList();
         });
-        search.addEventListener('keydown', (e: any) => {
+        search.addEventListener('keydown', (e) => {
             const items = visible();
             if (e.key === 'Escape') {
                 e.preventDefault();
@@ -447,7 +447,7 @@ export function createAISessionSend(ctx: AISessionSendDeps) {
             reportReceipt(out, '已通知');
         }
         send.addEventListener('click', submit);
-        area.addEventListener('keydown', (e: any) => {
+        area.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
                 submit();

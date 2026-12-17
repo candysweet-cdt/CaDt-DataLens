@@ -61,7 +61,7 @@ test('createSessionData：noWorkspace = 只读 + 空 workspace + 标记 + 默认
 });
 
 test('normalizeSession 读回 noWorkspace（只认 === true）', () => {
-    const fn = sliceFunction(normSessionSrc, 'function normalizeSession(raw: any, index: any)');
+    const fn = sliceFunction(normSessionSrc, 'function normalizeSession(');
     assert.match(fn, /noWorkspace: raw\.noWorkspace === true,/);
 });
 

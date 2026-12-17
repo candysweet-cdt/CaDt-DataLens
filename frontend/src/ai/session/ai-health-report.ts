@@ -77,7 +77,7 @@ export function createAIHealthReport(deps: AIHealthReportDeps) {
         const toolBits = ['app_control ' + (await safe(() => deps.appControlOn(), false) ? '开' : '关')];
         const mcp = (await safe(() => deps.getMcpState(), null)) || null;
         if (mcp && Array.isArray(mcp.servers)) {
-            const tools = mcp.servers.reduce((sum: any, server: any) => sum + (Number(server && server.toolCount) || 0), 0);
+            const tools = mcp.servers.reduce((sum: any, server) => sum + (Number(server && server.toolCount) || 0), 0);
             toolBits.push('MCP ' + (mcp.enabled === false ? '总闸关闭' : mcp.servers.length + ' 个 server / ' + tools + ' 个工具'));
         } else {
             toolBits.push('MCP 状态不可用');

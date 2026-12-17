@@ -256,7 +256,7 @@ test('buildApiMessages：steer 消息只在请求里包 user_steer 模板', () =
 });
 
 test('重放 / 懒加载：normalizeMessage 保留 steer 标记', () => {
-    const normalize = sliceBetween(normSrc, 'function normalizeMessage(raw: any) {', "if (role === 'tool') {");
+    const normalize = sliceBetween(normSrc, 'function normalizeMessage(', "if (role === 'tool') {");
     assert.match(normalize, /if \(raw\.steer === true\) message\.steer = true;/);
 });
 

@@ -4,8 +4,25 @@
 // 所以这里除了默认值，还专门钉住那几对**必须成对出现**的字段。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeSession} from '../../../src/ai/session/ai-session-normalize.ts';
+import type {AIDomRefs} from '../../../src/ai/panel/ai-dom-refs.ts';
+import type {SessionTranscriptMessage} from '../../../src/ai/chat/ai-message-normalize.ts';
+import {normalizeSession, type SessionLike} from '../../../src/ai/session/ai-session-normalize.ts';
 import {APPROVAL_LOST_TEXT} from '../../../src/ai/core/ai-constants.ts';
+
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+type Assert<T extends true> = T;
+
+export type SessionAndPanelTypeRegression = [
+    Assert<Equal<Parameters<typeof normalizeSession>[0], unknown>>,
+    Assert<Equal<SessionLike['messages'][number], SessionTranscriptMessage>>,
+    Assert<Equal<SessionTranscriptMessage['role'], 'user' | 'assistant' | 'tool'>>,
+    Assert<Equal<NonNullable<SessionTranscriptMessage['toolCalls']>[number]['arguments'], string>>,
+    Assert<Equal<NonNullable<SessionTranscriptMessage['images']>[number]['width'], number>>,
+    Assert<Equal<SessionLike['approvedPaths'], string[]>>,
+    Assert<Equal<AIDomRefs['input'], HTMLTextAreaElement>>,
+    Assert<Equal<AIDomRefs['messages'], HTMLDivElement>>,
+    Assert<Equal<AIDomRefs['modelChip'], HTMLButtonElement | null>>,
+];
 
 const base = (extra) => Object.assign({id: 's1', title: 'T', createdAt: 1000}, extra || {});
 
@@ -15,7 +32,7 @@ test('非对象丢弃；缺 id / title 时兜底（标题带序号）', () => {
     assert.ok(s.id, '没有 id 要生成，否则列表 key 撞车');
     assert.equal(s.title, '会话 3', '序号按 0 起算，展示要 +1');
     assert.equal(s.scope, 'read', '未知 scope 收敛为最保守的 read');
-    assert.equal(s.scope, 'read');
+    assert.equal(normalizeSession({})?.title, '会话 1', '磁盘按单条读回、不传 index 时也有正确的标题');
 });
 
 test('scope 白名单：非法值不放过（=不授予写权限）', () => {

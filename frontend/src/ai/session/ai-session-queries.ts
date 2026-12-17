@@ -14,6 +14,7 @@
 //   · 不做排序以外的加工：字段就是对外契约，`shell/*.ts` 与 `get_state` 依赖它的形状；
 //   · 新建 / 重命名 / 删除会话属于「会话命令」，另一批迁（见
 //     docs/finished-plans/ai-module-dependency-inversion.md）。
+import type {AIAppModelEntry, AIAppProfile, SessionLike} from '../core/ai-contract-types.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
 import {aiWorkspaceName} from '../panel/pure-imports.ts';
 import {workspaceKey} from './ai-session-scope.ts';
@@ -25,24 +26,36 @@ export const AI_BRIEF_TOTAL_LIMIT = 22;
 /** 工作区聚合的上限。 */
 export const AI_WORKSPACES_LIMIT = 8;
 
+type QueryMessage = Pick<SessionLike['messages'][number], 'role'> & {
+    usage?: Partial<NonNullable<SessionLike['messages'][number]['usage']>> | null;
+};
+type QuerySession = Pick<SessionLike, 'id' | 'title'> & Partial<Pick<SessionLike,
+    'scope' | 'group' | 'workspace' | 'planMode' | 'orchestration' | 'unread' | 'updatedAt' | 'round' | 'archivedAt'>> & {
+    messages?: readonly QueryMessage[];
+};
+type QueryProfile = Pick<AIAppProfile, 'id' | 'name' | 'provider' | 'contextWindow'>;
+type QueryModel = Pick<AIAppModelEntry, 'id' | 'model' | 'contextWindow'>;
+type VisibleProfile = QueryProfile & {models?: ReadonlyArray<Pick<QueryModel, 'id' | 'model'>>};
+type RunState = 'streaming' | 'compacting' | 'idle';
+
 export type AISessionQueryDeps = {
     /** 全部会话（含未水合的桩）——每次调用现取，不缓存列表。 */
-    sessionList: () => any[];
+    sessionList: () => QuerySession[];
     /** 面板当前查看的会话 id（不是「调用者」）。 */
     activeSessionId: () => string;
     /** 面板当前查看的会话对象。 */
-    currentSession: () => any;
+    currentSession: () => QuerySession | null;
     /** 按 id 取会话（含未水合的桩；查不到返回 null）。 */
-    sessionById: (sessionId: string) => any;
+    sessionById: (sessionId: string) => QuerySession | null;
     /** 会话是否正在流式生成。 */
     streaming: (sessionId: string) => boolean;
     /** 会话是否正在压缩上下文。 */
     compacting: (sessionId: string) => boolean;
     /** 现在能不能自动起一轮（起轮中 / 资源重读中也算忙，不能误报 idle）。 */
     canStartTurn: (sessionId: string) => boolean;    /** 会话的消息条数（未水合时可能来自桩上的计数）。 */
-    messageCount: (session: any) => number;
+    messageCount: (session: QuerySession) => number;
     /** 会话归属的工作区根路径（无归属返回空串）。 */
-    workspacePathOf: (session: any) => string;
+    workspacePathOf: (session: QuerySession | null) => string;
     /** 本窗口绑定的工作区（只用于标 `current`；多工作区下可能为空，别拿它当会话根）。 */
     windowWorkspace: () => string;
     /**
@@ -52,13 +65,13 @@ export type AISessionQueryDeps = {
     view: {
         open: () => boolean;
         mode: () => string;
-        scopeOf: (session: any) => string;
+        scopeOf: (session: QuerySession) => string;
     };
     /** 模型取值（账号 / 条目 / 展示名）——ref / label / contextWindow 的单一来源。 */
     models: {
-        profileOf: (session: any) => any;
-        entryOf: (session: any) => any;
-        label: (account: any, entry: any) => string;
+        profileOf: (session: QuerySession | null) => QueryProfile | null;
+        entryOf: (session: QuerySession | null) => QueryModel | null;
+        label: (account: QueryProfile, entry: QueryModel) => string;
     };
     /**
      * 配置的只读投影。**整份 config 不进本模块**：密钥（apiKey / extraHeaders / 代理
@@ -68,7 +81,7 @@ export type AISessionQueryDeps = {
     config: {
         activeProfileId: () => string;
         activeModelId: () => string;
-        profiles: () => any[];
+        profiles: () => VisibleProfile[];
         memoryMode: () => string;
         /** 自定义偏好条数（只给数量，不给内容）。 */
         preferenceCount: () => number;
@@ -89,7 +102,7 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
      * （`ai-agent-notices.ts` 的同名逻辑自带 try/catch，两处口径不同是有意的——
      * 投递侧探测失败要按忙态退回，查询侧让错误暴露出来，别擅自统一。）
      */
-    function stateOf(session: any) {
+    function stateOf(session: Pick<QuerySession, 'id'>): RunState {
         if (deps.streaming(session.id)) return 'streaming';
         if (deps.compacting(session.id)) return 'compacting';
         return deps.canStartTurn(session.id) ? 'idle' : 'streaming';
@@ -99,7 +112,7 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
     function listSessions(callerSessionId?: string) {
         const caller = String(callerSessionId || '').trim();
         const activeId = deps.activeSessionId();
-        return (deps.sessionList() || []).map((s: any) => ({
+        return (deps.sessionList() || []).map((s) => ({
             id: s.id,
             title: s.title,
             scope: s.scope || 'read',
@@ -128,11 +141,11 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
         const activeId = deps.activeSessionId();
         const all = deps.sessionList() || [];
         const seen = new Set<string>();
-        const identity: any[] = [];
-        const running: any[] = [];
+        const identity: Array<{s: QuerySession; state: RunState}> = [];
+        const running: Array<{s: QuerySession; state: RunState}> = [];
         for (const id of [caller, activeId]) {
             if (!id || seen.has(id)) continue;
-            const s = all.find((item: any) => item && item.id === id);
+            const s = all.find((item) => item && item.id === id);
             if (!s) continue;
             seen.add(id);
             identity.push({s, state: stateOf(s)});
@@ -165,7 +178,7 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
     function listWorkspaces() {
         const current = workspaceKey(deps.windowWorkspace());
         const activeWs = workspaceKey(deps.workspacePathOf(deps.currentSession()));
-        const best = new Map<string, any>();
+        const best = new Map<string, {path: string; name: string; at: number; count: number}>();
         for (const s of deps.sessionList() || []) {
             const dir = deps.workspacePathOf(s);
             if (!dir) continue;
@@ -199,7 +212,7 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
      * B23 从 ai-panel.js 的 bridgeSessionModelRef 内联实现迁来，逐字保持
      * 「无会话 / 未选模型都返回 null」的语义——编排页按 null 判「还没配模型」。
      */
-    function sessionModelRef(sessionId?: any) {
+    function sessionModelRef(sessionId?: string) {
         const session = deps.sessionById(String(sessionId || ''));
         const profile = session ? deps.models.profileOf(session) : null;
         const entry = session ? deps.models.entryOf(session) : null;
@@ -219,7 +232,7 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
      * 输入输出再乘一遍（227 条消息很容易算出 1207%，触发假的交接）。取最后一条带 usage 的
      * prompt+completion 才是当前上下文窗口的近似。无会话返回 `{used:0, window:0}`。
      */
-    function sessionUsage(sessionId?: any) {
+    function sessionUsage(sessionId?: string) {
         const session = deps.sessionById(String(sessionId || ''));
         if (!session) return {used: 0, window: 0};
         let used = 0;
@@ -249,7 +262,7 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
      *   ② **配置只出白名单字段**：id / name / provider / models(id, model)、memoryMode、
      *      偏好条数。apiKey / extraHeaders / 代理 userinfo 一律不出现——这是模型可见的返回值。
      */
-    function getState(callerSessionId?: any) {
+    function getState(callerSessionId?: string) {
         const session = deps.currentSession();
         const profile = deps.models.profileOf(session);
         const entry = deps.models.entryOf(session);
@@ -257,7 +270,7 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
         const callerIsBackground = !!(caller && session && caller !== session.id);
         // 「我自己所在的会话」：后台会话被用户切走时 session 块是别人，callerSession 才是自己。
         const callerSession = caller
-            ? ((deps.sessionList() || []).find((s: any) => s && s.id === caller) || null)
+            ? ((deps.sessionList() || []).find((s) => s && s.id === caller) || null)
             : session;
         // 调用方工作区的既有分组名（供模型复用，避免拼出近义分组）。
         const baseForGroups = callerSession || session;
@@ -294,11 +307,11 @@ export function createAISessionQueries(deps: AISessionQueryDeps) {
             } : null,
             activeProfileId: deps.config.activeProfileId() || '',
             activeModelId: deps.config.activeModelId() || '',
-            profiles: (deps.config.profiles() || []).map((item: any) => ({
+            profiles: (deps.config.profiles() || []).map((item) => ({
                 id: item.id,
                 name: item.name,
                 provider: item.provider,
-                models: (item.models || []).map((model: any) => ({
+                models: (item.models || []).map((model) => ({
                     id: model.id,
                     model: model.model,
                 })),

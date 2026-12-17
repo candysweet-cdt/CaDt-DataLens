@@ -4,6 +4,8 @@
 // 纯函数、无 DOM、无闭包状态，可直接单测；「能不能分叉」的运行时判定（正在流式 /
 // 正在压缩 / index 必须落在 assistant 消息上）留在面板里。
 
+import type {SessionLike} from './ai-session-normalize.ts';
+
 // 纯 UI 注记：改动汇总卡只属于原会话的界面产物，分叉不带过去
 const DROP_KINDS = new Set(['changes-summary']);
 
@@ -18,7 +20,10 @@ function cloneJson(value: unknown, fallback: unknown): unknown {
 
 // 取源会话的消息快照。index 为有效整数时取 [0..index]（「从这一轮分叉」），
 // 否则取全部（从列表 / 头部创建支线时没有具体轮次）。返回深拷贝，改结果不影响源。
-export function forkMessages(source: unknown, index?: unknown): { ok: boolean; reason: string; messages: unknown[]; } {
+// 已归一会话的正文是 JSON 数据；深拷贝保留消息字段，唯一的状态改写 streaming→done 也在消息协议内。
+export function forkMessages(source: SessionLike, index?: number): {ok: boolean; reason: string; messages: SessionLike['messages']};
+export function forkMessages(source: unknown, index?: unknown): {ok: boolean; reason: string; messages: unknown[]};
+export function forkMessages(source: unknown, index?: unknown): {ok: boolean; reason: string; messages: unknown[]} {
     const src =  (source) as ({ messages?: unknown[]; } | null);
     const messages = src && Array.isArray(src.messages) ? src.messages : [];
     const atIndex = typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < messages.length;

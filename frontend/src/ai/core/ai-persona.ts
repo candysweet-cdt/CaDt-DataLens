@@ -5,6 +5,8 @@
 // 边界：这里只产出「系统上下文里的一段文本」，不碰会话、不碰导出、不改默认提示词；
 // 名字在 UI 上的落点由调用方（ai-panel / ai-tool-cards / ai-personalization-ui）负责。
 
+import {aiClampText} from './ai-text.ts';
+
 export const PERSONA_NAME_MAX = 32;          // 自定义助手名
 export const PERSONA_LABEL_MAX = 32;         // 对用户的称呼
 export const PERSONA_TEXT_MAX = 4096;        // 人设正文
@@ -81,12 +83,8 @@ export function escapeXmlText(text: any) {
         .replace(/>/g, '&gt;');
 }
 
-function clampText(value: any, max: any) {
-    return String(value == null ? '' : value).slice(0, max);
-}
-
 function clampTrim(value: any, max: any) {
-    return clampText(value, max).trim();
+    return aiClampText(value, max).trim();
 }
 
 // 旧配置无 persona / 字段非法 / 超长：一律回落到默认态，升级零迁移。
@@ -105,14 +103,14 @@ export function normalizePersona(raw: any) {
         assistantName: name,
         userLabel: clampTrim(src.userLabel, PERSONA_LABEL_MAX),
         replyStyle: styleOf(src.replyStyle).id,
-        personaText: clampText(src.personaText, PERSONA_TEXT_MAX).trim(),
-        customInstructions: clampText(src.customInstructions, PERSONA_INSTRUCTION_MAX).trim(),
+        personaText: aiClampText(src.personaText, PERSONA_TEXT_MAX).trim(),
+        customInstructions: aiClampText(src.customInstructions, PERSONA_INSTRUCTION_MAX).trim(),
     };
 }
 
 export function styleOf(id: any) {
     const key = String(id == null ? '' : id);
-    return REPLY_STYLES.find((style: any) => style.id === key) || REPLY_STYLES[0];
+    return REPLY_STYLES.find((style) => style.id === key) || REPLY_STYLES[0];
 }
 
 // 展示名与注入名共用同一个解析：自定义名 > 英文（outputLanguage === 'en'）> 中文默认。

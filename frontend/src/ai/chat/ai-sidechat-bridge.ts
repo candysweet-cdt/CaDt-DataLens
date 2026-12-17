@@ -82,11 +82,16 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
         const ownerId = aiTextOf(session.sideOf).trim();
         const owner = ownerId ? deps.sessionById(ownerId) : null;
         const viewing = deps.currentSession();
+        const history = session.messages || [];
+        let sourceCount = 0;
+        while (sourceCount < history.length && history[sourceCount]?.kind === 'sidechat-context') sourceCount++;
         return {
             ok: true,
             sessionId: session.id,
             title: session.title || '支线对话',
             ownerId,
+            sourceCount,
+            askOnly: !!ownerId && session.sideChatMode === 'ask',
             ownerTitle: owner ? (owner.title || '主对话') : '',
             ownerGone: !!ownerId && !owner,
             // 无 sideOf（转正后的独立会话）不受「与母会话同场」约束，视为在位
@@ -101,7 +106,7 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
 
     // 编辑重发时的媒体附件暂存（sessionId → {images, videos}）：标签页输入行没有附件区，
     // 编辑时记下的图/视频在这里等发送时带回。
-    const sideChatEditMedia = new Map<string, {images: TurnAttachment[]; videos: TurnAttachment[]}>();
+    const sideChatEditMedia = new WeakMap<SideChatSession, {images: TurnAttachment[]; videos: TurnAttachment[]}>();
 
     /**
      * 支线会话 id
@@ -116,17 +121,18 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
         // 图片 / 视频附件这里自动带回——标签页输入行没有附件区，丢了就只能重贴。
         const attachments: Record<string, TurnAttachment[]> = {};
         if (opts.editIndex != null) {
-            const media = sideChatEditMedia.get(sessionId);
+            const media = sideChatEditMedia.get(session);
             if (media) {
                 if (media.images.length) attachments.images = media.images;
                 if (media.videos.length) attachments.videos = media.videos;
-                sideChatEditMedia.delete(sessionId);
             }
         }
-        return await deps.startSessionTurn(session, text, {
+        const result = await deps.startSessionTurn(session, text, {
             truncateAt: opts.editIndex != null ? opts.editIndex : null,
             attachments: Object.keys(attachments).length ? attachments : undefined,
         });
+        if (result?.ok) sideChatEditMedia.delete(session);
+        return result;
     }
 
     /**
@@ -252,7 +258,7 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
         const message = messages[userIndex] as {content?: unknown; images?: unknown; videos?: unknown};
         const parsedReminder = splitTurnReminderPrefix(message.content);
         const parsedQuote = splitQuotePrefix(parsedReminder.body);
-        sideChatEditMedia.set(session.id, {
+        sideChatEditMedia.set(session, {
             images: deps.attachmentsFromImages(message.images),
             videos: deps.attachmentsFromVideos(message.videos),
         });
@@ -297,6 +303,10 @@ export function createAISideChatBridge(deps: AISideChatBridgeDeps) {
         const session = deps.sessionById(sessionId);
         if (!session) return {ok: false, message: '会话不存在'};
         const cmd = String(name || '').trim().toLowerCase();
+        if (session.sideOf && session.sideChatMode === 'ask') {
+            if (cmd === '/help') return {ok:true, message:'追问支持 /context、/help。需要执行任务时，选择「转为独立会话」。'};
+            if (cmd !== '/context') return {ok:false, message:'此追问不执行这条命令，原记录未改动。'};
+        }
         if (cmd === '/help') {
             return {ok: true, message: '支线可用命令：/compact 压缩上下文 · /clear 清空会话 · /context 查看占用 · /help'};
         }

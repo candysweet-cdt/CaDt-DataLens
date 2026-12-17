@@ -89,7 +89,7 @@ export function createAppActionContext(deps: AppActionContextDeps) {
     // 命中多个时报错而不是随便选一个——接管是不可逆的能力授予，必须精确。
     function appActionFindBrowserDoc(ref: any) {
         const r = ref && typeof ref === 'object' ? ref : {};
-        const matches = deps.docs().filter((d: any, index: any) => {
+        const matches = deps.docs().filter((d: any, index) => {
             if (!d.browser) return false;
             if (r.id != null && d.id === String(r.id)) return true;
             if (r.name != null && d.name === String(r.name)) return true;
@@ -348,7 +348,7 @@ export function createAppActionContext(deps: AppActionContextDeps) {
     function appActionAgentSnapshot() {
         const config = appActionAIConfig();
         const options = listModelOptions(config.profiles, config.profileGroups);
-        const labelByRef = new Map(options.map((option: any) => [option.ref, option.label]));
+        const labelByRef = new Map(options.map((option) => [option.ref, option.label]));
         const agents = (config.agents || []).map((agent: any) => ({
             id: agent.id,
             name: agent.name,
@@ -361,7 +361,7 @@ export function createAppActionContext(deps: AppActionContextDeps) {
             slowTier: !!agent.slowTier,
             enabled: agent.enabled !== false,
         }));
-        return {agents, models: options.map((option: any) => ({ref: option.ref, label: option.label}))};
+        return {agents, models: options.map((option) => ({ref: option.ref, label: option.label}))};
     }
 
 // ===== 工作区与群聊信息 =====

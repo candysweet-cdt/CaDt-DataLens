@@ -139,7 +139,7 @@ function termLinksAtRow(term: any, y: any) {
     for (let i = firstIdx; i <= lastIdx; i++) rows.push(termRowData(buffer.getLine(i), i + 1));
     const links = matchLinks(rows.map((r: any) => r.text).join(''));
     if (!links.length) return undefined;
-    return links.map((m: any) => ({
+    return links.map((m) => ({
         text: m.text,
         range: linkRangeInRows(rows, m),
         activate: (ev: any) => activateTermLink(ev, m.text),
@@ -308,7 +308,7 @@ function attachTermSession(id: any, usedShell: any, opts: any = {}) {
         }
         activateTermSession(id);
     });
-    tab.addEventListener('contextmenu', (e: any) => {
+    tab.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         e.stopPropagation();
         activateTermSession(id);
@@ -327,7 +327,7 @@ function attachTermSession(id: any, usedShell: any, opts: any = {}) {
     deps.terminalUI.order.push(id);
     // 终端区域右键菜单：指向链接时前置链接动作（复制/内置浏览器/默认程序），
     // 再接常规项（挡掉 WebView2 默认菜单）
-    host.addEventListener('contextmenu', (e: any) => {
+    host.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         e.stopPropagation();
         showTermAreaMenu(session, e.clientX, e.clientY, termLinkAtPointer(session, e));
@@ -522,7 +522,7 @@ if (deps.els.gitSplitter) {
         document.body.style.userSelect = 'none';
         e.preventDefault();
     });
-    window.addEventListener('mousemove', (e: any) => {
+    window.addEventListener('mousemove', (e) => {
         if (!gitSplitting) return;
         const h = Math.min(300, Math.max(90, gitSplitStartH - (e.clientY - gitSplitStartY)));
         deps.els.gitCommitArea.style.height = h + 'px';

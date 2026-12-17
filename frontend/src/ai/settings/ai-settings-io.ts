@@ -79,8 +79,7 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             version: 1,
             exportedAt: new Date().toISOString(),
             scope: all ? 'all' : 'accounts',
-            // 契约里 profiles 是 unknown[]（归一化函数返回 any），导出要逐字段脱敏，按 Dict 投影
-            profiles: (getConfig().profiles as Dict[]).map((profile: Dict) => ({
+            profiles: getConfig().profiles.map((profile) => ({
                 ...profile,
                 apiKey: includeKeys ? profile.apiKey : '',
                 // 额度查询的覆盖密钥与账号 apiKey 同一脱敏语义（随 includeKeys 开关）
@@ -88,14 +87,14 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             })),
         };
         if (all) Object.assign(data, {
-            prompts: getConfig().prompts.map((prompt: Dict) => ({
+            prompts: getConfig().prompts.map((prompt) => ({
                 id: prompt.id,
                 name: prompt.name,
                 content: prompt.content,
                 builtin: !!prompt.builtin,
             })),
             activePromptId: getConfig().activePromptId,
-            preferences: getConfig().preferences.map((pref: Dict) => ({
+            preferences: getConfig().preferences.map((pref) => ({
                 id: pref.id,
                 text: pref.text,
                 source: pref.source,
@@ -181,7 +180,7 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
             for (const raw of Array.isArray(data.profiles) ? data.profiles : []) {
                 const profile = normalizeProfile(raw, getConfig().profiles.length);
                 if (!profile) continue;
-                const existing = (getConfig().profiles as Dict[]).find((item: Dict) => item.id === profile.id);
+                const existing = getConfig().profiles.find((item) => item.id === profile.id);
                 if (existing) {
                     const keepKey = existing.apiKey;
                     // 额度覆盖密钥与主 key 同语义：导入空值时保留本机旧值（脱敏导出的配置能无损回灌）
@@ -200,7 +199,7 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
                 for (const raw of Array.isArray(data.prompts) ? data.prompts : []) {
                 if (!raw || !aiTextOf(raw.id) || !aiTextOf(raw.content).trim()) continue;
                 if (String(raw.id).startsWith('builtin-')) continue;
-                const existing = getConfig().prompts.find((item: Dict) => item.id === raw.id);
+                const existing = getConfig().prompts.find((item) => item.id === raw.id);
                 if (existing) {
                     if (existing.builtin) continue;
                     existing.name = aiTextOf(raw.name) || existing.name;
@@ -221,7 +220,7 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
                 if (!raw || typeof raw !== 'object') continue;
                 const text = aiTextOf(raw.text).trim().slice(0, AI_PREF_TEXT_LIMIT);
                 if (!text) continue;
-                if (getConfig().preferences.some((pref: Dict) => pref.text === text)) continue;
+                if (getConfig().preferences.some((pref) => pref.text === text)) continue;
                 if (getConfig().preferences.length >= AI_PREF_LIMIT) break;
                 getConfig().preferences.push({
                     id: aiTextOf(raw.id) || aiNowId('pref-'),
@@ -262,10 +261,8 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
                     .map((ref) => resolveModelRef(aiTextOf(ref), getConfig().profiles, getConfig().profileGroups))
                     .filter(Boolean);
             }
-            // 7 个通知开关同族：键名写死成字面量数组（拼错即报错），写入处需一次索引断言
-            // ——联合键的写入类型 TS 推不出来。
             for (const key of ['notifyInApp', 'notifySystem', 'notifyFinish', 'notifyError', 'notifyAsk', 'notifyApprove', 'notifySound'] as const) {
-                if (typeof data[key] === 'boolean') (getConfig() as unknown as Record<string, unknown>)[key] = data[key];
+                if (typeof data[key] === 'boolean') getConfig()[key] = data[key];
             }
             if (Number.isFinite(Number(data.askTimeout))) getConfig().askTimeout = aiClampInt(data.askTimeout, 0, 3600, 300);
             if (['recommended', 'wait', 'abort', 'ai_decide'].includes(data.askTimeoutAction)) {
@@ -286,12 +283,11 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
                 getConfig().persona = normalizePersona(data.persona);
             }
             }
-            // 导入后校正激活账号：profiles 在契约里是 unknown[]，按 Dict 投影后逐项读 id
-            const importedProfilesList = getConfig().profiles as Dict[];
-            if (!importedProfilesList.some((profile: Dict) => profile.id === getConfig().activeProfileId)) {
+            const importedProfilesList = getConfig().profiles;
+            if (!importedProfilesList.some((profile) => profile.id === getConfig().activeProfileId)) {
                 getConfig().activeProfileId = importedProfilesList[0] ? importedProfilesList[0].id : '';
             }
-            const activeAccount = importedProfilesList.find((profile: Dict) => profile.id === getConfig().activeProfileId);
+            const activeAccount = importedProfilesList.find((profile) => profile.id === getConfig().activeProfileId);
             if (activeAccount) {
                 // 模型归分组：激活条目看生效清单（组内看分组清单）
                 const holder = {models: effectiveModelsOf(getConfig(), activeAccount)};
@@ -322,7 +318,7 @@ export function createAISettingsIO(ctx: AISettingsIODeps, extras: Dict) {
                 getConfig().autoClassifierModel = resolveModelRef(getConfig().autoClassifierModel, getConfig().profiles, getConfig().profileGroups);
                 getConfig().subAgentModel = resolveModelRef(getConfig().subAgentModel, getConfig().profiles, getConfig().profileGroups);
                 getConfig().subAgentModelChoices = subAgentModelChoicesFrom(
-                    getConfig().subAgentModelChoices, getConfig().profiles).map((choice) => choice.ref);
+                    getConfig().subAgentModelChoices, getConfig().profiles, getConfig().profileGroups).map((choice) => choice.ref);
                 invalidateSkillsCache();
                 extras.refreshSettingsPane();
                 extras.refreshChatSettings();

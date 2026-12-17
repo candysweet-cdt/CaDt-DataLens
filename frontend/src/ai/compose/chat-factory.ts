@@ -287,7 +287,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         gitStatusFor: (dir: string) => (ports.files.backend && ports.files.backend.GitStatusFor
             ? ports.files.backend.GitStatusFor(dir)
             : null),
-        onWorkspaceClick: (anchor: any, path: string) => {
+        onWorkspaceClick: (anchor, path: string) => {
             if (!path) {
                 if (typeof scopeMenu.openFolder === 'function') scopeMenu.openFolder();
                 return;
@@ -296,7 +296,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
             const rect = anchor.getBoundingClientRect();
             ports.host.showWorkspaceMenu({path, key: workspaceKey(path), current: true}, rect.left, rect.bottom + 4);
         },
-        onBranchClick: (anchor: any, path: string) => {
+        onBranchClick: (anchor, path: string) => {
             if (ports.host.openBranchMenu && path) ports.host.openBranchMenu(anchor, path);
         },
     });
@@ -419,7 +419,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
     const transcriptBlocks = createAITranscriptBlocks({
         ui: ports.blocksUi,
         blocks: {
-            message: (message: any, index: number, session: any, parent: any, options: any) =>
+            message: (message: any, index: number, session: any, parent, options: any) =>
                 ports.ui.renderMessage(message, index, session, parent, options),
             // B14：思考链与改动汇总都是本域的块成品，直接内部调用（原端口回调去掉）
             thinking: (message: any, index: number, session?: any) => renderProcessThinking(message, index, session),
@@ -432,7 +432,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         // 折叠偏好表由宿主持有（引用稳定，内容实时变化）
         thinkFoldState: ports.thinkingFold,
         // 程序化滚动后同步基准 + 清手势（三个容器属滚动跟随域，不交给模块）
-        noteProgrammaticScroll: (host: any, top: number) => {
+        noteProgrammaticScroll: (host, top: number) => {
             ports.scroll.setScrollLastTop(top);
             ports.scroll.resetScrollGesture();
             ports.scroll.resetShrinkBurst();
@@ -596,12 +596,12 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         if (el.ctxTokMessages) el.ctxTokMessages.textContent = '~' + aiFormatCompactTokens(messagesShown);
         if (el.ctxTokSaved) {
             const parts = slimBreakdownParts(lastBuildSavedTokens());
-            el.ctxTokSaved.textContent = '~' + aiFormatCompactTokens(parts.reduce((sum: number, part: any) => sum + part.tokens, 0));
+            el.ctxTokSaved.textContent = '~' + aiFormatCompactTokens(parts.reduce((sum: number, part) => sum + part.tokens, 0));
             if (el.ctxSavedTip) {
                 // 明细收进 ⓘ tooltip（第一行分类数字，第二行语义说明）：
                 // 行位留给布局本身，构成按需展开
                 el.ctxSavedTip.dataset.tip = (parts.length
-                    ? '本次剔除：' + parts.map((part: any) => part.label + ' ' + aiFormatCompactTokens(part.tokens)).join(' · ') + '\n'
+                    ? '本次剔除：' + parts.map((part) => part.label + ' ' + aiFormatCompactTokens(part.tokens)).join(' · ') + '\n'
                     : '') + '旧轮思考、过时的大文件/命令输出、过期注入块在组装请求时被剔除的量（会话里仍保留）';
             }
         }

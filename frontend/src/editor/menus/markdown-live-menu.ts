@@ -36,7 +36,7 @@ function open(doc: any, x: number, y: number) {
             {label: '行内代码', shortcut: 'Ctrl+Shift+`', action: cmd('inline-code')},
             {label: '链接', shortcut: 'Ctrl+K', action: cmd('link')},
             {label: '引用', shortcut: 'Ctrl+Shift+Q', action: cmd('blockquote')},
-        ].map((btn: any) => readonly ? {...btn, disabled: true} : btn),
+        ].map((btn) => readonly ? {...btn, disabled: true} : btn),
     }];
     const items: any[] = [
         ...quickRow,

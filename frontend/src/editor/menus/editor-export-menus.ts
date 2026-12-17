@@ -5,7 +5,7 @@
 // deps 经 Object.create 委托继承 editor-groups 的 getter 集，另接
 // renderMarkdownPreview（分屏预览域）与核心函数 updateStatus / closeDocsWithConfirm /
 // requestCloseDoc / showPathInFolder / openWithDefaultApp / reopenClosedTab / groupDocs / groupOfDoc 的转发箭头。
-import DOMPurify from 'dompurify';
+import DOMPurify, {type Config as PurifyConfig} from 'dompurify';
 import {copyImageBlobToClipboard} from '../../core/image-clipboard.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {MD_PREVIEW_WIDTH_OPTIONS} from '../../core/md-preview-width.ts';
@@ -290,10 +290,8 @@ function markdownBlockHash(html: string): string {
     return hash.toString(36) + ':' + html.length.toString(36);
 }
 
-// DOMPurify 3.4 的 d.ts 未登记 ADD_URI_PROTOCOL（运行时已支持）：统一从这里收敛断言，
-// 调用点保持「字符串进、字符串出」，不必各写一次 as any / TrustedHTML 断言。
-function sanitizeHtml(html: string, config: Record<string, unknown>): string {
-    return (DOMPurify.sanitize as unknown as (input: string, cfg: unknown) => string)(html, config);
+function sanitizeHtml(html: string, config: PurifyConfig & {ADD_URI_PROTOCOL?: string[]}): string {
+    return DOMPurify.sanitize(html, config);
 }
 
 function sanitizeMarkdownSegment(html: string): string {

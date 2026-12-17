@@ -346,7 +346,7 @@ function gitGlobalFlagHit(arg: any, flag: any) {
 
 function gitSegmentIsReadOnly(tokens: any) {
     const args = tokens.slice(1);
-    if (args.some((arg: any) => GIT_GLOBAL_DANGEROUS.some((flag: any) => gitGlobalFlagHit(arg, flag)))) {
+    if (args.some((arg: any) => GIT_GLOBAL_DANGEROUS.some((flag) => gitGlobalFlagHit(arg, flag)))) {
         return false;
     }
     if (args.some((arg: any) => arg.startsWith('--output') || arg === '--ext-diff' || arg === '--textconv')) return false;
@@ -384,7 +384,7 @@ function gitSegmentIsReadOnly(tokens: any) {
             return (!positional.length || ['show', 'get-url'].includes(positional[0])) &&
                 flags.every((flag: any) => ['-v', '--verbose'].includes(flag));
         case 'config':
-            return ['--get', '--get-all', '--get-regexp', '-l', '--list'].some((flag: any) => args.includes(flag));
+            return ['--get', '--get-all', '--get-regexp', '-l', '--list'].some((flag) => args.includes(flag));
         default:
             return true;
     }
@@ -420,7 +420,7 @@ export function gitFlowSafeCommand(command: any, gitRoot: any, cwd: any) {
     if (!tokens || !tokens.length) return false;
     if (commandExecutable(tokens[0]) !== 'git') return false;
     const args = tokens.slice(1);
-    if (args.some((arg: any) => GIT_GLOBAL_DANGEROUS.some((flag: any) => gitGlobalFlagHit(arg, flag)))) return false;
+    if (args.some((arg: any) => GIT_GLOBAL_DANGEROUS.some((flag) => gitGlobalFlagHit(arg, flag)))) return false;
     if (args.some((arg: any) => argBlocked(arg, GIT_EXEC_PROGRAM_FLAGS))) return false;
     const sub = args.find((arg: any) => !arg.startsWith('-'));
     if (!sub || !GIT_FLOW_SAFE_SUBCOMMANDS.has(sub)) return false;
@@ -973,7 +973,7 @@ function envDumpSegmentRule(tokens: any, names: any) {
 export function analyzeEnvValueExposure(command: any, managedNames: any) {
     const names = (Array.isArray(managedNames) ? managedNames : [])
         .map((n: any) => String(n == null ? '' : n).trim())
-        .filter((n: any) => /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(n));
+        .filter((n) => /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(n));
     const text = commandText(command);
     if (!text || !names.length) return {dangerous: false};
     // 名字级引用：整段原文扫，覆盖命令替换 / 重定向等无法分段的形态。
@@ -1164,7 +1164,7 @@ const DELETION_HINT_PATTERNS = [
 
 export function deletionHintFor(command: any) {
     const text = String(command == null ? '' : command);
-    const hit = DELETION_HINT_PATTERNS.some((re: any) => re.test(text));
+    const hit = DELETION_HINT_PATTERNS.some((re) => re.test(text));
     return hit
         ? '检测到删除命令：如需删除文件或目录，建议改用 delete_path 工具（进回收站可恢复，审批卡显示影响面）。'
         : '';

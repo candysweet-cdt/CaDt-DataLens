@@ -64,7 +64,7 @@ export function createSidebarFilter(deps: SidebarFilterDeps): SidebarFilterUi {
                 if (tree) tree.setFilter(input.value);
             }, debounceMs);
         });
-        input.addEventListener('keydown', (event: any) => {
+        input.addEventListener('keydown', (event) => {
             if (event.key !== 'Escape') return;
             // 局部 Escape：先停传播，避免被全局 Escape（关面板 / 关对话框）再吃一次。
             event.stopPropagation();

@@ -271,6 +271,21 @@ test('configForModel：推理强度按模型族映射下发值', () => {
     assert.equal(auto.reasoningEffort, '', '显式自动也不发字段');
 });
 
+test('reasoningLevelInfo / configForModel：配置表 reasoningLevels 优先于模型族默认', () => {
+    const account = {provider: 'openai', baseURL: '', apiKey: ''};
+    const hit = {reasoningLevels: ['high', 'max']};
+    const info = reasoningLevelInfo(account, {model: 'deepseek-v4-pro', reasoningEffort: 'max'}, hit);
+    assert.equal(info.value, 'max');
+    assert.equal(info.label, '最大');
+    assert.deepEqual(info.options, [['auto', '自动'], ['high', '高'], ['max', '最大']]);
+    const cfg = configForModel(account, {model: 'deepseek-v4-pro', outputWindow: 4096, reasoningEffort: 'max'}, undefined, hit);
+    assert.equal(cfg.reasoningEffort, 'max');
+    const plain = reasoningLevelInfo(account, {model: 'deepseek-v4-pro', reasoningEffort: 'max'});
+    assert.equal(plain.value, 'high', '没有配置表 → 模型族默认（low/medium/high）把 max 降级成 high');
+    const plainCfg = configForModel(account, {model: 'deepseek-v4-pro', outputWindow: 4096, reasoningEffort: 'max'}, undefined);
+    assert.equal(plainCfg.reasoningEffort, 'high');
+});
+
 const CUSTOM_REASONING_JSON = JSON.stringify({
     levels: [
         {id: 'low', label: '低', body: {reasoning_effort: 'low'}},
@@ -304,7 +319,7 @@ test('reasoningLevelInfo：OpenAI 原生模式与自定义 JSON 模式的选项 
     assert.equal(openai.label, '极低');
     assert.equal(openai.tone, 'low');
     assert.deepEqual(openai.options, [
-        ['auto', '不设'], ['minimal', '极低'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '极高'],
+        ['auto', '不设'], ['none', '关'], ['minimal', '极低'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '极高'], ['max', '最大'],
     ]);
     const openaiAuto = reasoningLevelInfo(account, {model: 'm', reasoningMode: 'openai', reasoningEffort: 'auto'});
     assert.equal(openaiAuto.value, 'auto');

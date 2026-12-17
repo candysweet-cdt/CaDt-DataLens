@@ -15,11 +15,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readSrc} from '../../_helpers/src-read.ts';
 
-/** 从 normalizeAIConfig 的 `const out: any = { … }` 里提取顶层键（缩进 8 空格）。 */
+/** 从 normalizeAIConfig 的 `const out: AIAppConfig = { … }` 里提取顶层键（缩进 8 空格）。 */
 function configLiteralKeys() {
     const src = readSrc('ai/config/ai-config-normalize.ts');
-    const start = src.indexOf('const out: any = {');
-    assert.notEqual(start, -1, '找不到 normalizeAIConfig 里的 `const out: any = {`——字面量被改名/挪走了，先修守卫');
+    const start = src.indexOf('const out: AIAppConfig = {');
+    assert.notEqual(start, -1, '找不到 normalizeAIConfig 里的 `const out: AIAppConfig = {`——字面量被改名/挪走了，先修守卫');
     const end = src.indexOf('\n    };', start);
     assert.notEqual(end, -1, '找不到返回字面量的结束行 `\\n    };`——缩进变了，先修守卫');
     const body = src.slice(start, end);

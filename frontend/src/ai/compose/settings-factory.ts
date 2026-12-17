@@ -374,7 +374,7 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         // 权限档 / 模型：设置默认档、会话权限、full 确认框、触发时落模型
         getConfig: ports.getConfig,
         currentScopeOf,
-        confirmFullPermission: (onConfirm: any, options: any) => ports.security.confirmFullPermission(onConfirm, options),
+        confirmFullPermission: (onConfirm, options) => ports.security.confirmFullPermission(onConfirm, options),
         // 定时任务的模型字段是 id 字符串（非 profile/entry 对象），直接写会话字段即可。
         pinSessionModel: (session: any, profileId: string, modelId: string) => {
             if (!session) return;
@@ -429,7 +429,7 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         dialogNode: ports.dialogs.node,
         dialogButton: ports.dialogs.button,
         // 弹层复用 chips-pop 机制（kind=timers），内容经 renderChipsPopExtra 钩子由本域提供
-        togglePop: (chip: any) => ports.cross.toggleChipsPop('timers', chip),
+        togglePop: (chip) => ports.cross.toggleChipsPop('timers', chip),
         onTimersChanged: () => {
             if (ports.cross.chipsPopKind() === 'timers') ports.cross.renderChipsPop('timers');
         },
@@ -460,6 +460,7 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         applyCtxLimit: ports.model.applyCtxLimit,
         flash: ports.flash,
         usageQuota: ports.model.usageQuota,
+        modelCatalog: ports.modelCatalog,
     }) as any;
 
     // 提示词 / 记忆 / 技能管理对话框（阶段 3 拆出：ai-manage-dialogs.ts；config 经 getConfig() 读）

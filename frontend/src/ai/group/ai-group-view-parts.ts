@@ -376,7 +376,7 @@ export function createGroupViewParts(deps: GroupViewPartsDeps) {
                 const addRow = el('div', 'gc-drawer-item gc-task-add');
                 // 表单控件硬规范：一律走 core/form-controls.js 工厂
                 const titleCtl = createInput({placeholder: '新任务（回车添加）'});
-                titleCtl.control.addEventListener('keydown', (e: any) => {
+                titleCtl.control.addEventListener('keydown', (e) => {
                     if (e.key === 'Enter' && titleCtl.control.value.trim()) {
                         runtime.addActionItem(state.groupId, titleCtl.control.value.trim()).then((result: any) => {
                             if (result.ok) titleCtl.control.value = '';

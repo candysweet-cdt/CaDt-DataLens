@@ -47,7 +47,7 @@ export interface AIPanelHost {
     decideSessionOpen: any;
     docSvc: any;
     editorFonts: any;
-    els: any;
+    els: {aiPanel?: HTMLElement | null; abAi?: HTMLElement | null; tbAi?: HTMLElement | null};
     ensureOrchestrationHost: any;
     failureNotifier: any;
     findDocByPath: any;
@@ -55,7 +55,11 @@ export interface AIPanelHost {
     flash: any;
     /** 内置浏览器元素拾取：当前激活浏览器标签页 → 进入拾取态（main.ts 的 pickBrowserElement）。 */
     pickBrowserElement: any;
-    getPanel: any;
+    getPanel: () => {
+        bridgeShowGroupView?: (group: {groupId: string; title: string}) => void;
+        bridgeSwitchToWorkspaceSession?: (path: string) => boolean;
+        bridgeAdoptEmptySessionToRoot?: (path: string) => boolean;
+    } | null | undefined;
     isEditorCollapsed: any;
     /** 编辑区收起/展开（main.ts 的 editorCollapse.setEditorCollapsed：挤压收起该侧时记 manual）。 */
     setEditorCollapsed: any;
@@ -136,7 +140,7 @@ export interface AIPanelHost {
  * @param host 宿主能力（main.js 顶层状态 / 服务 / UI 动作）
  * @returns 参数对象；面板 DOM 不存在时返回 null（调用方据此跳过初始化）
  */
-export function buildAIPanelDeps(host: AIPanelHost): any {
+export function buildAIPanelDeps(host: AIPanelHost) {
     const panelEl = host.els.aiPanel || document.getElementById('ai-panel');
     if (!panelEl) return null;
 
@@ -144,7 +148,7 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
     // host 解构开始：以下名字来自宿主（main.js 顶层状态 / 服务 / UI 动作）。
     // 对象字面量因此保持原样，搬家时零语义改动。
 
-    const deps: any = {
+    const deps = {
         // 操作留痕：面板侧有几个只读/审批动作需要记一行（AI 读他会话统计 / AI 请求压缩）。
         // getter 惰性取值——host.activityLog 在本文件后面才构造，创建期直接取会是 undefined。
         activityLog: () => host.activityLog,
@@ -249,7 +253,7 @@ export function buildAIPanelDeps(host: AIPanelHost): any {
         groupHub: {
             list: () => (host.aiGroupRuntime ? host.aiGroupRuntime.groupList() : []),
             open: (groupId: any, title: any) => {
-                if (host.getPanel() && host.getPanel().bridgeShowGroupView) host.getPanel().bridgeShowGroupView({groupId, title});
+                host.getPanel()?.bridgeShowGroupView?.({groupId, title});
             },
             create: () => {
                 if (host.aiGroupSidebar && host.aiGroupSidebar.openCreateDialog) host.aiGroupSidebar.openCreateDialog();

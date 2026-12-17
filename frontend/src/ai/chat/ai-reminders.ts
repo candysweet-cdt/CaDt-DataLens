@@ -284,7 +284,7 @@ export function createAIReminders(ctx: AIRemindersDeps) {
                 ctx.dialogButton('添加', 'dlg-btn primary', submit),
             ]);
         for (const control of [titleField.control, detailField.control]) {
-            control.addEventListener('keydown', (e: any) => {
+            control.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter') {
                     e.preventDefault();
                     submit();
@@ -406,7 +406,7 @@ export function createAIReminders(ctx: AIRemindersDeps) {
         };
         addBtn.addEventListener('click', submit);
         for (const input of [titleInput, detailInput]) {
-            input.addEventListener('keydown', (e: any) => {
+            input.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter') {
                     e.preventDefault();
                     e.stopPropagation();

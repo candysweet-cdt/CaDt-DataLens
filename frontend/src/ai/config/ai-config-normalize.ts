@@ -7,7 +7,8 @@
 // 唯一的宿主耦合 isMock / mockEmpty（浏览器 dev mock 的演示配置）改成显式参数传入。
 import {aiTextOf, aiClamp, aiClampInt, aiNormalizedPromptText, aiNowId,
     AI_BUILTIN_PROMPTS, AI_LEGACY_DEFAULT_PROMPTS, AI_PREF_TEXT_LIMIT, AI_PREF_LIMIT} from '../core/ai-constants.ts';
-import {subAgentModelChoicesFrom, resolveModelId, resolveModelRef, normalizeUsageConfig,
+import type {AIAppProfile, AIAppConfig, AIProfileGroup} from '../core/ai-contract-types.ts';
+import {isConfigObject, subAgentModelChoicesFrom, resolveModelId, resolveModelRef, normalizeUsageConfig,
     migrateAccountModels, findModelEntry, normalizeModelEntry,
     IDLE_TIMEOUT_MIN_SEC, IDLE_TIMEOUT_MAX_SEC, IDLE_TIMEOUT_DEFAULT_SEC} from '../core/ai-config-model.ts';
 import {normalizePersona} from '../core/ai-persona.ts';
@@ -21,23 +22,23 @@ import {pluginAIAccounts} from '../../plugin/registries/plugin-ai-providers.ts';
 import {alignActiveGroupSelection} from './ai-account-groups.ts';
 import {clampToolParallelLimit} from '../tools/ai-tool-schedule.ts';
 
-export function normalizeProfile(raw: any, index: number): any {
-    if (!raw || typeof raw !== 'object') return null;
+export function normalizeProfile(raw: unknown, index: number): AIAppProfile | null {
+    if (!isConfigObject(raw)) return null;
     const reasoningMode = normalizeReasoningMode(raw.reasoningMode);
     const reasoningCustom = typeof raw.reasoningCustom === 'string' ? raw.reasoningCustom.slice(0, 65536) : '';
     const account = {
         id: aiTextOf(raw.id) || aiNowId('profile-'),
         name: aiTextOf(raw.name) || ('配置 ' + (index + 1)),
-        provider: ['anthropic', 'responses'].includes(raw.provider) ? raw.provider : 'openai',
+        provider: typeof raw.provider === 'string' && ['anthropic', 'responses'].includes(raw.provider) ? raw.provider : 'openai',
         baseURL: aiTextOf(raw.baseURL),
         apiKey: aiTextOf(raw.apiKey),
         temperature: aiClamp(Number(raw.temperature) || 0, 0, 2),
         proxy: aiTextOf(raw.proxy),
-        extraHeaders: raw.extraHeaders && typeof raw.extraHeaders === 'object' ? raw.extraHeaders : {},
+        extraHeaders: isConfigObject(raw.extraHeaders) ? raw.extraHeaders : {},
         // 完整 URL：把 baseURL 当完整端点原样使用，不再拼接协议路径（给端点路径不标准的网关用）
         fullUrl: raw.fullUrl === true,
         // 请求体覆盖：用户手填的 JSON 对象，每轮合并进请求体（缺省 {} = 不覆盖）
-        extraBody: raw.extraBody && typeof raw.extraBody === 'object' && !Array.isArray(raw.extraBody) ? raw.extraBody : {},
+        extraBody: isConfigObject(raw.extraBody) && !Array.isArray(raw.extraBody) ? raw.extraBody : {},
         models: Array.isArray(raw.models) ? raw.models : [],
         lastModelId: aiTextOf(raw.lastModelId),
         // 额度查询配置：缺字段 = 关闭态，零迁移（normalizeUsageConfig 兜非法值）
@@ -64,9 +65,9 @@ export function normalizeProfile(raw: any, index: number): any {
 
 // activeSessionByWorkspace 归一：只留「非空 key → 非空字符串 id」，其它丢弃。
 // 放在 ai-config 归一里而不是 scope 模块，是因为它属于配置结构本身（写入见 rememberActiveSession）。
-function normalizeActiveSessionMap(raw: any) {
-    const out: any = {};
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+function normalizeActiveSessionMap(raw: unknown): Record<string, string> {
+    const out: Record<string, string> = {};
+    if (!isConfigObject(raw) || Array.isArray(raw)) return out;
     for (const key of Object.keys(raw)) {
         const id = aiTextOf(raw[key]);
         const name = aiTextOf(key);
@@ -82,12 +83,12 @@ function normalizeActiveSessionMap(raw: any) {
 // 这里只透传，成员有效性在 normalizeAIConfig 末尾（有 profiles 之后）统一校正。
 // models / lastModelId 是「模型归分组」的真源：条目形状与 normalizeModelEntry 一致，
 // 这里只透传数组，逐条归一与成员清单的提升在末尾统一做。
-function normalizeProfileGroups(raw: any): any[] {
-    const out: any[] = [];
+function normalizeProfileGroups(raw: unknown): AIProfileGroup[] {
+    const out: AIProfileGroup[] = [];
     if (!Array.isArray(raw)) return out;
     const seen = new Set();
     for (const item of raw) {
-        if (!item || typeof item !== 'object') continue;
+        if (!isConfigObject(item)) continue;
         const id = aiTextOf(item.id);
         if (!id || seen.has(id)) continue;
         seen.add(id);
@@ -110,22 +111,22 @@ function normalizeProfileGroups(raw: any): any[] {
 // 克隆账号进组（§3.1）：深拷贝模板 + 换 id + 标 groupId，其余字段原样保留。
 // 成员是完整 profile——key / 代理 / 用量等由调用方（组管理 UI）随后覆盖；这里只保证
 // 「不串 id、不共享引用」两件事。配置是纯 JSON，深拷贝用 JSON 往返即可。
-export function cloneProfileForGroup(template: any, groupId: string): any {
+export function cloneProfileForGroup<T>(template: T, groupId: string): (Omit<T, 'id' | 'groupId'> & {id: string; groupId: string}) | null {
     if (!template || typeof template !== 'object') return null;
-    const clone = JSON.parse(JSON.stringify(template));
+    const clone: Omit<T, 'id' | 'groupId'> & {id: string; groupId: string} = JSON.parse(JSON.stringify(template));
     clone.id = aiNowId('profile-');
     clone.groupId = aiTextOf(groupId);
     return clone;
 }
 
-export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockEmpty?: boolean}): any {
+export function normalizeAIConfig(rawStored: unknown, env?: {isMock?: boolean; mockEmpty?: boolean}): AIAppConfig {
     const isMock = !!(env && env.isMock);
     const mockEmpty = !!(env && env.mockEmpty);
-    const stored = rawStored && typeof rawStored === 'object' ? rawStored : {};
+    const stored = isConfigObject(rawStored) ? rawStored : {};
     // 旧版本没有 explicit 标记，缺省统一写成了 read（当时的默认档）。隐式 read 在读取时
     // 迁移为当前默认档（自动审批，见 resolveStoredDefaultScope）；用户改过设置后一律带 explicit=true。
     const defaultScopeExplicit = stored.defaultScopeExplicit === true;
-    const out: any = {
+    const out: AIAppConfig = {
         profiles: [],
         activeProfileId: '',
         // 窗口默认「外部选中」的组（'' = 散账号 / 未选组）。与 activeProfileId 解耦：
@@ -167,7 +168,7 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
         // 辅助任务模型（设置 → AI → 辅助任务模型）：'账号id|模型id'；空串 = 跟随当前会话模型。
         // 用于自动标题、上下文摘要等后台小任务；失效引用在归一化末尾按账号表回收为空（回退默认）
         helperModel: aiTextOf(stored.helperModel),
-        outputLanguage: ['zh', 'en', 'auto'].includes(stored.outputLanguage) ? stored.outputLanguage : 'zh',
+        outputLanguage: stored.outputLanguage === 'zh' || stored.outputLanguage === 'en' || stored.outputLanguage === 'auto' ? stored.outputLanguage : 'zh',
         logEnabled: stored.logEnabled !== false,
         // AI 工作日志（write_worklog 工具，写入工作区 .cadt/logs/）；默认开启
         worklogEnabled: stored.worklogEnabled !== false,
@@ -189,7 +190,7 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
         // 子代理自选模型的候选白名单（同款引用，个数不限）：非空才让主代理在 spawn_agent
         // 里点名模型；失效引用在归一化末尾按账号表回收（空数组 = 未启用自选）
         subAgentModelChoices: (Array.isArray(stored.subAgentModelChoices) ? stored.subAgentModelChoices : [])
-            .map((ref: any) => aiTextOf(ref))
+            .map((ref: unknown) => aiTextOf(ref))
             .filter(Boolean),
         autoClassifier: stored.autoClassifier !== false,
         // 自动审批分类器的请求模型：'账号id|模型id'；空串 = 跟随当前模型
@@ -217,7 +218,8 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
         notifyApprove: stored.notifyApprove !== false,
         notifySound: stored.notifySound !== false,
         askTimeout: aiClampInt(stored.askTimeout, 0, 3600, 300),
-        askTimeoutAction: ['recommended', 'wait', 'abort', 'ai_decide'].includes(stored.askTimeoutAction)
+        askTimeoutAction: stored.askTimeoutAction === 'recommended' || stored.askTimeoutAction === 'wait' ||
+            stored.askTimeoutAction === 'abort' || stored.askTimeoutAction === 'ai_decide'
             ? stored.askTimeoutAction
             : 'recommended',
         // 响应空闲超时：连续 N 秒无数据即中断请求，默认 300 秒（30~3600）。
@@ -239,8 +241,8 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
         agentRuns: normalizeAgentRuns(stored.agentRuns),
     };
     if (Array.isArray(stored.prompts)) {
-        stored.prompts.forEach((raw: any, index: number) => {
-            if (!raw || typeof raw !== 'object') return;
+        stored.prompts.forEach((raw: unknown, index) => {
+            if (!isConfigObject(raw)) return;
             const id = aiTextOf(raw.id);
             const content = aiTextOf(raw.content);
             if (!id || !content.trim()) return;
@@ -252,27 +254,27 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
             });
         });
     }
-    for (const builtin of AI_BUILTIN_PROMPTS as any[]) {
-        const existing = out.prompts.find((prompt: any) => prompt.id === builtin.id);
+    for (const builtin of AI_BUILTIN_PROMPTS) {
+        const existing = out.prompts.find((prompt) => prompt.id === builtin.id);
         if (existing) {
             existing.builtin = true;
             if (!existing.name) existing.name = builtin.name;
             // 只升级未被用户改过的旧默认模板；用户自定义内容保持原样
             if (builtin.id === 'builtin-default' &&
-                AI_LEGACY_DEFAULT_PROMPTS.some((legacy: any) => aiNormalizedPromptText(existing.content) === aiNormalizedPromptText(legacy))) {
+                AI_LEGACY_DEFAULT_PROMPTS.some((legacy) => aiNormalizedPromptText(existing.content) === aiNormalizedPromptText(legacy))) {
                 existing.content = builtin.content;
             }
         } else {
             out.prompts.push({...builtin});
         }
     }
-    if (!out.prompts.some((prompt: any) => prompt.id === out.activePromptId)) {
+    if (!out.prompts.some((prompt) => prompt.id === out.activePromptId)) {
         out.activePromptId = out.prompts[0] ? out.prompts[0].id : '';
     }
     if (Array.isArray(stored.preferences)) {
         const seenPrefIds = new Set();
-        for (const raw of stored.preferences as any[]) {
-            if (!raw || typeof raw !== 'object') continue;
+        for (const raw of stored.preferences) {
+            if (!isConfigObject(raw)) continue;
             const text = aiTextOf(raw.text).trim().slice(0, AI_PREF_TEXT_LIMIT);
             if (!text) continue;
             let id = aiTextOf(raw.id).trim().slice(0, 64) || aiNowId('pref-');
@@ -290,7 +292,7 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
     }
     if (Array.isArray(stored.profiles)) {
         const seen = new Set();
-        stored.profiles.forEach((raw: any, index: number) => {
+        stored.profiles.forEach((raw: unknown, index) => {
             const profile = normalizeProfile(raw, index);
             if (!profile) return;
             let id = profile.id;
@@ -304,14 +306,14 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
     // 孤儿成员回收：groupId 指向的组已不存在（被解散 / 导入半程）时清掉标记，
     // 成员退回普通账号（§3.1 兼容口径）。组没有成员是合法中间态（刚建组还没加人），不删组。
     {
-        const groupIds = new Set(out.profileGroups.map((g: any) => g.id));
+        const groupIds = new Set(out.profileGroups.map((g) => g.id));
         for (const profile of out.profiles) {
             if (profile.groupId && !groupIds.has(profile.groupId)) profile.groupId = '';
         }
     }
     // 浏览器 dev mock 下给一个可点开即用的演示配置；真实应用首次运行保持空态。
     if (isMock && !mockEmpty && !out.profiles.length) {
-        out.profiles.push(normalizeProfile({
+        const demoProfile = normalizeProfile({
             id: 'mock-demo',
             name: '演示配置',
             provider: 'openai',
@@ -321,24 +323,25 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
             temperature: 0.7,
             maxTokens: 4096,
             contextWindow: 1048576,
-        }, 0));
+        }, 0);
+        if (demoProfile) out.profiles.push(demoProfile);
     }
     // 插件注册的 AI provider 以虚拟账号进入模型选择器；只存在于内存，
     // saveAIConfig 会剔除它们，用户 ai-config.json 不会被写入插件数据。
     {
-        const seenPluginIds = new Set(out.profiles.map((p: any) => p.id));
+        const seenPluginIds = new Set(out.profiles.map((p) => p.id));
         for (const account of pluginAIAccounts()) {
             if (seenPluginIds.has(account.id)) continue;
             out.profiles.push(account);
             seenPluginIds.add(account.id);
         }
     }
-    if (!out.profiles.some((p: any) => p.id === out.activeProfileId)) {
+    if (!out.profiles.some((p) => p.id === out.activeProfileId)) {
         out.activeProfileId = out.profiles.length ? out.profiles[0].id : '';
     }
     // 激活模型条目必须落在激活账号下；旧 id 失效时依次回该账号记住的条目、首条目。
     // 用 resolveModelId 而非 modelEntryOf——后者找不到就返回首条，会让校验恒真、永远不回落。
-    const activeAccount = out.profiles.find((p: any) => p.id === out.activeProfileId);
+    const activeAccount = out.profiles.find((p) => p.id === out.activeProfileId);
     if (activeAccount) {
         out.activeModelId = resolveModelId(activeAccount, out.activeModelId, activeAccount.lastModelId);
     } else {
@@ -347,25 +350,25 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
     // 账号分组：组内当前成员校正（失效 / 缺失 → 第一个成员，空组 → ''）；外部选中的组
     // （activeGroupId）与实际生效账号对齐（组不存在 / 空组 → 清外部选中）。归一化与导入共用。
     for (const group of out.profileGroups) {
-        const members = (out.profiles as any[]).filter((profile: any) => profile.groupId === group.id);
+        const members = out.profiles.filter((profile) => profile.groupId === group.id);
         const wanted = aiTextOf(group.currentMemberId);
-        group.currentMemberId = members.some((profile: any) => profile.id === wanted)
+        group.currentMemberId = members.some((profile) => profile.id === wanted)
             ? wanted
             : (members[0] ? members[0].id : '');
     }
     // 模型归分组：分组清单为空时把第一个成员的清单提升为分组清单（旧配置迁移），
     // 然后逐条归一（与成员条目同口径），组内成员的 models[] 一律清空（分组为唯一真源）。
     for (const group of out.profileGroups) {
-        const members = (out.profiles as any[]).filter((profile: any) => profile.groupId === group.id);
+        const members = out.profiles.filter((profile) => profile.groupId === group.id);
         if (!Array.isArray(group.models) || !group.models.length) {
-            const source = members.find((profile: any) => Array.isArray(profile.models) && profile.models.length);
+            const source = members.find((profile) => Array.isArray(profile.models) && profile.models.length);
             group.models = source ? source.models : [];
             if (!group.lastModelId && source) group.lastModelId = aiTextOf(source.lastModelId);
         }
         const seenEntry = new Set<string>();
-        group.models = (group.models as any[])
-            .map((raw: any) => normalizeModelEntry(raw, () => aiNowId('model-')))
-            .filter((entry: any) => {
+        group.models = group.models
+            .map((raw) => normalizeModelEntry(raw, () => aiNowId('model-')))
+            .filter((entry) => {
                 if (seenEntry.has(entry.id)) return false;
                 seenEntry.add(entry.id);
                 return true;
@@ -388,6 +391,6 @@ export function normalizeAIConfig(rawStored: any, env?: {isMock?: boolean; mockE
     out.helperModel = resolveModelRef(out.helperModel, out.profiles, out.profileGroups);
     // 自选候选白名单：逐条校验，失效的（账号或条目已删）直接剔掉
     out.subAgentModelChoices = subAgentModelChoicesFrom(out.subAgentModelChoices, out.profiles, out.profileGroups)
-        .map((choice: any) => choice.ref);
+        .map((choice) => choice.ref);
     return out;
 }

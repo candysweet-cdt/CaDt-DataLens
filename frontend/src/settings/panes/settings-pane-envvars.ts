@@ -149,7 +149,7 @@ function buildEnvVarRow(v: any) {
         checked: !!v.enabled,
         onChange: async () => {
             try {
-                await saveEnvVarsAll(envVarState.vars.map((item: any) => (
+                await saveEnvVarsAll(envVarState.vars.map((item) => (
                     item.name === v.name ? {...item, enabled: enabled.control.checked} : item
                 )));
             } catch (e) {
@@ -165,7 +165,7 @@ function buildEnvVarRow(v: any) {
     del.addEventListener('click', () => {
         const act = async () => {
             try {
-                await saveEnvVarsAll(envVarState.vars.filter((item: any) => item.name !== v.name));
+                await saveEnvVarsAll(envVarState.vars.filter((item) => item.name !== v.name));
                 deps.flash('已删除环境变量：' + v.name);
             } catch (e) {
                 deps.flash('删除失败：' + e, true);
@@ -220,9 +220,9 @@ function closeEnvVarEditor() {
 function openEnvVarEditor(name: any) {
     const dlg = document.getElementById('dlg-env-editor');
     if (!dlg) return;
-    envEditorEditing = envVarState.vars.some((v: any) => v.name === name) ? name : '';
+    envEditorEditing = envVarState.vars.some((v) => v.name === name) ? name : '';
     const existing = envEditorEditing
-        ? envVarState.vars.find((v: any) => v.name === envEditorEditing)
+        ? envVarState.vars.find((v) => v.name === envEditorEditing)
         : null;
     const title = document.getElementById('dlg-env-title');
     mountEnvEditorControls();
@@ -264,7 +264,7 @@ async function saveEnvVarEditor() {
         nameInput.focus();
         return;
     }
-    const dup = envVarState.vars.some((v: any) => v.name === name && v.name !== envEditorEditing);
+    const dup = envVarState.vars.some((v) => v.name === name && v.name !== envEditorEditing);
     if (dup) {
         showEnvEditorError('已存在同名变量：' + name);
         nameInput.focus();
@@ -277,7 +277,7 @@ async function saveEnvVarEditor() {
         enabled: !!(enabledInput && enabledInput.checked),
     };
     const list = envEditorEditing
-        ? envVarState.vars.map((v: any) => (v.name === envEditorEditing ? entry : v))
+        ? envVarState.vars.map((v) => (v.name === envEditorEditing ? entry : v))
         : envVarState.vars.concat([entry]);
     const wasEditing = envEditorEditing;
     try {

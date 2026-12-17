@@ -354,7 +354,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
             const title = node.querySelector('.ai-agv-inbox-title');
             if (title) title.textContent = block.title || '';
             const lines = [...node.querySelectorAll('.ai-agv-inbox-line')];
-            lines.forEach((line: any, i: any) => {
+            lines.forEach((line: any, i) => {
                 const text = (block.lines || [])[i];
                 line.hidden = text == null;
                 line.textContent = text == null ? '' : text;
@@ -770,7 +770,7 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
                 input.value = '';
                 renderAgentView(view);
             };
-            input.addEventListener('keydown', (e: any) => {
+            input.addEventListener('keydown', (e) => {
                 if (e.key !== 'Enter' || e.shiftKey) return;
                 e.preventDefault();
                 submit(e.ctrlKey || e.metaKey);

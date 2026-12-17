@@ -4,8 +4,9 @@
 // modelRef = '账号id|模型id'（复用 ai-config-model 的 resolveModelRef）；失效显示
 // 「模型不可用」，不静默回退。
 
+import {aiClampText} from '../core/ai-text.ts';
 import {PERSONA_TEXT_MAX, REPLY_STYLES} from '../core/ai-persona.ts';
-import {accountModelsOf, findModelEntry, modelRefLabel, resolveModelRef} from '../core/ai-config-model.ts';
+import {accountModelsOf, modelRefLabel, resolveModelRefTarget, type RefAccount, type RefGroups} from '../core/ai-config-model.ts';
 import {normalizeAgentPreset} from './ai-agent-preset.ts';
 
 export const AGENT_MAX_COUNT = 32;
@@ -86,10 +87,6 @@ type AgentRawLike = {
     updatedAt?: unknown;
 };
 
-function clampText(value: unknown, max: number): string {
-    return String(value == null ? '' : value).slice(0, max);
-}
-
 export function normalizeAgentName(raw: unknown): string {
     return String(raw == null ? '' : raw).normalize('NFC').trim();
 }
@@ -152,7 +149,7 @@ export function normalizeAgent(raw: AgentRawLike | null | undefined, index: numb
     const name = normalizeAgentName(source.name);
     const id = String(source.id || '').trim();
     if (!name && !id) return null;
-    let temperature = null;
+    let temperature: number | null = null;
     if (source.temperature != null && source.temperature !== '') {
         const t = Number(source.temperature);
         if (Number.isFinite(t)) temperature = Math.min(2, Math.max(-2, Math.round(t * 100) / 100));
@@ -162,10 +159,10 @@ export function normalizeAgent(raw: AgentRawLike | null | undefined, index: numb
         id: id || (idGen ? idGen() : 'agent-' + now.toString(36)),
         name: name || ('智能体 ' + ((index || 0) + 1)),
         color: typeof source.color === 'string' && AGENT_COLORS.includes(source.color) ? source.color : AGENT_COLORS[(index || 0) % AGENT_COLORS.length],
-        role: clampText(source.role, AGENT_ROLE_MAX),
+        role: aiClampText(source.role, AGENT_ROLE_MAX),
         group: normalizeGroupName(source.group) || AGENT_DEFAULT_GROUP,
-        modelRef: clampText(source.modelRef, AGENT_MODELREF_MAX),
-        personaText: clampText(source.personaText, PERSONA_TEXT_MAX),
+        modelRef: aiClampText(source.modelRef, AGENT_MODELREF_MAX),
+        personaText: aiClampText(source.personaText, PERSONA_TEXT_MAX),
         replyStyle: validReplyStyle(source.replyStyle) ?  (source.replyStyle) as (string) : 'default',
         // 声明式 preset（S6）：决定工具集 / 提示片段 / realm；无声明时为空壳，
         // 不覆盖上面的 personaText（后者是设置页可直接编辑的人设字段）。
@@ -275,34 +272,25 @@ export function agentsByGroup(agents: AgentModelLike[] | null | undefined): Arra
 }
 
 // 解析 modelRef：失效（账号/模型被删）返回 null，调用方显示「模型不可用」。
-/** agent profiles 配置账号数组（形状归 ai-config-model 域，本层当不透明输入）；groups 可选传入分组表 */
-export function resolveAgentModel(agent: Partial<AgentModelLike> | null | undefined, profiles: unknown, groups?: unknown) {
-    const ref = resolveModelRef(agent && agent.modelRef, profiles, groups);
-    if (!ref) return null;
-    const sep = ref.indexOf('|');
-    const account = (Array.isArray(profiles) ? profiles : []).find((p) => p && p.id === ref.slice(0, sep));
-    // 模型归分组：组内成员的条目在分组清单里找
-    const gid = account ? String((account as any).groupId || '') : '';
-    const group = gid && Array.isArray(groups)
-        ? (groups as any[]).find((g: any) => g && g.id === gid) : null;
-    const holder = group && Array.isArray(group.models) ? {models: group.models} : account;
-    const entry = holder ? findModelEntry(holder, ref.slice(sep + 1)) : null;
-    return account && entry ? {account, entry, ref} : null;
+/** agent profiles 配置账号数组；groups 可选传入分组表 */
+export function resolveAgentModel(agent: Partial<AgentModelLike> | null | undefined, profiles: RefAccount[] | null | undefined, groups?: RefGroups) {
+    const target = resolveModelRefTarget(agent && agent.modelRef, profiles, groups);
+    return target ? {...target, ref: target.account.id + '|' + target.entry.id} : null;
 }
 
 // 超时档：模型本身会思考（Anthropic thinking / 兼容端点 reasoningEffort）或智能体手动
 // 标注 slowTier（§16.12）→ 'thinking'（更长等待窗）；否则 'standard'。
-export function agentThinkingTier(agent: Partial<AgentModelLike> | null | undefined, profiles: unknown): 'thinking' | 'standard' {
+export function agentThinkingTier(agent: Partial<AgentModelLike> | null | undefined, profiles: RefAccount[] | null | undefined): 'thinking' | 'standard' {
     const resolved = resolveAgentModel(agent, profiles);
     if (!resolved) return agent && agent.slowTier ? 'thinking' : 'standard';
     const entry = resolved.entry;
-    // 只有显式选了档位（非空且不是 auto）才算启用了思考；未设置 / auto 走服务商默认。
-    const thinking = entry.thinking === true || (!!entry.reasoningEffort && entry.reasoningEffort !== 'auto');
+    // 只有显式选了档位（非空、非 auto、非 none）才算启用了思考；未设置 / auto / none 走服务商默认或关闭。
+    const thinking = entry.thinking === true || (!!entry.reasoningEffort && entry.reasoningEffort !== 'auto' && entry.reasoningEffort !== 'none');
     return (thinking || !!(agent && agent.slowTier)) ? 'thinking' : 'standard';
 }
 
 // 能力快照（群创建预检 / 成员徽标用；不落盘，随模型配置推导，§3.10）。
-export function agentCapability(agent: Partial<AgentModelLike> | null | undefined, profiles: unknown): AgentCapability {
+export function agentCapability(agent: Partial<AgentModelLike> | null | undefined, profiles: RefAccount[] | null | undefined): AgentCapability {
     const resolved = resolveAgentModel(agent, profiles);
     if (!resolved) {
         return {
@@ -320,7 +308,7 @@ export function agentCapability(agent: Partial<AgentModelLike> | null | undefine
         available: true,
         contextWindow: entry.contextWindow || 0,
         outputWindow: entry.outputWindow || 0,
-        thinking: entry.thinking === true || (!!entry.reasoningEffort && entry.reasoningEffort !== 'auto'),
+        thinking: entry.thinking === true || (!!entry.reasoningEffort && entry.reasoningEffort !== 'auto' && entry.reasoningEffort !== 'none'),
         slowTier: !!(agent && agent.slowTier),
         tier: agentThinkingTier(agent, profiles),
         label: modelRefLabel(resolved.account, resolved.entry) || (entry.model || '模型'),
@@ -335,12 +323,12 @@ export function chairAgents(agents: AgentModelLike[] | null | undefined): AgentM
 // ==================== AI 代建智能体（app_control get_agents / create_agent） ====================
 
 // 可用模型清单（ref = '账号id|模型id'）：get_agents 下发给模型选型，create_agent 解析后写回。
-/** profiles 配置账号数组（本层当不透明输入）；groups 可选传入分组表（组内成员的模型归分组） */
-export function listModelOptions(profiles: unknown, groups?: unknown): ModelOption[] {
+/** profiles 配置账号数组；groups 可选传入分组表（组内成员的模型归分组） */
+export function listModelOptions(profiles: RefAccount[] | null | undefined, groups?: RefGroups): ModelOption[] {
     const out: ModelOption[] = [];
     for (const profile of Array.isArray(profiles) ? profiles : []) {
         if (!profile || typeof profile !== 'object') continue;
-        for (const entry of accountModelsOf(profile, groups)) {
+        for (const entry of accountModelsOf(profile, Array.isArray(groups) ? groups : undefined)) {
             if (!entry || !entry.id) continue;
             out.push({
                 ref: String(profile.id || '') + '|' + entry.id,
@@ -373,8 +361,8 @@ export function resolveAgentByKeyword(agents: AgentModelLike[] | null | undefine
 
 // 按关键词解析唯一模型，优先级：精确 ref → 「账号名/模型名」（/ ／ : ：皆可）→
 // 模型名/展示名精确 → 唯一子串。多命中/未命中一律返回候选让调用方报错，绝不静默取第一个。
-/** profiles 配置账号数组（本层当不透明输入） keyword groups（可选分组表） */
-export function resolveModelByKeyword(profiles: unknown, keyword: unknown, groups?: unknown): { ok: true; option: ModelOption; } | { ok: false; reason: 'empty' | 'ambiguous' | 'not_found'; candidates: ModelOption[]; } {
+/** profiles 配置账号数组 keyword groups（可选分组表） */
+export function resolveModelByKeyword(profiles: RefAccount[] | null | undefined, keyword: unknown, groups?: RefGroups): { ok: true; option: ModelOption; } | { ok: false; reason: 'empty' | 'ambiguous' | 'not_found'; candidates: ModelOption[]; } {
     const raw = String(keyword == null ? '' : keyword).trim();
     const options = listModelOptions(profiles, groups);
     if (!raw) return {ok: false, reason: 'empty', candidates: []};

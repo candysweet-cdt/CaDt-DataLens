@@ -9,7 +9,7 @@
 // effectiveExternalMode 只输出 on | off（on = 至少一个可用后端）；具体走哪个后端由执行侧
 // 按列表顺序解析。单选与回退是同一结构的两种模式：autoFallback=false（默认，不切换）/
 // true 且列表 ≥2（失败沿列表往后切）。单后端时开关无意义，UI 置灰。
-import {AI_WRITE_SCOPES} from '../core/ai-constants.ts';
+import {aiClampInt, AI_WRITE_SCOPES} from '../core/ai-constants.ts';
 import {formatBytes} from '../../core/humanize.ts';
 
 // 能力清单：label 是界面标题（标准名词），desc 是标题下的一句功能说明（不写权限/时机，
@@ -90,12 +90,6 @@ export function defaultExternalToolsConfig() {
     };
 }
 
-function clampInt(value?: any, min?: any, max?: any, fallback?: any) {
-    const n = Math.round(Number(value));
-    if (!Number.isFinite(n)) return fallback;
-    return Math.max(min, Math.min(max, n));
-}
-
 // 按 rune（码点）截断，与 Go 侧 trimRunes 同口径：按 UTF-16 单元 slice 会把代理对
 // 从中间切开，名称在 Go 侧按 rune 截断后与前端不一致时后端下拉显示乱码。
 function truncateRunes(value: string, max: number) {
@@ -133,9 +127,9 @@ function normalizeSourceEntry(raw: any) {
             }
             out.env = env;
         }
-        out.startupTimeoutMs = clampInt(src.startupTimeoutMs, 0, 600000, 0);
-        out.callTimeoutMs = clampInt(src.callTimeoutMs, 0, 600000, 0);
-        out.closeTimeoutMs = clampInt(src.closeTimeoutMs, 0, 600000, 0);
+        out.startupTimeoutMs = aiClampInt(src.startupTimeoutMs, 0, 600000, 0);
+        out.callTimeoutMs = aiClampInt(src.callTimeoutMs, 0, 600000, 0);
+        out.closeTimeoutMs = aiClampInt(src.closeTimeoutMs, 0, 600000, 0);
     } else {
         out.url = typeof src.url === 'string' ? src.url.trim() : '';
         if (src.headers && typeof src.headers === 'object' && !Array.isArray(src.headers)) {
@@ -216,7 +210,7 @@ function normalizeBackend(raw: any, capKey: string, sources: Record<string, any>
 // normalizeSlotTimeout：槽超时归一（与 Go clampSlotTimeout 同口径）。
 // 0 / 非法 = 用默认；非 0 但低于下限的上抬到 5 秒、超上限的压到 600 秒。
 function normalizeSlotTimeout(value: any) {
-    const n = clampInt(value, 0, EXTERNAL_TIMEOUT_MAX_MS, 0);
+    const n = aiClampInt(value, 0, EXTERNAL_TIMEOUT_MAX_MS, 0);
     if (n <= 0) return 0;
     return Math.max(EXTERNAL_TIMEOUT_MIN_MS, n);
 }
@@ -256,7 +250,7 @@ export function normalizeExternalToolsConfig(raw?: any) {
     const src = raw && typeof raw === 'object' ? raw : {};
     // ToolsConfigGetV2 返回 {config, migrated, keyStore}：优先取 config 本体。
     const body = src.config && typeof src.config === 'object' ? src.config : src;
-    cfg.searchCount = clampInt(body.searchCount, 1, 50, 10);
+    cfg.searchCount = aiClampInt(body.searchCount, 1, 50, 10);
     cfg.bridgeMailboxEnabled = body.bridgeMailboxEnabled === true;
     cfg.enabled = body.enabled !== false;
 
@@ -464,7 +458,7 @@ export function externalCapabilityUsable(capability?: any, mode?: any, scope?: a
 // defaultSearchCount：设置里的条数受工具单次上限 10 约束。
 export function defaultSearchCount(cfg?: any) {
     const raw = cfg && cfg.searchCount != null ? cfg.searchCount : undefined;
-    return clampInt(raw, 1, 10, 10);
+    return aiClampInt(raw, 1, 10, 10);
 }
 
 export function formatExternalMoney(amount?: any) {

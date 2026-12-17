@@ -311,7 +311,7 @@ function ensureSplitDivider(doc: any) {
     const bar = document.createElement('div');
     bar.className = 'vp-split-divider';
     doc.pane.appendChild(bar);
-    bar.addEventListener('mousedown', (e: any) => {
+    bar.addEventListener('mousedown', (e) => {
         if (e.button !== 0 || !doc.pane) return;
         const rect = doc.pane.getBoundingClientRect();
         if (rect.width < 40) return;
@@ -847,7 +847,7 @@ function createImageView(doc: any) {
     doc.imageNode = img;
     doc.imageStatus = status;
 
-    scroll.addEventListener('pointerdown', (e: any) => {
+    scroll.addEventListener('pointerdown', (e) => {
         if (doc.imagePickMode) return; // 取色模式下平移短路（image-tools.md §3.4），退出恢复
         if (e.button !== 0) return;
         if (scroll.scrollWidth <= scroll.clientWidth + 1 && scroll.scrollHeight <= scroll.clientHeight + 1) return;
@@ -858,7 +858,7 @@ function createImageView(doc: any) {
             scroll.setPointerCapture(e.pointerId);
         } catch (err) {}
     });
-    scroll.addEventListener('pointermove', (e: any) => {
+    scroll.addEventListener('pointermove', (e) => {
         const pan = doc.imagePan;
         if (!pan || e.pointerId !== pan.id) return;
         scroll.scrollLeft = pan.left - (e.clientX - pan.x);

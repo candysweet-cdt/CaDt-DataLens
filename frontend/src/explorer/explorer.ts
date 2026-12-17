@@ -356,9 +356,9 @@ export function createExplorer(options: any) {
         getFilterText: () => filterText,
         getCutPaths: () => cutPaths,
         getSelection: () => selection,
-        setSelection: (next: any) => { selection = next; },
+        setSelection: (next) => { selection = next; },
         getAnchorPath: () => anchorPath,
-        setAnchorPath: (next: any) => { anchorPath = next; },
+        setAnchorPath: (next) => { anchorPath = next; },
     });
     const loadList: typeof listMod.loadList = (...args) => listMod.loadList(...args);
     const renderList: typeof listMod.renderList = (...args) => listMod.renderList(...args);
@@ -618,7 +618,7 @@ export function createExplorer(options: any) {
             if (node.isDir) toggleNode(node);
             else if (typeof openPath === 'function') openPath(node.path);
         });
-        row.addEventListener('contextmenu', (e: any) => {
+        row.addEventListener('contextmenu', (e) => {
             e.preventDefault();
             e.stopPropagation();
             selectForContext(node);
@@ -663,7 +663,7 @@ export function createExplorer(options: any) {
         row.addEventListener('dragleave', (e: any) => {
             if (!row.contains(e.relatedTarget)) row.classList.remove('drop-target');
         });
-        row.addEventListener('drop', (e: any) => {
+        row.addEventListener('drop', (e) => {
             // 外部文件拖入不走这里：Wails runtime 已 preventDefault 并交给 Go 解析路径，
             // 落点路由在 shell/file-drop-router.js（行上的 data-drop-dir 由 treeRow 标注）。
             if (e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files')) return;
@@ -1415,7 +1415,7 @@ export function createExplorer(options: any) {
         for (const rel of payload.paths || []) {
             const full = base + '/' + String(rel || '').replace(/\\/g, '/').replace(/^\/+/, '');
             // 跳过扫描黑名单目录（.git / node_modules 等）里的事件，避免无关写入引发整表刷新
-            if (String(full).toLowerCase().split('/').some((seg: any) => LIST_SKIP_DIRS.has(seg))) continue;
+            if (String(full).toLowerCase().split('/').some((seg) => LIST_SKIP_DIRS.has(seg))) continue;
             externalDirs.add(parentPath(full));
         }
         if (externalDirs.size) scheduleExternalRefresh();
@@ -1663,10 +1663,10 @@ export function createExplorer(options: any) {
     }
     updateModeButtons();
 
-    document.addEventListener('pointerdown', (e: any) => {
+    document.addEventListener('pointerdown', (e) => {
         focused = !!(e.target && body.contains(e.target));
     }, true);
-    document.addEventListener('focusin', (e: any) => {
+    document.addEventListener('focusin', (e) => {
         focused = !!(e.target && body.contains(e.target));
     }, true);
     window.addEventListener('focus', () => {

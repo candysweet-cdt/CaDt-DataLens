@@ -1309,8 +1309,8 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
             return;
         }
         if (state.isCreate) {
-            getConfig().profiles = getConfig().profiles.filter((item?: any) => item.id !== state.newId);
-            const rest = getConfig().profiles as AISettingsProfile[];
+            getConfig().profiles = getConfig().profiles.filter((item) => item.id !== state.newId);
+            const rest = getConfig().profiles;
             getConfig().activeProfileId = state.previousActiveId || (rest[0] ? rest[0].id : '');
         } else {
             const editing = getConfig().profiles.find((item?: any) => item.id === state.editingId) as AISettingsProfile | undefined;
@@ -1460,13 +1460,13 @@ export function createAIModelSettings(ctx: AIModelSettingsDeps, extras?: any) {
         const profile = getConfig().profiles.find((item?: any) => item.id === id) as AISettingsProfile | undefined;
         if (!profile) return;
         askConfirm('删除模型账号「' + (profile.name || '未命名') + '」（含其全部模型）？', () => {
-            getConfig().profiles = getConfig().profiles.filter((item?: any) => item.id !== id);
+            getConfig().profiles = getConfig().profiles.filter((item) => item.id !== id);
             if (getConfig().activeProfileId === id) {
-                const rest = getConfig().profiles as AISettingsProfile[];
+                const rest = getConfig().profiles;
                 getConfig().activeProfileId = rest[0] ? rest[0].id : '';
                 const next = activeProfile();
                 getConfig().activeModelId = next
-                    ? modelEntryOf({models: effectiveModelsOf(getConfig(), next)}, effectiveLastModelIdOf(getConfig(), next)).id : '';
+                    ? modelEntryOf({models: effectiveModelsOf(getConfig(), next)}, effectiveLastModelIdOf(getConfig(), next))?.id ?? '' : '';
             }
             // 额度快照随账号走：被删账号的 localStorage 快照一并清掉（profile id 唯一，不清理就是永久残留）
             if (usageQuota) usageQuota().invalidate(id);

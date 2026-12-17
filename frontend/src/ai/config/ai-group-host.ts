@@ -4,8 +4,9 @@
 // 从 ai-panel.ts 拆出（2026-12-08，ai-panel 行数只减不增）：解析与切换的全部逻辑是本模块
 // 闭包状态，面板只留一行工厂调用与端口薄转发。运行时状态（游标 / 失效标记）不落盘，
 // 重启从第一个可用成员重新开始——「本次运行中失效」文案即由此而来。
+import type {AIAppProfile, AIAppConfig, AIAppModelEntry, AIFlash} from '../core/ai-contract-types.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
-import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';
+import {resolveSessionModelRef, type SessionModelRef, type SessionModelRefConfig} from '../session/ai-session-model-ref.ts';
 import {
     accountGroupById,
     accountGroupMembers,
@@ -14,39 +15,43 @@ import {
     createAccountRotation,
 } from './ai-account-groups.ts';
 
+type GroupSession = {id?: string; profileId?: string; modelId?: string; accountGroupId?: string};
+type RotationRequest = ReturnType<typeof import('../core/ai-config-model.ts').configForModel>;
+type RotationStream = {sessionId?: string; accountGroupId?: string; profileCfg?: Partial<RotationRequest> | null};
+
 export type AIAccountGroupHostDeps = {
     /** AI 配置活引用（reload 会整体替换，必须经 getter 取）。 */
-    config: () => any;
+    config: () => Pick<AIAppConfig, 'profiles' | 'profileGroups'>;
     /** 当前显示的会话（跟随态判定 / 选组动作的目标）。 */
-    currentSession: () => any;
+    currentSession: () => GroupSession | null | undefined;
     /** 会话查表（发送失败现场按 stream.sessionId 取会话）。 */
-    sessionById: (id: any) => any;
+    sessionById: (id: string) => GroupSession | null | undefined;
     /** 会话模型解析的纯函数回落（组不参与时原样走它）。 */
-    resolveRef: (session: any, config: any) => any;
+    resolveRef: typeof resolveSessionModelRef;
     /** 按账号+条目组装请求配置（含 OpenCode 会话头与插件补丁）。 */
-    configForProfile: (profile: any, entry: any, session?: any) => any;
+    configForProfile: (profile: AIAppProfile, entry: AIAppModelEntry | null, session?: GroupSession | null) => RotationRequest;
     /** 对话区留痕（与手动切模型同一套 model-switch 注记）。 */
-    appendSwitchNote: (session: any, note: any) => void;
+    appendSwitchNote: (session: GroupSession, note: {from: string; to: string; account: string}) => void;
     /** 状态条提示（成员切换不打断式告知）。 */
-    flash: (text: string, isError?: boolean) => any;
+    flash: AIFlash;
     /** 会话落盘（轮换切成员后由上层按需调用）。 */
-    persistSessions: () => any;
+    persistSessions: () => void;
     /** 组内当前成员变化后落盘 AI 配置（可选；缺省只改内存）。 */
-    saveConfig?: () => any;
+    saveConfig?: () => void;
 };
 
 export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
     const rotation = createAccountRotation();
 
     // 会话跟随的组 id（'' = 不跟随）：悬空 id（组已解散的残留）按不跟随处理
-    function followingGroup(session?: any) {
+    function followingGroup(session?: GroupSession | null) {
         const target = session === undefined ? deps.currentSession() : session;
         return sessionFollowingGroupId(target, deps.config());
     }
 
     // 指定成员的等价模型条目：模型归分组后条目直接来自分组清单——用会话 modelId
     // 在分组清单里对齐（找不到退回分组记住的条目 / 首条目），成员只提供连接。
-    function memberEntryRef(session: any, member: any) {
+    function memberEntryRef(session: GroupSession | null | undefined, member: AIAppProfile) {
         const ref = resolveSessionModelRef({profileId: member.id, modelId: aiTextOf(session && session.modelId)}, deps.config());
         return ref.entry;
     }
@@ -56,15 +61,15 @@ export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
     // 成员选择是**会话级**的：会话自己 pin 的 profileId 如果仍是该组成员、且本次运行未失效，
     // 就用它——不同会话可以各自用同组的不同子账号，切换只写本会话（session.profileId）。
     // 只有会话没 pin / pin 的成员已失效 / 已不在组内，才回落到组级默认（currentMemberId → 游标 → 首个可用）。
-    function sessionMemberRef(session: any) {
+    function sessionMemberRef(session: GroupSession | null | undefined) {
         const gid = followingGroup(session);
         if (!gid) return null;
         const config = deps.config();
         const pinnedId = aiTextOf(session && session.profileId);
         if (pinnedId) {
             const members = accountGroupMembers(config, gid);
-            const pinned = members.find((member: any) => aiTextOf(member.id) === pinnedId);
-            const invalidIds = new Set(rotation.snapshot(gid).invalid.map((item: any) => item.id));
+            const pinned = members.find((member) => aiTextOf(member.id) === pinnedId);
+            const invalidIds = new Set(rotation.snapshot(gid).invalid.map((item) => item.id));
             if (pinned && !invalidIds.has(pinnedId)) {
                 rotation.noteSticky(gid, pinnedId);
                 return {groupId: gid, profile: pinned, entry: memberEntryRef(session, pinned)};
@@ -76,7 +81,7 @@ export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
     }
 
     // 组感知的会话模型解析（起轮器用）：跟随组 → 当前成员；不跟随 → 原纯函数口径
-    function resolveModelRef(session: any, config: any) {
+    function resolveModelRef(session: GroupSession | null | undefined, config: SessionModelRefConfig): SessionModelRef {
         const memberRef = sessionMemberRef(session);
         if (memberRef) return {profile: memberRef.profile, entry: memberRef.entry, pinned: true, fallback: false};
         return resolveSessionModelRef(session, config);
@@ -85,7 +90,7 @@ export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
     // 401/403 冒泡 = 该成员本次运行中失效（Go 不重试鉴权错误）；连续 429 达阈值 = 长冻结。
     // 命中时标记失效 → 换下一成员 → 返回新 profileCfg 供回合执行器原样重发（apiMessages 不变）；
     // 返回 null = 无成员可切 / 未达阈值 / 与分组无关的错误，照旧走错误收尾。
-    function rotationFallbackCfg(stream: any, errorText: any) {
+    function rotationFallbackCfg(stream: RotationStream & {sessionId: string}, errorText: string): RotationRequest | null {
         const gid = aiTextOf(stream && stream.accountGroupId);
         if (!gid) return null;
         const text = String(errorText || '');
@@ -112,7 +117,7 @@ export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
             return null;
         }
         const session = deps.sessionById(stream.sessionId);
-        const failedProfile = (deps.config().profiles || []).find((p: any) => p.id === failedId);
+        const failedProfile = (deps.config().profiles || []).find((p) => p.id === failedId);
         const failedLabel = (failedProfile && failedProfile.name) || '上一账号';
         const nextLabel = next.name || '未命名账号';
         // 对话区留痕 + 状态条提示，不弹窗打断
@@ -131,7 +136,7 @@ export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
     }
 
     // 一轮自然完成：清当前成员的 429 连击（「连续」以成功为界，§3.2）
-    function onRoundSuccess(stream: any) {
+    function onRoundSuccess(stream: RotationStream) {
         const gid = aiTextOf(stream && stream.accountGroupId);
         const memberId = aiTextOf(stream && stream.profileCfg && stream.profileCfg.accountId);
         if (gid && memberId) rotation.noteSuccess(gid, memberId);
@@ -140,7 +145,7 @@ export function createAIAccountGroupHost(deps: AIAccountGroupHostDeps) {
     // 切会话后把「实际在用的」模型写回窗口默认：回落值（ref.fallback）与插件虚拟账号不写回
     // ——前者不是这个会话的选择，后者只活在内存里（落盘就是悬空 id，下次启动被归一化掉）。
     // 外部选中的组跟着会话走；组内当前成员由轮换 selectMember 维护，这里不碰。
-    function syncActiveFromSession(config: any, session: any, ref: any) {
+    function syncActiveFromSession(config: Pick<AIAppConfig, 'activeProfileId' | 'activeModelId' | 'activeGroupId'>, session: GroupSession | null | undefined, ref: SessionModelRef | null) {
         if (!ref || !ref.profile || !ref.entry || ref.fallback || ref.profile.pluginAI) return;
         config.activeProfileId = ref.profile.id;
         config.activeModelId = ref.entry.id;

@@ -98,7 +98,7 @@ function stringifyIni(value: any) {
         else lines.push(key + '=' + iniValue(child));
     }
     if (sections.length && lines.length) lines.push('');
-    sections.forEach(([name, child], index: any) => {
+    sections.forEach(([name, child], index) => {
         lines.push('[' + name + ']');
         for (const [key, entry] of Object.entries(child)) lines.push(key + '=' + iniValue(entry));
         if (index < sections.length - 1) lines.push('');
@@ -426,7 +426,7 @@ export function registerPluginFormat(driver: FormatDriverShape): object {
     if ((formats as Record<string, any>)[id]) {
         throw new Error(`格式 id ${id} 与内置格式冲突`);
     }
-    if (pluginFormats.some((f: any) => f.id === id)) {
+    if (pluginFormats.some((f) => f.id === id)) {
         throw new Error(`格式 id ${id} 已被注册`);
     }
     if (!Array.isArray(driver.extensions) || !driver.extensions.length) {
@@ -439,7 +439,7 @@ export function registerPluginFormat(driver: FormatDriverShape): object {
         ...driver,
         id,
         name: String(driver.name || id),
-        extensions: driver.extensions.map((e: any) => String(e).toLowerCase().replace(/^\./, '')),
+        extensions: driver.extensions.map((e) => String(e).toLowerCase().replace(/^\./, '')),
     };
     pluginFormats.push(normalized);
     return normalized;
@@ -560,7 +560,7 @@ export function convertTargetDriver(to: string) {
     const aliases: Record<string, string> = {yml: 'yaml', ndjson: 'jsonl'};
     const targetID = aliases[id] || id;
     const driver = (formats as Record<string, any>)[targetID] ||
-        pluginFormats.find((f: any) => f.id === targetID) ||
+        pluginFormats.find((f) => f.id === targetID) ||
         Object.values(formats).find((f: any) => f.extensions.includes(targetID));
     if (!driver || typeof driver.parse !== 'function' || typeof driver.stringify !== 'function') {
         throw new Error('不支持的目标格式：' + to);

@@ -141,7 +141,7 @@ function bindDiffDialog() {
     if (!elsD.mask) return;
     if (elsD.run!) elsD.run!.addEventListener('click', runDiffCompare);
     if (elsD.close!) elsD.close!.addEventListener('click', closeDiffDialog);
-    elsD.mask!.addEventListener('mousedown', (e: any) => {
+    elsD.mask!.addEventListener('mousedown', (e) => {
         if (e.target === elsD.mask!) closeDiffDialog();
     });
     // Esc 已归全局弹层栈（openDiffDialog 注册），不再需要 document capture 监听

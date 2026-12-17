@@ -3,6 +3,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import {configForModel} from '../../../src/ai/core/ai-config-model.ts';
+import {resolveSessionModelRef} from '../../../src/ai/session/ai-session-model-ref.ts';
+import {normalizeProfile} from '../../../src/ai/config/ai-config-normalize.ts';
 import {createAIAccountGroupHost} from '../../../src/ai/config/ai-group-host.ts';
 
 // 两成员组 + 一条 401 错误文案（与 Go http.go 的 aiStatusErrorBodyText 同款措辞）
@@ -10,7 +13,11 @@ const makeConfig = () => ({
     profiles: [
         {id: 'p-a', name: '账号A', groupId: 'g1', apiKey: 'ok', models: [{id: 'm1', model: 'x'}], lastModelId: 'm1'},
         {id: 'p-b', name: '账号B', groupId: 'g1', apiKey: 'bad', models: [{id: 'm1', model: 'x'}], lastModelId: 'm1'},
-    ],
+    ].map((raw, index) => {
+        const profile = normalizeProfile(raw, index);
+        assert.ok(profile);
+        return profile;
+    }),
     profileGroups: [{id: 'g1', name: '池'}],
 });
 
@@ -22,12 +29,9 @@ function makeHost() {
         config: () => cfgSource,
         currentSession: () => ({id: 's1', accountGroupId: 'g1', modelId: 'm1'}),
         sessionById: () => ({id: 's1', accountGroupId: 'g1', modelId: 'm1'}),
-        resolveRef: (session: any, config: any) => {
-            const profile = config.profiles.find((p: any) => p.id === session.profileId) || null;
-            return {profile, entry: profile ? profile.models[0] : null, pinned: !!profile, fallback: !profile};
-        },
-        configForProfile: (profile: any, entry: any) => ({apiKey: profile ? profile.apiKey : '', model: entry ? entry.model : '', accountId: profile ? profile.id : ''}),
-        appendSwitchNote: (session: any, note: any) => notes.push(note),
+        resolveRef: resolveSessionModelRef,
+        configForProfile: (profile, entry) => configForModel(profile, entry),
+        appendSwitchNote: (_session, note) => notes.push(note),
         flash: (text: string, isError?: boolean) => flashes.push((isError ? '[err] ' : '') + text),
         persistSessions: () => {},
     });

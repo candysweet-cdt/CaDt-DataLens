@@ -168,7 +168,7 @@ function bindSchemaPanel() {
     if (!elsS.mask) return;
     if (elsS.close) elsS.close.addEventListener('click', closeSchemaPanel);
     if (elsS.reselect) elsS.reselect.addEventListener('click', () => openSchemaValidation());
-    elsS.mask.addEventListener('mousedown', (e: any) => {
+    elsS.mask.addEventListener('mousedown', (e) => {
         if (e.target === elsS.mask) closeSchemaPanel();
     });
     // Esc 已归全局弹层栈（openSchemaValidation 注册），不再需要 document capture 监听

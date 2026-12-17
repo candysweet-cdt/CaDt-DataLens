@@ -217,3 +217,16 @@ test('状态栏：视图型虚拟标签只报类型名，不拼文件视图后�
     assert.ok(composeAt > metaAt,
         '判族必须早于按文件形态拼「格式名 · 视图名」，否则后缀照旧会漏给虚拟标签');
 });
+
+test('空内容区下的后台标签不会让 activateDoc 的快速路径吞掉「点开查看」', () => {
+    // 曾经的故障（用户实测）：编辑区为空（欢迎页）时 AI 以 activate=false 建了浏览器标签，
+    // renderEditorLayout 的 file 对齐把它记成活动文档（但没有 pane、内容区仍在欢迎页）；
+    // 之后点「终端」胶囊里的后台浏览器行 → showBrowserTab → activateDoc 命中
+    // `doc === deps.file` 快速路径直接 return → 标签页打不开，直到手动打开别的标签才渲染出来。
+    const activateBody = sliceTopFunction(groupsSrc, 'async function activateDoc(doc: any) {');
+    assert.match(activateBody, /if \(doc === deps\.file && doc\.pane\)/,
+        'activateDoc 的同文档快速路径必须以 doc.pane（视图已建出）为前提');
+    const layoutBody = sliceTopFunction(groupsSrc, 'function renderEditorLayout() {');
+    assert.match(layoutBody, /if \(fd && fd\.pane\)/,
+        'renderEditorLayout 的 file 对齐不能采纳没有 pane 的后台标签（会造出「有活动文件却停在欢迎页」的幽灵态）');
+});

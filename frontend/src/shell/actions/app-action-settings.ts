@@ -55,7 +55,7 @@ export function createAppSettingsActions(deps: AppSettingsDeps): Record<string, 
         open_app_page: (p, ctx) => {
             const pageId = deps.assertAppPageId(String(p.page_id || '').trim()); // 纯 id；宿主按当前工作区解析
             const doc = deps.openAppPageTab(pageId);
-            if (!doc) throw new Error('未知应用页面 id「' + pageId + '」。可用：' + APP_PAGES.map((page: any) => page.id).join(', '));
+            if (!doc) throw new Error('未知应用页面 id「' + pageId + '」。可用：' + APP_PAGES.map((page) => page.id).join(', '));
             return {opened: true, page_id: pageId, id: doc.id};
         },
         set_setting: (p, ctx) => {

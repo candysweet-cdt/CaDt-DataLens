@@ -950,7 +950,7 @@ export function createAITakeover(ctx: AITakeoverDeps) {
         const foot = document.createElement('div');
         foot.className = 'ai-takeover-foot ai-orchestration-takeover-foot';
         record.mount(body, foot, {
-            finish: (approved: any) => decideApproval(toolMessage, approved),
+            finish: (approved) => decideApproval(toolMessage, approved),
             // 与 submit_plan 的「继续规划」同义：不是拒绝，而是把计划退回给母会话修订。
             continue: () => {
                 const entry = pendingApprovals && pendingApprovals.get(toolMessage.toolCallId);

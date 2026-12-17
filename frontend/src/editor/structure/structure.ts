@@ -1707,7 +1707,7 @@ export function createStructurePanel(options: any) {
                 toggle(key);
             }
         });
-        row.addEventListener('keydown', (e: any) => {
+        row.addEventListener('keydown', (e) => {
             const rows = [...body.querySelectorAll('.st-row')];
             const idx = rows.indexOf(row);
             if (e.key === 'ArrowDown') {

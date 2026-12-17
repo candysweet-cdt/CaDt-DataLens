@@ -623,7 +623,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
             renderChipsPop('agents');
             el.chipsPop.scrollTop = scrollTop;
             if (focusKey) {
-                const next = el.chipsPop.querySelector('[data-agent-key="' + focusKey + '"]');
+                const next = el.chipsPop.querySelector<HTMLElement>('[data-agent-key="' + focusKey + '"]');
                 if (next) next.focus({preventScroll: true});
             }
         }, 120);
@@ -815,7 +815,7 @@ export function createAIHeadHud(ctx: AIHeadHudDeps, extras?: any) {
                             else agentCollapsed.add(key);
                             renderChipsPop('agents');
                             // 重建后焦点回到同一个折叠箭头，键盘操作不丢位
-                            const next = el.chipsPop.querySelector('.ai-chips-toggle[data-agent-key="' + key + '"]');
+                            const next = el.chipsPop?.querySelector<HTMLButtonElement>('.ai-chips-toggle[data-agent-key="' + key + '"]');
                             if (next) next.focus({preventScroll: true});
                         });
                         row.appendChild(toggle);

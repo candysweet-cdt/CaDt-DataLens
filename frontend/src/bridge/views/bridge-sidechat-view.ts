@@ -1,15 +1,6 @@
-// bridge-sidechat-view.js：支线对话在内容区的标签页（对齐子代理详情 / 后台终端的先例）。
-// 本模块负责「建标签页 + 外壳 + 输入行 + 胶囊 + 三态」；正文渲染归 AI 面板
-// （ai-panel 的 bridgeRenderSideChat，复用面板渲染函数，面板单例 UI 在外渲染时跳过）。
-//
-// 与子代理详情的差别：这里承载的是一条**完整会话**（持久化、可收发、有全部工具），
-// 所以标签页上限取得更小；形态仍是虚拟文档（doc.sideChat = sessionId）。
-//
-// 不变量（见 docs/finished-plans/side-chat-tab.md §3）：支线只与它的母会话同时在场。
-// 面板切走母会话时标签页进入「失联」——不销毁、消息只读、给一个回位按钮；正在跑的
-// 流式允许跑完。
-import {createTextarea} from '../../core/ui/form-controls.ts';
-import {iconSvg} from '../../core/icons.ts';
+// 支线内容区：新追问是可独立留存的无工具对话；旧支线沿用原权限与失联保护。
+// 视图只拥有临时输入状态；数据、审批、流生命周期仍由会话宿主管理。
+import {createButton, createTextarea} from '../../core/ui/public.ts';
 import {createVirtualTabDoc} from './virtual-tab-doc.ts';
 
 // 支线对话 doc 子集（sideChat 族；sideChat 在本分派路径必然存在）。
@@ -28,7 +19,6 @@ type SideChatViewHandles = {
     banner: HTMLElement;
     bannerText: HTMLElement;
     bannerBtn: HTMLButtonElement;
-    chips: Map<string, { btn: HTMLButtonElement; badge: HTMLElement; }>;
     input: HTMLTextAreaElement;
     sendBtn: HTMLButtonElement;
     stopBtn: HTMLButtonElement;
@@ -44,6 +34,8 @@ type SideChatState = {
     streaming?: boolean;
     compacting?: boolean;
     ownerGone?: boolean;
+    askOnly?: boolean;
+    sourceCount?: number;
     title?: string;
     ownerTitle?: string;
     reason?: string;
@@ -62,6 +54,8 @@ type SideChatStats = {
 type SideChatAIPanelLike = {
     bridgeSideChatChip?: (kind: string) => void;
     bridgeSideChatClick?: (e: MouseEvent, sessionId: string) => { handled?: boolean; edit?: { index: number; text?: string; hasMedia?: boolean; }; } | null;
+    bridgeSideChatDraft?: (id: string) => string;
+    bridgeSaveSideChatDraft?: (id: string, text: string) => void;
     bridgeSideChatState?: (sessionId: string) => SideChatState | null;
     bridgeSideChatChips?: (sessionId: string) => Record<string, number> | null;
     bridgeSideChatStats?: (sessionId: string) => SideChatStats | null;
@@ -174,32 +168,21 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
             (meta.ownerTitle && snap ? ' · ' : '') + snap;
         head.append(title, note);
 
-        // ---- 胶囊条（三枚：智能体团队 / 后台终端 / 计时器；点开回到面板的对应弹层） ----
-        const capsules = document.createElement('div');
-        capsules.className = 'sidechat-capsules';
-        const chipDefs = [
-            {kind: 'agents', icon: 'agents', label: '智能体团队'},
-            {kind: 'terms', icon: 'terminal', label: '后台终端'},
-            {kind: 'timers', icon: 'clock', label: '计时器'},
-        ];
-        
-        const chips: Map<string, { btn: HTMLButtonElement; badge: HTMLElement; }> = new Map();
-        for (const def of chipDefs) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'sidechat-chip';
-            btn.innerHTML = iconSvg(def.icon, 12);
-            const badge = document.createElement('span');
-            badge.className = 'sidechat-chip-badge';
-            btn.appendChild(badge);
-            btn.addEventListener('click', () => {
-                const panel = api();
-                if (panel && typeof panel.bridgeSideChatChip === 'function') panel.bridgeSideChatChip(def.kind);
-            });
-            capsules.appendChild(btn);
-            chips.set(def.kind, {btn, badge});
-        }
-
+        const toolbar = document.createElement('div');
+        toolbar.className = 'sidechat-toolbar';
+        const sourceButton = createButton({label: '来源摘录', size: 'sm'});
+        const promoteButton = createButton({label: '转为独立会话', size: 'sm', tip: '保留本支线记录，以独立会话继续'});
+        sourceButton.setAttribute('aria-expanded', 'false');
+        sourceButton.addEventListener('click', () => {
+            const open = root.classList.toggle('sidechat-source-open');
+            sourceButton.setAttribute('aria-expanded', String(open));
+        });
+        promoteButton.addEventListener('click', () => {
+            if (state().streaming || state().compacting) return;
+            api()?.bridgeSideChatPromote?.(doc.sideChat);
+            refresh();
+        });
+        toolbar.append(sourceButton, promoteButton);
         // ---- 三态横幅（在位时不显示） ----
         const banner = document.createElement('div');
         banner.className = 'sidechat-banner hidden';
@@ -213,6 +196,9 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
         // ---- 消息区（渲染目标） ----
         const body = document.createElement('div');
         body.className = 'sidechat-body ai-messages';
+        body.setAttribute('aria-label', '支线聊天记录');
+        body.id = 'sidechat-body-' + doc.sideChat;
+        sourceButton.setAttribute('aria-controls', body.id);
         // 标签页里的审批 / 提问接管区：支线要「工具完整」，写文件审批必须能在这里点
         const takeover = document.createElement('div');
         takeover.className = 'sidechat-takeover hidden';
@@ -243,17 +229,14 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
         const composer = document.createElement('div');
         composer.className = 'sidechat-composer';
         const input = createTextarea({className: 'sidechat-input', rows: 1, spellcheck: false}).control;
+        input.setAttribute('aria-label', '支线消息');
+        input.value = api()?.bridgeSideChatDraft?.(doc.sideChat) || '';
         input.placeholder = '在支线里继续问…（Enter 发送，Shift+Enter 换行，/ 唤起命令）';
-        const sendBtn = document.createElement('button');
-        sendBtn.type = 'button';
-        sendBtn.className = 'sidechat-send';
-        sendBtn.textContent = '发送';
-        const stopBtn = document.createElement('button');
-        stopBtn.type = 'button';
-        stopBtn.className = 'sidechat-stop hidden';
-        stopBtn.textContent = '停止';
+        const sendBtn = createButton({label: '发送', appearance: 'plain', className: 'sidechat-send'});
+        const stopBtn = createButton({label: '停止', appearance: 'plain', className: 'sidechat-stop hidden'});
         const hint = document.createElement('span');
         hint.className = 'sidechat-hint';
+        hint.setAttribute('role', 'status');
         composer.append(input, sendBtn, stopBtn, hint);
 
         // ---- 统计行（与面板底部统计行同口径）+ slash 子集弹层 ----
@@ -262,11 +245,11 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
         const slashPop = document.createElement('div');
         slashPop.className = 'sidechat-slash hidden';
 
-        root.append(head, capsules, banner, body, takeover, composer, stats, slashPop);
+        root.append(head, toolbar, banner, body, takeover, composer, stats, slashPop);
         doc.pane = pane;
         doc.sideChatRoot = root;
         doc.sideChatBody = body;
-        doc.sideChatView = {banner, bannerText, bannerBtn, chips, input, sendBtn, stopBtn, hint, stats};
+        doc.sideChatView = {banner, bannerText, bannerBtn, input, sendBtn, stopBtn, hint, stats};
 
         // ---- 渲染与状态 ----
         let pollTimer = 0;
@@ -279,19 +262,17 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
             return panel.bridgeSideChatState(doc.sideChat) || {ok: false, reason: 'unknown'};
         }
 
-        /** @param {SideChatState} st */
-        function paintChips(st: SideChatState) {
-            const panel = api();
-            const counts = panel && typeof panel.bridgeSideChatChips === 'function'
-                ? panel.bridgeSideChatChips(doc.sideChat)
-                : null;
-            if (!counts) return;
-            for (const [kind, node] of chips) {
-                const n = Number(counts[kind]) || 0;
-                node.badge.textContent = n > 0 ? String(n) : '';
-                node.btn.classList.toggle('active', n > 0);
-                node.btn.disabled = false;
-            }
+        function canAsk(st: SideChatState): boolean {
+            return st.ok && (!!st.inPlace || (!!st.askOnly && !st.ownerGone));
+        }
+        let submitting = false;
+        let dirty = false;
+        let saveTimer = 0;
+        function saveDraft() {
+            window.clearTimeout(saveTimer);
+            if (!dirty) return;
+            dirty = false;
+            api()?.bridgeSaveSideChatDraft?.(doc.sideChat, input.value);
         }
 
         // hint 粘滞：slash 返回消息与编辑提示不能被下一次 paintState 立刻冲掉。
@@ -307,8 +288,16 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
         function paintState(st: SideChatState) {
             const lost = st.ok && !st.inPlace;
             banner.classList.toggle('hidden', !lost);
-            input.disabled = !st.ok || lost;
-            sendBtn.disabled = !st.ok || lost || !!st.streaming;
+            input.disabled = !canAsk(st);
+            sendBtn.disabled = !canAsk(st) || submitting || !!st.streaming || !!st.compacting;
+            const n = st.sourceCount || 0;
+            sourceButton.hidden = !n;
+            sourceButton.textContent = '来源摘录 · ' + n;
+            root.classList.toggle('sidechat-has-source', n > 0);
+            promoteButton.hidden = !st.askOnly || !!st.ownerGone;
+            promoteButton.disabled = !!st.streaming || !!st.compacting;
+            note.textContent = [st.askOnly ? '仅问答' : '', st.ownerTitle || meta.ownerTitle || '', snap].filter(Boolean).join(' · ');
+            toolbar.hidden = sourceButton.hidden && promoteButton.hidden;
             stopBtn.classList.toggle('hidden', !st.streaming);
             if (!st.ok || st.streaming) {
                 hint.textContent = !st.ok ? '对话不可用' : '生成中…';
@@ -330,7 +319,7 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
                     };
                     bannerBtn.classList.remove('hidden');
                 } else {
-                    bannerText.textContent = '主对话已不在前台（当前查看「' + (st.title || '') + '」之外）';
+                    bannerText.textContent = st.askOnly ? '主面板已切换，仍可在这里追问。' : '当前主面板未显示此支线的来源对话。';
                     bannerBtn.textContent = '回到「' + (st.ownerTitle || '主对话') + '」';
                     bannerBtn.onclick = () => {
                         const panel = api();
@@ -395,8 +384,8 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
             ensureRegistered();
             const st = state();
             paintState(st);
-            paintChips(st);
-            paintStats(st);
+            if (!st.askOnly) paintStats(st);
+            else stats.classList.add('hidden');
             render();
             const panelMod = api();
             if (panelMod && typeof panelMod.bridgeSideChatTakeover === 'function') {
@@ -440,26 +429,35 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
 
         async function submit() {
             const st = state();
-            if (!st.ok || !st.inPlace) return;
-            const text = String(input.value || '').trim();
+            if (!canAsk(st) || submitting || st.streaming || st.compacting) return;
+            const before = input.value;
+            const text = before.trim();
             if (!text) return;
             const panel = api();
-            if (!panel || typeof panel.bridgeSideChatSend !== 'function') return;
+            if (!panel?.bridgeSideChatSend) return;
             const opts = editPending ? {editIndex: editPending.index} : undefined;
-            input.value = '';
-            autoGrow();
+            submitting = true;
             sendBtn.disabled = true;
-            const result = await panel.bridgeSideChatSend(doc.sideChat, text, opts);
-            if (!result || !result.ok) {
-                input.value = text;
-                autoGrow();
-                sendBtn.disabled = false;
-                setHint(result && result.reason === 'busy' ? '上一轮还没结束' : '发送失败', 4000);
-                return;
+            // 本地接受成功才清理原稿；若请求期间已输入下一条，不覆盖新文。
+            try {
+                const result = await panel.bridgeSideChatSend(doc.sideChat, text, opts);
+                if (!result?.ok) {
+                    setHint(result?.reason === 'busy' ? '上一轮还没结束，草稿已保留' : '发送失败，草稿已保留', 4000);
+                    return;
+                }
+                if (!disposed && input.value === before) {
+                    input.value = ''; autoGrow(); dirty = true; saveDraft();
+                } else if (disposed && panel.bridgeSideChatDraft?.(doc.sideChat) === before) {
+                    panel.bridgeSaveSideChatDraft?.(doc.sideChat, '');
+                }
+                editPending = null;
+                setHint('');
+            } catch {
+                setHint('发送失败，草稿已保留', 4000);
+            } finally {
+                submitting = false;
+                refresh();
             }
-            editPending = null;
-            setHint('');
-            refresh();
         }
 
         // ---- slash 子集（会话域命令）：模型 / 技能 / 计划等面板外壳命令不进支线 ----
@@ -507,7 +505,8 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
                 return;
             }
             const query = value.slice(1).toLowerCase();
-            const items = TAB_SLASH.filter((cmd) => cmd.name.slice(1).startsWith(query));
+            const ask = !!state().askOnly;
+            const items = TAB_SLASH.filter(cmd => (!ask || cmd.name === '/context' || cmd.name === '/help') && cmd.name.slice(1).startsWith(query));
             if (!items.length) {
                 hideSlashPop();
                 return;
@@ -519,7 +518,7 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
         /** @param {string} name @returns {Promise<void>} */
         async function runSlash(name: string): Promise<void> {
             hideSlashPop();
-            input.value = '';
+            input.value = ''; dirty = true; saveDraft();
             autoGrow();
             const panel = api();
             if (!panel || typeof panel.bridgeSideChatSlash !== 'function') return;
@@ -529,10 +528,12 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
         }
 
         input.addEventListener('input', () => {
+            dirty = true; window.clearTimeout(saveTimer); saveTimer = window.setTimeout(saveDraft, 200);
             autoGrow();
             updateSlashPop();
         });
         input.addEventListener('blur', () => {
+            saveDraft();
             // 点弹层项时先失焦：延迟关，让 click 先拿到 dataset
             setTimeout(() => {
                 if (document.activeElement !== input && !slashPop.contains(document.activeElement)) hideSlashPop();
@@ -540,6 +541,7 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
         });
 
         input.addEventListener('keydown', (e) => {
+            if (e.isComposing || e.keyCode === 229) return;
             if (e.key === 'Escape' && slashPopOpen()) {
                 e.preventDefault();
                 hideSlashPop();
@@ -591,8 +593,10 @@ export function createBridgeSideChat(deps: BridgeSideChatDeps) {
         }
 
         refresh();
+        if (input.value) autoGrow();
 
         doc.tabUnmount = () => {
+            saveDraft();
             disposed = true;
             stopPolling();
             const panelNow = api();

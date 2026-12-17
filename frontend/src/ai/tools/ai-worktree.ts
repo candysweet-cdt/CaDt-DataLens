@@ -217,7 +217,7 @@ export function worktreeBlockText(wt: {name: string; branch?: string} | null | u
 // 解析 git diff --stat 尾行汇总（「N files changed, X insertions(+), Y deletions(-)」），
 // 给丢弃卡/信息卡出「+45 −39 · 3 文件」的紧凑汇总。无改动 / 解析失败 → label 空串。
 export function worktreeStatTotals(statText: any) {
-    const lines = String(statText || '').split('\n').filter((l: any) => l.trim());
+    const lines = String(statText || '').split('\n').filter((l) => l.trim());
     for (let i = lines.length - 1; i >= 0; i -= 1) {
         const m = lines[i].match(/(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?/);
         if (m) {
@@ -389,7 +389,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
             }
             if (target && !target.own) {
                 const sub = (getSubWorktrees(session ? session.id : '') || [])
-                    .find((w: any) => w && String(w.name || '').toLowerCase() === wanted);
+                    .find((w) => w && String(w.name || '').toLowerCase() === wanted);
                 if (sub) {
                     sub.lastExportReport = path;
                     sub.lastExportPreviewAt = Date.now();
@@ -1202,7 +1202,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
                 if (mpApplicable.has(f.relPath) && f.status !== 'ok') f.status = 'ok';
             }
         }
-        const okFiles = (preview.files || []).filter((f: any) => f.status === 'ok');
+        const okFiles = (preview.files || []).filter((f) => f.status === 'ok');
         if (!okFiles.length && !(mp && (mp.applicable || []).length)) {
             const first: {relPath?: string; reason?: string} = (preview.files || []).find((f) => f.reason) || {};
             return deny('PATCH_HUNK_CONFLICT', '补丁已保存但没有任何文件可直接应用：' + (first.relPath || '')
@@ -1224,7 +1224,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
         const mode = approvalRef.mode === 'atomic' ? 'atomic' : 'partial';
         const selected = Array.isArray(approvalRef.selected) && approvalRef.selected.length
             ? approvalRef.selected
-            : okFiles.map((f: any) => f.relPath);
+            : okFiles.map((f) => f.relPath);
         toolMessage.status = 'running';
         toolMessage.content = '正在把隔离区改动回灌主根…';
         refreshToolWrap(session, toolMessage);

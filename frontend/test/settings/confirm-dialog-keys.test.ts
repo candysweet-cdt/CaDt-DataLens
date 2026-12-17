@@ -36,8 +36,8 @@ test('openConfirmDialog 接受第 6 参 options，解析 keys 为数组', () => 
 
 test('触发键监听在 window 捕获阶段，守卫齐全', () => {
     // 必须 window + capture：弹框时焦点仍在触发它的输入框，冒泡会被它自己的 handler 截断
-    assert.match(writing, /window\.addEventListener\('keydown', \(e: any\) => \{[\s\S]*?\}, \{capture: true\}\);/);
-    const listener = sliceFunction(writing, "window.addEventListener('keydown', (e: any) => {");
+    assert.match(writing, /window\.addEventListener\('keydown', \(e\) => \{[\s\S]*?\}, \{capture: true\}\);/);
+    const listener = sliceFunction(writing, "window.addEventListener('keydown', (e) => {");
     assert.match(listener, /confirmKeys\.length/);
     assert.match(listener, /e\.defaultPrevented \|\| e\.isComposing \|\| e\.keyCode === 229/, '输入法组词态放行');
     assert.match(listener, /e\.shiftKey \|\| e\.altKey \|\| e\.ctrlKey \|\| e\.metaKey/, '带修饰键不触发');

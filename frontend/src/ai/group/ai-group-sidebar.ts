@@ -188,7 +188,7 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         // 监控窗（辅助窗第一批）：只读镜像群聊时间线，不改群聊归属
         const pop = Button({label: '监控', appearance: 'plain', className: 'gc-list-del', tip: '在独立窗口打开（只读监控）'});
         pop.dataset.gcAction = 'monitor';
-        pop.addEventListener('click', (e: any) => {
+        pop.addEventListener('click', (e) => {
             e.stopPropagation();
             const b = deps.backend;
             if (!b || typeof b.PopOutSession !== 'function') {
@@ -200,7 +200,7 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         foot.appendChild(pop);
         const del = Button({label: '删除', appearance: 'plain', className: 'gc-list-del', tip: '删除群聊（回收站可撤销）'});
         del.dataset.gcAction = 'delete';
-        del.addEventListener('click', (e: any) => {
+        del.addEventListener('click', (e) => {
             e.stopPropagation();
             askDeleteGroup(meta);
         });
@@ -215,7 +215,7 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
     }
 
     function goalLabel(goal: any) {
-        return (GROUP_GOALS.find((g: any) => g.id === goal) || {label: '探索'}).label;
+        return (GROUP_GOALS.find((g) => g.id === goal) || {label: '探索'}).label;
     }
 
     function askDeleteGroup(meta: any) {
@@ -257,7 +257,7 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
 
         const titleCtl = row('群名', createInput({value: '', placeholder: '例如：存储方案评审', maxlength: String(60)}));
         const topicCtl = row('议题', createTextarea({rows: 2, value: '', placeholder: '要讨论的问题与背景约束（进入主持人开场）'}), 'gc-form-row-top');
-        const goalCtl = row('目标', createSelect({options: GROUP_GOALS.map((g: any) => ({value: g.id, label: g.label, selected: g.id === 'decide'}))}));
+        const goalCtl = row('目标', createSelect({options: GROUP_GOALS.map((g) => ({value: g.id, label: g.label, selected: g.id === 'decide'}))}));
         const modeCtl = row('模式', createSelect({options: [
             {value: 'roundtable', label: '圆桌讨论（推荐）', selected: true},
             {value: 'task', label: '任务协作（主持人拆任务板）'},
@@ -339,7 +339,7 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         // 勾选顺序 = 链序；行保持分组分区不动，序号徽标随 refreshChainOrder 重排
         const moveChainMember = (agentId: any, delta: any) => {
             const pickedIdx = memberSwitches
-                .map((sw: any, i: any) => (sw.control.checked ? i : -1))
+                .map((sw: any, i) => (sw.control.checked ? i : -1))
                 .filter((i: any) => i >= 0);
             const rank = pickedIdx.indexOf(memberSwitches.findIndex((sw: any) => sw.agentId === agentId));
             const nextRank = rank + delta;
@@ -367,7 +367,7 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         if (groups.length > 4) {
             // 分组过滤（纯展示）：选组只显示该组成员，组头随成员可见性收起
             filterCtl = createSelect({
-                options: [{value: '', label: '全部分组'}].concat(groups.map((group: any) => ({value: group, label: group}))),
+                options: [{value: '', label: '全部分组'}].concat(groups.map((group) => ({value: group, label: group}))),
             });
             filterCtl.control.addEventListener('change', applyMemberVisibility);
             body.appendChild(wrapRow('分组', filterCtl.element, 'gc-form-row'));
@@ -377,7 +377,7 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         // 主持人
         const chairAgents = agents.filter((agent: any) => agent.chair);
         const chairKindCtl = row('主持', createSelect({
-            options: CHAIR_KINDS.map((k: any) => ({value: k.id, label: k.label, selected: k.id === 'ai'})),
+            options: CHAIR_KINDS.map((k) => ({value: k.id, label: k.label, selected: k.id === 'ai'})),
         }));
         const chairAgentWrap = node('div', 'gc-form-row');
         chairAgentWrap.appendChild(node('span', 'gc-form-label', '主持人'));
@@ -407,7 +407,7 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         chairAgentWrap.appendChild(chairCreateBtn);
         body.appendChild(chairAgentWrap);
 
-        const policyCtl = row('策略', createSelect({options: CHAIR_POLICIES.map((p: any) => ({value: p.id, label: p.label, selected: p.id === 'round-plan'}))}));
+        const policyCtl = row('策略', createSelect({options: CHAIR_POLICIES.map((p) => ({value: p.id, label: p.label, selected: p.id === 'round-plan'}))}));
         // 轮数（G6）：0 = 不限轮次（手动结束），默认 5；发言上限由 runtime 按「成员数 × 轮数」自动推导
         const roundsCtl = row('轮数', createSelect({options: [
             {value: '3', label: '3 轮'},
@@ -665,8 +665,8 @@ export function createAIGroupSidebar(deps: SidebarDeps) {
         const meta = g.meta;
         const titleCtl = createInput({value: meta.title || '', placeholder: '群名'});
         const topicCtl = createTextarea({rows: 3, value: meta.topic || '', placeholder: '议题（发给成员的讨论背景）'});
-        const goalCtl = createSelect({options: GROUP_GOALS.map((item: any) => ({value: item.id, label: item.label, selected: item.id === meta.goal}))});
-        const roundOptions = [3, 5, 10, 20].map((n: any) => ({value: String(n), label: n + ' 轮', selected: Number(meta.maxRounds) === n}));
+        const goalCtl = createSelect({options: GROUP_GOALS.map((item) => ({value: item.id, label: item.label, selected: item.id === meta.goal}))});
+        const roundOptions = [3, 5, 10, 20].map((n) => ({value: String(n), label: n + ' 轮', selected: Number(meta.maxRounds) === n}));
         roundOptions.push({value: '0', label: '不限轮次（手动结束）', selected: Number(meta.maxRounds) === 0});
         if (![3, 5, 10, 20, 0].includes(Number(meta.maxRounds))) {
             roundOptions.unshift({value: String(meta.maxRounds), label: meta.maxRounds + ' 轮（当前）', selected: true});

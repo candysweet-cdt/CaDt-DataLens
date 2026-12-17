@@ -48,8 +48,8 @@ export const BUILTIN_FILE_TYPES = [
     {id: 'type.properties', label: 'Properties 文件', name: '新建文件.properties', group: 'more'},
 ];
 
-export const DEFAULT_ORDER = [...SPECIAL_IDS, ...BUILTIN_FILE_TYPES.filter((t: any) => t.group === 'top').map((t: any) => t.id)];
-export const DEFAULT_MORE_ORDER = BUILTIN_FILE_TYPES.filter((t: any) => t.group === 'more').map((t: any) => t.id);
+export const DEFAULT_ORDER = [...SPECIAL_IDS, ...BUILTIN_FILE_TYPES.filter((t) => t.group === 'top').map((t) => t.id)];
+export const DEFAULT_MORE_ORDER = BUILTIN_FILE_TYPES.filter((t) => t.group === 'more').map((t) => t.id);
 
 export function defaultNewFileMenu() {
     return {order: [...DEFAULT_ORDER], moreOrder: [...DEFAULT_MORE_ORDER], hidden: []};
@@ -58,7 +58,7 @@ export function defaultNewFileMenu() {
 // normalizeNewFileMenu：损坏配置回退默认，绝不 throw。未知 id 与重复 id 直接丢弃。
 export function normalizeNewFileMenu(raw: any) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaultNewFileMenu();
-    const known = new Set([...SPECIAL_IDS, ...BUILTIN_FILE_TYPES.map((t: any) => t.id)]);
+    const known = new Set([...SPECIAL_IDS, ...BUILTIN_FILE_TYPES.map((t) => t.id)]);
     const hidden = Array.isArray(raw.hidden)
         ? [...new Set(raw.hidden.filter((id: any) => typeof id === 'string' && known.has(id)))]
         : [];
@@ -141,7 +141,7 @@ export function setMenuItemHidden(config: any, id: any, hidden: any) {
 export function reorderMenuItem(config: any, draggedId: any, targetId: any, after: any) {
     const next = normalizeNewFileMenu(config);
     if (!draggedId || !targetId || draggedId === targetId) return next;
-    const known = new Set([...SPECIAL_IDS, ...BUILTIN_FILE_TYPES.map((t: any) => t.id)]);
+    const known = new Set([...SPECIAL_IDS, ...BUILTIN_FILE_TYPES.map((t) => t.id)]);
     if (!known.has(draggedId) || !known.has(targetId)) return next;
     const inOrder = next.order.includes(targetId);
     const inMore = next.moreOrder.includes(targetId);

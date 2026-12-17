@@ -74,7 +74,7 @@ const XML_VOID_TAGS = 'area|base|br|col|embed|hr|img|input|link|meta|param|sourc
 const XML_VOID_RE = new RegExp('<(?!\\/)(?:' + XML_VOID_TAGS + ')(?:\\s[^<>]*?)?\\s*\\/?>', 'gi');
 export function svgXmlSafe(svg: any) {
     return String(svg == null ? '' : svg)
-        .replace(XML_VOID_RE, (tag: any) => tag.replace(/\s*\/?>\s*$/, '/>'))
+        .replace(XML_VOID_RE, (tag) => tag.replace(/\s*\/?>\s*$/, '/>'))
         // 只换 HTML 序列化一定会产出的那一个（U+00A0 → &nbsp;）；&amp; / &lt; / &gt; / &quot;
         // 在 XML 里本就合法，其余命名实体只可能来自模型直接写进标签，属另一类问题。
         .replace(/&nbsp;/gi, '&#160;');
@@ -120,7 +120,7 @@ export function svgStandalone(svg: any) {
     if (openTag && !SVG_SIZE_ATTRS.test(openTag[0])) {
         const vb = openTag[0].match(/viewBox\s*=\s*"([^"]*)"/i) || openTag[0].match(/viewBox\s*=\s*'([^']*)'/i);
         const nums = vb ? vb[1].trim().split(/[\s,]+/).map(Number) : [];
-        if (nums.length === 4 && nums.every((n: any) => Number.isFinite(n)) && nums[2] > 0 && nums[3] > 0) {
+        if (nums.length === 4 && nums.every((n) => Number.isFinite(n)) && nums[2] > 0 && nums[3] > 0) {
             const sized = openTag[0].replace(/>$/, ' width="' + Math.round(nums[2]) + '" height="' + Math.round(nums[3]) + '">');
             text = text.replace(openTag[0], sized);
         }
@@ -175,7 +175,7 @@ export function sanitizeWidgetCss(css: any) {
         .replace(/behavior\s*:[^;\n]*;?/gi, '')
         .replace(/position\s*:\s*fixed/gi, 'position:absolute')
         // 用回调判断而不是负向断言：`(['"]?)` 这类可选引号会发生回溯，导致 data: 被误杀。
-        .replace(/url\s*\(\s*(['"]?)([\s\S]*?)\1\s*\)/gi, (match: any, quote: any, target: any) => {
+        .replace(/url\s*\(\s*(['"]?)([\s\S]*?)\1\s*\)/gi, (match, quote: any, target: any) => {
             const value = String(target || '').trim();
             return /^(#|data:)/i.test(value) ? match : 'none';
         });
@@ -187,7 +187,7 @@ export function sanitizeWidgetCss(css: any) {
 // 再和卡片基础样式一起塞进 shadow 的 <style>，作用域仍然只有卡片内部。
 export function extractWidgetCss(code: any) {
     const styles: any[] = [];
-    const body = String(code || '').replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (match: any, css: any) => {
+    const body = String(code || '').replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (match, css: any) => {
         styles.push(css);
         return '';
     });
@@ -200,7 +200,7 @@ export function extractWidgetCss(code: any) {
 export function preserveLocalImageSrc(code: any) {
     let text = String(code || '');
     if (!/<img\b[\s>]/i.test(text)) return text;
-    return text.replace(/(<img\b[^>]*?\bsrc\s*=\s*)("[^"]*"|'[^']*')/gi, (match: any, head: any, attr: any) => {
+    return text.replace(/(<img\b[^>]*?\bsrc\s*=\s*)("[^"]*"|'[^']*')/gi, (match, head: any, attr: any) => {
         const src = attr.slice(1, -1);
         if (/^(https?:|data:|blob:)/i.test(src)) return match;
         return head + attr + ' data-ai-src="' + escapeWidgetText(src) + '"';
@@ -240,7 +240,7 @@ export function tinySvgSize(viewBox: any, width?: any, height?: any) {
     const parts = String(viewBox || '').trim().split(/[\s,]+/);
     if (parts.length !== 4) return null;
     const nums = parts.map(Number);
-    if (nums.some((n: any) => !Number.isFinite(n))) return null;
+    if (nums.some((n) => !Number.isFinite(n))) return null;
     const vw = nums[2];
     const vh = nums[3];
     if (!(vw > 0 && vh > 0) || vw > TINY_VIEWBOX_MAX || vh > TINY_VIEWBOX_MAX) return null;
@@ -280,7 +280,7 @@ export function tallSvgNeedsUncap(viewBox: any) {
     const parts = String(viewBox || '').trim().split(/[\s,]+/);
     if (parts.length !== 4) return false;
     const nums = parts.map(Number);
-    if (nums.some((n: any) => !Number.isFinite(n))) return false;
+    if (nums.some((n) => !Number.isFinite(n))) return false;
     const vw = nums[2];
     const vh = nums[3];
     if (!(vw > 0 && vh > 0)) return false;

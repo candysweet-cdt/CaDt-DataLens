@@ -81,7 +81,7 @@ export type AIMessageActionsDeps = {
         retry: (sessionOverride: SessionLike | null) => void;
         rewind: (session: SessionLike, index: number) => void;
         branch: (session: SessionLike, index: number) => void;
-        openSideChat: (opts: {session: SessionLike; quote: string}) => void;
+        openSideChat: (opts: {session: SessionLike; index: number; quote: string}) => void;
         bringBack: (session: SessionLike, content: string) => void;
         deliver: (session: SessionLike, message: MessageLike, button: unknown) => void;
     };
@@ -113,7 +113,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         // 归档消息只读：没有可信的 messages 索引，任何操作都会指错条目。
         if (wrap && wrap.dataset.aiArchived === '1') return;
         // 系统注记（工具轮次提醒 / 模型切换记录）不是用户输入：不给复制、编辑重发。
-        if (message && message.systemNote) return;
+        if (message && (message.systemNote || message.kind === 'sidechat-context')) return;
         const sessionNow = session || deps.currentSession();
         const lastAssistant = sessionNow ? deps.lastAssistantIndex(sessionNow) : -1;
         // assistant 操作行（含「由 AI 生成」徽标）只画在每一轮收尾的 assistant 消息上
@@ -207,6 +207,11 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
     // 所以菜单行的动作必须在 menu 自己的 click 监听里直接分发，不能依赖 handleClick。
     function openMoreMenu(button: any, wrap: any, session: SessionLike, index: number, message: MessageLike, sessionOverride?: SessionLike | null): void {
         closeMoreMenu();
+        // 只接受选中气泡内的文本。菜单获得焦点后，原 selection 可能已经收起。
+        const selection = wrap?.ownerDocument?.getSelection?.();
+        const bubble = wrap?.querySelector?.('.ai-bubble');
+        const passage = selection && bubble && !selection.isCollapsed && bubble.contains(selection.anchorNode) &&
+            bubble.contains(selection.focusNode) ? selection.toString().trim().slice(0, 2000) : '';
         const menu = document.createElement('div');
         menu.className = 'ai-msg-more-menu';
         const icons: Record<string, string> = {
@@ -222,10 +227,10 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
             && index < session.messages.length - 1;
         const items: Array<{act: string; label: string; icon: string; disabled?: boolean}> = [
             {act: 'rewind', label: '回退到此轮（丢弃之后的消息）', icon: 'rewind', disabled: !canRewind},
-            {act: 'sidechat', label: '新建支线对话（带这条引用追问）', icon: 'sidechat', disabled: !!sessionBusy},
+            {act: 'sidechat', label: passage ? '在支线追问所选文字' : '新建支线对话（带这条引用追问）', icon: 'sidechat', disabled: !!sessionBusy},
         ];
         if (session && session.sideOf) {
-            items.push({act: 'bringback', label: '把这条结论带回主对话', icon: 'bringback', disabled: !!sessionBusy});
+            items.push({act: 'bringback', label: '追加到主对话草稿（不发送）', icon: 'bringback', disabled: !!sessionBusy});
         }
         items.push({act: 'deliver', label: '投递到会话…', icon: 'deliver'});
         if (deps.settings().aiShowUsage !== false && deps.turnUsageTotal(message) > 0) {
@@ -274,7 +279,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
                 deps.usage.showPop(row, message);
                 return;
             }
-            dispatchAction(action, sessionOverride || null, session, index, message, row);
+            dispatchAction(action, sessionOverride || null, session, index, message, row, passage);
         });
         // 把 wrap / index / session / message 暂存到 menu 上，handleClick 取用时不再回溯 DOM。
         (menu as any)._aiMoreCtx = {wrap, index, session, message};
@@ -355,7 +360,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
     // 主按钮与「更多」菜单行共用的动作分发（copy/edit/regenerate/retry/rewind/branch/sidechat/bringback/deliver）。
     // 用量与「更多」在 handleClick 里提前 return，不进这里。
     // sessionOverride：标签页路径传非空（edit 跳过、regenerate/retry 落到该会话），面板路径传 null。
-    function dispatchAction(action: string, sessionOverride: SessionLike | null, session: SessionLike, index: number, message: MessageLike, button: unknown): void {
+    function dispatchAction(action: string, sessionOverride: SessionLike | null, session: SessionLike, index: number, message: MessageLike, button: unknown, passage = ''): void {
         if (action === 'copy') deps.actions.copy(message);
         // 编辑：面板里就地编辑这条消息；标签页路径由 sideChatClick 返回预填文本，这里跳过
         else if (action === 'edit') {
@@ -364,7 +369,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         else if (action === 'retry') deps.actions.retry(sessionOverride);
         else if (action === 'rewind') deps.actions.rewind(session, index);
         else if (action === 'branch') deps.actions.branch(session, index);
-        else if (action === 'sidechat') deps.actions.openSideChat({session, quote: message.content});
+        else if (action === 'sidechat') deps.actions.openSideChat({session, index, quote: passage || message.content});
         else if (action === 'bringback') deps.actions.bringBack(session, message.content);
         else if (action === 'deliver') deps.actions.deliver(session, message, button);
     }

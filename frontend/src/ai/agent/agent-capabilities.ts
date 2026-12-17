@@ -151,7 +151,7 @@ export function composeAgentCapabilities(options: { preset: Record<string, any>;
 
     // —— 工具名校验（§4.2：未知名派单失败，对齐 DSH tools.restrict 的 unknown-name 拒绝）——
     const declaredTools = Array.isArray(preset.tools) ? preset.tools.map(textOf).filter(Boolean) : [];
-    const unknown = declaredTools.filter((name: any) => !known.has(name));
+    const unknown = declaredTools.filter((name) => !known.has(name));
     if (unknown.length) {
         throw new Error('preset「' + textOf(preset.id) + '」声明了未知工具：' + unknown.join('、') + '（工具名必须在宿主工具表里）');
     }
@@ -162,7 +162,7 @@ export function composeAgentCapabilities(options: { preset: Record<string, any>;
         ? opt.projectableTools
         : (Array.isArray(opt.projectableTools) ? new Set(opt.projectableTools) : null);
     if (projectable) {
-        const outside = declaredTools.filter((name: any) => !projectable.has(name));
+        const outside = declaredTools.filter((name) => !projectable.has(name));
         if (outside.length) {
             throw new Error('preset「' + textOf(preset.id) + '」声明了子代理工具面之外的工具：' + outside.join('、')
                 + '（这些工具不会下发给子代理；请改用受支持的只读 / 命令 / 写工具）');
@@ -202,7 +202,7 @@ export function composeAgentCapabilities(options: { preset: Record<string, any>;
 
     // —— 工具面（§10.3 同取交；嵌套派单时父快照 allow 是上限）——
     const face = Array.isArray(opt.parentToolFace) ? new Set(opt.parentToolFace) : null;
-    const allow = declaredTools.filter((name: any) => !face || face.has(name));
+    const allow = declaredTools.filter((name) => !face || face.has(name));
 
     // —— 隔离 worktree（§7 / §10.1 语义纯化）：只表达隔离方式——**替换语义**（§11.1「worktree 子代理仍只能写隔离前缀」）：
     // writableRoots 一律收敛为前缀本身——preset 自身声明的根与 host.default 的默认工作区根都不带入（否则 host.default + auto
@@ -244,7 +244,7 @@ export function composeAgentCapabilities(options: { preset: Record<string, any>;
     // 父快照的层级收窄要跨层累积（§3「快照只收窄不放宽」）：只取 min(全局, preset 自己)
     // 的话，祖先 preset 的限制在第二跳就失效（B 插到 C 的判定只看 B 的快照）。
     const parentMax = Math.max(0, Math.round(Number(opt.parentCapsMaxDepth)) || 0);
-    const caps = [globalMax, presetMax, parentMax].filter((n: any) => n > 0);
+    const caps = [globalMax, presetMax, parentMax].filter((n) => n > 0);
     // 快照只收窄不放宽：与全局设置 / preset 声明 / 父快照三者取 min；全 0 = 不设限。
     const maxDepth = caps.length ? Math.min(...caps) : 0;
     const interDecl = preset.interaction && typeof preset.interaction === 'object' ? preset.interaction : {};

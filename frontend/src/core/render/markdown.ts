@@ -519,7 +519,7 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
             return '<pre><code class="hljs' + langClass + '"' + pending + '>' + highlighted + '</code></pre>\n';
         }
         const lineCount = Math.max(1, code.split('\n').length);
-        const numbers = Array.from({length: lineCount}, (_: any, i: any) => String(i + 1)).join('\n');
+        const numbers = Array.from({length: lineCount}, (_: any, i) => String(i + 1)).join('\n');
         return '<div class="md-code-frame">' +
             '<pre class="md-code-gutter" aria-hidden="true">' + numbers + '</pre>' +
             '<pre class="md-code-pre"><code class="hljs' + langClass + '"' + pending + '>' + highlighted + '</code></pre>' +
@@ -553,7 +553,7 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
         return self.renderToken(tokens, idx, options);
     };
     const defaultLinkOpen = markdownRenderer.renderer.rules.link_open ||
-        ((tokens: any, idx: any, options: any, env: any, self: any) => self.renderToken(tokens, idx, options));
+        ((tokens, idx, options, env, self) => self.renderToken(tokens, idx, options));
     markdownRenderer.renderer.rules.link_open = (tokens: any, idx: any, options: any, env: any, self: any) => {
         const token = tokens[idx];
         const href = token.attrGet('href') || '';
@@ -569,8 +569,8 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
     // base64 后存进 data-md-table 供点击复制（明文含换行会被 DOMPurify 整丢，见文件头）。
     // 不开开关时走默认 renderToken，输出字节不变——阅读模式 / 预览 / 内置文档不受影响。
     const defaultTableOpen = markdownRenderer.renderer.rules.table_open ||
-        ((tokens: any, idx: any, options: any, env: any, self: any) => self.renderToken(tokens, idx, options));
-    markdownRenderer.renderer.rules.table_open = (tokens: any, idx: any, options: any, env: any, self: any) => {
+        ((tokens, idx, options, env, self) => self.renderToken(tokens, idx, options));
+    markdownRenderer.renderer.rules.table_open = (tokens, idx, options, env, self) => {
         const token = tokens[idx];
         if (env && env.aiTableCopy && token.map && typeof env.src === 'string') {
             const src = tableSourceSlice(env.src, token.map[0], token.map[1]);

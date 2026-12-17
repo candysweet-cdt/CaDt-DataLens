@@ -746,6 +746,7 @@ export function buildSessionMeta(session: any) {
         readRoots: Array.isArray(session && session.readRoots) ? session.readRoots : [],
         // 支线对话：指向母会话 id（普通会话为空）。sideOf 不嵌套——创建时已扁平化到一层。
         sideOf: textOf(session && session.sideOf),
+        ...(session?.sideOf && session.sideChatMode === 'ask' ? {sideChatMode: 'ask'} : {}),
         // 编排归属：只落稳定元数据（票据在 session._orchestrationToken，不序列化）。
         orchestration: normalizeSessionOrchestration(session && session.orchestration),
         // OpenCode 稳定会话标识：随 meta 持久化，重启后沿用同一 ID（否则每次读盘都会重新生成）。

@@ -232,7 +232,7 @@ export function ansiSegments(text: any) {
         push(text.slice(last, m.index));
         last = m.index + m[0].length;
         if (m[1] === undefined) continue; // 非 SGR（移动光标、清屏等）直接丢掉
-        const codes = m[1] === '' ? [0] : m[1].split(';').map((n: any) => Number(n) || 0);
+        const codes = m[1] === '' ? [0] : m[1].split(';').map((n) => Number(n) || 0);
         for (const code of codes) {
             if (code === 0) {
                 fg = '';
@@ -828,7 +828,7 @@ export function createRunController(deps: RunControllerDeps) {
     }
 
     function startStep(session: any, id: any, step: any, remainMs: any): Promise<{ code: number; durationMs?: number; reason?: string } | null> {
-        return new Promise((resolve: any) => {
+        return new Promise((resolve) => {
             exitWaiters.set(id, (data: any) => resolve({
                 code: data.code | 0,
                 durationMs: data.durationMs | 0,

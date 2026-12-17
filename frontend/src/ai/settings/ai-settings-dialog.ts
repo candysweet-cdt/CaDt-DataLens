@@ -450,7 +450,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const TOOL_PARALLEL_LABELS: Record<ToolParallelTier, string> = {
         'lite-read': '轻量本地读', scan: '重扫描', web: '网络只读', write: '路径写', spawn: '后台派单',
     };
-    const toolParallelMounts: Record<ToolParallelTier, any> = {
+    const toolParallelMounts: Record<ToolParallelTier, HTMLElement | null> = {
         'lite-read': opt.parallelLiteRead,
         scan: opt.parallelScan,
         web: opt.parallelWeb,
@@ -464,7 +464,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             const mount = toolParallelMounts[tier];
             if (!mount) continue;
             const field = TOOL_PARALLEL_LIMIT_CONFIG_KEYS[tier];
-            const cfg = getConfig() as unknown as Record<string, unknown>;
+            const cfg = getConfig();
             const ctl = createNumber({
                 id: TOOL_PARALLEL_INPUT_IDS[tier],
                 value: clampToolParallelLimit(cfg[field], tier),
@@ -476,7 +476,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             ctl.control.addEventListener('change', () => {
                 const next = clampToolParallelLimit(ctl.control.value, tier);
                 ctl.setValue(next);
-                (getConfig() as unknown as Record<string, unknown>)[field] = next;
+                getConfig()[field] = next;
                 saveAIConfig();
                 setSettingsStatus('工具并行上限 · ' + TOOL_PARALLEL_LABELS[tier] + '：' + next, 'ok');
             });
@@ -486,7 +486,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     }
     function refreshToolParallelLimits(): void {
         ensureToolParallelControls();
-        const cfg = getConfig() as unknown as Record<string, unknown>;
+        const cfg = getConfig();
         for (const tier of TOOL_PARALLEL_TIERS) {
             const ctl = toolParallelControls[tier];
             if (!ctl) continue;
@@ -525,7 +525,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     // 避免 HTML 里的静态列表与映射表漂移；映射后的非法档位也在这里被归一显示。
     function syncReasoningOptions(profile: any, entry: any) {
         if (!opt.reasoning) return;
-        const info = reasoningLevelInfo(profile, entry);
+        const info = reasoningLevelInfo(profile, entry, entry ? modelCatalog.match(entry.model) : null);
         // 未设置 / 空串 = 自动；只有用户主动选档位才存对应 id（选「自动 / 不设」存 'auto'）。
         const items = info.options.map(([value, label]: any) => [value, label]);
         const sig = items.map(([value, label]: any) => value + '\u0000' + label).join('\u0001');
@@ -619,7 +619,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             if (index > 0) node.appendChild(document.createTextNode('\n\n'));
             if (block && Array.isArray(block.agents) && block.agents.length) {
                 const lines = String(block.text || '').split('\n');
-                lines.forEach((line: any, lineIndex: number) => {
+                lines.forEach((line, lineIndex: number) => {
                     if (lineIndex > 0) node.appendChild(document.createTextNode('\n'));
                     const file = block.agents.find((f: any) => line.includes(f.path) || line.includes(f.file));
                     const label = line.replace(/^·\s*/, '');
@@ -628,7 +628,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                         link.href = '#';
                         link.className = 'inject-preview-file';
                         link.textContent = label;
-                        link.addEventListener('click', (ev: any) => {
+                        link.addEventListener('click', (ev) => {
                             ev.preventDefault();
                             openPath(file.path);
                         });
@@ -727,16 +727,17 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             return;
         }
         const label = hit.label || hit.id;
+        const preview = hit.preview === true ? '（预发布，按同族型号预置）' : '';
         const summary = [
             hit.contextWindow ? '上下文 ' + formatTokenAmount(hit.contextWindow) : '',
             hit.outputWindow ? '输出 ' + formatTokenAmount(hit.outputWindow) : '',
         ].filter(Boolean).join(' · ');
         const suffix = summary ? '（' + summary + '）' : '';
         if (canAutoFill(entry)) {
-            if (opt.catalogText) opt.catalogText.textContent = '窗口与能力按配置表填充：' + label + suffix;
+            if (opt.catalogText) opt.catalogText.textContent = '窗口与能力按配置表填充：' + label + preview + suffix;
             if (opt.catalogFill) opt.catalogFill.classList.add('hidden');
         } else {
-            if (opt.catalogText) opt.catalogText.textContent = '窗口或能力已手动调整，配置表有 ' + label + suffix;
+            if (opt.catalogText) opt.catalogText.textContent = '窗口或能力已手动调整，配置表有 ' + label + preview + suffix;
             if (opt.catalogFill) opt.catalogFill.classList.remove('hidden');
         }
         opt.catalogNote.classList.remove('hidden');
@@ -865,14 +866,12 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     // 多选弹层（core/controls/multi-select）。同一份条目也填「辅助任务模型」下拉。
     // refreshChatSettings 打开设置时就会跑，用签名比对避免重建下拉打断交互。
     function renderSubAgentModelOptions() {
-        // 契约里 profiles 是 unknown[]（normalizeProfile 返回 any，元素形状待收紧），
-        // 本模块把它当账号表用，故就地断言到本域声明的读写面；真源仍是 normalizeProfile。
         const cfg = getConfig();
         const groups = cfg.profileGroups;
-        const profiles = (cfg.profiles || []) as AISettingsProfile[];
+        const profiles = cfg.profiles || [];
         // 模型归分组：签名与选项都按「账号的实际模型清单」走（组内成员看分组清单）
-        const signature = profiles.map((account: any) =>
-            account.id + ':' + accountModelsOf(account, groups).map((entry: any) =>
+        const signature = profiles.map((account) =>
+            account.id + ':' + accountModelsOf(account, groups).map((entry) =>
                 entry.id + ':' + (modelRefLabel(account, entry) || '')).join(',')).join('|');
         const fill = (select: any, followLabel: any) => {
             if (!select) return;
@@ -912,8 +911,8 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 });
                 opt.subAgentChoices.appendChild(subAgentChoicesControl.element);
             }
-            const items = profiles.flatMap((account: any) =>
-                accountModelsOf(account, groups).map((entry: any) => ({
+            const items = profiles.flatMap((account) =>
+                accountModelsOf(account, groups).map((entry) => ({
                     value: account.id + '|' + entry.id,
                     label: (entry && entry.model ? String(entry.model).trim() : '')
                         || modelRefLabel(account, entry) || (account.id + '|' + entry.id),
@@ -1053,11 +1052,10 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         });
     }
 
-    function updateProfileField(field: keyof AISettingsProfile, value: any) {
+    function updateProfileField<K extends keyof AISettingsProfile>(field: K, value: AISettingsProfile[K]) {
         const profile = activeProfile();
         if (!profile) return;
-        // 键由调用点以字面量传入（keyof 收口拼写错误）；联合键的写入类型是 never，故断言一次。
-        (profile as unknown as Record<string, unknown>)[field] = value;
+        profile[field] = value;
         saveAIConfig();
         if (field === 'name' || field === 'provider') ctx.ui.renderProfileSelect();
         if (field === 'provider') refreshThinkingVisibility();
@@ -1092,7 +1090,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 refreshSettingsPane();
             }
         });
-        for (const [node, field] of [[opt.baseURL, 'baseURL'], [opt.apiKey, 'apiKey']]) {
+        for (const [node, field] of [[opt.baseURL, 'baseURL'], [opt.apiKey, 'apiKey']] as const) {
             if (!node) continue;
             node.addEventListener('input', () => updateProfileField(field, String(node.value || '').trim()));
         }
@@ -1519,12 +1517,10 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             }
             apply();
         });
-        const bindNotifyToggle = (node: any, key: keyof AIAppConfig, label: any) => {
+        const bindNotifyToggle = (node: HTMLInputElement | null, key: Extract<keyof AIAppConfig, `notify${string}`>, label: string) => {
             if (!node) return;
             node.addEventListener('change', () => {
-                // 键名由 7 个调用点以字面量传入（keyof 收口拼写错误）；写入处仍需一次索引断言
-                // ——联合键的写入类型 TS 推不出来。
-                (getConfig() as unknown as Record<string, unknown>)[key] = !!node.checked;
+                getConfig()[key] = !!node.checked;
                 saveAIConfig();
                 setSettingsStatus(label + (node.checked ? '：已开启' : '：已关闭'), 'ok');
             });
@@ -1685,7 +1681,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             saveAIConfig();
             const sep = wanted.indexOf('|');
             const selected = sep >= 0
-                ? getConfig().profiles.find((profile: any) => profile.id === wanted.slice(0, sep))
+                ? getConfig().profiles.find((profile) => profile.id === wanted.slice(0, sep))
                 : null;
             const entry = selected ? modelEntryOf(selected, wanted.slice(sep + 1)) : null;
             const label = selected && entry ? (modelRefLabel(selected, entry) || wanted) : '当前模型';
@@ -1859,7 +1855,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.headers) opt.headers.addEventListener('change', () => {
             const profile = activeProfile();
             if (!profile) return;
-            const lines = String(opt.headers.value || '').split(/\r?\n/).map((line: any) => line.trim()).filter(Boolean);
+            const lines = String(opt.headers.value || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
             if (lines.length > 8) {
                 setSettingsStatus('自定义请求头最多 8 条', 'error');
                 refreshSettingsPane();
@@ -1941,7 +1937,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 return;
             }
             askConfirm('删除模板「' + selected.name + '」？', () => {
-                getConfig().prompts = getConfig().prompts.filter((prompt: any) => prompt.id !== selected.id);
+                getConfig().prompts = getConfig().prompts.filter((prompt) => prompt.id !== selected.id);
                 if (getConfig().activePromptId === selected.id) {
                     getConfig().activePromptId = getConfig().prompts[0] ? getConfig().prompts[0].id : '';
                 }
@@ -2020,7 +2016,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         refreshSettingsPane,
         renderModelList: () => modelMod.renderModelList(),
         onUsageQuotaUpdated: ctx.onUsageQuotaUpdated,
-        testUsageConfig: (profile: any, draft: any) => ctx.usageQuota().testConfig(profile, draft),
+        testUsageConfig: (profile, draft) => ctx.usageQuota().testConfig(profile, draft),
         // OAuth 额度模板的登录/状态/登出绑定（通用引擎，provider 参数化）
         oauth: {
             login: (id: unknown, accountId: unknown, user: string, pass: string) => backend.AIOAuthQuotaLogin(String(id), String(accountId), user, pass) as Promise<{ok?: boolean; username?: string; error?: string}>,

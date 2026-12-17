@@ -62,7 +62,7 @@ interface PrivateStep {
 }
 interface ConfigLike {
     agents?: MemberAgent[];
-    profiles?: unknown;
+    profiles?: import('../core/ai-config-model.ts').RefAccount[];
 }
 interface MemberSpec {
     groupId?: string;
@@ -204,7 +204,7 @@ export function createAIGroupMemberView(deps: MemberViewDeps) {
         return agents.find((item) => item && item.id === view.agentId) || null;
     }
 
-    function profilesOf(): unknown {
+    function profilesOf(): import('../core/ai-config-model.ts').RefAccount[] {
         const config = getAIConfig();
         return (config && Array.isArray(config.profiles)) ? config.profiles : [];
     }

@@ -12,6 +12,8 @@ import {
     reasoningLevelsForModel, reasoningLevelTone, resolveReasoningLevel,
 } from '../../core/reasoning/levels.ts';
 
+import type {AIAppProfile, AIAppModelEntry} from './ai-contract-types.ts';
+
 export const CONTEXT_WINDOW_MIN = 2048;
 export const CONTEXT_WINDOW_MAX = 8388608; // 8M tokens
 export const OUTPUT_WINDOW_MIN = 1;
@@ -31,7 +33,7 @@ export const MODALITY_KEYS = ['text', 'image', 'video', 'audio'];
 export const MODALITY_LABELS = {text: '文本', image: '图像', video: '视频', audio: '音频'};
 
 // ===== 数值与 token 格式化 =====
-export function clampNumber(value: any, min: any, max: any, fallback: any) {
+export function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
     const n = Math.round(Number(value));
     if (!Number.isFinite(n)) return fallback;
     return Math.min(max, Math.max(min, n));
@@ -39,7 +41,7 @@ export function clampNumber(value: any, min: any, max: any, fallback: any) {
 
 // 窗口类输入支持 K / M 单位：'256K' → 262144、'1M' → 1048576、'131K' → 134144、
 // '1.5M' → 1572864、'4096' → 4096；非法输入（负数 / 非数字 / 空串）返回 null。
-export function parseTokenAmount(raw: any) {
+export function parseTokenAmount(raw: unknown) {
     if (typeof raw === 'number') {
         if (!Number.isFinite(raw) || raw <= 0) return null;
         return Math.round(raw);
@@ -61,7 +63,7 @@ export function parseTokenAmount(raw: any) {
 // ② 非 1024 整数倍（厂商常见十进制值，如 1000000、960000）按十进制显示：
 //    1000000 → 1M、960000 → 960K，避免出现 0.96M 或裸 1000000。
 // 这样「填 1M 还是填 1000000」回显都是 1M，小于 1M 的一律是 xxxK。
-function decimalCompact(n: any) {
+function decimalCompact(n: number) {
     if (n >= 1000000) {
         const m = n / 1000000;
         return (Number.isInteger(m) ? m : Number(m.toFixed(2))) + 'M';
@@ -70,7 +72,7 @@ function decimalCompact(n: any) {
     return (Number.isInteger(k) ? k : Number(k.toFixed(1))) + 'K';
 }
 
-export function formatTokenAmount(value: any) {
+export function formatTokenAmount(value: number | string | null | undefined) {
     const n = Math.round(Number(value));
     if (!Number.isFinite(n) || n <= 0) return '';
     if (n >= 1048576 && n % 1048576 === 0) return (n / 1048576) + 'M';
@@ -80,7 +82,7 @@ export function formatTokenAmount(value: any) {
 }
 
 // 窗口字段归一：先按 K/M 解析，再 clamp；解析失败退回数字 clamp（含回退值）。
-export function windowValue(value: any, min: any, max: any, fallback: any) {
+export function windowValue(value: unknown, min: number, max: number, fallback: number): number {
     const parsed = parseTokenAmount(value);
     if (parsed != null) return clampNumber(parsed, min, max, fallback);
     return clampNumber(value, min, max, fallback);
@@ -90,7 +92,7 @@ export function windowValue(value: any, min: any, max: any, fallback: any) {
 // 服务端参数校验给出 max_tokens 上界时，把模型条目的输出窗口收敛到该上界。
 // 只降不升（服务端上限比用户已设值还宽松时不动），返回是否改动。
 // 供 AI 面板在 Go 侧自动降档重试成功后回写配置，避免下一轮继续踩同一个 400。
-export function applyOutputWindowLimit(entry: any, limit: any) {
+export function applyOutputWindowLimit(entry: {outputWindow?: number; thinkingBudget?: number} | null | undefined, limit: number | string) {
     const raw = Math.round(Number(limit));
     if (!entry || typeof entry !== 'object' || !Number.isFinite(raw) || raw <= 0) return false;
     const cap = clampNumber(raw, OUTPUT_WINDOW_MIN, OUTPUT_WINDOW_MAX, 0);
@@ -105,14 +107,14 @@ export function applyOutputWindowLimit(entry: any, limit: any) {
 
 // 会话上下文上限归一：支持数字与 K/M 字符串（读回旧 meta 时的容错）；
 // 非法 / ≤0 一律归 0（不设限），合法值 clamp 进窗口量级。
-export function normalizeCtxLimit(raw: any) {
+export function normalizeCtxLimit(raw: unknown) {
     const parsed = parseTokenAmount(raw);
     return parsed != null ? Math.min(CONTEXT_WINDOW_MAX, parsed) : 0;
 }
 
 // 生效上下文窗口：会话上限只在低于模型窗口时收窄，永不放大；
 // 基线异常（≤0 / 非数字）时只信任上限（可能为 0，调用方自行兜底）。
-export function effectiveContextWindow(baseWindow: any, ctxLimit: any) {
+export function effectiveContextWindow(baseWindow: number | string | undefined, ctxLimit: number | string | null | undefined) {
     const limit = normalizeCtxLimit(ctxLimit);
     const base = Math.round(Number(baseWindow));
     if (!Number.isFinite(base) || base <= 0) return limit;
@@ -120,21 +122,21 @@ export function effectiveContextWindow(baseWindow: any, ctxLimit: any) {
 }
 
 // 该模型窗口下可选择的档位（严格小于模型窗口的固定档）；空数组 = 隐藏整个设置。
-export function ctxLimitTiersFor(baseWindow: any) {
+export function ctxLimitTiersFor(baseWindow: number | string | undefined) {
     const base = Math.max(0, Math.round(Number(baseWindow)) || 0);
-    return CTX_LIMIT_TIERS.filter((tier: any) => tier < base);
+    return CTX_LIMIT_TIERS.filter((tier) => tier < base);
 }
 
 // ===== 模态与模型条目 =====
-export function defaultModalities(): Record<string, any> {
+export function defaultModalities(): Record<string, boolean> {
     // 默认只勾文本 + 图像：大多数模型不支持视频输入，视频是按条目手动勾的能力位
     // （勾了才允许附加视频 / 调 read_video；「获取列表」添加时由配置表对已知视频模型自动勾上）。
     return {text: true, image: true, video: false, audio: false};
 }
 
-export function normalizeModalities(raw: any) {
+export function normalizeModalities(raw: unknown) {
     const out = defaultModalities();
-    if (raw && typeof raw === 'object') {
+    if (isConfigObject(raw)) {
         for (const key of MODALITY_KEYS) {
             if (raw[key] === true || raw[key] === false) out[key] = raw[key];
         }
@@ -148,14 +150,18 @@ export function normalizeModalities(raw: any) {
 // 放行交由服务商判定（与 read_image / read_video 执行守卫的历史口径一致）。
 // 注意 defaultModalities() 默认 video:false，配置加载后条目通常带该字段，因此绝大多数
 // 模型返回 false——这正是「不支持视频的模型连 read_video 都不该看到」的意图。
-export function modelVideoInputEnabled(profile: any, entry: any) {
+export function modelVideoInputEnabled(profile: {provider?: string} | null | undefined, entry: {modalities?: {video?: boolean}} | null | undefined) {
     if (profile && profile.provider && profile.provider !== 'openai') return false;
     if (entry && entry.modalities && entry.modalities.video === false) return false;
     return true;
 }
 
-export function normalizeModelEntry(raw: any, idGen: any) {
-    const source = raw && typeof raw === 'object' ? raw : {};
+export function isConfigObject(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === 'object';
+}
+
+export function normalizeModelEntry(raw: unknown, idGen?: (() => string) | null) {
+    const source = isConfigObject(raw) ? raw : {};
     // 推理模式（default / openai / custom）决定档位解释与请求映射；旧条目无此字段 = default。
     const reasoningMode = normalizeReasoningMode(source.reasoningMode);
     const reasoningCustom = typeof source.reasoningCustom === 'string' ? source.reasoningCustom.slice(0, 65536) : '';
@@ -189,10 +195,16 @@ export function normalizeModelEntry(raw: any, idGen: any) {
 // 散账号看自己的。groups 缺省 / 组不存在时退回账号自己的清单——调用方拿不到分组表时
 // 行为与旧版一致。这是叶子层唯一实现，ai/config/ai-account-groups 的 effectiveModelsOf
 // 只是「从 config 取 groups」的薄包装。
-export function accountModelsOf(account: any, groups?: any) {
+export type AIModelEntry = ReturnType<typeof normalizeModelEntry>;
+
+type ModelChoice = {id: string; model?: string; contextWindow?: number; outputWindow?: number; thinking?: boolean; reasoningEffort?: string};
+type ModelList<T extends ModelChoice> = {models?: T[]} | null | undefined;
+export type ModelGroup<T extends ModelChoice> = {id: string; models?: T[]};
+
+export function accountModelsOf<T extends ModelChoice>(account: (ModelList<T> & {groupId?: string}) | null | undefined, groups?: readonly ModelGroup<T>[] | null): T[] {
     const gid = String((account && account.groupId) || '');
     if (gid && Array.isArray(groups)) {
-        const group = groups.find((item: any) => item && String(item.id || '') === gid);
+        const group: ModelGroup<T> | undefined = groups.find((item: ModelGroup<T>) => item && String(item.id || '') === gid);
         if (group && Array.isArray(group.models)) return group.models;
     }
     return account && Array.isArray(account.models) ? account.models : [];
@@ -201,23 +213,23 @@ export function accountModelsOf(account: any, groups?: any) {
 // 取账号的激活模型条目：按 activeModelId 精确匹配，缺省退回首条目；无条目返回 null。
 // 注意这是「取一个可用条目」的语义——找不到会静默回落首条，**不要**用它做 id 有效性校验，
 // 否则 `if (!modelEntryOf(...))` 恒为假，兜底分支永远不执行。校验请用 findModelEntry。
-export function modelEntryOf(account: any, activeModelId: any) {
+export function modelEntryOf<T extends ModelChoice>(account: ModelList<T>, activeModelId?: string | null): T | null {
     const models = account && Array.isArray(account.models) ? account.models : [];
     if (!models.length) return null;
     const id = String(activeModelId || '');
-    return models.find((entry: any) => entry && entry.id === id) || models[0];
+    return models.find((entry) => entry && entry.id === id) || models[0];
 }
 
 // 严格按 id 精确匹配条目；找不到返回 null，绝不回落。用于校验一个 id 是否真的存在。
-export function findModelEntry(account: any, id: any) {
+export function findModelEntry<T extends ModelChoice>(account: ModelList<T>, id?: string | null): T | null {
     const models = account && Array.isArray(account.models) ? account.models : [];
     const key = String(id || '');
-    return key ? (models.find((entry: any) => entry && entry.id === key) || null) : null;
+    return key ? (models.find((entry) => entry && entry.id === key) || null) : null;
 }
 
 // 解析出「保证落在该账号下」的模型 id：preferred 精确命中优先，其次 fallback，最后首条目；
 // 无条目返回 ''。配置归一化 / 导入 / 编辑器关停等兜底统一走它，避免把失效 id 写回配置。
-export function resolveModelId(account: any, preferred: any, fallback: any) {
+export function resolveModelId<T extends ModelChoice>(account: ModelList<T>, preferred?: string | null, fallback?: string | null): string {
     const models = account && Array.isArray(account.models) ? account.models : [];
     if (!models.length) return '';
     return (findModelEntry(account, preferred) || findModelEntry(account, fallback) || models[0]).id;
@@ -225,14 +237,17 @@ export function resolveModelId(account: any, preferred: any, fallback: any) {
 
 // 确保 account.models 为归一化的非空数组；旧版单模型 profile 迁移为首条目，
 // 并把旧字段同步为激活条目（缺省首条目）的镜像。
-export function migrateAccountModels(account: any, activeModelId: any, idGen: any) {
+type LegacyModelAccount = Partial<Pick<AIModelEntry, 'model' | 'contextWindow' | 'thinking' | 'thinkingBudget' | 'reasoningEffort' | 'reasoningCustom'>> & {
+    id?: string; maxTokens?: number; reasoningMode?: string; models?: unknown[];
+};
+export function migrateAccountModels(account: LegacyModelAccount | null | undefined, activeModelId?: string | null, idGen?: (() => string) | null): AIModelEntry[] {
     if (!account || typeof account !== 'object') return [];
-    const seen = new Set();
+    const seen = new Set<string>();
     let models = Array.isArray(account.models)
         ? account.models
-            .filter((raw: any) => raw && typeof raw === 'object')
-            .map((raw: any) => normalizeModelEntry(raw, idGen))
-            .filter((entry: any) => {
+            .filter((raw) => raw && typeof raw === 'object')
+            .map((raw) => normalizeModelEntry(raw, idGen))
+            .filter((entry) => {
                 if (seen.has(entry.id)) return false;
                 seen.add(entry.id);
                 return true;
@@ -252,7 +267,7 @@ export function migrateAccountModels(account: any, activeModelId: any, idGen: an
         }, idGen)];
     }
     account.models = models;
-    const mirror = modelEntryOf(account, activeModelId) || models[0];
+    const mirror = modelEntryOf({models}, activeModelId) || models[0];
     account.model = mirror.model;
     account.maxTokens = mirror.outputWindow;
     account.contextWindow = mirror.contextWindow;
@@ -270,12 +285,15 @@ export function migrateAccountModels(account: any, activeModelId: any, idGen: an
 // 档位向下归一到最近一档），Anthropic 按 thinking/thinkingBudget 反推档位
 // （沿用旧边界：≤2048 低、≤10000 中、其余高）。档位表与映射在 core/reasoning-levels.ts；
 // tone 驱动 ai.css 的 --ai-lv-* 分色徽标（auto=灰）。
-export function reasoningLevelInfo(account: any, entry: any) {
+// 模型配置表命中（可选）：命中且带 reasoningLevels 时按表里的档位；缺省走模型族默认。
+export type ReasoningCatalogHit = {reasoningLevels?: readonly string[]} | null | undefined;
+
+export function reasoningLevelInfo(account: {provider?: string} | null | undefined, entry: {model?: string; reasoningMode?: string; reasoningEffort?: string; reasoningCustom?: string; thinking?: boolean; thinkingBudget?: number} | null | undefined, catalogHit?: ReasoningCatalogHit) {
     const anthropic = !!(account && account.provider === 'anthropic');
     const model = entry && entry.model;
     if (anthropic) {
         const options = [['off', '关'], ['low', '低'], ['medium', '中'], ['high', '高']];
-        let value;
+        let value: 'off' | 'low' | 'medium' | 'high';
         if (!entry || entry.thinking !== true) {
             value = 'off';
         } else {
@@ -317,9 +335,10 @@ export function reasoningLevelInfo(account: any, entry: any) {
         }
         return {value, label, options, tone};
     }
-    const options = [['auto', '自动'], ...reasoningLevelsForModel(model).map((id) => [id, reasoningLevelLabel(id)])];
+    const catalogLevels = catalogHit ? catalogHit.reasoningLevels : undefined;
+    const options = [['auto', '自动'], ...reasoningLevelsForModel(model, catalogLevels).map((id) => [id, reasoningLevelLabel(id)])];
     // 未设置 / 空串 / 非法值都按「自动」：不发送推理参数，由服务商自己决定。
-    const resolved = explicitAuto ? '' : resolveReasoningLevel(rawEffort, model);
+    const resolved = explicitAuto ? '' : resolveReasoningLevel(rawEffort, model, catalogLevels);
     const value = resolved || 'auto';
     const label = value === 'auto' ? '自动' : reasoningLevelLabel(value);
     return {value, label, options, tone: reasoningLevelTone(value)};
@@ -327,8 +346,8 @@ export function reasoningLevelInfo(account: any, entry: any) {
 
 // 组装发请求用的 AIConfig：连接类字段取账号，模型类字段取条目。
 // idleTimeoutSec 为全局「响应空闲超时」（秒），缺省 300；Go 侧会再钳到 [30, 3600]。
-export function configForModel(account: any, entry: any, idleTimeoutSec?: any) {
-    const provider = ['anthropic', 'responses'].includes(account && account.provider) ? account.provider : 'openai';
+export function configForModel(account: Partial<AIAppProfile> | null | undefined, entry: Partial<AIAppModelEntry> | null | undefined, idleTimeoutSec?: number | string, catalogHit?: ReasoningCatalogHit) {
+    const provider = account?.provider === 'anthropic' || account?.provider === 'responses' ? account.provider : 'openai';
     // 推理映射：default 走模型族内置映射；openai 预设直接用原生档位值；custom 取选中档位的 body。
     let reasoningEffort = '';
     let reasoningBody: Record<string, unknown> = {};
@@ -350,7 +369,7 @@ export function configForModel(account: any, entry: any, idleTimeoutSec?: any) {
             reasoningEffort = '';
         } else {
             // 未设置 / 空串 = 自动，不发 reasoning_effort。
-            reasoningEffort = reasoningEffortWireFor(rawEffort, entry.model);
+            reasoningEffort = reasoningEffortWireFor(rawEffort, entry.model, catalogHit ? catalogHit.reasoningLevels : undefined);
         }
     }
     return {
@@ -407,10 +426,10 @@ export function newOpencodeSessionId() {
 // 把 x-opencode-session 头合进 cfg.extraHeaders：用户在账号里手填过该头时保留用户的值，
 // 否则用会话的稳定 ID。session 为空（个别一次性任务拿不到会话身份）时不注入，不影响其他服务商。
 // 返回新的 cfg（浅拷贝），不改动入参。
-export function withOpencodeSessionHeader(cfg: any, session: any) {
+export function withOpencodeSessionHeader<T extends {extraHeaders?: Record<string, unknown>}>(cfg: T, session: {id?: string; opencodeSessionId?: string} | null | undefined) {
     if (!cfg || !session) return cfg;
     const userHeaders = cfg.extraHeaders && typeof cfg.extraHeaders === 'object' ? cfg.extraHeaders : {};
-    const hasUserValue = Object.keys(userHeaders).some((name: any) => String(name).toLowerCase() === 'x-opencode-session');
+    const hasUserValue = Object.keys(userHeaders).some((name) => String(name).toLowerCase() === 'x-opencode-session');
     if (hasUserValue) return cfg;
     const id = String(session.opencodeSessionId || '').trim();
     if (!id) return cfg;
@@ -421,37 +440,41 @@ export function withOpencodeSessionHeader(cfg: any, session: any) {
 // 解析为该账号首条目）。无效 / 已删除返回 ''（跟随当前模型）。
 // 模型归分组后组内成员的条目在分组清单里：groups 可选传入 profileGroups，
 // 传入时按「分组清单」校验，缺省（旧调用）仍看账号自己的 models[]。
-export function resolveModelRef(rawRef: any, profiles: any, groups?: any) {
+export type RefAccount = {id: string; name?: string; groupId?: string; models?: ModelChoice[]};
+export type RefGroups = ModelGroup<ModelChoice>[] | null;
+export function resolveModelRef(rawRef: string | null | undefined, profiles: RefAccount[] | null | undefined, groups?: RefGroups): string {
     const ref = String(rawRef == null ? '' : rawRef).trim();
     if (!ref || !Array.isArray(profiles)) return '';
     const sep = ref.indexOf('|');
     const accountId = sep >= 0 ? ref.slice(0, sep) : ref;
     const modelId = sep >= 0 ? ref.slice(sep + 1) : '';
-    const account = profiles.find((p: any) => p && typeof p === 'object' && p.id === accountId);
+    const account = profiles.find((p) => p && typeof p === 'object' && p.id === accountId);
     if (!account) return '';
     const gid = String(account.groupId || '');
     const group = gid && Array.isArray(groups)
-        ? groups.find((g: any) => g && g.id === gid) : null;
+        ? groups.find((g) => g && g.id === gid) : null;
     const models = group && Array.isArray(group.models) ? group.models
         : (Array.isArray(account.models) ? account.models : []);
     if (modelId) {
-        return models.some((entry: any) => entry && entry.id === modelId) ? ref : '';
+        return models.some((entry) => entry && entry.id === modelId) ? ref : '';
     }
     return models[0] ? accountId + '|' + models[0].id : '';
 }
 
 // 把 '账号id|模型id' 解析成 {account, entry} 对象对：分类器 / 子代理等「按引用取连接」的场景用。
 // 校验口径与 resolveModelRef 完全一致（先跑它归一），失效 / 已删除返回 null，由调用方回落。
-export function resolveModelRefTarget(rawRef: any, profiles: any, groups?: any) {
+export function resolveModelRefTarget<A extends RefAccount, G extends ModelGroup<ModelChoice>>(
+    rawRef: string | null | undefined, profiles: A[] | null | undefined, groups?: G[] | null,
+) {
     const ref = resolveModelRef(rawRef, profiles, groups);
     if (!ref) return null;
     const sep = ref.indexOf('|');
     if (sep < 0) return null;
     const account = (Array.isArray(profiles) ? profiles : [])
-        .find((p: any) => p && typeof p === 'object' && p.id === ref.slice(0, sep));
+        .find((p) => p && typeof p === 'object' && p.id === ref.slice(0, sep));
     const gid = account ? String(account.groupId || '') : '';
     const group = gid && Array.isArray(groups)
-        ? groups.find((g: any) => g && g.id === gid) : null;
+        ? groups.find((g) => g && g.id === gid) : null;
     const holder = group && Array.isArray(group.models) ? {models: group.models} : account;
     const entry = holder ? findModelEntry(holder, ref.slice(sep + 1)) : null;
     return account && entry ? {account, entry} : null;
@@ -461,9 +484,10 @@ export function resolveModelRefTarget(rawRef: any, profiles: any, groups?: any) 
 // 子代理自选模型的候选清单（设置 → AI 助手 → 子代理 · 自选模型）：配置里的
 // '账号id|模型id' 数组 → [{ref, model, label}]。失效引用（账号或条目被删）直接丢弃，
 // 不留悬空候选——候选为空即「未启用自选」，请求里连 model 参数都不出现。
-export function subAgentModelChoicesFrom(refs: any, profiles: any, groups?: any) {
-    const out: any[] = [];
-    const seen = new Set();
+export type SubAgentModelChoice = {ref: string; model: string; label: string};
+export function subAgentModelChoicesFrom(refs: string[] | null | undefined, profiles: RefAccount[] | null | undefined, groups?: RefGroups): SubAgentModelChoice[] {
+    const out: SubAgentModelChoice[] = [];
+    const seen = new Set<string>();
     for (const raw of Array.isArray(refs) ? refs : []) {
         const target = resolveModelRefTarget(raw, profiles, groups);
         if (!target) continue;
@@ -484,22 +508,22 @@ export function subAgentModelChoicesFrom(refs: any, profiles: any, groups?: any)
 //   2) 模型名（entry.model，如 deepseek-chat），候选里唯一才算命中
 //   3) 下拉里显示的『模型名 · 账号名』标签，唯一才算命中
 // 歧义或未命中返回 null——由调用方报错并附完整清单，绝不猜一个近似的。
-export function matchSubAgentModelChoice(raw: any, choices: any) {
+export function matchSubAgentModelChoice(raw: string | null | undefined, choices: SubAgentModelChoice[] | null | undefined): SubAgentModelChoice | null {
     const wanted = String(raw == null ? '' : raw).trim();
     const list = Array.isArray(choices) ? choices.filter(Boolean) : [];
     if (!wanted || !list.length) return null;
-    const exact = list.find((choice: any) => choice.ref === wanted);
+    const exact = list.find((choice) => choice.ref === wanted);
     if (exact) return exact;
     const lower = wanted.toLowerCase();
-    for (const field of ['model', 'label']) {
-        const hits = list.filter((choice: any) => String(choice[field] || '').trim().toLowerCase() === lower);
+    for (const field of ['model', 'label'] as const) {
+        const hits = list.filter((choice) => String(choice[field] || '').trim().toLowerCase() === lower);
         if (hits.length === 1) return hits[0];
     }
     return null;
 }
 
 // 下拉 / 菜单选项标签：模型名 · 账号名（与模型菜单一致）；缺模型名时退回账号名。
-export function modelRefLabel(account: any, entry: any) {
+export function modelRefLabel(account: {name?: string} | null | undefined, entry: {model?: string} | null | undefined) {
     const model = entry && entry.model ? String(entry.model).trim() : '';
     const name = account && account.name ? String(account.name).trim() : '';
     const primary = model || name;
@@ -523,13 +547,13 @@ export const USAGE_EXTRA_VALUE_MAX_LENGTH = 512;
 // ===== 用量配置与脱敏 =====
 // 归一化账号的用量查询配置：缺字段 / 非法值一律回落默认，绝不 throw（配置导入
 // 与手改 JSON 都算不可信输入，坏值最坏等于功能关闭）。enabled 是显式 true 才开。
-export function normalizeUsageConfig(raw: any) {
-    const src = raw && typeof raw === 'object' ? raw : {};
-    const template = USAGE_TEMPLATE_KEYS.includes(src.template) ? src.template : 'official';
+export function normalizeUsageConfig(raw: unknown) {
+    const src = isConfigObject(raw) ? raw : {};
+    const template = typeof src.template === 'string' && USAGE_TEMPLATE_KEYS.includes(src.template) ? src.template : 'official';
     const isOAuth = template === 'oauth';
     const allowedProviders = isOAuth ? USAGE_OAUTH_PROVIDER_IDS : USAGE_PLAN_IDS;
-    const planProvider = allowedProviders.includes(src.planProvider) ? src.planProvider : (isOAuth ? 'sensenova' : 'kimi');
-    const extraFields: Record<string, any> = {};
+    const planProvider = typeof src.planProvider === 'string' && allowedProviders.includes(src.planProvider) ? src.planProvider : (isOAuth ? 'sensenova' : 'kimi');
+    const extraFields: Record<string, string> = {};
     if (src.extraFields && typeof src.extraFields === 'object') {
         let count = 0;
         for (const [key, value] of Object.entries(src.extraFields)) {
@@ -562,7 +586,7 @@ export function normalizeUsageConfig(raw: any) {
 // 注意 proxy 只存在于 profile 上（normalizeProfile 产出），配置没有顶层 proxy
 // 字段——曾经只对顶层 copy.proxy 做替换，等于从未生效，代理口令明文进了镜像。
 // text 正常不会解析失败；真失败时原样返回（宁可留一份可用镜像，也不清成空对象）。
-export function redactAIConfigMirror(text: any) {
+export function redactAIConfigMirror(text: string) {
     try {
         const copy = JSON.parse(text);
         for (const profile of copy.profiles || []) {

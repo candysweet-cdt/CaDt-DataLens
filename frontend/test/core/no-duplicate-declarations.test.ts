@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join, relative} from 'node:path';
+import ts from 'typescript';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcRoot = join(here, '../../src');
@@ -33,57 +34,18 @@ function walkJs(dir, out = []) {
     return out;
 }
 
-// 扫描 `function name(` 声明，返回 {name, line, scope}。
-// scope 是花括号作用域 id 路径——同一路径 = 同一作用域（会被后者覆盖）。
-// 字符串 / 行注释 / 块注释 / 模板字面量整段跳过，避免误数里面的花括号。
-export function scanFunctionDeclarations(text) {
-    const scopeStack = [0];
-    let nextScopeId = 1;
-    const decls = [];
-    let line = 1;
-    let i = 0;
-    let mode = ''; // '' | 'line' | 'block' | 'sq' | 'dq'
-    const src = String(text || '');
-    while (i < src.length) {
-        const c = src[i];
-        const n = src[i + 1];
-        if (c === '\n') line++;
-        if (mode === 'line') { if (c === '\n') mode = ''; i++; continue; }
-        if (mode === 'block') {
-            if (c === '*' && n === '/') { mode = ''; i += 2; continue; }
-            i++; continue;
+// 用 TypeScript 解析真实实现。重载签名没有函数体，运行时不会覆盖任何实现。
+export function scanFunctionDeclarations(text: string) {
+    const file = ts.createSourceFile('guard.ts', text, ts.ScriptTarget.Latest, true);
+    const decls: Array<{name: string; line: number; scope: string}> = [];
+    const walk = (node: ts.Node) => {
+        if (ts.isFunctionDeclaration(node) && node.body && node.name) {
+            decls.push({name: node.name.text, line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
+                scope: String(node.parent.pos)});
         }
-        if (mode === 'sq' || mode === 'dq') {
-            if (c === '\\') { i += 2; continue; }
-            if ((mode === 'sq' && c === "'") || (mode === 'dq' && c === '"')) mode = '';
-            i++; continue;
-        }
-        if (c === '/' && n === '/') { mode = 'line'; i += 2; continue; }
-        if (c === '/' && n === '*') { mode = 'block'; i += 2; continue; }
-        if (c === "'") { mode = 'sq'; i++; continue; }
-        if (c === '"') { mode = 'dq'; i++; continue; }
-        if (c === '`') {
-            // 模板字面量整段跳过（含 ${} 里的花括号，宁可不数也不失衡）
-            i++;
-            while (i < src.length) {
-                const ch = src[i];
-                if (ch === '\\') { i += 2; continue; }
-                if (ch === '\n') line++;
-                if (ch === '`') { i++; break; }
-                i++;
-            }
-            continue;
-        }
-        if (c === '{') { scopeStack.push(nextScopeId++); i++; continue; }
-        if (c === '}') { if (scopeStack.length > 1) scopeStack.pop(); i++; continue; }
-        if (c === 'f' && src.startsWith('function', i)) {
-            const m = /^function\s+([A-Za-z_$][\w$]*)\s*\(/.exec(src.slice(i));
-            if (m) decls.push({name: m[1], line, scope: scopeStack.join('.')});
-            i += 'function'.length;
-            continue;
-        }
-        i++;
-    }
+        ts.forEachChild(node, walk);
+    };
+    walk(file);
     return decls;
 }
 
@@ -113,6 +75,12 @@ test('同作用域内不得出现同名 function 声明（后者会覆盖前者�
         '这些文件里有同作用域同名 function 声明，后者会静默覆盖前者（实测会导致'
         + '「Cannot read properties of undefined (reading \'size\')」这类难查的运行时错误）：\n'
         + offenders.join('\n'));
+});
+
+test('守卫不误报：TypeScript 重载只有一个运行时函数体', () => {
+    const sample = 'function helper(input: string): string;\nfunction helper(input: number): number;\nfunction helper(input: string | number) { return input; }';
+    assert.deepEqual(duplicateDeclarations(sample), []);
+    assert.equal(scanFunctionDeclarations(sample).length, 1);
 });
 
 test('守卫自身有效：同作用域同名能识别', () => {

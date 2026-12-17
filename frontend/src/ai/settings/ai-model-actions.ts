@@ -25,26 +25,30 @@ import {normalizeReasoningEffortForMode, normalizeReasoningMode} from '../../cor
 const CHEVRON_SVG = iconSvg('chevron-down');
 
 /** 档位标签（数据层单一来源：档位表 / 中文标签 / 徽标 tone）。 */
-function effortLabel(profile: any, entry: any): string {
+function effortLabel(profile: AISettingsProfile | null, entry: AISettingsModelEntry | null | undefined, catalogHit?: {reasoningLevels?: readonly string[]} | null): string {
     if (!profile) return '';
-    return reasoningLevelInfo(profile, entry).label;
+    return reasoningLevelInfo(profile, entry, catalogHit).label;
 }
 
 /** 留痕里显示的模型名：条目名优先，其次账号名。 */
-function switchLabel(profile: any, entry: any): string {
+function switchLabel(profile: AISettingsProfile | null, entry: AISettingsModelEntry | null | undefined): string {
     return (entry && entry.model) || (profile && profile.name) || '';
 }
 
+type ModelSwitchNote = {from: string; to: string; account: string; effort: string};
+
 export type AIModelSwitchNotesDeps = {
     /** 当前会话（无会话时 null；归档 / 读取失败 / 还没消息的会话不记留痕）。 */
-    current: () => SessionLike | null;
+    current: () => (SessionLike & {_loadError?: string}) | null;
     /** 把分隔记录写进对话（在本次用户消息之前）：note 形状由本模块自己产出。 */
-    appendNote: (session: SessionLike, note: {from: string; to: string; account: string; effort: string}) => void;
+    appendNote: (session: SessionLike, note: ModelSwitchNote) => void;
+    /** 模型配置表命中（读 reasoningLevels）：决定留痕里的档位标签。 */
+    catalogMatch: (modelId: string) => {reasoningLevels?: readonly string[]} | null;
 };
 
 export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
     /** sessionId -> {from, to, account, effort}：连续切换合并成「起点 → 最终选择」。 */
-    const pendingModelSwitches = new Map<string, any>();
+    const pendingModelSwitches = new Map<string, ModelSwitchNote>();
     /** 唤醒对账已经补过的「会话 + 起点 → 终点」：同一次换模型不重复写（起轮失败重试也不写两遍）。 */
     const reconciledWakes = new Set<string>();
 
@@ -52,7 +56,7 @@ export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
         const session = deps.current();
         // 归档 / 读取失败 / 还没消息的会话不记：那里没有「对话中途换模型」这回事。
         // _loadError 是宿主读盘失败时的临时标记，normalizeSession 不产出它（故按可选读）
-        const loadError = (session as unknown as {_loadError?: boolean} | null)?._loadError;
+        const loadError = session?._loadError;
         if (!session || session.archivedAt || loadError || !session.messages.length) return;
         const from = switchLabel(fromProfile, fromEntry);
         const to = switchLabel(toProfile, toEntry);
@@ -62,7 +66,7 @@ export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
             from: pending ? pending.from : from,
             to,
             account: (toProfile && toProfile.name) || '',
-            effort: toProfile ? effortLabel(toProfile, toEntry) : '',
+            effort: toProfile ? effortLabel(toProfile, toEntry, deps.catalogMatch(toEntry?.model ?? '')) : '',
         };
         // 切回起点则不留记录（起点 → 起点没有信息量）。
         if (note.from === note.to) pendingModelSwitches.delete(String(session.id));
@@ -74,7 +78,7 @@ export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
     }
 
     /** 上一轮实际用的模型（assistant 的 model 字段，与 switchLabel 同一口径）。 */
-    function lastAssistantModel(session: any): string {
+    function lastAssistantModel(session: SessionLike): string {
         const messages = (session && session.messages) || [];
         for (let i = messages.length - 1; i >= 0; i -= 1) {
             const message = messages[i];
@@ -91,7 +95,7 @@ export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
      * 别处被改掉），就按上一轮实际模型与本轮解析到的模型对一次账，把缺的记录补上。
      * 返回是否真的写了一条，落败方不会重复写。
      */
-    function flush(session: any, wake?: {profile: AISettingsProfile | null; entry: AISettingsModelEntry | null; autonomous?: boolean}): boolean {
+    function flush(session: SessionLike | null | undefined, wake?: {profile: AISettingsProfile | null; entry?: AISettingsModelEntry | null; autonomous?: boolean}): boolean {
         if (!session) return false;
         const key = String(session.id);
         const note = pendingModelSwitches.get(key);
@@ -111,7 +115,7 @@ export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
                     from,
                     to,
                     account: (wake.profile && wake.profile.name) || '',
-                    effort: wake.profile ? effortLabel(wake.profile, wake.entry) : '',
+                    effort: wake.profile ? effortLabel(wake.profile, wake.entry, deps.catalogMatch(wake.entry?.model ?? '')) : '',
                 });
                 return true;
             }
@@ -120,7 +124,7 @@ export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
     }
 
     /** 丢空会话 / 删除 / 清空：挂起的留痕随会话一起丢，避免同 id 复用时弹旧记录。 */
-    function discard(sessionId: any): void {
+    function discard(sessionId: string): void {
         const key = String(sessionId || '');
         if (key) pendingModelSwitches.delete(key);
         for (const item of Array.from(reconciledWakes)) {
@@ -128,7 +132,7 @@ export function createAIModelSwitchNotes(deps: AIModelSwitchNotesDeps) {
         }
     }
 
-    return {record, flush, discard, label: switchLabel, pendingOf: (sessionId: any) => pendingModelSwitches.get(String(sessionId || '')) || null};
+    return {record, flush, discard, label: switchLabel, pendingOf: (sessionId: string) => pendingModelSwitches.get(String(sessionId || '')) || null};
 }
 
 export type AIModelActionsDeps = {
@@ -153,6 +157,8 @@ export type AIModelActionsDeps = {
     clampThinkingBudget: (profile: AISettingsProfile, entry: AISettingsModelEntry, editedField: string) => void;
     /** 换模型后按阈值决定是否自动压缩上下文。 */
     maybeAutoCompact: (session: SessionLike) => void;
+    /** 模型配置表命中（读 reasoningLevels）：决定 chip 上的档位标签。 */
+    catalogMatch: (modelId: string) => {reasoningLevels?: readonly string[]} | null;
     ui: {
         profileSelect: () => void;
         settingsPane: () => void;
@@ -181,7 +187,7 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
         }
         const entry = ref.entry;
         const model = (entry && entry.model) || profile.name || '未命名模型';
-        const effort = effortLabel(profile, entry);
+        const effort = effortLabel(profile, entry, deps.catalogMatch(entry?.model ?? ''));
         // 本次会话上下文上限生效中（低于模型窗口）时在等级旁挂一枚档位徽标。
         const baseWindow = (entry && entry.contextWindow) || 128000;
         const capActive = session && session.ctxLimit > 0 && session.ctxLimit < baseWindow ? session.ctxLimit : 0;
@@ -219,15 +225,15 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
      * 「跟随此组」按钮已删除——选组内任何模型本来就等于用这个组，这一处是唯一判定点。
      * 纯分类组（rotation=false）同样跟随组：只是不自动轮换，组内当前成员由用户手动选。
      */
-    function followableGroupIdOf(config: any, profile: any): string {
+    function followableGroupIdOf(config: AIAppConfig, profile: AISettingsProfile): string {
         const gid = String((profile && profile.groupId) || '');
         if (!gid) return '';
-        const meta = ((config.profileGroups || []) as any[]).find((g: any) => g && g.id === gid);
+        const meta = (config.profileGroups || []).find((g) => g && g.id === gid);
         return meta ? gid : '';
     }
 
     /** 外部选中：组内成员 → 选中该组 + 同步组内当前成员；散账号 → 清外部组。 */
-    function applySelection(config: any, profile: any, entry: any): string {
+    function applySelection(config: AIAppConfig, profile: AISettingsProfile, entry: AISettingsModelEntry | null | undefined): string {
         const gid = followableGroupIdOf(config, profile);
         deps.applyWindowGroup(gid);
         if (gid) deps.setGroupMember(gid, String(profile.id));
@@ -246,7 +252,7 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
     function switchGroupMember(groupId: string, memberId: string): void {
         if (!groupId || !memberId) return;
         const config = deps.config();
-        const profile = (config.profiles as AISettingsProfile[] || []).find((item: any) => item.id === memberId);
+        const profile = (config.profiles || []).find((item) => item.id === memberId);
         if (!profile) return;
         // 组默认成员同步（组内未 pin 的会话回落用）
         deps.setGroupMember(groupId, memberId);
@@ -264,8 +270,7 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
     /** 切换账号：恢复生效清单记住的模型条目（组内看分组 lastModelId，散账号看自己的）。 */
     function switchProfile(id: string): void {
         const config = deps.config();
-        // 契约里 profiles 是 unknown[]（normalizeProfile 返回 any），按本域账号投影断言
-        const profile = (config.profiles as AISettingsProfile[] || []).find((item: any) => item.id === id);
+        const profile = (config.profiles || []).find((item) => item.id === id);
         if (!profile) return;
         const session = deps.session.current();
         const prev = resolveSessionModelRef(session, config);
@@ -288,9 +293,9 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
     /** 切换当前生效清单下的具体模型条目（模型菜单 / 设置页）。 */
     function switchModel(accountId: string, entryId: string): void {
         const config = deps.config();
-        const profile = (config.profiles as AISettingsProfile[] || []).find((item: any) => item.id === accountId);
+        const profile = (config.profiles || []).find((item) => item.id === accountId);
         if (!profile) return;
-        const entry = effectiveModelsOf(config, profile).find((item: any) => item.id === entryId);
+        const entry = effectiveModelsOf(config, profile).find((item) => item.id === entryId);
         if (!entry) return;
         const session = deps.session.current();
         const prev = resolveSessionModelRef(session, config);
@@ -317,7 +322,7 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
      * 写入指定模型条目的思考等级（选择器行内档位条）：非 Anthropic 写 reasoningEffort；
      * Anthropic 把档位换算成思考预算。弹层内改档不关闭选择器，提示由调用方带模型名给出。
      */
-    function setReasoningLevelFor(profile: any, entry: any, level: string): void {
+    function setReasoningLevelFor(profile: AISettingsProfile, entry: AISettingsModelEntry, level: string): void {
         if (!profile || !entry) return;
         if (profile.provider !== 'anthropic') {
             const mode = normalizeReasoningMode(entry.reasoningMode);
@@ -338,7 +343,7 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
      * 本次会话上下文上限（模型选择器档位）：只写当前会话并随会话持久化，不动模型条目配置；
      * 生效值 = min(上限, 模型窗口)（contextWindowOf 单点消费）。value = 0 恢复默认。
      */
-    function applyCtxLimit(value: any): void {
+    function applyCtxLimit(value: number): void {
         const session = deps.session.current();
         if (!session) return;
         const ref = resolveSessionModelRef(session, deps.config());

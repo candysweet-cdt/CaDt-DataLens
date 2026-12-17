@@ -431,26 +431,27 @@ export const AI_COMMANDS = [
 ];
 
 // ===== 数值与文本工具 =====
-export function aiClamp(value: any, min: any, max: any) {
+export function aiClamp(value: number, min: number, max: number): number {
     return Math.min(max, Math.max(min, value));
 }
 
-export function aiClampInt(value: any, min: any, max: any, fallback: any) {
+export function aiClampInt(value: unknown, min: number, max: number, fallback: number): number {
     const n = Math.round(Number(value));
     if (!Number.isFinite(n)) return fallback;
     return aiClamp(n, min, max);
 }
 
 // aiNowId：带前缀的短 id（形状固定 5 位随机后缀，落盘数据里已有大量历史值，别改位数）。
-export function aiNowId(prefix: any) {
+export function aiNowId(prefix: string): string {
     return newId(prefix, {suffixLength: 5});
 }
 
-export function aiTextOf(value: any) {
+export function aiTextOf(value: unknown): string {
     return value == null ? '' : String(value);
 }
 
-export function aiIsCJK(code: any) {
+export function aiIsCJK(code: number | undefined): boolean {
+    if (code === undefined) return false;
     return (code >= 0x2e80 && code <= 0x9fff) ||
         (code >= 0xac00 && code <= 0xd7af) ||
         (code >= 0xf900 && code <= 0xfaff) ||
@@ -761,7 +762,7 @@ const AI_CONTEXT_OVERFLOW_RULES = [
 export function aiIsContextOverflowError(text: any) {
     const value = String(text == null ? '' : text);
     if (!value) return false;
-    return AI_CONTEXT_OVERFLOW_RULES.some((rule: any) => rule.test(value));
+    return AI_CONTEXT_OVERFLOW_RULES.some((rule) => rule.test(value));
 }
 
 // 千分位整数（提醒条文本用）；非有限值按 0 处理。

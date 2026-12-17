@@ -730,7 +730,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
         searchCtl.control.addEventListener('input', () => {
             const before = targetSel.value;
             fillTargetOptions();
-            if ([...targetSel.options].some((o: any) => o.value === before)) targetSel.value = before;
+            if ([...targetSel.options].some((o) => o.value === before)) targetSel.value = before;
             fillScopeOptions();
         });
         targetSel.addEventListener('change', fillScopeOptions);
@@ -778,7 +778,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
             promptCtl.control.value = existing.prompt || '';
             maxRunsCtl.control.value = String(existing.maxRuns || 0);
             const ref = (existing.profileId && existing.modelId) ? existing.profileId + '|' + existing.modelId : '';
-            if (ref && [...modelCtl.control.options].some((o: any) => o.value === ref)) modelCtl.control.value = ref;
+            if (ref && [...modelCtl.control.options].some((o) => o.value === ref)) modelCtl.control.value = ref;
         } else {
             // 新建默认权限档取设置值（绑定会话则继承）
             const def = normalizeScheduleScope(getConfig().defaultScope);
@@ -790,7 +790,7 @@ export function createAISchedule(ctx: AIScheduleDeps) {
         // 一次取值再判空：连写两次 currentSession() TS 无法跨调用收窄
         const curSession = currentSession();
         const preselectId = isEdit ? (existing.sessionId || '') : (curSession ? curSession.id : '');
-        if (preselectId && ![...targetSel.options].some((o: any) => o.value === preselectId)) {
+        if (preselectId && ![...targetSel.options].some((o) => o.value === preselectId)) {
             const opt = node('option');
             opt.value = preselectId;
             opt.textContent = '唤醒会话：' + (sessionTitleById(preselectId) || preselectId.slice(0, 8)) + ' · ' + preselectId.slice(0, 8);
@@ -800,12 +800,12 @@ export function createAISchedule(ctx: AIScheduleDeps) {
         fillScopeOptions();
         if (isEdit) {
             const sc = normalizeScheduleScope(existing.scope);
-            if ([...scopeCtl.control.options].some((o: any) => o.value === sc)) scopeCtl.control.value = sc;
+            if ([...scopeCtl.control.options].some((o) => o.value === sc)) scopeCtl.control.value = sc;
         } else {
             // 新建默认：绑定会话=inherit；每次新建=设置默认档（若不在上限内则 inherit）
             const def = normalizeScheduleScope(getConfig().defaultScope);
             const wanted = targetSel.value ? 'inherit' : def;
-            if ([...scopeCtl.control.options].some((o: any) => o.value === wanted)) scopeCtl.control.value = wanted;
+            if ([...scopeCtl.control.options].some((o) => o.value === wanted)) scopeCtl.control.value = wanted;
         }
 
         const cancelBtn = node('button', 'dlg-btn');

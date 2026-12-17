@@ -685,7 +685,7 @@ if (deps.els.sidebarResize) {
         document.body.style.userSelect = 'none';
         e.preventDefault();
     });
-    window.addEventListener('mousemove', (e: any) => {
+    window.addEventListener('mousemove', (e) => {
         if (!sidebarResizing) return;
         const w = Math.min(500, Math.max(160, sidebarStartW + (e.clientX - sidebarStartX)));
         deps.els.sidebar.style.width = w + 'px';
@@ -715,7 +715,7 @@ if (deps.els.terminalResize) {
         deps.setDragCursor('ns');
         e.preventDefault();
     });
-    window.addEventListener('mousemove', (e: any) => {
+    window.addEventListener('mousemove', (e) => {
         if (!termResizing) return;
         const h = Math.min(maxPanelH(), Math.max(120, termResizeStartH + (termResizeStartY - e.clientY)));
         deps.els.terminalPanel.style.height = h + 'px';

@@ -43,6 +43,7 @@ export function queuedCompactOf(session: unknown): QueuedCompact | null {
 }
 
 // baseURL 只留 host：userinfo 与 query 里可能带密钥（?key= / user:pass@）
+import {isConfigObject} from '../core/ai-config-model.ts';
 import {buildActionApprovalSpec} from '../../core/action-approval-spec.ts';
 import type {AIAppConfig, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 // 纯函数改 import（依赖倒置 R1）。
@@ -369,9 +370,10 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
     function compressLine(target: AISessionInsightSubject): string {
         const summary = target.summary && typeof target.summary === 'object' ? target.summary : null;
         if (!summary) return '压缩：本会话还没压缩过。';
-        const trigger = summary.trigger && typeof summary.trigger === 'object' ? summary.trigger : {};
-        const kind = TRIGGER_LABELS[trigger.kind] || textOf(trigger.kind) || '未知来源';
-        const before = summary.before && typeof summary.before === 'object' ? summary.before : {};
+        const trigger = isConfigObject(summary.trigger) ? summary.trigger : {};
+        const triggerKind = textOf(trigger.kind);
+    const kind = TRIGGER_LABELS[triggerKind] || triggerKind || '未知来源';
+        const before = isConfigObject(summary.before) ? summary.before : {};
         const textChars = textOf(summary.text).length;
         const total = (Number(before.messages) || 0) || 1;
         const ratio = Math.round(textChars / Math.max(1, total) * 1000) / 10;

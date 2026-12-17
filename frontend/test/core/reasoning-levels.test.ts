@@ -27,20 +27,45 @@ import {
     resolveReasoningLevel,
 } from '../../src/core/reasoning/levels.ts';
 
-test('档位枚举表：四档顺序与标签 / 配色 / 下发值', () => {
-    assert.deepEqual(REASONING_LEVEL_ORDER, ['low', 'medium', 'high', 'xhigh']);
+test('档位枚举表：顺序与标签 / 配色 / 下发值', () => {
+    assert.deepEqual(REASONING_LEVEL_ORDER, ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+    assert.equal(reasoningLevelLabel('none'), '关');
+    assert.equal(reasoningLevelLabel('minimal'), '极低');
     assert.equal(reasoningLevelLabel('low'), '低');
     assert.equal(reasoningLevelLabel('medium'), '中');
     assert.equal(reasoningLevelLabel('high'), '高');
     assert.equal(reasoningLevelLabel('xhigh'), '极高');
+    assert.equal(reasoningLevelLabel('max'), '最大');
     assert.equal(reasoningLevelTone('xhigh'), 'max');
+    assert.equal(reasoningLevelTone('max'), 'max');
+    assert.equal(reasoningLevelTone('none'), 'auto');
     assert.equal(reasoningLevelTone('bogus'), 'auto');
     assert.equal(REASONING_LEVEL_TABLE.xhigh.wire, 'xhigh');
+    assert.equal(REASONING_LEVEL_TABLE.max.wire, 'max');
+    assert.equal(REASONING_LEVEL_TABLE.none.wire, 'none');
     assert.equal(isReasoningLevel('xhigh'), true);
+    assert.equal(isReasoningLevel('max'), true);
+    assert.equal(isReasoningLevel('none'), true);
     assert.equal(isReasoningLevel('auto'), false);
     assert.equal(isReasoningLevel(''), false);
     assert.equal(isReasoningLevel(null), false);
     assert.equal(isReasoningLevel('toString'), false, '原型属性不算档位');
+});
+
+test('配置表档位：命中就按表的档位，未命中回落模型族默认', () => {
+    // deepseek-v4-pro 的配置表档位是 high / max（不含 low/medium）
+    assert.deepEqual(reasoningLevelsForModel('deepseek-v4-pro', ['high', 'max']), ['high', 'max']);
+    assert.deepEqual(reasoningLevelsForModel('deepseek-v4-pro', ['max', 'high', 'bogus', 'high']), ['high', 'max'], '去重 / 丢非法 / 按低到高排序');
+    assert.deepEqual(reasoningLevelsForModel('deepseek-v4-pro', []), DEFAULT_REASONING_LEVELS, '空表回落模型族默认');
+    assert.deepEqual(reasoningLevelsForModel('gpt-6.3-astra', null), ['low', 'medium', 'high', 'xhigh'], '无表按模型族');
+    assert.deepEqual(reasoningLevelsForModel('mystery-model', ['none', 'low', 'xhigh']), ['none', 'low', 'xhigh'], 'none 排最前');
+    // 解析：表里有的档位直接可用；表里没有的向下降级；none 不参与降级
+    assert.equal(resolveReasoningLevel('max', 'deepseek-v4-pro', ['high', 'max']), 'max');
+    assert.equal(resolveReasoningLevel('xhigh', 'deepseek-v4-pro', ['high', 'max']), 'high', '不支持的档位向下取最近一档');
+    assert.equal(resolveReasoningLevel('low', 'deepseek-v4-pro', ['high', 'max']), '', '没有更低档位 → 空串（自动）');
+    assert.equal(resolveReasoningLevel('low', 'mystery-model', ['none', 'high']), '', '不把「关」当作降级目标');
+    assert.equal(reasoningEffortWireFor('max', 'deepseek-v4-pro', ['high', 'max']), 'max');
+    assert.equal(reasoningEffortWireFor('none', 'mystery-model', ['none', 'high']), 'none');
 });
 
 test('bareModelId：小写、去 vendor/ 前缀与路由后缀', () => {
@@ -87,14 +112,19 @@ test('推理模式：枚举归一 + OpenAI 原生档位', () => {
     assert.equal(normalizeReasoningMode(''), 'default');
     assert.equal(normalizeReasoningMode('bogus'), 'default');
     assert.equal(normalizeReasoningMode(null), 'default');
-    assert.deepEqual(OPENAI_REASONING_LEVELS, ['minimal', 'low', 'medium', 'high', 'xhigh']);
+    assert.deepEqual(OPENAI_REASONING_LEVELS, ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
     assert.equal(isOpenAIReasoningLevel('minimal'), true);
+    assert.equal(isOpenAIReasoningLevel('none'), true);
+    assert.equal(isOpenAIReasoningLevel('max'), true);
     assert.equal(isOpenAIReasoningLevel('ultra'), false);
     assert.equal(openaiReasoningLabel('minimal'), '极低');
     assert.equal(openaiReasoningLabel('xhigh'), '极高');
+    assert.equal(openaiReasoningLabel('max'), '最大');
+    assert.equal(openaiReasoningTone('none'), 'auto');
     assert.equal(openaiReasoningTone('minimal'), 'low');
     assert.equal(openaiReasoningTone('medium'), 'mid');
     assert.equal(openaiReasoningTone('xhigh'), 'max');
+    assert.equal(openaiReasoningTone('max'), 'max');
     assert.equal(openaiReasoningTone('bogus'), 'auto');
 });
 
@@ -134,7 +164,8 @@ test('parseReasoningCustom：空 / 坏 JSON / 缺 levels / 非法 id / 重复 / 
 
 test('normalizeReasoningEffortForMode：按模式校验档位，auto 哨兵保留，其余归空串', () => {
     assert.equal(normalizeReasoningEffortForMode('default', 'xhigh'), 'xhigh');
-    assert.equal(normalizeReasoningEffortForMode('default', 'minimal'), '');
+    assert.equal(normalizeReasoningEffortForMode('default', 'minimal'), 'minimal');
+    assert.equal(normalizeReasoningEffortForMode('default', 'bogus'), '');
     assert.equal(normalizeReasoningEffortForMode('default', AUTO_REASONING_EFFORT), AUTO_REASONING_EFFORT);
     assert.equal(isExplicitAutoReasoning('auto'), true);
     assert.equal(isExplicitAutoReasoning(''), false);

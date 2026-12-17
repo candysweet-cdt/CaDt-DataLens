@@ -19,6 +19,7 @@
 //
 // `import type` 只为 `ReturnType<typeof …>` 取形状，编译期擦除，无运行时依赖。
 
+import type {ModelGroup, AIModelEntry, normalizeUsageConfig} from './ai-config-model.ts';
 import type {normalizePersona} from './ai-persona.ts';
 import type {normalizeAgents} from '../agent/ai-agent-model.ts';
 
@@ -76,6 +77,55 @@ export interface AIPathHelpers {
  */
 export type AIPathFn<K extends keyof AIPathHelpers> = AIPathHelpers[K];
 
+export interface AIAppProfile {
+    id: string;
+    name: string;
+    provider: string;
+    baseURL: string;
+    apiKey: string;
+    temperature: number;
+    /** 'system' | 'direct' | 自定义代理 URL（宿主允许任意串，见 refreshSettingsPane 的归一） */
+    proxy: string;
+    extraHeaders: Record<string, unknown>;
+    /** 完整 URL：true 时把 baseURL 当完整端点原样使用，不再拼接协议路径 */
+    fullUrl?: boolean;
+    /** 请求体覆盖：用户手填的 JSON 对象，每轮合并进请求体（缺省 {} = 不覆盖） */
+    extraBody?: Record<string, unknown>;
+    models: AIAppModelEntry[];
+    /** 该账号上次选中的模型条目 id（切换账号时回到它；空串 = 用首个条目） */
+    lastModelId: string;
+    /** 额度外显配置（model-settings 的余额行只看 enabled） */
+    usage?: Partial<ReturnType<typeof normalizeUsageConfig>>;
+    /** 账号分组 id（空串 = 散账号；成员卡按它归组，见 rotation 方案） */
+    groupId?: string;
+    /** 成员备注（建组/组内添加时的用途说明，账号卡上显示） */
+    note?: string;
+    pluginAI?: boolean;
+    model?: string;
+    maxTokens?: number;
+    contextWindow?: number;
+    thinking?: boolean;
+    thinkingBudget?: number;
+    reasoningMode?: string;
+    reasoningEffort?: string;
+    reasoningCustom?: string;
+}
+
+// 插件账号可省去本地偏好，其余字段跟随归一化函数，避免设置页再维护一份模型结构。
+export type AIAppModelEntry = Omit<AIModelEntry, 'reasoningMode' | 'reasoningCustom' | 'note' | 'rpm'> & {
+    reasoningMode?: string;
+    reasoningCustom?: string;
+    note?: string;
+    rpm?: number;
+};
+
+export type AIProfileGroup = ModelGroup<AIAppModelEntry> & {
+    name: string;
+    rotation?: boolean;
+    currentMemberId?: string;
+    lastModelId?: string;
+};
+
 /** 配置里的提示词模板（normalizeAIConfig 的 prompts[] 元素）。 */
 export interface AIAppPrompt {
     id: string;
@@ -113,16 +163,9 @@ export interface AIAppPreference {
  * `test/ai/core/ai-config-shape.test.ts` 双向核对「本接口的键集合 == normalizeAIConfig
  * 返回字面量的键集合」，多一个少一个都红。加字段时两边一起改，不要只改一边。
  *
- * ## 为什么有 4 个字段是 unknown[]
- * `profiles` / `agentRuns` / `approvedPaths` 的归一化函数本身返回 `any`
- * （`normalizeProfile(...): any`、`normalizeAgentRuns(): any[]`；
- * `approvedPaths` 只兜了 `Array.isArray`、没逐项过滤）。**不在这里手写它们的元素形状**——
- * 那会变成第二份真相且必然漂移。要收紧就先给对应的归一化函数加返回类型（各自切片的事），
- * 这里的 `unknown[]` 只是如实反映「现在拿到的是 any[]」。
  */
 export interface AIAppConfig {
-    /** 服务商账号（normalizeProfile 产物；其返回类型仍是 any，元素形状待收紧） */
-    profiles: unknown[];
+    profiles: AIAppProfile[];
     activeProfileId: string;
     /** 窗口默认「外部选中」的组 id（'' = 散账号 / 未选组）；与 activeProfileId 解耦 */
     activeGroupId: string;
@@ -201,7 +244,7 @@ export interface AIAppConfig {
     /** 子代理运行态快照（normalizeAgentRuns 返回 any[]，元素形状待收紧） */
     agentRuns: unknown[];
     /** 账号分组注册表（docs/unfinished-plans/ai-api-key-rotation.md）：[{id, name}] 轻量结构 */
-    profileGroups: unknown[];
+    profileGroups: AIProfileGroup[];
 }
 
 // 会话的最小形状：源头是 normalizeSession 的返回值（不手写，避免第二份真相）。

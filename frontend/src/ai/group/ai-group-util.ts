@@ -58,7 +58,7 @@ export function collectToolCalls(stream: any, payload: any) {
     const argErrors = new Map();
     const calls = [...stream.toolCalls.values()]
         .filter((call: any) => call.name)
-        .map((call: any, index: any) => {
+        .map((call: any, index) => {
             const check = inspectToolArguments(call.arguments);
             const id = call.id || ('call_gm_' + stream.toolRounds + '_' + index);
             if (!check.valid && !check.repaired) {

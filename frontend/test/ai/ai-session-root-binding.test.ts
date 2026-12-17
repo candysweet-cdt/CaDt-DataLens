@@ -50,7 +50,7 @@ test('bridgeNewSession 把调用方会话传给补根入口', () => {
     assert.match(panel, /create: \{session: \(title, sessionOpts, baseSession\) => makeSessionWithRoot\(title, sessionOpts, baseSession\)/,
         '宿主必须把创建接到 makeSessionWithRoot');
     const compose = readFileSync(join(here, '../../src/ai/compose/session-actions-factory.ts'), 'utf8');
-    assert.match(compose, /createSession: \(title: any, opts: any, baseSession: any\) => ports\.create\.session\(title, opts, baseSession\)/,
+    assert.match(stripTypes(compose), /createSession: \(title, opts, baseSession\) => ports\.create\.session\(title, opts, baseSession\)/,
         '工厂必须把 createSession 原样转给宿主的 makeSessionWithRoot，不许自己造会话');
 });
 

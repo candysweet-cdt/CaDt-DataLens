@@ -89,7 +89,7 @@ export function renderAttachmentChips(container: any, items: any, handlers: any)
         remove.className = 'ai-chip-remove';
         remove.textContent = '×';
         remove.setAttribute('aria-label', ariaLabel);
-        remove.addEventListener('click', (event: any) => {
+        remove.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
             opts.onRemove(item);
@@ -158,7 +158,7 @@ export function renderAttachmentChips(container: any, items: any, handlers: any)
                     // 缩略图单独可点开大图（与图片 chip 同一条灯箱链路）；stopPropagation
                     // 防止同时触发整卡的「开拾取详情」
                     thumb.classList.add('zoomable');
-                    thumb.addEventListener('click', (event: any) => {
+                    thumb.addEventListener('click', (event) => {
                         event.preventDefault();
                         event.stopPropagation();
                         opts.onImageClick(shot);
@@ -286,12 +286,7 @@ type ComposerSkillRef = {
     content?: string;
 };
 
-/**
- * 内置兜底快照的取型投影：与 `DEFAULT_IMAGE_LIMITS` 是**同一只冻结对象**，只是那边声明成
- * `Record<string, number | ReadonlyArray<string>>`（含 mediaTypes 数组），而本模块按
- * `normalizeImageLimits` 的数值形状读它并与投影值互换使用。
- */
-const FALLBACK_IMAGE_LIMITS = DEFAULT_IMAGE_LIMITS as unknown as ComposerImageLimits;
+const FALLBACK_IMAGE_LIMITS: ComposerImageLimits = DEFAULT_IMAGE_LIMITS;
 
 /**
  * createAIComposer 的依赖。
@@ -1266,7 +1261,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             return;
         }
         const rect = attachSkillEl ? attachSkillEl.getBoundingClientRect() : {right: 200, bottom: 200};
-        showContextMenu(skills.map((skill: any) => ({
+        showContextMenu(skills.map((skill) => ({
             label: skill.name + ' — ' + skill.description,
             action: () => {
                 if (!sameComposerSession(sessionId)) return;
@@ -1285,7 +1280,7 @@ export function createAIComposer(ctx: AIComposerDeps) {
             showNote('读取技能失败：' + ((e && e.message) || e), true);
             return;
         }
-        const target = skills.find((skill: any) => skill.name.toLowerCase() === String(name || '').toLowerCase());
+        const target = skills.find((skill) => skill.name.toLowerCase() === String(name || '').toLowerCase());
         if (!target) {
             showNote('未找到技能：' + name, true);
             return;

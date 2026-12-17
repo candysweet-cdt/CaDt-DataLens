@@ -143,6 +143,14 @@ export function pluginToolsByPlugin() {
 
 // 读取某个工具的授权状态。auth 形如：
 // {enabled: boolean, plugins: {<pluginId>: {allow: boolean, tools: {<toolName>: {on: boolean, readOnlyOk: boolean}}}}}
+export type PluginToolAuth = {
+    enabled?: boolean;
+    plugins?: Record<string, {
+        allow?: boolean;
+        tools?: Record<string, {on?: boolean; readOnlyOk?: boolean}>;
+    }>;
+};
+
 export function toolAuthState(auth: any, pluginId: any, toolName: any) {
     const src = isPlainObject(auth) ? auth : {};
     const plugins = isPlainObject(src.plugins) ? src.plugins : {};

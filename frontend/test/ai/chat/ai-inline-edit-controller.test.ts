@@ -11,6 +11,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import {normalizeMessage, type SessionTranscriptMessage} from '../../../src/ai/chat/ai-message-normalize.ts';
 import {createAIInlineEditController} from '../../../src/ai/chat/ai-inline-edit-controller.ts';
 import {inlineEditOf, setInlineEdit} from '../../../src/ai/chat/ai-inline-edit-state.ts';
 
@@ -100,7 +101,8 @@ function put(env, session, activeId) {
     return session;
 }
 
-const userMessage = (over = {}) => ({role: 'user', content: '你好', _mid: 'm1', ...over});
+const userMessage = (over: Partial<SessionTranscriptMessage> = {}): SessionTranscriptMessage =>
+    ({role: 'user', content: '你好', ts: 1, _mid: 'm1', ...over});
 
 // 每个用例前后都清编辑态全局单例
 function withState(fn) {
@@ -117,10 +119,11 @@ test('canInlineEdit：注入类消息与应用消息一律不可编辑', withSta
     put(env, {id: 's1', messages: []}, 's1');
     const mod = createAIInlineEditController(env.deps);
     assert.equal(mod.canInlineEdit(userMessage()), true, '普通用户消息可编辑');
-    for (const flag of ['systemNote', 'notice', 'steer', 'silent', 'app']) {
+    for (const flag of ['systemNote', 'notice', 'steer', 'silent']) {
         assert.equal(mod.canInlineEdit(userMessage({[flag]: true})), false, flag + ' 不许编辑');
     }
-    assert.equal(mod.canInlineEdit({role: 'assistant', content: 'x'}), false, '只认 user');
+    assert.equal(mod.canInlineEdit(userMessage({app: {kind: 'notice', label: '应用通知', icon: ''}})), false);
+    assert.equal(mod.canInlineEdit({role: 'assistant', ts: 1, content: 'x'}), false, '只认 user');
     assert.equal(mod.canInlineEdit(null), false);
 }));
 
@@ -136,13 +139,15 @@ test('canInlineEdit：归档会话只读（编辑会截断重发，与不能发�
 test('inlineAttachmentsOf：媒体、引用、文本附件各归各位，正文剥掉引用前缀', withState(async () => {
     const env = makeEnv();
     const mod = createAIInlineEditController(env.deps);
-    const out = mod.inlineAttachmentsOf({
+    const message = normalizeMessage({
         role: 'user',
         content: '正文',
-        images: ['img1'],
-        videos: ['vid1'],
-        attachments: [{kind: 'file', label: 'a.txt', content: 'x'}],
+        images: [{id: 'img1', mime: 'image/png', data: 'AA=='}],
+        videos: [{id: 'vid1', mime: 'video/mp4', data: 'AA=='}],
+        attachments: [{kind: 'file', label: 'a.txt', path: 'a.txt', content: 'x'}],
     });
+    assert.ok(message);
+    const out = mod.inlineAttachmentsOf(message);
     assert.deepEqual(out.items.map((i: any) => i.kind), ['image', 'video', 'file']);
     assert.equal(out.body, '正文');
     assert.equal(out.legacyPacked, false);
@@ -151,7 +156,7 @@ test('inlineAttachmentsOf：媒体、引用、文本附件各归各位，正文�
 test('inlineAttachmentsOf：旧消息的 <attachments> 环境块标记 legacyPacked', withState(async () => {
     const env = makeEnv();
     const mod = createAIInlineEditController(env.deps);
-    const out = mod.inlineAttachmentsOf({role: 'user', content: '<attachments>a.txt</attachments>\n正文'});
+    const out = mod.inlineAttachmentsOf({role: 'user', ts: 1, content: '<attachments>a.txt</attachments>\n正文'});
     assert.equal(out.legacyPacked, true, '给出「附件已固化」说明的依据');
 }));
 

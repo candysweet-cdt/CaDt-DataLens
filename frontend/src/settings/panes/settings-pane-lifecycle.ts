@@ -280,7 +280,7 @@ function openHookEditor(entry: any) {
     // 否则没有选项命中会默认选第一项 workspace-open，保存时把用户的命令改错事件（审查 P1）
     const selectedEvent = entry ? (entry.event === 'ai-session-start' ? 'session-start' : entry.event) : 'workspace-open';
     const eventSel = createSelect({
-        options: LIFECYCLE_HOOK_EVENT_OPTIONS.map((ev: any) => ({value: ev, label: eventLabel(ev), selected: ev === selectedEvent})),
+        options: LIFECYCLE_HOOK_EVENT_OPTIONS.map((ev) => ({value: ev, label: eventLabel(ev), selected: ev === selectedEvent})),
     });
     const matchIn = createInput({
         value: entry && Array.isArray(entry.matchTools) ? entry.matchTools.join(', ') : '',
@@ -337,7 +337,7 @@ function saveHookEditor(form: any) {
     }
     const event = LIFECYCLE_HOOK_EVENTS.includes(form.event) ? form.event : 'workspace-open';
     const matchTools = String(form.matchTools || '').split(/[,，\n、\s]+/)
-        .map((t: any) => t.trim()).filter(Boolean);
+        .map((t) => t.trim()).filter(Boolean);
     const entries = entriesOf();
     if (form.id) {
         const idx = entries.findIndex((e: any) => e && e.id === form.id);
@@ -353,7 +353,7 @@ function saveHookEditor(form: any) {
             deps.flash(norm.error || '', true);
             return;
         }
-        deps.settings.lifecycleHooks = entries.map((e: any, i: any) => (i === idx ? norm.entry : e));
+        deps.settings.lifecycleHooks = entries.map((e: any, i) => (i === idx ? norm.entry : e));
     } else {
         const wsKey = wsKeyOf();
         if (!wsKey) {

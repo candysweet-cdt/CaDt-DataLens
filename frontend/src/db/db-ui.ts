@@ -467,7 +467,7 @@ function openCreateMenu(anchorRect: any) {
         items.push({
             label: '插件驱动',
             icon: 'puzzle',
-            submenu: drivers.map((d: any) => ({
+            submenu: drivers.map((d) => ({
                 label: d.label,
                 icon: 'puzzle',
                 action: () => openPluginEntryDialog(d, null).then(() => renderSidebar()),
@@ -638,13 +638,13 @@ const dropHandler = createDbDropHandler({
     baseNameOf: basenameOf,
     findSqliteEntry,
     addSqliteEntry: (path: string) => addSqliteEntry(path, {allowEdit: false})!,
-    removeEntry: (id: any) => {
+    removeEntry: (id) => {
         removeEntry(id);
         renderSidebar();
     },
     ensureConnectionEntry,
-    expandEntry: (entry: any) => tree.expandEntry(entry),
-    importConnections: (path: any) => deps.backend.DBImportConnections(path),
+    expandEntry: (entry) => tree.expandEntry(entry),
+    importConnections: (path) => deps.backend.DBImportConnections(path),
     flash: (message: any, isError: any) => deps.flash(message, isError),
 });
 

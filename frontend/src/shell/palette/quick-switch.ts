@@ -152,7 +152,7 @@ function quickSwitchSubItems(level: any) {
         }));
     }
     if (level === 'size') {
-        return [11, 12, 13, 14, 15, 16, 18, 20].map((size: any) => ({
+        return [11, 12, 13, 14, 15, 16, 18, 20].map((size) => ({
             label: size + ' px',
             checked: Number(deps.settings.editorFont) === size,
             action: () => {
@@ -286,7 +286,7 @@ function renderQuickSwitch() {
             quickSwitch.index = idx;
             updateQuickSwitchSelection();
         });
-        el.addEventListener('click', (e: any) => {
+        el.addEventListener('click', (e) => {
             e.stopPropagation();
             activateQuickSwitch(idx);
         });

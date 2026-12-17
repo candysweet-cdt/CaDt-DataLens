@@ -27,7 +27,7 @@ export function buildTeamTree(mainAgent: any, agents: any) {
     const list = Array.isArray(agents) ? agents.filter(Boolean) : [];
     const main = mainAgent && mainAgent.key ? mainAgent : makeMainAgentNode({});
     const roots = buildAgentTree([main, ...list]);
-    const idx = roots.findIndex((node: any) => node.agent === main);
+    const idx = roots.findIndex((node) => node.agent === main);
     if (idx > 0) {
         const [mainNode] = roots.splice(idx, 1);
         roots.unshift(mainNode);

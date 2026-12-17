@@ -71,10 +71,10 @@ test('get_ai 返回 session.group / callerSession / sessionGroups', () => {
     // B23：getState 的完整投影已搬进 ai/session/ai-session-queries.ts，
     // 行为断言在同目录 ai-session-queries.test.ts（真跑一遍，含 caller 与 viewing 分离、
     // 配置只出白名单字段）。这里只钉「宿主只转发」+「字段仍在模块里」。
-    assert.match(panel, /bridgeGetState: \(callerSessionId\) => sessionQueries\.getState\(callerSessionId\)/,
+    assert.match(panel, /bridgeGetState: \(callerSessionId(?:\?\s*:\s*string)?\) => sessionQueries\.getState\(callerSessionId\)/,
         '宿主必须把 get_state 转发给查询模块，不许把实现写回主文件');
     const queries = read('../../src/ai/session/ai-session-queries.ts');
-    const fn = sliceFunction(queries, 'function getState(callerSessionId?: any) {', '\n    return {listSessions');
+    const fn = sliceFunction(queries, 'function getState(', '\n    return {listSessions');
     assert.match(fn, /sessionGroups/);
     assert.match(fn, /callerSession: callerSession \? \{/);
     // callerSession 块含分组与权限档
@@ -85,8 +85,7 @@ test('get_ai 返回 session.group / callerSession / sessionGroups', () => {
     // bridgeListSessions（get_state 用）也带 group —— 实现搬进
     // ai/session/ai-session-queries.ts，行为断言在同名行为测试里；这里只钉接线。
     assert.match(queries, /group: s\.group \|\| '',/, '全量列表字段仍是契约（编排页 / 窗口列表读它）');
-    const forward = sliceFunction(panel, 'bridgeListSessions: (callerSessionId) => sessionQueries.listSessions(callerSessionId)', '\n        // get_state 专用');
-    assert.ok(forward.length > 0, '宿主必须转发到 sessionQueries.listSessions');
+    assert.match(panel, /bridgeListSessions: \(callerSessionId(?:\?\s*:\s*string)?\) => sessionQueries\.listSessions\(callerSessionId\)/, '宿主必须转发到 sessionQueries.listSessions');
 });
 
 test('session_list 输出带分组（有分组才显示）', () => {

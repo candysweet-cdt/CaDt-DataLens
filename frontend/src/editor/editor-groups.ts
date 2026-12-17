@@ -821,10 +821,12 @@ function renderEditorLayout() {
         if (fgHost && deps.els.banner.parentElement !== fgWrap) fgWrap.insertBefore(deps.els.banner, fgHost);
     }
     // 全局 file 对齐聚焦组（直接更新 chrome，绝不递归回 renderTabs）
+    // 只对齐视图已建出来（doc.pane 存在）的文档：空内容区下后台建的浏览器标签没有 pane，
+    // 在这里被记成活动文档会导致状态「有活动文件」但内容区仍停在欢迎页。
     if (!deps.file || !groupOfDoc(deps.file.id)) {
         const fg = focusedGroup();
         const fd = fg ? deps.docs.find((d: any) => d.id === fg.activeId) : null;
-        if (fd) {
+        if (fd && fd.pane) {
             deps.file = fd;
             deps.dirty = !!fd.dirty;
             // file 对齐到新活动 doc 时必须同步 currentMode，否则残留上一个 doc 的
@@ -2009,7 +2011,11 @@ let lastTabSwitchLog = {id: null, at: 0};
 
 async function activateDoc(doc: any) {
     if (!doc) return;
-    if (doc === deps.file) {
+    // 同一文档的快速路径只在该文档的视图确实已建出来（doc.pane 存在）时成立：
+    // 空内容区下后台建的标签（如 AI 浏览器 activate=false）没有 pane、内容区还停在欢迎页；
+    // 若它被当成了活动文档，直接早退会让「点终端胶囊行打开」毫无反应。
+    // 这种情况必须落到完整激活路径：建视图、切到 tabs 层、refreshDockFill 解开占满态。
+    if (doc === deps.file && doc.pane) {
         const g0 = groupOfDoc(doc.id);
         if (g0) { g0.activeId = doc.id; focusedGroupId = g0.id; }
         // 同一文档重新激活（单例虚拟文档的入口按钮如活动栏便签 / 点已激活的标签页）：

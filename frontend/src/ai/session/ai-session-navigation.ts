@@ -89,6 +89,7 @@ export type AISessionNavigationDeps = {
  */
 export type AISessionSwitchResult =
     | {outcome: 'local'; id: string; session: SessionLike}
+    | {outcome: 'side-tab'; id: string; session: SessionLike}
     | {outcome: 'window'; id: string; session: SessionLike}
     | {outcome: 'missing'; id: string}
     | {outcome: 'hydrate'; id: string; reason: string}
@@ -151,12 +152,13 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
         let target = deps.sessions.list().find((s) => s.id === id);
         if (!target) return {outcome: 'missing', id};
         // 切会话即退出原地编辑（编辑区 DOM 属于旧会话的消息气泡）；内容不丢，重画即可
-        if (deps.ui.inlineEditOf() && deps.ui.inlineEditOf().sessionId !== id) {
+        const askInTab = target.sideChatMode === 'ask' && !!target.sideOf && !!deps.sideChat.openTab;
+        if (!askInTab && deps.ui.inlineEditOf() && deps.ui.inlineEditOf().sessionId !== id) {
             deps.ui.setInlineEdit(null);
             deps.flash('已退出消息编辑（会话已切换）');
         }
         // 点会话即退出群聊视图（G6 面板化）：群讨论继续在 runtime 里跑，只是不显示
-        if (deps.ui.viewOf() !== 'session') deps.ui.setPanelView('session');
+        if (!askInTab && deps.ui.viewOf() !== 'session') deps.ui.setPanelView('session');
         // 懒加载会话：正文还没读上来（启动只补了当前会话 + 最近若干条）。先补正文再走切换流程，
         // 界面永远看不到「空对话」；同时避免任何一次写盘把还没读完的历史当成空内容写出去。
         // 大会话也先完整重放；分页投影不作为可交互会话。
@@ -202,6 +204,13 @@ export function createAISessionNavigation(deps: AISessionNavigationDeps): AISess
         const sideOfId = aiTextOf(target.sideOf).trim();
         if (sideOfId && sideOfId !== id && deps.sideChat.openTab) {
             const owner = deps.sessions.byId(sideOfId);
+            if (target.sideChatMode === 'ask') {
+                // 已经走过补水、工作区与窗口归属检查；只打开旁问，不提交其他面板选择。
+                // 母会话已删除也要保留 ask 限制，只有用户明确「转为独立会话」才解除。
+                deps.sideChat.openTab({sessionId:target.id, title:target.title || '支线对话',
+                    ownerTitle:owner?.title || '', snapAt:Number(target.createdAt) || Date.now()});
+                return {outcome:'side-tab', id:target.id, session:target};
+            }
             if (owner) {
                 deps.sideChat.openTab({
                     sessionId: target.id,

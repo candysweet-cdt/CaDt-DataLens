@@ -202,7 +202,7 @@ function setJsonQuerySelection(index: any) {
     if (!list) return;
     const rows = list.querySelectorAll('.jp-row');
     jsonQuery.index = Math.max(0, Math.min(rows.length - 1, index));
-    rows.forEach((row: any, i: any) => row.classList.toggle('selected', i === jsonQuery.index));
+    rows.forEach((row, i) => row.classList.toggle('selected', i === jsonQuery.index));
     const current = rows[jsonQuery.index];
     if (current && current.scrollIntoView) current.scrollIntoView({block: 'nearest'});
 }
@@ -263,7 +263,7 @@ function bindJsonQuery() {
     if (!input || !mask) return;
     input.addEventListener('input', scheduleJsonQuery);
     input.addEventListener('keydown', handleJsonQueryKey);
-    mask.addEventListener('mousedown', (e: any) => {
+    mask.addEventListener('mousedown', (e) => {
         if (e.target === mask) closeJsonQuery();
     });
 }

@@ -261,7 +261,7 @@ export function createMavenPanel(deps: any) {
             group: true,
             expandable: true,
             depth,
-            children: MAVEN_LIFECYCLE.map((goal: any) => ({
+            children: MAVEN_LIFECYCLE.map((goal) => ({
                 id: 'goal:' + rel + ':' + goal,
                 icon: 'play',
                 label: goal,

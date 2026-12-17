@@ -509,7 +509,7 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
             const next: RulesTable = normalizePermissionRules(current);
             const list = next[kind] && next[kind][behavior];
             if (!list) return false;
-            const index = list.findIndex((item: any) => item.toLowerCase() === String(rule || '').toLowerCase());
+            const index = list.findIndex((item) => item.toLowerCase() === String(rule || '').toLowerCase());
             if (index < 0) return false;
             list.splice(index, 1);
             await saveProjectRules(next);

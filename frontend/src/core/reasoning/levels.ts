@@ -14,17 +14,22 @@
 import {parseJson} from '../json/json-safe.ts';
 
 // 档位枚举：id → 中文标签 / 徽标配色档（css 的 --ai-lv-<tone>）/ 下发值。
+// 覆盖 OpenAI 兼容端点的 effort 词汇：none（关闭思考）/ minimal / low / medium / high / xhigh / max。
 export const REASONING_LEVEL_TABLE = {
-    low:    {label: '低',   tone: 'low',  wire: 'low'},
-    medium: {label: '中',   tone: 'mid',  wire: 'medium'},
-    high:   {label: '高',   tone: 'high', wire: 'high'},
-    xhigh:  {label: '极高', tone: 'max',  wire: 'xhigh'},
+    none:    {label: '关',   tone: 'auto', wire: 'none'},
+    minimal: {label: '极低', tone: 'low',  wire: 'minimal'},
+    low:     {label: '低',   tone: 'low',  wire: 'low'},
+    medium:  {label: '中',   tone: 'mid',  wire: 'medium'},
+    high:    {label: '高',   tone: 'high', wire: 'high'},
+    xhigh:   {label: '极高', tone: 'max',  wire: 'xhigh'},
+    max:     {label: '最大', tone: 'max',  wire: 'max'},
 } as const;
 
 export type ReasoningLevelId = keyof typeof REASONING_LEVEL_TABLE;
 
 // 档位从低到高的顺序（用于把不受支持的档位降级到「不高于它的最近一档」）。
-export const REASONING_LEVEL_ORDER: readonly ReasoningLevelId[] = ['low', 'medium', 'high', 'xhigh'];
+// 不含 none：关闭思考不是「力度」，降级时不能把某档降成「关」（resolveReasoningLevel 里单独处理）。
+export const REASONING_LEVEL_ORDER: readonly ReasoningLevelId[] = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 export interface ReasoningFamilyRule {
     /** 匹配去掉 vendor/ 前缀的小写模型 ID。 */
@@ -62,14 +67,16 @@ export function normalizeReasoningMode(value: unknown): ReasoningMode {
 }
 
 // OpenAI 原生档位：id 即下发值（不套内置映射）。
-export const OPENAI_REASONING_LEVELS: readonly string[] = ['minimal', 'low', 'medium', 'high', 'xhigh'];
+export const OPENAI_REASONING_LEVELS: readonly string[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 export const OPENAI_REASONING_LABELS: Record<string, string> = {
+    none: '关',
     minimal: '极低',
     low: '低',
     medium: '中',
     high: '高',
     xhigh: '极高',
+    max: '最大',
 };
 
 export function isOpenAIReasoningLevel(value: unknown): value is string {
@@ -82,11 +89,13 @@ export function openaiReasoningLabel(value: unknown): string {
 
 export function openaiReasoningTone(value: unknown): string {
     switch (value) {
+        case 'none': return 'auto';
         case 'minimal':
         case 'low': return 'low';
         case 'medium': return 'mid';
         case 'high': return 'high';
-        case 'xhigh': return 'max';
+        case 'xhigh':
+        case 'max': return 'max';
         default: return 'auto';
     }
 }
@@ -216,16 +225,39 @@ export function isReasoningLevel(value: unknown): value is ReasoningLevelId {
     return typeof value === 'string' && Object.prototype.hasOwnProperty.call(REASONING_LEVEL_TABLE, value);
 }
 
-export function reasoningLevelsForModel(model: unknown): readonly ReasoningLevelId[] {
+// 档位排序键：none 在最前，其余按 REASONING_LEVEL_ORDER；未知值排最后。
+function reasoningLevelRank(id: ReasoningLevelId): number {
+    if (id === 'none') return -1;
+    const index = REASONING_LEVEL_ORDER.indexOf(id);
+    return index < 0 ? REASONING_LEVEL_ORDER.length : index;
+}
+
+// 归一一份档位表（模型配置表 / 覆盖用）：只留已知档位 id、去重、按由低到高排序。
+export function normalizeReasoningLevels(raw: unknown): ReasoningLevelId[] {
+    if (!Array.isArray(raw)) return [];
+    const picked: ReasoningLevelId[] = [];
+    for (const item of raw) {
+        const id = typeof item === 'string' ? item.trim().toLowerCase() : '';
+        if (!isReasoningLevel(id) || picked.includes(id)) continue;
+        picked.push(id);
+    }
+    return picked.sort((a, b) => reasoningLevelRank(a) - reasoningLevelRank(b));
+}
+
+// 该模型的档位表：配置表（catalogLevels）命中就听表的，否则按模型族映射，再否则走默认低/中/高。
+export function reasoningLevelsForModel(model: unknown, catalogLevels?: readonly string[] | null): readonly ReasoningLevelId[] {
+    const fromCatalog = normalizeReasoningLevels(catalogLevels);
+    if (fromCatalog.length) return fromCatalog;
     const family = reasoningFamilyOf(model);
     return family ? family.levels : DEFAULT_REASONING_LEVELS;
 }
 
 // 把任意输入归一成「该模型实际可用」的档位：非法值回空串（= 不设 / 自动）；
 // 模型不支持的档位向下取最近一档（如非 GPT 模型上的 xhigh → high），绝不发未知值。
-export function resolveReasoningLevel(value: unknown, model?: unknown): ReasoningLevelId | '' {
+// none 只按「是否在可用表里」判定，不参与降级。
+export function resolveReasoningLevel(value: unknown, model?: unknown, catalogLevels?: readonly string[] | null): ReasoningLevelId | '' {
     if (!isReasoningLevel(value)) return '';
-    const levels = reasoningLevelsForModel(model);
+    const levels = reasoningLevelsForModel(model, catalogLevels);
     if (levels.includes(value)) return value;
     const want = REASONING_LEVEL_ORDER.indexOf(value);
     for (let i = want - 1; i >= 0; i--) {
@@ -236,8 +268,8 @@ export function resolveReasoningLevel(value: unknown, model?: unknown): Reasonin
 }
 
 // 真正写进请求体（reasoning_effort / reasoning.effort）的值；空串 = 不发该字段。
-export function reasoningEffortWireFor(value: unknown, model?: unknown): string {
-    const level = resolveReasoningLevel(value, model);
+export function reasoningEffortWireFor(value: unknown, model?: unknown, catalogLevels?: readonly string[] | null): string {
+    const level = resolveReasoningLevel(value, model, catalogLevels);
     if (!level) return '';
     const family = reasoningFamilyOf(model);
     const override = family && family.wire ? family.wire[level] : undefined;

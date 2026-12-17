@@ -3,7 +3,8 @@
 // G2/G3 在本文件继续：点名解析、group 块、主持人契约、看板合并、上下文组装、超时档。
 // 无 DOM、无副作用，可单测。
 
-import {aiEstimateTokens} from '../core/ai-constants.ts';
+import {aiClampText} from '../core/ai-text.ts';
+import {aiClampInt, aiEstimateTokens} from '../core/ai-constants.ts';
 import {agentCapability, agentThinkingTier, resolveAgentByKeyword} from '../agent/ai-agent-model.ts';
 import {MEMBER_TOOL_GID_PREFIX} from './ai-group-tools.ts';
 import {PERSONA_GUARD_DATA} from '../core/ai-persona.ts';
@@ -100,27 +101,17 @@ export const BUILTIN_CHAIR = {
     enabled: true,
 };
 
-function clampInt(value: any, min: any, max: any, fallback: any) {
-    const n = Math.round(Number(value));
-    if (!Number.isFinite(n)) return fallback;
-    return Math.min(max, Math.max(min, n));
-}
-
-function clampText(value: any, max: any) {
-    return String(value == null ? '' : value).slice(0, max);
-}
-
 // 群模式取值归一化的唯一来源：roundtable / task / free 之外一律回落圆桌。
 // 新建弹窗的草稿层、运行时 createGroup、读盘 normalizeGroupMeta 都走它——曾因草稿层自己写了
 // 「非 task 即 roundtable」的三元，把 free 静默改写成圆桌，导致自由聊天在 UI 上完全不可达。
 export function normalizeGroupMode(value: any) {
-    return GROUP_MODES.some((m: any) => m.id === value) ? value : 'roundtable';
+    return GROUP_MODES.some((m) => m.id === value) ? value : 'roundtable';
 }
 
 export function normalizeChair(raw: any) {
     const c = raw && typeof raw === 'object' ? raw : {};
     return {
-        kind: CHAIR_KINDS.some((k: any) => k.id === c.kind) ? c.kind : 'ai',
+        kind: CHAIR_KINDS.some((k) => k.id === c.kind) ? c.kind : 'ai',
         agentId: String(c.agentId || ''),
         policy: c.policy === 'adaptive' ? 'adaptive' : 'round-plan',
         modelRef: String(c.modelRef || ''),
@@ -141,10 +132,10 @@ function normalizeTimeouts(raw: any) {
 function normalizeGroupContext(raw: any) {
     const c = raw && typeof raw === 'object' ? raw : {};
     return {
-        preferredWindow: clampInt(c.preferredWindow, 0, 8388608, 262144),
-        maxContextTokens: clampInt(c.maxContextTokens, 0, 8388608, 0),
-        boardTokenBudget: clampInt(c.boardTokenBudget, 256, 32768, BOARD_TOKEN_BUDGET),
-        briefBoardTokenBudget: clampInt(c.briefBoardTokenBudget, 128, 16384, BRIEF_BOARD_TOKEN_BUDGET),
+        preferredWindow: aiClampInt(c.preferredWindow, 0, 8388608, 262144),
+        maxContextTokens: aiClampInt(c.maxContextTokens, 0, 8388608, 0),
+        boardTokenBudget: aiClampInt(c.boardTokenBudget, 256, 32768, BOARD_TOKEN_BUDGET),
+        briefBoardTokenBudget: aiClampInt(c.briefBoardTokenBudget, 128, 16384, BRIEF_BOARD_TOKEN_BUDGET),
     };
 }
 
@@ -153,7 +144,7 @@ function normalizeDiscussion(raw: any) {
     const arr = (value: any) => (Array.isArray(value) ? value : []);
     return {
         // 不限轮次时轮次号会一直涨：上限从 99 放宽到 9999
-        round: clampInt(d.round, 0, 9999, 0),
+        round: aiClampInt(d.round, 0, 9999, 0),
         agenda: arr(d.agenda).map((item: any) => String(item || '').slice(0, 200)).filter(Boolean),
         positions: arr(d.positions),
         agreements: arr(d.agreements).map(String),
@@ -202,7 +193,7 @@ export function normalizeGroupMeta(raw: any) {
         v: GROUP_SCHEMA,
         kind: 'group',
         id: String(source.id || ''),
-        title: clampText(source.title, GROUP_TITLE_MAX),
+        title: aiClampText(source.title, GROUP_TITLE_MAX),
         createdAt: Number(source.createdAt) || now,
         updatedAt: Number(source.updatedAt) || now,
         workspace: String(source.workspace || ''),
@@ -211,12 +202,12 @@ export function normalizeGroupMeta(raw: any) {
             : [],
         mode: normalizeGroupMode(source.mode),
         chair: normalizeChair(source.chair),
-        topic: clampText(source.topic, GROUP_TOPIC_MAX),
-        goal: GROUP_GOALS.some((g: any) => g.id === source.goal) ? source.goal : 'explore',
+        topic: aiClampText(source.topic, GROUP_TOPIC_MAX),
+        goal: GROUP_GOALS.some((g) => g.id === source.goal) ? source.goal : 'explore',
         // 0 = 不限轮次；老 meta（1–3）原样保留，新群默认 5
-        maxRounds: clampInt(source.maxRounds, GROUP_UNLIMITED_ROUNDS, GROUP_MAX_ROUNDS, GROUP_DEFAULT_ROUNDS),
-        maxSpeeches: clampInt(source.maxSpeeches, 1, GROUP_SPEECHES_MAX, GROUP_SPEECHES_MIN),
-        maxTokensPerDiscussion: clampInt(source.maxTokensPerDiscussion, 0, 100000000, 0),
+        maxRounds: aiClampInt(source.maxRounds, GROUP_UNLIMITED_ROUNDS, GROUP_MAX_ROUNDS, GROUP_DEFAULT_ROUNDS),
+        maxSpeeches: aiClampInt(source.maxSpeeches, 1, GROUP_SPEECHES_MAX, GROUP_SPEECHES_MIN),
+        maxTokensPerDiscussion: aiClampInt(source.maxTokensPerDiscussion, 0, 100000000, 0),
         roundMode: source.roundMode === 'parallel' ? 'parallel' : 'sequential',
         timeouts: normalizeTimeouts(source.timeouts),
         context: normalizeGroupContext(source.context),
@@ -227,7 +218,7 @@ export function normalizeGroupMeta(raw: any) {
         sharedSummary: normalizeSharedSummary(source.sharedSummary),
         minutes: source.minutes && typeof source.minutes === 'object' ? source.minutes : null,
         lastMessageId: String(source.lastMessageId || ''),
-        lastPreview: clampText(source.lastPreview, GROUP_LAST_PREVIEW_MAX),
+        lastPreview: aiClampText(source.lastPreview, GROUP_LAST_PREVIEW_MAX),
         messageCount: Number(source.messageCount) || 0,
     };
 }
@@ -367,7 +358,7 @@ export function buildMemberSystemPrompt({agent, participantsText, modeLabel, rou
     if (agent.personaText) {
         parts.push(`<agent_persona>\n${PERSONA_GUARD_DATA}\n${agent.personaText}\n</agent_persona>`);
     }
-    const style = REPLY_STYLES.find((s: any) => s && s.id === agent.replyStyle);
+    const style = REPLY_STYLES.find((s) => s && s.id === agent.replyStyle);
     if (style && style.prompt) {
         parts.push(`<reply_style>\n${style.prompt}\n</reply_style>`);
     }
@@ -653,7 +644,7 @@ export function minutesFromBoard(meta: any) {
     const out: any[] = [];
     out.push(`# 群聊纪要：${meta.title || '未命名群聊'}`);
     if (meta.topic) out.push(`\n**议题**：${meta.topic}`);
-    out.push(`\n目标：${(GROUP_GOALS.find((g: any) => g.id === meta.goal) || {label: '探索'}).label}；共 ${d.round || 1} 轮。`);
+    out.push(`\n目标：${(GROUP_GOALS.find((g) => g.id === meta.goal) || {label: '探索'}).label}；共 ${d.round || 1} 轮。`);
     if (d.agreements.length) {
         out.push('\n## 共识');
         for (const item of d.agreements) out.push('- ' + item);
@@ -839,9 +830,9 @@ export const RELAY_CAPS = {
 export function normalizeRelay(raw: any) {
     const r = raw && typeof raw === 'object' ? raw : {};
     return {
-        stage: clampInt(r.stage, 0, GROUP_MEMBER_MAX, 0),
+        stage: aiClampInt(r.stage, 0, GROUP_MEMBER_MAX, 0),
         done: r.done === true,
-        passes: clampInt(r.passes, 0, 999, 0),
+        passes: aiClampInt(r.passes, 0, 999, 0),
     };
 }
 
@@ -1026,7 +1017,7 @@ export function buildGroupDraft({agents, params}: any) {
         if (!resolved.ok) {
             if (resolved.reason === 'ambiguous') {
                 return {ok: false, error: '成员「' + String(ref) + '」匹配到多个智能体，请写 id 或完整名字：' +
-                    resolved.candidates.map((agent: any) => agent.name + '（' + agent.id + '）').join('；')};
+                    resolved.candidates.map((agent) => agent.name + '（' + agent.id + '）').join('；')};
             }
             const available = list.filter((agent: any) => agent.enabled !== false).map((agent: any) => agent.name);
             return {ok: false, error: '找不到智能体「' + String(ref) + '」；可加入的成员：' + (available.join('、') || '（暂无，先用 create_agent 创建）')};
@@ -1046,9 +1037,9 @@ export function buildGroupDraft({agents, params}: any) {
     }
 
     const mode = String(p.mode == null ? '' : p.mode).trim() || 'roundtable';
-    if (!GROUP_MODES.some((item: any) => item.id === mode)) return {ok: false, error: 'mode 只能是 roundtable / task / free / relay（relay 按成员顺序接力）'};
+    if (!GROUP_MODES.some((item) => item.id === mode)) return {ok: false, error: 'mode 只能是 roundtable / task / free / relay（relay 按成员顺序接力）'};
     const goal = String(p.goal == null ? '' : p.goal).trim() || 'decide';
-    if (!GROUP_GOALS.some((item: any) => item.id === goal)) return {ok: false, error: 'goal 只能是 explore / decide / plan / review'};
+    if (!GROUP_GOALS.some((item) => item.id === goal)) return {ok: false, error: 'goal 只能是 explore / decide / plan / review'};
     // 0 = 不限轮次（手动结束）；默认 5。发言上限按成员数×轮数推导（G6），
     // AI 代建与新建弹窗共用同一推导，避免「5 人 3 轮被 12 次上限截断」
     const rounds = p.rounds == null || p.rounds === '' ? GROUP_DEFAULT_ROUNDS : Number(p.rounds);
@@ -1061,13 +1052,13 @@ export function buildGroupDraft({agents, params}: any) {
     const chairInput = p.chair && typeof p.chair === 'object' && !Array.isArray(p.chair) ? p.chair : null;
     const policyRaw = chairInput && chairInput.policy != null ? chairInput.policy : p.policy;
     const policy = String(policyRaw == null ? '' : policyRaw).trim() || 'round-plan';
-    if (!CHAIR_POLICIES.some((item: any) => item.id === policy)) return {ok: false, error: 'policy 只能是 round-plan / adaptive'};
+    if (!CHAIR_POLICIES.some((item) => item.id === policy)) return {ok: false, error: 'policy 只能是 round-plan / adaptive'};
 
     let chairKind = 'ai';
     let chairRef = '';
     if (chairInput) {
         chairKind = String(chairInput.kind == null ? '' : chairInput.kind).trim() || 'ai';
-        if (!CHAIR_KINDS.some((item: any) => item.id === chairKind)) return {ok: false, error: 'chair.kind 只能是 ai / member / user'};
+        if (!CHAIR_KINDS.some((item) => item.id === chairKind)) return {ok: false, error: 'chair.kind 只能是 ai / member / user'};
         const ref = chairInput.agent != null ? chairInput.agent : (chairInput.agentId != null ? chairInput.agentId : chairInput.name);
         chairRef = ref == null ? '' : ref;
     } else if (p.chair != null && String(p.chair).trim() !== '') {
@@ -1093,7 +1084,7 @@ export function buildGroupDraft({agents, params}: any) {
         if (!resolved.ok) {
             if (resolved.reason === 'ambiguous') {
                 return {ok: false, error: '主持人「' + String(chairRef) + '」匹配到多个智能体，请写 id 或完整名字：' +
-                    resolved.candidates.map((agent: any) => agent.name + '（' + agent.id + '）').join('；')};
+                    resolved.candidates.map((agent) => agent.name + '（' + agent.id + '）').join('；')};
             }
             return {ok: false, error: '找不到主持人智能体「' + String(chairRef) + '」'};
         }

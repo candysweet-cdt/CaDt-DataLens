@@ -108,8 +108,8 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
             const status = root && backend.GitStatusFor ? (await backend.GitStatusFor(root)) as GitStatusLike | null : null;
             if (status && status.available) {
                 untrackedSet = new Set((status.entries || [])
-                    .filter((entry: any) => entry.state === 'untracked')
-                    .map((entry: any) => String(entry.path || '').replace(/\\/g, '/')));
+                    .filter((entry) => entry.state === 'untracked')
+                    .map((entry) => String(entry.path || '').replace(/\\/g, '/')));
             }
         } catch (e) {}
         const paths = files.map((file: any) => String(file.path || file.relPath || '').replace(/\\/g, '/'));
@@ -339,7 +339,7 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
                 undo.setAttribute('aria-label', '撤销对 ' + file.relPath + ' 的修改');
                 undo.textContent = '撤销';
                 undo.dataset.tip = '回滚该文件到 HEAD（AI 新建的文件将被删除）';
-                undo.addEventListener('click', (e: any) => {
+                undo.addEventListener('click', (e) => {
                     e.stopPropagation();
                     rollbackChangeFiles([file]);
                 });

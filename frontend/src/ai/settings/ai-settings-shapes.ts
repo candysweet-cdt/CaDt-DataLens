@@ -5,74 +5,11 @@
 // （ai-settings-dialog / ai-settings-menus / ai-model-picker / ai-model-settings）。写在
 // 各自文件里就是三份会漂移的投影，所以统一放这里，只此一份。
 //
-// ## 边界：这是投影，不是真源
-// 账号与模型条目在宿主侧仍是 `any`（`normalizeProfile` / `normalizeModelEntry` 都返回 any），
-// 这里**只声明本域实际读写的字段**。多写一个字段就等于多一份要维护的投影，所以刻意写窄；
-// 等那两个归一化函数有了类型，这些接口应改为 `ReturnType<typeof …>` 并删掉手写部分。
-//
-// ## 为什么不全用 unknown
-// 这些对象在消费侧是逐字段读写的（`profile.proxy = …`、`entry.thinkingBudget = …`），
-// 写成 unknown 会让每处访问都要断言，类型门退化成噪音。值类型按调用点实读定，宁宽勿错：
-// 例如 `provider` 是 string 而不是 `'openai' | 'anthropic' | 'responses'` 枚举——宿主允许
-// 自定义 provider 串（预设账号表里就有非三选一的取值），写死枚举会造出「能跑但报错」的假错。
-//
-// 只放类型，不放运行时代码。
-
+import type {AIAppModelEntry, AIAppProfile} from '../core/ai-contract-types.ts';
 import type {createModelCatalogStore} from '../core/model-catalog.ts';
 
-/** 账号（profile）在本域的读写面。 */
-export interface AISettingsProfile {
-    id: string;
-    name: string;
-    provider: string;
-    baseURL: string;
-    apiKey: string;
-    temperature: number;
-    /** 'system' | 'direct' | 自定义代理 URL（宿主允许任意串，见 refreshSettingsPane 的归一） */
-    proxy: string;
-    extraHeaders: Record<string, string>;
-    /** 完整 URL：true 时把 baseURL 当完整端点原样使用，不再拼接协议路径 */
-    fullUrl?: boolean;
-    /** 请求体覆盖：用户手填的 JSON 对象，每轮合并进请求体（缺省 {} = 不覆盖） */
-    extraBody?: Record<string, unknown>;
-    models: AISettingsModelEntry[];
-    /** 该账号上次选中的模型条目 id（切换账号时回到它；空串 = 用首个条目） */
-    lastModelId: string;
-    /** 额度外显配置（model-settings 的余额行只看 enabled） */
-    usage?: {enabled?: boolean} & Record<string, unknown>;
-    /** 账号分组 id（空串 = 散账号；成员卡按它归组，见 rotation 方案） */
-    groupId?: string;
-    /** 成员备注（建组/组内添加时的用途说明，账号卡上显示） */
-    note?: string;
-}
-
-/** 模型条目（entry）在本域的读写面。 */
-export interface AISettingsModelEntry {
-    id: string;
-    model: string;
-    /** 推理模式：'default'（内置规则）/ 'openai'（原生档位）/ 'custom'（自定义 JSON）；缺省 = default */
-    reasoningMode?: string;
-    /** 推理强度档位 id（当前模式的档位 id），空串 = 不设 */
-    reasoningEffort: string;
-    /** 自定义 JSON 映射原文（仅 custom 模式使用；切模式保留） */
-    reasoningCustom?: string;
-    /** 扩展思考（仅 Anthropic 原生） */
-    thinking: boolean;
-    /** 思考预算（**token**，不是毫秒/秒；clampThinkingBudget 的上下界 1024–393215） */
-    thinkingBudget: number;
-    /** 上下文窗口（token） */
-    contextWindow: number;
-    /** 最大输出窗口（token） */
-    outputWindow: number;
-    /** 每分钟请求上限，0 = 不限 */
-    rpm: number;
-    /** 用户备注（模型选择器行内小字 / 设置编辑器末行）；纯偏好，不进 model-catalog */
-    note: string;
-    /** 模态开关（键 = input[data-modality] 的 data 值） */
-    modalities: Record<string, boolean>;
-    /** 窗口 / 能力是否仍由配置表托管（false = 用户手改过，不再自动回填） */
-    autoFilled: boolean;
-}
+export type AISettingsProfile = AIAppProfile;
+export type AISettingsModelEntry = AIAppModelEntry;
 
 /** 模型配置表 store 的推导类型（成员逐个取，不手抄）。 */
 export type AIModelCatalogStore = ReturnType<typeof createModelCatalogStore>;

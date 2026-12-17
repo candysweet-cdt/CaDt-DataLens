@@ -197,7 +197,7 @@ export function createMessageCenter(ctx: any) {
             toast.classList.remove('show');
             setTimeout(() => toast.remove(), 180);
         };
-        close.addEventListener('click', (e: any) => {
+        close.addEventListener('click', (e) => {
             e.stopPropagation();
             dismiss();
         });

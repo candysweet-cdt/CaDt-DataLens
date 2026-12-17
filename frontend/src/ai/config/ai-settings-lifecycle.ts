@@ -65,8 +65,8 @@ export function createAISettingsLifecycle(deps: AISettingsLifecycleDeps) {
     const cfgWriter = createAIConfigWriter({
         backend,
         store: {
-            readKey: (key: any) => kvGet(key),
-            writeMirror: (text: any) => kvSet(AI_CONFIG_KEY, text),
+            readKey: (key) => kvGet(key),
+            writeMirror: (text) => kvSet(AI_CONFIG_KEY, text),
             redactMirror: mirrorWithoutKeys,
         },
         config: {

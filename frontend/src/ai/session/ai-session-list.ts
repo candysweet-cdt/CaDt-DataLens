@@ -364,7 +364,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             clearTimeout(filterDebounce);
             filterDebounce = setTimeout(() => setSessionFilter(sessionFilterInput.value), 150);
         });
-        sessionFilterInput.addEventListener('keydown', (e: any) => {
+        sessionFilterInput.addEventListener('keydown', (e) => {
             if (e.key !== 'Escape') return;
             e.stopPropagation();
             toggleSessionFilter(false);
@@ -580,7 +580,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             const id = itemEl ? String(itemEl.dataset.aiSessionId || '') : '';
             return id ? sessionById(id) : null;
         };
-        sessionListEl.addEventListener('click', (e: any) => {
+        sessionListEl.addEventListener('click', (e) => {
             const target = e.target as HTMLElement | null;
             if (!target || typeof target.closest !== 'function') return;
             const kind = resolveListClickTarget((selector: string) => target.closest(selector));
@@ -917,7 +917,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 // 排序：点开菜单二选一（当前生效方式打勾，含缺省现算值）；选后落盘并重绘。
                 // 宿主没给菜单能力（浮窗/测试）时不渲染这个按钮，避免死按钮。
                 if (showContextMenu) {
-                    const sortBtn = makeHeadBtn('sort', '排序方式', (e: any) => {
+                    const sortBtn = makeHeadBtn('sort', '排序方式', (e) => {
                         e.stopPropagation();
                         const rect = sortBtn.getBoundingClientRect();
                         const current = effectiveSortMode();
@@ -943,7 +943,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 //（清词后所有组突然全折叠）——过滤态直接禁用这个按钮。
                 const allExpandedNow = groups.every((g: any) => workspaceGroupExpanded(g.key, g, groupEnv));
                 const toggleBtn = makeHeadBtn(allExpandedNow ? 'collapse-all' : 'expand-all',
-                    allExpandedNow ? '折叠全部工作区' : '展开全部工作区', (e: any) => {
+                    allExpandedNow ? '折叠全部工作区' : '展开全部工作区', (e) => {
                         e.stopPropagation();
                         if (sessionFilterText) return;
                         setAllGroupsExpanded(!allExpandedNow);
@@ -956,7 +956,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 // 新建工作区：走既有「打开文件夹…」链（选目录即加入列表），与分组菜单同一入口。
                 // 宿主没提供时不渲染，避免点了没反应的死按钮。
                 if (workspaceMenuHost.openFolder) {
-                    const newWsBtn = makeHeadBtn('plus', '新建工作区', (e: any) => {
+                    const newWsBtn = makeHeadBtn('plus', '新建工作区', (e) => {
                         e.stopPropagation();
                         workspaceMenuHost.openFolder?.();
                     });
@@ -993,7 +993,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                     actions.className = 'ai-session-group-actions';
                     const add = IconButton({icon: 'plus', iconSize: 12, accessibleName: '新建会话', appearance: 'plain', className: 'ai-session-group-action'});
                     add.dataset.aiListFocus = key + ':add';
-                    add.addEventListener('click', (e: any) => {
+                    add.addEventListener('click', (e) => {
                         e.stopPropagation();
                         workspaceGroupOverrides.set(group.key, true);
                         ensureOpen();
@@ -1003,7 +1003,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                     const menu = IconButton({icon: 'more', iconSize: 12, accessibleName: '工作区操作', appearance: 'plain', className: 'ai-session-group-action'});
                     menu.dataset.aiListFocus = key + ':menu';
                     menu.setAttribute('aria-haspopup', 'true');
-                    menu.addEventListener('click', (e: any) => {
+                    menu.addEventListener('click', (e) => {
                         e.stopPropagation();
                         const rect = menu.getBoundingClientRect();
                         showWorkspaceMenu(group, rect.left, rect.bottom + 4, menu);
@@ -1103,7 +1103,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                         const more = IconButton({icon: 'more', iconSize: 12, accessibleName: '分组操作：' + label, tip: '分组操作', appearance: 'plain', className: 'ai-session-subgroup-action'});
                         more.dataset.aiListFocus = 'subgroup-menu:' + pageKey;
                         more.setAttribute('aria-haspopup', 'true');
-                        more.addEventListener('click', (e: any) => {
+                        more.addEventListener('click', (e) => {
                             e.stopPropagation();
                             const rect = more.getBoundingClientRect();
                             showSubgroupMenu(group, sub, archived, rect.left, rect.bottom + 4, more);

@@ -194,7 +194,7 @@ export function createAITodos(ctx: AITodosDeps) {
         curToggle.setAttribute('role', 'button');
         curToggle.setAttribute('aria-label', '收起时显示进行中的任务');
         curToggle.innerHTML = iconSvg('eye');
-        curToggle.addEventListener('click', (e: any) => {
+        curToggle.addEventListener('click', (e) => {
             // 不触发头部的折叠/展开
             e.stopPropagation();
             setCurrentBadgeEnabled(!currentBadgeEnabled());

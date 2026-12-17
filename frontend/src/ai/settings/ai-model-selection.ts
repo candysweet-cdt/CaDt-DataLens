@@ -1,5 +1,6 @@
 // 普通聊天的模型选择：切换只写当前会话及普通窗口默认。独立管家的模型不经此入口。
-import type {AISettingsProfile} from './ai-settings-shapes.ts';
+import type {SessionLike} from '../core/ai-contract-types.ts';
+import type {AISettingsProfile, AISettingsModelEntry} from './ai-settings-shapes.ts';
 import {rememberEffectiveModelId} from '../config/ai-account-groups.ts';
 import {createAIModelActions, createAIModelSwitchNotes,
     type AIModelActionsDeps as Model, type AIModelSwitchNotesDeps as Notes} from './ai-model-actions.ts';
@@ -13,13 +14,15 @@ export type AIModelSelectionDeps = {
     clampThinkingBudget: Model['clampThinkingBudget'];
     maybeAutoCompact: Model['maybeAutoCompact'];
     ui: Model['ui'];
+    /** 模型配置表命中（读 reasoningLevels）：传给留痕与动作两处。 */
+    catalogMatch: Model['catalogMatch'];
 };
 
 export function createAIModelSelection(deps: AIModelSelectionDeps) {
-    const {el, session, appendNote, getConfig, saveConfig, clampThinkingBudget, maybeAutoCompact, ui} = deps;
-    const modelNotes = createAIModelSwitchNotes({current: session.current, appendNote});
+    const {el, session, appendNote, getConfig, saveConfig, clampThinkingBudget, maybeAutoCompact, ui, catalogMatch} = deps;
+    const modelNotes = createAIModelSwitchNotes({current: session.current, appendNote, catalogMatch});
     const modelActions = createAIModelActions({
-        el, config: getConfig, session,
+        el, config: getConfig, session, catalogMatch,
         applyWindowModel: (profileId, modelId) => {
             const config = getConfig();
             config.activeProfileId = profileId;
@@ -27,18 +30,18 @@ export function createAIModelSelection(deps: AIModelSelectionDeps) {
         },
         applyWindowGroup: groupId => { getConfig().activeGroupId = groupId; },
         setGroupMember: (groupId, memberId) => {
-            const group = (getConfig().profileGroups || []).find((x): x is {id: string; currentMemberId?: string} =>
+            const group = (getConfig().profileGroups || []).find((x) =>
                 !!x && typeof x === 'object' && 'id' in x && x.id === groupId);
             if (group) group.currentMemberId = memberId;
         },
         rememberModel: (accountId, entryId) => {
             const config = getConfig();
-            const account = ((config.profiles || []) as AISettingsProfile[]).find(item => item.id === accountId);
+            const account = (config.profiles || []).find(item => item.id === accountId);
             if (account) rememberEffectiveModelId(config, account, entryId);
         },
         saveConfig, notes: modelNotes, clampThinkingBudget, maybeAutoCompact, ui,
     });
-    function flushModelSwitchNote(session: any, profile?: any, entry?: any, autonomous?: boolean) {
+    function flushModelSwitchNote(session: SessionLike | null, profile?: AISettingsProfile | null, entry?: AISettingsModelEntry | null, autonomous?: boolean) {
         return modelNotes.flush(session, profile ? {profile, entry, autonomous: !!autonomous} : undefined);
     }
     return {modelActions, modelNotes, flushModelSwitchNote};

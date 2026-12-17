@@ -28,7 +28,7 @@ export function generatedTitle(text: any) {
     value = value.replace(/^[\s\S]*<\/think(?:ing)?>/i, '');
     value = value.replace(/^```[a-z]*\s*/i, '').replace(/```$/, '').trim();
     if (!value) return '';
-    value = value.split(/\r?\n/).map((line: any) => line.trim()).find(Boolean) || '';
+    value = value.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || '';
     value = value.replace(/^#+\s*/, '');
     value = value.replace(/^(标题|会话标题|title)\s*[:：]\s*/i, '');
     value = value.replace(/^[*_]+|[*_]+$/g, '');

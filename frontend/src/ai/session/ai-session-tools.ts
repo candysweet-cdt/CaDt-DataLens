@@ -1,6 +1,7 @@
 // ai-session-tools.ts：AI 跨会话检索工具（session_search / session_read）的纯函数——
 // 搜索结果分组渲染与会话 JSONL 摘要。工具执行在 ai-panel.js，这里只做无副作用整形，
 // 配套测试见 ai-session-tools.test.ts。
+import {aiClampInt} from '../core/ai-constants.ts';
 import {replaySessionLog, textOf} from './ai-session-store.ts';
 import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 
@@ -10,12 +11,6 @@ type Dict = Record<string, any>;
 // 单次 session_read 的输出预算：总字符上限与单条消息截断长度（跨会话上下文，宁可少给不要灌满）
 export const AI_SESSION_DIGEST_MAX_CHARS = 8000;
 export const AI_SESSION_MESSAGE_MAX_CHARS = 800;
-
-function clampInt(value: unknown, min: number, max: number, fallback: number): number {
-    const n = Math.round(Number(value));
-    if (!Number.isFinite(n)) return fallback;
-    return Math.min(max, Math.max(min, n));
-}
 
 function oneLine(text: unknown, max: number): string {
     const value = textOf(text).replace(/\s+/g, ' ').trim();
@@ -107,7 +102,7 @@ export function formatSessionSearchResult(query: unknown, result: unknown): stri
 // session_read：把会话 JSONL 原文摘要成「头部信息 + 若干条消息」。
 // options.query 给了就按关键词定位（返回命中消息及其前后各一条），否则取最近 limit 条。
 export function sessionLogDigest(raw: unknown, options: Dict = {}): string {
-    const limit = clampInt(options.limit, 1, 50, 20);
+    const limit = aiClampInt(options.limit, 1, 50, 20);
     const query = textOf(options.query).trim();
     const currentWorkspace = textOf(options.workspace).trim();
     const replayed = replaySessionLog(raw);

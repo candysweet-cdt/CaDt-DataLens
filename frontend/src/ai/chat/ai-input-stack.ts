@@ -91,10 +91,10 @@ export function createAIInputStack(deps: AIInputStackDeps) {
         slashState,
         submitText,
         // 停止后暂停态：直发成功起轮时解除（队列侧在用户主动排队 / 插话时也会解除）
-        clearPause: (id: any) => queueMod.clearPause(id),
+        clearPause: (id) => queueMod.clearPause(id),
         nextAttachSeq,
         // 排队/插话/抢占消费输入后作废会话草稿（防切回会话时复活出已排队文本）
-        dropComposerDraft: (sessionId: any) => dropComposerDraft(sessionId),
+        dropComposerDraft: (sessionId) => dropComposerDraft(sessionId),
         // 引用卡片点击开全文：复用主窗只读虚拟文档标签
         openVirtualDoc,
         // 路径引用 chip 点击跳源文件行列（主窗 openTargets；浮窗未注入时降级）
@@ -164,7 +164,7 @@ export function createAIInputStack(deps: AIInputStackDeps) {
     const mailboxView = createAIMailboxView({
         el,
         notices: deps.mailbox.notices,
-        session: {current: () => currentSession(), byId: (id: any) => sessionById(id)},
+        session: {current: () => currentSession(), byId: (id) => sessionById(id)},
         setChipCount: deps.mailbox.setChipCount,
         popKind: deps.mailbox.popKind,
         renderPop: deps.mailbox.renderPop,

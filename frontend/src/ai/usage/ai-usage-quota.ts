@@ -667,7 +667,7 @@ export function createAIUsageQuota(deps: UsageQuotaDeps) {
         const colon = host.lastIndexOf(':');
         if (colon > 0 && /^\d+$/.test(host.slice(colon + 1))) host = host.slice(0, colon);
         host = host.toLowerCase();
-        return OFFICIAL_USAGE_HOSTS.some((known: any) => host === known || host.endsWith('.' + known));
+        return OFFICIAL_USAGE_HOSTS.some((known) => host === known || host.endsWith('.' + known));
     }
 
 // ===== 脚本查询与轮转 =====

@@ -98,7 +98,7 @@ test('数据：发送时写快照、重放时回填、序列化自动透传', ()
     assert.match(turn, /messageKit\.snapshotAttachments\(textAttachments\)/);
     assert.match(turn, /if \(inlineAttachments\.length\) userMessage\.attachments = inlineAttachments;/);
 
-    const normalize = sliceBetween(normSrc, 'function normalizeMessage(raw: any) {', "if (role === 'tool') {");
+    const normalize = sliceBetween(normSrc, 'function normalizeMessage(', "if (role === 'tool') {");
     assert.match(normalize, /normalizeMessageAttachments\(raw\.attachments\)/);
 
     // 落盘是通用白名单（`_` 前缀之外全透传），新字段不需要改序列化

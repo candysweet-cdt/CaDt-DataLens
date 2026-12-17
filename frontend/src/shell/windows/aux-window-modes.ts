@@ -72,7 +72,7 @@ export function createAuxWindowModes(deps: AuxWindowModesDeps) {
             btn.dataset.tip = a.tip || a.label || '';
             btn.setAttribute('aria-label', a.tip || a.label || '');
             btn.innerHTML = iconSvg(a.icon || 'close', 12);
-            btn.addEventListener('click', (e: any) => {
+            btn.addEventListener('click', (e) => {
                 e.stopPropagation();
                 a.onClick(e);
             });

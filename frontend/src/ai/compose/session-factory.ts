@@ -216,7 +216,7 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
         sessionFilterRow: ports.els.filterRow,
         sessionFilterInput: ports.els.filterInput,
         // 只露「设渲染窗口」一个写口：表本身与宿主 re-render 共管，不给模块拿 Map
-        setRenderWindow: (sessionId: string, state: any) => { ports.runtime.renderWindows.set(sessionId, state); },
+        setRenderWindow: (sessionId: string, state) => { ports.runtime.renderWindows.set(sessionId, state); },
         streams: ports.runtime.streams,
         backend: ports.backend,
         // 支线对话（阶段 F）与会话信箱（阶段 H）：构造在本模块之后，惰性转发
@@ -310,7 +310,7 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
     // 两张草稿表随模块自持；宿主只提供「读/写输入区」与两个判定。
     const composerDrafts = createAIComposerDrafts({
         readComposer: () => ({text: el.input ? String(el.input.value || '') : '', attachments: composer().getAttachments()}),
-        applyDraft: (draft: any) => {
+        applyDraft: (draft) => {
             composer().setAttachments(draft ? draft.attachments.slice() : []);
             if (el.input) {
                 el.input.value = draft ? draft.text : '';
@@ -333,7 +333,7 @@ export function createSessionDomain(ports: SessionPorts): SessionDomain {
     const sessionRewind = createAISessionRewind({
         currentSession: ports.sessions.current,
         busy: {
-            isBusy: (sessionId: string, opts: any) => ports.isBusy(sessionId, opts),
+            isBusy: (sessionId: string, opts) => ports.isBusy(sessionId, opts),
             compactOf: (sessionId: string) => ports.runtime.compactOf(sessionId),
             compactPreparing: () => compactPreparationSessionId(),
         },

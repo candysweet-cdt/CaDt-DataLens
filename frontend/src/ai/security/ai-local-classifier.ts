@@ -170,7 +170,7 @@ function lcExtractSubcommands(text: any) {
 }
 
 export function lcSegment(command: any) {
-    const segs = String(command || '').split(/\r\n|\r|\n|\u0085|\u2028|\u2029|&&|\|\||;|\||(?<![>&])&/).map((seg: any) => seg.trim()).filter(Boolean);
+    const segs = String(command || '').split(/\r\n|\r|\n|\u0085|\u2028|\u2029|&&|\|\||;|\||(?<![>&])&/).map((seg) => seg.trim()).filter(Boolean);
     // 命令替换 / 反引号 / 进程替换内容作为独立段参与 max（红队 F1，见 lcExtractSubcommands）；
     // 外层段保留——subshell:eval 桶等外层结构信号仍在外层段口径里
     const subs: any[] = [];
@@ -412,7 +412,7 @@ export function lcSanitizeCommand(text: any, limit?: any) {
     // Bearer 前缀原样保留只打令牌本体
     out = out.replace(
         /\b(api[_-]?key|token|secret|password|passwd|pwd|authorization|credential)(\s*[=:]\s*|\s+)(["']?)(bearer\s+)?[^\s"']+\3/gi,
-        (match: any, key: any, sep: any, quote: any, bearerPrefix: any) => key + sep + quote + (bearerPrefix ? bearerPrefix + '***' : '***') + quote);
+        (match, key: any, sep: any, quote: any, bearerPrefix: any) => key + sep + quote + (bearerPrefix ? bearerPrefix + '***' : '***') + quote);
     // 再打裸 Bearer 令牌（无键名形态）
     out = out.replace(/\b(bearer)(\s+)(["']?)[a-z0-9._~+/=-]+\3/gi, '$1$2$3***$3');
     out = out.replace(/\s+/g, ' ').trim();

@@ -1525,7 +1525,7 @@ export type AIToolDefsDeps = {
     orchestrationInfoOf?: (session: SessionLike) => {role?: unknown; owns?: unknown} | null;
     pluginToolCatalog?: () => Array<{pluginName: string; tools?: string[]}>;
     pluginToolDefs?: (scope: string, planMode: boolean) => ToolDefLike[];
-    subAgentModelChoices?: () => string[];
+    subAgentModelChoices?: () => import('../core/ai-config-model.ts').SubAgentModelChoice[];
     subAgentRounds?: () => number;
     videoCapableOf?: (session: SessionLike) => boolean;
 };
@@ -1548,6 +1548,7 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
         ? ctx.orchestrationInfoOf
         : () => null;
     function toolsForScope(scope: any, planMode: any, session: any) {
+        if (session?.sideOf && session.sideChatMode === 'ask') return [];
         const list: ToolDefLike[] = [
             AI_TOOL_DEFS.list_dir,
             AI_TOOL_DEFS.read_file,
@@ -1753,6 +1754,7 @@ export function createAIToolDefs(ctx: AIToolDefsDeps) {
     // 从 AI_TOOL_CATALOG + AI_TOOL_GROUPS 推导，按当前权限档过滤；同组内文案相同的相邻工具合并一行。
     // 只描述调度语义；硬约束仍放在 workspace_rules 的守则里。
     function toolCatalogText(scope: any, planMode: any, session: any) {
+        if (session?.sideOf && session.sideChatMode === 'ask') return '';
         const available = new Set(toolsForScope(scope, planMode, session).map((tool: any) => tool.name));
         const lines = ['<tool_catalog>', 'Tool groups (tools actually available at the current permission tier):'];
         for (const group of AI_TOOL_GROUPS) {

@@ -116,7 +116,7 @@ export function createImageLightbox(host: any, options: any = {}) {
             if (!opened || !naturalW || !naturalH) return;
             computeFit();
         });
-        root!.addEventListener('click', (e: any) => {
+        root!.addEventListener('click', (e) => {
             if (!opened) return;
             // 用 pointerdown 记下的原始目标判断「点空白」：指针捕获会把 click.target 重定向到
             // stage，直接看 e.target 会把「点图片」也误判成点空白。dragMoved 只吞拖动收尾那次
@@ -127,7 +127,7 @@ export function createImageLightbox(host: any, options: any = {}) {
             dragMoved = false;
             if (!wasDrag && blank) close();
         });
-        root!.addEventListener('contextmenu', (e: any) => {
+        root!.addEventListener('contextmenu', (e) => {
             if (!opened) return;
             e.preventDefault();
             e.stopPropagation();
@@ -135,20 +135,20 @@ export function createImageLightbox(host: any, options: any = {}) {
             // 否则调用方按 target.src 取图会拿到 null，菜单静默不弹。
             if (onContextMenu) onContextMenu(image || img, e.clientX, e.clientY);
         });
-        stage!.addEventListener('wheel', (e: any) => {
+        stage!.addEventListener('wheel', (e) => {
             if (!opened || !naturalW || !naturalH || !e.deltaY) return;
             e.preventDefault();
             e.stopPropagation();
             zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.12 : 1 / 1.12);
         }, {passive: false});
-        img!.addEventListener('dblclick', (e: any) => {
+        img!.addEventListener('dblclick', (e) => {
             if (!opened || !naturalW || !naturalH) return;
             e.preventDefault();
             e.stopPropagation();
             const target = Math.abs(scale - fitScale) < 0.01 ? 1 : fitScale;
             zoomAt(e.clientX, e.clientY, target / scale);
         });
-        stage!.addEventListener('pointerdown', (e: any) => {
+        stage!.addEventListener('pointerdown', (e) => {
             if (!opened || e.button !== 0) return;
             if (e.target !== stage && e.target !== canvas && e.target !== img) return;
             // 记下这次按下的原始目标，click 阶段据此判断「点空白」（捕获会改写 click.target）。
@@ -157,7 +157,7 @@ export function createImageLightbox(host: any, options: any = {}) {
             dragMoved = false;
             drag = {x: e.clientX, y: e.clientY, left: stage!.scrollLeft, top: stage!.scrollTop, captured: false, pointerId: e.pointerId};
         });
-        stage!.addEventListener('pointermove', (e: any) => {
+        stage!.addEventListener('pointermove', (e) => {
             if (!drag) return;
             const dx = e.clientX - drag.x;
             const dy = e.clientY - drag.y;

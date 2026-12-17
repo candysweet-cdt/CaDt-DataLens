@@ -57,7 +57,7 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
         }
         const fineInjectKeys = ['aiInjectRoot', 'aiInjectActiveFile', 'aiInjectCaret', 'aiInjectViewport', 'aiInjectOpenFiles',
             'aiInjectMemory', 'aiInjectSkills', 'aiInjectPreferences'];
-        if (stored.aiInjectContext === false && !fineInjectKeys.some((key: any) => Object.prototype.hasOwnProperty.call(stored, key))) {
+        if (stored.aiInjectContext === false && !fineInjectKeys.some((key) => Object.prototype.hasOwnProperty.call(stored, key))) {
             for (const key of fineInjectKeys) s[key] = false;
         }
     } catch (e) {}

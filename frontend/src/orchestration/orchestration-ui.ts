@@ -753,7 +753,7 @@ export function createOrchestrationDomain(deps: OrchestrationDomainDeps) {
                 const sessions = ai && ai.bridgeListSessions
                     ? (ai.bridgeListSessions(session ? session.id : '') || [])
                     : [];
-                const byId = new Map(sessions.map((item: any) => [item.id, item]));
+                const byId = new Map(sessions.map((item) => [item.id, item]));
                 return [summarizeView(view), ...formatBatchTable(view, byId)].join('\n');
             }
             const list = (await call('OrchestrationList')) || [];
@@ -1582,7 +1582,7 @@ ${affected}`,
         // 执行会话：批次 → 会话 id，附模型/用量/子代理数；可一键切到该会话。
         const ai = aiPanel();
         const sessions = ai && ai.bridgeListSessions ? (ai.bridgeListSessions('') || []) : [];
-        const sessionById = new Map(sessions.map((s: any) => [s.id, s]));
+        const sessionById = new Map(sessions.map((s) => [s.id, s]));
         const sessionRows = (view.batches || []).filter((b: any) => b.sessionId);
         if (sessionRows.length) {
             const sessionsBox = el('div', 'orch-section');

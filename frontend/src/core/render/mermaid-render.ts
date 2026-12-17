@@ -175,7 +175,7 @@ export async function renderMermaidToSvg(code: string, themeId: string, cacheRes
         const mermaid = await ensureMermaid();
         mermaid.initialize(config);
         const {svg} = await mermaid.render(newId('mmd-'), code);
-        const clean = DOMPurify.sanitize(svg, svgSanitizeConfig()) as unknown as string;
+        const clean = DOMPurify.sanitize(svg, svgSanitizeConfig());
         // patch 放在 sanitize 之后：sanitize 会把 #eee 之类的默认色替换成主题变量值
         // （mindmap 的 .section-N text 实测从 #eee 变成 #161c25），必须在最终产物上改。
         const patched = patchMermaidSvg(clean, resolveChartColors());

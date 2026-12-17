@@ -141,7 +141,7 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
         const {key, name} = requireWorkspace();
         const id = String(params.id == null ? '' : params.id).trim();
         const all = entriesOf();
-        const idx = all.findIndex((e: any) => e && e.id === id);
+        const idx = all.findIndex((e) => e && e.id === id);
         if (idx < 0) {
             throw new Error('找不到条目：' + id + '（用 get_lifecycle_hooks 查看当前工作区的条目）');
         }
@@ -160,7 +160,7 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
         if (!answer || !answer.approved) {
             return {updated: false, denied: true, note: '用户拒绝了本次修改'};
         }
-        deps.settings.lifecycleHooks = all.map((e: any, i: any) => (i === idx ? norm.entry : e));
+        deps.settings.lifecycleHooks = all.map((e, i) => (i === idx ? norm.entry : e));
         deps.applySettings();
         deps.activityLog.log('lifecycle.config', norm.entry.id, {op: 'update', origin: 'ai', ws: name}, {noRel: true});
         return {updated: true, id: norm.entry.id, command: norm.entry.command, enabled: norm.entry.enabled !== false};
@@ -170,7 +170,7 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
         const {key, name} = requireWorkspace();
         const id = String(params.id == null ? '' : params.id).trim();
         const all = entriesOf();
-        const prev = all.find((e: any) => e && e.id === id);
+        const prev = all.find((e) => e && e.id === id);
         if (!prev) {
             throw new Error('找不到条目：' + id + '（用 get_lifecycle_hooks 查看当前工作区的条目）');
         }
@@ -182,7 +182,7 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
         if (!answer || !answer.approved) {
             return {removed: false, denied: true, note: '用户拒绝了本次删除'};
         }
-        deps.settings.lifecycleHooks = all.filter((e: any) => e.id !== id);
+        deps.settings.lifecycleHooks = all.filter((e) => e.id !== id);
         deps.applySettings();
         deps.activityLog.log('lifecycle.config', id, {op: 'remove', origin: 'ai', ws: name}, {noRel: true});
         return {removed: true, id};
@@ -232,7 +232,7 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
         if (!ws) return Promise.resolve({ran: 0, skipped: 'no-workspace'});
         const key = deps.sessionPathKey(ws);
         const entry = (Array.isArray(deps.settings.lifecycleHooks) ? deps.settings.lifecycleHooks : [])
-            .find((e: any) => e && e.id === String(entryId || '') && String(e.ws || '') === key);
+            .find((e) => e && e.id === String(entryId || '') && String(e.ws || '') === key);
         if (!entry) return Promise.resolve({ran: 0, skipped: 'not-found'});
         return executeOne(ws, wsDisplayName(ws), entry, 'run-once');
     }
@@ -276,10 +276,10 @@ export function createLifecycleHooks(deps: LifecycleHooksDeps) {
         // 事件兼容：老数据的 ai-session-start 等同 session-start
         const matchesEvent = (e: any) => e === event || (event === 'session-start' && e === 'ai-session-start');
         let list = (Array.isArray(deps.settings.lifecycleHooks) ? deps.settings.lifecycleHooks : [])
-            .filter((e: any) => e && e.enabled !== false && String(e.ws || '') === key && matchesEvent(e.event));
+            .filter((e) => e && e.enabled !== false && String(e.ws || '') === key && matchesEvent(e.event));
         // 工具级事件：按工具名匹配器过滤（空匹配器 = 匹配全部工具）
         if (isToolEvent(event)) {
-            list = list.filter((e: any) => toolMatches(e, toolName));
+            list = list.filter((e) => toolMatches(e, toolName));
         }
         if (!list.length) return {ran: 0};
         // 重入护栏按「事件 + 工作区」分键；工具级事件把工具名也带上，

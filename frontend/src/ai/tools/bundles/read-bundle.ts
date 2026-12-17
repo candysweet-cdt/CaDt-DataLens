@@ -512,7 +512,7 @@ export function createReadToolHandlers(deps: ReadBundleDeps) {
             const head = '匹配 ' + files.length + ' 个文件（pattern: ' + pattern +
                 (start ? '，起点：' + start : '') + '）' +
                 (start ? '；以下路径相对该起点' : '；以下路径相对工作区根') + '：';
-            const lines = files.map((file: any) => file.path + (file.size ? '  ' + humanSizeBytes(file.size) : ''));
+            const lines = files.map((file) => file.path + (file.size ? '  ' + humanSizeBytes(file.size) : ''));
             if (result && result.truncated) lines.push('…（结果已截断：缩小 pattern 或用 path 限定目录）');
             return head + '\n' + lines.join('\n');
         },

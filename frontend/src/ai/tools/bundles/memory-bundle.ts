@@ -259,7 +259,7 @@ export function createMemoryToolHandlers(deps: MemoryBundleDeps) {
             if (group && !query) return appActionDomainText(group as AppActionGroup);
             const hits = queryAppActions(query, group || undefined, aiClampInt(input.limit, 1, 20, 8));
             if (!hits.length) return '没有匹配的动作。换关键词试试，或传 group 浏览整域（' + validGroups.join(' / ') + '）。';
-            return hits.map((s: any) => '【' + s.name + '｜' + s.group + '】' + s.detail).join('\n\n');
+            return hits.map((s) => '【' + s.name + '｜' + s.group + '】' + s.detail).join('\n\n');
         },
 
         session_history: async (input: any, ctx: any) => {

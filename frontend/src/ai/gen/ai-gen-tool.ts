@@ -21,7 +21,7 @@ export type AIGenToolDeps = {
     scopeRootOf: (session: SessionLike) => string;
     sessionById: (id: string) => SessionLike | null;
     /** 会话的模型条目（回传评审要看它的 modalities）。 */
-    modelEntryOf: (session: SessionLike) => Record<string, any>;
+    modelEntryOf: (session: SessionLike) => {modalities?: {image?: boolean}} | null;
     /** 能力槽可用后端与 autoFallback。 */
     capabilityChain: (capability: string) => {backends: GenBackendLike[]; autoFallback: boolean};
     /** 链级审批（空串 = 放行）。 */

@@ -315,7 +315,7 @@ export function createContextMenu() {
                     b.append(icon, el('span', 'mi-label', btn.label));
                     if (btn.shortcut) b.appendChild(el('span', 'mi-key', displayAccel(btn.shortcut)));
                     b.title = btn.shortcut ? btn.label + '（' + displayAccel(btn.shortcut) + '）' : btn.label;
-                    b.addEventListener('click', (e: any) => {
+                    b.addEventListener('click', (e) => {
                         e.stopPropagation();
                         if (btn.disabled) return;
                         close();
@@ -377,7 +377,7 @@ export function createContextMenu() {
                     e.stopPropagation();
                     openSubmenu(row, item.submenu, depth, item, true);
                 });
-                row.addEventListener('click', (e: any) => {
+                row.addEventListener('click', (e) => {
                     e.stopPropagation();
                     if (item.disabled) return;
                     // 有默认子项：点击直达执行，不再展开子菜单；悬停展开换一项的路不变。
@@ -390,8 +390,8 @@ export function createContextMenu() {
                     openSubmenu(row, item.submenu, depth, item, openOptions.focusFirst && e.detail === 0);
                 });
             } else {
-                row.addEventListener('mouseenter', (e: any) => maybeCloseDeeper(depth, e));
-                row.addEventListener('click', (e: any) => {
+                row.addEventListener('mouseenter', (e) => maybeCloseDeeper(depth, e));
+                row.addEventListener('click', (e) => {
                     e.stopPropagation();
                     if (item.disabled) return;
                     // 在子菜单里选了哪项就记成父项的默认子项（下次点主项直达它）
@@ -428,7 +428,7 @@ export function createContextMenu() {
         if (e.target.closest && e.target.closest('.ctx-menu')) return;
         close();
     }, true);
-    document.addEventListener('contextmenu', (e: any) => {
+    document.addEventListener('contextmenu', (e) => {
         lastPointerTarget = e.target;
     }, true);
     // 菜单的 Esc 已归全局弹层栈（open 注册，menu 档在栈顶时先退菜单）

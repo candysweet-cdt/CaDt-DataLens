@@ -13,6 +13,7 @@
 // 载入只把状态标成 interrupted 并标记可续，自动起轮会在用户不知情时消耗 token，且可能重复执行上次未完成的
 // 写操作——续跑必须由用户/主代理显式触发。
 
+import {aiClampInt} from '../core/ai-constants.ts';
 import {snapshotMeta} from '../tools/isolation-provider.ts';
 import {serializeCapabilities, parseCapabilities} from './agent-capabilities.ts';
 
@@ -29,15 +30,9 @@ function textOf(value: unknown): string {
     return typeof value === 'string' ? value : (value == null ? '' : String(value));
 }
 
-function clampInt(value: unknown, min: number, max: number, fallback: number): number {
-    const n = Math.round(Number(value));
-    if (!Number.isFinite(n)) return fallback;
-    return Math.max(min, Math.min(max, n));
-}
-
 /**
  * 轮次预算归一：0 = 不限轮次（与 ai-subagents 的 resolveSubAgentRounds 同口径），必须原样保留——
- * clampInt(…, 1, 200, …) 会把「不限」压成 1 轮，续跑直接判满、复活后立刻收尾。
+ * aiClampInt(…, 1, 200, …) 会把「不限」压成 1 轮，续跑直接判满、复活后立刻收尾。
  * 非法值（缺字段 / 负数 / 非数字）回落 fallback；有限值仍按 [1, 200] 钳制。
  */
 export function clampAgentRounds(value: unknown, fallback = 40): number {
@@ -76,7 +71,7 @@ export function encodeAgentRun(sub: any, state?: string) {
         toolCallId: textOf(sub.toolCallId),
         name: textOf(sub.name) || '子代理',
         task: textOf(sub.task),
-        depth: clampInt(sub.depth, 1, 8, 1),
+        depth: aiClampInt(sub.depth, 1, 8, 1),
         mode: textOf(sub.mode) || 'blocking',
         // state 缺省时 has(undefined) 恒假（cast 仅过类型）
         state: STATE_OK.has( (state) as (string)) ? state : (STATE_OK.has(sub.state) ? sub.state : 'running'),
@@ -90,16 +85,16 @@ export function encodeAgentRun(sub: any, state?: string) {
         parentSessionId: textOf(sub.parentSessionId),
         rootSessionId: textOf(sub.rootSessionId) || textOf(sub.parentSessionId),
         maxRounds: clampAgentRounds(sub.maxRounds, 40),
-        baseRound: clampInt(flow.baseRound, 1, 10000, 1),
-        rounds: clampInt(flow.roundNo, 0, 10000, 0),
-        startedAt: clampInt(sub.startedAt, 0, Number.MAX_SAFE_INTEGER, 0),
+        baseRound: aiClampInt(flow.baseRound, 1, 10000, 1),
+        rounds: aiClampInt(flow.roundNo, 0, 10000, 0),
+        startedAt: aiClampInt(sub.startedAt, 0, Number.MAX_SAFE_INTEGER, 0),
         updatedAt: Date.now(),
         // 续跑所需的会话外壳（不存 flow：flow 里有 Map / DOM 定时器，重建更可靠）
         run: {
             workspace: textOf(session.workspace),
             originSessionId: textOf(session.originSessionId),
             scope: textOf(session.scope) || 'read',
-            ctxLimit: clampInt(session.ctxLimit, 0, 100000000, 0),
+            ctxLimit: aiClampInt(session.ctxLimit, 0, 100000000, 0),
             systemPrompt: textOf(session.systemPrompt),
             promptTemplateId: textOf(session.promptTemplateId),
             profileId,
@@ -111,7 +106,7 @@ export function encodeAgentRun(sub: any, state?: string) {
                     path: textOf(session.worktree.path),
                     ...snapshotMeta(session.worktree),
                     baseSha: textOf(session.worktree.baseSha),
-                    createdAt: clampInt(session.worktree.createdAt, 0, Number.MAX_SAFE_INTEGER, 0),
+                    createdAt: aiClampInt(session.worktree.createdAt, 0, Number.MAX_SAFE_INTEGER, 0),
                 }
                 : null,
             messages: trimMessages(session.messages),
@@ -147,7 +142,7 @@ export function normalizeAgentRuns(raw: any): any[] {
             toolCallId: textOf(item.toolCallId),
             name: textOf(item.name) || '子代理',
             task: textOf(item.task),
-            depth: clampInt(item.depth, 1, 8, 1),
+            depth: aiClampInt(item.depth, 1, 8, 1),
             mode: textOf(item.mode) || 'blocking',
             state: STATE_OK.has(item.state) ? item.state : 'interrupted',
             sandboxMode: textOf(item.sandboxMode),
@@ -156,15 +151,15 @@ export function normalizeAgentRuns(raw: any): any[] {
             parentSessionId,
             rootSessionId: textOf(item.rootSessionId) || parentSessionId,
             maxRounds: clampAgentRounds(item.maxRounds, 40),
-            baseRound: clampInt(item.baseRound, 1, 10000, 1),
-            rounds: clampInt(item.rounds, 0, 10000, 0),
-            startedAt: clampInt(item.startedAt, 0, Number.MAX_SAFE_INTEGER, 0),
-            updatedAt: clampInt(item.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0),
+            baseRound: aiClampInt(item.baseRound, 1, 10000, 1),
+            rounds: aiClampInt(item.rounds, 0, 10000, 0),
+            startedAt: aiClampInt(item.startedAt, 0, Number.MAX_SAFE_INTEGER, 0),
+            updatedAt: aiClampInt(item.updatedAt, 0, Number.MAX_SAFE_INTEGER, 0),
             run: {
                 workspace: textOf(run.workspace),
                 originSessionId: textOf(run.originSessionId),
                 scope: textOf(run.scope) || 'read',
-                ctxLimit: clampInt(run.ctxLimit, 0, 100000000, 0),
+                ctxLimit: aiClampInt(run.ctxLimit, 0, 100000000, 0),
                 systemPrompt: textOf(run.systemPrompt),
                 promptTemplateId: textOf(run.promptTemplateId),
                 profileId: textOf(run.profileId),
@@ -176,7 +171,7 @@ export function normalizeAgentRuns(raw: any): any[] {
                         path: textOf(run.worktree.path),
                         ...snapshotMeta(run.worktree),
                         baseSha: textOf(run.worktree.baseSha),
-                        createdAt: clampInt(run.worktree.createdAt, 0, Number.MAX_SAFE_INTEGER, 0),
+                        createdAt: aiClampInt(run.worktree.createdAt, 0, Number.MAX_SAFE_INTEGER, 0),
                     }
                     : null,
                 messages: trimMessages(messages),
@@ -219,7 +214,7 @@ export function resumePlanOf(run: any): { ok: boolean; reason: string; } {
     }
     if (!textOf(detail.profileId)) return {ok: false, reason: '快照缺少模型账号'};
     if (run.state === 'done') return {ok: false, reason: '已完成，无需续跑'};
-    const rounds = clampInt(run.rounds, 0, 10000, 0);
+    const rounds = aiClampInt(run.rounds, 0, 10000, 0);
     const cap = clampAgentRounds(run.maxRounds, 40);
     // cap = 0 是「不限轮次」：没有可判满的预算，直接放行（否则 rounds >= 0 恒真，永远拒绝续跑）。
     if (cap > 0 && rounds >= cap) return {ok: false, reason: '已用满轮次预算（' + rounds + '/' + cap + '）'};

@@ -243,7 +243,7 @@ createDialogDrag([
     {handle: '.ai-dialog-head', exclude: 'button'},
 ]).install(window);
 
-window.addEventListener('error', (e: any) => {
+window.addEventListener('error', (e) => {
     window.__modErr = (e.message || '') + ' @ ' + (e.filename || '').split('/').pop() + ':' + e.lineno + ':' + e.colno;
 });
 
@@ -450,13 +450,13 @@ for (const level of ['log', 'info', 'debug', 'warn', 'error']) {
 }
 
 // ResizeObserver 循环通知是 Chromium 帧内良性提示（无 error 对象、无栈，下一帧自动重排），只认无 error + 消息命中的形态，静默丢弃防 E 级刷屏。
-window.addEventListener('error', (event: any) => {
+window.addEventListener('error', (event) => {
     if (!event.error && /ResizeObserver loop (completed with undelivered notifications|limit exceeded)/.test(event.message)) return;
     const detail = (event.error && (event.error.stack || event.error.message)) || event.message || '未知错误';
     debugConsole.push('error', ['未捕获异常：' + detail]);
     logFrontend('error', '未捕获异常：' + detail, {fromConsole: true});
 });
-window.addEventListener('unhandledrejection', (event: any) => {
+window.addEventListener('unhandledrejection', (event) => {
     const detail = (event.reason && (event.reason.stack || event.reason.message)) || String(event.reason);
     debugConsole.push('error', ['未处理的 Promise 拒绝：' + detail]);
     logFrontend('error', '未处理的 Promise 拒绝：' + detail, {fromConsole: true});
@@ -634,7 +634,7 @@ const viewRootMod = createViewRoot({
     refreshGitStatus: () => refreshGitStatus,
     memoWorkspaceChanged: () => memoWorkspaceChanged,
     logFrontend: (...args: any[]) => (logFrontend as any)(...args),
-    sessionPathKey: (path: any) => sessionPathKey(path),
+    sessionPathKey: (path) => sessionPathKey(path),
     // 视图根真正变化时发插件 opened 事件（覆盖所有 applyViewRoot 路径，含多工作区分支）
     onRootChanged: (root: any) => pluginHostWiring.emitEvent(getPluginHookBus(), 'opened', root, null),
 });
@@ -654,7 +654,7 @@ const wipeguardRootsMod = createWipeguardRoots({
     currentSessionScopeRoot: () => currentSessionScopeRoot(),
     explorer: () => currentExplorer(),
     currentRoot: () => currentRoot(),
-    normalizeWsKey: (ws: any) => normalizeWsKey(ws),
+    normalizeWsKey: (ws) => normalizeWsKey(ws),
 });
 const {
     syncWorkspaceWatcher, currentWatchRoot, watchWipeguardRoot, releaseWipeguardWatch,
@@ -673,7 +673,7 @@ function openCtxMenu(items: any, x: any, y: any, options: any) {
 // 应用编辑菜单，不再露出 WebView2 原生菜单。
 bindEditableContextMenuFallback(openCtxMenu as any, {get backend() { return backend; }});
 let palette: any = null;
-let aiPanel: any = null;
+let aiPanel: ReturnType<typeof createAIPanel> | null = null;
 // 单窗口、单面板。启动器仅保存工厂与晚绑定出口；编排宿主可在面板之前创建。
 const aiStartup = createWindowAI<
     ReturnType<typeof createAIPanel>, ReturnType<typeof createAIGroupWiring>, ReturnType<typeof createOrchestrationHost>
@@ -751,7 +751,7 @@ const APP_SCREENSHOT_AREAS = {
 const appActionMod = createAppActionContext({
     docs: () => docSvc.docs,
     file: () => docSvc.file,
-    findDocByPath: (path: any) => findDocByPath(path),
+    findDocByPath: (path) => findDocByPath(path),
     currentRoot: () => currentRoot(),
     aiPanel: () => aiPanel,
     aiGroupRuntime: () => aiStartup.group?.runtime,
@@ -847,14 +847,14 @@ const {
 const bookmarkUi = createBookmarkUi({
     getFile: () => docSvc.file,
     getDocs: () => docSvc.docs,
-    findDocByPath: (path: any) => findDocByPath(path),
-    openPaths: (paths: any) => openPaths(paths),
-    selectLineInDoc: (doc: any, line: any) => selectLineInDoc(doc, line),
-    openQuickSwitchAt: (pane: any) => openQuickSwitchAt(pane),
+    findDocByPath: (path) => findDocByPath(path),
+    openPaths: (paths) => openPaths(paths),
+    selectLineInDoc: (doc: any, line) => selectLineInDoc(doc, line),
+    openQuickSwitchAt: (pane) => openQuickSwitchAt(pane),
     clearDocBookmarks: (doc: any) => clearDocBookmarks(doc),
-    removeBookmarkAt: (doc: any, row: any) => removeBookmarkAt(doc, row),
+    removeBookmarkAt: (doc: any, row) => removeBookmarkAt(doc, row),
     rememberDocView: (doc: any) => rememberDocView(doc),
-    flash: (msg: any, isErr: any) => flash(msg, isErr),
+    flash: (msg, isErr) => flash(msg, isErr),
 });
 const {bookmarkOverviewForUI, clearDocBookmarksCurrent, jumpBookmarkEntry, openBookmarkList, removeBookmarkEntry} = bookmarkUi;
 
@@ -865,10 +865,10 @@ const windowModes = createWindowModes({
     iconEl: () => els.wsModeIcon,
     isMultiWorkspace: () => isMultiWorkspace(),
     // 多工作区标记的唯一写入点（root-scope 白名单要求）：window-modes 只经此置位
-    setHarnessWindow: (multi: any) => { window.__harnessWindow = multi; },
+    setHarnessWindow: (multi) => { window.__harnessWindow = multi; },
     ws: () => wsSvc,
-    syncWindowRegRegistration: (root: any) => syncWindowRegRegistration(root),
-    iconSvg: (icon: any, size: any) => iconSvg(icon, size),
+    syncWindowRegRegistration: (root) => syncWindowRegRegistration(root),
+    iconSvg: (icon, size) => iconSvg(icon, size),
     ctxMenu: () => ctxMenu,
     activeSessionIdNow: () => activeSessionIdNow(),
     closeFolder: () => closeFolder(),
@@ -876,14 +876,14 @@ const windowModes = createWindowModes({
     settings: () => settings,
     persistSettingsLight: () => persistSettingsLight(),
     aiPanel: () => aiPanel,
-    followSessionWorkspace: (id: any) => followSessionWorkspace(id),
+    followSessionWorkspace: (id) => followSessionWorkspace(id),
     renderWorkspaceCrumbs: () => renderWorkspaceCrumbs(),
     updateWindowTitle: () => updateWindowTitle(),
     syncWorkspaceWatcher: () => syncWorkspaceWatcher(),
-    restoreActiveSessionAfterModeSwitch: (id: any) => restoreActiveSessionAfterModeSwitch(id),
-    flash: (msg: any, isErr: any) => flash(msg, isErr),
-    openFolderWorkspace: (dir: any) => openFolderWorkspace(dir),
-    baseNameOf: (p: any) => baseNameOf(p),
+    restoreActiveSessionAfterModeSwitch: (id) => restoreActiveSessionAfterModeSwitch(id),
+    flash: (msg, isErr) => flash(msg, isErr),
+    openFolderWorkspace: (dir) => openFolderWorkspace(dir),
+    baseNameOf: (p) => baseNameOf(p),
     backend: () => backend,
     defaultFolderDir: () => defaultFolderDir(),
     saveSessionNow: (opts: any) => saveSessionNow(opts),
@@ -893,15 +893,15 @@ const {renderWindowMode, showWindowModeMenu, switchWindowMode} = windowModes;
 // 轻量换根（shell/root-switch.ts）：会话切换引起的根变更只做「切根 + 轻刷」
 const rootSwitch = createRootSwitch({
     isMultiWorkspace: () => isMultiWorkspace(),
-    applyViewRoot: (dir: any) => applyViewRoot(dir),
+    applyViewRoot: (dir) => applyViewRoot(dir),
     ws: () => wsSvc,
-    sessionPathKey: (p: any) => sessionPathKey(p),
+    sessionPathKey: (p) => sessionPathKey(p),
     saveSessionNow: (opts: any) => saveSessionNow(opts),
-    syncWindowRegRegistration: (dir: any) => syncWindowRegRegistration(dir),
+    syncWindowRegRegistration: (dir) => syncWindowRegRegistration(dir),
     mavenUi: () => mavenUi,
     memoWorkspaceChanged: () => memoWorkspaceChanged,
-    rememberRecentOpen: (dir: any, name: any, flag: any) => rememberRecentOpen(dir, name, flag),
-    baseNameOf: (p: any) => baseNameOf(p),
+    rememberRecentOpen: (dir, name, flag) => rememberRecentOpen(dir, name, flag),
+    baseNameOf: (p) => baseNameOf(p),
     scheduleSessionSave: () => scheduleSessionSave(),
     explorer: () => currentExplorer(),
     syncWorkspaceWatcher: () => syncWorkspaceWatcher(),
@@ -927,7 +927,7 @@ const {switchRootLight} = rootSwitch;
 const aiPanelHost = createAiPanelHost({
     ensurePanel: ensureAiPanel,
     getPanel: () => aiPanel,
-    flash: (msg: any, isErr: any) => flash(msg, isErr),
+    flash: (msg, isErr) => flash(msg, isErr),
     getFile: () => docSvc.file,
     getSelectedText: () => selectedText(),
     docCaret: (doc: any) => appActionDocCaret(doc),
@@ -958,7 +958,7 @@ function pickBrowserElement(doc?: any) {
 const editorCollapse = createEditorCollapse({
     ensurePanel: ensureAiPanel,
     getPanel: () => aiPanel,
-    flash: (msg: any, isErr: any) => flash(msg, isErr),
+    flash: (msg, isErr) => flash(msg, isErr),
     strip: () => els.editorCollapseStrip,
     refreshTabStripSpacers: () => editorGroupsMod.refreshTabStripSpacers(),
     updateAiWidthWidget: () => updateAiWidthWidget(),
@@ -1021,14 +1021,14 @@ const settingsSvc = new SettingsService({
     refreshLogPath: () => refreshLogPath(),
     applySidebarUI: () => applySidebarUI(),
 });
-const notifySvc = new NotifyService({flash: (msg: any, isErr: any) => flash(msg, isErr)});
+const notifySvc = new NotifyService({flash: (msg, isErr) => flash(msg, isErr)});
 const uiSvc = new UiShellService({
     get els() { return els; },
     get rt() { return rt; },
     get uiFonts() { return uiFonts; },
     get cjkFonts() { return cjkFonts; },
     get editorFonts() { return editorFonts; },
-    iconSvg: (icon: any, size: any) => iconSvg(icon, size),
+    iconSvg: (icon, size) => iconSvg(icon, size),
     get lockIcon() { return LOCK_ICON; },
     get unlockIcon() { return UNLOCK_ICON; },
 });
@@ -1051,8 +1051,8 @@ const settingsUI = createSettingsUI({
         appPages: () => windowPanes.appPages.renderAppPagesPane(),
         envVars: () => renderEnvVarsPane(),
         fmtTable: () => renderFmtTable(),
-        formatPane: (id: any) => renderFormatPane(id),
-        langPane: (id: any) => renderLangPane(id),
+        formatPane: (id) => renderFormatPane(id),
+        langPane: (id) => renderLangPane(id),
         // 原 plugins: 已删——插件中心迁为应用页面（appPageMounters 的 'plugins'），
         // 设置侧不再有该 pane，selectSettingsPane 也不会再调到它
         pluginSettingsPane: (pane: any) => (writingUI && writingUI.renderPluginSettingsPane
@@ -2028,7 +2028,7 @@ function initActivityBar() {
     applyActivityBarOrder(els.activityBar, settings);
     installActivityBarReorder({
         root: els.activityBar,
-        onOrderChange: (kind: any, order: string[]) => {
+        onOrderChange: (kind, order: string[]) => {
             // order 里可能含分隔线哨兵 'sep'：落盘前归一化（相邻合并、末尾补一条、丢掉未知项）
             const next = normalizeActivityBarOrder(kind, order);
             if (kind === 'top') settings.activityBarTop = next;
@@ -2306,7 +2306,7 @@ function initExplorer() {
     applySidebarUI();
     if (els.btnSidebar) els.btnSidebar.addEventListener('click', () => toggleSidebar());
     // 各左侧面板标题栏的「−」收起按钮：统一收起侧边栏（含文件树 / 结构 / git / AI 会话）
-    document.querySelectorAll('.sb-collapse').forEach((btn: any) => {
+    document.querySelectorAll('.sb-collapse').forEach((btn) => {
         btn.addEventListener('click', () => toggleSidebar(false));
     });
     if (els.lock) els.lock.addEventListener('click', () => {
@@ -2411,9 +2411,9 @@ bindSettingsControls({
     hideBanner: () => hideBanner(),
     humanizeCounts: () => humanizeCounts(),
     renderTabs: () => renderTabs(),
-    flash: (msg: any, isErr?: boolean) => flash(msg, isErr),
+    flash: (msg, isErr?: boolean) => flash(msg, isErr),
     syncDevConsoleVisibility: () => syncDevConsoleVisibility(),
-    logFrontend: (level: any, msg: any) => logFrontend(level, msg),
+    logFrontend: (level, msg) => logFrontend(level, msg),
     setDeveloperMode: (v: boolean) => { developerMode = v; },
     backend,
     getExplorer: () => currentExplorer(),
@@ -2464,7 +2464,7 @@ pluginHostWiring.initPluginPages(setPluginPageResolver as any);
 const appPagesNav = createAppPagesNav({
     settings: () => settings,
     actions: () => [{id: 'browser', label: '新建浏览器标签页', icon: 'browser', hint: 'Ctrl+Alt+B', run: () => openBrowserTab('about:blank')}],
-    openPage: (id: any) => openAppPageTab(id),
+    openPage: (id) => openAppPageTab(id),
 });
 const appPagesHost = createAppPagesHost({
     nav: () => appPagesNav, getDocs: () => docSvc.docs,
@@ -2517,10 +2517,10 @@ installTitlebarWindowControls({rt, window, document});
 const menuBarMod = createMenuBar({
     get activityLog() { return activityLog; },
     // 下拉渲染需要的四项：菜单项清单 + 子菜单用的右键菜单实例 + 预测锥判定
-    menuItems: (kind: any) => menuItems(kind),
+    menuItems: (kind) => menuItems(kind),
     ctxMenu: () => ctxMenu,
-    inSubmenuCone: (x: any, y: any, anchor: any, menu: any) => inSubmenuCone(x, y, anchor, menu),
-    pointInRect: (x: any, y: any, rect: any) => pointInRect(x, y, rect),
+    inSubmenuCone: (x, y, anchor, menu) => inSubmenuCone(x, y, anchor, menu),
+    pointInRect: (x, y, rect) => pointInRect(x, y, rect),
     submenuConeDelay: SUBMENU_CONE_CLOSE_DELAY_MS,
     get currentMode() { return docSvc.currentMode; },
     get editor() { return docSvc.editor; },
@@ -2915,7 +2915,7 @@ const {pluginCommandEnv, runPluginCommand, pluginEditorMenuItems} = createPlugin
 // ---- 命令面板动作注册表（shell/palette/palette-actions.ts）：菜单展平 + 菜单外高频动作 + 插件命令 ----
 const paletteActions = createPaletteActions({
     // menuItems 在下方 createMenuItems 才解构：薄箭头延迟到面板打开时解析
-    menuItems: (kind: any) => menuItems(kind),
+    menuItems: (kind) => menuItems(kind),
     getAiPanel: () => aiPanel,
     toggleAIPanel,
     toggleBookmark,
@@ -2927,7 +2927,7 @@ const paletteActions = createPaletteActions({
     openDiffDialog: () => (openDiffDialog as any)(),
     openSchemaValidation,
     // 宿主写入口：改设置 + 重绘 + 刷状态栏（模块不直接改 settings）
-    setMdPreviewWidth: (value: any) => { settings.mdPreviewWidth = value; applySettings(); updateStatus(); },
+    setMdPreviewWidth: (value) => { settings.mdPreviewWidth = value; applySettings(); updateStatus(); },
     getPluginCommands,
     pluginCommandEnv,
     runPluginCommand,
@@ -2968,7 +2968,7 @@ const {menuItems, viewMoreSections} = createMenuItems({
 });
 
 // ===== 资源管理器快捷键（复制 / 剪切 / 粘贴 / 撤销 / 全局 keydown）=====
-document.addEventListener('copy', (e: any) => {
+document.addEventListener('copy', (e) => {
     const selected = treeShortcutSelection();
     if (!selected) return;
     e.preventDefault();
@@ -2976,7 +2976,7 @@ document.addEventListener('copy', (e: any) => {
     setFileClipboard(selected, false);
 }, true);
 
-document.addEventListener('cut', (e: any) => {
+document.addEventListener('cut', (e) => {
     const selected = treeShortcutSelection();
     if (!selected) return;
     e.preventDefault();
@@ -3069,7 +3069,7 @@ const handleGlobalKeydown = createGlobalKeydown({
     getMode: () => docSvc.currentMode,
     getSettings: () => settings,
     getExplorer: () => currentExplorer(),
-    flash: (msg: any, isErr?: boolean) => flash(msg, isErr),
+    flash: (msg, isErr?: boolean) => flash(msg, isErr),
     getRuntime: () => (window as any).runtime,
     isTerminalWindowMode: () => !!(window as any).__terminalWindowMode,
 });
@@ -3077,7 +3077,7 @@ window.addEventListener('keydown', handleGlobalKeydown, {capture: true});
 
 // 全局搜索：双击 Shift 的第二次「抬起」在此结算。keydown 只登记，keyup 才触发，
 // 以保证两次都是完整轻按、且中间没有被别的按键打断（防线见 core/shift-double-tap.js）。
-window.addEventListener('keyup', (e: any) => {
+window.addEventListener('keyup', (e) => {
     if (isGlobalSearchOpen()) return;
     const tapped = shiftDoubleTap.onKeyUp(e);
     if (!tapped || quickSwitch.open) return;
@@ -3520,11 +3520,11 @@ const appActionRegistry = createAIToolRegistry([
     forwardEntries(
         ['get_lifecycle_hooks', 'add_lifecycle_hook', 'update_lifecycle_hook', 'remove_lifecycle_hook',
             'get_pre_commands', 'add_pre_command', 'update_pre_command', 'remove_pre_command'],
-        (action: any, p: any, actx: any) => lifecycleHooksCtl.handleAppAction(action, p, actx.requestActionApproval),
+        (action, p: any, actx: any) => lifecycleHooksCtl.handleAppAction(action, p, actx.requestActionApproval),
     ),
     forwardEntries(
         ['db_list_connections', 'db_save_connection', 'db_delete_connection', 'db_test_connection'],
-        (action: any, p: any, actx: any) => dbAppActions(action, p, actx.requestActionApproval),
+        (action, p: any, actx: any) => dbAppActions(action, p, actx.requestActionApproval),
     ),
     // deps 一律传**函数**（不是 getter 属性）：bundle 内部写 `deps.aiPanel()`，传 getter
     // 会让 deps.aiPanel 直接是面板对象，「对象当函数调」→ TypeError（见 app-action-context.js 文件头踩坑）。
@@ -3568,7 +3568,7 @@ const appActionRegistry = createAIToolRegistry([
         toggleTerminalPanel, bookmarkActions: () => bookmarkActions,
         file: () => docSvc.file, editor: () => docSvc.editor, settings: () => settings,
         terminalUI: () => terminalUI, currentMode: () => docSvc.currentMode,
-        setShowSidebar: (v: any) => { settings.showSidebar = v; },
+        setShowSidebar: (v) => { settings.showSidebar = v; },
     }),
     // 浏览器标签 + 快捷便签八动作（MB7d）：bundle 落 shell/app-action-browser-memo.ts
     createAppBrowserMemoActions({
@@ -3597,7 +3597,7 @@ const appActionRegistry = createAIToolRegistry([
         applySettings,
         aiPanel: () => aiPanel, settings: () => settings, rtFullscreen: () => rtFullscreen,
         // 宿主写入口：模块不得直接改 settings（deps 面判据「零写宿主状态」），只经 setter。
-        setSetting: (key: any, value: any) => { settings[key] = value; },
+        setSetting: (key, value: any) => { settings[key] = value; },
     }),
     // 会话统计 + 活动/补丁九动作（MB7f）：bundle 落 shell/app-action-session-activity.ts
     createAppSessionActivityActions({

@@ -79,7 +79,7 @@ function applyWritingMode() {
     }
     const on = writingActive();
     const paper = on ? (deps.settings.writingPaper || 'off') : 'off';
-    const face = on ? (WRITING_FONTS.find((f: any) => f.id === deps.settings.writingFont) || WRITING_FONTS[0]) : null;
+    const face = on ? (WRITING_FONTS.find((f) => f.id === deps.settings.writingFont) || WRITING_FONTS[0]) : null;
     const size = on ? deps.settings.writingFontSize : deps.settings.editorFont;
     const showLines = on ? !!deps.settings.writingLineNumbers : true;
     const sig = [on ? '1' : '0', paper, face ? face.id : 'follow', size, showLines ? '1' : '0',
@@ -693,7 +693,7 @@ deps.elsDialogs.closeTray.addEventListener('click', () => submitCloseConfirm('tr
 // 确认框触发键：window 捕获阶段——弹框时焦点可能仍落在触发它的输入框（如消息编辑区），
 // 那里自己的 keydown 会 stopPropagation，冒泡监听收不到。只在框可见、按下本次绑定键且
 // 无修饰键时消费；输入法组词态放行，避免抢走候选词确认。Esc 归弹层栈，不在此列。
-window.addEventListener('keydown', (e: any) => {
+window.addEventListener('keydown', (e) => {
     if (!confirmKeys.length || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
     if (deps.elsDialogs.confirm.classList.contains('hidden')) return;
@@ -706,7 +706,7 @@ document.getElementById('btn-cancel-close')!.addEventListener('click', deps.clos
 document.getElementById('btn-props-ok')!.addEventListener('click', deps.closeDialogs);
 
 // 对话框头部拖动已抽到 core/dialog-drag.js，在 main.js 统一安装（事件委托，动态弹窗也生效）。
-document.querySelectorAll('.dialog-close').forEach((btn: any) => btn.addEventListener('click', deps.closeTopDialog));
+document.querySelectorAll('.dialog-close').forEach((btn) => btn.addEventListener('click', deps.closeTopDialog));
 deps.elsDialogs.mask.addEventListener('click', (e: any) => {
     if (e.target !== deps.elsDialogs.mask) return;
     if (!deps.elsDialogs.confirm.classList.contains('hidden') || !deps.elsDialogs.closeConfirm.classList.contains('hidden') ||

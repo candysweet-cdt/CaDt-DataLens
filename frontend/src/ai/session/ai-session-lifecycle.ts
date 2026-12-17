@@ -92,7 +92,7 @@ export type AISessionLifecycleDeps = {
         makeWithRoot: () => SessionLike;
         createData: (title: string, opts?: {group: string}) => SessionLike;
         /** 消息快照深拷贝：ok=false 表示快照失败（不抛，由调用方给文案）。 */
-        forkMessages: (session: SessionLike, index: number) => {ok: boolean; messages: unknown[]};
+        forkMessages: (session: SessionLike, index: number) => {ok: boolean; messages: SessionLike['messages']};
         /** 分支要继承的设置（授权凭据 / 模型 / noWorkspace 等），由 Object.assign 并入。 */
         forkSettings: (session: SessionLike) => Record<string, unknown>;
         viewRoot: () => string;
@@ -140,7 +140,7 @@ export function createAISessionLifecycle(deps: AISessionLifecycleDeps) {
             label: '会话名称',
             value: session.title,
             okLabel: '重命名',
-            onSubmit: (value: any) => {
+            onSubmit: (value) => {
                 const next = String(value || '').trim();
                 if (!next) throw new Error('会话名称不能为空');
                 save(next);

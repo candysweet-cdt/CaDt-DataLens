@@ -400,7 +400,7 @@ function createCsvVirtualRow(doc: any, editable: any, headerCount: any) {
             td.spellcheck = false;
             td.dataset.col = String(col);
             td.addEventListener('focus', () => { doc.csvActiveCol = col; });
-            td.addEventListener('keydown', (e: any) => onCsvCellKeyDown(doc, e));
+            td.addEventListener('keydown', (e) => onCsvCellKeyDown(doc, e));
             td.addEventListener('input', () => markCsvCellTyping(doc, td));
             td.addEventListener('blur', () => commitCsvCell(doc, td));
         }
@@ -479,7 +479,7 @@ function openCsvMaskDialog(doc: any) {
         nameEl.textContent = name || '(空列名)';
         if (sampleValues[i]) nameEl.dataset.tip = '样例：' + sampleValues[i].slice(0, 80);
         const select = createSelect({
-            options: MASK_RULES.map((r: any) => ({value: r.id, label: r.label, selected: rules[i].id === r.id})),
+            options: MASK_RULES.map((r) => ({value: r.id, label: r.label, selected: rules[i].id === r.id})),
         });
         const custom = document.createElement('span');
         custom.className = 'csv-mask-custom';
@@ -538,14 +538,14 @@ function openCsvMaskDialog(doc: any) {
         preview.textContent = '';
         const headRow = document.createElement('div');
         headRow.className = 'csv-mask-preview-row head';
-        view.columns.forEach((col: any) => {
+        view.columns.forEach((col) => {
             const cell = document.createElement('span');
             cell.className = 'csv-mask-preview-cell' + (col.active ? ' active' : '');
             cell.textContent = col.name + (col.active ? ' ⟶ 脱敏' : '');
             headRow.appendChild(cell);
         });
         preview.appendChild(headRow);
-        view.samples.forEach((sample: any) => {
+        view.samples.forEach((sample) => {
             const rowEl = document.createElement('div');
             rowEl.className = 'csv-mask-preview-row';
             sample.forEach((cellData: any, i: any) => {
@@ -569,7 +569,7 @@ function openCsvMaskDialog(doc: any) {
             preview.appendChild(empty);
         }
     };
-    selects.forEach((sel: any, i: any) => {
+    selects.forEach((sel: any, i) => {
         sel.addEventListener('change', () => {
             customInputs[i].el.style.display = sel.value === 'regex' ? '' : 'none';
             renderPreview();
@@ -794,8 +794,8 @@ function renderCsvTableView(doc: any, opts: any = {}) {
         const handle = document.createElement('span');
         handle.className = 'csv-col-resize';
         handle.dataset.col = String(col);
-        handle.addEventListener('pointerdown', (e: any) => startCsvColumnResize(doc, col, e));
-        handle.addEventListener('click', (e: any) => e.stopPropagation());
+        handle.addEventListener('pointerdown', (e) => startCsvColumnResize(doc, col, e));
+        handle.addEventListener('click', (e) => e.stopPropagation());
         th.addEventListener('click', (e: any) => {
             if (e.target && e.target.closest && e.target.closest('.csv-col-resize')) return;
             if (doc !== deps.file) return;
@@ -810,7 +810,7 @@ function renderCsvTableView(doc: any, opts: any = {}) {
             }
             renderCsvTableView(doc, {resetScroll: true});
         });
-        th.addEventListener('contextmenu', (e: any) => {
+        th.addEventListener('contextmenu', (e) => {
             e.preventDefault();
             e.stopPropagation();
             doc.csvActiveCol = col;
@@ -906,7 +906,7 @@ function renderCsvTableView(doc: any, opts: any = {}) {
                     td.dataset.col = String(col);
                     td.dataset.vpos = String(viewRow);
                     td.addEventListener('focus', () => { doc.csvActiveCol = col; });
-                    td.addEventListener('keydown', (e: any) => onCsvCellKeyDown(doc, e));
+                    td.addEventListener('keydown', (e) => onCsvCellKeyDown(doc, e));
                     td.addEventListener('input', () => markCsvCellTyping(doc, td));
                     td.addEventListener('blur', () => commitCsvCell(doc, td));
                 }

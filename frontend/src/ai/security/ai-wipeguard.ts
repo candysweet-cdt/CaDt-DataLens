@@ -80,7 +80,7 @@ export function wipeGuardSkipPath(path: any) {
     const norm = String(path || '').replace(/\\/g, '/').toLowerCase();
     if (!norm) return true;
     const segments = norm.split('/');
-    if (segments.some((seg: any) => WIPEGUARD_SKIP_ANY_DIRS.includes(seg))) {
+    if (segments.some((seg) => WIPEGUARD_SKIP_ANY_DIRS.includes(seg))) {
         return true;
     }
     if (WIPEGUARD_SKIP_DIRS.includes(segments[0]) ||

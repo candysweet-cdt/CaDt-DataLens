@@ -50,7 +50,7 @@ function harness() {
             },
         });
         const {modelActions} = createAIModelSelection({
-            el: {} as any, getConfig: get, saveConfig: lifecycle.saveAIConfig, appendNote: noop,
+            el: {} as any, getConfig: get, saveConfig: lifecycle.saveAIConfig, appendNote: noop, catalogMatch: () => null,
             session: {current: () => current, persist: () => { calls.persist++; }, isOpen: () => true},
             clampThinkingBudget: noop, maybeAutoCompact: noop,
             ui: {profileSelect: noop, settingsPane: noop, composer: noop, modelList: noop,

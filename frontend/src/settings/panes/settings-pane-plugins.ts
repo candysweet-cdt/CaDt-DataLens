@@ -890,7 +890,7 @@ function openPluginDetail(p: any) {
         closePluginDetail();
         openToolPermissions();
     }));
-    myPanels.forEach((panel: any, i: number) => {
+    myPanels.forEach((panel, i: number) => {
         acts.appendChild(pluginDetailBtn(myPanels.length > 1 ? panel.label : '设置', 'gear', {primary: i === 0}, () => {
             closePluginDetail();
             openCenterPanel(panel.key);
@@ -964,7 +964,7 @@ function installedRow(p: any): HTMLElement {
 
     row.append(avatar, main, side);
     row.addEventListener('click', () => openPluginDetail(p));
-    row.addEventListener('keydown', (e: any) => {
+    row.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
         e.preventDefault();
         openPluginDetail(p);

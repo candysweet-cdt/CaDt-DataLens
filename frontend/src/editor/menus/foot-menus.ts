@@ -459,7 +459,7 @@ Object.entries(FOOT_WIDGETS).forEach(([kind, el]) => {
         toggleFootPopover(kind);
     });
 });
-footPopover.addEventListener('click', (e: any) => e.stopPropagation());
+footPopover.addEventListener('click', (e) => e.stopPropagation());
 document.addEventListener('click', (e: any) => {
     const t = e.target;
     if (t && t.closest && (t.closest('#enc-popover') || t.closest('#statusbar'))) return;

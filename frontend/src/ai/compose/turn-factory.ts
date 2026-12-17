@@ -621,8 +621,8 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         const ctxOverLimit = ctxGate.blocked;
         syncArchivedBanner(archived);
         const bridgeCommand = isBridgeSendCommand(el.input?.value || '');
-        el.send.disabled = !gate.ok || (!bridgeCommand && (!hasProfile || imageBlocked || videoBlocked || ctxOverLimit ||
-            (!hasText && !hasImages && !hasVideos && !hasTextAttachments)));
+        el.send.disabled = Boolean(!gate.ok || (!bridgeCommand && (!hasProfile || imageBlocked || videoBlocked || ctxOverLimit ||
+            (!hasText && !hasImages && !hasVideos && !hasTextAttachments))));
         syncSendStopButtons(busy);
         if (!busy && el.hint) {
             // 归档态由上面的横幅统一说明（含取消归档出口），这里不再重复那行小灰字

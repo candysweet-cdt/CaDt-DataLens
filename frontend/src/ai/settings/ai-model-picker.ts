@@ -5,7 +5,7 @@
 import {iconSvg} from '../../core/icons.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {createButton, createInput, createSegmentedControl} from '../../core/ui/public.ts';
-import type {AIAppConfig, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
+import type {AIAppConfig, AIProfileGroup, AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AISettingsModelEntry, AISettingsProfile, AIUsageSnapshotPort} from './ai-settings-shapes.ts';
 import {
@@ -16,7 +16,7 @@ import {providerIconTileHtml} from '../core/ai-provider-icons.ts';
 import {formatUsageCompactText, usageTightSummary} from '../usage/ai-usage-quota.ts';
 
 /**
- * createAIModelPicker 的依赖（由模块内实际用法反推，值类型暂标 any）。
+ * createAIModelPicker 的依赖：会话、账号与模型共用配置层契约。
  *
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
@@ -45,6 +45,8 @@ export type AIModelPickerDeps = {
     switchGroupMember: (groupId: string, memberId: string) => unknown;
     /** 账号用量快照源（分组头右侧的「最紧」单值）：peek 取缓存，不触发查询。 */
     usageQuota: () => {peek: (accountId: string) => AIUsageSnapshotPort | null};
+    /** 模型配置表（读 match().reasoningLevels）：命中时按表里的档位，未命中走模型族默认。 */
+    modelCatalog: {match: (modelId: string) => {reasoningLevels?: readonly string[]} | null};
 };
 
 // ===== 模型选择器工厂与开关（createAIModelPicker / closeModelPicker / showModelPicker） =====
@@ -62,6 +64,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
     const flash = ctx.flash;
     // 额度外显（可选依赖）：分组头右侧显示余额主句；管线未注入时保持原样
     const usageQuota = typeof ctx.usageQuota === 'function' ? ctx.usageQuota : null;
+    const modelCatalog = ctx.modelCatalog;
 
     let modelPickerEl: HTMLElement | null = null;
     let quickBarControl: ReturnType<typeof createSegmentedControl> | null = null;
@@ -136,7 +139,8 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         limitRow.className = 'ai-model-picker-limits';
         picker.append(topRow, listBox, limitRow);
 
-        let flatItems: any[] = [];
+        type MemberBlock = {member: AISettingsProfile; entries: AISettingsModelEntry[]};
+        let flatItems: HTMLButtonElement[] = [];
         let navIndex = -1;
         // 行内展开的思考等级档位条（accountId|entryId）；搜索重建列表时收起
         let expandedKey = '';
@@ -146,7 +150,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         // 搜索过滤（备注也进搜索，与旧口径一致）：返回该账号命中的模型条目。
         // 模型归分组后组内成员的清单看分组的 models[]（effectiveModelsOf 单点）。
         function entriesOf(account: AISettingsProfile, tokens: string[]) {
-            return effectiveModelsOf(getConfig(), account).filter((entry: any) => {
+            return effectiveModelsOf(getConfig(), account).filter((entry) => {
                 if (!tokens.length) return true;
                 const haystack = ((entry.model || '') + ' ' + (account.name || '') + ' ' + (entry.note || '')).toLowerCase();
                 return tokens.every((token: string) => haystack.includes(token));
@@ -178,7 +182,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         }
 
         // 模型行（账号块 / 组块共用）：名称 + 备注 + 思考等级 + 窗口 + 勾选
-        function appendEntryRows(container: HTMLElement, account: AISettingsProfile, entries: any[]) {
+        function appendEntryRows(container: HTMLElement, account: AISettingsProfile, entries: AISettingsModelEntry[]) {
             const activeAccountId = (sessionRef.profile && sessionRef.profile.id) || '';
             const activeEntryId = (sessionRef.entry && sessionRef.entry.id) || '';
             for (const entry of entries) {
@@ -199,7 +203,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 }
                 // 思考强度徽标：静态显示每模型自己的等级（分色见 --ai-lv-*），
                 // 调整入口在弹层底部常驻分段控件。
-                const info = reasoningLevelInfo(account, entry);
+                const info = reasoningLevelInfo(account, entry, modelCatalog.match(entry.model));
                 const effort = document.createElement('span');
                 effort.className = 'ai-model-picker-effort';
                 effort.dataset.tone = info.tone;
@@ -212,7 +216,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                     className: 'ai-model-picker-ctx',
                     label: formatTokenAmount(sessionLimit > 0 ? effectiveContextWindow(baseWindow, sessionLimit) : baseWindow),
                     tip: '选择本次会话的上下文上限',
-                    onClick: (e: any) => {
+                    onClick: (e: Event) => {
                         e.stopPropagation();
                         toggleContextQuickBar(account, entry);
                     },
@@ -237,7 +241,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         }
 
         // 一个账号块（散账号用）：头 = provider 图标 + 名称 + 额度外显；下面是模型行。
-        function renderAccountBlock(account: AISettingsProfile, entries: any[], nested: boolean) {
+        function renderAccountBlock(account: AISettingsProfile, entries: AISettingsModelEntry[], nested: boolean) {
             const group = document.createElement('div');
             group.className = 'ai-model-picker-group' + (nested ? ' ai-model-picker-member' : '');
             const head = document.createElement('div');
@@ -300,21 +304,20 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             listBox.innerHTML = '';
             flatItems = [];
             const config = getConfig();
-            const profiles = config.profiles as AISettingsProfile[];
-            // 契约里 profiles 是 unknown[]（normalizeProfile 返回 any），按本域账号投影断言
+            const profiles = config.profiles;
             const hasQuery = tokens.length > 0;
-            const groupMetas = ((config.profileGroups || []) as any[]).filter((g: any) => g && g.id);
+            const groupMetas = (config.profileGroups || []).filter((g) => g && g.id);
             // 组块：折叠 = 只出「当前成员」一行 + 它的模型；展开 = 列出全部成员（圆环可切换），
             // 下面仍是选中那个成员的模型。搜索时全展开，便于看到所有命中项。
             const activeId = (sessionRef.profile && sessionRef.profile.id) || '';
-            function renderGroupBlock(groupMeta: any, memberBlocks: any[]) {
+            function renderGroupBlock(groupMeta: AIProfileGroup, memberBlocks: MemberBlock[]) {
                 const expanded = expandedGroups.has(groupMeta.id) || hasQuery;
                 // 组块展示的「当前成员」优先用当前会话自己 pin 的成员（成员选择是会话级的），
                 // 会话没 pin / 不在组内时退回组内部选中（currentMemberId）。
                 const groupMemberId = groupCurrentMemberId(getConfig(), groupMeta.id);
-                const sessionMemberId = memberBlocks.some((b: any) => b.member.id === activeId) ? activeId : '';
-                const activeBlock = memberBlocks.find((b: any) => b.member.id === sessionMemberId)
-                    || memberBlocks.find((b: any) => b.member.id === groupMemberId)
+                const sessionMemberId = memberBlocks.some((b) => b.member.id === activeId) ? activeId : '';
+                const activeBlock = memberBlocks.find((b) => b.member.id === sessionMemberId)
+                    || memberBlocks.find((b) => b.member.id === groupMemberId)
                     || memberBlocks[0] || null;
                 const block = document.createElement('div');
                 block.className = 'ai-model-picker-group ai-model-picker-accountgroup';
@@ -367,25 +370,25 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             // 顺序真源 = profiles 数组：分组作为整块锚在该组第一个成员的位置，
             // 散账号就在它自己的位置上（不再把分组一律顶到最上面）。
             const renderedGroups = new Set<string>();
-            const groupBlocks = new Map<string, any[]>();
+            const groupBlocks = new Map<string, {meta: AIProfileGroup; blocks: MemberBlock[]}>();
             for (const groupMeta of groupMetas) {
                 const blocks = profiles
-                    .filter((p: any) => p && p.groupId === groupMeta.id)
-                    .map((member: any) => ({member, entries: entriesOf(member, tokens)}))
-                    .filter((block: any) => block.entries.length);
-                if (blocks.length) groupBlocks.set(groupMeta.id, blocks);
+                    .filter((p) => p && p.groupId === groupMeta.id)
+                    .map((member) => ({member, entries: entriesOf(member, tokens)}))
+                    .filter((block) => block.entries.length);
+                if (blocks.length) groupBlocks.set(groupMeta.id, {meta: groupMeta, blocks});
             }
             for (const profile of profiles) {
-                const gid = String((profile && (profile as any).groupId) || '');
+                const gid = String((profile && profile.groupId) || '');
                 const memberBlocks = gid ? groupBlocks.get(gid) : null;
                 if (memberBlocks) {
                     if (renderedGroups.has(gid)) continue;
                     renderedGroups.add(gid);
-                    listBox.appendChild(renderGroupBlock(groupMetas.find((g: any) => g.id === gid), memberBlocks));
+                    listBox.appendChild(renderGroupBlock(memberBlocks.meta, memberBlocks.blocks));
                     continue;
                 }
                 // 组内成员但该组没有命中（搜索过滤）：直接跳过，别降级成散账号
-                if (gid && groupMetas.some((g: any) => g.id === gid)) continue;
+                if (gid && groupMetas.some((g) => g.id === gid)) continue;
                 const entries = entriesOf(profile, tokens);
                 if (!entries.length) continue;
                 listBox.appendChild(renderAccountBlock(profile, entries, false));
@@ -394,7 +397,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             for (const groupMeta of groupMetas) {
                 if (renderedGroups.has(groupMeta.id)) continue;
                 if (groupBlocks.has(groupMeta.id)) continue;
-                const members = profiles.filter((p: any) => p && p.groupId === groupMeta.id);
+                const members = profiles.filter((p) => p && p.groupId === groupMeta.id);
                 if (!members.length) listBox.appendChild(renderGroupBlock(groupMeta, []));
             }
             if (!flatItems.length) {
@@ -409,10 +412,10 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         }
 
         // 上下文档位（本次会话上限）：比模型窗口小的固定档 + 末尾「默认」（value=0 用满窗口）。
-        function contextStepsFor(entry: any) {
+        function contextStepsFor(entry: AISettingsModelEntry) {
             const base = (entry && entry.contextWindow) || 128000;
-            const tiers = ctxLimitTiersFor(base).slice().sort((a: any, b: any) => a - b);
-            const steps = tiers.map((tier: any) => ({
+            const tiers = ctxLimitTiersFor(base).slice().sort((a, b) => a - b);
+            const steps = tiers.map((tier) => ({
                 value: String(tier),
                 label: formatTokenAmount(tier),
             }));
@@ -421,7 +424,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         }
 
         // 展开 / 收起某模型行下的上下文档位条（同弹层内只开一个）
-        function toggleContextQuickBar(account: any, entry: any) {
+        function toggleContextQuickBar(account: AISettingsProfile, entry: AISettingsModelEntry) {
             const key = account.id + '|' + entry.id;
             if (expandedKey === key) {
                 expandedKey = '';
@@ -440,12 +443,12 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
         }
 
         // 上下文容量档位条：选项与写回由模型选择器定义，通用组件只负责分段渲染。
-        function buildContextQuickBar(account: any, entry: any) {
+        function buildContextQuickBar(account: AISettingsProfile, entry: AISettingsModelEntry) {
             const {steps} = contextStepsFor(entry);
             if (!steps.length) return null;
             const session = currentSession();
             const currentLimit = normalizeCtxLimit(session && session.ctxLimit);
-            const selected = currentLimit > 0 && steps.some((step: any) => step.value === String(currentLimit))
+            const selected = currentLimit > 0 && steps.some((step) => step.value === String(currentLimit))
                 ? String(currentLimit)
                 : '0';
             const bar = document.createElement('div');
@@ -470,10 +473,10 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             return bar;
         }
 
-        function setNav(next: any) {
+        function setNav(next: number) {
             if (!flatItems.length) return;
             navIndex = (next + flatItems.length) % flatItems.length;
-            flatItems.forEach((item: any, index: any) => item.classList.toggle('nav', index === navIndex));
+            flatItems.forEach((item, index) => item.classList.toggle('nav', index === navIndex));
             const target = flatItems[navIndex];
             if (target && target.scrollIntoView) target.scrollIntoView({block: 'nearest'});
         }
@@ -493,12 +496,12 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                 return;
             }
             limitRow.style.display = '';
-            const info = reasoningLevelInfo(profile, entry);
+            const info = reasoningLevelInfo(profile, entry, modelCatalog.match(entry.model));
             const label = document.createElement('span');
             label.className = 'ai-model-picker-limits-label';
             label.textContent = '思考强度';
             const control = createSegmentedControl(
-                info.options.map(([value, text]: any) => ({value, label: text})),
+                info.options.map(([value, text]) => ({value, label: text})),
                 {
                     value: info.value,
                     ariaLabel: '思考强度',
@@ -507,7 +510,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
                     semantics: 'radio',
                     onChange: (value) => {
                         setReasoningLevelFor(profile, entry, value);
-                        flash('已更新 ' + (entry.model || '未命名模型') + ' 思考强度：' + reasoningLevelInfo(profile, entry).label);
+                        flash('已更新 ' + (entry.model || '未命名模型') + ' 思考强度：' + reasoningLevelInfo(profile, entry, modelCatalog.match(entry.model)).label);
                         renderList();
                         renderLimits();
                     },
@@ -521,7 +524,7 @@ export function createAIModelPicker(ctx: AIModelPickerDeps) {
             expandedKey = '';
             renderList();
         });
-        search.addEventListener('keydown', (e: any) => {
+        search.addEventListener('keydown', (e) => {
             if (e.key === 'ArrowDown') {
                 e.preventDefault();
                 setNav(navIndex < 0 ? 0 : navIndex + 1);

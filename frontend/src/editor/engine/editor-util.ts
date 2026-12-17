@@ -96,7 +96,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     function makeSplitDivider(node: any) {
     const d = document.createElement('div');
     d.className = 'esplit-divider';
-    d.addEventListener('mousedown', (e: any) => {
+    d.addEventListener('mousedown', (e) => {
         const childA = d.previousElementSibling as HTMLElement | null;
         const childB = d.nextElementSibling;
         if (!childA || !childB) return;
@@ -223,7 +223,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     if (parts.length > 6) {
         display = [parts[0], '…', ...parts.slice(-4)];
     }
-    display.forEach((seg: any, i: any) => {
+    display.forEach((seg, i) => {
         if (i > 0) {
             const sep = document.createElement('span');
             sep.className = 'crumb-sep';

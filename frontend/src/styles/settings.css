@@ -2044,6 +2044,11 @@ button.agentteam-card:hover { border-color: var(--accent-weak); background: var(
 .sidechat-hint { flex: none; font-size: var(--fs-11); color: var(--faint); }
 /* slash 弹层锚定在输入行上方：root 是唯一有 relative 的祖先 */
 .sidechat-root { position: relative; }
+.sidechat-toolbar { display:flex; flex-wrap:wrap; gap:6px; padding:4px 16px 8px; }
+.sidechat-toolbar[hidden], .sidechat-toolbar button[hidden] { display:none; }
+.sidechat-has-source:not(.sidechat-source-open) .sidechat-source-message { display:none; }
+.sidechat-source-open .sidechat-source-message { border-inline-start:2px solid var(--border); padding-inline-start:8px; }
+
 .sidechat-slash {
     position: absolute;
     left: 16px;

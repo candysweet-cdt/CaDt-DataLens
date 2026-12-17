@@ -68,13 +68,13 @@ export function createAISettingsControls(deps: AISettingsControlsDeps) {
         },
         handles: {
             getUsageEl: () => usagePopoverEl,
-            setUsageEl: (next: any) => { usagePopoverEl = next; },
+            setUsageEl: (next) => { usagePopoverEl = next; },
             getUsageHandle: () => usagePopStackHandle,
-            setUsageHandle: (next: any) => { usagePopStackHandle = next; },
+            setUsageHandle: (next) => { usagePopStackHandle = next; },
             getModelListEl: () => modelListPickerEl,
-            setModelListEl: (next: any) => { modelListPickerEl = next; },
+            setModelListEl: (next) => { modelListPickerEl = next; },
             getModelListHandle: () => modelListStackHandle,
-            setModelListHandle: (next: any) => { modelListStackHandle = next; },
+            setModelListHandle: (next) => { modelListStackHandle = next; },
         },
     });
 

@@ -549,7 +549,7 @@ function openCreateEntryDialog(dirPath: any, isDir: any, suggestedName: any, tit
 //
 // 语言清单直接复用「新建文件」的内置类型表：应用里高亮 / 视图 / 运行配方全部按扩展名分派，
 // 没有内容嗅探，所以「选语言」= 选扩展名（方案 §6）。零新表。
-const scratchLangs = BUILTIN_FILE_TYPES.map((type: any) => {
+const scratchLangs = BUILTIN_FILE_TYPES.map((type) => {
     const dot = type.name.lastIndexOf('.');
     return {
         ext: type.name.slice(dot).toLowerCase(),
@@ -1191,8 +1191,8 @@ function showFileHashDialog(path: any) {
     (copyAllBtn as HTMLButtonElement).disabled = true;
     copyAllBtn.addEventListener('click', () => {
         const text = FILE_HASH_ALGOS
-            .filter((algo: any) => (rows as Record<string, any>)[algo] && (rows as Record<string, any>)[algo].done)
-            .map((algo: any) => algo + '  ' + (rows as Record<string, any>)[algo].value.textContent)
+            .filter((algo) => (rows as Record<string, any>)[algo] && (rows as Record<string, any>)[algo].done)
+            .map((algo) => algo + '  ' + (rows as Record<string, any>)[algo].value.textContent)
             .join('\r\n');
         if (text) Promise.resolve(deps.copyText(text, '全部哈希')).catch(() => {});
     });

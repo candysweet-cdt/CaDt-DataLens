@@ -26,7 +26,7 @@ export const LIFECYCLE_HOOK_EVENTS = [
     'stop',                        // 用户停止生成（fire-and-forget）
 ];
 // 设置页下拉只显示规范名（隐藏旧别名，避免用户创建新别名条目）
-export const LIFECYCLE_HOOK_EVENT_OPTIONS = LIFECYCLE_HOOK_EVENTS.filter((e: any) => e !== 'ai-session-start');
+export const LIFECYCLE_HOOK_EVENT_OPTIONS = LIFECYCLE_HOOK_EVENTS.filter((e) => e !== 'ai-session-start');
 export const LIFECYCLE_HOOK_EVENT_LABELS = {
     'workspace-open': '打开工作区',
     'workspace-close': '关闭工作区',

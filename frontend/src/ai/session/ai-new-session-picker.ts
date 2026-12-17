@@ -69,8 +69,8 @@ export function showNewSessionPicker(opts: { anchor?: HTMLElement | null; recent
     const current = String(o.currentWorkspace || '');
     const seen = new Set();
     const recents = (Array.isArray(o.recents) ? o.recents : [])
-        .map((dir: any) => String(dir || ''))
-        .filter((dir: any) => {
+        .map((dir) => String(dir || ''))
+        .filter((dir) => {
             const key = dir.toLowerCase();
             if (!dir || seen.has(key)) return false;
             seen.add(key);

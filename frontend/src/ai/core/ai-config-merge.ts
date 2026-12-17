@@ -29,7 +29,7 @@ function isPlainObject(value: any) {
 function stableKey(value: any): string {
     if (Array.isArray(value)) return '[' + value.map(stableKey).join(',') + ']';
     if (isPlainObject(value)) {
-        return '{' + Object.keys(value).sort().map((k: any) => JSON.stringify(k) + ':' + stableKey(value[k])).join(',') + '}';
+        return '{' + Object.keys(value).sort().map((k) => JSON.stringify(k) + ':' + stableKey(value[k])).join(',') + '}';
     }
     return value === undefined ? 'undefined' : JSON.stringify(value);
 }

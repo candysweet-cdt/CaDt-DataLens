@@ -57,6 +57,7 @@ function makeNotes(over: any = {}) {
     const flushed = [];
     const notes = createAIModelSwitchNotes({
         current: () => over.session || null,
+        catalogMatch: () => null,
         appendNote: (session, note) => flushed.push({sessionId: session.id, note}),
     });
     return {notes, flushed};
@@ -72,6 +73,7 @@ function makeActions(over: any = {}) {
     const deps = {
         el,
         config: () => config,
+        catalogMatch: () => null,
         session: {
             current: () => session,
             persist: () => { calls.save += 0; },
@@ -120,6 +122,16 @@ function makeActions(over: any = {}) {
 }
 
 // ── 账号分组的跟随语义 ─────────────────────────────────────────────────────
+
+test('模型记录：账号缺条目时目录收到空模型名，仍可记留痕', () => {
+    const session = makeSession('s1');
+    const lookups: string[] = [];
+    const notes = createAIModelSwitchNotes({current: () => session, appendNote: () => {},
+        catalogMatch: id => { lookups.push(id); return null; }});
+    const {config} = makeActions({session});
+    notes.record(config.profiles[0], config.profiles[0].models[0], config.profiles[1], null);
+    assert.deepEqual(lookups, ['']);
+});
 
 test('选中组内成员 = 用这个组：任何组都跟随组，散账号不跟随', () => {
     globalThis.document = makeDoc();

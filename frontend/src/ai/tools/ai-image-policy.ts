@@ -27,7 +27,7 @@ export type ImageLimits = {
 
 // 与 Go internal/aiimagepolicy 镜像的默认值（Wails 绑定未就绪时的兜底）。
 
-export const DEFAULT_IMAGE_LIMITS: Readonly<Record<string, number | ReadonlyArray<string>>> = Object.freeze({
+export const DEFAULT_IMAGE_LIMITS: Readonly<ImageLimits> = Object.freeze({
     maxImagesPerMessage: 10,
     maxSourceImageBytes: 50 * 1024 * 1024,
     maxMessageSourceBytes: 200 * 1024 * 1024,
@@ -58,15 +58,15 @@ const SOURCE_EXTRA_MEDIA_TYPES = ['image/bmp', 'image/svg+xml', 'image/jpg', 'im
 // 远端/绑定返回 null 或字段残缺都不能让前端拿到 undefined 阈值（会导致比较恒 false）。
 export function normalizeImageLimits(raw: unknown): ImageLimits {
     const base = DEFAULT_IMAGE_LIMITS;
-    if (!raw || typeof raw !== 'object') return  (base) as (ImageLimits);
-    const rec =  (raw) as (Record<string, unknown>);
-    const pick = (key: string): number => {
+    if (!raw || typeof raw !== 'object') return base;
+    const rec = raw as Partial<Record<keyof ImageLimits, unknown>>;
+    const pick = (key: Exclude<keyof ImageLimits, 'mediaTypes'>): number => {
         const value = Number(rec[key]);
-        return Number.isFinite(value) && value > 0 ? value :  (base[key]) as (number);
+        return Number.isFinite(value) && value > 0 ? value : base[key];
     };
-    const mediaTypes =  (Array.isArray(rec.mediaTypes) && rec.mediaTypes.length
-        ? ( (rec.mediaTypes) as (ReadonlyArray<unknown>)).filter((/** @type {unknown} */ mime) => typeof mime === 'string' && mime)
-        : Array.from( (DEFAULT_IMAGE_LIMITS.mediaTypes) as (ReadonlyArray<string>))) as (string[]);
+    const mediaTypes = Array.isArray(rec.mediaTypes) && rec.mediaTypes.length
+        ? rec.mediaTypes.filter((mime: unknown): mime is string => typeof mime === 'string' && !!mime)
+        : Array.from(base.mediaTypes);
     return {
         maxImagesPerMessage: pick('maxImagesPerMessage'),
         maxSourceImageBytes: pick('maxSourceImageBytes'),
@@ -86,7 +86,7 @@ export function createImagePolicyStore(deps?: { backend?: import('../../types/ba
     // 绑定缺失不是错误：收窄成 Partial，缺方法时静默用默认值
     const backend =  (deps && deps.backend ? deps.backend : {}) as (Partial<import('../../types/backend').Backend>);
     
-    let limits: ImageLimits =  (DEFAULT_IMAGE_LIMITS) as (ImageLimits);
+    let limits: ImageLimits = DEFAULT_IMAGE_LIMITS;
     let loaded = false;
     
     let pending: Promise<ImageLimits> | null = null;
@@ -128,7 +128,7 @@ function bytesOf(saved: unknown): number {
 // incoming 为待加入的原始文件（{size, type}），按文件名/大小/类型判断。
 // 返回 {ok:true} 或 {ok:false, code, reason}。
 export function checkSourceBatch(limits: ImageLimits | null | undefined, existingImages: unknown, incoming: unknown): { ok: boolean; code?: string; reason?: string; } {
-    const list =  (limits || DEFAULT_IMAGE_LIMITS) as (ImageLimits);
+    const list = limits || DEFAULT_IMAGE_LIMITS;
     const current = Array.isArray(existingImages) ? existingImages.length : 0;
     const files = Array.isArray(incoming) ? incoming : [];
     if (!files.length) return {ok: true};
@@ -176,7 +176,7 @@ export function checkSourceBatch(limits: ImageLimits | null | undefined, existin
 // 请求预算层校验：图片已归一化成 {mime, data(base64), bytes...}，在组装请求前调用。
 // 单张超归一化上限、合计超请求预算是两条独立红线（与 Go ValidateBatch 同序）。
 export function checkRequestBudget(limits: ImageLimits | null | undefined, images: unknown): { ok: boolean; code?: string; reason?: string; } {
-    const list =  (limits || DEFAULT_IMAGE_LIMITS) as (ImageLimits);
+    const list = limits || DEFAULT_IMAGE_LIMITS;
     const items = Array.isArray(images) ? images : [];
     if (!items.length) return {ok: true};
     let total = 0;

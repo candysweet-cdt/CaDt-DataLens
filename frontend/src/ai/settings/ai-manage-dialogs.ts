@@ -391,7 +391,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
             let entries: any[] = [];
             try {
                 const listing = await backend.ReadDir(mem.dir, 200) as AIDirListing | null;
-                entries = ((listing && listing.entries) || []).filter((entry: any) => !entry.isDir);
+                entries = ((listing && listing.entries) || []).filter((entry) => !entry.isDir);
             } catch (e) {
                 entries = [];
             }

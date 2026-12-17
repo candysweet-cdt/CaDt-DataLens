@@ -216,7 +216,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
         searchInput.control.addEventListener('input', () => {
             rs.pattern = searchInput.control.value.trim();
         });
-        searchInput.control.addEventListener('keydown', (ev: any) => {
+        searchInput.control.addEventListener('keydown', (ev) => {
             if (ev.key !== 'Enter') return;
             ev.preventDefault();
             rs.nodes.clear();
@@ -298,7 +298,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
             }
             render();
         });
-        row.addEventListener('contextmenu', (ev: any) => {
+        row.addEventListener('contextmenu', (ev) => {
             ev.preventDefault();
             const items: any[] = [
                 {label: '刷新', icon: 'refresh', action: () => {
@@ -336,7 +336,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
         }
         const openKey = () => deps.openRedisKey && deps.openRedisKey(entry, db, k.name);
         row.addEventListener('dblclick', openKey);
-        row.addEventListener('contextmenu', (ev: any) => {
+        row.addEventListener('contextmenu', (ev) => {
             ev.preventDefault();
             const items: any[] = [
                 {label: '查看值', icon: 'eye', action: openKey},
@@ -486,7 +486,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
         menuBtn.className = 'db-tree-act';
         menuBtn.dataset.tip = '操作';
         menuBtn.innerHTML = iconSvg('more', 12);
-        menuBtn.addEventListener('click', (ev: any) => {
+        menuBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
             const rect = menuBtn.getBoundingClientRect();
             deps.onEntryMenu(entry, rect, rowEls.get(entry.id));
@@ -503,7 +503,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
         row.addEventListener('click', toggle);
         row.addEventListener('dblclick', toggle);
         // 右键 = [...] 同款菜单（层级补齐，JetBrains 对齐）
-        row.addEventListener('contextmenu', (ev: any) => {
+        row.addEventListener('contextmenu', (ev) => {
             ev.preventDefault();
             if (deps.onEntryMenu) deps.onEntryMenu(entry, {left: ev.clientX, bottom: ev.clientY}, row);
         });
@@ -569,7 +569,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
         refresh.className = 'db-tree-act';
         refresh.dataset.tip = '刷新清单';
         refresh.innerHTML = iconSvg('refresh', 12);
-        refresh.addEventListener('click', async (ev: any) => {
+        refresh.addEventListener('click', async (ev) => {
             ev.stopPropagation();
             if (isRedis(snap)) {
                 // Redis：清键空间扫描缓存重扫
@@ -596,7 +596,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
             }
             render();
         });
-        row.addEventListener('contextmenu', (ev: any) => {
+        row.addEventListener('contextmenu', (ev) => {
             ev.preventDefault();
             openTreeMenu(menuForDbRow(entry, snap, db), ev.clientX, ev.clientY);
         });
@@ -666,7 +666,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
             btn.className = 'db-tree-act';
             btn.dataset.tip = actionBtn.title;
             btn.innerHTML = iconSvg('plus', 12);
-            btn.addEventListener('click', (ev: any) => {
+            btn.addEventListener('click', (ev) => {
                 ev.stopPropagation();
                 actionBtn.onClick();
             });
@@ -678,7 +678,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
             render();
         });
         if (menuFn) {
-            row.addEventListener('contextmenu', (ev: any) => {
+            row.addEventListener('contextmenu', (ev) => {
                 ev.preventDefault();
                 openTreeMenu(menuFn, ev.clientX, ev.clientY);
             });
@@ -708,7 +708,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
             row.appendChild(cm);
         }
         row.addEventListener('dblclick', () => deps.openTable(entry, db, obj));
-        row.addEventListener('contextmenu', async (ev: any) => {
+        row.addEventListener('contextmenu', async (ev) => {
             ev.preventDefault();
             const items: any[] = [
                 {label: '打开', icon: obj.kind === 'view' ? 'eye' : 'view-table', action: () => deps.openTable(entry, db, obj)},
@@ -782,7 +782,7 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
             if (st.serverOpen && !st.server) loadServerObjects(entry, snap.info);
             render();
         });
-        row.addEventListener('contextmenu', (ev: any) => {
+        row.addEventListener('contextmenu', (ev) => {
             ev.preventDefault();
             openTreeMenu([{label: '刷新服务器对象', icon: 'refresh', action: () => {
                 st.server = null;

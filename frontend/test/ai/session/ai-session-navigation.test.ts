@@ -499,3 +499,15 @@ test('工作区副作用已经发生后被抢占：仍按新工作区对齐补�
     assert.ok(calls.includes('adopt'), '过期的同步仍要做对齐补偿');
     assert.ok(calls.includes('refreshUI'));
 });
+
+test('新旁问重开不切主面板；母会话删除不能自动把无工具追问升级成执行会话', async () => {
+    for (const owner of ['a','gone']) {
+        const rows = [makeSession('a'),makeSession('s',{sideOf:owner,sideChatMode:'ask'})];
+        const {nav,calls}=makeEnv({sessions:rows,currentId:'a',inlineEditId:'a',panelView:'group'});
+        const result=await nav.switchTo('s');
+        assert.equal(result.outcome,'side-tab');
+        assert.ok(calls.some(s=>s.startsWith('sideTab:s<')));
+        assert.ok(!calls.some(s=>s.startsWith('active:') || s==='setInlineEdit:null' || s==='panelView:session'));
+        assert.equal(rows[1].sideOf,owner);
+    }
+});

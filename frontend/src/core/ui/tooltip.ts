@@ -433,7 +433,7 @@ export function installTooltip() {
     if (installed) return;
     installed = true;
 
-    document.addEventListener('mouseover', (e: any) => {
+    document.addEventListener('mouseover', (e) => {
         lastPointer = {x: e.clientX, y: e.clientY};
         // 悬停在气泡上（sticky 交互区）：只续命，不当作新锚点处理
         if (bubbleVisible() && bubble.contains(e.target)) {
@@ -507,14 +507,14 @@ export function installTooltip() {
 
     // 指针位置留档 + 静默换锚兜底：部分 DOM 变更不派发边界事件（元素在指针下被换掉），
     // 气泡会一直挂在离文档的旧锚点上——指针一动就重新对位。
-    document.addEventListener('pointermove', (e: any) => {
+    document.addEventListener('pointermove', (e) => {
         lastPointer = {x: e.clientX, y: e.clientY};
         if (anchor?.hasAttribute('data-tip-scrub') && anchor === e.target) scheduleScrub();
         else if (anchor && !anchor.isConnected && !retetherAfterReplacement()) hideNow(true);
     }, {passive: true});
 
     // 键盘聚焦立即显示：Tab 走查时不该还要等停留
-    document.addEventListener('focusin', (e: any) => {
+    document.addEventListener('focusin', (e) => {
         // Tab 进了气泡里的动作链接：留住气泡
         if (bubbleVisible() && bubble.contains(e.target)) {
             clearTimeout(hideTimer);
@@ -535,7 +535,7 @@ export function installTooltip() {
         showFor(target);
     });
 
-    document.addEventListener('focusout', (e: any) => {
+    document.addEventListener('focusout', (e) => {
         // 焦点离开被压制锚点：解除压制（Tab 走开再回来照常立即出）
         if (suppressedAnchor && e.target && suppressedAnchor.contains && suppressedAnchor.contains(e.target)) {
             const related = e.relatedTarget;
@@ -586,7 +586,7 @@ export function installTooltip() {
     window.addEventListener('touchmove', () => {
         lastUserScrollGestureAt = Date.now();
     }, {passive: true, capture: true});
-    document.addEventListener('pointerdown', (e: any) => {
+    document.addEventListener('pointerdown', (e) => {
         // 气泡内按下（点动作链接）：不能先把气泡藏掉，否则 click 落空。触屏点链接也走这条
         if (bubbleVisible() && bubble.contains(e.target)) return;
         const target = closestTip(e.target);
@@ -606,7 +606,7 @@ export function installTooltip() {
         // 点击隐藏带压制：同次点击的获焦 focusin 不许把气泡复活（点按钮弹层盖层问题）
         hideNow(false, true);
     }, true);
-    document.addEventListener('keydown', (e: any) => {
+    document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             hideNow();
             return;

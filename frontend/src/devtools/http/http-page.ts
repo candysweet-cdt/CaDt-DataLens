@@ -139,7 +139,7 @@ export function createHttpPage(deps: Record<string, any>) {
     function buildToolbar(page: any) {
         const bar = el('div', 'devtools-http-toolbar');
         const method = trackCombo(createComboSelect({
-            items: HTTP_METHODS.map((m: any) => ({value: m, label: m})),
+            items: HTTP_METHODS.map((m) => ({value: m, label: m})),
             value: 'GET',
             className: 'devtools-http-method-combo',
         }));
@@ -326,7 +326,7 @@ export function createHttpPage(deps: Record<string, any>) {
         row.append(el('span', 'devtools-http-hist-url', item.name));
         const del = IconButton({icon: 'close', iconSize: 12, accessibleName: '删除收藏',
             className: 'devtools-http-hist-pin', tone: 'danger'});
-        del.addEventListener('click', async (e: any) => {
+        del.addEventListener('click', async (e) => {
             e.stopPropagation();
             if (await deleteStoreItem(deps.backend, item.id)) {
                 state.collections = state.collections.filter((c: any) => c.id !== item.id);
@@ -369,7 +369,7 @@ export function createHttpPage(deps: Record<string, any>) {
         row.append(el('span', 'devtools-http-hist-url', entry.url));
         const pin = IconButton({icon: 'star', iconSize: 12, accessibleName: entry.pinned ? '取消置顶' : '置顶历史记录',
             className: 'devtools-http-hist-pin'});
-        pin.addEventListener('click', (e: any) => {
+        pin.addEventListener('click', (e) => {
             e.stopPropagation();
             state.history = togglePinned(state.history, entry.id);
             saveHistory(state.history);
@@ -378,7 +378,7 @@ export function createHttpPage(deps: Record<string, any>) {
         row.append(pin);
         const del = IconButton({icon: 'close', iconSize: 12, accessibleName: '删除历史记录',
             className: 'devtools-http-hist-pin', tone: 'danger'});
-        del.addEventListener('click', (e: any) => {
+        del.addEventListener('click', (e) => {
             e.stopPropagation();
             state.history = removeEntry(state.history, entry.id);
             saveHistory(state.history);
@@ -799,7 +799,7 @@ export function createHttpPage(deps: Record<string, any>) {
     function setMethod(method: any) {
         const upper = String(method || 'GET').toUpperCase();
         // 自定义方法（RFC 7230 token）：不在预置清单里就补进候选，再回填
-        const items = HTTP_METHODS.map((m: any) => ({value: m, label: m}));
+        const items = HTTP_METHODS.map((m) => ({value: m, label: m}));
         if (!items.some((it: any) => it.value === upper)) items.push({value: upper, label: upper});
         els.method.setItems(items);
         els.method.setValue(upper);

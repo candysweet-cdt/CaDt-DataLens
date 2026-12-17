@@ -324,7 +324,7 @@ export function createNumber(o: Record<string, any> = {}) {
         if (v !== current) commit(v);
         else render();
     });
-    control.addEventListener('keydown', (e: any) => {
+    control.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') control.blur();
         else if (e.key === 'ArrowUp') { e.preventDefault(); stepValue(1); }
         else if (e.key === 'ArrowDown') { e.preventDefault(); stepValue(-1); }

@@ -656,7 +656,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             // 计划的对话区唯一入口：点开虚拟只读预览（未批准）或 .cadt/plan/ 文件（已批准）
             const view = Button({label: '查看计划', appearance: 'plain', className: 'ai-tool-plan-open',
                 tip: '在标签页查看这份计划（未批准为只读预览，批准后是工作区文件）'});
-            view.addEventListener('click', (e: any) => {
+            view.addEventListener('click', (e) => {
                 e.stopPropagation(); // 别冒泡到卡头的折叠 toggle
                 openPlan(session || currentSession());
             });
@@ -830,7 +830,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     const more = Button({label: '展开命令', appearance: 'plain', className: 'ai-cmd-more'});
                     if (compact) more.classList.add('ai-step-card-only');
                     more.setAttribute('aria-expanded', 'false');
-                    more.addEventListener('click', (e: any) => {
+                    more.addEventListener('click', (e) => {
                         e.stopPropagation();
                         const clamped = cmdLine.classList.toggle('clamped');
                         more.setAttribute('aria-expanded', String(!clamped));
@@ -870,7 +870,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     promptLine.classList.add('clamped');
                     const more = Button({label: '展开提示词', appearance: 'plain', className: 'ai-cmd-more'});
                     more.setAttribute('aria-expanded', 'false');
-                    more.addEventListener('click', (e: any) => {
+                    more.addEventListener('click', (e) => {
                         e.stopPropagation();
                         const clamped = promptLine.classList.toggle('clamped');
                         more.setAttribute('aria-expanded', String(!clamped));
@@ -891,7 +891,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             body.appendChild(statusLine);
             if (gen.status === 'running' && typeof ctx.genStopJob === 'function' && gen.jobId) {
                 const stopBtn = Button({label: '停止生成', className: 'ai-gen-stop'});
-                stopBtn.addEventListener('click', (e: any) => {
+                stopBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
                     if (ctx.genStopJob(gen.jobId)) flash('已停止生成任务');
                 });
@@ -930,7 +930,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     refName.className = 'ai-gen-thumb-name';
                     refName.textContent = ref.split(/[\\/]/).pop();
                     thumb.appendChild(refName);
-                    thumb.addEventListener('click', (e: any) => {
+                    thumb.addEventListener('click', (e) => {
                         e.stopPropagation();
                         if (typeof ctx.openTargets === 'function') ctx.openTargets([{path: ref, line: 1, column: 0}]);
                     });
@@ -959,7 +959,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     fileName.className = 'ai-gen-thumb-name';
                     fileName.textContent = file.path.split(/[\\/]/).pop();
                     thumb.appendChild(fileName);
-                    thumb.addEventListener('click', (e: any) => {
+                    thumb.addEventListener('click', (e) => {
                         e.stopPropagation();
                         if (typeof ctx.openTargets === 'function') ctx.openTargets([{path: file.path, line: 1, column: 0}]);
                     });
@@ -1085,7 +1085,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     text: () => code.textContent || '',
                     copy: async (text: string) => (await Promise.resolve(copyText(text, '代码'))) !== false,
                 });
-                copy.element.addEventListener('click', (e: any) => {
+                copy.element.addEventListener('click', (e) => {
                     e.preventDefault();
                     e.stopPropagation();
                 });
@@ -1206,7 +1206,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         tableFullscreenHandle = handle;
         layer.classList.remove('hidden');
         closeBtn.addEventListener('click', () => closeTableFullscreen());
-        layer.addEventListener('click', (e: any) => {
+        layer.addEventListener('click', (e) => {
             if (e.target === layer || e.target === stage) closeTableFullscreen();
         });
     }

@@ -553,7 +553,7 @@ export type AISubagentsDeps = {
     /** 子代理请求配置（专用模型档；缺省回落 configForProfile）。第三参 = 派单点已解析的模型档（省略才现场读设置）。 */
     subAgentConfigFor: (profile: unknown, entry?: unknown, target?: SubAgentModelTarget) => unknown;
     /** 自选模型候选清单（spawn_agent 的 def 动态生成）。 */
-    subAgentModelChoices: () => unknown[];
+    subAgentModelChoices: () => import('../core/ai-config-model.ts').SubAgentModelChoice[];
     /** 本次派单点名的模型（缺省 () => null = 跟随默认）。 */
     subAgentModelPick: (model: unknown) => SubAgentModelTarget | null;
     /** 子代理模型档目标（null = 跟随派出方；缺省 () => null）。 */
@@ -934,7 +934,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             AI_TOOL_DEFS.agent_tree,
             AI_TOOL_DEFS.skill_use, AI_TOOL_DEFS.env_list,
             // 注：query_app_action 随 app_control 开关显隐，子代理不派 app_control，故也不下发给子代理。
-        ].filter((def: any) => has(def.name));
+        ].filter((def) => has(def.name));
         // 认知索引只读两件（可选启用，默认关，§5.2）：调查任务可查条目；edit 不派——发现条目
         // 该维护时汇报回父代理去 cognition_edit（快照写能力不含它）。
         if (has('cognition_read') && typeof ctx.cognitionOn === 'function' && ctx.cognitionOn()) {
@@ -1595,7 +1595,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             // 执行前 guard（§5.2）：范围外工具确定性拒绝、不进审批链路（单调拒绝，后续
             // 插件/监听器不能重新放行）；模型侧文案明确「不重试、上报父会话」并说明缺什么
             // 权限（§6.1），拒绝本身落操作留痕（不含工具输入）。
-            const allowed = new Set(subToolsForCapabilities(sub).map((tool: any) => tool.name));
+            const allowed = new Set(subToolsForCapabilities(sub).map((tool) => tool.name));
             if (!allowed.has(call.name)) {
                 toolMessage.status = 'error';
                 toolMessage.content = subToolDenyText(call.name, sub.capabilities);
@@ -1797,7 +1797,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                 const argErrors = new Map();
                 const calls = [...s.toolCalls.values()]
                     .filter((call: any) => call.name)
-                    .map((call: any, index: any) => {
+                    .map((call: any, index) => {
                         const check = inspectToolArguments(call.arguments);
                         const id = call.id || ('call_sub_' + s.roundNo + '_' + index);
                         if (!check.valid && !check.repaired) {

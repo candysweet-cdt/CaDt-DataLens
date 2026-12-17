@@ -102,7 +102,7 @@ export type AgentPorts = {
         subAgentConfigFor: (...args: any[]) => any;
         subAgentModelTarget: (...args: any[]) => any;
         subAgentModelPick: (...args: any[]) => any;
-        subAgentModelChoices: (...args: any[]) => any;
+        subAgentModelChoices: () => import('../core/ai-config-model.ts').SubAgentModelChoice[];
         openTermTab: ((...args: any[]) => any) | null;
         /** 可见浏览器标签页入口（HUD「终端」弹层里点后台浏览器行用；悬浮窗里为 null）。 */
         openBrowserTab: ((url: string) => unknown) | null;

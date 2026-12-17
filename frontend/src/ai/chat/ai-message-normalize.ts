@@ -26,6 +26,7 @@ import {
     TOOL_INTERRUPTED_TEXT,
     AI_BG_LIVE_MAX_CHARS,
 } from '../core/ai-constants.ts';
+import {isConfigObject} from '../core/ai-config-model.ts';
 import {detectAppMessage, normalizeAppMessage} from '../security/ai-app-message.ts';
 import {isSilentInjection} from '../session/ai-session-store.ts';
 import {normalizeMessageAttachments} from './ai-inline-edit.ts';
@@ -240,7 +241,7 @@ export function normalizeAsk(raw: any) {
     const questions = parseAskQuestions(raw);
     if (!questions.length) return null;
     const answersRaw = Array.isArray(raw.answers) ? raw.answers : [];
-    const answers = questions.map((question: any, index: any) => {
+    const answers = questions.map((question: any, index) => {
         const found = answersRaw.find((answer: any) => answer && aiTextOf(answer.id) === question.id) || answersRaw[index];
         let selected = Array.isArray(found && found.selected)
             ? found.selected.map((label: any) => aiTextOf(label)).filter((label: any) => question.options.some((option: any) => option.label === label))
@@ -280,16 +281,74 @@ export function normalizeAsk(raw: any) {
 }
 
 // ===== 消息归一化主体（normalizeMessage：分类信息并入 + 询问卡片解析） =====
-export function normalizeMessage(raw: any) {
-    if (!raw || typeof raw !== 'object') return null;
-    const role = ['user', 'assistant', 'tool'].includes(raw.role) ? raw.role : '';
-    if (!role) return null;
-    const message: any = {
+export type SessionTranscriptMessage = {
+    role: 'user' | 'assistant' | 'tool';
+    content: string;
+    ts: number;
+    _mid?: string;
+    _recovered?: boolean;
+    kind?: 'model-switch' | 'slim-note' | 'changes-summary' | 'sidechat-context';
+    // 用户消息；旧记录在读回时补齐普通字段，其它角色不带这些元数据。
+    turnStartedAt?: number;
+    systemNote?: boolean;
+    steer?: true;
+    notice?: true;
+    silent?: boolean;
+    dedupeKey?: string;
+    crossSession?: {fromSessionId: string; fromSessionTitle: string};
+    modelNote?: {from: string; to: string; account: string; effort: string};
+    slimNote?: {percent: number; keptToolResults: number};
+    app?: ReturnType<typeof normalizeAppMessage>;
+    images?: NonNullable<ReturnType<typeof aiNormalizeImage>>[];
+    videos?: NonNullable<ReturnType<typeof aiNormalizeVideo>>[];
+    attachments?: ReturnType<typeof normalizeMessageAttachments>;
+    // 助手与工具状态共用卡片基类型，但具体状态在两个分支独立归一。
+    status?: 'running' | 'pending' | 'streaming' | 'stopped' | 'done' | 'error';
+    toolCallId?: string;
+    name?: string;
+    arguments?: string;
+    interrupted?: boolean;
+    approval?: ReturnType<typeof normalizeApproval>;
+    ask?: ReturnType<typeof normalizeAsk>;
+    envAsk?: ReturnType<typeof normalizeEnvAsk>;
+    agent?: {
+        key: string; id: string; depth: number; artifactDir: string; sandboxMode: string; name: string; task: string;
+        state: 'running' | 'done' | 'error' | 'stopped'; startedAt?: number; preset?: string; rounds: number; ms: number; tokens: number; summary: string; note: string;
+    };
+    bg?: {jobId: string; state: 'exited' | 'stopped'; code: number | null};
+    gen?: ReturnType<typeof normalizeGenSnapshot>;
+    bgLog?: string;
+    reasoning?: string;
+    thinkingSignature?: string;
+    model?: string;
+    modelAccount?: string;
+    modelAccountId?: string;
+    modelProvider?: string;
+    planMode?: boolean;
+    guard?: ReturnType<typeof normalizeGuard>;
+    thinkMs?: number;
+    finishedAt?: number;
+    turnMs?: number;
+    error?: string;
+    toolCalls?: Array<{id: string; name: string; arguments: string}>;
+    usage?: {
+        promptTokens: number; completionTokens: number; totalTokens: number;
+        cachedTokens: number; cacheWriteTokens: number; reasoningTokens: number;
+    } | null;
+    changes?: ReturnType<typeof normalizeChangesSummary>;
+};
+
+export function normalizeMessage(raw: unknown): SessionTranscriptMessage | null {
+    if (!isConfigObject(raw)) return null;
+    const {role} = raw;
+    if (role !== 'user' && role !== 'assistant' && role !== 'tool') return null;
+    const message: SessionTranscriptMessage = {
         role,
         content: aiTextOf(raw.content),
         ts: Number(raw.ts) || Date.now(),
     };
     if (raw._mid) message._mid = aiTextOf(raw._mid);
+    if (raw.kind === 'sidechat-context' && role !== 'tool') message.kind = 'sidechat-context';
     if (role === 'user') {
         message.turnStartedAt = Number(raw.turnStartedAt) || 0;
         message.systemNote = raw.systemNote === true;
@@ -302,7 +361,7 @@ export function normalizeMessage(raw: any) {
         // 跨会话来源标记（ai_new_session 从别的会话发来的消息）：随 JSONL 落盘，
         // 读回必须保留，否则重启后气泡上方的来源标签消失（渲染层只认这两个字段，
         // 缺来源 id 的非法值不保留，与起轮侧归一口径一致）。
-        if (raw.crossSession && typeof raw.crossSession === 'object' && aiTextOf(raw.crossSession.fromSessionId)) {
+        if (isConfigObject(raw.crossSession) && aiTextOf(raw.crossSession.fromSessionId)) {
             message.crossSession = {
                 fromSessionId: aiTextOf(raw.crossSession.fromSessionId),
                 fromSessionTitle: aiTextOf(raw.crossSession.fromSessionTitle),
@@ -313,7 +372,7 @@ export function normalizeMessage(raw: any) {
         message.dedupeKey = aiTextOf(raw.dedupeKey).slice(0, 40);
         if (raw.kind === 'model-switch') {
             message.kind = 'model-switch';
-            if (raw.modelNote && typeof raw.modelNote === 'object') {
+            if (isConfigObject(raw.modelNote)) {
                 message.modelNote = {
                     from: aiTextOf(raw.modelNote.from),
                     to: aiTextOf(raw.modelNote.to),
@@ -325,14 +384,14 @@ export function normalizeMessage(raw: any) {
         // 应急收缩留痕：随 JSONL 落盘，重放 / 懒加载后仍是可见分隔行（不进模型上下文）
         if (raw.kind === 'slim-note') {
             message.kind = 'slim-note';
-            if (raw.slimNote && typeof raw.slimNote === 'object') {
+            if (isConfigObject(raw.slimNote)) {
                 message.slimNote = {
                     percent: Number(raw.slimNote.percent) || 0,
                     keptToolResults: Number(raw.slimNote.keptToolResults) || 0,
                 };
             }
         }
-        if (raw.app && typeof raw.app === 'object') {
+        if (isConfigObject(raw.app)) {
             // 应用注入的指令（Git 快捷操作 / 定时任务 / 其他功能）：聊天里按应用消息卡片展示，不当用户胶囊。
             message.app = normalizeAppMessage(raw.app);
         } else if (message.content) {
@@ -341,10 +400,10 @@ export function normalizeMessage(raw: any) {
             if (detected) message.app = detected;
         }
         message.images = Array.isArray(raw.images)
-            ? raw.images.map(aiNormalizeImage).filter(Boolean).slice(0, AI_IMAGE_LIMIT)
+            ? raw.images.map(aiNormalizeImage).filter(item => item !== null).slice(0, AI_IMAGE_LIMIT)
             : [];
         message.videos = Array.isArray(raw.videos)
-            ? raw.videos.map(aiNormalizeVideo).filter(Boolean).slice(0, AI_VIDEO_LIMIT)
+            ? raw.videos.map(aiNormalizeVideo).filter(item => item !== null).slice(0, AI_VIDEO_LIMIT)
             : [];
         // 原地编辑的附件快照（本次改动之后的新消息才有）：只存文本类附件——
         // 媒体走 images / videos、引用走 content 前缀，都不重复落盘。
@@ -354,8 +413,8 @@ export function normalizeMessage(raw: any) {
     if (role === 'tool') {
         message.toolCallId = aiTextOf(raw.toolCallId);
         message.name = aiTextOf(raw.name);
-        message.arguments = safeToolArguments(raw.arguments);
-        message.status = ['running', 'pending', 'done', 'error'].includes(raw.status) ? raw.status : 'done';
+        message.arguments = safeToolArguments(raw.arguments == null ? '' : String(raw.arguments));
+        message.status = raw.status === 'running' || raw.status === 'pending' || raw.status === 'error' ? raw.status : 'done';
         message.interrupted = raw.interrupted === true ||
             (message.status === 'error' && TOOL_INTERRUPTED_RE.test(message.content));
         message.approval = normalizeApproval(raw.approval);
@@ -403,8 +462,8 @@ export function normalizeMessage(raw: any) {
         }
         // 子代理元数据：转录不落盘（内存态），恢复后只保留小元数据；
         // 上次退出时仍在运行的子代理按「已停止」收敛（子代理不跨进程存活）。
-        if (raw.agent && typeof raw.agent === 'object') {
-            const agentState = ['done', 'error', 'stopped'].includes(raw.agent.state) ? raw.agent.state : 'stopped';
+        if (isConfigObject(raw.agent)) {
+            const agentState = raw.agent.state === 'done' || raw.agent.state === 'error' ? raw.agent.state : 'stopped';
             message.agent = {
                 // 身份字段必须随会话读回保留：HUD 的 listAgentsForHud 第 4 源靠 agent.key 去重
                 // （缺它则回退到 toolCallId，与运行期 Map 的 agent-* 不等 → 子代理显示两次）；
@@ -429,10 +488,10 @@ export function normalizeMessage(raw: any) {
             }
         }
         // 后台命令作业：应用重启后作业已丢失，运行中的作业收敛为已停止。
-        if (raw.bg && typeof raw.bg === 'object') {
+        if (isConfigObject(raw.bg)) {
             message.bg = {
                 jobId: aiTextOf(raw.bg.jobId),
-                state: ['exited', 'stopped'].includes(raw.bg.state) ? raw.bg.state : 'stopped',
+                state: raw.bg.state === 'exited' ? 'exited' : 'stopped',
                 code: raw.bg.code == null ? null : Number(raw.bg.code),
             };
             if (raw.bg.state === 'running') {
@@ -441,7 +500,7 @@ export function normalizeMessage(raw: any) {
             }
         }
         // 生成任务快照（generate_image / generate_video）：轮询不跨重启，运行中收敛为失败。
-        if (raw.gen && typeof raw.gen === 'object') {
+        if (isConfigObject(raw.gen)) {
             message.gen = normalizeGenSnapshot(raw.gen);
             if (message.gen.status === 'running') {
                 message._recovered = true;
@@ -465,7 +524,7 @@ export function normalizeMessage(raw: any) {
         message.thinkMs = Number(raw.thinkMs) || 0;
         message.finishedAt = Number(raw.finishedAt) || 0;
         message.turnMs = Math.max(0, Number(raw.turnMs) || 0);
-        message.status = ['done', 'stopped', 'error', 'streaming'].includes(raw.status) ? raw.status : 'done';
+        message.status = raw.status === 'stopped' || raw.status === 'error' || raw.status === 'streaming' ? raw.status : 'done';
         if (message.status === 'streaming') {
             // 流式消息不落盘；能读到说明上次进程在生成中被杀，按“已中断”收尾。
             message.status = 'stopped';
@@ -473,14 +532,13 @@ export function normalizeMessage(raw: any) {
         }
         message.error = aiTextOf(raw.error);
         message.toolCalls = Array.isArray(raw.toolCalls)
-            ? raw.toolCalls.map((call: any) => ({
-                id: aiTextOf(call && call.id),
-                name: aiTextOf(call && call.name),
-                // 历史会话可能存过非法参数（模型多写括号/截断），恢复时先修成合法 JSON。
-                arguments: safeToolArguments(call && call.arguments),
-            })).filter((call: any) => call.id && call.name)
+            ? raw.toolCalls.map((call: unknown) => ({
+                id: aiTextOf(isConfigObject(call) ? call.id : undefined),
+                name: aiTextOf(isConfigObject(call) ? call.name : undefined),
+                arguments: safeToolArguments(isConfigObject(call) ? String(call.arguments ?? '') : ''),
+            })).filter(call => call.id && call.name)
             : [];
-        message.usage = raw.usage && typeof raw.usage === 'object'
+        message.usage = isConfigObject(raw.usage)
             ? {
                 promptTokens: Number(raw.usage.promptTokens) || 0,
                 completionTokens: Number(raw.usage.completionTokens) || 0,

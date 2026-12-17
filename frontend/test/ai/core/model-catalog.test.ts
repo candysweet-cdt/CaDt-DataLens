@@ -78,6 +78,42 @@ test('matchCatalogModel：精确 → 别名 → 归一化，不做模糊匹配',
     assert.equal(matchCatalogModel(null, 'gpt-4o'), null);
 });
 
+test('matchCatalogModel：短日期尾巴（MMDD）与去点号写法兜底命中', () => {
+    const catalog = normalizeCatalog({
+        version: 't',
+        models: [
+            {id: 'deepseek-v4.1-flash', contextWindow: 1000000, outputWindow: 384000},
+            {id: 'deepseek-v4.1-flash-free', contextWindow: 200000, outputWindow: 32000},
+        ],
+    });
+    // 百炼等平台用 MMDD 标记快照：正主数据一致，直接归到正主
+    assert.equal(matchCatalogModel(catalog, 'deepseek-v4.1-flash-1017').id, 'deepseek-v4.1-flash');
+    assert.equal(matchCatalogModel(catalog, 'deepseek-v4.1-flash-1214').id, 'deepseek-v4.1-flash');
+    // 部分网关 / 用户手写会省略点号
+    assert.equal(matchCatalogModel(catalog, 'deepseek-v41-flash').id, 'deepseek-v4.1-flash');
+    assert.equal(matchCatalogModel(catalog, 'deepseek-v41-flash-1017').id, 'deepseek-v4.1-flash');
+    // -free 不被短日期规则误剥：它有自己的条目，宽松键互不冲突
+    assert.equal(matchCatalogModel(catalog, 'deepseek-v41-flash-free').id, 'deepseek-v4.1-flash-free');
+    assert.equal(matchCatalogModel(catalog, 'deepseek-v4.1-flash-free-1214').id, 'deepseek-v4.1-flash-free');
+    // 非日期数字尾巴不剥（避免把型号里的数字当快照日期）
+    assert.equal(matchCatalogModel(catalog, 'deepseek-v4.1-flash-9999'), null);
+    assert.equal(matchCatalogModel(catalog, 'deepseek-v4.1-flash-1234'), null, '1234 不是合法 MMDD（日 34 越界）→ 不剥');
+});
+
+test('matchCatalogModel：宽松键撞键即作废，不把 A 的窗口填给 B', () => {
+    const catalog = normalizeCatalog({
+        version: 't',
+        models: [
+            {id: 'foo-1.0', contextWindow: 1000},
+            {id: 'foo-10', contextWindow: 2000},
+        ],
+    });
+    // foo-1.0 与 foo-10 去点号后都是 foo-10：宽松键冲突 → 整条丢弃
+    assert.equal(matchCatalogModel(catalog, 'foo-1.0').id, 'foo-1.0', '精确命中不受影响');
+    assert.equal(matchCatalogModel(catalog, 'foo-10').id, 'foo-10', '精确命中不受影响');
+    assert.equal(matchCatalogModel(catalog, 'foo10'), null, '宽松键冲突时宁可不填');
+});
+
 test('normalizeCatalog：缺 id 丢弃、重复 id 去重、窗口越界 clamp、支持性三态保留', () => {
     const catalog = normalizeCatalog({
         models: [
@@ -159,6 +195,32 @@ test('catalogSupport：只认明确的三态，缺省交给调用方兜底', () 
     assert.equal(catalogSupport(catalog, 'nope', 'thinking'), undefined);
 });
 
+test('normalizeCatalog：reasoningLevels 只留已知档位、去重并按低到高排序', () => {
+    const catalog = normalizeCatalog({
+        models: [
+            {id: 'a', reasoningEffort: true, reasoningLevels: ['max', 'high', 'bogus', 'high', 'none']},
+            {id: 'b', reasoningEffort: true, reasoningLevels: []},
+            {id: 'c', reasoningEffort: true, reasoningLevels: 'high'},
+        ],
+    });
+    assert.deepEqual(catalog.models[0].reasoningLevels, ['none', 'high', 'max']);
+    assert.equal(catalog.models[1].reasoningLevels, undefined, '空表不写字段（缺省 = 走模型族默认）');
+    assert.equal(catalog.models[2].reasoningLevels, undefined, '非数组不写字段');
+});
+
+test('normalizeCatalog：preview 只认 true，缺省不写字段', () => {
+    const catalog = normalizeCatalog({
+        models: [
+            {id: 'a', preview: true},
+            {id: 'b', preview: false},
+            {id: 'c', preview: 'yes'},
+        ],
+    });
+    assert.equal(catalog.models[0].preview, true);
+    assert.equal(catalog.models[1].preview, undefined);
+    assert.equal(catalog.models[2].preview, undefined, '非布尔 true 不认');
+});
+
 test('内置表自检：ID 唯一、窗口是正整数、只登记确定性字段', () => {
     const ids = new Set();
     // 内置表条目字段并不统一（部分条目没有 thinking），按 any 读避免联合类型收窄
@@ -190,6 +252,56 @@ test('内置表覆盖：常见厂商各有条目，且关键别名能被识别',
     assert.equal(probe('MiniMax-M3.1-Flash')?.id, 'minimax-m3.1-flash');
     assert.equal(probe('kimi-k3.1-pro-highspeed')?.id, 'kimi-k3.1-pro-highspeed');
     assert.equal(probe('hy4')?.id, 'hy4');
+});
+
+test('预发布条目：按同族已发布型号预置数据，并打上 preview 标记', () => {
+    const probe = (id) => matchCatalogModel(BUILTIN_CATALOG, id);
+    // qwen4-flash 尚未上线，按 qwen3.8-flash 预置（窗口 / 模态 / 档位一致）
+    const flash = probe('qwen4-flash');
+    const base = probe('qwen3.8-flash');
+    assert.ok(flash, 'qwen4-flash 应作为预置条目存在');
+    assert.equal(flash.preview, true);
+    assert.equal(flash.contextWindow, base.contextWindow);
+    assert.equal(flash.outputWindow, base.outputWindow);
+    assert.deepEqual(flash.modalities, base.modalities);
+    assert.deepEqual(flash.reasoningLevels, base.reasoningLevels);
+    // gpt-6.3-sol 尚未上线，按 gpt-6.2-sol 预置
+    const sol = probe('gpt-6.3-sol');
+    const solBase = probe('gpt-6.2-sol');
+    assert.ok(sol, 'gpt-6.3-sol 应作为预置条目存在');
+    assert.equal(sol.preview, true);
+    assert.equal(sol.contextWindow, solBase.contextWindow);
+    assert.equal(sol.outputWindow, solBase.outputWindow);
+    assert.deepEqual(sol.reasoningLevels, solBase.reasoningLevels);
+    // 已发布条目不带 preview
+    assert.equal(probe('qwen3.8-flash').preview, undefined);
+    assert.equal(probe('gpt-6.2-sol').preview, undefined);
+});
+
+test('已发布但此前漏登的 OpenAI 条目：官方文档口径', () => {
+    const probe = (id) => matchCatalogModel(BUILTIN_CATALOG, id);
+    // 6.1 Terra：1.05M / 128K，收图，档位含 none（官方 reasoning.effort 支持 none…max）
+    const terra = probe('gpt-6.1-terra');
+    assert.ok(terra, 'gpt-6.1-terra 应存在');
+    assert.equal(terra.contextWindow, 1050000);
+    assert.equal(terra.outputWindow, 128000);
+    assert.equal(terra.modalities.image, true);
+    assert.ok(terra.reasoningLevels.includes('none'));
+    // 安全研究专用型号
+    assert.equal(probe('gpt-6-cyber').contextWindow, 1050000);
+    assert.equal(probe('gpt-5.6-cyber').contextWindow, 400000);
+    // 旧版 pro（仅 Responses API，档位 medium/high/xhigh）
+    const pro = probe('gpt-5.2-pro');
+    assert.equal(pro.contextWindow, 400000);
+    assert.deepEqual(pro.reasoningLevels, ['medium', 'high', 'xhigh']);
+    // 开源权重：131072 上下文 / 输出，档位 low/medium/high
+    for (const id of ['gpt-oss-120b', 'gpt-oss-20b']) {
+        const oss = probe(id);
+        assert.ok(oss, id + ' 应存在');
+        assert.equal(oss.contextWindow, 131072);
+        assert.equal(oss.outputWindow, 131072);
+        assert.deepEqual(oss.reasoningLevels, ['low', 'medium', 'high']);
+    }
 });
 
 test('store：读缓存合并、过期才自动同步、静默失败不抛错', async () => {

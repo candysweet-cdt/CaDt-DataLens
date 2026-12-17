@@ -240,7 +240,7 @@ export function createQueueModel(options: QueueModelDeps) {
             // 防御：orderedIds 漏掉的条目按原顺序补在末尾（不丢消息）。
             for (const item of byId.values()) if (!seen.has(item.id)) ordered.push(item);
             if (ordered.length !== slots.length) return false;
-            slots.forEach((slot: any, index: any) => { items[slot] = ordered[index]; });
+            slots.forEach((slot: any, index) => { items[slot] = ordered[index]; });
             return true;
         },
         // FIFO 取出该会话全部 steer（roundId 只用于诊断，不参与过滤）；取后从队列移除。

@@ -1,11 +1,7 @@
-// ai-sidechat.js：支线对话（用户向旁路会话）。
-// 形态：普通持久化会话 + `sideOf` 元数据（指向母会话），列表里紧跟母会话并带「支线」徽标。
-// 与「分支会话」（branchSessionAt）的区别：分支是在面板内换条路（切走当前会话）；支线是
-// **能与主对话并排的旁路**——历史用同一套深拷贝快照（forkMessages），但落在内容区标签页，
-// 面板继续显示主对话；结论靠「带回主对话」送回母会话的信箱（复用 ai-agent-notices 的注入通道）。
-// `sideOf` 不嵌套（§4.9.3）：从支线再开支线时归到同一个母会话，永远只有一层。
+// 支线是冻结所选位置的文本旁路，主会话仍拥有执行权。独立分支保留完整会话语义。
+import {splitTurnReminderPrefix} from './ai-turn-reminder.ts';
+import {splitQuotePrefix} from './ai-quote.ts';
 import {aiTextOf} from '../core/ai-constants.ts';
-import {forkMessages, forkSettings} from '../session/ai-session-fork.ts';
 import {isNoWorkspaceSession} from '../session/ai-session-scope.ts';
 
 // 会话对象的最小面（ai-session-store 的会话数据；sideOf 是支线元数据）。
@@ -15,6 +11,10 @@ type SideChatSession = {
     sideOf?: string;
     workspace?: string;
     messages?: ReadonlyArray<unknown>;
+    _stub?: boolean;
+    group?: string; noWorkspace?: boolean; profileId?: string; modelId?: string; accountGroupId?: string;
+    ctxLimit?: number; systemPrompt?: string; promptTemplateId?: string;
+    sideChatMode?: string;
     changes?: ReadonlyArray<{ relPath?: unknown; path?: unknown; added?: unknown; removed?: unknown; }>;
 };
 type AISidechatCtx = {
@@ -26,16 +26,15 @@ type AISidechatCtx = {
     switchSession: (id: string, source?: string) => void;
     renderSessionList: () => void;
     setDraft: (id: string, text: string) => void;
-    deliverAgentNotice: (owner: SideChatSession, notice: { kind: string; label: string; content: string; }) => { ok: boolean; woke?: boolean; reason?: string; } | null;
+    appendParentDraft: (id: string, text: string) => boolean;
     flash: (message: string, isError?: boolean) => void;
     logActivity: (action: string, target: string, meta: Record<string, unknown>, opts?: { actor?: string; source?: string; }) => void;
     openSideChatTab?: (spec: { sessionId: string; title: string | undefined; ownerTitle: string; snapAt: number; }) => unknown;
 };
 
-// 引用块：把源消息压成 markdown 引用。历史已经整段拷贝过来了，引用块只作为「从这句话
-// 接着问」的定位锚点，所以仍做截断——不重复搬一遍长文。
+// 草稿中的引用是定位锚点，而不是整段历史的副本。
 export function sideChatQuote(title: string | null | undefined, text: unknown): string {
-    const body = String(text == null ? '' : text).trim();
+    const body = splitQuotePrefix(splitTurnReminderPrefix(text).body).body.trim();
     if (!body) return '';
     const all = body.split('\n');
     const lines = all.slice(0, 8).map((line) => '> ' + line.slice(0, 240));
@@ -47,6 +46,29 @@ export function isSideChat(session: SideChatSession | null | undefined): boolean
     return !!(session && aiTextOf(session.sideOf).trim());
 }
 
+// 只传公开的用户/助手正文（保留原角色），不传工具参数、结果、附件、推理和审批对象。
+// 按最近文本反向取样；单条与总量独立限长，源会话永不改动。完整重放请用「分支」。
+export function sideChatSnapshot(source: readonly unknown[], through?: number) {
+    const out: Array<{role: 'assistant' | 'user'; content: string; kind: string; status: 'done'}> = [];
+    let budget = 12_000;
+    const last = through ?? source.length - 1;
+    for (let i = last; i >= Math.max(0, last - 511) && out.length < 12 && budget > 0; i--) {
+        const raw = source[i];
+        if (!raw || typeof raw !== 'object') continue;
+        const m = raw as Record<string, unknown>;
+        if ((m.role !== 'assistant' && m.role !== 'user') || m.app || m.systemNote || m.silent ||
+            (m.kind && m.kind !== 'sidechat-context') || typeof m.content !== 'string' || m.status === 'error') continue;
+        const limit = Math.min(budget, 2200);
+        // 环境块（含内嵌文本附件）存放在 user.content，不仅在结构化附件字段。
+        const body = m.role === 'user' ? splitQuotePrefix(splitTurnReminderPrefix(m.content).body).body : m.content;
+        const content = body.length > limit ? body.slice(0, limit - 1) + '…' : body;
+        if (!content.trim()) continue;
+        out.push({role: m.role, content, kind: 'sidechat-context', status: 'done'});
+        budget -= content.length;
+    }
+    return out.reverse();
+}
+
 export function createAISidechat(ctx: AISidechatCtx) {
     const getSessions = ctx.getSessions;
     const sessionById = ctx.sessionById;
@@ -56,7 +78,7 @@ export function createAISidechat(ctx: AISidechatCtx) {
     const switchSession = ctx.switchSession;
     const renderSessionList = ctx.renderSessionList;
     const setDraft = ctx.setDraft;
-    const deliverAgentNotice = ctx.deliverAgentNotice;
+    const appendParentDraft = ctx.appendParentDraft;
     const flash = ctx.flash;
     const logActivity = ctx.logActivity;
 
@@ -65,38 +87,33 @@ export function createAISidechat(ctx: AISidechatCtx) {
         if (!session) return null;
         const sideOf = aiTextOf(session.sideOf).trim();
         if (!sideOf) return session;
-        return sessionById(sideOf) || session;
+        return sessionById(sideOf) || null;
     }
 
     // 新建支线并切过去。quote 非空时预填到新会话的输入草稿（切换后 loadComposerDraft 恢复）。
     function openSideChat(options?: { session?: SideChatSession | null; index?: unknown; quote?: unknown; } | null | undefined): SideChatSession | null {
         const opts = options || {};
-        const owner = rootOf(opts.session || currentSession());
-        if (!owner) {
+        const source = opts.session || currentSession();
+        const owner = rootOf(source);
+        if (!source || !owner?.id) {
             flash('没有可挂靠的母会话', true);
             return null;
         }
-        const child = createSessionData('支线 · ' + (owner.title || '新会话'));
-        child.sideOf = owner.id;
-        // 配置与授权凭据继承母会话（权限档 / 模型 / 人设 / 提示词模板 / 已批准路径）。
-        // 以前强制 scope='read' 且不继承模型：支线等于换了个默认助手在问，母会话刚批过的
-        // 路径还要重批一遍。快照之后各自演化，不联动。
-        const inherited = forkSettings(owner);
-        // createSessionData 已按当前工作区填好 workspace，源为空时不要覆盖成空串
-        if (!inherited.workspace) delete inherited.workspace;
-        Object.assign(child, inherited);
-        // 会话沙盒的支线同样是同类（forkSettings 已带 noWorkspace）：清掉
-        // createSessionData 按当前工作区兜底绑上的 workspace，否则「不绑工作区」语义在这里就断了。
-        if (isNoWorkspaceSession(child)) child.workspace = '';
-        // 历史快照：与「从这里分支」同一套深拷贝（opts.index 缺省 = 全量）。支线因此有
-        // 完整上下文，不再是「只带一句引用」的弱化版——旧行为让支线与分支难以区分。
-        const forked = forkMessages(owner, opts.index);
-        if (!forked.ok) {
-            flash('支线创建失败：历史快照无法深拷贝', true);
-            return null;
+        if (source._stub) { flash('请先打开来源会话，等历史载入后再追问', true); return null; }
+        const messages = source.messages || [];
+        const index = opts.index;
+        if (index !== undefined && (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= messages.length)) {
+            flash('来源消息已变化，请重新选择', true); return null;
         }
-        child.messages = forked.messages;
-        const quote = sideChatQuote(owner.title, opts.quote);
+        const child = createSessionData('支线 · ' + (source.title || '新会话'));
+        Object.assign(child, {workspace: source.workspace || '', group: source.group || '', noWorkspace: source.noWorkspace === true,
+            profileId: source.profileId || '', modelId: source.modelId || '', accountGroupId: source.accountGroupId || '',
+            ctxLimit: source.ctxLimit || 0, systemPrompt: source.systemPrompt || '', promptTemplateId: source.promptTemplateId || '',
+            sideOf: owner.id, sideChatMode: 'ask', scope: 'read', desktopEnabled: false,
+            approvedPaths: [], readRoots: [], summary: null});
+        if (isNoWorkspaceSession(child)) child.workspace = '';
+        child.messages = sideChatSnapshot(messages, index);
+        const quote = sideChatQuote(source.title, opts.quote);
         if (quote) setDraft(child.id, quote);
         getSessions().push(child);
         persistSessions();
@@ -114,71 +131,32 @@ export function createAISidechat(ctx: AISidechatCtx) {
         if (!opened) switchSession(child.id, 'sidechat');
         renderSessionList();
         flash(opened
-            ? '已新建支线对话：在内容区标签页打开，主对话仍在面板；结论可「带回主对话」'
-            : '已新建支线对话（继承母会话权限档）：可用「带回主对话」把结论送回去');
+            ? '支线已打开。只讨论，不调用工具；结论可以放回主对话草稿'
+            : '支线已打开。只讨论，不调用工具');
         return child;
     }
 
-    // 带回主对话：走会话信箱投递（母会话忙→下轮边界，闲→唤醒新轮，删除→兜底提示）。
-    function bringBackToParent(session: SideChatSession | null | undefined, textOverride: unknown): { ok: boolean; reason?: string; woke?: boolean; } {
+    // 带回只是写入草稿，不启动轮次、不触发信箱、不切会话。
+    function bringBackToParent(session: SideChatSession | null | undefined, textOverride: unknown): {ok: boolean; reason?: string} {
         const side = session || currentSession();
-        if (!side) return {ok: false, reason: 'no_session'};
-        const ownerId = aiTextOf(side.sideOf);
-        if (!ownerId) {
-            flash('当前不是支线对话，没有母会话可带回', true);
-            return {ok: false, reason: 'not_side'};
-        }
-        const owner = sessionById(ownerId);
-        if (!owner) {
-            flash('母会话已删除，无法带回这个结论', true);
-            return {ok: false, reason: 'gone'};
-        }
-        const content = String(textOverride == null ? '' : textOverride).trim();
-        if (!content) {
-            flash('没有可带回的内容', true);
-            return {ok: false, reason: 'empty'};
-        }
-        const title = side.title || '支线';
-        // 支线若动过文件，把改动文件清单一并带回：母会话的 changes 卡不收支线的改动
-        // （两边都改文件会串味，方案 §6），只能靠这份摘要让它知道「支线改了什么」。
-        // 同一路径聚合（relPath 合并 + / − 计），超过 12 个文件折叠为计数。
-        const changes = Array.isArray(side.changes) ? side.changes : [];
-        const merged = new Map();
-        for (const change of changes) {
-            const relPath = String((change && change.relPath) || (change && change.path) || '').trim();
-            if (!relPath) continue;
-            const prev = merged.get(relPath) || {relPath, added: 0, removed: 0};
-            prev.added += Math.max(0, Math.round(Number(change && change.added) || 0));
-            prev.removed += Math.max(0, Math.round(Number(change && change.removed) || 0));
-            merged.set(relPath, prev);
-        }
-        const files = [...merged.values()];
-        const digestLimit = 12;
-        const changesNote = files.length
-            ? '\n\n支线改动（' + files.length + ' 个文件）：' +
-              files.slice(0, digestLimit).map((f) => f.relPath + '（+' + f.added + '/−' + f.removed + '）').join('、') +
-              (files.length > digestLimit ? ' 等 ' + files.length + ' 个' : '')
-            : '';
-        const result = deliverAgentNotice(owner, {
-            kind: 'sidechat',
-            label: '支线结论 · ' + title,
-            content: '［支线结论 · ' + title + '］来自支线对话「' + title + '」的结论：\n' + content + changesNote,
-        });
-        if (result && result.ok) {
-            flash(result.woke
-                ? '已带回主对话「' + (owner.title || '母会话') + '」，并为它起了一轮'
-                : '已投递到主对话「' + (owner.title || '母会话') + '」的信箱（它当前忙碌，下轮可见）');
-            return result;
-        }
-        flash('带回失败：' + ((result && result.reason) || '未知原因'), true);
-        return result || {ok: false, reason: 'unknown'};
+        const ownerId = aiTextOf(side?.sideOf).trim();
+        const content = typeof textOverride === 'string' ? textOverride.trim() : '';
+        if (!ownerId) return {ok: false, reason: 'not_side'};
+        if (!sessionById(ownerId)) { flash('主对话已删除，仍可复制这段回答', true); return {ok: false, reason: 'gone'}; }
+        if (!content) return {ok: false, reason: 'empty'};
+        const title = (side?.title || '支线').replace(/[\r\n]+/g, ' ');
+        const added = appendParentDraft(ownerId, '来自「' + title + '」：\n' + content);
+        flash(added ? '已追加到主对话草稿，尚未发送' : '主对话正在编辑旧消息，请先结束编辑再带回', !added);
+        return added ? {ok: true} : {ok: false, reason: 'editing'};
     }
 
     // 提升为独立会话：清掉 sideOf，列表里不再缩进/带徽标，母会话删除也不影响它。
     function promoteSideChat(session: SideChatSession | null | undefined): boolean {
         const side = session || currentSession();
         if (!isSideChat(side)) return false;
-        ( (side) as (SideChatSession)).sideOf = '';
+        if (!side) return false;
+        side.sideOf = '';
+        side.sideChatMode = '';
         persistSessions();
         renderSessionList();
         flash('已提升为独立会话');

@@ -102,7 +102,7 @@ export function createReadingMode(deps: ReadingModeDeps) {
     });
     const search = createReadingSearch({
         getReader: () => els.reader,
-        searchBook: (requestID: any, root: any, q: any, opts: any) => app().SearchReadingBook(requestID, root, q, opts),
+        searchBook: (requestID, root: any, q, opts: any) => app().SearchReadingBook(requestID, root, q, opts),
         cancelSearch: (requestID: any) => app().CancelReadingSearch(requestID),
     });
     const tts = createReadingTts({
@@ -245,7 +245,7 @@ export function createReadingMode(deps: ReadingModeDeps) {
         try {
             suggestions = await app().SuggestReadingBooks(deps.getWorkspace(), 12) || [];
         } catch (e) { /* 后端不可用时显示空书架 */ }
-        const recent = stateStore.recent().map((key: any) => getSaved(key)).filter(Boolean).map((b: any) => ({
+        const recent = stateStore.recent().map((key) => getSaved(key)).filter(Boolean).map((b: any) => ({
             key: normalizeBookKey(b.root),
             root: b.root,
             title: b.title,
@@ -1261,7 +1261,7 @@ export function createReadingMode(deps: ReadingModeDeps) {
             lastScanAt = Date.now();
             const model = buildBookModel(scan, {chapterLevel: saved.chapterLevel});
             const chapters = flattenChapters(model);
-            const sameUnit = currentUnit && chapters.some((c: any) => c.id === currentUnit.id);
+            const sameUnit = currentUnit && chapters.some((c) => c.id === currentUnit.id);
             book.scan = scan;
             book.model = model;
             book.chapters = chapters;
@@ -1484,14 +1484,14 @@ export function createReadingMode(deps: ReadingModeDeps) {
     els.btnPrev.addEventListener('click', () => navigate(-1));
     els.btnNext.addEventListener('click', () => navigate(1));
     // 交互时间与滚动进度（一次性注册）
-    ['scroll', 'pointerdown', 'keydown'].forEach((ev: any) => {
+    ['scroll', 'pointerdown', 'keydown'].forEach((ev) => {
         container.addEventListener(ev, () => {
             lastInteraction = Date.now();
         }, {passive: true});
     });
     els.reader.addEventListener('scroll', onReaderScroll, {passive: true});
     // 专注模式：鼠标移到顶部 24px 临时显示顶栏（§6.1）
-    container.addEventListener('mousemove', (e: any) => {
+    container.addEventListener('mousemove', (e) => {
         if (!focusMode) return;
         container.classList.toggle('rd-focus-reveal', e.clientY <= 24);
     });
@@ -1573,7 +1573,7 @@ export function createReadingMode(deps: ReadingModeDeps) {
     searchInput.type = 'text';
     searchInput.placeholder = '全书搜索…（Enter）';
     searchInput.className = 'rd-search-input';
-    searchInput.addEventListener('keydown', (e: any) => {
+    searchInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && searchInput.value.trim()) {
             runBookSearch(searchInput.value.trim());
         }

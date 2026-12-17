@@ -77,7 +77,7 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
         btn.innerHTML = paused ? ASK_PLAY_SVG : ASK_PAUSE_SVG;
         btn.dataset.tip = paused ? '继续倒计时' : '暂停倒计时';
         btn.setAttribute('aria-label', paused ? '继续倒计时' : '暂停倒计时');
-        btn.addEventListener('click', (e: any) => {
+        btn.addEventListener('click', (e) => {
             e.stopPropagation(); // 收起态细条整块可点恢复，别让暂停按钮冒泡触发展开
             e.preventDefault();
             toggleAskPause(entry);
@@ -146,7 +146,7 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
         input.spellcheck = false;
         input.autocomplete = 'off';
         const submit = (approved: any) => decideEnvCreation(toolMessage, approved, input.value);
-        input.addEventListener('keydown', (e: any) => {
+        input.addEventListener('keydown', (e) => {
             e.stopPropagation();
             if (e.key === 'Enter') { e.preventDefault(); submit(true); }
             else if (e.key === 'Escape') { e.preventDefault(); submit(false); }
@@ -361,7 +361,7 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
                 if (!question.multiSelect && answerDraft.custom.trim()) {
                     answerDraft.selected = [];
                     // 同步 UI：移除所有选项的 .selected 类，不重建卡片（避免打断输入焦点）
-                    options.querySelectorAll('.ai-ask-option.selected').forEach((btn: any) => {
+                    options.querySelectorAll('.ai-ask-option.selected').forEach((btn) => {
                         btn.classList.remove('selected');
                     });
                 }
@@ -369,7 +369,7 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
             input.addEventListener('focus', () => {
                 draft.focusOi = question.options.length;
             });
-            input.addEventListener('keydown', (e: any) => {
+            input.addEventListener('keydown', (e) => {
                 if (e.key !== 'Enter') return;
                 // Ctrl/Cmd+Enter 让给卡片级 handler（等同点主按钮：继续 / 提交回答），
                 // 不走输入框自己的「切下一题 / 提交」分支。
@@ -417,7 +417,7 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
         card.append(head, body, foot);
         // Ctrl/Cmd+Enter 等同点主按钮（继续 / 提交回答）。独立挂载，不依赖 navCount：
         // 即使无选项也无自填框（navCount === 0），快捷键依然生效。
-        card.addEventListener('keydown', (e: any) => {
+        card.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -498,7 +498,7 @@ export function createAIAskCards(ctx: AIAskCardsDeps, extras: any) {
             updateComposerTakeover(true);
         };
         bar.addEventListener('click', expand);
-        bar.addEventListener('keydown', (e: any) => {
+        bar.addEventListener('keydown', (e) => {
             if (e.target !== bar) return; // 暂停按钮上的按键交给它自己
             if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); expand(); }
         });

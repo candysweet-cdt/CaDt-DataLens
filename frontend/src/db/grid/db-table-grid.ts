@@ -201,7 +201,7 @@ async function loadMeta(noCache: any) {
 
 function rebuildKeyIndex() {
     keyIndex = new Map();
-    serverRows.forEach((row: any, i: any) => keyIndex.set(rowKeyOf(meta, row, columns), i));
+    serverRows.forEach((row: any, i) => keyIndex.set(rowKeyOf(meta, row, columns), i));
 }
 
 function cancelActiveBrowse() {
@@ -311,12 +311,12 @@ const ROW_HEIGHT_STEPS = [
     {value: '32', label: '宽松', h: 32},
 ];
 const rowHeightSel = createSelect({
-    options: ROW_HEIGHT_STEPS.map((s: any) => ({value: s.value, label: '行高：' + s.label, selected: s.h === 26})),
+    options: ROW_HEIGHT_STEPS.map((s) => ({value: s.value, label: '行高：' + s.label, selected: s.h === 26})),
     attrs: {'aria-label': '行高'},
 });
 rowHeightSel.element.classList.add('db-limit-select');
 rowHeightSel.control.addEventListener('change', () => {
-    const step = ROW_HEIGHT_STEPS.find((s: any) => s.value === rowHeightSel.control.value);
+    const step = ROW_HEIGHT_STEPS.find((s) => s.value === rowHeightSel.control.value);
     if (step) grid.setRowHeight(step.h);
 });
 
@@ -442,13 +442,13 @@ const AUTO_REFRESH_STEPS = [
     {label: '5 分钟', ms: 300000},
 ];
 
-autoBtn.addEventListener('click', (ev: any) => {
+autoBtn.addEventListener('click', (ev) => {
     if (!deps.ctxMenu) {
         deps.flash('当前环境不支持菜单（mock 场景）', true);
         return;
     }
     const rect = autoBtn.getBoundingClientRect();
-    deps.ctxMenu.open(AUTO_REFRESH_STEPS.map((s: any) => ({
+    deps.ctxMenu.open(AUTO_REFRESH_STEPS.map((s) => ({
         label: s.label + (s.ms === autoRefreshMs ? ' ✓' : ''),
         icon: s.ms === autoRefreshMs ? 'check' : 'clock',
         action: () => setAutoRefresh(s.ms),
@@ -479,13 +479,13 @@ function setAutoRefresh(ms?: any, silent?: any) {
         }, ms);
     }
     autoBtn.classList.toggle('active', ms > 0);
-    autoBtn.innerHTML = iconSvg('clock', 12) + '<span>' + (ms > 0 ? '自动 ' + String((AUTO_REFRESH_STEPS.find((s: any) => s.ms === ms) || {label: ''}).label).replace(' ', '') : '自动') + '</span>';
+    autoBtn.innerHTML = iconSvg('clock', 12) + '<span>' + (ms > 0 ? '自动 ' + String((AUTO_REFRESH_STEPS.find((s) => s.ms === ms) || {label: ''}).label).replace(' ', '') : '自动') + '</span>';
     if (!silent) deps.flash(ms > 0 ? '自动刷新已开启' : '自动刷新已关闭');
 }
 
 // ---------- 导出（当前已加载结果 → CSV / JSONL；受 5000 行上限） ----------
 
-exportBtn.addEventListener('click', (ev: any) => {
+exportBtn.addEventListener('click', (ev) => {
     const rect = exportBtn.getBoundingClientRect();
     if (deps.ctxMenu) {
         deps.ctxMenu.open([
@@ -517,7 +517,7 @@ async function exportData(kind: any) {
         const lines: any[] = [];
         for (let i = 0; i < serverRows.length; i++) {
             const obj: Record<string, any> = {};
-            columns.forEach((c: any, ci: any) => { (obj as Record<string, any>)[c] = nullsOf(i)[ci] ? null : serverRows[i][ci]; });
+            columns.forEach((c: any, ci) => { (obj as Record<string, any>)[c] = nullsOf(i)[ci] ? null : serverRows[i][ci]; });
             lines.push(JSON.stringify(obj));
         }
         for (const ins of inserts) {
@@ -527,7 +527,7 @@ async function exportData(kind: any) {
         }
         content = lines.join('\n') + '\n';
     } else {
-        const rows = serverRows.map((r: any, i: any) => r.map((v: any, ci: any) => (nullsOf(i)[ci] ? null : v)));
+        const rows = serverRows.map((r: any, i) => r.map((v: any, ci: any) => (nullsOf(i)[ci] ? null : v)));
         for (const ins of inserts) {
             rows.push(columns.map((c: any) => (ins.values[c] == null ? null : String(ins.values[c]))));
         }
@@ -547,7 +547,7 @@ importBtn.addEventListener('click', () => openImportDialog());
 
 // ---------- DDL（复制 / 导出建表语句，元数据朴素还原） ----------
 
-ddlBtn.addEventListener('click', (ev: any) => {
+ddlBtn.addEventListener('click', (ev) => {
     if (!meta) return;
     const sql = buildDDL(session.kind, meta);
     if (deps.ctxMenu) {
@@ -612,7 +612,7 @@ async function openImportDialog() {
         headers = parsed.headers || [];
         fileRows = parsed.rows.map((r: any) => {
             const obj: Record<string, any> = {};
-            headers.forEach((h: any, i: any) => { obj[h] = r[i]; });
+            headers.forEach((h: any, i) => { obj[h] = r[i]; });
             return obj;
         });
     }
@@ -720,7 +720,7 @@ dropBtn.addEventListener('click', () => {
 submitBtn.addEventListener('click', submitChanges);
 
 // Ctrl+Enter 直接提交（编辑框内的 Enter 落盘先走自己的 handler，随后冒泡到这里）
-el.addEventListener('keydown', (ev: any) => {
+el.addEventListener('keydown', (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
         ev.preventDefault();
         submitDirect();
@@ -735,7 +735,7 @@ function addFilterRow(initial?: any) {
     const row = document.createElement('div');
     row.className = 'db-filter-cond';
     const colSel = createSelect({options: columns.map((c: any) => ({value: c, label: c, selected: c === cond.column}))});
-    const opSel = createSelect({options: FILTER_OPS.map((o: any) => ({value: o.value, label: o.label, selected: o.value === cond.op}))});
+    const opSel = createSelect({options: FILTER_OPS.map((o) => ({value: o.value, label: o.label, selected: o.value === cond.op}))});
     // 增强触发器（set-select wrap）会继承原 select 的类，宽度按这两个类定（CSS 栅格）
     colSel.element.classList.add('db-filter-col');
     opSel.element.classList.add('db-filter-op');
@@ -845,7 +845,7 @@ function startCellEdit(rowIdx: any, colIdx: any, cellEl: any) {
         cellEl.classList.remove('db-cell-editing');
         applyToGrid(true);
     };
-    input.control.addEventListener('keydown', (ev: any) => {
+    input.control.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') {
             ev.preventDefault();
             commit();

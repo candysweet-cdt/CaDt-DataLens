@@ -56,7 +56,7 @@ export function clearAllPlatformExtensions() {
 
 /** 文件树动作 + 各自的 ctx 基座（供 explorer 消费，explorer 域不 import shell）。 */
 export function actionsWithCtx(path: any, workspace: any) {
-    return actionsFor(path).map((a: any) => ({
+    return actionsFor(path).map((a) => ({
         ...a,
         ctx: withCtx(pluginCtxBase({
             pluginId: a.pluginId, pluginName: a.pluginName,

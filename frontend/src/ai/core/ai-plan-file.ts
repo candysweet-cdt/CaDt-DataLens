@@ -123,7 +123,7 @@ export function planMarkdownFrom(input: any) {
     const value = input || {};
     const title = String(value.title == null ? '' : value.title).trim().replace(/\s+/g, ' ');
     const sections = normalizePlanSections(value.sections);
-    const parts = ['# ' + (title || planTitleOf(sections.map((s: any) => s.body).join('\n')) || '实施计划')];
+    const parts = ['# ' + (title || planTitleOf(sections.map((s) => s.body).join('\n')) || '实施计划')];
     for (const section of sections) {
         parts.push('', '## ' + section.heading, '', section.body);
     }
@@ -140,12 +140,12 @@ export function normalizePlanSections(raw: any) {
                 .trim().replace(/^#+\s*/, '').replace(/\s+/g, ' ').slice(0, 80);
             const body = String(src.body == null ? '' : src.body)
                 .split(/\r?\n/)
-                .map((line: any) => (/^##(?!#)\s/.test(line) ? '###' + line.slice(2) : line))
+                .map((line) => (/^##(?!#)\s/.test(line) ? '###' + line.slice(2) : line))
                 .join('\n')
                 .trim();
             return {heading: heading || '未命名小节', body};
         })
-        .filter((section: any) => section.body);
+        .filter((section) => section.body);
 }
 
 // 小节内容量：合计去空白字数，校验「写得实不实」用。

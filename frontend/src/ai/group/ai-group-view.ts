@@ -679,7 +679,7 @@ export function createAIGroupView(deps: GroupViewDeps) {
         state.mentionIndex = 0;
         state.mentionOpen = true;
         state.mentionPop.textContent = '';
-        candidates.forEach((name: any, index: any) => {
+        candidates.forEach((name: any, index) => {
             const row = Button({label: name === MENTION_ALL ? '@' + name : name, appearance: 'plain',
                 className: 'gc-mention-item' + (index === 0 ? ' active' : '')});
             row.addEventListener('click', () => applyMentionChoice(state, name));
@@ -693,7 +693,7 @@ export function createAIGroupView(deps: GroupViewDeps) {
             e.preventDefault();
             const total = state.mentionItems.length;
             state.mentionIndex = (state.mentionIndex + (e.key === 'ArrowDown' ? 1 : total - 1)) % total;
-            [...state.mentionPop.children].forEach((child: any, index: any) => child.classList.toggle('active', index === state.mentionIndex));
+            [...state.mentionPop.children].forEach((child: any, index) => child.classList.toggle('active', index === state.mentionIndex));
             return true;
         }
         if (e.key === 'Enter' || e.key === 'Tab') {

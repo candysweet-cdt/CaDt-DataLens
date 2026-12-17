@@ -57,7 +57,7 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
             item.type = 'button';
             item.textContent = name === AGENT_DEFAULT_GROUP ? name + '（默认）' : name;
             // mousedown + preventDefault：先于 blur 采纳，输入框不丢焦点
-            item.addEventListener('mousedown', (e: any) => {
+            item.addEventListener('mousedown', (e) => {
                 e.preventDefault();
                 if (editorControls && editorControls.group) editorControls.group.control.value = name;
                 closeGroupSuggest();
@@ -258,7 +258,7 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
             // 延迟让 mousedown 采纳先落地（采纳时 preventDefault 不丢焦点）
             setTimeout(() => closeGroupSuggest(), 150);
         });
-        groupCtl.control.addEventListener('keydown', (e: any) => {
+        groupCtl.control.addEventListener('keydown', (e) => {
             // Esc 归弹层栈（建议 popover 在栈顶，先于所在对话框关闭）
             if (e.key === 'Enter') {
                 e.preventDefault();
@@ -288,7 +288,7 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
         const rowStyle = el('div', 'agent-form-row');
         rowStyle.appendChild(fieldLabel('回复风格'));
         const styleCtl = createSelect({
-            options: REPLY_STYLES.map((style: any) => ({
+            options: REPLY_STYLES.map((style) => ({
                 value: style.id,
                 label: style.name,
                 selected: agent ? agent.replyStyle === style.id : style.id === 'default',
@@ -313,7 +313,7 @@ export function createAIAgentSettings(ctx: AIAgentSettingsDeps) {
         const rowColor = el('div', 'agent-form-row');
         rowColor.appendChild(fieldLabel('颜色'));
         const colorCtl = createSelect({
-            options: AGENT_COLORS.map((color: any) => ({
+            options: AGENT_COLORS.map((color) => ({
                 value: color,
                 label: color,
                 selected: agent ? agent.color === color : false,
