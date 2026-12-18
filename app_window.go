@@ -49,6 +49,9 @@ func (a *App) WindowList(ctx context.Context) []map[string]string {
 	self := callerWindowName(ctx)
 	out := make([]map[string]string, 0, 4)
 	for _, st := range a.winReg.List() {
+		if st.SettingsHidden() {
+			continue
+		}
 		item := map[string]string{
 			"name": st.Name(),
 			"mode": string(st.Startup().Mode),
@@ -68,7 +71,7 @@ func (a *App) WindowList(ctx context.Context) []map[string]string {
 // WindowFocusByName 前置并聚焦指定窗口（切换器跳转用）；窗口不存在返回 false。
 func (a *App) WindowFocusByName(ctx context.Context, name string) (bool, error) {
 	st := a.winReg.Get(strings.TrimSpace(name))
-	if st == nil || st.Window() == nil {
+	if st == nil || st.Window() == nil || st.SettingsHidden() {
 		return false, nil
 	}
 	activateWindow(st.Window())
@@ -86,14 +89,14 @@ func uniqueIDForLaunch() string {
 }
 
 func (a *App) GetSingleFileLaunchMode(ctx context.Context) (string, error) {
-	if _, err := a.lightCaller(ctx, windowreg.ModeMain); err != nil {
+	if _, err := a.lightCaller(ctx, windowreg.ModeMain, windowreg.ModeSettings); err != nil {
 		return "", err
 	}
 	return appconfig.SingleFileLaunchMode(), nil
 }
 
 func (a *App) SetSingleFileLaunchMode(ctx context.Context, mode string) error {
-	if _, err := a.lightCaller(ctx, windowreg.ModeMain); err != nil {
+	if _, err := a.lightCaller(ctx, windowreg.ModeMain, windowreg.ModeSettings); err != nil {
 		return err
 	}
 	if mode != "full" && mode != "light" {

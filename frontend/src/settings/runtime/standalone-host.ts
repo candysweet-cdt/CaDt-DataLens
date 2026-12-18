@@ -33,7 +33,6 @@ type HostDeps = {
 };
 export async function startStandaloneSettings(d: HostDeps): Promise<void> {
     document.body.classList.add('settings-window');
-    document.documentElement.classList.remove('app-booting');
     // Delegate native dragging to Wails, not to the normal in-overlay dialog drag handler.
     const dlg = document.querySelector<HTMLElement>('#dlg-settings');
     const head = dlg?.querySelector<HTMLElement>('.dialog-head');
@@ -64,19 +63,25 @@ export async function startStandaloneSettings(d: HostDeps): Promise<void> {
     let epoch = 0, first = true;
     const navigate = async () => {
         const own = ++epoch;
-        const route = await d.getRoute();
+        const route = await d.getRoute().catch(error => {
+            console.warn('读取设置页位置失败，打开通用设置', error);
+            return null;
+        });
         if (own !== epoch) return;
         d.workspace(route?.workspace || '');
         if (first) {first = false; d.apply();}
         // Never interpolate renderer or CLI input into a CSS selector.
         const pane = Array.from(document.querySelectorAll<HTMLElement>('.snav-item[data-pane], .settings-pane[data-pane]'))
             .some(el => el.dataset.pane === route?.pane) ? route!.pane! : 'general';
-        d.open(pane);
         const row = route?.row ? document.getElementById(route.row) : null;
-        if (row && row.closest<HTMLElement>('.settings-pane')?.dataset.pane === pane) d.locate(pane, row);
-        else dlg?.querySelector<HTMLElement>('.snav-item.active')?.focus({preventScroll:true});
+        // locate 本身会打开面板，避免重复构建和刷新同一页。
+        const target = row && row.closest<HTMLElement>('.settings-pane')?.dataset.pane === pane ? row : null;
+        if (target) d.locate(pane, target);
+        else d.open(pane);
+        document.documentElement.classList.remove('app-booting');
+        if (!target) dlg?.querySelector<HTMLElement>('.snav-item.active')?.focus({preventScroll:true});
     };
     // Subscribe before consuming the snapshot. A request arriving mid-boot cannot be lost.
-    d.onNavigate(() => { void navigate().catch(() => {}); });
+    d.onNavigate(() => { void navigate().catch(error => console.warn('切换设置页失败', error)); });
     await navigate();
 }

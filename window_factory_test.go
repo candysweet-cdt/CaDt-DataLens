@@ -105,6 +105,22 @@ func TestLightEditorUsesCustomFrame(t *testing.T) {
 	}
 }
 
+func TestSettingsWindowEntry(t *testing.T) {
+	for _, tc := range []struct {
+		mode windowreg.Mode
+		url  string
+	}{
+		{windowreg.ModeSettings, "/settings.html"},
+		{windowreg.ModeMain, "/"},
+		{windowreg.ModeMemo, "/"},
+	} {
+		opts := windowOptionsFor(windowSpec{Mode: tc.mode}, windowgeom.Rect{}, false)
+		if opts.URL != tc.url || !opts.Hidden {
+			t.Fatalf("%s: URL=%q hidden=%v", tc.mode, opts.URL, opts.Hidden)
+		}
+	}
+}
+
 func TestWindowModeOptionsAndBounds(t *testing.T) {
 	d := windowOptionsFor(windowSpec{Name: "debug", Mode: windowModeDebug}, windowgeom.Rect{}, false)
 	if !d.Windows.HiddenOnTaskbar || d.AlwaysOnTop || d.Width != 780 || d.Height != 460 {

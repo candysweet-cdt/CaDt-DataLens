@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -141,7 +142,7 @@ func (a *App) OpenSettingsOwnerPage(ctx context.Context, page string) error {
 //
 // 组合键被别的程序占用时注册必然失败，代码抢不回来——能做的是**别让它静默失效**：
 // 启动瞬间的冲突多半是瞬时的（上一个实例刚退出 / 系统助手正好在抢），1.5s 后重试一次，
-// 仍失败才给一条系统通知，用户至少知道「按了没反应」不是程序坏了（2026-12-05 实机走查：
+// 仍失败才给一条系统通知，用户至少知道「按了没反应」不是程序坏了（实机走查：
 // 两条热键长期被占，用户只能在启动日志里看到 ERROR）。
 func (a *App) registerGlobalHotkeys() {
 	if wailsApp == nil || wailsApp.GlobalShortcut == nil {
@@ -374,10 +375,10 @@ func (a *App) lightHost() lightedit.Host {
 	}
 }
 
-func (a *App) lightCaller(ctx context.Context, mode windowreg.Mode) (*windowState, error) {
+func (a *App) lightCaller(ctx context.Context, modes ...windowreg.Mode) (*windowState, error) {
 	w := callerWindow(ctx)
 	if w != nil && a.winReg != nil {
-		if st := a.winReg.Get(w.Name()); st != nil && st.Window() == w && st.Startup().Mode == mode && !st.ForceClosed() {
+		if st := a.winReg.Get(w.Name()); st != nil && st.Window() == w && slices.Contains(modes, st.Startup().Mode) && !st.ForceClosed() {
 			return st, nil
 		}
 	}

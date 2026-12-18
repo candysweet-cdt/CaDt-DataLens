@@ -14,6 +14,29 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
+func TestHiddenSettingsLifecycle(t *testing.T) {
+	a := &App{winReg: windowreg.New[*application.WebviewWindow]()}
+	st := a.winReg.Add(windowSpec{Name: "settings", Mode: windowreg.ModeSettings})
+	w := application.NewWindow(application.WebviewWindowOptions{Name: "settings"})
+	st.SetWindow(w)
+	if a.hideSettingsOnClose(st) {
+		t.Fatal("无主窗时不能隐藏")
+	}
+	main := a.winReg.Add(windowSpec{Name: "main", Mode: windowModeMain})
+	a.quitRequested.Store(true)
+	if a.hideSettingsOnClose(st) {
+		t.Fatal("退出时不能隐藏")
+	}
+	a.quitRequested.Store(false)
+	if !st.HideSettings() || len(a.WindowList(nil)) != 1 || !a.windowCloseScope(main).exitsApp {
+		t.Fatal("隐藏设置窗应退出切换列表且不阻止最后一个主窗退出")
+	}
+	st.SetSettingsRoute("main", "workspace", "general", "")
+	if len(a.WindowList(nil)) != 2 || st.Window() != w {
+		t.Fatal("重新打开应复用同一窗口")
+	}
+}
+
 func TestShouldHideOnClose(t *testing.T) {
 	cases := []struct {
 		name         string

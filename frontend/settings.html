@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="app-booting">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>设置 · CaDt-DataLens</title>
+    <!-- shared-theme -->
+    <style>
+        html { background: var(--panel, #1e1f24); color: var(--text, #ced0d6); }
+        .app-booting body > :not(#settings-start), #app > :not(#dialog-mask) { display: none !important; }
+        html:not(.app-booting) #settings-start { display: none; }
+        #settings-start { position: fixed; inset: 0; padding: 16px 20px; font: 14px "Microsoft YaHei UI", sans-serif; --wails-draggable: drag; }
+        #settings-start a { color: inherit; --wails-draggable: no-drag; }
+    </style>
+</head>
+<body class="settings-window">
+    <div id="settings-start" role="status"><span>正在打开设置…</span> <a href="/settings.html" hidden>重新加载</a></div>
+    <!-- shared-app -->
+    <script>
+        // 即使入口脚本本身未能加载，也只提供重试，绝不解除主界面的隐藏。
+        setTimeout(() => { document.querySelector('#settings-start a').hidden = false; }, 5000);
+    </script>
+    <script type="module">
+        // 异步启动让 WebView2 先完成导航，再装配共享设置面板。
+        import('./src/main.ts').catch(error => {
+            console.error('设置窗口启动失败', error);
+            const status = document.querySelector('#settings-start');
+            status.querySelector('span').textContent = '设置加载失败';
+            status.querySelector('a').hidden = false;
+        });
+    </script>
+</body>
+</html>

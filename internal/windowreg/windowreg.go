@@ -95,6 +95,7 @@ type State[W any] struct {
 	// shownOnce：窗口只 Show/Maximise 一次。托盘隐藏的窗口遇到 reload（HMR /
 	// location.reload）时不能被 windowReady 重新弹出（审查 P2-4）。
 	shownOnce      bool
+	settingsHidden bool
 	initialGeom    windowgeom.Rect
 	hasInitialGeom bool
 }
@@ -153,10 +154,28 @@ func (s *State[W]) Startup() Spec {
 	return s.spec
 }
 
-// SetSettingsRoute atomically replaces the owner and target. The slot is kept across WebView reloads.
+// HideSettings 保留设置窗和 WebView，禁止迟到的首屏导航把它再次弹出。
+func (s *State[W]) HideSettings() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.spec.Mode != ModeSettings || s.forceClose || s.dirty || s.aiRunning {
+		return false
+	}
+	s.settingsHidden, s.shownOnce = true, true
+	return true
+}
+
+func (s *State[W]) SettingsHidden() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.settingsHidden
+}
+
+// SetSettingsRoute 在唤醒时一起替换来源窗口、工作区、页面和定位行。
 func (s *State[W]) SetSettingsRoute(owner, workspace, pane, row string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.settingsHidden = false
 	s.spec.Origin, s.spec.Workspace, s.spec.SettingsPane, s.spec.SettingsRow = owner, workspace, pane, row
 }
 

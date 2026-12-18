@@ -92,7 +92,7 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 			a.emitTerminalPopoutClosed(st)
 		}
 		a.winReg.Remove(st.Name())
-		if spec.Mode == windowreg.ModeSettings {
+		if spec.Mode == windowreg.ModeSettings && !st.SettingsHidden() {
 			emitAppEvent("settings-window-closed")
 		}
 		a.light.Remove(st.Name())
@@ -117,13 +117,17 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 	// 但没有任何窗口。这里补回同语义：导航迟迟不完成就强制露出窗口（审查 P2-4）。
 	// 托盘隐藏需要先有关窗确认流程，8 秒内不可能发生，不会误弹托盘窗口。
 	time.AfterFunc(8*time.Second, func() {
+		if spec.Mode == windowreg.ModeSettings {
+			a.settingsOpenMu.Lock()
+			defer a.settingsOpenMu.Unlock()
+		}
 		// 正在退出（hideWindowsBeforeTeardown 把窗口藏了）：别再把窗口塞回屏幕。
 		if a.teardownDone.Load() || st.ForceClosed() {
 			return
 		}
 		// 窗口已经被普通关闭（非最后窗口时 teardownDone / ForceClosed 都不会置位）：
-		// 注册表里查不到就说明实例已销毁，别再对一个已销毁窗口 Show。
-		if a.winReg.Get(spec.Name) == nil {
+		// 设置窗关闭后可立即同名重建，旧计时器不能再 Show 已销毁的实例。
+		if a.winReg.Get(spec.Name) != st || st.SettingsHidden() {
 			return
 		}
 		if !win.IsVisible() {
@@ -156,6 +160,8 @@ func windowOptionsFor(spec windowSpec, initialRect windowgeom.Rect, hasInitialRe
 	}
 	if spec.Mode == windowreg.ModeLightEdit {
 		opts.URL = "/light-edit.html"
+	} else if spec.Mode == windowreg.ModeSettings {
+		opts.URL = "/settings.html"
 	}
 	if policy.HiddenOnTaskbar {
 		// Windows 的任务栏隐藏在嵌套选项里（options.Windows.HiddenOnTaskbar）。

@@ -82,12 +82,33 @@ func (a *App) MinimizeToTray(ctx context.Context) bool {
 	return true
 }
 
+// 仅在有主窗负责应用退出时保留设置窗。单独启动的浮窗关闭后不能留下隐藏进程。
+func (a *App) hideSettingsOnClose(st *windowState) bool {
+	a.settingsOpenMu.Lock()
+	defer a.settingsOpenMu.Unlock()
+	if a.quitRequested.Load() || a.teardownDone.Load() || systemShuttingDown() || a.winReg.CountMain() == 0 {
+		return false
+	}
+	w := st.Window()
+	if w == nil || !st.HideSettings() {
+		return false
+	}
+	w.Hide()
+	// 引导页依赖逻辑关闭通知恢复显示。
+	emitAppEvent("settings-window-closed")
+	return true
+}
+
 // beforeCloseWindow 是单个窗口的关窗确认（v2 OnBeforeClose 的等价物）。
 func (a *App) beforeCloseWindow(st *windowState) bool {
 	if st == nil {
 		return false
 	}
-	isMain := st.Startup().Mode == windowModeMain
+	mode := st.Startup().Mode
+	if mode == windowreg.ModeSettings && a.hideSettingsOnClose(st) {
+		return true
+	}
+	isMain := mode == windowModeMain
 	closeAction := a.GetCloseAction()
 	// 设置里选了「最小化到托盘」：点 X 只是把窗口藏起来，进程与后台任务全部照旧跑。
 	// 主窗口共用托盘图标，恢复时一起找回。

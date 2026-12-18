@@ -62,6 +62,38 @@ func TestStartupCallerRouting(t *testing.T) {
 	}
 }
 
+func TestSettingsSingleFilePreference(t *testing.T) {
+	root := t.TempDir()
+	for _, key := range []string{"AppData", "XDG_CONFIG_HOME", "HOME"} {
+		t.Setenv(key, root)
+	}
+	a := &App{winReg: windowreg.New[*application.WebviewWindow]()}
+	for _, tc := range []struct {
+		mode windowreg.Mode
+		want bool
+	}{
+		{windowreg.ModeSettings, true},
+		{windowreg.ModeMain, true},
+		{windowreg.ModeLightEdit, false},
+		{windowreg.ModeMemo, false},
+	} {
+		name := string(tc.mode)
+		w := application.NewWindow(application.WebviewWindowOptions{Name: name})
+		ctx := context.WithValue(context.Background(), application.WindowKey, w)
+		a.winReg.Add(windowSpec{Name: name, Mode: tc.mode}).SetWindow(w)
+		writeErr := a.SetSingleFileLaunchMode(ctx, "light")
+		got, readErr := a.GetSingleFileLaunchMode(ctx)
+		if (writeErr == nil) != tc.want || (readErr == nil) != tc.want || tc.want && got != "light" {
+			t.Fatalf("%s: write=%v read=%v mode=%q", name, writeErr, readErr, got)
+		}
+		if tc.mode == windowreg.ModeSettings {
+			if _, err := a.lightCaller(ctx, windowreg.ModeMain); err == nil {
+				t.Fatal("设置窗不应获得主窗文件操作权限")
+			}
+		}
+	}
+}
+
 func TestLightEditorRequiresRegisteredCaller(t *testing.T) {
 	a := &App{}
 	if err := a.OpenLightEditor(context.Background(), "dummy"); err == nil {

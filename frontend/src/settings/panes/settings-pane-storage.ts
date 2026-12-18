@@ -379,7 +379,7 @@ export function createSettingsPaneStorage(deps: StoragePaneDeps) {
     }
 
     // 徽标走统一工厂（core/ui/badge.ts）：本页原先自绘一套 stg-badge-*，色档与 .mi-badge 同构但字体更细、
-    // error 档与全局 danger 叫法不一致，2026-12-10 收编。error 档对齐 danger 语义色。
+    // error 档与全局 danger 叫法不一致 收编。error 档对齐 danger 语义色。
     function badge(text: any, tone: 'warn' | 'muted' | 'error') {
         return createBadge({text, tone: tone === 'error' ? 'danger' : tone});
     }

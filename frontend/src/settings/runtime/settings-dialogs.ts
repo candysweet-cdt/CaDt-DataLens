@@ -52,7 +52,7 @@ type NameDialogOptions = {
     fields?: NameDialogField[];
 };
 // createSettingsDialogs 依赖（settings-ui 以 Object.create 委托原 deps）。
-// 按 2026-12 服务化后的分组取：跨域动作在 deps.host，AI 域在 deps.ai（不再是平权的 deps.aiPanel）。
+// 按 服务化后的分组取：跨域动作在 deps.host，AI 域在 deps.ai（不再是平权的 deps.aiPanel）。
 type SettingsDialogsDeps = {
     onClosed?: () => void;
     elsDialogs: SettingsDialogsEls;

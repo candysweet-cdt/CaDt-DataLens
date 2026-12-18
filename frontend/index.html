@@ -34,7 +34,7 @@
     </style>
     <script>document.documentElement.classList.add("app-booting");
     setTimeout(function () { document.documentElement.classList.remove("app-booting"); }, 5000);</script>
-    <script>
+    <script data-boot-theme>
         (function () {
             // 迁移表与默认值由 Vite 从 core/themes.json 注入；插件主题加载前先用内置底色。
             var bootstrap = window.__CADT_THEME_BOOTSTRAP__ || {defaultTheme: 'dark', legacyThemes: {}};
@@ -103,6 +103,7 @@
      未标注的区域不接受拖放（光标显示禁止、不产生事件）。四个落点见 frontend/src/shell/file-drop-router.js。 -->
 <!-- 启动闪屏：首帧前显示，window.show() 之后由 main.js 移除 -->
 <div id="app-splash" aria-hidden="true"><img src="/brand/splash-lockup.png" alt=""></div>
+<!-- shared-app-start -->
 <div id="app">
     <!-- ===== 工具栏：菜单条 / 文件名 / 面包屑 / 运行控件 / 窗口按钮 ===== -->
     <header id="toolbar">
@@ -3324,6 +3325,7 @@
         <div id="agents-list"></div>
     </div>
 </div>
+<!-- shared-app-end -->
 <script src="./src/main.ts" type="module"></script>
 </body>
 </html>

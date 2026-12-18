@@ -255,6 +255,7 @@ const plainTextExtensions = new Set(['txt', 'log', 'conf']);
 // 加载失败 = 浏览器直开（mock 调试），走下方 mock 分支。
 const wailsRuntime = await loadWailsRuntime();
 const hasWails = !!wailsRuntime;
+const settingsEntry = inSettingsWindow();
 
 const mockScenario = new URLSearchParams(location.search);
 
@@ -341,8 +342,7 @@ function formatLogArg(value: any) {
 // 独立调试控制台窗口探测（异步尽早开始；普通窗口为 false）
 const consoleWindowMode = (async () => {
     try {
-        if (!(backend && backend.IsDebugConsoleWindow)) return false;
-        return !!(await backend.IsDebugConsoleWindow());
+        return !settingsEntry && !!(await backend?.IsDebugConsoleWindow?.());
     } catch (e) {
         return false;
     }
@@ -352,8 +352,7 @@ let consoleWindowResolved: any = null; // true=独立窗口 false=普通窗口 n
 // 终端独立窗口探测（异步尽早开始；普通窗口为 false）
 const terminalWindowMode = (async () => {
     try {
-        if (!(backend && backend.IsTerminalWindow)) return false;
-        return !!(await backend.IsTerminalWindow());
+        return !settingsEntry && !!(await backend?.IsTerminalWindow?.());
     } catch (e) {
         return false;
     }
@@ -510,8 +509,7 @@ function syncDevConsoleVisibility() {
 // IsAIFloatWindow 多花一次 IPC 往返；提到顶层并行后四个窗口类型探测同时发出。
 const aiFloatWindowMode = (async () => {
     try {
-        if (!(backend && backend.IsAIFloatWindow)) return false;
-        return !!(await backend.IsAIFloatWindow());
+        return !settingsEntry && !!(await backend?.IsAIFloatWindow?.());
     } catch (e) {
         return false;
     }
@@ -522,10 +520,11 @@ const aiFloatWindowMode = (async () => {
 // 跳过正常启动流程，全屏渲染单一视图。数据源磁盘/进程内共享——便签走租约（多窗口单写者）、
 // 监控窗只读镜像（会话归属与回合租约留在原窗口）、对比窗读完即渲。
 // 三类窗口都不注册工作区打开者（Go findByWorkspace 只认主窗口）。
+// 独立入口在首帧就确定身份，避免探测失败后进入普通编辑窗口的恢复流程。
 const auxWindowKind = (async () => {
+    if (settingsEntry) return 'settings';
     try {
-        if (!(backend && backend.GetAuxWindowKind)) return '';
-        return String(await backend.GetAuxWindowKind() || '');
+        return String(await backend?.GetAuxWindowKind?.() || '');
     } catch (e) {
         return '';
     }
@@ -2182,16 +2181,14 @@ wipeguardCtrl = createAIWipeguard({
         messageCenter.add({kind: 'info', title: '工作区防护提示', body: info.reason}, {toast: true});
     },
 });
-wipeguardCtrl.syncConfig();
-// 控制器就绪后补一次监听同步：启动期（恢复上次工作区）的 syncWorkspaceWatcher 早于这里，
-// 那时 wipeguardCtrl 还没构造，当前根漏了 trackRoot——根不在防护表里，LRU 与事件分流
-// 都少一层保护。此刻 watchedWorkspaceRoot 已与当前根一致，这次调用只补登记，不重订阅。
-syncWorkspaceWatcher();
-// L3 定期状态快照：10 分钟一拍（开关关闭时 tick 内部直接返回）。节拍常量在 ai-wipeguard.ts，
-// 与 Go 侧 internal/wipeguard 的 snapshotInterval 同值（护栏 test/core/backend-constants-parity）。
-const wipeguardSnapshotTimer = setInterval(() => wipeguardCtrl.snapshotTick(), WIPEGUARD_SNAPSHOT_INTERVAL_MS);
 window.__lens.wipeguard = wipeguardCtrl;
-windowLifetime.add(() => clearInterval(wipeguardSnapshotTimer));
+if (!settingsEntry) {
+    wipeguardCtrl.syncConfig();
+    // 工作区恢复可能早于控制器构造，这里补登记 trackRoot，不重订阅。
+    syncWorkspaceWatcher();
+    const wipeguardSnapshotTimer = setInterval(() => wipeguardCtrl.snapshotTick(), WIPEGUARD_SNAPSHOT_INTERVAL_MS);
+    windowLifetime.add(() => clearInterval(wipeguardSnapshotTimer));
+}
 
 // 活动栏「AI 会话」图标状态点的映射在 shell/titlebar/activity-bar.ts 的 applySessionBadge。
 
@@ -3133,7 +3130,7 @@ if (rt) {
         lifetime: windowLifetime, backend, flushCsvCellEditor, clock: window,
         flushMemo: () => memoFlushHook?.(), panel: () => aiPanel,
     });
-    void backend.WindowRoutesReady?.().catch((e: Error) => console.warn('启动路由回执失败',e));
+    if (!settingsEntry) void backend.WindowRoutesReady?.().catch((e: Error) => console.warn('启动路由回执失败',e));
     browserElementPickCtl = createBrowserElementPickController({
         backend, flash, onPicked: (_doc, payload, shot) => attachBrowserElement(payload, shot),
     });
@@ -3280,7 +3277,7 @@ const {
 } = terminalMod;
 // —— 启动初始化：必须在 terminalMod 解构之后（applySettings 经 deps 触达
 //    terminal-ui 导出），也必须在 bridgeUI 工厂之前（保持原始执行顺序）——
-applySettings();
+if (!settingsEntry) applySettings(); // 设置窗在取得工作区和目标页后应用一次
 installTooltip();
 // 气泡动作链接分发（data-tip-actions，见 core/tooltip.js）：未知动作忽略。
 // ai:context-slim → 设置 → AI 助手，定位「上下文实时瘦身」开关
@@ -3288,9 +3285,11 @@ setTooltipActionHandler((action: any) => {
     if (action === 'ai:context-slim') openSettingsAtRow('ai', document.getElementById('ai-opt-context-slim'));
 });
 initContextMenus();
-initExplorer();
-initStructurePanel();
-initActivityBar();
+if (!settingsEntry) {
+    initExplorer();
+    initStructurePanel();
+    initActivityBar();
+}
 
 const bridgeUI = createBridgeUI({
     // 应用页面标签页按工作区开多份（认知索引 / 补丁库）要用到当前根（getter：根会随会话切换变化）。
@@ -3370,7 +3369,7 @@ const bridgeUI = createBridgeUI({
     get consoleWindowMode() { return consoleWindowMode; },
     get terminalWindowMode() { return terminalWindowMode; },
     get aiFloatWindowMode() { return aiFloatWindowMode; },
-    get auxWindowKind() { return auxWindowKind; },
+    settingsEntry, auxWindowKind,
     get startSettingsWindowMode() { return () => startStandaloneSettings({
         getRoute: () => backend.GetSettingsWindowRoute(), workspace: path => { wsSvc.folder = path; },
         onNavigate: fn => { windowLifetime.appEvents.onWindow('settings-window-navigate', fn); },

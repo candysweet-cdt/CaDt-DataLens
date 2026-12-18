@@ -7,6 +7,26 @@ const themeDefinitions = JSON.parse(readFileSync(new URL('./src/core/theme/theme
 const builtInThemeCss = compileBuiltInThemeCss(themeDefinitions);
 const themeBootstrap = JSON.stringify({defaultTheme: 'dark', legacyThemes: legacyThemeMap(themeDefinitions)});
 
+// 两个入口共用一份静态控件和挂载点。设置窗在构建期取正文，跳过主窗的
+// JSONEditor / Ace / xterm 同步脚本、启动闪屏和 5 秒强制显示主界面的计时器。
+function settingsEntry() {
+    return {
+        name: 'cadt-settings-entry',
+        transformIndexHtml: {
+            order: 'pre',
+            handler(html, ctx) {
+                if (ctx.path !== '/settings.html') return html;
+                const source = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+                const theme = source.match(/<script data-boot-theme>[\s\S]*?<\/script>/)?.[0];
+                const body = source.match(/<!-- shared-app-start -->([\s\S]*?)<!-- shared-app-end -->/)?.[1];
+                if (!theme || !body) throw new Error('找不到设置窗共用的主题或应用正文');
+                return html.replace('<!-- shared-theme -->', () => theme)
+                    .replace('<!-- shared-app -->', () => body.replaceAll('<img ', '<img loading="lazy" '));
+            },
+        },
+    };
+}
+
 function injectBuiltInThemes() {
     return {
         name: 'cadt-built-in-themes',
@@ -43,11 +63,12 @@ function dropLegacyKatexFonts() {
 }
 
 export default defineConfig({
-    plugins: [injectBuiltInThemes(), dropLegacyKatexFonts()],
+    plugins: [settingsEntry(), injectBuiltInThemes(), dropLegacyKatexFonts()],
     build: {
         rollupOptions: {
             input: {
                 main: fileURLToPath(new URL('./index.html', import.meta.url)),
+                settings: fileURLToPath(new URL('./settings.html', import.meta.url)),
                 lightEdit: fileURLToPath(new URL('./light-edit.html', import.meta.url)),
             },
         },
