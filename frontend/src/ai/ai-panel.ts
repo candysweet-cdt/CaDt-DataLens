@@ -5356,7 +5356,7 @@ export function createAIPanel(options: AIPanelOptions) {
     const agentDomain = createAgentDomain({
         el, panel, backend, ui: aiUiPort, flash,
         session: {
-            currentSession, sessionById, persistSessions, isOpen, streamOf, compactOf, setSessionUnread,
+            currentSession, sessionById, persistSessions, isOpen, streamOf, compactOf, setSessionUnread, useDisk:sessionUseDisk,
             ensureSessionLoaded, getSessions: () => sessionList(), getPendingEdit: () => pendingEdit,
             queueItemsOf: (id) => queueMod.itemsForSession(id), auditStore: () => sessionStore,
         },
