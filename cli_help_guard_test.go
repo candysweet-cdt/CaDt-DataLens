@@ -12,11 +12,16 @@ package main
 // （-d⊂--dir 等）满足而形同虚设（审查 P2-2）。
 
 import (
+	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // cliGuardSourceDirs 目录级列举：包内新增文件自动进对账，不靠单文件登记。
@@ -101,5 +106,85 @@ func TestCLIShortFlagsDocumentedInHelp(t *testing.T) {
 		if !re.MatchString(text) {
 			t.Errorf("短开关 %s 未按独立词出现在顶层 --help 文本（如「--dir / -d」并列写法）", flag)
 		}
+	}
+}
+
+// The startup cases below exercise the actual root dispatcher. The isolated
+// child process lets main exit normally without opening a window or using a
+// real configuration directory.
+func TestDispatchHelpDoesNotConsumePayload(t *testing.T) {
+	for _, args := range [][]string{{"agent", "--", "--help"}, {"agent", "--", "--quit"}, {"agent", "--model", "--help"}, {"--convert", "bad", "--help"}, {"mcp-bridge", "--config", "--help"}, {"--apply-patch", "--dir", "--help"}} {
+		if cliHelp(args) != "" {
+			t.Errorf("payload consumed: %v", args)
+		}
+	}
+}
+
+func TestCLIStartupProcess(t *testing.T) {
+	cases := []struct {
+		args []string
+		code int
+		out  string
+	}{
+		{[]string{"--version"}, 0, "CaDt-DataLens "},
+		{[]string{"-h"}, 0, "headless"},
+		{[]string{"--convert", "--help"}, 0, "--stdout"},
+		{[]string{"agent", "--help"}, 0, "--list-models"},
+		{[]string{"--convert", "--bogus", "--help"}, 2, "--bogus"},
+		{[]string{"mcp-bridge", "--config", "x", "--help"}, 0, "--config"},
+		{[]string{"agent", "--timeout", "bad", "--json"}, 2, "invalid_args"},
+		{[]string{"agent", "--list-models", "--json"}, 3, "config_error"},
+	}
+	if v := os.Getenv("CADT_TEST_CLI_STARTUP_CASE"); v != "" {
+		i, e := strconv.Atoi(v)
+		if e != nil || i < 0 || i >= len(cases) {
+			os.Exit(99)
+		}
+		root := os.Getenv("CADT_TEST_CLI_STARTUP_ROOT")
+		rel, err := filepath.Rel(root, appDataRoot())
+		if err != nil || !filepath.IsLocal(rel) {
+			fmt.Fprintln(os.Stderr, "test profile not isolated")
+			os.Exit(98)
+		}
+		os.Args = append([]string{"CaDt-DataLens.exe"}, cases[i].args...)
+		main()
+		os.Exit(0)
+	}
+	for i, c := range cases {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			root := t.TempDir()
+			path, e := os.Executable()
+			if e != nil {
+				t.Fatal(e)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, path, "-test.run=^TestCLIStartupProcess$")
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "APPDATA="+root, "LOCALAPPDATA="+root, "XDG_CONFIG_HOME="+root, "HOME="+root, "USERPROFILE="+root, "CADT_TEST_CLI_STARTUP_CASE="+strconv.Itoa(i), "CADT_TEST_CLI_STARTUP_ROOT="+root)
+			b, e := cmd.CombinedOutput()
+			code := 0
+			if e != nil {
+				if x, ok := e.(*exec.ExitError); ok {
+					code = x.ExitCode()
+				} else {
+					t.Fatal(e)
+				}
+			}
+			if code != c.code || !strings.Contains(string(b), c.out) {
+				t.Fatalf("%v => %d %s", c.args, code, b)
+			}
+			if e = filepath.WalkDir(root, func(p string, d os.DirEntry, e error) error {
+				if e != nil {
+					return e
+				}
+				if d.Name() == "mcp-server.json" {
+					t.Error("non-GUI command wrote GUI MCP endpoint")
+				}
+				return nil
+			}); e != nil {
+				t.Fatal(e)
+			}
+		})
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // ErrInvalidArgs 是参数契约失败的哨兵：根壳据此选 invalid_args 终态（退出码 2），
@@ -100,6 +101,16 @@ func ParseArgs(args []string, deps Deps) (*Options, bool, error) {
 	promptGiven := false
 	for i := 1; i < len(args); i++ {
 		arg := args[i]
+		if arg == "--" {
+			remaining := args[i+1:]
+			if len(remaining) > 1 || (len(remaining) == 1 && promptGiven) {
+				return nil, true, invalid("位置参数只能有一个，请用引号包起整条 prompt")
+			}
+			if len(remaining) == 1 {
+				prompt, promptGiven = remaining[0], true
+			}
+			break
+		}
 		name, value, hasValue := strings.Cut(arg, "=")
 		if strings.HasPrefix(name, "--") {
 			if seen[name] {
@@ -179,10 +190,11 @@ func ParseArgs(args []string, deps Deps) (*Options, bool, error) {
 		case !opts.UseStdin && !promptGiven:
 			return nil, true, invalid("缺少 prompt：给一个位置参数，或用 --stdin 从标准输入读取")
 		case promptGiven:
-			if strings.TrimSpace(prompt) == "" {
-				return nil, true, invalid("prompt 为空")
+			var err error
+			opts.Prompt, err = normalizePrompt(prompt)
+			if err != nil {
+				return nil, true, err
 			}
-			opts.Prompt = prompt
 		}
 	}
 	if opts.Model != "" && opts.Profile != "" && strings.Contains(opts.Model, "|") {
@@ -218,6 +230,9 @@ func validateResume(opts *Options) error {
 	}
 	if opts.Resume != "" && (opts.ListModels || opts.ShowConfig) {
 		return invalid("--resume 与 --list-models / --show-config 不能同时给：后两者不跑回合")
+	}
+	if opts.Resume != "" && (opts.Model != "" || opts.Profile != "") {
+		return invalid("--resume（含 --fork-session）沿用目标会话的模型，不能同时指定 --model 或 --profile")
 	}
 	if strings.EqualFold(opts.Resume, ResumeLatest) {
 		opts.Resume = ResumeLatest
@@ -310,16 +325,36 @@ func resolveCwd(opts *Options, deps Deps) error {
 
 // ValidatePrompt 校验标准输入读到的正文（根壳读完后调用）。
 func ValidatePrompt(text string) error {
-	if strings.TrimSpace(text) == "" {
-		return invalid("prompt 为空")
+	_, err := normalizePrompt(text)
+	return err
+}
+
+const maxPromptBytes = 1 << 20
+
+func normalizePrompt(text string) (string, error) {
+	if len(text) > maxPromptBytes {
+		return "", invalid("prompt 超过 1 MiB 上限")
 	}
-	return nil
+	if !utf8.ValidString(text) {
+		return "", invalid("prompt 必须是 UTF-8 文本，不接受 UTF-16 或本地代码页")
+	}
+	text = strings.TrimPrefix(text, "\uFEFF")
+	if strings.ContainsRune(text, 0) {
+		return "", invalid("prompt 含 NUL，请用 UTF-8 文本")
+	}
+	if strings.TrimSpace(text) == "" {
+		return "", invalid("prompt 为空")
+	}
+	return text, nil
 }
 
 // WantsJSON 在参数解析**失败**时判断调用方是否表达了 JSON 意图——解析失败时拿不到
 // Options，但协议要求「能识别 JSON 输出意图的参数错误也适用本协议」（方案 §4.2）。
 func WantsJSON(args []string) bool {
 	for i, arg := range args {
+		if arg == "--" {
+			break
+		}
 		if arg == "--json" {
 			return true
 		}

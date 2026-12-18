@@ -93,7 +93,7 @@ func TestWriteConversionResultsContinuesAfterFailure(t *testing.T) {
 			}
 			report := stderr.String()
 			if !strings.Contains(report, tc.wantDiagnostic) || !strings.Contains(report, "后续错误") ||
-				!strings.HasSuffix(report, "完成，共写入 1 个文件。\n") {
+				!strings.HasSuffix(report, "批次未全部成功：已输出 1，失败 2，未尝试输出 0。\n") {
 				t.Fatalf("stderr = %q", report)
 			}
 		})

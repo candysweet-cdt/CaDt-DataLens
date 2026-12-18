@@ -67,6 +67,27 @@ func cliUsageText() string {
 	return launchargs.TopLevelUsage + "\n\n" + convertcli.Usage + "\n\n" + patchcli.Usage + "\n\n" + agentcli.Usage + "\n\n" + mcpbridge.Usage
 }
 
+// cliHelp handles explicit information queries only. A command owns its payload.
+func cliHelp(args []string) string {
+	isHelp := func(v string) bool { return v == "--help" || v == "-h" }
+	if len(args) == 1 && isHelp(args[0]) {
+		return cliUsageText()
+	}
+	if len(args) == 2 && isHelp(args[1]) {
+		switch args[0] {
+		case "agent":
+			return agentcli.Usage
+		case "mcp-bridge":
+			return mcpbridge.Usage
+		case "--convert":
+			return convertcli.Usage
+		case "--check-patch", "--apply-patch", "--revert-patch":
+			return patchcli.Usage
+		}
+	}
+	return ""
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--desktop-worker" {
 		if len(os.Args) != 2 {
@@ -79,23 +100,8 @@ func main() {
 		return
 	}
 	disableMiniMenu()
-	// 顶层 --help / --version：纯信息查询，不进单实例转发、不建窗口（在 installercli
-	// 之前判定；--convert / patchcli 各自的子命令 usage 由这里统一拼接，原分支已删）。
-	if launchargs.HasFlag(os.Args[1:], "--help") || launchargs.HasFlag(os.Args[1:], "-h") {
+	if help := cliHelp(os.Args[1:]); help != "" {
 		winutil.AttachParentConsole()
-		help := cliUsageText()
-		if len(os.Args) == 3 {
-			switch os.Args[1] {
-			case "agent":
-				help = agentcli.Usage
-			case "mcp-bridge":
-				help = mcpbridge.Usage
-			case "--convert":
-				help = convertcli.Usage
-			case "--check-patch", "--apply-patch", "--revert-patch":
-				help = patchcli.Usage
-			}
-		}
 		fmt.Fprintln(os.Stdout, help)
 		os.Exit(0)
 	}
@@ -147,6 +153,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, bridgeErr)
 			os.Exit(2)
 		}
+		if bridgeCfg == "" { // ParseArgs recognized a help request, not a config filename.
+			winutil.AttachParentConsole()
+			fmt.Fprintln(os.Stdout, mcpbridge.Usage)
+			return
+		}
 		os.Exit(mcpbridge.RunCLI(bridgeCfg, appVersion))
 	}
 
@@ -184,11 +195,6 @@ func main() {
 	} else {
 		writeAppLog("info", "启动参数：%q", os.Args[1:])
 	}
-	// 上次在设置页里排的 WebView2 清理挪到 application.New 之后执行（见下方注释），
-	// 转发进程不再抢跑。MCP 变体（-tags mcp，tools/rebuild-exe.ps1 -IncludeMCP）：
-	// Run 内会自动启动 v3 内置 MCP server，这里先把令牌/端口准备好并写连接信息文件。
-	// 标准构建是空操作。引导实现已下沉 internal/mcpserver，根只提供应用数据目录与日志出口。
-	mcpserver.Bootstrap(mcpserver.Deps{DataRoot: appDataRoot(), Logf: writeAppLog})
 
 	app := NewApp()
 	app.convert = convertOpts
@@ -197,6 +203,10 @@ func main() {
 		// 取运行标识与私有目录（WebView2 数据随之隔离）→ 武装墙钟期限 → 读 --stdin。
 		agentcli.Begin(app.agentService, os.Args[1:])
 	}
+
+	// Read-only agent queries and parse errors have returned. With the mcp build
+	// Wails always starts a listener in Run: keep its protected configuration for real hosts.
+	mcpserver.Bootstrap(mcpserver.Deps{DataRoot: appDataRoot(), Logf: writeAppLog})
 
 	var singleInstance *application.SingleInstanceOptions
 	if !isConvert && !isAgent {
@@ -248,27 +258,21 @@ func main() {
 	})
 
 	// 首个窗口：按启动参数决定形态（主窗口 / AI 浮窗 / 调试控制台）。
-	primary := windowSpec{
-		Name:         "main",
-		Mode:         windowModeMain,
-		Targets:      launchargs.ParseOpenTargets(os.Args[1:]),
-		SessionID:    launchargs.ParseAISessionArg(os.Args[1:]),
-		SettingsPane: launchargs.ParseOpenSettingsArg(os.Args[1:]),
-		MemoLocator:  launchargs.ParseMemoLocatorArg(os.Args[1:]),
-		Harness:      launchargs.ParseHarness(os.Args[1:]),
-	}
-	if hasArg("--ai-float") {
-		primary.Name = "float"
-		primary.Mode = windowModeFloat
-	}
-	if hasArg("--debug-console") {
-		primary.Name = "debug"
-		primary.Mode = windowModeDebug
-	}
-	// agent 形态：不恢复工作区、不打开任何 argv 里的「文件」（那其实是 prompt 文本），
-	// 会话作用域根由 bridge-cli-agent 按 --cwd 写进它自己建的会话（Harness 语义）。
+	primary := windowSpec{Name: "main", Mode: windowModeMain}
 	if isAgent {
 		primary = windowSpec{Name: "agent", Mode: windowModeMain, Harness: true}
+	} else if !isConvert {
+		primary.Targets = launchargs.ParseOpenTargets(topArgs)
+		primary.SessionID = launchargs.ParseAISessionArg(topArgs)
+		primary.SettingsPane = launchargs.ParseOpenSettingsArg(topArgs)
+		primary.MemoLocator = launchargs.ParseMemoLocatorArg(topArgs)
+		primary.Harness = launchargs.ParseHarness(topArgs)
+		if hasArg("--ai-float") {
+			primary.Name, primary.Mode = "float", windowModeFloat
+		}
+		if hasArg("--debug-console") {
+			primary.Name, primary.Mode = "debug", windowModeDebug
+		}
 	}
 	if lightLaunch {
 		primary.Mode = windowreg.ModeLightEdit
@@ -286,7 +290,7 @@ func main() {
 		}
 	}
 
-	if launchargs.HasFlag(os.Args[1:], "--quit") {
+	if !isConvert && !isAgent && launchargs.HasFlag(topArgs, "--quit") {
 		// --quit 只对「已有运行实例」有意义：转发场景在 application.New() 里就
 		// os.Exit 了；走到这里说明本进程成了主实例而目标应用没在跑——不建窗口，
 		// 短定时器直接退出，避免冷启动闪一个完整窗口再被脚本强杀。
@@ -312,8 +316,13 @@ func main() {
 		if isAgent {
 			// 无头形态下这就是 startup_error：给出协议对象与非零码，别让脚本只看到空输出。
 			agentcli.SettleLocal(app.agentService, agentcli.StatusStartupError, err.Error())
+			code := agentcli.ExitCode(app.agentService)
 			agentcli.Cleanup(app.agentService)
-			os.Exit(agentcli.StatusStartupError.ExitCode())
+			os.Exit(code)
+		}
+		if isConvert {
+			_, _ = app.stopConvert("转换中断：宿主运行失败")
+			fmt.Fprintln(os.Stderr, err)
 		}
 		os.Exit(1)
 	}
@@ -322,11 +331,8 @@ func main() {
 	// 这里覆盖非关窗退出（托盘退出/外部结束）时防抖计时器还没到点的情况。
 	app.geom.flush()
 	if isConvert {
-		if !app.convertDone.Load() {
-			fmt.Fprintln(os.Stderr, "转换中断：窗口已关闭，但未收到转换结果")
-			os.Exit(1)
-		}
-		os.Exit(app.convertExitCode)
+		code, _ := app.stopConvert("转换中断：窗口已关闭")
+		os.Exit(code)
 	}
 	if isAgent {
 		// 消息循环正常返回却没有终态 = 窗口意外关闭（前端没跑完就被关掉）。

@@ -20,6 +20,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"datalens/internal/aiconfig"
@@ -77,14 +78,16 @@ type ServiceDeps struct {
 
 // Service 是一次无头运行的载体。零值不可用；用 NewService 构造。
 type Service struct {
-	deps     ServiceDeps
-	opts     *Options
-	runID    string
-	arb      *Arbiter
-	tempRoot string
-	started  time.Time
-	modelRef string
-	exitCode int
+	deps            ServiceDeps
+	opts            *Options
+	runID           string
+	arb             *Arbiter
+	tempRoot        string
+	started         time.Time
+	terminalWritten chan struct{}
+	exitCode        atomic.Int32
+	// 单一赢家调用一次；测试可用合成写入器，不更换进程标准句柄。
+	writeFinal func(Result) int
 }
 
 // NewService 构造服务；必需项缺失直接 panic（与其它引擎的 fail-fast 同口径）。
@@ -100,7 +103,9 @@ func NewService(deps ServiceDeps) *Service {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	return &Service{deps: deps}
+	s := &Service{deps: deps}
+	s.writeFinal = s.writeResult
+	return s
 }
 
 // Active 报告本进程是否处于 agent 运行模式（根壳用它跳过 GUI 附加流程、保持窗口隐藏）。
@@ -111,7 +116,21 @@ func ExitCode(s *Service) int {
 	if s == nil {
 		return 0
 	}
-	return s.exitCode
+	if s.arb == nil {
+		return 0
+	}
+	if _, settled := s.arb.Settled(); !settled {
+		return 0
+	}
+	// Run() 可能比赢家的管道写入先退出；给那一次写入有界时间。
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-s.terminalWritten:
+		return int(s.exitCode.Load())
+	case <-timer.C:
+		return StatusInternalError.ExitCode()
+	}
 }
 
 // Begin 是 agent 分支的入口：附着父控制台 → 取号 → 解析参数 → 建私有目录 →
@@ -140,23 +159,37 @@ func Begin(s *Service, args []string) {
 	if opts.ShowConfig {
 		s.showConfig(opts.Cwd, jsonOut)
 	}
-	if err := s.setup(opts, runID, arb); err != nil {
-		abort(s, runID, StatusInternalError, err.Error(), jsonOut)
+	s.opts, s.runID, s.arb = opts, runID, arb
+	s.started = s.deps.Now()
+	s.terminalWritten = make(chan struct{})
+	s.armLifecycle()
+	if opts.UseStdin {
+		// 保留主线程读取，不另起可能因同步管道阻塞而无法回收的输入协程。
+		// 此时尚未建运行目录或 WebView，期限/中断的宿主硬退出可解除 EOF 等待。
+		prompt, err := readAgentInput(os.Stdin)
+		if err != nil {
+			s.abortLocal(StatusInvalidArgs, err.Error())
+		}
+		s.opts.Prompt = prompt
 	}
-	s.armDeadline()
-	s.armInterrupt()
-	if !opts.UseStdin {
-		return
+	if _, done := s.arb.Settled(); done {
+		os.Exit(ExitCode(s))
 	}
-	// stdin 等待也在期限之内：armDeadline 已先起计时，卡住的输入不会吊死进程。
-	data, readErr := io.ReadAll(os.Stdin)
-	if readErr != nil {
-		s.abortLocal(StatusInvalidArgs, "读取标准输入失败："+readErr.Error())
+	if err := s.setupRunDir(); err != nil {
+		s.abortLocal(StatusInternalError, err.Error())
 	}
-	if err := ValidatePrompt(string(data)); err != nil {
-		s.abortLocal(StatusInvalidArgs, err.Error())
+	if _, done := s.arb.Settled(); done {
+		s.cleanup()
+		os.Exit(ExitCode(s))
 	}
-	s.opts.Prompt = string(data)
+}
+
+func readAgentInput(in io.Reader) (string, error) {
+	raw, err := io.ReadAll(io.LimitReader(in, maxPromptBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("读取标准输入失败：%w", err)
+	}
+	return normalizePrompt(string(raw))
 }
 
 // SettleLocal 由根壳在异常路径上落终态（启动失败、窗口意外关闭、收尾兜底）。
@@ -186,10 +219,9 @@ func Cleanup(s *Service) {
 	s.cleanup()
 }
 
-// setup 建立本次运行的身份与私有目录，并把 WebView2 用户数据目录指过去。
-// 必须在 application.New 之前调用（WebviewUserDataPath 在构造期就读取）。
-func (s *Service) setup(opts *Options, runID string, arb *Arbiter) error {
-	dirName, err := TempDirName(runID)
+// setupRunDir 只创建本次运行目录。旧目录没有活性证据，不能凭年龄自动删除。
+func (s *Service) setupRunDir() error {
+	dirName, err := TempDirName(s.runID)
 	if err != nil {
 		return err
 	}
@@ -197,80 +229,45 @@ func (s *Service) setup(opts *Options, runID string, arb *Arbiter) error {
 	if root == "" {
 		return errors.New("应用数据目录不可用，无法建立私有运行目录")
 	}
-	sweepStaleRuns(filepath.Join(root, "cli-runs"), time.Hour)
-	tempRoot := filepath.Join(root, "cli-runs", dirName)
-	if err := os.MkdirAll(filepath.Join(tempRoot, "webview"), 0o700); err != nil {
+	parent := filepath.Join(root, "cli-runs")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return err
 	}
-	// webviewDataPath() 优先认这个变量（原本给自动化排查用），本次实例因此不与
-	// 正式实例共享浏览器进程与缓存。
-	if err := os.Setenv("CADT_WEBVIEW_DATA_DIR", filepath.Join(tempRoot, "webview")); err != nil {
-		_ = os.RemoveAll(tempRoot)
+	tempRoot := filepath.Join(parent, dirName)
+	// 不认领已存在的目录，防止错误地清理另一运行的 WebView 文件。
+	if err := os.Mkdir(tempRoot, 0o700); err != nil {
 		return err
 	}
-	s.opts = opts
-	s.runID = runID
-	s.arb = arb
 	s.tempRoot = tempRoot
-	s.started = s.deps.Now()
-	return nil
-}
-
-// sweepStaleRuns 回收历史遗留的私有目录。退出时的 RemoveAll 会在 WebView2 子进程
-// 还没散干净时失败（首轮实测就留下了一个），所以每次启动顺手清掉超过 maxAge 的旧目录。
-func sweepStaleRuns(root string, maxAge time.Duration) {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return
+	webviewRoot := filepath.Join(tempRoot, "webview")
+	if err := os.Mkdir(webviewRoot, 0o700); err != nil {
+		return err
 	}
-	for _, entry := range entries {
-		if !entry.IsDir() || !ValidTempDirName(entry.Name()) {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil || time.Since(info.ModTime()) < maxAge {
-			continue
-		}
-		_ = os.RemoveAll(filepath.Join(root, entry.Name()))
-	}
+	return os.Setenv("CADT_WEBVIEW_DATA_DIR", webviewRoot)
 }
 
-// armInterrupt 接 Ctrl+C：不接信号的话默认行为是当场终止进程，调用方连一个
-// 终态对象都拿不到（私有目录也不会被清）。信号能否送达取决于宿主控制台，
-// 这条列在方案 §14「超时、取消与清理」里实测。
-func (s *Service) armInterrupt() {
-	go func() {
-		ch := make(chan os.Signal, 1)
-		signal.Notify(ch, os.Interrupt)
-		<-ch
-		signal.Stop(ch)
-		code := StatusInterrupted.ExitCode()
-		if _, done := s.arb.Settled(); !done {
-			s.arb.SettleLocal(StatusInterrupted, "收到中止信号，运行结束", s.deps.Now().Sub(s.started))
-			s.emitResult("运行被中止")
-		}
-		s.cleanup()
-		s.deps.HardExit(3*time.Second, code)
-	}()
-}
-
-// armDeadline 起唯一的墙钟期限：stdin 等待、启动、回合共用它（方案 §3.2）。
-// 终态已由 arbiter 仲裁，所以这里只需判「有没有落定」。
-func (s *Service) armDeadline() {
+// armLifecycle 统一超时与 Ctrl+C；一旦回合落定就撤订阅。
+// 没赢到终态的路径既不重复输出，也不关闭宿主或覆盖退出码。
+func (s *Service) armLifecycle() {
 	deadline := s.opts.Timeout()
+	timer := time.NewTimer(deadline)
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, os.Interrupt)
 	go func() {
-		<-time.After(deadline)
-		if _, done := s.arb.Settled(); done {
+		defer timer.Stop()
+		defer signal.Stop(ch)
+		select {
+		case <-s.arb.Wait():
 			return
+		case <-ch:
+			if s.settleLocal(StatusInterrupted, "收到中止信号，运行结束") {
+				s.deps.HardExit(3*time.Second, ExitCode(s))
+			}
+		case <-timer.C:
+			if s.settleLocal(StatusTimeout, fmt.Sprintf("达到 %d 秒运行期限", s.opts.TimeoutSecs)) {
+				s.deps.HardExit(5*time.Second, ExitCode(s))
+			}
 		}
-		s.arb.SettleLocal(StatusTimeout,
-			fmt.Sprintf("达到 %d 秒运行期限", s.opts.TimeoutSecs), deadline)
-		s.emitResult("运行超时")
-		code := StatusTimeout.ExitCode()
-		// 先走正常收口（关窗 + 释放 WebView2 子进程），兜底后再硬退出：
-		// 直接 os.Exit 会把 msedgewebview2.exe 留在桌上，方案 §14 明确不许。
-		s.cleanup()
-		s.deps.HardExit(5*time.Second, code)
 	}()
 }
 
@@ -317,66 +314,72 @@ func (s *Service) FinishAgentRun(payload string) error {
 	if err != nil {
 		return err
 	}
-	s.modelRef = report.ModelRef
-	if report.Answer != "" {
+	if result.Status == StatusOK {
 		result = result.WithAnswer(report.Answer)
-	} else if report.Message != "" {
+	} else {
 		result = result.WithMessage(report.Message)
 	}
-	if !s.arb.Submit(result) {
+	if !s.publish(result.WithRunConfig(report.ModelRef, s.opts.Permission)) {
 		return fmt.Errorf("终态已落定或来源不合法，本次回报被丢弃：%s", report.Status)
 	}
-	s.emitResult("")
-	go func() {
-		s.cleanup()
-		s.deps.Quit()
-	}()
+	// 先关闭 Wails，再由根壳回收自己的 WebView 目录；不能一边运行一边删。
+	go s.deps.Quit()
 	return nil
 }
 
-// abortLocal 是建立状态之后的失败路径：终态经仲裁，私有目录一并清掉。
 func (s *Service) abortLocal(status Status, detail string) {
-	if !s.settleLocal(status, firstLineOf(detail)) {
-		// 已有终态（通常是期限先到）：让那个终态说话，这里只补一行诊断。
-		fmt.Fprintln(os.Stderr, firstLineOf(detail))
-		os.Exit(s.exitCode)
-	}
+	s.settleLocal(status, firstLineOf(detail))
 	s.cleanup()
-	os.Exit(status.ExitCode())
+	os.Exit(ExitCode(s))
 }
 
-// settleLocal 落一个本地终态（不经前端）并写出。
 func (s *Service) settleLocal(status Status, message string) bool {
 	if s.arb == nil {
 		return false
 	}
-	elapsed := s.deps.Now().Sub(s.started)
-	if !s.arb.SettleLocal(status, message, elapsed) {
+	result, err := NewResult(s.runID, status, s.deps.Now().Sub(s.started))
+	if err != nil {
 		return false
 	}
-	s.emitResult(message)
+	return s.publish(result.WithMessage(message).WithRunConfig("", s.opts.Permission))
+}
+
+func (s *Service) publish(result Result) bool {
+	if !s.arb.Submit(result) {
+		return false
+	}
+	// 如果下游停止消费管道，退出不能永久被最后一条写入锁住。
+	limit := time.AfterFunc(5*time.Second, func() {
+		s.deps.HardExit(0, StatusInternalError.ExitCode())
+	})
+	defer limit.Stop()
+	defer close(s.terminalWritten)
+	s.exitCode.Store(int32(s.writeFinal(result)))
 	return true
 }
 
-// emitResult 把已落定的终态按输出形态写出去。写失败是协议级失败：stderr 报告后
-// 以 internal_error 退出（方案 §4.3 末段）。
-func (s *Service) emitResult(diagnostic string) {
-	result, ok := s.arb.Settled()
-	if !ok {
-		return
+func (s *Service) writeResult(result Result) int {
+	jsonOut := s.opts.JSONOutput()
+	if jsonOut && !s.deps.StdoutUsable() {
+		fmt.Fprintln(os.Stderr, "无法写入 JSON：标准输出不可用")
+		return StatusInternalError.ExitCode()
 	}
-	s.exitCode = result.ExitCode
-	// 回显本次生效的模型引用与权限档：无头运行没有面板可看，脚本要靠这两个字段归因。
-	result = result.WithRunConfig(s.modelRef, s.opts.Permission)
-	out := s.outWriter()
-	if err := Write(out, result, s.opts.JSONOutput()); err != nil {
-		fmt.Fprintf(os.Stderr, "终端协议写出失败：%v\n", err)
-		s.exitCode = StatusInternalError.ExitCode()
-		return
+	return writeAgentResult(s.outWriter(), os.Stderr, result, jsonOut)
+}
+
+func writeAgentResult(stdout, stderr io.Writer, result Result, jsonOut bool) int {
+	if err := Write(stdout, result, jsonOut); err != nil {
+		fmt.Fprintf(stderr, "终端协议写出失败：%v\n", err)
+		return StatusInternalError.ExitCode()
 	}
-	if diagnostic != "" {
-		fmt.Fprintf(os.Stderr, "%s\n", diagnostic)
+	if result.Status != StatusOK {
+		message := result.Message
+		if message == "" {
+			message = "agent 运行未成功"
+		}
+		fmt.Fprintf(stderr, "%s：%s\n", result.Status, message)
 	}
+	return result.ExitCode
 }
 
 // outWriter 选一个真正能写的输出：GUI 子系统下 stdout 有时是坏句柄，
@@ -421,7 +424,10 @@ func (s *Service) emitModelRefs(runID string, jsonOut bool) {
 	}
 	if !jsonOut {
 		for _, ref := range refs {
-			fmt.Fprintln(s.outWriter(), ref.Ref)
+			if _, err := fmt.Fprintln(s.outWriter(), ref.Ref); err != nil {
+				fmt.Fprintf(os.Stderr, "模型列表写出失败：%v\n", err)
+				os.Exit(StatusInternalError.ExitCode())
+			}
 		}
 		os.Exit(0)
 	}
@@ -432,7 +438,11 @@ func (s *Service) emitModelRefs(runID string, jsonOut bool) {
 		fmt.Fprintf(os.Stderr, "模型列表序列化失败：%v\n", mErr)
 		os.Exit(StatusInternalError.ExitCode())
 	}
-	if _, wErr := s.outWriter().Write(append(data, '\n')); wErr != nil {
+	if !s.deps.StdoutUsable() {
+		fmt.Fprintln(os.Stderr, "无法写入模型列表 JSON：标准输出不可用")
+		os.Exit(StatusInternalError.ExitCode())
+	}
+	if _, wErr := os.Stdout.Write(append(data, '\n')); wErr != nil {
 		fmt.Fprintf(os.Stderr, "模型列表写出失败：%v\n", wErr)
 		os.Exit(StatusInternalError.ExitCode())
 	}
@@ -449,7 +459,10 @@ func (s *Service) showConfig(cwd string, jsonOut bool) {
 		Now:         s.deps.Now,
 	})
 	if !jsonOut {
-		fmt.Fprintln(s.outWriter(), configdiag.Text(report))
+		if _, err := fmt.Fprintln(s.outWriter(), configdiag.Text(report)); err != nil {
+			fmt.Fprintf(os.Stderr, "配置诊断写出失败：%v\n", err)
+			os.Exit(StatusInternalError.ExitCode())
+		}
 		os.Exit(0)
 	}
 	data, err := json.Marshal(report)
@@ -457,7 +470,11 @@ func (s *Service) showConfig(cwd string, jsonOut bool) {
 		fmt.Fprintf(os.Stderr, "配置诊断序列化失败：%v\n", err)
 		os.Exit(StatusConfigError.ExitCode())
 	}
-	if _, wErr := s.outWriter().Write(append(data, '\n')); wErr != nil {
+	if !s.deps.StdoutUsable() {
+		fmt.Fprintln(os.Stderr, "无法写入配置诊断 JSON：标准输出不可用")
+		os.Exit(StatusInternalError.ExitCode())
+	}
+	if _, wErr := os.Stdout.Write(append(data, '\n')); wErr != nil {
 		fmt.Fprintf(os.Stderr, "配置诊断写出失败：%v\n", wErr)
 		os.Exit(StatusConfigError.ExitCode())
 	}
@@ -472,6 +489,10 @@ func abort(s *Service, runID string, status Status, detail string, jsonOut bool)
 	result, err := NewResult(runID, status, 0)
 	if err != nil {
 		os.Exit(status.ExitCode())
+	}
+	if jsonOut && !s.deps.StdoutUsable() {
+		fmt.Fprintln(os.Stderr, "无法写入 JSON：标准输出不可用")
+		os.Exit(StatusInternalError.ExitCode())
 	}
 	if writeErr := Write(s.outWriter(), result.WithMessage(firstLineOf(detail)), jsonOut); writeErr != nil {
 		fmt.Fprintf(os.Stderr, "终端协议写出失败：%v\n", writeErr)

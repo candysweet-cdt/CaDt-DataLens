@@ -247,8 +247,7 @@ type App struct {
 	*aiTimerService                     // AI 计时器（internal/aitimer）
 	ctx             context.Context
 	convert         *convertcli.Options
-	convertExitCode int
-	convertDone     atomic.Bool
+	convertRun      convertcli.RunState
 
 	// 关闭行为：点窗口 X 是直接退出（exit）还是隐藏到托盘（tray）。见 window_close.go。
 	closeAction     string
@@ -428,8 +427,8 @@ func NewApp() *App {
 		Quit:          quitApp,
 		HardExit: func(after time.Duration, code int) {
 			if wailsApp != nil {
-				quitApp()
 				time.AfterFunc(after, func() { os.Exit(code) })
+				quitApp()
 				return
 			}
 			os.Exit(code)

@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Job 是一次输入到输出的转换任务。
@@ -18,10 +20,20 @@ type Job struct {
 
 // Options 是解析后的转换模式选项。
 type Options struct {
-	Jobs   []Job
-	To     string
-	Stdout bool
-	Force  bool
+	Jobs        []Job
+	To          string
+	Stdout      bool
+	Force       bool
+	TimeoutSecs int
+}
+
+const DefaultTimeoutSecs = 30
+
+func (o *Options) ResultTimeout() time.Duration {
+	if o.TimeoutSecs <= 0 {
+		return DefaultTimeoutSecs * time.Second
+	}
+	return time.Duration(o.TimeoutSecs) * time.Second
 }
 
 // Request 下发给前端的转换请求。
@@ -164,6 +176,7 @@ func ParseArgs(args []string) (*Options, bool, error) {
 	}
 	var inputs []string
 	var to, out string
+	timeoutSecs := DefaultTimeoutSecs
 	var stdout, force bool
 	seen := map[string]bool{}
 	for i := 0; i < len(args); i++ {
@@ -185,7 +198,7 @@ func ParseArgs(args []string) (*Options, bool, error) {
 		seen[key] = true
 		switch {
 		case arg == "--convert":
-		case key == "--to" || key == "--out":
+		case key == "--to" || key == "--out" || key == "--timeout":
 			if !inline {
 				i++
 				if i >= len(args) || strings.HasPrefix(args[i], "-") {
@@ -196,7 +209,13 @@ func ParseArgs(args []string) (*Options, bool, error) {
 			if strings.TrimSpace(val) == "" {
 				return nil, true, fmt.Errorf("%s 取值不能为空", key)
 			}
-			if key == "--to" {
+			if key == "--timeout" {
+				n, err := strconv.Atoi(val)
+				if err != nil || n < 1 || n > 86400 {
+					return nil, true, errors.New("--timeout 需要 1 到 86400 之间的整数秒")
+				}
+				timeoutSecs = n
+			} else if key == "--to" {
 				to = val
 			} else {
 				out = val
@@ -272,14 +291,15 @@ func ParseArgs(args []string) (*Options, bool, error) {
 	if err := checkDestinations(jobs, force); err != nil {
 		return nil, true, err
 	}
-	return &Options{Jobs: jobs, To: targetID, Stdout: stdout, Force: force}, true, nil
+	return &Options{Jobs: jobs, To: targetID, Stdout: stdout, Force: force, TimeoutSecs: timeoutSecs}, true, nil
 }
 
 // Usage 是 --convert 的帮助文本。
 const Usage = `用法：
-  CaDt-DataLens.exe --convert <输入...> --to/-t <格式> [--out/-o <文件|目录> | --stdout] [--force]
+  CaDt-DataLens.exe --convert <输入...> --to/-t <格式> [--out/-o <文件|目录> | --stdout] [--force] [--timeout 秒]
 
 格式：json、jsonl（ndjson）、yaml（yml）、xml、csv、toml、ini。--force 不允许同批输出重名。
+默认超时 30 秒，每个文件独立落盘；中断不会撤销已完成的输出。
 示例：
   CaDt-DataLens.exe --convert a.json --to yaml
   CaDt-DataLens.exe --convert logs\*.jsonl --to csv --out dist\
