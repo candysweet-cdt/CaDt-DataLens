@@ -161,12 +161,14 @@ test('编排先行不建面板；无挂载点可重试；boot 重入、设置、
     let mockEmit!: (name: string, payload: unknown) => void;
     const panel = {
         boot() { log.push('boot'); assert.equal(startup.ensureAiPanel(), panel); },
+        bootSettings() { assert.fail('完整启动路径不该走 bootSettings'); },
         refreshSessionBadge() { log.push('badge'); },
         handleEvent(name: string) { seen.push('panel:' + name); },
     };
     const group = {runtime: {handleEvent(name: string) { seen.push('group:' + name); }}};
     const startup = createWindowAI({
         panel: null as typeof panel | null, createPanel: () => available ? panel : null,
+        settingsOnly: () => false,
         createHost: (read, ensure) => {
             assert.equal(read(), null);
             log.push('host');
@@ -221,4 +223,51 @@ test('面板处理异常也不会吞掉群聊的结束事件', () => {
     subscribeAIPanelEvents(deps);
     assert.throws(() => handlers['ai-done']({id: 1}), /模拟视图错误/);
     assert.deepEqual(calls, [['group', 'ai-done', {id: 1}]]);
+});
+
+test('runtime=false：只订设置相关事件，流 / 定时任务 / 计时 / 桌面授权一概不订', () => {
+    const {deps, handlers, calls} = makeHarness();
+    subscribeAIPanelEvents(deps, {runtime: false});
+    for (const name of ['ai-chunk', 'ai-think', 'ai-done', 'ai-retry', 'sched-fire', 'ai-timer-fired', 'ai-timer-stopped', 'desktop-grant-changed']) {
+        assert.equal(handlers[name], undefined, name + ' 是运行时事件，设置窗不该订阅');
+    }
+    for (const name of ['schedules-changed', 'settings-changed', 'mcp-tools-changed', 'mcp-status-changed']) {
+        assert.equal(typeof handlers[name], 'function', name + ' 设置窗仍要订阅');
+    }
+    // 面板存在后 settings-changed 的跨窗合并改由这里承担：漏订会让设置窗停在旧值
+    handlers['settings-changed']({values: {aiCognition: true}});
+    assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'applyRemote'));
+});
+
+test('设置窗：面板只走 bootSettings，不建群聊 / 会话跟随，也不订运行时事件', () => {
+    const log: string[] = [];
+    const bus = new Map<string, (payload: unknown) => void>();
+    const raw = createAppEventBridge({rt: {EventsOn: (n, cb) => bus.set(n, cb)}});
+    const lifetime = createWindowLifetime(new EventTarget() as Window, raw);
+    const panel = {
+        boot() { assert.fail('设置窗不能走完整 boot（会启动会话运行时）'); },
+        bootSettings() { log.push('settings'); },
+        refreshSessionBadge() { assert.fail('设置窗没有活动栏徽标'); },
+        handleEvent() { assert.fail('设置窗不该收到流事件'); },
+    };
+    const startup = createWindowAI({
+        panel: null as typeof panel | null, createPanel: () => panel,
+        createHost: () => assert.fail('设置窗不该建编排宿主'),
+        installSessionFollow: () => assert.fail('设置窗不该跟随会话'),
+        connectPanel: () => log.push('voice'),
+        createGroup: () => assert.fail('设置窗不该建群聊运行时'),
+        exposeGroup: () => assert.fail('设置窗不该暴露群聊'),
+        settingsOnly: () => true,
+        events: {...makeHarness().deps, appEvents: lifetime.appEvents},
+    });
+    assert.equal(startup.ensureAiPanel(), panel);
+    assert.equal(startup.ensureAiPanel(), panel, '重入返回同一面板');
+    assert.deepEqual(log, ['settings', 'voice'], '先启动设置域，再接入宿主能力');
+    assert.equal(startup.group, null);
+    for (const name of ['ai-chunk', 'ai-done', 'sched-fire', 'ai-timer-fired', 'desktop-grant-changed']) {
+        assert.equal(bus.has(name), false, name + ' 是运行时事件，设置窗不该订阅');
+    }
+    for (const name of ['settings-changed', 'schedules-changed', 'mcp-tools-changed', 'mcp-status-changed']) {
+        assert.equal(typeof bus.get(name), 'function', name + ' 设置窗仍要订阅');
+    }
 });

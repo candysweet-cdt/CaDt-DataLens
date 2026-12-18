@@ -1,5 +1,6 @@
 // Native Settings reuses the real settings panels. Never create a second workspace owner.
-import {createMarkerButton} from '../../core/ui/public.ts';
+import {createIconButton} from '../../core/ui/public.ts';
+import {iconSvg} from '../../core/icons.ts';
 import {PER_WINDOW_LAYOUT_KEYS} from './settings-sync.ts';
 
 type Route = {pane?: string; row?: string; workspace?: string};
@@ -30,24 +31,62 @@ type HostDeps = {
     locate(pane: string, row: HTMLElement): void;
     maximize(): void;
     minimize(): void;
+    isMaximised?(): Promise<boolean>;
+    /** 状态栏提示的可见出口：设置窗里 #app 被整体隐藏，flash 只写状态栏，用户看不到。 */
+    toast?(text: string, isError: boolean): void;
 };
 export async function startStandaloneSettings(d: HostDeps): Promise<void> {
     document.body.classList.add('settings-window');
+    // flash 只写主窗口状态栏（#st-message 在被隐藏的 #app 里）：把它的变化镜像到可见出口，
+    // 否则设置页里的保存失败 / 跳转失败等提示全部静默。
+    const status = document.getElementById('st-message');
+    if (d.toast && status && typeof MutationObserver !== 'undefined') {
+        new MutationObserver(() => {
+            const text = status.textContent || '';
+            if (text) d.toast!(text, status.classList.contains('error'));
+        }).observe(status, {childList: true, characterData: true, subtree: true});
+    }
     // Delegate native dragging to Wails, not to the normal in-overlay dialog drag handler.
     const dlg = document.querySelector<HTMLElement>('#dlg-settings');
     const head = dlg?.querySelector<HTMLElement>('.dialog-head');
     if (head) {
         head.dataset.settingsCaption = 'true';
-        head.addEventListener('dblclick', e => { if (!(e.target as Element)?.closest('button')) d.maximize(); });
         const close = head.querySelector('button');
-        for (const [label, glyph, run] of [
-            ['最小化','min', d.minimize], ['最大化或还原','max', d.maximize],
-        ] as const) {
-            const button = createMarkerButton({className: 'settings-caption-action', accessibleName: label, onClick: run});
-            button.dataset.glyph = glyph;
-            button.title = label;
-            head.insertBefore(button, close);
+        const minButton = createIconButton({
+            icon: 'minimize', iconSize: 12, accessibleName: '最小化',
+            appearance: 'plain', className: 'settings-caption-action', onClick: d.minimize,
+        });
+        minButton.title = '最小化';
+        const maxButton = createIconButton({
+            icon: 'maximize', iconSize: 12, accessibleName: '最大化或还原',
+            appearance: 'plain', className: 'settings-caption-action',
+            onClick: () => { d.maximize(); globalThis.setTimeout(syncMaxIcon, 100); },
+        });
+        maxButton.title = '最大化';
+        const syncMaxIcon = async () => {
+            if (!d.isMaximised) return;
+            try {
+                const maximised = await d.isMaximised();
+                maxButton.innerHTML = iconSvg(maximised ? 'restore' : 'maximize', 12);
+                const tip = maximised ? '还原' : '最大化';
+                maxButton.dataset.tip = tip;
+                maxButton.title = tip;
+                maxButton.setAttribute('aria-label', tip);
+            } catch (error) {
+                console.warn('读取设置窗口最大化状态失败', error);
+            }
+        };
+        head.insertBefore(minButton, close);
+        head.insertBefore(maxButton, close);
+        head.addEventListener('dblclick', e => {
+            if ((e.target as Element | null)?.closest('button')) return;
+            d.maximize();
+            globalThis.setTimeout(syncMaxIcon, 100);
+        });
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('resize', () => { void syncMaxIcon(); });
         }
+        void syncMaxIcon();
     }
     for (const id of ['opt-always-on-top','opt-writing-mode','ai-opt-display-mode','run-profile-select']) {
         const control = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;

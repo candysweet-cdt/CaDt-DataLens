@@ -720,6 +720,8 @@ const aiStartup = createWindowAI<
         refreshExternalToolsPaneIfVisible: () => refreshExternalToolsPaneIfVisible(),
         getMavenUi: () => mavenUi, querySelector: sel => document.querySelector(sel),
     },
+    // 独立设置窗：AI 面板只启动设置域，不启动会话运行时（不参与定时任务抢占、不留会话监听）。
+    settingsOnly: () => settingsEntry,
 });
 const {ensureAiPanel, ensureOrchestrationHost} = aiStartup;
 // 成员页签出口在 bridgeUI 装配后回填。
@@ -3075,20 +3077,25 @@ const handleGlobalKeydown = createGlobalKeydown({
     getRuntime: () => (window as any).runtime,
     isTerminalWindowMode: () => !!(window as any).__terminalWindowMode,
 });
-window.addEventListener('keydown', handleGlobalKeydown, {capture: true});
+// 独立设置窗不是编辑器：编辑器全局快捷键会打开的面板（菜单栏 / 命令面板 / 全局搜索 /
+// 快速切换）都挂在被隐藏的 #app 下，装了只会开出看不见、却占着 Esc 的弹层。
+// 设置窗自己的 Esc 仍由弹层栈的监听处理（overlayStack.install）。
+if (!settingsEntry) {
+    window.addEventListener('keydown', handleGlobalKeydown, {capture: true});
 
-// 全局搜索：双击 Shift 的第二次「抬起」在此结算。keydown 只登记，keyup 才触发，
-// 以保证两次都是完整轻按、且中间没有被别的按键打断（防线见 core/shift-double-tap.js）。
-window.addEventListener('keyup', (e) => {
-    if (isGlobalSearchOpen()) return;
-    const tapped = shiftDoubleTap.onKeyUp(e);
-    if (!tapped || quickSwitch.open) return;
-    // 双击 Shift 只在「当前风格把它列为全局搜索触发方式」时才生效
-    // （VS Code 风格改用 Ctrl+P / Ctrl+Shift+F 组合键）。
-    if (!keymap.hasSpecial('edit.globalSearch', DOUBLE_SHIFT)) return;
-    e.preventDefault();
-    openGlobalSearch();
-}, {capture: true});
+    // 全局搜索：双击 Shift 的第二次「抬起」在此结算。keydown 只登记，keyup 才触发，
+    // 以保证两次都是完整轻按、且中间没有被别的按键打断（防线见 core/shift-double-tap.js）。
+    window.addEventListener('keyup', (e) => {
+        if (isGlobalSearchOpen()) return;
+        const tapped = shiftDoubleTap.onKeyUp(e);
+        if (!tapped || quickSwitch.open) return;
+        // 双击 Shift 只在「当前风格把它列为全局搜索触发方式」时才生效
+        // （VS Code 风格改用 Ctrl+P / Ctrl+Shift+F 组合键）。
+        if (!keymap.hasSpecial('edit.globalSearch', DOUBLE_SHIFT)) return;
+        e.preventDefault();
+        openGlobalSearch();
+    }, {capture: true});
+}
 
 // ===== 窗口接线：按归属过滤，非缓存 pagehide 时只摘除本窗口登记的处理器 =====
 installWindowDrop({
@@ -3371,11 +3378,21 @@ const bridgeUI = createBridgeUI({
     get aiFloatWindowMode() { return aiFloatWindowMode; },
     settingsEntry, auxWindowKind,
     get startSettingsWindowMode() { return () => startStandaloneSettings({
-        getRoute: () => backend.GetSettingsWindowRoute(), workspace: path => { wsSvc.folder = path; },
-        onNavigate: fn => { windowLifetime.appEvents.onWindow('settings-window-navigate', fn); },
+        getRoute: () => backend.GetSettingsWindowRoute(),
+        workspace: path => { wsSvc.folder = path; windowPanes.syncPlanWorkspace(); },
+        onNavigate: fn => {
+            windowLifetime.appEvents.onWindow('settings-window-navigate', () => {
+                windowPanes.suspendPlanWorkspace();
+                fn();
+            });
+        },
         apply: applySettings, open: openSettings, locate: openSettingsAtRow,
         minimize: () => rt?.WindowMinimise?.(),
         maximize: () => rt?.WindowToggleMaximise?.(),
+        isMaximised: () => rt?.WindowIsMaximised?.() ?? Promise.resolve(false),
+        // 状态栏提示在设置窗不可见（#app 被整体隐藏）：镜像成右下角 toast。
+        toast: (text: string, isError: boolean) => messageCenter.add(
+            {kind: isError ? 'error' : 'info', title: isError ? '错误' : '提示', body: text}, {toastOnly: true}),
     }); },
     get startMemoWindowMode() { return auxWindowModes.startMemoWindowMode; },
     get startMonitorWindowMode() { return auxWindowModes.startMonitorWindowMode; },

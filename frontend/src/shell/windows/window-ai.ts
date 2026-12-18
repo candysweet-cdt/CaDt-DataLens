@@ -5,7 +5,7 @@ import type {AIPanelEventsDeps} from '../ai-panel-events.ts';
 import type {WindowEvents} from './window-lifetime.ts';
 
 type Stream = {handleEvent: (name: string, payload: unknown) => void};
-type Panel = Stream & {boot: () => void; refreshSessionBadge: () => void};
+type Panel = Stream & {boot: () => void; bootSettings: () => void; refreshSessionBadge: () => void};
 type Group = {runtime: Stream};
 type Host = {
     bootstrapSessionProjections: () => Promise<unknown>;
@@ -22,6 +22,8 @@ type StartupPorts<P, G, H> = {
     createGroup: (bootstrapSessionProjections: () => void) => G;
     exposeGroup: (group: G, emit: Stream['handleEvent']) => void;
     events: Omit<AIPanelEventsDeps, 'getAiPanel' | 'getAiGroupRuntime'>;
+    // 独立设置窗为 true：面板照常构造，但只启动设置域，不启动会话运行时（见 ensureAiPanel）。
+    settingsOnly: () => boolean;
 };
 
 export function createWindowAI<P extends Panel, G extends Group, H extends Host>(ports: StartupPorts<P, G, H>) {
@@ -56,6 +58,15 @@ export function createWindowAI<P extends Panel, G extends Group, H extends Host>
             if (!panel) return null; // 无挂载节点：不绑定任何事件，后续请求仍可重试。
             // boot 期间会通过宿主再次读面板，必须先发布，再恢复配置、会话及徽标。
             ports.panel = panel;
+            if (ports.settingsOnly()) {
+                // 设置窗：不读会话、不采纳会话、不挂会话监听、不建群聊、不恢复队列，也不订
+                // 运行时事件。它因此不再是第二个会话宿主——定时任务的跨窗口抢占、关闭（隐藏）
+                // 后残留的会话目录监听都随之消失。
+                panel.bootSettings();
+                ports.connectPanel(panel);
+                subscribeAIPanelEvents({...ports.events, getAiPanel, getAiGroupRuntime}, {runtime: false});
+                return panel;
+            }
             panel.boot();
             panel.refreshSessionBadge();
             ports.installSessionFollow();

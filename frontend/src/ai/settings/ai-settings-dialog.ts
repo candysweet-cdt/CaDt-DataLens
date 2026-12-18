@@ -647,13 +647,17 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             }
         });
     }
+    // 没有会话宿主时的预览替身（独立设置窗不启动会话运行时）：空会话的作用域根经 scopeRootOf
+    // 回退到窗口工作区，预览照常反映发起窗口的 AGENTS.md / 记忆 / 项目规则；id 为空，按 id 落盘
+    // 与监听的路径都不会认领它。
+    const SCOPE_ONLY_SESSION = Object.freeze({id: '', title: '', messages: [] as unknown[]});
     function refreshInjectPreview() {
         const seq = ++injectPreviewSeq;
-        const session = currentSession();
+        const session = currentSession() || SCOPE_ONLY_SESSION;
         if (opt.injectPreview) {
             let text = '';
             try {
-                if (session && workspaceContextPreview) text = workspaceContextPreview(session) || '';
+                if (workspaceContextPreview) text = workspaceContextPreview(session) || '';
             } catch (e) {
                 if (typeof ctx.logFrontend === 'function') {
                     // 忽略原因：日志通道自身失败时静默，预览已清空，不再叠加处理
@@ -664,12 +668,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             opt.injectPreview.textContent = text;
         }
         if (!injectionPreview) return;
-        if (!session) {
-            renderInjectBlocks(opt.injectPreviewProject, []);
-            renderInjectBlocks(opt.injectPreviewPersona, []);
-            renderInjectBlocks(opt.injectPreviewEnv, []);
-            return;
-        }
         Promise.resolve(injectionPreview(session)).then((preview: any) => {
             if (seq !== injectPreviewSeq) return;
             if (opt.injectPreview && preview && typeof preview.workspace === 'string') {

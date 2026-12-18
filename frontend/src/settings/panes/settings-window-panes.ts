@@ -27,7 +27,7 @@ interface WindowPanePorts {
     activity: {readonly activityLog: unknown; readonly elsSettings: unknown; openActivitySettings(): void};
     directory: Omit<Parameters<typeof createSettingsPaneAppPages>[0], 'settings'>;
     hooks: Pick<Lifecycle, 'analyzeDangerousCommand' | 'sessionPathKey' | 'runOnce' | 'runOnceEntry'>;
-    cleanup: Pick<Parameters<typeof createSettingsPanePlanCleanup>[0], 'planCleanup' | 'openVirtualDoc'>;
+    cleanup: Pick<Parameters<typeof createSettingsPanePlanCleanup>[0], 'planCleanup'>;
     syncConfig(): void;
     tools: Required<Pick<External, 'getMcpToolDefs' | 'getAiPanel' | 'ensureAiPanel' | 'openExternalUrl'>>;
 }
@@ -91,6 +91,7 @@ export function createWindowPanes(ports: WindowPanePorts) {
         if (disposed) return;
         disposed = true;
         ++storageGeneration;
+        settingsPanePlanCleanup.dispose();
         unmount?.();
         unmount = undefined;
     }
@@ -99,11 +100,14 @@ export function createWindowPanes(ports: WindowPanePorts) {
         const generation = ++storageGeneration;
         const root = ports.currentRoot();
         const current = () => generation === storageGeneration && root === ports.currentRoot();
+        settingsPanePlanCleanup.syncWorkspace();
         await settingsPaneStorage.renderStoragePane();
         if (!current()) return;
         await settingsPaneWipeguard.renderSection();
         if (!current()) return;
         await settingsPanePlanCleanup.renderSection();
     }
-    return {start, dispose, renderStorage, lifecycle, appPages, newFileMenu, activity, usageStats, externalTools};
+    function syncPlanWorkspace() { settingsPanePlanCleanup.resumeWorkspace(); }
+    function suspendPlanWorkspace() { settingsPanePlanCleanup.suspendWorkspace(); }
+    return {start, dispose, renderStorage, syncPlanWorkspace, suspendPlanWorkspace, lifecycle, appPages, newFileMenu, activity, usageStats, externalTools};
 }

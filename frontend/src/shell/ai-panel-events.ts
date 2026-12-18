@@ -32,9 +32,9 @@ export function deliverAIStream(panel: StreamReceiver | null, group: StreamRecei
     finally { group?.handleEvent(name, payload); }
 }
 
-export function subscribeAIPanelEvents(deps: AIPanelEventsDeps): void {
-    if (!deps.rt) return;
-
+// 会话运行时才需要的事件：流、定时任务、计时器、会话级桌面授权。独立设置窗不订这一组
+// （见 subscribeAIPanelEvents 的 runtime 选项）。
+function subscribeRuntimeEvents(deps: AIPanelEventsDeps): void {
     // 新增 Go 侧 aiEvent* 常量时必须同步加进这里，否则事件发出后前端无人接收
     // （ai-retry 曾长期漏订阅，导致流式状态条的重试提示是死代码）。
     for (const eventName of ['ai-chunk', 'ai-think', 'ai-toolcall', 'ai-done', 'ai-error', 'ai-retry', 'ai-param-adjust', 'ai-queue']) {
@@ -64,6 +64,21 @@ export function subscribeAIPanelEvents(deps: AIPanelEventsDeps): void {
             try { panel.handleTimerEvent('ai-timer-stopped', info); } catch (e) {}
         }
     });
+
+    // 桌面控制状态广播（desktop-grant-changed）：别的窗口改了同一会话的启用状态时刷新本窗口 UI
+    deps.appEvents.onApp('desktop-grant-changed', (payload: any) => {
+        const panel = deps.getAiPanel();
+        if (panel && typeof panel.handleDesktopGrantEvent === 'function') {
+            try { panel.handleDesktopGrantEvent(payload); } catch (e) {}
+        }
+    });
+}
+
+export function subscribeAIPanelEvents(deps: AIPanelEventsDeps, options?: {runtime?: boolean}): void {
+    if (!deps.rt) return;
+    // runtime=false：设置窗专用。那里只启动了设置域、没有会话运行时，上面这一组事件都与它无关；
+    // sched-fire 更是「收到即参与跨窗口抢占」的语义，隐藏的设置窗订了就会和主窗竞争同一次触发。
+    if (options?.runtime !== false) subscribeRuntimeEvents(deps);
 
     deps.appEvents.onApp('schedules-changed', () => {
         // 设置面板可见时刷新（兼容旧路径）
@@ -113,13 +128,5 @@ export function subscribeAIPanelEvents(deps: AIPanelEventsDeps): void {
             try { panel.handleMcpEvent(snapshot); } catch (e) {}
         }
         deps.refreshExternalToolsPaneIfVisible();
-    });
-
-    // 桌面控制状态广播（desktop-grant-changed）：别的窗口改了同一会话的启用状态时刷新本窗口 UI
-    deps.appEvents.onApp('desktop-grant-changed', (payload: any) => {
-        const panel = deps.getAiPanel();
-        if (panel && typeof panel.handleDesktopGrantEvent === 'function') {
-            try { panel.handleDesktopGrantEvent(payload); } catch (e) {}
-        }
     });
 }

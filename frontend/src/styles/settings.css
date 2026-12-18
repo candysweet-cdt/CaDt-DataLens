@@ -3321,11 +3321,14 @@ textarea.dlg-input:focus-visible,
 body.settings-window #app > :not(#dialog-mask) { display: none !important; }
 body.settings-window #dialog-mask { inset: 0; background: var(--panel); }
 body.settings-window #dlg-settings { position: fixed; inset: 0; animation: none; transform: none; width: 100%; height: 100%; max-height: none; max-width: none; border: 0; border-radius: 0; box-shadow: none; }
-body.settings-window #dlg-settings > .dialog-head { --wails-draggable: drag; cursor: default; }
+body.settings-window #dlg-settings > .dialog-head { --wails-draggable: drag; cursor: default; gap: 2px; }
 body.settings-window #dlg-settings > .dialog-head .dialog-title { margin-right: auto; }
 body.settings-window #dlg-settings > .dialog-head button { --wails-draggable: no-drag; }
-body.settings-window .settings-caption-action { display:grid; place-items:center; width:32px; height:28px; border:0; background:transparent; color:inherit; cursor:pointer; }
-body.settings-window .settings-caption-action:hover { background:var(--hover); }
-body.settings-window .settings-caption-action::before { content:''; display:block; width:10px; border-bottom:1px solid currentColor; }
-body.settings-window .settings-caption-action[data-glyph=max]::before { height:9px; border:1px solid currentColor; }
+/* 标题栏三键对齐主窗口 #win-controls：36×26、12px SVG（关闭键沿用 .dialog-close 的红色 hover） */
+body.settings-window .settings-caption-action,
+body.settings-window #dlg-settings > .dialog-head > .dialog-close { display:grid; place-items:center; width:36px; height:26px; border:0; border-radius:var(--r-xs); background:transparent; color:var(--muted); cursor:pointer; }
+body.settings-window .settings-caption-action:hover { background:var(--hover); color:var(--text); }
+body.settings-window #dlg-settings > .dialog-head > .dialog-close:hover { background:#e81123; color:#fff; }
+body.settings-window .settings-caption-action svg,
+body.settings-window #dlg-settings > .dialog-head > .dialog-close svg { width:12px; height:12px; display:block; }
 body.settings-window .settings-local-hint { display:block; color:var(--muted); margin-top:3px; }
