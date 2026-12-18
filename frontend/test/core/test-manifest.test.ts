@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
 import {dirname, join, relative, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {runtimeGroups} from '../../scripts/test-runtime.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)); // frontend/test/core
 const testRoot = join(here, '..'); // frontend/test
@@ -97,4 +98,11 @@ test('没有 npm script 的值超过命令行上限（Windows cmd 8191，含 npm
         .filter(([, value]) => String(value).length > MAX_SCRIPT_LENGTH)
         .map(([script, value]) => script + '（' + String(value).length + ' 字符）');
     assert.deepEqual(over, [], '这些 npm script 超过 ' + MAX_SCRIPT_LENGTH + ' 字符，Windows 上会整批不跑');
+});
+
+test('完整 runner 执行所有拥有测试的分组；只有真实架构门前置、独立 smoke 例外', () => {
+    const ownerScripts = new Set([...coverage.values()].flat());
+    assert.deepEqual([...ownerScripts].sort(), ['test:arch', 'test:smoke', ...runtimeGroups].sort());
+    assert.equal(new Set(runtimeGroups).size, runtimeGroups.length);
+    assert.equal(pkg.scripts.test, 'npm run -s test:arch && npm run -s test:runtime');
 });

@@ -131,9 +131,9 @@ try {
     # ---------- 第 1–5 步 ----------
     $steps = @(
         @{Index = 1; Label = "绑定类型"; CmdText = "node scripts/gen-backend-types.mjs --check"; Dir = $root },
-        @{Index = 2; Label = "前端分层"; CmdText = "node scripts/arch-check.mjs"; Dir = $frontend },
+        @{Index = 2; Label = "前端分层"; CmdText = "npm run -s test:arch"; Dir = $frontend },
         @{Index = 3; Label = "Go 测试"; CmdText = "go test ./... -timeout 300s"; Dir = $root },
-        @{Index = 4; Label = "前端测试"; CmdText = "npm test"; Dir = $frontend },
+        @{Index = 4; Label = "前端测试"; CmdText = "npm run -s test:runtime"; Dir = $frontend },
         # 交叉编译：Windows 上永远是绿的，只有它能把「平台无关文件引用了 *_windows.go 的符号」照出来
         # （2026-12 事故：appIconID 缺桩，三目标全红却带着四步全绿合入）。~6s。
         @{Index = 5; Label = "交叉编译"; CmdText = "tools/check-crossbuild.ps1（linux/darwin 三目标）"; Dir = $root }
@@ -149,7 +149,7 @@ try {
         try {
             switch ($Index) {
                 1 { & node scripts/gen-backend-types.mjs --check; $script:stepCode = $LASTEXITCODE }
-                2 { & node scripts/arch-check.mjs; $script:stepCode = $LASTEXITCODE }
+                2 { & npm run -s test:arch; $script:stepCode = $LASTEXITCODE }
                 3 {
                     & go test ./... -timeout 300s
                     $script:stepCode = $LASTEXITCODE
@@ -158,7 +158,7 @@ try {
                         $script:stepCode = $LASTEXITCODE
                     }
                 }
-                4 { & npm test; $script:stepCode = $LASTEXITCODE }
+                4 { & npm run -s test:runtime; $script:stepCode = $LASTEXITCODE }
                 # 子进程跑，避免交叉编译脚本里的 exit 影响本脚本作用域
                 5 { & powershell -NoProfile -File (Join-Path $PSScriptRoot 'check-crossbuild.ps1'); $script:stepCode = $LASTEXITCODE }
             }

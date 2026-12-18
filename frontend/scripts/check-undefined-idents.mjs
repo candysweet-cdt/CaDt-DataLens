@@ -26,13 +26,14 @@
 //   而门自身的夹具 undeclared-probe.js 里同时含 TS2304，所以测试一直绿——**盲区被自己的夹具掩盖了**。
 //   现在补 fixtures/missing-export-probe.js（只含 TS2305），单独证明这一类能抓到。
 //
-// 用法：node scripts/check-undefined-idents.mjs   （已挂进 npm test 前置）
+// 用法：node scripts/check-undefined-idents.mjs   （完整 npm test 在自测中执行默认目标，不重复编译）
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {resolve} from 'node:path';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-// 默认为 ai-panel.ts；传参可指向别的文件（自测用，见 scripts/check-undefined-idents.selftest.mjs）
-const TARGET = process.argv[2] || 'src/ai/ai-panel.ts';
+// 默认为 ai-panel.ts；传参用于测试 fixtures（test/core/check-undefined-idents.test.ts）。
+const TARGET = (process.argv[2] || 'src/ai/ai-panel.ts').replace(/\\/g, '/');
 // TS2305 / TS2724：模块没有这个导出（运行时拿到 undefined，调它就是 TypeError）。
 // 2026-12-03 补：一次 `import {dirTreeLines as renderDirTreeText}` 写反了（对方导出的是
 // renderDirTreeText），四道门里只有 build 抓到——typecheck 不查 .js、测试没覆盖那条路径。
@@ -41,7 +42,7 @@ const CODES = new Set(['TS2304', 'TS2305', 'TS2459', 'TS2551', 'TS2724']);
 
 const args = [
     'node_modules/typescript/bin/tsc',
-    '--noEmit',
+    '--noEmit', '--pretty', 'false',
     '--allowJs',
     '--checkJs',
     '--skipLibCheck',
@@ -57,20 +58,29 @@ const args = [
     TARGET,
 ];
 
-const run = spawnSync(process.execPath, args, {cwd: ROOT, encoding: 'utf8'});
+const run = spawnSync(process.execPath, args, {cwd: ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024});
 if (run.error) {
     console.error('check-undefined-idents: 无法启动 tsc：', run.error.message);
     process.exit(1);
 }
 const output = String(run.stdout || '') + String(run.stderr || '');
 const hits = [];
+let expectedCompilerDiagnostics = 0;
 for (const line of output.split('\n')) {
-    const m = /^(\S+)\((\d+),(\d+)\): error (TS\d+): (.*)$/.exec(line.trim());
+    const m = /^(.+?)\((\d+),(\d+)\): error (TS\d+): (.*)$/.exec(line.trim());
     if (!m) continue;
+    expectedCompilerDiagnostics++;
     if (!CODES.has(m[4])) continue;
-    // 只认目标文件的诊断：import 进来的 .ts 由 typecheck 管
-    if (!m[1].endsWith(TARGET.split('/').pop())) continue;
-    hits.push(`  ${m[1]}:${m[2]}:${m[3]}  ${m[4]}  ${m[5]}`);
+    // 只认完整目标路径；同名依赖和其他 .ts 由 typecheck 管。
+    if (resolve(ROOT, m[1]) !== resolve(ROOT, TARGET)) continue;
+    hits.push('  ' + m[1] + ':' + m[2] + ':' + m[3] + '  ' + m[4] + '  ' + m[5]);
+}
+// tsc 的退出码 2 可表示已识别到的文件诊断（当中有本门明确过滤的类型噪音）。
+// 缺目标、配置/进程错误、信号或其他非诊断失败不得变成“0 处”。
+if (run.status !== 0 && (run.status !== 2 || !expectedCompilerDiagnostics ||
+    /^error TS\d+:/m.test(output) || run.signal)) {
+    console.error('check-undefined-idents: tsc 未正常完成：', output.trim() || run.signal || run.status);
+    process.exit(1);
 }
 
 if (hits.length) {

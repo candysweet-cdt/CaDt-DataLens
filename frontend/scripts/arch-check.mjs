@@ -163,7 +163,7 @@ function findCycles(graph) {
 }
 
 /** 命令行入口。 */
-async function main() {
+export async function runArchCommand() {
   const changed = process.argv.includes('--changed');
   let changedFiles = null;
   if (changed) {
@@ -208,5 +208,5 @@ async function main() {
 }
 
 if (process.argv[1] && normalize(process.argv[1]).endsWith('arch-check.mjs')) {
-  process.exitCode = await main();
+  process.exitCode = await runArchCommand();
 }

@@ -37,18 +37,20 @@ powershell -NoProfile -File tools/check.ps1      # 双击入口：tools/check.cm
 |---|---|---|---|---|---|
 | 0 | 自举 | 见 §3 | 根 | — | 缺件即**中止**，退出码 2，不进入第 1–5 步 |
 | 1 | `[1/5] 绑定类型` | `node scripts/gen-backend-types.mjs --check` | 仓库根 | 无内建（实测 0.2–1.8s） | 退出码 0 |
-| 2 | `[2/5] 前端分层` | `node scripts/arch-check.mjs` | `frontend/` | 无内建（实测 0.3s） | 退出码 0 |
+| 2 | `[2/5] 前端分层` | `npm run -s test:arch`（分层 + 实仓 UI 基点扫描） | `frontend/` | 无内建 | 退出码 0 |
 | 3 | `[3/5] Go 测试` | `go test ./... -timeout 300s` 通过后执行 `go -C tools/desktop-probe test ./... -timeout 120s` | 仓库根 | 根模块 300s，桌面执行器独立模块 120s | 两次退出码均为 0 |
-| 4 | `[4/5] 前端测试` | `npm test`（`Push-Location frontend` 后执行） | `frontend/` | **无内建超时**（见 §7） | 退出码 0 |
+| 4 | `[4/5] 前端测试` | `npm run -s test:runtime`（完整前端测试的运行部分；第 2 步已执行分层断言） | `frontend/` | **无内建超时**（见 §7） | 退出码 0 |
 | 5 | `[5/5] 交叉编译` | `powershell -NoProfile -File tools/check-crossbuild.ps1`（子进程跑，避免脚本内 `exit` 影响门禁作用域） | 仓库根 | 交叉编译脚本自身逐目标无超时（实测 6s） | 退出码 0（linux/amd64、darwin/arm64、darwin/amd64 三目标全过） |
+
+**前端单独运行**：在 `frontend/` 执行 `npm test`，仍包含 `test:arch` 和 `test:runtime`，覆盖和两道类型门不减。两项在仓库五步门禁中各运行一次；前端两步没有任何缓存凭证、跳过旗标或跨次运行的缓存。`npm run arch:check` 仍可单独检查。只有本地反馈可以用 `npm run test:changed -- --plan` 看选项，去掉 `--plan` 才运行；默认相对 HEAD，`--base <ref>` 改为该引用与 HEAD 的共同祖先。范围不明确、测试入口新增/删除/改名、共享/敏感改动或在 CI 中都跑完整前端套件。已知域的快速结果不等于完整通过。`npm run test:ui:low-memory` 只运行真实 DOM 交互分组，并发上限为 2；每条仍用自己的 Chromium 进程和临时配置，完整测试默认不变。
 
 **为什么第 5 步必须在**：`crossplatform_guard_test.go` 只扫固定 Windows API 符号表，结构性看不见「平台无关文件引用了只在 `*_windows.go` 定义的**仓库自有标识符**」——2026-12 的 `app_core.go` 引用 `appIconID`/`parentForCall`/`findWailsWindow` 就是三目标全红却带着四步全绿合入的（Windows 上 `go build` 永远无感）。详见 `AGENTS.md`「Go 侧」平台成对那条。
 
 ### 为什么是这个顺序（与直觉不同的三点）
 
-1. **`gen-backend-types --check` 必须在 `npm test` 之前**：`npm test` 第一段是 `typecheck`，而 `tsc` 校对的是**生成出来的** `backend.d.ts`。生成器与绑定基线脱节时，`typecheck` 会吐一堆看起来毫不相关的错误，把真正的根因（绑定面变了没重跑生成器）埋在噪音里。先跑生成器检查，根因就只有一行。
-2. **`arch:check` 排第 2**：0.24–0.3 秒的检查，能在 20 秒级 `go test` 之前就给出分层越界的快反馈。
-3. **最慢的 `npm test` 放最后**：失败摘要聚焦在最后一步，且「改前端 → 只影响末尾」的迭代体感最好。
+1. **`gen-backend-types --check` 必须在 `npm test` 之前**：`test:runtime` 第一段是 `typecheck`，而 `tsc` 校对的是**生成出来的** `backend.d.ts`。生成器与绑定基线脱节时，`typecheck` 会吐一堆看起来毫不相关的错误，把真正的根因（绑定面变了没重跑生成器）埋在噪音里。先跑生成器检查，根因就只有一行。
+2. **`test:arch` 排第 2**：在 `go test` 之前给出分层或 UI 基点违规的反馈。
+3. **最慢的 `test:runtime` 放最后**：失败摘要聚焦在最后一步，且「改前端 → 只影响末尾」的迭代体感最好。
 
 ### 为什么默认「收集全部失败」而不是 fail-fast
 
@@ -86,9 +88,9 @@ powershell -NoProfile -File tools/check.ps1      # 双击入口：tools/check.cm
 
 ```text
 [1/5] 绑定类型     node scripts/gen-backend-types.mjs --check     ... PASS (0.2s)
-[2/5] 前端分层     node scripts/arch-check.mjs                    ... PASS (0.3s)
+[2/5] 前端分层     npm run -s test:arch                           ... PASS (0.8s)
 [3/5] Go 测试    go test ./... -timeout 300s                    ... FAIL (67.3s)
-[4/5] 前端测试     npm test                                       ... PASS (63.0s)
+[4/5] 前端测试     npm run -s test:runtime                        ... PASS (63.0s)
 
 ──────── 门禁汇总 ────────
 结果：FAIL   退出码：1   用时：130.8s
