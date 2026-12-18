@@ -1588,6 +1588,8 @@ export function createAIPanel(options: AIPanelOptions) {
             openBranchMenu: typeof opts.openBranchMenu === 'function' ? opts.openBranchMenu : null,
             copyText: (...args: Parameters<typeof copyText>) => copyText(...args),
             addMessageQuote: (...args: Parameters<typeof addMessageQuote>) => addMessageQuote(...args),
+            // 消息区右键「过程步骤样式」：复用菜单域的同一写入（menusMod 在本文件后段才构造，惰性箭头）
+            setToolChainStyle: (style: string) => menusMod.setToolChainStyle(style),
             dialogs: {
                 openDialog: (...args: Parameters<typeof openAIDialog>) => openAIDialog(...args),
                 closeDialog: () => closeAIDialog(),

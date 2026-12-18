@@ -17,6 +17,7 @@
 //      留痕分隔线（模型切换 / 应急收缩）切段——它们是给用户看的轮间标志，被过程折叠藏起来就表现为「提示消失」
 //      （实测：切换模型后留痕落在上一轮的折叠体里，「已停止」横幅一收，提示就看不见了）。
 import {MEMORY_ARCHIVE_BASE, SIDECAR_ARCHIVE_BASE} from '../session/ai-history-locator.ts';
+import {isShortcutMessage} from '../session/session-outline.ts';
 import {aiFormatDuration} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createButton} from '../../core/ui/public.ts';
@@ -103,6 +104,15 @@ export function processItemKind(message: any): 'step' | 'prose' {
     // 与 ai-message-render 的 .msg-silent 口径一致：model-switch / slim-note 走留痕分隔线，不在此列。
     if (message.silent || (message.systemNote && message.kind !== 'model-switch' && message.kind !== 'slim-note')) return 'step';
     if (message.role === 'tool') return message.ask ? 'prose' : 'step';
+    // 应用消息分两种，判定不能只看 message.app：
+    //   ① 用户自己发起的快捷操作（Git 快捷操作 / 维护大纲等，isShortcutMessage 与滑轨同源）——
+    //      是用户轮次，照旧切段、不进步骤链（作者 2026-12-19：这类不能收）；
+    //   ② 其余自动注入的应用消息（后台命令结束 / 会话投递 / 定时任务 / 截图等）——过程里的一步，
+    //      连带上截图 / 视频的一起收进竖线（媒体块仍留在行内，不压成单行文字）。
+    if (message.role === 'user' && message.app) {
+        if (isShortcutMessage(message)) return 'prose';
+        return 'step';
+    }
     if (message.role !== 'assistant') return 'prose';
     // 有正文 = 中间回复（正文是给人读的叙述，不是步骤行）。
     // 只看 trim 后是否有字：会思考的模型常在思考轮里塞 "\n\n" 这种纯空白正文，

@@ -215,6 +215,8 @@ export type ChatPorts = {
         showContextMenu: ((items: any[], x: number, y: number) => void) | null;
         copyText: (text: string, label?: string) => void;
         addMessageQuote: (opts: any) => void;
+        /** 过程步骤样式（胶囊卡片 / 引用块）：落盘设置并立即把面板级 class 刷上（同更多菜单的入口）。 */
+        setToolChainStyle: (style: string) => void;
         /** 空会话作用域行（本地 · 工作区 · 分支）的入口：工作区选择器 / 分支弹层。 */
         showWorkspacePicker?: (anchor: HTMLElement) => void;
         openBranchMenu: ((anchor: any, path: string) => void) | null;
@@ -786,7 +788,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
     }
 
     // 菜单本体（撤销/重做/剪切/复制/粘贴/全选 + 剪贴板图片回读）在 chat/ai-composer.ts；
-    // 这里只管消息区的「复制 / 引用 / 复制代码 / 全选」四项。
+    // 这里只管消息区的「复制 / 引用 / 复制代码 / 全选 / 过程步骤样式」五项。
     function showAIMessageContextMenu(event: any): void {
         const showContextMenu = ports.host.showContextMenu;
         if (!showContextMenu) return;
@@ -845,6 +847,11 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         }
         if (items.length) items.push({sep: true});
         items.push({label: '全选对话', icon: 'select-all', action: selectAllAIText});
+        // 过程步骤样式（与「更多 → 显示方式 → 过程步骤样式」同一设置、同一落地口径）：右键随手切换
+        items.push({label: '过程步骤样式', icon: 'list', submenu: [
+            {label: '胶囊卡片', checked: ports.settings.aiToolChainStyle !== 'quote', action: () => ports.host.setToolChainStyle('card')},
+            {label: '引用块', checked: ports.settings.aiToolChainStyle === 'quote', action: () => ports.host.setToolChainStyle('quote')},
+        ]});
         showContextMenu(items, event.clientX, event.clientY);
     }
 

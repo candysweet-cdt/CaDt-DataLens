@@ -62,6 +62,21 @@ test('更多菜单：显示方式 → 过程步骤样式，两项都绑 checked'
         '菜单切换未保存或未落地面板 class');
 });
 
+test('右键菜单：过程步骤样式二级菜单（胶囊卡片 / 引用块），与更多菜单同一写入', () => {
+    const factory = read('src/ai/compose/chat-factory.ts');
+    assert.match(factory, /label:\s*'过程步骤样式',\s*icon:\s*'list',\s*submenu:/, '消息区右键缺少「过程步骤样式」二级菜单');
+    assert.match(factory, /label:\s*'胶囊卡片',\s*checked:\s*ports\.settings\.aiToolChainStyle !== 'quote'/,
+        '右键胶囊项 checked 未绑定当前值');
+    assert.match(factory, /label:\s*'引用块',\s*checked:\s*ports\.settings\.aiToolChainStyle === 'quote'/,
+        '右键引用块项 checked 未绑定当前值');
+    assert.match(factory, /setToolChainStyle:\s*\(style:\s*string\)\s*=>\s*void;/, 'ChatPorts.host 缺 setToolChainStyle 端口');
+    const menus = read('src/ai/settings/ai-settings-menus.ts');
+    assert.match(menus, /\n\s*setToolChainStyle,\n\s*\};/, '菜单域未导出 setToolChainStyle（右键入口拿不到写入）');
+    const panel = read('src/ai/ai-panel.ts');
+    assert.match(panel, /setToolChainStyle:\s*\(style:\s*string\)\s*=>\s*menusMod\.setToolChainStyle\(style\)/,
+        'ai-panel 未把 setToolChainStyle 注入 chat 域（右键切换不会生效）');
+});
+
 // ---- 样式：分组容器 + 压平规则 + 豁免 ----
 
 test('样式：.ai-chain 基础分组 + 引用块的竖线与无壳行', () => {
@@ -128,6 +143,20 @@ test('行内细节：箭头只在悬停时出现且跟在文字后，成功行�
         '状态字未固定在最右（非成功行的箭头会被挤到状态字之后）');
 });
 
+test('引用块：应用消息收入竖线当一步（去卡片壳，时间 / 开关不钉最右）', () => {
+    const css = read('src/styles/ai.css');
+    assert.match(css,
+        /\.ai-tool-chain-quote \.ai-chain \.ai-msg\.user\.ai-app-msg \{[\s\S]{0,140}background: none;/,
+        '应用消息在引用块里未入链去壳');
+    assert.match(css,
+        /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-card \{[\s\S]{0,200}border: 0;[\s\S]{0,60}border-radius: 0;[\s\S]{0,40}background: none;/,
+        '应用消息卡未压平成行内步骤');
+    assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-time \{ margin-left: 0; \}/,
+        '应用消息时间仍钉最右');
+    assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-toggle \{ margin-left: 0; \}/,
+        '查看指令开关仍钉最右');
+});
+
 test('引用块：流式最终回答的「正在思考…」也画进引用块（同款竖线与缩进）', () => {
     const css = read('src/styles/ai.css');
     assert.match(css,
@@ -171,7 +200,7 @@ test('引用块流式思考：只占一行，思考文本实时贴到末尾（�
         '最终回答的流式思考没画进引用块（竖线 / 缩进与 .ai-chain 不一致）');
     // 作者口径（2026-12-19）：不再 20s 恒速循环滚动，位移由思考输出驱动（实时定位到最后）
     assert.match(css,
-        /\.ai-think-ticker-track \{[\s\S]{0,160}transform: translateX\(var\(--ai-ticker-shift, 0px\)\);[\s\S]{0,60}transition: transform 140ms linear;/,
+        /\.ai-think-ticker-track \{[\s\S]{0,160}transform: translateX\(var\(--ai-ticker-shift, 0px\)\);[\s\S]{0,60}transition: transform var\(--dur-1\) linear;/,
         '跑马灯轨道未按 --ai-ticker-shift 实时位移（或缺少平滑过渡）');
     assert.equal(/@keyframes ai-think-ticker-run|animation: ai-think-ticker-run/.test(css), false,
         '跑马灯不应再保留恒速循环动画（20s 一圈与思考速度无关）');

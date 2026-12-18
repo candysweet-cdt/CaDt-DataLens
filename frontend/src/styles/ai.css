@@ -4066,6 +4066,27 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
 .ai-tool-chain-quote .ai-chain .ai-msg.assistant { padding: 0; }
 .ai-tool-chain-quote .ai-chain .ai-msg.assistant > .ai-msg-meta { display: none; }
 .ai-tool-chain-quote .ai-chain .ai-msg.assistant > .ai-bubble > .ai-md:empty { display: none; }
+/* 应用消息（后台命令结束 / 会话投递 / 定时任务等自动注入指令）也收进竖线当一步：
+   去掉卡片外壳（描边 / 底色 / 圆角），行内节奏与工具行、思考行一致，来源提示与「查看指令」
+   跟在下面做第二行；时间 / 开关不钉最右，挨着文字（与状态字同口径，作者 2026-12-19）。 */
+.ai-tool-chain-quote .ai-chain .ai-msg.user.ai-app-msg {
+    margin: 0;
+    max-width: 100%;
+    padding: 0;
+    background: none;
+}
+.ai-tool-chain-quote .ai-chain .ai-app-msg-card {
+    padding: 3px 6px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    font-size: var(--fs-12);
+    line-height: 1.55;
+}
+.ai-tool-chain-quote .ai-chain .ai-app-msg-head { min-height: 21px; }
+.ai-tool-chain-quote .ai-chain .ai-app-msg-time { margin-left: 0; }
+.ai-tool-chain-quote .ai-chain .ai-app-msg-foot { margin-top: 0; }
+.ai-tool-chain-quote .ai-chain .ai-app-msg-toggle { margin-left: 0; }
 
 /* 同一份消息树，三条到达路径：参数流 / 已落卡片 / 子代理速览。
    Rail 在箭头正下方，图标对齐动词，只有需要人介入的状态始终留在右侧。 */
@@ -4103,7 +4124,7 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     display: inline-flex;
     width: max-content;
     transform: translateX(var(--ai-ticker-shift, 0px));
-    transition: transform 140ms linear;
+    transition: transform var(--dur-1) linear;
 }
 .ai-think-ticker-seg { flex: none; }
 @media (prefers-reduced-motion: reduce) {

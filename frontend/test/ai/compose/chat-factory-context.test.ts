@@ -118,6 +118,7 @@ function makeDomain(overrides: any = {}) {
             showContextMenu: noop,
             copyText: noop,
             addMessageQuote: noop,
+            setToolChainStyle: noop,
             // 空会话作用域行的入口（本测试不触发点按，只要形状齐全）
             showWorkspacePicker: noop,
             openBranchMenu: null,

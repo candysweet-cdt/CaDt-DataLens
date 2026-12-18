@@ -460,6 +460,21 @@ test('过程项分类：无正文的助手项（思考 / 空回合）算步骤�
     assert.equal(processItemKind({role: 'assistant', content: ' \n\t ', reasoning: '想一想'}), 'step', '空白字符同理');
     assert.equal(processItemKind({role: 'assistant', content: '中间回复'}), 'prose');
     assert.equal(processItemKind({role: 'user'}), 'prose');
+    // 应用消息（后台命令结束 / 会话投递 / 定时任务等自动注入指令）也是过程里的一步：
+    // 引用块样式下收入竖线，不再把引用块切断（2026-12-19）；带截图 / 视频的一起收入。
+    assert.equal(processItemKind({role: 'user', app: {kind: 'bgjob', label: '后台命令 · bg-7'},
+        notice: true, content: '［后台命令 · bg-7］已结束'}), 'step', '应用消息应进步骤链');
+    assert.equal(processItemKind({role: 'user', app: {kind: 'browser'}, images: [{src: 'a.png'}], content: '截图'}),
+        'step', '带截图的应用消息也要收入步骤链');
+    assert.equal(processItemKind({role: 'user', app: {kind: 'app'}, videos: [{src: 'a.mp4'}], content: '录屏'}),
+        'step', '带视频的应用消息也要收入步骤链');
+    // 用户自己发起的快捷操作是用户轮次，不能收（与滑轨 isShortcutMessage 同源判定）
+    assert.equal(processItemKind({role: 'user', app: {kind: 'git', label: 'Git 快捷操作 · 提交代码'}, content: '…'}),
+        'prose', 'Git 快捷操作不能进步骤链');
+    assert.equal(processItemKind({role: 'user', app: {kind: 'outline', label: '快捷操作 · 维护文件大纲'}, content: '…'}),
+        'prose', '旧版快捷操作不能进步骤链');
+    assert.equal(processItemKind({role: 'user', app: {label: '快捷操作 · 生成更新日志'}, content: '…'}),
+        'prose', 'label 兜底的快捷操作也不能进步骤链');
     // 隐藏的机械注入（.msg-silent）不能切断竖线：留在链内当隐藏节点（2026-12-17 断裂修复）
     assert.equal(processItemKind({role: 'user', silent: true, content: '待办检查'}), 'step');
     assert.equal(processItemKind({role: 'user', systemNote: true, content: '轮次提醒'}), 'step');

@@ -119,6 +119,7 @@ function makeDomain(overrides: any = {}) {
             showContextMenu: overrides.showContextMenu === undefined ? noop : overrides.showContextMenu,
             copyText: (text, label) => calls.push('copy:' + label),
             addMessageQuote: (opts) => calls.push('quote:' + opts.scope),
+            setToolChainStyle: (style) => calls.push('toolChainStyle:' + style),
             dialogs: {openDialog: noop, closeDialog: noop, node: () => null, button: () => null},
         },
         stats: {
@@ -212,10 +213,19 @@ test('showAIMessageContextMenu：菜单项顺序固定为 复制所选 → 引�
         clientX: 1, clientY: 2,
     });
     assert.deepEqual(items.map((item) => item.label || (item.sep ? '--' : '?')),
-        ['复制所选', '引用所选到输入框', '复制这条消息', '--', '全选对话']);
+        ['复制所选', '引用所选到输入框', '复制这条消息', '--', '全选对话', '过程步骤样式']);
     // 点击「引用所选到输入框」：走 host.addMessageQuote，scope 是 selection
     items[1].action();
     assert.deepEqual(calls.filter((c) => c.startsWith('quote:')), ['quote:selection']);
+    // 「过程步骤样式」二级菜单：两项都绑 checked（默认胶囊），点击走 host.setToolChainStyle
+    const styleItem = items.find((item) => item.label === '过程步骤样式');
+    assert.ok(styleItem && Array.isArray(styleItem.submenu), '右键菜单缺「过程步骤样式」二级菜单');
+    assert.deepEqual(styleItem.submenu.map((sub) => sub.label), ['胶囊卡片', '引用块']);
+    assert.equal(styleItem.submenu[0].checked, true);
+    assert.equal(styleItem.submenu[1].checked, false);
+    styleItem.submenu[1].action();
+    styleItem.submenu[0].action();
+    assert.deepEqual(calls.filter((c) => c.startsWith('toolChainStyle:')), ['toolChainStyle:quote', 'toolChainStyle:card']);
 });
 
 test('showAIMessageContextMenu：右键文件引用芯片时出现「在文件资源管理器中打开」，点击走 ShowInFolder', async () => {
@@ -241,7 +251,7 @@ test('showAIMessageContextMenu：右键文件引用芯片时出现「在文件�
         clientX: 1, clientY: 2,
     });
     assert.deepEqual(items.map((item) => item.label || (item.sep ? '--' : '?')),
-        ['复制代码', '在文件资源管理器中打开', '复制整条回复', '--', '全选对话']);
+        ['复制代码', '在文件资源管理器中打开', '复制整条回复', '--', '全选对话', '过程步骤样式']);
     items[1].action();
     await Promise.resolve();
     assert.deepEqual(shown, ['D:\\work\\out\\frame-transparent.png']);

@@ -606,5 +606,6 @@ export function createAISettingsMenus(deps: AISettingsMenusDeps) {
         closeUsagePopover,
         showModelListPicker,
         closeModelListPicker,
+        setToolChainStyle,
     };
 }
