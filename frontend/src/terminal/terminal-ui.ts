@@ -241,6 +241,7 @@ function createGitRowElement(row: GitPanelRow): HTMLElement {
         const gcb = createCheckbox({className: 'git-group-cb', checked: row.allChecked}).control as HTMLInputElement;
         gcb.indeterminate = row.someChecked;
         const label = document.createElement('span');
+        label.className = 'git-group-label';
         label.textContent = row.title;
         head.append(chev, gcb, label);
         return head;
@@ -250,6 +251,12 @@ function createGitRowElement(row: GitPanelRow): HTMLElement {
         note.className = 'git-truncate-note';
         note.textContent = row.text;
         return note;
+    }
+    if (row.kind === 'gap') {
+        // 组头前的留白：高度由 CSS 固定，必须与 git-list-model.ts 的 GIT_GROUP_GAP_HEIGHT 一致
+        const gap = document.createElement('div');
+        gap.className = 'git-gap';
+        return gap;
     }
     const rowEl = document.createElement('div');
     rowEl.className = 'git-file-row' + (row.path === gitSelectedPath ? ' selected' : '');
@@ -281,7 +288,7 @@ function renderGitWindow(): void {
     if (!host || !gitPanelRows.length) return;
     const scrollTop = host.scrollTop || 0;
     const viewportHeight = host.clientHeight || 480;
-    const win = gitListWindow(scrollTop, viewportHeight, gitPanelRows.length);
+    const win = gitListWindow(scrollTop, viewportHeight, gitPanelRows);
     const frag = document.createDocumentFragment();
     if (win.topPad > 0) {
         const pad = document.createElement('div');

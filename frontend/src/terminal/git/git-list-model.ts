@@ -3,8 +3,12 @@
 // 大量变更 / 未跟踪文件时，逐文件建 DOM 行会把主线程卡死：这里把分组、折叠、勾选状态
 // 折成固定行高的扁平列表，由 terminal-ui 只渲染视口附近的行（事件委托 + 数据层勾选）。
 
-/** 每行固定高度（px），CSS 里 .git-group / .git-file-row / .git-truncate-note 必须一致。 */
+/** 普通行高度（px），CSS 里 .git-group / .git-file-row / .git-truncate-note 必须一致。 */
 export const GIT_ROW_HEIGHT = 22;
+/** 组头前的留白行高度（px），CSS 里 .git-gap 必须一致。
+ *  虚拟列表的行是紧贴排列的，组头不加留白就会顶在上一个文件行下面；不能用 margin 补，
+ *  那会让行盒高度与这里算出的总高对不上、滚动条长度漂移。 */
+export const GIT_GROUP_GAP_HEIGHT = 10;
 /** 视口上下各多渲染几行，滚动时不露白。 */
 export const GIT_OVERSCAN_ROWS = 8;
 
@@ -19,7 +23,9 @@ export type GitPanelGroupRow = {
     someChecked: boolean;
 };
 export type GitPanelNoticeRow = {kind: 'notice'; text: string};
-export type GitPanelRow = GitPanelGroupRow | GitPanelFileRow | GitPanelNoticeRow;
+/** 组头前的留白行（只占高度，不渲染内容）。 */
+export type GitPanelGapRow = {kind: 'gap'};
+export type GitPanelRow = GitPanelGroupRow | GitPanelFileRow | GitPanelNoticeRow | GitPanelGapRow;
 
 export type GitPanelBuildInput = {
     changes: ReadonlyArray<{path: string; state: string}>;
@@ -61,6 +67,8 @@ export function buildGitPanelRows(input: GitPanelBuildInput): GitPanelRow[] {
         let checkedCount = 0;
         for (const p of paths) if (!unchecked.has(p)) checkedCount++;
         const isCollapsed = !!collapsed[key];
+        // 组头与上一行之间留一行空白（第一组上面是工具栏，自带间距，不再加）
+        if (rows.length) rows.push({kind: 'gap'});
         rows.push({
             kind: 'group',
             key,
@@ -99,26 +107,49 @@ export function buildGitPanelRows(input: GitPanelBuildInput): GitPanelRow[] {
 
 export type GitListWindow = {start: number; end: number; topPad: number; bottomPad: number; totalHeight: number};
 
-/** 给定滚动位置与视口高度，算出需要渲染的行区间以及上下占位高度。 */
+/** 单行高度：留白行更高一点，其余行统一 GIT_ROW_HEIGHT（CSS 必须一致）。 */
+export function gitRowHeight(row: GitPanelRow): number {
+    return row.kind === 'gap' ? GIT_GROUP_GAP_HEIGHT : GIT_ROW_HEIGHT;
+}
+
+/** 给定滚动位置与视口高度，算出需要渲染的行区间以及上下占位高度。
+ *  行高不再统一（组头前有留白行），按前缀和定位，避免滚动条长度与实际内容对不上。 */
 export function gitListWindow(
     scrollTop: number,
     viewportHeight: number,
-    rowCount: number,
-    rowHeight: number = GIT_ROW_HEIGHT,
+    rows: ReadonlyArray<GitPanelRow>,
     overscan: number = GIT_OVERSCAN_ROWS,
 ): GitListWindow {
-    const totalHeight = Math.max(0, rowCount * rowHeight);
+    const rowCount = rows.length;
     if (rowCount <= 0) return {start: 0, end: 0, topPad: 0, bottomPad: 0, totalHeight: 0};
+    const offsets: number[] = new Array(rowCount + 1);
+    offsets[0] = 0;
+    for (let i = 0; i < rowCount; i++) offsets[i + 1] = offsets[i] + gitRowHeight(rows[i]);
+    const totalHeight = offsets[rowCount];
     const top = Math.max(0, Math.min(scrollTop, Math.max(0, totalHeight - 1)));
-    const firstVisible = Math.floor(top / rowHeight);
-    const visibleCount = Math.max(1, Math.ceil(Math.max(0, viewportHeight) / rowHeight));
+    // 二分找第一行「底部越过 top」的行
+    let lo = 0;
+    let hi = rowCount - 1;
+    let firstVisible = rowCount - 1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (offsets[mid + 1] > top) {
+            firstVisible = mid;
+            hi = mid - 1;
+        } else {
+            lo = mid + 1;
+        }
+    }
     const start = Math.max(0, firstVisible - overscan);
-    const end = Math.min(rowCount, firstVisible + visibleCount + overscan);
+    const bottomLimit = top + Math.max(0, viewportHeight);
+    let last = firstVisible + 1;
+    while (last < rowCount && offsets[last] < bottomLimit) last++;
+    const end = Math.min(rowCount, last + overscan);
     return {
         start,
         end,
-        topPad: start * rowHeight,
-        bottomPad: Math.max(0, rowCount - end) * rowHeight,
+        topPad: offsets[start],
+        bottomPad: totalHeight - offsets[end],
         totalHeight,
     };
 }
