@@ -276,6 +276,30 @@ test('buildCompactMessages：system 为摘要器约束，user 带焦点指令', 
     assert.ok(!buildCompactMessages(session, 's', '')[1].content.includes('用户压缩指令'));
 });
 
+test('buildCompactMessages：带未完成清单时附清单注记（摘要不丢任务），全部完成时不附', () => {
+    const session = {
+        todos: [{content: '实现', status: 'in_progress'}, {content: '验证', status: 'pending'}],
+        messages: [{role: 'user', content: 'x'}],
+    };
+    const content = buildCompactMessages(session, '摘要约束', '')[1].content;
+    assert.ok(content.includes('当前任务清单'));
+    assert.ok(content.includes('1. [in_progress] "实现"'));
+    assert.ok(content.includes('2. [pending] "验证"'));
+    assert.ok(content.includes('todo_write'));
+    // 全完成 / 无清单：不附注记
+    const done = {...session, todos: [{content: '实现', status: 'completed'}]};
+    assert.equal(buildCompactMessages(done, 's', '')[1].content.includes('当前任务清单'), false);
+    assert.equal(buildCompactMessages({messages: []}, 's', '')[1].content.includes('当前任务清单'), false);
+});
+
+test('applyCompactToSession：压缩只裁消息，session.todos 原样保留', () => {
+    const todos = [{content: '实现', status: 'in_progress'}, {content: '验证', status: 'pending'}];
+    const session = {messages: [msg('user'), msg('assistant')], todos};
+    applyCompactToSession(session, buildCompactSummary('s', 1, null, 2), 1);
+    assert.equal(session.messages.length, 1);
+    assert.deepEqual(session.todos, todos, '任务清单存在会话字段上，不随消息裁剪丢失');
+});
+
 test('compactThresholdOf：默认 0.8，夹在 0.5–0.95', () => {
     assert.equal(compactThresholdOf({}), 0.8);
     assert.equal(compactThresholdOf({autoCompactThreshold: 0.2}), 0.5);

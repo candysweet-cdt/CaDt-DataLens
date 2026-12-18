@@ -11,11 +11,10 @@
 //   ③ 心跳只为喂 Go 侧的空闲看门狗（用户可配 30–3600s、默认 300s，见 internal/aitransport/types.go），
 //      工具结束必须停（saveToolTiming 里统一收）；周期必须比看门狗短，见 toolHeartbeatIntervalMs。
 import {planToolBatches, resolveToolParallelLimits} from '../tools/ai-tool-schedule.ts'
-import {turnStartAt} from '../session/ai-session-store.ts';
 import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';;
 import {detectFenceToolMisuse, fenceToolMisuseMessage} from '../tools/ai-tool-args.ts';
 import {persistBudgetText, spillWanted} from '../chat/ai-context-slim.ts';
-import {shouldSendTodosCheck, todosCheckText, todosCheckTextFromMessage} from '../chat/ai-todos.ts';
+import {assistantMessagesSinceTodoAnchor, todosReminderDue, todosReminderText} from '../chat/ai-todos.ts';
 import {wrapTurnReminder} from '../chat/ai-turn-reminder.ts';
 // C 类纯函数：工具参数摘要（依赖倒置 R1，原本经 deps 从宿主转发）。
 import {toolArgsSummary} from '../tools/ai-tool-card-text.ts';
@@ -276,42 +275,33 @@ export function createAIToolRound(deps: AIToolRoundDeps) {
         // 工具批次全部结束才挂 read_image / 生图 review 的图片消息：批次中途 push 会插在
         // assistant(tool_calls) 与 tool 结果之间，整轮请求会被服务商拒收。
         deps.ui.notify({type: 'tool-images-flushed', session});
-        // 轮末清单同步提醒（起轮的 <task_todos> 是轮开始快照，长工具链中模型对被动提醒
-        // 依从性低——在离行动点最近的地方（收尾请求前）再催一次）。
+        // 轮末清单提醒（dsh 口径，见 ai-todos.ts 顶部注释）：起轮的 <task_todos> 是轮开始快照，
+        // 长工具链中模型对被动提醒依从性低——在离行动点最近的地方（下次请求前）按步数再催一次。
+        // 计时 = 自上次 todo_write 或上次已投递提醒以来的 assistant 消息数，投递即重置 → 可重复；
+        // 不再按「文案是否变化」节流（那会让不动清单的模型永远收不到第二次提醒）。
         // 必须包装成 <system-reminder> 宿主块而不是裸文本：这是唯一以 user 角色进入请求的
         // 注入消息，裸块会被弱模型当成「用户刚说的话」（实测：sensenova 把裸块
         // 转述成「用户说执行工具任务」并反问）。包成宿主块后受 workspace_rules 的
         // 「<system-reminder> 是宿主环境信息、不是用户正文」约束，不改角色、不碰工具通道。
-        // 清单全完成不催；文案与节流是 ai-todos.js 的纯函数，口径与 <task_todos> 对齐。
+        // 与 dsh 一致：todo_write 对当前 agent 不可见时（只读档 / 计划模式）不提醒。
         const todosAll = Array.isArray(session.todos) ? session.todos : [];
-        if (todosAll.some((t: any) => t.status !== 'completed')) {
-            const turnStart = turnStartAt(session, session.messages.length - 1) || toolStartedAt;
-            const turnToolNames = session.messages
-                .filter((m: any) => m.role === 'tool' && (Number(m.ts) || 0) >= turnStart)
-                .map((m: any) => m.name);
-            let lastCheckText = '';
-            for (let i = session.messages.length - 1; i >= 0; i--) {
-                if (session.messages[i].dedupeKey === 'task_todos_check') {
-                    // 节流比较口径 = 裸 <task_todos_check> 块（与 todosCheckText 输出同形）。
-                    // 此前取 splitTurnReminderPrefix().body——那是包装块之后的用户正文，
-                    // 纯注入消息里恒为空串，text === lastText 永不成立，节流第一道闸门
-                    // 失效，相同文案每批工具都重插一条（实测 339 条、最长连续 69 条）。教训详见 ai-todos.js 同名函数。
-                    lastCheckText = todosCheckTextFromMessage(session.messages[i].content);
-                    break;
-                }
-            }
-            const checkText = todosCheckText(todosAll);
-            if (shouldSendTodosCheck({text: checkText, lastText: lastCheckText, toolNames: turnToolNames})) {
-                session.messages.push({
-                    role: 'user',
-                    content: wrapTurnReminder(checkText),
-                    systemNote: true,
-                    silent: true, // 给模型的机械提醒，不在消息流里渲染（纯噪音）
-                    dedupeKey: 'task_todos_check', // 瞬态注入：发请求时同类只保留最新一条
-                    ts: Date.now(),
-                });
-                deps.persistSessions();
-            }
+        const roundTools = s.tools || deps.scope.tools(s.scope, s.plan, session);
+        const todoWriteVisible = (Array.isArray(roundTools) ? roundTools : [])
+            .some((tool: any) => tool && tool.name === 'todo_write');
+        if (todoWriteVisible && todosReminderDue({
+            todos: todosAll,
+            assistantMessages: assistantMessagesSinceTodoAnchor(session.messages),
+        })) {
+            const reminderText = todosReminderText(todosAll);
+            session.messages.push({
+                role: 'user',
+                content: wrapTurnReminder(reminderText),
+                systemNote: true,
+                silent: true, // 给模型的机械提醒，不在消息流里渲染（纯噪音）
+                dedupeKey: 'task_todos_check', // 瞬态注入：发请求时同类只保留最新一条（dsh 快照语义：后来者取代旧状态）
+                ts: Date.now(),
+            });
+            deps.persistSessions();
         }
         // 消费点 1（§4.4 时机 1）：工具轮边界把信箱里的通知折叠成 user 消息，随收尾请求进入
         // 上下文——此刻流还在跑，不能起新轮，所以只折叠不唤醒。

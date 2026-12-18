@@ -4,6 +4,7 @@
 
 import {aiTextOf, aiEstimateTokens, AI_DEFAULT_SYSTEM_PROMPT} from '../core/ai-constants.ts';
 import {planReferenceBlock} from '../core/ai-plan-file.ts';
+import {todosReferenceBlock} from './ai-todos.ts';
 import {formatSteerMessage} from './ai-message-queue.ts';
 import {safeToolArguments} from '../tools/ai-tool-args.ts';
 import {desktopHistoryPlan} from './desktop-history.ts';
@@ -37,6 +38,11 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
             // 摘要之后紧跟完整计划，压缩后的下一轮仍能「继续按计划执行 / 修订」。
             const planReference = planReferenceBlock(session);
             if (planReference) messages.push({role: 'system', content: planReference});
+            // compact 后任务清单回注（对齐 crush 压缩保护）：压缩会把 todo_write 参数与
+            // <task_todos>/提醒移进归档段，摘要未必写全清单；直接由 session.todos 实时重建，
+            // 压缩后的下一轮仍看得到每条任务与状态。
+            const todosReference = todosReferenceBlock(session);
+            if (todosReference) messages.push({role: 'system', content: todosReference});
         }
         const limit = endIndex == null ? session.messages.length : endIndex;
         // 瞬态注入块去重（实时压缩式剔除）：同类 dedupeKey 的注入只保留**最新一条**发

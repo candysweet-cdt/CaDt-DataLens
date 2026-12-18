@@ -14,49 +14,151 @@ export function todosDefaultCollapsed(settings: any) {
     return !(settings && settings.aiTodosDefaultExpanded === true);
 }
 
-// 轮末清单提醒（<task_todos_check>）的文案。口径必须与系统提示里的 <task_todos> 一致：
-// 报「共 N 项 + 已完成/进行中/待处理」三分计数，且不断言「清单与实际进度没对齐」。
-// 教训：旧文案只报进行中/待处理，模型拿它对自己刚写的 todo_write 清单对不上总数，
-// 每轮把思考花在「这条提示是不是过期了」上，而不是继续干活。
-export function todosCheckText(todos: any) {
+// 轮末清单提醒（<task_todos_check>）：口径取自 deepseek-harness 的 todo reminder
+// （packages/todo/tool-todo/src/reminder.ts · docs/subsystems/todo.zh.md）——
+// 计时数的是「自上次 todo_write 或上次已投递提醒以来的 assistant 消息数」，投递提醒即重置计数，
+// 所以清单长期不更新时会按间隔反复提醒。
+// 教训：旧实现用「文案与上一条完全相同就不催」节流——模型不动清单 → 计数不变 → 文案相同 →
+// 永不再催，恰好锁死最该提醒的场景。节流只能按步数，不能按文本是否变化。
+export const TODOS_REMINDER_INTERVAL = 64;
+export const TODOS_REMINDER_MAX_CHARS = 16 * 1024;
+
+// 文案与 dsh REMINDER_GUIDANCE 同义：点明清单长期未更新、要求先对账再继续、
+// 给出整表替换 / 重建 / 清空（todos: []）三条出路、并要求不要向用户提及本提示。
+const TODOS_REMINDER_GUIDANCE = '有一份未完成的任务清单在工作继续期间一直没有更新。如果清单仍然有用，请先对照实际进度校准它再继续：'
+    + '调用 `todo_write`，把 `todos` 设为完整的替换数组——已完成的工作立即移到 `completed`，当前正在做的标为 `in_progress`，'
+    + '之后的保持 `pending`；条目与当前任务不再匹配时重建整个数组；如果跟踪已经没有价值，用 `todos: []` 清空记录的清单。'
+    + '不要把这条维护提示写进给用户的回复里。';
+const TODOS_REMINDER_PREFIX = ['<task_todos_check>', TODOS_REMINDER_GUIDANCE, '', '当前任务清单：'].join('\n');
+const TODOS_REMINDER_SUFFIX = '</task_todos_check>';
+const TODOS_REMINDER_TRUNCATION_NOTICE = '[todo items outside this excerpt omitted; rebuild or clear the list instead of guessing their contents]';
+
+// 单条清单行：编号沿用原列表（不重排），状态放方括号、内容用 JSON 引号（dsh renderReminder 同形）。
+export function todoReminderLine(todo: any, index: number): string {
+    return (index + 1) + '. [' + aiTextOf(todo && todo.status) + '] ' + JSON.stringify(aiTextOf(todo && todo.content));
+}
+
+// 提醒正文：带完整清单（含已完成项），超长时围绕「最后一个已完成项 / 首个未完成项」的交界截取
+// 连续片段并显式声明其余已省略——模型不能靠猜被省掉的条目，只能重建或清空（同 dsh）。
+export function todosReminderText(todos: any, maxChars: number = TODOS_REMINDER_MAX_CHARS): string {
     const list = Array.isArray(todos) ? todos : [];
-    const doing = list.filter((todo: any) => todo.status === 'in_progress').length;
-    const pending = list.filter((todo: any) => todo.status === 'pending').length;
-    const done = list.length - doing - pending;
-    return '<task_todos_check>任务清单现状：共 ' + list.length + ' 项，' +
-        done + ' 项已完成、' + doing + ' 项进行中、' + pending + ' 项待处理。' +
-        '若有已经做完却没标 completed 的步骤，用一次 todo_write 补齐；没有就无需处理本块。</task_todos_check>';
-}
-
-// 从上一条 task_todos_check 注入消息还原节流比较口径（裸 <task_todos_check> 块），
-// 与 todosCheckText 的输出同形、可直接 === 比较。落盘 content 有两种形态都要认：
-// 宿主块包装（<system-reminder> 包裹，新）与裸块（旧数据）。提取不到（非提醒消息 /
-// 空内容）返回空串——按「从未注入过」处理，最多多催一次，无副作用。
-// 教训：此前在 ai-panel.js 取 splitTurnReminderPrefix().body 当比较文本——
-// body 是包装块之后的用户正文，纯注入消息里恒为空串，text === lastText 永不成立，
-// 节流第一道闸门（相同文案不重复催）完全失效，相同文案每批工具结束都重插一条
-// （session-mwm2sdc1n4cs5 实测 339 条、最长连续 69 条，模型每轮被迫在思考链里
-// 复述「没有已完成未标记的项 / 不需要 todo_write」）。
-export function todosCheckTextFromMessage(content: any) {
-    const m = /<task_todos_check>[\s\S]*?<\/task_todos_check>/.exec(aiTextOf(content));
-    return m ? m[0] : '';
-}
-
-// 轮末提醒的节流：清单文本与上次注入完全相同（模型没动过清单，旧那条仍在上下文里，
-// 再插一条只是重复）不催；本轮距上一次 todo_write 不足 minToolCalls 个工具结果也不催
-// ——模型一直在自己更新清单，属于正常推进。阈值放宽到 3 个批次，短轮次交给轮开始的
-// <task_todos> 就够，不必每批都催一次。
-export function shouldSendTodosCheck({text, lastText, toolNames, minToolCalls = 3}: any = {}) {
-    if (!text || text === lastText) return false;
-    const names = Array.isArray(toolNames) ? toolNames : [];
-    let sinceTodoWrite = names.length;
-    for (let i = names.length - 1; i >= 0; i--) {
-        if (names[i] === 'todo_write') {
-            sinceTodoWrite = names.length - 1 - i;
-            break;
+    const lines = list.map((todo: any, index: number) => todoReminderLine(todo, index));
+    const complete = [TODOS_REMINDER_PREFIX, ...lines, TODOS_REMINDER_SUFFIX].join('\n');
+    if (complete.length <= maxChars) return complete;
+    const minChars = [TODOS_REMINDER_PREFIX, TODOS_REMINDER_TRUNCATION_NOTICE, TODOS_REMINDER_SUFFIX].join('\n').length;
+    const cap = Math.max(maxChars, minChars);
+    const firstUnfinished = list.findIndex((todo: any) => !todo || todo.status !== 'completed');
+    const anchorIndex = firstUnfinished >= 0 ? firstUnfinished : 0;
+    const kept: string[] = [];
+    let chars = minChars;
+    const take = (line: string, prepend = false): boolean => {
+        const lineChars = ('\n' + line).length;
+        if (chars + lineChars > cap) return false;
+        if (prepend) kept.unshift(line);
+        else kept.push(line);
+        chars += lineChars;
+        return true;
+    };
+    const before = lines.slice(0, anchorIndex);
+    const [anchor, ...after] = lines.slice(anchorIndex);
+    if (anchor !== undefined && take(anchor)) {
+        const adjacent = before.at(-1);
+        if (adjacent !== undefined) {
+            if (take(adjacent, true)) before.pop();
+            else before.length = 0;
+        }
+        for (const line of after) {
+            if (!take(line)) break;
+        }
+        for (const line of before.slice().reverse()) {
+            if (!take(line, true)) break;
         }
     }
-    return sinceTodoWrite >= minToolCalls;
+    return [TODOS_REMINDER_PREFIX, ...kept, TODOS_REMINDER_TRUNCATION_NOTICE, TODOS_REMINDER_SUFFIX].join('\n');
+}
+
+// 清单里是否还有未完成项：全部 completed 或空清单 → 不提醒（dsh 的 unfinishedTodos 为 null）。
+export function hasUnfinishedTodos(todos: any): boolean {
+    return Array.isArray(todos) && todos.some((todo: any) => !todo || todo.status !== 'completed');
+}
+
+// 提醒消息识别（计时锚点）：新消息带 dedupeKey；旧会话落盘的是裸块或 <system-reminder> 包裹块，
+// 两种形态都要认——认不出会把旧提醒当普通用户消息，计数偏小、晚催一次。
+export function isTodoReminderMessage(message: any): boolean {
+    if (!message) return false;
+    if (message.dedupeKey === 'task_todos_check') return true;
+    const text = aiTextOf(message.content).trim();
+    return /^<task_todos_check>/.test(text) || /^<system-reminder>\s*<task_todos_check>/.test(text);
+}
+
+export function hasTodoWriteCall(message: any): boolean {
+    return !!(message && message.role === 'assistant' && Array.isArray(message.toolCalls)
+        && message.toolCalls.some((call: any) => call && call.name === 'todo_write'));
+}
+
+// 不是模型步骤的 assistant 消息（改动汇总卡 / 模型切换 / 瘦身留痕）：不参与步数计数。
+const NON_STEP_ASSISTANT_KINDS = new Set(['changes-summary', 'model-switch', 'slim-note']);
+
+// 自「最近一次 todo_write 调用或最近一次已投递提醒」之后经过的 assistant 消息数（dsh 的
+// assistantMessagesSinceAnchor）。锚点比旧 assistant 更新时重置是扫描本身的结果——
+// 不另存计数状态，冷恢复 / 压缩后同样成立。
+export function assistantMessagesSinceTodoAnchor(messages: any): number {
+    const list = Array.isArray(messages) ? messages : [];
+    let count = 0;
+    for (let i = list.length - 1; i >= 0; i--) {
+        const message = list[i];
+        if (!message) continue;
+        if (isTodoReminderMessage(message)) break;
+        if (message.role !== 'assistant') continue;
+        if (hasTodoWriteCall(message)) break; // 写清单的那一步不算「距上次写入 1 步」
+        if (NON_STEP_ASSISTANT_KINDS.has(message.kind)) continue;
+        if (message.status === 'error' || message.status === 'streaming') continue;
+        count++;
+    }
+    return count;
+}
+
+// 到期判定（dsh 同款）：还有未完成项 + 自锚点以来的 assistant 消息数达到间隔。
+// 间隔非法（非数 / <1）按不到期处理（fail-closed，dsh loader 同样拒绝）。
+export function todosReminderDue({todos, assistantMessages, intervalSteps = TODOS_REMINDER_INTERVAL}: any = {}): boolean {
+    if (!hasUnfinishedTodos(todos)) return false;
+    const interval = Number(intervalSteps);
+    if (!Number.isFinite(interval) || interval < 1) return false;
+    return Number(assistantMessages) >= interval;
+}
+
+// compact 后的任务清单回注块（对齐 crush 的压缩保护 + 本仓 planReferenceBlock 先例）：
+// 压缩把前段消息移进 session.archived，todo_write 调用参数、<task_todos> 与提醒都可能落进归档段。
+// session.todos 本身不随压缩变动（meta 照存，applyCompactToSession 不碰它），直接由它生成清单
+// 正文、随摘要之后作为 system 块注入——压缩后的下一轮（以及轮内溢出压缩的重试）仍能看到每条
+// 任务与状态；每次请求实时生成，模型改完清单后回注内容跟着更新，不依赖摘要写得全不全。
+// 只在有 summary 且还有未完成项时注入：未压缩时历史里看得到；全部完成时无需重复。
+export function todosReferenceBlock(session: any): string {
+    if (!session || !session.summary) return '';
+    if (!aiTextOf(session.summary.text).trim()) return '';
+    const todos = Array.isArray(session.todos) ? session.todos : [];
+    if (!hasUnfinishedTodos(todos)) return '';
+    return [
+        '<task_todos_reference>',
+        '本会话发生过上下文压缩，此前历史已归档为摘要；下面的任务清单可能已不在可见消息里（这是当前记录的最新清单）。',
+        '继续工作时对照实际进度校准它：调用 `todo_write` 提交完整的替换数组——已完成 → completed，正在做 → in_progress，后续 → pending；'
+        + '不再匹配时重建整个数组，不再需要跟踪时用 todos: [] 清空。',
+        '',
+        ...todos.map((todo: any, index: number) => todoReminderLine(todo, index)),
+        '</task_todos_reference>',
+    ].join('\n');
+}
+
+// 压缩摘要请求附带的清单注记（crush 的 buildSummaryPrompt 同款）：摘要器不只看从转录里
+// 偶然扫到的任务，而是被明确要求把当前任务清单写进摘要；转录被截断时清单也照常在场。
+export function todoSummaryNoteOf(session: any): string {
+    const todos = Array.isArray(session && session.todos) ? session.todos : [];
+    if (!hasUnfinishedTodos(todos)) return '';
+    return [
+        '【当前任务清单（来自会话状态，必须逐条写进摘要的「未完成事项与下一步」并保留每条状态）】',
+        ...todos.map((todo: any, index: number) => todoReminderLine(todo, index)),
+        '摘要中提醒续跑的助手继续用 todo_write 跟踪这些任务。',
+    ].join('\n');
 }
 
 /**

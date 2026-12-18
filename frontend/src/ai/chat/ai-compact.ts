@@ -8,6 +8,7 @@
 import {aiEstimateTokens, aiTextOf} from '../core/ai-constants.ts';
 import {addArchivedUsage} from '../session/ai-session-store.ts';
 import {isRealUserTurn} from './ai-context-slim.ts';
+import {todoSummaryNoteOf} from './ai-todos.ts';
 
 // 摘要里保留的尾部条数下限（压缩后至少留这么多条，保证「当前正在做什么」还在上下文里）
 export const COMPACT_KEEP_TAIL = 6;
@@ -145,14 +146,18 @@ export function compactTranscriptOf(session?: any, maxChars?: any) {
     return priorSummary ? priorSummary + '\n\n' + transcript : transcript;
 }
 
-// 压缩请求的消息体（system = 摘要器约束；user = 转录 + 可选焦点指令）。
+// 压缩请求的消息体（system = 摘要器约束；user = 转录 + 可选清单注记 + 可选焦点指令）。
+// 清单注记不进转录、不受转录截断影响（对齐 crush 的 buildSummaryPrompt 附带 Current Todo List）：
+// 摘要器被明确要求保留当前任务清单，转录被预算截断时清单照样在场。
 export function buildCompactMessages(session?: any, systemPrompt?: any, instruction?: any, maxTranscriptChars?: any) {
-    return compactEnvelope(systemPrompt, compactTranscriptOf(session, maxTranscriptChars), aiTextOf(instruction).slice(0, 500));
+    return compactEnvelope(systemPrompt, compactTranscriptOf(session, maxTranscriptChars), aiTextOf(instruction).slice(0, 500),
+        todoSummaryNoteOf(session));
 }
 
-function compactEnvelope(system: string, transcript: string, focus: string) {
+function compactEnvelope(system: string, transcript: string, focus: string, todoNote = '') {
     return [{role: 'system', content: system}, {role: 'user',
-        content: '请压缩以下对话记录：\n\n' + transcript + (focus ? '\n\n用户压缩指令（摘要须优先落实）：' + focus : '')}];
+        content: '请压缩以下对话记录：\n\n' + transcript + (todoNote ? '\n\n' + todoNote : '') +
+            (focus ? '\n\n用户压缩指令（摘要须优先落实）：' + focus : '')}];
 }
 
 /** 安排单次辅助摘要的输入/输出预算。旧摘要与显式焦点不丢；没有足够空间就不发。
@@ -161,7 +166,8 @@ function compactEnvelope(system: string, transcript: string, focus: string) {
 export function fitHelperCompactRequest(session: Parameters<typeof compactTranscriptOf>[0], system: string, focus: string,
     transcriptCap: number, windowSize: number, configuredMax: number) {
     const transcript = compactTranscriptOf(session, transcriptCap);
-    const messages = compactEnvelope(system, transcript, focus);
+    const todoNote = todoSummaryNoteOf(session);
+    const messages = compactEnvelope(system, transcript, focus, todoNote);
     const framing = Math.max(32, Math.ceil(windowSize * 0.03));
     const usable = windowSize - framing;
     const configured = Number.isFinite(configuredMax) && configuredMax > 0 ? Math.floor(configuredMax) : Math.min(4096, Math.floor(windowSize / 4));
@@ -174,7 +180,7 @@ export function fitHelperCompactRequest(session: Parameters<typeof compactTransc
     const marker = '…（较早内容已截断）\n\n';
     let recent = transcript.slice(prefix.length);
     if (recent.startsWith(marker)) recent = recent.slice(marker.length);
-    const fixed = compactEnvelope(system, prefix + marker, focus);
+    const fixed = compactEnvelope(system, prefix + marker, focus, todoNote);
     const remaining = usable - maxTokens - aiEstimateTokens(system) - aiEstimateTokens(fixed[1].content) - 2;
     if (remaining < 1 || !recent.trim()) return null;
     // 二分只扫已经截取的转录（至多 120K 字符），不反复展开原会话。
@@ -187,7 +193,7 @@ export function fitHelperCompactRequest(session: Parameters<typeof compactTransc
     if (!lo) return null;
     const suffix = recent.slice(-lo).replace(/^[\uDC00-\uDFFF]/, '');
     if (!suffix.trim()) return null;
-    return {messages: compactEnvelope(system, prefix + marker + suffix, focus), maxTokens};
+    return {messages: compactEnvelope(system, prefix + marker + suffix, focus, todoNote), maxTokens};
 }
 
 // 自动压缩阈值（0.5–0.95，默认 0.8）：主会话与子代理共用同一口径。

@@ -1,9 +1,22 @@
 // ai-todos 默认收起态护栏：任务清单默认折叠（设置 aiTodosDefaultExpanded 可改为默认展开），
 // 切换设置后既有会话的收起态立即跟随。渲染部分依赖 DOM，这里只测状态层。
-// 另测轮末提醒 <task_todos_check> 的文案口径与节流（todosCheckText / shouldSendTodosCheck）。
+// 另测轮末提醒 <task_todos_check>（dsh 口径：按 assistant 步数计时、投递即重置、带完整清单）：
+// todosReminderText / assistantMessagesSinceTodoAnchor / todosReminderDue / isTodoReminderMessage。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAITodos, shouldSendTodosCheck, todosCheckText, todosCheckTextFromMessage, todosDefaultCollapsed} from '../../../src/ai/chat/ai-todos.ts';
+import {
+    assistantMessagesSinceTodoAnchor,
+    createAITodos,
+    hasUnfinishedTodos,
+    isTodoReminderMessage,
+    TODOS_REMINDER_INTERVAL,
+    TODOS_REMINDER_MAX_CHARS,
+    todosDefaultCollapsed,
+    todosReferenceBlock,
+    todosReminderDue,
+    todosReminderText,
+    todoSummaryNoteOf,
+} from '../../../src/ai/chat/ai-todos.ts';
 
 function makeMod(settings) {
     return createAITodos({
@@ -67,7 +80,7 @@ test('todo_write 后只重置自动折叠计时，保留用户手动收起的偏
     assert.equal(mod.resetDoneTimer('missing'), undefined);
 });
 
-test('轮末提醒文案报全三分计数，不断言清单没对齐', () => {
+test('轮末提醒文案：带完整清单条目与 todo_write 校准指引（dsh 口径）', () => {
     const todos = [
         {content: 'a', status: 'completed'},
         {content: 'b', status: 'completed'},
@@ -75,58 +88,148 @@ test('轮末提醒文案报全三分计数，不断言清单没对齐', () => {
         {content: 'd', status: 'pending'},
         {content: 'e', status: 'pending'},
     ];
-    const text = todosCheckText(todos);
+    const text = todosReminderText(todos);
     assert.ok(text.startsWith('<task_todos_check>') && text.endsWith('</task_todos_check>'));
-    assert.ok(text.includes('共 5 项') && text.includes('2 项已完成') && text.includes('1 项进行中') && text.includes('2 项待处理'));
-    // 三分计数之和必须等于总数：漏掉已完成数会让模型对不上自己刚写的清单，转而核对提示是否过期
-    const nums = [...text.matchAll(/(\d+) 项(?:已完成|进行中|待处理)/g)].map((m) => Number(m[1]));
-    assert.equal(nums.reduce((a, b) => a + b, 0), 5);
-    assert.equal(text.includes('尚未与实际进度对齐'), false);
-    assert.ok(text.includes('没有就无需处理本块'));
-    // R2：复述叮嘱只留在轮初 <task_todos> 一处，轮末催促不再重复
-    assert.equal(text.includes('不要在思考或回复里复述'), false);
+    // 完整清单：每条都带原始编号与状态，内容用 JSON 引号（dsh renderReminder 同形）
+    assert.ok(text.includes('1. [completed] "a"'));
+    assert.ok(text.includes('3. [in_progress] "c"'));
+    assert.ok(text.includes('5. [pending] "e"'));
+    // 给出三条出路：整表替换、不匹配时重建、没价值时清空
+    assert.ok(text.includes('todo_write') && text.includes('todos: []'));
+    assert.ok(text.includes('不要把这条维护提示写进给用户的回复里'));
+    // 旧文案里教模型「无需处理」的口子不能再回来
+    assert.equal(text.includes('没有就无需处理本块'), false);
+    assert.equal(text.includes('不必核对计数'), false);
 });
 
-test('轮末提醒节流：文本未变、或模型刚更新过清单时不催', () => {
-    const text = todosCheckText([{content: 'a', status: 'in_progress'}]);
-    // 清单没动过：上次注入的同一句话仍在上下文里，重复插一条只是噪音
-    assert.equal(shouldSendTodosCheck({text, lastText: text, toolNames: ['read_file', 'search_text', 'edit_file']}), false);
-    // 本轮一直在自己 todo_write 更新清单，距上次不足 3 个工具结果
-    assert.equal(shouldSendTodosCheck({text, lastText: '', toolNames: ['read_file', 'todo_write', 'edit_file']}), false);
-    assert.equal(shouldSendTodosCheck({text, lastText: '', toolNames: []}), false);
-    // 跑过 3 个工具却没碰过清单 → 催
-    assert.equal(shouldSendTodosCheck({text, lastText: '', toolNames: ['read_file', 'search_text', 'edit_file']}), true);
-    assert.equal(shouldSendTodosCheck({text, lastText: '', toolNames: ['todo_write', 'read_file', 'search_text', 'edit_file']}), true);
-    // 阈值可配
-    assert.equal(shouldSendTodosCheck({text, lastText: '', toolNames: ['read_file', 'search_text'], minToolCalls: 2}), true);
+test('提醒文案超长时围绕首个未完成项截取并声明省略（dsh 同款）', () => {
+    const todos = Array.from({length: 20}, (_, i) => ({
+        content: 'item-' + (i + 1) + '-' + 'x'.repeat(60),
+        status: i < 8 ? 'completed' : (i === 8 ? 'in_progress' : 'pending'),
+    }));
+    const cap = 700;
+    const text = todosReminderText(todos, cap);
+    assert.ok(TODOS_REMINDER_MAX_CHARS === 16 * 1024);
+    assert.ok(text.length <= cap, '截断后不得超出字符上限：' + text.length);
+    assert.ok(text.includes('[todo items outside this excerpt omitted; rebuild or clear the list instead of guessing their contents]'));
+    // 首位未完成项是锚点，必须在；远端条目被省略
+    assert.ok(text.includes('9. [in_progress] "item-9-'), '锚点条目必须保留');
+    assert.equal(text.includes('item-20-'), false, '远端条目应被省略');
+    // 上限小于固定指引 + 省略标记时退到最小可读文本，不崩也不越界语义
+    const tiny = todosReminderText(todos, 1);
+    assert.ok(tiny.startsWith('<task_todos_check>') && tiny.endsWith('</task_todos_check>'));
+    assert.ok(tiny.includes('[todo items outside this excerpt omitted'));
 });
 
-test('节流比较口径：从落盘消息还原裸 task_todos_check 块（两种形态都要认）', () => {
-    const check = '<task_todos_check>任务清单现状：共 2 项，1 项已完成、1 项进行中、0 项待处理。</task_todos_check>';
-    // 宿主块包装（新形态）
-    assert.equal(todosCheckTextFromMessage('<system-reminder>\n' + check + '\n</system-reminder>'), check);
-    // 裸块（旧形态）
-    assert.equal(todosCheckTextFromMessage(check), check);
-    // 提取不到 → 空串（按从未注入过处理）
-    assert.equal(todosCheckTextFromMessage('<system-reminder>\n<workspace_context>已打开文件</workspace_context>\n</system-reminder>'), '');
-    assert.equal(todosCheckTextFromMessage(''), '');
-    assert.equal(todosCheckTextFromMessage(undefined), '');
+test('计时锚点：自上次 todo_write 或上次提醒以来的 assistant 消息数', () => {
+    const a = (extra: any = {}) => ({role: 'assistant', content: '继续', ...extra});
+    const user = {role: 'user', content: '做吧'};
+    // 无锚点：全部计入
+    assert.equal(assistantMessagesSinceTodoAnchor([user, a(), a(), a()]), 3);
+    // 最近一次 todo_write 之后的才计入（含 todo_write 的那一步本身不计）
+    const wrote = a({toolCalls: [{id: 'c1', name: 'todo_write', arguments: '{}'}]});
+    assert.equal(assistantMessagesSinceTodoAnchor([a(), wrote, a(), a()]), 2);
+    // 提醒投递之后重置：提醒比之前的 assistant 更新
+    const reminder = {
+        role: 'user', systemNote: true, silent: true, dedupeKey: 'task_todos_check',
+        content: '<system-reminder>\n<task_todos_check>旧提醒</task_todos_check>\n</system-reminder>',
+    };
+    assert.equal(assistantMessagesSinceTodoAnchor([a(), reminder, a()]), 1);
+    // 旧会话落盘的旧提醒形态（没有 dedupeKey，裸块 / 包裹块）也要认作锚点
+    assert.equal(isTodoReminderMessage({role: 'user', content: '<task_todos_check>旧块</task_todos_check>'}), true);
+    assert.equal(isTodoReminderMessage({role: 'user', content: '  <system-reminder>\n<task_todos_check>x</task_todos_check>\n</system-reminder>'}), true);
+    assert.equal(isTodoReminderMessage({role: 'user', content: '<system-reminder>\n<workspace_context>x</workspace_context>\n</system-reminder>'}), false);
+    assert.equal(assistantMessagesSinceTodoAnchor([a(), {role: 'user', content: '<task_todos_check>旧块</task_todos_check>'}, a()]), 1);
+    // 工具结果 / 系统注记不是 assistant 消息，不计数
+    assert.equal(assistantMessagesSinceTodoAnchor([a(), {role: 'tool', name: 'read_file', content: 'ok'}, a()]), 2);
+    // 非模型步骤的 assistant（改动汇总卡 / 失败 / 流式占位）不计
+    assert.equal(assistantMessagesSinceTodoAnchor([
+        a({kind: 'changes-summary'}), a({status: 'error'}), a({status: 'streaming'}), a(),
+    ]), 1);
 });
 
-test('回归（2026-11-19 session-mwm2sdc1n4cs5）：相同清单连续两轮只催一次', () => {
-    // 复现真实链路：checkText 经 wrapTurnReminder 落盘（带宿主块包装），下一批工具结束
-    // 时清单没动 → 不得再插。旧实现取包装后的 .body（恒空串）导致该闸门永远放行，
-    // 相同文案落盘 339 条、模型每轮在思考链里复述计数。
+test('到期条件：有未完成项 + 达到间隔（间隔可配，非法值 fail-closed）', () => {
+    const unfinished = [{content: 'a', status: 'in_progress'}, {content: 'b', status: 'pending'}];
+    assert.equal(hasUnfinishedTodos([]), false);
+    assert.equal(hasUnfinishedTodos([{content: 'a', status: 'completed'}]), false);
+    assert.equal(hasUnfinishedTodos(unfinished), true);
+    // 空清单 / 全部完成不催（等下一次写入未完成清单再计时，dsh unfinishedTodos=null）
+    assert.equal(todosReminderDue({todos: [], assistantMessages: 1000}), false);
+    assert.equal(todosReminderDue({todos: [{content: 'a', status: 'completed'}], assistantMessages: 1000}), false);
+    // 差一步不催、满间隔催
+    assert.equal(todosReminderDue({todos: unfinished, assistantMessages: TODOS_REMINDER_INTERVAL - 1}), false);
+    assert.equal(todosReminderDue({todos: unfinished, assistantMessages: TODOS_REMINDER_INTERVAL}), true);
+    // 间隔可配
+    assert.equal(todosReminderDue({todos: unfinished, assistantMessages: 10, intervalSteps: 10}), true);
+    assert.equal(todosReminderDue({todos: unfinished, assistantMessages: 9, intervalSteps: 10}), false);
+    // 非数 / <1 不提醒
+    assert.equal(todosReminderDue({todos: unfinished, assistantMessages: 10, intervalSteps: 0}), false);
+    assert.equal(todosReminderDue({todos: unfinished, assistantMessages: 10, intervalSteps: 'x'}), false);
+});
+
+test('compact 后清单回注：只有压缩过且还有未完成项才注入，实时取自 session.todos', () => {
+    const todos = [
+        {content: '调研', status: 'completed'},
+        {content: '实现', status: 'in_progress'},
+        {content: '验证', status: 'pending'},
+    ];
+    const summary = {text: '摘要正文'};
+    // 未压缩（无 summary）：历史里看得到清单，不需要回注
+    assert.equal(todosReferenceBlock({todos}), '');
+    // 摘要为空：按未压缩处理
+    assert.equal(todosReferenceBlock({todos, summary: {text: '  '}}), '');
+    // 全部完成 / 空清单：不重复提醒
+    assert.equal(todosReferenceBlock({todos: [{content: 'a', status: 'completed'}], summary}), '');
+    assert.equal(todosReferenceBlock({todos: [], summary}), '');
+    assert.equal(todosReferenceBlock(null), '');
+    const block = todosReferenceBlock({todos, summary});
+    assert.ok(block.startsWith('<task_todos_reference>') && block.endsWith('</task_todos_reference>'));
+    assert.ok(block.includes('2. [in_progress] "实现"') && block.includes('3. [pending] "验证"'));
+    assert.ok(block.includes('todo_write'));
+    // 实时反映最新清单：模型改完状态后回注内容跟着变
+    const updated = todos.map((t) => t.status === 'in_progress' ? {...t, status: 'completed'} : t);
+    assert.ok(todosReferenceBlock({todos: updated, summary}).includes('2. [completed] "实现"'));
+});
+
+test('压缩摘要注记：带未完成清单，摘要器被明确要求逐条保留', () => {
+    assert.equal(todoSummaryNoteOf({todos: []}), '');
+    assert.equal(todoSummaryNoteOf({todos: [{content: 'a', status: 'completed'}]}), '');
+    const note = todoSummaryNoteOf({todos: [
+        {content: '实现', status: 'in_progress'},
+        {content: '验证', status: 'pending'},
+    ]});
+    assert.ok(note.includes('1. [in_progress] "实现"') && note.includes('2. [pending] "验证"'));
+    assert.ok(note.includes('todo_write'));
+    assert.ok(note.includes('写进摘要'));
+});
+
+test('回归：清单没变动时，满一个间隔后仍会重复提醒（不再按文案相同永久沉默）', () => {
+    // 旧实现 text === lastText 一票否决：模型不动清单 → 计数不变 → 文案相同 → 永不再催。
+    // dsh 口径：按 assistant 消息数计时，投递提醒即重置计数 → 同文案也能反复到期。
     const todos = [
         {content: 'a', status: 'completed'},
         {content: 'b', status: 'in_progress'},
         {content: 'c', status: 'pending'},
     ];
-    const checkText = todosCheckText(todos);
-    const stored = '<system-reminder>\n' + checkText + '\n</system-reminder>';
-    const tools = ['read_file', 'search_text', 'edit_file'];
-    assert.equal(shouldSendTodosCheck({text: checkText, lastText: todosCheckTextFromMessage(stored), toolNames: tools}), false);
-    // 清单真的变了（todo_write 落地后计数不同）→ 正常催
-    const todos2 = todos.map((t) => ({content: t.content, status: t.status === 'pending' ? 'completed' : t.status}));
-    assert.equal(shouldSendTodosCheck({text: todosCheckText(todos2), lastText: todosCheckTextFromMessage(stored), toolNames: tools}), true);
+    const step = {role: 'assistant', content: '继续干活'};
+    const reminder = {
+        role: 'user', systemNote: true, silent: true, dedupeKey: 'task_todos_check',
+        content: '<system-reminder>\n' + todosReminderText(todos) + '\n</system-reminder>',
+    };
+    const full = (n: number) => Array.from({length: n}, () => step);
+
+    const first = full(TODOS_REMINDER_INTERVAL);
+    assert.equal(assistantMessagesSinceTodoAnchor(first), TODOS_REMINDER_INTERVAL);
+    assert.equal(todosReminderDue({todos, assistantMessages: assistantMessagesSinceTodoAnchor(first)}), true);
+
+    // 投递同文案提醒后计数归零，再满一个间隔又能催
+    const afterDelivery = [...first, reminder, ...full(TODOS_REMINDER_INTERVAL - 1)];
+    assert.equal(assistantMessagesSinceTodoAnchor(afterDelivery), TODOS_REMINDER_INTERVAL - 1);
+    assert.equal(todosReminderDue({todos, assistantMessages: assistantMessagesSinceTodoAnchor(afterDelivery)}), false);
+    assert.equal(todosReminderDue({todos, assistantMessages: assistantMessagesSinceTodoAnchor([...afterDelivery, step])}), true,
+        '相同清单 / 相同文案的第二次提醒照样到期');
+
+    // 模型真正调了 todo_write → 从写入那一步重新计时
+    const wrote = {role: 'assistant', content: '', toolCalls: [{id: 'c1', name: 'todo_write', arguments: '{}'}]};
+    assert.equal(assistantMessagesSinceTodoAnchor([...afterDelivery, wrote, step]), 1);
 });
