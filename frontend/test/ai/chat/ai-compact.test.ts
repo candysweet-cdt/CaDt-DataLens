@@ -53,7 +53,7 @@ test('computeCompactCutoff：瞬态注入不是 user 轮边界（R5）', () => {
     ];
     assert.equal(computeCompactCutoff(messages, 2), 0, '落在 notice 上要继续回退到真正的用户发言');
     assert.equal(computeCompactCutoff(messages, 4), 0, '落在 steer 上也不切');
-    assert.equal(computeCompactCutoffByBudget(messages, 2, () => 1), 0, '预算版同口径');
+    assert.equal(computeCompactCutoffByBudget(messages, 2, () => 1), 7, '超预算长轮回退到非注入、非孤立工具消息的安全点');
 });
 
 test('computeCompactCutoff：全是 assistant 时退到 0（宁可全压也不切碎）', () => {

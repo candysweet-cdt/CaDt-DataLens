@@ -3709,6 +3709,8 @@ export function createAIPanel(options: AIPanelOptions) {
                 if (el.hint && viewing && viewing.id === compacting.sessionId) {
                     el.hint.textContent = '正在压缩上下文… 已生成 ' + next.length + ' 字符';
                 }
+            } else if (name === 'ai-toolcall') {
+                compacting.sawTool=true;
             } else if (name === 'ai-done') {
                 finishCompact(payload);
             } else if (name === 'ai-error') {

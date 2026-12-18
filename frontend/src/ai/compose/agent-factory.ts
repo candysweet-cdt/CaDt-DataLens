@@ -60,6 +60,7 @@ export type AgentPorts = {
         isOpen: () => boolean;
         streamOf: (id: string) => any;
         compactOf: (id: string) => any;
+        useDisk?:()=>boolean;
         /** 未读标记写口（真源 ai-session-list 的 setSessionUnread(session, kind)）。 */
         setSessionUnread: (session: SessionLike, kind: string) => void;
         /** 会话间投递的选址列表（按工作区过滤）。 */
@@ -226,11 +227,17 @@ export function createAgentDomain(ports: AgentPorts): AgentDomain {
     };
     const notices = createAIAgentNotices(noticesDeps);
 
+    // This is a local, revocable persistence capability, not a new Wails binding. Disk policy
+    // belongs at the I/O boundary: volatile sessions never receive the checkpoint writer.
+    const subBackend=Object.create(ports.backend || null,{
+        writeScopedCompactArchive:{get:()=>session.useDisk?.() && ports.backend?.AIArtifactWrite
+            ? (sid:string,key:string,body:string)=>ports.backend.AIArtifactWrite(sid,key,body) : undefined},
+    });
     const subagentsDeps: AISubagentsDeps = {
         ui: ports.ui,
         el: ports.el,
         panel: ports.panel,
-        backend: ports.backend,
+        backend: subBackend,
         inboxWaiters: inbox.inboxWaiters,
         flash: ports.flash,
         notifyFailure: tree.notifyFailure,

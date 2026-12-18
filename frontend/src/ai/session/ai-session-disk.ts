@@ -647,6 +647,7 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
                 // 清空的语义是「抹掉全部消息」：归档 sidecar 若保留，重启后归档卡会凭
                 // 侧车探测复活。用户显式发起的销毁，与 Remove 同级（旧后端尽力而为）；
                 // 侧车计数只在删除成功后才归零（失败保留旧值，避免 UI 短暂矛盾）。
+                if (backend.AIArtifactClear) await backend.AIArtifactClear(session.id);
                 if (backend.AISessionArchiveClear) {
                     try {
                         await backend.AISessionArchiveClear(session.id);

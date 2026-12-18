@@ -5,6 +5,8 @@
 //   - 子代理：只做内存裁剪，转录（subAgentTranscripts）是展示层、独立于 messages，
 //     所以详情视图全程可看（展示与上下文分离）。
 // 压缩请求的组装（system prompt + 转录）也在本模块，避免两处各写一份提示词。
+import {planCompactCutoff, planCompactTranscript} from './ai-compact-plan.ts';
+export {planCompactCutoff,planCompactTranscript,compactTranscriptCap,compactSummaryBudgetTokens} from './ai-compact-plan.ts';
 import {aiEstimateTokens, aiTextOf} from '../core/ai-constants.ts';
 import {addArchivedUsage} from '../session/ai-session-store.ts';
 import {isRealUserTurn} from './ai-context-slim.ts';
@@ -44,22 +46,7 @@ export function computeCompactCutoff(messages?: any, keepTail?: any) {
 // token 预算版 cutoff：从尾部按 estimate(message) 累加到预算为止，再回退到 user 轮边界。
 // budgetTokens <= 0 或没给 estimate 时退回按条数（旧口径），保证调用方永远拿得到切点。
 export function computeCompactCutoffByBudget(messages?: any, budgetTokens?: any, estimate?: any, keepTail?: any) {
-    const list = Array.isArray(messages) ? messages : [];
-    const budget = Number(budgetTokens) || 0;
-    if (!(budget > 0) || typeof estimate !== 'function') {
-        return computeCompactCutoff(list, keepTail);
-    }
-    let used = 0;
-    let cut = 0;
-    for (let i = list.length - 1; i >= 0; i--) {
-        used += Math.max(0, Number(estimate(list[i])) || 0);
-        if (used >= budget) {
-            cut = i;
-            break;
-        }
-    }
-    while (cut > 0 && list[cut] && !isRealUserTurn(list[cut])) cut--;
-    return cut;
+    return planCompactCutoff(Array.isArray(messages) ? messages : [], Number(budgetTokens)||0, estimate, keepTail).cutoff;
 }
 
 // summary 形状：磁盘 meta 与 buildApiMessages 的 `<conversation_summary>` 注入都认这个形状。
@@ -111,7 +98,8 @@ export function applyCompactToSession(session?: any, summary?: any, cutoff?: any
 // 压缩转录：喂给摘要模型的对话记录（工具结果也带上，否则摘要会丢掉关键事实）。
 // maxChars 是转录上限：默认 TRANSCRIPT_MAX；上下文已超模型窗口时由调用方按窗口比例
 // 传一个更小的值——**摘要请求本身也必须能发出去**，否则压缩这条路就死在自己身上了。
-export function compactTranscriptOf(session?: any, maxChars?: any) {
+export function compactTranscriptOf(session?: any, maxChars?: any, endIndex?: number) {
+    if (endIndex != null) return planCompactTranscript(session || {}, maxChars || TRANSCRIPT_MAX, endIndex).text;
     const source = session || {};
     const cap = Math.max(2000, Number(maxChars) || TRANSCRIPT_MAX);
     // 旧摘要单独留在头部：它是对更早历史的滚动累积。原来把旧摘要拼进 transcript 一起按
@@ -149,9 +137,10 @@ export function compactTranscriptOf(session?: any, maxChars?: any) {
 // 压缩请求的消息体（system = 摘要器约束；user = 转录 + 可选清单注记 + 可选焦点指令）。
 // 清单注记不进转录、不受转录截断影响（对齐 crush 的 buildSummaryPrompt 附带 Current Todo List）：
 // 摘要器被明确要求保留当前任务清单，转录被预算截断时清单照样在场。
-export function buildCompactMessages(session?: any, systemPrompt?: any, instruction?: any, maxTranscriptChars?: any) {
-    return compactEnvelope(systemPrompt, compactTranscriptOf(session, maxTranscriptChars), aiTextOf(instruction).slice(0, 500),
+export function buildCompactMessages(session?: any, systemPrompt?: any, instruction?: any, maxTranscriptChars?: any, endIndex?: number, summaryBudgetTokens=1000) {
+    const messages=compactEnvelope(systemPrompt, compactTranscriptOf(session, maxTranscriptChars, endIndex), aiTextOf(instruction).slice(0, 500),
         todoSummaryNoteOf(session));
+    messages[1].content+="\n\n本次摘要上限约 "+Math.max(1,Math.floor(summaryBudgetTokens)||1000)+" tokens。";return messages;
 }
 
 function compactEnvelope(system: string, transcript: string, focus: string, todoNote = '') {

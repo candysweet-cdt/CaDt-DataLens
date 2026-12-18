@@ -8,6 +8,7 @@ import {todosReferenceBlock} from './ai-todos.ts';
 import {formatSteerMessage} from './ai-message-queue.ts';
 import {safeToolArguments} from '../tools/ai-tool-args.ts';
 import {desktopHistoryPlan} from './desktop-history.ts';
+import {summaryBlock} from './ai-compact-checkpoint.ts';
 import {isAnchorUsage} from './ai-compact.ts';
 import {
     slimToolResult, recentTurnStart, underContextPressure, recentToolIndexes,
@@ -32,7 +33,7 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
         if (session.summary && aiTextOf(session.summary.text).trim()) {
             messages.push({
                 role: 'system',
-                content: '<conversation_summary>\n' + aiTextOf(session.summary.text).trim() + '\n</conversation_summary>',
+                content: summaryBlock(session.summary, deps.contextWindowOf(session)),
             });
             // compact 后计划回注（对齐 ZCode plan_file_reference）：归档会丢计划正文，
             // 摘要之后紧跟完整计划，压缩后的下一轮仍能「继续按计划执行 / 修订」。

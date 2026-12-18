@@ -13,13 +13,11 @@
 //      compactPreparationSessionId() / compactStartingOf()。
 //   ③ deps 全部按箭头透传接线：宿主不少依赖（flushMessageQueue / flushAgentNotices /
 //      updateComposerTakeover）在原文件 16k 行之后才初始化，构造期做值快照会撞 TDZ。
-import {
-    buildCompactMessages, buildCompactSummary, fitHelperCompactRequest, compactRetainBudget, compactThresholdOf,
-    computeCompactCutoffByBudget, applyCompactToSession, COMPACT_KEEP_TAIL,
-} from '../chat/ai-compact.ts';
+import {compactRetainBudget, compactThresholdOf, applyCompactToSession} from '../chat/ai-compact.ts';
+import {prepareCheckpoint,saveCheckpointArchive,invalidSummary,finishCheckpoint,releasesContext} from '../chat/ai-compact-checkpoint.ts';
+import {takeCompactLoopWarnSlot} from '../core/ai-throttle.ts';
 import {compactRun as compactSlot, setCompactRun} from './ai-compact-run.ts';
 import {AI_COMPACT_SYSTEM_PROMPT, aiTextOf} from '../core/ai-constants.ts';
-import {estimateMessageTokens} from '../chat/ai-token-estimate.ts';
 import {outputReserveOf, resolveSessionModelRef, sessionContextWindow} from './ai-session-model-ref.ts';
 import {isSameCompactTurn} from './ai-compact-retry.ts';
 
@@ -264,17 +262,6 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
         // 超窗兜底（对齐 codex 的 token-budget 思路）：摘要请求本身发不出去，压缩这条路就死在
         // 自己身上。所以不再一律拒绝——把喂给摘要器的转录按窗口比例截断，保证它一定发得出去。
         // 截断只影响「摘要能看到多少」，归档原文与保留下来的消息都不动，用户可在归档里翻全文。
-        let transcriptCap = 0; // 0 = 用模块默认上限（120 K 字符）
-        if (summaryWindow > 0 && triggerEstimate >= summaryWindow) {
-            // 1 token ≈ 3.2 字符，取窗口的 40% 作为转录预算（余量留给摘要输出与系统提示）。
-            // 只有真的会截断（预算低于默认上限）才提示；auto 压缩不是错误，用普通提示级。
-            transcriptCap = Math.max(8000, Math.floor(summaryWindow * 0.4 * 3.2));
-            if (transcriptCap < 120000 && !(options && options.force)) {
-                notify(auto
-                    ? '上下文已超过模型上限：本次自动压缩只喂入最近的部分转录，摘要会略粗。'
-                    : '上下文已超过模型上限：本次压缩只喂入最近的部分转录，摘要会略粗。');
-            }
-        }
         if (startingSessionId) {
             if (!auto) notify('正在准备压缩…', true);
             return false;
@@ -300,13 +287,23 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
                 abortPreparation();
                 return;
             }
+            const cfg = deps.requestCfg.forProfile(summaryAccount, summaryEntry);
+            const retainBudget = compactRetainBudget(triggerWindow, outputReserveOf(session, deps.getConfig()));
+            const result = prepareCheckpoint(session, retainBudget, summaryWindow, Number(summaryEntry?.outputWindow),
+                AI_COMPACT_SYSTEM_PROMPT, instruction, Number(cfg.maxTokens));
+            if (!result.ready) {
+                abortPreparation();
+                if (!auto || takeCompactLoopWarnSlot(Date.now())) notify(result.error);
+                return;
+            }
+            const planned = result.ready;
             // 租约所有权转交 oneShot；后续失败由 settleCompact 统一释放。
             preparationLeaseHeld = false;
             compactPreparationAborts().delete(session.id);
             startingSessionId = '';
             setCompactRun({
                 id, kind: 'compact', sessionId: session.id, buffer: '', startedAt: Date.now(), auto,
-                leaseHeld: true,
+                leaseHeld: true, planned, retainBudget, retried:false, accepted:options?.onAccepted,
                 // 溢出恢复：压缩成功后只重发原来溢出的那一轮，不能重发期间新增的用户消息。
                 retryAfter: options && options.retryAfter
                     ? (typeof options.retryAfter === 'object' ? {...options.retryAfter} : {})
@@ -327,27 +324,30 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
             notify(auto ? '上下文接近上限，正在自动压缩…' : '正在压缩上下文…');
             deps.ui.notify({type: 'streaming-ui', on: true});
             deps.ui.notify({type: 'send-state-dirty'});
-            const cfg = deps.requestCfg.forProfile(summaryAccount, summaryEntry);
-            const budgeted = useHelper && summaryWindow > 0;
-            const fitted = budgeted ? fitHelperCompactRequest(session, AI_COMPACT_SYSTEM_PROMPT, instruction,
-                transcriptCap, summaryWindow, Number(cfg.maxTokens)) : null;
-            if (budgeted && !fitted) throw new Error('辅助模型窗口不足以容纳旧摘要、焦点和近期对话；请选更大窗口的辅助模型或跟随会话模型。原记录未变更。');
-            const messages = fitted?.messages ?? buildCompactMessages(session, AI_COMPACT_SYSTEM_PROMPT, instruction, transcriptCap);
-            const requestConfig = fitted ? {...cfg, maxTokens: fitted.maxTokens} : cfg;
-            Promise.resolve(deps.backend.AISendChat(id, requestConfig, messages, [], deps.getConfig().retryMax)).catch((e) => {
-                if (!compactRun() || compactRun().id !== id) return;
-                const message = ((e as any) && (e as any).message) || String(e);
-                const failed = compactRun();
-                const wasAuto = failed.auto;
-                settleCompact(failed);
-                if (wasAuto) {
-                    try {
-                        deps.notices.flash('自动压缩失败：' + message, true);
-                    } catch (err) {}
-                } else {
-                    deps.notices.note('压缩失败：' + message, true);
+            const job = compactRun();
+            const requestConfig = {...cfg,maxTokens:planned.maxTokens};
+            if (planned.transcript.truncated) notify('归档段较长：摘要输入已截断，当前用户原话优先保留。');
+            const send = (reason='') => {
+                const attemptId=job.id;
+                const messages=reason ? [...planned.messages.slice(0,1),{...planned.messages[1],
+                    content:planned.messages[1].content+'\n请重新完整生成摘要：'+reason}] : planned.messages;
+                const failure=(e:unknown)=>{
+                    if(compactRun()!==job || job.id!==attemptId)return;
+                    settleCompact(job);notify((auto?'自动压缩失败：':'压缩失败：')+(e instanceof Error?e.message:String(e)),true);
+                };
+                try {Promise.resolve(deps.backend.AISendChat(attemptId,requestConfig,messages,[],deps.getConfig().retryMax)).catch(failure);}
+                catch(e){failure(e);}
+            };
+            job.resend=send;
+            const launch=()=>{
+                if(compactRun()!==job) return;
+                if(deps.sessions.byId(session.id)!==session || session.archivedAt || !planned.valid(session)){
+                    settleCompact(job);notify('待归档的历史已经改变，本次压缩已取消。');return;
                 }
-            });
+                if(auto)options?.onDispatched?.();
+                send();
+            };
+            launch();
             } catch (e) {
                 // 起压缩前半段抛错：oneShot 已挂上但请求没发出去，统一释放租约并恢复信箱。
                 const failed = compactRun();
@@ -452,8 +452,29 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
 
     function finishCompact(payload?: any): void {
         const current = compactRun();
-        if (!current || current.kind !== 'compact') return;
+        if (!current || current.kind !== 'compact' || (payload?.id && payload.id!==current.id)) return;
         const session = deps.sessions.byId(current.sessionId);
+        if(!session || session.archivedAt || !current.planned?.valid(session)) {
+            settleCompact(current);deps.notices.flash('待归档的历史已经改变，已丢弃过期摘要；原记录未变更。',true);return;
+        }
+        const raw=String(current.buffer||'').trim();
+        const invalid=invalidSummary(raw,{...payload,sawTool:current.sawTool},current.planned);
+        if ((raw || payload?.id) && invalid && !current.retried) {
+            current.retried=true;current.sawTool=false;current.buffer='';current.id += '-retry';
+            current.resend(invalid);return;
+        }
+        const hard=invalid && (!['缺「未完成与下一步」小节','摘要五个必需小节不完整','大段归档的摘要过短'].includes(invalid));
+        if(raw && !hard && deps.store.ready() && deps.backend.AIArtifactWrite && !current.archiveChecked) {
+            if(current.saving)return;current.saving=true;
+            void saveCheckpointArchive(current.planned,(sid,key,body)=>deps.backend.AIArtifactWrite(sid,key,body)).finally(()=>{
+                if(compactRun()!==current)return;
+                current.saving=false;current.archiveChecked=true;finishCompact(payload);
+            });return;
+        }
+        const canDegrade=!!(current.planned.archiveKey && !current.planned.archiveTruncated);
+        if(raw && invalid && (hard || !canDegrade)) {
+            settleCompact(current);deps.notices.flash('摘要校验失败：'+invalid+'。原摘要与原文未变更。',true);return;
+        }
         clearCompactRuntime(current);
         try {
             if (!session) return;
@@ -464,14 +485,13 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
                 else deps.notices.desktop({kind: 'error', title: '自动压缩失败', body: (session.title || '会话') + ' · 模型没有返回摘要', sessionId: session.id});
                 return;
             }
-            // cutoff / summary 形状 / 裁剪内核在 ai-compact.js（子代理压缩共用同一份）。
-            const retainBudget = compactRetainBudget(sessionContextWindow(session, deps.getConfig()), outputReserveOf(session, deps.getConfig()));
-            const cutoff = computeCompactCutoffByBudget(
-                session.messages, retainBudget, estimateMessageTokens, COMPACT_KEEP_TAIL);
-            const archived = session.messages.slice(0, cutoff);
-            const summary = buildCompactSummary(text, cutoff, current.trigger, archived.length + session.messages.length);
+            const planned=current.planned,cutoff=planned.plan.cutoff,retainBudget=current.retainBudget;
+            const archived=session.messages.slice(0,cutoff);
+            const summary=finishCheckpoint(planned,text,current.trigger,!!invalid);
+            if(!releasesContext(planned,summary,sessionContextWindow(session,deps.getConfig()))){deps.notices.flash('压缩无法减少实际注入量，原记录未变更。',true);return;}
             if (deps.store.ready()) deps.store.archive(session, cutoff, summary);
             applyCompactToSession(session, summary, cutoff);
+            if (current.auto && typeof current.accepted==='function' && current.trigger.windowSize>0 && Number(deps.requestCfg.currentTokens(session)?.tokens)>=current.trigger.windowSize*current.trigger.threshold) current.accepted();
             deps.persist.archived(session, archived);
             deps.persist.sessions();
             deps.persist.logSave(session);
@@ -480,14 +500,19 @@ export function createAICompactFlow(deps: AICompactFlowDeps) {
             if (viewed) {
                 deps.ui.notify({type: 'context-count-dirty'});
                 deps.ui.notify({type: 'composer-takeover-dirty'});
-                deps.notices.note('已压缩上下文：摘要 ' + text.length + ' 字符，保留最近 ' + session.messages.length +
-                    ' 条（预留预算约 ' + retainBudget + ' tokens），归档 ' + archived.length + ' 条。');
+                const used=Number(deps.requestCfg.currentTokens(session)?.tokens)||0;
+                const over=current.trigger.windowSize>0 && used>=current.trigger.windowSize*current.trigger.threshold;
+                deps.notices.note((over?'已归档但压缩未达标：':'已压缩上下文：')+'归档 '+archived.length+' 条，保留 '+session.messages.length+
+                    ' 条（摘要上限 '+planned.maxTokens+' tokens；消息约 '+planned.plan.retainedTokens+' tokens，预算 '+retainBudget+'）；压后估算 '+used+' tokens。'+
+                    (invalid?' 摘要已降级，前一份摘要及归档原文保留。':'')+
+                    (!planned.archiveKey?' 独立归档副本不可用，可查本会话原始历史。':''));
+
             }
             if (current.retryAfter) {
                 // 只重发原来溢出的那一轮；压缩期间用户又发了消息时，最新消息不能被顺带重发。
                 deps.lease.releaseFree(session.id, () => {
                     if (session.archivedAt || deps.sessions.byId(session.id) !== session) return;
-                    if (!isSameCompactTurn(session, current.retryAfter)) return;
+                    if (!isSameCompactTurn(session, current.retryAfter)) {deps.notices.flash('原用户轮已变化或归档，不会自动重发；可以继续对话。');return;}
                     deps.regenerateLast(session);
                 }, 8);
             }

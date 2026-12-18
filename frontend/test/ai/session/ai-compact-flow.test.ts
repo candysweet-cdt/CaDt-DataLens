@@ -16,7 +16,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 function makeSession(id = 's1', count = 8) {
     return {
         id, title: '会话 ' + id,
-        messages: Array.from({length: count}, (_, i) => ({role: i % 2 ? 'assistant' : 'user', content: 'm' + i})),
+        messages: Array.from({length: count}, (_, i) => ({role: i % 2 ? 'assistant' : 'user', content: i%2 ? '工作记录'.repeat(5500) : 'm'+i})),
     };
 }
 
@@ -208,7 +208,7 @@ test('收尾：正常摘要 → 归档 + 裁剪 + 落盘 + 释放租约', async 
     flow.startCompact();
     await tick();
 
-    compactRun().buffer = '这是摘要';
+    compactRun().buffer = '目标与硬约束\n无。\n已决与否决\n无。\n已完成事实与证据\n已记录。\n未完成与下一步\n等复核。\n工作流状态\n待办。';
     flow.finishCompact({});
 
     assert.equal(calls.archives.length, 1, '磁盘归档只走一次');
@@ -306,7 +306,7 @@ test('实际压缩成功后等租约：只重发原轮；同 id 替换、编辑�
         deps.lease.releaseFree = (_id, fn) => { resume = fn; };
         assert.equal(flow.startCompact({session, auto: true, force: true, retryAfter: compactRetryAnchor(session)}), true);
         await tick();
-        compactRun().buffer = '本轮摘要';
+        compactRun().buffer = '目标与硬约束\n无。\n已决与否决\n无。\n已完成事实与证据\n已记录。\n未完成与下一步\n等复核。\n工作流状态\n待办。';
         flow.finishCompact({});
         assert.deepEqual(calls.released, ['s1']);
         assert.equal(calls.regenerated, undefined);
@@ -323,7 +323,7 @@ test('实际压缩成功后等租约：只重发原轮；同 id 替换、编辑�
 test('2K 辅助模型压缩长中文：按实际请求估算留出输出，不动会话原文', async () => {
     resetModuleState();
     const session = makeSession('small', 12);
-    for (const m of session.messages) m.content = '春风'.repeat(1400);
+    session.messages[0].content = '应纳入归档的事实';
     session.messages.at(-1)!.content += '最后的事实';
     const before = JSON.stringify(session.messages);
     const h = makeFlow(session);
@@ -336,7 +336,8 @@ test('2K 辅助模型压缩长中文：按实际请求估算留出输出，不�
     h.flow.finishCompact({});
     const {estimateApiMessagesTokens} = await import('../../../src/ai/chat/ai-token-estimate.ts');
     assert.ok(estimateApiMessagesTokens(sent.messages) + sent.cfg.maxTokens <= 2048);
-    assert.match(sent.messages[1].content, /最后的事实/);
+    assert.match(sent.messages[1].content, /应纳入归档的事实/);
+    assert.doesNotMatch(sent.messages[1].content, /最后的事实/);
     assert.equal(JSON.stringify(session.messages), before);
     assert.equal(shared.maxTokens, 12000);
 });
@@ -355,4 +356,25 @@ test('旧摘要自身已装不进辅助窗口：说明原因，不发送、不�
     assert.equal(h.calls.archives.length, 0);
     assert.equal(outstanding, null);
     assert.ok(h.calls.notes.some((n) => n.text.includes('旧摘要')));
+});
+
+test('不开请求的无效果压缩不占次数；不得写归档或改 summary',async()=>{
+    resetModuleState();const s=makeSession();s.messages.forEach(m=>m.content='短');
+    const {flow,calls}=makeFlow(s);let spent=0;const snap=JSON.stringify(s);
+    flow.startCompact({auto:true,onAccepted:()=>spent++,onDispatched:()=>spent++});await tick();
+    assert.equal(spent,0);assert.equal(calls.sent.length,0);assert.equal(compactRun(),null);assert.equal(JSON.stringify(s),snap);
+});
+test('重试是同一租约、新的物理流；迟到的首个 done 不改记录，二次坏摘要不落假归档',async()=>{
+    resetModuleState();const s=makeSession();const {flow,calls}=makeFlow(s);const old=JSON.stringify(s);
+    flow.startCompact();await tick();const job=compactRun()!;const first=job.id;job.buffer='不完整但非空';flow.finishCompact({id:first,finishReason:'tool',naturalEnd:false});
+    assert.notEqual(job.id,first);assert.equal(calls.sent.length,2);assert.equal(calls.released.length,0);
+    job.buffer='未完成与下一步\n无。';flow.finishCompact({id:first,finishReason:'stop',naturalEnd:true});
+    assert.equal(compactRun(),job);assert.equal(calls.archives.length,0);
+    flow.finishCompact({id:job.id,finishReason:'length'});assert.equal(compactRun(),null);
+    assert.equal(JSON.stringify(s),old);assert.equal(calls.released.length,1);
+});
+test('发送摘要前后修改已规划前缀必须取消，不按旧 offset 删除新内容',async()=>{
+    resetModuleState();const s=makeSession();const {flow,calls}=makeFlow(s);flow.startCompact();await tick();
+    const job=compactRun()!;s.messages[0].content='编辑时的新内容';job.buffer='有效的候选';flow.finishCompact({id:job.id,naturalEnd:true,finishReason:'stop'});
+    assert.equal(s.messages[0].content,'编辑时的新内容');assert.equal(calls.archives.length,0);assert.equal(calls.sent.length,1);assert.equal(compactRun(),null);
 });

@@ -5,6 +5,7 @@
 // 在 core/ai-constants.ts，超限截断并在结果里注明——这是给模型的输出，宁可截断也不许爆上下文。
 // deps：backend（活引用，读 AISessionRead / AISessionReadArchive 两个后端方法）/
 // sessionUseDisk（「当前是落盘模式」判定，宿主闭包里含 sessionsLoaded 与存储模式）。
+import {compactScope} from '../chat/ai-compact-plan.ts';
 import {collectArchiveEvents} from './ai-archive-events.ts';
 import {aiTextOf, aiClampInt, AI_SESSION_HISTORY_SNIPPET, AI_SESSION_HISTORY_OUTPUT, AI_SESSION_HISTORY_SCAN_MAX} from '../core/ai-constants.ts';
 import {replaySessionLog} from './ai-session-store.ts';
@@ -23,6 +24,7 @@ type HistorySession = {
     messages?: HistoryMessage[];
 };
 type HistoryBackend = {
+    AIArtifactRead?: (sessionId:string,name:string)=>Promise<string>;
     AISessionRead?: ((sessionId: string) => Promise<string | null | undefined>) | null;
     AISessionReadArchive?: ((sessionId: string, from: number, count: number) => Promise<{ total?: number; events?: string[] | null } | null | undefined>) | null;
 };
@@ -55,6 +57,12 @@ export function createAISessionHistory(deps: AISessionHistoryDeps) {
         const query = aiTextOf(input && input.query).trim().toLowerCase();
         const from = Math.max(0, Math.round(Number(input && input.from) || 0));
         const limit = aiClampInt(input && input.limit, 1, 50, 20);
+        if (/^compact-history-[0-9a-z]+-[a-f0-9]{8}$/.test(query)) {
+            const archive=await backend.AIArtifactRead?.(compactScope(session),query);
+            if(!archive)return '这份压缩副本已清理或不可用，请按关键词或消息序号查询本会话原始历史。';
+            const start=Math.min(from,archive.length),end=Math.min(archive.length,start+Math.min(12000,limit*360));
+            return archive.slice(start,end)+(end<archive.length?'\n[续读：from='+end+']':'');
+        }
         let messages: HistoryMessage[] | null = null;
         let source = '内存会话';
         if (deps.sessionUseDisk() && backend.AISessionRead) {

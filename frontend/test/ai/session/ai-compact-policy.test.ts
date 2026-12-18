@@ -31,7 +31,7 @@ function make() {
         notices: {isOpen: () => state.open, note: text => notices.push(text), flash: text => notices.push(text)},
         budget: {window: () => state.window, used: s => { budgets.push(s.id); return state.used; }},
         lease, running: () => state.running,
-        start: options => { starts.push(options); return state.started; },
+        start: options => { starts.push(options); if(state.started) options.onAccepted?.(); return state.started; },
     });
     return {a, b, state, starts, notices, budgets, lease, policy};
 }

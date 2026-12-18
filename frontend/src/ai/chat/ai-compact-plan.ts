@@ -1,0 +1,213 @@
+// Pure compaction planning. Cuts are exclusive offsets in this live message array.
+import { isRealUserTurn } from './ai-context-slim.ts';
+export type CompactCall = {
+    id?: string;
+    name?: string;
+    arguments?: unknown;
+    function?: {
+        name?: string;
+        arguments?: unknown;
+    };
+};
+export type CompactMessage = {
+    role?: string;
+    content?: unknown;
+    name?: string;
+    toolCalls?: CompactCall[];
+    toolCallId?: string;
+    tool_call_id?: string;
+    tool_calls?: CompactCall[];
+    images?: unknown[];
+    steer?: unknown;
+    notice?: unknown;
+    systemNote?: unknown;
+    app?: unknown;
+    from?: string;
+    artifactPath?: string;
+};
+export type CompactSource = {
+    id?: string;
+    rootSessionId?: string;
+    parentSessionId?: string;
+    messages?: CompactMessage[];
+    summary?: CompactRecord | null;
+    todos?: unknown;
+};
+export type CompactRecord = {
+    text?: string;
+    upTo?: number;
+    createdAt?: number;
+    cutKind?: string;
+    coverage?: {
+        from: number;
+        to: number;
+        chars: number;
+        truncated: boolean;
+        degraded?: boolean;
+        replanned?: boolean;
+    };
+    archiveKey?: string;
+    archiveTruncated?: boolean;
+    archiveBytes?: number;
+    recentFiles?: string[];
+    prev?: {
+        text: string;
+        upTo?: number;
+        createdAt?: number;
+        archiveKey?: string;
+    };
+};
+export type CutPlan = {
+    cutoff: number;
+    kind: 'none' | 'user-turn' | 'tool-group';
+    budgetCut: number;
+    rollbackTokens: number;
+    retainedTokens: number;
+    archivedTokens: number;
+    reason: 'under-budget' | 'indivisible' | 'ready';
+};
+const tokensOf = (n: number) => Number.isFinite(n) ? Math.max(0, n) : 0;
+export function planCompactCutoff(list: CompactMessage[] = [], budget = 0, estimate?: (m: CompactMessage) => number, keepTail = 6): CutPlan {
+    const n = list.length, prefix = [0], changes = new Int32Array(n + 1), owner = new Map<string, number>();
+    for (let i = 0; i < n; i++) {
+        const m = list[i];
+        prefix.push(prefix[i] + tokensOf(estimate ? estimate(m) : 1));
+        for (const call of (m?.toolCalls || m?.tool_calls || []))
+            if (call?.id)
+                owner.set(call.id, i);
+        if (m?.role === 'tool') {
+            // Resolve the latest *preceding* call instance, never a later reused provider id.
+            const parent = owner.get(String(m.toolCallId || m.tool_call_id || ''));
+            if (parent !== undefined && parent < i) {
+                changes[parent + 1]++;
+                changes[i + 1]--;
+            }
+        }
+    }
+    const total = prefix[n];
+    const result = (i: number, kind: CutPlan['kind'], bc: number, r: number, reason: CutPlan['reason']): CutPlan => ({ cutoff: i, kind, budgetCut: bc, rollbackTokens: r, retainedTokens: total - prefix[i], archivedTokens: prefix[i], reason });
+    const counted = estimate && budget > 0;
+    let bc = counted ? n : Math.max(0, n - Math.max(1, Math.floor(keepTail) || 6));
+    if (counted) {
+        while (bc > 0 && total - prefix[bc] < budget)
+            bc--;
+    }
+    if (!bc || (counted && total < budget))
+        return result(0, 'none', bc, 0, 'under-budget');
+    let uc = bc;
+    while (uc > 0 && !isRealUserTurn(list[uc]))
+        uc--;
+    const rollback = prefix[bc] - prefix[uc];
+    let crossing = 0, safeUser = false, fallback = 0;
+    const cap = Math.min(budget * 1.25, total * 0.5);
+    for (let i = 1; i < n; i++) {
+        crossing += changes[i];
+        if (crossing || list[i]?.role === 'tool')
+            continue;
+        if (i === uc)
+            safeUser = true;
+        if (!fallback && total - prefix[i] <= cap && (list[i]?.role !== 'user' || isRealUserTurn(list[i])))
+            fallback = i;
+    }
+    if ((!counted || rollback <= budget) && (safeUser || !uc))
+        return result(uc, uc ? 'user-turn' : 'none', bc, rollback, uc ? 'ready' : 'indivisible');
+    if (!counted || !fallback)
+        return result(0, 'none', bc, rollback, 'indivisible');
+    return result(fallback, 'tool-group', bc, rollback, 'ready');
+}
+const str = (v: unknown): string => typeof v === 'string' ? v : '';
+export function compactLine(m: CompactMessage): string {
+    if (!m)
+        return '';
+    const body = str(m.content);
+    const calls = m.toolCalls || m.tool_calls || [];
+    const records = calls.map(c => c && JSON.stringify([c.id, c.name || c.function?.name, c.arguments ?? c.function?.arguments])).filter(Boolean);
+    const data = [body, ...records].filter(Boolean).join('\n');
+    const images = m.images?.length || 0;
+    if (!data.trim() && !images)
+        return '';
+    const who = m.role === 'tool' ? '[工具 ' + (m.name || '') + ' 结果]' : m.role === 'user' ? '用户：' : 'AI：';
+    return who + '\n' + (data || '（仅图片）') + (images ? '\n（附图 ' + images + ' 张）' : '');
+}
+const cutMark = '…（较早内容已截断）\n\n';
+export const compactTranscriptCap = (w: number) => w > 0 ? Math.max(8000, Math.min(400000, Math.floor(w * .4 * 3.2))) : 120000;
+export function planCompactTranscript(source: CompactSource, cap = 120000, endIndex?: number) {
+    cap = Math.max(1, Math.floor(cap) || 120000);
+    const all = source.messages || [], end = Math.min(all.length, Math.max(0, endIndex ?? all.length));
+    const prior = str(source.summary?.text).trim(), old = prior ? '此前摘要：\n' + prior : '';
+    const oldLimit = Math.max(0, Math.min(Math.floor(cap * .4), cap - 1));
+    const head = old.length <= oldLimit ? old : old.slice(0, Math.max(0, oldLimit - 1)) + '…';
+    const available = Math.max(0, cap - (head ? head.length + 2 : 0));
+    const parts: {
+        s: string;
+        p: boolean;
+    }[] = [];
+    let len = 0, pinnedChars = 0;
+    for (let i = 0; i < end; i++) {
+        const m = all[i], s = compactLine(m);
+        if (!s)
+            continue;
+        const p = m.role === 'user' && !m.systemNote && !m.notice && !m.app && m.from !== 'agent';
+        parts.push({ s, p });
+        len += s.length + 2;
+        if (p)
+            pinnedChars += s.length + 2;
+    }
+    const join = (v: string[]) => [head, ...v].filter(Boolean).join('\n\n');
+    if (Math.max(0, len - 2) <= available) {
+        const text = join(parts.map(x => x.s));
+        return { text, chars: text.length, pinnedChars, truncated: head !== old, droppedParts: 0, pinnedOverflow: false };
+    }
+    const limit = Math.max(0, available - cutMark.length), kept: string[] = Array(parts.length).fill('');
+    let rest = limit, dropped = 0;
+    // Budget pins first; anything that cannot preserve all pins must not be used for an actual request.
+    for (const pin of [true, false])
+        for (let i = parts.length - 1; i >= 0; i--) {
+            const p = parts[i];
+            if (p.p !== pin)
+                continue;
+            const sep = rest === limit ? 0 : 2, space = Math.max(0, rest - sep);
+            if (space <= 0) {
+                dropped++;
+                continue;
+            }
+            kept[i] = p.s.slice(-space).replace(/^[\uDC00-\uDFFF]/, '');
+            rest = Math.max(0, rest - kept[i].length - sep);
+            if (kept[i].length !== p.s.length)
+                dropped++;
+        }
+    const body = kept.filter(Boolean).join('\n\n');
+    const text = (head ? head + '\n\n' : '') + cutMark.slice(0, available) + body;
+    return { text: text.slice(0, cap), chars: Math.min(cap, text.length), pinnedChars, truncated: true, droppedParts: dropped, pinnedOverflow: pinnedChars > limit + 2 };
+}
+export function compactSummaryBudgetTokens(archived: number, input: number, window: number, maxOut: number): number {
+    return Math.max(1, Math.floor(Math.min(25000, Math.max(1000, archived * .1), input > 0 ? input * .25 : Infinity, window > 0 ? window * .03 : Infinity, maxOut > 0 ? maxOut * .8 : Infinity)));
+}
+// Exact snapshot of only compact-relevant fields. The preview can truncate; validation must not.
+function fingerprint(m: CompactMessage): string { return JSON.stringify([m.role, typeof m.content === 'string' ? undefined : m.content, m.name, m.toolCallId, m.tool_call_id, m.toolCalls, m.tool_calls, m.steer, m.notice, m.app, m.systemNote, m.from, m.images?.length, m.artifactPath]); }
+export function compactSnapshot(session: CompactSource, cut: number) {
+    const prefix = (session.messages || []).slice(0, cut);
+    const bodies = prefix.map(m => m.content), signature = prefix.map(fingerprint), summary = JSON.stringify(session.summary ?? null);
+    return (now: CompactSource) => now === session && JSON.stringify(now.summary ?? null) === summary && (now.messages || []).length >= cut &&
+        prefix.every((m, i) => now.messages?.[i] === m && m.content === bodies[i] && fingerprint(m) === signature[i]) && safeCutOnLiveTail(now.messages || [], cut);
+}
+function safeCutOnLiveTail(list: CompactMessage[], cut: number) {
+    const archived = new Set<string>();
+    for (let i = 0; i < list.length; i++) {
+        const m = list[i];
+        for (const c of m?.toolCalls || m?.tool_calls || [])
+            if (c?.id) {
+                if (i < cut)
+                    archived.add(c.id);
+                else
+                    archived.delete(c.id);
+            }
+        if (i >= cut && m?.role === 'tool' && archived.has(String(m.toolCallId || m.tool_call_id || '')))
+            return false;
+    }
+    return true;
+}
+export function compactScope(session: Pick<CompactSource, 'id' | 'parentSessionId' | 'rootSessionId'>) {
+    const me = session.id || '', root = session.rootSessionId || session.parentSessionId;
+    return root && root !== me ? root + '::' + me : me;
+}

@@ -56,6 +56,15 @@ function trimMessages(messages: unknown): Array<Record<string, unknown>> {
  * sub 运行态（subAgents 里的对象）
  * [state] 覆盖状态（终态时为 done/error/stopped）
  */
+function compactMetadata(input:unknown) {
+    if(!input || typeof input!=='object' || !('text' in input) || typeof input.text!=='string' || !input.text.trim())return null;
+    // Carry data, never a filename supplied by a snapshot; bounded shallow data, no nested history.
+    const src=input as {text:string;cutKind?:string;archiveKey?:string;archiveTruncated?:boolean;upTo?:number;prev?:{text?:string;archiveKey?:string}};
+    const key=(k:unknown)=>typeof k==='string' && /^compact-history-[a-z0-9]{1,18}-[0-9a-f]{8}$/.test(k)?k:undefined;
+    return {text:src.text.slice(0,160000),upTo:Math.max(0,Number(src.upTo)||0),cutKind:['user-turn','tool-group'].includes(src.cutKind||'')?src.cutKind:undefined,
+        archiveKey:key(src.archiveKey),archiveTruncated:!!src.archiveTruncated,
+        ...(typeof src.prev?.text==='string'?{prev:{text:src.prev.text.slice(0,160000),archiveKey:key(src.prev.archiveKey)}}:{})};
+}
 export function encodeAgentRun(sub: any, state?: string) {
     if (!sub || !sub.id) return null;
     const session = sub.session || {};
@@ -109,6 +118,7 @@ export function encodeAgentRun(sub: any, state?: string) {
                     createdAt: aiClampInt(session.worktree.createdAt, 0, Number.MAX_SAFE_INTEGER, 0),
                 }
                 : null,
+            ...(session.summary?{summary:compactMetadata(session.summary)}:{}),
             messages: trimMessages(session.messages),
         },
     };
@@ -174,6 +184,7 @@ export function normalizeAgentRuns(raw: any): any[] {
                         createdAt: aiClampInt(run.worktree.createdAt, 0, Number.MAX_SAFE_INTEGER, 0),
                     }
                     : null,
+                ...(run.summary?{summary:compactMetadata(run.summary)}:{}),
                 messages: trimMessages(messages),
             },
         };

@@ -45,7 +45,8 @@ import {AI_TOOL_DEFS, buildSpawnAgentDef} from '../tools/ai-tool-defs.ts';
 import {buildActionApprovalSpec} from '../../core/action-approval-spec.ts';
 import {inspectToolArguments} from '../tools/ai-tool-args.ts';
 import {buildSettlementNotice, buildAskNotice, buildFullScopeWarning, buildRoundWarning, buildBgJobExitNotice, createAIAgentNotices} from './ai-agent-notices.ts';
-import {compactTranscriptOf, computeCompactCutoffByBudget, compactRetainBudget, buildCompactSummary, applyCompactToSession, buildCompactMessages, compactThresholdOf, COMPACT_KEEP_TAIL} from '../chat/ai-compact.ts';
+import {compactTranscriptOf,compactRetainBudget,applyCompactToSession,compactThresholdOf,COMPACT_KEEP_TAIL} from '../chat/ai-compact.ts';
+import {prepareCheckpoint,saveCheckpointArchive,invalidSummary,finishCheckpoint,releasesContext} from '../chat/ai-compact-checkpoint.ts';
 import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {estimateApiMessagesContext, estimateApiMessagesTokens} from '../chat/ai-token-estimate.ts';
@@ -468,7 +469,7 @@ export type AISubagentsDeps = {
     /** 子代理生命周期审计事件（S6 切片；事件正文由调用方组装）。 */
     auditEvent: (sessionId: string, event: unknown) => void;
     /** Wails 绑定面（起轮 / 停止 / 作业 / 转录落盘的出口）。 */
-    backend: Backend;
+    backend: Backend & {writeScopedCompactArchive?:Backend['AIArtifactWrite']};
     /** 组装 API 消息（与主会话同一条链）。 */
     buildApiMessages: (session: unknown, index: unknown, systemPrompt: unknown) => unknown[];
     /** 认知索引开关（工具面裁剪）。 */
@@ -2534,23 +2535,20 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         if (!profile || !backend.AISendChat) return false;
         const entry = target.entry || null;
         const id = target.id + '#compact-' + Date.now() + '-' + (++subCompactSeq);
-        if (live) live.compacting = true;
-        subCompacts.set(id, {
-            id, subId: target.id, buffer: '', startedAt: Date.now(),
-            auto: !!(opts && opts.auto), live: !!live,
-        });
-        refreshHeadChips();
-        if (live) refreshAgentViewIfOpen(live.key);
-        const messages = buildCompactMessages(target.session, AI_COMPACT_SYSTEM_PROMPT, (opts && opts.instruction) || '');
-        const flowCfg = (live && live.flow && live.flow.profileCfg) || subAgentConfigFor(profile, entry);
-        try {
-            const req = backend.AISendChat(id, flowCfg, messages, [], getConfig().retryMax);
-            if (req && typeof req.then === 'function') {
-                req.catch((e: any) => failSubCompact(id, ((e as Error)?.message) || '压缩请求失败'));
-            }
-        } catch (e) {
-            failSubCompact(id, ((e as Error)?.message) || '压缩请求失败');
-        }
+        const session=target.session,window=contextWindowOf(session),flowCfg=(live?.flow?.profileCfg)||subAgentConfigFor(profile,entry);
+        const result=prepareCheckpoint(session,compactRetainBudget(window,outputReserveOf(session,getConfig())),window,
+            Number(entry?.outputWindow),AI_COMPACT_SYSTEM_PROMPT,opts?.instruction||'',Number(flowCfg.maxTokens));
+        if(!result.ready){if(!opts?.auto)flash(result.error);return false;}
+        const planned=result.ready;
+        if(live)live.compacting=true;
+        const job={id,subId:target.id,buffer:'',startedAt:Date.now(),auto:!!opts?.auto,live:!!live,planned,retried:false,send:(reason='')=>{
+            const attempt=job.id, messages=reason ? [planned.messages[0],{...planned.messages[1],content:planned.messages[1].content+'\n请重新完整生成摘要：'+reason}] : planned.messages;
+            try {Promise.resolve(backend.AISendChat(attempt,{...flowCfg,maxTokens:planned.maxTokens},messages,[],getConfig().retryMax))
+                .catch(e=>failSubCompact(attempt,e?.message||'压缩请求失败'));}catch(e){failSubCompact(attempt,String(e));}
+        }};
+        subCompacts.set(id,job);refreshHeadChips();if(live)refreshAgentViewIfOpen(live.key);
+        const launch=()=>{if(subCompacts.get(id)!==job)return;if(!planned.valid(session)){failSubCompact(id,'历史已改变');return;}job.send();};
+        launch();
         return true;
     }
 
@@ -2582,7 +2580,8 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     // 压缩流事件（panel 的 handleEvent 在 subAgents 分支**之前**转到本函数，见 §4.10.1）：
     // 压缩 roundId 是 subId#compact-…，落到 handleSubEvent 会因 roundId 不匹配被静默丢弃。
     function handleSubCompactEvent(name: any, payload: any, job: any) {
-        if (!job) return;
+        if (!job || (payload?.id && payload.id!==job.id)) return;
+        if(name==='ai-toolcall'){job.sawTool=true;return;}
         if (name === 'ai-chunk' && payload && payload.delta) {
             job.buffer += payload.delta;
             return;
@@ -2593,30 +2592,33 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         }
         if (name !== 'ai-done') return;
         const text = String(job.buffer || '').trim();
-        if (!text) {
+        if (!text && (job.retried || !payload?.id)) {
             failSubCompact(job.id, '模型没有返回摘要');
             return;
         }
-        subCompacts.delete(job.id);
         const sub = subAgents.get(job.subId) || null;
         const record = subAgentRecords.get(job.subId) || null;
         const session = (sub && sub.session) || (record && record.session) || null;
-        if (!session) return;
-        // 保留预算按 token 计（窗口−输出预留 的 16%，与 dsh 的 retainRatio 对齐）
-        const retainBudget = compactRetainBudget(contextWindowOf(session), outputReserveOf(session, getConfig()));
-        const cutoff = computeCompactCutoffByBudget(
-            session.messages, retainBudget, (message: any) => estimateApiMessagesTokens([message]), COMPACT_KEEP_TAIL);
-        if (cutoff > 0) {
-            const summary = buildCompactSummary(text, cutoff,
-                {kind: job.auto ? 'auto' : 'manual', scope: 'subagent'}, session.messages.length);
-            // 零改动生效：buildApiMessages 对 session.summary 是通用形状判断，
-            // 下一条请求会自动带上第二条 system <conversation_summary>。
-            applyCompactToSession(session, summary, cutoff);
+        if(!session || !job.planned.valid(session)){failSubCompact(job.id,'待归档历史已改变，本次不修改');return;}
+        const invalid=invalidSummary(text,{...payload,sawTool:job.sawTool},job.planned);
+        if(invalid&&!job.retried){subCompacts.delete(job.id);job.id+='-retry';job.buffer='';job.sawTool=false;job.retried=true;subCompacts.set(job.id,job);job.send(invalid);return;}
+        const hard=invalid && !['缺「未完成与下一步」小节','摘要五个必需小节不完整','大段归档的摘要过短'].includes(invalid);
+        if(!hard && backend.writeScopedCompactArchive && !job.archiveChecked){
+            if(job.saving)return;job.saving=true;
+            void saveCheckpointArchive(job.planned,backend.writeScopedCompactArchive).finally(()=>{
+                if(subCompacts.get(job.id)!==job)return;job.saving=false;job.archiveChecked=true;handleSubCompactEvent(name,payload,job);
+            });return;
         }
+        if(invalid && (!(job.planned.archiveKey&&!job.planned.archiveTruncated)||!['缺「未完成与下一步」小节','摘要五个必需小节不完整','大段归档的摘要过短'].includes(invalid))){failSubCompact(job.id,invalid);return;}
+        const summary=finishCheckpoint(job.planned,text,{kind:job.auto?'auto':'manual',scope:'subagent'},!!invalid);
+        if(!releasesContext(job.planned,summary)){failSubCompact(job.id,'压缩无法减少注入量');return;}
+        subCompacts.delete(job.id);
+        applyCompactToSession(session,summary,job.planned.plan.cutoff);
+        persistRun(sub||record,(sub||record)?.state);
         if (sub) {
             sub.compacting = false;
             sub.compactFails = 0;
-            sub.compactStreak = (Number(sub.compactStreak) || 0) + 1;
+            if(job.auto)sub.compactStreak = (Number(sub.compactStreak) || 0) + 1;
             refreshHeadChips();
             refreshAgentViewIfOpen(sub.key);
             if (sub.state === 'running') runSubRound(sub);
@@ -2653,7 +2655,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
         if (record.session.summary) {
             return '子代理「' + record.name + '」的上下文已经是压缩后的（已保留摘要），无需再压。';
         }
-        startSubCompact(record, {auto: false});
+        if(!startSubCompact(record,{auto:false}))return '未发起子代理压缩：无可释放的安全归档段或摘要请求无法开始。';
         return '已发起压缩子代理「' + record.name + '」的上下文（压缩前 ' + count + ' 条消息）。' +
             '完成后 agent_send 唤醒将以精简上下文继续；结果可在它的详情视图查看。';
     }
@@ -3042,7 +3044,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
                     changes: [],
                     approvedPaths: [],
                     readRoots: [],
-                    summary: null,
+                    summary: detail.summary || null,
                     archived: [],
                     round: run.rounds,
                     worktree: detail.worktree || null,

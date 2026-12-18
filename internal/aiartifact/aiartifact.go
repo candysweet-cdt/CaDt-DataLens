@@ -87,6 +87,9 @@ func sanitize(value string, maxLen int) string {
 // Write 把一段工具结果写到 <会话目录>/<name>.txt，返回绝对路径。
 // name 由调用方给（通常是 toolCallId），非法或内容超限都返回错误。
 func Write(sessionID, name, content string) (string, error) {
+	if strings.HasPrefix(name, "compact-history-") {
+		return writeCompact(sessionID, name, content)
+	}
 	dir := SessionDir(sessionID)
 	file := sanitize(name, 96)
 	if dir == "" || file == "" {
@@ -108,6 +111,9 @@ func Write(sessionID, name, content string) (string, error) {
 // Read 读回一份产物（子代理转录用）；不存在返回空串，不报错。
 // 上限按 MaxBytes 守一次，避免手改出来的大文件把渲染层拖死。
 func Read(sessionID, name string) (string, error) {
+	if strings.HasPrefix(name, "compact-history-") {
+		return readCompact(sessionID, name)
+	}
 	dir := SessionDir(sessionID)
 	file := sanitize(name, 96)
 	if dir == "" || file == "" {
@@ -132,6 +138,8 @@ func Read(sessionID, name string) (string, error) {
 
 // ClearSession 删除某会话的全部产物（删会话时调用）。
 func ClearSession(sessionID string) error {
+	compactMu.Lock()
+	defer compactMu.Unlock()
 	dir := SessionDir(sessionID)
 	if dir == "" {
 		return nil
@@ -141,6 +149,11 @@ func ClearSession(sessionID string) error {
 	if root == "" || filepath.Dir(dir) != root {
 		return errors.New("产物目录越界")
 	}
+	if d := compactDirectory(sessionID); d != "" {
+		if err := os.RemoveAll(d); err != nil {
+			return err
+		}
+	}
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
@@ -149,6 +162,8 @@ func ClearSession(sessionID string) error {
 
 // ClearAll 删除全部产物（「删除所有会话」时调用）。
 func ClearAll() error {
+	compactMu.Lock()
+	defer compactMu.Unlock()
 	root := Root()
 	// Root() 全由常量拼出（appdata.Root() + DirName），没有外部输入，这条校验防的只有
 	// 一种情况：未来有人改坏 Root() 的口径（丢了 DirName、返回了相对路径）。真出现时
@@ -156,5 +171,5 @@ func ClearAll() error {
 	if root == "" || filepath.Base(root) != DirName || !filepath.IsAbs(root) {
 		return errors.New("产物根目录异常")
 	}
-	return os.RemoveAll(root)
+	return errors.Join(os.RemoveAll(filepath.Join(filepath.Dir(root), compactDirName)), os.RemoveAll(root))
 }

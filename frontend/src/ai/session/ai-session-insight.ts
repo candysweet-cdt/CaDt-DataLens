@@ -375,15 +375,16 @@ export function createAISessionInsight(deps: AISessionInsightDeps) {
     const kind = TRIGGER_LABELS[triggerKind] || triggerKind || '未知来源';
         const before = isConfigObject(summary.before) ? summary.before : {};
         const textChars = textOf(summary.text).length;
-        const total = (Number(before.messages) || 0) || 1;
-        const ratio = Math.round(textChars / Math.max(1, total) * 1000) / 10;
+        const cv = isConfigObject(summary.coverage) ? summary.coverage : null;
         const bits = ['最近一次 ' + (formatShortTime(summary.createdAt) || '时间未知'),
             kind,
             '归档 ' + (Number(before.archived) || 0) + ' 条',
             '摘要 ' + fmtTokens(textChars) + ' 字符'];
         if (trigger.estimate) bits.push('压缩前估算 ' + fmtTokens(trigger.estimate));
         if (trigger.model) bits.push('用模型 ' + trigger.model);
-        return '压缩：' + bits.join(' · ') + ' · 摘要占比 ' + ratio + '%';
+        if (summary.cutKind) bits.push('切点=' + (summary.cutKind === 'tool-group' ? '工具组' : '用户轮'));
+        if (cv) bits.push('转录截断=' + (cv.truncated ? '是' : '否'));
+        return '压缩：' + bits.join(' · ');
     }
 
     function usageLine(target: AISessionInsightSubject): string {

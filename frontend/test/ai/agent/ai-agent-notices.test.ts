@@ -1025,7 +1025,7 @@ test('接线：压缩异常安全、队列恢复、租约重试与溢出轮身�
     assert.match(src, /recoverOverflow: compactPolicy\.recoverContextOverflow,/);
     assert.match(policy, /const anchor = compactRetryAnchor\(session\);[\s\S]{0,900}whenSessionLeaseFree\(id,[\s\S]{0,200}!isSameCompactTurn\(session, anchor\)[\s\S]{0,160}retryAfter: anchor/);
     assert.match(retry, /anchor\.mid && current\.mid !== anchor\.mid[\s\S]{0,280}current\.content === anchor\.content/);
-    assert.match(flowMod, /if \(!isSameCompactTurn\(session, current\.retryAfter\)\) return;\s*deps\.regenerateLast\(session\);/);
+    assert.match(flowMod, /if \(!isSameCompactTurn\(session, current\.retryAfter\)\) \{[^}]*return;\}\s*deps\.regenerateLast\(session\);/);
     // B8：ai-done 的 case 体（工具批次异常 → 统一错误收尾）迁进 ai-stream-event-handlers.ts。
     // 断言关心的仍是「工具批次抛错必须走统一收尾，释放流与租约」，所以按新位置读——
     // 留在这里用旧正则就是对主文件的文本锚定失效（见 .cadt/memory/guard-text-scan-vs-di.md）。

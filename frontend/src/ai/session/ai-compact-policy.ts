@@ -23,13 +23,14 @@ type PolicyDeps = {
         used: (session: Session) => number;
     };
     running: () => boolean;
-    start: (options: {auto: true; session: Session; force?: true; retryAfter?: RetryAnchor}) => boolean;
+    start: (options: {auto: true; session: Session; force?: true; retryAfter?: RetryAnchor; onAccepted?:()=>void; onDispatched?:()=>void}) => boolean;
     notices: {isOpen: () => boolean; flash: AIFlash; note: (text: string) => void};
 };
 
 export function createAICompactPolicy(deps: PolicyDeps) {
     const {sessions, lease, notices} = deps;
-    const automatic = new Map<string, number>();
+    // 一个会话一项策略状态；成功仍受压与实际尝试各有独立预算。
+    const automatic = new Map<string,{accepted:number; attempts:number; at:number}>();
     const recoveries = new Map<string, {count: number; at: number}>();
 
     // 只有一次成功的回合才能重置连击。清除登记同时让还在等租约的旧恢复失效。
@@ -51,15 +52,25 @@ export function createAICompactPolicy(deps: PolicyDeps) {
         if ((target.messages || []).length <= 6) return false;
         const windowSize = deps.budget.window(target);
         if (windowSize <= 0 || deps.budget.used(target) < windowSize * compactThresholdOf(config)) return false;
-        const count = automatic.get(target.id) || 0;
+        const state = automatic.get(target.id) || {accepted:0,attempts:0,at:0};
+        const count = state.accepted;
         if (count >= 2) {
             if (takeCompactLoopWarnSlot(Date.now())) {
                 notices.flash('上下文已连续自动压缩 ' + count + ' 次仍接近上限，建议开启新会话或减少附件', true);
             }
             return false;
         }
-        automatic.set(target.id, count + 1);
-        return deps.start({auto: true, session: target});
+        const now=Date.now();
+        if(state.attempts>=2 && now-state.at<60_000)return false;
+        return deps.start({
+            auto:true,session:target,
+            onDispatched:()=>{
+                const at=Date.now();
+                state.attempts=at-state.at<60_000?state.attempts+1:1;state.at=at;
+                automatic.set(target.id,state);
+            },
+            onAccepted:()=>{state.accepted++;automatic.set(target.id,state);},
+        });
     }
 
     // 保留原轮询上限。异步探测返回前，本窗口也可能已经重新占用会话。

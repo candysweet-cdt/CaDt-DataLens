@@ -86,3 +86,55 @@ func TestReadRoundTrip(t *testing.T) {
 		t.Fatal("非法产物名应报错")
 	}
 }
+
+func TestCompactCheckpointsScopedBoundedCleared(t *testing.T) {
+	t.Setenv("AppData", t.TempDir())
+	id := "session-ab"
+	scope := id + "::sub-a"
+	key := "compact-history-abcd-aabbcc01"
+	if _, err := Write(scope, key, "child"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := Read(id, key); err != nil || v != "" {
+		t.Fatalf("child in parent: %q %v", v, err)
+	}
+	if v, _ := Read(id+"::sub-b", key); v != "" {
+		t.Fatal("cross child")
+	}
+	for _, bad := range []string{"../other", id + "::..", id + "::sub-a::sub-b", id + "::a/b", "CON"} {
+		if _, err := Write(bad, key, "x"); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	if _, err := Write(scope, key, strings.Repeat("x", MaxBytes+1)); err == nil {
+		t.Fatal("over limit")
+	}
+	for _, n := range []string{"02", "03", "04", "05", "06", "07"} {
+		if _, err := Write(scope, key[:len(key)-2]+n, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(compactDirectory(scope))
+	if err != nil || len(entries) != 5 {
+		t.Fatalf("retention %d/%v", len(entries), err)
+	}
+	other := "session-b::sub-a"
+	if _, err := Write(other, key, "retained"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ClearSession(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(compactDirectory(scope)); !os.IsNotExist(err) {
+		t.Fatalf("child survived: %v", err)
+	}
+	if v, _ := Read(other, key); v != "retained" {
+		t.Fatal("unrelated lost")
+	}
+	if err := ClearAll(); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := Read(other, key); v != "" {
+		t.Fatal("clear all")
+	}
+}
