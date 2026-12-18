@@ -2,6 +2,7 @@
 // 从 ai-subagents.js 拆出（frontend-split-phase3 A4a，同域兄弟模块）；ctx 与宿主同源，
 // 块模型纯函数与运行态注册表（const Map 活引用）、运行时动作经 extras 注入。函数体逐字搬移。
 import {quoteStepPrimary} from '../chat/ai-step-trace.ts';
+import {parkImagesForRerender, restoreParkedImages} from '../chat/ai-image-view.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createTextarea} from '../../core/ui/form-controls.ts';
 import {agentLevelText} from '../group/ai-team-model.ts';
@@ -382,7 +383,11 @@ export function createAIAgentView(ctx: AIAgentViewDeps, extras: any) {
     // 子代理正文与主消息区走同一条渲染链：Markdown → 代码块复制钮 → 本地图片 → 可视化卡片
     // （mermaid / echarts / svg / html / 关系图 / 词云）。缺了增强链，围栏只会剩一块源码占位。
     function paintAgentMarkdown(node: any, text: any, streaming: any) {
+        // 流式每帧整段重建正文，图片节点摘出后按源键移植回去（与主消息区同一口径），
+        // 不走二次后端读取、图片不闪、块高度不跳。
+        const parkedImages = parkImagesForRerender(node);
         node.innerHTML = ctx.ui.renderMarkdown(text || '');
+        restoreParkedImages(parkedImages, node);
         if (enhanceAnswerBody) enhanceAnswerBody(node, {streaming: !!streaming});
     }
 

@@ -9,7 +9,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAIImageView} from '../../../src/ai/chat/ai-image-view.ts';
+import {readFileSync} from 'node:fs';
+import {createAIImageView, parkImagesForRerender, restoreParkedImages} from '../../../src/ai/chat/ai-image-view.ts';
 import {stripTypes} from '../../_helpers/source-normalize.ts';
 
 let DOC = null;
@@ -190,6 +191,103 @@ test('resolve：幂等（resolved 标记）与无后端能力时只挂放大钩�
     // 再跑一遍：zoomable 已置，不会重复挂监听
     mod.resolve(scope);
     assert.equal(img.listeners.click.length, 1);
+});
+
+// ── 重渲染保活（流式整段重建不销毁图片节点） ──────────────────────────────
+
+function parkImg(attrs: Record<string, string> = {}): any {
+    const el: any = {
+        tagName: 'img', attrs: {...attrs}, dataset: {}, parentNode: null,
+        getAttribute(name: string) { return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null; },
+        setAttribute(name: string, value: string) { this.attrs[name] = String(value); },
+        removeAttribute(name: string) { delete this.attrs[name]; },
+        remove() {
+            const parent = this.parentNode;
+            if (!parent) return;
+            const i = parent.children.indexOf(this);
+            if (i >= 0) parent.children.splice(i, 1);
+            this.parentNode = null;
+        },
+        replaceWith(other: any) {
+            const parent = this.parentNode;
+            if (!parent) return;
+            const i = parent.children.indexOf(this);
+            if (i >= 0) parent.children[i] = other;
+            other.parentNode = parent;
+            this.parentNode = null;
+        },
+    };
+    return el;
+}
+
+function parkRoot(children: any[] = []): any {
+    const root: any = {
+        children,
+        querySelectorAll(sel: string) {
+            return sel === 'img' ? this.children.filter((c: any) => c.tagName === 'img') : [];
+        },
+    };
+    for (const child of children) child.parentNode = root;
+    return root;
+}
+
+test('parkImagesForRerender：摘出全部 <img>，源键优先 data-ai-src（解析前后稳定）、回退 src', () => {
+    const local = parkImg({'data-ai-src': 'a.png', src: 'data:image/png;base64,A'});
+    const remote = parkImg({src: 'https://x/b.png'});
+    const keyless = parkImg({});
+    const root = parkRoot([local, remote, keyless]);
+    const parked = parkImagesForRerender(root);
+    assert.deepEqual(parked.map(p => p.key), ['a.png', 'https://x/b.png']);
+    assert.equal(parked[0].node, local, '保留原节点引用');
+    assert.equal(parked[1].node, remote);
+    assert.deepEqual(root.children, [keyless], '带源键的摘出，取不到键的节点不参与保活');
+});
+
+test('restoreParkedImages：按源键移植原节点（保留 src / 已解析标记），alt 以当前帧为准', () => {
+    const kept = parkImg({'data-ai-src': 'a.png', alt: '旧'});
+    kept.src = 'data:image/png;base64,A';
+    kept.dataset.aiResolved = '1';
+    const slot = parkImg({'data-ai-src': 'a.png', alt: '新'});
+    const other = parkImg({'data-ai-src': 'z.png'});
+    const root = parkRoot([slot, other]);
+    const moved = restoreParkedImages([{node: kept, key: 'a.png'}], root);
+    assert.equal(moved, 1);
+    assert.equal(root.children[0], kept, '新槽位换回原节点：加载状态与点击监听随节点保留，不重发后端读取');
+    assert.equal(kept.src, 'data:image/png;base64,A');
+    assert.equal(kept.dataset.aiResolved, '1');
+    assert.equal(kept.getAttribute('alt'), '新', 'alt 跟随当前帧的 markdown 原文');
+    assert.equal(root.children[1], other, '没配对上的新槽位原样留下，交给 resolveAIImages');
+});
+
+test('restoreParkedImages：同源多张按文档序配对，无槽位的旧节点淘汰', () => {
+    const first = parkImg({src: 'https://x/same.png'});
+    const second = parkImg({src: 'https://x/same.png'});
+    const slot = parkImg({src: 'https://x/same.png'});
+    const root = parkRoot([slot]);
+    const moved = restoreParkedImages([{node: first, key: 'https://x/same.png'}, {node: second, key: 'https://x/same.png'}], root);
+    assert.equal(moved, 1);
+    assert.equal(root.children[0], first, '按序取第一张');
+    assert.equal(restoreParkedImages(null, root), 0, '空列表安全返回');
+});
+
+test('流式重建保活接线：主消息区与子代理视图都在 innerHTML 前后 park / restore 图片，且早于 resolveAIImages', () => {
+    const cards = stripTypes(readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8'));
+    const update = cards.slice(cards.indexOf('function updateAssistantElement'));
+    const parkAt = update.indexOf('parkImagesForRerender(md)');
+    const htmlAt = update.indexOf('md.innerHTML = ctx.ui.renderMarkdown(content');
+    const restoreAt = update.indexOf('restoreParkedImages(parkedImages, md)');
+    const resolveAt = update.indexOf('resolveAIImages(md)');
+    assert.ok(parkAt > 0 && parkAt < htmlAt, '整段重写前先摘出图片节点');
+    assert.ok(restoreAt > htmlAt && restoreAt < resolveAt,
+        '移植必须早于 resolveAIImages（已解析节点带 aiResolved，解析器会跳过它）');
+    const agent = stripTypes(readFileSync(new URL('../../../src/ai/agent/ai-agent-view.ts', import.meta.url), 'utf8'));
+    const paint = agent.slice(agent.indexOf('function paintAgentMarkdown'));
+    const paintPark = paint.indexOf('parkImagesForRerender(node)');
+    const paintHtml = paint.indexOf('renderMarkdown(text');
+    const paintRestore = paint.indexOf('restoreParkedImages(parkedImages, node)');
+    const paintEnhance = paint.indexOf('enhanceAnswerBody(node');
+    assert.ok(paintPark > 0 && paintPark < paintHtml, '子代理视图同样先摘后写');
+    assert.ok(paintRestore > paintHtml && paintRestore < paintEnhance, '写完先移植再跑正文增强链');
 });
 
 // ── strip ──────────────────────────────────────────────────────────────────

@@ -23,6 +23,7 @@ import {CONTINUATION_PROMPT, truncatedNotice} from '../chat/ai-truncation.ts';
 import '../core/ai-plan-file.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {computeLineDiff} from '../chat/ai-diff-view.ts';
+import {parkImagesForRerender, restoreParkedImages} from '../chat/ai-image-view.ts';
 import {toolArgsSummary} from './ai-tool-card-text.ts';
 import type {Backend} from '../../types/backend';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
@@ -1552,6 +1553,9 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     // 写完移植回同序槽位。流式期间复用 pending 占位；轮结束只复用 key 没变的
                     // 已挂载卡，pending 占位让位给带最终源码的新占位供 mountCard 渲染。
                     const parked = parkWidgetsForRerender(md);
+                    // 图片节点跨帧保活：重建前摘出、写回后按源键移植回去，避免每帧重新走后端
+                    // 读取（读回前高度为 0）导致图片闪烁与整块上下跳动。
+                    const parkedImages = parkImagesForRerender(md);
                     if (!streaming && options?.deferCodeHighlight) {
                         md.innerHTML = ctx.ui.renderMarkdown(content, {deferCodeHighlight: true});
                     } else if (highlightCache) {
@@ -1561,6 +1565,9 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     }
                     enhanceAICodeBlocks(md);
                     enhanceAITables(md, {streaming: !!streaming});
+                    // 必须在 resolveAIImages 之前移植：已解析节点带 aiResolved / aiZoomable，
+                    // 解析器会跳过它，不再发第二次读取；未解析完的节点其回调仍指向这个节点。
+                    restoreParkedImages(parkedImages, md);
                     resolveAIImages(md);
                     if (enhanceAIFileRefs) enhanceAIFileRefs(md);
                     restoreParkedWidgets(parked, md, {streaming: !!streaming});

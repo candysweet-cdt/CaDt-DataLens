@@ -40,6 +40,78 @@ export type AIImageViewDeps = {
     showPreview: (image: unknown) => void;
 };
 
+// ---------- 重渲染保活（流式整段重建不销毁图片节点） ----------
+// 流式正文每 80ms 整段 innerHTML 重建（ai-tool-cards 的 updateAssistantElement 在 mdSig
+// 变化时全量重写）。<img> 随之销毁重建：本地图片的 src 被 URI 白名单剥掉后要重新走异步的
+// ReadImageAsDataURL，读回之前图片高度塌成 0——肉眼就是图片一闪一闪、整块内容跟着上下跳，
+// 已加载完的图片还会每帧重发一次后端读取。与 core/render/widget.ts 的 widget 保活同款做法：
+// 重建前把 <img> 摘出，重建后按图片源键配对移植回新槽位。节点身份保留 → src / 加载状态 /
+// 点击放大监听都还在，未完成的读取回调也仍指向这个节点（恢复后照常写 src）。
+//
+// 配对键优先 data-ai-src（markdown-it 图片钩子写入的原始本地路径，解析前后都稳定）；
+// http(s) / data: 图片没有 data-ai-src，退回 src。取不到键的 <img> 不参与保活。
+export type ParkedImage = {node: any; key: string};
+
+function imageParkKey(img: any): string {
+    if (!img || typeof img.getAttribute !== 'function') return '';
+    return img.getAttribute('data-ai-src') || img.getAttribute('src') || '';
+}
+
+function syncParkedImageAttrs(kept: any, slot: any): void {
+    for (const attr of ['alt', 'title', 'width', 'height']) {
+        const value = typeof slot.getAttribute === 'function' ? slot.getAttribute(attr) : null;
+        if (value == null) {
+            if (typeof kept.removeAttribute === 'function') kept.removeAttribute(attr);
+            continue;
+        }
+        if (typeof kept.getAttribute === 'function' && kept.getAttribute(attr) === value) continue;
+        if (typeof kept.setAttribute === 'function') kept.setAttribute(attr, value);
+    }
+}
+
+/** 重渲染前摘出容器里的全部 <img>（按文档顺序），返回可供 restoreParkedImages 配对的原节点。 */
+export function parkImagesForRerender(root: any): ParkedImage[] {
+    const parked: ParkedImage[] = [];
+    if (!root || typeof root.querySelectorAll !== 'function') return parked;
+    for (const node of root.querySelectorAll('img')) {
+        if (!node) continue;
+        const key = imageParkKey(node);
+        if (!key) continue;
+        parked.push({node, key});
+        if (typeof node.remove === 'function') node.remove();
+        else if (node.parentNode && typeof node.parentNode.removeChild === 'function') node.parentNode.removeChild(node);
+    }
+    return parked;
+}
+
+/** 把摘出的 <img> 按同源配对移植回新槽位（同源多张按文档顺序配对），返回移植数；多余旧节点自然淘汰。 */
+export function restoreParkedImages(parked: ParkedImage[] | null | undefined, root: any): number {
+    if (!parked || !parked.length || !root || typeof root.querySelectorAll !== 'function') return 0;
+    const pool = new Map<string, any[]>();
+    for (const entry of parked) {
+        if (!entry || !entry.node || !entry.key) continue;
+        const list = pool.get(entry.key);
+        if (list) list.push(entry.node);
+        else pool.set(entry.key, [entry.node]);
+    }
+    let moved = 0;
+    for (const slot of root.querySelectorAll('img')) {
+        if (!slot) continue;
+        const key = imageParkKey(slot);
+        if (!key) continue;
+        const list = pool.get(key);
+        if (!list || !list.length) continue;
+        const kept = list.shift();
+        if (!kept || kept === slot) continue;
+        syncParkedImageAttrs(kept, slot);
+        if (typeof slot.replaceWith === 'function') slot.replaceWith(kept);
+        else if (slot.parentNode && typeof slot.parentNode.replaceChild === 'function') slot.parentNode.replaceChild(kept, slot);
+        else continue;
+        moved++;
+    }
+    return moved;
+}
+
 export function createAIImageView(deps: AIImageViewDeps) {
     /** 把 scopeEl 里待解析的本地图片引用换成 data URL（幂等：dataset.aiResolved 去重）。 */
     function resolve(scopeEl: any): void {
