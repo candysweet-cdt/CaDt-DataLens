@@ -307,6 +307,35 @@ test('发布：清洗首行 / 引号 / 「建议」前缀；Tab 采纳后记录�
     assert.equal(h.suggestion.adopt(), '补上测试');
 });
 
+test('清洗引号：句中引用术语的成对引号不动，只摘包裹引号（成对）与落单的半边', () => {
+    // 实测（2026-12-19 截图）：模型给的是“徽标改成「视点」”，句尾的闭引号被当成包裹摘掉，
+    // 输入框里只剩“徽标改成「视点”。句首一侧是同一个问题的镜像（“「执行中」挪到左边”）。
+    for (const text of [
+        '徽标改成「视点」',
+        '「执行中」挪到左边',
+        '把「执行中」改成「进行中」',
+        '“正在思考…”也放进引用块',
+        '把耗时单位改成 "ms"',
+    ]) {
+        const h = makeHarness();
+        publishOnce(h, text);
+        assert.equal(h.suggestion.snapshot().showing, text, '应原样保留：' + text);
+    }
+    const cases: Array<[string, string]> = [
+        ['「按这个方案实现」', '按这个方案实现'],
+        ['「按这个方案实现。」', '按这个方案实现'],
+        ['“徽标改成「视点」”', '徽标改成「视点」'],
+        ['建议：“补上测试”', '补上测试'],
+        ['“建议：补上测试', '补上测试'],
+        ['按这个方案实现”', '按这个方案实现'],
+    ];
+    for (const [raw, want] of cases) {
+        const h = makeHarness();
+        publishOnce(h, raw);
+        assert.equal(h.suggestion.snapshot().showing, want, '清洗结果：' + raw);
+    }
+});
+
 test('采纳后真正发出去（新轮）：记录才作废', () => {
     const h = makeHarness();
     publishOnce(h);

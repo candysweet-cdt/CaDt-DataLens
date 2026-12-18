@@ -226,8 +226,9 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
             // 连续工具轮的空回复（无正文无思考、非流式非错误）整条压没——信息行没了但
             // 空 wrap 还占一格 gap，视觉上「不显示了还隔这么远」；display:none 后只剩
             // 工具卡之间的标准间距。流式期间正常渲染（内容到达即显示）。
+            // 正文按 trim 判空：只有 "\n\n" 的思考轮不算「有回复正文」（与 processItemKind 同口径）。
             if (sparseMeta && message.status !== 'streaming' && message.status !== 'error'
-                && !aiTextOf(message.content) && !aiTextOf(message.reasoning)) {
+                && !aiTextOf(message.content).trim() && !aiTextOf(message.reasoning)) {
                 wrap.classList.add('turn-blank');
             }
             const bubble = document.createElement('div');

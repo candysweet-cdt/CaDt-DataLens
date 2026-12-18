@@ -288,6 +288,14 @@ test('流式重建保活接线：主消息区与子代理视图都在 innerHTML 
     const paintEnhance = paint.indexOf('enhanceAnswerBody(node');
     assert.ok(paintPark > 0 && paintPark < paintHtml, '子代理视图同样先摘后写');
     assert.ok(paintRestore > paintHtml && paintRestore < paintEnhance, '写完先移植再跑正文增强链');
+    const chat = stripTypes(readFileSync(new URL('../../../src/ai/compose/chat-factory.ts', import.meta.url), 'utf8'));
+    const think = chat.slice(chat.indexOf('function renderThinkBody'));
+    const thinkPark = think.indexOf('parkImagesForRerender(body)');
+    const thinkHtml = think.indexOf('body.innerHTML = ports.ui.renderMarkdown');
+    const thinkRestore = think.indexOf('restoreParkedImages(parkedImages, body)');
+    const thinkResolve = think.indexOf('ports.ui.resolveAIImages(body)');
+    assert.ok(thinkPark > 0 && thinkPark < thinkHtml, '思考链同样先摘后写');
+    assert.ok(thinkRestore > thinkHtml && thinkRestore < thinkResolve, '思考链写完先移植再解析图片');
 });
 
 // ── strip ──────────────────────────────────────────────────────────────────

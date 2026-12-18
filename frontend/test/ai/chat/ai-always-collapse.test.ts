@@ -37,39 +37,36 @@ test('始终折叠模式：四种组合全部收起', () => {
     assert.equal(turnProcessDefaultExpanded(false, false, true), false);
 });
 
-test('引用块样式：过程条默认折叠（流式中也收成折叠头）', () => {
-    assert.equal(turnProcessDefaultExpanded(true, false, false, true), false);
-    assert.equal(turnProcessDefaultExpanded(true, true, false, true), false);
+test('引用块样式：过程条默认展开（与默认模式同口径，不再强制收成折叠头）', () => {
+    assert.equal(turnProcessDefaultExpanded(true, false, false, true), true);
+    assert.equal(turnProcessDefaultExpanded(true, true, false, true), true);
     assert.equal(turnProcessDefaultExpanded(false, true, false, true), false);
-    assert.equal(turnProcessDefaultExpanded(false, false, false, true), false);
+    assert.equal(turnProcessDefaultExpanded(false, false, false, true), true);
+    // 显式开启「始终折叠」时引用块样式同样收起（用户手动开的设置优先）
+    assert.equal(turnProcessDefaultExpanded(true, false, true, true), false);
+    assert.equal(turnProcessDefaultExpanded(false, false, true, true), false);
 });
 
 // ---- 回答气泡内思考块默认折叠 ----
 
-test('默认模式思考块：流式 / expandThinking 展开，其余收起', () => {
-    assert.equal(answerThinkingDefaultCollapsed(true, false, false), false);
-    assert.equal(answerThinkingDefaultCollapsed(false, true, false), false);
-    assert.equal(answerThinkingDefaultCollapsed(false, false, false), true);
-    assert.equal(answerThinkingDefaultCollapsed(true, true, false), false);
+test('默认模式思考块：思考中展开、思考结束（开始作答 / 轮次收尾）默认收起', () => {
+    assert.equal(answerThinkingDefaultCollapsed(true, false), false, '思考进行中展开');
+    assert.equal(answerThinkingDefaultCollapsed(false, false), true, '思考结束即收起');
 });
 
-test('始终折叠模式思考块：默认收起，但 expandThinking 显式联动优先展开', () => {
-    assert.equal(answerThinkingDefaultCollapsed(true, false, true), true);
-    assert.equal(answerThinkingDefaultCollapsed(false, false, true), true);
-    // 回归：过程折叠体展开时传 expandThinking=true，里面的思考链必须跟着展开，
-    // 不能被 alwaysCollapse 吞掉（否则用户展开过程体后看到的思考链全是收起的）。
-    assert.equal(answerThinkingDefaultCollapsed(false, true, true), false);
-    assert.equal(answerThinkingDefaultCollapsed(true, true, true), false);
+test('始终折叠模式思考块：思考中也收起', () => {
+    assert.equal(answerThinkingDefaultCollapsed(true, true), true);
+    assert.equal(answerThinkingDefaultCollapsed(false, true), true);
 });
 
 // ---- 过程折叠体内思考块默认折叠 ----
 
-test('过程区思考块：只决定默认值，默认模式展开、始终折叠收起', () => {
-    assert.equal(processThinkingDefaultCollapsed(false), false);
+test('过程区思考块：两种模式一律默认收起（思考完即折起，点开才渲染）', () => {
+    assert.equal(processThinkingDefaultCollapsed(false), true);
     assert.equal(processThinkingDefaultCollapsed(true), true);
-    // 边界值：undefined/null 不当成开启，回落默认展开
-    assert.equal(processThinkingDefaultCollapsed(undefined), false);
-    assert.equal(processThinkingDefaultCollapsed(null), false);
+    // 边界值：undefined/null 同样收起（宁收勿摊开）
+    assert.equal(processThinkingDefaultCollapsed(undefined), true);
+    assert.equal(processThinkingDefaultCollapsed(null), true);
 });
 
 test('引用块样式（quote）：思考恒默认收成一行（流式中也是，单行跑马灯），点击才展开', () => {
@@ -77,9 +74,8 @@ test('引用块样式（quote）：思考恒默认收成一行（流式中也是
     assert.equal(processThinkingDefaultCollapsed(false, true), true);
     assert.equal(processThinkingDefaultCollapsed(true, true), true);
     // 回答气泡里的思考：流式中也只占一行，结束后收成一行
-    assert.equal(answerThinkingDefaultCollapsed(true, false, false, true), true);
-    assert.equal(answerThinkingDefaultCollapsed(false, true, false, true), true);
-    assert.equal(answerThinkingDefaultCollapsed(false, false, false, true), true);
+    assert.equal(answerThinkingDefaultCollapsed(true, false, true), true);
+    assert.equal(answerThinkingDefaultCollapsed(false, false, true), true);
 });
 
 test('接线：两处思考块都把 aiToolChainStyle 传进判定（否则切引用块后思考仍是展开的卡）', () => {
@@ -87,8 +83,44 @@ test('接线：两处思考块都把 aiToolChainStyle 传进判定（否则切�
     assert.match(code, /processThinkingDefaultCollapsed\(ports\.settings\.aiAlwaysCollapse === true,\s*\n?\s*ports\.settings\.aiToolChainStyle === 'quote'\)/,
         'renderProcessThinking 没把引用块样式传给判定');
     const cards = read('src/ai/tools/ai-tool-cards.ts');
-    assert.match(cards, /answerThinkingDefaultCollapsed\(!!streaming, expandThinking, settings\.aiAlwaysCollapse === true,\s*\n?\s*settings\.aiToolChainStyle === 'quote'\)/,
+    assert.match(cards, /answerThinkingDefaultCollapsed\(stillThinking, settings\.aiAlwaysCollapse === true,\s*\n?\s*settings\.aiToolChainStyle === 'quote'\)/,
         'updateAssistantElement 没把引用块样式传给判定');
+});
+
+test('思考完就收起：思考结束的判定以「开始作答（有正文 / 实时工具卡）」为界，不再由过程折叠联动强制展开', () => {
+    const cards = read('src/ai/tools/ai-tool-cards.ts');
+    // stillThinking = 流式中且尚未开始作答；作答一开始就不再算「思考中」（即使流式还没结束）
+    assert.match(cards, /const answering = !!streaming && !!message\.reasoning && \(!!message\.content \|\| hasLiveTools\);/,
+        '缺少「已开始作答」判定');
+    assert.match(cards, /const stillThinking = !!streaming && !answering;/,
+        'stillThinking 必须由流式与作答状态共同决定');
+    // 过程折叠体展开时不再给过程项传 expandThinking（否则思考链会被强制摊开）
+    const blocks = read('src/ai/chat/ai-transcript-blocks.ts');
+    assert.equal(/expandThinking/.test(blocks), false,
+        '过程项渲染不应再传 expandThinking 强制展开思考链');
+    assert.equal(/expandThinking/.test(cards), false,
+        '思考块判定不再接受 expandThinking 联动展开');
+});
+
+test('折叠态懒渲染：收起的思考块不渲染正文，展开时按需补渲染', () => {
+    const cards = read('src/ai/tools/ai-tool-cards.ts');
+    assert.match(cards, /if \(!think\.classList\.contains\('collapsed'\)\) \{[\s\S]{0,160}?ctx\.ui\.renderThinkBody\(/,
+        '回答气泡内思考块：收起时不应调 renderThinkBody（应只在不 collapsed 时渲染）');
+    assert.match(cards, /head\.addEventListener\('click', \(\) => \{[\s\S]{0,400}?toggleThink\(think\);[\s\S]{0,400}?if \(!think\.classList\.contains\('collapsed'\)\) \{[\s\S]{0,200}?ctx\.ui\.renderThinkBody\(/,
+        '回答气泡内思考块：卡头展开时要按需补渲染思考体');
+    // 收起态空 body 带 data-lazy 标记（引用块样式据此区分「还没渲染」与「等待模型响应」）
+    assert.match(cards, /else if \(thinkBody\) \{\s*\n?\s*thinkBody\.dataset\.lazy = '1';/, '懒渲染空 body 必须打 data-lazy 标记');
+    const css = read('src/styles/ai.css');
+    assert.match(css, /\.ai-tool-chain-quote \.ai-think\.thinking \.ai-think-body:empty:not\(\[data-lazy\]\),/,
+        '引用块样式的等待占位隐藏规则要排除懒渲染的空 body');
+    const code = read('src/ai/compose/chat-factory.ts');
+    const proc = code.slice(code.indexOf('function renderProcessThinking'));
+    assert.match(proc, /head\.addEventListener\('click', \(\) => \{\s*\n?\s*toggleThink\(think\);\s*\n?\s*if \(!think\.classList\.contains\('collapsed'\)\) renderThinkBody\(body, message, false\);/,
+        '过程思考块：展开时要按需补渲染思考体');
+    assert.match(proc, /if \(!collapsed\) renderThinkBody\(body, message, false\);/,
+        '过程思考块：仅默认展开时渲染思考体');
+    assert.equal(/renderThinkBody\(body, message, false\);\s*\n\s*think\.append\(head, body\)/.test(proc), false,
+        '过程思考块不应在构造时无条件渲染思考体');
 });
 
 test('回归：过程区思考块的手动展开记忆优先于 alwaysCollapse（调用处接线）', () => {
@@ -110,7 +142,7 @@ test('body 预建：展开时必建；始终折叠 + 流式也要建（点开才
     assert.equal(shouldEnsureBody(false, true, true), true);
     // 始终折叠但轮次已结束：不必预建，点开时按需懒建即可
     assert.equal(shouldEnsureBody(false, false, true), false);
-    // 引用块样式默认折叠：流式中同样预建，轮次结束后按需懒建
+    // 引用块样式：流式中同样预建（用户中途手动收起再展开不空白），轮次结束后按需懒建
     assert.equal(shouldEnsureBody(false, true, false, true), true);
     assert.equal(shouldEnsureBody(false, false, false, true), false);
 });
@@ -143,13 +175,13 @@ test('接线：ai-panel 两处判定走纯函数 + 显示方式菜单有开关',
     const blocksCode = read('src/ai/chat/ai-transcript-blocks.ts');
     assert.match(blocksCode, /turnProcessDefaultExpanded\(/, 'renderTurn 未走纯函数判定');
     assert.match(blocksCode, /shouldEnsureBody\(/, 'R1 护栏：未预建流式折叠体 body');
-    // 引用块样式同样默认折叠（流式也收成折叠头），两处判定都必须把样式传进去
+    // 引用块样式把样式值传给两处判定（过程条默认展开已与默认模式同口径；预建仍带上样式）
     assert.match(blocksCode, /const quoteStyle = deps\.settings\.aiToolChainStyle === 'quote';/,
         'renderTurn 没取引用块样式');
     assert.match(blocksCode, /turnProcessDefaultExpanded\(turnRunning, finalHasBody, deps\.settings\.aiAlwaysCollapse === true, quoteStyle\)/,
         '过程条默认展开判定没传引用块样式');
     assert.match(blocksCode, /shouldEnsureBody\(expanded, turnRunning, deps\.settings\.aiAlwaysCollapse === true, quoteStyle\)/,
-        '流式 body 预建判定没传引用块样式（引用块默认折叠后点开会是空白）');
+        '流式 body 预建判定没传引用块样式（流式中途收起再点开会是空白）');
     // B14 起 renderProcessThinking 在 compose/chat-factory.ts（上面已把工厂拼进 code）
     assert.match(code, /processThinkingDefaultCollapsed\(/, 'renderProcessThinking 未走纯函数判定');
     // 精确钉住菜单项：不能只搜「始终折叠」（注释里也有这词，会自证式假阳性）。

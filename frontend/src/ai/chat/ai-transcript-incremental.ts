@@ -74,6 +74,20 @@ export type TranscriptIncremental = {
     placeToolCard: (host: HostLike, session: SessionLike, wrap: HostLike, messageIndex: number) => boolean;
 };
 
+/**
+ * 工具轮续轮：上一句 assistant 的卡片若还停在「最终回答」形态（不在任何 .ai-process 里，
+ * 即流式期间画在折叠体外下方的 `已深度思考 · N 字` 那张），说明末轮 DOM 还是流式那一版。
+ * 此时把新工具卡直接 append 进折叠体链尾，会排到该回复的思考条前面——看起来「终端在前、
+ * 思考在后」（顺序倒挂）。返回 true 时调用方应整轮重绘，让 renderTurn 把这条 assistant 归回过程项。
+ */
+export function shouldRebuildBeforeToolCard(host: HostLike, prevIndex: number, prevMessage: any): boolean {
+    if (!prevMessage || prevMessage.role !== 'assistant' || Number(prevIndex) < 0) return false;
+    if (!host || typeof host.querySelector !== 'function') return false;
+    const wrap = host.querySelector('.ai-msg.assistant[data-ai-idx="' + Number(prevIndex) + '"]');
+    if (!wrap || typeof wrap.closest !== 'function') return false;
+    return !wrap.closest('.ai-process');
+}
+
 /** 轮次后缀外壳（全量渲染里排在所有轮次之后的节点）：增量追加要插在它之前。 */function findSuffix(host: HostLike): HostLike | null {
     if (!host || typeof host.querySelector !== 'function') return null;
     if (host.lastElementChild !== undefined) {

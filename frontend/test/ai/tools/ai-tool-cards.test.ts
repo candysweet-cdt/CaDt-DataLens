@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {liveToolSummary, liveToolParts, liveToolStateText, planLiveRowOrder, toolIsLive, toolShowsFileLink, toolFileOpenTarget} from '../../../src/ai/tools/ai-tool-cards.ts';
 import {readAllStyles} from '../../_helpers/css.ts';
 import {stripTypes} from '../../_helpers/source-normalize.ts';
+import {inBrowser} from '../../_helpers/ui-browser.ts';
 
 test('liveToolSummary：能从未闭合的参数 JSON 里捞出 path 与已接收体积', () => {
     // write_file 流式中途：content 字符串尚未闭合，path 已完整
@@ -128,6 +129,100 @@ test('可视化 loading 相位接线：三条动画周期与 JS 常量一致，�
     assert.match(cards, /const WIDGET_SWEEP_MS = 1900/);
     assert.match(cards, /const WIDGET_BREATHE_MS = 1700/);
     assert.match(cards, /if \(streaming\) syncWidgetLoadingPhase\(md, message\)/, 'restore 后必须补相位');
+});
+
+test('工具卡折叠态懒渲染：默认折叠的卡不先填 body，展开时按同一分支现填', () => {
+    const src = readFileSync(new URL('../../../src/ai/tools/ai-tool-cards.ts', import.meta.url), 'utf8');
+    const fn = src.slice(src.indexOf('function renderToolMessage'), src.indexOf('function enhanceAnswerBody'));
+    assert.ok(fn.length > 100, 'renderToolMessage 源码切片失效');
+    // 默认折叠判定必须在 fillBody 定义之前（先建完再折起等于没省）
+    const collapseAt = fn.indexOf("card.classList.add('collapsed')");
+    const fillAt = fn.indexOf('const fillBody = () => {');
+    assert.ok(collapseAt > 0 && fillAt > 0 && collapseAt < fillAt,
+        '默认折叠判定必须先于 body 填充');
+    // 正文填充收进 fillBody 闭包，由幂等的 ensureBody 只跑一次
+    assert.match(fn, /const fillBody = \(\) => \{[\s\S]*?renderReadLinesInto\(body, bodyText\);[\s\S]*?\n\s*\};/,
+        '行号行等正文填充应集中在 fillBody 闭包里');
+    assert.match(fn, /const ensureBody = \(\) => \{\s*\n?\s*if \(bodyFilled\) return;\s*\n?\s*bodyFilled = true;\s*\n?\s*fillBody\(\);[\s\S]{0,80}\};/,
+        'ensureBody 必须幂等');
+    // 只有默认展开的卡才立即填；点击展开后按需补填
+    assert.match(fn, /else \{\s*\n?\s*card\.append\(head, body\);[\s\S]{0,260}?if \(!card\.classList\.contains\('collapsed'\)\) ensureBody\(\);[\s\S]{0,80}?\}/,
+        '初始展开的卡才立即填 body，折叠卡留给展开时填');
+    assert.match(fn, /card\.classList\.toggle\('collapsed'\);[\s\S]{0,200}?if \(!card\.classList\.contains\('collapsed'\)\) ensureBody\(\);/,
+        '卡头点击展开后要按需补填 body');
+});
+
+test('折叠态懒渲染（真实 DOM）：思考块与按行读取卡默认不建正文，点开才填', t => {
+    inBrowser(t, ['src/ai/tools/ai-tool-cards.ts'], async ({createAIToolCards}, check) => {
+        let thinkRenders = 0;
+        const folds = new Map<string, boolean>();
+        const session = {id: 's1'};
+        const settings: any = {};
+        const tools = createAIToolCards({
+            settings, toolStateText: () => '完成', currentSession: () => session,
+            getScopeRoot: () => '', appendActions: () => {},
+            assistantName: () => 'AI',
+            aiThinkKey: (m: any, i: any) => 's1:' + (m.ts || i),
+            aiThinkLabel: (_m: any, streaming: boolean) => streaming ? '正在思考…' : '已深度思考',
+            thinkFoldState: folds,
+            toggleThink: (think: any) => {
+                const collapsed = !think.classList.contains('collapsed');
+                think.classList.toggle('collapsed', collapsed);
+                folds.set(think.dataset.thinkKey, collapsed);
+            },
+            resolveAIImages: () => {},
+            ui: {
+                renderThinkBody: (body: any) => { thinkRenders += 1; body.textContent = '思考正文'; },
+                renderMarkdown: () => '',
+            },
+        } as any);
+
+        // ① 思考块：轮次已结束 → 默认收起且不渲染正文；点卡头才按需渲染
+        const wrap = document.createElement('div');
+        wrap.className = 'ai-msg assistant';
+        const bubble = document.createElement('div');
+        bubble.className = 'ai-bubble';
+        const md = document.createElement('div');
+        md.className = 'ai-md';
+        bubble.appendChild(md);
+        wrap.appendChild(bubble);
+        const msg: any = {role: 'assistant', content: '', reasoning: '想了很久', ts: 100, status: 'done'};
+        tools.updateAssistantElement(wrap, msg, false, {session});
+        const think = wrap.querySelector('.ai-think')!;
+        check(!!think && think.classList.contains('collapsed'), '思考结束默认收起');
+        check(thinkRenders === 0, '收起的思考块不渲染正文');
+        (think.querySelector('.ai-think-head') as HTMLElement).click();
+        check(!think.classList.contains('collapsed') && thinkRenders === 1, '点开折叠头才按需渲染思考正文');
+        check(think.querySelector('.ai-think-body')!.textContent === '思考正文', '展开后正文已填');
+        (think.querySelector('.ai-think-head') as HTMLElement).click();
+        check(think.classList.contains('collapsed') && thinkRenders === 1, '再次收起不重复渲染');
+
+        // ② 按行读取卡：默认折叠且不建行号行 DOM；点开后现填
+        const host = document.createElement('div');
+        const lines = '文件：a.rs\n\n 1\tfn a() {}\n 2\tfn b() {}\n 3\tfn c() {}';
+        tools.renderToolMessage(host, {name: 'read_file', toolCallId: 'c1', status: 'done',
+            arguments: JSON.stringify({path: 'a.rs', startLine: 1, endLine: 3}), content: lines}, {}, session);
+        const card = host.querySelector('.ai-tool-card')!;
+        check(card.classList.contains('collapsed'), '按行读取卡默认收起');
+        check(!host.querySelector('.ai-read-line'), '折叠态未建行号行 DOM');
+        (card.querySelector('.ai-tool-head-toggle') as HTMLElement).click();
+        check(!card.classList.contains('collapsed'), '点开卡头后展开');
+        check(host.querySelectorAll('.ai-read-line').length === 3, '展开时按需建出行号行');
+
+        // ③ 失败卡：引用块样式（一行一步）也默认收起；胶囊卡片保持默认展开看失败原因
+        settings.aiToolChainStyle = 'quote';
+        const errHost = document.createElement('div');
+        tools.renderToolMessage(errHost, {role: 'tool', name: 'search_text', toolCallId: 'e1', status: 'error',
+            arguments: JSON.stringify({query: 'foo'}), content: '工具执行失败：boom'}, {}, session);
+        const errCard = errHost.querySelector('.ai-tool-card')!;
+        check(errCard.classList.contains('collapsed'), '引用块样式下失败卡默认收起');
+        settings.aiToolChainStyle = 'card';
+        const errHost2 = document.createElement('div');
+        tools.renderToolMessage(errHost2, {role: 'tool', name: 'search_text', toolCallId: 'e2', status: 'error',
+            arguments: JSON.stringify({query: 'foo'}), content: '工具执行失败：boom'}, {}, session);
+        const errCard2 = errHost2.querySelector('.ai-tool-card')!;
+        check(!errCard2.classList.contains('collapsed'), '胶囊卡片下失败卡仍默认展开');
+    });
 });
 
 test('工具卡折叠动画：refreshToolWrap 在整卡重建时补收缩，且尊重减少动画', () => {

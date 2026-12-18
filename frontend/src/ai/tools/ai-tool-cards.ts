@@ -140,6 +140,21 @@ function makeToolSpinner(reg: any, key: any) {
     return el;
 }
 
+// 引用块流式思考的跑马灯：把轨道实时定位到文本末尾（新字从视口右缘出现、旧字左移），
+// 位移随每次思考文本增长而推进——滚动速度天然等于思考输出速度，输出停下即停。
+// 短于视口时不位移；ticker 被 CSS 隐藏（display:none）时 clientWidth 为 0，跳过保留旧值。
+function syncThinkTickerTail(ticker: any) {
+    const track = ticker.querySelector('.ai-think-ticker-track') as HTMLElement | null;
+    const seg = ticker.querySelector('.ai-think-ticker-seg') as HTMLElement | null;
+    const viewport = ticker.clientWidth;
+    if (!track || !seg || !viewport) return;
+    const overflow = Math.max(0, Math.ceil(seg.scrollWidth) - viewport);
+    const shift = overflow ? '-' + overflow + 'px' : '0px';
+    if (track.style.getPropertyValue('--ai-ticker-shift') !== shift) {
+        track.style.setProperty('--ai-ticker-shift', shift);
+    }
+}
+
 // 流式占位行的顺序对齐：只在顺序真的不同时返回最小的 insertBefore 操作。
 // 纯函数（无 DOM），供 ai-tool-cards.test.ts 防回归；顺序不变必须返回空 moves，
 // 否则每 80ms 一次的 appendChild 会重启 spinner 动画。
@@ -731,11 +746,54 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 card.dataset.userToggled = '1';
                 card.classList.toggle('collapsed');
                 if (message.toolCallId) toolFoldState.set(message.toolCallId, card.classList.contains('collapsed'));
+                if (!card.classList.contains('collapsed')) ensureBody();
                 syncHeadAria();
             });
         }
         const body = document.createElement('div');
         body.className = 'ai-tool-body';
+        // ── 折叠态懒渲染（2026-12-19）──────────────────────────────────────────
+        // 默认折叠的卡先不填 body：行号行 / diff 行一卡几千节点，历史会话整屏重建时是大头。
+        // 「状态占位」与默认折叠态只依赖消息字段，在填 body 之前先算好；展开时由 ensureBody
+        // 按下面同一分支现填（body 元素本身一直在，只是空着，视觉结果与原先「建完再折起」一致）。
+        let bodyText = '';
+        const inlineText = String(message.content == null ? '' : message.content);
+        if (isRead && isReadLines) {
+            const nl = inlineText.indexOf('\n\n');
+            bodyText = nl >= 0 ? inlineText.slice(nl + 2) : inlineText;
+            statusOnlyBody = !bodyText.trim();
+        } else if (!(message.name === 'spawn_agent' && message.agent) && !approval && !envAsk
+            && !isCommand && !message.gen && !isBuiltinSkill && !isRead) {
+            // 只剩状态占位（执行中 / 无输出）就不是「可展开的正文」：不建 body、不摆箭头。
+            // 等它真出内容时（如 wait_agent 返回结算）下一次渲染会带上 body 与箭头。
+            statusOnlyBody = !inlineText.trim();
+        }
+        const pendingApproval = (approval && approval.state === 'pending') || (envAsk && envAsk.state === 'pending');
+        if (!pendingApproval) {
+            // 终端命令默认只显示一行摘要（命令 + 状态），点击展开完整输出。
+            if (isCommand) card.classList.add('collapsed');
+            // 文件写入/编辑卡全程折叠（running 也不展开）：running 展开显示「执行中…」body、
+            // 完成瞬间折起——卡高度突变把消息区与旁边布局顶得一跳（用户看到的就是这个闪，
+            // 不是 spinner）。error 在胶囊卡片下仍默认展开便于看失败原因；状态在头部徽标上始终可见。
+            const fileToolCard = message.name === 'write_file' || message.name === 'edit_file';
+            if (fileToolCard) card.classList.add('collapsed');
+            // 引用块样式（一行一步）失败卡也默认收起（作者 2026-12-19）：头部红字「失败」已给出信号，
+            // 错误详情点一下展开再看，别让一整行报错把步骤链撑开。
+            const collapseError = message.status === 'error' && settings.aiToolChainStyle === 'quote';
+            if ((!isRead || isReadLines) && !isBuiltinSkill && !fileToolCard && !live
+                && (message.status !== 'error' || collapseError) && !statusOnlyBody) card.classList.add('collapsed');
+            // 生成卡：进行中或已有产物时不默认折叠（缩略图是主要反馈）；用户手动折叠过的仍以其偏好为准
+            if (message.gen && (message.gen.status === 'running' || (message.gen.files || []).length)) {
+                card.classList.remove('collapsed');
+            }
+            // 用户手动展开/收起过的卡片以偏好为准，覆盖上面的默认折叠规则。
+            if ((!isRead || isReadLines) && !isBuiltinSkill && !statusOnlyBody && message.toolCallId) {
+                const storedFold = toolFoldState.get(message.toolCallId);
+                if (storedFold !== undefined) card.classList.toggle('collapsed', storedFold);
+            }
+        }
+        let bodyFilled = false;
+        const fillBody = () => {
         if (message.name === 'spawn_agent' && message.agent) {
             // 子代理卡片：能力面 + 任务 + 轮次用时 + 实时转录（内存态）/ 最终摘要
             const agent = message.agent;
@@ -986,45 +1044,26 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             // 按行读取卡：正文显示带行号的内容片段（去掉 head 那两行「文件：…」元信息），
             // 让用户直接核对 AI 读了哪几行；默认折叠，点箭头展开。
             if (isReadLines) {
-                const raw = String(message.content == null ? '' : message.content);
-                const nl = raw.indexOf('\n\n');
-                const bodyText = nl >= 0 ? raw.slice(nl + 2) : raw;
                 // 行号 + tab + 代码，结构与 .ai-diff 同款：每行拆成行号列 + 代码列，
                 // 让读取片段和 edit_file 的 diff 待在同一个「背景框」里（视觉语义统一）。
                 renderReadLinesInto(body, bodyText);
-                statusOnlyBody = !bodyText.trim();
             }
         } else {
-            const inlineText = String(message.content == null ? '' : message.content);
-            // 只剩状态占位（执行中 / 无输出）就不是「可展开的正文」：不建 body、不摆箭头。
-            // 等它真出内容时（如 wait_agent 返回结算）下一次渲染会带上 body 与箭头。
-            statusOnlyBody = !inlineText.trim();
             body.textContent = inlineText || (live ? '执行中…' : '（无输出）');
         }
+        };
+        const ensureBody = () => {
+            if (bodyFilled) return;
+            bodyFilled = true;
+            fillBody();
+        };
         if ((isRead && !isReadLines) || isBuiltinSkill || statusOnlyBody) card.appendChild(head);
-        else card.append(head, body);
-        if ((approval && approval.state === 'pending') || (envAsk && envAsk.state === 'pending')) { syncHeadAria(); return; }
-        // 终端命令默认只显示一行摘要（命令 + 状态），点击展开完整输出。
-        if (isCommand) {
-            card.classList.add('collapsed');
+        else {
+            card.append(head, body);
+            // 默认折叠的卡不填 body（折叠态懒渲染）；展开由卡头 click 走 ensureBody。
+            if (!card.classList.contains('collapsed')) ensureBody();
         }
-        // 文件写入/编辑卡全程折叠（running 也不展开）：running 展开显示「执行中…」body、
-        // 完成瞬间折起——卡高度突变把消息区与旁边布局顶得一跳（用户看到的就是这个闪，
-        // 不是 spinner）。error 仍默认展开便于看失败原因；状态在头部徽标上始终可见。
-        const fileToolCard = message.name === 'write_file' || message.name === 'edit_file';
-        if (fileToolCard) {
-            card.classList.add('collapsed');
-        }
-        if ((!isRead || isReadLines) && !isBuiltinSkill && !fileToolCard && !live && message.status !== 'error' && !statusOnlyBody) card.classList.add('collapsed');
-        // 生成卡：进行中或已有产物时不默认折叠（缩略图是主要反馈）；用户手动折叠过的仍以其偏好为准
-        if (message.gen && (message.gen.status === 'running' || (message.gen.files || []).length)) {
-            card.classList.remove('collapsed');
-        }
-        // 用户手动展开/收起过的卡片以偏好为准，覆盖上面的默认折叠规则。
-        if ((!isRead || isReadLines) && !isBuiltinSkill && !statusOnlyBody && message.toolCallId) {
-            const storedFold = toolFoldState.get(message.toolCallId);
-            if (storedFold !== undefined) card.classList.toggle('collapsed', storedFold);
-        }
+        if (pendingApproval) { syncHeadAria(); return; }
         if (statusOnlyBody) chev.remove(); // 无正文：折叠箭头不出现（与读取卡同一口径）
         syncHeadAria();
     }
@@ -1416,7 +1455,6 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
     function updateAssistantElement(wrap: any, message: any, streaming: any, options: any) {
         if (!wrap) return;
         const hideThinking = !!(options && options.hideThinking);
-        const expandThinking = !!(options && options.expandThinking);
         wrap.classList.toggle('streaming', !!streaming);
         if (!streaming) wrap.classList.remove('actions-visible');
         const meta = wrap.querySelector('.ai-msg-meta');
@@ -1440,6 +1478,12 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             }
         }
 
+        // 思考是否仍在进行（流式中、且还没产出正文 / 实时工具卡）：驱动思考块默认展开还是收起。
+        // 开始作答后流式还没结束，但思考阶段已过——思考块就该默认收起（2026-12-19 作者口径）。
+        const hasLiveTools = !!(streaming && options?.liveTools?.length);
+        const answering = !!streaming && !!message.reasoning && (!!message.content || hasLiveTools);
+        const stillThinking = !!streaming && !answering;
+
         // 占位条件：有思考内容照常显示；流式中还没内容时显示「等待模型响应」占位（限流
         // 重试 / 排队期间不该谎报「正在思考」）；正文一旦开始流式（不思考的模型）就撤掉，
         // 与轮结束时的移除条件（无 reasoning 即移除）保持同一口径，避免收尾时跳变。
@@ -1461,20 +1505,26 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 label.className = 'ai-think-label';
                 const compact = document.createElement('span');
                 compact.className = 'ai-quote-think-label';
-                // 引用块样式的流式思考只占一行：思考文本在这一行里跑马灯滚动（两份同文本无缝衔接）。
+                // 引用块样式的流式思考只占一行：思考文本在这一行里实时贴到末尾（随输出推进）。
                 const ticker = document.createElement('span');
                 ticker.className = 'ai-think-ticker';
                 const track = document.createElement('span');
                 track.className = 'ai-think-ticker-track';
-                for (let i = 0; i < 2; i++) {
-                    const seg = document.createElement('span');
-                    seg.className = 'ai-think-ticker-seg';
-                    if (i) seg.setAttribute('aria-hidden', 'true');
-                    track.appendChild(seg);
-                }
+                const seg = document.createElement('span');
+                seg.className = 'ai-think-ticker-seg';
+                track.appendChild(seg);
                 ticker.appendChild(track);
                 head.append(chev, label, compact, ticker);
-                head.addEventListener('click', () => toggleThink(think));
+                head.addEventListener('click', () => {
+                    toggleThink(think);
+                    // 折叠态懒渲染：收起时思考体没建 DOM，展开这一下按需补渲染
+                    //（内容没变时 renderThinkBody 自带签名判等，直接跳过）。
+                    if (!think.classList.contains('collapsed')) {
+                        const bodyEl = think.querySelector('.ai-think-body');
+                        if (bodyEl) delete bodyEl.dataset.lazy;
+                        ctx.ui.renderThinkBody(bodyEl, message, message.status === 'streaming');
+                    }
+                });
                 const body = document.createElement('div');
                 body.className = 'ai-think-body';
                 think.append(head, body);
@@ -1485,13 +1535,12 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             // 流式阶段只展示已有进度，不把空占位或正在接收的工具参数误报为思考。
             // 未收到思考 token 时这张卡只是「等待模型响应」占位（不是步骤）：引用块下整行隐藏
             // （等待状态归底部流式状态条 / 限流提示），胶囊样式照旧显示占位。
-            const hasLiveTools = !!(streaming && options?.liveTools?.length);
             think.classList.toggle('ai-step-waiting', !message.reasoning);
-            const answering = !!streaming && !!message.reasoning && (!!message.content || hasLiveTools);
             think.classList.toggle('ai-step-answered', answering);
             const label = think.querySelector('.ai-think-label');
             if (label) {
-                setTextIfChanged(label, aiThinkLabel(message, !!streaming));
+                // 已开始作答（思考已结束）就不再说「正在思考…」，改报「已深度思考 · 用时 · 字数」。
+                setTextIfChanged(label, aiThinkLabel(message, stillThinking));
                 const compact = think.querySelector('.ai-quote-think-label');
                 if (compact) setTextIfChanged(compact, answering ? aiThinkLabel(message, false) : '');
                 const ticker = think.querySelector('.ai-think-ticker');
@@ -1499,22 +1548,33 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     const tickerText = aiThinkTickerText(message.reasoning);
                     if (ticker.dataset.text !== tickerText) {
                         ticker.dataset.text = tickerText;
-                        for (const seg of ticker.querySelectorAll('.ai-think-ticker-seg')) seg.textContent = tickerText;
+                        const seg = ticker.querySelector('.ai-think-ticker-seg');
+                        if (seg) seg.textContent = tickerText;
                     }
+                    syncThinkTickerTail(ticker);
                 }
                 const guardState = message.guard && message.guard.state;
                 label.classList.toggle('ai-think-guard',
                     guardState === 'warned' || guardState === 'pending' ||
                     guardState === 'continued' || guardState === 'stopped');
             }
-            ctx.ui.renderThinkBody(think.querySelector('.ai-think-body'), message, !!streaming);
             const storedThink = thinkFoldState.get(thinkKey);
-            if (storedThink === undefined && !streaming) think.dataset.stepDefault = expandThinking ? 'open' : 'closed';
+            if (storedThink === undefined && !streaming) think.dataset.stepDefault = 'closed';
             else delete think.dataset.stepDefault;
             if (storedThink !== undefined) think.classList.toggle('collapsed', storedThink);
             else think.classList.toggle('collapsed',
-                answerThinkingDefaultCollapsed(!!streaming, expandThinking, settings.aiAlwaysCollapse === true,
+                answerThinkingDefaultCollapsed(stillThinking, settings.aiAlwaysCollapse === true,
                     settings.aiToolChainStyle === 'quote'));
+            // 折叠态懒渲染：收起的思考块不建正文 DOM（历史思考动辄数万字，整屏 markdown 渲染
+            // 是切会话卡顿的大头）；展开由上面的卡头 click 按需补渲染。
+            // data-lazy 标记空 body 是「还没渲染」而不是「等待模型响应」（引用块样式据此决定是否显示箭头）。
+            const thinkBody = think.querySelector('.ai-think-body');
+            if (!think.classList.contains('collapsed')) {
+                if (thinkBody) delete thinkBody.dataset.lazy;
+                ctx.ui.renderThinkBody(thinkBody, message, !!streaming);
+            } else if (thinkBody) {
+                thinkBody.dataset.lazy = '1';
+            }
             // 可访问性：卡头是原生 button（Enter/Space 自带），补 aria-expanded 并与折叠态保持同步
             //（点击路径由 chat-factory 的 toggleThink 统一同步，这里覆盖初始态与每帧重渲染）。
             const thinkHead = think.querySelector('.ai-think-head');

@@ -104,8 +104,10 @@ export function processItemKind(message: any): 'step' | 'prose' {
     if (message.silent || (message.systemNote && message.kind !== 'model-switch' && message.kind !== 'slim-note')) return 'step';
     if (message.role === 'tool') return message.ask ? 'prose' : 'step';
     if (message.role !== 'assistant') return 'prose';
-    // 有正文 = 中间回复（正文是给人读的叙述，不是步骤行）
-    return aiTextOf(message.content) ? 'prose' : 'step';
+    // 有正文 = 中间回复（正文是给人读的叙述，不是步骤行）。
+    // 只看 trim 后是否有字：会思考的模型常在思考轮里塞 "\n\n" 这种纯空白正文，
+    // 照字面判会把「只有思考的一步」误当叙述，把思考挤出步骤链、竖线切成几截。
+    return aiTextOf(message.content).trim() ? 'prose' : 'step';
 }
 
 export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
@@ -137,7 +139,8 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
             if (item.message.kind === 'changes-summary') continue;
             if (item.message.role !== 'assistant') continue;
             const message = item.message;
-            const valid = message.status === 'streaming' || message.content || message.status === 'error' ||
+            // 正文同样按 trim 判空：纯空白正文不是「有内容」，不能靠它把思考轮提拔成最终回答。
+            const valid = message.status === 'streaming' || aiTextOf(message.content).trim() || message.status === 'error' ||
                 message.status === 'stopped' || message.reasoning || (Array.isArray(message.toolCalls) && message.toolCalls.length);
             return valid ? item : null;
         }
@@ -183,7 +186,8 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
             .filter((item: ItemLike) => item.message.kind !== 'changes-summary');
         const streamingFinal = turnRunning && finalItem && live.assistant === finalItem.message;
         // 最终回答是否有正文可展示（流式/出错/停止都算；纯工具调用的 done 不算）。
-        const finalHasBody = !!(finalItem && (finalItem.message.content || finalItem.message.status !== 'done'));
+        // 正文按 trim 判空：只有 "\n\n" 的思考轮不算「有正文」，否则会抽成一条空白最终回答。
+        const finalHasBody = !!(finalItem && (aiTextOf(finalItem.message.content).trim() || finalItem.message.status !== 'done'));
         // 最终回答的思考链平时挂在「最后一个 items 段」的折叠体里；轮次进行中若最终回答本身
         // 不渲染（纯工具调用、等待终端执行/审批），也必须挂过去，否则思考链会在工具执行期间消失。
         const finalReasoning = !!(finalItem && finalItem.message.reasoning && deps.settings.aiShowThinking !== false &&
@@ -300,9 +304,9 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     const kind = processItemKind(item.message);
                     // 叙述与提问卡切断链条（竖线的语义是「这一串是连续步骤」），步骤本身进链。
                     if (kind === 'prose') chain = null;
-                    // 过程折叠展开时，中间轮次的思考链也一并展开（与最终回答的思考链保持一致）。
-                    deps.blocks.message(item.message, item.index, session, kind === 'step' ? ensureChain() : processBody,
-                        Object.assign({}, turnOptions, item.message.role === 'assistant' ? {expandThinking: true} : null));
+                    // 过程折叠展开时，中间轮次的思考链**不再**跟着强制展开（2026-12-19 作者口径：
+                    // 思考结束就默认收起，点开各自那行才看正文——历史里一屏摊开上万字思考太占空间）。
+                    deps.blocks.message(item.message, item.index, session, kind === 'step' ? ensureChain() : processBody, turnOptions);
                 }
                 if (segReasoning) {
                     // 最终回答的思考也是过程里的「一步」：挂进链里，别在竖线旁边留一张孤卡。
@@ -472,7 +476,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         } else if (archivedTotal || summaryText) {
             const tokens = trigger && Number(trigger.estimate) > 0 ? aiFormatCompactTokens(trigger.estimate) : '';
             summary = archivedTotal
-                ? '已压缩 ' + archivedTotal + ' 条历史记录' + (tokens ? '（约 ' + tokens + ' tokens）' : '')
+                ? '已压缩 ' + archivedTotal + ' 条历史记录' + (tokens ? '（压缩前估算 ' + tokens + ' tokens）' : '')
                 : '较早的历史已压缩为摘要';
             if (trigger && trigger.windowSize) {
                 const pct = trigger.estimate > 0 ? Math.round(trigger.estimate / trigger.windowSize * 100) : 0;

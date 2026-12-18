@@ -4,7 +4,7 @@
 // 操作栏局部重刷、工具卡落点接管、以及「执行器是同步布尔接口」这条硬约束（M2）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createTranscriptIncremental} from '../../src/ai/chat/ai-transcript-incremental.ts';
+import {createTranscriptIncremental, shouldRebuildBeforeToolCard} from '../../src/ai/chat/ai-transcript-incremental.ts';
 
 class FakeNode {
     nodeType = 1;
@@ -507,6 +507,24 @@ test('等价性（D7）：增量结果与同数据全量重建的结构一致', 
         .map((node: any) => node.dataset.drawn);
     assert.deepEqual(labels(h.host), labels(fresh.host), '增量与全量的轮次内容指纹必须一致');
     assert.equal(h.host.childNodes.length, fresh.host.childNodes.length, '节点总数一致（无重复 / 遗漏）');
+});
+
+test('工具续轮判据：上一句 assistant 还停在折叠体外的「最终回答」形态时要整轮重绘', () => {
+    const assistantMsg = {role: 'assistant', content: '', reasoning: '想', status: 'done'};
+    const hostOf = (inside: boolean) => {
+        const wrap: any = new FakeNode('ai-msg assistant');
+        // 真实 DOM 的 closest 返回最近祖先（不在折叠体里 = null，在链里 = 折叠体节点）。
+        wrap.closest = (selector: string) => (inside && selector === '.ai-process' ? new FakeNode('ai-process') : null);
+        return {querySelector: (selector: string) => selector === '.ai-msg.assistant[data-ai-idx="1"]' ? wrap : null};
+    };
+    // 流式期间它被画在折叠体外（最终回答形态）→ 新工具卡直接挂链尾会排到思考前面，必须重绘。
+    assert.equal(shouldRebuildBeforeToolCard(hostOf(false), 1, assistantMsg), true);
+    // 已经归回过程项（卡片在 .ai-process 里）→ 正常走增量挂卡。
+    assert.equal(shouldRebuildBeforeToolCard(hostOf(true), 1, assistantMsg), false);
+    // 上一句不是 assistant、索引无效、卡片还没画出来 → 不重绘，按原路径走。
+    assert.equal(shouldRebuildBeforeToolCard(hostOf(false), 1, {role: 'tool'}), false);
+    assert.equal(shouldRebuildBeforeToolCard(hostOf(false), -1, assistantMsg), false);
+    assert.equal(shouldRebuildBeforeToolCard({querySelector: () => null}, 1, assistantMsg), false);
 });
 
 test('多宿主（B3）：同一会话两份登记互不影响', () => {

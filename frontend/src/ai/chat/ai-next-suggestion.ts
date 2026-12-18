@@ -450,8 +450,41 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
         }
     }
 
+    /** 包裹引号的配对表：开 → 闭、闭 → 开（ASCII 引号两端同字）。 */
+    const QUOTE_OPEN: Record<string, string> = {'「': '」', '『': '』', '“': '”', '‘': '’', '"': '"', "'": "'"};
+    const QUOTE_CLOSE: Record<string, string> = {'」': '「', '』': '『', '”': '“', '’': '‘', '"': '"', "'": "'"};
+
     /**
-     * 清洗模型输出：只留第一行，去引号 / 「建议」前缀，压空白；标签与 JSON 残片丢弃。
+     * 摘包裹引号：**首尾成对才一起摘，落单的（句中找不到另一半）才单独摘**。
+     * 模型爱把整句包在引号里（“建议：补上测试”），那是包裹；句中引用术语的“执行中”是内容，不动。
+     * 以前是首尾各自盲摘：句尾引用术语的闭引号被当成包裹摘掉——模型给的是
+     * “徽标改成「视点」”，输入框里只剩“徽标改成「视点”（实测 2026-12-19）；
+     * 句首那一侧同理会剩下落单的闭引号（“「执行中」挪到左边”变成“执行中」挪到左边”）。
+     */
+    function stripWrapQuotes(text: string) {
+        let out = text;
+        for (let guard = 0; out && guard < 6; guard++) {
+            if (out.length < 2) {
+                if (QUOTE_OPEN[out]) out = '';
+                break;
+            }
+            const head = out[0];
+            const tail = out[out.length - 1];
+            if (QUOTE_OPEN[head] && tail === QUOTE_OPEN[head]) {
+                out = out.slice(1, -1).trim();
+            } else if (QUOTE_OPEN[head] && out.slice(1).indexOf(QUOTE_OPEN[head]) < 0) {
+                out = out.slice(1).trim();
+            } else if (QUOTE_CLOSE[tail] && out.slice(0, -1).indexOf(QUOTE_CLOSE[tail]) < 0) {
+                out = out.slice(0, -1).trim();
+            } else {
+                break;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 清洗模型输出：只留第一行，去包裹引号（成对才摘）/ 「建议」前缀，压空白；标签与 JSON 残片丢弃。
      *
      * 「用户口吻」的闸（都是实测踩过的）：
      *  ① 以助手征询口吻开头（需要我 / 要我 / 要不要我 / 我可以 / 我来…）→ 丢弃
@@ -469,12 +502,16 @@ export function createAINextSuggestion(deps: AINextSuggestionDeps) {
     function cleanSuggestion(raw: string, assistantText?: string) {
         let text = String(raw == null ? '' : raw).replace(/\r/g, '');
         const firstLine = text.split('\n').map((line) => line.trim()).find((line) => !!line) || '';
-        text = firstLine
-            .replace(/^[\s"'“”‘’「」『』]+/, '')
-            .replace(/[\s"'“”‘’「」『』。]+$/, '')
-            .replace(/^(?:建议(?:回复|回答|下一步)?|下一步|你可以|您可以|您可以回复)[：:]\s*/, '')
-            .replace(/\s+/g, ' ')
-            .trim();
+        // 「摘句末句号 → 摘包裹引号 → 去「建议：」前缀」循环到不再变化，三步会互相让位：
+        // “建议：补上测试” 先摘外层引号，前缀才露出来；建议：“补上测试” 先去前缀，引号才首尾成对。
+        text = firstLine;
+        for (let pass = 0; pass < 4; pass++) {
+            const before = text;
+            text = stripWrapQuotes(text.replace(/[\s。]+$/, '').trim())
+                .replace(/^(?:建议(?:回复|回答|下一步)?|下一步|你可以|您可以|您可以回复)[：:]\s*/, '');
+            if (text === before) break;
+        }
+        text = text.replace(/\s+/g, ' ').trim();
         if (!text) return '';
         if (text.length > AI_SUGGEST_MAX_CHARS) return '';
         // 标签 / JSON 残片 / 代码围栏：覆盖层展示这些只会误导用户。

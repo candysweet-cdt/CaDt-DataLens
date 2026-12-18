@@ -42,6 +42,10 @@ export function isTurnEndAssistant(session: SessionLike | null, index: number): 
     const msg = messages[index];
     if (!msg || msg.role !== 'assistant') return false;
     if (msg.status === 'streaming') return false;
+    // 带工具调用的 assistant 是过程步骤，不是最终回答：工具轮进行中（工具结果还没落 / 正在执行）
+    // 时它后面暂时没有别的 assistant，向后扫描会误判成轮次收尾，在「已深度思考」步骤下方
+    // 冒出复制 / 「由 AI 生成」操作行（作者实测反馈）。工具调用步骤一律不算收尾。
+    if (Array.isArray(msg.toolCalls) && msg.toolCalls.length) return false;
     for (let i = index + 1; i < messages.length; i += 1) {
         const m = messages[i];
         if (!m) continue;

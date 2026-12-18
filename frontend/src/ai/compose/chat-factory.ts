@@ -37,6 +37,7 @@ import {groupTurns, loopGuardLabel} from '../panel/pure-metrics.ts';
 import {windowStartFrom} from '../panel/pure-imports.ts';
 import {processThinkingDefaultCollapsed} from '../chat/ai-always-collapse.ts';
 import {aiThinkScrollState} from '../chat/ai-think-scroll.ts';
+import {parkImagesForRerender, restoreParkedImages} from '../chat/ai-image-view.ts';
 import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 import {nextCtxPopGeneration, isCurrentCtxPopGeneration} from '../core/ai-seq.ts';
 import {AI_RENDER_INITIAL_TOKENS, AI_RENDER_STEP_TOKENS} from '../panel/pure-misc.ts';
@@ -956,7 +957,11 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         // 思考链里的 svg/html 围栏是 AI 推理时写的代码示例，不是要渲染的图；可视化占位只在
         // 最终回答挂载，思考里的占位永远挂不上，会一直显示「正在生成可视化…」。这里关掉 widget，
         // 按普通代码块（仍带高亮）显示。
+        // 思考链里的图片同样跨帧保活：流式整段重写前摘出 <img>、写回后按源键移植回原槽位，
+        // 避免每帧重建后重新异步读图（读回前高度为 0 → 图片闪烁、整块上下跳）。
+        const parkedImages = parkImagesForRerender(body);
         body.innerHTML = ports.ui.renderMarkdown(text, {widgets: false});
+        restoreParkedImages(parkedImages, body);
         // 思考链是弱化的灰色区域：代码块只留代码区，不挂「js + 复制」工具栏（那行比代码本身还跳）
         if (!streaming) ports.ui.enhanceAICodeBlocks(body, {noBar: true});
         ports.ui.resolveAIImages(body);
@@ -1002,7 +1007,8 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
             : processThinkingDefaultCollapsed(ports.settings.aiAlwaysCollapse === true,
                 ports.settings.aiToolChainStyle === 'quote');
         if (collapsed) think.classList.add('collapsed');
-        if (storedThink === undefined) think.dataset.stepDefault = ports.settings.aiAlwaysCollapse ? 'closed' : 'open';
+        // 默认口径已改为「思考完即收起」：stepDefault 恒 closed（切换样式时「未手动点过」的思考项也随之收起）。
+        if (storedThink === undefined) think.dataset.stepDefault = 'closed';
         const head = document.createElement('button');
         head.type = 'button';
         head.className = 'ai-think-head';
@@ -1017,11 +1023,16 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         // 可访问性：卡头是原生 button（Enter/Space 自带），初始 aria-expanded 与折叠态一致；
         // 点击后由 toggleThink 同步。
         head.setAttribute('aria-expanded', String(!collapsed));
-        head.addEventListener('click', () => toggleThink(think));
         const body = document.createElement('div');
         body.className = 'ai-think-body';
-        renderThinkBody(body, message, false);
+        // 折叠态懒渲染（2026-12-19）：默认收起的思考块不先建正文 DOM，展开这一下再按需渲染
+        //（renderThinkBody 自带签名判等，重复调用不重建）。
+        head.addEventListener('click', () => {
+            toggleThink(think);
+            if (!think.classList.contains('collapsed')) renderThinkBody(body, message, false);
+        });
         think.append(head, body);
+        if (!collapsed) renderThinkBody(body, message, false);
         return think;
     }
 

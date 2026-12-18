@@ -213,6 +213,24 @@ test('isTurnEndAssistant：流式中的 assistant 不算轮次收尾（后面没
     assert.equal(isTurnEndAssistant(settled, 1), true, '同一条消息收尾后恢复为收尾');
 });
 
+test('isTurnEndAssistant：带工具调用的 assistant 是过程步骤，不算收尾', () => {
+    // 工具轮进行中：assistant 带 toolCalls 后紧接工具结果，它后面暂时没有别的 assistant；
+    // 若按「后面没有 user 就算收尾」会把它当轮次收尾，步骤链里冒出一行复制 / 「由 AI 生成」。
+    const session = {messages: [
+        {role: 'user', content: 'q'},
+        {role: 'assistant', content: '', reasoning: '想', status: 'done',
+            toolCalls: [{id: 'c1', name: 'search_text', arguments: '{}'}]},
+    ]};
+    assert.equal(isTurnEndAssistant(session, 1), false, '工具调用步骤不是轮次收尾');
+    const withFinal = {messages: [
+        ...session.messages,
+        {role: 'tool', content: 'ok', status: 'done'},
+        {role: 'assistant', content: 'answer', status: 'done'},
+    ]};
+    assert.equal(isTurnEndAssistant(withFinal, 1), false, '工具调用步骤即使有后续也不给操作行');
+    assert.equal(isTurnEndAssistant(withFinal, 3), true, '最终回答照常是轮次收尾');
+});
+
 test('appendActions：流式中的 assistant 不画操作行，结束后补画', () => {
     withFakeDocument(() => {
         const streaming = {role: 'assistant', content: 'partial', status: 'streaming'};

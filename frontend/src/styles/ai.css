@@ -4019,7 +4019,8 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     overflow: visible;
 }
 .ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row .ai-tool-head { padding: 3px 6px; border-radius: var(--r-xs); }
-.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row .ai-tool-head:hover { background: var(--hover); color: var(--text); }
+/* 引用块里悬停不铺底色：竖线里的行只靠文字提亮 + 箭头显出作反馈（铺底色像浮起的胶囊，与引用块语义不符） */
+.ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row .ai-tool-head:hover { background: none; color: var(--text); }
 .ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row .ai-tool-body {
     margin: 2px 0 6px 14px;
     border: 1px solid var(--ai-card-line);
@@ -4034,7 +4035,8 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
    思考行同一口径（它的 head 也是 flex：箭头 + 标签）。 */
 .ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row .ai-tool-chev,
 .ai-tool-chain-quote .ai-chain .ai-think-chev { order: 9; visibility: hidden; }
-/* 状态字永在最右（order 排在箭头之后）：箭头紧贴文字，状态钉右缘 */
+/* 状态字排在箭头之后（order 10，别被挤到箭头前）；但不再钉右缘——紧贴文字（margin-left 见下方
+   .ai-tool-chain-quote :is(.chain-row > .ai-tool-head,.ai-live-tool) .ai-tool-state 的 margin-left:0） */
 .ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row .ai-tool-state { order: 10; }
 .ai-tool-chain-quote .ai-chain .ai-tool-card.chain-row .ai-tool-head:hover .ai-tool-chev,
 .ai-tool-chain-quote .ai-chain .ai-think-head:hover .ai-think-chev { visibility: visible; }
@@ -4053,6 +4055,8 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
 }
 .ai-tool-chain-quote .ai-chain .ai-think { margin: 0; }
 .ai-tool-chain-quote .ai-think-head { padding: 3px 6px; border-radius: var(--r-xs); }
+/* 思考行同样不铺悬停底色（覆盖 .ai-think-head:hover 的通用底色） */
+.ai-tool-chain-quote .ai-think-head:hover { background: none; color: var(--text); }
 .ai-tool-chain-quote .ai-think-body {
     margin: 2px 0 6px 14px;
     border: 1px solid var(--ai-card-line);
@@ -4071,36 +4075,39 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
 .ai-quote-summary, .ai-step-quote-only, .ai-quote-think-label, .ai-think-ticker { display: none; }
 .ai-tool-chain-quote .ai-step-card-only,
 .ai-tool-chain-quote .ai-think.ai-step-waiting,
-.ai-tool-chain-quote .ai-think.thinking .ai-think-body:empty,
-.ai-tool-chain-quote .ai-think.thinking:has(> .ai-think-body:empty) .ai-think-chev,
+.ai-tool-chain-quote .ai-think.thinking .ai-think-body:empty:not([data-lazy]),
+.ai-tool-chain-quote .ai-think.thinking:has(> .ai-think-body:empty:not([data-lazy])) .ai-think-chev,
 .ai-tool-chain-quote .ai-think.ai-step-answered .ai-think-label { display: none; }
 .ai-tool-chain-quote .ai-step-quote-only,
 .ai-tool-chain-quote .ai-think.ai-step-answered .ai-quote-think-label { display: block; }
 .ai-tool-chain-quote .ai-think.ai-step-answered .ai-think-head { color: var(--muted); }
-/* 引用块流式思考：整张卡只占一行，思考文本在行内跑马灯右滚（只滚最新一截，点击行才展开全文）。
+/* 引用块流式思考：整张卡只占一行，思考文本在行内跑马灯左滚（只滚最新一截，点击行才展开全文）。
    收起（默认）时显示跑马灯，用户点开看正文后让位给正文。 */
 .ai-tool-chain-quote .ai-think.thinking:not(.ai-step-answered) .ai-think-ticker { display: block; }
 .ai-tool-chain-quote .ai-think.thinking:not(.ai-step-answered):not(.collapsed) .ai-think-ticker { display: none; }
+/* 标签不许被跑马灯挤扁：轨道的内容宽度极大，标签一旦允许收缩就会被压成一字一行（整行撑成三行）。
+   轨道本身用 0 弹性基准，只吃剩余宽度。 */
+.ai-tool-chain-quote .ai-think-head > :is(.ai-think-label, .ai-quote-think-label) {
+    flex: none;
+    white-space: nowrap;
+}
 .ai-think-ticker {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
-    -webkit-mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
-    mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 10px);
+    mask-image: linear-gradient(to right, transparent, #000 10px);
 }
 .ai-think-ticker-track {
     display: inline-flex;
     width: max-content;
-    animation: ai-think-ticker-run 20s linear infinite;
+    transform: translateX(var(--ai-ticker-shift, 0px));
+    transition: transform 140ms linear;
 }
-.ai-think-ticker-seg { flex: none; padding-inline-end: 3em; }
-@keyframes ai-think-ticker-run {
-    from { transform: translateX(-50%); }
-    to { transform: translateX(0); }
-}
+.ai-think-ticker-seg { flex: none; }
 @media (prefers-reduced-motion: reduce) {
-    .ai-think-ticker-track { animation: none; transform: translateX(0); }
+    .ai-think-ticker-track { transition: none; transform: none; }
 }
 .ai-tool-chain-quote .ai-process-head {
     max-width: 100%;
@@ -4127,12 +4134,21 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     border: 0;
     background: none;
 }
-/* 折叠体外的最终回答思考（流式时答案上方的「正在思考…」）不属于步骤链，不画独立竖线——
-   否则折叠体下面会多出第三截竖线，看起来像引用块断了。 */
+/* 折叠体外的最终回答思考（流式时答案上方的「正在思考…」）也算引用块里的一步：
+   自己画同款竖线、给同款缩进（6px 外边距 + 2px 竖线 + 8px 内边距，与 .ai-chain 几何一致），
+   和上面的步骤链对齐成同一条引用块（作者 2026-12-19：不再让它飘在竖线外）。 */
 .ai-tool-chain-quote .ai-msg.assistant:not(.ai-chain > .assistant) > .ai-think {
-    padding: 0;
-    margin: 0 0 0 9px;
+    padding: 0 0 0 8px;
+    margin: 0 0 0 6px;
     border: 0;
+    border-left: 2px solid var(--ai-card-line);
+    border-radius: 0;
+}
+/* 流式最终回答紧贴折叠体下方：消息区 12px 的 flex gap 会把竖线断成两截，这里对带思考的
+   最终回答收掉；轮次结束后思考块移回链内（hideThinking 不渲染它），:has 不再匹配、恢复常规间距。 */
+.ai-tool-chain-quote .ai-process + .ai-msg.assistant:has(> .ai-think) {
+    margin-top: -12px;
+    padding-top: 0;
 }
 .ai-tool-chain-quote .ai-live-tools,
 .ai-tool-chain-quote .ai-msg.tool:not(.ai-chain > .tool):has(> .ai-tool-card.chain-row),
@@ -4146,7 +4162,13 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     background: none;
     min-width: 0;
 }
-.ai-tool-chain-quote .ai-process-body > .ai-msg.assistant > .ai-think { margin: 0 0 6px; }
+/* 过程体里带正文的中间回复（切断链条的叙述段）不算引用块：思考块照旧不画竖线。
+   选择器必须带 :not(.ai-chain > .assistant) 与上一条同特异性并排在后面，才压得住上一条。 */
+.ai-tool-chain-quote .ai-process-body > .ai-msg.assistant:not(.ai-chain > .assistant) > .ai-think {
+    margin: 0 0 0 9px;
+    padding: 0;
+    border: 0;
+}
 .ai-tool-chain-quote .ai-msg.assistant > .ai-think + .ai-bubble > .ai-md:has(> .ai-typing:only-child),
 .ai-tool-chain-quote .ai-bubble:has(> .ai-live-tools) > .ai-md:has(> .ai-typing:only-child) { display: none; }
 .ai-tool-chain-quote .ai-msg.assistant > .ai-think + .ai-bubble > .ai-md:not(:empty) { margin-top: 6px; }
@@ -4171,8 +4193,6 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     font-variant-numeric: tabular-nums;
 }
 .ai-tool-chain-quote .ai-msg.tool .ai-tool-head:has(.ai-tool-head-toggle[hidden]) { cursor: default; }
-.ai-tool-chain-quote .ai-tool-head:focus-within,
-.ai-tool-chain-quote .ai-agent-view-body .ai-agv-tool-head:hover { background: var(--hover); }
 .ai-tool-chain-quote :is(.ai-think-head,.ai-process-head,.ai-agv-tool-head):focus-visible {
     outline: 1px solid var(--accent);
     outline-offset: -1px;
@@ -4211,7 +4231,10 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
 .ai-tool-chain-quote .ai-tool-card.chain-row.command .ai-tool-primary { font-family: var(--ai-chat-code-font, var(--editor-font-family)); }
 .ai-tool-chain-quote :is(.chain-row > .ai-tool-head,.ai-live-tool) .ai-tool-dir { flex-shrink: 4; }
 .ai-tool-chain-quote :is(.chain-row > .ai-tool-head,.ai-live-tool) .ai-tool-tag { padding: 0; background: none; }
+/* 引用块模式下状态字（执行中… / 等待审批… 等）挨着文字就行，不钉到行最右（作者 2026-12-19）：
+   盖掉 .ai-tool-state 基类的 margin-left:auto；order:10 仍排在悬停箭头之后，别挤到箭头前面。 */
 .ai-tool-chain-quote :is(.chain-row > .ai-tool-head,.ai-live-tool) .ai-tool-state {
+    margin-left: 0;
     max-width: 48%;
     white-space: nowrap;
     text-overflow: ellipsis;

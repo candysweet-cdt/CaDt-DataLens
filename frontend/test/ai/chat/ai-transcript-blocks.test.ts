@@ -455,6 +455,9 @@ test('过程项分类：无正文的助手项（思考 / 空回合）算步骤�
     assert.equal(processItemKind({role: 'assistant', reasoning: '想一下'}), 'step', '思考是过程里的一步');
     // 不思考的模型每个工具轮多一条空 assistant：必须算步骤，否则链条被切成一节一节
     assert.equal(processItemKind({role: 'assistant', content: ''}), 'step');
+    // 思考轮里只有 "\n\n" 这类纯空白正文也算步骤：否则「已深度思考」被挤出引用块、竖线被切碎
+    assert.equal(processItemKind({role: 'assistant', content: '\n\n', reasoning: '想一想'}), 'step', '纯空白正文不是中间回复');
+    assert.equal(processItemKind({role: 'assistant', content: ' \n\t ', reasoning: '想一想'}), 'step', '空白字符同理');
     assert.equal(processItemKind({role: 'assistant', content: '中间回复'}), 'prose');
     assert.equal(processItemKind({role: 'user'}), 'prose');
     // 隐藏的机械注入（.msg-silent）不能切断竖线：留在链内当隐藏节点（2026-12-17 断裂修复）
@@ -527,6 +530,49 @@ test('最终回答的思考块也挂进步骤链（不留竖线旁的孤卡）',
     assert.equal(placed.length, 1, '最终回答的思考块应已渲染');
     assert.ok(body.children[0].children.includes(placed[0]), '思考块要落在步骤链里');
     assert.equal(body.children[0].className, 'ai-chain');
+}));
+
+test('纯空白正文的思考轮留在步骤链里，不被提拔成最终回答（引用块竖线不断）', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host, live: {startedAt: Date.now()}, blocks: {
+        message: (message, index, _session, parent) => {
+            const node = fakeEl();
+            node.className = 'ai-msg ' + (message.role || '');
+            parent.appendChild(node);
+        },
+        thinking: () => {
+            const node = fakeEl();
+            node.className = 'ai-think';
+            return node;
+        },
+        changesSummary: () => fakeEl(),
+    }});
+    const mod = createAITranscriptBlocks(env.deps);
+    // 真实形态：会思考的模型每个工具轮都塞一条 content="\n\n" 的助手消息（只有思考没有正文）
+    const g = group([
+        {message: toolMsg({status: 'done'}), index: 1},
+        {message: assistantMsg({status: 'done', content: '\n\n', reasoning: '想一'}), index: 2},
+        {message: toolMsg({status: 'done'}), index: 3},
+        {message: assistantMsg({status: 'done', content: '\n\n', reasoning: '想二'}), index: 4},
+    ], userMsg());
+    mod.renderTurn(g, {id: 's1', messages: []}, true, host);
+
+    const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
+    const body = fold.children.find((c) => c.className === 'ai-process-body');
+    assert.equal(body.children.length, 1, '整轮只有一条步骤链，思考与工具不被纯空白正文切段');
+    assert.equal(body.children[0].className, 'ai-chain');
+    assert.equal(body.children[0].children.length, 4, '工具 / 思考 / 工具 + 最终回答思考全部挂进同一链');
+}));
+
+test('引用块样式：过程块流式中默认展开（不再整块默认收起）', withDom(async () => {
+    const host = fakeEl();
+    const env = makeEnv({host, settings: {aiToolChainStyle: 'quote'}, live: {startedAt: Date.now()}});
+    const mod = createAITranscriptBlocks(env.deps);
+    mod.renderTurn(group([{message: toolMsg({status: 'done'}), index: 1}], userMsg()),
+        {id: 'q1', messages: []}, true, host);
+    const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
+    assert.equal(fold.classList.contains('collapsed'), false, '引用块样式流式中默认展开');
+    assert.ok(fold.children.some((c) => c.className === 'ai-process-body'), '展开时 body 已建');
 }));
 
 test('提问卡不进步骤链（卡片自带交互，不能被竖线裹住）', withDom(async () => {

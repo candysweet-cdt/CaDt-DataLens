@@ -29,6 +29,7 @@ import {stickBottomOn} from '../chat/ai-scroll-runtime.ts';
 import {canSendMessage} from '../session/ai-session-scope.ts';
 import type {createAITurnRuntime} from '../turn/ai-turn-runtime.ts';
 import {shouldAnimateLayout, heightKeyframes, LAYOUT_MOTION_OPTIONS} from '../chat/ai-layout-motion.ts';
+import {shouldRebuildBeforeToolCard} from '../chat/ai-transcript-incremental.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import type {Backend} from '../../types/backend.d.ts';
@@ -618,7 +619,9 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         const videoBlocked = hasVideos && !!imageEntry && imageEntry.modalities && imageEntry.modalities.video === false;
         // 上下文门禁与发送共用一个口径（AI_CTX_SEND_BLOCK_RATIO，判定回写在 setCtxGate）：
         // 超限时任何发送（含排队/插话/抢占手势）都会被预检拒绝，按钮直接禁用并说明原因
-        const ctxOverLimit = ctxGate.blocked;
+        // /compact is dispatched as a local command, not a new conversation turn.
+        const localCompact = /^\/compact(?:\s|$)/i.test((el.input?.value || '').trim());
+        const ctxOverLimit = ctxGate.blocked && !localCompact;
         syncArchivedBanner(archived);
         const bridgeCommand = isBridgeSendCommand(el.input?.value || '');
         el.send.disabled = Boolean(!gate.ok || (!bridgeCommand && (!hasProfile || imageBlocked || videoBlocked || ctxOverLimit ||
@@ -701,6 +704,14 @@ export function createTurnDomain(ports: TurnPorts): TurnDomain {
         const forPanel = host === el.messages;
         const index = session.messages.indexOf(toolMessage);
         if (index < 0) return;
+        // 上一句 assistant 还停在「最终回答」形态（流式期间画在折叠体外）：工具续轮不走
+        // finishStream 重绘，直接挂卡会让它排到该回复的思考条前面（顺序倒挂）。整轮重绘
+        // 让 renderTurn 把这条 assistant 归回过程项，思考回到链内、工具卡排在其后。
+        if (shouldRebuildBeforeToolCard(host, index - 1, session.messages[index - 1])) {
+            if (forPanel) renderMessages(true);
+            else renderSideChatInto(host, session.id, true);
+            return;
+        }
         const wrap = document.createElement('div');
         wrap.className = 'ai-msg tool';
         wrap.dataset.aiIdx = String(index);

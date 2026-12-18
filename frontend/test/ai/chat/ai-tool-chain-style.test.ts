@@ -109,6 +109,14 @@ test('行内细节：箭头只在悬停时出现且跟在文字后，成功行�
         '箭头未改成「悬停才出现 + 排在文字之后」');
     assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-tool-card\.chain-row \.ai-tool-head:hover \.ai-tool-chev,/, '工具行悬停时箭头未显出');
     assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-think-head:hover \.ai-think-chev \{ visibility: visible; \}/, '思考行悬停时箭头未显出');
+    // 引用块里悬停不铺底色：只靠文字提亮 + 箭头显出作反馈（铺底色像浮起的胶囊）
+    assert.match(css,
+        /\.ai-tool-chain-quote \.ai-chain \.ai-tool-card\.chain-row \.ai-tool-head:hover \{ background: none; color: var\(--text\); \}/,
+        '引用块工具行悬停不应铺底色');
+    assert.match(css, /\.ai-tool-chain-quote \.ai-think-head:hover \{ background: none; color: var\(--text\); \}/,
+        '引用块思考行悬停不应铺底色');
+    assert.doesNotMatch(css, /\.ai-tool-chain-quote \.ai-tool-head:focus-within,\s*\n?\s*\.ai-tool-chain-quote \.ai-agent-view-body \.ai-agv-tool-head:hover/,
+        '引用块行的聚焦 / 子代理视图悬停不应再铺底色');
     // 状态字：成功收尾的行不显示（完成 / 已应用 / 0.48 s 已执行），但中断行必须保留（结果未知要看得见）
     assert.match(css,
         /\.ai-tool-chain-quote \.ai-chain \.ai-tool-card\.chain-row\.done:not\(\.interrupted\) \.ai-tool-state,/,
@@ -118,6 +126,19 @@ test('行内细节：箭头只在悬停时出现且跟在文字后，成功行�
         '成功行未隐藏耗时徽标');
     assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-tool-card\.chain-row \.ai-tool-state \{ order: 10; \}/,
         '状态字未固定在最右（非成功行的箭头会被挤到状态字之后）');
+});
+
+test('引用块：流式最终回答的「正在思考…」也画进引用块（同款竖线与缩进）', () => {
+    const css = read('src/styles/ai.css');
+    assert.match(css,
+        /\.ai-tool-chain-quote \.ai-msg\.assistant:not\(\.ai-chain > \.assistant\) > \.ai-think \{[\s\S]{0,140}border-left: 2px solid var\(--ai-card-line\)/,
+        '最终回答的流式思考没有画进引用块（还在竖线外）');
+    assert.match(css,
+        /\.ai-tool-chain-quote \.ai-process \+ \.ai-msg\.assistant:has\(> \.ai-think\) \{\s*margin-top: -12px;/,
+        '流式最终回答与折叠体之间未收掉 12px 间距，竖线会断成两截');
+    assert.match(css,
+        /\.ai-tool-chain-quote \.ai-process-body > \.ai-msg\.assistant:not\(\.ai-chain > \.assistant\) > \.ai-think \{[\s\S]{0,120}border: 0;/,
+        '过程体里的中间回复思考不应画竖线（叙述段切断链条）');
 });
 
 // ---- 引用块流式思考：等待占位不进引用块 + 单行跑马灯 ----
@@ -130,11 +151,13 @@ test('等待模型响应占位：未收到思考 token 时在引用块下隐藏�
     assert.match(css, /\.ai-tool-chain-quote \.ai-think\.ai-step-waiting,/, '引用块下未隐藏等待占位行');
 });
 
-test('引用块流式思考：只占一行，思考文本在行内向右滚（跑马灯），点击才展开', () => {
+test('引用块流式思考：只占一行，思考文本实时贴到末尾（随输出推进），点击才展开', () => {
     const cards = read('src/ai/tools/ai-tool-cards.ts');
     assert.match(cards, /ticker\.className = 'ai-think-ticker'/, '思考行缺少跑马灯容器');
     assert.match(cards, /track\.className = 'ai-think-ticker-track'/, '思考行缺少跑马灯轨道');
     assert.match(cards, /aiThinkTickerText\(message\.reasoning\)/, '跑马灯文本未按思考内容更新');
+    assert.match(cards, /syncThinkTickerTail\(ticker\)/, '跑马灯未实时定位到文本末尾');
+    assert.match(cards, /Math\.ceil\(seg\.scrollWidth\) - viewport/, '跑马灯位移未按「内容宽 - 视口宽」推进');
     const css = read('src/styles/ai.css');
     assert.match(css,
         /\.ai-tool-chain-quote \.ai-think\.thinking:not\(\.ai-step-answered\) \.ai-think-ticker \{ display: block; \}/,
@@ -142,11 +165,23 @@ test('引用块流式思考：只占一行，思考文本在行内向右滚（�
     assert.match(css,
         /\.ai-tool-chain-quote \.ai-think\.thinking:not\(\.ai-step-answered\):not\(\.collapsed\) \.ai-think-ticker \{ display: none; \}/,
         '点开看正文后跑马灯应隐藏');
-    // 折叠体外的最终回答思考不画独立竖线（否则引用块下方多出第三截断线）
-    assert.match(css, /\.ai-tool-chain-quote \.ai-msg\.assistant:not\(\.ai-chain > \.assistant\) > \.ai-think \{\s*padding: 0;\s*margin: 0 0 0 9px;\s*border: 0;\s*\}/,
-        '最终回答的思考卡仍画独立竖线，引用块会断裂');
-    assert.match(css, /@keyframes ai-think-ticker-run \{\s*from \{ transform: translateX\(-50%\); \}\s*to \{ transform: translateX\(0\); \}/,
-        '跑马灯应向右滚（作者口径：一直右滚）');
+    // 折叠体外的最终回答思考也画进引用块（作者 2026-12-19：竖线不再把它晾在外面）
+    assert.match(css,
+        /\.ai-tool-chain-quote \.ai-msg\.assistant:not\(\.ai-chain > \.assistant\) > \.ai-think \{\s*padding: 0 0 0 8px;\s*margin: 0 0 0 6px;\s*border: 0;\s*border-left: 2px solid var\(--ai-card-line\);/,
+        '最终回答的流式思考没画进引用块（竖线 / 缩进与 .ai-chain 不一致）');
+    // 作者口径（2026-12-19）：不再 20s 恒速循环滚动，位移由思考输出驱动（实时定位到最后）
+    assert.match(css,
+        /\.ai-think-ticker-track \{[\s\S]{0,160}transform: translateX\(var\(--ai-ticker-shift, 0px\)\);[\s\S]{0,60}transition: transform 140ms linear;/,
+        '跑马灯轨道未按 --ai-ticker-shift 实时位移（或缺少平滑过渡）');
+    assert.equal(/@keyframes ai-think-ticker-run|animation: ai-think-ticker-run/.test(css), false,
+        '跑马灯不应再保留恒速循环动画（20s 一圈与思考速度无关）');
+    assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.ai-think-ticker-track \{ transition: none; transform: none; \}/,
+        '减少动态偏好下跑马灯应停在开头不位移');
+    // 单行护栏：标签不许被轨道挤扁换行（auto 基准会把「正在思考…」压成一字一行）
+    assert.match(css, /\.ai-think-ticker \{[\s\S]{0,40}flex: 1 1 0;/,
+        '跑马灯轨道必须以 0 为弹性基准，否则标签被挤扁换行');
+    assert.match(css, /\.ai-tool-chain-quote \.ai-think-head > :is\(\.ai-think-label, \.ai-quote-think-label\) \{[\s\S]{0,60}flex: none;[\s\S]{0,40}white-space: nowrap;/,
+        '思考行标签必须不收缩且不换行（跑马灯整行只占一行）');
     assert.match(css, /\.ai-quote-summary, \.ai-step-quote-only, \.ai-quote-think-label, \.ai-think-ticker \{ display: none; \}/,
         '跑马灯默认隐藏（胶囊样式不出现）');
 });
