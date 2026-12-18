@@ -97,17 +97,18 @@ test('定向事件只给目标窗口，复用请求同一 reqId 只执行和应�
     assert.equal(log.length, 11);
 });
 
-test('视图只看当前根；旧根仍受保护；陌生根被丢弃；资源监听保留增删与溢位信息', () => {
+test('树只看当前根；编辑器独立过滤路径；保护仍只消费自己的根', () => {
     const {appEvents, emit} = windowHarness();
     const log: string[] = [];
     const alerts: any[] = [];
+    const editorRoots: string[] = [];
     let root = 'D:/old';
     let memo: ((value: unknown) => void) | null = null;
     installWorkspaceEvents({
         appEvents, currentRoot: () => root, currentWatchRoot: () => root,
         normalizeWsKey: key => key.toLowerCase(), hasRoot: key => key === 'd:/old',
         currentExplorer: () => ({handleExternalChanges: () => log.push('tree')}),
-        handleExternalDocChanges: () => log.push('doc'), attributePluginServiceWrites: () => log.push('attribution'),
+        handleExternalDocChanges: p => editorRoots.push(p.root), attributePluginServiceWrites: () => log.push('attribution'),
         onMemoChange: payload => memo?.(payload), emitPluginChange: key => log.push(key),
         onMemoResource: () => log.push('resource'),
         panel: () => ({handleResourceChange: () => log.push('ai'), handleBridgeResourceChange: () => log.push('mail')}),
@@ -119,7 +120,9 @@ test('视图只看当前根；旧根仍受保护；陌生根被丢弃；资源�
     emit('workspace-changed', {root: 'D:/other'});
     emit('workspace-changed', {root});
     emit('resource-changed', {kind: 'wipeguard', key: root, paths: ['a'], removed: ['b'], present: ['c'], overflow: true});
-    assert.deepEqual(log, ['tree', 'doc', 'attribution', 'memo', root, 'resource', 'ai', 'mail']);
+    emit('resource-changed', {kind: 'editor-documents', key: 'D:/outside', paths: ['a.txt']});
+    assert.deepEqual(log, ['tree', 'attribution', 'memo', root, 'resource', 'ai', 'mail']);
+    assert.deepEqual(editorRoots, ['D:/OLD', 'D:/other', root, 'D:/outside']);
     assert.deepEqual(alerts, [{root: 'D:/OLD'}, {root}, {root, paths: ['a'], removed: ['b'], present: ['c'], overflow: true}]);
 });
 

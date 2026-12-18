@@ -225,6 +225,7 @@ GetDataSource
 GetDeveloperMode
 GetEnvVars
 GetFileStat
+GetFileStatVersion
 GetIntegrationStatus
 GetLogPath
 GetOnboarding
@@ -509,6 +510,7 @@ UnwatchWipeguardRoot
 UnwatchWorkspace
 UnwatchWorkspaceFor
 UpdatePluginFromUrl
+WatchEditorDirectories
 WatchGitRoot
 WatchWipeguardRoot
 WatchWorkspace

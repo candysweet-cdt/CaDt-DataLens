@@ -68,6 +68,10 @@ const (
 )
 
 func watchDirectory(root string, stop <-chan struct{}, emit func(events []watchEvent, overflow bool)) error {
+	return watchDirectoryScoped(root, true, stop, emit, nil)
+}
+
+func watchDirectoryScoped(root string, recursive bool, stop <-chan struct{}, emit func(events []watchEvent, overflow bool), ready func()) error {
 	ptr, err := windows.UTF16PtrFromString(root)
 	if err != nil {
 		return err
@@ -117,6 +121,12 @@ func watchDirectory(root string, stop <-chan struct{}, emit func(events []watchE
 	buf := make([]byte, 64*1024)
 	var overlapped windows.Overlapped
 	overlapped.HEvent = event
+	waitPoll := uint32(watchWaitPollMillis)
+	if !recursive {
+		// Editor paths have multiple exact-directory handles. Wait on kernel
+		// events; the uncommon stop-signal failure needs only a slow guard.
+		waitPoll = 30_000
+	}
 	for {
 		select {
 		case <-stop:
@@ -128,7 +138,7 @@ func watchDirectory(root string, stop <-chan struct{}, emit func(events []watchE
 			handle,
 			&buf[0],
 			uint32(len(buf)),
-			true,
+			recursive,
 			windows.FILE_NOTIFY_CHANGE_FILE_NAME|
 				windows.FILE_NOTIFY_CHANGE_DIR_NAME|
 				windows.FILE_NOTIFY_CHANGE_LAST_WRITE|
@@ -140,10 +150,14 @@ func watchDirectory(root string, stop <-chan struct{}, emit func(events []watchE
 		if err != nil && !errors.Is(err, windows.ERROR_IO_PENDING) {
 			return fmt.Errorf("ReadDirectoryChanges %s: %w", filepath.Base(root), err)
 		}
+		if ready != nil {
+			ready()
+			ready = nil
+		}
 		// 目录通知与 stop 谁先到听谁的：stop 侧走取消挂起读的收尾路径。
 		for {
 			wake, waitErr := windows.WaitForMultipleObjects(
-				[]windows.Handle{event, stopEvent}, false, watchWaitPollMillis)
+				[]windows.Handle{event, stopEvent}, false, waitPoll)
 			if waitErr != nil {
 				return fmt.Errorf("等待目录通知失败：%w", waitErr)
 			}
@@ -153,7 +167,14 @@ func watchDirectory(root string, stop <-chan struct{}, emit func(events []watchE
 				return nil
 			}
 			if wake == uint32(windows.WAIT_TIMEOUT) {
-				continue // 保险丝：回到内层重新等（此时挂起读仍然有效）
+				select {
+				case <-stop:
+					_ = windows.CancelIoEx(handle, &overlapped)
+					_ = windows.GetOverlappedResult(handle, &overlapped, &returned, true)
+					return nil
+				default:
+					continue // 挂起读仍有效，不重新注册、不访问磁盘。
+				}
 			}
 			break
 		}

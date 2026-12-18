@@ -140,6 +140,14 @@ func (a *App) WatchGitRoot(ctx context.Context, root string) error {
 	return watch.WatchGitRoot(a.Watcher, watchOwnerName(ctx), root)
 }
 
+// WatchEditorDirectories registers a bounded set of exact parent directories for this window.
+func (a *App) WatchEditorDirectories(ctx context.Context, dirs []string) {
+	owner := watchOwnerName(ctx)
+	watch.SetEditorDirectories(a.Watcher, owner, dirs, func() bool {
+		return ctx != nil && ctx.Err() == nil && a.winReg.Get(owner) != nil
+	})
+}
+
 // releaseWindowOwnedState 窗口关闭时摘掉该窗口名下的一切监听与租约（工作区监听
 // 槽 / 资源监听 / memo 写权租约）。浏览器实例的回收单独走 BrowserCloseByOwner
 // （见 window_factory.go 的 WindowClosing 钩子）。
@@ -147,6 +155,7 @@ func (a *App) releaseWindowOwnedState(owner string) {
 	if owner == "" {
 		return
 	}
+	watch.ReleaseEditorDirectories(a.Watcher, owner)
 	a.Watcher.UnwatchWorkspaceFor(owner)
 	// git 仓库根监听同属这个窗口：工作区槽一撤它会补开一路，紧接着在这里一并摘掉
 	watch.UnwatchGitRoot(a.Watcher, owner)

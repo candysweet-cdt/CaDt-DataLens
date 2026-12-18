@@ -82,25 +82,27 @@ test('轮询兜底：宽限期内没有实时消息时读到结果', async () =>
     assert.equal(backend.calls.stop, 1);
 });
 
-test('取消：页面里按 Esc 后轮询读到 cancelled', async () => {
+test('取消：页面里按 Esc 后轮询读到 cancelled', async (t) => {
     const backend = fakeBackend(() => JSON.stringify({cancelled: true, picks: []}));
+    t.mock.timers.enable({apis: ['setTimeout']});
     let cancelled = '';
-    startBrowserElementPick({
+    const session = startBrowserElementPick({
         docId: 'd3',
         backend,
         ...windowOpts,
-        onPicked: () => {
-            throw new Error('不应交付');
-        },
-        onCancelled: (reason) => {
-            cancelled = reason;
-        },
+        onPicked: () => { assert.fail('不应交付'); },
+        onCancelled: reason => { cancelled = reason; },
     });
-    await wait(60);
+    await Promise.resolve();
+    await Promise.resolve();
+    t.mock.timers.tick(windowOpts.liveGraceMs);
+    t.mock.timers.tick(1);
+    await Promise.resolve();
+    await Promise.resolve();
     assert.equal(cancelled, 'cancelled');
     assert.equal(backend.calls.stop, 1);
+    session.stop();
 });
-
 test('页面刷新：连续 null 超过窗口判定为 lost', async () => {
     const backend = fakeBackend(() => 'null');
     let cancelled = '';

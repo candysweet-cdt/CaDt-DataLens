@@ -492,3 +492,43 @@ test('主窗：受检写入优先使用内容版本，保存后同时更新版�
     assert.equal(doc.diskMtime,'m1');
     assert.equal(Reflect.get(doc,'diskVersion'),'v1');
 });
+
+test('外部原子替换：另一可见分栏同 mtime 但新版本，只重载该页面板', async () => {
+    const {doc, deps, disk, api, events} = makeConflict(false);
+    const focused = makeTextDoc().doc;
+    const appended = [];
+    Object.assign(doc, {diskVersion: 'v1', pane: {
+        remove() {},
+        parentElement: {isConnected: true, appendChild: n => appended.push(n)},
+    }});
+    Object.assign(disk, {version: 'v2', diskVersion: 'v2', diskMtime: doc.diskMtime});
+    const originalEditor = focused.editor;
+    Object.assign(deps, {file: focused, editor: originalEditor, docs: [focused, doc], currentMode: 'tree'});
+    assert.equal(await api.reloadActive({quiet: true, external: true, externalDoc: doc, canApplyExternal: () => true}), true);
+    assert.equal(doc.diskMtime, 'm0');
+    assert.equal(doc.editor.getText(), '磁盘版本');
+    assert.equal(deps.file, focused);
+    assert.equal(deps.editor, originalEditor);
+    assert.equal(deps.currentMode, 'tree');
+    assert.deepEqual(events, ['open', 'destroy']);
+    assert.deepEqual(appended, [(doc as typeof doc & {pane: unknown}).pane]);
+});
+
+test('外部重载：读取期间开始编辑、关闭、或离开分栏时不销毁旧缓冲', async () => {
+    for (const mode of ['edit', 'close', 'hidden']) {
+        const {doc, deps, disk, api, events} = makeConflict(false);
+        const reply = deferred<typeof disk>();
+        deps.backend = {OpenFile: () => reply.promise};
+        let visible = true;
+        const original = doc.editor;
+        const running = api.reloadActive({quiet: true, external: true, externalDoc: doc, canApplyExternal: () => visible});
+        if (mode === 'edit') { doc.editRevision++; doc.dirty = true; }
+        else if (mode === 'close') { deps.docs = []; }
+        else visible = false;
+        reply.resolve(disk);
+        assert.equal(await running, false, mode);
+        assert.equal(doc.editor, original, mode);
+        assert.equal(events.includes('destroy'), false, mode);
+        assert.equal(doc.diskMtime, 'm0', mode);
+    }
+});

@@ -79,9 +79,12 @@ const reloadActive = async (opts: any = {}) => {
         return false;
     };
     if (opts.guard && !opts.guard()) return cancelled();
-    const doc = deps.file;
+    const doc = opts.external && opts.externalDoc ? opts.externalDoc : deps.file;
     if (!doc || !doc.path) return false;
-    const {path, editor, editRevision, diskMtime} = doc;
+    const visible = () => opts.external && opts.canApplyExternal ? opts.canApplyExternal() : deps.file === doc;
+    const blocked = () => doc.dirty || doc.composing || doc.csvPendingCell || doc.saveInFlight;
+    if (opts.external && (!visible() || blocked())) return false;
+    const {path, editor, editRevision, diskMtime, diskVersion} = doc;
     try {
         // 解码用的编码：默认取该格式的「打开编码」设置；状态栏「重新读取」会显式传一次性的
         // 新编码（opts.encoding），只在本次重读生效，不改用户的格式偏好。
@@ -90,12 +93,21 @@ const reloadActive = async (opts: any = {}) => {
         if (opts.guard && !opts.guard()) return cancelled();
         if (!data || data.isDir || typeof data.content !== 'string') throw new Error('无法读取有效的文件内容');
         if (doc.path !== path || doc.editor !== editor || !deps.docs.includes(doc)) return false;
-        if (opts.external && doc.diskMtime !== diskMtime) return false;
-        if (deps.file !== doc || (opts.external && (doc.dirty || doc.composing || doc.saveInFlight || doc.editRevision !== editRevision))) {
+        if (opts.external && (doc.diskMtime !== diskMtime || doc.diskVersion !== diskVersion)) return false;
+        if (!visible() || (opts.external && (blocked() || doc.editRevision !== editRevision))) {
             doc.staleOnDisk = true;
             deps.syncSavedTab(doc);
             return false;
         }
+        if (opts.external && diskVersion && data.version === diskVersion) {
+            if (doc.staleOnDisk || doc.missingOnDisk) {
+                doc.staleOnDisk = doc.missingOnDisk = false;
+                deps.syncSavedTab(doc);
+            }
+            return false;
+        }
+        const active = deps.file === doc;
+        const paneHost = doc.pane?.parentElement;
         const fresh = deps.createDoc(data);
         // 重载保位：销毁旧编辑器前抓住光标/滚动/折叠，重建后还回去——
         // 否则 AI 改文件后标签跳回顶部，用户找不到刚才看的位置。
@@ -150,7 +162,7 @@ const reloadActive = async (opts: any = {}) => {
         doc.audioReleased = false;
         doc.loading = false;
         doc.bannerDismissed = false;
-        Object.assign(doc, fresh, {id: doc.id, dirty: false, staleOnDisk: false, csvPendingCell: null,
+        Object.assign(doc, fresh, {id: doc.id, dirty: false, staleOnDisk: false, missingOnDisk: false, csvPendingCell: null,
             untitled: false, text: null, content: data.content, bookmarks: doc.bookmarks || new Set()});
         let nextMode = keepMode;
         if (doc.binary) {
@@ -167,23 +179,30 @@ const reloadActive = async (opts: any = {}) => {
         }
         if (nextMode === 'table' && !doc.format.table) nextMode = 'tree';
         doc.mode = nextMode;
-        deps.editor = null;
+        if (active) deps.editor = null;
         deps.createDocEditor(doc);
         deps.renderBookmarks(doc);
         doc.pane.classList.add('active');
-        deps.editor = doc.editor;
-        deps.currentMode = doc.mode;
-        deps.updateDocChrome();
-        deps.setDirty(false);
-        deps.applyAceMode();
+        if (active) {
+            deps.editor = doc.editor;
+            deps.currentMode = doc.mode;
+            deps.updateDocChrome();
+            deps.setDirty(false);
+            deps.applyAceMode();
+        } else {
+            if (paneHost?.isConnected) paneHost.appendChild(doc.pane);
+            deps.syncSavedTab(doc);
+            doc.editor?.aceEditor?.resize();
+        }
         if (savedView && typeof deps.applyDocView === 'function') {
             try { deps.applyDocView(doc, savedView); } catch (e) { /* 忽略原因：视图状态恢复是尽力而为，文档重载已成功，旧视图与新档位不兼容时按默认视图继续。 */ }
         }
         if (wasSplit && deps.canSplitDoc(doc)) deps.enterSplitView(doc);
-        deps.humanizeCounts();
+        if (active) deps.humanizeCounts();
         if (!opts.quiet) deps.flash('已重新加载 ' + doc.name);
         return true;
     } catch (e: any) {
+        if (opts.external && doc.path === path && doc.editor === editor && doc.diskVersion === diskVersion) opts.retryExternal?.();
         if (!opts.quiet) deps.flash('重新加载失败：' + e, true);
         return false;
     }
@@ -350,6 +369,7 @@ function applySaveResult(doc: any, result: SavedDocument) {
     doc.diskMtime = saveMtime || '';
     doc.diskVersion = result.diskVersion;
     doc.staleOnDisk = false;
+    doc.missingOnDisk = false;
     if (encodingChanged) doc.enc = enc;
     if (identityChanged) {
         doc.path = path;

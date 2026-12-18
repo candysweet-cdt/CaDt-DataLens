@@ -1740,6 +1740,7 @@ const mockBackend: any = {
         return all.slice(Number(offset) || 0);
     },
     async WatchWorkspace() { return null; },
+    async WatchEditorDirectories() { return null; },
     // git 仓库根监听（真实后端 internal/watch/gitroot.go，事件 git-changed）。mock 没有文件监听，
     // 只回成功：让前端走「监听覆盖 → 60 秒兜底」分支，与真实后端在 Windows 上的行为一致。
     async WatchGitRoot() { return null; },
@@ -5116,6 +5117,7 @@ const mockBackend: any = {
     // 护栏：test/core/backend-mock-parity.test.ts 断言绑定基线里每个方法这里都有同名实现。
 
     // ---- 文件状态（写前冲突检测链）----
+    async GetFileStatVersion(path: string) { return this.GetFileStat(path); },
     async GetFileStat(path: any) {
         const writes = window.__mockWrites || {};
         const known = Object.prototype.hasOwnProperty.call(writes, path);

@@ -19,6 +19,9 @@ type watchSlot struct {
 // 对它的工作区静默失明——审查第 1 项）。
 type Watcher struct {
 	deps           Deps
+	editorMu       sync.Mutex
+	editorDirs     map[string]*editorDirectory
+	editorClosed   bool
 	mu             sync.Mutex
 	slots          map[string]*watchSlot
 	wipeguardRoots map[string]*wipeguardRootWatch

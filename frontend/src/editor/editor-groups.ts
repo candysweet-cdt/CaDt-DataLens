@@ -34,7 +34,7 @@ import {installStickyScroll} from './engine/sticky-scroll.ts';
 
 import {tabKindOf, tabMetaOf, tabIconName, shouldStowBrowserDocOnClose} from '../core/tab-kinds.ts';
 import {showPatchView, disposePatchView} from './patch-view.ts';
-import {legacyPathKey} from '../core/path-key.ts';
+import {createExternalDocSync} from './engine/external-doc-sync.ts';
 // 宿主注入的宽 deps：只列工厂体实际读取的键；函数键统一签名，值键按实际形态标注。
 type Dict = Record<string, any>;
 interface EditorGroupsDeps {
@@ -769,6 +769,7 @@ function mergeEditorGroup(ref: any, intoRef: any) {
 function renderTabs() { renderEditorLayout(); }
 
 function renderEditorLayout() {
+    externalDocs.syncDirectories();
     deps.syncRunButtonState();
     // 提示条先移出布局区，避免被整体清空
     if (deps.els.banner && deps.els.banner.parentElement === deps.els.tabsHost) deps.els.layerHost.appendChild(deps.els.banner);
@@ -1112,10 +1113,11 @@ function tabTooltip(doc: any) {
         if (spec.task) bits.push(taskSnippetForTab(spec.task));
         return bits.join('\n') + lockTip;
     }
-    return (doc.path || doc.name) + (doc.staleOnDisk ? '\n（已在外部修改）' : '') + lockTip;
+    return (doc.path || doc.name) + (doc.missingOnDisk ? '\n（磁盘文件已移走或删除，编辑内容已保留）' : doc.staleOnDisk ? '\n（已在外部修改）' : '') + lockTip;
 }
 
 function syncSavedTab(doc: any, identityChanged = false) {
+    if (identityChanged) externalDocs.syncDirectories();
     const tab = (deps.els.tabsHost as HTMLElement).querySelector<HTMLElement>('.etabs .tab[data-doc-id="' + doc.id + '"]');
     if (!tab) return;
     tab.classList.toggle('dirty', !!doc.dirty);
@@ -2022,6 +2024,7 @@ async function activateDoc(doc: any) {
         if (deps.onDocVisible) deps.onDocVisible(doc);
         // 即便已是 active，若被手动横滚出可视区，重新聚焦时也应滚回定位
         scheduleRevealActiveTabs();
+        externalDocs.refresh(doc);
         return;
     }
     // 切换标签时先暂停上一个标签的视频/音频：面板只是被隐藏，不会自动停音频
@@ -2093,68 +2096,26 @@ async function activateDoc(doc: any) {
         lastTabSwitchLog = {id: doc.id, at: now};
         deps.activityLog.log('tab.switch', doc.name, {});
     }
-    if (doc.staleOnDisk && !doc.dirty) {
-        deps.reloadActive({quiet: true, external: true});
-    }
+    externalDocs.syncDirectories();
+    externalDocs.refresh(doc);
 }
 
-// ---------- 外部修改检测（写盘前冲突 + 读盘自动刷新） ----------
-const externalDocTimers = new Map();
-
-function handleExternalDocChanges(payload: any) {
-    if (!payload || !deps.backend.GetFileStat) return;
-    const root = legacyPathKey(payload.root || '')
-    if (!root) return;
-    const changed = new Set<any>();
-    if (payload.overflow) {
-        for (const doc of deps.docs) if (doc.path && !doc.browser) changed.add(doc);
-    } else {
-        for (const rel of payload.paths || []) {
-            const full = root + '/' + String(rel || '').replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
-            for (const doc of deps.docs) {
-                if (!doc.path || doc.browser) continue;
-                if (doc.path.replace(/\\/g, '/').toLowerCase() === full) changed.add(doc);
-            }
-        }
-    }
-    for (const doc of Array.from(changed)) {
-        const prev = externalDocTimers.get(doc.id);
-        if (prev) clearTimeout(prev);
-        externalDocTimers.set(doc.id, setTimeout(() => {
-            externalDocTimers.delete(doc.id);
-            checkDocExternalChange(doc).catch(() => {});
-        }, 350));
-    }
+function visibleExternalDoc(doc: any): boolean {
+    return deps.file === doc || (!!doc?.pane && groupOfDoc(doc.id)?.activeId === doc.id);
 }
-
-// 磁盘 mtime 与打开/上次保存时不同：干净文档自动重载，脏文档标记 staleOnDisk（保存时弹冲突）
-async function checkDocExternalChange(doc: any) {
-    if (!doc || !doc.path || doc.browser || !deps.backend.GetFileStat) return;
-    if (!doc.diskMtime) return;
-    let st: any = null;
-    try {
-        await doc.saveInFlight;
-        if (!deps.docs.includes(doc)) return;
-        const {path, diskMtime} = doc;
-        st = await deps.backend.GetFileStat(path);
-        if (path !== doc.path || diskMtime !== doc.diskMtime || !deps.docs.includes(doc)) return;
-    } catch (e) {
-        return;
-    }
-    if (!st || !st.exists || st.mtime === doc.diskMtime) return;
-    if (doc.dirty || doc.composing || doc.saveInFlight) {
-        doc.staleOnDisk = true;
-        syncSavedTab(doc);
-        return;
-    }
-    if (doc === deps.file) {
-        const ok = await deps.reloadActive({quiet: true, external: true});
-        if (ok) deps.flash('文件已在外部修改，已自动重新加载 ' + doc.name);
-    } else {
-        doc.staleOnDisk = true;
-        syncSavedTab(doc);
-    }
-}
+const externalDocs = createExternalDocSync({
+    docs: () => deps.docs, active: () => deps.file, backend: () => deps.backend,
+    visible: visibleExternalDoc, mark: syncSavedTab, flash: deps.flash,
+    reload: (doc, retry, current) => deps.reloadActive({quiet: true, external: true, externalDoc: doc,
+        canApplyExternal: () => current() && visibleExternalDoc(doc), retryExternal: retry}),
+});
+const handleExternalDocChanges = externalDocs.handle;
+queueMicrotask(externalDocs.syncDirectories);
+window.addEventListener('focus', externalDocs.focus);
+window.addEventListener('pagehide', () => {
+    window.removeEventListener('focus', externalDocs.focus);
+    externalDocs.dispose();
+}, {once: true});
 
 
 
@@ -2245,6 +2206,7 @@ function closeDocNow(doc: any, remember: any = true, opts: any = undefined) {
         doc.tabUnmount = null;
     }
     deps.docs.splice(idx, 1);
+    externalDocs.syncDirectories();
     doc.markdownLive?.dispose();
     if (doc.editor) {
         if (doc.editor.aceEditor) unhookAceSmoothScroll(doc.editor.aceEditor);

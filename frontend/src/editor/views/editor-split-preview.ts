@@ -722,7 +722,7 @@ function enterSplitView(doc: any) {
         doc.text = doc.editor.getText();
         if (!doc.dirty) doc.bases.code = doc.text;
         doc.mode = 'code';
-        deps.currentMode = 'code';
+        if (deps.file === doc) deps.currentMode = 'code';
         if (doc.pane) {
             doc.pane.classList.remove('preview-active', 'svg-render-active', 'html-preview-active');
             doc.pane.classList.add('split-active');
@@ -742,10 +742,12 @@ function enterSplitView(doc: any) {
             hookSplitScrollSync(doc);
             hookPreviewScrollSync(doc);
         }
-        deps.applyAceMode(true);
-        deps.showBanner(doc, doc.parseError);
-        deps.updateStatus();
-        deps.updateSearchState();
+        if (deps.file === doc) {
+            deps.applyAceMode(true);
+            deps.showBanner(doc, doc.parseError);
+            deps.updateStatus();
+            deps.updateSearchState();
+        }
     } catch (e) {
         deps.flash('打开分屏失败：' + (e as Error).message, true);
     } finally {

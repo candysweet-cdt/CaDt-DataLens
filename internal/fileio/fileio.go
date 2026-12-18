@@ -512,9 +512,10 @@ func formatFileMtime(t time.Time) string {
 
 // FileStatInfo 文件磁盘状态（外部修改检测用）。
 type FileStatInfo struct {
-	Exists bool   `json:"exists"`
-	Mtime  string `json:"mtime"`
-	Size   int64  `json:"size"`
+	Exists  bool   `json:"exists"`
+	Mtime   string `json:"mtime"`
+	Size    int64  `json:"size"`
+	Version string `json:"version,omitempty"`
 }
 
 // GetFileStat 返回文件当前修改时间（UnixNano 字符串）；文件不存在时 Exists=false。
@@ -531,6 +532,17 @@ func (f *Files) GetFileStat(path string) (*FileStatInfo, error) {
 		return nil, err
 	}
 	return &FileStatInfo{Exists: true, Mtime: formatFileMtime(info.ModTime()), Size: info.Size()}, nil
+}
+
+func (f *Files) GetFileStatVersion(path string) (*FileStatInfo, error) {
+	s, err := readSnapshot(path, false)
+	if os.IsNotExist(err) {
+		return &FileStatInfo{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &FileStatInfo{Exists: true, Mtime: formatFileMtime(s.info.ModTime()), Size: s.info.Size(), Version: s.version}, nil
 }
 
 // SaveFileResult 保存结果：Conflict=true 表示磁盘已被外部修改，本次未写入。

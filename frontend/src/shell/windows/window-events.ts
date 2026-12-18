@@ -1,6 +1,7 @@
 // 主窗口控制请求和资源变更分别接线。onWindow 只收发给本窗的命令；
 // onWorkspace 只驱动聚焦目录；保护监听不能随聚焦根切走而失效。
 import type {WindowEvents} from './window-lifetime.ts';
+import {acceptWorkspace} from '../../core/event-scope.ts';
 
 type WindowCommandDeps = {
     appEvents: Pick<WindowEvents, 'onWindow'>;
@@ -75,11 +76,17 @@ export function installWorkspaceEvents(deps: WorkspaceEventsDeps) {
     // 防破坏监听还需接收切走后仍在保护的旧根，不接其他窗口的陌生根。
     appEvents.onApp('workspace-changed', payload => {
         if (!payload?.root) return;
+        // Editor tabs can outlive the focused tree root. The editor independently matches open paths.
+        if (!acceptWorkspace(payload, deps.currentRoot())) deps.handleExternalDocChanges(payload);
         const key = deps.normalizeWsKey(payload.root);
         if (!key || (key !== deps.normalizeWsKey(deps.currentWatchRoot()) && !deps.hasRoot(key))) return;
         deps.guard()?.handleWorkspaceEvent(payload);
     });
     appEvents.onApp('resource-changed', payload => {
+        if (payload?.kind === 'editor-documents') {
+            deps.handleExternalDocChanges({root: payload.key, paths: payload.paths, overflow: payload.overflow});
+            return;
+        }
         deps.onMemoResource(payload);
         const panel = deps.panel();
         panel?.handleResourceChange?.(payload);
