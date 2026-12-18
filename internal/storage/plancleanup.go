@@ -7,11 +7,14 @@
 package storage
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -23,7 +26,8 @@ const (
 	// planClearMaxItems 单次清除上限：设置页一次挑几百个是正常量级，再多说明调用方不对。
 	planClearMaxItems = 500
 	// planNameMax 单个文件名长度上限（与 Windows 文件系统口径一致）。
-	planNameMax = 255
+	planNameMax         = 255
+	planPreviewMaxBytes = 1 << 20 // 只读预览不将超大文件传到 UI
 )
 
 // PlanFileInfo 扫描出的单个文件（只读）。非 `plan-*.md` 命名的文件同样返回，
@@ -107,6 +111,55 @@ func (s *Service) ScanPlanFiles(workspaceRoot string) ([]PlanFileInfo, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// ReadPlanFile checks the scanned entry again, then reads only bounded UTF-8 text
+// through the workspace root. The renderer cannot supply an absolute file path.
+func (s *Service) ReadPlanFile(workspaceRoot, name string, mtimeMs int64) (string, error) {
+	ws := normalizeWorkspace(workspaceRoot)
+	if !filepath.IsAbs(ws) || !validPlanFileName(name) || mtimeMs <= 0 {
+		return "", fmt.Errorf("计划文件或工作区无效，请重新扫描")
+	}
+	root, err := os.OpenRoot(ws)
+	if err != nil {
+		return "", fmt.Errorf("无法打开计划所在的工作区：%w", err)
+	}
+	defer root.Close()
+	rel := filepath.Join(".cadt", planSubDir, name)
+	sameSnapshot := func(info os.FileInfo) bool {
+		return info.Mode().IsRegular() && info.ModTime().UnixMilli() == mtimeMs
+	}
+	info, err := root.Lstat(rel)
+	if err != nil || !sameSnapshot(info) {
+		return "", fmt.Errorf("计划文件已变化，请重新扫描")
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return "", fmt.Errorf("无法读取计划文件：%w", err)
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !sameSnapshot(opened) || !os.SameFile(info, opened) {
+		return "", fmt.Errorf("计划文件已变化，请重新扫描")
+	}
+	if opened.Size() > planPreviewMaxBytes {
+		return "", fmt.Errorf("计划文件超过 1 MiB，无法预览")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, planPreviewMaxBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("读取计划文件失败：%w", err)
+	}
+	if len(data) > planPreviewMaxBytes {
+		return "", fmt.Errorf("计划文件超过 1 MiB，无法预览")
+	}
+	after, err := f.Stat()
+	if err != nil || !after.ModTime().Equal(opened.ModTime()) || after.Size() != opened.Size() {
+		return "", fmt.Errorf("计划文件已变化，请重新扫描")
+	}
+	if !utf8.Valid(data) || bytes.ContainsRune(data, 0) {
+		return "", fmt.Errorf("计划文件不是 UTF-8 文本")
+	}
+	return strings.TrimPrefix(string(data), "\uFEFF"), nil
 }
 
 // ClearPlanFiles 按文件名把计划文件送回收站。names 只认 `plan-*.md`（一段式校验，

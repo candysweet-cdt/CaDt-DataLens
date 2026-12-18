@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，539 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，540 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 340 / 含 unknown 199 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 341 / 含 unknown 199 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -713,6 +713,7 @@ export interface Backend {
     StorageClearPlanFiles(workspaceRoot: string, items: unknown[]): Promise<unknown[]>;
     /** @go StorageScan(workspaceRoot string) → (Report, error) // 待补: Report */
     StorageScan(workspaceRoot: string): Promise<unknown>;
+    StorageReadPlanFile(workspaceRoot: string, name: string, mtimeMs: number): Promise<string>;
     /** @go StorageScanPlanFiles(workspaceRoot string) → ([]PlanFileInfo, error) // 待补: PlanFileInfo */
     StorageScanPlanFiles(workspaceRoot: string): Promise<unknown[]>;
     StructureDir(dir: string): Promise<string>;

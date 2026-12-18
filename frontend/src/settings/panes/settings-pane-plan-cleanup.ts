@@ -9,9 +9,10 @@
 // 渲染照 settings-pane-wipeguard.js 的先例 append 到 storage pane，与主面板零耦合；
 // 逻辑类全部由 main.js 经 deps 注入（settings 域不 import ai 域），纯函数在
 // ai/core/plan-cleanup.js（有独立测试）。
-import {createBadge, createCheckbox} from '../../core/ui/public.ts';
+import {createBadge, createCheckbox, createModal, type ModalShell} from '../../core/ui/public.ts';
 import {el} from '../../core/dom.ts';
 import {formatBytes} from '../../core/humanize.ts';
+import {stripTrailingSlashes, toPosixPath} from '../../core/path-key.ts';
 import {formatBackupTime, resolveDep} from './settings-pane-wipeguard.ts';
 import type {ConfirmDialogFn} from '../../types/dialogs.d';
 
@@ -25,24 +26,102 @@ type PlanCleanupDeps = {
     aiPanel: unknown;
     flash?: (msg: string, error?: boolean) => void;
     confirmAction?: ConfirmDialogFn;
-    openVirtualDoc?: (name: string, text: string) => void;
 };
+type PlanEntry = {
+    name: string;
+    title: string;
+    kind: string;
+    reason: string;
+    mtimeMs: number;
+    size: number;
+    expired: boolean;
+    defaultChecked: boolean;
+    sessionIds: string[];
+};
+
+// 仅对明确属于扫描根的会话写清除墓碑。全局会话仍用于分类，未知归属不会误升成默认勾选的孤儿。
+function tombstoneRootKey(value: unknown): string {
+    const path = toPosixPath(stripTrailingSlashes(String(value ?? '').trim()));
+    return /^[A-Za-z]:\//.test(path) ? path.toLowerCase() : path;
+}
+
 export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
-    // 四个纯函数经 deps 注入（main.js 组合根 import ai/core/plan-cleanup.js）
+    // 每个扫描、列表行和确认回调绑定「根 + 世代」。回到同一根也不能复活上一次的操作。
     const state = {
-        entries:  ([]) as (any[]),
-        selected:  (new Set()) as (Set<string>),
+        root: rootVal(),
+        generation: 0,
+        entries: [] as PlanEntry[],
+        selected: new Set<string>(),
         scanned: false,
         busy: false,
         error: '',
         notice: '',
     };
+    let disposed = false;
+    let navigationPending = false;
+    let previewRequest = 0;
+    let deleteIntent = 0;
+    let previewModal: ModalShell | undefined;
+
+    function dismissPreview() {
+        ++previewRequest;
+        previewModal?.close();
+    }
+
+    function syncWorkspace() {
+        const next = rootVal();
+        if (disposed || navigationPending || next === state.root) return;
+        state.root = next;
+        invalidateScan();
+    }
+
+    function invalidateScan() {
+        ++state.generation;
+        dismissPreview();
+        state.entries = [];
+        state.selected.clear();
+        state.scanned = false;
+        state.busy = false;
+        state.error = '';
+        state.notice = '';
+        paint();
+    }
+
+    function suspendWorkspace() {
+        if (disposed) return;
+        // 在目标根查询返回前也不允许继续操作上一窗口的列表或确认。
+        navigationPending = true;
+        invalidateScan();
+    }
+
+    function resumeWorkspace() {
+        if (disposed) return;
+        const wasPending = navigationPending;
+        navigationPending = false;
+        syncWorkspace();
+        if (wasPending) paint();
+    }
+
+    function isCurrent(generation: number) {
+        return !disposed && !navigationPending && generation === state.generation && state.root === rootVal();
+    }
+
+    function canUseScan(generation: number) {
+        syncWorkspace();
+        return isCurrent(generation) && !!state.root && state.scanned && !state.busy;
+    }
+
+    function dispose() {
+        disposed = true;
+        ++state.generation;
+        dismissPreview();
+        state.entries = [];
+        state.selected.clear();
+    }
 
     // deps 的形态约定（与 settings-pane-wipeguard 一致）：main.js 用 `get x() { return x }` 注入。
     // **值类**（backend / root / planCleanup / aiPanel）走 resolveDep；**函数类**
-    // （flash / confirmAction / openVirtualDoc）本身就是函数，直接用——对函数类调 resolveDep
-    // 会把它「无参调一次」：confirmAction 会变成打开关窗确认框（点确认直接 ForceClose 退出应用），
-    // openVirtualDoc 会拿到 undefined 正文抛 length 错。
+    // （flash / confirmAction）本身就是函数，不能交给 resolveDep 当 getter 执行。
     function coreMod() { return resolveDep(deps.planCleanup, null); }
     function backendObj() { return resolveDep(deps.backend, null); }
     function rootVal() { return String(resolveDep(deps.root, '') || ''); }
@@ -61,6 +140,8 @@ export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
     }
 
     function paint() {
+        if (disposed) return;
+        const generation = state.generation;
         const host = document.getElementById('plan-cleanup-section');
         if (!host) return;
         host.textContent = '';
@@ -82,8 +163,9 @@ export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
                 label: '全选',
                 checked: allChecked,
                 title: '勾选 / 取消全部可清理的计划文件',
-                onChange: (event: any) => {
-                    const target =  (event.target) as (HTMLInputElement);
+                onChange: (event: Event) => {
+                    if (!canUseScan(generation)) return;
+                    const target = event.target as HTMLInputElement;
                     state.selected = target.checked
                         ? new Set(selectable.map((entry: any) => entry.name))
                         : new Set();
@@ -94,19 +176,20 @@ export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
         }
         const scanBtn = el('button', 'dlg-btn', state.busy ? '扫描中…' : (state.scanned ? '重新扫描' : '扫描过期计划')) as HTMLButtonElement;
         scanBtn.type = 'button';
-        scanBtn.disabled = state.busy;
-        scanBtn.addEventListener('click', () => { void scan(); });
+        scanBtn.disabled = state.busy || navigationPending || !state.root;
+        scanBtn.addEventListener('click', () => { if (isCurrent(generation)) void scan(); });
         control.appendChild(scanBtn);
         const deleteBtn = el('button', 'dlg-btn' + (selected.length ? ' danger' : ''), deleteLabel(selected)) as HTMLButtonElement;
         deleteBtn.type = 'button';
-        deleteBtn.disabled = state.busy || !selected.length;
-        deleteBtn.addEventListener('click', () => requestDelete(selected));
+        deleteBtn.disabled = state.busy || !state.root || !selected.length;
+        deleteBtn.addEventListener('click', () => requestDelete(generation));
         control.appendChild(deleteBtn);
         head.appendChild(control);
         host.appendChild(head);
 
         const hint = state.error || state.notice
-            || (state.busy ? '正在处理…' : (state.scanned ? '' : '尚未扫描：点「扫描过期计划」列出本工作区的计划文件。'));
+            || (navigationPending ? '正在切换工作区…' : !state.root ? '请先在编辑窗口打开工作区。'
+                : state.busy ? '正在处理…' : state.scanned ? '' : '尚未扫描：点「扫描过期计划」列出本工作区的计划文件。');
         if (hint) host.appendChild(el('div', 'set-desc', hint));
 
         if (!state.scanned) return;
@@ -116,7 +199,7 @@ export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
         }
         const list = el('div', 'stg-rows');
         list.id = 'plan-cleanup-list';
-        for (const entry of state.entries) list.appendChild(buildRow(entry));
+        for (const entry of state.entries) list.appendChild(buildRow(entry, generation));
         host.appendChild(list);
         host.appendChild(el('div', 'set-desc',
             '默认只勾「孤儿」（对应会话已不存在）；临时会话、未批准、在用、残留要自己勾。'
@@ -145,7 +228,7 @@ export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
         return '删除选中 ' + totals.selectedCount + ' 份 · ' + formatBytes(totals.selectedBytes);
     }
 
-    function buildRow(entry: any) {
+    function buildRow(entry: PlanEntry, generation: number) {
         const row = el('div', 'stg-row' + (entry.kind === 'invalid' ? ' stg-row-empty' : ''));
         const main = el('div', 'stg-row-main');
         const title = el('span', 'stg-row-title', entry.title || entry.name);
@@ -166,8 +249,9 @@ export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
             const check = createCheckbox({
                 checked: state.selected.has(entry.name),
                 title: '勾选后计入「删除选中」',
-                onChange: (event: any) => {
-                    const target =  (event.target) as (HTMLInputElement);
+                onChange: (event: Event) => {
+                    if (!canUseScan(generation)) return;
+                    const target = event.target as HTMLInputElement;
                     if (target.checked) state.selected.add(entry.name);
                     else state.selected.delete(entry.name);
                     paint();
@@ -177,21 +261,27 @@ export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
         }
         const previewBtn = el('button', 'stg-tile-open', '预览') as HTMLButtonElement;
         previewBtn.type = 'button';
-        previewBtn.disabled = entry.kind === 'invalid';
-        previewBtn.addEventListener('click', () => { void preview(entry); });
+        previewBtn.disabled = state.busy || entry.kind === 'invalid';
+        previewBtn.addEventListener('click', () => { void preview(entry, generation); });
         holder.appendChild(previewBtn);
         row.appendChild(holder);
         return row;
     }
 
-    async function scan() {
+    async function scan(keepNotice = false) {
+        syncWorkspace();
+        if (disposed || navigationPending || state.busy || !state.root) return;
         const backend = backendObj();
         const core = coreMod();
-        const root = rootVal();
-        if (state.busy) return;
+        const root = state.root;
+        const generation = ++state.generation;
+        dismissPreview();
         state.busy = true;
+        state.scanned = false;
+        state.entries = [];
+        state.selected.clear();
         state.error = '';
-        state.notice = '';
+        if (!keepNotice) state.notice = '';
         paint();
         try {
             if (!backend || !core || typeof backend.StorageScanPlanFiles !== 'function') {
@@ -199,7 +289,9 @@ export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
             }
             if (!root) throw new Error('未打开工作区');
             const files = await backend.StorageScanPlanFiles(root);
+            if (!isCurrent(generation)) return;
             const metas = typeof backend.AISessionList === 'function' ? await backend.AISessionList() : [];
+            if (!isCurrent(generation)) return;
             const sessions: any[] = [];
             for (const raw of Array.isArray(metas) ? metas : []) {
                 try {
@@ -209,38 +301,54 @@ export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
                     // 单条 meta 损坏只影响它的分类（该会话可能被判孤儿）——扫描继续
                 }
             }
-            state.entries = core.buildPlanCleanupList({files: Array.isArray(files) ? files : [], sessions, now: Date.now()});
+            const rootKey = tombstoneRootKey(root);
+            const scopedIds = new Set(sessions
+                .filter(meta => rootKey && tombstoneRootKey(meta.workspace) === rootKey)
+                .map(meta => String(meta.id ?? '')));
+            const entries: PlanEntry[] = core.buildPlanCleanupList({files: Array.isArray(files) ? files : [], sessions, now: Date.now()});
+            state.entries = entries.map(entry => ({...entry, sessionIds: entry.sessionIds.filter(id => scopedIds.has(id))}));
             state.selected = new Set(state.entries.filter((entry: any) => entry.defaultChecked).map((entry: any) => entry.name));
             state.scanned = true;
         } catch (e) {
-            state.error = '扫描失败：' + ((e as Error)?.message || e);
+            if (isCurrent(generation)) state.error = '扫描失败：' + ((e as Error)?.message || e);
         } finally {
-            state.busy = false;
-            paint();
+            if (isCurrent(generation)) {
+                state.busy = false;
+                paint();
+            }
         }
     }
 
-    async function preview(entry: any) {
-        const core = coreMod();
+    async function preview(entry: PlanEntry, generation: number) {
+        if (!canUseScan(generation) || entry.kind === 'invalid' || !state.entries.includes(entry)) return;
         const backend = backendObj();
-        const opener = depFn('openVirtualDoc');
-        const abs = core && typeof core.planCleanupPath === 'function' ? core.planCleanupPath(rootVal(), entry.name) : '';
-        if (!abs || !opener || !backend || typeof backend.OpenFile !== 'function') return;
+        const root = state.root;
+        const request = ++previewRequest;
+        const canShow = () => isCurrent(generation) && request === previewRequest && !state.busy &&
+            !document.hidden &&
+            !!document.querySelector('#dlg-settings:not(.hidden) .settings-pane[data-pane="storage"]:not(.hidden)');
         try {
-            // OpenFile 的正文在 content 字段（FileData），不是 text——读错字段会开出空文档
-            const read = await backend.OpenFile(abs, 'auto');
-            if (!read) throw new Error('读取失败');
-            if (read.isDir) throw new Error('这是目录，不是文件');
-            if (read.binary) throw new Error('二进制文件不能预览');
-            const text = read.content != null ? String(read.content) : '';
-            opener(entry.name, text, {readOnlyFixed: true, viewKind: 'plan'});
+            if (typeof backend?.StorageReadPlanFile !== 'function') throw new Error('当前后端版本不支持计划文件预览');
+            const text = await backend.StorageReadPlanFile(root, entry.name, entry.mtimeMs);
+            if (!canShow()) return;
+            const body = el('pre', 'plan-cleanup-preview-body', text || '（空文件）');
+            body.tabIndex = 0;
+            previewModal ??= createModal({
+                id: 'plan-cleanup-preview', ariaLabel: '计划文件预览（只读）', mask: 'auto',
+                cardClass: ['plan-cleanup-preview'], initialFocus: '.dialog-close', restoreFocus: true,
+            });
+            previewModal.open({title: entry.name + '（只读）', body});
         } catch (e) {
-            flashMsg('读取计划文件失败：' + ((e as Error)?.message || e), true);
+            if (canShow()) flashMsg('读取计划文件失败：' + ((e as Error)?.message || e), true);
         }
     }
 
-    function requestDelete(selected: any) {
+    function requestDelete(generation: number) {
+        if (!canUseScan(generation)) return;
+        const selected = selectedEntries();
         if (!selected.length) return;
+        const root = state.root;
+        const intent = ++deleteIntent;
         const core = coreMod();
         const totals = core
             ? core.planCleanupTotals(state.entries, new Set(selected.map((entry: any) => entry.name)))
@@ -251,34 +359,47 @@ export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
         // 「ForceClose」默认动作（点确认会直接关掉应用）。
         const confirm = depFn('confirmAction');
         
-        const run: () => Promise<void> = () => doDelete(selected);
-        if (confirm) confirm(message, run, '删除', '清除计划文件', 'danger');
-        else void run();
+        const run = async () => {
+            if (intent !== deleteIntent || !canUseScan(generation) || root !== state.root) {
+                flashMsg('工作区或计划列表已变更，请重新扫描并确认。', true);
+                return;
+            }
+            ++deleteIntent; // 同一次确认只消费一次，不能重复发起。
+            await doDelete(root, selected);
+        };
+        // 删除必须有显式确认；不因宿主缺少弹窗而退化成直接删除。
+        if (confirm) {
+            dismissPreview(); // 防止上一个预览的晚响应盖住这个确认框。
+            confirm(message, run, '删除', '清除计划文件', 'danger');
+        } else flashMsg('当前界面无法确认删除。', true);
     }
 
-    async function doDelete(selected: any) {
+    async function doDelete(root: string, selected: PlanEntry[]) {
         const backend = backendObj();
-        const root = rootVal();
         if (!backend || typeof backend.StorageClearPlanFiles !== 'function') {
             flashMsg('当前后端版本不支持计划文件删除', true);
             return;
         }
+        const generation = ++state.generation;
+        dismissPreview();
         state.busy = true;
         state.error = '';
         state.notice = '';
         paint();
-        let results: any[] = [];
+        let results: any[] | null = null;
         try {
-            const items = selected.map((entry: any) => ({name: entry.name, mtimeMs: entry.mtimeMs}));
+            const items = selected.map(({name, mtimeMs}) => ({name, mtimeMs}));
             results = await backend.StorageClearPlanFiles(root, items) || [];
             await applySessionCleanup(results, selected);
         } catch (e) {
-            state.error = '删除失败：' + ((e as Error)?.message || e);
+            if (isCurrent(generation)) flashMsg('清理计划文件失败：' + ((e as Error)?.message || e), true);
         } finally {
-            state.busy = false;
+            if (isCurrent(generation)) {
+                state.busy = false;
+                if (results) summarize(results);
+                await scan(!!results);
+            }
         }
-        summarize(results);
-        await scan();
     }
 
     function summarize(results: any) {
@@ -328,7 +449,9 @@ export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
         }
     }
 
-    async function renderSection() {
+    function renderSection() {
+        syncWorkspace();
+        if (disposed) return;
         const pane = document.querySelector('.settings-pane[data-pane="storage"]');
         if (!pane) return;
         let host = document.getElementById('plan-cleanup-section');
@@ -341,5 +464,5 @@ export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
         paint();
     }
 
-    return {renderSection, scan};
+    return {renderSection, scan, syncWorkspace, suspendWorkspace, resumeWorkspace, dispose};
 }

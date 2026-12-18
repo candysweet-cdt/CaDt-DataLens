@@ -477,6 +477,7 @@ StopTimer
 StorageClear
 StorageClearPlanFiles
 StorageScan
+StorageReadPlanFile
 StorageScanPlanFiles
 StructureDir
 SuggestCopyName

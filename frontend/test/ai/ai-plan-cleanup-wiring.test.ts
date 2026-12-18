@@ -29,7 +29,7 @@ test('设置页：storage pane 渲染完追加「计划文件」区块', () => {
     assert.ok(at > 0, '找不到 storage pane 渲染调用');
     const block = main.slice(at, at + 900);
     assert.match(block, /await settingsPanePlanCleanup\.renderSection\(\);/, '区块必须在 storage pane 渲染后追加');
-    assert.match(main, /cleanup: \{planCleanup: planCleanupCore,/, '纯函数经组合根注入（settings 不 import ai 域）');
+    assert.match(main, /cleanup: \{planCleanup: planCleanupCore\}/, '纯函数经组合根注入（settings 不 import ai 域）');
     assert.match(pane, /pane\.appendChild\(host\)/, '区块 append 到 storage pane');
     assert.match(pane, /host\.id = 'plan-cleanup-section'/, '区块 id 固定');
 });
@@ -37,28 +37,27 @@ test('设置页：storage pane 渲染完追加「计划文件」区块', () => {
 test('设置页：删除与扫描都走绑定，且删除只传文件名 + mtime', () => {
     assert.match(pane, /backend\.StorageScanPlanFiles\(root\)/);
     assert.match(pane, /backend\.StorageClearPlanFiles\(root, items\)/);
-    assert.match(pane, /items = selected\.map\(\(entry: any\) => \(\{name: entry\.name, mtimeMs: entry\.mtimeMs\}\)\)/,
+    assert.match(pane, /items = selected\.map\(\(\{name, mtimeMs\}\) => \(\{name, mtimeMs\}\)\)/,
         '只传文件名 + mtime，绝不传路径（附录 B1）');
     assert.match(pane, /api\.applyDeleted\(ids\)/, '删完要让面板收尾（清 activePlan + 写墓碑）');
 });
 
 // 事故护栏（实机）：函数类 deps 走 resolveDep 会被「无参调一次」——
-// confirmAction 变成打开关窗确认框（点确认直接 ForceClose 退出应用）、openVirtualDoc 拿到
-// undefined 正文抛 length 错。值类才用 resolveDep。
-test('函数类 deps（flash / confirmAction / openVirtualDoc）不得走 resolveDep', () => {
-    for (const key of ['flash', 'confirmAction', 'openVirtualDoc']) {
+// confirmAction 会变成打开关窗确认框（点确认直接 ForceClose 退出应用）。值类才用 resolveDep。
+test('函数类 deps（flash / confirmAction）不得走 resolveDep', () => {
+    for (const key of ['flash', 'confirmAction']) {
         const misuse = new RegExp('resolveDep\\(deps\\.' + key + '\\b');
         assert.ok(!misuse.test(pane), 'deps.' + key + ' 是函数，不能交给 resolveDep（会把它无参调一次）');
     }
     assert.match(pane, /function depFn\(name: keyof PlanCleanupDeps\)/, '函数类 deps 走 depFn 取值');
     assert.match(pane, /const confirm = depFn\('confirmAction'\)/);
-    assert.match(pane, /const opener = depFn\('openVirtualDoc'\)/);
 });
 
-// 预览读的是 FileData 的 content 字段：写成 read.text 会开出空白文档（实机踩过）。
-test('预览：正文取 OpenFile 的 content 字段', () => {
-    assert.match(pane, /read\.content != null \? String\(read\.content\)/);
-    assert.ok(!/read\.text\b/.test(pane), 'OpenFile 返回的是 content，不是 text');
+test('预览：仅通过扫描条目绑定读取，正文进入可见纯文本 modal 而不是隐藏编辑区', () => {
+    assert.match(pane, /StorageReadPlanFile\(root, entry\.name, entry\.mtimeMs\)/);
+    assert.match(pane, /el\('pre', 'plan-cleanup-preview-body', text/);
+    assert.match(pane, /previewModal\.open\(\{title: entry\.name/);
+    assert.doesNotMatch(pane, /\b(?:innerHTML|openVirtualDoc|OpenFile)\b/);
 });
 
 test('openPlan：墓碑守卫在 status 分支之前（补写与预览都要拦）', () => {
@@ -84,7 +83,7 @@ test('面板 API 暴露 planCleanup（设置页经 deps 调进来）', () => {
 });
 
 test('dev mock 补齐四个新绑定（缺一个 dev 模式即崩）', () => {
-    for (const name of ['StorageScanPlanFiles', 'StorageClearPlanFiles', 'AISessionPlanClearedAt', 'AISessionMarkPlanCleared']) {
+    for (const name of ['StorageScanPlanFiles', 'StorageReadPlanFile', 'StorageClearPlanFiles', 'AISessionPlanClearedAt', 'AISessionMarkPlanCleared']) {
         assert.match(mock, new RegExp('async ' + name + '\\('), 'mock-backend 缺 ' + name);
     }
 });

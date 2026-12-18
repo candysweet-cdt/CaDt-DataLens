@@ -3331,4 +3331,14 @@ body.settings-window .settings-caption-action:hover { background:var(--hover); c
 body.settings-window #dlg-settings > .dialog-head > .dialog-close:hover { background:#e81123; color:#fff; }
 body.settings-window .settings-caption-action svg,
 body.settings-window #dlg-settings > .dialog-head > .dialog-close svg { width:12px; height:12px; display:block; }
+.plan-cleanup-preview { width: min(760px, calc(100vw - 32px)); }
+.plan-cleanup-preview-body {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: var(--editor-font-family);
+    line-height: 1.6;
+    max-height: min(60vh, 520px);
+    overflow: auto;
+}
 body.settings-window .settings-local-hint { display:block; color:var(--muted); margin-top:3px; }

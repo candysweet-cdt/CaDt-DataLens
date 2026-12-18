@@ -3563,6 +3563,9 @@ const mockBackend: any = {
             {name: 'plan-session-mock-live.md', mtimeMs: now - 3600000, size: 8192},
         ];
     },
+    async StorageReadPlanFile(_root: string, name: string, _mtimeMs: number) {
+        return '# 测试计划\n\n' + name;
+    },
     async StorageClearPlanFiles(root: any, items: any) {
         const removed = (items || []).map((item: any) => item && item.name).filter(Boolean);
         window.__mockPlanCleared = (window.__mockPlanCleared || []).concat(removed);

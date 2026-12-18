@@ -4,7 +4,7 @@ package storage
 //
 // 不直接嵌 *Service：Service 的 Scan / Clear / ApplyPending / CacheIDs… 里混着引擎
 // 内部动作，全部提升会多出一批前端可调绑定（Scheduler.Start / Manager.EnsureDir
-// 那类事故）。这里只开四个 Storage* 绑定，前端 FQN 仍是 main.App.StorageXxx。
+// 那类事故）。只开放存储页需要的 Storage* 绑定，前端 FQN 仍是 main.App.StorageXxx。
 // 引擎实例与 Deps（宿主位置、回收站、清除前门闩）由根在 host_wiring.go 注入。
 
 // Bindings 是设置页「存储与清理」的绑定承载类型。
@@ -27,6 +27,11 @@ func (b *Bindings) StorageClear(ids []string, workspaceRoot string) (ClearReport
 // 「哪些该删」由前端按全局会话表分类（孤儿 / 临时会话 / 过期…），这里只给事实。
 func (b *Bindings) StorageScanPlanFiles(workspaceRoot string) ([]PlanFileInfo, error) {
 	return b.svc.ScanPlanFiles(workspaceRoot)
+}
+
+// StorageReadPlanFile previews the scanned regular plan file within its workspace.
+func (b *Bindings) StorageReadPlanFile(workspaceRoot string, name string, mtimeMs int64) (string, error) {
+	return b.svc.ReadPlanFile(workspaceRoot, name, mtimeMs)
 }
 
 // StorageClearPlanFiles 按**文件名**把计划文件送回收站（附录 B1：不接受调用方传路径）。

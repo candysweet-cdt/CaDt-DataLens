@@ -2454,7 +2454,7 @@ const windowPanes = createWindowPanes({
         runOnceEntry: entry => lifecycleHooksCtl.runOnceForEntry(entry, currentRoot() || ''),
     },
     syncConfig: () => wipeguardCtrl.syncConfig(),
-    cleanup: {planCleanup: planCleanupCore, openVirtualDoc: (...args) => openVirtualDoc(...args)},
+    cleanup: {planCleanup: planCleanupCore},
     tools: {
         getMcpToolDefs: () => aiPanel?.getMcpToolDefs?.() ?? [],
         getAiPanel: () => aiPanel, ensureAiPanel,
