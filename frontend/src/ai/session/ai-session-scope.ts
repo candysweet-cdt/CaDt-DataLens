@@ -49,6 +49,11 @@ export function workspaceKey(value?: any) {
     return normalizePath(aiTextOf(value).trim()).replace(/\/+$/, '').toLowerCase();
 }
 
+/** Ask branches discuss a bounded transcript, even when they retain the source workspace for UI grouping. */
+export function isDiscussionSideChat(session: {sideOf?: unknown; sideChatMode?: unknown} | null | undefined): boolean {
+    return !!aiTextOf(session?.sideOf).trim() && session?.sideChatMode === 'ask';
+}
+
 // ---- 作用域根（AI 工具「以哪个目录为根」的唯一来源）----
 // 改造前 ai-panel 的 getScopeRoot() = 工作区文件夹 || 活动文件父目录，与「会话」无关：
 // 用户在 A 仓库开会话、切标签到 B 仓库，工具就跟着按 B 解析路径（harness 多窗口下更糟）。

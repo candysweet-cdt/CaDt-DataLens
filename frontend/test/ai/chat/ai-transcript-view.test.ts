@@ -101,7 +101,10 @@ function makeEnv(options: any = {}) {
         emptyState: (kind) => { calls.push('empty:' + kind); return makeEl(); },
         profileOf: () => ({profile: true}),
         renderWindowState: () => ({start: 0}),
-        renderArchivedSummaryCard: () => calls.push('archivedCard'),
+        renderArchivedSummaryCard: () => {
+            calls.push('archivedCard');
+            for (let i = 0; i < (options.archiveSize || 0); i++) panelHost.appendChild(makeEl());
+        },
         renderLoadEarlier: () => calls.push('loadEarlier'),
         groupTurns: () => options.groups || [{turn: 1}],
         renderTurn: (_group, _session, _last, _host, renderOptions) => {
@@ -135,6 +138,7 @@ function makeEnv(options: any = {}) {
         // forget / register 按真实现的作用记账：登记没了 tryApply 就得拒绝（桩若总说「能增量」，
         // 就测不出「视图主动作废登记」这类收口）。
         transcriptIncremental: {
+            archiveSignature: () => String(options.archiveSig || ''),
             shellSignature: () => String(options.shellSig || ''),
             tryApply: () => {
                 if (!options.incremental) return false;
@@ -313,7 +317,8 @@ test('增量路径：复用轮次不重画，外壳按签名重建，浮层按�
     env.options.shellSig = 'S2';
     env.calls.length = 0;
     env.view.renderMessages(true);
-    assert.ok(env.calls.includes('archivedCard'), '外壳签名变化只重建外壳');
+    assert.ok(env.calls.includes('interruptedNotice'), '实时外壳签名变化更新实时状态行');
+    assert.ok(!env.calls.includes('archivedCard'), '归档不依赖实时外壳');
     assert.ok(!env.calls.includes('renderTurn'), '轮次仍不重画');
 
     env.options.usageAnchorConnected = false;
@@ -340,4 +345,29 @@ test('forceFull：跳过增量、整面重建（原地编辑收口用）', () =>
     editing.calls.length = 0;
     editing.view.renderMessages(true);
     assert.ok(editing.calls.includes('incrementalApply'), '不加 forceFull 时仍走增量');
+});
+
+test('live updates keep 10,000 archive nodes without even enumerating them', () => {
+    const {view, panelHost, calls, options, session} = makeEnv({incremental: true, archiveSize: 10000, archiveSig: 'stable', shellSig: '0'});
+    view.renderMessages();
+    const nodes = panelHost.childNodes;
+    const first = nodes[0];
+    let archiveReads = 0;
+    panelHost.childNodes = new Proxy(nodes, {
+        get(target, key, receiver) {
+            if (/^\d+$/.test(String(key)) && Number(key) < 10_000) archiveReads++;
+            return Reflect.get(target, key, receiver);
+        },
+    });
+    for (let i = 1; i <= 10; i++) {
+        options.shellSig = String(i);
+        session.messages.push({role: 'assistant', content: 'new ' + i});
+        view.renderMessages(true);
+    }
+    assert.equal(archiveReads, 0);
+    assert.equal(calls.filter(name => name === 'archivedCard').length, 1);
+    assert.equal(nodes[0], first);
+    panelHost.childNodes = nodes; options.archiveSig = 'replaced';
+    view.renderMessages(true);
+    assert.equal(calls.filter(name => name === 'archivedCard').length, 2, '新归档版本时独立刷新');
 });

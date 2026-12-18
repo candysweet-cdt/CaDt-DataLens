@@ -17,6 +17,7 @@ import {createLoopGuard} from '../chat/ai-loop-guard.ts';
 import {lastBuildShrinkPressure, lastBuildShrinkRatio, shouldMarkShrinkNote} from '../chat/ai-build-metrics.ts';
 import {AI_DEFAULT_SYSTEM_PROMPT, AI_TOOL_ROUND_LIMIT, aiEstimateToolsTokens, aiIsContextOverflowError, aiNormalizeImage, aiNormalizeVideo, aiScopeOf} from '../core/ai-constants.ts';
 import {planModeBlock} from '../core/ai-system-context.ts';
+import {isDiscussionSideChat} from '../session/ai-session-scope.ts';
 import {normalizeUsageConfig} from '../core/ai-config-model.ts';
 import {estimateApiMessagesContext} from '../chat/ai-token-estimate.ts';
 import {planApprovalKey} from '../chat/ai-plan-approval.ts';
@@ -244,12 +245,13 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
         // 每轮单独判定：上一轮的重复不能把新 Assistant 消息直接拖进确认卡。
         s.loopGuard = createLoopGuard();
         // 每轮刷新计划状态、工具集与系统提示：plan_mode 工具可在流中途切换会话状态。
-        s.plan = !!session.planMode;
-        s.tools = s.bridgeAnswer ? [] : deps.scope.tools(aiScopeOf(session), !!session.planMode, session);
+        const discussionOnly = isDiscussionSideChat(session);
+        s.plan = !discussionOnly && !!session.planMode;
+        s.tools = s.bridgeAnswer || discussionOnly ? [] : deps.scope.tools(aiScopeOf(session), s.plan, session);
         const desktopTools = s.tools?.filter((tool: any) => tool.mcpServer === 'windows');
         if (desktopTools?.length && s.assistant) s.assistant.desktopToolTokens = aiEstimateToolsTokens(desktopTools);
         s.systemPrompt = (s.baseSystemPrompt || AI_DEFAULT_SYSTEM_PROMPT) +
-            (session.planMode ? '\n\n' + planModeBlock() : '');
+            (s.plan ? '\n\n' + planModeBlock() : '');
         // 一轮对话固定使用启动时的模型配置：对话中切换模型从下一条消息开始生效，
         // 本轮剩余的工具轮仍走旧模型；消息头标签跟随本轮实际请求的模型。
         if (s.assistant && s.profileCfg && s.profileCfg.model) s.assistant.model = s.profileCfg.model;

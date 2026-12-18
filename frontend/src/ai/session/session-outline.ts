@@ -1,6 +1,7 @@
 // 会话大纲数据层：把当前 AI 会话的用户消息压成定位项（buildSessionOutlineItems），
 // 供 AI 面板的会话滑轨（session-rail.js）渲染刻度与气泡。渲染/跳转已随「会话结构」来源
 // 下线，本模块只保留纯数据函数与定位条控制器（snapshot / 视口判定 / jumpTo）。
+import {MEMORY_ARCHIVE_BASE, SIDECAR_ARCHIVE_BASE, lookupTranscriptIndex, transcriptIndex} from './ai-history-locator.ts';
 import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 import {splitQuotePrefix} from '../chat/ai-quote.ts';
 
@@ -92,12 +93,12 @@ type SessionOutlinePart = {
 // 只有环境块和引用、没有正文也没有图片/视频的纯注入消息没有可定位的内容，不占行。
 // 段边界也是轮次边界：assistantPreviewAfter 只在段内向后扫（压缩前后不互相错配）。
 // options.max 限制最多返回多少条（保留最近的），返回里带 total / truncated。
-export function buildSessionOutlineParts(parts: ReadonlyArray<SessionOutlinePart | null | undefined> | null | undefined,
-        options?: { max?: unknown; } | null | undefined): { total: number; truncated: boolean; items: SessionOutlineItem[]; } {
+function countOutlineParts(parts: ReadonlyArray<SessionOutlinePart | null | undefined> | null | undefined,
+        options?: { max?: unknown; } | null | undefined, initialRound = 0) {
     const opts = options || {};
     const max = Number(opts.max) > 0 ? Math.round(Number(opts.max)) : MAX_ITEMS;
     const all: SessionOutlineItem[] = [];
-    let round = 0;
+    let round = initialRound;
     for (const part of Array.isArray(parts) ? parts : []) {
         const list = part && Array.isArray(part.messages) ? part.messages : [];
         const indexOf = part && typeof part.indexOf === 'function' ? part.indexOf : (localIndex: number) => localIndex;
@@ -132,11 +133,17 @@ export function buildSessionOutlineParts(parts: ReadonlyArray<SessionOutlinePart
         }
     }
     const items = all.length > max ? all.slice(all.length - max) : all;
-    return {total: all.length, truncated: all.length > items.length, items};
+    return {total: all.length, truncated: all.length > items.length, items, round};
+}
+
+export function buildSessionOutlineParts(parts: ReadonlyArray<SessionOutlinePart | null | undefined> | null | undefined,
+        options?: { max?: unknown; } | null | undefined) {
+    const {total, truncated, items} = countOutlineParts(parts, options);
+    return {total, truncated, items};
 }
 
 // 单段版本（既有调用点）：索引就是数组下标。
-export function buildSessionOutlineItems(messages: ReadonlyArray<SessionOutlineMsg | null | undefined>, options?: { max?: unknown; } | null | undefined): { total: number; truncated: boolean; items: SessionOutlineItem[]; } {
+export function buildSessionOutlineItems(messages: ReadonlyArray<SessionOutlineMsg | null | undefined>, options?: { max?: unknown; } | null | undefined, initialRound = 0) {
     return buildSessionOutlineParts([{messages}], options);
 }
 
@@ -180,6 +187,14 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
     let activeIndexSessionId = '';
     // 轮次索引只在正文重绘、切会话时更新，滚动帧不再重新拆提示词 / 摘要。
     let validIndices: Set<number> | null = null;
+    type ArchiveOutline = {
+        id: string; memory: ReadonlyArray<SessionOutlineMsg | null | undefined>;
+        side: ReadonlyArray<SessionOutlineMsg | null | undefined>; memoryLength: number; sideLength: number;
+        data: ReturnType<typeof countOutlineParts>;
+    };
+    let archiveOutline: ArchiveOutline | null = null;
+    const noMessages: readonly SessionOutlineMsg[] = [];
+    let archiveNodes: {outline: ArchiveOutline; anchor?: HTMLElement; byIndex: Map<number, HTMLElement>} | null = null;
     let jumpTarget: HTMLElement | null = null;
     let jumpUntil = 0;
     function releaseJump() { jumpTarget = null; }
@@ -196,6 +211,8 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
             activeIndexSessionId = '';
             activeIndex = -1;
             validIndices = null;
+            archiveOutline = null;
+            archiveNodes = null;
             releaseJump();
             return {sessionId: '', items: [], activeIndex: -1};
         }
@@ -205,18 +222,26 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
             activeIndex = -1;
         }
         const live = Array.isArray(session.messages) ? session.messages : [];
-        const archived = Array.isArray(session.archived) ? session.archived : [];
+        const archived = Array.isArray(session.archived) ? session.archived : noMessages;
         const sidecar = typeof ctx.sidecarStateOf === 'function' ? ctx.sidecarStateOf(session.id) : null;
-        const sidecarMessages = sidecar && Array.isArray(sidecar.messages) ? sidecar.messages : [];
-        const liveCount = live.length;
-        const archivedCount = archived.length;
-        // 与消息渲染同口径：侧车（更早）→ 内存归档 → 当前消息。
-        // 索引接在 live 之后，与当前消息共用同一个 data-ai-idx 空间（归档即正文，滑轨可直接定位）。
-        const built = buildSessionOutlineParts([
-            {messages: sidecarMessages, indexOf: (i) => liveCount + archivedCount + i},
-            {messages: archived, indexOf: (i) => liveCount + i},
-            {messages: live},
-        ], {max: OUTLINE_MAX_ITEMS});
+        const sidecarMessages = sidecar && Array.isArray(sidecar.messages) ? sidecar.messages : noMessages;
+        // 归档内容不变时，不再拆历史预览、枚举消息或重复扫描旧正文。
+        if (!archiveOutline || archiveOutline.id !== session.id || archiveOutline.memory !== archived ||
+            archiveOutline.side !== sidecarMessages || archiveOutline.memoryLength !== archived.length ||
+            archiveOutline.sideLength !== sidecarMessages.length) {
+            archiveNodes = null;
+            archiveOutline = {id: session.id, memory: archived, side: sidecarMessages,
+                memoryLength: archived.length, sideLength: sidecarMessages.length,
+                data: countOutlineParts([
+                    {messages: sidecarMessages, indexOf: i => SIDECAR_ARCHIVE_BASE + i},
+                    {messages: archived, indexOf: i => MEMORY_ARCHIVE_BASE + i},
+                ], {max: OUTLINE_MAX_ITEMS})};
+        }
+        const history = archiveOutline.data;
+        const current = countOutlineParts([{messages: live}], {max: OUTLINE_MAX_ITEMS}, history.round);
+        const items = history.items.concat(current.items).slice(-OUTLINE_MAX_ITEMS);
+        const total = history.total + current.total;
+        const built = {items, total, truncated: total > items.length};
         validIndices = new Set(built.items.map(item => item.index));
         return {
             sessionId: session.id,
@@ -240,8 +265,26 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
         if (!valid?.size) return -1;
         // 懒加载 / 增量更新会替换消息节点。现查已挂载的节点，不缓存可能脱离页面的 DOM；
         // 按视觉顺序二分，不能按索引排（侧车与归档索引比当前消息大）。
-        const nodes = Array.from(el.messages.querySelectorAll<HTMLElement>('.ai-msg.user:not(.model-switch)'))
-            .filter(node => valid.has(Number(node.dataset.aiIdx)));
+        const archiveInRail = Array.from(valid).filter(index => index >= MEMORY_ARCHIVE_BASE);
+        if (archiveInRail.length && archiveOutline && (!archiveNodes ||
+            archiveNodes.outline !== archiveOutline || (archiveNodes.anchor && !archiveNodes.anchor.isConnected))) {
+            // DOM reattached while the model revision stayed the same (e.g. force repaint).
+            const all = el.messages.querySelectorAll<HTMLElement>('.ai-msg.user[data-ai-archive-idx]');
+            const candidateIndices = new Set(archiveOutline.data.items.map(item => item.index));
+            archiveNodes = {outline: archiveOutline, anchor: all[0],
+                byIndex: new Map(Array.from(all, node => [transcriptIndex(node), node] as const).filter(([i]) => candidateIndices.has(i)))};
+        }
+        const nodes: HTMLElement[] = [];
+        for (const index of archiveInRail) {
+            const node = archiveNodes?.byIndex.get(index);
+            if (node && node.isConnected) nodes.push(node);
+        }
+        // Live nodes are separate, use visual order rather than the numeric location.
+        const visible = el.messages.querySelectorAll<HTMLElement>('.ai-msg.user:not(.model-switch)[data-ai-idx]');
+        for (const node of Array.from(visible)) {
+            const index = transcriptIndex(node);
+            if (index < MEMORY_ARCHIVE_BASE && valid.has(index)) nodes.push(node);
+        }
         if (!nodes.length) return -1;
         const top = el.messages.getBoundingClientRect().top + 4;
         let lo = 0;
@@ -252,12 +295,12 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
             // 隐藏行的零矩形会破坏有序性，只有遇到这种退化情况才走线性兜底。
             if (!rect.height && !rect.width) {
                 const hit = nodes.find(node => node.getBoundingClientRect().bottom > top);
-                return Number((hit ?? nodes[nodes.length - 1]).dataset.aiIdx);
+                return transcriptIndex(hit ?? nodes[nodes.length - 1]);
             }
             if (rect.bottom > top) hi = mid;
             else lo = mid + 1;
         }
-        return Number(nodes[lo].dataset.aiIdx);
+        return transcriptIndex(nodes[lo]);
     }
 
     // 点击定位按视口居中；平滑滑过的中间轮次不应反过来拉动滑轨。
@@ -321,7 +364,7 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
             renderWindows.set(session.id, state);
             renderMessages(true);
         }
-        const node = el.messages ? ( (el.messages.querySelector('.ai-msg[data-ai-idx="' + idx + '"]')) as (HTMLElement | null)) : null;
+        const node = el.messages && lookupTranscriptIndex(el.messages, idx);
         if (!node) return false;
         const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
         jumpTarget = node;
@@ -347,6 +390,8 @@ export function createSessionOutlineController(ctx: SessionOutlineCtx) {
         for (const event of interrupts) el.messages?.removeEventListener?.(event, releaseJump);
         releaseJump();
         validIndices = null;
+        archiveOutline = null;
+        archiveNodes = null;
         if (frame) cancelAnimationFrame(frame);
         clearTimeout(timer);
         for (const [id, node] of flashes) {

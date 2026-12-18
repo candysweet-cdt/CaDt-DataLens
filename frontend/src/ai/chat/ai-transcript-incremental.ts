@@ -25,11 +25,11 @@ export type TranscriptIncrementalDeps = {
     /** 整轮绘制（ai-transcript-blocks 的成品，经宿主注入）。 */
     renderTurn: (group: unknown, session: SessionLike, isLast: boolean, parent: HostLike, options?: unknown) => void;
     streamOf: (sessionId: string) => any;
-    settings: () => {aiShowThinking?: boolean; aiAlwaysCollapse?: boolean};
-    sidecarStateOf: (sessionId: string) => {messages?: unknown[]} | null;
+    settings: () => {aiShowThinking?: boolean; aiAlwaysCollapse?: boolean; aiToolChainStyle?: string};
+    sidecarStateOf: (sessionId: string) => {messages?: unknown[]; error?: string} | null;
     lastAssistantIndex: (session: SessionLike) => number;
     /** 操作栏全量重刷（busy / 末条助手 / 归档只读态变化时）。 */
-    refreshActions: (host: HostLike, session: SessionLike) => void;
+    refreshActions: (host: HostLike, session: SessionLike, liveNodes: HostLike[]) => void;
     /** 测试接缝：默认用 document.createDocumentFragment。 */
     createFragment?: () => any;
     /** 测试接缝：步骤链容器（.ai-chain）的创建，默认用 document.createElement。 */
@@ -48,6 +48,7 @@ type HostState = {
 };
 
 export type TranscriptIncremental = {
+    archiveSignature: (session: SessionLike) => string;
     shellSignature: (session: SessionLike, start: number) => string;
     tryApply: (host: HostLike, session: SessionLike, groups: unknown[], ctx: TranscriptIncrementalContext) => boolean;
     register: (
@@ -75,6 +76,10 @@ export type TranscriptIncremental = {
 
 /** 轮次后缀外壳（全量渲染里排在所有轮次之后的节点）：增量追加要插在它之前。 */function findSuffix(host: HostLike): HostLike | null {
     if (!host || typeof host.querySelector !== 'function') return null;
+    if (host.lastElementChild !== undefined) {
+        const tail = host.lastElementChild;
+        return tail?.matches('.ai-interrupt-bar, .ai-streaming-bar') ? tail : null;
+    }
     return host.querySelector('.ai-interrupt-bar') || host.querySelector('.ai-streaming-bar');
 }
 
@@ -103,23 +108,29 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
             describeTurn(group, flagsOf(live, index === groups.length - 1)));
     }
 
-    /**
-     * 外壳签名：归档卡 / 加载更早入口 / 中断横幅 / 流式状态条 / 可见窗口起点的组合。
-     * 任一变化都说明「轮次之外」的布局要重画——首批交给全量路径（B5 再做外壳增量）。
-     */
+    // 两段静态归档不使用 live 数量、流式状态或当前窗口起点作为可见内容的版本。
+    const archiveArrays = new WeakMap<object, number>();
+    let archiveSerial = 0;
+    function versionOf(items: unknown): string {
+        if (!Array.isArray(items) || !items.length) return '';
+        let identity = archiveArrays.get(items);
+        if (!identity) {
+            identity = ++archiveSerial;
+            archiveArrays.set(items, identity);
+        }
+        return identity + ':' + items.length;
+    }
+    function archiveSignature(session: SessionLike): string {
+        const state = deps.sidecarStateOf(sessionIdOf(session));
+        const settings = deps.settings() || {};
+        return JSON.stringify([
+            sessionIdOf(session), versionOf(session.archived), versionOf(state?.messages),
+            state?.error || '', session._archiveSidecarTotal ?? 0,
+            session.summary || null, session.storageArchive || null,
+            settings.aiShowThinking !== false, settings.aiAlwaysCollapse === true, settings.aiToolChainStyle || '',
+        ]);
+    }
     function shellSignature(session: SessionLike, start: number): string {
-        const archived = Array.isArray(session && session.archived) ? session.archived.length : 0;
-        const sidecarTotal = Math.max(0, Number(session && session._archiveSidecarTotal) || 0);
-        const sidecar = typeof deps.sidecarStateOf === 'function' ? deps.sidecarStateOf(sessionIdOf(session)) : null;
-        const sidecarLoaded = sidecar && Array.isArray(sidecar.messages) ? sidecar.messages.length : 0;
-        const summaryText = session && session.summary && session.summary.text ? String(session.summary.text) : '';
-        const summary = summaryText ? summaryText.length + ':' + summaryText.slice(-32) : '';
-        const storage = session && session.storageArchive && session.storageArchive.moved
-            ? Number(session.storageArchive.moved) || 0 : 0;
-        // 归档卡上的「已压缩 N 条」随每条新消息变化；只有卡存在时才把它算进签名，
-        // 否则每条消息都会把增量压成全量（压缩过的会话在 B5 之前退化为全量）。
-        const retained = archived || sidecarTotal || summary
-            ? (Array.isArray(session.messages) ? session.messages.length : 0) : 0;
         const live = deps.streamOf(sessionIdOf(session));
         const liveSig = live ? [
             Number(live.startedAt) || 0,
@@ -129,7 +140,7 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         ].join('|') : '';
         // 只读不写：turnInFlight 的清除是 appendInterruptedTurnNotice 的副作用，签名不许触发它。
         const notice = !live && session && (session.turnInFlight || session._interruptNotice) ? 1 : 0;
-        return [Number(start) || 0, archived, sidecarTotal, sidecarLoaded, summary, storage, retained, liveSig, notice].join('#');
+        return [Number(start) || 0, liveSig, notice].join('#');
     }
 
     /** 操作栏敏感状态：忙闲 / 末条助手 / 归档只读。变化时只重刷操作行，不重建轮次。 */
@@ -222,7 +233,7 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
                 }
             }
         }
-        const thinkSnap = snapshotThinkScrolls(host);
+        // 快照只拍将要替换的活动轮次；不进入不变的历史区。
         try {
             for (let i = 0; i < plan.ops.length; i++) {
                 const op = plan.ops[i];
@@ -238,10 +249,12 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
                     const record = state.turns[i];
                     const lastNode = record.nodes.length ? record.nodes[record.nodes.length - 1] : null;
                     const insertRef = lastNode && lastNode.nextSibling ? lastNode.nextSibling : null;
+                    const snaps = record.nodes.map(node => snapshotThinkScrolls(node));
                     for (const node of record.nodes) {
                         if (node && node.parentNode) node.parentNode.removeChild(node);
                     }
                     host.insertBefore(fragment, insertRef || findSuffix(host));
+                    for (const node of nodes) for (const snap of snaps) restoreThinkScrolls(node, snap);
                     state.turns[i] = {desc: nextDescs[i], nodes};
                 } else {
                     host.insertBefore(fragment, findSuffix(host));
@@ -254,11 +267,11 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
             console.warn('转录增量重建失败，回退全量重建：', err);
             return false;
         }
-        restoreThinkScrolls(host, thinkSnap);
+        // 保留的节点原地保留其滚动，无须重扫宿主。
         const nextAction = actionSignature(session);
         if (nextAction !== state.actionSig) {
             state.actionSig = nextAction;
-            deps.refreshActions(host, session);
+            deps.refreshActions(host, session, state.turns.flatMap(turn => turn.nodes));
         }
         return true;
     }
@@ -329,5 +342,5 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         return true;
     }
 
-    return {shellSignature, tryApply, register, prepend, forget, firstNode, lastNode, placeToolCard};
+    return {archiveSignature, shellSignature, tryApply, register, prepend, forget, firstNode, lastNode, placeToolCard};
 }

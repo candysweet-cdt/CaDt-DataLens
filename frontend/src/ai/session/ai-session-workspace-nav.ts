@@ -18,7 +18,15 @@
 // 本模块只决定「切到谁」。
 
 import {aiTextOf} from '../core/ai-constants.ts';
-import {isWorkspaceEligibleSession, virginRetargetRootOf, workspaceKey as aiWorkspaceKey} from './ai-session-scope.ts';
+import {
+    isArchived,
+    isNoWorkspaceSession,
+    isSideChat,
+    isWorkspaceEligibleSession,
+    normalizePath,
+    virginRetargetRootOf,
+    workspaceKey as aiWorkspaceKey,
+} from './ai-session-scope.ts';
 
 export type AISessionWorkspaceNavDeps = {
     el: any;
@@ -53,6 +61,8 @@ export type AISessionWorkspaceNavDeps = {
         newNoWorkspace: () => void;
         /** 落盘会话正文（改绑 workspace 属于会话 meta，不是配置）。 */
         persist: () => void;
+        /** 改绑沙盒后预取沙盒根（沙盒根解析属会话作用域域）；可选，测试桩可不给。 */
+        prefetchBacking?: (session: any) => void;
     };
 };
 
@@ -196,6 +206,51 @@ export function createAISessionWorkspaceNav(deps: AISessionWorkspaceNavDeps) {
         return true;
     }
 
+    /**
+     * 作用域行工作区选择器：把**当前空会话**改绑到指定工作区（不新建会话、保留 id 与草稿）。
+     * 与 adoptEmptySessionToRoot 的区别：不限多工作区（单工作区切根同样要改绑），且允许从
+     * 会话沙盒改绑回工作区；仍只认没动过的空会话（isVirgin 同一份判定），忙 / 占位 / 归档 /
+     * 支线一律不动。返回是否真的改了（同一根返回 false）。
+     */
+    function rebindEmptySessionToRoot(root: any): boolean {
+        const current = deps.sessions.current();
+        const next = normalizePath(aiTextOf(root).trim()).replace(/\/+$/, '');
+        if (!next) return false;
+        if (!current || current._stub) return false;
+        if (isArchived(current) || isSideChat(current)) return false;
+        if (deps.sessions.isBusy(current.id)) return false;
+        if (!deps.sessions.isVirgin(current)) return false;
+        const sameWorkspace = !isNoWorkspaceSession(current)
+            && aiWorkspaceKey(aiTextOf(current.workspace).trim()) === aiWorkspaceKey(next);
+        if (sameWorkspace) return false;
+        current.workspace = next;
+        if (current.noWorkspace) current.noWorkspace = false;
+        deps.actions.persist();
+        deps.actions.renderList();
+        deps.actions.syncActiveUi();
+        return true;
+    }
+
+    /**
+     * 作用域行工作区选择器「不设工作区」：把**当前空会话**改绑为会话沙盒（直接改绑，不新建、
+     * 保留 id 与草稿）。已是沙盒时返回 false（只收起菜单）。判据与 rebindEmptySessionToRoot 同一份。
+     */
+    function rebindEmptySessionToSandbox(): boolean {
+        const current = deps.sessions.current();
+        if (!current || current._stub) return false;
+        if (isArchived(current) || isSideChat(current)) return false;
+        if (deps.sessions.isBusy(current.id)) return false;
+        if (!deps.sessions.isVirgin(current)) return false;
+        if (isNoWorkspaceSession(current)) return false;
+        current.workspace = '';
+        current.noWorkspace = true;
+        if (typeof deps.actions.prefetchBacking === 'function') deps.actions.prefetchBacking(current);
+        deps.actions.persist();
+        deps.actions.renderList();
+        deps.actions.syncActiveUi();
+        return true;
+    }
+
     /** 让**当前会话**在列表里可见（切模式后排序规则变了，当前会话可能被排出滚动区）。 */
     function revealActive(): boolean {
         const id = deps.sessions.activeId();
@@ -206,5 +261,8 @@ export function createAISessionWorkspaceNav(deps: AISessionWorkspaceNavDeps) {
         return true;
     }
 
-    return {locateMessage, setDraft, switchToWorkspace, ensureVisible, restoreActive, revealActive, adoptEmptySessionToRoot};
+    return {
+        locateMessage, setDraft, switchToWorkspace, ensureVisible, restoreActive, revealActive,
+        adoptEmptySessionToRoot, rebindEmptySessionToRoot, rebindEmptySessionToSandbox,
+    };
 }

@@ -188,14 +188,14 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
         // 归档回看：索引指向的是「当前 messages」，直接复用会让复制/编辑重发/重新生成
         // 打到错误的条目。标记只读并清掉索引，appendActions 会据此跳过全部操作按钮。
         // 但归档原文仍要能被会话滑轨定位（DSH 口径：被压缩的对话仍在正文里）：
-        // 宿主给一个接在 live 之后的索引基（aiIndexBase），归档条目按局部下标顺延，
-        // 于是全流 data-ai-idx 唯一，滑轨的 jumpTo / 视口吸附不需要区分归档段。
+        // 宿主给各个来源段固定的定位区间（aiIndexBase），归档条目按局部下标定位，
+        // 滑轨读取 data-ai-archive-idx，编辑/重试/审批不会把归档当 live 下标。
         const archivedView = !!(options && options.archived);
         if (archivedView) {
             wrap.classList.add('archived');
             wrap.dataset.aiArchived = '1';
             const aiIndexBase = Number(options && options.aiIndexBase);
-            if (Number.isFinite(aiIndexBase)) wrap.dataset.aiIdx = String(aiIndexBase + index);
+            if (Number.isFinite(aiIndexBase)) wrap.dataset.aiArchiveIdx = String(aiIndexBase + index);
         } else {
             wrap.dataset.aiIdx = String(index);
         }

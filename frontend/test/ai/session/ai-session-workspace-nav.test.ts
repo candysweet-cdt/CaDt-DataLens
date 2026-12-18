@@ -14,7 +14,7 @@ import {stripTypes} from '../../_helpers/source-normalize.ts';
 function makeEnv(over: any = {}) {
     const calls = {
         jump: [], switch: [], reveal: [], setActive: [], invalidate: 0,
-        save: 0, renderList: 0, syncUi: 0, newNoWorkspace: 0, opened: [], persist: 0,
+        save: 0, renderList: 0, syncUi: 0, newNoWorkspace: 0, opened: [], persist: 0, prefetch: [],
     };
     const events = [];
     const input = {
@@ -48,6 +48,7 @@ function makeEnv(over: any = {}) {
             syncActiveUi: () => { calls.syncUi += 1; },
             newNoWorkspace: () => { calls.newNoWorkspace += 1; },
             persist: () => { calls.persist += 1; },
+            prefetchBacking: (s) => calls.prefetch.push(s && s.id),
         },
     };
     return {mod: createAISessionWorkspaceNav(deps), calls, input, events, sessions};
@@ -220,6 +221,85 @@ test('adoptEmptySessionToRoot：单工作区 / 忙 / 写过的会话都不改绑
     const written = makeEnv({multi: true, current, sessions: [current], isVirgin: () => false});
     assert.equal(written.mod.adoptEmptySessionToRoot('D:/new'), false);
     assert.equal(current.workspace, 'D:/old');
+});
+
+// ── rebindEmptySessionToRoot / rebindEmptySessionToSandbox（作用域行工作区选择器）──
+
+test('rebindEmptySessionToRoot：单/多工作区都改绑当前空会话（保留 id），并落盘刷新', () => {
+    for (const multi of [false, true]) {
+        const current = session('s-new', {workspace: 'D:/old'});
+        const {mod, calls} = makeEnv({multi, current, sessions: [current]});
+        assert.equal(mod.rebindEmptySessionToRoot('D:\\new\\'), true);
+        assert.equal(current.workspace, 'D:/new', '路径归一（反斜杠 / 尾斜杠）');
+        assert.equal(calls.persist, 1);
+        assert.equal(calls.renderList, 1);
+        assert.equal(calls.syncUi, 1);
+    }
+});
+
+test('rebindEmptySessionToRoot：沙盒会话可改绑回工作区（清 noWorkspace）', () => {
+    const current = session('s-box', {workspace: '', noWorkspace: true});
+    const {mod, calls} = makeEnv({current, sessions: [current]});
+    assert.equal(mod.rebindEmptySessionToRoot('D:/work/a'), true);
+    assert.equal(current.workspace, 'D:/work/a');
+    assert.equal((current as any).noWorkspace, false);
+    assert.equal(calls.persist, 1);
+});
+
+test('rebindEmptySessionToRoot：同根 / 占位 / 忙 / 写过的会话 / 归档 / 支线都不改绑', () => {
+    const same = session('s1', {workspace: 'D:/work'});
+    const env = makeEnv({current: same, sessions: [same]});
+    assert.equal(env.mod.rebindEmptySessionToRoot('d:/WORK/'), false, '同一根（大小写归一）返回 false');
+    assert.equal(env.calls.persist, 0);
+
+    const cases = [
+        session('stub', {_stub: true}),
+        session('arch', {archivedAt: 1}),
+        session('side', {sideOf: 'p'}),
+    ];
+    for (const current of cases) {
+        const {mod, calls} = makeEnv({current, sessions: [current]});
+        assert.equal(mod.rebindEmptySessionToRoot('D:/new'), false);
+        assert.equal(current.workspace, 'D:/ws', '未改动');
+        assert.equal(calls.persist, 0);
+    }
+    const busyCurrent = session('busy');
+    const busy = makeEnv({current: busyCurrent, sessions: [busyCurrent], busy: true});
+    assert.equal(busy.mod.rebindEmptySessionToRoot('D:/new'), false);
+    const written = session('written');
+    const w = makeEnv({current: written, sessions: [written], isVirgin: () => false});
+    assert.equal(w.mod.rebindEmptySessionToRoot('D:/new'), false);
+    assert.equal(makeEnv({current: null}).mod.rebindEmptySessionToRoot('D:/new'), false);
+    assert.equal(makeEnv({current: session('x')}).mod.rebindEmptySessionToRoot(''), false);
+});
+
+test('rebindEmptySessionToSandbox：当前空会话直接改绑沙盒（不新建），预取沙盒根', () => {
+    const current = session('s-new', {workspace: 'D:/work'});
+    const {mod, calls} = makeEnv({current, sessions: [current]});
+    assert.equal(mod.rebindEmptySessionToSandbox(), true);
+    assert.equal(current.id, 's-new', '不新建会话，保留原 id（草稿随会话留着）');
+    assert.equal(current.workspace, '');
+    assert.equal((current as any).noWorkspace, true);
+    assert.deepEqual(calls.prefetch, ['s-new']);
+    assert.equal(calls.persist, 1);
+    assert.equal(calls.renderList, 1);
+    assert.equal(calls.syncUi, 1);
+});
+
+test('rebindEmptySessionToSandbox：已是沙盒 / 忙 / 写过的 / 占位都不动', () => {
+    const already = session('s-box', {workspace: '', noWorkspace: true});
+    const env = makeEnv({current: already, sessions: [already]});
+    assert.equal(env.mod.rebindEmptySessionToSandbox(), false);
+    assert.equal(env.calls.persist, 0);
+
+    const current = session('s-n');
+    const busy = makeEnv({current, sessions: [current], busy: true});
+    assert.equal(busy.mod.rebindEmptySessionToSandbox(), false);
+    assert.equal((current as any).noWorkspace, undefined);
+    const w = makeEnv({current, sessions: [current], isVirgin: () => false});
+    assert.equal(w.mod.rebindEmptySessionToSandbox(), false);
+    const stub = session('stub', {_stub: true});
+    assert.equal(makeEnv({current: stub, sessions: [stub]}).mod.rebindEmptySessionToSandbox(), false);
 });
 
 // ── 接线守卫（B32）─────────────────────────────────────────────────────────

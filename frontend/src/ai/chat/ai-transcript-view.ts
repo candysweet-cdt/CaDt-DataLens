@@ -23,6 +23,7 @@ type HostLike = any;
 
 /** 增量执行器的最小接口（实现见 ai-transcript-incremental.ts）。 */
 export type TranscriptIncrementalPort = {
+    archiveSignature?: (session: SessionLike) => string;
     shellSignature: (session: SessionLike, start: number) => string;
     tryApply: (
         host: HostLike,
@@ -127,7 +128,8 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
     }
     // 每个宿主的「外壳清单」（B5）：归档卡 / 加载更早入口 / 中断横幅 / 流式状态条。
     // 轮次由执行器登记，外壳由视图自己增删；签名不变就不动它们。
-    const shellLedgers = new WeakMap<object, {sig: string; nodes: HostLike[]}>();
+    const shellLedgers = new WeakMap<object, {sig: string; nodes: HostLike[]; earlier: HostLike | null}>();
+    const archiveLedgers = new WeakMap<object, {sig: string; nodes: HostLike[]}>();
     // 全量重绘前保存的原地编辑态，重绘完成后由 renderMessages 统一恢复（B4）。
     // 增量路径不写它——复用区间保留编辑 DOM，不需要快照。
     let pendingInlineRestore: unknown = null;
@@ -155,6 +157,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
             clearHighlights();
             deps.transcriptIncremental.forget(deps.panelHost());
             shellLedgers.delete(deps.panelHost());
+            archiveLedgers.delete(deps.panelHost());
             deps.renderSessionsLoading();
             return;
         }
@@ -220,6 +223,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         })) {
             deps.transcriptIncremental.forget(host);
             shellLedgers.delete(host);
+            archiveLedgers.delete(host);
             finishPanelRender(true);
             return;
         }
@@ -240,6 +244,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
             const groups = deps.groupTurns(session, windowState.start);
             if (deps.transcriptIncremental.tryApply(host, session, groups, {start: windowState.start})) {
                 const shellSig = deps.transcriptIncremental.shellSignature(session, windowState.start);
+                syncArchive(host, session, shellLedgers.get(host)?.earlier || deps.transcriptIncremental.firstNode(host));
                 const ledger = shellLedgers.get(host);
                 if (!ledger || ledger.sig !== shellSig) {
                     rebuildShell(host, session, windowState.start, shellSig, forPanel);
@@ -274,6 +279,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         // 宿主内容已被接管：旧区间与节点登记一并作废（E6/E9）。
         deps.transcriptIncremental.forget(host);
         shellLedgers.delete(host);
+        archiveLedgers.delete(host);
         deps.resetSlash();
         if (forPanel) {
             deps.renderTodos();
@@ -324,9 +330,11 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         const state = deps.renderWindowState(session);
         const shellSig = deps.transcriptIncremental.shellSignature(session, state.start);
         const shellNodes: HostLike[] = [];
-        shellNodes.push(...captureAppended(host, () => deps.renderArchivedSummaryCard(session)));
+        let earlier: HostLike | null = null;
+        syncArchive(host, session, null);
         if (state.start > 0) {
-            shellNodes.push(...captureAppended(host, () => deps.renderLoadEarlier(state.start)));
+            const newEarlier = captureAppended(host, () => deps.renderLoadEarlier(state.start));
+            earlier = newEarlier[0] || null; shellNodes.push(...newEarlier);
         }
         const groups = deps.groupTurns(session, state.start);
         const nodesByIndex = renderTurnsTracked(host, session, groups);
@@ -340,7 +348,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
             shellNodes.push(...captureAppended(host, () => deps.appendInterruptedTurnNotice(host, session)));
         }
         if (live) shellNodes.push(...renderStreamingBar(host, session, live, forPanel));
-        shellLedgers.set(host, {sig: shellSig, nodes: shellNodes});
+        shellLedgers.set(host, {sig: shellSig, nodes: shellNodes, earlier});
         finishViewport(host, prevTop, keepScroll, sessionChanged, forPanel);
     }
 
@@ -348,7 +356,25 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
     function captureAppended(host: HostLike, render: () => void): HostLike[] {
         const before = host.childNodes.length;
         render();
-        return Array.from(host.childNodes).slice(before);
+        const added: HostLike[] = [];
+        for (let i = before; i < host.childNodes.length; i++) added.push(host.childNodes[i] as HostLike);
+        return added;
+    }
+
+    function syncArchive(host: HostLike, session: SessionLike, firstLive: HostLike | null) {
+        const readSig = deps.transcriptIncremental.archiveSignature;
+        const sig = readSig ? readSig(session) : '';
+        const previous = archiveLedgers.get(host);
+        if (previous?.sig === sig) return;
+        // 首个旧归档节点后面的区段可能是「更早消息」按钮；优先保留原边界，而非搬到该按钮后。
+        const priorTail = previous?.nodes[previous.nodes.length - 1];
+        const anchor = (priorTail?.parentNode === host ? priorTail.nextSibling : null) || firstLive;
+        if (previous) for (const node of previous.nodes) {
+            if (node.parentNode === host) host.removeChild(node);
+        }
+        const nodes = captureAppended(host, () => deps.renderArchivedSummaryCard(session));
+        if (anchor?.parentNode === host) for (const node of nodes) host.insertBefore(node, anchor);
+        archiveLedgers.set(host, {sig, nodes});
     }
 
     /** 流式状态条：看板娘 + 随机开场文案 + 实时计时 + 限流 / 排队提示。 */
@@ -409,9 +435,10 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
             }
         }
         const shellNodes: HostLike[] = [];
-        shellNodes.push(...captureAppended(host, () => deps.renderArchivedSummaryCard(session)));
+        let earlier: HostLike | null = null;
         if (start > 0) {
-            shellNodes.push(...captureAppended(host, () => deps.renderLoadEarlier(start)));
+            const newEarlier = captureAppended(host, () => deps.renderLoadEarlier(start));
+            earlier = newEarlier[0] || null; shellNodes.push(...newEarlier);
         }
         // 前缀壳（归档卡 / 加载更早入口）搬到首轮之前，视觉顺序与全量渲染一致。
         const firstTurn = deps.transcriptIncremental.firstNode(host);
@@ -423,7 +450,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
             shellNodes.push(...captureAppended(host, () => deps.appendInterruptedTurnNotice(host, session)));
         }
         if (live) shellNodes.push(...renderStreamingBar(host, session, live, forPanel));
-        shellLedgers.set(host, {sig, nodes: shellNodes});
+        shellLedgers.set(host, {sig, nodes: shellNodes, earlier});
     }
 
     /** 全量 / 增量共用的视口收尾：外部宿主自己管滚动，面板维持贴底与跟随语义。 */

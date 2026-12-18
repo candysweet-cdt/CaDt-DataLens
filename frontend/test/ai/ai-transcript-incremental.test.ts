@@ -257,7 +257,11 @@ test('外壳变化不再作废轮次登记：归档卡 / 状态条由视图单�
 
     // 归档条数 / 展开态变化只影响外壳签名；执行器只看会话与窗口起点。
     session.archived = [assistant(1, '旧')];
-    assert.notEqual(h.engine.shellSignature(session, 0), h.engine.shellSignature(sessionOf(), 0));
+    assert.notEqual(h.engine.archiveSignature(session), h.engine.archiveSignature(sessionOf()));
+    assert.equal(h.engine.shellSignature(session, 0), h.engine.shellSignature(sessionOf(), 0));
+    const sig = h.engine.archiveSignature(session);
+    for (let n = 0; n < 10; n++) session.messages.push({role: 'assistant', content: 'new'});
+    assert.equal(h.engine.archiveSignature(session), sig, '不变的归档在追加十条新消息后仍同一代');
     assert.equal(h.engine.tryApply(h.host, session, groups, {start: 0}), true, '外壳变化不应让轮次回退全量');
 });
 

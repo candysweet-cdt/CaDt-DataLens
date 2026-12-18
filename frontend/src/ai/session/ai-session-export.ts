@@ -8,6 +8,7 @@
 //   · **先弹保存对话框、后读侧车归档**——取消路径不能排在几十万行分页读回之后；
 //   · 侧车读回失败**退化为内存归档**，导出不因侧车失败整体失败（用 omitted 提示缺了多少行）；
 //   · 懒加载会话（`_stub`）先补水再导出，补水失败给用户可见错误，不许导出空文档。
+import {collectArchiveEvents} from './ai-archive-events.ts';
 import {aiImageSrc, aiSafeFileStem} from '../core/ai-constants.ts';
 import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 import {replaySessionLog} from './ai-session-store.ts';
@@ -101,13 +102,7 @@ export function createAISessionExport(deps: AISessionExportDeps): AISessionExpor
             const head = await readArchive(session.id, 0, 0);
             const total = Math.max(0, Number(head && head.total) || 0);
             if (!total) return {archived: memory, omitted: 0};
-            const events: string[] = [];
-            const PAGE = 500;
-            for (let offset = 0; offset < total; offset += PAGE) {
-                const page = await readArchive(session.id, offset, PAGE);
-                events.push(...((page && page.events) || []));
-                if (((page && page.events) || []).length < PAGE) break;
-            }
+            const events = await collectArchiveEvents((offset, count) => readArchive(session.id, offset, count), head, 0, total, 500);
             const replay = events.length ? replaySessionLog(events.join('\n') + '\n') : replaySessionLog('');
             const archived = (replay.archived || []) as SessionLike[];
             return {archived: archived.concat(memory), omitted: Math.max(0, total - archived.length)};

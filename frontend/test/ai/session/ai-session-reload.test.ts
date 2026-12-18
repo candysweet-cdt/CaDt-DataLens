@@ -514,3 +514,21 @@ test('watch：只有失败已落定才重试，包含后端同步抛错和异步
     }
     watch.dispose();
 });
+
+test('侧车同尺寸换代和第一次生成也进入有保护的重读；仅 live 改动保留侧车缓存', async () => {
+    const previous = {exists: true, size: 12, archiveExists: true, archiveSize: 10, archiveRevision: 'one'};
+    const env = makeEnv({
+        session: {id: 's1', _logCreated: true, _logStat: previous, messages: [], _archiveSidecarTotal: 0},
+        stat: () => ({...previous, archiveRevision: 'two'}),
+    });
+    await env.mod.handleResourceChange(payload('s1', ['archive.v1.jsonl']));
+    assert.deepEqual(env.calls.dropPages, ['s1']);
+    assert.deepEqual(env.calls.reload, [env.session]);
+    const live = makeEnv({
+        session: {id: 's1', _logCreated: true, _logStat: previous, messages: []},
+        stat: () => ({...previous, size: 34}),
+    });
+    await live.mod.handleResourceChange(payload('s1', ['session.v1.jsonl']));
+    assert.deepEqual(live.calls.dropPages, []);
+    assert.deepEqual(live.calls.reload, [live.session]);
+});

@@ -68,6 +68,7 @@ import {createAIChatPlaceholders} from './chat/ai-chat-placeholders.ts';
 // 工具卡渲染仍用行 diff（B36 后 /init 不再需要 diff 统计，只保留这一处）
 import {computeLineDiff} from './chat/ai-diff-view.ts';
 import {createAISessionWorkspaceNav} from './session/ai-session-workspace-nav.ts';
+import {showWorkspacePicker} from './session/ai-workspace-picker.ts';
 import {createAISessionLifecycle} from './session/ai-session-lifecycle.ts';
 import {createAIMessageContent} from './chat/ai-message-content.ts';
 import {createAIModelSelection} from './settings/ai-model-selection.ts';
@@ -88,7 +89,7 @@ import {createAISkillScan} from './skills/ai-skill-scan.ts';
 import {initSessionList, sessionList, replaceSessionList, isSessionListLoaded, markSessionListLoaded, sessionListReady, armSessionListReady} from './session/ai-session-list-state.ts';
 import {buildGuardNotice, WIPEGUARD_AI_ACTIVE_MS} from './security/ai-wipeguard.ts';
 import {registerAgentRun, unregisterAgentRun, agentRunDenial, agentRunTurnState, agentTurnBaseline} from './session/ai-agent-run-guard.ts';
-import {activeSessionKey, activeIdAfterConfigReload, isNoWorkspaceSession, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn} from './session/ai-session-scope.ts';
+import {activeSessionKey, activeIdAfterConfigReload, isArchived, isNoWorkspaceSession, isSideChat, isWorkspaceEligibleSession, normalizePath as aiNormalizePath, workspaceKey as aiWorkspaceKey, scopeRootOf, createSessionBusyProbe, canStartTurn} from './session/ai-session-scope.ts';
 
 import {createAIContextBudget} from './chat/ai-context-budget.ts';
 
@@ -334,6 +335,8 @@ function errText(e: unknown): string {
  * 有名字之后至少能拿到 IDE 提示，且签名不再对调用方完全失明。
  */
 export interface AIPanelOptions {
+    /** 宿主/测试内存试点，不持久化，默认沿用旧路径。 */
+    contextAssemblyV3?: boolean;
     panel: HTMLElement;
     dockParent?: HTMLElement | null;
     overlayParent?: HTMLElement | null;
@@ -1008,7 +1011,11 @@ export function createAIPanel(options: AIPanelOptions) {
             hydrateSessions: (targets: any) => sessionStore.hydrateSessions(targets),
             hydrateSession: (session: any) => sessionStore.hydrateSession(session),
             canStub: (session: any) => sessionStore.canStub(session),
-            stubSession: (session: any) => sessionStore.stubSession(session),
+            stubSession: (session: any) => {
+                if (!sessionStore.stubSession(session)) return false;
+                archivePages.drop(session.id);
+                return true;
+            },
             persist: (session: any) => sessionStore.persistSession(session),
         },
         useDisk: () => sessionUseDisk(),
@@ -1060,6 +1067,7 @@ export function createAIPanel(options: AIPanelOptions) {
         hydration.touch(id);
     }
     function scheduleEvict() {
+        archivePages.trim();
         hydration.scheduleEvict();
     }
 
@@ -1533,9 +1541,9 @@ export function createAIPanel(options: AIPanelOptions) {
             touchHydrated: (id) => touchHydrated(id),
             isSessionBusy: (sessionId) => isSessionBusy(sessionId),
             persistSessions: () => persistSessions(),
-            sidecarStateOf: (sessionId) => archivePages.stateOf(sessionId),
+            sidecarStateOf: (sessionId) => archivePages.stateOf(sessionById(sessionId)),
             ensureArchivedSidecar: (session: any) => { void archivePages.ensure(session); },
-            fillArchivedSidecar: (session: any) => { void archivePages.fillAll(session); },
+            fillArchivedSidecar: (session: any, retry?: boolean) => { void (retry ? archivePages.retry(session) : archivePages.fillAll(session)); },
             openCompactSummary: (session: any) => { openCompactSummaryDoc(openVirtualDoc, session); },
             // B14：消息懒加载窗口表（宿主 Map，引用传入）与「正在补更早消息」的重入闸
             renderWindows,
@@ -1575,9 +1583,8 @@ export function createAIPanel(options: AIPanelOptions) {
             flash: (...args: Parameters<typeof flash>) => flash(...args),
             askConfirm: (...args: Parameters<typeof askConfirm>) => askConfirm(...args),
             showContextMenu,
-            // 空会话作用域行的三个入口（引擎在 chat-factory 内装配）：工作区菜单复用会话列表域，分支弹层由宿主注入（按会话根）。
-            workspaceMenu,
-            showWorkspaceMenu: (group: any, x, y) => sessionListMod.showWorkspaceMenu(group, x, y),
+            // 空会话作用域行的入口（引擎在 chat-factory 内装配）：工作区选择器 + 分支弹层（按会话根）。
+            showWorkspacePicker: (anchor: any) => showWorkspacePickerForScope(anchor),
             openBranchMenu: typeof opts.openBranchMenu === 'function' ? opts.openBranchMenu : null,
             copyText: (...args: Parameters<typeof copyText>) => copyText(...args),
             addMessageQuote: (...args: Parameters<typeof addMessageQuote>) => addMessageQuote(...args),
@@ -2005,12 +2012,16 @@ export function createAIPanel(options: AIPanelOptions) {
 
     const archivePages = createAIArchivePages({
         readPage: (id, offset, limit) => sessionStore.readArchivePage(id, offset, limit),
-        pageSize: AI_ARCHIVE_SIDECAR_PAGE,
+        limits: { pageSize: AI_ARCHIVE_SIDECAR_PAGE },
         canRead: () => !!backend.AISessionReadArchive,
-        sessions: {isOpen: () => isOpen(), currentId: () => {
-            const session = currentSession();
-            return session ? session.id : '';
-        }},
+        sessions: {
+            isOpen: () => isOpen(),
+            currentId: () => currentSession()?.id || '',
+            canEvict: id => {
+                const session = sessionById(id);
+                return !session || (sessionStore.canStub(session) && !hydration.protectedIds().has(id));
+            },
+        },
         ui: {renderMessages: (keepScroll) => renderMessages(keepScroll)},
     });
 
@@ -2132,6 +2143,7 @@ export function createAIPanel(options: AIPanelOptions) {
         for (const id of desktopMod.snapshot().sessions) releaseDesktopControl({id});
         selection.dispose();
         try { hydration.dispose(); } catch {}
+        archivePages.dispose();
         try { cancelOneShot(); } catch {}
         // 未结算的提问先归还：工具 Promise 不能悬空，消息里也不能留「等待用户回答…」——
         // 退出后这些请求不会再有人回答，留着只会变成重启后的过期卡。
@@ -2238,7 +2250,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // 早于 usageMod 创建的聊天域只持有延迟定位端口。
     const viewport = createAIMessageViewport({
         outline: {
-            currentSession, sidecarStateOf: id => archivePages.stateOf(id),
+            currentSession, sidecarStateOf: id => archivePages.stateOf(sessionById(id)),
             onPanelStateChange, renderWindowState, renderWindows, renderMessages,
         },
         layout: {
@@ -2260,7 +2272,8 @@ export function createAIPanel(options: AIPanelOptions) {
         sessions: {current: currentSession, byId: sessionById, busy: id => isSessionBusy(id)},
         view: {
             isOpen, disposed: selection.seq.disposed, attachments: () => getAttachments(),
-            assemble: (session, attachments) => assembleSystemContext(session, attachments),
+            assemble: (session, attachments) => opts.contextAssemblyV3 === true
+                ? systemCtxMod.previewSystemContext(session, attachments) : assembleSystemContext(session, attachments),
             refresh: updateContextCount,
         },
     });
@@ -2786,8 +2799,8 @@ export function createAIPanel(options: AIPanelOptions) {
     });
     const assembleSystemContext = (session: any, attachmentList: any) => systemCtxMod.assembleSystemContext(session, attachmentList);
     // 设置页注入预览（上下文注入卡下方）：与真实起轮共用 systemCtxMod 的组装路径，见 ai-system-context.ts
-    const workspaceContextPreview = (session: any) => systemCtxMod.workspaceContextPreview(session);
-    const injectionPreview = (session: any) => systemCtxMod.injectionPreview(session);
+    const workspaceContextPreview = (session: any) => systemCtxMod.workspaceContextPreview(session, opts.contextAssemblyV3 === true);
+    const injectionPreview = (session: any) => systemCtxMod.injectionPreview(session, opts.contextAssemblyV3 === true);
     // planModeBlock 已是 core/ai-system-context.ts 的模块级纯函数（R1 下沉），直接 import。
 
     // 记忆不可用（批次 E2）：无会话根时 resolveMemoryDir 返回空目录、不再回落到应用数据目录，
@@ -3513,8 +3526,13 @@ export function createAIPanel(options: AIPanelOptions) {
         },
         prompt: {
             assemble: assembleSystemContext, turnBundle: (x, a, light) => systemCtxMod.turnContextBundle(x, a, light),
+            experiment: opts.contextAssemblyV3 === true ? {
+                stamp: systemCtxMod.turnAuthorityStamp, capture: systemCtxMod.captureTurnContext,
+                assembleFrozen: (x, frozen, isCurrent) => systemCtxMod.assembleSystemContext(x, [], frozen, false, isCurrent),
+                detach: turnRuntime.detachStream,
+            } : undefined,
             lightWindows: x => toolsFunctions.lightWindows.snapshot(x, settings),
-            remember: (id, b) => promptSvc.remember(id, b), prefetch: x => cognitionMod.prefetchTurnCache(x),
+            remember: (id, b) => promptSvc.remember(id, b, 'send-prepared'), prefetch: x => cognitionMod.prefetchTurnCache(x),
             // 预算预检读缓存，避免为估算再组装一次系统提示词。
             cachedText: id => promptSvc.textOf(id),
         },
@@ -4162,8 +4180,47 @@ export function createAIPanel(options: AIPanelOptions) {
             syncActiveUi: () => syncActiveSessionUI(),
             newNoWorkspace: () => newNoWorkspaceSession(),
             persist: () => persistSessions(),
+            prefetchBacking: (session: any) => { sessionBackingWorkspace(session); },
         },
     });
+    // 空会话作用域行「工作区」胶囊的选择器（Codex 式）：常驻搜索 + 最近工作区（最近使用倒序）
+    // + 打开文件夹… + 不设工作区。选工作区 = 把当前空会话改绑到该根（不新建、保留草稿）并切视图根；
+    // 选「不设工作区」= 把当前空会话直接改绑为会话沙盒。会话列表分组头「⋯」的管理菜单不走这里。
+    function showWorkspacePickerForScope(anchor: any): void {
+        if (!anchor) return;
+        const session = currentSession();
+        const sandbox = !!session && isNoWorkspaceSession(session);
+        const currentPath = !sandbox && session ? String(sessionScopeRoot(session) || '') : '';
+        const recentRaw = typeof workspaceMenu.recent === 'function' ? workspaceMenu.recent() : [];
+        const recentPaths = (Array.isArray(recentRaw) ? recentRaw : [])
+            .map((entry: any) => (entry && typeof entry === 'object' ? entry.path : entry));
+        const sessionWorkspaces = sessionList()
+            .filter((s: any) => s && !isNoWorkspaceSession(s) && !isArchived(s) && !isSideChat(s))
+            .map((s: any) => ({path: sessionWorkspacePath(s), updatedAt: Number(s.updatedAt) || 0}));
+        const applyWorkspace = (dir: any): void => {
+            const next = String(dir || '').trim();
+            if (!next) return;
+            // 先改绑会话再切根：单工作区切根会走 refreshSessionList → adoptWorkspaceSession，
+            // 那时会话已属新根才不会被切到我别的会话（保留当前空会话与草稿）。
+            if (!workspaceNav.rebindEmptySessionToRoot(next)) return;
+            if (typeof workspaceMenu.switchRoot === 'function') workspaceMenu.switchRoot(next);
+        };
+        showWorkspacePicker({
+            anchor,
+            currentPath,
+            sandbox,
+            recentPaths,
+            sessionWorkspaces,
+            onPickWorkspace: (path: string) => applyWorkspace(path),
+            onOpenFolder: () => {
+                if (typeof workspaceMenu.pickFolder !== 'function') return;
+                Promise.resolve(workspaceMenu.pickFolder())
+                    .then((dir: any) => { if (dir) applyWorkspace(dir); })
+                    .catch((e: any) => flash('打开文件夹失败：' + ((e && (e.message || e)) || e), true));
+            },
+            onPickSandbox: () => { workspaceNav.rebindEmptySessionToSandbox(); },
+        });
+    }
     // 会话生命周期在 session/ai-session-lifecycle.ts：删会话的十项连带清理收口成 cleanup 端口组（漏一项就是内存残留）；
     // 切换本体仍走 sessionNav。
     const lifecycle = createAISessionLifecycle({
@@ -4184,6 +4241,7 @@ export function createAIPanel(options: AIPanelOptions) {
             add: (session: any) => sessionRegistry.add(session),
             removeById: (id) => {
                 forgetAppMessages(id);
+                archivePages.drop(id);
                 sessionRegistry.removeById(id);
             },
         },

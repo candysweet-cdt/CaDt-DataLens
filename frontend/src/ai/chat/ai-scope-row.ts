@@ -35,11 +35,19 @@ export type AIScopeRow = {
     render: (visible: boolean) => void;
 };
 
-/** 作用域行文案（纯函数，配 ai-scope-row.test.ts）。 */
-export function scopeRowText(path: any, branch: any) {
+/** 作用域行文案（纯函数，配 ai-scope-row.test.ts）。sandbox = 无工作区沙盒会话。 */
+export function scopeRowText(path: any, branch: any, sandbox: boolean = false) {
     const full = String(path == null ? '' : path).replace(/[\\/]+$/, '');
     const name = full ? (full.split(/[\\/]/).pop() || full) : '';
     const br = String(branch == null ? '' : branch);
+    if (sandbox) {
+        return {
+            workspace: '不设工作区',
+            hasWorkspace: false,
+            branch: br,
+            showBranch: false,
+        };
+    }
     return {
         workspace: name || '未打开文件夹',
         hasWorkspace: !!full,
@@ -88,6 +96,8 @@ export function createAIScopeRow(deps: AIScopeRowDeps): AIScopeRow {
     function rootNow(): string {
         const session = deps.currentSession();
         if (!session) return '';
+        // 沙盒会话不绑工作区：对外仍按「无根」给空串（作用域行点击现由宿主弹选择器）
+        if (session.noWorkspace === true) return '';
         return String(deps.scopeRootOf(session) || '');
     }
 
@@ -134,17 +144,20 @@ export function createAIScopeRow(deps: AIScopeRowDeps): AIScopeRow {
             seq += 1;
             return;
         }
-        const path = String(deps.scopeRootOf(session) || '');
-        if (path !== lastPath) {
-            lastPath = path;
-            const text = scopeRowText(path, '');
+        const sandbox = !!session.noWorkspace;
+        const path = sandbox ? '' : String(deps.scopeRootOf(session) || '');
+        // 沙盒会话与普通空根区分开：两态切换（改绑工作区 / 改绑沙盒）时都要重画工作区名
+        const pathKey = sandbox ? '\u0000sandbox' : path;
+        if (pathKey !== lastPath) {
+            lastPath = pathKey;
+            const text = scopeRowText(path, '', sandbox);
             wsName.textContent = text.workspace;
             wsBtn.classList.toggle('ai-scope-empty', !text.hasWorkspace);
             // 换了根先把上一个仓库的分支清掉（异步回来再补），换根必须重查
             hideBranch();
             lastBranchAt = 0;
         }
-        if (isSnapshot(session.worktree)) {
+        if (isSnapshot(session.worktree) || sandbox) {
             // Invalidate a late Git status when switching within the same root.
             seq += 1;
             lastBranchAt = 0;

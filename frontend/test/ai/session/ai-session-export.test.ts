@@ -138,13 +138,13 @@ test('侧车归档按 500 条/页读回，总数与实际重放的差记为 omit
         session,
         archive: (offset, limit) => ({
             total: 1200,
-            events: limit === 0 ? [] : new Array(500).fill('{}'),
+            events: limit === 0 ? [] : new Array(Math.min(limit, 1200 - offset)).fill('{}'),
         }),
     });
     const merged = await env.mod.loadAllArchivedForExport(session);
     assert.deepEqual(
         env.calls.map((c) => [c.offset, c.limit]),
-        [[0, 0], [0, 500], [500, 500], [1000, 500]],
+        [[0, 0], [0, 500], [500, 500], [1000, 200]],
     );
     assert.deepEqual(merged, {archived: [], omitted: 1200});
 });
@@ -155,11 +155,11 @@ test('末页不足一页即停止翻页', async () => {
         session,
         archive: (offset, limit) => ({
             total: 300,
-            events: limit === 0 ? [] : new Array(limit === 500 ? 300 : 0).fill('{}'),
+            events: limit === 0 ? [] : new Array(Math.min(limit, 300 - offset)).fill('{}'),
         }),
     });
     const merged = await env.mod.loadAllArchivedForExport(session);
-    assert.deepEqual(env.calls.map((c) => [c.offset, c.limit]), [[0, 0], [0, 500]]);
+    assert.deepEqual(env.calls.map((c) => [c.offset, c.limit]), [[0, 0], [0, 300]]);
     assert.equal(merged.omitted, 300);
 });
 
@@ -228,4 +228,23 @@ test('保存失败时提示错误，不吞异常', async () => {
     assert.equal(env.flashes.length, 1);
     assert.equal(env.flashes[0].error, true);
     assert.ok(env.flashes[0].message.startsWith('导出会话失败：'));
+});
+
+test('导出遇到字节上限提前结束的页时，按下一条事件游标继续，不丢全文', async () => {
+    const session = makeSession();
+    const full = Array.from({length: 3}, (_, i) => JSON.stringify({
+        v: 1, t: 'msg', mid: 'event-' + i, a: 1, m: {role: 'user', content: '完整正文 ' + i, ts: i + 1},
+    }));
+    const {mod, calls} = makeEnv({
+        session,
+        archive: (offset, limit) => ({
+            total: full.length, generation: 'archive-epoch',
+            events: limit ? full.slice(offset, offset + 1) : [],
+            nextOffset: limit ? offset + 1 : offset, complete: limit > 0 && offset === 2,
+        }),
+    });
+    const result = await mod.loadAllArchivedForExport(session);
+    assert.deepEqual(result.archived.map(item => item.content), ['完整正文 0', '完整正文 1', '完整正文 2']);
+    assert.deepEqual(calls.map(c => c.offset), [0, 0, 1, 2]);
+    assert.equal(result.omitted, 0);
 });

@@ -16,8 +16,10 @@
 //   ④ 已答的提问卡**不切段**（切段会把一条折叠流劈成「body｜卡｜body」，展开时过程被打断，作者裁定）；只有插话（steer）与
 //      留痕分隔线（模型切换 / 应急收缩）切段——它们是给用户看的轮间标志，被过程折叠藏起来就表现为「提示消失」
 //      （实测：切换模型后留痕落在上一轮的折叠体里，「已停止」横幅一收，提示就看不见了）。
+import {MEMORY_ARCHIVE_BASE, SIDECAR_ARCHIVE_BASE} from '../session/ai-history-locator.ts';
 import {aiFormatDuration} from '../core/ai-constants.ts';
 import {iconSvg} from '../../core/icons.ts';
+import {createButton} from '../../core/ui/public.ts';
 import {turnDurationMs} from '../panel/pure-imports.ts';
 import {groupTurns, turnStartMs} from '../panel/pure-metrics.ts';
 import {quoteStepSummary} from './ai-step-trace.ts';
@@ -81,7 +83,7 @@ export type AITranscriptBlocksDeps = {
      * 把侧车归档**整段**读回（逐页读到读完，宿主域）。
      * 压缩前的原文要像普通消息一样重放出来，不能停在「点展开、再点更多」的占位态。
      */
-    fillArchivedSidecar: (session: SessionLike) => void;
+    fillArchivedSidecar: (session: SessionLike, retry?: boolean) => void;
 };
 
 /**
@@ -443,15 +445,19 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         const sidecarMessages = sidecar && Array.isArray(sidecar.messages) ? sidecar.messages : [];
         // 打开会话即整段读回侧车（消息流反复重绘时 fillAll 自带防抖）。
         if (sidecarTotal && sidecarMessages.length < sidecarTotal) deps.fillArchivedSidecar(session);
-        const liveCount = Array.isArray(session.messages) ? session.messages.length : 0;
+        // 归档使用各段自己的定位区间，不与活动消息共用可写下标。
         // 显示顺序：侧车（更早）→ 内存归档 → 标记 → 当前消息。
-        // 索引接在 live 之后，与当前消息共用同一个 data-ai-idx 空间，滑轨因此能直接定位原文。
-        renderArchivedSection(session, host, sidecarMessages, '#archived-sidecar', liveCount + archived.length);
-        renderArchivedSection(session, host, archived, '#archived', liveCount);
+        // 归档序号只供滑轨定位，绝不会随 live 增长向后重编号。
+        renderArchivedSection(session, host, sidecarMessages, '#archived-sidecar', SIDECAR_ARCHIVE_BASE);
+        renderArchivedSection(session, host, archived, '#archived', MEMORY_ARCHIVE_BASE);
         if (sidecar && sidecar.error) {
             const err = document.createElement('div');
             err.className = 'ai-compact-note';
             err.textContent = '压缩前原文读取失败：' + sidecar.error;
+            {
+                err.appendChild(createButton({label: '重试读取历史', className: 'ai-load-earlier-btn',
+                    onClick: () => deps.fillArchivedSidecar(session, true)}));
+            }
             host.appendChild(err);
         }
         // 标记行：一行界标（触发依据与时间进 tooltip），摘要按需打开。

@@ -43,6 +43,124 @@ function makeCtx(overrides: any = {}) {
     };
 }
 
+test('只讨论支线：不读取工作区上下文，只保留讨论规则、语言、偏好和显式附件', async () => {
+    const mustNotRead = () => { throw new Error('讨论支线不应读取主工作区'); };
+    let reads = 0;
+    const read = () => { reads++; return mustNotRead(); };
+    const ctx = makeCtx({
+        settings: {
+            aiInjectRoot: true, aiInjectActiveFile: true, aiInjectOpenFiles: true,
+            aiInjectPersona: true, aiInjectAgentsMd: true, aiInjectMemory: true,
+            aiInjectSkills: true, aiInjectEnvVars: true, aiInjectTimeContext: true, aiInjectPreferences: true,
+        },
+        config: {outputLanguage: 'en', preferences: [{text: 'PREF_MARKER'}]},
+        ctx: {
+            getWorkspaceContext: read, aiProjectRoot: read, scopeRootOf: read,
+            readTextFile: read, resolveMemoryDir: read, listSkills: read,
+            listEnvVarsForAI: read, pluginContextText: read, mcpServerNotes: read,
+            worktreeBlock: read, toolCatalogText: read, effectiveSystemPrompt: read,
+            cognitionTurnBlocks: read, planApprovalCardVisible: read,
+            sessionById: () => ({title: 'Source Title'}),
+        },
+    });
+    const context = createAISystemContext(ctx);
+    const session = {
+        id: 'side', sideOf: 'root', sideChatMode: 'ask', scope: 'full',
+        workspace: '/fake/project', planMode: true, activePlan: {status: 'pending'},
+        todos: [{content: 'TODO_MARKER', status: 'in_progress'}],
+    };
+    const attachments = [
+        {kind: 'text', label: 'notes', content: 'EXPLICIT_NOTE'},
+        {kind: 'reference', label: 'file', path: 'reference-only.md'},
+    ];
+    const assembled = await context.assembleSystemContext(session, attachments);
+    const turn = context.turnContextBundle(session, attachments, '<light_windows>UNRELATED</light_windows>');
+    assert.equal(reads, 0);
+    assert.match(assembled.text, /Source Title/);
+    assert.match(assembled.text, /不调用工具/);
+    assert.match(assembled.text, /PREF_MARKER/);
+    assert.match(assembled.text, /Use English/);
+    assert.doesNotMatch(assembled.text + turn.text, /workspace_rules|workspace_context|tool_catalog|time_context|UNRELATED|TODO_MARKER|AGENTS/);
+    assert.match(turn.text, /EXPLICIT_NOTE/);
+    assert.match(turn.text, /reference-only\.md/);
+    assert.equal(turn.text, assembled.turnBlock);
+    assert.equal(assembled.meta.attachments.count, 2);
+});
+
+test('3A captured turn uses a single clock/view/cognition sample and survives changed window state', async t => {
+    t.mock.method(Date, 'now', () => 300_000);
+    let reads = 0, cognition = 0;
+    let path = '/fixture/old.md';
+    const settings = {
+        aiInjectRoot: true, aiInjectActiveFile: true, aiInjectCaret: true,
+        aiInjectOpenFiles: true, aiInjectTimeContext: true, aiInjectViewport: true,
+    };
+    const ctx = makeCtx({settings, ctx: {
+        getScopeRoot: () => '/fixture',
+        getWorkspaceContext: () => { reads++; return {activeFile: {
+            path, dirty: true, cursor: {line: 2, column: 3}, viewport: {fromLine: 1, toLine: 16},
+        }, openFiles: [path, '/outside/foreign.md'], openViews: [{label: '浏览器', name: '测试'}]}; },
+        cognitionTurnBlocks: () => { cognition++; return {index: '<cognition_index>INDEX</cognition_index>', nudge: '<cognition_nudge>NUDGE</cognition_nudge>'}; },
+        planApprovalCardVisible: () => true,
+    }});
+    const context = createAISystemContext(ctx);
+    const session = {id: 'demo', workspace: '/fixture', planMode: true,
+        activePlan: {status: 'pending'}, messages: [{ts: 120_000}], todos: [{status: 'in_progress', content: 'test'}]};
+    const attachments = [{kind: 'reference', label: 'doc', path: '/fixture/doc.md'}];
+    const first = context.captureTurnContext(session, attachments, '<light_windows>LIGHT</light_windows>');
+    assert.deepEqual(first.sections, ['todos', 'plan', 'workspace', 'light', 'attachments', 'cognition-index', 'cognition-nudge', 'time']);
+    assert.equal(first.meta.time.gapMs, 180_000);
+    assert.ok(Object.isFrozen(first.meta.workspace));
+    assert.ok(Object.isFrozen(first.sections));
+    assert.match(first.text, /old\.md/);
+    assert.match(first.text, /未保存/);
+    assert.match(first.text, /虚拟标签页/);
+    path = '/fixture/new.md';
+    const system = await context.assembleSystemContext(session, attachments, first);
+    assert.equal(system.turnBlock, first.text);
+    assert.deepEqual(system.meta.workspace, first.meta.workspace);
+    assert.equal(reads, 1);
+    assert.equal(cognition, 1);
+    await context.previewSystemContext(session, attachments);
+    assert.equal(cognition, 1, '预算预览不应取认知块，更不能触发读盘预取');
+});
+
+test('3A revocation after an async stable source blocks the following file and skills reads', async () => {
+    let allowed = true;
+    let diskReads = 0;
+    const context = createAISystemContext(makeCtx({settings: {aiInjectAgentsMd: true, aiInjectSkills: true}, ctx: {
+        aiProjectRoot: () => '/fixture',
+        readTextFile: async () => { diskReads += 1; return {text: 'fixture'}; },
+        listSkills: async () => { diskReads += 1; return []; },
+        worktreeBlock: async () => { allowed = false; return '<worktree>expired-sample</worktree>'; },
+    }}));
+    const session = {id: 'fixture', workspace: '/fixture'};
+    const snap = context.captureTurnContext(session, []);
+    await assert.rejects(context.assembleSystemContext(session, [], snap, false, () => allowed), /上下文已失效/);
+    assert.equal(diskReads, 0);
+});
+
+test('3A freezes values and rechecks in-place global write authorizations', async () => {
+    const cfg = {approvedPaths: ['/fixture/write.md'], approvedReadRoots: ['/fixture/read'], persona: {
+        personaText: 'synthetic ' + 'α<&'.repeat(2048), customInstructions: 'only synthetic',
+    }};
+    const ctx = makeCtx({settings: {aiInjectAgentsMd: true}, ctx: {
+        config: cfg, aiProjectRoot: () => '/fixture',
+        readTextFile: async () => { throw new Error('cannot read after revocation'); },
+        worktreeBlock: async () => { cfg.approvedPaths.pop(); return ''; },
+    }});
+    const mod = createAISystemContext(ctx);
+    const session = {id: 'fixture', workspace: '/fixture'};
+    const original = mod.turnAuthorityStamp(session);
+    const {sameTurnAuthorityStamp} = await import('../../../src/ai/core/ai-turn-context.ts');
+    assert.ok(sameTurnAuthorityStamp(original, mod.turnAuthorityStamp(session)));
+    await assert.rejects(mod.assembleSystemContext(session, [], mod.captureTurnContext(session, []), false,
+        () => sameTurnAuthorityStamp(mod.turnAuthorityStamp(session), original)), /上下文已失效/);
+    cfg.approvedPaths.push('/fixture/write.md');
+    cfg.persona.personaText = 'different';
+    assert.equal(sameTurnAuthorityStamp(original, mod.turnAuthorityStamp(session)), false);
+});
+
 function sectionOf(text, tag) {
     const match = text.match(new RegExp('<' + tag + '[\\s\\S]*?</' + tag + '>'));
     return match ? match[0] : null;
@@ -430,6 +548,8 @@ test('技能 / 环境变量在系统提示词，任务清单 / 提醒随环境�
     // 清单与提醒随环境块注入，系统提示词里没有
     const todos = sectionOf(turnBlock, 'task_todos');
     assert.ok(todos.includes('共 2 项') && todos.includes('1 项进行中（写测试）') && todos.includes('1 项待处理'));
+    // 带完整清单条目（状态 + JSON 引号内容）：模型不必回翻最初那次 todo_write 才知道哪条该标 completed
+    assert.ok(todos.includes('1. [in_progress] "写测试"') && todos.includes('2. [pending] "跑测试"'));
     const reminders = sectionOf(turnBlock, 'task_reminders');
     assert.ok(reminders.includes('- [r1] 别忘发版'));
     assert.equal(sectionOf(text, 'task_todos'), null);

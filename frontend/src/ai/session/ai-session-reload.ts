@@ -90,7 +90,7 @@ export function createAISessionReload(deps: AISessionReloadDeps) {
         }
         // 只关心日志 / meta；图片 / 视频等附件写入不触发重放。
         const paths = Array.isArray(payload.paths) ? payload.paths : [];
-        if (paths.length && !paths.some((p: any) => /(^|[\\/])(session\.v1\.jsonl|meta\.json)$/i.test(String(p)))) return;
+        if (paths.length && !paths.some((p: any) => /(^|[\\/])(session\.v1\.jsonl|archive\.v1\.jsonl|meta\.json)$/i.test(String(p)))) return;
         if (deps.isBusy(id) || isSessionReloading(id)) return;
         if (!deps.backend.AISessionStat || !deps.store.ready()) return;
         await check(4, session, id);
@@ -120,12 +120,22 @@ export function createAISessionReload(deps: AISessionReloadDeps) {
         }
         // 基线在 stat 返回后重取：入口捕获的 before 可能已被本轮 refreshStat 推进。
         const baseline = target._logStat || null;
-        if (deps.store.sameLogStat(baseline, stat) || prefersPagedHistory(target)) return;
+        const archiveChanged = stat && (baseline ? stat.archiveExists !== baseline.archiveExists ||
+            stat.archiveSize !== baseline.archiveSize || stat.archiveRevision !== baseline.archiveRevision : !!stat.archiveExists);
+        if (prefersPagedHistory(target)) {
+            if (archiveChanged) deps.dropSidecarPages(id);
+            if (archiveChanged && deps.sessions.isOpen() && deps.sessions.current() === target) deps.ui.renderMessages(true);
+            return;
+        }
+        if (!archiveChanged && deps.store.sameLogStat(baseline, stat)) return;
         // reload 会整份替换 messages：再查一次忙，避免覆盖刚起的新一轮。
         if (deps.isBusy(id) || isSessionReloading(id)) return;
         const done = enter(target);
         if (!done) return;
         try {
+            if (archiveChanged) deps.dropSidecarPages(id);
+            // Sidecar-only changes still need the guarded reload: it refreshes the declared
+            // count (including 0→nonzero) and invalidates the old generation in this view.
             await deps.store.reload(target);
             if (deps.sessions.isOpen() && deps.sessions.current() === target) deps.ui.renderMessages(true);
             deps.ui.renderList();

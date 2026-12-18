@@ -334,7 +334,7 @@ test('压缩边界：原文在前、标记行在后，一行带压缩条数（�
     assert.ok(env.calls.some((c) => typeof c === 'string' && c.startsWith('msg:')), '归档原文按普通消息渲染');
 }));
 
-test('压缩边界：原文索引接在 live 之后（与当前消息共用 data-ai-idx 空间）', withDom(async () => {
+test('压缩边界：归档仅使用自己的只读定位区间', withDom(async () => {
     const host = fakeEl();
     const env = makeEnv({host});
     const mod = createAITranscriptBlocks(env.deps);
@@ -344,8 +344,8 @@ test('压缩边界：原文索引接在 live 之后（与当前消息共用 data
         archived: [{role: 'user', ts: 1}, {role: 'assistant', ts: 2}],
     });
     // live 2 条 → 归档从 2 开始，滑轨用同一套索引即可定位压缩前原文
-    assert.ok(env.calls.includes('idx:2'), '归档局部 0 → 全流 2');
-    assert.ok(env.calls.includes('idx:3'), '归档局部 1 → 全流 3');
+    assert.ok(env.calls.includes('idx:268435456'), '归档局部 0 → 全流 2');
+    assert.ok(env.calls.includes('idx:268435457'), '归档局部 1 → 全流 3');
 }));
 
 test('压缩边界：有摘要时标记可点，打开摘要', withDom(async () => {
@@ -385,8 +385,8 @@ test('压缩边界：侧车原文自动整段读回，并排在内存归档之�
     assert.equal(summary.textContent, '已压缩 3 条历史记录');
     assert.ok(env.calls.includes('fillSidecar'), '侧车没读满时自动整段读回');
     // 显示顺序：侧车 → 内存归档 → 标记。live 1 条 → 内存归档基址 1、侧车基址 2
-    assert.ok(env.calls.includes('idx:1'), '内存归档接在 live 之后');
-    assert.ok(env.calls.includes('idx:2'), '侧车归档排在内存归档之后（显示上更早）');
+    assert.ok(env.calls.includes('idx:268435456'), '内存归档接在 live 之后');
+    assert.ok(env.calls.includes('idx:536870912'), '侧车归档排在内存归档之后（显示上更早）');
 }));
 
 test('压缩边界：已读满的侧车不再反复触发读回', withDom(async () => {

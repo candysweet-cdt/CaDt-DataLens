@@ -2239,6 +2239,7 @@ function createWindowPanel() {
         get lifecycleHooksCtl() { return lifecycleHooksCtl; },
         get parentDirOf() { return parentDirOf; },
         get readRecentOpen() { return readRecentOpen; },
+        get rememberRecentOpen() { return rememberRecentOpen; },
         get saveSessionNow() { return saveSessionNow; },
         get sessionPathKey() { return sessionPathKey; },
         get setDragCursor() { return setDragCursor; },

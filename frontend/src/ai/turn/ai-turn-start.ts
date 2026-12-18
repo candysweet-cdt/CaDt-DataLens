@@ -19,8 +19,9 @@ import {modelVideoInputEnabled} from '../core/ai-config-model.ts';
 import {resolveSessionModelRef, sessionContextWindow} from '../session/ai-session-model-ref.ts';
 import {estimateApiMessagesContext} from '../chat/ai-token-estimate.ts';
 import {checkRequestBudget} from '../tools/ai-image-policy.ts';
-import {canStartTurn, isNoWorkspaceSession} from '../session/ai-session-scope.ts';
+import {canStartTurn, isDiscussionSideChat, isNoWorkspaceSession} from '../session/ai-session-scope.ts';
 import type {BridgeModelAnswer} from '../agent/ai-bridge-mailbox.ts';
+import {emptyTurnContext, sameTurnAuthorityStamp, type TurnAuthorityStamp, type TurnContextSnapshot} from '../core/ai-turn-context.ts';
 
 // 起轮对 UI 的全部影响（R5-2）：模块报事件，宿主分派到具体渲染。
 // 与回合执行器的 RoundUiEvent 是两个独立清单——两边的 messages-dirty 语义不同
@@ -144,6 +145,13 @@ export type TurnStartRequestCfgPort = {
 // 提示词域：系统提示词组装 / 本轮动态块 / 记住 bundle 供设置页回显 / 预热认知缓存。
 export type TurnStartPromptPort = {
     assemble: (session: any, attachments: any[]) => Promise<any>;
+    /** 宿主显式 opt-in；未提供时完全沿用原组包。 */
+    experiment?: {
+        stamp: (session: unknown) => TurnAuthorityStamp;
+        capture: (session: unknown, attachments: unknown[], light?: string) => TurnContextSnapshot;
+        assembleFrozen: (session: unknown, frozen: TurnContextSnapshot, isCurrent: () => boolean) => Promise<{text: string; meta: unknown}>;
+        detach: (run: unknown) => void;
+    };
     turnBundle: (session: any, attachments: any[], light?: string) => any;
     lightWindows?: (session: any) => Promise<string>;
     remember: (sessionId: any, bundle: any) => void;
@@ -432,6 +440,26 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             return {ok: false, reason: 'busy'};
         }
 
+        const experiment = bridgeAnswer ? undefined : deps.prompt.experiment;
+        // 包含 lease/token 所有权与 live session 对象；不从用户内容或当前选中面板构造授权。
+        const stamp = () => {
+            try { return experiment?.stamp(session) ?? null; }
+            catch { return null; } // 权限来源不可验证时不继续发送本轮的冻结素材
+        };
+        const initialStamp = experiment ? stamp() : null;
+        const staleContext = () => !!experiment && (initialStamp === null ||
+            deps.sessions.byId(session.id) !== session || !sameTurnAuthorityStamp(stamp(), initialStamp));
+        const abortUnwritten = async () => {
+            if (isCancelled()) return abortIfCancelled();
+            if (!staleContext()) return null;
+            if (leaseHeld) {
+                leaseHeld = false;
+                await deps.lease.releaseNow(session.id);
+            }
+            return {ok: false, reason: 'context_changed'};
+        };
+        const shouldPrefetch = () => !isNoWorkspaceSession(session) && !isDiscussionSideChat(session);
+
         // AI 会话开始的预指令（shell/lifecycle-hooks.js，方案 docs/finished-plans/workspace-lifecycle-hooks.md）：
         // 「空会话第一轮」起轮前先跑工作区的 ai-session-start 条目——「开始前」语义要求起轮等待
         // 命令完成（每条自带超时上限，默认 30s 上限 600s）；失败不阻塞起轮，结果进消息中心。
@@ -447,22 +475,35 @@ export function createAITurnStart(deps: AITurnStartDeps) {
                 });
             } catch (e) {} // 尽力而为路径：钩子失败不阻塞起轮（控制器内部已兜错，这里双保险）
         }
-        const cancelledAfterSessionHook = await abortIfCancelled();
+        const cancelledAfterSessionHook = await (experiment ? abortUnwritten() : abortIfCancelled());
         if (cancelledAfterSessionHook) return cancelledAfterSessionHook;
         // UserPromptSubmit：每一轮起轮前阻塞执行（与 session-start 的区别是每轮都触发，
         // 不只空会话第一轮）；订阅通知唤醒的空会话也走这里，与「提交用户输入」语义一致。
         if (!bridgeAnswer) await deps.lifecycle.run('user-prompt-submit', {session, blocking: true});
+        if (experiment) {
+            const aborted = await abortUnwritten();
+            if (aborted) return aborted;
+        }
         // 仅真实前台起轮读取本主窗最新元数据。后台唤醒、跨会话投递、预算预览不窥探窗口。
         // 预取在改写消息之前，等完再做取消检查，避免租约交接/停止后仍落盘。
         let light = '';
         if (!bridgeAnswer && !opts.app && !opts.crossSession && !inheritedCross && !isNoWorkspaceSession(session)
-            && deps.prompt.lightWindows && !isCancelled()) {
+            && !isDiscussionSideChat(session) && deps.prompt.lightWindows && !isCancelled()) {
             try { light = await deps.prompt.lightWindows(session); }
             catch { light = ''; } // 轻量窗不可用，不丢主窗上下文
         }
-        const cancelledBeforeWrite = await abortIfCancelled();
+        const cancelledBeforeWrite = await (experiment ? abortUnwritten() : abortIfCancelled());
         if (cancelledBeforeWrite) return cancelledBeforeWrite;
+        // 认知预取只按工作区读取，不消费消息史；先等完再修改 edit/cut，取消不能吞掉草稿或旧历史。
+        let captureReady = true;
+        if (experiment && shouldPrefetch()) {
+            try { await deps.prompt.prefetch(session); }
+            catch { captureReady = false; }
+            const aborted = await abortUnwritten();
+            if (aborted) return aborted;
+        }
 
+        let frozenTurn: TurnContextSnapshot | undefined;
         let run = null;
         try {
         if (cut != null && cut >= 0) session.messages = session.messages.slice(0, cut);
@@ -487,11 +528,17 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             // 认知索引 overview 预取（本地文件读，≈1–2ms）：bundle 只同步消费缓存、不自己调
             // 后端（§5.3 注入落点约束）。未启用时零开销；失败按无索引处理（内部吞错）。
             // 会话沙盒不注入认知索引，也就不必预取。
-            if (!isNoWorkspaceSession(session)) await deps.prompt.prefetch(session);
-            turnBlock = deps.prompt.turnBundle(session, textAttachments, light).text;
+            if (experiment) {
+                frozenTurn = captureReady ? experiment.capture(session, textAttachments, light) : emptyTurnContext();
+                turnBlock = frozenTurn.text;
+            } else {
+                if (shouldPrefetch()) await deps.prompt.prefetch(session);
+                turnBlock = deps.prompt.turnBundle(session, textAttachments, light).text;
+            }
         } catch (e) {
             // 尽力而为路径：环境块生成失败时按无块发送，下一轮会重建
         }
+        if (experiment && !frozenTurn) frozenTurn = emptyTurnContext();
         // 跨会话来源标记（ai_new_session 从另一个会话发来的消息）：随消息落 JSONL、可还原标签，
         // 不进 buildApiMessages；渲染层只认这两个字符串字段，缺来源 id 的非法值不挂。
         const crossRaw = opts.crossSession || inheritedCross;
@@ -499,8 +546,11 @@ export function createAITurnStart(deps: AITurnStartDeps) {
             fromSessionId: String(crossRaw.fromSessionId),
             fromSessionTitle: String(crossRaw.fromSessionTitle || ''),
         } : null;
-        const cancelledBeforeMessage = await abortIfCancelled();
-        if (cancelledBeforeMessage) return cancelledBeforeMessage;
+        // 实验路径的最后一个 await 在修改编辑/历史之前；采样到落消息中间不再让出执行权。
+        if (!experiment) {
+            const cancelledBeforeMessage = await abortIfCancelled();
+            if (cancelledBeforeMessage) return cancelledBeforeMessage;
+        }
         const userMessage: any = {
             role: 'user',
             content: turnBlock ? turnBlock + '\n\n' + value : value,
@@ -614,12 +664,46 @@ export function createAITurnStart(deps: AITurnStartDeps) {
         // 输入区提交已在起轮前同步清空正文与附件，这里通常只剩「非输入区来源」的清空与草稿作废。
         if (typeof opts.onStarted === 'function') opts.onStarted();
 
-        let bundle = {text: AI_DEFAULT_SYSTEM_PROMPT, meta: null};
+        let bundle: {text: string; meta: unknown} = {text: AI_DEFAULT_SYSTEM_PROMPT, meta: null};
         const attachmentList = textAttachments.slice();
         if (!bridgeAnswer) try {
-            bundle = await deps.prompt.assemble(session, attachmentList);
+            bundle = experiment && frozenTurn
+                ? await experiment.assembleFrozen(session, frozenTurn, () => !isCancelled() && !staleContext() &&
+                    deps.streams.get(session.id) === run && !run.stopped)
+                : await deps.prompt.assemble(session, attachmentList);
         } catch (e) {
             deps.notices.note(session.id, '上下文注入失败：' + (((e as any) && (e as any).message) || e), true);
+        }
+        if (experiment && (isCancelled() || staleContext() || deps.streams.get(session.id) !== run || run.stopped)) {
+            // 此处用户消息已落盘，只停止原占位。不跑成功收尾（自动队列/压缩/预测），
+            // 不让当前 run 被顶替或已注销后的迟到组包释放继任者按 sessionId 持有的租约。
+            if (!run.finished) {
+                run.finished = true;
+                run.stopped = true;
+                if (run.renderTimer) clearTimeout(run.renderTimer);
+                run.renderTimer = 0;
+                if (run.assistant.status === 'streaming') run.assistant.status = 'stopped';
+                if (deps.streams.get(session.id) === run) {
+                    experiment.detach(run);
+                    if (deps.sessions.byId(session.id) === session) {
+                        session.turnInFlight = false;
+                        deps.persist.sessions();
+                    }
+                    if (run.leaseHeld) {
+                        run.leaseHeld = false;
+                        deps.lease.releaseTurn(session.id);
+                    }
+                    deps.ui.notify({type: 'session-list-dirty'});
+                    if (!isCancelled() && staleContext() && deps.sessions.byId(session.id) === session) {
+                        deps.notices.note(session.id, '本轮未发送：工作区、权限或注入设置已变化。', true);
+                    }
+                    if (viewed && deps.view.session() === session) {
+                        deps.ui.notify({type: 'messages-dirty'});
+                        deps.ui.notify({type: 'streaming-ui'});
+                    }
+                }
+            }
+            return {ok: true, run, ended: true};
         }
         if (!bridgeAnswer) deps.prompt.remember(session.id, bundle);
         if (viewed) deps.ui.notify({type: 'context-count-dirty'});

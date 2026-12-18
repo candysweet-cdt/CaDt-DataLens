@@ -531,6 +531,21 @@ test('blockFor：确认不存在才清登记，同时写盘并留痕', async () 
     assert.deepEqual(perms[0], ['worktree', '.cadt/worktree/demo-ab12', 'auto-cleared', 'blockFor', 'path-not-found']);
 });
 
+test('3A：只读预览或失效轮次的 worktree 结果不清登记、不写盘', async () => {
+    for (const options of [{readOnly: true}, {isCurrent: () => false}]) {
+        let saves = 0;
+        const session = {id: 's1', worktree: {...WT_STATE}};
+        const {mod} = makeWorktreeMod({
+            session,
+            backend: {GetPathInfo: async () => { throw new Error('path-not-found: fixture'); }},
+            persistSessions: () => saves++,
+        });
+        await mod.blockFor(session, options);
+        assert.deepEqual(session.worktree, WT_STATE);
+        assert.equal(saves, 0);
+    }
+});
+
 test('blockFor：瞬时错误不清登记（stat 失败 ≠ 目录被删）', async () => {
     const persists = [];
     const session = {id: 's1', worktree: {...WT_STATE}};

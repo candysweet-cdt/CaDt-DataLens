@@ -192,7 +192,8 @@ test('消息内容组合根：支线工具消息落在指定宿主并携带所�
         const owner = {id: 'B'};
         const card = content.renderMessage({role: 'tool'}, 3, owner, side, {archived: true, aiIndexBase: 40});
         assert.equal(card.dataset.aiArchived, '1');
-        assert.equal(card.dataset.aiIdx, '43');
+        assert.equal(card.dataset.aiArchiveIdx, '43');
+        assert.equal(card.dataset.aiIdx, undefined, '归档工具卡绝不能命中当前工具写操作');
         assert.equal(main.children.length, 0);
         assert.equal(side.children[0], card);
         assert.equal(seen[0], owner);

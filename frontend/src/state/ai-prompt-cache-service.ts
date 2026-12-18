@@ -15,7 +15,8 @@
 // 域模块拿到的是实例本身（R6：服务只能 state/ 声明、只能组合根 new）。
 import type {Service} from '../core/service.ts';
 
-/** 缓存条目：本轮真正会发给模型的系统提示词 + 其来源元信息。 */
+/** 当前最可信的预算提示词与来源。预估不是已发送；send-prepared 也不是供应商 receipt。 */
+export type PromptCacheOrigin = 'estimate' | 'send-prepared';
 export interface CachedPrompt {
     /** 提示词正文。空串按缺失处理，回落 defaultPrompt。 */
     text: string;
@@ -23,6 +24,7 @@ export interface CachedPrompt {
     meta: unknown;
     /** 写入时刻，用于 2 秒内的重复估算去重。 */
     at: number;
+    origin: PromptCacheOrigin;
 }
 
 /** 传入 remember 的拼装结果（assembleSystemContext 的返回形状）。 */
@@ -63,13 +65,17 @@ export class AIPromptCacheService implements Service {
         return hit ? Number(hit.at) || 0 : 0;
     }
 
+    /** 当前估算来源；只用于诊断，不参与预算阈值或废弃 job 的判定。 */
+    originOf(sessionId: string): PromptCacheOrigin | undefined { return this.cache.get(sessionId)?.origin; }
+
     /** 记住一次拼装结果。sessionId / bundle 缺失时静默忽略（旧实现的早退语义）。 */
-    remember(sessionId: string | null | undefined, bundle: PromptBundle | null | undefined): void {
+    remember(sessionId: string | null | undefined, bundle: PromptBundle | null | undefined, origin: PromptCacheOrigin = 'estimate'): void {
         if (!sessionId || !bundle) return;
         this.cache.set(sessionId, {
             text: bundle.text || this.deps.defaultPrompt,
             meta: bundle.meta || null,
             at: Date.now(),
+            origin,
         });
     }
 

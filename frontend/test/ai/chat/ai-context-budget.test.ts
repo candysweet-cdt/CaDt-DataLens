@@ -85,6 +85,25 @@ test('预算：失败可以重试，面板关闭或生成时不开始，迟到�
     assert.equal(cache.get('A'), 'real');
 });
 
+test('buildApiMessages：compact 后摘要之外回注任务清单（未压缩 / 全完成时不注）', () => {
+    const {budget} = make();
+    const todos = [{content: '实现', status: 'in_progress'}, {content: '验证', status: 'pending'}];
+    const compacted = {id: 'A', summary: {text: '摘要'}, todos, messages: [{role: 'user', content: '继续'}]};
+    const messages = budget.buildApiMessages(compacted, null, 'system');
+    const summaryIdx = messages.findIndex((m: any) => String(m.content).includes('<conversation_summary>'));
+    const todosIdx = messages.findIndex((m: any) => String(m.content).startsWith('<task_todos_reference>'));
+    assert.ok(summaryIdx >= 0 && todosIdx > summaryIdx, '回注块排在摘要之后');
+    assert.ok(messages[todosIdx].content.includes('1. [in_progress] "实现"'));
+    assert.ok(messages[todosIdx].content.includes('todo_write'));
+    // 未压缩（无 summary）：历史里看得到清单，不注
+    const fresh = budget.buildApiMessages({id: 'A', todos, messages: [{role: 'user', content: '开始'}]}, null, 'system');
+    assert.equal(fresh.some((m: any) => String(m.content).includes('<task_todos_reference>')), false);
+    // 压缩过但清单全完成：不注
+    const done = budget.buildApiMessages({id: 'A', summary: {text: '摘要'}, todos: [{content: '实现', status: 'completed'}],
+        messages: [{role: 'user', content: '继续'}]}, null, 'system');
+    assert.equal(done.some((m: any) => String(m.content).includes('<task_todos_reference>')), false);
+});
+
 test('预算：用真实组装器的实测锚点和增量，忽略压缩前 usage，诊断可还原原锚点', () => {
     const {budget} = make();
     const usage = {totalTokens: 7500};

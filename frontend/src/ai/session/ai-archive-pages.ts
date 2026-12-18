@@ -1,129 +1,256 @@
-// 归档侧车（.archive.jsonl）的分页读取（B45）。
-//
-// 侧车按页读回（默认 100 条/页），「更多」按钮就地追加。原先这段在 ai-panel.js 闭包里，
-// 状态是一张 Map + 一次 await，两个入口同时点同一会话时，第二个调用会在 `loading` 为真时
-// **立刻拿到 `{loading:true, messages:[]}`**——调用方据此算「还剩 N 条」，于是按钮看起来
-// 没反应（实际是拿到了一份空快照）。现在同一页的调用共享在途 Promise。
-//
-// 状态随逻辑搬到模块：panel 只留 ensure / stateOf / drop 三个出口。
+// 归档侧车缓存独立于活跃正文，但生命周期必须跟随安全淘汰。结束 IPC 和失效结果是两件事：
+// Wails 不保证已经发出的读能取消，释放归档后仍要等那个 IPC 真实结束才让出读槽。
+import type {SessionTranscriptMessage} from '../chat/ai-message-normalize.ts';
 
-export type AIArchivePagesDeps = {
-    /** 单页读取（会话 id、起始偏移、页大小）→ {messages, total}。 */
-    readPage: (sessionId: string, offset: number, limit: number) => Promise<any>;
-    pageSize: number;
-    /** 后端是否提供归档读取能力（没有就整块不工作，连占位都不建）。 */
-    canRead: () => boolean;
-    sessions: {isOpen: () => boolean; currentId: () => string};
-    ui: {renderMessages: (keepScroll?: boolean) => void};
+type ArchiveSession = {id: string; _archiveSidecarTotal?: number; _stub?: boolean};
+export type ArchiveRead = {
+    messages: SessionTranscriptMessage[];
+    total: number;
+    /** 底层消费的事件游标，不是归档消息条数。旧适配器尚无索引时兼容旧口径。 */
+    nextOffset?: number;
+    complete?: boolean;
+    generation?: string;
 };
-
+export type AIArchivePagesDeps = {
+    readPage: (id: string, offset: number, limit: number) => Promise<ArchiveRead>;
+    limits: { pageSize: number; cacheBytes?: number };
+    canRead: () => boolean;
+    /** 候选若仍被其他消费宿主、后台任务或写盘持有，字节预算不能抢占它。 */
+    // 受保护的会话通过 sessions 暴露，不让字节预算抢占。
+    sessions: {isOpen: () => boolean; currentId: () => string; canEvict?: (id: string) => boolean};
+    ui: {renderMessages: (keepScroll?: boolean) => void};
+    // 临时页预算在 limits 内与其它归档上限一起配置。
+};
 export type AIArchivePageState = {
-    messages: any[];
+    messages: SessionTranscriptMessage[];
     total: number;
     loading: boolean;
-    error?: string;
-    /** 在途读取：同一页的并发调用共享它，避免第二个调用拿到空快照。 */
-    pending?: Promise<AIArchivePageState> | null;
+    complete: boolean;
+    error: string;
+};
+type Entry = AIArchivePageState & {
+    owner: ArchiveSession;
+    offset: number;
+    generation: string;
+    declared: number;
+    bytes: number;
+    blocked: boolean;
+    changed: boolean;
+    pending: Promise<AIArchivePageState | null> | null;
+    fill: Promise<AIArchivePageState | null> | null;
 };
 
-export type AIArchivePages = {
-    ensure: (session: any, options?: {quiet?: boolean}) => Promise<AIArchivePageState | null>;
-    /**
-     * 打开会话时把侧车里的压缩前原文**整段**读回（不是只读一页）：
-     * 归档原文要像普通消息一样铺在对话流里，不能停在「点击展开 / 再点更多」的占位态。
-     */
-    fillAll: (session: any) => Promise<AIArchivePageState | null>;
-    stateOf: (sessionId: string) => AIArchivePageState | undefined;
-    drop: (sessionId: string) => void;
-};
-
-/** 自动回放的页数上限：异常后端（total 永远比实际多）不许把界面拖进死循环。 */
 const AUTO_FILL_MAX_PAGES = 50;
+const ARCHIVE_READ_SLOTS = 2;
+const ARCHIVE_BUDGET = 16 * 1024 * 1024;
 
-export function createAIArchivePages(deps: AIArchivePagesDeps): AIArchivePages {
-    const pages = new Map<string, AIArchivePageState>();
-    /** 每会话在途的「读满」任务：渲染可能被反复触发，不能并发跑多轮。 */
-    const fills = new Map<string, Promise<AIArchivePageState | null>>();
-    /**
-     * 每会话「已自动回放到多少条」= 自动回放的防抖记录。
-     * 消息流每次重绘都会问一次 fillAll，读满 / 后端不再给更多 / 读失败之后必须能立刻返回，
-     * 否则一次失败的侧车会让每次重绘都再打一次失败请求。侧车增长（再次压缩）时 declared 变大，自动重跑。
-     */
-    const autoFilled = new Map<string, number>();
-
-    function paintIfVisible(sessionId: string): void {
-        if (deps.sessions.isOpen() && deps.sessions.currentId() === sessionId) deps.ui.renderMessages(true);
-    }
-
-    function ensure(session: any, options?: {quiet?: boolean}): Promise<AIArchivePageState | null> {
-        if (!session || !deps.canRead()) return Promise.resolve(null);
-        const key = session.id;
-        let state = pages.get(key);
-        // 同一页正在读：共享在途 Promise（原先直接返回空快照，调用方会以为「一条都没有」）
-        if (state && state.loading && state.pending) return state.pending;
-        // 上次读取失败（error 非空）时即使「条数已够」也要重试：否则一次瞬时失败就把这一页钉死
-        if (state && !state.error && !state.loading && state.messages.length >= state.total) return Promise.resolve(state);
-        if (!state) {
-            state = {messages: [], total: Math.max(0, Number(session._archiveSidecarTotal) || 0), loading: false, pending: null};
-            pages.set(key, state);
+function estimateBytes(messages: SessionTranscriptMessage[]) {
+    // 归档对象来自 JSON 重放，不 stringify 复制正文，更不读媒体。UTF-16 长度加结构开销。
+    let bytes = 0;
+    for (const message of messages) {
+        const pending: unknown[] = [message];
+        while (pending.length) {
+            const item = pending.pop();
+            if (typeof item === 'string') bytes += item.length * 2 + 32;
+            else if (item && typeof item === 'object') {
+                bytes += 64;
+                for (const name in item) {
+                    if (!Object.hasOwn(item, name)) continue;
+                    bytes += name.length * 2 + 32;
+                    pending.push((item as Record<string, unknown>)[name]);
+                }
+            } else bytes += 8;
         }
-        const target = state;
-        target.loading = true;
-        const task = (async () => {
-            try {
-                const page = await deps.readPage(key, target.messages.length, deps.pageSize);
-                target.messages = target.messages.concat((page && page.messages) || []);
-                target.total = Math.max(target.messages.length, Math.max(0, Number(page && page.total) || 0));
-                target.error = '';
-            } catch (e: any) {
-                target.error = String((e && e.message) || e);
-            } finally {
-                target.loading = false;
-                target.pending = null;
-            }
-            // 只在「这条会话正显示」时重绘；后台会话等切回来按状态恢复。
-            // quiet 是 fillAll 的逐页请求：中间页不重绘，由 fillAll 读完统一次。
-            if (!(options && options.quiet)) paintIfVisible(key);
-            return target;
-        })();
-        target.pending = task;
-        return task;
     }
+    return bytes;
+}
 
-    function fillAll(session: any): Promise<AIArchivePageState | null> {
-        if (!session || !deps.canRead()) return Promise.resolve(null);
-        const key = session.id;
+export function createAIArchivePages(deps: AIArchivePagesDeps) {
+    const pages = new Map<string, Entry>();
+    type Waiter = {entry: Entry; run: () => void; skip: () => void; background: boolean};
+    const waiters: Waiter[] = [];
+    let reading = 0;
+    let retained = 0;
+    let disposed = false;
+    const isCurrent = (entry: Entry) => !disposed && pages.get(entry.owner.id) === entry;
+    function drop(id: string) {
+        const entry = pages.get(id);
+        if (!entry) return;
+        pages.delete(id);
+        retained -= entry.bytes;
+        entry.bytes = 0;
+        // 释放缓存引用，不改正在由对话框 / 调用者消费的已返回页。
+        for (let i = waiters.length - 1; i >= 0; i--) {
+            if (waiters[i].entry !== entry) continue;
+            const [waiter] = waiters.splice(i, 1);
+            waiter.skip();
+        }
+    }
+    function trim() {
+        if (!deps.sessions.canEvict) return;
+        const budget = deps.limits.cacheBytes ?? ARCHIVE_BUDGET;
+        if (retained <= budget) return;
+        for (const [id, entry] of pages) {
+            if (id === deps.sessions.currentId() || entry.pending || entry.fill || !deps.sessions.canEvict(id)) continue;
+            drop(id);
+            if (retained <= budget) break;
+        }
+    }
+    function pump() {
+        while (reading < ARCHIVE_READ_SLOTS && waiters.length) {
+            const front = waiters.findIndex(waiter => !waiter.background || waiter.entry.owner.id === deps.sessions.currentId());
+            const [waiter] = waiters.splice(Math.max(0, front), 1);
+            if (isCurrent(waiter.entry)) waiter.run();
+            else waiter.skip();
+        }
+    }
+    function paintIfVisible(entry: Entry) {
+        if (!isCurrent(entry) || !deps.sessions.isOpen() || deps.sessions.currentId() !== entry.owner.id) return;
+        try { deps.ui.renderMessages(true); } catch (error) { console.warn('归档视图刷新失败：', error); }
+    }
+    function getEntry(session: ArchiveSession) {
+        if (!session || !session.id || session._stub || disposed || !deps.canRead()) return null;
         const declared = Math.max(0, Number(session._archiveSidecarTotal) || 0);
-        const auto = autoFilled.get(key);
-        if (auto !== undefined && declared <= auto) return Promise.resolve(pages.get(key) || null);
-        const inflight = fills.get(key);
-        if (inflight) return inflight;
-        const task = (async () => {
-            let state: AIArchivePageState | null = null;
-            let grew = false;
-            for (let i = 0; i < AUTO_FILL_MAX_PAGES; i++) {
-                const before = state ? state.messages.length : 0;
-                state = await ensure(session, {quiet: true});
-                if (!state) return null;
-                if (state.error) break;
-                if (state.messages.length > before) grew = true;
-                if (state.messages.length >= state.total) break;
-                // 后端没吐出更多（total 虚高 / 旧后端）就停，避免空转
-                if (state.messages.length <= before) break;
+        let entry = pages.get(session.id);
+        if (entry && entry.owner !== session) {
+            drop(session.id);
+            entry = undefined;
+        }
+        if (entry) {
+            pages.delete(session.id);
+            if (entry.declared < declared) {
+                entry.blocked = false;
+                entry.complete = false;
+                entry.declared = declared;
             }
-            // 读满、放弃（total 虚高）或读失败都记一笔：自动回放不再反复触发，手动「读取更多」仍可重试
-            autoFilled.set(key, Math.max(declared, state ? state.total : declared));
-            if (grew) paintIfVisible(key);
-            return state;
-        })().finally(() => { fills.delete(key); });
-        fills.set(key, task);
-        return task;
+        } else {
+            entry = {owner: session, offset: 0, generation: '', declared, bytes: 0,
+                messages: [], total: declared, loading: false, complete: false,
+                blocked: false, changed: false, error: '', pending: null, fill: null};
+        }
+        pages.set(session.id, entry);
+        return entry;
     }
-
+    function read(entry: Entry, quiet: boolean) {
+        if (!isCurrent(entry)) return Promise.resolve(null);
+        if (entry.pending) return entry.pending;
+        if (entry.complete && !entry.error) return Promise.resolve(entry);
+        const offset = entry.offset;
+        entry.loading = true;
+        entry.pending = new Promise<AIArchivePageState | null>(resolve => {
+            waiters.push({entry, background: quiet, skip: () => resolve(null), run: () => {
+                reading++;
+                // 在这个微任务开始前 pending 已挂好。同步 throw 也经过同一收口，不占死 IPC 槽。
+                void Promise.resolve().then(async () => {
+                    if (!isCurrent(entry)) return null;
+                    const page = await deps.readPage(entry.owner.id, offset, deps.limits.pageSize);
+                    if (!isCurrent(entry)) return null;
+                    if (entry.generation && page.generation !== entry.generation) {
+                        // 旧代与新代从不混读。当前这页数据是旧游标请求，不采用，下一次从 0 开始。
+                        retained -= entry.bytes;
+                        entry.bytes = 0;
+                        entry.messages = [];
+                        entry.offset = 0;
+                        entry.generation = '';
+                        entry.complete = false;
+                        entry.changed = true;
+                        entry.error = '归档已更新，正在从头核对';
+                        return entry;
+                    }
+                    entry.generation = page.generation || '';
+                    entry.changed = false;
+                    const next = page.nextOffset ?? offset + page.messages.length;
+                    if (!Number.isSafeInteger(next) || next < offset || (next === offset && page.complete === false)) {
+                        throw new Error('归档读取未前进，请重试');
+                    }
+                    for (const message of page.messages) entry.messages.push(message);
+                    const bytes = estimateBytes(page.messages);
+                    entry.bytes += bytes;
+                    retained += bytes;
+                    entry.offset = next;
+                    entry.total = Math.max(entry.messages.length, Number(page.total) || 0);
+                    entry.complete = page.complete ?? next >= entry.total;
+                    entry.error = '';
+                    return entry;
+                }).catch((error: unknown) => {
+                    if (!isCurrent(entry)) return null;
+                    entry.error = error instanceof Error ? error.message : String(error);
+                    return entry;
+                }).then(state => {
+                    reading--;
+                    if (isCurrent(entry)) {
+                        entry.loading = false;
+                        entry.pending = null;
+                        if (!quiet) paintIfVisible(entry);
+                    }
+                    resolve(state);
+                    pump();
+                    trim();
+                });
+            }});
+        });
+        pump();
+        return entry.pending;
+    }
+    function ensure(session: ArchiveSession, options?: {quiet?: boolean}) {
+        const entry = getEntry(session);
+        return entry ? read(entry, !!options?.quiet) : Promise.resolve(null);
+    }
+    function fillAll(session: ArchiveSession): Promise<AIArchivePageState | null> {
+        const entry = getEntry(session);
+        if (!entry) return Promise.resolve(null);
+        if (entry.fill) return entry.fill;
+        if (entry.complete || entry.blocked) return Promise.resolve(entry);
+        const prev = entry.messages.length;
+        const startedInPanel = deps.sessions.isOpen() && deps.sessions.currentId() === entry.owner.id;
+        let retriedChange = false;
+        entry.fill = (async () => {
+            for (let i = 0; ; i++) {
+                const before = entry.offset;
+                if (!await read(entry, true) || !isCurrent(entry)) return null;
+                if (entry.changed && !retriedChange) {
+                    retriedChange = true;
+                    continue;
+                }
+                if (entry.error || entry.complete || entry.offset <= before) break;
+                if (startedInPanel && (!deps.sessions.isOpen() || deps.sessions.currentId() !== entry.owner.id)) return entry;
+                if ((i + 1) % AUTO_FILL_MAX_PAGES === 0) {
+                    if (!entry.generation || deps.sessions.currentId() !== entry.owner.id || !deps.sessions.isOpen()) break;
+                    await new Promise<void>(resolve => setTimeout(resolve, 0));
+                    if (!isCurrent(entry)) return null;
+                    if (deps.sessions.currentId() !== entry.owner.id || !deps.sessions.isOpen()) {
+                        // 页面已不在前台：重新进入时继续，而非永久把尚未读取的部分标作完成。
+                        return entry;
+                    }
+                }
+            }
+            // 新后端可按事件 cursor 到同一代 EOF，而不是按显示条数猜。
+            entry.blocked = !entry.complete;
+            if (entry.messages.length !== prev || entry.error || retriedChange) paintIfVisible(entry);
+            return entry;
+        })().finally(() => {
+            if (isCurrent(entry)) entry.fill = null;
+            trim();
+        });
+        return entry.fill;
+    }
     return {
-        ensure,
-        fillAll,
-        stateOf: (sessionId) => pages.get(sessionId),
-        drop: (sessionId) => { pages.delete(sessionId); fills.delete(sessionId); autoFilled.delete(sessionId); },
+        ensure, fillAll, trim, drop,
+        stateOf(session: ArchiveSession | string | null | undefined): AIArchivePageState | undefined {
+            if (!session) return undefined;
+            const entry = pages.get(typeof session === 'string' ? session : session.id);
+            return typeof session === 'string' || entry?.owner === session ? entry : undefined;
+        },
+        retry(session: ArchiveSession) {
+            const entry = getEntry(session);
+            if (entry) entry.blocked = false;
+            return fillAll(session);
+        },
+        dispose() {
+            disposed = true;
+            for (const id of pages.keys()) drop(id);
+        },
     };
 }
+
+export type AIArchivePages = ReturnType<typeof createAIArchivePages>;

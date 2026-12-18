@@ -64,7 +64,7 @@ export function createAIContextBudget(deps: BudgetDeps) {
                 // 迟到的估算不得复活被删的会话，或覆盖已由实际请求更新的提示词。
                 if (view.disposed() || sessions.byId(id) !== session || sessions.busy(id)) return;
                 if (cache.jobOf(id) !== job || cache.cachedAt(id) !== previous) return;
-                cache.remember(id, bundle);
+                cache.remember(id, bundle, 'estimate');
                 if (sessions.current() === session && view.isOpen()) view.refresh();
             })
             // 估算失败保留上次结果，不影响发送；下一次打开面板时可以再试。

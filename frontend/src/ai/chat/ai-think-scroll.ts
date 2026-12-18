@@ -38,7 +38,7 @@ export type ThinkScrollSnapshot = {top: number; pinned: boolean};
 export function snapshotThinkScrolls(host: any): Map<string, ThinkScrollSnapshot> {
     const snap = new Map<string, ThinkScrollSnapshot>();
     if (!host || typeof host.querySelectorAll !== 'function') return snap;
-    host.querySelectorAll('.ai-think').forEach((think: any) => {
+    const found = Array.from(host.querySelectorAll('.ai-think')); if (host.matches?.('.ai-think')) found.unshift(host); found.forEach((think: any) => {
         const key = think && think.dataset ? think.dataset.thinkKey : '';
         const body = think && think.querySelector ? think.querySelector('.ai-think-body') : null;
         if (!key || !body) return;
@@ -57,7 +57,7 @@ export function snapshotThinkScrolls(host: any): Map<string, ThinkScrollSnapshot
 export function restoreThinkScrolls(host: any, snap: Map<string, ThinkScrollSnapshot> | null | undefined): void {
     if (!host || !snap || snap.size === 0) return;
     if (typeof host.querySelectorAll !== 'function') return;
-    host.querySelectorAll('.ai-think').forEach((think: any) => {
+    const found = Array.from(host.querySelectorAll('.ai-think')); if (host.matches?.('.ai-think')) found.unshift(host); found.forEach((think: any) => {
         const key = think && think.dataset ? think.dataset.thinkKey : '';
         const body = think && think.querySelector ? think.querySelector('.ai-think-body') : null;
         const saved = key ? snap.get(key) : null;

@@ -1,6 +1,7 @@
 // AI 会话磁盘存储适配：把事件日志与 meta.json 落到 backend 提供的会话接口上。
 // 追加式 JSONL 为唯一真源；编码/重放/指纹等纯逻辑在 ai-session-store.js，本模块只做
 // 排队、写入、图片落盘、meta 同步与错误上报（依赖注入 backend，不碰 DOM）。
+import {collectArchiveEvents} from './ai-archive-events.ts';
 import {
     buildSessionMeta,
     dedupeMessageMids,
@@ -741,7 +742,11 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
             return;
         }
         const stat = session._logStat;
-        if (!stat || !stat.archiveExists) return;
+        if (!stat) return;
+        if (!stat.archiveExists) {
+            session._archiveSidecarTotal = 0;
+            return;
+        }
         if (!backend.AISessionReadArchive) return;
         try {
             const page = await backend.AISessionReadArchive(session.id, 0, 0);
@@ -760,6 +765,9 @@ export function createSessionDiskStore(options: SessionDiskStoreDeps) {
         const replay = events.length ? replaySessionLog(events.join('\n') + '\n') : replaySessionLog('');
         return {
             messages: replay.archived || [],
+            nextOffset: Number.isSafeInteger(page?.nextOffset) ? Number(page.nextOffset) : offset + events.length,
+            complete: typeof page?.complete === 'boolean' ? page.complete : offset + events.length >= Number(page?.total || 0),
+            generation: typeof page?.generation === 'string' ? page.generation : undefined,
             total: Math.max(0, Number(page && page.total) || 0),
         };
     }
@@ -1502,8 +1510,7 @@ export function createAIConversationLog(ctx: AIConversationLogDeps) {
             if (!total) return {messages: [], total: 0};
             const limit = Math.min(total, Math.max(0, Number(cap) || 0));
             const offset = Math.max(0, total - limit);
-            const page = await backend.AISessionReadArchive(session.id, offset, limit);
-            const events = Array.isArray(page && page.events) ? page.events : [];
+            const events = await collectArchiveEvents((at, count) => backend.AISessionReadArchive(session.id, at, count), head, offset, total, limit);
             const replay = events.length ? replaySessionLog(events.join('\n') + '\n') : replaySessionLog('');
             return {messages: replay.archived || [], total};
         } catch (e) {

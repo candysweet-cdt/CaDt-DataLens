@@ -109,6 +109,7 @@ export interface AIPanelHost {
     pluginHostWiring: any;
     pluginToolsMod: any;
     readRecentOpen: any;
+    rememberRecentOpen: any;
     renderMarkdownHtml: any;
     renderMermaidBlocks: any;
     rt: any;
@@ -535,6 +536,34 @@ export function buildAIPanelDeps(host: AIPanelHost) {
             },
             openFolder: () => host.openFolderDialog(),
             openFolderSmart: (path: any) => host.openFolderSmart(path),
+            // 作用域行工作区选择器「打开文件夹…」：只弹目录选择框，不直接切根（由面板改绑空会话后再切）
+            pickFolder: () => {
+                if (!host.backend || typeof host.backend.OpenFolderDialog !== 'function') return Promise.resolve('');
+                return Promise.resolve(host.backend.OpenFolderDialog(host.currentRoot() || ''))
+                    .catch((e: any) => {
+                        host.flash('打开文件夹失败：' + ((e && (e.message || e)) || e), true);
+                        return '';
+                    });
+            },
+            // 作用域行选定工作区后切视图根（不碰会话归属：改绑由面板先做，见 ai-panel 的 showWorkspacePickerForScope）。
+            // 多工作区 = 只切视图根并恢复隐藏 + 记最近；单工作区 = 就地切窗口工作区（同「打开文件夹」）。
+            switchRoot: (path: any) => {
+                const dir = String(path || '').trim();
+                if (!dir) return false;
+                if (host.isMultiWorkspace()) {
+                    host.workspaceHiddenCtl.revealOnOpen(dir);
+                    host.applyViewRoot(dir);
+                    try {
+                        host.rememberRecentOpen(dir, host.baseNameOf(dir) || dir, true);
+                    } catch (e) { /* 最近打开记录失败不影响切换 */ }
+                    return true;
+                }
+                const curKey = host.sessionPathKey(host.currentRoot() || '');
+                const nextKey = host.sessionPathKey(dir);
+                if (curKey && nextKey && curKey === nextKey) return true;
+                host.openFolderWorkspace(dir);
+                return true;
+            },
             // 「切换到此工作区」：多工作区下把视图（树 / 面包屑 / git / 便签）切到该仓库，
             // 不新建会话、不开新窗口。单工作区下没有这个菜单项（那里换工作区＝开窗口）。
             switchToWorkspace: (path: any) => {

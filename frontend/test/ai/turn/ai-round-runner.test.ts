@@ -80,6 +80,17 @@ test('startRound：流已被同一会话的新请求顶替 → 一个请求都�
     assert.equal(w.calls.built, undefined);
 });
 
+test('只讨论支线实际发包无工具，不继承意外残留的 planMode', () => {
+    const w = makeWorld();
+    Object.assign(w.session, {sideOf: 'owner', sideChatMode: 'ask', scope: 'full', planMode: true});
+    w.deps.scope.tools = () => assert.fail('讨论支线不得请求工具目录');
+    w.runner.startRound(w.s);
+    assert.equal(w.calls.sent.length, 1);
+    assert.deepEqual(w.calls.sent[0].tools, []);
+    assert.equal(w.calls.sent[0].messages[0].content, 'SYS');
+    assert.equal(w.s.plan, false);
+});
+
 test('桥接自动回信只提交原请求，不发送历史、工具或插件改写', () => {
     const hooks: string[] = [];
     const w = makeWorld({fireHook: (name) => { hooks.push(name); }});

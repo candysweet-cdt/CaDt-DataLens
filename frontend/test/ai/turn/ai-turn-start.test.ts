@@ -9,6 +9,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAITurnStart} from '../../../src/ai/turn/ai-turn-start.ts';
+import {createAISystemContext, type AISystemContextDeps} from '../../../src/ai/core/ai-system-context.ts';
+import {createAIContextEstimate} from '../../../src/ai/chat/ai-context-estimate.ts';
 
 function makeWorld(overrides = {}) {
     // 桩调用记录：字段名跟着被测路径生长（clearedPendingEdit / pinned 由桩回调写入）→ any
@@ -70,6 +72,186 @@ function makeWorld(overrides = {}) {
     };
     return {turnStart: createAITurnStart(deps), deps, calls, session, stream};
 }
+
+function contextExperiment(w: ReturnType<typeof makeWorld>, overrides: Record<string, unknown> = {}) {
+    return createAITurnStart({
+        ...w.deps,
+        prompt: {...w.deps.prompt, experiment: {
+            stamp: (s: typeof w.session) => s.workspace,
+            capture: (_s, _a, light) => ({text: 'WINDOW' + (light || ''), meta: {workspace: {loaded: false, files: 0}, attachments: {count: 0, chars: 0}}, sections: []}),
+            assembleFrozen: async () => ({text: 'SYS', meta: null}),
+            detach: () => {},
+            ...overrides,
+        }},
+    });
+}
+
+test('3A retains preflight without light and freezes the once-sampled turn before persistence', async () => {
+    const w = makeWorld();
+    w.deps.streams.get = () => w.stream;
+    const phases: Array<[string, string | undefined]> = [];
+    const wSnap = {text: 'FROZEN LIGHT', meta: {}, sections: []};
+    Object.assign(w.deps.prompt, {turnBundle: (_s, _a, light?: string) => { phases.push(['preview', light]); return {text: 'PREVIEW'}; }});
+    Object.assign(w.deps.prompt, {lightWindows: async () => 'LIGHT'});
+    const start = contextExperiment(w, {
+        capture: (_s, _a, light) => { phases.push(['capture', light]); return wSnap; },
+        assembleFrozen: async (_s, f) => { assert.equal(f, wSnap); return {text: 'SYS', meta: f.meta}; },
+    });
+    const r = await start.startSessionTurnInner(w.session, '正文', {}, 'tok-1');
+    assert.equal(r.ok, true);
+    assert.deepEqual(phases, [['preview', undefined], ['capture', 'LIGHT']]);
+    assert.equal(Reflect.get(w.session.messages[0], 'content'), 'FROZEN LIGHT\n\n正文');
+    assert.equal(w.calls.rounds.length, 1);
+});
+
+test('3A post-persist authorization change ends without sending or remembering an obsolete draft', async () => {
+    const w = makeWorld();
+    w.deps.streams.get = () => w.stream;
+    let notify = () => {};
+    const entered = new Promise<void>(r => { notify = r; });
+    let resume = () => {};
+    const pending = new Promise<void>(r => { resume = r; });
+    let remembered = 0;
+    w.deps.prompt.remember = () => { remembered++; };
+    w.deps.lease.releaseTurn = (id?: string) => { w.calls.released.push(id); };
+    const start = contextExperiment(w, {assembleFrozen: async () => {
+        notify(); await pending; return {text: 'SHOULD-NOT-SEND'};
+    }});
+    const task = start.startSessionTurnInner(w.session, '正文', {}, 'tok-1');
+    await Promise.race([entered, task.then(() => { throw new Error('frozen stable stage was not called'); })]);
+    w.session.workspace = 'D:/changed';
+    resume();
+    const r = await task;
+    assert.ok('ended' in r && r.ended);
+    assert.equal(w.calls.rounds.length, 0);
+    assert.equal(remembered, 0);
+    assert.equal(Reflect.get(w.session.messages[0], 'role'), 'user');
+    assert.equal(Reflect.get(w.session.messages[1], 'status'), 'stopped');
+    assert.equal(Reflect.get(w.session, 'turnInFlight'), false);
+    assert.deepEqual(w.calls.released, ['s1']);
+});
+
+test('3A superseded in-flight assembly does not close the successor stream or release its lease', async () => {
+    const w = makeWorld();
+    const next = {sessionId: w.session.id, leaseHeld: true, stopped: false,
+        assistant: {role: 'assistant', content: '', status: 'streaming'}};
+    let current: Omit<typeof w.stream, 'assistant'> & {assistant: null | {role: string; content: string; status: string}} = w.stream;
+    w.deps.streams.get = () => current;
+    w.deps.lease.releaseTurn = (id?: string) => { w.calls.released.push(id); };
+    let detached = 0;
+    let remembered = 0;
+    w.deps.prompt.remember = () => { remembered++; };
+    const start = contextExperiment(w, {
+        detach: () => { detached++; },
+        assembleFrozen: async (_session: unknown, _snapshot: unknown, isCurrent: () => boolean) => {
+            assert.equal(isCurrent(), true);
+            await Promise.resolve();
+            current = {...w.stream, ...next};
+            assert.equal(isCurrent(), false);
+            return {text: 'SHOULD-NOT-SEND', meta: null};
+        },
+    });
+    const r = await start.startSessionTurnInner(w.session, '保留这条正文', {}, 'tok-1');
+    assert.ok('ended' in r && r.ended);
+    assert.deepEqual(w.calls.rounds, []);
+    assert.deepEqual(w.calls.released, []);
+    assert.equal(detached, 0);
+    assert.equal(remembered, 0);
+    assert.equal(Reflect.get(w.session.messages[1], 'status'), 'stopped');
+    assert.equal(current.assistant?.status, 'streaming');
+    assert.equal(current.leaseHeld, true);
+    assert.equal(Reflect.get(w.session, 'turnInFlight'), true);
+});
+
+test('3A fixed-clock legacy and frozen API message bytes match across foreground, background, cross-session, sandbox and discussion lanes', async t => {
+    t.mock.method(Date, 'now', () => 300_000);
+    const lanes = ['foreground', 'background', 'cross-session', 'sandbox', 'discussion'];
+    for (const lane of lanes) {
+        const output: string[] = [];
+        const lightReadCounts: number[] = [];
+        for (const experimental of [false, true]) {
+            const w = makeWorld();
+            Object.assign(w.session, {messages: [{role: 'assistant', content: 'Earlier', ts: 120_000}],
+                todo: [], noWorkspace: lane === 'sandbox',
+                ...(lane === 'discussion' ? {sideOf: 'parent', sideChatMode: 'ask'} : {})});
+            let lightReads = 0;
+            const sys = createAISystemContext({
+                settings: {aiInjectPersona: false, aiInjectAgentsMd: false, aiInjectMemory: false,
+                    aiInjectSkills: false, aiInjectEnvVars: false},
+                config: {outputLanguage: 'zh', preferences: []},
+                effectiveSystemPrompt: () => 'STABLE-SYSTEM', currentScopeOf: () => 'read',
+                getScopeRoot: () => '/fixture', scopeRootOf: () => '/fixture', aiDisplayRootLabel: p => p,
+                aiDisplayPath: p => p, aiNormalizePath: p => p, toolCatalogText: () => '',
+                sessionById: () => null,
+                getWorkspaceContext: () => ({activeFile: {path: '/fixture/work.md', dirty: true,
+                    cursor: {line: 7, column: 1}, viewport: {fromLine: 1, toLine: 10}},
+                    openFiles: ['/fixture/work.md', '/another/deep.md'], openViews: [{label: '虚拟页'}]}),
+                cognitionTurnBlocks: () => ({index: '<cognition_index>index-only</cognition_index>', nudge: ''}),
+            } as AISystemContextDeps);
+            const {buildApiMessages} = createAIContextEstimate({
+                getSettings: () => ({aiContextSlim: false}), contextWindowOf: () => 100_000,
+                setAnchor: () => {}, setShrinkPressure: () => {}, setShrinkRatio: () => {}, setSavedTokens: () => {},
+            });
+            const start = createAITurnStart({
+                ...w.deps,
+                streams: {...w.deps.streams, get: () => w.stream},
+                prompt: {...w.deps.prompt, assemble: sys.assembleSystemContext, turnBundle: sys.turnContextBundle,
+                    lightWindows: async () => { lightReads++; return '<light_windows>current</light_windows>'; },
+                    experiment: experimental ? {stamp: sys.turnAuthorityStamp, capture: sys.captureTurnContext,
+                        assembleFrozen: (s, f, isCurrent) => sys.assembleSystemContext(s, [], f, false, isCurrent), detach: () => {}} : undefined},
+                startRound: run => {
+                    const at = w.session.messages.indexOf(run.assistant);
+                    output.push(JSON.stringify(buildApiMessages(w.session, at, run.baseSystemPrompt)));
+                },
+            });
+            const r = await start.startSessionTurnInner(w.session, '原样用户正文', {
+                ...(lane === 'background' ? {app: {kind: 'test'}} : {}),
+                ...(lane === 'cross-session' ? {crossSession: {fromSessionId: 'a'}} : {}),
+                attachments: {
+                    texts: [{kind: 'selection_reference', label: '范围', path: '/fixture/work.md', start: {line: 2, col: 1}, end: {line: 3, col: 6}}],
+                    images: [{id: 'fixture', mime: 'image/png', name: '合成图', data: 'AAAA', width: 1, height: 1}],
+                },
+            }, 'tok-1');
+            assert.equal(r.ok, true, lane);
+            lightReadCounts.push(lightReads);
+        }
+        assert.equal(output.length, 2, lane);
+        assert.equal(output[0], output[1], lane);
+        assert.deepEqual(lightReadCounts, lane === 'foreground' ? [1, 1] : [0, 0], lane);
+    }
+});
+
+test('3A preserves exactly-equal and adjacent 90% preflight boundaries', async () => {
+    for (const delta of [-1, 0, 1]) {
+        const w = makeWorld();
+        w.deps.streams.get = () => w.stream;
+        w.deps.build.messages = () => [{role: 'system', content: 'x'.repeat(4 * (89_999 + delta))}];
+        let captures = 0;
+        const start = contextExperiment(w, {capture: () => {
+            captures++;
+            return {text: '', meta: {workspace: {loaded: false, files: 0}, attachments: {count: 0, chars: 0}}, sections: []};
+        }});
+        const r = await start.startSessionTurnInner(w.session, 'a', {}, 'tok-1');
+        assert.equal(r.ok, delta <= 0);
+        assert.equal(captures, delta <= 0 ? 1 : 0);
+        if (delta > 0) assert.ok('reason' in r && r.reason === 'over_budget');
+    }
+});
+
+test('3A stop during asynchronous prefetch preserves the pending edit and message history', async () => {
+    const w = makeWorld();
+    Object.assign(w.session, {messages: [{role: 'user', content: '保留原文', ts: 120_000}]});
+    w.deps.editState.pending = () => ({sessionId: w.session.id, index: 0});
+    let stopped = false;
+    w.deps.prompt.prefetch = async () => { stopped = true; };
+    const start = contextExperiment(w);
+    const r = await start.startSessionTurnInner(w.session, '新草稿', {allowPendingEdit: true, isCancelled: () => stopped}, 'tok-1');
+    assert.deepEqual(r, {ok: false, reason: 'cancelled'});
+    assert.equal(w.calls.clearedPendingEdit, undefined);
+    assert.equal(w.session.messages.length, 1);
+    assert.equal(Reflect.get(w.session.messages[0], 'content'), '保留原文');
+    assert.deepEqual(w.calls.released, ['s1']);
+});
 
 test('空输入 → empty，且不写任何消息', async () => {
     const w = makeWorld();
@@ -342,4 +524,20 @@ test('crossSession：原地编辑重发时从被替换的消息继承', async ()
     const first = w.session.messages[0];
     assert.equal(first.content, '改过的内容');
     assert.deepEqual(first.crossSession, {fromSessionId: 'src-1', fromSessionTitle: '源会话'}, '来源不变');
+});
+
+test('无工作区起轮：默认与冻结组装都不预取工作区认知，普通会话仍预取', async () => {
+    for (const frozen of [false, true]) {
+        for (const sandbox of [false, true]) {
+            const w = makeWorld();
+            if (sandbox) Object.assign(w.session, {noWorkspace: true, workspace: ''});
+            w.deps.streams.get = () => w.stream;
+            let calls = 0;
+            w.deps.prompt.prefetch = async () => { calls++; };
+            const drive = frozen ? contextExperiment(w) : w.turnStart;
+            const result = await drive.startSessionTurnInner(w.session, '正常起轮夹具', {}, 'tok-1');
+            assert.equal(result.ok, true, '不能用提前失败来冒充未预取');
+            assert.equal(calls, sandbox ? 0 : 1, '只允许普通工作区会话预取');
+        }
+    }
 });

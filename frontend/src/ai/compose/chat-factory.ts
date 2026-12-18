@@ -26,7 +26,6 @@ import {aiTextOf, aiIsCJK, aiEstimateTokens, aiEstimateImageTokens, aiEstimateVi
 import {formatTokenAmount} from '../core/ai-config-model.ts';
 import {archivedTotalOf} from '../panel/pure-metrics.ts';
 import {isTurnBoundaryMessage} from '../session/ai-session-store.ts';
-import {workspaceKey} from '../session/ai-session-scope.ts';
 import {createAIScopeRow} from '../chat/ai-scope-row.ts';
 import {aiFormatCompactTokens} from '../usage/ai-usage-ui.ts';
 import {slimBreakdownParts} from '../chat/ai-context-slim.ts';
@@ -154,7 +153,7 @@ export type ChatPorts = {
         sidecarStateOf: (sessionId: string) => any;
         ensureArchivedSidecar: (session: any) => void;
         /** 归档侧车整段读回（打开会话时重放压缩前原文；自带防抖）。 */
-        fillArchivedSidecar: (session: any) => void;
+        fillArchivedSidecar: (session: any, retry?: boolean) => void;
         /** 打开当前会话的压缩摘要（只读标签页）。 */
         openCompactSummary: (session: any) => void;
         /**
@@ -215,9 +214,8 @@ export type ChatPorts = {
         showContextMenu: ((items: any[], x: number, y: number) => void) | null;
         copyText: (text: string, label?: string) => void;
         addMessageQuote: (opts: any) => void;
-        /** 空会话作用域行（本地 · 工作区 · 分支）的三个入口：工作区菜单能力 / 弹工作区菜单 / 分支弹层。 */
-        workspaceMenu: any;
-        showWorkspaceMenu: (group: any, x: number, y: number) => void;
+        /** 空会话作用域行（本地 · 工作区 · 分支）的入口：工作区选择器 / 分支弹层。 */
+        showWorkspacePicker?: (anchor: HTMLElement) => void;
         openBranchMenu: ((anchor: any, path: string) => void) | null;
         dialogs: {
             openDialog: (...args: any[]) => void;
@@ -276,10 +274,9 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
     const el = ports.el;
 
     // 空会话的作用域行（本地 · 工作区 · 分支）：统计行隐藏（还没有消息）时占同一块位置。
-    // 工作区点按复用会话列表域的工作区菜单（同一个入口，不另造一套）；分支点按走宿主注入的
+    // 工作区点按交宿主注入的工作区选择器（ai/session/ai-workspace-picker.ts）；分支点按走宿主注入的
     // 标题栏分支弹层；分支按**会话根**查（多工作区下 ≠ 窗口根），缓存与竞态见 ai-scope-row.ts。
-    // 桩测试可能不给这三个端口（真实现由 ai-panel 注入，类型上是必填），一律按「没有」降级。
-    const scopeMenu = (ports.host && ports.host.workspaceMenu) || {};
+    // 桩测试可能不给这些端口（真实现由 ai-panel 注入，类型上是必填），一律按「没有」降级。
     const scopeRow = createAIScopeRow({
         root: el.scope,
         currentSession: () => ports.currentSession(),
@@ -287,14 +284,10 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         gitStatusFor: (dir: string) => (ports.files.backend && ports.files.backend.GitStatusFor
             ? ports.files.backend.GitStatusFor(dir)
             : null),
-        onWorkspaceClick: (anchor, path: string) => {
-            if (!path) {
-                if (typeof scopeMenu.openFolder === 'function') scopeMenu.openFolder();
-                return;
-            }
-            if (typeof ports.host.showWorkspaceMenu !== 'function') return;
-            const rect = anchor.getBoundingClientRect();
-            ports.host.showWorkspaceMenu({path, key: workspaceKey(path), current: true}, rect.left, rect.bottom + 4);
+        onWorkspaceClick: (anchor) => {
+            // 作用域行点工作区胶囊：宿主弹工作区选择器（搜索 + 最近工作区 + 打开文件夹… + 不设工作区）。
+            // 不再复用会话列表分组头「⋯」的管理菜单（分组显示等与这里无关）。
+            if (typeof ports.host.showWorkspacePicker === 'function') ports.host.showWorkspacePicker(anchor);
         },
         onBranchClick: (anchor, path: string) => {
             if (ports.host.openBranchMenu && path) ports.host.openBranchMenu(anchor, path);
@@ -345,7 +338,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         settings: () => ports.settings,
         sidecarStateOf: ports.session.sidecarStateOf,
         lastAssistantIndex: ports.msg.lastAssistantIndex,
-        refreshActions: (host: any, session: any) => refreshMessageActions(host, session),
+        refreshActions: (host: HTMLElement, session, liveNodes) => refreshMessageActions(host, session, liveNodes),
     });
 
     // 渲染目标（多宿主）：内容区「支线对话」标签页复用面板的渲染函数，
@@ -438,7 +431,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
             ports.scroll.resetShrinkBurst();
         },
         sidecarStateOf: ports.session.sidecarStateOf,
-        fillArchivedSidecar: (session: any) => { ports.session.fillArchivedSidecar(session); },
+        fillArchivedSidecar: ports.session.fillArchivedSidecar,
         openCompactSummary: (session: any) => { ports.session.openCompactSummary(session); },
     });
 
@@ -746,10 +739,14 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         return false;
     }
 
-    function refreshMessageActions(host: any, session: any): void {
+    function refreshMessageActions(host: any, session: any, liveNodes?: Element[]): void {
         if (!host || !session || typeof host.querySelectorAll !== 'function') return;
         const messages = Array.isArray(session.messages) ? session.messages : [];
-        host.querySelectorAll('.ai-msg[data-ai-idx]').forEach((wrap: any) => {
+        const selector = '.ai-msg[data-ai-idx]';
+        const visible = liveNodes
+            ? liveNodes.flatMap(node => node.matches?.(selector) ? [node] : Array.from(node.querySelectorAll?.(selector) || []))
+            : Array.from(host.querySelectorAll(selector));
+        visible.forEach((wrap: any) => {
             if (wrap.dataset.aiArchived === '1') return;
             const index = Number(wrap.dataset.aiIdx);
             const message = messages[index];

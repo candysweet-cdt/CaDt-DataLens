@@ -78,7 +78,7 @@ export type AIManageDialogsDeps = {
     /** 扫技能清单（force = 强扫，跳过缓存）。 */
     listSkillsRaw: (force?: boolean, sessionOverride?: unknown) => Promise<unknown[]>;
     /** 归档侧车按页读回（vacuum 后归档正文只在 sidecar）：返回本页消息与总量。 */
-    loadArchivedSidecarPage: (session: unknown) => Promise<{messages?: unknown[]; total?: number} | null>;
+    loadArchivedSidecarPage: (session: unknown) => Promise<{messages?: unknown[]; total?: number; complete?: boolean; error?: string} | null>;
     /** 在系统文件管理器里打开路径。 */
     openPath: (path: string) => void;
     /** 跳设置页指定标签。 */
@@ -297,7 +297,7 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
             if (sidecarTotal) {
                 body.appendChild(dialogNode('div', 'ai-mgr-empty', '侧车历史 ' + sidecarTotal + ' 条（已整理入 archive.v1.jsonl）。'));
             }
-            const renderRow = (message: any) => {
+            const renderRow = (message: any, target = body) => {
                 if (!message || !message.role) return;
                 const row = dialogNode('div', 'ai-mgr-row');
                 const main = dialogNode('div', 'ai-mgr-main');
@@ -312,11 +312,14 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
                 main.appendChild(dialogNode('div', 'ai-mgr-name', label));
                 main.appendChild(dialogNode('div', 'ai-mgr-meta', text));
                 row.appendChild(main);
-                body.appendChild(row);
+                target.appendChild(row);
             };
-            archived.forEach(renderRow);
+            archived.forEach(message => renderRow(message));
+            const sidecarRows = dialogNode('div', 'ai-mgr-sidecar');
+            body.appendChild(sidecarRows);
             // 侧车按页读回（100 条/页），「更多」按钮就地追加。
             let sidecarLoaded = 0;
+            let lastArchive: unknown = null;
             const moreBtn: any = sidecarTotal
                 ? dialogButton('读取侧车历史（剩 ' + sidecarTotal + ' 条）', 'dlg-btn', async () => {
                     if (typeof ctx.loadArchivedSidecarPage !== 'function') return;
@@ -324,12 +327,23 @@ export function createAIManageDialogs(ctx: AIManageDialogsDeps) {
                     try {
                         const state = await ctx.loadArchivedSidecarPage(session);
                         const messages = (state && state.messages) || [];
-                        for (const message of messages.slice(sidecarLoaded)) renderRow(message);
+                        if (!state || state.error) {
+                            moreBtn.disabled = false;
+                            moreBtn.textContent = '重试读取侧车历史';
+                            if (state?.error) flash('侧车读取失败：' + state.error, true);
+                            return;
+                        }
+                        if (lastArchive !== messages) {
+                            sidecarRows.replaceChildren();
+                            sidecarLoaded = 0;
+                            lastArchive = messages;
+                        }
+                        for (const message of messages.slice(sidecarLoaded)) renderRow(message, sidecarRows);
                         sidecarLoaded = messages.length;
                         const remaining = Math.max(0, ((state && state.total) || sidecarTotal) - sidecarLoaded);
-                        if (remaining > 0) {
+                        if (!(state.complete ?? remaining === 0)) {
                             moreBtn.disabled = false;
-                            moreBtn.textContent = '读取侧车历史（剩 ' + remaining + ' 条）';
+                            moreBtn.textContent = '读取更多侧车历史';
                         } else {
                             moreBtn.parentElement && moreBtn.remove();
                         }

@@ -5,6 +5,7 @@
 // 在 core/ai-constants.ts，超限截断并在结果里注明——这是给模型的输出，宁可截断也不许爆上下文。
 // deps：backend（活引用，读 AISessionRead / AISessionReadArchive 两个后端方法）/
 // sessionUseDisk（「当前是落盘模式」判定，宿主闭包里含 sessionsLoaded 与存储模式）。
+import {collectArchiveEvents} from './ai-archive-events.ts';
 import {aiTextOf, aiClampInt, AI_SESSION_HISTORY_SNIPPET, AI_SESSION_HISTORY_OUTPUT, AI_SESSION_HISTORY_SCAN_MAX} from '../core/ai-constants.ts';
 import {replaySessionLog} from './ai-session-store.ts';
 
@@ -66,10 +67,9 @@ export function createAISessionHistory(deps: AISessionHistoryDeps) {
                         const head = await backend.AISessionReadArchive(session.id, 0, 0);
                         const total = Math.max(0, Number(head && head.total) || 0);
                         if (total) {
-                            const page = await backend.AISessionReadArchive(
-                                session.id, 0, Math.min(total, AI_SESSION_HISTORY_SCAN_MAX));
-                            const eventsRaw = page ? page.events : null;
-                            const events = Array.isArray(eventsRaw) ? eventsRaw : [];
+                            const read = backend.AISessionReadArchive;
+                            const events = await collectArchiveEvents((offset, count) => read(session.id, offset, count),
+                                head, 0, Math.min(total, AI_SESSION_HISTORY_SCAN_MAX), 250);
                             if (events.length) {
                                 sidecarArchived = replaySessionLog(events.join('\n') + '\n').archived;
                             }

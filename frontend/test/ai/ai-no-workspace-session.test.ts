@@ -104,7 +104,10 @@ test('legacy 回退不回填 noWorkspace 的工作区；认知预取跳过', () 
     assert.match(legacy, /!session\.workspace && !isNoWorkspaceSession\(session\)/, 'legacy 回填不能收养无工作区会话');
     // TE4：认知预取在起轮内核
     const turnSrc2 = readFileSync(new URL('../../src/ai/turn/ai-turn-start.ts', import.meta.url), 'utf8').replace(/deps\./g, '');
-    assert.match(turnSrc2, /if \(!isNoWorkspaceSession\(session\)\) await prompt\.prefetch\(session\)/);
+    assert.match(turnSrc2, /const shouldPrefetch = \(\) => !isNoWorkspaceSession\(session\) && !isDiscussionSideChat\(session\)/);
+    assert.match(turnSrc2, /if \(experiment && shouldPrefetch\(\)\) \{\s*try \{ await prompt\.prefetch\(session\)/);
+    assert.match(turnSrc2, /else \{\s*if \(shouldPrefetch\(\)\) await prompt\.prefetch\(session\)/);
+    assert.equal([...turnSrc2.matchAll(/await prompt\.prefetch\(session\)/g)].length, 2, '默认和冻结路径的两处预取都受保护');
 });
 
 test('派生：分支 / 支线继承 noWorkspace 且清空 workspace', () => {
@@ -119,7 +122,7 @@ test('派生：分支 / 支线继承 noWorkspace 且清空 workspace', () => {
 // ---- 上下文：不注入工作区知识 + 独立定性块 ----
 
 test('系统上下文：noWorkspace 独立定性块（不含已移除的 transient_session 块）', () => {
-    assert.match(systemCtx, /import \{isNoWorkspaceSession\} from/);
+    assert.match(systemCtx, /import \{[^{}]*\bisNoWorkspaceSession\b[^{}]*\} from ['"][^'"]*ai-session-scope\.ts['"]/);
     assert.match(systemCtx, /const unbound = isNoWorkspaceSession\(session\);/);
     assert.match(systemCtx, /<no_workspace_session>/);
     assert.match(systemCtx, /这是一条不绑定工作区的持久会话/);

@@ -86,6 +86,10 @@ test('scopeRowText：末段名 / 无工作区 / 分支可见性', () => {
         workspace: '未打开文件夹', hasWorkspace: false, branch: 'master', showBranch: false,
     });
     assert.equal(scopeRowText(null, null).showBranch, false);
+    // 会话沙盒：工作区位置显示「不设工作区」，不显示分支
+    assert.deepEqual(scopeRowText('D:/sandbox/dir', 'master', true), {
+        workspace: '不设工作区', hasWorkspace: false, branch: 'master', showBranch: false,
+    });
 });
 
 test('空会话渲染：本地只读、工作区取会话根末段、分支异步补上', async () => {
@@ -116,6 +120,21 @@ test('无工作区会话：给「未打开文件夹」，点工作区回调空�
     t.mod.render(true);
     assert.equal(nameOf(t.workspaceBtn()), '未打开文件夹');
     assert.equal(t.branchBtn().classList.contains('hidden'), true, '没有根就没有分支');
+    t.workspaceBtn().click();
+    assert.deepEqual(t.events, [['ws', '']]);
+});
+
+test('沙盒会话：工作区位置显示「不设工作区」，不探分支，点胶囊回调空路径', () => {
+    let probed = 0;
+    const sandboxSession = {id: 's3', workspace: '', noWorkspace: true};
+    const t = setup({
+        currentSession: () => sandboxSession,
+        gitStatusFor: () => { probed += 1; return {available: true, branch: 'master'}; },
+    });
+    t.mod.render(true);
+    assert.equal(nameOf(t.workspaceBtn()), '不设工作区');
+    assert.equal(t.branchBtn().classList.contains('hidden'), true, '沙盒没有分支段');
+    assert.equal(probed, 0, '沙盒不发起 Git 探测');
     t.workspaceBtn().click();
     assert.deepEqual(t.events, [['ws', '']]);
 });

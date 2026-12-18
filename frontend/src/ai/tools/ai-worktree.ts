@@ -677,7 +677,7 @@ export function createAIWorktree(deps: WorktreeDeps) {
 
     // 恢复校验：会话登记的 worktree 目录已确认不存在（被手动删 / prune 过）时清字段，
     // 返回给注入块的提示；目录仍在（或暂时读不到）时返回 <worktree> 块。由 assembleSystemContext 每轮调用。
-    async function blockFor(session: any) {
+    async function blockFor(session: any, opts?: {readOnly?: boolean; isCurrent?: () => boolean}) {
         const wt = normalizeWorktreeState(session && session.worktree);
         if (!wt) return '';
         // 老登记 / 残缺副本可能没有 path：先按「会话根 + 相对前缀」推导，别拿空串去 stat
@@ -697,7 +697,9 @@ export function createAIWorktree(deps: WorktreeDeps) {
             missing = /^path-not-found:/i.test(msg);
             if (!missing) return worktreeBlockText(wt);
         }
+        if (opts?.isCurrent && !opts.isCurrent()) return '';
         if (!missing) return worktreeBlockText(wt);
+        if (opts?.readOnly) return '<worktree>登记的隔离工作区暂不可用；预览未修改会话登记。</worktree>';
         if (isSnapshot(wt)) return '<worktree>目录副本缺失，禁止写入主目录或在主目录重试。请先恢复副本。</worktree>';
         session.worktree = null;
         // 显式标记：写盘兜底（preserveSuspiciousMeta）据此放行 null，否则旧值会被塞回来

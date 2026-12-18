@@ -116,7 +116,7 @@ test('controller: 滑轨快照把侧车与内存归档一并列入（正文定�
     });
     const snap = ctl.snapshot();
     assert.deepEqual(snap.items.map((item) => item.text), ['更早的问题', '旧问题', '现在的问题']);
-    assert.deepEqual(snap.items.map((item) => item.index), [3, 1, 0]);
+    assert.deepEqual(snap.items.map((item) => item.index), [536870912, 268435456, 0]);
 });
 
 test('controller: 换会话复位 activeIndex，同会话保留', () => {
