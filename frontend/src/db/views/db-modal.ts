@@ -28,6 +28,8 @@ export function openDbDialog(cfg: {
     body: HTMLElement[];
     onClose?: () => boolean | void;
     restoreFocus?: boolean;
+    /** 头部关闭按钮（×）。默认不建（DB 家族靠底部按钮 / Esc 关）；新对话框可传 true。 */
+    showClose?: boolean;
 }): DbDialogParts {
     const modal = createModal({
         id: cfg.id,
@@ -37,7 +39,7 @@ export function openDbDialog(cfg: {
         onClose: cfg.onClose,
         restoreFocus: cfg.restoreFocus,
     });
-    modal.open({title: cfg.title, showClose: false, body: cfg.body});
+    modal.open({title: cfg.title, showClose: !!cfg.showClose, body: cfg.body});
     modal.el.head!.classList.add('db-preview-head');
     modal.el.body.classList.add('db-preview-body', ...(cfg.bodyClass || []));
     const foot = document.createElement('div');

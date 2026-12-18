@@ -32,6 +32,81 @@ export function kindLabel(kind: string | undefined): string {
     }
 }
 
+// ---------- 侧栏连接条目展示（db-ui / db-session-tree / db-connections 共用）----------
+
+/** 连接条目的类型色标：sqlite→file / mysql·mariadb→server / redis→redis / 其余→plugin。 */
+export function dbEntryTone(entry: { kind?: unknown } | null | undefined): 'file' | 'server' | 'redis' | 'plugin' {
+    const kind = String(entry && entry.kind || '');
+    if (kind === 'sqlite') return 'file';
+    if (kind === 'redis') return 'redis';
+    if (kind === 'mysql' || kind === 'mariadb') return 'server';
+    return 'plugin';
+}
+
+/** 连接条目的类型图标（icons.ts 注册名）：与 dbEntryTone 同一套分类。 */
+export function dbEntryIcon(entry: { kind?: unknown } | null | undefined): string {
+    const tone = dbEntryTone(entry);
+    if (tone === 'file') return 'database';
+    if (tone === 'server') return 'globe';
+    if (tone === 'redis') return 'key';
+    return 'puzzle';
+}
+
+/**
+ * 侧栏连接行的副信息（第二行）：本地文件显示「本地文件 · 只读/可写」，
+ * 服务器连接显示 host:port（连接配置缺失时明说），插件驱动显示「插件驱动」。
+ */
+export function dbEntrySubtitle(
+    entry: { kind?: unknown; allowEdit?: unknown } | null | undefined,
+    conn?: { host?: unknown; port?: unknown } | null,
+): string {
+    const kind = String(entry && entry.kind || '');
+    if (kind === 'sqlite') return '本地文件 · ' + (entry && entry.allowEdit ? '可写' : '只读');
+    if (kind === 'mysql' || kind === 'mariadb' || kind === 'redis') {
+        if (!conn) return '连接配置缺失';
+        const host = String(conn.host == null ? '' : conn.host) || 'localhost';
+        const port = conn.port == null ? '' : String(conn.port);
+        return port ? host + ':' + port : host;
+    }
+    if (kind.startsWith('plugin:')) return '插件驱动';
+    return '';
+}
+
+/** 侧栏连接筛选：名称 / 类型 / 路径 / 主机 / 端口 / 库名任一包含关键词（大小写不敏感）。 */
+export function dbEntryMatches(
+    entry: Record<string, any> | null | undefined,
+    conn: Record<string, any> | null | undefined,
+    query: unknown,
+): boolean {
+    const q = String(query == null ? '' : query).trim().toLowerCase();
+    if (!q) return true;
+    const e = entry || {};
+    const c = conn || {};
+    const fields = [e.name, e.kind, kindLabel(String(e.kind || '')), e.path, c.name, c.host, c.port, c.database];
+    return fields.some((f) => String(f == null ? '' : f).toLowerCase().includes(q));
+}
+
+/** 会话状态 → 状态点档位：connected=ok / connecting=warn / error=err / 其余=off。 */
+export function dbSessionTone(snap: { status?: unknown } | null | undefined): 'ok' | 'warn' | 'err' | 'off' {
+    const s = snap && snap.status;
+    if (s === 'connected') return 'ok';
+    if (s === 'connecting') return 'warn';
+    if (s === 'error') return 'err';
+    return 'off';
+}
+
+/** 状态点的悬停提示文案。 */
+export function dbSessionHint(snap: { status?: unknown; error?: unknown } | null | undefined): string {
+    const s = snap && snap.status;
+    if (s === 'connected') return '已连接';
+    if (s === 'connecting') return '连接中…';
+    if (s === 'error') {
+        const err = String(snap && snap.error != null ? snap.error : '');
+        return err ? '连接失败：' + err : '连接失败';
+    }
+    return '未连接';
+}
+
 // ---------- Redis 键空间（方案 §5.4）：前缀虚拟树聚合 ----------
 
 /** Redis 键前缀分隔符（默认 `:` 分组；可切扁平由树渲染控制，聚合只认这个分隔符）。 */

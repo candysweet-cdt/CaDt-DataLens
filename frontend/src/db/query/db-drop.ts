@@ -147,7 +147,7 @@ export function createDbDropHandler(deps: DbDropDeps) {
 
     async function handle(paths: unknown): Promise<{added: number, updated?: number, opened: number, skipped: number}> {
         if (typeof d.isEnabled === 'function' && !d.isEnabled()) {
-            flash('数据库工具未启用：在侧栏「数据库」面板里打开「启用数据库工具」开关后再拖入', true);
+            flash('数据库工具未启用：在侧栏「数据库」面板里点「启用数据库工具」后再拖入', true);
             return {added: 0, opened: 0, skipped: (Array.isArray(paths) ? paths : []).length};
         }
         const list = uniquePaths(paths);

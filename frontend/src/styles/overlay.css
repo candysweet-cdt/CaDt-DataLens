@@ -1729,16 +1729,62 @@ body.preview-only #enc-popover { display: none !important; }
 .db-open-path { font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: var(--fs-12); color: var(--muted);
     background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 6px 8px; word-break: break-all; }
 .db-gate { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--text); }
-.db-gate-icon { color: var(--muted); }
+.db-gate-icon { width: 44px; height: 44px; border-radius: var(--r-lg); display: flex; align-items: center; justify-content: center;
+    background: var(--accent-weak); color: var(--accent); flex: none; }
 .db-gate-title { font-size: var(--fs-16); font-weight: 600; }
-.db-gate-desc { max-width: 460px; text-align: center; font-size: var(--fs-13); color: var(--muted); line-height: 1.7; }
+.db-gate-desc { max-width: 260px; text-align: center; font-size: var(--fs-12); color: var(--muted); line-height: 1.65; }
+.db-gate-points { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-2); font-size: var(--fs-12); color: var(--muted); }
+.db-gate-point { display: flex; align-items: center; gap: var(--sp-3); }
+.db-gate-check { display: inline-flex; color: var(--green); flex: none; }
+.db-gate-btn { margin-top: var(--sp-2); }
 .db-gate-switch { display: flex; align-items: center; gap: 10px; font-size: var(--fs-13); margin-top: 8px; cursor: pointer; }
+
+/* 数据库类型色标（侧栏行 / 连接编辑器 / 添加选择器共用） */
+.db-type-file { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.db-type-server { color: var(--green); background: color-mix(in srgb, var(--green) 16%, transparent); }
+.db-type-redis { color: var(--orange); background: color-mix(in srgb, var(--orange) 18%, transparent); }
+.db-type-plugin { color: var(--viz-series-4, var(--accent)); background: color-mix(in srgb, var(--viz-series-4, var(--accent)) 16%, transparent); }
+
+/* 数据库空态：引导卡片 + 快捷入口 + 拖放提示 */
+.db-empty { padding: 12px 10px; display: flex; flex-direction: column; gap: 10px; }
+.db-empty-card { border: 1px dashed var(--border); border-radius: var(--r-lg); padding: 16px 14px;
+    display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+.db-empty-ic { width: 36px; height: 36px; border-radius: var(--r-md); background: var(--panel2); color: var(--muted);
+    display: flex; align-items: center; justify-content: center; }
+.db-empty-title { font-size: var(--fs-13); font-weight: 600; color: var(--text); }
+.db-empty-desc { font-size: var(--fs-12); color: var(--muted); }
+.db-quick { display: flex; flex-direction: column; gap: 2px; }
+.db-quick-row { display: flex; align-items: center; gap: var(--sp-4); padding: 7px 8px; border: none; border-radius: var(--r-md);
+    background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.db-quick-row:hover { background: var(--panel2); }
+.db-quick-ic { width: 24px; height: 24px; border-radius: var(--r-sm); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.db-quick-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.db-quick-title { font-size: var(--fs-13); font-weight: 600; color: var(--text); }
+.db-quick-desc { font-size: var(--fs-11); color: var(--muted); }
+.db-quick-chev { display: inline-flex; color: var(--muted); flex: none; }
+.db-empty-hint { font-size: var(--fs-11); color: var(--muted); text-align: center; padding: 2px 4px; }
+
+/* 添加数据源选择器（卡片式类型选择） */
+.db-add-dialog { width: 480px; max-width: 92vw; }
+.db-add-body { padding: 2px 8px 10px; }
+.db-add-group { font-size: var(--fs-11); font-weight: 600; letter-spacing: .4px; color: var(--muted); margin: 10px 8px 4px; }
+.db-add-opt { display: flex; align-items: center; gap: var(--sp-5); width: 100%; padding: 8px 8px; border: 1px solid transparent;
+    border-radius: var(--r-md); background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.db-add-opt:hover { background: var(--panel2); border-color: var(--border); }
+.db-add-ic { width: 32px; height: 32px; border-radius: var(--r-md); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.db-add-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.db-add-title { font-size: var(--fs-13); font-weight: 600; color: var(--text); }
+.db-add-desc { font-size: var(--fs-11); color: var(--muted); line-height: 1.5; }
+.db-add-chev { display: inline-flex; color: var(--muted); flex: none; }
+.db-add-foot { justify-content: flex-start; align-items: center; gap: var(--sp-4); }
+.db-add-note { font-size: var(--fs-11); color: var(--muted); }
 
 /* 数据库侧栏面板（与 app-pages-panel 同款显隐机制） */
 aside:not([data-sidebar-view="database"]) #database-panel { display: none; }
 aside[data-sidebar-view="database"] #database-panel { display: flex; flex: 1; min-height: 0; flex-direction: column; overflow: hidden; }
 .database-panel .sb-head { flex: none; }
 .database-nav { flex: 1; min-height: 0; overflow: auto; padding: 6px 4px; }
+#db-filter-row { flex: none; }
 
 /* Maven 侧栏面板（与 database-panel 同款显隐机制）：树 + 执行开关行。
    行样式仿 .db-side-row；图标尺寸用 iconSvg 默认 14px，无需单独的 svg 规则。 */
@@ -1782,17 +1828,26 @@ aside[data-sidebar-view="maven"] #maven-panel { display: flex; flex: 1; min-heig
 .db-side-row:hover { background: var(--panel2); }
 .db-gate-side { padding: 20px 14px; height: auto; }
 
-/* 会话树（db-session-tree.js）：清单 + 连接 → 库 → 分组 → 表/视图/服务器对象。
-   缩进层级固定步进（条目 20 → 库 36 → 分组 52 → 表节点 68；服务器子分组/叶子再深一档），
-   禁止父子倒挂——库行不得浅于条目行。 */
+/* 会话树（db-session-tree.ts）：单一连接清单（类型色标 + 名称/副信息两行 + 状态点）
+   → 库 → 分组 → 表/视图/服务器对象。缩进层级固定步进（条目 4 → 库 22 → 分组 40 → 表节点 56；
+   服务器子分组/叶子再深一档），禁止父子倒挂——库行不得浅于条目行。 */
 .db-session-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 4px 8px; }
 .db-session-item { margin: 0 0 2px; }
 .db-session-tree { padding: 1px 0 4px; }
 .db-tree-sub { padding: 0; }
-.db-tree-session { padding-left: 20px; }
-.db-tree-db { padding-left: 36px; }
-.db-tree-group-row { padding-left: 52px; }
-.db-tree-leaf-group { padding-left: 68px; color: var(--muted); }
+.db-tree-session { padding-left: 4px; }
+.db-tree-entry { padding: 4px 6px 4px 4px; gap: 5px; }
+.db-tree-type { width: 22px; height: 22px; border-radius: var(--r-xs); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.db-tree-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.db-tree-main .db-tree-name { flex: none; font-weight: 500; line-height: 1.4; }
+.db-tree-subline { font-size: var(--fs-11); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.35; }
+.db-tree-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--border); flex: none; margin: 0 2px; }
+.db-tree-dot[data-tone="ok"] { background: var(--green); }
+.db-tree-dot[data-tone="warn"] { background: var(--warn); }
+.db-tree-dot[data-tone="err"] { background: var(--red); }
+.db-tree-db { padding-left: 22px; }
+.db-tree-group-row { padding-left: 40px; }
+.db-tree-leaf-group { padding-left: 56px; color: var(--muted); }
 .db-tree-leaf-group .db-tree-name { color: var(--muted); }
 .db-tree-count { font-size: var(--fs-11); color: var(--muted); border: 1px solid var(--border); border-radius: var(--r-md); padding: 0 5px; }
 .db-tree-comment { flex: 0 1 auto; margin-left: auto; max-width: 55%; overflow: hidden; text-overflow: ellipsis;
@@ -1805,7 +1860,7 @@ aside[data-sidebar-view="maven"] #maven-panel { display: flex; flex: 1; min-heig
 .db-ct-row .set-select-btn { font-size: var(--fs-12); }
 .db-ct-flag { display: inline-flex; align-items: center; gap: 3px; font-size: var(--fs-11); color: var(--muted);
     cursor: pointer; white-space: nowrap; }
-.db-tree-plain { padding-left: 84px; }
+.db-tree-plain { padding-left: 72px; }
 
 /* 数据库虚拟标签页（数据表 / 查询控制台）：会话三态壳 + 控制台头部 */
 .db-tabview-pane { padding: 0; overflow: hidden; }
@@ -1823,40 +1878,67 @@ aside[data-sidebar-view="maven"] #maven-panel { display: flex; flex: 1; min-heig
 .db-console-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .db-console-body .db-tab-session { flex: 1; }
 
-/* 连接管理对话框（JetBrains「数据源和驱动程序」形态） */
-.db-ds-dialog { width: 760px; max-width: 92vw; }
-.db-ds-body { flex: 1; min-height: 0; display: flex; overflow: hidden; }
-.db-ds-left { width: 232px; flex: none; border-right: 1px solid var(--border); display: flex; flex-direction: column; background: var(--panel); }
-.db-ds-toolbar { display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid var(--border); }
-.db-ds-list { flex: 1; overflow: auto; padding: 4px; }
-.db-ds-row { padding: 5px 8px; border-radius: var(--r-sm); cursor: pointer; display: flex; align-items: center; gap: 6px; }
-.db-ds-row:hover { background: var(--panel2); }
+/* 连接编辑器（原「连接管理」对话框）：左列清单 + 右列分段表单 + 底部状态栏 */
+.db-ds-dialog { width: 860px; max-width: 94vw; min-height: 460px; }
+.db-ds-body { flex: 1; min-height: 380px; display: flex; overflow: hidden; }
+.db-ds-left { width: 236px; flex: none; border-right: 1px solid var(--border); display: flex; flex-direction: column; background: var(--panel2); }
+.db-ds-search { padding: var(--sp-4) var(--sp-4) var(--sp-2); flex: none; }
+.db-ds-search-input { width: 100%; }
+.db-ds-list { flex: 1; overflow: auto; padding: 2px 6px 6px; }
+.db-ds-group { font-size: var(--fs-11); font-weight: 600; letter-spacing: .3px; color: var(--muted);
+    padding: var(--sp-4) 6px var(--sp-1); user-select: none; }
+.db-ds-row { display: flex; align-items: center; gap: var(--sp-3); padding: 6px 6px; border-radius: var(--r-md); cursor: pointer; }
+.db-ds-row:hover { background: var(--hover); }
 .db-ds-row.active { background: var(--accent-weak); }
+.db-ds-row-ic { width: 24px; height: 24px; border-radius: var(--r-sm); display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .db-ds-row-main { flex: 1; min-width: 0; }
-.db-ds-right { flex: 1; min-width: 0; overflow: auto; padding: 12px 16px; }
-.db-ds-form { padding: 0; min-width: 0; }
-.db-ds-form.hidden { display: none; }
-.db-ds-hostport { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
-.db-ds-hostport input:first-of-type { flex: 1; min-width: 0; width: auto; }
-.db-ds-hostport input:last-of-type { flex: 0 0 88px; width: 88px; }
-.db-ds-port-label { min-width: 32px; }
-.db-ds-url { font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: var(--fs-12); color: var(--muted);
+.db-ds-row .db-conn-name, .db-ds-row .db-conn-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-ds-ws { flex: none; font-size: var(--fs-11); line-height: 18px; color: var(--muted); border: 1px solid var(--border); border-radius: var(--r-md); padding: 0 5px; }
+.db-ds-row-del { flex: none; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center;
+    border: none; background: transparent; color: var(--muted); border-radius: var(--r-xs); cursor: pointer; opacity: 0; }
+.db-ds-row:hover .db-ds-row-del, .db-ds-row.active .db-ds-row-del, .db-ds-row-del:focus-visible { opacity: 1; }
+.db-ds-row-del:hover { color: var(--red); background: var(--panel2); }
+.db-ds-new { margin: var(--sp-3) var(--sp-4) var(--sp-4); padding: 7px; border: 1px dashed var(--border); border-radius: var(--r-md);
+    background: transparent; color: var(--muted); font-size: var(--fs-12); display: flex; align-items: center; justify-content: center;
+    gap: var(--sp-2); cursor: pointer; }
+.db-ds-new:hover { color: var(--text); border-color: var(--accent); }
+.db-ds-right { flex: 1; min-width: 0; overflow: auto; padding: 14px 18px 12px; display: flex; flex-direction: column; }
+.db-ds-form { display: flex; flex-direction: column; min-width: 0; }
+.db-ds-form.hidden, .db-ds-right-empty[hidden] { display: none; }
+.db-ds-right-empty { margin: auto; color: var(--muted); font-size: var(--fs-13); text-align: center; padding: 24px; }
+.db-ds-ident { display: flex; align-items: center; gap: var(--sp-5); padding-bottom: var(--sp-5); border-bottom: 1px solid var(--border); }
+.db-ds-ident-ic { width: 36px; height: 36px; border-radius: var(--r-md); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.db-ds-ident-main { flex: 1; min-width: 0; }
+.db-ds-name { font-size: var(--fs-15); font-weight: 600; height: auto; min-height: var(--ctl-h-lg); width: 100%; }
+.db-ds-ident-sub { font-size: var(--fs-11); color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-ds-sec { margin-top: var(--sp-5); }
+.db-ds-sec-title { font-size: var(--fs-11); font-weight: 600; letter-spacing: .4px; color: var(--muted); margin-bottom: var(--sp-3); }
+.db-ds-field { display: grid; grid-template-columns: 78px 1fr; gap: 10px; align-items: center; margin-bottom: var(--sp-3); }
+.db-ds-field-block { grid-template-columns: 1fr; gap: var(--sp-2); }
+.db-ds-label { font-size: var(--fs-12); color: var(--muted); }
+.db-ds-hostport { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.db-ds-hostport > .dlg-input { flex: 1; min-width: 0; width: auto; }
+.db-ds-hostport > .fc-number { flex: 0 0 96px; }
+.db-ds-toggle { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+.db-ds-toggle-main { flex: 1; min-width: 0; }
+.db-ds-toggle-t { font-size: var(--fs-13); color: var(--text); }
+.db-ds-toggle-s { font-size: var(--fs-11); color: var(--muted); }
+.db-ds-url { margin-top: auto; padding-top: var(--sp-5); }
+.db-ds-url span { display: block; font-family: var(--font-mono); font-size: var(--fs-12); color: var(--muted);
     background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 6px 8px; word-break: break-all; }
-.db-ds-driver { color: var(--muted); font-size: var(--fs-12); margin-right: auto; }
-.db-ds-foot { justify-content: flex-start; }
+.db-ds-path { font-family: var(--font-mono); font-size: var(--fs-12); color: var(--text); background: var(--panel2);
+    border: 1px solid var(--border); border-radius: var(--r-sm); padding: 6px 8px; word-break: break-all; }
+.db-ds-foot { justify-content: flex-start; align-items: center; gap: var(--sp-4); }
+.db-ds-foot .db-ds-msg { margin-right: auto; }
+.db-ds-fbtns { display: flex; gap: var(--sp-4); margin-left: auto; }
 
-/* 对话框内联消息条（测试/保存成败不再只进底部工具栏） */
-.db-ds-msg { display: none; padding: 7px 10px; border-radius: var(--r-sm); font-size: var(--fs-12); line-height: 1.6;
+/* 对话框内联消息条（测试/保存成败） */
+.db-ds-msg { display: none; padding: 5px 9px; border-radius: var(--r-sm); font-size: var(--fs-12); line-height: 1.6;
     border: 1px solid var(--border); color: var(--text); word-break: break-all; }
 .db-ds-msg:not(:empty) { display: block; }
-.db-ds-msg.error { color: #ff8a80; border-color: #e5534b; background: rgba(229, 83, 75, 0.10); }
-.db-ds-msg.ok { color: #7ee787; border-color: #3fb950; background: rgba(63, 185, 80, 0.10); }
+.db-ds-msg.error { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, var(--border)); background: color-mix(in srgb, var(--red) 10%, transparent); }
+.db-ds-msg.ok { color: var(--green); border-color: color-mix(in srgb, var(--green) 45%, var(--border)); background: color-mix(in srgb, var(--green) 10%, transparent); }
 
-/* 连接管理对话框：空清单不塌高 + 右列引导态 */
-.db-ds-dialog { min-height: 440px; }
-.db-ds-body { min-height: 360px; }
-.db-ds-right-empty { margin: auto; color: var(--muted); font-size: var(--fs-13); text-align: center; padding: 24px; }
-.db-ds-right-empty[hidden] { display: none; }
 
 /* ---------- Redis 键空间（方案 §11.13）：侧栏键树 + 键查看器标签页 ---------- */
 

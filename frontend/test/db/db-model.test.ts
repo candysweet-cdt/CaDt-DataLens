@@ -8,6 +8,7 @@ import {
     kindLabel, encodeRowKey, decodeRowKey, rowKeyOf, rowKeysMap,
     FILTER_OPS, filterOpNeedsValue, formatElapsed, rowEstimateLabel,
     dirtySummary, tableEditable, confirmReasonLabel, buildDDL,
+    dbEntryTone, dbEntryIcon, dbEntrySubtitle, dbEntryMatches, dbSessionTone, dbSessionHint,
 } from '../../src/db/model/db-model.ts';
 
 const META = {
@@ -78,6 +79,54 @@ test('会话类型文案', () => {
     assert.equal(kindLabel('sqlite'), 'SQLite');
     assert.equal(kindLabel('mysql'), 'MySQL');
     assert.equal(kindLabel(''), '');
+});
+
+test('连接条目色标与图标：按 kind 分类', () => {
+    assert.equal(dbEntryTone({kind: 'sqlite'}), 'file');
+    assert.equal(dbEntryTone({kind: 'mysql'}), 'server');
+    assert.equal(dbEntryTone({kind: 'mariadb'}), 'server');
+    assert.equal(dbEntryTone({kind: 'redis'}), 'redis');
+    assert.equal(dbEntryTone({kind: 'plugin:p:d'}), 'plugin');
+    assert.equal(dbEntryIcon({kind: 'sqlite'}), 'database');
+    assert.equal(dbEntryIcon({kind: 'mysql'}), 'globe');
+    assert.equal(dbEntryIcon({kind: 'redis'}), 'key');
+    assert.equal(dbEntryIcon({kind: 'plugin:p:d'}), 'puzzle');
+});
+
+test('连接条目副信息：本地只读/可写、服务器 host:port、缺失配置、插件', () => {
+    assert.equal(dbEntrySubtitle({kind: 'sqlite', allowEdit: false}), '本地文件 · 只读');
+    assert.equal(dbEntrySubtitle({kind: 'sqlite', allowEdit: true}), '本地文件 · 可写');
+    assert.equal(dbEntrySubtitle({kind: 'mysql'}, {host: '10.0.2.8', port: 3306}), '10.0.2.8:3306');
+    assert.equal(dbEntrySubtitle({kind: 'redis'}, {host: 'localhost', port: 6379}), 'localhost:6379');
+    assert.equal(dbEntrySubtitle({kind: 'mysql'}, null), '连接配置缺失');
+    assert.equal(dbEntrySubtitle({kind: 'redis'}, {host: ''}), 'localhost');
+    assert.equal(dbEntrySubtitle({kind: 'plugin:x:y'}), '插件驱动');
+});
+
+test('侧栏连接筛选：名称 / 类型 / 主机任一命中，空词全过', () => {
+    const entry = {name: 'shop-prod', kind: 'mysql', path: ''};
+    const conn = {name: 'shop', host: '10.0.2.8', port: 3306, database: 'shop_db'};
+    assert.equal(dbEntryMatches(entry, conn, ''), true);
+    assert.equal(dbEntryMatches(entry, conn, '   '), true);
+    assert.equal(dbEntryMatches(entry, conn, 'SHOP'), true);
+    assert.equal(dbEntryMatches(entry, conn, '10.0.2'), true);
+    assert.equal(dbEntryMatches(entry, conn, 'shop_db'), true);
+    assert.equal(dbEntryMatches(entry, conn, 'redis'), false);
+    assert.equal(dbEntryMatches({name: 'notes.sqlite', kind: 'sqlite', path: 'D:/x/notes.sqlite'}, null, '.sqlite'), true);
+    assert.equal(dbEntryMatches({name: 'x', kind: 'plugin:p:d'}, null, 'plugin'), true);
+});
+
+test('会话状态点：connected/connecting/error 与提示文案', () => {
+    assert.equal(dbSessionTone({status: 'connected'}), 'ok');
+    assert.equal(dbSessionTone({status: 'connecting'}), 'warn');
+    assert.equal(dbSessionTone({status: 'error'}), 'err');
+    assert.equal(dbSessionTone({status: 'closed'}), 'off');
+    assert.equal(dbSessionTone(null), 'off');
+    assert.equal(dbSessionHint({status: 'connected'}), '已连接');
+    assert.equal(dbSessionHint({status: 'connecting'}), '连接中…');
+    assert.equal(dbSessionHint({status: 'error', error: '拒绝连接'}), '连接失败：拒绝连接');
+    assert.equal(dbSessionHint({status: 'error'}), '连接失败');
+    assert.equal(dbSessionHint(null), '未连接');
 });
 
 // ---- buildDDL：从表元数据生成建表语句（复制/导出 DDL）----

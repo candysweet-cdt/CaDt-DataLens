@@ -1,5 +1,5 @@
-// db-ui.js：侧栏「数据库」面板——添加入口（按钮/对话框/插件表单）+ 行菜单 + 启用门；
-// 清单与会话树（连接 → 库 → 表/视图/服务器对象）的展示归 db-session-tree.js（方案 §11.8）。
+// db-ui.ts：侧栏「数据库」面板——入口（头部工具条 / 启用门 / 空态 / 添加数据源选择器）+ 行菜单；
+// 清单与会话树（连接 → 库 → 表/视图/服务器对象）的展示归 views/db-session-tree.ts（方案 §11.8）。
 //
 // 工作区清单存 settings.dbWorkspaceDatabases（平铺数组，条目带 workspace 字段，
 // 与 lifecycleHooks 的「本机设置、按工作区生效」同款模式；settings-changed 跨窗同步）：
@@ -9,20 +9,22 @@
 // `plugin:<插件id>:<驱动id>`（插件驱动，config 存声明字段、密文字段走 dpapi 凭据库）。
 //
 // 总开关 settings.dbToolsEnabled（默认关）：未启用时面板只显示启用门。
+// 入口形态：面板头部工具条（+ / 连接管理 / 收起）+ 空态快捷入口卡；添加走「添加数据源」选择器。
 
 import {iconSvg} from '../core/icons.ts';
 import {openDbDialog} from './views/db-modal.ts';
-import {createInput, createSwitch} from '../core/ui/form-controls.ts';
+import {createButton, createIconButton, createInput} from '../core/ui/public.ts';
 import {getPluginDbDrivers} from '../plugin/registries/plugin-db-drivers.ts';
 import {openConnectionsManager, confirmDeleteConnection} from './model/db-connections.ts';
 import {createDbDropHandler} from './query/db-drop.ts';
 import {isPluginDbKind, openPluginSession, pluginDbDriverOf, savePluginSecrets} from './model/db-plugin.ts';
 import {createDbSessionTree} from './views/db-session-tree.ts';
 import {disconnectSession, getSessionState} from './model/db-sessions.ts';
-// 清单键的唯一来源在 db-registry.js（该模块还提供增删改语义）。
+// 清单键的唯一来源在 db-registry.ts（该模块还提供增删改语义）。
 // 这里曾自己硬编码一份同样的字符串——两处各写一份，改一处漏一处就会读到空清单。
 import {DB_REGISTRY_KEY} from './model/db-registry.ts';
 import {legacyPathKey} from '../core/path-key.ts';
+import {dbEntryMatches} from './model/db-model.ts';
 
 const REGISTRY_KEY = DB_REGISTRY_KEY;
 
@@ -66,7 +68,7 @@ function getSettings() {
 }
 
 function currentWorkspace() {
-    // deps.workspaceFolder 是字符串（main.js 的 getter 每次返回当前值），不是函数
+    // deps.workspaceFolder 是字符串（main.ts 的 getter 每次返回当前值），不是函数
     return deps.workspaceFolder || '';
 }
 
@@ -109,11 +111,30 @@ async function globalConnections() {
     }
 }
 
+// 全局连接配置缓存（侧栏条目副信息 host:port 用）：异步刷新，变化后重绘树；
+// 读取失败保留旧缓存（不把副信息退化成「连接配置缺失」）。
+let connInfo: Record<string, any> = {};
+let connInfoSeq = 0;
+async function refreshConnInfo() {
+    const seq = ++connInfoSeq;
+    const list = await deps.backend.DBListConnections().catch(() => null);
+    if (seq !== connInfoSeq || !Array.isArray(list)) return;
+    const next: Record<string, any> = {};
+    for (const c of list) {
+        if (c && c.id) next[c.id] = c;
+    }
+    if (JSON.stringify(next) === JSON.stringify(connInfo)) return;
+    connInfo = next;
+    if (getSettings().dbToolsEnabled) {
+        try { tree.render(); } catch (e) { /* 忽略：树组件尚未创建（首帧前） */ }
+    }
+}
+
 // ---------- 添加入口 ----------
 
 // samePathKey 路径比较键：Windows 下大小写不敏感、反斜杠归一。
 // trim 是本函数**自己的**要求（用户填的路径可能带首尾空格），不属于 legacyPathKey 的契约
-// ——统一实现刻意不 trim，见 core/path-key.js 的注释。
+// ——统一实现刻意不 trim，见 core/path-key.ts 的注释。
 function samePathKey(path: any) {
     return legacyPathKey(String(path || '').trim());
 }
@@ -200,16 +221,15 @@ async function addSqliteNew() {
     renderSidebar();
 }
 
-// MySQL/MariaDB 添加/管理：统一对话框（JetBrains「数据源和驱动程序」形态）。
-// syncWorkspaceRef / listWorkspaceRefs 把全局连接与工作区清单的双向关系收在注册表这一层
-// （引用条目完整返回，管理对话框据此回显驱动标签 mysql|mariadb）。
+// 连接编辑器 deps：同步全局连接与工作区清单的双向关系，并把本工作区 SQLite 条目带进统一编辑器。
 function dsDeps() {
     return {
         get backend() { return deps.backend; },
         get flash() { return deps.flash; },
         get openConfirmDialog() { return deps.openConfirmDialog; },
+        workspaceFolder: () => currentWorkspace(),
         listWorkspaceRefs: () => listForWorkspace()
-            .filter((e: any) => e.kind === 'mysql' || e.kind === 'mariadb')
+            .filter((e: any) => e.kind === 'mysql' || e.kind === 'mariadb' || e.kind === 'redis')
             .map((e: any) => ({connectionId: e.connectionId, kind: e.kind})),
         syncWorkspaceRef: (connectionId: any, inWorkspace: any, name: any, protocol: any) => {
             const kind = protocol === 'redis' ? 'redis' : (protocol === 'mariadb' ? 'mariadb' : 'mysql');
@@ -227,17 +247,139 @@ function dsDeps() {
             getSettings()[REGISTRY_KEY] = kept;
             persist();
         },
+        listSqliteEntries: () => listForWorkspace()
+            .filter((e: any) => e.kind === 'sqlite')
+            .map((e: any) => ({id: e.id, name: e.name || '', path: e.path || '', allowEdit: !!e.allowEdit})),
+        updateSqliteEntry: (id: any, patch: any) => {
+            updateEntry(id, patch);
+            renderSidebar();
+        },
+        removeSqliteEntry: (id: any) => {
+            disconnectSession(id);
+            tree.resetEntry(id);
+            removeEntry(id);
+            renderSidebar();
+        },
     };
 }
 
-async function addMysql() {
-    await openConnectionsManager(dsDeps());
+// 打开连接编辑器（协议 → 直接进入新建草稿；无协议 → 选第一条已有连接）
+async function openManage(protocol?: string) {
+    await openConnectionsManager(dsDeps(), protocol ? {protocol} : {});
     renderSidebar();
+    void refreshConnInfo();
 }
 
-// addRedis 与 MySQL 共用连接管理对话框（驱动下拉里选 Redis；kind 由对话框落盘）
-async function addRedis() {
-    await addMysql();
+async function openManageFor(id: string) {
+    await openConnectionsManager(dsDeps(), {initialSelectId: id});
+    renderSidebar();
+    void refreshConnInfo();
+}
+
+// ---------- 添加数据源选择器 ----------
+
+// openAddSourceDialog：卡片式类型选择器（本地文件 / 服务器 / 插件驱动），
+// 替代旧的扁平文字菜单；每项带图标色标 + 一句话说明 + 去向，底部给插件市场入口。
+function openAddSourceDialog() {
+    const wrap = document.createElement('div');
+    wrap.className = 'db-add-body';
+    const drivers = getPluginDbDrivers();
+
+    const dlg = openDbDialog({
+        id: 'db-add-source',
+        title: '添加数据源',
+        cardClass: ['db-add-dialog'],
+        body: [wrap],
+        showClose: true,
+    });
+    const close = dlg.close;
+
+    function addGroup(label: string) {
+        const h = document.createElement('div');
+        h.className = 'db-add-group';
+        h.textContent = label;
+        wrap.appendChild(h);
+    }
+    function addOpt(opts: { icon: string; tone: string; title: string; desc: string; run: () => void }) {
+        const btn = createButton({
+            label: opts.title,
+            appearance: 'plain',
+            className: 'db-add-opt',
+            onClick: () => {
+                close();
+                opts.run();
+            },
+        });
+        btn.textContent = '';
+        const ic = document.createElement('span');
+        ic.className = 'db-add-ic db-type-' + opts.tone;
+        ic.innerHTML = iconSvg(opts.icon, 16);
+        const main = document.createElement('span');
+        main.className = 'db-add-main';
+        const title = document.createElement('span');
+        title.className = 'db-add-title';
+        title.textContent = opts.title;
+        const desc = document.createElement('span');
+        desc.className = 'db-add-desc';
+        desc.textContent = opts.desc;
+        main.append(title, desc);
+        const chev = document.createElement('span');
+        chev.className = 'db-add-chev';
+        chev.innerHTML = iconSvg('chevron-right', 12);
+        btn.append(ic, main, chev);
+        wrap.appendChild(btn);
+    }
+
+    addGroup('本地文件');
+    addOpt({
+        icon: 'database', tone: 'file', title: 'SQLite 文件',
+        desc: '打开已有的 .db / .sqlite 文件，默认只读',
+        run: () => { void addSqlite(); },
+    });
+    addOpt({
+        icon: 'plus', tone: 'file', title: '新建 SQLite 数据库',
+        desc: '选择保存位置，创建一个空库并加入工作区',
+        run: () => { void addSqliteNew(); },
+    });
+
+    addGroup('服务器');
+    addOpt({
+        icon: 'globe', tone: 'server', title: 'MySQL / MariaDB',
+        desc: '主机、端口、账号密码，可测试连接后保存',
+        run: () => { void openManage('mysql'); },
+    });
+    addOpt({
+        icon: 'key', tone: 'redis', title: 'Redis',
+        desc: '键空间浏览、查看与编辑（独立会话）',
+        run: () => { void openManage('redis'); },
+    });
+
+    if (drivers.length) {
+        addGroup('插件驱动');
+        for (const d of drivers) {
+            addOpt({
+                icon: 'puzzle', tone: 'plugin',
+                title: d.label + (d.pluginName ? '（' + d.pluginName + '）' : ''),
+                desc: '字段由驱动声明，密文字段走加密存储',
+                run: () => { void openPluginEntryDialog(d, null).then(() => renderSidebar()); },
+            });
+        }
+    }
+
+    const note = document.createElement('span');
+    note.className = 'db-add-note';
+    note.textContent = '找不到需要的？';
+    const market = createButton({
+        label: '浏览插件市场：数据库驱动',
+        size: 'sm',
+        className: 'db-add-market',
+        onClick: () => {
+            close();
+            deps.openSettings('plugins', 'dataset');
+        },
+    });
+    dlg.foot.classList.add('db-add-foot');
+    dlg.foot.append(note, market);
 }
 
 // ---------- Redis 危险操作确认（方案 §5.4：批量删 Type-to-Confirm） ----------
@@ -446,45 +588,6 @@ function openPluginEntryDialog(driver: any, existing: any) {
     });
 }
 
-// 新建连接入口：单个按钮 + 弹出菜单选类型（窄宽度不撑横滚条）。
-// 插件驱动：单个直接列一项，多个收进子菜单；菜单最底部另给「插件市场」直达入口
-// （没有驱动时就是安装途径，已有驱动时是「找更多驱动」）。
-function openCreateMenu(anchorRect: any) {
-    const items: any[] = [
-        {label: '新建 SQLite 数据库…', icon: 'plus', action: () => addSqliteNew()},
-        {label: 'SQLite 库文件…', icon: 'file', action: () => addSqlite()},
-        {label: 'MySQL / MariaDB 连接…', icon: 'globe', action: () => addMysql()},
-        {label: 'Redis 连接…', icon: 'database', action: () => addRedis()},
-    ];
-    const drivers = getPluginDbDrivers();
-    if (drivers.length === 1) {
-        items.push({
-            label: '插件驱动：' + drivers[0].label,
-            icon: 'puzzle',
-            action: () => openPluginEntryDialog(drivers[0], null).then(() => renderSidebar()),
-        });
-    } else if (drivers.length > 1) {
-        items.push({
-            label: '插件驱动',
-            icon: 'puzzle',
-            submenu: drivers.map((d) => ({
-                label: d.label,
-                icon: 'puzzle',
-                action: () => openPluginEntryDialog(d, null).then(() => renderSidebar()),
-            })),
-        });
-    }
-    // 直达设置 → 插件 → 插件市场，并预填 dataset 关键词（数据库驱动都在这个关键词下）。
-    // openSettings 的第二参数是插件市场搜索预设，见 settings-ui.js 的 openSettings。
-    items.push({sep: true});
-    items.push({
-        label: '插件市场：数据库驱动…',
-        icon: 'download',
-        action: () => deps.openSettings('plugins', 'dataset'),
-    });
-    deps.ctxMenu.open(items, anchorRect.left, anchorRect.bottom + 2);
-}
-
 // ---------- 行菜单 ----------
 
 // 行菜单（JetBrains 对齐）：浏览入口已移到树节点（双击表开标签页），这里只留连接级操作。
@@ -508,6 +611,13 @@ function rowMenu(entry: any, anchorRect: any) {
     }
     if (entry.kind === 'sqlite') {
         items.push({sep: true});
+        items.push({
+            label: '属性…',
+            icon: 'gear',
+            action: async () => {
+                await openManageFor(entry.id);
+            },
+        });
         items.push({
             label: entry.allowEdit ? '允许编辑 ✓（点击关闭）' : '允许编辑（点击开启，断开重连后生效）',
             icon: entry.allowEdit ? 'check' : 'unlock',
@@ -541,8 +651,7 @@ function rowMenu(entry: any, anchorRect: any) {
             label: '属性…（连接管理）',
             icon: 'gear',
             action: async () => {
-                await openConnectionsManager(dsDeps(), {initialSelectId: entry.connectionId});
-                renderSidebar();
+                await openManageFor(entry.connectionId);
             },
         });
         items.push({
@@ -615,10 +724,30 @@ function rowMenu(entry: any, anchorRect: any) {
 
 // ---------- 面板渲染 ----------
 
-// 会话树：清单渲染（含类型分组折叠）、连接生命周期展示、双击表开标签页都归它
+// 侧栏筛选：按名称 / 类型 / 路径 / 主机 / 端口模糊匹配（关键词来自头部过滤行）
+// 头部 + / 管理按钮与过滤框由 ensureHeadControls 动态创建（公共控件工厂，index.html 不新增裸控件）。
+type DbHeadEls = { addBtn: HTMLButtonElement; manageBtn: HTMLButtonElement; filterRow: HTMLElement; filterInput: HTMLInputElement; };
+let headEls: DbHeadEls | null = null;
+let headTried = false;
+function filterInput(): HTMLInputElement | null {
+    return headEls ? headEls.filterInput : null;
+}
+function currentFilter(): string {
+    const el = filterInput();
+    return el ? String(el.value || '') : '';
+}
+function filteredEntries(): any[] {
+    const q = currentFilter();
+    if (!q.trim()) return listForWorkspace();
+    return listForWorkspace().filter((e: any) => dbEntryMatches(e, e.connectionId ? connInfo[e.connectionId] : null, q));
+}
+
+// 会话树：清单渲染（单一连接列表）、连接生命周期展示、双击表开标签页都归它
 const tree = createDbSessionTree({
     get backend() { return deps.backend; },
-    getEntries: () => listForWorkspace(),
+    getEntries: () => filteredEntries(),
+    connectionInfo: (id: string) => connInfo[id] || null,
+    getFilter: () => currentFilter(),
     openTable: (entry: any, db: any, obj: any) => deps.openDbTableTab(entry, db, obj),
     openRedisKey: (entry: any, db: any, key: any) => deps.openDbRedisKeyTab(entry, db, key),
     onEntryMenu: (entry: any, rect: any) => rowMenu(entry, rect),
@@ -631,7 +760,7 @@ const tree = createDbSessionTree({
     deleteByPrefixConfirm: (entry: any, db: any, prefix: any) => redisDeleteByPrefixConfirm(deps, entry, db, prefix),
 });
 
-// 外部拖放落点（shell/file-drop-router.js 分派进来）：SQLite 库文件 → 只读加入并展开；
+// 外部拖放落点（shell/file-drop-router.ts 分派进来）：SQLite 库文件 → 只读加入并展开；
 // 连接配置文件 → Go 侧导入后挂进工作区并展开。清单读写与 id 生成留在本文件，db-drop 只管顺序与提示。
 const dropHandler = createDbDropHandler({
     isEnabled: () => !!getSettings().dbToolsEnabled,
@@ -648,60 +777,163 @@ const dropHandler = createDbDropHandler({
     flash: (message: any, isError: any) => deps.flash(message, isError),
 });
 
-function renderGate(host: any) {
+// 启用门：图标 + 标题 + 说明 + 三条安全要点 + 主按钮（替代旧的开关）
+function renderGate(host: HTMLElement) {
     const wrap = document.createElement('div');
     wrap.className = 'db-gate db-gate-side';
+    const icon = document.createElement('div');
+    icon.className = 'db-gate-icon';
+    icon.innerHTML = iconSvg('database', 20);
     const title = document.createElement('div');
     title.className = 'db-gate-title';
-    title.textContent = '数据库工具未启用';
+    title.textContent = '启用数据库工具';
     const desc = document.createElement('div');
     desc.className = 'db-gate-desc';
-    desc.textContent = '启用后可把 SQLite 库文件与 MySQL 连接添加进当前工作区，双击在标签页打开浏览。默认只读；写入需显式开启并逐次确认。';
-    const row = document.createElement('label');
-    row.className = 'db-gate-switch';
-    const sw = createSwitch({checked: false});
-    const swLabel = document.createElement('span');
-    swLabel.textContent = '启用数据库工具';
-    row.append(swLabel, sw.element);
-    sw.control.addEventListener('change', () => {
-        getSettings().dbToolsEnabled = sw.control.checked;
-        persist();
-        renderSidebar();
+    desc.textContent = '浏览本地 SQLite 与远程 MySQL / Redis，在标签页里看表、查数据。';
+    const points = document.createElement('div');
+    points.className = 'db-gate-points';
+    for (const text of ['默认只读，写入需显式开启', '写操作逐次预览确认', '密码 DPAPI 加密，不回显']) {
+        const p = document.createElement('div');
+        p.className = 'db-gate-point';
+        const ic = document.createElement('span');
+        ic.className = 'db-gate-check';
+        ic.innerHTML = iconSvg('check', 12);
+        const t = document.createElement('span');
+        t.textContent = text;
+        p.append(ic, t);
+        points.appendChild(p);
+    }
+    const btn = createButton({
+        label: '启用数据库工具',
+        variant: 'primary',
+        size: 'sm',
+        className: 'db-gate-btn',
+        onClick: () => {
+            getSettings().dbToolsEnabled = true;
+            persist();
+            renderSidebar();
+        },
     });
-    wrap.append(title, desc, row);
+    wrap.append(icon, title, desc, points, btn);
     host.appendChild(wrap);
+}
+
+// 空态：引导卡片 + 三张快捷入口卡 + 拖放提示
+function renderEmpty(host: HTMLElement) {
+    const wrap = document.createElement('div');
+    wrap.className = 'db-empty';
+    const card = document.createElement('div');
+    card.className = 'db-empty-card';
+    const ic = document.createElement('div');
+    ic.className = 'db-empty-ic';
+    ic.innerHTML = iconSvg('database', 16);
+    const h = document.createElement('div');
+    h.className = 'db-empty-title';
+    h.textContent = '还没有数据源';
+    const p = document.createElement('div');
+    p.className = 'db-empty-desc';
+    p.textContent = '选一个类型开始，或点右上角 + 查看全部';
+    card.append(ic, h, p);
+
+    const quick = document.createElement('div');
+    quick.className = 'db-quick';
+    const mkQuick = (tone: string, icon: string, title: string, desc: string, run: () => void) => {
+        const b = createButton({label: title, appearance: 'plain', className: 'db-quick-row', onClick: run});
+        b.textContent = '';
+        const mic = document.createElement('span');
+        mic.className = 'db-quick-ic db-type-' + tone;
+        mic.innerHTML = iconSvg(icon, 14);
+        const main = document.createElement('span');
+        main.className = 'db-quick-main';
+        const t = document.createElement('span');
+        t.className = 'db-quick-title';
+        t.textContent = title;
+        const s = document.createElement('span');
+        s.className = 'db-quick-desc';
+        s.textContent = desc;
+        main.append(t, s);
+        const chev = document.createElement('span');
+        chev.className = 'db-quick-chev';
+        chev.innerHTML = iconSvg('chevron-right', 12);
+        b.append(mic, main, chev);
+        return b;
+    };
+    quick.append(
+        mkQuick('file', 'database', '打开 SQLite 文件', '选择一个 .db / .sqlite 文件', () => { void addSqlite(); }),
+        mkQuick('file', 'plus', '新建 SQLite 数据库', '选择位置，创建一个空库', () => { void addSqliteNew(); }),
+        mkQuick('server', 'globe', '连接服务器', 'MySQL / MariaDB / Redis', () => openAddSourceDialog()),
+    );
+
+    const hint = document.createElement('div');
+    hint.className = 'db-empty-hint';
+    hint.textContent = '或把 .db / .sqlite 文件拖到此面板';
+    wrap.append(card, quick, hint);
+    host.appendChild(wrap);
+}
+
+// 面板头部工具条：首次渲染时把「+ / 连接管理」图标按钮与筛选框插入面板（懒建一次）。
+function ensureHeadControls(): DbHeadEls | null {
+    if (headEls || headTried) return headEls;
+    const panel = document.getElementById('database-panel');
+    if (!panel) return null;
+    headTried = true;
+    const tools = panel.querySelector('.sb-head .sb-tools');
+    const collapseBtn = tools ? tools.querySelector('.sb-collapse') : null;
+    const addBtn = createIconButton({
+        icon: 'plus', accessibleName: '添加数据源', tip: '添加数据源', appearance: 'plain', className: 'sb-tool', iconSize: 14,
+        onClick: () => openAddSourceDialog(),
+    });
+    const manageBtn = createIconButton({
+        icon: 'gear', accessibleName: '连接管理', tip: '连接管理', appearance: 'plain', className: 'sb-tool', iconSize: 14,
+        onClick: () => { void openManage(); },
+    });
+    if (tools) {
+        tools.insertBefore(addBtn, collapseBtn);
+        tools.insertBefore(manageBtn, collapseBtn);
+    }
+    const filterRow = document.createElement('div');
+    filterRow.id = 'db-filter-row';
+    filterRow.className = 'sb-filter-row hidden';
+    const input = createInput({value: '', placeholder: '搜索连接…'});
+    input.control.className = 'sb-filter-input';
+    input.control.setAttribute('aria-label', '搜索数据库连接');
+    input.control.addEventListener('input', () => renderSidebar());
+    filterRow.appendChild(input.element);
+    const nav = document.getElementById('database-nav');
+    if (nav && nav.parentElement) nav.parentElement.insertBefore(filterRow, nav);
+    headEls = {addBtn, manageBtn, filterRow, filterInput: input.control};
+    return headEls;
 }
 
 function renderSidebar() {
     const host = document.getElementById('database-nav');
     if (!host) return;
+    const head = ensureHeadControls();
+    const enabled = !!getSettings().dbToolsEnabled;
+    const all = listForWorkspace();
+    if (head) {
+        head.addBtn.classList.toggle('hidden', !enabled);
+        head.manageBtn.classList.toggle('hidden', !enabled);
+        head.filterRow.classList.toggle('hidden', !(enabled && all.length > 0));
+    }
     host.textContent = '';
-    if (!getSettings().dbToolsEnabled) {
+    if (!enabled) {
         renderGate(host);
         return;
     }
-    const actions = document.createElement('div');
-    actions.className = 'db-left-actions db-side-actions';
-    // 单一入口 + 弹出菜单选类型：窄宽度下不撑横滚条（三个并列按钮会被裁掉）
-    const addBtn = document.createElement('button');
-    addBtn.type = 'button';
-    addBtn.className = 'dlg-btn sm primary';
-    addBtn.innerHTML = iconSvg('plus', 12) + '<span>新建连接</span>';
-    addBtn.addEventListener('click', () => {
-        const rect = addBtn.getBoundingClientRect();
-        openCreateMenu({left: rect.left, bottom: rect.bottom});
-    });
-    actions.append(addBtn);
-    host.appendChild(actions);
-
-    // 清单 + 会话树（分组折叠/连接状态/库/表/服务器对象）由树组件接管
+    void refreshConnInfo();
+    if (!all.length) {
+        if (head) head.filterInput.value = '';
+        renderEmpty(host);
+        return;
+    }
     host.appendChild(tree.el);
     tree.render();
 }
 
 return {
     renderSidebar,
-    /** 外部拖放处理器（main.js 经 shell/file-drop-router.js 调用：handle(paths)） */
+    /** 外部拖放处理器（main.ts 经 shell/file-drop-router.ts 调用：handle(paths)） */
     dropHandler,
     handleDropPaths: (paths: any) => dropHandler.handle(paths),
     /** 暴露给右键测试 / 后续入口复用 */

@@ -1,18 +1,18 @@
-// db-session-tree.js：侧栏「数据库」面板的会话树（JetBrains 对齐，方案 §11.8 入口重构 v2）。
+// db-session-tree.ts：侧栏「数据库」面板的会话树（方案 §11.8 入口重构）。
 //
 // 层级全部懒加载：连接条目（展开 = 建立会话）→ 库 → 分组「表 N」「视图 N」（N=0 隐藏）
 // + MySQL 专属「服务器对象」→ 排序规则 / 用户 / 虚拟视图（DBListServerObjects，失败组隐藏）。
 // 表/视图节点双击 → 以独立虚拟标签页打开数据网格；节点行尾 muted 显示表注释。
-// 会话状态（连接中/失败/断开）由 db-sessions.js 管理并广播，本模块只管展示与展开缓存。
-// 清单分组（按 kind）沿用 db-ui 原语义：内置类型固定序在前，插件按显示名排。
+// 会话状态（连接中/失败/断开）由 db-sessions.ts 管理并广播，本模块只管展示与展开缓存。
+// 清单为单一连接列表（类型色标 + 名称/副信息两行 + 状态点），不再按 kind 分组。
 
 import {iconSvg} from '../../core/icons.ts';
 import {createInput} from '../../core/ui/form-controls.ts';
 import {
-    kindLabel, rowEstimateLabel, buildDDL,
+    rowEstimateLabel, buildDDL,
     redisPrefixTree, redisGroupPrefix, redisKeyDisplayName, redisTTLLabel, REDIS_KEY_SEP,
+    dbEntryTone, dbEntryIcon, dbEntrySubtitle, dbSessionTone, dbSessionHint,
 } from '../model/db-model.ts';
-import {pluginDbLabel} from '../model/db-plugin.ts';
 import {ensureSession, getSessionState, disconnectSession, subscribeSession} from '../model/db-sessions.ts';
 import {openCreateTableForm} from '../query/db-create-table.ts';
 
@@ -31,6 +31,10 @@ type DbSessionTreeDeps = {
     openConsole: (entry: unknown) => void;
     openRedisKey: (entry: unknown, db: unknown, key: unknown) => void;
     openTable: (entry: unknown, db: unknown, obj: unknown) => void;
+    /** 全局连接配置（副信息 host:port 用；按 connectionId 取，缺省返回 undefined）。 */
+    connectionInfo?: (connectionId: string) => any;
+    /** 当前侧栏过滤词（空词 = 未过滤；用于区分「本工作区还没有数据库」与「没有匹配的连接」）。 */
+    getFilter?: () => string;
 };
 export function createDbSessionTree(deps: DbSessionTreeDeps) {
     const el = document.createElement('div');
@@ -49,8 +53,6 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
     const entries = new Map();
     // entryId → 条目行 DOM（行菜单的 [...] 锚点复用）
     const rowEls = new Map();
-    // 类型分组的折叠态（内存即可：重启回默认全展开）
-    const collapsed = new Set();
 
     // sessionApi 会话通道解析：插件驱动会话在门面（snap.api）里，内置 kind 走宿主绑定。
     // 树的会话级调用必须经过这里——插件会话 id 是 'p:<entryId>'，只存在于前端；把这种 id
@@ -447,40 +449,39 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
         });
     }
 
-    // 连接条目行：箭头 + 图标 + 名称 + 徽标（可编辑/只读快照/连接中/失败）+ [...] 菜单
+    // 连接条目行：箭头 + 类型色标 + 名称/副信息两行 + 状态点 + [...] 菜单
+    // 会话状态（连接中/失败/只读快照）落在副信息与状态点上；展开区仍保留错误文字与重试按钮。
     function renderEntryRow(entry: any, groupEl: any) {
         const st = treeState(entry.id);
         const snap = getSessionState(entry.id);
-        const row = rowBase('db-side-row db-tree-session', entryIcon(entry), entryTip(entry));
+        const row = rowBase('db-side-row db-tree-session db-tree-entry', null, entryTip(entry));
         row.prepend(arrow(st.expanded));
-        const name = document.createElement('span');
+        const typeIc = document.createElement('span');
+        typeIc.className = 'db-tree-type db-type-' + dbEntryTone(entry);
+        typeIc.innerHTML = iconSvg(dbEntryIcon(entry), 14);
+        row.appendChild(typeIc);
+        const main = document.createElement('div');
+        main.className = 'db-tree-main';
+        const name = document.createElement('div');
         name.className = 'db-tree-name';
         name.textContent = entry.name || '数据库';
-        row.appendChild(name);
-        if (snap && snap.status === 'connecting') {
-            const b = document.createElement('span');
-            b.className = 'db-tree-badge muted';
-            b.textContent = '连接中…';
-            row.appendChild(b);
-        } else if (snap && snap.status === 'error') {
-            const b = document.createElement('span');
-            b.className = 'db-tree-badge warn';
-            b.dataset.tip = snap.error;
-            b.textContent = '连接失败';
-            row.appendChild(b);
-        } else if (snap && snap.info) {
-            if (snap.info.immutable) {
-                const b = document.createElement('span');
-                b.className = 'db-tree-badge warn';
-                b.dataset.tip = '以 immutable 模式打开：数据可能不反映其他进程的写入';
-                b.textContent = '只读快照';
-                row.appendChild(b);
-            }
-            const b = document.createElement('span');
-            b.className = 'db-tree-badge' + (snap.info.editable ? '' : ' muted');
-            b.textContent = snap.info.editable ? '可编辑' : '只读';
-            row.appendChild(b);
-        }
+        main.appendChild(name);
+        const conn = entry.connectionId && deps.connectionInfo ? deps.connectionInfo(entry.connectionId) : null;
+        const bits = [dbEntrySubtitle(entry, conn)];
+        if (snap && snap.status === 'error') bits.push('连接失败');
+        if (snap && snap.info && (snap.info as any).immutable) bits.push('只读快照');
+        const sub = document.createElement('div');
+        sub.className = 'db-tree-subline';
+        sub.textContent = bits.filter(Boolean).join(' · ');
+        if (snap && snap.status === 'error' && snap.error) sub.dataset.tip = snap.error;
+        else if (snap && snap.info && (snap.info as any).immutable) sub.dataset.tip = '以 immutable 模式打开：数据可能不反映其他进程的写入';
+        main.appendChild(sub);
+        row.appendChild(main);
+        const dot = document.createElement('span');
+        dot.className = 'db-tree-dot';
+        dot.dataset.tone = dbSessionTone(snap);
+        dot.dataset.tip = dbSessionHint(snap);
+        row.appendChild(dot);
         const menuBtn = document.createElement('button');
         menuBtn.type = 'button';
         menuBtn.className = 'db-tree-act';
@@ -844,13 +845,6 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
 
     // ---------- 渲染 ----------
 
-    function entryIcon(entry: any) {
-        if (entry.kind === 'sqlite') return 'database';
-        if (entry.kind === 'mysql' || entry.kind === 'mariadb') return 'globe';
-        if (entry.kind === 'redis') return 'key';
-        return 'puzzle';
-    }
-
     function entryTip(entry: any) {
         if (entry.kind === 'sqlite') return 'SQLite 库文件';
         if (entry.kind === 'mysql' || entry.kind === 'mariadb') return 'MySQL / MariaDB 连接';
@@ -860,30 +854,6 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
 
     function isMySQL(snap: any) {
         return !!(snap && snap.info && snap.info.kind === 'mysql');
-    }
-
-    function labelForKind(kind: any) {
-        return kind.startsWith('plugin:') ? pluginDbLabel(kind) : kindLabel(kind);
-    }
-
-    // 类型分组头（沿用 db-ui 原语义：内置类型固定序在前，插件按显示名排）
-    function groupHeader(kind: any, rows: any) {
-        const head = document.createElement('div');
-        head.className = 'db-side-group-head';
-        const isCollapsed = collapsed.has(kind);
-        const ar = document.createElement('span');
-        ar.className = 'db-tree-arrow' + (isCollapsed ? '' : ' open');
-        ar.innerHTML = arrowGlyph();
-        const label = document.createElement('span');
-        label.className = 'db-side-group-label';
-        label.textContent = labelForKind(kind) + '（' + rows.length + '）';
-        head.append(ar, label);
-        head.addEventListener('click', () => {
-            if (collapsed.has(kind)) collapsed.delete(kind);
-            else collapsed.add(kind);
-            render();
-        });
-        return head;
     }
 
     function render() {
@@ -908,34 +878,17 @@ export function createDbSessionTree(deps: DbSessionTreeDeps) {
         }
         el.textContent = '';
         if (!list.length) {
-            hintText(el, '本工作区还没有添加数据库。用上方按钮添加 SQLite 库文件、MySQL/MariaDB 连接或插件驱动，展开条目即可浏览。');
+            const filter = deps.getFilter ? String(deps.getFilter() || '') : '';
+            hintText(el, filter ? '没有匹配的连接' : '本工作区还没有添加数据库。用右上角 + 或把 .db / .sqlite 文件拖到这里，展开条目即可浏览。');
             return;
         }
-        const kinds: any[] = [];
-        for (const e of list) {
-            if (!kinds.includes(e.kind)) kinds.push(e.kind);
-        }
-        const builtinOrder = {sqlite: 0, mysql: 1, mariadb: 2, redis: 3};
-        kinds.sort((a: any, b: any) => {
-            const order = builtinOrder as Record<string, number>;
-            const oa = order[a] != null ? order[a] : 99;
-            const ob = order[b] != null ? order[b] : 99;
-            if (oa !== ob) return oa - ob;
-            return labelForKind(a) < labelForKind(b) ? -1 : 1;
-        });
-        for (const kind of kinds) {
-            const rows = list.filter((e: any) => e.kind === kind);
-            if (!rows.length) continue;
-            el.appendChild(groupHeader(kind, rows));
-            if (collapsed.has(kind)) continue;
-            for (const entry of rows) {
-                const group = document.createElement('div');
-                group.className = 'db-session-item';
-                const entryRow = renderEntryRow(entry, group);
-                rowEls.set(entry.id, entryRow);
-                renderEntryChildren(entry, group);
-                el.appendChild(group);
-            }
+        for (const entry of list) {
+            const group = document.createElement('div');
+            group.className = 'db-session-item';
+            const entryRow = renderEntryRow(entry, group);
+            rowEls.set(entry.id, entryRow);
+            renderEntryChildren(entry, group);
+            el.appendChild(group);
         }
     }
 
