@@ -9,6 +9,7 @@
 //   再放进 Shadow DOM：样式不外泄、主界面不受影响，脚本也不会执行。
 // - 卡片内的链接由外层拦截后交给系统浏览器，其它导航一律阻止。
 import {mountDynamicWidget, type DynamicHandle} from './widget-dynamic.ts';
+import {GALLERY_STYLE, mountGallery, parseGalleryFence} from './widget-gallery.ts';
 import type {FenceMeta} from './widget-fence.ts';
 import DOMPurify from 'dompurify';
 import {SHADOW_STYLE, VISUAL_BUDGET, WIDGET_LANGS, resolveChartColors, resolveThemeColors, svgSanitizeConfig} from './visual-spec.ts';
@@ -23,8 +24,8 @@ const MAX_WIDGET_CSS_CHARS = VISUAL_BUDGET.maxCssChars;
 // chart 是 echarts 的兼容别名；显式 kind= 修饰优先于按语言推导的默认形态。
 export const WIDGET_KINDS = new Set(['diagram', 'chart', 'mockup', 'card']);
 const KIND_LABELS: Record<string, any> = {diagram: '图示', chart: '图表', mockup: '示意', card: '卡片'};
-const LANG_LABELS: Record<string, any> = {svg: 'SVG', html: 'HTML', mermaid: 'Mermaid', echarts: 'ECharts', graph: 'Graph', wordcloud: 'WordCloud', model: '3D', allocation: '显存分配'};
-const LANG_DEFAULT_KIND: Record<string, any> = {svg: 'diagram', mermaid: 'diagram', echarts: 'chart', graph: 'diagram', wordcloud: 'chart', model: 'diagram', html: 'card', allocation: 'card'};
+const LANG_LABELS: Record<string, any> = {svg: 'SVG', html: 'HTML', mermaid: 'Mermaid', echarts: 'ECharts', graph: 'Graph', wordcloud: 'WordCloud', model: '3D', allocation: '显存分配', gallery: '图集'};
+const LANG_DEFAULT_KIND: Record<string, any> = {svg: 'diagram', mermaid: 'diagram', echarts: 'chart', graph: 'diagram', wordcloud: 'chart', model: 'diagram', html: 'card', allocation: 'card', gallery: 'card'};
 
 // 语言归一化：chart 是 echarts 的兼容别名；不在集合里返回空串。
 function normalizeWidgetLang(lang: any) {
@@ -148,10 +149,15 @@ export function buildWidgetPlaceholder(code: any, lang?: any, kind?: any, meta?:
     const safeLang = normalizeWidgetLang(lang) || 'html';
     const safeKind = WIDGET_KINDS.has(kind) ? kind : (LANG_DEFAULT_KIND[safeLang] || 'card');
     const mode = meta?.mode || (safeLang === 'allocation' ? 'allocation' : 'static');
-    const signature = mode === 'static' ? safeLang : safeLang + ':' + mode + ':' + safeKind + ':' + Number(!!meta?.closed);
+    const fence = String(meta?.fence || '');
+    // gallery 的布局参数在围栏信息行里：把信息行并进缓存签名，参数改动时不会被当成同一张卡复用。
+    const signature = mode === 'static'
+        ? safeLang + (safeLang === 'gallery' && fence ? ':' + fence : '')
+        : safeLang + ':' + mode + ':' + safeKind + ':' + Number(!!meta?.closed);
     return '<div class="ai-widget" data-widget-lang="' + safeLang + '" data-widget-kind="' + safeKind +
         '" data-widget-mode="' + mode + '" data-widget-spec="' + (meta?.specVersion || 0) +
         '" data-widget-closed="' + (meta?.closed === false ? '0' : '1') +
+        (fence ? '" data-widget-fence="' + escapeWidgetText(fence) : '') +
         '" data-widget-key="' + widgetCacheKey(signature, text) + '">' +
         '<div class="ai-widget-src" hidden><pre><code class="language-' + safeLang + '">' +
         escapeWidgetText(text) + '</code></pre></div></div>\n';
@@ -398,7 +404,7 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
             className: 'ai-widget-save-btn',
             onClick: () => {
                 const isAsync = !!ASYNC_RENDERERS[lang];
-                const ext = (isAsync || lang === 'svg') ? 'svg' : 'html';
+                const ext = (isAsync || lang === 'svg') ? 'svg' : lang === 'gallery' ? 'md' : 'html';
                 const raw = isAsync ? cards.get(node)?.svg : code;
                 if (!raw) { opts.fullscreenPending?.(); return; }
                 const content = ext === 'svg' ? svgStandalone(raw) : raw;
@@ -418,6 +424,10 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
     body.className = 'ai-widget-body';
     node.insertBefore(body, srcPanel || null);
     node.insertBefore(actions, node.firstChild);
+    if (lang === 'gallery') {
+        mountGalleryCard(node, body, code, opts);
+        return;
+    }
     if (ASYNC_RENDERERS[lang]) {
         mountAsyncCard(node, body, lang, code, opts);
         return;
@@ -426,6 +436,30 @@ function mountCard(node: any, lang: any, kind: any, code: any, opts: any) {
     node.dataset.widgetReady = '1';
     // html 卡片里抄到 data-ai-src 的本地图片：由外层实现（复用 AI 消息的图片解析）换成 data URL。
     if (typeof opts.resolveImages === 'function' && body.shadowRoot) opts.resolveImages(body.shadowRoot);
+}
+
+// 多图围栏：DOM 全由 widget-gallery 创建（不走 DOMPurify），图片解析沿用 opts.resolveImages。
+// 布局参数取自占位节点上的 data-widget-fence；解析失败与动态卡同款兜底：露出源码并给出原因。
+function mountGalleryCard(node: any, body: any, code: any, opts: any) {
+    const fence = node.getAttribute('data-widget-fence') || 'gallery';
+    try {
+        const spec = parseGalleryFence(fence, code);
+        const shadow = ensureShadow(body);
+        shadow.innerHTML = '<style>' + SHADOW_STYLE + GALLERY_STYLE + '</style>';
+        mountGallery(shadow, spec, {resolveImages: opts.resolveImages});
+        node.dataset.widgetReady = '1';
+        node.dataset.widgetStatus = 'ready';
+        node.classList.remove('ai-widget-error', 'ai-widget-pending');
+    } catch (err) {
+        node.dataset.widgetStatus = 'fallback';
+        node.classList.add('ai-widget-error');
+        const panel = node.querySelector('.ai-widget-src');
+        if (panel) panel.hidden = false;
+        const message = '无法显示，已保留源码：' + (err as Error).message;
+        // 解析失败时尚未挂 Shadow DOM；若已挂上则把原因写进 shadow，否则写进浅层 body（有 shadow 时浅层文字不显示）。
+        if (body.shadowRoot) body.shadowRoot.textContent = message;
+        else body.textContent = message;
+    }
 }
 
 // ---- 异步渲染引擎（mermaid / echarts / graph / wordcloud / model） ----
@@ -707,7 +741,7 @@ function widgetKeyOf(node: any) {
 // 节点身份保留（CSS loading 动画连续），源码以当前帧为准——echarts 的流式挂载靠
 // streamMountable 读这份源码判断 JSON 是否已写完，冻结在首帧的旧源码会让它永远挂不上。
 function syncWidgetSource(kept: any, slot: any) {
-    for (const attr of ['lang','kind','mode','spec','closed','key']) {
+    for (const attr of ['lang','kind','mode','spec','closed','fence','key']) {
         const value = slot.getAttribute?.('data-widget-' + attr);
         if (value != null) kept.setAttribute?.('data-widget-' + attr, value);
     }

@@ -40,7 +40,7 @@ const footprint = (name, args, resolve = resolver) => classifyToolCall({
 
 test('isParallelToolCall：只读名单可并发，写/命令/未知工具不在此列', () => {
     for (const name of PARALLEL_READ_TOOLS) assert.equal(isParallelToolCall(name), true, name);
-    for (const name of ['code_outline', 'web_search', 'web_fetch']) {
+    for (const name of ['code_outline', 'read_image', 'web_search', 'web_fetch']) {
         assert.ok(PARALLEL_READ_TOOLS.includes(name), '新并行只读工具应入名单：' + name);
     }
     for (const name of ['write_file', 'edit_file', 'delete_path', 'run_command', 'background_command',
@@ -130,6 +130,21 @@ test('classifyToolCall：只读工具 / code_outline maintain / 网络工具 / �
         assert.deepEqual(fp.paths, [], name + ' 无文件资源');
     }
 
+    // read_image：本地图按路径判冲突（轻量本地读）、网图直链无文件资源（网络等级）、缺 path/解析不出退回串行
+    assert.equal(footprint('read_image', {path: 'img/a.png'}).kind, 'read');
+    assert.deepEqual(footprint('read_image', {path: 'img/a.png'}).paths, ['d:/ws/img/a.png']);
+    assert.equal(footprint('read_image', {path: 'img/a.png'}).tier, 'lite-read');
+    for (const url of ['https://a.test/x.png', 'http://a.test/x.png']) {
+        const fp = footprint('read_image', {path: url});
+        assert.equal(fp.kind, 'read', url);
+        assert.equal(fp.tier, 'web', url + ' 是网络读取');
+        assert.deepEqual(fp.paths, [], url + ' 无文件资源');
+    }
+    assert.equal(footprint('read_image', {}).kind, 'barrier', 'read_image 缺 path 串行');
+    assert.equal(footprint('read_image', {path: '   '}).kind, 'barrier', 'read_image 空白 path 串行');
+    assert.equal(classifyToolCall({name: 'read_image', arguments: JSON.stringify({path: 'img/a.png'})}, () => null).kind,
+        'barrier', 'read_image 路径解析失败退回串行');
+
     assert.equal(footprint('write_file', {path: 'a.ts', content: 'x'}).kind, 'write');
     assert.deepEqual(footprint('edit_file', {path: 'b.ts', oldString: 'x', newString: 'y'}).paths, ['d:/ws/b.ts']);
     assert.deepEqual(footprint('delete_path', {path: 'c.ts'}).paths, ['d:/ws/c.ts']);
@@ -161,6 +176,8 @@ test('classifyToolCall：并发等级按资源消耗分层', () => {
     assert.equal(footprint('code_outline', {path: 'a'}).tier, 'lite-read');
     assert.equal(footprint('search_text', {query: 'x'}).tier, 'scan');
     assert.equal(footprint('glob', {pattern: '*'}).tier, 'scan');
+    assert.equal(footprint('read_image', {path: 'a.png'}).tier, 'lite-read');
+    assert.equal(footprint('read_image', {path: 'https://a.test/a.png'}).tier, 'web');
     assert.equal(footprint('web_search', {query: 'q'}).tier, 'web');
     assert.equal(footprint('web_fetch', {url: 'https://a.test'}).tier, 'web');
     assert.equal(footprint('write_file', {path: 'a', content: 'x'}).tier, 'write');
@@ -265,6 +282,34 @@ test('planToolBatches：读写按路径判冲突，无路径网络只读可与�
         callWith('write_file', {path: 'b.ts', content: '1'}),
     ];
     assert.equal(planToolBatches(bg, resolver).length, 1, '后台派单 free 与读/写均可同批');
+});
+
+test('planToolBatches：read_image 纳入并行批次（多张本地图同批、网图可混批、同路径写拆批）', () => {
+    const batch = [
+        callWith('read_image', {path: 'img/a.png'}),
+        callWith('read_image', {path: 'img/b.png'}),
+        call('read_file', 'img/c.md'),
+        callWith('read_image', {path: 'https://a.test/x.png'}),
+    ];
+    const groups = planToolBatches(batch, resolver);
+    assert.equal(groups.length, 1, '多张本地图 + 读文件 + 网图同批并发（不再逐张独占批次）');
+    assert.equal(groups[0].length, 4);
+    assert.deepEqual(groups[0].map((c: any) => c.id), batch.map((c) => c.id), '顺序保持');
+
+    const samePathWrite = [
+        callWith('read_image', {path: 'img/a.png'}),
+        callWith('write_file', {path: 'img/a.png', content: 'x'}),
+    ];
+    assert.equal(planToolBatches(samePathWrite, resolver).length, 2, '同路径的读图与写调用按资源冲突串行');
+
+    const webLimit = PARALLEL_TIER_LIMITS.web;
+    const urls = Array.from({length: webLimit + 1}, (_, i) =>
+        callWith('read_image', {path: 'https://a.test/' + i + '.png'}));
+    assert.deepEqual(planToolBatches(urls, resolver).map((g) => g.length), [webLimit, 1], '网图按网络等级上限切批');
+
+    const missing = [call('read_image', undefined), callWith('read_image', {path: 'img/a.png'})];
+    assert.deepEqual(planToolBatches(missing, resolver).map((g) => g.length), [1, 1],
+        '缺 path 的 read_image 退回串行并断开相邻调用');
 });
 
 test('planToolBatches：barrier 独占批次并切开相邻调用，解析失败的调用退回串行', () => {

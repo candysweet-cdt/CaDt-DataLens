@@ -1,7 +1,7 @@
 // widget-fence.ts：动态模式仅来自明确标记，不从源码内容猜测。
 // markdown-it 也会产出未闭合的 fence token；以原文末行和实际消费的内容行数互证。
 export type WidgetMode = 'static' | 'allocation' | 'model' | 'echarts';
-export type FenceMeta = {mode: WidgetMode; closed: boolean; specVersion: 0 | 1};
+export type FenceMeta = {mode: WidgetMode; closed: boolean; specVersion: 0 | 1; fence?: string};
 
 export function widgetMode(info: string, lang: string): WidgetMode | null {
     const tags = info.trim().toLowerCase().split(/\s+/).slice(1);

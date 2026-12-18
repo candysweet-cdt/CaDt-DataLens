@@ -495,7 +495,7 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
         const mode = widgetInfo && widgetMode(infoText, widgetInfo.lang);
         if (widgetInfo && mode) {
             const closed = mode === 'static' || fenceClosed(token, env?.src);
-            return buildWidgetPlaceholder(code, widgetInfo.lang, widgetInfo.kind, {mode, closed, specVersion: mode === 'static' ? 0 : 1});
+            return buildWidgetPlaceholder(code, widgetInfo.lang, widgetInfo.kind, {mode, closed, specVersion: mode === 'static' ? 0 : 1, fence: infoText});
         }
         if (infoText.toLowerCase() === 'mermaid' && mermaidPlaceholder) {
             return mermaidPlaceholder(code);

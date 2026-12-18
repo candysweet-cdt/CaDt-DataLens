@@ -7,6 +7,7 @@ import {readFileSync} from 'node:fs';
 import {createMarkdownRenderer} from '../../src/core/render/markdown.ts';
 import {parseAllocation, allocationValues, allocationSvg} from '../../src/core/render/widget-allocation.ts';
 import {widgetMode} from '../../src/core/render/widget-fence.ts';
+import {galleryGridLayout, galleryRatioValue, justifiedRows, parseGalleryFence} from '../../src/core/render/widget-gallery.ts';
 import {acquireModelLease, modelDistance, modelPixelRatio, waitModelCover} from '../../src/core/render/model-scene.ts';
 import {parseInlineModel, modelAngles} from '../../src/core/render/widget-model.ts';
 import {parseLiveChart, initialChartState, chartOption} from '../../src/core/render/widget-chart.ts';
@@ -77,6 +78,120 @@ test('动态 ECharts：拒绝超额输入、重复标签、无效值、额外字
         {series:Array.from({length:9}, (_,i) => ({...s,name:String(i)}))},
         {xAxis:{type:'category',data:Array(2001).fill('A')},series:[{...s,data:Array(2001).fill(1)}]},
     ]) assert.throws(() => parseLiveChart(JSON.stringify({...liveOption,...fields})));
+});
+
+test('多图围栏：语言识别与围栏信息解析（模式默认 grid，参数缺省与覆盖）', () => {
+    assert.equal(widgetLangOf('gallery'), 'gallery');
+    assert.equal(widgetLangOf('gallery carousel'), 'gallery');
+    assert.equal(widgetLangOf('gallery grid cols=3 rows=2'), 'gallery');
+    assert.deepEqual(widgetKindOf('gallery grid cols=3 rows=2'), {lang: 'gallery', kind: 'card'});
+    const items = '![潮汐与灯塔](shots/tide.png)\n![落日列岛](shots/sunset.png)';
+    // 省略模式默认 grid；≤2 张缺省列数 = 张数
+    const plain = parseGalleryFence('gallery', items);
+    assert.equal(plain.mode, 'grid');
+    assert.equal(plain.cols, 2);
+    assert.equal(plain.rows, 'auto');
+    assert.equal(plain.ratio, '4 / 3');
+    assert.deepEqual(plain.items.map(it => [it.caption, it.src]), [['潮汐与灯塔', 'shots/tide.png'], ['落日列岛', 'shots/sunset.png']]);
+    // 显式参数 + ratio 规范化 + 未知词忽略
+    const grid = parseGalleryFence('gallery grid cols=3 rows=2 ratio=16:9 title="demo"', items);
+    assert.equal(grid.mode, 'grid');
+    assert.equal(grid.cols, 3);
+    assert.equal(grid.rows, 2);
+    assert.equal(grid.ratio, '16 / 9');
+    assert.equal(parseGalleryFence('gallery carousel', items).ratio, '16 / 9');
+    // cols / rows 越界钳到范围内
+    assert.equal(parseGalleryFence('gallery grid cols=99 rows=99', items).cols, 6);
+    assert.equal(parseGalleryFence('gallery grid cols=99 rows=99', items).rows, 12);
+    assert.equal(parseGalleryFence('gallery grid rows=auto', items).rows, 'auto');
+    // 列数缺省：3–4 张两列、更多三列
+    const five = Array.from({length: 5}, (_, i) => '![p' + i + '](p' + i + '.png)').join('\n');
+    assert.equal(parseGalleryFence('gallery grid', five).cols, 3);
+    const four = Array.from({length: 4}, (_, i) => '![p' + i + '](p' + i + '.png)').join('\n');
+    assert.equal(parseGalleryFence('gallery grid', four).cols, 2);
+    // Markdown 图片行的空白路径 / 标题 / 裸路径
+    const paths = parseGalleryFence('gallery strip', '![图](<C:/my shots/a.png> "标题")\n![图2](b.png "副标题")\nplain.png');
+    assert.deepEqual(paths.items.map(it => [it.src, it.caption]), [
+        ['C:/my shots/a.png', '图'], ['b.png', '图2'], ['plain.png', ''],
+    ]);
+});
+
+test('多图围栏：模式专用校验与 JSON 体', () => {
+    const two = '![前](a.png)\n![后](b.png)';
+    const cmp = parseGalleryFence('gallery compare ratio=4:3', two);
+    assert.equal(cmp.mode, 'compare');
+    assert.equal(cmp.ratio, '4 / 3');
+    assert.throws(() => parseGalleryFence('gallery compare', two + '\n![多](c.png)'), /恰好两张/);
+    assert.throws(() => parseGalleryFence('gallery grid', '   '), /围栏为空/);
+    assert.throws(() => parseGalleryFence('gallery grid', '![坏](javascript:alert(1))'), /不接受/);
+    assert.throws(() => parseGalleryFence('gallery grid', '![坏](data:text/html,x)'), /data URL/);
+    // JSON 体：围栏信息行参数优先于 JSON 字段
+    const json = JSON.stringify({mode: 'hero', cols: 4, ratio: '1:1', items: [{src: 'a.png', caption: '甲'}, 'b.png']});
+    const spec = parseGalleryFence('gallery strip cols=2', json);
+    assert.equal(spec.mode, 'strip');
+    assert.equal(spec.cols, 2);
+    assert.equal(spec.ratio, '1 / 1');
+    assert.deepEqual(spec.items.map(it => [it.src, it.caption]), [['a.png', '甲'], ['b.png', '']]);
+    assert.throws(() => parseGalleryFence('gallery grid', '{"mode":"grid"}'), /items/);
+    assert.throws(() => parseGalleryFence('gallery grid', '{"items":['), /合法 JSON/);
+    // 上限 60 张
+    const many = Array.from({length: 61}, (_, i) => '![p' + i + '](p' + i + '.png)').join('\n');
+    assert.throws(() => parseGalleryFence('gallery strip', many), /上限/);
+    assert.equal(parseGalleryFence('gallery strip', many.split('\n').slice(0, 60).join('\n')).items.length, 60);
+});
+
+test('多图围栏：网格行列布局（自动行 / 固定行溢出与空位）与等高拼贴分行', () => {
+    assert.deepEqual(galleryGridLayout({cols: 4, rows: 2, count: 12}), {cols: 4, rowCount: 2, total: 8, visible: 8, overflow: 4});
+    assert.deepEqual(galleryGridLayout({cols: 3, rows: 'auto', count: 12}), {cols: 3, rowCount: 4, total: 12, visible: 12, overflow: 0});
+    assert.deepEqual(galleryGridLayout({cols: 5, rows: 3, count: 12}), {cols: 5, rowCount: 3, total: 15, visible: 12, overflow: 0});
+    assert.deepEqual(galleryGridLayout({cols: 2, rows: 1, count: 1}), {cols: 2, rowCount: 1, total: 2, visible: 1, overflow: 0});
+    // 等高拼贴：宽度 480 / 目标高 168 / 间距 8
+    const rows = justifiedRows([16 / 9, 16 / 9, 3 / 4], 480, 168, 8);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].last, false);
+    assert.equal(rows[0].indices.join(','), '0,1');
+    assert.ok(Math.abs(rows[0].height * (16 / 9 + 16 / 9) + 8 - 480) < 1e-6, '满行宽度精确铺满');
+    assert.equal(rows[1].last, true);
+    assert.equal(rows[1].height, 168);
+    assert.deepEqual(rows[1].indices, [2]);
+    assert.deepEqual(justifiedRows([1], 0), []);
+    assert.equal(galleryRatioValue('16 / 9') > 1.7, true);
+    assert.equal(galleryRatioValue('坏值'), 16 / 9);
+});
+
+test('多图围栏：Markdown 占位带围栏信息与静态模式，源码/接线走 gallery 分支', () => {
+    const {markdownRenderer} = createMarkdownRenderer();
+    const source = '```gallery grid cols=3 rows=2\n![a](a.png)\n![b](b.png)\n```\n';
+    const html = markdownRenderer.render(source, {src: source, aiWidgets: true});
+    assert.match(html, /data-widget-lang="gallery"/);
+    assert.match(html, /data-widget-kind="card"/);
+    assert.match(html, /data-widget-mode="static"/);
+    assert.match(html, /data-widget-fence="gallery grid cols=3 rows=2"/);
+    assert.match(html, /data-widget-closed="1"/);
+    // 围栏信息行变化 → 缓存键变化（否则参数改了会被旧卡片复用）
+    const other = markdownRenderer.render(source.replace('cols=3', 'cols=2'), {src: source, aiWidgets: true});
+    const key = (text: string) => text.match(/data-widget-key="([^"]+)"/)?.[1];
+    assert.notEqual(key(html), key(other));
+    // gallery 走静态模式（流式期间等整轮结束再挂，靠 streamMountable 拒绝）；no-widget 保持源码
+    assert.equal(widgetMode('gallery grid cols=3 rows=2', 'gallery'), 'static');
+    assert.equal(widgetMode('gallery no-widget', 'gallery'), null);
+    const raw = markdownRenderer.render(source, {src: source});
+    assert.doesNotMatch(raw, /ai-widget/);
+    // 接线守卫：widget.ts 有 gallery 分支并交给 widget-gallery；本地图片经 resolveImages 解析
+    const src = readFileSync(new URL('../../src/core/render/widget.ts', import.meta.url), 'utf8');
+    assert.match(src, /import \{GALLERY_STYLE, mountGallery, parseGalleryFence\} from '\.\/widget-gallery\.ts'/);
+    assert.match(src, /if \(lang === 'gallery'\) \{\s*\n\s*mountGalleryCard\(node, body, code, opts\);/);
+    assert.match(src, /function mountGalleryCard[\s\S]*?parseGalleryFence\(fence, code\)[\s\S]*?mountGallery\(shadow, spec, \{resolveImages: opts\.resolveImages\}\)/);
+    assert.match(src, /lang === 'gallery' \? 'md' : 'html'/);
+    assert.match(src, /data-widget-fence/);
+    // 缩略图 / 溢出格里的 img 不让事件落到图片本身（否则会触发 resolveImages 挂上的灯箱放大）
+    const gallerySrc = readFileSync(new URL('../../src/core/render/widget-gallery.ts', import.meta.url), 'utf8');
+    assert.match(gallerySrc, /\.gal-thumb img\{[^}]*pointer-events:none/);
+    assert.match(gallerySrc, /\.gal-cell\.gal-more img\{[^}]*pointer-events:none/);
+    // 等高拼贴：宽度 0 时也要先按兜底宽度排版并立刻 resolve，不能等 ResizeObserver 才把 img 放进 DOM
+    assert.match(gallerySrc, /const measured = wrap\.clientWidth;\s*\n\s*const width = measured > 0 \? measured : 680;/);
+    assert.match(gallerySrc, /relayout\(\);\s*\n\s*resolve\(\);/);
+    assert.match(gallerySrc, /mountJustified\(root, spec, resolve\)/);
 });
 
 test('动态模式：独立标志、别名、冲突和 no-widget', () => {

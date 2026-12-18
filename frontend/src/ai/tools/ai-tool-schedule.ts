@@ -91,8 +91,11 @@ export type ToolCallFootprint = {
 
 // 可并发的内置只读工具。memory_read / skill_list 之类虽然也只读，但不影响墙钟时间，
 // 先不放开（免得扩大面）；code_outline 的 maintain 分支在 classifyToolCall 里单独拦（barrier）。
+// read_image 与别家 harness 同口径声明可并发（codex view_image.supports_parallel_tool_calls、
+// claude-code FileReadTool.isConcurrencySafe、dsh read_image.isConcurrencySafe）：一轮读多张图
+// 不再逐张独占批次；图片消息仍在轮边界统一挂上，按入队（完成）顺序排列，每条自带路径标注。
 export const PARALLEL_READ_TOOLS = [
-    'read_file', 'list_dir', 'search_text', 'glob', 'code_outline',
+    'read_file', 'list_dir', 'search_text', 'glob', 'code_outline', 'read_image',
     'web_search', 'web_fetch',
 ];
 
@@ -200,6 +203,16 @@ export function classifyToolCall(call?: ToolCallLike | null, resolvePath?: ToolP
     if (name === 'web_search' || name === 'web_fetch') {
         // 纯网络只读：无文件资源、彼此不冲突；联网开关/域名 ask 触发的审批走 pendingRegistry 排队。
         return {kind: 'read', tier: 'web', paths: []};
+    }
+    if (name === 'read_image') {
+        // 网图直链（http/https，与 read-bundle 的判定同源）与 web_fetch 同口径：无文件资源、归网络等级；
+        // 本地图片按路径判冲突（与同路径写调用串行）、归轻量本地读。缺 path / 解析不出退回串行。
+        const rawPath = String(args.path == null ? '' : args.path).trim();
+        if (!rawPath) return barrier;
+        if (/^https?:\/\//i.test(rawPath)) return {kind: 'read', tier: 'web', paths: []};
+        const key = resolvePathKey(rawPath, resolvePath);
+        if (!key) return barrier;
+        return {kind: 'read', tier: 'lite-read', paths: [key]};
     }
     if (PARALLEL_PATH_READ_TOOLS.indexOf(name) >= 0) {
         // code_outline 的 maintain 是写分支（同 edit_file 链路），保持串行。

@@ -22,11 +22,12 @@ export const VISUAL_BUDGET = {
     allocationTicks: 10_000, liveSeries: 8, livePoints: 2000, liveLabel: 128,
     liveCharts: 2, parkedStates: 128, canvasPixels: 2_000_000, maxDpr: 2,
     modelCovers: 12, modelCoverBytes: 32 * 1024 * 1024,
+    galleryMaxItems: 60,
 };
 
 // 可视化围栏语言清单（单一来源）：widget.js 的卡片渲染与 AI 工具名的「围栏误用」识别共用。
 // 这些是正文围栏的语言标记，不是可调用工具；模型偶尔会把它们误发成 function_call。
-export const WIDGET_LANGS = new Set(['svg', 'html', 'htm', 'mermaid', 'echarts', 'chart', 'graph', 'wordcloud', 'model', 'allocation']);
+export const WIDGET_LANGS = new Set(['svg', 'html', 'htm', 'mermaid', 'echarts', 'chart', 'graph', 'wordcloud', 'model', 'allocation', 'gallery']);
 
 // 主机自身的数值图和光栅封面共用独立文档壳；content 只能由宿主绘制器提供，不能接收围栏字符串。
 export function visualFigure(width: number, height: number, content: string) {
@@ -231,6 +232,7 @@ export const VISUAL_ROUTING = [
     ['界面 / 布局示意 / 要点对比', '```html 卡片'],
     ['节点 + 边的关系图（不想手排坐标）', '```graph（应用侧 ELK 自动布局）'],
     ['词频 / 关键词权重', '```wordcloud'],
+    ['多张图片并列引用（截图 / 对比 / 多视角）', '```gallery（carousel / hero / strip / grid / justified / compare / cover）'],
     ['≥4 面板、需留存 / 分享 / 打印', 'answer-me-with-html → .cadt/answers/<slug>.html'],
     ['判断不清时', '先给卡片，用户说「还不够 / 想留一份」再升级成页面'],
 ];
@@ -262,7 +264,7 @@ const INLINE_VISUAL_BASE = [
     '',
     '## 3. 围栏怎么写',
     '',
-    '- 语言标记只认 svg / html（htm 也行）/ mermaid / echarts / graph / wordcloud / model / allocation；写成其它语言就是普通代码块。',
+    '- 语言标记只认 svg / html（htm 也行）/ mermaid / echarts / graph / wordcloud / model / allocation / gallery；写成其它语言就是普通代码块。',
     '- 一个围栏 = 一张卡片；一条回答最多 3 张，只留最关键的（单条上限 8 张，单块上限 200 KB）。',
     '- 卡片在整轮回答结束后挂载，流式期间显示「正在生成可视化」；不要为此把一张图拆成多段输出。',
     '- 想让它保持代码形态：围栏信息里加 no-widget，如 ```html no-widget。',
@@ -537,12 +539,31 @@ const LIVE_TEMPLATE = [
     '```',
 ].join('\n');
 
-// 组装：inline-visual 一份文本承载全部图型规范（mermaid 速查 + echarts 模板 + graph + 词云 + 3D）。
+// 多图围栏（gallery）提示词节：多张图片并列引用不再逐行 Markdown 竖排占高度。
+const GALLERY_TEMPLATE = [
+    '## 16. 多图围栏（```gallery，一个围栏并列引用多张图片）',
+    '',
+    '回答里要引用多张图片时，不要逐行写 Markdown 图片（每张占一整行高度），改用 gallery 围栏：语言固定 gallery，第二个词是模式，可带 cols / rows / ratio 参数；围栏体每行一个 Markdown 图片项，alt 作标题。',
+    '',
+    '```gallery grid cols=3 rows=2',
+    '![潮汐与灯塔](shots/tide-lighthouse.png)',
+    '![落日列岛](shots/sunset-islands.png)',
+    '```',
+    '',
+    '- 模式：carousel（吸附轮播，一次一张，带计数与左右切换）/ hero（主图 + 缩略图网格，点缩略图切换）/ strip（所有图等高横向排成一行，超出横向滚动）/ grid（等格网格，默认）/ justified（等高拼贴，宽度随原图比例）/ compare（恰好两张，拖动分割线看前后）/ cover（封面 + 「共 N 张」徽标，点击展开网格）。',
+    '- 省略模式时按 grid 渲染；grid 的 cols 取 1–6（缺省：≤2 张三列数、3–4 张两列、更多三列），rows 取 auto 或 1–12（缺省 auto；固定行而图多于格子时收进末格显示 +N，点击展开）。',
+    '- ratio=16/9 这类格子比例对 carousel / grid / hero / compare / cover 生效（缺省 carousel / hero / compare / cover 为 16:9，grid 为 4:3）。',
+    '- 图片路径沿用本地图片解析（工作区相对路径或绝对路径，须在已批准读根内）；也可以写 JSON 体：{"mode":"grid","cols":3,"rows":2,"items":[{"src":"…","caption":"…"}]}。',
+    '- 最多 ' + VISUAL_BUDGET.galleryMaxItems + ' 张；没有图片项、compare 不是两张或格式错误会回退显示源码。',
+].join('\n');
+
+// 组装：inline-visual 一份文本承载全部图型规范（mermaid 速查 + echarts 模板 + graph + 词云 + 3D + 多图围栏）。
 export const VISUAL_RULES = {
-    inlineVisual: [INLINE_VISUAL_BASE, MERMAID_SHEET, ECHARTS_TEMPLATE, GRAPH_TEMPLATE, WORDCLOUD_TEMPLATE, MODEL_TEMPLATE, LIVE_TEMPLATE].join('\n\n'),
+    inlineVisual: [INLINE_VISUAL_BASE, MERMAID_SHEET, ECHARTS_TEMPLATE, GRAPH_TEMPLATE, WORDCLOUD_TEMPLATE, MODEL_TEMPLATE, LIVE_TEMPLATE, GALLERY_TEMPLATE].join('\n\n'),
     mermaidSheet: MERMAID_SHEET,
     echartsTemplate: ECHARTS_TEMPLATE,
     graphTemplate: GRAPH_TEMPLATE,
     wordcloudTemplate: WORDCLOUD_TEMPLATE,
     modelTemplate: MODEL_TEMPLATE,
+    galleryTemplate: GALLERY_TEMPLATE,
 };

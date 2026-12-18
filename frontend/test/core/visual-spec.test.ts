@@ -136,7 +136,9 @@ test('VISUAL_RULES.inlineVisual 含 mermaid 速查与 echarts 模板（阶段 3�
     assert.ok(text.includes('sankey-beta'));
     assert.ok(text.includes('## 11. echarts 声明式图表'));
     assert.ok(text.includes('禁止 rich 字段'));
-    assert.ok(text.includes('/ mermaid / echarts / graph / wordcloud / model / allocation；写成其它语言'));
+    assert.ok(text.includes('/ mermaid / echarts / graph / wordcloud / model / allocation / gallery；写成其它语言'));
+    assert.ok(text.includes('## 16. 多图围栏（```gallery，一个围栏并列引用多张图片）'));
+    assert.ok(text.includes('```gallery grid cols=3 rows=2'));
 });
 
 test('VISUAL_ROUTING 覆盖画图决策的主出口', () => {
