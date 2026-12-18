@@ -4,9 +4,10 @@
 // 无 DOM、无副作用，可单测。
 
 import {aiClampText} from '../core/ai-text.ts';
-import {aiClampInt, aiEstimateTokens} from '../core/ai-constants.ts';
+import {aiClampInt, aiEstimateTokens, aiEstimateToolsTokens} from '../core/ai-constants.ts';
 import {agentCapability, agentThinkingTier, resolveAgentByKeyword} from '../agent/ai-agent-model.ts';
-import {MEMBER_TOOL_GID_PREFIX} from './ai-group-tools.ts';
+import {MEMBER_TOOL_GID_PREFIX, memberToolsNote} from './ai-group-tools.ts';
+import {estimateApiMessagesTokens} from '../chat/ai-token-estimate.ts';
 import {PERSONA_GUARD_DATA} from '../core/ai-persona.ts';
 import {REPLY_STYLES} from '../core/ai-persona.ts';
 
@@ -82,7 +83,7 @@ export const BOARD_TOKEN_BUDGET = 4096;
 export const BRIEF_BOARD_TOKEN_BUDGET = 1200;
 // 群规则/成员名单/模式段等系统框架开销估算常量（§7.1 的 [system] 段减去人设与看板）
 export const GROUP_SYSTEM_OVERHEAD_TOKENS = 900;
-// 请求预算 = contextWindow - outputWindow - reserve（§7.1）
+// 模型未指定输出上限时的默认预留；已指定则只扣实际输出上限一次。
 export const GROUP_OUTPUT_RESERVE_TOKENS = 2048;
 
 // 内置主持人模板（§16.2「一键创建默认主持人」）：写进 agents[]，用户可编辑
@@ -279,8 +280,8 @@ export function preflightGroup({agents, profiles, memberIds, sharedTokens = 0, b
             + Math.max(0, Math.round(boardTokens) || 0)
             + Math.max(0, Math.round(sharedTokens) || 0);
         const window = cap.contextWindow || preferredWindow;
-        const budget = Math.max(1, window - (cap.outputWindow || outputWindow) - GROUP_OUTPUT_RESERVE_TOKENS);
-        const ratio = overhead / budget;
+        const budget = Math.max(0, window - groupOutputReserve(cap.outputWindow || outputWindow));
+        const ratio = budget > 0 ? overhead / budget : Infinity;
         const level = ratio > 0.85 ? 'red' : ratio > 0.7 ? 'yellow' : 'green';
         const percent = Math.min(999, Math.round(ratio * 100));
         return {
@@ -397,7 +398,23 @@ export function foldPrivateSteps(steps: any, budgetTokens: any) {
 // - 用户 / 其他成员的消息进 user 角色（[名字] 前缀）；自己的消息进 assistant 并用
 //   私有步骤水合（thinking；G5 扩展 tool calls）。
 // - 连续同角色合并；永远以 user（轮到你的尾巴）结束；不使用预填充。
-export function buildMemberMessages({member, group, sharedMessages, ownSteps, participantsText, boardText, focus, outputLanguage, memberWindow = 0}: any) {
+// 已组成的实际请求只计一次。maxTokens 未指定时沿用现有输出预留；不把两者相加。
+function groupOutputReserve(maxTokens?: number): number {
+    const requested = Math.floor(Number(maxTokens) || 0);
+    return Number.isFinite(requested) && requested > 0 ? requested : GROUP_OUTPUT_RESERVE_TOKENS;
+}
+
+export function groupRequestBudget(messages: readonly unknown[], tools: readonly unknown[], window: number, maxTokens?: number) {
+    const outputReserve = groupOutputReserve(maxTokens);
+    const estimateTokens = estimateApiMessagesTokens(messages) + (tools.length ? aiEstimateToolsTokens(tools) : 0);
+    const budget = Math.max(0, window - outputReserve);
+    return {estimateTokens, budget, window, overflow: estimateTokens > budget};
+}
+
+export function buildMemberMessages({member, group, sharedMessages, ownSteps, participantsText, boardText, focus, outputLanguage, memberWindow = 0, memberTools = [], maxTokens}: {
+    member: any; group: any; sharedMessages: any; ownSteps: any; participantsText: any; boardText: any;
+    focus: any; outputLanguage: any; memberWindow?: number; memberTools?: readonly unknown[]; maxTokens?: number;
+}) {
     const meta = group && typeof group === 'object' ? group : {};
     const summary = meta.sharedSummary || null;
     const memberName = member && member.name ? member.name : '';
@@ -480,15 +497,10 @@ export function buildMemberMessages({member, group, sharedMessages, ownSteps, pa
             merged.push({...msg});
         }
     }
-    // 预算估算：系统段 + 全部共享对话（永不压缩的基数）+ 私有（折叠后）
-    let estimate = aiEstimateTokens(systemPrompt) + aiEstimateTokens(tail);
-    for (const msg of merged) {
-        estimate += aiEstimateTokens(msg.content) + (msg.thinking ? aiEstimateTokens(msg.thinking) : 0);
-    }
-    // 窗口优先取成员自己的模型窗口（异构模型是常态，§3.10）；群建议窗口兜底
+    if (memberTools.length) merged.splice(1, 0, {role: 'system', content: memberToolsNote()});
+    // 估算与发送使用同一批已组好的 messages/tools；不裁群里的公开发言或附件。
     const window = memberWindow || (meta.context && meta.context.preferredWindow) || 262144;
-    const budget = Math.max(1, window - GROUP_OUTPUT_RESERVE_TOKENS);
-    return {messages: merged, estimateTokens: estimate, budget, window, overflow: estimate > budget};
+    return {messages: merged, ...groupRequestBudget(merged, memberTools, window, maxTokens)};
 }
 
 // ==================== 讨论看板与主持人协议（G3，§3.2 / §3.5 / §3.6） ====================
@@ -906,7 +918,7 @@ export function chairTimeouts(meta: any, chairAgent: any, profiles: any) {
 
 // 主持人请求组装（§7.2）：kind = opening | review | minutes；默认给全部群聊对话，
 // 主持人自己的思考过程经 chairSteps 水合；成员/主持人私有数据互不可见（§3.13）。
-export function buildChairMessages({chairAgent, meta, sharedMessages, chairSteps, kind, outputLanguage, memberWindow = 0}: any) {
+export function buildChairMessages({chairAgent, meta, sharedMessages, chairSteps, kind, outputLanguage, memberWindow = 0, maxTokens}: any) {
     const group = meta && typeof meta === 'object' ? meta : {};
     const systemParts: any[] = [];
     systemParts.push(
@@ -986,13 +998,8 @@ export function buildChairMessages({chairAgent, meta, sharedMessages, chairSteps
             merged.push({...msg});
         }
     }
-    let estimate = 0;
-    for (const msg of merged) {
-        estimate += aiEstimateTokens(msg.content) + (msg.thinking ? aiEstimateTokens(msg.thinking) : 0);
-    }
     const window = memberWindow || 262144;
-    const budget = Math.max(1, window - GROUP_OUTPUT_RESERVE_TOKENS);
-    return {messages: merged, estimateTokens: estimate, budget, window, overflow: estimate > budget};
+    return {messages: merged, ...groupRequestBudget(merged, [], window, maxTokens)};
 }
 
 // ==================== AI 代建群聊（app_control create_group） ====================

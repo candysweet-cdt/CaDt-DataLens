@@ -4,6 +4,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIGroupRuntime} from '../../../src/ai/group/ai-group-runtime.ts';
+import {groupRequestBudget} from '../../../src/ai/group/ai-group-model.ts';
+import {aiEstimateToolsTokens} from '../../../src/ai/core/ai-constants.ts';
+import {estimateApiMessagesTokens} from '../../../src/ai/chat/ai-token-estimate.ts';
 
 function makeBackend() {
     const groups = new Map();
@@ -67,13 +70,43 @@ function makeRuntime(backend, overrides: any = {}) {
             const entry = ref.endsWith('m1')
                 ? {id: 'm1', model: 'big', contextWindow: overrides.window || 100000, outputWindow: 4096}
                 : {id: 'm2', model: 'big2', contextWindow: overrides.window || 100000, outputWindow: 4096};
-            return {account: {}, entry, profileCfg: {provider: 'openai', model: entry.model, baseURL: '', apiKey: '', temperature: 0, maxTokens: 4096, proxy: '', extraHeaders: {}, thinking: false, thinkingBudget: 8000, reasoningEffort: '', rpmLimit: 0}, label: entry.model};
+            return {account: {}, entry, profileCfg: {provider: 'openai', model: entry.model, baseURL: '', apiKey: '', temperature: 0, maxTokens: overrides.maxTokens ?? 4096, proxy: '', extraHeaders: {}, thinking: false, thinkingBudget: 8000, reasoningEffort: '', rpmLimit: 0}, label: entry.model};
         },
+        execMemberTool: overrides.execMemberTool,
         flash: () => {},
-        getWorkspace: () => '',
+        getWorkspace: () => overrides.workspace || '',
     });
     return {runtime, agents};
 }
+
+async function runBudgetCase(window: number, withTools: boolean) {
+    const backend = makeBackend();
+    const {runtime} = makeRuntime(backend, {window, maxTokens: 32, workspace: '/synthetic',
+        execMemberTool: withTools ? async () => 'TOOL_RESULT' : undefined});
+    const groupId = await makeGroup(runtime);
+    const speaking = runtime.speak(groupId, 'a1');
+    // speak 懒加载群日志和私有步骤，等发送（或门禁结束）后关闭测试流。
+    await new Promise(resolve => setImmediate(resolve));
+    const sent = backend.sent[0];
+    if (sent) runtime.handleEvent('ai-done', {id: sent.roundId, finishReason: 'stopped', statusCode: 200});
+    return {sent, result: await speaking};
+}
+
+test('群发包门禁和实际消息同口径：系统/末条只计一次，四个只读 schema 和工具提示都计入', async () => {
+    const baseline = await runBudgetCase(20000, false);
+    assert.ok(baseline.sent);
+    const baselineTokens = estimateApiMessagesTokens(baseline.sent.messages);
+    assert.ok((await runBudgetCase(baselineTokens + 32, false)).sent, '等于输入上限时仍应发送');
+    assert.equal((await runBudgetCase(baselineTokens + 31, false)).sent, undefined);
+    const withTools = await runBudgetCase(20000, true);
+    assert.ok(withTools.sent);
+    assert.equal(withTools.sent.tools.length, 4);
+    assert.ok(withTools.sent.messages.some(item => item.content.includes('<member_tools>')));
+    const want = estimateApiMessagesTokens(withTools.sent.messages) + aiEstimateToolsTokens(withTools.sent.tools);
+    assert.equal(groupRequestBudget(withTools.sent.messages, withTools.sent.tools, want + 32, 32).estimateTokens, want);
+    assert.ok((await runBudgetCase(want + 32, true)).sent);
+    assert.equal((await runBudgetCase(want + 31, true)).sent, undefined);
+});
 
 async function makeGroup(runtime, overrides = {}) {
     const result = await runtime.createGroup({
@@ -226,6 +259,35 @@ test('未知 roundId 的事件被忽略（不污染面板路由）', () => {
     assert.equal(backend.sent.length, 0);
 });
 
+
+test('工具续轮超预算或取消时不再发送，并保留本地读取步骤', async () => {
+    for (const stop of [false, true]) {
+        const backend = makeBackend();
+        let release!: (text: string) => void;
+        let insideRead!: () => void;
+        const readStarted = new Promise<void>(resolve => { insideRead = resolve; });
+        const text = new Promise<string>(resolve => { release = resolve; });
+        const {runtime} = makeRuntime(backend, {
+            workspace: '/synthetic', window: 8000, maxTokens: 32,
+            execMemberTool: async () => { insideRead(); return text; },
+        });
+        const gid = await makeGroup(runtime);
+        const speaking = await runtime.speak(gid, 'a1');
+        assert.ok(speaking.ok);
+        const id = speaking.roundId;
+        runtime.handleEvent('ai-toolcall', {id, index: 0, callId: 'call_1', name: 'read_file', argsDelta: '{"path":"notes.txt"}'});
+        runtime.handleEvent('ai-done', {id, finishReason: 'tool', statusCode: 200});
+        await readStarted;
+        if (stop) runtime.stopAll(gid);
+        release('A'.repeat(48_000));
+        const result = await speaking.done;
+        assert.equal(backend.sent.length, 1);
+        if (stop) assert.equal(result.status, 'stopped');
+        else assert.match(result.error, /工具结果加入后上下文超窗/);
+        const records = backend.groups.get(gid)?.priv['a1'] || '';
+        assert.match(records, /read_file/);
+    }
+});
 
 test('成员工具轮（G5）：finishReason=tool → 执行只读工具 → 同 roundId 续发 → 最终发言落盘 + 私有工具步骤', async () => {
     const backend = makeBackend();

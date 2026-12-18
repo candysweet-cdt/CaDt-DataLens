@@ -11,7 +11,6 @@ import {
     GROUP_LAST_PREVIEW_MAX,
     GROUP_MEMBER_MAX,
     GROUP_MEMBER_MIN,
-    GROUP_OUTPUT_RESERVE_TOKENS,
     GROUP_UNLIMITED_ROUNDS_SPEECHES,
     RELAY_CAPS,
     TIMEOUT_PRESETS,
@@ -22,6 +21,7 @@ import {
     deriveMaxSpeeches,
     fallbackPlan,
     foldPrivateSteps,
+    groupRequestBudget,
     hasHandoffMarker,
     isUnlimitedRounds,
     maxRoundsOf,
@@ -46,7 +46,6 @@ import {
     MEMBER_TOOL_ROUNDS_MAX,
     assistantToolCallsApiMessage,
     memberToolDefs,
-    memberToolsNote,
     toolArgsSummary,
     toolResultApiMessage,
 } from './ai-group-tools.ts';
@@ -373,6 +372,8 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         const window = resolved.entry && resolved.entry.contextWindow || g.meta.context.preferredWindow || 262144;
         const privateBudget = Math.max(1024, Math.round(window * 0.12));
         const folded = foldPrivateSteps(ownSteps, privateBudget);
+        // 只有群绑定工作区且只读执行体存在时才下发；先选择声明，再计请求预算。
+        const memberTools = execMemberTool && g.meta.workspace ? memberToolDefs() : [];
         const built = buildMemberMessages({
             member: agent,
             group: g.meta,
@@ -383,6 +384,8 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
             focus,
             outputLanguage: (config && config.outputLanguage) || 'zh',
             memberWindow: window,
+            memberTools,
+            maxTokens: resolved.profileCfg.maxTokens,
         });
         // 上下文门禁（§3.11）：共享对话装不下 → 该成员本轮停止参与，其他成员继续
         if (built.overflow) {
@@ -397,13 +400,6 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         const seq = (groupSeq.get(groupId) || 0) + 1;
         groupSeq.set(groupId, seq);
         const roundId = groupId + '#' + agentId + '-' + seq;
-        // G5 只读工具：非主持人 + 群绑定了工作区 + 执行体可用时下发（主持人契约是
-        // 严格 JSON 调度，不掺工具轮）；系统提示词追加 <member_tools> 说明段
-        const toolsEnabled = !!execMemberTool && !!g.meta.workspace;
-        const memberTools = toolsEnabled ? memberToolDefs() : [];
-        if (toolsEnabled) {
-            built.messages.splice(1, 0, {role: 'system', content: memberToolsNote()});
-        }
         const stream: Record<string, any> = {
             roundId,
             groupId,
@@ -437,6 +433,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
             retryMax: aiClampInt(config && config.retryMax, 0, 10, 5),
             apiMessages: built.messages,
             tools: memberTools,
+            requestWindow: window,
             toolCalls: new Map(),
             toolRounds: 0,
             toolSteps: [],
@@ -511,7 +508,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         }
         if (stream.finished) return;
         if (stream.toolAbort) {
-            finishStream(stream, {status: 'stopped'});
+            finishStream(stream, {finishReason: 'stopped'});
             return;
         }
         // 到达轮次上限：本轮起不再下发工具，并给一句收敛提示（防止「拒绝 → 再要」循环）
@@ -524,6 +521,16 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
 
     function sendMemberFollowUp(stream: any) {
         if (stream.finished) return;
+        if (stream.toolAbort) {
+            finishStream(stream, {finishReason: 'stopped'});
+            return;
+        }
+        const usage = groupRequestBudget(stream.apiMessages, stream.tools, stream.requestWindow, stream.profileCfg.maxTokens);
+        if (usage.overflow) {
+            // 不丢工具结果或它的调用，不把不完整的请求发给网关。私有步骤已按原流程记录。
+            void failStream(stream, `工具结果加入后上下文超窗（估算 ${usage.estimateTokens} > 预算 ${usage.budget}）；请缩小读取范围或换更大窗口模型`);
+            return;
+        }
         // 每个请求独立计时：重挂总时长看门狗（首字看门狗已在 touch 后解除）
         if (stream.timers.total) clearTimeout(stream.timers.total);
         const g = groups.get(stream.groupId);
@@ -755,7 +762,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
     // 重发上下文（profileCfg/apiMessages）的流可重试；成员/主持人/摘要器三类流
     // 都在创建时存好了这些字段。
     function retryGroupSpeechStream(stream: any, payload: any) {
-        if (!stream || stream.finished || stream.timeout || stream.error) return false;
+        if (!stream || stream.finished || stream.toolAbort || stream.timeout || stream.error) return false;
         if (!stream.profileCfg || !stream.apiMessages) return false;
         const budget = aiStreamRetryBudget(stream.retryMax);
         if (!shouldAutoRetryStream({retryable: !!(payload && payload.retryable), retried: stream.streamRetried, budget})) return false;
@@ -1109,6 +1116,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
             kind,
             outputLanguage: (config && config.outputLanguage) || 'zh',
             memberWindow: window,
+            maxTokens: resolved.profileCfg.maxTokens,
         });
         if (built.overflow) {
             return {ok: false, overflow: true, error: '主持人的上下文装不下全部群聊对话'};
