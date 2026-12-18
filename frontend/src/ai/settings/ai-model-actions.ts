@@ -14,7 +14,7 @@ import type {AISettingsModelEntry, AISettingsProfile} from './ai-settings-shapes
 // 选择器（列表 / 搜索 / 档位条）仍在 settings/ai-model-picker.ts，这里只做动作与写入。
 
 import {
-    effectiveContextWindow, formatTokenAmount, modelEntryOf, normalizeCtxLimit, reasoningLevelInfo,
+    effectiveContextWindow, formatTokenAmount, modelEntryOf, normalizeCtxLimit, reasoningLevelInfo, thinkingToggleMode,
 } from '../core/ai-config-model.ts';
 import {appendModelSwitchNote, pinSessionModel} from '../panel/pure-misc.ts';
 import {resolveSessionModelRef} from '../session/ai-session-model-ref.ts';
@@ -325,8 +325,13 @@ export function createAIModelActions(deps: AIModelActionsDeps) {
     function setReasoningLevelFor(profile: AISettingsProfile, entry: AISettingsModelEntry, level: string): void {
         if (!profile || !entry) return;
         if (profile.provider !== 'anthropic') {
-            const mode = normalizeReasoningMode(entry.reasoningMode);
-            entry.reasoningEffort = normalizeReasoningEffortForMode(mode, level, entry.reasoningCustom);
+            const hit = deps.catalogMatch(entry.model || '');
+            if (thinkingToggleMode(profile.provider, hit) !== 'hidden' && normalizeReasoningMode(entry.reasoningMode) === 'default') {
+                entry.thinking = level === 'on';
+            } else {
+                const mode = normalizeReasoningMode(entry.reasoningMode);
+                entry.reasoningEffort = normalizeReasoningEffortForMode(mode, level, entry.reasoningCustom);
+            }
         } else if (level === 'off') {
             entry.thinking = false;
         } else {

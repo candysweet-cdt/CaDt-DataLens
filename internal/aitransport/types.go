@@ -149,6 +149,14 @@ type Config struct {
 	// ReasoningBody 是自定义推理模式的请求体补丁（选中档位的 body）；在请求体构造后合并，
 	// 骨架字段（model/messages/stream 等）由 aiApplyReasoningBody 拒绝覆盖。
 	ReasoningBody map[string]any `json:"reasoningBody,omitempty"`
+	// ReasoningLevels 是模型配置表（frontend model-catalog）为该模型声明的可用推理档位
+	// （由低到高；含 none 表示允许关思考）。缺省/空 = 未知。预测请求据此决定关思考还是
+	// 压到最低档（见 predict.go 的 predictEffort）；普通请求不用该字段。
+	ReasoningLevels []string `json:"reasoningLevels,omitempty"`
+	// ThinkingOff 是模型配置表按厂商方言给出的「关闭思考」请求体片段
+	// （如 {"thinking":{"type":"disabled"}} / {"enable_thinking":false}）。
+	// 只在 OpenAI 兼容协议且 Thinking=false 时合并；为空则回退 aiThinkingDisableParam 的按模型名推断。
+	ThinkingOff map[string]any `json:"thinkingOff,omitempty"`
 	// RPMLimit 是手动设置的每分钟请求数上限（0 = 不限）。按 baseURL+model 统计，
 	// 超出就在客户端排队，避免并发把接口打到 429。见 ratelimit.go。
 	RPMLimit int `json:"rpmLimit,omitempty"`

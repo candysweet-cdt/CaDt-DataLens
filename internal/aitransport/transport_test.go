@@ -589,6 +589,55 @@ func TestAIOpenAIBodyThinkingDisabled(t *testing.T) {
 	}
 }
 
+func TestAIOpenAIBodyThinkingOffFragment(t *testing.T) {
+	// 配置表下发的显式关闭片段：模型名未必命中旧方言表（如 kimi-k2.6），照样按片段发。
+	cfg := Config{
+		Provider: "openai", Model: "kimi-k2.6", Temperature: 0.2, MaxTokens: 64,
+		ThinkingOff: map[string]any{"thinking": map[string]any{"type": "disabled"}},
+	}
+	body, err := aiBuildOpenAIBody(cfg, []Message{{Role: "user", Content: "q"}}, nil)
+	if err != nil {
+		t.Fatalf("aiBuildOpenAIBody: %v", err)
+	}
+	thinking, ok := body["thinking"].(map[string]any)
+	if !ok || thinking["type"] != "disabled" {
+		t.Fatalf("应合并配置表的 thinking 关闭片段：%#v", body["thinking"])
+	}
+	if _, has := body["enable_thinking"]; has {
+		t.Fatalf("不应出现未配置的方言字段：%#v", body)
+	}
+	if _, has := body["reasoning_effort"]; has {
+		t.Fatalf("不应凭空写 reasoning_effort：%#v", body)
+	}
+
+	// 显式片段优先于按模型名推断（qwen 名 + 片段给 enable_thinking）。
+	qwen := Config{
+		Provider: "openai", Model: "qwen3.7-plus", Temperature: 0.2, MaxTokens: 64,
+		ThinkingOff: map[string]any{"enable_thinking": false},
+	}
+	qbody, err := aiBuildOpenAIBody(qwen, []Message{{Role: "user", Content: "q"}}, nil)
+	if err != nil {
+		t.Fatalf("aiBuildOpenAIBody: %v", err)
+	}
+	if qbody["enable_thinking"] != false {
+		t.Fatalf("qwen 应发 enable_thinking=false：%#v", qbody["enable_thinking"])
+	}
+
+	// 开启思考（Thinking=true）或降级摘字段（noThinkingParam=true）时都不发。
+	for _, c := range []Config{
+		{Provider: "openai", Model: "kimi-k2.6", Thinking: true, ThinkingOff: map[string]any{"thinking": map[string]any{"type": "disabled"}}},
+		{Provider: "openai", Model: "kimi-k2.6", noThinkingParam: true, ThinkingOff: map[string]any{"thinking": map[string]any{"type": "disabled"}}},
+	} {
+		b, err := aiBuildOpenAIBody(c, []Message{{Role: "user", Content: "q"}}, nil)
+		if err != nil {
+			t.Fatalf("aiBuildOpenAIBody: %v", err)
+		}
+		if _, has := b["thinking"]; has {
+			t.Fatalf("Thinking=%v noThinkingParam=%v：不应发关闭片段", c.Thinking, c.noThinkingParam)
+		}
+	}
+}
+
 func TestAIRejectsThinkingParam(t *testing.T) {
 	if !aiRejectsThinkingParam(400, []byte(`{"error":{"message":"field Thinking.Type invalid, should be one of: enabled"}}`)) {
 		t.Fatal("thinking 方言 400 应命中")

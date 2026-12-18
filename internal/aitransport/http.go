@@ -158,13 +158,13 @@ func (t *Transport) StreamResponse(ctx context.Context, cancel context.CancelCau
 				touch()
 				continue
 			}
-			// 网关不接受按模型名猜出来的关思考参数（同一模型在不同网关方言不同）：
+			// 网关不接受关思考参数（同一模型在不同网关方言不同）：
 			// 摘掉该字段重发一次。只对确实发过参数的 OpenAI 兼容请求尝试；Anthropic 不猜测。
 			if !thinkingParamDropped && !cfg.Thinking && ProviderOf(cfg) == ProviderOpenAI {
-				if key, _ := aiThinkingDisableParam(cfg.Model); key != "" && aiRejectsThinkingParam(resp.StatusCode, errBody) {
+				if fields := thinkingOffFields(cfg); len(fields) > 0 && aiRejectsThinkingParam(resp.StatusCode, errBody) {
 					cfg.noThinkingParam = true
 					thinkingParamDropped = true
-					t.logf("warn", "网关不接受关思考参数 %s，已去掉该字段重试：%s", key,
+					t.logf("warn", "网关不接受关思考参数 %s，已去掉该字段重试：%s", thinkingOffFieldNames(fields),
 						aiStatusErrorBodyText(resp.StatusCode, errBody))
 					touch()
 					continue
@@ -588,6 +588,29 @@ func aiThinkingDisableParam(model string) (string, any) {
 	return "", nil
 }
 
+// thinkingOffFields 返回本轮要合并进 OpenAI 兼容请求体的「关闭思考」字段：
+// 优先用模型配置表下发的显式片段（Config.ThinkingOff，按厂商方言算好），
+// 缺省回退 aiThinkingDisableParam 的按模型名推断（老行为）。
+func thinkingOffFields(cfg Config) map[string]any {
+	if len(cfg.ThinkingOff) > 0 {
+		return cfg.ThinkingOff
+	}
+	if key, value := aiThinkingDisableParam(cfg.Model); key != "" {
+		return map[string]any{key: value}
+	}
+	return nil
+}
+
+// thinkingOffFieldNames 返回关闭思考字段的键名（排序后逗号连接），只用于日志。
+func thinkingOffFieldNames(fields map[string]any) string {
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, ",")
+}
+
 // aiRejectsThinkingParam：4xx 错误体点名 thinking，说明网关不接受按模型名猜出来的
 // 关思考参数。命中后由调用方置位 cfg.noThinkingParam 重发一次：思考回到服务端默认值
 // （走 reasoning 通道，不占正文），比整个请求 400 可用。
@@ -735,10 +758,10 @@ func aiBuildOpenAIBody(cfg Config, messages []Message, tools []ToolDef) (map[str
 	if effort := strings.TrimSpace(cfg.ReasoningEffort); effort != "" {
 		body["reasoning_effort"] = effort
 	}
-	// 思考关闭提示：Thinking=false 时按模型名给会「默认开思考」的国产兼容网下发关闭参数——不发的话思考模型（GLM-4.5+/5.x 等）会把 reasoning_content 烧掉 max_tokens、正文为空（小预算请求如命令分类器 120 tok 首当其冲，表现为「分类器输出为空」）。
-	// 方言由 aiThinkingDisableParam 统一给出；猜错被网关 400 拒收时摘掉参数重试。只对模型名明确的系列发：DeepSeek chat 本不思考、reasoner 关不掉，其他聚合网不发未知参数防 400。
+	// 思考关闭提示：Thinking=false 时给会「默认开思考」的兼容网下发关闭参数——不发的话思考模型（GLM-4.5+/5.x 等）会把 reasoning_content 烧掉 max_tokens、正文为空（小预算请求如命令分类器 120 tok 首当其冲，表现为「分类器输出为空」）。
+	// 方言优先取模型配置表下发的 ThinkingOff 片段（thinkingOffFields），缺省回退按模型名推断；猜错被网关 400 拒收时摘掉参数重试。DeepSeek chat 本不思考、reasoner 关不掉，其他聚合网不发未知参数防 400。
 	if !cfg.Thinking && !cfg.noThinkingParam {
-		if key, value := aiThinkingDisableParam(cfg.Model); key != "" {
+		for key, value := range thinkingOffFields(cfg) {
 			body[key] = value
 		}
 	}

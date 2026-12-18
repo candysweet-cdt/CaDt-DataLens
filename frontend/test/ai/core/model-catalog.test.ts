@@ -187,12 +187,14 @@ test('canAutoFill：存量条目（没有标记）视为手填，不被配置表
 
 test('catalogSupport：只认明确的三态，缺省交给调用方兜底', () => {
     const catalog = normalizeCatalog({
-        models: [{id: 'x', reasoningEffort: false}, {id: 'y'}, {id: 'z', thinking: true}],
+        models: [{id: 'x', reasoningEffort: false, thinkingToggle: true}, {id: 'y'}, {id: 'z', thinking: true}, {id: 't', thinkingToggle: 'yes'}],
     });
     assert.equal(catalogSupport(catalog, 'x', 'reasoningEffort'), false);
+    assert.equal(catalogSupport(catalog, 'x', 'thinkingToggle'), true);
     assert.equal(catalogSupport(catalog, 'y', 'reasoningEffort'), undefined);
     assert.equal(catalogSupport(catalog, 'z', 'thinking'), true);
     assert.equal(catalogSupport(catalog, 'nope', 'thinking'), undefined);
+    assert.equal(catalogSupport(catalog, 't', 'thinkingToggle'), undefined, '非布尔一律按缺省处理');
 });
 
 test('normalizeCatalog：reasoningLevels 只留已知档位、去重并按低到高排序', () => {
@@ -233,6 +235,7 @@ test('内置表自检：ID 唯一、窗口是正整数、只登记确定性字�
             assert.ok(Number.isInteger(entry[key]) && entry[key] > 0, entry.id + ' 的 ' + key + ' 应为正整数');
         }
         assert.equal(typeof entry.thinking === 'boolean' || entry.thinking === undefined, true);
+        assert.equal(typeof entry.thinkingToggle === 'boolean' || entry.thinkingToggle === undefined, true, entry.id + ' 的 thinkingToggle 必须是布尔或缺省');
     }
     assert.ok(BUILTIN_CATALOG.models.length >= 40, '常见模型要铺开，不要只剩个位数');
 });

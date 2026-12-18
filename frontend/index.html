@@ -2312,13 +2312,13 @@
                         </div>
                     </div>
                     <div id="ai-opt-thinking-group" class="mcfg-row hidden">
-                        <span class="mcfg-label">扩展思考</span>
+                        <span class="mcfg-label" id="ai-opt-thinking-label">扩展思考</span>
                         <div class="mcfg-control">
                             <div class="mcfg-line">
                                 <label class="set-switch"><input type="checkbox" id="ai-opt-thinking"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label>
-                                <span class="mcfg-note">思考预算</span>
+                                <span class="mcfg-note" id="ai-opt-budget-note">思考预算</span>
                                 <input id="ai-opt-budget" class="mcfg-input mcfg-input-sm" type="number" min="1024" max="393215" step="256">
-                                <span class="mcfg-unit">tokens</span>
+                                <span class="mcfg-unit" id="ai-opt-budget-unit">tokens</span>
                             </div>
                             <p class="mcfg-hint" id="ai-opt-thinking-hint">仅 Anthropic 原生可用；开启后请求省略 temperature，预算须小于最大输出，调整时会自动修正。</p>
                         </div>

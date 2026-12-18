@@ -29,6 +29,8 @@ import {
     resolveModelRefTarget,
     subAgentModelChoicesFrom,
     matchSubAgentModelChoice,
+    thinkingOffBodyFor,
+    thinkingToggleMode,
     toolHeartbeatIntervalMs,
     withOpencodeSessionHeader,
 } from '../../../src/ai/core/ai-config-model.ts';
@@ -280,10 +282,15 @@ test('reasoningLevelInfo / configForModel：配置表 reasoningLevels 优先于�
     assert.deepEqual(info.options, [['auto', '自动'], ['high', '高'], ['max', '最大']]);
     const cfg = configForModel(account, {model: 'deepseek-v4-pro', outputWindow: 4096, reasoningEffort: 'max'}, undefined, hit);
     assert.equal(cfg.reasoningEffort, 'max');
+    assert.deepEqual(cfg.reasoningLevels, ['high', 'max'], '配置表档位随请求下发（预测请求据此决定关思考 / 最低档）');
     const plain = reasoningLevelInfo(account, {model: 'deepseek-v4-pro', reasoningEffort: 'max'});
     assert.equal(plain.value, 'high', '没有配置表 → 模型族默认（low/medium/high）把 max 降级成 high');
     const plainCfg = configForModel(account, {model: 'deepseek-v4-pro', outputWindow: 4096, reasoningEffort: 'max'}, undefined);
     assert.equal(plainCfg.reasoningEffort, 'high');
+    assert.equal(plainCfg.reasoningLevels, undefined, '未命中配置表不写字段 = 未知（预测按通用关思考）');
+    const wideHit = {reasoningLevels: ['max', 'bogus', 'high', 'high', 'none']};
+    assert.deepEqual(configForModel(account, {model: 'm', outputWindow: 4096}, undefined, wideHit).reasoningLevels, ['none', 'high', 'max'],
+        '下发前同样归一：去重、丢未知、按低到高排序');
 });
 
 const CUSTOM_REASONING_JSON = JSON.stringify({
@@ -733,4 +740,68 @@ test('toolHeartbeatIntervalMs：两处心跳调用点都走派生，不许再写
         assert.ok(src.includes('toolHeartbeatIntervalMs('), file + ' 必须用派生周期，不能写死');
         assert.ok(!src.includes('45000'), file + ' 不许再出现 45000 字面量（idle ≤ 45s 时会跑输 Go 看门狗）');
     }
+});
+
+test('thinkingToggleMode：只有 OpenAI 兼容且不走 reasoning_effort 的模型才显示思考开关', () => {
+    assert.equal(thinkingToggleMode('anthropic', {thinkingToggle: true, reasoningEffort: false}), 'hidden', 'Anthropic 走扩展思考');
+    assert.equal(thinkingToggleMode('responses', {thinkingToggle: true, reasoningEffort: false}), 'hidden');
+    assert.equal(thinkingToggleMode('openai', null), 'hidden');
+    assert.equal(thinkingToggleMode('openai', {thinkingToggle: true, reasoningEffort: false}), 'toggle');
+    assert.equal(thinkingToggleMode('openai', {thinkingToggle: true}), 'toggle', '配置表未标 reasoningEffort 也按方言开关处理');
+    assert.equal(thinkingToggleMode('openai', {thinkingToggle: false, reasoningEffort: false}), 'forced');
+    assert.equal(thinkingToggleMode('openai', {thinkingToggle: true, reasoningEffort: true}), 'hidden', '走 reasoning_effort 档位的模型不显示方言开关');
+    assert.equal(thinkingToggleMode('openai', {reasoningEffort: false}), 'hidden', '未标 thinkingToggle = 不知道');
+});
+
+test('thinkingOffBodyFor：按厂商标记给方言关闭字段，未知厂商返回 null', () => {
+    assert.deepEqual(thinkingOffBodyFor({vendor: 'glm'}), {thinking: {type: 'disabled'}});
+    assert.deepEqual(thinkingOffBodyFor({vendor: 'kimi'}), {thinking: {type: 'disabled'}});
+    assert.deepEqual(thinkingOffBodyFor({vendor: 'xiaomi'}), {thinking: {type: 'disabled'}});
+    assert.deepEqual(thinkingOffBodyFor({vendor: 'doubao'}), {thinking: {type: 'disabled'}});
+    assert.deepEqual(thinkingOffBodyFor({vendor: 'qwen'}), {enable_thinking: false});
+    assert.equal(thinkingOffBodyFor({vendor: 'google'}), null);
+    assert.equal(thinkingOffBodyFor(null), null);
+});
+
+test('configForModel：thinkingToggle 驱动非 Anthropic 思考开关与 thinkingOff', () => {
+    const account = {provider: 'openai', baseURL: '', apiKey: ''};
+    const glmHit = {vendor: 'glm', reasoningEffort: false, thinkingToggle: true};
+    const offCfg = configForModel(account, {model: 'glm-4.6', outputWindow: 4096}, undefined, glmHit);
+    assert.equal(offCfg.thinking, false);
+    assert.deepEqual(offCfg.thinkingOff, {thinking: {type: 'disabled'}}, '开关关着 → 下发厂商方言关闭字段');
+    const onCfg = configForModel(account, {model: 'glm-4.6', outputWindow: 4096, thinking: true}, undefined, glmHit);
+    assert.equal(onCfg.thinking, true, '开关开启 → 不再注入关闭字段');
+    assert.equal(onCfg.thinkingOff, undefined);
+    const qwenCfg = configForModel(account, {model: 'qwen3.7-plus', outputWindow: 4096}, undefined, {vendor: 'qwen', reasoningEffort: false, thinkingToggle: true});
+    assert.deepEqual(qwenCfg.thinkingOff, {enable_thinking: false});
+    const forcedCfg = configForModel(account, {model: 'glm-5.3', outputWindow: 4096, reasoningEffort: 'high'}, undefined, {vendor: 'glm', reasoningEffort: true, thinkingToggle: false, reasoningLevels: ['low', 'high', 'max']});
+    assert.equal(forcedCfg.thinking, true, '强制开启思考的模型不注入关闭参数');
+    assert.equal(forcedCfg.thinkingOff, undefined);
+    const effortCfg = configForModel(account, {model: 'qwen3.8-flash', outputWindow: 4096, reasoningEffort: 'xhigh'}, undefined, {vendor: 'qwen', reasoningEffort: true, thinkingToggle: true, reasoningLevels: ['none', 'low', 'medium', 'xhigh']});
+    assert.equal(effortCfg.reasoningEffort, 'xhigh');
+    assert.equal(effortCfg.thinking, true, '选了推理档位就不再同时注入厂商关闭字段');
+    assert.equal(effortCfg.thinkingOff, undefined);
+    const autoCfg = configForModel(account, {model: 'qwen3.8-flash', outputWindow: 4096, reasoningEffort: 'auto'}, undefined, {vendor: 'qwen', reasoningEffort: true, thinkingToggle: true, reasoningLevels: ['none', 'low', 'medium', 'xhigh']});
+    assert.equal(autoCfg.thinking, false);
+    assert.equal(autoCfg.thinkingOff, undefined, '走 reasoning_effort 档位的模型由档位表控制，不额外发方言关闭字段');
+    const anthropic = configForModel({provider: 'anthropic', baseURL: '', apiKey: ''}, {model: 'claude-x', outputWindow: 4096, thinking: true}, undefined, {vendor: 'glm', reasoningEffort: false, thinkingToggle: true});
+    assert.equal(anthropic.thinking, true);
+    assert.equal(anthropic.thinkingOff, undefined);
+});
+
+test('reasoningLevelInfo：方言开关模型的档位条展示 关 / 开', () => {
+    const account = {provider: 'openai'};
+    const hit = {vendor: 'glm', reasoningEffort: false, thinkingToggle: true};
+    const off = reasoningLevelInfo(account, {model: 'glm-4.6'}, hit);
+    assert.deepEqual(off.options, [['off', '关'], ['on', '开']]);
+    assert.equal(off.value, 'off');
+    assert.equal(off.label, '关');
+    const on = reasoningLevelInfo(account, {model: 'glm-4.6', thinking: true}, hit);
+    assert.equal(on.value, 'on');
+    assert.equal(on.label, '开');
+    const forced = reasoningLevelInfo(account, {model: 'kimi-k2.7-code'}, {vendor: 'kimi', reasoningEffort: false, thinkingToggle: false});
+    assert.deepEqual(forced.options, [['on', '开']], '强制开启：只留「开」');
+    assert.equal(forced.value, 'on');
+    const anthropic = reasoningLevelInfo({provider: 'anthropic'}, {model: 'glm-4.6', thinking: false}, hit);
+    assert.equal(anthropic.options.length, 4, 'Anthropic 账号仍走扩展思考档位');
 });

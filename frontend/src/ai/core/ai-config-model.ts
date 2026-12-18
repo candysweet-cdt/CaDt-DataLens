@@ -7,7 +7,7 @@ import {USAGE_OAUTH_PROVIDER_IDS, USAGE_PLAN_IDS, USAGE_TEMPLATE_KEYS} from '../
 import {newId} from '../../core/id.ts';
 import {
     OPENAI_REASONING_LEVELS, isExplicitAutoReasoning, isOpenAIReasoningLevel,
-    isReasoningLevel, normalizeReasoningEffortForMode, normalizeReasoningMode, openaiReasoningLabel,
+    isReasoningLevel, normalizeReasoningEffortForMode, normalizeReasoningLevels, normalizeReasoningMode, openaiReasoningLabel,
     openaiReasoningTone, parseReasoningCustom, reasoningEffortWireFor, reasoningLevelLabel,
     reasoningLevelsForModel, reasoningLevelTone, resolveReasoningLevel,
 } from '../../core/reasoning/levels.ts';
@@ -286,7 +286,40 @@ export function migrateAccountModels(account: LegacyModelAccount | null | undefi
 // （沿用旧边界：≤2048 低、≤10000 中、其余高）。档位表与映射在 core/reasoning-levels.ts；
 // tone 驱动 ai.css 的 --ai-lv-* 分色徽标（auto=灰）。
 // 模型配置表命中（可选）：命中且带 reasoningLevels 时按表里的档位；缺省走模型族默认。
-export type ReasoningCatalogHit = {reasoningLevels?: readonly string[]} | null | undefined;
+export type ReasoningCatalogHit = {
+    reasoningLevels?: readonly string[];
+    reasoningEffort?: boolean;
+    thinkingToggle?: boolean;
+    vendor?: string;
+} | null | undefined;
+
+/** 非 Anthropic 模型思考开关的界面/请求判定：
+ *  - toggle：模型用厂商方言开关（thinking.type / enable_thinking）且可关 → 显示「思考」开关；
+ *  - forced：模型强制开启思考、关不掉 → 显示只读（开）开关并说明；
+ *  - hidden：走 reasoning_effort 档位（reasoningEffort: true）或配置表未标注 → 不显示开关。 */
+export function thinkingToggleMode(provider: unknown, hit?: ReasoningCatalogHit): 'hidden' | 'toggle' | 'forced' {
+    if (provider !== 'openai' || !hit) return 'hidden';
+    if (hit.reasoningEffort === true) return 'hidden';
+    if (hit.thinkingToggle === true) return 'toggle';
+    if (hit.thinkingToggle === false) return 'forced';
+    return 'hidden';
+}
+
+/** 按厂商标记给出「关闭思考」的方言请求体片段；未知厂商返回 null（交给 Go 侧按模型名回退）。 */
+export function thinkingOffBodyFor(hit?: ReasoningCatalogHit): Record<string, unknown> | null {
+    if (!hit) return null;
+    switch (String(hit.vendor || '').trim().toLowerCase()) {
+        case 'glm':
+        case 'doubao':
+        case 'kimi':
+        case 'xiaomi':
+            return {thinking: {type: 'disabled'}};
+        case 'qwen':
+            return {enable_thinking: false};
+        default:
+            return null;
+    }
+}
 
 export function reasoningLevelInfo(account: {provider?: string} | null | undefined, entry: {model?: string; reasoningMode?: string; reasoningEffort?: string; reasoningCustom?: string; thinking?: boolean; thinkingBudget?: number} | null | undefined, catalogHit?: ReasoningCatalogHit) {
     const anthropic = !!(account && account.provider === 'anthropic');
@@ -304,6 +337,14 @@ export function reasoningLevelInfo(account: {provider?: string} | null | undefin
         return {value, label, options, tone: reasoningLevelTone(value)};
     }
     const mode = normalizeReasoningMode(entry && entry.reasoningMode);
+    const toggleMode = thinkingToggleMode(account && account.provider === 'responses' ? 'responses' : 'openai', catalogHit);
+    if (toggleMode !== 'hidden' && mode === 'default') {
+        // 方言开关模型（不走 reasoning_effort）：思考强度一行改展示「关 / 开」，值来自条目 thinking。
+        const forced = toggleMode === 'forced';
+        const on = forced || !!(entry && entry.thinking === true);
+        const options = forced ? [['on', '开']] : [['off', '关'], ['on', '开']];
+        return {value: on ? 'on' : 'off', label: on ? '开' : '关', options, tone: on ? reasoningLevelTone('high') : reasoningLevelTone('none')};
+    }
     const rawEffort = entry && entry.reasoningEffort;
     const explicitAuto = isExplicitAutoReasoning(rawEffort);
     if (mode === 'openai') {
@@ -372,6 +413,21 @@ export function configForModel(account: Partial<AIAppProfile> | null | undefined
             reasoningEffort = reasoningEffortWireFor(rawEffort, entry.model, catalogHit ? catalogHit.reasoningLevels : undefined);
         }
     }
+    // 思考开关：Anthropic 沿用条目里的扩展思考；OpenAI 兼容由配置表 thinkingToggle 决定是否发厂商方言关闭参数。
+    // Thinking=true 表示「本轮要思考/不要注入关闭参数」，Go 侧只在 Thinking=false 时合并 thinkingOff。
+    const toggleMode = thinkingToggleMode(provider, catalogHit);
+    const forcedThinking = provider === 'openai' && !!(catalogHit && catalogHit.thinkingToggle === false);
+    let thinking = provider === 'anthropic' && !!entry && entry.thinking === true;
+    let thinkingOff: Record<string, unknown> | null = null;
+    if (provider !== 'anthropic') {
+        const effortOn = !!reasoningEffort && reasoningEffort !== 'none';
+        const bodyOn = Object.keys(reasoningBody).length > 0;
+        thinking = !!(entry && entry.thinking === true) || forcedThinking || (!!catalogHit && (effortOn || bodyOn));
+        if (!thinking && toggleMode === 'toggle') thinkingOff = thinkingOffBodyFor(catalogHit);
+    }
+    // 模型配置表的可用推理档位（由低到高；含 none = 允许关思考）：随请求下发，预测请求据此
+    // 决定关思考还是压到最低档（Go 侧 predictEffort）；未命中配置表 = 未知（不写字段）。
+    const catalogLevels = catalogHit && catalogHit.reasoningLevels ? normalizeReasoningLevels(catalogHit.reasoningLevels) : [];
     return {
         provider,
         baseURL: account ? String(account.baseURL || '') : '',
@@ -387,11 +443,14 @@ export function configForModel(account: Partial<AIAppProfile> | null | undefined
         // 请求体覆盖：用户手填的 JSON 对象，Go 侧 aiApplyBodyPatch 每轮合并进请求体
         extraBody: (account && account.extraBody && typeof account.extraBody === 'object' && !Array.isArray(account.extraBody))
             ? account.extraBody : {},
-        thinking: provider === 'anthropic' && !!entry && entry.thinking === true,
+        thinking,
         thinkingBudget: entry ? entry.thinkingBudget : 8000,
         reasoningEffort,
         // 自定义 JSON 选中档位的请求体补丁（Go 侧合并进请求体；空对象 = 不发）
         reasoningBody,
+        // 模型配置表给出的关闭思考方言片段（仅 Thinking=false 时由 Go 侧合并；空 = 不发）
+        ...(thinkingOff ? {thinkingOff} : {}),
+        ...(catalogLevels.length ? {reasoningLevels: catalogLevels} : {}),
         // 限流阈值随请求下发到 Go 侧（Config.RPMLimit），0 = 不限
         rpmLimit: entry ? (Number(entry.rpm) || 0) : 0,
         // 分组轮换的限流分桶标识（Config.AccountID，值 = 成员 profile id，非密钥）：

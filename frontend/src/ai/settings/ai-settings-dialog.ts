@@ -26,7 +26,7 @@ import {
 import {
     CONTEXT_WINDOW_MAX, CONTEXT_WINDOW_MIN, OUTPUT_WINDOW_MAX, OUTPUT_WINDOW_MIN,
     accountModelsOf, configForModel, formatTokenAmount, modelEntryOf, modelRefLabel, reasoningLevelInfo,
-    resolveModelRef, resolveModelRefTarget, subAgentModelChoicesFrom, windowValue,
+    resolveModelRef, resolveModelRefTarget, subAgentModelChoicesFrom, thinkingToggleMode, windowValue,
 } from '../core/ai-config-model.ts';
 import {fillModelSelect} from '../core/ai-model-options.ts';
 import {
@@ -565,9 +565,14 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         // 反过来说，表里写支持也不会让 Anthropic 账号冒出 reasoning_effort。
         const reasoningSupport = modelCatalog.support(model, 'reasoningEffort');
         const thinkingSupport = modelCatalog.support(model, 'thinking');
-        const reasoningVisible = !!profile && !anthropic && reasoningSupport !== false;
+        const hit = entry && entry.model ? modelCatalog.match(entry.model) : null;
+        const toggleMode = thinkingToggleMode(profile && profile.provider, hit);
+        // 非 Anthropic 里用厂商方言开关思考的模型（配置表 thinkingToggle 有值且不走 reasoning_effort）
+        // 由下方思考开关行控制，推理模式/强度两行不再出现，避免两套控件并存。
+        const reasoningVisible = !!profile && !anthropic && reasoningSupport !== false && toggleMode === 'hidden';
+        const thinkingVisible = anthropic ? thinkingSupport !== false : toggleMode !== 'hidden';
         const mode = normalizeReasoningMode(entry && entry.reasoningMode);
-        if (opt.thinkingGroup) opt.thinkingGroup.classList.toggle('hidden', !anthropic || thinkingSupport === false);
+        if (opt.thinkingGroup) opt.thinkingGroup.classList.toggle('hidden', !profile || !thinkingVisible);
         if (opt.reasoningModeGroup) opt.reasoningModeGroup.classList.toggle('hidden', !reasoningVisible);
         if (opt.reasoningGroup) opt.reasoningGroup.classList.toggle('hidden', !reasoningVisible);
         if (opt.reasoningCustomGroup) {
@@ -758,18 +763,38 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
 
     // 新家族 Claude（Opus 4.6 起 / 5.x）只接受自适应思考，传固定预算会 400：
     // 预算输入留着只会误导，禁用并换一句说明。判定来源是模型配置表的 thinkingBudget 标记。
+    // 非 Anthropic 走配置表 thinkingToggle 的方言开关时，同一行改作普通「思考」开关（隐藏预算）。
     function refreshThinkingHint() {
-        const entry = modelMod.editorEntryOf(activeProfile());
+        const profile = activeProfile();
+        const entry = modelMod.editorEntryOf(profile);
         const model = entry && entry.model;
+        const anthropic = !!profile && profile.provider === 'anthropic';
+        const hit = model ? modelCatalog.match(model) : null;
+        const toggleMode = thinkingToggleMode(profile && profile.provider, hit);
         const adaptive = modelCatalog.support(model, 'thinkingBudget') === false;
+        for (const node of [opt.budgetNote, opt.budgetUnit]) {
+            if (node) node.classList.toggle('hidden', !anthropic);
+        }
         if (opt.budget) {
+            opt.budget.classList.toggle('hidden', !anthropic);
             opt.budget.disabled = adaptive;
             opt.budget.dataset.tip = adaptive ? '该模型使用自适应思考，不接受固定思考预算' : '';
         }
+        if (opt.thinkingLabel) opt.thinkingLabel.textContent = anthropic ? '扩展思考' : '思考';
         if (opt.thinkingHint) {
-            opt.thinkingHint.textContent = adaptive
-                ? '该模型使用自适应思考（深度由服务端决定），思考预算不生效；开启后请求省略 temperature。'
-                : '仅 Anthropic 原生可用；开启后请求省略 temperature，预算须小于最大输出，调整时会自动修正。';
+            if (!anthropic && toggleMode === 'forced') {
+                opt.thinkingHint.textContent = '该模型始终开启思考，无法关闭。';
+            } else if (!anthropic && toggleMode === 'toggle') {
+                opt.thinkingHint.textContent = '关闭后按厂商协议下发关闭字段（thinking.type / enable_thinking）；开启后按服务商默认思考。';
+            } else {
+                opt.thinkingHint.textContent = adaptive
+                    ? '该模型使用自适应思考（深度由服务端决定），思考预算不生效；开启后请求省略 temperature。'
+                    : '仅 Anthropic 原生可用；开启后请求省略 temperature，预算须小于最大输出，调整时会自动修正。';
+            }
+        }
+        if (opt.thinking) {
+            if (toggleMode === 'forced') opt.thinking.disabled = true;
+            else if (profile) opt.thinking.disabled = false;
         }
     }
 
@@ -839,7 +864,11 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             else syncReasoningOptions(profile, entry);
         }
         refreshReasoningCustomHint(entry);
-        if (opt.thinking) opt.thinking.checked = entry.thinking === true;
+        if (opt.thinking) {
+            const hit = entry && entry.model ? modelCatalog.match(entry.model) : null;
+            const toggleMode = thinkingToggleMode(profile && profile.provider, hit);
+            opt.thinking.checked = toggleMode === 'forced' || entry.thinking === true;
+        }
         if (opt.budget) opt.budget.value = String(entry.thinkingBudget);
         syncModelFieldsFromEntry(entry);
         if (opt.proxy) {
@@ -1237,10 +1266,15 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             const entry = modelMod.editorEntryOf(profile);
             if (!profile || !entry) return;
             entry.thinking = !!opt.thinking.checked;
-            clampThinkingBudget(profile, entry, 'thinking');
+            const anthropic = profile.provider === 'anthropic';
+            if (anthropic) clampThinkingBudget(profile, entry, 'thinking');
             saveAIConfig();
             refreshSettingsPane();
-            if (entry.thinking) setSettingsStatus('扩展思考已开启：请求省略 temperature，预算 ' + entry.thinkingBudget, 'ok');
+            if (anthropic) {
+                if (entry.thinking) setSettingsStatus('扩展思考已开启：请求省略 temperature，预算 ' + entry.thinkingBudget, 'ok');
+            } else {
+                setSettingsStatus(entry.thinking ? '思考已开启' : '思考已关闭：请求将下发厂商方言关闭字段', 'ok');
+            }
         });
         if (opt.budget) opt.budget.addEventListener('change', () => {
             const profile = activeProfile();

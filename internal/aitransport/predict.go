@@ -3,10 +3,11 @@ package aitransport
 // predict.go：「预测下一句」（主动推荐）请求的准入、约束与单次发送。
 //
 // 与普通请求的三点差异，全部收在本文件里：
-//  1. 能力判定：所有端点都允许发预测（2026-12-07 放开登记表；真实用户大量使用第三方
-//     兼容网关，逐一登记既追不上也拦掉了主场景）。能机械判定的只有「思考配置会让 96
-//     token 预算失效」这一条，其余靠下面的最终约束 + 回读校验兜底：网关忽略 tool_choice、
-//     拒绝小预算或返回非 SSE 都按「没有建议」结束，并留诊断日志。
+//  1. 请求形态：所有端点都允许发预测（2026-12-07 放开登记表；真实用户大量使用第三方
+//     兼容网关，逐一登记既追不上也拦掉了主场景）。来源/辅助任务模型启用了思考也照发——
+//     PredictConfig 先把思考配置清空，再按协议下发显式关思考字段（predictThinkingOffFields）；
+//     其余靠下面的最终约束 + 回读校验兜底：网关忽略 tool_choice、拒绝小预算或返回非 SSE
+//     都按「没有建议」结束，并留诊断日志。
 //  2. 最终约束：插件补丁合并之后、序列化之前统一落 tool_choice=none、小输出预算、
 //     清除全部缓存断点，并回读校验。补丁改写了受保护字段时整次预测拒绝，不静默改源。
 //  3. 一次发送：不排队、不重试、不跟随重定向、不回灌 429 冻结；总期限由绑定层控制。
@@ -53,24 +54,68 @@ var predictProtectedPatchKeys = map[string]bool{
 	"cache_control":         true,
 }
 
-// CheckPredictSupported 判定「这个来源组合能不能发预测请求」，并给出人话原因。
-// 绑定层在起请求前先调一次（失败直接结束，不发 HTTP）；buildChatRequest 再调一次
-// 作为最终准入（防止调用方绕过）。
+// PredictConfig 把来源（或辅助任务模型）的配置收敛成预测请求的形状：思考相关字段一律清空。
+// 预测只回一句正文（PredictMaxTokens），思考链会把预算烧光；来源是否显式启用了思考不改变
+// 这一点——主请求沿用来源的思考配置，预测请求则按模型配置表压到最低思考：
+//   - 清字段：Anthropic 的 thinking 预算大于 512 token 会直接 400；自定义推理映射
+//     （ReasoningBody，选中档位的请求体补丁）会把思考重新开启，不能让插件/档位覆盖掉；
+//     模型配置表下发的关闭思考方言片段（ThinkingOff）同样清空，预测只按下面的档位规则落字段；
+//   - 之后 predictFinalize 按协议下发思考档位并回读校验：模型配置表的档位含 none 或未知
+//     → reasoning_effort=none / reasoning.effort=none（+ GLM/Qwen 方言关思考字段）；
+//     不含 none（如 deepseek-v4.1-flash = low/high/max）→ 最低档，不发不支持的 none；
+//     网关 4xx 点名 thinking/reasoning 时由 streamPredict 的兼容降级摘掉重发一次。
 //
-// 端点不再登记（2026-12-07 放开）：第三方兼容网关是主场景，只匹配协议名虽然判不出
-// 兼容性，但拦掉它们等于功能对多数用户不存在。请求层面的不确定交给最终约束与回读
-// 校验（predictFinalize）——网关忽略 tool_choice 时整条建议丢弃，拒绝参数时按一次
-// 失败结束并留日志，都不会污染主对话。
-func CheckPredictSupported(cfg Config) error {
-	if !cfg.PredictNext {
-		return nil
+// 只改思考配置；ReasoningLevels 保留（决定用关思考还是最低档），ThinkingOff 清空（预测的关思考
+// 方言字段由 predictFinalize 按档位与模型名决定），模型、端点、工具与历史保持来源原样。
+// 调用方必须在 ValidateConfig 之前调用（否则 Anthropic 的 Thinking 预算会拿 512 的预测上限去校验）。
+func PredictConfig(cfg Config) Config {
+	cfg.Thinking = false
+	cfg.ThinkingBudget = 0
+	cfg.ReasoningEffort = ""
+	cfg.ReasoningBody = nil
+	cfg.ThinkingOff = nil
+	cfg.noThinkingParam = false
+	return cfg
+}
+
+// predictEffortOrder 是模型配置表档位 id 的顺序（由低到高；none 表示可关思考），
+// 与前端 core/reasoning/levels.ts 的 REASONING_LEVEL_TABLE 对齐（档位 id 即下发值）。
+var predictEffortOrder = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+// normalizePredictLevels 过滤配置表档位里的未知 id、去重并按从低到高排序（none 最前）。
+func normalizePredictLevels(raw []string) []string {
+	seen := make(map[string]bool, len(raw))
+	for _, item := range raw {
+		id := strings.ToLower(strings.TrimSpace(item))
+		for _, valid := range predictEffortOrder {
+			if id == valid {
+				seen[id] = true
+				break
+			}
+		}
 	}
-	// 思考配置会让 96 token 的预算失去意义（思考链先吃掉预算，正文为空或截断），
-	// 而首版又要求沿用来源的思考配置与历史——两者无法同时满足，直接跳过。
-	if cfg.Thinking || strings.TrimSpace(cfg.ReasoningEffort) != "" || len(cfg.ReasoningBody) > 0 {
-		return errors.New("来源启用了思考，预测的小输出预算不可用")
+	var out []string
+	for _, id := range predictEffortOrder {
+		if seen[id] {
+			out = append(out, id)
+		}
 	}
-	return nil
+	return out
+}
+
+// predictEffort 决定预测请求的思考档位（OpenAI 兼容 / Responses 下发 effort；Anthropic 不
+// 显式下发 thinking 即关思考，不走这里）。依据是模型配置表经 Config.ReasoningLevels 下发的
+// 该模型可用档位：
+//   - 含 none（配置表明确允许关思考）→ none；
+//   - 有档位但不含 none（如 deepseek-v4.1-flash 的 low/high/max、deepseek-v4-pro 的 high/max）
+//     → 最低档：发 none 会被服务商 400，降级后模型默认思考反而把 512 预算烧光；
+//   - 未知（没命中配置表 / 配置表没写档位 / 档位全是未知值）→ none（通用配置关思考）。
+func predictEffort(cfg Config) string {
+	levels := normalizePredictLevels(cfg.ReasoningLevels)
+	if len(levels) == 0 || levels[0] == "none" {
+		return "none"
+	}
+	return levels[0]
 }
 
 // predictPatchIssue 返回第一个不该出现在预测请求里的插件补丁键；空串表示通过。
@@ -151,13 +196,15 @@ func predictCacheControlCount(payload map[string]any) int {
 // `reasoning_effort` 是 OpenAI 官方字段，Responses 用 `reasoning.effort`。网关不认时
 // 一起摘掉重发一次（predictRejectsThinkingOff 判定）。
 //
-// 为什么要关：建议只要一句正文，思考链会把小预算烧光。实测 sensenova-6.8-flash 默认思考，
+// 为什么：建议只要一句正文，思考链会把小预算烧光。实测 sensenova-6.8-flash 默认思考，
 // 96/512 token 预算先被 reasoning 吃满，finish_reason=length、正文为空——5–10 秒只换来「没有建议」。
 // 同行（Zed 的 Zeta、Cursor 的 Fusion）都是为这个场景训练的**不思考**小模型，延迟以毫秒计。
+// 只在 predictEffort 判为 none（模型配置表允许关思考或未知）时调用；配置表有档位但不含
+// none 的模型改发最低档（见 predictFinalize）。
 func predictThinkingOffFields(provider ProviderKind, model string) map[string]any {
 	switch provider {
 	case ProviderAnthropic:
-		// Anthropic 不显式下发 thinking 就不思考；显式开启的来源已在 CheckPredictSupported 挡掉。
+		// Anthropic 不显式下发 thinking 就不思考；PredictConfig 已清掉 Thinking/ThinkingBudget。
 		return nil
 	case ProviderResponses:
 		return map[string]any{"reasoning": map[string]any{"effort": "none"}}
@@ -225,10 +272,34 @@ func predictFinalize(payload map[string]any, provider ProviderKind, tools []Tool
 		payload["max_tokens"] = PredictMaxTokens
 	}
 	payload["stream"] = true
-	// 关思考字段放在最后落定：插件补丁若试图改写它们，predictPatchIssue 已直接拒绝整次预测。
+	// 思考档位放在最后落定：插件补丁若试图改写它们，predictPatchIssue 已直接拒绝整次预测。
+	// 模型配置表（Config.ReasoningLevels）含 none 或未知 → 关思考（predictThinkingOffFields）；
+	// 有档位但不含 none → 最低档（predictEffort）。不能一律发 none：不支持的档位会被 400，
+	// 降级摘字段后模型回到服务端默认思考，512 预算会被思考链吃光。
 	if !cfg.noThinkingParam {
-		for key, value := range predictThinkingOffFields(provider, cfg.Model) {
-			payload[key] = value
+		switch provider {
+		case ProviderAnthropic:
+			// Anthropic 不显式下发 thinking 即关思考；PredictConfig 已清 Thinking/ThinkingBudget，
+			// 这里再兜底删一次，防止任何前置来源重新带入。
+			delete(payload, "thinking")
+		default:
+			effort := predictEffort(cfg)
+			if effort == "none" {
+				for key, value := range predictThinkingOffFields(provider, cfg.Model) {
+					payload[key] = value
+				}
+			} else {
+				// 按最低档开思考：构建时（Thinking=false）按模型名下发的关思考方言参数必须摘掉，
+				// 否则两者打架（如 GLM-5.3 配置表档位 low/high/max，但名字命中了 thinking.type）。
+				if key, _ := aiThinkingDisableParam(cfg.Model); key != "" {
+					delete(payload, key)
+				}
+				if provider == ProviderResponses {
+					payload["reasoning"] = map[string]any{"effort": effort}
+				} else {
+					payload["reasoning_effort"] = effort
+				}
+			}
 		}
 	}
 	return validatePredictPayload(payload, provider, tools, cfg)
@@ -252,19 +323,19 @@ func validatePredictPayload(payload map[string]any, provider ProviderKind, tools
 	if stream, ok := payload["stream"].(bool); !ok || !stream {
 		return errors.New("预测请求必须流式")
 	}
-	// 关思考字段必须真的在请求体里（补丁或后续步骤把它覆盖/删掉就会命中这里）。
-	if !cfg.noThinkingParam {
-		switch provider {
-		case ProviderResponses:
-			if reasoning, ok := payload["reasoning"].(map[string]any); !ok || reasoning["effort"] != "none" {
-				return errors.New("预测请求必须关闭思考（reasoning.effort=none）")
+	// 思考档位必须真的在请求体里（补丁或后续步骤把它覆盖/删掉就会命中这里）。
+	if provider == ProviderAnthropic {
+		if _, has := payload["thinking"]; has {
+			return errors.New("预测请求不得开启思考（Anthropic thinking）")
+		}
+	} else if !cfg.noThinkingParam {
+		effort := predictEffort(cfg)
+		if provider == ProviderResponses {
+			if reasoning, ok := payload["reasoning"].(map[string]any); !ok || reasoning["effort"] != effort {
+				return fmt.Errorf("预测请求思考档位必须为 %s（reasoning.effort）", effort)
 			}
-		case ProviderAnthropic:
-			// 不下发 thinking 就是不思考；显式开启的来源已在能力判定阶段挡掉。
-		default:
-			if payload["reasoning_effort"] != "none" {
-				return errors.New("预测请求必须关闭思考（reasoning_effort=none）")
-			}
+		} else if payload["reasoning_effort"] != effort {
+			return fmt.Errorf("预测请求思考档位必须为 %s（reasoning_effort）", effort)
 		}
 	}
 	limitKey := "max_tokens"
@@ -337,9 +408,8 @@ func (t *Transport) rememberPredictCaps(key string, caps predictCapabilities) {
 
 // streamPredict 执行一次预测发送。调用方负责总期限（PredictTimeout）与事件落点。
 func (t *Transport) streamPredict(ctx context.Context, cancel context.CancelCauseFunc, id string, cfg Config, messages []Message, tools []ToolDef, emit Emitter) error {
-	if err := CheckPredictSupported(cfg); err != nil {
-		return err
-	}
+	// 来源/辅助模型启用了思考也照发：预测请求一律关思考（见 PredictConfig）。
+	cfg = PredictConfig(cfg)
 	// 预测不统计流式 usage（省一次参数兼容面）。**关思考**照发：建议只要一句正文，
 	// 思考链会把小预算烧光（实测 sensenova-6.8-flash 默认思考 → finish_reason=length、
 	// 正文为空）。方言由 predictThinkingOffFields 给出；网关不认时下面摘掉重发一次。

@@ -149,12 +149,10 @@ func (c *Chat) sendPredict(sessionId string, cfg aitransport.Config, messages []
 	if cfg.MaxTokens <= 0 || cfg.MaxTokens > aitransport.PredictMaxTokens {
 		cfg.MaxTokens = aitransport.PredictMaxTokens
 	}
-	// 能力判定在绑定时先做一次：不通过连请求都不发。这里与下面几条校验失败都留日志——
-	// 「用户从来看不到建议」与「根本没发请求」在界面上无法区分，诊断只能靠这条线。
-	if err := aitransport.CheckPredictSupported(cfg); err != nil {
-		c.logf("info", "AI 预测跳过（model=%s host=%s）：%v", cfg.Model, aitransport.BaseHost(cfg.BaseURL), err)
-		return err
-	}
+	// 来源/辅助模型启用了思考也预测：预测请求一律关思考（PredictConfig 清空思考配置）。
+	// 后面的校验失败都留日志——「用户从来看不到建议」与「根本没发请求」在界面上无法区分，
+	// 诊断只能靠这条线。
+	cfg = aitransport.PredictConfig(cfg)
 	if err := aitransport.ValidateConfig(cfg); err != nil {
 		c.logf("info", "AI 预测跳过（model=%s）：配置无效：%v", cfg.Model, err)
 		return err
