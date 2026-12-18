@@ -66,8 +66,9 @@ var ErrSessionGone = errors.New("session-gone: 会话已被删除")
 
 // ===== 存储结构与工作区分桶 =====
 type Store struct {
-	Root     string
-	DeleteFn func(string) error
+	archiveOffsets archiveOffsetCache
+	Root           string
+	DeleteFn       func(string) error
 	// bucketed=true 时会话目录按工作区短哈希分桶（仅 ai-sessions 用；aigroups 保持平铺）。
 	bucketed bool
 	// readLimitOverride 单会话正文读取上限的测试覆盖（0 = 用 aiSessionReadLimit 常量），

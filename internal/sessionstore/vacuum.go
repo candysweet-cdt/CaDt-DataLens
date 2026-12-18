@@ -939,21 +939,19 @@ func liveSetOf(plan *vacuumPlan) map[int]bool {
 // ArchivePage 是 sidecar 的分页读取结果：offset/limit 按非空事件行计。
 // events 是原始事件行（{v,t,mid,a:1,m}），前端直接喂 replaySessionLog 复用同语义。
 type ArchivePage struct {
-	Total  int      `json:"total"`
-	Offset int      `json:"offset"`
-	Events []string `json:"events"`
+	Total      int      `json:"total"`
+	Offset     int      `json:"offset"`
+	Events     []string `json:"events"`
+	NextOffset int      `json:"nextOffset"`
+	Complete   bool     `json:"complete"`
+	Generation string   `json:"generation"`
 }
 
-// ReadArchive 分页读 sidecar。文件不存在返回空页（从未整理过的会话）。
-// 只读不加锁：与在途 vacuum 的竞态最坏读到半行（按撕裂尾丢弃），下次读自愈。
+// ReadArchive uses a generation-bound sparse offset index. Atomic replacement,
+// vacuum or deletion invalidate a whole response rather than returning mixed history.
 func (s *Store) ReadArchive(id string, offset, limit int) (ArchivePage, error) {
-	if offset < 0 {
-		offset = 0
-	}
-	if limit < 0 {
-		limit = 0
-	}
-	page := ArchivePage{Offset: offset, Events: []string{}}
+	offset, limit = max(0, offset), max(0, limit)
+	page := ArchivePage{Offset: offset, NextOffset: offset, Events: []string{}, Complete: true, Generation: "none"}
 	dir, err := s.sessionDir(id)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -961,33 +959,30 @@ func (s *Store) ReadArchive(id string, offset, limit int) (ArchivePage, error) {
 		}
 		return page, err
 	}
-	f, err := os.Open(filepath.Join(dir, aiSessionArchiveName))
+	if hasVacuumState(dir) || s.gone(id) {
+		return page, errorHistoryChanged
+	}
+	path := filepath.Join(dir, aiSessionArchiveName)
+	source, err := openArchiveSource(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return page, nil
-		}
 		return page, err
 	}
-	defer f.Close()
-	reader := bufio.NewReaderSize(f, 1<<20)
-	for {
-		line, readErr := reader.ReadBytes('\n')
-		if len(line) > 0 && line[len(line)-1] == '\n' {
-			if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
-				if page.Total >= offset && len(page.Events) < limit {
-					page.Events = append(page.Events, string(trimmed))
-				}
-				page.Total++
-			}
-		}
-		if readErr != nil {
-			if errors.Is(readErr, io.EOF) {
-				break
-			}
-			return page, readErr
-		}
+	defer source.close()
+	if source.file == nil {
+		return page, s.archiveSourceStillCurrent(id, dir, "")
 	}
-	return page, nil
+	index, err := s.getArchiveOffsets(id, dir, path, source)
+	if err != nil {
+		return page, err
+	}
+	data := page
+	if err := readArchiveOffsetPage(source, index, &data, limit); err != nil {
+		return page, err
+	}
+	if err := s.archiveSourceStillCurrent(id, dir, source.fingerprint); err != nil {
+		return page, err
+	}
+	return data, nil
 }
 
 // ReadForce 读取正文且不做体积检查：真空角落的「临时加载」专用
