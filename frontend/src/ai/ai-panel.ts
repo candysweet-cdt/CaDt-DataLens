@@ -5371,11 +5371,11 @@ export function createAIPanel(options: AIPanelOptions) {
             newAssistantMessage, configForProfile, subAgentConfigFor, subAgentModelTarget, subAgentModelPick,
             subAgentModelChoices,
             // 后台浏览器行点击 → 在内容区可见标签页打开地址（悬浮窗没有内容区，注入 null 后点击提示降级）
-            openBrowserTab: !openBrowserTab || window.__aiFloatWindow ? null : (url: string) => openBrowserTab(url),
+            openBrowserTab: !openBrowserTab || window.__aiFloatWindow ? null : (url: string) => panelWindow.revealBrowserFromHud(openBrowserTab(url)),
             // 会话自己的浏览器标签页：切到内容区查看 / 关闭 / 撤销后台授权。
             // 有 doc 的标签页直接切过去；mode=background 的实例没有 doc，由宿主适配成可见标签页。
             activateBrowserTab: window.__aiFloatWindow ? null : (showBrowserTab
-                ? (tabId: string, info?: any) => showBrowserTab(tabId, info)
+                ? (tabId: string, info?: any) => panelWindow.revealBrowserFromHud(showBrowserTab(tabId, info))
                 : (tabId: string) => runHostAppAction('activate_tab', {id: tabId})),
             closeBrowserTab: window.__aiFloatWindow ? null : (closeBrowserTab
                 ? (tabId: string) => closeBrowserTab(tabId)
@@ -5543,7 +5543,22 @@ export function createAIPanel(options: AIPanelOptions) {
         subagentsMod.initHud();
     }
 
-
+    // 设置窗专用启动（宿主 window-ai 的 settingsOnly 分支调用）：只做设置域需要的那一片。
+    // 刻意不跑 boot() 的会话运行时——initSessionList / adoptWorkspaceSession（会改写并保存
+    // active 会话配置）/ 队列恢复 / 子代理 HUD 一律不执行，设置窗因此不持有会话、不挂会话监听，
+    // 也不再参与定时任务的跨窗口抢占。
+    let settingsOnlyBooted = false;
+    function bootSettings() {
+        if (bootState.done) return;
+        bootState.done = settingsOnlyBooted = true;
+        bindSettingsPane();
+        whenConfigReady();
+        // 设置页三张表（MCP 工具 / 外部工具来源 / 桌面控制可用性）的数据来源，与会话无关。
+        // 忽略原因：MCP 清单拉取失败不影响设置页，世代事件 mcp-status-changed 会补推
+        Promise.resolve(mcpMod.refresh()).catch(() => {});
+        void refreshDesktopAvailability();
+        void loadExternalToolsConfig();
+    }
 
     // 群聊成员模型解析（ai-group-* 域经 aiGroupApi.resolveModel 调用）：
     // '账号id|模型id' → {account, entry, profileCfg, label}；失效返回 null，不静默回退。
@@ -5599,6 +5614,8 @@ export function createAIPanel(options: AIPanelOptions) {
     return {
         // 第二段启动（渲染 / 读盘 / 订阅）：构造期不调用，由宿主在装配完成后触发。
         boot,
+        // 设置窗专用启动：只装配设置域，不启动会话运行时。
+        bootSettings,
         toggle,
         open,
         isOpen,
@@ -5668,7 +5685,8 @@ export function createAIPanel(options: AIPanelOptions) {
         // 计划文件清除后的会话侧收尾（设置 → 存储与清理 → 计划文件）：清 activePlan + 写墓碑。
         // 会话内存态只有本窗口摸得到，所以这一步必须由面板提供，settings 域经 deps 调进来。
         planCleanup: planCleanupMod,
-        whenReady: () => Promise.all([whenConfigReady(), whenSessionsReady()]).then(() => undefined),
+        // 设置窗只启动了设置域：等会话就绪会反过来触发读盘启动，那里只等配置。
+        whenReady: () => Promise.all([whenConfigReady(), settingsOnlyBooted ? Promise.resolve([]) : whenSessionsReady()]).then(() => undefined),
         harnessPreferences: createAIHarnessPreferences({
             ready: reloadAIConfigFromDisk,
             getConfig: () => config,

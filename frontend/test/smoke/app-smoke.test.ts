@@ -342,6 +342,68 @@ test('AI 面板启动时恢复已有的本地会话（旧版存储）', async ()
     }
 });
 
+
+test('终端→后台浏览器：空编辑区立即显示；再点复用实例，关掉最后一页后仍可看', async () => {
+    const {navigate, evaluate, waitFor, click, addInitScript} = state.page;
+    const saved = {id:'hud-smoke', title:'后台浏览器测试', browserTabId:'qa-browser', messages:[]};
+    const init = await addInitScript(`localStorage.setItem('datalens-ai-storage','legacy');
+        localStorage.setItem('datalens-ai-sessions',${JSON.stringify(JSON.stringify([saved]))});
+        localStorage.setItem('datalens-settings',JSON.stringify({...JSON.parse(localStorage.getItem('datalens-settings') || '{}'),editorExpandOnNewTab:false}));`);
+    const row = async (key: string) => {
+        await click('#ai-chip-terms');
+        const button = '[data-row-key="' + key + '"]';
+        await waitFor(`!!document.querySelector('${button}')?.getBoundingClientRect().width`);
+        await click(button);
+    };
+    // 不仅检查 active：全屏遮盖时 doc 也已是 active，但原生控件仍然 stowed。
+    const attached = `window.__lens.file?.browserApplied?.visible === true
+        && window.__mockBrowserPlace.get(window.__lens.file.id)?.place === 'attached'
+        && document.querySelector('#tabs-host .tab.active')?.getBoundingClientRect().width > 0`;
+    try {
+        await navigate(state.server.url + '?empty&hudBrowser');
+        await readBootedAISessions(state.page);
+        await evaluate("document.querySelector('#onboarding-view [data-ob-skip]')?.click(); window.__lens.aiPanel.open(true)");
+        await waitFor("!document.documentElement.classList.contains('app-booting')");
+        // 文件内共用 browser profile；先复刻用户实际关掉最后一个标签的路径。
+        for (let n = 0; n < 8 && await evaluate('window.__lens.docs.length'); n++) {
+            await click('#tabs-host .tab.active .tab-close');
+        }
+        await waitFor('window.__lens.docs.length === 0');
+        await evaluate("window.__lens.aiPanel.setMode('fullscreen')");
+        await evaluate("window.__backend.BrowserOpen('qa-browser','about:blank','sess-hud-smoke')");
+        await evaluate("window.__backend.BrowserReadHidden('hud-smoke','about:blank',1,200)");
+        assert.equal(await evaluate('window.__lens.docs.length'), 0, '后台实例不抢标签');
+        await row('ai-browser');
+        await waitFor(attached);
+        assert.equal(await evaluate("window.__lens.file.id"), 'qa-browser');
+        assert.equal(await evaluate("window.__lens.aiPanel.getMode()"), 'fullscreen', '保留打开 AI 时的形态偏好');
+
+        await evaluate("window.__lens.aiPanel.open(true); window.__lens.aiPanel.setMode('dock')");
+        await row('ai-browser');
+        await waitFor(attached);
+        assert.equal(await evaluate('window.__lens.docs.length'), 1, '反复点击不复制实例');
+        await click('#tabs-host .tab.active .tab-close');
+        await waitFor("!window.__lens.docs.length && window.__mockBrowserPlace.get('qa-browser')?.place === 'stowed'");
+        await row('ai-browser');
+        await waitFor(attached);
+
+        await click('#editor-collapse-strip');
+        await waitFor("document.querySelector('#top-row').classList.contains('ai-editor-collapsed')");
+        await row('hidden-browser');
+        await waitFor(attached);
+        assert.notEqual(await evaluate('window.__lens.file.id'), 'qa-browser', '读取器独立打开预览，并非夺取未展示的原生读取器');
+        assert.equal(await evaluate("JSON.parse(localStorage.getItem('datalens-settings')).editorExpandOnNewTab"), false);
+        await evaluate("window.__lens.runAppAction('split_editor', {side:'right'}, 'full', 'hud-smoke')");
+        await waitFor("document.querySelectorAll('#tabs-host .egroup').length === 2");
+        await row('ai-browser');
+        await waitFor(attached);
+        assert.equal(await evaluate('window.__lens.file.id'), 'qa-browser', '分栏时聚焦原实例所属的栏');
+        assert.equal(await evaluate("document.querySelectorAll('#tabs-host .egroup').length"), 2);
+    } finally {
+        await init.dispose();
+    }
+});
+
 test('会话侧栏：原生 Tab、Shift+F10、Esc 和空格打开操作菜单', async () => {
     const page = state.page;
     await page.navigate(state.server.url + '?jsonl&sessionKeyboard');

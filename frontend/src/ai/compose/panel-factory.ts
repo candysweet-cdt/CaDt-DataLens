@@ -66,6 +66,8 @@ export type PanelEditorCollapsePort = {
 export type PanelWindow = {
     /** 停靠模式自适应：内容区没打开文件时占满，打开文件后回到分屏宽度。 */
     refreshDockFill: () => void;
+    /** 用户从终端胶囊点开网页后，让出被当前面板遮住的编辑区。 */
+    revealBrowserFromHud: <T>(doc: T) => T;
     /** 面板形态唯一的落地点（dock / fullscreen 的 DOM 归属 + 三处重排）。 */
     applyMode: (nextMode: string, persist?: boolean) => void;
     /** 用户手势入口（面板 […] 菜单 / 设置页 / 视图菜单）：'float' 转开悬浮窗。 */
@@ -186,6 +188,14 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
         geom.positionOverlays();
         // 无文件占满 ↔ 分屏宽度切换：按新宽度刷新导航滑轨显隐
         geom.refreshRail();
+    }
+
+    // 只用于用户显式点「查看」，不影响 AI 在后台开页，也不修改面板模式偏好。
+    function revealBrowserFromHud<T>(doc: T): T {
+        if (!doc || ports.windowCtl.floatWindow()) return doc;
+        if (ports.editorCollapse.isCollapsed()) ports.editorCollapse.collapse(false);
+        if (geom.mode() === 'fullscreen' && geom.isOpen()) geom.openPanel(false);
+        return doc;
     }
 
     // 面板形态唯一的落地点，只由用户手势触发（面板 […] 菜单 / 设置页 / 视图菜单）。
@@ -724,5 +734,5 @@ export function createPanelDomain(ports: PanelPorts): PanelDomain {
         ports.window.addEventListener('resize', resizePort.onWindowResize);
     }
 
-    return {bind, window: {refreshDockFill, applyMode, setMode, toggleFloatFullscreen, setFloatCollapsed, applyPanelSide, togglePanelSide, resize: resizePort}};
+    return {bind, window: {refreshDockFill, revealBrowserFromHud, applyMode, setMode, toggleFloatFullscreen, setFloatCollapsed, applyPanelSide, togglePanelSide, resize: resizePort}};
 }
