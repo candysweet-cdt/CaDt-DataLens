@@ -1,6 +1,6 @@
 // shell/ai-panel-deps.ts：createAIPanel 的装配参数（宿主能力清单）。
 //
-// 从 main.js 的 initAIPanel 搬出（2026-12）。这里只是**清单**，没有逻辑：
+// 从 main.js 的 initAIPanel 搬出。这里只是**清单**，没有逻辑：
 // 把宿主（DOM / 服务 / UI 基础设施 / 跨域动作）整理成 ai-panel 认识的形状。
 //
 // 为什么单独成文件：这段对象字面量是 main.js 类型化时最大的单点

@@ -50,7 +50,7 @@ import {DESKTOP_AVAILABILITY} from '../tools/ai-desktop-control.ts';
 
 // ── MCP 客户端 ────────────────────────────────────────────────────────────────
 // 必须最早构造：createSessionData 的启动兜底会读 desktopMod.installedCount()，
-// 而 desktopMod 的 mcpToolDefs 读口引用 mcpMod（2026-12 TDZ 修复，见 ai-panel.js:938）。
+// 而 desktopMod 的 mcpToolDefs 读口引用 mcpMod（TDZ 修复，见 ai-panel.js:938）。
 export type McpPorts = {
     backend: any;
     flash: (text: string, error?: boolean) => void;

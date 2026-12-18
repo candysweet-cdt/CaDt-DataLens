@@ -25,7 +25,7 @@ type AppBrowserMemoDeps = {
 };
 
 export function createAppBrowserMemoActions(deps: AppBrowserMemoDeps): Record<string, (p: any, ctx: any) => any> {
-    // 构造期 fail-fast：把对象当 getter 传进来时五个便签动作会同时静默失效（2026-12-05 实机走查命中）
+    // 构造期 fail-fast：把对象当 getter 传进来时五个便签动作会同时静默失效（实机走查命中）
     if (typeof deps.memoApi !== 'function') {
         throw new Error('createAppBrowserMemoActions: deps.memoApi 必须是 getter（() => memoApi），不能直传对象');
     }

@@ -21,7 +21,7 @@ import (
 
 // appIconID 是 exe 内嵌图标组编号。非 Windows 没有 rsrc 图标资源，能力为假（0）。
 // 必须与 Windows 版同名：NewApp 的 notify.Deps.IconID 是平台无关代码，直接读它
-// （2026-12 交叉编译红过一次：只留了 appTrayIconID 函数，漏了这个符号本身）。
+// （交叉编译红过一次：只留了 appTrayIconID 函数，漏了这个符号本身）。
 const appIconID = 0
 
 func showWindowWhenReady(win *application.WebviewWindow, maximised bool) {

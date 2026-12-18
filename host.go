@@ -7,7 +7,7 @@ package main
 //     P2 起多窗口共享一个 App 服务实例，窗口级状态经 window_host.go 的 windowState 归属。
 //   - host_wiring.go：各引擎包的 deps 注入（原本是每域一个 `*_app.go`）。
 //
-// 2026-12 又并入 event_owner.go（事件归属绑定 + 定向投递）：它本身就是「事件出口」的
+// 又并入 event_owner.go（事件归属绑定 + 定向投递）：它本身就是「事件出口」的
 // 另一半，与 emitAppEvent / emitWindowEventTo 同一职责，拆两份文件反而要跨文件读。
 //
 // **init 顺序纪律**：Go 的 init 先按文件名字典序、同一文件内按声明顺序。
@@ -172,7 +172,7 @@ func clipboardGetText() (string, error) {
 }
 
 // ---- 各引擎宿主注入（原 host_wiring.go）的接线地图 ----
-// 2026-12 起所有引擎依赖都走 New(Deps) 在 NewApp 里构造期注入，包级 init 注入已全部退场；
+// 起所有引擎依赖都走 New(Deps) 在 NewApp 里构造期注入，包级 init 注入已全部退场；
 // 下面这份清单保留为「某个域该在哪注入、以及为什么」的读法，不再是可执行代码。
 //
 // ---- AI 传输与对话（internal/aitransport + internal/aichat）----
@@ -226,7 +226,7 @@ func clipboardGetText() (string, error) {
 // ---- 开发者工具的宿主注入 ----
 // 目录结构导出的保存对话框与写盘是宿主动作（引擎不碰 Wails 与 App）：
 // 对话框走 wailsApp（App 零值也能用，只要 wailsApp 已创建）；写盘走 fileio。
-// 2026-12 起改为构造期注入（structuredir.New），装配在 NewApp——这里不再有包级 SetDeps。
+// 起改为构造期注入（structuredir.New），装配在 NewApp——这里不再有包级 SetDeps。
 
 // mcpCloseAll 应用退出前全量关闭（总预算 8s）。beforeClose 与 ForceClose 都走这里。
 func (a *App) mcpCloseAll() {

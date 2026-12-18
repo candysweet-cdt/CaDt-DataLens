@@ -41,6 +41,7 @@ installModalStack(window);
 let closeQuestion: ((choice: string) => void) | undefined;
 const state = new LightState();
 
+// ===== 轻编辑器基础工具（提示 / 询问 / 错误文案） =====
 function notify(value: string, alert = false) {
     const status = el('message');
     status.textContent = status.title = value;
@@ -75,6 +76,7 @@ function ask(title: string, detail: string, choices: [string, string][], input?:
     });
 }
 
+// ===== 模式加载与舞台准备 =====
 // Only locally vendored Ace mode names derived from the shared extension table.
 // Never build a script path from a raw filename or remote plugin.
 async function loadMode(mode: string): Promise<string> {
@@ -125,6 +127,7 @@ async function prepareStage(reply: Reply): Promise<Stage> {
 
 type InstallWindow = (runtime: ReturnType<typeof createRuntimeAdapter>) => void;
 
+// ===== 编辑器启动与后端调用 =====
 export function startLightEditor(installWindow: InstallWindow) {
     void run(installWindow).catch(e => notify(errorText(e), true));
 }
@@ -149,6 +152,7 @@ async function run(installWindow: InstallWindow) {
     const invoke = (command: string, text = '', revision = state.revision, generation = state.generation) =>
         rt.Call.ByName('main.App.LightEditor', command, generation, revision, text) as Promise<Reply>;
     const content = () => stage?.editor?.getValue() || '';
+// ===== 脏标记、光标与视图上报 =====
     function mark() {
         if (!stage) return;
         const title = (state.dirty ? '● ' : '') + stage.file.name + ' · 轻量编辑';
@@ -188,6 +192,7 @@ async function run(installWindow: InstallWindow) {
             if (!state.frozen) void reportView(focused).catch(e=>console.warn('轻量窗口位置回执失效',e));
         },focused?0:125);
     }
+// ===== 编辑锁与绘制 =====
     function lock() {
         state.frozen = writing || !!hold;
         stage?.editor?.setReadOnly(state.readOnly || state.frozen);
@@ -202,6 +207,7 @@ async function run(installWindow: InstallWindow) {
         notify(state.conflict ? '磁盘版本已变化，原文未覆盖' : stage.reason || (state.dirty ?
             (latestDraft === state.revision ? '未保存 · 已留恢复草稿' : '未保存') : '已同步'), state.conflict);
     }
+// ===== 草稿持久化与自动保存 =====
     function persist(job: () => Promise<void>) {
         queue = queue.then(job).catch(e => notify('草稿未写入：' + errorText(e),true));
         return queue;
@@ -225,6 +231,7 @@ async function run(installWindow: InstallWindow) {
             mark();paint();
         });
     }
+// ===== 变更与独占模式 =====
     function onChange() {
         const wasDirty = state.dirty;
         if (!state.edited()) return;
@@ -252,6 +259,7 @@ async function run(installWindow: InstallWindow) {
         const result = await invoke('copy',content());
         if (result.notice) notify(result.notice);
     }
+// ===== 保存、离开拦截与崩溃恢复 =====
     async function save() {
         if (!state.dirty || !stage?.editor || state.readOnly) return !state.dirty;
         const gen=state.generation,rev=state.revision,text=content();
@@ -304,6 +312,7 @@ async function run(installWindow: InstallWindow) {
         latestDraft=0;
         mark();paint();
     }
+// ===== 挂载与对外动作 =====
     async function mount(command: 'boot'|'choose'|'drop'|'reload'|'action',discard=false,token='') {
         const result=await invoke(command,token);
         if (result.action==='focus') {

@@ -182,6 +182,7 @@ const NAME_ICONS = [
     ['sub2-api', 'sub2api'],
 ];
 
+// ===== 主机名归一与图标键解析 =====
 function iconHostOf(baseURL: unknown): string {
     const text = String(baseURL || '').trim();
     if (!text) return '';
@@ -204,6 +205,7 @@ export function providerIconKeyForHost(baseURL: unknown): string {
     return '';
 }
 
+// ===== 按供应商名解析图标键 =====
 export function providerIconKeyForName(name: unknown): string {
     const text = String(name || '').toLowerCase();
     if (!text) return '';
@@ -213,6 +215,7 @@ export function providerIconKeyForName(name: unknown): string {
     return '';
 }
 
+// ===== 图标解析与 SVG 输出 =====
 // 解析账号的图标键：host 精确优先，名称关键词兜底；都未命中返回 ''（调用方画首字母瓦片）。
 export function resolveProviderIcon(profile: ProviderProfileLike | null | undefined): string {
     if (!profile) return '';
@@ -243,6 +246,7 @@ export function providerIconSvg(key?: string, size?: unknown): string {
         '" fill="currentColor" aria-hidden="true">' + body + '</svg>';
 }
 
+// ===== 首字母占位与图标块 HTML =====
 // cc-switch 同款：按 Unicode 码位安全取首字母（≤2 字符，大写）——emoji / UTF-16
 // 代理对不会被截半。全空返回 'AI'。
 export function getProviderInitials(name: unknown): string {

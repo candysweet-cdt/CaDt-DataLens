@@ -200,7 +200,7 @@ func atoiSafe(s string) int {
 }
 
 // stripDiffPathTimestamp 处理普通 `diff -u` 的文件头：GNU diff 会在路径后跟一个
-// TAB 与时间戳（`--- a/x.txt	2026-11-27 10:00:00.000000000 +0800`）。整段当路径
+// TAB 与时间戳（`--- a/x.txt	 10:00:00.000000000 +0800`）。整段当路径
 // 会命中「不允许绝对路径或盘符」的冒号判定，外部补丁一律 blocked。
 // 只按 TAB 切：路径本身可能含空格（git 对含空格的路径加引号、不走这条分支）。
 func stripDiffPathTimestamp(field string) string {

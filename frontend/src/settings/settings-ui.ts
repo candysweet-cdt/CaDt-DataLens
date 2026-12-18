@@ -239,7 +239,7 @@ export type SettingsAiApi = {
  */
 type SettingsUiDeps = {
     nativeWindow?: boolean;
-    // 宿主实际传入、接口原先漏声明（2026-12 按调用点对账补齐）
+    // 宿主实际传入、接口原先漏声明（按调用点对账补齐）
     activity?: any;
     appPages?: any;
     envVars?: any;
@@ -722,7 +722,7 @@ function openSettings(pane: string = 'general', preset?: string) {
 function showLocalSettings(pane: string, preset?: string) {
     // 方案 C：打开设置前先从 localStorage 重读一次，兜住事件广播错过的变更。
     reloadSettingsFromDisk();
-    // 插件中心已迁为应用页面标签页（2026-12-11）：设置侧不再有 plugins pane。
+    // 插件中心已迁为应用页面标签页：设置侧不再有 plugins pane。
     // 这里把原入口转成「开标签页 + 落到市场段」，preset 仍是市场搜索词
     // （语音输入选「离线模型」就是靠它把 offline-voice-input 搜出来）。
     if (pane === 'plugins') {

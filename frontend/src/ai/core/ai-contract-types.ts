@@ -1,4 +1,4 @@
-// ai-contract-types.ts：AI 域 deps 契约的横切基础类型（2026-12）。
+// ai-contract-types.ts：AI 域 deps 契约的横切基础类型。
 //
 // ## 为什么需要这个文件
 // `src/ai/**` 下 157 个 `*Deps` 接口、2203 个字段，其中 1224 个是 `any`——接口在，但类型门

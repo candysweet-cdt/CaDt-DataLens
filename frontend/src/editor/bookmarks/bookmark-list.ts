@@ -9,7 +9,6 @@ type BookmarkDocLike = { path?: string; name?: string; content?: unknown; editor
 
 const PREVIEW_MAX = 72;
 
-/**   doc   */
 function docLines(doc: BookmarkDocLike | null): string[] | null {
     try {
         if (doc && doc.editor && typeof doc.editor.getText === 'function') {
@@ -29,7 +28,6 @@ export function linePreview(lines: unknown, line: number, max: number = PREVIEW_
 }
 
 // bookmarkOverview：按路径排序的书签分组，行号对外一律 1-based（line），内部 0-based（row）。
-/**   docs   */
 export function bookmarkOverview(docs: unknown): Array<{ path: string; name: string; rows: Array<{ row: number; line: number; preview: string; }>; }> {
     const list = Array.isArray(docs) ? docs : [];
     
@@ -51,7 +49,6 @@ export function bookmarkOverview(docs: unknown): Array<{ path: string; name: str
 }
 
 // formatBookmarkListText：给 AI 的紧凑文本（动作返回字符串直通模型）。
-/**   groups   */
 export function formatBookmarkListText(groups: unknown): string {
     const list = Array.isArray(groups) ? groups : [];
     if (!list.length) return '当前没有书签。在代码/文本视图把光标放到目标行按 F11 添加；或用 add_bookmark 指定文件与行。';

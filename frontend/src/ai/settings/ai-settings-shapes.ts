@@ -1,4 +1,4 @@
-// ai-settings-shapes.ts：settings 域 deps 契约共用的宿主对象投影（2026-12，S1 类型化）。
+// ai-settings-shapes.ts：settings 域 deps 契约共用的宿主对象投影（S1 类型化）。
 //
 // ## 为什么单独一个文件
 // 账号 / 模型条目 / 模型配置表 / 用量快照这四个对象被本域**多个**模块当 deps 字段用

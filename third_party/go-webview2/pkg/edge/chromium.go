@@ -60,7 +60,7 @@ type Chromium struct {
 	controller *ICoreWebView2Controller
 	webview    *ICoreWebView2
 	inited     uintptr
-	// 本地补丁（2026-12-06）：创建期的放弃标志与失败原因，见 Embed。
+	// 本地补丁：创建期的放弃标志与失败原因，见 Embed。
 	createFailed                     uint32 // 创建期已有失败（原子）：Embed 的等待循环据此立即返回
 	embedAborted                     uint32 // Embed 已放弃返回（原子）：迟到的完成回调据此收尾，不再往下建控制器
 	embedErr                         error  // 最近一次创建期失败的原因（只在 Embed 所在线程读写）
@@ -83,7 +83,7 @@ type Chromium struct {
 	BrowserPath           string
 	AdditionalBrowserArgs []string
 	// EmbedTimeout 是 Embed 等环境 / 控制器创建完成的上限（0 = embedDefaultTimeout）。
-	// 本地补丁（2026-12-06）：上游的等待没有上限，见 Embed。
+	// 本地补丁：上游的等待没有上限，见 Embed。
 	EmbedTimeout time.Duration
 
 	// permissions
@@ -157,7 +157,7 @@ func (e *Chromium) ShuttingDown() {
 }
 
 func (e *Chromium) errorCallback(err error) {
-	// 本地补丁（2026-11-16）：上游在这里回调后无条件 os.Exit(1)。本仓把内嵌 WebView2
+	// 本地补丁：上游在这里回调后无条件 os.Exit(1)。本仓把内嵌 WebView2
 	// 跑在独立宿主线程上，页面 postMessage 非字符串等可恢复错误会走到这里，
 	// 直接退进程等于整个应用闪退。改为只通知回调方，由调用方隔离故障实例。
 	e.globalErrorCallback(err)
@@ -200,14 +200,14 @@ func (e *Chromium) Embed(hwnd uintptr) bool {
 
 	if e.BrowserPath != "" {
 		if _, err = os.Stat(e.BrowserPath); errors.Is(err, os.ErrNotExist) {
-			// 本地补丁（2026-12-06）：路径不存在就到此为止——上游记下失败后仍然继续建环境
+			// 本地补丁：路径不存在就到此为止——上游记下失败后仍然继续建环境
 			e.embedFail(fmt.Errorf("browser path '%s' does not exist", e.BrowserPath))
 			return false
 		}
 	}
 
 	browserArgs := strings.Join(e.AdditionalBrowserArgs, " ")
-	// 本地补丁（2026-12-06）：创建在途期间把 e 登记保活——原生侧握着 e.controllerCompleted 的裸指针，
+	// 本地补丁：创建在途期间把 e 登记保活——原生侧握着 e.controllerCompleted 的裸指针，
 	// Embed 超时返回、调用方放手之后它不能被 GC 回收（否则迟到的回调就是释放后使用）
 	embedKeepAlive(e, true)
 	if err := createCoreWebView2EnvironmentWithOptions(e.BrowserPath, dataPath, e.envCompleted, browserArgs); err != nil {
@@ -224,7 +224,7 @@ func (e *Chromium) Embed(hwnd uintptr) bool {
 		return false
 	}
 
-	// 本地补丁（2026-12-06）：等待加上限。上游在 GetMessageW 里无界等待完成回调；环境或
+	// 本地补丁：等待加上限。上游在 GetMessageW 里无界等待完成回调；环境或
 	// 控制器创建失败时 inited 永不置位，Embed 永不返回，调用线程从此卡在这个循环里
 	// （故障注入实测：DataPath 建不出来 / BrowserPath 不存在，30s 后仍未返回）。本仓把
 	// WebView2 跑在唯一的宿主线程上，卡死一次就没有第二次。现在：创建期的失败立即结束
@@ -278,7 +278,7 @@ func (e *Chromium) Embed(hwnd uintptr) bool {
 }
 
 const (
-	// embedDefaultTimeout 是 Embed 等待创建完成的默认上限（本地补丁 2026-12-06）。实测创建最长约 20s
+	// embedDefaultTimeout 是 Embed 等待创建完成的默认上限（本地补丁）。实测创建最长约 20s
 	// （首启 / 慢盘），留三倍余量；超时意味着运行时已经出了问题，再等也不会好。
 	embedDefaultTimeout = 60 * time.Second
 	// embedPollInterval 是等待循环的单次阻塞时长：回调经窗口消息到达，轮询只为兜超时。
@@ -289,7 +289,7 @@ const (
 	qsAllInput = 0x04FF
 )
 
-// 本地补丁（2026-12-06）：创建在途的 Chromium 对象登记表。原生侧握着完成回调对象的裸指针，
+// 本地补丁：创建在途的 Chromium 对象登记表。原生侧握着完成回调对象的裸指针，
 // 调用方（Embed 的调用者）可能已经放手，这里留一份引用直到迟到的回调到齐。
 var (
 	embedPendingMu sync.Mutex
@@ -312,13 +312,13 @@ func embedKeepAlive(e *Chromium, add bool) {
 	delete(embedPending, e)
 }
 
-// EmbedErr 返回最近一次 Embed 失败的原因（没有失败过返回 nil）。本地补丁（2026-12-06）：
+// EmbedErr 返回最近一次 Embed 失败的原因（没有失败过返回 nil）。本地补丁：
 // Embed 只返回 bool，具体原因以前只进 errorCallback 的日志，调用方没法把它报给用户。
 func (e *Chromium) EmbedErr() error { return e.embedErr }
 
 // embedFail 记下「创建期的失败」并通知调用方：Embed 的等待循环据此立即返回。
 // 创建期跑在调用线程自己的泵上，这里的读写与等待循环同线程，不需要额外同步。
-// 本地补丁（2026-12-06）。
+// 本地补丁。
 func (e *Chromium) embedFail(err error) {
 	atomic.StoreUint32(&e.createFailed, 1)
 	e.embedErr = err
@@ -326,7 +326,7 @@ func (e *Chromium) embedFail(err error) {
 }
 
 // closeController 调 ICoreWebView2Controller::Close。库没导出 Close（vtable 镜像只到
-// NotifyParentWindowPositionChanged）：按 COM IDL 顺序直调第 24 槽。本地补丁（2026-12-06）。
+// NotifyParentWindowPositionChanged）：按 COM IDL 顺序直调第 24 槽。本地补丁。
 func (e *Chromium) closeController(controller *ICoreWebView2Controller) {
 	syscall.SyscallN(unsafe.Slice((*uintptr)(unsafe.Pointer(controller.vtbl)), 32)[wvControllerSlotClose],
 		uintptr(unsafe.Pointer(controller)))
@@ -334,7 +334,7 @@ func (e *Chromium) closeController(controller *ICoreWebView2Controller) {
 
 // releasePartial 释放创建半途留下的引用：环境已建、控制器没建成时，不还掉环境的引用，
 // 浏览器进程会按这个用户数据目录常驻（锁目录、占内存）。成品的关闭走调用方的 Close，不在这里。
-// 本地补丁（2026-12-06）。
+// 本地补丁。
 func (e *Chromium) releasePartial() {
 	if e.webview != nil {
 		e.webview.Release()
@@ -447,7 +447,7 @@ func (e *Chromium) Release() uintptr {
 
 func (e *Chromium) EnvironmentCompleted(res uintptr, env *ICoreWebView2Environment) uintptr {
 	e.guardCallback("EnvironmentCompleted", func() {
-		// 本地补丁（2026-12-06）：Embed 已经放弃（超时返回）——这次回调的引用由装载层在返回后放掉，
+		// 本地补丁：Embed 已经放弃（超时返回）——这次回调的引用由装载层在返回后放掉，
 		// 这里不接管、不建控制器，撤掉保活登记就结束。往下建的话，控制器没人持有引用、关不掉。
 		if atomic.LoadUint32(&e.embedAborted) != 0 {
 			embedKeepAlive(e, false)
@@ -483,7 +483,7 @@ func (e *Chromium) CreateCoreWebView2ControllerCompleted(res uintptr, controller
 }
 
 func (e *Chromium) createControllerCompleted(res uintptr, controller *ICoreWebView2Controller) {
-	// 本地补丁（2026-12-06）：迟到的控制器——Embed 已经超时返回，调用方那边再没有人会持有它。
+	// 本地补丁：迟到的控制器——Embed 已经超时返回，调用方那边再没有人会持有它。
 	// 就地关掉并放掉这次回调给的引用，否则它连同整组浏览器进程留在那个用户数据目录上。
 	if atomic.LoadUint32(&e.embedAborted) != 0 {
 		if controller != nil && int32(res) >= 0 {
@@ -496,7 +496,7 @@ func (e *Chromium) createControllerCompleted(res uintptr, controller *ICoreWebVi
 		e.embedFail(fmt.Errorf("error creating controller with %08x: %s", res, syscall.Errno(res)))
 		return
 	}
-	// 本地补丁（2026-11-17）：上游在失败后继续 controller.vtbl.AddRef，nil 解引用发生在
+	// 本地补丁：上游在失败后继续 controller.vtbl.AddRef，nil 解引用发生在
 	// COM 回调帧里，panic 穿不过原生栈 → 整个应用瞬间消失（无日志）。这里直接放弃初始化。
 	if controller == nil {
 		e.embedFail(errors.New("WebView2 controller 为空"))
@@ -578,7 +578,7 @@ func (e *Chromium) MessageReceived(sender *ICoreWebView2, args *ICoreWebView2Web
 		message, err := args.TryGetWebMessageAsString()
 		if err != nil {
 			e.errorCallback(err)
-			// 本地补丁（2026-11-16）：非字符串消息取不到内容，继续往下会用空消息回显，
+			// 本地补丁：非字符串消息取不到内容，继续往下会用空消息回显，
 			// 直接丢弃这条派发（上游在这里只记录、不返回）。
 			return
 		}
@@ -665,7 +665,7 @@ func (e *Chromium) WebResourceRequested(sender *ICoreWebView2, args *ICoreWebVie
 	e.guardCallback("WebResourceRequested", func() {
 		req, err := args.GetRequest()
 		if err != nil {
-			// 本地补丁（2026-11-17）：上游这里是 log.Fatal(err)，直接 os.Exit(1)——
+			// 本地补丁：上游这里是 log.Fatal(err)，直接 os.Exit(1)——
 			// 任一次资源请求取不到就整个应用静默退出。改为只报告错误。
 			e.errorCallback(err)
 			return

@@ -143,7 +143,7 @@ export function tabKindByName(kind: string): TabKind | null {
  *     AI 以 `mode=background` 建的无标签实例被用户「终端」胶囊点开（bridge 的
  *     materializeBrowserTab 打 browserBgMaterialized）也算这一类。关闭 = 收起视图，
  *     实例离屏保留、会话 browserTabId 不动，AI 下一次 browser_* 继续在同一实例上
- *     （2026-12-12 修订：此前只有 materialize 的实例退回后台，AI 以 tab 模式后台创建的
+ * （修订：此前只有 materialize 的实例退回后台，AI 以 tab 模式后台创建的
  *     标签页关闭会被真关，用户的「点开看一眼再关掉」直接把 AI 正在用的浏览器销毁，
  *     AI 下次调用只能重建一个 about:blank，页面全丢）。
  *   · 用户自己的标签页 / 个人浏览器、以及用户交给 AI 接管的标签（adopt 时打

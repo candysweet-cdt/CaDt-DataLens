@@ -9,6 +9,7 @@ import {dirname, join} from 'node:path';
 import {APP_PAGES} from '../../src/core/app-pages.ts';
 import {ICONS} from '../../src/core/icons.ts';
 import {HTTP_HISTORY_KEY} from '../../src/core/storage-keys.ts';
+import {runtimeGroups} from '../../scripts/test-runtime.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(here, '../..', rel), 'utf8');
@@ -116,7 +117,8 @@ test('发送失败走页面内常驻错误横幅（不能只靠右下角 5s flas
 
 test('测试清单已登记：package.json test:devtools 三个文件 + codec 并入 ui-core', () => {
     const pkg = JSON.parse(read('package.json'));
-    assert.match(pkg.scripts.test, /npm run -s test:devtools/);
+    assert.match(pkg.scripts.test, /npm run -s test:runtime/);
+    assert.ok(runtimeGroups.includes('test:devtools'), '完整 runner 必须执行 devtools');
     assert.match(pkg.scripts['test:devtools'], /test\/devtools\/http-request\.test\.ts/);
     assert.match(pkg.scripts['test:devtools'], /test\/devtools\/http-history\.test\.ts/);
     assert.match(pkg.scripts['test:devtools'], /test\/devtools\/devtools-wiring\.test\.ts/);

@@ -17,6 +17,7 @@ const CONTROL_CLASS = {
     textarea: 'dlg-input ai-settings-textarea',
 };
 
+// ===== 公共属性与占位处理 =====
 function applyAttrs(control: any, o: any) {
     for (const [key, value] of Object.entries(o.attrs || {})) {
         if (value == null || value === false) continue;
@@ -62,6 +63,7 @@ function applyCommon(control: any, o: any) {
     return control;
 }
 
+// ===== 开关与复选框 =====
 // 开关：必须保持 label.set-switch > (input + track + thumb) 三段结构，
 // 标签文字放在行内的 .set-title / 外部元素，不要塞进 label（会挤坏 track 布局）。
 export function createSwitch(o: any = {}) {
@@ -106,6 +108,7 @@ type SelectOption = {
     subtitle?: string;
 };
 
+// ===== 下拉选择 =====
 function selectOptionNode(option: SelectOption) {
     const item = document.createElement('option');
     item.value = String(option.value ?? '');
@@ -165,6 +168,7 @@ export function createSelect(o: Record<string, any> = {}) {
     return {element, control, setValue, setOptions};
 }
 
+// ===== 输入框与文本域 =====
 export function createInput(o: any = {}) {
     const control = document.createElement('input');
     control.type = o.type || 'text';
@@ -193,6 +197,7 @@ export function createTextarea(o: any = {}) {
 // normalizeNumberInput 钳制（非法回退上次有效值）。长按连发：400ms 延迟后 110ms 一步。
 // 纯逻辑抽成导出函数便于单测（fakeEl 桩不跑定时器，长按只验证绑定）。
 
+// ===== 数字输入格式化与步进 =====
 /**
  * 失焦规范化：parseFloat 解析失败返回 null（调用方回退上次有效值），成功返回钳到 [min, max] 的数值。
  * @param {string} raw 用户输入原文
@@ -245,6 +250,7 @@ export function formatNumberValue(v: number, step: number) {
     return Number(v.toFixed(decimalPlaces(step))).toString();
 }
 
+// ===== 数字控件（长按步进） =====
 /**
  * 数字步进输入。返回 {element, control, value}：control 是原生 input（字符串真源），
  * value 是 getter，实时返回当前数值。
@@ -367,6 +373,7 @@ export function createNumber(o: Record<string, any> = {}) {
 // 点标位。注意回调载荷与 createInput/createNumber 不同：onChange / onInput 收到的都是
 // 映射后的数值（number，连续模式即原值），不是 Event。
 
+// ===== 滑块 =====
 /**
  * 滑杆。返回 {element, control, value}：value 是 getter，返回映射后的数值。
  * @param {object} [o] min/max/step/value/segments/format/showValue/rangeClassName/disabled/id/title/className/onInput/onChange/attrs
@@ -452,6 +459,7 @@ export function createSlider(o: Record<string, any> = {}) {
 // （闭包里拿 mode / filters 调 Wails 文件对话框，把结果写回 control.value）。
 // 没传 onBrowse 时按钮禁用——不给「点了没反应」的假按钮留位置。
 
+// ===== 路径输入 =====
 /**
  * 路径输入框。返回 {element, control}：control 是原生 input。
  * @param {object} [o] value/placeholder/browseLabel/icon/onBrowse/onChange/onInput/disabled/id/title/className/attrs

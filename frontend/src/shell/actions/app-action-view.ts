@@ -16,7 +16,7 @@ type AppViewDeps = {
 };
 
 export function createAppViewActions(deps: AppViewDeps): Record<string, (p: any, ctx: any) => any> {
-    // 构造期 fail-fast：把对象当 getter 传进来时五个书签动作会同时静默失效（2026-12-05 实机走查命中）
+    // 构造期 fail-fast：把对象当 getter 传进来时五个书签动作会同时静默失效（实机走查命中）
     if (typeof deps.bookmarkActions !== 'function') {
         throw new Error('createAppViewActions: deps.bookmarkActions 必须是 getter（() => bookmarkActions），不能直传对象');
     }

@@ -573,7 +573,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
     const panel = ctx.panel;
     // 界面重绘端口：**必须在这里从工厂 ctx 解构**——startSubAgent(ctx, input) 的形参 ctx 是工具 ctx
     // （只有 session/toolMessage/stream），会遮蔽工厂 ctx；曾因函数体内直接写 ctx.ui.refreshToolWrap
-    // 让 spawn_agent 一律崩「Cannot read properties of undefined (reading 'refreshToolWrap')」（2026-12-05 实机走查命中）。
+    // 让 spawn_agent 一律崩「Cannot read properties of undefined (reading 'refreshToolWrap')」（实机走查命中）。
     const ui = ctx.ui;
     const backend = ctx.backend;
     const flash = ctx.flash;
@@ -1390,7 +1390,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             usage: null,
         };
         // 注册之后到起轮之间的任何异常都必须回收已登记的子代理：否则调用方看到派单失败，
-        // 子代理却在后台继续跑（2026-12-05 实机走查：ctx.ui 遮蔽导致这里抛错，僵尸子代理要 agent_stop 才收）。
+        // 子代理却在后台继续跑（实机走查：ctx.ui 遮蔽导致这里抛错，僵尸子代理要 agent_stop 才收）。
         try {
             subAgents.set(sub.id, sub);
             auditAgent(sub, 'spawn');
@@ -2271,7 +2271,7 @@ export function createAISubagents(ctx: AISubagentsDeps) {
             // 冷唤醒 / 重启续跑一律按 background 结算：原来的阻塞调用（spawn_agent 的 await）
             // 早已返回，结论不可能再塞回那条工具结果——只能走收件箱通知。沿用 record.mode
             // 会让 finalizeSubAgent 的 mode==='background' 闸门把结算通知吞掉，父代理的
-            // wait_agent 永远等不到（2026-12-05 实机复现：blocking 派单 → agent_send 唤醒 →
+            // wait_agent 永远等不到（实机复现：blocking 派单 → agent_send 唤醒 →
             // 完成任务却零通知，只能 agent_stop 收回结论）。
             mode: 'background',
             parentSessionId: record.parentSessionId,

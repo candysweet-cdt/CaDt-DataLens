@@ -672,11 +672,11 @@ func pluginArchiveURL(rawUrl string) (string, error) {
 	owner, repo := parts[0], strings.TrimSuffix(parts[1], ".git")
 	switch {
 	case host == "gitee.com":
-		// 实测（2026-12-11）：gitee 的 archive/HEAD.zip 会 302 到 blazearchive 并 200 返回 zip，
+		// 实测：gitee 的 archive/HEAD.zip 会 302 到 blazearchive 并 200 返回 zip，
 		// 但响应不带 Content-Length，进度只能是「不确定条 + 已下载字节」。
 		return fmt.Sprintf("https://gitee.com/%s/%s/repository/archive/HEAD.zip", owner, repo), nil
 	case host == "github.com":
-		// 实测（2026-12-11）：codeload …/zip/HEAD 与 <site>/archive/HEAD.zip 都是 404——
+		// 实测：codeload …/zip/HEAD 与 <site>/archive/HEAD.zip 都是 404——
 		// GitHub 不认 HEAD 这个 ref，必须给具体分支。手填地址没有分支信息，直接报错让调用方
 		// 走 git（比先打一次注定 404 的请求干净）；市场条目由服务端拼好 zipUrl，不走这条换算。
 		return "", fmt.Errorf("GitHub 归档需要具体分支，手填地址改走 git 克隆")

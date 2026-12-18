@@ -6,7 +6,7 @@ import {iconSvg} from '../../core/icons.ts';
 
 // ai/panel/pure-metrics.ts：面板的指标 / 计时 / 计数与文案片段。
 //
-// 从 ai-panel.js 搬出（2026-12 P2）。这批函数要么收数据算数（token 数、轮次跨度、
+// 从 ai-panel.js 搬出（P2）。这批函数要么收数据算数（token 数、轮次跨度、
 // 归档总量），要么收参数画一小块 DOM（paintRetryNote(bar, note)）——**都不读面板
 // 闭包**，所以搬走零风险。（判据：不碰闭包可变状态、不引用 opts.* 解构出来的常量。）
 //

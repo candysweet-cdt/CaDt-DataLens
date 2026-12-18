@@ -116,6 +116,7 @@ export type AITranscriptView = {
     resetRendered: () => void;
 };
 
+// ===== 工厂与视图状态 =====
 export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscriptView {
     // 非空 = 正在为某个外部宿主绘制（支线对话标签页）；null = 画给面板自己。
     let renderTarget: {container: HostLike; session: SessionLike} | null = null;
@@ -150,6 +151,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         deps.updateComposerTakeover();
     }
 
+// ===== 消息列表渲染入口 =====
     function renderMessages(keepScroll?: boolean, forceFull?: boolean): void {
         // 首次读盘未完成：此时 sessions 只是占位（老快照 / 一个空会话），任何来源的重绘
         // 都只会画出一个错误会话再被替换。统一压成加载态，读盘结束后 refreshSessionUI 画真内容。
@@ -174,6 +176,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         deps.refreshSessionRail(); // 导航滑轨刻度随消息变化重绘（含显隐，面板可能刚切到够宽）
     }
 
+// ===== 支线对话渲染 =====
     // 内容区「支线对话」标签页的渲染入口：宿主给容器，面板用自己的渲染函数画进去。
     // 不调 renderMessages 外壳——那会顺手刷新面板的结构面板与大纲，跟这个会话无关。
     // keepScroll：增量原位刷新（refreshToolWrap 兜底）传 true 保持滚动位置；
@@ -198,6 +201,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         return true;
     }
 
+// ===== 逐条渲染与增量复用 =====
     function renderMessagesInner(keepScroll?: boolean, forceFull?: boolean): void {
         const host = msgHost();
         if (!host) return;
@@ -361,6 +365,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         return added;
     }
 
+// ===== 归档标记同步 =====
     function syncArchive(host: HostLike, session: SessionLike, firstLive: HostLike | null) {
         const readSig = deps.transcriptIncremental.archiveSignature;
         const sig = readSig ? readSig(session) : '';
@@ -377,6 +382,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         archiveLedgers.set(host, {sig, nodes});
     }
 
+// ===== 流式状态条 =====
     /** 流式状态条：看板娘 + 随机开场文案 + 实时计时 + 限流 / 排队提示。 */
     function renderStreamingBar(host: HostLike, session: SessionLike, live: any, forPanel: boolean): HostLike[] {
         // 流式状态条钉在消息区最底部（任务清单卡片上方）：看板娘 + 随机开场文案 + 实时计时
@@ -423,6 +429,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         return [bar];
     }
 
+// ===== 外壳重建与视口收尾 =====
     /**
      * 外壳增量（B5）：只增删 / 重画轮次之外的卡片与状态条，不动已登记的轮次。
      * 渲染器只会往宿主尾部追加，所以归档卡与加载更早入口要再搬到首轮之前。
@@ -473,6 +480,7 @@ export function createAITranscriptView(deps: AITranscriptViewDeps): AITranscript
         deps.updateComposerTakeover();
     }
 
+// ===== 轮次跟踪渲染 =====
     /**
      * 全量路径的逐轮绘制：每轮先画进 fragment 再整体挂载，
      * 以便把每轮占用的顶层节点登记给增量执行器。foldScope 指向真实宿主（M1）。

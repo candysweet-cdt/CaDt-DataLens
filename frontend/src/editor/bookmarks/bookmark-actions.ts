@@ -28,10 +28,8 @@ type BookmarkActionsDeps = {
     rememberDocView: (doc: BookmarkActionDoc) => void;
 };
 
-/**   deps */
 export function createBookmarkActions(deps: BookmarkActionsDeps) {
     // 按 path 定位文档：有 path 就找/开，没 path 用当前文件；拒绝二进制与大文件。
-    /**   p   */
     async function appActionBookmarkDoc(p: Record<string, unknown>): Promise<BookmarkActionDoc> {
         const path = String(p.path || '').trim();
         
@@ -56,7 +54,6 @@ export function createBookmarkActions(deps: BookmarkActionsDeps) {
         return formatBookmarkListText(bookmarkOverview(deps.getDocs()));
     }
 
-    /**   p   */
     async function addBookmark(p: Record<string, unknown>): Promise<{ file: string; line: number; added?: boolean; note?: string; }> {
         const doc = await appActionBookmarkDoc(p);
         const line = Math.round(Number(p.line));
@@ -81,7 +78,6 @@ export function createBookmarkActions(deps: BookmarkActionsDeps) {
         return out;
     }
 
-    /**   p   */
     async function removeBookmark(p: Record<string, unknown>): Promise<{ file: string; line: number; removed: boolean; }> {
         const doc = await appActionBookmarkDoc(p);
         const line = Math.round(Number(p.line));
@@ -96,7 +92,6 @@ export function createBookmarkActions(deps: BookmarkActionsDeps) {
         return {file: doc.name || doc.path || '', line, removed: true};
     }
 
-    /**   p   */
     async function clearBookmarks(p: Record<string, unknown>): Promise<{ file: string; removed: number; }> {
         const doc = await appActionBookmarkDoc(p);
         const removed = deps.clearDocBookmarks(doc);
@@ -104,7 +99,6 @@ export function createBookmarkActions(deps: BookmarkActionsDeps) {
         return {file: doc.name || doc.path || '', removed};
     }
 
-    /**   p   */
     async function gotoBookmark(p: Record<string, unknown>): Promise<{ file: string; line: number; note?: string; }> {
         const path = String(p.path || '').trim();
         if (!path) throw new Error('goto_bookmark 需要 path');

@@ -565,7 +565,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         if ((approval && approval.state === 'pending') || (envAsk && envAsk.state === 'pending')) card.classList.add('approval-pending');
         // 引用块样式（aiToolChainStyle='quote'）下可压平成「一行一步」的卡。
         // 只有**待处理**的审批 / Env 询问必须留壳（按钮与勾选项压平就没法点）；已处理完的
-        // 写 / 改 / 删卡照样是一步——「已应用」那行不该永远是个胶囊（作者 2026-12-12 反馈）。
+        // 写 / 改 / 删卡照样是一步——「已应用」那行不该永远是个胶囊（作者反馈）。
         // 子代理卡（实时转录）与生成卡（缩略图条）带大块交互内容，压平会丢信息，保持卡片外观。
         const approvalPending = !!(approval && approval.state === 'pending');
         const envPending = !!(envAsk && envAsk.state === 'pending');
@@ -1107,7 +1107,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
     // 全屏钮把表格克隆进铺满宿主的查看层放大看。只认带属性的表格——没开 aiTableCopy 的
     // 渲染面（阅读模式 / 预览）天然没有属性、不会长按钮。已包过的不再包第二层（增量重渲染去重）。
     // 工具条只负责渲染，复制/打开什么、成功后换不换图标都在这里的回调里决定。
-    // opts.streaming：流式期间整段跳过（2026-12-12 修「浮动按钮随对话渲染疯狂闪动」）——
+    // opts.streaming：流式期间整段跳过（修「浮动按钮随对话渲染疯狂闪动」）——
     // 流式中正文每 80ms 整段 innerHTML 重建（updateAssistantElement 的 mdSig 变化 → 全量重写），
     // 包层与浮条随之被销毁重建，悬停态与 opacity 过渡逐帧重放，看上去就是按钮疯狂闪。
     // 表格内容在流式中本来也每帧在变，复制/全屏没有意义；等这一轮收尾那次非流式重渲染

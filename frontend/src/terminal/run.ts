@@ -106,7 +106,7 @@ export function buildRunAnalysisPrompt(text: any, meta: any) {
 
 // ---- 小工具 ----
 
-// extOf / stemOf 已下沉 core/file-ext.ts（2026-12 架构收编）：纯字符串函数，
+// extOf / stemOf 已下沉 core/file-ext.ts（架构收编）：纯字符串函数，
 // 插件导入器等非终端模块也要用，留在这里会让它们反向依赖 terminal 域。
 export {extOf, stemOf} from '../core/file-ext.ts';
 import {extOf, stemOf} from '../core/file-ext.ts';

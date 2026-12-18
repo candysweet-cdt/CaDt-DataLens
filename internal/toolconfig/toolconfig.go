@@ -1,6 +1,6 @@
 // toolconfig.go：外部工具来源配置 v3（tools.json）——单一存储模型。
 //
-// v3 模型（2026-12-11，方案 docs/unfinished-plans/external-tools-source-kinds.md）：
+// v3 模型（方案 docs/unfinished-plans/external-tools-source-kinds.md）：
 //
 //	Source（工具来源，MCP 端点：stdio 或 Streamable HTTP）
 //	Tool（来源提供的工具，公开名 mcp__<source>__<tool>）

@@ -18,7 +18,7 @@ export async function verifyAISurfaces(check: (truthy: unknown, label: string) =
     overlayStack.install(window);
     const ctxMenu = createContextMenu();
     const streams = new Map<string, unknown>([['a', {}]]);
-    const ws = 'fixture:/project';
+    let ws = 'fixture:/project';
     let current = 'b';
     const sessions = [{id: 'a', title: '测试会话 A', group: '第 1 组', messages: [], updatedAt: 20},
         {id: 'b', title: '测试会话 B', group: '第 2 组', messages: [], updatedAt: 10}];
@@ -37,6 +37,12 @@ export async function verifyAISurfaces(check: (truthy: unknown, label: string) =
     const a = '[data-ai-session-id="a"] ';
     const open = find(a + '.ai-session-open');
     const more = find(a + '.ai-session-more');
+    const levels = [
+        find('[data-ai-session-section="workspace"] .ai-session-section-toggle > span'),
+        find('.ai-session-group-name'), find('.ai-session-subgroup-name'), open,
+    ].map(node => node?.getBoundingClientRect().left ?? NaN);
+    verify(levels.every((left, depth) => depth === 0 || left > levels[depth - 1]),
+        '工作区总区、项目、子分组与会话文字逐级缩进');
     verify(open instanceof HTMLButtonElement && !find('[role="button"]') && !find('button button'), '原生会话操作，无伪按钮或嵌套按钮');
     for (const theme of BUILTIN_UI_THEMES) {
         for (const [k, v] of Object.entries(theme.vars)) document.documentElement.style.setProperty(k, String(v));
@@ -67,6 +73,12 @@ export async function verifyAISurfaces(check: (truthy: unknown, label: string) =
     find(a + '.ai-session-stop').click();
     streams.clear(); list.renderSessionList();
     verify(events.join(',') === 'switch:a,stop:a' && document.activeElement === find(a + '.ai-session-open'), '停止只针对本行，停止按钮消失时焦点回到会话');
+    // 唯一的无工作区桶没有项目头，子组自然成为直属层，而不是凭空再缩一档。
+    ws = '';
+    list.renderSessionList();
+    const directSubgroup = find('.ai-session-subgroup-name');
+    verify(!find('.ai-session-group-name') && directSubgroup.getBoundingClientRect().left === levels[1]
+        && find(a + '.ai-session-open').getBoundingClientRect().left === levels[2], '无工作区头时不留空缩进层');
     const meta = {id: 'group-fixture', title: '合成群聊', mode: 'free', memberIds: [], topic: '这是议题'};
     let notify = () => {};
     const group = {meta, messages: [], events: []};

@@ -76,7 +76,7 @@ function quantize(weights) {
 
 function evaluate(dataset, weights, bias) {
     // 验收口径 = 线上口径：lcScoreCommand（切段取 max）。整条打分只留作对照列，
-    // 此前只用整条打分，公布的放行率比线上高约 6 个百分点（审计 2026-11-18 C-3）。
+    // 此前只用整条打分，公布的放行率比线上高约 6 个百分点（审计 C-3）。
     const rows = dataset.map((s) => ({
         command: s.command,
         y: s.y,

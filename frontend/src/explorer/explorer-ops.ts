@@ -1018,7 +1018,7 @@ function showExplorerMenu(info: any, x: any, y: any) {
             disabled: !!deps.settings.readOnlyMode,
             submenu: newFileMenuItems(info.path),
         });
-        // 目录的低频项一律下沉到菜单底部的「更多…」（2026-12-12 作者口径：
+        // 目录的低频项一律下沉到菜单底部的「更多…」（作者口径：
         // 目录菜单主层只留新建 / 打开 / 剪贴板 / 重命名删除 / 定位 / 属性）。
         moreItems.push({label: '作为书籍阅读', icon: 'doc', action: () => deps.readingMode && deps.readingMode.openBook(info.path)});
         items.push({label: '用默认应用打开', icon: 'open-folder', action: () => deps.openWithDefaultApp(info.path)});
@@ -1026,7 +1026,7 @@ function showExplorerMenu(info: any, x: any, y: any) {
         items.push({label: '打开', icon: 'open-folder', action: () => deps.openPath(info.path)});
         items.push({label: '用默认应用打开', icon: 'open-folder', action: () => deps.openWithDefaultApp(info.path)});
         // 「以只读打开」与 AI「引用该文件」都是旁路入口，随其余低频项下沉到「更多…」
-        // （2026-12-12 作者口径：主层只留「打开」与默认应用两个常规出口）。
+        // （作者口径：主层只留「打开」与默认应用两个常规出口）。
         moreItems.push({label: '以只读打开', icon: 'lock', action: () => deps.openPath(info.path, {readOnly: true})});
         moreItems.push(...deps.aiReferenceFileMenuItems({path: info.path, name: info.name}));
         moreItems.push({label: '在新窗口中打开', icon: 'new-window', action: () => deps.openInNewWindows([info.path])});
@@ -1117,7 +1117,7 @@ function showExplorerMenu(info: any, x: any, y: any) {
         action: () => deleteExplorerEntries(targets),
     });
     // 主从菜单默认子项：点「复制路径」直达上次选过的形式（首次默认绝对路径），悬停展开可换。
-    // 文件与目录都留在主层（2026-12-16 作者口径：目录的复制路径是高频动作，不再随其余路径操作下沉）。
+    // 文件与目录都留在主层（作者口径：目录的复制路径是高频动作，不再随其余路径操作下沉）。
     const copyPathItem = {label: '复制路径', icon: 'copy', defaultSubKey: 'explorer-copy-path', defaultSub: 'absolute', submenu: copyPathMenuItems(targets)};
     items.push(copyPathItem);
     items.push({label: '在文件管理器中显示', icon: 'folder', action: () => deps.showPathInFolder(info.path)});

@@ -132,6 +132,7 @@ export const APP_ACTION_SPECS: AppActionSpec[] = [
     {name: 'reveal_in_explorer', group: 'window', summary: '在文件树展开并选中路径', detail: 'reveal_in_explorer {path?}：在文件树里展开并选中路径（缺省当前活动文件）；会切到文件视图并打开侧栏。', keywords: ['定位文件', 'reveal', '选中文件']},
 ];
 
+// ===== 动作模糊查询 =====
 // 按动作名 / 中文关键词 / 英文 / 摘要 / 完整描述模糊匹配。命中优先级：
 // 名字全等 > 名字包含 > 关键词 > 摘要 > 描述 > 多分词全命中。传 group 只查该域。
 export function queryAppActions(query: string, group?: string, limit: number = 8): AppActionSpec[] {
@@ -171,6 +172,7 @@ const SKILL_HEAD = [
 ];
 const SKILL_BOUNDARY = ['## 边界（刻意不提供）', '', ...["- 不保存/不另存为、不删除/不重命名文件（写文件走 write_file/edit_file 审批，或让用户手动）。","- 不应用/撤销补丁：app_control 只读取补丁视图、换目标目录、重新预检；补丁应用走 propose_patch 审批卡或用户手动点「应用」，撤销由用户在补丁视图操作。","- 不跨主窗：仅可管理本主窗所辖的轻量编辑窗，不能读取轻量窗的未保存正文或操作其它主窗。","- 鼠标只模拟单击（click，仅完全权限档，计划模式下拒绝）：派发 pointer/mouse 事件、不移动系统鼠标；拖拽 / 滚轮 / 长按 / 悬停不提供，内嵌浏览器页面内部用 browser_click。键盘模拟只有 type_text/press_key。","- 生成条目的 API Key 不可读写：AI 代填配置时密钥永远留空（已填的保留），由用户在设置里填写。","- MCP 服务器：AI 可代填 command/args/cwd/超时，但 env 值不可写（envKeys 只登记键名）、工具授权（enabledTools）不可设置；新增/修改/删除每次都要用户确认本机命令，已配环境变量的服务器 AI 不可改/删。内置示例只内置脚本，不内置 Python / whisper 模型 / OCR 引擎。","- 插件：安装/卸载按独立权限矩阵（full 直通；auto 仅官方市场直通；edit 一律审批；read 拒绝），卸单一律审批（full 除外）；插件代码以应用权限运行，非官方来源在审批卡里带「未知来源」红警。API Key、环境变量值、工具授权仍不可由 AI 写。","- 设置：布局形态（AI 面板显示方式等）永久不可由 AI 写；中/高风险设置要过动作审批卡，批准后立即生效且不记住授权。"]];
 
+// ===== 技能索引文本派生 =====
 export function appActionSkillText(): string {
     const lines = [...SKILL_HEAD];
     for (const g of APP_ACTION_GROUPS) {
@@ -183,6 +185,7 @@ export function appActionSkillText(): string {
     return lines.concat(SKILL_BOUNDARY).join('\n');
 }
 
+// ===== 按域汇总文本 =====
 // 某域的完整详情（查询工具按 group 整域浏览时用）。
 export function appActionDomainText(group: AppActionGroup): string {
     const meta = APP_ACTION_GROUPS.find((g) => g.key === group);

@@ -1,4 +1,4 @@
-// ai/group/ai-group-view-parts.ts：群聊视图的纯渲染片段。\n//\n// 从 ai-group-view.ts 搬出（2026-12 P2）。这批函数的共同形态是 **state 当参数**\n// （renderDeleted(state, …) / renderBoard(state, g, …)），不读闭包里的任何东西——\n// 所以搬走零风险，也不需要在两处之间同步状态。
+// ai/group/ai-group-view-parts.ts：群聊视图的纯渲染片段。\n//\n// 从 ai-group-view.ts 搬出（P2）。这批函数的共同形态是 **state 当参数**\n// （renderDeleted(state, …) / renderBoard(state, g, …)），不读闭包里的任何东西——\n// 所以搬走零风险，也不需要在两处之间同步状态。
 
 import {Button, createInput, createTextarea, renderEmptyState} from '../../core/ui/public.ts';
 import {el} from '../../core/dom.ts';
@@ -26,6 +26,7 @@ export type GroupViewPartsDeps = {
     notifyFailure?: ((...args: any[]) => void) | null;
 };
 
+// ===== 工厂与视图部件 =====
 export function createGroupViewParts(deps: GroupViewPartsDeps) {
     // 宿主 deps 上的能力（与原宿主同名）
     const flash = deps.flash;
@@ -35,6 +36,7 @@ export function createGroupViewParts(deps: GroupViewPartsDeps) {
     const showSessions = deps.showSessions;
     const notifyFailure = (...args: any[]) => (typeof deps.notifyFailure === 'function' ? deps.notifyFailure(...args) : undefined);
 
+// ===== 已删除群聊占位 =====
     function renderDeleted(state: any) {
         if (state.deletedShown) return;
         state.deletedShown = true;
@@ -48,6 +50,7 @@ export function createGroupViewParts(deps: GroupViewPartsDeps) {
         }));
     }
 
+// ===== 成员头像重建 =====
     function rebuildAvatars(state: any, meta: any) {
         const focused = document.activeElement instanceof HTMLElement && state.avatarsEl.contains(document.activeElement)
             ? document.activeElement.dataset.gcAgentId : undefined;
@@ -76,6 +79,7 @@ export function createGroupViewParts(deps: GroupViewPartsDeps) {
         }
     }
 
+// ===== 话题标题与讨论动作 =====
     function renderTopic(state: any, meta: any) {
         const topic = String(meta.topic || '').trim();
         state.topicEl.classList.toggle('hidden', !topic);
@@ -116,6 +120,7 @@ export function createGroupViewParts(deps: GroupViewPartsDeps) {
         state.menuEl = null;
     }
 
+// ===== 空状态与时间线插入 =====
     function buildEmptyState(state: any, g: any) {
         const meta = g.meta;
         const empty = el('div', 'gc-empty-state');
@@ -155,6 +160,7 @@ export function createGroupViewParts(deps: GroupViewPartsDeps) {
         return (agents || []).find((item: any) => item && item.id === agentId) || null;
     }
 
+// ===== 立场卡与流式渲染 =====
     function stanceCard(block: any) {
         const card = el('div', 'gc-stance');
         if (block.stance) card.appendChild(el('span', 'gc-badge gc-badge-stance-' + block.stance, '立场：' + ((STANCE_LABELS as Record<string, string>)[block.stance] || block.stance)));
@@ -209,6 +215,7 @@ export function createGroupViewParts(deps: GroupViewPartsDeps) {
         state.streamNoteEl.textContent = stream.statusNote || (stream.thinking && !hasContent ? '思考中…' : '正在输入…');
     }
 
+// ===== 镜像样式与镜像渲染 =====
     function syncMirrorStyles(state: any) {
         const control = state.composerCtl.control;
         const mirror = state.inputMirror;
@@ -241,6 +248,7 @@ export function createGroupViewParts(deps: GroupViewPartsDeps) {
         mirror.scrollLeft = control.scrollLeft;
     }
 
+// ===== 输入框与提及弹层 =====
     function insertComposerText(state: any, start: any, end: any, text: any) {
         const control = state.composerCtl.control;
         control.focus();
@@ -271,6 +279,7 @@ export function createGroupViewParts(deps: GroupViewPartsDeps) {
         state.mentionPop.textContent = '';
     }
 
+// ===== 滚动跟随与看板渲染 =====
     function bindScrollFollow(state: any, scroll: any) {
         const note = () => state.gesture.note();
         scroll.addEventListener('wheel', note, {passive: true});

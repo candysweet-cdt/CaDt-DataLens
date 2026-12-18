@@ -131,7 +131,7 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
             assertNotCognitionPath(relPath);
             const oldString = aiTextOf(input.oldString);
             // 缺参数 ≠ 显式空串：参数名写错（new_string / newText）时旧代码按空串执行，
-            // 等于把 oldString 从文件里删掉（2026-12-05 实机走查命中：模型发 new_string，静默删行）。
+            // 等于把 oldString 从文件里删掉（实机走查命中：模型发 new_string，静默删行）。
             if (input.newString == null) {
                 throw new Error('edit_file 缺少 newString：要删除匹配文本请显式传空字符串 ""，不要省略该参数');
             }

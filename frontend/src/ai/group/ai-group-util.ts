@@ -1,6 +1,6 @@
 // ai/group/ai-group-util.ts：群聊运行时里的纯辅助函数。
 //
-// 从 ai-group-runtime.ts 搬出（2026-12 P2）。挑选标准是机器筛出来的两条：
+// 从 ai-group-runtime.ts 搬出（P2）。挑选标准是机器筛出来的两条：
 //   1. 不碰任何共享状态（groups / streams / chatQueues / listeners / listMode）
 //   2. 不调用工厂内其他函数
 // 满足两条的函数搬走不会带来任何时序或参数传递问题——这与 settings 域那种

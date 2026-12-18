@@ -4,7 +4,7 @@
 // 只跑一次 ai-session-start；内存态不持久化——重启后历史会话因 messages 非空本来就不会再触发。
 // 子代理回合不走 startSessionTurn，不受影响。
 //
-// 为什么能整块搬（2026-12 实测）：宿主只有一个读者（startSessionTurnInner 的条件判断）
+// 为什么能整块搬（实测）：宿主只有一个读者（startSessionTurnInner 的条件判断）
 // 和一个写点（紧跟着的 add），没有第二处碰它。
 //
 // 单例假设：一个 JS 上下文只有一个面板（main.ts 只 createAIPanel 一次；Wails 多窗口各自

@@ -11,7 +11,7 @@
 //   文档注释               紧贴声明的 `//` 块                    墨绿   #5f826b / #8c8c8c
 //   内置类型 / 内置函数      `int` / `string` / `len` / `make`      关键字色（同关键字）
 //
-// 三张 GoLand 截图（2026-12-06）逐像素取色验证了前三条：`patch.Service` 的 `patch`
+// 三张 GoLand 截图逐像素取色验证了前三条：`patch.Service` 的 `patch`
 // 落在 #afbf7e（经 ClearType 混色后的 #a9bb75）、`Service` 落在 #6fafbd（混色后的 #6bb7c8），
 // 而变量名 / 类型声明名保持正文色 #bcbec4。官方色值取自 openidea（JetBrains 配色的移植实现）。
 //

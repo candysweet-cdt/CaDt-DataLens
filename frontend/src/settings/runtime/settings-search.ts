@@ -55,7 +55,7 @@ function buildSettingsSearchIndex() {
         });
     }
     // 只收标题不收描述：设置项标题 / 分组标题 / 子标题可搜可显示；描述（.set-desc、ⓘ 气泡
-    // data-tip、控件区文本）不进索引，否则搜一个词会炸出整段说明的噪声（2026-12-12 收口）。
+    // data-tip、控件区文本）不进索引，否则搜一个词会炸出整段说明的噪声（收口）。
     // 标题取 .set-title / .popover-label，取不到再退回整行首段截断（无标题行的老结构兜底）。
     const rowTitle = (row: Element): string => {
         const t = row.querySelector('.set-title, .popover-label');

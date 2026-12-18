@@ -1,7 +1,7 @@
 // 设置 → 插件：插件列表与错误、加载/卸载、插件市场（TTL 缓存与列表）。
 // 从 writing-ui.js 拆出；deps.flash / openConfirmDialog / setupFormatSettings / setupLanguageSettings 由宿主注入。
 //
-// 2026-12-11：整页迁为应用页面「插件中心」（core/app-pages.ts 的 plugins）。
+// 整页迁为应用页面「插件中心」（core/app-pages.ts 的 plugins）。
 // 设置对话框里不再有 data-pane="plugins" 的 pane；DOM 常驻 index.html 的 #plugin-park，
 // 由本模块的 mountCenter / unmountCenter 搬进 / 搬出内容区标签页容器。
 import {iconSvg} from '../../core/icons.ts';
@@ -42,7 +42,7 @@ export function createSettingsPanePlugins(deps?: any) {
 // 单例页面（core/app-pages.ts 未标 perWorkspace）：同一时刻只有一个标签挂在 centerRoot 上。
 // 段 id → section：installed / market 两个来自 #plugin-park，plugin-* 按注册表动态建。
 //
-// 2026-12-12 版式重做后，页内骨架分三层：
+// 版式重做后，页内骨架分三层：
 //   head（标题/说明）→ topbar（标签页 + 动作条）→ crumb（插件设置二级页的面包屑，平时隐藏）→ body（各段）
 // 生命周期仍以「搬节点」为准：两段 DOM 与动作条常驻 #plugin-park，mount 搬进来、unmount 搬回去，
 // 节点身份不变，setupPluginsSettings 在模块加载时按 id 绑的事件始终有效。
@@ -271,7 +271,7 @@ function setupPluginsSettings() {
     if (importIcon) importIcon.innerHTML = iconSvg('upload', 12);
     const cloneIcon = document.querySelector('#plugin-clone .plc-btn-ic');
     if (cloneIcon) cloneIcon.innerHTML = iconSvg('git', 12);
-    // 打开目录做成路径条右端的图标按钮（2026-12-12）：整行要留给「位置 picker + 路径」，
+    // 打开目录做成路径条右端的图标按钮：整行要留给「位置 picker + 路径」，
     // 文案按钮太宽会把路径挤成一条窄缝。
     if (openDirBtn) openDirBtn.innerHTML = iconSvg('folder', 14);
     const searchIcon = document.querySelector('.plc-search-ic');
@@ -423,7 +423,7 @@ function appVersionValue() {
 }
 
 // ===== 市场卡片骨架（已安装列表已改成摘要行，见下面的 installedRow）===== 
-// 2026-12-12 二次重做：四层信息（名称 / 描述 / 元信息 / 关键词）靠字号、颜色与分组间距
+// 二次重做：四层信息（名称 / 描述 / 元信息 / 关键词）靠字号、颜色与分组间距
 // 拉开层级——改版前 13 / 12 / 11 / 11 四级只差 1px、颜色又落在相邻灰阶上，整卡读起来
 // 是一坨。版本号改成名字右侧的等宽小字（不再是实心 chip），许可证移进元信息行。
 type PluginCardSpec = {
@@ -638,7 +638,7 @@ function deletePluginCard(p: any) {
     );
 }
 
-// 打开「工具权限」：授权与下发已并入「插件配置」段（2026-12-12），页内直接切段并高亮，
+// 打开「工具权限」：授权与下发已并入「插件配置」段，页内直接切段并高亮，
 // 不再开设置弹层（那份 pane 已删）。菜单挂在 body 下，收不到设置对话框的点击委托，
 // 所以这里直接切段，再自己做一次锚点高亮（与原来那个按钮同一套视觉）。
 function openToolPermissions() {
@@ -652,7 +652,7 @@ function openToolPermissions() {
     });
 }
 
-// ===== 已安装列表：一行摘要 + 详情弹层（2026-12-17 三次改版，原为右侧抽屉）=====
+// ===== 已安装列表：一行摘要 + 详情弹层（三次改版，原为右侧抽屉）=====
 // 卡片式四层信息（描述 / 元信息 / 关键词 / 动作行）在列表里至少占四行，一屏放不下三个插件，
 // 而「挑插件 / 开关一下」根本不需要全量信息。现在：
 //   行内：头像 + 名称 / 版本 / 状态 + 一行描述 + 开关 + ⋯；
@@ -742,7 +742,7 @@ function pluginDetailBtn(label: string, icon: string, opts: { primary?: boolean;
     });
 }
 
-// 详情弹层（2026-12-17 三次改版，原为右侧抽屉）：遮罩 / Esc 栈序 / 关闭 / 焦点恢复归
+// 详情弹层（三次改版，原为右侧抽屉）：遮罩 / Esc 栈序 / 关闭 / 焦点恢复归
 // core/ui/modal-shell；外壳自带标题栏不用（头部自己画，CSS 隐藏 .dialog-head）。
 // 卡片内三段式：头（头像 + 名称 / 版本 / 状态章 + 关闭）、可滚正文、吸底动作条。
 function openPluginDetail(p: any) {
@@ -1079,7 +1079,7 @@ function notifyMarketItems(items?: any) {
     }
 }
 
-// ===== 安装 / 更新进度条（2026-12-11） =====
+// ===== 安装 / 更新进度条 =====
 // Go 侧插件安装改走 zip 归档下载后能给出字节级进度，事件体形状与桌面端安装一致
 // （phase / stage / percent）。这里按 target（仓库地址或插件 id）把事件路由到对应条目，
 // 就地更新进度条——不整块重绘列表：重绘会打断 width 过渡，也让同值跳过失效。
@@ -1467,7 +1467,7 @@ function mountCenter(root: HTMLElement, opts?: { segment?: string }) {
     centerHead = pageHeader({
         title: '插件中心',
         desc: '安装、启停与授权插件，或从市场挑一个。',
-        // 信任警示从「插件配置」段底部的整块提示条收进标题旁（2026-12-12）：常驻大段提示占地方，
+        // 信任警示从「插件配置」段底部的整块提示条收进标题旁：常驻大段提示占地方，
         // 而它只需要在动手装插件前被看到一次。正文同时指向同页的授权卡。
         tip: {
             tone: 'warn',

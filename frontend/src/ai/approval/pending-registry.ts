@@ -261,7 +261,7 @@ export function createAIPendingRegistry(deps: AIPendingRegistryDeps): AIPendingR
         // 用户的允许 / 拒绝是在裁决「谁对谁错」，值得回流；结论一致时（如写文件场景端侧与云端都转人工，用户允许只是执行
         // 预期行为）不学——否则一次性授权会被学成永久放行。模型蒸馏路径不变（云端结论 / 语义结论随时可学）。
         const classifier = deps.localClassifier ? deps.localClassifier() : null;
-        // 开关关闭时不回流：个性化学习是显式开启的能力，默认关（2026-11 作者口径）。
+        // 开关关闭时不回流：个性化学习是显式开启的能力，默认关（作者口径）。
         if (approval.kind === 'command' && !approval.manualRequired && deps.config().localClassifierPersonalize === true && classifier) {
             const info = approval.classifyInfo || {};
             const verdicts = {

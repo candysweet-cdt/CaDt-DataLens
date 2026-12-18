@@ -21,7 +21,7 @@ func TestValidAISessionID(t *testing.T) {
 		id   string
 		want bool
 	}{
-		{"session-mwbkc7pskomrq", true},
+		{"session-abcdef123456", true},
 		{"a.b_c-1", true},
 		{"", false},
 		{".", false},

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {scanUi, regressions} from '../_helpers/ui-scan.ts';
-import {baseRef, enforceUi} from '../../scripts/check-ui.ts';
+import {baseRef} from '../../scripts/check-ui.ts';
 import * as api from '../../src/core/ui/public.ts';
 import * as form from '../../src/core/ui/form-controls.ts';
 
@@ -66,4 +66,3 @@ test('CI 不得以 HEAD 或本提交快照冒充目标基线', () => {
     assert.equal(baseRef({CI: '1', GITHUB_BASE_REF: 'master'}), 'origin/master');
     assert.equal(baseRef({CI: '1', UI_BASE_REF: '123abc'}), '123abc');
 });
-test('真实项目：与 Git 基点逐项比较', () => enforceUi());

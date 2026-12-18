@@ -1,6 +1,6 @@
 // state/ai-prompt-cache-service.ts：每会话系统提示词缓存与 in-flight 任务的唯一所有者。
 //
-// 为什么服务化（2026-12，ai-panel 拆分第 0 刀）：这组状态原先散在 ai-panel.js 的闭包里
+// 为什么服务化（ai-panel 拆分第 0 刀）：这组状态原先散在 ai-panel.js 的闭包里
 // （promptCache / promptJobs 两个 Map + 4 个访问函数），被 5 个分节读写——上下文估算、
 // Composer 统计行、会话切换清理、消息重渲染、会话诊断。状态没有主人时，任何一节想清缓存
 // 都得自己记住「还有哪几个 Map 要一起清」，漏一个就是 A 会话的提示词被拿去估 B 的占用。

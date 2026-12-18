@@ -58,10 +58,12 @@ type AIMessageRenderDeps = {
 // 但它是发给模型的提示，不该在用户气泡里显示（用户反馈：消息显示成这句占位）。
 export const AI_ATTACH_PLACEHOLDER = '（已附加引用/文件，见 <attachments>）';
 
+// ===== 工厂与渲染依赖 =====
 /**
  * deps
  */
 export function createAIMessageRender(deps: AIMessageRenderDeps) {
+// ===== 分隔线文案（模型切换 / 应急收缩） =====
     // 对话内模型切换记录：分隔线 + 文案 + 影响说明 ⓘ。原先那个 info 图标用的是原生 title，
     // 悬停不弹出成了摆设；现在改挂 data-tip（tooltip 运行时唯一认的属性）并立即显示。
     /**
@@ -113,6 +115,7 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
         wrap.appendChild(row);
     }
 
+// ===== 跨会话来源标签 =====
     // 跨会话来源标签（ai_new_session 从另一个会话发来的用户消息）：气泡上方一行小字 +
     // 看板娘头像，让用户一眼分清「这条是我自己打的」还是「这是 AI 从别处转过来的」。
     // 头像与流式状态条同源（/brand/mascot.png）；文案用**当前**助手名，改名后重渲染即跟着变。
@@ -143,6 +146,7 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
         wrap.appendChild(label);
     }
 
+// ===== 稀疏信息行判定 =====
     // 回复头「AI 模型 时间」信息行的稀疏显示判定（默认关）：只在**轮次开头**（上一条
     // 非工具消息不是 AI 回复——用户消息 / 系统注记等）与**模型切换**时显示；连续工具轮
     // 的中间回复全部隐藏，时间跳变不算节点（连续对话隔几分钟很正常）。设置
@@ -165,6 +169,7 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
         return true;
     }
 
+// ===== 按 role / kind 分发渲染 =====
     /**
      * 消息
      * 消息在会话里的下标

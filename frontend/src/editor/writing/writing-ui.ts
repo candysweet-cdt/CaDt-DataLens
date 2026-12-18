@@ -21,7 +21,7 @@ import {createSettingsPanePlugins} from '../../settings/panes/settings-pane-plug
 import {createSettingsPaneEnvvars} from '../../settings/panes/settings-pane-envvars.ts';
 import {createSettingsPaneLang} from '../../settings/panes/settings-pane-lang.ts';
 type WritingUIDeps = {
-    // 宿主实际传入、接口原先漏声明（2026-12 按调用点对账补齐）
+    // 宿主实际传入、接口原先漏声明（按调用点对账补齐）
     agentPresetGrantCount?: any;
     agentPresetRevokeGrants?: any;
     applySettings?: any;
@@ -101,6 +101,7 @@ type WritingUIDeps = {
     settings: Record<string, any>;
     workspaceFolder: string;
 };
+// ===== 工厂与宿主依赖 =====
 export function createWritingUI(deps: WritingUIDeps) {
 
 
@@ -140,6 +141,7 @@ const MODEL_VIEWS = [['model', '3D 视图'], ['binary', '二进制视图'], ['te
 const BINARY_VIEWS = [['binary', '二进制视图'], ['text', '文本视图']];
 const SVG_VIEWS = [['split', '分屏'], ['render', '渲染视图'], ['tree', '树视图'], ['code', '代码视图'], ['text', '文本视图']];
 
+// ===== 文档类型判定与分屏可用性 =====
 function isSvgDoc(doc: any) {
     return !!(doc && /\.svg$/i.test(doc.name || ''));
 }
@@ -167,6 +169,7 @@ const CSV_COL_MIN_WIDTH = 56;
 const SVG_TOOLBAR_MODES = ['render', 'tree', 'code'];
 const MARKDOWN_TOOLBAR_MODES = ['md-live', 'preview', 'code'];
 
+// ===== 视图下拉选项 =====
 function viewOptionsFor(fmt: any, doc: any, opts?: { toolbar?: boolean }) {
     // 视图型虚拟文档（浏览器 / 终端 / 便签 …）没有文件视图：连插件视图也不给。
     // 文本型虚拟文档（计划 / 差异 / 只读文档）**不**屏蔽——.md 计划文档该有预览选项。
@@ -211,6 +214,7 @@ function normalizeLegacySqlMode(doc: any) {
     return (doc && doc.mode) || 'tree';
 }
 
+// ===== 视图禁用原因 =====
 function viewDisabled(mode: any) {
     if (!deps.file) return true;
     if (isPluginViewMode(mode)) return !!pluginViewUnavailable(deps.file, mode);
@@ -248,6 +252,7 @@ const TEXT_MODE_NAMES: Record<string, string> = {
     diff: 'Diff', protobuf: 'Protobuf', graphqlschema: 'GraphQL', gitignore: 'Git 规则',
 };
 
+// ===== 标签显示名与视图标签 =====
 function formatDisplayName(doc: any) {
     if (doc && doc.format && doc.format.id === 'text' && doc.name) {
         try {
@@ -330,6 +335,7 @@ try {
 // sanitize 规则单一来源（docs/finished-plans/reading-mode.md §10.2）。mermaid 脚本加载仍在 main.js。
 
 
+// ===== 提示、标题与脏标记 =====
 function flash(msg: any, isError: any = false) {
     deps.els.stMessage.textContent = msg;
     deps.els.stMessage.classList.toggle('error', !!isError);

@@ -21,6 +21,7 @@ import (
 	"unsafe"
 )
 
+// ===== JSON-RPC 协议类型 =====
 type rpcRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -56,6 +57,7 @@ type callResult struct {
 	verified      bool              // 后置条件已确认（after.wait 已满足、verify_value 回读成立）。不下发，回执记 verified
 }
 
+// ===== 工具定义与参数 schema =====
 type toolDef struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
@@ -271,6 +273,7 @@ var probeTools = []toolDef{
 	},
 }
 
+// ===== schema 属性构造工具 =====
 func strProp(desc string) map[string]any {
 	return map[string]any{"type": "string", "description": desc}
 }
@@ -300,6 +303,7 @@ func objSchema(props map[string]any, required []string) map[string]any {
 	return schema
 }
 
+// ===== 探针服务与客户端 =====
 type probeServer struct {
 	windows     windowBook
 	changes     windowEvents
@@ -340,6 +344,7 @@ func (s *probeServer) client() (*uiaClient, error) {
 	return c, nil
 }
 
+// ===== MCP 启动与主循环 =====
 func runMCP() error {
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 64*1024), 64*1024*1024)
@@ -477,6 +482,7 @@ func (s *probeServer) call(name string, raw json.RawMessage) callResult {
 	return s.tracked(name, args)
 }
 
+// ===== 工具分发 =====
 func (s *probeServer) dispatch(name string, args map[string]any) callResult {
 	if supportsAfter(name) && args["after"] != nil {
 		_, legacy := args["after"].(string)
@@ -562,6 +568,7 @@ func (s *probeServer) dispatch(name string, args map[string]any) callResult {
 	}
 }
 
+// ===== 快照 / 查找 / 点击 / 滚动 / 移动 =====
 func (s *probeServer) toolSnapshot(args map[string]any) callResult {
 	s.labels.refs = nil
 	if workerActive.Load() && args["scope"] != nil {
@@ -1036,6 +1043,7 @@ func (s *probeServer) toolMove(args map[string]any) callResult {
 	return textResult(fmt.Sprintf("Dragged from (%d,%d) to (%d,%d).", fromX, fromY, point.x, point.y))
 }
 
+// ===== 键盘、等待、剪贴板与多选 =====
 func toolShortcut(args map[string]any) callResult {
 	shortcut := strings.TrimSpace(strArg(args, "shortcut"))
 	if shortcut == "" {
@@ -1149,6 +1157,7 @@ func (s *probeServer) toolMultiEdit(args map[string]any) callResult {
 	return textResult("Multi-edited elements at: " + strings.Join(parts, ", "))
 }
 
+// ===== 应用操作、截图与窗口列举 =====
 func toolApp(args map[string]any) callResult {
 	mode := strings.ToLower(strings.TrimSpace(strArg(args, "mode")))
 	closeWithWorker := boolArg(args, "close_with_worker")
@@ -1292,6 +1301,7 @@ func (s *probeServer) toolListWindows() callResult {
 	return textResult(strings.TrimRight(b.String(), "\n"))
 }
 
+// ===== 结果构造与参数解析 =====
 func textResult(text string) callResult {
 	return callResult{Content: []contentItem{{Type: "text", Text: text}}}
 }

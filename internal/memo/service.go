@@ -16,7 +16,7 @@ import "context"
 //
 // 依赖经 New(Deps) 构造注入，不再是包级 `var deps` + SetDeps：包级注入单例是
 // 「宿主漏注入 → 功能静默残废」的温床，而且 arch-policy 的钩子守卫只看得见**导出**
-// 的包级变量，SetDeps 形态恰好隐身（2026-12 全量审查实测）。
+// 的包级变量，SetDeps 形态恰好隐身（全量审查实测）。
 type Service struct {
 	deps Deps
 }

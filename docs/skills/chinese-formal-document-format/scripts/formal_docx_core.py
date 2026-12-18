@@ -75,6 +75,7 @@ UNSUPPORTED_MARKERS = {
 }
 
 
+# ===== 异常与配置加载 =====
 class FormalDocumentError(RuntimeError):
     """Raised for a user-actionable formatting failure."""
 
@@ -99,6 +100,7 @@ def load_profile(profile_path: Path | None = None) -> dict[str, Any]:
     return deep_merge(base, override)
 
 
+# ===== 文档块遍历与文本提取 =====
 def iter_block_items(doc: DocumentObject) -> Iterable[Paragraph | Table]:
     """Yield top-level body paragraphs and tables in document order."""
     body = doc.element.body
@@ -125,6 +127,7 @@ def _xml_text(element: Any) -> str:
     return "".join(chunks)
 
 
+# ===== 结构指纹（表格 / 页眉页脚 / 全文） =====
 def table_signature(table: Table) -> dict[str, Any]:
     grid = [
         int(column.get(qn("w:w")))
@@ -249,6 +252,7 @@ def signature_hash(signature: dict[str, Any]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+# ===== 包检查与文档类型推断 =====
 def inspect_package(path: Path) -> list[str]:
     warnings: list[str] = []
     if path.suffix.lower() != ".docx":
@@ -315,6 +319,7 @@ def infer_document_type(
     return "generic"
 
 
+# ===== 段落分类（元数据 / 标题 / 编号项） =====
 def is_metadata_paragraph(text: str) -> bool:
     stripped = text.strip()
     return any(
@@ -363,6 +368,7 @@ def _looks_like_organization(text: str) -> bool:
     return not re.search(r"[。；;！!？?]", stripped) and len(stripped) <= 30
 
 
+# ===== 文档类型判定 =====
 def classify_document(
     doc: DocumentObject,
     requested_type: str = "auto",
@@ -467,6 +473,7 @@ def classify_document(
     }
 
 
+# ===== 字体、缩进与段落排版 =====
 def _set_run_font(
     run: Any,
     font_name: str,
@@ -602,6 +609,7 @@ def _split_level2_heading_and_body(
     return True, None
 
 
+# ===== 表格边框、页宽适配与表头重复 =====
 def _set_table_borders(table: Table, profile: dict[str, Any]) -> None:
     tbl_pr = table._tbl.tblPr
     borders = tbl_pr.find(qn("w:tblBorders"))
@@ -786,6 +794,7 @@ def _apply_page_setup(doc: DocumentObject, profile: dict[str, Any]) -> None:
         section.right_margin = Mm(page["margin_right_mm"])
 
 
+# ===== 整篇格式化主流程 =====
 def format_document(
     doc: DocumentObject,
     profile: dict[str, Any],
@@ -985,6 +994,7 @@ def format_document(
     }
 
 
+# ===== 原子写盘与文件格式化入口 =====
 def write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_name = tempfile.mkstemp(
@@ -1126,6 +1136,7 @@ def _check_item(
     checks.append({"name": name, "passed": bool(passed), "evidence": evidence})
 
 
+# ===== 格式化结果校验 =====
 def verify_document(
     formatted_path: Path,
     reference_path: Path | None,

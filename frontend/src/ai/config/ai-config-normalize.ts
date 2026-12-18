@@ -1,6 +1,6 @@
 // ai/config/ai-config-normalize.ts：AI 配置的归一化（纯函数，无闭包状态）。
 //
-// 从 ai-panel.js 搬出（2026-12 拆分）：normalizeAIConfig 209 行 + normalizeProfile 27 行
+// 从 ai-panel.js 搬出（拆分）：normalizeAIConfig 209 行 + normalizeProfile 27 行
 // + normalizeActiveSessionMap 13 行，原本挤在 2 万行的工厂闭包里，无法单独测试也无人敢改。
 //
 // 这里的每个函数都是「输入任意脏数据 → 输出结构完整的配置」，不读全局、不写状态。

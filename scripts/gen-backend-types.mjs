@@ -82,6 +82,7 @@ const STRUCT_INTERFACES = {
 // 不要把「根目录的 plugins/ 样例」和「internal/plugins 包」混为一谈）。
 const SKIP_ROOT_DIRS = new Set(['.git', '.cadt', 'node_modules', 'dist', 'build', 'docs', 'frontend', 'plugins', '.worktree', 'tools', 'scripts']);
 
+// ===== Go 源文件收集与括号匹配 =====
 // goFiles 收集仓库根的 *.go 与 internal/**/*.go（不含测试文件）：绑定承载类型只可能在这两处。
 function goFiles(dir, out = []) {
     for (const ent of readdirSync(dir, {withFileTypes: true})) {
@@ -126,6 +127,7 @@ function matchBracket(s, i) {
     return -1;
 }
 
+// ===== 声明解析与顶层切分 =====
 // stripBody 切掉返回值后面的函数体（含单行 `{ return X }` 与跨行 `{`）。
 // `interface{}` / `map[string]interface{}` 里的花括号不算函数体，按前一个词判定。
 // 前导字符要含 `]`：map[string]interface{} 里 interface 前是 ']'，不是空白/括号/逗号。
@@ -198,6 +200,7 @@ function splitTopLevel(s) {
     return parts.map((p) => p.trim()).filter(Boolean);
 }
 
+// ===== 参数与返回类型解析 =====
 // parseParams 把 "a, b string, c []int, d ...interface{}" 展开为 [{name, goType, variadic}]。
 function parseParams(src) {
     const out = [];
@@ -225,6 +228,7 @@ function parseParams(src) {
     return out.filter((p) => p.goType);
 }
 
+// ===== Go 类型到 TS 映射 =====
 // goTypeToTs 把 Go 类型写法转成 TS，同时返回是否出现了解析不了的具名类型。
 function goTypeToTs(goType, named) {
     let t = goType.trim();
@@ -276,6 +280,7 @@ function goTypeToTs(goType, named) {
     return ptr && ts !== 'unknown' && !ts.endsWith('null') ? `${ts} | null` : ts;
 }
 
+// ===== 方法集收集与声明挑选 =====
 // collectMethods 扫 Go 源码，返回 name → [{params, rets, receiver, file}]
 function collectMethods() {
     const byName = new Map();
@@ -323,6 +328,7 @@ function tsParamName(p, idx) {
     return /^[A-Za-z_][A-Za-z0-9_]*$/.test(base) ? base : `arg${idx + 1}`;
 }
 
+// ===== 方法签名渲染 =====
 // renderMethod 把一个 Go 方法声明渲染成 TS 接口成员行（含必要的 @go 注释）。
 function renderMethod(name, entry) {
     const named = new Set();
@@ -356,6 +362,7 @@ function renderMethod(name, entry) {
     return line;
 }
 
+// ===== 生成入口与 --check =====
 function main() {
     const args = process.argv.slice(2);
     const outIdx = args.indexOf('--out');

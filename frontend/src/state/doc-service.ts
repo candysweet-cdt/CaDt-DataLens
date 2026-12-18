@@ -22,7 +22,7 @@ export class DocService {
 
     // 自动保存调度：实现只有一份（writing-ui 的 scheduleAutoSave / cancelAutoSave），
     // 本服务只持引用。组合根经 bindAutoSave 注入，不要在这里再实现一份定时器——
-    // 两份实现的后果是编辑路径与设置路径分叉（2026-12 的实测故障）。
+    // 两份实现的后果是编辑路径与设置路径分叉（的实测故障）。
     private autoSaveSchedule: (() => void) | null = null;
     private autoSaveCancel: (() => void) | null = null;
 

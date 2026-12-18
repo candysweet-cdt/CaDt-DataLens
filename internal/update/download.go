@@ -246,7 +246,7 @@ func (s *Service) installUpdate() error {
 // 安装程序是 GUI 进程，绝不能套 executil.HideCommandWindow：那会把 STARTF_USESHOWWINDOW
 // 置成 SW_HIDE（它本来是给控制台子进程防黑窗用的），NSIS 向导按这个值显示自己，结果是
 // 进程起来了、窗口建出来了、IsWindowVisible 却恒为 false——用户看到「安装程序已启动」，
-// 桌面上什么都没有（2026-12-10 实测两个安装器进程存活且向导窗口不可见）。
+// 桌面上什么都没有（实测两个安装器进程存活且向导窗口不可见）。
 // 子进程本来就不随本进程退出而终止（不在任何 Job 里），不需要额外标志。
 func installerCommand(path string) *exec.Cmd {
 	cmd := exec.Command(path)

@@ -2,7 +2,7 @@
 // switch 抽出）——timer_list / start_timer / stop_timer / schedule_list / schedule_create /
 // schedule_delete / schedule_toggle 共 7 个工具。
 //
-// 为什么这一族能搬（2026-12 实测）：按「case 区间内引用的闭包顶层标识符」量依赖面，
+// 为什么这一族能搬（实测）：按「case 区间内引用的闭包顶层标识符」量依赖面，
 // 依赖 1~5 个宿主符号（timerMod / scheduleMod 实例在，纯函数已 import），没有密集闭包共享。
 //
 // 一处**真共享状态**的处理：`suppressCountupStopIds`

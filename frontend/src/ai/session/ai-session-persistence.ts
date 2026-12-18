@@ -81,7 +81,7 @@ type AISessionPersistenceRecord = SessionLike & {
 /**
  * createAISessionPersistence 的依赖。
  *
- * 2026-12（S4 切片）把 18 个 `any` 收成精确形状。
+ * （S4 切片）把 18 个 `any` 收成精确形状。
  *
  * ## 本模块的类型口径（改动前先读）
  * 「落盘失败是静默的」在这里有两层意思，两层都影响取型：

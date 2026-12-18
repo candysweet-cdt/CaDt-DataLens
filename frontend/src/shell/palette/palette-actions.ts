@@ -1,4 +1,4 @@
-// shell/palette/palette-actions.ts：命令面板的动作清单（2026-12 从 main.ts 下沉）。
+// shell/palette/palette-actions.ts：命令面板的动作清单（从 main.ts 下沉）。
 //
 // 清单 = 七个菜单下拉展平（进菜单即自动可搜：flattenPaletteMenuActions 递归展开 submenu）
 // + 菜单外的高频动作（AI 面板 / 书签 / 阅读 / 数据工具 / Markdown 预览宽度）+ 插件命令。

@@ -147,7 +147,7 @@ type AISessionInsightProfile = {
  *
  * `outputWindow` 才是「单次输出上限」的真字段：`normalizeModelEntry` 把旧版的
  * `maxTokens` 归一成了它（`outputWindow: windowValue(raw.outputWindow ?? raw.maxTokens, …)`），
- * 所以读 `maxTokens` 永远拿不到值——2026-12 S4 修的就是这一处（曾长期不打印该行）。
+ * 所以读 `maxTokens` 永远拿不到值——S4 修的就是这一处（曾长期不打印该行）。
  */
 type AISessionInsightModelEntry = {
     model?: string;
@@ -218,7 +218,7 @@ type AISessionInsightSubject = SessionLike & {
  * 锚点必须是 get/set 成对：跨会话统计要「存 → 无锚点组装 → finally 还原」，
  * 少了任一端，用户上下文环会永久掉到字符口径。
  *
- * 2026-12（S4 切片）把 22 个 `any` 收成精确形状：会话一律 `SessionLike`，
+ * （S4 切片）把 22 个 `any` 收成精确形状：会话一律 `SessionLike`，
  * 配置/快照/账号/模型条目用本地窄结构（只声明本模块真正读的字段）。
  *
  * 注意 `getBuildAnchor / setBuildAnchor / buildApiMessages / promptTextOf /
@@ -245,7 +245,7 @@ export type AISessionInsightDeps = {
      * 读界面 / 格式设置（`core/format-settings.ts` 那份活对象，宿主 `settings`）。
      *
      * 「实时瘦身」(`aiContextSlim`) 在这里，**不在** ai-config 里：设置页写的是
-     * `settings.aiContextSlim`（ai-settings-dialog），默认 true。2026-12 S4 之前
+     * `settings.aiContextSlim`（ai-settings-dialog），默认 true。S4 之前
      * 本模块从 `getConfig()` 上读它，那个键恒为 undefined，于是恒报「开」。
      */
     getFormatSettings: () => {aiContextSlim?: boolean};

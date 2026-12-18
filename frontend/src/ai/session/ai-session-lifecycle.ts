@@ -16,7 +16,7 @@ import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 /**
  * 生命周期动作的依赖（改名 / 置顶 / 归档 / 删除 / 分组内新建 / 分支）。
  *
- * 2026-12（S4 切片）把 18 个 `any` 收成精确形状：会话一律 `SessionLike`（结构真源是
+ * （S4 切片）把 18 个 `any` 收成精确形状：会话一律 `SessionLike`（结构真源是
  * `normalizeSession`），回调的返回值按「有没有人用」定——没用到的返回 `unknown`
  * 而不是 `any`，避免调用方以为拿到的是一份可读结构。
  *

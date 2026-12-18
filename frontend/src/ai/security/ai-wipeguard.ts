@@ -565,7 +565,7 @@ export function createAIWipeguard(deps: AIWipeguardDeps) {
         const deletedDelta = entry.watchWindow.events.length - prevWindow.events.length;
         // 这条日志只服务演练 D1（批量删 ≥40 文件，判据靠 seq 单调递增）。工作区里低频
         // 删单个文件的进程（每十几秒一次）同样满足 delta>0 + 2s 间隔，会一直刷屏
-        // （2026-12 实录）。加一道「单批 ≥N 个新增删除」门槛：批量场景照打，零散删除静默。
+        // （实录）。加一道「单批 ≥N 个新增删除」门槛：批量场景照打，零散删除静默。
         // 只影响日志，shouldAlarmFromWatch 的阈值判定完全不看这个数。
         if (deletedDelta >= WIPEGUARD_WINDOW_LOG_MIN_DELETES &&
             now - (entry.lastWindowLogAt || 0) >= WIPEGUARD_WINDOW_LOG_MIN_MS) {

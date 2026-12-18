@@ -47,6 +47,7 @@ const lf = (text: string) => text.replace(/\r\n?/g, '\n');
 // 按整行范围改写的命令：作用域必须是普通文本块（非单元格 / 围栏语言区）
 const LINE_LEVEL_COMMANDS = new Set(['heading', 'heading-up', 'heading-down', 'blockquote', 'bullet-list', 'ordered-list', 'task-list', 'indent', 'outdent']);
 
+// ===== 视图挂载与整篇渲染 =====
 export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline, saveImage, afterRender}: LiveOptions) {
     const owner = body.ownerDocument;
     const scroller = body.parentElement;
@@ -146,6 +147,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         if (scroller && scrollTop !== undefined) scroller.scrollTop = scrollTop;
     }
 
+// ===== 块级投影与预览绘制（高亮 / KaTeX / HTML 块） =====
     function formatBlock(block: LiveBlock, preservePreviewLinks = false, parseBlock = parse) {
         const raw = source.slice(block.start, block.end);
         const projected = projectMarkdownLiveBlock(raw, parseBlock);
@@ -302,6 +304,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         paintActive(block);
     }
 
+// ===== 活动块 / 单元格 / 围栏的激活与退出 =====
     /** 输入事件按目标决定围栏编辑区当前作用域（正文或语言信息串）。 */
     function fenceZoneFor(target: Node | null) {
         if (!activeFence) return;
@@ -415,6 +418,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         return true;
     }
 
+// ===== 光标与选区映射 =====
     function selectCaret(caret: number, scrollTop = scroller?.scrollTop) {
         const region = editRegion();
         if (!region) return;
@@ -483,6 +487,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         return {start, end};
     }
 
+// ===== 源码写回与块偏移维护 =====
     function writeSource({start, end}: SourceSpan, insert: string) {
         verticalX = undefined;
         if (source.slice(start, end) === insert) return;
@@ -583,6 +588,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         }
     }
 
+// ===== 输入与组字（删除 / beforeinput / 中文输入法） =====
     function handleDelete(event: InputEvent, span: SourceSpan) {
         if (span.start !== span.end) return replace(span, '');
         const backward = event.inputType.endsWith('Backward');
@@ -647,6 +653,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         }
     }
 
+// ===== 鼠标交互（点击定位 / 空项退出 / 段落切分 / 回车） =====
     function click(event: MouseEvent) {
         event.preventDefault();
         event.stopPropagation();
@@ -746,6 +753,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         }
     }
 
+// ===== 上下移动与跨块导航 =====
     function moveCell(direction: 'next' | 'previous' | 'down') {
         const block = active;
         const cell = activeCell?.cell;
@@ -828,6 +836,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
         return true;
     }
 
+// ===== 剪贴板、外部变更刷新与事件绑定 =====
     function clipboard(event: ClipboardEvent) {
         if (!event.clipboardData || composing) return;
         if (event.type === 'paste') {
@@ -979,6 +988,7 @@ export function mountMarkdownLiveView({body, ace, renderHtml, parse, parseInline
 
     // —— 命令入口：局部快捷键与右键菜单共用（键盘与右键调用同一套 Markdown 动作） ——
 
+// ===== 命令入口与右键菜单 =====
     /** 当前可操作的源码范围：选区优先，其次活动单元格，再次活动块内光标。 */
     function currentSpan(): SourceSpan | undefined {
         const span = selected();

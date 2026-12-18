@@ -1,6 +1,6 @@
 // editor/bookmark-ui.ts：书签的 UI 入口（总览 / 列表 / 清除 / 删除 / 跳转）。
 //
-// 从 main.js 搬出（2026-12 P1）。与 editor/bookmark-actions.ts 的分工：
+// 从 main.js 搬出（P1）。与 editor/bookmark-actions.ts 的分工：
 //   · bookmark-actions.ts —— app_control 动作的执行体（list_bookmarks / add_bookmark / …）
 //   · 本文件 —— 菜单 / 快捷键 / 面板按钮触发的 UI 动作
 //

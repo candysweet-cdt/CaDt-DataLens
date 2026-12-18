@@ -199,8 +199,11 @@ function openBrowserTab(url: any, profileKey: any = '', opts: any = undefined) {
 
 
 (async () => {
-    if (await cliMod.maybeRunConvertJob()) return;
-    await cliAgentMod.maybeRunAgentJob();
+    // 独立设置入口同步确定身份，其他窗口保持 CLI 优先，不等辅助窗探测。
+    if (!deps.settingsEntry) {
+        if (await cliMod.maybeRunConvertJob()) return;
+        await cliAgentMod.maybeRunAgentJob();
+    }
     // 独立调试控制台窗口：只渲染控制台面板，跳过正常的应用启动流程
     if (await deps.consoleWindowMode) {
         deps.startConsoleWindowMode();

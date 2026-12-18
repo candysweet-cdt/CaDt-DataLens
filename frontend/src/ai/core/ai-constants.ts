@@ -293,7 +293,7 @@ export const AI_BUILTIN_PROMPTS = [
     },
 ];
 
-// 账号预设：常用厂商的快捷模板。model 取当期主力型号（2026-11 核对），
+// 账号预设：常用厂商的快捷模板。model 取当期主力型号（核对），
 // 具体窗口/能力由模型配置表（model-catalog.js）在该模型 ID 被填入时自动回填。
 export const AI_PRESETS = [
     {id: 'deepseek', name: 'DeepSeek（OpenAI）', provider: 'openai', baseURL: 'https://api.deepseek.com/v1', model: 'deepseek-flash'},
@@ -334,7 +334,7 @@ export const AI_COMPACT_SYSTEM_PROMPT = [
 ].join('\n');
 
 // 英文强约束：部分模型对英文指令的遵循度明显更高（实测 sensenova 系）。
-// 约束分四组——语言规则置顶（2026-12-16 实测：中文消息「我电脑上现在运行这39个终端，
+// 约束分四组——语言规则置顶（实测：中文消息「我电脑上现在运行这39个终端，
 // 除了这个全杀了」被给成 "Kill All Other 39 Termin"——英文提示词与英文示例把输出语言
 // 带偏了）；「这是生成任务不是对话」防止模型直接回答用户问题；标题规则限定长度；
 // 最后兜底要求弱问候也给标题（不许再给英文示例词，模型会原样照抄）。
@@ -794,7 +794,7 @@ export function aiCtxBannerState(percent: any, tokens: any, windowSize: any) {
 
 // ===== 消息动作与文件工具 =====
 // （原 aiMsgActionsStepMode 三档颗粒度纯函数已随「回复操作按钮」设置项一并删除：
-// 2026-12-08 作者拍板写死为「每轮收尾才显示操作行」，判定在 ai-message-actions.ts 的 isTurnEndAssistant。）
+// 作者拍板写死为「每轮收尾才显示操作行」，判定在 ai-message-actions.ts 的 isTurnEndAssistant。）
 
 // aiVideoFromSrc：data URL → 可归一化的视频载荷（ReadVideoAsDataURL / 会话读盘回水走这里）。
 export function aiVideoFromSrc(src: any, name: any) {

@@ -78,6 +78,7 @@ const DEBOUNCE_MS = 150;
 const MAX_INPUT_CHARS = 1_000_000; // 1 MB 截断（工具箱场景够用，防大文本卡顿）
 const REGEX_TIMEOUT_MS = 200;      // 单次执行超时：超时 terminate Worker 重建（路线图 §4.2）
 
+// ===== 工厂与面板挂载 =====
 // 工具箱页面工厂。deps：{flash} 可选（复制失败提示）。
 export function createToolboxPane(deps: ToolboxDeps) {
     const state: ToolboxState = {
@@ -104,6 +105,7 @@ export function createToolboxPane(deps: ToolboxDeps) {
         };
     }
 
+// ===== 面板头部与选项下拉 =====
     function buildHead(page: HTMLElement): void {
         const head = el('div', 'devtools-toolbox-head');
         const converter = createSelect({options: CONVERTERS.map((c) => ({value: c.id, label: c.label}))});
@@ -139,6 +141,7 @@ export function createToolboxPane(deps: ToolboxDeps) {
         els.optionSel.setOptions(state.converter.options ?? [], state.option);
     }
 
+// ===== 工具网格 =====
     function buildGrid(page: HTMLElement): void {
         els.grid = el('div', 'devtools-toolbox-grid');
         const inCol = el('div', 'devtools-toolbox-col');
@@ -168,6 +171,7 @@ export function createToolboxPane(deps: ToolboxDeps) {
 
     // ── 正则测试器头部（路线图 §4.2）：正则 + flags 开关 + 替换串；输入区当样例文本 ──
 
+// ===== 正则工具头部与 Worker =====
     function buildRegexHead(page: HTMLElement): void {
         els.regexHead = el('div', 'devtools-toolbox-regex-head');
         els.regexPattern = createInput({attrs: {placeholder: '正则表达式，如 (\\w+)@(\\w+)\\.com', spellcheck: 'false'}}).control;
@@ -210,6 +214,7 @@ export function createToolboxPane(deps: ToolboxDeps) {
         state.regexWorker = null;
     }
 
+// ===== 正则执行与输出渲染 =====
     function runRegex(raw: string): void {
         if (state.regexTimer) window.clearTimeout(state.regexTimer);
         const pattern = els.regexPattern.value;
@@ -305,6 +310,7 @@ export function createToolboxPane(deps: ToolboxDeps) {
         state.output = lines.join('\n');
     }
 
+// ===== 编解码转换调度 =====
     function scheduleConvert(): void {
         if (state.timer) window.clearTimeout(state.timer);
         state.timer = window.setTimeout(() => {
@@ -346,6 +352,7 @@ export function createToolboxPane(deps: ToolboxDeps) {
         if (truncated) els.output.append(el('div', 'line-err', '⚠ 输入超过 1 MB，已截断处理'));
     }
 
+// ===== 编解码实现（base64 / url / hex / unicode / json-yaml） =====
     function wholeConvert(id: string, text: string): string | null {
         switch (id) {
             case 'base64-encode': return base64EncodeUtf8(text);
@@ -385,6 +392,7 @@ export function createToolboxPane(deps: ToolboxDeps) {
         }
     }
 
+// ===== Cron 与 JWT 工具 =====
     /** cron 下次执行预览（v2）：单条表达式 → 未来 5 个执行时刻（本地时区）。 */
     function runCron(raw: string): void {
         const spec = String(raw ?? '').trim().split(/\r?\n/).find((line) => line.trim() !== '');

@@ -5110,7 +5110,7 @@ const mockBackend: any = {
     async OrchestrationSetArbiter() {},
     async OrchestrationReportArbiterUsage() {},
 
-    // ==================== 审查补齐族（2026-12 全量审查 P1） ====================
+    // ==================== 审查补齐族（全量审查 P1） ====================
     // dev mock 曾缺 54 个绑定，缺失者在浏览器 dev 模式触达即 `undefined is not a function`
     // （main.ts 的 backend 是裸对象，没有 Proxy 兜底）。下面逐个补同名 stub：
     // 能给可信模拟的给数据，需要真实资源（网络 / git / 服务商）的显式报错。

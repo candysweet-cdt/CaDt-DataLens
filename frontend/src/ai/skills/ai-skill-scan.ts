@@ -1,4 +1,4 @@
-// ai-skill-scan.ts：技能扫描（TE-SKILLS 自 ai-panel.js 闭包迁出，2026-12）。
+// ai-skill-scan.ts：技能扫描（TE-SKILLS 自 ai-panel.js 闭包迁出）。
 //
 // 三件事：
 //   ① 目录解析——工作区 / 工作区·通用 / 应用 / 用户·通用 / 内置，按 rank 决定谁覆盖谁；

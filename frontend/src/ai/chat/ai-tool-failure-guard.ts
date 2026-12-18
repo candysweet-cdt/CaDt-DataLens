@@ -3,7 +3,7 @@
 // 三代能力叠在同一个 guard 里（方案见 docs/finished-plans/ai-tool-loop-hash-guard.md）：
 // ① 失败熔断——按「会话 + 工具 + 目标 scope + 错误签名」计数，阈值 toolFailureMax（默认 5，0 关闭）；
 //    结果型失败（run_command 非零退出、补丁不落盘、拒绝类 tool:error）与抛错同样记账；
-//    两条纠偏通道（2026-12-09 补，A + B，起因：read_file 连续传反 startLine/endLine，第 6 次
+// 两条纠偏通道（补，A + B，起因：read_file 连续传反 startLine/endLine，第 6 次
 //    改对也被同一个路径桶拦住——硬拦发生在执行前，改对的调用执行不到、成功不了、桶就永远清不掉）：
 //    A. 换参探测——达阈值后若参数指纹与最近一次失败不同，放行一次（只在真正改过的调用上）；
 //    B. 参数校验类错误（endLine < startLine、缺必填参数、参数非合法 JSON 等「改参数就能过」的
@@ -63,7 +63,7 @@ export const TOOL_FAILURE_GUARD_DEFAULTS = Object.freeze({
 
 // 循环检测豁免：轮询/等待类工具的重复调用是设计语义（等后台作业、等子代理），
 // 参数相同但每次结果都可能不同，拦了会把正常等待打断。只豁免循环桶，失败桶照常记账。
-// 2026-12-13 补 browser_wait：它是「等元素 / 文本 / URL 出现」，条件未满足时返回恒定，
+// 补 browser_wait：它是「等元素 / 文本 / URL 出现」，条件未满足时返回恒定，
 // 与 wait_agent 完全同类（早先只进观察类，② 同结果照样会拦）。
 export const IDENTICAL_CALL_EXEMPT = Object.freeze(new Set([
     'check_command', 'wait_agent', 'check_gen', 'timer_list', 'agent_tree', 'browser_wait',
@@ -72,7 +72,7 @@ export const IDENTICAL_CALL_EXEMPT = Object.freeze(new Set([
 // 外部工具（MCP / 插件）：语义由第三方决定，结果签名只反映返回文本——没有页面指纹
 // （browser_* 专属）也没有媒体指纹（静态名单只认桌面截图那几个名）。对「效果落在外部状态」
 // 的工具，同参数同结果几乎必然出现，② 的「原地打转」判据会稳定误判。
-// 2026-12-13 实测：mcp__windows__Wait（固定时长等待）连返相同结果 → 第 5 次被硬拦，
+// 实测：mcp__windows__Wait（固定时长等待）连返相同结果 → 第 5 次被硬拦，
 // 桌面自动化流程被拦断。裁定是「只豁免重复检测、保留失败熔断」：① 按 scope + 错误签名
 // 计数，误伤面窄，对没有自带失败冷却的非桌面 MCP server 仍有价值。
 export const EXTERNAL_TOOL_PREFIXES = Object.freeze(['mcp__', 'plugin__']);
@@ -80,7 +80,7 @@ export const EXTERNAL_TOOL_PREFIXES = Object.freeze(['mcp__', 'plugin__']);
 // 浏览器动作类（改页面状态、返回文本恒定）：② 的「原地打转」判据对它们会稳定误判。
 // 页面指纹只有 {title, url}，hash 路由 SPA / 弹窗 / 表单提交前后都不变；同一按钮在不同轮业务里
 // 被点多次（连续录多条表单点「确定提交」、弹窗反复点「确定」）是正常流程，却会攒成同参数同结果
-// 3 次 → 探测 → 第 5 次硬拦。2026-12-15 实测（session-mxnaz8nskmel3）：同页表单三次提交，
+// 3 次 → 探测 → 第 5 次硬拦。实测：同页表单三次提交，
 // 中间夹着 type / evaluate / wait，URL 始终 #/pages/form/index?id=110，触发「重复调用探测」。
 // 与 MCP / 插件同口径：只豁免 ②③，失败熔断 ① 照常按目标分桶（selector / text）计数。
 // 只列动作，不列观察口：browser_snapshot（文本签名字变就变）与 browser_screenshot（图指纹）
@@ -113,7 +113,7 @@ export function isRepeatGuardExempt(name: unknown, args?: unknown): boolean {
 // browser_screenshot / app_control（screenshot 动作）与 read_image 同形态：真实结果是
 // 附加到对话的图片，返回文本恒为同一句固定文案，结果变化只能靠附加媒体指纹感知
 // （见 toolAttachedMediaSignature）；列进观察类是让「图在变」时参数计数一并重置。
-// 2026-12-12 审计补齐：browser_snapshot / hidden_browser_read / terminal / browser_wait 是
+// 审计补齐：browser_snapshot / hidden_browser_read / terminal / browser_wait 是
 // 页面/终端的观察口（页面加载中反复快照、等终端输出都是标准用法），session_list /
 // schedule_list / orchestration_status / cognition_status / memory_list / skill_list /
 // preference_list / reminder_list / env_list 是纯读取清单类——结果随状态变化、文本签名
@@ -327,13 +327,13 @@ export function toSignatureText(result: unknown): string {
 /**
  * 结果归一化：只抹每次都会变的易变片段，保留一切可能是内容的字符。
  *
- * **不截断签名**（2026-12-08 审查 P0）：早先只取前 4000 字符，读大文件（本仓 `ai-panel.ts`
+ * **不截断签名**（审查 P0）：早先只取前 4000 字符，读大文件（本仓 `ai-panel.ts`
  * 近 8 千行）时「改动发生在 4000 字之后」会被判成同结果 → 探测学不到变化 → 第 5 次误拦。
  * 改法是「头部归一化 + 尾部原样参与哈希」：正则只跑前 64 KB（成本有界），尾部原样参与，
  * 任何位置的变化都能改到签名。代价是尾部若含易变内容会被判成「结果变了」（多一次探测），
  * 这是本模块一贯的取向——宁可漏检，不要误拦。
  *
- * 三条正则都按同一取向收窄过（2026-12-08 二次收紧）：抹掉的若是数据，就会把两次
+ * 三条正则都按同一取向收窄过（二次收紧）：抹掉的若是数据，就会把两次
  * **不同**的结果判成相同 → 探测学不到变化 → 第 5 次误拦。所以：
  * - 耗时只认 `· 用时：N ms` 这一段（`run_command` 结果头由 command-bundle 自己拼）；
  *   正文里的 `用时：` 是数据，不能再抹。
@@ -417,7 +417,7 @@ export function toolAttachedMediaSignature(attached: unknown): string {
  * 页面状态指纹：对执行后页面状态（BrowserState 的 title+url）取指纹拼进签名，让页面导航
  * （title/url 变化）能改到浏览器族工具的签名。注意它只覆盖 title+url：hash 路由 SPA /
  * 弹窗 / 表单提交前后都不变，所以动作类工具（click/type/press_key…）现已按
- * BROWSER_ACTION_TOOLS 整体豁免 ②③（2026-12-15），指纹只服务未豁免的观察口
+ * BROWSER_ACTION_TOOLS 整体豁免 ②③，指纹只服务未豁免的观察口
  * （browser_snapshot）。入参是状态对象（{title, url}）或已拼好的字符串；取不到返回空串
  * （不改变原签名口径）。纯函数：只读字段、绝不抛错。
  */
@@ -506,7 +506,7 @@ export function resolveToolFailureMax(value: unknown): number {
 // （否则所有补丁共用一个桶）。
 // selector/text/id 是浏览器与终端工具的目标键（browser_click 的 selector、
 // browser_wait 的等待条件、terminal 的会话 id）：不进 scope 时不同目标的失败会
-// 并进同一个桶，5 次不同元素的点击失败就误熔断（2026-12-12 审计）。
+// 并进同一个桶，5 次不同元素的点击失败就误熔断（审计）。
 export function toolFailureScope(name: unknown, args: unknown): string {
     const a = args && typeof args === 'object' ? args as Dict : {} as Dict;
     if (String(name) === 'propose_patch') {
@@ -561,7 +561,7 @@ const SELF_CORRECTABLE_TOOL_ERRORS = Object.freeze([
 /**
  * 参数校验类错误：把参数改对就消失，与目标文件 / 权限无关。
  * 这类失败**不计入失败熔断**（B）：硬拦发生在执行前，模型改对参数后执行不到、成功不了、
- * 失败桶就永远清不掉——2026-12-09 实测 read_file 连续 5 次传反 startLine/endLine，
+ * 失败桶就永远清不掉——实测 read_file 连续 5 次传反 startLine/endLine，
  * 第 6 次改对仍被熔断拦下。它们仍照常记循环桶（同参数反复错 5 次照样硬拦），
  * 另由 recordCall 单独累计，连续犯到阈值仍升级成一次普通失败（防「永远在改参数」无限放行）。
  */
@@ -648,7 +648,7 @@ export function createToolFailureGuard(options?: GuardOptions | null) {
         if (scoped && (!hit || scoped.count >= hit.st.count)) hit = {key: scopedKey, st: scoped};
         if (hit && hit.st.count >= max) {
             // 换参探测（A）：失败桶按 scope 粗粒度计数，硬拦本来不看参数；但「改正参数」是唯一
-            // 出路，它必须真的能执行——执行不到成功，桶就永远清不掉（2026-12-09 实际死锁：
+            // 出路，它必须真的能执行——执行不到成功，桶就永远清不掉（实际死锁：
             // read_file 传反行号 5 次后，第 6 次改对也被拦）。所以参数指纹一变就放行一次探测，
             // 并记下额度已用；若这次仍失败，此后同 scope 无论怎么换参都硬拦（防「换参数撞墙」）。
             // 环境桶（DENY / NO_WORKSPACE…）不写 fp，天然不参与——换参数绕不过那堵墙，探测没意义。

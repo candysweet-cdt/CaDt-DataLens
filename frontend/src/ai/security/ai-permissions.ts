@@ -381,7 +381,7 @@ export function judgeLocalClassifier(score: unknown, strictness: string): { allo
 // ---------- 新会话默认权限档 ----------
 
 // 新会话默认权限档（设置 → AI）：只接受现有权限档集合内的值。
-// 缺省 / 非法回退 'auto'（自动审批）——2026-12 起的产品默认，与首次引导的默认一致；
+// 缺省 / 非法回退 'auto'（自动审批）——产品默认，与首次引导的默认一致；
 // 无工作区会话（会话沙盒）仍由 createSessionData 固定为 read。
 /** raw 非法回退 'auto' */
 export function normalizeDefaultScope(raw: unknown): string {

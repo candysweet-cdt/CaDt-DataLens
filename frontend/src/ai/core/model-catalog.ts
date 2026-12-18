@@ -40,7 +40,7 @@ export const CATALOG_STALE_MS = 7 * 24 * 3600 * 1000;
 //             Muse / Nemotron / 混元 Hy / 小米 MiMo 及全部 -free 免费档；窗口、模态、
 //             推理档位均取该端点实测值，最权威）
 //   阿里百炼  「文本生成与视觉理解」模型表 + OpenAI 兼容 Chat 文档的 reasoning_effort 表
-//             （qwen4-max / qwen3.8 系 / qwen3.6-flash 的档位；2026-12-17 补）
+// （qwen4-max / qwen3.8 系 / qwen3.6-flash 的档位；补）
 //   火山方舟  模型列表（doubao-seed-2.1 系列）
 //   腾讯混元  TokenHub 模型列表（hy4 / hy3 / hy4-preview 等 Go 专属变体）
 //   其它      Step、ERNIE、mimo-v2.6-pro-ultraspeed 取厂商或云平台公开口径

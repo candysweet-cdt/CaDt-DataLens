@@ -65,7 +65,7 @@ export type PlanBundleDeps = {
 // 为什么要有这一层：弱模型会把 options 展开成 options_note / options_placeholder 这类
 // 未声明键，或把 header 写成 "header dynamics"（键名带空格）。归一化层（parseAskQuestions）
 // 按设计静默丢弃这些键，最后只剩一张「输入你的回答」卡片——模型拿不到任何反馈，于是连续
-// 重发同一畸形参数（2026-12-08 实测 meta/muse-ember-1.1:free 连发三次，用户被迫问「哪来的选项」）。
+// 重发同一畸形参数（实测 meta/muse-ember-1.1:free 连发三次，用户被迫问「哪来的选项」）。
 // 这里在入口抛错，错误作为工具结果回注模型，让它当轮自纠；宽容归一化仍留给历史消息渲染。
 const ASK_USER_TOP_KEYS = new Set([
     'questions', 'question', 'options', 'allow_custom', 'allowCustom', 'timeoutSec', 'timeoutAction',

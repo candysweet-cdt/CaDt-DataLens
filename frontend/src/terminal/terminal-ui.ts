@@ -14,7 +14,7 @@ import type {GitPanelRow} from './git/git-list-model.ts';
 
 // ===== 终端 UI 入口 =====
 type TerminalUIDeps = {
-    // 宿主实际传入、接口原先漏声明（2026-12 按调用点对账补齐）
+    // 宿主实际传入、接口原先漏声明（按调用点对账补齐）
     selectLineInDoc?: any;
     textArea?: any;
     toolEnvFor?: any;

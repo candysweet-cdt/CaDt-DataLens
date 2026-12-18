@@ -1,7 +1,7 @@
 // memory-bundle.ts：记忆 / 偏好 / 技能 / 通知 / 工作日志 / 会话检索六族的工具执行体
 // （AP-15b 自 ai-panel.js 的 executeToolInner switch 抽出，14 个工具）。
 //
-// 为什么是这一族先搬（2026-12 实测）：按「case 区间内引用的闭包顶层标识符」量依赖面，
+// 为什么是这一族先搬（实测）：按「case 区间内引用的闭包顶层标识符」量依赖面，
 // 这 14 个只依赖 1–5 个宿主符号，而 app_control（18）/ background_command（17）/
 // propose_patch（13）属于 AGENTS.md 说的「密集闭包共享执行体」——它们留在主文件才对。
 // 判据：deps 少 + 工具族内聚 → 可成 bundle；deps 多且互相调 → 不是拆分而是搬家。

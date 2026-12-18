@@ -8,7 +8,7 @@
 // 事件）的 payload 形如 "ai-session=<id>"，解析出自带会话就跳；其余只享受「窗口已拉回前台」。
 // 面板未初始化时由宿主 hook 创建（deps.aiPanel 惰性求值）。
 // openAISessionHit / activeSessionIdNow / restoreActiveSessionAfterModeSwitch：会话定位族
-// （2026-12 从组合根下沉）。它们读面板槽位的**原值**（deps.getPanel，不触发创建）——搜索入口
+// （从组合根下沉）。它们读面板槽位的**原值**（deps.getPanel，不触发创建）——搜索入口
 // 遇到未初始化要明确报错，窗口模式切换前后只读会话列表，都不该顺手把面板建出来。
 
 /** 本模块用到的面板薄 API（bridge* 是面板暴露给宿主的只读 / 导航桥）。 */

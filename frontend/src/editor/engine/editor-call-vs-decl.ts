@@ -2,7 +2,7 @@
 //
 // JetBrains 把函数名分成两档：**声明**用 DEFAULT_FUNCTION_DECLARATION（深 #56a8f5 / 浅 #00627a），
 // **调用**用 DEFAULT_FUNCTION_CALL（深 #bcbec4 / 浅 #080808，即正文色）。Ace 各模式的词法
-// 对这两件事的处理是分裂的，实测（2026-12-07 探针）：
+// 对这两件事的处理是分裂的，实测（探针）：
 //
 //   Java      声明 entity.name.function，调用**也是** entity.name.function  → 调用会发蓝，错
 //   Kotlin    `fun run(` 的名字是 entity.name.variable.kotlin                    → 声明不上色，错

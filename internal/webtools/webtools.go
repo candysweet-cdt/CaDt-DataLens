@@ -134,7 +134,7 @@ func SearchCtx(ctx context.Context, query string, maxResults int) (map[string]in
 		n = webSearchMaxResults
 	}
 	endpoint := "https://www.bing.com/search?format=rss&count=" + strconv.Itoa(n) + "&q=" + url.QueryEscape(q)
-	// Bing RSS 上游会偶发「HTTP 200 + 空 body」（2026-12-05 实测三次里两次），xml.Unmarshal 直接报 EOF。
+	// Bing RSS 上游会偶发「HTTP 200 + 空 body」（实测三次里两次），xml.Unmarshal 直接报 EOF。
 	// 这类抖动重试一次即可，不必把失败甩给模型；空两次基本是真故障，此时如实报错。
 	var resp *webResponse
 	var err error

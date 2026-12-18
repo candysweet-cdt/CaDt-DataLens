@@ -20,6 +20,7 @@ interface FindBarDeps {
 // 查找选项按钮 toggles 的键：限定为 findState 上真实存在的布尔字段。
 type FindToggleKey = 'caseSensitive' | 'wholeWord' | 'regex';
 
+// ===== 工厂与查找历史 =====
 export function createFindBar(deps: FindBarDeps) {
 
 // 查找条的弹层栈条目（bar 档，低于一切遮罩）：Esc 由栈按层序退
@@ -111,6 +112,7 @@ function stepFindHistory(dir: number) {
     runFind({keepIndex: false});
 }
 
+// ===== 查找目标与宿主容器 =====
 function findTarget() {
     if (!deps.file || !deps.file.editor) return null;
     if (deps.file.sqlActive) return null; // SQL 覆盖层打开时不可用编辑器查找
@@ -148,6 +150,7 @@ function resizeFindEditor() {
     });
 }
 
+// ===== 标记清理与 Ace 变更解绑 =====
 function clearFindMarkers() {
     const target = findState.target;
     if (target && target.type === 'ace') {
@@ -205,6 +208,7 @@ function positionFindTextLayer() {
     if (findState.textInner) findState.textInner.style.width = textarea.clientWidth + 'px';
 }
 
+// ===== 纯文本查找层（非 Ace 视图） =====
 function buildTextFindLayer(target: any) {
     clearTextFindLayer();
     const textarea = target.textarea;
@@ -257,6 +261,7 @@ function buildTextFindLayer(target: any) {
     syncFindTextLayerScroll();
 }
 
+// ===== 匹配范围计算（Ace / 纯文本） =====
 function aceFindRanges(ace: any) {
     const search = ace.$search;
     if (!search) return [];
@@ -299,6 +304,7 @@ function textFindRanges(text: any) {
     return ranges;
 }
 
+// ===== 计数与导航状态 =====
 function updateFindNav() {
     const has = findState.ranges.length > 0;
     deps.els.findPrev.disabled = !has;
@@ -349,6 +355,7 @@ function selectFindMatch(index: any, opts: any = {}) {
     updateFindCount();
 }
 
+// ===== 执行查找 =====
 function runFind(opts: any = {}) {
     if (!findState.open) return;
     const target = findTarget();
@@ -447,6 +454,7 @@ function focusFindEditor() {
     }
 }
 
+// ===== 查找栏开关与绑定 =====
 function openFindBar() {
     if (!findTarget()) {
         deps.flash('内容搜索请在代码视图或文本视图中使用');

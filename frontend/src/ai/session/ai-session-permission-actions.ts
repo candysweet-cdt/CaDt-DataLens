@@ -26,7 +26,7 @@ import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 type AIDesktopAvailability = {kind?: string; state?: string; detail?: unknown};
 
 /**
- * 权限档 / 计划模式 / 桌面控制「动作半」的依赖（B39 建立，2026-12 S4 收窄）。
+ * 权限档 / 计划模式 / 桌面控制「动作半」的依赖（B39 建立，S4 收窄）。
  *
  * 会话一律 `SessionLike`：本模块只改三个字段（scope 走唯一写口、planMode / desktopEnabled
  * 直接赋值），不碰正文。`dialog.node` / `dialog.button` 收成 `HTMLElement`——宿主就是

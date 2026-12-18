@@ -1,6 +1,6 @@
 // editor/editor-util.ts：editor-groups 里的独立函数。
 //
-// 从 editor-groups.ts 搬出（2026-12 P2）。挑选标准是机器筛出来的两条：
+// 从 editor-groups.ts 搬出（P2）。挑选标准是机器筛出来的两条：
 //   1. 不碰任何共享状态（editorGroups / splitRoot / focusedGroupId / dragTab* / dropZone …）
 //   2. 不调用工厂内其他函数
 // 满足两条的 28 个函数共 409 行，搬走不会带来时序问题（本文件也没有顶层执行）。
@@ -45,6 +45,7 @@ const VIEW_ICONS: Record<string, string> = {
 
 export type EditorUtilDeps = any;
 
+// ===== 分屏圆角遮罩工具 =====
 export function splitMaskBorderRadius(
     mask: {left: number; top: number; width: number; height: number},
     area: {width: number; height: number},
@@ -66,6 +67,7 @@ export function splitMaskBorderRadius(
     ].join(' ');
 }
 
+// ===== 工厂与内部工具 =====
 export function createEditorUtil(deps: EditorUtilDeps) {
     const notifyFailure = (...args: any[]) => (typeof deps.notifyFailure === 'function' ? deps.notifyFailure(...args) : undefined);
 
@@ -93,6 +95,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     return d ? {id: d.id, name: d.name || '', path: d.path || ''} : null;
     }
 
+// ===== 分屏分隔条与标签占位 =====
     function makeSplitDivider(node: any) {
     const d = document.createElement('div');
     d.className = 'esplit-divider';
@@ -149,6 +152,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     return true;
     }
 
+// ===== 标签图标与视图可用性判定 =====
     function viewIconFor(mode: any) {
     const key = (VIEW_ICONS as Record<string, string>)[mode];
     if (key) return iconSvg(key, 14);
@@ -215,6 +219,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     deps.syncAllBrowserTabs?.();
     }
 
+// ===== 面包屑与结构树历史 =====
     function renderBreadcrumb(path: any) {
     deps.els.breadcrumb.textContent = '';
     if (!path) return;
@@ -264,6 +269,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     if (action === 'collapse' && !collapsed) (btn as HTMLElement).click();
     }
 
+// ===== 文档快照与补丁标记 =====
     function snapshotActiveDoc() {
     if (!deps.file || !deps.editor) return;
     deps.file.text = deps.editor.getText();
@@ -312,6 +318,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     }
     }
 
+// ===== 新建文档（文件 / 虚拟标签页） =====
     function createDoc(data: any) {
     if (data.binary) {        return {
             id: ++deps.docSeq,
@@ -427,6 +434,7 @@ export function createEditorUtil(deps: EditorUtilDeps) {
     icon.dataset.fiName = name;
     }
 
+// ===== 外部文件变更与路径动作 =====
     async function handleAIWorkspaceFileChanged(path: any) {
     // 文件树不做整树全量刷新：那会清空整棵树、丢掉展开态、逐级重载并抢滚动位置，
     // 连续编辑时看起来就是「一直闪」。改为轻量差量通知（纯内容修改零重绘）。

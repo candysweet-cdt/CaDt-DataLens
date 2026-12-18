@@ -1,5 +1,5 @@
 // ai-round-runner.ts：一条流的一轮——发请求（startRound）、错误收尾（finishStreamError）、
-// 正常收尾（finishStream）。TE1/TE2 自 ai-panel.js 闭包迁出（2026-12）。
+// 正常收尾（finishStream）。TE1/TE2 自 ai-panel.js 闭包迁出。
 //
 // 为什么这两个函数放一起：startRound 的每条早退与每个回调都以 finishStream 为终点，
 // 拆分会把「同一个生命周期」切成两个互相 import 的模块。事件分发（handleEvent）不在这里——

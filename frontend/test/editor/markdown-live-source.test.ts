@@ -318,6 +318,7 @@ test('即时编辑入口：光标换块、命令后源码位置、列表、表�
         const md = api.createMarkdownRenderer();
         const menus = api.createEditorExportMenus(md);
         const failures: string[] = [];
+        let observeNotice: ((message: string, isError: boolean) => void) | null = null;
         const scenario = async (name: string, text: string, run: (body: HTMLElement, live: any) => void | Promise<void>) => {
             const pane = document.createElement('section');
             pane.className = 'jsoneditor-pane active';
@@ -329,7 +330,8 @@ test('即时编辑入口：光标换块、命令后源码位置、列表、表�
                 editor: {aceEditor: ace, getText: () => ace.getValue(), setMode() {}}};
             const host = api.createEditorSplitPreview({...md, ...menus, file: doc,
                 settings: {}, backend: {SaveDataURL: async () => { throw new Error('模拟保存失败'); }},
-                applyReadOnlyToDoc() {}, updateStatus() {}, updateSearchState() {}, flash(m: string) { notices.push(m); },
+                applyReadOnlyToDoc() {}, updateStatus() {}, updateSearchState() {},
+                flash(m: string, isError: boolean) { notices.push(m); observeNotice?.(m, isError); },
                 renderMermaidBlocks() {}, resolveMarkdownImages() {}});
             const off = () => false;
             const onKey = api.createGlobalKeydown({
@@ -595,9 +597,25 @@ test('即时编辑入口：光标换块、命令后源码位置、列表、表�
             point(body.querySelector('p')!, '原文', 2);
             const images = new DataTransfer();
             images.items.add(new File(['fixture'], 'demo.png', {type: 'image/png'}));
-            body.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: images}));
-            await new Promise(resolve => setTimeout(resolve, 120));
-            check(notices.some(msg => msg.includes('图片保存失败')), '失败应提示');
+            // Chrome virtual time can advance a timeout before native FileReader delivers
+            // its event. Wait for the actual UI notification, not a guessed delay.
+            const completed = new Promise<{message: string; isError: boolean}>(resolve => {
+                observeNotice = (message, isError) => resolve({message, isError});
+            });
+            try {
+                body.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: images}));
+                const notice = await completed;
+                check(notice.isError && notice.message.includes('图片保存失败：模拟保存失败'), '失败应提示');
+            } finally {
+                observeNotice = null;
+            }
+            // The paste handler observes the rejected save's result in a continuation.
+            // Drain that microtask chain before asserting the source did not change.
+            await new Promise<void>(resolve => {
+                const {port1, port2} = new MessageChannel();
+                port1.onmessage = () => { port1.close(); port2.close(); resolve(); };
+                port2.postMessage(null);
+            });
             same('原文');
             const panel = body.closest<HTMLElement>('.jsoneditor-pane')!;
             for (const theme of api.BUILTIN_UI_THEMES) {

@@ -5,12 +5,12 @@
 // `handleClick` 就是这些按钮（外加审批卡 / 环境变量卡 / 用量徽标 / 正文外链）的唯一事件出口。
 // 分开搬会让「画按钮」与「认按钮」漂移——按钮改名而点击分支没跟，表现为点了没反应。
 //
-// 2026-12-07 收敛（作者反馈「按钮太多」）：assistant 末条只常驻【复制 / 重新生成 / 分支 / 更多】，
+// 收敛（作者反馈「按钮太多」）：assistant 末条只常驻【复制 / 重新生成 / 分支 / 更多】，
 // 【重试 / 回退 / 支线 / 带回 / 投递 / 用量】收进「更多」菜单（overlayStack 注册，Esc 与外点由栈收口）。
 // 右侧耗时改成该轮结束时刻（耗时已在回复头 aiThinkLabel 里显示过，不重复）；
 // assistant 行最右追加浅色小字「由 AI 生成」，只在 hover 时出现（与按钮行同一 opacity 通道）。
 //
-// 2026-12-08 定稿（作者拍板）：原「回复操作按钮」三档设置（aiMsgActions：full / mid-basic /
+// 定稿（作者拍板）：原「回复操作按钮」三档设置（aiMsgActions：full / mid-basic /
 // last-only）整体删除，写死为「每轮收尾」口径——assistant 操作行（含「由 AI 生成」徽标）只画在
 // **每一轮次收尾的那条 assistant 消息**上（下一条真实用户消息之前的最后一条 AI 回复，
 // 停止后的末条同理），轮次中间的过渡回复（含思考过程下方）整行不出现。
@@ -30,6 +30,7 @@ import {placePopover} from '../../core/ui/popover-position.ts';
 type SessionLike = any;
 type MessageLike = any;
 
+// ===== 轮次收尾判定 =====
 /** 轮次收尾判定：assistant 之后、下一条真实用户消息之前没有别的 assistant。
  *  工具卡（role='tool'）、系统注记 / 隐藏注入块、文件改动汇总卡不是回合边界，也不阻塞收尾判定——
  *  汇总卡自己走卡片渲染、不挂操作行，若把它当「后面的 assistant」会让该轮整轮丢操作行。
@@ -92,6 +93,7 @@ export type AIMessageActions = {
     handleClick: (e: any, sessionOverride?: SessionLike | null) => void;
 };
 
+// ===== 工厂与「更多」菜单浮层句柄 =====
 export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageActions {
     // 「更多」菜单的浮层句柄与元素：同一时刻只开一份，再点更多或点别处都先收旧的。
     let moreMenuHandle: {dispose: Function} | null = null;
@@ -109,6 +111,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         if (handle) handle.dispose();
     }
 
+// ===== 操作行渲染（按角色与轮次位置决定按钮） =====
     function appendActions(wrap: any, message: MessageLike, index: number, session: SessionLike | null, target?: any): void {
         // 归档消息只读：没有可信的 messages 索引，任何操作都会指错条目。
         if (wrap && wrap.dataset.aiArchived === '1') return;
@@ -119,7 +122,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         // assistant 操作行（含「由 AI 生成」徽标）只画在每一轮收尾的 assistant 消息上
         // （下一条真实用户消息之前的最后一条 AI 回复 / 停止后的末条）；轮次中间的过渡回复
         // 与流式中的消息整行不出现（流式判定在 isTurnEndAssistant 内，它对流式返回 false，
-        // 等价于「轮次进行中不算收尾」）。2026-12-08 作者拍板，原「回复操作按钮」三档
+        // 等价于「轮次进行中不算收尾」）。作者拍板，原「回复操作按钮」三档
         // 设置（aiMsgActions）已删除；轮次结束后由忙闲签名翻转触发重刷补画。
         if (message && message.role !== 'user' && !isTurnEndAssistant(sessionNow, index)) return;
         const host = target || wrap;
@@ -202,6 +205,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         }
     }
 
+// ===== 「更多」菜单弹出与定位 =====
     // 「更多」菜单：低频动作的统一收口。所有关闭路径（Esc / 外点 / 再点更多）走 overlayStack。
     // 注意：菜单挂在 body（menuHost 缺省），点击冒泡不到消息区 host 的委托监听，
     // 所以菜单行的动作必须在 menu 自己的 click 监听里直接分发，不能依赖 handleClick。
@@ -285,6 +289,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         (menu as any)._aiMoreCtx = {wrap, index, session, message};
     }
 
+// ===== 点击分发：按钮 / 审批卡 / 外链 =====
     function handleClick(e: any, sessionOverride?: SessionLike | null): void {
         // 回答正文（.ai-md）里的 http(s) 链接走内置浏览器标签页。
         // markdown 渲染给外链加了 target="_blank"，不拦就会弹一个裸 WebView2 窗口；
@@ -357,6 +362,7 @@ export function createAIMessageActions(deps: AIMessageActionsDeps): AIMessageAct
         dispatchAction(button.dataset.aiAct, sessionOverride || null, session, index, message, button);
     }
 
+// ===== 动作执行 =====
     // 主按钮与「更多」菜单行共用的动作分发（copy/edit/regenerate/retry/rewind/branch/sidechat/bringback/deliver）。
     // 用量与「更多」在 handleClick 里提前 return，不进这里。
     // sessionOverride：标签页路径传非空（edit 跳过、regenerate/retry 落到该会话），面板路径传 null。

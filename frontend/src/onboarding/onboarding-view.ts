@@ -48,6 +48,7 @@ const AI_STEPS: Step[] = ['mode', 'common', 'panel', 'harness', 'appearance', 'r
 const LITE_STEPS: Step[] = ['mode', 'common', 'appearance', 'review'];
 const GUIDE_KEYS = new Set(['Tab', 'Enter', ' ', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
 
+// ===== 引导期间的输入锁 =====
 // 先于应用快捷键注册。向导和窗口按钮继续使用浏览器原生键盘行为。
 export function installOnboardingInputLock(root: HTMLElement, target: Window): void {
     function lock(event: Event): void {
@@ -121,6 +122,7 @@ const HARNESS_SETTINGS = HARNESS_GROUPS.flatMap(({fields}) => fields);
 const AI_CONFIG_SETTINGS = [...PANEL_CHAT, ...PANEL_PERMISSIONS, ...HARNESS_SETTINGS];
 const AI_CONFIG_KEYS = new Set(AI_CONFIG_SETTINGS.map(({key}) => key));
 
+// ===== 步骤内的设置控件构造 =====
 function settingRow(setting: Setting, value: unknown): string {
     const {key, label, detail, choices} = setting;
     const labelId = `ob-label-${key}`;
@@ -167,6 +169,7 @@ function settingsCard(fields: Setting[], values: Values, title?: string): string
         ${fields.map((field) => settingRow(field, values[field.key])).join('')}</section>`;
 }
 
+// ===== 工厂与步骤数据 =====
 export function createOnboardingView(deps: OnboardingDeps) {
     const {root, fonts} = deps;
     const appearance: Setting[] = [
@@ -192,6 +195,7 @@ export function createOnboardingView(deps: OnboardingDeps) {
     const currentStep = () => steps()[step];
     const currentValues = (): Values => ({...deps.getSettings(), ...aiLoad?.values, ...draft});
 
+// ===== 各步骤字段定义 =====
     function fieldsFor(id: Step, values: Values): Setting[] {
         switch (id) {
             case 'common': return MODES[mode].settings;
@@ -202,6 +206,7 @@ export function createOnboardingView(deps: OnboardingDeps) {
         }
     }
 
+// ===== 模式与外观预览 =====
     function modePreview(values: Values, layoutExample = false): string {
         return renderPreview(mode, {
             aiFloat: layoutExample || values.aiFloatMode !== 'fullscreen' ? 'dock' : 'fullscreen',
@@ -238,6 +243,7 @@ export function createOnboardingView(deps: OnboardingDeps) {
             </div>`);
     }
 
+// ===== 步骤内容拼装 =====
     function stepContent(id: Step): [string, string, string] {
         const item = MODES[mode];
         const values = currentValues();
@@ -325,6 +331,7 @@ export function createOnboardingView(deps: OnboardingDeps) {
         setTimeout(drop, 400);
     }
 
+// ===== 绘制与步骤切换动画 =====
     function paint({focusId = 'ob-heading', direction}: {focusId?: string; direction?: 'forward' | 'back'} = {}): void {
         for (const control of settingControls.values()) control.destroy();
         settingControls.clear();
@@ -437,6 +444,7 @@ export function createOnboardingView(deps: OnboardingDeps) {
             .map(({key}) => [key, draft[key]]));
     }
 
+// ===== 收尾：落盘设置并关闭 =====
     async function finish(save: boolean): Promise<void> {
         const selected = save ? mode : null;
         if (selected) {
@@ -473,6 +481,7 @@ export function createOnboardingView(deps: OnboardingDeps) {
         if (selected && selected !== 'lite') deps.openAIPanel();
     }
 
+// ===== 打开 / 暂停 / 恢复 =====
     /**
      * 打开向导。
      * @param seed 上次选过的模式（启动时由 onboarding.json 带出来）。向导版本升级导致

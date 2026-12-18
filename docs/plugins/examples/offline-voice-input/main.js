@@ -36,6 +36,7 @@ const voiceStyles = `
     .offline-voice-dialog form { display: flex; justify-content: flex-end; gap: 8px; }
 `;
 
+// ===== 录音转 WAV 与编码 =====
 // WebView2 录出的 Opus 先由 Web Audio 解码、重采样和混成单声道。
 // 本机引擎直接读取 16 kHz 单声道 PCM WAV。
 async function recordingToWav(recording) {
@@ -73,6 +74,7 @@ function encodeWav(pcm) {
     return buffer;
 }
 
+// ===== 本地引擎请求与就绪检测 =====
 function localRequest(port, path, signal, body) {
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('本机语音端口无效');
     return fetch(`http://127.0.0.1:${port}${path}`, {
@@ -120,6 +122,7 @@ async function prepareEngine(cadt, signal) {
     throw new Error('本机语音引擎加载超时，请重试');
 }
 
+// ===== 离线转写入口 =====
 async function transcribeOffline(wav, port, signal) {
     const response = await localRequest(port, '/inference', AbortSignal.any([signal, AbortSignal.timeout(120000)]), wav);
     if (response.status === 429) throw new Error('本机语音引擎正在处理另一段录音，请稍后重试');
@@ -127,6 +130,7 @@ async function transcribeOffline(wav, port, signal) {
     return response.text();
 }
 
+// ===== 录音偏好与后端 / MCP / 供应商三路转写 =====
 function recordingPreferences(root) {
     try {
         return JSON.parse(root.dataset.voiceInputPreferences || '{}') || {};
@@ -202,6 +206,7 @@ async function transcribe(recording, job) {
     return job.prefs.chinesePunctuation === false ? text : normalizeChinesePunctuation(text);
 }
 
+// ===== 转写文本整理与插入 =====
 function normalizeChinesePunctuation(text) {
     const fullWidth = {',': '，', '.': '。', '?': '？', '!': '！', ':': '：', ';': '；'};
     // 先跳过网址、反引号内的代码和数字内部的分隔符，再逐句统一标点。
@@ -257,6 +262,7 @@ function insertDraft(input, anchor, text) {
     }
 }
 
+// ===== 电平、静音检测与波形 =====
 function sampleRms(samples) {
     let energy = 0;
     for (const sample of samples) energy += sample * sample;
@@ -335,6 +341,7 @@ function recordingDuration(ms) {
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
+// ===== 按住说话 / 切换录音的快捷键绑定 =====
 function isVoiceShortcut(event) {
     return !event.isComposing && event.keyCode !== 229 && event.code === 'Space'
         && event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey;
@@ -403,6 +410,7 @@ function bindVoiceToggle(input, button, {allowed, toggle, cancel}, signal) {
     button.addEventListener('keydown', cancelOnEscape, on);
 }
 
+// ===== 录音授权与错误提示 =====
 function requestVoiceAction(dialog, {heading, message, action, cancel}, signal) {
     if (signal.aborted) return Promise.resolve(false);
     dialog.querySelector('h2').textContent = heading;
@@ -480,6 +488,7 @@ async function openMicrophoneSettings() {
     }
 }
 
+// ===== 录音流程与控件 =====
 function handleRecording(stream, job, handlers) {
     const {signal} = job.controller;
     signal.addEventListener('abort', () => stream.getTracks().forEach(track => track.stop()), {once: true});
@@ -538,6 +547,7 @@ function createVoiceControls(anchorButton) {
     }};
 }
 
+// ===== 转写器准备与录音监视 =====
 async function prepareTranscriber(job, cadt, dialog, consent) {
     const {prefs, controller: {signal}} = job;
     if (prefs.source === 'mcp') {
@@ -592,6 +602,7 @@ function watchRecording(job, stream, controls, finish) {
     return !!stopMonitor;
 }
 
+// ===== 插件挂载、刷新与结束 =====
 function mount(cadt) {
     const input = document.getElementById('ai-input');
     const anchorButton = document.getElementById('ai-stop');

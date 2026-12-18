@@ -173,7 +173,7 @@ export function appInForeground() {
  *
  * 不能每次都先 `height='auto'` 再量：长文本下 auto 会让布局瞬时变成「内容全高」几千 px，
  * 浏览器为了保持光标可见会滚掉外层消息区——表现成一打字编辑框就被撑满、继续输入上下抖动
- * （2026-12-09 报）。只有内容完全可见（scrollHeight ≤ clientHeight）时放开高度才安全：
+ * （用户报障）。只有内容完全可见（scrollHeight ≤ clientHeight）时放开高度才安全：
  * 那一瞬只会变小，正好用来量出「删短后应该多高」；内容已溢出时 scrollHeight 本身就是
  * 内容全高，直接按它算，不做多余的放开。
  */

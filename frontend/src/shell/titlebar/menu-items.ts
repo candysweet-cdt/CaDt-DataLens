@@ -96,12 +96,15 @@ type MenuItemsDeps = {
     showPrivacy: AnyFn;
 };
 
+// ===== 工厂与菜单数据入口 =====
 export function createMenuItems(deps: MenuItemsDeps) {
+// ===== 视图菜单：模式与面板开关 =====
 /** 结构树相关条目（排序 / 变换 / 展开收起）是否可用：仅结构树视图、且不是 rawOnly 格式。 */
 function treeModeActive() {
     return deps.currentMode() === 'tree' && !!deps.file() && !(deps.file().format && deps.file().format.rawOnly);
 }
 
+// ===== 视图菜单：分屏与更多收纳 =====
 /**
  * 「视图」分组条目（单一来源）：主菜单「视图」按既有顺序平铺这些分组；
  * 活动栏「更多」弹层（activity-bar.ts 的 buildMoreMenuItems）取其中 panels / editor / window / ai
@@ -190,12 +193,14 @@ function viewMoreSections() {
     };
 }
 
+// ===== 菜单项分派（按菜单名） =====
 function menuItems(kind: string) {
     const tree = treeModeActive();
     const canSave = !!deps.file() && !deps.file().large && !deps.file().binary;
     const hasPath = !!(deps.file() && deps.file().path);
     const hasDirty = deps.docs().some((d) => d.dirty);
     switch (kind) {
+// ===== 文件与编辑菜单 =====
         case 'file': {
             const otherDocs = deps.docs().filter((d: any) => d !== deps.file());
             const reloadable = deps.docs().some((d) => d.path);
@@ -271,6 +276,7 @@ function menuItems(kind: string) {
                 {label: '查找…', shortcut: 'Ctrl+F', icon: 'search', disabled: !deps.findTarget(), action: deps.openFindBar},
                 {label: '全局搜索…', shortcut: deps.getShortcut('edit.globalSearch', deps.keymap().style), icon: 'search', action: deps.openGlobalSearch},
             ];
+// ===== 格式化 / 视图 / 主题菜单 =====
         case 'format':
             return [
                 {label: '格式化', shortcut: 'Ctrl+Alt+L', action: deps.formatDocument},
@@ -355,6 +361,7 @@ function menuItems(kind: string) {
             items.push({label: '代码主题', submenu: codeItems});
             return items;
         }
+// ===== 工具与帮助菜单 =====
         case 'tools': {
             const items: any[] = [{
                 label: '运行当前文件',

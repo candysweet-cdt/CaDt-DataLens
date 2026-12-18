@@ -1874,7 +1874,7 @@ async function jumpToLocator(locator: any) {
 
 // memoApi：AI 工具（memo 动作）的执行通道。改完即防抖保存并广播刷新。
 // AI 的四个写动作一律传 temporary: true —— 面板没打开时前端缓存没有 writer，
-// mutate 的非临时分支会直接判「另一窗口编辑」（2026-12-06 实测：锁由本进程持有、
+// mutate 的非临时分支会直接判「另一窗口编辑」（实测：锁由本进程持有、
 // 内核锁空闲，AI 仍写不进去）。临时租约取锁→落盘→释放，由 store.mutate 自己收口；
 // 面板开着时 cache.writer 已为 true，临时分支自动跳过，行为不变。
 const memoApi = {

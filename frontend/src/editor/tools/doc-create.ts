@@ -1,4 +1,4 @@
-// editor/tools/doc-create.ts：新建未命名文档（2026-12 从 main.ts 下沉）。
+// editor/tools/doc-create.ts：新建未命名文档（从 main.ts 下沉）。
 //
 // 未命名文档 = 路径为空的 doc 加 untitled / dirty 标记：没有落盘路径，关窗 / 保存时按「未保存」
 // 处理。标题按序号区分——第一个不带序号，之后「名字 2」「名字 3」…；序号随本工厂走，

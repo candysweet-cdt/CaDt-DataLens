@@ -1,7 +1,7 @@
 // env-bundle.ts：环境变量两工具的执行体（T1 自 ai-panel.js 的 executeToolInner switch 抽出）
 // ——env_list / env_create。
 //
-// 为什么这一族能搬（2026-12 实测）：只依赖 3 个宿主符号（listEnvVarsForAI /
+// 为什么这一族能搬（实测）：只依赖 3 个宿主符号（listEnvVarsForAI /
 // requestEnvCreation / backend），且都是「取快照 → 走审批 → 写回」的直筒流程，
 // 不碰预载、不碰流式状态。
 //

@@ -3,7 +3,7 @@
 
 /**
  * 取必存在的静态元素。id 拼错立刻抛，而不是返回 null 让某个功能在别处静默失败。
- * 表里 129 个 id 都写死在 index.html（2026-12 实测 0 缺失），所以这里抛=真 bug。
+ * 表里 129 个 id 都写死在 index.html（实测 0 缺失），所以这里抛=真 bug。
  */
 function el(id: string): HTMLElement {
     const node = document.getElementById(id);

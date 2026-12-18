@@ -18,7 +18,7 @@ type AuxWindowModesDeps = {
     rt: Record<string, any>;
     // 便签视图在本窗口内要用的宿主能力（主窗口走 bridge-ui 注入，辅助窗必须自带）：
     // 渲染 Markdown 条目 / 复制定位点 / 删除确认 / 粘贴图片编码 / 文档表。
-    // 缺任何一个都会在交互时抛 TypeError（2026-12 审查 P1：原先只传 8 键，这里读 19 键）。
+    // 缺任何一个都会在交互时抛 TypeError（审查 P1：原先只传 8 键，这里读 19 键）。
     renderMarkdownHtml: any;
     copyText: any;
     openConfirmDialog: (...args: any[]) => void;

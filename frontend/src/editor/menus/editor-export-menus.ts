@@ -14,6 +14,7 @@ import {isTabReadOnlyFixed, isTabReadOnlyLocked} from '../../core/readonly.ts';
 // 宿主注入的宽 deps 与 doc / 菜单项动态字段，统一用 Dict 承载。
 type Dict = Record<string, any>;
 
+// ===== 工厂与导出工具 =====
 export function createEditorExportMenus(deps: Dict) {
 
 
@@ -52,6 +53,7 @@ function fileStem(name: unknown): string {
     return dot > 0 ? base.slice(0, dot) : base;
 }
 
+// ===== SVG 导出菜单 =====
 // showSvgMenu SVG 渲染视图的右键菜单（完整渲染 + 分屏右栏）。
 function showSvgMenu(doc: Dict, x: number, y: number): void {
     if (!deps.ctxMenu || !doc) return;
@@ -97,6 +99,7 @@ function showSvgMenu(doc: Dict, x: number, y: number): void {
     deps.ctxMenu.open(items, x, y);
 }
 
+// ===== 图片导出菜单 =====
 // showImageMenu 图片视图的右键菜单。
 function showImageMenu(doc: Dict, x: number, y: number): void {
     if (!deps.ctxMenu || !doc) return;
@@ -136,6 +139,7 @@ function showImageMenu(doc: Dict, x: number, y: number): void {
     deps.ctxMenu.open(items, x, y);
 }
 
+// ===== Markdown 预览菜单 =====
 // showMdPreviewMenu Markdown 预览区的右键菜单：常用操作 + 预览宽度调整。
 function showMdPreviewMenu(doc: Dict, x: number, y: number): void {
     if (!deps.ctxMenu || !doc) return;
@@ -186,6 +190,7 @@ function showMdPreviewMenu(doc: Dict, x: number, y: number): void {
     deps.ctxMenu.open(items, x, y);
 }
 
+// ===== 标签页右键菜单 =====
 function showTabMenu(doc: Dict, x: number, y: number): void {
     if (!deps.ctxMenu || !doc) return;
     const g0 = deps.groupOfDoc(doc.id);
@@ -251,6 +256,7 @@ function showTabMenu(doc: Dict, x: number, y: number): void {
     ], x, y);
 }
 
+// ===== Markdown 分块渲染与增量补丁 =====
 // renderMarkdownBlocks 按顶层块渲染 Markdown，并用 data-md-start/end
 // 标注每块对应的源码行区间（0 基，含头不含尾），供预览选区反向取 md 源码。
 function renderMarkdownBlocks(text: string): Dict[] {
@@ -365,6 +371,7 @@ function patchMarkdownPreview(doc: Dict): boolean {
     return true;
 }
 
+// ===== 选区复制（Markdown / 富文本） =====
 // rangeIntersectsNode 判断选区 range 是否与节点内容相交。
 function rangeIntersectsNode(range: Range, node: Node): boolean {
     try {

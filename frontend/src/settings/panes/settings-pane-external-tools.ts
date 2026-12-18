@@ -828,7 +828,7 @@ export function createSettingsPaneExternalTools(deps: ExternalToolsDeps) {
             for (const item of on) paintCapabilityCard(item.cap, item.slot, item.backends);
         }
         // 未启用分支收到的是包装对象（{cap, slot, backends}），交给 paintOffCard 前要摊平，
-        // 否则 tile 拿不到 label/desc（2026-12-13 修复：截图里只剩图标与加号）。
+        // 否则 tile 拿不到 label/desc（修复：截图里只剩图标与加号）。
         if (off.length) paintOffCard(off.map((item) => item.cap));
         paintPresetsCard();
     }

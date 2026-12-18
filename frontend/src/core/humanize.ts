@@ -114,7 +114,7 @@ export function parseTimestamp(text: string): number | null {
 /**
  * 时间串 → Date。两种口径：
  *   · ISO 8601（带 T / Z / 时区偏移）——交给 Date 构造按其自带时区；
- *   · 'YYYY-MM-DD HH:mm:ss' 本地串——手动拆字段按本地时区（避免 new Date('2024-01-02 03:04:05')
+ * · 'YYYY-MM-DD HH:mm:ss' 本地串——手动拆字段按本地时区（避免 new Date('2024-01-02 03:04:05')
  *     在各引擎的解析口径差异）。
  * 其余形态返回 null。
  * @param text 时间串

@@ -124,7 +124,7 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         aiSendKey: 'enter',
         // 长文本粘贴模式：off 优先原样键入 / attachment 转附件（默认）
         aiLongPaste: 'attachment',
-        // AI 面板正文字号：14 → 15（2026-12-17 作者要求「比现在再大一号」）。
+        // AI 面板正文字号：14 → 15（作者要求「比现在再大一号」）。
         // 存量迁移见 settings-normalize.ts 的 aiChatFont15Migrated。
         aiChatFont: 15,
         aiChatFontEn: 'follow',

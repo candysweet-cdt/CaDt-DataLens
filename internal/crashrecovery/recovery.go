@@ -1,4 +1,4 @@
-// recovery.go：崩溃自愈的两阶段执行流程（2026-12 从根壳 crashrecovery_app.go 下沉）。
+// recovery.go：崩溃自愈的两阶段执行流程（从根壳 crashrecovery_app.go 下沉）。
 //
 // 流程本身属引擎语义，归档 / 清理 / 日志是宿主能力——经 Deps 窄依赖注入，
 // 本包不 import storage / applog，不新增引擎之间的跨域边（TestGoArchPolicy 基线不动）。

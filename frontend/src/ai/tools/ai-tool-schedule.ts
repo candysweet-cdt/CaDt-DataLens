@@ -5,7 +5,7 @@
 // ZCode 工具条目上的 `metadata.concurrentSafe`、opencode 的并行 dispatch。
 // 之前 CaDt 是一轮内 for + await 全串行：模型一轮读 5 个文件就是 5 次串行往返。
 //
-// 并发模型（2026-12 修订：从「只读白名单」扩为「资源不冲突即可并发」）：
+// 并发模型（修订：从「只读白名单」扩为「资源不冲突即可并发」）：
 //   · free  —— 无资源冲突、自身可并发进批（后台 spawn_agent，host 内置 preset）；
 //   · read  —— 只读调用。读-读永不冲突；与写同一路径（含父子路径）冲突；
 //              web_search / web_fetch 没有文件资源，不与任何调用冲突；

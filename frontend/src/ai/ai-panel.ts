@@ -1,5 +1,5 @@
 // ai-panel.ts：右侧 AI 助手面板（批次 2–6：会话 / 流式聊天 / 思考链 / 三形态 / 工具桥 / 记忆 / 技能 / 写审批 / Todolist / 变更记录 / 提示词 / 压缩 / 设置）
-// 2026-12 由 .js 迁 .ts（全仓前端最后一块）：只补类型标注，运行时代码未改；`@ts-check` 时代结束，
+// 由 .js 迁 .ts（全仓前端最后一块）：只补类型标注，运行时代码未改；`@ts-check` 时代结束，
 // 现在 tsconfig.check.json 的 strict 就是它的类型门。
 // 设计文档见 docs/finished-plans/ai-panel.md。文件约 6.5 千行，按 `// ---------- xxx ----------` 分节。
 //  定位顺序：`grep -n "// ---------- "` 找大区 → 按符号名 grep → read_file 精准读；
@@ -232,9 +232,9 @@ import {fallbackEntryOf} from './config/ai-account-groups.ts';
 
 import {createAIGroupBridge} from './group/ai-group-bridge.ts';
 
-// 会话落盘 / 审批 / 清单的归一层（2026-12 P2 从本文件搬出，纯函数）
+// 会话落盘 / 审批 / 清单的归一层（P2 从本文件搬出，纯函数）
 
-// 指标 / 计时 / 计数（2026-12 P2 从本文件搬出，纯函数）
+// 指标 / 计时 / 计数（P2 从本文件搬出，纯函数）
 import {
     sessionImageBytes,
     timerMarksText,
@@ -588,7 +588,7 @@ export function createAIPanel(options: AIPanelOptions) {
         return false;
     };
 
-    // ── 宿主界面重绘出口（D 类依赖倒置，2026-12）──────────────────────
+    // ── 宿主界面重绘出口（D 类依赖倒置）──────────────────────
     // 20 个 AI 模块原本各收 1–9 个渲染回调（共 54 个键），去重后只有 21 个不同动作，
     // 且高度重复（renderMessages 出现在 6 个模块、renderSessionList 6 个、renderMarkdown 4 个）。
     // 现收成一个共享端口 core/ai-ui-port.ts 的 AIUiPort，各模块 Deps 只留 `ui: AIUiPort`，
@@ -647,7 +647,7 @@ export function createAIPanel(options: AIPanelOptions) {
 
     let config: ReturnType<typeof loadAIConfig> & {pluginTools?: import('../plugin/registries/plugin-tools.ts').PluginToolAuth} = loadAIConfig();
 
-    // 2026-12：会话列表的唯一写入口（方案 docs/finished-plans/ai-panel-session-registry.md）。
+    // 会话列表的唯一写入口（方案 docs/finished-plans/ai-panel-session-registry.md）。
     // get 传箭头函数而不是 sessions 本身：注册表要与宿主共享同一个 let，不能拍快照。
     const sessionRegistry = createSessionRegistry({
         get: () => sessionList(),
@@ -1173,7 +1173,7 @@ export function createAIPanel(options: AIPanelOptions) {
     // 注册 / 注销会话流，并立即刷新镜像与 composer 状态。
     // ---------- 多实例回合租约 ----------
     // 拿到 lease 才能改会话/落盘；终态写盘完成后才释放。写盘失败时保持租约并定时重试释放，宁可让资源暂时不可写，
-    // 也不交接半成品（详见 multi-instance-sync.md）。2026-12 AP-16a：实现搬进 session/ai-session-lease.ts，
+    // 也不交接半成品（详见 multi-instance-sync.md）。AP-16a：实现搬进 session/ai-session-lease.ts，
     // 连同它自持的两块状态（leaseWarned / leaseReleaseStates）一起交出——这两个容器没有第二个读者。
     // leaseOwnerLabel 例外留在宿主：它用的是 windowWorkspacePath（窗口级语义），为搬家而扩大 root-scope 守卫的白名单不值得。
     const leaseMod = createSessionLease({
@@ -1960,7 +1960,7 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // 计时器到点：向启动它的会话注入系统消息并唤醒一轮（与定时任务同一投递通道）。正计时停止通知的抑制表：AI 用 stop_timer
     // 工具停止时，工具结果已带时长文本，广播回来的 ai-timer-stopped 不再重复投系统消息（用户手动停止才投）。
-    // 2026-12 AP-15d：Set 连主人一起交给 timer-bundle 的 createCountupStopSuppressor()——工具侧（stop_timer）与事件侧（handleTimerEvent）共享**同一个实例**，不再是闭包里的裸 Set。
+    // AP-15d：Set 连主人一起交给 timer-bundle 的 createCountupStopSuppressor()——工具侧（stop_timer）与事件侧（handleTimerEvent）共享**同一个实例**，不再是闭包里的裸 Set。
     const countupStopSuppressor = createCountupStopSuppressor();
 
     // 三路后台唤醒（正计时停止 / 计时器到点 / 生成完成）共用 session/ai-session-wake.ts：找会话 → 归档恢复 → 跨工作区拦截只有一份；
@@ -5700,7 +5700,7 @@ export function createAIPanel(options: AIPanelOptions) {
         }).catch(() => {}),
         // 外部工具页 mount 时按 mcp.json 重绘 MCP 组：refreshSettings 只在设置页触发，没人调 render() 时总开关与列表停在静态初值（「看不到工具」）。
         renderMcpSettings: () => mcpSettingsMod.render(),
-        // 插件中心「插件配置」段里的「授权与下发」卡片同理（2026-12-12 从设置 pane 并入）：
+        // 插件中心「插件配置」段里的「授权与下发」卡片同理（从设置 pane 并入）：
         // 列表吃运行时插件注册表 + AI 配置，页面自己开局必须按当前配置画一次。
         renderPluginToolAuth: () => settingsDomain.settingsDialog.renderPluginToolSettings(),
         // AI 群聊域（ai-group-*）薄 API：配置读取 / 渲染链 / 模型解析 / 会话投递 / 弹窗三件套。

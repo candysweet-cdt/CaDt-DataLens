@@ -1,7 +1,7 @@
 // ai-group-host.ts：账号分组轮换的宿主装配（sticky 运行时 + 会话解析 + 发送失败切换）。
 // 方案：docs/unfinished-plans/ai-api-key-rotation.md（§3.2 sticky 切换 / §3.5 两级语义）。
 //
-// 从 ai-panel.ts 拆出（2026-12-08，ai-panel 行数只减不增）：解析与切换的全部逻辑是本模块
+// 从 ai-panel.ts 拆出（ai-panel 行数只减不增）：解析与切换的全部逻辑是本模块
 // 闭包状态，面板只留一行工厂调用与端口薄转发。运行时状态（游标 / 失效标记）不落盘，
 // 重启从第一个可用成员重新开始——「本次运行中失效」文案即由此而来。
 import type {AIAppProfile, AIAppConfig, AIAppModelEntry, AIFlash} from '../core/ai-contract-types.ts';

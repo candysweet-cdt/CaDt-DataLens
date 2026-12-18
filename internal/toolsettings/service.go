@@ -26,6 +26,7 @@ import (
 	"datalens/internal/toolconfig"
 )
 
+// ===== 依赖与 Service 定义 =====
 // Deps 服务依赖（全部由根壳注入；必需项在 New 里 fail-fast）。
 type Deps struct {
 	// DesktopWorker 按勾选清单生成内置桌面执行器的来源行；DesktopDefaults 是它默认勾选的工具
@@ -54,6 +55,7 @@ type Service struct {
 	oauthFlows map[string]*mcpauth.Flow
 }
 
+// ===== 构造与根目录 =====
 // New 构造服务。Root 缺失直接 panic（与 storage.New / wipeguard.New 同一口径：
 // Go 的 Deps 零值是 nil，漏填能编译通过、运行期静默失效）。
 func New(deps Deps) *Service {
@@ -74,6 +76,7 @@ func (s *Service) root() (string, error) {
 	return root, nil
 }
 
+// ===== 工具配置读取 =====
 // ToolsConfigGetV2 读取 v3 配置（文件不存在时返回默认配置，不写盘）。
 // migrated=false 表示 tools.json 尚未生成。旧版本文件会被留档改名（见 readToolsConfig），
 // 并在 diags 里给出可展示的说明。
@@ -139,6 +142,7 @@ func (s *Service) archiveLegacyConfig(path string) []string {
 	return []string{msg}
 }
 
+// ===== 工具配置写入与校验 =====
 // ToolsConfigPatchV2 应用增量补丁（双窗口安全：只覆盖本次改动的条目）。
 //
 // 文件不存在时从 Default() 起步：v3 没有迁移步骤，首次编辑直接建档是正常路径。
@@ -182,6 +186,7 @@ func (s *Service) ToolsConfigValidateV2(configJSON string) error {
 	return toolconfig.Validate(toolconfig.Normalize(cfg))
 }
 
+// ===== 能力来源令牌设置 / 清除 =====
 // ToolsConfigSetSourceToken 给远程来源（http）设置 / 更换 Bearer 令牌。
 //
 // 与 SetProviderKey 同一条链路：明文经 dpapi 加密进 tool-keys.json，配置里只留
@@ -284,6 +289,7 @@ func (s *Service) ToolsConfigClearSourceToken(sourceID string) error {
 	return toolconfig.Write(path, cfg)
 }
 
+// ===== OAuth 授权流程（开始 / 完成 / 刷新） =====
 // ToolsConfigOAuthBegin 发起远程来源的 OAuth 2.1 授权（两段式第一段）：
 // 发现授权服务器 → 起环回监听 → 动态注册 → 造 PKCE/state，返回授权 URL 与 flowID。
 // 前端拿到 authURL 后用系统浏览器打开，再调 ToolsConfigOAuthFinish 等回调。
@@ -466,6 +472,7 @@ func (s *Service) ToolsConfigOAuthRefresh(sourceID string) (map[string]interface
 	}, nil
 }
 
+// ===== 令牌刷新与 CIMD / DCR 回退 =====
 // refreshSourceToken 刷新某个远程来源的 access_token 并落库。Begin/Finish 之外的
 // 第三条 OAuth 链路：不碰浏览器、不碰环回，只要 refresh_token 还有效就静默续期。
 func (s *Service) refreshSourceToken(ctx context.Context, id string) (mcpauth.Token, error) {
@@ -565,6 +572,7 @@ func (s *Service) refreshSourceToken(ctx context.Context, id string) (mcpauth.To
 	return tok, nil
 }
 
+// ===== HTTP 工具桥开关 =====
 // BridgeEnabled 读 tools.json 的跨 harness 信箱开关（v3 真源，字段 bridgeMailboxEnabled）。
 func (s *Service) BridgeEnabled() (bool, error) {
 	root, err := s.root()
@@ -600,6 +608,7 @@ func (s *Service) BridgeSetEnabled(enabled bool) error {
 	return toolconfig.Write(path, cfg)
 }
 
+// ===== 密钥库与随机 id =====
 // authDeps 组装 mcpauth 的依赖：HTTP 客户端（不跟随跨站重定向由 mcpauth 负责端点校验）、日志。
 func (s *Service) authDeps() mcpauth.Deps {
 	return mcpauth.Deps{

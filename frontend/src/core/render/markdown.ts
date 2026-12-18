@@ -448,7 +448,7 @@ export function createMarkdownRenderer(deps?: { mdLineNumbers?: Function; mermai
     // 被规则配成一对），于是控制台被刷屏、真警告被淹没（实测一次渲染几十行）。
     // 只对 unicodeTextInMathMode 降级为 ignore 还不够：散文里的两个 `$` 仍会把一大段中文/符号
     // 当成公式，于是 `\r` 触发 mathVsTextAccents、`—` 触发 unknownSymbol，控制台继续逐字符刷屏
-    // （2026-12-05 实机走查：AI 回复里成片 warn）。判据改为「看这段源码像不像公式」——
+    // （实机走查：AI 回复里成片 warn）。判据改为「看这段源码像不像公式」——
     // 含 LaTeX 命令（\\cmd）或上下标（^ _）才保留 warn，纯散文一律 ignore。
     const looksLikeMathSource = (source: any) => /\\[a-zA-Z]+|\^|_/.test(String(source == null ? '' : source));
     // @vscode/markdown-it-katex 在 Node ESM 下导出的是命名空间（默认导出包在 .default 里），

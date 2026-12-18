@@ -57,7 +57,7 @@ export const SETTINGS_RISK_LABELS: Record<SettingsRisk, string> = {low: '低', m
 //
 // 动作参数型控件：值在「点按钮那一刻」才被读取（导出选项 / 添加预设 / 搜索框 / 自测输入），
 // 本身不是持久化设置。AI 写它们不会落盘、重绘即复原，却会以为改到了配置——统一标不可写，
-// 掐掉这类「写成功但不持久」的假成功（2026-12-07 设置写入审计）。
+// 掐掉这类「写成功但不持久」的假成功（设置写入审计）。
 // opt-path-cmd：从未实现的占位开关（后端没有 SetPathCmd），控件已从设置页移除，留条目防止重新冒出来。
 export const PROTECTED_SETTING_IDS = new Set([
     'ai-opt-display-mode', 'ai-opt-cognition',
@@ -150,6 +150,7 @@ const RISK_REASONS: Record<string, string> = {
     'orch-opt-budget': '编排默认 token 预算是成本熔断线',
 };
 
+// ===== 设置行风险分级 =====
 /** @param {string} [id] @returns {SettingsRisk} */
 export function classifySettingsRisk(id?: string): SettingsRisk {
     const key = String(id || '');
@@ -174,6 +175,7 @@ function fnv1a(text: string): string {
     return ('00000000' + (hash >>> 0).toString(16)).slice(-8);
 }
 
+// ===== 行 id 与文本提取 =====
 // 行 id：控件 id 优先；无 id 的行用确定性哈希（同一页/组/标题永远得到同一个 id）。
 /** @param {{pane: string, group: string, title: string, controlId?: string}} parts @returns {string} */
 export function settingsRowId({pane, group, title, controlId}: {pane: string, group: string, title: string, controlId?: string}): string {
@@ -201,6 +203,7 @@ function titleTextOf(el: Element | null): string {
     return textOf(clone);
 }
 
+// ===== 控件类型与值描述 =====
 /** @param {SettingsFormControl | null} control @returns {SettingKind} */
 function controlKind(control: SettingsFormControl | null): SettingKind {
     if (!control) return 'none';
@@ -237,6 +240,7 @@ export function describeSettingsInput(kind: SettingKind, control: SettingsFormCo
     return String(value == null ? '' : value);
 }
 
+// ===== 值归一与写回 =====
 // 把模型给的值整形到控件可接受的形式；非法值返回错误而不是静默钳制。
 /** @param {SettingKind} kind @param {SettingsFormControl | null} control @param {unknown} raw @returns {{ok: true, value: string | number | boolean} | {ok: false, error: string}} */
 export function coerceSettingsValue(kind: SettingKind, control: SettingsFormControl | null, raw: unknown): { ok: true; value: string | number | boolean; } | { ok: false; error: string; } {
@@ -290,6 +294,7 @@ export function applySettingsValue(kind: SettingKind, control: SettingsFormContr
     control.dispatchEvent(new Event('change', {bubbles: true}));
 }
 
+// ===== 单行构建 =====
 /** @param {string} pane @param {string} group @param {Element} rowEl @returns {SettingsRow} */
 function buildRow(pane: string, group: string, rowEl: Element): SettingsRow {
     const titleEl = rowEl.querySelector('.set-main .set-title');
@@ -335,6 +340,7 @@ function buildRow(pane: string, group: string, rowEl: Element): SettingsRow {
     };
 }
 
+// ===== 整棵设置树扫描 =====
 // 树构建：导航分组 → 每个 pane 的组标题 / 行；id 冲突加 -2 后缀（同一算法在查找时复用）。
 /** @param {Document | null} [root] @returns {SettingsTree} */
 export function buildSettingsTree(root?: Document | null): SettingsTree {
@@ -377,6 +383,7 @@ export function buildSettingsTree(root?: Document | null): SettingsTree {
     return {panes};
 }
 
+// ===== 行查找与快照 =====
 /** @param {string} [id] @param {Document | null} [root] @returns {(SettingsRow & {paneLabel: string}) | null} */
 export function findSettingsRow(id?: string, root?: Document | null): (SettingsRow & { paneLabel: string; }) | null {
     const key = String(id || '');

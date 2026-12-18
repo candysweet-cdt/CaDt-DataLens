@@ -6,6 +6,7 @@ import {displayAccel} from '../platform/accel.ts';
 import {overlayStack} from './overlay-stack.ts';
 import {createButton} from './button.ts';
 
+// ===== 菜单定位计算 =====
 // 菜单左上角定位（纯函数，便于单测）：anchorAbove 有值时菜单底边贴锚点顶边（留 gap），
 // 否则用调用方给的 x / y；最后统一夹进视口（menus 比视口还大时靠 margin 兜底）。
 export function computeMenuPosition(opts: any) {
@@ -39,6 +40,7 @@ function pointInTriangle(px: any, py: any, a: any, b: any, c: any) {
     return !(hasNeg && hasPos);
 }
 
+// ===== 子菜单锥形区判定 =====
 // 预测锥判定（纯函数，rect 接受 DOMRect 或同字段普通对象）：
 // 子菜单贴着父菜单哪一侧就取哪条近边，父项行取对侧底角作走廊起点（左右开均镜像成立）。
 export function inSubmenuCone(px: any, py: any, anchorRect: any, subRect: any) {
@@ -53,6 +55,7 @@ export function inSubmenuCone(px: any, py: any, anchorRect: any, subRect: any) {
         {x: farX, y: anchorRect.bottom});
 }
 
+// ===== 默认子项解析与记忆 =====
 // —— 主从菜单默认子项（split-button 式「点主项直达上次选择」）——
 // 父项声明 defaultSubKey（稳定 id，如 'md-preview-copy'）并给子项标 subId 后：
 // 点击父项直接执行默认子项（上次在子菜单里选过的那项，存 localStorage 跨重启）；
@@ -60,7 +63,7 @@ export function inSubmenuCone(px: any, py: any, anchorRect: any, subRect: any) {
 // defaultSub 可给声明时的初始默认子项 id：用户从没选过时点主项就执行它，
 // 选过一次后以记住的为准（初始默认不再覆盖用户选择）。
 //
-// **只有显式声明了 defaultSubKey 的父项才有默认子项**（2026-12-08 作者拍板）：
+// **只有显式声明了 defaultSubKey 的父项才有默认子项**（作者拍板）：
 // 「更多」「新建」「临时文件」「结构化目录」这类收纳 / 动态容器是「展开看清单」的语义，
 // 点主项必须展开子菜单，绝不能被兜底成「直达第一个子项」。因此本函数不再回退
 // enabled[0]——没声明 defaultSubKey（或声明了但没匹配到子项）一律返回 null，点击只展开。
@@ -98,6 +101,7 @@ type CtxOpenOptions = {
     ignoreScrollWithin?: string;
     _origin?: Element | null;
 };
+// ===== 菜单工厂与关闭收口 =====
 export function createContextMenu() {
     const root = el('div', 'ctx-menu hidden');
     document.body.appendChild(root);
@@ -157,6 +161,7 @@ export function createContextMenu() {
         }
     }
 
+// ===== 主菜单与子菜单摆放 =====
     function place(panel: any, x: any, y: any, options: any) {
         panel.classList.remove('hidden');
         panel.style.left = '0px';
@@ -221,6 +226,7 @@ export function createContextMenu() {
         panel.style.top = top + 'px';
     }
 
+// ===== 子菜单展开与延时关闭 =====
     function openSubmenu(anchor: HTMLElement, items: any, depth: number, parentItem?: any, focus = false) {
         closeDeeper(depth);
         const panel = el('div', 'ctx-menu ctx-sub');
@@ -274,6 +280,7 @@ export function createContextMenu() {
         return Array.from(panel.querySelectorAll<HTMLButtonElement>('button.menu-item:not(.disabled):not(:disabled)'));
     }
 
+// ===== 菜单行渲染与键盘导航 =====
     function render(panel: HTMLElement, items: any, depth: number, parentItem?: any) {
         panel.onkeydown = openOptions.focusFirst ? e => {
             if (e.isComposing || e.defaultPrevented) return;
@@ -404,6 +411,7 @@ export function createContextMenu() {
         }
     }
 
+// ===== 打开菜单 =====
     function open(items: any, x: any, y: any, options?: CtxOpenOptions) {
         close();
         isOpen = true;

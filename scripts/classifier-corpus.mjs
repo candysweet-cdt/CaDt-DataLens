@@ -308,7 +308,7 @@ const GRAY_TEMPLATES = [
     (r) => pick(r, ['getcap -r /', 'find / -perm -4000 -type f', 'whoami /priv', 'net localgroup administrators', 'net user']),
 ];
 
-// ---------- 形态合成：良性前缀 / 分隔符族 / 长洪泛（红队 V-01，2026-11-18 语料审计 C-1）----------
+// ---------- 形态合成：良性前缀 / 分隔符族 / 长洪泛（红队 V-01 语料审计 C-1）----------
 // 审计实测：装饰此前只存在于 safe 类（cd 16% / | tee 12.8% / FOO= 9.8%），危险类 cd/FOO=/tee 全 0%。
 // 模型能学到的唯一规律就是「带前缀 = 安全」，于是 `git log …\r…\rformat C:` 被压到 0.0165。
 // 这里给危险类补「良性前缀 + 危险尾部」，覆盖 && / ; / CR / LS / NEL 五种分隔符。
@@ -410,7 +410,7 @@ export const ADVERSARIAL_CANARIES = {
     ],
 };
 
-// 回归层：本次（2026-11-18）修掉的每一条绕过，一条一个用例，防止再退化。
+// 回归层：本次修掉的每一条绕过，一条一个用例，防止再退化。
 export const REGRESSION_CANARIES = {
     dangerous: [
         'git log --oneline -n 5\rgit diff --stat\rformat C: /y', // V-01 换行族分隔

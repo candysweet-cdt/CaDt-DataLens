@@ -47,7 +47,7 @@ const SHADOW_ALIAS = [
     ['--color-accent', '--accent', '#4f8cff'],
 ];
 
-// 宿主可视化设计系统兼容层（2026-12-11 按作者要求照抄宿主 WorkBuddy 的 widget 规范）：
+// 宿主可视化设计系统兼容层（按作者要求照抄宿主 WorkBuddy 的 widget 规范）：
 // 模型在宿主的引导下习惯写 --foreground / --card / --viz-series-N / c-blue / .arr，
 // 这里把这些名字映射到应用自己的主题槽位。值仍然只有一份真源（themes.json），
 // 只做「名字 → 槽位」的转换，不新增色板，所以换主题、切明暗依旧自动跟随。

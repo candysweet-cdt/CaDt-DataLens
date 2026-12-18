@@ -11,7 +11,7 @@ export interface UiFontFace {
 
 // 界面字体：默认排第一的 `system`（Segoe UI）是 Windows 原生搭配——中文仍落微软雅黑 UI，
 // 而 Segoe UI 的拉丁字面比 Inter 小一档，与雅黑同排时英文/数字不会显得比中文大一号
-// （2026-12-17 与 Codex 桌面端对照：它的界面栈就是 -apple-system, BlinkMacSystemFont,
+// （与 Codex 桌面端对照：它的界面栈就是 -apple-system, BlinkMacSystemFont,
 //  "Segoe UI", sans-serif，中文交系统回落）。Inter 仍保留为可选档。
 export const uiFonts: UiFontFace[] = [
     {id: 'system', name: 'Segoe UI', family: '"Segoe UI"'},

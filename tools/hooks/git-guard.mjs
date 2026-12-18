@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // tools/hooks/git-guard.mjs —— 禁用「整文件回退」类 git 命令（`git checkout` / `git restore`）的跨 harness 守卫。
 //
-// 起因（2026-11-21）：有人用 `git checkout -- <文件>` 撤销自己的改动，把一个文件上**多个会话叠加的
+// 起因：有人用 `git checkout -- <文件>` 撤销自己的改动，把一个文件上**多个会话叠加的
 // 未提交改动**一起回滚到 HEAD —— 单文件撤销在这类仓库里等价于批量销毁。`git restore` 是同一动作的
-// 新名字，同样会丢未提交改动，所以两者一起禁（用户 2026-11-21 明确要求）；但 `git restore --staged`
+// 新名字，同样会丢未提交改动，所以两者一起禁（用户 明确要求）；但 `git restore --staged`
 // 只动暂存区、不碰工作区文件，属于安全形态，放行。
 //
 // 三种形态一个脚本，靠 stdin 的负载自动识别（不靠命令行开关，配置里少一处出错点）：
@@ -227,7 +227,7 @@ function blockedGitSubcommand(tokens) {
     }
     const hit = blockedSubcommandOf(tokens[i] || '');
     if (!hit) return '';
-    // restore 的「只撤暂存」形态不写工作区，放行（用户 2026-11-21 追加的口径）
+    // restore 的「只撤暂存」形态不写工作区，放行（用户 追加的口径）
     if (hit === 'restore' && !restoreTouchesWorktree(tokens.slice(i + 1))) return '';
     return hit;
 }

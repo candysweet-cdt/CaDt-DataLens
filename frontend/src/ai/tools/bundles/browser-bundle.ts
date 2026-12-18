@@ -3,7 +3,7 @@
 // scroll / hover / select / evaluate / resize / close 共 16 个工具，外加后台隐藏式只读的
 // hidden_browser_read（Go 侧 BrowserReadHidden，不建可见标签）。
 //
-// 为什么这一族能搬（2026-12 实测）：按「case 区间内引用的闭包顶层标识符」量依赖面，本例
+// 为什么这一族能搬（实测）：按「case 区间内引用的闭包顶层标识符」量依赖面，本例
 // 依赖 9 个宿主符号（确保标签页、动作闸、视口、落盘、读授权、审批、宿主动作与两个读取辅助），
 // 且全部是**函数直传**；而 app_control（18）/ background_command（17）那类属密集共享执行体，
 // 仍留主文件（AGENTS.md 的「case 仅用于存量工具」）。

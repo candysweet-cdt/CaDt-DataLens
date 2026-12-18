@@ -93,7 +93,7 @@ export function inspectToolArguments(raw: string | null | undefined): { text: st
 }
 
 /**
- * 必填参数缺失清单（执行侧校验用，2026-12-05 实机走查教训）。
+ * 必填参数缺失清单（执行侧校验用 实机走查教训）。
  *
  * schema 的 `required` 以前只发给模型、执行侧零校验：参数名写错（`newString` → `new_string`）
  * 时执行体读到 undefined，按零值继续跑——`edit_file` 曾因此把匹配文本当成「替换成空」删掉。

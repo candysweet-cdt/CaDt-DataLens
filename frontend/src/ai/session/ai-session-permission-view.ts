@@ -34,7 +34,7 @@ type AISessionPermissionNodes = {
 };
 
 /**
- * createAISessionPermissionView 的依赖（B38 建立，2026-12 S4 收窄）。
+ * createAISessionPermissionView 的依赖（B38 建立，S4 收窄）。
  *
  * 本模块只读会话事实 + 写 DOM：会话参数一律 `SessionLike`，DOM 出口一律 `HTMLElement`
  * （返回 `any` 时 `.classList` / `.dataset` / `replaceChildren` 的拼写错误都查不出来）。

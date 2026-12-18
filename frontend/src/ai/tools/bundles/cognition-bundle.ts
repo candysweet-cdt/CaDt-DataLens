@@ -1,7 +1,7 @@
 // cognition-bundle.ts：认知索引三工具的执行体（T1 自 ai-panel.js 的 executeToolInner switch 抽出）
 // ——cognition_read / cognition_edit / cognition_status。
 //
-// 为什么这一族能搬（2026-12 实测）：三个 case 的区间内只引用 6 个宿主符号
+// 为什么这一族能搬（实测）：三个 case 的区间内只引用 6 个宿主符号
 // （cognitionToolGate / cognitionWorkspace / cognitionCall / cognitionMod / stringList /
 // resolveNeedsReread），且**没有预载依赖**——不需要 read-bundle 那套「先读后写」的缓冲校验，
 // 也不碰上下文预载表。属于依赖面最干净的一批。

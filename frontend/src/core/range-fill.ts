@@ -1,6 +1,6 @@
 // range-fill.ts：自绘滑杆的填充比例同步（--slider-fill）。
 //
-// 起因（2026-12-07）：新版 Chromium 的原生 range 未填充轨道是**固定深灰**（浅色主题下
+// 起因：新版 Chromium 的原生 range 未填充轨道是**固定深灰**（浅色主题下
 // 也是 #3b3b3b），与设置页薄荷绿 on 色同框刺眼；而 CSS 覆盖 ::-webkit-slider-runnable-track
 // 背景会把 accent 填充一并抹掉（填充就是 UA 画在轨道背景里的），color-scheme 也不影响轨道。
 // 所以 app.css 对 input[type="range"] 全站自绘，填充段写成

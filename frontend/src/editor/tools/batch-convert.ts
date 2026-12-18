@@ -36,7 +36,6 @@ const TARGET_EXT: Record<string, string> = {json: '.json', yaml: '.yaml', toml: 
 type BatchItem = { path: string; dest: string; status: 'pending' | 'ok' | 'error' | 'skipped'; reason?: string; error?: string | null; output?: string | null; };
 type BatchJob = { items: BatchItem[]; running: boolean; };
 
-/**   e */
 function errorMessage(e: unknown) {
     return e instanceof Error ? e.message : String(e);
 }
@@ -322,7 +321,6 @@ export function createBatchConvert(deps: { get backend(): any; get flash(): Func
         }
 
         const backend = () => deps.backend;
-        /**   name */
         const has = (name: string) => !!(deps.backend && deps.backend[name]);
 
         // ---- 文件收集 ----
