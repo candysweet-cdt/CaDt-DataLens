@@ -3493,8 +3493,11 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     font-size: var(--fs-12);
     font-weight: 600;
 }
+/* 折叠箭头放在文字右侧（row-reverse 只翻绘制序，DOM 仍是图标在前、文字在后）：
+   分区文字与列表条目同列起笔，箭头再往右紧随文字。 */
 .ai-session-section-toggle {
-    flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 4px;
+    flex: 1; min-width: 0; display: inline-flex; flex-direction: row-reverse; justify-content: flex-end;
+    align-items: center; gap: 4px;
     min-height: var(--ctl-h-xs); padding: 0; border: 0; background: transparent;
     border-radius: var(--r-xs); color: inherit; font: inherit; text-align: start; cursor: pointer;
 }
@@ -3552,7 +3555,8 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     gap: 4px;
     width: 100%;
     margin-top: 5px;
-    padding: 4px 7px 3px 16px;
+    /* 左 8：组名文字落在 26px，与 direct 子分组头、条目文字列（SESSION_INDENT_GROUP）对齐。 */
+    padding: 4px 7px 3px 8px;
     border: none;
     background: transparent;
     color: var(--muted);
@@ -3637,7 +3641,8 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     text-align: left;
     cursor: pointer;
 }
-.ai-session-subgroup-head.direct { padding-inline-start: 8px; gap: 2px; }
+/* 没有工作区头时子分组头顶到组名文字列（箭头 11 + gap 2 + 图标 11 + gap 2 = 26px），不留空缩进层。 */
+.ai-session-subgroup-head.direct { padding-inline-start: 0; gap: 2px; }
 .ai-session-subgroup-head:has(.ai-session-header-toggle:focus-visible) { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: var(--r-xs); }
 .ai-session-subgroup-chev {
     flex: none;
@@ -3767,7 +3772,8 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     color: var(--muted);
     font-size: var(--fs-12);
 }
-.ai-session-section .ai-session-archive-empty { padding-inline-start: 34px; }
+/* 空态文字对齐直属条目列：条目文字 = 8px 内边距 + 1px 边框 = 9px（SESSION_INDENT_SECTION = 0）。 */
+.ai-session-section .ai-session-archive-empty { padding-inline-start: 9px; }
 .ai-session-item.archived { opacity: 0.7; }
 .ai-session-item.archived:hover { opacity: 1; }
 /* 分屏手柄的蓝线居中，保留两侧各 1px 的扩展命中区。 */

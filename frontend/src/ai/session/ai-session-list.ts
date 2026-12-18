@@ -104,13 +104,17 @@ type AISessionRenderWindow = {start: number; len: number};
 /**
  * 会话条目的层级缩进（px，写到条目的 --ai-session-indent 上，见 app.css 的 .ai-session-item）。
  *
- * 按文字列计算：分区 22px → 直属条目/工作区 34px → 工作区条目/子分组 46px
- * → 子分组条目 58px。条目已有 8px 内边距和 1px 边框，故扣 9px。
- * 置顶与最近始终用直属列，不受工作区数量/显示模式影响。
+ * 口径是「让条目标题对齐所属分组头的**文字**起点」，不在头文字上再加一级：
+ *   · 工作区分组头 = padding-left 8 + 图标 14 + gap 4 → 组名在 26px；
+ *     条目文字 = 内边距 8px + 1px 透明边框 = 9px，故差 17px；
+ *   · 子分组头 = padding-left 14 + 箭头 11 + gap 5 + 图标 11 + gap 5 → 组名在 46px，故差 37px。
+ * 改分组头 / 子分组头的 padding、图标尺寸、gap，或改条目的内边距 / 边框宽度时，这三个数要一起算
+ * （2026-12-13 实测：漏了那条透明边框会各差 1px）。
+ * 置顶与最近没有分组头，走直属列（与分区文字同列，不加缩进）。
  */
-const SESSION_INDENT_SECTION = 25;
-const SESSION_INDENT_GROUP = 37;
-const SESSION_INDENT_SUBGROUP = 49;
+const SESSION_INDENT_SECTION = 0;
+const SESSION_INDENT_GROUP = 17;
+const SESSION_INDENT_SUBGROUP = 37;
 
 /**
  * 定时任务域的最小面（会话条目上的定时胶囊）。
@@ -1068,9 +1072,10 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 // 子分组头；否则维持原来的一层列表，不给所有会话凭空加一级。
                 const subgroups = buildWorkspaceSubgroups(group.sessions);
                 const showSubHeaders = subgroups.length > 1;
-                // 子分组可能出现在唯一的未关联工作区中，即使没有工作区头也要与子分组对齐。
-                const itemIndent = showSubHeaders && showHeaders ? SESSION_INDENT_SUBGROUP
-                    : (showSubHeaders || showHeaders) ? SESSION_INDENT_GROUP : SESSION_INDENT_SECTION;
+                // 子分组可能出现在唯一的未关联工作区中，即使没有工作区头（direct 子分组头顶到组名文字列）
+                // 条目仍走子分组列——对齐所属分组头的文字起点。
+                const itemIndent = showSubHeaders ? SESSION_INDENT_SUBGROUP
+                    : showHeaders ? SESSION_INDENT_GROUP : SESSION_INDENT_SECTION;
                 const renderBucket = (sub: any, pageKey: any) => {
                     const bucketList = sub.sessions;
                     // 分页只数「顶层会话」：编排批次是父会话的子项，展开/收起不能挤掉

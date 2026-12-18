@@ -41,8 +41,8 @@ export async function verifyAISurfaces(check: (truthy: unknown, label: string) =
         find('[data-ai-session-section="workspace"] .ai-session-section-toggle > span'),
         find('.ai-session-group-name'), find('.ai-session-subgroup-name'), open,
     ].map(node => node?.getBoundingClientRect().left ?? NaN);
-    verify(levels.every((left, depth) => depth === 0 || left > levels[depth - 1]),
-        '工作区总区、项目、子分组与会话文字逐级缩进');
+    verify(levels[0] < levels[1] && levels[1] < levels[2] && levels[2] === levels[3],
+        '工作区总区、项目、子分组逐级缩进，会话条目文字对齐子分组头');
     verify(open instanceof HTMLButtonElement && !find('[role="button"]') && !find('button button'), '原生会话操作，无伪按钮或嵌套按钮');
     for (const theme of BUILTIN_UI_THEMES) {
         for (const [k, v] of Object.entries(theme.vars)) document.documentElement.style.setProperty(k, String(v));
