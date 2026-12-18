@@ -34,10 +34,10 @@
 - **会话导航与审阅**：多轮会话可用左侧滑轨定位消息。文件变更卡提供「审阅」和「全部撤销」。
 - **输入控件**：文字输入、搜索、数字步进和下拉菜单聚焦时只显示一层高亮；视图与模式切换统一使用带滑动滑块的分段控件，深色 / 浅色主题各自校准选中面的层级与描边。
 - **工作台感知**：AI 每轮自动拿到当前打开的全部标签页（文件、内嵌浏览器，以及计划 / 差异 / 便签 / 终端等应用视图）、活动文件、视图模式、光标行列、选区与可见行范围——说「这段」「这里」不用再解释是哪里。要看别处时：`get_editor` 取任意标签的光标 / 选区 / 可见行、`get_content` 读编辑器内存里的实时文本（含未保存修改）、`get_state` 列全部标签、`screenshot` 按板块截图核对布局。边看数据边让 AI 讲解或改写，同步开发和学习都省一遍描述。
-- **应用页面**：使用统计、多会话编排、外部工具、智能体、操作记录、定时任务、补丁库、接口调试、工具箱都是内容区的普通标签页，与文件标签页并列——不弹对话框、不抢焦点、可长期停留。
+- **应用页面**：使用统计、多会话编排、外部工具、插件中心、智能体、操作记录、定时任务、补丁库、接口调试、工具箱都是内容区的普通标签页，与文件标签页并列——不弹对话框、不抢焦点、可长期停留。
 - **工具与基础设施**：多会话独立终端、运行、调试控制台与 Git 图谱共用底部面板，标题栏与内容区使用统一的配色，可从上方留白处拖动调节高度。支持内置搜索工具、认知索引与文件大纲自动建立。
-- **MCP 与桌面控制**：内置 MCP 客户端（含可一键安装的本地 OCR / TTS / ASR 示例）与桌面控制能力——AI 可操作第三方原生窗口（截图 / 点击 / 输入 / 滚动 / 剪贴板），工具逐个授权，进入控制模式时面板顶部有常驻提示。每次控制过程在内容区有自己的标签页：按「进入 → 退出」分段，逐条列出这次调过的桌面工具（工具名与参数翻成中文），可展开看原始参数与结果、一键复制整段；插件可注册 AI 工具（单插件最多 50 个、全局最多 200 个，逐层授权后下发）。
-- **自研 Go 原生桌面控制引擎**。借助 Windows 自带的 UI Automation 和 Win32 接口，AI 可以按控件名称填写表单、勾选选项，并回读状态确认操作结果。引擎内置于 DataLens 单文件程序（以独立子进程运行），运行时不需要 Python 或其他依赖；可执行命令、读写注册表这类系统操作交给带审批的命令与文件工具。应用级「启用桌面控制」默认开启（外部工具页可逐项取消工具或关掉总开关）；每个会话仍默认未启用桌面控制，需在权限面板开启或由 AI 申请授权，并进入控制模式后才会调用桌面工具。
+- **MCP 与桌面控制**：内置 MCP 客户端（含可一键安装的本地 OCR / TTS / ASR 示例；来源可为本地命令或远程 URL——Streamable HTTP，支持 OAuth 2.1 登录，也可从官方 MCP Registry 搜索添加）、8 个能力槽的外部工具（搜索 / 抓取 / OCR / 语音识别 / 翻译 / 语音合成 / 生图 / 视频，每槽可放多个后端并排序，失败可自动回退，每个能力可单独设超时）与桌面控制能力——AI 可操作第三方原生窗口（截图 / 点击 / 输入 / 滚动 / 剪贴板），工具逐个授权，进入控制模式时面板顶部有常驻提示。每次控制过程在内容区有自己的标签页：按「进入 → 退出」分段，逐条列出这次调过的桌面工具（工具名与参数翻成中文），可展开看原始参数与结果、一键复制整段；插件可注册 AI 工具（单插件最多 50 个、全局最多 200 个，逐层授权后下发）。
+- **自研 Go 原生桌面控制引擎**。借助 Windows 自带的 UI Automation 和 Win32 接口，AI 可以按控件名称填写表单、勾选选项，并回读状态确认操作结果。引擎内置于 DataLens 单文件程序（以独立子进程运行），运行时不需要 Python 或其他依赖；可执行命令、读写注册表这类系统操作交给带审批的命令与文件工具。应用级「启用桌面控制」默认开启（外部工具页可逐项取消工具或关掉总开关）；每个会话仍默认未启用桌面控制，需在权限面板开启或由 AI 申请授权，并进入控制模式后才会调用桌面工具。控制期间随时按 `Ctrl+Alt+F10` 立即收回控制并终止执行器。
 - **过程步骤样式**：在 AI 助手的显示设置中选「引用块」，查看紧凑的工具调用和思考进度。展开过程可逐步查看详情，收起后仍能看到失败、拒绝等结果；也可切回默认的「胶囊卡片」。
 - **对齐主流 harness**：生命周期钩子、子代理沙盒、worktree 隔离、多智能体群聊圆桌、定时任务与计时器、会话分叉 / 回退、模型配额外显。
 - **内置浏览器标签页**：在 AI 面板的「终端」里点后台浏览器即可查看，不必先打开文件；后台运行本身不会抢占编辑区。打通 harness 式的浏览器操作体验；工具栏的准星按钮（`Ctrl+Shift+.`）可在网页里点选元素（单选 / Ctrl+多选 / 拖动框选），把选择器、尺寸样式、Vue/React 组件源文件与带高亮框的截图直接交给 AI 提问或改代码——本地开发页面会优先提示模型按组件/选择器检索源码。
@@ -47,9 +47,9 @@
 
 ### 数据查看与开发
 
-- **格式**：JSON / JSONL、YAML、XML / SVG、CSV / TSV、TOML、INI、Markdown、几十种代码语言、图片 / 视频 / 音频与二进制，完整清单见 [支持的文件类型](docs/reference/file-types.md)。
-- **视图**：同一文件可在树视图、代码视图（Ace：语法高亮 / 折叠 / 括号匹配）、纯文本、结构大纲（代码大纲按函数 / 分节列出，点击跳转）、预览、百万行级虚拟滚动表格、SQL 查询之间自由切换。
-- **编辑与窗口**：支持代码补全、代码截图、多窗口多标签、临时文件（新建 → 临时文件：选语言即选扩展名、免起名、自动落 `.cadt/scratch/` 并持续保存）、Git 图谱和写作 / 阅读模式。编辑区单独显示或分屏时都使用圆角外框，可在侧栏与内容区之间的留白处拖动调节侧栏宽度。
+- **格式**：JSON / JSONL、YAML、XML / SVG、CSV / TSV、TOML、INI、Markdown、几十种代码语言、PDF、STL / OBJ 三维模型、Office 文档与压缩包、图片 / 视频 / 音频与二进制，完整清单见 [支持的文件类型](docs/reference/file-types.md)。
+- **视图**：同一文件可在树视图、代码视图（Ace：语法高亮 / 折叠 / 括号匹配）、纯文本、结构大纲（代码大纲按函数 / 分节列出，点击跳转）、预览、百万行级虚拟滚动表格、SQL 查询之间自由切换。PDF 可翻页、适配宽度与缩放；3D 模型可拖动旋转、滚轮缩放；Office 文档与压缩包以只读文档视图打开。
+- **编辑与窗口**：支持代码补全、列选择（矩形选区）、行操作（排序 / 去重 / 反序 / 拼接）、粘性上下文条、查找历史（`Alt+↑` / `Alt+↓`）、代码截图、多窗口多标签、临时文件（新建 → 临时文件：选语言即选扩展名、免起名、自动落 `.cadt/scratch/` 并持续保存）、Git 图谱和写作 / 阅读模式。编辑区单独显示或分屏时都使用圆角外框，可在侧栏与内容区之间的留白处拖动调节侧栏宽度。
 - **自动保存**：开启后，停止编辑约 1 秒即写盘，编辑焦点保持原位。中文输入法确认候选词后重新计时，CSV/TSV 表格在单元格提交后保存。
 - **开发工具**：数据工具箱（时间戳 / Base64 / URL / Hex / Unicode / JWT / Cron / JSON↔YAML）、接口调试页（收藏集 / 环境变量 / cURL 导入 / 响应对比）、正则测试器（Worker 隔离防回溯卡死）、批量转换队列、CSV / TSV 列级脱敏导出、文件哈希（MD5 / SHA 系）、JSON 光标路径复制与光标导航历史（`Alt+←` / `Alt+→`）、图片信息与取色器。
 - **可扩展**：插件可注册新格式、新视图与主题。
@@ -67,7 +67,7 @@
 ### 数据安全
 
 - **patch 补丁机制**：改动可审阅、可回滚；环境变量自动注入，敏感值不落明文。
-- **权限与沙箱**：四档权限配审批链；子代理命令跑在 Windows 受限令牌沙箱中，失败即拒。
+- **权限与沙箱**：四档权限配审批链，新会话默认为「自动审批」档；子代理命令跑在 Windows 受限令牌沙箱中，失败即拒。
 - **操作留痕**：打开 / 保存 / 删除 / 设置变更 / 标签与视图切换 / AI 工具执行与审批摘要按月落本机 `activity/*.jsonl`，可筛选、导出，不记文件正文与密钥。
 - **数据库**：默认只读，危险语句两阶段确认。
 - **多窗口**：多个窗口共享同一工作区时，关闭其中一个窗口，其余窗口继续接收目录变更。
@@ -108,7 +108,7 @@
 
 | 形态 | 说明 |
 | --- | --- |
-| **安装包**（`*-installer.exe`） | NSIS 打包，按当前用户安装到 `%LOCALAPPDATA%\Programs\CaDt-DataLens`，**无需管理员权限**。自动检测并静默安装 WebView2 运行时；安装时可勾选文件关联、资源管理器右键菜单（默认勾选，写入 HKCU）、Agent Skill、用户 PATH、桌面快捷方式（默认不勾选）。覆盖安装沿用上次安装目录；卸载撤销注册表集成，但保留 `%APPDATA%\CandySweet\CaDt-DataLens` 下的配置与安装目录下的 `plugins\`。 |
+| **安装包**（`*-installer.exe`） | NSIS 打包，按当前用户安装到 `%LOCALAPPDATA%\Programs\CaDt-DataLens`，**无需管理员权限**。自动检测并静默安装 WebView2 运行时；安装时可勾选文件关联、资源管理器右键菜单、Agent Skill、用户 PATH、桌面快捷方式（默认全部勾选，均写入 HKCU，不需要的可取消）。覆盖安装沿用上次安装目录；卸载撤销注册表集成，但保留 `%APPDATA%\CandySweet\CaDt-DataLens` 下的配置与安装目录下的 `plugins\`。 |
 | **便携版**（单 exe） | 不写任何注册表，配置仍在 `%APPDATA%\CandySweet\CaDt-DataLens`。文件关联、右键菜单、PATH、Agent Skill 都可在程序内「设置 → 系统集成」按需开启。 |
 
 ### 系统要求
@@ -135,9 +135,9 @@ CaDt-DataLens.exe --open-settings=general
 
 同一进程的多个编辑窗口共用一个独立设置窗。首次打开后，关闭只隐藏，直到退出应用才释放。再从任一编辑窗口打开，设置窗会跟随该窗口的工作区并跳转到指定页面。首次加载超过 5 秒时，可点击「重新加载」。
 
-轻量编辑：右键文件树文件或文件标签 → 更多 →「在轻量编辑窗口打开」。每窗独立编辑一份磁盘文件，不带入主窗未保存的内容。默认外部打开仍进入完整界面，可在设置 → 常规 →「外部单文件打开方式」改为轻量；也可以在命令行临时指定。Markdown 在轻量窗按源码编辑。主窗 AI 可列出、查询、打开、定位、切换和关闭本窗所辖且会话有权访问的轻量窗，不自动读取未保存正文。
+轻量编辑：右键文件树文件或文件标签 → 更多 →「在轻量编辑窗口打开」。每窗独立编辑一份磁盘文件，不带入主窗未保存的内容。默认外部打开仍进入完整界面，可在设置 → 通用 →「外部单文件打开方式」改为轻量；也可以在命令行临时指定。Markdown 在轻量窗按源码编辑。主窗 AI 可列出、查询、打开、定位、切换和关闭本窗所辖且会话有权访问的轻量窗，不自动读取未保存正文。
 
-支持打开定位（`路径[:行[:列]]`、`--line` / `--column` / `--goto`）、定点打开（`--open-settings` / `--ai-session` / `--memo`）、窗口形态（`--light` / `--full` / `--new-window` / `--ai-float` / `--debug-console` / `--harness` / `--quit`），以及 headless 子命令（`--convert` 格式互转、`--check-patch` / `--apply-patch` / `--revert-patch` 补丁、`--integrate` / `--unintegrate` 系统集成）。完整参数与退出码见 [命令行参考](docs/reference/cli.md)。
+支持打开定位（`路径[:行[:列]]`、`--line` / `--column` / `--goto`）、定点打开（`--open-settings` / `--ai-session` / `--memo`）、窗口形态（`--light` / `--full` / `--new-window` / `--ai-float` / `--debug-console` / `--harness` / `--quit`），以及 headless 子命令（`--convert` 格式互转、`--check-patch` / `--apply-patch` / `--revert-patch` 补丁、`--integrate` / `--unintegrate` 系统集成、`agent` AI 无头执行（`--resume` 续跑、`--fork-session` 分叉后运行）、`mcp-bridge` HTTP 工具桥）。完整参数与退出码见 [命令行参考](docs/reference/cli.md)。
 
 ### 支持的文件类型
 
@@ -206,9 +206,9 @@ CaDt-DataLens/
 │                       窗口宿主：注册表与跨窗投递、建窗、几何记忆、托盘与退出、辅助窗与热键
 ├── platform_windows.go  platform_other.go
 │                       平台 glue（成对出现，_other 桩同样要能编译）
-├── convert_cli.go  mcp_variant*.go  ai_schedule_app.go  event_owner.go  app_field_bindings.go
-│                       CLI、构建变体与绑定壳
-├── internal/          纯引擎，90 个包（AI / 存储 / 检索 / 终端 / 补丁 / 沙箱 / 数据库 / MCP / 窗口…），
+├── convert_cli.go  bridge_app.go  app_lifecycle.go  app_field_bindings.go  devtools_support_windows*.go
+│                       CLI、绑定壳、生命周期与开发者工具变体
+├── internal/          纯引擎，100 余个包（AI / 存储 / 检索 / 终端 / 补丁 / 沙箱 / 数据库 / MCP / 窗口…），
 │                       零 Wails 框架依赖，依赖只走 New(Deps) 构造注入
 ├── frontend/          原生 TypeScript 前端：src/main.ts 是组合根，其余按域进
 │                       core/ editor/ ai/ shell/ settings/ bridge/ terminal/ explorer/ reading/ …
@@ -258,7 +258,7 @@ CaDt-DataLens/
 | Apache-2.0 | [jsoneditor](https://github.com/josdejong/jsoneditor) · [DOMPurify](https://github.com/cure53/DOMPurify) |
 | BSD-3-Clause | [Ace editor](https://ace.c9.io/) 语言模式 · [highlight.js](https://highlightjs.org/) · [smol-toml](https://github.com/squirrelchat/smol-toml) |
 | OFL-1.1 | [Inter](https://github.com/rsms/inter) · [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) · [Fira Code](https://github.com/tonsky/FiraCode) |
-| 懒加载（`public/vendor/`） | ECharts 6 · ELK.js 0.12 · mermaid · 词云两件 · xterm —— 许可文本在 [frontend/public/vendor/licenses/](frontend/public/vendor/licenses/) 与各库目录内 |
+| 懒加载（`public/vendor/`） | ECharts 6 · ELK.js 0.12 · mermaid · pdf.js · three.js · 词云两件 · xterm —— 许可文本在 [frontend/public/vendor/licenses/](frontend/public/vendor/licenses/) 与各库目录内 |
 
 Go 侧依赖的完整版本清单见 [go.mod](go.mod) / [go.sum](go.sum)。
 

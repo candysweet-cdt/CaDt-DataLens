@@ -186,9 +186,9 @@ CaDt-DataLens/
 │                       window host: registry and cross-window delivery, window creation, geometry memory, tray and quit, aux windows and hotkeys
 ├── platform_windows.go  platform_other.go
 │                       platform glue (always paired; the _other stub must compile too)
-├── convert_cli.go  mcp_variant*.go  ai_schedule_app.go  event_owner.go  app_field_bindings.go
-│                       CLI, build variants and binding shells
-├── internal/          pure engines, 90 packages (AI / storage / search / terminal / patch / sandbox / database / MCP / window…),
+├── convert_cli.go  bridge_app.go  app_lifecycle.go  app_field_bindings.go  devtools_support_windows*.go
+│                       CLI, binding shells, lifecycle and devtools variants
+├── internal/          pure engines, 100+ packages (AI / storage / search / terminal / patch / sandbox / database / MCP / window…),
 │                       zero Wails framework dependency, dependencies injected only via New(Deps)
 ├── frontend/          native TypeScript frontend: src/main.ts is the composition root, everything else is grouped by domain —
 │                       core/ editor/ ai/ shell/ settings/ bridge/ terminal/ explorer/ reading/ …
