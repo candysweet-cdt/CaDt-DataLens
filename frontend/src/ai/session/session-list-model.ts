@@ -1,6 +1,6 @@
 // session-list-model.ts：会话列表的**决策层**——纯函数，零 DOM、零宿主依赖。
 //
-// 从 ai-session-list.ts 拆出（2026-12）。那个文件原本是两种能力缝在一起：
+// 从 ai-session-list.ts 拆出。那个文件原本是两种能力缝在一起：
 //   · 前 347 行：18 个纯函数（徽标聚合 / 排序 / 分组 / 过滤命中 / 菜单项构建 / 超限判定），
 //     零 DOM、零注入依赖，却拿不到一份属于自己的契约与测试；
 //   · 其余 996 行：UI 渲染器，44 处 document、53 个 ctx 键——这是渲染组件的固有形态。
@@ -265,7 +265,7 @@ export function buildSessionMenuItems(session: any, env: any) {
     if (session.sideOf) items.push({label: '提升为独立会话', icon: 'new-window', act: 'promote'});
     if (pending > 0) items.push({label: '清空信箱（' + pending + ' 条）', icon: 'eraser', act: 'clearMailbox'});
     // 复制类与上面的编辑项同属「这个会话」的一组，不再单独起一条分隔线
-    // （2026-12-12：主菜单原本 4 条线，每 2–3 项就被切开，视觉上碎成一片）。
+    // （主菜单原本 4 条线，每 2–3 项就被切开，视觉上碎成一片）。
     items.push({label: '复制会话ID', icon: 'copy', act: 'copyId'});
     if (env.diskStorage) items.push({label: '复制会话路径', icon: 'folder', act: 'copyPath'});
     // 归档紧挨删除、放在它上面（对齐图 2 的底部布局：归档 → 永久删除）
@@ -273,7 +273,7 @@ export function buildSessionMenuItems(session: any, env: any) {
     items.push({label: archived ? '取消归档' : '归档会话', icon: archived ? 'unarchive' : 'archive', act: 'archive'});
     items.push({label: '删除会话', icon: 'trash', danger: true, act: 'remove'});
     // 「更多」：收纳低频操作（导出 / 诊断 / 监控 / 重新生成标题）。不声明 defaultSubKey——
-    // 点主项只展开子菜单，绝不直达第一项（2026-12-08 作者口径）。
+    // 点主项只展开子菜单，绝不直达第一项（作者口径）。
     items.push({sep: true});
     items.push({
         label: '更多',
@@ -291,7 +291,7 @@ export function buildSessionMenuItems(session: any, env: any) {
 }
 
 // 工作区分组头「⋯」菜单组装（纯函数，配 ai-session-list.test.ts）：act 是符号动作键，
-// showWorkspaceMenu 负责映射成真实闭包。分组口径（2026-12-12 按作者反馈重排）：
+// showWorkspaceMenu 负责映射成真实闭包。分组口径（按作者反馈重排）：
 //   ① 这个工作区 —— 新建会话 / 切到此工作区；
 //   ② 路径 —— 资源管理器显示 / 复制路径；
 //   ③ 列表显示 —— 「分组显示」子菜单（展开/折叠此分组与全部，原先 3 项平铺占三行）；

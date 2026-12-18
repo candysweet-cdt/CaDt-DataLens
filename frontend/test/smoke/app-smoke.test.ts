@@ -362,6 +362,120 @@ test('会话侧栏：原生 Tab、Shift+F10、Esc 和空格打开操作菜单', 
     assert.deepEqual(await page.evaluate('window.__early || []'), []);
 });
 
+test('会话侧栏：最近按运行显示、点击不刷新最近时间、标题可折叠并记住，窄窗和键盘可用', async () => {
+    const {navigate, evaluate, waitFor, click, cdp, pressKey, addInitScript} = state.page;
+    const saved = [
+        {id:'rail-a', title:'第一轮',  pinned:true, messages:[{role:'user',content:'A',ts:1740000000010}]},
+        {id:'rail-b', title:'第二轮',  messages:[{role:'user',content:'B',ts:1740000000020}]},
+        {id:'rail-d', title:'归档记录', archivedAt:1740000000100, messages:[{role:'user',content:'D',ts:1740000000060}]},
+        {id:'rail-c', title:'空白',  updatedAt:1900000000000, messages:[]},
+    ];
+    const init = await addInitScript(`localStorage.setItem('datalens-ai-storage','legacy');localStorage.setItem('datalens-ai-sessions',${JSON.stringify(JSON.stringify(saved))});`);
+    const selector = (name: string) => '#ai-session-list [data-ai-list-focus="section:' + name + '"]';
+    const recentRows = () => evaluate(`Array.from(document.querySelectorAll('#ai-session-list [data-ai-list-section="recent"]'), el => el.dataset.aiSessionId)`);
+    const activeRow = () => evaluate(`Array.from(document.querySelectorAll('#ai-session-list [aria-current="true"]'), button => {
+        const row = button.closest('.ai-session-item');
+        return [row.dataset.aiSessionId, row.dataset.aiListSection];
+    })`);
+    const layout = () => evaluate(`(() => {
+        const sections = [...document.querySelectorAll('#ai-session-list > [data-ai-session-section]')];
+        return sections.map(section => {
+            const button = section.querySelector('.ai-session-section-toggle');
+            const body = document.getElementById(button.getAttribute('aria-controls'));
+            const title = button.querySelector('span').getBoundingClientRect();
+            return {key: section.dataset.aiSessionSection, text: button.textContent.trim(),
+                contains: body.parentElement === section, labelled: section.getAttribute('aria-labelledby') === button.id,
+                hidden: body.hidden, top: title.top, left: title.left, height: title.height,
+                rowLeft: body.querySelector('.ai-session-open')?.getBoundingClientRect().left,
+                metaLeft: body.querySelector('.ai-session-meta')?.getBoundingClientRect().left};
+        });
+    })()`);
+    async function verifyLayout(): Promise<void> {
+        const sections = await layout();
+        assert.deepEqual(sections.map(s => [s.key, s.text, s.contains, s.labelled, s.hidden]), [
+            ['pinned','置顶',true,true,false], ['workspace','工作区',true,true,false],
+            ['recent','最近',true,true,false], ['archive','已归档 1',true,true,true],
+        ]);
+        assert.ok(sections.every(s => s.left === sections[0].left && s.height === sections[0].height));
+        assert.ok(sections.every((s, i) => i === 0 || s.top > sections[i - 1].top));
+        assert.ok(sections.slice(0, 3).every(s => s.rowLeft > s.left && s.metaLeft === s.rowLeft));
+        assert.ok(sections.slice(0, 3).every(s => s.rowLeft === sections[0].rowLeft));
+    }
+    try {
+        await navigate(state.server.url + '?jsonl&recentSections');
+        const available = await readBootedAISessions(state.page);
+        assert.deepEqual(available.map(s => s.id).sort(), ['rail-a','rail-b','rail-c','rail-d']);
+        if (!await evaluate(`document.querySelector('${selector('recent')}')?.offsetWidth > 0`)) await click('#ab-chats');
+        await waitFor(`document.querySelector('${selector('recent')}')?.offsetWidth > 0`);
+        assert.deepEqual(await recentRows(), ['rail-b','rail-a']);
+        await verifyLayout();
+        assert.deepEqual(await activeRow(), [['rail-a','canonical']]);
+        assert.equal(await evaluate("document.querySelector('#ai-session-list .current-reference')?.dataset.aiSessionId"), 'rail-a');
+        assert.equal(await evaluate("document.querySelectorAll('[data-ai-list-section=recent] .ai-session-pin').length"), 0);
+        await click('#ai-session-list [data-ai-list-focus="archive"]');
+        let archived = (await layout()).at(-1);
+        assert.ok(archived && !archived.hidden && archived.rowLeft > archived.left);
+        await click('#ai-session-list [data-ai-list-focus="archive"]');
+        archived = (await layout()).at(-1);
+        assert.equal(archived?.hidden, true);
+        await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1});
+        const initialTheme = await evaluate('document.documentElement.dataset.theme');
+        for (const theme of ['light','dark']) {
+            await evaluate(`document.documentElement.dataset.theme = '${theme}'`);
+            const sel = selector('recent');
+            assert.equal(await evaluate(`getComputedStyle(document.querySelector('${sel} svg')).opacity`),'0');
+            const mid = await evaluate(`(() => {const r=document.querySelector('${sel}').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+            await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',...mid});
+            assert.equal(await evaluate(`getComputedStyle(document.querySelector('${sel} svg')).opacity`),'1');
+            await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1});
+        }
+        await evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(initialTheme || 'dark')}`);
+        // 可选验收截图只使用本用例合成数据，不访问真实用户配置。
+        if (process.env.CADT_RECENT_FIXTURE_SHOT) {
+            await cdp.send('Emulation.setDeviceMetricsOverride',{width:1250,height:804,deviceScaleFactor:1,mobile:false});
+            const shot = await cdp.send('Page.captureScreenshot', {format: 'png'});
+            const {writeFile} = await import('node:fs/promises');
+            await writeFile(process.env.CADT_RECENT_FIXTURE_SHOT, Buffer.from(shot.data,'base64'));
+        }
+        await click('#ai-session-list [data-ai-list-section="recent"][data-ai-session-id="rail-b"] .ai-session-open');
+        await waitFor("document.querySelector('#ai-session-list [data-ai-session-id=rail-b].active')");
+        assert.deepEqual(await activeRow(), [['rail-b','canonical']]);
+        assert.equal(await evaluate("document.querySelectorAll('#ai-session-list .active').length"), 1);
+        await click('#ai-session-list [data-ai-list-section="recent"][data-ai-session-id="rail-a"] .ai-session-open');
+        await waitFor("document.querySelector('#ai-session-list [data-ai-session-id=rail-a].active')");
+        assert.deepEqual(await recentRows(), ['rail-b','rail-a']);
+        await cdp.send('Emulation.setDeviceMetricsOverride',{width:600,height:820,deviceScaleFactor:1,mobile:false});
+        await verifyLayout();
+        for (const section of ['pinned','workspace','recent']) {
+            const target = selector(section);
+            await evaluate(`document.querySelector('${target}').focus()`);
+            assert.equal(await evaluate(`document.activeElement.matches('${target}')`), true, '聚焦 ' + section);
+            if (section !== 'workspace') await pressKey(' ',{code:'Space',virtualKeyCode:32});
+            else {
+                // Chromium 的 native button Enter 激活需包含 keypress 字符，rawKeyDown 单独不产生它。
+                await cdp.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',text:'\r',windowsVirtualKeyCode:13});
+                await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+            }
+            assert.deepEqual(await evaluate(`[document.activeElement.dataset.aiListFocus, document.querySelector('${target}').getAttribute('aria-expanded')]`),
+                ['section:'+section,'false'], '键盘收起并保留焦点 ' + section);
+            assert.equal(await evaluate(`getComputedStyle(document.querySelector('${target} svg')).opacity`),'1');
+            if (section !== 'recent') assert.deepEqual(await activeRow(), [['rail-a','recent']], '收起正本后最近项接手选中态');
+        }
+        assert.deepEqual(await recentRows(), []);
+        assert.deepEqual(await activeRow(), []);
+        await navigate(state.server.url+'?jsonl&recentSectionsReload');
+        await readBootedAISessions(state.page);
+        if (!await evaluate(`document.querySelector('${selector('recent')}')?.offsetWidth > 0`)) await click('#ab-chats');
+        await waitFor(`document.querySelector('${selector('recent')}')?.getAttribute('aria-expanded') === 'false'`);
+        await click(selector('recent'));
+        assert.deepEqual(await recentRows(), ['rail-b','rail-a']);
+    } finally {
+        await init.dispose();
+        await evaluate("for (const k of ['pinned','workspace','recent']) localStorage.removeItem('cadt.sessionSectionFold.v1:'+k)");
+        await cdp.send('Emulation.clearDeviceMetricsOverride');
+    }
+});
+
 test('设置搜索：输入 JSON 可检索到动态格式设置', async () => {
     const page = state.page;
     await page.evaluate("document.querySelector('#ab-settings').click()");

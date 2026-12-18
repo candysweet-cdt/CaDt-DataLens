@@ -65,6 +65,8 @@ export const NAMED_TAB_SESSIONS_KEY = 'cadt.tab-sessions.v1';
 // 「关闭工作区」隐藏集合（会话列表层语义）：全局、跨重启保持、跨窗口同步。
 export const HIDDEN_WORKSPACES_KEY = 'cadt.hiddenWorkspaces.v1';
 // 会话列表工作区分组排序方式（'name' 按名称 / 'recent' 按最近活动）：分区头排序图标切换，跨重启保持。
+// 独立分区键；多窗口同时折叠不同分区不会覆盖彼此。
+export const SESSION_SECTION_FOLD_PREFIX = 'cadt.sessionSectionFold.v1:';
 export const SESSION_WORKSPACE_SORT_KEY = 'cadt.sessionWorkspaceSort.v1';
 // 状态栏消息中心的历史列表。
 export const MESSAGE_CENTER_KEY = 'datalens-message-center';

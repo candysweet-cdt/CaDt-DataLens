@@ -26,6 +26,16 @@ import {
 
 /** 每个工作区分组一次渲染的会话条数（点分组底部的「···」再追加一页）。 */
 export const AI_SESSION_GROUP_PAGE = 10;
+export type SessionSection = 'pinned' | 'workspace' | 'recent';
+export const RECENT_PAGE_KEY = 'section:recent';
+
+/** 最近是平行入口，不搬动工作区/置顶正本。只认轮次时间，不把改名、浏览、空会话计作运行。 */
+function recentRunPage(ordered: readonly StructureSession[], requested: unknown) {
+    const matches = ordered.filter(s => !s.archived && Number(s.runAt) > 0);
+    matches.sort((a, b) => Number(b.runAt) - Number(a.runAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const limit = Math.max(AI_SESSION_GROUP_PAGE, Math.floor(Number(requested) || 0));
+    return {rows: matches.slice(0, limit), total: matches.length};
+}
 
 /** 结构计算用的会话快照（只取结构相关字段，避免把整个会话对象带进纯函数）。 */
 export type StructureSession = {
@@ -41,6 +51,7 @@ export type StructureSession = {
     group: string;
     /** 排序用：会话活动时间（与渲染排序同源）。 */
     activity: number;
+    runAt?: number;
     /** 条目徽标的结构键（`itemStructureToken` 的产物）。 */
     token: string;
 };
@@ -49,11 +60,11 @@ export type StructureSession = {
 export type StructureNode =
     | {kind: 'loading'}
     | {kind: 'empty'; variant: 'sessions' | 'filter'}
-    | {kind: 'wsHead'}
-    | {kind: 'pinHead'}
+    | {kind: 'wsHead' | 'pinHead' | 'recentHead'; folded?: boolean}
+    | {kind: 'recentEmpty'}
     | {kind: 'groupHead'; key: string; collapsed: boolean; current: boolean}
     | {kind: 'subHead'; pageKey: string; folded: boolean}
-    | {kind: 'item'; id: string; token: string}
+    | {kind: 'item' | 'recentItem'; id: string; token: string}
     | {kind: 'pageMore'; pageKey: string}
     | {kind: 'restEmpty'}
     | {kind: 'archHead'; open: boolean; count: number};
@@ -79,18 +90,22 @@ export function structureKeyOf(nodes: readonly StructureNode[]): string {
     return nodes.map((node) => {
         switch (node.kind) {
             case 'loading':
-            case 'wsHead':
-            case 'pinHead':
+            case 'recentEmpty':
             case 'restEmpty':
                 return node.kind;
+            case 'wsHead':
+            case 'pinHead':
+            case 'recentHead':
+                return node.kind + (node.folded ? ':closed' : ':open');
             case 'empty':
                 return 'empty:' + node.variant;
             case 'groupHead':
                 return 'group:' + node.key + ':' + (node.collapsed ? 'c' : 'e') + (node.current ? ':cur' : '');
             case 'subHead':
                 return 'sub:' + node.pageKey + ':' + (node.folded ? 'f' : 'o');
+            case 'recentItem':
             case 'item':
-                return 'item:' + node.id + ':' + node.token;
+                return node.kind + ':' + node.id + ':' + node.token;
             case 'pageMore':
                 return 'more:' + node.pageKey;
             case 'archHead':
@@ -122,6 +137,7 @@ export type CaptureStructureInput = {
     pending: boolean;
     filterText: string;
     archivedOpen: boolean;
+    sectionFolded?: (section: SessionSection) => boolean;
     currentId: string;
     multiWorkspace: boolean;
     /** 当前窗口绑定工作区的键（已归一；多工作区下为空串）。 */
@@ -192,11 +208,12 @@ export function captureSessionListStructure(input: CaptureStructureInput): {node
     const activeList = filtered.filter((session) => !session.archived);
     const archivedList = filtered.filter((session) => session.archived);
 
+    const folded = (section: SessionSection) => !input.filterText && !!input.sectionFolded?.(section);
     // 置顶区（不受工作区分组与时间排序影响）。
     const pinnedList = activeList.filter((session) => session.pinned);
     if (pinnedList.length) {
-        push({kind: 'pinHead'});
-        for (const session of pinnedList) push(itemNode(session));
+        push({kind: 'pinHead', folded: folded('pinned')});
+        if (!folded('pinned')) for (const session of pinnedList) push(itemNode(session));
     }
 
     const restActive = activeList.filter((session) => !session.pinned);
@@ -206,6 +223,17 @@ export function captureSessionListStructure(input: CaptureStructureInput): {node
         pushWorkspaceGroups(restActive, false, true);
     }
 
+    const recentFolded = folded('recent');
+    // 筛选态由正本呈现唯一的命中；清空后恢复最近列表原分页与收起状态。
+    if (!input.filterText) {
+        push({kind: 'recentHead', folded: recentFolded});
+        if (!recentFolded) {
+            const page = recentRunPage(input.ordered, input.pageCountOf(RECENT_PAGE_KEY));
+            for (const s of page.rows) push({kind: 'recentItem', id: s.id, token: s.token});
+            if (page.total > page.rows.length) push({kind: 'pageMore', pageKey: RECENT_PAGE_KEY});
+            if (!page.total) push({kind: 'recentEmpty'});
+        }
+    }
     if (archivedList.length) {
         const archivedOpen = input.archivedOpen || !!input.filterText;
         push({kind: 'archHead', open: archivedOpen, count: archivedList.length});
@@ -247,7 +275,10 @@ export function captureSessionListStructure(input: CaptureStructureInput): {node
             focusedKey: () => input.focusedKey,
             firstKey: groups.length ? groups[0].key : '',
         };
-        if (!archived && showHeaders) push({kind: 'wsHead'});
+        if (!archived) {
+            push({kind: 'wsHead', folded: folded('workspace')});
+            if (folded('workspace')) return;
+        }
         for (const group of groups) {
             if (showHeaders) {
                 // 过滤时命中分组一律展开（否则收起的非当前工作区会吞掉匹配的会话）。

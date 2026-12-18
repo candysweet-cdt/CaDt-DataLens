@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    AI_SESSION_SCHEMA,
+    AI_SESSION_SCHEMA, sessionRunTs,
     encodeSessionHeader,
     encodeMessageEvent,
     encodeTruncateEvent,
@@ -1073,4 +1073,11 @@ test('preserveSuspiciousMeta：没有磁盘快照时原样返回（新会话 / �
     const meta = buildSessionMeta({id: 's1', scope: 'auto'});
     assert.deepEqual(preserveSuspiciousMeta(meta, null), meta);
     assert.deepEqual(preserveSuspiciousMeta(meta, undefined), meta);
+});
+
+test('最近运行只认轮次：占位不读正文，旧会话不把元数据写入当运行', () => {
+    assert.equal(sessionRunTs({_stub:true,_turnTs:40,_endTs:20,get messages():never {throw Error('must not hydrate');}}), 40);
+    assert.equal(sessionRunTs({_stub:true}), 0);
+    assert.equal(sessionRunTs({messages:[{role:'user', ts:13}, {role:'assistant', finishedAt:22}]}), 22);
+    assert.equal(sessionRunTs({messages:[{role:'user',systemNote:true,ts:100}]}), 0);
 });

@@ -266,14 +266,15 @@ export function sessionEndTs(session: any) {
 // 会话不会在列表里跳动；用户发新一轮时按发问时刻前移，本轮结束时按 finishedAt 再前移。
 // 没有已收尾回复的老会话 endTs=0，自然回落到发问时间；两者都没有再回落到写入时间。
 // 占位会话只有 meta，读缓存的 endTs / turnTs；已载体的现算，两者同源，补水前后不跳位。
-export function sessionActivityTs(session: any) {
+export function sessionRunTs(session: { _stub?: boolean; _endTs?: number; _turnTs?: number; messages?: readonly unknown[] } | null | undefined): number {
     if (!session) return 0;
-    if (session._stub) {
-        return Math.max(Number(session._endTs) || 0, Number(session._turnTs) || 0) ||
-            Number(session.updatedAt) || Number(session.createdAt) || 0;
-    }
-    return Math.max(sessionEndTs(session), sessionTurnStartTs(session)) ||
-        Number(session.updatedAt) || Number(session.createdAt) || 0;
+    return session._stub
+        ? Math.max(0, Number(session._endTs) || 0, Number(session._turnTs) || 0)
+        : Math.max(0, sessionEndTs(session), sessionTurnStartTs(session));
+}
+
+export function sessionActivityTs(session: (NonNullable<Parameters<typeof sessionRunTs>[0]> & {updatedAt?: number; createdAt?: number}) | null | undefined) {
+    return sessionRunTs(session) || Number(session?.updatedAt) || Number(session?.createdAt) || 0;
 }
 
 // ---------- 事件编码 ----------

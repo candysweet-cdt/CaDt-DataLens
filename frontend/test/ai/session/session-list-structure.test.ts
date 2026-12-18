@@ -14,7 +14,7 @@ import {
 
 type Session = {
     id: string; title: string; pinned: boolean; archived: boolean;
-    wsKey: string; wsPath: string; group: string; activity: number; token: string;
+    wsKey: string; wsPath: string; group: string; activity: number; runAt?: number; token: string;
 };
 
 const session = (id: string, over: Partial<Session> = {}): Session => ({
@@ -242,4 +242,29 @@ test('structureKeyOf：序列化可区分各类节点', () => {
         structureKeyOf([{kind: 'groupHead', key: 'k', collapsed: false, current: true}]),
         structureKeyOf([{kind: 'groupHead', key: 'k', collapsed: false, current: false}]),
     );
+});
+
+test('最近按运行排序；编辑过的空会话及已归档不会挤进来', () => {
+    const rows = [session('new', {activity: 999}), session('old', {pinned: true, runAt: 3}),
+        session('fresh', {runAt: 6}), session('arch', {archived: true, runAt: 12})];
+    const nodes = captureSessionListStructure(base(rows)).nodes;
+    assert.deepEqual(nodes.filter(n => n.kind === 'recentItem').map(n => 'id' in n && n.id), ['fresh', 'old']);
+    assert.deepEqual(nodes.filter(n => ['pinHead','wsHead','recentHead','archHead'].includes(n.kind)).map(n => n.kind),
+        ['pinHead','wsHead','recentHead','archHead']);
+    for (const section of ['recent','pinned','workspace']) {
+        const folded = captureSessionListStructure(base(rows, {sectionFolded: (key: string) => key === section}));
+        assert.notEqual(folded.key, structureKeyOf(nodes));
+        if (section === 'recent') assert.ok(!folded.nodes.some(n => n.kind === 'recentItem'));
+        if (section === 'workspace') assert.ok(!folded.nodes.some(n => n.kind === 'groupHead'));
+    }
+    const search = captureSessionListStructure(base(rows, {filterText: 'old', sectionFolded: () => true})).nodes;
+    assert.deepEqual(search.filter(n => 'id' in n).map(n => 'id' in n && n.id), ['old']);
+});
+
+test('最近按页展开，不丢条目；未关联会话同样有工作区总标题', () => {
+    const many = Array.from({length: 21}, (_, i) => session('s' + i, {runAt: i + 1, wsKey: '', wsPath: ''}));
+    const page = (n: number) => captureSessionListStructure(base(many, {pageCountOf: () => n})).nodes;
+    assert.equal(page(0).filter(n => n.kind === 'recentItem').length, AI_SESSION_GROUP_PAGE);
+    assert.equal(page(30).filter(n => n.kind === 'recentItem').length, 21);
+    assert.ok(page(0).some(n => n.kind === 'wsHead'));
 });

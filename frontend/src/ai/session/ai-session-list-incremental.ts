@@ -26,7 +26,8 @@ import {
     sessionScheduleTasksOf,
     sessionScheduleTip,
 } from './session-list-model.ts';
-import {captureSessionListStructure, itemStructureToken} from './session-list-structure.ts';
+import {sessionRunTs} from './ai-session-store.ts';
+import {captureSessionListStructure, itemStructureToken, type SessionSection} from './session-list-structure.ts';
 
 /** 条目徽标里与编排相关的父会话汇总（渲染与结构键共用同一份判断）。 */
 type OrchParentSummary = {
@@ -45,10 +46,8 @@ export type SessionListIncrementalDeps = {
     /** 会话集合（活引用，只读）。 */
     sessions: () => any[];
     currentSession: () => any;
-    sessionById: (id: string) => any;
     /** 条目状态判定（running / pending / done / error / ''）：宿主持有 streams / 未读 / 面板开合。 */
     entryStatus: (session: any, archived: boolean) => string;
-    sessionActivity: (session: any) => number;
     messageCount: (session: any) => number;
     sessionWorkspacePath: (session: any) => string;
     aiWorkspaceKey: (path: string) => string;
@@ -60,6 +59,7 @@ export type SessionListIncrementalDeps = {
     sortMode: () => string;
     filterText: () => string;
     archivedOpen: () => boolean;
+    sectionFolded: (section: SessionSection) => boolean;
     /** 用户显式展开/折叠过的分组（读口：键 → true / false / undefined）。 */
     groupOverrideOf: (key: string) => unknown;
     /** 每个分页键已展开的条数（读口）。 */
@@ -128,13 +128,18 @@ export function orchChildrenOf(allSessions: any[], parentId: string): any[] {
  * 单一来源：首次渲染与原地刷新都用它——「高亮从 A 移到 B」时旧条目必须丢掉 active，
  * 只加新不移旧就是两个条目同时高亮（增量更新最容易漏的一步）。
  */
-export function sessionItemClassList(session: any, currentId: string, liveIds: Set<string>, isOrchChild = false): string[] {
+export function sessionItemClassList(session: any, currentId: string, liveIds: Set<string>, isOrchChild = false,
+    section: 'canonical' | 'recent' = 'canonical', hasCanonicalCurrent = false): string[] {
     const classes = ['ai-session-item'];
-    if (currentId && String((session && session.id) || '') === currentId) classes.push('active');
+    if (currentId && String((session && session.id) || '') === currentId) {
+        classes.push(section === 'recent' && hasCanonicalCurrent ? 'current-reference' : 'active');
+    }
     if (session && session.archivedAt) classes.push('archived');
-    if (sideBadgeOn(session, liveIds)) classes.push('ai-session-branch');
-    // 父会话已删除的批次子项回落为普通条目（与渲染的 orchChildOf 同一口径）。
-    if (isOrchChild) classes.push('ai-session-orch-batch');
+    if (section === 'canonical') {
+        if (sideBadgeOn(session, liveIds)) classes.push('ai-session-branch');
+        // 父会话已删除的批次子项回落为普通条目（与渲染的 orchChildOf 同一口径）。
+        if (isOrchChild) classes.push('ai-session-orch-batch');
+    }
     return classes;
 }
 
@@ -149,10 +154,6 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
         error: '会话出错，尚未查看',
     };
 
-    function orderedSessions(): any[] {
-        return orderSessionsWithOrchestration(orderSessionsWithSides(
-            deps.sessions().slice().sort((a: any, b: any) => deps.sessionActivity(b) - deps.sessionActivity(a))));
-    }
 
     /** 条目徽标的结构键输入（结构计算与渲染共用，避免两处判断漂移）。 */
     function itemTokenInputOf(session: any, archived: boolean, env: {liveIds: Set<string>; orchChildren: Map<string, any[]>}) {
@@ -193,8 +194,18 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
 
     /** 当前应渲染的结构（节点序列 + 键）：不建 DOM，只决定骨架。 */
     function computeStructure() {
-        const ordered = orderedSessions();
         const all = deps.sessions();
+        // 仅本次渲染的快照，不保留正文；磁盘占位只读索引时间，不触发补水。
+        const byId = new Map(all.map(session => [String(session.id), session]));
+        const run = new Map<string, number>();
+        const activity = new Map<string, number>();
+        for (const session of all) {
+            const at = sessionRunTs(session);
+            run.set(session.id, at);
+            activity.set(session.id, at || Number(session.updatedAt) || Number(session.createdAt) || 0);
+        }
+        const at = (session: {id: string}) => activity.get(session.id) || 0;
+        const ordered = orderSessionsWithOrchestration(orderSessionsWithSides(all.slice().sort((a, b) => at(b) - at(a))));
         const orch = buildOrchMaps(ordered, all);
         const liveIds = new Set(all.map((session: any) => session.id));
         const sessions = ordered.map((session: any) => ({
@@ -205,15 +216,17 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
             wsKey: deps.aiWorkspaceKey(deps.sessionWorkspacePath(session)) || '',
             wsPath: deps.sessionWorkspacePath(session) || '',
             group: String(session.group || ''),
-            activity: deps.sessionActivity(session),
+            activity: at(session),
+            runAt: run.get(session.id),
             token: itemStructureToken(itemTokenInputOf(session, !!session.archivedAt, {liveIds, orchChildren: orch.children})),
         }));
-        const current = deps.currentSession();
-        return captureSessionListStructure({
+        const currentId = String(deps.currentSession()?.id || '');
+        const structure = captureSessionListStructure({
             pending: deps.pending(),
             filterText: deps.filterText(),
             archivedOpen: deps.archivedOpen(),
-            currentId: current ? String(current.id || '') : '',
+            sectionFolded: deps.sectionFolded,
+            currentId,
             multiWorkspace: deps.isMultiWorkspace(),
             windowWorkspaceKey: deps.windowWorkspaceKey() || '',
             focusedKey: deps.focusedWorkspaceKey(),
@@ -225,10 +238,13 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
             orchParentOf: (id: string) => orch.childOf.get(id) || '',
             isOrchChild: (id: string) => orch.childOf.has(id),
             orchGroupExpanded: (parentId: string) => {
-                const parent = all.find((session: any) => session.id === parentId);
+                const parent = byId.get(parentId);
                 return parent ? isOrchGroupExpanded(parent, orch.children.get(parentId) || [], deps.orchExpandedOf) : true;
             },
         });
+        // 只在正本不可见时让最近快捷项接手主选中态；首次渲染和增量刷新共用。
+        const hasCanonicalCurrent = !!currentId && structure.nodes.some(node => node.kind === 'item' && node.id === currentId);
+        return {...structure, ordered, activity, byId, currentId, hasCanonicalCurrent};
     }
 
     /** 状态徽标（运行中转环 / 待确认 / 未查看点）；首次渲染与原地刷新共用。 */
@@ -288,20 +304,20 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
      * 结构未变时的原地刷新：只改条目的可变内容（高亮 / 标题 / 条数时间 / 状态徽标 / 说明）。
      * 徽标的增删已在结构键里（会走重建），这里不碰 titleRow 的结构。
      */
-    function refreshItemStates() {
+    function refreshItemStates({activity, byId, currentId, hasCanonicalCurrent}: ReturnType<typeof computeStructure>) {
         const listEl = deps.listEl();
         if (!listEl) return;
-        const current = deps.currentSession();
         const all = deps.sessions();
         const liveIds = new Set(all.map((session: any) => session.id));
         const orchChildOf = buildOrchMaps(all, all).childOf;
         for (const node of Array.from(listEl.querySelectorAll('.ai-session-item'))) {
             const itemEl = node as HTMLElement;
             const id = String(itemEl.dataset.aiSessionId || '');
-            const session = id ? deps.sessionById(id) : null;
+            const session = byId.get(id);
             if (!session) continue;
             const archived = !!session.archivedAt;
-            const classes = sessionItemClassList(session, current && current.id ? String(current.id) : '', liveIds, orchChildOf.has(session.id));
+            const section = itemEl.dataset.aiListSection === 'recent' ? 'recent' : 'canonical';
+            const classes = sessionItemClassList(session, currentId, liveIds, orchChildOf.has(session.id), section, hasCanonicalCurrent);
             if (itemEl.className !== classes.join(' ')) itemEl.className = classes.join(' ');
             const titleEl = itemEl.querySelector('.ai-session-title');
             const titleText = session.title || '新会话';
@@ -311,7 +327,7 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
                 else titleEl.removeAttribute('aria-current');
             }
             const metaEl = itemEl.querySelector('.ai-session-meta');
-            const metaText = sessionMetaText(deps.messageCount(session), archived, aiFormatSessionTime(deps.sessionActivity(session)));
+            const metaText = sessionMetaText(deps.messageCount(session), archived, aiFormatSessionTime(activity.get(id) || 0));
             if (metaEl && metaEl.textContent !== metaText) metaEl.textContent = metaText;
             // 说明类 tooltip 也要跟着刷：它们不进结构键（只改文本），悬停中看到旧说明同样是陈旧状态。
             const overBadge = itemEl.querySelector('.ai-session-badge.over-limit') as HTMLElement | null;
@@ -337,14 +353,14 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
         const key = active.dataset.aiListFocus;
         if (!key) return null;
         const item = active.closest<HTMLElement>('.ai-session-item');
-        return {id: item?.dataset.aiSessionId || '', key};
+        return {id: item?.dataset.aiSessionId || '', section: item?.dataset.aiListSection || '', key};
     }
 
     function restoreItemFocus(focus: ReturnType<typeof activeItemId>): void {
         const list = deps.listEl();
         if (!list || !focus || (document.activeElement && document.activeElement !== document.body)) return;
         const host = focus.id ? Array.from(list.querySelectorAll<HTMLElement>('.ai-session-item'))
-            .find(item => item.dataset.aiSessionId === focus.id) : list;
+            .find(item => item.dataset.aiSessionId === focus.id && (item.dataset.aiListSection || '') === focus.section) : list;
         const node = Array.from(host?.querySelectorAll<HTMLButtonElement>('[data-ai-list-focus]') || [])
             .find(button => button.dataset.aiListFocus === focus.key && !button.disabled
                 && (!!focus.id || !button.closest('.ai-session-item')));
@@ -355,12 +371,11 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
      * 结构未变 → 原地刷新条目内容并返回 true（调用方不必重建 DOM）；
      * 结构变了 → 记下新键并返回 false（调用方走整树重建）。
      */
-    function refreshIfStructureUnchanged(): boolean {
+    function refreshIfStructureUnchanged(structure: ReturnType<typeof computeStructure>): boolean {
         const listEl = deps.listEl();
         if (!listEl) return false;
-        const structure = computeStructure();
         if (lastStructureKey && structure.key === lastStructureKey && listEl.childElementCount) {
-            refreshItemStates();
+            refreshItemStates(structure);
             return true;
         }
         lastStructureKey = structure.key;
@@ -368,13 +383,11 @@ export function createSessionListIncremental(deps: SessionListIncrementalDeps) {
     }
 
     return {
-        orderedSessions,
         computeStructure,
         refreshIfStructureUnchanged,
         buildStatusBadge,
         buildStopButton,
         refreshItemSide,
-        refreshItemStates,
         activeItemId,
         restoreItemFocus,
     };

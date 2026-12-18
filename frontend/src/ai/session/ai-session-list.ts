@@ -1,6 +1,6 @@
 // ai-session-list.ts：会话列表的**渲染层**（侧栏列表 / 工作区分组 / 未读标记 + 搜索 + 右键菜单）。
 //
-// 2026-12 拆分：决策层（徽标聚合 / 排序 / 分组 / 过滤 / 菜单项构建 / 超限判定）已迁到
+// 拆分：决策层（徽标聚合 / 排序 / 分组 / 过滤 / 菜单项构建 / 超限判定）已迁到
 // session-list-model.ts —— 那部分是零依赖纯函数，可以穷举测试；本文件只留渲染与交互。
 //
 // 为什么渲染器不强行「包化」：它需要的 53 个 ctx 键里，DOM 元素、状态读取、操作回调各占一部分，
@@ -13,7 +13,7 @@ import {iconSvg} from '../../core/icons.ts';
 import {Button, IconButton, renderEmptyState} from '../../core/ui/public.ts';
 import {aiFormatSessionTime, aiFormatBytes, describeAISchedule, AI_SESSION_READ_LIMIT} from '../core/ai-constants.ts';
 import {
-    AI_SESSION_GROUP_PAGE,
+    AI_SESSION_GROUP_PAGE, RECENT_PAGE_KEY, type SessionSection,
     resolveListClickTarget,
 } from './session-list-structure.ts';
 import {
@@ -27,7 +27,7 @@ import {
 import {sessionActivityTs} from './ai-session-store.ts';
 import {isMultiWorkspace} from '../../core/root-scope.ts';
 import {kvGet, kvSet} from '../../core/kv-store.ts';
-import {SESSION_WORKSPACE_SORT_KEY} from '../../core/storage-keys.ts';
+import {SESSION_SECTION_FOLD_PREFIX, SESSION_WORKSPACE_SORT_KEY} from '../../core/storage-keys.ts';
 import {isWorkspaceHidden} from './hidden-workspaces.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
@@ -104,15 +104,13 @@ type AISessionRenderWindow = {start: number; len: number};
 /**
  * 会话条目的层级缩进（px，写到条目的 --ai-session-indent 上，见 app.css 的 .ai-session-item）。
  *
- * 取值口径是「让条目标题对齐上一层头部的**文字**起点」，不是随手加的视觉间距：
- *   · 工作区分组头 = padding-left 7 + 图标 14 + gap 4 → 组名在 25px；条目文字在
- *     内边距 8px + 1px 透明边框 = 9px，故差 16px；
- *   · 子分组头在这之上再多 箭头 11 + gap 5 + 图标 11 + gap 5 → 组名在 46px，故差 37px。
- * 改分组头 / 子分组头的 padding、图标尺寸、gap，或改条目的内边距 / 边框宽度时，这两个数要一起算
- * （2026-12-13 实测：17/38 会各差 1px，就是漏了那条透明边框）。
+ * 按文字列计算：分区 22px → 直属条目/工作区 34px → 工作区条目/子分组 46px
+ * → 子分组条目 58px。条目已有 8px 内边距和 1px 边框，故扣 9px。
+ * 置顶与最近始终用直属列，不受工作区数量/显示模式影响。
  */
-const SESSION_INDENT_GROUP = 16;
-const SESSION_INDENT_SUBGROUP = 37;
+const SESSION_INDENT_SECTION = 25;
+const SESSION_INDENT_GROUP = 37;
+const SESSION_INDENT_SUBGROUP = 49;
 
 /**
  * 定时任务域的最小面（会话条目上的定时胶囊）。
@@ -155,7 +153,7 @@ type AIWorkspaceMenuHost = {
  * **类型由本模块内实际的 `ctx.xxx` 用法反推**（依赖倒置第 1 步：
  * 先让 deps-shape 守卫能看见这个工厂，再做契约收口）。
  *
- * 2026-12（S4 切片）把值类型从 `any` 收成精确形状：会话一律走 `SessionLike`
+ * （S4 切片）把值类型从 `any` 收成精确形状：会话一律走 `SessionLike`
  * （结构真源在 `normalizeSession`），横切字段走 `ai-contract-types.ts` 的统一出口
  * （`Backend` / `AIDomRefs` / `AIFlash` / `AIPathFn` / `SessionLike`）。
  * 约定：**只收窄、不删键**——删键会让注入点报多余属性，收口由主线统一做。
@@ -307,6 +305,44 @@ export function createAISessionList(ctx: AISessionListDeps) {
 
     // —— 随域迁入的列表状态（原 ai-panel.js 闭包级）；会话搜索框已删（并入全局搜索的「AI 会话」分类）——
     let archivedExpanded = false;
+    // 用户偏好按三个独立键保存；读取失败时仍可在此窗口内操作。
+    const sectionFolds = new Map<SessionSection, boolean>();
+    for (const section of ['pinned', 'workspace', 'recent'] as const) {
+        sectionFolds.set(section, kvGet(SESSION_SECTION_FOLD_PREFIX + section) === '1');
+    }
+    function setFold(section: SessionSection, folded: boolean) {
+        sectionFolds.set(section, folded);
+        kvSet(SESSION_SECTION_FOLD_PREFIX + section, folded ? '1' : '0');
+    }
+    function renderSection(list: HTMLElement, section: SessionSection | 'archive', label: string) {
+        const open = !!sessionFilterText || (section === 'archive' ? archivedExpanded : !sectionFolds.get(section));
+        const region = document.createElement('section');
+        region.className = 'ai-session-section';
+        region.dataset.aiSessionSection = section;
+        const head = document.createElement('div');
+        head.className = 'ai-session-section-head';
+        const body = document.createElement('div');
+        body.className = 'ai-session-section-body';
+        body.id = list.id + '-section-' + section;
+        body.hidden = !open;
+        const button = Button({label, icon: 'chevron-right', iconSize: 12, appearance: 'plain',
+            className: 'ai-session-section-toggle', onClick: () => {
+                if (sessionFilterText) return;
+                if (section === 'archive') archivedExpanded = !open;
+                else setFold(section, open);
+                renderSessionList();
+            }});
+        button.id = body.id + '-title';
+        button.dataset.aiListFocus = section === 'archive' ? 'archive' : 'section:' + section;
+        button.setAttribute('aria-expanded', String(open));
+        button.setAttribute('aria-controls', body.id);
+        if (sessionFilterText) button.setAttribute('aria-disabled', 'true');
+        region.setAttribute('aria-labelledby', button.id);
+        head.appendChild(button);
+        region.append(head, body);
+        list.appendChild(region);
+        return {head, body};
+    }
     // 会话过滤词（漏斗开合 + 输入去空格转小写后的命中词）：只在会话分段生效，
     // 群聊分段由 CSS 隐藏按钮与输入行（过滤不作用于群聊列表）。
     let sessionFilterText = '';
@@ -374,6 +410,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
     // 把某个工作区分组显式展开（新建会话沙盒时用：它归「未关联工作区」分组，
     // 那个分组默认收起——不展开的话用户点完「新建会话沙盒」在列表里看不到它）。
     function expandWorkspaceGroup(key: any) {
+        if (sectionFolds.get('workspace')) setFold('workspace', false);
         workspaceGroupOverrides.set(String(key || ''), true);
     }
 
@@ -399,13 +436,18 @@ export function createAISessionList(ctx: AISessionListDeps) {
         // 拿不到会话就没有「它属于哪个分组」这件事可做：滚到条目也只会停在折叠的分组里。
         if (!target) return;
         // 分组 key 与 buildWorkspaceGroups 同源：会话的 workspace（无 → '' = 未关联工作区）
+        if (target.archivedAt) archivedExpanded = true;
+        else {
+            const section = target.pinned ? 'pinned' : 'workspace';
+            if (sectionFolds.get(section)) setFold(section, false);
+        }
         workspaceGroupOverrides.set(aiWorkspaceKey(sessionWorkspacePath(target)) || '', true);
         renderSessionList();
         // 渲染是同步的，但滚动要等 DOM 落地：条目多时列表会整段换掉。
         setTimeout(() => {
             if (!sessionListEl) return;
             const node = Array.from(sessionListEl.querySelectorAll('[data-ai-session-id]'))
-                .find((item: any) => item.dataset.aiSessionId === id);
+                .find((item: any) => item.dataset.aiSessionId === id && item.dataset.aiListSection !== 'recent');
             if (!node) return;
             const box = sessionListEl.getBoundingClientRect();
             const rect = (node as HTMLElement).getBoundingClientRect();
@@ -539,9 +581,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
         pending: () => sessionsPending(),
         sessions: () => getSessions(),
         currentSession,
-        sessionById,
         entryStatus: (session: any, archived: boolean) => sessionEntryStatus(session, archived),
-        sessionActivity,
         messageCount: (session: any) => messageCountOf(session),
         sessionWorkspacePath,
         aiWorkspaceKey: (p: string) => aiWorkspaceKey(p),
@@ -552,6 +592,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
         sortMode: effectiveSortMode,
         filterText: () => sessionFilterText,
         archivedOpen: () => archivedExpanded,
+        sectionFolded: (section: SessionSection) => !!sectionFolds.get(section),
         groupOverrideOf: (key: string) => workspaceGroupOverrides.get(key),
         pageCountOf: (pageKey: string) => workspaceGroupVisibleCounts.get(pageKey),
         subgroupFoldedOf: (pageKey: string) => subgroupFoldedKeys.has(pageKey),
@@ -674,7 +715,8 @@ export function createAISessionList(ctx: AISessionListDeps) {
         // 结构相同（运行期绝大多数刷新：状态 / 标题 / 条数 / 高亮）→ 只原地刷新条目内容。
         // 整树重建会把转环相位拨回起点、丢键盘焦点、让滚动条微抖——这三样都由结构没变引起，
         // 没有重建的必要。注意 updateHeadHud / refreshBadge 已在上面跑过，快路径同样带上。
-        if (incremental.refreshIfStructureUnchanged()) return;
+        const snapshot = incremental.computeStructure();
+        if (incremental.refreshIfStructureUnchanged(snapshot)) return;
 
         const focusId = incremental.activeItemId();
         const scrollTop = sessionListEl.scrollTop;
@@ -690,7 +732,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             sessionListEl.appendChild(loading);
             return;
         }
-        const ordered = incremental.orderedSessions();
+        const ordered = snapshot.ordered;
         if (!ordered.length) {
             // 空态收编 core/empty-state.js：统一 icon 圈 + 标题 + 弱化动作按钮
             sessionListEl.appendChild(renderEmptyState({
@@ -725,26 +767,29 @@ export function createAISessionList(ctx: AISessionListDeps) {
         // indent：分组层级缩进（px），由调用方按「这条挂在什么头下面」给出。
         // 写内联变量而不是类名：快路径 refreshItemStates 会整串重写 className，
         // 类名会被冲掉，内联 style 不会。
-        const renderItem = (session: any, archived: any, indent = 0) => {
+        const renderItem = (host: HTMLElement, session: any, archived: boolean, indent: number,
+            section: 'canonical' | 'recent' = 'canonical') => {
             const item = document.createElement('div');
             // 类名单一来源：首次渲染与原地刷新共用 sessionItemClassList（高亮不会留在旧条目）。
-            item.className = sessionItemClassList(session, current && current.id ? String(current.id) : '', liveIds, orchChildOf.has(session.id)).join(' ');
-            if (indent) item.style.setProperty('--ai-session-indent', indent + 'px');
+            item.className = sessionItemClassList(session, snapshot.currentId, liveIds, orchChildOf.has(session.id),
+                section, snapshot.hasCanonicalCurrent).join(' ');
+            item.style.setProperty('--ai-session-indent', indent + 'px');
             item.dataset.aiSessionId = session.id;
+            item.dataset.aiListSection = section;
             const main = document.createElement('div');
             main.className = 'ai-session-main';
             const titleRow = document.createElement('div');
             titleRow.className = 'ai-session-title-row';
-            if (session.pinned && !archived) {
+            const title = Button({label: String(session.title || '').trim() || '新会话', appearance: 'plain', className: 'ai-session-title ai-session-open'});
+            title.dataset.aiListFocus = 'open';
+            if (item.classList.contains('active')) title.setAttribute('aria-current', 'true');
+            titleRow.appendChild(title);
+            if (session.pinned && !archived && section === 'canonical') {
                 const pin = document.createElement('span');
                 pin.className = 'ai-session-pin';
                 pin.innerHTML = iconSvg('pin', 12);
                 titleRow.appendChild(pin);
             }
-            const title = Button({label: String(session.title || '').trim() || '新会话', appearance: 'plain', className: 'ai-session-title ai-session-open'});
-            title.dataset.aiListFocus = 'open';
-            if (item.classList.contains('active')) title.setAttribute('aria-current', 'true');
-            titleRow.appendChild(title);
             if (sideBadgeOn(session, liveIds)) {
                 const badge = document.createElement('span');
                 badge.className = 'ai-session-badge';
@@ -774,7 +819,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 const done = Number(summary.doneWork || 0);
                 const total = Number(summary.totalWork || (orchChildren.get(session.id) || []).length);
                 badge.textContent = total ? `编排 ${done}/${total}` : '编排';
-                badge.dataset.tip = '编排批次会话（点击右侧箭头展开/收起）';
+                badge.dataset.tip = section === 'recent' ? '编排批次会话' : '编排批次会话（点击右侧箭头展开/收起）';
                 titleRow.appendChild(badge);
                 // 母会话直达编排看板：不占批次折叠箭头的语义，单独一个窗口图标。
                 const childOrch = (orchChildren.get(session.id) || [])
@@ -788,13 +833,15 @@ export function createAISessionList(ctx: AISessionListDeps) {
                     // 点击走事件委托（现查会话，不吃渲染时的闭包快照）。
                     titleRow.appendChild(open);
                 }
-                const expanded = orchExpanded(session);
-                const toggle = IconButton({icon: expanded ? 'chevron-up' : 'chevron-down', iconSize: 12,
-                    accessibleName: expanded ? '收起编排批次' : '展开编排批次', tip: '展开/收起编排批次', appearance: 'plain', className: 'ai-session-orch-toggle'});
-                toggle.dataset.aiListFocus = 'orch-toggle';
-                toggle.setAttribute('aria-expanded', String(expanded));
-                // 点击走事件委托（同上）。
-                titleRow.appendChild(toggle);
+                if (section !== 'recent') {
+                    const expanded = orchExpanded(session);
+                    const toggle = IconButton({icon: expanded ? 'chevron-up' : 'chevron-down', iconSize: 12,
+                        accessibleName: expanded ? '收起编排批次' : '展开编排批次', tip: '展开/收起编排批次', appearance: 'plain', className: 'ai-session-orch-toggle'});
+                    toggle.dataset.aiListFocus = 'orch-toggle';
+                    toggle.setAttribute('aria-expanded', String(expanded));
+                    // 点击走事件委托（同上）。
+                    titleRow.appendChild(toggle);
+                }
             }
             if (session.orchestration && (session.orchestration.role === 'work' || session.orchestration.role === 'review')) {
                 const orc = session.orchestration || {};
@@ -824,7 +871,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             }
             const meta = document.createElement('div');
             meta.className = 'ai-session-meta';
-            meta.textContent = sessionMetaText(messageCountOf(session), archived, aiFormatSessionTime(sessionActivity(session)));
+            meta.textContent = sessionMetaText(messageCountOf(session), archived, aiFormatSessionTime(snapshot.activity.get(session.id) || 0));
             main.append(titleRow, meta);
             // 右侧：未悬浮显示状态（运行中 / 待确认 / 已完成未查看），悬浮换成「⋯」会话操作。
             const side = document.createElement('div');
@@ -846,7 +893,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             item.appendChild(side);
             // 条目点击 / 键盘 / 右键都由 sessionListEl 的委托统一处理（bindListEvents）：
             // 节点会在结构变化时被复用或重建，逐节点闭包会捕获废弃的 session 实例。
-            sessionListEl.appendChild(item);
+            host.appendChild(item);
         };
 
         const buildWorkspaceGroups = (list: any) => {
@@ -866,7 +913,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                     groups.push(group);
                 }
                 group.sessions.push(session);
-                group.latest = Math.max(group.latest, sessionActivity(session));
+                group.latest = Math.max(group.latest, snapshot.activity.get(session.id) || 0);
             }
             // 排序方式由分区头排序图标决定（effectiveSortMode 现算缺省）：'name' 按路径名、
             // 'recent' 按最近活动倒序；当前工作区组恒优先、未关联工作区恒置底（与维度无关）。
@@ -880,7 +927,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
         // 缩进也吃这个判据（没头就平铺不缩），两处各写一份必然会漂。
         const groupHeadersShown = (groups: any[]) => groups.length > 1 || !!(groups[0] && groups[0].path);
 
-        const renderWorkspaceGroups = (list: any, archived: any, collapsible: any) => {
+        const renderWorkspaceGroups = (list: any, archived: boolean, collapsible: boolean, host: HTMLElement) => {
             const groups = buildWorkspaceGroups(list);
             const showHeaders = groupHeadersShown(groups);
             const firstKey = groups.length ? groups[0].key : '';
@@ -893,15 +940,12 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 focusedKey: () => focusedWorkspaceKey(),
                 firstKey,
             };
-            // 分区标题「工作区」：只在活动区（非归档）、真的显示了工作区分组头时出现，
-            // 与上方「置顶」分区头同级；归档区自带「已归档」头、单组无路径的平铺列表不加。
+            // 工作区总标题包括只有未关联会话的窗口；归档仍有独立标题。
             // 右侧三个图标（常显）：排序方式 / 全部展开·折叠切换 / 新建工作区（打开文件夹）。
-            if (!archived && showHeaders) {
-                const wsHead = document.createElement('div');
-                wsHead.className = 'ai-session-workspace-head';
-                const wsLabel = document.createElement('span');
-                wsLabel.className = 'ai-session-workspace-head-label';
-                wsLabel.textContent = '工作区';
+            if (!archived) {
+                lastGroupKeys = groups.map((g: AISessionGroup) => g.key);
+                const {head, body} = renderSection(host, 'workspace', '工作区');
+                host = body;
                 const wsActions = document.createElement('span');
                 wsActions.className = 'ai-session-workspace-head-actions';
                 const makeHeadBtn = (icon: string, tip: string, onClick: (e: MouseEvent) => void) => {
@@ -911,7 +955,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 };
                 // 排序：点开菜单二选一（当前生效方式打勾，含缺省现算值）；选后落盘并重绘。
                 // 宿主没给菜单能力（浮窗/测试）时不渲染这个按钮，避免死按钮。
-                if (showContextMenu) {
+                if (showContextMenu && showHeaders) {
                     const sortBtn = makeHeadBtn('sort', '排序方式', (e) => {
                         e.stopPropagation();
                         const rect = sortBtn.getBoundingClientRect();
@@ -947,7 +991,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                     toggleBtn.disabled = true;
                     toggleBtn.setAttribute('aria-disabled', 'true');
                 }
-                wsActions.appendChild(toggleBtn);
+                if (showHeaders && (!sectionFolds.get('workspace') || sessionFilterText)) wsActions.appendChild(toggleBtn);
                 // 新建工作区：走既有「打开文件夹…」链（选目录即加入列表），与分组菜单同一入口。
                 // 宿主没提供时不渲染，避免点了没反应的死按钮。
                 if (workspaceMenuHost.openFolder) {
@@ -957,11 +1001,9 @@ export function createAISessionList(ctx: AISessionListDeps) {
                     });
                     wsActions.appendChild(newWsBtn);
                 }
-                wsHead.append(wsLabel, wsActions);
-                sessionListEl.appendChild(wsHead);
+                if (wsActions.childElementCount) head.appendChild(wsActions);
+                if (body.hidden) return;
             }
-            // 记下本次渲染的分组顺序：右键菜单的「展开/折叠所有」按它遍历
-            if (!archived) lastGroupKeys = groups.map((g: any) => g.key);
             for (const group of groups) {
                 if (showHeaders) {
                     // 过滤时命中分组一律展开渲染（对齐文件树「命中目录自动展开」），
@@ -1019,17 +1061,16 @@ export function createAISessionList(ctx: AISessionListDeps) {
                         head.append(icon, name, actions);
                     }
                     bindHeaderMenu(head, menu, (x, y, anchor) => showWorkspaceMenu(group, x, y, anchor));
-                    sessionListEl.appendChild(head);
+                    host.appendChild(head);
                     if (collapsed) continue;
                 }
                 // 工作区内按自定义分组二次归类。只有出现 ≥2 个桶（即用户真的分了组）才显示
                 // 子分组头；否则维持原来的一层列表，不给所有会话凭空加一级。
                 const subgroups = buildWorkspaceSubgroups(group.sessions);
                 const showSubHeaders = subgroups.length > 1;
-                // 条目缩进：有分组头就缩到组名那一列；有子分组头再深一级；都没头（平铺）不缩。
-                const itemIndent = showHeaders
-                    ? (showSubHeaders ? SESSION_INDENT_SUBGROUP : SESSION_INDENT_GROUP)
-                    : 0;
+                // 子分组可能出现在唯一的未关联工作区中，即使没有工作区头也要与子分组对齐。
+                const itemIndent = showSubHeaders && showHeaders ? SESSION_INDENT_SUBGROUP
+                    : (showSubHeaders || showHeaders) ? SESSION_INDENT_GROUP : SESSION_INDENT_SECTION;
                 const renderBucket = (sub: any, pageKey: any) => {
                     const bucketList = sub.sessions;
                     // 分页只数「顶层会话」：编排批次是父会话的子项，展开/收起不能挤掉
@@ -1054,11 +1095,11 @@ export function createAISessionList(ctx: AISessionListDeps) {
                             // 父行还不在当前页时，子项也不渲染；没有父行（过滤/异常）时保留子项，
                             // 避免当前会话凭空消失。
                             if (parentIndex != null && parentIndex >= visibleTop) continue;
-                            renderItem(session, archived, itemIndent);
+                            renderItem(host, session, archived, itemIndent);
                             continue;
                         }
                         if (shownTop >= visibleTop) break;
-                        renderItem(session, archived, itemIndent);
+                        renderItem(host, session, archived, itemIndent);
                         shownTop += 1;
                     }
                     if (visibleTop < topLevel.length) {
@@ -1070,7 +1111,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                             workspaceGroupVisibleCounts.set(pageKey, Math.min(topLevel.length, visibleTop + AI_SESSION_GROUP_PAGE));
                             renderSessionList();
                         });
-                        sessionListEl.appendChild(more);
+                        host.appendChild(more);
                     }
                 };
                 if (showSubHeaders) {
@@ -1080,7 +1121,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                         const folded = !sessionFilterText && subgroupFolded(pageKey, {folded: subgroupFoldedKeys});
                         const subHead = document.createElement('div');
                         subHead.className = 'ai-session-subgroup-head' + (folded ? '' : ' expanded')
-                            + (sub.name ? '' : ' ungrouped');
+                            + (sub.name ? '' : ' ungrouped') + (showHeaders ? '' : ' direct');
                         const label = sub.name || '未分组';
                         const chev = document.createElement('span');
                         chev.className = 'ai-session-subgroup-chev';
@@ -1118,7 +1159,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                         subHead.append(toggle, actions);
                         subHead.addEventListener('click', e => { if (e.target === subHead) toggle.click(); });
                         bindHeaderMenu(subHead, more, (x, y, anchor) => showSubgroupMenu(group, sub, archived, x, y, anchor));
-                        sessionListEl.appendChild(subHead);
+                        host.appendChild(subHead);
                         if (!folded) renderBucket(sub, pageKey);
                     }
                 } else {
@@ -1132,16 +1173,9 @@ export function createAISessionList(ctx: AISessionListDeps) {
         // 置顶会话固定在列表最上方（不受工作区分组与时间排序影响）
         const pinnedList = activeList.filter((session: any) => session.pinned);
         const restActive = activeList.filter((session: any) => !session.pinned);
-        // 置顶条目与下方分组条目在视觉上是同一列：下方有分组头时它也跟着缩进一级，
-        // 否则会出现「置顶那几条贴着左边、下面缩进」的错位。判据与下方渲染同源。
-        const pinIndent = groupHeadersShown(buildWorkspaceGroups(restActive)) ? SESSION_INDENT_GROUP : 0;
         if (pinnedList.length) {
-            // 分区头只写「置顶」二字（不带条数），与下方「工作区」分区头同级同式
-            const pinHead = document.createElement('div');
-            pinHead.className = 'ai-session-pin-head';
-            pinHead.textContent = '置顶';
-            sessionListEl.appendChild(pinHead);
-            for (const session of pinnedList) renderItem(session, false, pinIndent);
+            const {body} = renderSection(sessionListEl, 'pinned', '置顶');
+            if (!body.hidden) for (const session of pinnedList) renderItem(body, session, false, SESSION_INDENT_SECTION);
         }
         if (!restActive.length) {
             // 过滤时这个空态让位：命中只在置顶 / 归档区时它就是一句噪音
@@ -1152,29 +1186,35 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 sessionListEl.appendChild(empty);
             }
         } else {
-            renderWorkspaceGroups(restActive, false, true);
+            renderWorkspaceGroups(restActive, false, true, sessionListEl);
+        }
+        // 最近是到原会话的快捷入口：骨架和这棵 DOM 共用同一份分页结果。
+        if (!sessionFilterText) {
+            const {body} = renderSection(sessionListEl, 'recent', '最近');
+            for (const node of snapshot.nodes) {
+                if (node.kind === 'recentItem') {
+                    const session = snapshot.byId.get(node.id);
+                    if (session) renderItem(body, session, false, SESSION_INDENT_SECTION, 'recent');
+                } else if (node.kind === 'recentEmpty') {
+                    const hint = document.createElement('div');
+                    hint.className = 'ai-session-archive-empty';
+                    hint.textContent = '还没有运行过的会话';
+                    body.appendChild(hint);
+                } else if (node.kind === 'pageMore' && node.pageKey === RECENT_PAGE_KEY) {
+                    const more = IconButton({icon: 'more', accessibleName: '显示更多最近会话', appearance: 'plain',
+                        className: 'ai-session-group-more', onClick: () => {
+                            workspaceGroupVisibleCounts.set(RECENT_PAGE_KEY,
+                                (workspaceGroupVisibleCounts.get(RECENT_PAGE_KEY) || AI_SESSION_GROUP_PAGE) + AI_SESSION_GROUP_PAGE);
+                            renderSessionList();
+                        }});
+                    more.dataset.aiListFocus = 'page:' + RECENT_PAGE_KEY;
+                    body.appendChild(more);
+                }
+            }
         }
         if (archivedList.length) {
-            // 过滤时归档区随命中展开（状态位不动，清词后回到用户的显式选择）
-            const archivedOpen = archivedExpanded || !!sessionFilterText;
-            const label = '已归档 ' + archivedList.length;
-            const head = Button({label, appearance: 'plain', className: 'ai-session-arch-head' + (archivedOpen ? ' expanded' : '')});
-            head.dataset.aiListFocus = 'archive';
-            head.setAttribute('aria-expanded', String(archivedOpen));
-            const chev = document.createElement('span');
-            chev.className = 'ai-session-arch-chev';
-            chev.innerHTML = iconSvg('chevron-right', 12);
-            const title = document.createElement('span');
-            title.textContent = label;
-            head.replaceChildren(chev, title);
-            head.addEventListener('click', () => {
-                archivedExpanded = !archivedExpanded;
-                renderSessionList();
-            });
-            sessionListEl.appendChild(head);
-            if (archivedOpen) {
-                renderWorkspaceGroups(archivedList, true, false);
-            }
+            const {body} = renderSection(sessionListEl, 'archive', '已归档 ' + archivedList.length);
+            if (!body.hidden) renderWorkspaceGroups(archivedList, true, false, body);
         }
         sessionListEl.scrollTop = scrollTop;
         incremental.restoreItemFocus(focusId);

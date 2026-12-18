@@ -3262,10 +3262,8 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     display: flex;
     align-items: flex-start;
     gap: 4px;
-    /* 缩进分层：--ai-session-indent 由渲染层按层级写入（ai-session-list.ts 的
-       SESSION_INDENT_*）——平铺列表 0；有工作区分组头时对齐组名；有自定义子分组头时
-       再深一级。基线 8px 是条目自身的内边距，缩进在它之上叠加（另有 1px 透明边框，
-       算对齐位时别漏，见 SESSION_INDENT_GROUP 的注释）。 */
+    /* --ai-session-indent 由渲染层按层级写入；直属、工作区和子分组依次加深一级。
+       8px 内边距与 1px 边框也计入文字列，见 ai-session-list.ts 的 SESSION_INDENT_*。 */
     padding: 6px 5px 6px calc(8px + var(--ai-session-indent, 0px));
     border: 1px solid transparent;
     border-radius: var(--r-sm);
@@ -3482,22 +3480,32 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
 }
 .ai-session-badge.sched:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); }
 .ai-session-badge.sched svg { width: 11px; height: 11px; flex: none; }
-/* 列表分区头（置顶 / 工作区）：纯文字，不带条数 */
-.ai-session-pin-head,
-.ai-session-workspace-head {
+/* 四个分区并列。展开/收起时固定箭头槽，避免标题横跳。 */
+.ai-session-section { flex: none; }
+.ai-session-section + .ai-session-section { margin-block-start: var(--sp-2); }
+.ai-session-section-body:not([hidden]) { display: flex; flex-direction: column; gap: 2px; }
+.ai-session-section-head {
     display: flex;
     align-items: center;
-    gap: 5px;
-    width: 100%;
-    margin-top: 4px;
-    padding: 5px 10px 3px;
+    gap: 4px;
+    padding-inline: 6px;
     color: var(--muted);
-    font: inherit;
-    font-size: var(--fs-11);
+    font-size: var(--fs-12);
     font-weight: 600;
 }
-/* 「工作区」分区头右侧三图标：常显（排序 / 展开收起 / 新建工作区），标题占位把它们推到行尾 */
-.ai-session-workspace-head-label { flex: 1; min-width: 0; }
+.ai-session-section-toggle {
+    flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 4px;
+    min-height: var(--ctl-h-xs); padding: 0; border: 0; background: transparent;
+    border-radius: var(--r-xs); color: inherit; font: inherit; text-align: start; cursor: pointer;
+}
+.ai-session-section-toggle > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-session-section-toggle svg { flex: none; }
+.ai-session-section-toggle[aria-expanded="true"] svg { opacity: 0; transform: rotate(90deg); }
+.ai-session-section-toggle[aria-expanded="true"]:hover svg,
+.ai-session-section-toggle[aria-expanded="true"]:focus-visible svg { opacity: 1; }
+.ai-session-section-toggle:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.ai-session-section-toggle[aria-disabled="true"] { cursor: default; }
+/* 「工作区」分区头右侧操作不属于折叠按钮，保留各自的点击和焦点。 */
 .ai-session-workspace-head-actions {
     flex: none;
     display: flex;
@@ -3531,6 +3539,7 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     white-space: nowrap;
 }
 .ai-session-item.active .ai-session-title { color: var(--ai-row-selected-fg); }
+.ai-session-item.current-reference .ai-session-title { color: var(--accent); }
 .ai-session-meta {
     color: var(--muted);
     font-size: var(--fs-12);
@@ -3543,7 +3552,7 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     gap: 4px;
     width: 100%;
     margin-top: 5px;
-    padding: 4px 7px 3px;
+    padding: 4px 7px 3px 16px;
     border: none;
     background: transparent;
     color: var(--muted);
@@ -3628,6 +3637,7 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     text-align: left;
     cursor: pointer;
 }
+.ai-session-subgroup-head.direct { padding-inline-start: 8px; gap: 2px; }
 .ai-session-subgroup-head:has(.ai-session-header-toggle:focus-visible) { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: var(--r-xs); }
 .ai-session-subgroup-chev {
     flex: none;
@@ -3757,30 +3767,7 @@ aside[data-sidebar-view="app-pages"] #app-pages-panel { display: flex; flex: 1; 
     color: var(--muted);
     font-size: var(--fs-12);
 }
-.ai-session-arch-head {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    width: 100%;
-    margin-top: 4px;
-    padding: 5px 10px;
-    border: none;
-    background: transparent;
-    color: var(--muted);
-    font: inherit;
-    font-size: var(--fs-11);
-    text-align: left;
-    cursor: pointer;
-}
-.ai-session-arch-head:hover { color: var(--text); }
-.ai-session-arch-chev {
-    width: 12px;
-    height: 12px;
-    display: grid;
-    place-items: center;
-    transition: transform var(--dur-1) var(--ease-out);
-}
-.ai-session-arch-head.expanded .ai-session-arch-chev { transform: rotate(90deg); }
+.ai-session-section .ai-session-archive-empty { padding-inline-start: 34px; }
 .ai-session-item.archived { opacity: 0.7; }
 .ai-session-item.archived:hover { opacity: 1; }
 /* 分屏手柄的蓝线居中，保留两侧各 1px 的扩展命中区。 */
