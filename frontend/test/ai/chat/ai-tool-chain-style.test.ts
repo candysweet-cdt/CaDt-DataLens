@@ -275,7 +275,16 @@ test('引用块缩略标题：不复述脚本、提示词、输入内容、网�
     assert.equal(hasSensitiveStepArgs('Authorization: Basic abc'), true);
     assert.equal(quoteStepPrimary('run_command', 'npm run test --token=private'), 'npm run test');
     assert.equal(quoteStepPrimary('background_command', 'git status -s'), 'git status');
-    assert.equal(quoteStepPrimary('run_command', 'unknownapp private'), '终端命令');
+    assert.equal(quoteStepPrimary('run_command', 'unknownapp private'), '',
+        '未知程序不补「终端命令」同义标签（引用块会读成「终端 终端命令」）');
+    // 白名单扩充：常用开发工具 + 常见子命令，仍只认前三词，敏感值不进摘要
+    assert.equal(quoteStepPrimary('run_command', 'npx vitest run'), 'npx vitest run');
+    assert.equal(quoteStepPrimary('run_command', 'npm.cmd run build'), 'npm.cmd run build');
+    assert.equal(quoteStepPrimary('run_command', './gradlew build'), './gradlew build');
+    assert.equal(quoteStepPrimary('run_command', 'pip install -r requirements.txt'), 'pip install');
+    assert.equal(quoteStepPrimary('run_command', 'docker compose up -d'), 'docker compose');
+    assert.equal(quoteStepPrimary('run_command', 'git commit -m "secret"'), 'git commit');
+    assert.equal(quoteStepPrimary('run_command', 'C:\\private\\tool.exe x'), '', '带路径的程序不认');
     assert.equal(quoteStepPrimary('web_fetch', 'https://a:b@example.com/private?token=1'), 'example.com');
     assert.equal(quoteStepPrimary('web_fetch', 'file://'), '');
     assert.equal(quoteStepPrimary('read_file', 'theme.ts'), 'theme.ts');

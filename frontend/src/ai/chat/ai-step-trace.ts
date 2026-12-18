@@ -72,15 +72,60 @@ export function hasSensitiveStepArgs(value: string): boolean {
     return /(?:bearer\s+|(?:token|password|passwd|pwd|api[-_]?key|secret|authorization|credential|private[-_]?key|cookie)["']?(?:\s*[=:]|\s+\S)|https?:\/\/[^/\s]+@)/i.test(value);
 }
 
+// 引用块收起的命令摘要：只显示「已知程序 + 公开子命令 / 参数」，未知程序与被引号包裹的
+// 私有路径不猜（前 3 个词里只有命中白名单的才会被印出来）。扩充常用命令走这两张表。
+const SAFE_COMMAND_PROGRAMS = new Set([
+    // JS / TS
+    'node', 'npm', 'npx', 'pnpm', 'yarn', 'bun', 'deno', 'corepack', 'tsc', 'tsx',
+    'vite', 'vitest', 'jest', 'eslint', 'prettier', 'esbuild', 'rollup', 'webpack', 'turbo', 'nx',
+    // Go / Wails
+    'go', 'gofmt', 'wails', 'wails3',
+    // Python
+    'python', 'python3', 'pip', 'pip3', 'pipx', 'uv', 'poetry', 'pytest', 'ruff', 'mypy',
+    // JVM / .NET / C / C++ / Rust
+    'java', 'javac', 'jar', 'mvn', 'gradle', 'gradlew', 'kotlin', 'dotnet', 'msbuild',
+    'gcc', 'g++', 'clang', 'clang++', 'cmake', 'ninja', 'make', 'cargo', 'rustc', 'rustup',
+    // Ruby / PHP
+    'ruby', 'gem', 'bundle', 'rake', 'php', 'composer',
+    // 版本控制 / 检索 / 文件
+    'git', 'rg', 'fd', 'grep', 'find', 'findstr', 'ls', 'dir', 'cat', 'type', 'head', 'tail', 'wc',
+    'diff', 'patch', 'tar', 'zip', 'unzip', '7z', 'cp', 'copy', 'mv', 'move', 'rm', 'del', 'mkdir', 'rmdir',
+    // Shell / 系统 / 容器 / 网络
+    'pwsh', 'powershell', 'bash', 'sh', 'zsh', 'cmd', 'where', 'which',
+    'tasklist', 'taskkill', 'net', 'netstat', 'ipconfig', 'winget', 'choco', 'scoop', 'robocopy', 'xcopy',
+    'docker', 'docker-compose', 'kubectl', 'podman', 'curl', 'wget',
+]);
+
+const SAFE_COMMAND_SUBCOMMANDS = new Set([
+    // 包管理 / 构建 / 测试
+    'run', 'test', 'build', 'check', 'typecheck', 'lint', 'fmt', 'format', 'dev', 'start', 'install',
+    'add', 'remove', 'uninstall', 'ci', 'pack', 'publish', 'exec', 'dlx', 'create', 'init', 'new',
+    'update', 'upgrade', 'outdated', 'audit', 'why', 'clean', 'serve', 'preview', 'watch', 'debug',
+    'bench', 'coverage', 'info', 'compile', 'restore', 'ps',
+    // npx / dlx 直接跟的工具名（否则「npx vitest run」只能显示到 npx）
+    'vitest', 'jest', 'tsc', 'tsx', 'vite', 'eslint', 'prettier', 'esbuild', 'wails3', 'playwright', 'cypress',
+    // git / 通用子命令
+    'status', 'diff', 'show', 'log', 'list', 'ls', 'version', 'vet', 'commit', 'push', 'pull', 'fetch',
+    'merge', 'rebase', 'stash', 'branch', 'tag', 'remote', 'clone', 'switch', 'reset', 'apply',
+    'worktree', 'rev-parse', 'describe', 'blame', 'reflog', 'cherry-pick', 'revert', 'grep', 'compose',
+    // 参数
+    '--version', '--help', '-v', '-h',
+]);
+
 /** 使用现有显示名而非解析原始 arguments，限制敏感类型在自动展开的时间线里的内容。 */
 export function quoteStepPrimary(name: string, display: string): string {
     if (name === 'run_command' || name === 'background_command') {
-        // 只显示已知工具及公开子命令；未知程序和被引号包裹的私有路径不猜。
+        // 未知程序返回空串（不写「终端命令」——动词已经是「终端 / 后台命令」，再补一句
+        // 同义标签只会变成「终端 终端命令」这种抽象搭配，作者 2026-12-19）。
         const parts = display.trim().split(/\s+/, 3);
-        if (!/^(?:git|node|npm|pnpm|yarn|bun|deno|python3?|go|cargo|dotnet|pwsh|powershell|bash|cmd|sh|rg|ls|cat|tsc|make)(?:\.exe)?$/i.test(parts[0])) return '终端命令';
+        const program = String(parts[0] || '')
+            .replace(/^(?:\.\/|\.\\)/, '')
+            .replace(/\.(?:exe|cmd|bat)$/i, '')
+            .toLowerCase();
+        if (!SAFE_COMMAND_PROGRAMS.has(program)) return '';
         const safe = [parts[0]];
         for (const part of parts.slice(1)) {
-            if (!/^(?:run|test|build|check|status|diff|show|log|vet|list|fmt|version|typecheck|lint|install|dev|start|format|restore|compile|--version|--help)$/.test(part)) break;
+            if (!SAFE_COMMAND_SUBCOMMANDS.has(part)) break;
             safe.push(part);
         }
         return safe.join(' ');
