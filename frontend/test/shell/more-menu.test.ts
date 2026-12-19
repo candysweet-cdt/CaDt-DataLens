@@ -1,6 +1,7 @@
 // more-menu.test.ts：活动栏「更多」弹层的视图分组契约（menu-items.ts 的 viewMoreSections 与
-// 主菜单「视图」共用的单一来源）——平铺的「视图」菜单保持原样（视图模式 / AI 面板显示方式
-// 仍在其中），而「更多」里不再有这两项，且面板 / 编辑器 / 窗口按层分组。
+// 主菜单「视图」共用的单一来源）——主菜单「视图」顶层只留高频直开项（视图模式 / 侧边栏 /
+// 终端 / AI 面板），编辑类收进 侧边栏 / 编辑器 / AI / 窗口 子菜单；「更多」里不含视图模式与
+// AI 面板显示方式，面板 / 编辑器 / 窗口按层分组。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createMenuItems} from '../../src/shell/titlebar/menu-items.ts';
@@ -38,16 +39,24 @@ function menuDeps(overrides: Record<string, any> = {}) {
 
 const labelsOf = (items: any[]) => items.map((it) => (it.sep ? '|' : it.label));
 
-test('主菜单「视图」平铺清单保持原样（含视图模式与 AI 面板显示方式 / 收起编辑区）', () => {
+test('主菜单「视图」顶层只留高频直开项，其余收进 侧边栏 / 编辑器 / AI / 窗口 子菜单', () => {
     const {menuItems} = createMenuItems(menuDeps() as any) as any;
-    assert.deepEqual(labelsOf(menuItems('view')), [
+    const items = menuItems('view');
+    assert.deepEqual(labelsOf(items), [
         '快速切换…', '书签总览', '|',
         '音频视图', '二进制视图', '文本视图', '|',
-        '终端面板', '调试控制台', '文件侧边栏', '文件列表', '文件树', '结构视图', 'AI 会话', '|',
-        '自动换行', '写作模式', '阅读模式', '展开全部', '收起全部', '|',
-        '全屏', '窗口置顶', '|',
-        'AI 助手面板', '指向网页元素…', 'AI 面板显示方式', '收起编辑区',
+        '侧边栏', '终端面板', '调试控制台', 'AI 助手面板', '|',
+        '编辑器', 'AI', '窗口',
     ]);
+    const sub = (label: string) => labelsOf(items.find((it: any) => it.label === label).submenu);
+    assert.deepEqual(sub('侧边栏'), ['文件侧边栏', '文件列表', '文件树', '|', '结构视图', 'AI 会话']);
+    assert.deepEqual(sub('编辑器'), ['自动换行', '写作模式', '阅读模式', '|', '展开全部', '收起全部', '|', '收起编辑区']);
+    assert.deepEqual(sub('窗口'), ['全屏', '窗口置顶']);
+    assert.deepEqual(sub('AI'), ['指向网页元素…', 'AI 面板显示方式']);
+    // 容器项不声明 defaultSubKey：点主项只展开子菜单
+    for (const label of ['侧边栏', '编辑器', 'AI', '窗口']) {
+        assert.equal(items.find((it: any) => it.label === label).defaultSubKey, undefined);
+    }
 });
 
 test('viewMoreSections：面板 / 编辑器 / 窗口分组，视图模式与 AI 面板显示方式被排除', () => {

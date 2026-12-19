@@ -106,9 +106,9 @@ function treeModeActive() {
 
 // ===== 视图菜单：分屏与更多收纳 =====
 /**
- * 「视图」分组条目（单一来源）：主菜单「视图」按既有顺序平铺这些分组；
- * 活动栏「更多」弹层（activity-bar.ts 的 buildMoreMenuItems）取其中 panels / editor / window / ai
- * 四组做分层。两边共用同一份定义，视图菜单增删项只改这里，不会再出现两处清单漂移。
+ * 「视图」分组条目（单一来源）：主菜单「视图」与活动栏「更多」弹层
+ * （activity-bar.ts 的 buildMoreMenuItems）共用这份定义——逐项增删只改这里，不会两处清单漂移。
+ * 主菜单顶层只留高频直开项（视图模式 / 侧边栏 / 终端 / AI 面板），其余收进子菜单（viewMenuSubmenus）。
  */
 function viewMenuParts(tree: boolean) {
     const splitActive = !!(deps.file() && deps.file().splitActive);
@@ -166,29 +166,33 @@ function viewMenuParts(tree: boolean) {
 }
 
 /**
+ * 「视图」菜单的子菜单分组（主菜单「视图」与活动栏「更多」弹层共用）：
+ * 侧边栏（开关 + 侧栏视图模式）/ 编辑器 / 窗口。
+ * 「更多」的 panels 在侧边栏组之后追加 终端面板（+ 开发者模式的调试控制台）。
+ */
+function viewMenuSubmenus(tree: boolean) {
+    const p = viewMenuParts(tree);
+    return {
+        p,
+        sidebar: [p.sidebar, p.fileList, p.fileTree, {sep: true}, p.structure, p.chats],
+        editor: [p.codeWrap, p.writingMode, p.readingMode, {sep: true}, p.expandAll, p.collapseAll, {sep: true}, p.collapseEditor],
+        window: [p.fullscreen, p.alwaysOnTop],
+    };
+}
+
+/**
  * 活动栏「更多」弹层用的视图分组（与主菜单「视图」同源）。
  * 刻意不含「视图模式」与「AI 面板显示方式」：前者留在主菜单「视图」/ 快速切换 / 目标工具栏，
  * 后者留在主菜单「视图」——「更多」只留分层后的高频开关。
  */
 function viewMoreSections() {
-    const p = viewMenuParts(treeModeActive());
+    const g = viewMenuSubmenus(treeModeActive());
+    const p = g.p;
     return {
         quick: p.quick,
-        panels: [
-            p.sidebar, p.fileList, p.fileTree,
-            {sep: true},
-            p.structure, p.chats,
-            {sep: true},
-            p.terminal, ...p.debugConsole,
-        ],
-        editor: [
-            p.codeWrap, p.writingMode, p.readingMode,
-            {sep: true},
-            p.expandAll, p.collapseAll,
-            {sep: true},
-            p.collapseEditor,
-        ],
-        window: [p.fullscreen, p.alwaysOnTop],
+        panels: [...g.sidebar, {sep: true}, p.terminal, ...p.debugConsole],
+        editor: g.editor,
+        window: g.window,
         ai: [p.aiPanel, p.pickBrowserElement],
     };
 }
@@ -206,13 +210,20 @@ function menuItems(kind: string) {
             const reloadable = deps.docs().some((d) => d.path);
             const exportDir = deps.workspaceFolder() || (hasPath ? deps.parentDirOf(deps.file().path) : '');
             return [
-                {label: '新建', shortcut: 'Ctrl+N', icon: 'plus', submenu: deps.newDocumentMenuItems()},
-                {label: '新建窗口', shortcut: 'Ctrl+Shift+N', icon: 'new-window', action: deps.openNewWindow},
-                {label: '新建 harness 窗口', icon: 'sparkles', action: deps.openHarnessWindow},
-                {label: '新建浏览器标签页', shortcut: 'Ctrl+Alt+B', icon: 'browser', action: () => deps.openBrowserTab('about:blank')},
-                {label: '打开我的浏览器', icon: 'browser', action: () => deps.openBrowserTab('about:blank', '', {personal: true})},
-                {label: '快捷便签面板', shortcut: 'Ctrl+Alt+T', icon: 'memo', action: () => deps.openMemoTab()},
-                {sep: true},
+                {
+                    // 「新建」是收纳容器：文档类型（newDocumentMenuItems）与窗口 / 浏览器 / 便签入口一起收进来。
+                    // 不声明 defaultSubKey——点主项只展开子菜单（容器项不直达首项）。
+                    label: '新建', shortcut: 'Ctrl+N', icon: 'plus',
+                    submenu: [
+                        ...deps.newDocumentMenuItems(),
+                        {sep: true},
+                        {label: '新建窗口', shortcut: 'Ctrl+Shift+N', icon: 'new-window', action: deps.openNewWindow},
+                        {label: '新建 harness 窗口', icon: 'sparkles', action: deps.openHarnessWindow},
+                        {label: '新建浏览器标签页', shortcut: 'Ctrl+Alt+B', icon: 'browser', action: () => deps.openBrowserTab('about:blank')},
+                        {label: '打开我的浏览器', icon: 'browser', action: () => deps.openBrowserTab('about:blank', '', {personal: true})},
+                        {label: '快捷便签面板', shortcut: 'Ctrl+Alt+T', icon: 'memo', action: () => deps.openMemoTab()},
+                    ],
+                },
                 {label: '打开…', shortcut: 'Ctrl+O', icon: 'open-folder', action: deps.openDialog},
                 {label: '打开文件夹…', icon: 'folder', action: deps.openFolderDialog},
                 {label: '打开书籍…', icon: 'doc', action: () => deps.readingMode() && deps.readingMode().openBookshelf()},
@@ -220,8 +231,8 @@ function menuItems(kind: string) {
                 {
                     label: '命名标签会话', icon: 'bookmark', submenu: [
                         {label: '保存标签页为命名会话…', icon: 'save', action: () => deps.namedSessionUI().promptSave()},
-                        {label: '打开命名会话…', icon: 'open-folder', action: () => deps.namedSessionUI().openManager()},
-                        {label: '管理命名会话…', icon: 'gear', action: () => deps.namedSessionUI().openManager()},
+                        // 打开与「管理」是同一个对话框（openManager 内含打开 / 重命名 / 删除），合并为一项。
+                        {label: '命名会话管理…', icon: 'gear', action: () => deps.namedSessionUI().openManager()},
                     ],
                 },
                 {label: '关闭文件夹', icon: 'close', disabled: !deps.workspaceFolder(), action: deps.closeFolder},
@@ -230,39 +241,59 @@ function menuItems(kind: string) {
                 {label: '另存为…', shortcut: 'Ctrl+Shift+S', icon: 'save', disabled: !canSave, action: deps.saveAs},
                 {label: '保存全部', disabled: !hasDirty, action: deps.saveAll},
                 {sep: true},
-                {label: '重新加载', icon: 'refresh', disabled: !hasPath, action: deps.requestReload},
-                {label: '从磁盘全部重新加载', icon: 'download', disabled: !reloadable, action: deps.reloadAllFromDisk},
-                {sep: true},
-                {label: '打开文件位置', icon: 'folder', disabled: !hasPath, action: deps.showInFolder},
                 {
-                    label: '复制路径',
-                    icon: 'copy',
-                    disabled: !hasPath,
-                    // 主从菜单默认子项：点「复制路径」直达上次选过的形式（首次默认完整路径），悬停展开可换。
-                    defaultSubKey: 'menu-bar-copy-path',
-                    defaultSub: 'full',
+                    // 主从菜单默认子项：点主项直达「重新加载」（首次默认），悬停展开可换。
+                    // 父项置灰 = 两个子项都不可用。
+                    label: '重新加载', icon: 'refresh', disabled: !hasPath && !reloadable,
+                    defaultSubKey: 'menu-bar-reload', defaultSub: 'file',
                     submenu: [
-                        {label: '复制完整路径', icon: 'copy', subId: 'full', action: () => deps.copyText(deps.file().path, '路径')},
-                        {label: '复制所在目录', icon: 'copy', subId: 'dir', action: () => deps.copyText(deps.parentDirOf(deps.file().path), '目录路径')},
-                        {label: '复制文件名', icon: 'copy', subId: 'name', action: () => deps.copyText(deps.file().name, '文件名')},
+                        {label: '重新加载', icon: 'refresh', subId: 'file', disabled: !hasPath, action: deps.requestReload},
+                        {label: '从磁盘全部重新加载', icon: 'download', subId: 'all', disabled: !reloadable, action: deps.reloadAllFromDisk},
+                    ],
+                },
+                {
+                    // 文件级动作收纳：位置 / 路径 / 属性 / 导出。
+                    label: '文件信息', icon: 'info',
+                    submenu: [
+                        {label: '打开文件位置', icon: 'folder', disabled: !hasPath, action: deps.showInFolder},
+                        {
+                            label: '复制路径',
+                            icon: 'copy',
+                            disabled: !hasPath,
+                            // 主从菜单默认子项：点「复制路径」直达上次选过的形式（首次默认完整路径），悬停展开可换。
+                            defaultSubKey: 'menu-bar-copy-path',
+                            defaultSub: 'full',
+                            submenu: [
+                                {label: '复制完整路径', icon: 'copy', subId: 'full', action: () => deps.copyText(deps.file().path, '路径')},
+                                {label: '复制所在目录', icon: 'copy', subId: 'dir', action: () => deps.copyText(deps.parentDirOf(deps.file().path), '目录路径')},
+                                {label: '复制文件名', icon: 'copy', subId: 'name', action: () => deps.copyText(deps.file().name, '文件名')},
+                            ],
+                        },
+                        {label: '文件属性…', icon: 'info', disabled: !hasPath, action: deps.showFileProperties},
+                        {
+                            label: '导出',
+                            icon: 'export',
+                            submenu: [
+                                {label: '复制结构化目录', disabled: !exportDir, action: () => deps.copyStructuredDir(exportDir)},
+                                {label: '导出结构化目录…', disabled: !exportDir, action: () => deps.exportStructuredDir(exportDir)},
+                            ],
+                        },
                     ],
                 },
                 {sep: true},
-                {label: '文件属性…', icon: 'info', disabled: !hasPath, action: deps.showFileProperties},
                 {
-                    label: '导出',
-                    icon: 'export',
+                    // 主从菜单默认子项：点主项直达「关闭标签」（Ctrl+W），悬停展开可换其余关闭 / 重开动作。
+                    // 父项置灰 = 没有任何可关闭 / 可重开的标签。
+                    label: '关闭标签', shortcut: 'Ctrl+W', icon: 'close',
+                    disabled: !deps.file() && !otherDocs.length && !deps.docs().length && !deps.closedTabs().length,
+                    defaultSubKey: 'menu-bar-close-tab', defaultSub: 'current',
                     submenu: [
-                        {label: '复制结构化目录', disabled: !exportDir, action: () => deps.copyStructuredDir(exportDir)},
-                        {label: '导出结构化目录…', disabled: !exportDir, action: () => deps.exportStructuredDir(exportDir)},
+                        {label: '关闭标签', shortcut: 'Ctrl+W', icon: 'close', subId: 'current', disabled: !deps.file(), action: () => deps.requestCloseDoc(deps.file())},
+                        {label: '关闭其他标签', subId: 'others', disabled: !otherDocs.length, action: () => deps.closeDocsWithConfirm(otherDocs)},
+                        {label: '关闭所有标签', subId: 'all', disabled: !deps.docs().length, action: () => deps.closeDocsWithConfirm(deps.docs().slice(), '关闭所有标签页将丢弃未保存的修改。')},
+                        {label: '重新打开关闭的标签页', shortcut: 'Ctrl+Shift+T', icon: 'undo', subId: 'reopen', disabled: !deps.closedTabs().length, action: deps.reopenClosedTab},
                     ],
                 },
-                {sep: true},
-                {label: '关闭标签', shortcut: 'Ctrl+W', icon: 'close', disabled: !deps.file(), action: () => deps.requestCloseDoc(deps.file())},
-                {label: '关闭其他标签', disabled: !otherDocs.length, action: () => deps.closeDocsWithConfirm(otherDocs)},
-                {label: '关闭所有标签', disabled: !deps.docs().length, action: () => deps.closeDocsWithConfirm(deps.docs().slice(), '关闭所有标签页将丢弃未保存的修改。')},
-                {label: '重新打开关闭的标签页', shortcut: 'Ctrl+Shift+T', icon: 'undo', disabled: !deps.closedTabs().length, action: deps.reopenClosedTab},
-                {sep: true},
                 {label: '设置…', shortcut: 'Ctrl+,', icon: 'gear', action: () => deps.openSettings('general')},
                 {sep: true},
                 {label: '退出', icon: 'close', action: deps.exitApp},
@@ -298,33 +329,22 @@ function menuItems(kind: string) {
                 {label: '变换…', disabled: !tree, action: () => deps.clickEditorButton('.jsoneditor-transform')},
             ];
         case 'view': {
-            const p = viewMenuParts(tree);
+            const g = viewMenuSubmenus(tree);
+            const p = g.p;
             return [
                 ...p.quick,
                 {sep: true},
                 ...p.viewModes,
                 {sep: true},
+                // 侧边栏分组收拢侧栏开关与各视图模式（文件列表 / 文件树 / 结构视图 / AI 会话）。
+                {label: '侧边栏', submenu: g.sidebar},
                 p.terminal,
                 ...p.debugConsole,
-                p.sidebar,
-                p.fileList,
-                p.fileTree,
-                p.structure,
-                p.chats,
-                {sep: true},
-                p.codeWrap,
-                p.writingMode,
-                p.readingMode,
-                p.expandAll,
-                p.collapseAll,
-                {sep: true},
-                p.fullscreen,
-                p.alwaysOnTop,
-                {sep: true},
                 p.aiPanel,
-                p.pickBrowserElement,
-                p.aiPanelMode,
-                p.collapseEditor,
+                {sep: true},
+                {label: '编辑器', submenu: g.editor},
+                {label: 'AI', submenu: [p.pickBrowserElement, p.aiPanelMode]},
+                {label: '窗口', submenu: g.window},
             ];
         }
         case 'theme': {
