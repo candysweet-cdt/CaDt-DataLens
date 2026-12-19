@@ -92,10 +92,11 @@ export type AITranscriptBlocksDeps = {
  *  'step'  工具行 / 没正文的助手项（思考、流式占位、空回合）——过程里的「一步」，进链；
  *  'prose' 有正文的中间回复 / 提问卡——叙述与交互卡，留在链外**并切断链条**。
  *
- * 为什么空回合也算 step：不思考的模型每个工具轮都会多出一条「无正文无思考」的 assistant，
- * 若把它当成链外内容，链条就被切成一节一节——竖线看起来像断掉的，而且每步都多一条。
- * 为什么中间回复不算 step：竖线的语义是「这一串是同一段连续步骤」，把叙述裹进去是错的
- * （作者 2026-12-10 的分组口径，2026-12-12 把思考并进来）。
+ * 引用块之间是**独立**的（作者 2026-12-19）：中间回复是叙述，必须留在链外把引用块切开，
+ * 每个连续步骤组各自成为一个可折叠的引用块；不能把叙述裹进竖线里。
+ * 助手项的思考行不跟正文走：有正文的助手项其思考仍作为「一步」留在它所属的引用块里
+ * （ensureBody 里拆出来渲染），正文单独渲染在链外。
+ * 为什么空回合也算 step：不思考的模型每个工具轮多一条空 assistant，不算步骤会把链条切碎。
  */
 export function processItemKind(message: any): 'step' | 'prose' {
     if (!message) return 'prose';
@@ -114,9 +115,7 @@ export function processItemKind(message: any): 'step' | 'prose' {
         return 'step';
     }
     if (message.role !== 'assistant') return 'prose';
-    // 有正文 = 中间回复（正文是给人读的叙述，不是步骤行）。
-    // 只看 trim 后是否有字：会思考的模型常在思考轮里塞 "\n\n" 这种纯空白正文，
-    // 照字面判会把「只有思考的一步」误当叙述，把思考挤出步骤链、竖线切成几截。
+    // 有正文 = 中间回复（给人读的叙述，留在引用块外）；空白正文仍算步骤。
     return aiTextOf(message.content).trim() ? 'prose' : 'step';
 }
 
@@ -295,28 +294,95 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                 const processBody: HTMLElement = document.createElement('div');
                 processBody.className = 'ai-process-body';
                 body = processBody;
-                // 连续的「步骤」收进一个 .ai-chain 容器：引用块样式（aiToolChainStyle='quote'）
-                // 把它画成一条竖线、一行一步；胶囊样式靠它维持原有 8px 行距。**两种样式共用同一份
-                // DOM**——样式差异全在 CSS，渲染分支不看设置，增量挂卡也就只有一条路径。
-                let chain: HTMLElement | null = null;
-                const ensureChain = () => {
-                    if (chain) return chain;
-                    chain = document.createElement('div');
+                // 连续的「步骤」各收进一个独立引用块（.ai-step-block + .ai-chain）：引用块样式
+                // 每个块有各自的折叠头（步骤摘要），块与块之间被中间回复隔开、各自独立开合
+                // （作者 2026-12-19：「引用块之间是独立的」）；胶囊样式靠 CSS display:contents
+                // 保持原有行距，折叠头隐藏——两种样式共用同一份 DOM。
+                type RunEntry = {message: any; index: number; thinkOnly?: boolean};
+                let pendingRun: RunEntry[] = [];
+                // 用 ref 容器而不是裸 let：赋值发生在 renderStepBlock 闭包里，TS 控制流分析
+                // 看不到闭包内的写入，会把后面读取的 lastBlock 收窄成 never。
+                const lastBlockRef: {current: {block: HTMLElement; chain: HTMLElement; entries: RunEntry[]} | null} = {current: null};
+                const renderStepBlock = (run: RunEntry[]) => {
+                    if (!run.length) return;
+                    const block = document.createElement('div');
+                    block.className = 'ai-step-block';
+                    // 块键用首个条目的消息下标：同一轮内新块只往后追加，已有块的键不漂移。
+                    const blockKey = key + '|s' + String(run[0].index);
+                    block.dataset.stepBlockKey = blockKey;
+                    const summary = quoteStepSummary(run);
+                    const labelText = summary || (run.some((e) => e.message.role === 'assistant') ? '思考过程' : '过程步骤');
+                    const head = createButton({label: labelText, appearance: 'plain', className: 'ai-step-block-head'});
+                    head.textContent = '';
+                    const chev = document.createElement('span');
+                    chev.className = 'ai-step-block-chev';
+                    chev.innerHTML = iconSvg('chevron-down');
+                    const label = document.createElement('span');
+                    label.className = 'ai-step-block-label';
+                    label.textContent = labelText;
+                    head.append(chev, label);
+                    // 与 ZCode 的连续摘要组一致：每个引用块各自独立折叠，默认收起，点摘要头才展开。
+                    const storedBlock = processFoldState.get(blockKey);
+                    const blockExpanded = storedBlock !== undefined ? storedBlock : false;
+                    block.classList.toggle('collapsed', !blockExpanded);
+                    head.setAttribute('aria-expanded', String(blockExpanded));
+                    head.addEventListener('click', (e: any) => {
+                        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+                        const nextExpanded = block.classList.contains('collapsed');
+                        processFoldState.set(blockKey, nextExpanded);
+                        block.classList.toggle('collapsed', !nextExpanded);
+                        head.setAttribute('aria-expanded', String(nextExpanded));
+                    });
+                    const blockBody = document.createElement('div');
+                    blockBody.className = 'ai-step-block-body';
+                    const chain = document.createElement('div');
                     chain.className = 'ai-chain';
-                    processBody.appendChild(chain);
-                    return chain;
+                    blockBody.appendChild(chain);
+                    block.append(head, blockBody);
+                    processBody.appendChild(block);
+                    for (const entry of run) {
+                        // 过程折叠展开时，中间轮次的思考链**不再**跟着强制展开（2026-12-19 作者口径：
+                        // 思考结束就默认收起，点开各自那行才看正文——历史里一屏摊开上万字思考太占空间）。
+                        if (entry.thinkOnly) chain.appendChild(deps.blocks.thinking(entry.message, entry.index, session));
+                        else deps.blocks.message(entry.message, entry.index, session, chain, turnOptions);
+                    }
+                    lastBlockRef.current = {block, chain, entries: run};
+                };
+                const flushRun = () => {
+                    if (!pendingRun.length) return;
+                    renderStepBlock(pendingRun);
+                    pendingRun = [];
                 };
                 for (const item of processItems) {
-                    const kind = processItemKind(item.message);
-                    // 叙述与提问卡切断链条（竖线的语义是「这一串是连续步骤」），步骤本身进链。
-                    if (kind === 'prose') chain = null;
-                    // 过程折叠展开时，中间轮次的思考链**不再**跟着强制展开（2026-12-19 作者口径：
-                    // 思考结束就默认收起，点开各自那行才看正文——历史里一屏摊开上万字思考太占空间）。
-                    deps.blocks.message(item.message, item.index, session, kind === 'step' ? ensureChain() : processBody, turnOptions);
+                    const message = item.message;
+                    const kind = processItemKind(message);
+                    if (kind === 'prose') {
+                        // 中间回复（带正文的助手项）：它的思考仍是过程里的一步，留在刚结束的引用块里；
+                        // 正文单独渲染在链外并在消息渲染时跳过思考（避免同一行思考出现两次）。
+                        const splitThink = !!(message && message.role === 'assistant' &&
+                            aiTextOf(message.reasoning) && deps.settings.aiShowThinking !== false);
+                        if (splitThink) pendingRun.push({message, index: item.index, thinkOnly: true});
+                        flushRun();
+                        deps.blocks.message(message, item.index, session, processBody,
+                            splitThink ? Object.assign({}, turnOptions, {hideThinking: true}) : turnOptions);
+                        lastBlockRef.current = null;
+                    } else {
+                        pendingRun.push({message, index: item.index});
+                    }
                 }
+                flushRun();
                 if (segReasoning) {
                     // 最终回答的思考也是过程里的「一步」：挂进链里，别在竖线旁边留一张孤卡。
-                    ensureChain().appendChild(deps.blocks.thinking(finalItem.message, finalItem.index, session));
+                    // 前面紧跟步骤块就并入最后一个块；否则直接挂一条链（不单造折叠头，避免只剩
+                    // 一行思考却藏进「思考过程」折叠里）。
+                    if (lastBlockRef.current) {
+                        lastBlockRef.current.chain.appendChild(deps.blocks.thinking(finalItem.message, finalItem.index, session));
+                    } else {
+                        const bare = document.createElement('div');
+                        bare.className = 'ai-chain';
+                        bare.appendChild(deps.blocks.thinking(finalItem.message, finalItem.index, session));
+                        processBody.appendChild(bare);
+                    }
                 }
                 fold.appendChild(body);
                 return body;

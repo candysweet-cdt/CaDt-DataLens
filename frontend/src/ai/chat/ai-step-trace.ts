@@ -41,14 +41,19 @@ function activity(name: string): string {
     }
 }
 
-/** 只在收尾时生成，不扫描或解码 arguments、正文或输出；一个批次工具只算一次。 */
+/** 只在收尾时生成，不扫描或解码 arguments、正文或输出；一个批次工具只算一次。
+ *  文案沿用 ZCode 的摘要组写法（已查阅 N 项，已执行 N 命令，已修改 N 文件），
+ *  用中文逗号分隔、不使用中点。 */
 export function quoteStepSummary(items: Array<{message: Step}>): string {
-    const counts = new Map<string, number>();
+    let explore = 0, run = 0, changed = 0, other = 0;
     let calls = 0, errors = 0, interrupted = 0, denied = 0;
     for (const {message} of items) {
         if (message.role !== 'tool' || message.ask) continue;
         const label = activity(String(message.name || ''));
-        counts.set(label, (counts.get(label) || 0) + 1);
+        if (label === '查看' || label === '搜索' || label === '网页') explore++;
+        else if (label === '命令') run++;
+        else if (label === '文件操作') changed++;
+        else other++;
         const outcome = quoteStepOutcome(message, '');
         if (outcome.tone === 'error') errors++;
         if (outcome.tone === 'attention') {
@@ -58,13 +63,15 @@ export function quoteStepSummary(items: Array<{message: Step}>): string {
         calls++;
     }
     if (!calls) return '';
-    // 轮次有最终回复并不代表所有工具都成功；异常比操作分类更值得在收起时保留。
-    if (errors || interrupted || denied) {
-        return [calls + ' 次调用', errors && errors + ' 次失败', denied && denied + ' 次拒绝',
-            interrupted && interrupted + ' 次未完成'].filter(Boolean).join(' · ');
-    }
-    if (counts.size > 3 || counts.has('工具')) return calls + ' 次工具调用';
-    return [...counts].map(([label, n]) => label + ' ' + n + ' 次').join(' · ');
+    const parts: string[] = [];
+    if (explore) parts.push('已查阅 ' + explore + ' 项');
+    if (run) parts.push('已执行 ' + run + ' 命令');
+    if (changed) parts.push('已修改 ' + changed + ' 文件');
+    if (other) parts.push(calls === other ? calls + ' 次工具调用' : '其他操作 ' + other + ' 次');
+    if (errors) parts.push(errors + ' 次失败');
+    if (denied) parts.push(denied + ' 次拒绝');
+    if (interrupted) parts.push(interrupted + ' 次未完成');
+    return parts.join('，');
 }
 
 // 仅用于显示已执行命令。命中后整行省略，避免只遮住引号内的第一个词；不改变审批原文。

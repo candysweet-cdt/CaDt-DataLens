@@ -165,9 +165,23 @@ test('引用块：流式最终回答的「正在思考…」也画进引用块�
     assert.match(css,
         /\.ai-tool-chain-quote \.ai-process \+ \.ai-msg\.assistant:has\(> \.ai-think\) \{\s*margin-top: -12px;/,
         '流式最终回答与折叠体之间未收掉 12px 间距，竖线会断成两截');
+    // 中间回复是叙述：留在链外把引用块切开；它的思考经 ensureBody 拆出来留在所属引用块里。
+    assert.equal(/\.ai-tool-chain-quote \.ai-process-body[^{]*\.ai-think \{[^}]*border: 0;/.test(css), false,
+        '过程思考行不得被去掉竖线（思考是引用块里的一步）');
+});
+
+test('引用块之间独立可折叠（对齐 ZCode 连续摘要组）：独立摘要头 + 默认收起 + 竖线在组内', () => {
+    const css = read('src/styles/ai.css');
+    assert.match(css, /\.ai-step-block, \.ai-step-block-body \{ display: contents; \}/,
+        '胶囊样式下步骤组 wrapper 必须透明（不能改动原有排版）');
+    assert.match(css, /\.ai-step-block-head \{ display: none; \}/, '胶囊样式下步骤组摘要头必须隐藏');
     assert.match(css,
-        /\.ai-tool-chain-quote \.ai-process-body > \.ai-msg\.assistant:not\(\.ai-chain > \.assistant\) > \.ai-think \{[\s\S]{0,120}border: 0;/,
-        '过程体里的中间回复思考不应画竖线（叙述段切断链条）');
+        /\.ai-tool-chain-quote \.ai-step-block-head \{[\s\S]{0,600}display: flex;[\s\S]{0,600}cursor: pointer;/,
+        '引用块样式的步骤组缺少独立可点的摘要头');
+    assert.match(css, /\.ai-tool-chain-quote \.ai-step-block\.collapsed \.ai-step-block-body \{ display: none; \}/,
+        '步骤组收起时必须隐藏组内竖线内容');
+    assert.match(css, /\.ai-tool-chain-quote \.ai-step-block\.collapsed \.ai-step-block-chev \{ transform: rotate\(-90deg\); \}/,
+        '步骤组收起时摘要头箭头应转向');
 });
 
 // ---- 引用块流式思考：等待占位不进引用块 + 单行跑马灯 ----
@@ -237,13 +251,21 @@ test('跑马灯文本：压成单行，只保留最新一截', () => {
 
 // ---- 分组口径：步骤进链，叙述与提问卡不进 ----
 
-test('分组：工具与思考进 .ai-chain，中间回复与提问卡留在链外', () => {
+test('分组：工具与思考进独立引用块，中间回复留在链外并切开引用块（对齐 ZCode）', () => {
     const blocks = read('src/ai/chat/ai-transcript-blocks.ts');
     assert.match(blocks, /export function processItemKind\(message: any\)/, '缺少过程项分类纯函数');
-    assert.match(blocks, /if \(kind === 'prose'\) chain = null;/, '分组口径被改动：叙述 / 提问卡不再切断链条');
-    assert.match(blocks, /kind === 'step' \? ensureChain\(\) : processBody/, '步骤未落进步骤链');
+    assert.match(blocks, /return aiTextOf\(message\.content\)\.trim\(\) \? 'prose' : 'step';/,
+        '中间回复必须判成 prose（留在引用块外，切开独立引用块）');
+    assert.match(blocks, /if \(kind === 'prose'\) \{/, 'prose 必须切开步骤块');
+    assert.match(blocks, /renderStepBlock\(pendingRun\)/, '连续步骤未渲染成独立折叠块');
+    assert.match(blocks, /const blockExpanded = storedBlock !== undefined \? storedBlock : false;/,
+        '引用块应默认收起（点摘要头展开，与 ZCode 摘要组同口径）');
+    assert.match(blocks, /quoteStepSummary\(run\)/, '引用块摘要头未按本组步骤统计');
+    // 中间回复的思考拆出来留在所属引用块（正文渲染时 hideThinking 避免重复）
+    assert.match(blocks, /thinkOnly: true/, '中间回复的思考未拆进步骤块');
+    assert.match(blocks, /hideThinking: true/, '中间回复正文渲染时未跳过思考（会重复一行）');
     // 最终回答的思考也算一步，必须挂进链里
-    assert.match(blocks, /ensureChain\(\)\.appendChild\(deps\.blocks\.thinking\(/,
+    assert.match(blocks, /deps\.blocks\.thinking\(finalItem\.message, finalItem\.index, session\)/,
         '最终回答的思考块没挂进步骤链（会在竖线旁留一张孤卡）');
 });
 
@@ -271,10 +293,14 @@ test('引用块摘要：按工具记录计数；跳过提问和模型消息，�
     const messages = [item('reader', {role: 'assistant'}), item('ask_user', {ask: {}})];
     assert.equal(quoteStepSummary(messages), '');
     messages.push(item('read_file'), item('list_dir'), item('browser_batch'));
-    assert.equal(quoteStepSummary(messages), '查看 2 次 · 浏览器 1 次');
-    assert.equal(quoteStepSummary([...messages, item('plugin__custom')]), '4 次工具调用');
+    assert.equal(quoteStepSummary(messages), '已查阅 2 项，其他操作 1 次');
+    assert.equal(quoteStepSummary([...messages, item('plugin__custom')]), '已查阅 2 项，其他操作 2 次');
     assert.equal(quoteStepSummary([...messages, item('run_command', {status: 'error'}),
-        item('write_file', {approval: {state: 'denied'}})]), '5 次调用 · 1 次失败 · 1 次拒绝');
+        item('write_file', {approval: {state: 'denied'}})]),
+        '已查阅 2 项，已执行 1 命令，已修改 1 文件，其他操作 1 次，1 次失败，1 次拒绝');
+    // ZCode 摘要组口径：中文逗号分隔，不用中点
+    assert.equal(quoteStepSummary([item('run_command'), item('run_command'), item('read_file')]),
+        '已查阅 1 项，已执行 2 命令');
 });
 
 test('引用块缩略标题：不复述脚本、提示词、输入内容、网址参数和未知工具原始参数', () => {

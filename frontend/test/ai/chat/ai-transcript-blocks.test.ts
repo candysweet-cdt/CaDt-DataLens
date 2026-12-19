@@ -428,7 +428,7 @@ test('压缩边界：存储降级归档单独标注，不冒充上下文压缩',
 
 // ---------- ⑥ 步骤链分组（.ai-chain） ----------
 
-test('连续工具消息收进同一条 .ai-chain，中间回复留在链外', withDom(async () => {
+test('连续工具步骤（含思考）收进独立引用块，中间回复留在链外切块', withDom(async () => {
     const host = fakeEl();
     // blocks.message 换成会真正落节点的桩：分组要看「谁被放进了哪个父节点」。
     const env = makeEnv({host, live: {startedAt: Date.now()}, blocks: {
@@ -453,15 +453,19 @@ test('连续工具消息收进同一条 .ai-chain，中间回复留在链外', w
     const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
     const body = fold.children.find((c) => c.className === 'ai-process-body');
     assert.ok(body, '流式中默认展开，body 应已建');
-    assert.equal(body.children.length, 3, '链 / 中间回复 / 链');
-    assert.equal(body.children[0].className, 'ai-chain');
-    assert.equal(body.children[0].children.length, 1, '首段只有一个工具');
-    assert.equal(body.children[1].className, 'ai-msg assistant', '中间回复不进链');
-    assert.equal(body.children[2].className, 'ai-chain');
-    assert.equal(body.children[2].children.length, 2, '连续两个工具共用一条链');
+    // 结构：独立引用块（工具）｜中间回复（链外）｜独立引用块（工具）
+    assert.equal(body.children.length, 3, '中间回复必须把引用块切成两个独立块');
+    assert.equal(body.children[0].className, 'ai-step-block');
+    const chain1 = body.children[0].children[1].children[0];
+    assert.equal(chain1.className, 'ai-chain');
+    assert.equal(chain1.children.length, 1, '首块只有一个工具');
+    assert.equal(body.children[1].className, 'ai-msg assistant', '中间回复不进引用块');
+    assert.equal(body.children[2].className, 'ai-step-block');
+    const chain2 = body.children[2].children[1].children[0];
+    assert.equal(chain2.children.length, 2, '连续两个工具共用后一个块');
 }));
 
-test('过程项分类：无正文的助手项（思考 / 空回合）算步骤，有正文的回复与提问卡算叙述', () => {
+test('过程项分类：无正文的助手项（思考 / 空回合）与工具算步骤，有正文的中间回复与提问卡算叙述', () => {
     // 纯函数单测：分组决定竖线裹住哪些块，任何一条判错都会让链条断开或多裹一块。
     assert.equal(processItemKind({role: 'tool'}), 'step');
     assert.equal(processItemKind({role: 'tool', ask: {questions: []}}), 'prose', '提问卡是交互卡，不是步骤行');
@@ -471,7 +475,8 @@ test('过程项分类：无正文的助手项（思考 / 空回合）算步骤�
     // 思考轮里只有 "\n\n" 这类纯空白正文也算步骤：否则「已深度思考」被挤出引用块、竖线被切碎
     assert.equal(processItemKind({role: 'assistant', content: '\n\n', reasoning: '想一想'}), 'step', '纯空白正文不是中间回复');
     assert.equal(processItemKind({role: 'assistant', content: ' \n\t ', reasoning: '想一想'}), 'step', '空白字符同理');
-    assert.equal(processItemKind({role: 'assistant', content: '中间回复'}), 'prose');
+    // 中间回复（带正文）是叙述：留在链外，引用块之间独立（对齐 ZCode）
+    assert.equal(processItemKind({role: 'assistant', content: '中间回复', reasoning: '想'}), 'prose');
     assert.equal(processItemKind({role: 'user'}), 'prose');
     // 应用消息（后台命令结束 / 会话投递 / 定时任务等自动注入指令）也是过程里的一步：
     // 引用块样式下收入竖线，不再把引用块切断（2026-12-19）；带截图 / 视频的一起收入。
@@ -496,7 +501,7 @@ test('过程项分类：无正文的助手项（思考 / 空回合）算步骤�
     assert.equal(processItemKind({role: 'user', systemNote: true, kind: 'slim-note'}), 'prose');
 });
 
-test('思考块与工具共用一条链，有正文的中间回复把链切断', withDom(async () => {
+test('思考块与工具共用一条链，有正文的中间回复把引用块切成独立两段', withDom(async () => {
     const host = fakeEl();
     const env = makeEnv({host, live: {startedAt: Date.now()}, blocks: {
         message: (message, index, _session, parent) => {
@@ -510,10 +515,10 @@ test('思考块与工具共用一条链，有正文的中间回复把链切断',
     const mod = createAITranscriptBlocks(env.deps);
     const g = group([
         {message: toolMsg({status: 'done'}), index: 1},
-        // 只带思考的助手项（工具轮的中间思考）：以前在链外，现在必须和工具同处一条链
+        // 只带思考的助手项（工具轮的中间思考）：和工具同处一条链
         {message: assistantMsg({status: 'done', content: '', reasoning: '想一想'}), index: 2},
         {message: toolMsg({status: 'done'}), index: 3},
-        // 有正文的中间回复：叙述，切断链条
+        // 有正文的中间回复：叙述，切开引用块（对齐 ZCode）
         {message: assistantMsg({status: 'done', content: '中间'}), index: 4},
         {message: toolMsg({status: 'done'}), index: 5},
         {message: assistantMsg({status: 'done', content: '答'}), index: 6},
@@ -522,11 +527,14 @@ test('思考块与工具共用一条链，有正文的中间回复把链切断',
 
     const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
     const body = fold.children.find((c) => c.className === 'ai-process-body');
-    assert.equal(body.children[0].className, 'ai-chain');
-    assert.equal(body.children[0].children.length, 3, '工具 / 思考 / 工具共用一条链');
-    assert.equal(body.children[1].className, 'ai-msg assistant', '中间回复不进链');
-    assert.equal(body.children[2].className, 'ai-chain');
-    assert.equal(body.children[2].children.length, 1);
+    assert.equal(body.children.length, 3, '独立引用块 / 中间回复 / 独立引用块');
+    const chain1 = body.children[0].children[1].children[0];
+    assert.equal(body.children[0].className, 'ai-step-block');
+    assert.equal(chain1.className, 'ai-chain');
+    assert.equal(chain1.children.length, 3, '工具 / 思考 / 工具共用一条链');
+    assert.equal(body.children[1].className, 'ai-msg assistant', '中间回复留在链外');
+    assert.equal(body.children[2].className, 'ai-step-block');
+    assert.equal(body.children[2].children[1].children[0].children.length, 1);
 }));
 
 test('最终回答的思考块也挂进步骤链（不留竖线旁的孤卡）', withDom(async () => {
@@ -556,8 +564,11 @@ test('最终回答的思考块也挂进步骤链（不留竖线旁的孤卡）',
     const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
     const body = fold.children.find((c) => c.className === 'ai-process-body');
     assert.equal(placed.length, 1, '最终回答的思考块应已渲染');
-    assert.ok(body.children[0].children.includes(placed[0]), '思考块要落在步骤链里');
-    assert.equal(body.children[0].className, 'ai-chain');
+    const block = body.children[0];
+    const chain = block.children[1].children[0];
+    assert.equal(block.className, 'ai-step-block');
+    assert.equal(chain.className, 'ai-chain');
+    assert.ok(chain.children.includes(placed[0]), '思考块要落在步骤链里');
 }));
 
 test('纯空白正文的思考轮留在步骤链里，不被提拔成最终回答（引用块竖线不断）', withDom(async () => {
@@ -587,9 +598,11 @@ test('纯空白正文的思考轮留在步骤链里，不被提拔成最终回�
 
     const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
     const body = fold.children.find((c) => c.className === 'ai-process-body');
-    assert.equal(body.children.length, 1, '整轮只有一条步骤链，思考与工具不被纯空白正文切段');
-    assert.equal(body.children[0].className, 'ai-chain');
-    assert.equal(body.children[0].children.length, 4, '工具 / 思考 / 工具 + 最终回答思考全部挂进同一链');
+    assert.equal(body.children.length, 1, '整轮只有一个引用块，思考与工具不被纯空白正文切段');
+    assert.equal(body.children[0].className, 'ai-step-block');
+    const chain = body.children[0].children[1].children[0];
+    assert.equal(chain.className, 'ai-chain');
+    assert.equal(chain.children.length, 4, '工具 / 思考 / 工具 + 最终回答思考全部挂进同一链');
 }));
 
 test('引用块样式：过程块流式中默认展开（不再整块默认收起）', withDom(async () => {
@@ -625,40 +638,102 @@ test('提问卡不进步骤链（卡片自带交互，不能被竖线裹住）',
 
     const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
     const body = fold.children.find((c) => c.className === 'ai-process-body');
-    const chains = body.children.filter((c) => c.className === 'ai-chain');
-    assert.equal(chains.length, 2, '提问卡把工具链切成两段');
+    const chains = body.children
+        .filter((c) => c.className === 'ai-step-block')
+        .map((c) => c.children[1].children[0]);
+    assert.equal(chains.length, 2, '提问卡把工具链切成两段独立引用块');
     assert.equal(chains[0].children.length, 1);
     assert.equal(chains[1].children.length, 1);
     assert.ok(body.children.some((c) => c.className === 'ai-msg tool'), '提问卡直接挂在 body 上');
 }));
 
-test('引用块过程汇总：已收尾轮次只汇总一次；展开 / 收起同步 aria-expanded，流式不留过期数字', withDom(async () => {
+test('引用块独立折叠：每组自带摘要头与开合状态，默认收起，点摘要头只切本组', withDom(async () => {
     const items = [
         {message: toolMsg({name: 'read_file', status: 'done'}), index: 1},
         {message: toolMsg({name: 'search_text', status: 'done'}), index: 2},
-        {message: assistantMsg({status: 'done'}), index: 3},
+        {message: assistantMsg({status: 'done', content: '中间'}), index: 3},
+        {message: toolMsg({name: 'run_command', status: 'done'}), index: 4},
+        {message: assistantMsg({status: 'done'}), index: 5},
     ];
-    const render = (live = null) => {
+    const firstHost = fakeEl();
+    const {deps: sharedDeps} = makeEnv({host: firstHost, live: {startedAt: Date.now()}, settings: {aiToolChainStyle: 'quote'}});
+    const mod = createAITranscriptBlocks(sharedDeps);
+    const render = () => {
         const host = fakeEl();
-        const {deps} = makeEnv({host, live});
-        createAITranscriptBlocks(deps).renderTurn(group(items, userMsg()), {id: 'quote', messages: []}, true, host);
-        return host.children.find((n) => n.className.includes('ai-process'))
-            .children.find((n) => n.className === 'ai-process-head');
+        sharedDeps.msgHost = () => host;
+        mod.renderTurn(group(items, userMsg()), {id: 'quote', messages: []}, true, host);
+        const fold = host.children.find((n) => n.className.includes('ai-process'));
+        const outerHead = fold.children.find((n) => n.className === 'ai-process-head');
+        const body = fold.children.find((n) => n.className === 'ai-process-body');
+        return {outerHead, blocks: body.children.filter((n) => n.className === 'ai-step-block')};
     };
-    const head = render();
-    assert.equal(head.children.find((n) => n.className === 'ai-quote-summary').textContent, '查看 1 次 · 搜索 1 次');
-    assert.equal(head.getAttribute('aria-expanded'), 'false');
-    head.listeners.click[0]();
-    assert.equal(head.getAttribute('aria-expanded'), 'true');
-    head.listeners.click[0]();
-    assert.equal(head.getAttribute('aria-expanded'), 'false');
-    assert.equal(render({startedAt: Date.now()}).children.some((n) => n.className === 'ai-quote-summary'), false);
-    // 引用块样式（作者 2026-12-19）：折叠头不印 `| 文件操作 N 次…` 统计摘要，DOM 里也不建
-    const quoteHost = fakeEl();
-    const quoteEnv = makeEnv({host: quoteHost, settings: {aiToolChainStyle: 'quote'}});
-    createAITranscriptBlocks(quoteEnv.deps).renderTurn(group(items, userMsg()), {id: 'quote2', messages: []}, true, quoteHost);
-    const quoteHead = quoteHost.children.find((n) => n.className.includes('ai-process'))
-        .children.find((n) => n.className === 'ai-process-head');
-    assert.equal(quoteHead.children.some((n) => n.className === 'ai-quote-summary'), false,
-        '引用块样式折叠头不得出现 | 后的统计摘要');
+    const {outerHead, blocks} = render();
+    // 外层「已完成，用时…」头不印 `| 后统计摘要`（DOM 也不建）
+    assert.equal(outerHead.children.some((n) => n.className === 'ai-quote-summary'), false,
+        '外层折叠头不得出现 | 后的统计摘要');
+    assert.equal(blocks.length, 2, '中间回复把过程切成两个独立引用块');
+    const head1 = blocks[0].children[0];
+    const head2 = blocks[1].children[0];
+    assert.equal(head1.className, 'ai-step-block-head');
+    assert.equal(head1.children[1].textContent, '已查阅 2 项', '组头按本组工具统计');
+    assert.equal(head2.children[1].textContent, '已执行 1 命令');
+    // 默认收起（ZCode 摘要组口径）
+    assert.equal(blocks[0].classList.contains('collapsed'), true);
+    assert.equal(head1.getAttribute('aria-expanded'), 'false');
+    // 点第一组只展开第一组
+    head1.listeners.click[0]();
+    assert.equal(blocks[0].classList.contains('collapsed'), false);
+    assert.equal(head1.getAttribute('aria-expanded'), 'true');
+    assert.equal(blocks[1].classList.contains('collapsed'), true, '另一组状态不受影响');
+    head1.listeners.click[0]();
+    assert.equal(blocks[0].classList.contains('collapsed'), true);
+    assert.equal(head1.getAttribute('aria-expanded'), 'false');
+    // 重渲染保留手动展开状态（同组 key 稳定）
+    head2.listeners.click[0]();
+    const again = render();
+    assert.equal(again.blocks[1].classList.contains('collapsed'), false, '手动展开状态跨重绘保留');
+    assert.equal(again.blocks[0].classList.contains('collapsed'), true);
+}));
+
+test('中间回复的思考拆进所属引用块，正文在链外且不重复渲染思考', withDom(async () => {
+    const host = fakeEl();
+    const calls = [];
+    const placed = [];
+    const env = makeEnv({host, live: {startedAt: Date.now()}, settings: {aiToolChainStyle: 'quote'}, blocks: {
+        message: (message, index, _session, parent, options) => {
+            calls.push({content: message.content, hideThinking: !!(options && options.hideThinking)});
+            const node = fakeEl();
+            node.className = 'ai-msg ' + (message.role || '');
+            parent.appendChild(node);
+        },
+        thinking: (message) => {
+            const node = fakeEl();
+            node.className = 'ai-think';
+            placed.push(node);
+            return node;
+        },
+        changesSummary: () => fakeEl(),
+    }});
+    const mod = createAITranscriptBlocks(env.deps);
+    const g = group([
+        {message: toolMsg({name: 'read_file', status: 'done'}), index: 1},
+        {message: assistantMsg({status: 'done', content: '中间回复', reasoning: '想了想'}), index: 2},
+        {message: toolMsg({name: 'run_command', status: 'done'}), index: 3},
+        {message: assistantMsg({status: 'done'}), index: 4},
+    ], userMsg());
+    mod.renderTurn(g, {id: 's1', messages: []}, true, host);
+
+    const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
+    const body = fold.children.find((c) => c.className === 'ai-process-body');
+    // 第一组：工具 + 中间回复的思考；中间回复正文在链外；第二组：工具
+    assert.equal(body.children.length, 3);
+    const chain1 = body.children[0].children[1].children[0];
+    assert.equal(body.children[0].className, 'ai-step-block');
+    assert.equal(chain1.children.length, 2, '工具 + 拆出来的思考同在第一组');
+    assert.equal(placed.length, 1, '中间回复的思考只渲染一次（进引用块）');
+    assert.equal(chain1.children[1], placed[0]);
+    assert.equal(body.children[1].className, 'ai-msg assistant');
+    const prose = calls.find((c) => c.content === '中间回复');
+    assert.equal(prose && prose.hideThinking, true, '正文渲染必须跳过思考，避免重复');
+    assert.equal(body.children[2].className, 'ai-step-block');
 }));

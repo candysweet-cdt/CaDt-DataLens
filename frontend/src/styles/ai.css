@@ -4093,8 +4093,48 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
 .ai-tool-chain-quote.ai-step-hide-thinking .ai-agent-view-body .ai-agv-think { display: none; }
 .ai-tool-chain-quote .ai-agent-view-body { gap: 0; }
 .ai-tool-chain-quote .ai-agent-view-body > :not(.ai-agv-tool,.ai-agv-think) { margin-block: 5px; }
-/* .ai-quote-summary（折叠头 `| 文件操作 N 次…` 统计）在任何样式下都不显示（作者 2026-12-19）。 */
+/* .ai-quote-summary（旧版折叠头 `| 文件操作 N 次…` 统计）在任何样式下都不显示（作者 2026-12-19）。 */
 .ai-quote-summary, .ai-step-quote-only, .ai-quote-think-label, .ai-think-ticker { display: none; }
+/* 连续步骤组（引用块）各自独立折叠：头是摘要（已查阅 N 项，已执行 N 命令…），下面是竖线步骤。
+   胶囊样式下 wrapper 透明、头隐藏，保持原有行距（与 ZCode 连续摘要组同构）。 */
+.ai-step-block, .ai-step-block-body { display: contents; }
+.ai-step-block-head { display: none; }
+.ai-tool-chain-quote .ai-step-block { display: block; min-width: 0; }
+.ai-tool-chain-quote .ai-step-block-body { display: block; min-width: 0; }
+.ai-tool-chain-quote .ai-step-block-head {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+    padding: 2px 6px 2px 2px;
+    border: none;
+    border-radius: var(--r-xs);
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--fs-11);
+    line-height: 1.5;
+    text-align: left;
+    cursor: pointer;
+}
+.ai-tool-chain-quote .ai-step-block-head:hover { background: none; color: var(--text); }
+.ai-tool-chain-quote .ai-step-block-chev {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    display: grid;
+    place-items: center;
+    transition: transform var(--dur-1) var(--ease-out);
+}
+.ai-tool-chain-quote .ai-step-block-chev svg { width: 9px; height: 9px; display: block; }
+.ai-tool-chain-quote .ai-step-block.collapsed .ai-step-block-chev { transform: rotate(-90deg); }
+.ai-tool-chain-quote .ai-step-block.collapsed .ai-step-block-body { display: none; }
+.ai-tool-chain-quote .ai-step-block-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 .ai-tool-chain-quote .ai-step-card-only,
 .ai-tool-chain-quote .ai-think.ai-step-waiting,
 .ai-tool-chain-quote .ai-think.thinking .ai-think-body:empty:not([data-lazy]),
@@ -4177,13 +4217,6 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     border-radius: 0;
     background: none;
     min-width: 0;
-}
-/* 过程体里带正文的中间回复（切断链条的叙述段）不算引用块：思考块照旧不画竖线。
-   选择器必须带 :not(.ai-chain > .assistant) 与上一条同特异性并排在后面，才压得住上一条。 */
-.ai-tool-chain-quote .ai-process-body > .ai-msg.assistant:not(.ai-chain > .assistant) > .ai-think {
-    margin: 0 0 0 9px;
-    padding: 0;
-    border: 0;
 }
 .ai-tool-chain-quote .ai-msg.assistant > .ai-think + .ai-bubble > .ai-md:has(> .ai-typing:only-child),
 .ai-tool-chain-quote .ai-bubble:has(> .ai-live-tools) > .ai-md:has(> .ai-typing:only-child) { display: none; }
