@@ -122,8 +122,7 @@ export function processItemKind(message: any): 'step' | 'prose' {
 
 export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
     // ---- 模块自持状态（宿主不再持有）----
-    const processFoldState = new Map<string, boolean>();   // 轮次折叠开合记忆
-    const processFoldTouched = new Set<string>();          // 流式中用户手动点过
+    const processFoldState = new Map<string, boolean>();   // 轮次折叠开合记忆（中途手动折叠保留到结束后）
 
     // 工具消息是否仍在等用户 / 外部事件（审批、回答、后台作业）：
     // 只有这类「组尾是 tool」才真是未完成。工具已执行完的轮次（典型：start_timer
@@ -282,11 +281,8 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
             fold.className = 'ai-process' + (turnRunning ? ' streaming' : '') + (isFoldHead ? '' : ' cont');
             (fold as HTMLElement).dataset.processKey = key;
             if (turnRunning) (fold as HTMLElement).dataset.processStart = String(Number(live.startedAt) || turnStartMs(group));
-            // 轮次已结束：丢掉「处理中点过折叠条」留下的记忆，回到完成后默认值。
-            if (!turnRunning && processFoldTouched.has(key)) {
-                processFoldTouched.delete(key);
-                processFoldState.delete(key);
-            }
+            // 中途手动折叠过的状态保留到结束后（作者 2026-12-19：中途能折、折了就一直是折的）：
+            // 不再在轮次结束时丢弃「处理中手动碰过」的记忆，否则收尾瞬间会按默认值跳回展开。
             const stored = processFoldState.has(key) ? processFoldState.get(key) : undefined;
             const quoteStyle = deps.settings.aiToolChainStyle === 'quote';
             const expanded = stored !== undefined
@@ -330,19 +326,23 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                 const head = document.createElement('button');
                 head.type = 'button';
                 head.className = 'ai-process-head';
-                head.disabled = !hasBody;
+                // 处理中（即使还没进任何步骤）也允许折叠：像 DSH 的「已工作…」那样，
+                // 中途点击收起进度，之后到达的工具/思考都落进收起的 body 里（作者 2026-12-19）。
+                const canToggle = hasBody || turnRunning;
+                head.disabled = !canToggle;
                 const chev = document.createElement('span');
                 chev.className = 'ai-process-chev';
                 chev.innerHTML = iconSvg('chevron-down');
-                if (!hasBody) chev.style.visibility = 'hidden';
+                if (!canToggle) chev.style.visibility = 'hidden';
                 const label = document.createElement('span');
                 label.className = 'ai-process-label';
                 // 流式时计时器在底部状态条（.ai-streaming-bar），fold 头只显示状态文本
                 label.textContent = turnRunning ? '处理中' : processFoldLabel(group, finalItem, turnRunning, live);
                 head.append(chev, label);
-                if (hasBody) head.setAttribute('aria-expanded', String(expanded));
-                // 只汇总已收尾的调用，流式增量追加不应留下过期计数。纯 CSS 切换时也能直接显示。
-                const summary = !turnRunning && hasBody ? quoteStepSummary(processAll) : '';
+                if (canToggle) head.setAttribute('aria-expanded', String(expanded));
+                // 引用块样式下折叠头不印统计摘要（作者 2026-12-19：`| 文件操作 3 次 · 命令 2 次`
+                // 这类 `|` 后面的根本不要显示）；胶囊卡片样式本就隐藏，这里直接不建节点。
+                const summary = !turnRunning && hasBody && !quoteStyle ? quoteStepSummary(processAll) : '';
                 if (summary) {
                     const detail = document.createElement('span');
                     detail.className = 'ai-quote-summary';
@@ -350,7 +350,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     head.appendChild(detail);
                 }
                 head.addEventListener('click', () => {
-                    if (!hasBody) return;
+                    if (!canToggle) return;
                     // 以用户点的折叠头为锚：开合会改变消息区高度（同一轮被提问卡隔开的续段
                     // 也跟着一起开合），不补偿就把正在看的这行顶走。先量锚点在视口里的位置。
                     const anchorBefore = head.getBoundingClientRect().top;
@@ -358,12 +358,10 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     const next = fold.classList.contains('collapsed');
                     processFoldState.set(key, next);
                     head.setAttribute('aria-expanded', String(next));
-                    // 轮次还在跑时记下「用户手动碰过」，等轮次结束后丢弃这条记忆。
-                    if (turnRunning) processFoldTouched.add(key);
-                    else processFoldTouched.delete(key);
                     // 同一轮被提问卡隔开的所有段落一起开合：只有一条折叠条，不能各段不同步。
                     // next = true 表示即将展开——先把各段懒建的 body 补齐，再统一撤掉 collapsed。
-                    if (next) segEnsureBody.forEach((fn) => fn());
+                    // 流式中点收起也先把空 body 建好：之后到达的工具卡要挂进这个折叠体里（否则落回顶层）。
+                    if (next || turnRunning) segEnsureBody.forEach((fn) => fn());
                     for (const node of foldScope.querySelectorAll('.ai-process')) {
                         if ((node as HTMLElement).dataset.processKey === key) node.classList.toggle('collapsed', !next);
                     }

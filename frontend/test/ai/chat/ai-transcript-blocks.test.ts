@@ -145,7 +145,7 @@ test('折叠 key 只到轮：段号不进 key', withDom(async () => {
 
 // ---------- ② 手动折叠记忆 ----------
 
-test('轮次结束后丢弃「流式中手动点过」的记忆，回到完成后默认值', withDom(async () => {
+test('轮次结束后保留「处理中手动折叠」的记忆，不弹回默认展开', withDom(async () => {
     const session = {id: 's1', messages: []};
     const g = group([{message: toolMsg({status: 'done'}), index: 1}], userMsg());
 
@@ -158,18 +158,31 @@ test('轮次结束后丢弃「流式中手动点过」的记忆，回到完成�
     const head = fold.children.find((c) => c.className === 'ai-process-head');
     head.listeners.click[0]();
     const collapsedAfterClick = fold.classList.contains('collapsed');
-    assert.equal(collapsedAfterClick, true, '流式中点一下即收起（并记下「用户手动碰过」）');
+    assert.equal(collapsedAfterClick, true, '流式中点一下即收起');
 
-    // 第二次：同一轮已结束。这一轮没有最终回答正文（组里只有一条 tool），
-    // 按设计「过程行是唯一信息载体」应默认**展开**——所以如果手动记忆没被清掉，
-    // 这里会保持收起，测试就会红。
+    // 第二次：同一轮已结束。没有最终回答正文时默认会展开，但用户中途折过了，
+    // 就保持收起（作者 2026-12-19：中途折了就一直是折的，收尾不跳回展开）。
     const doneHost = fakeEl();
     liveEnv.deps.streamOf = () => null;
     liveEnv.deps.msgHost = () => doneHost;
     liveMod.renderTurn(g, session, true, doneHost);
     const fold2 = doneHost.children.find((c) => c.className && c.className.includes('ai-process'));
-    assert.equal(fold2.classList.contains('collapsed'), false,
-        '结束后丢弃手动记忆，回到完成后默认（无正文 → 展开）');
+    assert.equal(fold2.classList.contains('collapsed'), true,
+        '结束后保留中途的手动折叠记忆（无正文也不会弹回展开）');
+}));
+
+test('中途折叠：处理中尚无步骤时折叠头也可点，点击即收起并预建空 body', withDom(async () => {
+    const host = fakeEl();
+    const streaming = assistantMsg({status: 'streaming', content: '', reasoning: ''});
+    const env = makeEnv({host, settings: {aiToolChainStyle: 'quote'}, live: {startedAt: Date.now() - 1000, assistant: streaming}});
+    const mod = createAITranscriptBlocks(env.deps);
+    mod.renderTurn(group([{message: streaming, index: 1}], userMsg()), {id: 'q-live', messages: []}, true, host);
+    const fold = host.children.find((c) => c.className && c.className.includes('ai-process'));
+    const head = fold.children.find((c) => c.className === 'ai-process-head');
+    assert.equal(head.disabled, false, '处理中（即使还没步骤）折叠头不能禁点');
+    head.listeners.click[0]();
+    assert.equal(fold.classList.contains('collapsed'), true, '中途点击即收起');
+    assert.ok(fold.children.some((c) => c.className === 'ai-process-body'), '收起时预建空 body，后续工具卡有处可挂');
 }));
 
 test('aiAlwaysCollapse：始终折叠时默认收起且预建 body（流式增量才找得到节点）', withDom(async () => {
@@ -640,4 +653,12 @@ test('引用块过程汇总：已收尾轮次只汇总一次；展开 / 收起�
     head.listeners.click[0]();
     assert.equal(head.getAttribute('aria-expanded'), 'false');
     assert.equal(render({startedAt: Date.now()}).children.some((n) => n.className === 'ai-quote-summary'), false);
+    // 引用块样式（作者 2026-12-19）：折叠头不印 `| 文件操作 N 次…` 统计摘要，DOM 里也不建
+    const quoteHost = fakeEl();
+    const quoteEnv = makeEnv({host: quoteHost, settings: {aiToolChainStyle: 'quote'}});
+    createAITranscriptBlocks(quoteEnv.deps).renderTurn(group(items, userMsg()), {id: 'quote2', messages: []}, true, quoteHost);
+    const quoteHead = quoteHost.children.find((n) => n.className.includes('ai-process'))
+        .children.find((n) => n.className === 'ai-process-head');
+    assert.equal(quoteHead.children.some((n) => n.className === 'ai-quote-summary'), false,
+        '引用块样式折叠头不得出现 | 后的统计摘要');
 }));

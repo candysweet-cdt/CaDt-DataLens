@@ -4093,6 +4093,7 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
 .ai-tool-chain-quote.ai-step-hide-thinking .ai-agent-view-body .ai-agv-think { display: none; }
 .ai-tool-chain-quote .ai-agent-view-body { gap: 0; }
 .ai-tool-chain-quote .ai-agent-view-body > :not(.ai-agv-tool,.ai-agv-think) { margin-block: 5px; }
+/* .ai-quote-summary（折叠头 `| 文件操作 N 次…` 统计）在任何样式下都不显示（作者 2026-12-19）。 */
 .ai-quote-summary, .ai-step-quote-only, .ai-quote-think-label, .ai-think-ticker { display: none; }
 .ai-tool-chain-quote .ai-step-card-only,
 .ai-tool-chain-quote .ai-think.ai-step-waiting,
@@ -4117,18 +4118,21 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
-    -webkit-mask-image: linear-gradient(to right, transparent, #000 10px);
-    mask-image: linear-gradient(to right, transparent, #000 10px);
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 10px), transparent);
 }
-.ai-think-ticker-track {
-    display: inline-flex;
-    width: max-content;
-    transform: translateX(var(--ai-ticker-shift, 0px));
-    transition: transform var(--dur-1) linear;
+/* 内容超宽才滚（JS 切 .is-overflow）：恒速 CSS 动画连续左移，token 更新只换文本不打断动画，
+   不会出现「过渡走完 → 等下一个 token → 再走一段」的顿挫。两份同文本首尾相接（间隔 3em）
+   平移 -50% 无缝循环。 */
+.ai-think-ticker-track { display: inline-flex; width: max-content; }
+.ai-think-ticker.is-overflow .ai-think-ticker-track { animation: ai-think-ticker-run 20s linear infinite; }
+.ai-think-ticker-seg { flex: none; padding-inline-end: 3em; }
+@keyframes ai-think-ticker-run {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
 }
-.ai-think-ticker-seg { flex: none; }
 @media (prefers-reduced-motion: reduce) {
-    .ai-think-ticker-track { transition: none; transform: none; }
+    .ai-think-ticker.is-overflow .ai-think-ticker-track { animation: none; transform: none; }
 }
 .ai-tool-chain-quote .ai-process-head {
     max-width: 100%;
@@ -4139,15 +4143,6 @@ button.ai-tool-link { border: 0; padding: 0; background: none; font: inherit; te
     font-variant-numeric: tabular-nums;
 }
 .ai-tool-chain-quote .ai-process-label { flex: none; }
-.ai-tool-chain-quote .ai-quote-summary {
-    display: block;
-    min-width: 0;
-    padding-inline-start: 8px;
-    border-inline-start: 1px solid var(--border);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
 .ai-tool-chain-quote .ai-process-body { padding-left: 6px; margin-top: 2px; }
 /* 气泡的常规「回复卡片」开关不应给每个思考步骤再套一层壳。 */
 #ai-panel.ai-assistant-card.ai-tool-chain-quote .ai-chain > .ai-msg.assistant {

@@ -140,19 +140,15 @@ function makeToolSpinner(reg: any, key: any) {
     return el;
 }
 
-// 引用块流式思考的跑马灯：把轨道实时定位到文本末尾（新字从视口右缘出现、旧字左移），
-// 位移随每次思考文本增长而推进——滚动速度天然等于思考输出速度，输出停下即停。
-// 短于视口时不位移；ticker 被 CSS 隐藏（display:none）时 clientWidth 为 0，跳过保留旧值。
-function syncThinkTickerTail(ticker: any) {
-    const track = ticker.querySelector('.ai-think-ticker-track') as HTMLElement | null;
+// 引用块流式思考的跑马灯：内容超宽时切 .is-overflow，交给 CSS 连续左滚（author 2026-12-19：
+// 原先每帧改 --ai-ticker-shift + 120ms transition，token 到达不均匀会走一段停一段；
+// 改成恒速 CSS 动画后位移连续，文本更新只替换内容不打断动画）。
+// 短于视口不滚；ticker 被 CSS 隐藏（display:none）时 clientWidth 为 0，跳过等可见时再判。
+function syncThinkTickerScroll(ticker: any) {
     const seg = ticker.querySelector('.ai-think-ticker-seg') as HTMLElement | null;
     const viewport = ticker.clientWidth;
-    if (!track || !seg || !viewport) return;
-    const overflow = Math.max(0, Math.ceil(seg.scrollWidth) - viewport);
-    const shift = overflow ? '-' + overflow + 'px' : '0px';
-    if (track.style.getPropertyValue('--ai-ticker-shift') !== shift) {
-        track.style.setProperty('--ai-ticker-shift', shift);
-    }
+    if (!seg || !viewport) return;
+    ticker.classList.toggle('is-overflow', seg.scrollWidth > viewport);
 }
 
 // 流式占位行的顺序对齐：只在顺序真的不同时返回最小的 insertBefore 操作。
@@ -1505,14 +1501,17 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                 label.className = 'ai-think-label';
                 const compact = document.createElement('span');
                 compact.className = 'ai-quote-think-label';
-                // 引用块样式的流式思考只占一行：思考文本在这一行里实时贴到末尾（随输出推进）。
+                // 引用块样式的流式思考只占一行：思考文本在这一行里连续左滚（两份同文本无缝衔接）。
                 const ticker = document.createElement('span');
                 ticker.className = 'ai-think-ticker';
                 const track = document.createElement('span');
                 track.className = 'ai-think-ticker-track';
-                const seg = document.createElement('span');
-                seg.className = 'ai-think-ticker-seg';
-                track.appendChild(seg);
+                for (let i = 0; i < 2; i++) {
+                    const seg = document.createElement('span');
+                    seg.className = 'ai-think-ticker-seg';
+                    if (i) seg.setAttribute('aria-hidden', 'true');
+                    track.appendChild(seg);
+                }
                 ticker.appendChild(track);
                 head.append(chev, label, compact, ticker);
                 head.addEventListener('click', () => {
@@ -1548,10 +1547,9 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
                     const tickerText = aiThinkTickerText(message.reasoning);
                     if (ticker.dataset.text !== tickerText) {
                         ticker.dataset.text = tickerText;
-                        const seg = ticker.querySelector('.ai-think-ticker-seg');
-                        if (seg) seg.textContent = tickerText;
+                        for (const seg of ticker.querySelectorAll('.ai-think-ticker-seg')) seg.textContent = tickerText;
                     }
-                    syncThinkTickerTail(ticker);
+                    syncThinkTickerScroll(ticker);
                 }
                 const guardState = message.guard && message.guard.state;
                 label.classList.toggle('ai-think-guard',

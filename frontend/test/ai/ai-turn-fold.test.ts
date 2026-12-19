@@ -86,9 +86,10 @@ test('轮次折叠：点头同步同一轮所有段', () => {
     assert.match(mod, /const foldScope: Element = turnOptions\.foldScope \|\| host;/);
     assert.match(mod, /for \(const node of foldScope\.querySelectorAll\('\.ai-process'\)\) \{/);
     assert.match(mod, /dataset\.processKey === key\) node\.classList\.toggle\('collapsed', !next\)/);
-    // 展开时每个段各自的懒建 body 都要补上（各段 ensureBody 是独立闭包）
+    // 展开时每个段各自的懒建 body 都要补上（各段 ensureBody 是独立闭包）；
+    // 流式中点收起也先补建：之后到达的工具卡要挂进这个折叠体里，否则落回顶层。
     assert.match(mod, /segEnsureBody\.push\(ensureBody\)/);
-    assert.match(mod, /if \(next\) segEnsureBody\.forEach\(\(fn\) => fn\(\)\)/);
+    assert.match(mod, /if \(next \|\| turnRunning\) segEnsureBody\.forEach\(\(fn\) => fn\(\)\)/);
 });
 
 test('轮次折叠：续段收起不占位，展开与首段同缩进', () => {

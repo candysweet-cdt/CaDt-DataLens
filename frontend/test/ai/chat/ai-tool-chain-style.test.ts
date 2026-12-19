@@ -180,13 +180,17 @@ test('等待模型响应占位：未收到思考 token 时在引用块下隐藏�
     assert.match(css, /\.ai-tool-chain-quote \.ai-think\.ai-step-waiting,/, '引用块下未隐藏等待占位行');
 });
 
-test('引用块流式思考：只占一行，思考文本实时贴到末尾（随输出推进），点击才展开', () => {
+test('引用块流式思考：只占一行，思考文本连续左滚（两份同文本无缝循环、超宽才滚），点击才展开', () => {
     const cards = read('src/ai/tools/ai-tool-cards.ts');
     assert.match(cards, /ticker\.className = 'ai-think-ticker'/, '思考行缺少跑马灯容器');
     assert.match(cards, /track\.className = 'ai-think-ticker-track'/, '思考行缺少跑马灯轨道');
+    assert.match(cards, /for \(let i = 0; i < 2; i\+\+\) \{[\s\S]{0,120}ai-think-ticker-seg/, '跑马灯必须两份同文本首尾相接');
     assert.match(cards, /aiThinkTickerText\(message\.reasoning\)/, '跑马灯文本未按思考内容更新');
-    assert.match(cards, /syncThinkTickerTail\(ticker\)/, '跑马灯未实时定位到文本末尾');
-    assert.match(cards, /Math\.ceil\(seg\.scrollWidth\) - viewport/, '跑马灯位移未按「内容宽 - 视口宽」推进');
+    assert.match(cards, /for \(const seg of ticker\.querySelectorAll\('\.ai-think-ticker-seg'\)\) seg\.textContent = tickerText/,
+        '两份片段要一起换文本（否则循环接缝处内容不一致）');
+    assert.match(cards, /syncThinkTickerScroll\(ticker\)/, '跑马灯未按溢出判定是否滚动');
+    assert.match(cards, /seg\.scrollWidth > viewport/, '跑马灯溢出判定缺失');
+    assert.match(cards, /ticker\.classList\.toggle\('is-overflow'/, '跑马灯未切 is-overflow 类');
     const css = read('src/styles/ai.css');
     assert.match(css,
         /\.ai-tool-chain-quote \.ai-think\.thinking:not\(\.ai-step-answered\) \.ai-think-ticker \{ display: block; \}/,
@@ -198,14 +202,18 @@ test('引用块流式思考：只占一行，思考文本实时贴到末尾（�
     assert.match(css,
         /\.ai-tool-chain-quote \.ai-msg\.assistant:not\(\.ai-chain > \.assistant\) > \.ai-think \{\s*padding: 0 0 0 8px;\s*margin: 0 0 0 6px;\s*border: 0;\s*border-left: 2px solid var\(--ai-card-line\);/,
         '最终回答的流式思考没画进引用块（竖线 / 缩进与 .ai-chain 不一致）');
-    // 作者口径（2026-12-19）：不再 20s 恒速循环滚动，位移由思考输出驱动（实时定位到最后）
-    assert.match(css,
-        /\.ai-think-ticker-track \{[\s\S]{0,160}transform: translateX\(var\(--ai-ticker-shift, 0px\)\);[\s\S]{0,60}transition: transform var\(--dur-1\) linear;/,
-        '跑马灯轨道未按 --ai-ticker-shift 实时位移（或缺少平滑过渡）');
-    assert.equal(/@keyframes ai-think-ticker-run|animation: ai-think-ticker-run/.test(css), false,
-        '跑马灯不应再保留恒速循环动画（20s 一圈与思考速度无关）');
-    assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.ai-think-ticker-track \{ transition: none; transform: none; \}/,
-        '减少动态偏好下跑马灯应停在开头不位移');
+    // 作者口径（2026-12-19）：每帧改 transform 会「走一段停一段」，改为超宽时恒速 CSS 动画连续左移
+    assert.match(css, /\.ai-think-ticker-track \{ display: inline-flex; width: max-content; \}/,
+        '跑马灯轨道缺少 max-content 布局');
+    assert.match(css, /\.ai-think-ticker\.is-overflow \.ai-think-ticker-track \{ animation: ai-think-ticker-run 20s linear infinite; \}/,
+        '跑马灯超宽时缺少恒速连续动画');
+    assert.match(css, /\.ai-think-ticker-seg \{ flex: none; padding-inline-end: 3em; \}/, '两份片段之间缺少间隔');
+    assert.match(css, /@keyframes ai-think-ticker-run \{\s*from \{ transform: translateX\(0\); \}\s*to \{ transform: translateX\(-50%\); \}/,
+        '跑马灯应向左连续滚（-50% 无缝循环）');
+    assert.equal(/--ai-ticker-shift|transition: transform var\(--dur-1\) linear/.test(css), false,
+        '不应再保留逐帧 shift + transition 的顿挫实现');
+    assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.ai-think-ticker\.is-overflow \.ai-think-ticker-track \{ animation: none; transform: none; \}/,
+        '减少动态偏好下跑马灯应停住不位移');
     // 单行护栏：标签不许被轨道挤扁换行（auto 基准会把「正在思考…」压成一字一行）
     assert.match(css, /\.ai-think-ticker \{[\s\S]{0,40}flex: 1 1 0;/,
         '跑马灯轨道必须以 0 为弹性基准，否则标签被挤扁换行');
@@ -213,6 +221,8 @@ test('引用块流式思考：只占一行，思考文本实时贴到末尾（�
         '思考行标签必须不收缩且不换行（跑马灯整行只占一行）');
     assert.match(css, /\.ai-quote-summary, \.ai-step-quote-only, \.ai-quote-think-label, \.ai-think-ticker \{ display: none; \}/,
         '跑马灯默认隐藏（胶囊样式不出现）');
+    assert.equal(/\.ai-tool-chain-quote \.ai-quote-summary\s*\{[^}]*display:\s*block/.test(css), false,
+        '引用块折叠头不应再显示 `| 文件操作 N 次…` 统计摘要');
 });
 
 test('跑马灯文本：压成单行，只保留最新一截', () => {
@@ -275,8 +285,13 @@ test('引用块缩略标题：不复述脚本、提示词、输入内容、网�
     assert.equal(hasSensitiveStepArgs('Authorization: Basic abc'), true);
     assert.equal(quoteStepPrimary('run_command', 'npm run test --token=private'), 'npm run test');
     assert.equal(quoteStepPrimary('background_command', 'git status -s'), 'git status');
-    assert.equal(quoteStepPrimary('run_command', 'unknownapp private'), '',
-        '未知程序不补「终端命令」同义标签（引用块会读成「终端 终端命令」）');
+    // 白名单外的程序也显示（不再退回「终端」一行空白）：压缩空白、限 64 字
+    assert.equal(quoteStepPrimary('run_command', 'unknownapp private'), 'unknownapp private');
+    assert.equal(quoteStepPrimary('run_command', '  unknownapp \n  private  '), 'unknownapp private');
+    assert.equal(quoteStepPrimary('run_command', 'unknownapp ' + 'x'.repeat(200)).length, 65, '超长命令截到 64 字 + 省略号');
+    // 但整条命令含疑似凭据时整段隐去（正文卡走「参数已隐藏」）
+    assert.equal(quoteStepPrimary('run_command', 'unknownapp --token=abc'), '', '凭据值不能进引用块摘要');
+    assert.equal(quoteStepPrimary('run_command', 'unknownapp https://u:p@host/x'), '', '带凭据 URL 整段隐去');
     // 白名单扩充：常用开发工具 + 常见子命令，仍只认前三词，敏感值不进摘要
     assert.equal(quoteStepPrimary('run_command', 'npx vitest run'), 'npx vitest run');
     assert.equal(quoteStepPrimary('run_command', 'npm.cmd run build'), 'npm.cmd run build');
@@ -284,7 +299,8 @@ test('引用块缩略标题：不复述脚本、提示词、输入内容、网�
     assert.equal(quoteStepPrimary('run_command', 'pip install -r requirements.txt'), 'pip install');
     assert.equal(quoteStepPrimary('run_command', 'docker compose up -d'), 'docker compose');
     assert.equal(quoteStepPrimary('run_command', 'git commit -m "secret"'), 'git commit');
-    assert.equal(quoteStepPrimary('run_command', 'C:\\private\\tool.exe x'), '', '带路径的程序不认');
+    assert.equal(quoteStepPrimary('run_command', 'C:\\private\\tool.exe x'), 'C:\\private\\tool.exe x',
+        '带路径的白名单外程序也照实显示');
     assert.equal(quoteStepPrimary('web_fetch', 'https://a:b@example.com/private?token=1'), 'example.com');
     assert.equal(quoteStepPrimary('web_fetch', 'file://'), '');
     assert.equal(quoteStepPrimary('read_file', 'theme.ts'), 'theme.ts');

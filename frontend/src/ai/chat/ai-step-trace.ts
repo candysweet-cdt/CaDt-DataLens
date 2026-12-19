@@ -72,8 +72,9 @@ export function hasSensitiveStepArgs(value: string): boolean {
     return /(?:bearer\s+|(?:token|password|passwd|pwd|api[-_]?key|secret|authorization|credential|private[-_]?key|cookie)["']?(?:\s*[=:]|\s+\S)|https?:\/\/[^/\s]+@)/i.test(value);
 }
 
-// 引用块收起的命令摘要：只显示「已知程序 + 公开子命令 / 参数」，未知程序与被引号包裹的
-// 私有路径不猜（前 3 个词里只有命中白名单的才会被印出来）。扩充常用命令走这两张表。
+// 引用块收起的命令摘要：白名单程序只显示「程序 + 公开子命令 / 参数」（前 3 个词里只有命中
+// 白名单的才会被印出来，敏感值不会跟着露出来）；白名单外的程序显式短文本整条显示（作者
+// 2026-12-19：藏起来只剩一行「终端」，看不出跑了什么），含疑似凭据时整段隐去。
 const SAFE_COMMAND_PROGRAMS = new Set([
     // JS / TS
     'node', 'npm', 'npx', 'pnpm', 'yarn', 'bun', 'deno', 'corepack', 'tsc', 'tsx',
@@ -115,20 +116,29 @@ const SAFE_COMMAND_SUBCOMMANDS = new Set([
 /** 使用现有显示名而非解析原始 arguments，限制敏感类型在自动展开的时间线里的内容。 */
 export function quoteStepPrimary(name: string, display: string): string {
     if (name === 'run_command' || name === 'background_command') {
-        // 未知程序返回空串（不写「终端命令」——动词已经是「终端 / 后台命令」，再补一句
-        // 同义标签只会变成「终端 终端命令」这种抽象搭配，作者 2026-12-19）。
-        const parts = display.trim().split(/\s+/, 3);
+        const command = display.trim().replace(/\s+/g, ' ');
+        if (!command) return '';
+        const parts = command.split(' ', 3);
         const program = String(parts[0] || '')
             .replace(/^(?:\.\/|\.\\)/, '')
             .replace(/\.(?:exe|cmd|bat)$/i, '')
             .toLowerCase();
-        if (!SAFE_COMMAND_PROGRAMS.has(program)) return '';
-        const safe = [parts[0]];
-        for (const part of parts.slice(1)) {
-            if (!SAFE_COMMAND_SUBCOMMANDS.has(part)) break;
-            safe.push(part);
+        const clip = (text: string) => (text.length > 64 ? text.slice(0, 64) + '…' : text);
+        if (SAFE_COMMAND_PROGRAMS.has(program)) {
+            // 已知程序：只印程序 + 公开子命令。后续词不在白名单即止（`git commit -m "x"` → `git commit`），
+            // 所以没把整条命令过凭据门也不会把敏感值漏到行上。
+            const safe = [parts[0]];
+            for (const part of parts.slice(1)) {
+                if (!SAFE_COMMAND_SUBCOMMANDS.has(part)) break;
+                safe.push(part);
+            }
+            return clip(safe.join(' '));
         }
-        return safe.join(' ');
+        // 白名单外的程序也显示（作者 2026-12-19）：藏起来只剩一行「终端」，看不出跑了什么。
+        // 这里印的是原命令前 64 字，所以必须先过凭据门——含 token / password / 带凭据 URL 的
+        // 整段不显示（正文卡里已有「…（参数已隐藏）」说明）。
+        if (hasSensitiveStepArgs(command)) return '';
+        return clip(command);
     }
     // 未识别工具通常把截断的原始参数当成主标题。引用块不复用它，也不复述输入、脚本、提示词。
     if (/^\s*[\[{]/.test(display)) return '';
