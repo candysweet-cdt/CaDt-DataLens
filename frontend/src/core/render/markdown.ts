@@ -4,9 +4,7 @@
 
 import MarkdownIt from 'markdown-it';
 import DOMPurify from 'dompurify';
-import hljs from 'highlight.js/lib/common';
-import dockerfileLang from 'highlight.js/lib/languages/dockerfile';
-import powershellLang from 'highlight.js/lib/languages/powershell';
+import hljs from './view-highlight.ts';
 import elixirLang from 'highlight.js/lib/languages/elixir';
 import erlangLang from 'highlight.js/lib/languages/erlang';
 import haskellLang from 'highlight.js/lib/languages/haskell';
@@ -19,9 +17,7 @@ import matlabLang from 'highlight.js/lib/languages/matlab';
 import nginxLang from 'highlight.js/lib/languages/nginx';
 import apacheLang from 'highlight.js/lib/languages/apache';
 import protobufLang from 'highlight.js/lib/languages/protobuf';
-import vimLang from 'highlight.js/lib/languages/vim';
 import stylusLang from 'highlight.js/lib/languages/stylus';
-import dosLang from 'highlight.js/lib/languages/dos';
 import fsharpLang from 'highlight.js/lib/languages/fsharp';
 import latexLang from 'highlight.js/lib/languages/latex';
 import propertiesLang from 'highlight.js/lib/languages/properties';
@@ -30,12 +26,8 @@ import markdownItKatex from '@vscode/markdown-it-katex';
 import {fenceClosed, widgetMode} from './widget-fence.ts';
 import {buildWidgetPlaceholder, widgetKindOf} from './widget.ts';
 
-// hljs common 只带 36 种语言；模型最爱输出的 dockerfile / powershell 不在其中，
-// 整块会走纯文本兜底（无 span、无色）。这里把常见语言补注册进来（各文件 1–8 KB，
-// 远小于全量语言包），别名由各语言定义自带（docker→dockerfile、ps1→powershell 等）。
+// 查看窗共用语言由 view-highlight 注册，Markdown 另补充常用围栏语言。
 // 仍未注册的语言名（vue / svelte / zig…）在 renderMarkdownCodeBlock 里按别名表归一后兜底。
-hljs.registerLanguage('dockerfile', dockerfileLang);
-hljs.registerLanguage('powershell', powershellLang);
 hljs.registerLanguage('elixir', elixirLang);
 hljs.registerLanguage('erlang', erlangLang);
 hljs.registerLanguage('haskell', haskellLang);
@@ -48,9 +40,7 @@ hljs.registerLanguage('matlab', matlabLang);
 hljs.registerLanguage('nginx', nginxLang);
 hljs.registerLanguage('apache', apacheLang);
 hljs.registerLanguage('protobuf', protobufLang);
-hljs.registerLanguage('vim', vimLang);
 hljs.registerLanguage('stylus', stylusLang);
-hljs.registerLanguage('dos', dosLang);
 hljs.registerLanguage('fsharp', fsharpLang);
 hljs.registerLanguage('latex', latexLang);
 hljs.registerLanguage('properties', propertiesLang);

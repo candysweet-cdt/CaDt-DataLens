@@ -7,7 +7,8 @@ import {mountAllocation, parseAllocation} from './widget-allocation.ts';
 import type {WidgetHost, WidgetView, WidgetState} from './widget-host.ts';
 import type {WidgetMode} from './widget-fence.ts';
 
-type Mode = Exclude<WidgetMode, 'static'>;
+// html 活卡有自己的挂载入口（widget-live.ts 的 mountLiveHtml），不进这里的 if/else 链。
+type Mode = Exclude<WidgetMode, 'static' | 'html'>;
 export type WidgetOwner = {
     key: string;
     workspace: string;

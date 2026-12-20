@@ -201,7 +201,16 @@ test('动态模式：独立标志、别名、冲突和 no-widget', () => {
     }
     assert.equal(widgetMode('allocation', 'allocation'), 'allocation');
     assert.equal(widgetMode('model', 'model'), 'static');
-    assert.equal(widgetMode('html interactive', 'html'), null);
+    // html / htm 默认是活卡（对齐 ZCode / Codex 的内嵌 HTML）；static 退回纯 CSS 静态卡
+    for (const info of ['html', 'htm', 'html interactive', 'html kind=mockup', 'html title="demo"']) {
+        assert.equal(widgetMode(info, info.startsWith('htm') ? 'htm' : 'html'), 'html', info);
+    }
+    assert.equal(widgetMode('html static', 'html'), 'static');
+    assert.equal(widgetMode('html static kind=card', 'html'), 'static');
+    assert.equal(widgetMode('HTML STATIC', 'html'), 'static');
+    for (const info of ['html no-widget', 'html static interactive', 'html kind=card kind=chart', 'html interactive interactive']) {
+        assert.equal(widgetMode(info, 'html'), null, info);
+    }
 });
 
 test('动态卡启用依赖实际 fence 收尾，不能靠 JSON 有效或模型已停止猜测', () => {

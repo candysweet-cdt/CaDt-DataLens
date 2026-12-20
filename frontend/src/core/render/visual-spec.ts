@@ -23,11 +23,41 @@ export const VISUAL_BUDGET = {
     liveCharts: 2, parkedStates: 128, canvasPixels: 2_000_000, maxDpr: 2,
     modelCovers: 12, modelCoverBytes: 32 * 1024 * 1024,
     galleryMaxItems: 60,
+    // 活 HTML 卡（widget-live.ts）：每窗同时挂载的 iframe 上限、高度钳制（上限对齐 ZCode 的 10000px）。
+    liveHtmlCards: 12, liveHtmlMaxHeight: 10000, liveHtmlMinHeight: 80,
 };
 
 // 可视化围栏语言清单（单一来源）：widget.js 的卡片渲染与 AI 工具名的「围栏误用」识别共用。
 // 这些是正文围栏的语言标记，不是可调用工具；模型偶尔会把它们误发成 function_call。
 export const WIDGET_LANGS = new Set(['svg', 'html', 'htm', 'mermaid', 'echarts', 'chart', 'graph', 'wordcloud', 'model', 'allocation', 'gallery']);
+
+// 活 HTML 卡片（widget-live.ts）里页面可以加载的 CDN 白名单：对齐 ZCode 的内联宿主，去掉它自家的 zcode.z.ai。
+// 只作用于 script / style / img / font / media；提示词里报给模型的清单也取自这里（单一来源）。
+const LIVE_CDN = ['https://cdnjs.cloudflare.com', 'https://cdn.jsdelivr.net', 'https://esm.sh', 'https://unpkg.com'];
+const LIVE_FONT_CDN = ['https://fonts.googleapis.com', 'https://fonts.gstatic.com', 'https://fonts.bunny.net'];
+export const LIVE_HTML_CDN: readonly string[] = Object.freeze([...LIVE_CDN, ...LIVE_FONT_CDN]);
+
+// 活 HTML 卡片的 CSP：connect / frame / form-action / base-uri 全封——页面发不出 fetch / XHR / WebSocket，
+// 也嵌不了子 frame（引导脚本删掉 chrome.webview 的纵深防御因此不会被嵌套绕过）。它作为文档第一个元素
+// （<meta>）写进 srcdoc，解析期即固化，后续脚本删不掉也放宽不了。
+export function liveHtmlCsp(): string {
+    const cdn = LIVE_CDN.join(' ');
+    const media = LIVE_HTML_CDN.join(' ');
+    return [
+        "default-src 'none'",
+        "script-src 'unsafe-inline' blob: data: " + cdn,
+        "style-src 'unsafe-inline' blob: data: " + media,
+        'img-src blob: data: ' + cdn,
+        'font-src blob: data: ' + media,
+        'media-src blob: data: ' + cdn,
+        "worker-src blob:",
+        "connect-src 'none'",
+        "frame-src 'none'",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+    ].join('; ');
+}
 
 // 主机自身的数值图和光栅封面共用独立文档壳；content 只能由宿主绘制器提供，不能接收围栏字符串。
 export function visualFigure(width: number, height: number, content: string) {
@@ -125,6 +155,29 @@ export const SHADOW_STYLE = [
     'input[type=checkbox]:checked::after{transform:rotate(45deg) scale(1)}',
     'a{color:var(--accent,#4f8cff)}',
 ].join('');
+
+// 活 HTML 卡片的基础样式：内边距对齐静态卡的 .ai-widget-body；svg 不再限高——iframe 按内容撑高，
+// min(1080px,200vh) 里的 vh 指的是卡片自己的视口，会让高度反馈来回震荡。
+export const LIVE_HTML_BASE_STYLE = 'html,body{margin:0}body{padding:10px 12px}svg{max-height:none}';
+
+// 活 HTML 卡片的主题样式：iframe 是不透明源，继承不到宿主的自定义属性。把 SHADOW_STYLE 引用到的变量
+// 与图表 / 系列色槽位按**计算值**抄成具体色值（界面主题、插件主题、全局令牌一并覆盖，不维护第二份色板），
+// 再接上把 :host 改写为 :root 的 SHADOW_STYLE——别名映射与预置类和静态卡是同一份。
+// color-scheme 一并带过去，卡片里的 prefers-color-scheme 才跟应用主题而不是操作系统。
+export function liveThemeCss(styles: CSSStyleDeclaration | null = currentVisualStyles()): string {
+    const names = new Set<string>();
+    for (const match of SHADOW_STYLE.matchAll(/var\((--[a-z0-9-]+)/gi)) names.add(match[1]!.toLowerCase());
+    for (const [, name] of CHART_COLOR_SLOTS) names.add(name);
+    for (let n = 1; n <= 9; n++) names.add('--viz-series-' + n);
+    const decls: string[] = [];
+    const scheme = styles?.colorScheme;
+    if (scheme === 'dark' || scheme === 'light') decls.push('color-scheme:' + scheme);
+    for (const name of names) {
+        const value = styles?.getPropertyValue(name)?.trim();
+        if (value) decls.push(name + ':' + value);
+    }
+    return ':root{' + decls.join(';') + '}' + SHADOW_STYLE.replace(':host{', ':root{');
+}
 
 // ===== SVG 消毒配置（svgSanitizeConfig） =====
 // SVG 产物的 DOMPurify 配置单一来源。三个消费方共用：core/widget.js 的 sanitizeWidgetHtml、
@@ -243,7 +296,7 @@ export const VISUAL_ROUTING = [
 const INLINE_VISUAL_BASE = [
     '# 内联可视化（inline-visual）',
     '',
-    '能画就别只写。回答里用 ```svg 或 ```html 围栏，应用会把代码块渲染成卡片；用户看到的是图，不是代码。',
+    '能画就别只写。回答里用 ```svg 或 ```html 围栏，应用会把代码块渲染成卡片：svg 是静态图，html 是可点击可输入的活卡；用户看到的是图，不是代码。',
     '',
     '## 1. 什么时候画',
     '',
@@ -268,15 +321,18 @@ const INLINE_VISUAL_BASE = [
     '- 一个围栏 = 一张卡片；一条回答最多 3 张，只留最关键的（单条上限 8 张，单块上限 200 KB）。',
     '- 卡片在整轮回答结束后挂载，流式期间显示「正在生成可视化」；不要为此把一张图拆成多段输出。',
     '- 想让它保持代码形态：围栏信息里加 no-widget，如 ```html no-widget。',
+    '- html 想要不可交互的静态卡：围栏信息写 ```html static。',
     '',
     '## 4. 硬性边界（写之前先记住）',
     '',
-    '- 没有 JavaScript：<script>、onclick 等事件属性、javascript: 会被清洗，写了等于没写。普通卡片仅支持纯 CSS（:hover、<details>、checkbox 技巧）；动态特例见第 15 节。',
-    '- 没有 <body> / <html>：body{}、html{} 选择器不生效，容器用 :host，其余用 class。也不要依赖 <header>/<footer> 的浏览器默认样式。',
-    '- 不引外链：CDN、远程字体、远程图片、@import、url(http…) 都会被去掉；图标用内联 SVG path 或字符。',
-    '- 不要 position:fixed（会被降级为 absolute），不要动画、自动播放、表单、弹窗。',
-    '- 样式写在 <style> 里（会注入到卡片的 shadow 内，只作用于卡片），或直接写 style 属性。',
-    '- 链接只有 http(s):// 与 mailto: 会交给系统浏览器，其它跳转被拦掉。',
+    '- svg 与静态卡片没有 JavaScript：<script>、onclick 等事件属性、javascript: 会被清洗，写了等于没写；只支持纯 CSS（:hover、<details>、checkbox 技巧）。其它交互形态见第 15 节。',
+    '- html 卡片默认是活卡：可以写内联 <script> 与事件属性，页面在沙箱里运行，用户能点击、输入、切换状态。沙箱里发不出 fetch / XHR / WebSocket，不能弹窗、不能嵌 iframe、访问不到应用；数据直接写进页面，提示用页面内元素，不要 alert。',
+    '- 写片段：不要 <!doctype>、<html>、<head>、<body> 标签；根容器用自带的 class（如 <div class="card">）。html 活卡是独立的页面文档，body{}、html{} 选择器会生效，但页面底色必须保持透明（不要给 html / body 铺背景），内容直接落在对话里；svg 与 ```html static 在 shadow 里，body{}、html{} 不生效，:host 只对它们有意义。也不要依赖 <header>/<footer> 的浏览器默认样式。',
+    '- html 卡片能引的库只有白名单 CDN：' + LIVE_CDN.join(' / ') + '（字体 ' + LIVE_FONT_CDN.join(' / ') + '）。其余围栏不引外链：CDN、远程字体、远程图片、@import、url(http…) 都会被去掉。图标用内联 SVG path 或字符。',
+    '- 其它围栏不要 position:fixed（会被降级为 absolute）、动画、自动播放、表单、弹窗。html 活卡可以用动画与表单控件（提交被拦），弹层只能显示在卡片自己的框内。',
+    '- html 活卡按内容自动撑高：不要写固定高度或 min-height:100vh 这类视口相对尺寸（会越撑越高），不要固定外宽、不要横向溢出（会在卡片里出现滚动条），也不要自己做内部滚动条。',
+    '- 样式写在 <style> 里或直接写 style 属性，只作用于这张卡片。',
+    '- 链接只有 http(s):// 会交给系统浏览器，其它跳转被拦掉。卡片整体展开、没有内部滚动，页内锚点（#id）不起作用，切换内容用脚本改 DOM。',
     '- 颜色零硬编码：不写 #fff、#fafafa、#333、rgb(255,255,255)、white 这类具体色值，全部用主题变量或 color-mix 生成。暗色主题下一条白底卡片会整块刺眼；模板兜底值（var(--x,#fff) 里逗号后的那个）只在变量缺失的异常环境出现，不许拿它当正常配色。',
     '',
     '## 5. 颜色必须跟主题走',
@@ -396,8 +452,8 @@ const INLINE_VISUAL_BASE = [
     '',
     '## 9. 常见错误',
     '',
-    '- 用 <script> 做交互 → 卡片里没有 JS，改成静态展示。',
-    '- 写 body{background:#fff} → 无效，深色主题下还会白白一片；改用 :host 或变量。',
+    '- 在 html 卡片里 fetch 数据、window.open、嵌 iframe → 被沙箱拦掉且没有提示；数据直接写进页面。',
+    '- 给 html / body 铺背景色、或给活卡写 min-height:100vh → 前者深色主题下整块刺眼（活卡是真实页面，这样的样式会生效），后者会越撑越高；页面底色保持透明，高度交给内容。',
     '- SVG 硬编码 width="1200" → 撑爆卡片；用 viewBox。',
     '- 把整段解释塞进节点 → 拆成「图 + 正文」。',
     '- 一条回答贴五张卡片 → 只保留最关键的一张。',
@@ -532,10 +588,12 @@ const LIVE_TEMPLATE = [
     '```echarts interactive',
     '{"xAxis":{"type":"category","data":["一月","二月","三月"]},"yAxis":{"type":"value"},"series":[{"name":"用量","type":"line","data":[8,12,9]}]}',
     '```',
-    '- 静态 HTML 的 range 不能连续联动；可用纯 CSS 离散切换：',
+    '- html 围栏默认就是活卡（仅主回答；其它界面与 ```html static 显示静态卡）。下例点击切换选中项：',
     '```html',
-    '<style>.switch[open]~.base{display:none}.switch[open]{color:var(--color-accent)}</style>',
-    '<details class="switch"><summary>切换高配</summary>12 GiB</details><span class="base">8 GiB</span>',
+    '<style>.pick{display:flex;gap:8px}.pick span{padding:2px 10px;border:1px solid var(--border);border-radius:var(--border-radius-md);color:var(--text);cursor:pointer}.pick .on{border-color:var(--color-accent);color:var(--color-accent)}</style>',
+    '<div class="pick"><span class="on" data-gib="8">8 GiB</span><span data-gib="12">12 GiB</span></div>',
+    '<p>已选 <b id="gib">8</b> GiB</p>',
+    '<script>document.querySelectorAll(".pick span").forEach(function(item){item.onclick=function(){document.querySelector(".pick .on").classList.remove("on");item.classList.add("on");document.getElementById("gib").textContent=item.dataset.gib}})</script>',
     '```',
 ].join('\n');
 

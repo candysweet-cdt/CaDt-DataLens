@@ -897,11 +897,8 @@ func hiddenApplySettings(inst *hiddenInstance) error {
 func hiddenAttachGuards(inst *hiddenInstance) error {
 	logf := inst.logf
 	// 不挂它时，带 Content-Disposition: attachment 的响应会默认落到用户的下载目录（实测）。
-	inst.handlers = append(inst.handlers, newBrowserEventHandler(wvIIDDownloadStartingEventHandler, logf, func(_, args uintptr) {
-		if args == 0 {
-			return
-		}
-		_ = wvSlotPutBool(unsafe.Pointer(args), wvDownloadStartingSlotPutCancel, true)
+	// 处理器构造与应用窗口共用（browser_download_windows.go），这里只定日志。
+	inst.handlers = append(inst.handlers, newDownloadCancelHandler(logf, func() {
 		inst.logf("INFO", "hidden-browser %s：已取消一次下载", inst.id)
 	}))
 	if err := wvAddDownloadCancel(inst.webview, inst.handlers[len(inst.handlers)-1]); err != nil {

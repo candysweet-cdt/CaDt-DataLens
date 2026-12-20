@@ -8,7 +8,10 @@
 // - 代码块内容先经 DOMPurify 清洗（去掉 script / 事件属性 / javascript: 协议），
 //   再放进 Shadow DOM：样式不外泄、主界面不受影响，脚本也不会执行。
 // - 卡片内的链接由外层拦截后交给系统浏览器，其它导航一律阻止。
+// - 例外：html 围栏默认是活卡（widget-live.ts）——源码原样进 sandbox iframe 运行脚本，
+//   边界换成「Go 侧 runtimeguard + CSP + sandbox」三层，见该文件头；html static 走上面的静态管线。
 import {mountDynamicWidget, type DynamicHandle} from './widget-dynamic.ts';
+import {mountLiveHtml} from './widget-live.ts';
 import {GALLERY_STYLE, mountGallery, parseGalleryFence} from './widget-gallery.ts';
 import type {FenceMeta} from './widget-fence.ts';
 import DOMPurify from 'dompurify';
@@ -642,6 +645,14 @@ export function enhanceWidgets(root: any, opts: any = {}) {
             node.querySelector('.ai-widget-actions')?.remove();
             node.querySelector('.ai-widget-body')?.remove();
         }
+        // html 活卡开关从关到开：上一帧是按静态卡挂的（静态卡不进 cards 登记表），要拆掉重挂成活卡。
+        // 流式期间不动它，等整轮结束那一帧再换。
+        if (node.dataset.widgetReady === '1' && node.dataset.widgetMode === 'html' && !opts.streaming &&
+            opts.owner && opts.modes?.html !== false) {
+            delete node.dataset.widgetReady;
+            node.querySelector('.ai-widget-actions')?.remove();
+            node.querySelector('.ai-widget-body')?.remove();
+        }
         if (node.dataset.widgetReady === '1') return;
         const lang = node.getAttribute('data-widget-lang') || 'html';
         const kind = node.getAttribute('data-widget-kind') || LANG_DEFAULT_KIND[lang] || 'card';
@@ -664,6 +675,26 @@ export function enhanceWidgets(root: any, opts: any = {}) {
         }
         node.classList.remove('ai-widget-oversize');
         const mode = node.dataset.widgetMode || 'static';
+        if (mode === 'html') {
+            // 活 HTML 卡：围栏已闭合且整轮结束才挂——iframe 被 park/restore 重新插入会重载，
+            // 流式期间每帧重渲染等于反复重跑脚本。只在有归属且开关打开时启用，其余退回静态卡。
+            if (node.dataset.widgetClosed !== '1' || opts.streaming) {
+                if (opts.streaming) node.classList.add('ai-widget-pending');
+                else {
+                    node.dataset.widgetStatus = 'fallback';
+                    node.querySelector('.ai-widget-src').hidden = false;
+                }
+                return;
+            }
+            node.classList.remove('ai-widget-pending');
+            if (opts.owner && opts.modes?.html !== false) {
+                ensureThemeObserver();
+                const dynamic = mountLiveHtml(node, code, opts);
+                cards.set(node, {owner, opts, dynamic, version: 0, attached: node.isConnected, parked: false});
+            } else mountCard(node, lang, kind, code, opts);
+            mounted++;
+            return;
+        }
         if (mode !== 'static') {
             if (node.dataset.widgetClosed !== '1') {
                 if (opts.streaming) node.classList.add('ai-widget-pending');

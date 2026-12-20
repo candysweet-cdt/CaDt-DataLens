@@ -28,16 +28,30 @@ for (const path of ['three/three.module.min.js','echarts/echarts.min.js']) {
     await mkdir(join(site,'vendor',path.split('/')[0]), {recursive:true});
     await copyFile(join(root,'public/vendor',path),join(site,'vendor',path));
 }
+// 主题变量定义在 html 上（活卡的主题样式读的是 documentElement 的计算样式）；--accent 故意写成变量链，
+// 卡里拿到具体色值才说明变量已展开。
 await writeFile(join(site,'index.html'), '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/style.css">' +
-    '<style>body{--text:#202020;--panel2:#fff;--border:#aaa;--accent:#345bba;--panel:#eee;--muted:#666;width:640px}' +
-    '.model-view-stage{width:620px;height:310px}</style></head><body' + (process.argv.includes('--native') ? ' data-native="yes"' : '') + '><script type="module" src="/entry.js"></script></body></html>');
+    '<style>html{--text:#202020;--panel2:#fff;--border:#aaa;--accent:var(--deep-accent);--deep-accent:#345bba;--panel:#eee;--muted:#666}' +
+    'body{width:640px}.model-view-stage{width:620px;height:310px}</style></head><body' + (process.argv.includes('--native') ? ' data-native="yes"' : '') + '><script type="module" src="/entry.js"></script></body></html>');
 if (process.argv.includes('--native')) {
     const {runNative} = await import('./widget-wails.mjs');
     try { await runNative(root,base); }
     finally { await cleanup(); }
     process.exit(0);
 }
+// /PRERENDER-* 是「本不该有」的请求的回环落点，只计数不回内容；/__hits 把计数交给夹具页核对。
+const hits = {};
 const server = createServer(async (req,res) => {
+    const pathname = new URL(req.url, 'http://fixture').pathname;
+    if (pathname === '/__hits') {
+        res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(hits));
+        return;
+    }
+    if (pathname.startsWith('/PRERENDER-')) {
+        hits[pathname.slice(1)] = (hits[pathname.slice(1)] || 0) + 1;
+        res.writeHead(204).end();
+        return;
+    }
     const file = req.url.split('?')[0].slice(1) || 'index.html';
     if (!/^[a-zA-Z0-9_./-]+$/.test(file) || file.includes('..')) return res.writeHead(400).end();
     try {
@@ -47,6 +61,19 @@ const server = createServer(async (req,res) => {
     } catch { res.writeHead(404).end(); }
 });
 await new Promise(r => server.listen(0,'127.0.0.1',r));
+// 夹具页把需要「真实用户点击」的位置放进 window.pendingClick：脚本模拟的点击 isTrusted 为 false，
+// 只有经浏览器输入管线派发的才算。派发完清掉并放行夹具页等待的 Promise。
+async function serveClicks(page) {
+    for (;;) {
+        await page.waitFor('!!window.fixture || window.fixtureErrors?.length>0 || !!window.pendingClick', {timeoutMs:50000});
+        const point = await page.evaluate('window.pendingClick || null');
+        if (!point) return;
+        await page.cdp.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:point.x, y:point.y});
+        await page.cdp.send('Input.dispatchMouseEvent', {type:'mousePressed', x:point.x, y:point.y, button:'left', clickCount:1});
+        await page.cdp.send('Input.dispatchMouseEvent', {type:'mouseReleased', x:point.x, y:point.y, button:'left', clickCount:1});
+        await page.evaluate('window.pendingClick = null; window.pendingClickResolve(); true');
+    }
+}
 async function check(search, i) {
     const exe = findBrowserExecutable();
     if (!exe) throw new Error('Chrome or Edge required; set CADT_SMOKE_BROWSER');
@@ -60,7 +87,7 @@ async function check(search, i) {
         });
         await page.addInitScript("window.fixtureErrors=[]; addEventListener('error',e=>fixtureErrors.push(e.message)); addEventListener('unhandledrejection',e=>fixtureErrors.push(String(e.reason)))");
         await page.navigate(url+'/'+search);
-        await page.waitFor('!!window.fixture || window.fixtureErrors?.length>0', {timeoutMs:50000});
+        await serveClicks(page);
         const errors = await page.evaluate("window.fixtureErrors.concat(performance.getEntriesByType('resource').filter(r=>/^https?:/.test(r.name) && new URL(r.name).origin!==location.origin).map(r=>r.name))");
         const result = await page.evaluate('window.fixture');
         console.log(i,JSON.stringify(result));
