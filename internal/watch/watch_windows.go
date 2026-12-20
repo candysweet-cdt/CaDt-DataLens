@@ -72,6 +72,10 @@ func watchDirectory(root string, stop <-chan struct{}, emit func(events []watchE
 }
 
 func watchDirectoryScoped(root string, recursive bool, stop <-chan struct{}, emit func(events []watchEvent, overflow bool), ready func()) error {
+	return watchDirectoryScopedChecked(root, recursive, stop, emit, ready, nil)
+}
+
+func watchDirectoryScopedChecked(root string, recursive bool, stop <-chan struct{}, emit func(events []watchEvent, overflow bool), ready func(), checked func(windows.Handle) error) error {
 	ptr, err := windows.UTF16PtrFromString(root)
 	if err != nil {
 		return err
@@ -89,6 +93,11 @@ func watchDirectoryScoped(root string, recursive bool, stop <-chan struct{}, emi
 		return err
 	}
 	defer windows.CloseHandle(handle)
+	if checked != nil {
+		if err := checked(handle); err != nil {
+			return err
+		}
+	}
 	event, err := windows.CreateEvent(nil, 0, 0, nil)
 	if err != nil {
 		return err

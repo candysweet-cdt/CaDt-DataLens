@@ -20,6 +20,8 @@ func Supported() bool { return false }
 // Show 空实现。
 func (t *Tray) Show() {}
 
+func (t *Tray) Visible() bool { return false }
+
 // Hide 空实现。
 func (t *Tray) Hide() {}
 

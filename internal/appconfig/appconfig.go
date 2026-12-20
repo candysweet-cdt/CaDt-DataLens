@@ -20,6 +20,7 @@ import (
 type Config struct {
 	OpenMode             string   `json:"openMode"`
 	SingleFileLaunchMode string   `json:"singleFileLaunchMode,omitempty"`
+	AutoStart            bool     `json:"autoStart,omitempty"`
 	CloseAction          string   `json:"closeAction,omitempty"`
 	PluginsPathMode      string   `json:"pluginsPathMode,omitempty"`
 	DisabledPlugins      []string `json:"disabledPlugins,omitempty"`
@@ -31,6 +32,20 @@ type Config struct {
 	// 刻意不提供写通道（没有 SetGitGuard 绑定）：这道闸要拦的就是 AI 执行的命令，
 	// 若开关也能被页面 JS / 插件 / 模型拨动，它就等于没有。启用只能由本机用户改这个文件。
 	GitGuard *GitGuard `json:"gitGuard,omitempty"`
+	// Capture 是屏幕截图设置（config.json 的 capture 段）。取值合法性归 internal/screencap：
+	// 本包只管磁盘形状；nil = 还没有这一段，引擎按默认值处理。
+	Capture *Capture `json:"capture,omitempty"`
+}
+
+// Capture 是 config.json 里 `capture` 一项的原始形状。键名与 screencap.Settings 一一对应，
+// 由 internal/screencap 的 parity 测试钉住。
+type Capture struct {
+	// Enabled 用指针区分「没写」与「写了 false」：没写 = 开启（默认值）。P0 没有设置页，这一段只能
+	// 手写，「只想换个热键」而漏写 enabled 不能被读成关闭。
+	Enabled    *bool  `json:"enabled,omitempty"`
+	Hotkey     string `json:"hotkey,omitempty"`
+	SaveDir    string `json:"saveDir,omitempty"`
+	CopyOnSave bool   `json:"copyOnSave,omitempty"`
 }
 
 // GitGuard 是 config.json 里 `gitGuard` 一项的原始形状。
@@ -157,11 +172,15 @@ func readConfig() (Config, error) {
 	if stored.DisabledPlugins != nil {
 		cfg.DisabledPlugins = stored.DisabledPlugins
 	}
+	cfg.AutoStart = stored.AutoStart
 	cfg.DeveloperMode = stored.DeveloperMode
 	cfg.DataSource = NormalizeMarketSource(stored.DataSource)
 	// 守卫配置原样透传（语义归 internal/gitguard 判）。不透传的话，设置页任何一次
 	// 「整份读回再写回」都会把用户手写的 gitGuard 静默抹掉。
 	cfg.GitGuard = stored.GitGuard
+	// 截图设置原样透传（取值合法性归 internal/screencap 判）；设置页任何一次「读回再写回」
+	// 都不能把用户手写的 capture 段静默抹掉。
+	cfg.Capture = stored.Capture
 	return cfg, nil
 }
 
@@ -208,6 +227,10 @@ func saveLocked(cfg Config) error {
 func OpenMode() string {
 	return Read().OpenMode
 }
+
+// AutoStart and SaveAutoStart store only the user's explicit choice.
+func AutoStart() bool             { return Read().AutoStart }
+func SaveAutoStart(on bool) error { return Update(func(c *Config) { c.AutoStart = on }) }
 
 // CloseAction 返回点窗口关闭按钮时的行为（exit / tray）。
 func CloseAction() string {

@@ -49,11 +49,12 @@ type Deps struct {
 // Busy 为真表示写权被另一个窗口持有（前端应保留 dirty，不要当冲突重载）；
 // MtimeMs 是写入后文件的新修改时间，前端直接更新缓存，省一次 Load。
 type SaveResult struct {
-	OK       bool   `json:"ok"`
-	Conflict bool   `json:"conflict,omitempty"`
-	Busy     bool   `json:"busy,omitempty"`
-	Error    string `json:"error,omitempty"`
-	MtimeMs  int64  `json:"mtimeMs,omitempty"`
+	OK           bool   `json:"ok"`
+	RecoveryFile string `json:"recoveryFile,omitempty"`
+	Conflict     bool   `json:"conflict,omitempty"`
+	Busy         bool   `json:"busy,omitempty"`
+	Error        string `json:"error,omitempty"`
+	MtimeMs      int64  `json:"mtimeMs,omitempty"`
 }
 
 // LeaseStatus 是便签写权租约的获取/探测结果。
@@ -355,7 +356,7 @@ func Save(d Deps, scope, workspace, doc string, baseMtimeMs int64) SaveResult {
 		switch {
 		case os.IsNotExist(statErr):
 			// 读到的 mtime>0 说明当时文件存在，现在没了：也是别处动过
-			return SaveResult{Conflict: true, Error: conflictPrefix + "快捷便签 已在其他窗口删除"}
+			return saveConflict(root, doc, "快捷便签 已在其他窗口删除")
 		case statErr != nil:
 			return SaveResult{Error: "检查快捷便签 状态失败：" + statErr.Error()}
 		}
@@ -364,11 +365,11 @@ func Save(d Deps, scope, workspace, doc string, baseMtimeMs int64) SaveResult {
 		// 被记成比缓存略早的时间。
 		fileMs := info.ModTime().UnixMilli()
 		if fileMs > baseMtimeMs || baseMtimeMs-fileMs > mtimeSlackMs {
-			return SaveResult{Conflict: true, Error: conflictPrefix + "快捷便签 已在其他窗口修改"}
+			return saveConflict(root, doc, "快捷便签 已在其他窗口修改")
 		}
 	} else if statErr == nil && info.Size() > 0 {
 		// 载入时还没有文件，期间已有人写入了内容：同样让前端重载，不静默覆盖
-		return SaveResult{Conflict: true, Error: conflictPrefix + "快捷便签 已在其他窗口创建"}
+		return saveConflict(root, doc, "快捷便签 已在其他窗口创建")
 	}
 	if err := atomfile.WriteFileAtomic(path, []byte(doc)); err != nil {
 		return SaveResult{Error: "写入快捷便签 失败：" + err.Error()}

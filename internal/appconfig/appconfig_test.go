@@ -67,6 +67,28 @@ func TestSaveReadRoundTrip(t *testing.T) {
 	}
 }
 
+func TestAutoStartIsExplicitAndPersistsAcrossSettings(t *testing.T) {
+	t.Setenv("AppData", t.TempDir())
+	if AutoStart() {
+		t.Fatal("enabled on fresh install")
+	}
+	if err := SaveAutoStart(true); err != nil {
+		t.Fatal(err)
+	}
+	if e := SaveCloseAction("tray"); e != nil {
+		t.Fatal(e)
+	}
+	if !AutoStart() {
+		t.Fatal("unrelated settings erased opt-in")
+	}
+	if e := SaveAutoStart(false); e != nil {
+		t.Fatal(e)
+	}
+	if AutoStart() || CloseAction() != "tray" {
+		t.Fatal("settings fields interfered")
+	}
+}
+
 func TestCloseActionDefaultAndRoundTrip(t *testing.T) {
 	t.Setenv("AppData", t.TempDir())
 	// 缺省是「每次询问」：点 X 弹三选一，让用户自己决定退出还是留后台

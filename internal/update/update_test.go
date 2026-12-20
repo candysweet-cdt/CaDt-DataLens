@@ -47,7 +47,7 @@ func TestCheckForUpdatesAvailable(t *testing.T) {
 	if !strings.Contains(info.Notes, "检查更新") {
 		t.Fatalf("notes missing release body: %q", info.Notes)
 	}
-	if info.PageUrl != updateReleasesPage || info.Status != "ok" {
+	if info.PageUrl != updateTagPageBase+"v1.1.0" || info.Status != "ok" {
 		t.Fatalf("unexpected page/status: %+v", info)
 	}
 }
@@ -61,6 +61,9 @@ func TestCheckForUpdatesCurrent(t *testing.T) {
 	if info.HasUpdate {
 		t.Fatalf("expected no update: %+v", info)
 	}
+	if info.PageUrl != updateTagPageBase+"v1.0.0" {
+		t.Fatalf("expected tag page for latest release, got %q", info.PageUrl)
+	}
 }
 
 func TestCheckForUpdatesNoRelease(t *testing.T) {
@@ -71,6 +74,9 @@ func TestCheckForUpdatesNoRelease(t *testing.T) {
 	}
 	if info.Status != "no-release" || info.LatestVersion != "" {
 		t.Fatalf("unexpected no-release info: %+v", info)
+	}
+	if info.PageUrl != updateReleasesPage {
+		t.Fatalf("expected releases page fallback when no release, got %q", info.PageUrl)
 	}
 }
 

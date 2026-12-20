@@ -1,5 +1,6 @@
 // 终端会话管理与菜单：新建/激活/关闭/移除标签页、主题同步、shell 与标签右键菜单、重命名。
 // 从 terminal-ui.js 拆出；terminalUI 状态、shell 标签、cwd/theme、runGitCommit 由宿主经 deps 注入。
+import {awaitHandoff, handoffOutput} from './session/term-handoff.ts';
 import {iconSvg} from '../core/icons.ts';
 import {termKeyAction} from './term-keys.ts';
 import {matchLinks, linkRangeInRows, linkHitAt} from './term-links.ts';
@@ -7,19 +8,21 @@ import {matchLinks, linkRangeInRows, linkHitAt} from './term-links.ts';
 // ===== 终端会话服务与输出缓冲 =====
 type TerminalSessionsDeps = {
     TERM_SHELL_LABELS: Record<string, string>;
-    applySettings: () => void;
-    backend: { [key: string]: (...args: any[]) => Promise<any> };
+    detached?: boolean;
+    applySettings?: () => void;
+    backend: Record<'GetClipboardText' | 'TermCreate' | 'RegisterEventOwner' | 'TermWrite' | 'TermResize' |
+        'TermClose' | 'TermRead' | 'PopOutTerminal' | 'TermShells', (...args: any[]) => Promise<any>>;
     copyText: (text: string, label?: string) => void;
     ctxMenu: { open: (items: unknown[], x: number, y: number, opts?: unknown) => void };
     els: Record<string, any>;
     flash: (msg: string, error?: boolean) => void;
-    openBrowserTab: (...args: any[]) => void;
-    openNameDialog: (...args: any[]) => void;
-    refreshGitStatus: () => void;
+    openBrowserTab?: (...args: any[]) => void;
+    openNameDialog?: (...args: any[]) => void;
+    refreshGitStatus?: () => void;
     rt: Record<string, any>;
-    setDragCursor: (...args: any[]) => void;
+    setDragCursor?: (...args: any[]) => void;
     settings: Record<string, any>;
-    termCwd: () => string;
+    termCwd?: () => string;
     termTheme: () => any;
     terminalUI: Record<string, any>;
     toggleTerminalPanel: (...args: any[]) => void;
@@ -31,10 +34,29 @@ export function createTerminalSessions(deps: TerminalSessionsDeps) {
 // await TermCreate resolve 后才把 session 注册进 map：先到的事件原先被静默丢弃，
 // 首屏 banner/提示符残缺，转义序列被拦腰截断会一直乱下去。现在先暂存，
 // attachTermSession 注册后按序回放。
+type ResumeStream = ReturnType<typeof handoffOutput>;
+const resumeStreams = new Map<string, ResumeStream>();
+const attaching = new Map<string, Promise<ReturnType<typeof attachTermSession>>>();
+const legacy = new Set<string>();
+const handoffAbort = new Map<string, AbortController>();
+const outgoing = new Map<string,{returned: boolean}>();
+
 const pendingTermOut = new Map(); // id -> {buf, at}
 // popoutLabels：弹出期间记住页签名（含用户自定义名），接回时原样恢复——
 // 否则接回按 shell 名重起标签，「本地」会变成「PowerShell 7」（用户实测）。
-const popoutLabels = new Map(); // id -> {label, custom}
+type PopoutLabel = {label:string; custom:boolean; aiSessionId:string};
+const popoutLabels = new Map<string,PopoutLabel>();
+function rememberPopout(id:string, s:{customName:string;defaultLabel:string;aiSessionId:string}) {
+    if (!popoutLabels.has(id) && popoutLabels.size >= 256) {
+        const oldest=popoutLabels.keys().next().value;
+        if(oldest!==undefined)popoutLabels.delete(oldest);
+    }
+    popoutLabels.set(id,{label:s.customName||s.defaultLabel,custom:!!s.customName,aiSessionId:s.aiSessionId});
+}
+function forgetClosedPopout(id:string) {
+    const pending=outgoing.get(id); if(pending) pending.returned=true;
+    popoutLabels.delete(id); removeTermSession(id);
+}
 const PENDING_TERM_OUT_MAX = 256 * 1024;
 // 广播兜底缓冲是**短命**的：owner 登记竞态期（Go 回退广播）每个窗口都会收到
 // 非，己会话的输出并暂存——该 id 永远不会被本窗口 attach，条目必须过期丢弃，
@@ -44,6 +66,17 @@ const PENDING_TERM_OUT_MAX_KEYS = 8;
 
 function writeTermOut(data: any) {
     if (!data || !data.id) return;
+    const resumed = resumeStreams.get(data.id);
+    if (resumed && !legacy.has(data.id)) {
+        if (data.end != null) {
+            resumed.push(String(data.data || ''), Number(data.end));
+            return;
+        }
+        // An older producer cannot certify a replay boundary: explicitly switch to its
+        // existing best-effort behavior, never advance a verified byte cursor from a guess.
+        legacy.add(data.id);
+        deps.flash('此终端未提供输出位置，交接期间无法校验是否重复', true);
+    }
     const s = deps.terminalUI.sessions.get(data.id);
     if (s) {
         s.term.write(data.data || '');
@@ -60,7 +93,8 @@ function writeTermOut(data: any) {
     if (!entry || Date.now() - entry.at > PENDING_TERM_OUT_TTL) {
         // 新条目或已过期：过期说明这个 id 在本窗口就是无人认领的，丢弃旧尾巴
         pendingTermOut.delete(data.id);
-        pendingTermOut.set(data.id, {buf: data.data || '', at: Date.now()});
+        if (pendingTermOut.size >= PENDING_TERM_OUT_MAX_KEYS) pendingTermOut.delete(pendingTermOut.keys().next().value);
+        pendingTermOut.set(data.id, {buf: String(data.data || '').slice(-PENDING_TERM_OUT_MAX), at: Date.now()});
         return;
     }
     entry.at = Date.now();
@@ -208,7 +242,7 @@ async function createTermSession(shell: any = '', meta: any = null) {
     }
     let created;
     try {
-        created = await deps.backend.TermCreate(termDefaultCols(), termDefaultRows(), shell, deps.termCwd());
+        created = await deps.backend.TermCreate(termDefaultCols(), termDefaultRows(), shell, deps.termCwd?.() || '');
     } catch (e) {
         deps.flash('创建终端失败：' + e, true);
         return null;
@@ -315,9 +349,9 @@ function attachTermSession(id: any, usedShell: any, opts: any = {}) {
         showTermTabMenu(id, e.clientX, e.clientY);
     });
     document.getElementById('term-tabs')!.appendChild(tab);
-    const session = {id, term, fit, host, tab, shell: usedShell, baseName,
+    const session = {id, term, fit, host, tab, shell: usedShell, cwd: String(opts.cwd || ''), baseName,
         defaultLabel: label.textContent, defaultTitle: label.title, customName: '', aiSessionId: '',
-        syncedCols: 0, syncedRows: 0, resizeTimer: null};
+        syncedCols: 0, syncedRows: 0, resizeTimer: null, focusTimer: undefined as ReturnType<typeof setTimeout> | undefined};
     // AI 来源标记（terminal 工具 open 传入发起会话 id）：term-exit 时 main.js 据此把
     // 「shell 已退出」投给 AI 会话信箱；用户自己开的终端没有该标记，退出不打扰会话。
     if (opts.aiSessionId) session.aiSessionId = opts.aiSessionId;
@@ -333,7 +367,9 @@ function attachTermSession(id: any, usedShell: any, opts: any = {}) {
         showTermAreaMenu(session, e.clientX, e.clientY, termLinkAtPointer(session, e));
     });
     activateTermSession(id);
-    setTimeout(() => {
+    session.focusTimer = setTimeout(() => {
+        session.focusTimer = undefined;
+        if (deps.terminalUI.sessions.get(id) !== session || deps.terminalUI.activeId !== id) return;
         try {
             fitTerm(session);
             term.focus();
@@ -406,16 +442,21 @@ function fitActiveTerm() {
 async function closeTermSession(id: any) {
     try {
         await deps.backend.TermClose(id);
-    } catch (e) {}
+    } catch (e) { deps.flash('关闭终端失败：' + String(e), true); return; }
     removeTermSession(id);
     if (!deps.terminalUI.sessions.size) deps.toggleTerminalPanel(false);
     else activateTermSession(deps.terminalUI.order[deps.terminalUI.order.length - 1]);
 }
 
 function removeTermSession(id: any) {
+    resumeStreams.get(id)?.dispose(); resumeStreams.delete(id);
+    handoffAbort.get(id)?.abort(); handoffAbort.delete(id);
+    attaching.delete(id);
+    legacy.delete(id);
     const s = deps.terminalUI.sessions.get(id);
     if (s) {
         if (s.resizeTimer) clearTimeout(s.resizeTimer);
+        if (s.focusTimer) clearTimeout(s.focusTimer);
         try {
             s.term.dispose();
         } catch (e) {}
@@ -430,48 +471,67 @@ function removeTermSession(id: any) {
 // 回放字符预算：ConPTY 环形缓冲 64 KiB，TermRead 上限 20k 字符——够最近几屏加少量回滚。
 const TERM_REPLAY_CHARS = 20000;
 
-// attachResumedTermSession：把「当前不归本窗口渲染」的已存在会话接回本窗口。
-// 终端独立窗口装载与主窗口收回共用这一条路径。先切事件归属、取环形缓冲快照，
-// 再在一个同步段里丢弃暂存缓冲（快照已覆盖）→ 挂载（不 flush）→ 回放，之后到达
-// 的输出直接写入：既不丢输出，也不会因回放与缓冲重叠而双写。
-async function attachResumedTermSession(id: any, shell: any) {
+// Subscribe before taking ownership. Snapshot and live offsets refer to the same normalized UTF-8 stream.
+async function attachResumedTermSession(id: string, shell: string) {
     const existing = deps.terminalUI.sessions.get(id);
     if (existing) {
         activateTermSession(id);
         return existing;
     }
-    if (deps.backend.RegisterEventOwner) {
-        Promise.resolve(deps.backend.RegisterEventOwner('term', id)).catch(() => {});
-    }
-    let replay: any = null;
-    let replayFailed = false;
-    try {
-        replay = await deps.backend.TermRead(id, TERM_REPLAY_CHARS);
-    } catch (e) {
-        // 快照失败（会话可能已被关）：不丢暂存缓冲，attach 后照常 flush，
-        // 保住交接间隙收到的输出（审查 P2-2）。
-        replayFailed = true;
-    }
-    if (!replayFailed) discardPendingTermOut(id);
-    const usedShell = shell || (replay && replay.shell) || 'powershell';
-    const remembered = popoutLabels.get(id);
-    const s = attachTermSession(id, usedShell, {
-        label: remembered && remembered.label,
-        customName: remembered && remembered.custom ? remembered.label : '',
-        explicitShell: !remembered,
-        skipPendingFlush: replayFailed ? false : true,
+    const running = attaching.get(id);
+    if (running) return running;
+    let issue = '';
+    const stream = handoffOutput(text => deps.terminalUI.sessions.get(id)?.term.write(text), reason => {
+        issue = reason;
+        deps.flash(reason + '；请重新收回或打开终端以重新同步。', true);
     });
-    popoutLabels.delete(id);
-    if (replayFailed) {
-        flushPendingTermOut(id);
+    resumeStreams.set(id, stream);
+    const controller = new AbortController(); handoffAbort.set(id,controller);
+    const work = (async () => {
+        if (!deps.backend.RegisterEventOwner) throw Error('没有事件归属绑定');
+        await awaitHandoff(() => deps.backend.RegisterEventOwner('term', id),controller.signal);
+        if (resumeStreams.get(id) !== stream) throw Error('终端交接已取消');
+        const replay = await awaitHandoff(() => deps.backend.TermRead(id, TERM_REPLAY_CHARS),controller.signal);
+        if (resumeStreams.get(id) !== stream) throw Error('终端交接已取消');
+        if (!replay || issue) throw Error(issue || '没有可读取的终端快照');
+        const usedShell = shell || replay.shell || 'powershell';
+        const remembered = popoutLabels.get(id);
+        const s = attachTermSession(id, usedShell, {
+            label: remembered && remembered.label,
+            customName: remembered && remembered.custom ? remembered.label : '',
+            explicitShell: !remembered, skipPendingFlush: true, cwd: replay.cwd, aiSessionId:remembered?.aiSessionId,
+        });
+        // Before registration only history (not a second raw replay) is authoritative.
+        discardPendingTermOut(id);
+        if (replay.truncated) s.term.write('\x1b[90m[已显示最近输出；较早记录已截断]\x1b[0m\r\n');
+        if (legacy.has(id)) s.term.write(replay.text || '');
+        else stream.start(replay.text || '', Number(replay.bytes));
+        if (issue) { removeTermSession(id); throw Error(issue); }
+        if (replay.exited) noteTermExit(id, Number(replay.exitCode), Number(replay.bytes), replay.tailIncomplete === true);
+        popoutLabels.delete(id);
         return s;
+    })();
+    attaching.set(id, work);
+    try { return await work; }
+    catch (error) {
+        if (resumeStreams.get(id) === stream) { stream.dispose(); resumeStreams.delete(id); legacy.delete(id); }
+        deps.flash('终端接管失败：' + String(error), true);
+        throw error;
+    } finally {
+        if (attaching.get(id) === work) { attaching.delete(id); handoffAbort.delete(id); }
     }
-    if (s && replay && replay.text) {
-        try {
-            s.term.write(replay.text);
-        } catch (e) {}
-    }
-    return s;
+}
+
+function noteTermExit(id: string, code: number, end: number, incomplete: boolean) {
+    const stream = resumeStreams.get(id);
+    const display = () => {
+        const s = deps.terminalUI.sessions.get(id);
+        if (!s || s.exitShown) return;
+        s.exitShown = true;
+        s.term.write('\r\n\x1b[90m[进程已退出，代码 ' + code + (incomplete ? '；末尾输出未确认完整' : '') + ']\x1b[0m');
+    };
+    if (stream && !legacy.has(id) && Number.isSafeInteger(end)) stream.endAt(end, display);
+    else display();
 }
 
 // popOutTermSession：把会话弹出为独立窗口（ConPTY 不动，事件归属由新窗口接管）。
@@ -482,16 +542,34 @@ async function popOutTermSession(id: any) {
         deps.flash('当前版本不支持独立终端窗口', true);
         return;
     }
+    if (outgoing.has(id)) return;
+    const entry = {returned:false}; outgoing.set(id, entry);
     try {
         await deps.backend.PopOutTerminal(id);
     } catch (e) {
         deps.flash('弹出终端失败：' + e, true);
         return;
-    }
+    } finally { if (outgoing.get(id) === entry) outgoing.delete(id); }
+    if (entry.returned) return;
     const s = deps.terminalUI.sessions.get(id);
-    if (s) popoutLabels.set(id, {label: s.customName || s.defaultLabel, custom: !!s.customName});
+    if (s) rememberPopout(id,s);
     removeTermSession(id);
     if (!deps.terminalUI.sessions.size) deps.toggleTerminalPanel(false);
+}
+
+// The new window can close before PopOutTerminal resolves to the origin. The
+// existing view may have missed output after routing changed: it needs a real re-attach.
+async function redockEarly(id: string, shell: string) {
+    const inFlight = outgoing.get(id);
+    if (!inFlight) return false;
+    inFlight.returned = true;
+    const s = deps.terminalUI.sessions.get(id);
+    if (s) {
+        if (!popoutLabels.has(id)) rememberPopout(id,s);
+        removeTermSession(id);
+    }
+    await attachResumedTermSession(id, shell);
+    return true;
 }
 
 // ===== 主题与右键菜单 =====
@@ -503,11 +581,17 @@ function syncTerminalTheme() {
     }
 }
 
-window.addEventListener('resize', () => {
-    if (deps.terminalUI.open) fitActiveTerm();
-});
+function onResize() { if (deps.terminalUI.open) fitActiveTerm(); }
+if (!deps.detached) window.addEventListener('resize', onResize);
+function disposeDetached() {
+    if (!deps.detached) window.removeEventListener('resize', onResize);
+    for (const id of [...deps.terminalUI.sessions.keys()]) removeTermSession(id);
+    for (const stream of resumeStreams.values()) stream.dispose();
+    for (const controller of handoffAbort.values()) controller.abort();
+    handoffAbort.clear(); outgoing.clear(); resumeStreams.clear(); attaching.clear(); pendingTermOut.clear(); legacy.clear();
+}
 
-deps.els.gitRefresh.addEventListener('click', () => deps.refreshGitStatus());
+deps.els.gitRefresh?.addEventListener('click', () => deps.refreshGitStatus?.());
 
 if (deps.els.gitSplitter) {
     let gitSplitting = false;
@@ -518,7 +602,7 @@ if (deps.els.gitSplitter) {
         gitSplitting = true;
         gitSplitStartY = e.clientY;
         gitSplitStartH = deps.els.gitCommitArea.offsetHeight;
-        deps.setDragCursor('ns');
+        deps.setDragCursor?.('ns');
         document.body.style.userSelect = 'none';
         e.preventDefault();
     });
@@ -531,10 +615,10 @@ if (deps.els.gitSplitter) {
     window.addEventListener('mouseup', () => {
         if (!gitSplitting) return;
         gitSplitting = false;
-        deps.setDragCursor(null);
+        deps.setDragCursor?.(null);
         document.body.style.userSelect = '';
         deps.settings.gitCommitAreaHeight = Math.min(300, Math.max(90, deps.els.gitCommitArea.offsetHeight));
-        deps.applySettings();
+        deps.applySettings?.();
     });
 }
 
@@ -569,7 +653,7 @@ function showTermAreaMenu(s: any, x: any, y: any, linkUrl: any) {
     if (linkUrl) {
         items.push(
             {label: '复制链接', icon: 'copy', action: () => deps.copyText(linkUrl, '链接')},
-            {label: '内置浏览器打开', icon: 'browser', action: () => deps.openBrowserTab(linkUrl)},
+            ...(deps.openBrowserTab ? [{label: '内置浏览器打开', icon: 'browser', action: () => deps.openBrowserTab?.(linkUrl)}] : []),
             {label: '默认程序打开', icon: 'new-window', action: () => openTermLinkExternal(linkUrl)},
             {sep: true},
         );
@@ -589,6 +673,14 @@ async function showTermTabMenu(id: any, x: any, y: any) {
     if (!deps.ctxMenu) return;
     const s = deps.terminalUI.sessions.get(id);
     if (!s) return;
+    if (deps.detached) {
+        deps.ctxMenu.open([
+            {label: '清屏', icon: 'eraser', action: () => { s.term.clear(); s.term.focus(); }},
+            {label: '收回主窗口', icon: 'new-window', action: () => deps.rt.WindowClose()},
+            {label: '关闭会话', icon: 'close', action: () => closeTermSession(id)},
+        ], x, y);
+        return;
+    }
     const others = [...deps.terminalUI.sessions.values()].filter((v: any) => v.id !== id);
     let shells: any[] = [];
     try {
@@ -622,7 +714,7 @@ async function showTermTabMenu(id: any, x: any, y: any) {
 // 重命名终端标签页：清空并确定则恢复默认名
 function renameTermSession(s: any) {
     if (!s) return;
-    deps.openNameDialog({
+    deps.openNameDialog?.({
         title: '重命名终端标签页',
         label: '名称',
         value: s.customName || s.defaultLabel,
@@ -680,7 +772,7 @@ function terminalHostApi() {
     };
 }
 
-return {activateTermSession, attachResumedTermSession, closeTermSession, createTermSession, fitActiveTerm, popOutTermSession, removeTermSession,
+return {redockEarly, forgetClosedPopout, disposeDetached, noteTermExit, activateTermSession, attachResumedTermSession, closeTermSession, createTermSession, fitActiveTerm, popOutTermSession, removeTermSession,
         renameTermSession, showTermShellMenu, showTermTabMenu, syncTerminalTheme, terminalHostApi, termShellLabel,
         termDefaultCols, termDefaultRows, writeTermOut};
 }

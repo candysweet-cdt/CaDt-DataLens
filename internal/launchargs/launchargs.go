@@ -40,6 +40,7 @@ const TopLevelUsage = `CaDt-DataLens —— 轻量级多格式数据查看与编
   --ai-float               只开 AI 浮窗
   --debug-console          只开调试控制台
   --harness                主窗口按 harness 形态启动（不恢复上次工作区，工作区由会话各自绑定）
+  --tray                   登录后启动到系统托盘（Windows，单独使用）
   --quit                   优雅退出已运行的实例（无实例时静默退出，不闪窗）
 
 其他：
@@ -90,7 +91,7 @@ func validateGUIFlags(args []string) error {
 			if !inline || strings.TrimSpace(value) == "" {
 				return fmt.Errorf("%s 需要用等号传入非空值", key)
 			}
-		case "--goto", "-g", "--new-window", "--ai-float", "--debug-console", "--harness", "--quit", "--light", "--full":
+		case "--goto", "-g", "--new-window", "--ai-float", "--debug-console", "--harness", "--quit", "--tray", "--light", "--full":
 			if inline {
 				return fmt.Errorf("%s 不接受附加值", key)
 			}
@@ -111,6 +112,9 @@ func validateGUIFlags(args []string) error {
 		if flag := dedicatedLaunchFlag(args, true); flag != "" {
 			return fmt.Errorf("--full 与 %s 不能同时使用", flag)
 		}
+	}
+	if HasFlag(args, "--tray") && len(args) > 1 {
+		return fmt.Errorf("--tray 必须单独使用")
 	}
 	if HasFlag(args, "--quit") && len(args) > 1 {
 		return fmt.Errorf("--quit 必须单独使用")

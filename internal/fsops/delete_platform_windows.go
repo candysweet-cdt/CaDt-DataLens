@@ -7,5 +7,5 @@ package fsops
 // 可恢复」做成跨平台不变量——非 Windows 的 recycle.Move 是硬删桩（recycle_other.go），
 // AI 工具在那些平台必须拒绝而不是悄悄退化成不可恢复删除（见 delete_platform_other.go）。
 func (f *FS) DeleteEntryRecycle(path string) error {
-	return deleteEntry(path)
+	return f.DeleteEntry(path)
 }

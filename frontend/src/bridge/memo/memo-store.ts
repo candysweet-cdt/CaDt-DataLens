@@ -19,7 +19,11 @@ type MemoLeaseStatus = {
     owner?: MemoOwner;
 };
 // 作用域缓存条目（key = scope|workspace；写权、防抖定时器与贴图 GC 基准都挂这里）。
+type SaveReceipt = {ok: boolean; error?: string; busy?: boolean; conflict?: boolean; recoveryFile?: string; doc?: ReturnType<typeof parseMemoDoc>};
+type ScopeReceipt = SaveReceipt & {scope: string; workspace: string};
 type MemoCacheEntry = {
+    revision: number;
+    saving?: Promise<SaveReceipt>;
     doc: ReturnType<typeof parseMemoDoc>;
     mtimeMs: number;
     dirty: boolean;
@@ -168,7 +172,7 @@ export function createMemoStore(deps: MemoStoreDeps) {
 
   // readInto 读盘并写入缓存；lease 非空时用它决定 writer/readOnly。
   /** @param {string} scope @param {string} workspace @param {string} key @param {MemoCacheEntry | null | undefined} cached @param {{acquired: boolean, owner?: MemoOwner, busy?: boolean, error?: string} | null} lease @returns {Promise<MemoStoreResult>} */
-  async function readInto(scope: string, workspace: string, key: string, cached: MemoCacheEntry | null | undefined, lease: { acquired: boolean; owner?: MemoOwner; busy?: boolean; error?: string; } | null): Promise<MemoStoreResult> {
+  async function readInto(scope: string, workspace: string, key: string, cached: MemoCacheEntry | null | undefined, lease: { acquired: boolean; owner?: MemoOwner; busy?: boolean; error?: string; } | null, expectedRevision?: number): Promise<MemoStoreResult> {
     // MemoLoad 返回 JSON 字符串（d.ts 已是 Promise<string>），envelope 按 Go 侧形状收窄
     
     let envelope: { data: unknown; mtimeMs: unknown; };
@@ -177,10 +181,14 @@ export function createMemoStore(deps: MemoStoreDeps) {
     } catch (e) {
       return {doc: defaultMemoData(), scope, workspace, error: String((e &&  (e as ({ message?: string; })).message) || e)};
     }
+    if (cached && expectedRevision !== undefined && (cached.revision !== expectedRevision || caches.get(key) !== cached)) {
+      return resultOf(cached, {error: '读取期间草稿已更新，未替换本地内容'});
+    }
     const doc = parseMemoDoc(envelope.data);
     const json = JSON.stringify(doc);
     const changed = !!cached && JSON.stringify(cached.doc) !== json;
-    const entry = {
+    const entry: MemoCacheEntry = {
+      revision: cached?.revision ?? 0,
       doc,
       mtimeMs: Number(envelope.mtimeMs) || 0,
       dirty: false,
@@ -222,6 +230,7 @@ export function createMemoStore(deps: MemoStoreDeps) {
       cached.writer = true;
       cached.readOnly = false;
       cached.owner = null;
+      if (cached.dirty) return resultOf(cached); // 既有草稿用旧 mtime 重新 CAS，绝不在接管时覆盖。
       const fresh = await readInto(scope, workspace, key, cached, lease);
       if (fresh.error) {
         // 读盘失败：把刚拿到的写权还回去，别留下“有锁无缓存”的占用。
@@ -236,7 +245,7 @@ export function createMemoStore(deps: MemoStoreDeps) {
     }
 
     const lease = wantAcquire ? await acquireLease(scope, workspace) : null;
-    const res = await readInto(scope, workspace, key, cached, lease);
+    const res = await readInto(scope, workspace, key, cached, lease, cached?.revision);
     if (res.error && lease && lease.acquired) {
       // 没有缓存可挂 writer 状态：直接释放这次获取的短租约，避免泄漏。
       await releaseAcquiredLease(scope, workspace);
@@ -264,6 +273,7 @@ export function createMemoStore(deps: MemoStoreDeps) {
       cache.writer = true;
       cache.readOnly = false;
       cache.owner = null;
+      if (cache.dirty) { notify(scope); return {ok: true}; }
       const fresh = await readInto(scope, workspace, key, cache, lease);
       if (fresh.error) {
         const rel = await releaseLease(scope, {workspace});
@@ -288,6 +298,7 @@ export function createMemoStore(deps: MemoStoreDeps) {
     const key = scopeKey(scope, workspace);
     const cache = caches.get(key);
     if (!cache || !cache.writer) return {ok: true};
+    if (cache.saving || cache.dirty) return {ok: false, error: '便签尚未保存，写权未释放'};
     if (deps.backend && typeof deps.backend.MemoLeaseRelease === 'function') {
       try {
         await deps.backend.MemoLeaseRelease(scope, workspace);
@@ -309,7 +320,9 @@ export function createMemoStore(deps: MemoStoreDeps) {
     for (const cache of Array.from(caches.values())) {
       if (cache.writer) jobs.push(releaseLease(cache.scope, {workspace: cache.workspace}));
     }
-    await Promise.all(jobs);
+    const results = await Promise.all(jobs);
+    const failure = results.find(r => !r.ok);
+    if (failure) throw new Error(failure.error || '未能释放便签写权');
   }
 
 // ===== 缓存与落盘 =====
@@ -338,22 +351,37 @@ export function createMemoStore(deps: MemoStoreDeps) {
   /** @param {string} scope @returns {Promise<{ok: boolean, busy?: boolean, conflict?: boolean, error?: string}>} */
   async function flush(scope: string): Promise<{ ok: boolean; busy?: boolean; conflict?: boolean; error?: string; }> {
     const {key, cache} = findCache(scope);
-    if (!cache) return {ok: true};
-    if (cache.timer) { clearTimeout(cache.timer); cache.timer = 0; }
-    if (!cache.dirty) return {ok: true};
-    if (!cache.writer) return {ok: false, busy: true, error: busyMessage(cache.owner)};
-    cache.dirty = false;
-    return saveCache(key, cache);
+    return cache ? flushEntry(key, cache) : {ok: true};
   }
 
-  /** @param {string} key @param {MemoCacheEntry} cache @returns {Promise<{ok: boolean, busy?: boolean, conflict?: boolean, error?: string, doc?: ReturnType<typeof parseMemoDoc>}>} */
-  async function saveCache(key: string, cache: MemoCacheEntry): Promise<{ ok: boolean; busy?: boolean; conflict?: boolean; error?: string; doc?: ReturnType<typeof parseMemoDoc>; }> {
+  // 同一作用域只有一条写流水线，等待期间的下一版用前次成功的 mtime 接续。
+  function flushEntry(key: string, cache: MemoCacheEntry): Promise<SaveReceipt> {
+    if (cache.timer) { clearTimeout(cache.timer); cache.timer = 0; }
+    if (cache.saving) return cache.saving;
+    if (!cache.dirty) return Promise.resolve({ok: true});
+    if (!cache.writer) return Promise.resolve({ok: false, busy: true, error: busyMessage(cache.owner)});
+    const job = (async (): Promise<SaveReceipt> => {
+      while (cache.dirty) {
+        const revision = cache.revision;
+        const res = await saveCache(key, cache);
+        if (!res.ok) return res;
+        if (revision === cache.revision) cache.dirty = false;
+      }
+      return {ok: true};
+    })();
+    cache.saving = job.finally(() => { cache.saving = undefined; emitPending(); });
+    return cache.saving;
+  }
+
+  async function saveCache(key: string, cache: MemoCacheEntry): Promise<SaveReceipt> {
+    const snapshot = cache.doc;
+    const revision = cache.revision;
     try {
       
-      let res: { ok?: boolean; busy?: boolean; conflict?: boolean; error?: string; mtimeMs?: number; };
+      let res: { ok?: boolean; busy?: boolean; conflict?: boolean; error?: string; mtimeMs?: number; recoveryFile?: string; };
       try {
         // d.ts 的 SaveResult 尚为待补 unknown，按 Go 侧形状收窄
-        res =  (await deps.backend.MemoSave(cache.scope, cache.workspace, JSON.stringify(cache.doc), cache.mtimeMs)) as ({ ok?: boolean; busy?: boolean; conflict?: boolean; error?: string; mtimeMs?: number; });
+        res =  (await deps.backend.MemoSave(cache.scope, cache.workspace, JSON.stringify(snapshot), cache.mtimeMs)) as ({ ok?: boolean; busy?: boolean; conflict?: boolean; error?: string; mtimeMs?: number; });
       } catch (e) {
         cache.dirty = true;
         return {ok: false, error: String(e &&  (e as ({ message?: string; })).message || e)};
@@ -368,17 +396,22 @@ export function createMemoStore(deps: MemoStoreDeps) {
       }
       if (res && res.conflict) {
         // 冲突重载磁盘，但保留本窗口写权：租约仍在手里，删缓存会让 releaseLease no-op。
+        if (writesPaused || !res.recoveryFile || cache.revision !== revision) {
+          const backup = res.recoveryFile ? '；恢复副本：' + res.recoveryFile : '';
+          return {ok:false, conflict:true, recoveryFile:res.recoveryFile,
+            error:(res.error || '保存冲突') + '；本地草稿仍保留在当前窗口' + backup};
+        }
         const lease = cache.writer ? {acquired: true, owner: cache.owner} : null;
-        const fresh = await readInto(cache.scope, cache.workspace, key, cache, lease);
+        const fresh = await readInto(cache.scope, cache.workspace, key, cache, lease, revision);
         // readInto 在内容变化时已经 notify；这里不再重复广播。
-        return {ok: false, conflict: true, error: res.error, doc: fresh.error ? cache.doc : fresh.doc};
+        return {ok: false, conflict: true, error: (fresh.error || res.error || '保存冲突') + '；草稿备份：' + res.recoveryFile, recoveryFile: res.recoveryFile, doc: fresh.error ? cache.doc : fresh.doc};
       }
       if (!res || !res.ok) {
         cache.dirty = true;
         return {ok: false, error: (res && res.error) || '保存失败'};
       }
       cache.mtimeMs = Number(res.mtimeMs) || cache.mtimeMs;
-      await gcImages(cache);
+      await gcImages(cache, snapshot);
       return {ok: true};
     } finally {
       emitPending();
@@ -392,10 +425,10 @@ export function createMemoStore(deps: MemoStoreDeps) {
   // 占位符同样回收文件。删文件是尽力而为：失败静默留给「存储与清理」兜底，
   // 不打断保存流程；基准无论成败都刷新为本次引用，避免重复尝试。
   /** @param {MemoCacheEntry} cache @returns {Promise<void>} */
-  async function gcImages(cache: MemoCacheEntry): Promise<void> {
+  async function gcImages(cache: MemoCacheEntry, snapshot: MemoCacheEntry['doc']): Promise<void> {
     const key = scopeKey(cache.scope, cache.workspace);
     const prev = lastSavedImageRefs.get(key);
-    const curr = collectImageRefs(cache.doc);
+    const curr = collectImageRefs(snapshot);
     lastSavedImageRefs.set(key, curr);
     if (!prev || !prev.size) return;
     
@@ -412,6 +445,7 @@ export function createMemoStore(deps: MemoStoreDeps) {
     for (const rel of gone) {
       const abs = root.replace(/[\\/]+$/, '') + '/' + String(rel).replace(/[\\/]+/g, '/');
       try {
+        if (cache.doc !== snapshot && collectImageRefs(cache.doc).has(rel)) continue;
         await deps.backend.DeleteEntry(abs);
       } catch (e) {
         // 尽力而为：文件可能已被手动删/占用；孤儿由存储清理兜底
@@ -428,7 +462,7 @@ export function createMemoStore(deps: MemoStoreDeps) {
   /** @returns {boolean} */
   function hasPending() {
     for (const cache of caches.values()) {
-      if (cache.dirty) return true;
+      if (cache.dirty || cache.saving) return true;
     }
     return false;
   }
@@ -445,15 +479,14 @@ export function createMemoStore(deps: MemoStoreDeps) {
       cache.timer = 0;
       if (!cache.dirty) return;
       if (!cache.writer) return;
-      cache.dirty = false;
-      const res = await saveCache(scopeKey(cache.scope, cache.workspace), cache);
+      const res = await flushEntry(scopeKey(cache.scope, cache.workspace), cache);
       if (!res.ok && !res.conflict && !res.busy) {
         if (deps.flash) deps.flash('快捷便签 保存失败：' + res.error, true);
         notifyFailure('快捷便签保存失败', String(res.error || '未知错误'), {key: 'memo-save', kind: 'error'});
       }
       if (res.conflict) {
-        if (deps.flash) deps.flash('快捷便签 已在其他窗口修改，已刷新为磁盘版本', true);
-        notifyFailure('快捷便签已在其他窗口修改', '已刷新为磁盘版本；本窗口未保存的改动可能已被覆盖', {key: 'memo-conflict', kind: 'error'});
+        if (deps.flash) deps.flash(res.error || '便签发生保存冲突', true);
+        notifyFailure('快捷便签已在其他窗口修改', res.error || '请检查便签草稿', {key: 'memo-conflict', kind: 'error'});
       }
       if (res.busy) {
         if (deps.flash) deps.flash('快捷便签正在另一窗口编辑，稍后重试', true);
@@ -466,7 +499,25 @@ export function createMemoStore(deps: MemoStoreDeps) {
   // mutate 统一变更入口：fn(doc) → {ok, doc?, error?}（memo-model 的变更函数）。
   // opts.temporary=true：AI 工具在面板未持锁时用短租约，变更后立即 flush 再释放。
   /** @param {string} scope @param {(doc: ReturnType<typeof parseMemoDoc>) => MemoMutateResult} fn @param {{temporary?: boolean} | undefined} [opts] @returns {Promise<{ok: boolean, error?: string, busy?: boolean, owner?: MemoOwner, doc?: ReturnType<typeof parseMemoDoc>} | null>} */
-  async function mutate(scope: string, fn: (doc: ReturnType<typeof parseMemoDoc>) => MemoMutateResult, opts?: { temporary?: boolean; } | undefined): Promise<{ ok: boolean; error?: string; busy?: boolean; owner?: MemoOwner; doc?: ReturnType<typeof parseMemoDoc>; } | null> {
+  let writesPaused = false;
+  const mutations = new Set<Promise<unknown>>();
+  function mutate(scope: string, fn: (doc: MemoCacheEntry['doc']) => MemoMutateResult, opts?: {temporary?: boolean}): ReturnType<typeof mutateEntry> {
+    if (writesPaused) return Promise.resolve({ok: false, error: '正在结算便签，暂不能继续编辑'});
+    const job = mutateEntry(scope, fn, opts);
+    mutations.add(job);
+    const settled = () => mutations.delete(job);
+    void job.then(settled, settled);
+    return job;
+  }
+
+  async function pauseWrites() {
+    writesPaused = true;
+    const outstanding = await Promise.allSettled(Array.from(mutations));
+    if (outstanding.some(result => result.status === 'rejected')) throw new Error('仍有便签编辑未结算');
+  }
+  function resumeWrites() { writesPaused = false; }
+
+  async function mutateEntry(scope: string, fn: (doc: ReturnType<typeof parseMemoDoc>) => MemoMutateResult, opts?: { temporary?: boolean; } | undefined): Promise<{ ok: boolean; error?: string; busy?: boolean; owner?: MemoOwner; doc?: ReturnType<typeof parseMemoDoc>; } | null> {
     const temporary = !!(opts && opts.temporary);
     const workspace = resolveWorkspace(scope);
     if (!findCache(scope).cache) {
@@ -478,6 +529,7 @@ export function createMemoStore(deps: MemoStoreDeps) {
     const cache = entry.cache;
     let tempWriter = false;
     if (temporary && !cache.writer) {
+      if (cache.dirty) return {ok:false, busy:true, error:'当前窗口有尚未结算的便签草稿'};
       const lease = await acquireLease(scope, cache.workspace);
       if (!lease.acquired) {
         return {ok: false, busy: true, error: busyMessage(lease.owner), owner: lease.owner || null};
@@ -489,6 +541,7 @@ export function createMemoStore(deps: MemoStoreDeps) {
     try {
       const result = fn(cache.doc);
       if (!result || !result.ok) return result;
+      cache.revision++;
       cache.doc = result.doc;
       if (tempWriter) {
         if (cache.timer) { clearTimeout(cache.timer); cache.timer = 0; }
@@ -523,17 +576,10 @@ export function createMemoStore(deps: MemoStoreDeps) {
 
   // flushAll 冲掉所有作用域挂着的未落盘修改（关窗确认流程 / pagehide 兜底调用）。
   // 每份缓存用自己的 workspace 根落盘（载入时捕获），换过工作区也不会写错地方。
-  /** @returns {Promise<void>} */
-  async function flushAll() {
-    
-    const jobs: Array<Promise<{ ok: boolean; busy?: boolean; conflict?: boolean; error?: string; doc?: ReturnType<typeof parseMemoDoc>; }>> = [];
-    for (const [key, cache] of Array.from(caches.entries())) {
-      if (cache.timer) { clearTimeout(cache.timer); cache.timer = 0; }
-      if (!cache.dirty || !cache.writer) continue;
-      cache.dirty = false;
-      jobs.push(saveCache(key, cache));
-    }
-    await Promise.all(jobs);
+  async function flushAll(): Promise<ScopeReceipt[]> {
+    return Promise.all(Array.from(caches.entries(), async ([key, cache]) => ({
+      scope: cache.scope, workspace: cache.workspace, ...await flushEntry(key, cache),
+    })));
   }
 
   // reloadExternal 外部文件变更（workspace-changed 事件 / 窗口 focus）时重读；
@@ -563,24 +609,19 @@ export function createMemoStore(deps: MemoStoreDeps) {
   // 未落盘的修改先按缓存捕获的旧工作区根落盘——自动保存语义，切工作区不丢字。
   /** @returns {Promise<void>} */
   async function forgetWorkspace() {
-    
-    const jobs: Array<Promise<{ ok: boolean; busy?: boolean; conflict?: boolean; error?: string; doc?: ReturnType<typeof parseMemoDoc>; }>> = [];
-    
-    const releases: Array<Promise<{ ok: boolean; error?: string; }>> = [];
-    for (const [key, cache] of Array.from(caches.entries())) {
-      if (cache.scope !== 'workspace') continue;
-      if (cache.timer) { clearTimeout(cache.timer); cache.timer = 0; }
-      if (cache.dirty && cache.writer) {
-        cache.dirty = false;
-        jobs.push(saveCache(key, cache));
+    await Promise.all(Array.from(caches.entries(), async ([key, cache]) => {
+      if (cache.scope !== 'workspace') return;
+      const result = await flushEntry(key, cache);
+      if (!result.ok) {
+        deps.flash?.('快捷便签 保存失败：' + result.error, true);
+        return;
       }
-      if (cache.writer) {
-        releases.push(releaseLease(cache.scope, {workspace: cache.workspace}));
+      const released = await releaseLease(cache.scope, {workspace: cache.workspace});
+      if (released.ok && caches.get(key) === cache && !cache.dirty) {
+        caches.delete(key);
+        lastSavedImageRefs.delete(key);
       }
-      caches.delete(key);
-    }
-    await Promise.all(jobs);
-    await Promise.all(releases);
+    }));
     emitPending();
   }
 
@@ -590,6 +631,7 @@ export function createMemoStore(deps: MemoStoreDeps) {
     mutate,
     flush,
     flushAll,
+    pauseWrites, resumeWrites,
     hasPending,
     scheduleSave,
     reloadExternal,

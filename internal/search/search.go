@@ -3,6 +3,7 @@ package search
 import (
 	"bufio"
 	"bytes"
+	"datalens/internal/appdata"
 	"errors"
 	"io"
 	"os"
@@ -415,6 +416,7 @@ func foldMatchAt(s string, want []rune) (int, bool) {
 // searchSpec 一次检索的归一化参数（内部用，不进 Wails 绑定）。
 // 两条扫描路径（rg / 内置）共用同一份 spec，保证参数语义不漂移。
 type searchSpec struct {
+	privateMask    func(string, os.DirEntry) bool
 	query          string
 	needle         string // 模式化后小写（字面量 / fuzzy 用）
 	caseSensitive  bool
@@ -776,6 +778,12 @@ func appendWorkspaceNameHits(root string, spec *searchSpec, res *SearchResult, d
 	var hits []SearchHit
 	timedOut := false
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr == nil && spec.privateMask != nil && spec.privateMask(path, d) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if timedOut {
 			return filepath.SkipAll
 		}
@@ -1047,6 +1055,12 @@ func (s *Searcher) searchWorkspace(root, query string, spec *searchSpec) (*Searc
 	if !info.IsDir() && !spec.fileOnly {
 		root = filepath.Dir(root)
 	}
+	if appdata.BlocksTurnReview(root, false) {
+		return nil, appdata.ErrPrivateReview
+	}
+	if !spec.fileOnly {
+		spec.privateMask = appdata.TurnReviewScanMask(root)
+	}
 	if query == "" {
 		return &SearchResult{}, nil
 	}
@@ -1063,7 +1077,7 @@ func (s *Searcher) searchWorkspace(root, query string, spec *searchSpec) (*Searc
 		gitRoot = filepath.Dir(root)
 	}
 	spec.git = loadGitIgnore(gitRoot)
-	if !spec.fuzzy && os.Getenv("DATALENS_NO_RG") == "" {
+	if spec.privateMask == nil && !spec.fuzzy && os.Getenv("DATALENS_NO_RG") == "" {
 		if res, ok := searchWithRipgrep(root, spec); ok {
 			if appendWorkspaceNameHits(root, spec, res, time.Now().Add(searchNameBudget)) {
 				res.Truncated = true
@@ -1140,6 +1154,12 @@ func (s *Searcher) scanWorkspaceBuiltin(root string, spec *searchSpec) (*SearchR
 	artJobs := make([]searchFileJob, 0, 32)
 	arcJobs := make([]searchFileJob, 0, 32)
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr == nil && spec.privateMask != nil && spec.privateMask(path, d) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		// 收集阶段（整树遍历 + 每文件分档）同样吃墙钟预算：.gitignore 是逐文件列举式时
 		// 单文件打分可达数百毫秒，不设截止会让「收集」先跑几十分钟，内容扫描的
 		// searchBudget 根本没机会生效。超时按已收集的作业继续扫，结果标记为不完整。

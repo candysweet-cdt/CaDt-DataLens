@@ -5,6 +5,7 @@ package fileio
 
 import (
 	"bytes"
+	"datalens/internal/appdata"
 	"datalens/internal/atomfile"
 	"datalens/internal/chardec"
 	"encoding/base64"
@@ -61,6 +62,9 @@ type FileData struct {
 }
 
 func (f *Files) OpenFile(path string, enc string) (*FileData, error) {
+	if appdata.BlocksTurnReview(path, false) {
+		return nil, appdata.ErrPrivateReview
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
@@ -317,6 +321,9 @@ var previewBase64Extensions = map[string]bool{
 // ReadPreviewFileBase64 读取预览文件为裸 base64（PDF / Office / 3D 模型）。
 // 与 ReadImageAsDataURL 分开：白名单与上限不同，且前端渲染器自己组 MIME。
 func (f *Files) ReadPreviewFileBase64(path string) (string, error) {
+	if appdata.BlocksTurnReview(path, false) {
+		return "", appdata.ErrPrivateReview
+	}
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return "", fmt.Errorf("没有文件路径")
@@ -380,6 +387,9 @@ func imageHexDump(raw []byte) string {
 
 // ReadImageAsDataURL 读取本地图片为 data URL（Markdown 预览与 AI 附件走同一条链）。
 func (f *Files) ReadImageAsDataURL(path string) (string, error) {
+	if appdata.BlocksTurnReview(path, false) {
+		return "", appdata.ErrPrivateReview
+	}
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return "", fmt.Errorf("没有图片路径")
@@ -447,6 +457,9 @@ const videoPreviewLimit = 16 << 20
 // ReadVideoAsDataURL 读取本地 mp4 视频为 data URL（AI 的视频附件与 read_video 工具走同一条链）。
 // 只收 mp4：其他容器（webm / mov / avi）各家网关支持参差，先不放行。
 func (f *Files) ReadVideoAsDataURL(path string) (string, error) {
+	if appdata.BlocksTurnReview(path, false) {
+		return "", appdata.ErrPrivateReview
+	}
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return "", fmt.Errorf("没有视频路径")
@@ -476,6 +489,9 @@ func (f *Files) ReadVideoAsDataURL(path string) (string, error) {
 
 // ===== 保存与统计（SaveFile / SaveFileAtomic / FileStatInfo / GetFileStat / SaveFileResult / SaveFileChecked / CheckEncoding） =====
 func (f *Files) SaveFile(path, content, eol string, hasBom bool, enc string) error {
+	if appdata.BlocksTurnReview(path, false) {
+		return appdata.ErrPrivateReview
+	}
 	if strings.TrimSpace(path) == "" {
 		return fmt.Errorf("没有目标文件")
 	}
@@ -494,6 +510,9 @@ func (f *Files) SaveFile(path, content, eol string, hasBom bool, enc string) err
 // 只用于应用内务文件（.cadt/**）；用户文档经共享的受检保存入口，
 // 在应用内串行并校验文件身份。
 func (f *Files) SaveFileAtomic(path, content, eol string, hasBom bool, enc string) error {
+	if appdata.BlocksTurnReview(path, false) {
+		return appdata.ErrPrivateReview
+	}
 	if path == "" {
 		return fmt.Errorf("没有目标文件")
 	}
@@ -558,6 +577,9 @@ type SaveFileResult struct {
 // expectMtime 非空且与当前磁盘不一致时不写入并返回 Conflict，避免覆盖外部修改；
 // expectMtime 为空表示不校验（新建 / 另存为 / 用户选择强制覆盖）。
 func (f *Files) SaveFileChecked(path, content, eol string, hasBom bool, enc string, expectMtime string) (*SaveFileResult, error) {
+	if appdata.BlocksTurnReview(path, false) {
+		return nil, appdata.ErrPrivateReview
+	}
 	if strings.TrimSpace(path) == "" {
 		return nil, fmt.Errorf("没有目标文件")
 	}

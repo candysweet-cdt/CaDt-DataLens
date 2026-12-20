@@ -20,6 +20,7 @@ type View interface {
 }
 
 type Host struct {
+	BeforeCommitClose func(target View, all bool) (release func(), ok bool)
 	*Windows
 	Get      func(string) View
 	Exiting  func() bool

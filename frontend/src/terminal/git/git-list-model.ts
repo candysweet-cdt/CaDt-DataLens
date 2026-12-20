@@ -7,8 +7,9 @@
 export const GIT_ROW_HEIGHT = 22;
 /** 组头前的留白行高度（px），CSS 里 .git-gap 必须一致。
  *  虚拟列表的行是紧贴排列的，组头不加留白就会顶在上一个文件行下面；不能用 margin 补，
- *  那会让行盒高度与这里算出的总高对不上、滚动条长度漂移。 */
-export const GIT_GROUP_GAP_HEIGHT = 10;
+ *  那会让行盒高度与这里算出的总高对不上、滚动条长度漂移。
+ *  2026-12-20：10 → 4，留白叠加行内上下padding后观感相隔过远。 */
+export const GIT_GROUP_GAP_HEIGHT = 4;
 /** 视口上下各多渲染几行，滚动时不露白。 */
 export const GIT_OVERSCAN_ROWS = 8;
 

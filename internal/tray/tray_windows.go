@@ -101,6 +101,7 @@ type Tray struct {
 	hwnd      atomic.Uintptr // 消息窗口句柄：托盘线程创建后写入，其它 goroutine 只读
 
 	// icon / iconOwned 只在托盘线程读写；visible 用原子量，方便测试观察挂没挂上。
+	wanted    atomic.Bool
 	visible   atomic.Bool
 	icon      uintptr
 	iconOwned bool // LoadImage 拿到的句柄要 DestroyIcon；系统共享图标不能
@@ -118,14 +119,19 @@ func Supported() bool { return true }
 
 // Show 把图标挂到通知区；第一次调用顺带起托盘线程。
 func (t *Tray) Show() {
+	t.wanted.Store(true)
 	t.startOnce.Do(t.start)
 	if hwnd := t.hwnd.Load(); hwnd != 0 {
 		procPostMessageW.Call(hwnd, msgAddIcon, 0, 0)
 	}
 }
 
+// Visible reports confirmed shell registration, not merely a request to show.
+func (t *Tray) Visible() bool { return t != nil && t.visible.Load() }
+
 // Hide 撤掉图标（窗口回到前台时不该继续占着通知区）。
 func (t *Tray) Hide() {
+	t.wanted.Store(false)
 	if hwnd := t.hwnd.Load(); hwnd != 0 {
 		procPostMessageW.Call(hwnd, msgRemoveIcon, 0, 0)
 	}
@@ -133,6 +139,7 @@ func (t *Tray) Hide() {
 
 // Close 撤图标并结束托盘线程（退出程序前调用；不调也不会残留，进程结束图标自然消失）。
 func (t *Tray) Close() {
+	t.wanted.Store(false)
 	if hwnd := t.hwnd.Load(); hwnd != 0 {
 		procPostMessageW.Call(hwnd, msgShutdown, 0, 0)
 	}
@@ -304,13 +311,30 @@ func trayWndProc(hwnd, umsg, wparam, lparam uintptr) uintptr {
 		return 0
 	}
 	if taskbarCreatedMsg != 0 && uint32(umsg) == taskbarCreatedMsg {
-		if t != nil && t.visible.Load() {
-			t.addIcon()
+		if t != nil {
+			t.shellRestarted(t.addIcon)
 		}
 		return 0
 	}
 	r, _, _ := procDefWindowProcW.Call(hwnd, umsg, wparam, lparam)
 	return r
+}
+
+// Explorer discarded every registration. visible is the previous Shell's state,
+// whereas wanted tracks the latest explicit Show/Hide even for queued messages.
+func (t *Tray) shellRestarted(renew func()) {
+	t.forgetIcon()
+	if !t.wanted.Load() {
+		return
+	}
+	renew()
+	if !t.visible.Load() && t.opts.OnShow != nil {
+		t.fire(func() {
+			if t.wanted.Load() && !t.visible.Load() {
+				t.opts.OnShow()
+			}
+		})
+	}
 }
 
 // fire 在独立 goroutine 里跑回调：托盘线程要留在消息循环里，
@@ -360,6 +384,10 @@ func (t *Tray) removeIcon() {
 		uID:    trayIconUID,
 	}
 	procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
+	t.forgetIcon()
+}
+
+func (t *Tray) forgetIcon() {
 	// LoadImage 没带 LR_SHARED，HICON 是我们自己的，撤图标后要销毁
 	if t.icon != 0 && t.iconOwned {
 		procDestroyIcon.Call(t.icon)

@@ -1,6 +1,7 @@
 package search
 
 import (
+	"datalens/internal/appdata"
 	"errors"
 	"os"
 	"path/filepath"
@@ -139,6 +140,10 @@ func (s *Searcher) FindFiles(root, pattern string, maxResults int) (*FindFilesRe
 	if !info.IsDir() {
 		root = filepath.Dir(root)
 	}
+	if appdata.BlocksTurnReview(root, false) {
+		return nil, appdata.ErrPrivateReview
+	}
+	privateMask := appdata.TurnReviewScanMask(root)
 	pat := strings.TrimSpace(pattern)
 	if pat == "" {
 		pat = findFilesDefaultPattern
@@ -151,6 +156,12 @@ func (s *Searcher) FindFiles(root, pattern string, maxResults int) (*FindFilesRe
 	result := &FindFilesResult{Files: []FileMatch{}}
 	visited := 0
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr == nil && privateMask != nil && privateMask(path, d) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if walkErr != nil {
 			return nil
 		}

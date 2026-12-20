@@ -156,6 +156,7 @@ func (w *Watcher) UnwatchWorkspaceFor(owner string) {
 // UnwatchAll 停掉全部监听槽（应用退出收口用）。
 func (w *Watcher) UnwatchAll() {
 	w.closeEditorDirectories()
+	w.closeWorkspaceMemberDirectories()
 	w.mu.Lock()
 	slots := make([]*watchSlot, 0, len(w.slots)+len(w.wipeguardRoots)+len(w.gitRoots))
 	for _, s := range w.slots {

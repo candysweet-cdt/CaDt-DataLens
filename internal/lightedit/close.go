@@ -47,11 +47,11 @@ func (a Host) ReviewClose(target View, all bool) bool {
 	}
 	host.closing = true
 	host.Unlock()
-	go a.runLightClose(target, votes)
+	go a.runLightClose(target, all, votes)
 	return true
 }
 
-func (a Host) runLightClose(target View, votes []lightVote) {
+func (a Host) runLightClose(target View, all bool, votes []lightVote) {
 	defer func() { a.Windows.Lock(); a.Windows.closing = false; a.Windows.Unlock() }()
 	ok := false
 	defer func() {
@@ -119,6 +119,13 @@ func (a Host) runLightClose(target View, votes []lightVote) {
 	}
 	if target != nil && a.Get(target.Name()) != target {
 		return
+	}
+	if a.BeforeCommitClose != nil {
+		release, valid := a.BeforeCommitClose(target, all)
+		if !valid {
+			return
+		}
+		defer release()
 	}
 	ok = true
 	for _, v := range votes {

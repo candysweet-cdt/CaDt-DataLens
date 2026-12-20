@@ -60,3 +60,28 @@ func TestAIOpenAIBodyThinkingOff(t *testing.T) {
 		t.Fatalf("Thinking=true 不应下发 thinking 关闭参数: %#v", body)
 	}
 }
+
+// Anthropic 协议的关闭思考片段由配置表经 ThinkingOff 下发（数据驱动，不按模型名写分支）：
+// 默认开启思考的厂商关闭时必须显式带 thinking.type=disabled，不能只靠省略 thinking 字段。
+func TestAIAnthropicBodyThinkingOffFragment(t *testing.T) {
+	off := map[string]any{"thinking": map[string]any{"type": "disabled"}}
+	cfg := Config{Provider: "anthropic", Model: "some-model", MaxTokens: 512, Temperature: 0.2, Thinking: false, ThinkingOff: off}
+	body, err := aiBuildAnthropicBody(cfg, []Message{{Role: "user", Content: "q"}}, nil)
+	if err != nil {
+		t.Fatalf("aiBuildAnthropicBody: %v", err)
+	}
+	got, ok := body["thinking"].(map[string]any)
+	if !ok || got["type"] != "disabled" {
+		t.Fatalf("关思考应合并 ThinkingOff 片段: %#v", body["thinking"])
+	}
+	cfg.Thinking = true
+	cfg.ThinkingBudget = 2048
+	body, err = aiBuildAnthropicBody(cfg, []Message{{Role: "user", Content: "q"}}, nil)
+	if err != nil {
+		t.Fatalf("aiBuildAnthropicBody: %v", err)
+	}
+	got, ok = body["thinking"].(map[string]any)
+	if !ok || got["type"] != "enabled" {
+		t.Fatalf("开思考时不下发关闭片段: %#v", body["thinking"])
+	}
+}

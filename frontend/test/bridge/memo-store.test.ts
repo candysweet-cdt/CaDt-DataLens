@@ -32,10 +32,12 @@ function makeBackend(): any {
             const key = keyOf(scope, workspace);
             const cur = files.get(key);
             if (baseMtimeMs > 0 && (!cur || cur.mtimeMs !== baseMtimeMs)) {
-                return {ok: false, conflict: true, error: 'conflict: 快捷便签已在其他窗口修改'};
+                files.set('conflict-copy|' + key, {data: doc});
+                return {ok: false, conflict: true, recoveryFile:'synthetic-conflict.json', error: 'conflict: 快捷便签已在其他窗口修改'};
             }
             if (baseMtimeMs === 0 && cur && cur.mtimeMs > 0) {
-                return {ok: false, conflict: true, error: 'conflict: 快捷便签已在其他窗口创建'};
+                files.set('conflict-copy|' + key, {data: doc});
+                return {ok: false, conflict: true, recoveryFile:'synthetic-conflict.json', error: 'conflict: 快捷便签已在其他窗口创建'};
             }
             const mtimeMs = seq++ * 1000;
             files.set(key, {data: doc, mtimeMs});
@@ -333,4 +335,116 @@ test('memoApi 的 AI 写动作必须走临时短租约（temporary: true）', ()
         assert.match(call, /\{temporary: true\}/,
             'AI 写动作缺 {temporary: true}（面板关着时会被误判另一窗口编辑）：' + call.replace(/\s+/g, ' ').slice(0, 120));
     }
+});
+
+test('同窗关闭等待在途写及在其间产生的新版，不重入同一作用域 CAS', async () => {
+    const backend = withLease(makeBackend());
+    const store = makeStore(backend);
+    const save = backend.MemoSave.bind(backend);
+    let unblock!: () => void, started!: () => void;
+    const pending = new Promise<void>(r => { unblock = r; });
+    const sent = new Promise<void>(r => { started = r; });
+    let writes = 0;
+    backend.MemoSave = async (...args: unknown[]) => {
+        if (++writes === 1) { started(); await pending; }
+        return save(...args);
+    };
+    await store.mutate('global', doc => addItem(doc, '', 'version one'));
+    const write = store.flush('global');
+    await sent;
+    let finished = false;
+    const closing = store.flushAll().then(r => { finished = true; return r; });
+    await new Promise<void>(r => setImmediate(r));
+    const early = finished, wasPending = store.hasPending();
+    await store.mutate('global', doc => addItem(doc, '', 'version two'));
+    const other = store.flush('global');
+    unblock();
+    await Promise.all([write, other, closing]);
+    assert.equal(early, false, 'in-flight saves cannot be acknowledged early');
+    assert.equal(wasPending, true);
+    assert.deepEqual(backend.calls.save.map(c => c.baseMtimeMs), [0, 1000]);
+    assert.match(backend.files.get('global|').data, /version two/);
+    assert.equal(store.hasPending(), false);
+});
+test('flushAll 提供逐作用域失败结果，不释放失败写租约，可重试', async () => {
+    const backend = withLease(makeBackend());
+    const store = makeStore(backend);
+    const save = backend.MemoSave.bind(backend);
+    backend.MemoSave = async (s, ...args) => s === 'global' ? {ok:false,error:'test disk full'} : save(s,...args);
+    await store.mutate('workspace', doc => addItem(doc, '', 'workspace'));
+    await store.mutate('global', doc => addItem(doc, '', 'global'));
+    const result = await store.flushAll();
+    assert.deepEqual(result.map(x => [x.scope, x.ok]), [['workspace', true], ['global', false]]);
+    assert.equal(result[1].error, 'test disk full');
+    const rel = await store.releaseLease('global');
+    assert.equal(rel.ok, false);
+    assert.equal(store.state('global').writer, true);
+    backend.MemoSave = save;
+    assert.ok((await store.flushAll()).every(x => x.ok));
+    assert.equal(store.hasPending(), false);
+});
+
+test('旧后端或恢复副本失败不可重读覆盖；写权丢失再取得也保留草稿', async () => {
+    const b = withLease(makeBackend()), store = makeStore(b);
+    const save = b.MemoSave.bind(b);
+    await store.mutate('global', d => addItem(d, '', 'local edit'));
+    b.MemoSave = async () => ({ok:false, conflict:true, error:'no recovery receipt'});
+    assert.ok((await store.flush('global')).conflict);
+    assert.ok(store.hasPending());
+    assert.match(JSON.stringify(store.cached('global')), /local edit/);
+    assert.equal(b.calls.load.length, 1);
+    b.MemoSave = async () => ({ok:false,busy:true});
+    assert.ok((await store.flush('global')).busy);
+    assert.ok((await store.retryAcquire('global')).ok);
+    assert.equal(b.calls.load.length, 1);
+    b.MemoSave = save;
+    assert.ok((await store.flush('global')).ok);
+    assert.match(b.files.get('global|').data, /local edit/);
+});
+
+test('切工作区失败保留旧根及租约，随后可按原根重试',async()=>{
+    let ws='/ws/one';
+    const b=withLease(makeBackend()), store=makeStore(b,{workspaceRoot:()=>ws});
+    const save=b.MemoSave.bind(b);
+    await store.mutate('workspace',d=>addItem(d,'','from first root'));
+    ws='/ws/two'; b.MemoSave=async()=>({ok:false,error:'busy disk'});
+    await store.forgetWorkspace();
+    assert.equal(b.leaseReleaseCalls,0);
+    assert.equal(store.hasPending(),true);
+    b.MemoSave=save;
+    await store.forgetWorkspace();
+    assert.ok(b.files.has('workspace|/ws/one'));
+    assert.equal(b.files.has('workspace|/ws/two'),false);
+    assert.equal(b.leaseReleaseCalls,1);
+});
+
+test('退出预检暂停新写，不释放已有写权，否决后可改短重试', async()=>{
+    const b=withLease(makeBackend()),store=makeStore(b);
+    await store.mutate('workspace',d=>addItem(d,'','before closing'));
+    await store.pauseWrites();
+    const blocked=await store.mutate('workspace',d=>addItem(d,'','new during review'));
+    assert.equal(blocked.ok,false);
+    assert.equal(b.leaseReleaseCalls,0);
+    b.MemoSave = async()=>({ok:false,error:'合成落盘失败'});
+    assert.equal((await store.flushAll())[0].ok,false);
+    assert.equal(store.hasPending(),true);
+    store.resumeWrites();
+    assert.ok((await store.mutate('workspace',d=>addItem(d,'','try again'))).ok);
+    assert.match(JSON.stringify(store.cached('workspace')),/before closing/);
+    assert.doesNotMatch(JSON.stringify(store.cached('workspace')),/new during review/);
+});
+
+test('退出中的 CAS 冲突即使成功备份也不替换原窗草稿', async()=>{
+    const b=withLease(makeBackend()),store=makeStore(b);
+    await store.mutate('workspace',d=>addItem(d,'','unsaved close version'));
+    b.files.set('workspace|/ws/a',{data:'{"version":1,"blocks":[]}',mtimeMs:99999});
+    await store.pauseWrites();
+    const [result]=await store.flushAll();
+    assert.equal(result.conflict,true);
+    assert.equal(result.recoveryFile,'synthetic-conflict.json');
+    assert.equal(store.hasPending(),true);
+    assert.equal(store.state('workspace').writer,true);
+    assert.match(JSON.stringify(store.cached('workspace')),/unsaved close version/);
+    assert.equal(b.calls.load.length,1);
+    store.resumeWrites();
 });

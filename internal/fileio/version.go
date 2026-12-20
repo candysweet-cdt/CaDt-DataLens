@@ -92,6 +92,10 @@ var ErrFileChanged = errors.New("磁盘文件已经变化，请重新打开")
 // Probes and save checks stream to the digest instead of building a second
 // decoded editor model. Refuse growth/truncation while the read is in flight.
 func snapshot(path string, withBytes bool) (*diskSnapshot, error) {
+	return snapshotLimit(path, withBytes, maxFileBytes)
+}
+
+func snapshotLimit(path string, withBytes bool, limit int64) (*diskSnapshot, error) {
 	check, err := os.Stat(path)
 	if err != nil {
 		return nil, err
@@ -113,6 +117,9 @@ func snapshot(path string, withBytes bool) (*diskSnapshot, error) {
 	}
 	if info.Size() > maxFileBytes {
 		return nil, fmt.Errorf("文件超过 100 MB，拒绝打开：%s", filepath.Base(path))
+	}
+	if withBytes && info.Size() > limit {
+		return nil, ErrReceiptUnavailable
 	}
 	id, single, err := fileIdentity(f, info)
 	if err != nil {

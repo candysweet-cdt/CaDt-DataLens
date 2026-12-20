@@ -91,6 +91,8 @@ func decide(args []string, targets []launchargs.OpenTarget, workingDir string, d
 		warnf = func(string, ...any) {}
 	}
 	switch {
+	case launchargs.HasFlag(args, "--tray"):
+		return Plan{Kind: "show"}
 	case launchargs.HasFlag(args, "--quit"):
 		return Plan{Kind: "quit"}
 	case launchargs.HasFlag(args, "--ai-float"):

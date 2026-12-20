@@ -15,6 +15,10 @@ import (
 // The lock is in-process, not a cross-process compare-and-swap: an external
 // replacement between the final version check and rename is still possible.
 func saveChecked(path string, raw []byte, expect string) (*SaveFileResult, error) {
+	return saveCheckedReceipt(path, raw, expect, nil)
+}
+
+func saveCheckedReceipt(path string, raw []byte, expect string, capture *receiptCapture) (*SaveFileResult, error) {
 	if len(raw) > maxFileBytes {
 		return nil, errors.New("保存内容超过 100 MB 上限")
 	}
@@ -30,13 +34,35 @@ func saveChecked(path string, raw []byte, expect string) (*SaveFileResult, error
 	if latest, e := physicalPath(path); e != nil || pathID(latest) != pathID(target) {
 		return saveFailure(ErrFileChanged)
 	}
-	before, err := snapshot(target, false)
+	if capture != nil && (pathID(target) != pathID(path) || !capture.allowed()) {
+		return nil, ErrReceiptUnavailable
+	}
+	var before *diskSnapshot
+	if capture == nil {
+		before, err = snapshot(target, false)
+	} else {
+		before, err = snapshotLimit(target, true, receiptLimit)
+	}
+	if capture != nil && err == nil {
+		if capture.absent {
+			return &SaveFileResult{Conflict: true}, nil
+		}
+		if !receiptText(before.raw) {
+			return nil, ErrReceiptUnavailable
+		}
+	}
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) || expect != "" {
 			return saveFailure(err)
 		}
 		// Only a force/new save may create. Do not overwrite a file which
 		// appeared after the stat; atomfile checks again at publication.
+		if capture != nil {
+			if !capture.allowed() {
+				return nil, ErrReceiptUnavailable
+			}
+			capture.attempted = true
+		}
 		if err := atomfile.CreateFileAtomic(target, raw); err != nil {
 			return nil, err
 		}
@@ -48,6 +74,12 @@ func saveChecked(path string, raw []byte, expect string) (*SaveFileResult, error
 		if !before.single || before.info.Mode().Perm()&0222 == 0 {
 			return nil, errors.New("只读文件或多重硬链接不能安全替换，请另存为")
 		}
+		if capture != nil {
+			if !capture.allowed() {
+				return nil, ErrReceiptUnavailable
+			}
+			capture.attempted = true
+		}
 		if err := replaceChecked(path, target, raw, before); err != nil {
 			return saveFailure(err)
 		}
@@ -56,6 +88,13 @@ func saveChecked(path string, raw []byte, expect string) (*SaveFileResult, error
 	after, err := snapshot(path, false)
 	if err != nil || after.hash != sha256.Sum256(raw) {
 		return nil, errors.New("写入后磁盘版本无法确认，请保留编辑内容并检查原文件")
+	}
+	if capture != nil && capture.allowed() {
+		capture.receipt = &WriteReceipt{After: string(raw), AfterVersion: after.version, BeforeExists: before != nil}
+		if before != nil {
+			capture.receipt.Before = string(before.raw)
+			capture.receipt.BeforeVersion = before.version
+		}
 	}
 	return &SaveFileResult{OK: true, Mtime: formatFileMtime(after.info.ModTime()), Version: after.version}, nil
 }

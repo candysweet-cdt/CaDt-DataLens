@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -450,5 +451,80 @@ func TestUtf8IncompleteTail(t *testing.T) {
 		if got := utf8IncompleteTail([]byte(c.in)); got != c.want {
 			t.Errorf("%s: utf8IncompleteTail(%q) = %d, want %d", c.name, c.in, got, c.want)
 		}
+	}
+}
+
+// Runs a fresh cmd in a temporary directory, never touches any user terminal.
+// All chunks use the same normalized UTF-8 byte coordinates as the retained snapshot.
+func TestHandoffRealPIDNumberedOutputAndExitFrontier(t *testing.T) {
+	type frame struct{ text, end string }
+	var mu sync.Mutex
+	var frames []frame
+	exits := make(chan map[string]interface{}, 1)
+	done := make(chan struct{})
+	emit := func(event string, data interface{}) {
+		if event == "term-out" {
+			m := data.(map[string]string)
+			mu.Lock()
+			frames = append(frames, frame{m["data"], m["end"]})
+			mu.Unlock()
+		} else if event == "term-exit" {
+			exits <- data.(map[string]interface{})
+		}
+	}
+	s, err := startTerminalCommand("p2-private-marker", "cmd", 120, 200, t.TempDir(), emit, []string{"cmd.exe", "/D"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.closeAll()
+	if s.shellPID == 0 || s.cmd.Process == nil || uint32(s.cmd.Process.Pid) != s.shellPID {
+		t.Fatal("no stable PID")
+	}
+	const sink = "@echo off\r\nfor /L %i in (1,1,180) do @echo P2-%i-END\r\nexit /b 7\r\n"
+	go func() {
+		defer close(done)
+		if err := s.write(sink); err != nil {
+			t.Log(err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(6 * time.Second):
+		t.Fatal("input stalled")
+	}
+	select {
+	case exit := <-exits:
+		mu.Lock()
+		defer mu.Unlock()
+		var stream strings.Builder
+		for _, f := range frames {
+			stream.WriteString(f.text)
+			if f.end != strconv.Itoa(stream.Len()) {
+				t.Fatalf("frame offset=%q want=%d", f.end, stream.Len())
+			}
+		}
+		if exit["end"] != int64(stream.Len()) || exit["tailIncomplete"] != false || exit["code"] != int32(7) {
+			t.Fatalf("incomplete exit: %#v length=%d", exit, stream.Len())
+		}
+		text := stream.String()
+		at := -1
+		for i := 1; i <= 180; i++ {
+			marker := fmt.Sprintf("P2-%d-END", i)
+			// ConPTY may send genuine redraws of an already visible row. Verify
+			// marker order plus exact raw byte equality to the independently retained stream below.
+			k := strings.Index(text[at+1:], marker)
+			n := at + 1 + k
+			if k < 0 {
+				t.Fatalf("missing, duplicate or unordered %s at=%d previous=%d", marker, n, at)
+			}
+			at = n
+		}
+		tail, _ := s.tail(termReadMaxChars)
+		if len(text) > termReadMaxChars || tail != text {
+			t.Fatal("retained bytes must equal every emitted byte (including ConPTY repaints), in exact order")
+		}
+		t.Logf("ConPTY pid=%d, frames=%d, bytes=%d, ordered=180, same PID after exit=%d", s.shellPID, len(frames), stream.Len(), s.cmd.Process.Pid)
+	case <-time.After(10 * time.Second):
+		t.Fatal("native cmd did not drain and exit")
 	}
 }

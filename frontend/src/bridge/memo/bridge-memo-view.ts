@@ -145,6 +145,7 @@ function createMemoView(doc: any) {
     deps.els.tabsHost.appendChild(pane);
     const root = document.createElement('div');
     root.className = 'memo-root';
+    root.inert = closing !== null;
     pane.appendChild(root);
     doc.pane = pane;
     doc.memoRoot = root;
@@ -194,6 +195,7 @@ function createMemoView(doc: any) {
     render(view);
 
     doc.tabUnmount = () => {
+        commitActive(view);
         view.disposed = true;
         (view as any).scopeControlCleanup?.();
         closeJumpPanel(); // 浮层挂 body，关标签时程序化收口（不会触发外点）
@@ -214,18 +216,23 @@ function createMemoView(doc: any) {
                 return;
             }
             return store.releaseLease(view.scope).then((rel: any) => {
-                if (rel && !rel.ok && deps.flash) deps.flash('快捷便签 让出写权失败：' + rel.error, true);
+                if (rel && !rel.ok) { deps.flash?.('快捷便签 让出写权失败：' + rel.error, true); return false; }
             });
         }).catch(() => {});
     };
 }
 
-// pagehide 兜底：页面被销毁前尽力 flush + 释放；进程退出时内核还会兜底。
+// 独立便签的退出结算由真实持仓窗口主动执行，pagehide 只拆资源。
 if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('pagehide', () => {
         memoImages.invalidate('workspace');
         memoImages.invalidate('global');
-        store.flushAll().then(() => store.releaseAll()).catch(() => {});
+        // 主编辑器并未迁移：保留其旧卸载兜底，不把这一行为当作成功回执。
+        if (!deps.standaloneMemo) {
+            void store.flushAll().then(receipts => {
+                if (receipts.every(result => result.ok)) return store.releaseAll();
+            }).catch(error => console.warn('卸载时便签未保存', error));
+        }
     });
 }
 
@@ -237,7 +244,7 @@ function run(view: any, fn: any) {
 // commitActive 提交正在进行的行内编辑（草稿入库 + 空行清理）。防误触按钮用
 // mousedown+preventDefault 拦下了 blur，需要提交时手动调这里。
 function commitActive(view: any) {
-    if (view.activeCommit) view.activeCommit();
+    return view.activeCommit?.() ?? view.inlineCommitPending;
 }
 
 // onButton 统一按钮事件：mousedown 即响应并 preventDefault——左键不再抢走行内编辑的
@@ -628,15 +635,14 @@ function switchScope(view: any, next: any): Promise<boolean> {
     if (view.scope === next) return Promise.resolve(false);
     // 切走前先提交正在输入的行内编辑，再冲掉未保存的修改（flush 内部清定时器并立即保存；
     // 冲突已在 store 侧重载广播）。冲盘失败时不切、保持写权，避免把半成品让出去。
-    if (view.activeCommit) view.activeCommit();
     const old = view.scope;
-    return store.flush(old).then((res: any) => {
+    return Promise.resolve(commitActive(view)).then(() => store.flush(old)).then((res: any) => {
         if (res && !res.ok) {
             if (deps.flash) deps.flash('快捷便签 保存失败：' + res.error, true);
             return false;
         }
         return store.releaseLease(old).then((rel: any) => {
-            if (rel && !rel.ok && deps.flash) deps.flash('快捷便签 让出写权失败：' + rel.error, true);
+            if (rel && !rel.ok) { deps.flash?.('快捷便签 让出写权失败：' + rel.error, true); return false; }
             view.scope = next;
             setCurrentScope(next);
             if (store.cached(next)) {
@@ -647,11 +653,9 @@ function switchScope(view: any, next: any): Promise<boolean> {
             }
             return true;
         });
-    }).catch(() => {
-        view.scope = next;
-        setCurrentScope(next);
-        render(view);
-        return true;
+    }).catch(error => {
+        deps.flash?.('未切换便签作用域：' + String(error), true);
+        return false;
     });
 }
 
@@ -1125,7 +1129,7 @@ function startBlockTitleEdit(view: any, blockId: any) {
     const titleEl = head.querySelector('.memo-block-title');
     if (!titleEl) return;
     startInlineEdit(view, titleEl, block.title, MEMO_LIMITS.blockTitleMax, (value: any) => {
-        run(view, (doc2: any) => updateById(doc2, blockId, {text: value}));
+        return run(view, (doc2: any) => updateById(doc2, blockId, {text: value}));
     });
 }
 
@@ -1137,7 +1141,7 @@ function startItemTextEdit(view: any, itemId: any) {
     view.focusedItem = itemId;
     view.lastEditItem = itemId;
     startInlineEdit(view, textEl, item.text, MEMO_LIMITS.textMax, (value: any) => {
-        run(view, (doc2: any) => {
+        return run(view, (doc2: any) => {
             const target = findItemIn(doc2, itemId);
             // 新建行提交时仍为空：直接删掉，不留占位垃圾
             if (target && !target.text && !value.trim() && target.createdAt === target.updatedAt) {
@@ -1168,7 +1172,7 @@ function startItemTitleEdit(view: any, itemId: any) {
         else row.prepend(titleEl);
     }
     startInlineEdit(view, titleEl, item.title || '', MEMO_LIMITS.itemTitleMax, (value: any) => {
-        run(view, (doc2: any) => updateById(doc2, itemId, {title: value}));
+        return run(view, (doc2: any) => updateById(doc2, itemId, {title: value}));
     });
 }
 
@@ -1215,10 +1219,27 @@ function startInlineEdit(view: any, displayEl: any, initial: any, maxLen: any, o
     const finish = (commit: any) => {
         if (done) return;
         done = true;
-        view.activeCommit = null;
         const value = editor.control.value;
+        view.activeCommit = null;
         displayEl.dataset.editing = '';
-        if (commit && (options.alwaysCommit || value !== original)) onCommit(value);
+        if (commit && (options.alwaysCommit || value !== original)) {
+            const job = Promise.resolve(onCommit(value)).then(result => {
+                if (result && !result.ok) throw new Error(result.error || '行内编辑未能提交');
+            });
+            view.inlineCommitPending = job;
+            void job.then(() => {
+                if (view.inlineCommitPending === job) view.inlineCommitPending = null;
+            }, error => {
+                if (view.inlineCommitPending !== job) return;
+                view.inlineCommitPending = null;
+                done = false;
+                // 丢失写权、校验失败：保留原编辑框内容，允许更正、Esc 或重试。
+                displayEl.dataset.editing = '1';
+                view.activeCommit = () => finish(true);
+                deps.flash?.(String(error), true);
+            });
+            return job;
+        }
         render(view); // 回到数据态展示；变更通路里的广播渲染与之幂等
     };
     editor.element.addEventListener('input', scheduleGrow);
@@ -1944,11 +1965,52 @@ const memoApi = {
         return '已打开快捷便签面板';
     },
     // flushAll / hasPending：关窗确认流程与关窗脏标记用（见 main.js 的 confirm-close 与 anyDirty 接线）
-    flushAll: () => store.flushAll(),
+    flushAll: async () => {
+        await Promise.all(Array.from(views, view => commitActive(view)));
+        return flushMemoStore();
+    },
+    prepareClose,
+    resumeClose,
+    finishClose: () => term.stopAll(),
     hasPending: () => store.hasPending(),
     // jumpToLocator：CLI --memo 与 app-open-memo 事件的跳转入口（返回状态串仅调试用）
     jumpToLocator,
 };
+
+// 使用本窗口持有的真实 store，而非主组合根的空 memo 缓存。
+let closing: Promise<void> | null = null;
+async function flushMemoStore() {
+    const receipts = await store.flushAll();
+    const failed = receipts.filter(r => !r.ok);
+    if (failed.length) throw new Error(failed.map(r => r.scope + '：' + (r.error || '保存失败')).join('；'));
+    return receipts;
+}
+function resumeClose() {
+    closing = null;
+    store.resumeWrites();
+    for (const view of views) view.root.inert = false;
+}
+function prepareClose(reason: 'close' | 'quit' | 'review'): Promise<void> {
+    if (closing) return closing;
+    const work = (async () => {
+        const commits = Array.from(views, view => commitActive(view));
+        const drained = store.pauseWrites();
+        for (const view of views) view.root.inert = true;
+        await Promise.all([...commits, drained]);
+        await flushMemoStore();
+        // 只是预检；别的窗口仍可否决。宿主批准并真正关窗前不让出写权。
+        if (reason !== 'review') {
+            await term.stopAll();
+            await store.releaseAll();
+        }
+    })();
+    const attempt = work.catch(error => {
+        if (closing === attempt) resumeClose();
+        throw error;
+    });
+    closing = attempt;
+    return attempt;
+}
 
 function findOpenView() {
     for (const view of views) {

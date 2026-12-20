@@ -759,7 +759,7 @@ func aiBuildOpenAIBody(cfg Config, messages []Message, tools []ToolDef) (map[str
 		body["reasoning_effort"] = effort
 	}
 	// 思考关闭提示：Thinking=false 时给会「默认开思考」的兼容网下发关闭参数——不发的话思考模型（GLM-4.5+/5.x 等）会把 reasoning_content 烧掉 max_tokens、正文为空（小预算请求如命令分类器 120 tok 首当其冲，表现为「分类器输出为空」）。
-	// 方言优先取模型配置表下发的 ThinkingOff 片段（thinkingOffFields），缺省回退按模型名推断；猜错被网关 400 拒收时摘掉参数重试。DeepSeek chat 本不思考、reasoner 关不掉，其他聚合网不发未知参数防 400。
+	// 方言优先取模型配置表下发的 ThinkingOff 片段（thinkingOffFields），缺省回退按模型名推断；猜错被网关 400 拒收时摘掉参数重试。未命中方言表的模型不发未知参数防 400。
 	if !cfg.Thinking && !cfg.noThinkingParam {
 		for key, value := range thinkingOffFields(cfg) {
 			body[key] = value
@@ -950,6 +950,10 @@ func aiBuildAnthropicBody(cfg Config, messages []Message, tools []ToolDef) (map[
 			body["thinking"] = map[string]any{"type": "enabled", "budget_tokens": budget}
 		}
 	} else {
+		// 默认开启思考的厂商需要显式关闭片段（由模型配置表经 Config.ThinkingOff 下发，不按模型名写分支）。
+		for key, value := range cfg.ThinkingOff {
+			body[key] = value
+		}
 		body["temperature"] = cfg.Temperature
 	}
 	return body, nil

@@ -18,12 +18,17 @@ import (
 const Limit = 8192
 
 type key struct{ kind, id string }
+type registration struct {
+	owner    string
+	sequence uint64
+}
 
 var registry = struct {
 	sync.RWMutex
-	m     map[key]string
+	seq   uint64
+	m     map[key]registration
 	order []key // 插入序：表满时按最老登记淘汰，而不是全表清空
-}{m: make(map[key]string)}
+}{m: make(map[key]registration)}
 
 // Register 登记资源 id 属于 owner（窗口名）。任一项为空时不登记。
 func Register(owner, kind, id string) {
@@ -50,7 +55,8 @@ func Register(owner, kind, id string) {
 	if _, exists := registry.m[k]; !exists {
 		registry.order = append(registry.order, k)
 	}
-	registry.m[k] = owner
+	registry.seq++
+	registry.m[k] = registration{owner, registry.seq}
 }
 
 // Unregister 摘除登记（阅读搜索等一次性请求结束时调用）。
@@ -60,6 +66,19 @@ func Unregister(kind, id string) {
 	k := key{strings.TrimSpace(kind), strings.TrimSpace(id)}
 	registry.Lock()
 	defer registry.Unlock()
+	removeLocked(k)
+}
+
+func removeIfCurrent(kind, id string, ref registration) {
+	registry.Lock()
+	defer registry.Unlock()
+	k := key{kind, id}
+	if registry.m[k] == ref {
+		removeLocked(k)
+	}
+}
+
+func removeLocked(k key) {
 	if _, ok := registry.m[k]; !ok {
 		return
 	}
@@ -74,10 +93,14 @@ func Unregister(kind, id string) {
 
 // Lookup 查资源 id 的归属窗口名；未登记返回 ok=false。
 func Lookup(kind, id string) (string, bool) {
+	r, ok := lookupRegistration(kind, id)
+	return r.owner, ok
+}
+func lookupRegistration(kind, id string) (registration, bool) {
 	registry.RLock()
 	defer registry.RUnlock()
-	owner, ok := registry.m[key{kind, id}]
-	return owner, ok
+	r, ok := registry.m[key{kind, id}]
+	return r, ok
 }
 
 // Len 返回当前登记条数（测试与诊断用）。
@@ -90,7 +113,7 @@ func Len() int {
 // Reset 清空登记表（测试用）。
 func Reset() {
 	registry.Lock()
-	registry.m = make(map[key]string)
+	registry.m = make(map[key]registration)
 	registry.order = nil
 	registry.Unlock()
 }

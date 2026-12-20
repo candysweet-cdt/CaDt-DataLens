@@ -1,3 +1,4 @@
+import {termTheme, TERM_SHELL_LABELS} from './session/terminal-appearance.ts';
 // terminal-ui.js：从 main.js 拆出的域模块（factory + 显式依赖注入）。
 // 内置终端 / 侧栏与底部面板 / git 面板；运行接线与会话管理已拆到同目录兄弟模块。
 //
@@ -67,7 +68,6 @@ type TerminalUIDeps = {
 export function createTerminalUI(deps: TerminalUIDeps) {
 
 const terminalUI = {open: false, sessions: new Map(), order: [], activeId: null};
-const TERM_SHELL_LABELS = {pwsh: 'PowerShell 7', powershell: 'Windows PowerShell', cmd: 'Command Prompt', gitbash: 'Git Bash'};
 const cmdOutHandlers = new Map();
 const cmdExitHandlers = new Map();
 let cmdSeq = 0;
@@ -503,17 +503,6 @@ function toggleSidebarView(view: any) {
 // ===== 终端面板与 dock =====
 function termCwd() {
     return deps.workspaceFolder || (deps.file && deps.file.path ? deps.file.path.replace(/[\\/][^\\/]*$/, '') : '') || '';
-}
-
-function termTheme() {
-    const cs = getComputedStyle(document.documentElement);
-    return {
-        background: cs.getPropertyValue('--bg').trim() || '#1e1f24',
-        foreground: cs.getPropertyValue('--text').trim() || '#e0e0e0',
-        cursor: cs.getPropertyValue('--accent').trim() || '#4f8cff',
-        cursorAccent: cs.getPropertyValue('--bg').trim() || '#1e1f24',
-        selectionBackground: '#88888855',
-    };
 }
 
 function toggleTerminalPanel(force: any) {

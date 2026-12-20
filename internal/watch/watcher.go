@@ -22,6 +22,7 @@ type Watcher struct {
 	editorMu       sync.Mutex
 	editorDirs     map[string]*editorDirectory
 	editorClosed   bool
+	members        memberWatches
 	mu             sync.Mutex
 	slots          map[string]*watchSlot
 	wipeguardRoots map[string]*wipeguardRootWatch

@@ -12,12 +12,13 @@ func DispatchOwnedEvent(kind, event string, data any, emitToOwner func(owner, ev
 		field = "requestID"
 	}
 	id := PayloadString(data, field)
-	owner, ok := Lookup(kind, id)
+	r, ok := lookupRegistration(kind, id)
+	owner := r.owner
 	if !ok || owner == "" || !emitToOwner(owner, event, data) {
 		broadcast(event, data)
 		return
 	}
 	if strings.HasSuffix(event, "-exit") {
-		Unregister(kind, id)
+		removeIfCurrent(kind, id, r)
 	}
 }

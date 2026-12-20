@@ -24,14 +24,15 @@ func (t *Terminal) emit(event string, data any) {
 // TermReadResult 是 TermRead 的返回：最近输出 + 会话状态（AI 靠它判断命令是否跑完）。
 // 类型放共享文件：绑定方法在 Windows 实现，非 Windows 平台由桩保持契约完整。
 type TermReadResult struct {
-	ID        string `json:"id"`
-	Shell     string `json:"shell"`
-	Cwd       string `json:"cwd"`
-	Text      string `json:"text"`
-	Truncated bool   `json:"truncated"`
-	Exited    bool   `json:"exited"`
-	ExitCode  int32  `json:"exitCode"`
-	Bytes     int64  `json:"bytes"`
+	ID             string `json:"id"`
+	Shell          string `json:"shell"`
+	Cwd            string `json:"cwd"`
+	Text           string `json:"text"`
+	TailIncomplete bool   `json:"tailIncomplete,omitempty"`
+	Truncated      bool   `json:"truncated"`
+	Exited         bool   `json:"exited"`
+	ExitCode       int32  `json:"exitCode"`
+	Bytes          int64  `json:"bytes"`
 }
 
 // TermInfo 是 TermList 的条目（含已退出的会话）。

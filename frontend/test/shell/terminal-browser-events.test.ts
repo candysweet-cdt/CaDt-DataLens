@@ -45,7 +45,7 @@ test('term-exit 写入退出标记；AI 会话的终端再唤醒发起会话', (
     const session = {term: {write: (s) => written.push(s)}, aiSessionId: 'ai-1'};
     subscribeTerminalEvents({
         appEvents,
-        getTerminalMod: () => ({}),
+        getTerminalMod: () => ({noteTermExit: (_id, code) => written.push('进程已退出，代码 ' + code)}),
         getTerminalUI: () => ({sessions: new Map([['t1', session]])}),
         getAiPanel: () => ({notifyAITerminalExit: (...a) => notified.push(a)}),
         logFrontend: () => {},

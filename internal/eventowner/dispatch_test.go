@@ -84,3 +84,18 @@ func TestDispatchOwnedEventUnregistersAfterExit(t *testing.T) {
 		t.Fatalf("退出后的事件应广播一次，实际 %d 次", broadcasts)
 	}
 }
+
+func TestExitFromOldRegistrationCannotRemoveNewOwner(t *testing.T) {
+	const id = "term-reopen"
+	for _, next := range []string{"new-window", "original"} {
+		Register("original", "term", id)
+		DispatchOwnedEvent("term", "term-exit", map[string]string{"id": id}, func(_, _ string, _ any) bool {
+			Register(next, "term", id)
+			return true
+		}, func(string, ...any) { t.Fatal("unexpected broadcast") })
+		if owner, ok := Lookup("term", id); !ok || owner != next {
+			t.Fatalf("new registration was erased: %v %q", ok, owner)
+		}
+		Unregister("term", id)
+	}
+}

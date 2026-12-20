@@ -8,11 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 
+	"datalens/internal/appdata"
 	"datalens/internal/recycle"
 )
 
 // DeleteEntry 把文件或目录移到回收站；不存在或非法路径返回错误。
 func (f *FS) DeleteEntry(path string) error {
+	if appdata.BlocksTurnReview(path, true) {
+		return appdata.ErrPrivateReview
+	}
 	return deleteEntry(path)
 }
 
@@ -22,6 +26,9 @@ func (f *FS) DeleteEntry(path string) error {
 // 非普通文件/空字节）。大文件（超 wipeguard backupMaxBytes）没有快照兜底，这里就是
 // 最后一道闸。平台无关：硬删语义全平台一致，不需要成对文件。
 func (f *FS) DeleteEntryPermanent(path string) error {
+	if appdata.BlocksTurnReview(path, true) {
+		return appdata.ErrPrivateReview
+	}
 	return deleteEntryWith(path, func(p string) error {
 		return os.RemoveAll(p)
 	})

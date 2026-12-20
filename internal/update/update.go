@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ const (
 	updateRepo         = "candysweet-cdt/CaDt-DataLens"
 	updateReleaseAPI   = "https://gitee.com/api/v5/repos/" + updateRepo + "/releases/latest"
 	updateReleasesPage = "https://gitee.com/" + updateRepo + "/releases"
+	updateTagPageBase  = "https://gitee.com/" + updateRepo + "/releases/tag/"
 )
 
 var updateHTTPClient = &http.Client{Timeout: 12 * time.Second}
@@ -87,6 +89,8 @@ func check(apiURL, current string) (*UpdateInfo, error) {
 	if info.LatestVersion == "" {
 		return info, fmt.Errorf("发布信息缺少版本号")
 	}
+	// 指向该版本的 tag 页（而不是笼统的 releases 列表）：更新说明、附件与历史版本都在其中。
+	info.PageUrl = updateTagPageBase + url.PathEscape(info.LatestVersion)
 	info.HasUpdate = vercmp.Compare(info.LatestVersion, current) > 0
 	info.Title = strings.TrimSpace(release.Name)
 	info.Notes = strings.TrimSpace(release.Body)

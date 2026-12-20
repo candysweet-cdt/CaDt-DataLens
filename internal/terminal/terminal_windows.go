@@ -4,11 +4,15 @@ package terminal
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 	"unsafe"
 
@@ -52,11 +56,12 @@ type termSession struct {
 	// 空闲提示符（无子进程）不算「正在运行」，shell 里跑着命令才算。
 	shellPID uint32
 
-	bufMu    sync.Mutex
-	buf      []byte
-	seq      int64
-	exited   bool
-	exitCode int32
+	bufMu          sync.Mutex
+	buf            []byte
+	seq            int64
+	exited         bool
+	exitCode       int32
+	tailIncomplete bool
 }
 
 type terminalManager struct {
@@ -126,6 +131,11 @@ func startTermSession(id, shell string, cols, rows int, cwd string, emit func(ev
 	if err != nil {
 		return nil, err
 	}
+	return startTerminalCommand(id, shell, cols, rows, cwd, emit, args)
+}
+
+// The private native fixture uses cmd /D instead of executing a user's registry AutoRun.
+func startTerminalCommand(id, shell string, cols, rows int, cwd string, emit func(string, interface{}), args []string) (*termSession, error) {
 	p, err := pty.New()
 	if err != nil {
 		return nil, fmt.Errorf("创建伪终端失败：%w", err)
@@ -158,11 +168,26 @@ func startTermSession(id, shell string, cols, rows int, cwd string, emit func(ev
 	session.cancel = cancel
 
 	conPty := p.(pty.ConPty)
-	outPipe := conPty.OutputPipe()
+	// go-pty Close closes its own output handle together with HPCON. Read from
+	// a duplicate so draining a natural shell exit does not race that close.
+	var duplicate windows.Handle
+	self := windows.CurrentProcess()
+	if err := windows.DuplicateHandle(self, windows.Handle(conPty.OutputPipe().Fd()), self, &duplicate, 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
+		cancel()
+		_ = cmd.Process.Kill()
+		_ = p.Close()
+		_ = cmd.Wait()
+		return nil, fmt.Errorf("复制终端输出管道失败：%w", err)
+	}
+	outPipe := os.NewFile(uintptr(duplicate), "terminal-output")
+	drained := make(chan bool, 1)
 
 	// 输出读取：分块推给前端。跨块被截断的多字节 UTF-8 尾巴先攒住与下一块拼回，
 	// 否则 ToValidUTF8 会把跨块的中文字符替换成 U+FFFD（渲染乱码）。
 	go func() {
+		cleanEOF := false
+		retriedCancel := false
+		defer func() { _ = outPipe.Close(); drained <- cleanEOF }()
 		buf := make([]byte, 4096)
 		var carry []byte
 		for {
@@ -172,6 +197,12 @@ func startTermSession(id, shell string, cols, rows int, cwd string, emit func(ev
 			default:
 			}
 			n, readErr := outPipe.Read(buf)
+			// Closing the original duplicate can cancel the synchronous read on Windows.
+			// The independent handle remains valid: make one final read for pending bytes/EOF.
+			if n == 0 && !retriedCancel && errors.Is(readErr, windows.ERROR_OPERATION_ABORTED) && ctx.Err() == nil {
+				retriedCancel = true
+				continue
+			}
 			if n > 0 {
 				chunk := buf[:n]
 				if len(carry) > 0 {
@@ -188,14 +219,21 @@ func startTermSession(id, shell string, cols, rows int, cwd string, emit func(ev
 				if len(chunk) > 0 {
 					data := strings.ToValidUTF8(string(chunk), "\ufffd")
 					// 先入 AI 读的滚动缓冲，再推给前端：两边看到的是同一份数据流
-					session.append(data)
+					end := session.append(data)
 					emit("term-out", map[string]string{
 						"id":   id,
 						"data": data,
+						"end":  strconv.FormatInt(end, 10),
 					})
 				}
 			}
 			if readErr != nil {
+				if len(carry) > 0 {
+					replacement := "\ufffd"
+					end := session.append(replacement)
+					emit("term-out", map[string]string{"id": id, "data": replacement, "end": strconv.FormatInt(end, 10)})
+				}
+				cleanEOF = errors.Is(readErr, io.EOF) || errors.Is(readErr, windows.ERROR_BROKEN_PIPE)
 				return
 			}
 		}
@@ -206,8 +244,21 @@ func startTermSession(id, shell string, cols, rows int, cwd string, emit func(ev
 	go func() {
 		_ = cmd.Wait()
 		code := termExitCode(cmd)
+		// Closing HPCON makes its writer reach EOF; keep the independent reader
+		// alive. On forced/failed drain expose the uncertainty instead of asserting success.
+		session.releasePty()
+		complete := false
+		select {
+		case complete = <-drained:
+		case <-time.After(2 * time.Second):
+			_ = outPipe.Close()
+		}
+		session.bufMu.Lock()
+		session.tailIncomplete = !complete
+		end := session.seq
+		session.bufMu.Unlock()
 		session.finish(code)
-		emit("term-exit", map[string]interface{}{"id": id, "code": code})
+		emit("term-exit", map[string]interface{}{"id": id, "code": code, "end": end, "tailIncomplete": !complete})
 	}()
 
 	return session, nil
@@ -274,31 +325,34 @@ func (s *termSession) resize(cols, rows int) error {
 }
 
 // append 把输出写进滚动缓冲，只保留尾部 termBufferBytes（UTF-8 已在读取处清洗）。
-func (s *termSession) append(data string) {
-	if data == "" {
-		return
-	}
+func (s *termSession) append(data string) int64 {
 	s.bufMu.Lock()
+	defer s.bufMu.Unlock()
 	s.buf = append(s.buf, data...)
 	if over := len(s.buf) - termBufferBytes; over > 0 {
 		s.buf = append(s.buf[:0], s.buf[over:]...)
 	}
 	s.seq += int64(len(data))
-	s.bufMu.Unlock()
+	return s.seq
 }
 
 // tail 取缓冲尾部 maxChars 个字节的文本（不切碎 UTF-8 多字节字符）；第二个返回值表示是否截断。
 func (s *termSession) tail(maxChars int) (string, bool) {
 	s.bufMu.Lock()
 	defer s.bufMu.Unlock()
-	if maxChars <= 0 || len(s.buf) <= maxChars {
-		return string(s.buf), false
+	return s.tailLocked(maxChars)
+}
+
+// tailLocked copies a complete UTF-8 suffix while the same lock protects the reported end offset.
+func (s *termSession) tailLocked(maxBytes int) (string, bool) {
+	start := 0
+	if maxBytes > 0 && len(s.buf) > maxBytes {
+		start = len(s.buf) - maxBytes
 	}
-	text := string(s.buf[len(s.buf)-maxChars:])
-	for len(text) > 0 && !utf8.RuneStart(text[0]) {
-		text = text[1:]
+	for start < len(s.buf) && !utf8.RuneStart(s.buf[start]) {
+		start++
 	}
-	return text, true
+	return string(s.buf[start:]), s.seq > int64(len(s.buf)-start)
 }
 
 // releasePty 释放 ConPTY 句柄与两条管道，只生效一次。
@@ -446,11 +500,12 @@ func (t *Terminal) TermRead(id string, maxChars int) (*TermReadResult, error) {
 	total := s.seq
 	exited := s.exited
 	code := s.exitCode
+	incomplete := s.tailIncomplete
+	text, truncated := s.tailLocked(maxChars)
 	s.bufMu.Unlock()
-	text, truncated := s.tail(maxChars)
 	return &TermReadResult{
 		ID: id, Shell: s.shell, Cwd: s.cwd, Text: text,
-		Truncated: truncated, Exited: exited, ExitCode: code, Bytes: total,
+		Truncated: truncated, Exited: exited, ExitCode: code, Bytes: total, TailIncomplete: incomplete,
 	}, nil
 }
 

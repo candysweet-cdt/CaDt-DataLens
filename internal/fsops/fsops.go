@@ -4,6 +4,7 @@ package fsops
 // 对话框（打开文件/文件夹/保存）留在 main 壳里。
 
 import (
+	"datalens/internal/appdata"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -51,6 +52,9 @@ func (f *FS) DirMtime(path string) (int64, error) {
 }
 
 func (f *FS) ReadDir(path string, limit int) (*DirListing, error) {
+	if appdata.BlocksTurnReview(path, false) {
+		return nil, appdata.ErrPrivateReview
+	}
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return nil, fmt.Errorf("没有目录路径")
@@ -68,6 +72,15 @@ func (f *FS) ReadDir(path string, limit int) (*DirListing, error) {
 	}
 	if limit <= 0 || limit > 5000 {
 		limit = 1000
+	}
+	if mask := appdata.TurnReviewScanMask(path); mask != nil {
+		filtered := entries[:0]
+		for _, entry := range entries {
+			if !mask(filepath.Join(path, entry.Name()), entry) {
+				filtered = append(filtered, entry)
+			}
+		}
+		entries = filtered
 	}
 	total := len(entries)
 	truncated := false
@@ -119,6 +132,9 @@ const (
 // （与 search_text 同一张表，! 可覆盖默认），目录符号链接不跟（防环）；
 // 条目预算用尽时在对应目录打 Omitted 并停止深入。
 func (f *FS) ReadDirTree(path string, depth int) (*DirTreeListing, error) {
+	if appdata.BlocksTurnReview(path, false) {
+		return nil, appdata.ErrPrivateReview
+	}
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return nil, fmt.Errorf("没有目录路径")
@@ -138,14 +154,14 @@ func (f *FS) ReadDirTree(path string, depth int) (*DirTreeListing, error) {
 	}
 	budget := DirTreeMaxEntries
 	ignore := search.LoadIgnoreRules(path)
-	root, truncated := walkDirTree(path, "", depth, &budget, ignore)
+	root, truncated := walkDirTree(path, "", depth, &budget, ignore, appdata.TurnReviewScanMask(path))
 	return &DirTreeListing{Root: root, Depth: depth, Total: DirTreeMaxEntries - budget, Truncated: truncated}, nil
 }
 
 // walkDirTree 递归收录；根级读失败由调用方先 os.Stat 挡过，子级读失败按空目录跳过。
 // rel 为当前目录相对遍历根的路径（正斜杠；根为空串）——用于按路径跳过 AI 隔离 worktree
 // （.cadt/worktree 整棵不列；从 worktree 自身发起的遍历 rel 不命中，照常列出）。
-func walkDirTree(dir string, rel string, remainingDepth int, budget *int, ignore *search.IgnoreRules) (*DirTreeNode, bool) {
+func walkDirTree(dir string, rel string, remainingDepth int, budget *int, ignore *search.IgnoreRules, privateMask func(string, os.DirEntry) bool) (*DirTreeNode, bool) {
 	node := &DirTreeNode{Name: filepath.Base(dir), IsDir: true}
 	if remainingDepth <= 0 {
 		return node, false
@@ -158,6 +174,9 @@ func walkDirTree(dir string, rel string, remainingDepth int, budget *int, ignore
 	sortDirTreeEntries(entries)
 	truncated := false
 	for _, entry := range entries {
+		if privateMask != nil && privateMask(filepath.Join(dir, entry.Name()), entry) {
+			continue
+		}
 		name := entry.Name()
 		isDir := entry.IsDir() && entry.Type()&os.ModeSymlink == 0
 		if isDir {
@@ -185,7 +204,7 @@ func walkDirTree(dir string, rel string, remainingDepth int, budget *int, ignore
 		}
 		node.Children = append(node.Children, child)
 		if isDir {
-			sub, subTruncated := walkDirTree(filepath.Join(dir, name), joinRelPath(rel, name), remainingDepth-1, budget, ignore)
+			sub, subTruncated := walkDirTree(filepath.Join(dir, name), joinRelPath(rel, name), remainingDepth-1, budget, ignore, privateMask)
 			child.Children = sub.Children
 			child.Omitted = sub.Omitted
 			truncated = truncated || subTruncated
@@ -254,6 +273,9 @@ func validateEntryName(name string) (string, error) {
 
 // ===== 条目创建 / 重命名 / 粘贴目标（CreateEntry / RenameEntry / EntryExists / pathIsWithin / SuggestCopyName / resolvePasteTarget） =====
 func (f *FS) CreateEntry(dir, name string, isDir bool) (string, error) {
+	if appdata.BlocksTurnReview(filepath.Join(dir, name), false) {
+		return "", appdata.ErrPrivateReview
+	}
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return "", fmt.Errorf("没有目录路径")
@@ -291,6 +313,9 @@ func (f *FS) CreateEntry(dir, name string, isDir bool) (string, error) {
 }
 
 func (f *FS) RenameEntry(path, newName string) (string, error) {
+	if appdata.BlocksTurnReview(path, true) || appdata.BlocksTurnReview(filepath.Join(filepath.Dir(path), newName), false) {
+		return "", appdata.ErrPrivateReview
+	}
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return "", fmt.Errorf("没有文件路径")
@@ -465,6 +490,9 @@ func CopyTree(src, dst string, info os.FileInfo) error {
 }
 
 func (f *FS) CopyEntry(src, destDir, newName string) (string, error) {
+	if appdata.BlocksTurnReview(src, true) || appdata.BlocksTurnReview(filepath.Join(destDir, newName), false) {
+		return "", appdata.ErrPrivateReview
+	}
 	dest, info, err := resolvePasteTarget(src, destDir, newName)
 	if err != nil {
 		return "", err
@@ -477,6 +505,9 @@ func (f *FS) CopyEntry(src, destDir, newName string) (string, error) {
 }
 
 func (f *FS) MoveEntry(src, destDir, newName string) (string, error) {
+	if appdata.BlocksTurnReview(src, true) || appdata.BlocksTurnReview(filepath.Join(destDir, newName), false) {
+		return "", appdata.ErrPrivateReview
+	}
 	dest, info, err := resolvePasteTarget(src, destDir, newName)
 	if err != nil {
 		return "", err
@@ -498,6 +529,9 @@ func (f *FS) MoveEntry(src, destDir, newName string) (string, error) {
 // SaveDataURL 把 data URL（base64）解码后写入目标文件（PNG 导出等二进制落盘用）。
 // 目标父目录不存在时自动创建（Markdown 粘贴图片落盘到子目录 / AppData 用）。
 func (f *FS) SaveDataURL(path string, dataURL string) error {
+	if appdata.BlocksTurnReview(path, false) {
+		return appdata.ErrPrivateReview
+	}
 	const marker = "base64,"
 	idx := strings.Index(dataURL, marker)
 	if path == "" {
@@ -520,6 +554,9 @@ func (f *FS) SaveDataURL(path string, dataURL string) error {
 
 // CopyFileTo 把已有文件复制到指定目标路径（图片另存为用）。
 func (f *FS) CopyFileTo(srcPath, destPath string) error {
+	if appdata.BlocksTurnReview(srcPath, false) || appdata.BlocksTurnReview(destPath, false) {
+		return appdata.ErrPrivateReview
+	}
 	if srcPath == "" || destPath == "" {
 		return fmt.Errorf("路径为空")
 	}

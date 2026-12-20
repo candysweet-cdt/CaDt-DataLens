@@ -61,3 +61,30 @@ func TestUtf16IntoTruncatesAndTerminates(t *testing.T) {
 		t.Fatalf("正常写入结果不对：%v", full[:4])
 	}
 }
+
+func TestShellRestartReRegistersOrRecovers(t *testing.T) {
+	tr := New(Options{})
+	tr.visible.Store(true)
+	tr.wanted.Store(true)
+	count := 0
+	tr.shellRestarted(func() {
+		if tr.Visible() {
+			t.Error("old registration retained")
+		}
+		count++
+		tr.visible.Store(true)
+	})
+	if count != 1 || !tr.Visible() {
+		t.Fatal("did not re-register")
+	}
+	wake := make(chan struct{}, 1)
+	tr.opts.OnShow = func() { wake <- struct{}{} }
+	tr.shellRestarted(func() { count++ })
+	select {
+	case <-wake:
+	case <-time.After(time.Second):
+		t.Fatal("no recovery on Explorer failure")
+	}
+	tr.wanted.Store(false)
+	tr.shellRestarted(func() { t.Fatal("hidden icon re-registered") })
+}
