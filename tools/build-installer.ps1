@@ -26,7 +26,7 @@
 #   [5/6] makensis 打安装包（安装包与卸载程序一并签名）
 #   [6/6] signtool verify 校验两个产物
 #
-# 产出：build\bin\CaDt-DataLens-amd64-installer.exe（当前用户安装，不需要管理员提权）
+# 产出：build\bin\CaDt-DataLens-<版本>-amd64-installer.exe（当前用户安装，不需要管理员提权）
 # 依赖：Node 20.19+、Go、wails3 3.1.0+、NSIS 3、signtool；加 -SkipSign 可免签名环节
 # 注意：本工具**不跑测试门**（打的是正式包，耗时长）；要连测试一起跑请用 tools\rebuild-exe.cmd
 #
@@ -46,7 +46,24 @@ $root = Split-Path -Parent $PSScriptRoot
 $installerDir = Join-Path $root "build\windows\installer"
 $binDir = Join-Path $root "build\bin"
 $appExe = Join-Path $binDir "CaDt-DataLens.exe"
-$installerExe = Join-Path $binDir "CaDt-DataLens-amd64-installer.exe"
+
+# 安装包文件名带版本号（与 project.nsi 的 OutFile 一致）：旧版客户端按资产名缓存安装包，
+# 资产名跨版本固定会让老客户端永远复用旧缓存。版本号从版本真源（info.json / wails.json）读。
+$productVersion = ""
+try {
+    $infoCfg = Get-Content (Join-Path $root "build\windows\info.json") -Raw | ConvertFrom-Json
+    $productVersion = [string]$infoCfg.fixed.product_version
+} catch { }
+if (-not $productVersion) {
+    try {
+        $wailsCfg = Get-Content (Join-Path $root "wails.json") -Raw | ConvertFrom-Json
+        $productVersion = [string]$wailsCfg.info.productVersion
+    } catch { }
+}
+if (-not $productVersion) {
+    throw "读不到版本号：请先跑 node scripts/sync-version.mjs 同步 build\windows\info.json / wails.json"
+}
+$installerExe = Join-Path $binDir "CaDt-DataLens-$productVersion-amd64-installer.exe"
 
 # 结束前的「按任意键退出」：双击场景由控制台 ReadKey 接住；无控制台 stdin（管道/CI）时
 # ReadKey 抛错，回退 ReadLine（EOF 立即返回，不卡）。
@@ -285,19 +302,8 @@ try {
 
     $version = (Get-Item $appExe).VersionInfo.ProductVersion
     if (-not $version) {
-        # exe 未内嵌版本资源时的回退：v3 info.json 的 fixed.product_version，再退到 wails.json。
-        # （v3 schema 没有顶层 productVersion，旧写法读 $info.productVersion 永远为空。）
-        # 读不到就留空，下面打印 "-"，不影响安装包本身。
-        try {
-            $info = Get-Content (Join-Path $root "build\windows\info.json") -Raw | ConvertFrom-Json
-            $version = [string]$info.fixed.product_version
-        } catch { }
-        if (-not $version) {
-            try {
-                $wailsJson = Get-Content (Join-Path $root "wails.json") -Raw | ConvertFrom-Json
-                $version = [string]$wailsJson.info.productVersion
-            } catch { }
-        }
+        # exe 未内嵌版本资源时回退到脚本开头读到的版本真源。
+        $version = $productVersion
     }
     $sizeMB = [math]::Round((Get-Item $installerExe).Length / 1MB, 2)
     Write-Host ""

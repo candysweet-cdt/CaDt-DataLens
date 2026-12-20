@@ -47,6 +47,7 @@ node scripts/sync-version.mjs --check  # 只检查（不一致退出码 1）
 - 版本号取 Release 的 **tag_name**（必须是 `vX.Y.Z`，例如 `v1.0.1`），按数字段与当前 `appVersion` 比较。
 - 更新说明取 Release 的 `body`，在软件内按 Markdown 渲染。
 - 安装包取 Release 资产中文件名带 `installer` 的 `.exe`，没有时取第一个 `.exe`。
+- 资产名带版本号（`CaDt-DataLens-<版本>-amd64-installer.exe`）：程序内下载缓存按版本分目录，老版本客户端按资产名缓存的旧安装包也不会被新版 Release 误命中。
 - 还没有任何 Release 时，软件显示“仓库尚未发布正式版本”。
 
 发布新版本时：改版本号 → 构建安装包 → 在 Gitee 用同名 tag 创建 Release，把安装包作为资产上传，并在说明里写本次变更（可直接复制 `CHANGELOG.md` 对应小节）。
@@ -102,7 +103,7 @@ powershell -ExecutionPolicy Bypass -File tools/build-installer.ps1
 powershell -ExecutionPolicy Bypass -File tools/build-installer.ps1 -SkipSign
 ```
 
-产物：`build/bin/CaDt-DataLens-amd64-installer.exe`（安装包）和 `build/bin/CaDt-DataLens.exe`（程序本体）。
+产物：`build/bin/CaDt-DataLens-<版本>-amd64-installer.exe`（安装包）和 `build/bin/CaDt-DataLens.exe`（程序本体）。
 
 为什么用 `-installscope user`：
 
@@ -149,8 +150,8 @@ powershell -ExecutionPolicy Bypass -File tools/build-installer.ps1 -SkipSign
 ### 静默安装/卸载
 
 ```bat
-CaDt-DataLens-amd64-installer.exe /S
-CaDt-DataLens-amd64-installer.exe /S /D=C:\path\to\install
+CaDt-DataLens-<版本>-amd64-installer.exe /S
+CaDt-DataLens-<版本>-amd64-installer.exe /S /D=C:\path\to\install
 uninstall.exe /S
 ```
 
@@ -207,7 +208,7 @@ Remove-Item "Cert:\CurrentUser\Root\$thumb" -Force
 
 ```powershell
 signtool verify /pa /v build/bin/CaDt-DataLens.exe
-signtool verify /pa /v build/bin/CaDt-DataLens-amd64-installer.exe
+signtool verify /pa /v build/bin/CaDt-DataLens-<版本>-amd64-installer.exe
 ```
 
 卸载程序 `uninstall.exe` 在安装时生成，签名在编译期由 NSIS `!uninstfinalize` 完成，安装后可在安装目录单独验签。

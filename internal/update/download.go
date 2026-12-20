@@ -99,7 +99,7 @@ func (s *Service) emitState(st UpdateDownloadState) {
 // GetUpdateDownload 读状态走 service.go 的绑定方法（内部即 snapshot），这里不再暴露同名导出函数。
 
 // downloadUpdate 检查最新 Release 并下载其中的安装包。
-// 已在下下载时直接返回当前状态（幂等）；此前已下好同一文件时复用本地副本。
+// 已在下下载时直接返回当前状态（幂等）；此前已下好同一版本时复用本地副本。
 func (s *Service) downloadUpdate() (*UpdateDownloadState, error) {
 	dir := strings.TrimSpace(s.deps.DataDir)
 	if dir == "" {
@@ -128,9 +128,14 @@ func (s *Service) downloadUpdate() (*UpdateDownloadState, error) {
 	if name == "" {
 		return nil, errors.New("发布信息里的安装包文件名不可用")
 	}
-	target := filepath.Join(dir, updateDirName, name)
+	// 缓存按版本分目录：Gitee 资产名跨版本固定（CaDt-DataLens-amd64-installer.exe），
+	// 只用资产名当缓存路径会命中上一版留下的旧安装包——点了下载却直接装上旧版。
+	target, updatesRoot, versionDir, err := installerTargetPath(dir, info.LatestVersion, name)
+	if err != nil {
+		return nil, err
+	}
 
-	// 上次已经下完（同一版本重试 / 关了面板重开）：直接复用，不再走网络。
+	// 上次已经下完同一版本（重试 / 关了面板重开）：直接复用，不再走网络。
 	if isInstallerFile(target) {
 		st := UpdateDownloadState{
 			State: UpdateStateDone, Version: info.LatestVersion,
@@ -140,6 +145,7 @@ func (s *Service) downloadUpdate() (*UpdateDownloadState, error) {
 			st.Received, st.Total = fi.Size(), fi.Size()
 		}
 		s.emitState(st)
+		pruneOldUpdateCaches(updatesRoot, versionDir)
 		return &st, nil
 	}
 
@@ -153,7 +159,7 @@ func (s *Service) downloadUpdate() (*UpdateDownloadState, error) {
 	s.dl.cancel = cancel
 	s.dl.mu.Unlock()
 	s.emitState(st)
-	go s.runDownload(ctx, cancel, rawURL, target, st)
+	go s.runDownload(ctx, cancel, rawURL, target, updatesRoot, versionDir, st)
 	return &st, nil
 }
 
@@ -169,7 +175,7 @@ func (s *Service) cancelUpdateDownload() UpdateDownloadState {
 }
 
 // runDownload 是后台下载体：落盘到 .part 再改名，任何失败都收敛成 error 状态。
-func (s *Service) runDownload(ctx context.Context, cancel context.CancelFunc, rawURL, target string, base UpdateDownloadState) {
+func (s *Service) runDownload(ctx context.Context, cancel context.CancelFunc, rawURL, target, updatesRoot, versionDir string, base UpdateDownloadState) {
 	defer cancel()
 	finish := func(st UpdateDownloadState) {
 		s.dl.mu.Lock()
@@ -212,6 +218,8 @@ func (s *Service) runDownload(ctx context.Context, cancel context.CancelFunc, ra
 		State: UpdateStateDone, Version: base.Version, FileName: base.FileName,
 		Path: target, Received: size, Total: size, Percent: 100,
 	})
+	// 新版本已落盘，顺手清掉旧版本缓存（包括旧版客户端留下的平铺安装包）。
+	pruneOldUpdateCaches(updatesRoot, versionDir)
 	s.logf("info", "更新下载完成：%s（%d 字节）", target, size)
 }
 
@@ -399,6 +407,48 @@ func safeInstallerName(raw string) string {
 		name += ".exe"
 	}
 	return name
+}
+
+// installerTargetPath 计算某个版本的安装包缓存路径：<DataDir>/updates/<version>/<assetName>。
+// 资产名跨版本固定，版本号必须进路径，否则上一版的缓存会被当成最新版复用。
+func installerTargetPath(dataDir, version, name string) (target, updatesRoot, versionDir string, err error) {
+	versionDir = safeVersionSegment(version)
+	if versionDir == "" {
+		return "", "", "", errors.New("发布信息里的版本号不可用")
+	}
+	updatesRoot = filepath.Join(dataDir, updateDirName)
+	target = filepath.Join(updatesRoot, versionDir, name)
+	return target, updatesRoot, versionDir, nil
+}
+
+// safeVersionSegment 把 Release tag 收敛成安全的缓存目录名（与 safeInstallerName 同口径，
+// 但不强制后缀）。收不回来（空 / 全是分隔符）时返回空串，调用方报错而不是落回公共目录。
+func safeVersionSegment(raw string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	return strings.Trim(b.String(), ".-")
+}
+
+// pruneOldUpdateCaches 清掉 updates 根目录下不属于当前版本的缓存（旧版本目录与旧客户端
+// 留下的平铺安装包 / .part）。尽力而为：正在运行的旧安装程序删不掉就留着，不报错。
+func pruneOldUpdateCaches(updatesRoot, keepVersion string) {
+	entries, err := os.ReadDir(updatesRoot)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && entry.Name() == keepVersion {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(updatesRoot, entry.Name()))
+	}
 }
 
 // isInstallerFile 判断本地文件像不像一个可执行的安装包（体积区间 + PE 头）。

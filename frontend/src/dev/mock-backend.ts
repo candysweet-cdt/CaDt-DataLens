@@ -3286,7 +3286,7 @@ const mockBackend: any = {
             notes: '## 本次更新\n\n- 新增检查更新与帮助菜单\n- 优化文件属性对话框\n- 修复若干问题',
             pageUrl: 'https://gitee.com/candysweet-cdt/CaDt-DataLens/releases',
             downloadUrl: 'https://gitee.com/candysweet-cdt/CaDt-DataLens/releases',
-            downloadName: 'CaDt-DataLens-amd64-installer.exe',
+            downloadName: 'CaDt-DataLens-1.1.0-amd64-installer.exe',
             publishedAt: '2026-11-20T10:00:00+08:00',
         };
     },
@@ -3294,7 +3294,7 @@ const mockBackend: any = {
     // 不写盘、不启动安装程序，只把 app-update-progress 事件按真实形状推给前端。
     async DownloadUpdate() {
         if (mockScenario.has('updateerror')) throw new Error('模拟下载失败');
-        const state = {state: 'downloading', version: 'v1.1.0', fileName: 'CaDt-DataLens-amd64-installer.exe', received: 0, total: 41943040, percent: 0};
+        const state = {state: 'downloading', version: 'v1.1.0', fileName: 'CaDt-DataLens-1.1.0-amd64-installer.exe', received: 0, total: 41943040, percent: 0};
         window.__mockUpdateDownload = state;
         if (window.__mockUpdateTimer) clearInterval(window.__mockUpdateTimer);
         window.__mockUpdateTimer = setInterval(() => {

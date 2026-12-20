@@ -170,7 +170,7 @@ powershell -ExecutionPolicy Bypass -File tools/rebuild-exe.ps1
 
 - `tools/rebuild-exe.ps1` runs the Go and frontend test gates first, then builds `build/bin/CaDt-DataLens.exe` and replaces the portable copy `datalens.exe` in the repository root; `wails3 doctor` checks the environment.
 - The pre-commit gate is `powershell -NoProfile -File tools/check.ps1` (double-click entry: `tools/check.cmd`).
-- Installer: `tools\build-installer.cmd` (needs NSIS 3 and signtool), output `build/bin/CaDt-DataLens-amd64-installer.exe`.
+- Installer: `tools\build-installer.cmd` (needs NSIS 3 and signtool), output `build/bin/CaDt-DataLens-<version>-amd64-installer.exe`.
 - Build variant: `-IncludeMCP` compiles in the v3 built-in MCP server (external agents drive the app UI over Streamable HTTP, including heavyweight tools such as `js_eval`), writing the token and endpoint to `<app data dir>\mcp-server.json`; **the standard build does not contain that endpoint at all**.
 - Frontend-only work can run against mock data in a browser: `cd frontend && npm run dev`, open `http://localhost:5173/`, with mock scenario parameters such as `?jsonl` `?yaml` `?csv` `?large` `?gbk` (uses `mock://samples/`, never touches real files).
 

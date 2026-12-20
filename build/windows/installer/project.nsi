@@ -46,6 +46,10 @@ ManifestDPIAware true
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp
 !define MUI_ABORTWARNING
 
+# 旧版程序曾用 HideWindow(SW_HIDE) 拉起安装包：STARTUPINFO 的 wShowWindow 会让 NSIS
+# 按 SW_HIDE 显示主窗口——进程活着、桌面上却看不到向导。首个页面的显示回调发生在
+# 主窗创建之后，这里无条件按正常态显示并置前，老版本客户端拉起的向导也能看见。
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW EnsureWindowVisible
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_COMPONENTS
@@ -94,7 +98,9 @@ LangString PLUGINS_PROMPT     ${LANG_ENGLISH}     "Also delete the plugins folde
 LangString PLUGINS_PROMPT     ${LANG_SIMPCHINESE} "是否同时删除安装目录下的 plugins 文件夹？选择“否”将保留已安装的插件。"
 
 Name "${INFO_PRODUCTNAME}"
-OutFile "..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe"
+# 资产名带版本号：旧版客户端的内置更新按资产名缓存到 updates\<资产名>，文件名跨版本
+# 固定会让老客户端永远复用旧缓存；新客户端也按版本分目录缓存，两边都不再串版本。
+OutFile "..\..\bin\${INFO_PROJECTNAME}-${INFO_PRODUCTVERSION}-${ARCH}-installer.exe"
 
 !ifdef WAILS_INSTALL_SCOPE
   !if "${WAILS_INSTALL_SCOPE}" == "user"
@@ -199,6 +205,12 @@ FunctionEnd
 Function LaunchApp
   SetOutPath $INSTDIR
   Exec '"$INSTDIR\${PRODUCT_EXECUTABLE}"'
+FunctionEnd
+
+# 欢迎页显示回调：把被 SW_HIDE 启动信息藏起来的主窗口重新显示并置前。
+Function EnsureWindowVisible
+  System::Call 'user32::ShowWindow(p $HWNDPARENT, i 5)'
+  System::Call 'user32::SetForegroundWindow(p $HWNDPARENT)'
 FunctionEnd
 
 !macro run_integration ACTION

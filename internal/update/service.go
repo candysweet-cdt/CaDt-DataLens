@@ -25,7 +25,7 @@ func (s *Service) CheckForUpdates() (*UpdateInfo, error) {
 }
 
 // DownloadUpdate 下载最新 Release 附带的安装包（异步，进度经 app-update-progress 事件推送）。
-// 已有下载在飞时直接返回当前状态；此前已下好同一文件时复用本地副本。
+// 已有下载在飞时直接返回当前状态；此前已下好同一版本时复用本地副本。
 func (s *Service) DownloadUpdate() (*UpdateDownloadState, error) {
 	return s.downloadUpdate()
 }

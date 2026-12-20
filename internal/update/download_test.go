@@ -38,6 +38,75 @@ func TestSafeInstallerName(t *testing.T) {
 	}
 }
 
+func TestSafeVersionSegment(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"v1.4.6", "v1.4.6"},
+		{"  v1.4.6  ", "v1.4.6"},
+		{"v1.4.6-beta 1", "v1.4.6-beta-1"},
+		{"../evil", "evil"},
+		{"", ""},
+		{"...", ""},
+	}
+	for _, c := range cases {
+		if got := safeVersionSegment(c.in); got != c.want {
+			t.Errorf("safeVersionSegment(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestInstallerTargetPathIsVersionScoped 钉死「不同版本的缓存互不覆盖」：
+// 资产名跨版本固定，缓存若只按资产名落盘，点下载会直接复用上一版安装包。
+func TestInstallerTargetPathIsVersionScoped(t *testing.T) {
+	root := t.TempDir()
+	name := "CaDt-DataLens-amd64-installer.exe"
+	oldTarget, _, oldDir, err := installerTargetPath(root, "v1.4.0", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newTarget, _, newDir, err := installerTargetPath(root, "v1.6.0", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldDir == newDir || oldTarget == newTarget {
+		t.Fatalf("不同版本应落到不同缓存路径：%q vs %q", oldTarget, newTarget)
+	}
+	if oldTarget != filepath.Join(root, updateDirName, "v1.4.0", name) {
+		t.Fatalf("缓存路径不符：%q", oldTarget)
+	}
+	if _, _, _, err := installerTargetPath(root, "...", name); err == nil {
+		t.Fatal("版本号不可用时应当报错")
+	}
+}
+
+func TestPruneOldUpdateCaches(t *testing.T) {
+	updatesRoot := filepath.Join(t.TempDir(), updateDirName)
+	keep := filepath.Join(updatesRoot, "v1.4.6")
+	oldDir := filepath.Join(updatesRoot, "v1.4.0")
+	for _, dir := range []string{keep, oldDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keepFile := filepath.Join(keep, "CaDt-DataLens-amd64-installer.exe")
+	oldFile := filepath.Join(oldDir, "CaDt-DataLens-amd64-installer.exe")
+	legacy := filepath.Join(updatesRoot, "CaDt-DataLens-amd64-installer.exe")
+	for _, path := range []string{keepFile, oldFile, legacy} {
+		if err := os.WriteFile(path, []byte("MZ"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pruneOldUpdateCaches(updatesRoot, "v1.4.6")
+	if _, err := os.Stat(keepFile); err != nil {
+		t.Fatalf("当前版本的缓存不应被清理：%v", err)
+	}
+	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
+		t.Fatalf("旧版本目录应被清理：%v", err)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("旧版遗留的平铺安装包应被清理：%v", err)
+	}
+}
+
 func TestValidateDownloadURL(t *testing.T) {
 	ok := []string{
 		"https://gitee.com/candysweet-cdt/CaDt-DataLens/releases/download/v1.3.7/a.exe",

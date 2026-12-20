@@ -146,6 +146,26 @@ func TestVersionFilesInSync(t *testing.T) {
 	}
 }
 
+// TestInstallerAssetNameIsVersioned 钉死安装包资产名带版本号：旧版客户端的内置更新
+// 按资产名缓存到 updates\<资产名>，文件名跨版本固定会让老客户端永远复用旧缓存。
+// project.nsi 的 OutFile 与 build-installer.ps1 算出的产物路径必须同口径。
+func TestInstallerAssetNameIsVersioned(t *testing.T) {
+	nsi, err := os.ReadFile("build/windows/installer/project.nsi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(nsi), "${INFO_PROJECTNAME}-${INFO_PRODUCTVERSION}-${ARCH}-installer.exe") {
+		t.Error("project.nsi 的 OutFile 必须带 ${INFO_PRODUCTVERSION}（旧客户端按资产名缓存安装包）")
+	}
+	ps1, err := os.ReadFile("tools/build-installer.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(ps1), "CaDt-DataLens-$productVersion-amd64-installer.exe") {
+		t.Error("build-installer.ps1 的产物名必须与 project.nsi 的 OutFile 同口径（带版本号）")
+	}
+}
+
 // ===== 启动设置与默认应用测试 =====
 func TestConsumeStartupSettings(t *testing.T) {
 	t.Setenv("AppData", t.TempDir())

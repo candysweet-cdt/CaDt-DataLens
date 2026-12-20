@@ -1,6 +1,6 @@
 @echo off
 rem build-installer.cmd: launcher for build-installer.ps1 (build - sign - NSIS package)
-rem Output: build\bin\CaDt-DataLens-amd64-installer.exe
+rem Output: build\bin\CaDt-DataLens-<version>-amd64-installer.exe
 rem
 rem NOTE: keep this file ASCII-only - cmd.exe parses batch files in the OEM codepage
 rem (GBK on zh-CN), so UTF-8 Chinese comments get misparsed. Line endings follow

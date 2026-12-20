@@ -190,7 +190,7 @@ powershell -ExecutionPolicy Bypass -File tools/rebuild-exe.ps1
 
 - `tools/rebuild-exe.ps1` 先跑 Go + 前端测试门，再构建 `build/bin/CaDt-DataLens.exe` 并替换仓库根目录的便携副本 `datalens.exe`；`wails3 doctor` 可检查环境。
 - 提交前的全量门禁是 `powershell -NoProfile -File tools/check.ps1`（双击入口 `tools/check.cmd`）。
-- 安装包：`tools\build-installer.cmd`（需 NSIS 3 与 signtool），产物 `build/bin/CaDt-DataLens-amd64-installer.exe`。
+- 安装包：`tools\build-installer.cmd`（需 NSIS 3 与 signtool），产物 `build/bin/CaDt-DataLens-<版本>-amd64-installer.exe`。
 - 构建变体：加 `-IncludeMCP` 会编译进 v3 内置 MCP server（外部 agent 经 Streamable HTTP 驱动应用界面，含 `js_eval` 等重权能工具），令牌与端点写入 `<应用数据目录>\mcp-server.json`；**标准构建完全不含该端点**。
 - 只调前端时可用 mock 数据在浏览器里跑：`cd frontend && npm run dev`，打开 `http://localhost:5173/`，mock 场景参数如 `?jsonl` `?yaml` `?csv` `?large` `?gbk`（走 `mock://samples/`，不读写真实磁盘）。
 
