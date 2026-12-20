@@ -1,0 +1,314 @@
+{
+  "profile": {
+    "id": "ws-72",
+    "revision": 1,
+    "name": "Demo",
+    "icon": "code",
+    "color": "teal",
+    "major": "r1",
+    "roots": [
+      {
+        "id": "r1",
+        "alias": "a",
+        "path": "D:/code/web"
+      },
+      {
+        "id": "r2",
+        "alias": "api",
+        "path": "E:/services/api"
+      }
+    ],
+    "retiredAliases": [
+      "old"
+    ]
+  },
+  "paths": [
+    {
+      "raw": "src/config.json",
+      "purpose": "file",
+      "code": "LEGACY",
+      "supported": true
+    },
+    {
+      "raw": ".",
+      "purpose": "directory",
+      "code": "LEGACY",
+      "supported": true
+    },
+    {
+      "raw": "",
+      "purpose": "directory",
+      "code": "LEGACY",
+      "supported": true
+    },
+    {
+      "raw": "api::src/config.json",
+      "purpose": "file",
+      "code": "OK",
+      "rootId": "r2",
+      "relativePath": "src/config.json",
+      "supported": true
+    },
+    {
+      "raw": "a::src\\.\\b\\..\\c",
+      "purpose": "file",
+      "code": "OK",
+      "rootId": "r1",
+      "relativePath": "src/c",
+      "supported": true
+    },
+    {
+      "raw": "a::src/config.json",
+      "purpose": "file",
+      "code": "OK",
+      "rootId": "r1",
+      "relativePath": "src/config.json",
+      "supported": true
+    },
+    {
+      "raw": "API::",
+      "purpose": "directory",
+      "code": "OK",
+      "rootId": "r2",
+      "relativePath": "",
+      "supported": true
+    },
+    {
+      "raw": "api::.",
+      "purpose": "directory",
+      "code": "OK",
+      "rootId": "r2",
+      "relativePath": "",
+      "supported": true
+    },
+    {
+      "raw": "api::",
+      "purpose": "file",
+      "code": "ROOT_PROTECTED",
+      "supported": true
+    },
+    {
+      "raw": "api::a/..",
+      "purpose": "file",
+      "code": "ROOT_PROTECTED",
+      "supported": true
+    },
+    {
+      "raw": "api::src/../../main.go",
+      "purpose": "file",
+      "code": "PATH_ESCAPE",
+      "supported": true
+    },
+    {
+      "raw": "api::../file.txt",
+      "purpose": "file",
+      "code": "PATH_ESCAPE",
+      "supported": true
+    },
+    {
+      "raw": "api::web::x",
+      "purpose": "file",
+      "code": "INVALID_MEMBER_PATH",
+      "supported": true
+    },
+    {
+      "raw": "api::C:\\x",
+      "purpose": "file",
+      "code": "INVALID_MEMBER_PATH",
+      "supported": true
+    },
+    {
+      "raw": "api::x:stream",
+      "purpose": "file",
+      "code": "INVALID_MEMBER_PATH",
+      "supported": true
+    },
+    {
+      "raw": "api::D:x",
+      "purpose": "file",
+      "code": "INVALID_MEMBER_PATH",
+      "supported": true
+    },
+    {
+      "raw": "api::/x",
+      "purpose": "file",
+      "code": "INVALID_MEMBER_PATH",
+      "supported": true
+    },
+    {
+      "raw": "api::\\\\.\\disk",
+      "purpose": "file",
+      "code": "INVALID_MEMBER_PATH",
+      "supported": true
+    },
+    {
+      "raw": "api::file.",
+      "purpose": "file",
+      "code": "INVALID_MEMBER_PATH",
+      "supported": true
+    },
+    {
+      "raw": "api::dir /file",
+      "purpose": "file",
+      "code": "INVALID_MEMBER_PATH",
+      "supported": true
+    },
+    {
+      "raw": "api::AUX.cfg",
+      "purpose": "file",
+      "code": "INVALID_MEMBER_PATH",
+      "supported": true
+    },
+    {
+      "raw": "api::COM¹.txt",
+      "purpose": "file",
+      "code": "INVALID_MEMBER_PATH",
+      "supported": true
+    },
+    {
+      "raw": "api::con .cfg",
+      "purpose": "file",
+      "code": "INVALID_MEMBER_PATH",
+      "supported": true
+    },
+    {
+      "raw": "api::x",
+      "purpose": "file",
+      "code": "INVALID_MEMBER_PATH",
+      "supported": true
+    },
+    {
+      "raw": "api::中文 空格/hello",
+      "purpose": "file",
+      "code": "OK",
+      "rootId": "r2",
+      "relativePath": "中文 空格/hello",
+      "supported": true
+    },
+    {
+      "raw": "api::src/main.go:12:3",
+      "purpose": "file",
+      "code": "INVALID_MEMBER_PATH",
+      "supported": true
+    },
+    {
+      "raw": "missing::x",
+      "purpose": "file",
+      "code": "SOURCE_UNAVAILABLE",
+      "supported": true
+    },
+    {
+      "raw": "old::x",
+      "purpose": "file",
+      "code": "SOURCE_UNAVAILABLE",
+      "supported": true
+    },
+    {
+      "raw": " https::x",
+      "purpose": "file",
+      "code": "INVALID_MEMBER_PATH",
+      "supported": true
+    },
+    {
+      "raw": "https://[::1]/",
+      "purpose": "file",
+      "code": "LEGACY",
+      "supported": true
+    },
+    {
+      "raw": "mock://demo::text",
+      "purpose": "file",
+      "code": "LEGACY",
+      "supported": true
+    },
+    {
+      "raw": "E:\\services\\api\\src\\config.json",
+      "purpose": "file",
+      "code": "LEGACY",
+      "supported": true
+    },
+    {
+      "raw": "api::x",
+      "purpose": "file",
+      "code": "UNSUPPORTED_MEMBER_PATH",
+      "rootId": null,
+      "relativePath": null,
+      "supported": false
+    }
+  ],
+  "alias": [
+    {
+      "name": "src",
+      "occupied": [],
+      "expected": "src"
+    },
+    {
+      "name": "src",
+      "occupied": [
+        "src"
+      ],
+      "expected": "src-2"
+    },
+    {
+      "name": "SRC",
+      "occupied": [
+        "src",
+        "src-2"
+      ],
+      "expected": "SRC-3"
+    },
+    {
+      "name": "接口　说明",
+      "occupied": [],
+      "expected": "接口-说明"
+    },
+    {
+      "name": "🛰️",
+      "occupied": [],
+      "expected": "root"
+    },
+    {
+      "name": "--",
+      "occupied": [],
+      "expected": "--"
+    },
+    {
+      "name": "..",
+      "occupied": [],
+      "expected": "root"
+    },
+    {
+      "name": "A+B // E",
+      "occupied": [],
+      "expected": "A-B-E"
+    },
+    {
+      "name": "café",
+      "occupied": [
+        "CAFÉ"
+      ],
+      "expected": "café-2"
+    },
+    {
+      "name": "ΟΣ",
+      "occupied": [
+        "οσ"
+      ],
+      "expected": "ΟΣ-2"
+    },
+    {
+      "name": "İ",
+      "occupied": [
+        "i"
+      ],
+      "expected": "İ-2"
+    },
+    {
+      "name": "𐐀",
+      "occupied": [
+        "𐐨"
+      ],
+      "expected": "𐐀-2"
+    }
+  ]
+}

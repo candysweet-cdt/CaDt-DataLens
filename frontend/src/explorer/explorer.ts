@@ -67,6 +67,7 @@ export function isMissingDirError(message: any) {
 
 import {createFileIcon} from '../core/fileicons.ts';
 import {createExplorerList} from './explorer-list.ts';
+import {createWorkspaceMemberTree} from './workspace/workspace-member-tree.ts';
 import {legacyPathKey} from '../core/path-key.ts';
 
 function compareEntries(a: any, b: any) {
@@ -206,7 +207,7 @@ export function createExplorer(options: any) {
         body, titleEl, refreshBtn, revealBtn, listBtn, treeBtn, filterBtn, onToggleFilter,
         readDir, dirMtime, openPath, openFolder, openFileDialog, isSupported,
         onModeChange, onContextMenu, onMove, canDrag,
-        scratchRoot,
+        scratchRoot, workspaceMembers,
         // 插件文件树装饰（registerFileDecorator）：按路径求值 decorate(ctx) → {badge?, icon?}，
         // 宿主只把非空的徽标渲染进行尾徽标区，不改文件本体
         decoratorsFor: decoratorsForPath = () => [],
@@ -336,6 +337,9 @@ export function createExplorer(options: any) {
         const snap = rootSnapshots.get(rootKey);
         if (snap && body && Number.isFinite(snap.scrollTop)) body.scrollTop = snap.scrollTop;
     }
+
+    const secondary = workspaceMembers ? createWorkspaceMemberTree(workspaceMembers) : null;
+    if (secondary) workspaceMembers.observe(() => renderTree());
 
     const canList = (name: any) => (typeof isSupported === 'function' ? isSupported(name) : true);
 
@@ -715,6 +719,7 @@ export function createExplorer(options: any) {
         const prevTop = body.scrollTop;
         body.textContent = '';
         if (!tree) {
+            secondary?.setProfile();
             body.appendChild(emptyState('未打开工作区', '打开文件夹…', () => {
                 if (typeof openFolder === 'function') openFolder();
             }));
@@ -723,6 +728,10 @@ export function createExplorer(options: any) {
         }
         const frag = document.createDocumentFragment();
         appendTreeRows(tree, frag);
+        if (secondary) {
+            secondary.setProfile(filterText || !explicitRoot ? undefined : workspaceMembers.profileFor(explicitRoot));
+            if (secondary.element.childElementCount) frag.appendChild(secondary.element);
+        }
         // 草稿固定节点跟在工作区根之后（JetBrains 把 Scratches 放在项目节点下方同一层）
         const sn = ensureScratchNode();
         if (sn) appendTreeRows(sn, frag);
@@ -1056,6 +1065,7 @@ export function createExplorer(options: any) {
             anchorPath = null;
         }
         mode = next;
+        secondary?.setWatching(visible && mode === 'tree');
         updateModeButtons();
         if (changed && notify && typeof onModeChange === 'function') onModeChange(mode);
         if (!visible) return;
@@ -1075,6 +1085,7 @@ export function createExplorer(options: any) {
         const want = !!next;
         if (visible === want) return;
         visible = want;
+        secondary?.setWatching(visible && mode === 'tree');
         if (!visible) {
             focused = false;
             clearTimeout(autoRefreshTimer);
@@ -1104,6 +1115,7 @@ export function createExplorer(options: any) {
         }
         // 切走前存下旧根的展开态（切回来时还原）
         saveRootSnapshot();
+        secondary?.setProfile();
         explicitRoot = nextRoot;
         tree = null;
         selection = [];
@@ -1633,6 +1645,7 @@ export function createExplorer(options: any) {
             });
         }
         refreshBtn.addEventListener('click', refresh);
+        if (secondary) refreshBtn.addEventListener('click', () => secondary.reset());
     }
     if (revealBtn) {
         revealBtn.innerHTML = ICONS.reveal;
@@ -1715,6 +1728,7 @@ export function createExplorer(options: any) {
         refreshScratch,
         pathRenamed,
         handleExternalChanges,
+        handleMemberChange: (payload: unknown) => secondary?.handleMemberChange(payload),
         notifyFileChange,
         notifyDirChange,
         removePath,

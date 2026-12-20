@@ -6,6 +6,11 @@ import {fileIconSpec} from '../core/fileicons.ts';
 import {createSelect, createCheckbox} from '../core/ui/form-controls.ts';
 import {overlayStack} from '../core/ui/overlay-stack.ts';
 import {renderEmptyState} from '../core/ui/empty-state.ts';
+import {legacyPathKey} from '../core/path-key.ts';
+import type {WorkspaceProfile} from '../core/workspace/workspace-profile-path.ts';
+import {createLatestFileSearchLane} from './workspace/workspace-search-lane.ts';
+import {projectWorkspaceLiteralReply, WORKSPACE_LITERAL_LIMIT} from './workspace/workspace-search-result.ts';
+import type {WorkspaceLiteralHit, WorkspaceLiteralKind, WorkspaceLiteralNotice, WorkspaceLiteralRequest, WorkspaceLiteralScope} from './workspace/workspace-search-result.ts';
 
 // 搜索命中（文件命中与会话命中的并集；会话命中带 aiSession 标记）。
 type GlobalSearchHit = {
@@ -24,6 +29,7 @@ type GlobalSearchHit = {
     matchStart?: number;
     matchEnd?: number;
     path?: string;
+    memberHit?: WorkspaceLiteralHit;
 };
 // 搜索结果最小形状（真源 Go 侧 SearchResult / ScopedSearchResult；d.ts 按 unknown 占位，
 // 见生成器「按真实调用需求补解析」口径，本层在此收窄）。
@@ -31,6 +37,9 @@ type GlobalSearchResultLike = {
     hits?: unknown;
     truncated?: boolean;
     error?: unknown;
+    memberNotices?: readonly WorkspaceLiteralNotice[];
+    memberCapped?: boolean;
+    memberError?: string;
 };
 // 搜索面板的模块内状态。
 type GlobalSearchState = {
@@ -46,6 +55,16 @@ type GlobalSearchState = {
     aiMode: 'brief' | 'full';
     fuzzyEnabled: boolean;
     aiControlsBound: boolean;
+    sourceChoice: string;
+    memberKind: WorkspaceLiteralKind;
+    profile: WorkspaceProfile | undefined;
+    profileStamp: string;
+};
+type WorkspaceSearchPort = {
+    profile: (majorRoot: string) => WorkspaceProfile | undefined;
+    observe: (listener: () => void) => () => void;
+    search: (request: WorkspaceLiteralRequest) => Promise<unknown>;
+    preview: (hit: WorkspaceLiteralHit, isCurrent: () => boolean) => Promise<void>;
 };
 // 宿主接线（main.js 传 getter / 值；els 元素常驻 DOM）。
 type GlobalSearchDeps = {
@@ -57,6 +76,7 @@ type GlobalSearchDeps = {
     flash: (msg: string, isErr?: boolean) => void;
     openPaths: (paths: string[]) => unknown;
     openAISessionHit?: ((hit: GlobalSearchHit) => unknown) | undefined;
+    memberFiles?: WorkspaceSearchPort;
     findDocByPath: (path: string) => unknown;
     selectLineInDoc: (doc: unknown, line: number, column: number, opts?: { selectLength?: number; }) => unknown;
 };
@@ -86,7 +106,21 @@ const globalSearch: GlobalSearchState = {
     // 模糊：fzf 式子序列匹配，仅作用于工作区文件，默认关闭
     fuzzyEnabled: false,
     aiControlsBound: false,
+    sourceChoice: 'major',
+    memberKind: 'text',
+    profile: undefined,
+    profileStamp: '',
 };
+let controlsRow: HTMLElement | undefined;
+let scopeControls: {
+    row: HTMLElement; source: ReturnType<typeof createSelect>; kind: ReturnType<typeof createSelect>; hint: HTMLElement;
+} | undefined;
+let unsubscribeProfiles: (() => void) | undefined;
+let sessionRead: {query: string; mode: 'brief' | 'full'; task: Promise<unknown>} | undefined;
+let composing = false;
+let hostScopeStamp = '';
+let hostScopeEpoch = 0;
+const fileLane = createLatestFileSearchLane<GlobalSearchResultLike>();
 
 // ===== 搜索控件与范围 =====
 // 搜索范围控件行与样式：自带注入（不动 index.html / style.css），
@@ -121,7 +155,8 @@ function ensureAISearchControls() {
         checked: globalSearch.filesEnabled,
         onChange: () => {
             globalSearch.filesEnabled = files.control.checked;
-            fuzzy.control.disabled = !files.control.checked;
+            fuzzy.control.disabled = !files.control.checked || globalSearch.sourceChoice !== 'major';
+            syncScopeControls();
             scheduleGlobalSearch();
         },
     });
@@ -162,7 +197,86 @@ function ensureAISearchControls() {
     row.append(files.element, fuzzy.element, ai.element, modeDropdown);
     // searchRow 恒在 DOM 内，parentElement 非空（类型面上 HTMLElement|null，cast 收窄）
     ( (searchRow.parentElement) as (HTMLElement)).insertBefore(row, searchRow.nextSibling);
+    controlsRow = row;
     globalSearch.aiControlsBound = true;
+}
+
+function currentMemberProfile() {
+    const profile = deps.workspaceFolder ? deps.memberFiles?.profile(deps.workspaceFolder) : undefined;
+    return profile && profile.roots.length > 1 ? profile : undefined;
+}
+
+function updateSearchScopeControls() {
+    const profile = globalSearch.profile;
+    if (profile && globalSearch.filesEnabled && controlsRow && !scopeControls) {
+        const row = document.createElement('div');
+        row.className = 'gs-ai-row gs-workspace-scope';
+        const source = createSelect({id: 'gs-workspace-source', title: '文件搜索范围', variant: 'compact', popWiden: true});
+        const kind = createSelect({id: 'gs-workspace-kind', title: '字面匹配方式', variant: 'compact',
+            options: [{value: 'text', label: '文件内容'}, {value: 'name', label: '文件名'}],
+        });
+        const hint = document.createElement('span');
+        hint.className = 'gs-workspace-scope-hint';
+        hint.textContent = '字面搜索 · 只读预览';
+        source.control.addEventListener('change', () => {
+            globalSearch.sourceChoice = source.control.value;
+            syncScopeControls();
+            scheduleGlobalSearch();
+        });
+        kind.control.addEventListener('change', () => {
+            globalSearch.memberKind = kind.control.value === 'name' ? 'name' : 'text';
+            scheduleGlobalSearch();
+        });
+        row.append(source.element, kind.element, hint);
+        controlsRow.parentElement?.insertBefore(row, controlsRow.nextSibling);
+        scopeControls = {row,source,kind,hint};
+    }
+    if (!scopeControls) return;
+    scopeControls.row.hidden = !profile || !globalSearch.filesEnabled;
+    if (!profile) return;
+    const major = profile.roots.find(root => root.id === profile.major);
+    const options = [
+        {value: 'major', label: '主要 · ' + (major?.alias || '')},
+        ...profile.roots.filter(root => root.id !== profile.major).map(root => ({value: 'member:' + root.id, label: root.alias})),
+        {value: 'all', label: '所有源文件夹'},
+    ];
+    scopeControls.source.setOptions(options,globalSearch.sourceChoice);
+    const memberMode = globalSearch.sourceChoice !== 'major';
+    scopeControls.kind.element.hidden = !memberMode;
+    scopeControls.hint.hidden = !memberMode;
+    scopeControls.kind.setValue(globalSearch.memberKind);
+}
+
+/** Reconcile actual host changes, never infer a profile from a file parent fallback. */
+function onSearchWorkspaceChanged() {
+    const root = globalSearchRoot();
+    const profile = currentMemberProfile();
+    const stamp = workspaceSearchStamp(root,profile);
+    if (stamp !== hostScopeStamp) {
+        hostScopeStamp = stamp;
+        hostScopeEpoch++;
+    }
+    if (!globalSearch.open || stamp === globalSearch.profileStamp) return;
+    const changedRoot = legacyPathKey(globalSearch.root) !== legacyPathKey(root) ||
+        profile?.id !== globalSearch.profile?.id;
+    invalidateSearch();
+    sessionRead = undefined;
+    globalSearch.root = root;
+    globalSearch.profile = profile;
+    globalSearch.profileStamp = stamp;
+    if (changedRoot || !profile ||
+        (globalSearch.sourceChoice.startsWith('member:') &&
+          !profile.roots.some(item => 'member:' + item.id === globalSearch.sourceChoice))) {
+        globalSearch.sourceChoice = 'major';
+    }
+    deps.els.gsRoot.textContent = root;
+    deps.els.gsCount.textContent = '';
+    showGlobalSearchEmpty('文件搜索范围已变化，请重新发起查询');
+    syncScopeControls();
+}
+
+function workspaceSearchStamp(root: string, profile?: WorkspaceProfile) {
+    return JSON.stringify([legacyPathKey(root), profile?.id, profile?.revision]);
 }
 
 /** @returns {string} 无工作区且无文档时为空串 */
@@ -193,6 +307,17 @@ function openGlobalSearch(opts?: { aiOnly?: boolean; } | null | undefined) {
     const root = globalSearchRoot();
     globalSearch.open = true;
     globalSearch.root = root;
+    globalSearch.profile = currentMemberProfile();
+    globalSearch.profileStamp = workspaceSearchStamp(root, globalSearch.profile);
+    if (hostScopeStamp !== globalSearch.profileStamp) {
+        hostScopeStamp = globalSearch.profileStamp;
+        hostScopeEpoch++;
+    }
+    globalSearch.sourceChoice = 'major';
+    globalSearch.memberKind = 'text';
+    sessionRead = undefined;
+    composing = false;
+    unsubscribeProfiles = deps.memberFiles?.observe(onSearchWorkspaceChanged);
     // activeElement 按类型面是 Element|null，本层只用可聚焦元素的 focus()，cast 收窄
     globalSearch.previousFocus =  (document.activeElement) as (HTMLElement | null);
     globalSearch.hits = [];
@@ -235,10 +360,11 @@ function syncScopeControls() {
     if (fuzzyBox) {
         const fuzzyInput =  (fuzzyBox) as (HTMLInputElement);
         fuzzyInput.checked = globalSearch.fuzzyEnabled;
-        fuzzyInput.disabled = !globalSearch.filesEnabled;
+        fuzzyInput.disabled = !globalSearch.filesEnabled || globalSearch.sourceChoice !== 'major';
     }
     if (aiBox) ( (aiBox) as (HTMLInputElement)).checked = globalSearch.aiEnabled;
     if (modeSel) ( (modeSel) as (HTMLSelectElement)).disabled = !globalSearch.aiEnabled;
+    updateSearchScopeControls();
 }
 
 function closeGlobalSearch() {
@@ -248,8 +374,11 @@ function closeGlobalSearch() {
         gsStackHandle.dispose();
         gsStackHandle = null;
     }
-    clearTimeout(globalSearch.timer);
-    globalSearch.seq++;
+    invalidateSearch();
+    unsubscribeProfiles?.();
+    unsubscribeProfiles = undefined;
+    sessionRead = undefined;
+    composing = false;
     deps.els.gsMask.classList.add('hidden');
     const prev = globalSearch.previousFocus;
     globalSearch.previousFocus = null;
@@ -272,17 +401,90 @@ function showGlobalSearchEmpty(text: string) {
 }
 
 // ===== 搜索执行 =====
-function scheduleGlobalSearch() {
+function invalidateSearch() {
     clearTimeout(globalSearch.timer);
-    globalSearch.timer = setTimeout(runGlobalSearch, 180);
-}
-
-async function runGlobalSearch() {
-    if (!globalSearch.open) return;
-    const query = deps.els.gsInput.value;
-    const seq = ++globalSearch.seq;
+    fileLane.discardWaiting();
     globalSearch.hits = [];
     globalSearch.index = -1;
+    deps.els.gsList.textContent = '';
+    deps.els.gsCount.textContent = '';
+    return ++globalSearch.seq;
+}
+
+function scheduleGlobalSearch(event?: Event) {
+    if (!globalSearch.open) return;
+    const seq = invalidateSearch();
+    if (composing || (event && 'isComposing' in event && event.isComposing)) return;
+    globalSearch.timer = setTimeout(() => { void runGlobalSearch(seq); }, 180);
+}
+
+function currentSearch(seq: number) {
+    return globalSearch.open && seq === globalSearch.seq &&
+        globalSearch.profileStamp === workspaceSearchStamp(globalSearchRoot(),currentMemberProfile());
+}
+
+function chosenMemberScope(profile: WorkspaceProfile | undefined): WorkspaceLiteralScope | undefined {
+    if (!profile) return undefined;
+    if (globalSearch.sourceChoice === 'all') return {scope: 'all'};
+    const root = profile.roots.find(item => item.id !== profile.major && 'member:' + item.id === globalSearch.sourceChoice);
+    return root ? {scope: 'member',rootId:root.id} : undefined;
+}
+
+function requestSessionSearch(query: string) {
+    if (!globalSearch.aiEnabled || !deps.backend.AISessionSearchScoped) return Promise.resolve(null);
+    const mode = globalSearch.aiMode;
+    if (sessionRead?.query === query && sessionRead.mode === mode) return sessionRead.task;
+    const task = deps.backend.AISessionSearchScoped(query, 30, mode !== 'full', '').catch((e) => ({error: e}));
+    sessionRead = {query,mode,task};
+    return task;
+}
+
+function requestWorkspaceFiles(query: string, seq: number) {
+    const root = globalSearch.filesEnabled ? globalSearch.root : '';
+    if (!root) return Promise.resolve({hits: []} as GlobalSearchResultLike);
+    const profile = globalSearch.profile;
+    const choice = globalSearch.sourceChoice;
+    const scope = chosenMemberScope(profile);
+    const fuzzy = globalSearch.fuzzyEnabled;
+    const files = deps.memberFiles;
+    const kind = globalSearch.memberKind;
+    return fileLane.enqueue(async () => {
+        if (!currentSearch(seq)) return {hits: []};
+        if (choice === 'major') {
+            try {
+                const raw: unknown = await (fuzzy && typeof deps.backend.SearchWorkspaceFuzzy === 'function'
+                    ? deps.backend.SearchWorkspaceFuzzy(root, query, false, 400)
+                    : deps.backend.SearchWorkspace(root, query, false, 400));
+                return (raw as GlobalSearchResultLike | null) || {hits: []};
+            } catch (error) {
+                return {error};
+            }
+        }
+        if (!files || !profile || !scope) return {memberError:'搜索来源已变更，请重新选择。'};
+        const request: WorkspaceLiteralRequest = {...scope,workspaceId:profile.id,revision:profile.revision,
+            kind, query, caseSensitive:false,limit:WORKSPACE_LITERAL_LIMIT};
+        try {
+            const raw = await files.search(request);
+            const reply = projectWorkspaceLiteralReply(raw,profile,request);
+            if (!reply) return {memberError:'未收到对应工作区的搜索结果，请重新查询。'};
+            return {hits:reply.hits.map(hit=>({
+                memberHit:hit, name:hit.ref.relativePath.split('/').pop() || '',
+                line:hit.line, nameOnly:hit.line===0,
+            })),memberNotices:reply.notices,memberCapped:reply.capped};
+        } catch (error) {
+            // Do not pass raw backend paths or silently use the main directory.
+            const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+            const memberError = message.includes('当前平台暂不支持安全的多根工作区搜索')
+                ? '当前平台暂不支持多根文件搜索。'
+                : '此来源暂不能搜索，请确认工作区来源仍可用。';
+            return {memberError};
+        }
+    });
+}
+
+async function runGlobalSearch(seq: number) {
+    if (!currentSearch(seq)) return;
+    const query = deps.els.gsInput.value;
     if (!query.trim()) {
         deps.els.gsCount.textContent = '';
         showGlobalSearchEmpty(globalSearchEmptyHint());
@@ -294,26 +496,9 @@ async function runGlobalSearch() {
         return;
     }
     deps.els.gsCount.textContent = '搜索中…';
-    const root = globalSearch.filesEnabled ? globalSearch.root : '';
-    const aiEnabled = globalSearch.aiEnabled && !!deps.backend.AISessionSearchScoped;
-    // 各分类按勾选并行发起；工作区未打开或未勾选时只搜会话。
-    // 模糊只作用于工作区文件：勾选后改走 SearchWorkspaceFuzzy（旧构建没有该绑定时退回字面搜索）
-    const workspaceTask = root
-        ? (globalSearch.fuzzyEnabled && typeof deps.backend.SearchWorkspaceFuzzy === 'function'
-            ? deps.backend.SearchWorkspaceFuzzy(root, query, false, 400)
-            : deps.backend.SearchWorkspace(root, query, false, 400)
-          ).catch((e) => ({error: e}))
-        : Promise.resolve({hits: []});
-    const sessionTask = aiEnabled
-        ? deps.backend.AISessionSearchScoped(query, 30, globalSearch.aiMode !== 'full', '').catch((e) => ({error: e}))
-        : Promise.resolve(null);
-    const [resRaw, sessionResRaw] = await Promise.all([workspaceTask, sessionTask]);
-    if (!globalSearch.open || seq !== globalSearch.seq) return;
-    // 后端结果形状按 GlobalSearchResultLike 收窄（d.ts 对 SearchResult 仍是 unknown 占位）
-    
-    const res: GlobalSearchResultLike =  (resRaw) as (GlobalSearchResultLike);
-    
-    const sessionRes: GlobalSearchResultLike | null =  (sessionResRaw) as (GlobalSearchResultLike | null);
+    const [res, sessionResRaw] = await Promise.all([requestWorkspaceFiles(query,seq),requestSessionSearch(query)]);
+    if (!currentSearch(seq) || !res) return;
+    const sessionRes = sessionResRaw as GlobalSearchResultLike | null;
     if (res && res.error) {
         deps.els.gsCount.textContent = '搜索失败';
         showGlobalSearchEmpty('搜索失败：' + String(res.error));
@@ -380,10 +565,13 @@ function globalSearchRow(hit: GlobalSearchHit, index: number): HTMLElement {
     line1.className = 'gs-line1';
     const name = document.createElement('span');
     name.className = 'gs-name';
-    name.textContent = hit.name || '';
+    name.textContent = hit.memberHit
+        ? hit.memberHit.qualifiedPath + (hit.memberHit.line > 0 ? ':' + hit.memberHit.line : '')
+        : hit.name || '';
+    if (hit.memberHit) name.title = name.textContent;
     const dir = document.createElement('span');
     dir.className = 'gs-dir';
-    dir.textContent = hit.dir || '';
+    dir.textContent = hit.memberHit ? '只读预览' : hit.dir || '';
     line1.append(name, dir);
     const line2 = document.createElement('div');
     line2.className = 'gs-line2';
@@ -403,7 +591,8 @@ function globalSearchRow(hit: GlobalSearchHit, index: number): HTMLElement {
     }
     if (end < text.length) preview.appendChild(document.createTextNode(text.slice(end)));
     line2.append(ln, preview);
-    main.append(line1, line2);
+    if (hit.memberHit) main.append(line1);
+    else main.append(line1, line2);
     row.append(icon, main);
     row.addEventListener('click', () => {
         globalSearch.index = index;
@@ -441,8 +630,9 @@ function renderGlobalSearchResults(res: GlobalSearchResultLike, sessionRes: Glob
     globalSearch.index = hits.length ? 0 : -1;
     deps.els.gsList.textContent = '';
     if (!hits.length) {
-        deps.els.gsCount.textContent = '0 个结果';
-        showGlobalSearchEmpty('未找到匹配内容');
+        deps.els.gsCount.textContent = res.memberError ? '文件搜索不可用' : '0 个结果';
+        showGlobalSearchEmpty(res.memberError || '未找到匹配内容');
+        appendMemberSearchNotices(deps.els.gsList,res);
         return;
     }
     const fragment = document.createDocumentFragment();
@@ -457,15 +647,34 @@ function renderGlobalSearchResults(res: GlobalSearchResultLike, sessionRes: Glob
         fragment.appendChild(globalSearchRow(hit, i));
     });
     deps.els.gsList.appendChild(fragment);
+    appendMemberSearchNotices(deps.els.gsList,res);
     const fileCount = hits.length - sessionHits.length;
     const countText = [];
     if (fileCount) countText.push(fileCount + ' 个文件结果');
     if (sessionHits.length) countText.push(sessionHits.length + ' 个会话结果');
     let suffix = '';
-    if (res.truncated) suffix += '（工作区结果已截断）';
+    if (res.memberCapped) suffix += '（已达 400 条，可缩小范围）';
+    else if (res.truncated) suffix += '（工作区结果已截断）';
     if (sessionRes && sessionRes.truncated) suffix += '（会话结果达预算上限，可能不全）';
     deps.els.gsCount.textContent = countText.join(' · ') + suffix;
     updateGlobalSearchSelection();
+}
+
+function appendMemberSearchNotices(container: HTMLElement, res: GlobalSearchResultLike) {
+    const notices = res.memberNotices || [];
+    if (!res.memberError && !notices.length) return;
+    const status = document.createElement('div');
+    status.className = 'gs-group gs-workspace-source-note';
+    status.setAttribute('role', 'status');
+    if (res.memberError) {
+        status.appendChild(document.createTextNode(res.memberError));
+    }
+    for (const notice of notices) {
+        const line = document.createElement('div');
+        line.textContent = notice.alias + ' · ' + notice.message;
+        status.appendChild(line);
+    }
+    container.appendChild(status);
 }
 
 // ===== 选择与定位 =====
@@ -497,7 +706,27 @@ async function selectMatchInDoc(doc: unknown, line: number, column: number = 1, 
 
 /** @param {GlobalSearchHit | null | undefined} hit */
 async function openGlobalSearchHit(hit: GlobalSearchHit | null | undefined) {
-    if (!hit) return;
+    if (!hit || !currentSearch(globalSearch.seq) || !globalSearch.hits.includes(hit)) return;
+    if (hit.memberHit) {
+        const member = hit.memberHit;
+        const root = globalSearch.root;
+        const previewEpoch = hostScopeEpoch;
+        const files = deps.memberFiles;
+        const isCurrent = () => {
+            const profile = currentMemberProfile();
+            return previewEpoch === hostScopeEpoch && legacyPathKey(globalSearchRoot()) === legacyPathKey(root) &&
+                profile?.id === member.ref.workspaceId && profile.revision === member.revision &&
+                profile.roots.some(item => item.id === member.ref.rootId);
+        };
+        if (!files || !isCurrent()) return;
+        closeGlobalSearch();
+        try {
+            await files.preview(member,isCurrent);
+        } catch {
+            deps.flash('此文件暂不能预览。',true);
+        }
+        return;
+    }
     // AI 会话命中：交给宿主接线（打开 AI 面板 → 切会话 → 定位到消息）
     if (hit.aiSession) {
         if (typeof deps.openAISessionHit !== 'function') {
@@ -530,6 +759,7 @@ async function openGlobalSearchHit(hit: GlobalSearchHit | null | undefined) {
 /** @param {KeyboardEvent} e */
 function handleGlobalSearchKey(e: KeyboardEvent) {
     // Esc 不在这里处理：全局搜索已进弹层栈，栈按层序关；方向键 / Enter 仍归输入框
+    if (composing || e.isComposing || e.keyCode === 229) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         e.stopPropagation();
@@ -545,6 +775,8 @@ function handleGlobalSearchKey(e: KeyboardEvent) {
 
 function bindGlobalSearch() {
     deps.els.gsInput.addEventListener('input', scheduleGlobalSearch);
+    deps.els.gsInput.addEventListener('compositionstart', () => { composing = true; invalidateSearch(); });
+    deps.els.gsInput.addEventListener('compositionend', () => { composing = false; scheduleGlobalSearch(); });
     deps.els.gsInput.addEventListener('keydown', handleGlobalSearchKey);
     deps.els.gsMask.addEventListener('mousedown', (e) => {
         if (e.target === deps.els.gsMask) closeGlobalSearch();
@@ -553,5 +785,5 @@ function bindGlobalSearch() {
 bindGlobalSearch();
 
 
-    return {isGlobalSearchOpen: () => globalSearch.open, openGlobalSearch};
+    return {isGlobalSearchOpen: () => globalSearch.open, openGlobalSearch, onSearchWorkspaceChanged};
 }

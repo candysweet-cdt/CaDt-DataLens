@@ -31,10 +31,12 @@ function isToolbarPopOpen(pop?: HTMLElement | null): boolean {
     return !!pop && !pop.classList.contains('hidden');
 }
 
-// 定位统一走 core/popover-position：底部优先、放不下钳到视口底部（与旧行为一致，不翻上方）。
-/** @param {HTMLElement} pop @param {HTMLElement} anchor */
-function positionToolbarPopover(pop: HTMLElement, anchor: HTMLElement) {
-    placePopover(pop, anchor, {placement: 'bottom', gap: 6});
+// 定位统一走 core/popover-position：默认底部优先、放不下钳到视口底部（标题栏入口的旧行为，不翻上方）。
+// 第三参可覆盖放置方式：非标题栏入口（AI 面板作用域行的分支按钮在窗口底部）传 'auto'，
+// 下方放不下时翻到锚点上方，而不是被视口钳到窗口顶部。
+/** @param {HTMLElement} pop @param {Element | null} anchor */
+function positionToolbarPopover(pop: HTMLElement, anchor: Element | null, placement: 'auto' | 'bottom' | 'top' = 'bottom') {
+    placePopover(pop, anchor, {placement, gap: 6});
 }
 
 

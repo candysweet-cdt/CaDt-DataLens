@@ -1,0 +1,7 @@
+.workspace-repo-ownership { display: grid; gap: 8px; min-width: 0; }
+.workspace-repo-ownership p { margin: 0; }
+.workspace-repo-ownership-intro, .workspace-repo-ownership-status { color: var(--muted); }
+.workspace-repo-ownership-list { display: grid; gap: 2px; max-height: 45vh; overflow: auto; padding: 0; margin: 0; list-style: none; }
+.workspace-repo-ownership-row { display: grid; gap: 3px; padding: 8px 0; border-top: 1px solid var(--border); }
+.workspace-repo-ownership-name { display: flex; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
+.workspace-repo-ownership-name span { color: var(--muted); }

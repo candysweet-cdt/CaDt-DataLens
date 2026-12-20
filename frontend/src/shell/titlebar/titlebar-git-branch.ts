@@ -66,7 +66,7 @@ type TitlebarGitBranchDeps = {
     els: TitlebarGitEls;
     POP_ICONS: Record<string, string>;
     gitRootDir: () => string;
-    positionToolbarPopover: (el: HTMLElement, anchor: Element | null) => void;
+    positionToolbarPopover: (el: HTMLElement, anchor: Element | null, placement?: 'auto' | 'bottom' | 'top') => void;
     isToolbarPopOpen: (el: HTMLElement) => boolean;
     closeProjectPopover: () => void;
     closeRunConfigPopover: () => void;
@@ -320,6 +320,17 @@ function gitBranchRenderTree(node: GitBranchTreeNode, depth: number, prefix: str
     for (const branch of branches) addGitBranchRowItem(branch, false, depth);
 }
 
+// 分支弹层的定位入口：标题栏入口在窗口顶部，维持底部优先；紧凑模式来自 AI 面板空会话作用域行
+// （锚点在窗口底部），传 'auto' 让下方放不下时翻到锚点上方——否则会被视口钳到窗口顶部、
+// 不贴锚点（实测窗口较矮时弹层悬在中间）。
+function positionGitBranchPopover() {
+    deps.positionToolbarPopover(
+        deps.els.gitBranchPop,
+        gitBranchPopState.anchor,
+        gitBranchPopState.compact ? 'auto' : 'bottom',
+    );
+}
+
 function renderGitBranchPopover() {
     if (!deps.els.gbBody || !gitBranchPopState.open) return;
     const body = deps.els.gbBody;
@@ -329,12 +340,12 @@ function renderGitBranchPopover() {
     const state = gitBranchPopState;
     if (state.loading && !state.data) {
         addGitBranchState('正在读取分支…');
-        deps.positionToolbarPopover(deps.els.gitBranchPop, state.anchor);
+        positionGitBranchPopover();
         return;
     }
     if (state.error) {
         addGitBranchState(state.error, true);
-        deps.positionToolbarPopover(deps.els.gitBranchPop, state.anchor);
+        positionGitBranchPopover();
         return;
     }
     const data = state.data;
@@ -344,7 +355,7 @@ function renderGitBranchPopover() {
     }
     if (!data.available) {
         addGitBranchState(data.reason || '当前目录不在 Git 仓库内');
-        deps.positionToolbarPopover(deps.els.gitBranchPop, state.anchor);
+        positionGitBranchPopover();
         return;
     }
     const q = state.query.trim().toLowerCase();
@@ -412,7 +423,7 @@ function renderGitBranchPopover() {
     if (!groupsRendered) {
         addGitBranchState(q ? (compact ? '没有匹配的分支' : '没有匹配的分支或操作') : '仓库里还没有可用的分支');
     }
-    deps.positionToolbarPopover(deps.els.gitBranchPop, state.anchor);
+    positionGitBranchPopover();
 }
 
 /** @param {boolean | undefined} [includeRemote] */
@@ -498,7 +509,7 @@ function showBranchMenu(anchor: Element | null, dirArg?: string, opts?: { compac
         renderGitBranchPopover();
     } else {
         addGitBranchState('正在读取分支…');
-        deps.positionToolbarPopover(deps.els.gitBranchPop, anchor);
+        positionGitBranchPopover();
     }
     deps.els.gbSearch.focus();
     loadGitBranches(!cached || !gitBranchCache.hasRemote);

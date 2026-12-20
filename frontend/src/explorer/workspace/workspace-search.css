@@ -1,0 +1,23 @@
+.gs-workspace-scope {
+    flex-wrap: wrap;
+    min-inline-size: 0;
+}
+.gs-workspace-scope[hidden],
+.gs-workspace-scope [hidden] {
+    display: none;
+}
+.gs-workspace-scope .set-select {
+    max-inline-size: min(100%, 16rem);
+    min-inline-size: 0;
+}
+.gs-workspace-scope .set-select-btn {
+    max-inline-size: 100%;
+}
+.gs-workspace-scope-hint {
+    color: var(--text-2);
+    overflow-wrap: anywhere;
+}
+.gs-workspace-source-note {
+    color: var(--text-2);
+    overflow-wrap: anywhere;
+}

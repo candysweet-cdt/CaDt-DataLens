@@ -1,0 +1,29 @@
+/* Separate from editable legacy explorer rows: no .sb-row or data-path hooks. */
+.workspace-member-tree:empty { display: none; }
+.workspace-member-tree summary {
+    color: var(--text);
+    cursor: pointer;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.workspace-member-children { padding-inline-start: var(--space-2, .5rem); }
+.workspace-member-controls { display: flex; align-items: center; }
+.workspace-member-status { color: var(--text-2); overflow-wrap: anywhere; }
+.workspace-member-file-row { display: flex; }
+.workspace-member-file { flex: 1; min-inline-size: 0; text-align: start; }
+
+
+.workspace-profile-preview-content {
+    min-inline-size: 0;
+    overflow: auto;
+    max-block-size: 60vh;
+}
+.workspace-profile-preview-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: var(--fs-13);
+    color: var(--text);
+    margin: 0;
+}
