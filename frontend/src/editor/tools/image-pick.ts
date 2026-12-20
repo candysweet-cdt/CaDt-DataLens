@@ -1,10 +1,11 @@
-// image-pick.js：取色器的纯函数层（docs/unfinished-plans/image-tools.md §4）。
+// image-pick.ts：取色器的纯函数层（docs/unfinished-plans/image-tools.md §4）。
 //
-// 坐标逆变换与色值格式化收在这里（core 是纯函数层既定归属，测试不依赖 DOM）：
+// 坐标逆变换收在这里（测试不依赖 DOM）：
 //   · imagePickPoint —— 显示坐标 → 原图像素坐标（img 元素 getBoundingClientRect 已包含
-//     fit 比例与用户缩放，逆变换只需矩形宽高比）；
-//   · formatColorHex / formatColorRgb —— #RRGGBB 与 rgb(r, g, b) 输出口径。
-// 离屏 canvas 采样（getImageData 单点）在 editor-split-preview.js 的取色模式里做。
+//     fit 比例与用户缩放，逆变换只需矩形宽高比）。
+// 色值格式化（formatColorHex / formatColorRgb）已下沉 core/humanize.ts——截图放大镜
+// 也要用、而两个域互不 import；这里保留原导出名，调用点与测试不用改。
+// 离屏 canvas 采样（getImageData 单点）在 editor-split-preview 的取色模式里做。
 
 /**
  * 显示坐标 → 原图像素坐标（钳制在图内）。rect 为 img 元素的 boundingClientRect
@@ -32,29 +33,4 @@ export function imagePickPoint(clientX: number, clientY: number, rect: { left: n
     return {x, y, inside: true};
 }
 
-/**
- * #RRGGBB（大写）。
- * @param {number} r 0–255
- * @param {number} g 0–255
- * @param {number} b 0–255
- * @returns {string}
- */
-export function formatColorHex(r: number, g: number, b: number): string {
-    /** @param {number} v */
-    const to2 = (v: number) => Math.min(255, Math.max(0, Math.round(Number(v) || 0)))
-        .toString(16).padStart(2, '0').toUpperCase();
-    return '#' + to2(r) + to2(g) + to2(b);
-}
-
-/**
- * rgb(r, g, b)（十进制）。
- * @param {number} r 0–255
- * @param {number} g 0–255
- * @param {number} b 0–255
- * @returns {string}
- */
-export function formatColorRgb(r: number, g: number, b: number): string {
-    /** @param {number} v */
-    const clamp = (v: number) => Math.min(255, Math.max(0, Math.round(Number(v) || 0)));
-    return `rgb(${clamp(r)}, ${clamp(g)}, ${clamp(b)})`;
-}
+export {formatColorHex, formatColorRgb} from '../../core/humanize.ts';

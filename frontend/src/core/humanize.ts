@@ -1,4 +1,4 @@
-// humanize.js：给人看的「大小 / 时间 / 计数」格式化唯一来源（零依赖，可放心被任意域 import）。
+// humanize.js：给人看的「大小 / 时间 / 计数 / 色值」格式化唯一来源（零依赖，可放心被任意域 import）。
 // 字节数与相对时间此前散落在 settings / ai / shell / app-pages 各域，口径已漂移
 // （带不带空格、封顶到哪档、旧时间回退成什么），统一到这里。
 // 需要给模型看的紧凑体积（如工具输出）用 formatBytes(n, {compact:true})；给模型看的计数保持数字原值，
@@ -24,6 +24,28 @@ export function formatBytes(n: number, opts: {compact?: boolean} = {}): string {
         ? size.toFixed(1).replace(/\.0$/, '')
         : size.toFixed(size >= 100 ? 0 : 1);
     return num + (opts.compact ? '' : ' ') + units[index];
+}
+
+/** 把 0–255 的颜色通道钳制并取整；非数值按 0。 */
+function colorChannel(v: number): number {
+    return Math.min(255, Math.max(0, Math.round(Number(v) || 0)));
+}
+
+/**
+ * 像素色值 → #RRGGBB（大写）。取色器（editor/tools/image-pick.ts）与截图放大镜
+ * （capture 域）共用这一份：两个域互不 import，唯一实现只能放 core。
+ * @param r 0–255
+ * @param g 0–255
+ * @param b 0–255
+ */
+export function formatColorHex(r: number, g: number, b: number): string {
+    const to2 = (v: number): string => colorChannel(v).toString(16).padStart(2, '0').toUpperCase();
+    return '#' + to2(r) + to2(g) + to2(b);
+}
+
+/** 像素色值 → rgb(r, g, b)（十进制），钳制口径同 formatColorHex。 */
+export function formatColorRgb(r: number, g: number, b: number): string {
+    return `rgb(${colorChannel(r)}, ${colorChannel(g)}, ${colorChannel(b)})`;
 }
 
 /**

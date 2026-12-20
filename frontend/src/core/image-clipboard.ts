@@ -34,6 +34,35 @@ export async function blobToPngBlob(blob: Blob | null): Promise<Blob | null> {
 }
 
 /**
+ * 把画布编码成 PNG Blob（Chromium 多线程编码，比把像素送回 Go 再编码快得多）。
+ * 编码失败时 reject——截图导出宁可报错，不交出半截产物。
+ * @param {HTMLCanvasElement} canvas
+ * @returns {Promise<Blob>}
+ */
+export function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+    return new Promise((resolve, reject) => {
+        canvas.toBlob((blob) => {
+            if (blob) resolve(blob);
+            else reject(new Error('PNG 编码失败'));
+        }, 'image/png');
+    });
+}
+
+/**
+ * 把 Blob 读成 data URL（经 FileReader）：绑定调用体只收字符串，截图导出靠它交给 Go。
+ * @param {Blob} blob
+ * @returns {Promise<string>}
+ */
+export function blobToDataURL(blob: Blob): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('读取图片数据失败'));
+        reader.readAsDataURL(blob);
+    });
+}
+
+/**
  * 把图片 Blob 写入系统剪贴板（自动转 PNG）。
  * 浏览器剪贴板 API 不可用或用户未聚焦页面时返回 false，由调用方决定是否提示。
  * @param {Blob} blob 源图片 Blob
