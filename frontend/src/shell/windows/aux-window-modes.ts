@@ -1,7 +1,7 @@
 // aux-window-modes.js：辅助独立窗（便签 / 会话监控 / 文件对比 / 查看 / 实时预览）的启动编排。
 // 从 main.js 拆出（phase4 M1），函数体逐字搬移；backend/rt/appEvents/applySettings/baseNameOf 经 deps 注入（getter 活引用）。
 
-import {iconSvg} from '../../core/icons.ts';
+import {buildAuxWindowHead} from './aux-window-head.ts';
 import {createContextMenu} from '../../core/ui/contextmenu.ts';
 import {normalizeTermText} from '../../ai/tools/ai-terminal-tools.ts';
 import {createBridgeMemoView} from '../../bridge/memo/bridge-memo-view.ts';
@@ -46,43 +46,19 @@ export function createAuxWindowModes(deps: AuxWindowModesDeps) {
         try { if (window.runtime && window.runtime.WindowClose) window.runtime.WindowClose(); } catch (e) {}
     }
 
-    // buildAuxWindowHead 辅助窗统一头部：标题 + 上下文胶囊 + 动作按钮。
-    // 无边框窗口，头部即拖动区（body.*-only CSS 对 .aux-window-head 开 drag）。
-    function buildAuxWindowHead({title, pill, pillTitle, actions}: any) {
-        const head = document.createElement('div');
-        head.className = 'aux-window-head';
-        const label = document.createElement('span');
-        label.className = 'aux-window-title';
-        label.textContent = title;
-        head.appendChild(label);
-        if (pill) {
-            const pillEl = document.createElement('span');
-            pillEl.className = 'aux-window-pill';
-            pillEl.textContent = pill;
-            if (pillTitle) pillEl.dataset.tip = pillTitle;
-            head.appendChild(pillEl);
-        }
-        const spacer = document.createElement('div');
-        spacer.className = 'aux-window-spacer';
-        head.appendChild(spacer);
-        for (const a of (actions || [])) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'aux-window-btn';
-            btn.dataset.tip = a.tip || a.label || '';
-            btn.setAttribute('aria-label', a.tip || a.label || '');
-            btn.innerHTML = iconSvg(a.icon || 'close', 12);
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                a.onClick(e);
-            });
-            head.appendChild(btn);
-        }
-        return head;
-    }
-
     // 便签独立窗口：桌面便签形态（置顶小窗）。复用主窗口同一套便签视图、
     // store 与租约（memoApi.flushAll 走同一落盘链），外部变更经 resource-changed 同步。
+    let memoPort: ReturnType<typeof createBridgeMemoView>['memoApi'] | null = null;
+    function requireMemoPort() {
+        if (!memoPort) throw new Error('便签窗口尚未准备好结算');
+        return memoPort;
+    }
+    async function prepareMemoShutdown() {
+        const port = requireMemoPort();
+        await port.prepareClose('quit');
+        await port.finishClose();
+    }
+    function notifyMemoCloseFailure(message: string) { auxToast(message, true); }
     async function startMemoWindowMode() {
         window.__auxWindowMode = 'memo';
         document.documentElement.classList.remove('app-booting');
@@ -93,7 +69,6 @@ export function createAuxWindowModes(deps: AuxWindowModesDeps) {
         if (!info || !info.scope) { closeAuxWindowSelf(); return; }
         const scope = info.scope === 'workspace' ? 'workspace' : 'global';
         const wsRoot = String(info.workspace || '');
-        let memoFlush = () => {};
         const head = buildAuxWindowHead({
             title: '便签',
             pill: scope === 'workspace' ? (deps.baseNameOf(wsRoot) || '工作区') : '全局',
@@ -101,7 +76,7 @@ export function createAuxWindowModes(deps: AuxWindowModesDeps) {
             actions: [{
                 icon: 'close',
                 tip: '关闭',
-                onClick: () => { memoFlush(); closeAuxWindowSelf(); },
+                onClick: closeAuxWindowSelf,
             }],
         });
         const host = document.createElement('div');
@@ -109,6 +84,7 @@ export function createAuxWindowModes(deps: AuxWindowModesDeps) {
         document.body.append(head, host);
         const menu = createContextMenu();
         const memoView = createBridgeMemoView({
+            standaloneMemo: true,
             get backend() { return deps.backend; },
             get flash() { return auxToast; },
             // 便签视图挂载宿主已随 #editor→#tabs-host 改名改读 deps.els.tabsHost
@@ -128,13 +104,11 @@ export function createAuxWindowModes(deps: AuxWindowModesDeps) {
             initialScope: () => scope,
         });
         memoView.createMemoView({memo: true});
-        memoFlush = () => {
-            try { if (memoView.memoApi && memoView.memoApi.flushAll) memoView.memoApi.flushAll().catch(() => {}); } catch (e) {}
-        };
+        memoPort = memoView.memoApi;
         // 外部变更同步：AI 写入 / 其他窗口保存 → 重载（与主窗口同一 resource-changed 链）。
         deps.appEvents.onApp('resource-changed', (payload: any) => memoView.memoOnResourceEvent(payload));
-        // 关窗前 flush：防抖窗口内的最后一下编辑不落盘就丢了（1s 防抖 + mtime CAS 兜底）。
-        window.addEventListener('pagehide', memoFlush, {once: true});
+        // 注册对象仅属于此 WebView；卸载不启动新的磁盘操作。
+        window.addEventListener('pagehide', () => { memoPort = null; }, {once: true});
     }
 
     // 会话监控窗：只读镜像——渲染被监控会话/群聊的 JSONL 时间线并尾随流式事件。
@@ -149,17 +123,17 @@ export function createAuxWindowModes(deps: AuxWindowModesDeps) {
         if (!info || !info.sessionId) { closeAuxWindowSelf(); return; }
         const monitor = createAIMonitorView({
             get backend() { return deps.backend; },
-            get appEvents() { return deps.appEvents; },
             sessionId: String(info.sessionId),
             kind: info.kind === 'group' ? 'group' : 'session',
             workspace: String(info.workspace || ''),
             origin: String(info.origin || ''),
             onOpenHome: () => {
-                if (info.origin && deps.backend.WindowFocusByName) deps.backend.WindowFocusByName(info.origin);
+                if (info.origin && deps.backend.WindowFocusByName) return deps.backend.WindowFocusByName(info.origin);
             },
             onClose: () => closeAuxWindowSelf(),
         });
         monitor.mount(document.body);
+        window.addEventListener('pagehide',function onHide(e){if(!e.persisted){monitor.dispose();window.removeEventListener('pagehide',onHide);}});
     }
 
     // 文件对比窗：读取两个文件 → 行级 diff + 可选语义差异，只读展示。
@@ -272,7 +246,7 @@ export function createAuxWindowModes(deps: AuxWindowModesDeps) {
 
     return {
         auxToast, closeAuxWindowSelf, buildAuxWindowHead,
-        startMemoWindowMode, startMonitorWindowMode, startDiffWindowMode,
+        prepareMemoShutdown, requireMemoPort, notifyMemoCloseFailure, startMemoWindowMode, startMonitorWindowMode, startDiffWindowMode,
         startLightWindowMode, startPreviewWindowMode,
     };
 }

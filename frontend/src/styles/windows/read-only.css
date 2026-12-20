@@ -1,0 +1,12 @@
+/* 独立只读入口布局。主窗回退布局仍由 overlay.css 定义。 */
+body.light-only, body.preview-only, body.diff-only, body.console-only { display: flex; flex-direction: column; }
+#view-start { margin: auto; padding: var(--sp-4); text-align: center; }
+#view-start a { color: var(--accent); }
+#view-start button { margin-left: var(--sp-2); color: var(--text); background: var(--panel); border: 1px solid var(--border); }
+.app-tip {
+    position: fixed; z-index: var(--z-tooltip); pointer-events: none;
+    max-width: min(90vw, 380px); padding: 8px 11px; border-radius: var(--r-md);
+    background: var(--tip-bg); border: 1px solid var(--tip-line); box-shadow: var(--tip-shadow);
+    font-size: var(--fs-12); overflow-wrap: anywhere; opacity: 0;
+}
+.app-tip.app-tip-on { opacity: 1; }

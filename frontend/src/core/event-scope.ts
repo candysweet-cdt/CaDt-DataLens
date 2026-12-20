@@ -47,6 +47,10 @@ export const EVENT_SCOPES = Object.freeze({
     // 插件安装 / 更新进度（Go 侧 internal/plugins 的 plugin-install-progress）：全局事件——
     // 下载是 app 级事实，多窗口各画一条自己的进度没有意义，也不该按 sender 过滤
     'plugin-install-progress': 'app',
+    // 屏幕截图：Go 把冻结帧的元数据（目标窗口名 + 帧 token）投给遮罩页，每块显示器一扇。
+    // 帧字节走资产路由不进事件；记 app 档是因为只读窗口套件的事件桥不按 sender 过滤，
+    // 页面按载荷里的 target 自校验、只认发给自己的那一条。
+    'capture-frame': 'app',
 
     // 工作区 / 资源
     'workspace-changed': 'workspace',
@@ -71,6 +75,8 @@ export const EVENT_SCOPES = Object.freeze({
 
     // 窗口控制命令
     'confirm-close': 'window',
+    'memo-close-review': 'window',
+    'memo-close-abort': 'window',
     'close-choice': 'window',
     'app-quit-request': 'window',
     'app-open-terminal': 'window',
@@ -84,6 +90,8 @@ export const EVENT_SCOPES = Object.freeze({
     'light-close-cancel': 'window',
     'settings-window-navigate': 'window',
     'settings-owner-page': 'window',
+    'settings-directory-open': 'window',
+    'settings-directory-hidden': 'window',
     'app-open-memo': 'window',
     'app-open-ai-session': 'window',
     'ai-notify-activate': 'window',

@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {createAppEventBridge} from '../../src/core/app-events.ts';
 import {createWindowLifetime} from '../../src/shell/windows/window-lifetime.ts';
 import {installWindowCommands, installWorkspaceEvents} from '../../src/shell/windows/window-events.ts';
+import {installMemoCloseReview} from '../../src/shell/windows/memo-close-review.ts';
 import {installWindowShutdown} from '../../src/shell/windows/window-close.ts';
 import {installWindowDrop} from '../../src/shell/drop/window-drop.ts';
 import {subscribeCommandEvents} from '../../src/shell/terminal-events.ts';
@@ -58,10 +59,12 @@ const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
 test('定向事件只给目标窗口，复用请求同一 reqId 只执行和应答一次，无编号的启动请求不合并', async () => {
     const log: string[] = [];
+    const directory: [string, unknown][] = [];
     const views = ['A', 'B'].map(name => {
         const view = windowHarness(name);
         installWindowCommands({
             appEvents: view.appEvents,
+            openSettingsDirectoryPage: payload => directory.push([name, payload]),
             openSettingsOwnerPage: page => log.push(name + ':' + page), openTargets: paths => log.push(name + ':' + paths),
             handleNotifyActivation: id => log.push(name + ':' + id), openMemo: () => log.push(name + ':memo'),
             openTerminal: () => log.push(name + ':term'),
@@ -77,6 +80,10 @@ test('定向事件只给目标窗口，复用请求同一 reqId 只执行和应�
     const send = (type: string, value: any, sender?: string) => views.forEach(v => v.emit(type, value, sender));
     send('settings-owner-page', 'plugins');
     send('settings-owner-page', 'plugins', 'B');
+    const ticket = {id: '1', page: 'external-tools', workspace: 'D:/B'};
+    send('settings-directory-open', {...ticket, id: 'unscoped'});
+    send('settings-directory-open', ticket, 'B');
+    send('settings-directory-open', {...ticket, id: 'unknown-window'}, 'C');
     send('open-targets', ['file'], 'A');
     send('ai-notify-activate', 'notify', 'B');
     send('app-open-terminal', null, 'A');
@@ -92,9 +99,12 @@ test('定向事件只给目标窗口，复用请求同一 reqId 只执行和应�
     await tick();
     assert.deepEqual(log, ['B:plugins', 'A:file', 'B:notify', 'A:term', 'B:memo', 'A:switch:x',
         'A:id-1=ok', 'B:switch:gone', 'B:switch:x', 'B:switch:x', 'B:id-2=mismatch']);
+    assert.deepEqual(directory, [['B', ticket]]);
     views.forEach(v => v.lifetime.dispose());
     send('settings-owner-page', 'onboarding', 'B');
+    send('settings-directory-open', ticket, 'B'); // an old delivery cannot reach a disposed window
     assert.equal(log.length, 11);
+    assert.deepEqual(directory, [['B', ticket]]);
 });
 
 test('树只看当前根；编辑器独立过滤路径；保护仍只消费自己的根', () => {
@@ -107,7 +117,8 @@ test('树只看当前根；编辑器独立过滤路径；保护仍只消费自�
     installWorkspaceEvents({
         appEvents, currentRoot: () => root, currentWatchRoot: () => root,
         normalizeWsKey: key => key.toLowerCase(), hasRoot: key => key === 'd:/old',
-        currentExplorer: () => ({handleExternalChanges: () => log.push('tree')}),
+        currentExplorer: () => ({handleExternalChanges: () => log.push('tree'), handleMemberChange: () => log.push('member')}),
+        memberOwner: () => 'workspace-one',
         handleExternalDocChanges: p => editorRoots.push(p.root), attributePluginServiceWrites: () => log.push('attribution'),
         onMemoChange: payload => memo?.(payload), emitPluginChange: key => log.push(key),
         onMemoResource: () => log.push('resource'),
@@ -121,7 +132,9 @@ test('树只看当前根；编辑器独立过滤路径；保护仍只消费自�
     emit('workspace-changed', {root});
     emit('resource-changed', {kind: 'wipeguard', key: root, paths: ['a'], removed: ['b'], present: ['c'], overflow: true});
     emit('resource-changed', {kind: 'editor-documents', key: 'D:/outside', paths: ['a.txt']});
-    assert.deepEqual(log, ['tree', 'attribution', 'memo', root, 'resource', 'ai', 'mail']);
+    emit('resource-changed', {kind: 'workspace-member-directory', owner: 'workspace-other', epoch: 1, token: 'b', live: true});
+    emit('resource-changed', {kind: 'workspace-member-directory', owner: 'workspace-one', epoch: 1, token: 'a', live: true});
+    assert.deepEqual(log, ['tree', 'attribution', 'memo', root, 'resource', 'ai', 'mail', 'member']);
     assert.deepEqual(editorRoots, ['D:/OLD', 'D:/other', root, 'D:/outside']);
     assert.deepEqual(alerts, [{root: 'D:/OLD'}, {root}, {root, paths: ['a'], removed: ['b'], present: ['c'], overflow: true}]);
 });
@@ -197,4 +210,69 @@ test('命令输出只路由到本窗或早期广播，退出回调一次性；�
     await tick();
     assert.equal(after.defaultPrevented, false);
     assert.deepEqual(log, ['out:value', 'exit:1', 'clear', 'open:sample.txt', 'clear']);
+});
+
+test('便签真实 store 未落盘时其它服务仍收尾，但不发送成功回执', async () => {
+    const {lifetime, emit} = windowHarness();
+    const log: string[] = [];
+    installWindowShutdown({
+        lifetime,
+        clock: {setInterval: () => 1, clearInterval: () => {}} as Pick<Window, 'setInterval' | 'clearInterval'>,
+        backend: {AppGracefulQuitAck: () => log.push('wrong-ack')},
+        flushCsvCellEditor: () => log.push('csv'),
+        flushMemo: async () => { throw new Error('synthetic disk full'); },
+        panel: () => ({settleForShutdown: () => log.push('ai')}),
+    });
+    emit('app-graceful-quit', null);
+    await tick();
+    assert.deepEqual(log, ['csv', 'ai']);
+    lifetime.dispose();
+});
+
+test('便签关闭预检失败保留原窗，迟到结果不算新轮成功，二次舍弃只针对本次单窗', async () => {
+    const {appEvents, lifetime, emit} = windowHarness();
+    const votes: string[] = [];
+    let release!: () => void, prepared = 0, thawed = 0;
+    let afterNotice: (() => void) | undefined;
+    installMemoCloseReview({
+        events: appEvents,
+        port: async () => ({
+            async prepareClose() {
+                prepared++;
+                if (prepared === 1) await new Promise<void>(r => {release = r;});
+                if (prepared === 2) throw new Error('合成磁盘拒写，恢复副本也失败');
+            },
+            resumeClose: () => {thawed++;},
+        }),
+        vote: async (id, status) => {votes.push(id+':'+status);return true;},
+        notify: (_msg, discard) => {afterNotice=discard;},
+    });
+    emit('memo-close-review', {id:'1',canDiscard:false}, 'B');
+    await tick();
+    assert.equal(prepared,0,'跨窗不投递给本持仓窗');
+    emit('memo-close-review', {id:'1',canDiscard:false}, 'A');
+    await tick();
+    emit('memo-close-abort','1','A');
+    assert.equal(thawed,1);
+    emit('memo-close-review', {id:'2',canDiscard:true}, 'A');
+    emit('memo-close-review', {id:'2',canDiscard:true}, 'A');
+    await tick();
+    release();
+    await tick();
+    assert.deepEqual(votes,['2:failed']);
+    emit('memo-close-abort','2','A');
+    assert.equal(thawed,2);
+    assert.deepEqual(votes,['2:failed'], '通知本身不可导致舍弃');
+    assert.ok(afterNotice);
+    afterNotice();
+    await tick();
+    assert.deepEqual(votes,['2:failed','2:discard']);
+    emit('memo-close-abort','3','A');
+    emit('memo-close-review', {id:'3',canDiscard:false}, 'A');
+    await tick();
+    assert.equal(prepared,2,'乱序送达的已取消轮不得再次冻结输入');
+    emit('memo-close-review', {id:'4',canDiscard:false}, 'A');
+    await tick();
+    assert.deepEqual(votes,['2:failed','2:discard','4:saved']);
+    lifetime.dispose();
 });

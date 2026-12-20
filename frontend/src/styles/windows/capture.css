@@ -1,0 +1,167 @@
+/* 截图遮罩窗（docs/unfinished-plans/screen-capture.md）：冻结帧铺满、选区外压暗、工具条贴在选区下方。
+ * 压暗层、手柄、尺寸标签用固定的黑白色是有意为之——它盖在任意画面上，不该随主题变；
+ * 工具条等控件走主题令牌。弹层 z-index 由 core/ui/overlay-stack 分配，这里不写。 */
+html, body.capture-only { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #000; }
+body.capture-only { user-select: none; -webkit-user-select: none; }
+body.capture-only #view-start { margin: auto; padding: var(--sp-4); text-align: center; }
+body.capture-only #view-start a { color: var(--accent); }
+
+.capture-root {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    cursor: crosshair;
+    touch-action: none;
+}
+/* class 规则的 display 会盖过 UA 的 [hidden]，显隐统一收口在这里。 */
+.capture-root [hidden] { display: none; }
+
+.capture-frame {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+/* 面层：独占指针事件（选区框、手柄、标注画布都不接事件）；工具条在它之上，自己处理点击。 */
+.capture-surface {
+    position: absolute;
+    inset: 0;
+    touch-action: none;
+}
+
+/* 压暗层：四块围着焦点框（选区或自动识别到的窗口）摆，中间留洞。 */
+.capture-dim {
+    position: absolute;
+    left: 0;
+    top: 0;
+    background: rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+}
+
+/* 框线用 outline 画在盒内侧（不占布局）：标注画布才与选区的物理矩形一像素不差地对齐。
+   用 border 的话画布会被挤进内侧重 1 CSS px，预览比导出结果偏右下。 */
+.capture-hover,
+.capture-selection {
+    position: absolute;
+    left: 0;
+    top: 0;
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+    pointer-events: none;
+}
+.capture-shapes {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.capture-handle {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    transform: translate(-50%, -50%);
+    background: #fff;
+    border: 1px solid var(--accent);
+    border-radius: var(--r-xs);
+}
+
+.capture-size {
+    position: absolute;
+    left: 0;
+    top: 0;
+    padding: 0 6px;
+    background: rgba(0, 0, 0, 0.72);
+    color: #fff;
+    font-family: var(--font-mono);
+    font-size: var(--fs-11);
+    line-height: 18px;
+    white-space: nowrap;
+    pointer-events: none;
+    border-radius: var(--r-xs);
+}
+
+/* 工具条：plain 外观的图标按钮 + 本页样式（独立窗口不加载主窗的 overlay.css）。 */
+.capture-toolbar {
+    position: absolute;
+    left: 0;
+    top: 0;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: var(--sp-1);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    box-shadow: var(--elev-2);
+    white-space: nowrap;
+}
+.capture-tool {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--text);
+    cursor: pointer;
+    font: inherit;
+}
+.capture-tool:hover:not(:disabled) { background: var(--panel2); }
+.capture-tool.is-active { color: var(--accent); background: var(--panel2); }
+.capture-tool:disabled { color: var(--muted); opacity: 0.45; cursor: default; }
+.capture-tool:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.capture-toolbar-sep { width: 1px; height: 18px; margin: 0 var(--sp-1); background: var(--border); }
+
+/* 放大镜：画布边长须与 capture-magnifier.ts 的 MAG_SIZE_CSS 一致。边框用 outline 画在盒外——
+   border 会把内容区挤成 87px，位图被非整数缩放，像素格和网格线发虚。 */
+.capture-magnifier { position: absolute; left: 0; top: 0; pointer-events: none; }
+.capture-magnifier-canvas {
+    display: block;
+    width: 88px;
+    height: 88px;
+    background: #000;
+    outline: 1px solid var(--border);
+}
+.capture-magnifier-info {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    margin-top: var(--sp-1);
+    padding: 0 var(--sp-2);
+    background: rgba(0, 0, 0, 0.72);
+    color: #fff;
+    font-family: var(--font-mono);
+    font-size: var(--fs-11);
+    line-height: 18px;
+    white-space: nowrap;
+    border-radius: var(--r-xs);
+}
+.capture-swatch {
+    width: 12px;
+    height: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    border-radius: var(--r-xs);
+}
+
+.capture-toast {
+    position: absolute;
+    left: 50%;
+    top: 24px;
+    transform: translateX(-50%);
+    padding: var(--sp-2) var(--sp-4);
+    background: var(--tip-bg);
+    color: var(--text);
+    border: 1px solid var(--tip-line);
+    border-radius: var(--r-md);
+    box-shadow: var(--tip-shadow);
+    font-size: var(--fs-13);
+    opacity: 0;
+    pointer-events: none;
+}
+.capture-toast.is-on { opacity: 1; }

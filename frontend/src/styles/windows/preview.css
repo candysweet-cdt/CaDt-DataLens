@@ -1,0 +1,39 @@
+/* 实时预览窗 */
+.preview-view-root { display: flex; flex-direction: column; height: 100%; }
+.preview-view-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 14px 18px 24px;
+    box-sizing: border-box;
+}
+.preview-view-md, .preview-view-html { font-size: var(--fs-13); line-height: 1.7; max-width: 860px; margin: 0 auto; }
+.preview-view-md h1, .preview-view-html h1 { font-size: calc(var(--fs-13) * 1.5); }
+.preview-view-md pre, .preview-view-html pre {
+    background: var(--panel2);
+    border-radius: var(--r-sm);
+    padding: 10px;
+    overflow-x: auto;
+    font-size: var(--fs-12);
+}
+.preview-view-md code, .preview-view-html code { font-size: var(--fs-12); }
+.preview-view-md table, .preview-view-html table { border-collapse: collapse; }
+.preview-view-md td, .preview-view-md th,
+.preview-view-html td, .preview-view-html th { border: 1px solid var(--border); padding: 4px 8px; }
+.preview-view-img, .preview-view-svg {
+    display: block;
+    max-width: 100%;
+    margin: 12px auto;
+}
+/* 预览失败说明（SVG 解码失败等）：居中文案，不占满屏 */
+.preview-view-error {
+    margin: 24px auto;
+    max-width: 560px;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--panel2);
+    color: var(--muted);
+    font-size: var(--fs-13);
+    line-height: 1.7;
+}

@@ -1,0 +1,58 @@
+.menu-item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    gap: 8px;
+    padding: 5px 8px;
+    border: none;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    border-radius: var(--r-xs);
+    cursor: pointer;
+}
+.menu-item:hover { background: var(--surface-3); }
+.menu-item:active:not(.disabled) { background: var(--surface-pressed); }
+.menu-item.disabled { opacity: .4; cursor: not-allowed; pointer-events: none; }
+.mi-icon {
+    width: 16px;
+    flex: none;
+    display: inline-flex;
+    justify-content: center;
+    color: var(--muted);
+}
+.menu-item:hover .mi-icon:not([data-fi]) { color: var(--text); }
+.menu-item:hover .mi-icon[data-fi] { filter: brightness(1.18); }
+.mi-icon svg { width: 14px; height: 14px; display: block; }
+.mi-icon.checked { color: var(--accent); }
+.menu-item:hover .mi-icon.checked { color: var(--accent); }
+.mi-swatch {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    box-sizing: border-box;
+}
+.mi-label { flex: 1; white-space: nowrap; }
+/* 主从菜单默认子项提示（「复制 · markdown文本」）：弱化显示，让点主项直达哪项在点之前可见 */
+.mi-default-hint { flex: none; color: var(--muted); white-space: nowrap; }
+.mi-key { color: var(--muted); font-size: var(--fs-11); font-family: var(--font-mono); }
+.menu-sep { height: 1px; background: var(--border); margin: 4px 6px; }
+.ctx-menu {
+    position: fixed;
+    /* z-index 由全局弹层栈分配（menu 档）；子菜单内联 z = 菜单基准 + 1 + depth */
+    min-width: 248px;
+    max-width: 360px;
+    max-height: calc(100vh - 16px);
+    overflow: auto;
+    background: var(--panel2);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    padding: var(--sp-2);
+    box-shadow: var(--elev-2);
+    user-select: none;
+}
+.ctx-menu.hidden { display: none; }
+.ctx-menu .mi-label { overflow: hidden; text-overflow: ellipsis; }
+body.console-only .ctx-menu .mi-key { margin-left: auto; }

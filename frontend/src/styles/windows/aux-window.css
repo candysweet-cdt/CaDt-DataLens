@@ -1,0 +1,64 @@
+/* 独立窗口与保留的主窗分派共用同一套标题栏与内容布局。 */
+.aux-window-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px 5px 12px;
+    background: var(--panel2);
+    border-bottom: 1px solid var(--border);
+    user-select: none;
+    --wails-draggable: drag;
+}
+.aux-window-head button,
+.aux-window-head .monitor-status { --wails-draggable: no-drag; }
+.aux-window-title {
+    flex: none;
+    font-size: var(--fs-12);
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+}
+.aux-window-pill {
+    flex: none;
+    max-width: 40%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fs-11);
+    color: var(--muted);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-full);
+    padding: 1px 8px;
+}
+.aux-window-spacer { flex: 1; min-width: 0; }
+.aux-window-btn {
+    border: none;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    font: inherit;
+    padding: 3px 6px;
+    border-radius: var(--r-xs);
+    display: flex;
+    align-items: center;
+}
+.aux-window-btn:hover { color: var(--text); background: var(--panel); }
+.aux-window-body {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    overflow: auto;
+}
+.light-view-meta {
+    flex: none;
+    padding: 5px 12px;
+    font-size: var(--fs-11);
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}

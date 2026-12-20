@@ -4,6 +4,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {pickLightLanguage, formatLightMeta} from '../../src/editor/views/light-view.ts';
 
+import hljs from 'highlight.js/lib/common';
+
+test('独立加载查看视图就能生成补充语言的 token', () => {
+    for (const [file,text] of [['x.ps1','Write-Host "test"'],['x.cmd','echo hello'],['x.bat','echo hello'],
+        ['Dockerfile','FROM alpine'],['x.vim','let x = 42']]) {
+        const language = pickLightLanguage(file);
+        assert.match(hljs.highlight(text,{language}).value, /class="hljs-/,file);
+    }
+});
+
 test('pickLightLanguage：常见格式映射', () => {
     assert.equal(pickLightLanguage('D:/x/a.json'), 'json');
     assert.equal(pickLightLanguage('C:\\y\\b.py'), 'python');

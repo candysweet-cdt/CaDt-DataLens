@@ -5,6 +5,7 @@ import {acceptWorkspace} from '../../core/event-scope.ts';
 
 type WindowCommandDeps = {
     appEvents: Pick<WindowEvents, 'onWindow'>;
+    openSettingsDirectoryPage: (payload: unknown) => void;
     openSettingsOwnerPage: (page: unknown) => void;
     openTargets: (targets: any) => void;
     handleNotifyActivation: (payload: unknown) => void;
@@ -16,6 +17,7 @@ type WindowCommandDeps = {
 
 export function installWindowCommands(deps: WindowCommandDeps) {
     const {appEvents} = deps;
+    appEvents.onWindow('settings-directory-open', payload => deps.openSettingsDirectoryPage(payload));
     appEvents.onWindow('settings-owner-page', page => deps.openSettingsOwnerPage(page));
     appEvents.onWindow('open-targets', targets => deps.openTargets(targets));
     appEvents.onWindow('ai-notify-activate', payload => deps.handleNotifyActivation(payload));
@@ -49,7 +51,8 @@ export function installWindowCommands(deps: WindowCommandDeps) {
 type WorkspaceEventsDeps = {
     appEvents: Pick<WindowEvents, 'onApp' | 'onWorkspace'>;
     currentRoot: () => string;
-    currentExplorer: () => {handleExternalChanges?: Handler} | null;
+    currentExplorer: () => {handleExternalChanges?: Handler; handleMemberChange?: (payload: unknown) => void} | null;
+    memberOwner?: () => string;
     handleExternalDocChanges: Handler;
     attributePluginServiceWrites: Handler;
     onMemoChange: Handler;
@@ -83,6 +86,11 @@ export function installWorkspaceEvents(deps: WorkspaceEventsDeps) {
         deps.guard()?.handleWorkspaceEvent(payload);
     });
     appEvents.onApp('resource-changed', payload => {
+        if (payload?.kind === 'workspace-member-directory') {
+            const owner = deps.memberOwner?.();
+            if (owner && payload.owner === owner) deps.currentExplorer()?.handleMemberChange?.(payload);
+            return;
+        }
         if (payload?.kind === 'editor-documents') {
             deps.handleExternalDocChanges({root: payload.key, paths: payload.paths, overflow: payload.overflow});
             return;

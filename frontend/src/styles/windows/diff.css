@@ -1,0 +1,49 @@
+.diff-semantic-list {
+    max-height: 30%;
+    overflow: auto;
+    border-bottom: 1px solid var(--border);
+}
+.diff-semantic-list.hidden { display: none; }
+.diff-sem-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 5px 14px;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+    font-family: var(--editor-font-family);
+    font-size: var(--fs-12);
+    cursor: pointer;
+}
+.diff-sem-row:hover { background: var(--hover); }
+.diff-sem-kind { flex: none; width: 34px; }
+.diff-sem-add .diff-sem-kind { color: var(--green); }
+.diff-sem-remove .diff-sem-kind { color: var(--red); }
+.diff-sem-change .diff-sem-kind { color: var(--warn); }
+.diff-sem-path { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); }
+.diff-sem-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.diff-line { display: block; padding: 0 14px; }
+.diff-line.diff-add { color: var(--green); background: color-mix(in srgb, var(--green) 9%, transparent); }
+.diff-line.diff-del { color: var(--red); background: color-mix(in srgb, var(--red) 9%, transparent); }
+.diff-line.diff-hunk { color: var(--accent); background: var(--panel2); }
+.diff-line.diff-ctx { color: var(--muted); }
+/* 文件对比窗：复用对话框的 .diff-line / .diff-sem-* 配色 */
+.diff-window-root { display: flex; flex-direction: column; height: 100%; }
+.diff-window-summary {
+    flex: none;
+    padding: 6px 12px;
+    font-size: var(--fs-12);
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+}
+.diff-window-output {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 8px 0 16px;
+    font-family: var(--mono, monospace);
+    font-size: var(--fs-12);
+    line-height: 1.5;
+}
+.diff-window-output .diff-line { display: block; padding: 0 12px; white-space: pre; }
+.diff-window-same { color: var(--muted); padding: 18px 12px; font-size: var(--fs-12); }

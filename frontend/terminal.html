@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>终端 · CaDt-DataLens</title>
+    <!-- shared-theme -->
+    <link rel="stylesheet" href="/vendor/xterm/xterm.css">
+    <script type="module" src="/src/shell/windows/entries/terminal-window.ts"></script>
+</head>
+<body class="term-detached">
+    <section id="view-start" role="status"><p>正在接管终端…</p><a href="./terminal.html">重试</a></section>
+    <section id="term-shell" hidden>
+        <aside id="term-notice" role="status" hidden></aside>
+        <div id="term-tabs" hidden></div>
+        <main id="term-body" aria-label="终端输出"></main>
+    </section>
+</body>
+</html>

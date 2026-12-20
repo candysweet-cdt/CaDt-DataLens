@@ -11,7 +11,9 @@ type DevWindowModesDeps = {
   toggleTerminalPanel: AnyFn;
 };
 
-export function createDevWindowModes(deps: DevWindowModesDeps) {
+type DetachedConsoleDeps = Pick<DevWindowModesDeps, 'backend' | 'createContextMenu' | 'createDebugConsole'>;
+
+export function createDetachedConsoleMode(deps: DetachedConsoleDeps) {
 function notifyConsoleWindow(message: string) {
     try {
         const base = '调试控制台 · CaDt-DataLens';
@@ -40,23 +42,25 @@ function startConsoleWindowMode() {
                 notifyConsoleWindow('导出失败');
             }
         },
-        onClose: () => {
+        onClose: async () => {
             try {
-                // v3 里 runtime.Quit 是应用级退出：独立控制台只能关自己。
-                // ForceClose 按 ctx 归属关闭调用方窗口（调试台不参与关窗确认）。
-                if (deps.backend.ForceClose) {
-                    deps.backend.ForceClose();
-                    return;
-                }
-                if (window.runtime && window.runtime.WindowClose) {
-                    window.runtime.WindowClose();
-                }
-            } catch (e) {}
+                // ForceClose 按调用窗口归属关闭，不能在独立控制台退出整个进程。
+                if (deps.backend.ForceClose) await deps.backend.ForceClose();
+                else await window.runtime?.WindowClose?.();
+            } catch (e) {
+                notifyConsoleWindow('关闭失败，请按 Alt+F4 关闭');
+            }
         },
     });
     window.__debugConsole = dc;
     dc.open();
+    return dc;
 }
+  return {notifyConsoleWindow, startConsoleWindowMode};
+}
+
+export function createDevWindowModes(deps: DevWindowModesDeps) {
+  const {notifyConsoleWindow, startConsoleWindowMode} = createDetachedConsoleMode(deps);
 
 async function startTerminalWindowMode() {
     window.__terminalWindowMode = true;
