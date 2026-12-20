@@ -26,7 +26,7 @@ export function subscribeTerminalEvents(deps: TerminalEventsDeps): void {
     deps.appEvents.onWindowOrBroadcast('term-exit', (data: any) => {
         const terminalUI = deps.getTerminalUI();
         const s = terminalUI.sessions.get(data.id);
-        if (s) s.term.write('\r\n\x1b[90m[进程已退出，代码 ' + data.code + ']\x1b[0m');
+        deps.getTerminalMod().noteTermExit(data.id, Number(data.code), Number(data.end), data.tailIncomplete === true);
         // AI 创建的终端 shell 退出：经会话信箱唤醒发起会话（用户自己开的终端不投递）。
         // aiPanel 在此处尚未赋值也没关系——事件只会触发在应用起来之后。
         const aiPanel = deps.getAiPanel();
@@ -37,14 +37,18 @@ export function subscribeTerminalEvents(deps: TerminalEventsDeps): void {
     });
 
     // 终端独立窗口关闭：Go 指定了交还目标窗口，只有目标窗口接（避免多个主窗口抢）。
-    // 会话已退出/已关闭时 Go 不发这个事件。
+    // 已退出/明确关闭的会话只释放收据，不接回页签。
     deps.appEvents.onApp('term-popout-closed', async (data: any) => {
         const d = data || {};
         const self = deps.getWindowName();
         deps.logFrontend('info', '[term-popout] 收到交还事件 id=' + (d.id || '') + ' target=' + (d.target || '') + ' self=' + self);
         if (!d.id || d.target !== self) return;
-        if (deps.getTerminalUI().sessions.has(d.id)) return;
+        if (d.status === 'ended') { deps.getTerminalMod().forgetClosedPopout(d.id); return; }
         try {
+            if (deps.getTerminalUI().sessions.has(d.id)) {
+                if (await deps.getTerminalMod().redockEarly(d.id, d.shell || '')) deps.toggleTerminalPanel(true);
+                return;
+            }
             await deps.getTerminalMod().attachResumedTermSession(d.id, d.shell || '');
             deps.toggleTerminalPanel(true);
             deps.logFrontend('info', '[term-popout] 会话已接回：' + d.id);

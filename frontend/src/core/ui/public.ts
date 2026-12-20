@@ -2,6 +2,7 @@
 // own application services. Leaf modules import each other directly, never this file.
 export {createButton, createButton as Button, createIconButton, createIconButton as IconButton, createMarkerButton} from './button.ts';
 export type {ButtonOptions, IconButtonOptions} from './button.ts';
+export {installTooltip} from './tooltip.ts';
 export {createBlockToolbar, type BlockToolbarAction} from './block-toolbar.ts';
 // This is the business control with {element, control}, not the lower-level select.
 export {

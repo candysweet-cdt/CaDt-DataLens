@@ -99,6 +99,10 @@ const rawIcons: Record<string, string> = {
     // 拖动排序手柄（3×3 点阵，实心）
     'grip': '<g fill="currentColor" stroke="none"><circle cx="5" cy="4" r="1.05"/><circle cx="8" cy="4" r="1.05"/><circle cx="11" cy="4" r="1.05"/><circle cx="5" cy="8" r="1.05"/><circle cx="8" cy="8" r="1.05"/><circle cx="11" cy="8" r="1.05"/><circle cx="5" cy="12" r="1.05"/><circle cx="8" cy="12" r="1.05"/><circle cx="11" cy="12" r="1.05"/></g>',
     'camera': '<path d="M2.6 5.4h2.1l.8-1.4h5l.8 1.4h2.1v6.5c0 .6-.5 1.1-1.1 1.1H3.7c-.6 0-1.1-.5-1.1-1.1V5.4z"/><circle cx="8" cy="8.7" r="2"/>',
+    // 屏幕截图工具条（docs/unfinished-plans/screen-capture.md）：矩形（裁剪角）/ 箭头 / 画笔
+    'crop': '<path d="M4.5 1.8v9.7h9.7"/><path d="M1.8 4.5h9.7v9.7"/>',
+    'arrow-up-right': '<path d="M3.6 12.4L12.4 3.6"/><path d="M5.8 3.6h6.6v6.6"/>',
+    'pen': '<path d="M3 13l.9-3.6 7.2-7.2a1.3 1.3 0 0 1 1.8 0l.9.9a1.3 1.3 0 0 1 0 1.8l-7.2 7.2L3 13z"/><path d="M9.9 4.4l1.8 1.8"/>',
     // 生图与视频（设置导航）：相框 + 太阳 + 山形
     'image': '<rect x="2.6" y="2.9" width="10.8" height="10.2" rx="1.2"/><circle cx="5.9" cy="6.2" r="1.1"/><path d="M3.2 11.3l3-2.9 2.6 2.4 2.3-2.1 1.9 1.8"/>',
     'cursor': '<path fill="currentColor" stroke="none" d="M4.6 2.6l6.6 6.6-3 .3 1.7 3.7-1.5.5-1.8-3.9-2 1.4V2.6z"/>',

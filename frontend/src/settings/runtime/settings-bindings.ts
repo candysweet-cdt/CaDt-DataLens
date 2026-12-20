@@ -10,6 +10,7 @@
 // - 每个 handler 只做三件事：读控件 → 写 settings 字段 → applySettings()；
 //   非必需的副作用（预览重绘、文件树刷新、后端落盘）由 deps 显式执行，
 //   不在这里偷偷补逻辑。
+import { bindAutoStart } from './autostart-control.ts';
 import {createSelect} from '../../core/ui/public.ts';
 
 export interface SettingsBindingsDeps {
@@ -159,6 +160,7 @@ export function bindSettingsControls(deps: SettingsBindingsDeps): void {
 
     // ── 第二段：窗口/字体/文件树/写作 ──────────────────────────────────
     bindSingleFileLaunch(deps);
+    bindAutoStart(deps.els.openMode?.ownerDocument,deps.backend,deps.flash);
     els.openMode.addEventListener('change', () => {
         deps.getSettings().openMode = els.openMode.value;
         deps.applySettings();

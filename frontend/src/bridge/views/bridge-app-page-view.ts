@@ -32,7 +32,7 @@ type AppPageViewDocLike = {
 // createBridgeAppPageView 依赖（main.js 组合根传 getter；bridge 域不 import settings/ai 域）。
 type BridgeAppPageViewDeps = {
     docs: AppPageViewDocLike[];
-    activateDoc: (doc: AppPageViewDocLike) => void;
+    activateDoc: (doc: AppPageViewDocLike) => void | Promise<void>;
     addDocToFocusedGroup: (doc: AppPageViewDocLike) => void;
     currentRoot?: () => string;
     appPageMounters?: Record<string, (root: HTMLElement, workspaceRoot: string) => (() => void) | void>;
@@ -63,7 +63,7 @@ function isMulti() {
 // workspaceRoot：可选，perWorkspace 页要绑的根（不传则取 deps.currentRoot()）。
 // 同一页 + 同一根已开着 → 切过去；perWorkspace 页换了根 → 另开一个标签页（不是复用）。
 /** @param {string} pageId @param {string} [workspaceRoot] @returns {AppPageViewDocLike | null} */
-function openAppPageTab(pageId: string, workspaceRoot?: string): AppPageViewDocLike | null {
+function openAppPageActivation(pageId: string, workspaceRoot?: string) {
     const page = appPageOf(pageId);
     if (!page) return null;
     const multi = isMulti();
@@ -72,10 +72,7 @@ function openAppPageTab(pageId: string, workspaceRoot?: string): AppPageViewDocL
         : '';
     const existing = deps.docs.find((d) => d.appPage === page.id
         && (!page.perWorkspace || sameRoot(d.appPageWorkspace, wantRoot)));
-    if (existing) {
-        deps.activateDoc(existing);
-        return existing;
-    }
+    if (existing) return {doc: existing, activation: deps.activateDoc(existing)};
     // 标签 id 带工作区哈希（纯展示用，避免两个仓库的同一页在标签栏同名冲突）；
     // 但 **doc.appPage 必须保持纯页面 id**：它同时被 appPageOf() 与 appPageMounters[doc.appPage]
     // 用来查页面元数据与挂载器，拼成复合键就查不到 → 标签页显示「界面尚未就绪」（实测）。
@@ -94,8 +91,20 @@ function openAppPageTab(pageId: string, workspaceRoot?: string): AppPageViewDocL
     doc.appPageWorkspace = wantRoot;
     deps.docs.push(doc);
     deps.addDocToFocusedGroup(doc);
-    deps.activateDoc(doc);
-    return doc;
+    return {doc, activation: deps.activateDoc(doc)};
+}
+
+function openAppPageTab(pageId: string, workspaceRoot?: string): AppPageViewDocLike | null {
+    return openAppPageActivation(pageId, workspaceRoot)?.doc ?? null;
+}
+
+// The directory may hide its native Settings window only after activation.
+// Keep all ordinary tabs/menus on the unchanged synchronous doc-return API.
+async function openAppPageTabAndWait(pageId: string, workspaceRoot?: string): Promise<AppPageViewDocLike | null> {
+    const attempt = openAppPageActivation(pageId, workspaceRoot);
+    if (!attempt) return null;
+    await attempt.activation;
+    return attempt.doc;
 }
 
 // 稳定的 32 位字符串哈希：只用于给标签 id 造不冲突的后缀（同一根每次得到同一个值）。
@@ -156,5 +165,5 @@ function createAppPageView(doc: AppPageViewDocLike) {
     };
 }
 
-return {openAppPageTab, createAppPageView};
+return {openAppPageTab, openAppPageTabAndWait, createAppPageView};
 }

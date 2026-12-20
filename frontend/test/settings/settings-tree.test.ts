@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     PROTECTED_SETTING_IDS,
+    SCOPE_ROUTED_SETTING_IDS,
     classifySettingsRisk,
     coerceSettingsValue,
     describeSettingsInput,
@@ -11,6 +12,7 @@ import {
     settingsRowId,
     settingsRiskReason,
 } from '../../src/settings/runtime/settings-tree.ts';
+import {SCOPE_POLICY} from '../../src/ai/security/permission-policy.ts';
 
 // 控件桩只实现 coerceSettingsValue / describeSettings* 会读的几面，
 // 对不上完整 SettingsFormControl，故返回值按 any。
@@ -60,6 +62,20 @@ test('危险分级：高（安全姿态）/ 中（资源保留）/ 低（观感�
         'run-template-lang', 'run-selftest-lang', 'plugin-market-search', 'opt-path-cmd',
     ]) {
         assert.ok(PROTECTED_SETTING_IDS.has(id), id + ' 必须登记为不可写');
+    }
+});
+
+// 开机自启开关曾漏登风险表，被当成 low 风险——AI 经 set_setting_row 不弹审批卡就能写注册表启动项。
+// 现在它是「按权限档路由」的行：审批与否由权限策略决定，但风险等级与原因必须登记（审批卡靠它们
+// 说清为什么危险），能力要在策略表里，且不能同时是受保护行（否则路由永远走不到）。
+test('按权限档路由的行：开机自启登记为高风险、带原因，且能力在权限策略表里', () => {
+    assert.equal(SCOPE_ROUTED_SETTING_IDS['opt-auto-start'], 'app_autostart');
+    for (const [id, capability] of Object.entries(SCOPE_ROUTED_SETTING_IDS)) {
+        assert.equal(classifySettingsRisk(id), 'high', id + ' 必须登记为高风险');
+        assert.ok(settingsRiskReason(id), id + ' 必须有风险原因（审批卡的警示文案）');
+        assert.ok(Object.prototype.hasOwnProperty.call(SCOPE_POLICY, capability),
+            id + ' 的能力 ' + capability + ' 没登记进 SCOPE_POLICY');
+        assert.ok(!PROTECTED_SETTING_IDS.has(id), id + ' 受保护的话按档路由永远走不到');
     }
 });
 

@@ -1,7 +1,8 @@
 import test from 'node:test';
+import {afterSettingsOwnerOpen, presentSettingsDiagnostic, SETTINGS_DIAGNOSTIC_LANGUAGES, settingsOwnerRequest, settingsOwnerView} from '../../src/settings/runtime/settings-owner-destination.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {serializeSettingsSnapshot, rowTarget, startStandaloneSettings} from '../../src/settings/runtime/standalone-host.ts';
+import {createSnapshotWriter, serializeSettingsSnapshot, rowTarget, startStandaloneSettings} from '../../src/settings/runtime/standalone-host.ts';
 test('settings writes global values, retaining even recently changed editor-only preferences', () => {
     const prev=JSON.stringify({writingMode:true, sidebarWidth:330});
     const out=serializeSettingsSnapshot({theme:'day', writingMode:false, sidebarWidth:140, showSidebar:false},prev,true);
@@ -70,7 +71,14 @@ test('独立设置窗的接线：AI 面板只启动设置域、不装编辑器�
     // （采纳会话会改写 active 会话配置并挂会话目录监听，隐藏后不再摘除）。
     const body = panel.slice(panel.indexOf('function bootSettings()'), panel.indexOf('// 群聊成员模型解析'));
     assert.match(body, /bindSettingsPane\(\)/);
-    for (const forbidden of ['initSessionList', 'adoptWorkspaceSession', 'whenSessionsReady', 'restorePersistedQueue', 'initHud']) {
+    const boot = panel.slice(panel.indexOf('function boot()'), panel.indexOf('function bootSettings()'));
+    const opened = boot.indexOf("bootState.scope = 'sessions'");
+    assert.ok(opened > boot.indexOf('initSessionList('), '持有授权前必须实际装载本窗会话');
+    assert.ok(body.includes("bootState.scope = 'settings'"));
+    assert.ok(panel.includes("if (view === 'command-grants') return bootState.scope === 'sessions' ? {session: currentSession()} : null;"));
+    const dialog = readFileSync(new URL('../../src/ai/settings/ai-settings-dialog.ts', import.meta.url), 'utf8');
+    assert.ok(dialog.includes("permMod.bindSessionGrantClear(() => setSettingsStatus('已清除本会话命令授权', 'ok'))"));
+    for (const forbidden of ['initSessionList', 'adoptWorkspaceSession', 'whenSessionsReady', 'restorePersistedQueue', 'initHud', "bootState.scope = 'sessions'"]) {
         assert.ok(!body.includes(forbidden), 'bootSettings 不得调用 ' + forbidden);
     }
 });
@@ -108,4 +116,179 @@ test('设置窗把状态栏提示镜像到可见出口：清空不提示，错�
     status.textContent = ''; changed!();
     isError = false; status.textContent = '已复制'; changed!();
     assert.deepEqual(toasts, [['保存失败：磁盘只读', true], ['已复制', false]]);
+});
+
+test('设置窗只编码固定的站内导航；仅 owner 解释已知段落，不透传自由载荷', () => {
+    assert.equal(settingsOwnerRequest('external-tools-voice-mcp', '0'), 'external-tools-voice-mcp:0');
+    assert.deepEqual(settingsOwnerView('external-tools-voice-mcp'), {page: 'external-tools', voice: 'mcp'});
+    assert.deepEqual(settingsOwnerView('plugins-market-offline-voice-input'), {page: 'plugins', market: 'offline-voice-input'});
+    assert.deepEqual(settingsOwnerView('onboarding'), {page: 'onboarding'});
+    assert.deepEqual(settingsOwnerView('agent-config'), null);
+    for (const bad of ['plugins-market-https://site.test', '#plugin-config', 'constructor', 'plugins:0']) {
+        assert.throws(() => settingsOwnerRequest(bad, '1'));
+        assert.equal(settingsOwnerView(bad), null);
+    }
+    for (const unknown of ['', '-1', '1:2', '01', '1' + '0'.repeat(20)]) {
+        assert.throws(() => settingsOwnerRequest('plugins', unknown));
+    }
+});
+
+test('设置窗跳转失败不关窗；成功回执后才隐藏；主窗仍同步关闭弹层', async () => {
+    const calls: string[] = [];
+    afterSettingsOwnerOpen({}, () => calls.push('editor'));
+    afterSettingsOwnerOpen(Promise.resolve(false), () => calls.push('no owner'));
+    afterSettingsOwnerOpen(Promise.resolve(true), () => calls.push('settings'));
+    assert.deepEqual(calls, ['editor']);
+    await Promise.resolve();
+    assert.deepEqual(calls, ['editor', 'settings']);
+});
+
+
+test('设置窗自检：来源窗点确认才执行固定样例；换根作废，重复确认不重跑', async () => {
+    const {SELF_TEST} = await import('../../src/terminal/run.ts');
+    assert.deepEqual([...SETTINGS_DIAGNOSTIC_LANGUAGES].sort(), Object.keys(SELF_TEST).sort());
+    for (const lang of SETTINGS_DIAGNOSTIC_LANGUAGES) assert.equal(settingsOwnerView('run-selftest-' + lang)?.diagnostic,lang);
+    assert.equal(settingsOwnerView('run-selftest-cmd /c'), null);
+    let scope='a'; let confirm: (()=>void) | undefined;
+    const calls: string[]=[], errors: string[]=[];
+    const host={scope:()=>scope,confirm:(_s:string,a:()=>void)=>{confirm=a;},run:(v:string)=>{calls.push(v);},error:(v:string)=>{errors.push(v);}};
+    presentSettingsDiagnostic('js',host); assert.deepEqual(calls,[]);
+    scope='b'; confirm?.(); await Promise.resolve(); assert.deepEqual(calls,[]); assert.equal(errors.length,1);
+    presentSettingsDiagnostic('js',host); confirm?.(); confirm?.(); await Promise.resolve(); assert.deepEqual(calls,['js']);
+});
+
+test('设置落盘失败是可见错误；重试保留内存值，只有写入成功才可发布', () => {
+    const errors:string[]=[], persisted:string[]=[], events:string[]=[];
+    let fail=true;
+    const writer=createSnapshotWriter(()=>{if(fail) throw Error('disk full');persisted.push('edited');}, m=>errors.push(m));
+    if(writer.write()) events.push('changed');
+    assert.equal(writer.failed(),true); assert.match(errors[0],/未保存.*disk full/); assert.deepEqual(events,[]);
+    fail=false; if(writer.write())events.push('changed');
+    assert.deepEqual(persisted,['edited']);assert.equal(writer.failed(),false);assert.deepEqual(events,['changed']);
+});
+test('application directory claims authenticated queued work before touching the editor', async () => {
+    const {presentSettingsDirectoryPage} = await import('../../src/settings/runtime/settings-owner-destination.ts');
+    const stages: string[] = [];
+    const errors: string[] = [];
+    const root = {isConnected: true, getClientRects: () => ({length: 1}),
+        classList: {contains: () => false}};
+    let result = {appPage: 'patches', appPageWorkspace: 'D:/fixture', appPageRoot: root, tabUnmount: () => {}};
+    let current: string = 'D:/fixture';
+    let claims = false;
+    let renderThrows = false;
+    let calls = 0;
+    const port: Parameters<typeof presentSettingsDirectoryPage>[1] = {
+        open: (page, workspace) => {
+            assert.equal(page, 'patches');
+            assert.equal(workspace, 'D:/fixture');
+            calls++;
+            if (renderThrows) throw new Error('render failed');
+            return result;
+        },
+        boundWorkspace: () => current,
+        receipt: async (id, stage) => {
+            stages.push(id + '/' + stage);
+            return stage !== 'claim' || claims;
+        },
+        error: message => { errors.push(message); },
+    };
+    const send = (id: string, page = 'patches') =>
+        presentSettingsDirectoryPage({id, page, workspace: 'D:/fixture'}, port);
+
+    await send('1'); // Go refused old/duplicate delivery before JS could open/focus anything.
+    assert.equal(calls, 0);
+    claims = true;
+    current = 'D:/different';
+    await send('2');
+    assert.equal(calls, 0, 'a changed local root must not receive a stale tab');
+    current = 'd:\\FIXTURE';
+    await send('3');
+    result = {...result, appPageWorkspace: 'D:/different'};
+    await send('4');
+    result = {...result, appPageWorkspace: 'D:/fixture', appPageRoot: {...root, isConnected: false}};
+    await send('5');
+    result = {...result, appPageRoot: {...root, getClientRects: () => ({length: 0})}};
+    await send('6');
+    await send('7', 'unknown-plugin');
+    renderThrows = true;
+    await send('8');
+    current = '';
+    await presentSettingsDirectoryPage({id: '9', page: 'patches', workspace: ''}, port);
+    assert.deepEqual(stages, ['1/claim', '2/claim', '2/failed', '3/claim', '3/mounted',
+        '4/claim', '4/failed', '5/claim', '5/failed', '6/claim', '6/failed', '8/claim', '8/failed', '9/claim', '9/failed']);
+    assert.equal(calls, 5);
+    assert.equal(errors.length, 6);
+});
+
+test('directory hide notification waits for the new native presentation and uses the authenticated, current receipt', async () => {
+    const {awaitSettingsDirectoryHidden} = await import('../../src/settings/runtime/settings-owner-destination.ts');
+    let open!: () => void;
+    let checked = 0;
+    let resumed = 0;
+    let live = true;
+    let hidden = false;
+    const opening = new Promise<void>(resolve => { open = resolve; });
+    const port = {
+        verify: async () => { checked++; return hidden; },
+        active: () => live,
+        resume: () => { resumed++; },
+    };
+    hidden = true; // Old source is currently hidden, pre-open would accept old notice.
+    const old = awaitSettingsDirectoryHidden('15', opening, port);
+    assert.equal(checked, 0);
+    hidden = false; // Native desktop rebounded before opening replied.
+    open();
+    await old;
+    assert.equal(checked, 1);
+    assert.equal(resumed, 0);
+    hidden = true;
+    await awaitSettingsDirectoryHidden('16', opening, port);
+    assert.equal(resumed, 1);
+    await awaitSettingsDirectoryHidden('bogus', opening, port);
+    assert.equal(checked, 2);
+    let confirm!: (value: boolean) => void;
+    const pending = awaitSettingsDirectoryHidden('17', opening, {...port,
+        verify: () => new Promise(resolve => { confirm = resolve; })});
+    await Promise.resolve(); // Wait for the verification call to be queued.
+    live = false; // a newer watcher has replaced this one
+    confirm(true);
+    await pending;
+    assert.equal(resumed, 1);
+});
+
+test('directory waits for one activation; global pages do not depend on local workspace hydration and scoped pages recheck', async () => {
+    const {presentSettingsDirectoryPage} = await import('../../src/settings/runtime/settings-owner-destination.ts');
+    const root = {isConnected: true, getClientRects: () => ({length: 1}),
+        classList: {contains: () => false}};
+    let resolveActivation!: () => void;
+    const egress: string[] = [];
+    let workspace = '', opens = 0;
+    let activation = new Promise<void>(resolve => { resolveActivation = resolve; });
+    const port: Parameters<typeof presentSettingsDirectoryPage>[1] = {
+        open: async (appPage, appPageWorkspace) => {
+            opens++;
+            await activation;
+            return {appPage, appPageWorkspace, appPageRoot: root, tabUnmount: () => {}};
+        },
+        boundWorkspace: () => workspace,
+        receipt: async (id, stage) => { egress.push(id + '/' + stage); return true; },
+        error: () => {},
+    };
+    const once = presentSettingsDirectoryPage({id:'9', page:'external-tools', workspace:'D:/A'}, port);
+    await Promise.resolve();
+    assert.deepEqual(egress, ['9/claim']);
+    assert.equal(opens, 1);
+    resolveActivation();
+    await once;
+    assert.deepEqual(egress, ['9/claim', '9/mounted']);
+
+    workspace = 'D:/A';
+    activation = new Promise<void>(resolve => { resolveActivation = resolve; });
+    const scoped = presentSettingsDirectoryPage({id:'10', page:'patches', workspace:'D:/A'}, port);
+    await Promise.resolve();
+    assert.equal(opens, 2);
+    workspace = 'D:/B';
+    resolveActivation();
+    await scoped;
+    assert.deepEqual(egress, ['9/claim', '9/mounted', '10/claim', '10/failed']);
 });

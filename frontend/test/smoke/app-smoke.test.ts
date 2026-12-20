@@ -549,6 +549,30 @@ test('设置搜索：输入 JSON 可检索到动态格式设置', async () => {
     assert.deepEqual(await page.evaluate('window.__early || []'), []);
 });
 
+test('独立设置：冷直达权限时装配轮次审阅，采集默认关闭', async () => {
+    const page = state.page;
+    const init = await page.addInitScript("window.__mockStartupSettings = 'permissions'");
+    try {
+        // Native settings boots this HTML entry; the index.html mock-mode flag arrives too late.
+        await page.navigate(new URL('/settings.html?turnReviewSettingsCold', state.server.url).href);
+        await page.waitFor(`document.body.classList.contains('settings-window')
+            && document.querySelector('#turn-review-capture-slot')?.getBoundingClientRect().width > 0
+            && !!document.getElementById('ai-opt-turn-review-capture')`, {timeoutMs: 15000});
+        assert.deepEqual(await page.evaluate(`[
+            'capture', 'history', 'max', 'days', 'clear',
+        ].map(name => !!document.getElementById('ai-opt-turn-review-' + name))`), [true, true, true, true, true]);
+        assert.equal(await page.evaluate("document.getElementById('ai-opt-turn-review-capture').checked"), false);
+        await page.evaluate("document.getElementById('ai-opt-turn-review-capture').click()");
+        assert.equal(await page.evaluate("document.getElementById('ai-opt-turn-review-capture').checked"), true);
+        await page.evaluate("document.getElementById('ai-opt-turn-review-capture').click()");
+        assert.equal(await page.evaluate("document.getElementById('ai-opt-turn-review-capture').checked"), false);
+        assert.equal(await page.evaluate("window.__mockSessionWatched?.size || 0"), 0);
+        assert.deepEqual(await page.evaluate('window.__early || []'), []);
+    } finally {
+        await init.dispose();
+    }
+});
+
 test('设置：环境变量编辑器键盘打开、Tab 移动、Esc 关闭并交还焦点', async () => {
     const page = state.page;
     await page.navigate(state.server.url + '?jsonl&envEditor');

@@ -2,7 +2,7 @@
 // 只读、磁盘真源：文本走 highlight.js 高亮 <pre>，图片走 ReadImageAsDataURL，
 // 二进制给引导提示；大文件按 OpenFile 的 large 标记截断展示。纯函数拆出可单测。
 
-import hljs from 'highlight.js/lib/common';
+import hljs from '../../core/render/view-highlight.ts';
 import type {Backend} from '../../types/backend.d';
 
 // OpenFile 返回体在本模块实际读到的最小面（后端生成类型给的是 unknown，边界收窄）。

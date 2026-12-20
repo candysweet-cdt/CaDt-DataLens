@@ -24,7 +24,6 @@ const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
 const htmlSrc = read('index.html');
 const paneSrc = read('src/settings/panes/settings-pane-external-tools.ts');
-const dirPaneSrc = read('src/settings/panes/settings-pane-app-pages.ts');
 // 应用页面宿主已搬 shell/app-pages-host.ts（P2）
 const mainSrc = read('src/main.ts') + read('src/shell/app-pages-host.ts');
 const uiSrc = read('src/settings/settings-ui.ts');
@@ -134,13 +133,68 @@ test('settings-ui.js：不再渲染 external-tools 子页', () => {
         'selectSettingsPane 里的 external-tools 分支必须摘除（pane 已不存在）');
 });
 
-test('settings-pane-app-pages.js：目录行打开页面后关设置弹层', () => {
-    const openBody = dirPaneSrc.slice(dirPaneSrc.indexOf('function openPage(page:'), dirPaneSrc.indexOf('function renderAppPagesPane'));
-    assert.ok(openBody.includes('deps.closeSettings()'),
-        'openPage 必须调 deps.closeSettings——设置弹层挡着刚打开的标签页（用户要求 3）');
-    const renderBody = dirPaneSrc.slice(dirPaneSrc.indexOf('function renderAppPagesPane'));
-    assert.ok((renderBody.match(/openPage\(page\)/g) || []).length >= 2,
-        '按钮与整行两条点击路径都要走 openPage（只改按钮会漏整行点击）');
+test('应用页面目录：整行与按钮都往实际页面导航一次，只有成功才关设置', async t => {
+    // Run the renderer and its attached DOM handlers, not a particular spelling
+    // of closeSettings. Simulated bubbling counts double navigation if stop is lost.
+    class NodeFixture {
+        readonly dataset: Record<string, string> = {};
+        readonly children: NodeFixture[] = [];
+        private clickHandler?: (event: Event) => void;
+        readonly tag: string;
+        private parent?: NodeFixture;
+        constructor(tag: string) { this.tag = tag; }
+        append(...nodes: NodeFixture[]) { for (const node of nodes) this.appendChild(node); }
+        appendChild(node: NodeFixture) { node.parent = this; this.children.push(node); return node; }
+        addEventListener(_name: string, handler: (event: Event) => void) { this.clickHandler = handler; }
+        find(predicate: (node: NodeFixture) => boolean): NodeFixture | undefined {
+            if (predicate(this)) return this;
+            for (const child of this.children) { const found = child.find(predicate); if (found) return found; }
+        }
+        click() {
+            let stopped = false;
+            const event = {stopPropagation: () => { stopped = true; }} as Event;
+            for (let node: NodeFixture | undefined = this; node && !stopped; node = node.parent) node.clickHandler?.(event);
+        }
+    }
+    const {createSettingsPaneAppPages} = await import('../../src/settings/panes/settings-pane-app-pages.ts');
+    for (const viaButton of [false, true]) {
+        for (const result of ['sync', 'success', 'refused', 'uncertain', 'rejected'] as const) {
+            await t.test((viaButton ? '按钮 ' : '整行 ') + result, async t => {
+                const host = new NodeFixture('root');
+                const hadDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+                Object.defineProperty(globalThis, 'document', {configurable: true, value: {
+                    getElementById: (id: string) => id === 'app-pages-list' ? host : null,
+                    createElement: (tag: string) => new NodeFixture(tag),
+                }});
+                t.after(() => {
+                    if (hadDocument) Object.defineProperty(globalThis, 'document', hadDocument);
+                    else Reflect.deleteProperty(globalThis, 'document');
+                });
+                const calls: string[] = [];
+                let resolve!: (ok: boolean | undefined) => void;
+                let reject!: (err: Error) => void;
+                const pending = new Promise<boolean | undefined>((yes, no) => { resolve = yes; reject = no; });
+                createSettingsPaneAppPages({
+                    settings: {},
+                    openAppPageTab: id => { calls.push(id); return result === 'sync' ? undefined : pending; },
+                    closeSettings: () => calls.push('close'),
+                }).renderAppPagesPane();
+                const row = host.find(node => node.dataset.pageId === 'external-tools');
+                const trigger = viaButton ? row?.find(node => node.tag === 'button') : row;
+                assert.ok(trigger);
+                trigger.click();
+                if (result === 'sync') {
+                    assert.deepEqual(calls, ['external-tools', 'close']);
+                    return;
+                }
+                assert.deepEqual(calls, ['external-tools'], 'pending navigation must not hide the Settings window');
+                if (result === 'rejected') reject(new Error('fixture receiver lost'));
+                else resolve(result === 'uncertain' ? undefined : result === 'success');
+                await new Promise(resolve => setImmediate(resolve));
+                assert.deepEqual(calls, result === 'success' ? ['external-tools', 'close'] : ['external-tools']);
+            });
+        }
+    }
 });
 
 test('外部工具页使用统一下拉，静态工具选择声明应用挂载', () => {

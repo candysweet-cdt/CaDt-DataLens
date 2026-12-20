@@ -151,3 +151,49 @@ test('关闭行为：非法下拉值回落 exit，托盘档给一次提示', asy
     await els.closeAction.fire('change');
     assert.equal(settings.closeAction, 'exit');
 });
+
+import {AUTO_START_ROW_ID, bindAutoStart, loadAutoStartRow, settleAutoStartRow} from '../../src/settings/runtime/autostart-control.ts';
+test('开机自启：只在明确勾选时写入；窗口再激活读取系统状态，写失败还原',async()=>{
+ const row={hidden:true},label={textContent:''};
+ let hidden=true,reads=0;
+ const dialog={classList:{contains:()=>hidden}};
+ let on=false,fail=false,blocked=false,writes=0,change:()=>Promise<void>=async()=>{},focus:()=>Promise<void>=async()=>{};
+ const box={checked:false,disabled:true,addEventListener(_s:string,cb:()=>Promise<void>){change=cb;}};
+ const doc={getElementById(id:string){return id==='dlg-settings'?dialog:id==='set-autostart'?row:label;},querySelector(){return box;},defaultView:{addEventListener(_s:string,cb:()=>Promise<void>){focus=cb;}}};
+ const snapshot=()=>({supported:true,enabled:on,registered:on,blocked,path:on?'X:/test.exe':''});
+ const alerts:string[]=[];
+ bindAutoStart(doc as unknown as Document,{GetAutoStartState:async()=>{reads++;return snapshot();},SetAutoStart:async(v)=>{++writes;if(fail)throw Error('fixture denied');on=v;return snapshot();}},s=>{alerts.push(s);},()=>box as unknown as HTMLInputElement);
+ await focus();assert.equal(reads,0);hidden=false;
+ await focus();assert.equal(reads,1);assert.equal(writes,0);assert.equal(row.hidden,false);assert.equal(box.checked,false);assert.equal(box.disabled,false);
+ box.checked=true;await change();await settleAutoStartRow(doc as unknown as Document);assert.equal(writes,1);assert.equal(box.checked,true);assert.match(label.textContent,/test\.exe/);
+ blocked=true;await focus();assert.equal(writes,1);assert.match(label.textContent,/Windows/);
+ fail=true;box.checked=false;await change();await settleAutoStartRow(doc as unknown as Document);assert.equal(box.checked,true);assert.equal(alerts.length,1);
+});
+
+test('开机自启：AI 读写前按需读一次系统状态，之后复用；写入后能等在途的保存落定',async()=>{
+ const row={hidden:true},label={textContent:''};
+ let hidden=true,reads=0,writes=0,fail=false,on=false;
+ const dialog={classList:{contains:()=>hidden}};
+ let change:()=>unknown=()=>{};
+ const box={checked:false,disabled:true,addEventListener(_s:string,cb:()=>unknown){change=cb;}};
+ const doc={getElementById(id:string){return id==='dlg-settings'?dialog:id==='set-autostart'?row:label;},querySelector(){return box;},defaultView:{addEventListener(){}}};
+ const snapshot=()=>({supported:true,enabled:on,registered:on,blocked:false,path:on?'X:/test.exe':''});
+ bindAutoStart(doc as unknown as Document,{GetAutoStartState:async()=>{reads++;return snapshot();},SetAutoStart:async(v)=>{writes++;await new Promise(r=>setTimeout(r,5));if(fail)throw Error('fixture denied');on=v;return snapshot();}},()=>{},()=>box as unknown as HTMLInputElement);
+ assert.equal(AUTO_START_ROW_ID,'opt-auto-start');
+ assert.equal(reads,0,'设置页没打开过、AI 也没碰这一行：不读系统状态');
+ // 没绑定过这一行的文档 / 空文档：空操作，不抛
+ await loadAutoStartRow(undefined);await loadAutoStartRow({} as Document);await settleAutoStartRow(undefined);
+ assert.equal(reads,0);
+ await loadAutoStartRow(doc as unknown as Document);
+ assert.equal(reads,1,'AI 第一次定位到这一行才读');assert.equal(box.disabled,false);assert.equal(row.hidden,false);
+ await loadAutoStartRow(doc as unknown as Document);
+ assert.equal(reads,1,'读成功后复用，不重复读');
+ // 系统启动项的写入有延迟：settleAutoStartRow 等它落定，调用方据此回读真实结果
+ box.checked=true;change();assert.equal(writes,1);assert.equal(box.disabled,true,'保存在途时控件禁用');
+ await settleAutoStartRow(doc as unknown as Document);
+ assert.equal(box.disabled,false);assert.equal(box.checked,true);
+ // 写失败：等落定后控件已回退到真实状态
+ fail=true;box.checked=false;change();
+ await settleAutoStartRow(doc as unknown as Document);
+ assert.equal(box.checked,true);
+});

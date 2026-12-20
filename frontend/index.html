@@ -411,6 +411,10 @@
                                     </select>
                                 </div>
                             </div>
+                            <div class="set-row" id="set-autostart" hidden>
+                                <div class="set-main"><div class="set-title" id="autostart-title">开机自启</div><div class="set-desc" id="autostart-desc" aria-live="polite">Windows 登录后在通知区域运行，不弹出窗口。</div></div>
+                                <div class="set-control" id="autostart-control"></div>
+                            </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">启动时自动检查更新<button type="button" class="info-tip" data-tip="默认开启；每次启动在后台检查一次。发现新版本时，状态栏左侧（文件侧边栏按钮右边）会常驻一个版本胶囊，且该版本首次发现时会自动弹出更新对话框；点胶囊可直接下载安装，不需要去浏览器下载。同一开关也决定启动时是否检查插件市场的新版本（最多每 24 小时一次，有更新时设置按钮显示橙点并进消息中心）。" aria-label="自动检查更新说明"></button></div><div class="set-desc">后台检查一次，新版本在状态栏左侧常驻提示并可直接安装；同时检查插件更新</div></div>
                                 <div class="set-control">
@@ -1290,8 +1294,13 @@
                                 <div class="set-control">
                                     <button type="button" id="ai-opt-export" class="dlg-btn">导出全部配置…</button>
                                     <button type="button" id="ai-opt-import" class="dlg-btn">导入全部配置…</button>
-                                    <button type="button" id="ai-opt-clear-sessions" class="dlg-btn">清空全部会话</button>
                                 </div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">会话数据</div><div class="set-desc" id="ai-clear-sessions-reason">暂不支持跨窗口安全地清空全部会话。</div></div>
+                                <fieldset class="set-control" disabled aria-describedby="ai-clear-sessions-reason">
+                                    <button type="button" id="ai-opt-clear-sessions" class="dlg-btn">清空全部会话</button>
+                                </fieldset>
                             </div>
                         </div>
 
@@ -1465,6 +1474,7 @@
                                 <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-time"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
                             </div>
                             <div class="set-row-top">
+                                <div class="inject-preview-sample" id="ai-opt-inject-preview-sample" hidden>示例：设置窗没有会话与工作区，以下按示例输入渲染</div>
                                 <div class="inject-preview" id="ai-opt-inject-preview" aria-live="polite"></div>
                             </div>
                             <div class="set-row">
@@ -1503,6 +1513,7 @@
                                 <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-prefs"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
                             </div>
                             <div class="set-row-top">
+                                <div class="inject-preview-sample" id="ai-opt-inject-preview-project-sample" hidden>示例：以下按示例输入渲染</div>
                                 <div class="inject-preview" id="ai-opt-inject-preview-project" aria-live="polite"></div>
                             </div>
                         </div>
@@ -1514,6 +1525,7 @@
                                 <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-persona"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
                             </div>
                             <div class="set-row-top">
+                                <div class="inject-preview-sample" id="ai-opt-inject-preview-persona-sample" hidden>示例：以下按示例输入渲染</div>
                                 <div class="inject-preview" id="ai-opt-inject-preview-persona" aria-live="polite"></div>
                             </div>
                         </div>
@@ -1525,6 +1537,7 @@
                                 <div class="set-control"><label class="set-switch"><input type="checkbox" id="ai-opt-inject-envvars"><span class="set-switch-track"></span><span class="set-switch-thumb"></span></label></div>
                             </div>
                             <div class="set-row-top">
+                                <div class="inject-preview-sample" id="ai-opt-inject-preview-env-sample" hidden>示例：以下按示例输入渲染</div>
                                 <div class="inject-preview" id="ai-opt-inject-preview-env" aria-live="polite"></div>
                             </div>
                         </div>
@@ -1677,6 +1690,30 @@
                             </div>
                         </div>
 
+                        <div class="set-group-title" id="setgrp-ai-turn-review">轮次改动审阅</div>
+                        <div class="set-card">
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">保存可审阅的差异</div><div class="set-desc">正文保存在本机。只记录受控写入。关闭后不再采集新的写入；已经开始记录的写入和旧正文不会自动清除。</div></div>
+                                <div class="set-control" id="turn-review-capture-slot"></div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">保留多个变更轮次</div><div class="set-desc">默认每个会话只保留最新一份。开启后才使用下面的轮次上限。</div></div>
+                                <div class="set-control" id="turn-review-history-slot"></div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">每会话轮数上限</div><div class="set-desc">只计算已保留完整或部分正文的轮次，不计算普通聊天。初始 100 轮。</div></div>
+                                <div class="set-control" id="turn-review-max-slot"></div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">正文保留天数</div><div class="set-desc">首次存档后开始计时，查看或固定不会续期。超出时间或容量时只清正文。</div></div>
+                                <div class="set-control" id="turn-review-days-slot"></div>
+                            </div>
+                            <div class="set-row">
+                                <div class="set-main"><div class="set-title">清理当前会话的差异正文</div><div class="set-desc">聊天和记录卡保留，清掉的正文无法恢复。</div></div>
+                                <div class="set-control" id="turn-review-clear-slot"></div>
+                            </div>
+                        </div>
+
                         <div class="set-group-title" id="setgrp-ai-tool-perms">AI 工具权限</div>
                         <div class="set-card">
                             <div class="set-row">
@@ -1701,9 +1738,9 @@
                             </div>
                             <div class="set-row">
                                 <div class="set-main"><div class="set-title">清除会话授权</div></div>
-                                <div class="set-control">
+                                <fieldset class="set-control" disabled aria-describedby="ai-opt-perm-session">
                                     <button type="button" id="ai-opt-perm-session-clear" class="dlg-btn">清除本会话授权</button>
-                                </div>
+                                </fieldset>
                             </div>
                             <div class="set-row-top">
                                 <div class="set-main"><div class="set-title">最近审批</div></div>

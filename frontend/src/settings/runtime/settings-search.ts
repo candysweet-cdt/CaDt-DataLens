@@ -1,6 +1,8 @@
 // 设置搜索：左栏顶部搜索框，跨面板检索设置项并跳转。
 // 从 settings-ui.js 拆出；设置项跳转经 selectSettingsPane，应用页面跳转经 openAppPageTab。
 
+import {afterSettingsOwnerOpen} from '../../settings/runtime/settings-owner-destination.ts';
+
 // 搜索索引条目（pane 定位 + 标题文案 + 可选的行内元素 / 应用页面跳转）。
 // text 只放标题（设置项标题 / 分组标题 / 子标题），描述不进索引（见 buildSettingsSearchIndex）；
 // group 是条目所属分组/子标题名，参与检索并在结果行内显示为「分组 · 标题」。
@@ -19,7 +21,7 @@ type SettingsSearchDeps = {
     elsSettings: { settingsSearch: HTMLInputElement; settingsSearchResults: HTMLElement; };
     selectSettingsPane: (pane: string) => void;
     closeSettings?: () => void;
-    openAppPageTab?: (pageId: string) => void;
+    openAppPageTab?: (pageId: string) => unknown;
     settings?: Record<string, unknown>;
     allFormatDefs: () => Array<{ id: string; name: string; }>;
     LANG_DEFS: ReadonlyArray<{ id: string; name: string; tools?: Array<{ name: string; }>; }>;
@@ -159,8 +161,7 @@ function renderSettingsSearch(query?: string | null) {
                 box.classList.add('hidden');
                 if (hit.appPage) {
                     // 应用页面：开内容区标签页并收掉设置弹层（与目录页一致）
-                    if (typeof deps.openAppPageTab === 'function') deps.openAppPageTab(hit.appPage);
-                    if (typeof deps.closeSettings === 'function') deps.closeSettings();
+                    if (deps.openAppPageTab) afterSettingsOwnerOpen(deps.openAppPageTab(hit.appPage), () => deps.closeSettings?.());
                     return;
                 }
                 deps.selectSettingsPane(hit.pane);

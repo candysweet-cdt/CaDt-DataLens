@@ -1,3 +1,5 @@
+@import './windows/menu.css';
+@import './windows/diff.css';
 /* Shared optional interaction controls; layered before the light theme overrides. */
 @import '../core/ui/interaction-motion.css';
 @import '../core/ui/interaction-data.css';
@@ -151,46 +153,6 @@ select,
     /* z-index 由全局弹层栈分配（menu 档），不再手写 */
 }
 .dropdown.hidden { display: none; }
-.menu-item {
-    display: flex;
-    align-items: center;
-    width: 100%;
-    gap: 8px;
-    padding: 5px 8px;
-    border: none;
-    background: none;
-    color: var(--text);
-    font: inherit;
-    text-align: left;
-    border-radius: var(--r-xs);
-    cursor: pointer;
-}
-.menu-item:hover { background: var(--surface-3); }
-.menu-item:active:not(.disabled) { background: var(--surface-pressed); }
-.menu-item.disabled { opacity: .4; cursor: not-allowed; pointer-events: none; }
-.mi-icon {
-    width: 16px;
-    flex: none;
-    display: inline-flex;
-    justify-content: center;
-    color: var(--muted);
-}
-.menu-item:hover .mi-icon:not([data-fi]) { color: var(--text); }
-.menu-item:hover .mi-icon[data-fi] { filter: brightness(1.18); }
-.mi-icon svg { width: 14px; height: 14px; display: block; }
-.mi-icon.checked { color: var(--accent); }
-.menu-item:hover .mi-icon.checked { color: var(--accent); }
-.mi-swatch {
-    width: 11px;
-    height: 11px;
-    border-radius: 50%;
-    border: 1px solid var(--border);
-    box-sizing: border-box;
-}
-.mi-label { flex: 1; white-space: nowrap; }
-/* 主从菜单默认子项提示（「复制 · markdown文本」）：弱化显示，让点主项直达哪项在点之前可见 */
-.mi-default-hint { flex: none; color: var(--muted); white-space: nowrap; }
-.mi-key { color: var(--muted); font-size: var(--fs-11); font-family: var(--font-mono); }
 /* 胶囊徽标（菜单项名称旁的小标记，如「自动审批 AI」）：sparkles 图标 + 短文本 */
 .mi-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .mi-line .mi-label { flex: none; }
@@ -352,7 +314,6 @@ select,
     align-items: center;
 }
 .menu-item:hover .ctx-arrow { color: var(--text); }
-.menu-sep { height: 1px; background: var(--border); margin: 4px 6px; }
 .menu-heading { padding: 4px 9px 2px; color: var(--muted); font-size: var(--fs-11); font-weight: 600; user-select: none; cursor: default; }
 /* 紧凑按钮行（contextmenu item.row）：一行并排的高频操作小按钮，键位提示收进 title */
 .menu-btn-row { display: flex; gap: 2px; padding: 3px 6px; }
@@ -360,22 +321,6 @@ select,
 .menu-btn .mi-label { flex: none; }
 .menu-btn .mi-key { display: none; }
 
-.ctx-menu {
-    position: fixed;
-    /* z-index 由全局弹层栈分配（menu 档）；子菜单内联 z = 菜单基准 + 1 + depth */
-    min-width: 248px;
-    max-width: 360px;
-    max-height: calc(100vh - 16px);
-    overflow: auto;
-    background: var(--panel2);
-    border: 1px solid var(--line);
-    border-radius: var(--r-md);
-    padding: var(--sp-2);
-    box-shadow: var(--elev-2);
-    user-select: none;
-}
-.ctx-menu.hidden { display: none; }
-.ctx-menu .mi-label { overflow: hidden; text-overflow: ellipsis; }
 .ctx-item .ctx-arrow {
     flex: none;
     margin-left: 4px;
@@ -927,29 +872,6 @@ select,
     color: var(--muted);
     font-size: var(--fs-11);
 }
-.diff-semantic-list {
-    max-height: 30%;
-    overflow: auto;
-    border-bottom: 1px solid var(--border);
-}
-.diff-semantic-list.hidden { display: none; }
-.diff-sem-row {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    padding: 5px 14px;
-    border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
-    font-family: var(--editor-font-family);
-    font-size: var(--fs-12);
-    cursor: pointer;
-}
-.diff-sem-row:hover { background: var(--hover); }
-.diff-sem-kind { flex: none; width: 34px; }
-.diff-sem-add .diff-sem-kind { color: var(--green); }
-.diff-sem-remove .diff-sem-kind { color: var(--red); }
-.diff-sem-change .diff-sem-kind { color: var(--warn); }
-.diff-sem-path { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); }
-.diff-sem-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .diff-output {
     flex: 1;
     min-height: 0;
@@ -963,12 +885,6 @@ select,
     line-height: 1.55;
     white-space: pre;
 }
-.diff-line { display: block; padding: 0 14px; }
-.diff-line.diff-add { color: var(--green); background: color-mix(in srgb, var(--green) 9%, transparent); }
-.diff-line.diff-del { color: var(--red); background: color-mix(in srgb, var(--red) 9%, transparent); }
-.diff-line.diff-hunk { color: var(--accent); background: var(--panel2); }
-.diff-line.diff-ctx { color: var(--muted); }
-
 .js-panel {
     width: min(900px, 88vw);
     height: min(680px, 84vh);
@@ -6319,7 +6235,7 @@ body:not(.terminal-only, .ai-float-window) .term-resize:has(+ #terminal-panel:no
 /* 虚拟列表：上下占位块撑出完整滚动高度；行高必须与 git-list-model.ts 的 GIT_ROW_HEIGHT 一致 */
 .git-vspacer { height: 0; }
 /* 组头前的留白行：高度必须与 git-list-model.ts 的 GIT_GROUP_GAP_HEIGHT 一致 */
-.git-gap { height: 10px; }
+.git-gap { height: 4px; }
 .git-group-block { display: flex; flex-direction: column; gap: 1px; }
 .git-group { display: flex; align-items: center; gap: 7px; height: 22px; box-sizing: border-box; color: var(--muted); font-size: var(--fs-11); padding: 0 2px; cursor: default; }
 .git-group .git-group-cb { flex: none; margin: 0; }
@@ -6470,6 +6386,15 @@ body:not(.terminal-only, .ai-float-window) .term-resize:has(+ #terminal-panel:no
     overflow-y: auto;
 }
 .inject-preview:empty { display: none; }
+/* 「示例」徽标：独立设置窗的注入预览一律按示例输入渲染（没有会话 / 工作区），
+   在预览框上方标一行，免得用户把示例当成当前状态。 */
+.inject-preview-sample {
+    margin-bottom: 6px;
+    color: var(--accent);
+    font-size: var(--fs-11);
+    line-height: 1.5;
+}
+.inject-preview-sample[hidden] { display: none; }
 /* AGENTS.md 占位文件链接：点击在编辑区打开原文件（全文不进预览框） */
 .inject-preview-file { color: var(--accent); text-decoration: none; cursor: pointer; }
 .inject-preview-file:hover { text-decoration: underline; }

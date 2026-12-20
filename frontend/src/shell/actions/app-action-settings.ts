@@ -2,7 +2,8 @@
 // toggle_ai_panel / toggle_fullscreen / toggle_always_on_top / set_theme / open_settings /
 // open_app_page / set_setting / get_settings_tree / set_setting_row / cognition_toggle /
 // request_desktop_control 十一个 case 的执行体，从 runAppAction 的 switch 迁入。
-// set_setting_row / cognition_toggle 的审批通道走 ctx.requestActionApproval（runAppAction 透传）。
+// set_setting_row / cognition_toggle 的审批通道走 ctx.requestActionApproval（runAppAction 透传），
+// set_setting_row 的权限档走 ctx.scope（开机自启等按档路由的行）。
 import {APP_PAGES} from '../../core/app-pages.ts';
 import {APP_SETTING_RULES} from '../../core/setting-rules.ts';
 import {themeRegistry} from '../../core/theme/theme-registry.ts';
@@ -17,6 +18,10 @@ type AppSettingsDeps = {
     assertAppPageId: AnyFn; applySettings: AnyFn;
     aiPanel: () => any; settings: () => Record<string, any>; rtFullscreen: () => boolean;
     setSetting: (key: string, value: any) => void;
+    /** 按权限档路由的行（开机自启）：返回 deny / approve / direct；其余行返回 null，走「低风险直接、中/高风险审批」。 */
+    settingRowRoute: (id: string, scope: any) => 'deny' | 'approve' | 'direct' | null;
+    /** 惰性行（系统状态按需加载、保存异步落定）：读 / 写设置树前 load，写入后 settled 再回读。 */
+    lazySettingRows: { load: () => Promise<void>; settled: () => Promise<void> };
 };
 
 export function createAppSettingsActions(deps: AppSettingsDeps): Record<string, (p: any, ctx: any) => any> {
@@ -105,9 +110,11 @@ export function createAppSettingsActions(deps: AppSettingsDeps): Record<string, 
             deps.applySettings();
             return {key, value: deps.settings()[key]};
         },
-        // —— 设置树：只读清单 + 按行 id 写入（中/高风险走动作审批；布局形态永久不可写）——
-        get_settings_tree: (p, ctx) => {
+        // —— 设置树：只读清单 + 按行 id 写入（中/高风险走动作审批；按权限档路由的行看档位；布局形态永久不可写）——
+        get_settings_tree: async (p, ctx) => {
             const paneId = String(p.pane || '').trim();
+            // 惰性行先就绪：设置页没打开过时，开机自启行的「是否可写」才是真实状态。
+            if (paneId) await deps.lazySettingRows.load();
             const tree = deps.buildSettingsTree();
             if (!paneId) {
                 return {
@@ -131,6 +138,7 @@ export function createAppSettingsActions(deps: AppSettingsDeps): Record<string, 
             return {pane: {id: pane.id, label: pane.label, group: pane.group}, groups};
         },
         set_setting_row: async (p, ctx) => {
+            await deps.lazySettingRows.load();
             const row = deps.findSettingsRow(String(p.id || ''));
             if (!row) throw new Error('找不到设置行 id：' + p.id + '（先用 get_settings_tree 取 id）');
             if (row.protected) throw new Error('该设置行只能由用户手动修改：' + row.title);
@@ -139,8 +147,12 @@ export function createAppSettingsActions(deps: AppSettingsDeps): Record<string, 
             if (!coerced.ok) throw new Error(coerced.error);
             const oldValue = deps.describeSettingsValue(row.kind, row.control);
             const newValue = deps.describeSettingsInput(row.kind, row.control, coerced.value);
-            if (row.risk !== 'low') {
-                if (typeof ctx.requestActionApproval !== 'function') {
+            // 按权限档路由的行（开机自启）：full 直通 / edit·auto 审批 / read 拒绝，由权限策略表决定；
+            // 其余行沿用「低风险直接生效，中/高风险弹审批卡」。
+            const route = deps.settingRowRoute(row.id, ctx ? ctx.scope : null);
+            if (route === 'deny') throw new Error('只读权限档不能修改「' + row.title + '」，请先把本会话切到每次询问或更高档');
+            if (route ? route === 'approve' : row.risk !== 'low') {
+                if (!ctx || typeof ctx.requestActionApproval !== 'function') {
                     throw new Error('该设置属于中/高风险，需要用户在界面审批；当前调用没有审批通道，拒绝执行');
                 }
                 const answer = await ctx.requestActionApproval(buildActionApprovalSpec('set_setting', {
@@ -157,6 +169,9 @@ export function createAppSettingsActions(deps: AppSettingsDeps): Record<string, 
                 if (!answer || !answer.approved) return {applied: false, denied: true, note: '用户拒绝了本次设置修改'};
             }
             deps.applySettingsValue(row.kind, row.control, coerced.value);
+            // 惰性行的保存是异步的（开机自启要写系统启动项）：等它落定再回读，被系统拒绝后的回退
+            // 才不会被报成成功。
+            await deps.lazySettingRows.settled();
             // 写后回读：部分行的 change 处理器会二次确认并把控件回退（例如把「新会话默认权限档」
             // 改成 full 时先弹确认框、把控件拨回原档），外层若直接报成功就是假成功。
             // 判据刻意只取「期望值与旧值不同、回读却仍是旧值」——窗口 / 数值字段会被 change
@@ -166,10 +181,13 @@ export function createAppSettingsActions(deps: AppSettingsDeps): Record<string, 
                 return {
                     applied: false, id: row.id, pane: row.pane, title: row.title, oldValue, newValue,
                     risk: row.risk,
-                    note: '写入未生效：该行可能需要用户在确认框里再确认一次（控件已回退），或该行暂无可写实现',
+                    note: '写入未生效：该行可能需要用户在确认框里再确认一次（控件已回退）、写入被系统拒绝（界面有失败提示），或该行暂无可写实现',
                 };
             }
-            return {applied: true, id: row.id, pane: row.pane, title: row.title, oldValue, newValue, risk: row.risk};
+            return {
+                applied: true, id: row.id, pane: row.pane, title: row.title, oldValue, newValue, risk: row.risk,
+                ...(route ? {approval: route} : {}),
+            };
         },
         cognition_toggle: async (p, ctx) => {
             // 认知索引启停（可选启用功能，默认关）：**无条件动作审批卡**——对齐生命周期钩子

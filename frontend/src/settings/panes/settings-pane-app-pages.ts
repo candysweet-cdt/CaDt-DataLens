@@ -7,9 +7,10 @@
 // 这样设置页仍是这些功能的「发现入口」，但不再当容器：模态框关掉就不再丢滚动位置与筛选状态。
 
 import {appPageGroups} from '../../core/app-pages.ts';
+import {afterSettingsOwnerOpen} from '../../settings/runtime/settings-owner-destination.ts';
 
 type SettingsPaneAppPagesDeps = {
-    openAppPageTab: (id: string) => void;
+    openAppPageTab: (id: string) => unknown;
     closeSettings?: () => void;
     settings: Record<string, unknown>;
     iconSvg?: (name: string, size?: number) => string;
@@ -20,8 +21,7 @@ export function createSettingsPaneAppPages(deps: SettingsPaneAppPagesDeps) {
     // 打开目标页并收掉设置弹层：页面已是内容区标签页，设置窗留着只会挡视线。
     // 最小面：只用 id（core/app-pages 未导出 AppPage 类型，按实际消费收窄）
     function openPage(page: {id: string, icon?: string, label?: string, desc?: string}) {
-        deps.openAppPageTab(page.id);
-        if (typeof deps.closeSettings === 'function') deps.closeSettings();
+        afterSettingsOwnerOpen(deps.openAppPageTab(page.id), () => deps.closeSettings?.());
     }
 
     // 渲染目录行：图标 + 标题 + 一句话说明 + 「打开」按钮（整行可点）。

@@ -1,10 +1,10 @@
 import {createButton} from './button.ts';
 import {overlayStack} from './overlay-stack.ts';
 
-export type ActionMenuItem = {sep?: boolean; danger?: boolean; title?: string; label?: string; disabled?: boolean; action?: () => void};
+export type ActionMenuItem = {icon?: string; shortcut?: string; sep?: boolean; danger?: boolean; title?: string; label?: string; disabled?: boolean; action?: () => void};
 
 /** Simple non-modal action list inside a positioned host; no feature services or global listeners. */
-export function openActionMenu(host: HTMLElement, anchor: HTMLElement, items: ActionMenuItem[], options: {
+export function openActionMenu(host: HTMLElement, anchor: HTMLElement | {x: number; y: number}, items: ActionMenuItem[], options: {
     className: string; itemClass: string; separatorClass: string; onClose?: () => void;
 }): {element: HTMLElement; close: () => void} {
     const menu = document.createElement('div');
@@ -23,32 +23,49 @@ export function openActionMenu(host: HTMLElement, anchor: HTMLElement, items: Ac
         }
         const label = item.label?.trim();
         if (!label) continue;
-        menu.appendChild(createButton({label, appearance: 'plain', disabled: item.disabled,
-            className: options.itemClass + (item.danger ? ' danger' : ''), onClick: () => { close(); item.action?.(); }}));
+        const button = createButton({label, icon: item.icon, appearance: 'plain', disabled: item.disabled,
+            className: options.itemClass + (item.danger ? ' danger' : ''), onClick: () => { close(); item.action?.(); }});
+        if (item.shortcut) {
+            const shortcut = document.createElement('span');
+            shortcut.className = 'mi-key';
+            shortcut.textContent = item.shortcut;
+            button.appendChild(shortcut);
+        }
+        menu.appendChild(button);
     }
     menu.style.visibility = 'hidden';
     host.appendChild(menu);
-    anchor.setAttribute('aria-expanded', 'true');
-    const layer = overlayStack.open({kind: 'menu', el: menu, anchor, closeOnOutsideClick: true,
+    // 指针菜单没有触发按钮，不能把整个宿主当作外点白名单。
+    const trigger = 'getBoundingClientRect' in anchor ? anchor : undefined;
+    trigger?.setAttribute('aria-expanded', 'true');
+    const layer = overlayStack.open({kind: 'menu', el: menu, anchor: trigger, closeOnOutsideClick: true,
         onClose: () => { close(); return true; }});
     function close() {
         if (closed) return;
         closed = true;
         layer.dispose();
-        anchor.setAttribute('aria-expanded', 'false');
-        if (menu.contains(document.activeElement) && anchor.isConnected) anchor.focus({preventScroll: true});
+        trigger?.setAttribute('aria-expanded', 'false');
+        if (menu.contains(document.activeElement) && trigger?.isConnected) trigger.focus({preventScroll: true});
         menu.remove();
         options.onClose?.();
     }
-    const rect = anchor.getBoundingClientRect();
     const shell = host.getBoundingClientRect();
-    const left = Math.max(6, rect.right - menu.offsetWidth - shell.left);
-    let top = rect.bottom + 4 - shell.top;
-    if (top + menu.offsetHeight > shell.height - 6) top = Math.max(6, rect.top - shell.top - menu.offsetHeight - 4);
+    const fit = (position: number, space: number) => Math.max(6, Math.min(position, space - 6));
+    let left: number;
+    let top: number;
+    if ('getBoundingClientRect' in anchor) {
+        const rect = anchor.getBoundingClientRect();
+        left = Math.max(6, rect.right - menu.offsetWidth - shell.left);
+        top = rect.bottom + 4 - shell.top;
+        if (top + menu.offsetHeight > shell.height - 6) top = Math.max(6, rect.top - shell.top - menu.offsetHeight - 4);
+    } else {
+        left = fit(anchor.x - shell.left, shell.width - menu.offsetWidth);
+        top = fit(anchor.y - shell.top, shell.height - menu.offsetHeight);
+    }
     menu.style.left = Math.round(left) + 'px';
     menu.style.top = Math.round(top) + 'px';
     menu.style.visibility = '';
-    if (document.activeElement === anchor || document.activeElement === priorFocus) enabled()[0]?.focus({preventScroll: true});
+    if (document.activeElement === trigger || document.activeElement === priorFocus) enabled()[0]?.focus({preventScroll: true});
     menu.addEventListener('keydown', e => {
         if (e.isComposing || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
         const rows = enabled();

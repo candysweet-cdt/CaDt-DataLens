@@ -1,7 +1,24 @@
 // settings-sync 纯逻辑测试：跨窗口设置同步的原地合并语义。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mergeSettingsInto, stripPerWindowLayout, PER_WINDOW_LAYOUT_KEYS} from '../../src/settings/runtime/settings-sync.ts';
+import {createRemoteSettingsSync, mergeSettingsInto, stripPerWindowLayout, PER_WINDOW_LAYOUT_KEYS} from '../../src/settings/runtime/settings-sync.ts';
+
+test('远端快照只重绘一次，过滤布局，回调失败也解除回声保护', () => {
+    const value = {theme: 'dark', sidebarWidth: 100};
+    let count = 0;
+    const sync = createRemoteSettingsSync(() => value, () => {
+        assert.ok(sync.isApplying());
+        count++;
+        sync.applyRemoteSettings({theme:'echo'});
+        if(count===2) throw Error('paint');
+    });
+    sync.applyRemoteSettings({theme:'light',sidebarWidth:200});
+    sync.applyRemoteSettings({theme:'light'});
+    assert.deepEqual(value, {theme:'light',sidebarWidth:100});
+    assert.equal(count,1);
+    assert.throws(()=>sync.applyRemoteSettings({theme:'dark'}),/paint/);
+    assert.equal(sync.isApplying(),false);
+});
 
 test('mergeSettingsInto：原地合并，保持持有者引用有效', () => {
     const settings = {aiCognition: false, theme: 'dark', nested: {a: 1}};

@@ -3,7 +3,8 @@
 //
 // 依赖一律经 deps 延迟求值（调用方传 getter），不在创建期解构。
 // 对话框族、行式下拉、设置搜索已拆到同目录兄弟模块，经 Object.create 委托同一 deps。
-import {inSettingsWindow, rowTarget, serializeSettingsSnapshot} from './runtime/standalone-host.ts';
+import {refreshAutoStartOnOpen} from './runtime/autostart-control.ts';
+import {createSnapshotWriter, inSettingsWindow, rowTarget, serializeSettingsSnapshot} from './runtime/standalone-host.ts';
 import {createActivityLog} from '../core/activity-log.ts';
 import {iconSvg} from '../core/icons.ts';
 import {kvGetJson} from '../core/kv-store.ts';
@@ -26,12 +27,13 @@ import {renderShortcutsTable, KEY_STYLES, DEFAULT_KEY_STYLE, isValidKeyStyleId, 
 import {renderEditorShortcutsTable} from '../core/editor-keybindings.ts';
 import {SCROLL_STYLES} from '../core/scroll-styles.ts';
 import {keymap} from '../core/keymap.ts';
-import {mergeSettingsInto, stripPerWindowLayout} from './runtime/settings-sync.ts';
+import {createRemoteSettingsSync} from './runtime/settings-sync.ts';
 import {requestExternalVoiceConfig} from './panes/settings-pane-external-tools.ts';
 import {createVoiceInputSettings} from './panes/voice-input-settings.ts';
 // 插件中心已迁为应用页面：openSettings('plugins', …) 的深链要先把目标段压进页面入口队列。
 // 只 import 模块级函数（不碰工厂），不构成循环依赖——该模块不 import settings-ui。
 import {requestPluginCenterSegment} from './panes/settings-pane-plugins.ts';
+import {afterSettingsOwnerOpen} from './runtime/settings-owner-destination.ts';
 
 // ===== 契约类型（与 main.js 组合根的实际接线一一对应；探针见 docs/finished-plans/frontend-typescript.md）=====
 
@@ -203,27 +205,29 @@ export type SettingsHostExtra = {
     allFormatDefs(): any[];
     appPages: any[];
     langDefs: any[];
-    applyWritingMode(): void;
+    applyWritingMode?(): void;
     applyEditorKeybindingsToAll?: () => void;
     applyCompletionSettingsToAll?: () => void;
     repaintMemoFont?: () => void;
-    renderCsvTableView(doc: any): void;
-    renderMarkdownPreview(doc: any): void;
+    renderCsvTableView?(doc: any): void;
+    renderMarkdownPreview?(doc: any): void;
     syncAllBrowserTabs?: () => void;
-    syncRunButtonState(): void;
+    syncRunButtonState?(): void;
     syncTerminalTheme?: () => void;
-    updateAiWidthWidget(): void;
+    updateAiWidthWidget?(): void;
     /** 活动栏图标自定义顺序（core/activity-bar-order.ts 的应用入口；跨窗同步后也要重排）。 */
     applyActivityBarOrder?: () => void;
-    updateStatus(): void;
-    updateWritingStats(): void;
-    openAppPageTab?: (pageId: string) => void;
+    updateStatus?(): void;
+    updateWritingStats?(): void;
+    openAppPageTab?: (pageId: string) => unknown;
+    openOwnerDestination?: (destination: string) => Promise<boolean>;
 };
 
 /** AI 域入口。 */
 export type SettingsAiApi = {
-    panel?: any;
-    init(): void;
+    /** Refresh settings controls, without requiring a session runtime or a chat panel. */
+    refreshPane(pane: string): void;
+    applyDisplaySettings?(): void;
 };
 
 /**
@@ -271,11 +275,17 @@ type SettingsUiDeps = {
     openAppPageTab?: any;
     panel?: any;
     init?: any;
-    doc: import('../state/doc-service.ts').DocService;
-    workspace: import('../state/workspace-service.ts').WorkspaceService;
-    settings: import('../state/settings-service.ts').SettingsService;
-    notify: import('../state/notify-service.ts').NotifyService;
-    ui: import('../state/ui-shell-service.ts').UiShellService;
+    // A settings-only window has no editor documents, autosave, sidebar or workspace watcher.
+    doc?: Pick<import('../state/doc-service.ts').DocService, 'editor' | 'file' | 'docs' | 'currentMode'
+        | 'dirty' | 'scheduleAutoSave' | 'cancelAutoSave'>;
+    workspace: Pick<import('../state/workspace-service.ts').WorkspaceService, 'folder' | 'relativePathFrom'>
+        & Partial<Pick<import('../state/workspace-service.ts').WorkspaceService, 'treeRoot' | 'applyTreeRefreshInterval' | 'applyTreeCadDir'>>;
+    settings: Pick<import('../state/settings-service.ts').SettingsService, 'value' | 'key' | 'defaultFormatSettings'
+        | 'listThemes' | 'developerMode' | 'refreshDeveloperMode' | 'refreshLogPath'>
+        & Partial<Pick<import('../state/settings-service.ts').SettingsService, 'applySidebarUI'>>;
+    notify: Pick<import('../state/notify-service.ts').NotifyService, 'flash'>;
+    ui: Pick<import('../state/ui-shell-service.ts').UiShellService, 'fonts' | 'iconSvg' | 'rt'>
+        & Partial<Pick<import('../state/ui-shell-service.ts').UiShellService, 'els' | 'lockIcon' | 'unlockIcon'>>;
     backend: import('../types/backend').Backend;
     panes: SettingsPanesApi;
     host: SettingsHostExtra;
@@ -298,7 +308,7 @@ function actRel(path: string): string {
     const raw = String(path || '');
     if (!raw) return '';
     try {
-        const root = deps.workspace.folder || deps.workspace.treeRoot();
+        const root = deps.workspace.folder || deps.workspace.treeRoot?.();
         if (root) {
             const rel = deps.workspace.relativePathFrom(raw, root);
             if (rel) return rel;
@@ -317,7 +327,10 @@ let lastSettingsSnapshot: Record<string, unknown> | null = null;
 // 点侧边栏图标只属于当前窗口，不该镜像到别的窗口。
 // 用 payload 携带完整快照而非只靠 localStorage——WebView2 多窗口是否共享 localStorage 未强依赖，
 // 双保险：payload 到达后也顺手写回本窗口 localStorage，供方案 C（打开设置重读）兜底。
-let applyingRemoteSettings = false;
+const snapshotWriter = createSnapshotWriter(saveCurrentSettings, msg => deps.notify.flash(msg, true));
+const {applyRemoteSettings, isApplying} = createRemoteSettingsSync(() => deps.settings.value, () => {
+    applySettings(); // applySettings saves once; a remote write never re-broadcasts.
+});
 
 /** @param {Record<string, unknown> | null} prev @param {Record<string, unknown>} next @returns {Array<{key: string, from: unknown, to: unknown}>} */
 function diffSettingsForLog(prev: Record<string, unknown> | null, next: Record<string, unknown>): Array<{ key: string; from: unknown; to: unknown; }> {
@@ -420,7 +433,7 @@ function applySettings() {
     const aiWidth = String(deps.settings.value.aiFullscreenWidth || 'auto');
     document.documentElement.style.setProperty('--ai-fullscreen-width',
         aiWidth === 'auto' ? 'min(100%, 920px)' : (aiWidth === '0' ? '100%' : aiWidth + 'px'));
-    deps.host.updateAiWidthWidget();
+    deps.host.updateAiWidthWidget?.();
     // 活动栏图标顺序（用户可拖拽）：启动、设置变更、别的窗口同步过来时都要重排一次
     if (typeof deps.host.applyActivityBarOrder === 'function') {
         try {
@@ -441,13 +454,13 @@ function applySettings() {
             deps.host.syncTerminalTheme();
         } catch (e) {}
     }
-    if (deps.ui.els.sidebar && deps.settings.value.sidebarWidth) {
+    if (deps.ui.els?.sidebar && deps.settings.value.sidebarWidth) {
         deps.ui.els.sidebar.style.width = deps.settings.value.sidebarWidth + 'px';
     }
     // AI 面板停靠侧（dock 分屏与内容区互换；ai-panel.js 的 applyPanelSide 同步按钮态）
     const topRowEl = document.getElementById('top-row');
     if (topRowEl) topRowEl.classList.toggle('ai-left', deps.settings.value.aiPanelSide === 'left');
-    if (deps.ui.els.gitCommitArea) {
+    if (deps.ui.els?.gitCommitArea) {
         if (deps.settings.value.gitCommitAreaHeight) {
             deps.ui.els.gitCommitArea.style.height = deps.settings.value.gitCommitAreaHeight + 'px';
             deps.ui.els.gitCommitArea.style.flex = 'none';
@@ -459,7 +472,7 @@ function applySettings() {
     // 侧栏显隐/视图由 applySidebarUI 落到 DOM（组合根注入；这是设置变更后重绘侧栏的唯一入口）。
     // 注意它是 SettingsService 上的方法，不在 settings.value 里——写 value.xxx 会静默跳过。
     try {
-        deps.settings.applySidebarUI();
+        deps.settings.applySidebarUI?.();
     } catch (e) {}
     document.documentElement.style.setProperty('--key-col-w', deps.settings.value.keyWidth + 'px');
     elsSettings.fixed.checked = deps.settings.value.fixedKeys;
@@ -476,9 +489,9 @@ function applySettings() {
     elsSettings.treeCounts.checked = !!deps.settings.value.treeCounts;
     elsSettings.treeRefresh.value = String(deps.settings.value.treeRefreshInterval);
     // 文件树能力经服务转交（窄接口）：设置页只关心刷新间隔与 .cadt 显隐，不持有实例。
-    deps.workspace.applyTreeRefreshInterval(deps.settings.value.treeRefreshInterval);
+    if (deps.workspace.applyTreeRefreshInterval) deps.workspace.applyTreeRefreshInterval(deps.settings.value.treeRefreshInterval);
     if (elsSettings.showCadDir) elsSettings.showCadDir.checked = deps.settings.value.showCadDir !== false;
-    deps.workspace.applyTreeCadDir(deps.settings.value.showCadDir !== false);
+    if (deps.workspace.applyTreeCadDir) deps.workspace.applyTreeCadDir(deps.settings.value.showCadDir !== false);
     elsSettings.autoSave.checked = !!deps.settings.value.autoSave;
     elsSettings.codeGuides.checked = !!deps.settings.value.codeGuides;
     elsSettings.alwaysOnTop.checked = !!deps.settings.value.alwaysOnTop;
@@ -535,8 +548,8 @@ function applySettings() {
     const editorCjk = deps.ui.fonts.cjk.find((f) => f.id === deps.settings.value.editorCjkFont) || deps.ui.fonts.cjk[0];
     document.documentElement.style.setProperty('--ui-font', uiFace.family + ', ' + uiCjk.family + ', sans-serif');
     document.documentElement.style.setProperty('--editor-font-family', editorFace.family + ', ' + editorCjk.family + ', monospace');
-    if (deps.ai.panel && typeof deps.ai.panel.applySettings === 'function') {
-        try { deps.ai.panel.applySettings(); } catch (e) {}
+    if (deps.ai.applyDisplaySettings) {
+        try { deps.ai.applyDisplaySettings(); } catch (e) {}
     }
     if (elsSettings.memoFont) elsSettings.memoFont.value = deps.settings.value.memoFont || 'default';
     elsSettings.uiFont.value = uiFace.id;
@@ -552,7 +565,7 @@ function applySettings() {
     elsSettings.writingTypewriter.checked = deps.settings.value.writingTypewriter !== false;
     elsSettings.writingFocus.checked = deps.settings.value.writingFocus !== false;
     elsSettings.writingDailyGoal.value = String(deps.settings.value.writingDailyGoal || 0);
-    if (deps.doc.editor && deps.doc.editor.aceEditor) {
+    if (deps.doc?.editor?.aceEditor) {
         try {
             const ace = deps.doc.editor.aceEditor;
             ace.setFontSize(deps.settings.value.editorFont);
@@ -571,33 +584,33 @@ function applySettings() {
     if (typeof deps.host.applyCompletionSettingsToAll === 'function') {
         try { deps.host.applyCompletionSettingsToAll(); } catch (e) {}
     }
-    deps.host.applyWritingMode();
-    if (deps.ai.panel && deps.ai.panel.applySettings) {
-        try { deps.ai.panel.applySettings(); } catch (e) {}
+    deps.host.applyWritingMode?.();
+    if (deps.ai.applyDisplaySettings) {
+        try { deps.ai.applyDisplaySettings(); } catch (e) {}
     }
     if (deps.host.readingMode) {
         try { deps.host.readingMode.applyReadingSettings(); } catch (e) {}
     }
-    try {
-        saveCurrentSettings();
-    } catch (e) {}
+    const saved = snapshotWriter.write();
     // 设置变更留痕：首次调用（启动恢复）只建快照，不记变更。
     try {
         logSettingsChange(JSON.parse(JSON.stringify(deps.settings.value)));
         lastSettingsSnapshot = JSON.parse(JSON.stringify(deps.settings.value));
     } catch (e) {}
     // 临时草稿（doc.draft）不依赖 autoSave 开关，设置变更后也要把它的防抖保存重新挂上
-    if ((deps.settings.value.autoSave || (deps.doc.file && deps.doc.file.draft)) && deps.doc.dirty &&
-        !isDocReadOnly(deps.doc.file, deps.settings.value)) deps.doc.scheduleAutoSave();
-    else deps.doc.cancelAutoSave();
-    broadcastSettings();
+    if (deps.doc) {
+        if ((deps.settings.value.autoSave || deps.doc.file?.draft) && deps.doc.dirty &&
+            !isDocReadOnly(deps.doc.file, deps.settings.value)) deps.doc.scheduleAutoSave();
+        else deps.doc.cancelAutoSave();
+    }
+    if (saved) broadcastSettings();
 }
 
 // ===== 设置同步与落盘 =====
 // broadcastSettings：settings-changed 的唯一广播点（applySettings / persistSettingsLight 共用）。
 // 全量快照走 payload（localStorage 是否跨窗口共享不强依赖）；远端触发期间静默，防回声环。
 function broadcastSettings() {
-    if (applyingRemoteSettings || !deps.ui.rt || typeof deps.ui.rt.EventsEmit !== 'function') return;
+    if (isApplying() || !deps.ui.rt || typeof deps.ui.rt.EventsEmit !== 'function') return;
     try {
         deps.ui.rt.EventsEmit('settings-changed', {values: JSON.parse(JSON.stringify(deps.settings.value))});
     } catch (e) {}
@@ -612,36 +625,15 @@ function saveCurrentSettings() {
     localStorage.setItem(deps.settings.key, serializeSettingsSnapshot(deps.settings.value, aux ? localStorage.getItem(deps.settings.key) : null, aux));
 }
 function persistSettingsLight() {
-    try {
-        saveCurrentSettings();
-    } catch (e) {}
-    broadcastSettings();
-}
-
-// applyRemoteSettings：收到别的窗口的 settings-changed 广播后，把快照原地合并进内存副本。
-// 必须原地合并（Object.assign）而非替换对象——ai-panel / ai-cognition 等模块持有 settings
-// 的值快照引用（ai-panel.js:327 `const settings = opts.settings`），换对象它们读不到新值。
-// payload 是权威来源；顺手写回本窗口 localStorage，供 openSettings 的方案 C 兜底。
-/** @param {unknown} values */
-function applyRemoteSettings(values: unknown) {
-    if (!values || typeof values !== 'object') return;
-    applyingRemoteSettings = true;
-    try {
-        // 布局键（侧栏显隐/视图/宽度、AI 面板形态等）每窗口独立，跨窗合并前剥掉——
-        // 这里是广播与方案 C 重读（reloadSettingsFromDisk）的共同必经点，别处不要再直并。
-        const changed = mergeSettingsInto(deps.settings.value, stripPerWindowLayout(values));
-        if (!changed.length) return; // 同源回声（发出的窗口自己也收）：值没变，不重绘
-        try { saveCurrentSettings(); } catch (e) {}
-        applySettings();
-    } finally {
-        applyingRemoteSettings = false;
-    }
+    if (snapshotWriter.write()) broadcastSettings();
 }
 
 // reloadSettingsFromDisk：方案 C 兜底——打开设置页时从 localStorage 重读一次再渲染。
 // 处理「广播事件在设置页未打开时到达、但 localStorage 是共享的」这类场景；若本地存储不共享，
 // 读到的仍是旧值，此时纯靠事件广播（applyRemoteSettings）保证正确，本函数无副作用。
 function reloadSettingsFromDisk() {
+    // Don't replace a failed edit with stale disk data when the hidden window is reused.
+    if (snapshotWriter.failed()) { if (snapshotWriter.write()) broadcastSettings(); return; }
     // 只读一次本窗口 localStorage 快照；读不到 / 损坏时保持现状（正确性由事件广播兜底）
     const stored = kvGetJson(deps.settings.key, null);
     if (!stored || typeof stored !== 'object') return;
@@ -697,11 +689,9 @@ function selectSettingsPane(pane: string) {
         // 外部工具同理已迁（应用页面 → 外部工具），AI 子页不再有它
     }
     if (pane === 'ai') void voiceInput.refreshTools();
-    if (pane === 'ai' || pane === 'models' || pane === 'gen-models' || pane === 'orchestration' || pane === 'persona' || pane === 'context' || pane === 'preferences') {
-        if (!deps.ai.panel) deps.ai.init();
-        if (deps.ai.panel && typeof deps.ai.panel.refreshSettings === 'function') {
-            try { deps.ai.panel.refreshSettings(); } catch (e) {}
-        }
+    // 权限页也含惰性装配的 AI 审阅与审批设置；冷直达不能要求先打开其他 AI 页。
+    if (pane === 'permissions' || pane === 'ai' || pane === 'models' || pane === 'gen-models' || pane === 'orchestration' || pane === 'persona' || pane === 'context' || pane === 'preferences') {
+        deps.ai.refreshPane(pane);
     }
     // 定时任务已迁为内容区标签页（应用页面 → 定时任务），CRUD 后由页面自己刷新列表
     // 动态面板（格式总览 / 格式子页 / 运行 / AI 设置）每次重建都会生成新的 select，
@@ -712,11 +702,11 @@ function selectSettingsPane(pane: string) {
 /** @param {string} [pane='general'] @param {string} [preset] */
 function routeToSettingsWindow(pane: string, row: string, fallback: () => void) {
     if (pane === 'plugins' || inSettingsWindow() || !deps.nativeWindow || !deps.backend.OpenSettingsWindow) return false;
-    Promise.resolve(deps.backend.OpenSettingsWindow(pane, row)).catch(() => fallback());
-    return true;
+    return Promise.resolve(deps.backend.OpenSettingsWindow(pane, row)).catch(() => fallback());
 }
 function openSettings(pane: string = 'general', preset?: string) {
-    if (routeToSettingsWindow(pane, '', () => showLocalSettings(pane, preset))) return;
+    const opening = routeToSettingsWindow(pane, '', () => showLocalSettings(pane, preset));
+    if (opening) return opening;
     showLocalSettings(pane, preset);
 }
 function showLocalSettings(pane: string, preset?: string) {
@@ -726,6 +716,15 @@ function showLocalSettings(pane: string, preset?: string) {
     // 这里把原入口转成「开标签页 + 落到市场段」，preset 仍是市场搜索词
     // （语音输入选「离线模型」就是靠它把 offline-voice-input 搜出来）。
     if (pane === 'plugins') {
+        if (inSettingsWindow()) {
+            const destination = preset === 'offline-voice-input' ? 'plugins-market-offline-voice-input'
+                : preset === 'onnx' ? 'plugins-market-onnx'
+                : preset === 'dataset' ? 'plugins-market-dataset'
+                : !preset ? 'plugins-market' : '';
+            if (destination) openOwnerFromSettings(destination);
+            else deps.notify.flash('设置窗不支持此插件市场定位。', true);
+            return;
+        }
         requestPluginCenterSegment('market');
         deps.host.openAppPageTab?.('plugins');
         dlgMod.closeDialogs();
@@ -741,6 +740,7 @@ function showLocalSettings(pane: string, preset?: string) {
         return;
     }
     dlgMod.openDialogEl( (elsDialogs.settings) as (HTMLElement));
+    refreshAutoStartOnOpen(document);
     searchMod.resetSettingsSearch();
     selectSettingsPane(pane);
     // 左栏逐项图标：按 data-icon 用 iconSvg 填充（唯一图标来源，只填一次）
@@ -813,9 +813,23 @@ function configureVoiceSource(source: Parameters<typeof voiceInput.selectSource>
     openVoiceSource(source);
 }
 
+function openOwnerFromSettings(destination: string) {
+    const open = deps.host.openOwnerDestination;
+    if (!open) {
+        deps.notify.flash('当前设置窗口无法打开编辑窗口页面。', true);
+        return;
+    }
+    void open(destination).then(ok => { if (ok) dlgMod.closeDialogs(); })
+        .catch(error => deps.notify.flash(String(error), true));
+}
+
 function openVoiceSource(source: Parameters<typeof voiceInput.selectSource>[0]) {
     if (source === 'offline') {
         openSettings('plugins', 'offline-voice-input');
+        return;
+    }
+    if (inSettingsWindow()) {
+        openOwnerFromSettings(source === 'mcp' ? 'external-tools-voice-mcp' : 'external-tools-voice-caps');
         return;
     }
     if (!deps.host.openAppPageTab) return;
@@ -857,8 +871,7 @@ if (elsDialogs.settings) {
         if (appBtn) {
             const pageId = appBtn.getAttribute('data-open-app-page');
             if (!pageId || typeof deps.host.openAppPageTab !== 'function') return;
-            deps.host.openAppPageTab(pageId);
-            dlgMod.closeDialogs();
+            afterSettingsOwnerOpen(deps.host.openAppPageTab(pageId), () => dlgMod.closeDialogs());
             return;
         }
         // 正交维度互跳（语言↔运行、插件↔权限）：只切 pane，不关设置弹层。
@@ -922,10 +935,10 @@ if (elsDialogs.settings) {
         settings: () => deps.settings.value,
         backend: () => deps.backend,
         flash: (msg, isErr = false) => deps.notify.flash(msg, isErr),
-        getFile: () => deps.doc.file,
+        getFile: () => deps.doc?.file ?? null,
         els: () => ({codeStyle: elsSettings.codeStyle, iconTheme: elsSettings.iconTheme}),
         applySettings: () => applySettings(),
-        renderMarkdownPreview: (doc) => deps.host.renderMarkdownPreview(doc),
+        renderMarkdownPreview: (doc) => deps.host.renderMarkdownPreview?.(doc),
         refreshThemeSelects: () => refreshThemeSelects(),
         enhanceSelect: (el) => { if (typeof selMod.enhanceSelect === 'function') selMod.enhanceSelect(el); },
         keyStyleSelect: () => keyStyleSelect,
@@ -943,21 +956,21 @@ if (elsDialogs.settings) {
     // applySettings 仍在本文件（它是跨节的总出口），本节经 deps.applySettings 回指。
     const settingsWindow = createSettingsWindow({
         settings: () => deps.settings.value,
-        getDocs: () => deps.doc.docs,
-        getFile: () => deps.doc.file,
-        getMode: () => deps.doc.currentMode,
+        getDocs: () => deps.doc?.docs ?? [],
+        getFile: () => deps.doc?.file ?? null,
+        getMode: () => deps.doc?.currentMode ?? '',
         rt: () => deps.ui.rt,
-        els: () => ({lock: (deps.ui.els as any).lock}),
-        lockIcon: deps.ui.lockIcon,
-        unlockIcon: deps.ui.unlockIcon,
+        els: () => ({lock: deps.ui.els?.lock}),
+        lockIcon: deps.ui.lockIcon ?? '',
+        unlockIcon: deps.ui.unlockIcon ?? '',
         flash: (msg, isErr = false) => deps.notify.flash(msg, isErr),
         applySettings: () => applySettings(),
-        cancelAutoSave: () => deps.doc.cancelAutoSave(),
-        scheduleAutoSave: () => deps.doc.scheduleAutoSave(),
-        getDirty: () => deps.doc.dirty,
-        syncRunButtonState: () => deps.host.syncRunButtonState(),
-        updateStatus: () => deps.host.updateStatus(),
-        renderCsvTableView: (doc) => deps.host.renderCsvTableView(doc),
+        cancelAutoSave: () => deps.doc?.cancelAutoSave(),
+        scheduleAutoSave: () => deps.doc?.scheduleAutoSave(),
+        getDirty: () => deps.doc?.dirty ?? false,
+        syncRunButtonState: () => deps.host.syncRunButtonState?.(),
+        updateStatus: () => deps.host.updateStatus?.(),
+        renderCsvTableView: (doc) => deps.host.renderCsvTableView?.(doc),
     });
     const {
         applyAlwaysOnTop, applyCodeGuides, applyCodeWrap, applyReadOnlyMode, applyReadOnlyToDoc,
@@ -966,10 +979,10 @@ if (elsDialogs.settings) {
 
     // 字数统计（settings-wordcount.ts）：本分节的缓存与计时器随实现一起搬走
     const wordCount = createWordCount({
-        getFile: () => deps.doc.file,
-        getMode: () => deps.doc.currentMode,
-        els: {stCount: deps.ui.els.stCount},
-        updateWritingStats: () => deps.host.updateWritingStats(),
+        getFile: () => deps.doc?.file ?? null,
+        getMode: () => deps.doc?.currentMode ?? '',
+        els: {stCount: deps.ui.els?.stCount},
+        updateWritingStats: () => deps.host.updateWritingStats?.(),
     });
     const {countWords, cursorPositionForDoc, scheduleWordCount, updateWordCount} = wordCount;
 

@@ -215,14 +215,15 @@ export function normalizeSettings(deps: SettingsNormalizeDeps): any {
     s.aiWidgetAllocation = s.aiWidgetAllocation !== false;
     s.aiWidgetModel = s.aiWidgetModel !== false;
     s.aiWidgetChart = s.aiWidgetChart !== false;
+    s.aiWidgetHtml = s.aiWidgetHtml !== false;
     // 任务清单默认展开（默认关 = 收起成一行进度摘要）
     s.aiTodosDefaultExpanded = s.aiTodosDefaultExpanded === true;
     // AI 工作时自动收起编辑区（默认关；存量配置缺该键即视为关，不会悄悄改布局）
     s.aiAutoCollapseEditor = s.aiAutoCollapseEditor === true;
     // AI 过程区始终折叠（默认关；存量配置缺该键即视为关，不改变既有展开习惯）
     s.aiAlwaysCollapse = s.aiAlwaysCollapse === true;
-    // 过程步骤样式（默认 'card' 胶囊；白名单外的值一律回落，避免旧配置 / 手改写坏渲染分支）
-    s.aiToolChainStyle = s.aiToolChainStyle === 'quote' ? 'quote' : 'card';
+    // 过程步骤样式（默认 'quote' 引用块；白名单外的值一律回落，避免旧配置 / 手改写坏渲染分支）
+    s.aiToolChainStyle = s.aiToolChainStyle === 'card' ? 'card' : 'quote';
     // 新标签页打开时自动展开编辑区（默认开；存量配置缺该键即视为开）
     s.editorExpandOnNewTab = s.editorExpandOnNewTab !== false;
     s.aiMaxSessions = Math.min(500, Math.max(2, Number(s.aiMaxSessions) || 50));

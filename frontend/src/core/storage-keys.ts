@@ -55,6 +55,8 @@ export const AI_AGENT_PRESET_GRANT_KEY_PREFIX = 'cadt.ai.agent-preset-grant.';
 export const WINDOW_SESSION_KEY = 'cadt.session.v1';
 export const WINDOW_SESSION_HARNESS_KEY = 'cadt.session.harness.v1';
 // 按工作区保存的环境（软切换 / 新窗口打开另一工作区时恢复该工作区上次的布局）。
+// 跨窗口工作区外观/成员变更通知通道。只传失效通知，不写 localStorage。
+export const WORKSPACE_PROFILE_CHANNEL = 'cadt.workspace.profiles-changed.v1';
 export const WORKSPACE_SESSIONS_KEY = 'cadt.workspace-sessions.v1';
 // 浏览器标签页的恢复快照 + 「哪个窗口持有」标记（多窗口下同一批标签页只恢复一次）。
 export const BROWSER_TABS_KEY = 'cadt.browser-tabs.v1';

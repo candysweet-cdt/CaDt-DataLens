@@ -24,11 +24,19 @@ import {serviceLogs, servicesOfPlugin, serviceStatus, startService, stopService}
 // 之所以做成模块级函数而不是工厂方法：调用方是 settings-ui 的 openSettings，那里没有页面实例，
 // 而 openAppPageTab 只收 pageId、不收第二参数。
 let pendingCenterSegment: string | null = null;
+let pendingMarketPreset: '' | 'offline-voice-input' | 'onnx' | 'dataset' | undefined;
 let applyCenterSegment: ((seg: string) => boolean) | null = null;
+
+/** 只由已核实的内部深链调用。预设在 owner 的真实市场界面已挂载后消费，不跨窗传文本。 */
+export function requestPluginCenterMarket(preset: '' | 'offline-voice-input' | 'onnx' | 'dataset') {
+    pendingMarketPreset = preset;
+    requestPluginCenterSegment('market');
+}
 
 /** 请求打开插件中心并切到某段（segment 为空则落到「已安装」）。模块级，不依赖工厂实例。 */
 export function requestPluginCenterSegment(segment?: string) {
     const seg = String(segment || '').trim();
+    if (seg !== 'market') pendingMarketPreset = undefined;
     pendingCenterSegment = seg || null;
     // 已挂载 → 立即切段并吃掉排队项；未挂载时 showCenterSegment 因 centerBody 为空返回 false，
     // pending 留给 mountCenter 消费（不清空，否则标签页永远落不到目标段）
@@ -1428,7 +1436,13 @@ function showCenterSegment(id?: any): boolean {
     syncCenterActions(key);
     syncCenterCrumb(key);
     if (key === 'installed') renderPluginsPane();
-    else if (key === 'market') renderPluginMarket(false);
+    else if (key === 'market') {
+        const preset = pendingMarketPreset;
+        pendingMarketPreset = undefined;
+        const search = centerDock?.querySelector<HTMLInputElement>('#plugin-market-search');
+        if (search && preset !== undefined) search.value = preset;
+        renderPluginMarket(false);
+    }
     else if (key === 'config') renderPluginConfig();
     else renderPluginSettingsPane(key);
     return true;

@@ -41,6 +41,9 @@ import './styles/writing.css';      // 写作模式
 import './styles/settings.css';     // 设置页 + 表单控件 + 应用页面
 import './styles/onboarding.css';    // 首次启动向导 + 首屏示意图
 import './styles/overlay.css';      // 浮层动画 + AI 群聊 + 辅助独立窗
+import './shell/workspace/workspace-profile-dialog.css';
+import './shell/workspace/workspace-repo-ownership.css';
+import './explorer/workspace/workspace-member-tree.css';
 import './styles/theme-light.css';  // 浅色主题覆盖（必须最后）
 import './reading.css';
 import DOMPurify from 'dompurify';
@@ -49,6 +52,9 @@ import {detectFormat, formats, isSupportedFile, pluginFormats} from './core/form
 import {allFormatDefs, defaultFormatSettings, createDefaultSettings} from './core/format-settings.ts';
 import {installTooltip, setTooltipActionHandler} from './core/ui/tooltip.ts';
 import {createExplorer} from './explorer/explorer.ts';
+import {createWorkspaceFilePreview} from './shell/workspace/workspace-file-preview.ts';
+import {invalidateWorkspaceRepoOwnership} from './shell/workspace/workspace-repo-ownership.ts';
+import {browseWorkspaceFolder, observeWorkspaceProfiles, workspaceProfileForPath, watchWorkspaceMembers} from './shell/workspace/workspace-profile-view.ts';
 import {createOnboardingView, installOnboardingInputLock} from './onboarding/onboarding-view.ts';
 import {desktopNotifyTargets} from './ai/core/ai-notify-policy.ts';
 import {createSidebarFilter} from './explorer/sidebar-filter.ts';
@@ -124,12 +130,13 @@ import {createAIGroupWiring} from './ai/group/ai-group-wiring.ts';
 // app_control 代建智能体 / 群聊：数据层纯函数（模型清单/关键词解析/校验/群草稿）+ 唯一 id 生成
 import {agentsUpsert, listModelOptions, resolveModelByKeyword} from './ai/agent/ai-agent-model.ts';
 import {buildGroupDraft} from './ai/group/ai-group-model.ts';
-import {isOfficialPluginSource, pluginInstallRoute, pluginUninstallRoute} from './ai/security/ai-app-approval.ts';
+import {autoStartRoute, isOfficialPluginSource, pluginInstallRoute, pluginUninstallRoute} from './ai/security/ai-app-approval.ts';
 import {buildActionApprovalSpec} from './core/action-approval-spec.ts';
 import {
-    applySettingsValue, buildSettingsTree, coerceSettingsValue,
+    applySettingsValue, buildSettingsTree, coerceSettingsValue, SCOPE_ROUTED_SETTING_IDS,
     describeSettingsInput, describeSettingsValue, findSettingsRow, settingsRowSnapshot,
 } from './settings/runtime/settings-tree.ts';
+import {loadAutoStartRow, settleAutoStartRow} from './settings/runtime/autostart-control.ts';
 import {aiNowId, AI_DEFAULT_SYSTEM_PROMPT} from './ai/core/ai-constants.ts';
 import {createCursorThemes} from './shell/cursor-themes.ts';
 import {createTerminalUI} from './terminal/terminal-ui.ts';
@@ -151,6 +158,7 @@ import {createSchemaPanel} from './editor/tools/schema-panel.ts';
 import {createDiffDialog} from './editor/tools/diff-dialog.ts';
 import {createJsonQuery} from './editor/tools/json-query.ts';
 import {createGlobalSearch} from './explorer/global-search.ts';
+import './explorer/workspace/workspace-search.css';
 import {createShiftDoubleTap} from './core/ui/shift-double-tap.ts';
 import {keymap, comboSpecFromText} from './core/keymap.ts';
 import {DOUBLE_SHIFT, getShortcut} from './core/keybindings.ts';
@@ -209,6 +217,9 @@ import {isDocReadOnly, isTabReadOnlyFixed, isTabReadOnlyLocked} from './core/rea
 import {listScratchDrafts, isScratchPath, scratchDir} from './core/scratch.ts';
 import {tabKindOf} from './core/tab-kinds.ts';
 import {APP_PAGES, appPageGroups, appPageOf, setPluginPageResolver} from './core/app-pages.ts';
+import {awaitSettingsDirectoryHidden, presentSettingsDiagnostic, presentSettingsDirectoryPage, settingsOwnerRequest, settingsOwnerView} from './settings/runtime/settings-owner-destination.ts';
+import {requestPluginCenterMarket} from './settings/panes/settings-pane-plugins.ts';
+import {requestExternalVoiceConfig} from './settings/panes/settings-pane-external-tools.ts';
 import {overlayStack} from './core/ui/overlay-stack.ts';
 import {createDialogDrag} from './core/ui/dialog-drag.ts';
 import {loadWailsRuntime, createRuntimeAdapter, createBackendProxy} from './core/wails-runtime.ts';
@@ -582,6 +593,13 @@ const structureCache = new Map();
 const STRUCTURE_CACHE_LIMIT = 12;
 services.register({id: 'workspace', create: () => new WorkspaceService()});
 const wsSvc = services.get('workspace');
+let notifySearchRootChanged: (() => void) | undefined;
+function setWindowWorkspaceFolderForSearch(path: string | null) {
+    const changed = wsSvc.folder !== path;
+    wsSvc.folder = path;
+    notifySearchRootChanged?.();
+    if (changed) invalidateWorkspaceRepoOwnership();
+}
 // 窗口级提问服务（拆分工作单 B21）：AI 向用户提问的在途请求 / resolve / 计时器 / 暂停剩余 /
 // 未提交草稿 / 终态归它所有（state/ai-user-questions-service.ts）。懒创建，面板构造时经
 // buildAIPanelDeps 注入**同一实例**；dispose 会把未结算请求按「窗口已关闭」归还（组合根暂未接退出路径）。
@@ -634,7 +652,11 @@ const viewRootMod = createViewRoot({
     logFrontend: (...args: any[]) => (logFrontend as any)(...args),
     sessionPathKey: (path) => sessionPathKey(path),
     // 视图根真正变化时发插件 opened 事件（覆盖所有 applyViewRoot 路径，含多工作区分支）
-    onRootChanged: (root: any) => pluginHostWiring.emitEvent(getPluginHookBus(), 'opened', root, null),
+    onRootChanged: (root: any) => {
+        notifySearchRootChanged?.();
+        invalidateWorkspaceRepoOwnership();
+        pluginHostWiring.emitEvent(getPluginHookBus(), 'opened', root, null);
+    },
 });
 const {
     currentRoot, applyViewRoot, followSessionWorkspace, followActiveSession, installSessionFollow,
@@ -1038,10 +1060,19 @@ const uiSvc = new UiShellService({
 // 兜底提示词由这里注入——服务是 state/ 层的纯状态所有者，不认识 AI 文案。
 const aiPromptCacheSvc = new AIPromptCacheService({defaultPrompt: AI_DEFAULT_SYSTEM_PROMPT});
 
+let settingsOwnerGeneration: string | undefined;
+async function openSettingsOwnerDestination(destination: string, directory = false): Promise<boolean> {
+    const generation = settingsOwnerGeneration;
+    try {
+        await backend.OpenSettingsOwnerPage((directory ? 'directory/' : '') + settingsOwnerRequest(destination, generation));
+        return generation === settingsOwnerGeneration;
+    } catch (error) {
+        if (generation === settingsOwnerGeneration) flash(String(error), true);
+        return false;
+    }
+}
 function settingsPageInOwner(page: string) {
-    if (!inSettingsWindow()) return openAppPageTab(page);
-    void backend.OpenSettingsOwnerPage(page).catch((err: unknown) => flash(String(err), true));
-    return null;
+    return inSettingsWindow() ? openSettingsOwnerDestination(page) : openAppPageTab(page);
 }
 const settingsUI = createSettingsUI({
     nativeWindow: hasWails,
@@ -1090,10 +1121,16 @@ const settingsUI = createSettingsUI({
         updateStatus: () => updateStatus(),
         updateWritingStats: () => updateWritingStats(),
         openAppPageTab: (pageId: string) => settingsPageInOwner(pageId),
+        openOwnerDestination: openSettingsOwnerDestination,
     },
     ai: {
-        get panel() { return aiPanel; },
-        init: () => initAIPanel(),
+        refreshPane: () => {
+            const panel = ensureAiPanel();
+            if (panel && typeof panel.refreshSettings === 'function') {
+                try { panel.refreshSettings(); } catch (e) { flash('刷新 AI 设置失败：' + String(e), true); }
+            }
+        },
+        applyDisplaySettings: () => aiPanel?.applySettings(),
     },
 });
 const {
@@ -1205,6 +1242,8 @@ const writingUI = createWritingUI({
     get renderMarkdownPreview() { return renderMarkdownPreview; },
     get rt() { return rt; },
     get runArgsText() { return runArgsText; },
+    // The settings window doesn't own the editor's run quotas or its output dock.
+    requestDiagnostic: settingsEntry ? (ext: string) => openSettingsOwnerDestination('run-selftest-' + ext) : undefined,
     get runController() { return runController; },
     get saveDoc() { return saveDoc; },
     get scheduleWordCount() { return scheduleWordCount; },
@@ -1308,8 +1347,7 @@ const onboardingView = createOnboardingView({
     openModelSettings: () => {
         onboardingView.pause();
         try {
-            openSettings('models');
-            resumeOnboardingWhenSettingsClosed();
+            resumeOnboardingWhenSettingsClosed(openSettings('models'));
         } catch (e) {
             console.warn('[onboarding] 打开模型设置失败', e);
             onboardingView.resume();
@@ -1334,18 +1372,35 @@ const onboardingView = createOnboardingView({
 
 // 等设置窗（含 dialog-mask 遮罩）整体关掉后回调一次。观察遮罩而不是设置窗本身：
 // 设置页里再开子弹窗（确认框等）会临时藏起设置窗，但遮罩只在整体关闭（closeDialogs）时才隐藏。
-function resumeOnboardingWhenSettingsClosed(): void {
+let cancelOnboardingSettingsWatch: (() => void) | undefined;
+function resumeOnboardingWhenSettingsClosed(opening: Promise<unknown> | void): void {
+    cancelOnboardingSettingsWatch?.();
     const mask = document.getElementById('dialog-mask');
     if (!mask || typeof MutationObserver === 'undefined') {
         onboardingView.resume();
         return;
     }
-    let off: (() => void) | undefined;
-    const done = () => { observer.disconnect(); off?.(); onboardingView.resume(); };
+    let stopped = false;
+    let off: (() => void) | undefined, offDirectory: (() => void) | undefined;
+    cancelOnboardingSettingsWatch = () => { stopped = true; observer.disconnect(); off?.(); offDirectory?.(); };
+    const done = () => {
+        if (stopped) return;
+        cancelOnboardingSettingsWatch?.();
+        onboardingView.resume();
+    };
     const observer = new MutationObserver(() => {
         if (mask.classList.contains('hidden')) done();
     });
-    if (hasWails) off = appEvents.onApp('settings-window-closed', done);
+    if (hasWails) {
+        off = appEvents.onApp('settings-window-closed', done);
+        offDirectory = appEvents.onWindow('settings-directory-hidden', (id: unknown) => {
+            void awaitSettingsDirectoryHidden(id, opening, {
+                verify: ticket => backend.SettingsDirectoryReceipt(ticket, 'hidden'),
+                active: () => !stopped && mask.classList.contains('hidden'),
+                resume: done,
+            });
+        });
+    }
     observer.observe(mask, {attributes: true, attributeFilter: ['class']});
 }
 
@@ -1353,7 +1408,10 @@ function resumeOnboardingWhenSettingsClosed(): void {
 const aboutOnboardingBtn = document.getElementById('about-onboarding');
 if (aboutOnboardingBtn) {
     aboutOnboardingBtn.addEventListener('click', () => {
-        if (inSettingsWindow()) { void backend.OpenSettingsOwnerPage('onboarding'); closeDialogs(); return; }
+        if (inSettingsWindow()) {
+            void openSettingsOwnerDestination('onboarding').then(ok => { if (ok) closeDialogs(); });
+            return;
+        }
         closeDialogs();
         onboardingView.open();
     });
@@ -1820,7 +1878,7 @@ const explorerOps = createExplorerOps({
     get switchMode() { return switchMode; },
     get updateWindowTitle() { return updateWindowTitle; },
     get workspaceFolder() { return wsSvc.folder; },
-    set workspaceFolder(v) { wsSvc.folder = v; },
+    set workspaceFolder(v) { setWindowWorkspaceFolderForSearch(v); },
     // 「当前根」：单工作区=窗口工作区，多工作区=聚焦会话的工作区。
     // 本模块只有 workspaceFolder 用于**写回窗口绑定**（重命名/移动后改根），
     // 那必须是真值；「临时文件落哪 / 是否可用 / 复制相对路径」读这个。
@@ -1965,7 +2023,7 @@ const {
 // 工作区打开族（MB4）：域逻辑在 shell/workspace-open.ts，宿主状态经 getter/setter 延迟求值。
 const workspaceOpen = createWorkspaceOpen({
   get workspaceFolder() { return wsSvc.folder; },
-  set workspaceFolder(v) { wsSvc.folder = v; },
+  set workspaceFolder(v) { setWindowWorkspaceFolderForSearch(v); },
   get file() { return docSvc.file; },
   get backend() { return backend; },
   get settings() { return settings; },
@@ -2271,6 +2329,14 @@ function initExplorer() {
     const explorer = createExplorer({
         body: els.sbBody,
         titleEl: els.sbTitle,
+        workspaceMembers: {
+            profileFor: workspaceProfileForPath, observe: observeWorkspaceProfiles,
+            browse: (request: Parameters<typeof browseWorkspaceFolder>[1]) => browseWorkspaceFolder(backend, request),
+            watch: typeof backend.WorkspaceWatchMembers === 'function' ?
+                (epoch: number, requests: Parameters<typeof watchWorkspaceMembers>[2]) => watchWorkspaceMembers(backend, epoch, requests) : undefined,
+            copyPath: (path: string) => { void copyText(path, '工作区路径'); },
+            preview: previewWorkspaceFile,
+        },
         refreshBtn: els.sbRefresh,
         revealBtn: els.sbReveal,
         filterBtn: els.sbFilterBtn,
@@ -2447,7 +2513,11 @@ const windowPanes = createWindowPanes({
         get elsSettings() { return elsSettings; },
         openActivitySettings: () => settingsUI.openSettingsAtRow('general', elsSettings.activityLog),
     },
-    directory: {openAppPageTab: id => settingsPageInOwner(id), closeSettings: () => closeDialogs(), iconSvg},
+    directory: {
+        openAppPageTab: id => inSettingsWindow() ? openSettingsOwnerDestination(id, true) : openAppPageTab(id),
+        closeSettings: () => { if (!inSettingsWindow()) closeDialogs(); },
+        iconSvg,
+    },
     hooks: {
         analyzeDangerousCommand, sessionPathKey: ws => sessionPathKey(ws),
         runOnce: () => lifecycleHooksCtl.runForWorkspace(currentRoot() || ''),
@@ -2600,7 +2670,14 @@ const findBar = createFindBar({
     get groupOfDoc() { return groupOfDoc; },
 });
 const {closeFindBar, ensureFindBarHost, findState, findTarget, focusFindEditor, openFindBar, runFind} = findBar;
+const previewWorkspaceFile = createWorkspaceFilePreview(backend, path => { void copyText(path, '工作区路径'); });
 const globalSearch = createGlobalSearch({
+    memberFiles: settingsEntry ? undefined : {
+        profile: workspaceProfileForPath,
+        observe: observeWorkspaceProfiles,
+        search: request => backend.WorkspaceSearchLiteral(request),
+        preview: (hit,isCurrent) => previewWorkspaceFile(hit.ref,hit.revision,hit.qualifiedPath,{line:hit.line,isCurrent}),
+    },
     get backend() { return backend; },
     get els(): any { return els; },
     // 命中定位转调主漏斗（nav-history 埋点随之生效），不再自带近重复实现；
@@ -2615,6 +2692,7 @@ const globalSearch = createGlobalSearch({
     get workspaceFolder() { return currentRoot(); },
 });
 const {isGlobalSearchOpen, openGlobalSearch} = globalSearch;
+notifySearchRootChanged = globalSearch.onSearchWorkspaceChanged;
 
 // 全局搜索的「双击 Shift」触发判定（JetBrains 式）：两次干净轻按 + 中间无其它键 + 输入法隔离。
 // 触发在 keyup 结算，见下方 keydown / keyup 两个捕获监听。
@@ -3110,9 +3188,26 @@ if (rt) {
     });
     installWindowCommands({
         appEvents: scopedEvents, openTargets, handleNotifyActivation, handleReuseSessionRequest,
+        openSettingsDirectoryPage: payload => void presentSettingsDirectoryPage(payload, {
+            open: openAppPageTabAndWait, boundWorkspace: () => wsSvc.folder,
+            receipt: (id, stage) => backend.SettingsDirectoryReceipt(id, stage),
+            error: message => flash(message, true),
+        }),
         openSettingsOwnerPage: page => {
-            if (typeof page === 'string' && APP_PAGES.some(item => item.id === page)) openAppPageTab(page);
-            else if (page === 'onboarding') onboardingView.open();
+            const view = settingsOwnerView(page);
+            if (!view) return;
+            if (view.diagnostic) {
+                presentSettingsDiagnostic(view.diagnostic, {scope: () => wsSvc.folder || '', confirm: openConfirmDialog,
+                    run: lang => {
+                        if (typeof runController.selfTest !== 'function') throw new Error('当前编辑窗口无法运行自检');
+                        return runController.selfTest(lang);
+                    }, error: text => flash(text, true)});
+                return;
+            }
+            if (view.page === 'onboarding') { onboardingView.open(); return; }
+            if (view.market !== undefined) requestPluginCenterMarket(view.market);
+            if (view.voice) requestExternalVoiceConfig(view.voice);
+            openAppPageTab(view.page);
         },
         openMemo: locator => memoJumpHook?.(locator),
         openTerminal: () => toggleDockView('terminal'),
@@ -3120,6 +3215,7 @@ if (rt) {
     });
     installWorkspaceEvents({
         appEvents: scopedEvents, currentRoot, currentExplorer, handleExternalDocChanges,
+        memberOwner: () => typeof wailsWindowName === 'string' ? wailsWindowName : '',
         attributePluginServiceWrites: createServiceWriteAttribution({backend, flash}),
         onMemoChange: payload => memoWorkspaceEventHook?.(payload),
         onMemoResource: payload => memoResourceEventHook?.(payload),
@@ -3135,7 +3231,14 @@ if (rt) {
     });
     installWindowShutdown({
         lifetime: windowLifetime, backend, flushCsvCellEditor, clock: window,
-        flushMemo: () => memoFlushHook?.(), panel: () => aiPanel,
+        flushMemo: async () => (await auxWindowKind) === 'memo' ? auxWindowModes.prepareMemoShutdown() : memoApi?.flushAll?.(), panel: () => aiPanel,
+        memoReview: {
+            port: async () => (await auxWindowKind) === 'memo' ? auxWindowModes.requireMemoPort() : memoApi,
+            vote: (id, status) => backend.MemoCloseVote(id, status),
+            notify: (message, discard) => discard
+                ? openConfirmDialog(message, discard, '舍弃未保存便签并关闭', '便签未保存', 'danger')
+                : (window.__auxWindowMode === 'memo' ? auxWindowModes.notifyMemoCloseFailure(message) : flash(message, true)),
+        },
     });
     if (!settingsEntry) void backend.WindowRoutesReady?.().catch((e: Error) => console.warn('启动路由回执失败',e));
     browserElementPickCtl = createBrowserElementPickController({
@@ -3379,7 +3482,8 @@ const bridgeUI = createBridgeUI({
     settingsEntry, auxWindowKind,
     get startSettingsWindowMode() { return () => startStandaloneSettings({
         getRoute: () => backend.GetSettingsWindowRoute(),
-        workspace: path => { wsSvc.folder = path; windowPanes.syncPlanWorkspace(); },
+        ownerGeneration: generation => { settingsOwnerGeneration = generation; },
+        workspace: path => { setWindowWorkspaceFolderForSearch(path); windowPanes.syncPlanWorkspace(); },
         onNavigate: fn => {
             windowLifetime.appEvents.onWindow('settings-window-navigate', () => {
                 windowPanes.suspendPlanWorkspace();
@@ -3454,6 +3558,7 @@ const {
     createBgTermView,
     createAppPageView,
     openAppPageTab,
+    openAppPageTabAndWait,
     gitGroupCollapsed,
     gitRootDir,
     gitStateCache,
@@ -3633,6 +3738,9 @@ const appActionRegistry = createAIToolRegistry([
         aiPanel: () => aiPanel, settings: () => settings, rtFullscreen: () => rtFullscreen,
         // 宿主写入口：模块不得直接改 settings（deps 面判据「零写宿主状态」），只经 setter。
         setSetting: (key, value: any) => { settings[key] = value; },
+        // 开机自启等按权限档路由的行（full 直通 / edit·auto 审批 / read 拒绝）；其余行沿用「非低风险即审批」
+        settingRowRoute: (id: string, scope: any) => (SCOPE_ROUTED_SETTING_IDS[id] ? autoStartRoute(scope) : null),
+        lazySettingRows: {load: () => loadAutoStartRow(document), settled: () => settleAutoStartRow(document)},
     }),
     // 会话统计 + 活动/补丁九动作（MB7f）：bundle 落 shell/app-action-session-activity.ts
     createAppSessionActivityActions({

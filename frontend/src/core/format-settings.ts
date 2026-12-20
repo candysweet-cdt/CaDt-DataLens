@@ -149,14 +149,16 @@ export function createDefaultSettings(deps: {defaultNewFileMenu: () => any}) {
         aiAssistantCard: false,
         aiInlineWidgets: true,
         aiWidgetAllocation: true, aiWidgetModel: true, aiWidgetChart: true,
+        // html 围栏活卡：脚本在沙箱 iframe 里运行（默认开；关闭后退回静态卡片）
+        aiWidgetHtml: true,
         // 任务清单默认展开（默认收起：只占一行进度摘要，设置页可改）
         aiTodosDefaultExpanded: false,
         // AI 回合开始时自动收起编辑区，把内容区位置让给对话（默认关：会改变布局，须主动开启）
         aiAutoCollapseEditor: false,
         // AI 过程区（思考链 / 工具卡 / 中间回复）从流式开始就默认收起，只显示最终结果（默认关）
         aiAlwaysCollapse: false,
-        // 过程步骤（工具调用链）的呈现样式：'card' 胶囊卡片（默认，保持既有观感）/ 'quote' 引用块一行一步
-        aiToolChainStyle: 'card',
+        // 过程步骤（工具调用链）的呈现样式：'quote' 引用块一行一步（默认）/ 'card' 胶囊卡片
+        aiToolChainStyle: 'quote',
         // 编辑区被收起时，任何新标签页打开都自动展开（默认开；仅停靠分屏生效）
         editorExpandOnNewTab: true,
         aiMaxSessions: 50,

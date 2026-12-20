@@ -54,6 +54,7 @@ type WritingUIDeps = {
     reloadActive?: any;
     requestReload?: any;
     runArgsText?: any;
+    requestDiagnostic?: (language: string) => Promise<boolean>;
     runController?: any;
     scheduleWordCount?: any;
     selectSettingsPane?: any;

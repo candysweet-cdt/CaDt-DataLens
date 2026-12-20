@@ -87,3 +87,19 @@ export function stripPerWindowLayout(snapshot: unknown): Record<string, unknown>
     for (const key of PER_WINDOW_LAYOUT_KEYS) delete out[key];
     return out;
 }
+
+// 主窗传入全量重绘，查看窗只重绘外观。允许宿主在回调期间通过 isApplying() 阻断广播回声。
+export function createRemoteSettingsSync(getSettings: () => Record<string, unknown>, repaint: () => void) {
+    let applying = false;
+    function applyRemoteSettings(values: unknown) {
+        if (applying || !values || typeof values !== 'object' || Array.isArray(values)) return;
+        applying = true;
+        try {
+            const changed = mergeSettingsInto(getSettings(), stripPerWindowLayout(values));
+            if (changed.length) repaint();
+        } finally {
+            applying = false;
+        }
+    }
+    return {applyRemoteSettings, isApplying: () => applying};
+}

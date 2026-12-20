@@ -3,7 +3,7 @@ import {createIconButton} from '../../core/ui/public.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {PER_WINDOW_LAYOUT_KEYS} from './settings-sync.ts';
 
-type Route = {pane?: string; row?: string; workspace?: string};
+type Route = {pane?: string; row?: string; workspace?: string; generation?: string};
 export const inSettingsWindow = () => document.body.classList.contains('settings-window');
 export function rowTarget(el: HTMLElement | null): string {
     if (!el) return '';
@@ -22,10 +22,24 @@ export function serializeSettingsSnapshot(settings: Record<string, unknown>, sto
     return JSON.stringify(out);
 }
 
+/** A failed shared-storage write must not be broadcast as a committed preference.
+ * A later successful retry clears the failure. It never saves another window's layout. */
+export function createSnapshotWriter(save: () => void, onError: (message: string) => void) {
+    let failed = false;
+    return {
+        write(): boolean {
+            try { save(); failed = false; return true; }
+            catch (error) { failed = true; onError('设置未保存，可重试：' + String(error)); return false; }
+        },
+        failed: () => failed,
+    };
+}
+
 type HostDeps = {
     getRoute(): Promise<Route | null>;
     onNavigate(fn: () => void): void;
     workspace(value: string): void;
+    ownerGeneration?(value: string | undefined): void;
     apply(): void;
     open(pane: string): void;
     locate(pane: string, row: HTMLElement): void;
@@ -102,12 +116,14 @@ export async function startStandaloneSettings(d: HostDeps): Promise<void> {
     let epoch = 0, first = true;
     const navigate = async () => {
         const own = ++epoch;
+        d.ownerGeneration?.(undefined);
         const route = await d.getRoute().catch(error => {
             console.warn('读取设置页位置失败，打开通用设置', error);
             return null;
         });
         if (own !== epoch) return;
         d.workspace(route?.workspace || '');
+        d.ownerGeneration?.(route?.generation);
         if (first) {first = false; d.apply();}
         // Never interpolate renderer or CLI input into a CSS selector.
         const pane = Array.from(document.querySelectorAll<HTMLElement>('.snav-item[data-pane], .settings-pane[data-pane]'))

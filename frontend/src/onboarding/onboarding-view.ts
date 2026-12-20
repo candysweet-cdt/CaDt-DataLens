@@ -95,6 +95,11 @@ const MODES: Record<Mode, {name: string; icon: string; description: string; sett
 const PANEL_LAYOUT: Setting[] = [
     {key: 'aiPanelSide', label: 'AI 面板停靠位置', choices: [['left', '左侧'], ['right', '右侧']]},
 ];
+// 界面显示：过程步骤（思考 / 工具调用链）的呈现样式。属于通用设置，完成时经 commitSettings 落盘。
+const PANEL_DISPLAY: Setting[] = [
+    {key: 'aiToolChainStyle', label: '过程步骤样式', detail: '思考与工具调用过程的呈现方式。',
+     choices: [['quote', '引用块'], ['card', '胶囊卡片']]},
+];
 const PANEL_CHAT: Setting[] = [
     {key: 'suggestNext', label: '预测下一句', detail: '回复结束后建议下一条消息，按 Tab 采纳。符合条件时会额外请求一次模型。'},
 ];
@@ -199,7 +204,7 @@ export function createOnboardingView(deps: OnboardingDeps) {
     function fieldsFor(id: Step, values: Values): Setting[] {
         switch (id) {
             case 'common': return MODES[mode].settings;
-            case 'panel': return [...PANEL_LAYOUT, ...PANEL_CHAT, ...PANEL_PERMISSIONS];
+            case 'panel': return [...PANEL_LAYOUT, ...PANEL_DISPLAY, ...PANEL_CHAT, ...PANEL_PERMISSIONS];
             case 'harness': return HARNESS_SETTINGS;
             case 'appearance': return appearance;
             default: return [];
@@ -274,10 +279,11 @@ export function createOnboardingView(deps: OnboardingDeps) {
                 <p class="ob-goto-note">还没配置模型？去 设置 → 模型 添加账号，配好回来这里继续。</p>
             </div>`;
             const cards = settingsCard(PANEL_LAYOUT, values, '布局')
+                + settingsCard(PANEL_DISPLAY, values, '界面显示')
                 + settingsCard(PANEL_CHAT, values, '对话体验')
                 + settingsCard(PANEL_PERMISSIONS, values, '权限与审批');
             const preview = previewPanel('界面预览', '编辑区与会话', modePreview(values));
-            return ['设置 AI 面板', '调整面板位置、默认权限和输入框里的建议。',
+            return ['设置 AI 面板', '调整面板位置、显示样式、默认权限和输入框里的建议。',
                 aiLoad?.values ? `<div class="ob-columns"><div class="ob-setting-stack">${goto}${cards}</div>${preview}</div>` : status];
         }
         const preview = id === 'appearance' ? appearancePreview(values) : previewPanel('界面预览', item.name, modePreview(values));

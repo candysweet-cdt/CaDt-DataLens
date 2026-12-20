@@ -278,6 +278,10 @@ FunctionEnd
 
 Section "uninstall"
   !insertmacro wails.setShellContext
+  # Remove only this installed copy; never remove another portable copy.
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "CaDt-DataLens"
+  StrCmp $0 '"$INSTDIR\${PRODUCT_EXECUTABLE}" --tray' 0 +2
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "CaDt-DataLens"
 
   # 先撤销文件关联/右键菜单/PATH/Agent Skill，再删除程序文件；%APPDATA% 下的配置保留
   nsExec::ExecToLog '"$INSTDIR\${PRODUCT_EXECUTABLE}" "--unintegrate=all"'

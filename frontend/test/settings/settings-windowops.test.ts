@@ -40,12 +40,13 @@ test('settings-sync.js：对象键必须按值比较，Object.is 直通会被禁
         '不得直接用 Object.is 比较对象键——回声永远误报变更');
 });
 
-test('settings-ui.js：跨窗合并入口必须先剥布局键（侧栏状态不镜像到别的窗口）', () => {
-    const src = read('settings/settings-ui.ts');
+test('跨窗唯一合并入口必须先剥布局键（侧栏状态不镜像到别的窗口）', () => {
+    assert.match(read('settings/settings-ui.ts'), /createRemoteSettingsSync\(\(\) => deps\.settings\.value/);
+    const src = read('settings/runtime/settings-sync.ts');
     const at = src.indexOf('function applyRemoteSettings');
     assert.ok(at >= 0, 'applyRemoteSettings 应存在');
     const body = src.slice(at, src.indexOf('\n}', at));
-    assert.ok(body.includes('mergeSettingsInto(deps.settings.value, stripPerWindowLayout(values))'),
+    assert.ok(body.includes('mergeSettingsInto(getSettings(), stripPerWindowLayout(values))'),
         'applyRemoteSettings 是广播 + 方案 C 重读的共同必经点，合并前必须过 stripPerWindowLayout');
     assert.ok(!/mergeSettingsInto\(deps\.settings,\s*values\)/.test(body),
         '不得把未剥离的 payload 直并进内存——布局键会被远端快照覆盖');
@@ -110,11 +111,10 @@ test('统一入口：mergeSettingsInto 调用全仓只有 applyRemoteSettings �
     for (const file of walkJs(SRC_ROOT)) {
         const text = readFileSync(file, 'utf8');
         const isSync = file.endsWith(join('settings', 'runtime', 'settings-sync.ts'));
-        const isSettingsUi = file.endsWith(join('settings', 'settings-ui.ts'));
+
         const calls = (text.match(/mergeSettingsInto\(/g) || []).length;
-        if (isSync) continue; // 定义处
-        if (isSettingsUi) {
-            assert.equal(calls, 1, 'settings-ui.js 里只允许 applyRemoteSettings 调一次');
+        if (isSync) {
+            assert.equal(calls, 2, '只允许定义及 applyRemoteSettings 唯一调用点');
         } else if (calls > 0) {
             offenders.push(file + ' x' + calls);
         }

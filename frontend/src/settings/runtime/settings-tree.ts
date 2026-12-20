@@ -80,7 +80,15 @@ const HIGH_RISK_IDS = new Set([
     'plugin-path-mode',
     'orch-opt-final-review-default',
     'opt-file-assoc', 'opt-context-menu', 'opt-agent-skill', 'opt-path-cmd', 'opt-developer-mode',
+    'opt-auto-start',
 ]);
+
+// 按权限档路由的行：审批与否由权限策略表决定（full 直通 / edit·auto 审批 / read 拒绝），
+// 不走通用的「低风险直接、中/高风险审批」。键 = 行 id，值 = permission-policy 的能力名；
+// 路由函数在 ai/security/ai-app-approval.ts，经组合根注入 set_setting_row。
+export const SCOPE_ROUTED_SETTING_IDS: Record<string, string> = {
+    'opt-auto-start': 'app_autostart',
+};
 
 // 中风险：资源 / 保留 / 执行行为 / 上下文注入量。
 const MEDIUM_RISK_IDS = new Set([
@@ -124,6 +132,7 @@ const RISK_REASONS: Record<string, string> = {
     'plugin-path-mode': '插件目录模式：插件代码将以应用权限运行',
     'opt-file-assoc': '注册系统文件关联（写注册表）',
     'opt-context-menu': '注册资源管理器右键菜单（写注册表）',
+    'opt-auto-start': '开机自启会写入系统启动项（注册表），登录后在通知区域启动程序',
     'opt-agent-skill': '写入全局 Agent Skill 目录',
     'opt-path-cmd': '把 datalens 命令加入用户 PATH',
     'opt-developer-mode': '开发者模式会记录更多调试信息并开放调试入口',

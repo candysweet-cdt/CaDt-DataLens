@@ -16,6 +16,9 @@ const mockPeer = peerPreview(id=>{
     else window.dispatchEvent(new CustomEvent('peerchat:preview',{detail:id}));
 });
 
+import type {WorkspaceProfile, WorkspaceProfileDraft, WorkspaceReference} from '../core/workspace/workspace-profile-path.ts';
+const mockWorkspaceProfiles = new Map<string, WorkspaceProfile>();
+
 const mockScenario = new URLSearchParams(location.search);
 
 // dev mock 的 id 自增器：AICommandStart / AIScheduleCreate 用。此前 JS 里直接调用
@@ -1002,6 +1005,9 @@ const mockBackend: any = {
         return 'C:\\mock\\ai-sessions\\_unbound\\' + String(id) + '\\session.v1.jsonl';
     },
     async AISessionRead(id: any) {
+        if (id==='monitor-demo' && globalThis.location?.pathname==='/monitor.html') {
+            return JSON.stringify({t:'header',title:'示例会话'})+'\n'+JSON.stringify({t:'msg',mid:'demo',m:{role:'user',content:'只读监控示例。'}});
+        }
         const item = mockAISessions.get(String(id));
         // window.__mockSessionTooLarge = true 可模拟超限会话（S2「打开即自动整理」链路的 dev 联调）。
         if (window.__mockSessionTooLarge) {
@@ -1737,6 +1743,10 @@ const mockBackend: any = {
     async ExportStructureText() { return null; },
     async DebugConsoleRead(offset: any) {
         const all = window.__mockDebugEntries || [];
+        if (globalThis.location?.pathname === '/debug-console.html') {
+            const data = all.slice(Math.max(0, Number(offset) || 0)).map((entry: unknown) => JSON.stringify(entry)).join('\n');
+            return {offset: all.length, data};
+        }
         return all.slice(Number(offset) || 0);
     },
     async WatchWorkspace() { return null; },
@@ -1758,6 +1768,88 @@ const mockBackend: any = {
         return null;
     },
     // 「本进程已打开过」账本：mock 用同一个 Map 复现首次/重复语义（归一化同真实后端）。
+
+    async WorkspaceSearchLiteral(request: {workspaceId: string; revision: number; scope: 'all' | 'member'; rootId?: string;
+        kind: 'name' | 'text'; query: string; caseSensitive: boolean; limit: number}) {
+        const p = mockWorkspaceProfiles.get(request.workspaceId);
+        if (!p || p.revision !== request.revision) throw Error('工作区配置已变化，请刷新');
+        const [major] = p.roots.filter(item => item.id === p.major);
+        const sides = p.roots.filter(item => item.id !== p.major);
+        const roots = request.scope === 'all' ? [major,...sides] : sides.filter(item => item.id === request.rootId);
+        if (!roots.length || roots.some(root => !root)) throw Error('该来源不存在');
+        const match = (text: string) => request.caseSensitive ? text.includes(request.query) :
+            text.toLowerCase().includes(request.query.toLowerCase());
+        const relativePath = 'src/config.json';
+        const results = roots.flatMap(root => {
+            const text = request.kind === 'name' ? 'config.json' : JSON.stringify({mockSource:root.alias}, null, 2).split('\n')[1];
+            if (!match(text)) return [];
+            const entry = {workspaceId:p.id,rootId:root.id,relativePath,displayPath:root.alias+'::'+relativePath};
+            return [request.kind === 'text' ? {...entry,line:2} : entry];
+        }).slice(0,request.limit);
+        return {workspaceId:p.id,revision:p.revision,limit:request.limit,reachedLimit:results.length===request.limit,results,
+            sources:roots.map(root=>({rootId:root.id,alias:root.alias,state:'searched',skippedNonText:0}))};
+    },
+    async WorkspacePreviewFile(ref: WorkspaceReference, revision: number, limit: number) {
+        const profile = mockWorkspaceProfiles.get(ref.workspaceId);
+        const root = profile?.roots.find(item => item.id === ref.rootId);
+        if (!root || profile?.revision !== revision) throw Error('工作区配置已变化，请刷新');
+        if (ref.relativePath !== 'src/config.json') throw Error('不支持该预览');
+        const text = JSON.stringify({mockSource: root.alias}, null, 2);
+        const byteCount = new TextEncoder().encode(text).byteLength;
+        if (byteCount > limit) throw Error('超出预览文本大小');
+        return {...ref, revision, text, byteCount};
+    },
+    async WorkspaceBrowseFolder(ref: WorkspaceReference, revision: number, limit: number) {
+        const profile = mockWorkspaceProfiles.get(ref.workspaceId);
+        const root = profile?.roots.find(item => item.id === ref.rootId);
+        if (!root || profile?.revision !== revision) throw Error('工作区配置已变化，请刷新');
+        const files = ref.relativePath === ''
+            ? [{name: 'src', relativePath: 'src', isDir: true}]
+            : ref.relativePath === 'src' ? [{name: 'config.json', relativePath: 'src/config.json', isDir: false}] : [];
+        return {...ref, revision, entries: files.slice(0, limit), truncated: files.length > limit};
+    },
+    async WorkspaceWatchMembers(epoch: number, reqs: {ref: WorkspaceReference; revision: number; token: string}[]) {
+        if (!Number.isInteger(epoch) || epoch <= 0 || reqs.length > 12) return [];
+        return reqs.filter(req => {
+            const p = mockWorkspaceProfiles.get(req.ref.workspaceId);
+            return p?.revision === req.revision && p.major !== req.ref.rootId && p.roots.some(root => root.id === req.ref.rootId);
+        }).map(req => req.token);
+    },
+    async WorkspaceRepoOwnership(workspaceId: string, revision: number) {
+        const profile = mockWorkspaceProfiles.get(workspaceId);
+        if (!profile || profile.revision !== revision) throw Error('工作区配置已变化，请重新读取');
+        return {
+            workspaceId, revision,
+            rows: profile.roots.map(root => ({
+                rootId: root.id, alias: root.alias, primary: root.id === profile.major, kind: 'unknown',
+            })),
+        };
+    },
+    async WorkspaceProfiles() {
+        return [...mockWorkspaceProfiles.values()];
+    },
+    async WorkspaceSaveProfile(raw: WorkspaceProfileDraft) {
+        const existing = [...mockWorkspaceProfiles.values()].find(profile => {
+            const path = profile.roots.find(root => root.id === profile.major)?.path;
+            return !!path && legacyPathKey(path) === legacyPathKey(raw.roots[raw.majorIndex]?.path || '');
+        });
+        if (!raw.id && existing) return existing;
+        const prior = raw.id ? mockWorkspaceProfiles.get(raw.id) : undefined;
+        if (raw.id && (!prior || prior.revision !== raw.expectedRevision)) throw Error('工作区配置已变化，请重新读取');
+        const roots = raw.roots.map(root => ({...root, id: root.id || crypto.randomUUID()}));
+        const id = raw.id || crypto.randomUUID();
+        const profile: WorkspaceProfile = {
+            id, revision: (prior?.revision || 0) + 1, name: raw.name, icon: raw.icon,
+            color: raw.color, major: roots[raw.majorIndex].id, roots, retiredAliases: prior?.retiredAliases || [],
+        };
+        mockWorkspaceProfiles.set(id, profile);
+        return profile;
+    },
+    async WorkspaceRemoveProfile(id: string, revision: number) {
+        if (mockWorkspaceProfiles.get(id)?.revision !== revision) throw Error('工作区配置已变化，请重新读取');
+        mockWorkspaceProfiles.delete(id);
+    },
+
     async WorkspaceMarkOpened(dir: any) {
         const map = window.__mockOpenedWorkspaces || (window.__mockOpenedWorkspaces = {});
         const key = legacyPathKey(dir || '')
@@ -2428,6 +2520,13 @@ const mockBackend: any = {
             console.warn('[mock] onboarding 写入失败', e);
         }
     },
+    async GetAutoStartState() {
+        return {supported:true,enabled:mockAutoStart,registered:mockAutoStart,blocked:false,path:''};
+    },
+    async SetAutoStart(on: boolean) {
+        mockAutoStart=on;
+        return {supported:true,enabled:on,registered:on,blocked:false,path:''};
+    },
     async GetCloseAction() {
         if (!window.__mockCloseAction) window.__mockCloseAction = 'ask';
         return window.__mockCloseAction;
@@ -2437,6 +2536,8 @@ const mockBackend: any = {
     async QuitApp() { this._calls.push('quit-app'); },
     async ForceQuitAll() { window.__mockForceQuitAll = (window.__mockForceQuitAll || 0) + 1; },
     // --quit 优雅退出的窗口 ack（真实后端按窗口名去重；mock 记数即可）
+    // DEV 不持有原生退出尝试，不能伪造持仓窗口批准。
+    async MemoCloseVote(_id: string, _status: string) { return false; },
     async AppGracefulQuitAck() { window.__mockGracefulQuitAck = (window.__mockGracefulQuitAck || 0) + 1; },
     async GetIntegrationStatus() {
         if (!window.__mockIntegration) {
@@ -2494,9 +2595,11 @@ const mockBackend: any = {
         window.__mockTermShells[id] = usedShell;
         window.__mockTermLogs = window.__mockTermLogs || {};
         window.__mockTermPush = window.__mockTermPush || {};
+        let end = 0;
         const push = (data: any) => {
+            end += new TextEncoder().encode(data).length;
             window.__mockTermLogs[id] = String(window.__mockTermLogs[id] || '') + data;
-            if (rt && rt.EventsEmit) rt.EventsEmit('term-out', {id, data});
+            if (rt && rt.EventsEmit) rt.EventsEmit('term-out', {id, data, end: String(end)});
         };
         window.__mockTermPush[id] = push;
         setTimeout(() => {
@@ -2527,7 +2630,7 @@ const mockBackend: any = {
             truncated,
             exited: false,
             exitCode: 0,
-            bytes: text.length,
+            bytes: new TextEncoder().encode(text).length,
         };
     },
     async TermList() {
@@ -2568,10 +2671,22 @@ const mockBackend: any = {
     async OpenLightView(path: any) { this._calls.push('open-light:' + path); },
     async OpenLivePreview(path: any) { this._calls.push('open-preview:' + path); },
     async GetStartupMemo() { return window.__mockAuxWindowKind === 'memo' ? {scope: 'global', workspace: ''} : null; },
-    async GetStartupMonitorSession() { return null; },
-    async GetStartupDiff() { return null; },
-    async GetStartupLight() { return window.__mockAuxWindowKind === 'light' ? {path: ''} : null; },
-    async GetStartupPreview() { return window.__mockAuxWindowKind === 'preview' ? {path: '', origin: ''} : null; },
+    async GetStartupMonitorSession() {
+        return globalThis.location?.pathname === '/monitor.html'
+            ? {sessionId: 'monitor-demo', kind: 'session', origin: 'main', workspace: ''} : null;
+    },
+    async GetStartupDiff() {
+        if (globalThis.location?.pathname === '/diff.html') return {left: mockDir + 'sample.json', right: mockDir + 'sample.yaml'};
+        return null;
+    },
+    async GetStartupLight() {
+        if (globalThis.location?.pathname === '/light-view.html') return {path: mockDir + 'sample.json'};
+        return window.__mockAuxWindowKind === 'light' ? {path: ''} : null;
+    },
+    async GetStartupPreview() {
+        if (globalThis.location?.pathname === '/preview.html') return {path: mockDir + 'notes.md', origin: 'main'};
+        return window.__mockAuxWindowKind === 'preview' ? {path: '', origin: ''} : null;
+    },
     async PeerRoomCreate(title: string,names: string[]) { return mockPeer.PeerRoomCreate(title,names); },
     async PeerRooms() { return mockPeer.PeerRooms(); },
     async PeerSend(command: PeerCommand) { return mockPeer.PeerSend(command); },
@@ -3284,7 +3399,7 @@ const mockBackend: any = {
             status: 'ok',
             title: 'CaDt-DataLens 1.1.0',
             notes: '## 本次更新\n\n- 新增检查更新与帮助菜单\n- 优化文件属性对话框\n- 修复若干问题',
-            pageUrl: 'https://gitee.com/candysweet-cdt/CaDt-DataLens/releases',
+            pageUrl: 'https://gitee.com/candysweet-cdt/CaDt-DataLens/releases/tag/v1.1.0',
             downloadUrl: 'https://gitee.com/candysweet-cdt/CaDt-DataLens/releases',
             downloadName: 'CaDt-DataLens-1.1.0-amd64-installer.exe',
             publishedAt: '2026-11-20T10:00:00+08:00',
@@ -5010,7 +5125,8 @@ const mockBackend: any = {
     },
     async OpenAIFloatWindow(root: any) { window.__mockAIFloatRoot = root; return null; },
     async OpenSettingsWindow(pane: string, row: string) { this._calls.push('settings-window:' + pane + ':' + row); },
-    async GetSettingsWindowRoute() { return {pane: window.__mockStartupSettings || 'general', workspace: '', row: ''}; },
+    async GetSettingsWindowRoute() { return {pane: window.__mockStartupSettings || 'general', workspace: '', row: '', generation: '0'}; },
+    async SettingsDirectoryReceipt(_id: string, _stage: string) { return false; },
     async OpenSettingsOwnerPage(page: string) { this._calls.push('settings-owner-page:' + page); },
     async OpenSettingsInMainWindow(pane: any) { window.__mockOpenSettingsInMain = pane; return null; },
     async ConsumeStartupSettings() { const pane = window.__mockStartupSettings || ''; window.__mockStartupSettings = ''; return pane; },
@@ -5166,6 +5282,13 @@ const mockBackend: any = {
         if (window.__mockMemoWatch) delete window.__mockMemoWatch[String(scope) + '|' + String(workspace || '')];
     },
     // ---- AI 产物 / 工作日志 / 配置备份 ----
+    async AITurnReviewBegin() { return ''; },
+    async AITurnReviewSave() { return {attempted:false}; },
+    async AITurnReviewSeal(_session: string, turn: string) { return {status:'missing', turn}; },
+    async AITurnReviewRead(_session: string, turn: string) { return {status:'missing', turn}; },
+    async AITurnReviewPolicy() {},
+    async AITurnReviewPin() {},
+    async AITurnReviewClear() {},
     async AIArtifactWrite(sessionID: any, name: any, content: any) {
         const key = String(sessionID) + '/' + String(name);
         window.__mockArtifacts = window.__mockArtifacts || {};
@@ -5195,6 +5318,17 @@ const mockBackend: any = {
     // ---- 截图 / 浏览器归属 ----
     async CaptureAppScreenshot() { return MOCK_PIXEL_PNG; },
     async CaptureAppScreenshotRegion(x: any, y: any, width: any, height: any) { return MOCK_PIXEL_PNG; },
+    // ---- 屏幕截图（internal/screencap）：dev 没有真实屏幕，握手回固定窗口名、区域恒未命中 ----
+    async ScreenCaptureStart() {},
+    async ScreenCaptureProgress(stage: any) { return 'capture'; },
+    async ScreenCaptureRegionAt(x: any, y: any) { return {found: false, x: 0, y: 0, width: 0, height: 0}; },
+    async ScreenCaptureFinish(dataURL: any, action: any) {
+        return {ok: true, canceled: false, copied: action === 'copy', path: '', message: 'dev mock：没有真的' + (action === 'copy' ? '复制' : '保存')};
+    },
+    async ScreenCaptureDismiss() {},
+    async GetScreenCaptureSettings() {
+        return {supported: false, enabled: true, hotkey: 'Ctrl+Alt+X', hotkeyRegistered: false, saveDir: '', copyOnSave: false, defaultSaveDir: ''};
+    },
     async BrowserCloseByOwner(hwnd: any) { return 0; },
     async BrowserEnsureZ(id: any) { return null; },
     // ---- 补丁族：内存表模拟「保存 → 列出 → 预览 → 应用 / 回滚 / 删除」----
@@ -5403,3 +5537,5 @@ const rt = mockRt;
 window.__mockRt = mockRt;
 
 export {mockBackend, mockRt};
+
+let mockAutoStart = false;

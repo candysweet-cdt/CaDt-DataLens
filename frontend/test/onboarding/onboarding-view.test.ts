@@ -14,7 +14,7 @@ function wizard(harness?: Parameters<typeof createOnboardingView>[0]['harness'])
         addEventListener: (_type: string, listener: EventListener) => { handleClick = listener; },
         querySelector: () => ({focus() {}, scrollTop: 0}),
     };
-    const settings = {autoSave: false, theme: 'dark', writingFontSize: 16, showBanners: true, aiFloatMode: 'dock', aiPanelSide: 'right'};
+    const settings = {autoSave: false, theme: 'dark', writingFontSize: 16, showBanners: true, aiFloatMode: 'dock', aiPanelSide: 'right', aiToolChainStyle: 'quote'};
     const committed: unknown[] = [];
     // 与 onboarding-view.ts 的 SettingValue（string | number | boolean）同口径：harness 写入含 defaultScope 字符串档位。
     const harnessWrites: Array<Record<string, string | number | boolean>> = [];
@@ -81,7 +81,7 @@ test('首次设置默认选中编程模式，可继续配置或改选其他模�
     assert.equal((root.innerHTML.match(/<li[ >]/g) ?? []).length, 4);
 });
 
-test('AI 面板页只管停靠位置、预测下一句与权限审批，完成时一并保存', async () => {
+test('AI 面板页覆盖停靠位置、显示样式、预测下一句与权限审批，完成时一并保存', async () => {
     const {root, click, done, visibility, committed, harnessWrites} = wizard();
     click({obNext: ''});
     assert.match(root.innerHTML, /解释 load 函数/);
@@ -94,12 +94,18 @@ test('AI 面板页只管停靠位置、预测下一句与权限审批，完成�
     assert.doesNotMatch(root.innerHTML, /id="ob-(aiFloatMode|aiSendKey|aiShowThinking|autoTitle)"/);
     assert.match(root.innerHTML, /class="ob-main"[\s\S]+class="ob-ai"/);
     assert.match(root.innerHTML, /id="ob-suggestNext"[^>]+aria-pressed="true"/);
+    // 界面显示样式（过程步骤样式）：两项都列出，默认选中引用块
+    assert.match(root.innerHTML, /data-ob-setting="aiToolChainStyle"[\s\S]+>引用块<\/button>[\s\S]+>胶囊卡片<\/button>/);
+    assert.match(root.innerHTML, /id="ob-aiToolChainStyle-0"[^>]+aria-pressed="true"/);
+    assert.match(root.innerHTML, /id="ob-aiToolChainStyle-1"[^>]+aria-pressed="false"/);
     assert.match(root.innerHTML, /data-ob-models/);
     assert.match(root.innerHTML, /前往模型配置/);
     assert.match(root.innerHTML, /<span class="ob-input-prediction">为 load 补充测试<\/span><kbd>Tab<\/kbd>/);
     assert.doesNotMatch(root.innerHTML, /id="ob-notifySystem"/);
     click({obChoice: '0'}, {key: 'aiPanelSide'});
     assert.match(root.innerHTML, /class="ob-ai left"[\s\S]+class="ob-main"/);
+    click({obChoice: '1'}, {key: 'aiToolChainStyle'});
+    assert.match(root.innerHTML, /id="ob-aiToolChainStyle-1"[^>]+aria-pressed="true"/);
     click({}, {key: 'suggestNext', pressed: true});
     click({obChoice: '2'}, {key: 'defaultScope'});
     click({}, {key: 'autoClassifier'});
@@ -112,6 +118,7 @@ test('AI 面板页只管停靠位置、预测下一句与权限审批，完成�
     click({obNext: ''});
     click({obNext: ''});
     assert.match(root.innerHTML, /<dt>AI 面板停靠位置<\/dt><dd>左侧<\/dd>/);
+    assert.match(root.innerHTML, /<dt>过程步骤样式<\/dt><dd>胶囊卡片<\/dd>/);
     assert.match(root.innerHTML, /<dt>默认读写权限<\/dt><dd>自动审批<\/dd>/);
     assert.match(root.innerHTML, /<dt>AI 分类器复核<\/dt><dd>开启<\/dd>/);
     assert.match(root.innerHTML, /<dt>Windows 系统通知<\/dt><dd>关闭<\/dd>/);
@@ -124,7 +131,7 @@ test('AI 面板页只管停靠位置、预测下一句与权限审批，完成�
     assert.deepEqual(harnessWrites, [
         {suggestNext: false, notifySystem: false, defaultScope: 'auto', autoClassifier: true},
     ]);
-    assert.deepEqual(committed, [{aiPanelSide: 'left'}]);
+    assert.deepEqual(committed, [{aiPanelSide: 'left', aiToolChainStyle: 'card'}]);
     assert.deepEqual(done, ['code']);
     assert.deepEqual(visibility, ['guide-opened', 'guide-closed', 'ai-opened']);
 });

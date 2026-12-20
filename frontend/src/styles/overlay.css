@@ -1,3 +1,7 @@
+@import './windows/preview.css';
+@import './windows/aux-window.css';
+@import './windows/light-view.css';
+
 /* overlay.css
  * 浮层与独立窗：AI 群聊 / 入场动画 / 使用统计 / 辅助独立窗
  *
@@ -1250,6 +1254,7 @@ body.monitor-only #main-pane,
 body.monitor-only #ai-panel,
 body.monitor-only #statusbar,
 body.monitor-only #enc-popover,
+body.diff-only > #app,
 body.diff-only #toolbar,
 body.diff-only #activity-bar,
 body.diff-only #sidebar,
@@ -1258,58 +1263,6 @@ body.diff-only #ai-panel,
 body.diff-only #statusbar,
 body.diff-only #enc-popover { display: none !important; }
 
-.aux-window-head {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 5px 8px 5px 12px;
-    background: var(--panel2);
-    border-bottom: 1px solid var(--border);
-    user-select: none;
-    --wails-draggable: drag;
-}
-.aux-window-head button,
-.aux-window-head .monitor-status { --wails-draggable: no-drag; }
-.aux-window-title {
-    flex: none;
-    font-size: var(--fs-12);
-    font-weight: 600;
-    color: var(--text);
-    white-space: nowrap;
-}
-.aux-window-pill {
-    flex: none;
-    max-width: 40%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: var(--fs-11);
-    color: var(--muted);
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: var(--r-full);
-    padding: 1px 8px;
-}
-.aux-window-spacer { flex: 1; min-width: 0; }
-.aux-window-btn {
-    border: none;
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-    font: inherit;
-    padding: 3px 6px;
-    border-radius: var(--r-xs);
-    display: flex;
-    align-items: center;
-}
-.aux-window-btn:hover { color: var(--text); background: var(--panel); }
-.aux-window-body {
-    flex: 1;
-    min-height: 0;
-    position: relative;
-    overflow: auto;
-}
 body.memo-only .aux-window-body { overflow: hidden; }
 
 /* 辅助窗轻提示（无状态栏）：底部浮动条 */
@@ -1413,28 +1366,6 @@ body.memo-only .aux-window-body { overflow: hidden; }
 }
 .monitor-status.running { color: var(--ok, #5aa469); }
 
-/* 文件对比窗：复用对话框的 .diff-line / .diff-sem-* 配色 */
-.diff-window-root { display: flex; flex-direction: column; height: 100%; }
-.diff-window-summary {
-    flex: none;
-    padding: 6px 12px;
-    font-size: var(--fs-12);
-    color: var(--muted);
-    border-bottom: 1px solid var(--border);
-    background: var(--panel);
-}
-.diff-window-output {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 8px 0 16px;
-    font-family: var(--mono, monospace);
-    font-size: var(--fs-12);
-    line-height: 1.5;
-}
-.diff-window-output .diff-line { display: block; padding: 0 12px; white-space: pre; }
-.diff-window-same { color: var(--muted); padding: 18px 12px; font-size: var(--fs-12); }
-
 /* ===== 辅助独立窗第二批（轻量查看 light-only / 实时预览 preview-only）===== */
 body.light-only,
 body.preview-only {
@@ -1443,6 +1374,8 @@ body.preview-only {
     height: 100vh;
     overflow: hidden;
 }
+/* 查看窗把标题栏和正文挂在 body，不能让主窗的 100vh 容器继续占位。 */
+body.light-only > #app,
 body.light-only #toolbar,
 body.light-only #activity-bar,
 body.light-only #sidebar,
@@ -1450,6 +1383,7 @@ body.light-only #main-pane,
 body.light-only #ai-panel,
 body.light-only #statusbar,
 body.light-only #enc-popover,
+body.preview-only > #app,
 body.preview-only #toolbar,
 body.preview-only #activity-bar,
 body.preview-only #sidebar,
@@ -1457,89 +1391,6 @@ body.preview-only #main-pane,
 body.preview-only #ai-panel,
 body.preview-only #statusbar,
 body.preview-only #enc-popover { display: none !important; }
-
-/* 轻量查看窗 */
-.light-view-root { display: flex; flex-direction: column; height: 100%; }
-.light-view-meta {
-    flex: none;
-    padding: 5px 12px;
-    font-size: var(--fs-11);
-    color: var(--muted);
-    border-bottom: 1px solid var(--border);
-    background: var(--panel);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-.light-view-body {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 10px 14px 18px;
-    box-sizing: border-box;
-}
-.light-view-code {
-    margin: 0;
-    font-family: var(--mono, monospace);
-    font-size: var(--fs-12);
-    line-height: 1.55;
-    white-space: pre;
-    tab-size: 4;
-}
-.light-view-img {
-    display: block;
-    max-width: 100%;
-    margin: 8px auto;
-}
-.light-view-hint {
-    margin-top: 8px;
-    font-size: var(--fs-12);
-    color: var(--muted);
-}
-.light-view-center {
-    text-align: center;
-    padding: 32px 0;
-}
-
-/* 实时预览窗 */
-.preview-view-root { display: flex; flex-direction: column; height: 100%; }
-.preview-view-body {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 14px 18px 24px;
-    box-sizing: border-box;
-}
-.preview-view-md, .preview-view-html { font-size: var(--fs-13); line-height: 1.7; max-width: 860px; margin: 0 auto; }
-.preview-view-md h1, .preview-view-html h1 { font-size: 1.5em; }
-.preview-view-md pre, .preview-view-html pre {
-    background: var(--panel2);
-    border-radius: var(--r-sm);
-    padding: 10px;
-    overflow-x: auto;
-    font-size: var(--fs-12);
-}
-.preview-view-md code, .preview-view-html code { font-size: var(--fs-12); }
-.preview-view-md table, .preview-view-html table { border-collapse: collapse; }
-.preview-view-md td, .preview-view-md th,
-.preview-view-html td, .preview-view-html th { border: 1px solid var(--border); padding: 4px 8px; }
-.preview-view-img, .preview-view-svg {
-    display: block;
-    max-width: 100%;
-    margin: 12px auto;
-}
-/* 预览失败说明（SVG 解码失败等）：居中文案，不占满屏 */
-.preview-view-error {
-    margin: 24px auto;
-    max-width: 560px;
-    padding: 14px 16px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
-    background: var(--panel2);
-    color: var(--muted);
-    font-size: var(--fs-13);
-    line-height: 1.7;
-}
 
 /* ---- 数据库连接页（src/db/）---- */
 .db-page { display: flex; height: 100%; min-height: 0; background: var(--bg); }

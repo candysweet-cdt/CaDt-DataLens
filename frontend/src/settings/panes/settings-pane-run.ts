@@ -358,7 +358,13 @@ function setupRunSettings(): void {
     }
     if (selfTestBtn) {
         selfTestBtn.addEventListener('click', () => {
-            if (selfTestLang && selfTestLang.value) deps.runController.selfTest(selfTestLang.value);
+            const ext = selfTestLang?.value;
+            if (!ext || !Object.hasOwn(SELF_TEST, ext)) return;
+            if (typeof deps.requestDiagnostic === 'function') {
+                void deps.requestDiagnostic(ext); // host surfaces routing failures; never run locally as fallback.
+            } else {
+                deps.runController.selfTest(ext);
+            }
         });
     }
     const profileSelect = document.getElementById('run-profile-select') as HTMLSelectElement | null;
