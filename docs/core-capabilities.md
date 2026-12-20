@@ -10,9 +10,11 @@
 |---|---|---|---|
 | HTML 转义 | `core/escape.ts` `escapeHtml` | 拼 `innerHTML` 的文本/属性，5 实体全转 | 业务模块里再写 `function escapeHtml`（护栏 `utility-duplication-guard` 拦） |
 | 字节/时间人可读 | `core/humanize.ts` `formatBytes` / `formatFullTime` / `relativeTime` | 体积、时长、相对时间展示 | 局部 `formatBytes`/`humanBytes`/`aiFormatBytes`/`relativeTime` 实现（委托包装可保留旧名） |
+| 色值人可读 | `core/humanize.ts` `formatColorHex` / `formatColorRgb`（2026-12-20 从取色器下沉） | 像素色值的 `#RRGGBB` / `rgb(r, g, b)` 展示——取色器（`editor/tools/image-pick.ts` 转调）与截图放大镜共用 | 业务模块里再写 `formatColorHex`；截图域不能为此跨域 import `editor/` |
+| 画布 / Blob 编码 | `core/image-clipboard.ts` `canvasToPngBlob` / `blobToDataURL` / `blobToPngBlob`（2026-12-20 补前两个） | 把画布编码成 PNG Blob、把 Blob 读成 data URL 交给绑定（截图导出） | 局部再包一层 `canvas.toBlob` Promise 或手写 `FileReader.readAsDataURL` |
 | 图标 | `core/icons.ts` `iconSvg` | 所有通用 UI 图标 | 内联 `<svg>`、局部图标表、MDL2 码位（`icon-guard` 拦） |
 | 表单控件 | `core/ui/form-controls.ts` `createSwitch/createCheckbox/createSelect/createInput/createTextarea/createNumber/createSlider/createPathInput` | 动态创建控件（数字步进 / 滑杆含 segments 分段 / 路径+浏览按钮） | 裸 `<input>/<select>/<textarea>`（`form-controls-factory` 拦） |
-| 弹层注册 | `core/ui/overlay-stack.ts` `overlayStack.open` | 对话框/模态/popover/菜单/灯箱 | 自挂全局 Esc 监听（`overlay-esc-guard` 拦）；自挂 document 外点关闭监听（`outside-click-guard` 拦） |
+| 弹层注册 | `core/ui/public.ts` `attachDismissibleLayer`（新代码一律走这个门面，2026-12-20；`core/ui/overlay-stack.ts` 的 `overlayStack.open` 是它的实现，存量文件直接 import） | 对话框/模态/popover/菜单/灯箱 | 自挂全局 Esc 监听（`overlay-esc-guard` 拦）；自挂 document 外点关闭监听（`outside-click-guard` 拦）；**新代码深引 `core/ui/*` 实现文件**（ui-scan 的 deep-import 口径：UI 债务是多重集，存量有预算、新增即红） |
 | 浮层定位 | `core/ui/popover-position.ts` `placePopover` | 锚点浮层的视口钳制/翻转 | 局部手写 `Math.max(8, Math.min(rect.left, ...))` |
 | 对话框拖动 | `core/ui/dialog-drag.ts` `createDialogDrag` | 对话框头部拖动 | 埋在某个业务模块里的 `startDialogDrag` |
 | 拖拽排序 | `core/ui/drag-reorder.ts` `createDragReorder` | 列表 / 标签条的拖动重排（起拖快照几何、drop 消费意图、边缘自动滚动；同尺寸用 shift 让位，尺寸不一的用 line 插入线） | 各域手写 dragstart/dragover/drop + margin 让位 + 用实时 `getBoundingClientRect()` 判定落点（让位动画会把目标从指针下推开，造成抖动与错位） |
@@ -34,6 +36,8 @@
 | 进度条 | `core/ui/progress.ts` `createProgressBar` | 轨道 + 填充的完成度条（0–100 钳制、同值不重排、同步 `aria-valuenow`；标签文案与行布局留给调用方自拼） | 各域再写一套 track/fill 的空 div 并手改 `style.width`（批量转换、桌面安装进度与更新下载已收编。阅读模式的 `.rd-progress-*` 不算重复：它吃阅读模式专属配色、轨道还能点击跳转，是另一种东西） |
 | 网页元素拾取脚本 | `editor/views/browser-element-pick-script.ts` `buildPickScript` / `buildPollScript` | 内置浏览器的拾取态（高亮框 + 信息卡 + iframe/shadow 深入 + 多选/框选 + `postMessage` 回传） | 另写一份注入脚本；改回传前缀却不同步 `internal/browser/browser_pick_windows.go` 与测试 |
 | 拾取载荷归一化 | `ai/chat/ai-element-attachment.ts` `normalizeElementPayload` / `elementAttachmentOf` | 页面 → 模型边界的白名单重建（字段截断、picks ≤8、本地/外部站点提示） | 把页面的 `postMessage` 对象直接塞进附件或 `<element_reference>` |
+| 活 HTML 卡片（沙箱 iframe） | `core/render/widget-live.ts` `buildLiveSrcdoc` / `stripLinkHints` / `mountLiveHtml`（CSP 与 CDN 白名单在 `core/render/visual-spec.ts` 的 `liveHtmlCsp` / `LIVE_HTML_CDN`） | 让 AI 输出的 HTML 跑脚本：源码原样进 `sandbox="allow-scripts"` 的 srcdoc iframe，CSP meta 是文档第一个元素；只在可见时挂载。`stripLinkHints` 剥掉 CSP 管不到的资源提示（`prerender` / `preconnect` / `dns-prefetch`）与 `<meta http-equiv>`，用 DOMParser 而不是正则 | 自己拼 `iframe.srcdoc`、自写 CSP meta、自挂 `message` 监听收卡片消息、用正则剥 `<link>`（会被 `<link/href=…>` 绕过）；`html` 围栏必须经 `enhanceWidgets` 进这条管线（Go 侧 `internal/runtimeguard` 是 `/wails/runtime` 的版本无关边界，2026-12-20） |
+| 卡片内主题样式 | `core/render/visual-spec.ts` `liveThemeCss` | 给不透明源的 iframe 文档注入主题：把 SHADOW_STYLE 引用到的变量按计算样式读出来（`var()` 已展开，带 `color-scheme`），`:host` 改写为 `:root` | 另抄一份色板、在 iframe 里读宿主 CSS 变量（继承不过去） |
 
 ## 语义相近但**不算**重复（别误合并）
 

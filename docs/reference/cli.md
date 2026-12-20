@@ -49,6 +49,7 @@ CaDt-DataLens.exe --full "D:\data\sample.json"
 | `--ai-float` | 只开 AI 浮窗 |
 | `--debug-console` | 只开调试控制台 |
 | `--harness` | 主窗口按 harness 形态启动（不恢复上次工作区，工作区由会话各自绑定） |
+| `--tray` | Windows 登录后在通知区启动；仅可单独使用。已有实例时显示主窗口，不打开调用方目录。其他平台正常显示主窗口。 |
 | `--quit` | 优雅退出已运行的实例（无实例时静默退出，不闪窗） |
 | `--version` / `-v` | 打印版本号 |
 | `--help` / `-h` | 打印完整参数帮助（含下文 headless 子命令用法） |
