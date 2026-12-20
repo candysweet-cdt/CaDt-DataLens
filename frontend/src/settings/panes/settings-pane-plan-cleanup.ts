@@ -387,16 +387,21 @@ export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
         state.notice = '';
         paint();
         let results: any[] | null = null;
+        let markerFailure = false;
         try {
             const items = selected.map(({name, mtimeMs}) => ({name, mtimeMs}));
             results = await backend.StorageClearPlanFiles(root, items) || [];
             await applySessionCleanup(results, selected);
         } catch (e) {
-            if (isCurrent(generation)) flashMsg('清理计划文件失败：' + ((e as Error)?.message || e), true);
+            markerFailure = !!results;
+            if (isCurrent(generation)) {
+                state.notice = (markerFailure ? '文件清理已执行，但防复活标记持久化失败：' : '清理计划文件失败：') + ((e as Error)?.message || e);
+                flashMsg(state.notice, true);
+            }
         } finally {
             if (isCurrent(generation)) {
                 state.busy = false;
-                if (results) summarize(results);
+                if (results && !markerFailure) summarize(results);
                 await scan(!!results);
             }
         }
@@ -435,17 +440,12 @@ export function createSettingsPanePlanCleanup(deps: PlanCleanupDeps) {
         if (!ids.length) return;
         const panel = aiPanelObj();
         const api = panel && panel.planCleanup;
-        if (api && typeof api.applyDeleted === 'function') {
-            await api.applyDeleted(ids);
-            return;
-        }
         const backend = backendObj();
-        if (typeof backend.AISessionMarkPlanCleared === 'function') {
-            try {
-                await backend.AISessionMarkPlanCleared(ids);
-            } catch (e) {
-                // 墓碑写失败不阻断删除结果汇报：主路径（清 activePlan）已尽力
-            }
+        const receipt = api && typeof api.applyDeleted === 'function'
+            ? (await api.applyDeleted(ids))?.marked
+            : await backend?.AISessionMarkPlanCleared?.(ids);
+        if (!Number.isSafeInteger(receipt) || receipt <= 0) {
+            throw new Error('未收到有效的写入回执，不能确认所有计划标记均已保存。');
         }
     }
 

@@ -8,7 +8,9 @@ package sessionstore
 
 import (
 	"context"
+	"datalens/internal/turnreview"
 	"strings"
+	"sync"
 
 	"datalens/internal/appdata"
 )
@@ -31,6 +33,9 @@ type Deps struct {
 	// Store 是已解析好根目录的存储实例（根壳在 NewApp 里按应用数据目录构造）。
 	// 为空表示「没有可用的应用数据目录」，此时各绑定返回 appdata.ErrNoRoot。
 	Store *Store
+	// ReviewRoot is an app-private directory, never a workspace or ai-artifacts.
+	ReviewRoot       string
+	WorkspaceForCall func(context.Context) string
 	// Owner 返回绑定调用方窗口名，用于跨窗口写权/回合租约的归属分桶。可为空。
 	Owner func(ctx context.Context) string
 	// Hooks 派生索引的标脏回调。可为空。
@@ -39,12 +44,25 @@ type Deps struct {
 
 // Service 是 AI 会话存储的绑定入口；每个方法成功后通知 Hooks（派生索引标脏）。
 type Service struct {
-	deps        Deps
-	historyGate chan struct{}
+	deps           Deps
+	historyGate    chan struct{}
+	reviewLife     sync.RWMutex
+	reviewMu       sync.Mutex
+	reviewNext     int64
+	reviewPending  map[string]*pendingReview
+	reviewChoice   sync.RWMutex
+	reviewSelected map[string]*reviewSelection
+	reviews        *turnreview.Store
 }
 
 // NewService 构造绑定入口。包内已有 New(root) 返回 *Store，故这里用 NewService 区分。
-func NewService(deps Deps) *Service { return &Service{deps: deps, historyGate: make(chan struct{}, 1)} }
+func NewService(deps Deps) *Service {
+	s := &Service{deps: deps, historyGate: make(chan struct{}, 1), reviewPending: make(map[string]*pendingReview)}
+	if deps.ReviewRoot != "" {
+		s.reviews = turnreview.New(deps.ReviewRoot)
+	}
+	return s
+}
 
 func (s *Service) store() (*Store, error) {
 	if s.deps.Store == nil {

@@ -79,6 +79,7 @@ const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
 function fixture(t: TestContext, withConfirm = true) {
     let root = '/fixture/a';
+    let writeMarkers: (ids: string[]) => Promise<number> = async () => 123;
     let storageVisible = true;
     let sessionMetas: Array<{id: string; workspace?: string}> = [];
     let deleteGate: ReturnType<typeof deferred<void>> | undefined;
@@ -106,7 +107,7 @@ function fixture(t: TestContext, withConfirm = true) {
             return wait.promise;
         },
         AISessionList: async () => sessionMetas.map(meta => JSON.stringify(meta)),
-        AISessionMarkPlanCleared: async (ids: string[]) => { tombstones.push(ids); },
+        AISessionMarkPlanCleared: async (ids: string[]) => { tombstones.push(ids); return writeMarkers(ids); },
         StorageReadPlanFile(root: string, name: string, mtimeMs: number) {
             const wait = deferred<string>();
             reads.push({root, name, mtimeMs, wait});
@@ -142,6 +143,7 @@ function fixture(t: TestContext, withConfirm = true) {
     }
     return {
         pane, button, finishScan, navigate, scans, reads, deletes, confirmations, messages, storage, tombstones,
+        setMarkerWriter: (fn: typeof writeMarkers) => { writeMarkers = fn; },
         setRootWithoutNavigation: (path: string) => { root = path; },
         setSessionMetas: (metas: typeof sessionMetas) => { sessionMetas = metas; },
         holdDelete: () => { deleteGate = deferred<void>(); return () => deleteGate?.resolve(undefined); },
@@ -285,4 +287,21 @@ test('普通设置回退：重绘进入新根后，已打开的旧确认不能�
     assert.deepEqual(f.deletes, [], '旧确认不得删除新工作区内同名文件');
     await settled;
     assert.equal(f.button('删除选中').disabled, true);
+});
+test('计划清理：实际删除后一直等待防复活落盘，失败不可继续报成功', async t => {
+    const f = fixture(t);
+    f.setSessionMetas([{id: 'known', workspace: '/fixture/a'}]);
+    await f.finishScan(file('plan-known.md'));
+    f.selectAll(); f.button('删除选中').click();
+    const mark = deferred<number>(); f.setMarkerWriter(() => mark.promise);
+    const done = f.confirmations[0]();
+    await tick();
+    assert.equal(f.deletes.length, 1);
+    assert.deepEqual(f.tombstones, [['known']]);
+    assert.equal(f.messages.some(m => m.includes('已删除')), false);
+    mark.resolve(0); await tick();
+    f.scans.at(-1)?.wait.resolve([]);
+    await done;
+    assert.ok(f.messages.some(m => m.includes('防复活') && m.includes('失败')), '必须显示持久写入失败');
+    assert.equal(f.messages.some(m => /^已删除/.test(m)), false, '不得用成功覆盖写入失败');
 });

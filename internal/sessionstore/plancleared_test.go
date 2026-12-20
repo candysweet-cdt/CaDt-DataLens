@@ -123,3 +123,24 @@ func TestPlanClearedRejectsInvalidSessionID(t *testing.T) {
 		t.Fatalf("非法 id 不该写入：%d", at)
 	}
 }
+
+// A real file-write failure is not a success receipt for the batch.
+func TestPlanClearedFailedWriteDoesNotAcknowledge(t *testing.T) {
+	root := t.TempDir()
+	s := New(root)
+	for _, id := range []string{"one", "two"} {
+		if err := os.Mkdir(filepath.Join(root, id), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A directory where the marker file should be deterministically fails atomic replace on each OS.
+	if err := os.Mkdir(filepath.Join(root, "two", PlanClearedFileName), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.MarkPlansCleared([]string{"one", "two"}, 123); got != 0 {
+		t.Fatalf("false successful receipt %d", got)
+	}
+	if got, _ := s.PlanClearedAt("one"); got != 123 {
+		t.Fatal("the completed first marker should remain")
+	}
+}

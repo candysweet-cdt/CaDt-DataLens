@@ -9,6 +9,8 @@
 package sessionstore
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -78,14 +80,35 @@ func (s *Store) MarkPlanCleared(id string, at int64) int64 {
 
 // MarkPlansCleared 批量写同一时间戳，返回实际使用的时间戳。
 func (s *Store) MarkPlansCleared(ids []string, at int64) int64 {
+	value, _ := s.markPlansClearedChecked(ids, at)
+	return value
+}
+
+// A receipt means every extant session has a durable marker; never ACK a partial write.
+func (s *Store) markPlansClearedChecked(ids []string, at int64) (int64, error) {
 	if at <= 0 {
 		at = nowMillis()
 	}
+	var errs []error
+	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
-		if id == "" {
+		if id == "" || seen[id] {
 			continue
 		}
-		_ = s.MarkPlanCleared(id, at)
+		seen[id] = true
+		path, err := s.planClearedPath(id)
+		if os.IsNotExist(err) {
+			continue
+		} // A deleted session has no live marker to write; do not recreate it.
+		if err == nil {
+			err = atomfile.WriteFileAtomic(path, []byte(strconv.FormatInt(at, 10)))
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("写入会话 %q 的计划清除标记失败：%w", id, err))
+		}
 	}
-	return at
+	if len(errs) > 0 {
+		return 0, errors.Join(errs...)
+	}
+	return at, nil
 }

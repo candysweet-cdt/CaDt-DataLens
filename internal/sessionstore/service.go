@@ -271,13 +271,15 @@ func (s *Service) AISessionDelete(id string) error {
 	if err != nil {
 		return err
 	}
+	s.reviewLife.Lock()
+	defer s.reviewLife.Unlock()
 	if err := store.Remove(id); err != nil {
 		return err
 	}
 	if s.deps.Hooks.Removed != nil {
 		s.deps.Hooks.Removed(id)
 	}
-	return nil
+	return s.dropDeletedReview(id)
 }
 
 func (s *Service) AISessionDeleteAll() error {
@@ -285,13 +287,15 @@ func (s *Service) AISessionDeleteAll() error {
 	if err != nil {
 		return err
 	}
+	s.reviewLife.Lock()
+	defer s.reviewLife.Unlock()
 	if err := store.RemoveAll(); err != nil {
 		return err
 	}
 	if s.deps.Hooks.Cleared != nil {
 		s.deps.Hooks.Cleared()
 	}
-	return nil
+	return s.dropDeletedReview("")
 }
 
 // AISessionPlanClearedAt 读该会话的计划「已清除」墓碑时间戳（毫秒；0 = 没有标记）。
@@ -313,5 +317,5 @@ func (s *Service) AISessionMarkPlanCleared(ids []string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return store.MarkPlansCleared(ids, nowMillis()), nil
+	return store.markPlansClearedChecked(ids, nowMillis())
 }

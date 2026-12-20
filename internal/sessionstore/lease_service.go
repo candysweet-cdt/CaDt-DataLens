@@ -52,8 +52,10 @@ type LeaseStatus struct {
 }
 
 type sessionLeaseEntry struct {
-	root    *resourcelease.Lease
-	session *resourcelease.Lease
+	// A successful Begin can never mint another receipt authority for this same lease.
+	reviewClaimed bool
+	root          *resourcelease.Lease
+	session       *resourcelease.Lease
 	// holders 持有者计数，按归属窗口名分桶：同窗口重入 +1，跨窗口 Busy。
 	holders map[string]int
 	owner   resourcelease.Owner
