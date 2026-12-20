@@ -1,0 +1,8 @@
+/.gradle/
+/.kotlin/
+/local.properties
+**/build/
+/out/
+/*.iml
+/.idea/
+/wire-live/

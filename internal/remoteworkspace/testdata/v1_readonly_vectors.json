@@ -1,0 +1,152 @@
+{
+  "catalog": {
+    "protocolVersion": 1,
+    "hostId": "h_demo",
+    "displayName": "DataLens 合成主机",
+    "workspaces": [
+      {
+        "ref": "w_demo",
+        "displayName": "合成工作区",
+        "sessions": [
+          {
+            "ref": "s_demo_story",
+            "title": "在途演示",
+            "capabilities": [
+              "session.read"
+            ]
+          },
+          {
+            "ref": "s_demo_quiet",
+            "title": "只读第二会话",
+            "capabilities": [
+              "session.read"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "initialSnapshot": {
+    "ref": "s_demo_story",
+    "epoch": "e_demo_story",
+    "revision": 1,
+    "seq": 1,
+    "messages": [
+      {
+        "id": "m_demo_question",
+        "role": "user",
+        "text": "这是一条合成问题。"
+      },
+      {
+        "id": "m_demo_reply",
+        "role": "assistant",
+        "text": "演示第一段🙂"
+      }
+    ],
+    "activeTurn": {
+      "id": "t_demo_story",
+      "messageId": "m_demo_reply",
+      "state": "running"
+    }
+  },
+  "quietSnapshot": {
+    "ref": "s_demo_quiet",
+    "epoch": "e_demo_quiet",
+    "revision": 1,
+    "seq": 0,
+    "messages": [
+      {
+        "id": "m_demo_quiet",
+        "role": "assistant",
+        "text": "另一个合成会话。"
+      }
+    ],
+    "activeTurn": null
+  },
+  "eventStream": [
+    {
+      "type": "heartbeat",
+      "epoch": "e_demo_story"
+    },
+    {
+      "epoch": "e_demo_story",
+      "seq": 2,
+      "revision": 1,
+      "type": "answer.delta",
+      "turnId": "t_demo_story",
+      "messageId": "m_demo_reply",
+      "text": "，演示续接。"
+    },
+    {
+      "epoch": "e_demo_story",
+      "seq": 3,
+      "revision": 2,
+      "type": "turn.finished",
+      "turnId": "t_demo_story",
+      "result": "completed"
+    }
+  ],
+  "finishedSnapshot": {
+    "ref": "s_demo_story",
+    "epoch": "e_demo_story",
+    "revision": 2,
+    "seq": 3,
+    "messages": [
+      {
+        "id": "m_demo_question",
+        "role": "user",
+        "text": "这是一条合成问题。"
+      },
+      {
+        "id": "m_demo_reply",
+        "role": "assistant",
+        "text": "演示第一段🙂，演示续接。"
+      }
+    ],
+    "activeTurn": null
+  },
+  "errors": [
+    {
+      "httpStatus": 400,
+      "body": {
+        "code": "invalid_cursor"
+      }
+    },
+    {
+      "httpStatus": 401,
+      "body": {
+        "code": "authentication_required"
+      }
+    },
+    {
+      "httpStatus": 403,
+      "body": {
+        "code": "origin_rejected"
+      }
+    },
+    {
+      "httpStatus": 404,
+      "body": {
+        "code": "not_found"
+      }
+    },
+    {
+      "httpStatus": 405,
+      "body": {
+        "code": "read_only"
+      }
+    },
+    {
+      "httpStatus": 410,
+      "body": {
+        "code": "snapshot_required"
+      }
+    },
+    {
+      "httpStatus": 429,
+      "body": {
+        "code": "busy"
+      }
+    }
+  ]
+}
