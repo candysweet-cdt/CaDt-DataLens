@@ -315,14 +315,23 @@ export function createTranscriptIncremental(deps: TranscriptIncrementalDeps): Tr
         return body;
     }
 
-    /** 过程体末尾的步骤链（.ai-chain）：连续工具卡归它，新卡只能挂进链条，不能散在 body 上。 */
+    /** 过程体末尾的步骤链（.ai-chain）：连续工具卡归它，新卡只能挂进链条，不能散在 body 上。
+     *  引用块样式下链包在独立步骤块 .ai-step-block 里（块 = 摘要头 + 块体 + 链）。 */
     function lastChainOf(body: HostLike): HostLike | null {
         const kids = body && body.childNodes;
         if (!kids || !kids.length) return null;
         for (let i = kids.length - 1; i >= 0; i--) {
             const node = kids[i];
             if (!node || node.nodeType !== 1) continue;
-            return (' ' + String(node.className || '') + ' ').includes(' ai-chain ') ? node : null;
+            const cls = ' ' + String(node.className || '') + ' ';
+            if (cls.includes(' ai-chain ')) return node;
+            if (cls.includes(' ai-step-block ')) {
+                const found = typeof node.querySelector === 'function'
+                    ? node.querySelector('.ai-step-block-body > .ai-chain')
+                    : null;
+                return found || null;
+            }
+            return null;
         }
         return null;
     }

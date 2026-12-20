@@ -1,6 +1,7 @@
 // 每面板一个实例。sessionId 管准备权和流槽；roundId 只路由增量，切换视图不转移所有权。
 // 不持有 DOM、审批、持久化和后端服务。发送内核负责租约，round-runner 负责落盘和释放。
 import {nextStartingTurnSeq, startingTurnSessions} from '../session/ai-session-inflight.ts';
+import {publishSession} from '../agent/ai-monitor-owned.ts';
 import type {StreamEventHandlers} from '../chat/ai-stream-event-handlers.ts';
 import type {SessionLike} from '../core/ai-contract-types.ts';
 
@@ -15,6 +16,7 @@ export type AITurnRuntimeDeps = {
 
 export function createAITurnRuntime(deps: AITurnRuntimeDeps) {
     const streams = new Map<string, any>();
+    const monitors = new WeakMap<object,{key:string;pub:ReturnType<typeof publishSession>}>();
     const startingTurns = startingTurnSessions();
     const startingTurnTokens = new Map<string, number>();
 
@@ -91,6 +93,8 @@ export function createAITurnRuntime(deps: AITurnRuntimeDeps) {
             clearTimeout(timer);
             stopTimers.delete(next);
         }
+        monitors.get(next)?.pub?.finish();
+        monitors.delete(next);
         streams.delete(next.sessionId);
         deps.syncView();
         deps.onTurnState(false, next.sessionId, deps.current()?.id === next.sessionId);
@@ -105,12 +109,28 @@ export function createAITurnRuntime(deps: AITurnRuntimeDeps) {
         return null;
     }
 
+    // 捕获本次 handler 可能替换的 assistant / roundId；监控只镜像，不负责事件路由。
+    function monitorFor(current: Parameters<typeof publishSession>[0]) {
+        const previous = monitors.get(current);
+        if (previous?.key === current.roundId) return previous;
+        previous?.pub?.finish();
+        const monitor = {key: current.roundId, pub: publishSession(current, current.assistant, current.roundId)};
+        monitors.set(current, monitor);
+        return monitor;
+    }
+
     function deliver(name: string, payload: any, streamHandlers: StreamEventHandlers) {
         const current = byRound(payload?.id);
-        if (!current) return;
+        if (!current || !Object.hasOwn(streamHandlers, name)) return;
         const onScreen = deps.current()?.id === current.sessionId;
         const handler = streamHandlers[name];
-        if (handler) handler(current, payload, onScreen);
+        if (!handler) return;
+        const monitor = monitorFor(current);
+        handler(current, payload, onScreen);
+        if (name === 'ai-done' || name === 'ai-error') {
+            monitor.pub?.finish();
+            if (monitors.get(current) === monitor) monitors.delete(current);
+        } else monitor.pub?.changed();
     }
 
     return {

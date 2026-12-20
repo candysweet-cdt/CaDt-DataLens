@@ -41,7 +41,6 @@ function makeEnv(over: any = {}) {
                 return {mtime: '123'};
             },
         }),
-        pathDir: (p) => String(p).split('/').slice(0, -1).join('/'),
         recordWrite: (session, path, mtime) => calls.push('recordWrite:' + path + ':' + mtime),
         recordChange: () => calls.push('recordChange'),
         notifyFileChanged: (path) => calls.push('notify:' + path),

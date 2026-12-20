@@ -56,6 +56,14 @@ export function pluginUninstallRoute(scope: any) {
     return 'approve';
 }
 
+// 开机自启写系统启动项（注册表 Run 键，等于给程序留一个登录时的常驻入口）：full 直通；
+// edit / auto 审批；read 拒绝。未登记的档位一律按审批处理（fail-closed）。
+export function autoStartRoute(scope: any) {
+    if (scope === 'read') return 'deny';
+    if (scope === 'full') return 'direct';
+    return 'approve';
+}
+
 function clampText(value: any, max: any) {
     return String(value == null ? '' : value).replace(/\s+/g, ' ').trim().slice(0, max);
 }

@@ -11,6 +11,10 @@
 // 缺省 → 按模型族默认（core/reasoning/levels.ts 的 REASONING_FAMILY_MAP → DEFAULT_REASONING_LEVELS）。
 // `thinkingToggle`：该模型能否开关思考（走厂商方言字段 thinking.type / enable_thinking，不是 reasoning_effort）；
 // true = 可关（客户端按厂商协议发关闭参数）；false = 始终开启、关不掉；缺省 = 不知道 → 沿用旧规则。
+// `thinkingOffParam`：关闭思考时下发的字段名（数据驱动，不再按模型/厂商写分支）：
+// 'thinking' → {thinking:{type:'disabled'}}；'enable_thinking' → {enable_thinking:false}。
+// 与 `reasoningEffort: true` 同时为 true 表示「档位 + 独立开关」混合模型（DeepSeek）：关走独立开关字段，
+// 开启后强度仍走 reasoning_effort（其 low/high/max 档位不含 none）。
 // `preview`：预发布条目——型号尚未上线，数据按同族已发布型号预置；界面提示会注明，避免误当已发布。
 
 import {CONTEXT_WINDOW_MAX, CONTEXT_WINDOW_MIN, MODALITY_KEYS, OUTPUT_WINDOW_MAX, OUTPUT_WINDOW_MIN} from './ai-config-model.ts';
@@ -52,13 +56,16 @@ export const BUILTIN_CATALOG = {
     source: '内置',
     models: [
         // ================= DeepSeek（端点：1M 上下文 / 384K 输出；V4.1 Flash 收图）=================
-        {id: 'deepseek-flash', vendor: 'deepseek', contextWindow: 1048576, outputWindow: 393216, modalities: {text: true, image: true}, reasoningEffort: true},
-        {id: 'deepseek-v4.1-flash', aliases: ['deepseek-v4.1-flash-1214', 'deepseek-v4.1-flash-fast', 'deepseek-v4.1-flash-ultra-fast'], vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true, image: true}, reasoningEffort: true, reasoningLevels: ['low', 'high', 'max']},
-        {id: 'deepseek-v4.1-flash-free', vendor: 'deepseek', contextWindow: 200000, outputWindow: 32000, modalities: {text: true, image: true}, reasoningEffort: true, reasoningLevels: ['low', 'high', 'max']},
-        {id: 'deepseek-v4-pro', vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true}, reasoningEffort: true, reasoningLevels: ['high', 'max']},
-        {id: 'deepseek-pro', vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true}, reasoningEffort: true},
+        // 思考控制按官方文档 https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/ ：
+        // OpenAI 格式开关走 thinking.type=enabled/disabled（默认开），强度走 reasoning_effort=low/high/max；
+        // Responses 格式 reasoning.effort 接受 none 关闭。thinkingToggle + thinkingOffParam 声明独立开关能力。
+        {id: 'deepseek-flash', vendor: 'deepseek', contextWindow: 1048576, outputWindow: 393216, modalities: {text: true, image: true}, reasoningEffort: true, reasoningLevels: ['low', 'high', 'max'], thinkingToggle: true, thinkingOffParam: 'thinking'},
+        {id: 'deepseek-v4.1-flash', aliases: ['deepseek-v4.1-flash-1214', 'deepseek-v4.1-flash-fast', 'deepseek-v4.1-flash-ultra-fast'], vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true, image: true}, reasoningEffort: true, reasoningLevels: ['low', 'high', 'max'], thinkingToggle: true, thinkingOffParam: 'thinking'},
+        {id: 'deepseek-v4.1-flash-free', vendor: 'deepseek', contextWindow: 200000, outputWindow: 32000, modalities: {text: true, image: true}, reasoningEffort: true, reasoningLevels: ['low', 'high', 'max'], thinkingToggle: true, thinkingOffParam: 'thinking'},
+        {id: 'deepseek-v4-pro', vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true}, reasoningEffort: true, reasoningLevels: ['high', 'max'], thinkingToggle: true, thinkingOffParam: 'thinking'},
+        {id: 'deepseek-pro', vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true}, reasoningEffort: true, reasoningLevels: ['high', 'max'], thinkingToggle: true, thinkingOffParam: 'thinking'},
         // 百炼/方舟上带日期后缀的同款（运维常用这个 ID）
-        {id: 'deepseek-v4-pro-0813', vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true}, reasoningEffort: true},
+        {id: 'deepseek-v4-pro-0813', vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true}, reasoningEffort: true, reasoningLevels: ['high', 'max'], thinkingToggle: true, thinkingOffParam: 'thinking'},
 
         // ================= Anthropic（端点：当期 1M / 128K；4.5 及更早 200K / 64K）=================
         // thinking=true 表示支持扩展思考；thinkingBudget=false 表示只接受自适应思考（4.6 起）
@@ -286,8 +293,8 @@ export const BUILTIN_CATALOG = {
         {id: 'GLM-5.4', aliases: ['glm5.4'], vendor: 'glm', contextWindow: 1000000, outputWindow: 128000, modalities: {text: true, image: true}, reasoningEffort: true, reasoningLevels: ['low', 'high', 'max'], thinkingToggle: false},
         {id: 'GLM-5V-Turbo', aliases: ['z-ai/glm-5v-turbo'], vendor: 'glm', contextWindow: 200000, outputWindow: 131072, modalities: {text: true, image: true}, reasoningEffort: true, thinkingToggle: true},
         // ---- DeepSeek ----
-        {id: 'deepseek-v4-flash', aliases: ['deepseek-ai/DeepSeek-V4-Flash','deepseek/deepseek-v4-flash'], vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true}, reasoningEffort: true},
-        {id: 'deepseek-v4-flash-vision-exp', vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true}, reasoningEffort: true},
+        {id: 'deepseek-v4-flash', aliases: ['deepseek-ai/DeepSeek-V4-Flash','deepseek/deepseek-v4-flash'], vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true}, reasoningEffort: true, reasoningLevels: ['low', 'high', 'max'], thinkingToggle: true, thinkingOffParam: 'thinking'},
+        {id: 'deepseek-v4-flash-vision-exp', vendor: 'deepseek', contextWindow: 1000000, outputWindow: 384000, modalities: {text: true}, reasoningEffort: true, reasoningLevels: ['low', 'high', 'max'], thinkingToggle: true, thinkingOffParam: 'thinking'},
         // ---- OpenAI ----
         {id: 'gpt-5.6', aliases: ['openai/gpt-5.6'], vendor: 'openai', contextWindow: 1050000, outputWindow: 128000, modalities: {text: true, image: true}, reasoningEffort: true},
         {id: 'gpt-6.1-terra', vendor: 'openai', contextWindow: 1050000, outputWindow: 128000, modalities: {text: true, image: true}, reasoningEffort: true, reasoningLevels: ['none', 'low', 'medium', 'high', 'xhigh', 'max']},
@@ -378,6 +385,9 @@ export function normalizeCatalogEntry(raw: any) {
     // 能否开关思考（厂商方言开关）：true 可关 / false 强制开启 / 缺省未知
     const thinkingToggle = boolOrUndefined(raw.thinkingToggle);
     if (thinkingToggle !== undefined) entry.thinkingToggle = thinkingToggle;
+    // 关闭思考的请求字段名（枚举白名单）：thinking / enable_thinking，其它值一律丢弃
+    const thinkingOffParam = String(raw.thinkingOffParam || '').trim();
+    if (thinkingOffParam === 'thinking' || thinkingOffParam === 'enable_thinking') entry.thinkingOffParam = thinkingOffParam;
     return entry;
 }
 

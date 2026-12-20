@@ -7,13 +7,13 @@
 //
 // 这个守卫防的是**回潮**：新代码图省事直接 `sessions.push(x)` 或 `sessions = ...`，
 // 让写入口重新分裂。三条断言：
-// ① 直接写 sessions 的地方只剩三处白名单（声明 / 注册表内部 set / 对外 setSessions）；
+// ① 直接写 sessions 的地方只剩两处白名单（初始化 / 注册表内部 set），不允许设置窗取得替换入口；
 // ② 调用的 sessionRegistry 方法必须存在于模块导出上（拼错方法名不会静默变成 no-op；
 // 实际上会抛 TypeError，但早发现更好）；
 // ③ 注册表本身仍是「写经 set、不原地改」的形态（防实现被改回 push）。
 //
 // 白名单按**归一化行文本**匹配而不是行号——行号会随无关改动漂移，文本才有意义。
-// 改了那三行的写法会让这里变红，这是期望行为：改动写入口必须显式同步本守卫。
+// 改了这两行的写法会让这里变红，这是期望行为：改动写入口必须显式同步本守卫。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,12 +25,11 @@ import {stripTypes} from '../../_helpers/source-normalize.ts';
 const src = stripTypes(readFileSync(fileURLToPath(new URL('../../../src/ai/ai-panel.ts', import.meta.url)), 'utf8'));
 const lines = src.split('\n');
 
-/** 允许改会话列表的三行：初始化、注册表内部 setter、对外注入通道。
- *  S2 起数组本体迁到 ai/session/ai-session-list-state.ts，宿主只剩这三处写口。 */
+/** 允许改会话列表的两行：初始化、注册表内部 setter。
+ *  S2 起数组本体迁到 ai/session/ai-session-list-state.ts，宿主只剩这两处写口。 */
 const ALLOWED_WRITES = [
     'initSessionList(persistence.loadInitialSessions());',
     'set: (next) => { replaceSessionList(next); },',
-    'setSessions: (value) => { replaceSessionList(value); },',
 ];
 
 /** 一行是否在写 sessions（赋值 / 原地变更），排除读与同名变量。 */
@@ -44,7 +43,7 @@ function writesSessions(code) {
     return false;
 }
 
-test('写入口唯一：直接写 sessions 的只剩三处白名单', () => {
+test('写入口唯一：直接写 sessions 的只剩两处白名单', () => {
     const offenders = [];
     lines.forEach((text, i) => {
         if (!writesSessions(text)) return;
@@ -59,11 +58,11 @@ test('写入口唯一：直接写 sessions 的只剩三处白名单', () => {
         + '若确属新的唯一写口，把它加进 ALLOWED_WRITES 并写明为什么它不能再收口。');
 });
 
-test('白名单自身有效：三条都还能在源码里找到（防止守卫因写法变化而空转）', () => {
+test('白名单自身有效：两条都还能在源码里找到（防止守卫因写法变化而空转）', () => {
     const missing = ALLOWED_WRITES.filter((want) => !lines.some((text) => text.trim() === want));
     assert.deepEqual(missing, [],
         '白名单里有条目在源码中找不到：\n' + missing.join('\n')
-        + '\n三行写口的写法改了就必须同步本守卫，否则第一条断言会在不需要时也放行。');
+        + '\n两行写口的写法改了就必须同步本守卫，否则第一条断言会在不需要时也放行。');
 });
 
 test('调用的注册表方法都必须存在（拼错方法名不许悄悄放过）', () => {

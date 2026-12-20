@@ -119,6 +119,8 @@ export function cloneProfileForGroup<T>(template: T, groupId: string): (Omit<T, 
     return clone;
 }
 
+import {normalizeTurnReviewPolicy} from '../chat/ai-turn-review.ts';
+
 export function normalizeAIConfig(rawStored: unknown, env?: {isMock?: boolean; mockEmpty?: boolean}): AIAppConfig {
     const isMock = !!(env && env.isMock);
     const mockEmpty = !!(env && env.mockEmpty);
@@ -143,6 +145,7 @@ export function normalizeAIConfig(rawStored: unknown, env?: {isMock?: boolean; m
         // 新会话默认权限档（设置 → AI → 权限 → 新会话）；只对新建会话生效，历史会话保持各自设置
         defaultScope: resolveStoredDefaultScope(stored.defaultScope, defaultScopeExplicit),
         defaultScopeExplicit,
+        turnReview: normalizeTurnReviewPolicy(stored.turnReview),
         // 新会话默认桌面控制（设置 → AI → 权限 → 新会话下方）：默认关。开启前用户要过
         // 二次确认；桌面服务器未安装时该设置项在设置页呈禁用态（installedCount()===0）。
         defaultDesktopControl: stored.defaultDesktopControl === true,

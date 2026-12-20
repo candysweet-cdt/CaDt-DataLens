@@ -48,6 +48,16 @@ test('提示词正文：刷新版同样带置顶语言规则，且允许替换�
     assert.match(block[1], /If currentTitle is not in the primary language of the messages, replace it/);
 });
 
+test('提示词正文：显式重新生成版要求与旧标题不同（不复用「原样返回」锚定）', () => {
+    const constants = readFileSync(join(SRC, 'ai', 'core', 'ai-constants.ts'), 'utf8');
+    const block = constants.match(/export const AI_TITLE_REGENERATE_SYSTEM_PROMPT = \[([\s\S]*?)\]\.join/);
+    assert.ok(block, '找到显式重新生成版标题系统提示词');
+    assert.match(block[1], /AI_TITLE_SYSTEM_PROMPT/, '基底复用首条版（语言规则与任务框架原样继承）');
+    assert.match(block[1], /REGENERATION REQUEST/);
+    assert.match(block[1], /MUST NOT be identical to previousTitle/);
+    assert.doesNotMatch(block[1], /return it exactly unchanged/, '不能混入刷新版的锚定规则');
+});
+
 test('标题解析：先剥内联思考块再取首行（部分网关把思维链写进 content）', () => {
     // generatedTitle 已迁 panel/pure-imports.ts（TS 签名带类型注解）
     const src = readFileSync(join(SRC, 'ai', 'panel', 'pure-imports.ts'), 'utf8');

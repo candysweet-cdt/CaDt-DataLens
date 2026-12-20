@@ -2,12 +2,13 @@
 // 以及 bindSettingsPane 事件绑定器；聊天显示/输入监听由独立绑定器管理。权限 / 偏好 / 模型 / 导入导出四个子域已拆到同目录兄弟模块，
 // 它们与宿主共享同一个 ctx，宿主函数经 extras 注入（不反向 import 本文件）。
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
-// config 为重赋值 let（经 getConfig() 读）；sessions 写经 setSessions；modelEditorState 与
+// config 为重赋值 let（经 getConfig() 读）；modelEditorState 与
 // settingsStatusTimer 为本域私有 let 随域迁入；skillsCache/permissionAudit 经访问器触达。
 
 import {createAIAgentSettings} from '../agent/ai-agent-settings.ts';
 import {createAIModelSettings} from './ai-model-settings.ts';
 import {createAIPermissionSettings} from '../security/ai-permission-settings.ts';
+import type {PermissionSettingsSessionReader} from '../security/ai-permission-settings.ts';
 import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.ts';
 import {createAIPreferenceSettings} from './ai-preference-settings.ts';
 import {relativeTime} from '../../core/humanize.ts';
@@ -45,7 +46,6 @@ import {canAutoFill} from '../core/model-catalog.ts';
 import {
     normalizeReasoningEffortForMode, normalizeReasoningMode, parseReasoningCustom,
 } from '../../core/reasoning/levels.ts';
-import {createSessionBusyProbe} from '../session/ai-session-scope.ts';
 // 纯函数改 import（依赖倒置 R1）。
 import {aiJoinPath, aiPathDir, aiShortenPathForDisplay} from '../core/ai-path.ts';
 import {normalizeProfile} from '../config/ai-config-normalize.ts';
@@ -92,6 +92,9 @@ interface AIShowNameDialogOptions {
  * 横切概念（backend / el / flash / getConfig / 路径函数）一律套 core/ai-contract-types.ts
  * 的统一出口，不在本文件重写。
  */
+import {type TurnReviewBridge} from '../chat/ai-turn-review.ts';
+import {bindTurnReviewSettings} from './ai-turn-review-settings.ts';
+
 export type AISettingsDialogDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
@@ -131,12 +134,8 @@ export type AISettingsDialogDeps = {
     // ---- 会话集合（读 / 替换 / 落盘）----
     /** 当前会话列表（按工作区分组的展示顺序）。 */
     getSessions: () => SessionLike[];
-    /** 整表替换（清空全部会话时用；内部走 replaceSessionList）。 */
-    setSessions: (sessions: SessionLike[]) => void;
     /** 落盘会话（内存模式 / 磁盘模式各自处理）。 */
     persistSessions: () => void;
-    /** 会话是否落磁盘（false = 纯内存，清空时不必走 sessionStore）。 */
-    sessionUseDisk: () => boolean;
     // ---- 账号 / 模型 / 提示词 ----
     /** 当前激活账号（无账号时 null）。 */
     activeProfile: () => AISettingsProfile | null;
@@ -235,23 +234,23 @@ export type AISettingsDialogDeps = {
     onUsageQuotaUpdated: () => void;
     /** 写对话日志（切「自动对话日志」开关后立刻补一次）。 */
     queueLogSave: (session: unknown) => void;
-    /** 清空排队消息（清空全部会话时用）。 */
-    clearMessageQueue: () => void;
     // ---- 会话运行态（读 / 切 / 忙判定）----
     /** 当前会话（无会话时 null）。 */
-    currentSession: () => SessionLike | null;
+    currentSession: PermissionSettingsSessionReader<SessionLike>;
     /** 诊断日志（可选）：注入预览组装失败时写一行，不打断用户。 */
     logFrontend?: (message: string) => void;
     /**
      * 工作区上下文注入预览（可选）：按当前会话与注入开关产出将注入的
      * <workspace_context> / <time_context> 原文（真实组装路径，见 ai-system-context 的
-     * workspaceContextPreview）。未注入（旧宿主 / 测试桩）时预览框不渲染内容。
+     * workspaceContextPreview）。返回 {text, sample}：sample 为真表示设置窗示例模式，
+     * 设置页据此显示「示例」徽标。未注入（旧宿主 / 测试桩）时预览框不渲染内容。
      */
-    workspaceContextPreview?: (session: unknown) => string;
+    workspaceContextPreview?: (session: unknown) => {text: string; sample?: boolean} | string;
     /**
      * 三张注入卡的预览（可选）：真实组装后按组抽取的块（见 ai-system-context 的
      * injectionPreview）。AGENTS.md 只回占位信息，设置页渲染成可点击打开的文件链接。
-     * 未注入时仅工作区预览框走上面的同步路径，其余三框不渲染。
+     * 返回体的 workspaceSample 标记工作区组是否示例。未注入时仅工作区预览框走上面的同步路径，
+     * 其余三框不渲染。
      */
     injectionPreview?: (session: unknown) => Promise<any>;
     /** 在编辑区打开文件（预览框里 AGENTS.md 占位链接点击时用；宿主未注入则链接不可点）。 */
@@ -264,14 +263,6 @@ export type AISettingsDialogDeps = {
     switchSession: (id: string, origin?: unknown) => unknown;
     /** 新建会话并切过去。 */
     newSession: () => unknown;
-    /** 会话的在飞流（无则 null）；与 compactOf 一起喂 createSessionBusyProbe。 */
-    streamOf: (sessionId: string) => unknown;
-    /** 会话的压缩 oneShot（无则 null）。 */
-    compactOf: (sessionId: string) => unknown;
-    /** 新建会话对象（不切换）。 */
-    createSessionData: (title?: string, sessionOpts?: unknown) => SessionLike;
-    /** 新建会话对象并补工作区根（多工作区下裸 createSessionData 会落到「未关联工作区」）。 */
-    makeSessionWithRoot: (title?: string, sessionOpts?: unknown, baseSession?: unknown) => SessionLike;
     /** 会话标题（列表 / 弹层展示）。 */
     sessionTitleById: (sessionId: string) => string;
     /** 操作留痕（activity-log）：本模块只把它转给兄弟域。 */
@@ -292,15 +283,6 @@ export type AISettingsDialogDeps = {
     desktopInstalled: () => boolean;
     /** 记忆模式切换的「回落已通知」闩（宿主已移除通知语义，注入的是 no-op）。 */
     setMemoryFallbackNotified: (notified: boolean) => void;
-    /** 会话磁盘存储（E 类兄弟域收成窄端口）：设置页只用到「清空全部 / 改写单个」。 */
-    sessionStore: {
-        /** 把在途写入刷完。 */
-        flush: () => Promise<any>;
-        /** 删除全部会话文件。 */
-        removeAll: () => Promise<any>;
-        /** 改写单个会话。 */
-        rewriteSession: (session: any) => Promise<any>;
-    };
     /** 账号用量（E 类兄弟域收成窄端口）：取值是函数调用，返回值上只读 peek。 */
     usageQuota: () => {
         /** 取账号用量快照（可能为空）。 */
@@ -315,8 +297,9 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const panel = ctx.panel;
     const opt = ctx.opt;
     const settings = ctx.settings;
-    // 主开关决定是否渲染围栏。三个子开关独立决定是否允许主回答提供交互。
+    // 主开关决定是否渲染围栏。四个子开关独立决定是否允许主回答提供交互。
     const dynamicControls = [
+        ['widgetHtml', 'aiWidgetHtml', 'HTML 交互卡', '卡片内脚本在沙箱中运行，可点击与输入；关闭后显示静态卡片'],
         ['widgetAllocation', 'aiWidgetAllocation', '显存分配滑块', '仅演示数值，不读取或修改设备'],
         ['widgetModel', 'aiWidgetModel', '模型卡片内旋转', '点击后激活，独立预览不受影响'],
         ['widgetChart', 'aiWidgetChart', '图表交互', '支持图例、区间缩放与提示'],
@@ -345,6 +328,19 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const saveSettings = ctx.saveSettings;
     const flash = ctx.flash;
     const askConfirm = ctx.askConfirm;
+    const getReviewContext = () => {
+        const session = currentSession();
+        return {id: session?.id || '', root: session ? ctx.aiProjectRoot(session) : ''};
+    };
+    const reviewOptions = bindTurnReviewSettings({
+        backend: ctx.backend as TurnReviewBridge,
+        config: () => getConfig().turnReview,
+        apply: next => { getConfig().turnReview = next; saveAIConfig(); },
+        context: getReviewContext,
+        confirm: (text, action) => askConfirm(text, action, '确认', '轮次差异保留'),
+        status: text => setSettingsStatus(text),
+    });
+
     const backend = ctx.backend;
     const readTextFile = ctx.readTextFile;
     const isOpen = ctx.isOpen;
@@ -360,11 +356,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const newSession = ctx.newSession;
     const open = ctx.open;
     const switchSession = ctx.switchSession;
-    const compactOf = ctx.compactOf;
-    const streamOf = ctx.streamOf;
-    // 会话「忙」判定与面板同源（ai-session-scope.js）：设置页的「运行中会话」清单
-    // 与内核口径必须一致，否则会出现「显示在运行但能改 / 显示空闲却改不动」。
-    const isSessionBusy = createSessionBusyProbe({streamOf, compactOf});
     const sendAppMessage = ctx.sendAppMessage;
     const activeProfile = ctx.activeProfile;
     const appControlOn = ctx.appControlOn;
@@ -395,7 +386,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const getConfig = ctx.getConfig;
     // 模型配置表：窗口/能力回填的来源，也是「推理强度 / 扩展思考」显示与否的判断依据
     const modelCatalog = ctx.modelCatalog;
-    const setSessions = ctx.setSessions;
     // 端侧命令分类器（ai-panel 构造，getter 惰性触达）与插件分类器列表
     const localClassifier = ctx.localClassifier;
     const openSettings = ctx.openSettings;
@@ -413,16 +403,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     const showNameDialog = ctx.showNameDialog;
     const setAIChatFont = ctx.setAIChatFont;
     const applyPanelSettings = ctx.applyPanelSettings;
-    const createSessionData = ctx.createSessionData;
-    // 清空会话后留下的那条兜底会话要用统一入口补根（多工作区下裸 createSessionData 会
-    // 让它会落到「未关联工作区」，用户在聚焦仓库的分组里看不到它）。
-    const makeSessionWithRoot = typeof ctx.makeSessionWithRoot === 'function'
-        ? ctx.makeSessionWithRoot
-        : createSessionData;
-    const sessionStore = ctx.sessionStore;
-    const sessionUseDisk = ctx.sessionUseDisk;
-    // 排队消息的所有权在 ai-message-queue.js（阶段 A 迁移）：这里只要「清空」动作
-    const clearMessageQueue = ctx.clearMessageQueue;
     const getSessions = ctx.getSessions;
     // 任务清单默认收起/展开切换后，让面板里已有的收起态立即跟随（惰性转发，todos 模块在同层构造）
     const applyTodosCollapseDefault = ctx.applyTodosCollapseDefault;
@@ -651,13 +631,28 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
     // 回退到窗口工作区，预览照常反映发起窗口的 AGENTS.md / 记忆 / 项目规则；id 为空，按 id 落盘
     // 与监听的路径都不会认领它。
     const SCOPE_ONLY_SESSION = Object.freeze({id: '', title: '', messages: [] as unknown[]});
+    // 「示例」徽标：设置窗示例模式（独立设置窗没有会话、也不绑定工作区，真实预览必然残缺）下，
+    // 预览框上方标一行，明确告诉用户这些内容是示例输入而不是当前状态。
+    function renderInjectSampleBadge(node: any, sample: any) {
+        if (!node) return;
+        node.hidden = !sample;
+    }
     function refreshInjectPreview() {
         const seq = ++injectPreviewSeq;
         const session = currentSession() || SCOPE_ONLY_SESSION;
         if (opt.injectPreview) {
             let text = '';
+            let sample = false;
             try {
-                if (workspaceContextPreview) text = workspaceContextPreview(session) || '';
+                if (workspaceContextPreview) {
+                    const preview: any = workspaceContextPreview(session);
+                    if (preview && typeof preview === 'object') {
+                        text = String(preview.text || '');
+                        sample = preview.sample === true;
+                    } else {
+                        text = preview || '';
+                    }
+                }
             } catch (e) {
                 if (typeof ctx.logFrontend === 'function') {
                     // 忽略原因：日志通道自身失败时静默，预览已清空，不再叠加处理
@@ -666,16 +661,23 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 text = '';
             }
             opt.injectPreview.textContent = text;
+            renderInjectSampleBadge(opt.injectPreviewSample, sample);
         }
         if (!injectionPreview) return;
         Promise.resolve(injectionPreview(session)).then((preview: any) => {
             if (seq !== injectPreviewSeq) return;
             if (opt.injectPreview && preview && typeof preview.workspace === 'string') {
                 opt.injectPreview.textContent = preview.workspace;
+                renderInjectSampleBadge(opt.injectPreviewSample, preview.workspaceSample === true);
             }
             renderInjectBlocks(opt.injectPreviewProject, preview && preview.project);
             renderInjectBlocks(opt.injectPreviewPersona, preview && preview.persona);
             renderInjectBlocks(opt.injectPreviewEnv, preview && preview.env);
+            // 三张卡的「示例」徽标：跟随工作区组的示例标记（设置窗示例模式下四框同源）
+            const sample = !!(preview && preview.workspaceSample === true);
+            renderInjectSampleBadge(opt.injectPreviewProjectSample, sample);
+            renderInjectSampleBadge(opt.injectPreviewPersonaSample, sample);
+            renderInjectSampleBadge(opt.injectPreviewEnvSample, sample);
         }).catch((e: any) => {
             if (seq !== injectPreviewSeq) return;
             if (typeof ctx.logFrontend === 'function') {
@@ -685,6 +687,9 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
             renderInjectBlocks(opt.injectPreviewProject, []);
             renderInjectBlocks(opt.injectPreviewPersona, []);
             renderInjectBlocks(opt.injectPreviewEnv, []);
+            renderInjectSampleBadge(opt.injectPreviewProjectSample, false);
+            renderInjectSampleBadge(opt.injectPreviewPersonaSample, false);
+            renderInjectSampleBadge(opt.injectPreviewEnvSample, false);
         });
     }
 
@@ -998,6 +1003,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.autoTitle) opt.autoTitle.checked = getConfig().autoTitle !== false;
         if (opt.autoTitleRefresh) opt.autoTitleRefresh.checked = getConfig().autoTitleRefresh === true;
         if (opt.suggestNext) opt.suggestNext.checked = getConfig().suggestNext !== false;
+        reviewOptions.refresh();
         if (opt.defaultScope) opt.defaultScope.value = normalizeDefaultScope(getConfig().defaultScope);
         // 新会话默认桌面控制：未安装（MCP 快照里没有 windows 工具）时该项不可选
         if (opt.defaultDesktop) {
@@ -1840,13 +1846,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
                 }
             });
         }
-        if (opt.permissionsSessionClear) opt.permissionsSessionClear.addEventListener('click', () => {
-            const session = currentSession();
-            if (!session || !permMod.commandRulesFor(session).length) return;
-            permMod.commandApprovalRules.delete(session.id);
-            permMod.renderPermissionSettings();
-            setSettingsStatus('已清除本会话命令授权', 'ok');
-        });
+        permMod.bindSessionGrantClear(() => setSettingsStatus('已清除本会话命令授权', 'ok'));
         if (opt.presetAdd) opt.presetAdd.addEventListener('click', prefMod.addPresetProfile);
         if (opt.modelCreate) opt.modelCreate.addEventListener('click', () => modelMod.openModelEditor(null));
         if (opt.modelCreateGroup) opt.modelCreateGroup.addEventListener('click', () => modelMod.openGroupDialog());
@@ -1992,36 +1992,6 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         if (opt.importBtn) opt.importBtn.addEventListener('click', ioMod.importAIConfig);
         if (opt.modelExportBtn) opt.modelExportBtn.addEventListener('click', ioMod.exportAccountModels);
         if (opt.modelImportBtn) opt.modelImportBtn.addEventListener('click', ioMod.importAccountModels);
-        if (opt.clearSessions) opt.clearSessions.addEventListener('click', () => {
-            // 有回合在跑时清空会把这些会话对象整体丢弃：在飞的那一轮消息既不落盘也不再属于
-            // 任何会话（流仍往孤儿对象写）。与「删除会话」同一套守卫，先让用户停止。
-            const running = getSessions().filter((session: any) => isSessionBusy(session.id));
-            if (running.length) {
-                setSettingsStatus('有会话正在生成或压缩，请先停止再清空', 'error');
-                return;
-            }
-            askConfirm('清空全部 AI 会话（含消息、任务清单与变更记录）？', () => {
-                setSessions([makeSessionWithRoot()]);
-                permMod.commandApprovalRules.clear();
-                clearMessageQueue();
-                getConfig().activeSessionId = getSessions()[0].id;
-                if (sessionUseDisk()) {
-                    // 先删干净旧目录，再把当前空会话写回去，避免清空后又被队列写回。
-                    const fresh = getSessions()[0];
-                    sessionStore.flush()
-                        .then(() => sessionStore.removeAll())
-                        .then(() => sessionStore.rewriteSession(fresh))
-                        .catch(() => {});
-                    saveAIConfig();
-                } else {
-                    persistSessions();
-                }
-                ctx.ui.renderSessionList();
-                ctx.ui.renderMessages(true);
-                ctx.ui.updateComposerState();
-                setSettingsStatus('已清空全部会话', 'ok');
-            }, '清空', '清空全部会话');
-        });
         if (backend.AIAppDir) {
             Promise.resolve(backend.AIAppDir()).then((dir: any) => {
                 if (opt.dir && dir) opt.dir.textContent = '应用数据目录：' + dir;

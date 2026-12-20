@@ -28,6 +28,8 @@ import {sessionActivityTs} from './ai-session-store.ts';
 import {isMultiWorkspace} from '../../core/root-scope.ts';
 import {kvGet, kvSet} from '../../core/kv-store.ts';
 import {SESSION_SECTION_FOLD_PREFIX, SESSION_WORKSPACE_SORT_KEY} from '../../core/storage-keys.ts';
+import {workspaceProfileColorToken} from '../../core/workspace/workspace-profile-appearance.ts';
+import type {WorkspaceProfile} from '../../core/workspace/workspace-profile-path.ts';
 import {isWorkspaceHidden} from './hidden-workspaces.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
@@ -135,7 +137,20 @@ type AIScheduleModule = {
  * 全部可选：宿主没提供的动作就不出现在菜单里（`buildWorkspaceMenuItems` 按缺省裁剪），
  * 所以这里不能写成必填——必填会逼宿主造一堆空函数，菜单反而永远显示这些项。
  */
+export function workspaceRepoOwnershipMenuItem(profile: WorkspaceProfile | null | undefined,
+    host: Pick<AIWorkspaceMenuHost, 'canInspectWorkspaceRepoOwnership' | 'inspectWorkspaceRepoOwnership'>, anchor?: HTMLElement) {
+    if (!profile || !host.inspectWorkspaceRepoOwnership || !host.canInspectWorkspaceRepoOwnership?.(profile)) return;
+    return {label: '查看仓库归属（只读）', icon: 'code', action: () => host.inspectWorkspaceRepoOwnership?.(profile, anchor)};
+}
+
 type AIWorkspaceMenuHost = {
+    createWorkspace?: () => void;
+    workspaceProfiles?: () => WorkspaceProfile[];
+    onWorkspaceProfilesChanged?: (callback: () => void) => void;
+    editWorkspaceProfile?: (profile: WorkspaceProfile) => void;
+    canInspectWorkspaceRepoOwnership?: (profile: WorkspaceProfile) => boolean;
+    inspectWorkspaceRepoOwnership?: (profile: WorkspaceProfile, anchor?: HTMLElement) => void;
+    removeWorkspaceProfile?: (profile: WorkspaceProfile) => void;
     reveal?: (path: string) => void;
     openNewWindow?: (path: string) => void;
     /** 多工作区：把视图（树 / 面包屑 / git / 便签）切到该仓库，不新建会话。 */
@@ -294,6 +309,12 @@ export function createAISessionList(ctx: AISessionListDeps) {
     const showContextMenu = ctx.showContextMenu;
     // 工作区管理菜单的宿主能力（由 main.js 注入；缺省空操作，浮窗/测试不报错）
     const workspaceMenuHost = ctx.workspaceMenu || {};
+    function profileFor(path: string) {
+        const key = aiWorkspaceKey(path);
+        if (!key) return undefined;
+        return workspaceMenuHost.workspaceProfiles?.().find(profile =>
+            aiWorkspaceKey(profile.roots.find(root => root.id === profile.major)?.path) === key);
+    }
     // 「聚焦会话所在工作区」的分组 key（决定默认展开哪个组）。宿主没注入时回落到
     // 「单工作区看窗口工作区 / 多工作区看聚焦会话」，都不行就返回空（展开第一组）。
     const focusedWorkspaceKeyOf = typeof ctx.focusedWorkspaceKey === 'function'
@@ -720,6 +741,11 @@ export function createAISessionList(ctx: AISessionListDeps) {
         // 整树重建会把转环相位拨回起点、丢键盘焦点、让滚动条微抖——这三样都由结构没变引起，
         // 没有重建的必要。注意 updateHeadHud / refreshBadge 已在上面跑过，快路径同样带上。
         const snapshot = incremental.computeStructure();
+        const profiles = workspaceMenuHost.workspaceProfiles?.() || [];
+        if (profiles.length) {
+            snapshot.key += JSON.stringify(profiles.map(p => [p.id, p.revision,
+                isWorkspaceHidden(p.roots.find(r => r.id === p.major)?.path || '')]));
+        }
         if (incremental.refreshIfStructureUnchanged(snapshot)) return;
 
         const focusId = incremental.activeItemId();
@@ -737,7 +763,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             return;
         }
         const ordered = snapshot.ordered;
-        if (!ordered.length) {
+        if (!ordered.length && !workspaceMenuHost.createWorkspace) {
             // 空态收编 core/empty-state.js：统一 icon 圈 + 标题 + 弱化动作按钮
             sessionListEl.appendChild(renderEmptyState({
                 icon: 'tray',
@@ -751,7 +777,8 @@ export function createAISessionList(ctx: AISessionListDeps) {
         const {children: orchChildren, childOf: orchChildOf} = buildOrchMaps(ordered, getSessions());
         const orchExpanded = (parent: any) => isOrchGroupExpanded(parent, orchChildren.get(parent.id) || [], (id: string) => orchestrationExpanded.get(id));
         const filtered = ordered.filter((session: any) => {
-            if (sessionFilterText && !sessionFilterHit(session, sessionFilterText)) return false;
+            if (sessionFilterText && !sessionFilterHit(session, sessionFilterText) &&
+                !profileFor(sessionWorkspacePath(session))?.name.toLowerCase().includes(sessionFilterText.toLowerCase())) return false;
             if (sessionFilterText) return true;
             const parentId = orchChildOf.get(session.id);
             if (!parentId) return true;
@@ -760,7 +787,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             const parent = getSessions().find((s: any) => s.id === parentId);
             return !parent || orchExpanded(parent);
         });
-        if (!filtered.length) {
+        if (!filtered.length && !workspaceMenuHost.createWorkspace) {
             sessionListEl.appendChild(renderEmptyState({icon: 'search', title: '没有匹配的会话'}));
             return;
         }
@@ -900,7 +927,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
             host.appendChild(item);
         };
 
-        const buildWorkspaceGroups = (list: any) => {
+        const buildWorkspaceGroups = (list: any, archived: boolean) => {
             const groups: any[] = [];
             const byKey = new Map();
             // 多工作区模式不置顶任何分组：窗口不属于某个工作区，「当前工作区」这个概念
@@ -912,12 +939,24 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 const key = aiWorkspaceKey(path) || '';
                 let group = byKey.get(key);
                 if (!group) {
-                    group = {key, path, sessions: [], latest: 0, current: !!key && key === currentKey};
+                    group = {key, path, profile: profileFor(path), sessions: [], latest: 0, current: !!key && key === currentKey};
                     byKey.set(key, group);
                     groups.push(group);
                 }
                 group.sessions.push(session);
                 group.latest = Math.max(group.latest, snapshot.activity.get(session.id) || 0);
+            }
+            if (!archived) {
+                const filter = sessionFilterText.toLowerCase();
+                for (const profile of profiles) {
+                    const path = profile.roots.find(root => root.id === profile.major)?.path;
+                    if (!path || isWorkspaceHidden(path)) continue;
+                    const key = aiWorkspaceKey(path);
+                    if (!key || byKey.has(key) || (filter && !profile.name.toLowerCase().includes(filter) &&
+                        !path.toLowerCase().includes(filter))) continue;
+                    byKey.set(key, true);
+                    groups.push({key, path, profile, sessions: [], latest: 0, current: key === currentKey});
+                }
             }
             // 排序方式由分区头排序图标决定（effectiveSortMode 现算缺省）：'name' 按路径名、
             // 'recent' 按最近活动倒序；当前工作区组恒优先、未关联工作区恒置底（与维度无关）。
@@ -932,7 +971,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
         const groupHeadersShown = (groups: any[]) => groups.length > 1 || !!(groups[0] && groups[0].path);
 
         const renderWorkspaceGroups = (list: any, archived: boolean, collapsible: boolean, host: HTMLElement) => {
-            const groups = buildWorkspaceGroups(list);
+            const groups = buildWorkspaceGroups(list, archived);
             const showHeaders = groupHeadersShown(groups);
             const firstKey = groups.length ? groups[0].key : '';
             const groupEnv = {
@@ -998,10 +1037,11 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 if (showHeaders && (!sectionFolds.get('workspace') || sessionFilterText)) wsActions.appendChild(toggleBtn);
                 // 新建工作区：走既有「打开文件夹…」链（选目录即加入列表），与分组菜单同一入口。
                 // 宿主没提供时不渲染，避免点了没反应的死按钮。
-                if (workspaceMenuHost.openFolder) {
+                const newWorkspace = workspaceMenuHost.createWorkspace || workspaceMenuHost.openFolder;
+                if (newWorkspace) {
                     const newWsBtn = makeHeadBtn('plus', '新建工作区', (e) => {
                         e.stopPropagation();
-                        workspaceMenuHost.openFolder?.();
+                        newWorkspace();
                     });
                     wsActions.appendChild(newWsBtn);
                 }
@@ -1016,7 +1056,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
                     const collapsed = collapsible && !expanded;
                     const head = document.createElement('div');
                     head.className = 'ai-session-group-head' + (group.current ? ' current' : '') + (collapsed ? '' : ' expanded');
-                    const label = (group.path ? aiWorkspaceName(group.path) : '未关联工作区') || '工作区';
+                    const label = group.profile?.name || (group.path ? aiWorkspaceName(group.path) : '未关联工作区') || '工作区';
                     const key = 'workspace:' + JSON.stringify([archived, group.key]);
                     // 折叠箭头已移除：展开 / 收起靠分组图标两态显示
                     //（工作区 folder ↔ open-folder；未关联工作区 circle ↔ circle-dot）
@@ -1025,7 +1065,12 @@ export function createAISessionList(ctx: AISessionListDeps) {
                     const groupIcon = !group.path
                         ? (collapsed ? 'circle' : 'circle-dot')
                         : (collapsed ? 'folder' : 'open-folder');
-                    icon.innerHTML = iconSvg(groupIcon, 14);
+                    icon.innerHTML = iconSvg(group.profile?.icon || groupIcon, 14) || iconSvg(groupIcon, 14);
+                    if (group.profile) {
+                        head.title = group.path;
+                        const tint = workspaceProfileColorToken(group.profile.color);
+                        if (tint) icon.style.color = tint;
+                    }
                     const name = document.createElement('span');
                     name.className = 'ai-session-group-name';
                     name.textContent = label;
@@ -1182,7 +1227,16 @@ export function createAISessionList(ctx: AISessionListDeps) {
             const {body} = renderSection(sessionListEl, 'pinned', '置顶');
             if (!body.hidden) for (const session of pinnedList) renderItem(body, session, false, SESSION_INDENT_SECTION);
         }
-        if (!restActive.length) {
+        if (workspaceMenuHost.createWorkspace) {
+            renderWorkspaceGroups(restActive, false, true, sessionListEl);
+            if (!filtered.length && sessionFilterText && !profiles.some(p => {
+                const path = p.roots.find(r => r.id === p.major)?.path || '';
+                return !isWorkspaceHidden(path) && (p.name.toLowerCase().includes(sessionFilterText.toLowerCase()) ||
+                    path.toLowerCase().includes(sessionFilterText.toLowerCase()));
+            })) {
+                sessionListEl.appendChild(renderEmptyState({icon: 'search', title: '没有匹配的会话或工作区'}));
+            }
+        } else if (!restActive.length) {
             // 过滤时这个空态让位：命中只在置顶 / 归档区时它就是一句噪音
             if (!sessionFilterText && !pinnedList.length) {
                 const empty = document.createElement('div');
@@ -1342,6 +1396,15 @@ export function createAISessionList(ctx: AISessionListDeps) {
                 }
                 return (item.act && (actions as Record<string, any>)[item.act]) ? {...item, action: (actions as Record<string, any>)[item.act]} : item;
             });
+        const profile = profileFor(path);
+        if (profile && workspaceMenuHost.editWorkspaceProfile) {
+            items.push({label: '编辑工作区', icon: 'code', action: () => workspaceMenuHost.editWorkspaceProfile?.(profile)});
+        }
+        const inspectRepo = workspaceRepoOwnershipMenuItem(profile, workspaceMenuHost, anchor);
+        if (inspectRepo) items.push(inspectRepo);
+        if (profile && workspaceMenuHost.removeWorkspaceProfile) {
+            items.push({label: '移除工作区配置', icon: 'close', action: () => workspaceMenuHost.removeWorkspaceProfile?.(profile)});
+        }
         showContextMenu(items, x, y, {anchor, focusFirst: true});
     }
 
@@ -1361,6 +1424,7 @@ export function createAISessionList(ctx: AISessionListDeps) {
     }
     // 事件委托只挂一次（节点会被重建/复用，逐节点监听会捕获废弃的会话实例）。
     bindListEvents();
+    workspaceMenuHost.onWorkspaceProfilesChanged?.(renderSessionList);
     return {
         renderProfileSelect,
         sessionActivity,

@@ -13,7 +13,7 @@ function fixture() {
         chatFontEn: input(), chatFontCjk: input('宋体'), chatFontCode: input('mono'), toolChainStyle: input('quote'),
         alwaysCollapse: input('', true), turnMetaAll: input(), showUsage: input(), sessionRail: input(),
         showThinking: input(), showQuotaPill: input(), contextSlim: input(), cognition: input(), assistantCard: input(),
-        inlineWidgets: input(), widgetAllocation: input(), widgetModel: input(), widgetChart: input(), todosExpanded: input(), autoCollapseEditor: input(), expandEditorOnTab: input(),
+        inlineWidgets: input(), widgetHtml: input(), widgetAllocation: input(), widgetModel: input(), widgetChart: input(), todosExpanded: input(), autoCollapseEditor: input(), expandEditorOnTab: input(),
     };
     const log: string[] = [];
     let size = 16;
@@ -33,11 +33,11 @@ function emit(node: EventTarget, kind = 'change', fields = {}) {
     return event.defaultPrevented;
 }
 
-test('可视化三种交互独立保存并刷新，不改历史消息或总开关', () => {
+test('可视化四种交互（含 HTML 活卡）独立保存并刷新，不改历史消息或总开关', () => {
     const f = fixture();
     const close = f.install();
-    for (const control of [f.controls.widgetAllocation,f.controls.widgetModel,f.controls.widgetChart]) emit(control);
-    assert.deepEqual(f.log,['aiWidgetAllocation=false','redraw','aiWidgetModel=false','redraw','aiWidgetChart=false','redraw']);
+    for (const control of [f.controls.widgetHtml,f.controls.widgetAllocation,f.controls.widgetModel,f.controls.widgetChart]) emit(control);
+    assert.deepEqual(f.log,['aiWidgetHtml=false','redraw','aiWidgetAllocation=false','redraw','aiWidgetModel=false','redraw','aiWidgetChart=false','redraw']);
     close();
 });
 

@@ -441,3 +441,19 @@ test('store：默认同步地址跟随数据源，自定义地址优先', async 
     await store.sync(undefined);
     assert.equal(seen[3], CATALOG_URL_DEFAULT, '清掉后回落当前数据源默认');
 });
+
+test('内置表 DeepSeek V4 系：档位与独立思考开关标注一致（deepseek-flash 对齐 deepseek-v4.1-flash）', () => {
+    const flash = matchCatalogModel(BUILTIN_CATALOG, 'deepseek-flash');
+    const v41 = matchCatalogModel(BUILTIN_CATALOG, 'deepseek-v4.1-flash');
+    assert.ok(flash && v41);
+    assert.deepEqual(flash.reasoningLevels, ['low', 'high', 'max']);
+    assert.deepEqual(flash.reasoningLevels, v41.reasoningLevels, '同一模型两个 ID 的档位应一致');
+    assert.equal(flash.thinkingToggle, true, '可关思考（OpenAI 格式走 thinking.type=disabled）');
+    assert.equal(v41.thinkingToggle, true);
+    assert.equal(flash.thinkingOffParam, 'thinking');
+    assert.equal(v41.thinkingOffParam, 'thinking');
+    const pro = matchCatalogModel(BUILTIN_CATALOG, 'deepseek-v4-pro');
+    assert.ok(pro);
+    assert.deepEqual(pro.reasoningLevels, ['high', 'max']);
+    assert.equal(pro.thinkingToggle, true);
+});

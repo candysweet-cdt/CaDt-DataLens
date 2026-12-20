@@ -176,6 +176,7 @@ export interface AIAppConfig {
     memoryMode: 'app' | 'workspace';
     /** resolveStoredDefaultScope 的产物（权限档 id，当前归一为 string） */
     defaultScope: string;
+    turnReview?: {capture: boolean; history: boolean; maxTurns: number; days: number};
     defaultScopeExplicit: boolean;
     defaultDesktopControl: boolean;
     /** 未逐项过滤（归一化只兜 Array.isArray），存量数据可能含非字符串 */

@@ -114,6 +114,7 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
                 hasBom: existing.exists ? !!existing.data.hasBom : false,
                 enc: existing.exists ? existing.data.enc : 'utf-8',
                 expectMtime: existing.exists ? (existing.data && existing.data.mtime) || '' : '',
+                expectedVersion: existing.exists ? existing.data?.version || '' : '',
                 newFile: !existing.exists,
                 added: stats.added,
                 removed: stats.removed,
@@ -177,6 +178,7 @@ export function createFileWriteToolHandlers(deps: FileWriteBundleDeps) {
                 enc: existing.data.enc,
                 // 不设会话级闸门（执行时已重读盘）；expectMtime 仅做落盘竞态兜底
                 expectMtime: (existing.data && existing.data.mtime) || '',
+                expectedVersion: existing.data?.version || '',
                 newFile: false,
                 added: stats.added,
                 removed: stats.removed,

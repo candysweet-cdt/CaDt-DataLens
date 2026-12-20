@@ -198,3 +198,23 @@ test('注入预览接线：三张卡预览框、DOM 表与 injectionPreview 对�
     assert.match(dialog, /injectionPreview/, '设置页应经 injectionPreview 取三组预览（真实组装路径）');
     assert.match(dialog, /inject-preview-file/, 'AGENTS.md 占位应渲染成可点击打开的文件链接');
 });
+
+// 「示例」徽标（2026-12-20）：独立设置窗没有会话、窗口也不绑定工作区，真实预览必然只剩
+// 「（未打开工作区）」——预览一律改走示例输入，四张卡各配一个徽标，明确「这不是当前状态」。
+// 四处对齐：index.html 徽标节点 ↔ DOM 表 ↔ 设置页渲染 ↔ 面板示例判定（bootState.scope）。
+test('注入预览示例徽标接线：四框徽标、DOM 表、渲染与面板示例判定四处对齐', () => {
+    const html = read('../../../index.html');
+    const dialog = read('../../../src/ai/settings/ai-settings-dialog.ts');
+    const panel = read('../../../src/ai/ai-panel.ts');
+    for (const id of ['ai-opt-inject-preview-sample', 'ai-opt-inject-preview-project-sample',
+        'ai-opt-inject-preview-persona-sample', 'ai-opt-inject-preview-env-sample']) {
+        assert.match(html, new RegExp('id="' + id + '"'), 'index.html 缺示例徽标 ' + id);
+    }
+    assert.match(REFS, /injectPreviewSample:\s*document\.getElementById\('ai-opt-inject-preview-sample'\)/, 'DOM 表缺 injectPreviewSample');
+    assert.match(REFS, /injectPreviewProjectSample:\s*document\.getElementById\('ai-opt-inject-preview-project-sample'\)/, 'DOM 表缺 injectPreviewProjectSample');
+    assert.match(REFS, /injectPreviewPersonaSample:\s*document\.getElementById\('ai-opt-inject-preview-persona-sample'\)/, 'DOM 表缺 injectPreviewPersonaSample');
+    assert.match(REFS, /injectPreviewEnvSample:\s*document\.getElementById\('ai-opt-inject-preview-env-sample'\)/, 'DOM 表缺 injectPreviewEnvSample');
+    assert.match(dialog, /renderInjectSampleBadge/, '设置页应渲染示例徽标');
+    assert.match(dialog, /workspaceSample/, '设置页应消费三张卡预览的示例标记');
+    assert.match(panel, /bootState\.scope === 'settings'/, '面板应按设置窗启动状态判定示例模式');
+});

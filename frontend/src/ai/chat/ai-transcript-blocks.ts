@@ -144,7 +144,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         // 回退找最后的 assistant；带工具调用但正文为空的 assistant（工具回合）也算有效终结。
         for (let i = group.items.length - 1; i >= 0; i--) {
             const item = group.items[i];
-            if (item.message.kind === 'changes-summary') continue;
+            if (item.message.kind === 'changes-summary' || item.message.kind === 'turn-review-summary') continue;
             if (item.message.role !== 'assistant') continue;
             const message = item.message;
             // 正文同样按 trim 判空：纯空白正文不是「有内容」，不能靠它把思考轮提拔成最终回答。
@@ -185,13 +185,13 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         // 卡片后面可能还跟着收尾消息，硬绑最后一项会让卡片在重开对话后消失。
         let summaryItem: ItemLike | null = null;
         for (let i = group.items.length - 1; i >= 0; i--) {
-            if (group.items[i].message.kind === 'changes-summary') {
+            if (group.items[i].message.kind === 'changes-summary' || group.items[i].message.kind === 'turn-review-summary') {
                 summaryItem = group.items[i];
                 break;
             }
         }
         const processAll = (finalItem ? group.items.filter((item: ItemLike) => item !== finalItem) : group.items.slice())
-            .filter((item: ItemLike) => item.message.kind !== 'changes-summary');
+            .filter((item: ItemLike) => item.message.kind !== 'changes-summary' && item.message.kind !== 'turn-review-summary');
         const streamingFinal = turnRunning && finalItem && live.assistant === finalItem.message;
         // 最终回答是否有正文可展示（流式/出错/停止都算；纯工具调用的 done 不算）。
         // 正文按 trim 判空：只有 "\n\n" 的思考轮不算「有正文」，否则会抽成一条空白最终回答。
@@ -302,7 +302,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                 let pendingRun: RunEntry[] = [];
                 // 用 ref 容器而不是裸 let：赋值发生在 renderStepBlock 闭包里，TS 控制流分析
                 // 看不到闭包内的写入，会把后面读取的 lastBlock 收窄成 never。
-                const lastBlockRef: {current: {block: HTMLElement; chain: HTMLElement; entries: RunEntry[]} | null} = {current: null};
+                const lastBlockRef: {current: {block: HTMLElement; chain: HTMLElement; head: HTMLElement; entries: RunEntry[]} | null} = {current: null};
                 const renderStepBlock = (run: RunEntry[]) => {
                     if (!run.length) return;
                     const block = document.createElement('div');
@@ -321,7 +321,9 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     label.className = 'ai-step-block-label';
                     label.textContent = labelText;
                     head.append(chev, label);
-                    // 与 ZCode 的连续摘要组一致：每个引用块各自独立折叠，默认收起，点摘要头才展开。
+                    // 每个引用块各自独立折叠：完成后默认收起（与 ZCode 连续摘要组一致），
+                    // 正在追加元素的活跃块由下方 loop 结束后统一切成默认展开（作者 2026-12-19）。
+                    // 手动点过摘要头的以手动状态为准（processFoldState）。
                     const storedBlock = processFoldState.get(blockKey);
                     const blockExpanded = storedBlock !== undefined ? storedBlock : false;
                     block.classList.toggle('collapsed', !blockExpanded);
@@ -346,7 +348,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                         if (entry.thinkOnly) chain.appendChild(deps.blocks.thinking(entry.message, entry.index, session));
                         else deps.blocks.message(entry.message, entry.index, session, chain, turnOptions);
                     }
-                    lastBlockRef.current = {block, chain, entries: run};
+                    lastBlockRef.current = {block, chain, head, entries: run};
                 };
                 const flushRun = () => {
                     if (!pendingRun.length) return;
@@ -371,6 +373,16 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                     }
                 }
                 flushRun();
+                // 智能默认开合：轮次仍在跑 → 正在追加元素的最新引用块默认展开，其余已完成块收起；
+                // 整轮结束后全部按默认收起（除非用户手动点过）。手动状态优先，不被此默认覆盖。
+                if (turnRunning && lastBlockRef.current) {
+                    const tail = lastBlockRef.current;
+                    const tailKey = String(tail.block.dataset.stepBlockKey || '');
+                    if (tailKey && !processFoldState.has(tailKey)) {
+                        tail.block.classList.remove('collapsed');
+                        tail.head.setAttribute('aria-expanded', 'true');
+                    }
+                }
                 if (segReasoning) {
                     // 最终回答的思考也是过程里的「一步」：挂进链里，别在竖线旁边留一张孤卡。
                     // 前面紧跟步骤块就并入最后一个块；否则直接挂一条链（不单造折叠头，避免只剩
@@ -454,7 +466,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
                 Object.assign({}, turnOptions, {hideThinking: !streamingFinal}));
         }
         if (summaryItem && (!turnRunning || !live || live.assistant !== summaryItem.message)) {
-            host.appendChild(deps.blocks.changesSummary(summaryItem.message, session));
+            host.appendChild(deps.blocks.changesSummary(summaryItem.message, turnOptions.reviewOwner ?? session));
         }
         // 轮末留痕是「上一轮结束、下一轮还没开始」的界标：排在最终回答（及汇总卡）之后画，
         // 才是它落盘时与消息的真实相对位置。
@@ -471,7 +483,7 @@ export function createAITranscriptBlocks(deps: AITranscriptBlocksDeps) {
         const archivedSession = Object.assign({}, session, {id: session.id + pseudoId, messages});
         const groups = groupTurns(archivedSession, 0);
         groups.forEach((group: any) => renderTurn(group, archivedSession, false, host,
-            {archived: true, aiIndexBase}));
+            {archived: true, aiIndexBase, reviewOwner: session}));
     }
 
     /** 压缩标记行（对齐 DSH）：一行界标，原文就在上方正文里，点它看摘要。 */

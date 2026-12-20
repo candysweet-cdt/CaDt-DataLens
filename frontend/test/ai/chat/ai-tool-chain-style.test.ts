@@ -17,12 +17,12 @@ const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
 // ---- 设置项：默认值 + 存量归一 ----
 
-test('设置项：默认胶囊（不改变既有观感）+ 白名单归一', () => {
+test('设置项：默认引用块 + 白名单归一', () => {
     const defaults = read('src/core/format-settings.ts');
     const normalize = read('src/settings/runtime/settings-normalize.ts');
-    assert.match(defaults, /aiToolChainStyle:\s*'card'/, '默认值必须是胶囊卡片');
-    assert.match(normalize, /s\.aiToolChainStyle = s\.aiToolChainStyle === 'quote' \? 'quote' : 'card'/,
-        '缺少存量归一：白名单外的值必须回落 card');
+    assert.match(defaults, /aiToolChainStyle:\s*'quote'/, '默认值必须是引用块');
+    assert.match(normalize, /s\.aiToolChainStyle = s\.aiToolChainStyle === 'card' \? 'card' : 'quote'/,
+        '缺少存量归一：白名单外的值必须回落 quote');
 });
 
 // ---- 设置页：DOM / 节点表 / 回填 / 写入 四处齐全 ----
@@ -143,7 +143,7 @@ test('行内细节：箭头只在悬停时出现且跟在文字后，成功行�
         '状态字未固定在最右（非成功行的箭头会被挤到状态字之后）');
 });
 
-test('引用块：应用消息收入竖线当一步（去卡片壳，时间 / 开关不钉最右）', () => {
+test('引用块：应用消息收入竖线当一步（一行合并、只留箭头、不显示来源提示）', () => {
     const css = read('src/styles/ai.css');
     assert.match(css,
         /\.ai-tool-chain-quote \.ai-chain \.ai-msg\.user\.ai-app-msg \{[\s\S]{0,140}background: none;/,
@@ -155,6 +155,25 @@ test('引用块：应用消息收入竖线当一步（去卡片壳，时间 / �
         '应用消息时间仍钉最右');
     assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-toggle \{ margin-left: 0; \}/,
         '查看指令开关仍钉最右');
+    // 一行合并：卡片本身 flex 换行，头与脚 display:contents 拆平到同一行；正文整行挂在下一行
+    assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-card \{[\s\S]{0,120}display: flex;[\s\S]{0,80}flex-wrap: wrap;/,
+        '应用消息行未压成单行（头 / 脚未合并）');
+    assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-head,\s*\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-foot \{ display: contents; \}/,
+        '头 / 脚未拆平进同一行');
+    assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-body \{[\s\S]{0,80}flex: 0 0 100%;[\s\S]{0,80}padding-left: 14px;/,
+        '展开正文未整行缩进挂在行下');
+    // 来源提示不显示（只限 foot 内，图片 / 视频卡直接挂的 hint 保留）
+    assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-foot \.ai-app-msg-hint \{ display: none; \}/,
+        '引用块下仍显示「由应用自动注入…」来源提示');
+    assert.equal(/\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-hint\s*\{[^}]*display:\s*none/.test(css), false,
+        '不能整类隐藏 ai-app-msg-hint（会连图片 / 视频来源说明一起藏掉）');
+    // 开关只留箭头：文字视觉隐藏但保留无障碍名称；默认隐藏，悬停整行 / 键盘聚焦 / 展开常显
+    assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-toggle > span:not\(\.ai-app-msg-chev\) \{[\s\S]{0,180}clip-path: inset\(50%\);/,
+        '开关文字未视觉隐藏（仍显示「查看指令」）');
+    assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-chev \{ visibility: hidden; \}/,
+        '应用消息箭头未默认隐藏');
+    assert.match(css, /\.ai-tool-chain-quote \.ai-chain \.ai-app-msg-card:hover \.ai-app-msg-chev,[\s\S]{0,120}\.ai-app-msg-toggle:focus-visible \.ai-app-msg-chev,[\s\S]{0,120}\.ai-app-msg-toggle\.expanded \.ai-app-msg-chev \{ visibility: visible; \}/,
+        '应用消息箭头未按「悬停整行 / 键盘聚焦 / 展开常显」显示');
 });
 
 test('引用块：流式最终回答的「正在思考…」也画进引用块（同款竖线与缩进）', () => {

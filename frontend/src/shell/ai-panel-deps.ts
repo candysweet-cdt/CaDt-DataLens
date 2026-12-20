@@ -1,3 +1,5 @@
+import {buildWorkspaceProfileMenu} from './workspace/workspace-profile-menu.ts';
+import {workspaceQuickGitMainOnlyHint} from './workspace/workspace-profile-view.ts';
 // shell/ai-panel-deps.ts：createAIPanel 的装配参数（宿主能力清单）。
 //
 // 从 main.js 的 initAIPanel 搬出。这里只是**清单**，没有逻辑：
@@ -142,6 +144,19 @@ export interface AIPanelHost {
  * @returns 参数对象；面板 DOM 不存在时返回 null（调用方据此跳过初始化）
  */
 export function buildAIPanelDeps(host: AIPanelHost) {
+    const pickFolder = () => {
+                if (!host.backend || typeof host.backend.OpenFolderDialog !== 'function') return Promise.resolve('');
+                return Promise.resolve(host.backend.OpenFolderDialog(host.currentRoot() || ''))
+                    .catch((e: any) => {
+                        host.flash('打开文件夹失败：' + ((e && (e.message || e)) || e), true);
+                        return '';
+                    });
+            };
+    const workspaceProfileMenu = buildWorkspaceProfileMenu({
+        backend: host.backend, pickFolder, open: path => host.openFolderSmart(path),
+        currentRoot: () => host.currentRoot(), boundRoot: () => host.isMultiWorkspace() ? null : host.wsSvc.folder,
+        flash: host.flash,
+    });
     const panelEl = host.els.aiPanel || document.getElementById('ai-panel');
     if (!panelEl) return null;
 
@@ -455,6 +470,7 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         },
         // 视图跟随根（多工作区）：面板新建会话 / 复用空会话时用它决定「这条新会话属于谁」。        // 单工作区下是窗口工作区，面板内部会自己用 currentWorkspacePath，不会读这个。
         getViewRoot: () => host.viewRootMod.lastFocusedRoot || '',
+        showGitMainOnlyHint: (gitRoot: string) => workspaceQuickGitMainOnlyHint(host.currentRoot(), gitRoot),
         // getScopeRoot 是「没有会话上下文时」的兜底根（composer 超长粘贴落盘 / 可视化卡片
         // 另存为 / 子代理沙箱授权 / 隔离 worktree）。多工作区下 workspaceFolder 恒空，必须走
         // currentRoot()：否则这些功能报「没有打开的工作区」；有活动文件时还会退化成那个文件
@@ -523,6 +539,7 @@ export function buildAIPanelDeps(host: AIPanelHost) {
         // 会话列表工作区分组头「⋯」的工作区管理菜单：复用宿主已有的工作区能力，
         // 面板只负责组装菜单与转发动作（见 ai-session-list.js 的 buildWorkspaceMenuItems）。
         workspaceMenu: {
+            ...workspaceProfileMenu,
             reveal: (path: any) => {
                 Promise.resolve(host.backend.ShowInFolder(path))
                     .catch((e: any) => host.flash('打开文件夹位置失败：' + e, true));
@@ -537,14 +554,7 @@ export function buildAIPanelDeps(host: AIPanelHost) {
             openFolder: () => host.openFolderDialog(),
             openFolderSmart: (path: any) => host.openFolderSmart(path),
             // 作用域行工作区选择器「打开文件夹…」：只弹目录选择框，不直接切根（由面板改绑空会话后再切）
-            pickFolder: () => {
-                if (!host.backend || typeof host.backend.OpenFolderDialog !== 'function') return Promise.resolve('');
-                return Promise.resolve(host.backend.OpenFolderDialog(host.currentRoot() || ''))
-                    .catch((e: any) => {
-                        host.flash('打开文件夹失败：' + ((e && (e.message || e)) || e), true);
-                        return '';
-                    });
-            },
+            pickFolder: () => pickFolder(),
             // 作用域行选定工作区后切视图根（不碰会话归属：改绑由面板先做，见 ai-panel 的 showWorkspacePickerForScope）。
             // 多工作区 = 只切视图根并恢复隐藏 + 记最近；单工作区 = 就地切窗口工作区（同「打开文件夹」）。
             switchRoot: (path: any) => {

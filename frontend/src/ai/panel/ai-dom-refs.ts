@@ -145,10 +145,16 @@ export function createAISettingsDomRefs() {
         injectTimeContext: document.getElementById('ai-opt-inject-time'),
         // 工作区上下文注入预览（设置 → AI → 上下文注入）：文本由真实组装路径产出，见 ai-settings-dialog 的 refreshInjectPreview
         injectPreview: document.getElementById('ai-opt-inject-preview'),
+        // 「示例」徽标：独立设置窗没有会话、也不绑定工作区，预览一律走示例输入，这里标一行
+        injectPreviewSample: document.getElementById('ai-opt-inject-preview-sample'),
         // 项目与记忆 / 个性化 / 环境变量三张卡的注入预览框（同上，injectionPreview 异步产出）
+        // 每框各带一个「示例」徽标：设置窗示例模式下显示，明确这些内容不是当前状态。
         injectPreviewProject: document.getElementById('ai-opt-inject-preview-project'),
+        injectPreviewProjectSample: document.getElementById('ai-opt-inject-preview-project-sample'),
         injectPreviewPersona: document.getElementById('ai-opt-inject-preview-persona'),
+        injectPreviewPersonaSample: document.getElementById('ai-opt-inject-preview-persona-sample'),
         injectPreviewEnv: document.getElementById('ai-opt-inject-preview-env'),
+        injectPreviewEnvSample: document.getElementById('ai-opt-inject-preview-env-sample'),
         injectAgents: document.getElementById('ai-opt-inject-agents'),
         agentsBudget: document.getElementById('ai-opt-agents-budget'),
         injectMemory: document.getElementById('ai-opt-inject-memory'),
@@ -231,11 +237,6 @@ export function createAISettingsDomRefs() {
         importBtn: document.getElementById('ai-opt-import'),
         modelExportBtn: document.getElementById('ai-model-export'),
         modelImportBtn: document.getElementById('ai-model-import'),
-        // 已知缺陷（搬迁时发现，未修）：选择器写成了 'ai-opt-clear-sessionList()'，
-        // index.html 里的真实 id 是 'ai-opt-clear-sessions' —— 这个引用恒为 null，
-        // 「清空全部会话」按钮从未接线。修它会启用一条从未被真实用户走过的路径（含磁盘删除），
-        // 属于独立批次的验证范围，这里按要求原样搬。
-        clearSessions: document.getElementById('ai-opt-clear-sessionList()'),
         approved: document.getElementById('ai-opt-approved'),
         approvedClear: document.getElementById('ai-opt-approved-clear'),
         permissionClassifier: document.getElementById('ai-opt-auto-classifier'),

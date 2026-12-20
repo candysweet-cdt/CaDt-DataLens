@@ -26,6 +26,7 @@ export const PERMISSION_PROBES = [
     {label: '安装插件', capability: 'plugin_install', noKernel: true},
     {label: '卸载插件', capability: 'plugin_uninstall', noKernel: true},
     {label: '调用第三方 MCP 工具', capability: 'mcp_tool', noKernel: true},
+    {label: '修改开机自启', capability: 'app_autostart', noKernel: true},
 ];
 
 const VERDICT_TEXT: Record<string, string> = {allow: '直通', ask: '弹卡', deny: '拒绝', classify: '分类器判定'};

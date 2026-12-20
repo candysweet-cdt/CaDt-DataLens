@@ -84,9 +84,45 @@ test('ask_user：options 类型不对 / 选项是字符串 / 空问题 / 空列�
     await assert.rejects(() => handlers.ask_user({
         questions: [{question: '选哪个？', allow_custom: false}],
     }, ctx), /必须提供 options/);
+    // 单题扁平形态不在 schema 内，严格校验不再放行
+    await assert.rejects(() => handlers.ask_user({
+        question: '选哪个？', options: [{label: 'A'}, {label: 'B'}],
+    }, ctx), /未声明的参数/);
 });
 
-test('ask_user：合法输入放行——带选项 / 纯开放问题 / 单题形态', async () => {
+test('ask_user：严格校验与 schema 逐层对齐（三层未知键 / 字段类型 / 枚举 / 数量）', async () => {
+    const {handlers} = make({});
+    const ctx = {agentDepth: 0, session: {id: 's1'}};
+    const base = (question: any = {question: '选哪个？', options: [{label: 'A'}, {label: 'B'}]}) => ({questions: [question]});
+    // 顶层
+    await assert.rejects(() => handlers.ask_user({...base(), timeoutMs: 5000}, ctx), /未声明的参数 `timeoutMs`/);
+    await assert.rejects(() => handlers.ask_user({...base(), timeout_action: 'wait'}, ctx), /未声明的参数 `timeout_action`/);
+    await assert.rejects(() => handlers.ask_user({...base(), timeoutSec: '30'}, ctx), /timeoutSec 必须是数字/);
+    await assert.rejects(() => handlers.ask_user({...base(), timeoutAction: 'later'}, ctx), /timeoutAction 必须是/);
+    // 题项（schema 只声明 multiSelect / allow_custom，不再接受 snake_case 或 camelCase 别名）
+    await assert.rejects(() => handlers.ask_user(base({question: 'q', multi_select: true, options: [{label: 'A'}, {label: 'B'}]}), ctx), /未声明的参数 `multi_select`/);
+    await assert.rejects(() => handlers.ask_user(base({question: 'q', allowCustom: false, options: [{label: 'A'}, {label: 'B'}]}), ctx), /未声明的参数 `allowCustom`/);
+    await assert.rejects(() => handlers.ask_user(base({question: 'q', header: 3}), ctx), /header 必须是字符串/);
+    await assert.rejects(() => handlers.ask_user(base({question: 'q', multiSelect: 'yes'}), ctx), /multiSelect 必须是布尔值/);
+    // 选项（未知键与字段类型）
+    await assert.rejects(() => handlers.ask_user(base({
+        question: 'q', options: [{label: 'A', label_note: 'x'}, {label: 'B'}],
+    }), ctx), /未声明的参数 `label_note`/);
+    await assert.rejects(() => handlers.ask_user(base({
+        question: 'q', options: [{label: 'A', description: 1}, {label: 'B'}],
+    }), ctx), /description 必须是字符串/);
+    await assert.rejects(() => handlers.ask_user(base({
+        question: 'q', options: [{label: 'A', recommended: 'yes'}, {label: 'B'}],
+    }), ctx), /recommended 必须是布尔值/);
+    // 数量：options 2–8
+    await assert.rejects(() => handlers.ask_user(base({question: 'q', options: []}), ctx), /options 必须是 2–8 项/);
+    await assert.rejects(() => handlers.ask_user(base({question: 'q', options: [{label: 'A'}]}), ctx), /options 必须是 2–8 项/);
+    await assert.rejects(() => handlers.ask_user(base({
+        question: 'q', options: Array.from({length: 9}, (_, i) => ({label: 'O' + i})),
+    }), ctx), /options 必须是 2–8 项/);
+});
+
+test('ask_user：合法输入放行——带选项 / 纯开放问题 / 全部声明字段', async () => {
     const {handlers, log} = make({});
     const ctx = {agentDepth: 0, session: {id: 's1'}};
     assert.equal(await handlers.ask_user({
@@ -94,8 +130,13 @@ test('ask_user：合法输入放行——带选项 / 纯开放问题 / 单题形
     }, ctx), 'main');
     assert.equal(await handlers.ask_user({questions: [{question: '你怎么看？'}]}, ctx), 'main', '纯开放问题仍可省略 options');
     assert.equal(await handlers.ask_user({
-        question: '选哪个？', options: [{label: 'A'}, {label: 'B'}],
-    }, ctx), 'main', '单题形态兼容');
+        timeoutSec: 30,
+        timeoutAction: 'wait',
+        questions: [{
+            id: 'q1', question: '选哪个？', header: '标题', detail: '补充', multiSelect: true, allow_custom: false,
+            options: [{label: 'A', description: '说明', recommended: false}, {label: 'B'}],
+        }],
+    }, ctx), 'main', 'schema 声明的字段与类型全部放行');
     assert.equal(log.asked.length, 3);
 });
 

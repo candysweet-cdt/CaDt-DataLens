@@ -93,9 +93,17 @@ test('ordinary completed multi-turn sessions match the old budget cutoff', () =>
         {role: 'assistant', content: 'a' + i, weight: 8},
     ]).flat();
     const estimate = (m: CompactMessage) => (m as Weighted).weight;
-    for (const budget of [14, 21, 28, 50, 120, 121, 1000]) {
+    for (const budget of [14, 21, 28, 50, 121, 1000]) {
         assert.equal(planCompactCutoff(rows, budget, estimate).cutoff, oldCut(rows, budget, estimate));
     }
+    // budget=120：总量 128 只略高于预算，旧口径回溯到 0 直接放弃；新口径走 fallback 切到第 8 条，
+    // 真实释放一半上下文（这是「压缩后紧接着再点压缩」报不可拆的修复面）。
+    const boundary = planCompactCutoff(rows, 120, estimate);
+    assert.equal(boundary.reason, 'ready');
+    assert.equal(boundary.kind, 'tool-group');
+    assert.equal(boundary.cutoff, 8);
+    assert.equal(boundary.retainedTokens, 64);
+    assert.equal(boundary.archivedTokens, 64);
 });
 
 test('a reused provider ID never puts its earlier call and result on different sides', () => {
@@ -122,6 +130,25 @@ test('a single indivisible tool group does not yield a nominal success without r
     const plan = planCompactCutoff(rows, 10, m => m.role === 'tool' ? 1_000 : 1);
     assert.equal(plan.cutoff, 0);
     assert.equal(plan.kind, 'none');
+});
+
+test('总量只略高于保留预算、预算线落在首轮内部时退到 fallback，而不是报不可拆', () => {
+    // 与真实事故同形：总量 104 只比预算 100 多一点，预算线 bc=1 落在首轮内部，
+    // 回溯不到真实用户轮（uc=0）。旧逻辑在这里直接判 indivisible，实际还能切到首轮之后。
+    const rows = [
+        {role: 'user', content: 'first scope', weight: 1},
+        {role: 'assistant', content: 'first turn work', weight: 6},
+        {role: 'assistant', content: 'first turn more', weight: 6},
+        {role: 'user', content: 'next turn', weight: 1},
+        {role: 'assistant', content: 'tail work', weight: 80},
+        {role: 'assistant', content: 'tail end', weight: 10},
+    ].map((row) => ({...row})) as Array<CompactMessage & {weight: number}>;
+    const estimate = (m: CompactMessage) => (m as CompactMessage & {weight: number}).weight;
+    const plan = planCompactCutoff(rows, 100, estimate);
+    assert.equal(plan.reason, 'ready');
+    assert.equal(plan.kind, 'tool-group');
+    assert.equal(plan.cutoff, 5);
+    assert.ok(plan.retainedTokens < plan.archivedTokens, '应真实释放上下文而不是空成功');
 });
 
 test('a stable append may complete, but a late result owned by the archived prefix must not', () => {

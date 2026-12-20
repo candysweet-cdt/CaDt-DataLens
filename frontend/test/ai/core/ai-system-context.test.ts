@@ -833,7 +833,7 @@ test('workspaceContextPreview：只含范围根 + 工作区块 + 时间块，开
         ctx: baseCtx,
     }));
     const session = {todos: [{content: '进行中项', status: 'in_progress'}], messages: [{role: 'user', ts: Date.now() - 60000}]};
-    const preview = on.workspaceContextPreview(session);
+    const preview = on.workspaceContextPreview(session).text;
     assert.ok(preview.startsWith('范围根：/w'), '首行应是范围根（稳定区唯一出处，预览补一行说明）：' + preview);
     assert.ok(sectionOf(preview, 'workspace_context'), '应含工作区块');
     assert.ok(preview.includes('当前活动文件：/w/a.md'), '活动文件行应与真实注入一致');
@@ -845,10 +845,69 @@ test('workspaceContextPreview：只含范围根 + 工作区块 + 时间块，开
         settings: {aiInjectRoot: false, aiInjectActiveFile: false, aiInjectTimeContext: false},
         ctx: baseCtx,
     }));
-    const offPreview = off.workspaceContextPreview(session);
+    const offPreview = off.workspaceContextPreview(session).text;
     assert.ok(!offPreview.includes('范围根：'), '范围根开关关时预览不显示范围根行');
     assert.ok(!offPreview.includes('当前活动文件'), '活动文件开关关时预览不应出现活动文件行');
     assert.equal(sectionOf(offPreview, 'time_context'), null, '时间开关关时预览不应含时间块');
+    assert.equal(on.workspaceContextPreview(session).sample, false, '真实预览不带示例标记');
+});
+
+// 设置窗示例模式（2026-12-20）：独立设置窗没有会话、窗口也不绑定工作区，真实预览必然只剩
+// 「（未打开工作区）」+ 时间块。sample=true 时换输入不换渲染：根 / 活动文件 / 已打开文件 /
+// AGENTS.md / 记忆 / 技能 / 环境变量全部走固定示例，且**一律不读盘**（示例根不存在也不报错）。
+test('示例模式：设置窗预览用示例输入渲染，不读盘，并带 sample 标记', async () => {
+    const reads: string[] = [];
+    const mod = createAISystemContext(makeCtx({
+        settings: {
+            aiInjectRoot: true, aiInjectActiveFile: true, aiInjectCaret: true, aiInjectViewport: true,
+            aiInjectOpenFiles: true, aiInjectTimeContext: true, aiInjectAgentsMd: true,
+            aiInjectMemory: true, aiInjectSkills: true, aiInjectEnvVars: true,
+        },
+        ctx: {
+            // 设置窗的真实状态：没有会话根、没有活动文件、没有已打开文件
+            getScopeRoot: () => '',
+            getWorkspaceContext: () => ({activeFile: null, openFiles: []}),
+            readTextFile: async (path: string) => { reads.push(path); return {text: 'REAL-FILE'}; },
+            aiProjectRoot: () => '',
+            resolveMemoryDir: async () => ({dir: '', mode: 'none', project: ''}),
+            listSkills: async () => { reads.push('skills'); return []; },
+            listEnvVarsForAI: async () => { reads.push('env'); return []; },
+            // 与真实 aiDisplayPath 同口径：根下给相对路径，根外只留文件名
+            aiDisplayPath: (path: string, root: string) => {
+                const base = String(root || '').replace(/\/+$/, '');
+                return base && String(path).startsWith(base + '/') ? String(path).slice(base.length + 1) : String(path).split('/').pop();
+            },
+        },
+    }));
+    const session = {id: '', title: '', messages: []};
+    const preview = mod.workspaceContextPreview(session, false, true);
+    assert.equal(preview.sample, true, '示例模式必须带 sample 标记');
+    assert.ok(preview.text.startsWith('范围根：示例工作区（工具路径相对此根）'), '示例根标签：' + preview.text);
+    assert.ok(!preview.text.includes('（未打开工作区）'), '示例模式不应出现「未打开工作区」');
+    const workspace = sectionOf(preview.text, 'workspace_context');
+    assert.ok(workspace, '示例模式必须有工作区块（真实预览在这里会整块消失）');
+    assert.ok(workspace.includes('当前活动文件：src/app.ts'), '示例活动文件：' + workspace);
+    assert.ok(workspace.includes('光标：第 42 行，第 8 列'), '示例光标');
+    assert.ok(workspace.includes('可见范围：第 30–68 行'), '示例可见范围');
+    assert.ok(workspace.includes('已打开文件（3 个）'), '示例已打开文件');
+    assert.ok(sectionOf(preview.text, 'time_context'), '时间块用真实当前时间，照常注入');
+
+    const full = await mod.injectionPreview(session, false, true);
+    assert.equal(full.workspaceSample, true, '三张卡预览同样带示例标记');
+    assert.deepEqual(reads, [], '示例模式一律不读盘、不查运行时：' + reads.join(','));
+    const agentsBlock = full.project.find((b: any) => b.tag === 'agents_md');
+    assert.ok(agentsBlock && agentsBlock.agents[0].path.startsWith('/example/workspace'), 'AGENTS.md 占位指向示例根');
+    assert.ok(full.project.some((b: any) => b.tag === 'memory'), '示例记忆块');
+    assert.ok(full.project.some((b: any) => b.tag === 'skills'), '示例技能块');
+    assert.ok(full.env.some((b: any) => b.tag === 'env_vars' && b.text.includes('DEMO_TOKEN')), '示例环境变量块');
+
+    // 开关口径照旧生效：关掉活动文件与范围根，示例里同样不出现
+    const offMod = createAISystemContext(makeCtx({
+        settings: {aiInjectRoot: false, aiInjectActiveFile: false},
+    }));
+    const offPreview = offMod.workspaceContextPreview(session, false, true);
+    assert.ok(!offPreview.text.includes('范围根：'), '示例模式下范围根开关同样生效');
+    assert.ok(!offPreview.text.includes('当前活动文件'), '示例模式下活动文件开关同样生效');
 });
 
 // 三张注入卡预览（项目与记忆 / 个性化 / 环境变量）：复用真实 assembleSystemContext 按组抽取。

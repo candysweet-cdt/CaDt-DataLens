@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     BROWSER_SCRIPT_MAX_CHARS,
+    autoStartRoute,
     browserScriptApprovalGuard,
     browserScriptFingerprint,
     browserScriptRoute,
@@ -50,6 +51,17 @@ test('卸载矩阵：full 直通，read 拒绝，其余一律审批（永久删�
     assert.equal(pluginUninstallRoute('auto'), 'approve');
     assert.equal(pluginUninstallRoute('edit'), 'approve');
     assert.equal(pluginUninstallRoute('read'), 'deny');
+});
+
+test('开机自启矩阵：full 直通，read 拒绝，edit / auto 与未登记档一律审批', () => {
+    assert.equal(autoStartRoute('full'), 'direct');
+    assert.equal(autoStartRoute('auto'), 'approve');
+    assert.equal(autoStartRoute('edit'), 'approve');
+    assert.equal(autoStartRoute('read'), 'deny');
+    // 拿不到权限档时不能当成完全权限放行
+    assert.equal(autoStartRoute(undefined), 'approve');
+    assert.equal(autoStartRoute(null), 'approve');
+    assert.equal(autoStartRoute('bogus'), 'approve');
 });
 
 test('browserScriptFingerprint：同脚本稳定、异脚本不同、空脚本为空', () => {

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAITurnRuntime} from '../../../src/ai/turn/ai-turn-runtime.ts';
 import {createTurnDomain} from '../../../src/ai/compose/turn-factory.ts';
+import {createStreamEventHandlers} from '../../../src/ai/chat/ai-stream-event-handlers.ts';
 
 function gate() {
     let resolve!: (value: any) => void;
@@ -61,6 +62,46 @@ test('流路由：切会话后按轮次归属落增量；后台不可操作当�
     assert.deepEqual([aStream.text, bStream.text, visible], ['a2', 'b', ['b']]);
     assert.deepEqual(events.filter(([kind]) => kind === 'read'), [['read', 'A']]);
 });
+
+test('重试和排队只驱动精确命中的旧/当前轮处理器一次，作废轮和未知事件不投递', () => {
+    const {runtime, view, b} = setup();
+    const running = runtime.attachStream({sessionId: 'A', roundId: 'A#1'});
+    const current = runtime.attachStream({sessionId: 'B', roundId: 'B#1'});
+    const effects: unknown[][] = [];
+    const dispatched: unknown[][] = [];
+    const handlers = createStreamEventHandlers({notes: {
+        showRetry: (stream: unknown, payload: unknown) => { effects.push(['retry', stream, payload]); },
+        showQueue: (stream: unknown, payload: unknown) => { effects.push(['queue', stream, payload]); },
+    }} as Parameters<typeof createStreamEventHandlers>[0]);
+    type Event = 'ai-retry' | 'ai-queue';
+    for (const name of ['ai-retry', 'ai-queue'] satisfies Event[]) {
+        const original = handlers[name];
+        handlers[name] = (stream, payload, onScreen) => {
+            dispatched.push([name, stream, payload, onScreen]);
+            original(stream, payload, onScreen);
+        };
+    }
+
+    const aRetry = {id: 'A#1'}, bQueue = {id: 'B#1'}, aQueue = {id: 'A#2'};
+    view(b);
+    runtime.deliver('ai-retry', aRetry, handlers);
+    runtime.deliver('ai-queue', bQueue, handlers);
+    running.roundId = 'A#2';
+    runtime.deliver('ai-retry', aRetry, handlers);
+    runtime.deliver('ai-retry', {id: 'A'}, handlers);
+    runtime.deliver('ai-unknown', aQueue, handlers);
+    runtime.deliver('ai-queue', aQueue, handlers);
+
+    assert.deepEqual(dispatched, [
+        ['ai-retry', running, aRetry, false],
+        ['ai-queue', current, bQueue, true],
+        ['ai-queue', running, aQueue, false],
+    ]);
+    assert.deepEqual(effects, [
+        ['retry', running, aRetry], ['queue', current, bQueue], ['queue', running, aQueue],
+    ]);
+});
+
 
 test('停止后的旧定时器、旧停止按钮和迟到增量都不触及替代流或发送虚假停止通知', () => {
     const {runtime, events, domain} = setup();

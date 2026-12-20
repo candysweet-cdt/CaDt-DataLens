@@ -3,6 +3,7 @@
 // G3 在此接主持人循环；G1 的群状态 / 创建 / 删除 / 订阅保持不变。
 // main.js 把 ai-* 事件转发到 handleEvent（payload.id === roundId 精确认领）；侧栏与
 // 标签页视图经 subscribe 拿快照。
+import {publishMember,type GroupMember} from '../agent/ai-monitor-owned.ts';
 import {aiClampInt, aiEstimateTokens, aiNowId} from '../core/ai-constants.ts';
 import {friendlyRetryReason} from '../tools/ai-terminal-tools.ts';
 import {aiStreamRetryBudget, shouldAutoRetryStream} from '../chat/ai-stream-retry.ts';
@@ -75,6 +76,7 @@ import {
 
 export function createAIGroupRuntime(deps: RuntimeDeps) {
     const backend = deps.backend;
+    const monitors=new WeakMap<object,ReturnType<typeof publishMember>>();
     const store = createGroupStoreAdapter(backend);
     const getAIConfig = typeof deps.getAIConfig === 'function' ? deps.getAIConfig : (() => null);
     const resolveModel = typeof deps.resolveModel === 'function' ? deps.resolveModel : (() => null);
@@ -400,7 +402,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         const seq = (groupSeq.get(groupId) || 0) + 1;
         groupSeq.set(groupId, seq);
         const roundId = groupId + '#' + agentId + '-' + seq;
-        const stream: Record<string, any> = {
+        const stream: GroupMember & Record<string, any> = {
             roundId,
             groupId,
             agentId,
@@ -444,6 +446,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
             stream.resolve = resolve;
         });
         streams.set(roundId, stream);
+        monitors.set(stream,publishMember(stream));
         stream.timers.first = setTimeout(() => fireTimeout(stream, 'first'), timeouts.firstActivityMs);
         stream.timers.total = setTimeout(() => fireTimeout(stream, 'total'), timeouts.totalMs);
         notify();
@@ -649,6 +652,8 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
             thinkingSignature: (payload && payload.thinkingSignature) || '',
             error: stream.error,
         });
+        monitors.get(stream)?.finish();
+        monitors.delete(stream);
         streams.delete(stream.roundId);
         notify();
         if (stream.resolve) {
@@ -672,6 +677,8 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
         const status = stream.timeout ? 'timeout' : 'error';
         const acc = stream.usageFields;
         await persistSpeech(stream, {status, error: message, usage: acc && acc.totalTokens > 0 ? {...acc} : null});
+        monitors.get(stream)?.finish();
+        monitors.delete(stream);
         streams.delete(stream.roundId);
         notify();
         if (stream.resolve) {
@@ -752,6 +759,7 @@ export function createAIGroupRuntime(deps: RuntimeDeps) {
                 failStream(stream, (payload && payload.message) || '请求失败');
             }
         }
+        monitors.get(stream)?.changed();
         notify();
     }
     // 流中途被网关掐断 / 流内网关 5xx（ai-error.retryable）的自动重试：与主会话

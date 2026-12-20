@@ -74,6 +74,8 @@ export function normalizeChange(raw: any) {
 }
 
 /** 每轮结束的「已编辑文件」汇总卡数据（Qoder 风格）。 */
+import {normalizeTurnReviewRef} from '../chat/ai-turn-review.ts';
+
 export function normalizeChangesSummary(raw: any) {
     const source = raw && typeof raw === 'object' ? raw : {};
     const files = (Array.isArray(source.files) ? source.files : [])
@@ -85,5 +87,6 @@ export function normalizeChangesSummary(raw: any) {
         }))
         .filter((file: any) => file.relPath)
         .slice(0, 50);
-    return {files};
+    const reviewTurn = normalizeTurnReviewRef(source.reviewTurn);
+    return reviewTurn ? {files, reviewTurn} : {files};
 }

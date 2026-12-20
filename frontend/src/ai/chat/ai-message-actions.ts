@@ -50,7 +50,7 @@ export function isTurnEndAssistant(session: SessionLike | null, index: number): 
         const m = messages[i];
         if (!m) continue;
         if (m.role === 'tool') continue;
-        if (m.systemNote || m.silent || m.kind === 'changes-summary') continue;
+        if (m.systemNote || m.silent || m.kind === 'changes-summary' || m.kind === 'turn-review-summary') continue;
         return m.role === 'user';
     }
     return true;

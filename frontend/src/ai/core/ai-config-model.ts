@@ -290,6 +290,8 @@ export type ReasoningCatalogHit = {
     reasoningLevels?: readonly string[];
     reasoningEffort?: boolean;
     thinkingToggle?: boolean;
+    /** 关闭思考的请求字段（数据驱动）：'thinking' → {thinking:{type:'disabled'}}；'enable_thinking' → {enable_thinking:false}。 */
+    thinkingOffParam?: string;
     vendor?: string;
 } | null | undefined;
 
@@ -305,9 +307,16 @@ export function thinkingToggleMode(provider: unknown, hit?: ReasoningCatalogHit)
     return 'hidden';
 }
 
-/** 按厂商标记给出「关闭思考」的方言请求体片段；未知厂商返回 null（交给 Go 侧按模型名回退）。 */
+/** 按配置表声明的方言字段给出「关闭思考」的请求体片段；未声明返回 null。 */
 export function thinkingOffBodyFor(hit?: ReasoningCatalogHit): Record<string, unknown> | null {
     if (!hit) return null;
+    switch (String(hit.thinkingOffParam || '').trim().toLowerCase()) {
+        case 'thinking':
+            return {thinking: {type: 'disabled'}};
+        case 'enable_thinking':
+            return {enable_thinking: false};
+    }
+    // 老条目兼容：配置表尚未补 thinkingOffParam 时按 vendor 方言推断（新条目请写 thinkingOffParam）。
     switch (String(hit.vendor || '').trim().toLowerCase()) {
         case 'glm':
         case 'doubao':
@@ -319,6 +328,15 @@ export function thinkingOffBodyFor(hit?: ReasoningCatalogHit): Record<string, un
         default:
             return null;
     }
+}
+
+/** 「强度档位 + 独立思考开关」的混合模型：配置表同时声明 reasoningEffort / thinkingToggle
+ *  与关闭字段 thinkingOffParam，且档位表不含 none 时（如 DeepSeek OpenAI 格式：
+ *  开关走 thinking.type=enabled/disabled，强度走 reasoning_effort=low/high/max）。
+ *  判定只看配置表字段，不按模型名/厂商写分支。 */
+export function separateThinkingSwitch(hit?: ReasoningCatalogHit): boolean {
+    return !!(hit && hit.reasoningEffort === true && hit.thinkingToggle === true
+        && String(hit.thinkingOffParam || '').trim() !== '');
 }
 
 export function reasoningLevelInfo(account: {provider?: string} | null | undefined, entry: {model?: string; reasoningMode?: string; reasoningEffort?: string; reasoningCustom?: string; thinking?: boolean; thinkingBudget?: number} | null | undefined, catalogHit?: ReasoningCatalogHit) {
@@ -377,11 +395,24 @@ export function reasoningLevelInfo(account: {provider?: string} | null | undefin
         return {value, label, options, tone};
     }
     const catalogLevels = catalogHit ? catalogHit.reasoningLevels : undefined;
-    const options = [['auto', '自动'], ...reasoningLevelsForModel(model, catalogLevels).map((id) => [id, reasoningLevelLabel(id)])];
+    const levels = reasoningLevelsForModel(model, catalogLevels);
+    // 混合模型（DeepSeek）：在档位前补「关」——它不走 effort=none，而是由 configForModel
+    // 生成独立开关（OpenAI 格式 thinking.type=disabled / Responses 格式 reasoning.effort=none）。
+    const hybrid = separateThinkingSwitch(catalogHit);
+    const options: [string, string][] = [
+        ['auto', '自动'],
+        ...(hybrid && !levels.includes('none') ? [['none', '关'] as [string, string]] : []),
+        ...levels.map((id) => [id, reasoningLevelLabel(id)] as [string, string]),
+    ];
     // 未设置 / 空串 / 非法值都按「自动」：不发送推理参数，由服务商自己决定。
-    const resolved = explicitAuto ? '' : resolveReasoningLevel(rawEffort, model, catalogLevels);
-    const value = resolved || 'auto';
-    const label = value === 'auto' ? '自动' : reasoningLevelLabel(value);
+    let value: string;
+    if (hybrid && !explicitAuto && rawEffort === 'none') {
+        value = 'none';
+    } else {
+        const resolved = explicitAuto ? '' : resolveReasoningLevel(rawEffort, model, catalogLevels);
+        value = resolved || 'auto';
+    }
+    const label = value === 'auto' ? '自动' : (hybrid && value === 'none' ? '关' : reasoningLevelLabel(value));
     return {value, label, options, tone: reasoningLevelTone(value)};
 }
 
@@ -389,14 +420,20 @@ export function reasoningLevelInfo(account: {provider?: string} | null | undefin
 // idleTimeoutSec 为全局「响应空闲超时」（秒），缺省 300；Go 侧会再钳到 [30, 3600]。
 export function configForModel(account: Partial<AIAppProfile> | null | undefined, entry: Partial<AIAppModelEntry> | null | undefined, idleTimeoutSec?: number | string, catalogHit?: ReasoningCatalogHit) {
     const provider = account?.provider === 'anthropic' || account?.provider === 'responses' ? account.provider : 'openai';
+    const mode = entry ? normalizeReasoningMode(entry.reasoningMode) : 'default';
+    const rawEffort = entry ? entry.reasoningEffort : '';
+    const explicitAuto = isExplicitAutoReasoning(rawEffort);
+    // 混合模型的「关」：OpenAI 格式不发 reasoning_effort（档位表不含 none），
+    // 改由配置表声明的独立开关字段（thinkingOffParam）关闭；Responses 格式用 reasoning.effort=none。
+    const separateSwitch = provider !== 'anthropic' && mode === 'default' && separateThinkingSwitch(catalogHit);
+    const separateOff = separateSwitch && !explicitAuto && rawEffort === 'none';
     // 推理映射：default 走模型族内置映射；openai 预设直接用原生档位值；custom 取选中档位的 body。
     let reasoningEffort = '';
     let reasoningBody: Record<string, unknown> = {};
     if (provider !== 'anthropic' && entry) {
-        const mode = normalizeReasoningMode(entry.reasoningMode);
-        const rawEffort = entry.reasoningEffort;
-        const explicitAuto = isExplicitAutoReasoning(rawEffort);
-        if (mode === 'openai') {
+        if (separateOff) {
+            reasoningEffort = provider === 'responses' ? 'none' : '';
+        } else if (mode === 'openai') {
             // 未设置 / 空串 / 非法值 = 不设（不发送推理参数）。
             reasoningEffort = explicitAuto ? '' : (isOpenAIReasoningLevel(rawEffort) ? rawEffort : '');
         } else if (mode === 'custom') {
@@ -420,10 +457,20 @@ export function configForModel(account: Partial<AIAppProfile> | null | undefined
     let thinking = provider === 'anthropic' && !!entry && entry.thinking === true;
     let thinkingOff: Record<string, unknown> | null = null;
     if (provider !== 'anthropic') {
-        const effortOn = !!reasoningEffort && reasoningEffort !== 'none';
-        const bodyOn = Object.keys(reasoningBody).length > 0;
-        thinking = !!(entry && entry.thinking === true) || forcedThinking || (!!catalogHit && (effortOn || bodyOn));
-        if (!thinking && toggleMode === 'toggle') thinkingOff = thinkingOffBodyFor(catalogHit);
+        if (separateSwitch) {
+            thinking = !separateOff;
+            // Responses 的关闭由 reasoning.effort=none 表达，不需要方言片段。
+            if (separateOff && provider === 'openai') thinkingOff = thinkingOffBodyFor(catalogHit);
+        } else {
+            const effortOn = !!reasoningEffort && reasoningEffort !== 'none';
+            const bodyOn = Object.keys(reasoningBody).length > 0;
+            thinking = !!(entry && entry.thinking === true) || forcedThinking || (!!catalogHit && (effortOn || bodyOn));
+            if (!thinking && toggleMode === 'toggle') thinkingOff = thinkingOffBodyFor(catalogHit);
+        }
+    } else if (!thinking && catalogHit && catalogHit.thinkingOffParam) {
+        // 默认开启思考的厂商（如 DeepSeek 的 Anthropic 兼容端点）必须显式下发关闭片段，
+        // 不能只靠省略 thinking 字段；是否下发由配置表 thinkingOffParam 决定。
+        thinkingOff = thinkingOffBodyFor(catalogHit);
     }
     // 模型配置表的可用推理档位（由低到高；含 none = 允许关思考）：随请求下发，预测请求据此
     // 决定关思考还是压到最低档（Go 侧 predictEffort）；未命中配置表 = 未知（不写字段）。

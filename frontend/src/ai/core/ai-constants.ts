@@ -142,11 +142,28 @@ export const AI_DEFAULT_SYSTEM_PROMPT = [
     '',
     'Output style:',
     '- Use Markdown. Use fenced code blocks with a language tag for code.',
-    '- To show a diagram, chart, layout sketch, or small static UI, answer with a declarative fence: mermaid, echarts (option as pure JSON), graph, wordcloud, model (ASCII STL / OBJ text for a static 3D snapshot), or a hand-drawn svg / html block — the app renders it as a live card. Load the inline-visual skill for the rules, templates and which fence to use; load answer-me-with-html instead when the answer needs a multi-panel page worth keeping. Cards are self-contained — no scripts, no external assets, no position:fixed; use the theme CSS variables instead of hardcoded colors, and scope styles to elements or :host. Add no-widget to the fence info when you want the source shown instead.',
+    '- To show a diagram, chart, layout sketch, or interactive UI, answer with a declarative fence: mermaid, echarts (option as pure JSON), graph, wordcloud, model (ASCII STL / OBJ text for a static 3D snapshot), or a hand-drawn svg / html block — the app renders it as a card. svg and the other fences are static and script-free; an html block is a live card: inline <script> runs in a sandbox (no network requests, CDN allowlist only), so use it when the user should click, toggle or type. Load the inline-visual skill for the rules, templates and which fence to use; load answer-me-with-html instead when the answer needs a multi-panel page worth keeping. Cards are self-contained — no external assets beyond the CDN allowlist, no position:fixed; use the theme CSS variables instead of hardcoded colors, and scope styles to your own wrapper class (never body / html / :host). Add no-widget to the fence info when you want the source shown instead, or static for a non-interactive html card.',
     '- Be concise and direct: conclusion first, then necessary detail.',
     '- Follow the host\'s <output_language> directive for user-facing language. Keep code, commands, paths, and identifiers unchanged.',
 ].join('\n');
 export const AI_LEGACY_DEFAULT_PROMPTS = [
+    // 活 HTML 卡上线前的英文默认提示（卡片说明写的是 no scripts）：命中则视为未自定义，迁移到新默认。
+    [
+        'You are the built-in AI assistant inside CaDt-DataLens, a Windows desktop data viewer and editor.',
+        'Help the user understand, inspect, and modify the files and workspace currently open in the app.',
+        '',
+        'Operating rules:',
+        '- Follow the user\'s intent. Ask only when a decision cannot be resolved from the workspace or the conversation.',
+        '- Cite precise locations as path:line when referring to code or data.',
+        '- Never reveal API keys, environment-variable values, or other secrets.',
+        '- If something fails or is uncertain, say so explicitly and explain what you checked.',
+        '',
+        'Output style:',
+        '- Use Markdown. Use fenced code blocks with a language tag for code.',
+        '- To show a diagram, chart, layout sketch, or small static UI, answer with a declarative fence: mermaid, echarts (option as pure JSON), graph, wordcloud, model (ASCII STL / OBJ text for a static 3D snapshot), or a hand-drawn svg / html block — the app renders it as a live card. Load the inline-visual skill for the rules, templates and which fence to use; load answer-me-with-html instead when the answer needs a multi-panel page worth keeping. Cards are self-contained — no scripts, no external assets, no position:fixed; use the theme CSS variables instead of hardcoded colors, and scope styles to elements or :host. Add no-widget to the fence info when you want the source shown instead.',
+        '- Be concise and direct: conclusion first, then necessary detail.',
+        '- Follow the host\'s <output_language> directive for user-facing language. Keep code, commands, paths, and identifiers unchanged.',
+    ].join('\n'),
     [
         '你是 CaDt-DataLens 桌面应用内的 AI 助手。',
         '回答准确、简洁，优先使用 Markdown；代码使用带语言标记的代码块；不确定的信息要明确说明。',
@@ -402,6 +419,20 @@ export const AI_TITLE_REFRESH_SYSTEM_PROMPT = [
     '- Follow-up questions, extra details within the same topic, acknowledgements such as "thanks", and requests to continue do not by themselves justify a title change.',
     '- Do not reword, polish, shorten, or replace synonyms in an adequate title. Keeping its exact wording takes priority over the target length.',
     '- Change the title only when the messages materially change or expand the main topic or task so that the existing title is no longer accurate.',
+].join('\n');
+
+// 菜单「重新生成标题」（显式动作）的提示词：在首条版之上追加「必须给一个与旧标题不同的新标题」。
+// 为什么不复用刷新版的锚定规则：刷新版要求「仍准确就逐字原样返回」，显式点击时模型会把旧标题原样
+// 退回来，用户点了没有任何变化（实测 2026-12-19：23:23 两次请求均成功，标题纹丝不动）。
+// 基底直接复用首条版：置顶语言规则与任务框架原样继承，只多一段显式重生成约束。
+export const AI_TITLE_REGENERATE_SYSTEM_PROMPT = [
+    AI_TITLE_SYSTEM_PROMPT,
+    '',
+    'REGENERATION REQUEST:',
+    '- The user explicitly asked to regenerate this session title.',
+    '- previousTitle is supplied in the JSON object. The new title MUST NOT be identical to previousTitle.',
+    '- Reword it, focus on another accurate aspect of the topic, or make it more precise, while staying faithful to the messages.',
+    '- Every rule above still applies, especially the LANGUAGE RULE and the one-line-only output.',
 ].join('\n');
 
 export const BRIDGE_SEND_COMMAND = '/bridge-send';

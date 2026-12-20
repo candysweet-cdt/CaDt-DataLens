@@ -49,7 +49,7 @@ type AIGitUiCtx = {
     ensureOpen: () => void;
     showNote: (note: string, isError?: boolean) => void;
     sendAppMessage: (msg: { kind: string; icon?: string; label: string; content: string; }) => Promise<boolean>;
-    showContextMenu?: (items: ReadonlyArray<GitUiMenuItem>, x: number, y: number) => void;
+    showContextMenu?: (items: ReadonlyArray<GitUiMenuItem>, x: number, y: number, gitRoot: string) => void;
     setGitFlowToken?: (sessionId: string | null | undefined, root: string) => void;
     getSettings?: () => Record<string, unknown> | null;
 };
@@ -200,7 +200,7 @@ export function createAIGitUi(ctx: AIGitUiCtx) {
             }
         }
         const rect = el.gitBtn.getBoundingClientRect();
-        showContextMenu(items, rect.left - 40, rect.bottom + 4);
+        showContextMenu(items, rect.left - 40, rect.bottom + 4, gitEntryState.root);
     }
     return {refreshGitEntry, gitActionBlockedReason, runGitAction, showGitMenu};
 }

@@ -315,9 +315,6 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         scopeRootOf: ports.files.scopeRootOf,
         backend: ports.files.backend,
         flash: ports.host.flash,
-        askConfirm: ports.host.askConfirm,
-        // 轮尾汇总卡的「撤销」：回滚本轮编辑的文件到 HEAD（main.js 的 gitRollbackPaths）
-        rollbackGitPaths: ports.files.rollbackGitPaths,
     });
 
     const reminders = createAIReminders({
@@ -738,7 +735,7 @@ export function createChatDomain(ports: ChatPorts): ChatDomain {
         if (message.role === 'user') {
             return !message.app && message.kind !== 'model-switch' && message.kind !== 'slim-note';
         }
-        if (message.role === 'assistant') return message.kind !== 'changes-summary';
+        if (message.role === 'assistant') return message.kind !== 'changes-summary' && message.kind !== 'turn-review-summary';
         return false;
     }
 

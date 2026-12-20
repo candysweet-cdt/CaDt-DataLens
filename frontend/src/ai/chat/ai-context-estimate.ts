@@ -105,7 +105,7 @@ export function createAIContextEstimate(deps: ContextEstimateDeps) {
             // 三者都没有 = 永久。新增注入点必须落进其中一类，否则就是「每轮都发 + 计轮次」，
             // 上下文会被它拖着长（旧事故：清单催促曾因节流失效堆到 339 条）。
             // 文件改动汇总卡是纯 UI 载体，不发给模型
-            if (message.kind === 'changes-summary') continue;
+            if (message.kind === 'changes-summary' || message.kind === 'turn-review-summary') continue;
             // 模型切换 / 应急收缩留痕只是对话里的可视注记，不进入模型上下文
             if (message.kind === 'model-switch' || message.kind === 'slim-note') continue;
             // 瞬态注入块的旧条目：只发最新一条（见 lastTransient）。瘦身关闭时仍去重——

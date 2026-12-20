@@ -9,7 +9,7 @@ import {iconSvg} from '../../core/icons.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {enhanceWidgets, parkWidgetsForRerender, restoreParkedWidgets} from '../../core/render/widget.ts';
 import {createCodeHighlightCache, decodeMermaidSource} from '../../core/render/markdown.ts';
-import {Button, IconButton, createBlockToolbar, createCopyButton} from '../../core/ui/public.ts';
+import {Button, IconButton, createBlockToolbar, createButton, createCopyButton} from '../../core/ui/public.ts';
 import {overlayStack} from '../../core/ui/overlay-stack.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {parseJson} from '../../core/json/json-safe.ts';
@@ -18,6 +18,7 @@ import {agentLevelText} from '../group/ai-team-model.ts';
 import {formatCommandDuration} from './ai-terminal-tools.ts';
 import {hasSensitiveStepArgs, quoteStepOutcome, quoteStepPrimary} from '../chat/ai-step-trace.ts';
 import {answerThinkingDefaultCollapsed} from '../chat/ai-always-collapse.ts';
+import {askQuoteFirstQuestion, askQuoteTail, askQuoteTitle} from '../chat/ai-ask-quote.ts';
 import {aiThinkTickerText} from '../panel/pure-format.ts';
 import {CONTINUATION_PROMPT, truncatedNotice} from '../chat/ai-truncation.ts';
 import '../core/ai-plan-file.ts';
@@ -308,6 +309,9 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
     // 手动展开/收起后要跨重渲保留，否则一轮内每次新输出触发全量重建都会把卡片折叠回去。
     // 读写都只在下面的工具卡渲染里，宿主原先只是把它传进来。
     const toolFoldState = new Map();
+    // 已结算提问卡在引用块样式下的开合偏好（toolCallId -> 是否收起）。与 toolFoldState 同口径：
+    // 本模块是唯一所有者；未记录时默认收起（仅引用块样式生效，胶囊样式不参与开合）。
+    const askFoldState = new Map();
     const subAgentTranscripts = ctx.subAgentTranscripts;
     const setDismissedPlanApproval = ctx.setDismissedPlanApproval;
 
@@ -476,13 +480,14 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         icon.innerHTML = iconSvg('question', 16);
         const title = document.createElement('span');
         title.className = 'ai-ask-title';
-        title.textContent = ask.questions.length > 1 ? 'AI 提问 · ' + ask.questions.length + ' 个问题' : 'AI 提问';
+        title.textContent = askQuoteTitle(ask);
         const state = document.createElement('span');
         state.className = 'ai-ask-state';
         state.textContent = askStateLabel(ask);
         head.append(icon, title, state);
         card.appendChild(head);
         if (ask.state === 'pending') {
+            // 待回答不参与折叠：倒计时 / 跳过 / 提交都在底部接管区，消息流里保持带强调描边的整卡。
             const pending = document.createElement('div');
             pending.className = 'ai-ask-question';
             pending.textContent = '等待在底部输入框回答…';
@@ -490,6 +495,59 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             wrap.appendChild(card);
             return;
         }
+        // 引用块样式（aiToolChainStyle='quote'）：已结算提问压成过程里的一步——
+        // 收起行（图标 / 动词 / 问题 / 尾部摘要 / 箭头）+ 展开详情（原卡片正文）。
+        // 两种样式共用同一份 DOM：收起行在胶囊样式下 display:none、正文照旧；开合只切
+        // quote-collapsed 类，切样式只换面板 class，不重绘。手动开合按 toolCallId 记忆
+        //（同 toolFoldState），重渲染 / 流式追加不回弹；默认收起。
+        const quoteHead = createButton({label: askQuoteTitle(ask), appearance: 'plain', className: 'ai-ask-quote-head'});
+        quoteHead.textContent = '';
+        const quoteIcon = document.createElement('span');
+        quoteIcon.className = 'ai-ask-icon';
+        quoteIcon.innerHTML = iconSvg('question', 14);
+        const quoteLabel = document.createElement('span');
+        quoteLabel.className = 'ai-ask-quote-label';
+        quoteLabel.textContent = askQuoteTitle(ask);
+        const quoteQuestion = document.createElement('span');
+        quoteQuestion.className = 'ai-ask-quote-q';
+        quoteQuestion.textContent = askQuoteFirstQuestion(ask);
+        const tail = askQuoteTail(ask);
+        const quoteTail = document.createElement('span');
+        quoteTail.className = 'ai-ask-quote-tail' +
+            (tail.tone === 'state' ? ' is-state' : '') + (tail.tone === 'warn' ? ' is-warn' : '');
+        if (tail.prefix) {
+            const key = document.createElement('span');
+            key.className = 'k';
+            key.textContent = tail.prefix;
+            quoteTail.appendChild(key);
+        }
+        if (tail.value) {
+            const value = document.createElement('span');
+            value.className = 'v';
+            value.textContent = tail.value;
+            quoteTail.appendChild(value);
+        }
+        const chev = document.createElement('span');
+        chev.className = 'ai-ask-quote-chev';
+        chev.innerHTML = iconSvg('chevron-down');
+        quoteHead.append(quoteIcon, quoteLabel, quoteQuestion, quoteTail, chev);
+        const foldKey = message.toolCallId ? String(message.toolCallId) : '';
+        const syncQuoteFold = () => {
+            quoteHead.setAttribute('aria-expanded', String(!card.classList.contains('quote-collapsed')));
+        };
+        const storedFold = foldKey ? askFoldState.get(foldKey) : undefined;
+        card.classList.toggle('quote-collapsed', storedFold !== undefined ? storedFold : true);
+        syncQuoteFold();
+        quoteHead.addEventListener('click', () => {
+            card.classList.toggle('quote-collapsed');
+            if (foldKey) askFoldState.set(foldKey, card.classList.contains('quote-collapsed'));
+            syncQuoteFold();
+        });
+        card.appendChild(quoteHead);
+
+        // 卡片正文（原整卡内容）：胶囊样式直接展示；引用块样式里是展开后的详情块
+        const body = document.createElement('div');
+        body.className = 'ai-ask-body';
         ask.questions.forEach((question: any, index: any) => {
             const block = document.createElement('div');
             block.className = 'ai-ask-record';
@@ -511,15 +569,16 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
             answerEl.className = 'ai-ask-answer' + (lines.length ? '' : ' empty');
             answerEl.textContent = lines.length ? lines.join('；') : '未回答';
             block.appendChild(answerEl);
-            card.appendChild(block);
+            body.appendChild(block);
         });
         const note = askResultText(ask);
         if (note) {
             const result = document.createElement('div');
             result.className = 'ai-ask-result';
             result.textContent = note;
-            card.appendChild(result);
+            body.appendChild(result);
         }
+        card.appendChild(body);
         wrap.appendChild(card);
     }
 
@@ -1440,7 +1499,7 @@ export function createAIToolCards(ctx: AIToolCardsDeps) {
         if (!messageKeys.has(message)) messageKeys.set(message, ++nextMessage);
         const workspace = (scopeRootOf ? scopeRootOf(session) : getScopeRoot?.()) || '';
         const modes = {allocation:settings.aiWidgetAllocation !== false, model:settings.aiWidgetModel !== false,
-            echarts:settings.aiWidgetChart !== false};
+            echarts:settings.aiWidgetChart !== false, html:settings.aiWidgetHtml !== false};
         return {
             key: JSON.stringify(['main-answer', session.id, messageKeys.get(message), workspace, modes]), modes,
             workspace, message,

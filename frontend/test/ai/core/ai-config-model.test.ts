@@ -805,3 +805,48 @@ test('reasoningLevelInfo：方言开关模型的档位条展示 关 / 开', () =
     const anthropic = reasoningLevelInfo({provider: 'anthropic'}, {model: 'glm-4.6', thinking: false}, hit);
     assert.equal(anthropic.options.length, 4, 'Anthropic 账号仍走扩展思考档位');
 });
+
+test('reasoningLevelInfo：DeepSeek 混合模型在档位条里补「关」（独立开关，不走 effort=none）', () => {
+    const hit = {vendor: 'deepseek', reasoningEffort: true, thinkingToggle: true, thinkingOffParam: 'thinking', reasoningLevels: ['low', 'high', 'max']};
+    const account = {provider: 'openai'};
+    const auto = reasoningLevelInfo(account, {model: 'deepseek-v4.1-flash', reasoningEffort: ''}, hit);
+    assert.deepEqual(auto.options, [['auto', '自动'], ['none', '关'], ['low', '低'], ['high', '高'], ['max', '最大']]);
+    assert.equal(auto.value, 'auto');
+    const off = reasoningLevelInfo(account, {model: 'deepseek-v4.1-flash', reasoningEffort: 'none'}, hit);
+    assert.equal(off.value, 'none');
+    assert.equal(off.label, '关');
+    assert.equal(off.tone, 'auto');
+    const high = reasoningLevelInfo(account, {model: 'deepseek-v4.1-flash', reasoningEffort: 'high'}, hit);
+    assert.equal(high.value, 'high');
+    assert.equal(high.label, '高');
+    const responses = reasoningLevelInfo({provider: 'responses'}, {model: 'deepseek-v4.1-flash', reasoningEffort: 'none'}, hit);
+    assert.equal(responses.value, 'none');
+    assert.equal(responses.label, '关');
+    // 非混合模型不受影响
+    const plain = reasoningLevelInfo(account, {model: 'deepseek-v4.1-flash', reasoningEffort: ''}, {vendor: 'deepseek', reasoningEffort: true, reasoningLevels: ['low', 'high', 'max']});
+    assert.deepEqual(plain.options, [['auto', '自动'], ['low', '低'], ['high', '高'], ['max', '最大']]);
+});
+
+test('configForModel：DeepSeek 关思考按协议下发（OpenAI 格式 thinking.type=disabled / Responses 格式 effort=none）', () => {
+    const hit = {vendor: 'deepseek', reasoningEffort: true, thinkingToggle: true, thinkingOffParam: 'thinking', reasoningLevels: ['low', 'high', 'max']};
+    const openai = {provider: 'openai', baseURL: '', apiKey: ''};
+    const offCfg = configForModel(openai, {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'none'}, undefined, hit);
+    assert.equal(offCfg.reasoningEffort, '', 'OpenAI 格式不发非法的 reasoning_effort=none');
+    assert.equal(offCfg.thinking, false);
+    assert.deepEqual(offCfg.thinkingOff, {thinking: {type: 'disabled'}});
+    const lowCfg = configForModel(openai, {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'low'}, undefined, hit);
+    assert.equal(lowCfg.reasoningEffort, 'low');
+    assert.equal(lowCfg.thinking, true, '选了强度档位就不再注入关闭字段');
+    assert.equal(lowCfg.thinkingOff, undefined);
+    const autoCfg = configForModel(openai, {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: ''}, undefined, hit);
+    assert.equal(autoCfg.reasoningEffort, '');
+    assert.equal(autoCfg.thinking, true, '自动 = 不发送思考参数，不额外关闭');
+    assert.equal(autoCfg.thinkingOff, undefined);
+    const responsesCfg = configForModel({provider: 'responses', baseURL: '', apiKey: ''}, {model: 'deepseek-v4.1-flash', outputWindow: 4096, reasoningEffort: 'none'}, undefined, hit);
+    assert.equal(responsesCfg.reasoningEffort, 'none');
+    assert.equal(responsesCfg.thinking, false);
+    assert.equal(responsesCfg.thinkingOff, undefined, 'Responses 的关闭由 reasoning.effort=none 表达');
+    const anthropicCfg = configForModel({provider: 'anthropic', baseURL: '', apiKey: ''}, {model: 'deepseek-v4.1-flash', outputWindow: 4096, thinking: false}, undefined, hit);
+    assert.equal(anthropicCfg.thinking, false);
+    assert.deepEqual(anthropicCfg.thinkingOff, {thinking: {type: 'disabled'}}, 'Anthropic 兼容端点也要显式关闭片段');
+});

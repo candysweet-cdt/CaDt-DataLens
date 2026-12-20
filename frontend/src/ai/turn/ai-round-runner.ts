@@ -57,6 +57,7 @@ export type RoundStreamsPort = {
     get: (sessionId: any) => any;
     detach: (stream: any) => void;
     anyLive: () => boolean;
+    sealReview?: (stream: {sessionId: string; stopped?: boolean; assistant?: {status?: string}}) => string;
 };
 
 // 会话作用域：这一轮在哪个根下、能用哪些工具——同一件事（按会话派生能力），所以合成一个口。
@@ -500,7 +501,8 @@ export function createAIRoundRunner(deps: AIRoundRunnerDeps) {
             deps.ui.notify({type: 'process-ticker-stop'});
         }
         // 本轮文件改动汇总卡（Qoder 风格）：在落盘前追加，保证重放后仍显示
-        deps.ui.notify({type: 'changes-summary', session, mark: current.changesMark});
+        const reviewTurn = deps.streams.sealReview?.(current);
+        deps.ui.notify({type: 'changes-summary', session, mark: reviewTurn ? {...current.changesMark, reviewTurn} : current.changesMark});
         // 回合已收尾：清掉在飞标记（所有结束路径——done/error/stopped——都汇到这里，
         // 包括用户停止的 1.2s 兜底）。残留 = 进程没走到这行就死了。
         if (session) session.turnInFlight = false;

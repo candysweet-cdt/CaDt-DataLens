@@ -60,20 +60,19 @@ export type PlanBundleDeps = {
     };
 };
 
-// ask_user 入参的严格形状校验（对齐 Claude Code 的 z.strictObject 口径）。
+// ask_user 入参的严格形状校验：与 ai-tool-defs.ts 的 ask_user schema 逐层对齐（strictObject 口径）。
 //
 // 为什么要有这一层：弱模型会把 options 展开成 options_note / options_placeholder 这类
 // 未声明键，或把 header 写成 "header dynamics"（键名带空格）。归一化层（parseAskQuestions）
 // 按设计静默丢弃这些键，最后只剩一张「输入你的回答」卡片——模型拿不到任何反馈，于是连续
 // 重发同一畸形参数（实测 meta/muse-ember-1.1:free 连发三次，用户被迫问「哪来的选项」）。
 // 这里在入口抛错，错误作为工具结果回注模型，让它当轮自纠；宽容归一化仍留给历史消息渲染。
-const ASK_USER_TOP_KEYS = new Set([
-    'questions', 'question', 'options', 'allow_custom', 'allowCustom', 'timeoutSec', 'timeoutAction',
-]);
-const ASK_QUESTION_KEYS = new Set([
-    'id', 'question', 'header', 'detail', 'options', 'multiSelect', 'multi_select', 'allow_custom', 'allowCustom',
-]);
-const ASK_SHAPE_HINT = '正确结构：{questions:[{question, header?, detail?, options?:[{label, description?, recommended?}], multiSelect?, allow_custom?}]}';
+// 三层（顶层 / 题项 / 选项）都只放行 schema 声明的键，并校验声明字段的类型与枚举口径。
+const ASK_USER_TOP_KEYS = new Set(['questions', 'timeoutSec', 'timeoutAction']);
+const ASK_QUESTION_KEYS = new Set(['id', 'question', 'header', 'detail', 'options', 'multiSelect', 'allow_custom']);
+const ASK_OPTION_KEYS = new Set(['label', 'description', 'recommended']);
+const ASK_TIMEOUT_ACTIONS = ['recommended', 'wait', 'abort', 'ai_decide'];
+const ASK_SHAPE_HINT = '正确结构：{questions:[{question, id?, header?, detail?, options?:[{label, description?, recommended?}], multiSelect?, allow_custom?}], timeoutSec?, timeoutAction?}';
 
 function unknownKeysOf(record: any, allowed: Set<string>): string[] {
     return Object.keys(record).filter((key) => !allowed.has(key));
@@ -83,31 +82,36 @@ function quotedList(keys: string[]): string {
     return keys.map((key) => '`' + key + '`').join('、');
 }
 
+function requireOptionalString(value: any, at: string, field: string): void {
+    if (value !== undefined && typeof value !== 'string') {
+        throw new Error(at + '.' + field + ' 必须是字符串。' + ASK_SHAPE_HINT);
+    }
+}
+
+function requireOptionalBoolean(value: any, at: string, field: string): void {
+    if (value !== undefined && typeof value !== 'boolean') {
+        throw new Error(at + '.' + field + ' 必须是布尔值 true / false。' + ASK_SHAPE_HINT);
+    }
+}
+
 function assertAskUserInput(input: any): void {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
         throw new Error('ask_user 的参数必须是对象。' + ASK_SHAPE_HINT);
     }
     const unknownTop = unknownKeysOf(input, ASK_USER_TOP_KEYS);
     if (unknownTop.length) {
-        throw new Error('ask_user 收到未声明的参数 ' + quotedList(unknownTop) +
-            '（常见是 options 被写成 options_placeholder 一类）。' + ASK_SHAPE_HINT);
+        throw new Error('ask_user 收到未声明的参数 ' + quotedList(unknownTop) + '。' + ASK_SHAPE_HINT);
     }
-    // 单题形态（{question, options}）归一化层兼容，这里只挑出题项字段做同一套核对。
-    const questions = Array.isArray(input.questions)
-        ? input.questions
-        : (typeof input.question === 'string' ? [{
-            id: input.id,
-            question: input.question,
-            header: input.header,
-            detail: input.detail,
-            options: input.options,
-            multiSelect: input.multiSelect,
-            allow_custom: input.allow_custom,
-            allowCustom: input.allowCustom,
-        }] : null);
-    if (!questions) {
-        throw new Error('ask_user 缺少 questions（或单题形态的 question）。' + ASK_SHAPE_HINT);
+    if (input.timeoutSec !== undefined && (typeof input.timeoutSec !== 'number' || !Number.isFinite(input.timeoutSec))) {
+        throw new Error('ask_user.timeoutSec 必须是数字（秒）。' + ASK_SHAPE_HINT);
     }
+    if (input.timeoutAction !== undefined && !ASK_TIMEOUT_ACTIONS.includes(input.timeoutAction)) {
+        throw new Error('ask_user.timeoutAction 必须是 ' + ASK_TIMEOUT_ACTIONS.join(' / ') + ' 之一。' + ASK_SHAPE_HINT);
+    }
+    if (!Array.isArray(input.questions)) {
+        throw new Error('ask_user 缺少 questions 数组（只接受 {questions:[...]} 结构）。' + ASK_SHAPE_HINT);
+    }
+    const questions = input.questions;
     if (questions.length < 1 || questions.length > 8) {
         throw new Error('ask_user 的 questions 必须是 1–8 题，当前 ' + questions.length + ' 题。');
     }
@@ -118,15 +122,19 @@ function assertAskUserInput(input: any): void {
         }
         const unknown = unknownKeysOf(question, ASK_QUESTION_KEYS);
         if (unknown.length) {
-            throw new Error(at + ' 收到未声明的参数 ' + quotedList(unknown) +
-                '（常见是 header 被写成 "header dynamics" 这类带空格的键）。' + ASK_SHAPE_HINT);
+            throw new Error(at + ' 收到未声明的参数 ' + quotedList(unknown) + '。' + ASK_SHAPE_HINT);
         }
         if (typeof question.question !== 'string' || !question.question.trim()) {
             throw new Error(at + '.question 必须是非空字符串。');
         }
+        requireOptionalString(question.id, at, 'id');
+        requireOptionalString(question.header, at, 'header');
+        requireOptionalString(question.detail, at, 'detail');
+        requireOptionalBoolean(question.multiSelect, at, 'multiSelect');
+        requireOptionalBoolean(question.allow_custom, at, 'allow_custom');
         if (question.options === undefined) {
             // 没有自定义入口又没选项 = 用户无从作答（归一化层会整题丢弃 → 又是空卡片）
-            if (question.allow_custom === false || question.allowCustom === false) {
+            if (question.allow_custom === false) {
                 throw new Error(at + '：allow_custom:false 时必须提供 options，否则用户没有可选项。');
             }
             return;
@@ -135,17 +143,23 @@ function assertAskUserInput(input: any): void {
             throw new Error(at + '.options 必须是数组 [{label, description?, recommended?}]，收到 ' +
                 typeof question.options + '。');
         }
-        if (question.options.length > 8) {
-            throw new Error(at + '.options 最多 8 项，当前 ' + question.options.length + ' 项。');
+        if (question.options.length < 2 || question.options.length > 8) {
+            throw new Error(at + '.options 必须是 2–8 项，当前 ' + question.options.length + ' 项。');
         }
         question.options.forEach((option: any, optionIndex: number) => {
             const atOption = at + '.options[' + optionIndex + ']';
             if (!option || typeof option !== 'object' || Array.isArray(option)) {
                 throw new Error(atOption + ' 必须是对象 {label, description?, recommended?}，不能是字符串。');
             }
+            const unknownOption = unknownKeysOf(option, ASK_OPTION_KEYS);
+            if (unknownOption.length) {
+                throw new Error(atOption + ' 收到未声明的参数 ' + quotedList(unknownOption) + '。' + ASK_SHAPE_HINT);
+            }
             if (typeof option.label !== 'string' || !option.label.trim()) {
                 throw new Error(atOption + '.label 必须是非空字符串。');
             }
+            requireOptionalString(option.description, atOption, 'description');
+            requireOptionalBoolean(option.recommended, atOption, 'recommended');
         });
     });
 }

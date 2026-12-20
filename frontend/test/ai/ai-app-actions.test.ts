@@ -144,6 +144,7 @@ const registryKeys = new Set(
                 setTheme: () => {}, toggleFullscreen: () => {}, toggleAlwaysOnTop: () => {}, openAppPageTab: () => null,
                 assertAppPageId: (x) => x, applySettings: () => {},
                 setSetting: () => {},
+                settingRowRoute: () => null, lazySettingRows: {load: async () => {}, settled: async () => {}},
                 aiPanel: () => null, settings: () => ({}), rtFullscreen: () => false,
             }))
             : [])

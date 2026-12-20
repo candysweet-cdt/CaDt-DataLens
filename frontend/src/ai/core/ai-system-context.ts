@@ -30,6 +30,49 @@ const AI_MEMORY_PLACEHOLDER_TEXT = '（记忆区暂为空）你拥有跨会话�
 // 项目规则文档的候选顺序（AGENT_DOC_NAMES）与「仓库根钳制 + 注入预算」都在
 // core/ai-project-docs.ts：AGENTS.md 优先、存在时不读 CLAUDE.md（不合并，避免两份规则打架）。
 
+// ── 设置页注入预览的示例输入（2026-12-20）────────────────────────────────
+// 设置窗是独立窗口：bootSettings() 不启动会话运行时，currentSession() 恒为 null，窗口也不绑定
+// 工作区（多工作区主窗 workspace 为空）——真实预览在设置窗里必然只剩一行「（未打开工作区）」，
+// 工作区块整块消失，用户看不出这些开关到底注入什么。改为：设置窗一律用下面这套示例输入跑
+// **同一条组装路径**（buildTurnContext 的输入覆盖），开关口径 / 脱敏 / 跨工作区分层全部照旧生效，
+// 只是「示例」徽标会告诉用户这不是当前状态。时间块仍用真实当前时间。
+// 示例根只用于显示相对路径，**绝不参与读盘**：示例分支里 AGENTS.md / 记忆 / 技能 / 环境变量
+// 一律不读盘（见 assembleSystemContext 的 sample 分支）。
+export const INJECT_PREVIEW_SAMPLE_ROOT = '/example/workspace';
+export const INJECT_PREVIEW_SAMPLE_ROOT_LABEL = '示例工作区';
+export const INJECT_PREVIEW_SAMPLE_CONTEXT = Object.freeze({
+    workspaceFolder: INJECT_PREVIEW_SAMPLE_ROOT,
+    activeFile: {
+        path: INJECT_PREVIEW_SAMPLE_ROOT + '/src/app.ts',
+        name: 'app.ts',
+        mode: 'code',
+        dirty: false,
+        cursor: {line: 42, column: 8},
+        selection: null,
+        viewport: {fromLine: 30, toLine: 68},
+    },
+    openFiles: [
+        INJECT_PREVIEW_SAMPLE_ROOT + '/src/app.ts',
+        INJECT_PREVIEW_SAMPLE_ROOT + '/src/main.ts',
+        INJECT_PREVIEW_SAMPLE_ROOT + '/README.md',
+    ],
+    openViews: [{label: '浏览器', name: '示例页面', desc: ''}],
+});
+// 示例会话：id 为空（不落盘、不认领监听），带一条 12 分钟前的消息让时间块能演示间隔行。
+export function injectPreviewSampleSession(nowMs = Date.now()) {
+    return {id: '', title: '示例', messages: [{role: 'user', ts: nowMs - 12 * 60e3}], todos: []};
+}
+// 示例的「项目与记忆 / 环境变量」输入：与工作区示例同源，全部是固定文案，不读盘、不查运行时。
+const SAMPLE_AGENTS_MD_TEXT = '（示例）这里是工作区根目录 AGENTS.md 的全文：项目约定、构建命令、代码红线。';
+const SAMPLE_MEMORY_INDEX_TEXT = '# 记忆索引\n- （示例）事实一：构建用 npm run build\n- （示例）事实二：门禁是 tools/check.ps1';
+const INJECT_PREVIEW_SAMPLE_SKILLS = Object.freeze([
+    {name: 'code-review', description: '按严重度审查代码，列出证据与修复建议', source: 'builtin'},
+    {name: 'web-research', description: '联网检索并附 URL 给出结论', source: 'builtin'},
+]);
+const INJECT_PREVIEW_SAMPLE_ENV_VARS = Object.freeze([
+    {name: 'DEMO_TOKEN', description: '示例：第三方服务的访问令牌（值不会提供给模型）', enabled: true},
+]);
+
 // worktree 隔离开发的场景句（P1-2 单一来源）：非计划模式与 planModeBlock 共用同一触发条件，
 // 各自只追加本模式的执行差异（立即创建 / 写进计划），避免三份措辞漂移。
 const WORKTREE_RULE_TEXT = 'When the user asks to work in an isolated worktree (「基于 worktree」「用隔离区」「在 worktree 里开发」) — that is a development-environment request, not a request to read the worktree plan document —';
@@ -131,9 +174,9 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         return ctx.getScopeRoot() || '';
     }
 
-    function workspaceRulesText(scope: any, planMode: any, session: any) {
+    function workspaceRulesText(scope: any, planMode: any, session: any, rootOverride?: string) {
         if (!AI_SCOPES.includes(scope)) return '';
-        const root = sessionRoot(session) || '';
+        const root = typeof rootOverride === 'string' ? rootOverride : (sessionRoot(session) || '');
         const full = scope === 'full';
         const auto = scope === 'auto';
         const canWrite = AI_WRITE_SCOPES.includes(scope);
@@ -290,7 +333,9 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
     // 以 <system-reminder> 前缀落盘——系统提示词因此完全稳定、历史追加式增长，服务商前缀缓存
     // 才能整段命中；块内容在起轮时冻结一份（与旧 baseSystemPrompt 快照同等新鲜度）。
     // 同步实现（数据全在内存里），起轮路径可在落盘前调用；无任何子块时返回空串（不生成空包装）。
-    function buildTurnContext(session: any, attachmentList: any, light: string, purpose: 'legacy' | 'capture' | 'preview') {
+    // override 只给设置页示例预览用（见 INJECT_PREVIEW_SAMPLE_CONTEXT）：替换「工作区上下文 + 根」，
+    // 其余（时间 / 清单 / 提醒 / 附件）照常按真实输入走。
+    function buildTurnContext(session: any, attachmentList: any, light: string, purpose: 'legacy' | 'capture' | 'preview', override?: {context: any; root: string}) {
         const {add, finish} = collectTurnSections(purpose === 'capture');
         // 会话沙盒不注入工作区知识（活动文件 / 已打开文件 / 认知索引卷 / 维护提醒）：
         // 它不绑工作区，只带会话自身的清单、提醒、计划状态与附件。
@@ -374,8 +419,8 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
 
         // 工作区状态（活动文件 / 光标 / 选区 / 可见范围 / 已打开文件）
         if (!unbound) {
-            const context = ctx.getWorkspaceContext() || {};
-            const root = sessionRoot(session) || '';
+            const context = override ? override.context : (ctx.getWorkspaceContext() || {});
+            const root = override ? override.root : (sessionRoot(session) || '');
             const contextParts: any[] = [];
             // 不注入「当前会话 id」：改自己不需要（不传 id，宿主经 runAppAction 第 4 参自动注入
             // callerSessionId），改别人要的是别人的 id；「面板查看的会话 ≠ 自己」由 get_ai 的
@@ -507,7 +552,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
             ];
             // 间隔锚点：bundle 在用户消息落盘**前**调用，session.messages 尾部就是上一条消息；
             // model-switch / slim-note / changes-summary 只是可视注记，不进模型上下文，跳过。
-            const noteKinds = ['model-switch', 'slim-note', 'changes-summary'];
+            const noteKinds = ['model-switch', 'slim-note', 'changes-summary', 'turn-review-summary'];
             let gapMs = 0;
             const messages = session && Array.isArray(session.messages) ? session.messages : [];
             for (let i = messages.length - 1; i >= 0; i--) {
@@ -587,9 +632,12 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         return {count: prefs.length, lines};
     }
 
-    async function assembleSystemContext(session: any, attachmentList: any, frozen?: TurnContextSnapshot, preview = false, isCurrent?: () => boolean) {
+    async function assembleSystemContext(session: any, attachmentList: any, frozen?: TurnContextSnapshot, preview = false, isCurrent?: () => boolean, sample = false) {
         const checkCurrent = () => { if (isCurrent && !isCurrent()) throw new Error('本轮上下文已失效'); };
         checkCurrent();
+        // sample：设置页示例预览。根与工作区上下文都用示例值，且**一律不读盘**——
+        // AGENTS.md / 记忆 / 技能 / 环境变量 / 插件上下文 / MCP 约定都不取，示例根不存在也不报错。
+        const sampleRoot = sample ? INJECT_PREVIEW_SAMPLE_ROOT : '';
         const discussionOnly = isDiscussionSideChat(session);
         const base = discussionOnly ? '' : ctx.effectiveSystemPrompt(session);
         const parts = [base];
@@ -680,7 +728,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         if (!unbound && ctx.settings.aiInjectAgentsMd !== false) {
             // 项目根跟会话走：多工作区下 A 会话不该读到 B 仓库的 AGENTS.md
             //（aiProjectRoot 批次 E 起接受可选 session；旧宿主零参签名忽略多余实参 = 旧行为）
-            const project = ctx.aiProjectRoot(session);
+            const project = sample ? sampleRoot : ctx.aiProjectRoot(session);
             if (project) {
                 // 仓库根 → 作用域根逐层收集（一层一份，AGENTS.md 优先、不合并 CLAUDE.md），
                 // 总量受预算约束；被裁掉的部分以 <agents_md_note> 明确告知模型，而不是静默截断
@@ -689,9 +737,12 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
                 const docs = await collectAgentsDocs({
                     projectRoot: project,
                     budgetChars,
-                    repoRootOf: typeof ctx.repoRootOf === 'function' ? dir => { checkCurrent(); return ctx.repoRootOf!(dir); } : undefined,
-                    readText: (path: string, maxChars: number) => { checkCurrent(); return ctx.readTextFile(path, maxChars); },
-                    displayPath: (path: string) => ctx.aiDisplayPath(path, sessionRoot(session)),
+                    // 示例：不探测仓库根、不读盘——只回一条「会在这里找」的占位
+                    repoRootOf: sample ? undefined : (typeof ctx.repoRootOf === 'function' ? dir => { checkCurrent(); return ctx.repoRootOf!(dir); } : undefined),
+                    readText: sample
+                        ? async (path: string) => ({text: SAMPLE_AGENTS_MD_TEXT})
+                        : (path: string, maxChars: number) => { checkCurrent(); return ctx.readTextFile(path, maxChars); },
+                    displayPath: (path: string) => ctx.aiDisplayPath(path, sample ? sampleRoot : sessionRoot(session)),
                     samePath: (a: string, b: string) => String(ctx.aiNormalizePath(a) || '').toLowerCase()
                         === String(ctx.aiNormalizePath(b) || '').toLowerCase(),
                 });
@@ -703,13 +754,17 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
 
         if (!unbound && ctx.settings.aiInjectMemory !== false) {
             try {
-                const mem = await ctx.resolveMemoryDir(session);
+                const mem = sample
+                    ? {dir: aiJoinPath(sampleRoot, '.cadt/memory'), mode: 'workspace', project: sampleRoot}
+                    : await ctx.resolveMemoryDir(session);
                 checkCurrent();
-                const memPath = mem.mode === 'workspace' ? ctx.aiDisplayPath(mem.dir, sessionRoot(session)) : '(app data)/ai-memory';
+                const memPath = mem.mode === 'workspace' ? ctx.aiDisplayPath(mem.dir, sample ? sampleRoot : sessionRoot(session)) : '(app data)/ai-memory';
                 const attr = ' mode="' + mem.mode + '" path="' + memPath.replace(/"/g, '&quot;') + '"';
                 let memoryText = '';
                 try {
-                    const read = await ctx.readTextFile(aiJoinPath(mem.dir, 'MEMORY.md'), 8 << 10);
+                    const read = sample
+                        ? {text: SAMPLE_MEMORY_INDEX_TEXT}
+                        : await ctx.readTextFile(aiJoinPath(mem.dir, 'MEMORY.md'), 8 << 10);
                     checkCurrent();
                     if (aiTextOf(read.text).trim()) memoryText = read.text;
                 } catch (e) {
@@ -742,7 +797,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
 
         if (ctx.settings.aiInjectSkills !== false) {
             try {
-                const allSkills = await ctx.listSkills();
+                const allSkills = sample ? INJECT_PREVIEW_SAMPLE_SKILLS : await ctx.listSkills();
                 const index = buildSkillsIndexEntries(allSkills, ctx.config.skillIndexMaxUser);
                 if (index.listed.length) {
                     const lines = index.listed.map((skill: any) =>
@@ -766,7 +821,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         }
         if (ctx.settings.aiInjectEnvVars !== false) {
             try {
-                const vars = (await ctx.listEnvVarsForAI()).filter((v: any) => v.enabled);
+                const vars = (sample ? INJECT_PREVIEW_SAMPLE_ENV_VARS : await ctx.listEnvVarsForAI()).filter((v: any) => v.enabled);
                 if (vars.length) {
                     parts.push([
                         '<env_vars>',
@@ -782,7 +837,8 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
             checkCurrent();
         }
         // 插件注入的领域上下文（属「稳定」区）：带上限与来源标记，内容按数据处理。
-        if (typeof ctx.pluginContextText === 'function') {
+        // 示例预览不取（插件上下文来自运行时，设置窗里既没有也没有代表性）。
+        if (!sample && typeof ctx.pluginContextText === 'function') {
             try {
                 const injected = ctx.pluginContextText(session);
                 if (injected && injected.text) {
@@ -813,7 +869,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         // 系统提示词因此每轮完全一致，服务商前缀缓存可整段命中。
         const catalog = ctx.toolCatalogText(ctx.currentScopeOf(session), !!(session && session.planMode), session);
         if (catalog) parts.push(catalog);
-        const rules = workspaceRulesText(ctx.currentScopeOf(session), !!(session && session.planMode), session);
+        const rules = workspaceRulesText(ctx.currentScopeOf(session), !!(session && session.planMode), session, sample ? sampleRoot : undefined);
         if (rules) parts.push(rules);
         // 认知索引守则（两态固定文案，属稳定区——变的是卷不是守则，§5.4）：存在性判断交给
         // 动态块（<cognition_index> 只在有卷时出现），这里只描述「有索引怎么做 / 没有怎么开」。
@@ -824,7 +880,9 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         parts.push(outputLanguageRuleText());
 
         // 动态块只为估算 / 注入统计保留 meta；文本经 turnBlock 返回给起轮路径注入用户消息。
-        const turn = frozen ?? turnContextBundle(session, attachmentList);
+        const turn = frozen ?? (sample
+            ? buildTurnContext(session, attachmentList, '', 'preview', {context: INJECT_PREVIEW_SAMPLE_CONTEXT, root: sampleRoot})
+            : turnContextBundle(session, attachmentList));
         meta.workspace = turn.meta.workspace;
         meta.attachments = turn.meta.attachments;
         if (turn.meta.taskTodos) meta.taskTodos = turn.meta.taskTodos;
@@ -863,22 +921,28 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
     // 路径脱敏、跨工作区分层都与真实注入同源，预览不会漂移成假样子。
     // 只看这两块：任务清单 / 提醒 / 计划状态 / 附件 / 认知卷不在本卡的开关范围里，不展示。
     // 范围根（aiInjectRoot）只在稳定区 <workspace_rules> 首行注入、不在本块内，预览里用一行注明。
-    function workspaceContextPreview(session: any, isolated = false) {
-        const turn = isolated ? buildTurnContext(session, [], '', 'preview') : turnContextBundle(session, []);
+    // sample：设置窗示例模式（见 INJECT_PREVIEW_SAMPLE_CONTEXT）——换输入不换渲染，返回体带
+    // sample 标记供设置页显示「示例」徽标。返回 {text, sample}。
+    function workspaceContextPreview(session: any, isolated = false, sample = false) {
+        const sampleRoot = sample ? INJECT_PREVIEW_SAMPLE_ROOT : '';
+        const turn = sample
+            ? buildTurnContext(injectPreviewSampleSession(), [], '', 'preview', {context: INJECT_PREVIEW_SAMPLE_CONTEXT, root: sampleRoot})
+            : (isolated ? buildTurnContext(session, [], '', 'preview') : turnContextBundle(session, []));
         const pick = (tag: string) => {
             const match = turn.text.match(new RegExp('<' + tag + '[\\s\\S]*?</' + tag + '>'));
             return match ? match[0] : '';
         };
         const parts: string[] = [];
         if (!isDiscussionSideChat(session) && ctx.settings.aiInjectRoot !== false) {
-            const root = sessionRoot(session) || '';
-            parts.push('范围根：' + (root ? ctx.aiDisplayRootLabel(root) + '（工具路径相对此根）' : '（未打开工作区）'));
+            const root = sample ? sampleRoot : (sessionRoot(session) || '');
+            const label = sample ? INJECT_PREVIEW_SAMPLE_ROOT_LABEL : ctx.aiDisplayRootLabel(root);
+            parts.push('范围根：' + (root ? label + '（工具路径相对此根）' : '（未打开工作区）'));
         }
         const workspace = pick('workspace_context');
         if (workspace) parts.push(workspace);
         const time = pick('time_context');
         if (time) parts.push(time);
-        return parts.join('\n\n');
+        return {text: parts.join('\n\n'), sample};
     }
 
     // 设置页三张注入卡的预览（工作区上下文 / 项目与记忆 / 个性化 + 环境变量）：
@@ -887,10 +951,17 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
     // 设置页打开 / 拨开关时触发，频率低；结果不缓存、不写会话状态（assemble 本身无副作用）。
     // AGENTS.md 例外：全文动辄数万字且可达 512 KiB，只回占位信息（文件清单、注入字符数、
     // 裁剪缺口），正文不进预览——设置页点占位链接直接打开原文件看全文。
-    // 返回 {workspace, project, persona, env}：workspace 为纯文本（现有预览框直接用），
+    // 返回 {workspace, workspaceSample, project, persona, env}：workspace 为纯文本（现有预览框直接用），
+    // workspaceSample 标记工作区组是否示例（设置页据此显示「示例」徽标），
     // 其余三组为块数组 [{tag, text, agents?}]，agents 块的 text 是占位说明、agents 带文件清单。
-    async function injectionPreview(session: any, isolated = false) {
-        const turn = isolated ? buildTurnContext(session, [], '', 'preview') : turnContextBundle(session, []);
+    // sample：设置窗示例模式——根 / 工作区 / AGENTS.md / 记忆 / 技能 / 环境变量全部用固定示例输入，
+    // 不读盘、不查运行时（个性化与用户偏好是应用级配置，照旧取真实值）。
+    async function injectionPreview(session: any, isolated = false, sample = false) {
+        const sampleRoot = sample ? INJECT_PREVIEW_SAMPLE_ROOT : '';
+        const sampleSession = sample ? injectPreviewSampleSession() : session;
+        const turn = sample
+            ? buildTurnContext(sampleSession, [], '', 'preview', {context: INJECT_PREVIEW_SAMPLE_CONTEXT, root: sampleRoot})
+            : (isolated ? buildTurnContext(session, [], '', 'preview') : turnContextBundle(session, []));
         const pickFrom = (source: string, tag: string) => {
             const match = source.match(new RegExp('<' + tag + '[\\s\\S]*?</' + tag + '>'));
             return match ? match[0] : '';
@@ -904,15 +975,18 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         };
         const workspaceParts: string[] = [];
         if (!isDiscussionSideChat(session) && ctx.settings.aiInjectRoot !== false) {
-            const root = sessionRoot(session) || '';
-            workspaceParts.push('范围根：' + (root ? ctx.aiDisplayRootLabel(root) + '（工具路径相对此根）' : '（未打开工作区）'));
+            const root = sample ? sampleRoot : (sessionRoot(session) || '');
+            const label = sample ? INJECT_PREVIEW_SAMPLE_ROOT_LABEL : ctx.aiDisplayRootLabel(root);
+            workspaceParts.push('范围根：' + (root ? label + '（工具路径相对此根）' : '（未打开工作区）'));
         }
         const workspaceBlock = pickFrom(turn.text, 'workspace_context');
         if (workspaceBlock) workspaceParts.push(workspaceBlock);
         const timeBlock = pickFrom(turn.text, 'time_context');
         if (timeBlock) workspaceParts.push(timeBlock);
 
-        const assembled = isolated ? await assembleSystemContext(session, [], turn, true) : await assembleSystemContext(session, []);
+        const assembled = sample
+            ? await assembleSystemContext(sampleSession, [], turn, true, undefined, true)
+            : (isolated ? await assembleSystemContext(session, [], turn, true) : await assembleSystemContext(session, []));
         const stable = assembled.text;
         const meta: any = assembled.meta || {};
         const project: any[] = [];
@@ -922,7 +996,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
                 path: f.path, file: f.file, chars: f.chars, clipped: f.clipped || 0,
             }));
             const lines = files.map((f: any) =>
-                '· ' + ctx.aiDisplayPath(f.path, sessionRoot(session)) + '（' + f.chars + ' 字符' +
+                '· ' + ctx.aiDisplayPath(f.path, sample ? sampleRoot : sessionRoot(session)) + '（' + f.chars + ' 字符' +
                 (f.clipped ? '，尾部 ' + f.clipped + ' 字符因预算未注入' : '') + '）');
             if (Array.isArray(agentsMeta.dropped) && agentsMeta.dropped.length) {
                 lines.push('· 以下文件因预算整份未注入：' + agentsMeta.dropped.join('、'));
@@ -950,7 +1024,7 @@ export function createAISystemContext(ctx: AISystemContextDeps) {
         const envBlock = pickFrom(stable, 'env_vars');
         if (envBlock) env.push({tag: 'env_vars', text: envBlock});
 
-        return {workspace: workspaceParts.join('\n\n'), project, persona, env};
+        return {workspace: workspaceParts.join('\n\n'), workspaceSample: sample, project, persona, env};
     }
 
     return {

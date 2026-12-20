@@ -264,6 +264,7 @@ export type GitUiPorts = {
         ensureOpen: (...args: any[]) => void;
         showNote: (...args: any[]) => void;
         showContextMenu: (...args: any[]) => void;
+        showGitMainOnlyHint?: (gitRoot: string) => boolean;
     };
     sendAppMessage: (...args: any[]) => any;
     currentSession: () => any;
@@ -290,7 +291,8 @@ export function createGitUiModule(ports: GitUiPorts) {
         ensureOpen: ui.ensureOpen,
         showNote: ui.showNote,
         sendAppMessage: ports.sendAppMessage,
-        showContextMenu: ui.showContextMenu,
+        showContextMenu: (items, x, y, root) => ui.showContextMenu(
+            ui.showGitMainOnlyHint?.(root) ? [{heading: '仅主仓库'}, ...items] : items, x, y),
         // 「维护认知索引」项随 aiCognition 开关显隐（settings 为闭包活引用）
         getSettings: ports.getSettings,
         // Git 快捷操作一次性窄豁免：动作发送前给会话打令牌（auto 档常规 git 写命令免逐条审批）

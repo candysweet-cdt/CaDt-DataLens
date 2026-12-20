@@ -205,7 +205,7 @@ export function createAIMessageRender(deps: AIMessageRenderDeps) {
             wrap.dataset.aiIdx = String(index);
         }
         // 文件改动汇总卡：任何渲染路径（正常轮尾 / 防御性兜底）都按卡片呈现
-        if (message.role === 'assistant' && message.kind === 'changes-summary') {
+        if (message.role === 'assistant' && (message.kind === 'changes-summary' || message.kind === 'turn-review-summary')) {
             wrap.appendChild(deps.renderChangesSummaryCard(message, session));
             return wrap;
         }

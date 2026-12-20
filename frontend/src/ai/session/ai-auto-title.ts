@@ -9,7 +9,7 @@
 //   T2 失败（请求异常 / ai-error / ai-done 空回复）必须留日志，不许静默吞；
 //   T3 尝试次数封顶且失败**不减计数** —— 减回去会退化成每轮都重试，永远触不到上限。
 import {nextTitleJobId} from '../core/ai-seq.ts';
-import {AI_TITLE_REFRESH_SYSTEM_PROMPT, AI_TITLE_SYSTEM_PROMPT} from '../core/ai-constants.ts';
+import {AI_TITLE_REGENERATE_SYSTEM_PROMPT, AI_TITLE_REFRESH_SYSTEM_PROMPT, AI_TITLE_SYSTEM_PROMPT} from '../core/ai-constants.ts';
 import {generatedTitle} from '../panel/pure-imports.ts';
 import {splitTurnReminderPrefix} from '../chat/ai-turn-reminder.ts';
 import type {AIUiPort} from '../core/ai-ui-port.ts';
@@ -98,11 +98,20 @@ export type AIAutoTitleDeps = {
     queueLogSave: (session: any) => void;
     /** 失败留痕（真实现是 console.warn 带 '[AI 标题]' 前缀）。 */
     warn?: (text: string) => void;
+    /** 状态栏瞬时提示（真实现是 ai-panel 的 flash）：显式「重新生成标题」没改到标题时的反馈。 */
+    flash?: (text: string, isError?: boolean) => void;
+    /** 常规诊断日志（真实现写 logFrontend('info', …) → 调试控制台）：显式重新生成的结果留痕。 */
+    info?: (text: string) => void;
     /** 取用户正文里的第一段人话（真实现走 aiTextOf + splitTurnReminderPrefix）。 */
     userTextOf?: (message: any) => string;
 };
 
-type TitleJob = {id: string; sessionId: string; mode: 'first' | 'refresh'; buffer: string; titleBase: string; sourceText: string};
+type TitleJob = {
+    id: string; sessionId: string; mode: 'first' | 'refresh';
+    /** 菜单「重新生成标题」发起的请求（非自动刷新）：结果没改到标题时必须给反馈，不能静默。 */
+    explicit: boolean;
+    buffer: string; titleBase: string; sourceText: string;
+};
 
 export function createAIAutoTitle(deps: AIAutoTitleDeps) {
     // ---- 模块自持状态（宿主不再持有这三个容器）----
@@ -116,6 +125,7 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
     const refreshStates = new Map<string, RefreshState>();
 
     const warn = deps.warn || ((text: string) => console.warn(text));
+    const info = deps.info || ((text: string) => console.info(text));
     const userTextOf = deps.userTextOf || ((message: any) => {
         const raw = message && message.content;
         return splitTurnReminderPrefix(raw == null ? '' : String(raw)).body;
@@ -162,13 +172,20 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         drain(job.sessionId);
     }
 
-    /** 刷新模式的收口：模型原样返回旧标题算成功（锚定提示词的正常结果），不算失败也不重写。 */
+    /** 刷新模式的收口：模型原样返回旧标题算成功（锚定提示词的正常结果），不算失败也不重写。
+     *  但菜单显式「重新生成标题」（explicit）没有改到标题时不能静默：flash 一句 + 调试控制台 info。 */
+    function reportExplicitUnchanged(job: TitleJob, detail: string) {
+        info('[AI 标题] 会话 ' + job.sessionId + ' 显式重新生成后标题未变化（' + detail + '），保留：' + job.titleBase);
+        if (typeof deps.flash === 'function') deps.flash('标题未变化：' + detail);
+    }
+
     function finishRefresh(job: TitleJob, session: any) {
         if (!session) return;
         const state = refreshStates.get(job.sessionId);
         const title = generatedTitle(job.buffer);
         if (session.title !== job.titleBase) {
             // 生成期间用户 / 别处改过名：不覆盖、不算失败（改名优先于自动生成）
+            if (job.explicit) reportExplicitUnchanged(job, '生成期间标题已被修改，未覆盖');
             return;
         }
         if (!title) {
@@ -180,7 +197,10 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
             return;
         }
         if (state) state.failures = 0;
-        if (title === session.title) return;
+        if (title === session.title) {
+            if (job.explicit) reportExplicitUnchanged(job, '模型给出了与当前相同的标题「' + title + '」');
+            return;
+        }
         session.title = title;
         session.titleSource = 'provider';
         deps.persistSessions();
@@ -227,7 +247,7 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         // 关键：id 不能带「会话id#」前缀，否则 AIStop(会话id) 的前缀匹配（chat.go:129）
         // 会把标题请求一起取消；用独立前缀与主对话流、压缩流、分类器流互相隔离。
         const id = nextTitleJobId();
-        const job: TitleJob = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'first', sourceText: text};
+        const job: TitleJob = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'first', explicit: false, sourceText: text};
         jobs.set(session.id, job);
         // 任务框架写进用户消息（deepseek-harness 取法）：素材用 JSON 数组包住，弱指令跟随的模型也少答话。
         const requestMessages = [
@@ -295,23 +315,37 @@ export function createAIAutoTitle(deps: AIAutoTitleDeps) {
         if (!ref.profile) return false;
         state.ticks = 0;
         const id = nextTitleJobId();
-        const job: TitleJob = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'refresh', sourceText: inputs.join('\n')};
+        const job: TitleJob = {id, sessionId: session.id, buffer: '', titleBase: session.title, mode: 'refresh', explicit: !!force, sourceText: inputs.join('\n')};
         jobs.set(session.id, job);
-        // 锚定：只有「上一条标题也是模型生成的」才把它作为 currentTitle 传下去要求原样保留。
+        // 锚定：自动刷新时「上一条标题也是模型生成的」才作为 currentTitle 传下去要求原样保留。
         // fallback（首条截断）与用户标题都不锚——前者值得被改写，后者已被上方钉住。
-        const current = session.titleSource === 'provider' && session.title ? String(session.title) : '';
-        const requestMessages = [
-            {role: 'system', content: AI_TITLE_REFRESH_SYSTEM_PROMPT},
-            {role: 'user', content: current
-                ? 'Update the session title from this JSON object:\n'
-                    + JSON.stringify({currentTitle: current, messages: inputs})
-                : 'Generate the session title from this JSON array of human messages:\n' + JSON.stringify(inputs)},
-        ];
+        // 显式「重新生成标题」（force）绝不走锚定：提示词要求原样返回旧标题，用户点了等于白点
+        // （实测 2026-12-19：两次请求都成功，标题仍是同一个）。改走重生成提示词，把现标题作为
+        // previousTitle 交出并要求换一种措辞。
+        const current = !force && session.titleSource === 'provider' && session.title ? String(session.title) : '';
+        const previous = session.title ? String(session.title) : '';
+        const requestMessages = force
+            ? [
+                {role: 'system', content: AI_TITLE_REGENERATE_SYSTEM_PROMPT},
+                {role: 'user', content: previous
+                    ? 'Regenerate the session title from this JSON object (the new title must differ from previousTitle):\n'
+                        + JSON.stringify({previousTitle: previous, messages: inputs})
+                    : 'Generate the session title from this JSON array of human messages:\n' + JSON.stringify(inputs)},
+            ]
+            : [
+                {role: 'system', content: AI_TITLE_REFRESH_SYSTEM_PROMPT},
+                {role: 'user', content: current
+                    ? 'Update the session title from this JSON object:\n'
+                        + JSON.stringify({currentTitle: current, messages: inputs})
+                    : 'Generate the session title from this JSON array of human messages:\n' + JSON.stringify(inputs)},
+            ];
         return startChat(session, job, ref, requestMessages);
     }
 
     /**
      * 菜单「重新生成标题」：显式重算一次，不看自动开关 / 节流 / 失败封顶 / 名字钉住。
+     * 与自动刷新不同：不复用 currentTitle 锚定（那会要求原样返回旧标题），走重生成提示词要求
+     * 一个与现标题不同的新标题；结果仍未变化时由 finishRefresh 给出 flash + info 反馈。
      * 返回 true 表示已发起（结果经流事件回到 finishRefresh），false 表示暂时无法发起
      * （没有后端、没有用户消息、没有可用模型、或已有标题请求在途）。
      */

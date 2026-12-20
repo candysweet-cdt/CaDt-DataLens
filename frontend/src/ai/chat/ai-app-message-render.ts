@@ -214,6 +214,12 @@ export function createAIAppMessageRender(deps: AIAppMessageRenderDeps, htmlBudge
             if (next && ensureMd) ensureMd();
         });
 
+        // 引用块里一行一步：点整行（来源行）也能展开 / 收起，与工具行 / 思考行一致；
+        // 卡片样式不接管（仍只点「查看指令」文字），所以按当时所处样式判定，切样式不需要重绘。
+        head.addEventListener('click', () => {
+            if (typeof wrap.closest === 'function' && wrap.closest('.ai-tool-chain-quote')) toggle.click();
+        });
+
         card.append(foot, body);
         wrap.appendChild(card);
     }

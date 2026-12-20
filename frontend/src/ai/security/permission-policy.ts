@@ -31,6 +31,7 @@ export const SCOPE_POLICY = {
     web_script:       {read: 'deny',  edit: 'ask',   auto: 'ask',   full: 'allow'},
     plugin_install:   {read: 'deny',  edit: 'ask',   auto: 'ask',   full: 'allow'},
     plugin_uninstall: {read: 'deny',  edit: 'ask',   auto: 'ask',   full: 'allow'},
+    app_autostart:    {read: 'deny',  edit: 'ask',   auto: 'ask',   full: 'allow'},
     mcp_tool:         {read: 'deny',  edit: 'ask',   auto: 'allow', full: 'allow'},
     session_compact:  {read: 'deny',  edit: 'ask',   auto: 'ask',   full: 'allow'},
 };
@@ -58,6 +59,7 @@ export const GROUP_CAPABILITY = {
 // 与 group 默认不一致的工具：删除落在 write 组、浏览器交互三档分裂。
 // 注意 install_plugin / uninstall_plugin 是 app_control 的**动作**、不在工具目录里，
 // 它们的档位语义由 pluginInstallRoute / pluginUninstallRoute 承担，表只做对账视图。
+// app_autostart 同理：它是 set_setting_row 的开机自启行（opt-auto-start），由 autoStartRoute 承担。
 export const TOOL_CAPABILITY_OVERRIDES = {
     delete_path: 'fs_delete',
 
@@ -113,6 +115,7 @@ const CAPABILITY_LABEL = {
     web_script: '在页面里执行脚本',
     plugin_install: '安装插件',
     plugin_uninstall: '卸载插件',
+    app_autostart: '修改开机自启',
     mcp_tool: '调用第三方 MCP 工具',
     session_compact: '压缩本会话上下文',
 };

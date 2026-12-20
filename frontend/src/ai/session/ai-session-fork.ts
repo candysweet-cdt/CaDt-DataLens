@@ -7,7 +7,7 @@
 import type {SessionLike} from './ai-session-normalize.ts';
 
 // 纯 UI 注记：改动汇总卡只属于原会话的界面产物，分叉不带过去
-const DROP_KINDS = new Set(['changes-summary']);
+const DROP_KINDS = new Set(['changes-summary', 'turn-review-summary']);
 
 function cloneJson(value: unknown, fallback: unknown): unknown {
     if (value == null) return fallback;

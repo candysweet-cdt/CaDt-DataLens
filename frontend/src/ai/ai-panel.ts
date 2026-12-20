@@ -12,6 +12,7 @@ import {setPermissionLifecycleHook} from './approval/index.ts';
 import {GIT_ACTIONS} from './tools/ai-git.ts';
 import {iconSvg} from '../core/icons.ts';
 import {isMultiWorkspace} from '../core/root-scope.ts';
+import {isWorkspaceQualifiedPath} from '../core/workspace/workspace-profile-path.ts';
 import {formatOutlineText} from '../core/file-outline.ts';
 
 import {mergePluginAIRequest, pluginAIAccounts} from '../plugin/registries/plugin-ai-providers.ts';
@@ -184,6 +185,7 @@ import {createAIMessageResubmit} from './chat/ai-message-resubmit.ts';
 import {createAIGroupMemberTools} from './group/ai-group-member-tools.ts';
 // 写入执行协调（闸门链 → 审批 → 落盘）
 import {createAIWriteExec} from './tools/ai-write-exec.ts';
+import {createTurnReview} from './chat/ai-turn-review.ts';
 // 删除执行协调（闸门链 → 审批 → 逐条删除）
 import {createAIDeleteExec} from './tools/ai-delete-exec.ts';
 // propose_patch 执行体（预检 → 保存 .patch → 审批 → 应用 → 熔断）；patchResultText 一并随模块导出
@@ -1413,6 +1415,9 @@ export function createAIPanel(options: AIPanelOptions) {
         helperModelRef: () => helperModelTarget(),
         persistSessions: () => persistSessions(),
         queueLogSave: (session: any) => queueLogSave(session),
+        // 显式「重新生成标题」未改到标题时的反馈：状态栏一句 + 调试控制台一条 info（不再静默）。
+        flash: (text: string, isError?: boolean) => flash(text, isError),
+        info: (text: string) => logFrontend('info', text),
     });
     const maybeAutoTitle = (session: any) => autoTitle.maybeAutoTitle(session);
 
@@ -1797,18 +1802,25 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // AI 设置页 / 管理对话框 / 定时任务 / 计时器 / 模型选择器这组装配在 compose/settings-factory.ts；端口除 el / hostUi /
     // 稳定对象外全是惰性箭头或宿主提升函数——可变 let（config / chipsPopKind / 预算锚点 / floatCollapsed）走 getter。
+    const bootState: {done: boolean; scope: 'unstarted' | 'sessions' | 'settings'} = {done: false, scope: 'unstarted'};
+
+    function readSettingsSession(): ReturnType<typeof currentSession>;
+    function readSettingsSession(view: 'command-grants'): {session: ReturnType<typeof currentSession>} | null;
+    function readSettingsSession(view?: 'command-grants') {
+        if (view === 'command-grants') return bootState.scope === 'sessions' ? {session: currentSession()} : null;
+        return currentSession();
+    }
     const settingsDomain = createSettingsDomain({
         hostUi: aiUiPort,
         el, panel, settings, opt, modelCatalog, backend, flash, askConfirm, openSettings,
         getConfig: () => config,
         dialogs: {open: openAIDialog, close: closeAIDialog, node: dialogNode, button: dialogButton},
         sessions: {
-            isOpen, currentSession, persistSessions, switchSession, newSession,
+            isOpen, currentSession: readSettingsSession, persistSessions, switchSession, newSession,
             writeScope: (session: any, scope) => permissionState.setScope(session, scope),
-            createSessionData, makeSessionWithRoot, compactOf, streamOf, sendAppMessage,
+            compactOf, streamOf, sendAppMessage,
             open, sessionActivity,
             sessionTitleById: (...args: Parameters<typeof sessionTitleById>) => sessionTitleById(...args),
-            setSessions: (value: any) => { replaceSessionList(value); },
             getSessions: () => sessionList(),
             ensureArchivedSidecar,
         },
@@ -1820,7 +1832,7 @@ export function createAIPanel(options: AIPanelOptions) {
             onUsageQuotaUpdated: () => renderStats(),
         },
         persist: {
-            saveSettings, readTextFile, sessionStore, sessionUseDisk,
+            saveSettings, readTextFile,
             saveAIConfig,
         },
         model: {
@@ -1857,7 +1869,6 @@ export function createAIPanel(options: AIPanelOptions) {
             renderChipsPop: (...args: Parameters<typeof renderChipsPop>) => renderChipsPop(...args),
             hideChipsPop: () => hideChipsPop(),
             chipsPopKind: () => chipsPopKind,
-            clearMessageQueue: () => queueMod.clearAll(),
             applyTodosCollapseDefault: () => todosMod.applyDefaultCollapse(),
             localClassifier: () => ({...localClassifierMod, getSemanticReadiness: opts.getSemanticReadiness}),
             deliverAgentNotice: (...args: Parameters<typeof noticesMod.deliverAgentNotice>) => noticesMod.deliverAgentNotice(...args),
@@ -2473,6 +2484,7 @@ export function createAIPanel(options: AIPanelOptions) {
     function aiResolveScopePath(value: any, session: any) {
         const root = sessionScopeRoot(session || currentSession()) || '';
         const rel = aiTextOf(value).trim() || '.';
+        if (isWorkspaceQualifiedPath(rel)) throw new Error('该工具当前不支持工作区限定路径；不会改用主目录。');
         const absolute = aiIsAbsolutePath(rel);
         if (currentScopeOf(session || currentSession()) === 'full') {
             if (!root && !absolute) throw new Error('完全权限下没有工作区，请提供绝对路径');
@@ -2800,9 +2812,12 @@ export function createAIPanel(options: AIPanelOptions) {
         },
     });
     const assembleSystemContext = (session: any, attachmentList: any) => systemCtxMod.assembleSystemContext(session, attachmentList);
-    // 设置页注入预览（上下文注入卡下方）：与真实起轮共用 systemCtxMod 的组装路径，见 ai-system-context.ts
-    const workspaceContextPreview = (session: any) => systemCtxMod.workspaceContextPreview(session, opts.contextAssemblyV3 === true);
-    const injectionPreview = (session: any) => systemCtxMod.injectionPreview(session, opts.contextAssemblyV3 === true);
+    // 设置页注入预览（上下文注入卡下方）：与真实起轮共用 systemCtxMod 的组装路径，见 ai-system-context.ts。
+    // 设置窗（bootSettings，不启动会话运行时、窗口也不绑定工作区）一律走示例模式：真实预览在那里
+    // 必然只剩「（未打开工作区）」，看不出开关到底注入什么。bootState.scope 在 bootSettings 里置 'settings'。
+    const previewSample = () => bootState.scope === 'settings';
+    const workspaceContextPreview = (session: any) => systemCtxMod.workspaceContextPreview(session, opts.contextAssemblyV3 === true, previewSample());
+    const injectionPreview = (session: any) => systemCtxMod.injectionPreview(session, opts.contextAssemblyV3 === true, previewSample());
     // planModeBlock 已是 core/ai-system-context.ts 的模块级纯函数（R1 下沉），直接 import。
 
     // 记忆不可用（批次 E2）：无会话根时 resolveMemoryDir 返回空目录、不再回落到应用数据目录，
@@ -3001,7 +3016,9 @@ export function createAIPanel(options: AIPanelOptions) {
 
     // 写入执行协调（闸门链 → 审批 → 落盘）在 tools/ai-write-exec.ts：搬它的理由不是行数，而是**顺序语义**——
     // 哪道闸先拦决定用户看到什么、留痕记什么、会不会把该拒的写到盘上。每一道闸都有独立测试。
+    const turnReview = createTurnReview(backend, () => config.turnReview);
     const writeExecMod = createAIWriteExec({
+        reviewSave: turnReview.save,
         scopeOf: (session) => currentScopeOf(session),
         isFileDirty: (path) => isFileDirty(path),
         isAutoWriteRisky: (path, session) => isAutoWriteRisky(path, session),
@@ -3022,7 +3039,6 @@ export function createAIPanel(options: AIPanelOptions) {
         requestApproval: (session, toolMessage, info) => requestApproval(session, toolMessage, info),
         orchestration: () => orchestration,
         backend: () => backend,
-        pathDir: (path) => aiPathDir(path),
         recordWrite: (session, path, mtime: any) => recordWrite(session, path, mtime),
         recordChange: (session, info) => recordChange(session, info),
         notifyFileChanged: (path) => notifyFileChanged(path),
@@ -3276,6 +3292,7 @@ export function createAIPanel(options: AIPanelOptions) {
     }
 
     async function executeToolInner(name: any, args: any, ctx: any) {
+        if (ctx?.stream && ctx.session) turnReview.bind(ctx.stream, ctx.toolMessage, ctx.session.id, sessionScopeRoot(ctx.session), String(name));
         const input = args && typeof args === 'object' ? args : {};
         if (ctx && ctx.session && ctx.session.planMode === true &&
             isPlanModeDeniedTool(name)) {
@@ -3561,7 +3578,7 @@ export function createAIPanel(options: AIPanelOptions) {
     const roundRunner = createAIRoundRunner({
         getConfig: () => config,
         backend,
-        streams: {get: streamOf, detach: turnRuntime.detachStream, anyLive: () => anyStreaming()},
+        streams: {get: streamOf, detach: turnRuntime.detachStream, anyLive: () => anyStreaming(), sealReview: turnReview.seal},
         scope: {root: session => scopeRootOf(session), tools: toolsForScope},
         sessionById, currentSession, build: turnBuild,
         queue: createRoundQueue(() => queueMod, () => currentQueueItems(), id => flushAgentNotices(id)),
@@ -4001,7 +4018,7 @@ export function createAIPanel(options: AIPanelOptions) {
         getGitRepo,
         sessionScopeRoot,
         currentScopeOf,
-        ui: {syncStreamView, flash, ensureOpen, showNote, showContextMenu},
+        ui: {syncStreamView, flash, ensureOpen, showNote, showContextMenu, showGitMainOnlyHint: opts.showGitMainOnlyHint},
         sendAppMessage,
         currentSession,
         compactOf,
@@ -5526,12 +5543,12 @@ export function createAIPanel(options: AIPanelOptions) {
     const enhanceAICodeBlocks = (...args: Parameters<typeof toolCardsMod.enhanceAICodeBlocks>) => toolCardsMod.enhanceAICodeBlocks(...args);
 
     // 构造期零副作用：首屏渲染、读盘、订阅一律等宿主调 boot()（装配期同步渲染读到未声明的 const 会直接崩启动）。
-    const bootState = {done: false};
     function boot() {
         if (bootState.done) return;
         bootState.done = true;
         // 首批会话由持久化控制器同步准备（旧缓存 + 空列表兜底），磁盘真源随后由 whenSessionsReady 替换。
         initSessionList(persistence.loadInitialSessions());
+        bootState.scope = 'sessions';
         init();
         whenConfigReady();
         // 排队消息快照恢复：读盘完成后一次（按 id 校验过滤已删 / 归档）；渲染走 queue 模块内部，胶囊角标在这里手动刷一次。
@@ -5549,10 +5566,10 @@ export function createAIPanel(options: AIPanelOptions) {
     // 刻意不跑 boot() 的会话运行时——initSessionList / adoptWorkspaceSession（会改写并保存
     // active 会话配置）/ 队列恢复 / 子代理 HUD 一律不执行，设置窗因此不持有会话、不挂会话监听，
     // 也不再参与定时任务的跨窗口抢占。
-    let settingsOnlyBooted = false;
     function bootSettings() {
         if (bootState.done) return;
-        bootState.done = settingsOnlyBooted = true;
+        bootState.done = true;
+        bootState.scope = 'settings';
         bindSettingsPane();
         whenConfigReady();
         // 设置页三张表（MCP 工具 / 外部工具来源 / 桌面控制可用性）的数据来源，与会话无关。
@@ -5688,7 +5705,7 @@ export function createAIPanel(options: AIPanelOptions) {
         // 会话内存态只有本窗口摸得到，所以这一步必须由面板提供，settings 域经 deps 调进来。
         planCleanup: planCleanupMod,
         // 设置窗只启动了设置域：等会话就绪会反过来触发读盘启动，那里只等配置。
-        whenReady: () => Promise.all([whenConfigReady(), settingsOnlyBooted ? Promise.resolve([]) : whenSessionsReady()]).then(() => undefined),
+        whenReady: () => Promise.all([whenConfigReady(), bootState.scope === 'settings' ? Promise.resolve([]) : whenSessionsReady()]).then(() => undefined),
         harnessPreferences: createAIHarnessPreferences({
             ready: reloadAIConfigFromDisk,
             getConfig: () => config,

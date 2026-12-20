@@ -97,7 +97,7 @@ export function hasTodoWriteCall(message: any): boolean {
 }
 
 // 不是模型步骤的 assistant 消息（改动汇总卡 / 模型切换 / 瘦身留痕）：不参与步数计数。
-const NON_STEP_ASSISTANT_KINDS = new Set(['changes-summary', 'model-switch', 'slim-note']);
+const NON_STEP_ASSISTANT_KINDS = new Set(['changes-summary', 'turn-review-summary', 'model-switch', 'slim-note']);
 
 // 自「最近一次 todo_write 调用或最近一次已投递提醒」之后经过的 assistant 消息数（dsh 的
 // assistantMessagesSinceAnchor）。锚点比旧 assistant 更新时重置是扫描本身的结果——

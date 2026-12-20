@@ -120,7 +120,9 @@ test('pendingCompact：形状不完整一律当没有（避免半截意图被消
     assert.equal(manual.pendingCompact.trigger, 'manual', '手动排队（按钮 / /compact）的 trigger 要保留，轮末据此不标成 AI 发起');
 });
 
-test('时间与计数：缺 createdAt 补当前、round/archivedAt 归零', () => {
+test('时间与计数：缺 createdAt 补当前、round/archivedAt 归零', (t) => {
+    let now = 10_000;
+    t.mock.method(Date, 'now', () => now++);
     const s = normalizeSession({id: 'x'}, 0);
     assert.ok(s.createdAt > 0);
     assert.equal(s.updatedAt, s.createdAt, '没有 updatedAt 时跟随 createdAt，否则列表排序乱');

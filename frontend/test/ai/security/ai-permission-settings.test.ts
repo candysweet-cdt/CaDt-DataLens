@@ -41,7 +41,11 @@ function makeMod(options: any = {}) {
             if (disk.has(path)) return {text: disk.get(path)};
             throw new Error('no file');
         },
-        currentSession: () => options.session || null,
+        currentSession: (view?: 'command-grants') => {
+            const read = options.currentSession || (() => options.session || null);
+            if (view === 'command-grants') return options.grantOwner === false ? null : {session: read()};
+            return read();
+        },
         saveAIConfig: () => {},
         aiNormalizePath: (p) => String(p == null ? '' : p).replace(/\\/g, '/'),
         aiPathDir: (p) => String(p).replace(/\/[^/]*$/, ''),
@@ -177,4 +181,64 @@ test('注册代：状态未知、已知缺票、确证未装不得混为一谈',
     expectedIds.length = 0;
     await mod.renderLocalClassifierStatus();
     assert.match(opt.localClassifierStatus.textContent, /未安装/);
+});
+
+test('会话授权按实际宿主隔离：独立窗不呈现派生按钮或误清，主窗仅操作所显示的会话', async t => {
+    class Elem {
+        children: Elem[] = [];
+        field = {disabled: true};
+        closest(tag: string) { return tag === 'fieldset' ? this.field : null; }
+        textContent = ''; disabled = false;
+        onclick?: () => void;
+        set innerHTML(_: string) { this.children = []; }
+        appendChild(child: Elem) { this.children.push(child); }
+        append(...els: Elem[]) { this.children.push(...els); }
+        addEventListener(_name: string, fn: () => void) { this.onclick = fn; }
+    }
+    const oldDocument = globalThis.document;
+    Object.defineProperty(globalThis, 'document', {configurable: true, value: {createElement: () => new Elem()}});
+    t.after(() => { if (oldDocument) Object.defineProperty(globalThis, 'document', {configurable:true, value:oldDocument}); else Reflect.deleteProperty(globalThis, 'document'); });
+    const s1 = {id:'s1', workspace:'/mock/one'}, s2 = {id:'s2', workspace:'/mock/two'};
+    const a = {mode:'exact', command:'fixture one', cwd:'/mock/one'}, b = {mode:'exact', command:'fixture two', cwd:'/mock/two'};
+    const make = (owns: boolean) => {
+        const list = new Elem(), clear = new Elem();
+        let current = s1, reads = 0;
+        const ret = makeMod({opt: {permissionsSession:list, permissionsSessionClear:clear},
+            grantOwner: owns, currentSession: () => { reads++; return current; }});
+        const mod = ret.mod;
+        let cleared = 0;
+        mod.bindSessionGrantClear(() => { cleared++; });
+        const forceClick = () => { assert.ok(clear.onclick); clear.onclick(); return cleared; };
+        mod.commandApprovalRules.set(s1.id,[a]); mod.commandApprovalRules.set(s2.id,[b]);
+        return {...ret, mod, list, clear, forceClick, reads: () => reads,
+            select: (s: typeof s1) => { current = s; }};
+    };
+    const aux = make(false), main = make(true);
+    for (let i=0;i<2;i++) {
+        aux.mod.renderPermissionSettings();
+        assert.equal(aux.clear.field.disabled, true); assert.equal(aux.clear.disabled, true); assert.equal(aux.list.children.length, 1);
+        assert.match(aux.list.children[0].textContent, /设置窗口不持有会话/);
+        assert.equal(aux.list.children[0].children.length, 0);
+        assert.equal(aux.forceClick(), 0);
+    }
+    assert.equal(aux.reads(), 0); assert.equal(aux.writes.length, 0);
+    main.mod.renderPermissionSettings();
+    assert.equal(main.clear.field.disabled, false); assert.equal(main.clear.disabled, false);
+    const [,,project,remove] = main.list.children[0].children;
+    assert.equal(project.textContent, '存入项目'); assert.equal(remove.textContent, '×');
+    main.select(s2); project.onclick?.(); remove.onclick?.();
+    assert.equal(main.forceClick(), 0);
+    await Promise.resolve();
+    assert.equal(main.writes.length, 0); assert.equal(main.mod.commandRulesFor(s1).length, 1);
+    assert.equal(main.mod.commandRulesFor(s2).length, 1);
+    main.mod.renderPermissionSettings(); assert.equal(main.forceClick(), 1);
+    assert.equal(main.forceClick(), 1); assert.equal(main.mod.commandRulesFor(s2).length, 0);
+    main.select(s1); main.mod.renderPermissionSettings(); const [,,saveOne,removeOne] = main.list.children[0].children;
+    saveOne.onclick?.(); main.select(s2);
+    await new Promise(resolve => setImmediate(resolve)); assert.equal(main.writes.length, 0);
+    main.select(s1); saveOne.onclick?.(); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(main.writes.length, 1); assert.equal(main.writes[0].root, s1.workspace);
+    removeOne.onclick?.(); assert.equal(main.mod.commandRulesFor(s1).length, 0);
+    assert.equal(aux.mod.commandRulesFor(s1).length, 1);
+    assert.equal(aux.mod.commandRulesFor(s2).length, 1);
 });

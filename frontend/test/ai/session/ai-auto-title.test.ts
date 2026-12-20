@@ -34,7 +34,7 @@ function makeSession(over = {}) {
 }
 
 function makeDeps(over: any = {}) {
-    const calls = {sent: [], persisted: 0, rendered: 0, logged: 0, warned: []};
+    const calls = {sent: [], persisted: 0, rendered: 0, logged: 0, warned: [], flashed: [] as any[], infos: [] as string[]};
     const sessions = new Map();
     // 桩只实现本模块用到的端口方法（ui 只用 renderSessionList），不必是完整 AIUiPort
     const deps: any = {
@@ -48,6 +48,8 @@ function makeDeps(over: any = {}) {
         persistSessions: () => { calls.persisted += 1; },
         queueLogSave: () => { calls.logged += 1; },
         warn: (text) => calls.warned.push(text),
+        flash: (text, isError) => calls.flashed.push({text, isError}),
+        info: (text) => calls.infos.push(text),
         ...over,
     };
     return {deps, calls, sessions};
@@ -408,7 +410,7 @@ test('随对话更新：锚定 —— 模型标题作为 currentTitle 传下去�
     assert.ok(Array.isArray(payload.messages) && payload.messages.length > 0);
 });
 
-test('随对话更新：模型原样返回旧标题 = 成功（不告警、不重写）', () => {
+test('随对话更新：模型原样返回旧标题 = 成功（不告警、不重写、不打扰用户）', () => {
     const {deps, calls, sessions} = makeDeps({getConfig: () => REFRESH_ON});
     const mod = createAIAutoTitle(deps);
     const session = put(sessions, chattySession({title: '重构解析器'}, 0));
@@ -418,6 +420,7 @@ test('随对话更新：模型原样返回旧标题 = 成功（不告警、不�
     assert.equal(session.title, '重构解析器');
     assert.deepEqual(calls.warned, [], '原样返回是锚定提示词的正常结果，不算失败');
     assert.equal(calls.persisted, 0, '标题没变就不写盘');
+    assert.equal(calls.flashed.length + calls.infos.length, 0, '自动刷新原样返回不发出任何反馈');
 });
 
 test('随对话更新：刷新返回英文标题（中文消息）→ 不覆盖旧标题并留痕', () => {
@@ -488,6 +491,69 @@ test('重新生成标题（显式）：在途 / 没有后端 / 没有用户消�
     const emptySession = put(empty.sessions, makeSession({messages: []}));
     assert.equal(createAIAutoTitle(empty.deps).refreshTitle(emptySession), false, '没有用户消息无从生成');
     void calls;
+});
+
+// ---------- 显式重新生成（菜单「重新生成标题」）----------
+
+test('重新生成标题（显式）：不复用 currentTitle 锚定，改为 previousTitle + 重生成提示词', () => {
+    const {deps, calls, sessions} = makeDeps();
+    const mod = createAIAutoTitle(deps);
+    const session = put(sessions, makeSession({title: '比亚迪为何不能自动关闭', titleSource: 'provider'}));
+    assert.equal(mod.refreshTitle(session), true);
+    const messages = calls.sent[0].messages;
+    assert.match(messages[0].content, /REGENERATION REQUEST/);
+    assert.match(messages[0].content, /MUST NOT be identical to previousTitle/);
+    assert.doesNotMatch(messages[0].content, /return it exactly unchanged/, '不能带「原样返回旧标题」的锚定规则');
+    assert.match(messages[1].content, /Regenerate the session title from this JSON object/);
+    const payload = JSON.parse(messages[1].content.slice(messages[1].content.indexOf('{')));
+    assert.equal(payload.previousTitle, '比亚迪为何不能自动关闭');
+    assert.equal('currentTitle' in payload, false, '显式重生成不带 currentTitle 锚点');
+    assert.ok(Array.isArray(payload.messages) && payload.messages.length > 0);
+});
+
+test('重新生成标题（显式）：模型给出不同标题正常落库', () => {
+    const {deps, calls, sessions} = makeDeps();
+    const mod = createAIAutoTitle(deps);
+    const session = put(sessions, makeSession({title: '比亚迪为何不能自动关闭', titleSource: 'provider'}));
+    assert.equal(mod.refreshTitle(session), true);
+    mod.handleStreamEvent('ai-chunk', {id: calls.sent[0].id, delta: '比亚迪自动关闭异常'});
+    mod.handleStreamEvent('ai-done', {id: calls.sent[0].id});
+    assert.equal(session.title, '比亚迪自动关闭异常');
+    assert.equal(session.titleSource, 'provider');
+    assert.equal(calls.persisted, 1);
+    assert.equal(calls.flashed.length + calls.infos.length, 0, '真正改到标题时不需要额外提示');
+});
+
+test('重新生成标题（显式）：返回与现标题相同 → 不静默，flash + info，不写盘', () => {
+    const {deps, calls, sessions} = makeDeps();
+    const mod = createAIAutoTitle(deps);
+    const session = put(sessions, makeSession({title: '重构解析器', titleSource: 'provider'}));
+    assert.equal(mod.refreshTitle(session), true);
+    mod.handleStreamEvent('ai-chunk', {id: calls.sent[0].id, delta: '重构解析器'});
+    mod.handleStreamEvent('ai-done', {id: calls.sent[0].id});
+    assert.equal(session.title, '重构解析器');
+    assert.equal(calls.persisted, 0);
+    assert.equal(calls.flashed.length, 1, '必须有用户可见反馈');
+    assert.match(calls.flashed[0].text, /标题未变化/);
+    assert.match(calls.flashed[0].text, /重构解析器/);
+    assert.equal(calls.infos.length, 1);
+    assert.match(calls.infos[0], /\[AI 标题\].*未变化/);
+    assert.deepEqual(calls.warned, [], '未变化不是失败，不刷 warn');
+});
+
+test('重新生成标题（显式）：生成期间标题被改 → 不覆盖并给出反馈', () => {
+    const {deps, calls, sessions} = makeDeps();
+    const mod = createAIAutoTitle(deps);
+    const session = put(sessions, makeSession({title: '旧标题', titleSource: 'provider'}));
+    assert.equal(mod.refreshTitle(session), true);
+    session.title = '用户刚改的名字';
+    mod.handleStreamEvent('ai-chunk', {id: calls.sent[0].id, delta: '模型新标题'});
+    mod.handleStreamEvent('ai-done', {id: calls.sent[0].id});
+    assert.equal(session.title, '用户刚改的名字', '改名优先，不覆盖');
+    assert.equal(calls.persisted, 0);
+    assert.equal(calls.flashed.length, 1);
+    assert.match(calls.flashed[0].text, /标题未变化/);
+    assert.equal(calls.infos.length, 1);
 });
 
 // ---------- 后端契约 ----------

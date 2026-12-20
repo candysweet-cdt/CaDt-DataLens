@@ -2,13 +2,15 @@
 // 从 ai-panel.js 拆出（docs/unfinished-plans/structure-cleanup.md 阶段 3），函数体逐字搬移。
 // 依赖（opts 常量、const Map、面板函数）均引用稳定，经 ctx 注入。
 import {isSnapshot} from '../tools/isolation-provider.ts';
+import {normalizeTurnReviewRef, parseTurnReviewResult, type TurnReviewBridge} from './ai-turn-review.ts';
+import {formatTurnReviewFile, groupConfirmedReview} from './ai-turn-review-view.ts';
 import {aiFormatTime, aiTextOf} from '../core/ai-constants.ts';
 import {createFileIcon} from '../../core/fileicons.ts';
 import {iconSvg} from '../../core/icons.ts';
+import {createButton} from '../../core/ui/public.ts';
 import type {AIDomRefs} from '../panel/ai-dom-refs.ts';
 import type {AIFlash, SessionLike} from '../core/ai-contract-types.ts';
 import type {Backend} from '../../types/backend.d.ts';
-import type {ConfirmDialogFn} from '../../types/dialogs.d.ts';
 
 // 审阅 diff 块归一：GitDiffFor 的输出**不能整串 trim**——git 的空上下文行是「单个空格」的行，hunk 恰好以空上下文行结尾时
 // （markdown 等文档极常见），整串 trim 会把它连同换行整行吃掉，hunk 实际行数便与 @@ 头对不上（PatchParseText 报 PATCH_PARSE：
@@ -29,18 +31,6 @@ type ChangesReviewOptions = {
     reviewNotes?: string[];
 };
 
-/**
- * `GitStatusFor` 的返回。
- *
- * `Backend` 上这两个 Git 方法仍是 `unknown`（生成器没把握 Go 侧结构体，`backend.d.ts`
- * 里 172 个方法如此），所以在消费处按用到的字段收窄一次——**不要**改生成物，那是
- * `scripts/gen-backend-types.mjs` 与 Go 结构体注释的活。
- */
-type GitStatusLike = {
-    available?: boolean;
-    entries?: Array<{state?: string; path?: string}>;
-};
-
 /** `GitDiffFor` 的返回（同上：Backend 侧是 unknown）。 */
 type GitDiffLike = {diff?: string};
 
@@ -53,10 +43,8 @@ type GitDiffLike = {diff?: string};
  * `typeof … === 'function'` 的降级分支）；宿主内建对象（改动记录）写 `unknown`。
  */
 export type AIChangesUIDeps = {
-    /** 二次确认（真实现是宿主的 askConfirm）；未注入时直接执行。 */
-    askConfirm: ConfirmDialogFn | null;
     /** Wails 绑定面（本模块只用 GitStatusFor / GitDiffFor 两个口）。 */
-    backend: Backend;
+    backend: Backend & TurnReviewBridge;
     /** 面板当前会话（改动汇总按会话算）。 */
     currentSession: () => SessionLike | null;
     el: AIDomRefs;
@@ -69,8 +57,6 @@ export type AIChangesUIDeps = {
     openVirtualDoc: ((name: string, content: string, opts?: ChangesReviewOptions) => void) | null;
     /** 面板根节点（弹层相对它定位与夹边）。 */
     panel: HTMLElement;
-    /** 回滚路径到 HEAD（`gitRollbackPaths(paths, untracked, root)`）；未注入时不给撤销入口。 */
-    rollbackGitPaths: ((paths: string[], untracked: string[], root: string) => unknown) | null;
     /** 会话根（回滚与审阅的 diff 基准，harness 下与窗口根不同）；未注入时回退窗口根。 */
     scopeRootOf: ((session: SessionLike | null) => string) | null;
 };
@@ -91,45 +77,7 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
     const scopeRootOf = typeof ctx.scopeRootOf === 'function' ? ctx.scopeRootOf : null;
     const backend = ctx.backend;
     const flash = ctx.flash;
-    const askConfirm = typeof ctx.askConfirm === 'function' ? ctx.askConfirm : null;
-    // 回滚到 HEAD（bridge-ui 的 gitRollbackPaths：tracked→checkout，未跟踪→删文件）
-    const rollbackGitPaths = typeof ctx.rollbackGitPaths === 'function' ? ctx.rollbackGitPaths : null;
-
-    // 撤销本轮编辑的文件：未跟踪（AI 新建的）文件走删除，已跟踪的 checkout 回 HEAD。
-    // root 无 Git / 状态查询失败时按「已跟踪」处理（回滚会报错并 flash，不静默）。
-    function inSnapshot() { return isSnapshot(currentSession()?.worktree); }
-
-    async function rollbackChangeFiles(files: any) {
-        if (inSnapshot()) return;
-        if (!rollbackGitPaths) return;
-        const root = (scopeRootOf ? scopeRootOf(currentSession()) : '') || getScopeRoot();
-        let untrackedSet: any = null;
-        try {
-            const status = root && backend.GitStatusFor ? (await backend.GitStatusFor(root)) as GitStatusLike | null : null;
-            if (status && status.available) {
-                untrackedSet = new Set((status.entries || [])
-                    .filter((entry) => entry.state === 'untracked')
-                    .map((entry) => String(entry.path || '').replace(/\\/g, '/')));
-            }
-        } catch (e) {}
-        const paths = files.map((file: any) => String(file.path || file.relPath || '').replace(/\\/g, '/'));
-        const untracked = untrackedSet ? paths.filter((p: any) => untrackedSet.has(p)) : [];
-        const tracked = paths.filter((p: any) => !untracked.includes(p));
-        const deleted = untracked.filter((p: any) => untrackedSet && untrackedSet.has(p));
-        const detail = [
-            tracked.length ? '回滚 ' + tracked.length + ' 个已跟踪文件' : '',
-            deleted.length ? '删除 ' + deleted.length + ' 个新建文件' : '',
-        ].filter(Boolean).join('，');
-        const target = files.length === 1 ? (files[0].relPath || files[0].path || '') : (files.length + ' 个文件');
-        // 根作为可选第三参传下去（bridge-git 的 gitRollbackPaths(paths, untracked, root)）；
-        // 旧包装箭头只声明两个形参时它被静默丢弃 → 回落旧行为，不会错位。
-        const run = () => Promise.resolve(rollbackGitPaths(paths, untracked, root)).catch(() => {});
-        if (askConfirm) {
-            askConfirm((detail ? detail + '：' : '回滚 ') + target + '？', run, '确认撤销', '撤销改动', 'danger');
-        } else {
-            run();
-        }
-    }
+    function inSnapshot(session: SessionLike | null) { return isSnapshot(session?.worktree); }
 
     function updateChangesUI() {
         if (!el.changesBtn) return;
@@ -247,14 +195,15 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
             merged.set(relPath, prev);
         }
         const files = [...merged.values()];
-        if (!files.length) return;
+        const reviewTurn = normalizeTurnReviewRef(mark?.reviewTurn);
+        if (!files.length && !reviewTurn) return;
         session.messages.push({
             role: 'assistant',
-            kind: 'changes-summary',
+            kind: reviewTurn ? 'turn-review-summary' : 'changes-summary',
             content: '',
             status: 'done',
             ts: Date.now(),
-            changes: {files},
+            changes: reviewTurn ? {files, reviewTurn} : {files},
         });
     }
 
@@ -262,6 +211,8 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
     // 避免重放时套两层 .ai-msg 导致缩进与宽度和其它消息不一致。
     function renderChangesSummaryCard(message: any, session: any) {
         const changes = (message.changes && Array.isArray(message.changes.files)) ? message.changes.files : [];
+        const reviewTurn = normalizeTurnReviewRef(message.changes?.reviewTurn);
+        const isTurnReview = message.kind === 'turn-review-summary';
         const card = document.createElement('div');
         card.className = 'ai-changes-card';
         const totalAdded = changes.reduce((sum: any, file: any) => sum + file.added, 0);
@@ -276,7 +227,7 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         heading.className = 'ai-changes-card-heading';
         const title = document.createElement('span');
         title.className = 'ai-changes-card-title';
-        title.textContent = '已编辑 ' + changes.length + ' 个文件';
+        title.textContent = (isTurnReview ? '本轮写入记录：' : '记录到的写操作：') + changes.length + ' 个文件';
         const stat = document.createElement('span');
         stat.className = 'ai-changes-card-stat';
         const add = document.createElement('span');
@@ -289,20 +240,14 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         heading.append(title, stat);
         const actions = document.createElement('div');
         actions.className = 'ai-changes-card-actions';
-        // 撤销：整轮回滚到 HEAD（新建文件删除；已跟踪 checkout），排在「审阅」之前
-        if (rollbackGitPaths && !inSnapshot()) {
-            const rollbackAllBtn = document.createElement('button');
-            rollbackAllBtn.type = 'button';
-            rollbackAllBtn.className = 'ai-changes-card-rollback';
-            rollbackAllBtn.innerHTML = iconSvg('undo', 12) + '<span>撤销</span>';
-            rollbackAllBtn.addEventListener('click', () => rollbackChangeFiles(changes));
-            actions.appendChild(rollbackAllBtn);
-        }
-        const reviewBtn = document.createElement('button');
-        reviewBtn.type = 'button';
-        reviewBtn.className = 'dlg-btn primary ai-changes-card-review';
-        reviewBtn.textContent = '审阅';
-        reviewBtn.addEventListener('click', () => reviewChangesSummary(changes));
+        const reviewBtn = createButton({
+            variant:'primary', className:'ai-changes-card-review',
+            label:isTurnReview ? '审阅本轮差异' : inSnapshot(session) ? '查看已记录的文件' : '查看当前 Git 差异',
+        });
+        reviewBtn.addEventListener('click', () => {
+            if (isTurnReview) void renderTrackedReview(card, session, reviewTurn);
+            else void reviewChangesSummary(changes, session);
+        });
         actions.appendChild(reviewBtn);
         head.append(icon, heading, actions);
         card.appendChild(head);
@@ -331,20 +276,6 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
             fDel.textContent = '−' + file.removed;
             nums.append(fAdd, fDel);
             row.append(createFileIcon(file.relPath, 'ai-tool-fileicon'), name, nums);
-            if (rollbackGitPaths && !inSnapshot()) {
-                // 行尾「撤销」：回滚该文件到 HEAD（AI 新建文件则删除）。span 承载避免按钮嵌套
-                const undo = document.createElement('span');
-                undo.className = 'ai-changes-card-undo';
-                undo.setAttribute('role', 'button');
-                undo.setAttribute('aria-label', '撤销对 ' + file.relPath + ' 的修改');
-                undo.textContent = '撤销';
-                undo.dataset.tip = '回滚该文件到 HEAD（AI 新建的文件将被删除）';
-                undo.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    rollbackChangeFiles([file]);
-                });
-                row.appendChild(undo);
-            }
             row.addEventListener('click', () => openPath(file.path || file.relPath));
             list.appendChild(row);
         }
@@ -378,8 +309,78 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
     // 「审阅」：逐文件取 Git 差异拼成一份**只读的 .diff 虚拟文档**，复用 patch 视图的文件卡 / hunk 高亮。走 PatchParseText
     // 纯解析：不预检、不生成计划、没有应用 / 撤销入口；撤销仍走汇总卡文件行的「撤销」按钮（gitRollbackPaths）。
     // 没有 Git 差异的文件（未跟踪 / 与 HEAD 一致）单独列在视图顶部的说明里。
-    async function reviewChangesSummary(changes: any) {
-        if (inSnapshot()) {
+    // Reading a historical card never asks Git for file content.
+    async function renderTrackedReview(card: HTMLElement, session: SessionLike | null, turn: string) {
+        card.querySelector('.ai-turn-review-list')?.remove();
+        const area = document.createElement('div');
+        area.className = 'ai-turn-review-list ai-changes-card-list';
+        const status = document.createElement('div');
+        status.className = 'ai-changes-card-row';
+        status.setAttribute('role', 'status');
+        status.textContent = '正在读取本轮记录…';
+        area.append(status);
+        card.append(area);
+        const root = scopeRootOf?.(session) || '';
+        const read = async () => {
+            if (!turn || !session?.id || !root || !backend.AITurnReviewRead) return null;
+            try {
+                const loaded = parseTurnReviewResult(await backend.AITurnReviewRead(session.id, turn, root));
+                return loaded?.turn === turn ? loaded : null;
+            } catch { return null; }
+        };
+        const stillSelected = () => area.parentElement === card && area.isConnected !== false && currentSession()?.id === session?.id;
+        const review = await read();
+        if (!stillSelected()) return;
+        if (!review || !['ready', 'partial'].includes(review.status)) {
+            const labels: Record<string, string> = {
+                expired: '完整差异已过期，仅保留写入记录。', superseded: '完整差异已被较新轮次替换。',
+                quota: '配额不足，未保留完整差异。', metadata: '仅保留写入记录；受控覆盖写如无独占证明，只在可选历史模式给观测预览。',
+                cleared: '正文已清理，聊天及记录仍保留。',
+                uncertain: '写入可能已发生，但审阅证据未封存。请检查实际文件；未重试或撤销。',
+            };
+            status.textContent = (review && labels[review.status]) || '没有可读取的本轮差异正文。可能未完成、权限已失效或未保留；不会用 Git 基线替代。';
+            return;
+        }
+        const {diffs, unavailable, unmerged} = groupConfirmedReview(review);
+        status.textContent = diffs.length
+            ? '可查看 ' + diffs.length + ' 项本轮差异。' + (review.status === 'partial' || unavailable ? '有部分操作未获完整证据。' : '') +
+                (unmerged ? '同路径有不连续版本，按操作分开显示。' : '')
+            : '没有可展开的正文；已记录的写入可能已改回原样或没有完整证据。';
+        // Keep only references in callbacks. Re-check the durable record (including
+        // expiry) at file-open time, rather than retaining source in DOM closures.
+        if (review.history && backend.AITurnReviewPin && session?.id) {
+            const pin = createButton({label:review.pinned ? '取消固定' : '固定正文', size:'sm', onClick:() => {
+                pin.disabled = true;
+                void backend.AITurnReviewPin?.(session.id, turn, root, !review.pinned)
+                    .then(() => renderTrackedReview(card, session, turn))
+                    .catch(() => {status.textContent = '当前差异不可固定。'; pin.disabled = false;});
+            }});
+            pin.dataset.tip = '固定只影响淘汰顺序，仍受天数、轮数和容量限制';
+            area.append(pin);
+        }
+        for (const {key, path, observed} of diffs) {
+            const row = document.createElement('div');
+            row.className = 'ai-changes-card-row';
+            for (const reverse of observed ? [false] : [false, true]) {
+                const btn = createButton({label:reverse ? '反向预览' : path + (observed ? '（观测）' : ''), size:'sm'});
+                if (reverse) btn.setAttribute('aria-label', '反向预览（只读）：' + path);
+                btn.addEventListener('click', async () => {
+                    const fresh = await read();
+                    const found = fresh && ['ready', 'partial'].includes(fresh.status) &&
+                        groupConfirmedReview(fresh).diffs.find(item => item.key === key && item.path === path);
+                    if (!found) { status.textContent = '这份完整差异已不可用；未执行撤销。'; return; }
+                    if (!stillSelected()) return;
+                    openVirtualDoc?.((reverse ? '反向对比 · ' : '本轮差异 · ') + path + '.txt',
+                        formatTurnReviewFile(found, reverse), {readOnly: true, readOnlyFixed: true});
+                });
+                row.append(btn);
+            }
+            area.append(row);
+        }
+    }
+
+    async function reviewChangesSummary(changes: any, session: SessionLike | null = currentSession()) {
+        if (inSnapshot(session)) {
             // A Git HEAD diff is not a directory snapshot diff, and after
             // merging its rollback button could destroy independent edits.
             if (openVirtualDoc) {
@@ -395,10 +396,10 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         }
         // 审阅的 diff 基准必须与回滚同源（会话根）：harness 下窗口根与会话根不同时，
         // 用窗口根取 diff 会拿不到本会话改动的文件，审阅视图变空白。
-        const root = (scopeRootOf ? scopeRootOf(currentSession()) : '') || getScopeRoot();
+        const root = scopeRootOf && session ? scopeRootOf(session) : (session === currentSession() ? getScopeRoot() : '');
         const limited = changes.slice(0, 20);
         const blocks: any[] = [];
-        const notes: any[] = [];
+        const notes: string[] = ['以下比较的是当前文件与 Git 基线，不是本轮完整变更。'];
         for (const file of limited) {
             const label = file.relPath + '  （+' + file.added + ' −' + file.removed + '）';
             let body = '';
@@ -420,7 +421,7 @@ export function createAIChangesUI(ctx: AIChangesUIDeps) {
         if (changes.length > limited.length) {
             notes.push('文件较多，只展示前 ' + limited.length + ' 个（共 ' + changes.length + ' 个）');
         }
-        openVirtualDoc('本轮改动审阅 — ' + changes.length + ' 个文件.diff', blocks.join('\n'), {
+        openVirtualDoc('当前 Git 差异 · ' + changes.length + ' 个已记录文件.diff', blocks.join('\n'), {
             patchReview: true,
             // 审阅是已发生改动的只读快照：固定只读，连解锁入口都不给
             readOnly: true,

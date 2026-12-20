@@ -287,7 +287,7 @@ export type SessionTranscriptMessage = {
     ts: number;
     _mid?: string;
     _recovered?: boolean;
-    kind?: 'model-switch' | 'slim-note' | 'changes-summary' | 'sidechat-context';
+    kind?: 'model-switch' | 'slim-note' | 'changes-summary' | 'turn-review-summary' | 'sidechat-context';
     // 用户消息；旧记录在读回时补齐普通字段，其它角色不带这些元数据。
     turnStartedAt?: number;
     systemNote?: boolean;
@@ -334,6 +334,8 @@ export type SessionTranscriptMessage = {
     usage?: {
         promptTokens: number; completionTokens: number; totalTokens: number;
         cachedTokens: number; cacheWriteTokens: number; reasoningTokens: number;
+        /** 压缩后保留段的 usage 计量的是压缩前整段上下文，读回时必须保留这个标记。 */
+        preCompact?: boolean;
     } | null;
     changes?: ReturnType<typeof normalizeChangesSummary>;
 };
@@ -546,11 +548,14 @@ export function normalizeMessage(raw: unknown): SessionTranscriptMessage | null 
                 cachedTokens: Number(raw.usage.cachedTokens) || 0,
                 cacheWriteTokens: Number(raw.usage.cacheWriteTokens) || 0,
                 reasoningTokens: Number(raw.usage.reasoningTokens) || 0,
+                // preCompact 必须活过重载：丢了它 isAnchorUsage 会把压缩前的 promptTokens 当成
+                // 当前占用（实测压缩后仍显示 47%，且掩盖了真实体量）。未打标时不写入字段。
+                ...(raw.usage.preCompact === true ? {preCompact: true} : {}),
             }
             : null;
         // 每轮结束的文件改动汇总卡：随 JSONL 持久化，重放后照常渲染
-        if (raw.kind === 'changes-summary') {
-            message.kind = 'changes-summary';
+        if (raw.kind === 'changes-summary' || raw.kind === 'turn-review-summary') {
+            message.kind = raw.kind;
             message.changes = normalizeChangesSummary(raw.changes);
         }
         if (message.status === 'done' && !message.kind && !message.content && !message.reasoning && !message.toolCalls.length) return null;

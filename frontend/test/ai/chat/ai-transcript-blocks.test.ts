@@ -663,8 +663,14 @@ test('引用块独立折叠：每组自带摘要头与开合状态，默认收�
         sharedDeps.msgHost = () => host;
         mod.renderTurn(group(items, userMsg()), {id: 'quote', messages: []}, true, host);
         const fold = host.children.find((n) => n.className.includes('ai-process'));
-        const outerHead = fold.children.find((n) => n.className === 'ai-process-head');
-        const body = fold.children.find((n) => n.className === 'ai-process-body');
+        let outerHead = fold.children.find((n) => n.className === 'ai-process-head');
+        let body = fold.children.find((n) => n.className === 'ai-process-body');
+        if (!body) {
+            // 完成后外层折叠体默认收起、body 懒建：点开外层层头再检查块内状态
+            outerHead.listeners.click[0]();
+            outerHead = fold.children.find((n) => n.className === 'ai-process-head');
+            body = fold.children.find((n) => n.className === 'ai-process-body');
+        }
         return {outerHead, blocks: body.children.filter((n) => n.className === 'ai-step-block')};
     };
     const {outerHead, blocks} = render();
@@ -677,22 +683,26 @@ test('引用块独立折叠：每组自带摘要头与开合状态，默认收�
     assert.equal(head1.className, 'ai-step-block-head');
     assert.equal(head1.children[1].textContent, '已查阅 2 项', '组头按本组工具统计');
     assert.equal(head2.children[1].textContent, '已执行 1 命令');
-    // 默认收起（ZCode 摘要组口径）
+    // 流式中：已完成的前组默认收起，正在追加元素的尾组默认展开（作者 2026-12-19）
     assert.equal(blocks[0].classList.contains('collapsed'), true);
     assert.equal(head1.getAttribute('aria-expanded'), 'false');
-    // 点第一组只展开第一组
+    assert.equal(blocks[1].classList.contains('collapsed'), false, '活跃尾组默认展开');
+    assert.equal(head2.getAttribute('aria-expanded'), 'true');
+    // 点第一组只展开第一组（手动状态记下，尾组不受影响）
     head1.listeners.click[0]();
     assert.equal(blocks[0].classList.contains('collapsed'), false);
     assert.equal(head1.getAttribute('aria-expanded'), 'true');
-    assert.equal(blocks[1].classList.contains('collapsed'), true, '另一组状态不受影响');
-    head1.listeners.click[0]();
-    assert.equal(blocks[0].classList.contains('collapsed'), true);
-    assert.equal(head1.getAttribute('aria-expanded'), 'false');
-    // 重渲染保留手动展开状态（同组 key 稳定）
-    head2.listeners.click[0]();
+    assert.equal(blocks[1].classList.contains('collapsed'), false, '另一组状态不受影响');
+    // 重渲染：手动展开状态保留（同组 key 稳定）
     const again = render();
-    assert.equal(again.blocks[1].classList.contains('collapsed'), false, '手动展开状态跨重绘保留');
-    assert.equal(again.blocks[0].classList.contains('collapsed'), true);
+    assert.equal(again.blocks[0].classList.contains('collapsed'), false, '手动展开状态跨重绘保留');
+    assert.equal(again.blocks[1].classList.contains('collapsed'), false, '尾组仍默认展开');
+    // 全部完成（流结束）后：未手动碰过的尾组自动收起，手动展开的前组保留
+    sharedDeps.streamOf = () => null;
+    const done = render();
+    assert.equal(done.blocks[1].classList.contains('collapsed'), true, '完成后尾组默认收起');
+    assert.equal(done.blocks[1].children[0].getAttribute('aria-expanded'), 'false');
+    assert.equal(done.blocks[0].classList.contains('collapsed'), false, '手动展开的前组不被完成态改掉');
 }));
 
 test('中间回复的思考拆进所属引用块，正文在链外且不重复渲染思考', withDom(async () => {

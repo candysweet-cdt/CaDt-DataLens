@@ -93,3 +93,9 @@ test('resolveWithinRoot：带 // 的假协议根（mock://）不误判越界', (
     assert.equal(resolveWithinRoot(ws, '../other.json').ok, false);
     assert.equal(resolveWithinRoot(ws, 'D:/elsewhere/x').ok, false);
 });
+
+test('限定路径不支持时，在路径归一之前拒绝而不改投主目录', () => {
+    const result = resolveWithinRoot('D:/novel', 'api::src/../../main.go');
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /不支持工作区限定路径/);
+});

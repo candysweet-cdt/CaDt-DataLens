@@ -18,6 +18,7 @@
 
 import type {SessionLike} from '../session/ai-session-normalize.ts';
 import type {AIPathFn} from '../core/ai-contract-types.ts';
+import {aiPathDir} from '../core/ai-path.ts';
 import type {
     decidePermission as decidePermissionFn,
     evaluatePermissionRules as evaluateRulesFn,
@@ -56,6 +57,7 @@ type WorkspaceWriteInfo = {
     hasBom?: boolean;
     enc?: string;
     expectMtime?: string;
+    expectedVersion?: string;
     newFile?: boolean;
     added: number;
     removed: number;
@@ -76,6 +78,7 @@ type WriteBackend = {
 };
 
 export type AIWriteExecDeps = {
+    reviewSave?: (toolMessage: ToolMessageLike, info: WorkspaceWriteInfo, canWrite: () => boolean) => Promise<{conflict?: boolean; deleted?: boolean; mtime?: string} | undefined>;
     /** 读会话权限档。 */
     scopeOf: (session: WriteSession) => NonNullable<DecideInput['scope']>;
     /** 该文件在本次会话里已被改脏（达阈值转人工）。 */
@@ -111,8 +114,6 @@ export type AIWriteExecDeps = {
     orchestration: () => {authorizeWrite?: (session: unknown, path: string) => Promise<{allowed?: boolean; message?: string}>} | null;
     /** 后端（惰性）。 */
     backend: () => WriteBackend | null;
-    /** 取路径的目录部分（新文件要先建父目录）。 */
-    pathDir: (path: string) => string;
     /** 回写读指纹（同会话后续写入不必重读）。 */
     recordWrite: (session: WriteSession, path: string, mtime: unknown) => void;
     /** 记一次改动（工具卡 / 变更汇总）。 */
@@ -284,13 +285,15 @@ export function createAIWriteExec(deps: AIWriteExecDeps) {
         try {
             if (info.newFile && backend.AIEnsureDir) {
                 // 新文件可能位于尚不存在的目录（如 .cadt/）：SaveFile 只写文件、不建父目录。
-                try { await backend.AIEnsureDir(deps.pathDir(info.path)); } catch (e) { /* 建目录失败由后面的写入报错兜住 */ }
+                try { await backend.AIEnsureDir(aiPathDir(info.path)); } catch (e) { /* 建目录失败由后面的写入报错兜住 */ }
             }
             if (typeof backend.SaveFileChecked === 'function') {
                 // 与编辑器保存同一道防线：读取到落盘的瞬间若磁盘被其他会话/外部程序改过
                 // （expectMtime 不一致）→ 拒绝覆盖，绝不静默清掉他人改动。
                 // 会话级陈旧性闸门在 write_file 执行体（ai-write-guard.js），这里是最后一道竞态兜底。
-                const result = await backend.SaveFileChecked(
+                const captured = await deps.reviewSave?.(toolMessage, info, () => !deps.toolHalted(toolMessage));
+                if (!captured && deps.toolHalted(toolMessage)) throw new Error('原轮次已结束，未执行等待中的写入。');
+                const result = captured ?? await backend.SaveFileChecked(
                     info.path, info.content, info.eol || '', !!info.hasBom, info.enc || 'utf-8', info.expectMtime || '');
                 if (result && (result.conflict || result.deleted)) {
                     throw new Error(result.deleted

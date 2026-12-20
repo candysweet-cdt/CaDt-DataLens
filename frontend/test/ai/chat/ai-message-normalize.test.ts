@@ -18,6 +18,7 @@ import {
     ENV_ASK_LOST_TEXT,
     TOOL_INTERRUPTED_TEXT,
 } from '../../../src/ai/core/ai-constants.ts';
+import {isAnchorUsage} from '../../../src/ai/chat/ai-compact.ts';
 
 // ---------- 基础收敛 ----------
 
@@ -304,4 +305,23 @@ test('未评分：旧记录合法零分保留，空缺及异常值不映射为 0
         assert.equal(row.classifyScore, Number(value));
         assert.equal(row.classifyInfo.score, Number(value));
     }
+});
+
+test('usage.preCompact 活过读回归一化：压缩后的旧 usage 不能被当成锚点', () => {
+    const compacted = normalizeMessage({
+        role: 'assistant', content: 'done',
+        usage: {promptTokens: 464074, completionTokens: 585, totalTokens: 464659, cachedTokens: 461312, preCompact: true},
+    });
+    assert.ok(compacted && compacted.usage);
+    assert.equal(compacted.usage.preCompact, true, '标记丢失会让 restore 后的占用环停回压缩前');
+    assert.equal(isAnchorUsage(compacted), false);
+    assert.equal(compacted.usage.promptTokens, 464074, '数值字段照常保留（统计行依赖）');
+
+    const fresh = normalizeMessage({
+        role: 'assistant', content: 'done',
+        usage: {promptTokens: 100, completionTokens: 10, totalTokens: 110},
+    });
+    assert.ok(fresh && fresh.usage);
+    assert.equal(isAnchorUsage(fresh), true, '正常响应仍是可信锚点');
+    assert.equal('preCompact' in fresh.usage, false, '未打标时不伪造字段');
 });

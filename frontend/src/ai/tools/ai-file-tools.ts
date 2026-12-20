@@ -3,6 +3,7 @@
 // ai-panel.js 超线只减不增，这些逻辑从 executeTool 各 case 抽到这里，
 // 配套测试见 ai-file-tools.test.ts。
 import {formatBytes} from '../../core/humanize.ts';
+import {isWorkspaceQualifiedPath} from '../../core/workspace/workspace-profile-path.ts';
 
 export const AI_READ_MAX_CHARS = 64 << 10;
 // 低于此值的字符模式 limit 几乎都是把 limit 误当行数（实测全库 read_file 调用里
@@ -491,6 +492,7 @@ export function resolveWithinRoot(root?: any, rel?: any) {
     if (!base) return {ok: false, error: '群聊未绑定工作区，文件工具不可用'};
     const raw = String(rel == null ? '' : rel).trim().replace(/^["']|["']$/g, '');
     if (!raw || raw === '.') return {ok: true, path: base};
+    if (isWorkspaceQualifiedPath(raw)) return {ok: false, error: '此调用不支持工作区限定路径；不会改用主目录。'};
     const unified = raw.replace(/\\/g, '/');
     const baseNorm = base.replace(/\\/g, '/').toLowerCase();
     let joined;

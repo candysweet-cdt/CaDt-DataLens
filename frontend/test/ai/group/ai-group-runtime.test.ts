@@ -4,6 +4,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIGroupRuntime} from '../../../src/ai/group/ai-group-runtime.ts';
+import {subscribeMonitor,collectMonitorRows,type MonitorRow} from '../../../src/ai/agent/ai-monitor-wire.ts';
+import {replayGroupLog} from '../../../src/ai/group/ai-group-store.ts';
 import {groupRequestBudget} from '../../../src/ai/group/ai-group-model.ts';
 import {aiEstimateToolsTokens} from '../../../src/ai/core/ai-constants.ts';
 import {estimateApiMessagesTokens} from '../../../src/ai/chat/ai-token-estimate.ts';
@@ -432,4 +434,38 @@ test('无执行体 / 主持人返回工具调用 → 按错误归档（防悬空
     assert.equal(result.status, 'error');
     assert.ok(result.error.includes('不支持工具调用'));
     await settle(20);
+});
+
+test('真实群主控分派：两群同时给出相同文本，迟到的共享日志与活动快照按身份合并；私有步骤不进入只读窗',async t=>{
+    const descriptor=Object.getOwnPropertyDescriptor(globalThis,'window');
+    const ports=new Map<string,Set<Port>>();
+    class Port{
+        onmessage:((e:{data:unknown})=>void)|null=null;group:Set<Port>;
+        constructor(name:string){this.group=ports.get(name)||new Set();ports.set(name,this.group);this.group.add(this);}
+        postMessage(data:unknown){for(const p of this.group)if(p!==this)p.onmessage?.({data});}
+        close(){this.group.delete(this);}
+    }
+    Object.defineProperty(globalThis,'window',{value:{BroadcastChannel:Port},configurable:true});
+    t.after(()=>{if(descriptor)Object.defineProperty(globalThis,'window',descriptor);else Reflect.deleteProperty(globalThis,'window');});
+    const backend=makeBackend(),{runtime}=makeRuntime(backend),a=await makeGroup(runtime),b=await makeGroup(runtime);
+    const left:MonitorRow[]=[],right:MonitorRow[]=[];
+    const offA=subscribeMonitor({kind:'group',id:a},r=>left.push(r))!,offB=subscribeMonitor({kind:'group',id:b},r=>right.push(r))!;
+    t.after(()=>{offA();offB();});
+    const pa=runtime.speak(a,'a1'),pb=runtime.speak(b,'a2');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(backend.sent.length,2);
+    for(const {roundId} of backend.sent){
+        runtime.handleEvent('ai-think',{id:roundId,delta:'NOT_PUBLIC'});
+        runtime.handleEvent('ai-chunk',{id:roundId,delta:'同文'});
+        runtime.handleEvent('ai-done',{id:roundId,finishReason:'stop',statusCode:200});
+    }
+    await Promise.all([pa,pb]); // speak 仅确认已经发起；持久化与广播彼此异步。
+    assert.ok(await waitFor(()=>left.at(-1)?.ended && right.at(-1)?.ended),'双群终态均已封存并投影');
+    for(const [id,rows,who] of [[a,left,'a1'],[b,right,'a2']] as const){
+        assert.ok(rows.at(-1)?.ended);assert.ok(rows.every(r=>r.key.startsWith(id+'#')));
+        assert.equal(JSON.stringify(rows).includes('NOT_PUBLIC'),false);
+        const replay=replayGroupLog(await backend.AIGroupRead(id));
+        assert.equal(replay.messages.filter(m=>m.agentId===who && m.content==='同文').length,1);
+        assert.equal(collectMonitorRows(replay.messages,rows,true).filter(m=>m.text==='同文').length,1);
+    }
 });

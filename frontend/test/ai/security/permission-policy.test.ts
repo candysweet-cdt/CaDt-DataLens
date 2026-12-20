@@ -5,7 +5,8 @@
 //   ② 覆盖：AI_TOOL_CATALOG 的每个工具都能映射到 capability 或显式 null；
 //   ③ 方向性一致：表 deny ⇒ decidePermission 不为 allow（**只查 deny 方向**，不复刻 ask 细则，
 //      否则表会退化成 decidePermission 的副本，两处一起改才绿）；
-//   ④ 插件两个能力与 pluginInstallRoute / pluginUninstallRoute 等价（表是它们的视图）。
+//   ④ 插件两个能力与 pluginInstallRoute / pluginUninstallRoute 等价（表是它们的视图）；
+//   ⑤ 开机自启（set_setting_row 的 opt-auto-start 行）与 autoStartRoute 等价。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,7 +22,7 @@ import {
 } from '../../../src/ai/security/permission-policy.ts';
 import {AI_TOOL_CATALOG} from '../../../src/ai/tools/ai-tool-defs.ts';
 import {decidePermission} from '../../../src/ai/security/ai-permissions.ts';
-import {pluginInstallRoute, pluginUninstallRoute} from '../../../src/ai/security/ai-app-approval.ts';
+import {autoStartRoute, pluginInstallRoute, pluginUninstallRoute} from '../../../src/ai/security/ai-app-approval.ts';
 
 const VERDICTS = new Set(['allow', 'ask', 'deny']);
 
@@ -41,7 +42,7 @@ test('只读档的两个硬不变量：能读、不能写', () => {
     assert.equal(resolveScopePolicy('fs_read', 'read'), 'allow');
     assert.equal(resolveScopePolicy('web_read', 'read'), 'allow');
     for (const capability of ['fs_write', 'fs_write_outside', 'fs_delete', 'shell_run', 'shell_dangerous',
-        'web_act', 'web_script', 'plugin_install', 'plugin_uninstall', 'mcp_tool', 'session_compact']) {
+        'web_act', 'web_script', 'plugin_install', 'plugin_uninstall', 'app_autostart', 'mcp_tool', 'session_compact']) {
         assert.equal(resolveScopePolicy(capability, 'read'), 'deny', capability + ' 在 read 档必须 deny');
     }
 });
@@ -135,6 +136,19 @@ test('插件两个能力与 pluginInstallRoute / pluginUninstallRoute 等价', (
         const tableUninstall = resolveScopePolicy('plugin_uninstall', scope);
         assert.equal(tableUninstall === 'deny', pluginUninstallRoute(scope) === 'deny', 'uninstall deny 档不一致 @ ' + scope);
         if (tableUninstall === 'allow') assert.equal(pluginUninstallRoute(scope), 'direct');
+    }
+});
+
+test('开机自启与 autoStartRoute 等价：full 直通 / edit·auto 审批 / read 拒绝', () => {
+    for (const scope of AI_SCOPE_KEYS) {
+        const table = resolveScopePolicy('app_autostart', scope);
+        assert.equal(table === 'deny', autoStartRoute(scope) === 'deny', 'autostart deny 档不一致 @ ' + scope);
+        assert.equal(table === 'allow', autoStartRoute(scope) === 'direct', 'autostart allow 档不一致 @ ' + scope);
+        assert.equal(table === 'ask', autoStartRoute(scope) === 'approve', 'autostart ask 档不一致 @ ' + scope);
+    }
+    // 它是 app_control 的动作行、不是工具：工具目录里没有任何工具会映射到这个能力
+    for (const name of Object.keys(AI_TOOL_CATALOG)) {
+        assert.notEqual(capabilityOfTool(name, AI_TOOL_CATALOG[name].group), 'app_autostart', name + ' 不应映射到 app_autostart');
     }
 });
 

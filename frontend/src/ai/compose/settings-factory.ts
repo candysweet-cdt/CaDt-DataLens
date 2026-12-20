@@ -24,7 +24,7 @@
 //   ⑤ 五个模块的返回值断言为 any：端口成员与方法转发全部按 rest 参数透传，若保留模块的
 //      固定签名返回类型，对模块方法做 ...args 展开会满屏 TS2556（chat/panel 工厂的
 //      Domain 成员同为 any 口径）。deps 字面量仍在调用点按 XxxDeps 类型全量校验。
-import {createAISettingsDialog} from '../settings/ai-settings-dialog.ts';
+import {createAISettingsDialog, type AISettingsDialogDeps} from '../settings/ai-settings-dialog.ts';
 import {createAIManageDialogs} from '../settings/ai-manage-dialogs.ts';
 import {createAISchedule} from '../settings/ai-schedule.ts';
 import {createAITimer} from '../settings/ai-timer.ts';
@@ -64,16 +64,13 @@ export type SettingsPorts = {
     /** 会话状态读写与查询（宿主持有）。 */
     sessions: {
         isOpen: () => boolean;
-        currentSession: () => any;
+        currentSession: AISettingsDialogDeps['currentSession'];
         getSessions: () => any[];
-        setSessions: (value: any) => void;
         persistSessions: () => void;
         /** 权限档唯一写口（B37）。 */
         writeScope: (session: any, scope: string) => boolean;
         switchSession: (...args: any[]) => any;
         newSession: (...args: any[]) => any;
-        createSessionData: (...args: any[]) => any;
-        makeSessionWithRoot: (...args: any[]) => any;
         compactOf: (id: string) => any;
         streamOf: (id: string) => any;
         sendAppMessage: (...args: any[]) => any;
@@ -106,8 +103,6 @@ export type SettingsPorts = {
     persist: {
         saveSettings: (...args: any[]) => void;
         saveAIConfig: () => void;
-        sessionStore: any;
-        sessionUseDisk: (...args: any[]) => boolean;
         readTextFile: (...args: any[]) => any;
     };
     /** 模型 / 权限档口径（全是宿主函数声明，引用稳定）。 */
@@ -163,8 +158,8 @@ export type SettingsPorts = {
         /** 组装请求消息（endIndex 为 null = 到末尾） */
         buildApiMessages: (session: unknown, endIndex: number | null, systemText: string) => unknown;
         assembleSystemContext: (...args: any[]) => any;
-        /** 工作区上下文注入预览（设置页预览框）：按会话产出将注入的两块原文。 */
-        workspaceContextPreview: (session: any) => string;
+        /** 工作区上下文注入预览（设置页预览框）：按会话产出将注入的两块原文；sample 标记示例模式。 */
+        workspaceContextPreview: (session: any) => {text: string; sample: boolean};
         /** 三张注入卡预览（项目与记忆 / 个性化 / 环境变量）：真实组装后按组抽取的块。 */
         injectionPreview: (session: any) => Promise<any>;
         effectiveSystemPrompt: (session: any) => string;
@@ -178,7 +173,6 @@ export type SettingsPorts = {
         setCtxGate: (next: any) => void;
     };    /** 其他域的能力（经主文件转发，工厂不 import 兄弟工厂）。 */
     cross: {
-        clearMessageQueue: () => void;
         applyTodosCollapseDefault: () => void;
         localClassifier: () => any;
         deliverAgentNotice: (...args: any[]) => any;
@@ -242,7 +236,7 @@ export type SettingsDomain = {
 export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
     const el = ports.el;
 
-    // AI 设置页（阶段 3 拆出：ai-settings-dialog.ts；config 经 getConfig 读，sessions 写经 setSessions）
+    // AI 设置页（阶段 3 拆出：ai-settings-dialog.ts；config 经 getConfig 读）
     const settingsDialog = createAISettingsDialog({
         ui: ports.hostUi,
         el,
@@ -268,8 +262,6 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         newSession: ports.sessions.newSession,
         open: ports.sessions.open,
         switchSession: ports.sessions.switchSession,
-        compactOf: ports.sessions.compactOf,
-        streamOf: ports.sessions.streamOf,
         sendAppMessage: ports.sessions.sendAppMessage,
         activeProfile: ports.model.activeProfile,
         appControlOn: ports.model.appControlOn,
@@ -302,18 +294,9 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         onUsageQuotaUpdated: () => ports.ui.onUsageQuotaUpdated(),
         // 额度查询管线（hoisted 函数声明，弹窗/卡片惰性调用）
         usageQuota: ports.model.usageQuota,
-        // makeSessionWithRoot 与 createSessionData 一起给：新建会话的地方要用前者补根
-        // （多工作区下 createSessionData 刻意不猜根，裸用会落到「未关联工作区」分组）。
         showNameDialog: ports.ui.showNameDialog,
         setAIChatFont: ports.ui.setAIChatFont,
         applyPanelSettings: ports.ui.applyPanelSettings,
-        createSessionData: ports.sessions.createSessionData,
-        makeSessionWithRoot: ports.sessions.makeSessionWithRoot,
-        sessionStore: ports.persist.sessionStore,
-        sessionUseDisk: ports.persist.sessionUseDisk,
-        // 队列所有权在 ai-message-queue.js：这里只给「清空」这一个动作（惰性转发，
-        // 队列模块构造于本模块之后，取数组本体会在构造期触发 TDZ）
-        clearMessageQueue: () => ports.cross.clearMessageQueue(),
         getSessions: () => ports.sessions.getSessions(),
         // 惰性转发：updateCtxBanner 原在主文件 dialogs 模块装配点才定义，直传会在构造期
         // 求值触发 TDZ（启动阻断的根因之一）；现在工厂内直转兄弟模块。
@@ -332,7 +315,6 @@ export function createSettingsDomain(ports: SettingsPorts): SettingsDomain {
         // TS 契约不放行 undefined，按「闩已移除」的现状给 no-op——切换动作本身
         // （saveAIConfig / refreshMemoryPath）不受影响；恢复通知语义属功能改动，不归本批。
         setMemoryFallbackNotified: () => {},
-        setSessions: (value: any) => { ports.sessions.setSessions(value); },
         getSkillsCache: () => ports.skills.getSkillsCache(),
         getPermissionAudit: () => ports.security.getPermissionAudit(),
         // 惰性转发：三别名构造于本模块之后（对话框 / 定时任务互引）→ 工厂内直转兄弟模块

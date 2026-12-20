@@ -109,8 +109,15 @@ export function planCompactCutoff(list: CompactMessage[] = [], budget = 0, estim
         if (!fallback && total - prefix[i] <= cap && (list[i]?.role !== 'user' || isRealUserTurn(list[i])))
             fallback = i;
     }
-    if ((!counted || rollback <= budget) && (safeUser || !uc))
-        return result(uc, uc ? 'user-turn' : 'none', bc, rollback, uc ? 'ready' : 'indivisible');
+    if ((!counted || rollback <= budget) && (safeUser || !uc)) {
+        if (uc)
+            return result(uc, 'user-turn', bc, rollback, 'ready');
+        // uc === 0 表示预算线落在首条真实用户轮之前：没有整轮能归档到预算之上。
+        // 这不等于拆不动——仍可退到完整工具组 / 半量兜底；只有 fallback 也不存在才是真的不可拆。
+        if (!counted || !fallback)
+            return result(0, 'none', bc, rollback, 'indivisible');
+        return result(fallback, 'tool-group', bc, rollback, 'ready');
+    }
     if (!counted || !fallback)
         return result(0, 'none', bc, rollback, 'indivisible');
     return result(fallback, 'tool-group', bc, rollback, 'ready');

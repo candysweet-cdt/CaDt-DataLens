@@ -83,6 +83,12 @@ export function clearApprovedGrants(config: any, sessions: any[] | null | undefi
  *
  * 依赖倒置第 1 步：先让 deps-shape 守卫能看见这个工厂，再做契约收口。
  */
+export type PermissionSettingsSessionReader<Session> = {
+    (): Session | null;
+    /** Null means no session owner; an empty owned view means no active session. */
+    (view: 'command-grants'): Readonly<{session: Session | null}> | null;
+};
+
 export type AIPermissionSettingsDeps = {
     /** 宿主界面重绘出口（D 类：散回调收成 1 个契约，见 core/ai-ui-port.ts）。 */
     ui: AIUiPort;
@@ -91,7 +97,7 @@ export type AIPermissionSettingsDeps = {
     aiProjectRoot: (...args: any[]) => any;
     aiWorkspaceKey: (...args: any[]) => any;
     backend: any;
-    currentSession: (...args: any[]) => any;
+    currentSession: PermissionSettingsSessionReader<{id: string; workspace?: string}>;
     flash: (...args: any[]) => any;
     getConfig: (...args: any[]) => any;
     getPermissionAudit: (...args: any[]) => any;
@@ -789,6 +795,20 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
         refreshSandboxGrant();
     }
 
+    let displayedGrantSessionId: string | null = null;
+    function isDisplayedGrantTarget(id: string): boolean {
+        return !!id && displayedGrantSessionId === id && currentSession('command-grants')?.session?.id === id;
+    }
+    function bindSessionGrantClear(onCleared: () => void): void {
+        opt.permissionsSessionClear?.addEventListener('click', () => {
+            const id = displayedGrantSessionId;
+            if (!id || !isDisplayedGrantTarget(id) || !commandApprovalRules.get(id)?.length) return;
+            commandApprovalRules.delete(id);
+            renderPermissionSettings();
+            onCleared();
+        });
+    }
+
     function renderPermissionSettings() {
         if (opt.permissionsPath) {
             const path = projectRulesPath();
@@ -800,12 +820,16 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
         renderSandboxGrant();
         if (opt.permissionsSession) {
             opt.permissionsSession.innerHTML = '';
-            const session = currentSession();
+            const grantView = currentSession('command-grants');
+            const session = grantView?.session ?? null;
+            displayedGrantSessionId = session?.id || null;
             const rules = session ? commandRulesFor(session) : [];
-            if (!rules.length) {
+            if (!session || !rules.length) {
                 const empty = document.createElement('span');
                 empty.className = 'ai-approved-empty';
-                empty.textContent = '（无；审批卡里的「本会话允许」会出现在这里）';
+                empty.textContent = grantView
+                    ? '（无；审批卡里的「本会话允许」会出现在这里）'
+                    : '此设置窗口不持有会话，无法查看或清除会话命令授权。';
                 opt.permissionsSession.appendChild(empty);
             } else {
                 for (const rule of rules.slice().reverse()) {
@@ -823,8 +847,8 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
                     project.textContent = '存入项目';
                     project.addEventListener('click', () => {
                         const pattern = sessionRulePattern(rule);
-                        if (!pattern) return;
-                        addProjectRule('command', 'allow', pattern).then((added: any) => {
+                        if (!pattern || !isDisplayedGrantTarget(session.id) || !commandRulesFor(session).includes(rule)) return;
+                        addProjectRule('command', 'allow', pattern, session).then((added: any) => {
                             flash(added
                                 ? '已加入项目规则：' + pattern + ' → allow'
                                 : '项目规则已存在：' + pattern);
@@ -835,7 +859,7 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
                     remove.className = 'ai-perm-mini';
                     remove.textContent = '×';
                     remove.addEventListener('click', () => {
-                        if (!removeCommandApprovalRule(session, rule)) return;
+                        if (!isDisplayedGrantTarget(session.id) || !removeCommandApprovalRule(session, rule)) return;
                         renderPermissionSettings();
                         flash('已删除本会话授权');
                     });
@@ -843,7 +867,11 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
                     opt.permissionsSession.appendChild(row);
                 }
             }
-            if (opt.permissionsSessionClear) opt.permissionsSessionClear.disabled = !rules.length;
+            if (opt.permissionsSessionClear) {
+                opt.permissionsSessionClear.disabled = !rules.length;
+                const group = opt.permissionsSessionClear.closest('fieldset');
+                if (group) group.disabled = !rules.length;
+            }
         }
         if (opt.permissionsLog) {
             opt.permissionsLog.innerHTML = '';
@@ -1036,16 +1064,18 @@ let semanticAutoRecheckDone = false; // 注册表空时的自动补扫，每会�
         return path;
     }
 
-    async function addProjectRule(kind: RuleKind, behavior: RuleBehavior, rule: string) {
+    async function addProjectRule(kind: RuleKind, behavior: RuleBehavior, rule: string, session?: {id: string}) {
         return enqueueProjectRulesMutation(async () => {
-            const current = await ensureProjectRules(true);
+            if (session && !isDisplayedGrantTarget(session.id)) throw new Error('授权会话已变化');
+            const current = await ensureProjectRules(true, session);
             const next: RulesTable = normalizePermissionRules(current);
             const list = next[kind] && next[kind][behavior];
             const text = String(rule || '').trim();
             if (!list || !text) return false;
             if (list.some((item) => item.toLowerCase() === text.toLowerCase())) return false;
             list.push(text);
-            await saveProjectRules(next);
+            if (session && !isDisplayedGrantTarget(session.id)) throw new Error('授权会话已变化');
+            await saveProjectRules(next, session);
             renderPermissionSettings();
             refreshPermissionEditors().catch(() => {});
             return true;
@@ -1062,6 +1092,7 @@ return {
         approvedGrantsOf,
         auditRulePattern,
         clearApprovedGrants,
+        bindSessionGrantClear,
         commandApprovalRules,
         commandRulesFor,
         currentProjectRules,

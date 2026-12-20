@@ -190,6 +190,32 @@ test('图片应用消息：铺图后早退，不建折叠区；hint 按来源分
     assert.equal(host3.find(byClass('ai-app-msg-hint')).textContent, '已读取图片');
 });
 
+test('引用块整行点击：在 .ai-tool-chain-quote 里点头部行可展开 / 收起，卡片样式不接管', () => {
+    const {dom, mod} = setup();
+    const session = {id: 's1'};
+    const message = appMsg({kind: 'git', label: 'Git 操作'}, '- 提交 abc123');
+
+    // 引用块样式：整行（头部）可点，点一次展开、再点收起
+    const wrap = dom.make('div');
+    wrap.closest = (sel) => (sel === '.ai-tool-chain-quote' ? {} : null);
+    mod.renderAppMessage(wrap, message, 0, session);
+    const card = wrap.find(byClass('ai-app-msg-card'));
+    const head = card.find(byClass('ai-app-msg-head'));
+    const body = card.find(byClass('ai-app-msg-body'));
+    head.click();
+    assert.ok(!String(body.className).includes('hidden'), '引用块里点整行应展开');
+    head.click();
+    assert.ok(String(body.className).includes('hidden'), '引用块里再点整行应收起');
+
+    // 卡片样式：头部点击不接管（仍只走「查看指令」开关）
+    const wrap2 = dom.make('div');
+    mod.renderAppMessage(wrap2, message, 1, session);
+    const card2 = wrap2.find(byClass('ai-app-msg-card'));
+    card2.find(byClass('ai-app-msg-head')).click();
+    assert.ok(String(card2.find(byClass('ai-app-msg-body')).className).includes('hidden'),
+        '卡片样式点头部不应展开（只有开关文字响应）');
+});
+
 test('视频应用消息：走 appendUserVideos 并给提示，正文仍可折叠', () => {
     const {dom, mod} = setup();
     const session = {id: 's1'};
