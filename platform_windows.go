@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"runtime/debug"
 	"sync"
 	"syscall"
 	"time"
@@ -31,6 +32,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"datalens/internal/applog"
+	"datalens/internal/browser"
 	"datalens/internal/tray"
 	"datalens/internal/winutil"
 )
@@ -343,6 +345,115 @@ func repairIMEFocus(w *application.WebviewWindow, source string) bool {
 		return false
 	}
 	writeAppLog("debug", "ime-focus: 已重新送焦点（来源=%s focus=%#x pid=%d）", source, focus, focusPid)
+	return true
+}
+
+// ==================== 下载一律取消 ====================
+
+// attachDownloadGuard 给应用窗口挂「下载一律取消」闸。WebView2 默认会把带
+// Content-Disposition: attachment 的响应直接写进用户的下载目录；应用没有任何依赖浏览器下载的功能
+// （导出一律走文件对话框），窗口里的页面内容——AI 回答、预览、分屏 HTML——没有理由往磁盘上落文件。
+// 闸本身在 internal/browser，与内置浏览器的隐藏实例共用同一个 DownloadStarting 处理器。
+// 对活卡它是兜底：实测 WebView2 143 上不带 allow-downloads 的沙箱里，脚本发起的下载（导航到附件地址、
+// <a download>、嵌套 iframe、表单提交）根本不产生 DownloadStarting——但那是浏览器行为、随版本变；
+// 非沙箱来源（右键菜单的「另存为」、渲染内容里被点到的附件链接）只有这一道闸。
+//
+// 挂在两处，缺一不可：
+//   - 建窗后立刻试挂：运行期动态建的窗口此时 WebView2 已就绪、首屏导航还没发出（它排在一次 CDP 往返
+//     之后）。启动期窗口的这一下会先排进 Wails 的早排队列、等应用 Run 才执行，通常也赶在首屏导航之前，
+//     但先后没有保证，不能只靠它。
+//   - 每次导航完成后补挂：兜住启动期窗口没赶上的情况，也兜住 Wails 在浏览器进程崩溃后重建控制器——
+//     新核心必须重新挂（GuardDownloads 按实例幂等，重复调用是空操作）。
+//
+// 两处都经 InvokeAsync 跳到 UI 线程：里面是 COM 调用。不用 InvokeSync——应用 Run 之前它会永远等下去。
+// 挂不上只记日志、不拦建窗：一次登记失败不该把窗口一起带走，导航完成那一处会接着重试。
+func attachDownloadGuard(w *application.WebviewWindow, name string) {
+	install := func() {
+		ch, err := chromiumOf(w)
+		if err != nil {
+			writeAppLog("debug", "download-guard: 窗口 %s 的 WebView2 尚未就绪：%v", name, err)
+			return
+		}
+		logf := func(level, format string, args ...any) {
+			writeAppLog(level, "窗口 %s："+format, append([]any{name}, args...)...)
+		}
+		if err := browser.GuardDownloads(ch, logf); err != nil {
+			writeAppLog("warn", "download-guard: 窗口 %s 挂下载闸失败：%v", name, err)
+		}
+	}
+	application.InvokeAsync(install)
+	w.RegisterHook(events.Windows.WebViewNavigationCompleted, func(*application.WindowEvent) { application.InvokeAsync(install) })
+}
+
+// prepareIndependentPaint 适配 Wails v3.1.0 的 windowsWebviewWindow.navigationCompleted。
+// 初次导航先注入 runtime、发送完成事件，再 Hide/Show/Hide 控制器。后者会让
+// WebView2 的首帧等近一秒。独立窗仍由 windowReady 显示，跳过这段重复显隐。
+// 框架升级、替换或结构变化时保留默认行为，复核后才能重新启用。
+func prepareIndependentPaint(win *application.WebviewWindow) {
+	if win == nil || !supportsIndependentPaint() {
+		return
+	}
+	application.InvokeSync(func() {
+		field := reflect.ValueOf(win).Elem().FieldByName("impl")
+		if field.Kind() != reflect.Interface || field.IsNil() || !field.CanAddr() {
+			return
+		}
+		impl := reflect.NewAt(field.Type(), field.Addr().UnsafePointer()).Elem().Elem()
+		if impl.Kind() != reflect.Pointer || impl.IsNil() {
+			return
+		}
+		t := impl.Elem().Type()
+		if t.PkgPath() != "github.com/wailsapp/wails/v3/pkg/application" || t.Name() != "windowsWebviewWindow" {
+			return
+		}
+		if !skipInitialVisibilityPulse(impl.Elem()) {
+			writeAppLog("debug", "独立窗保留框架默认显示流程")
+		}
+	})
+}
+
+func supportsIndependentPaint() bool {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return false
+	}
+	for _, dep := range info.Deps {
+		if dep.Path == "github.com/wailsapp/wails/v3" {
+			return dep.Version == "v3.1.0" && dep.Replace == nil
+		}
+	}
+	return false
+}
+
+// 在 UI 线程安装一次性回调，保留原始函数类型，不把内置控制器强转为外部包类型。
+// Wails 在派发导航事件之后才读此标记。只在实际完成回调内置位，绝不提前报告完成。
+func skipInitialVisibilityPulse(impl reflect.Value) bool {
+	if impl.Kind() != reflect.Struct {
+		return false
+	}
+	completed := impl.FieldByName("webviewNavigationCompleted")
+	browser := impl.FieldByName("chromium")
+	requested := impl.FieldByName("showRequested")
+	if completed.Kind() != reflect.Bool || !completed.CanAddr() || completed.Bool() ||
+		requested.Kind() != reflect.Bool || requested.Bool() ||
+		browser.Kind() != reflect.Pointer || browser.IsNil() || browser.Elem().Kind() != reflect.Struct {
+		return false
+	}
+	ch := reflect.NewAt(browser.Type().Elem(), browser.UnsafePointer()).Elem()
+	hook := ch.FieldByName("NavigationCompletedCallback")
+	if hook.Kind() != reflect.Func || hook.IsNil() || !hook.CanSet() ||
+		hook.Type().NumIn() != 2 || hook.Type().NumOut() != 0 || hook.Type().IsVariadic() {
+		return false
+	}
+	original := reflect.ValueOf(hook.Interface())
+	hook.Set(reflect.MakeFunc(hook.Type(), func(args []reflect.Value) []reflect.Value {
+		hook.Set(original)
+		// 已经有人请求显示时保留 Wails 的可见性超时处理。重载和恢复也走原回调。
+		if !requested.Bool() && !completed.Bool() {
+			reflect.NewAt(completed.Type(), completed.Addr().UnsafePointer()).Elem().SetBool(true)
+		}
+		return original.Call(args)
+	}))
 	return true
 }
 

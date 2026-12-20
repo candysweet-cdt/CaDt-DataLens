@@ -5,6 +5,7 @@ import (
 	"desktopprobe/engine"
 	"embed"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 	"datalens/internal/agentcli"
 	"datalens/internal/applog"
+	"datalens/internal/autostart"
 	"datalens/internal/convertcli"
 	"datalens/internal/crashrecovery"
 	"datalens/internal/installercli"
@@ -22,6 +24,8 @@ import (
 	"datalens/internal/patch"
 	"datalens/internal/patchcli"
 	"datalens/internal/previewassets"
+	"datalens/internal/runtimeguard"
+	"datalens/internal/sessionstore"
 	"datalens/internal/windowreg"
 	"datalens/internal/winutil"
 	"datalens/internal/wipeguard"
@@ -241,8 +245,15 @@ func main() {
 			application.NewService(app),
 		},
 		Assets: application.AssetOptions{
-			Handler:    application.BundledAssetFileServer(assets),
-			Middleware: previewassets.Middleware,
+			// 截图冻结帧路由（internal/screencap，/__capture/<token>.bmp）裹在静态资源服务器外面、
+			// 所有中间件里面：token 只在一轮截图内有效，帧字节走这里而不进全窗口广播的事件。
+			Handler: app.screenCap.Middleware(application.BundledAssetFileServer(assets)),
+			// runtimeguard 在链首：/wails/runtime 只放行应用自身源的主文档，内嵌 frame 的盲调到不了绑定。
+			// 当前 WebView2 上浏览器自身也会拦（本地网络访问检查），这层是不依赖浏览器版本的明确边界，
+			// 见 internal/runtimeguard；previewassets 再拦 /__local/。TestRuntimeGuardWired 钉住下面这段。
+			Middleware: func(next http.Handler) http.Handler {
+				return runtimeguard.New(runtimeguard.Deps{Logf: writeAppLog})(previewassets.Middleware(next))
+			},
 		},
 		SingleInstance: singleInstance,
 		Windows: application.WindowsOptions{
@@ -262,6 +273,7 @@ func main() {
 	if isAgent {
 		primary = windowSpec{Name: "agent", Mode: windowModeMain, Harness: true}
 	} else if !isConvert {
+		primary.StartHidden = launchargs.HasFlag(topArgs, "--tray") && traySupported()
 		primary.Targets = launchargs.ParseOpenTargets(topArgs)
 		primary.SessionID = launchargs.ParseAISessionArg(topArgs)
 		primary.SettingsPane = launchargs.ParseOpenSettingsArg(topArgs)
@@ -301,9 +313,37 @@ func main() {
 			app.openMainWindow(windowSpec{Name: "main", Targets: []launchargs.OpenTarget{lightTarget}})
 		}
 	} else {
-		app.createWindow(primary)
+		if !isAgent && !isConvert && !primary.Harness && primary.Mode == windowModeMain {
+			if err := autostart.Reconcile(app.autoStartService); err != nil {
+				writeAppLog("warn", "检查自启动设置失败：%v", err)
+			}
+		}
+		w := app.createWindow(primary)
+		if primary.StartHidden {
+			app.showTray()
+			// Explorer can be unavailable at sign-in. Never leave a hidden,
+			// unreachable process if the notification icon could not be added.
+			icon := app.tray
+			time.AfterFunc(8*time.Second, func() {
+				if app.teardownDone.Load() || icon.Visible() {
+					return
+				}
+				st := app.winReg.Get(primary.Name)
+				if st == nil || st.ForceClosed() || st.Window() != w || w.IsVisible() {
+					return
+				}
+				writeAppLog("warn", "登录启动时托盘不可用，显示主窗口")
+				icon.Hide()
+				app.applyTrayGeometry(w)
+				w.Show()
+			})
+		}
 	}
 	app.light.Launches.Start()
+	if !isConvert && !isAgent {
+		stopReviewMaintenance := sessionstore.StartReviewMaintenance(app.Service)
+		defer stopReviewMaintenance()
+	}
 
 	// 进出主消息循环各留一条带时间戳的日志：进程若在 Run 内部被原生层硬终止
 	// （WebView2/Chromium OOM、外部强杀），只有「进入」没有「返回」，据此可区分

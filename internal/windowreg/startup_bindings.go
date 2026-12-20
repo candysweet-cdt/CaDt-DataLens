@@ -2,6 +2,7 @@ package windowreg
 
 import (
 	"context"
+	"strconv"
 
 	"datalens/internal/launchargs"
 )
@@ -57,7 +58,7 @@ func (b *StartupBindings) GetWindowHarness(ctx context.Context) bool {
 // GetStartupTargets 只有已定位的窗口没有显式目标时才尝试当前目录。
 func (b *StartupBindings) GetStartupTargets(ctx context.Context) []launchargs.OpenTarget {
 	spec, ok := b.snapshot(ctx)
-	if !ok {
+	if !ok || spec.StartHidden {
 		return []launchargs.OpenTarget{}
 	}
 	if len(spec.Targets) == 0 {
@@ -115,7 +116,7 @@ func (b *StartupBindings) GetSettingsWindowRoute(ctx context.Context) map[string
 	if !ok || spec.Mode != ModeSettings {
 		return nil
 	}
-	return map[string]string{"workspace": spec.Workspace, "pane": spec.SettingsPane, "row": spec.SettingsRow}
+	return map[string]string{"workspace": spec.Workspace, "pane": spec.SettingsPane, "row": spec.SettingsRow, "generation": strconv.FormatUint(spec.SettingsGeneration, 10)}
 }
 
 func (b *StartupBindings) GetStartupLight(ctx context.Context) map[string]string {

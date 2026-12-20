@@ -57,12 +57,15 @@ sessionstore -> fileio
 sessionstore -> fsops
 sessionstore -> resourcelease
 sessionstore -> sessionlock
+sessionstore -> turnreview
 storage -> aiartifact
 structuredir -> search
 terminal -> envvars
 toolsettings -> mcp
 toolsettings -> mcpbridge
 toolsettings -> presetcatalog
+turnreview -> dpapi
+turnreview -> sessionlock
 webmt -> aigen
 webtools -> aitransport
 webtools -> netguard

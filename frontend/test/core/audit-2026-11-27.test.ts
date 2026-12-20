@@ -68,16 +68,26 @@ test('阅读模式的图片路径判定必须带目录段边界', () => {
         '不能退回手写 startsWith');
 });
 
-test('清空全部会话后的兜底会话要补根', () => {
-    const dialog = read('src/ai/settings/ai-settings-dialog.ts');
-    assert.match(dialog, /setSessions\(\[makeSessionWithRoot\(\)\]\)/,
-        '清空后的那条会话必须走统一入口补根，否则落到「未关联工作区」用户看不到');
-    // 注入方要提供它（B5 起装配在 compose/settings-factory.ts：端口在主文件提供，工厂注入模块）
-    const wiring = stripTypes(read('src/ai/ai-panel.ts')) + '\n' + read('src/ai/compose/settings-factory.ts');
-    assert.match(wiring, /createSessionData, makeSessionWithRoot,/,
-        '端口必须同时提供 createSessionData 与 makeSessionWithRoot');
-    assert.match(wiring, /makeSessionWithRoot: ports\.sessions\.makeSessionWithRoot/,
-        '组合工厂必须把 makeSessionWithRoot 注入设置模块');
+test('无全窗维护锁：清空按钮从首帧禁用，设置装配不持有删除端口', () => {
+    const html = read('index.html');
+    for (const [id, reason] of [['ai-opt-clear-sessions', 'ai-clear-sessions-reason'], ['ai-opt-perm-session-clear', 'ai-opt-perm-session']]) {
+        const groups = [...html.matchAll(/<fieldset\b([^>]*)>\s*(<button\b[^>]*>[^<]*<\/button>)\s*<\/fieldset>/g)];
+        const field = groups.find(([, , button]) => button.includes('id="' + id + '"'));
+        assert.ok(field && /\bdisabled\b/.test(field[1]) && field[1].includes('aria-describedby="' + reason + '"'), id);
+    }
+    assert.match(html, /id="ai-clear-sessions-reason"[^>]*>[^<]+跨窗口[^<]+/);
+    assert.doesNotMatch(read('src/ai/panel/ai-dom-refs.ts'), /clearSessions:|ai-opt-clear-session/);
+    assert.doesNotMatch(read('src/ai/settings/ai-settings-dialog.ts'), /opt\.clearSessions|sessionStore\.removeAll|已清空全部会话/);
+    assert.doesNotMatch(read('src/ai/compose/settings-factory.ts'), /sessionStore: ports\.persist\.sessionStore/);
+});
+
+test('正常新建会话依然使用显式工作区或上游会话根，而不是丢进未关联工作区', () => {
+    const panel = read('src/ai/ai-panel.ts');
+    const make = fnBodyFrom(panel, 'function makeSessionWithRoot(');
+    assert.ok(make.includes('isNoWorkspaceSession(session) || sessionWorkspacePath(session)'));
+    assert.ok(make.includes('sessionWorkspacePath(baseSession) || viewRoot()'));
+    assert.ok(make.includes('if (ws) session.workspace = ws'));
+    assert.ok(panel.includes('makeSession: () => makeSessionWithRoot()'));
 });
 
 test('跨窗口复用会话：多工作区窗口不拿窗口根硬比', () => {

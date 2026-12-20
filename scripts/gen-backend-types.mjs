@@ -76,6 +76,17 @@ const STRUCT_INTERFACES = {
         ['version', 'number', '写入文件时的向导版本；与当前版本不符时 done 一律为 false（重走），mode 保留供预选。'],
         ['done', 'boolean'], ['mode?', 'string'], ['at?', 'string'],
     ],
+    // internal/screencap（屏幕截图，docs/unfinished-plans/screen-capture.md）：三个返回结构体的字段全是基础类型。
+    CaptureRegion: [
+        ['found', 'boolean'], ['x', 'number'], ['y', 'number'], ['width', 'number'], ['height', 'number'],
+    ],
+    CaptureFinishResult: [
+        ['ok', 'boolean'], ['canceled', 'boolean'], ['copied', 'boolean'], ['path', 'string'], ['message', 'string'],
+    ],
+    CaptureSettingsView: [
+        ['supported', 'boolean'], ['enabled', 'boolean'], ['hotkey', 'string'], ['hotkeyRegistered', 'boolean'],
+        ['saveDir', 'string'], ['copyOnSave', 'boolean'], ['defaultSaveDir', 'string'],
+    ],
 };
 
 // 只在仓库根生效的跳过表：interior 目录一律要扫（internal/plugins 里就有绑定方法，

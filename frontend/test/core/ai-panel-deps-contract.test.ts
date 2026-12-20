@@ -55,6 +55,8 @@ function callSiteFiles() {
     }
     files.push(MAIN, join(AI_DIR, 'settings', 'ai-settings-dialog.ts'));
     if (existsSync(EDITOR_GROUPS)) files.push(EDITOR_GROUPS);
+    const windows = join(SRC, 'shell', 'windows');
+    files.push(join(windows, 'window-kit.ts'), ...listAiSources(join(windows, 'entries')));
     return files;
 }
 
@@ -243,6 +245,18 @@ test('工厂调用点必须给全 deps 类型声明的必填键（主文件 + �
         + '（正则漂移、目录改名，或调用点被搬到了扫描范围外）——修扫描，不要下调下限。');
     assert.ok(factoriesWithCall >= 40,
         '只找到 ' + factoriesWithCall + ' 个被构造的契约工厂，低于预期（40）：同样说明扫描坏了。');
+});
+
+test('查看窗在扫描范围，缺 backend 会被判定为缺必填键', () => {
+    const file = join(SRC, 'shell', 'windows', 'entries', 'light-view-window.ts');
+    assert.ok(callSiteFiles().includes(file));
+    const view = collectFactories(join(SRC, 'editor', 'views', 'light-view.ts')).find(f => f.name === 'createLightView');
+    assert.ok(view && view.keys.includes('backend') && !view.optional.has('backend'));
+    const code = strip(readFileSync(file, 'utf8'));
+    const [site] = callSitesOf(code, 'createLightView');
+    assert.ok(site.keys.includes('backend'));
+    const [broken] = callSitesOf(code.replace('createLightView({backend,', 'createLightView({'), 'createLightView');
+    assert.ok(!broken.keys.includes('backend'));
 });
 
 test('main.ts 必须给全标题栏窗口按钮的安装依赖', () => {

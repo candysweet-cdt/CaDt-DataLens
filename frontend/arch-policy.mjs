@@ -330,6 +330,7 @@ export const AREAS = {
   devtools: {tier: 2, role: '调试台域：日志/网络/性能面板'},
   orchestration: {tier: 2, role: '编排域：编排批次树视图'},
   'app-pages': {tier: 2, role: '应用页面域：页面清单与导航'},
+  capture: {tier: 2, role: '截图域：屏幕截图遮罩的选区几何、标注模型、渲染与导出合成（只依赖 core；入口在 shell/windows）'},
   dev: {tier: 2, role: '开发模式专用：mock 后端与开发期工具'},
   shell: {
     tier: 3,

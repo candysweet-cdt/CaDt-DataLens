@@ -161,6 +161,33 @@ func TestRegistryBasics(t *testing.T) {
 	}
 }
 
+// TestRegistryCaptureOverlays 覆盖截图遮罩的命名与「排除式计数」：每块显示器一扇，
+// 首扇占固定名；关窗判定要把它们排除在外。
+func TestRegistryCaptureOverlays(t *testing.T) {
+	reg := New[struct{}]()
+	if got := reg.NextName(ModeCapture); got != "capture" {
+		t.Fatalf("首扇遮罩名 = %q，want capture", got)
+	}
+	reg.Add(Spec{Name: "capture", Mode: ModeCapture})
+	if got := reg.NextName(ModeCapture); got != "capture-2" {
+		t.Fatalf("第二扇遮罩名 = %q，want capture-2", got)
+	}
+	reg.Add(Spec{Name: "capture-2", Mode: ModeCapture})
+	reg.Add(Spec{Name: "float", Mode: ModeFloat})
+	if got := reg.Count(); got != 3 {
+		t.Fatalf("Count = %d，want 3", got)
+	}
+	if got := reg.CountExcept(ModeCapture); got != 1 {
+		t.Fatalf("CountExcept(capture) = %d，want 1（只剩浮窗）", got)
+	}
+	if got := reg.CountExcept(); got != 3 {
+		t.Fatalf("CountExcept() 应与 Count 相同，实际 %d", got)
+	}
+	if got := reg.CountExcept(ModeCapture, ModeFloat); got != 0 {
+		t.Fatalf("CountExcept(capture, float) = %d，want 0", got)
+	}
+}
+
 func TestFindByWorkspace(t *testing.T) {
 	reg := New[struct{}]()
 	ws := `D:\Work\Repo`

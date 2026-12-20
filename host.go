@@ -110,7 +110,15 @@ func emitWindowEventTo(w *application.WebviewWindow, name string, data ...any) {
 
 // RegisterEventOwner 登记资源 id 属于调用方窗口。
 func (a *App) RegisterEventOwner(ctx context.Context, kind, id string) error {
-	eventowner.Register(callerWindowName(ctx), kind, id)
+	owner := callerWindowName(ctx)
+	if kind == "term" && owner != "" {
+		caller := callerWindow(ctx)
+		if a.winReg == nil || !a.winReg.WithTerminalReceiver(owner, id, func(w *application.WebviewWindow) bool { return w != nil && w == caller }, func() { eventowner.Register(owner, kind, id) }) {
+			return errors.New("终端已经交接到其他窗口，请重新观察")
+		}
+		return nil
+	}
+	eventowner.Register(owner, kind, id)
 	return nil
 }
 

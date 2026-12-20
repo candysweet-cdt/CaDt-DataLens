@@ -8,6 +8,7 @@ package main
 
 import (
 	"reflect"
+	"runtime"
 	"testing"
 
 	"datalens/internal/windowgeom"
@@ -111,12 +112,81 @@ func TestSettingsWindowEntry(t *testing.T) {
 		url  string
 	}{
 		{windowreg.ModeSettings, "/settings.html"},
+		{windowreg.ModeLight, "/light-view.html"},
+		{windowreg.ModeLightEdit, "/light-edit.html"},
+		{windowreg.ModePreview, "/preview.html"},
+		{windowreg.ModeDiff, "/diff.html"},
+		{windowreg.ModeTerminal, "/terminal.html"},
+		{windowreg.ModeDebug, "/debug-console.html"},
+		{windowreg.ModeMonitor, "/monitor.html"},
+		{windowreg.ModeFloat, "/"},
 		{windowreg.ModeMain, "/"},
 		{windowreg.ModeMemo, "/"},
 	} {
 		opts := windowOptionsFor(windowSpec{Mode: tc.mode}, windowgeom.Rect{}, false)
-		if opts.URL != tc.url || !opts.Hidden {
+		if opts.URL != tc.url || !opts.Hidden || !opts.Frameless {
 			t.Fatalf("%s: URL=%q hidden=%v", tc.mode, opts.URL, opts.Hidden)
+		}
+	}
+}
+
+// 模拟 Wails 的一次性首帧处理，不需要打开桌面。先记录 runtime/事件分派，
+// 再依据标记决定是否重复显隐。若回调被替换后没有还原，第二次会错误地跳过。
+func TestIndependentPaintNavigation(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows WebView2 only")
+	}
+	type controller struct {
+		NavigationCompletedCallback func(*int, *int)
+	}
+	type host struct {
+		webviewNavigationCompleted bool
+		showRequested              bool
+		chromium                   *controller
+	}
+	for _, tc := range []struct {
+		name                         string
+		requested, completed, during bool
+	}{
+		{name: "首次隐藏导航"},
+		{name: "安装前已显示", requested: true},
+		{name: "安装前已完成", completed: true},
+		{name: "等待时已经请求显示", during: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := host{tc.completed, tc.requested, &controller{}}
+			var calls, pulses int
+			h.chromium.NavigationCompletedCallback = func(sender, event *int) {
+				if sender != &calls || event != &pulses {
+					t.Fatal("导航回调参数被改写")
+				}
+				calls++
+				if !h.webviewNavigationCompleted {
+					pulses++
+					h.webviewNavigationCompleted = true
+				}
+			}
+			installed := skipInitialVisibilityPulse(reflect.ValueOf(&h).Elem())
+			if installed != (!tc.requested && !tc.completed) || h.webviewNavigationCompleted != tc.completed {
+				t.Fatal("安装条件错误或提前标记了完成")
+			}
+			h.showRequested = tc.requested || tc.during
+			h.chromium.NavigationCompletedCallback(&calls, &pulses)
+			if calls != 1 || !h.webviewNavigationCompleted || (pulses == 1) != h.showRequested {
+				t.Fatalf("首次导航 calls=%d pulses=%d", calls, pulses)
+			}
+			h.showRequested = false
+			h.webviewNavigationCompleted = false
+			before := pulses
+			h.chromium.NavigationCompletedCallback(&calls, &pulses)
+			if calls != 2 || pulses != before+1 {
+				t.Fatal("没有还原原回调")
+			}
+		})
+	}
+	for _, changed := range []any{nil, 0, struct{}{}, &host{}, &host{chromium: &controller{}}} {
+		if skipInitialVisibilityPulse(reflect.Indirect(reflect.ValueOf(changed))) {
+			t.Fatal("结构不匹配或回调为空时必须退出")
 		}
 	}
 }

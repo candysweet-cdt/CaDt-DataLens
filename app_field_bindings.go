@@ -13,10 +13,15 @@ package main
 
 import (
 	"context"
+	"datalens/internal/sessionlock"
+	"datalens/internal/workspaceprofile"
+	"path/filepath"
+	"time"
 
 	"datalens/internal/appdata"
 	"datalens/internal/appservices"
 	"datalens/internal/memo"
+	"datalens/internal/sessionstore"
 	"datalens/internal/watch"
 )
 
@@ -99,6 +104,9 @@ func (a *App) MemoUnwatch(ctx context.Context, scope, workspace string) error {
 
 // AISessionWatch 监听当前打开的会话目录（按调用方窗口键控）；目录不存在（新会话）时返回错误，前端忽略。
 func (a *App) AISessionWatch(ctx context.Context, id string) error {
+	finish := sessionstore.BeginReviewSelection(a.Service, watchOwnerName(ctx), id)
+	ok := false
+	defer func() { finish(ok) }()
 	if a.sessionStore == nil {
 		return appdata.ErrNoRoot
 	}
@@ -106,7 +114,9 @@ func (a *App) AISessionWatch(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return a.resources.Watch(watchOwnerName(ctx), "ai-session", id, dir)
+	err = a.resources.Watch(watchOwnerName(ctx), "ai-session", id, dir)
+	ok = err == nil
+	return err
 }
 
 // AISessionUnwatch 停止调用方窗口的会话目录监听。
@@ -155,7 +165,9 @@ func (a *App) releaseWindowOwnedState(owner string) {
 	if owner == "" {
 		return
 	}
+	sessionstore.CloseReviewOwner(a.Service, owner)
 	watch.ReleaseEditorDirectories(a.Watcher, owner)
+	watch.ReleaseWorkspaceMemberDirectories(a.Watcher, owner)
 	a.Watcher.UnwatchWorkspaceFor(owner)
 	// git 仓库根监听同属这个窗口：工作区槽一撤它会补开一路，紧接着在这里一并摘掉
 	watch.UnwatchGitRoot(a.Watcher, owner)
@@ -181,4 +193,132 @@ func (a *App) releaseWindowOwnedState(owner string) {
 	if n := a.GroupStore.GroupLeaseReleaseByOwner(owner); n > 0 {
 		writeAppLog("info", "窗口关闭释放群讨论租约：%s ×%d", owner, n)
 	}
+}
+
+// WorkspaceBrowseFolder lists a bounded attached directory without exposing raw paths.
+func (a *App) WorkspaceBrowseFolder(ctx context.Context, ref workspaceprofile.Reference, revision, limit int) (workspaceprofile.BrowsePage, error) {
+	s, err := a.profileStore(ctx)
+	if err != nil {
+		return workspaceprofile.BrowsePage{}, err
+	}
+	return s.Browse(ref, revision, limit)
+}
+
+// WorkspaceWatchMembers reconciles bounded exact-directory watches for one main UI's expanded secondary branches.
+func (a *App) WorkspaceWatchMembers(ctx context.Context, epoch int, requests []workspaceprofile.WatchRequest) []string {
+	s, err := a.profileStore(ctx)
+	if err != nil || !watch.Supported() || epoch <= 0 || len(requests) > 12 {
+		return []string{}
+	}
+	owner := watchOwnerName(ctx)
+	var done []watch.MemberDirectory
+	for _, p := range s.PrepareMemberWatches(requests) {
+		done = append(done, watch.MemberDirectory{Directory: p.Directory, Identity: p.Identity, Token: p.Token})
+	}
+	accepted := watch.SetWorkspaceMemberDirectories(a.Watcher, owner, epoch, done, func() bool {
+		return ctx != nil && ctx.Err() == nil && a.winReg.Get(owner) != nil
+	})
+	if accepted == nil {
+		return []string{}
+	}
+	return accepted
+}
+
+// WorkspaceSearchLiteral answers one bounded human search in a real main
+// window. No background service, AI tool or arbitrary path is exposed here.
+func (a *App) WorkspaceSearchLiteral(ctx context.Context, request workspaceprofile.WorkspaceSearchRequest) (workspaceprofile.WorkspaceSearchReply, error) {
+	s, err := a.profileStore(ctx)
+	if err != nil {
+		return workspaceprofile.WorkspaceSearchReply{}, err
+	}
+	return s.FindWorkspaceLiteral(ctx, request)
+}
+
+// WorkspacePreviewFile reads one explicit local selection for a desktop viewer.
+func (a *App) WorkspacePreviewFile(ctx context.Context, ref workspaceprofile.Reference, revision, limit int) (workspaceprofile.MemberText, error) {
+	s, err := a.profileStore(ctx)
+	if err != nil {
+		return workspaceprofile.MemberText{}, err
+	}
+	return s.ReadMemberText(ctx, ref, revision, limit)
+}
+
+// WorkspaceRepoOwnership reports only the layout of a registered profile
+// currently open in the real calling main window. The frontend's manual click
+// is a trigger, not an authority claim; no arbitrary path or ticket is accepted.
+func (a *App) WorkspaceRepoOwnership(ctx context.Context, workspaceId string, revision int) (workspaceprofile.RepoOwnershipReply, error) {
+	win := callerWindow(ctx)
+	if win == nil || ctx.Err() != nil {
+		return workspaceprofile.RepoOwnershipReply{}, workspaceprofile.ErrUnavailable
+	}
+	state := a.winReg.Get(win.Name())
+	if state == nil || state.Window() != win || state.Startup().Mode != windowModeMain {
+		return workspaceprofile.RepoOwnershipReply{}, workspaceprofile.ErrUnavailable
+	}
+	origin := state.Workspace()
+	if !filepath.IsAbs(origin) {
+		return workspaceprofile.RepoOwnershipReply{}, workspaceprofile.ErrUnavailable
+	}
+	origin = filepath.Clean(origin)
+	// Fail closed on differing case on Windows: a case-sensitive directory
+	// can contain both names. Store also checks physical volume and file IDs.
+	store, err := a.profileStore(ctx)
+	if err != nil {
+		return workspaceprofile.RepoOwnershipReply{}, workspaceprofile.ErrUnavailable
+	}
+	return store.InspectRepoOwnership(ctx, workspaceId, revision, func(profile workspaceprofile.Profile) bool {
+		if ctx.Err() != nil || a.winReg.Get(win.Name()) != state || state.Window() != win ||
+			state.Startup().Mode != windowModeMain || filepath.Clean(state.Workspace()) != origin {
+			return false
+		}
+		for _, root := range profile.Roots {
+			if root.ID == profile.Major {
+				return filepath.Clean(root.Path) == origin
+			}
+		}
+		return false
+	})
+}
+
+// WorkspaceProfiles lists local definitions without touching project trees.
+func (a *App) WorkspaceProfiles(ctx context.Context) ([]workspaceprofile.Profile, error) {
+	s, err := a.profileStore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.List()
+}
+
+// WorkspaceSaveProfile saves only organisation and display metadata.
+func (a *App) WorkspaceSaveProfile(ctx context.Context, draft workspaceprofile.SaveRequest) (workspaceprofile.Profile, error) {
+	s, err := a.profileStore(ctx)
+	if err != nil {
+		return workspaceprofile.Profile{}, err
+	}
+	return s.SaveProfile(draft)
+}
+
+// WorkspaceRemoveProfile removes a definition, not a directory or conversation.
+func (a *App) WorkspaceRemoveProfile(ctx context.Context, id string, revision int) error {
+	s, err := a.profileStore(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = s.Remove(id, revision)
+	return err
+}
+
+func (a *App) profileStore(ctx context.Context) (workspaceprofile.Store, error) {
+	if callerWindowName(ctx) != "" {
+		if state := a.winReg.Get(callerWindowName(ctx)); state != nil && state.Startup().Mode == windowModeMain {
+			return workspaceprofile.Store{Root: appDataRoot(), LockWriter: func(path string) (func(), error) {
+				lock, err := sessionlock.LockFile(path, 2*time.Second)
+				if err != nil {
+					return nil, err
+				}
+				return lock.Release, nil
+			}}, nil
+		}
+	}
+	return workspaceprofile.Store{}, workspaceprofile.ErrUnavailable
 }

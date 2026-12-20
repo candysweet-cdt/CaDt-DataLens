@@ -108,6 +108,14 @@ func (a *App) beforeCloseWindow(st *windowState) bool {
 	if mode == windowreg.ModeSettings && a.hideSettingsOnClose(st) {
 		return true
 	}
+	// 截图遮罩收到关闭请求（Alt+F4）：按「取消截图」处理，窗口留着保活；强制关闭与应用退出
+	// 路径照常销毁。收起动作另起 goroutine——这里跑在 WindowClosing 钩子上，直接 Hide()
+	// 会与主线程互锁（见 internal/winutil 的 HideWindowAsync 说明）。
+	if mode == windowreg.ModeCapture && a.screenCap != nil && !st.ForceClosed() &&
+		!a.quitRequested.Load() && !a.teardownDone.Load() && !systemShuttingDown() {
+		go func() { _ = a.screenCap.Dismiss() }()
+		return true
+	}
 	isMain := mode == windowModeMain
 	closeAction := a.GetCloseAction()
 	// 设置里选了「最小化到托盘」：点 X 只是把窗口藏起来，进程与后台任务全部照旧跑。
@@ -130,6 +138,15 @@ func (a *App) beforeCloseWindow(st *windowState) bool {
 		}
 	}
 	scope := a.windowCloseScope(st)
+	if st.Startup().Mode == windowModeMemo {
+		if claim, valid := a.gracefulQuit.MemoClose.UseDiscardInHook(st.Name(), scope.exitsApp); claim != nil {
+			defer a.gracefulQuit.MemoClose.End(claim, false)
+			if !valid || a.winReg.Get(st.Name()) != st {
+				return true
+			}
+			st.MarkForceClose()
+		}
+	}
 	if st.Startup().Mode == windowreg.ModeLightEdit && !st.ForceClosed() {
 		return a.pendingLightReview(st)
 	}
@@ -146,7 +163,7 @@ func (a *App) beforeCloseWindow(st *windowState) bool {
 		aiRunning = aiRunning || a.winReg.AnyAIRunning()
 	}
 	if st.ForceClosed() || (!dirty && !aiRunning && terms == 0 && bgJobs == 0) {
-		if !st.ForceClosed() && a.pendingLightReview(st) {
+		if !st.ForceClosed() && (a.pendingLightReview(st) || a.deferMemoWindowClose(st)) {
 			return true
 		}
 		a.teardownForWindowClose(st, scope)
@@ -168,10 +185,21 @@ func (a *App) ForceClose(ctx context.Context) {
 	if a.pendingLightReview(st) {
 		return
 	}
+	if a.deferMemoWindowClose(st) {
+		return
+	}
+	a.closeReviewedWindow(st)
+}
+
+func (a *App) closeReviewedWindow(st *windowState) {
 	st.MarkForceClose()
 	st.SetDirty(false)
 	st.SetAIRunning(false)
-	a.teardownForWindowClose(st, a.windowCloseScope(st))
+	scope := a.windowCloseScope(st)
+	if scope.exitsApp {
+		a.quitRequested.Store(true)
+	}
+	a.teardownForWindowClose(st, scope)
 	closeWindow(st.Window())
 }
 
@@ -181,19 +209,29 @@ type windowCloseScope struct {
 }
 
 // windowCloseScope 区分单窗关闭、最后一个主窗口关闭及独立辅助窗口退出。
+// 保活的截图遮罩不计入「还剩几扇窗」：它平时隐藏，只是为了让下一次截图快一点才留着，
+// 不能让进程看起来还有窗口（否则单独运行的浮窗关掉后会留下一个既无窗口又无托盘图标的
+// 隐藏进程）。最后一个主窗口退出时遮罩仍由 closeOtherWindows 一并带走。
 func (a *App) windowCloseScope(st *windowState) windowCloseScope {
+	// 关的就是遮罩自己（空闲到点 / 显示器拔掉）：只是收一扇保活窗，剩下的主窗口 / 浮窗不是
+	// 「最后一扇」。不先拦下的话，单主窗口下每次空闲销毁都会走应用级收尾——主窗口被藏、
+	// 服务全停，而窗口还在、进程既不退出也没有入口。
+	if st.Startup().Mode == windowreg.ModeCapture {
+		return windowCloseScope{}
+	}
 	lastMain := st.Startup().Mode == windowModeMain && a.winReg.CountMain() <= 1
-	return windowCloseScope{lastMain: lastMain, exitsApp: lastMain || a.winReg.Count() <= 1}
+	return windowCloseScope{lastMain: lastMain, exitsApp: lastMain || a.winReg.CountExcept(windowreg.ModeCapture) <= 1}
 }
 
 func (a *App) teardownForWindowClose(st *windowState, scope windowCloseScope) {
-	if scope.exitsApp {
-		hideWindowsBeforeTeardown(a.winReg)
-		a.teardownAppServices()
+	if !scope.exitsApp {
+		return
 	}
-	if scope.lastMain {
-		closeOtherWindows(a.winReg, st)
-	}
+	hideWindowsBeforeTeardown(a.winReg)
+	a.teardownAppServices()
+	// 应用退出带走其余窗口：主窗口退出时的浮窗 / 调试台，以及无主窗口形态（浮窗 / 终端独立窗
+	// 单独运行）下保活的截图遮罩——它不计入「还剩几扇窗」，但只要还活着 Wails 就不会结束进程。
+	closeOtherWindows(a.winReg, st)
 }
 
 // closeWindow 关闭指定窗口并触发它的 WindowClosing 钩子。
@@ -235,6 +273,10 @@ func (a *App) QuitApp() {
 	st := a.winReg.Primary()
 	if st == nil {
 		for _, cand := range a.winReg.List() {
+			// 保活的截图遮罩不处理 app-quit-request：选中它只会把一扇全屏置顶窗弹出来，退还是退不掉。
+			if cand.Startup().Mode == windowreg.ModeCapture {
+				continue
+			}
 			st = cand
 			break
 		}
@@ -251,7 +293,7 @@ func (a *App) QuitApp() {
 // （幂等），不依赖最后一个窗口的钩子跑在前面。
 func (a *App) ForceQuitAll() {
 	if !a.lightHost().ReviewClose(nil, true) {
-		a.forceQuitNow()
+		go a.runMemoReviewedClose(nil, true, a.forceQuitNow)
 	}
 }
 
@@ -299,33 +341,176 @@ func (a *App) appQuitReasonSnapshot() appQuitReasons {
 	return r
 }
 
-// beginGracefulQuit 外部优雅退出（`datalens.exe --quit` 经单实例转发到这里）：
-// 与 QuitApp 的区别是绕开一切确认框——先广播 app-graceful-quit 让每个窗口结算
-// 自己的 AI 回合（工具卡标中断、终态落盘、释放回合租约），收齐 ack（或超时）
-// 再 ForceQuitAll。重建脚本在替换 exe 前调它，跑着的回合就不会再「莫名陪葬」。
+// beginGracefulQuit preserves the old CLI transport. The sender has forwarded
+// the request, not obtained a guarantee that its target closed.
 func (a *App) beginGracefulQuit() {
 	if a.ctx == nil {
 		return
 	}
+	go a.runMemoReviewedClose(nil, true, a.finishGracefulQuit)
+}
+
+func (a *App) finishGracefulQuit() {
 	targets := a.winReg.List()
 	names := make([]string, 0, len(targets))
 	for _, st := range targets {
 		names = append(names, st.Name())
 	}
 	if !a.gracefulQuit.Begin(names) {
-		return // 重复 --quit：退出已在路上
-	}
-	if len(names) == 0 {
-		a.ForceQuitAll()
 		return
 	}
-	emitAppEvent("app-graceful-quit")
-	// 结算通常 1-2 秒（stopGeneration 的兜底 finishStream 在 1.2s 定时器上）；
-	// 超时兜底：某个窗口 JS 卡死也保证进程最终退出。
-	go func() {
+	if len(names) > 0 {
+		emitAppEvent("app-graceful-quit")
+		// Memo has already been saved and frozen. Keep the existing AI/other
+		// auxiliary window settlement budget and behavior.
 		a.gracefulQuit.Wait()
-		a.forceQuitNow()
-	}()
+	}
+	a.forceQuitNow()
+}
+
+func memoCloseParticipant(st *windowState) bool {
+	if st == nil || st.ForceClosed() {
+		return false
+	}
+	// An admitted writer may still be between registry insertion and native attach.
+	// Spec-only bookkeeping is not a participant; never skip a real pending writer.
+	return memoCloseMode(st.Startup().Mode) && (st.Window() != nil || st.MemoWriterAdmitted())
+}
+
+func memoCloseMode(mode windowreg.Mode) bool {
+	switch mode {
+	case windowModeMain, windowModeMemo, windowModeFloat:
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *App) memoCloseTargets(st *windowState, all bool) []*windowState {
+	if !all {
+		if memoCloseParticipant(st) {
+			return []*windowState{st}
+		}
+		return nil
+	}
+	var out []*windowState
+	for _, candidate := range a.winReg.List() {
+		if memoCloseParticipant(candidate) {
+			out = append(out, candidate)
+		}
+	}
+	return out
+}
+
+// Return true from WindowClosing while the review runs outside the native hook.
+func (a *App) deferMemoWindowClose(st *windowState) bool {
+	if st.ForceClosed() || a.quitRequested.Load() || systemShuttingDown() {
+		return false
+	}
+	all := a.windowCloseScope(st).exitsApp
+	if len(a.memoCloseTargets(st, all)) == 0 {
+		return false
+	}
+	go a.runMemoReviewedClose(st, all, func() { a.closeReviewedWindow(st) })
+	return true
+}
+
+func (a *App) runMemoReviewedClose(st *windowState, all bool, finish func()) {
+	if a.quitRequested.Load() {
+		return
+	}
+	release, ok := a.prepareMemoClose(st, all)
+	if !ok {
+		return
+	}
+	defer release()
+	finish()
+}
+
+// Hold successful participants frozen until the real closing callback; cancelled
+// attempts thaw all of them. No teardown or lease release happens before this gate.
+func (a *App) prepareMemoClose(st *windowState, all bool) (func(), bool) {
+	targets := a.memoCloseTargets(st, all)
+	if len(targets) == 0 && !all {
+		return func() {}, true
+	}
+	var names []string
+	for _, candidate := range targets {
+		names = append(names, candidate.Name())
+	}
+	single := ""
+	if st != nil && st.Startup().Mode == windowModeMemo && len(names) == 1 && names[0] == st.Name() {
+		single = st.Name()
+	}
+	gate := &a.gracefulQuit.MemoClose
+	review, ok := gate.Begin(names, single, all)
+	if !ok {
+		return nil, false
+	}
+	for _, target := range targets {
+		emitWindowEventTo(target.Window(), "memo-close-review", map[string]any{"id": review.ID, "canDiscard": target.Name() == single})
+	}
+	voted := gate.Wait(review)
+	// Recheck the membership and identity before committing the host action.
+	current := a.memoCloseTargets(st, all)
+	unchanged := len(targets) == len(current)
+	checked := make(map[*windowState]struct{}, len(targets))
+	for _, target := range targets {
+		checked[target] = struct{}{}
+	}
+	for _, target := range current {
+		if _, ok := checked[target]; !ok {
+			unchanged = false
+		}
+	}
+	if st != nil && !all && a.windowCloseScope(st).exitsApp {
+		unchanged = false // a single-window review cannot authorize a newly wider exit
+	}
+	if voted && unchanged && (st == nil || a.winReg.Get(st.Name()) == st) {
+		return func() { gate.End(review, false) }, true
+	}
+	gate.End(review, !voted)
+	for _, target := range targets {
+		emitWindowEventTo(target.Window(), "memo-close-abort", review.ID)
+	}
+	return nil, false
+}
+
+// MemoCloseVote is scoped to the actual Wails caller; status cannot claim a
+// different owner or a previous generation. Discard is single-window only.
+func (a *App) MemoCloseVote(ctx context.Context, id, status string) bool {
+	caller := callerWindow(ctx)
+	if caller == nil {
+		return false
+	}
+	st := a.winReg.Get(caller.Name())
+	if !memoCloseParticipant(st) || st.Window() != caller {
+		return false
+	}
+	gate := &a.gracefulQuit.MemoClose
+	switch status {
+	case "saved", "failed":
+		return gate.Vote(st.Name(), id, status == "saved")
+	case "discard":
+		if st.Startup().Mode != windowModeMemo {
+			return false
+		}
+		claim, ok := gate.ClaimDiscard(id, st.Name())
+		if !ok {
+			return false
+		}
+		_, sameScope := gate.DiscardForClose(st.Name(), a.windowCloseScope(st).exitsApp)
+		if !sameScope || a.winReg.Get(st.Name()) != st {
+			gate.End(claim, false)
+			return false
+		}
+		// Keep the reserved grant until the async Windows hook actually consumes
+		// it. If it never arrives, the unchanged budget expires the reservation.
+		go closeWindow(st.Window())
+		return true
+	default:
+		return false
+	}
 }
 
 // AppGracefulQuitAck 前端窗口结算完成后的确认（app-graceful-quit 处理器收尾时调用）；
@@ -413,6 +598,16 @@ func (a *App) stopTray() {
 	// 重置只属于 restoreFromTray / secondInstanceShow（窗口回到前台语义）。
 }
 
+// Restore the saved maximisation once, at presentation time (never at hidden login).
+func (a *App) applyTrayGeometry(w *application.WebviewWindow) {
+	if w == nil {
+		return
+	}
+	if st := a.winReg.Get(w.Name()); st != nil && st.Window() == w && st.TakeTrayMaximise() {
+		w.Maximise()
+	}
+}
+
 // restoreFromTray 从托盘回到前台（托盘图标同时撤掉：窗口在时别继续占通知区）。
 // 托盘模式下可能藏了多个主窗口：全部找回（Show 对已可见窗口是幂等 no-op）。
 func (a *App) restoreFromTray() {
@@ -428,6 +623,7 @@ func (a *App) restoreFromTray() {
 			continue
 		}
 		if w := st.Window(); w != nil {
+			a.applyTrayGeometry(w)
 			w.Show()
 			if w.IsMinimised() {
 				w.UnMinimise()
@@ -445,6 +641,7 @@ func (a *App) quitFromTray() {
 	if a.tray != nil {
 		a.tray.Hide()
 	}
+	a.applyTrayGeometry(currentWindow())
 	showMainWindow()
 	a.QuitApp()
 }
@@ -468,6 +665,7 @@ func (a *App) secondInstanceShow() {
 	if a.tray != nil {
 		a.tray.Hide()
 	}
+	a.applyTrayGeometry(currentWindow())
 	showMainWindow()
 }
 

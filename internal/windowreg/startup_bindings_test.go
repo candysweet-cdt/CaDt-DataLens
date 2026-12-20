@@ -6,7 +6,18 @@ import (
 	"testing"
 
 	"datalens/internal/launchargs"
+	"datalens/internal/windowgeom"
 )
+
+func TestLoginTrayNeverUsesProcessCwd(t *testing.T) {
+	t.Chdir(t.TempDir())
+	reg := New[int]()
+	reg.Add(Spec{Name: "main", Mode: ModeMain, StartHidden: true})
+	b := NewStartupBindings(reg, func(r *Registry[int], _ context.Context) *State[int] { return r.Get("main") })
+	if out := b.GetStartupTargets(nil); out == nil || len(out) != 0 {
+		t.Fatalf("tray returned cwd %v", out)
+	}
+}
 
 func TestStartupEmptyAndCwd(t *testing.T) {
 	reg := New[int]()
@@ -114,5 +125,16 @@ func TestStartupAuxModes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTrayMaximiseOnlyOnFirstReveal(t *testing.T) {
+	r := New[int]()
+	s := r.Add(Spec{Name: "main", Mode: ModeMain, StartHidden: true})
+	s.SetInitialGeometry(windowgeom.Rect{Maximised: true}, true)
+	s.TakeInitialGeometry()
+	s.MarkShownOnce()
+	if !s.TakeTrayMaximise() || s.TakeTrayMaximise() {
+		t.Fatal("saved maximisation must survive background navigation and apply only once")
 	}
 }

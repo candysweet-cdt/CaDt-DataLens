@@ -49,9 +49,10 @@ func (r *ReuseRequests) Resolve(id, status string) {
 
 // GracefulQuit 只记录首次退出时的目标窗口；未知、重复或已超时的回执无效。
 type GracefulQuit struct {
-	mu      sync.Mutex
-	pending map[string]struct{}
-	done    chan struct{}
+	MemoClose MemoCloseGate
+	mu        sync.Mutex
+	pending   map[string]struct{}
+	done      chan struct{}
 }
 
 // Begin 返回 false 表示已有退出流程。先登记再广播，不持锁调用宿主。

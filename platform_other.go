@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -23,6 +24,10 @@ import (
 // 必须与 Windows 版同名：NewApp 的 notify.Deps.IconID 是平台无关代码，直接读它
 // （交叉编译红过一次：只留了 appTrayIconID 函数，漏了这个符号本身）。
 const appIconID = 0
+
+func prepareIndependentPaint(_ *application.WebviewWindow) {}
+
+func skipInitialVisibilityPulse(_ reflect.Value) bool { return false }
 
 func showWindowWhenReady(win *application.WebviewWindow, maximised bool) {
 	if win == nil {
@@ -61,3 +66,6 @@ func (a *App) OpenDevTools(ctx context.Context) error {
 
 // attachIMEFocusRepair 非 Windows 无 WebView2/TSF，无需修复。
 func attachIMEFocusRepair(*application.WebviewWindow) func() { return func() {} }
+
+// attachDownloadGuard 非 Windows 无 WebView2，没有下载可取消（建窗总入口无条件调用，桩必须同名）。
+func attachDownloadGuard(*application.WebviewWindow, string) {}

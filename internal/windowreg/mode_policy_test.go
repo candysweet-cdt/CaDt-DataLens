@@ -26,7 +26,39 @@ func TestModePolicy(t *testing.T) {
 			t.Errorf("mode %q: %+v; want %+v", tc.mode, got, tc)
 		}
 	}
+	// 截图遮罩：置顶、不占任务栏、由宿主掌握显示时机（等各屏冻结帧画好再统一显示）。
+	capture := PolicyFor(ModeCapture)
+	if capture.Title != "截图 · CaDt-DataLens" || !capture.AlwaysOnTop || !capture.HiddenOnTaskbar || !capture.ManualShow {
+		t.Fatalf("ModeCapture: %+v", capture)
+	}
+	for _, mode := range []Mode{ModeMain, ModeFloat, ModeDebug, ModeTerminal, ModeSettings, ModeMemo, ModeMonitor, ModeDiff, ModeLightEdit, ModeLight, ModePreview, Mode("future")} {
+		if PolicyFor(mode).ManualShow {
+			t.Errorf("mode %q 不该是 ManualShow（导航完成即显示是默认行为）", mode)
+		}
+	}
 	if PolicyFor(Mode("future")) != PolicyFor(ModeMain) {
 		t.Fatal("unknown mode must inherit main defaults")
+	}
+}
+
+func TestMonitorEntryKeepsLegacyFallback(t *testing.T) {
+	saved := monitorBootRoute
+	t.Cleanup(func() { monitorBootRoute = saved })
+	if !UseStandaloneMonitorEntry() {
+		t.Fatal("monitor window should use its independent entry by default")
+	}
+	for _, tc := range []struct {
+		route string
+		want  bool
+	}{
+		{"standalone", true},
+		{"legacy", false},
+		{"", false},
+		{"unknown", false},
+	} {
+		monitorBootRoute = tc.route
+		if got := UseStandaloneMonitorEntry(); got != tc.want {
+			t.Errorf("route %q: got %v, want %v", tc.route, got, tc.want)
+		}
 	}
 }

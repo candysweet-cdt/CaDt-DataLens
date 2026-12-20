@@ -1,11 +1,22 @@
 package windowreg
 
+// 仅用于 ModeMonitor 装配；默认独立。需要单窗回退时，在链接参数中追加
+// -X datalens/internal/windowreg.monitorBootRoute=legacy，不改变绑定和持久化。
+var monitorBootRoute = "standalone"
+
+// UseStandaloneMonitorEntry 决定 ModeMonitor 的入口及其原生首次绘制策略。
+func UseStandaloneMonitorEntry() bool { return monitorBootRoute == "standalone" }
+
 // ModePolicy 供建窗、首次恢复、最大化回退共享；不持有平台句柄。
 type ModePolicy struct {
 	Title                        string
 	Width, Height                int
 	MinWidth, MinHeight          int
 	AlwaysOnTop, HiddenOnTaskbar bool
+	// ManualShow 为真时窗口不参与「导航完成即显示」与 8 秒兜底强显，显示时机由宿主掌握：
+	// 截图遮罩要等各显示器的冻结帧都画好才统一显示，收起后隐藏保活（保活期间被兜底强显
+	// 弹出来就是一次「全屏突然变黑」）。
+	ManualShow bool
 }
 
 // PolicyFor 按值返回形态策略；未知形态与主窗相同。
@@ -31,6 +42,9 @@ func PolicyFor(mode Mode) ModePolicy {
 		return ModePolicy{Title: "查看 · CaDt-DataLens", Width: 760, Height: 600, MinWidth: 460, MinHeight: 380}
 	case ModePreview:
 		return ModePolicy{Title: "实时预览 · CaDt-DataLens", Width: 680, Height: 800, MinWidth: 440, MinHeight: 440}
+	case ModeCapture:
+		// 宽高只是占位：显示时由宿主按显示器原生贴屏。置顶盖住任务栏，不占任务栏按钮。
+		return ModePolicy{Title: "截图 · CaDt-DataLens", Width: 1280, Height: 720, AlwaysOnTop: true, HiddenOnTaskbar: true, ManualShow: true}
 	default:
 		return ModePolicy{Title: "CaDt-DataLens", Width: 1280, Height: 800, MinWidth: 720, MinHeight: 480}
 	}

@@ -13,6 +13,7 @@ package windowreg
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -37,18 +38,21 @@ const (
 	ModeLight     Mode = "light"
 	ModeLightEdit Mode = "light-edit"
 	ModePreview   Mode = "preview"
+	ModeCapture   Mode = "capture" // 屏幕截图遮罩：每块显示器一扇，置顶、用后隐藏保活
 )
 
 // Spec 是创建窗口时的启动上下文（等价 v2 的进程启动参数）。
 type Spec struct {
-	Name         string
-	Mode         Mode
-	Workspace    string
-	Targets      []launchargs.OpenTarget
-	SessionID    string
-	SettingsPane string
-	SettingsRow  string
-	MemoLocator  string
+	StartHidden        bool // user explicitly selected login-to-tray
+	Name               string
+	Mode               Mode
+	Workspace          string
+	Targets            []launchargs.OpenTarget
+	SessionID          string
+	SettingsPane       string
+	SettingsRow        string
+	SettingsGeneration uint64 // Invalidates a stale renderer action when the settings window changes owner.
+	MemoLocator        string
 	// TermID / Origin：终端独立窗口（ModeTerminal）——弹出的会话 id 与
 	// 发起弹出的窗口名（关窗时把会话交还给它）。
 	TermID string
@@ -76,8 +80,12 @@ type Spec struct {
 // State 是单个窗口的可变状态。W 是宿主的窗口句柄类型（根注入
 // *application.WebviewWindow）；本包从不调用它的方法，只负责存取。
 type State[W any] struct {
-	spec Spec
-	win  W
+	settingsOwner *State[W] // Identity pin: a later main with the same name is not the source.
+	spec          Spec
+	win           W
+
+	// Immutable after insertion, including before native SetWindow.
+	memoWriterAdmitted bool
 
 	mu         sync.Mutex
 	dirty      bool
@@ -91,7 +99,8 @@ type State[W any] struct {
 	collapsed bool
 	// geometryApplied：创建后首次导航完成时按当前显示器收敛一次几何；后续
 	// HMR/重载触发的导航不重复应用，避免把用户已拖动的窗口拉回初始位置。
-	geometryApplied bool
+	trayGeometryConsumed bool
+	geometryApplied      bool
 	// shownOnce：窗口只 Show/Maximise 一次。托盘隐藏的窗口遇到 reload（HMR /
 	// location.reload）时不能被 windowReady 重新弹出（审查 P2-4）。
 	shownOnce      bool
@@ -162,6 +171,7 @@ func (s *State[W]) HideSettings() bool {
 		return false
 	}
 	s.settingsHidden, s.shownOnce = true, true
+	s.spec.SettingsGeneration++
 	return true
 }
 
@@ -172,10 +182,20 @@ func (s *State[W]) SettingsHidden() bool {
 }
 
 // SetSettingsRoute 在唤醒时一起替换来源窗口、工作区、页面和定位行。
-func (s *State[W]) SetSettingsRoute(owner, workspace, pane, row string) {
+func (s *State[W]) SettingsOwner() *State[W] {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.settingsOwner
+}
+func (s *State[W]) SetSettingsRoute(owner, workspace, pane, row string, source ...*State[W]) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.settingsHidden = false
+	s.settingsOwner = nil
+	if len(source) == 1 {
+		s.settingsOwner = source[0]
+	}
+	s.spec.SettingsGeneration++
 	s.spec.Origin, s.spec.Workspace, s.spec.SettingsPane, s.spec.SettingsRow = owner, workspace, pane, row
 }
 
@@ -217,6 +237,17 @@ func (s *State[W]) SetInitialGeometry(r windowgeom.Rect, ok bool) {
 	s.mu.Lock()
 	s.initialGeom, s.hasInitialGeom = r, ok
 	s.mu.Unlock()
+}
+
+// TakeTrayMaximise consumes the initial saved maximisation only on an actual reveal.
+func (s *State[W]) TakeTrayMaximise() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.spec.StartHidden || s.trayGeometryConsumed {
+		return false
+	}
+	s.trayGeometryConsumed = true
+	return s.hasInitialGeom && s.initialGeom.Maximised
 }
 
 // MarkShownOnce 首次调用返回 true；后续导航重载不再重复显示窗口。
@@ -274,6 +305,12 @@ func (r *Registry[W]) NextName(mode Mode) string {
 			return "term"
 		}
 		return fmt.Sprintf("term-%d", r.seq)
+	case ModeCapture:
+		// 截图遮罩：每块显示器一扇，首扇占固定名，其余按序号。
+		if _, ok := r.states["capture"]; !ok {
+			return "capture"
+		}
+		return fmt.Sprintf("capture-%d", r.seq)
 	case ModeMemo:
 		if _, ok := r.states["memo"]; !ok {
 			return "memo"
@@ -310,10 +347,20 @@ func (r *Registry[W]) NextName(mode Mode) string {
 }
 
 // Add 登记一个新窗口状态（Spec.Name 必须已由 NextName 分配）。
-func (r *Registry[W]) Add(spec Spec) *State[W] {
+func (r *Registry[W]) Add(spec Spec) *State[W] { return r.add(spec, false) }
+
+// AddMemoWriter must be called under MemoClose.AdmitWriter.
+func (r *Registry[W]) AddMemoWriter(spec Spec) *State[W] { return r.add(spec, true) }
+
+func (s *State[W]) MemoWriterAdmitted() bool { return s.memoWriterAdmitted }
+
+func (r *Registry[W]) add(spec Spec, memoWriterAdmitted bool) *State[W] {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	state := &State[W]{spec: spec}
+	state := &State[W]{spec: spec, memoWriterAdmitted: memoWriterAdmitted}
+	if spec.Mode == ModeSettings {
+		state.settingsOwner = r.states[spec.Origin]
+	}
 	r.states[spec.Name] = state
 	return state
 }
@@ -364,6 +411,21 @@ func (r *Registry[W]) Count() int {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return len(r.states)
+}
+
+// CountExcept 统计不属于给定形态的窗口数。关窗时的「是否退出应用」判定用它排除保活的
+// 截图遮罩：遮罩平时隐藏、只是为了让下一次截图快一点才留着，不该让进程看起来还有窗口
+// （否则单独运行的浮窗关掉后会留下一个既无窗口又无托盘图标的隐藏进程）。
+func (r *Registry[W]) CountExcept(modes ...Mode) int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	n := 0
+	for _, s := range r.states {
+		if !slices.Contains(modes, s.spec.Mode) {
+			n++
+		}
+	}
+	return n
 }
 
 // AnyDirty / AnyAIRunning 汇总全部窗口的标记（退出应用时把附属窗口的状态算入确认）。

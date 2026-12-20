@@ -29,6 +29,8 @@ func TestRestoreKey(t *testing.T) {
 		{"对比窗", "diff", "diff-5", 2, "diff", 1},
 		{"轻量查看窗", "light", "light", 1, "light", 0},
 		{"实时预览窗", "preview", "preview-9", 3, "preview", 2},
+		{"截图遮罩不参与几何记忆", "capture", "capture", 1, "", 0},
+		{"第二扇截图遮罩同样不记忆", "capture", "capture-2", 2, "", 0},
 		{"未知形态按主窗口处理", "weird", "weird", 1, "main", 0},
 	}
 	for _, tc := range cases {
@@ -61,6 +63,7 @@ func TestPersistKey(t *testing.T) {
 		{"对比窗", "diff", "diff", false, "diff"},
 		{"轻量查看窗", "light", "light", false, "light"},
 		{"实时预览窗", "preview", "preview", false, "preview"},
+		{"截图遮罩即使是 primary 也不写 main 槽位", "capture", "capture", true, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

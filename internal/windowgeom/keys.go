@@ -35,6 +35,10 @@ func RestoreKey(mode, name string, modeCount int) (key string, cascade int) {
 	case "memo", "monitor", "diff", "light", "preview":
 		// 辅助窗（便签/监控/对比/轻量查看/实时预览）：数量不定，同形态槽位级联。
 		return mode, extra(modeCount)
+	case "capture":
+		// 截图遮罩按显示器原生贴屏，没有「上次的位置」可记；不登记的话 default 分支会把它
+		// 当成主窗口——按主窗口存档的位置恢复、关闭时再覆写主窗口的几何。
+		return "", 0
 	default:
 		return "main", extra(modeCount)
 	}
@@ -61,6 +65,8 @@ func PersistKey(mode, name string, isPrimary bool) string {
 		return "terminal"
 	case "memo", "monitor", "diff", "light", "preview":
 		return mode
+	case "capture":
+		return ""
 	default:
 		if isPrimary {
 			return "main"

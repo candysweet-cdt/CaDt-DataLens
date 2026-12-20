@@ -24,7 +24,24 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 	if spec.Name == "" {
 		spec.Name = a.winReg.NextName(spec.Mode)
 	}
-	st := a.winReg.Add(spec)
+	if !memoCloseMode(spec.Mode) {
+		return a.createRegisteredWindow(a.winReg.Add(spec))
+	}
+	var state *windowState
+	if !a.gracefulQuit.MemoClose.AdmitWriter(func() {
+		if !a.quitRequested.Load() {
+			state = a.winReg.AddMemoWriter(spec)
+		}
+	}) || state == nil {
+		writeAppLog("info", "正在确认退出，未打开新的可写窗口")
+		return nil
+	}
+	return a.createRegisteredWindow(state)
+}
+
+// The terminal factory may already have reserved this registration atomically.
+func (a *App) createRegisteredWindow(st *windowState) *application.WebviewWindow {
+	spec := st.Startup()
 	if spec.Mode == windowModeMain || spec.Mode == windowreg.ModeLightEdit {
 		a.light.Launches.Await(st.Name())
 	}
@@ -37,6 +54,22 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 	st.SetInitialGeometry(initialRect, hasInitialRect)
 	win := wailsApp.Window.NewWithOptions(windowOptionsFor(spec, initialRect, hasInitialRect))
 	st.SetWindow(win)
+	// 应用窗口一律取消 WebView2 下载，不分窗口形态：WebView2 默认会把附件响应直接写进用户的下载目录，
+	// 而应用没有任何依赖浏览器下载的功能。见 platform_windows.go 的 attachDownloadGuard。
+	attachDownloadGuard(win, spec.Name)
+	// 只在动态创建、默认隐藏的独立窗使用。主窗、托盘及复用窗口保留原有显示策略。
+	if !spec.StartHidden && (spec.Mode == windowreg.ModeLight || spec.Mode == windowreg.ModePreview || spec.Mode == windowreg.ModeDiff || spec.Mode == windowreg.ModeCapture || (spec.Mode == windowreg.ModeMonitor && windowreg.UseStandaloneMonitorEntry())) {
+		prepareIndependentPaint(win)
+	}
+	if spec.StartHidden {
+		// File/memo handoffs and other activation routes can reveal this window
+		// without going through the tray. Consume the saved maximisation once.
+		win.OnWindowEvent(events.Common.WindowShow, func(_ *application.WindowEvent) {
+			if win.IsVisible() {
+				a.applyTrayGeometry(win)
+			}
+		})
+	}
 	if spec.Mode == windowModeMain {
 		a.light.Adopt(st.Name())
 	}
@@ -87,11 +120,22 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 			e.Cancel()
 			return
 		}
+		if spec.Mode == windowreg.ModeCapture && a.screenCap != nil {
+			// 遮罩窗真的关掉了（显示器拔掉 / 空闲到点 / 应用退出）：从引擎的花名册摘除。
+			a.screenCap.Detach(st.Name())
+		}
+		// Retire before publishing handback: a stale registration from this
+		// incarnation is rejected and the live receiver can register at once.
+		if spec.Mode == windowModeTerminal {
+			a.winReg.Remove(st.Name())
+		}
 		// 终端独立窗口关闭：把还活着的会话交还原窗口（退出流程除外）。
 		if !a.quitRequested.Load() && !systemShuttingDown() {
 			a.emitTerminalPopoutClosed(st)
 		}
-		a.winReg.Remove(st.Name())
+		if spec.Mode != windowModeTerminal {
+			a.winReg.Remove(st.Name())
+		}
 		if spec.Mode == windowreg.ModeSettings && !st.SettingsHidden() {
 			emitAppEvent("settings-window-closed")
 		}
@@ -110,6 +154,20 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 			}
 		}
 	})
+	if spec.Mode == windowreg.ModeCapture && a.screenCap != nil {
+		// 遮罩被最小化（Win+D / Win+M）= 取消截图：屏幕已经解冻而引擎还以为在进行中，工具窗又
+		// 不进 Alt+Tab，用户找不回它。系统随后还原「显示桌面」收起的窗口（Win+D 再按一次）时可能
+		// 把已经收起的遮罩重新露出来：没有进行中的截图就再藏回去。这里的窗口动作都是 InvokeSync，
+		// 钩子里一律另起 goroutine（同上面 WindowClosing 的截图分支）。
+		win.RegisterHook(events.Windows.WindowMinimise, func(*application.WindowEvent) {
+			go func() { _ = a.screenCap.Dismiss() }()
+		})
+		win.RegisterHook(events.Windows.WindowRestore, func(*application.WindowEvent) {
+			if a.screenCap.Idle() {
+				go win.Hide()
+			}
+		})
+	}
 	win.RegisterHook(events.Windows.WebViewNavigationCompleted, func(_ *application.WindowEvent) {
 		a.windowReady(st)
 	})
@@ -127,7 +185,8 @@ func (a *App) createWindow(spec windowSpec) *application.WebviewWindow {
 		}
 		// 窗口已经被普通关闭（非最后窗口时 teardownDone / ForceClosed 都不会置位）：
 		// 设置窗关闭后可立即同名重建，旧计时器不能再 Show 已销毁的实例。
-		if a.winReg.Get(spec.Name) != st || st.SettingsHidden() {
+		// ManualShow 的窗口（截图遮罩）显示时机归宿主：保活期间被兜底强显就是一次「全屏突然变黑」。
+		if spec.StartHidden || windowreg.PolicyFor(spec.Mode).ManualShow || a.winReg.Get(spec.Name) != st || st.SettingsHidden() {
 			return
 		}
 		if !win.IsVisible() {
@@ -158,14 +217,38 @@ func windowOptionsFor(spec windowSpec, initialRect windowgeom.Rect, hasInitialRe
 		ZoomControlEnabled: false,
 		Zoom:               1.0,
 	}
-	if spec.Mode == windowreg.ModeLightEdit {
+	switch spec.Mode {
+	case windowreg.ModeLightEdit:
 		opts.URL = "/light-edit.html"
-	} else if spec.Mode == windowreg.ModeSettings {
+	case windowreg.ModeLight:
+		opts.URL = "/light-view.html"
+	case windowreg.ModePreview:
+		opts.URL = "/preview.html"
+	case windowreg.ModeDiff:
+		opts.URL = "/diff.html"
+	case windowreg.ModeMonitor:
+		if windowreg.UseStandaloneMonitorEntry() {
+			opts.URL = "/monitor.html"
+		}
+	case windowreg.ModeTerminal:
+		opts.URL = "/terminal.html"
+	case windowreg.ModeDebug:
+		opts.URL = "/debug-console.html"
+	case windowreg.ModeSettings:
 		opts.URL = "/settings.html"
+	case windowreg.ModeCapture:
+		opts.URL = "/capture.html"
 	}
 	if policy.HiddenOnTaskbar {
 		// Windows 的任务栏隐藏在嵌套选项里（options.Windows.HiddenOnTaskbar）。
 		opts.Windows = application.WindowsWindow{HiddenOnTaskbar: true}
+	}
+	if policy.ManualShow {
+		// 显示时机归宿主的窗口（截图遮罩）：尺寸由宿主按显示器原生贴屏，页面右键菜单、
+		// 缩放与文件拖放都没有意义。
+		opts.DisableResize = true
+		opts.DefaultContextMenuDisabled = true
+		opts.EnableFileDrop = false
 	}
 	// 记住的位置/尺寸（window-state.json）：按当前显示器布局收敛后再交给 v3。
 	// 首个窗口在 Run 之前创建，此时 v3 尚未缓存显示器列表，windowReady 会再收敛一次。
@@ -195,13 +278,15 @@ func (a *App) windowReady(st *windowState) {
 		policy := windowreg.PolicyFor(spec.Mode)
 		areas, primary := screenWorkAreas()
 		rect = windowgeom.Normalize(rect, policy.MinWidth, policy.MinHeight, areas, primary)
-		win.SetPosition(rect.X, rect.Y)
-		win.SetSize(rect.Width, rect.Height)
+		if !spec.StartHidden || !win.IsMaximised() {
+			win.SetPosition(rect.X, rect.Y)
+			win.SetSize(rect.Width, rect.Height)
+		}
 		maximised = rect.Maximised
 	}
 	// 显示只做一次：托盘隐藏的窗口遇到 reload（HMR / location.reload）时
-	// 不能被重新弹出（审查 P2-4）。
-	if st.MarkShownOnce() {
+	// 不能被重新弹出（审查 P2-4）。ManualShow 的窗口（截图遮罩）另由宿主统一显示。
+	if st.MarkShownOnce() && !spec.StartHidden && !windowreg.PolicyFor(spec.Mode).ManualShow {
 		if spec.Mode == windowModeMain {
 			showWindowWhenReady(win, maximised)
 		} else if maximised {
@@ -237,29 +322,25 @@ func (a *App) ensureDebugWindow() *application.WebviewWindow {
 			return w
 		}
 	}
-	return a.createWindow(windowSpec{Name: "debug", Mode: windowModeDebug})
+	win := a.createWindow(windowSpec{Name: "debug", Mode: windowModeDebug})
+	// 仅已运行的动态窗有 WebView。--debug-console 首窗在 Run 前创建，沿用框架流程。
+	prepareIndependentPaint(win)
+	return win
 }
 
 // ensureTerminalWindow 打开（或聚焦）承载指定终端会话的独立窗口。
 // ConPTY 会话留在进程里不动，事件归属由新窗口装载后自行接管。
 func (a *App) ensureTerminalWindow(termID, origin string) *application.WebviewWindow {
-	if st := findTerminalWindow(a.winReg, termID); st != nil {
+	st, create := a.winReg.ReserveTerminal(termID, origin)
+	if !create {
 		if w := st.Window(); w != nil {
 			activateWindow(w)
 			return w
 		}
+		// The elected caller is already constructing the one native window.
+		return nil
 	}
-	return a.createWindow(windowSpec{Mode: windowModeTerminal, TermID: termID, Origin: origin})
-}
-
-func findTerminalWindow(reg *windowreg.Registry[*application.WebviewWindow], termID string) *windowState {
-	for _, st := range reg.List() {
-		spec := st.Startup()
-		if spec.Mode == windowModeTerminal && spec.TermID == termID {
-			return st
-		}
-	}
-	return nil
+	return a.createRegisteredWindow(st)
 }
 
 // emitTerminalPopoutClosed 终端独立窗口关闭：会话还活着就广播交还事件，
@@ -283,9 +364,6 @@ func (a *App) emitTerminalPopoutClosed(st *windowState) {
 			break
 		}
 	}
-	if !found || info.Exited {
-		return
-	}
 	target := spec.Origin
 	if target == "" || a.winReg.Get(target) == nil {
 		if p := a.winReg.Primary(); p != nil {
@@ -296,6 +374,12 @@ func (a *App) emitTerminalPopoutClosed(st *windowState) {
 	}
 	if target == "" {
 		writeAppLog("warn", "终端交还中止：无存活主窗口可接回（id=%s）", info.ID)
+		return
+	}
+	if !found || info.Exited {
+		// Inform the origin that its name-only receipt can be released; never
+		// mount or revive a closed PTY. Also handles natural exit in a popout.
+		emitAppEvent("term-popout-closed", map[string]string{"id": spec.TermID, "target": target, "status": "ended"})
 		return
 	}
 	writeAppLog("info", "终端交还：id=%s shell=%s origin=%s target=%s", info.ID, info.Shell, spec.Origin, target)
@@ -314,6 +398,23 @@ func activateWindow(w *application.WebviewWindow) {
 		w.UnMinimise()
 	}
 	w.Focus()
+}
+
+// showCaptureOverlay 把截图遮罩按它的显示器贴屏并显示。坐标是物理像素的虚拟桌面坐标（副屏在
+// 主屏左侧 / 上方时为负）。
+//
+// 为什么必须走 SetPhysicalBounds，而不是 SetPosition / SetSize（DIP）或原生 SetWindowPos：
+// 它在 UI 线程执行，并且调用期间置起 Wails 的 ignoreDPIChangeResizing——否则窗口跨到另一块
+// 缩放比不同的显示器时，Wails 对 WM_DPICHANGED 的处理会按「保持逻辑尺寸」再改一次大小，
+// 遮罩就盖不满那块屏（混合 DPI 的多屏必错）。这里只显示、不聚焦：一屏一窗，Show 本身会
+// 激活窗口，焦点由调用方在全部显示之后统一给光标所在的那一扇。别在窗口事件钩子里调用——
+// 里面是 InvokeSync。
+func showCaptureOverlay(w *application.WebviewWindow, x, y, width, height int) {
+	if w == nil {
+		return
+	}
+	w.SetPhysicalBounds(application.Rect{X: x, Y: y, Width: width, Height: height})
+	w.Show()
 }
 
 // deliverOpenTargets 把打开目标事件投给指定窗口（sender 由 v3 填窗口名）。

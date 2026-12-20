@@ -26,12 +26,18 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"datalens/internal/appconfig"
 	"datalens/internal/launchargs"
 	"datalens/internal/lightedit"
+	"datalens/internal/screencap"
 	"datalens/internal/windowreg"
 )
 
@@ -95,15 +101,23 @@ func (a *App) OpenSettingsWindow(ctx context.Context, pane, row string) error {
 	}
 	a.settingsOpenMu.Lock()
 	defer a.settingsOpenMu.Unlock()
-	owner := stateForCaller(a.winReg, ctx)
+	// Only genuine native menu invocations may choose the primary window. A lost/auxiliary
+	// sender can open general settings, but must not acquire a different editor's workspace.
+	var owner *windowState
+	if ctx == nil {
+		owner = a.winReg.Primary()
+	} else if w := callerWindow(ctx); w != nil {
+		candidate := a.winReg.Get(w.Name())
+		if candidate != nil && candidate.Window() == w && candidate.Startup().Mode == windowModeMain {
+			owner = candidate
+		}
+	}
 	origin, ws := "", ""
-	if owner != nil && owner.Startup().Mode == windowModeMain {
+	if owner != nil {
 		origin, ws = owner.Name(), owner.Workspace()
-	} else if p := a.winReg.Primary(); p != nil {
-		origin, ws = p.Name(), p.Workspace()
 	}
 	if st := a.winReg.Get("settings"); st != nil {
-		st.SetSettingsRoute(origin, ws, pane, row)
+		st.SetSettingsRoute(origin, ws, pane, row, a.winReg.Get(origin))
 		if w := st.Window(); w != nil {
 			emitWindowEventTo(w, "settings-window-navigate", nil)
 			activateWindow(w)
@@ -114,25 +128,285 @@ func (a *App) OpenSettingsWindow(ctx context.Context, pane, row string) error {
 	return nil
 }
 
-// OpenSettingsOwnerPage delivers a fixed UI request to the originating editor, never to an arbitrary window.
+// OpenSettingsOwnerPage delivers a fixed UI destination to the originating editor.
+// The binding signature is unchanged. New callers send destination:generation.
 func (a *App) OpenSettingsOwnerPage(ctx context.Context, page string) error {
-	if !windowreg.SettingsKey(page) {
-		return errors.New("无效页面")
+	if request, ok := strings.CutPrefix(page, "directory/"); ok {
+		t, err := a.prepareSettingsDirectory(ctx, request, time.Now())
+		if err != nil {
+			return err
+		}
+		emitWindowEventTo(t.ownerView, "settings-directory-open", map[string]string{"id": t.id, "page": t.page, "workspace": t.workspace})
+		return nil // dispatch only; the editor must authorize each subsequent stage
 	}
-	st := stateForCaller(a.winReg, ctx)
-	if st == nil || st.Startup().Mode != windowreg.ModeSettings {
-		return errors.New("仅设置窗口可跳转")
+	a.settingsOpenMu.Lock()
+	defer a.settingsOpenMu.Unlock()
+	owner, destination, err := a.resolveSettingsOwnerDestination(ctx, page)
+	if err != nil {
+		return err
 	}
-	owner := a.winReg.Get(st.Startup().Origin)
-	if owner == nil || owner.Startup().Mode != windowModeMain {
-		owner = a.winReg.Primary()
-	}
-	if owner == nil || owner.Window() == nil {
+	w := owner.Window()
+	if w == nil {
 		return errors.New("没有可接收此页面的编辑窗口")
 	}
-	emitWindowEventTo(owner.Window(), "settings-owner-page", page)
-	activateWindow(owner.Window())
+	emitWindowEventTo(w, "settings-owner-page", destination)
+	activateWindow(w)
 	return nil
+}
+
+// Directory tickets contain no caller-provided window, workspace or command.
+// Only the originating builtin page may complete the one active ticket.
+type settingsDirectoryTransaction struct {
+	seq    uint64
+	active *settingsDirectoryTicket
+	timer  *time.Timer
+}
+type settingsDirectoryTicket struct {
+	id, page, workspace        string
+	generation                 uint64
+	settings, owner            *windowState
+	settingsView, ownerView    *application.WebviewWindow
+	expires                    time.Time
+	claimed, confirmed, hidden bool
+}
+
+const directoryTicketTTL = 8 * time.Second
+
+func (s *settingsDirectoryTransaction) clear() {
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	s.active = nil
+}
+
+func (a *App) reserveSettingsDirectoryExpiry(t *settingsDirectoryTicket, now time.Time) {
+	if a.settingsDirectory.timer != nil {
+		a.settingsDirectory.timer.Stop()
+	}
+	deadline := now.Add(directoryTicketTTL)
+	t.expires = deadline
+	a.settingsDirectory.timer = time.AfterFunc(directoryTicketTTL, func() { a.expireSettingsDirectory(t, deadline) })
+}
+
+func (a *App) expireSettingsDirectory(t *settingsDirectoryTicket, deadline time.Time) {
+	a.settingsOpenMu.Lock()
+	defer a.settingsOpenMu.Unlock()
+	if a.settingsDirectory.active == t && t.expires.Equal(deadline) {
+		a.settingsDirectory.clear()
+	}
+}
+
+func settingsDirectoryDestination(page string) bool {
+	switch page {
+	case "orchestration", "external-tools", "agents", "cognition", "plugins", "http-client",
+		"codec-toolbox", "usage-stats", "schedules", "activity", "patches":
+		return true
+	}
+	return false
+}
+
+func (a *App) prepareSettingsDirectory(ctx context.Context, request string, now time.Time) (*settingsDirectoryTicket, error) {
+	a.settingsOpenMu.Lock()
+	defer a.settingsOpenMu.Unlock()
+	owner, page, err := a.resolveSettingsOwnerDestination(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	if !settingsDirectoryDestination(page) {
+		return nil, errors.New("不支持通过应用目录打开此页面")
+	}
+	w := callerWindow(ctx)
+	st, view := a.winReg.Get(w.Name()), owner.Window()
+	if st == nil || st.Window() != w || view == nil {
+		return nil, errors.New("设置来源已改变")
+	}
+	spec := st.Startup()
+	if spec.Workspace == "" && (page == "orchestration" || page == "cognition" || page == "patches") {
+		return nil, errors.New("请先在来源编辑窗口打开具体工作区")
+	}
+	t := &settingsDirectoryTicket{
+		page: page, workspace: spec.Workspace, generation: spec.SettingsGeneration,
+		settings: st, owner: owner, settingsView: w, ownerView: view, expires: now.Add(directoryTicketTTL),
+	}
+	if !a.validSettingsDirectoryLocked(t, now) {
+		return nil, errors.New("设置窗口正在切换或退出，请稍后再试")
+	}
+	// Prevent repeated clicks from queuing more than one operation on the same route.
+	if pending := a.settingsDirectory.active; a.validSettingsDirectoryLocked(pending, now) {
+		return nil, errors.New("正在打开应用页面，请稍后重试")
+	}
+	a.settingsDirectory.seq++
+	t.id = strconv.FormatUint(a.settingsDirectory.seq, 10)
+	a.settingsDirectory.clear()
+	a.settingsDirectory.active = t
+	// No periodic listener and no retry; only release expired window references.
+	a.reserveSettingsDirectoryExpiry(t, now)
+	return t, nil
+}
+
+func (a *App) validSettingsDirectoryLocked(t *settingsDirectoryTicket, now time.Time) bool {
+	if t == nil || !now.Before(t.expires) || a.quitRequested.Load() || a.teardownDone.Load() ||
+		systemShuttingDown() || a.winReg.CountMain() == 0 {
+		return false
+	}
+	if a.winReg.Get(t.settings.Name()) != t.settings || a.winReg.Get(t.owner.Name()) != t.owner ||
+		t.settings.Window() != t.settingsView || t.owner.Window() != t.ownerView || t.settings.SettingsHidden() ||
+		t.owner.ForceClosed() || t.settings.ForceClosed() {
+		return false
+	}
+	spec := t.settings.Startup()
+	return spec.Mode == windowreg.ModeSettings && t.owner.Startup().Mode == windowModeMain &&
+		spec.Origin == t.owner.Name() && t.settings.SettingsOwner() == t.owner &&
+		spec.SettingsGeneration == t.generation && spec.Workspace == t.workspace && t.owner.Workspace() == t.workspace
+}
+
+// A target must claim before mounting. The event sender on its own is just a
+// name; a replaced window with that name must not start the old work.
+func (a *App) acceptSettingsDirectoryReceipt(ctx context.Context, id, stage string, now time.Time) *settingsDirectoryTicket {
+	a.settingsOpenMu.Lock()
+	defer a.settingsOpenMu.Unlock()
+	t := a.settingsDirectory.active
+	if t == nil || t.id != id || callerWindow(ctx) != t.ownerView || !now.Before(t.expires) {
+		return nil
+	}
+	if stage == "hidden" {
+		// Only the authentic editor can confirm that the specific directory hide
+		// has not already been superseded by a new settings presentation.
+		if !t.hidden || a.quitRequested.Load() || a.teardownDone.Load() || t.owner.ForceClosed() || t.settings.ForceClosed() ||
+			a.winReg.Get(t.settings.Name()) != t.settings || a.winReg.Get(t.owner.Name()) != t.owner ||
+			t.owner.Window() != t.ownerView || t.owner.Workspace() != t.workspace || t.settings.Window() != t.settingsView ||
+			t.settings.Startup().SettingsGeneration != t.generation+1 || !t.settings.SettingsHidden() {
+			return nil
+		}
+		a.settingsDirectory.clear()
+		return t
+	}
+	if !a.validSettingsDirectoryLocked(t, now) {
+		return nil
+	}
+	switch stage {
+	case "claim":
+		if t.claimed {
+			return nil
+		}
+		t.claimed = true
+	case "failed", "mounted":
+		if !t.claimed || t.confirmed {
+			return nil
+		}
+		if stage == "failed" {
+			a.settingsDirectory.clear()
+		} else {
+			t.confirmed = true
+		}
+	default:
+		return nil
+	}
+	return t
+}
+
+// A native open/rebind can be waiting for the GUI thread with settingsOpenMu
+// held. Lose and keep the window open rather than waiting or retrying a stale hide.
+func (a *App) commitSettingsDirectoryHide(t *settingsDirectoryTicket, now time.Time, hide func(*application.WebviewWindow) bool) bool {
+	if !a.settingsOpenMu.TryLock() {
+		return false
+	}
+	defer a.settingsOpenMu.Unlock()
+	if t == nil || a.settingsDirectory.active != t || !t.confirmed || t.hidden || hide == nil {
+		return false
+	}
+	if !a.validSettingsDirectoryLocked(t, now) {
+		a.settingsDirectory.clear()
+		return false
+	}
+	spec := t.settings.Startup()
+	if !t.settings.HideSettings() {
+		a.settingsDirectory.clear()
+		return false
+	}
+	if hide(t.settingsView) {
+		t.hidden = true
+		a.reserveSettingsDirectoryExpiry(t, now)
+		return true
+	}
+	a.settingsDirectory.clear()
+	// A failed physical hide is not a close receipt. Restore the same route with
+	// a fresh generation; caller refreshes that generation before the next click.
+	t.settings.SetSettingsRoute(spec.Origin, spec.Workspace, spec.SettingsPane, spec.SettingsRow, t.owner)
+	return false
+}
+
+// SettingsDirectoryReceipt verifies a one-shot claim/result from the authenticated
+// editor WebView. true acknowledges a stage, not a completed native hide.
+func (a *App) SettingsDirectoryReceipt(ctx context.Context, id, stage string) bool {
+	if wailsApp == nil {
+		return false
+	}
+	t := a.acceptSettingsDirectoryReceipt(ctx, id, stage, time.Now())
+	if t == nil {
+		return false
+	}
+	if stage == "mounted" {
+		application.InvokeAsync(func() {
+			failedHide := false
+			if a.commitSettingsDirectoryHide(t, time.Now(), func(w *application.WebviewWindow) bool {
+				w.Hide()
+				if w.IsVisible() {
+					failedHide = true
+					return false
+				}
+				activateWindow(t.ownerView)
+				return true
+			}) {
+				go emitWindowEventTo(t.ownerView, "settings-directory-hidden", t.id)
+			} else if failedHide {
+				go emitWindowEventTo(t.settingsView, "settings-window-navigate", nil)
+			}
+		})
+	}
+	return true
+}
+
+// Only fixed internal destinations; never accept URLs, selectors, shell arguments,
+// plugin IDs or an arbitrary target window/workspace from a renderer.
+func (a *App) resolveSettingsOwnerDestination(ctx context.Context, request string) (*windowState, string, error) {
+	w := callerWindow(ctx)
+	if w == nil || a.winReg == nil {
+		return nil, "", errors.New("仅设置窗口可跳转")
+	}
+	st := a.winReg.Get(w.Name())
+	if st == nil || st.Window() != w || st.SettingsHidden() {
+		return nil, "", errors.New("设置窗口已关闭")
+	}
+	spec := st.Startup()
+	if spec.Mode != windowreg.ModeSettings {
+		return nil, "", errors.New("仅设置窗口可跳转")
+	}
+	destination, version, hasVersion := strings.Cut(request, ":")
+	switch destination {
+	case "onboarding", "orchestration", "external-tools", "agents", "cognition", "plugins", "http-client",
+		"codec-toolbox", "usage-stats", "schedules", "activity", "patches":
+		// Fixed built-in destinations, always bound to their displayed generation.
+	case "run-selftest-py", "run-selftest-js", "run-selftest-ts", "run-selftest-go", "run-selftest-java",
+		"run-selftest-c", "run-selftest-cpp", "run-selftest-rs", "run-selftest-php", "run-selftest-rb",
+		"run-selftest-lua", "run-selftest-bat", "run-selftest-ps1", "run-selftest-sh",
+		"plugins-market", "plugins-market-offline-voice-input", "plugins-market-onnx", "plugins-market-dataset",
+		"external-tools-voice-mcp", "external-tools-voice-caps":
+		if !hasVersion {
+			return nil, "", errors.New("设置页位置已变化，请重试")
+		}
+	default:
+		return nil, "", errors.New("无效页面")
+	}
+	if !hasVersion || version != strconv.FormatUint(spec.SettingsGeneration, 10) {
+		return nil, "", errors.New("设置页位置已变化，请重试")
+	}
+	owner := a.winReg.Get(spec.Origin)
+	if owner == nil || owner != st.SettingsOwner() || owner.Startup().Mode != windowModeMain || owner.Window() == nil || owner.Workspace() != spec.Workspace {
+		return nil, "", errors.New("没有可接收此页面的编辑窗口")
+	}
+	return owner, destination, nil
 }
 
 // ---- 全局热键 ----
@@ -148,15 +422,16 @@ func (a *App) registerGlobalHotkeys() {
 	if wailsApp == nil || wailsApp.GlobalShortcut == nil {
 		return
 	}
-	hotkeys := []struct {
-		accel string
-		desc  string
-		fn    func()
-	}{
-		{"Ctrl+Alt+A", "AI 浮窗", func() { a.ensureFloatWindow() }},
-		{"Ctrl+Alt+T", "主窗口终端面板", a.focusPrimaryTerminal},
-		{"Ctrl+Alt+D", "调试控制台", func() { a.ensureDebugWindow() }},
+	hotkeys := []globalHotkey{
+		{accel: hotkeyAIFloat, desc: "AI 浮窗", fn: func() { a.ensureFloatWindow() }},
+		{accel: hotkeyTerminal, desc: "主窗口终端面板", fn: a.focusPrimaryTerminal},
+		{accel: hotkeyDebug, desc: "调试控制台", fn: func() { a.ensureDebugWindow() }},
 	}
+	// 屏幕截图热键（可经 config.json 的 capture 段改键 / 关闭）。
+	if a.screenCap.Enabled() {
+		hotkeys = append(hotkeys, globalHotkey{accel: a.screenCap.Hotkey(), desc: "屏幕截图", fn: a.startScreenCapture})
+	}
+	defer a.verifyCaptureHotkey() // 登记时的返回值说明不了截图热键的真实状态，见该函数注释
 	var mu sync.Mutex
 	register := func(accel, desc string, fn func()) bool {
 		if err := wailsApp.GlobalShortcut.Register(accel, fn); err != nil {
@@ -178,9 +453,11 @@ func (a *App) registerGlobalHotkeys() {
 	mu.Lock()
 	time.AfterFunc(1500*time.Millisecond, func() {
 		var still []string
+		stillPending := []int{}
 		for _, idx := range pending {
 			hk := hotkeys[idx]
 			if !register(hk.accel, hk.desc, hk.fn) {
+				stillPending = append(stillPending, idx)
 				still = append(still, hk.accel+"（"+hk.desc+"）")
 			}
 		}
@@ -191,6 +468,34 @@ func (a *App) registerGlobalHotkeys() {
 			strings.Join(still, "、")+" 已被其他程序占用，请改用托盘菜单或任务栏入口；结束占用方后重启本程序可恢复。", "", false)
 	})
 	mu.Unlock()
+}
+
+// captureHotkeyRegistered 报告截图热键此刻是否真的注册在系统上：问 Wails 的实时登记表，不看登记
+// 那一刻的返回值。没开启截图（或不支持的平台）为假。
+func (a *App) captureHotkeyRegistered() bool {
+	if wailsApp == nil || wailsApp.GlobalShortcut == nil || a.screenCap == nil || !a.screenCap.Enabled() {
+		return false
+	}
+	return wailsApp.GlobalShortcut.IsRegistered(a.screenCap.Hotkey())
+}
+
+// verifyCaptureHotkey 启动后核对一次截图热键的真实登记状态。热键在应用运行前登记，那时 Register
+// 只把绑定排进 Wails 的待处理队列（恒返回 nil），被别的程序占用要到启动流程里才暴露——所以
+// 登记时的失败清单永远是空的，上一段的重试与提示对截图热键并不生效。P0 没有设置页，这条
+// 通知是用户唯一能知道「按键为什么没反应」的渠道。
+func (a *App) verifyCaptureHotkey() {
+	time.AfterFunc(captureHotkeyCheckDelay, func() {
+		// 没开截图、或正在退出（Wails 收尾时 UnregisterAll 会让登记表变空）都不算数。
+		if a.screenCap == nil || !a.screenCap.Enabled() || a.quitRequested.Load() || a.teardownDone.Load() || systemShuttingDown() {
+			return
+		}
+		if a.captureHotkeyRegistered() {
+			return
+		}
+		hotkey := a.screenCap.Hotkey()
+		writeAppLog("warn", "截图热键 %s 未能注册（多半已被其他程序占用）", hotkey)
+		a.notifyCapture("截图热键不可用", hotkey+" 已被其他程序占用，屏幕截图暂时无法用热键唤起；可在 config.json 的 capture 段换一个热键后重启。")
+	})
 }
 
 // focusPrimaryTerminal 把主窗口带到前台并打开终端面板；没有主窗口（浮窗/终端独立
@@ -205,6 +510,242 @@ func (a *App) focusPrimaryTerminal() {
 	emitWindowEventTo(st.Window(), "app-open-terminal", nil)
 }
 
+// ---- 屏幕截图 ----
+//
+// 引擎在 internal/screencap：抓帧、帧仓与资产路由、遮罩握手、导出都是纯状态机；这里只有窗口
+// 动作与热键——建窗、贴屏、统一显示、隐藏保活、空闲销毁。一屏一扇遮罩窗（混合 DPI 下只有
+// 逐屏窗口能像素对齐），所以下面说的都是「一套遮罩」而不是「一扇」。方案与取舍见
+// docs/unfinished-plans/screen-capture.md。
+
+// 本应用其余全局热键：热键登记表与截图热键的撞车检查共用同一份常量。
+const (
+	hotkeyAIFloat  = "Ctrl+Alt+A"
+	hotkeyTerminal = "Ctrl+Alt+T"
+	hotkeyDebug    = "Ctrl+Alt+D"
+
+	// captureShowWait 是「等全部遮罩把冻结帧画好」的上限：某扇窗的页面起不来（渲染进程崩溃、
+	// 导航卡死）时不能让这一轮永远悬着——到点收起并提示。
+	captureShowWait = 12 * time.Second
+	// captureHotkeyCheckDelay 是启动后核对截图热键真实登记状态的延时：要晚于 Wails 启动流程里
+	// 给待处理热键做系统登记的那一步（ServiceStartup 之后紧接着，毫秒级）。
+	captureHotkeyCheckDelay = 1500 * time.Millisecond
+)
+
+// globalHotkey 是一条全局热键的登记项。
+type globalHotkey struct {
+	accel, desc string
+	fn          func()
+}
+
+// captureKeeper 是截图宿主的运行态，随 App 走。
+type captureKeeper struct {
+	// awaiting：本轮已开始、还没统一显示。它同时是三件事的依据——超时看护的判定、触发入口的
+	// 闸（startScreenCapture）、看护收起与统一显示之间的互斥（谁先把 awaiting 清掉谁先手）。
+	awaiting  atomic.Bool
+	seq       atomic.Int64 // 轮次：上一轮的看护计时器不能误伤下一轮
+	cursorMon atomic.Int32 // 鼠标所在显示器的序号：那一扇遮罩取焦点
+	idleMu    sync.Mutex
+	idle      *time.Timer // 空闲销毁计时
+}
+
+// captureSettings 读 config.json 的 capture 段并归一；与本应用其它全局热键撞车的键回落默认。
+func captureSettings() screencap.Settings {
+	settings := screencap.DefaultSettings()
+	if c := appconfig.Read().Capture; c != nil {
+		settings = screencap.Settings{
+			Enabled: c.Enabled == nil || *c.Enabled, // 没写 enabled = 开启
+			Hotkey:  c.Hotkey, SaveDir: c.SaveDir, CopyOnSave: c.CopyOnSave,
+		}
+	}
+	return screencap.NormalizeSettings(settings, hotkeyAIFloat, hotkeyTerminal, hotkeyDebug)
+}
+
+// isCaptureOverlay 判定一个原生窗口句柄是不是截图遮罩：选区的自动识别要跳过遮罩自己，
+// 本应用的普通窗口照常识别。
+func (a *App) isCaptureOverlay(hwnd uintptr) bool {
+	for _, st := range a.winReg.List() {
+		if st.Startup().Mode != windowreg.ModeCapture {
+			continue
+		}
+		if w := st.Window(); w != nil {
+			if p := w.NativeWindow(); p != nil && uintptr(p) == hwnd {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ScreenCaptureStart 由菜单 / 命令面板触发一轮截图，与热键走同一条链路。
+func (a *App) ScreenCaptureStart() error {
+	if a.screenCap == nil || !a.screenCap.Supported() {
+		return screencap.ErrUnsupported
+	}
+	if !a.screenCap.Idle() {
+		return screencap.ErrBusy
+	}
+	a.startScreenCapture()
+	return nil
+}
+
+// startScreenCapture 开始一轮截图：后台先抓帧（遮罩出现之前的屏幕），再同步遮罩窗并投帧。
+// 抓屏与建窗都不占热键回调的线程。
+func (a *App) startScreenCapture() {
+	if a.screenCap == nil {
+		return
+	}
+	// 入口闸：上一轮还在抓帧 / 等统一显示（awaiting）或还在进行（引擎有会话）就忽略这次触发。
+	// 必须在动轮次之前判——连按时第二下会改掉 seq，再被 Begin 的 ErrBusy 把 awaiting 清掉，
+	// 等于把第一下的看护关了；之后某扇页面起不来就永远悬着，热键与菜单从此只报 ErrBusy。
+	if !a.screenCap.Idle() || !a.capture.awaiting.CompareAndSwap(false, true) {
+		return
+	}
+	a.stopCaptureIdle()
+	seq := a.capture.seq.Add(1)
+	// 与后面的「抓帧完成 / 截图遮罩已显示」两条日志配合，可以从应用日志读出端到端时延。
+	writeAppLog("info", "截图：开始抓帧")
+	go func() {
+		res, err := a.screenCap.Begin()
+		if err != nil {
+			a.capture.awaiting.Store(false)
+			a.armCaptureIdle() // 这轮开头停掉的空闲计时要重新武装，保活窗不能就此无限期留着
+			if errors.Is(err, screencap.ErrBusy) || errors.Is(err, screencap.ErrUnsupported) {
+				return
+			}
+			writeAppLog("warn", "截图启动失败：%v", err)
+			a.notifyCapture("截图失败", "没能抓到屏幕画面："+err.Error())
+			return
+		}
+		a.syncCaptureWindows(res)
+	}()
+	time.AfterFunc(captureShowWait, func() {
+		if !a.capture.awaiting.Load() || a.capture.seq.Load() != seq {
+			return
+		}
+		writeAppLog("warn", "截图遮罩未在 %v 内就绪，本轮收起", captureShowWait)
+		_ = a.screenCap.Dismiss()
+		a.notifyCapture("截图失败", "截图遮罩没能及时显示，请重试。")
+	})
+}
+
+// syncCaptureWindows 让遮罩窗与显示器清单对齐（该建的建、该销的销），再把帧投给已启动的
+// 页面。页面还没启动的窗口，会在它回报 booted 时由引擎投帧（ScreenCaptureProgress）。
+func (a *App) syncCaptureWindows(res screencap.CaptureBegin) {
+	for _, name := range res.Destroy {
+		a.destroyCaptureWindow(name)
+	}
+	for _, m := range res.Create {
+		name := a.winReg.NextName(windowreg.ModeCapture)
+		a.screenCap.Attach(name, m.Device, m)
+		a.createWindow(windowSpec{Name: name, Mode: windowreg.ModeCapture})
+	}
+	cursor := res.CursorMonitor
+	if cursor < 0 {
+		cursor = 0 // 鼠标不在任何屏上（很少见）：焦点给主屏那扇
+	}
+	a.capture.cursorMon.Store(int32(cursor))
+	a.screenCap.Pump()
+}
+
+// captureOverlaysReady 全部遮罩都把冻结帧画好了：按各自的显示器原生贴屏并统一显示（不会
+// 出现「主屏已冻结、副屏还在跳」）。光标所在那扇取焦点，键盘落在它上面；其余只显示不抢焦点。
+func (a *App) captureOverlaysReady() {
+	// 与看护计时器前后脚的互斥：看护已经收起本轮（SessionEnded 清了 awaiting）就不再显示，
+	// 否则会留下一扇没有会话的置顶遮罩。
+	if !a.capture.awaiting.CompareAndSwap(true, false) {
+		return
+	}
+	cursor := a.capture.cursorMon.Load()
+	var focus *windowState
+	overlays := a.screenCap.Overlays()
+	for _, ov := range overlays {
+		st := a.winReg.Get(ov.Name)
+		if st == nil || st.Window() == nil {
+			continue
+		}
+		// 先在隐藏状态下按物理像素贴屏（窗口不会以建窗时的占位尺寸闪一帧），再显示；
+		// 为什么必须走 Wails 的 SetPhysicalBounds 见 showCaptureOverlay。
+		showCaptureOverlay(st.Window(), ov.Monitor.X, ov.Monitor.Y, ov.Monitor.Width, ov.Monitor.Height)
+		if int32(ov.Monitor.Index) == cursor {
+			focus = st
+		}
+	}
+	// 全部显示完再聚焦光标所在屏的那一扇。Show 本身会激活窗口——循环里边显示边聚焦的话，
+	// 后显示的遮罩会把前台抢走，键盘（Enter / Ctrl+C、工具键）落到没有选区的另一屏页面上。
+	if focus != nil {
+		focus.Window().Focus()
+	}
+	writeAppLog("info", "截图遮罩已显示：%d 扇", len(overlays))
+}
+
+// captureSessionEnded 一轮截图收起：遮罩全部隐藏（保活，下一次截图免冷启动）并起空闲计时。
+func (a *App) captureSessionEnded() {
+	a.capture.awaiting.Store(false)
+	for _, ov := range a.screenCap.Overlays() {
+		if st := a.winReg.Get(ov.Name); st != nil && st.Window() != nil {
+			st.Window().Hide()
+		}
+	}
+	writeAppLog("info", "截图遮罩已收起")
+	a.armCaptureIdle()
+}
+
+// stopCaptureIdle 取消空闲销毁计时（新一轮截图开始时）。
+func (a *App) stopCaptureIdle() {
+	a.capture.idleMu.Lock()
+	defer a.capture.idleMu.Unlock()
+	if a.capture.idle != nil {
+		a.capture.idle.Stop()
+		a.capture.idle = nil
+	}
+}
+
+// armCaptureIdle 起空闲计时：到点还闲着就把遮罩窗全部销毁，把渲染进程和帧缓冲还回去。
+func (a *App) armCaptureIdle() {
+	a.capture.idleMu.Lock()
+	defer a.capture.idleMu.Unlock()
+	if a.capture.idle != nil {
+		a.capture.idle.Stop()
+	}
+	a.capture.idle = time.AfterFunc(screencap.DefaultIdle, a.destroyIdleCaptureWindows)
+}
+
+// destroyIdleCaptureWindows 空闲到点：关掉全部遮罩窗。持锁执行——刚好撞上一轮新截图时
+// （它会先来抢这把锁停计时），等这里关完再对账，不会往一扇正在关的窗里投帧。
+func (a *App) destroyIdleCaptureWindows() {
+	a.capture.idleMu.Lock()
+	defer a.capture.idleMu.Unlock()
+	a.capture.idle = nil
+	if a.screenCap == nil || !a.screenCap.Idle() || a.quitRequested.Load() || a.teardownDone.Load() || systemShuttingDown() {
+		return
+	}
+	for _, ov := range a.screenCap.Overlays() {
+		a.destroyCaptureWindow(ov.Name)
+	}
+	writeAppLog("info", "截图遮罩空闲 %v，已销毁", screencap.DefaultIdle)
+}
+
+// destroyCaptureWindow 关掉一扇遮罩窗（显示器已消失，或空闲到点）；窗口已经不在就只摘花名册。
+// 先摘花名册再关窗：Close 的关窗钩子是异步跑的，这里不等它——紧接着开的新一轮会按花名册对账，
+// 不能对上一扇正在关的窗投帧。
+func (a *App) destroyCaptureWindow(name string) {
+	a.screenCap.Detach(name)
+	st := a.winReg.Get(name)
+	if st == nil || st.Startup().Mode != windowreg.ModeCapture || st.Window() == nil {
+		return
+	}
+	st.MarkForceClose()
+	closeWindow(st.Window()) // 钩子里那次 Detach 是幂等的
+}
+
+// notifyCapture 截图失败时给一条系统通知：遮罩没出现，页内提示无从谈起。
+func (a *App) notifyCapture(title, msg string) {
+	if a.Notifier == nil {
+		return
+	}
+	_ = a.Notifier.NotifySystemToast(title, msg, "", false)
+}
+
 // ---- 便签 / 会话监控 / 文件对比 / 轻量查看 / 实时预览五类辅助窗口 ----
 //
 // 原 window_aux_bindings.go（更早的名字是 aux_windows.go）。**别把文件改回
@@ -216,6 +757,9 @@ func (a *App) focusPrimaryTerminal() {
 // PopOutMemo 把便签面板弹出为独立窗口。scope=workspace 时 workspace 必须给出
 // （前端从面板状态取，与主窗口便签数据同源）；已有同作用域窗口直接前置。
 func (a *App) PopOutMemo(ctx context.Context, scope, workspace string) error {
+	if a.gracefulQuit.MemoClose.Active() || a.quitRequested.Load() {
+		return fmt.Errorf("正在确认便签是否可以关闭，请稍后重试")
+	}
 	scope = windowreg.NormalizeMemoScope(scope)
 	workspace = strings.TrimSpace(workspace)
 	if scope == "workspace" && workspace == "" {
@@ -230,7 +774,9 @@ func (a *App) PopOutMemo(ctx context.Context, scope, workspace string) error {
 		activateWindow(st.Window())
 		return nil
 	}
-	a.createWindow(windowSpec{Mode: windowModeMemo, MemoScope: scope, Workspace: workspace})
+	if a.createWindow(windowSpec{Mode: windowModeMemo, MemoScope: scope, Workspace: workspace}) == nil {
+		return fmt.Errorf("正在确认便签是否可以关闭，请稍后重试")
+	}
 	return nil
 }
 
@@ -362,8 +908,15 @@ func (a *App) lightHost() lightedit.Host {
 			emitWindowEventTo(st.(*windowState).Window(), event, token)
 		},
 		Close: func(st lightedit.View) { closeWindow(st.(*windowState).Window()) },
-		Quit:  a.forceQuitNow,
-		Warn:  func(format string, args ...any) { writeAppLog("warn", format, args...) },
+		BeforeCommitClose: func(target lightedit.View, all bool) (func(), bool) {
+			var st *windowState
+			if target != nil {
+				st = target.(*windowState)
+			}
+			return a.prepareMemoClose(st, all)
+		},
+		Quit: a.forceQuitNow,
+		Warn: func(format string, args ...any) { writeAppLog("warn", format, args...) },
 		Deliver: func(st lightedit.View, path string, line, col int) {
 			t := launchargs.OpenTarget{Path: path, Line: line, Column: col}
 			if st == nil {

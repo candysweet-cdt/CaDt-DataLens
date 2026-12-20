@@ -217,6 +217,10 @@ func (a *App) reclampVisibleWindows() {
 		if st.IsCollapsed() {
 			continue
 		}
+		// 截图遮罩按物理像素贴屏（SetPhysicalBounds），不走 DIP 收敛；每轮截图都会重新贴。
+		if st.Startup().Mode == windowreg.ModeCapture {
+			continue
+		}
 		x, y := w.Position()
 		width, height := w.Size()
 		cur := windowgeom.Rect{X: x, Y: y, Width: width, Height: height}

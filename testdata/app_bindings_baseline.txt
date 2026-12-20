@@ -88,6 +88,13 @@ AIStop
 AIStopShellRun
 AITestConnection
 AITouchStream
+AITurnReviewBegin
+AITurnReviewClear
+AITurnReviewPin
+AITurnReviewPolicy
+AITurnReviewRead
+AITurnReviewSave
+AITurnReviewSeal
 AIUsageHTTPRequest
 AIUsageQuery
 AIUsageStatsRecord
@@ -216,6 +223,7 @@ GetAgentRequest
 GetAgentSkillStatus
 GetAppDataDir
 GetAppVersion
+GetAutoStartState
 GetAuxWindowKind
 GetClipboardImage
 GetClipboardText
@@ -237,6 +245,7 @@ GetPlugins
 GetPluginsDir
 GetPluginsPathMode
 GetRunTempDir
+GetScreenCaptureSettings
 GetSettingsWindowRoute
 GetSingleFileLaunchMode
 GetStartupAISession
@@ -338,6 +347,7 @@ ManageLightEditor
 MarkTimer
 MavenData
 MavenProjectInfo
+MemoCloseVote
 MemoLeaseAcquire
 MemoLeaseRelease
 MemoLeaseStatus
@@ -443,6 +453,11 @@ SaveFileChecked
 SaveFileDialog
 SaveHttpCollection
 ScanReadingRoot
+ScreenCaptureDismiss
+ScreenCaptureFinish
+ScreenCaptureProgress
+ScreenCaptureRegionAt
+ScreenCaptureStart
 SearchReadingBook
 SearchWorkspace
 SearchWorkspaceAdvanced
@@ -451,6 +466,7 @@ SearchWorkspaceFuzzy
 SendHttpRequest
 SetAIRunning
 SetAgentSkill
+SetAutoStart
 SetCloseAction
 SetContextMenu
 SetDataSource
@@ -467,6 +483,7 @@ SetPluginsPathMode
 SetSingleFileLaunchMode
 SetWindowBg
 SetWindowCollapsed
+SettingsDirectoryReceipt
 ShowInFolder
 ShowOpenFileDialog
 ShowSaveFileDialog
@@ -476,8 +493,8 @@ StopCommand
 StopTimer
 StorageClear
 StorageClearPlanFiles
-StorageScan
 StorageReadPlanFile
+StorageScan
 StorageScanPlanFiles
 StructureDir
 SuggestCopyName
@@ -539,5 +556,13 @@ WipeGuardSnapshot
 WipeGuardSnapshotList
 WipeGuardSnapshotRestore
 WipeGuardStatus
+WorkspaceBrowseFolder
 WorkspaceMarkOpened
+WorkspacePreviewFile
+WorkspaceProfiles
+WorkspaceRemoveProfile
+WorkspaceRepoOwnership
+WorkspaceSaveProfile
+WorkspaceSearchLiteral
+WorkspaceWatchMembers
 WriteBoundaryCheck

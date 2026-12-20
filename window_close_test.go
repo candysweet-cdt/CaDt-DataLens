@@ -37,6 +37,49 @@ func TestHiddenSettingsLifecycle(t *testing.T) {
 	}
 }
 
+// TestWindowCloseScopeIgnoresIdleCaptureOverlays 守住「附属窗口关闭后不留隐藏进程」：
+// 保活的截图遮罩平时隐藏、只是为了让下一次截图快一点才留着，不能让进程看起来还有窗口
+// （否则单独运行的浮窗关掉后，会留下一个既无窗口又无托盘图标的隐藏进程）。
+func TestWindowCloseScopeIgnoresIdleCaptureOverlays(t *testing.T) {
+	a := &App{winReg: windowreg.New[*application.WebviewWindow]()}
+	float := a.winReg.Add(windowSpec{Name: "float", Mode: windowModeFloat})
+	a.winReg.Add(windowSpec{Name: "capture", Mode: windowreg.ModeCapture})
+	a.winReg.Add(windowSpec{Name: "capture-2", Mode: windowreg.ModeCapture})
+	if scope := a.windowCloseScope(float); !scope.exitsApp || scope.lastMain {
+		t.Fatalf("只剩保活截图遮罩时关浮窗应退出应用：%+v", scope)
+	}
+	main := a.winReg.Add(windowSpec{Name: "main", Mode: windowModeMain})
+	if scope := a.windowCloseScope(float); scope.exitsApp || scope.lastMain {
+		t.Fatalf("还有主窗口时关浮窗不应退出应用：%+v", scope)
+	}
+	if scope := a.windowCloseScope(main); !scope.exitsApp || !scope.lastMain {
+		t.Fatalf("最后一个主窗口关闭应退出应用（带走遮罩）：%+v", scope)
+	}
+	// 关的就是遮罩自己（空闲到点 / 显示器拔掉）：只是收一扇保活窗，剩下的主窗口不是「最后一扇」。
+	// 误判成应用退出的话，单主窗口下每截一次图、闲置五分钟，主窗口就被藏掉、服务全停而进程不退。
+	if scope := a.windowCloseScope(a.winReg.Get("capture")); scope.exitsApp || scope.lastMain {
+		t.Fatalf("销毁遮罩自己不应退出应用：%+v", scope)
+	}
+}
+
+// 无主窗口形态（--ai-float / 终端独立窗）下关最后一扇业务窗：应用收尾时必须带走保活的截图遮罩——
+// 它不计入「还剩几扇窗」，但只要还活着 Wails 就不会结束进程，留下的是服务已停的隐藏进程。
+func TestWindowCloseTakesCaptureOverlaysOnExit(t *testing.T) {
+	a := &App{
+		winReg:   windowreg.New[*application.WebviewWindow](),
+		Terminal: terminal.NewTerminal(terminal.Deps{}),
+		Watcher:  watch.NewWatcher(watch.Deps{}),
+	}
+	float := a.winReg.Add(windowSpec{Name: "float", Mode: windowModeFloat})
+	overlay := a.winReg.Add(windowSpec{Name: "capture", Mode: windowreg.ModeCapture})
+	if a.beforeCloseWindow(float) {
+		t.Fatal("没有未保存内容或后台任务时应允许关闭")
+	}
+	if !a.teardownDone.Load() || !overlay.ForceClosed() {
+		t.Fatalf("应用应收尾并带走遮罩：teardown=%v overlayForceClosed=%v", a.teardownDone.Load(), overlay.ForceClosed())
+	}
+}
+
 func TestShouldHideOnClose(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -127,5 +170,36 @@ func TestWindowCloseWithUnsavedAuxiliary(t *testing.T) {
 	a.ForceClose(context.Background())
 	if !a.teardownDone.Load() || !auxiliary.ForceClosed() || auxiliary.IsDirty() {
 		t.Fatal("确认强制关闭后应收尾并关闭辅助窗口")
+	}
+}
+
+func TestMemoCloseRosterProtectsAdmittedWriterBeforeAttach(t *testing.T) {
+	a := &App{winReg: windowreg.New[*application.WebviewWindow]()}
+	placeholder := a.winReg.Add(windowSpec{Name: "spec-only", Mode: windowModeMain})
+	if memoCloseParticipant(placeholder) {
+		t.Fatal("spec-only window cannot hold drafts")
+	}
+	gate := &a.gracefulQuit.MemoClose
+	var pending *windowState
+	if !gate.AdmitWriter(func() {
+		pending = a.winReg.AddMemoWriter(windowSpec{Name: "memo-pending", Mode: windowModeMemo})
+	}) {
+		t.Fatal("could not admit test writer")
+	}
+	owners := a.memoCloseTargets(nil, true)
+	if len(owners) != 1 || owners[0] != pending || pending.Window() != nil {
+		t.Fatal("a real admitted writer is protected before native attach")
+	}
+	review, ok := gate.Begin([]string{pending.Name()}, pending.Name(), true)
+	if !ok {
+		t.Fatal("could not start close review")
+	}
+	defer gate.End(review, false)
+	if a.MemoCloseVote(context.Background(), review.ID, "saved") {
+		t.Fatal("an absent caller cannot vote for a pending writer")
+	}
+	called := false
+	if gate.AdmitWriter(func() { called = true }) || called {
+		t.Fatal("new writers cannot be registered during close review")
 	}
 }

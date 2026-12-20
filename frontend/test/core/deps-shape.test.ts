@@ -147,9 +147,11 @@ const BASELINES = {
     'security/ai-local-classifier.ts': {keys: 7, render: 0, sibling: 0},
     // 自动审批分类器的状态簇（job/queue/cache/inflight 自持）：8 必需 + 2 可选
     'security/ai-auto-classifier.ts': {keys: 10, render: 0, sibling: 0},
-    // 自动会话标题的生成队列（titleJobs/titleAttempts/pending 自持）：8 必需 + 2 可选
+    // 自动标题的生成队列（titleJobs/titleAttempts/pending 自持）：8 必需 + 5 可选
     // + helperModelRef（可选，A 类读数口）：设置 → AI → 辅助任务模型，未设置 / 失效时回退会话模型
-    'session/ai-auto-title.ts': {keys: 11, render: 0, sibling: 0},
+    // 11 → 13（2026-12-19）：+flash +info（可选；显式「重新生成标题」没改到标题时状态栏提示 + 调试控制台留痕，
+    // 此前 title === session.title 静默返回，用户以为点了没反应）。均为可选出口，不影响自动刷新路径。
+    'session/ai-auto-title.ts': {keys: 13, render: 0, sibling: 0},
     // 生图/视频执行体（v3，无状态）：15 键，其中 jobs 是 runOrSubmit/check 的窄端口；
     // capabilityChain / approveCapabilityChain 负责后端选择与链级审批。
     'gen/ai-gen-tool.ts': {keys: 15, render: 0, sibling: 0},

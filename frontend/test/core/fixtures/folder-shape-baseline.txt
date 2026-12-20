@@ -10,6 +10,7 @@
 ai                 2
 app-pages          0
 bridge             1                   memo,views
+capture            7                   # 2026-12：屏幕截图遮罩域（docs/unfinished-plans/screen-capture.md P0）——几何 / 状态机 / 图形 / 导出 / 放大镜 / 帧契约 / 遮罩页各一个文件，全是只依赖 core 的叶子模块
 core               46                  ui,json,theme,render  # 2026-12：4 簇下沉 76→47，再归还 4 个伪跨域 47→43；+1 = core/range-fill.ts（滑杆自绘的 --slider-fill 同步）；+1 = core/version-compare.ts（e9aef249 插件市场的版本比较唯一实现）；两者下次收敛时并入 core/ui/ 与 core/plugin/；+1 = core/voice-source.ts（语音转写来源选项清单，settings/panes 与 ai/voice 共用同一份，暂无更贴切子目录，先登记、下次收敛并入对应域）
 db                 1                   model,grid,views,query
 dev                1

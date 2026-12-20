@@ -36,21 +36,22 @@ import (
 // goLeafPackages 是 L0 叶子包：纯函数/常量/路径拼接，允许被任何引擎使用。
 // 往里加包的判据只有一条——它不 import 任何其他 internal 包，也不持可变状态。
 var goLeafPackages = map[string]bool{
-	"appdata":     true, // 应用数据路径拼接
-	"onboarding":  true, // 首次启动向导的完成记录（AppData/onboarding.json）：只做读写与归一，不碰 UI
-	"atomfile":    true, // 原子替换 + 残行修复
-	"chardec":     true, // GBK/GB18030 编解码
-	"configdiag":  true, // 配置诊断报告与覆盖计算
-	"executil":    true, // 防黑窗 / 杀进程树
-	"pathkey":     true, // 路径比对键（windowreg / cognition 共用）
-	"procctl":     true, // 进程取消表
-	"redact":      true, // 敏感串脱敏
-	"recycle":     true, // 回收站
-	"runtimehint": true, // 缺本机运行时时的统一提示与获取途径（纯常量 + 文案渲染，不 import 任何 internal 域）
-	"shellpath":   true, // Git Bash / pwsh 探测
-	"toolconfig":  true, // 外部工具配置 v3 的纯数据模型（不 import 任何 internal 域）
-	"mcpauth":     true, // MCP 远程来源的 OAuth 2.1 协议引擎（仅 stdlib，不 import internal 域）
-	"vercmp":      true, // 版本比较
+	"appdata":      true, // 应用数据路径拼接
+	"onboarding":   true, // 首次启动向导的完成记录（AppData/onboarding.json）：只做读写与归一，不碰 UI
+	"atomfile":     true, // 原子替换 + 残行修复
+	"chardec":      true, // GBK/GB18030 编解码
+	"configdiag":   true, // 配置诊断报告与覆盖计算
+	"executil":     true, // 防黑窗 / 杀进程树
+	"pathkey":      true, // 路径比对键（windowreg / cognition 共用）
+	"procctl":      true, // 进程取消表
+	"redact":       true, // 敏感串脱敏
+	"recycle":      true, // 回收站
+	"runtimehint":  true, // 缺本机运行时时的统一提示与获取途径（纯常量 + 文案渲染，不 import 任何 internal 域）
+	"shellpath":    true, // Git Bash / pwsh 探测
+	"toolconfig":   true, // 外部工具配置 v3 的纯数据模型（不 import 任何 internal 域）
+	"mcpauth":      true, // MCP 远程来源的 OAuth 2.1 协议引擎（仅 stdlib，不 import internal 域）
+	"vercmp":       true, // 版本比较
+	"runtimeguard": true, // /wails/runtime 来源校验（仅 stdlib；节流状态在 New 的闭包里，包内无全局）
 }
 
 // goEnginePackages 是引擎包登记表：新增 internal 包必须在这里登记，
@@ -59,11 +60,12 @@ var goLeafPackages = map[string]bool{
 // gitinfo 的绑定签名公开 isolation 的 DTO；隔离的权限规则路径和进程锁复用
 // aipermissions / sessionlock；管家复用 aitransport 的流、模型与工具协议。
 var goEnginePackages = map[string]bool{
+	"remoteworkspace": true, // 远程只读协议的有状态合成引擎（默认关闭；无 App/监听绑定）
 	"activity": true, "agentcli": true, "aiartifact": true, "aibacking": true, "aicatalog": true, "presetcatalog": true,
 	"aichat": true, "aiconfig": true, "aigen": true, "aigroups": true,
 	"aiimagepolicy": true, "aimemory": true, "aipermissions": true, "aischedule": true,
 	"aitimer": true, "aitransport": true, "aiusage": true, "aiworklog": true,
-	"appconfig": true, "applog": true, "appservices": true, "bridgembox": true, "browser": true,
+	"autostart": true, "appconfig": true, "applog": true, "appservices": true, "bridgembox": true, "browser": true,
 	"clipboard": true, "cmdbridge": true, "cognition": true, "convertcli": true,
 	"crashrecovery": true, "dbclient": true, "debugconsole": true, "desktopmcp": true,
 	"dpapi": true, "envvars": true, "eventowner": true, "filehash": true,
@@ -74,12 +76,14 @@ var goEnginePackages = map[string]bool{
 	"notify": true, "oauthquota": true, "orchestration": true, "patch": true, "peerchat": true,
 	"patchcli": true, "plugins": true, "previewassets": true, "reading": true,
 	"resourcelease": true, "run": true, "runproject": true, "sandbox": true,
+	"screencap":  true, // 屏幕截图引擎：显示器枚举 / 抓帧 / 帧路由 / 遮罩握手，持会话与缓冲池，有状态故不是叶子
 	"screenshot": true, "search": true, "secondinstance": true, "sessionindex": true,
 	"sessionlock": true, "sessionstore": true, "shellexec": true, "skills": true,
 	"sqlview": true, "storage": true, "structuredir": true, "terminal": true,
-	"toolchain": true, "toolsettings": true, "tray": true, "update": true, "usagestats": true,
+	"turnreview": true, // private bounded evidence store; sessionstore calls it, it uses existing session locks and Windows DPAPI.
+	"toolchain":  true, "toolsettings": true, "tray": true, "update": true, "usagestats": true,
 	"watch": true, "webmt": true, "webtools": true, "windowgeom": true, "windowreg": true,
-	"winutil": true, "wipeguard": true, "workspacemark": true,
+	"winutil": true, "wipeguard": true, "workspacemark": true, "workspaceprofile": true,
 }
 
 const (
@@ -445,6 +449,77 @@ func TestRootGlobalBudget(t *testing.T) {
 		return
 	}
 	assertNoNewEntries(t, "根壳包级可变状态", globals, baseline, goRootGlobalsBaselinePath)
+}
+
+// TestRuntimeGuardWired：/wails/runtime 的来源校验是 AI 活 HTML 卡与 HTML 分屏预览的明确边界。
+// 摘掉接线不会让任何别的测试变红（当前 WebView2 上浏览器自身也拦），只会把「内嵌 frame
+// 盲调不到绑定」重新交给浏览器版本决定，所以钉住 main.go 里的资产中间件那一段。
+func TestRuntimeGuardWired(t *testing.T) {
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(string(src), "Assets: application.AssetOptions{")
+	if start < 0 {
+		t.Fatal("main.go 里找不到 Assets: application.AssetOptions{")
+	}
+	block := string(src[start:])
+	if end := strings.Index(block, "\n\t\t},"); end > 0 {
+		block = block[:end]
+	}
+	if !strings.Contains(block, "runtimeguard.New(") || !strings.Contains(block, "(previewassets.Middleware(next))") {
+		t.Fatal("Assets.Middleware 必须是 runtimeguard.New(...)(previewassets.Middleware(next))：\n" +
+			"runtimeguard 在链首挡跨源请求，previewassets 再拦 /__local/；少了前者，内嵌 frame 盲调不到绑定就只靠浏览器版本保证")
+	}
+}
+
+// goFuncSource 取源文件里某个顶层函数从头到下一个顶层声明之间的文本（够做文本断言用，不做语法分析）。
+func goFuncSource(t *testing.T, file, header string) string {
+	t.Helper()
+	src, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(string(src), header)
+	if start < 0 {
+		t.Fatalf("%s 里找不到 %q", file, header)
+	}
+	rest := string(src[start:])
+	if end := strings.Index(rest[1:], "\nfunc "); end >= 0 {
+		rest = rest[:end+1]
+	}
+	return rest
+}
+
+// TestDownloadGuardWired 钉住「应用窗口一律取消 WebView2 下载」的接线。
+//
+// 三处缺一不可：建窗总入口无条件调用（包进某个 if 就只保护了一部分窗口形态）；Windows 实现必须同时
+// 有「建窗后试挂」与「导航完成后补挂」两条路（前者兜运行期建的窗口，后者兜启动期窗口与控制器重建后的
+// 新核心），且都经 InvokeAsync 到 UI 线程；非 Windows 桩必须同名，否则交叉编译红。
+func TestDownloadGuardWired(t *testing.T) {
+	factory := goFuncSource(t, "window_factory.go", "func (a *App) createRegisteredWindow(")
+	// 一层缩进 = 函数体顶层；缩进更深就说明被包进了条件分支
+	if !strings.Contains(factory, "\n\tattachDownloadGuard(win, spec.Name)\n") {
+		t.Fatal("createRegisteredWindow 必须在函数体顶层调用 attachDownloadGuard(win, spec.Name)：\n" +
+			"它管所有窗口形态的下载取消，放进条件分支就只保护了一部分窗口")
+	}
+	glue := goFuncSource(t, "platform_windows.go", "func attachDownloadGuard(")
+	for _, needle := range []string{
+		"chromiumOf(w)",
+		"browser.GuardDownloads(",
+		"events.Windows.WebViewNavigationCompleted",
+	} {
+		if !strings.Contains(glue, needle) {
+			t.Fatalf("attachDownloadGuard 里找不到 %q：\n下载闸必须经 internal/browser 的 GuardDownloads 挂（与内置浏览器共用同一个处理器），并在每次导航完成后补挂", needle)
+		}
+	}
+	if strings.Count(glue, "InvokeAsync(install)") < 2 {
+		t.Fatal("attachDownloadGuard 的两条挂载路径（建窗后、导航完成后）都必须经 InvokeAsync 跳到 UI 线程：里面是 COM 调用")
+	}
+	if strings.Contains(glue, "InvokeSync") {
+		t.Fatal("attachDownloadGuard 不许用 InvokeSync：应用 Run 之前 dispatchOnMainThread 只入队不执行，它会永远等下去")
+	}
+	goFuncSource(t, "platform_other.go", "func attachDownloadGuard(")
 }
 
 // TestRootGoFileAllowlist 是「根目录不许随手加 Go 文件」的守卫。

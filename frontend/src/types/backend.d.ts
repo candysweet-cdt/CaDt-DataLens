@@ -1,10 +1,10 @@
 // backend.d.ts：Wails 绑定面类型——**自动生成，不要手改**。
 //
-// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，540 个方法）
+// 生成：node scripts/gen-backend-types.mjs（名单来自 testdata/app_bindings_baseline.txt，565 个方法）
 // 名单由 app_bindings_guard_test.go 校验，前端 FQN 是 main.App.<Method>；
 // 运行时经 Call.ByName 动态解析（frontend/src/core/wails-runtime.js 的 createBackendProxy）。
 //
-// 本次签名覆盖：精确 341 / 含 unknown 199 / 签名冲突 0 / 未找到 0
+// 本次签名覆盖：精确 354 / 含 unknown 211 / 签名冲突 0 / 未找到 0
 // 含 unknown 的行上方有 @go 注释，写明 Go 原始签名与待补的结构体名。
 //
 // 用法（阶梯 1 之后，jsconfig 仍保持 checkJs:false）：
@@ -62,6 +62,29 @@ export interface OnboardingState {
     done: boolean;
     mode?: string;
     at?: string;
+}
+export interface CaptureRegion {
+    found: boolean;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
+export interface CaptureFinishResult {
+    ok: boolean;
+    canceled: boolean;
+    copied: boolean;
+    path: string;
+    message: string;
+}
+export interface CaptureSettingsView {
+    supported: boolean;
+    enabled: boolean;
+    hotkey: string;
+    hotkeyRegistered: boolean;
+    saveDir: string;
+    copyOnSave: boolean;
+    defaultSaveDir: string;
 }
 export interface Backend {
     AIAppDir(): Promise<string>;
@@ -181,6 +204,16 @@ export interface Backend {
     /** @go AITestConnection(cfg aitransport.Config) → (string, error) // 待补: Config */
     AITestConnection(cfg: unknown): Promise<string>;
     AITouchStream(sessionId: string): Promise<void>;
+    AITurnReviewBegin(session: string, turn: string, workspace: string): Promise<string>;
+    AITurnReviewClear(session: string, workspace: string): Promise<void>;
+    AITurnReviewPin(session: string, turn: string, workspace: string, pin: boolean): Promise<void>;
+    AITurnReviewPolicy(session: string, workspace: string, history: boolean, n: number, days: number): Promise<void>;
+    /** @go AITurnReviewRead(ctx context.Context, session string, turn string, workspace string) → (turnreview.Review, error) // 待补: Review */
+    AITurnReviewRead(session: string, turn: string, workspace: string): Promise<unknown>;
+    /** @go AITurnReviewSave(ctx context.Context, session string, turn string, token string, opID string, rel string, content string, eol string, bom bool, encoding string, expected string, absent bool) → (ReviewSaveResult, error) // 待补: ReviewSaveResult */
+    AITurnReviewSave(session: string, turn: string, token: string, opID: string, rel: string, content: string, eol: string, bom: boolean, encoding: string, expected: string, absent: boolean): Promise<unknown>;
+    /** @go AITurnReviewSeal(ctx context.Context, session string, turn string, token string, partial bool, history bool, n int, days int) → (turnreview.Review, error) // 待补: Review */
+    AITurnReviewSeal(session: string, turn: string, token: string, partial: boolean, history: boolean, n: number, days: number): Promise<unknown>;
     /** @go AIUsageHTTPRequest(specJSON string) → (aigen.HTTPResult) // 待补: HTTPResult */
     AIUsageHTTPRequest(specJSON: string): Promise<unknown>;
     /** @go AIUsageQuery(cfg aitransport.Config) → (AIUsageResult) // 待补: Config, AIUsageResult */
@@ -356,6 +389,8 @@ export interface Backend {
     GetAgentSkillStatus(): Promise<unknown>;
     GetAppDataDir(): Promise<string>;
     GetAppVersion(): Promise<string>;
+    /** @go GetAutoStartState() → (State, error) // 待补: State */
+    GetAutoStartState(): Promise<unknown>;
     GetAuxWindowKind(): Promise<string>;
     GetClipboardImage(): Promise<string>;
     GetClipboardText(): Promise<string>;
@@ -384,6 +419,7 @@ export interface Backend {
     GetPluginsDir(): Promise<string>;
     GetPluginsPathMode(): Promise<string>;
     GetRunTempDir(): Promise<string>;
+    GetScreenCaptureSettings(): Promise<CaptureSettingsView | null>;
     GetSettingsWindowRoute(): Promise<Record<string, string>>;
     GetSingleFileLaunchMode(): Promise<string>;
     GetStartupAISession(): Promise<string>;
@@ -521,6 +557,7 @@ export interface Backend {
     MavenData(workspaceRoot: string, mvnPath: string, timeoutMs: number, kind: string, moduleRelPath: string): Promise<string>;
     /** @go MavenProjectInfo(root string) → (*ProjectInfo, error) // 待补: ProjectInfo */
     MavenProjectInfo(root: string): Promise<unknown>;
+    MemoCloseVote(id: string, status: string): Promise<boolean>;
     /** @go MemoLeaseAcquire(ctx context.Context, scope string, workspace string, label string) → (LeaseStatus, error) // 待补: LeaseStatus */
     MemoLeaseAcquire(scope: string, workspace: string, label: string): Promise<unknown>;
     MemoLeaseRelease(scope: string, workspace: string): Promise<void>;
@@ -668,6 +705,11 @@ export interface Backend {
     SaveHttpCollection(payload: string): Promise<string>;
     /** @go ScanReadingRoot(root string, opts ReadingScanOptions) → (*ReadingScan, error) // 待补: ReadingScanOptions, ReadingScan */
     ScanReadingRoot(root: string, opts: unknown): Promise<unknown>;
+    ScreenCaptureDismiss(): Promise<void>;
+    ScreenCaptureFinish(dataURL: string, action: string, hint: string): Promise<CaptureFinishResult | null>;
+    ScreenCaptureProgress(stage: string): Promise<string>;
+    ScreenCaptureRegionAt(x: number, y: number): Promise<CaptureRegion | null>;
+    ScreenCaptureStart(): Promise<void>;
     /** @go SearchReadingBook(requestID string, root string, query string, opts ReadingSearchOptions) → (*ReadingSearchResult, error) // 待补: ReadingSearchOptions, ReadingSearchResult */
     SearchReadingBook(requestID: string, root: string, query: string, opts: unknown): Promise<unknown>;
     /** @go SearchWorkspace(root string, query string, caseSensitive bool, maxResults int) → (*SearchResult, error) // 待补: SearchResult */
@@ -681,6 +723,8 @@ export interface Backend {
     SendHttpRequest(req: string): Promise<string>;
     SetAIRunning(running: boolean): Promise<void>;
     SetAgentSkill(enabled: boolean): Promise<void>;
+    /** @go SetAutoStart(on bool) → (State, error) // 待补: State */
+    SetAutoStart(on: boolean): Promise<unknown>;
     SetCloseAction(action: string): Promise<void>;
     SetContextMenu(enabled: boolean): Promise<void>;
     SetDataSource(source: string): Promise<void>;
@@ -698,6 +742,7 @@ export interface Backend {
     SetSingleFileLaunchMode(mode: string): Promise<void>;
     SetWindowBg(r: number, g: number, b: number): Promise<void>;
     SetWindowCollapsed(collapsed: boolean): Promise<void>;
+    SettingsDirectoryReceipt(id: string, stage: string): Promise<boolean>;
     ShowInFolder(path: string): Promise<void>;
     ShowOpenFileDialog(title: string, filter: string): Promise<string>;
     ShowSaveFileDialog(title: string, defaultName: string, filter: string): Promise<string>;
@@ -711,9 +756,9 @@ export interface Backend {
     StorageClear(ids: string[], workspaceRoot: string): Promise<unknown>;
     /** @go StorageClearPlanFiles(workspaceRoot string, items []PlanFileRef) → ([]PlanClearResult, error) // 待补: PlanFileRef, PlanClearResult */
     StorageClearPlanFiles(workspaceRoot: string, items: unknown[]): Promise<unknown[]>;
+    StorageReadPlanFile(workspaceRoot: string, name: string, mtimeMs: number): Promise<string>;
     /** @go StorageScan(workspaceRoot string) → (Report, error) // 待补: Report */
     StorageScan(workspaceRoot: string): Promise<unknown>;
-    StorageReadPlanFile(workspaceRoot: string, name: string, mtimeMs: number): Promise<string>;
     /** @go StorageScanPlanFiles(workspaceRoot string) → ([]PlanFileInfo, error) // 待补: PlanFileInfo */
     StorageScanPlanFiles(workspaceRoot: string): Promise<unknown[]>;
     StructureDir(dir: string): Promise<string>;
@@ -801,7 +846,22 @@ export interface Backend {
     WipeGuardSnapshotRestore(ws: string, name: string): Promise<string>;
     /** @go WipeGuardStatus(ws string) → (ModeInfo) // 待补: ModeInfo */
     WipeGuardStatus(ws: string): Promise<unknown>;
+    /** @go WorkspaceBrowseFolder(ctx context.Context, ref workspaceprofile.Reference, revision int, limit int) → (workspaceprofile.BrowsePage, error) // 待补: Reference, BrowsePage */
+    WorkspaceBrowseFolder(ref: unknown, revision: number, limit: number): Promise<unknown>;
     WorkspaceMarkOpened(dir: string): Promise<boolean>;
+    /** @go WorkspacePreviewFile(ctx context.Context, ref workspaceprofile.Reference, revision int, limit int) → (workspaceprofile.MemberText, error) // 待补: Reference, MemberText */
+    WorkspacePreviewFile(ref: unknown, revision: number, limit: number): Promise<unknown>;
+    /** @go WorkspaceProfiles(ctx context.Context) → ([]workspaceprofile.Profile, error) // 待补: Profile */
+    WorkspaceProfiles(): Promise<unknown[]>;
+    WorkspaceRemoveProfile(id: string, revision: number): Promise<void>;
+    /** @go WorkspaceRepoOwnership(ctx context.Context, workspaceId string, revision int) → (workspaceprofile.RepoOwnershipReply, error) // 待补: RepoOwnershipReply */
+    WorkspaceRepoOwnership(workspaceId: string, revision: number): Promise<unknown>;
+    /** @go WorkspaceSaveProfile(ctx context.Context, draft workspaceprofile.SaveRequest) → (workspaceprofile.Profile, error) // 待补: SaveRequest, Profile */
+    WorkspaceSaveProfile(draft: unknown): Promise<unknown>;
+    /** @go WorkspaceSearchLiteral(ctx context.Context, request workspaceprofile.WorkspaceSearchRequest) → (workspaceprofile.WorkspaceSearchReply, error) // 待补: WorkspaceSearchRequest, WorkspaceSearchReply */
+    WorkspaceSearchLiteral(request: unknown): Promise<unknown>;
+    /** @go WorkspaceWatchMembers(ctx context.Context, epoch int, requests []workspaceprofile.WatchRequest) → ([]string) // 待补: WatchRequest */
+    WorkspaceWatchMembers(epoch: number, requests: unknown[]): Promise<string[]>;
     WriteBoundaryCheck(rootsJSON: string, path: string): Promise<string>;
 }
 
