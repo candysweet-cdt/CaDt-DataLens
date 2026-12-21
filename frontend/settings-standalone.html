@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="app-booting">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>设置 · CaDt-DataLens</title>
+    <!-- shared-theme -->
+    <style>
+        html { background: var(--panel, #1e1f24); color: var(--text, #ced0d6); }
+        html.app-booting body > :not(#settings-start) { display: none !important; }
+        html:not(.app-booting) #settings-start { display: none; }
+        #settings-start { position: fixed; inset: 0; padding: 16px 20px; font: 14px "Microsoft YaHei UI", sans-serif; --wails-draggable: drag; }
+        #settings-start a { color: inherit; --wails-draggable: no-drag; }
+        #settings-toast { position: fixed; right: 16px; bottom: 16px; max-width: 360px; padding: 8px 12px; border-radius: 6px; background: var(--panel-2, #2a2b31); color: var(--text, #ced0d6); box-shadow: 0 4px 16px rgba(0,0,0,.35); z-index: 9999; }
+        #settings-toast.error { color: #ffb4b4; }
+        #settings-toast.hidden { display: none; }
+    </style>
+</head>
+<body class="settings-window">
+    <div id="settings-start" role="status"><span>正在打开独立设置…</span> <a href="/settings-standalone.html" hidden>重新加载</a></div>
+    <!-- settings-modal -->
+    <div id="settings-toast" class="hidden" role="status"></div>
+    <script>
+        // 仅入口脚本失败时提供本窗重载，不解除启动隐藏。
+        setTimeout(() => { const link = document.querySelector('#settings-start a'); if (link) link.hidden = false; }, 5000);
+    </script>
+    <script type="module" src="/src/shell/windows/entries/settings-window.ts"></script>
+</body>
+</html>

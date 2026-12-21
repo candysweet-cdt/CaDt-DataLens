@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAIConfigWriter} from '../../../src/ai/config/ai-config-writer.ts';
+import {settleSettingsForClose} from '../../../src/core/settings/close-settlement.ts';
 
 function makeWriter(overrides: any = {}) {
     const opts = overrides || {};
@@ -20,7 +21,7 @@ function makeWriter(overrides: any = {}) {
         }, opts.backend || {}),
         readModeKey: () => opts.mode === undefined ? 'disk' : opts.mode,
         writeMirror: (text) => log.mirrors.push(text),
-        redactMirror: (text) => 'REDACTED(' + text + ')',
+        redactMirror: opts.redactMirror || ((text) => 'REDACTED(' + text + ')'),
         normalize: (raw) => raw,
         merge: (base, ours, theirs) => { log.merged += 1; return {config: Object.assign({}, ours, theirs, {merged: true}), conflicts: ['activeProfileId']}; },
         clone: (v) => JSON.parse(JSON.stringify(v)),
@@ -215,4 +216,200 @@ test('写盘失败：清空去重基线，下次 save 会重试并提示一次',
     writer.save();
     await writer.waitForWrites();
     assert.equal(log.writes.length, 1, '基线被清掉后同内容会再试（不会因去重被跳过）');
+});
+
+// ===== 退出预检（P5 Batch 2）：Promise resolve 不等于已落盘 =====
+const tick = (ms = 0) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+test('慢写：退出预检等待写盘排空，成功后放行且只写一次', async () => {
+    let resolveWrite: (() => void) | null = null;
+    let writes = 0;
+    const made = makeWriter({
+        backend: {
+            AIConfigWriteIfUnchanged: async () => {
+                writes++;
+                await new Promise<void>(resolve => { resolveWrite = resolve; });
+                return {written: true};
+            },
+        },
+    });
+    const {writer} = made;
+    writer.markLoaded();
+    const cfg = {activeProfileId: 'a', profiles: []};
+    writer.noteLoaded(cfg, '{}');
+    cfg.activeProfileId = 'b';
+    writer.save();
+    let settled = false;
+    const closing = Promise.resolve(writer.settleForClose()).then(v => { settled = true; return v; });
+    await tick(10);
+    assert.equal(settled, false, '在途 AI 配置写必须被退出预检等待');
+    resolveWrite!();
+    assert.equal(await closing, true, '写盘成功后放行');
+    assert.equal(writes, 1, '一次修改只写一次');
+    assert.equal(await writer.settleForClose(), true, '空闲预检不得重复写');
+    assert.equal(writes, 1);
+});
+
+test('拒写：预检 false、可见失败、草稿保留；下一次 save 重试成功清失败态', async () => {
+    let fail = true;
+    let writes = 0;
+    const made = makeWriter({
+        backend: {
+            AIConfigWriteIfUnchanged: async () => {
+                writes++;
+                if (fail) throw new Error('disk denied');
+                return {written: true};
+            },
+        },
+    });
+    const {writer, log, getConfig} = made;
+    writer.markLoaded();
+    writer.noteLoaded(getConfig(), '{"activeProfileId":"old"}');
+    getConfig().activeProfileId = 'mine';
+    writer.save();
+    assert.equal(await writer.settleForClose(), false, '拒写必须阻止退出静默放行');
+    assert.equal(writes, 1, '退出预检只等待在途写，不自动重试 AI 配置写');
+    assert.equal(getConfig().activeProfileId, 'mine', '失败不得清掉用户修改');
+    assert.ok(log.flashes.some((f: any) => f.isError && String(f.text).includes('AI 配置保存失败')), '拒写应可见提示');
+    fail = false;
+    writer.save();
+    assert.equal(await writer.settleForClose(), true, '重试成功后放行');
+    assert.equal(getConfig().activeProfileId, 'mine', '重试写入的是用户最后的修改');
+    assert.equal(writes, 2, '重试恰好再写一次');
+    assert.equal(await writer.settleForClose(), true);
+    assert.equal(writes, 2, '成功后的空闲预检不得重复写');
+});
+
+test('CAS 冲突且磁盘内容损坏：不合并不重试、预检 false、草稿保留（不假成功）', async () => {
+    let corrupt = true;
+    let writes = 0;
+    const made = makeWriter({
+        backend: {
+            AIConfigWriteIfUnchanged: async () => {
+                writes++;
+                if (corrupt) return {written: false, current: 'not json'};
+                return {written: true};
+            },
+        },
+    });
+    const {writer, log, getConfig} = made;
+    writer.markLoaded();
+    writer.noteLoaded(getConfig(), '{"activeProfileId":"old"}');
+    getConfig().activeProfileId = 'mine';
+    writer.save();
+    await writer.waitForWrites();
+    assert.equal(await writer.settleForClose(), false, 'CAS 未落盘且无法合并时不得报成功');
+    assert.equal(writes, 1, '磁盘内容损坏时不做合并重试');
+    assert.ok(log.flashes.some((f: any) => f.isError), '真实失败应可见');
+    assert.equal(getConfig().activeProfileId, 'mine', '冲突失败不得丢稿');
+    // 基线已对齐磁盘原文：下一次 save 用新 base 重试即可成功（lastText 已清空，不会被去重跳过）。
+    corrupt = false;
+    writer.save();
+    await writer.waitForWrites();
+    assert.equal(await writer.settleForClose(), true, '重试成功后放行');
+    assert.equal(writes, 2, '重试恰好再写一次');
+    assert.equal(getConfig().activeProfileId, 'mine', '重试写入用户最后的修改');
+});
+
+test('CAS 冲突合并后二次冲突：预检 false、合并结果保留在内存', async () => {
+    let attempt = 0;
+    const made = makeWriter({
+        backend: {
+            AIConfigWriteIfUnchanged: async (base: string) => {
+                attempt++;
+                return {written: false, current: '{"activeProfileId":"other"}'};
+            },
+        },
+        config: {activeProfileId: 'old', profiles: []},
+    });
+    const {writer, log, getConfig} = made;
+    writer.markLoaded();
+    writer.noteLoaded({activeProfileId: 'old', profiles: []}, '{"activeProfileId":"old"}');
+    getConfig().activeProfileId = 'mine';
+    writer.save();
+    await writer.waitForWrites();
+    assert.equal(attempt, 2, '合并后按磁盘最新值重试一次');
+    assert.equal(await writer.settleForClose(), false, '二次冲突仍未落盘，不得报成功');
+    assert.ok(getConfig().activeProfileId !== undefined, '合并结果保留在内存，不丢稿');
+    assert.ok(log.replaced.length >= 1, '冲突合并结果进入内存');
+});
+
+test('CAS 合并重试成功：预检 true，冲突通知保留', async () => {
+    let attempt = 0;
+    const made = makeWriter({
+        backend: {
+            AIConfigWriteIfUnchanged: async () => {
+                attempt++;
+                if (attempt === 1) return {written: false, current: '{"activeProfileId":"other"}'};
+                return {written: true};
+            },
+        },
+        config: {activeProfileId: 'old', profiles: []},
+    });
+    const {writer, log, getConfig} = made;
+    writer.markLoaded();
+    writer.noteLoaded({activeProfileId: 'old', profiles: []}, '{"activeProfileId":"old"}');
+    getConfig().activeProfileId = 'mine';
+    writer.save();
+    await writer.waitForWrites();
+    assert.equal(attempt, 2, '冲突后重试一次');
+    assert.equal(await writer.settleForClose(), true, '重试落盘后放行');
+    assert.ok(log.notes.length >= 1, '合并冲突要告知用户');
+});
+
+test('legacy 模式：镜像即落盘形态，退出预检放行', async () => {
+    const {writer, log} = makeWriter({mode: 'legacy'});
+    writer.markLoaded();
+    const cfg = {activeProfileId: 'a', profiles: []};
+    writer.noteLoaded(cfg, '{}');
+    cfg.activeProfileId = 'b';
+    writer.save();
+    assert.equal(await writer.settleForClose(), true, 'legacy 只写镜像，镜像成功即成功');
+    assert.equal(log.writes.length, 0);
+});
+
+test('密钥不外泄：失败提示与镜像都不含 API Key 明文', async () => {
+    let fail = true;
+    const made = makeWriter({
+        backend: {
+            AIConfigWriteIfUnchanged: async () => {
+                if (fail) throw new Error('disk denied');
+                return {written: true};
+            },
+        },
+        config: {activeProfileId: 'a', apiKey: 'sk-secret-123', profiles: []},
+        // 与生产 redactAIConfigMirror 同语义：镜像里的 apiKey 一律抹掉。
+        redactMirror: (text: string) => text.replace(/"apiKey":"[^"]*"/g, '"apiKey":"[REDACTED]"'),
+    });
+    const {writer, log, getConfig} = made;
+    writer.markLoaded();
+    writer.noteLoaded(getConfig(), '{}');
+    getConfig().activeProfileId = 'b';
+    writer.save();
+    await writer.settleForClose();
+    const allText = JSON.stringify({flashes: log.flashes, mirrors: log.mirrors, notes: log.notes});
+    assert.ok(!allText.includes('sk-secret-123'), '失败提示 / 镜像 / 通知不得包含密钥明文');
+    assert.ok(!allText.includes('"apiKey":"sk'), '镜像必须去密钥');
+});
+
+test('退出预检聚合：登记的 ai-config-writer 参与者能被共享结算表等待', async () => {
+    let resolveWrite: (() => void) | null = null;
+    const made = makeWriter({
+        backend: {
+            AIConfigWriteIfUnchanged: async () => {
+                await new Promise<void>(resolve => { resolveWrite = resolve; });
+                return {written: true};
+            },
+        },
+    });
+    const {writer} = made;
+    writer.markLoaded();
+    const cfg = {activeProfileId: 'a', profiles: []};
+    writer.noteLoaded(cfg, '{}');
+    cfg.activeProfileId = 'b';
+    writer.save();
+    const closing = settleSettingsForClose();
+    await tick(10);
+    resolveWrite!();
+    assert.equal(await closing, true, '共享退出结算应等待 AI 配置写排空');
 });

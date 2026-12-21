@@ -6,7 +6,8 @@
 // 这里的每个函数都是「输入任意脏数据 → 输出结构完整的配置」，不读全局、不写状态。
 // 唯一的宿主耦合 isMock / mockEmpty（浏览器 dev mock 的演示配置）改成显式参数传入。
 import {aiTextOf, aiClamp, aiClampInt, aiNormalizedPromptText, aiNowId,
-    AI_BUILTIN_PROMPTS, AI_LEGACY_DEFAULT_PROMPTS, AI_PREF_TEXT_LIMIT, AI_PREF_LIMIT} from '../core/ai-constants.ts';
+    AI_BUILTIN_PROMPTS, AI_LEGACY_DEFAULT_PROMPTS} from '../core/ai-constants.ts';
+import {normalizePreferenceList} from '../../core/ai-settings/shared.ts';
 import type {AIAppProfile, AIAppConfig, AIProfileGroup} from '../core/ai-contract-types.ts';
 import {isConfigObject, subAgentModelChoicesFrom, resolveModelId, resolveModelRef, normalizeUsageConfig,
     migrateAccountModels, findModelEntry, normalizeModelEntry,
@@ -274,25 +275,8 @@ export function normalizeAIConfig(rawStored: unknown, env?: {isMock?: boolean; m
     if (!out.prompts.some((prompt) => prompt.id === out.activePromptId)) {
         out.activePromptId = out.prompts[0] ? out.prompts[0].id : '';
     }
-    if (Array.isArray(stored.preferences)) {
-        const seenPrefIds = new Set();
-        for (const raw of stored.preferences) {
-            if (!isConfigObject(raw)) continue;
-            const text = aiTextOf(raw.text).trim().slice(0, AI_PREF_TEXT_LIMIT);
-            if (!text) continue;
-            let id = aiTextOf(raw.id).trim().slice(0, 64) || aiNowId('pref-');
-            while (seenPrefIds.has(id)) id = aiNowId('pref-');
-            seenPrefIds.add(id);
-            out.preferences.push({
-                id,
-                text,
-                source: raw.source === 'ai' ? 'ai' : 'user',
-                createdAt: Number(raw.createdAt) || Date.now(),
-                updatedAt: Number(raw.updatedAt) || Number(raw.createdAt) || Date.now(),
-            });
-            if (out.preferences.length >= AI_PREF_LIMIT) break;
-        }
-    }
+    // preferences 归一唯一实现已下沉 core/ai-settings/shared.ts：这里只把结果挂回配置。
+    out.preferences = normalizePreferenceList(stored.preferences);
     if (Array.isArray(stored.profiles)) {
         const seen = new Set();
         stored.profiles.forEach((raw: unknown, index) => {

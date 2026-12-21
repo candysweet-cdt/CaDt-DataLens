@@ -1,33 +1,8 @@
 // ai-terminal-tools.js：terminal 工具（内置终端读写）的纯函数——ANSI 清洗、read 结果整形、
 // send 文本的审批展示。工具执行在 ai-panel.js，这里只做无副作用的数据整形，
-// 配套测试见 ai-terminal-tools.test.ts。
-
-// ANSI / OSC 控制序列：ConPTY 输出里带颜色、光标移动、标题设置等，模型不需要
-const ANSI_RE = /\u001b\][^\u0007]*(?:\u0007|\u001b\\)|\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b[@-Z\\-_]/g;
-
-export function stripAnsi(text: unknown): string {
-    return String(text == null ? '' : text).replace(ANSI_RE, '');
-}
-
-// 终端输出用 \r\n 换行，且存在「用 \r 回到行首重绘同一行」的进度条；
-// 这里统一成 \n，并把只含 \r 的重绘行保留为最后形态（简单起见：按 \r 切取最后一段）。
-export function normalizeTermText(text: unknown): string {
-    const lines = stripAnsi(text).replace(/\r\n/g, '\n').split('\n');
-    const out = [];
-    for (const raw of lines) {
-        // 同一行被 \r 反复重绘时只保留最后一次非空形态（"done\r" 的尾巴不能把 "done" 吃掉）
-        const segments = raw.split('\r');
-        let picked = '';
-        for (let i = segments.length - 1; i >= 0; i--) {
-            if (segments[i] !== '') {
-                picked = segments[i];
-                break;
-            }
-        }
-        out.push(picked);
-    }
-    return out.join('\n').replace(/\n+$/, '');
-}
+// 配套测试见 ai-terminal-tools.test.ts。终端文本归一化已下沉 core/text/terminal-text.ts。
+import {normalizeTermText, stripAnsi} from '../../core/text/terminal-text.ts';
+export {normalizeTermText, stripAnsi};
 
 // 取文本最后 N 行（tail）：按 \n 切，丢掉尾部空行后取末尾 N 行。
 export function tailText(text: unknown, n: unknown): string {

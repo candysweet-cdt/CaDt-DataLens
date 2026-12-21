@@ -10,7 +10,7 @@ import {createAIModelSettings} from './ai-model-settings.ts';
 import {createAIPermissionSettings} from '../security/ai-permission-settings.ts';
 import type {PermissionSettingsSessionReader} from '../security/ai-permission-settings.ts';
 import {createAIUsageConfigDialog} from '../usage/ai-usage-config-dialog.ts';
-import {createAIPreferenceSettings} from './ai-preference-settings.ts';
+import {createAIPreferenceSettings} from '../../core/ai-settings/preference-pane.ts';
 import {relativeTime} from '../../core/humanize.ts';
 import {iconSvg} from '../../core/icons.ts';
 import {createButton, createMultiSelect, createNumber, createSwitch, setSelectOptions} from '../../core/ui/public.ts';
@@ -2093,6 +2093,7 @@ export function createAISettingsDialog(ctx: AISettingsDialogDeps) {
         openModelEditor: modelMod.openModelEditor,
         renderModelList: modelMod.renderModelList,
         setSettingsStatus,
+        presets: AI_PRESETS,
     });
     const ioMod = createAISettingsIO(ctx, {
         setSettingsStatus, refreshSettingsPane, refreshChatSettings,

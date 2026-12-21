@@ -245,8 +245,8 @@ test('等待写盘期间又发生保存：放弃本次重读，不拿旧磁盘�
 });
 
 test('save 在排队写盘前使在飞读取失效（S1 后核对 writer 模块）', () => {
-    // 保存入口已迁 ai/config/ai-config-writer.ts：不变量不变——先推进写世代，再排队。
-    const writer = readFileSync(new URL('../../src/ai/config/ai-config-writer.ts', import.meta.url), 'utf8');
+    // 保存入口已迁 core/ai-settings/config-writer.ts（兼容转发保留旧路径）：不变量不变——先推进写世代，再排队。
+    const writer = readFileSync(new URL('../../src/core/ai-settings/config-writer.ts', import.meta.url), 'utf8');
     const start = writer.indexOf('    function save() {');
     const end = writer.indexOf('\n    /** 磁盘内容损坏', start);
     assert.ok(start >= 0 && end > start, '找不到 save()');
